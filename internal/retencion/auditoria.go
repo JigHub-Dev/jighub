@@ -59,7 +59,7 @@ func Vencidas(ctx context.Context, pool *pgxpool.Pool, months int, now time.Time
 
 // PurgarAuditoria borra los meses vencidos según el plazo vigente y devuelve los que tocó. Cada mes va en su transacción.
 func PurgarAuditoria(ctx context.Context, pool *pgxpool.Pool, now time.Time) ([]string, error) {
-	ctx = rls.Maintenance(ctx, "retención: borrar la auditoría vencida de toda la instalación")
+	ctx = rls.Maintenance(ctx, "retención: borrar la auditoría vencida de toda la instalación") // idioma: no
 	months, err := Valor(ctx, store.New(pool), Auditoria, now)
 	if err != nil {
 		return nil, err
@@ -72,7 +72,7 @@ func PurgarAuditoria(ctx context.Context, pool *pgxpool.Pool, now time.Time) ([]
 	for _, m := range old {
 		changed, err := purgarMes(ctx, pool, m.Tabla)
 		if err != nil {
-			return done, fmt.Errorf("retención: %s: %w", m.Tabla, err)
+			return done, fmt.Errorf("retención: %s: %w", m.Tabla, err) // idioma: no, registro
 		}
 		if changed {
 			done = append(done, m.Tabla)

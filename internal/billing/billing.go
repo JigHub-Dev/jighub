@@ -22,12 +22,14 @@ import (
 	"jighub/internal/audit"
 	"jighub/internal/authz"
 	"jighub/internal/db"
+	"jighub/internal/idioma"
 	"jighub/internal/quota"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // TestModeNotice es el rótulo que acompaña a toda pantalla y factura de este proveedor.
-const TestModeNotice = "Modo de prueba: no se cobra nada."
+const TestModeNotice = "Modo de prueba: no se cobra nada." // idioma: no
 
 // PaymentMethod es un método de pago de prueba. Nunca es un número de tarjeta: solo una clave y un texto.
 type PaymentMethod struct {
@@ -79,7 +81,7 @@ func NewProvider(name string) (Provider, error) {
 	case "", "sim":
 		return Sim{}, nil
 	}
-	return nil, fmt.Errorf("JIGHUB_BILLING=%q no existe: solo se admite sim (modo de prueba)", name)
+	return nil, fmt.Errorf("JIGHUB_BILLING=%q no existe: solo se admite sim (modo de prueba)", name) // idioma: no
 }
 
 // Service reúne las operaciones de facturación con sus permisos y su auditoría.
@@ -137,17 +139,33 @@ func (s *Service) must(ctx context.Context, c accounts.Caller, act authz.Action,
 		return nil
 	}
 	s.au.Log(ctx, audit.Event{OrgID: &org.ID, Action: audit.AccessDenied, ResourceKind: "org", ResourceID: org.Slug, Result: audit.Denied, IP: c.IP,
-		Detail: map[string]any{"acción": string(act)}}.By(c.Actor))
+		Detail: map[string]any{"acción": string(act)}}.By(c.Actor)) // idioma: no
 	return &accounts.Error{Kind: accounts.KindForbidden, Msg: authz.DeniedText(act, c.Actor.Kind == "agent")}
 }
 
-func invalid(format string, a ...any) error {
-	return &accounts.Error{Kind: accounts.KindInvalid, Msg: fmt.Sprintf(format, a...)}
+// refusal es un *accounts.Error (errors.As lo sigue encontrando) que además se escribe en el idioma de quien mira. Msg y
+// Error() siguen en español.
+type refusal struct {
+	e   *accounts.Error
+	say func(context.Context) string
 }
+
+func refuse(kind accounts.Kind, say func(context.Context) string) error {
+	return refusal{&accounts.Error{Kind: kind, Msg: say(enEspanol)}, say}
+}
+
+func (r refusal) Error() string                      { return r.e.Msg }
+func (r refusal) Unwrap() error                      { return r.e }
+func (r refusal) Mensaje(ctx context.Context) string { return r.say(ctx) }
+
+// enEspanol es el contexto con el que se escribe en español lo que no depende de quien mira.
+var enEspanol = idioma.Con(context.Background(), string(idioma.ES))
+
+func invalid(say func(context.Context) string) error { return refuse(accounts.KindInvalid, say) }
 
 func requireCloud(s *Service) error {
 	if !s.Enabled() {
-		return invalid("Esta instalación es de una sola empresa y no tiene planes: nada se limita ni se factura.")
+		return invalid(textos.ComunidadDominioUnaEmpresa.T)
 	}
 	return nil
 }
@@ -157,7 +175,7 @@ func requireSelfService(s *Service) error {
 		return err
 	}
 	if !s.prov.Charges() {
-		return &accounts.Error{Kind: accounts.KindForbidden, Msg: "Los planes los asigna quien administra la instalación: desde aquí no se contratan ni se cambian."}
+		return refuse(accounts.KindForbidden, textos.ComunidadDominioPlanesAsigna.T)
 	}
 	return nil
 }
@@ -225,15 +243,15 @@ func (s *Service) ChangePlan(ctx context.Context, c accounts.Caller, org store.O
 		}
 		plan, err := q.GetPlan(ctx, planKey)
 		if errors.Is(err, pgx.ErrNoRows) || err == nil && !plan.Offered {
-			return invalid("Ese plan no existe.")
+			return invalid(textos.ComunidadDominioPlanNoExiste.T)
 		} else if err != nil {
 			return err
 		}
 		if plan.MonthlyCents == 0 {
-			return invalid("Para volver al plan %s cancela la suscripción: sigue hasta el final del periodo ya pagado.", plan.Name)
+			return invalid(func(ctx context.Context) string { return textos.ComunidadDominioPlanGratisCancela.T(ctx, plan.Name) })
 		}
 		if sub.PlanKey == plan.Key && sub.Status != "cancelada" {
-			return invalid("La organización ya está en el plan %s.", plan.Name)
+			return invalid(func(ctx context.Context) string { return textos.ComunidadDominioPlanYaEsta.T(ctx, plan.Name) })
 		}
 		if sub.CustomerRef == "" {
 			ref, err := s.prov.CreateCustomer(ctx, q, org)
@@ -274,7 +292,7 @@ func (s *Service) Resume(ctx context.Context, c accounts.Caller, org store.Organ
 func (s *Service) SetPaymentMethod(ctx context.Context, c accounts.Caller, org store.Organization, method string) error {
 	return s.simple(ctx, c, org, audit.BillingMethodSet, func(q *store.Queries, now time.Time) error {
 		return s.prov.SetPaymentMethod(ctx, q, org.ID, method, now)
-	}, "método", method)
+	}, "método", method) // idioma: no
 }
 
 func (s *Service) simple(ctx context.Context, c accounts.Caller, org store.Organization, action string, do func(q *store.Queries, now time.Time) error, detail ...any) error {
@@ -310,7 +328,7 @@ func (s *Service) Invoice(ctx context.Context, c accounts.Caller, org store.Orga
 		return err
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
-		return inv, &accounts.Error{Kind: accounts.KindNotFound, Msg: "Esa factura no existe."}
+		return inv, refuse(accounts.KindNotFound, textos.ComunidadDominioFacturaNoExiste.T)
 	}
 	return inv, err
 }
@@ -330,8 +348,8 @@ func (s *Service) Overrides(ctx context.Context, c accounts.Caller, org store.Or
 
 func (s *Service) mustAdmin(ctx context.Context, c accounts.Caller, org store.Organization) error {
 	s.au.Log(ctx, audit.Event{OrgID: &org.ID, Action: audit.AccessDenied, ResourceKind: "org", ResourceID: org.Slug, Result: audit.Denied, IP: c.IP,
-		Detail: map[string]any{"acción": string(authz.InstanceRead)}}.By(c.Actor))
-	return &accounts.Error{Kind: accounts.KindForbidden, Msg: "Solo el administrador de la instalación fija límites a mano."}
+		Detail: map[string]any{"acción": string(authz.InstanceRead)}}.By(c.Actor)) // idioma: no
+	return refuse(accounts.KindForbidden, textos.ComunidadDominioLimitesSoloAdmin.T)
 }
 
 // SetOverride fija a mano el límite de un recurso en una organización (value nil: ilimitado). Solo el administrador de la instalación.
@@ -340,7 +358,7 @@ func (s *Service) SetOverride(ctx context.Context, c accounts.Caller, org store.
 		return s.mustAdmin(ctx, c, org)
 	}
 	by := c.Actor.ID
-	return operatorError(s.tx(ctx, org.ID, func(q *store.Queries) error {
+	return operatorError(ctx, s.tx(ctx, org.ID, func(q *store.Queries) error {
 		return quota.SetLimit(ctx, q, org, r, value, note, &by, audit.Event{IP: c.IP}.By(c.Actor))
 	}))
 }
@@ -350,19 +368,19 @@ func (s *Service) ClearOverride(ctx context.Context, c accounts.Caller, org stor
 	if !s.az.Can(ctx, c.Actor, authz.InstanceRead, authz.Resource{}) {
 		return s.mustAdmin(ctx, c, org)
 	}
-	return operatorError(s.tx(ctx, org.ID, func(q *store.Queries) error {
+	return operatorError(ctx, s.tx(ctx, org.ID, func(q *store.Queries) error {
 		return quota.ClearLimit(ctx, q, org, r, audit.Event{IP: c.IP}.By(c.Actor))
 	}))
 }
 
 // operatorError traduce los errores de quota a los de la web.
-func operatorError(err error) error {
+func operatorError(ctx context.Context, err error) error {
 	var bad quota.BadValue
 	switch {
 	case errors.As(err, &bad):
-		return invalid("%s", bad.Msg)
+		return invalid(func(ctx context.Context) string { return idioma.Mensaje(ctx, bad) })
 	case errors.Is(err, quota.ErrNotSet):
-		return &accounts.Error{Kind: accounts.KindNotFound, Msg: "Ese límite no estaba fijado a mano."}
+		return refuse(accounts.KindNotFound, textos.ComunidadDominioLimiteNoFijado.T)
 	}
 	return err
 }

@@ -6,8 +6,6 @@ import (
 
 	"github.com/google/uuid"
 
-	"jighub/internal/db"
-	"jighub/internal/rls"
 	"jighub/internal/store"
 )
 
@@ -16,11 +14,20 @@ import (
 // deshace: hace falta emitir otro, que pasa por lo que exige la organización.
 
 // TokenCutReason es la razón de un rechazo por token recortado.
-const TokenCutReason = "este acceso ya no entra en la organización (quien es dueño lo quitó o aún no lo aprobó, o es anterior a que exigiera SSO o dos pasos): pide la aprobación, emite un token nuevo o vuelve a aprobar la sesión; un agente, pídeselo a quien responde por él"
+const TokenCutReason = "este acceso ya no entra en la organización (quien es dueño lo quitó o aún no lo aprobó, o es anterior a que exigiera SSO o dos pasos): pide la aprobación, emite un token nuevo o vuelve a aprobar la sesión; un agente, pídeselo a quien responde por él" // idioma: no, motivo de la API e interno
 
 // TokenCut es tokenCut para quien tiene que decir el motivo (la API).
 func (a *Authorizer) TokenCut(ctx context.Context, actor Actor, org uuid.UUID) (bool, error) {
 	return a.tokenCut(ctx, actor, org)
+}
+
+// readTokenCut pregunta a la base; como con SSO, lo de otra organización no se puede quedar sin ver, o se dejaría pasar.
+func (a *Authorizer) readTokenCut(ctx context.Context, actor Actor, org uuid.UUID) (cut bool, err error) {
+	err = seeingOrg(ctx, org, "authz: token recortado de la organización", func(ctx context.Context) error { // idioma: no, motivo de la API e interno
+		cut, err = a.q.TokenOrgCut(ctx, store.TokenOrgCutParams{TokenID: actor.Token.ID, OrgID: org})
+		return err
+	})
+	return cut, err
 }
 
 // tokenCut dice si al token de quien actúa se le quitó el acceso a la organización.
@@ -38,18 +45,7 @@ func (a *Authorizer) tokenCut(ctx context.Context, actor Actor, org uuid.UUID) (
 			return got.outside, nil
 		}
 	}
-	cut := false
-	read := func(ctx context.Context) (err error) {
-		cut, err = a.q.TokenOrgCut(ctx, store.TokenOrgCutParams{TokenID: actor.Token.ID, OrgID: org})
-		return err
-	}
-	// Como con SSO: lo de otra organización no se puede quedar sin ver, o se dejaría pasar.
-	var err error
-	if rls.From(ctx).Covers(rls.Scope{Org: org}) {
-		err = read(ctx)
-	} else {
-		err = db.Seeing(ctx, org, "authz: token recortado de la organización", read)
-	}
+	cut, err := a.readTokenCut(ctx, actor, org)
 	if err != nil {
 		return false, err
 	}

@@ -3,7 +3,7 @@ package web
 // Lo anotado como eliminado que una restauración trajo de vuelta y no se ha borrado (con JIGHUB_PURGA=contar, todo; con
 // «borrar», las cuentas) queda en cuarentena: una marca quarantined_at que no destruye nada, se recalcula en cada arranque
 // desde la lista y se quita sola cuando deja de estar pendiente. La cuenta no abre sesión ni le sirven sus sesiones, tokens ni
-// autorizaciones; la imagen (de un issue o de la wiki) y el fragmento no se sirven; un comentario se aparta él solo con sus
+// autorizaciones; la imagen (de un issue o de la wiki) no se sirve; un comentario se aparta él solo con sus
 // copias (cuarentena_texto.go); y cualquier otro texto de un proyecto, una ejecución o un reporte de seguridad cierran el
 // proyecto entero (authz.Resource Closed), porque no se sabe apartar todas sus copias. Quien administra lo ve en
 // «Borrados restaurados» y puede volver a eliminar lo que no sean cuentas.
@@ -20,9 +20,11 @@ import (
 
 	"jighub/internal/accounts"
 	"jighub/internal/audit"
+	"jighub/internal/idioma"
 	"jighub/internal/purgados"
 	"jighub/internal/rls"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vadmin"
 	"jighub/internal/web/vistas/vbase"
 )
@@ -41,7 +43,6 @@ var quarantineTables = []struct{ name, Label string }{
 	{stashed, `SELECT o.slug || '/' || p.slug FROM conv_comments c JOIN projects p ON p.id = c.project_id JOIN organizations o ON o.id = p.org_id WHERE c.id = $1`},
 	{"projects", `SELECT o.slug || '/' || p.slug FROM projects p JOIN organizations o ON o.id = p.org_id WHERE p.id = $1`},
 	{"issue_images", `SELECT o.slug || '/' || p.slug FROM issue_images i JOIN projects p ON p.id = i.project_id JOIN organizations o ON o.id = p.org_id WHERE i.id = $1`},
-	{"snippets", `SELECT 'fragmento de @' || u.handle FROM snippets s JOIN users u ON u.id = s.owner_id WHERE s.id = $1`},
 	{"wiki_images", `SELECT o.slug || '/' || p.slug FROM wiki_images i JOIN projects p ON p.id = i.project_id JOIN organizations o ON o.id = p.org_id WHERE i.id = $1`},
 }
 
@@ -53,12 +54,6 @@ func quarantineQuery(e purgados.Entry) (table, query string, args []any) {
 		return "users", `SELECT id FROM users WHERE id = $1 AND deleted_at IS NULL`, []any{e.ID}
 	case purgados.Image:
 		return "issue_images", `SELECT id FROM issue_images WHERE id = $1`, []any{e.ID}
-	case purgados.Snippet:
-		return "snippets", `SELECT id FROM snippets WHERE id = $1`, []any{e.ID}
-	case purgados.SnippetVersion:
-		return "snippets", `SELECT snippet_id FROM snippet_versions WHERE snippet_id = $1 AND rev = $2`, []any{e.ID, e.Number}
-	case purgados.SnippetComment:
-		return "snippets", `SELECT snippet_id FROM snippet_comments WHERE id = $1`, []any{e.ID}
 	case purgados.Comment, purgados.Version:
 		return "projects", `SELECT project_id FROM conv_comments WHERE id = $1 AND project_id = $2 AND purged_at IS NULL`, []any{e.ID, e.Project}
 	case purgados.IssueTitle:
@@ -171,11 +166,11 @@ func (s *Server) quarantine(ctx context.Context, pending []purgados.Entry) error
 		found := map[string][]uuid.UUID{}
 		// Primero se mira todo y después se vacía: lo ya vaciado no dejaría ver qué más hay que apartar.
 		var texts []textSet
-		type snippet struct { // o una cuenta
+		type account struct {
 			line string
 			Id   uuid.UUID `json:"-"`
 		}
-		var snippets, people []snippet
+		var people []account
 		var titles []purgados.Entry
 		for _, e := range pending {
 			table, id, err := quarantineRow(ctx, tx, e)
@@ -210,10 +205,8 @@ func (s *Server) quarantine(ctx context.Context, pending []purgados.Entry) error
 				set.line = e.Line()
 				texts = append(texts, set)
 				continue
-			case "snippets":
-				snippets = append(snippets, snippet{e.Line(), id})
 			case "users":
-				people = append(people, snippet{e.Line(), id})
+				people = append(people, account{e.Line(), id})
 			case "issue_images", "wiki_images": // una exportación ya hecha la lleva dentro
 				var project uuid.UUID
 				if err := tx.QueryRow(ctx, `SELECT project_id FROM `+table+` WHERE id = $1`, id).Scan(&project); err != nil {
@@ -224,21 +217,6 @@ func (s *Server) quarantine(ctx context.Context, pending []purgados.Entry) error
 				}
 			}
 			found[table] = append(found[table], id)
-		}
-		// Los fragmentos de una cuenta apartada van con ella.
-		for _, a := range people {
-			rows, err := tx.Query(ctx, `SELECT id FROM snippets WHERE owner_id = $1 OR created_by = $1`, a.Id)
-			if err != nil {
-				return err
-			}
-			ids, err := pgx.CollectRows(rows, pgx.RowTo[uuid.UUID])
-			if err != nil {
-				return err
-			}
-			for _, id := range ids {
-				found["snippets"] = append(found["snippets"], id)
-				snippets = append(snippets, snippet{a.line, id})
-			}
 		}
 		for _, set := range texts {
 			if err := stashSet(ctx, tx, set); err != nil {
@@ -269,11 +247,6 @@ func (s *Server) quarantine(ctx context.Context, pending []purgados.Entry) error
 				return err
 			}
 		}
-		for _, f := range snippets {
-			if err := stashPiece(ctx, tx, snippetCells, f.line, f.Id.String(), nil, nil); err != nil {
-				return err
-			}
-		}
 		for _, a := range people {
 			if err := stashPiece(ctx, tx, accountCells, a.line, a.Id.String(), nil, nil); err != nil {
 				return err
@@ -295,23 +268,20 @@ func (s *Server) quarantine(ctx context.Context, pending []purgados.Entry) error
 	})
 }
 
-var quarantineWhat = map[purgados.Kind]string{
-	purgados.Account:        "cuenta dada de baja: no entra",
-	purgados.Image:          "una imagen: no se sirve",
-	purgados.Snippet:        "el fragmento entero: no se sirve",
-	purgados.SnippetVersion: "una versión: el fragmento no se sirve",
-	purgados.SnippetComment: "un comentario: el fragmento no se sirve",
-	purgados.Comment:        "un comentario: proyecto cerrado",
-	purgados.Version:        "un texto anterior: proyecto cerrado",
-	purgados.IssueTitle:     "un título de issue: proyecto cerrado",
-	purgados.ProposalTitle:  "un título de propuesta: proyecto cerrado",
-	purgados.Review:         "el texto de una revisión: proyecto cerrado",
-	purgados.Summary:        "el resumen de una revisión: proyecto cerrado",
-	purgados.Content:        "los archivos de una propuesta: proyecto cerrado",
-	purgados.Entered:        "la copia de lo que entró: proyecto cerrado",
-	purgados.Run:            "una ejecución de tarea: proyecto cerrado",
-	purgados.Report:         "un reporte de seguridad: proyecto cerrado",
-	purgados.Question:       "una pregunta de un agente: proyecto cerrado",
+var quarantineWhat = map[purgados.Kind]idioma.Texto{
+	purgados.Account:       textos.OrgCQCuenta,
+	purgados.Image:         textos.OrgCQImagen,
+	purgados.Comment:       textos.OrgCQComentario,
+	purgados.Version:       textos.OrgCQTextoAnterior,
+	purgados.IssueTitle:    textos.OrgCQTituloIssue,
+	purgados.ProposalTitle: textos.OrgCQTituloPropuesta,
+	purgados.Review:        textos.OrgCQTextoRevision,
+	purgados.Summary:       textos.OrgCQResumenRevision,
+	purgados.Content:       textos.OrgCQArchivosPropuesta,
+	purgados.Entered:       textos.OrgCQCopiaEntrado,
+	purgados.Run:           textos.OrgCQEjecucion,
+	purgados.Report:        textos.OrgCQReporte,
+	purgados.Question:      textos.OrgCQPregunta,
 }
 
 // quarantined es lo que está apartado, para «Borrados restaurados».
@@ -340,23 +310,23 @@ func (s *Server) quarantined(ctx context.Context) ([]vadmin.QuarantineRow, error
 		if i < 0 {
 			continue
 		}
-		row := vadmin.QuarantineRow{Line: e.Line(), What: quarantineWhat[e.Kind], At: e.At, Account: e.Kind == purgados.Account}
+		row := vadmin.QuarantineRow{Line: e.Line(), What: quarantineWhat[e.Kind].T(ctx), At: e.At, Account: e.Kind == purgados.Account}
 		if table == stashed {
-			row.What = "un comentario: apartado solo él, con sus copias"
+			row.What = textos.OrgCQComentarioSolo.T(ctx)
 		}
 		if table == stashedReview {
-			row.What = "el texto de una revisión: apartado solo él, con sus copias"
+			row.What = textos.OrgCQRevisionSola.T(ctx)
 		}
 		if table == stashedTitle {
-			row.What = "un título: apartado solo él, con sus copias"
+			row.What = textos.OrgCQTituloSolo.T(ctx)
 			if e.Kind == purgados.Entered {
-				row.What = "la copia de lo que entró: apartada sola"
+				row.What = textos.OrgCQCopiaSola.T(ctx)
 			}
 			if e.Kind == purgados.Content {
-				row.What = "los archivos de una propuesta: apartados solos"
+				row.What = textos.OrgCQArchivosSolos.T(ctx)
 			}
 			if e.Kind == purgados.Summary {
-				row.What = "el resumen de una revisión: apartado solo él, con sus copias"
+				row.What = textos.OrgCQResumenSolo.T(ctx)
 			}
 		}
 		if err := s.pool.QueryRow(ctx, quarantineTables[i].Label, id).Scan(&row.Where); err != nil {
@@ -372,7 +342,7 @@ func (s *Server) adminQuarantinePurge(w http.ResponseWriter, r *http.Request, u 
 	if !s.formOrFail(w, r) {
 		return
 	}
-	ctx := rls.Maintenance(r.Context(), "volver a eliminar lo que un respaldo trajo de vuelta")
+	ctx := rls.Maintenance(r.Context(), "volver a eliminar lo que un respaldo trajo de vuelta") // idioma: no, registro
 	rows, err := s.quarantined(ctx)
 	if err != nil {
 		s.adminFail(w, r, err)
@@ -380,11 +350,11 @@ func (s *Server) adminQuarantinePurge(w http.ResponseWriter, r *http.Request, u 
 	}
 	rows = slices.DeleteFunc(rows, func(q vadmin.QuarantineRow) bool { return q.Account || !slices.Contains(r.PostForm["linea"], q.Line) })
 	if len(rows) == 0 {
-		s.finish(w, r, vbase.RestoredPath, errString("Marca qué volver a eliminar."), "")
+		s.finish(w, r, vbase.RestoredPath, errString(textos.OrgCQMarca.T(ctx)), "")
 		return
 	}
 	if formVal(r, "confirmar") != "si" {
-		s.render(w, r, http.StatusOK, vadmin.QuarantineConfirmPage(s.adminPage(w, r, u, "Borrados restaurados", "Borrados restaurados"), rows))
+		s.render(w, r, http.StatusOK, vadmin.QuarantineConfirmPage(s.adminPage(w, r, u, textos.OrgARestored.T(ctx), textos.OrgARestored.T(ctx)), rows))
 		return
 	}
 	if !s.requireConfirmed(w, r, u) {
@@ -418,10 +388,10 @@ func (s *Server) adminQuarantinePurge(w http.ResponseWriter, r *http.Request, u 
 		return
 	}
 	s.tellUnapplied(ctx, rest)
-	ev := audit.Event{Action: audit.RestorePurgeApplied, ResourceKind: "instance", IP: c.IP, Detail: map[string]any{"líneas": len(chosen)}}
+	ev := audit.Event{Action: audit.RestorePurgeApplied, ResourceKind: "instance", IP: c.IP, Detail: map[string]any{"líneas": len(chosen)}} // idioma: no
 	if err := audit.Write(ctx, s.q, ev.By(c.Actor)); err != nil {
 		s.adminFail(w, r, err)
 		return
 	}
-	s.finish(w, r, vbase.RestoredPath, nil, "Eliminado otra vez.")
+	s.finish(w, r, vbase.RestoredPath, nil, textos.OrgCQEliminadoOtraVez.T(ctx))
 }

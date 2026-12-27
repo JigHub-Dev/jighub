@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"net/url"
 	"slices"
 	"strings"
 	"time"
@@ -67,6 +68,15 @@ type packageVersionJSON struct {
 	Size        int64      `json:"size,omitempty"`
 	SHA256      string     `json:"sha256,omitempty"`
 	DownloadURL string     `json:"download_url,omitempty"`
+	// Los demás archivos de la versión (PyPI: ruedas y sdist).
+	MoreFiles []packageFileJSON `json:"more_files,omitempty"`
+}
+
+type packageFileJSON struct {
+	File        string `json:"file"`
+	Size        int64  `json:"size"`
+	SHA256      string `json:"sha256"`
+	DownloadURL string `json:"download_url"`
 }
 
 type packageDetailJSON struct {
@@ -220,6 +230,10 @@ func (a *API) writePackage(w http.ResponseWriter, r *http.Request, org store.Org
 			j.RetractedAt = &v.Retracted
 		} else if v.File != nil {
 			j.File, j.Size, j.SHA256, j.DownloadURL = v.File.Name, v.File.Size, v.File.SHA256, base+v.Version
+			for _, f := range v.Files[1:] {
+				j.MoreFiles = append(j.MoreFiles, packageFileJSON{File: f.Name, Size: f.Size, SHA256: f.SHA256,
+					DownloadURL: base + v.Version + "?archivo=" + url.QueryEscape(f.Name)})
+			}
 		}
 		if !v.Trashed.IsZero() {
 			j.TrashedAt = &v.Trashed

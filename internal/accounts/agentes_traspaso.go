@@ -15,7 +15,9 @@ import (
 
 	"jighub/internal/audit"
 	"jighub/internal/authz"
+	"jighub/internal/idioma"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // Los frenos para que pedirlo no sirva para molestar. Hay además una sola petición sin contestar por agente.
@@ -26,14 +28,12 @@ const (
 )
 
 // AgentTransferGone es la respuesta a contestar o anular una petición que no está, sea o no de quien pregunta.
-const AgentTransferGone = "Esa petición ya no está pendiente."
-
-const agentTransferNobody = "No hay ninguna persona con ese nombre a la que puedas pedírselo."
+var AgentTransferGone = textos.OrgAErrRequestGone.En(idioma.ES)
 
 // personSession dice si c es una persona con su sesión, sin token.
 func personSession(c Caller) error {
 	if !c.Actor.IsHuman() || c.Actor.Token != nil {
-		return forbidden("Quién responde por un agente lo cambia una persona, con su sesión en la web.")
+		return errFijo(KindForbidden, textos.OrgAErrResponsibleWho)
 	}
 	return nil
 }
@@ -44,7 +44,7 @@ func (s *Service) ownAgent(ctx context.Context, c Caller, agent store.User) erro
 		return err
 	}
 	if agent.Kind != "agent" || agent.DeletedAt.Valid || agent.ResponsibleUserID == nil || *agent.ResponsibleUserID != c.Actor.ID {
-		return notFound(NoSuchAgent)
+		return errFijo(KindNotFound, textos.OrgAErrNoAgent)
 	}
 	return s.must(ctx, c, authz.AgentManage, authz.AgentRes(agent), nil, "agent", agent.Handle)
 }
@@ -57,22 +57,22 @@ func (s *Service) RequestAgentTransfer(ctx context.Context, c Caller, agent stor
 		return out, to, err
 	}
 	if agent.DisabledAt.Valid {
-		return out, to, conflict("@%s está desactivado: reactívalo antes de traspasarlo.", agent.Handle)
+		return out, to, errCon1(KindConflict, textos.OrgAErrReactivateToMove, agent.Handle)
 	}
 	to, err := s.q.GetUserByHandle(ctx, strings.ToLower(strings.TrimPrefix(strings.TrimSpace(handle), "@")))
 	if errors.Is(err, pgx.ErrNoRows) || err == nil && (to.Kind != "person" || to.DisabledAt.Valid || to.DeletedAt.Valid || to.QuarantinedAt.Valid) {
-		return out, store.User{}, notFound(agentTransferNobody)
+		return out, store.User{}, errFijo(KindNotFound, textos.OrgAErrNobodyToAsk)
 	}
 	if err != nil {
 		return out, to, err
 	}
 	if to.ID == c.Actor.ID {
-		return out, to, invalid("Ya respondes tú por @%s.", agent.Handle)
+		return out, to, errCon1(KindInvalid, textos.OrgAErrAlreadyYours, agent.Handle)
 	}
 	if mine, err := s.q.HasBlockedInviter(ctx, store.HasBlockedInviterParams{Blocker: c.Actor.ID, Inviter: to.ID}); err != nil {
 		return out, to, err
 	} else if mine {
-		return out, to, conflict("Tienes bloqueada a esa cuenta: desbloquéala antes de pedírselo.")
+		return out, to, errFijo(KindConflict, textos.OrgAErrBlockedAccount)
 	}
 	ctx = cutEverywhere(ctx)
 	err = s.tx(ctx, nil, func(q *store.Queries) error {
@@ -85,12 +85,12 @@ func (s *Service) RequestAgentTransfer(ctx context.Context, c Caller, agent stor
 		if n, err := q.CountAgentTransfersSent(ctx, store.CountAgentTransfersSentParams{FromUser: c.Actor.ID, Since: ts(s.now().Add(-24 * time.Hour))}); err != nil {
 			return err
 		} else if n >= MaxAgentTransfersPerDay {
-			return conflict("Llegaste al máximo de %d peticiones de traspaso de agentes en 24 horas.", MaxAgentTransfersPerDay)
+			return errCon1(KindConflict, textos.OrgAErrTransfersPerDay, MaxAgentTransfersPerDay)
 		}
 		if n, err := q.CountAgentTransfersTo(ctx, to.ID); err != nil {
 			return err
 		} else if n >= MaxPendingAgentTransfersTo {
-			return conflict("Esa persona tiene demasiadas peticiones sin contestar. Vuelve a intentarlo más adelante.")
+			return errFijo(KindConflict, textos.OrgAErrTooManyTransfers)
 		}
 		var err error
 		if out, err = q.CreateAgentTransfer(ctx, store.CreateAgentTransferParams{AgentID: agent.ID, FromUser: c.Actor.ID, ToUser: to.ID,
@@ -101,7 +101,7 @@ func (s *Service) RequestAgentTransfer(ctx context.Context, c Caller, agent stor
 			Detail: map[string]any{"a": to.Handle}}.By(c.Actor))
 	})
 	if isUnique(err) {
-		return out, to, conflict("Ya hay una petición sin contestar para @%s: anúlala antes de mandar otra.", agent.Handle)
+		return out, to, errCon1(KindConflict, textos.OrgAErrTransferPending, agent.Handle)
 	}
 	return out, to, err
 }
@@ -114,7 +114,7 @@ func (s *Service) CancelAgentTransfer(ctx context.Context, c Caller, agent store
 	return s.tx(ctx, nil, func(q *store.Queries) error {
 		p, err := q.GetPendingAgentTransfer(ctx, agent.ID)
 		if errors.Is(err, pgx.ErrNoRows) {
-			return notFound(AgentTransferGone)
+			return errFijo(KindNotFound, textos.OrgAErrRequestGone)
 		}
 		if err != nil {
 			return err
@@ -122,7 +122,7 @@ func (s *Service) CancelAgentTransfer(ctx context.Context, c Caller, agent store
 		if n, err := q.CloseAgentTransfer(ctx, store.CloseAgentTransferParams{ID: p.ID, Outcome: "cancelled"}); err != nil {
 			return err
 		} else if n == 0 {
-			return notFound(AgentTransferGone)
+			return errFijo(KindNotFound, textos.OrgAErrRequestGone)
 		}
 		return audit.Write(ctx, q, audit.Event{Action: audit.AgentTransferCancelled, ResourceKind: "agent", ResourceID: agent.Handle, IP: c.IP,
 			Detail: map[string]any{"a": p.ToHandle}}.By(c.Actor))
@@ -132,7 +132,7 @@ func (s *Service) CancelAgentTransfer(ctx context.Context, c Caller, agent store
 // incomingAgent lee la petición id dirigida a c; a quien no, se le responde como si no existiera.
 func incomingAgent(ctx context.Context, q *store.Queries, c Caller, id uuid.UUID) (store.AgentTransfer, store.User, error) {
 	var agent store.User
-	gone := notFound(AgentTransferGone)
+	gone := errFijo(KindNotFound, textos.OrgAErrRequestGone)
 	t, err := q.GetAgentTransferTo(ctx, store.GetAgentTransferToParams{ID: id, ToUser: c.Actor.ID})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return t, agent, gone
@@ -168,7 +168,7 @@ func (s *Service) AcceptAgentTransfer(ctx context.Context, c Caller, id uuid.UUI
 	if err != nil {
 		return store.User{}, previous, err
 	}
-	const reason = "el agente cambió de responsable"
+	const reason = "el agente cambió de responsable" // idioma: no, motivo que se guarda
 	var cut CutDone
 	err = s.tx(ctx, nil, func(q *store.Queries) error {
 		if err := lockOut(ctx, q, agent.ID); err != nil {
@@ -189,7 +189,7 @@ func (s *Service) AcceptAgentTransfer(ctx context.Context, c Caller, id uuid.UUI
 		if ok, err := Active(ctx, q, t.FromUser); err != nil {
 			return err
 		} else if !ok {
-			return notFound(AgentTransferGone)
+			return errFijo(KindNotFound, textos.OrgAErrRequestGone)
 		}
 		if err := s.agentRoom(ctx, q, c, c.Actor.ID, cur.ID); err != nil {
 			return err
@@ -197,7 +197,7 @@ func (s *Service) AcceptAgentTransfer(ctx context.Context, c Caller, id uuid.UUI
 		if n, err := q.CloseAgentTransfer(ctx, store.CloseAgentTransferParams{ID: id, Outcome: "accepted"}); err != nil {
 			return err
 		} else if n == 0 {
-			return notFound(AgentTransferGone)
+			return errFijo(KindNotFound, textos.OrgAErrRequestGone)
 		}
 		by := c.Actor.ID
 		if cut, err = RevokeAccess(ctx, q, Cut{User: cur.ID, By: &by, Reason: reason}); err != nil {
@@ -223,7 +223,7 @@ func (s *Service) AcceptAgentTransfer(ctx context.Context, c Caller, id uuid.UUI
 		if n, err := q.SetAgentResponsibleUser(ctx, store.SetAgentResponsibleUserParams{ID: cur.ID, Person: by, Previous: t.FromUser}); err != nil {
 			return err
 		} else if n == 0 {
-			return notFound(AgentTransferGone)
+			return errFijo(KindNotFound, textos.OrgAErrRequestGone)
 		}
 		if previous, err = q.GetUser(ctx, t.FromUser); err != nil {
 			return err
@@ -257,7 +257,7 @@ func (s *Service) RejectAgentTransfer(ctx context.Context, c Caller, id uuid.UUI
 		if n, err := q.CloseAgentTransfer(ctx, store.CloseAgentTransferParams{ID: id, Outcome: "rejected"}); err != nil {
 			return err
 		} else if n == 0 {
-			return notFound(AgentTransferGone)
+			return errFijo(KindNotFound, textos.OrgAErrRequestGone)
 		}
 		return audit.Write(ctx, q, audit.Event{Action: audit.AgentTransferRejected, ResourceKind: "agent", ResourceID: agent.Handle, IP: c.IP}.By(c.Actor))
 	})

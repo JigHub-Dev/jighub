@@ -21,10 +21,12 @@ import (
 	"jighub/internal/claves"
 	"jighub/internal/codesearch"
 	"jighub/internal/diferido"
+	"jighub/internal/idioma"
 	"jighub/internal/jigd"
 	"jighub/internal/notify"
 	"jighub/internal/rls"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/tope"
 	"jighub/internal/trunks"
 )
@@ -48,13 +50,26 @@ const (
 )
 
 var (
-	ErrLimit = errors.New("llegaste al tope de " + strconv.Itoa(MaxPerUser) + " búsquedas guardadas: quita alguna antes de guardar otra")
+	ErrLimit = errors.New(textos.CodigoBuscaSavedLimit.T(idioma.Con(context.Background(), string(idioma.ES)), MaxPerUser))
 	// ErrFull es el tope total. No dice cuántas hay: quien pide puede no ver algunas.
-	ErrFull     = errors.New("no se puede guardar: esta cuenta no admite más de " + strconv.Itoa(MaxTotalPerUser) + " búsquedas guardadas entre todos sus proyectos; quita alguna")
-	ErrNotFound = errors.New("esa búsqueda guardada no existe")
-	ErrPerson   = errors.New("las búsquedas guardadas son de personas")
-	ErrToken    = errors.New("con este token no se puede guardar una búsqueda: usa uno personal que siga vigente")
+	ErrFull     = errors.New(textos.CodigoBuscaSavedFull.T(idioma.Con(context.Background(), string(idioma.ES)), MaxTotalPerUser))
+	ErrNotFound = idioma.NuevoError(textos.CodigoBuscaSavedMissing)
+	ErrPerson   = idioma.NuevoError(textos.CodigoBuscaSavedPeople)
+	ErrToken    = idioma.NuevoError(textos.CodigoBuscaSavedToken)
 )
+
+// Mensaje es lo que la web enseña de un error de las búsquedas guardadas o de su consulta, en el idioma de ctx.
+func Mensaje(ctx context.Context, err error) string {
+	switch {
+	case errors.Is(err, ErrLimit):
+		return textos.CodigoBuscaSavedLimit.T(ctx, MaxPerUser)
+	case errors.Is(err, ErrFull):
+		return textos.CodigoBuscaSavedFull.T(ctx, MaxTotalPerUser)
+	case errors.Is(err, ErrGoal):
+		return textos.CodigoBuscaGoalRange.T(ctx, MaxGoal)
+	}
+	return codesearch.Mensaje(ctx, err)
+}
 
 // Search es una búsqueda guardada.
 type Search struct {
@@ -128,11 +143,11 @@ func parse(ctx context.Context, in Search) (parsed, error) {
 	}
 	switch {
 	case len(in.Query) > 2*codesearch.MaxPattern || !utf8.ValidString(in.Query) || strings.ContainsRune(in.Query, 0):
-		return parsed{}, &codesearch.QueryError{Reason: "La consulta es demasiado larga o tiene caracteres que no valen."}
+		return parsed{}, codesearch.NuevoQueryError(textos.CodigoBuscaBadChars.T, idioma.Texto{})
 	case filt.TooBig:
-		return parsed{}, &codesearch.QueryError{Reason: "Son demasiados filtros o comodines."}
+		return parsed{}, codesearch.NuevoQueryError(textos.CodigoBuscaTooManyFilters.T, idioma.Texto{})
 	case strings.TrimSpace(pat) == "":
-		return parsed{}, &codesearch.QueryError{Reason: "Falta el texto que buscar."}
+		return parsed{}, codesearch.NuevoQueryError(textos.CodigoBuscaNoText.T, idioma.Texto{})
 	}
 	m, err := codesearch.CompileFor(ctx, codesearch.Options{Pattern: pat, Regex: in.Regex, CaseSensitive: in.Case, Word: in.Word})
 	if err != nil {
@@ -144,11 +159,11 @@ func parse(ctx context.Context, in Search) (parsed, error) {
 	if trunk != "" {
 		switch {
 		case trunks.ValidTrunkName(trunk) != nil:
-			return parsed{}, &codesearch.QueryError{Reason: "Ese nombre de tronco no vale.", Hint: "Por ejemplo tronco:v1."}
+			return parsed{}, codesearch.NuevoQueryError(textos.CodigoBuscaBadTrunkName.T, textos.CodigoBuscaTrunkOnly)
 		case !strings.Contains(rng.Project, "/"):
-			return parsed{}, &codesearch.QueryError{Reason: "tronco: va con un proyecto.", Hint: "Por ejemplo proyecto:acme/web tronco:v1."}
+			return parsed{}, codesearch.NuevoQueryError(textos.CodigoBuscaTrunkProject.T, textos.CodigoBuscaTrunkExample)
 		case filt.ByAuthor():
-			return parsed{}, &codesearch.QueryError{Reason: "Una búsqueda guardada de otro tronco no admite agente:.", Hint: "Quita el filtro o guárdala sobre principal."}
+			return parsed{}, codesearch.NuevoQueryError(textos.CodigoBuscaTrunkNoAgent.T, textos.CodigoBuscaRemoveFilter)
 		}
 	}
 	return parsed{trunk: trunk, rng: rng, m: m, filt: filt}, nil
@@ -218,7 +233,7 @@ func (s *Service) Add(ctx context.Context, user uuid.UUID, in Search) (Search, e
 	})
 	if err == nil && reopened {
 		// Lo que entró mientras estaba apagada no se avisa de golpe: se vuelve a apuntar lo que hay.
-		_, err = s.pool.Exec(rls.Maintenance(ctx, "búsquedas guardadas: al volver a encender una se olvida lo apuntado"),
+		_, err = s.pool.Exec(rls.Maintenance(ctx, "búsquedas guardadas: al volver a encender una se olvida lo apuntado"), // idioma: no
 			`DELETE FROM code_search_state WHERE search_id = $1`, in.ID)
 	}
 	return in, err
@@ -573,7 +588,7 @@ func (s *Service) notify(ctx context.Context, d due, t codesearch.Target, tx uin
 	if to > from {
 		title = RiseTitle(in, t.Org, t.Project.Slug, tx, from, to)
 	}
-	subject := "búsqueda " + d.ID.String()
+	subject := "búsqueda " + d.ID.String() // idioma: no
 	_, err := s.q.BumpRecentNotification(ctx, store.BumpRecentNotificationParams{
 		UserID: d.User, ProjectID: &t.Project.ID, Kind: string(notify.KindSearch), Subject: subject, Title: title, Href: href, Detail: []byte("{}"),
 	})
@@ -597,7 +612,7 @@ func shortTitle(in Search) string {
 
 // RiseTitle es el título del aviso de que una búsqueda con meta subió.
 func RiseTitle(in Search, org, project string, tx uint64, from, to int) string {
-	return "«" + shortTitle(in) + "» sube de " + strconv.Itoa(from) + " a " + strconv.Itoa(to) + " líneas en " + org + "/" + project +
+	return "«" + shortTitle(in) + "» sube de " + strconv.Itoa(from) + " a " + strconv.Itoa(to) + " líneas en " + org + "/" + project + // idioma: no
 		" (@" + strconv.FormatUint(tx, 10) + ")"
 }
 
@@ -605,11 +620,11 @@ func RiseTitle(in Search, org, project string, tx uint64, from, to int) string {
 func Notice(in Search, org, project string, tx uint64, fresh int) (title, href string) {
 	shown := shortTitle(in)
 	n := "@" + strconv.FormatUint(tx, 10)
-	what := "Aparece «" + shown + "»"
+	what := "Aparece «" + shown + "»" // idioma: no
 	if fresh > 1 {
-		what = "«" + shown + "»: " + strconv.Itoa(fresh) + " líneas nuevas"
+		what = "«" + shown + "»: " + strconv.Itoa(fresh) + " líneas nuevas" // idioma: no
 	}
-	title = what + " en " + org + "/" + project + " (" + n + ")"
+	title = what + " en " + org + "/" + project + " (" + n + ")" // idioma: no
 	if in.Title() != in.Query {
 		return title, "/ajustes/busquedas"
 	}

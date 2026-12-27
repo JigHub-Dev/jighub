@@ -29,17 +29,44 @@ WHERE (y.aliases, y.summary, y.severity, y.ranges, y.versions, y.modified)
 ON CONFLICT (ecosystem, name, id) DO UPDATE SET aliases = EXCLUDED.aliases, summary = EXCLUDED.summary, severity = EXCLUDED.severity,
     ranges = EXCLUDED.ranges, versions = EXCLUDED.versions, modified = EXCLUDED.modified;
 
--- name: DeleteOSVStale :exec
--- Quita del ecosistema lo que la descarga ya no trae: names e ids, a la par, son todo lo que trae.
+-- name: ListOSVKeys :many
+-- Las claves guardadas de un ecosistema, por páginas y en el orden de su índice: tras (after_name, after_id).
+SELECT name, id FROM osv_affected
+WHERE ecosystem = @ecosystem AND (name, id) > (@after_name::text, @after_id::text)
+ORDER BY name, id
+LIMIT @page;
+
+-- name: DeleteOSVKeys :exec
+-- names e ids van a la par.
 DELETE FROM osv_affected o
-WHERE o.ecosystem = @ecosystem::text
-  AND NOT EXISTS (
-    SELECT 1 FROM (SELECT unnest(@names::text[]) AS name, unnest(@ids::text[]) AS id) k WHERE k.name = o.name AND k.id = o.id
-  );
+USING (SELECT unnest(@names::text[]) AS name, unnest(@ids::text[]) AS id) k
+WHERE o.ecosystem = @ecosystem::text AND o.name = k.name AND o.id = k.id;
+
+-- name: SetOSVFailure :exec
+-- El último intento fallido de un ecosistema, para la administración. Se borra cuando se pone al día o ya no lo usa nadie.
+INSERT INTO instance_settings (key, value) VALUES ('osv_fallo:' || @ecosystem::text, @error::text)
+ON CONFLICT (key) DO UPDATE SET value = excluded.value, updated_at = now();
+
+-- name: DeleteOSVFailure :exec
+DELETE FROM instance_settings WHERE key = 'osv_fallo:' || @ecosystem::text;
+
+-- name: ListOSVFailures :many
+SELECT substr(key, length('osv_fallo:') + 1)::text AS ecosystem, value AS error, updated_at
+FROM instance_settings WHERE starts_with(key, 'osv_fallo:') ORDER BY key;
 
 -- name: SetOSVSync :exec
 INSERT INTO osv_sync (ecosystem, synced_at, entries, bytes) VALUES (@ecosystem, now(), @entries, @bytes)
 ON CONFLICT (ecosystem) DO UPDATE SET synced_at = EXCLUDED.synced_at, entries = EXCLUDED.entries, bytes = EXCLUDED.bytes;
+
+-- name: ListOSVUsed :many
+-- Los ecosistemas que usa algún proyecto, según sus archivos de bloqueo. Cruza organizaciones: contexto de mantenimiento.
+SELECT DISTINCT ecosystem FROM deps_file WHERE packages > 0 AND ecosystem <> '';
+
+-- name: DeleteOSVEcosystem :exec
+DELETE FROM osv_affected WHERE ecosystem = @ecosystem;
+
+-- name: DeleteOSVSync :exec
+DELETE FROM osv_sync WHERE ecosystem = @ecosystem;
 
 -- name: ListOSVSync :many
 SELECT ecosystem, synced_at, entries, bytes FROM osv_sync ORDER BY ecosystem;

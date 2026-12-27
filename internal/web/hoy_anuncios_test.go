@@ -12,7 +12,7 @@ import (
 	"jighub/internal/store"
 )
 
-// «Hoy» y su correo llevan los anuncios de las organizaciones solo a quien pidió ese aviso y no silenció el proyecto.
+// El correo del resumen lleva los anuncios de las organizaciones solo a quien pidió ese aviso y no silenció el proyecto.
 func TestHoyLlevaLosAnunciosPedidos(t *testing.T) {
 	e := newEnv(t)
 	ctx := context.Background()
@@ -58,14 +58,5 @@ func TestHoyLlevaLosAnunciosPedidos(t *testing.T) {
 	}
 	if !strings.Contains(sent, "Anuncios de organizaciones que sigues") || !strings.Contains(sent, "equipo/jig #1") || strings.Contains(sent, "Gran novedad") {
 		t.Errorf("correo del resumen: %q", sent)
-	}
-
-	e.sessionFor(t, luis.ID)
-	expect(t, e.get(t, "/hoy"), 200, "Anuncios de organizaciones que sigues", "Gran novedad")
-	for _, u := range []store.User{mira, sam} {
-		e.sessionFor(t, u.ID)
-		if b := expect(t, e.get(t, "/hoy"), 200); strings.Contains(b, "Anuncios de organizaciones que sigues") {
-			t.Errorf("%s no lo pidió o silenció el proyecto: %.900s", u.Handle, b)
-		}
 	}
 }

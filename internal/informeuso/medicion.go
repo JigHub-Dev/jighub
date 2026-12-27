@@ -7,7 +7,6 @@ package informeuso
 import (
 	"context"
 	"encoding/csv"
-	"errors"
 	"io"
 	"strconv"
 	"time"
@@ -16,12 +15,14 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"jighub/internal/hojacsv"
+	"jighub/internal/idioma"
 	"jighub/internal/rls"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // ErrMes es el mes mal escrito o que aún no ha empezado.
-var ErrMes = errors.New("el mes se escribe AAAA-MM y no puede ser posterior al actual")
+var ErrMes = idioma.NuevoError(textos.OrgDMonthFormat)
 
 // Medicion es el uso de cada organización en un mes.
 type Medicion struct {
@@ -68,7 +69,7 @@ func ParseMes(s string, ahora time.Time) (time.Time, error) {
 // Medir toma la foto de hoy de cada organización que aún no la tiene y devuelve cuántas tomó. Repetirlo el mismo día no
 // cambia nada.
 func Medir(ctx context.Context, pool *pgxpool.Pool, ahora time.Time) (int, error) {
-	ctx = rls.Maintenance(ctx, "medición diaria de uso por organización")
+	ctx = rls.Maintenance(ctx, "medición diaria de uso por organización") // idioma: no
 	q := store.New(pool)
 	day := pgtype.Date{Time: diaUTC(ahora), Valid: true}
 	missing, err := q.CountOrgsWithoutUsageDay(ctx, day)
@@ -92,7 +93,7 @@ func Medir(ctx context.Context, pool *pgxpool.Pool, ahora time.Time) (int, error
 
 // Mes resume el mes que empieza en month (ParseMes). Salen las organizaciones con alguna foto o alguna ejecución en él.
 func Mes(ctx context.Context, pool *pgxpool.Pool, month, ahora time.Time) (Medicion, error) {
-	ctx = rls.Maintenance(ctx, "medición de uso del mes")
+	ctx = rls.Maintenance(ctx, "medición de uso del mes") // idioma: no
 	rows, err := store.New(pool).ListOrgUsageOfMonth(ctx, pgtype.Date{Time: month, Valid: true})
 	if err != nil {
 		return Medicion{}, err

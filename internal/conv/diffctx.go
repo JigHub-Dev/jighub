@@ -1,25 +1,28 @@
 package conv
 
 import (
-	"fmt"
 	"strconv"
 	"strings"
+
+	"jighub/internal/idioma"
+	"jighub/internal/textos"
 )
 
 // MaxRangeLines es cuántas líneas abarca como mucho un comentario sobre un rango.
 const MaxRangeLines = 200
 
 // rangeError es un rango que no vale: cuenta como ErrBadAnchor y dice por qué.
-type rangeError string
+type rangeError struct{ t idioma.Texto }
 
-func (e rangeError) Error() string { return string(e) }
-func (e rangeError) Unwrap() error { return ErrBadAnchor }
+func (e rangeError) Error() string       { return e.t.En(idioma.ES) }
+func (e rangeError) Texto() idioma.Texto { return e.t }
+func (e rangeError) Unwrap() error       { return ErrBadAnchor }
 
 var (
 	// ErrBadRange: las líneas pedidas no van seguidas en el diff, de un solo lado y en un mismo bloque.
-	ErrBadRange error = rangeError("el rango tiene que ser de líneas seguidas del diff, del mismo lado y del mismo bloque")
+	ErrBadRange error = rangeError{textos.IssuesDConvRango}
 	// ErrRangeTooLong: el rango pasa de MaxRangeLines.
-	ErrRangeTooLong error = rangeError(fmt.Sprintf("un comentario abarca %d líneas como máximo: elige un rango más corto", MaxRangeLines))
+	ErrRangeTooLong error = rangeError{counted(textos.IssuesDConvRangoLargo, MaxRangeLines)}
 )
 
 // RangeStart comprueba el inicio pedido de un rango que acaba en line. Devuelve 0 si es una sola línea (start sin poner o

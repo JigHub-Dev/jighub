@@ -13,7 +13,9 @@ import (
 
 	"jighub/internal/claves"
 	"jighub/internal/conv"
+	"jighub/internal/idioma"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // Los intentos de un issue de la cola (docs/diseno/COLA-DE-AGENTES.md): quien lo suelta deja qué intentó y por qué no salió, y
@@ -43,8 +45,8 @@ var (
 	ErrQueueTried     = errors.New("di en pocas palabras qué intentaste (hasta 500 caracteres): es lo que recibirá quien lo vuelva a tomar")
 	ErrQueueRemaining = errors.New("para dejar un relevo di qué falta, en pocas palabras (hasta 500 caracteres)")
 	ErrQueueWhere     = errors.New("di en qué carpeta o lote de jig ibas en menos de 200 caracteres")
-	ErrQueueExhausted = errors.New("agotó sus intentos: léelos y devuélvelo a la cola desde su ficha")
-	ErrNoAttempt      = errors.New("ese intento no existe o ya se borró lo que decía")
+	ErrQueueExhausted = idioma.NuevoError(textos.IssuesEColaAgotado)
+	ErrNoAttempt      = idioma.NuevoError(textos.IssuesESinIntento)
 )
 
 // Attempt es un intento que no terminó el issue.
@@ -67,35 +69,44 @@ type Attempt struct {
 }
 
 // TriedLabel presenta Tried: en un relevo es lo que se hizo, no un intento fallido.
-func (a Attempt) TriedLabel() string {
+func (a Attempt) TriedLabel() string { return a.TriedLabelIn(textos.IssuesEEspanol()) }
+
+// TriedLabelIn es TriedLabel en el idioma de ctx.
+func (a Attempt) TriedLabelIn(ctx context.Context) string {
 	if a.Relay || a.Remaining != "" {
-		return "Hizo"
+		return textos.IssuesEHizo.T(ctx)
 	}
-	return "Intentó"
+	return textos.IssuesEIntento.T(ctx)
 }
 
 // WhyLabel presenta Why.
-func (a Attempt) WhyLabel() string {
+func (a Attempt) WhyLabel() string { return a.WhyLabelIn(textos.IssuesEEspanol()) }
+
+// WhyLabelIn es WhyLabel en el idioma de ctx.
+func (a Attempt) WhyLabelIn(ctx context.Context) string {
 	if a.Relay {
-		return "Por qué lo dejó"
+		return textos.IssuesEPorQueLoDejo.T(ctx)
 	}
-	return "Por qué no salió"
+	return textos.IssuesEPorQueNoSalio.T(ctx)
 }
 
 // OutcomeLabel dice cómo acabó.
-func (a Attempt) OutcomeLabel() string {
+func (a Attempt) OutcomeLabel() string { return a.OutcomeLabelIn(textos.IssuesEEspanol()) }
+
+// OutcomeLabelIn es OutcomeLabel en el idioma de ctx.
+func (a Attempt) OutcomeLabelIn(ctx context.Context) string {
 	if a.Relay {
-		return "lo dejó de relevo"
+		return textos.IssuesERelevo.T(ctx)
 	}
 	switch a.Outcome {
 	case AttemptReleased:
-		return "lo soltó"
+		return textos.IssuesESolto.T(ctx)
 	case AttemptRemoved:
-		return "se lo retiró una persona"
+		return textos.IssuesERetirado.T(ctx)
 	case AttemptExpired:
-		return "caducó"
+		return textos.IssuesECaduco.T(ctx)
 	case AttemptReverted:
-		return "su cambio se revirtió"
+		return textos.IssuesERevertido.T(ctx)
 	}
 	return a.Outcome
 }
@@ -108,6 +119,11 @@ func attemptText(s string, max int, tooLong error) (string, bool, error) {
 		return "", false, tooLong
 	}
 	return redactCap(clean, max), hidden, nil
+}
+
+// AttemptsOf es Attempts para quien ya leyó el issue y ya devolvió a la cola lo caducado (ExpireIfDue).
+func (s *Service) AttemptsOf(ctx context.Context, p conv.Project, issue uuid.UUID) ([]Attempt, error) {
+	return attemptsOf(ctx, s.q, p.ID, issue)
 }
 
 // Attempts son los últimos intentos del issue, del más antiguo al más nuevo. Los permisos los decide quien llama.

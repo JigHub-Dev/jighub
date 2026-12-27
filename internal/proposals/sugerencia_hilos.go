@@ -15,6 +15,7 @@ import (
 	"jighub/internal/jigd"
 	"jighub/internal/md"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // suggestionPages son las tandas de hilos por línea que se miran (de la más nueva hacia atrás).
@@ -22,8 +23,8 @@ const suggestionPages = 4
 
 // Por qué no se aplica sobre un cambio del tronco.
 const (
-	SuggestionReviewHeld = "Este proyecto exige revisión: la sugerencia no entra sola al tronco. Ponla con una propuesta."
-	SuggestionOfAnother  = "Aquí no se puede aplicar la sugerencia de otra persona: a esta instalación le falta un permiso para anotar quién la escribió."
+	SuggestionReviewHeld = "Este proyecto exige revisión: la sugerencia no entra sola al tronco. Ponla con una propuesta."                                 // idioma: no (la API; la web usa SugerenciaExigeRevision)
+	SuggestionOfAnother  = "Aquí no se puede aplicar la sugerencia de otra persona: a esta instalación le falta un permiso para anotar quién la escribió." // idioma: no (la API; la web usa SugerenciaDeOtro)
 )
 
 // OpenSuggestion es un bloque ```suggestion de un hilo sin resolver.
@@ -74,7 +75,7 @@ func (s *Service) OpenSuggestions(ctx context.Context, sub conv.Subject, viewer 
 // SuggestionFrom busca el bloque que se quiere aplicar: el comentario tiene que abrir un hilo por línea de este sujeto, visible,
 // enviado y sin resolver, y su revisión (rev) ser la que se vio.
 func (s *Service) SuggestionFrom(ctx context.Context, sub conv.Subject, viewer, id uuid.UUID, block, rev int) (Suggestion, error) {
-	gone := fail("Esa sugerencia ya no está disponible: el hilo se resolvió, se borró o se ocultó.")
+	gone := diTexto(textos.RevisionTroncoSugerenciaNoDisponible)
 	t, err := s.conv.LoadThread(ctx, sub, conv.Viewer{UserID: &viewer}, id)
 	if err != nil {
 		return Suggestion{}, err
@@ -85,7 +86,7 @@ func (s *Service) SuggestionFrom(ctx context.Context, sub conv.Subject, viewer, 
 	root := t.Root
 	// Lo que se aplica es el texto que se vio: si el comentario se editó después, no.
 	if rev != root.Rev {
-		return Suggestion{}, fail("La sugerencia cambió desde que la viste: léela otra vez y, si te sigue pareciendo bien, aplícala.")
+		return Suggestion{}, diTexto(textos.RevisionTroncoSugerenciaCambio)
 	}
 	original, ok := conv.SuggestedText(root.Anchor)
 	blocks, err := md.SuggestionBlocks(ctx, []byte(root.Raw))
@@ -114,9 +115,9 @@ type SuggestionPick struct {
 func (s *Service) PickSuggestions(ctx context.Context, sub conv.Subject, viewer uuid.UUID, picks []SuggestionPick) ([]Suggestion, error) {
 	switch {
 	case len(picks) == 0:
-		return nil, fail("Marca al menos una sugerencia.")
+		return nil, diTexto(textos.RevisionTroncoSugerenciaNinguna)
 	case len(picks) > MaxSuggestions:
-		return nil, fail("De una vez se aplican hasta %d sugerencias.", MaxSuggestions)
+		return nil, diTexto1(textos.RevisionTroncoSugerenciasDemasiadas, MaxSuggestions)
 	}
 	var out []Suggestion
 	block := map[uuid.UUID]int{}
@@ -127,7 +128,7 @@ func (s *Service) PickSuggestions(ctx context.Context, sub conv.Subject, viewer 
 		}
 		if was, seen := block[sg.ID]; seen {
 			if was != pk.Block {
-				return nil, fail("De un comentario se aplica un bloque cada vez.")
+				return nil, diTexto(textos.RevisionTroncoSugerenciaUnBloque)
 			}
 			continue
 		}
@@ -155,9 +156,9 @@ func (s *Service) SuggestionDone(ctx context.Context, sub conv.Subject, actor co
 // AppliedNote es lo que queda escrito en cada hilo cuando se aplican n de una vez.
 func AppliedNote(where string, n int) string {
 	if n > 1 {
-		return fmt.Sprintf("Aplicada %s, junto con otras %d.", where, n-1)
+		return fmt.Sprintf("Aplicada %s, junto con otras %d.", where, n-1) // idioma: no (comentario que se guarda en el hilo)
 	}
-	return "Aplicada " + where + "."
+	return "Aplicada " + where + "." // idioma: no (comentario que se guarda en el hilo)
 }
 
 // ChangeSuggestionVeto dice por qué u no puede entrar esas sugerencias sobre un cambio del tronco; "" si nada de esto se lo

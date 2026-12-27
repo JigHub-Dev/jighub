@@ -57,9 +57,9 @@ const (
 
 var (
 	// ErrNotFound es la respuesta única para un agente que no existe y para uno del que quien pregunta no puede saber nada.
-	ErrNotFound = errors.New("No hay ningún agente con ese nombre a tu cargo.")
+	ErrNotFound = errors.New("No hay ningún agente con ese nombre a tu cargo.") // idioma: no
 	// ErrNoProject: el proyecto pedido no existe o quien pregunta no lo lee.
-	ErrNoProject = errors.New("Ese proyecto no existe o no lo puedes leer.")
+	ErrNoProject = errors.New("Ese proyecto no existe o no lo puedes leer.") // idioma: no
 )
 
 // BadFilter es un filtro mal escrito; su texto se enseña tal cual.
@@ -154,7 +154,7 @@ func Period(from, until, days string, now time.Time) (time.Time, time.Time, erro
 		}
 		t, err := time.Parse(time.RFC3339, s)
 		if err != nil {
-			return t, BadFilter("from y until son una fecha (AAAA-MM-DD) o un instante RFC 3339.")
+			return t, BadFilter("from y until son una fecha (AAAA-MM-DD) o un instante RFC 3339.") // idioma: no
 		}
 		return t, nil
 	}
@@ -173,7 +173,7 @@ func Period(from, until, days string, now time.Time) (time.Time, time.Time, erro
 	if days = strings.TrimSpace(days); days != "" {
 		n, err := strconv.Atoi(days)
 		if err != nil || n < 1 || n > MaxDays {
-			return f, u, BadFilter("days es un número entre 1 y " + strconv.Itoa(MaxDays) + ".")
+			return f, u, BadFilter("days es un número entre 1 y " + strconv.Itoa(MaxDays) + ".") // idioma: no
 		}
 		if f.IsZero() {
 			end := u
@@ -195,13 +195,13 @@ func (f *Filter) normalize(now time.Time) error {
 	}
 	switch {
 	case !f.Until.After(f.From):
-		return BadFilter("La fecha final debe ser posterior a la inicial.")
+		return BadFilter("La fecha final debe ser posterior a la inicial.") // idioma: no
 	case f.Until.Sub(f.From) > (MaxDays+1)*24*time.Hour:
-		return BadFilter("El periodo admite como mucho " + strconv.Itoa(MaxDays) + " días.")
+		return BadFilter("El periodo admite como mucho " + strconv.Itoa(MaxDays) + " días.") // idioma: no
 	}
 	f.Kind = strings.TrimSpace(f.Kind)
 	if f.Kind != "" && !slices.Contains(Kinds, f.Kind) {
-		return BadFilter("El tipo es uno de: " + strings.Join(Kinds, ", ") + ".")
+		return BadFilter("El tipo es uno de: " + strings.Join(Kinds, ", ") + ".") // idioma: no
 	}
 	f.Org = strings.ToLower(strings.TrimSpace(f.Org))
 	f.Project = strings.ToLower(strings.Trim(strings.TrimSpace(f.Project), "/"))
@@ -455,7 +455,7 @@ const events = `WITH ev AS (
 
 // commentedOn dice dónde se comentó, por tipo de sujeto de la conversación.
 var commentedOn = map[string]string{
-	"land": "en un cambio", "issue": "en un issue", "proposal": "en una propuesta", "discussion": "en una discusión", "wiki": "en la wiki",
+	"land": "en un cambio", "issue": "en un issue", "proposal": "en una propuesta", "discussion": "en una discusión", "wiki": "en la wiki", // idioma: no
 }
 
 // Read contesta qué hizo el agente handle en el periodo, para actor.
@@ -464,7 +464,7 @@ func (s *Service) Read(ctx context.Context, actor authz.Actor, handle string, f 
 	if err := f.normalize(time.Now()); err != nil {
 		return out, err
 	}
-	ctx = rls.Maintenance(ctx, "bitácora de un agente: cruza organizaciones; cada fuente se filtra por lo que lee quien pregunta")
+	ctx = rls.Maintenance(ctx, "bitácora de un agente: cruza organizaciones; cada fuente se filtra por lo que lee quien pregunta") // idioma: no
 	agent, err := s.q.GetUserByHandle(ctx, strings.ToLower(strings.TrimPrefix(strings.TrimSpace(handle), "@")))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return out, ErrNotFound

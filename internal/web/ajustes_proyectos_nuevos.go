@@ -14,10 +14,12 @@ import (
 	"jighub/internal/accounts"
 	"jighub/internal/audit"
 	"jighub/internal/authz"
+	"jighub/internal/idioma"
 	"jighub/internal/labels"
 	"jighub/internal/rls"
 	"jighub/internal/secciones"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 )
 
@@ -26,12 +28,12 @@ func init() {
 		g.HandleFunc("GET /orgs/{org}/proyectos-nuevos", s.acct(s.orgNewProjects))
 		g.HandleFunc("POST /orgs/{org}/proyectos-nuevos", s.acct(s.orgNewProjectsSave))
 	})
-	vbase.AuditLabels[audit.OrgNewProjectsChanged] = "Cambió los ajustes de los proyectos nuevos"
+	vbase.AuditLabels[audit.OrgNewProjectsChanged] = textos.ProyectoAjustesAuditNuevosAjustes.En(idioma.ES)
 }
 
 func (s *Server) renderOrgNewProjects(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller, org store.Organization, vm vbase.OrgNewProjectsVM, status int) {
 	role, _ := s.authz.OrgRole(r.Context(), c.Actor, org.ID)
-	vm.OrgVM = s.orgBase(w, r, u, c, org, role, "proyectos-nuevos", "Proyectos nuevos")
+	vm.OrgVM = s.orgBase(w, r, u, c, org, role, "proyectos-nuevos", textos.ProyectoAjustesNvoTitulo.T(r.Context()))
 	s.render(w, r, status, vbase.OrgNewProjectsPage(vm))
 }
 
@@ -43,7 +45,7 @@ func (s *Server) orgNewProjects(w http.ResponseWriter, r *http.Request, u store.
 	d, err := accounts.NewProjectDefaultsOfOrg(r.Context(), s.q, org.ID)
 	if err != nil {
 		s.logErr(r, err)
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer los ajustes", "No se cambió nada. Vuelve a cargar la página.")
+		s.fail(w, r, http.StatusInternalServerError, textos.ProyectoAjustesNvoNoLeidos.T(r.Context()), textos.ProyectoAjustesRegRecarga.T(r.Context()))
 		return
 	}
 	vm := vbase.OrgNewProjectsVM{Visibility: d.Visibility, Labels: labels.FormatSet(d.Labels), Off: d.SectionsOff}
@@ -64,17 +66,17 @@ func (s *Server) orgNewProjectsSave(w http.ResponseWriter, r *http.Request, u st
 	}
 	set, err := labels.ParseSet(vm.Labels)
 	if err != nil { // lo escrito se queda en el formulario
-		vm.Error = "No se guardó nada. Etiquetas, " + err.Error() + "."
+		vm.Error = textos.ProyectoAjustesNvoNoEtiquetas.T(r.Context(), textos.IssuesEMensaje(r.Context(), err))
 		s.renderOrgNewProjects(w, r, u, c, org, vm, http.StatusUnprocessableEntity)
 		return
 	}
 	err = s.accounts.SetNewProjectDefaults(r.Context(), c, org, accounts.NewProjectDefaults{Visibility: vm.Visibility, Labels: set, SectionsOff: vm.Off})
 	if err != nil && accounts.KindOf(err) == accounts.KindInvalid {
-		vm.Error = "No se guardó nada. " + err.Error()
+		vm.Error = textos.ProyectoAjustesNvoNoGuardado.T(r.Context(), idioma.Mensaje(r.Context(), err))
 		s.renderOrgNewProjects(w, r, u, c, org, vm, http.StatusUnprocessableEntity)
 		return
 	}
-	s.finish(w, r, "/orgs/"+org.Slug+"/proyectos-nuevos", err, "Guardado. Vale para los proyectos que se creen desde ahora.")
+	s.finish(w, r, "/orgs/"+org.Slug+"/proyectos-nuevos", err, textos.ProyectoAjustesNvoGuardado.T(r.Context()))
 }
 
 // ---------- lo que proponen los formularios de alta ----------

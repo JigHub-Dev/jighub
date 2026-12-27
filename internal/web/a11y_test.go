@@ -11,7 +11,7 @@ import (
 // Rutas de página completa que un usuario con sesión puede abrir en el entorno de prueba (proyecto equipo/jig con 3 cambios,
 // un issue, una discusión y una propuesta sembrados por siembraA11y). Cada una pasa por checkA11y.
 var paginasA11y = []string{
-	"/proyectos", "/", "/colecciones", "/para-empezar", "/para-empezar/proyectos", "/enviado", "/buscar?q=jig", "/para-mirar", "/avisos", "/u/ana", "/equipo",
+	"/proyectos", "/", "/colecciones", "/para-empezar", "/para-empezar/proyectos", "/enviado", "/buscar?q=jig", "/avisos", "/u/ana", "/equipo",
 	"/ajustes/perfil", "/ajustes/seguridad", "/ajustes/registro", "/ajustes/tokens", "/ajustes/agentes", "/ajustes/conectar", "/ajustes/avisos", "/ajustes/bloqueados", "/ajustes/datos", "/ajustes/borrar",
 	"/orgs", "/orgs/equipo/proyectos", "/orgs/equipo/miembros", "/orgs/equipo/equipos", "/orgs/equipo/agentes", "/orgs/equipo/auditoria", "/orgs/equipo/seguridad/scim", "/orgs/equipo/reglas", "/orgs/equipo/proyectos-nuevos", "/orgs/equipo/redes", "/orgs/equipo/referencias", "/orgs/equipo/roles",
 	"/u/ana/reportar", "/u/ana/listas",

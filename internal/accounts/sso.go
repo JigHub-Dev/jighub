@@ -3,7 +3,6 @@ package accounts
 import (
 	"context"
 	"errors"
-	"fmt"
 	"regexp"
 	"strings"
 	"time"
@@ -14,9 +13,11 @@ import (
 
 	"jighub/internal/audit"
 	"jighub/internal/authz"
+	"jighub/internal/idioma"
 	"jighub/internal/secretbox"
 	"jighub/internal/sso"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // Inicio de sesión único (SSO) por organización: conexiones OIDC (aquí; SAML en saml.go) y dominios. Solo dueños (authz.OrgSecurity). Cada
@@ -37,7 +38,7 @@ type SSODeps struct {
 
 func (s *Service) ssoDeps() (*SSODeps, error) {
 	if s.SSO == nil || s.SSO.Client == nil || s.SSO.DNS == nil || len(s.SSO.MasterKey) != 32 {
-		return nil, invalid("El inicio de sesión único no está disponible en esta instalación.")
+		return nil, errFijo(KindInvalid, textos.OrgESSONoDisponible)
 	}
 	return s.SSO, nil
 }
@@ -51,11 +52,11 @@ func (s *Service) SSOConfig(conn store.SsoConnection) (sso.Config, error) {
 		return sso.Config{}, err
 	}
 	if conn.Protocol != "oidc" {
-		return sso.Config{}, errors.New("la conexión no es OIDC")
+		return sso.Config{}, idioma.NuevoError(textos.OrgESSONoEsOIDC)
 	}
 	secret, err := secretbox.Open(d.MasterKey, ssoAAD(conn.ID), conn.ClientSecretSealed)
 	if err != nil {
-		return sso.Config{}, errors.New("no pude abrir el secreto de la conexión: ¿cambió la clave maestra de la instalación? Guárdalo de nuevo en Seguridad")
+		return sso.Config{}, idioma.NuevoError(textos.OrgESSOSinSecreto)
 	}
 	return sso.Config{Issuer: conn.Issuer, ClientID: conn.ClientID, ClientSecret: string(secret), GroupsClaim: conn.GroupsAttr}, nil
 }
@@ -98,7 +99,7 @@ func (s *Service) SSOState(ctx context.Context, c Caller, org store.Organization
 	}
 	cur, err := s.q.GetOrgBySlug(ctx, org.Slug)
 	if err != nil {
-		return SSOState{}, notFound("Esa organización no existe.")
+		return SSOState{}, errFijo(KindNotFound, textos.OrgCOrgNoExiste)
 	}
 	st := SSOState{Required: cur.RequireSso}
 	conn, err := s.q.GetSSOConnectionOfOrg(ctx, org.ID)
@@ -164,7 +165,7 @@ func ParseAMR(s string) ([]string, error) {
 	seen := map[string]bool{}
 	for _, f := range strings.FieldsFunc(strings.ToLower(s), func(r rune) bool { return r == ',' || r == ' ' || r == ';' || r == '\n' }) {
 		if !amrRe.MatchString(f) {
-			return nil, invalid("«%s» no es un valor de amr válido (por ejemplo mfa, hwk, otp).", f)
+			return nil, errCon1(KindInvalid, textos.OrgEAMRNoValido, f)
 		}
 		if !seen[f] {
 			seen[f] = true
@@ -172,7 +173,7 @@ func ParseAMR(s string) ([]string, error) {
 		}
 	}
 	if len(out) > 10 {
-		return nil, invalid("Son demasiados valores de amr.")
+		return nil, errFijo(KindInvalid, textos.OrgEAMRDemasiados)
 	}
 	return out, nil
 }
@@ -193,28 +194,28 @@ func (s *Service) SaveSSOConnection(ctx context.Context, c Caller, org store.Org
 	}
 	in.Name, in.Issuer, in.ClientID = strings.TrimSpace(in.Name), strings.TrimRight(strings.TrimSpace(in.Issuer), "/"), strings.TrimSpace(in.ClientID)
 	if in.Name == "" {
-		in.Name = "Inicio de sesión único"
+		in.Name = textos.OrgESSONombrePorOmision.T(ctx)
 	}
 	if len(in.Name) > 60 {
-		return store.SsoConnection{}, invalid("El nombre de la conexión admite hasta 60 caracteres.")
+		return store.SsoConnection{}, errFijo(KindInvalid, textos.OrgESSONombreHasta)
 	}
 	if err := d.Client.CheckIssuer(in.Issuer); err != nil {
 		return store.SsoConnection{}, invalid("%s", capitalize(err.Error())+".")
 	}
 	if in.ClientID == "" || len(in.ClientID) > 512 {
-		return store.SsoConnection{}, invalid("Escribe el identificador de cliente (client ID) que te dio el proveedor.")
+		return store.SsoConnection{}, errFijo(KindInvalid, textos.OrgESSOClientID)
 	}
 	if len(in.ClientSecret) > 4096 {
-		return store.SsoConnection{}, invalid("El secreto del cliente es demasiado largo.")
+		return store.SsoConnection{}, errFijo(KindInvalid, textos.OrgESSOSecretoLargo)
 	}
 	if !in.DefaultRole.Valid() || in.DefaultRole == authz.RoleOwner {
-		return store.SsoConnection{}, invalid("El rol del alta automática puede ser lector, contribuidor o mantenedor; un dueño lo nombra otro dueño.")
+		return store.SsoConnection{}, errFijo(KindInvalid, textos.OrgESSORolAlta)
 	}
 	if in.SessionHours == 0 {
 		in.SessionHours = 168
 	}
 	if in.SessionHours < 1 || in.SessionHours > 720 {
-		return store.SsoConnection{}, invalid("Una sesión SSO reciente dura entre 1 y 720 horas.")
+		return store.SsoConnection{}, errFijo(KindInvalid, textos.OrgESSOSesionHoras)
 	}
 	amr, err := ParseAMR(in.AcceptedAMR)
 	if err != nil {
@@ -237,7 +238,7 @@ func (s *Service) SaveSSOConnection(ctx context.Context, c Caller, org store.Org
 				return invalid("%s", capitalize(err.Error())+".")
 			}
 			if !contains(verified, dom) {
-				return invalid("El dominio %s no está verificado: verifícalo antes de admitirlo.", dom)
+				return errCon1(KindInvalid, textos.OrgESSODominioSinVerificar, dom)
 			}
 			if !contains(domains, dom) {
 				domains = append(domains, dom)
@@ -247,7 +248,7 @@ func (s *Service) SaveSSOConnection(ctx context.Context, c Caller, org store.Org
 		switch {
 		case errors.Is(err, pgx.ErrNoRows):
 			if in.ClientSecret == "" {
-				return invalid("Escribe el secreto del cliente (client secret) que te dio el proveedor.")
+				return errFijo(KindInvalid, textos.OrgESSOEscribeSecreto)
 			}
 			id := uuid.New()
 			sealed, err := secretbox.Seal(d.MasterKey, ssoAAD(id), []byte(in.ClientSecret))
@@ -271,16 +272,16 @@ func (s *Service) SaveSSOConnection(ctx context.Context, c Caller, org store.Org
 			return err
 		}
 		if cur.Protocol != "oidc" {
-			return invalid("Esta organización ya tiene una conexión SAML: bórrala para crear una OIDC.")
+			return errFijo(KindInvalid, textos.OrgESSOYaHaySAML)
 		}
 		if in.Issuer != cur.Issuer {
-			return invalid("El proveedor (issuer) no se cambia en una conexión: bórrala y crea otra. Las personas ya vinculadas tendrán que vincularse de nuevo.")
+			return errFijo(KindInvalid, textos.OrgESSOIssuerFijo)
 		}
 		sealed, tested := cur.ClientSecretSealed, cur.TestedAt
 		credsChanged := in.ClientID != cur.ClientID || in.ClientSecret != ""
 		if credsChanged {
 			if cur.State == "active" {
-				return invalid("Desactiva la conexión antes de cambiar el cliente o su secreto.")
+				return errFijo(KindInvalid, textos.OrgESSODesactivaAntes)
 			}
 			tested = pgtype.Timestamptz{}
 			// Quien cambia con qué se habla con el proveedor responde desde ahora por la conexión: si no es de la
@@ -297,7 +298,7 @@ func (s *Service) SaveSSOConnection(ctx context.Context, c Caller, org store.Org
 			}
 		}
 		if cur.State == "active" && len(domains) == 0 {
-			return invalid("Una conexión activa necesita al menos un dominio admitido.")
+			return errFijo(KindInvalid, textos.OrgESSOActivaSinDominio)
 		}
 		if conn, err = q.UpdateSSOConnection(ctx, store.UpdateSSOConnectionParams{ID: cur.ID, Name: in.Name, Issuer: cur.Issuer, ClientID: in.ClientID, ClientSecretSealed: sealed,
 			AllowedDomains: domains, DefaultRole: string(in.DefaultRole), JitEnabled: in.JIT, AcceptedAmr: nonNil(amr), SessionHours: int32(in.SessionHours), TestedAt: tested}); err != nil {
@@ -310,7 +311,7 @@ func (s *Service) SaveSSOConnection(ctx context.Context, c Caller, org store.Org
 			Detail: map[string]any{"cliente_cambiado": credsChanged, "secreto_cambiado": in.ClientSecret != "", "dominios": domains, "rol": conn.DefaultRole, "alta_automatica": conn.JitEnabled, "amr": amr}}.By(c.Actor))
 	})
 	if isUnique(err) {
-		return store.SsoConnection{}, conflict("Esta organización ya tiene una conexión SSO.")
+		return store.SsoConnection{}, errFijo(KindConflict, textos.OrgESSOYaHay)
 	}
 	return conn, err
 }
@@ -338,7 +339,9 @@ func (s *Service) ProbeSSO(ctx context.Context, c Caller, org store.Organization
 	s.au.Log(ctx, audit.Event{OrgID: &org.ID, Action: audit.SSOConnectionTested, ResourceKind: "sso_connection", ResourceID: org.Slug, IP: c.IP, Result: resultOf(perr),
 		Detail: map[string]any{"prueba": "descubrimiento", "emisor": issuer}}.By(c.Actor))
 	if perr != nil {
-		return disc, invalid("El proveedor no respondió como un OIDC válido: %v", perr)
+		return disc, errVisto(KindInvalid, func(ctx context.Context) string {
+			return textos.OrgESSOProveedorNoOIDC.T(ctx, idioma.Mensaje(ctx, perr))
+		})
 	}
 	return disc, nil
 }
@@ -361,7 +364,7 @@ func (s *Service) SSOTestPassed(ctx context.Context, c Caller, org store.Organiz
 	return s.tx(ctx, &org.ID, func(q *store.Queries) error {
 		conn, err := q.GetSSOConnection(ctx, connID)
 		if err != nil || conn.OrgID != org.ID {
-			return notFound("Esa conexión no existe.")
+			return errFijo(KindNotFound, textos.OrgESSOConexionNoExiste)
 		}
 		if err := q.MarkSSOConnectionTested(ctx, connID); err != nil {
 			return err
@@ -381,14 +384,14 @@ func (s *Service) ActivateSSO(ctx context.Context, c Caller, org store.Organizat
 			return nil
 		}
 		if !conn.TestedAt.Valid {
-			return invalid("Prueba la conexión antes de activarla: una entrada de prueba que salga bien.")
+			return errFijo(KindInvalid, textos.OrgESSOPruebaAntes)
 		}
 		allowed, err := activeDomains(ctx, q, conn)
 		if err != nil {
 			return err
 		}
 		if len(allowed) == 0 {
-			return invalid("Admite al menos un dominio verificado antes de activarla.")
+			return errFijo(KindInvalid, textos.OrgESSOAdmiteDominio)
 		}
 		if err := q.SetSSOConnectionState(ctx, store.SetSSOConnectionStateParams{ID: conn.ID, State: "active"}); err != nil {
 			return err
@@ -405,7 +408,7 @@ func (s *Service) DeactivateSSO(ctx context.Context, c Caller, org store.Organiz
 			return nil
 		}
 		if cur.RequireSso {
-			return invalid("Apaga «Exigir inicio de sesión único» antes de desactivar la conexión.")
+			return errFijo(KindInvalid, textos.OrgESSOApagaAntesDesactivar)
 		}
 		if err := q.SetSSOConnectionState(ctx, store.SetSSOConnectionStateParams{ID: conn.ID, State: "draft"}); err != nil {
 			return err
@@ -419,7 +422,7 @@ func (s *Service) DeactivateSSO(ctx context.Context, c Caller, org store.Organiz
 func (s *Service) DeleteSSO(ctx context.Context, c Caller, org store.Organization) error {
 	return s.ssoState(ctx, c, org, func(q *store.Queries, conn store.SsoConnection, cur store.Organization) error {
 		if cur.RequireSso {
-			return invalid("Apaga «Exigir inicio de sesión único» antes de borrar la conexión.")
+			return errFijo(KindInvalid, textos.OrgESSOApagaAntesBorrar)
 		}
 		// Cada persona que pierde esa forma de entrar recibe su aviso de seguridad.
 		handles, err := q.ListHandlesWithIdentity(ctx, "sso:"+conn.ID.String())
@@ -462,7 +465,7 @@ func (s *Service) SetRequireSSO(ctx context.Context, c Caller, org store.Organiz
 	return s.tx(ctx, &org.ID, func(q *store.Queries) error {
 		cur, err := q.GetOrgBySlug(ctx, org.Slug)
 		if err != nil {
-			return notFound("Esa organización no existe.")
+			return errFijo(KindNotFound, textos.OrgCOrgNoExiste)
 		}
 		if cur.RequireSso == on {
 			return nil
@@ -470,10 +473,10 @@ func (s *Service) SetRequireSSO(ctx context.Context, c Caller, org store.Organiz
 		if on {
 			conn, err := q.GetSSOConnectionOfOrg(ctx, org.ID)
 			if err != nil || conn.State != "active" {
-				return invalid("Activa la conexión antes de exigir el inicio de sesión único.")
+				return errFijo(KindInvalid, textos.OrgESSOActivaAntesExigir)
 			}
 			if _, merr := q.GetOrgMemberRole(ctx, store.GetOrgMemberRoleParams{OrgID: org.ID, UserID: c.Actor.ID}); merr == nil && !has {
-				return invalid("Para exigirlo tienes que haber entrado tú con SSO: abre «Entrar con SSO» desde esta pantalla y vuelve.")
+				return errFijo(KindInvalid, textos.OrgESSOEntraConSSO)
 			}
 		}
 		if err := q.SetOrgRequireSSO(ctx, store.SetOrgRequireSSOParams{ID: org.ID, RequireSso: on}); err != nil {
@@ -509,11 +512,11 @@ func (s *Service) ssoState(ctx context.Context, c Caller, org store.Organization
 	return s.tx(ctx, &org.ID, func(q *store.Queries) error {
 		cur, err := q.GetOrgBySlug(ctx, org.Slug)
 		if err != nil {
-			return notFound("Esa organización no existe.")
+			return errFijo(KindNotFound, textos.OrgCOrgNoExiste)
 		}
 		conn, err := q.GetSSOConnectionOfOrg(ctx, org.ID)
 		if errors.Is(err, pgx.ErrNoRows) {
-			return notFound("Esta organización todavía no tiene una conexión SSO.")
+			return errFijo(KindNotFound, textos.OrgESSOSinConexion)
 		}
 		if err != nil {
 			return err
@@ -567,7 +570,7 @@ func (s *Service) AddOrgDomain(ctx context.Context, c Caller, org store.Organiza
 		if n, err := q.ListOrgDomains(ctx, org.ID); err != nil {
 			return err
 		} else if len(n) >= 20 {
-			return invalid("Una organización admite hasta 20 dominios.")
+			return errFijo(KindInvalid, textos.OrgESSOMaxDominios)
 		}
 		if d, err = q.CreateOrgDomain(ctx, store.CreateOrgDomainParams{OrgID: org.ID, Domain: domain, Token: sso.NewToken(), CreatedBy: &c.Actor.ID}); err != nil {
 			return err
@@ -575,7 +578,7 @@ func (s *Service) AddOrgDomain(ctx context.Context, c Caller, org store.Organiza
 		return audit.Write(ctx, q, audit.Event{OrgID: &org.ID, Action: audit.SSODomainAdded, ResourceKind: "org_domain", ResourceID: domain, IP: c.IP}.By(c.Actor))
 	})
 	if isUnique(err) {
-		return store.OrgDomain{}, conflict("Ya reclamaste el dominio %s.", domain)
+		return store.OrgDomain{}, errCon1(KindConflict, textos.OrgESSOYaReclamado, domain)
 	}
 	return d, err
 }
@@ -595,7 +598,7 @@ func (s *Service) VerifyOrgDomain(ctx context.Context, c Caller, org store.Organ
 	}
 	d, err := s.q.GetOrgDomain(ctx, store.GetOrgDomainParams{ID: id, OrgID: org.ID})
 	if err != nil {
-		return false, notFound("Ese dominio no existe.")
+		return false, errFijo(KindNotFound, textos.OrgESSODominioNoExiste)
 	}
 	if d.VerifiedAt.Valid {
 		return true, nil
@@ -604,9 +607,9 @@ func (s *Service) VerifyOrgDomain(ctx context.Context, c Caller, org store.Organ
 	defer cancel()
 	ok, lerr := sso.CheckDomain(dctx, deps.DNS, d.Domain, d.Token)
 	if lerr != nil || !ok {
-		why := fmt.Sprintf("No vemos el registro TXT en %s todavía. El DNS puede tardar en propagarse.", sso.ChallengeHost(d.Domain))
+		why := textos.OrgESSOSinTXT.T(enEspanol, sso.ChallengeHost(d.Domain)) // se guarda en español; DomainCheckErrorIn lo traduce
 		if lerr != nil {
-			why = "No pudimos consultar el DNS de " + sso.ChallengeHost(d.Domain) + "."
+			why = textos.OrgESSODNSFallo.T(enEspanol, sso.ChallengeHost(d.Domain))
 		}
 		_ = s.q.RecordOrgDomainCheck(ctx, store.RecordOrgDomainCheckParams{ID: d.ID, LastCheckError: why})
 		return false, nil
@@ -622,7 +625,7 @@ func (s *Service) VerifyOrgDomain(ctx context.Context, c Caller, org store.Organ
 		return audit.Write(ctx, q, audit.Event{OrgID: &org.ID, Action: audit.SSODomainVerified, ResourceKind: "org_domain", ResourceID: d.Domain, IP: c.IP}.By(c.Actor))
 	})
 	if isUnique(err) {
-		return false, conflict("Otra organización ya verificó %s. Si el dominio es tuyo, escríbele a quien administra esta instalación.", d.Domain)
+		return false, errCon1(KindConflict, textos.OrgESSODominioDeOtra, d.Domain)
 	}
 	return err == nil, err
 }
@@ -639,12 +642,12 @@ func (s *Service) RemoveOrgDomain(ctx context.Context, c Caller, org store.Organ
 	return s.tx(ctx, &org.ID, func(q *store.Queries) error {
 		d, err := q.GetOrgDomain(ctx, store.GetOrgDomainParams{ID: id, OrgID: org.ID})
 		if err != nil {
-			return notFound("Ese dominio no existe.")
+			return errFijo(KindNotFound, textos.OrgESSODominioNoExiste)
 		}
 		if conn, err := q.GetSSOConnectionOfOrg(ctx, org.ID); err == nil && contains(conn.AllowedDomains, d.Domain) {
 			if conn.State == "active" {
 				if left, _ := activeDomains(ctx, q, conn); len(left) <= 1 && contains(left, d.Domain) {
-					return invalid("Es el último dominio de una conexión activa: desactiva la conexión antes de quitarlo.")
+					return errFijo(KindInvalid, textos.OrgESSOUltimoDeConexion)
 				}
 			}
 			if err := q.RemoveDomainFromSSOConnection(ctx, store.RemoveDomainFromSSOConnectionParams{OrgID: org.ID, Column2: d.Domain}); err != nil {
@@ -666,10 +669,10 @@ func (s *Service) RemoveOrgDomain(ctx context.Context, c Caller, org store.Organ
 					return err
 				}
 				if len(left) <= 1 && on {
-					return invalid("Es el último dominio verificado y los miembros están limitados a tus dominios: apaga antes esa regla.")
+					return errFijo(KindInvalid, textos.OrgESSOUltimoConLimite)
 				}
 				if len(left) <= 1 { // sin ninguno, no saldría ningún aviso por correo
-					return invalid("Es el último dominio verificado y los avisos por correo solo salen a tus dominios: apaga antes esa regla.")
+					return errFijo(KindInvalid, textos.OrgESSOUltimoConAvisos)
 				}
 			}
 		}
@@ -702,4 +705,18 @@ func capitalize(s string) string {
 		return s
 	}
 	return strings.ToUpper(s[:1]) + s[1:]
+}
+
+// DomainCheckErrorIn es lo guardado de la última comprobación de un dominio, en el idioma de ctx; lo que no conoce vuelve
+// como está.
+func DomainCheckErrorIn(ctx context.Context, stored string) string {
+	for _, t := range []idioma.Con1[string]{textos.OrgESSOSinTXT, textos.OrgESSODNSFallo} {
+		before, after, _ := strings.Cut(t.T(enEspanol, "\x00"), "\x00")
+		if rest, ok := strings.CutPrefix(stored, before); ok {
+			if host, ok := strings.CutSuffix(rest, after); ok {
+				return t.T(ctx, host)
+			}
+		}
+	}
+	return stored
 }

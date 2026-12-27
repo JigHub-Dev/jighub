@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"jighub/internal/authz"
+	"jighub/internal/idioma"
 	"jighub/internal/listo"
 )
 
@@ -53,7 +54,7 @@ func (a *API) swarmReady(w http.ResponseWriter, r *http.Request, c caller) {
 		return
 	}
 	sources := listo.Sources{Sources: a.swarmSources(), Freeze: a.freeze, MailOn: a.mailOn}
-	rep, err := sources.Load(ctx, c.actor, p, cp, "/"+org.Slug+"/"+p.Slug, hours)
+	rep, err := sources.Load(idioma.Con(ctx, "es"), c.actor, p, cp, "/"+org.Slug+"/"+p.Slug, hours)
 	if err != nil { // solo listo.ErrNotMember
 		a.membersOnly(w, c, "Si el enjambre está listo lo ven los miembros del proyecto.")
 		return

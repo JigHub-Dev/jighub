@@ -3,6 +3,7 @@ package vbase
 import (
 	"fmt"
 	"jighub/internal/automations"
+	"jighub/internal/textos"
 	"jighub/internal/web/ui"
 )
 
@@ -12,28 +13,28 @@ templ ScheduledView(vm ScheduledVM) {
 		<div class="pagina">
 			<header class="pagina-cab">
 				<div>
-					<h1>Trabajo programado</h1>
+					<h1>{ textos.EnjambreParteTrabajoProgramado.T(ctx) }</h1>
 					<p>
-						Lo que jighub crea solo cada día, semana o mes, a nombre de quien lo puso. Las horas son UTC.
-						<a href="/ayuda/issues-repetidos">Cómo funciona</a>.
+						{ textos.EnjambreParteProgramadoIntro.T(ctx) }
+						<a href="/ayuda/issues-repetidos">{ textos.EnjambreParteComoFunciona.T(ctx) }</a>.
 						if vm.Settings {
-							<a href={ templ.SafeURL(vm.Base + "/ajustes/issues-repetidos") }>Crear y cambiar</a>.
+							<a href={ templ.SafeURL(vm.Base + "/ajustes/issues-repetidos") }>{ textos.EnjambreParteCrearYCambiar.T(ctx) }</a>.
 						}
 					</p>
 				</div>
 			</header>
 			if len(vm.List) == 0 {
-				@ui.EmptyState("No hay nada programado", "Se crea en los ajustes del proyecto, por la API o con jh repeticion crear.", nil)
+				@ui.EmptyState(textos.EnjambreParteNadaProgramado.T(ctx), textos.EnjambreParteNadaProgramadoCuerpo.T(ctx), nil)
 			} else {
 				<div class="tabla-envoltura">
 					<table class="tabla">
 						<thead>
 							<tr>
-								<th scope="col">Qué</th>
-								<th scope="col">Cuándo</th>
-								<th scope="col">Última</th>
-								<th scope="col">Próxima</th>
-								<th scope="col">Acciones</th>
+								<th scope="col">{ textos.EnjambreParteColQue.T(ctx) }</th>
+								<th scope="col">{ textos.EnjambreParteColCuando.T(ctx) }</th>
+								<th scope="col">{ textos.EnjambreParteColUltima.T(ctx) }</th>
+								<th scope="col">{ textos.EnjambreParteColProxima.T(ctx) }</th>
+								<th scope="col">{ textos.EnjambreParteColAcciones.T(ctx) }</th>
 							</tr>
 						</thead>
 						<tbody>
@@ -52,41 +53,41 @@ templ scheduledRow(vm ScheduledVM, x automations.Recurring) {
 	<tr>
 		<th scope="row">
 			{ x.Title }
-			<p class="mut">{ scheduledWhat(x) }</p>
+			<p class="mut">{ scheduledWhat(ctx, x) }</p>
 			if x.Owner != "" {
-				<p class="mut">De { "@" + x.Owner }</p>
+				<p class="mut">{ textos.EnjambreParteDeQuien.T(ctx, "@" + x.Owner) }</p>
 			}
 		</th>
-		<td>{ Capitalize(x.Schedule()) }</td>
+		<td>{ Capitalize(x.ScheduleIn(ctx)) }</td>
 		<td>
 			if x.LastAt != nil && x.LastNumber > 0 {
 				<a href={ templ.SafeURL(fmt.Sprintf("%s/issues/%d", vm.Base, x.LastNumber)) }>#{ fmt.Sprint(x.LastNumber) }</a>
 				@ui.TimeEl(*x.LastAt)
 			} else {
-				<span class="mut">Todavía ninguna</span>
+				<span class="mut">{ textos.EnjambreParteTodaviaNinguna.T(ctx) }</span>
 			}
-			if note := x.SkipNote(); note != "" {
+			if note := x.SkipNoteIn(ctx); note != "" {
 				<p class="mut">{ note }</p>
 			}
 		</td>
 		<td>
 			switch  {
 				case !x.Enabled && x.Reason != "":
-					@ui.Pill("aviso", "Apagado solo")
-					<p class="mut">{ automations.ReasonText(x.Reason) }</p>
+					@ui.Pill("aviso", textos.EnjambreParteApagadoSolo.T(ctx))
+					<p class="mut">{ automations.ReasonTextIn(ctx, x.Reason) }</p>
 				case !x.Enabled:
-					@ui.Pill("neutro", "Pausado")
+					@ui.Pill("neutro", textos.EnjambrePartePausado.T(ctx))
 				case x.Hold != "":
-					@ui.Pill("aviso", "Esperando")
-					<p class="mut">{ automations.HoldText(x.Hold) }</p>
+					@ui.Pill("aviso", textos.EnjambreParteEsperando.T(ctx))
+					<p class="mut">{ automations.HoldTextIn(ctx, x.Hold) }</p>
 				default:
-					{ recurringDate(x) }
+					{ recurringDate(ctx, x) }
 			}
 		</td>
 		<td>
 			if vm.CanLaunch(x) {
 				<form method="post" action={ templ.SafeURL(vm.Base + "/programado/" + x.ID.String() + "/lanzar") }>
-					@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Lanzar ahora", Type: "submit", Small: true, Attrs: templ.Attributes{"aria-label": "Lanzar ahora: " + x.Title + ", " + x.Schedule()}})
+					@ui.Button(ui.ButtonProps{Variant: "secundario", Label: textos.EnjambreParteLanzarAhora.T(ctx), Type: "submit", Small: true, Attrs: templ.Attributes{"aria-label": textos.EnjambreParteLanzarAhora.T(ctx) + ": " + x.Title + ", " + x.ScheduleIn(ctx)}})
 				</form>
 			}
 		</td>

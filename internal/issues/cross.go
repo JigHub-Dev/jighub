@@ -9,7 +9,9 @@ import (
 	"github.com/google/uuid"
 
 	"jighub/internal/conv"
+	"jighub/internal/idioma"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // Relaciones entre issues de proyectos distintos de la misma organización: «A bloquea a B» y «A es padre de B» (cross_tree.go)
@@ -39,12 +41,12 @@ const (
 )
 
 var (
-	ErrCrossRel      = errors.New("la relación con otro proyecto es blocked_by, blocks, parent o sub_issue")
-	ErrCrossSame     = errors.New("ese issue es de este proyecto: usa las relaciones de siempre")
-	ErrCrossOrg      = errors.New("solo se relacionan issues de la misma organización; a otra se la cita")
-	ErrCrossArchived = errors.New("un proyecto archivado no admite relaciones nuevas")
-	ErrCrossLimit    = errors.New("un issue admite hasta 50 relaciones con otros proyectos")
-	ErrCrossRelation = errors.New("no existe ese issue en ese proyecto, o no tienes acceso")
+	ErrCrossRel      = idioma.NuevoError(textos.IssuesECruzClase)
+	ErrCrossSame     = idioma.NuevoError(textos.IssuesECruzMismo)
+	ErrCrossOrg      = idioma.NuevoError(textos.IssuesECruzOrg)
+	ErrCrossArchived = idioma.NuevoError(textos.IssuesECruzArchivado)
+	ErrCrossLimit    = idioma.NuevoError(textos.IssuesECruzTope)
+	ErrCrossRelation = idioma.NuevoError(textos.IssuesECruzNoExiste)
 )
 
 // CrossRef es un issue de otro proyecto relacionado con uno.
@@ -127,6 +129,11 @@ func (s *Service) Cross(ctx context.Context, p conv.Project, number int) (CrossL
 	if err != nil {
 		return nil, err
 	}
+	return s.CrossOf(ctx, p, i)
+}
+
+// CrossOf es Cross para quien ya leyó el issue.
+func (s *Service) CrossOf(ctx context.Context, p conv.Project, i Issue) (CrossList, error) {
 	rows, err := s.q.ListCrossLinks(ctx, store.ListCrossLinksParams{IssueID: i.ID, OrgID: p.OrgID})
 	if err != nil {
 		return nil, err

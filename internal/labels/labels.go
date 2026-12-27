@@ -5,8 +5,6 @@ package labels
 
 import (
 	"context"
-	"errors"
-	"fmt"
 	"regexp"
 	"slices"
 	"sort"
@@ -20,20 +18,23 @@ import (
 
 	"jighub/internal/authz"
 	"jighub/internal/conv"
+	"jighub/internal/db"
+	"jighub/internal/idioma"
 	"jighub/internal/papelera"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // Errores que la web muestra tal cual.
 var (
-	ErrName     = errors.New("el nombre debe tener entre 1 y 50 caracteres y no puede llevar comillas, comas ni saltos de línea")
-	ErrColor    = errors.New("el color debe ser un valor hexadecimal de seis cifras, por ejemplo 2563eb")
-	ErrDesc     = errors.New("la descripción admite hasta 200 caracteres")
-	ErrTaken    = errors.New("ya hay una etiqueta con ese nombre")
-	ErrNotFound = errors.New("esa etiqueta no existe en este proyecto")
+	ErrName     = idioma.NuevoError(textos.IssuesEEtqNombre)
+	ErrColor    = idioma.NuevoError(textos.IssuesEEtqColor)
+	ErrDesc     = idioma.NuevoError(textos.IssuesEEtqDesc)
+	ErrTaken    = idioma.NuevoError(textos.IssuesEEtqRepetida)
+	ErrNotFound = idioma.NuevoError(textos.IssuesEEtqNoExiste)
 	// Lo que sigue siendo de quien mantiene aunque colaborar baste para crear, cambiar y borrar a la papelera.
-	ErrRename = errors.New("cambiar el nombre de una etiqueta es de quien mantiene el proyecto (rol Mantenedor y `project.settings`); puedes cambiar su color y su descripción")
-	ErrShadow = errors.New("ese nombre es de una etiqueta del juego de la organización: taparla en el proyecto es de quien lo mantiene (rol Mantenedor y `project.settings`); usa la heredada u otro nombre")
+	ErrRename = idioma.NuevoError(textos.IssuesEEtqRenombrar)
+	ErrShadow = idioma.NuevoError(textos.IssuesEEtqTapar)
 )
 
 // Shadows dice si una etiqueta nueva con ese nombre taparía a una heredada de la organización.
@@ -157,16 +158,20 @@ func ParseSet(text string) ([]Input, error) {
 		}
 		in, err := in.clean()
 		if err == nil && seen[strings.ToLower(in.Name)] {
-			err = fmt.Errorf("la etiqueta «%s» está repetida", in.Name)
+			name := in.Name
+			err = &textos.IssuesEDetalle{Frase: func(ctx context.Context) string { return textos.IssuesEEtqJuegoRepetida.T(ctx, name) }}
 		}
 		if err != nil {
-			return nil, fmt.Errorf("línea %d: %w", n+1, err)
+			cause, line := err, n+1
+			return nil, &textos.IssuesEDetalle{Causa: cause, Frase: func(ctx context.Context) string {
+				return textos.IssuesEEtqJuegoLinea.T(ctx, line, textos.IssuesEMensaje(ctx, cause))
+			}}
 		}
 		seen[strings.ToLower(in.Name)] = true
 		out = append(out, in)
 	}
 	if len(out) > MaxSet {
-		return nil, fmt.Errorf("el juego admite %d etiquetas como mucho", MaxSet)
+		return nil, &textos.IssuesEDetalle{Frase: func(ctx context.Context) string { return textos.IssuesEEtqJuegoTope.T(ctx, MaxSet) }}
 	}
 	return out, nil
 }
@@ -203,8 +208,14 @@ func IsFactory(name string) bool {
 	return false
 }
 
-// SeedOrg crea el juego por defecto de la organización la primera vez (una sola vez: si alguien borra todas, no vuelven).
+// SeedOrg crea el juego por defecto de la organización la primera vez (una sola vez: si alguien borra todas, no vuelven) y
+// completa el que se quedó a medias.
 func (s *Service) SeedOrg(ctx context.Context, orgID uuid.UUID) error {
+	if db.EsSoloLectura(ctx) { // una precarga no puede sembrar: si ya se sembró, no hace falta
+		if ya, err := s.q.OrgLabelsSeeded(ctx, orgID); err != nil || ya {
+			return err
+		}
+	}
 	in := store.SeedOrgLabelsParams{OrgID: orgID}
 	for _, d := range Default {
 		in.Names, in.Colors, in.Descriptions = append(in.Names, d.Name), append(in.Colors, d.Color), append(in.Descriptions, d.Desc)
@@ -212,42 +223,108 @@ func (s *Service) SeedOrg(ctx context.Context, orgID uuid.UUID) error {
 	return s.q.SeedOrgLabels(ctx, in)
 }
 
+// effective son las etiquetas que valen en el proyecto: las suyas (mine) y las de la organización que no redefine (inherited).
+func (s *Service) effective(ctx context.Context, p conv.Project) (mine, inherited []store.Label, err error) {
+	if err := s.SeedOrg(ctx, p.OrgID); err != nil {
+		return nil, nil, err
+	}
+	var org []store.Label
+	// Un proyecto que nació con el juego de su organización no hereda las de fábrica.
+	var own bool
+	if err := db.Juntas(ctx,
+		func(ctx context.Context) (err error) { org, err = s.q.ListOrgLabels(ctx, p.OrgID); return err },
+		func(ctx context.Context) (err error) { mine, err = s.q.ListProjectLabels(ctx, &p.ID); return err },
+		func(ctx context.Context) (err error) { own, err = s.q.ProjectHasOwnLabels(ctx, p.ID); return err },
+	); err != nil {
+		return nil, nil, err
+	}
+	taken := map[string]bool{}
+	for _, l := range mine {
+		taken[strings.ToLower(l.Name)] = true
+	}
+	for _, l := range org {
+		if !taken[strings.ToLower(l.Name)] && !(own && IsFactory(l.Name)) {
+			inherited = append(inherited, l)
+		}
+	}
+	return mine, inherited, nil
+}
+
+// IDs son las etiquetas de Effective por nombre en minúsculas, sin contar usos ni buscar nombres viejos: para quien solo las
+// va a poner. Contar los usos recorre todo lo etiquetado del proyecto, y quien etiqueta de uno en uno (importar) lo pagaría
+// una vez por elemento.
+func (s *Service) IDs(ctx context.Context, p conv.Project) (map[string]uuid.UUID, error) {
+	mine, inherited, err := s.effective(ctx, p)
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[string]uuid.UUID, len(mine)+len(inherited))
+	for _, l := range append(mine, inherited...) {
+		out[strings.ToLower(l.Name)] = l.ID
+	}
+	return out, nil
+}
+
+// Page son, para la página de un asunto, las etiquetas puestas y las que todavía se le pueden poner, en una sola consulta.
+// No trae los usos ni los nombres de antes: ahí no se pintan.
+func (s *Service) Page(ctx context.Context, p conv.Project, kind, key string) (on, available []Label, err error) {
+	in := store.PageLabelsParams{OrgID: p.OrgID, ProjectID: p.ID, SubjectKind: kind, SubjectKey: key}
+	for _, d := range Default {
+		in.Names = append(in.Names, d.Name)
+	}
+	rows, err := s.q.PageLabels(ctx, in)
+	if err != nil {
+		return nil, nil, err
+	}
+	// Sin ninguna fila no se sabe si está sembrada: se siembra, que sobre lo sembrado no hace nada.
+	if len(rows) == 0 || rows[0].NeedsSeed {
+		if err := s.SeedOrg(ctx, p.OrgID); err != nil {
+			return nil, nil, err
+		}
+		if rows, err = s.q.PageLabels(ctx, in); err != nil {
+			return nil, nil, err
+		}
+	}
+	mine := map[string]bool{}
+	for _, r := range rows {
+		if r.ProjectID != nil && *r.ProjectID == p.ID {
+			mine[strings.ToLower(r.Name)] = true
+		}
+	}
+	for _, r := range rows {
+		l := Label{ID: r.ID, Name: r.Name, Color: r.Color, Description: r.Description, Inherited: r.ProjectID == nil}
+		switch {
+		case r.Applied:
+			on = append(on, l)
+		case r.ProjectID != nil && *r.ProjectID == p.ID:
+			available = append(available, l)
+		case r.ProjectID == nil && r.OrgID == p.OrgID && !mine[strings.ToLower(r.Name)] && !(r.Own && IsFactory(r.Name)):
+			available = append(available, l)
+		}
+	}
+	return on, available, nil
+}
+
 // Effective devuelve las etiquetas de un proyecto: las suyas y las de la organización que no redefine, por nombre.
 func (s *Service) Effective(ctx context.Context, p conv.Project) ([]Label, error) {
-	if err := s.SeedOrg(ctx, p.OrgID); err != nil {
-		return nil, err
-	}
-	org, err := s.q.ListOrgLabels(ctx, p.OrgID)
-	if err != nil {
-		return nil, err
-	}
-	mine, err := s.q.ListProjectLabels(ctx, &p.ID)
-	if err != nil {
-		return nil, err
-	}
-	usage, err := s.q.LabelUsage(ctx, p.ID)
-	if err != nil {
-		return nil, err
-	}
-	// Un proyecto que nació con el juego de su organización no hereda las de fábrica.
-	own, err := s.q.ProjectHasOwnLabels(ctx, p.ID)
-	if err != nil {
+	var mine, inherited []store.Label
+	var usage []store.LabelUsageRow
+	if err := db.Juntas(ctx,
+		func(ctx context.Context) (err error) { mine, inherited, err = s.effective(ctx, p); return err },
+		func(ctx context.Context) (err error) { usage, err = s.q.LabelUsage(ctx, p.ID); return err },
+	); err != nil {
 		return nil, err
 	}
 	uses := map[uuid.UUID]int{}
 	for _, u := range usage {
 		uses[u.LabelID] = int(u.N)
 	}
-	taken := map[string]bool{}
 	var out []Label
 	for _, l := range mine {
-		taken[strings.ToLower(l.Name)] = true
 		out = append(out, Label{ID: l.ID, Name: l.Name, Color: l.Color, Description: l.Description, Uses: uses[l.ID]})
 	}
-	for _, l := range org {
-		if !taken[strings.ToLower(l.Name)] && !(own && IsFactory(l.Name)) {
-			out = append(out, Label{ID: l.ID, Name: l.Name, Color: l.Color, Description: l.Description, Inherited: true, Uses: uses[l.ID]})
-		}
+	for _, l := range inherited {
+		out = append(out, Label{ID: l.ID, Name: l.Name, Color: l.Color, Description: l.Description, Inherited: true, Uses: uses[l.ID]})
 	}
 	sort.Slice(out, func(i, j int) bool { return strings.ToLower(out[i].Name) < strings.ToLower(out[j].Name) })
 	ids := make([]uuid.UUID, len(out))

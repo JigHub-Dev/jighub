@@ -11,6 +11,7 @@ import (
 
 	"jighub/internal/authz"
 	"jighub/internal/deployments"
+	"jighub/internal/issues"
 	"jighub/internal/store"
 	"jighub/internal/trunks"
 )
@@ -77,28 +78,9 @@ func (a *API) changeMissing(w http.ResponseWriter, r *http.Request, c caller) {
 	own.declare(show.Record)
 	out.declaredMarksJSON = own.marks()
 	said := string(a.revertedNow(ctx, p, tx, show.ServerSaw.RevertedBy))
-	switch by, _ := strconv.ParseUint(said, 10, 64); {
-	case by > 0:
-		out.Verification, out.RevertTx = "reverted", by
-	case show.Declared(): // antes que el verde: lo declarado nunca sale como probado
-		out.Verification = stateDeclared
-	case !v.Enabled:
-		out.Verification = "off"
-	case out.GreenTx >= tx:
-		out.Verification = "green"
-	}
-	if in := v.Incident; in != nil && out.Verification == "pending" {
-		for _, s := range in.Suspects {
-			if s == tx {
-				out.Verification = "suspect"
-			}
-		}
-	}
-
-	for _, h := range v.Held {
-		if h.Tx == tx && h.StillRed && out.Verification == "pending" {
-			out.Verification = "suspect"
-		}
+	by, _ := strconv.ParseUint(said, 10, 64)
+	if out.Verification = issues.ChangeVerification(v, tx, by, show.Declared()); out.Verification == issues.VerifiedReverted {
+		out.RevertTx = by
 	}
 
 	if a.checks.Checks != nil {

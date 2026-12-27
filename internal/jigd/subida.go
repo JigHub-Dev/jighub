@@ -18,6 +18,9 @@ import (
 	"unicode/utf8"
 
 	"lukechampine.com/blake3"
+
+	"jighub/internal/idioma"
+	"jighub/internal/textos"
 )
 
 // CapBlobPut es la capacidad de `ping` que dice que existen `blob_missing`, `blob_put` y `files[].blob`.
@@ -90,7 +93,7 @@ func (c *Client) LandLimits(ctx context.Context) (LandLimits, error) {
 		return LandLimits{}, err
 	}
 	if !slices.Contains(caps, CapLandFilesBase) {
-		return LandLimits{}, outdatedErr("land", "su «land» no une contra la base de la edición")
+		return LandLimits{}, outdatedErr("land", "su «land» no une contra la base de la edición") // idioma: no (error del protocolo con jigd)
 	}
 	return landLimits(caps), nil
 }
@@ -105,7 +108,7 @@ type Spooled struct {
 }
 
 // ErrSpoolTooLarge dice que el contenido pasa del máximo que se pidió a Spool.
-var ErrSpoolTooLarge = errors.New("el contenido pasa del tope")
+var ErrSpoolTooLarge = idioma.NuevoError(textos.EntregaFContenidoTope)
 
 // Spool copia r a un archivo nuevo de dir, con su tamaño y su hash. Con más de max bytes devuelve ErrSpoolTooLarge y no deja nada.
 // Quien llama borra dir al terminar.
@@ -235,9 +238,9 @@ func wireFiles(files []LandFile, blobs bool) (out []map[string]any, big []LandFi
 }
 
 func tooLargeErr(blobs bool) error {
-	msg := "no se puede guardar de una vez más de 3 MiB o más de 1000 archivos: este jig todavía no recibe contenido grande. No se guardó nada; divide el cambio o súbelo con la CLI de jig."
+	msg := "no se puede guardar de una vez más de 3 MiB o más de 1000 archivos: este jig todavía no recibe contenido grande. No se guardó nada; divide el cambio o súbelo con la CLI de jig." // idioma: no, API y MCP; la web lo dice a su manera
 	if blobs {
-		msg = "el cambio tiene demasiados archivos o rutas demasiado largas para un solo `land`. No se guardó nada; divídelo."
+		msg = "el cambio tiene demasiados archivos o rutas demasiado largas para un solo `land`. No se guardó nada; divídelo." // idioma: no, API y MCP
 	}
 	return &Error{Op: "land", Code: "InvalidArgument", Details: json.RawMessage(`{"reason":"too_large"}`), Message: msg}
 }
@@ -267,7 +270,7 @@ func (c *Client) uploadBlobs(ctx context.Context, project string, big []LandFile
 	for _, h := range missing.Missing {
 		f, ok := byHash[h]
 		if !ok {
-			return errors.New("jigd pidió un contenido que jighub no le anunció")
+			return errors.New("jigd pidió un contenido que jighub no le anunció") // idioma: no (error del protocolo con jigd)
 		}
 		if err := c.putBlob(ctx, project, h, f, gate); err != nil {
 			return err
@@ -299,7 +302,7 @@ func (c *Client) putBlob(ctx context.Context, project, hash string, f LandFile, 
 		part := buf[:min(int64(len(buf)), size-off)]
 		if len(part) > 0 {
 			if n, err := src.ReadAt(part, off); n != len(part) {
-				return fmt.Errorf("no se pudo leer el contenido que se iba a subir: %w", err)
+				return fmt.Errorf("no se pudo leer el contenido que se iba a subir: %w", err) // idioma: no, registro
 			}
 		}
 		last := off+int64(len(part)) == size
@@ -318,7 +321,7 @@ func (c *Client) putBlob(ctx context.Context, project, hash string, f LandFile, 
 		case res.Stored:
 			return nil
 		case last || res.Next <= off || res.Next > size:
-			return fmt.Errorf("jigd blob_put: la subida no avanza (parte en %d de %d, siguiente %d)", off, size, res.Next)
+			return fmt.Errorf("jigd blob_put: la subida no avanza (parte en %d de %d, siguiente %d)", off, size, res.Next) // idioma: no (error del protocolo con jigd)
 		}
 		off = res.Next
 	}

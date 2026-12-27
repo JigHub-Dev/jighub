@@ -8,13 +8,15 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"jighub/internal/conv"
+	"jighub/internal/idioma"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // Convertir un issue en discusión: el issue queda cerrado, con su conversación, y no se reabre.
 var (
-	ErrConverted      = errors.New("este issue se convirtió en una discusión: el trabajo sigue allí")
-	ErrFromDiscussion = errors.New("este issue salió de una discusión: no se convierte de vuelta")
+	ErrConverted      = idioma.NuevoError(textos.IssuesEConvertido)
+	ErrFromDiscussion = idioma.NuevoError(textos.IssuesEDeDiscusion)
 )
 
 // notConverted es ErrConverted si el issue se convirtió en una discusión de su proyecto.
@@ -84,9 +86,6 @@ func (s *Service) ToDiscussion(ctx context.Context, p conv.Project, number int, 
 	after := context.WithoutCancel(ctx)
 	notify(after)
 	if closed {
-		if s.OnState != nil {
-			s.OnState(after, p.ID, number, "closed")
-		}
 		i := fromRow(row)
 		if err := s.notifyState(after, p, i, actor, "closed", landRef{}); err != nil {
 			slog.ErrorContext(after, "issues: no se pudo avisar del cierre", "issue", number, "error", err)

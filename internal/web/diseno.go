@@ -26,8 +26,10 @@ import (
 
 	"jighub/internal/authz"
 	"jighub/internal/diseno"
+	"jighub/internal/idioma"
 	"jighub/internal/imgproxy"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/tope"
 	"jighub/internal/web/static"
 	"jighub/internal/web/vistas/vbase"
@@ -121,28 +123,29 @@ var designReserved = sync.OnceValue(func() []string {
 // anonProfile es lo que alguien sin cuenta ve del perfil de who.
 func (s *Server) anonProfile(ctx context.Context, who store.User) (vbase.PublicProfileVM, error) {
 	vm := vbase.PublicProfileVM{Who: who, IsAgent: who.Kind == "agent", Tab: "resumen"}
-	projects, ids := s.visibleProjects(ctx, nil)
+	fam, err := s.com.Family(ctx, who.ID)
+	if err != nil {
+		return vm, err
+	}
+	handles := s.com.JigNames(ctx, fam)
+	projects, ids := s.profileVisible(ctx, nil, who, fam, handles)
 	byID := map[uuid.UUID]store.Project{}
 	for _, p := range projects {
 		byID[p.ID] = p
 	}
-	s.loadProfileExtras(ctx, &vm, who)
+	s.loadProfileExtras(ctx, &vm, who, projects)
 	if n, err := s.q.CountFollowersOfUser(ctx, &who.ID); err == nil {
 		vm.Followers = int(n)
 	}
 	if n, err := s.q.CountFollowingOfUser(ctx, who.ID); err == nil {
 		vm.Following = int(n)
 	}
-	fam, err := s.com.Family(ctx, who.ID)
-	if err != nil {
-		return vm, err
-	}
 	vm.PhotoHash = s.photosNow(ctx)[strings.ToLower(who.Handle)].Hash
-	vm.Joined = desde(who.CreatedAt.Time)
+	vm.Joined = desdeEn(ctx, who.CreatedAt.Time)
 	s.profileIdentity(ctx, &vm, nil, who, fam, ids)
 	vm.Intro = s.accountIntro(ctx, nil, who)
-	s.profileSummary(ctx, &vm, who, fam, s.com.JigNames(ctx, fam), ids, byID)
-	vm.Logros = s.logrosOf(ctx, who, fam, projects, ids)
+	s.profileSummary(ctx, &vm, who, fam, handles, ids, byID)
+	vm.Logros = s.logrosOf(ctx, who, fam, projects, ids, &vm.Stats)
 	vm.Logros = slices.DeleteFunc(vm.Logros, func(l vbase.LogroVM) bool { return l.Key == "cuenta-desde" })
 	vm.Agents = s.withStatus(ctx, vm.Agents)
 	return vm, nil
@@ -181,13 +184,13 @@ func (s *Server) designDocument(ctx context.Context, who store.User, d vbase.Sav
 		out = strings.Replace(out, diseno.Marker(name), diseno.Relink(b.String(), rules, moves...), 1)
 	}
 	out, styles := s.placeImages(ctx, who, page, out, draft)
-	return s.designShell("Perfil de @"+who.Handle, d.Theme, styles, out), nil
+	return s.designShell(ctx, textos.ComunidadPortalDisenoTituloPerfilDoc.T(ctx, who.Handle), d.Theme, styles, out), nil
 }
 
 // designShell es el documento entero del marco, el mismo para un perfil y para una organización.
-func (s *Server) designShell(title string, chosen diseno.Theme, styles, out string) []byte {
+func (s *Server) designShell(ctx context.Context, title string, chosen diseno.Theme, styles, out string) []byte {
 	var doc strings.Builder
-	doc.WriteString("<!DOCTYPE html>\n<html lang=\"es\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><meta name=\"robots\" content=\"noindex\"><title>")
+	doc.WriteString("<!DOCTYPE html>\n<html lang=\"" + string(idioma.Actual(ctx)) + "\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><meta name=\"robots\" content=\"noindex\"><title>")
 	doc.WriteString(templ.EscapeString(title))
 	// La primera capa declarada gana entre reglas !important; con un nombre al azar la persona no puede escribir en ella.
 	n := make([]byte, 8)
@@ -310,7 +313,7 @@ func (s *Server) designDoc(w http.ResponseWriter, r *http.Request) {
 		s.notFound(w, r)
 		return
 	}
-	key := who.ID.String() + "|" + strconv.FormatInt(updated.UnixNano(), 36)
+	key := who.ID.String() + "|" + strconv.FormatInt(updated.UnixNano(), 36) + "|" + string(idioma.Actual(ctx))
 	var body []byte
 	if !draft {
 		body = designDocs.get(key)
@@ -324,7 +327,8 @@ func (s *Server) designDoc(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			slog.ErrorContext(ctx, "no se pudo pintar el diseño del perfil", "cuenta", who.Handle, "error", err)
-			body = []byte("<!DOCTYPE html><html lang=\"es\"><head><meta charset=\"utf-8\"><title>Diseño</title></head><body><p>No se pudo mostrar este diseño. Usa «Ver con el diseño normal».</p></body></html>")
+			body = []byte("<!DOCTYPE html><html lang=\"" + string(idioma.Actual(ctx)) + "\"><head><meta charset=\"utf-8\"><title>" + templ.EscapeString(textos.ComunidadPortalDisenoDocTitulo.T(ctx)) +
+				"</title></head><body><p>" + templ.EscapeString(textos.ComunidadPortalDisenoNoSeMuestra.T(ctx)) + "</p></body></html>")
 		} else if !draft {
 			designDocs.put(key, body)
 		}
@@ -485,7 +489,7 @@ func designNote(ctx context.Context, err error, ours string) string {
 	var mem *tope.MemoryError
 	switch {
 	case errors.Is(err, diseno.ErrTooBig):
-		return err.Error()
+		return idioma.Mensaje(ctx, err)
 	case errors.As(err, &mem):
 		return mem.UserMessage()
 	}
@@ -499,15 +503,15 @@ func (s *Server) designEditor(w http.ResponseWriter, r *http.Request, u store.Us
 // designRender pinta el editor; con typed, el formulario vuelve con lo enviado y el aviso de por qué no se hizo.
 func (s *Server) designRender(w http.ResponseWriter, r *http.Request, u store.User, typed *vbase.SavedDesign, alert string) {
 	ctx := r.Context()
-	vm := vbase.DesignVM{Page: s.pageFor(w, r, u, "Diseño del perfil", "ajustes", vbase.Crumb{Label: "Ajustes", Href: "/ajustes/perfil"}, vbase.Crumb{Label: "Diseño del perfil"}),
+	vm := vbase.DesignVM{Page: s.pageFor(w, r, u, textos.ComunidadPortalDisenoTitulo.T(ctx), "ajustes", vbase.Crumb{Label: textos.ComunAjustes.T(ctx), Href: "/ajustes/perfil"}, vbase.Crumb{Label: textos.ComunidadPortalDisenoTitulo.T(ctx)}),
 		Handle: u.Handle, Focus: r.URL.Query().Get("foco"), Design: defaultDesign(), Public: s.com.CanSeeProfile(ctx, authz.Anonymous(), u)}
 	draft, pub, undo, _, err := s.profileDesign(ctx, u)
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer tu diseño", err.Error())
+		s.fail(w, r, http.StatusInternalServerError, textos.ComunidadPortalDisenoNoLeido.T(ctx), idioma.Mensaje(ctx, err))
 		return
 	}
 	if vm.Withdrawn, err = s.q.ModerationHoldsUser(ctx, u.ID); err != nil {
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer tu diseño", err.Error())
+		s.fail(w, r, http.StatusInternalServerError, textos.ComunidadPortalDisenoNoLeido.T(ctx), idioma.Mensaje(ctx, err))
 		return
 	}
 	s.designScreen(w, r, vm, s.designRules(), draft, pub, undo, typed, alert)
@@ -541,9 +545,9 @@ func (s *Server) designScreen(w http.ResponseWriter, r *http.Request, vm vbase.D
 	}
 	body, css := vm.Design.SourceFor(vm.Allowed())
 	if page, err := diseno.Clean(ctx, body, css, rules); err != nil {
-		vm.Notes = []string{designNote(ctx, err, "No pudimos revisar tu diseño. Recarga la página.")}
+		vm.Notes = []string{designNote(ctx, err, textos.ComunidadPortalDisenoNoRevisado.T(ctx))}
 	} else {
-		vm.Notes = page.Removed
+		vm.Notes = page.RemovedIn(ctx)
 	}
 	s.render(w, r, status, vbase.DesignPage(vm))
 }
@@ -671,11 +675,11 @@ func (s *Server) profileDesignTarget(ctx context.Context, u store.User) designTa
 		publish:   func(d vbase.SavedDesign) error { return s.publishDesign(ctx, u, d) },
 		prune:     func() error { return s.pruneDesignImages(ctx, u) },
 		files:     func() (string, string, error) { return s.designFromProject(ctx, u) },
-		imported:  "Traídos perfil.html y perfil.css de tu proyecto «perfil».",
-		normal:    "Tu perfil vuelve al diseño normal. El borrador sigue aquí.",
-		published: "Publicado: ya se ve en tu perfil.",
+		imported:  textos.ComunidadPortalDisenoImportadoPerfil.T(ctx),
+		normal:    textos.ComunidadPortalDisenoNormalPerfil.T(ctx),
+		published: textos.ComunidadPortalDisenoPublicadoPerfil.T(ctx),
 		held:      func() (bool, error) { return s.q.ModerationHoldsUser(ctx, u.ID) },
-		withdrawn: "La instalación retiró tu diseño: no se ve, aunque lo publiques. El borrador quedó guardado.",
+		withdrawn: textos.ComunidadPortalDisenoRetiradoPerfil.T(ctx),
 	}
 }
 
@@ -684,7 +688,7 @@ func (s *Server) designSubmit(w http.ResponseWriter, r *http.Request, t designTa
 	back := t.back
 	ctx := r.Context()
 	if err := r.ParseForm(); err != nil {
-		s.finish(w, r, back, errors.New("No se pudo leer el formulario."), "")
+		s.finish(w, r, back, errors.New(textos.ComunidadPortalDisenoSinFormulario.T(ctx)), "")
 		return
 	}
 	d := t.start
@@ -699,14 +703,14 @@ func (s *Server) designSubmit(w http.ResponseWriter, r *http.Request, t designTa
 	verb, arg, _ := strings.Cut(r.PostFormValue("accion"), ":")
 	switch verb {
 	case "deshacer":
-		s.finish(w, r, back, t.undo(), "Deshecho.")
+		s.finish(w, r, back, t.undo(), textos.ComunidadPortalDisenoDeshecho.T(ctx))
 		return
 	case "normal":
 		s.finish(w, r, back, t.unpublish(), t.normal)
 		return
 	}
 	d = designForm(r, d, t.Allowed)
-	ok, held := "Borrador guardado. Así se ve abajo.", false
+	ok, held := textos.ComunidadPortalDisenoGuardado.T(ctx), false
 	switch verb {
 	case "subir", "bajar", "pasar", "quitar", "poner":
 		d.Blocks = moveBlock(d.Blocks, verb, arg, t.Allowed)
@@ -728,34 +732,34 @@ func (s *Server) designSubmit(w http.ResponseWriter, r *http.Request, t designTa
 	case "importar":
 		h, c, err := t.files()
 		if err != nil {
-			t.render(&d, keptText(designNote(ctx, err, formNotSaved)))
+			t.render(&d, keptTextIn(ctx, designNote(ctx, err, formNotSaved)))
 			return
 		}
 		d.Mode, d.HTML, d.CSS = "codigo", h, c
 		ok = t.imported
 	}
 	if len(d.HTML)+len(d.CSS) > diseno.MaxSource {
-		t.render(&d, keptText(diseno.ErrTooBig.Error()))
+		t.render(&d, keptTextIn(ctx, idioma.Mensaje(ctx, diseno.ErrTooBig)))
 		return
 	}
 	raw, err := json.Marshal(d)
 	if err != nil {
-		t.render(&d, keptText(designNote(ctx, err, formNotSaved)))
+		t.render(&d, keptTextIn(ctx, designNote(ctx, err, formNotSaved)))
 		return
 	}
 	// Primero las imágenes: si el diseño no se puede pintar, no se guarda.
 	failed, err := t.fetch(d)
 	if err != nil {
-		t.render(&d, keptText(designNote(ctx, err, formNotSaved)))
+		t.render(&d, keptTextIn(ctx, designNote(ctx, err, formNotSaved)))
 		return
 	}
 	if err := t.save(raw); err != nil {
-		t.render(&d, keptText(designNote(ctx, err, formNotSaved)))
+		t.render(&d, keptTextIn(ctx, designNote(ctx, err, formNotSaved)))
 		return
 	}
 	if verb == "publicar" {
 		if err := t.publish(d); err != nil {
-			t.render(&d, designNote(ctx, err, "No pudimos publicarlo. Es un fallo nuestro; inténtalo de nuevo.")+" El borrador sí quedó guardado.")
+			t.render(&d, designNote(ctx, err, textos.ComunidadPortalDisenoNoPublicado.T(ctx))+textos.ComunidadPortalDisenoBorradorSi.T(ctx))
 			return
 		}
 		ok = t.published
@@ -772,7 +776,7 @@ func (s *Server) designSubmit(w http.ResponseWriter, r *http.Request, t designTa
 	if len(failed) > 0 {
 		ok += " " + failed[0] + "."
 		if len(failed) > 1 {
-			ok += " Otros avisos: " + strconv.Itoa(len(failed)-1) + "."
+			ok += textos.ComunidadPortalDisenoOtrosAvisos.T(ctx, idioma.Numero(ctx, len(failed)-1))
 		}
 	}
 	to := back
@@ -825,7 +829,7 @@ func usedImages(ctx context.Context, rules diseno.Rules, allowed []string, saved
 // designFromProject lee perfil.html y perfil.css de la raíz del proyecto «perfil», el mismo del README del perfil: así se
 // puede subir con jig y traerlo aquí.
 func (s *Server) designFromProject(ctx context.Context, u store.User) (string, string, error) {
-	missing := errors.New("No encontramos perfil.html en tu proyecto «perfil». Súbelo con jig y vuelve a intentarlo.")
+	missing := errors.New(textos.ComunidadPortalDisenoSinPerfil.T(ctx))
 	org, ok := s.ownOrg(ctx, u)
 	if !ok {
 		return "", "", missing
@@ -852,7 +856,7 @@ func (s *Server) designFiles(ctx context.Context, u store.User, org store.Organi
 			return "", diseno.ErrTooBig
 		}
 		if !utf8.Valid(b) {
-			return "", errors.New(name + " no es texto.")
+			return "", errors.New(textos.ComunidadPortalDisenoNoEsTexto.T(ctx, name))
 		}
 		return string(b), nil
 	}
@@ -894,7 +898,7 @@ func (s *Server) outLink(w http.ResponseWriter, r *http.Request) {
 	if err != nil || read == u.Hostname() {
 		read = ""
 	}
-	s.render(w, r, http.StatusOK, vbase.OutLinkPage(s.liteUser(w, r, up, "", "Vas a salir de jighub"), u.String(), u.Host, read))
+	s.render(w, r, http.StatusOK, vbase.OutLinkPage(s.liteUser(w, r, up, "", textos.ComunidadPortalDisenoSalir.T(r.Context())), u.String(), u.Host, read))
 }
 
 // asciiOnly escapa los espacios y los bytes fuera de ASCII de una consulta; lo demás queda como venía.

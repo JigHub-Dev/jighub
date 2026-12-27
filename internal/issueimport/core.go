@@ -13,7 +13,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -23,7 +22,9 @@ import (
 	"sync"
 	"time"
 
+	"jighub/internal/idioma"
 	"jighub/internal/netguard"
+	"jighub/internal/textos"
 )
 
 // UserAgent no lleva datos de nadie.
@@ -47,7 +48,9 @@ type originErr struct {
 func (e *originErr) Error() string { return e.msg }
 func (e *originErr) Unwrap() error { return e.kind }
 
-func newErr(kind error, msg string) error { return &originErr{kind: kind, msg: msg} }
+func newErr(kind error, say Frase) error {
+	return &bilingual{say, &originErr{kind: kind, msg: say.es()}}
+}
 
 // RateLimitError es el límite de peticiones agotado: Reset es cuándo se libera.
 type RateLimitError struct {
@@ -56,29 +59,37 @@ type RateLimitError struct {
 	Reset         time.Time
 	Authenticated bool
 	now           time.Time
+	anon          idioma.Texto // Anonymous en los dos idiomas
 }
 
-func (e *RateLimitError) Error() string {
+func (e *RateLimitError) Error() string { return Frase(e.Mensaje).es() }
+
+// Mensaje es el aviso en la lengua de quien mira.
+func (e *RateLimitError) Mensaje(ctx context.Context) string {
 	limite := e.Anonymous
+	if e.anon != (idioma.Texto{}) {
+		limite = e.anon.T(ctx)
+	}
 	if e.Authenticated {
-		limite = "el límite de peticiones del token"
+		limite = textos.IssuesIImpLimiteToken.T(ctx)
 	}
+	used := textos.IssuesIImpAgoto.T(ctx, e.Origin, limite)
 	if e.Reset.IsZero() {
-		return e.Origin + " agotó el límite de peticiones (" + limite + "). Espera un rato y vuelve a importar"
+		return used + textos.IssuesIImpEspera.T(ctx)
 	}
-	return fmt.Sprintf("%s agotó el límite de peticiones (%s). Se libera a las %s UTC (%s)", e.Origin, limite, e.Reset.UTC().Format("15:04"), humanWait(e.Reset.Sub(e.now)))
+	return used + textos.IssuesIImpSeLibera.T(ctx, e.Reset.UTC().Format("15:04"), humanWait(ctx, e.Reset.Sub(e.now)))
 }
 
-func humanWait(d time.Duration) string {
+func humanWait(ctx context.Context, d time.Duration) string {
 	switch {
 	case d <= 0:
-		return "ya"
+		return textos.IssuesIImpYa.T(ctx)
 	case d < 90*time.Second:
-		return "en menos de un minuto"
+		return textos.IssuesIImpMenosDeUnMinuto.T(ctx)
 	case d < 90*time.Minute:
-		return fmt.Sprintf("en %d min", int(d.Round(time.Minute)/time.Minute))
+		return textos.IssuesIImpEnMin.T(ctx, int(d.Round(time.Minute)/time.Minute))
 	}
-	return fmt.Sprintf("en %d h", int(d.Round(time.Hour)/time.Hour))
+	return textos.IssuesIImpEnHoras.T(ctx, int(d.Round(time.Hour)/time.Hour))
 }
 
 // Limit es lo que una respuesta dice del cupo de peticiones.
@@ -97,7 +108,7 @@ type spec struct {
 	forbidden bool  // un 403 que no es de límite es de acceso: se informa como token rechazado
 	scope     error // el 403 «Resource not accessible» de un token al que le falta un permiso (GitHub)
 	underBase bool  // además de la máquina, la dirección tiene que colgar de la ruta de Base (una instalación bajo una subruta)
-	anonymous string
+	anonymous idioma.Texto
 }
 
 // Core es la capa HTTP común: guarda el token, lleva la cuenta del cupo y traduce los fallos. Un Core es de una importación.
@@ -136,7 +147,7 @@ func newCore(name, base, token string, s spec) *Core {
 	return c
 }
 
-var errPrivateServer = newErr(ErrServer, "ese servidor está en una red interna; quien administra la instalación lo puede permitir con JIGHUB_IMPORT_ALLOW_PRIVATE")
+var errPrivateServer = newErr(ErrServer, textos.IssuesIImpRedInterna.T)
 
 // BlockPrivate deja al cliente hablar solo con direcciones públicas, comprobadas al conectar. Es para un servidor que escribe
 // quien importa.
@@ -164,7 +175,7 @@ func (c *Core) String() string { return "issueimport.Core{" + c.Base + "}" }
 func (c *Core) GoString() string { return c.String() }
 
 func (c *Core) rateLimit(reset time.Time) *RateLimitError {
-	return &RateLimitError{Origin: c.name, Anonymous: c.spec.anonymous, Reset: reset, Authenticated: c.Authenticated(), now: c.Now()}
+	return &RateLimitError{Origin: c.name, Anonymous: c.spec.anonymous.En(idioma.ES), anon: c.spec.anonymous, Reset: reset, Authenticated: c.Authenticated(), now: c.Now()}
 }
 
 func (c *Core) checkLimit() error {
@@ -221,7 +232,8 @@ func (c *Core) download(ctx context.Context, rawURL string, payload []byte) (htt
 	spent := c.bytes
 	c.mu.Unlock()
 	if spent > c.Max.Bytes {
-		return nil, nil, &budgetError{fmt.Sprintf("lo descargado de %s pasa de %d MiB", c.name, c.Max.Bytes>>20)}
+		say := say2(textos.IssuesIImpDescargado, c.name, int64(c.Max.Bytes>>20))
+		return nil, nil, &bilingual{say, &budgetError{say.es()}}
 	}
 	u, err := url.Parse(rawURL)
 	base, berr := url.Parse(c.Base)
@@ -252,7 +264,9 @@ func (c *Core) download(ctx context.Context, rawURL string, payload []byte) (htt
 			err = ue.Err
 		}
 		if errors.Is(err, netguard.ErrBlocked) {
-			return nil, nil, fmt.Errorf("no pude hablar con %s: %w", c.name, errPrivateServer)
+			return nil, nil, &bilingual{func(ctx context.Context) string {
+				return textos.IssuesIImpNoHable.T(ctx, c.name, idioma.Mensaje(ctx, errPrivateServer))
+			}, errPrivateServer}
 		}
 		return nil, nil, c.transport(ctx, err)
 	}
@@ -289,7 +303,8 @@ func (c *Core) download(ctx context.Context, rawURL string, payload []byte) (htt
 	switch {
 	case resp.StatusCode == http.StatusOK:
 		if len(body) > c.Max.PageBytes {
-			return nil, nil, &pageError{fmt.Sprintf("una respuesta de %s pasa de %d MiB", c.name, c.Max.PageBytes>>20)}
+			say := say2(textos.IssuesIImpRespuestaGrande, c.name, int(c.Max.PageBytes>>20))
+			return nil, nil, &bilingual{say, &pageError{say.es()}}
 		}
 	case resp.StatusCode == http.StatusTooManyRequests || (resp.StatusCode == http.StatusForbidden && (remaining == 0 || resp.Header.Get("Retry-After") != "")):
 		rl := c.rateLimit(reset)
@@ -303,11 +318,19 @@ func (c *Core) download(ctx context.Context, rawURL string, payload []byte) (htt
 		return nil, nil, c.spec.notFound
 	case resp.StatusCode == http.StatusUnauthorized || (resp.StatusCode == http.StatusForbidden && c.spec.forbidden):
 		if c.token == "" { // no hay token que rechazar
-			return nil, nil, newErr(ErrAuth, c.name+" pide un token para leer esto")
+			return nil, nil, newErr(ErrAuth, say1(textos.IssuesIImpPideToken, c.name))
 		}
 		return nil, nil, c.spec.auth
 	default:
-		return nil, nil, &plainErr{msg: fmt.Sprintf("%s respondió %d: %s", c.name, resp.StatusCode, Clip(scrub(apiMessage(body), c.token), 200))}
+		detail := Clip(scrub(apiMessage(body), c.token), 200)
+		say := func(ctx context.Context) string {
+			shown := detail
+			if shown == "" {
+				shown = textos.IssuesIImpSinDetalle.T(ctx)
+			}
+			return textos.IssuesIImpRespondio.T(ctx, c.name, resp.StatusCode, shown)
+		}
+		return nil, nil, &bilingual{say, &plainErr{msg: Frase(say).es()}}
 	}
 	return resp.Header, body, nil
 }
@@ -320,7 +343,7 @@ func apiMessage(body []byte) string {
 	if json.Unmarshal(body, &m) == nil && json.Unmarshal(m.Message, &s) == nil && s != "" {
 		return s // se recorta después de quitarle el token: cortado a la mitad no se reconocería
 	}
-	return "sin detalle"
+	return ""
 }
 
 // under dice si u cuelga de base: mismo esquema y máquina, y su ruta por debajo de la de base, sin «.», «..» ni separadores

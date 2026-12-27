@@ -55,7 +55,7 @@ func (m *dbMetrics) WriteMetrics(w io.Writer) {
 }
 
 func (m *dbMetrics) collect() []byte {
-	ctx, cancel := context.WithTimeout(rls.Maintenance(context.Background(), "métricas de toda la instalación"), 3*time.Second)
+	ctx, cancel := context.WithTimeout(rls.Maintenance(context.Background(), "métricas de toda la instalación"), 3*time.Second) // idioma: no
 	defer cancel()
 	var b bytes.Buffer
 	up := 1.0
@@ -68,7 +68,7 @@ func (m *dbMetrics) collect() []byte {
 	if err := m.collectSignups(ctx, &b); err != nil {
 		up = 0
 	}
-	obs.GaugeSet{Name: "jighub_db_stats_ok", Help: "1 si las consultas de métricas a PostgreSQL funcionaron en el último cálculo.", Samples: []obs.Sample{{Value: up}}}.WriteMetrics(&b)
+	obs.GaugeSet{Name: "jighub_db_stats_ok", Help: "1 si las consultas de métricas a PostgreSQL funcionaron en el último cálculo.", Samples: []obs.Sample{{Value: up}}}.WriteMetrics(&b) // idioma: no
 	return b.Bytes()
 }
 
@@ -148,9 +148,9 @@ func (m *dbMetrics) collectRiver(ctx context.Context, w io.Writer) error {
 		fails = append(fails, obs.Sample{Labels: map[string]string{"queue": q}, Value: failed[q]})
 		ages = append(ages, obs.Sample{Labels: map[string]string{"queue": q}, Value: oldest[q]})
 	}
-	obs.GaugeSet{Name: "jighub_river_jobs", Help: "Trabajos de la cola River por cola y estado (sin los completados).", Samples: jobs}.WriteMetrics(w)
-	obs.GaugeSet{Name: "jighub_river_jobs_discarded_last_hour", Help: "Trabajos descartados (agotaron sus reintentos) en la última hora, por cola.", Samples: fails}.WriteMetrics(w)
-	obs.GaugeSet{Name: "jighub_river_oldest_available_age_seconds", Help: "Edad del trabajo disponible más antiguo (0 si no hay), por cola.", Samples: ages}.WriteMetrics(w)
+	obs.GaugeSet{Name: "jighub_river_jobs", Help: "Trabajos de la cola River por cola y estado (sin los completados).", Samples: jobs}.WriteMetrics(w)                               // idioma: no
+	obs.GaugeSet{Name: "jighub_river_jobs_discarded_last_hour", Help: "Trabajos descartados (agotaron sus reintentos) en la última hora, por cola.", Samples: fails}.WriteMetrics(w) // idioma: no
+	obs.GaugeSet{Name: "jighub_river_oldest_available_age_seconds", Help: "Edad del trabajo disponible más antiguo (0 si no hay), por cola.", Samples: ages}.WriteMetrics(w)         // idioma: no
 	return nil
 }
 
@@ -162,8 +162,8 @@ func (m *dbMetrics) collectSignups(ctx context.Context, w io.Writer) error {
 	if err != nil {
 		return err
 	}
-	obs.GaugeSet{Name: "jighub_signups_24h", Help: "Cuentas de persona creadas en las últimas 24 horas.", Samples: []obs.Sample{{Value: float64(signups)}}}.WriteMetrics(w)
-	obs.GaugeSet{Name: "jighub_reports_24h", Help: "Reportes recibidos en las últimas 24 horas.", Samples: []obs.Sample{{Value: float64(reports)}}}.WriteMetrics(w)
+	obs.GaugeSet{Name: "jighub_signups_24h", Help: "Cuentas de persona creadas en las últimas 24 horas.", Samples: []obs.Sample{{Value: float64(signups)}}}.WriteMetrics(w) // idioma: no
+	obs.GaugeSet{Name: "jighub_reports_24h", Help: "Reportes recibidos en las últimas 24 horas.", Samples: []obs.Sample{{Value: float64(reports)}}}.WriteMetrics(w)         // idioma: no
 	return nil
 }
 
@@ -174,9 +174,9 @@ func (m *dbMetrics) collectSessions(ctx context.Context, w io.Writer) error {
 	if err != nil {
 		return err
 	}
-	obs.GaugeSet{Name: "jighub_sessions_valid", Help: "Sesiones web sin vencer.", Samples: []obs.Sample{{Value: float64(sessions)}}}.WriteMetrics(w)
-	obs.GaugeSet{Name: "jighub_sessions_active_15m", Help: "Sesiones web con actividad en los últimos 15 minutos.", Samples: []obs.Sample{{Value: float64(active)}}}.WriteMetrics(w)
-	obs.GaugeSet{Name: "jighub_users_active_15m", Help: "Personas con actividad web en los últimos 15 minutos.", Samples: []obs.Sample{{Value: float64(users)}}}.WriteMetrics(w)
+	obs.GaugeSet{Name: "jighub_sessions_valid", Help: "Sesiones web sin vencer.", Samples: []obs.Sample{{Value: float64(sessions)}}}.WriteMetrics(w)                                 // idioma: no
+	obs.GaugeSet{Name: "jighub_sessions_active_15m", Help: "Sesiones web con actividad en los últimos 15 minutos.", Samples: []obs.Sample{{Value: float64(active)}}}.WriteMetrics(w) // idioma: no
+	obs.GaugeSet{Name: "jighub_users_active_15m", Help: "Personas con actividad web en los últimos 15 minutos.", Samples: []obs.Sample{{Value: float64(users)}}}.WriteMetrics(w)     // idioma: no
 	return nil
 }
 
@@ -230,15 +230,15 @@ func (m *dbMetrics) writeBackup(w io.Writer) {
 		}
 		return v
 	}
-	obs.GaugeSet{Name: "jighub_backup_last_success_timestamp_seconds", Help: "Momento (epoch) en que terminó bien el último respaldo; 0 si no hay constancia.", Samples: []obs.Sample{{Value: read("last_success")}}}.WriteMetrics(w)
-	obs.GaugeSet{Name: "jighub_backup_last_attempt_timestamp_seconds", Help: "Momento (epoch) en que empezó el último intento de respaldo; 0 si no hay constancia.", Samples: []obs.Sample{{Value: read("last_attempt")}}}.WriteMetrics(w)
+	obs.GaugeSet{Name: "jighub_backup_last_success_timestamp_seconds", Help: "Momento (epoch) en que terminó bien el último respaldo; 0 si no hay constancia.", Samples: []obs.Sample{{Value: read("last_success")}}}.WriteMetrics(w)      // idioma: no
+	obs.GaugeSet{Name: "jighub_backup_last_attempt_timestamp_seconds", Help: "Momento (epoch) en que empezó el último intento de respaldo; 0 si no hay constancia.", Samples: []obs.Sample{{Value: read("last_attempt")}}}.WriteMetrics(w) // idioma: no
 	// Sin archivo de verificación (está apagada por omisión) no salen: un 0 haría saltar alertas donde nadie la pidió.
 	if at, good, _ := lastVerification(m.backupDir); !at.IsZero() {
 		var result float64
 		if good {
 			result = 1
 		}
-		obs.GaugeSet{Name: "jighub_backup_last_verification_timestamp_seconds", Help: "Momento (epoch) de la última verificación del respaldo.", Samples: []obs.Sample{{Value: float64(at.Unix())}}}.WriteMetrics(w)
-		obs.GaugeSet{Name: "jighub_backup_last_verification_success", Help: "1 si la última verificación del respaldo salió bien; 0 si no o si no se pudo verificar.", Samples: []obs.Sample{{Value: result}}}.WriteMetrics(w)
+		obs.GaugeSet{Name: "jighub_backup_last_verification_timestamp_seconds", Help: "Momento (epoch) de la última verificación del respaldo.", Samples: []obs.Sample{{Value: float64(at.Unix())}}}.WriteMetrics(w)           // idioma: no
+		obs.GaugeSet{Name: "jighub_backup_last_verification_success", Help: "1 si la última verificación del respaldo salió bien; 0 si no o si no se pudo verificar.", Samples: []obs.Sample{{Value: result}}}.WriteMetrics(w) // idioma: no
 	}
 }

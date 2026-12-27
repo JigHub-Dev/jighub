@@ -5,7 +5,7 @@ grupo: Cuentas y permisos
 orden: 21
 ---
 
-Un token deja a un programa actuar con tu cuenta o con la de uno de tus agentes, sin tu passkey. Los creas en [Ajustes, Tokens](/ajustes/tokens) (personales) o en la página de cada agente (de agente, en [Agentes](/ajustes/agentes)).
+Un token deja a un programa actuar con tu cuenta o con la de uno de tus agentes, sin tu passkey. Los creas en [Ajustes > Máquinas y claves > Tokens](/ajustes/tokens) (personales) o en la página de cada agente (de agente, en [Agentes](/ajustes/agentes)).
 
 ## Forma y vida
 
@@ -28,7 +28,7 @@ Un **token de propuesta** lleva solo leer y proponer.
 
 ## En una organización que exige SSO
 
-Si una organización exige inicio de sesión único, tus tokens personales y los de tus agentes, las aplicaciones que autorizaste y las sesiones de `jig` y de la terminal no valen allí hasta que los autorizas, con una sesión SSO vigente de esa organización. Se hace en [Ajustes, SSO y tokens](/ajustes/sso), donde también se ve qué está autorizado y se retira; antes te pedirá «confirma que eres tú». Tiene que ser desde tu propia sesión (passkey o tu acceso normal) a la que sumas el inicio de sesión único: si entraste directamente con él, solo ves lo ya autorizado para esa organización y puedes retirarlo. Al aprobar una máquina o una aplicación, la pantalla dice dónde falta autorizarla y te lleva allí. Sin autorizar, la credencial solo ve lo público de la organización y la API contesta `403 sso_required` con la dirección donde se autoriza. `jig` no muestra ese aviso: el proyecto no aparece hasta que autorizas la sesión, y entra en unos 5 minutos.
+Si una organización exige inicio de sesión único, tus tokens personales y los de tus agentes, las aplicaciones que autorizaste y las sesiones de `jig` y de la terminal no valen allí hasta que los autorizas, con una sesión SSO vigente de esa organización. Se hace en [Ajustes > Entrar y seguridad > Avanzado > SSO y tokens](/ajustes/sso), donde también se ve qué está autorizado y se retira; antes te pedirá «confirma que eres tú». Tiene que ser desde tu propia sesión (passkey o tu acceso normal) a la que sumas el inicio de sesión único: si entraste directamente con él, solo ves lo ya autorizado para esa organización y puedes retirarlo. Al aprobar una máquina o una aplicación, la pantalla dice dónde falta autorizarla y te lleva allí. Sin autorizar, la credencial solo ve lo público de la organización y la API contesta `403 sso_required` con la dirección donde se autoriza. `jig` no muestra ese aviso: el proyecto no aparece hasta que autorizas la sesión, y entra en unos 5 minutos.
 
 La autorización se anula sola si sales de la organización, la baja llega por SCIM, desvinculas tu inicio de sesión único o se desactiva la cuenta. Al rotar un token, el nuevo se autoriza aparte. Los agentes de la organización y CI no necesitan autorización.
 
@@ -42,7 +42,7 @@ El SSO y los dos pasos rigen **cada vez que se usa** un acceso de un agente de o
 
 `jig` recibe credenciales de 5 minutos: la ya entregada se corta en segundos ([qué se corta al momento](#rotar-y-revocar)) y la siguiente ya sale recortada.
 
-La pestaña **Seguridad** de la organización los lista en **Accesos de agente que no cumplen**, y al encender la exigencia te lleva allí. Se ve el agente, su responsable, quién lo emitió o aprobó si es miembro y la última vez que se usó; del acceso de un agente de otra organización no se ve ni el nombre.
+La página **Entrar y seguridad > Seguridad** de la organización los lista en **Accesos de agente que no cumplen**, y al encender la exigencia te lleva allí. Se ve el agente, su responsable, quién lo emitió o aprobó si es miembro y la última vez que se usó; del acceso de un agente de otra organización no se ve ni el nombre.
 
 Si apagas la exigencia vuelven a entrar. **Quitar acceso** (o **Quitar el acceso a todos**) lo hace definitivo, solo para tu organización:
 
@@ -51,7 +51,7 @@ Si apagas la exigencia vuelven a entrar. **Quitar acceso** (o **Quitar el acceso
 
 ## Todo lo que alcanza tu organización (dueños)
 
-En Seguridad, **Tokens y sesiones que alcanzan la organización** lista los tokens, las sesiones de aplicación y las políticas de CI vivos que llegan a ella, de personas y de agentes, con sus permisos, los proyectos tuyos de su lista, cuándo se dieron y cuándo se usaron. El nombre solo se ve en los de agentes de la organización y en los tuyos; de otras organizaciones no sale nada. **Quitar acceso** corta solo en la tuya y no se deshace: en las demás sigue igual y se avisa por correo a quien lo dio. Lo que `jig` ya tenía no se corta por organización: a un agente se le cortan en segundos todas sus credenciales de `jig` (con lo que le quede saca otras) y a una persona le caducan solas en 5 minutos como mucho. La cuenta puede crear otro. Por programa: `jh accesos tokens <org>` y `jh accesos quitar-token <org> <id>`, `GET /api/v1/orgs/{org}/token-access` y `DELETE …/token-access/{id}`, y por MCP `org_token_access` y `remove_org_token_access`; piden `org.access.review` marcado, y quitar lo hace una persona.
+En **Entrar y seguridad > Seguridad**, **Tokens y sesiones que alcanzan la organización** lista los tokens, las sesiones de aplicación y las políticas de CI vivos que llegan a ella, de personas y de agentes, con sus permisos, los proyectos tuyos de su lista, cuándo se dieron y cuándo se usaron. El nombre solo se ve en los de agentes de la organización y en los tuyos; de otras organizaciones no sale nada. **Quitar acceso** corta solo en la tuya y no se deshace: en las demás sigue igual y se avisa por correo a quien lo dio. Lo que `jig` ya tenía no se corta por organización: a un agente se le cortan en segundos todas sus credenciales de `jig` (con lo que le quede saca otras) y a una persona le caducan solas en 5 minutos como mucho. La cuenta puede crear otro. Por programa: `jh accesos tokens <org>` y `jh accesos quitar-token <org> <id>`, `GET /api/v1/orgs/{org}/token-access` y `DELETE …/token-access/{id}`, y por MCP `org_token_access` y `remove_org_token_access`; piden `org.access.review` marcado, y quitar lo hace una persona.
 
 ### Aprobación antes de entrar
 
@@ -92,16 +92,16 @@ Cuando el secreto de una credencial que todavía vale aparece en el código de u
 
 ## Desde dónde y cuándo se usó
 
-- Sesiones, tokens y aplicaciones autorizadas, tuyos y de tus agentes: [Ajustes, Sesiones](/ajustes/sesiones), `jh sesiones` o `GET /api/v1/user/sessions`.
+- Sesiones, tokens y aplicaciones autorizadas, tuyos y de tus agentes: [Ajustes > Entrar y seguridad > Sesiones](/ajustes/sesiones), `jh sesiones` o `GET /api/v1/user/sessions`.
 - Tokens de SCIM de tus organizaciones y secretos de cliente de tus aplicaciones: en la página de cada uno, `jh token usos`, `GET /api/v1/user/credential-uses` o la herramienta `my_credential_uses` (las de una organización piden `org.security.read`). El uso de un secreto de aplicación se anota desde que existe este dato: «sin uso anotado» no quiere decir que no se usara antes.
 
 ## Aviso de caducidad
 
-jighub avisa en [Para mirar](/para-mirar) y por correo 7 días antes de que caduque un token, y otra vez cuando caduca. El de un token personal te llega a ti; el de un agente tuyo, a ti; el de un agente de una organización, a quienes son dueñas, igual que los tokens SCIM y las políticas de identidad de CI. Sale una sola vez: rotar o renovar empieza la cuenta de nuevo, y revocar lo cierra. El token que dura 7 días o menos solo avisa al caducar, y el de un día o menos no avisa. El correo se apaga en [Ajustes de avisos](/ajustes/avisos).
+jighub avisa en [Avisos](/avisos) y por correo 7 días antes de que caduque un token, y otra vez cuando caduca. El de un token personal te llega a ti; el de un agente tuyo, a ti; el de un agente de una organización, a quienes son dueñas, igual que los tokens SCIM y las políticas de identidad de CI. Sale una sola vez: rotar o renovar empieza la cuenta de nuevo, y revocar lo cierra. El token que dura 7 días o menos solo avisa al caducar, y el de un día o menos no avisa. El correo se apaga en [Ajustes de avisos](/ajustes/avisos).
 
 ## Cuánto se usa
 
-En [Ajustes, Tokens, Uso](/ajustes/tokens/uso) se ve, de los últimos 30 días, cuántas peticiones hizo cada token tuyo y cada aplicación que autorizaste, cuántas fueron errores, cuántas rechazó el límite por minuto y las 10 rutas más usadas. La página de cada agente tiene la suya, para quien puede administrarlo, y la de una aplicación enseña a quien la hizo el total de todas las personas que la usan, sin decir quiénes.
+En [Ajustes > Máquinas y claves > Tokens > Uso](/ajustes/tokens/uso) se ve, de los últimos 30 días, cuántas peticiones hizo cada token tuyo y cada aplicación que autorizaste, cuántas fueron errores, cuántas rechazó el límite por minuto y las 10 rutas más usadas. La página de cada agente tiene la suya, para quien puede administrarlo, y la de una aplicación enseña a quien la hizo el total de todas las personas que la usan, sin decir quiénes.
 
 - Cuenta la [API](/ayuda/api), `/mcp` (como una ruta aparte) y los canjes de token para `jig`. No cuenta las páginas web ni el registro de paquetes.
 - Las rutas salen como patrón, con `{org}` o `{project}` en su sitio: no se guarda la dirección completa, la consulta, la IP ni el contenido.

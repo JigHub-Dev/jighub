@@ -3,15 +3,15 @@ package community
 import (
 	"context"
 	"errors"
-	"fmt"
 	"strings"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
-	"jighub/internal/fecha"
+	"jighub/internal/idioma"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // Límites de interacción temporales de un proyecto (COMUNIDAD §6.8). Durante el plazo, quien no es del proyecto y cae en la categoría
@@ -25,11 +25,35 @@ const (
 // LimitKind es una categoría de límite, tal como se ofrece en el formulario.
 type LimitKind struct{ Key, Label, Help string }
 
-// LimitKinds, en el orden en que se ofrecen.
-var LimitKinds = []LimitKind{
-	{LimitNoLands, "Quien no ha entrado cambios", "Pueden participar quienes tienen un rol en el proyecto y quienes ya entraron al menos un cambio, con su cuenta o con la de uno de sus agentes."},
-	{LimitNewcomers, "Recién llegados", "Se limita a las cuentas con pocos días y a quienes todavía tienen reputación «nuevo». Una cuenta de agente cuenta con la de su responsable."},
-	{LimitMembersOnly, "Solo miembros", "Solo participa quien tiene un rol en el proyecto o pertenece a su organización."},
+// limitKindTexts son el nombre y la ayuda de cada categoría.
+var limitKindTexts = map[string][2]idioma.Texto{
+	LimitNoLands:     {textos.ComunidadDominioLimiteSinCambios, textos.ComunidadDominioLimiteSinCambiosAyuda},
+	LimitNewcomers:   {textos.ComunidadDominioLimiteRecientes, textos.ComunidadDominioLimiteRecientesAyuda},
+	LimitMembersOnly: {textos.ComunidadDominioLimiteMiembros, textos.ComunidadDominioLimiteMiembrosAyuda},
+}
+
+func limitKind(key string) LimitKind {
+	t := limitKindTexts[key]
+	return LimitKind{key, t[0].En(idioma.ES), t[1].En(idioma.ES)}
+}
+
+// LimitKinds, en el orden en que se ofrecen. Label y Help van en español; LabelIn y HelpIn, en el idioma de quien mira.
+var LimitKinds = []LimitKind{limitKind(LimitNoLands), limitKind(LimitNewcomers), limitKind(LimitMembersOnly)}
+
+// LabelIn es Label en el idioma de ctx.
+func (k LimitKind) LabelIn(ctx context.Context) string {
+	if t, ok := limitKindTexts[k.Key]; ok {
+		return t[0].T(ctx)
+	}
+	return k.Label
+}
+
+// HelpIn es Help en el idioma de ctx.
+func (k LimitKind) HelpIn(ctx context.Context) string {
+	if t, ok := limitKindTexts[k.Key]; ok {
+		return t[1].T(ctx)
+	}
+	return k.Help
 }
 
 // LimitDuration es un plazo que se puede elegir.
@@ -38,14 +62,35 @@ type LimitDuration struct {
 	D          time.Duration
 }
 
+var limitDurationTexts = map[string]idioma.Texto{
+	"24h": textos.ComunidadDominioPlazo24h,
+	"3d":  textos.ComunidadDominioPlazo3d,
+	"7d":  textos.ComunidadDominioPlazo7d,
+	"1m":  textos.ComunidadDominioPlazo1m,
+	"3m":  textos.ComunidadDominioPlazo3m,
+	"6m":  textos.ComunidadDominioPlazo6m,
+}
+
+func limitDuration(key string, d time.Duration) LimitDuration {
+	return LimitDuration{key, limitDurationTexts[key].En(idioma.ES), d}
+}
+
 // LimitDurations va de 24 horas a 6 meses, como en GitHub.
 var LimitDurations = []LimitDuration{
-	{"24h", "24 horas", 24 * time.Hour},
-	{"3d", "3 días", 3 * 24 * time.Hour},
-	{"7d", "7 días", 7 * 24 * time.Hour},
-	{"1m", "1 mes", 30 * 24 * time.Hour},
-	{"3m", "3 meses", 91 * 24 * time.Hour},
-	{"6m", "6 meses", 182 * 24 * time.Hour},
+	limitDuration("24h", 24*time.Hour),
+	limitDuration("3d", 3*24*time.Hour),
+	limitDuration("7d", 7*24*time.Hour),
+	limitDuration("1m", 30*24*time.Hour),
+	limitDuration("3m", 91*24*time.Hour),
+	limitDuration("6m", 182*24*time.Hour),
+}
+
+// LabelIn es Label en el idioma de ctx.
+func (d LimitDuration) LabelIn(ctx context.Context) string {
+	if t, ok := limitDurationTexts[d.Key]; ok {
+		return t.T(ctx)
+	}
+	return d.Label
 }
 
 // Plazos de la categoría «recién llegados».
@@ -55,10 +100,13 @@ const (
 )
 
 // LimitKindLabel es el nombre de una categoría.
-func LimitKindLabel(k string) string {
+func LimitKindLabel(k string) string { return LimitKindLabelIn(enEspanol, k) }
+
+// LimitKindLabelIn es LimitKindLabel en el idioma de ctx.
+func LimitKindLabelIn(ctx context.Context, k string) string {
 	for _, x := range LimitKinds {
 		if x.Key == k {
-			return x.Label
+			return x.LabelIn(ctx)
 		}
 	}
 	return k
@@ -106,7 +154,7 @@ func (s *Service) accessOf(ctx context.Context, u store.User, p store.Project) (
 // SetLimit pone un límite al proyecto: reemplaza al vigente, si lo hay. Quien lo pone ya comprobó que modera el proyecto.
 func (s *Service) SetLimit(ctx context.Context, p store.Project, by store.User, kind, duration string, newDays int, reason string) (Limit, error) {
 	if by.Kind == "agent" {
-		return Limit{}, userError("los límites los ponen personas")
+		return Limit{}, userError{textos.ComunidadDominioLimitesPonen}
 	}
 	d, newDays, err := limitParts(kind, duration, newDays)
 	if err != nil {
@@ -184,16 +232,16 @@ const (
 	ActStar       Action = "destacar"
 )
 
-func (a Action) verb() string {
+func (a Action) verbIn(ctx context.Context) string {
 	switch a {
 	case ActPropose:
-		return "proponer cambios"
+		return textos.ComunidadDominioAccionProponer.T(ctx)
 	case ActDiscussion:
-		return "abrir discusiones"
+		return textos.ComunidadDominioAccionDiscutir.T(ctx)
 	case ActStar:
-		return "destacar el proyecto"
+		return textos.ComunidadDominioAccionDestacar.T(ctx)
 	}
-	return "participar"
+	return textos.ComunidadDominioAccionParticipar.T(ctx)
 }
 
 // Gate dice si la cuenta puede hacer act en el proyecto ahora mismo, según el bloqueo de la organización (org_blocks.go), el interruptor general (policy.go) y los límites de interacción. Devuelve un error que se le
@@ -222,11 +270,11 @@ func (s *Service) GateAs(ctx context.Context, p store.Project, u store.User, act
 
 func (s *Service) checkLimit(ctx context.Context, p store.Project, u store.User, act Action) error {
 	for _, x := range []struct {
-		who  string
+		who  idioma.Texto
 		read func() (Limit, error)
 	}{
-		{"quien lo mantiene limitó la interacción", func() (Limit, error) { return s.ActiveLimit(ctx, p.ID) }},
-		{"quien dirige la organización limitó la interacción en sus proyectos", func() (Limit, error) { return s.ActiveOrgLimit(ctx, p.OrgID) }},
+		{textos.ComunidadDominioLimitoProyecto, func() (Limit, error) { return s.ActiveLimit(ctx, p.ID) }},
+		{textos.ComunidadDominioLimitoOrg, func() (Limit, error) { return s.ActiveOrgLimit(ctx, p.OrgID) }},
 	} {
 		l, err := x.read()
 		if errors.Is(err, ErrNotFound) {
@@ -240,20 +288,24 @@ func (s *Service) checkLimit(ctx context.Context, p store.Project, u store.User,
 			return err
 		}
 		if hit {
-			return gateErr(CodeInteractionLimited, fmt.Sprintf("No puedes %s en este proyecto por ahora: %s hasta %s. %s", act.verb(), x.who, UntilText(l.ExpiresAt), l.rule()))
+			who := x.who
+			return gateData(CodeInteractionLimited, func(ctx context.Context) string {
+				until := textos.ComunidadDominioHasta.T(ctx, who.T(ctx), UntilTextIn(ctx, l.ExpiresAt))
+				return textos.ComunidadDominioLimiteFrena.T(ctx, act.verbIn(ctx), until, l.ruleIn(ctx))
+			})
 		}
 	}
 	return nil
 }
 
-func (l Limit) rule() string {
+func (l Limit) ruleIn(ctx context.Context) string {
 	switch l.Kind {
 	case LimitMembersOnly:
-		return "Solo participa quien tiene un rol en el proyecto."
+		return textos.ComunidadDominioReglaMiembros.T(ctx)
 	case LimitNoLands:
-		return "Solo participa quien tiene un rol en el proyecto o ya entró un cambio al tronco."
+		return textos.ComunidadDominioReglaSinCambios.T(ctx)
 	}
-	return fmt.Sprintf("Solo participa quien tiene un rol en el proyecto o una cuenta con más de %d días y reputación más alta que «nuevo».", l.NewDays)
+	return textos.ComunidadDominioReglaRecientes.T(ctx, l.NewDays)
 }
 
 // limitApplies dice si la cuenta cae en la categoría del límite.
@@ -284,7 +336,9 @@ func (s *Service) limitApplies(ctx context.Context, p store.Project, u store.Use
 
 // UntilText escribe un instante para un mensaje («el 23 dic 2026, 14:05 UTC»). Va en UTC porque el servidor no sabe en qué
 // zona está quien lo lee.
-func UntilText(t time.Time) string {
-	t = t.UTC()
-	return "el " + fecha.DiaHora(t) + " UTC"
+func UntilText(t time.Time) string { return UntilTextIn(enEspanol, t) }
+
+// UntilTextIn es UntilText en el idioma de ctx.
+func UntilTextIn(ctx context.Context, t time.Time) string {
+	return textos.ComunidadDominioInstanteUTC.T(ctx, idioma.DiaHora(ctx, t.UTC()))
 }

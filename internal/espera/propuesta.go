@@ -53,11 +53,11 @@ type Abierta struct {
 func SinAvance(a Abierta) (motivo, frase string) {
 	switch {
 	case a.Borrador:
-		return MotivoBorrador, "es un borrador: no entra hasta que se marque «Lista para revisión»."
+		return MotivoBorrador, "es un borrador: no entra hasta que se marque «Lista para revisión»." // idioma: no (solo MCP y jh)
 	case a.CadenaFallida:
-		return MotivoCadena, "no se pudo poner al día sola con la de debajo: hay que ponerla al día a mano."
+		return MotivoCadena, "no se pudo poner al día sola con la de debajo: hay que ponerla al día a mano." // idioma: no (solo MCP y jh)
 	case a.SinAprobar && a.Faltan == 0 && len(a.Pendientes) > 0 && !slices.ContainsFunc(a.Pendientes, func(n string) bool { return n != "verde" }):
-		return MotivoPruebasSinAprobar, "sus pruebas no arrancan solas: una persona tiene que aprobar correrlas. Esa aprobación se espera aparte."
+		return MotivoPruebasSinAprobar, "sus pruebas no arrancan solas: una persona tiene que aprobar correrlas. Esa aprobación se espera aparte." // idioma: no (solo MCP y jh)
 	}
 	return "", ""
 }
@@ -77,26 +77,26 @@ func Dependencias(lista []Dependencia) (Resultado, string) {
 		switch d.State {
 		case "merged":
 		case "closed":
-			return Resultado{Imposible: n + ", de la que depende, se cerró sin entrar: hay que reabrirla o quitar la dependencia."}, MotivoDependenciaRota
+			return Resultado{Imposible: n + ", de la que depende, se cerró sin entrar: hay que reabrirla o quitar la dependencia."}, MotivoDependenciaRota // idioma: no (solo MCP y jh)
 		case "reverted":
-			return Resultado{Imposible: n + ", de la que depende, se revirtió: hay que volver a meterla o quitar la dependencia."}, MotivoDependenciaRota
+			return Resultado{Imposible: n + ", de la que depende, se revirtió: hay que volver a meterla o quitar la dependencia."}, MotivoDependenciaRota // idioma: no (solo MCP y jh)
 		default:
 			faltan = append(faltan, n)
 		}
 	}
 	switch {
 	case len(faltan) > 0:
-		return Resultado{Falta: "que entre " + strings.Join(faltan, ", ")}, MotivoPendiente
+		return Resultado{Falta: "que entre " + strings.Join(faltan, ", ")}, MotivoPendiente // idioma: no (solo MCP y jh)
 	case len(lista) == 0:
-		return Resultado{Hecho: "no depende de ninguna propuesta."}, MotivoDependencias
+		return Resultado{Hecho: "no depende de ninguna propuesta."}, MotivoDependencias // idioma: no (solo MCP y jh)
 	}
-	return Resultado{Hecho: "ya entró aquello de lo que depende."}, MotivoDependencias
+	return Resultado{Hecho: "ya entró aquello de lo que depende."}, MotivoDependencias // idioma: no (solo MCP y jh)
 }
 
 // Pruebas se cumple cuando las pruebas de una propuesta abierta ya no esperan la aprobación de una persona.
 func Pruebas(sinAprobar bool) (Resultado, string) {
 	if sinAprobar {
-		return Resultado{Falta: "que una persona apruebe correr sus pruebas"}, MotivoPendiente
+		return Resultado{Falta: "que una persona apruebe correr sus pruebas"}, MotivoPendiente // idioma: no (solo MCP y jh)
 	}
-	return Resultado{Hecho: "sus pruebas no esperan aprobación: ya pueden correr."}, MotivoPruebasLibres
+	return Resultado{Hecho: "sus pruebas no esperan aprobación: ya pueden correr."}, MotivoPruebasLibres // idioma: no (solo MCP y jh)
 }

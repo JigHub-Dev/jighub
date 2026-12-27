@@ -1,24 +1,27 @@
 package vbase
 
-import "jighub/internal/web/ui"
+import (
+	"jighub/internal/web/ui"
+	"jighub/internal/textos"
+)
 
 templ GlobalChangesPage(vm GlobalChangesVM) {
 	@ui.Shell(ShellProps(ctx, vm.Page, "")) {
 		<div class="pagina pagina-busqueda">
 			<header class="pagina-cab">
 				<div>
-					<h1>Buscar cambios</h1>
-					<p>En los motivos y las tareas de los cambios de todos los proyectos que puedes ver.</p>
+					<h1>{ textos.RevisionAgentesCambiosTitulo.T(ctx) }</h1>
+					<p>{ textos.RevisionAgentesCambiosExplica.T(ctx) }</p>
 				</div>
 			</header>
 			<form class="busq-form" action="/buscar/cambios" method="get" role="search">
 				<div class="buscador buscador-grande">
-					<label class="sr" for="buscar-q">Palabras del motivo o filtros</label>
+					<label class="sr" for="buscar-q">{ textos.RevisionAgentesCambiosEtiqueta.T(ctx) }</label>
 					@ui.Icon("search")
-					<input id="buscar-q" class="entrada" type="search" name="q" value={ vm.Q } placeholder="Palabras del motivo, «una frase», -palabra…" autocomplete="off" spellcheck="false" enterkeyhint="search"/>
-					<button type="submit" class="btn btn-primario">Buscar</button>
+					<input id="buscar-q" class="entrada" type="search" name="q" value={ vm.Q } placeholder={ textos.RevisionAgentesCambiosPista.T(ctx) } autocomplete="off" spellcheck="false" enterkeyhint="search"/>
+					<button type="submit" class="btn btn-primario">{ textos.ComunBuscar.T(ctx) }</button>
 				</div>
-				<p class="mut">Filtros: <code>org:acme</code> <code>proyecto:acme/web</code> <code>agente:ana</code> <code>-agente:ana</code> <code>persona:ana</code> <code>ruta:internal/auth</code> <code>tipo:reversión</code> <code>desde:2026-12-01</code> <code>hasta:2026-12-31</code>. <a href="/ayuda/buscar-cambios">Cómo funciona</a></p>
+				<p class="mut">{ textos.RevisionAgentesCambiosFiltros.T(ctx) } <code>org:acme</code> <code>proyecto:acme/web</code> <code>agente:ana</code> <code>-agente:ana</code> <code>persona:ana</code> <code>ruta:internal/auth</code> <code>tipo:reversión</code> <code>desde:2026-12-01</code> <code>hasta:2026-12-31</code>. <a href="/ayuda/buscar-cambios">{ textos.RevisionAgentesCambiosComo.T(ctx) }</a></p>
 			</form>
 			if vm.ErrReason != "" {
 				<div class="busq-error" role="alert">
@@ -41,7 +44,7 @@ templ GlobalChangesPage(vm GlobalChangesVM) {
 				for _, p := range vm.Projects {
 					<section>
 						<h2><a href={ templ.SafeURL(p.Href) }>{ p.Name }</a></h2>
-						<p class="mut"><a href={ templ.SafeURL(p.TrunkURL) }>Ver en su Tronco</a></p>
+						<p class="mut"><a href={ templ.SafeURL(p.TrunkURL) }>{ textos.RevisionAgentesCambiosVerTronco.T(ctx) }</a></p>
 						<ul class="filas" role="list">
 							for _, c := range p.Rows {
 								<li class="fila">
@@ -65,7 +68,7 @@ templ GlobalChangesPage(vm GlobalChangesVM) {
 												}
 												@ui.TimeEl(c.At)
 												if c.Notes {
-													<span>coincide en las notas</span>
+													<span>{ textos.RevisionAgentesCambiosEnNotas.T(ctx) }</span>
 												}
 											</small>
 										</div>
@@ -74,13 +77,13 @@ templ GlobalChangesPage(vm GlobalChangesVM) {
 							}
 						</ul>
 						if p.OlderURL != "" {
-							<p><a href={ templ.SafeURL(p.OlderURL) }>Cambios más antiguos de este proyecto</a></p>
+							<p><a href={ templ.SafeURL(p.OlderURL) }>{ textos.RevisionAgentesCambiosAntiguos.T(ctx) }</a></p>
 						}
 					</section>
 				}
 				if len(vm.Unsearched) > 0 {
 					<section>
-						<h2>Sin mirar</h2>
+						<h2>{ textos.RevisionAgentesCambiosSinMirar.T(ctx) }</h2>
 						<ul>
 							for _, x := range vm.Unsearched {
 								<li><a href={ templ.SafeURL(x.SearchURL) }>{ x.Name }</a>: { x.Why }</li>
@@ -89,12 +92,12 @@ templ GlobalChangesPage(vm GlobalChangesVM) {
 					</section>
 				}
 				if vm.NextURL != "" || vm.FirstURL != "" {
-					<nav class="busq-pagina" aria-label="Más proyectos">
+					<nav class="busq-pagina" aria-label={ textos.RevisionAgentesCambiosMasProyectos.T(ctx) }>
 						if vm.FirstURL != "" {
-							<a class="btn btn-pequeno" href={ templ.SafeURL(vm.FirstURL) }>Desde el principio</a>
+							<a class="btn btn-pequeno" href={ templ.SafeURL(vm.FirstURL) }>{ textos.RevisionAgentesCambiosPrincipio.T(ctx) }</a>
 						}
 						if vm.NextURL != "" {
-							<a class="btn btn-pequeno" href={ templ.SafeURL(vm.NextURL) } rel="next">Seguir en los siguientes proyectos</a>
+							<a class="btn btn-pequeno" href={ templ.SafeURL(vm.NextURL) } rel="next">{ textos.RevisionAgentesCambiosSiguientes.T(ctx) }</a>
 						}
 					</nav>
 				}

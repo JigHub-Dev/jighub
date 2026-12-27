@@ -1,11 +1,16 @@
 package vbase
 
 import (
-	"jighub/internal/automations"
-	"jighub/internal/issues"
+	"context"
 	"slices"
 	"strconv"
 	"strings"
+
+	"jighub/internal/automations"
+	"jighub/internal/horario"
+	"jighub/internal/idioma"
+	"jighub/internal/issues"
+	"jighub/internal/textos"
 )
 
 // recurringForm es lo escrito en el formulario de una repetición, nueva o la que se cambia (ID).
@@ -127,12 +132,34 @@ func recurringToggle(r automations.Recurring) string {
 	return "encender"
 }
 
-func recurringSkipToggle(r automations.Recurring) (accion, rotulo string) {
+func recurringSkipToggle(ctx context.Context, r automations.Recurring) (accion, rotulo string) {
 	if r.SkipIfOpen {
-		return "abrir-siempre", "Abrir siempre"
+		return "abrir-siempre", textos.IssuesIRepAbrirSiempre.T(ctx)
 	}
-	return "saltar", "No duplicar"
+	return "saltar", textos.IssuesIRepNoDuplicar.T(ctx)
 }
+
+func recurringToggleLabel(ctx context.Context, r automations.Recurring) string {
+	if r.Enabled {
+		return textos.IssuesIRepPausar.T(ctx)
+	}
+	return textos.IssuesIRepEncender.T(ctx)
+}
+
+// recurringOptions son los rótulos de las prioridades, tallas y niveles; el valor que se envía no cambia.
+var recurringOptions = map[string]idioma.Texto{
+	"normal":  textos.IssuesIRepNormal,
+	"alta":    textos.IssuesIRepAlta,
+	"baja":    textos.IssuesIRepBaja,
+	"pequeña": textos.IssuesIRepPequena,
+	"mediana": textos.IssuesIRepMediana,
+	"grande":  textos.IssuesIRepGrande,
+	"bajo":    textos.IssuesIRepBajo,
+	"medio":   textos.IssuesIRepMedio,
+	"alto":    textos.IssuesIRepAlto,
+}
+
+func recurringOption(ctx context.Context, value string) string { return recurringOptions[value].T(ctx) }
 
 func hourLabel(h int) string {
 	s := strconv.Itoa(h)
@@ -143,7 +170,11 @@ func hourLabel(h int) string {
 }
 
 // recurringDate dice la fecha entera y en UTC: una relativa («dentro de 3 días») no deja ver la zona.
-func recurringDate(r automations.Recurring) string {
+func recurringDate(ctx context.Context, r automations.Recurring) string {
 	t := r.NextAt.UTC()
-	return automations.Weekdays[int(t.Weekday())] + " " + t.Format("02/01/2006 15:04") + " UTC"
+	when := t.Format("02/01/2006 15:04")
+	if idioma.Actual(ctx) != idioma.ES {
+		when = idioma.DiaHora(ctx, t)
+	}
+	return horario.DayName(ctx, t.Weekday()) + " " + when + " UTC"
 }

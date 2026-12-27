@@ -19,7 +19,8 @@ LEFT JOIN organizations o ON o.id = p.org_id
 WHERE n.user_id = sqlc.arg(user_id)
   AND (n.updated_at > sqlc.arg(since)::timestamptz OR (n.updated_at = sqlc.arg(since)::timestamptz AND n.id > sqlc.arg(after_id)::bigint))
   AND n.updated_at <= sqlc.arg(until)::timestamptz
-  AND jighub_enlace_abierto(n.project_id, n.href)
+  AND NOT COALESCE((p.issues_off AND n.href ~ '^/[^/]+/[^/]+/(issues|hitos|preguntas|filtros)([/?#]|$)')
+       OR (p.wiki_off AND n.href ~ '^/[^/]+/[^/]+/wiki([/?#]|$)') OR (NOT p.discussions_on AND n.href ~ '^/[^/]+/[^/]+/discusiones([/?#]|$)'), false)
 ORDER BY n.updated_at, n.id
 LIMIT sqlc.arg(max_rows);
 
@@ -35,6 +36,6 @@ FROM conv_notices n JOIN projects p ON p.id = n.project_id JOIN organizations o 
 WHERE n.recipient_user_id = sqlc.arg(user_id)::uuid
   AND (n.created_at > sqlc.arg(since)::timestamptz OR (n.created_at = sqlc.arg(since)::timestamptz AND n.id > sqlc.arg(after_id)::uuid))
   AND n.created_at <= sqlc.arg(until)::timestamptz
-  AND jighub_asunto_abierto(n.project_id, n.subject_kind)
+  AND NOT ((p.issues_off AND n.subject_kind = 'issue') OR (p.wiki_off AND n.subject_kind = 'wiki') OR (NOT p.discussions_on AND n.subject_kind = 'discussion'))
 ORDER BY n.created_at, n.id
 LIMIT sqlc.arg(max_rows);

@@ -24,11 +24,12 @@ import (
 	"context"
 	"regexp"
 	"sort"
-	"strconv"
 	"strings"
 	"time"
 
 	"jighub/internal/ajeno"
+	"jighub/internal/idioma"
+	"jighub/internal/textos"
 )
 
 // Rule es una línea útil del archivo.
@@ -52,12 +53,35 @@ type File struct {
 	Cut      bool     // no se leyó entero: pasa de un tope o no se pudo leer
 	CutLine  int      // línea donde se pasó el primer tope; 0 si no se sabe
 	CutWhy   string   // qué pasó, para decirlo en la página
+
+	// Lo mismo que Warnings y CutWhy, para decirlo en el idioma de quien mira (WarningsIn, CutWhyIn). Esos dos van en español.
+	said    []func(context.Context) string
+	cutSaid func(context.Context) string
+}
+
+var es = idioma.Con(context.Background(), "es")
+
+// WarningsIn son los Warnings en el idioma de ctx.
+func (f *File) WarningsIn(ctx context.Context) []string {
+	var out []string
+	for _, say := range f.said {
+		out = append(out, say(ctx))
+	}
+	return out
+}
+
+// CutWhyIn es CutWhy en el idioma de ctx.
+func (f *File) CutWhyIn(ctx context.Context) string {
+	if f.cutSaid == nil {
+		return f.CutWhy
+	}
+	return f.cutSaid(ctx)
 }
 
 // cut anota que el archivo no se leyó entero; se queda con la primera causa, haya los avisos que haya.
-func (f *File) cut(line int, why string) {
+func (f *File) cut(line int, why func(context.Context) string) {
 	if !f.Cut {
-		f.Cut, f.CutLine, f.CutWhy = true, line, why
+		f.Cut, f.CutLine, f.CutWhy, f.cutSaid = true, line, why(es), why
 	}
 	if line > 0 {
 		f.warn(line, why)
@@ -67,14 +91,30 @@ func (f *File) cut(line int, why string) {
 // Unread es un CODEOWNERS que existe (o puede existir) y no se leyó entero.
 func Unread(line int, why string) *File {
 	f := &File{}
-	f.cut(line, why)
+	f.cut(line, known(why))
 	return f
 }
 
+// known reconoce los porqués que dan quienes leen el archivo, para poder decirlos en el idioma de quien mira.
+func known(why string) func(context.Context) string {
+	for _, t := range []idioma.Texto{textos.CodigoEditarNoAnalizar, textos.CodigoEditarIncompleto, textos.CodigoEditarNoLeido, textos.CodigoEditarGrandeInc} {
+		if why == t.En(idioma.ES) {
+			return t.T
+		}
+	}
+	if n, ok := strings.CutPrefix(why, "pesa más de "); ok { // idioma: no
+		if n, ok = strings.CutSuffix(n, " KB"); ok {
+			return func(ctx context.Context) string { return textos.CodigoEditarPesaKB.T(ctx, n) }
+		}
+	}
+	return func(context.Context) string { return why }
+}
+
 // warn anota una línea descartada, hasta maxWarnings.
-func (f *File) warn(line int, msg string) {
+func (f *File) warn(line int, msg func(context.Context) string) {
 	if len(f.Warnings) < maxWarnings {
-		f.Warnings = append(f.Warnings, "línea "+strconv.Itoa(line)+": "+msg)
+		say := func(ctx context.Context) string { return textos.CodigoEditarLinea.T(ctx, line, msg(ctx)) }
+		f.Warnings, f.said = append(f.Warnings, say(es)), append(f.said, say)
 	}
 }
 
@@ -98,7 +138,7 @@ const (
 func Parse(src string) *File {
 	f, err := ajeno.Analizar(context.Background(), "codeowners", len(src), ajeno.Tope, ajeno.Plazo, func() (*File, error) { return parseHere(src), nil })
 	if err != nil {
-		return Unread(0, "no se pudo analizar")
+		return Unread(0, textos.CodigoEditarNoAnalizar.En(idioma.ES))
 	}
 	return f
 }
@@ -113,32 +153,32 @@ func parseHere(src string) *File {
 			continue
 		}
 		if len(f.Rules) >= maxRules {
-			f.cut(n, "hay más de "+strconv.Itoa(maxRules)+" reglas")
+			f.cut(n, func(ctx context.Context) string { return textos.CodigoEditarMasReglas.T(ctx, maxRules) })
 			break
 		}
 		pat := fields[0]
 		if len(pat) > maxPattern || strings.Count(pat, "*")+strings.Count(pat, "?") > maxStars {
-			f.cut(n, "el patrón es demasiado largo o tiene demasiados comodines")
+			f.cut(n, textos.CodigoEditarPatronGran.T)
 			continue
 		}
 		if patternBytes += len(pat); patternBytes > maxPatternBytes {
-			f.cut(n, "los patrones pasan de "+strconv.Itoa(maxPatternBytes>>10)+" KB entre todos")
+			f.cut(n, func(ctx context.Context) string { return textos.CodigoEditarPatronesKB.T(ctx, maxPatternBytes>>10) })
 			break
 		}
 		r := Rule{Line: n, Pattern: pat}
 		for _, tok := range fields[1:] {
 			if len(tok) > 1 && tok[0] == '@' && strings.Count(tok, "@") == 1 {
 				if len(r.Owners) >= maxOwners {
-					f.cut(n, "hay más de "+strconv.Itoa(maxOwners)+" responsables en una regla")
+					f.cut(n, func(ctx context.Context) string { return textos.CodigoEditarMasDuenos.T(ctx, maxOwners) })
 					break
 				}
 				r.Owners = append(r.Owners, tok[1:])
 				continue
 			}
-			f.warn(n, "«"+tok+"» no es un responsable (usa @nombre)")
+			f.warn(n, func(ctx context.Context) string { return textos.CodigoEditarNoEsDueno.T(ctx, tok) })
 		}
 		if !r.compile() {
-			f.warn(n, "el patrón «"+pat+"» no se puede leer")
+			f.warn(n, func(ctx context.Context) string { return textos.CodigoEditarPatronMalo.T(ctx, pat) })
 			continue
 		}
 		f.Rules = append(f.Rules, r)

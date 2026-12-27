@@ -3,6 +3,7 @@ package vrevision
 import (
 	"strconv"
 
+	"jighub/internal/textos"
 	"jighub/internal/presupuesto"
 	"jighub/internal/web/ui"
 	"jighub/internal/web/vistas/vbase"
@@ -10,24 +11,24 @@ import (
 
 templ TokenBudgetSection(vm vbase.TokenUsageVM) {
 	<section class="seccion" id="presupuesto" aria-labelledby="presupuesto-t">
-		<h2 id="presupuesto-t">Presupuesto</h2>
-		<p>Cerca del tope se avisa. Al llegar, los agentes quedan frenados: no toman tareas, no proponen, no entran cambios ni lanzan tareas; leer y preguntar siguen igual. El freno solo lo levanta una persona, aquí.</p>
-		<p class="mut">El gasto lo declara la propia máquina que gasta, así que es un freno cooperativo: no alcanza a quien no lo envía. Borrar o rebajar lo ya enviado no levanta un freno puesto. Los periodos se cuentan en UTC.</p>
+		<h2 id="presupuesto-t">{ textos.RevisionUnionPresTitulo.T(ctx) }</h2>
+		<p>{ textos.RevisionUnionPresExplica.T(ctx) }</p>
+		<p class="mut">{ textos.RevisionUnionPresCooperativo.T(ctx) }</p>
 		if vm.BudgetsFailed {
-			<p class="aviso-bloque">No se pudo leer el presupuesto. Recarga la página.</p>
+			<p class="aviso-bloque">{ textos.RevisionUnionPresNoLeido.T(ctx) }</p>
 		} else if len(vm.Budgets) == 0 {
-			<p>Este proyecto no tiene presupuesto.</p>
+			<p>{ textos.RevisionUnionPresNoHay.T(ctx) }</p>
 		} else {
 			<div class="tabla-envoltura">
 				<table class="tabla">
 					<thead>
 						<tr>
-							<th scope="col">Para quién</th>
-							<th scope="col">Gastado en este periodo</th>
-							<th scope="col">Quedan</th>
-							<th scope="col">Estado</th>
+							<th scope="col">{ textos.RevisionUnionPresParaQuien.T(ctx) }</th>
+							<th scope="col">{ textos.RevisionUnionPresGastado.T(ctx) }</th>
+							<th scope="col">{ textos.RevisionUnionPresQuedan.T(ctx) }</th>
+							<th scope="col">{ textos.ComunEstado.T(ctx) }</th>
 							if vm.CanBudget {
-								<th scope="col">Acciones</th>
+								<th scope="col">{ textos.RevisionUnionPresAcciones.T(ctx) }</th>
 							}
 						</tr>
 					</thead>
@@ -36,35 +37,35 @@ templ TokenBudgetSection(vm vbase.TokenUsageVM) {
 							<tr>
 								<td>
 									if b.Agent == nil {
-										Todo el proyecto
+										{ textos.RevisionUnionPresTodo.T(ctx) }
 									} else {
 										@ui.Agent(b.Handle)
 									}
 								</td>
 								<td>
-									{ presupuesto.Count(b.Used) } de { presupuesto.Count(b.Tokens) } { presupuesto.PeriodName(b.Period) }
+									{ textos.RevisionUnionPresDe.T(ctx, textos.RevisionUnionCifra(ctx, b.Used, presupuesto.Count(b.Used)), textos.RevisionUnionCifra(ctx, b.Tokens, presupuesto.Count(b.Tokens)), textos.RevisionUnionPeriodo(ctx, b.Period)) }
 									<progress class="progreso" max="100" value={ strconv.Itoa(b.Percent()) } aria-hidden="true"></progress>
 								</td>
-								<td>{ presupuesto.Count(b.Remaining()) }</td>
+								<td>{ textos.RevisionUnionCifra(ctx, b.Remaining(), presupuesto.Count(b.Remaining())) }</td>
 								<td>
 									if b.Stopped() {
-										@ui.Pill("peligro", "frenado")
-										<p>{ b.Reason }</p>
+										@ui.Pill("peligro", textos.RevisionUnionPresFrenado.T(ctx))
+										<p>{ b.Why(ctx) }</p>
 									} else if b.Warning() {
-										@ui.Pill("aviso", "cerca del tope")
+										@ui.Pill("aviso", textos.RevisionUnionPresCerca.T(ctx))
 									} else {
-										Aviso al { strconv.Itoa(b.WarnPercent) } %
+										{ textos.RevisionUnionPresAvisoAl.T(ctx, b.WarnPercent) }
 									}
 								</td>
 								if vm.CanBudget {
 									<td>
 										if b.Stopped() {
 											<form method="post" action={ templ.SafeURL(vm.Proj.Base() + "/gasto/presupuesto/" + b.ID.String() + "/levantar") }>
-												@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Levantar el freno", Type: "submit"})
+												@ui.Button(ui.ButtonProps{Variant: "secundario", Label: textos.RevisionUnionPresLevantar.T(ctx), Type: "submit"})
 											</form>
 										}
 										<form method="post" action={ templ.SafeURL(vm.Proj.Base() + "/gasto/presupuesto/" + b.ID.String() + "/quitar") }>
-											@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Quitar", Type: "submit"})
+											@ui.Button(ui.ButtonProps{Variant: "secundario", Label: textos.ComunQuitar.T(ctx), Type: "submit"})
 										</form>
 									</td>
 								}
@@ -75,20 +76,20 @@ templ TokenBudgetSection(vm vbase.TokenUsageVM) {
 			</div>
 		}
 		if vm.CanBudget {
-			<h3>Poner o cambiar un presupuesto</h3>
-			<p class="mut">Uno para todo el proyecto y, si quieres, uno por agente. Guardar otro para el mismo lo cambia; subirlo no levanta un freno puesto. Al levantarlo sin haber subido el presupuesto, lo gastado hasta ese momento deja de contar en ese periodo.</p>
+			<h3>{ textos.RevisionUnionPresPonerCambiar.T(ctx) }</h3>
+			<p class="mut">{ textos.RevisionUnionPresUnoPorAgente.T(ctx) }</p>
 			<form class="form form-ancho" method="post" action={ templ.SafeURL(vm.Proj.Base() + "/gasto/presupuesto") } novalidate>
-				@ui.TextInput(ui.FieldProps{ID: "presu-agente", Name: "agente", Label: "Agente", Optional: true, Hint: "Vacío: todo el proyecto."})
-				<label for="presu-periodo">Periodo</label>
+				@ui.TextInput(ui.FieldProps{ID: "presu-agente", Name: "agente", Label: textos.ComunAgente.T(ctx), Optional: true, Hint: textos.RevisionUnionPresVacioTodo.T(ctx)})
+				<label for="presu-periodo">{ textos.RevisionUnionPresPeriodo.T(ctx) }</label>
 				<select class="entrada" id="presu-periodo" name="periodo">
-					<option value="day">Por día</option>
-					<option value="week">Por semana</option>
-					<option value="month" selected>Por mes</option>
+					<option value="day">{ textos.RevisionUnionPresDia.T(ctx) }</option>
+					<option value="week">{ textos.RevisionUnionPresSemana.T(ctx) }</option>
+					<option value="month" selected>{ textos.RevisionUnionPresMes.T(ctx) }</option>
 				</select>
-				@ui.TextInput(ui.FieldProps{ID: "presu-tokens", Name: "tokens", Label: "Tokens", Required: true, Hint: "Cuentan entrada, salida y caché leída y escrita."})
-				@ui.TextInput(ui.FieldProps{ID: "presu-aviso", Name: "aviso", Label: "Avisar al llegar a este porcentaje", Type: "number", Value: strconv.Itoa(presupuesto.DefaultWarn), Optional: true})
+				@ui.TextInput(ui.FieldProps{ID: "presu-tokens", Name: "tokens", Label: "Tokens", Required: true, Hint: textos.RevisionUnionPresTokensPista.T(ctx)})
+				@ui.TextInput(ui.FieldProps{ID: "presu-aviso", Name: "aviso", Label: textos.RevisionUnionPresAvisarAl.T(ctx), Type: "number", Value: strconv.Itoa(presupuesto.DefaultWarn), Optional: true})
 				<div class="form-acciones">
-					@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Guardar presupuesto", Type: "submit"})
+					@ui.Button(ui.ButtonProps{Variant: "secundario", Label: textos.RevisionUnionPresGuardar.T(ctx), Type: "submit"})
 				</div>
 			</form>
 		}

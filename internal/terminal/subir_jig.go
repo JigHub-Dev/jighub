@@ -245,7 +245,7 @@ var pushEnClaro = map[string]string{
 	"needs_approval":       "Hace falta que alguien lo apruebe en jighub.",
 	"token_revoked":        "Tu sesión de jig ya no vale: entra otra vez con «jig login».",
 	"frozen":               "El proyecto está congelado: no entra nada hasta que lo descongelen.",
-	"QuotaExceeded":        "No cabe en el cupo de almacenamiento.",
+	"QuotaExceeded":        "No cabe en el cupo de almacenamiento. En Ajustes → Tu trabajo → Espacio se ve qué ocupa y cómo bajarlo; leer, clonar y borrar siguen funcionando.",
 }
 
 // errorDePush es lo que se dice cuando «jig push» no sale.
@@ -261,11 +261,11 @@ func errorDePush(err error, x string) string {
 			return strings.ReplaceAll(claro, "%s", x) + "\njig dice: " + texto
 		}
 	}
-	if strings.Contains(texto, "haber leído el ensayo") {
+	switch motivoDeJig(err) {
+	case jigSinLeer:
 		return "Antes de esta subida hay que leer su informe: " + terminalid.Nombre + " subir " + x +
 			" --estado, y repetirla con --confirmar y el id que sale."
-	}
-	if strings.Contains(texto, "orden desconocida") || strings.Contains(texto, "uso: jig <") {
+	case jigNoSabe:
 		return "Tu jig todavía no sabe «jig push»: actualízalo con «jig update»."
 	}
 	return texto
@@ -370,8 +370,9 @@ func (p *peticion) subirConJig(hay loQueHay, visibilidad string, pedida bool) er
 	}
 	if hay.clase == haySinHistoria {
 		if _, err := p.jigEn(os.TempDir(), "init", hay.raiz, "--project", nombre); err != nil {
-			// jig lo dice en inglés: con claves en la carpeta se dice aquí qué hacer.
-			if claves := clavesEnLaCarpeta(hay.raiz); len(claves.orden) > 0 && strings.Contains(err.Error(), "blocked by security rules") {
+			// Con claves en la carpeta se dice aquí qué hacer.
+			var no *errorDeJig
+			if claves := clavesEnLaCarpeta(hay.raiz); len(claves.orden) > 0 && errors.As(err, &no) && no.codigo == "BlockedPath" {
 				return fallo(salidaRechazo, "jig no abrió la historia: la carpeta tiene archivos de claves ("+claves.texto()+"). Nada salió de esta máquina.\n"+
 					"Escribe sus nombres, uno por línea, en un archivo .jigignore de la carpeta y repite la orden: la subida sigue sin ellos.")
 			}
@@ -493,7 +494,7 @@ func (p *peticion) subirClon(hay loQueHay, remoto string) error {
 	if err != nil {
 		// Dentro de una copia jig busca la sesión en la carpeta de la copia y no la halla aunque exista (entraJig ya la comprobó):
 		// repetir «jig login» no cambia nada, y desde una copia no hay nada que subir.
-		if strings.Contains(err.Error(), "no ha entrado en") {
+		if motivoDeJig(err) == jigSinSesion {
 			return fallo(salidaRechazo, "No se subió nada. "+comoEntra())
 		}
 		return fallo(salidaRechazo, "No se subió: "+errorDePush(err, x)+"\n"+comoEntra())
@@ -604,7 +605,7 @@ func (p *peticion) diInforme(dir string, args []string, destino proyectoSubido, 
 		p.di("%s", limpiar(strings.TrimRight(l, "\r\n")))
 	}
 	if err != nil {
-		for _, l := range puntaDelInforme(informe) {
+		for _, l := range loQueNoSale(err, informe) {
 			p.di("%s", limpiar(l))
 		}
 		return noSale(err)

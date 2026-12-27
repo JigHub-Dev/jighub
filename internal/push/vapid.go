@@ -44,13 +44,13 @@ func Derive(master []byte) ([]byte, error) {
 			return raw, nil
 		}
 	}
-	return nil, errors.New("push: no se pudo derivar la clave VAPID")
+	return nil, errors.New("push: no se pudo derivar la clave VAPID") // idioma: no
 }
 
 func parseKey(raw []byte) (*Key, error) {
 	priv, err := ecdsa.ParseRawPrivateKey(elliptic.P256(), raw)
 	if err != nil {
-		return nil, errors.New("push: la clave VAPID guardada no vale")
+		return nil, errors.New("push: la clave VAPID guardada no vale") // idioma: no
 	}
 	public, err := priv.PublicKey.Bytes()
 	if err != nil {

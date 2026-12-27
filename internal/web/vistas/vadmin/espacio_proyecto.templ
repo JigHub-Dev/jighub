@@ -3,6 +3,7 @@ package vadmin
 import (
 	"strconv"
 
+	"jighub/internal/textos"
 	"jighub/internal/web/ui"
 	"jighub/internal/web/vistas/vbase"
 )
@@ -14,20 +15,20 @@ templ ProjectSpaceView(vm ProjectSpaceVM) {
 		<div class="pagina">
 			<header class="pagina-cab">
 				<div>
-					<h1>Ajustes de { vm.PS.Ref.Project.Name }</h1>
-					<p>Tu rol aquí: { vm.PS.MyRole.Label() }.</p>
+					<h1>{ textos.OrgCAjustesDe.T(ctx, vm.PS.Ref.Project.Name) }</h1>
+					<p>{ textos.OrgCTuRolAqui.T(ctx, vm.PS.MyRole.LabelIn(ctx)) }</p>
 				</div>
 			</header>
 			@vbase.ProjSettingsTabs(vm.PS)
 			<section class="seccion" aria-labelledby="es-t">
-				<h2 id="es-t">Espacio</h2>
+				<h2 id="es-t">{ textos.OrgAStorage.T(ctx) }</h2>
 				<p class="espacio-total">{ vm.Total }</p>
-				<p class="mut">Lo que jighub guarda de este proyecto. Cuenta en el espacio de quien lo paga, salvo donde se dice otra cosa.</p>
+				<p class="mut">{ textos.OrgCEspacioProyecto.T(ctx) }</p>
 				if vm.Stale {
-					@ui.Flash("aviso", "jig no responde: la cifra del código es la de la última medida.")
+					@ui.Flash("aviso", textos.OrgCJigNoRespondeCodigo.T(ctx))
 				}
 				if vm.Unmeasured {
-					@ui.Flash("aviso", "El código no se puede medir ahora y no va en el total.")
+					@ui.Flash("aviso", textos.OrgCCodigoSinMedir.T(ctx))
 				}
 				<ul class="filas" role="list">
 					for _, f := range vm.Filas {
@@ -38,7 +39,7 @@ templ ProjectSpaceView(vm ProjectSpaceVM) {
 									<small>{ f.Detail }</small>
 								</div>
 							</div>
-							<span class="espacio-cifra">{ f.Size() }</span>
+							<span class="espacio-cifra">{ textos.OrgCTamano(ctx, f.Size()) }</span>
 							<div class="fila-acciones">
 								if f.Action != "" {
 									<a href={ templ.SafeURL(f.ActionHref) } aria-label={ f.Action + ": " + f.Name }>{ f.Action }</a>
@@ -47,7 +48,7 @@ templ ProjectSpaceView(vm ProjectSpaceVM) {
 						</li>
 					}
 					if len(vm.Filas) == 0 {
-						<li class="fila-vacia">Todavía no hay nada que ocupe espacio.</li>
+						<li class="fila-vacia">{ textos.OrgCNadaOcupa.T(ctx) }</li>
 					}
 				</ul>
 			</section>
@@ -60,17 +61,17 @@ templ ProjectSpaceView(vm ProjectSpaceVM) {
 
 templ projectFreeSection(page string, f ProjectFreeVM) {
 	<section class="seccion imp" aria-labelledby="li-t">
-		<h2 id="li-t">Liberar</h2>
-		<p class="mut">Borra lo antiguo de las ejecuciones de tareas terminadas, y no se puede deshacer. Las ejecuciones borradas quedan anotadas y un respaldo restaurado no las devuelve; los archivos sueltos sí pueden volver. Si alguno tenía algo sensible, borra la ejecución entera.</p>
+		<h2 id="li-t">{ textos.OrgCLiberar.T(ctx) }</h2>
+		<p class="mut">{ textos.OrgCLiberarNota.T(ctx) }</p>
 		<form class="form form-ancho" method="get" action={ templ.SafeURL(page) } hx-boost="false">
-			@ui.TextInput(ui.FieldProps{ID: "li-dias", Name: "dias", Label: "Pedidas hace más de (días)", Type: "number", Required: true, Value: strconv.Itoa(f.Days), Hint: "De 0 a 365; con 0, todas las terminadas."})
+			@ui.TextInput(ui.FieldProps{ID: "li-dias", Name: "dias", Label: textos.OrgCPedidasHace.T(ctx), Type: "number", Required: true, Value: strconv.Itoa(f.Days), Hint: textos.OrgCDiasPista.T(ctx)})
 			<fieldset class="opciones">
-				<legend>Qué se borra</legend>
-				<label class="opcion"><input type="radio" name="que" value="ejecuciones" checked?={ !f.FilesOnly }/> Las ejecuciones, con registro y archivos</label>
-				<label class="opcion"><input type="radio" name="que" value="archivos" checked?={ f.FilesOnly }/> Solo sus archivos</label>
+				<legend>{ textos.OrgCQueSeBorra.T(ctx) }</legend>
+				<label class="opcion"><input type="radio" name="que" value="ejecuciones" checked?={ !f.FilesOnly }/> { textos.OrgCRunsConTodo.T(ctx) }</label>
+				<label class="opcion"><input type="radio" name="que" value="archivos" checked?={ f.FilesOnly }/> { textos.OrgCSoloArchivos.T(ctx) }</label>
 			</fieldset>
 			<div class="form-acciones">
-				@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Ver qué se borraría", Type: "submit"})
+				@ui.Button(ui.ButtonProps{Variant: "secundario", Label: textos.OrgCVerQueBorraria.T(ctx), Type: "submit"})
 			</div>
 		</form>
 		<p role="status">{ f.Summary }</p>
@@ -82,9 +83,9 @@ templ projectFreeSection(page string, f ProjectFreeVM) {
 				} else {
 					<input type="hidden" name="que" value="ejecuciones"/>
 				}
-				<label class="marca-fila"><input type="checkbox" name="confirmar" value="si" required/> <span>Entiendo que no se puede deshacer</span></label>
+				<label class="marca-fila"><input type="checkbox" name="confirmar" value="si" required/> <span>{ textos.OrgBNoSePuedeDeshacer.T(ctx) }</span></label>
 				<div class="form-acciones">
-					@ui.Button(ui.ButtonProps{Variant: "peligro", Label: "Borrar para siempre", Type: "submit"})
+					@ui.Button(ui.ButtonProps{Variant: "peligro", Label: textos.OrgCBorrarSiempre.T(ctx), Type: "submit"})
 				</div>
 			</form>
 		}

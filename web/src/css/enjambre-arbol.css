@@ -13,3 +13,23 @@
 .hijo-datos { display: flex; flex-wrap: wrap; gap: var(--e1) var(--e3); font-size: var(--t-micro) }
 .hijo-land { display: flex; align-items: baseline; gap: var(--e3); min-width: 0; font-size: var(--t-pequeno) }
 .hijo-parado .hijo-tarea { color: var(--texto-2) }
+
+/* «Qué agente conviene» (Enjambre). */
+.conviene { border-block: 1px solid var(--borde); padding-block: var(--e3) }
+.conviene > summary { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--e1) var(--e3); min-height: 32px }
+.conviene > summary::before { content: ""; align-self: center; border: 4px solid transparent; border-inline-start-color: currentColor; border-inline-end-width: 0 }
+.conviene[open] > summary::before { rotate: 90deg }
+.conviene > summary h2 { font-size: inherit; margin: 0 }
+.conviene-nota { margin-block: var(--e3); max-width: 70ch; text-wrap: pretty }
+.conviene-filas { list-style: none; margin: 0; padding: 0 }
+.conviene-filas > li { border-top: 1px solid var(--borde); padding-block: var(--e3) }
+.conviene-quien { display: flex; flex-wrap: wrap; align-items: center; gap: var(--e1) var(--e3); margin: 0 0 var(--e2); overflow-wrap: anywhere }
+.conviene dl { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--e3); margin: 0; font-variant-numeric: tabular-nums }
+.conviene dt { font-size: .8125rem; color: var(--texto-3) }
+.conviene dd { margin: 0 }
+.conviene dd small { display: block }
+.conviene-parte { font-weight: 600 }
+.conviene-pocos { display: flex; align-items: center; gap: var(--e1); color: var(--texto-2) }
+.conviene-notas { border-top: 1px solid var(--borde); padding-top: var(--e3); font-size: .875rem; max-width: 70ch }
+.conviene-notas p { margin-block: var(--e1) }
+@media (min-width: 48rem) { .conviene dl { grid-template-columns: repeat(5, minmax(0, 1fr)) } }

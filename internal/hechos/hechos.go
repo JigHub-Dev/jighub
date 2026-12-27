@@ -11,10 +11,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"log/slog"
 	"maps"
 	"net/url"
+	"regexp"
 	"slices"
 	"strconv"
 	"sync/atomic"
@@ -24,23 +24,23 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"jighub/internal/authz"
+	"jighub/internal/idioma"
 	"jighub/internal/rls"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // Clases de `events` que anota este paquete. Son también su nombre público en GET …/events.
 const (
-	Visibility       = "project.visibility"
-	Archived         = "project.archived"
-	Reopened         = "project.reopened"
-	Renamed          = "project.renamed"
-	Forked           = "project.forked"
-	SiteEnabled      = "site.enabled"
-	SiteDisabled     = "site.disabled"
-	WikiDeleted      = "wiki.deleted"
-	WikiRestored     = "wiki.restored"
-	BoardPublished   = "board.published"
-	BoardUnpublished = "board.unpublished"
+	Visibility   = "project.visibility"
+	Archived     = "project.archived"
+	Reopened     = "project.reopened"
+	Renamed      = "project.renamed"
+	Forked       = "project.forked"
+	SiteEnabled  = "site.enabled"
+	SiteDisabled = "site.disabled"
+	WikiDeleted  = "wiki.deleted"
+	WikiRestored = "wiki.restored"
 )
 
 // Lo que sale por los webhooks y no se enseña en la actividad de la web.
@@ -55,7 +55,7 @@ const (
 )
 
 // Kinds son todas.
-var Kinds = []string{Visibility, Archived, Reopened, Renamed, Forked, SiteEnabled, SiteDisabled, WikiDeleted, WikiRestored, BoardPublished, BoardUnpublished}
+var Kinds = []string{Visibility, Archived, Reopened, Renamed, Forked, SiteEnabled, SiteDisabled, WikiDeleted, WikiRestored}
 
 // Quiet son los que se apuntan para GET …/events (un agente los espera allí) y no salen en la actividad: cada guardado de la
 // wiki la llenaría, y las notas de un incidente se leen en él.
@@ -65,57 +65,90 @@ var Quiet = []string{WikiCreated, WikiEdited, IncidentNoteAdded, IncidentNoteDel
 func Is(kind string) bool { return slices.Contains(Kinds, kind) || slices.Contains(Quiet, kind) }
 
 // VisibilityName dice una visibilidad en la frase «de … a …».
-func VisibilityName(v string) string {
+func VisibilityName(v string) string { return visibilityName(textos.ProyectoBaseBEnEspanol, v) }
+
+func visibilityName(ctx context.Context, v string) string {
 	switch v {
 	case authz.VisPrivate:
-		return "privado"
+		return textos.ProyectoBaseBPrivado.T(ctx)
 	case authz.VisInternal:
-		return "interno"
+		return textos.ProyectoBaseBInterno.T(ctx)
 	case authz.VisPublic:
-		return "público"
+		return textos.ProyectoBaseBPublico.T(ctx)
 	}
 	return v
 }
 
-// Title es la frase de un hecho, sin nombres de cuentas.
+// born son las frases de un proyecto que nació con una visibilidad.
+var born = map[string]idioma.Texto{authz.VisPrivate: textos.ProyectoBaseBNacioPrivado,
+	authz.VisInternal: textos.ProyectoBaseBNacioInterno, authz.VisPublic: textos.ProyectoBaseBNacioPublico}
+
+// plain son los hechos cuya frase no lleva datos.
+var plain = map[string]idioma.Texto{
+	Archived: textos.ProyectoBaseBArchivado, Reopened: textos.ProyectoBaseBReabierto, Forked: textos.ProyectoBaseBNacioDerivado,
+	SiteEnabled: textos.ProyectoBaseBSitioEncendido, SiteDisabled: textos.ProyectoBaseBSitioApagado,
+	WikiCreated: textos.ProyectoBaseBWikiCreada, WikiEdited: textos.ProyectoBaseBWikiEditada,
+	WikiDeleted: textos.ProyectoBaseBWikiBorrada, WikiRestored: textos.ProyectoBaseBWikiRecuperada,
+	IncidentNoteAdded: textos.ProyectoBaseBNotaIncidente, IncidentNoteDeleted: textos.ProyectoBaseBNotaBorrada,
+}
+
+// Title es la frase de un hecho, sin nombres de cuentas. Es la que se guarda, en español; la web la pasa por Traducir.
 func Title(kind string, data map[string]any) string {
+	ctx := textos.ProyectoBaseBEnEspanol
 	str := func(k string) string { s, _ := data[k].(string); return s }
+	if t, ok := plain[kind]; ok {
+		return t.T(ctx)
+	}
 	switch kind {
 	case Visibility:
 		if str("from") == "" { // nació así
-			return "El proyecto nació " + VisibilityName(str("to"))
+			if t, ok := born[str("to")]; ok {
+				return t.T(ctx)
+			}
 		}
-		return fmt.Sprintf("El proyecto pasó de %s a %s", VisibilityName(str("from")), VisibilityName(str("to")))
-	case Archived:
-		return "Se archivó el proyecto"
-	case Reopened:
-		return "Se reabrió el proyecto"
+		return textos.ProyectoBaseBPasoDe.T(ctx, VisibilityName(str("from")), VisibilityName(str("to")))
 	case Renamed:
-		return fmt.Sprintf("La dirección del proyecto pasó de «%s» a «%s»", str("from"), str("to"))
-	case Forked:
-		return "El proyecto nació como derivado de otro"
-	case SiteEnabled:
-		return "Se encendió el sitio web"
-	case SiteDisabled:
-		return "Se apagó el sitio web"
-	case WikiCreated:
-		return "Se creó una página de la wiki"
-	case WikiEdited:
-		return "Se editó una página de la wiki"
-	case WikiDeleted:
-		return "Se borró una página de la wiki"
-	case WikiRestored:
-		return "Se recuperó una página de la wiki"
-	case IncidentNoteAdded:
-		return "Se anotó algo en un incidente"
-	case IncidentNoteDeleted:
-		return "Se borró una nota de un incidente"
-	case BoardPublished:
-		return fmt.Sprintf("Se hizo público el tablero #%v de la organización", data["number"])
-	case BoardUnpublished:
-		return fmt.Sprintf("El tablero #%v de la organización dejó de ser público", data["number"])
+		return textos.ProyectoBaseBDireccion.T(ctx, str("from"), str("to"))
 	}
 	return kind
+}
+
+// storedTitles reconoce en lo guardado las frases con datos.
+var storedTitles = []struct {
+	re  *regexp.Regexp
+	say func(ctx context.Context, m []string) string
+}{
+	{regexp.MustCompile(`^El proyecto pasó de (privado|interno|público) a (privado|interno|público)$`), func(ctx context.Context, m []string) string {
+		name := func(es string) string {
+			for _, v := range []string{authz.VisPrivate, authz.VisInternal, authz.VisPublic} {
+				if VisibilityName(v) == es {
+					return visibilityName(ctx, v)
+				}
+			}
+			return es
+		}
+		return textos.ProyectoBaseBPasoDe.T(ctx, name(m[1]), name(m[2]))
+	}},
+	{regexp.MustCompile(`^La dirección del proyecto pasó de «(.*)» a «(.*)»$`), func(ctx context.Context, m []string) string {
+		return textos.ProyectoBaseBDireccion.T(ctx, m[1], m[2])
+	}},
+}
+
+// Traducir dice en el idioma de ctx una frase guardada por Title; otra cosa sale igual.
+func Traducir(ctx context.Context, stored string) string {
+	for _, known := range []map[string]idioma.Texto{plain, born} {
+		for _, t := range known {
+			if stored == t.En(idioma.ES) {
+				return t.T(ctx)
+			}
+		}
+	}
+	for _, s := range storedTitles {
+		if m := s.re.FindStringSubmatch(stored); m != nil {
+			return s.say(ctx, m)
+		}
+	}
+	return stored
 }
 
 // Salida saca de jighub algo ya ocurrido en p (los webhooks). actor es el nombre de quien lo hizo y data trae, si fue un

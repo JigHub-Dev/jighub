@@ -20,6 +20,7 @@ import (
 	"jighub/internal/deps"
 	"jighub/internal/rls"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/tope"
 	"jighub/internal/web/vistas/vbase"
 	"jighub/internal/web/vistas/vcodigo"
@@ -48,7 +49,7 @@ func (s *Server) depsRoom(w http.ResponseWriter, r *http.Request) (*http.Request
 		var mem *tope.MemoryError
 		if errors.As(err, &mem) {
 			mem.SetHeader(w.Header())
-			s.fail(w, r, mem.Status(), "No pudimos abrir las dependencias", mem.UserMessage())
+			s.fail(w, r, mem.Status(), textos.CodigoAnalisisNoAbrirDeps.T(r.Context()), mem.UserMessage())
 		}
 		return r, nil, false
 	}
@@ -62,7 +63,7 @@ func (s *Server) depsPage(w http.ResponseWriter, r *http.Request, ref vbase.Proj
 	}
 	defer release()
 	ctx := r.Context()
-	pg, err := s.dbPage(ctx, ref, u, "dependencias", "Dependencias", vbase.Crumb{Label: "Dependencias"})
+	pg, err := s.dbPage(ctx, ref, u, "dependencias", textos.CodigoAnalisisDependencias.T(ctx), vbase.Crumb{Label: textos.CodigoAnalisisDependencias.T(ctx)})
 	if err != nil {
 		s.jigdFail(w, r, err)
 		return
@@ -73,7 +74,7 @@ func (s *Server) depsPage(w http.ResponseWriter, r *http.Request, ref vbase.Proj
 	vm, err := s.depsVM(ctx, ref, u, r.URL.Query())
 	if err != nil {
 		slog.ErrorContext(ctx, "dependencias: no se pudieron leer", "proyecto", ref.Project.Slug, "error", err)
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer las dependencias", "Falló la lectura de la base de datos. Vuelve a cargar en unos segundos.")
+		s.fail(w, r, http.StatusInternalServerError, textos.CodigoAnalisisNoLeerDeps.T(r.Context()), textos.CodigoAnalisisFalloLectura.T(r.Context()))
 		return
 	}
 	vm.Page = pg

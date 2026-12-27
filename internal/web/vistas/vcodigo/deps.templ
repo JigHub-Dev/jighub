@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"jighub/internal/deps"
+	"jighub/internal/textos"
 	"jighub/internal/web/ui"
 	"jighub/internal/web/vistas/vbase"
 )
@@ -15,13 +16,13 @@ templ DepsPageView(vm DepsVM) {
 		<div class="pagina pagina-ancha">
 			<header class="pagina-cab">
 				<div>
-					<h1>Dependencias</h1>
-					<p>Lo que declaran los archivos de bloqueo del tronco principal. <a href="/ayuda/dependencias">Qué se lee y qué no</a></p>
+					<h1>{ textos.CodigoAnalisisDependencias.T(ctx) }</h1>
+					<p>{ textos.CodigoAnalisisDepsIntro.T(ctx) } <a href="/ayuda/dependencias">{ textos.CodigoAnalisisQueSeLee.T(ctx) }</a></p>
 				</div>
 				<div class="pagina-acciones">
-					@ui.LinkButton(ui.ButtonProps{Variant: "fantasma", Label: "Estado de seguridad", Icon: "shield-check", Href: vm.Proj.Base() + "/seguridad"})
+					@ui.LinkButton(ui.ButtonProps{Variant: "fantasma", Label: textos.CodigoAnalisisEstadoSeg.T(ctx), Icon: "shield-check", Href: vm.Proj.Base() + "/seguridad"})
 					if vm.Page.User != nil {
-						@ui.LinkButton(ui.ButtonProps{Variant: "fantasma", Label: "Quién depende de este", Icon: "package", Href: vm.Proj.Base() + "/dependencias/dependientes"})
+						@ui.LinkButton(ui.ButtonProps{Variant: "fantasma", Label: textos.CodigoAnalisisQuienDepende.T(ctx), Icon: "package", Href: vm.Proj.Base() + "/dependencias/dependientes"})
 					}
 					if len(vm.State.Files) > 0 {
 						@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "SBOM SPDX", Icon: "download", Href: vm.Proj.Base() + "/dependencias/sbom?formato=spdx", Attrs: templ.Attributes{"download": true, "hx-boost": "false"}})
@@ -31,13 +32,13 @@ templ DepsPageView(vm DepsVM) {
 			</header>
 			if len(vm.State.Files) == 0 && len(vm.Rows) == 0 && vm.Query == "" && vm.Ecosystem == "" && vm.File == "" && vm.License == "" {
 				if !vm.State.Computed {
-					@ui.EmptyState("Todavía no se calcularon", "jighub lee los archivos de bloqueo en segundo plano. Vuelve a cargar en unos minutos.", nil)
+					@ui.EmptyState(textos.CodigoAnalisisSinCalcular.T(ctx), textos.CodigoAnalisisSegundoPlano.T(ctx), nil)
 				} else {
-					@ui.EmptyState("No hay archivos de dependencias", "jighub lee package-lock.json, pnpm-lock.yaml, yarn.lock, go.mod, Cargo.lock, poetry.lock, Gemfile.lock, pom.xml y otros, y los manifiestos. Cuando entre uno al tronco aparecerá aquí.", nil)
+					@ui.EmptyState(textos.CodigoAnalisisSinArchivosDeps.T(ctx), textos.CodigoAnalisisQueArchivos.T(ctx), nil)
 				}
 			} else {
 				<p class="mut">
-					{ vbase.Plural(vm.State.Total(), "paquete", "paquetes") } en { vbase.Plural(len(vm.State.Files), "archivo", "archivos") }. Calculado en { vbase.TxRef(vm.State.Tx) },{ " " }
+					{ textos.CodigoAnalisisCalculado.T(ctx, textos.CodigoAnalisisPaquetesN.T(ctx, vm.State.Total()), textos.CodigoAnalisisArchivos.T(ctx, len(vm.State.Files)), vbase.TxRef(vm.State.Tx)) }{ " " }
 					@ui.TimeEl(vm.State.ComputedAt)
 				</p>
 				@depsAlerts(vm)
@@ -54,11 +55,11 @@ templ DepsPageView(vm DepsVM) {
 // depsSBOMAt pide el SBOM de un @N pasado; el de una versión está también en su página.
 templ depsSBOMAt(vm DepsVM) {
 	<section class="seccion" aria-labelledby="deps-sbom-en">
-		<h2 id="deps-sbom-en">SBOM de un { "@N" } anterior</h2>
+		<h2 id="deps-sbom-en">{ textos.CodigoAnalisisSBOMAnterior.T(ctx) }</h2>
 		<form class="filtros" method="get" action={ templ.SafeURL(vm.Proj.Base() + "/dependencias/sbom") } hx-boost="false">
 			<div class="filtros-fila">
-				@ui.TextInput(ui.FieldProps{ID: "sbom-en", Name: "en", Label: "Cambio (@N)", Required: true})
-				@ui.Field(ui.FieldProps{ID: "sbom-formato", Label: "Formato"}) {
+				@ui.TextInput(ui.FieldProps{ID: "sbom-en", Name: "en", Label: textos.CodigoAnalisisCambioN.T(ctx), Required: true})
+				@ui.Field(ui.FieldProps{ID: "sbom-formato", Label: textos.CodigoAnalisisFormato.T(ctx)}) {
 					<select class="entrada" id="sbom-formato" name="formato">
 						<option value="spdx">SPDX</option>
 						<option value="cyclonedx">CycloneDX</option>
@@ -66,7 +67,7 @@ templ depsSBOMAt(vm DepsVM) {
 				}
 			</div>
 			<div class="filtros-acciones">
-				@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Descargar", Type: "submit"})
+				@ui.Button(ui.ButtonProps{Variant: "secundario", Label: textos.ComunDescargar.T(ctx), Type: "submit"})
 			</div>
 		</form>
 	</section>
@@ -74,21 +75,21 @@ templ depsSBOMAt(vm DepsVM) {
 
 // depsBase dice con qué base se comparó, o que no hay ninguna.
 templ depsBase(vm DepsVM) {
-	if len(vm.State.Database) == 0 {
+	if len(vm.State.Missing) > 0 {
 		if vm.OSVOff {
-			@ui.Flash("aviso", "No hay base de fallos: esta instalación tiene las descargas apagadas (JIGHUB_OSV=off).")
+			@ui.Flash("aviso", textos.CodigoAnalisisSinBaseApagada.T(ctx, strings.Join(vm.State.Missing, ", ")))
 		} else {
-			@ui.Flash("aviso", "No hay base de fallos todavía: aún no terminó la primera descarga.")
+			@ui.Flash("aviso", textos.CodigoAnalisisAunSinRevisar.T(ctx, strings.Join(vm.State.Missing, ", ")))
 		}
-	} else {
-		if len(vm.State.Missing) > 0 {
-			@ui.Flash("aviso", "No hay base de fallos para "+strings.Join(vm.State.Missing, ", ")+": esos paquetes no se revisan.")
-		}
+	} else if len(vm.State.Database) == 0 && vm.OSVOff {
+		@ui.Flash("aviso", textos.CodigoAnalisisSinBase.T(ctx))
+	}
+	if len(vm.State.Database) > 0 {
 		<p class="mut">
 			if vm.OSVOff {
-				Las descargas están apagadas; se compara con la base de{ " " }
+				{ textos.CodigoAnalisisComparaCon.T(ctx) }{ " " }
 			} else {
-				Base de fallos de OSV, descargada{ " " }
+				{ textos.CodigoAnalisisBaseDe.T(ctx) }{ " " }
 			}
 			@ui.TimeEl(vm.BaseDate())
 		</p>
@@ -98,35 +99,35 @@ templ depsBase(vm DepsVM) {
 templ depsAlerts(vm DepsVM) {
 	<section class="seccion" aria-labelledby="deps-avisos">
 		<h2 id="deps-avisos">
-			Avisos de fallos
+			{ textos.CodigoAnalisisAvisosFallos.T(ctx) }
 			if vm.CanAlerts && len(vm.Open) > 0 {
 				<span class="mut num">{ strconv.Itoa(len(vm.Open)) }</span>
 			}
 		</h2>
 		if !vm.CanAlerts {
-			<p class="mut">Los avisos los ven quienes pueden entrar cambios en este proyecto.</p>
+			<p class="mut">{ textos.CodigoAnalisisAvisosQuien.T(ctx) }</p>
 		} else {
 			@depsBase(vm)
 			if vm.State.AlertsOmitted > 0 {
-				@ui.Flash("aviso", "Hay más fallos de los que caben: se guardan los "+strconv.Itoa(deps.MaxAlerts)+" avisos más graves y quedan fuera "+strconv.Itoa(vm.State.AlertsOmitted)+".")
+				@ui.Flash("aviso", textos.CodigoAnalisisDemasiadosFal.T(ctx, deps.MaxAlerts, vm.State.AlertsOmitted))
 			}
 			if len(vm.Open) == 0 {
-				if len(vm.State.Database) > 0 {
-					<p>Ningún fallo conocido sin atender en las versiones revisadas.</p>
+				if len(vm.State.Database) > 0 && len(vm.State.Missing) == 0 {
+					<p>{ textos.CodigoAnalisisNingunFallo.T(ctx) }</p>
 				}
 			} else {
-				<div class="tabla-envoltura" tabindex="0" role="region" aria-label="Avisos abiertos">
+				<div class="tabla-envoltura" tabindex="0" role="region" aria-label={ textos.CodigoAnalisisAvisosAbiertos.T(ctx) }>
 					<table class="tabla tabla-apilable">
 						<thead>
 							<tr>
-								<th scope="col">Gravedad</th>
-								<th scope="col">Paquete</th>
-								<th scope="col">Fallo</th>
-								<th scope="col">Desde</th>
-								<th scope="col">Subir a</th>
-								<th scope="col">Archivo</th>
+								<th scope="col">{ textos.CodigoAnalisisGravedad.T(ctx) }</th>
+								<th scope="col">{ textos.CodigoAnalisisPaquete.T(ctx) }</th>
+								<th scope="col">{ textos.CodigoAnalisisFallo.T(ctx) }</th>
+								<th scope="col">{ textos.CodigoAnalisisDesde.T(ctx) }</th>
+								<th scope="col">{ textos.CodigoAnalisisSubirA.T(ctx) }</th>
+								<th scope="col">{ textos.ComunArchivo.T(ctx) }</th>
 								if vm.CanTriage {
-									<th scope="col">Acciones</th>
+									<th scope="col">{ textos.CodigoAnalisisAcciones.T(ctx) }</th>
 								}
 							</tr>
 						</thead>
@@ -137,10 +138,10 @@ templ depsAlerts(vm DepsVM) {
 									if vm.CanTriage {
 										<td>
 											<details class="editor">
-												<summary class="btn btn-fantasma btn-pequeno" aria-label={ "Descartar " + a.VulnID + " en " + a.Name }><span>Descartar</span></summary>
+												<summary class="btn btn-fantasma btn-pequeno" aria-label={ textos.CodigoAnalisisDescartarDep.T(ctx, a.VulnID, a.Name) }><span>{ textos.CodigoAnalisisDescartar.T(ctx) }</span></summary>
 												<form class="form-com" method="post" action={ templ.SafeURL(vm.Proj.Base() + "/dependencias/" + a.ID.String() + "/descartar") }>
-													@ui.TextInput(ui.FieldProps{ID: "motivo-" + a.ID.String(), Name: "motivo", Label: "Motivo", Required: true})
-													@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Descartar aviso", Type: "submit", Small: true})
+													@ui.TextInput(ui.FieldProps{ID: "motivo-" + a.ID.String(), Name: "motivo", Label: textos.ComunMotivo.T(ctx), Required: true})
+													@ui.Button(ui.ButtonProps{Variant: "secundario", Label: textos.CodigoAnalisisDescartarAviso.T(ctx), Type: "submit", Small: true})
 												</form>
 											</details>
 										</td>
@@ -151,14 +152,14 @@ templ depsAlerts(vm DepsVM) {
 					</table>
 				</div>
 				if len(vm.Open) > depsShownAlerts {
-					<p class="mut">Se muestran los { strconv.Itoa(depsShownAlerts) } más graves de { strconv.Itoa(len(vm.Open)) }. El resto sale por la API.</p>
+					<p class="mut">{ textos.CodigoAnalisisMasGravesDe.T(ctx, depsShownAlerts, len(vm.Open)) }</p>
 				}
 			}
 			if len(vm.Dismissed) > 0 {
 				@depsDismissed(vm)
 			}
 			if vm.Resolved > 0 {
-				<p class="mut">{ vbase.Plural(vm.Resolved, "aviso resuelto", "avisos resueltos") } al cambiar de versión o retirarse el fallo.</p>
+				<p class="mut">{ textos.CodigoAnalisisResueltos.T(ctx, vm.Resolved) }</p>
 			}
 		}
 	</section>
@@ -168,18 +169,18 @@ templ depsAlerts(vm DepsVM) {
 templ depsAlertCells(vm DepsVM, a deps.Alert) {
 	<td>
 		{{ kind, label := depsSeverity(a.Severity) }}
-		@ui.Pill(kind, label)
+		@ui.Pill(kind, label.T(ctx))
 	</td>
 	<th scope="row">
 		<a class="mono" href={ templ.SafeURL(vm.FocusLink(a.Name+"@"+a.Version)) }>{ a.Name } { a.Version }</a>
-		if tags := depsTags(a.Direct, a.Dev); tags != "" {
+		if tags := depsTags(ctx, a.Direct, a.Dev); tags != "" {
 			<div class="mut">{ tags }</div>
 		}
 		if len(a.Via) > 1 {
-			<div class="mut">Llega por { depsChain(a.Via) }</div>
+			<div class="mut">{ textos.CodigoAnalisisLlegaPor.T(ctx, depsChain(a.Via)) }</div>
 		}
 	</th>
-	<td data-label="Fallo">
+	<td data-label={ textos.CodigoAnalisisFallo.T(ctx) }>
 		if a.URL != "" {
 			<a href={ templ.URL(a.URL) } rel="noopener noreferrer">{ a.VulnID }</a>
 		} else {
@@ -192,52 +193,52 @@ templ depsAlertCells(vm DepsVM, a deps.Alert) {
 			<div>{ a.Summary }</div>
 		}
 	</td>
-	<td class="num col-media" data-label="Desde">
+	<td class="num col-media" data-label={ textos.CodigoAnalisisDesde.T(ctx) }>
 		<a href={ templ.SafeURL(vm.Proj.Base() + "/cambio/" + depsTx(a.SinceTx)) }>{ vbase.TxRef(a.SinceTx) }</a>
 	</td>
-	<td class="col-media" data-label="Subir a">
+	<td class="col-media" data-label={ textos.CodigoAnalisisSubirA.T(ctx) }>
 		if a.FixedIn == "" {
-			<span class="mut">Sin arreglo publicado</span>
+			<span class="mut">{ textos.CodigoAnalisisSinArreglo.T(ctx) }</span>
 		} else if a.UpgradeTo == "" {
 			<span class="mono">{ a.FixedIn }</span>
 		} else {
 			<span class="mono">{ a.UpgradeTo }</span>
 			if !a.ClosesAll {
-				<div class="mut">No cierra todos: queda un fallo del paquete sin arreglo publicado</div>
+				<div class="mut">{ textos.CodigoAnalisisNoCierraTodos.T(ctx) }</div>
 			}
 		}
 	</td>
-	<td data-label="Archivo">
+	<td data-label={ textos.ComunArchivo.T(ctx) }>
 		for _, path := range depsHead(a.Paths, 3) {
 			<div class="mono">{ path }</div>
 		}
 		if len(a.Paths) > 3 {
-			<div class="mut">y { strconv.Itoa(len(a.Paths) - 3) } más</div>
+			<div class="mut">{ textos.CodigoAnalisisYMas.T(ctx, len(a.Paths)-3) }</div>
 		}
 	</td>
 }
 
 templ depsDismissed(vm DepsVM) {
 	<details class="editor">
-		<summary class="btn btn-fantasma btn-pequeno"><span>Descartados ({ strconv.Itoa(len(vm.Dismissed)) })</span></summary>
-		<div class="tabla-envoltura" tabindex="0" role="region" aria-label="Avisos descartados">
+		<summary class="btn btn-fantasma btn-pequeno"><span>{ textos.CodigoAnalisisDescartadosN.T(ctx, len(vm.Dismissed)) }</span></summary>
+		<div class="tabla-envoltura" tabindex="0" role="region" aria-label={ textos.CodigoAnalisisAvisosDescart.T(ctx) }>
 			<table class="tabla tabla-apilable">
 				<thead>
 					<tr>
-						<th scope="col">Gravedad</th>
-						<th scope="col">Paquete</th>
-						<th scope="col">Fallo</th>
-						<th scope="col">Desde</th>
-						<th scope="col">Subir a</th>
-						<th scope="col">Archivo</th>
-						<th scope="col">Motivo</th>
+						<th scope="col">{ textos.CodigoAnalisisGravedad.T(ctx) }</th>
+						<th scope="col">{ textos.CodigoAnalisisPaquete.T(ctx) }</th>
+						<th scope="col">{ textos.CodigoAnalisisFallo.T(ctx) }</th>
+						<th scope="col">{ textos.CodigoAnalisisDesde.T(ctx) }</th>
+						<th scope="col">{ textos.CodigoAnalisisSubirA.T(ctx) }</th>
+						<th scope="col">{ textos.ComunArchivo.T(ctx) }</th>
+						<th scope="col">{ textos.ComunMotivo.T(ctx) }</th>
 					</tr>
 				</thead>
 				<tbody>
 					for _, a := range depsHead(vm.Dismissed, depsShownAlerts) {
 						<tr>
 							@depsAlertCells(vm, a)
-							<td data-label="Motivo">
+							<td data-label={ textos.ComunMotivo.T(ctx) }>
 								<div>{ a.Dismissed.Reason }</div>
 								<div class="mut">
 									if a.Dismissed.By != "" {
@@ -247,7 +248,7 @@ templ depsDismissed(vm DepsVM) {
 								</div>
 								if vm.CanTriage {
 									<form method="post" action={ templ.SafeURL(vm.Proj.Base() + "/dependencias/" + a.ID.String() + "/reabrir") }>
-										@ui.Button(ui.ButtonProps{Variant: "fantasma", Label: "Reabrir", Type: "submit", Small: true})
+										@ui.Button(ui.ButtonProps{Variant: "fantasma", Label: textos.CodigoAnalisisReabrir.T(ctx), Type: "submit", Small: true})
 									</form>
 								}
 							</td>
@@ -261,32 +262,32 @@ templ depsDismissed(vm DepsVM) {
 
 templ depsPackages(vm DepsVM) {
 	<section class="seccion" aria-labelledby="deps-paquetes">
-		<h2 id="deps-paquetes">Paquetes</h2>
-		<form class="filtros" method="get" action={ templ.SafeURL(vm.Proj.Base() + "/dependencias") } role="search" aria-label="Filtrar paquetes">
+		<h2 id="deps-paquetes">{ textos.CodigoAnalisisPaquetes.T(ctx) }</h2>
+		<form class="filtros" method="get" action={ templ.SafeURL(vm.Proj.Base() + "/dependencias") } role="search" aria-label={ textos.CodigoAnalisisFiltrarPaq.T(ctx) }>
 			<div class="filtros-fila">
-				@ui.TextInput(ui.FieldProps{ID: "deps-q", Name: "q", Type: "search", Label: "Nombre", Value: vm.Query})
-				@ui.Field(ui.FieldProps{ID: "deps-eco", Label: "Ecosistema"}) {
+				@ui.TextInput(ui.FieldProps{ID: "deps-q", Name: "q", Type: "search", Label: textos.ComunNombre.T(ctx), Value: vm.Query})
+				@ui.Field(ui.FieldProps{ID: "deps-eco", Label: textos.CodigoAnalisisEcosistema.T(ctx)}) {
 					<select class="entrada" id="deps-eco" name="ecosistema">
-						<option value="">Todos</option>
+						<option value="">{ textos.ComunTodos.T(ctx) }</option>
 						for _, e := range vm.Ecosystems {
 							<option value={ e } selected?={ vm.Ecosystem == e }>{ e }</option>
 						}
 					</select>
 				}
 				if len(vm.Licenses) > 0 {
-					@ui.Field(ui.FieldProps{ID: "deps-licencia", Label: "Licencia"}) {
+					@ui.Field(ui.FieldProps{ID: "deps-licencia", Label: textos.CodigoAnalisisLicencia.T(ctx)}) {
 						<select class="entrada" id="deps-licencia" name="licencia">
-							<option value="">Todas</option>
-							<option value="-" selected?={ vm.License == "-" }>Sin dato</option>
+							<option value="">{ textos.CodigoAnalisisTodas.T(ctx) }</option>
+							<option value="-" selected?={ vm.License == "-" }>{ textos.CodigoAnalisisSinDatoOpcion.T(ctx) }</option>
 							for _, l := range vm.Licenses {
 								<option value={ l } selected?={ vm.License == l }>{ l }</option>
 							}
 						</select>
 					}
 				}
-				@ui.Field(ui.FieldProps{ID: "deps-archivo", Label: "Archivo"}) {
+				@ui.Field(ui.FieldProps{ID: "deps-archivo", Label: textos.ComunArchivo.T(ctx)}) {
 					<select class="entrada" id="deps-archivo" name="archivo">
-						<option value="">Todos</option>
+						<option value="">{ textos.ComunTodos.T(ctx) }</option>
 						for _, f := range vm.Files {
 							<option value={ f } selected?={ vm.File == f }>{ f }</option>
 						}
@@ -294,38 +295,38 @@ templ depsPackages(vm DepsVM) {
 				}
 			</div>
 			<div class="filtros-acciones">
-				@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Filtrar", Type: "submit"})
+				@ui.Button(ui.ButtonProps{Variant: "secundario", Label: textos.CodigoAnalisisFiltrar.T(ctx), Type: "submit"})
 				if vm.Query != "" || vm.Ecosystem != "" || vm.File != "" || vm.License != "" || vm.Focus != "" {
-					@ui.LinkButton(ui.ButtonProps{Variant: "fantasma", Label: "Quitar filtros", Href: vm.Proj.Base() + "/dependencias"})
+					@ui.LinkButton(ui.ButtonProps{Variant: "fantasma", Label: textos.CodigoAnalisisQuitarFiltros.T(ctx), Href: vm.Proj.Base() + "/dependencias"})
 				}
 			</div>
 		</form>
 		if vm.Partial {
-			<p class="mut">No se leyeron todos los manifiestos: en «Declarada» puede faltar alguno.</p>
+			<p class="mut">{ textos.CodigoAnalisisFaltaDeclarada.T(ctx) }</p>
 		}
 		if vm.Focus != "" {
 			@depsDetail(vm)
 		}
 		if len(vm.Rows) == 0 && vm.Query == "" && vm.Ecosystem == "" && vm.File == "" && vm.License == "" {
-			<p class="mut">No hay paquetes en los archivos leídos.</p>
+			<p class="mut">{ textos.CodigoAnalisisSinPaquetes.T(ctx) }</p>
 		} else if len(vm.Rows) == 0 {
-			<p class="mut">Ningún paquete cumple el filtro.</p>
+			<p class="mut">{ textos.CodigoAnalisisNingunPaquete.T(ctx) }</p>
 		} else {
-			<div class="tabla-envoltura" tabindex="0" role="region" aria-label="Paquetes">
+			<div class="tabla-envoltura" tabindex="0" role="region" aria-label={ textos.CodigoAnalisisPaquetes.T(ctx) }>
 				<table class="tabla tabla-apilable tabla-deps">
 					<thead>
 						<tr>
-							<th scope="col">Paquete</th>
-							<th scope="col">Ecosistema</th>
-							<th scope="col">Declarada</th>
-							<th scope="col">Versión</th>
-							<th scope="col">Uso</th>
+							<th scope="col">{ textos.CodigoAnalisisPaquete.T(ctx) }</th>
+							<th scope="col">{ textos.CodigoAnalisisEcosistema.T(ctx) }</th>
+							<th scope="col">{ textos.CodigoAnalisisDeclarada.T(ctx) }</th>
+							<th scope="col">{ textos.CodigoAnalisisVersion.T(ctx) }</th>
+							<th scope="col">{ textos.CodigoAnalisisUso.T(ctx) }</th>
 							if len(vm.Licenses) > 0 {
-								<th scope="col">Licencia</th>
+								<th scope="col">{ textos.CodigoAnalisisLicencia.T(ctx) }</th>
 							}
-							<th scope="col">Lo requieren</th>
-							<th scope="col">Archivo</th>
-							<th scope="col">Desde</th>
+							<th scope="col">{ textos.CodigoAnalisisLoRequieren.T(ctx) }</th>
+							<th scope="col">{ textos.ComunArchivo.T(ctx) }</th>
+							<th scope="col">{ textos.CodigoAnalisisDesde.T(ctx) }</th>
 						</tr>
 					</thead>
 					<tbody>
@@ -336,13 +337,13 @@ templ depsPackages(vm DepsVM) {
 				</table>
 			</div>
 			if vm.Pages > 1 {
-				<nav class="paginas" aria-label="Páginas de paquetes">
+				<nav class="paginas" aria-label={ textos.CodigoAnalisisPaginasPaq.T(ctx) }>
 					if vm.Number > 1 {
-						@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Anteriores", Href: vm.Link("pag", strconv.Itoa(vm.Number-1)) + "#deps-paquetes"})
+						@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: textos.CodigoAnalisisAnteriores.T(ctx), Href: vm.Link("pag", strconv.Itoa(vm.Number-1)) + "#deps-paquetes"})
 					}
-					<span class="mut">Página { strconv.Itoa(vm.Number) } de { strconv.Itoa(vm.Pages) }</span>
+					<span class="mut">{ textos.CodigoAnalisisPaginaDe.T(ctx, vm.Number, vm.Pages) }</span>
 					if vm.Number < vm.Pages {
-						@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Siguientes", Href: vm.Link("pag", strconv.Itoa(vm.Number+1)) + "#deps-paquetes"})
+						@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: textos.CodigoAnalisisSiguientes.T(ctx), Href: vm.Link("pag", strconv.Itoa(vm.Number+1)) + "#deps-paquetes"})
 					}
 				</nav>
 			}
@@ -359,57 +360,57 @@ templ depsRow(vm DepsVM, p deps.Listed) {
 				<span class="mono">{ p.Name }</span>
 			}
 		</th>
-		<td class="col-media" data-label="Ecosistema">{ p.Ecosystem }</td>
+		<td class="col-media" data-label={ textos.CodigoAnalisisEcosistema.T(ctx) }>{ p.Ecosystem }</td>
 		<td class="col-media" if len(p.Declared) > 0 {
-			data-label="Declarada"
+			data-label={ textos.CodigoAnalisisDeclarada.T(ctx) }
 		}>
 			for _, d := range depsHead(p.Declared, 3) {
 				<div>
 					if d.Spec != "" {
 						<span class="mono">{ d.Spec }</span>
 					} else {
-						<span class="mut">sin versión</span>
+						<span class="mut">{ textos.CodigoAnalisisSinVersion.T(ctx) }</span>
 					}
 					{ " " }<span class="mut mono">{ d.Manifest }</span>
 				</div>
 			}
 			if len(p.Declared) > 3 {
-				<div class="mut">y { strconv.Itoa(len(p.Declared) - 3) } más</div>
+				<div class="mut">{ textos.CodigoAnalisisYMas.T(ctx, len(p.Declared)-3) }</div>
 			}
 		</td>
-		<td class="mono col-media" data-label="Versión">
+		<td class="mono col-media" data-label={ textos.CodigoAnalisisVersion.T(ctx) }>
 			if p.Version != "" {
 				{ p.Version }
 			} else {
-				<span class="mut">sin bloqueo</span>
+				<span class="mut">{ textos.CodigoAnalisisSinBloqueo.T(ctx) }</span>
 			}
 		</td>
-		<td class="mut col-media" data-label="Uso">{ depsTags(p.Direct, p.Dev) }</td>
+		<td class="mut col-media" data-label={ textos.CodigoAnalisisUso.T(ctx) }>{ depsTags(ctx, p.Direct, p.Dev) }</td>
 		if len(vm.Licenses) > 0 {
-			<td class="col-media" data-label="Licencia">
+			<td class="col-media" data-label={ textos.CodigoAnalisisLicencia.T(ctx) }>
 				if p.License != "" {
 					{ p.License }
 				} else {
-					<span class="mut">sin dato</span>
+					<span class="mut">{ textos.CodigoAnalisisSinDato.T(ctx) }</span>
 				}
 			</td>
 		}
 		<td class="num col-media" if len(p.UsedBy) > 0 {
-			data-label="Lo requieren"
+			data-label={ textos.CodigoAnalisisLoRequieren.T(ctx) }
 		}>
 			if len(p.UsedBy) > 0 {
 				{ strconv.Itoa(len(p.UsedBy)) }
 			}
 		</td>
 		<td class="mono col-media" if p.Version != "" {
-			data-label="Archivo"
+			data-label={ textos.ComunArchivo.T(ctx) }
 		}>
 			if p.Version != "" {
 				{ p.Path }
 			}
 		</td>
 		<td class="num col-media" if p.SinceTx > 0 {
-			data-label="Desde"
+			data-label={ textos.CodigoAnalisisDesde.T(ctx) }
 		}>
 			if p.SinceTx > 0 {
 				{ vbase.TxRef(p.SinceTx) }
@@ -427,7 +428,7 @@ templ depsDetail(vm DepsVM) {
 
 templ depsDetailBoxes(vm DepsVM) {
 	if len(vm.Detail) == 0 {
-		<p class="mut">{ vm.Focus } ya no está en ningún archivo de bloqueo.</p>
+		<p class="mut">{ textos.CodigoAnalisisYaNoEsta.T(ctx, vm.Focus) }</p>
 	}
 	for _, d := range depsHead(vm.Detail, 10) {
 		<div class="caja">
@@ -437,15 +438,15 @@ templ depsDetailBoxes(vm DepsVM) {
 			</header>
 			<div class="caja-cuerpo">
 				if vm.Page.User != nil && vm.Proj != nil {
-					<p><a href={ templ.SafeURL(orgDepsUseHref(vm.Proj.Org.Slug, d.Package.Ecosystem, d.Package.Name)) }>Dónde se usa { d.Package.Name } en la organización</a></p>
+					<p><a href={ templ.SafeURL(orgDepsUseHref(vm.Proj.Org.Slug, d.Package.Ecosystem, d.Package.Name)) }>{ textos.CodigoAnalisisDondeSeUsa.T(ctx, d.Package.Name) }</a></p>
 				}
 				if len(d.Chain) > 1 {
-					<p>Llega por <span class="mono">{ depsChain(d.Chain) }</span></p>
+					<p>{ textos.CodigoAnalisisLlegaPorAntes.T(ctx) } <span class="mono">{ depsChain(d.Chain) }</span></p>
 				}
-				@depsRefs(vm, "Lo requieren", d.Package.UsedBy)
-				@depsRefs(vm, "Requiere", d.Package.Requires)
+				@depsRefs(vm, textos.CodigoAnalisisLoRequieren.T(ctx), d.Package.UsedBy)
+				@depsRefs(vm, textos.CodigoAnalisisRequiere.T(ctx), d.Package.Requires)
 				if len(d.Package.UsedBy) == 0 && len(d.Package.Requires) == 0 {
-					<p class="mut">El archivo no registra quién lo requiere ni qué requiere.</p>
+					<p class="mut">{ textos.CodigoAnalisisSinRequisitos.T(ctx) }</p>
 				}
 			</div>
 		</div>
@@ -461,7 +462,7 @@ templ depsRefs(vm DepsVM, title string, refs []string) {
 				{ " " }
 			}
 			if len(refs) > depsShownRefs {
-				<span class="mut">y { strconv.Itoa(len(refs) - depsShownRefs) } más</span>
+				<span class="mut">{ textos.CodigoAnalisisYMas.T(ctx, len(refs)-depsShownRefs) }</span>
 			}
 		</p>
 	}
@@ -469,33 +470,33 @@ templ depsRefs(vm DepsVM, title string, refs []string) {
 
 templ depsFiles(vm DepsVM) {
 	<section class="seccion" aria-labelledby="deps-archivos">
-		<h2 id="deps-archivos">Archivos de bloqueo</h2>
-		<div class="tabla-envoltura" tabindex="0" role="region" aria-label="Archivos de bloqueo">
+		<h2 id="deps-archivos">{ textos.CodigoAnalisisArchivosBloqueo.T(ctx) }</h2>
+		<div class="tabla-envoltura" tabindex="0" role="region" aria-label={ textos.CodigoAnalisisArchivosBloqueo.T(ctx) }>
 			<table class="tabla tabla-apilable">
 				<thead>
 					<tr>
-						<th scope="col">Archivo</th>
-						<th scope="col">Ecosistema</th>
-						<th scope="col">Paquetes</th>
-						<th scope="col">Cambió en</th>
-						<th scope="col">Notas</th>
+						<th scope="col">{ textos.ComunArchivo.T(ctx) }</th>
+						<th scope="col">{ textos.CodigoAnalisisEcosistema.T(ctx) }</th>
+						<th scope="col">{ textos.CodigoAnalisisPaquetes.T(ctx) }</th>
+						<th scope="col">{ textos.CodigoAnalisisCambioEn.T(ctx) }</th>
+						<th scope="col">{ textos.CodigoAnalisisNotas.T(ctx) }</th>
 					</tr>
 				</thead>
 				<tbody>
 					for _, f := range vm.State.Files {
 						<tr>
 							<th scope="row"><a class="mono" href={ templ.SafeURL(vm.Link("archivo", f.Path, "paquete", "", "pag", "") + "#deps-paquetes") }>{ f.Path }</a></th>
-							<td class="col-media" data-label="Ecosistema">{ f.Ecosystem }</td>
-							<td class="num col-media" data-label="Paquetes">{ strconv.Itoa(f.Packages) }</td>
-							<td class="num col-media" data-label="Cambió en">{ vbase.TxRef(f.Tx) }</td>
-							<td class="mut">{ depsNote(f) }</td>
+							<td class="col-media" data-label={ textos.CodigoAnalisisEcosistema.T(ctx) }>{ f.Ecosystem }</td>
+							<td class="num col-media" data-label={ textos.CodigoAnalisisPaquetes.T(ctx) }>{ strconv.Itoa(f.Packages) }</td>
+							<td class="num col-media" data-label={ textos.CodigoAnalisisCambioEn.T(ctx) }>{ vbase.TxRef(f.Tx) }</td>
+							<td class="mut">{ depsNote(ctx, f) }</td>
 						</tr>
 					}
 				</tbody>
 			</table>
 		</div>
 		if vm.State.Omitted > 0 {
-			<p class="mut">{ vbase.Plural(vm.State.Omitted, "archivo de bloqueo quedó fuera", "archivos de bloqueo quedaron fuera") } por el tope de { strconv.Itoa(deps.MaxLockfiles) } por proyecto.</p>
+			<p class="mut">{ textos.CodigoAnalisisBloqueoFuera.T(ctx, vm.State.Omitted) } { textos.CodigoAnalisisPorTope.T(ctx, deps.MaxLockfiles) }</p>
 		}
 	</section>
 }

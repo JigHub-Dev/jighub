@@ -3,8 +3,8 @@ package vcodigo
 import (
 	"strconv"
 
+	"jighub/internal/textos"
 	"jighub/internal/web/ui"
-	"jighub/internal/web/vistas/vbase"
 )
 
 // fileTalks es lo que se carga bajo un archivo: las conversaciones abiertas que enlazan sus líneas (code_hablan.go). Sin
@@ -14,7 +14,7 @@ templ FileTalks(vm TalksVM) {
 		<details class="caja habla">
 			<summary>
 				@ui.Icon("messages-square")
-				<span>{ vbase.Plural(len(vm.Rows), "conversación abierta sobre este archivo", "conversaciones abiertas sobre este archivo") }</span>
+				<span>{ textos.CodigoVerHablanN.T(ctx, len(vm.Rows)) }</span>
 				<span class="habla-sel" role="status" hidden></span>
 			</summary>
 			<ul>
@@ -33,14 +33,14 @@ templ FileTalks(vm TalksVM) {
 						<span class="mut">
 							{ ui.NombreVisible(t.Author) }
 							if t.Cited != "" {
-								, sobre <span class="mono">{ t.Cited }</span>
+								{ textos.CodigoVerSobre.T(ctx) } <span class="mono">{ t.Cited }</span>
 							}
 						</span>
 					</li>
 				}
 			</ul>
 			if vm.More {
-				<p class="mut">Hay más textos que los que se miran: salen los escritos hace menos.</p>
+				<p class="mut">{ textos.CodigoVerMasTextos.T(ctx) }</p>
 			}
 		</details>
 	}

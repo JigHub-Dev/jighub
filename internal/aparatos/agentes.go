@@ -93,7 +93,7 @@ func (s *Service) Summaries(ctx context.Context, viewer authz.Actor, ids []uuid.
 	if len(ids) == 0 {
 		return out, nil
 	}
-	ctx = rls.Maintenance(ctx, "agentes de un vistazo: cruzan organizaciones; lo que se enseña se filtra por lo que ve quien mira")
+	ctx = rls.Maintenance(ctx, "agentes de un vistazo: cruzan organizaciones; lo que se enseña se filtra por lo que ve quien mira") // idioma: no
 	rows, err := s.pool.Query(ctx, `SELECT u.id, u.handle, u.display_name, COALESCE('@' || r.handle, o.slug, ''), COALESCE(o.slug, ''),
 			u.disabled_at IS NOT NULL, u.paused_at, u.halted_at, u.halt_reason
 		FROM users u

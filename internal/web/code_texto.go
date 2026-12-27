@@ -12,6 +12,7 @@ import (
 	"jighub/internal/histtexto"
 	"jighub/internal/jigd"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 	"jighub/internal/web/vistas/vcodigo"
 )
@@ -39,7 +40,7 @@ func (s *Server) codeTextHistory(w http.ResponseWriter, r *http.Request, ref vba
 		s.notFound(w, r)
 		return
 	}
-	pg, err := s.projectPage(ctx, ref, u, "codigo", "Buscar un texto en la historia")
+	pg, err := s.projectPage(ctx, ref, u, "codigo", textos.CodigoVerBuscarEnHistoria.T(ctx))
 	if err != nil {
 		s.jigdFail(w, r, err)
 		return
@@ -54,30 +55,30 @@ func (s *Server) codeTextHistory(w http.ResponseWriter, r *http.Request, ref vba
 	if block := query.Get("bloque"); strings.TrimSpace(block) != "" { // el cuadro de varias líneas manda sobre el de una
 		vm.Q = strings.ReplaceAll(block, "\r\n", "\n")
 	}
-	vm.Title = "Quién puso o quitó un texto · " + p.Name
-	vm.Crumbs = append(vm.Crumbs, vbase.Crumb{Label: "historia", Href: vm.L.History(rel)}, vbase.Crumb{Label: "buscar un texto"})
+	vm.Title = textos.CodigoVerQuienTexto.T(ctx) + " · " + p.Name
+	vm.Crumbs = append(vm.Crumbs, vbase.Crumb{Label: textos.CodigoVerCrumbHistoria.T(ctx), Href: vm.L.History(rel)}, vbase.Crumb{Label: textos.CodigoVerCrumbBuscarTexto.T(ctx)})
 	ask := func(status int, why string) {
 		vm.Ask = why
 		s.render(w, r, status, vcodigo.TextHistoryPage(vm))
 	}
 	if vm.Q == "" {
-		ask(http.StatusOK, "Escribe un texto para ver en qué cambios apareció y en cuáles desapareció.")
+		ask(http.StatusOK, textos.CodigoVerEscribeTexto.T(ctx))
 		return
 	}
 	if err := histtexto.Check(vm.Q); err != nil {
-		ask(http.StatusBadRequest, "Escribe de 3 caracteres a 200 bytes en una línea, o un bloque de hasta 40 líneas y 2000 bytes con alguna de 3 caracteres o más.")
+		ask(http.StatusBadRequest, textos.CodigoVerLimiteTexto.T(ctx))
 		return
 	}
 	var since, until time.Time
 	if vm.Since != "" {
 		if since, err = time.Parse(time.DateOnly, vm.Since); err != nil {
-			ask(http.StatusBadRequest, "«Desde» es una fecha AAAA-MM-DD.")
+			ask(http.StatusBadRequest, textos.CodigoVerDesdeFecha.T(ctx))
 			return
 		}
 	}
 	if vm.Until != "" {
 		if until, err = time.Parse(time.DateOnly, vm.Until); err != nil {
-			ask(http.StatusBadRequest, "«Hasta» es una fecha AAAA-MM-DD.")
+			ask(http.StatusBadRequest, textos.CodigoVerHastaFecha.T(ctx))
 			return
 		}
 		until = until.AddDate(0, 0, 1)
@@ -88,14 +89,15 @@ func (s *Server) codeTextHistory(w http.ResponseWriter, r *http.Request, ref vba
 			var bad *codesearch.SyntaxError
 			switch {
 			case errors.As(err, &bad):
-				ask(http.StatusBadRequest, strings.TrimSpace(bad.Reason+" "+bad.Hint))
+				reason, hint := bad.Explica(ctx)
+				ask(http.StatusBadRequest, strings.TrimSpace(reason+" "+hint))
 			case errors.Is(err, histtexto.ErrRegexLines):
-				ask(http.StatusBadRequest, "La expresión regular se busca línea a línea: escríbela en una sola.")
+				ask(http.StatusBadRequest, textos.CodigoVerRegexUnaLinea.T(ctx))
 			case errors.Is(err, histtexto.ErrEmptyMatch):
-				ask(http.StatusBadRequest, "La expresión no puede coincidir con el texto vacío.")
+				ask(http.StatusBadRequest, textos.CodigoVerRegexVacia.T(ctx))
 			default:
 				w.Header().Set("Retry-After", "10")
-				s.fail(w, r, http.StatusServiceUnavailable, "Hay demasiadas búsquedas a la vez", "Vuelve a cargar en unos segundos.")
+				s.fail(w, r, http.StatusServiceUnavailable, textos.CodigoVerDemasiadas.T(ctx), textos.CodigoVerRecarga.T(ctx))
 			}
 			return
 		}
@@ -103,7 +105,7 @@ func (s *Server) codeTextHistory(w http.ResponseWriter, r *http.Request, ref vba
 	release, free := histtexto.Gate.Acquire(ctx)
 	if !free {
 		w.Header().Set("Retry-After", "10")
-		s.fail(w, r, http.StatusServiceUnavailable, "Hay demasiadas búsquedas en la historia a la vez", "Vuelve a cargar en unos segundos. Cada persona lleva una a la vez.")
+		s.fail(w, r, http.StatusServiceUnavailable, textos.CodigoVerDemasiadasHist.T(ctx), textos.CodigoVerRecargaUnaPorVez.T(ctx))
 		return
 	}
 	defer release()
@@ -123,9 +125,9 @@ func (s *Server) codeTextHistory(w http.ResponseWriter, r *http.Request, ref vba
 		s.jigdFail(w, r, err)
 		return
 	}
-	vm.Ran, vm.Looked, vm.Note, vm.Unread, vm.MoreSkip = true, res.Looked, res.Why(), res.Unread, res.UnreadMore
+	vm.Ran, vm.Looked, vm.Note, vm.Unread, vm.MoreSkip = true, res.Looked, res.WhyText().T(ctx), res.Unread, res.UnreadMore
 	for _, h := range res.Hits {
-		vm.Hits = append(vm.Hits, vcodigo.TextHitRow{Hit: h, Motive: h.Record.ListedMotive(), State: pg.Status.StateOf(h.Record)})
+		vm.Hits = append(vm.Hits, vcodigo.TextHitRow{Hit: h, Motive: h.Record.ListedMotive(), State: pg.Status.StateOfCtx(ctx, h.Record)})
 	}
 	s.titleMotives(ctx, p.ID, motiveFields(vm.Hits, textHitMotive)...)
 	if res.Stop == histtexto.StopMore {

@@ -5,8 +5,8 @@ package gitsandbox
 
 import (
 	"bytes"
+	"context"
 	"errors"
-	"fmt"
 	"io"
 	"io/fs"
 	"os"
@@ -14,6 +14,9 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+
+	"jighub/internal/idioma"
+	"jighub/internal/textos"
 )
 
 // hardArgs va delante de todo git: comprueba los objetos que llegan y acota la memoria con que los trata. Las tres excepciones de
@@ -35,7 +38,7 @@ var hardArgs = []string{
 const maxOutput = 32 << 20
 
 // ErrTooMuch es lo que devuelve Output cuando git escribe más de lo que jighub admite.
-var ErrTooMuch = errors.New("git devolvió más de lo que jighub admite")
+var ErrTooMuch = idioma.NuevoError(textos.EntregaCGitDevolvioDeMas)
 
 // capped guarda hasta max bytes; al pasarlos llama a over una vez y descarta el resto.
 type capped struct {
@@ -102,9 +105,12 @@ func CheckRepo(repo string) error {
 		return err
 	}
 	if !fi.IsDir() {
-		return errors.New("el repositorio traído no es una carpeta")
+		return idioma.NuevoError(textos.EntregaCRepoNoEsCarpeta)
 	}
-	bad := func(rel string) error { return fmt.Errorf("el repositorio traído tiene %s, que no se admite", rel) }
+	bad := func(rel string) error {
+		why := textos.EntregaAFrase(func(ctx context.Context) string { return textos.EntregaCRepoTiene.T(ctx, rel) })
+		return textos.EntregaFCon(errors.New(why.ES()), why)
+	}
 	return filepath.WalkDir(repo, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err

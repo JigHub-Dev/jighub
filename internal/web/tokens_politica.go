@@ -8,7 +8,9 @@ import (
 
 	"jighub/internal/accounts"
 	"jighub/internal/audit"
+	"jighub/internal/idioma"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 )
 
@@ -20,7 +22,7 @@ func init() {
 		g.HandleFunc("POST /orgs/{org}/seguridad/tokens-agente/{id}/quitar", s.acct(s.orgAgentTokenCut))
 		g.HandleFunc("POST /orgs/{org}/seguridad/tokens-agente/quitar-todos", s.acct(s.orgAgentTokensCutAll))
 	})
-	vbase.AuditLabels[audit.TokenOrgCut] = "Quitó a un token o una sesión el acceso a la organización"
+	vbase.AuditLabels[audit.TokenOrgCut] = textos.CuentasTokensAuditCorte.En(idioma.ES)
 }
 
 func agentTokensAnchor(org store.Organization) string {
@@ -38,7 +40,7 @@ func (s *Server) orgAgentTokenCut(w http.ResponseWriter, r *http.Request, u stor
 		return
 	}
 	_, err = s.tokens.CutFromOrg(r.Context(), c, org, id)
-	s.finish(w, r, agentTokensAnchor(org), err, "Ese acceso ya no entra en "+org.Name+". En las demás organizaciones sigue igual.")
+	s.finish(w, r, agentTokensAnchor(org), err, textos.CuentasTokensYaNoEntra.T(r.Context(), org.Name))
 }
 
 func (s *Server) orgAgentTokensCutAll(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
@@ -47,9 +49,9 @@ func (s *Server) orgAgentTokensCutAll(w http.ResponseWriter, r *http.Request, u 
 		return
 	}
 	n, err := s.tokens.CutFromOrg(r.Context(), c, org, uuid.Nil)
-	msg := "No quedaba ningún token por cortar."
+	msg := textos.CuentasTokensNingunoPorCortar.T(r.Context())
 	if n > 0 {
-		msg = vbase.Plural(n, "token de agente ya no entra", "tokens de agente ya no entran") + " en " + org.Name + "."
+		msg = textos.CuentasTokensFueraDeOrg.T(r.Context(), textos.CuentasTokensAgentesFuera.T(r.Context(), n), org.Name)
 	}
 	s.finish(w, r, agentTokensAnchor(org), err, msg)
 }
@@ -65,5 +67,5 @@ func (s *Server) trasEncender(r *http.Request, c accounts.Caller, org store.Orga
 	if len(list) == 0 {
 		return back, msg
 	}
-	return agentTokensAnchor(org), msg + " " + vbase.Plural(len(list), "acceso de agente anterior ya no entra", "accesos de agente anteriores ya no entran") + ": míralos en Seguridad."
+	return agentTokensAnchor(org), textos.CuentasTokensMiralos.T(r.Context(), msg, textos.CuentasTokensAccesosFuera.T(r.Context(), len(list)))
 }

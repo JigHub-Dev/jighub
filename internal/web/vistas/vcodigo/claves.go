@@ -1,10 +1,13 @@
 package vcodigo
 
 import (
-	"jighub/internal/web/vistas/vbase"
+	"context"
 	"strconv"
 	"strings"
 	"time"
+
+	"jighub/internal/textos"
+	"jighub/internal/web/vistas/vbase"
 )
 
 // SecretAction es un botón de una fila.
@@ -21,12 +24,12 @@ type SecretRow struct {
 }
 
 // block quita los botones de una clave abierta que quien mira escribió y no puede cerrar.
-func (row *SecretRow) Block() {
+func (row *SecretRow) Block(ctx context.Context) {
 	if row.Held {
-		row.Note = "El proyecto retuvo el cambio. Si es una falsa alarma, cuando la marquen repítelo."
+		row.Note = textos.CuentasTokensRetuvoRepite.T(ctx)
 	}
 	row.Actions = nil
-	row.Blocked = "La escribiste tú: la marca otra persona que mantenga el proyecto."
+	row.Blocked = textos.CuentasTokensNoLaMarcas.T(ctx)
 }
 
 // SecretsVM es el dato de la página.
@@ -43,54 +46,53 @@ type SecretsVM struct {
 }
 
 // Unread dice qué se saltó porque el proyecto no lo entregó o no cabía revisarlo entero; vacío si nada.
-func (vm SecretsVM) Unread() string {
+func (vm SecretsVM) Unread(ctx context.Context) string {
 	if vm.UncheckedCount == 0 {
 		return ""
 	}
 	list := strings.Join(vm.Unchecked, "; ")
 	if more := int(vm.UncheckedCount) - len(vm.Unchecked); more > 0 {
-		list += "; y " + strconv.Itoa(more) + " más"
+		list += textos.CuentasTokensYMas.T(ctx, more)
 	}
-	return "Quedó sin revisar entero, porque el proyecto no lo entregó o trae demasiadas coincidencias: " + list + ". No lo des por revisado: míralo a mano."
+	return textos.CuentasTokensNoRevisado.T(ctx, list)
 }
 
 // Progress dice hasta dónde se revisó.
-func (vm SecretsVM) Progress() string {
+func (vm SecretsVM) Progress(ctx context.Context) string {
 	switch {
 	case !vm.Detect && len(vm.Rows) == 0:
 		return ""
 	case !vm.Detect:
-		return "Lo que se ve abajo se anotó antes y sigue anotado."
+		return textos.CuentasTokensAnotadoAntes.T(ctx)
 	case !vm.Scanned:
-		return "Todavía no se revisó este proyecto. Empieza solo en unos minutos."
+		return textos.CuentasTokensSinRevisar.T(ctx)
 	}
 	// Con sitios saltados no se dice «revisado»: se recorrió, y el aviso de abajo nombra lo que falta.
-	verb, gap := "Revisado", ""
+	whole, partial := textos.CuentasTokensRevisadoHasta, textos.CuentasTokensRevisadoEntro
 	if vm.UncheckedCount > 0 {
-		verb, gap = "Recorrido", " Hay partes sin revisar."
+		whole, partial = textos.CuentasTokensRecorridoHasta, textos.CuentasTokensRecorridoEntro
 	}
 	tip := strconv.FormatInt(vm.ScannedTip, 10)
 	if vm.HistoryLeft > 0 {
-		return verb + " lo que entró hasta @" + tip + ". De la historia anterior queda por mirar desde @" +
-			strconv.FormatInt(vm.HistoryLeft, 10) + " hacia atrás." + gap
+		return partial.T(ctx, tip, strconv.FormatInt(vm.HistoryLeft, 10))
 	}
-	return verb + " hasta @" + tip + ", historia incluida." + gap
+	return whole.T(ctx, tip)
 }
 
 // Skipped dice qué no se miró; vacío si se miró todo.
-func (vm SecretsVM) Skipped() string {
+func (vm SecretsVM) Skipped(ctx context.Context) string {
 	var parts []string
 	if n := int(vm.SkippedBinary); n > 0 {
-		parts = append(parts, vbase.Plural(n, "binario", "binarios"))
+		parts = append(parts, textos.CuentasTokensBinarios.T(ctx, n))
 	}
 	if n := int(vm.SkippedLarge); n > 0 {
-		parts = append(parts, vbase.Plural(n, "de más de 1 MiB", "de más de 1 MiB"))
+		parts = append(parts, textos.CuentasTokensGrandes.T(ctx, n))
 	}
 	if n := int(vm.Deps); n > 0 {
-		parts = append(parts, vbase.Plural(n, "de dependencias o generado", "de dependencias o generados"))
+		parts = append(parts, textos.CuentasTokensDeDependencias.T(ctx, n))
 	}
 	if len(parts) == 0 {
 		return ""
 	}
-	return "Archivos que no se miraron, contados por versión: " + strings.Join(parts, ", ") + "."
+	return textos.CuentasTokensNoMirados.T(ctx, strings.Join(parts, ", "))
 }

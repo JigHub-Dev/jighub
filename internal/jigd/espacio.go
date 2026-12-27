@@ -27,11 +27,19 @@ type ProjectUsage struct {
 	// UploadBytes es lo subido con `blob_put` que ningún `land` ha tomado. No va en Bytes y jig lo cuenta contra el tope del
 	// proyecto hasta que caduca, una hora después de la última escritura. 0 si jig no lo dice.
 	UploadBytes int64 `json:"upload_bytes"`
+	// Lo que jig cuenta contra el tope además de los contenidos: la copia para `git clone`, los registros y el mínimo de cada
+	// archivo. UsedBytes es la suma con la que rechaza (`used_bytes`): contenidos, eso y lo que espera a un `land`.
+	MirrorBytes int64 `json:"mirror_bytes"`
+	RecordBytes int64 `json:"record_bytes"`
+	EntryBytes  int64 `json:"entry_bytes"`
+	UsedBytes   int64 `json:"used_bytes"`
 }
 
-// Billable es lo que cuenta contra el tope del dueño: lo ocupado menos lo que jig ya sabe que es basura. Es la misma cuenta que
-// hace jig para `project_quota`; con otra, el tope que jighub reparte dejaría pasar de la suma.
-func (u ProjectUsage) Billable() int64 { return max(u.Bytes-u.UnreferencedBytes, 0) }
+// Billable es lo que cuenta contra el tope del dueño: UsedBytes sin lo que espera entrar, que va aparte (UploadBytes). Es la
+// cuenta con la que jig rechaza; con otra más corta, el tope que jighub reparte queda por debajo de lo ocupado y no entra nada.
+func (u ProjectUsage) Billable() int64 {
+	return max(u.Bytes-u.UnreferencedBytes, 0) + u.MirrorBytes + u.RecordBytes + u.EntryBytes
+}
 
 // Quota es el tope puesto en jig (0: sin tope).
 func (u ProjectUsage) Quota() int64 {

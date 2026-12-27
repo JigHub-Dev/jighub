@@ -10,6 +10,7 @@ import (
 
 	"jighub/internal/tasks"
 	"jighub/internal/textoentrada"
+	"jighub/internal/textos"
 )
 
 // Un carácter nulo o un byte que no es UTF-8, en la dirección o en un campo de texto de un formulario (y el nulo en un
@@ -17,17 +18,10 @@ import (
 // memoria y sus permisos: la lectura falla, se cancela el contexto para que nada se guarde y lo que la ruta fuera a
 // responder se cambia por el aviso. Con htmx la página no cambia (envio.go) y sin él «Volver» regresa a lo escrito.
 
-const (
-	badTextHead    = "No se puede enviar ese texto"
-	badTextDetail  = "Trae un carácter nulo o que no es texto válido (UTF-8); suele colarse al pegar la salida de un programa o un archivo binario. Quítalo y vuelve a enviar."
-	badAddressHead = "Esa dirección no vale"
-	badAddress     = "La dirección trae un carácter nulo o que no es texto válido (UTF-8): quítalo y vuelve a intentar."
-)
-
 // ownInput son las rutas de máquina, que contestan a su manera: la API ya lo mira (api/topes.go).
 func ownInput(path string) bool {
 	return strings.HasPrefix(path, "/api/") || path == "/mcp" || strings.HasPrefix(path, "/scim/") ||
-		strings.HasPrefix(path, registryPrefix) || strings.HasPrefix(path, tasks.OutboxPrefix)
+		registryPath(path) || strings.HasPrefix(path, tasks.OutboxPrefix)
 }
 
 func (s *Server) badTextGate(next http.Handler) http.Handler {
@@ -37,7 +31,7 @@ func (s *Server) badTextGate(next http.Handler) http.Handler {
 			return
 		}
 		if !textoentrada.Valid(r.URL.Path) || !textoentrada.ValidEncoded(r.URL.RawQuery) {
-			s.refuseText(w, r, badAddressHead, badAddress)
+			s.refuseText(w, r, textos.ProyectoVariosDireccionNoVale.T(r.Context()), textos.ProyectoVariosDireccionExplica.T(r.Context()))
 			return
 		}
 		ctx, cancel := context.WithCancel(r.Context())
@@ -64,7 +58,7 @@ func (s *Server) badTextGate(next http.Handler) http.Handler {
 			maps.Copy(h, before)
 			// Que quien sube un archivo reciba la respuesta y no un corte de conexión.
 			_, _ = io.Copy(io.Discard, io.LimitReader(original, 32<<20))
-			s.refuseText(w, r, badTextHead, badTextDetail)
+			s.refuseText(w, r, textos.ProyectoVariosTextoNoVale.T(r.Context()), textos.ProyectoVariosTextoNoValeExplica.T(r.Context()))
 		}
 		inner := r.WithContext(ctx)
 		inner.Body = body

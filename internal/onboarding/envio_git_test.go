@@ -175,3 +175,40 @@ func TestVigiaDeGit(t *testing.T) {
 		})
 	}
 }
+
+// Mirar la rama del destino antes de enviar lo nuevo no baja sus archivos; con withFiles, que es lo que queda si después no los
+// diera, se le mira con ellos.
+func TestMirarElDestinoNoBajaSusArchivos(t *testing.T) {
+	src, _ := sendRepo(t)
+	if err := os.WriteFile(filepath.Join(src, "a.txt"), []byte("uno\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	gitIn(t, src, "add", "a.txt")
+	gitIn(t, src, "commit", "-q", "-m", "dos")
+	head := gitIn(t, src, "rev-parse", "HEAD")
+	root := t.TempDir()
+	gitIn(t, root, "clone", "-q", "--bare", src, filepath.Join(root, "copia.git"))
+	gitIn(t, filepath.Join(root, "copia.git"), "config", "uploadpack.allowFilter", "true")
+	srv := httptest.NewServer(&cgi.Handler{Path: filepath.Join(gitIn(t, root, "--exec-path"), "git-http-backend"),
+		Env: []string{"GIT_PROJECT_ROOT=" + root, "GIT_HTTP_EXPORT_ALL=1"}})
+	defer srv.Close()
+	tr, u := pushTransport(t, srv.URL+"/copia.git", "", true)
+	for _, c := range []struct {
+		withFiles bool
+		missing   int
+	}{{false, 1}, {true, 0}} {
+		tr.withFiles = c.withFiles
+		dir := filepath.Join(t.TempDir(), "r.git")
+		if err := newPushRepo(context.Background(), dir); err != nil {
+			t.Fatal(err)
+		}
+		has, err := (&Service{}).destinationHead(context.Background(), dir, tr, u, "", "main", 1<<20, false)
+		if err != nil || has != head {
+			t.Fatalf("con archivos %v: %q, %v", c.withFiles, has, err)
+		}
+		out := gitIn(t, dir, "rev-list", "--objects", "--missing=print", destRef)
+		if got := strings.Count(out, "?"); got != c.missing {
+			t.Errorf("con archivos %v: faltan %d objetos y se esperaban %d\n%s", c.withFiles, got, c.missing, out)
+		}
+	}
+}

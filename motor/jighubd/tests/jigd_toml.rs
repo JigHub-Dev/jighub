@@ -110,7 +110,7 @@ fn el_jigd_toml_del_servidor_entra_entero() {
     let mut ajustes = Ajustes::new(home.path().to_path_buf(), work.path().to_path_buf());
     ajustes.net_config = Some(archivo.clone());
     let server = abrir(&ajustes).unwrap();
-    let (_, red) = servir_red(&server, home.path(), Some(&archivo))
+    let (_, red) = servir_red(&server, home.path(), Some(&archivo), None)
         .unwrap()
         .unwrap();
     let r = post(red.unwrap(), "log", json!({"project": "demo"}), None);

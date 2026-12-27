@@ -16,9 +16,9 @@ func Explain(err error) error {
 	if !errors.As(err, &pg) || pg.Code != tooManyConnections {
 		return err
 	}
-	return fmt.Errorf("PostgreSQL no tiene conexiones libres para jighub (SQLSTATE %s: %s). "+
-		"Qué hacer: cierra otros procesos que usen este PostgreSQL (quién las ocupa: "+
+	return fmt.Errorf("PostgreSQL no tiene conexiones libres para jighub (SQLSTATE %s: %s). "+ // idioma: no
+		"Qué hacer: cierra otros procesos que usen este PostgreSQL (quién las ocupa: "+ // idioma: no
 		"psql -d postgres -c 'select datname, count(*) from pg_stat_activity group by 1'), "+
-		"baja JIGHUB_DB_MAX_CONNS (jighub abre hasta ese número más 1) "+
-		"o sube max_connections en postgresql.conf y reinicia PostgreSQL: %w", pg.Code, pg.Message, err)
+		"baja JIGHUB_DB_MAX_CONNS (jighub abre hasta ese número más 1) "+ // idioma: no
+		"o sube max_connections en postgresql.conf y reinicia PostgreSQL: %w", pg.Code, pg.Message, err) // idioma: no
 }

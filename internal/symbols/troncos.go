@@ -37,7 +37,7 @@ const (
 )
 
 // ErrTrunkBusy: otro está indexando ese tronco y no acabó a tiempo.
-var ErrTrunkBusy = errors.New("symbols: el tronco se está indexando")
+var ErrTrunkBusy = errors.New("symbols: el tronco se está indexando") // idioma: no (la web dice lo suyo)
 
 type trunkFile struct {
 	lang, skip string

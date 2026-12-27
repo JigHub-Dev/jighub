@@ -19,8 +19,10 @@ import (
 	"jighub/internal/accounts"
 	"jighub/internal/authz"
 	"jighub/internal/horario"
+	"jighub/internal/idioma"
 	"jighub/internal/issues"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/tokens"
 	"jighub/internal/topesagente"
 	"jighub/internal/web/vistas/vbase"
@@ -58,7 +60,7 @@ func (s *Server) bulkList(w http.ResponseWriter, r *http.Request, u store.User, 
 		rows, err = s.q.ListAgentsOfUser(ctx, &u.ID)
 	}
 	if err != nil {
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer los agentes", err.Error())
+		s.fail(w, r, http.StatusInternalServerError, textos.RevisionAgentesNoLeimosAgentes.T(ctx), err.Error())
 		return vm, nil, false
 	}
 	var mine []store.User
@@ -70,14 +72,14 @@ func (s *Server) bulkList(w http.ResponseWriter, r *http.Request, u store.User, 
 		pick := vrevision.AgentPick{Handle: a.Handle, Name: a.DisplayName}
 		switch {
 		case a.PausedAt.Valid:
-			pick.State = "en pausa"
+			pick.State = textos.RevisionAgentesVariosEnPausa.T(ctx)
 		case a.HaltedAt.Valid:
-			pick.State = "parado"
+			pick.State = textos.RevisionAgentesVariosParado.T(ctx)
 		}
 		vm.Agents = append(vm.Agents, pick)
 	}
 	vm.Projects, _ = s.projectOpts(r, u)
-	vm.Page = s.pageFor(w, r, u, "Configurar varios agentes", "ajustes", vbase.Crumb{Label: "Agentes", Href: vm.List}, vbase.Crumb{Label: "Configurar varios"})
+	vm.Page = s.pageFor(w, r, u, textos.RevisionAgentesVariosTitulo.T(ctx), "ajustes", vbase.Crumb{Label: textos.ComunAgentes.T(ctx), Href: vm.List}, vbase.Crumb{Label: textos.RevisionAgentesLoteConfigurarVarios.T(ctx)})
 	return vm, mine, true
 }
 
@@ -113,39 +115,39 @@ func (s *Server) readAgentConfig(ctx context.Context, a store.User) (agentConfig
 	return out, err
 }
 
-func limitsText(l topesagente.Limits) string {
+func limitsText(ctx context.Context, l topesagente.Limits) string {
 	var out []string
 	if l.PerHour > 0 {
-		out = append(out, strconv.Itoa(l.PerHour)+" cambios por hora")
+		out = append(out, textos.RevisionAgentesVariosCambiosHora.T(ctx, l.PerHour))
 	}
 	if l.MaxFiles > 0 {
-		out = append(out, strconv.Itoa(l.MaxFiles)+" archivos por cambio")
+		out = append(out, textos.RevisionAgentesVariosArchivosCambio.T(ctx, l.MaxFiles))
 	}
 	if len(out) == 0 {
-		return "sin topes"
+		return textos.RevisionAgentesVariosSinTopes.T(ctx)
 	}
-	return strings.Join(out, " y ")
+	return strings.Join(out, textos.RevisionAgentesVariosY.T(ctx))
 }
 
-func hoursText(sc *horario.Schedule) string {
+func hoursText(ctx context.Context, sc *horario.Schedule) string {
 	if sc == nil {
-		return "sin horario"
+		return textos.RevisionAgentesVariosSinHorario.T(ctx)
 	}
-	return sc.String()
+	return sc.Text(ctx)
 }
 
-func trunksText(names []string) string {
+func trunksText(ctx context.Context, names []string) string {
 	if names == nil {
-		return "todos"
+		return textos.RevisionAgentesVariosTodosTroncos.T(ctx)
 	}
 	return strings.Join(names, ", ")
 }
 
-func queueText(r issues.QueueRules) string {
+func queueText(ctx context.Context, r issues.QueueRules) string {
 	if !r.Set() {
-		return "sin reglas"
+		return textos.RevisionAgentesVariosSinReglas.T(ctx)
 	}
-	return r.Text()
+	return r.TextIn(ctx)
 }
 
 // configChange es una cosa que cambiaría en un agente.
@@ -162,10 +164,10 @@ func (s *Server) configChanges(ctx context.Context, c accounts.Caller, a store.U
 			out = append(out, configChange{what, from, to, apply})
 		}
 	}
-	add(f.Limits, "Topes", limitsText(now.limits), limitsText(model.limits), func() error { return s.saveAgentLimits(ctx, c, a, model.limits) })
-	add(f.Hours, "Horario", hoursText(now.hours), hoursText(model.hours), func() error { return s.putAgentHours(ctx, c, a, model.hours) })
-	add(f.Trunks, "Troncos", trunksText(now.trunks), trunksText(model.trunks), func() error { return s.putAgentTrunks(ctx, c, a, model.trunks) })
-	add(f.Queue, "Cola", queueText(now.queue), queueText(model.queue), func() error { return s.putAgentQueueRules(ctx, c, a, model.queue) })
+	add(f.Limits, textos.RevisionAgentesVariosTopes.T(ctx), limitsText(ctx, now.limits), limitsText(ctx, model.limits), func() error { return s.saveAgentLimits(ctx, c, a, model.limits) })
+	add(f.Hours, textos.RevisionAgentesHorario.T(ctx), hoursText(ctx, now.hours), hoursText(ctx, model.hours), func() error { return s.putAgentHours(ctx, c, a, model.hours) })
+	add(f.Trunks, textos.BarraTroncos.T(ctx), trunksText(ctx, now.trunks), trunksText(ctx, model.trunks), func() error { return s.putAgentTrunks(ctx, c, a, model.trunks) })
+	add(f.Queue, textos.RevisionAgentesReglasCola.T(ctx), queueText(ctx, now.queue), queueText(ctx, model.queue), func() error { return s.putAgentQueueRules(ctx, c, a, model.queue) })
 	return out
 }
 
@@ -174,7 +176,7 @@ func (s *Server) configChanges(ctx context.Context, c accounts.Caller, a store.U
 func (s *Server) rotateDue(ctx context.Context, c accounts.Caller, a store.User, until time.Time, row *vrevision.AgentBatchRow) []string {
 	list, err := s.tokens.List(ctx, c, a)
 	if err != nil {
-		row.Problems = append(row.Problems, batchProblem(err))
+		row.Problems = append(row.Problems, batchProblem(ctx, err))
 		return nil
 	}
 	replaced := map[uuid.UUID]bool{}
@@ -190,14 +192,14 @@ func (s *Server) rotateDue(ctx context.Context, c accounts.Caller, a store.User,
 		}
 		raw, tok, err := s.tokens.Rotate(ctx, c, t.ID, 0)
 		if err != nil {
-			row.Problems = append(row.Problems, "«"+t.Name+"»: "+batchProblem(err))
+			row.Problems = append(row.Problems, textos.RevisionAgentesLoteNombre.T(ctx, t.Name, batchProblem(ctx, err)))
 			continue
 		}
-		row.Problems = append(row.Problems, "«"+tok.Name+"» renovado, vence el "+vbase.Fecha(tok.ExpiresAt.Time)+".")
+		row.Problems = append(row.Problems, textos.RevisionAgentesVariosRenovado.T(ctx, tok.Name, idioma.Dia(ctx, tok.ExpiresAt.Time.Local())))
 		lines = append(lines, a.Handle+"\t"+tok.Name+"\t"+raw)
 	}
 	if len(row.Problems) == 0 {
-		row.Problems = []string{"Sin tokens que renovar."}
+		row.Problems = []string{textos.RevisionAgentesVariosSinRenovar.T(ctx)}
 	}
 	return lines
 }
@@ -233,11 +235,11 @@ func (s *Server) agentsBulkRun(w http.ResponseWriter, r *http.Request, u store.U
 		}
 	}
 	if len(targets) == 0 {
-		refuse("Marca al menos un agente.")
+		refuse(textos.RevisionAgentesVariosMarcaUno.T(ctx))
 		return
 	}
 	if len(targets) > maxBulkAgents {
-		refuse("Son como mucho " + strconv.Itoa(maxBulkAgents) + " agentes por envío: marca menos.")
+		refuse(textos.RevisionAgentesVariosDemasiados.T(ctx, maxBulkAgents))
 		return
 	}
 
@@ -252,17 +254,17 @@ func (s *Server) agentsBulkRun(w http.ResponseWriter, r *http.Request, u store.U
 	switch action {
 	case vrevision.BulkPreview, vrevision.BulkCopy:
 		if !f.Limits && !f.Hours && !f.Trunks && !f.Queue {
-			refuse("Elige qué copiar.")
+			refuse(textos.RevisionAgentesVariosEligeCopiar.T(ctx))
 			return
 		}
 		i := slices.IndexFunc(mine, func(a store.User) bool { return a.Handle == f.Model })
 		if i < 0 {
-			refuse("Elige el agente del que se copia.")
+			refuse(textos.RevisionAgentesVariosEligeModelo.T(ctx))
 			return
 		}
 		model, err := s.readAgentConfig(ctx, mine[i])
 		if err != nil {
-			s.fail(w, r, http.StatusInternalServerError, "No pudimos leer el agente modelo", err.Error())
+			s.fail(w, r, http.StatusInternalServerError, textos.RevisionAgentesVariosNoLeimosModelo.T(ctx), err.Error())
 			return
 		}
 		vm.Preview = action == vrevision.BulkPreview
@@ -274,7 +276,7 @@ func (s *Server) agentsBulkRun(w http.ResponseWriter, r *http.Request, u store.U
 			now, err := s.readAgentConfig(ctx, a)
 			if err != nil {
 				slog.WarnContext(ctx, "agentes a la vez: no se pudo leer", "agente", a.Handle, "error", err)
-				x.Problems = []string{"No pudimos leer lo que tiene: no se tocó."}
+				x.Problems = []string{textos.RevisionAgentesVariosNoLeimosUno.T(ctx)}
 				vm.Done = append(vm.Done, x)
 				continue
 			}
@@ -282,23 +284,23 @@ func (s *Server) agentsBulkRun(w http.ResponseWriter, r *http.Request, u store.U
 				line := ch.What + ": " + ch.from + " → " + ch.to
 				if !vm.Preview {
 					if err := ch.Apply(); err != nil {
-						line = ch.What + " sin cambiar: " + batchProblem(err)
+						line = textos.RevisionAgentesVariosSinCambiar.T(ctx, ch.What, batchProblem(ctx, err))
 					}
 				}
 				x.Problems = append(x.Problems, line)
 			}
 			if len(x.Problems) == 0 {
-				x.Problems = []string{"Ya lo tiene igual."}
+				x.Problems = []string{textos.RevisionAgentesVariosYaIgual.T(ctx)}
 			}
 			vm.Done = append(vm.Done, x)
 		}
 		if len(vm.Done) == 0 {
-			refuse("Marca algún agente distinto del modelo.")
+			refuse(textos.RevisionAgentesVariosDistintoModelo.T(ctx))
 			return
 		}
 	case vrevision.BulkAccess:
 		if !f.Role.Valid() || f.Role == authz.RoleOwner || f.Project == "" {
-			refuse("Elige el proyecto y el rol.")
+			refuse(textos.RevisionAgentesVariosEligeProyectoRol.T(ctx))
 			return
 		}
 		projects, why, ok := s.batchProjects(w, r, u, c, []string{f.Project})
@@ -314,11 +316,11 @@ func (s *Server) agentsBulkRun(w http.ResponseWriter, r *http.Request, u store.U
 			note, err := s.giveProject(ctx, c, u, projects[0], a, f.Role)
 			switch {
 			case err != nil:
-				x.Problems = []string{"Sin cambios: " + batchProblem(err)}
+				x.Problems = []string{textos.RevisionAgentesVariosSinCambios.T(ctx, batchProblem(ctx, err))}
 			case note != "":
 				x.Problems = []string{note}
 			default:
-				x.Problems = []string{"Rol de " + f.Role.Label() + " en " + projects[0].Name + "."}
+				x.Problems = []string{textos.RevisionAgentesVariosRolEn.T(ctx, f.Role.Label(), projects[0].Name)}
 			}
 			vm.Done = append(vm.Done, x)
 		}
@@ -334,20 +336,20 @@ func (s *Server) agentsBulkRun(w http.ResponseWriter, r *http.Request, u store.U
 		}
 	case vrevision.BulkCut:
 		if !f.ConfirmCut {
-			refuse("Cortar no se puede deshacer: marca la casilla para confirmarlo.")
+			refuse(textos.RevisionAgentesVariosConfirmaCorte.T(ctx))
 			return
 		}
 		for _, a := range targets {
 			x := row(a)
 			if _, err := s.accounts.CutAgentCredentials(ctx, c, a); err != nil {
-				x.Problems = []string{"Sin cortar: " + batchProblem(err)}
+				x.Problems = []string{textos.RevisionAgentesVariosSinCortar.T(ctx, batchProblem(ctx, err))}
 			} else {
-				x.Problems = []string{"Credenciales cortadas."}
+				x.Problems = []string{textos.RevisionAgentesVariosCortadas.T(ctx)}
 			}
 			vm.Done = append(vm.Done, x)
 		}
 	default:
-		refuse("Elige qué hacer.")
+		refuse(textos.RevisionAgentesVariosEligeHacer.T(ctx))
 		return
 	}
 	vm.Secrets, vm.SecretsCount = strings.Join(lines, "\n"), len(lines)

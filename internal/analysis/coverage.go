@@ -148,11 +148,11 @@ func positive(count string) bool {
 func (p *coverParser) goLine(text string) error {
 	i := strings.LastIndexByte(text, ':')
 	if i < 0 {
-		return badReport("una línea del perfil de Go no tiene la forma esperada")
+		return badReport("una línea del perfil de Go no tiene la forma esperada") // idioma: no
 	}
 	fields := strings.Fields(text[i+1:])
 	if len(fields) != 3 {
-		return badReport("una línea del perfil de Go no tiene la forma esperada")
+		return badReport("una línea del perfil de Go no tiene la forma esperada") // idioma: no
 	}
 	a, b, ok := strings.Cut(fields[0], ",")
 	start, _, ok1 := strings.Cut(a, ".")
@@ -160,7 +160,7 @@ func (p *coverParser) goLine(text string) error {
 	from, err1 := strconv.Atoi(start)
 	to, err2 := strconv.Atoi(end)
 	if !ok || !ok1 || !ok2 || err1 != nil || err2 != nil {
-		return badReport("una línea del perfil de Go no tiene la forma esperada")
+		return badReport("una línea del perfil de Go no tiene la forma esperada") // idioma: no
 	}
 	if fields[1] == "0" { // un bloque sin sentencias no dice nada
 		return nil
@@ -170,13 +170,13 @@ func (p *coverParser) goLine(text string) error {
 
 // ParseCoverage lee un informe en ese formato (go o lcov). strip es el principio de las rutas que sobra.
 func ParseCoverage(r io.Reader, format, strip string) (out Coverage, err error) {
-	defer ajeno.Red("cobertura", func(error) { out, err = Coverage{}, badReport("no se pudo analizar el informe") })
+	defer ajeno.Red("cobertura", func(error) { out, err = Coverage{}, badReport("no se pudo analizar el informe") }) // idioma: no
 	return parseCoverageHere(r, format, strip)
 }
 
 func parseCoverageHere(r io.Reader, format, strip string) (Coverage, error) {
 	if format != FormatGo && format != FormatLCOV {
-		return Coverage{}, badReport("formato de cobertura desconocido: usa go, lcov, cobertura, jacoco o clover")
+		return Coverage{}, badReport("formato de cobertura desconocido: usa go, lcov, cobertura, jacoco o clover") // idioma: no
 	}
 	p := &coverParser{strip: strip, lcov: format == FormatLCOV, files: map[string]*acc{}, bad: map[string]bool{}}
 	sc := bufio.NewScanner(&limited{r: r})
@@ -196,7 +196,7 @@ func parseCoverageHere(r io.Reader, format, strip string) (Coverage, error) {
 				continue
 			}
 			if !mode {
-				return Coverage{}, badReport("el perfil de Go empieza por «mode: ...»")
+				return Coverage{}, badReport("el perfil de Go empieza por «mode: ...»") // idioma: no
 			}
 			if err := p.goLine(text); err != nil {
 				return Coverage{}, err
@@ -227,7 +227,7 @@ func parseCoverageHere(r io.Reader, format, strip string) (Coverage, error) {
 		return Coverage{}, readErr(err)
 	}
 	if p.lcov && !record || !p.lcov && !mode {
-		return Coverage{}, badReport("el informe no trae ningún archivo en ese formato")
+		return Coverage{}, badReport("el informe no trae ningún archivo en ese formato") // idioma: no
 	}
 	return p.result(), nil
 }

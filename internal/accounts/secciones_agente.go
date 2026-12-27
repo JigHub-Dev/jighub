@@ -8,6 +8,7 @@ import (
 
 	"jighub/internal/secciones"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // HasHiddenContent dice si la sección está apagada en p y guarda algo que encenderla volvería a enseñar. Cuenta también lo
@@ -49,7 +50,13 @@ func revealsNothing(ctx context.Context, q *store.Queries, p store.Project, issu
 			return err
 		}
 		if has {
-			return forbidden("La sección " + sec.Name() + " tiene contenido guardado: encenderla la pide una persona.")
+			return errVisto(KindForbidden, func(ctx context.Context) string {
+				name := sec.Name()
+				if sec == secciones.Discussions {
+					name = textos.OrgESeccionDiscusiones.T(ctx)
+				}
+				return textos.OrgESeccionConContenido.T(ctx, name)
+			})
 		}
 	}
 	return nil

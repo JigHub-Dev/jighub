@@ -1,7 +1,10 @@
 package vbase
 
 import (
+	"context"
 	"net/url"
+
+	"jighub/internal/textos"
 )
 
 // Filtro «Ocultar agentes»: `?agentes=ocultar` (una sola forma) quita las cuentas de agentes de las listas de personas (búsqueda de
@@ -24,14 +27,14 @@ func HasAgent(refs []PersonRef) bool {
 }
 
 // emptyPeople es la frase de una lista de personas vacía: no dice «nadie» si la cifra de al lado cuenta a alguien.
-func EmptyPeople(total int, agentsHidden bool, none string) string {
+func EmptyPeople(ctx context.Context, total int, agentsHidden bool, none string) string {
 	switch {
 	case total == 0:
 		return none
 	case agentsHidden:
-		return "Con los agentes ocultos no queda nadie que mostrar."
+		return textos.EnjambreAgentesNadieOcultos.T(ctx)
 	}
-	return "Ninguna de esas cuentas se puede mostrar aquí."
+	return textos.EnjambreAgentesNingunaCuenta.T(ctx)
 }
 
 // withAgentsParam añade `agentes=ocultar` a un enlace de la misma página si el filtro está puesto, para que seguirlo no lo pierda.

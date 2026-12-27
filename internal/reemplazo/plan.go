@@ -7,7 +7,6 @@ import (
 	"bytes"
 	"context"
 	"errors"
-	"fmt"
 	"strconv"
 	"strings"
 	"time"
@@ -15,10 +14,13 @@ import (
 
 	"jighub/internal/codesearch"
 	"jighub/internal/escritura"
+	"jighub/internal/idioma"
 	"jighub/internal/jigd"
 	"jighub/internal/proposals"
 	"jighub/internal/reglaclaves"
+	"jighub/internal/secretos"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/tope"
 	"jighub/internal/udiff"
 )
@@ -35,10 +37,26 @@ const (
 	notedSkipped  = 3 // los que nombra SkippedNote
 )
 
-const (
-	notUTF8 = "No está en UTF-8 (por ejemplo latin1): no se miró ni se cambia."
-	notSeen = "No dio tiempo a mirarlo: no se cambia."
-)
+// enEspanol es el idioma de lo que leen la API, jh y lo que se guarda.
+var enEspanol = idioma.Con(context.Background(), string(idioma.ES))
+
+var notUTF8 = textos.CuentasDatosReempNoUTF8.En(idioma.ES)
+
+type claveParaVer struct{}
+
+// EnIdiomaDeQuienMira hace que Run y Build escriban Why, Incomplete y Secret en el idioma de ctx, para una pantalla. Sin esto
+// salen en español, que es lo que leen la API, jh y lo que se guarda.
+func EnIdiomaDeQuienMira(ctx context.Context) context.Context {
+	return context.WithValue(ctx, claveParaVer{}, true)
+}
+
+// dicho es el contexto en cuyo idioma se escribe lo que dice el plan.
+func dicho(ctx context.Context) context.Context {
+	if ctx.Value(claveParaVer{}) != nil {
+		return ctx
+	}
+	return enEspanol
+}
 
 // File es un archivo que cambiaría.
 type File struct {
@@ -76,12 +94,12 @@ func (p *Plan) skip(path, why string) {
 }
 
 // notText cuenta o nombra un contenido que no es texto en UTF-8; falso: lo es.
-func (p *Plan) notText(path string, data []byte) bool {
+func (p *Plan) notText(ctx context.Context, path string, data []byte) bool {
 	switch {
 	case bytes.IndexByte(data, 0) >= 0:
 		p.Binary++
 	case !utf8.Valid(data):
-		p.skip(path, notUTF8)
+		p.skip(path, textos.CuentasDatosReempNoUTF8.T(dicho(ctx)))
 	default:
 		return false
 	}
@@ -90,6 +108,11 @@ func (p *Plan) notText(path string, data []byte) bool {
 
 // SkippedNote dice en una línea qué no se miró o no se cambia, para la vista previa de varios proyectos; "" si no hay nada.
 func SkippedNote(skipped []Skip, more int) string {
+	return SkippedNoteIn(enEspanol, skipped, more)
+}
+
+// SkippedNoteIn es SkippedNote en el idioma de ctx; el Why de cada uno llega ya escrito.
+func SkippedNoteIn(ctx context.Context, skipped []Skip, more int) string {
 	if len(skipped) == 0 {
 		return ""
 	}
@@ -97,9 +120,9 @@ func SkippedNote(skipped []Skip, more int) string {
 	for _, s := range skipped[:min(len(skipped), notedSkipped)] {
 		named = append(named, s.Path+" ("+strings.TrimSuffix(s.Why, ".")+")")
 	}
-	out := fmt.Sprintf("Sin cambiar, %d: %s", len(skipped)+more, strings.Join(named, "; "))
+	out := textos.CuentasDatosReempSinCambiar.T(ctx, len(skipped)+more, strings.Join(named, "; "))
 	if rest := len(skipped) + more - len(named); rest > 0 {
-		out += fmt.Sprintf("; y %d más", rest)
+		out += textos.CuentasDatosReempYMas.T(ctx, rest)
 	}
 	return out + "."
 }
@@ -200,7 +223,7 @@ func (p *Plan) sortBinary(ctx context.Context, src Source, project string, files
 			if err := ctx.Err(); err != nil {
 				return err
 			}
-			p.skip(f.Path, notSeen)
+			p.skip(f.Path, textos.CuentasDatosReempNoDioTiempo.T(dicho(ctx)))
 			continue
 		}
 		reads++
@@ -210,12 +233,12 @@ func (p *Plan) sortBinary(ctx context.Context, src Source, project string, files
 		case errors.As(err, &big), jigd.IsUnsupportedFile(err):
 			p.Binary++
 		case err != nil && bounded.Err() != nil && ctx.Err() == nil:
-			p.skip(f.Path, notSeen)
+			p.skip(f.Path, textos.CuentasDatosReempNoDioTiempo.T(dicho(ctx)))
 		case err != nil:
 			return err
 		default:
 			read += int64(len(data))
-			if !p.notText(f.Path, data) {
+			if !p.notText(ctx, f.Path, data) {
 				p.Binary++ // el índice dijo binario: no se cambia, y se cuenta
 			}
 		}
@@ -226,6 +249,7 @@ func (p *Plan) sortBinary(ctx context.Context, src Source, project string, files
 // Build lee files en @tx y devuelve los que cambian con la regla. files ya son los que entran en lo pedido.
 func Build(ctx context.Context, src Source, project string, tx uint64, files []codesearch.File, r *Rule, lim escritura.Limits) (Plan, error) {
 	out := Plan{Tx: tx}
+	say := dicho(ctx)
 	keys := reglaclaves.For(ctx, src, project)
 	bounded, cancel := context.WithTimeout(ctx, maxTime)
 	defer cancel()
@@ -237,13 +261,13 @@ func Build(ctx context.Context, src Source, project string, tx uint64, files []c
 			if err := ctx.Err(); err != nil {
 				return out, err
 			}
-			out.Incomplete = "Se tardaba demasiado: limita las rutas (paths) y repite."
+			out.Incomplete = textos.CuentasDatosReempTardaba.T(say)
 			return out, nil
 		case reads == maxReads || read > maxReadBytes:
-			out.Incomplete = "Hay demasiados archivos que mirar de una vez: limita las rutas (paths) y repite."
+			out.Incomplete = textos.CuentasDatosReempMuchosMirar.T(say)
 			return out, nil
 		case f.Size > lim.FileBytes:
-			out.skip(f.Path, "Pesa más de "+kib(lim.FileBytes)+": no se miró.")
+			out.skip(f.Path, textos.CuentasDatosReempPesa.T(say, kib(lim.FileBytes)))
 			continue
 		}
 		reads++
@@ -251,16 +275,16 @@ func Build(ctx context.Context, src Source, project string, tx uint64, files []c
 		var big *jigd.ContentTooLarge
 		switch {
 		case errors.As(err, &big):
-			out.skip(f.Path, "Pesa más de "+kib(lim.FileBytes)+": no se miró.")
+			out.skip(f.Path, textos.CuentasDatosReempPesa.T(say, kib(lim.FileBytes)))
 			continue
 		case err != nil && bounded.Err() != nil && ctx.Err() == nil:
-			out.Incomplete = "Se tardaba demasiado: limita las rutas (paths) y repite."
+			out.Incomplete = textos.CuentasDatosReempTardaba.T(say)
 			return out, nil
 		case err != nil:
 			return out, err
 		}
 		read += int64(len(data))
-		if out.notText(f.Path, data) {
+		if out.notText(ctx, f.Path, data) {
 			continue
 		}
 		old := string(data)
@@ -270,32 +294,32 @@ func Build(ctx context.Context, src Source, project string, tx uint64, files []c
 			if err := ctx.Err(); err != nil {
 				return out, err
 			}
-			out.Incomplete = "Se tardaba demasiado: limita las rutas (paths) y repite."
+			out.Incomplete = textos.CuentasDatosReempTardaba.T(say)
 			return out, nil
 		case errors.Is(err, errTooMany):
-			out.skip(f.Path, "Tiene demasiadas coincidencias: cámbialo desde una carpeta de jig.")
+			out.skip(f.Path, textos.CuentasDatosReempCoincidencias.T(say))
 			continue
 		case errors.Is(err, errLongLine):
-			out.skip(f.Path, "Tiene coincidencias en una línea demasiado larga para un patrón.")
+			out.skip(f.Path, textos.CuentasDatosReempLineaLarga.T(say))
 			continue
 		case errors.Is(err, errTooBig):
-			out.skip(f.Path, "Quedaría de más de "+kib(lim.FileBytes)+".")
+			out.skip(f.Path, textos.CuentasDatosReempQuedaria.T(say, kib(lim.FileBytes)))
 			continue
 		case err != nil:
 			return out, err
 		case n == 0:
 			continue
 		}
-		if why := unwritable(keys, f.Path); why != "" {
+		if why := unwritable(say, keys, f.Path); why != "" {
 			out.skip(f.Path, why)
 			continue
 		}
 		if len(out.Files) == lim.Files {
-			out.Incomplete = "Cambian más de " + strconv.Itoa(lim.Files) + " archivos, que es lo que admite un envío: limita las rutas (paths) y hazlo por partes."
+			out.Incomplete = textos.CuentasDatosReempCambianMas.T(say, lim.Files)
 			return out, nil
 		}
 		if bytesOut += int64(len(now)); bytesOut > lim.Bytes {
-			out.Incomplete = "Lo que cambia pasa de " + kib(lim.Bytes) + ", que es lo que admite un envío: limita las rutas (paths) y hazlo por partes."
+			out.Incomplete = textos.CuentasDatosReempPasaDe.T(say, kib(lim.Bytes))
 			return out, nil
 		}
 		file := File{Path: f.Path, Matches: n, Content: []byte(now)}
@@ -308,15 +332,14 @@ func Build(ctx context.Context, src Source, project string, tx uint64, files []c
 			file.Diff = d.Text
 			diffs += int64(len(d.Text))
 		}
-		var line int
-		var kind string
+		var found []secretos.Hallazgo
 		if keys.AsksContent(f.Path) {
-			line, kind = escritura.SecretLine(f.Path, file.Content, keys.Except(f.Path))
+			found = secretos.Detectar(f.Path, file.Content, keys.Except(f.Path))
 		}
-		if line > 0 {
-			file.Secret = "línea " + strconv.Itoa(line) + ": parece " + kind
+		if len(found) > 0 {
+			file.Secret = textos.CuentasDatosReempLineaParece.T(say, found[0].Linea, found[0].PareceTexto().T(say))
 		} else if keys.AsksName(f.Path) {
-			file.Secret = "por su nombre"
+			file.Secret = textos.CuentasDatosReempPorNombre.T(say)
 		}
 		out.Files = append(out.Files, file)
 		out.Matches += n
@@ -325,17 +348,17 @@ func Build(ctx context.Context, src Source, project string, tx uint64, files []c
 }
 
 // unwritable dice por qué una ruta no se cambia por aquí, como en cualquier envío (escritura.Request.Check).
-func unwritable(keys reglaclaves.Rule, path string) string {
+func unwritable(ctx context.Context, keys reglaclaves.Rule, path string) string {
 	for _, seg := range strings.Split(path, "/") {
 		if udiff.CanonicalName(seg) == "jig.toml" {
-			return "jig.toml decide qué órdenes ejecuta el servidor: no se reemplaza. Propón el cambio (jh propuesta abrir; en MCP, propose_change), o cámbialo en el editor de la web o con jig."
+			return textos.CuentasDatosReempJigToml.T(ctx)
 		}
 	}
 	if keys.Blocks(path) {
-		return keys.Why(path)
+		return keys.WhyIn(ctx, path)
 	}
 	if _, err := escritura.CheckPath(path); err != nil {
-		return err.Error()
+		return idioma.Mensaje(ctx, err)
 	}
 	return ""
 }

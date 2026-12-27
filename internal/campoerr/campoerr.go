@@ -60,10 +60,10 @@ func Nota(msg string, detalles json.RawMessage) string {
 		admite = append(admite, strings.Join(d.Allowed, ", "))
 	}
 	if d.Min != 0 {
-		admite = append(admite, "mínimo "+strconv.Itoa(d.Min))
+		admite = append(admite, "mínimo "+strconv.Itoa(d.Min)) // idioma: no
 	}
 	if d.Max != 0 {
-		admite = append(admite, "máximo "+strconv.Itoa(d.Max))
+		admite = append(admite, "máximo "+strconv.Itoa(d.Max)) // idioma: no
 	}
 	nota := "Campo: " + d.Field
 	if len(admite) > 0 {

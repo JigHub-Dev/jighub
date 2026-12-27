@@ -151,7 +151,7 @@ func TestTextoDeUnComentarioBorradoYOculto(t *testing.T) {
 			}
 		}
 		leaks("los avisos de ana", body(m.owner.get(t, "/avisos")))
-		leaks("para mirar de ana", body(m.owner.get(t, "/para-mirar")))
+		leaks("para mirar de ana", body(m.owner.get(t, "/avisos")))
 	}
 }
 
@@ -237,7 +237,7 @@ func TestVersionesAnterioresSoloAutorYRoles(t *testing.T) {
 		}
 	}
 	// El aviso guardado antes de la edición ya no repite el texto reemplazado.
-	for _, where := range []string{"/avisos", "/para-mirar"} {
+	for _, where := range []string{"/avisos", "/avisos"} {
 		if strings.Contains(body(m.owner.get(t, where)), "zzcomuno") {
 			t.Errorf("%s conserva el texto de antes de la edición", where)
 		}

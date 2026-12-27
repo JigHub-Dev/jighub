@@ -2,6 +2,7 @@
 // aquí solo se reescribe el texto de la celda que cambia y todo lo demás (metadatos, salidas, orden de claves, formato de los
 // números) queda como estaba, carácter por carácter. Nada se ejecuta y lo del archivo solo se pinta como texto.
 
+import { tx, txn } from '../js/idioma.js'
 import { teclas } from './teclas.js'
 
 export const MAX_CELDAS = 500
@@ -75,12 +76,12 @@ export function leeCuaderno(entrada) {
   try {
     datos = JSON.parse(texto.slice(desde))
   } catch (e) {
-    return { error: 'El JSON no es válido: ' + e.message }
+    return { error: tx('The JSON isn’t valid: ', 'El JSON no es válido: ') + e.message }
   }
-  if (!datos || !Array.isArray(datos.cells) || typeof datos.nbformat !== 'number') return { error: 'No parece un cuaderno de Jupyter: faltan «cells» o «nbformat».' }
-  if (datos.nbformat !== 4) return { error: `Por celdas solo se editan los cuadernos nbformat 4, y este es ${datos.nbformat}.` }
-  if (datos.cells.length > MAX_CELDAS) return { error: `Tiene ${datos.cells.length} celdas: por celdas se editan hasta ${MAX_CELDAS}.` }
-  if (datos.cells.some((c) => !c || typeof c !== 'object' || Array.isArray(c))) return { error: 'Alguna celda no es un objeto.' }
+  if (!datos || !Array.isArray(datos.cells) || typeof datos.nbformat !== 'number') return { error: tx('This doesn’t look like a Jupyter notebook: “cells” or “nbformat” is missing.', 'No parece un cuaderno de Jupyter: faltan «cells» o «nbformat».') }
+  if (datos.nbformat !== 4) return { error: tx(`Only nbformat 4 notebooks can be edited by cell, and this one is ${datos.nbformat}.`, `Por celdas solo se editan los cuadernos nbformat 4, y este es ${datos.nbformat}.`) }
+  if (datos.cells.length > MAX_CELDAS) return { error: tx(`It has ${datos.cells.length} cells: editing by cell works up to ${MAX_CELDAS}.`, `Tiene ${datos.cells.length} celdas: por celdas se editan hasta ${MAX_CELDAS}.`) }
+  if (datos.cells.some((c) => !c || typeof c !== 'object' || Array.isArray(c))) return { error: tx('One of the cells isn’t an object.', 'Alguna celda no es un objeto.') }
 
   const lista = miembro(hijos(texto, salta(texto, desde)), 'cells')
   const sitios = hijos(texto, lista.ini)
@@ -186,9 +187,9 @@ export function mueve(doc, de, paso) {
 
 // ---------- la pantalla ----------
 
-const NOMBRE = { code: 'Código', markdown: 'Texto', raw: 'Cruda' }
+const nombres = () => ({ code: tx('Code', 'Código'), markdown: tx('Text', 'Texto'), raw: tx('Raw', 'Cruda') })
 // El tipo lo escribe el archivo: «constructor» no es un tipo de celda.
-export const nombreDe = (tipo) => (Object.hasOwn(NOMBRE, tipo) ? NOMBRE[tipo] : 'Celda')
+export const nombreDe = (tipo) => (Object.hasOwn(nombres(), tipo) ? nombres()[tipo] : tx('Cell', 'Celda'))
 
 const el = (tag, clase, texto) => {
   const n = document.createElement(tag)
@@ -210,8 +211,8 @@ const filas = (texto) => Math.min(Math.max(texto.split('\n').length, 2), 30)
 const botonesDeAnadir = (pos) => {
   const d = el('div', 'nb-ed-mas')
   d.append(
-    boton('+ Código', { anade: 'code', pos }, `Añadir una celda de código en la posición ${pos + 1}`),
-    boton('+ Texto', { anade: 'markdown', pos }, `Añadir una celda de texto en la posición ${pos + 1}`),
+    boton(tx('+ Code', '+ Código'), { anade: 'code', pos }, tx(`Add a code cell at position ${pos + 1}`, `Añadir una celda de código en la posición ${pos + 1}`)),
+    boton(tx('+ Text', '+ Texto'), { anade: 'markdown', pos }, tx(`Add a text cell at position ${pos + 1}`, `Añadir una celda de texto en la posición ${pos + 1}`)),
   )
   return d
 }
@@ -222,8 +223,8 @@ export function montaCeldas(texto, ruta, signal) {
   const campo = texto.closest('.campo')
   const modos = el('div', 'ed-pestanas')
   modos.setAttribute('role', 'group')
-  modos.setAttribute('aria-label', 'Cómo editar el cuaderno')
-  for (const [modo, nombre] of [['celdas', 'Celdas'], ['json', 'JSON']]) {
+  modos.setAttribute('aria-label', tx('How to edit the notebook', 'Cómo editar el cuaderno'))
+  for (const [modo, nombre] of [['celdas', tx('Cells', 'Celdas')], ['json', 'JSON']]) {
     const b = el('button', 'ed-pestana', nombre)
     b.type = 'button'
     b.dataset.modo = modo
@@ -252,7 +253,7 @@ export function montaCeldas(texto, ruta, signal) {
 
   const di = (mensaje, deshacer) => {
     aviso.textContent = mensaje
-    if (deshacer) aviso.append(boton('Deshacer', { deshacer: '1' }))
+    if (deshacer) aviso.append(boton(tx('Undo', 'Deshacer'), { deshacer: '1' }))
   }
 
   const tarjeta = (c, k) => {
@@ -260,37 +261,37 @@ export function montaCeldas(texto, ruta, signal) {
     const nombre = nombreDe(c.tipo)
     const s = el('section', 'nb-ed-celda')
     s.dataset.celda = k
-    s.setAttribute('aria-label', `Celda ${n}, ${nombre.toLowerCase()}`)
+    s.setAttribute('aria-label', tx(`Cell ${n}, ${nombre.toLowerCase()}`, `Celda ${n}, ${nombre.toLowerCase()}`))
     const cab = el('div', 'nb-ed-cab')
     cab.append(
-      el('span', 'nb-ed-tipo', `${nombre} · celda ${n}`),
-      boton('Subir', { sube: k }, `Subir la celda ${n}`),
-      boton('Bajar', { baja: k }, `Bajar la celda ${n}`),
-      boton('Quitar', { quita: k }, `Quitar la celda ${n}`),
+      el('span', 'nb-ed-tipo', tx(`${nombre} · cell ${n}`, `${nombre} · celda ${n}`)),
+      boton(tx('Up', 'Subir'), { sube: k }, tx(`Move cell ${n} up`, `Subir la celda ${n}`)),
+      boton(tx('Down', 'Bajar'), { baja: k }, tx(`Move cell ${n} down`, `Bajar la celda ${n}`)),
+      boton(tx('Remove', 'Quitar'), { quita: k }, tx(`Remove cell ${n}`, `Quitar la celda ${n}`)),
     )
     s.append(cab)
-    if (c.fuente === null) s.append(el('p', 'nb-ed-nota', 'El texto de esta celda no tiene la forma esperada: cámbialo en JSON.'))
+    if (c.fuente === null) s.append(el('p', 'nb-ed-nota', tx('This cell’s text isn’t in the expected form: change it in JSON.', 'El texto de esta celda no tiene la forma esperada: cámbialo en JSON.')))
     else {
       const t = el('textarea', 'entrada mono nb-ed-texto')
       t.value = c.fuente
       t.rows = filas(c.fuente)
       t.spellcheck = c.tipo === 'markdown'
       t.wrap = c.tipo === 'code' ? 'off' : 'soft'
-      t.setAttribute('aria-label', `${nombre} de la celda ${n}`)
+      t.setAttribute('aria-label', tx(`${nombre} in cell ${n}`, `${nombre} de la celda ${n}`))
       // En una celda, el «archivo» que se escribe es Python (o el lenguaje del cuaderno) o Markdown.
       if (c.tipo !== 'raw') teclas(t, () => (c.tipo === 'code' ? 'celda.py' : 'celda.md'), signal)
       s.append(t)
     }
     if (c.salidas)
-      s.append(el('p', 'nb-ed-nota', `${c.salidas === 1 ? '1 salida que se conserva' : `${c.salidas} salidas que se conservan`} tal como quedó al ejecutarse: aquí no se ejecuta nada.`))
+      s.append(el('p', 'nb-ed-nota', txn(c.salidas, ['%s output kept as it was when it ran: nothing runs here.', '%s outputs kept as they were when they ran: nothing runs here.'], ['%s salida que se conserva tal como quedó al ejecutarse: aquí no se ejecuta nada.', '%s salidas que se conservan tal como quedó al ejecutarse: aquí no se ejecuta nada.'])))
     s.append(botonesDeAnadir(n))
     return s
   }
 
   const pintaLista = () => {
-    const ayuda = el('p', 'nb-ed-nota', 'En una celda, Tab inserta sangría; para salir con el teclado, pulsa Esc y después Tab. Ctrl+Intro o ⌘+Intro guarda.')
+    const ayuda = el('p', 'nb-ed-nota', tx('In a cell, Tab indents; to leave with the keyboard, press Esc and then Tab. Ctrl+Enter or ⌘+Enter saves.', 'En una celda, Tab inserta sangría; para salir con el teclado, pulsa Esc y después Tab. Ctrl+Intro o ⌘+Intro guarda.'))
     lista.replaceChildren(ayuda, botonesDeAnadir(0), ...doc.celdas.map(tarjeta))
-    if (!doc.celdas.length) lista.append(el('p', 'nb-ed-nota', 'El cuaderno no tiene celdas todavía.'))
+    if (!doc.celdas.length) lista.append(el('p', 'nb-ed-nota', tx('The notebook has no cells yet.', 'El cuaderno no tiene celdas todavía.')))
   }
 
   // pinta deja a la vista lo que toca según la ruta y el modo; si el JSON no se puede leer, se queda en JSON y dice por qué.
@@ -334,7 +335,7 @@ export function montaCeldas(texto, ruta, signal) {
       if (!doc) return
       let foco
       // El mismo tope que al leer: con una celda de más el cuaderno ya no se podría reabrir por celdas.
-      if ((d.anade || d.deshacer) && doc.celdas.length >= MAX_CELDAS) return di(`Por celdas se editan hasta ${MAX_CELDAS}: quita una para añadir otra.`, !!d.deshacer)
+      if ((d.anade || d.deshacer) && doc.celdas.length >= MAX_CELDAS) return di(tx(`Editing by cell works up to ${MAX_CELDAS}: remove one to add another.`, `Por celdas se editan hasta ${MAX_CELDAS}: quita una para añadir otra.`), !!d.deshacer)
       if (d.anade) {
         const pos = Number(d.pos)
         doc.celdas.splice(pos, 0, nuevaCelda(doc, d.anade))
@@ -345,12 +346,12 @@ export function montaCeldas(texto, ruta, signal) {
         const paso = d.sube !== undefined ? -1 : 1
         if (!mueve(doc, k, paso)) return
         foco = `[data-celda="${k + paso}"] [data-${paso < 0 ? 'sube' : 'baja'}]`
-        di(`La celda ${k + 1} pasó a ser la ${k + paso + 1}.`)
+        di(tx(`Cell ${k + 1} is now cell ${k + paso + 1}.`, `La celda ${k + 1} pasó a ser la ${k + paso + 1}.`))
       } else if (d.quita !== undefined) {
         const k = Number(d.quita)
         quitada = { celda: doc.celdas.splice(k, 1)[0], pos: k }
         foco = '[data-deshacer]'
-        di(`Celda ${k + 1} quitada.`, true)
+        di(tx(`Cell ${k + 1} removed.`, `Celda ${k + 1} quitada.`), true)
       } else if (d.deshacer && quitada) {
         doc.celdas.splice(quitada.pos, 0, quitada.celda)
         foco = `[data-celda="${quitada.pos}"] textarea`

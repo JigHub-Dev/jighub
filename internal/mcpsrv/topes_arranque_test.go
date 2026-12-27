@@ -32,28 +32,3 @@ func TestMiTrabajoSinSeccionesVaciasYConTopes(t *testing.T) {
 		}
 	}
 }
-
-func TestHoyAcotaAgentesYReversiones(t *testing.T) {
-	var agents, reverts []string
-	for i := range 32 {
-		agents = append(agents, fmt.Sprintf(`{"agent":"bot%02d","changes":1}`, i))
-		reverts = append(reverts, fmt.Sprintf(`{"project":"a/b","tx":%d,"reverted_tx":1,"agent":"bot"}`, 100+i))
-	}
-	agents = append(agents, `{"agent":"zzmalo","changes":1,"reverted":3}`)
-	var seen []string
-	s, ctx := conversationAPI(map[string]string{
-		"GET /api/v1/user/today": `{"changes":33,"agents":[` + strings.Join(agents, ",") + `],"reverts":[` + strings.Join(reverts, ",") + `]}`,
-	}, &seen)
-	out, err := s.todaySummary(ctx, todayInput{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, w := range []string{"zzmalo", "y 3 agentes más", "@119 deshizo", "y 12 reversiones más antiguas"} {
-		if !strings.Contains(out, w) {
-			t.Errorf("falta %q en:\n%s", w, out)
-		}
-	}
-	if strings.Contains(out, "@120 deshizo") {
-		t.Errorf("sobra una reversión:\n%s", out)
-	}
-}

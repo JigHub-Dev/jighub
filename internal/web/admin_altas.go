@@ -18,6 +18,7 @@ import (
 	"jighub/internal/audit"
 	"jighub/internal/auth"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vadmin"
 	"jighub/internal/web/vistas/vbase"
 )
@@ -28,8 +29,8 @@ func init() {
 		g.HandleFunc("POST "+vbase.SignupAdminPath, s.adminOnly(s.fresh(s.adminSetSignupRules)))
 		s.api.SetRegistrationStatus(s.registrationStatus)
 	})
-	vbase.AuditLabels[audit.SignupRulesChanged] = "Cambió quién puede crear una cuenta"
-	vbase.AuditLabels[audit.InstanceCaps] = "Cambió los topes de la instalación"
+	vbase.AuditText(audit.SignupRulesChanged, textos.OrgAWhoCanSignUp)
+	vbase.AuditText(audit.InstanceCaps, textos.OrgACapsChanged)
 }
 
 // signupPolicy es el modo de registro que rige ahora: JIGHUB_SIGNUP o el más cerrado que haya puesto la administración. Si no
@@ -65,13 +66,13 @@ func (s *Server) registrationStatus(ctx context.Context) (api.RegistrationStatus
 }
 
 // signupPolicies son las opciones que cierran más que la configuración, además de dejarla como está.
-func signupPolicies(configured string) []vbase.AuditOption {
-	out := []vbase.AuditOption{{Value: "", Label: "Como diga la configuración (" + configured + ")"}}
+func signupPolicies(ctx context.Context, configured string) []vbase.AuditOption {
+	out := []vbase.AuditOption{{Value: "", Label: textos.OrgAAsConfigured.T(ctx, configured)}}
 	if configured == auth.SignupOpen {
-		out = append(out, vbase.AuditOption{Value: auth.SignupInvite, Label: "Solo con invitación"})
+		out = append(out, vbase.AuditOption{Value: auth.SignupInvite, Label: textos.OrgAInviteOnly.T(ctx)})
 	}
 	if configured != auth.SignupClosed {
-		out = append(out, vbase.AuditOption{Value: auth.SignupClosed, Label: "Cerrado"})
+		out = append(out, vbase.AuditOption{Value: auth.SignupClosed, Label: textos.ComunCerrado.T(ctx)})
 	}
 	return out
 }
@@ -87,12 +88,12 @@ func (s *Server) signupAdminVM(w http.ResponseWriter, r *http.Request, u store.U
 		s.adminFail(w, r, err)
 		return vadmin.AdminSignupVM{}, false
 	}
-	return vadmin.AdminSignupVM{Page: s.adminPage(w, r, u, "Altas", "Altas"),
-		Effective: adminSignup(accounts.StricterPolicy(s.cfg.Signup, rules.Policy)), Configured: s.cfg.Signup,
-		Policy: rules.Policy, Policies: signupPolicies(s.cfg.Signup),
+	return vadmin.AdminSignupVM{Page: s.adminPage(w, r, u, textos.OrgASignups.T(r.Context()), textos.OrgASignups.T(r.Context())),
+		Effective: adminSignup(r.Context(), accounts.StricterPolicy(s.cfg.Signup, rules.Policy)), Configured: s.cfg.Signup,
+		Policy: rules.Policy, Policies: signupPolicies(r.Context(), s.cfg.Signup),
 		Domains: strings.Join(rules.Domains, "\n"), Blocked: strings.Join(rules.Blocked, "\n"),
 		ConfDoms: s.cfg.SignupDomains, ConfBlock: s.cfg.SignupBlockedDomains,
-		Places: vadmin.AdminRoom(ov.Places, ov.PlacesMax), Today: vbase.ItoaN(ov.Signups24h) + " · " + vadmin.AdminRoom(ov.Signups24h, ov.SignupsMax)}, true
+		Places: vadmin.AdminRoom(r.Context(), ov.Places, ov.PlacesMax), Today: vbase.ItoaN(ov.Signups24h) + " · " + vadmin.AdminRoom(r.Context(), ov.Signups24h, ov.SignupsMax)}, true
 }
 
 func (s *Server) adminSignupRules(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
@@ -113,7 +114,7 @@ func (s *Server) adminSetSignupRules(w http.ResponseWriter, r *http.Request, u s
 		in.Domains = domains
 		in.Blocked, err = accounts.ParseDomains(r.PostFormValue("bloqueados"))
 	}
-	if err == nil && (in.Policy == auth.SignupInvite || in.Policy == auth.SignupClosed) && !slices.ContainsFunc(signupPolicies(s.cfg.Signup), func(o vbase.AuditOption) bool { return o.Value == in.Policy }) {
+	if err == nil && (in.Policy == auth.SignupInvite || in.Policy == auth.SignupClosed) && !slices.ContainsFunc(signupPolicies(r.Context(), s.cfg.Signup), func(o vbase.AuditOption) bool { return o.Value == in.Policy }) {
 		in.Policy = "" // la configuración ya cierra tanto o más
 	}
 	if err == nil {
@@ -124,9 +125,9 @@ func (s *Server) adminSetSignupRules(w http.ResponseWriter, r *http.Request, u s
 		if !ok {
 			return
 		}
-		vm.Policy, vm.Domains, vm.Blocked, vm.Error = formVal(r, "registro"), r.PostFormValue("dominios"), r.PostFormValue("bloqueados"), err.Error()
+		vm.Policy, vm.Domains, vm.Blocked, vm.Error = formVal(r, "registro"), r.PostFormValue("dominios"), r.PostFormValue("bloqueados"), accounts.Mensaje(r.Context(), err)
 		s.render(w, r, http.StatusUnprocessableEntity, vadmin.AdminSignupPage(vm))
 		return
 	}
-	s.finish(w, r, vbase.SignupAdminPath, err, "Guardado. Rige desde ahora.")
+	s.finish(w, r, vbase.SignupAdminPath, err, textos.OrgASignupSaved.T(r.Context()))
 }

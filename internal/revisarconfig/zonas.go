@@ -1,9 +1,11 @@
 package revisarconfig
 
 import (
+	"context"
 	"strings"
 
 	"jighub/internal/rutaglob"
+	"jighub/internal/textos"
 )
 
 // Las zonas protegidas de jig.toml que no alcanzan ningún archivo: una ruta mal escrita deja sin proteger lo que se creía
@@ -25,11 +27,13 @@ func (r *ConfigReport) CheckZone(name string, patterns, paths []string) {
 		if len(p) > maxZonePattern || matchesAny(p, paths) {
 			continue
 		}
-		hint := "corrige la ruta"
-		if !strings.Contains(p, "/") {
-			hint = "sin / solo mira la raíz; para cualquier carpeta escribe **/" + p
-		}
-		r.Add("jig.toml", 0, "la zona «"+name+"» protege «"+p+"», que no alcanza ningún archivo: "+hint)
+		r.say("jig.toml", 0, func(ctx context.Context) string {
+			hint := textos.RevisionTroncoZonaCorrige.T(ctx)
+			if !strings.Contains(p, "/") {
+				hint = textos.RevisionTroncoZonaSinBarra.T(ctx, p)
+			}
+			return textos.RevisionTroncoZonaNoAlcanza.T(ctx, name, p, hint)
+		})
 	}
 }
 

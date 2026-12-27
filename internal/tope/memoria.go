@@ -34,6 +34,9 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+
+	"jighub/internal/idioma"
+	"jighub/internal/textos"
 )
 
 const (
@@ -153,18 +156,24 @@ type MemoryError struct{ TooBig bool }
 
 func (e *MemoryError) Error() string {
 	if e.TooBig {
-		return "tope: el trabajo no cabe en la memoria que le toca"
+		return "tope: el trabajo no cabe en la memoria que le toca" // idioma: no (va al registro)
 	}
-	return "tope: no hay memoria libre para otro trabajo pesado"
+	return "tope: no hay memoria libre para otro trabajo pesado" // idioma: no (va al registro)
 }
 
-// UserMessage es lo que se le dice a la persona.
-func (e *MemoryError) UserMessage() string {
+// Texto es lo que se le dice a la persona, en los dos idiomas.
+func (e *MemoryError) Texto() idioma.Texto {
 	if e.TooBig {
-		return "Esto es demasiado grande para hacerlo en este servidor. Prueba con una parte más pequeña."
+		return textos.EnjambreParteMemNoCabe
 	}
-	return "El servidor está ocupado con otros trabajos grandes. Espera unos segundos y prueba otra vez."
+	return textos.EnjambreParteMemOcupado
 }
+
+// UserMessage es lo que se le dice a la persona, en español: lo que leen la API y los agentes. La web usa UserMessageIn.
+func (e *MemoryError) UserMessage() string { return e.Texto().En(idioma.ES) }
+
+// UserMessageIn es UserMessage en el idioma de ctx.
+func (e *MemoryError) UserMessageIn(ctx context.Context) string { return e.Texto().T(ctx) }
 
 // Status es el estado HTTP de la negativa.
 func (e *MemoryError) Status() int {
@@ -579,9 +588,9 @@ func (m *Memory) WriteMetrics(w io.Writer) {
 	m.mu.Lock()
 	total, used, back := m.total, m.used, m.back
 	m.mu.Unlock()
-	fmt.Fprintf(w, "# HELP jighub_heavy_memory_bytes Presupuesto de memoria de los trabajos pesados.\n# TYPE jighub_heavy_memory_bytes gauge\njighub_heavy_memory_bytes %d\n", total)
-	fmt.Fprintf(w, "# HELP jighub_heavy_memory_used_bytes Memoria apartada ahora por los trabajos pesados.\n# TYPE jighub_heavy_memory_used_bytes gauge\njighub_heavy_memory_used_bytes{part=\"request\"} %d\njighub_heavy_memory_used_bytes{part=\"background\"} %d\n", used, back)
-	fmt.Fprintf(w, "# HELP jighub_heavy_rejected_total Trabajos pesados rechazados por memoria.\n# TYPE jighub_heavy_rejected_total counter\njighub_heavy_rejected_total{reason=\"busy\"} %d\njighub_heavy_rejected_total{reason=\"too_big\"} %d\n", m.busy.Load(), m.tooBig.Load())
+	fmt.Fprintf(w, "# HELP jighub_heavy_memory_bytes Presupuesto de memoria de los trabajos pesados.\n# TYPE jighub_heavy_memory_bytes gauge\njighub_heavy_memory_bytes %d\n", total)                                                                                                // idioma: no (métricas)
+	fmt.Fprintf(w, "# HELP jighub_heavy_memory_used_bytes Memoria apartada ahora por los trabajos pesados.\n# TYPE jighub_heavy_memory_used_bytes gauge\njighub_heavy_memory_used_bytes{part=\"request\"} %d\njighub_heavy_memory_used_bytes{part=\"background\"} %d\n", used, back) // idioma: no (métricas)
+	fmt.Fprintf(w, "# HELP jighub_heavy_rejected_total Trabajos pesados rechazados por memoria.\n# TYPE jighub_heavy_rejected_total counter\njighub_heavy_rejected_total{reason=\"busy\"} %d\njighub_heavy_rejected_total{reason=\"too_big\"} %d\n", m.busy.Load(), m.tooBig.Load()) // idioma: no (métricas)
 }
 
 // autoBudget calcula el total a partir de los límites de este proceso.

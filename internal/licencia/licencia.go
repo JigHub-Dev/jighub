@@ -7,6 +7,7 @@
 package licencia
 
 import (
+	"context"
 	"embed"
 	"hash/fnv"
 	"path"
@@ -14,10 +15,13 @@ import (
 	"sort"
 	"strings"
 	"sync"
+
+	"jighub/internal/idioma"
+	catalogo "jighub/internal/textos"
 )
 
 //go:embed textos/*.txt
-var textos embed.FS
+var plantillas embed.FS
 
 // Nivel es qué tan seguro es el parecido.
 type Nivel string
@@ -70,14 +74,28 @@ type referencia struct {
 	gramas map[uint64]struct{}
 }
 
+// traducidos son los nombres que no se dicen igual en los dos idiomas.
+var traducidos = []idioma.Texto{catalogo.ProyectoBaseBLicenciaMIT, catalogo.ProyectoBaseBLicenciaBSD3, catalogo.ProyectoBaseBLicenciaBSD2,
+	catalogo.ProyectoBaseBLicenciaISC, catalogo.ProyectoBaseBLicenciaBSD0}
+
+// Traducido dice en el idioma de ctx un nombre dado por Nombre; los demás salen igual.
+func Traducido(ctx context.Context, nombre string) string {
+	for _, t := range traducidos {
+		if nombre == t.En(idioma.ES) {
+			return t.T(ctx)
+		}
+	}
+	return nombre
+}
+
 // nombres lista las licencias reconocidas, en el orden en que desempatan: la primera gana si dos empatan.
 var nombres = []struct{ spdx, nombre string }{
-	{"MIT", "Licencia MIT"},
+	{"MIT", catalogo.ProyectoBaseBLicenciaMIT.En(idioma.ES)},
 	{"Apache-2.0", "Apache License 2.0"},
-	{"BSD-3-Clause", "BSD de 3 cláusulas"},
-	{"BSD-2-Clause", "BSD de 2 cláusulas"},
-	{"ISC", "Licencia ISC"},
-	{"0BSD", "BSD de cero cláusulas"},
+	{"BSD-3-Clause", catalogo.ProyectoBaseBLicenciaBSD3.En(idioma.ES)},
+	{"BSD-2-Clause", catalogo.ProyectoBaseBLicenciaBSD2.En(idioma.ES)},
+	{"ISC", catalogo.ProyectoBaseBLicenciaISC.En(idioma.ES)},
+	{"0BSD", catalogo.ProyectoBaseBLicenciaBSD0.En(idioma.ES)},
 	{"GPL-3.0", "GNU GPL 3.0"},
 	{"GPL-2.0", "GNU GPL 2.0"},
 	{"LGPL-3.0", "GNU LGPL 3.0"},
@@ -96,7 +114,7 @@ var (
 func referencias() []referencia {
 	cargar.Do(func() {
 		for _, n := range nombres {
-			b, err := textos.ReadFile("textos/" + n.spdx + ".txt")
+			b, err := plantillas.ReadFile("textos/" + n.spdx + ".txt")
 			if err != nil {
 				panic("licencia: falta el texto de " + n.spdx + ": " + err.Error())
 			}

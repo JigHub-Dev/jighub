@@ -1286,6 +1286,32 @@ class AutoMergeOut(_AutoMergeOutRequired, total=False):
     fixes_note: str
 
 
+class _AutoRequestRequired(TypedDict):
+    change: int
+    title: str
+    first_at: str
+    last_at: str
+    changes: List[RequestChange]
+    changes_total: int
+    changes_unseen: int
+    left: List[RequestFile]
+
+
+class AutoRequest(_AutoRequestRequired, total=False):
+    """Esquema `AutoRequest` de la API."""
+
+    human: str
+
+
+class AutoRequests(TypedDict):
+    """Esquema `AutoRequests` de la API."""
+
+    requests: List[AutoRequest]
+    more: bool
+    truncated: bool
+    incomplete: List[str]
+
+
 class Autolink(TypedDict):
     """Esquema `Autolink` de la API."""
 
@@ -1317,9 +1343,6 @@ class Automation(_AutomationRequired, total=False):
     label: str
     days: int
     assignee: str
-    board: int
-    field: str
-    option: str
     disabled_reason: str
     owner: str
     throttled_at: Optional[str]
@@ -1342,9 +1365,6 @@ class AutomationInput(_AutomationInputRequired, total=False):
     label: str
     days: int
     assignee: str
-    board: int
-    field: str
-    option: str
     add_label: str
     priority: str
 
@@ -1537,420 +1557,6 @@ class BlockedAccount(TypedDict):
     display_name: str
     kind: str
     blocked_at: str
-
-
-class _BoardRequired(TypedDict):
-    number: int
-    title: str
-    description: str
-    text_version: str
-    visibility: str
-    closed: bool
-    archive_after_days: int
-    created_by: str
-    created_at: str
-    updated_at: str
-    url: str
-
-
-class Board(_BoardRequired, total=False):
-    """Esquema `Board` de la API."""
-
-    items: Optional[int]
-
-
-class BoardArchived(TypedDict):
-    """Esquema `BoardArchived` de la API."""
-
-    id: str
-    project: str
-    number: int
-    title: str
-    archived_at: str
-
-
-class BoardBulkFail(TypedDict):
-    """Esquema `BoardBulkFail` de la API."""
-
-    item: str
-    ref: str
-    error: str
-
-
-class _BoardBulkInputRequired(TypedDict):
-    items: List[str]
-    action: str
-
-
-class BoardBulkInput(_BoardBulkInputRequired, total=False):
-    """Esquema `BoardBulkInput` de la API."""
-
-    field: str
-    value: str
-    dry_run: bool
-
-
-class _BoardBulkOutRequired(TypedDict):
-    changed: int
-    unchanged: int
-    failed: List[BoardBulkFail]
-
-
-class BoardBulkOut(_BoardBulkOutRequired, total=False):
-    """Esquema `BoardBulkOut` de la API."""
-
-    dry_run: bool
-    closes: List[str]
-
-
-class BoardConvertInput(TypedDict):
-    """Esquema `BoardConvertInput` de la API."""
-
-    project: str
-
-
-class BoardCopyInput(TypedDict, total=False):
-    """Esquema `BoardCopyInput` de la API."""
-
-    title: str
-    drafts: bool
-    issues: bool
-
-
-class _BoardCreateInputRequired(TypedDict):
-    title: str
-
-
-class BoardCreateInput(_BoardCreateInputRequired, total=False):
-    """Esquema `BoardCreateInput` de la API."""
-
-    description: str
-    visibility: str
-
-
-class BoardDefaultViewInput(TypedDict):
-    """Esquema `BoardDefaultViewInput` de la API."""
-
-    view: str
-
-
-class _BoardDetailRequired(TypedDict):
-    number: int
-    title: str
-    description: str
-    text_version: str
-    visibility: str
-    closed: bool
-    archive_after_days: int
-    created_by: str
-    created_at: str
-    updated_at: str
-    url: str
-    fields: List[BoardField]
-    views: List[View]
-    rules: List[Rule]
-    total_items: int
-    closed_items: int
-    hidden_items: int
-    builtin_fields: List[str]
-
-
-class BoardDetail(_BoardDetailRequired, total=False):
-    """Esquema `BoardDetail` de la API."""
-
-    items: Optional[int]
-
-
-class _BoardDraftInputRequired(TypedDict):
-    title: str
-
-
-class BoardDraftInput(_BoardDraftInputRequired, total=False):
-    """Esquema `BoardDraftInput` de la API."""
-
-    body: str
-
-
-class BoardDraftPatchInput(TypedDict, total=False):
-    """Esquema `BoardDraftPatchInput` de la API."""
-
-    title: Optional[str]
-    body: Optional[str]
-
-
-class _BoardFieldRequired(TypedDict):
-    id: str
-    name: str
-    kind: str
-
-
-class BoardField(_BoardFieldRequired, total=False):
-    """Esquema `BoardField` de la API."""
-
-    options: List[FieldOption]
-    iterations: List[Iteration]
-    progress: List[Progress]
-    url: str
-
-
-class _BoardFieldInputRequired(TypedDict):
-    name: str
-    kind: str
-
-
-class BoardFieldInput(_BoardFieldInputRequired, total=False):
-    """Esquema `BoardFieldInput` de la API."""
-
-    options: List[str]
-    starts_on: str
-    days: int
-    count: int
-
-
-class BoardFieldRenameInput(TypedDict):
-    """Esquema `BoardFieldRenameInput` de la API."""
-
-    name: str
-
-
-class BoardFieldsOut(TypedDict):
-    """Esquema `BoardFieldsOut` de la API."""
-
-    data: List[BoardField]
-
-
-class _BoardIssueRequired(TypedDict):
-    project: str
-    number: int
-    state: str
-    kind: str
-    assignees: List[Assignee]
-    labels: List[Label]
-    url: str
-
-
-class BoardIssue(_BoardIssueRequired, total=False):
-    """Esquema `BoardIssue` de la API."""
-
-    state_reason: str
-    type: str
-    estimate: str
-    estimate_points: Optional[int]
-    status: str
-    milestone: str
-
-
-class _BoardItemRequired(TypedDict):
-    id: str
-    type: str
-    title: str
-    values: Dict[str, Value]
-    added_by: str
-    added_at: str
-
-
-class BoardItem(_BoardItemRequired, total=False):
-    """Esquema `BoardItem` de la API."""
-
-    body: str
-    issue: Optional[BoardIssue]
-    url: str
-
-
-class BoardItemInput(TypedDict, total=False):
-    """Esquema `BoardItemInput` de la API."""
-
-    issue: str
-    draft: Optional[BoardDraftInput]
-    values: Dict[str, Any]
-
-
-class BoardIterationPatchInput(TypedDict, total=False):
-    """Esquema `BoardIterationPatchInput` de la API."""
-
-    title: Optional[str]
-    starts_on: Optional[str]
-    days: Optional[int]
-
-
-class BoardIterationsInput(TypedDict, total=False):
-    """Esquema `BoardIterationsInput` de la API."""
-
-    count: int
-
-
-class BoardIterationsOut(TypedDict):
-    """Esquema `BoardIterationsOut` de la API."""
-
-    data: List[Iteration]
-
-
-class BoardLimitsInput(TypedDict):
-    """Esquema `BoardLimitsInput` de la API."""
-
-    limits: Dict[str, Optional[int]]
-
-
-class _BoardMatchInputRequired(TypedDict):
-    project: str
-    query: str
-
-
-class BoardMatchInput(_BoardMatchInputRequired, total=False):
-    """Esquema `BoardMatchInput` de la API."""
-
-    dry_run: bool
-
-
-class _BoardMatchOutRequired(TypedDict):
-    added: int
-    already: int
-    remaining: int
-
-
-class BoardMatchOut(_BoardMatchOutRequired, total=False):
-    """Esquema `BoardMatchOut` de la API."""
-
-    dry_run: bool
-    numbers: List[int]
-
-
-class _BoardMyViewInputRequired(TypedDict):
-    name: str
-    layout: str
-
-
-class BoardMyViewInput(_BoardMyViewInputRequired, total=False):
-    """Esquema `BoardMyViewInput` de la API."""
-
-    filter: str
-    sort: str
-    desc: bool
-    group: str
-    columns: List[str]
-    field: str
-    dates: str
-    start: str
-    scale: str
-
-
-class BoardMyViewPatch(TypedDict, total=False):
-    """Esquema `BoardMyViewPatch` de la API."""
-
-    name: Optional[str]
-    filter: Optional[str]
-    sort: Optional[str]
-    desc: Optional[bool]
-    group: Optional[str]
-    columns: Optional[List[str]]
-    field: Optional[str]
-    dates: Optional[str]
-    start: Optional[str]
-    scale: Optional[str]
-
-
-class _BoardOptionInputRequired(TypedDict):
-    name: str
-
-
-class BoardOptionInput(_BoardOptionInputRequired, total=False):
-    """Esquema `BoardOptionInput` de la API."""
-
-    color: str
-    description: str
-
-
-class BoardOptionPatchInput(TypedDict, total=False):
-    """Esquema `BoardOptionPatchInput` de la API."""
-
-    name: Optional[str]
-    color: Optional[str]
-    description: Optional[str]
-    closes_issue: Optional[bool]
-
-
-class BoardPatchInput(TypedDict, total=False):
-    """Esquema `BoardPatchInput` de la API."""
-
-    title: Optional[str]
-    description: Optional[str]
-    visibility: Optional[str]
-    closed: Optional[bool]
-    archive_after_days: Optional[int]
-    text_version: Optional[str]
-
-
-class BoardPositionInput(TypedDict, total=False):
-    """Esquema `BoardPositionInput` de la API."""
-
-    before: str
-    after: str
-
-
-class BoardRolloverInput(TypedDict, total=False):
-    """Esquema `BoardRolloverInput` de la API."""
-
-    to: str
-
-
-class BoardRolloverOut(TypedDict):
-    """Esquema `BoardRolloverOut` de la API."""
-
-    moved: int
-    to: Iteration
-
-
-class BoardRuleInput(TypedDict):
-    """Esquema `BoardRuleInput` de la API."""
-
-    field: str
-    option: str
-
-
-class _BoardStatusRequired(TypedDict):
-    id: str
-    status: str
-    body: str
-    starts_on: Optional[str]
-    target_on: Optional[str]
-    author: str
-    author_kind: str
-    created_at: str
-
-
-class BoardStatus(_BoardStatusRequired, total=False):
-    """Esquema `BoardStatus` de la API."""
-
-    url: str
-
-
-class _BoardStatusInputRequired(TypedDict):
-    status: str
-
-
-class BoardStatusInput(_BoardStatusInputRequired, total=False):
-    """Esquema `BoardStatusInput` de la API."""
-
-    body: str
-    starts_on: str
-    target_on: str
-
-
-class _BoardStatusListRequired(TypedDict):
-    data: List[BoardStatus]
-
-
-class BoardStatusList(_BoardStatusListRequired, total=False):
-    """Esquema `BoardStatusList` de la API."""
-
-    truncated: bool
-    next_cursor: Optional[str]
-
-
-class BoardValueInput(TypedDict):
-    """Esquema `BoardValueInput` de la API."""
-
-    value: Any
 
 
 class _BreakingRequired(TypedDict):
@@ -2342,75 +1948,6 @@ class ChangedFile(TypedDict):
     size: int
 
 
-class ChartBurnup(TypedDict):
-    """Esquema `ChartBurnup` de la API."""
-
-    id: str
-    title: str
-    total: int
-    closed_after_end: int
-    days: List[ChartDay]
-
-
-class ChartDay(TypedDict):
-    """Esquema `ChartDay` de la API."""
-
-    date: str
-    done: int
-    total: int
-
-
-class _ChartIterationRequired(TypedDict):
-    id: str
-    title: str
-    starts_on: str
-    ends_on: str
-    current: bool
-    total: int
-    closed: int
-
-
-class ChartIteration(_ChartIterationRequired, total=False):
-    """Esquema `ChartIteration` de la API."""
-
-    points: float
-    points_done: float
-
-
-class _ChartRowRequired(TypedDict):
-    label: str
-    open: int
-    closed: int
-    total: int
-
-
-class ChartRow(_ChartRowRequired, total=False):
-    """Esquema `ChartRow` de la API."""
-
-    points: float
-    points_done: float
-
-
-class _ChartsRequired(TypedDict):
-    by: str
-    label: str
-    rows: List[ChartRow]
-    folded_groups: int
-    total_items: int
-    closed_items: int
-    iterations: List[ChartIteration]
-    omitted_iterations: int
-
-
-class Charts(_ChartsRequired, total=False):
-    """Esquema `Charts` de la API."""
-
-    points_name: str
-    total_points: float
-    points_done: float
-    burnup: Optional[ChartBurnup]
-
-
 class _CheckRequired(TypedDict):
     name: str
     state: str
@@ -2680,6 +2217,40 @@ class CodeWatchList(TypedDict):
     """Esquema `CodeWatchList` de la API."""
 
     watches: List[CodeWatch]
+
+
+class _CodeWhyRequired(TypedDict):
+    path: str
+    at: str
+    sources: List[CodeWhySource]
+    partial: List[str]
+    untrusted_text: str
+
+
+class CodeWhy(_CodeWhyRequired, total=False):
+    """Esquema `CodeWhy` de la API."""
+
+    from_line: int
+    to_line: int
+    symbol: str
+
+
+class _CodeWhySourceRequired(TypedDict):
+    kind: str
+    relation: str
+    ref: str
+    title: str
+    url: str
+
+
+class CodeWhySource(_CodeWhySourceRequired, total=False):
+    """Esquema `CodeWhySource` de la API."""
+
+    text: str
+    author: str
+    date: str
+    from_line: int
+    to_line: int
 
 
 class _CodeownersCheckRequired(TypedDict):
@@ -4421,7 +3992,6 @@ class ExploreProject(_ExploreProjectRequired, total=False):
     last_green_at: Optional[str]
     week: Optional[Week]
     help_wanted: int
-    reasons: List[str]
 
 
 class _ExposedRequired(TypedDict):
@@ -4486,20 +4056,6 @@ class ExternalDefinitions(_ExternalDefinitionsRequired, total=False):
     note: str
     stopped: str
     next: str
-
-
-class _FieldOptionRequired(TypedDict):
-    id: str
-    name: str
-    color: str
-
-
-class FieldOption(_FieldOptionRequired, total=False):
-    """Esquema `FieldOption` de la API."""
-
-    description: str
-    limit: int
-    closes_issue: bool
 
 
 class _FileRequired(TypedDict):
@@ -4671,33 +4227,6 @@ class FollowedDiscussionTopic(TypedDict):
     name: str
 
 
-class _FollowedItemRequired(TypedDict):
-    type: str
-    at: str
-    project: str
-    via: str
-    url: str
-
-
-class FollowedItem(_FollowedItemRequired, total=False):
-    """Esquema `FollowedItem` de la API."""
-
-    task: str
-    motive: str
-    changes: int
-    reverted: int
-    agents: List[str]
-    change: int
-    topic: str
-    title: str
-    number: int
-    tag: str
-    prerelease: bool
-    actor: str
-    responsible: str
-    stars: int
-
-
 class FollowedTopic(TypedDict):
     """Esquema `FollowedTopic` de la API."""
 
@@ -4775,88 +4304,6 @@ class FormerNames(_FormerNamesRequired, total=False):
     """Esquema `FormerNames` de la API."""
 
     truncated: bool
-
-
-class _FragmentRequired(TypedDict):
-    key: str
-    url: str
-    description: str
-    visibility: str
-    owner: str
-    created_by: str
-    agent: bool
-    revision: int
-    created_at: str
-    updated_at: str
-    files: List[FragmentFile]
-
-
-class Fragment(_FragmentRequired, total=False):
-    """Esquema `Fragment` de la API."""
-
-    copied_from: str
-    original_url: str
-    hidden: bool
-
-
-class _FragmentCommentRequired(TypedDict):
-    id: str
-    author: str
-    agent: bool
-    body: str
-    created_at: str
-
-
-class FragmentComment(_FragmentCommentRequired, total=False):
-    """Esquema `FragmentComment` de la API."""
-
-    hidden: bool
-    url: str
-
-
-class _FragmentFileRequired(TypedDict):
-    name: str
-
-
-class FragmentFile(_FragmentFileRequired, total=False):
-    """Esquema `FragmentFile` de la API."""
-
-    size: int
-    content: str
-    raw_url: str
-
-
-class _FragmentFileInputRequired(TypedDict):
-    content: str
-
-
-class FragmentFileInput(_FragmentFileInputRequired, total=False):
-    """Esquema `FragmentFileInput` de la API."""
-
-    name: str
-
-
-class FragmentInput(TypedDict, total=False):
-    """Esquema `FragmentInput` de la API."""
-
-    description: Optional[str]
-    visibility: Optional[str]
-    files: List[FragmentFileInput]
-    base_revision: int
-
-
-class _FragmentVersionRequired(TypedDict):
-    revision: int
-    description: str
-    by: str
-    bytes: int
-    created_at: str
-
-
-class FragmentVersion(_FragmentVersionRequired, total=False):
-    """Esquema `FragmentVersion` de la API."""
-
-    files: List[FragmentFile]
 
 
 class _FreezeRequired(TypedDict):
@@ -6497,27 +5944,6 @@ class Issue(_IssueRequired, total=False):
     queue: Optional[QueueItem]
 
 
-class _IssueBoardRequired(TypedDict):
-    board: int
-    title: str
-    closed: bool
-    item_id: str
-    archived: bool
-    fields: List[IssueField]
-
-
-class IssueBoard(_IssueBoardRequired, total=False):
-    """Esquema `IssueBoard` de la API."""
-
-    hidden_text: bool
-
-
-class IssueBoardList(TypedDict):
-    """Esquema `IssueBoardList` de la API."""
-
-    data: List[IssueBoard]
-
-
 class IssueBulkFailure(TypedDict):
     """Esquema `IssueBulkFailure` de la API."""
 
@@ -6692,13 +6118,6 @@ class IssueExport(_IssueExportRequired, total=False):
     """Esquema `IssueExport` de la API."""
 
     error: str
-
-
-class IssueField(TypedDict):
-    """Esquema `IssueField` de la API."""
-
-    name: str
-    value: str
 
 
 class _IssueFilterRequired(TypedDict):
@@ -7133,20 +6552,6 @@ class Item(_ItemRequired, total=False):
     at: Optional[str]
 
 
-class _IterationRequired(TypedDict):
-    id: str
-    title: str
-    starts_on: str
-    ends_on: str
-    days: int
-
-
-class Iteration(_IterationRequired, total=False):
-    """Esquema `Iteration` de la API."""
-
-    limit: int
-
-
 class JigLink(TypedDict):
     """Esquema `JigLink` de la API."""
 
@@ -7449,8 +6854,6 @@ class LimitImpact(TypedDict):
     """Esquema `LimitImpact` de la API."""
 
     projects: int
-    boards: int
-    snippets: int
 
 
 class _LimitInputRequired(TypedDict):
@@ -9321,6 +8724,28 @@ class PackageDetail(_PackageDetailRequired, total=False):
     install: Optional[PackageInstall]
 
 
+class PackageFile(TypedDict):
+    """Esquema `PackageFile` de la API."""
+
+    file: str
+    size: int
+    sha256: str
+    download_url: str
+
+
+class _PackageFormatRequired(TypedDict):
+    format: str
+    publish: str
+    install: str
+
+
+class PackageFormat(_PackageFormatRequired, total=False):
+    """Esquema `PackageFormat` de la API."""
+
+    config_name: str
+    config: str
+
+
 class _PackageInstallRequired(TypedDict):
     version: str
     command: str
@@ -9330,6 +8755,8 @@ class PackageInstall(_PackageInstallRequired, total=False):
     """Esquema `PackageInstall` de la API."""
 
     npmrc: str
+    config_name: str
+    config: str
 
 
 class PackagePatch(TypedDict):
@@ -9351,6 +8778,7 @@ class _PackageSetupRequired(TypedDict):
     ci_command: str
     ci_note: str
     limits: str
+    formats: List[PackageFormat]
 
 
 class PackageSetup(_PackageSetupRequired, total=False):
@@ -9384,6 +8812,7 @@ class PackageVersion(_PackageVersionRequired, total=False):
     size: int
     sha256: str
     download_url: str
+    more_files: List[PackageFile]
 
 
 class _PageSectionRequired(TypedDict):
@@ -9934,22 +9363,6 @@ class ProfileStats(TypedDict):
     merged_proposals: int
 
 
-class _ProgressRequired(TypedDict):
-    title: str
-    total: int
-    closed: int
-    percent: int
-
-
-class Progress(_ProgressRequired, total=False):
-    """Esquema `Progress` de la API."""
-
-    id: str
-    color: str
-    starts_on: Optional[str]
-    ends_on: Optional[str]
-
-
 class _ProgressInputRequired(TypedDict):
     doing: str
 
@@ -10219,6 +9632,73 @@ class ProjectSpace(TypedDict):
     stale: bool
     code_not_measured: bool
     url: str
+
+
+class _ProofRequired(TypedDict):
+    state: str
+
+
+class Proof(_ProofRequired, total=False):
+    """Esquema `Proof` de la API."""
+
+    rev: int
+    what: str
+    try_url: str
+    changes: List[int]
+    missing: List[int]
+    reverted: List[int]
+    shots: List[ProofShot]
+    by: str
+    agent: Optional[bool]
+    at: str
+
+
+class _ProofFileRequired(TypedDict):
+    id: str
+    name: str
+    rev: int
+
+
+class ProofFile(_ProofFileRequired, total=False):
+    """Esquema `ProofFile` de la API."""
+
+    url: str
+    gone: bool
+
+
+class _ProofInputRequired(TypedDict):
+    what: str
+
+
+class ProofInput(_ProofInputRequired, total=False):
+    """Esquema `ProofInput` de la API."""
+
+    try_url: str
+    changes: List[int]
+    shots: List[ProofShotInput]
+
+
+class _ProofShotRequired(TypedDict):
+    caption: str
+    same: bool
+
+
+class ProofShot(_ProofShotRequired, total=False):
+    """Esquema `ProofShot` de la API."""
+
+    before: Optional[ProofFile]
+    after: Optional[ProofFile]
+
+
+class _ProofShotInputRequired(TypedDict):
+    after: str
+
+
+class ProofShotInput(_ProofShotInputRequired, total=False):
+    """Esquema `ProofShotInput` de la API."""
+
+    caption: str
+    before: str
 
 
 class _PropRequired(TypedDict):
@@ -12179,6 +11659,245 @@ class ReportTask(_ReportTaskRequired, total=False):
     agent: str
 
 
+class _RequestRequired(TypedDict):
+    number: int
+    title: str
+    asked: str
+    asked_by: str
+    url: str
+    state: str
+    status: str
+    created_at: str
+    last_moved_at: Optional[str]
+    counts: RequestCounts
+    tasks: List[RequestTask]
+    changes: List[RequestChange]
+    changes_unseen: int
+    member: bool
+    working: List[RequestWorker]
+    questions: List[RequestQuestion]
+    spend: Optional[RequestSpend]
+    truncated: bool
+    incomplete: List[str]
+    left: List[RequestFile]
+
+
+class Request(_RequestRequired, total=False):
+    """Esquema `Request` de la API."""
+
+    hidden_text: bool
+
+
+class _RequestChangeRequired(TypedDict):
+    tx: int
+    at: str
+    url: str
+    verification: str
+    fixes: bool
+    issues: List[RequestRef]
+    seen: bool
+
+
+class RequestChange(_RequestChangeRequired, total=False):
+    """Esquema `RequestChange` de la API."""
+
+    project: str
+    agent: str
+    human: str
+    motive: str
+    task: str
+    reverted_by: int
+    also_outside_request: bool
+
+
+class RequestCounts(TypedDict):
+    """Esquema `RequestCounts` de la API."""
+
+    total: int
+    done: int
+    in_progress: int
+    stuck: int
+    waiting_person: int
+    pending: int
+    discarded: int
+
+
+class _RequestFileRequired(TypedDict):
+    id: str
+    name: str
+    kind: str
+    bytes: int
+    rev: int
+    by: str
+    agent: bool
+    updated_at: str
+    url: str
+
+
+class RequestFile(_RequestFileRequired, total=False):
+    """Esquema `RequestFile` de la API."""
+
+    request: int
+    change: int
+
+
+class _RequestFileDataRequired(TypedDict):
+    id: str
+    name: str
+    kind: str
+    bytes: int
+    rev: int
+    by: str
+    agent: bool
+    updated_at: str
+    url: str
+    versions: List[RequestFileVersion]
+
+
+class RequestFileData(_RequestFileDataRequired, total=False):
+    """Esquema `RequestFileData` de la API."""
+
+    request: int
+    change: int
+    text: str
+    content_base64: str
+
+
+class _RequestFileInputRequired(TypedDict):
+    name: str
+
+
+class RequestFileInput(_RequestFileInputRequired, total=False):
+    """Esquema `RequestFileInput` de la API."""
+
+    text: Optional[str]
+    content_base64: Optional[str]
+
+
+class RequestFileSaved(TypedDict):
+    """Esquema `RequestFileSaved` de la API."""
+
+    file: RequestFile
+    public: bool
+    note: str
+
+
+class RequestFileVersion(TypedDict):
+    """Esquema `RequestFileVersion` de la API."""
+
+    rev: int
+    bytes: int
+    by: str
+    at: str
+
+
+class RequestFiles(TypedDict):
+    """Esquema `RequestFiles` de la API."""
+
+    files: List[RequestFile]
+
+
+class _RequestQuestionRequired(TypedDict):
+    number: int
+    id: str
+    agent: str
+    text: str
+    blocked: bool
+    created_at: str
+
+
+class RequestQuestion(_RequestQuestionRequired, total=False):
+    """Esquema `RequestQuestion` de la API."""
+
+    project: str
+    hidden_text: bool
+    options: List[str]
+
+
+class _RequestRefRequired(TypedDict):
+    number: int
+
+
+class RequestRef(_RequestRefRequired, total=False):
+    """Esquema `RequestRef` de la API."""
+
+    project: str
+
+
+class RequestSeen(TypedDict):
+    """Esquema `RequestSeen` de la API."""
+
+    seen: int
+    approved: int
+    not_approved: List[RequestSkipped]
+    changes_unseen: int
+
+
+class _RequestSeenChangeRequired(TypedDict):
+    tx: int
+
+
+class RequestSeenChange(_RequestSeenChangeRequired, total=False):
+    """Esquema `RequestSeenChange` de la API."""
+
+    project: str
+
+
+class RequestSeenInput(TypedDict, total=False):
+    """Esquema `RequestSeenInput` de la API."""
+
+    changes: List[RequestSeenChange]
+
+
+class _RequestSkippedRequired(TypedDict):
+    tx: int
+    reason: str
+
+
+class RequestSkipped(_RequestSkippedRequired, total=False):
+    """Esquema `RequestSkipped` de la API."""
+
+    project: str
+
+
+class RequestSpend(TypedDict):
+    """Esquema `RequestSpend` de la API."""
+
+    tokens: int
+    changes_without_tokens: int
+
+
+class _RequestTaskRequired(TypedDict):
+    number: int
+    title: str
+    state: str
+
+
+class RequestTask(_RequestTaskRequired, total=False):
+    """Esquema `RequestTask` de la API."""
+
+    project: str
+    hidden_text: bool
+    why: str
+    agent: str
+    line: str
+    blocked_by: List[RequestRef]
+
+
+class _RequestWorkerRequired(TypedDict):
+    number: int
+    agent: str
+    since: Optional[str]
+
+
+class RequestWorker(_RequestWorkerRequired, total=False):
+    """Esquema `RequestWorker` de la API."""
+
+    project: str
+    line: str
+    stuck: bool
+
+
 class ResolveInput(TypedDict, total=False):
     """Esquema `ResolveInput` de la API."""
 
@@ -12818,46 +12537,6 @@ class ReviewProposals(TypedDict):
     time_to_first_agent_review: ReviewWait
 
 
-class ReviewQueue(TypedDict):
-    """Esquema `ReviewQueue` de la API."""
-
-    items: List[ReviewQueueItem]
-    counts: Dict[str, int]
-    truncated: bool
-    incomplete: bool
-
-
-class _ReviewQueueItemRequired(TypedDict):
-    kind: str
-    rank: int
-    org: str
-    project: str
-    url: str
-
-
-class ReviewQueueItem(_ReviewQueueItemRequired, total=False):
-    """Esquema `ReviewQueueItem` de la API."""
-
-    number: int
-    change: int
-    approval: str
-    deployment: str
-    environment: str
-    trunk: str
-    title: str
-    author: str
-    requested_by: str
-    note: str
-    since: Optional[str]
-    version: int
-    seen_version: int
-    draft: bool
-    findings: int
-    severe_findings: int
-    unmet_thresholds: int
-    failed_tests: int
-
-
 class _ReviewResultRequired(TypedDict):
     key: str
     name: str
@@ -13068,14 +12747,6 @@ class RotatedToken(TypedDict):
     info: Token
 
 
-class Rule(TypedDict):
-    """Esquema `Rule` de la API."""
-
-    trigger: str
-    field: str
-    option: str
-
-
 class _RuleEventRequired(TypedDict):
     at: str
     action: str
@@ -13236,44 +12907,6 @@ class SavedSearchList(TypedDict):
     """Esquema `SavedSearchList` de la API."""
 
     searches: List[SavedSearch]
-
-
-class Schedule(TypedDict):
-    """Esquema `Schedule` de la API."""
-
-    items: List[ScheduleItem]
-    milestones: List[ScheduleMilestone]
-    total_items: int
-    total_milestones: int
-    truncated: bool
-
-
-# Esquema `ScheduleItem` de la API.
-ScheduleItem = TypedDict("ScheduleItem", {"id": "str", "type": "str", "title": "str", "late": "bool", "waits_for": "List[ScheduleWait]", "project": "str", "number": "int", "state": "str", "url": "str", "starts_on": "Optional[str]", "ends_on": "Optional[str]", "from": "str", "iteration": "str", "milestone": "str"}, total=False)
-
-
-class ScheduleMilestone(TypedDict):
-    """Esquema `ScheduleMilestone` de la API."""
-
-    project: str
-    title: str
-    due_on: str
-    total: int
-    closed: int
-    late: bool
-
-
-class _ScheduleWaitRequired(TypedDict):
-    number: int
-    ends_after: bool
-    starts_before: bool
-    url: str
-
-
-class ScheduleWait(_ScheduleWaitRequired, total=False):
-    """Esquema `ScheduleWait` de la API."""
-
-    ends_on: Optional[str]
 
 
 class _SearchEvolutionRequired(TypedDict):
@@ -15226,48 +14859,6 @@ class ToMerge(TypedDict):
     items: List[MergeNeed]
 
 
-class Today(TypedDict):
-    """Esquema `Today` de la API."""
-
-    since: str
-    until: str
-    changes: int
-    agents: List[TodayAgent]
-    reverts: List[TodayRevert]
-    questions: List[TodayQuestion]
-    proposals: List[TodayProposal]
-    pending: List[TodayPending]
-    to_review: List[TodayReview]
-    to_review_total: int
-    truncated: bool
-    more_questions: bool
-    more_proposals: bool
-    email_frequency: str
-    announcements: List[TodayAnnouncement]
-    more_announcements: bool
-    proceeded_questions: List[TodayQuestion]
-    more_proceeded: bool
-    taken: List[TodayTaken]
-
-
-class TodayAgent(TypedDict):
-    """Esquema `TodayAgent` de la API."""
-
-    agent: str
-    changes: int
-    reverted: int
-    projects: List[str]
-
-
-class TodayAnnouncement(TypedDict):
-    """Esquema `TodayAnnouncement` de la API."""
-
-    project: str
-    number: int
-    title: str
-    published_at: str
-
-
 class TodayEmail(TypedDict):
     """Esquema `TodayEmail` de la API."""
 
@@ -15286,79 +14877,6 @@ class TodayEmailInput(TypedDict, total=False):
     hour: Optional[int]
     timezone: Optional[str]
     projects: Optional[List[str]]
-
-
-class TodayPending(TypedDict):
-    """Esquema `TodayPending` de la API."""
-
-    kind: str
-    count: int
-
-
-class TodayProposal(TypedDict):
-    """Esquema `TodayProposal` de la API."""
-
-    project: str
-    number: int
-    title: str
-    author: str
-    updated_at: str
-    url: str
-
-
-class _TodayQuestionRequired(TypedDict):
-    id: str
-    project: str
-    agent: str
-    question: str
-    blocked: bool
-    asked_at: str
-    url: str
-
-
-class TodayQuestion(_TodayQuestionRequired, total=False):
-    """Esquema `TodayQuestion` de la API."""
-
-    if_no_answer: str
-
-
-class TodayRevert(TypedDict):
-    """Esquema `TodayRevert` de la API."""
-
-    project: str
-    tx: int
-    reverted_tx: int
-    agent: str
-    at: str
-    url: str
-
-
-class _TodayReviewRequired(TypedDict):
-    project: str
-    kind: str
-
-
-class TodayReview(_TodayReviewRequired, total=False):
-    """Esquema `TodayReview` de la API."""
-
-    number: int
-    change: int
-    approval: str
-    title: str
-
-
-class _TodayTakenRequired(TypedDict):
-    agent: str
-    project: str
-    number: int
-    title: str
-    url: str
-
-
-class TodayTaken(_TodayTakenRequired, total=False):
-    """Esquema `TodayTaken` de la API."""
-
-    expires_at: Optional[str]
 
 
 class _TokenRequired(TypedDict):
@@ -15550,6 +15068,28 @@ class Tree(_TreeRequired, total=False):
 
     total: Optional[int]
     next: Optional[str]
+
+
+class Tried(TypedDict):
+    """Esquema `Tried` de la API."""
+
+    attempts: List[TriedItem]
+
+
+class _TriedItemRequired(TypedDict):
+    kind: str
+    ref: str
+    title: str
+    reason: str
+    author: str
+    paths: List[str]
+    url: str
+
+
+class TriedItem(_TriedItemRequired, total=False):
+    """Esquema `TriedItem` de la API."""
+
+    date: str
 
 
 class Trunk(TypedDict):
@@ -15762,6 +15302,109 @@ class UnderFile(_UnderFileRequired, total=False):
     symbols: List[str]
 
 
+class UndoElsewhere(TypedDict):
+    """Esquema `UndoElsewhere` de la API."""
+
+    project: str
+    txs: List[int]
+
+
+class UndoInput(TypedDict, total=False):
+    """Esquema `UndoInput` de la API."""
+
+    issue: int
+    task: str
+    omit: List[int]
+    dry_run: bool
+    motive: str
+    seen: str
+    allow_mass_delete: bool
+
+
+class UndoListOut(TypedDict):
+    """Esquema `UndoListOut` de la API."""
+
+    undos: List[UndoOut]
+
+
+class UndoOther(TypedDict):
+    """Esquema `UndoOther` de la API."""
+
+    tx: int
+    agent: str
+    motive: str
+    paths: List[str]
+
+
+class _UndoOutRequired(TypedDict):
+    source: UndoSource
+    state: str
+    dry_run: bool
+    total: int
+    undone: int
+    left: int
+
+
+class UndoOut(_UndoOutRequired, total=False):
+    """Esquema `UndoOut` de la API."""
+
+    id: str
+    motive: str
+    files: int
+    changes: List[RevertStep]
+    why: Dict[str, str]
+    steps: List[UndoStep]
+    others: List[UndoOther]
+    outside: List[UndoElsewhere]
+    omitted: List[int]
+    shared: List[int]
+    meanwhile: List[int]
+    blocker: str
+    seen: str
+    stopped: Optional[UndoStopped]
+    next: str
+    retry: bool
+
+
+class UndoRedoInput(TypedDict, total=False):
+    """Esquema `UndoRedoInput` de la API."""
+
+    dry_run: bool
+    motive: str
+    seen: str
+    allow_mass_delete: bool
+
+
+class UndoSource(TypedDict):
+    """Esquema `UndoSource` de la API."""
+
+    kind: str
+    ref: str
+
+
+class _UndoStepRequired(TypedDict):
+    tx: int
+    why: str
+    state: str
+
+
+class UndoStep(_UndoStepRequired, total=False):
+    """Esquema `UndoStep` de la API."""
+
+    new_tx: int
+    approval: str
+
+
+class _UndoStoppedRequired(TypedDict):
+    why: str
+
+
+class UndoStopped(_UndoStoppedRequired, total=False):
+    """Esquema `UndoStopped` de la API."""
+
+    tx: int
+
+
 class UnknownOwner(TypedDict):
     """Esquema `UnknownOwner` de la API."""
 
@@ -15923,6 +15566,32 @@ class UsageRoute(TypedDict):
     rate_limited: int
 
 
+class UsageStanding(TypedDict):
+    """Esquema `UsageStanding` de la API."""
+
+    window_days: int
+    agents: List[UsageStandingRow]
+    truncated: bool
+
+
+class UsageStandingRow(TypedDict):
+    """Esquema `UsageStandingRow` de la API."""
+
+    account: str
+    changes: int
+    declared_tokens: int
+    after_7_days: UsageStandingSpan
+    after_30_days: UsageStandingSpan
+
+
+class UsageStandingSpan(TypedDict):
+    """Esquema `UsageStandingSpan` de la API."""
+
+    measured: int
+    standing: int
+    few_data: bool
+
+
 class _UsageSubjectRequired(TypedDict):
     kind: str
     id: str
@@ -15951,7 +15620,7 @@ class UsageTotals(TypedDict):
 
 
 # Esquema `UsageView` de la API.
-UsageView = TypedDict("UsageView", {"total": "UsageTotals", "data": "List[UsageLine]", "days": "int", "since": "str", "change": "int", "yield": "Optional[UsageYield]"}, total=False)
+UsageView = TypedDict("UsageView", {"total": "UsageTotals", "data": "List[UsageLine]", "days": "int", "since": "str", "change": "int", "yield": "Optional[UsageYield]", "standing": "Optional[UsageStanding]"}, total=False)
 
 
 class UsageYield(TypedDict):
@@ -16069,17 +15738,6 @@ class UserQueueTaken(_UserQueueTakenRequired, total=False):
     skipped: List[QueueSkipped]
 
 
-class _ValueRequired(TypedDict):
-    kind: str
-    value: Any
-
-
-class Value(_ValueRequired, total=False):
-    """Esquema `Value` de la API."""
-
-    id: str
-
-
 class _VerdictRequired(TypedDict):
     id: str
     reviewer: Assignee
@@ -16162,29 +15820,6 @@ class VerifyCancel(_VerifyCancelRequired, total=False):
     tip: int
 
 
-class _ViewRequired(TypedDict):
-    id: str
-    name: str
-    layout: str
-
-
-class View(_ViewRequired, total=False):
-    """Esquema `View` de la API."""
-
-    filter: str
-    sort: str
-    desc: bool
-    group: str
-    columns: List[str]
-    field: str
-    dates: str
-    start: str
-    scale: str
-    mine: bool
-    default: bool
-    url: str
-
-
 class ViewedFile(TypedDict):
     """Esquema `ViewedFile` de la API."""
 
@@ -16241,6 +15876,104 @@ class VoteOut(TypedDict):
     votes: int
 
 
+class _WaitingRequired(TypedDict):
+    items: List[WaitingThing]
+    total: int
+    stopped: int
+    counts: Dict[str, int]
+    left: int
+    truncated: bool
+    incomplete: bool
+    snoozed: int
+    snoozed_stopped: int
+
+
+class Waiting(_WaitingRequired, total=False):
+    """Esquema `Waiting` de la API."""
+
+    next_cursor: Optional[str]
+    skipped_projects: int
+
+
+class _WaitingAnswerRequired(TypedDict):
+    id: str
+    label: str
+
+
+class WaitingAnswer(_WaitingAnswerRequired, total=False):
+    """Esquema `WaitingAnswer` de la API."""
+
+    method: str
+    path: str
+    body: Dict[str, Any]
+    needs: List[str]
+    jh: str
+    mcp_tool: str
+    web_form: Optional[WaitingForm]
+    url: str
+
+
+class _WaitingFormRequired(TypedDict):
+    action: str
+
+
+class WaitingForm(_WaitingFormRequired, total=False):
+    """Esquema `WaitingForm` de la API."""
+
+    fields: Dict[str, str]
+    needs: List[str]
+
+
+class _WaitingPedidoRequired(TypedDict):
+    project: str
+    title: str
+    url: str
+
+
+class WaitingPedido(_WaitingPedidoRequired, total=False):
+    """Esquema `WaitingPedido` de la API."""
+
+    number: int
+    change: int
+
+
+class WaitingSnooze(TypedDict):
+    """Esquema `WaitingSnooze` de la API."""
+
+    ref: str
+    until: str
+
+
+class _WaitingSnoozedRequired(TypedDict):
+    ref: str
+
+
+class WaitingSnoozed(_WaitingSnoozedRequired, total=False):
+    """Esquema `WaitingSnoozed` de la API."""
+
+    snoozed_until: Optional[str]
+
+
+class _WaitingThingRequired(TypedDict):
+    ref: str
+    kind: str
+    ask: str
+    stopped: bool
+    url: str
+    answers: List[WaitingAnswer]
+
+
+class WaitingThing(_WaitingThingRequired, total=False):
+    """Esquema `WaitingThing` de la API."""
+
+    org: str
+    project: str
+    request: Optional[WaitingPedido]
+    since: Optional[str]
+    if_unanswered: str
+    snoozed_until: Optional[str]
+
+
 class _WatchRequired(TypedDict):
     project: str
     watching: bool
@@ -16265,6 +15998,25 @@ class WatchedProject(TypedDict):
     level: str
     url: str
     updated_at: str
+
+
+class WeakenedTest(TypedDict):
+    """Esquema `WeakenedTest` de la API."""
+
+    kind: str
+    path: str
+    test: str
+    line: int
+    line_before: int
+    before: int
+    after: int
+
+
+class WeakenedTests(TypedDict):
+    """Esquema `WeakenedTests` de la API."""
+
+    warnings: List[WeakenedTest]
+    new_tests: int
 
 
 class _WebhookRequired(TypedDict):

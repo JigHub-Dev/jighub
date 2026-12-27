@@ -23,9 +23,11 @@ import (
 	"jighub/internal/community"
 	"jighub/internal/conv"
 	"jighub/internal/hechos"
+	"jighub/internal/idioma"
 	"jighub/internal/md"
 	"jighub/internal/secciones"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/udiff"
 )
 
@@ -52,24 +54,50 @@ type Error struct {
 
 func (e *Error) Error() string { return e.Msg }
 
+// translated son los dos idiomas de los rechazos fijos; Msg es siempre el español, que es lo que leen la API y jh. Solo se
+// escribe al arrancar.
+var translated = map[*Error]idioma.Texto{}
+
+func newError(status int, t idioma.Texto) *Error {
+	e := &Error{status, t.En(idioma.ES)}
+	translated[e] = t
+	return e
+}
+
+// counted es un texto cuyo número es fijo.
+func counted(t idioma.Con1[int], n int) idioma.Texto {
+	return idioma.Nuevo(t.T(idioma.Con(context.Background(), string(idioma.EN)), n), t.T(idioma.Con(context.Background(), string(idioma.ES)), n))
+}
+
+// Mensaje es el rechazo en el idioma de quien lo lee en la web.
+func (e *Error) Mensaje(ctx context.Context) string {
+	if t, ok := translated[e]; ok {
+		return t.T(ctx)
+	}
+	return e.Msg
+}
+
 var (
-	ErrNotFound    = &Error{http.StatusNotFound, "Esa página no existe."}
-	ErrGone        = &Error{http.StatusNotFound, "El texto de esa versión ya no se conserva."}
-	ErrLogin       = &Error{http.StatusUnauthorized, "Entra con una cuenta para editar la wiki."}
-	ErrForbidden   = &Error{http.StatusForbidden, "Editar la wiki es de quien tiene rol de escritura en el proyecto."}
-	ErrMaintainers = &Error{http.StatusForbidden, "En este proyecto solo editan la wiki quienes lo mantienen."}
-	ErrArchived    = &Error{http.StatusForbidden, "El proyecto está archivado: la wiki es de solo lectura."}
-	ErrReadOnly    = &Error{http.StatusForbidden, "La wiki de este proyecto está en solo lectura: se lee, no se escribe."}
-	ErrBlocked     = &Error{http.StatusForbidden, "Quien mantiene este proyecto limitó tu participación: puedes leer la wiki, no editarla."}
-	ErrStale       = &Error{http.StatusConflict, "Otra persona guardó esta página mientras la editabas. No se guardó nada."}
-	ErrTaken       = &Error{http.StatusConflict, "Ya hay una página con esa dirección. Elige otro título."}
-	ErrTooMany     = &Error{http.StatusConflict, "La wiki llegó a " + strconv.Itoa(MaxPages) + " páginas. Las borradas cuentan hasta que se elimina su texto (Ajustes → Borrado)."}
-	ErrImagesFull  = &Error{http.StatusConflict, "La wiki llegó a su tope de imágenes y archivos (500 o 200 MiB). Borra alguno antes de subir otro."}
-	ErrTitle       = &Error{http.StatusUnprocessableEntity, "El título necesita alguna letra (de la a a la z) o número, en una línea de hasta 120 caracteres («Nueva» está reservado)."}
-	ErrEmpty       = &Error{http.StatusUnprocessableEntity, "Escribe el texto de la página."}
-	ErrTooLong     = &Error{http.StatusUnprocessableEntity, "La página pasa de 256 KiB. Divídela en varias."}
-	ErrNote        = &Error{http.StatusUnprocessableEntity, "El motivo va en una línea de hasta 200 caracteres."}
-	ErrText        = &Error{http.StatusUnprocessableEntity, "El texto no es UTF-8 válido."}
+	ErrNotFound    = newError(http.StatusNotFound, textos.IssuesDWikiErrNoExiste)
+	ErrGone        = newError(http.StatusNotFound, textos.IssuesDWikiErrSinTexto)
+	ErrLogin       = newError(http.StatusUnauthorized, textos.IssuesDWikiErrEntra)
+	ErrForbidden   = newError(http.StatusForbidden, textos.IssuesDWikiErrRol)
+	ErrMaintainers = newError(http.StatusForbidden, textos.IssuesDWikiErrSoloMantiene)
+	ErrArchived    = newError(http.StatusForbidden, textos.IssuesDWikiErrArchivado)
+	ErrReadOnly    = newError(http.StatusForbidden, textos.IssuesDWikiErrSoloLectura)
+	ErrBlocked     = newError(http.StatusForbidden, textos.IssuesDWikiErrLimitado)
+	ErrStale       = newError(http.StatusConflict, textos.IssuesDWikiErrChoque)
+	ErrTaken       = newError(http.StatusConflict, textos.IssuesDWikiErrOcupada)
+	ErrTooMany     = newError(http.StatusConflict, counted(textos.IssuesDWikiErrLlena, MaxPages))
+	ErrImagesFull  = newError(http.StatusConflict, textos.IssuesDWikiErrImagenesLleno)
+	ErrTitle       = newError(http.StatusUnprocessableEntity, textos.IssuesDWikiErrTitulo)
+	ErrEmpty       = newError(http.StatusUnprocessableEntity, textos.IssuesDWikiErrVacia)
+	ErrTooLong     = newError(http.StatusUnprocessableEntity, textos.IssuesDWikiErrLarga)
+	ErrNote        = newError(http.StatusUnprocessableEntity, textos.IssuesDWikiErrMotivo)
+	ErrText        = newError(http.StatusUnprocessableEntity, textos.IssuesDWikiErrUtf8)
+
+	errWhoEdits   = newError(http.StatusForbidden, textos.IssuesDWikiErrQuienEdita)
+	errAgentOpens = newError(http.StatusForbidden, textos.IssuesDWikiErrAgenteAbre)
 )
 
 // Who es quién pide: la cuenta y el actor con el que se deciden los permisos (con el alcance de su token, si lo usa). El
@@ -218,10 +246,10 @@ func (s *Service) MaintainersOnly(ctx context.Context, project uuid.UUID) (bool,
 // puede cerrarla (encenderlo), no abrirla.
 func (s *Service) SetMaintainersOnly(ctx context.Context, p store.Project, who Who, only bool, ip string) error {
 	if who.Actor.IsAnonymous() || !s.authz.Can(ctx, who.Actor, authz.ProjectSettings, authz.ProjectRes(p)) {
-		return &Error{http.StatusForbidden, "Quién edita la wiki lo decide quien mantiene el proyecto."}
+		return errWhoEdits
 	}
 	if !only && !who.Actor.IsHuman() {
-		return &Error{http.StatusForbidden, "Un agente puede dejar la wiki solo para quien mantiene, no abrirla: eso lo hace una persona."}
+		return errAgentOpens
 	}
 	if err := frozen(p); err != nil {
 		return err

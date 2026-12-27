@@ -1,24 +1,31 @@
 package vbase
 
 import (
+	"context"
+	"jighub/internal/idioma"
 	"jighub/internal/onboarding"
+	"jighub/internal/textos"
 	"jighub/internal/web/ui"
 )
 
 func ProjectNameHint(folders bool) string {
-	const rules = "Letras, números, punto, guion y guion bajo; sin «:»."
+	return ProjectNameHintIn(idioma.Con(context.Background(), string(idioma.ES)), folders)
+}
+
+// ProjectNameHintIn es la regla del nombre de un proyecto en el idioma de ctx.
+func ProjectNameHintIn(ctx context.Context, folders bool) string {
 	if !folders {
-		return rules + " Va en la dirección del proyecto."
+		return textos.ProyectoAjustesNuevoReglaNombreWeb.T(ctx)
 	}
-	return rules + " Los primeros pasos del proyecto dicen cómo llamarlo en jig."
+	return textos.ProyectoAjustesNuevoReglaNombreJig.T(ctx)
 }
 
 templ cmdBlock(cmd string) {
 	<div class="bloque-codigo">
 		<code>{ cmd }</code>
-		<button type="button" class="btn btn-pequeno" data-copiar={ cmd } data-copiado="Comando copiado">
+		<button type="button" class="btn btn-pequeno" data-copiar={ cmd } data-copiado={ textos.ProyectoAjustesNuevoComandoCopiado.T(ctx) }>
 			@ui.Icon("copy")
-			<span>Copiar</span>
+			<span>{ textos.ComunCopiar.T(ctx) }</span>
 		</button>
 	</div>
 }
@@ -27,12 +34,12 @@ templ StepList(steps []onboarding.Step) {
 	<ol class="pasos">
 		for _, st := range steps {
 			<li>
-				<b>{ st.Title }</b>
+				<b>{ st.TitleIn(ctx) }</b>
 				if st.Command != "" {
-					@cmdBlock(st.Command)
+					@cmdBlock(st.CommandIn(ctx))
 				}
 				if st.Note != "" {
-					<span class="mut">{ st.Note }</span>
+					<span class="mut">{ st.NoteIn(ctx) }</span>
 				}
 			</li>
 		}
@@ -40,7 +47,7 @@ templ StepList(steps []onboarding.Step) {
 }
 
 templ OrgSelect(orgs []OrgChoice) {
-	@ui.Field(ui.FieldProps{ID: "n-org", Label: "Dueño", Hint: "A tu nombre o al de una organización, que sirve para trabajar en equipo."}) {
+	@ui.Field(ui.FieldProps{ID: "n-org", Label: textos.ProyectoAjustesNuevoDueno.T(ctx), Hint: textos.ProyectoAjustesNuevoDuenoAyuda.T(ctx)}) {
 		<select class="entrada" id="n-org" name="org">
 			for _, o := range orgs {
 				<option value={ o.Slug } selected?={ o.Selected }>{ o.Name }</option>
@@ -51,7 +58,7 @@ templ OrgSelect(orgs []OrgChoice) {
 
 templ VisFieldset(vis []VisOpt) {
 	<fieldset class="opciones">
-		<legend>Quién puede leerlo</legend>
+		<legend>{ textos.ProyectoAjustesNuevoQuienLee.T(ctx) }</legend>
 		for _, v := range vis {
 			<label class="opcion">
 				<input type="radio" name="visibilidad" value={ v.Value } checked?={ v.Checked } disabled?={ v.Disabled }/>
@@ -83,7 +90,7 @@ templ NameStatus(kind, text string) {
 }
 
 templ NameField(id, value, hint string) {
-	@ui.Field(ui.FieldProps{ID: id, Label: "Nombre", Hint: hint, Required: true}) {
+	@ui.Field(ui.FieldProps{ID: id, Label: textos.ComunNombre.T(ctx), Hint: hint, Required: true}) {
 		<input class="entrada mono" id={ id } name="nombre" type="text" value={ value } required autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="61" aria-describedby={ id + "-ayuda " + id + "-estado" } hx-get="/nuevo/nombre" hx-trigger="input changed delay:400ms, change" hx-target="#n-nombre-estado" hx-swap="outerHTML" hx-include="[name='org']"/>
 		@NameStatus("", "")
 	}

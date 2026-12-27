@@ -5,7 +5,6 @@ package reemplazo
 import (
 	"context"
 	"errors"
-	"fmt"
 	"regexp"
 	"strings"
 	"unicode"
@@ -13,7 +12,9 @@ import (
 
 	"jighub/internal/codesearch"
 	"jighub/internal/escritura"
+	"jighub/internal/idioma"
 	"jighub/internal/rutaglob"
+	"jighub/internal/textos"
 )
 
 // Topes de lo que se pide.
@@ -60,11 +61,29 @@ const (
 )
 
 // Invalid es por qué no se puede buscar eso.
-type Invalid struct{ Field, Msg string }
+type Invalid struct {
+	Field, Msg string
+	dice       func(context.Context) string
+}
 
 func (e *Invalid) Error() string { return e.Msg }
 
-func invalid(field, format string, a ...any) error { return &Invalid{field, fmt.Sprintf(format, a...)} }
+// Mensaje es Msg en el idioma de ctx.
+func (e *Invalid) Mensaje(ctx context.Context) string {
+	if e.dice == nil {
+		return e.Msg
+	}
+	return e.dice(ctx)
+}
+
+func invalid(field string, dice func(context.Context) string) error {
+	return &Invalid{Field: field, Msg: dice(textos.ProyectoBaseBEnEspanol), dice: dice}
+}
+
+// con es un texto con un dato que ya se sabe.
+func con[A any](t idioma.Con1[A], a A) func(context.Context) string {
+	return func(ctx context.Context) string { return t.T(ctx, a) }
+}
 
 // Rule es una petición ya comprobada.
 type Rule struct {
@@ -80,23 +99,23 @@ type Rule struct {
 func Compile(ctx context.Context, o Options) (*Rule, error) {
 	switch {
 	case o.Find == "":
-		return nil, invalid("find", "Falta find, el texto que buscar.")
+		return nil, invalid("find", textos.ProyectoBaseBFaltaBuscar.T)
 	case len(o.Find) > MaxFind:
-		return nil, invalid("find", "Lo que se busca admite hasta %d bytes.", MaxFind)
+		return nil, invalid("find", con(textos.ProyectoBaseBBuscarLargo, MaxFind))
 	case strings.ContainsAny(o.Find, "\r\n"):
-		return nil, invalid("find", "Lo que se busca es de una sola línea.")
+		return nil, invalid("find", textos.ProyectoBaseBBuscarUnaLinea.T)
 	case !utf8.ValidString(o.Find) || strings.ContainsRune(o.Find, 0):
-		return nil, invalid("find", "Lo que se busca no es texto.")
+		return nil, invalid("find", textos.ProyectoBaseBBuscarNoTexto.T)
 	case len(o.With) > MaxWith:
-		return nil, invalid("with", "El texto nuevo admite hasta %d bytes.", MaxWith)
+		return nil, invalid("with", con(textos.ProyectoBaseBNuevoLargo, MaxWith))
 	case !utf8.ValidString(o.With) || strings.ContainsRune(o.With, 0):
-		return nil, invalid("with", "El texto nuevo no es texto.")
+		return nil, invalid("with", textos.ProyectoBaseBNuevoNoTexto.T)
 	case len(o.Files) > escritura.MaxFiles:
-		return nil, invalid("files", "Se eligen hasta %d archivos.", escritura.MaxFiles)
+		return nil, invalid("files", con(textos.ProyectoBaseBMaxArchivos, escritura.MaxFiles))
 	case o.Mode != ModeLiteral && o.Mode != ModeWildcard && o.Mode != ModeRegex:
-		return nil, invalid("mode", "mode es «wildcard», «regex» o nada (texto tal cual).")
+		return nil, invalid("mode", textos.ProyectoBaseBModo.T)
 	case o.Mode == ModeLiteral && o.Find == o.With && !o.IgnoreCase:
-		return nil, invalid("with", "El texto nuevo es el mismo que se busca: no cambiaría nada.")
+		return nil, invalid("with", textos.ProyectoBaseBMismoTexto.T)
 	}
 	r := &Rule{o: o}
 	var err error
@@ -120,7 +139,7 @@ func Compile(ctx context.Context, o Options) (*Rule, error) {
 	}
 	if o.IgnoreCase {
 		if r.re, err = regexp.Compile("(?i)" + regexp.QuoteMeta(o.Find)); err != nil {
-			return nil, invalid("find", "No se puede buscar ese texto.")
+			return nil, invalid("find", textos.ProyectoBaseBNoBuscaTexto.T)
 		}
 	}
 	if strings.TrimSpace(o.Find) != "" { // solo espacios no preselecciona nada
@@ -143,9 +162,12 @@ func (r *Rule) pattern(ctx context.Context) error {
 		var bad *codesearch.SyntaxError
 		switch {
 		case errors.As(failed, &bad):
-			return invalid("find", "%s", strings.TrimSpace(bad.Reason+" "+bad.Hint))
+			return invalid("find", func(ctx context.Context) string {
+				reason, hint := bad.Explica(ctx)
+				return strings.TrimSpace(reason + " " + hint)
+			})
 		case errors.Is(failed, codesearch.ErrEmpty):
-			return invalid("find", "Falta find, la expresión que buscar.")
+			return invalid("find", textos.ProyectoBaseBFaltaExpresion.T)
 		case failed != nil:
 			return failed
 		}
@@ -158,9 +180,9 @@ func (r *Rule) pattern(ctx context.Context) error {
 			// Con texto fijo en los dos extremos se sabe dónde empieza y dónde acaba cada coincidencia.
 			if p == "" {
 				if i == 0 || i == len(parts)-1 {
-					return invalid("find", "Con comodines, el patrón empieza y acaba con texto, no con «*».")
+					return invalid("find", textos.ProyectoBaseBExtremos.T)
 				}
-				return invalid("find", "Dos «*» seguidos no dicen nada: deja uno.")
+				return invalid("find", textos.ProyectoBaseBDosAsteriscos.T)
 			}
 			if len(strings.TrimSpace(p)) > len(strings.TrimSpace(longest)) {
 				longest = p
@@ -168,10 +190,10 @@ func (r *Rule) pattern(ctx context.Context) error {
 			parts[i] = regexp.QuoteMeta(p)
 		}
 		if groups > maxStars {
-			return invalid("find", "Caben hasta %d «*».", maxStars)
+			return invalid("find", con(textos.ProyectoBaseBMaxAsteriscos, maxStars))
 		}
 		if strings.TrimSpace(longest) == "" {
-			return invalid("find", "El patrón necesita algo más que espacios y «*».")
+			return invalid("find", textos.ProyectoBaseBSoloEspacios.T)
 		}
 		expr := strings.Join(parts, "(.*?)")
 		if o.IgnoreCase {
@@ -179,7 +201,7 @@ func (r *Rule) pattern(ctx context.Context) error {
 		}
 		// El «(?:)» delante apaga el onepass de regexp, como en codesearch.Compile.
 		if r.re, err = regexp.Compile("(?:)" + expr); err != nil {
-			return invalid("find", "No se puede buscar ese patrón.")
+			return invalid("find", textos.ProyectoBaseBNoBuscaPatron.T)
 		}
 		if r.need, err = codesearch.Compile(codesearch.Options{Pattern: longest, CaseSensitive: !o.IgnoreCase}); err != nil {
 			return err
@@ -214,10 +236,10 @@ func template(with string, groups int) ([]piece, error) {
 		case next >= '1' && next <= '9':
 			n := int(next - '0')
 			if n > groups {
-				return nil, invalid("with", "$%d no existe: el patrón tiene %d.", n, groups)
+				return nil, invalid("with", func(ctx context.Context) string { return textos.ProyectoBaseBNoExisteGrupo.T(ctx, n, groups) })
 			}
 			if refs++; refs > maxRefs {
-				return nil, invalid("with", "Caben hasta %d referencias $1…$9.", maxRefs)
+				return nil, invalid("with", con(textos.ProyectoBaseBMaxReferencias, maxRefs))
 			}
 			out = append(out, piece{text: text.String()}, piece{group: n})
 			text.Reset()
@@ -292,14 +314,14 @@ func globs(field string, in []string) ([][]string, error) {
 			continue
 		}
 		if len(out) == MaxGlobs {
-			return nil, invalid(field, "Caben hasta %d patrones de ruta.", MaxGlobs)
+			return nil, invalid(field, con(textos.ProyectoBaseBMaxGlobs, MaxGlobs))
 		}
 		if strings.HasSuffix(g, "/") {
 			g += "**"
 		}
 		parts := strings.Split(g, "/")
 		if len(g) > maxGlob || len(parts) > maxParts {
-			return nil, invalid(field, "Un patrón de ruta admite hasta %d bytes y %d carpetas.", maxGlob, maxParts)
+			return nil, invalid(field, func(ctx context.Context) string { return textos.ProyectoBaseBGlobLargo.T(ctx, maxGlob, maxParts) })
 		}
 		if len(parts) == 1 { // «*.go» es en cualquier carpeta
 			parts = []string{"**", g}
@@ -332,11 +354,11 @@ type span struct {
 	with     string
 }
 
-var errTooMany = errors.New("demasiadas coincidencias en un archivo")
+var errTooMany = errors.New("demasiadas coincidencias en un archivo") // idioma: no: interno; plan.go pone su texto
 
-var errTooBig = errors.New("el archivo quedaría demasiado grande")
+var errTooBig = errors.New("el archivo quedaría demasiado grande") // idioma: no: interno; plan.go pone su texto
 
-var errLongLine = errors.New("una línea demasiado larga para un patrón")
+var errLongLine = errors.New("una línea demasiado larga para un patrón") // idioma: no: interno; plan.go pone su texto
 
 // spans son las coincidencias de una línea, sin solaparse, de izquierda a derecha. budget es cuántas quedan por atender.
 func (r *Rule) spans(line string, budget *int) ([]span, error) {
@@ -434,7 +456,10 @@ func (r *Rule) Apply(ctx context.Context, content string, max int64) (out string
 }
 
 // Motive es el motivo cuando quien reemplaza no dice otro: una línea que cabe siempre.
-func (o Options) Motive() string {
+func (o Options) Motive() string { return o.MotiveEn(textos.ProyectoBaseBEnEspanol) }
+
+// MotiveEn es Motive en el idioma de ctx, para proponerlo en el formulario.
+func (o Options) MotiveEn(ctx context.Context) string {
 	short := func(s string) string {
 		s = strings.Join(strings.Fields(s), " ")
 		if c := []rune(s); len(c) > 60 {
@@ -442,9 +467,9 @@ func (o Options) Motive() string {
 		}
 		return s
 	}
-	m := "Reemplazar «" + short(o.Find) + "» por «" + short(o.With) + "»"
+	m := textos.ProyectoBaseBReemplazarPor.T(ctx, short(o.Find), short(o.With))
 	if o.With == "" {
-		m = "Quitar «" + short(o.Find) + "»"
+		m = textos.ProyectoBaseBQuitar.T(ctx, short(o.Find))
 	}
 	if c := []rune(m); len(c) > maxMotif {
 		m = string(c[:maxMotif])

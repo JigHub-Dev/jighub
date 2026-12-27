@@ -15,7 +15,9 @@ import (
 	"jighub/internal/audit"
 	"jighub/internal/authz"
 	"jighub/internal/aviso"
+	"jighub/internal/idioma"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 func init() { Reserved["aviso-organizacion"] = true }
@@ -39,7 +41,7 @@ func (s *Service) announce(ctx context.Context, c Caller, org store.Organization
 	if c.Actor.Token != nil {
 		act = authz.OrgAnnounce
 	} else if !c.Actor.IsHuman() {
-		return forbidden("No puedes publicar avisos.")
+		return errFijo(KindForbidden, textos.OrgBErrNoPublicarAvisos)
 	}
 	if err := s.must(ctx, c, act, res, &org.ID, "org", org.Slug); err != nil {
 		return err
@@ -54,12 +56,13 @@ func (s *Service) SetOrgNotice(ctx context.Context, c Caller, org store.Organiza
 		days = OrgAnnouncementDays
 	}
 	if days < 1 || days > MaxOrgAnnouncementDays {
-		return out, atField(invalid("El aviso dura entre 1 y %d días.", MaxOrgAnnouncementDays), badNoticeDays)
+		return out, atField(errCon1(KindInvalid, textos.OrgBErrAvisoDura, MaxOrgAnnouncementDays), badNoticeDays)
 	}
 	now := s.now()
 	out = OrgNotice{Starts: now, Ends: now.AddDate(0, 0, days)}
 	if out.Text, err = aviso.Check(text, out.Starts, out.Ends, now); err != nil {
-		return out, atField(invalid("%s", err), badNoticeText)
+		why := err
+		return out, atField(errVisto(KindInvalid, func(ctx context.Context) string { return idioma.Mensaje(ctx, why) }), badNoticeText)
 	}
 	err = s.announce(ctx, c, org, func(ctx context.Context, q *store.Queries) (err error) {
 		held, err := q.ModerationHoldsOrgPage(ctx, org.ID)
@@ -67,7 +70,7 @@ func (s *Service) SetOrgNotice(ctx context.Context, c Caller, org store.Organiza
 			return err
 		}
 		if held {
-			return conflict("Quien administra la instalación retiró los textos de esta organización: no se puede publicar un aviso. Escríbele para pedir que lo revise.")
+			return errFijo(KindConflict, textos.OrgBErrAvisoModerado)
 		}
 		if out.ID, err = q.PutOrgAnnouncement(ctx, store.PutOrgAnnouncementParams{OrgID: org.ID, Body: out.Text,
 			StartsAt: pgtype.Timestamptz{Time: out.Starts, Valid: true}, EndsAt: pgtype.Timestamptz{Time: out.Ends, Valid: true}}); err != nil {
@@ -97,7 +100,7 @@ func (s *Service) OrgNotice(ctx context.Context, c Caller, org store.Organizatio
 	}
 	err = s.tx(ctx, &org.ID, func(q *store.Queries) error {
 		if _, err := q.GetOrgMemberRole(ctx, store.GetOrgMemberRoleParams{OrgID: org.ID, UserID: c.Actor.ID}); errors.Is(err, pgx.ErrNoRows) {
-			return forbidden("El aviso de una organización es para sus miembros.")
+			return errFijo(KindForbidden, textos.OrgBErrAvisoMiembros)
 		} else if err != nil {
 			return err
 		}

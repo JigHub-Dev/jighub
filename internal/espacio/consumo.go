@@ -18,8 +18,8 @@ func (s *Service) Usage(ctx context.Context, o Owner) (tope.Consumo, bool, error
 	if err != nil || st.Limit == nil {
 		return tope.Consumo{}, false, err
 	}
-	c := tope.Counted("storage_bytes", "Espacio ocupado", max(*st.Limit, 1), st.Used(),
-		"No se libera solo: borra adjuntos, paquetes o copias de propuestas cerradas (Ajustes, Espacio).")
+	c := tope.Counted("storage_bytes", "Espacio ocupado", max(*st.Limit, 1), st.Used(), // idioma: no
+		"No se libera solo: borra adjuntos, paquetes o copias de propuestas cerradas (Ajustes → Tu trabajo → Espacio).") // idioma: no
 	c.Unit = "bytes"
 	return c, true, nil
 }

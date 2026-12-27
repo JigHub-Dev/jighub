@@ -13,10 +13,11 @@ import (
 	"jighub/internal/audit"
 	"jighub/internal/authz"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // ErrMemberDomain es el rechazo de un alta de miembro por la regla de dominios.
-var ErrMemberDomain = forbidden("Esta organización solo admite miembros con un correo de sus dominios verificados, y esa cuenta no tiene ninguno demostrado. Se añade en Ajustes, Correo.")
+var ErrMemberDomain error = errFijo(KindForbidden, textos.OrgCSoloDominios)
 
 // asMemberDomain traduce el rechazo de la base (disparador jighub_dominio) a ErrMemberDomain.
 func asMemberDomain(err error) error {
@@ -80,7 +81,7 @@ func (s *Service) SetMemberDomain(ctx context.Context, c Caller, org store.Organ
 				return err
 			}
 			if len(domains) == 0 {
-				return invalid("Verifica antes un dominio de la organización.")
+				return errFijo(KindInvalid, textos.OrgCVerificaDominio)
 			}
 		}
 		if err := q.SetOrgMemberDomainOnly(ctx, store.SetOrgMemberDomainOnlyParams{OrgID: org.ID, Activa: on, UpdatedBy: c.Actor.ID}); err != nil {

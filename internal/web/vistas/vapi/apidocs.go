@@ -6,10 +6,12 @@ import (
 	"github.com/a-h/templ"
 	"html"
 	"io"
+	"strings"
+
 	"jighub/internal/api"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 	"jighub/internal/webhooks"
-	"strings"
 )
 
 // APIDocsVM es la página de referencia de la API (/api/). Sale de la misma especificación que /api/v1/openapi.json.
@@ -46,7 +48,7 @@ func refInline(s string) templ.Component {
 }
 
 // refType es el tipo de un campo para la tabla de la referencia.
-func refType(sc *api.Schema) string {
+func refType(ctx context.Context, sc *api.Schema) string {
 	if sc == nil {
 		return ""
 	}
@@ -55,15 +57,15 @@ func refType(sc *api.Schema) string {
 	case sc.Name != "":
 		t = sc.Name
 	case sc.Kind == "array":
-		t = "array<" + refType(sc.Elem) + ">"
+		t = "array<" + refType(ctx, sc.Elem) + ">"
 	case sc.Kind == "object" && sc.Map:
-		t = "map<" + refType(sc.Elem) + ">"
+		t = "map<" + refType(ctx, sc.Elem) + ">"
 	case sc.Kind == "object":
 		t = "object"
 	case sc.Format == "date-time":
-		t = "fecha ISO 8601"
+		t = textos.ProyectoAjustesAPIFechaISO.T(ctx)
 	case sc.Kind == "any":
-		t = "cualquiera"
+		t = textos.ProyectoAjustesAPICualquiera.T(ctx)
 	default:
 		t = sc.Kind
 	}

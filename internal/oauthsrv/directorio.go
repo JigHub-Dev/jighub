@@ -6,7 +6,6 @@ package oauthsrv
 import (
 	"context"
 	"errors"
-	"strconv"
 	"strings"
 	"time"
 	"unicode"
@@ -20,8 +19,10 @@ import (
 	"jighub/internal/authz"
 	"jighub/internal/db"
 	"jighub/internal/gallery"
+	"jighub/internal/idioma"
 	"jighub/internal/md"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/tope"
 )
 
@@ -33,18 +34,25 @@ const (
 	ListingRejected = "rechazada"
 )
 
-// Category es una categoría del directorio.
-type Category struct{ Key, Label string }
+// Category es una categoría del directorio. Label va en español; Text es el nombre en los dos idiomas.
+type Category struct {
+	Key, Label string
+	Text       idioma.Texto
+}
+
+func category(key string, text idioma.Texto) Category {
+	return Category{Key: key, Label: text.En(idioma.ES), Text: text}
+}
 
 // Categories son las categorías, en el orden en que se ofrecen. Las claves están en la migración.
 var Categories = []Category{
-	{"agentes", "Agentes y bots"},
-	{"ci", "Pruebas y entrega continua"},
-	{"revision", "Revisión y calidad"},
-	{"planificacion", "Planificación"},
-	{"avisos", "Avisos y chat"},
-	{"seguridad", "Seguridad"},
-	{"otras", "Otras"},
+	category("agentes", textos.CuentasOauthCategoriaAgentes),
+	category("ci", textos.CuentasOauthCategoriaCI),
+	category("revision", textos.CuentasOauthCategoriaRevision),
+	category("planificacion", textos.CuentasOauthCategoriaPlanificacion),
+	category("avisos", textos.CuentasOauthCategoriaAvisos),
+	category("seguridad", textos.CuentasOauthCategoriaSeguridad),
+	category("otras", textos.CuentasOauthCategoriaOtras),
 }
 
 // CategoryLabel es el nombre de una categoría; vacío si no existe.
@@ -52,6 +60,16 @@ func CategoryLabel(key string) string {
 	for _, c := range Categories {
 		if c.Key == key {
 			return c.Label
+		}
+	}
+	return ""
+}
+
+// CategoryText es CategoryLabel en el idioma de ctx.
+func CategoryText(ctx context.Context, key string) string {
+	for _, c := range Categories {
+		if c.Key == key {
+			return c.Text.T(ctx)
 		}
 	}
 	return ""
@@ -233,45 +251,45 @@ func (s *Service) Listing(ctx context.Context, c accounts.Caller, appID uuid.UUI
 
 // listingText limpia un texto de la ficha: tope de caracteres, sin controles (salvo saltos de línea si multi) ni caracteres
 // que no se ven.
-func listingText(label, v string, limit int, multi bool) (string, error) {
+func listingText(label idioma.Texto, v string, limit int, multi bool) (string, error) {
 	v = strings.TrimSpace(strings.ReplaceAll(v, "\r\n", "\n"))
 	if utf8.RuneCountInString(v) > limit {
-		return v, bad(label + " admite hasta " + strconv.Itoa(limit) + " caracteres.")
+		return v, badWith(func(ctx context.Context) string { return textos.CuentasOauthCampoLargo.T(ctx, label.T(ctx), limit) })
 	}
 	for _, r := range v {
 		if unicode.IsControl(r) && !(multi && r == '\n') {
-			return v, bad(label + " lleva caracteres que no se admiten. Bórralo y escríbelo de nuevo.")
+			return v, badWith(func(ctx context.Context) string { return textos.CuentasOauthCampoNoAdmitidos.T(ctx, label.T(ctx)) })
 		}
 	}
 	if _, hidden := md.CopyableText(v); hidden {
-		return v, bad(label + " lleva caracteres que no se ven o que cambian el orden del texto. Bórralo y escríbelo de nuevo.")
+		return v, badWith(func(ctx context.Context) string { return textos.CuentasOauthCampoOcultos.T(ctx, label.T(ctx)) })
 	}
 	return v, nil
 }
 
 func validateListing(in ListingInput, appScopes []string) (ListingInput, error) {
 	var err error
-	if in.Summary, err = listingText("Qué hace, en una frase,", in.Summary, 140, false); err != nil {
+	if in.Summary, err = listingText(textos.CuentasOauthCampoResumen, in.Summary, 140, false); err != nil {
 		return in, err
 	}
-	if in.Details, err = listingText("La explicación", in.Details, 4000, true); err != nil {
+	if in.Details, err = listingText(textos.CuentasOauthCampoExplicacion, in.Details, 4000, true); err != nil {
 		return in, err
 	}
 	if CategoryLabel(in.Category) == "" {
-		return in, bad("Elige una categoría.")
+		return in, bad(textos.CuentasOauthEligeCategoria)
 	}
 	for _, f := range []struct {
-		label string
-		v     *string
-	}{{"El enlace de ayuda", &in.HelpURL}, {"El enlace de privacidad", &in.PrivacyURL}} {
+		bad idioma.Texto
+		v   *string
+	}{{textos.CuentasOauthAyudaHTTPS, &in.HelpURL}, {textos.CuentasOauthPrivacidadHTTPS, &in.PrivacyURL}} {
 		*f.v = strings.TrimSpace(*f.v)
 		if *f.v != "" && validWebURL(*f.v) != nil {
-			return in, bad(f.label + " debe ser una dirección https.")
+			return in, bad(f.bad)
 		}
 	}
 	reasons := map[string]string{}
 	for _, sc := range appScopes {
-		v, err := listingText("El motivo de un permiso", in.Reasons[sc], 200, false)
+		v, err := listingText(textos.CuentasOauthCampoMotivoPermiso, in.Reasons[sc], 200, false)
 		if err != nil {
 			return in, err
 		}
@@ -284,30 +302,38 @@ func validateListing(in ListingInput, appScopes []string) (ListingInput, error) 
 }
 
 // missingForDirectory dice qué le falta a la ficha para poder publicarse; vacío si nada.
-func missingForDirectory(c Card) string {
-	var miss []string
+func missingForDirectory(c Card) []idioma.Texto {
+	var miss []idioma.Texto
 	if utf8.RuneCountInString(c.Summary) < 10 {
-		miss = append(miss, "qué hace, en una frase")
+		miss = append(miss, textos.CuentasOauthFaltaResumen)
 	}
 	if c.Details == "" {
-		miss = append(miss, "la explicación")
+		miss = append(miss, textos.CuentasOauthFaltaExplicacion)
 	}
 	if c.HomepageURL == "" {
-		miss = append(miss, "la página de la aplicación (en sus datos)")
+		miss = append(miss, textos.CuentasOauthFaltaPagina)
 	}
 	if c.HelpURL == "" {
-		miss = append(miss, "el enlace de ayuda")
+		miss = append(miss, textos.CuentasOauthFaltaAyuda)
 	}
 	if c.PrivacyURL == "" {
-		miss = append(miss, "el enlace de privacidad")
+		miss = append(miss, textos.CuentasOauthFaltaPrivacidad)
 	}
 	for _, sc := range c.Scopes {
 		if c.Reasons[sc] == "" {
-			miss = append(miss, "por qué pide cada permiso")
+			miss = append(miss, textos.CuentasOauthFaltaMotivos)
 			break
 		}
 	}
-	return strings.Join(miss, ", ")
+	return miss
+}
+
+func joinTexts(ctx context.Context, list []idioma.Texto) string {
+	out := make([]string, len(list))
+	for i, t := range list {
+		out[i] = t.T(ctx)
+	}
+	return strings.Join(out, ", ")
 }
 
 // SaveListing guarda la ficha. Si estaba aprobada y cambia, vuelve a pedir visto bueno (lo hace la base).
@@ -329,7 +355,7 @@ func (s *Service) SaveListing(ctx context.Context, c accounts.Caller, appID uuid
 }
 
 func (s *Service) listingAudit(ctx context.Context, c accounts.Caller, action string, app store.OauthApp, extra map[string]any) audit.Event {
-	d := map[string]any{"aplicación": app.Name, "cliente": app.ClientID, "alcances": app.Scopes}
+	d := map[string]any{"aplicación": app.Name, "cliente": app.ClientID, "alcances": app.Scopes} // idioma: no
 	for k, v := range extra {
 		d[k] = v
 	}
@@ -343,10 +369,12 @@ func (s *Service) SubmitListing(ctx context.Context, c accounts.Caller, appID uu
 		return err
 	}
 	if card.Withdrawn != "" {
-		return bad("La administración retiró esta aplicación de la instalación: " + card.Withdrawn)
+		return badWith(func(ctx context.Context) string { return textos.CuentasOauthRetiradaNoPublica.T(ctx, card.Withdrawn) })
 	}
-	if miss := missingForDirectory(card); miss != "" {
-		return bad("Para publicarla falta: " + miss + ".")
+	if miss := missingForDirectory(card); len(miss) > 0 {
+		return badWith(func(ctx context.Context) string {
+			return textos.CuentasOauthParaPublicarFalta.T(ctx, joinTexts(ctx, miss))
+		})
 	}
 	return s.txDir(ctx, func(ctx context.Context, q *store.Queries) error {
 		tag, err := s.raw().Exec(ctx, `UPDATE app_listings SET status = 'pendiente', submitted_at = now() WHERE app_id = $1 AND status IN ('borrador', 'rechazada')`, appID)
@@ -354,7 +382,7 @@ func (s *Service) SubmitListing(ctx context.Context, c accounts.Caller, appID uu
 			return err
 		}
 		if tag.RowsAffected() == 0 {
-			return bad("La ficha ya está publicada o esperando revisión.")
+			return bad(textos.CuentasOauthFichaYaPublicada)
 		}
 		return audit.Write(ctx, q, s.listingAudit(ctx, c, audit.AppListingSubmitted, app, nil))
 	})
@@ -372,7 +400,7 @@ func (s *Service) UnpublishListing(ctx context.Context, c accounts.Caller, appID
 			return err
 		}
 		if tag.RowsAffected() == 0 {
-			return bad("La ficha no estaba publicada.")
+			return bad(textos.CuentasOauthFichaNoPublicada)
 		}
 		return audit.Write(ctx, q, s.listingAudit(ctx, c, audit.AppListingHidden, app, nil))
 	})
@@ -386,24 +414,24 @@ func (s *Service) AddShot(ctx context.Context, c accounts.Caller, appID uuid.UUI
 	if err != nil {
 		return err
 	}
-	alt, err = listingText("La descripción de la captura", alt, 200, false)
+	alt, err = listingText(textos.CuentasOauthCampoCaptura, alt, 200, false)
 	if err != nil {
 		return err
 	}
 	if alt == "" {
-		return bad("Describe en una frase qué se ve en la captura: la lee quien no puede verla.")
+		return bad(textos.CuentasOauthDescribeCaptura)
 	}
 	if authz.DiskFull() {
-		return bad(authz.DiskFullMessage)
+		return badCause(authz.DiskFullMessage, authz.ErrDiskFull)
 	}
 	cover, err := gallery.PrepareCover(ctx, data)
 	var upload gallery.UploadError
 	var busy *tope.MemoryError
 	switch {
 	case errors.As(err, &upload):
-		return bad(upload.Error())
+		return badCause(upload.Error(), upload)
 	case errors.As(err, &busy):
-		return bad(busy.UserMessage())
+		return badCause(busy.UserMessage(), busy)
 	case err != nil:
 		return err
 	}
@@ -422,11 +450,11 @@ func (s *Service) AddShot(ctx context.Context, c accounts.Caller, appID uuid.UUI
 			return err
 		}
 		if tag.RowsAffected() == 0 {
-			return bad("Una ficha admite " + strconv.Itoa(MaxShots) + " capturas: borra una antes de subir otra.")
+			return badWith(func(ctx context.Context) string { return textos.CuentasOauthMaximoCapturas.T(ctx, MaxShots) })
 		}
 		return nil
 	}
-	return s.keepBytes(ctx, app, int64(len(cover.Data)), "la captura", write)
+	return s.keepBytes(ctx, app, int64(len(cover.Data)), textos.CuentasOauthSinEspacioDeCaptura, write)
 }
 
 // DeleteShot borra una captura.
@@ -436,7 +464,7 @@ func (s *Service) DeleteShot(ctx context.Context, c accounts.Caller, appID, shot
 	}
 	tag, err := s.raw().Exec(ctx, `DELETE FROM app_screenshots WHERE id = $1 AND app_id = $2`, shot, appID)
 	if err == nil && tag.RowsAffected() == 0 {
-		return &accounts.Error{Kind: accounts.KindNotFound, Msg: "Esa captura no existe."}
+		return refuse(accounts.KindNotFound, textos.CuentasOauthCapturaNoExiste)
 	}
 	return err
 }
@@ -499,8 +527,6 @@ func (s *Service) ReviewQueue(ctx context.Context, c accounts.Caller) ([]Card, e
 	return out, nil
 }
 
-const errStale = "La ficha cambió o dejó de esperar revisión desde que la leíste: vuelve a mirarla."
-
 // ApproveListing publica la revisión leída de una ficha. Si cambió desde entonces, no aprueba nada.
 func (s *Service) ApproveListing(ctx context.Context, c accounts.Caller, appID uuid.UUID, revision int) error {
 	return s.review(ctx, c, appID, revision, ListingApproved, "")
@@ -508,12 +534,12 @@ func (s *Service) ApproveListing(ctx context.Context, c accounts.Caller, appID u
 
 // RejectListing devuelve la ficha a quien la presentó, con el motivo.
 func (s *Service) RejectListing(ctx context.Context, c accounts.Caller, appID uuid.UUID, revision int, note string) error {
-	note, err := listingText("El motivo", note, 1000, true)
+	note, err := listingText(textos.CuentasOauthCampoMotivo, note, 1000, true)
 	if err != nil {
 		return err
 	}
 	if note == "" {
-		return bad("Explica qué tiene que cambiar.")
+		return bad(textos.CuentasOauthExplicaCambio)
 	}
 	return s.review(ctx, c, appID, revision, ListingRejected, note)
 }
@@ -533,8 +559,10 @@ func (s *Service) review(ctx context.Context, c accounts.Caller, appID uuid.UUID
 	action := audit.AppListingRejected
 	if status == ListingApproved {
 		action = audit.AppListingApproved
-		if miss := missingForDirectory(card); miss != "" {
-			return bad("No se puede aprobar: falta " + miss + ".")
+		if miss := missingForDirectory(card); len(miss) > 0 {
+			return badWith(func(ctx context.Context) string {
+				return textos.CuentasOauthNoSePuedeAprobar.T(ctx, joinTexts(ctx, miss))
+			})
 		}
 	}
 	return s.txDir(ctx, func(ctx context.Context, q *store.Queries) error {
@@ -544,9 +572,9 @@ func (s *Service) review(ctx context.Context, c accounts.Caller, appID uuid.UUID
 			return err
 		}
 		if tag.RowsAffected() == 0 {
-			return bad(errStale)
+			return bad(textos.CuentasOauthFichaCambio)
 		}
-		return audit.Write(ctx, q, s.listingAudit(ctx, c, action, app, map[string]any{"revisión": revision, "motivo": note}))
+		return audit.Write(ctx, q, s.listingAudit(ctx, c, action, app, map[string]any{"revisión": revision, "motivo": note})) // idioma: no
 	})
 }
 
@@ -582,17 +610,17 @@ func (s *Service) Withdraw(ctx context.Context, c accounts.Caller, clientID, rea
 	if err := s.instanceAdmin(ctx, c); err != nil {
 		return err
 	}
-	reason, err := listingText("El motivo", reason, 1000, true)
+	reason, err := listingText(textos.CuentasOauthCampoMotivo, reason, 1000, true)
 	if err != nil {
 		return err
 	}
 	if reason == "" {
-		return bad("Explica por qué se retira: lo verá quien la hizo.")
+		return bad(textos.CuentasOauthExplicaRetirada)
 	}
 	var appID uuid.UUID
 	err = s.raw().QueryRow(ctx, `SELECT id FROM oauth_apps WHERE client_id = $1 AND NOT builtin`, strings.TrimSpace(clientID)).Scan(&appID)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return bad("No hay ninguna aplicación con ese identificador de cliente.")
+		return bad(textos.CuentasOauthSinAplicacionConEseID)
 	}
 	if err != nil {
 		return err
@@ -614,7 +642,7 @@ func (s *Service) Withdraw(ctx context.Context, c accounts.Caller, clientID, rea
 		if _, err := j.Exec(ctx, `UPDATE app_listings SET status = 'rechazada', review_note = $2 WHERE app_id = $1`, appID, reason); err != nil {
 			return err
 		}
-		return audit.Write(ctx, q, s.listingAudit(ctx, c, audit.AppWithdrawn, app, map[string]any{"motivo": reason, "autorizaciones": revoked}))
+		return audit.Write(ctx, q, s.listingAudit(ctx, c, audit.AppWithdrawn, app, map[string]any{"motivo": reason, "autorizaciones": revoked})) // idioma: no
 	})
 }
 
@@ -660,7 +688,7 @@ func (s *Service) Restore(ctx context.Context, c accounts.Caller, appID uuid.UUI
 			return err
 		}
 		if tag.RowsAffected() == 0 {
-			return &accounts.Error{Kind: accounts.KindNotFound, Msg: "Esa aplicación no estaba retirada."}
+			return refuse(accounts.KindNotFound, textos.CuentasOauthNoEstabaRetirada)
 		}
 		return audit.Write(ctx, q, s.listingAudit(ctx, c, audit.AppRestored, app, nil))
 	})

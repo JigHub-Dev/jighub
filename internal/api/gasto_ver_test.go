@@ -97,6 +97,33 @@ func TestGastoDeTokensSoloMiembros(t *testing.T) {
 	if _, obj, _ = f.send("GET", url+"?days=7", miembro, ""); obj["yield"].(map[string]any)["total"].(map[string]any)["other_change_tokens"] != float64(10) {
 		t.Fatalf("miembro, cuánto rinde: %v", obj["yield"])
 	}
+	// Lo que sigue en pie es de los miembros, y quien declaró gasto sale aunque no haya entrado nada.
+	_, obj, _ = f.send("GET", url+"?days=7", miembro, "")
+	enPie := obj["standing"].(map[string]any)["agents"].([]any)
+	if len(enPie) != 1 || enPie[0].(map[string]any)["account"] != f.bot.Handle || enPie[0].(map[string]any)["declared_tokens"] != float64(10) {
+		t.Fatalf("miembro, en pie: %v", enPie)
+	}
+	if _, obj, _ := f.send("GET", url+"?days=7", ajeno, ""); obj["standing"] != nil {
+		t.Fatalf("no miembro no ve lo que sigue en pie: %v", obj["standing"])
+	}
+	// Un land suyo de hace 40 días, revertido diez después: a los 7 estaba, a los 30 no.
+	for _, q := range []string{
+		`INSERT INTO trunk_index (project_id, tx, parent, kind, of_tx, agent, motive, task, folder, files, has_notes, landed_at) VALUES ($1, 1, 0, 'land', NULL, 'bot', 'm', 't', 'c', 1, false, now() - interval '40 days')`,
+		`INSERT INTO trunk_index (project_id, tx, parent, kind, of_tx, agent, motive, task, folder, files, has_notes, landed_at) VALUES ($1, 2, 1, 'revert', 1, 'bot', 'm', 't', 'c', 1, false, now() - interval '30 days')`,
+	} {
+		if _, err := f.pool.Exec(ctx, q, f.pub.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := f.pool.Exec(ctx, `INSERT INTO change_authorship (project_id, tx, author_id, source) VALUES ($1, 1, $2, 'token')`, f.pub.ID, f.bot.ID); err != nil {
+		t.Fatal(err)
+	}
+	_, obj, _ = f.send("GET", url+"?days=7", miembro, "")
+	uno := obj["standing"].(map[string]any)["agents"].([]any)[0].(map[string]any)
+	a7, a30 := uno["after_7_days"].(map[string]any), uno["after_30_days"].(map[string]any)
+	if uno["changes"] != float64(1) || a7["standing"] != float64(1) || a30["measured"] != float64(1) || a30["standing"] != float64(0) || a30["few_data"] != true {
+		t.Fatalf("miembro, en pie con un cambio: %v", uno)
+	}
 	if code, obj, _ := f.send("GET", presu, miembro, ""); code != 200 || len(obj["data"].([]any)) != 1 {
 		t.Fatalf("miembro, presupuesto: %d %v", code, obj)
 	}

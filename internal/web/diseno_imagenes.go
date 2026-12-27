@@ -10,7 +10,6 @@ import (
 	"image/jpeg"
 	"image/png"
 	"slices"
-	"strconv"
 	"sync"
 	"time"
 
@@ -18,9 +17,11 @@ import (
 
 	"jighub/internal/diseno"
 	"jighub/internal/espacio"
+	"jighub/internal/idioma"
 	"jighub/internal/imaging"
 	"jighub/internal/quota"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 )
 
@@ -35,8 +36,8 @@ const (
 )
 
 var (
-	errDesignImageFormat = errors.New("solo JPG y PNG")
-	errDesignImageSize   = errors.New("pasa de 2 MB o, ya reducida, de 1 MB")
+	errDesignImageFormat = idioma.NuevoError(textos.ComunidadPortalDisenoSoloJPG)
+	errDesignImageSize   = idioma.NuevoError(textos.ComunidadPortalDisenoPesa)
 )
 
 // Traer imágenes ocupa huecos del proxy, que son de todos: cada cuenta tiene una descarga a la vez y diez por minuto.
@@ -101,10 +102,12 @@ func (s *Server) downloadDesignImages(ctx context.Context, by, owner uuid.UUID, 
 		if have[src] {
 			continue
 		}
-		fail := func(why string) { failed = append(failed, "La imagen "+clip(src, 60)+": "+why) }
+		fail := func(why string) {
+			failed = append(failed, textos.ComunidadPortalDisenoImagen.T(ctx, clip(src, 60), why))
+		}
 		// El diseño solo enseña copias guardadas, y el proxy no llega a la propia máquina.
 		if _, own := s.img.Own(src); own {
-			fail("las imágenes de este mismo sitio no se copian al diseño")
+			fail(textos.ComunidadPortalDisenoMismoSitio.T(ctx))
 			continue
 		}
 		if busy || !designFetches.allow(by.String()) {
@@ -113,15 +116,15 @@ func (s *Server) downloadDesignImages(ctx context.Context, by, owner uuid.UUID, 
 		}
 		data, _, err := s.img.Fetch(ctx, by.String(), src) // el tope de descargas es por cuenta
 		if err != nil {
-			fail("no se pudo traer")
+			fail(textos.ComunidadPortalDisenoNoTraida.T(ctx))
 			continue
 		}
 		out, ctype, err := recodeDesignImage(ctx, data)
 		switch {
 		case err != nil:
-			fail(imageError(err).Error())
+			fail(idioma.Mensaje(ctx, imageError(err)))
 		case total+add+int64(len(out)) > maxDesignTotal:
-			fail("no cabe: las imágenes de un diseño suman como mucho 8 MB")
+			fail(textos.ComunidadPortalDisenoNoCabe.T(ctx))
 		default:
 			sum := sha256.Sum256(append(owner[:], out...))
 			fresh = append(fresh, freshImage{hash: hex.EncodeToString(sum[:16]), Src: src, ctype: ctype, Data: out})
@@ -129,7 +132,7 @@ func (s *Server) downloadDesignImages(ctx context.Context, by, owner uuid.UUID, 
 		}
 	}
 	if waiting > 0 { // un solo aviso: van en la cookie de la respuesta
-		failed = append([]string{"Imágenes que quedan para después: " + strconv.Itoa(waiting) + " (una descarga a la vez y diez por minuto); guarda otra vez en un minuto"}, failed...)
+		failed = append([]string{textos.ComunidadPortalDisenoDespues.T(ctx, idioma.Numero(ctx, waiting))}, failed...)
 	}
 	return fresh, add, failed
 }
@@ -180,10 +183,10 @@ func (s *Server) storeDesignImages(ctx context.Context, owner func(context.Conte
 	_, err = s.space.Balance(ctx, o, add, put)
 	var full *quota.Exceeded
 	if errors.As(err, &full) && full.Installation {
-		return errString("No se guardó: " + full.Error() + ".")
+		return errString(textos.ComunidadPortalDisenoNoGuardado.T(ctx, idioma.Mensaje(ctx, full)))
 	}
 	if errors.As(err, &full) {
-		return errString("No queda espacio para las imágenes del diseño. Libera sitio en Ajustes → Espacio.")
+		return errString(textos.ComunidadPortalDisenoSinEspacio.T(ctx))
 	}
 	return err
 }

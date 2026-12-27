@@ -2,12 +2,12 @@ package web
 
 import (
 	"context"
-	"fmt"
 	"net/http"
 	"strings"
 
 	"jighub/internal/review"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 	"jighub/internal/web/vistas/vcodigo"
 )
@@ -100,12 +100,12 @@ func (s *Server) decorateTrunk(ctx context.Context, ref vbase.ProjectRef, st vba
 		switch r.State.Kind {
 		case "reversion":
 			if r.RevertOf != 0 {
-				r.Chain = fmt.Sprintf("@%d revierte @%d", r.Tx, r.RevertOf)
+				r.Chain = textos.EnjambreAccesoTroncoRevierte.T(ctx, r.Tx, r.RevertOf)
 			}
 		case "revertido":
-			r.Chain = fmt.Sprintf("@%d → revertido por @%d", r.Tx, st.Reverts[r.Tx])
+			r.Chain = textos.EnjambreAccesoTroncoRevertido.T(ctx, r.Tx, st.Reverts[r.Tx])
 			if fix := s.fixOf(ctx, ref.Project, r.Tx); fix != 0 {
-				r.Chain += fmt.Sprintf(" → arreglado por @%d", fix)
+				r.Chain += textos.EnjambreAccesoTroncoArreglado.T(ctx, fix)
 			}
 		}
 		if cover != 0 && r.Tx > cover && (r.State.Kind == "sin-probar" || r.State.Kind == "en-rojo") && !seenPending {

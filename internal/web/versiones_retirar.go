@@ -10,14 +10,15 @@ import (
 	"jighub/internal/authz"
 	"jighub/internal/releases"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 )
 
 func init() {
-	flashTexts["version-retirada"] = [2]string{"ok", "Versión retirada: se sigue pudiendo bajar, con su aviso, y ya no es la última."}
-	flashTexts["version-restaurada"] = [2]string{"ok", "La versión vuelve a ofrecerse."}
-	vbase.AuditLabels["release.withdraw"] = "Retiró una versión publicada"
-	vbase.AuditLabels["release.restore"] = "Volvió a ofrecer una versión retirada"
+	avisoDeIssues("version-retirada", "ok", textos.EntregaCVerAvisoRetirada)
+	avisoDeIssues("version-restaurada", "ok", textos.EntregaCVerAvisoRestaurada)
+	vbase.AuditText("release.withdraw", textos.EntregaCVerAudRetiro)
+	vbase.AuditText("release.restore", textos.EntregaCVerAudRestauro)
 }
 
 // relWithdraw retira o restaura (`POST /{org}/{proj}/versiones/{tag}/retirar`).
@@ -37,14 +38,14 @@ func (s *Server) relWithdraw(w http.ResponseWriter, r *http.Request, ref vbase.P
 		if releases.IsForbidden(err) {
 			status = http.StatusForbidden
 		}
-		s.relRender(w, r, ref, &u, err.Error(), status)
+		s.relRender(w, r, ref, &u, textos.EntregaAMensaje(ctx, err), status)
 		return
 	case errors.Is(err, releases.ErrNotFound):
 		s.notFound(w, r)
 		return
 	case err != nil:
 		s.logErr(r, err)
-		s.fail(w, r, http.StatusInternalServerError, "No se guardó", "No pudimos cambiar la versión.")
+		s.fail(w, r, http.StatusInternalServerError, textos.EntregaCVerNoSeGuardo.T(ctx), textos.EntregaCVerNoCambiamos.T(ctx))
 		return
 	}
 	action, flash := "release.withdraw", "version-retirada"

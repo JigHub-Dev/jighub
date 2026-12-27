@@ -103,7 +103,7 @@ func TestAvisoNoCambiaLoQueYaSeVe(t *testing.T) {
 func TestAvisoAUnaPantallaConSesionVuelveConElAncla(t *testing.T) {
 	e := newEnv(t)
 	e.login(t)
-	r := httptest.NewRequest(http.MethodGet, origin+"/preguntas?de_aviso=p-abc", nil)
+	r := httptest.NewRequest(http.MethodGet, origin+"/avisos?de_aviso=p-abc", nil)
 	r.Header.Set("Accept", "text/html")
 	w := httptest.NewRecorder()
 	e.h.ServeHTTP(w, r)
@@ -114,7 +114,7 @@ func TestAvisoAUnaPantallaConSesionVuelveConElAncla(t *testing.T) {
 		if c.Name != "jighub_volver" {
 			continue
 		}
-		if to, err := base64.RawURLEncoding.DecodeString(c.Value); err != nil || string(to) != "/preguntas#p-abc" {
+		if to, err := base64.RawURLEncoding.DecodeString(c.Value); err != nil || string(to) != "/avisos#p-abc" {
 			t.Errorf("recordó %q (%v)", to, err)
 		}
 		return

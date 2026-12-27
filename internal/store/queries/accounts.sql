@@ -358,7 +358,7 @@ SELECT p.id, o.slug AS org_slug FROM projects p JOIN organizations o ON o.id = p
 SELECT * FROM projects WHERE visibility = 'public' ORDER BY name;
 
 -- Las tres de abajo son ListProjectsVisibleTo, ListPublicProjects y ListAllProjects de a tandas, en orden de organización y
--- proyecto: quien cambie una condición de visibilidad la cambia en las tres (también en ListProjectsVisibleAmong).
+-- proyecto: quien cambie una condición de visibilidad la cambia en las tres (también en ListProjectsVisibleAmong y en ListProjectsVisibleWithActivity, de perfiles.sql).
 
 -- name: PageProjectsVisibleTo :many
 SELECT p.* FROM projects p JOIN organizations o ON o.id = p.org_id

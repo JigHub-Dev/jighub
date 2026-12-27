@@ -56,6 +56,17 @@ UPDATE issues SET locked = $3, lock_reason = $4, updated_at = now() WHERE projec
 -- name: TouchIssue :exec
 UPDATE issues SET updated_at = now() WHERE project_id = $1 AND number = $2;
 
+-- Los issues cuyo título o algún comentario a la vista contiene el texto, o que tienen ese número: una sola vez por búsqueda,
+-- para la lista y la cuenta. `text` llega escapado para LIKE. issue_search (migración 20261251000150) tiene en minúsculas, en
+-- una fila cada uno, el título y los comentarios que no están eliminados, pendientes ni ocultos.
+-- name: IssuesMatchingText :many
+SELECT s.issue_id FROM issue_search s
+WHERE s.project_id = ANY(sqlc.arg(project_ids)::uuid[]) AND s.doc LIKE '%' || lower(sqlc.arg(text)::text) || '%'
+UNION
+SELECT i.id FROM issues i
+WHERE i.project_id = ANY(sqlc.arg(project_ids)::uuid[])
+  AND i.number = CASE WHEN ltrim(sqlc.arg(text)::text, '#') ~ '^[1-9][0-9]{0,9}$' THEN ltrim(sqlc.arg(text)::text, '#')::bigint END;
+
 -- `subject_key = (SELECT i.number::text)` y no `= i.number::text`: la conversión de entero a texto no es «leakproof», y en una tabla
 -- con RLS eso impide usar la clave del índice (project_id, subject_kind, subject_key): se recorrían todos los comentarios del
 -- proyecto por cada fila. Envuelta en una subconsulta llega como parámetro y el índice la usa.
@@ -122,11 +133,10 @@ FROM (
     AND (sqlc.arg(mentioned_user)::uuid = '00000000-0000-0000-0000-000000000000'::uuid OR (i.project_id, i.number::text) IN (
           SELECT n.project_id, n.subject_key FROM conv_notices n WHERE n.recipient_user_id = sqlc.arg(mentioned_user)::uuid
             AND n.kind = 'mention' AND n.subject_kind = 'issue'))
-    AND (sqlc.arg(text)::text = '' OR i.title ILIKE '%' || sqlc.arg(text) || '%'
-         OR EXISTS (SELECT 1 FROM conv_comments c WHERE c.project_id = i.project_id AND c.subject_kind = 'issue' AND c.subject_key = (SELECT i.number::text)
-                    AND c.deleted_at IS NULL AND c.pending_by IS NULL AND c.body ILIKE '%' || sqlc.arg(text) || '%'
-                    AND NOT EXISTS (SELECT 1 FROM conv_moderation h WHERE h.comment_id = c.id AND h.kind = 'hidden'))
-         OR i.number::text = ltrim(sqlc.arg(text), '#'))
+    -- La búsqueda por texto llega resuelta (IssuesMatchingText): nulo, sin texto. Con pocas coincidencias `= ANY` va por el
+    -- índice; con muchas, el IN las pone en una tabla hash también en un plan genérico, donde `= ANY` las recorrería por fila.
+    AND (sqlc.arg(text_matches)::uuid[] IS NULL OR CASE WHEN cardinality(sqlc.arg(text_matches)::uuid[]) <= 1000
+         THEN i.id = ANY(sqlc.arg(text_matches)::uuid[]) ELSE i.id IN (SELECT unnest(sqlc.arg(text_matches)::uuid[])) END)
     AND (sqlc.arg(parent)::integer = 0 OR EXISTS (SELECT 1 FROM issue_parents ip JOIN issues pp ON pp.id = ip.parent_id WHERE ip.child_id = i.id AND pp.number = sqlc.arg(parent)))
     AND (sqlc.arg(children)::text = '' OR (sqlc.arg(children) <> 'hechos' AND (sqlc.arg(children) = '*') = (EXISTS (SELECT 1 FROM issue_parents ip WHERE ip.parent_id = i.id)
             OR EXISTS (SELECT 1 FROM issue_cross_links kx JOIN issues kc ON kc.id = kx.to_id WHERE kx.kind = 'parent' AND kx.from_id = i.id AND kc.project_id = ANY(sqlc.arg(cross_readable)::uuid[]))))
@@ -251,11 +261,8 @@ WHERE i.project_id = ANY(sqlc.arg(project_ids)::uuid[])
   AND (sqlc.arg(mentioned_user)::uuid = '00000000-0000-0000-0000-000000000000'::uuid OR (i.project_id, i.number::text) IN (
         SELECT n.project_id, n.subject_key FROM conv_notices n WHERE n.recipient_user_id = sqlc.arg(mentioned_user)::uuid
           AND n.kind = 'mention' AND n.subject_kind = 'issue'))
-  AND (sqlc.arg(text)::text = '' OR i.title ILIKE '%' || sqlc.arg(text) || '%'
-       OR EXISTS (SELECT 1 FROM conv_comments c WHERE c.project_id = i.project_id AND c.subject_kind = 'issue' AND c.subject_key = (SELECT i.number::text)
-                  AND c.deleted_at IS NULL AND c.pending_by IS NULL AND c.body ILIKE '%' || sqlc.arg(text) || '%'
-                  AND NOT EXISTS (SELECT 1 FROM conv_moderation h WHERE h.comment_id = c.id AND h.kind = 'hidden'))
-       OR i.number::text = ltrim(sqlc.arg(text), '#'))
+  AND (sqlc.arg(text_matches)::uuid[] IS NULL OR CASE WHEN cardinality(sqlc.arg(text_matches)::uuid[]) <= 1000
+       THEN i.id = ANY(sqlc.arg(text_matches)::uuid[]) ELSE i.id IN (SELECT unnest(sqlc.arg(text_matches)::uuid[])) END)
   AND (sqlc.arg(parent)::integer = 0 OR EXISTS (SELECT 1 FROM issue_parents ip JOIN issues pp ON pp.id = ip.parent_id WHERE ip.child_id = i.id AND pp.number = sqlc.arg(parent)))
   AND (sqlc.arg(children)::text = '' OR (sqlc.arg(children) <> 'hechos' AND (sqlc.arg(children) = '*') = (EXISTS (SELECT 1 FROM issue_parents ip WHERE ip.parent_id = i.id)
           OR EXISTS (SELECT 1 FROM issue_cross_links kx JOIN issues kc ON kc.id = kx.to_id WHERE kx.kind = 'parent' AND kx.from_id = i.id AND kc.project_id = ANY(sqlc.arg(cross_readable)::uuid[]))))
@@ -363,6 +370,10 @@ SELECT m.*,
   (SELECT count(*) FROM issues i WHERE i.milestone_id = m.id AND i.state = 'open' AND i.estimate IS NULL)::bigint AS unestimated_open
 FROM milestones m WHERE m.project_id = $1 ORDER BY (m.state = 'closed'), m.due_on NULLS LAST, m.created_at;
 
+-- Los hitos para un desplegable: sin contar sus issues.
+-- name: ListMilestoneNames :many
+SELECT id, title, state FROM milestones WHERE project_id = $1 ORDER BY (state = 'closed'), due_on NULLS LAST, created_at;
+
 -- ---- enlace con los lands de jig ----
 
 -- name: GetIssueScanState :one
@@ -371,6 +382,18 @@ SELECT scanned_tx FROM issue_scan_state WHERE project_id = $1;
 -- name: SetIssueScanState :exec
 INSERT INTO issue_scan_state (project_id, scanned_tx) VALUES ($1, $2)
 ON CONFLICT (project_id) DO UPDATE SET scanned_tx = EXCLUDED.scanned_tx;
+
+-- Los @N apartados porque no se dejaron leer, el que lleva más sin mirarse primero.
+-- name: ListUnreadIssueScan :one
+SELECT unread FROM issue_scan_state WHERE project_id = $1;
+
+-- Aparta el @N, o lo manda al final si ya estaba.
+-- name: DeferIssueScan :exec
+UPDATE issue_scan_state SET unread = array_append(array_remove(unread, sqlc.arg(tx)::bigint), sqlc.arg(tx)::bigint)
+WHERE project_id = sqlc.arg(project_id);
+
+-- name: DoneIssueScan :exec
+UPDATE issue_scan_state SET unread = array_remove(unread, sqlc.arg(tx)::bigint) WHERE project_id = sqlc.arg(project_id);
 
 -- `project_id` es el proyecto del land; `issue_project_id`, el del issue (el mismo, salvo en `fixes otro#12`).
 

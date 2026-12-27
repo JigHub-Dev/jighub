@@ -24,7 +24,7 @@ import (
 // Misma única excepción que las otras políticas: OrgSecurity (ver fuerte.go).
 
 // SessionTooOldReason es la razón de un rechazo por sesión pasada.
-const SessionTooOldReason = "la organización pide confirmar quién eres: tu sesión supera la duración que admite"
+const SessionTooOldReason = "la organización pide confirmar quién eres: tu sesión supera la duración que admite" // idioma: no, se compara; en la web, textos.OrgCRazonSesionVieja
 
 // SessionTooOld dice si el límite de la organización deja fuera a quien actúa con la sesión de la petición.
 func (a *Authorizer) SessionTooOld(ctx context.Context, actor Actor, org uuid.UUID) (bool, error) {

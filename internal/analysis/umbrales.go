@@ -7,7 +7,6 @@ package analysis
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -16,7 +15,9 @@ import (
 
 	"jighub/internal/audit"
 	"jighub/internal/authz"
+	"jighub/internal/idioma"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // Clases de umbral.
@@ -36,9 +37,9 @@ const (
 )
 
 var (
-	ErrThreshold = errors.New("un umbral es de «findings» con nivel error, warning o note, o de «coverage» con un mínimo de 1 a 100")
+	ErrThreshold = idioma.NuevoError(textos.CodigoAnalisisUmbralInvalido)
 	// ErrThresholdLimit es pasar de los que caben.
-	ErrThresholdLimit = fmt.Errorf("un proyecto tiene como mucho %d umbrales: quita alguno", MaxThresholds)
+	ErrThresholdLimit = idioma.NuevoError(textos.CodigoAnalisisUmbralesTope(MaxThresholds))
 )
 
 // Threshold es un umbral del proyecto. Hay uno por clase y herramienta.
@@ -62,19 +63,26 @@ type ThresholdResult struct {
 // gravedad de seguridad (sarif.go).
 var findingRank = map[string]int16{"error": 1, "warning": 2, "note": 3}
 
-var levelWords = map[string]string{"error": "error", "warning": "aviso", "note": "nota"}
+var levelWords = map[string]idioma.Texto{"error": textos.CodigoAnalisisNivelError, "warning": textos.CodigoAnalisisNivelAviso, "note": textos.CodigoAnalisisNivelNota}
 
-// Name es el umbral en palabras.
-func (t Threshold) Name() string {
-	out := "Cobertura de lo cambiado de al menos " + fmt.Sprint(t.Min) + " %"
+// Name es el umbral en palabras, en español: la API y los registros.
+func (t Threshold) Name() string { return t.Label(spanish()) }
+
+// Label es el umbral en palabras, en el idioma de ctx.
+func (t Threshold) Label(ctx context.Context) string {
+	out := textos.CodigoAnalisisCobAlMenos.T(ctx, fmt.Sprint(t.Min))
 	if t.Kind == ThresholdFindings {
-		out = "Sin resultados nuevos de nivel " + levelWords[t.Level]
+		level := ""
+		if word, ok := levelWords[t.Level]; ok {
+			level = word.T(ctx)
+		}
+		out = textos.CodigoAnalisisSinDeNivel.T(ctx, level)
 		if t.Level != "error" {
-			out += " o peor"
+			out += textos.CodigoAnalisisOPeor.T(ctx)
 		}
 	}
 	if t.Tool != "" {
-		out += " («" + t.Tool + "»)"
+		out += textos.CodigoAnalisisDeHerr.T(ctx, t.Tool)
 	}
 	return out
 }
@@ -118,13 +126,20 @@ func thresholdsOf(ctx context.Context, q store.Querier, project uuid.UUID) ([]Th
 // thresholdRefusal es por qué un agente no puede dejar next donde había old (found): lo que bloquea lo decide una persona, y un
 // agente no relaja nada. "" si puede.
 func thresholdRefusal(old Threshold, found bool, next Threshold) string {
-	switch {
-	case next.Blocks || found && old.Blocks:
-		return "Un umbral que bloquea la unión lo pone, cambia o quita una persona que mantenga el proyecto. No se cambió nada."
-	case found && (next.Min < old.Min || findingRank[next.Level] < findingRank[old.Level] || old.Trunk && !next.Trunk):
-		return "Un agente puede endurecer un umbral, nunca relajarlo: eso lo hace una persona que mantenga el proyecto. No se cambió nada."
+	if why, refused := refusalText(old, found, next); refused {
+		return why.En(idioma.ES)
 	}
 	return ""
+}
+
+func refusalText(old Threshold, found bool, next Threshold) (idioma.Texto, bool) {
+	switch {
+	case next.Blocks || found && old.Blocks:
+		return textos.CodigoAnalisisUmbralBloquea, true
+	case found && (next.Min < old.Min || findingRank[next.Level] < findingRank[old.Level] || old.Trunk && !next.Trunk):
+		return textos.CodigoAnalisisUmbralRelaja, true
+	}
+	return idioma.Texto{}, false
 }
 
 func sameSlot(a, b Threshold) bool { return a.Kind == b.Kind && a.Tool == b.Tool }
@@ -150,8 +165,8 @@ func (s *Service) SaveThreshold(ctx context.Context, p store.Project, in Thresho
 			old = list[i]
 		}
 		if by.Kind == "agent" {
-			if why := thresholdRefusal(old, i >= 0, t); why != "" {
-				return &AgentError{Msg: why}
+			if why, refused := refusalText(old, i >= 0, t); refused {
+				return agentError(why.T)
 			}
 		}
 		if i < 0 && len(list) >= MaxThresholds {
@@ -165,7 +180,7 @@ func (s *Service) SaveThreshold(ctx context.Context, p store.Project, in Thresho
 // RemoveThreshold quita el umbral de esa clase y herramienta. Es relajar: un agente no.
 func (s *Service) RemoveThreshold(ctx context.Context, p store.Project, kind, tool string, by authz.Actor, ip string) error {
 	if by.Kind == "agent" {
-		return &AgentError{Msg: "Quitar un umbral es relajar lo que el proyecto pide: lo hace una persona que lo mantenga. No se cambió nada."}
+		return agentError(textos.CodigoAnalisisUmbralQuitar.T)
 	}
 	detail := map[string]any{"umbral": kind, "herramienta": tool, "quitado": true}
 	return s.triaged(ctx, p, by, s.change(ctx, p, by, ip, audit.AnalysisSettings, detail, func(q *store.Queries, _ map[string]any) error {
@@ -219,7 +234,7 @@ func (s *Service) CheckProposal(ctx context.Context, project, proposal uuid.UUID
 			}
 		}
 		if len(mine) == 0 {
-			out = append(out, ThresholdResult{t, ThresholdPending, fmt.Sprintf("La versión %d no tiene ese informe: hay que enviarlo.", rev)})
+			out = append(out, ThresholdResult{t, ThresholdPending, textos.CodigoAnalisisSinInforme.T(spanish(), rev)})
 			continue
 		}
 		if t.Kind == ThresholdCoverage {
@@ -254,28 +269,28 @@ func newAtLevel(r ProposalReport, known map[string]bool, maxRank int16) (n int, 
 }
 
 func judgeNew(t Threshold, count int, full bool) ThresholdResult {
-	word := levelWords[t.Level]
+	word := levelWords[t.Level].En(idioma.ES)
 	switch {
 	case count == 1:
-		return ThresholdResult{t, ThresholdFail, "Hay 1 resultado nuevo de nivel " + word + " o peor."}
+		return ThresholdResult{t, ThresholdFail, textos.CodigoAnalisisHayUno.T(spanish(), word)}
 	case count > 1:
-		return ThresholdResult{t, ThresholdFail, fmt.Sprintf("Hay %d resultados nuevos de nivel %s o peor.", count, word)}
+		return ThresholdResult{t, ThresholdFail, textos.CodigoAnalisisHayVarios.T(spanish(), count, word)}
 	case full:
-		return ThresholdResult{t, ThresholdPending, "El informe no cupo entero: no se puede dar por bueno."}
+		return ThresholdResult{t, ThresholdPending, textos.CodigoAnalisisNoCupo.En(idioma.ES)}
 	}
-	return ThresholdResult{t, ThresholdPass, "Ninguno nuevo."}
+	return ThresholdResult{t, ThresholdPass, textos.CodigoAnalisisNingunoNue.En(idioma.ES)}
 }
 
 // judgeChanged suma lo cubierto de las líneas cambiadas entre varios informes: una línea que cubre alguno está cubierta.
 func judgeChanged(t Threshold, reports []ProposalReport) ThresholdResult {
 	covered, total, measured := changedCoverage(reports)
 	if !measured {
-		return ThresholdResult{t, ThresholdPending, "La cobertura se envió sin las líneas cambiadas: hay que enviarla otra vez."}
+		return ThresholdResult{t, ThresholdPending, textos.CodigoAnalisisSinCambiada.En(idioma.ES)}
 	}
 	if total == 0 {
-		return ThresholdResult{t, ThresholdPass, "El informe no mide ninguna de las líneas cambiadas."}
+		return ThresholdResult{t, ThresholdPass, textos.CodigoAnalisisNoMide.En(idioma.ES)}
 	}
-	detail := fmt.Sprintf("Cubiertas %d de %d líneas cambiadas (%d %%); se pide %d %%.", covered, total, covered*100/total, t.Min)
+	detail := textos.CodigoAnalisisCubiertas.T(spanish(), covered, total, covered*100/total) + textos.CodigoAnalisisSePide.T(spanish(), t.Min)
 	if covered*100 < int64(t.Min)*total {
 		return ThresholdResult{t, ThresholdFail, detail}
 	}
@@ -339,14 +354,52 @@ func overlap(a, b [][2]int32) int64 {
 	return n
 }
 
-// Holds es por qué un umbral que bloquea no deja unir; "" si todos los que bloquean se cumplen.
-func Holds(results []ThresholdResult) string {
+// Holds es por qué un umbral que bloquea no deja unir; "" si todos los que bloquean se cumplen. En español.
+func Holds(results []ThresholdResult) string { return HoldsIn(spanish(), results) }
+
+// HoldsIn es Holds en el idioma de ctx.
+func HoldsIn(ctx context.Context, results []ThresholdResult) string {
 	for _, r := range results {
 		if r.Blocks && r.State != ThresholdPass {
-			return "No se cumple «" + r.Name() + "»: " + r.Detail
+			return textos.CodigoAnalisisNoSeCumple.T(ctx, r.Label(ctx), r.DetailText(ctx))
 		}
 	}
 	return ""
+}
+
+// DetailText es Detail en el idioma de ctx. Detail va en español (la API), así que sus cifras se vuelven a leer de él.
+func (r ThresholdResult) DetailText(ctx context.Context) string {
+	for _, fixed := range []idioma.Texto{textos.CodigoAnalisisNoCupo, textos.CodigoAnalisisNingunoNue, textos.CodigoAnalisisSinCambiada, textos.CodigoAnalisisNoMide} {
+		if r.Detail == fixed.En(idioma.ES) {
+			return fixed.T(ctx)
+		}
+	}
+	var (
+		rev, count, asked     int
+		covered, total, share int64
+		word                  string
+	)
+	level := func() string {
+		for _, l := range levelWords {
+			if l.En(idioma.ES) == word {
+				return l.T(ctx)
+			}
+		}
+		return word
+	}
+	if _, err := fmt.Sscanf(r.Detail, textos.CodigoAnalisisESSinInforme, &rev); err == nil {
+		return textos.CodigoAnalisisSinInforme.T(ctx, rev)
+	}
+	if _, err := fmt.Sscanf(r.Detail, textos.CodigoAnalisisESHayUno, &word); err == nil {
+		return textos.CodigoAnalisisHayUno.T(ctx, level())
+	}
+	if _, err := fmt.Sscanf(r.Detail, textos.CodigoAnalisisESHayVarios, &count, &word); err == nil {
+		return textos.CodigoAnalisisHayVarios.T(ctx, count, level())
+	}
+	if _, err := fmt.Sscanf(r.Detail, textos.CodigoAnalisisESCubiertas+textos.CodigoAnalisisESSePide, &covered, &total, &share, &asked); err == nil {
+		return textos.CodigoAnalisisCubiertas.T(ctx, covered, total, share) + textos.CodigoAnalisisSePide.T(ctx, asked)
+	}
+	return r.Detail
 }
 
 // Failing cuenta los umbrales que la versión no cumple, bloqueen o no (sin los que esperan su informe).

@@ -11,8 +11,11 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"jighub/internal/conv"
+	"jighub/internal/db"
+	"jighub/internal/idioma"
 	"jighub/internal/md"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // Trasladar una discusión a otro proyecto de la misma organización. Sigue el camino de los issues (transfer.go): en el destino
@@ -24,15 +27,15 @@ import (
 
 // Errores del traslado de una discusión.
 var (
-	ErrDiscussionNotFound = errors.New("no existe esa discusión")
-	ErrDiscussionSame     = errors.New("elige otro proyecto: la discusión ya está en ese")
-	ErrDiscussionProject  = errors.New("ese proyecto no existe en la organización, está archivado o tiene las discusiones apagadas")
-	ErrDiscussionMoved    = errors.New("esa discusión ya se trasladó a otro proyecto")
-	ErrDiscussionHidden   = errors.New("una discusión oculta no se traslada: quien modera tiene que mostrarla antes")
-	ErrDiscussionReported = errors.New("hay un reporte abierto sobre la discusión o una de sus respuestas: resuélvelo antes de trasladarla")
-	ErrDiscussionCategory = errors.New("el destino no tiene una categoría que valga: di cuál (con respuesta aceptada, una de preguntas; una de encuestas pide opciones para votar)")
-	ErrDiscussionWider    = errors.New("el destino lo lee más gente que el origen: confirma que quieres enseñarle todo lo escrito")
-	ErrDiscussionChanged  = errors.New("la discusión cambió mientras se trasladaba: inténtalo otra vez")
+	ErrDiscussionNotFound = idioma.NuevoError(textos.IssuesDConvTrasNoExiste)
+	ErrDiscussionSame     = idioma.NuevoError(textos.IssuesDConvTrasMismo)
+	ErrDiscussionProject  = idioma.NuevoError(textos.IssuesDConvTrasProyecto)
+	ErrDiscussionMoved    = idioma.NuevoError(textos.IssuesDConvTrasYa)
+	ErrDiscussionHidden   = idioma.NuevoError(textos.IssuesDConvTrasOculta)
+	ErrDiscussionReported = idioma.NuevoError(textos.IssuesDConvTrasReportada)
+	ErrDiscussionCategory = idioma.NuevoError(textos.IssuesDConvTrasCategoria)
+	ErrDiscussionWider    = idioma.NuevoError(textos.IssuesDConvTrasMasGente)
+	ErrDiscussionChanged  = idioma.NuevoError(textos.IssuesDConvTrasCambio)
 )
 
 // movedDiscussionTitle es el título con el que queda el original: el suyo pasó al destino, que no todos pueden leer.
@@ -465,8 +468,13 @@ func (s *Service) DiscussionMovedTo(ctx context.Context, projectID uuid.UUID, nu
 // DiscussionTransferInfo es de dónde vino y a dónde fue una discusión (un solo salto). El otro proyecto solo se nombra a
 // quien puede leerlo.
 func (s *Service) DiscussionTransferInfo(ctx context.Context, p conv.Project, number int) (TransferInfo, error) {
+	return s.DiscussionTransferInfoFrom(ctx, p, number, false)
+}
+
+// DiscussionTransferInfoFrom es DiscussionTransferInfo para quien ya sabe (DiscussionMovedTo) que la discusión sigue aquí.
+func (s *Service) DiscussionTransferInfoFrom(ctx context.Context, p conv.Project, number int, stayed bool) (TransferInfo, error) {
 	var out TransferInfo
-	note := func(other uuid.UUID, slug string, n int, by string, at pgtype.Timestamptz) *TransferNote {
+	note := func(ctx context.Context, other uuid.UUID, slug string, n int, by string, at pgtype.Timestamptz) *TransferNote {
 		t := &TransferNote{Number: n, By: by, At: at.Time}
 		if conv.CanRead(ctx, p.ID, other) {
 			t.Project = slug
@@ -475,15 +483,26 @@ func (s *Service) DiscussionTransferInfo(ctx context.Context, p conv.Project, nu
 		}
 		return t
 	}
-	if r, err := s.q.GetDiscussionTransferFrom(ctx, store.GetDiscussionTransferFromParams{FromProjectID: p.ID, FromNumber: int32(number)}); err == nil {
-		out.To = note(r.ToProjectID, r.ToProjectSlug, int(r.ToNumber), r.TransferredBy, r.TransferredAt)
-	} else if !errors.Is(err, pgx.ErrNoRows) {
-		return out, err
-	}
-	if r, err := s.q.GetDiscussionTransferTo(ctx, store.GetDiscussionTransferToParams{ToProjectID: p.ID, ToNumber: int32(number)}); err == nil {
-		out.From = note(r.FromProjectID, r.FromProjectSlug, int(r.FromNumber), r.TransferredBy, r.TransferredAt)
-	} else if !errors.Is(err, pgx.ErrNoRows) {
-		return out, err
-	}
-	return out, nil
+	err := db.Juntas(ctx,
+		func(ctx context.Context) error {
+			if stayed {
+				return nil
+			}
+			if r, err := s.q.GetDiscussionTransferFrom(ctx, store.GetDiscussionTransferFromParams{FromProjectID: p.ID, FromNumber: int32(number)}); err == nil {
+				out.To = note(ctx, r.ToProjectID, r.ToProjectSlug, int(r.ToNumber), r.TransferredBy, r.TransferredAt)
+			} else if !errors.Is(err, pgx.ErrNoRows) {
+				return err
+			}
+			return nil
+		},
+		func(ctx context.Context) error {
+			if r, err := s.q.GetDiscussionTransferTo(ctx, store.GetDiscussionTransferToParams{ToProjectID: p.ID, ToNumber: int32(number)}); err == nil {
+				out.From = note(ctx, r.FromProjectID, r.FromProjectSlug, int(r.FromNumber), r.TransferredBy, r.TransferredAt)
+			} else if !errors.Is(err, pgx.ErrNoRows) {
+				return err
+			}
+			return nil
+		},
+	)
+	return out, err
 }

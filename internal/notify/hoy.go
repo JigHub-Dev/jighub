@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"strconv"
 	"strings"
 	"time"
 	_ "time/tzdata" // la hora va en la zona de cada persona, también en una imagen sin zonas
@@ -12,11 +11,13 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"jighub/internal/idioma"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // El correo de «Hoy» (docs/diseno/RESUMEN-DEL-DIA.md), diario o semanal: apagado por defecto, con su baja, a la hora y de los
-// proyectos que pida cada persona. Quién lo arma es la capa web: lo que se guarda en «Para mirar» lleva solo cifras y nombres;
+// proyectos que pida cada persona. Quién lo arma es la capa web: lo que se guarda en «Avisos» lleva solo cifras y nombres;
 // el detalle (motivos, lo atascado, el gasto) va únicamente en el correo y se arma al enviarlo.
 
 // Cada cuánto llega el correo de «Hoy».
@@ -53,9 +54,9 @@ const DayMaxProjects = 100
 
 var (
 	// ErrDayHour es una hora que no existe.
-	ErrDayHour = errors.New("la hora va de 0 a 23")
+	ErrDayHour = idioma.NuevoError(textos.EnjambreParteHoraDia)
 	// ErrDayZone es una zona horaria que no se conoce.
-	ErrDayZone = errors.New("la zona horaria va como «America/Bogota», «Europe/Madrid» o «UTC»")
+	ErrDayZone = idioma.NuevoError(textos.EnjambreParteZonaDia)
 )
 
 // DaySchedule es a qué hora llega el correo, en qué zona y de qué proyectos.
@@ -168,40 +169,40 @@ type DayLine struct {
 }
 
 // DayText arma el título y el cuerpo. Los agentes llegan por nombre: no se ordenan por cuánto hicieron.
-func DayText(c DayCounts, lines []DayLine) (title, body string) {
+func DayText(ctx context.Context, c DayCounts, lines []DayLine) (title, body string) {
 	var parts []string
-	add := func(n int, one, many string) {
+	add := func(n int, what idioma.Plural) {
 		if n > 0 {
-			parts = append(parts, plural(n, one, many))
+			parts = append(parts, what.T(ctx, n))
 		}
 	}
-	add(c.Waits, "cosa te espera", "cosas te esperan")
+	add(c.Waits, textos.EnjambreParteHoyEspera)
 	landed := 0
 	for _, p := range c.Landed {
 		landed += p.Changes
 	}
-	add(landed, "cambio en tus proyectos", "cambios en tus proyectos")
-	add(len(c.Reviews), "revisión te espera", "revisiones te esperan")
+	add(landed, textos.EnjambreParteHoyEnTusProyectos)
+	add(len(c.Reviews), textos.EnjambreParteHoyRevisionEspera)
 	if len(c.Reviews) == 0 { // el semanal ya las nombra
-		add(c.ToReview, "cosa por revisar", "cosas por revisar")
+		add(c.ToReview, textos.EnjambreParteHoyPorRevisar)
 	}
-	add(c.Changes, "cambio de tus agentes", "cambios de tus agentes")
-	add(c.Reverted, "revertido", "revertidos")
-	add(c.Reds, "proyecto en rojo", "proyectos en rojo")
-	add(c.Stucks, "atasco", "atascos")
+	add(c.Changes, textos.EnjambreParteHoyDeTusAgentes)
+	add(c.Reverted, textos.EnjambreParteHoyRevertidos)
+	add(c.Reds, textos.EnjambreParteHoyEnRojo)
+	add(c.Stucks, textos.EnjambreParteHoyAtascos)
 	if c.Waits == 0 { // si no, las preguntas ya van contadas en lo que le espera
-		add(c.Questions, "pregunta sin responder", "preguntas sin responder")
+		add(c.Questions, textos.EnjambreParteHoyPreguntas)
 	}
-	add(c.Proceeded, "pregunta que siguió sin respuesta", "preguntas que siguieron sin respuesta")
-	add(c.Proposals, "propuesta abierta", "propuestas abiertas")
-	add(c.Pending, "aviso sin ver", "avisos sin ver")
-	add(len(c.Announcements), "anuncio de una organización", "anuncios de organizaciones")
-	title = "Hoy: "
+	add(c.Proceeded, textos.EnjambreParteHoySiguieron)
+	add(c.Proposals, textos.EnjambreParteHoyPropuestas)
+	add(c.Pending, textos.EnjambreParteHoyAvisos)
+	add(len(c.Announcements), textos.EnjambreParteHoyAnuncios)
+	title = textos.EnjambreParteHoyTitulo.T(ctx)
 	if c.Week {
-		title = "Esta semana: "
+		title = textos.EnjambreParteSemanaTitulo.T(ctx)
 	}
 	if len(parts) == 0 {
-		parts = []string{"hubo actividad"}
+		parts = []string{textos.EnjambreParteHuboActividad.T(ctx)}
 	}
 	title += strings.Join(parts, ", ")
 	var b strings.Builder
@@ -214,39 +215,39 @@ func DayText(c DayCounts, lines []DayLine) (title, body string) {
 			b.WriteString("• " + line(i) + "\n")
 		}
 		if size > DayMaxLines {
-			b.WriteString("y " + strconv.Itoa(size-DayMaxLines) + " más.\n")
+			b.WriteString(textos.EnjambreParteYMasLineas.T(ctx, idioma.Numero(ctx, size-DayMaxLines)) + "\n")
 		}
 	}
 	list := func(head string, items []string) { section(head, len(items), func(i int) string { return items[i] }) }
 	// Primero lo que espera a la persona; luego lo que entró, lo revertido, lo rojo, lo atascado y el gasto.
-	list("Te espera:", c.Waiting)
-	list("Espera tu revisión:", c.Reviews)
+	list(textos.EnjambreParteTeEspera.T(ctx), c.Waiting)
+	list(textos.EnjambreParteEsperaRevision.T(ctx), c.Reviews)
 	if len(c.Awaiting) > 0 {
-		b.WriteString("Esperan tu respuesta desde hace más de una semana: " + strings.Join(c.Awaiting, ", ") + ".\n")
+		b.WriteString(textos.EnjambreParteEsperanRespuesta.T(ctx, strings.Join(c.Awaiting, ", ")) + "\n")
 	}
-	list("Siguieron sin respuesta (nadie lo aprobó):", c.Unanswered)
-	section("Lo que entró en tus proyectos:", len(c.Landed), func(i int) string {
-		return c.Landed[i].Name + ": " + plural(c.Landed[i].Changes, "cambio", "cambios")
+	list(textos.EnjambreParteSiguieronSin.T(ctx), c.Unanswered)
+	section(textos.EnjambreParteEntroTusProyectos.T(ctx), len(c.Landed), func(i int) string {
+		return c.Landed[i].Name + ": " + textos.EnjambreParteHoyCambios.T(ctx, c.Landed[i].Changes)
 	})
-	list("Lo último que entró:", c.Changed)
-	list("Revertido:", c.Reverts)
-	list("El tronco en rojo:", c.Red)
-	list("Atascado ahora:", c.Stuck)
-	list("Despliegues:", c.Deploys)
-	list("Pruebas y tareas que corrieron:", c.Ran)
-	list("Gasto del enjambre:", c.Spend)
-	list("Anuncios de organizaciones que sigues:", c.Announcements)
+	list(textos.EnjambreParteUltimoEntro.T(ctx), c.Changed)
+	list(textos.EnjambreParteRevertido.T(ctx), c.Reverts)
+	list(textos.EnjambreParteTroncoRojoLista.T(ctx), c.Red)
+	list(textos.EnjambreParteAtascadoLista.T(ctx), c.Stuck)
+	list(textos.EnjambreParteDesplieguesLista.T(ctx), c.Deploys)
+	list(textos.EnjambrePartePruebasLista.T(ctx), c.Ran)
+	list(textos.EnjambreParteGastoLista.T(ctx), c.Spend)
+	list(textos.EnjambreParteAnunciosLista.T(ctx), c.Announcements)
 	if b.Len() > 0 && len(lines) > 0 {
-		b.WriteString("Tus agentes:\n")
+		b.WriteString(textos.EnjambreParteTusAgentes.T(ctx) + "\n")
 	}
 	shown := lines
 	if len(shown) > DayMaxLines {
 		shown = shown[:DayMaxLines]
 	}
 	for _, l := range shown {
-		b.WriteString("• " + l.Agent + ": " + plural(l.Changes, "cambio", "cambios"))
+		b.WriteString("• " + l.Agent + ": " + textos.EnjambreParteHoyCambios.T(ctx, l.Changes))
 		if l.Reverted > 0 {
-			b.WriteString(", " + plural(l.Reverted, "revertido", "revertidos"))
+			b.WriteString(", " + textos.EnjambreParteHoyRevertidos.T(ctx, l.Reverted))
 		}
 		if len(l.Projects) > 0 {
 			b.WriteString(" (" + strings.Join(l.Projects, ", ") + ")")
@@ -254,10 +255,10 @@ func DayText(c DayCounts, lines []DayLine) (title, body string) {
 		b.WriteString("\n")
 	}
 	if rest := len(lines) - len(shown); rest > 0 {
-		b.WriteString("y " + plural(rest, "agente más", "agentes más") + ".\n")
+		b.WriteString(textos.EnjambreParteYAgentes.T(ctx, rest) + "\n")
 	}
 	if c.Partial {
-		b.WriteString("Hubo demasiado para contarlo todo: las cifras son de una parte.\n")
+		b.WriteString(textos.EnjambreParteDemasiadoParaContar.T(ctx) + "\n")
 	}
 	return title, strings.TrimRight(b.String(), "\n")
 }

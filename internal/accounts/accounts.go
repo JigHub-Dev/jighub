@@ -27,6 +27,7 @@ import (
 	"jighub/internal/claves"
 	"jighub/internal/db"
 	"jighub/internal/hechos"
+	"jighub/internal/idioma"
 	"jighub/internal/miembros"
 	"jighub/internal/nombres"
 	"jighub/internal/purgados"
@@ -34,6 +35,7 @@ import (
 	"jighub/internal/rls"
 	"jighub/internal/scope"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // Kind clasifica un error para que quien llama elija el código HTTP.
@@ -62,6 +64,10 @@ type Error struct {
 	Retry time.Duration
 	// Tope son las cifras del tope de texto o de abiertos que se pasó; nil si el «no» no es de esos o no tiene cifra.
 	Tope *Tope
+	// texto es el «no» sin datos en los dos idiomas: idioma.Mensaje lo encuentra con Unwrap.
+	texto error
+	// ver escribe el «no» con datos en el idioma de ctx.
+	ver func(context.Context) string
 }
 
 // Tope son las cifras de un tope de lo que se escribe (escritura.go, topes_abiertos.go): la API las pone en `error.details`.
@@ -93,6 +99,35 @@ func HTTPStatus(err error) int {
 }
 
 func (e *Error) Error() string { return e.Msg }
+
+// Unwrap da el texto en los dos idiomas, si lo tiene.
+func (e *Error) Unwrap() error { return e.texto }
+
+// Mensaje es lo que hay que enseñar de err en el idioma de ctx. Msg y Error() siguen en español: es lo que reciben los
+// programas.
+func Mensaje(ctx context.Context, err error) string {
+	var e *Error
+	if errors.As(err, &e) && e.ver != nil {
+		return e.ver(ctx)
+	}
+	return idioma.Mensaje(ctx, err)
+}
+
+var enEspanol = idioma.Con(context.Background(), string(idioma.ES))
+
+// errFijo es un «no» sin datos.
+func errFijo(kind Kind, t idioma.Texto) *Error {
+	return &Error{Kind: kind, Msg: t.En(idioma.ES), texto: idioma.NuevoError(t)}
+}
+
+// errVisto es un «no» que se escribe en el idioma de quien lo ve.
+func errVisto(kind Kind, ver func(context.Context) string) *Error {
+	return &Error{Kind: kind, Msg: ver(enEspanol), ver: ver}
+}
+
+func errCon1[A any](kind Kind, t idioma.Con1[A], a A) *Error {
+	return errVisto(kind, func(ctx context.Context) string { return t.T(ctx, a) })
+}
 
 // RetryIn es cuánto falta para que vuelva a caber (tope.RetryIn); 0 si el tope no se libera solo.
 func (e *Error) RetryIn() time.Duration { return e.Retry }
@@ -133,7 +168,7 @@ func QuotaRejected(ctx context.Context, q store.Querier, err error, e audit.Even
 	if e.ResourceKind == "" {
 		e.ResourceKind, e.ResourceID = "org", ex.OrgSlug
 	}
-	e.Detail = map[string]any{"recurso": string(ex.Resource), "límite": ex.Limit, "uso": ex.Used, "plan": ex.PlanKey, "ajuste_manual": ex.Manual}
+	e.Detail = map[string]any{"recurso": string(ex.Resource), "límite": ex.Limit, "uso": ex.Used, "plan": ex.PlanKey, "ajuste_manual": ex.Manual} // idioma: no, auditoría
 	if ex.Subject != "" {
 		e.Detail["cuenta"] = ex.Subject
 	}
@@ -252,9 +287,9 @@ var Reserved = map[string]bool{
 	"legal": true, "reportar": true, "aplicaciones": true,
 	"static": true, "assets": true, "sso": true, "enlace": true, "entrar": true, "registro": true, "recuperar": true, "salir": true, "salud": true,
 	"proyectos": true, "ajustes": true, "api": true, "orgs": true, "oauth": true, "invitacion": true, "admin": true, "mcp": true,
-	"jighub": true, "well-known": true, "agentes": true, "equipos": true, "colecciones": true, "fragmentos": true, "para-empezar": true, "enviado": true, "buscar": true, "actividad": true, "insignias": true, "hoy": true, "preguntas": true,
-	"scim": true, "para-mirar": true, "avisos": true, "issues": true, "propuestas": true, "por-revisar": true, "tableros": true, "nuevo": true, "importar": true,
-	"importaciones": true, "moderacion": true, "migrar": true, "migraciones": true, "traer": true, "hooks": true, "dispositivo": true, "listo": true, "metrics": true, "sitemap": true, "paleta": true,
+	"jighub": true, "well-known": true, "agentes": true, "equipos": true, "colecciones": true, "para-empezar": true, "enviado": true, "buscar": true, "actividad": true, "insignias": true, "hoy": true, "preguntas": true,
+	"scim": true, "para-mirar": true, "avisos": true, "issues": true, "propuestas": true, "por-revisar": true, "nuevo": true, "importar": true,
+	"importaciones": true, "moderacion": true, "migrar": true, "migraciones": true, "traer": true, "hooks": true, "dispositivo": true, "idioma": true, "listo": true, "metrics": true, "sitemap": true, "paleta": true,
 	"bienvenida": true, "ayuda": true, "avatar": true, "push": true, "pwa": true,
 	// Lo sirve el proxy fuera de la aplicación (instalador de jig y, con jigd abierto, su API).
 	"descargas": true,
@@ -266,10 +301,14 @@ var Reserved = map[string]bool{
 // ValidHandle comprueba el nombre de un usuario, agente u organización.
 func ValidHandle(h string) error {
 	if !handleRe.MatchString(h) {
-		return &Error{Kind: KindInvalid, Reason: HandleFormat, Msg: "el nombre debe tener de 2 a 39 letras minúsculas, números o guiones, y empezar por letra o número"}
+		e := errFijo(KindInvalid, textos.OrgAErrHandleShape)
+		e.Reason = HandleFormat
+		return e
 	}
 	if Reserved[h] || strings.HasPrefix(h, DeletedHandlePrefix) {
-		return &Error{Kind: KindInvalid, Reason: HandleReserved, Msg: fmt.Sprintf("«%s» está reservado", h)}
+		e := errCon1(KindInvalid, textos.OrgAErrReserved, h)
+		e.Reason = HandleReserved
+		return e
 	}
 	return nil
 }
@@ -309,12 +348,15 @@ func isUnique(err error) bool { return store.IsUnique(err) }
 
 func (s *Service) denied(ctx context.Context, c Caller, org *uuid.UUID, act authz.Action, kind, id string) error {
 	s.au.Log(ctx, audit.Event{OrgID: org, Action: audit.AccessDenied, ResourceKind: kind, ResourceID: id, Result: audit.Denied, IP: c.IP,
-		Detail: map[string]any{"acción": string(act)}}.By(c.Actor))
-	msg := authz.DeniedText(act, c.Actor.Kind == "agent")
-	if c.Actor.Unmarked {
-		msg += " " + authz.NeedsAdminMark
-	}
-	return forbidden(msg)
+		Detail: map[string]any{"acción": string(act)}}.By(c.Actor)) // idioma: no, auditoría
+	agent, unmarked := c.Actor.Kind == "agent", c.Actor.Unmarked
+	return errVisto(KindForbidden, func(ctx context.Context) string {
+		msg := authz.DeniedTextIn(ctx, act, agent)
+		if unmarked {
+			msg += " " + textos.OrgBFaltaMarcaAdmin.T(ctx)
+		}
+		return msg
+	})
 }
 
 func (s *Service) must(ctx context.Context, c Caller, act authz.Action, res authz.Resource, org *uuid.UUID, kind, id string) error {
@@ -335,7 +377,13 @@ func (s *Service) CreateOrg(ctx context.Context, c Caller, slug, name string, pr
 		err := s.denied(ctx, c, nil, "org.create", "org", slug)
 		if c.Actor.IsHuman() && !c.Actor.Unmarked {
 			// «No tienes permiso» a secas no dice a quién pedirla.
-			err = forbidden(authz.DeniedText("org.create", false) + " En esta instalación las organizaciones las crea quien la administra: pídesela.")
+			es := authz.DeniedText("org.create", false) + " En esta instalación las organizaciones las crea quien la administra: pídesela." // idioma: no
+			err = errVisto(KindForbidden, func(ctx context.Context) string {
+				if idioma.Actual(ctx) == idioma.ES {
+					return es
+				}
+				return textos.OrgAErrOrgsByAdmin.T(ctx)
+			})
 		}
 		return store.Organization{}, err
 	}
@@ -388,7 +436,7 @@ func (s *Service) newOrg(ctx context.Context, actor authz.Actor, ip, slug, name 
 				return err
 			}
 		}
-		visibility := "pública"
+		visibility := "pública" // idioma: no, auditoría
 		if private {
 			visibility = "privada"
 		}
@@ -396,7 +444,7 @@ func (s *Service) newOrg(ctx context.Context, actor authz.Actor, ip, slug, name 
 			Detail: map[string]any{"visibilidad": visibility}}.By(actor))
 	})
 	if isUnique(err) {
-		return store.Organization{}, conflict("Ya existe una organización llamada «%s». Elige otro nombre.", slug)
+		return store.Organization{}, errCon1(KindConflict, textos.OrgAErrOrgExists, slug)
 	}
 	return org, err
 }
@@ -404,7 +452,7 @@ func (s *Service) newOrg(ctx context.Context, actor authz.Actor, ip, slug, name 
 func (s *Service) userByHandle(ctx context.Context, handle string) (store.User, error) {
 	u, err := s.q.GetUserByHandle(ctx, strings.ToLower(strings.TrimSpace(handle)))
 	if errors.Is(err, pgx.ErrNoRows) || err == nil && u.DeletedAt.Valid { // una cuenta borrada no se encuentra ni se reactiva
-		return store.User{}, notFound("No hay ninguna cuenta con el nombre «%s».", handle)
+		return store.User{}, errCon1(KindNotFound, textos.OrgAErrNoAccount, handle)
 	}
 	return u, err
 }
@@ -416,17 +464,17 @@ func (s *Service) AddMember(ctx context.Context, c Caller, org store.Organizatio
 		return err
 	}
 	if !role.Valid() {
-		return atField(invalid("Elige un rol: reader, contributor, maintainer u owner."), badAnyRole)
+		return atField(errFijo(KindInvalid, textos.OrgAErrChooseRole), badAnyRole)
 	}
 	u, err := s.userByHandle(ctx, handle)
 	if err != nil {
 		return err
 	}
 	if u.Kind == "agent" && role == authz.RoleOwner {
-		return invalid("Un agente no puede ser dueño de la organización.")
+		return errFijo(KindInvalid, textos.OrgAErrAgentOrgOwner)
 	}
 	if u.DisabledAt.Valid {
-		return invalid("Esa cuenta está desactivada.")
+		return errFijo(KindInvalid, textos.OrgAErrDeactivated)
 	}
 	res := quota.Members
 	if u.Kind == "agent" {
@@ -438,7 +486,7 @@ func (s *Service) AddMember(ctx context.Context, c Caller, org store.Organizatio
 			return err
 		}
 		if _, err := q.GetOrgMemberRole(ctx, store.GetOrgMemberRoleParams{OrgID: org.ID, UserID: u.ID}); err == nil {
-			return conflict("@%s ya es de la organización.", u.Handle)
+			return errCon1(KindConflict, textos.OrgAErrAlreadyMember, u.Handle)
 		} else if !errors.Is(err, pgx.ErrNoRows) {
 			return err
 		}
@@ -502,26 +550,26 @@ func (s *Service) SetMemberRole(ctx context.Context, c Caller, org store.Organiz
 		return err
 	}
 	if !role.Valid() {
-		return atField(invalid("Elige un rol: reader, contributor, maintainer u owner."), badAnyRole)
+		return atField(errFijo(KindInvalid, textos.OrgAErrChooseRole), badAnyRole)
 	}
 	can := s.allowed(c, authz.OrgMembersManage, authz.OrgRes(org.ID), org.ID, "org", org.Slug)
 	return s.locked(ctx, org.ID, can, []uuid.UUID{userID}, func(ctx context.Context, q *store.Queries) error {
 		u, err := q.GetUser(ctx, userID)
 		if err != nil {
-			return notFound("Esa cuenta no existe.")
+			return errFijo(KindNotFound, textos.OrgAErrNoSuchAccount)
 		}
 		old, err := q.GetOrgMemberRole(ctx, store.GetOrgMemberRoleParams{OrgID: org.ID, UserID: userID})
 		if err != nil {
-			return notFound("@%s no es de la organización.", u.Handle)
+			return errCon1(KindNotFound, textos.OrgAErrNotMember, u.Handle)
 		}
 		if u.Kind == "agent" && role == authz.RoleOwner {
-			return invalid("Un agente no puede ser dueño de la organización.")
+			return errFijo(KindInvalid, textos.OrgAErrAgentOrgOwner)
 		}
 		if old == string(authz.RoleOwner) && role != authz.RoleOwner {
 			if n, err := q.CountOrgOwners(ctx, org.ID); err != nil {
 				return err
 			} else if n <= 1 {
-				return conflict("La organización se quedaría sin dueño: propón a otro y espera a que lo acepte.")
+				return errFijo(KindConflict, textos.OrgAErrNoOwnerLeft)
 			}
 		}
 		if old != string(authz.RoleOwner) && offerOwner(c, userID, role) {
@@ -529,7 +577,7 @@ func (s *Service) SetMemberRole(ctx context.Context, c Caller, org store.Organiz
 				return err
 			}
 			return audit.Write(ctx, q, audit.Event{OrgID: &org.ID, Action: audit.MemberRole, ResourceKind: "user", ResourceID: u.Handle, IP: c.IP,
-				Detail: map[string]any{"antes": old, "después": old, "propuesto": role}}.By(c.Actor))
+				Detail: map[string]any{"antes": old, "después": old, "propuesto": role}}.By(c.Actor)) // idioma: no, auditoría
 		}
 		if err := miembros.Poner(ctx, q, store.UpsertOrgMemberParams{OrgID: org.ID, UserID: userID, Role: string(role)}); err != nil {
 			return err
@@ -538,7 +586,7 @@ func (s *Service) SetMemberRole(ctx context.Context, c Caller, org store.Organiz
 			return err
 		}
 		return audit.Write(ctx, q, audit.Event{OrgID: &org.ID, Action: audit.MemberRole, ResourceKind: "user", ResourceID: u.Handle, IP: c.IP,
-			Detail: map[string]any{"antes": old, "después": role}}.By(c.Actor))
+			Detail: map[string]any{"antes": old, "después": role}}.By(c.Actor)) // idioma: no, auditoría
 	})
 }
 
@@ -557,7 +605,7 @@ func (s *Service) removeMember(ctx context.Context, c Caller, org store.Organiza
 			return err
 		}
 	}
-	const reason = "salió de la organización"
+	const reason = "salió de la organización" // idioma: no, motivo que se guarda
 	var cut CutDone
 	var can permit // irse no pide permiso
 	if !selfLeave {
@@ -566,20 +614,20 @@ func (s *Service) removeMember(ctx context.Context, c Caller, org store.Organiza
 	err := s.locked(ctx, org.ID, can, nil, func(ctx context.Context, q *store.Queries) error {
 		u, err := q.GetUser(ctx, userID)
 		if err != nil {
-			return notFound("Esa cuenta no existe.")
+			return errFijo(KindNotFound, textos.OrgAErrNoSuchAccount)
 		}
 		old, err := q.GetOrgMemberRole(ctx, store.GetOrgMemberRoleParams{OrgID: org.ID, UserID: userID})
 		if err != nil {
-			return notFound("@%s no es de la organización.", u.Handle)
+			return errCon1(KindNotFound, textos.OrgAErrNotMember, u.Handle)
 		}
 		if old == string(authz.RoleOwner) && act == authz.OrgAccessReview {
-			return conflict("@%s es dueña: se cambia en Miembros.", u.Handle)
+			return errCon1(KindConflict, textos.OrgAErrIsOwner, u.Handle)
 		}
 		if old == string(authz.RoleOwner) {
 			if n, err := q.CountOrgOwners(ctx, org.ID); err != nil {
 				return err
 			} else if n <= 1 {
-				return conflict("La organización se quedaría sin dueño: propón a otro y espera a que lo acepte.")
+				return errFijo(KindConflict, textos.OrgAErrNoOwnerLeft)
 			}
 		}
 		// Irse es cosa de cada quien; a una dueña el directorio no la puede quitar.
@@ -639,7 +687,7 @@ func (s *Service) CreateTeam(ctx context.Context, c Caller, org store.Organizati
 	}
 	slug, name = strings.ToLower(strings.TrimSpace(slug)), strings.TrimSpace(name)
 	if !teamRe.MatchString(slug) {
-		return store.Team{}, atField(invalid("El nombre corto del equipo usa letras minúsculas, números y guiones (hasta 39)."), badTeamSlug)
+		return store.Team{}, atField(errFijo(KindInvalid, textos.OrgAErrTeamSlug), badTeamSlug)
 	}
 	if name == "" {
 		name = slug
@@ -655,7 +703,7 @@ func (s *Service) CreateTeam(ctx context.Context, c Caller, org store.Organizati
 		return audit.Write(ctx, q, audit.Event{OrgID: &org.ID, Action: audit.TeamCreated, ResourceKind: "team", ResourceID: slug, IP: c.IP}.By(c.Actor))
 	})
 	if isUnique(err) {
-		return store.Team{}, conflict("Ya hay un equipo «%s». Elige otro nombre.", slug)
+		return store.Team{}, errCon1(KindConflict, textos.OrgAErrTeamExists, slug)
 	}
 	return t, err
 }
@@ -666,13 +714,13 @@ func (s *Service) DeleteTeam(ctx context.Context, c Caller, org store.Organizati
 		return err
 	}
 	if !c.Actor.IsHuman() {
-		return forbidden("Borrar un equipo lo hace una persona: no se deshace.")
+		return errFijo(KindForbidden, textos.OrgAErrDeleteTeam)
 	}
 	can := s.allowed(c, teamPerm(c), authz.OrgRes(org.ID), org.ID, "org", org.Slug)
 	return s.locked(ctx, org.ID, can, nil, func(ctx context.Context, q *store.Queries) error {
 		t, err := q.GetTeam(ctx, teamID)
 		if err != nil || t.OrgID != org.ID {
-			return notFound("Ese equipo no existe.")
+			return errFijo(KindNotFound, textos.OrgAErrNoTeam)
 		}
 		children, err := childSlugs(ctx, q, org.ID, teamID)
 		if err != nil {
@@ -687,7 +735,7 @@ func (s *Service) DeleteTeam(ctx context.Context, c Caller, org store.Organizati
 }
 
 // errTeamAbove no nombra los proyectos: quien lo lee puede no verlos.
-var errTeamAbove = forbidden("Ese equipo da acceso a proyectos por encima del tuyo y quien entra lo recibe: que lo añada quien ya lo tenga o un dueño de la organización.")
+var errTeamAbove error = errFijo(KindForbidden, textos.OrgAErrTeamAbove)
 
 // teamWithinReach falla si el equipo da en algún proyecto más de lo que actor tiene ahí: si no, administrar equipos bastaría
 // para darse, o dar, un acceso que solo decide quien es dueño del proyecto.
@@ -798,7 +846,7 @@ func (s *Service) RemoveTeamMember(ctx context.Context, c Caller, org store.Orga
 		if n, err := q.RemoveTeamMember(ctx, store.RemoveTeamMemberParams{TeamID: teamID, UserID: userID}); err != nil {
 			return err
 		} else if n == 0 {
-			return notFound("Esa persona no estaba en el equipo.")
+			return errFijo(KindNotFound, textos.OrgAErrNotInTeam)
 		}
 		if userID != c.Actor.ID {
 			if err := tellTeamLeft(ctx, q, c, org, t, userID); err != nil {
@@ -813,15 +861,15 @@ func (s *Service) RemoveTeamMember(ctx context.Context, c Caller, org store.Orga
 // ---- proyectos: registro, visibilidad y acceso ----
 
 // RegisterOnlyAdmin es la respuesta a quien quiere registrar un proyecto de jig sin ser de la administración.
-const RegisterOnlyAdmin = "Solo el administrador de la instalación registra proyectos de jig."
+var RegisterOnlyAdmin = textos.OrgAErrRegisterAdmin.En(idioma.ES)
 
 // RegisterOwned es la respuesta a quien quiere registrar un proyecto de jig que ya tiene dueño.
-const RegisterOwned = "Ese proyecto de jig ya tiene dueño en jighub: no se puede registrar aquí."
+var RegisterOwned = textos.OrgAErrRegisterOwned.En(idioma.ES)
 
 // Registrable deja de esos nombres de jig los que org puede registrar: ni tienen ya proyecto en jighub (tampoco uno a medias) ni
 // son «cuenta.proyecto» de otra cuenta u organización. Registrar un nombre ajeno abriría una segunda puerta a su código.
 func (s *Service) Registrable(ctx context.Context, org store.Organization, names []string) ([]string, error) {
-	ctx = rls.Maintenance(ctx, "registro: de quién es ya cada nombre de jig")
+	ctx = rls.Maintenance(ctx, "registro: de quién es ya cada nombre de jig") // idioma: no
 	projects, err := s.q.ListAllProjects(ctx)
 	if err != nil {
 		return nil, err
@@ -873,21 +921,21 @@ func (s *Service) CreateProject(ctx context.Context, c Caller, org store.Organiz
 	}
 	if !c.Actor.Admin {
 		s.au.Log(ctx, audit.Event{OrgID: &org.ID, Action: audit.AccessDenied, ResourceKind: "org", ResourceID: org.Slug, Result: audit.Denied, IP: c.IP,
-			Detail: map[string]any{"acción": "registrar un proyecto de jig"}}.By(c.Actor))
-		return store.Project{}, forbidden(RegisterOnlyAdmin)
+			Detail: map[string]any{"acción": "registrar un proyecto de jig"}}.By(c.Actor)) // idioma: no, auditoría
+		return store.Project{}, errFijo(KindForbidden, textos.OrgAErrRegisterAdmin)
 	}
 	if authz.DiskFull() {
 		return store.Project{}, forbidden(authz.DiskFullMessage)
 	}
 	slug, name, jigdProject = strings.TrimSpace(slug), strings.TrimSpace(name), strings.TrimSpace(jigdProject)
 	if !nombres.ValidProject(slug) || nombres.ReservedProject(slug) {
-		return store.Project{}, campoerr.Con(invalid("El nombre corto del proyecto usa letras, números, punto, guion y guion bajo, y no puede ser uno reservado."), campoerr.Dato{Field: "slug", Expected: "letras, números, punto, guion y guion bajo, y no reservado"})
+		return store.Project{}, campoerr.Con(errFijo(KindInvalid, textos.OrgAErrSlug), campoerr.Dato{Field: "slug", Expected: "letras, números, punto, guion y guion bajo, y no reservado"}) // idioma: no, dato de la API
 	}
 	if jigdProject == "" {
 		jigdProject = nombres.Key(slug)
 	}
 	if !scope.ValidProject(jigdProject) { // jig no lo admitiría y su cierre se reintentaría sin fin
-		return store.Project{}, campoerr.Con(invalid("El nombre del proyecto en jig usa letras, números, punto, guion y guion bajo, sin empezar por punto."), campoerr.Dato{Field: "jig_project", Expected: "letras, números, punto, guion y guion bajo, sin empezar por punto"})
+		return store.Project{}, campoerr.Con(errFijo(KindInvalid, textos.OrgAErrJigName), campoerr.Dato{Field: "jig_project", Expected: "letras, números, punto, guion y guion bajo, sin empezar por punto"}) // idioma: no, dato de la API
 	}
 	if name == "" {
 		name = slug
@@ -902,8 +950,8 @@ func (s *Service) CreateProject(ctx context.Context, c Caller, org store.Organiz
 		return store.Project{}, err
 	} else if len(free) == 0 {
 		s.au.Log(ctx, audit.Event{OrgID: &org.ID, Action: audit.AccessDenied, ResourceKind: "org", ResourceID: org.Slug, Result: audit.Denied, IP: c.IP,
-			Detail: map[string]any{"acción": "registrar un proyecto de jig", "proyecto_de_jig": jigdProject}}.By(c.Actor))
-		return store.Project{}, conflict(RegisterOwned)
+			Detail: map[string]any{"acción": "registrar un proyecto de jig", "proyecto_de_jig": jigdProject}}.By(c.Actor)) // idioma: no, auditoría
+		return store.Project{}, errFijo(KindConflict, textos.OrgAErrRegisterOwned)
 	}
 	var p store.Project
 	ref := uuid.New() // la plaza del cupo diario
@@ -945,7 +993,7 @@ func (s *Service) CreateProject(ctx context.Context, c Caller, org store.Organiz
 		_ = s.Daily.Refund(ctx, ref) // no se registró nada
 	}
 	if isUnique(err) {
-		return store.Project{}, conflict("Ya hay un proyecto «%s» (o ese proyecto de jig ya está registrado). Elige otro nombre.", slug)
+		return store.Project{}, errCon1(KindConflict, textos.OrgAErrProjectExists, slug)
 	}
 	QuotaRejected(ctx, s.q, err, audit.Event{IP: c.IP}.By(c.Actor))
 	if err == nil {
@@ -954,7 +1002,7 @@ func (s *Service) CreateProject(ctx context.Context, c Caller, org store.Organiz
 	if err == nil && visibility == authz.VisPublic {
 		if _, err := s.ApplyVisibility(context.WithoutCancel(ctx), c.Actor.Handle, jigdProject); err != nil {
 			s.withdraw(ctx, c, p, authz.VisPrivate)
-			return store.Project{}, invalid("El proyecto quedó registrado como privado: jig no aceptó hacerlo público (%v).", err)
+			return store.Project{}, errCon1(KindInvalid, textos.OrgAErrStayedPrivate, err)
 		}
 	} else if err == nil {
 		s.ConfirmClosed(ctx, jigdProject)
@@ -971,11 +1019,11 @@ func checkVisibility(v string) error {
 	case authz.VisPrivate, authz.VisInternal, authz.VisPublic:
 		return nil
 	}
-	return campoerr.Con(invalid("La visibilidad es private, internal o public."), campoerr.Dato{Field: "visibility", Allowed: []string{authz.VisPrivate, authz.VisInternal, authz.VisPublic}})
+	return campoerr.Con(errFijo(KindInvalid, textos.OrgAErrVisibility), campoerr.Dato{Field: "visibility", Allowed: []string{authz.VisPrivate, authz.VisInternal, authz.VisPublic}})
 }
 
 // errAboveOrigin lo dice la base (jighub_tope_de_copia): la regla vive allí.
-var errAboveOrigin = campoerr.Con(invalid("Una copia no puede ser más visible que su original."), campoerr.Dato{Field: "visibility", Expected: "como mucho la del original"})
+var errAboveOrigin = campoerr.Con(errFijo(KindInvalid, textos.OrgAErrAboveOrigin), campoerr.Dato{Field: "visibility", Expected: "como mucho la del original"}) // idioma: no, dato de la API
 
 // SetVisibility cambia quién puede ver el proyecto. Sus copias nunca quedan por encima de él (docs/DECISIONES.md «Copias y
 // visibilidad»). El orden con jig está en visibilidad.go.
@@ -1047,7 +1095,7 @@ func (s *Service) setVisibility(ctx context.Context, c Caller, p store.Project, 
 	var copies []store.ListPublicCopiesRow
 	if visibility != authz.VisPublic {
 		var err error
-		if copies, err = s.q.ListPublicCopies(rls.Maintenance(ctx, "visibilidad: las copias públicas que bajan con su original"), p.ID); err != nil {
+		if copies, err = s.q.ListPublicCopies(rls.Maintenance(ctx, "visibilidad: las copias públicas que bajan con su original"), p.ID); err != nil { // idioma: no
 			return p, err
 		}
 	}
@@ -1068,7 +1116,7 @@ func (s *Service) setVisibility(ctx context.Context, c Caller, p store.Project, 
 		}
 		cur, err := q.LockProjectVisibility(ctx, p.ID)
 		if errors.Is(err, pgx.ErrNoRows) {
-			return notFound("Ese proyecto ya no existe.")
+			return errFijo(KindNotFound, textos.OrgAErrProjectGone)
 		}
 		if err != nil {
 			return err
@@ -1078,7 +1126,7 @@ func (s *Service) setVisibility(ctx context.Context, c Caller, p store.Project, 
 		}
 		before = cur.Visibility
 		if !looked && visibilityRank(visibility) > visibilityRank(before) { // cambió entre medias: no se abre sin mirar
-			return conflict("La visibilidad del proyecto cambió mientras tanto. Repite.")
+			return errFijo(KindConflict, textos.OrgAErrVisibilityRace)
 		}
 		if visibilityRank(visibility) > visibilityRank(before) { // privilegios de los miembros (privilegios.go)
 			if err := CheckMemberVisibility(ctx, q, c.Actor, p.OrgID, visibility); err != nil {
@@ -1104,7 +1152,7 @@ func (s *Service) setVisibility(ctx context.Context, c Caller, p store.Project, 
 			}
 			return err
 		}
-		detail := map[string]any{"antes": before, "después": visibility}
+		detail := map[string]any{"antes": before, "después": visibility} // idioma: no, auditoría
 		confirmed.Audit(detail)
 		return audit.Write(ctx, q, audit.Event{OrgID: &p.OrgID, Action: audit.ProjectVisibility, ResourceKind: "project", ResourceID: p.Slug, IP: c.IP,
 			Detail: detail}.By(c.Actor))
@@ -1125,7 +1173,7 @@ func (s *Service) setVisibility(ctx context.Context, c Caller, p store.Project, 
 			if isInDoubt(err) {
 				return p, errInDoubt
 			}
-			return p, invalid("jig no aceptó el cambio de visibilidad (%v): no se cambió nada.", err)
+			return p, errCon1(KindInvalid, textos.OrgAErrJigRefused, err)
 		}
 		if !public { // lo pudieron cerrar mientras jig contestaba: se devuelve lo que hay
 			if cur, err := s.q.GetProjectByID(context.WithoutCancel(ctx), p.ID); err == nil {
@@ -1154,7 +1202,7 @@ func (s *Service) setVisibility(ctx context.Context, c Caller, p store.Project, 
 func (s *Service) CheckProjectName(ctx context.Context, p store.Project, name string) error {
 	name = strings.TrimSpace(name)
 	if name == "" {
-		return campoerr.Con(invalid("El proyecto necesita un nombre."), campoerr.Dato{Field: "name", Expected: "texto que no esté vacío"})
+		return campoerr.Con(errFijo(KindInvalid, textos.OrgAErrProjectName), campoerr.Dato{Field: "name", Expected: "texto que no esté vacío"}) // idioma: no, dato de la API
 	}
 	if name == p.Name {
 		return nil
@@ -1195,7 +1243,7 @@ func (s *Service) SetProjectUserRoleUntil(ctx context.Context, c Caller, p store
 // setUserRole da el rol y, con custom, el rol propio cuya base es (sin él, quita el que hubiera).
 func (s *Service) setUserRole(ctx context.Context, c Caller, p store.Project, handle string, role authz.Role, until *time.Time, custom *uuid.UUID) error {
 	if !role.Valid() {
-		return atField(invalid("Elige un rol: reader, contributor, maintainer u owner."), badAnyRole)
+		return atField(errFijo(KindInvalid, textos.OrgAErrChooseRole), badAnyRole)
 	}
 	u, err := s.userByHandle(ctx, handle)
 	// Sin el permiso sobre el proyecto solo se puede dar algo al agente propio: lo demás se niega igual exista o no el nombre.
@@ -1206,10 +1254,10 @@ func (s *Service) setUserRole(ctx context.Context, c Caller, p store.Project, ha
 		return err
 	}
 	if u.Kind == "agent" && role == authz.RoleOwner {
-		return invalid("Un agente no puede ser dueño de un proyecto.")
+		return errFijo(KindInvalid, textos.OrgAErrAgentProjectOwner)
 	}
 	if u.DisabledAt.Valid {
-		return invalid("Esa cuenta está desactivada.")
+		return errFijo(KindInvalid, textos.OrgAErrDeactivated)
 	}
 	if err := s.checkAccessDate(until, role); err != nil {
 		return err
@@ -1259,7 +1307,7 @@ func (s *Service) setUserRole(ctx context.Context, c Caller, p store.Project, ha
 			return err
 		} else if ask {
 			if custom != nil {
-				return invalid("Esa cuenta todavía no tiene acceso: invítala con un rol de serie y, cuando acepte, ponle el rol propio.")
+				return errFijo(KindInvalid, textos.OrgAErrCustomNeedsAccess)
 			}
 			inv, _, err := s.invite(ctx, q, newInvite{org: p.OrgID, project: &p.ID, user: u, role: role, by: &by, unlimited: c.Actor.Admin, until: until})
 			if err != nil {
@@ -1303,13 +1351,13 @@ func (s *Service) setTeamRole(ctx context.Context, c Caller, p store.Project, te
 		return err
 	}
 	if !role.Valid() {
-		return atField(invalid("Elige un rol: reader, contributor, maintainer u owner."), badAnyRole)
+		return atField(errFijo(KindInvalid, textos.OrgAErrChooseRole), badAnyRole)
 	}
 	can := s.allowed(c, authz.ProjectAccess, authz.ProjectRes(p), p.OrgID, "project", p.Slug)
 	return s.locked(ctx, p.OrgID, can, nil, func(ctx context.Context, q *store.Queries) error {
 		t, err := q.GetTeam(ctx, teamID)
 		if err != nil || t.OrgID != p.OrgID {
-			return notFound("Ese equipo no es de la organización del proyecto.")
+			return errFijo(KindNotFound, textos.OrgAErrTeamOtherOrg)
 		}
 		by := c.Actor.ID
 		detail := map[string]any{"equipo": t.Slug, "rol": role}
@@ -1342,14 +1390,14 @@ func (s *Service) LeaveProject(ctx context.Context, c Caller, p store.Project) e
 	if c.Actor.Token != nil && !s.az.Can(ctx, c.Actor, authz.ProjectLeave, authz.ProjectRes(p)) {
 		return s.denied(ctx, c, &p.OrgID, authz.ProjectLeave, "project", p.Slug)
 	}
-	can := permit{} // quitarse lo propio
-	const reason = "dejó el proyecto"
+	can := permit{}                   // quitarse lo propio
+	const reason = "dejó el proyecto" // idioma: no, motivo que se guarda
 	var runners []uuid.UUID
 	err := s.locked(ctx, p.OrgID, can, nil, func(ctx context.Context, q *store.Queries) error {
 		if n, err := q.DeleteDirectProjectRoles(ctx, store.DeleteDirectProjectRolesParams{Project: p.ID, Member: c.Actor.ID}); err != nil {
 			return err
 		} else if n == 0 {
-			return notFound("No tienes un acceso a tu nombre en este proyecto.")
+			return errFijo(KindNotFound, textos.OrgAErrNoDirectAccess)
 		}
 		u, err := q.GetUser(ctx, c.Actor.ID)
 		if err != nil {
@@ -1374,7 +1422,7 @@ func (s *Service) LeaveProject(ctx context.Context, c Caller, p store.Project) e
 func removeProjectRole(ctx context.Context, q *store.Queries, c Caller, p store.Project, roleID uuid.UUID, reason string) (runners []uuid.UUID, err error) {
 	holder, err := q.DeleteProjectRole(ctx, store.DeleteProjectRoleParams{ID: roleID, ProjectID: p.ID})
 	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, notFound("Ese acceso ya no existe.")
+		return nil, errFijo(KindNotFound, textos.OrgAErrAccessGone)
 	}
 	if err != nil {
 		return nil, err
@@ -1408,7 +1456,7 @@ func (s *Service) RemoveProjectRole(ctx context.Context, c Caller, p store.Proje
 		return err
 	}
 	can := s.allowed(c, authz.ProjectAccess, authz.ProjectRes(p), p.OrgID, "project", p.Slug)
-	const reason = "le quitaron el acceso al proyecto"
+	const reason = "le quitaron el acceso al proyecto" // idioma: no, motivo que se guarda
 	var runners []uuid.UUID
 	err := s.locked(ctx, p.OrgID, can, nil, func(ctx context.Context, q *store.Queries) (err error) {
 		runners, err = removeProjectRole(ctx, q, c, p, roleID, reason)
@@ -1452,7 +1500,7 @@ func (s *Service) CreateAgent(ctx context.Context, c Caller, in AgentInput) (sto
 	if taken, err := s.q.HandleLookalikeExists(ctx, Skeleton(in.Handle)); err != nil {
 		return store.User{}, err
 	} else if taken {
-		return store.User{}, conflict("«%s» ya está en uso o se parece demasiado a un nombre que ya existe. Elige otro.", in.Handle)
+		return store.User{}, errCon1(KindConflict, textos.OrgAErrNameTaken, in.Handle)
 	}
 	if err := CheckVisibleName(ctx, s.q, in.DisplayName, in.Handle); err != nil {
 		return store.User{}, err
@@ -1467,7 +1515,7 @@ func (s *Service) CreateAgent(ctx context.Context, c Caller, in AgentInput) (sto
 			in.OrgRole = authz.RoleContributor
 		}
 		if !in.OrgRole.Valid() || in.OrgRole == authz.RoleOwner {
-			return store.User{}, invalid("Un agente entra a la organización como lector, contribuidor o mantenedor.")
+			return store.User{}, errFijo(KindInvalid, textos.OrgAErrAgentOrgRole)
 		}
 	} else if err := s.must(ctx, c, authz.AgentCreate, authz.UserRes(c.Actor.ID), nil, "user", c.Actor.Handle); err != nil {
 		return store.User{}, err
@@ -1511,7 +1559,7 @@ func (s *Service) CreateAgent(ctx context.Context, c Caller, in AgentInput) (sto
 		err = s.txIn(ctx, orgID, create)
 	}
 	if isUnique(err) {
-		return store.User{}, conflict("Ya existe una cuenta llamada «%s». Elige otro nombre.", in.Handle)
+		return store.User{}, errCon1(KindConflict, textos.OrgAErrAccountExists, in.Handle)
 	}
 	QuotaRejected(ctx, s.q, err, audit.Event{IP: c.IP}.By(c.Actor))
 	return agent, err
@@ -1527,21 +1575,26 @@ func (s *Service) UpdateAgent(ctx context.Context, c Caller, agent store.User, i
 	if err := s.mustAgent(ctx, c, agent); err != nil {
 		return agent, err
 	}
-	return s.updateProfile(ctx, c, agent, in)
+	return s.updateProfile(ctx, c, agent, in, nil)
 }
 
 // UpdateOwnProfile cambia el perfil de quien lo pide.
 func (s *Service) UpdateOwnProfile(ctx context.Context, c Caller, in ProfileInput) (store.User, error) {
+	return s.UpdateOwnProfileWith(ctx, c, in, nil)
+}
+
+// UpdateOwnProfileWith es UpdateOwnProfile que, en la misma transacción, guarda con rest lo demás: entra todo o nada.
+func (s *Service) UpdateOwnProfileWith(ctx context.Context, c Caller, in ProfileInput, rest func(context.Context) error) (store.User, error) {
 	u, err := s.q.GetUser(ctx, c.Actor.ID)
 	if err != nil {
-		return u, notFound("La cuenta no existe.")
+		return u, errFijo(KindNotFound, textos.OrgAErrAccountGone)
 	}
-	return s.updateProfile(ctx, c, u, in)
+	return s.updateProfile(ctx, c, u, in, rest)
 }
 
 func (s *Service) mustAgent(ctx context.Context, c Caller, agent store.User) error {
 	if agent.Kind != "agent" || agent.DeletedAt.Valid {
-		return invalid("Esa cuenta no es un agente.")
+		return errFijo(KindInvalid, textos.OrgAErrNotAgent)
 	}
 	return s.must(ctx, c, authz.AgentManage, authz.AgentRes(agent), agent.ResponsibleOrgID, "agent", agent.Handle)
 }
@@ -1549,17 +1602,17 @@ func (s *Service) mustAgent(ctx context.Context, c Caller, agent store.User) err
 // MaxDisplayName es cuántos caracteres admite el nombre visible, al crear la cuenta por correo y al editar el perfil.
 const MaxDisplayName = 80
 
-func (s *Service) updateProfile(ctx context.Context, c Caller, u store.User, in ProfileInput) (store.User, error) {
+func (s *Service) updateProfile(ctx context.Context, c Caller, u store.User, in ProfileInput, rest func(context.Context) error) (store.User, error) {
 	in.DisplayName, in.Bio = strings.TrimSpace(in.DisplayName), strings.TrimSpace(in.Bio)
 	in.Company, in.Location = strings.TrimSpace(in.Company), strings.TrimSpace(in.Location)
 	if in.DisplayName == "" {
-		return u, invalid("El nombre para mostrar no puede quedar vacío.")
+		return u, errFijo(KindInvalid, textos.OrgAErrEmptyName)
 	}
 	if utf8.RuneCountInString(in.DisplayName) > MaxDisplayName || utf8.RuneCountInString(in.Bio) > 500 {
-		return u, invalid("El nombre admite hasta 80 caracteres y la biografía hasta 500.")
+		return u, errFijo(KindInvalid, textos.OrgAErrNameBioLong)
 	}
 	if utf8.RuneCountInString(in.Company) > 80 || utf8.RuneCountInString(in.Location) > 80 {
-		return u, invalid("La organización y el lugar admiten hasta 80 caracteres.")
+		return u, errFijo(KindInvalid, textos.OrgAErrCompanyLong)
 	}
 	if in.DisplayName != u.DisplayName {
 		if !c.Actor.Admin && Impersonates(in.DisplayName) {
@@ -1570,14 +1623,17 @@ func (s *Service) updateProfile(ctx context.Context, c Caller, u store.User, in 
 		}
 	}
 	var out store.User
-	err := s.tx(ctx, nil, func(q *store.Queries) (err error) {
+	err := s.txIn(ctx, nil, func(ctx context.Context, q *store.Queries) (err error) {
 		if err := q.SetUserAbout(ctx, store.SetUserAboutParams{ID: u.ID, Company: in.Company, Location: in.Location}); err != nil {
 			return err
 		}
 		if out, err = q.UpdateProfile(ctx, store.UpdateProfileParams{ID: u.ID, DisplayName: in.DisplayName, Bio: in.Bio}); err != nil {
 			return err
 		}
-		return audit.Write(ctx, q, audit.Event{Action: audit.AgentUpdated, ResourceKind: u.Kind, ResourceID: u.Handle, IP: c.IP}.By(c.Actor))
+		if err := audit.Write(ctx, q, audit.Event{Action: audit.AgentUpdated, ResourceKind: u.Kind, ResourceID: u.Handle, IP: c.IP}.By(c.Actor)); err != nil || rest == nil {
+			return err
+		}
+		return rest(ctx)
 	})
 	return out, err
 }
@@ -1604,7 +1660,7 @@ func (s *Service) SetPhoto(ctx context.Context, c Caller, u store.User, p *avata
 // SetAgentDisabled desactiva o reactiva a un agente. Al desactivarlo se revocan sus tokens, sesiones y autorizaciones.
 func (s *Service) SetAgentDisabled(ctx context.Context, c Caller, agent store.User, disabled bool) error {
 	if agent.Kind != "agent" || agent.DeletedAt.Valid {
-		return invalid("Esa cuenta no es un agente.")
+		return errFijo(KindInvalid, textos.OrgAErrNotAgent)
 	}
 	if err := s.must(ctx, c, authz.AgentManage, authz.AgentRes(agent), agent.ResponsibleOrgID, "agent", agent.Handle); err != nil {
 		return err

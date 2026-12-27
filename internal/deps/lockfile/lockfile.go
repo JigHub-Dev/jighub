@@ -52,9 +52,9 @@ const (
 )
 
 var (
-	errTooLarge = errors.New("lockfile: el archivo supera el tamaño máximo")
-	errUnknown  = errors.New("lockfile: formato no reconocido")
-	errTooMany  = errors.New("lockfile: el archivo trae demasiadas entradas")
+	errTooLarge = errors.New("lockfile: el archivo supera el tamaño máximo")  // idioma: no
+	errUnknown  = errors.New("lockfile: formato no reconocido")               // idioma: no
+	errTooMany  = errors.New("lockfile: el archivo trae demasiadas entradas") // idioma: no
 )
 
 // readJSON es json.Unmarshal de un archivo que no pasa de maxJSONObjects objetos ni de maxJSONValues valores.

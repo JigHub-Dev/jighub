@@ -1,7 +1,9 @@
 package vcuentas
 
 import (
+	"jighub/internal/idioma"
 	"jighub/internal/projectexport"
+	"jighub/internal/textos"
 	"jighub/internal/web/ui"
 	"jighub/internal/web/vistas/vbase"
 )
@@ -11,55 +13,55 @@ templ ProjectExportView(vm ProjectExportVM) {
 		<div class="pagina imp-pagina">
 			<header class="pagina-cab">
 				<div>
-					<h1>Exportar el proyecto</h1>
-					<p>Prepara un zip con todo lo de este proyecto en Markdown y JSON. Se conserva 24 horas, cuenta en el espacio de la organización y solo lo puedes descargar tú.</p>
+					<h1>{ textos.CuentasDatosExportarProyecto.T(ctx) }</h1>
+					<p>{ textos.CuentasDatosExportarExplica.T(ctx) }</p>
 				</div>
 			</header>
 			@vbase.ProjSettingsTabs(vm.ProjectSettingsVM)
 			if !vm.HistoryGoes {
-				@projectExportNoHistory(projectexport.History(vm.Ref.Project))
+				@projectExportNoHistory(projectexport.HistoryIn(ctx, vm.Ref.Project))
 			}
 			@ui.Form(ui.FormProps{Action: vm.Ref.Base() + "/ajustes/exportar"}) {
 				if vm.HistoryGoes {
 					<label class="opcion">
 						<input type="checkbox" name="historia" value="1" aria-describedby="exp-historia-aviso"/>
 						<span>
-							Incluir la historia del código (<span class="mono">historia.bundle</span>, para Git)
-							<small id="exp-historia-aviso">{ projectexport.HistoryContents }</small>
+							{ textos.CuentasDatosIncluirHistoria.T(ctx) }<span class="mono">historia.bundle</span>{ textos.CuentasDatosParaGit.T(ctx) }
+							<small id="exp-historia-aviso">{ projectexport.HistoryContentsIn(ctx) }</small>
 						</span>
 					</label>
 				}
 				<div class="form-acciones">
-					@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Preparar el archivo", Type: "submit"})
-					@ui.LinkButton(ui.ButtonProps{Variant: "fantasma", Label: "Volver a Avanzado", Href: vm.Ref.Base() + "/ajustes/avanzado"})
+					@ui.Button(ui.ButtonProps{Variant: "primario", Label: textos.CuentasDatosPrepararArchivo.T(ctx), Type: "submit"})
+					@ui.LinkButton(ui.ButtonProps{Variant: "fantasma", Label: textos.CuentasDatosVolverAvanzado.T(ctx), Href: vm.Ref.Base() + "/ajustes/avanzado"})
 				</div>
 			}
 			@ProjectExportList(vm)
 			<section class="imp-nota" aria-labelledby="exp-que">
-				<h2 id="exp-que">Qué va en el archivo</h2>
+				<h2 id="exp-que">{ textos.CuentasDatosQueVa.T(ctx) }</h2>
 				<ul>
 					if vm.HistoryGoes {
-						<li>El código actual de principal; su historia, solo si marcas la casilla.</li>
+						<li>{ textos.CuentasDatosVaCodigoCasilla.T(ctx) }</li>
 					} else {
-						<li>El código actual de principal, sin historia.</li>
+						<li>{ textos.CuentasDatosVaCodigoSin.T(ctx) }</li>
 					}
-					<li>Los issues con sus comentarios, etiquetas e hitos, y las propuestas con su conversación y el diff vigente.</li>
-					<li>Las versiones con sus notas y adjuntos, y las páginas de la wiki con sus imágenes y su historia.</li>
-					<li>De cada cambio ya dentro: por qué entró, sus notas, sus revisiones y sus comentarios.</li>
-					<li>Los marcadores, las notas de los incidentes y la imagen de portada.</li>
-					<li>Las discusiones con sus comentarios, y las tarjetas de este proyecto en los tableros que puedes ver.</li>
-					<li>Los ajustes: datos del proyecto, secciones, reglas, entornos, referencias automáticas, respuestas guardadas, issues que se repiten y automatizaciones, y el historial de despliegues.</li>
-					<li>Un índice que dice qué se recortó por tamaño.</li>
+					<li>{ textos.CuentasDatosVaIssues.T(ctx) }</li>
+					<li>{ textos.CuentasDatosVaVersiones.T(ctx) }</li>
+					<li>{ textos.CuentasDatosVaCambios.T(ctx) }</li>
+					<li>{ textos.CuentasDatosVaMarcadores.T(ctx) }</li>
+					<li>{ textos.CuentasDatosVaDiscusiones.T(ctx) }</li>
+					<li>{ textos.CuentasDatosVaAjustes.T(ctx) }</li>
+					<li>{ textos.CuentasDatosVaIndice.T(ctx) }</li>
 				</ul>
-				<h2>Qué no</h2>
+				<h2>{ textos.CuentasDatosQueNo.T(ctx) }</h2>
 				<ul>
-					<li>Secretos, tokens, llaves, webhooks, correos, miembros ni avisos de seguridad (la historia, si la pides, lleva los correos de sus firmas).</li>
-					<li>El texto oculto por moderación, lo borrado, los borradores sin enviar ni los borradores de versión de otras personas.</li>
-					<li>Las discusiones ocultas, las tarjetas de otros proyectos, los otros troncos, los paquetes y los resultados de CI.</li>
+					<li>{ textos.CuentasDatosNoSecretos.T(ctx) }</li>
+					<li>{ textos.CuentasDatosNoOculto.T(ctx) }</li>
+					<li>{ textos.CuentasDatosNoOtros.T(ctx) }</li>
 				</ul>
-				<p>El código y los textos van tal como están: si alguien escribió una clave en un archivo, va dentro.</p>
-				<p>Si alguien borra, oculta o elimina algo del proyecto, el archivo ya preparado caduca y hay que pedirlo otra vez.</p>
-				<p>Si te estás yendo, antes de borrar o salir mira <a href="/ayuda/llevarse-todo">qué más hay que llevarse</a>: los paquetes y los secretos no van aquí.</p>
+				<p>{ textos.CuentasDatosVanTalComoEstan.T(ctx) }</p>
+				<p>{ textos.CuentasDatosCaducaSiBorran.T(ctx) }</p>
+				<p>{ textos.CuentasDatosSiTeVasMira.T(ctx) } <a href="/ayuda/llevarse-todo">{ textos.CuentasDatosQueMasLlevarse.T(ctx) }</a>{ textos.CuentasDatosNoVanAqui.T(ctx) }</p>
 			</section>
 		</div>
 	}
@@ -68,10 +70,10 @@ templ ProjectExportView(vm ProjectExportVM) {
 // projectExportNoHistory dice, con un jigd que no sabe entregar la historia, cómo llevársela.
 templ projectExportNoHistory(h projectexport.CodeHistory) {
 	<section class="imp-nota" aria-labelledby="exp-historia">
-		<h2 id="exp-historia">La historia del código no va en el archivo</h2>
-		<p>El jigd de este jighub todavía no sabe entregarla. El zip lleva el código como está ahora en principal. Para llevarte también la historia:</p>
+		<h2 id="exp-historia">{ textos.CuentasDatosHistoriaNoVa.T(ctx) }</h2>
+		<p>{ textos.CuentasDatosJigdNoSabe.T(ctx) }</p>
 		<div class="ejemplo">
-			<pre tabindex="0" role="region" aria-label="Orden para llevarte la historia del código"><code>{ h.Command }</code></pre>
+			<pre tabindex="0" role="region" aria-label={ textos.CuentasDatosOrdenHistoria.T(ctx) }><code>{ h.Command }</code></pre>
 		</div>
 		<p>{ h.Where }</p>
 		<p>{ h.Result }</p>
@@ -81,39 +83,39 @@ templ projectExportNoHistory(h projectexport.CodeHistory) {
 
 // projectExportList es el bloque que htmx vuelve a pedir mientras algo se prepara.
 templ ProjectExportList(vm ProjectExportVM) {
-	<section id="exp-lista" class="imp" aria-live="polite" aria-label="Archivos pedidos" { projectExportPoll(vm)... }>
+	<section id="exp-lista" class="imp" aria-live="polite" aria-label={ textos.CuentasDatosArchivosPedidos.T(ctx) } { projectExportPoll(vm)... }>
 		for _, x := range vm.Runs {
 			<div class="imp-estado">
 				switch x.State {
 					case "queued":
-						@ui.PillIcon("aviso", "clock", "En cola")
+						@ui.PillIcon("aviso", "clock", textos.CuentasDatosEnCola.T(ctx))
 					case "running":
-						@ui.PillIcon("accion", "loader", "Preparando")
+						@ui.PillIcon("accion", "loader", textos.CuentasDatosPreparando.T(ctx))
 					case "ready":
-						@ui.PillIcon("ok", "circle-check", "Listo")
+						@ui.PillIcon("ok", "circle-check", textos.CuentasDatosListo.T(ctx))
 					case "failed":
-						@ui.PillIcon("peligro", "circle-x", "No se preparó")
+						@ui.PillIcon("peligro", "circle-x", textos.CuentasDatosNoSePreparo.T(ctx))
 					default:
-						@ui.PillIcon("neutro", "clock", "Caducado")
+						@ui.PillIcon("neutro", "clock", textos.CuentasDatosCaducado.T(ctx))
 				}
 				<p class="imp-cuenta">
-					{ "Pedido " }
+					{ textos.CuentasDatosPedido.T(ctx) + " " }
 					@ui.TimeEl(x.Asked)
 					if x.History {
-						{ ", con la historia del código" }
+						{ textos.CuentasDatosConHistoria.T(ctx) }
 					}
 					if x.State == "ready" {
-						{ ". " + vbase.HumanSize(x.Bytes) + ". Caduca: " + vbase.FechaHora(x.Expires) + "." }
+						{ textos.CuentasDatosCaducaTamano.T(ctx, idioma.Tamano(ctx, x.Bytes), datosFechaHora(ctx, x.Expires)) }
 					}
 					if x.State == "failed" {
 						{ ". " + x.Error }
 					}
 				</p>
 				if x.State == "ready" {
-					<a class="btn" href={ templ.SafeURL(vm.Ref.Base() + "/ajustes/exportar/run/" + x.ID) } download hx-boost="false">Descargar</a>
+					<a class="btn" href={ templ.SafeURL(vm.Ref.Base() + "/ajustes/exportar/run/" + x.ID) } download hx-boost="false">{ textos.ComunDescargar.T(ctx) }</a>
 					if len(x.Notes) > 0 {
 						<div>
-							<p>Recortado en este archivo:</p>
+							<p>{ textos.CuentasDatosRecortado.T(ctx) }</p>
 							<ul>
 								for _, n := range x.Notes {
 									<li>{ n }</li>

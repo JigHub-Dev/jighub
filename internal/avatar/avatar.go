@@ -13,7 +13,9 @@ import (
 	"image/jpeg"
 	"image/png"
 
+	"jighub/internal/idioma"
 	"jighub/internal/imaging"
+	"jighub/internal/textos"
 )
 
 const (
@@ -25,10 +27,10 @@ const (
 )
 
 var (
-	ErrSize   = errors.New("La imagen pesa más de 5 MB.")
-	ErrType   = errors.New("Usa JPG, PNG, WebP o GIF.")
-	ErrPixels = errors.New("La imagen tiene demasiados píxeles: como mucho 8000 por lado y 30 megapíxeles.")
-	ErrBroken = errors.New("No pudimos leer esa imagen: el archivo está dañado.")
+	ErrSize   = idioma.NuevoError(textos.ComunidadDominioFotoPesa)
+	ErrType   = idioma.NuevoError(textos.ComunidadDominioFotoTipo)
+	ErrPixels = idioma.NuevoError(textos.ComunidadDominioFotoPixeles)
+	ErrBroken = idioma.NuevoError(textos.ComunidadDominioFotoRota)
 )
 
 // Crop es el cuadrado elegido, en píxeles de la imagen ya enderezada. Con Size 0 (o fuera de la imagen) se toma el centro.

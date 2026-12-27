@@ -48,7 +48,7 @@ func CargarTronco(ctx context.Context, q store.Querier, project uuid.UUID, t Tro
 		pg, err := t.jd.LogQuery(jigd.WithTrunk(ctx, t.Nombre), t.proyecto, jigd.LogQuery{
 			Since: strconv.FormatInt(desde.UnixMilli(), 10), Before: antes, Limit: paginaTronco})
 		if err != nil {
-			return c, fmt.Errorf("estadísticas: tronco %s: %w", t.Nombre, err)
+			return c, fmt.Errorf("estadísticas: tronco %s: %w", t.Nombre, err) // idioma: no (va al registro)
 		}
 		for _, r := range pg.Records {
 			if r.Tx <= t.Origen {
@@ -65,7 +65,7 @@ func CargarTronco(ctx context.Context, q store.Querier, project uuid.UUID, t Tro
 			break
 		}
 		if antes > 0 && *pg.NextBefore >= antes {
-			return c, fmt.Errorf("estadísticas: tronco %s: la historia quedó incompleta, no avanza de página (@%d)", t.Nombre, *pg.NextBefore)
+			return c, fmt.Errorf("estadísticas: tronco %s: la historia quedó incompleta, no avanza de página (@%d)", t.Nombre, *pg.NextBefore) // idioma: no (va al registro)
 		}
 		if len(entradas) >= TopeCambios {
 			c.Recortado = true
@@ -77,7 +77,7 @@ func CargarTronco(ctx context.Context, q store.Querier, project uuid.UUID, t Tro
 	if miembro && len(txs) > 0 {
 		cuentas, err := q.StatsCuentasDeTronco(ctx, store.StatsCuentasDeTroncoParams{ProjectID: project, Trunk: t.Nombre, Txs: txs})
 		if err != nil {
-			return c, fmt.Errorf("estadísticas: autores: %w", err)
+			return c, fmt.Errorf("estadísticas: autores: %w", err) // idioma: no (va al registro)
 		}
 		for _, a := range cuentas {
 			firmar(cambios, a.Tx, a.Cuenta)

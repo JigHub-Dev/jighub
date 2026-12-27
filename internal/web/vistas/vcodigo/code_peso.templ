@@ -1,6 +1,8 @@
 package vcodigo
 
 import (
+	"jighub/internal/idioma"
+	"jighub/internal/textos"
 	"jighub/internal/web/ui"
 	"jighub/internal/web/vistas/vbase"
 )
@@ -12,25 +14,25 @@ templ WeightPageView(vm WeightVM) {
 				<div>
 					<h1 class="mono-titulo">
 						if vm.Path == "" {
-							Peso del código
+							{ textos.CodigoVerPesoCodigo.T(ctx) }
 						} else {
 							{ vm.Path }
 						}
 					</h1>
 					if !vm.Pending && vm.W.Files > 0 {
-						<p>{ vbase.HumanSize(vm.W.Bytes) } en { vbase.Plural(int(vm.W.Files), "archivo", "archivos") }, en la punta del tronco. No cuenta la historia.</p>
+						<p>{ textos.CodigoVerPesoNota.T(ctx, idioma.Tamano(ctx, vm.W.Bytes), textos.CodigoVerArchivosN.T(ctx, int(vm.W.Files))) }</p>
 					}
 				</div>
 				<div class="pagina-acciones">
-					@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Ver la carpeta", Href: vm.L.Tree(vm.Path), Icon: "folder"})
+					@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: textos.CodigoVerVerCarpeta.T(ctx), Href: vm.L.Tree(vm.Path), Icon: "folder"})
 				</div>
 			</header>
 			if vm.Pending {
-				<p class="mut">El índice de rutas todavía se está armando. Recarga en unos segundos.</p>
+				<p class="mut">{ textos.CodigoVerIndiceRutas.T(ctx) }</p>
 			} else if vm.W.Files == 0 {
-				@ui.EmptyState("No hay archivos aquí", "Esta carpeta está vacía o ya no existe en la punta.", nil)
+				@ui.EmptyState(textos.CodigoVerSinArchivos.T(ctx), textos.CodigoVerSinArchivosEs.T(ctx), nil)
 			} else {
-				<section class="caja cod-lista cod-cifras" aria-label="Lo que pesa cada cosa">
+				<section class="caja cod-lista cod-cifras" aria-label={ textos.CodigoVerPesaCadaCosa.T(ctx) }>
 					<ul class="archivos" role="list">
 						for _, e := range vm.W.Entries {
 							<li>
@@ -44,10 +46,10 @@ templ WeightPageView(vm WeightVM) {
 									}
 									<span class="archivo-meta">
 										if e.Dir {
-											<span>{ vbase.Plural(int(e.Files), "archivo", "archivos") }</span>
+											<span>{ textos.CodigoVerArchivosN.T(ctx, int(e.Files)) }</span>
 										}
-										<span>{ vm.share(e.Bytes) }</span>
-										<span class="mono">{ vbase.HumanSize(e.Bytes) }</span>
+										<span>{ vm.share(ctx, e.Bytes) }</span>
+										<span class="mono">{ idioma.Tamano(ctx, e.Bytes) }</span>
 									</span>
 								</div>
 							</li>
@@ -55,10 +57,10 @@ templ WeightPageView(vm WeightVM) {
 					</ul>
 				</section>
 				if vm.W.Total > int64(len(vm.W.Entries)) {
-					<p class="mut">Salen las { MilesEs(len(vm.W.Entries)) } que más pesan, de { MilesEs(int(vm.W.Total)) }.</p>
+					<p class="mut">{ textos.CodigoVerLasQuePesan.T(ctx, vbase.ThousandsIn(ctx, len(vm.W.Entries)), vbase.ThousandsIn(ctx, int(vm.W.Total))) }</p>
 				}
-				<h2>Archivos más grandes</h2>
-				<section class="caja cod-lista cod-cifras" aria-label="Archivos más grandes">
+				<h2>{ textos.CodigoVerArchivosGordos.T(ctx) }</h2>
+				<section class="caja cod-lista cod-cifras" aria-label={ textos.CodigoVerArchivosGordos.T(ctx) }>
 					<ul class="archivos" role="list">
 						for _, f := range vm.W.Largest {
 							<li>
@@ -67,7 +69,7 @@ templ WeightPageView(vm WeightVM) {
 									<a class="archivo-nombre" href={ templ.SafeURL(vm.L.File(f.Path)) }>{ f.Path }</a>
 									<span class="archivo-meta">
 										<a class="via-n" href={ templ.SafeURL(vm.Proj.TxHref(f.Tx)) }>{ vbase.At(f.Tx) }</a>
-										<span class="mono">{ vbase.HumanSize(f.Size) }</span>
+										<span class="mono">{ idioma.Tamano(ctx, f.Size) }</span>
 									</span>
 								</div>
 							</li>

@@ -10,14 +10,15 @@ import (
 	"jighub/internal/accounts"
 	"jighub/internal/audit"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 )
 
 // «Descargar los datos de la organización» (internal/accounts/exportar_org.go). Pide confirmar quién eres: lleva miembros,
-// accesos y lo interno de los tableros.
+// accesos.
 
 func init() {
-	vbase.AuditLabels[audit.OrgExported] = "Descargó los datos de la organización"
+	vbase.AuditText(audit.OrgExported, textos.EntregaDAuditOrgExport)
 	cuentasRoutes = append(cuentasRoutes, func(s *Server, g, _ *http.ServeMux) {
 		g.HandleFunc("GET /orgs/{org}/exportar.json", s.heavy(fixed(exportMemory), s.acct(s.fresh(s.orgExportDownload))))
 	})
@@ -32,11 +33,11 @@ func (s *Server) orgExportDownload(w http.ResponseWriter, r *http.Request, u sto
 	if err != nil {
 		var ae *accounts.Error
 		if errors.As(err, &ae) && ae.Kind == accounts.KindForbidden {
-			s.fail(w, r, http.StatusForbidden, "Solo para dueños", "Los datos de la organización los descargan sus dueños.")
+			s.fail(w, r, http.StatusForbidden, textos.EntregaDOwnersOnly.T(r.Context()), textos.EntregaDOwnersDownload.T(r.Context()))
 			return
 		}
 		slog.ErrorContext(r.Context(), "no se pudieron juntar los datos de la organización", "org", org.Slug, "usuario", u.Handle, "error", err)
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos juntar los datos", "Es un fallo nuestro; inténtalo de nuevo.")
+		s.fail(w, r, http.StatusInternalServerError, textos.EntregaDNoData.T(r.Context()), textos.EntregaDOurFaultRetry.T(r.Context()))
 		return
 	}
 	noStore(w)

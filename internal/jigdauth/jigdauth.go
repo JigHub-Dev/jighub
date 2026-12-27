@@ -28,10 +28,12 @@ import (
 	"github.com/google/uuid"
 
 	"jighub/internal/authz"
+	"jighub/internal/idioma"
 	"jighub/internal/jigd"
 	"jighub/internal/rls"
 	"jighub/internal/scope"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/tokens"
 )
 
@@ -83,7 +85,7 @@ var personActions = map[string]authz.Action{
 func (i *Issuer) Token(ctx context.Context, r jigd.TokenRequest) (string, time.Time, error) {
 	k := i.keys.Load()
 	if k == nil {
-		return "", time.Time{}, errors.New("el anillo de claves todavía no está listo")
+		return "", time.Time{}, errors.New("el anillo de claves todavía no está listo") // idioma: no: lo leen los registros
 	}
 	now := time.Now()
 	if i.now != nil {
@@ -107,7 +109,7 @@ func (i *Issuer) Token(ctx context.Context, r jigd.TokenRequest) (string, time.T
 			backer = tokens.Backer(actor)
 		}
 	case !serviceScope(r.Scope) || r.ActAs != "":
-		return "", time.Time{}, refuse(r, "jighub no hace esto por su cuenta: hace falta una persona con permiso en el proyecto")
+		return "", time.Time{}, refuseText(r, textos.CuentasTokensPorSuCuenta)
 	default:
 		may, err := serviceMayAsk(ctx, r.Scope)
 		if err != nil {
@@ -127,7 +129,7 @@ func (i *Issuer) Token(ctx context.Context, r jigd.TokenRequest) (string, time.T
 	}
 	tok, c, err := k.Mint(ctx, c, backer, now)
 	if errors.Is(err, tokens.ErrNobody) { // hoy no hay quien responda (un agente de organización sin token): negativa, no fallo
-		return "", time.Time{}, refuse(r, "nadie responde hoy por este token")
+		return "", time.Time{}, refuseText(r, textos.CuentasTokensNadieResponde)
 	}
 	if err != nil {
 		return "", time.Time{}, err
@@ -138,15 +140,15 @@ func (i *Issuer) Token(ctx context.Context, r jigd.TokenRequest) (string, time.T
 // retiredTrunk deja al servicio cerrar un tronco y nada más: el alcance es el de esa sola operación y el tronco es de una propuesta,
 // en un proyecto que jighub tiene, abierto por jighub y ya dado por cerrado. Ni uno vivo ni uno que alguien creó a mano.
 func (i *Issuer) retiredTrunk(ctx context.Context, r jigd.TokenRequest) error {
-	refused := refuse(r, "por su cuenta jighub solo cierra el tronco de una propuesta que ya dio por cerrado")
+	refused := refuseText(r, textos.CuentasTokensSoloCierraTronco)
 	name, what, ok := projectScope(r.Scope)
 	if !ok || what != scope.TrunkClose || r.Handle != "" || r.ActAs != "" || !proposalTrunk.MatchString(r.Retired) || i.Accounts == nil {
 		return refused
 	}
-	ctx = rls.Maintenance(ctx, "emisor de tokens hacia jigd")
+	ctx = rls.Maintenance(ctx, "emisor de tokens hacia jigd") // idioma: no: motivo para los registros
 	retired, err := i.Accounts.ProposalTrunkRetired(ctx, store.ProposalTrunkRetiredParams{JigdProject: name, Name: r.Retired})
 	if err != nil {
-		return fmt.Errorf("no se pudo leer el tronco %q: %w", r.Retired, err)
+		return fmt.Errorf("no se pudo leer el tronco %q: %w", r.Retired, err) // idioma: no: lo leen los registros
 	}
 	if !retired {
 		return refused
@@ -158,11 +160,11 @@ func (i *Issuer) retiredTrunk(ctx context.Context, r jigd.TokenRequest) error {
 func (i *Issuer) personClaims(ctx context.Context, r jigd.TokenRequest) (tokens.Claims, error) {
 	var none tokens.Claims
 	if i.Accounts == nil || i.Authz == nil {
-		return none, refuse(r, "este emisor no puede comprobar permisos")
+		return none, refuseText(r, textos.CuentasTokensEmisorSinPermisos)
 	}
 	actor, ok := authz.ActorFrom(ctx)
 	if !ok || actor.IsAnonymous() || actor.Handle != r.Handle {
-		return none, refuse(r, "la petición no viene de esa cuenta")
+		return none, refuseText(r, textos.CuentasTokensNoEsDeEsaCuenta)
 	}
 	// `revert` pide además leer el mismo proyecto. Es la única pareja que se le da a una persona, y exige también poder leerlo.
 	asked, reads := r.Scope, false
@@ -177,33 +179,33 @@ func (i *Issuer) personClaims(ctx context.Context, r jigd.TokenRequest) (tokens.
 		// Retirar: una persona solo desde la sesión, nunca con un token; un agente, con el suyo. Y sin haber perdido de vista el
 		// proyecto. Quién puede retirar ese cambio ya lo comprobó internal/approvals; aquí el alcance no deja aprobar nada.
 		if actor.IsHuman() != (actor.Token == nil) {
-			return none, refuse(r, "un cambio lo retira una persona con su sesión o un agente con su token")
+			return none, refuseText(r, textos.CuentasTokensRetira)
 		}
 		action, known = authz.ProjectPropose, true
 	}
 	if !ok || !known {
-		return none, refuse(r, "jighub no emite a una persona un token con ese alcance")
+		return none, refuseText(r, textos.CuentasTokensAlcanceNoEmite)
 	}
 	if class == scope.Approve && !actor.IsHuman() {
-		return none, refuse(r, "solo una persona aprueba")
+		return none, refuseText(r, textos.CuentasTokensSoloPersonaAprueb)
 	}
 	// El proyecto se busca por su nombre en jigd, que no es de ninguna organización; authz decide igual con la cuenta.
-	ctx = rls.Maintenance(ctx, "emisor de tokens hacia jigd")
+	ctx = rls.Maintenance(ctx, "emisor de tokens hacia jigd") // idioma: no: motivo para los registros
 	projects, err := i.Accounts.ListProjectsByJigdName(ctx, name)
 	if err != nil {
-		return none, fmt.Errorf("no se pudo leer el proyecto %q: %w", name, err)
+		return none, fmt.Errorf("no se pudo leer el proyecto %q: %w", name, err) // idioma: no: lo leen los registros
 	}
 	if len(projects) == 0 {
-		return none, refuse(r, "jighub no tiene ese proyecto")
+		return none, refuseText(r, textos.CuentasTokensSinProyecto)
 	}
 	// Ni una fila en duda cuyo nombre ya es de otra (decide la otra) ni una desligada.
 	projects = slices.DeleteFunc(projects, func(p store.Project) bool { return p.JigdDoubtTaken || p.JigdUnlinkedName != nil })
 	if len(projects) == 0 {
-		return none, refuse(r, "jighub no tiene ese proyecto")
+		return none, refuseText(r, textos.CuentasTokensSinProyecto)
 	}
 	u, err := i.Accounts.GetUser(ctx, actor.ID)
 	if err != nil {
-		return none, fmt.Errorf("no se pudo leer la cuenta: %w", err)
+		return none, fmt.Errorf("no se pudo leer la cuenta: %w", err) // idioma: no: lo leen los registros
 	}
 	// Quien pide puede llevar minutos en marcha (una cola, un cerrojo): decide la cuenta de ahora, no la de cuando entró.
 	now := authz.ActorOf(u)
@@ -212,23 +214,23 @@ func (i *Issuer) personClaims(ctx context.Context, r jigd.TokenRequest) (tokens.
 	}
 	for _, p := range projects {
 		if p.JigdDoubtMs != nil { // nadie escribe en jig, tampoco su dueño, hasta que se diga si es el mismo proyecto
-			return none, refuse(r, "el proyecto está en espera de que alguien diga si es el mismo")
+			return none, refuseText(r, textos.CuentasTokensProyectoEnEspera)
 		}
 		if !i.Authz.Can(ctx, now, action, authz.ProjectRes(p)) || reads && !i.Authz.Can(ctx, now, authz.ProjectRead, authz.ProjectRes(p)) {
-			return none, refuse(r, "no tienes permiso para esto en el proyecto")
+			return none, refuseText(r, textos.CuentasTokensSinPermisoAqui)
 		}
 	}
 	if u.Handle != r.Handle || u.DisabledAt.Valid {
-		return none, refuse(r, "la cuenta no puede escribir")
+		return none, refuseText(r, textos.CuentasTokensCuentaNoEscribe)
 	}
 	c := tokens.AccountClaims(ctx, i.Accounts, u)
 	if r.ActAs != "" {
 		if class != scope.Land && class != scope.Trunk {
-			return none, refuse(r, "solo al entrar un cambio se declara su autor")
+			return none, refuseText(r, textos.CuentasTokensAutorSoloAlEntrar)
 		}
 		author, err := i.Accounts.GetUserByHandle(ctx, r.ActAs)
 		if err != nil || author.Handle != r.ActAs {
-			return none, refuse(r, "quien escribió el cambio no es una cuenta de esta instalación")
+			return none, refuseText(r, textos.CuentasTokensAutorNoEsCuenta)
 		}
 		c.ActAs = author.Handle
 	}
@@ -277,5 +279,20 @@ func refuse(r jigd.TokenRequest, why string) error {
 	d, _ := json.Marshal(map[string]string{"reason": jigd.ReasonNoRole, "needed": r.Scope})
 	return &jigd.Error{Op: "token", Code: "Forbidden", Message: why, Details: d}
 }
+
+// refuseText es refuse con un motivo que la web puede enseñar en el idioma de quien mira (idioma.Mensaje); errors.As sigue
+// encontrando el *jigd.Error, en español.
+func refuseText(r jigd.TokenRequest, why idioma.Texto) error {
+	return &notAllowed{refuse(r, why.En(idioma.ES)), why}
+}
+
+type notAllowed struct {
+	err  error
+	text idioma.Texto
+}
+
+func (e *notAllowed) Error() string       { return e.err.Error() }
+func (e *notAllowed) Unwrap() error       { return e.err }
+func (e *notAllowed) Texto() idioma.Texto { return e.text }
 
 var _ jigd.Auth = (*Issuer)(nil)

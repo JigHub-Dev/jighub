@@ -1,13 +1,17 @@
 package vbase
 
-import "jighub/internal/web/ui"
+import (
+	"jighub/internal/web/ui"
+
+	"jighub/internal/textos"
+)
 
 // copiarOrden es el botón que copia una orden para la terminal; sin orden no sale.
 templ CopiarOrden(orden string) {
 	if orden != "" {
-		<button type="button" class="btn btn-pequeno btn-fantasma" data-copiar={ orden } data-copiado="Orden copiada" title={ orden }>
+		<button type="button" class="btn btn-pequeno btn-fantasma" data-copiar={ orden } data-copiado={ textos.EntregaEOrdenCopiada.T(ctx) } title={ orden }>
 			@ui.Icon("copy")
-			<span>Copiar orden jh</span>
+			<span>{ textos.EntregaECopiarOrdenJh.T(ctx) }</span>
 		</button>
 	}
 }

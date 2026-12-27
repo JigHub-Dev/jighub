@@ -13,8 +13,10 @@ import (
 	"jighub/internal/authz"
 	"jighub/internal/community"
 	"jighub/internal/conv"
+	"jighub/internal/idioma"
 	"jighub/internal/issues"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 )
 
@@ -22,22 +24,18 @@ import (
 // mantiene el proyecto (la ruta pide project.settings, persona o agente), la misma regla que convertir una discusión en issue.
 
 func init() {
-	vbase.AuditLabels["moderation.issue.to_discussion"] = "Convirtió un issue en discusión"
-	vbase.AuditLabels["moderation.issue.undo_discussion"] = "Deshizo la conversión de un issue en discusión"
-	vbase.AuditLabels["discussion.release.open"] = "Abrió la discusión de una versión"
-	vbase.AuditLabels["moderation.discussion.category"] = "Cambió la categoría de una discusión"
-	vbase.AuditLabels["moderation.discussion.to_issue"] = "Convirtió una discusión en issue"
-	vbase.AuditLabels["moderation.discussion.edit"] = "Editó una discusión de otra persona"
-	vbase.AuditLabels["discussion.edit"] = "Editó una discusión"
-	flashTexts["issue-convertido"] = [2]string{"aviso", "Este issue se convirtió en una discusión: el trabajo sigue allí."}
+	issuesImportarAudit("moderation.issue.to_discussion", textos.IssuesDDiscAudIssueADisc)
+	issuesImportarAudit("moderation.issue.undo_discussion", textos.IssuesDDiscAudDeshizo)
+	issuesImportarAudit("discussion.release.open", textos.IssuesDDiscAudDeVersion)
+	issuesImportarAudit("moderation.discussion.category", textos.IssuesDDiscAudCategoria)
+	issuesImportarAudit("moderation.discussion.to_issue", textos.IssuesDDiscAudDiscAIssue)
+	issuesImportarAudit("moderation.discussion.edit", textos.IssuesDDiscAudEditoAjena)
+	issuesImportarAudit("discussion.edit", textos.IssuesDDiscAudEdito)
+	issuesImportarFlash("issue-convertido", "aviso", textos.IssuesDDiscFlashIssueConvertido)
 }
 
-func (s *Server) issueToDiscVM(ctx context.Context, ref vbase.ProjectRef, u *store.User, i issues.Issue, transferred bool) (vbase.IssueToDiscVM, error) {
+func (s *Server) issueToDiscVM(ctx context.Context, ref vbase.ProjectRef, u *store.User, became, born *store.Discussion, transferred bool) (vbase.IssueToDiscVM, error) {
 	var vm vbase.IssueToDiscVM
-	became, born, err := conv.IssueDiscussions(ctx, s.q, ref.Project.ID, int32(i.Number))
-	if err != nil {
-		return vm, err
-	}
 	mod := s.canModerate(ctx, u, ref)
 	// Deshecha, el issue vuelve a ser un issue y se puede convertir otra vez.
 	if became != nil && !became.FromIssueUndone {
@@ -79,7 +77,7 @@ func (s *Server) issueToDiscussion(w http.ResponseWriter, r *http.Request, ref v
 	}
 	base := vbase.IssueBase(ref, i.Number)
 	if r.PostFormValue("confirmar") != "si" {
-		s.finish(w, r, base, errString("Marca la casilla para confirmar la conversión."), "")
+		s.finish(w, r, base, errString(textos.IssuesDDiscMarcaConversion.T(ctx)), "")
 		return
 	}
 	if _, err := s.com.Categories(ctx, ref.Project.ID); err != nil {
@@ -100,7 +98,7 @@ func (s *Server) issueToDiscussion(w http.ResponseWriter, r *http.Request, ref v
 	opening, err := conv.ReadOpening(ctx, body)
 	if err != nil {
 		if errors.Is(err, conv.ErrTooLong) {
-			err = errString(err.Error())
+			err = errString(idioma.Mensaje(ctx, err))
 		}
 		s.finish(w, r, base, err, "")
 		return
@@ -122,7 +120,7 @@ func (s *Server) issueToDiscussion(w http.ResponseWriter, r *http.Request, ref v
 		return d.Number, s.conv.OpenCopyIn(ctx, q, discussionSubject(ref, d.Number), actor, opening)
 	})
 	if errors.Is(err, issues.ErrConverted) || errors.Is(err, issues.ErrFromDiscussion) || errors.Is(err, issues.ErrTransferred) {
-		err = errString(vbase.Capitalize(err.Error()) + ".")
+		err = errString(vbase.Capitalize(idioma.Mensaje(ctx, err)) + ".")
 	}
 	if err != nil {
 		s.finish(w, r, base, comErr(err), "")
@@ -132,7 +130,7 @@ func (s *Server) issueToDiscussion(w http.ResponseWriter, r *http.Request, ref v
 		ResourceID: ref.Org.Slug + "/" + ref.Project.Slug + "#" + strconv.Itoa(i.Number),
 		Detail:     map[string]any{"discusion": n}}.By(authz.ActorOf(u)))
 	s.conv.NoticeDiscussionTopics(ctx, discussionSubject(ref, n), actor) // es una discusión nueva de su categoría
-	s.finish(w, r, base, nil, "Convertido en la discusión #"+strconv.Itoa(int(n))+". El issue quedó cerrado.")
+	s.finish(w, r, base, nil, textos.IssuesDDiscFlashConvertido.T(ctx, int(n)))
 }
 
 // undoIssueToDiscussion deshace «Convertir en discusión», con confirmación.
@@ -148,12 +146,12 @@ func (s *Server) undoIssueToDiscussion(w http.ResponseWriter, r *http.Request, r
 	}
 	base := vbase.IssueBase(ref, i.Number)
 	if r.PostFormValue("confirmar") != "si" {
-		s.finish(w, r, base, errString("Marca la casilla para confirmar."), "")
+		s.finish(w, r, base, errString(textos.IssuesDDiscMarcaConfirmar.T(ctx)), "")
 		return
 	}
 	d, _, err := s.issues.UndoDiscussion(ctx, convProject(ref), i.Number, convActor(u))
 	if errors.Is(err, issues.ErrNotConverted) || errors.Is(err, issues.ErrTransferred) {
-		err = errString(vbase.Capitalize(err.Error()) + ".")
+		err = errString(vbase.Capitalize(idioma.Mensaje(ctx, err)) + ".")
 	}
 	if err != nil {
 		s.finish(w, r, base, err, "")
@@ -162,7 +160,7 @@ func (s *Server) undoIssueToDiscussion(w http.ResponseWriter, r *http.Request, r
 	s.audit.Log(ctx, audit.Event{OrgID: &ref.Org.ID, Action: "moderation.issue.undo_discussion", ResourceKind: "issue", IP: clientIP(r),
 		ResourceID: ref.Org.Slug + "/" + ref.Project.Slug + "#" + strconv.Itoa(i.Number),
 		Detail:     map[string]any{"discusion": d}}.By(authz.ActorOf(u)))
-	s.finish(w, r, base, nil, "Conversión deshecha. La discusión #"+strconv.Itoa(int(d))+" sigue con sus comentarios.")
+	s.finish(w, r, base, nil, textos.IssuesDDiscFlashDeshecha.T(ctx, int(d)))
 }
 
 // hideDiscussionCopy oculta la descripción de la discusión nacida del issue de c, que lleva copiado su texto. Devuelve su
@@ -229,7 +227,7 @@ func (s *Server) discussionRecategorize(w http.ResponseWriter, r *http.Request, 
 	}
 	base := ref.Base() + "/discusiones/" + strconv.Itoa(int(d.Number))
 	if r.PostFormValue("confirmar") != "si" {
-		s.finish(w, r, base, errString("Marca la casilla para confirmar el cambio de categoría."), "")
+		s.finish(w, r, base, errString(textos.IssuesDDiscMarcaCambioCat.T(ctx)), "")
 		return
 	}
 	from, to, err := s.com.ChangeCategory(ctx, ref.Project.ID, d.Number, formVal(r, "categoria"), s.maintains(ctx, ref, d.AuthorID))
@@ -239,5 +237,5 @@ func (s *Server) discussionRecategorize(w http.ResponseWriter, r *http.Request, 
 	}
 	s.audit.Log(ctx, audit.Event{OrgID: &ref.Org.ID, Action: "moderation.discussion.category", ResourceKind: "discussion", ResourceID: discussionReportID(ref, d.Number), IP: clientIP(r),
 		Detail: map[string]any{"de": from.Slug, "a": to.Slug}}.By(authz.ActorOf(u)))
-	s.finish(w, r, base, nil, "La discusión pasó a «"+to.Name+"».")
+	s.finish(w, r, base, nil, textos.IssuesDDiscFlashPaso.T(ctx, to.Name))
 }

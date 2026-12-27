@@ -18,6 +18,7 @@ import (
 	"jighub/internal/estadoseg"
 	"jighub/internal/rls"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 )
 
@@ -45,7 +46,7 @@ func (s *Server) securityDownload(w http.ResponseWriter, r *http.Request, format
 		w.Header().Set("Content-Disposition", `attachment; filename="seguridad-`+name+`.json"`)
 		err = json.NewEncoder(w).Encode(value)
 	default:
-		s.fail(w, r, http.StatusBadRequest, "No conocemos ese formato", "El estado se descarga en csv o en json.")
+		s.fail(w, r, http.StatusBadRequest, textos.CodigoAnalisisFormatoRaro.T(r.Context()), textos.CodigoAnalisisCSVoJSON.T(r.Context()))
 		return
 	}
 	if err != nil {
@@ -71,13 +72,13 @@ func (s *Server) securityOverviewPage(w http.ResponseWriter, r *http.Request, re
 		s.securityDownload(w, r, format, ref.Org.Slug+"-"+ref.Project.Slug, list, list[0])
 		return
 	}
-	vm := vbase.SecurityOverviewVM{Page: s.lite(w, r, ref, u, "seguridad", "Estado de seguridad", vbase.Crumb{Label: "Estado de seguridad"}), State: list[0]}
+	vm := vbase.SecurityOverviewVM{Page: s.lite(w, r, ref, u, "seguridad", textos.CodigoAnalisisEstadoSeg.T(r.Context()), vbase.Crumb{Label: textos.CodigoAnalisisEstadoSeg.T(r.Context())}), State: list[0]}
 	s.render(w, r, http.StatusOK, vbase.SecurityOverviewView(vm))
 }
 
 func (s *Server) securityOverviewFail(w http.ResponseWriter, r *http.Request, ctx context.Context, err error) {
 	slog.ErrorContext(ctx, "estado de seguridad", "ruta", r.URL.Path, "error", err)
-	s.fail(w, r, http.StatusInternalServerError, "No pudimos leer el estado de seguridad", "Falló la lectura de la base de datos. Vuelve a cargar en unos segundos.")
+	s.fail(w, r, http.StatusInternalServerError, textos.CodigoAnalisisNoEstado.T(r.Context()), textos.CodigoAnalisisFalloLectura.T(r.Context()))
 }
 
 // orgSecurityOverview lee el estado de los proyectos de la organización cuyo detalle ve u, lo más grave primero. Con ok
@@ -125,6 +126,6 @@ func (s *Server) orgSecurityOverviewPage(w http.ResponseWriter, r *http.Request,
 	if len(rows) > deps.MaxOrgProjects {
 		vm.Rows, vm.Omitted = rows[:deps.MaxOrgProjects], true
 	}
-	vm.Page = s.liteUser(w, r, &u, "inicio", "Estado de seguridad de "+org.Name, vbase.Crumb{Label: org.Name, Href: "/" + org.Slug}, vbase.Crumb{Label: "Estado de seguridad"})
+	vm.Page = s.liteUser(w, r, &u, "inicio", textos.CodigoAnalisisEstadoSegDe.T(r.Context(), org.Name), vbase.Crumb{Label: org.Name, Href: "/" + org.Slug}, vbase.Crumb{Label: textos.CodigoAnalisisEstadoSeg.T(r.Context())})
 	s.render(w, r, http.StatusOK, vbase.OrgSecurityOverviewView(vm))
 }

@@ -13,6 +13,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"jighub/internal/textos"
 )
 
 // ErrDenied es «GraphQL no deja leer eso»: el token no tiene permiso o el servidor no lo ofrece. Reintentar no lo arregla.
@@ -75,7 +77,8 @@ func (g *GitHub) GraphQL(ctx context.Context, query string, vars map[string]any,
 		case e.Type == "FORBIDDEN" || e.Type == "INSUFFICIENT_SCOPES" || e.Type == "NOT_FOUND" || strings.Contains(e.Message, "doesn't exist on type"):
 			return fmt.Errorf("%w: %s", ErrDenied, msg)
 		}
-		return &plainErr{msg: "GitHub respondió un error de GraphQL: " + msg}
+		say := say1(textos.IssuesIImpGraphQL, msg)
+		return &bilingual{say, &plainErr{msg: say.es()}}
 	}
 	if err := json.Unmarshal(env.Data, out); err != nil {
 		return g.unreadable(err)

@@ -189,6 +189,14 @@ func (a *API) myEventsAfter(ctx context.Context, c caller, from feedCursor, unti
 	}
 	base := strings.TrimRight(a.d.BaseURL, "/")
 	readers := notify.NewReader(a.d.Q)
+	var named []uuid.UUID
+	for _, n := range notices {
+		named = append(named, notify.Named(n.Kind, n.ProjectID, n.Detail)...)
+	}
+	for _, m := range mentions {
+		named = append(named, m.ProjectID)
+	}
+	readers.Load(ctx, c.actor, named)
 	items := make([]feedItem, 0, len(notices)+len(mentions))
 	for _, n := range notices {
 		it := feedItem{at: feedCursor{at: n.UpdatedAt.Time, key: "n" + numKey(n.ID)}}

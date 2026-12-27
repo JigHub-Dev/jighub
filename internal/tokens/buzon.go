@@ -23,7 +23,7 @@ func (e *Exchanger) Proof(ctx context.Context, proof, method, htu, token string)
 		return "", dpopErr("reclamaciones ilegibles")
 	}
 	if sum := sha256.Sum256([]byte(token)); sent.Ath != b64.EncodeToString(sum[:]) {
-		return "", dpopErr("la prueba no es de este token (ath)")
+		return "", dpopErr("la prueba no es de este token (ath)") // idioma: no: lo leen la API o los registros
 	}
 	return jkt, nil
 }

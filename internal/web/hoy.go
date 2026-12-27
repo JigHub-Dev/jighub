@@ -15,17 +15,17 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"jighub/internal/hoy"
+	"jighub/internal/idioma"
 	"jighub/internal/notify"
 	"jighub/internal/parte"
 	"jighub/internal/porrevisar"
 	"jighub/internal/store"
 	"jighub/internal/web/vistas/vbase"
-	"jighub/internal/web/vistas/vrevision"
+	"jighub/internal/web/vistas/vcuentas"
 )
 
-// «Hoy» (/hoy): qué hicieron tus agentes en las últimas 24 horas, qué se revirtió y qué te espera; y su correo, diario o
-// semanal, que está apagado hasta que la persona lo enciende (docs/diseno/RESUMEN-DEL-DIA.md). Las cifras las arma internal/hoy
-// y, para el correo, además internal/parte (hoy_correo.go).
+// El correo del resumen, diario o semanal, que está apagado hasta que la persona lo enciende en los ajustes de avisos
+// (docs/diseno/RESUMEN-DEL-DIA.md). Las cifras las arman internal/hoy y, además, internal/parte (hoy_correo.go).
 
 const (
 	dayDigestBatch  = 500 // correos que se preparan por frecuencia y pasada; los demás, en la siguiente
@@ -34,14 +34,8 @@ const (
 
 func init() {
 	cuentasRoutes = append(cuentasRoutes, func(s *Server, g, _ *http.ServeMux) {
-		g.HandleFunc("GET /hoy", s.needUser(s.todayPage))
-		g.HandleFunc("POST /hoy/correo", s.needUser(s.todayEmail))
+		g.HandleFunc("POST /ajustes/avisos/resumen", s.needUser(s.todayEmail))
 	})
-}
-
-// todaySummary es el resumen de u con lo que puede ver ahora. inMail: solo lo que un correo puede nombrar, lo de proyectos.
-func (s *Server) todaySummary(ctx context.Context, u store.User, now time.Time, window time.Duration, inMail bool) (hoy.Summary, error) {
-	return hoy.Load(ctx, s.q, u.ID, s.todayAccess(ctx, u, window, inMail), now)
 }
 
 // todayAccess es lo que u puede ver ahora. inMail: solo lo que un correo puede nombrar, lo de proyectos.
@@ -70,32 +64,12 @@ func (s *Server) todayAccess(ctx context.Context, u store.User, window time.Dura
 	}
 }
 
-func (s *Server) todayPage(w http.ResponseWriter, r *http.Request, u store.User) {
-	ctx := r.Context()
-	vm := vrevision.TodayVM{Page: s.pageFor(w, r, u, "Hoy", "hoy", vbase.Crumb{Label: "Hoy"})}
-	var err error
-	if vm.S, err = s.todaySummary(ctx, u, time.Now(), hoy.Window, false); err != nil {
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos armar tu resumen", err.Error())
-		return
-	}
-	vm.Mail = s.vivo.Mail
-	every, sched, err := notify.DaySettings(ctx, s.q, u.ID)
-	if err != nil {
-		slog.WarnContext(ctx, "resumen del día: preferencias", "error", err)
-	}
-	vm.Every, vm.Hour, vm.Zone = every, sched.Hour, sched.Zone
-	if vm.Mail {
-		vm.Choices = s.todayChoices(ctx, u, sched.Projects)
-	}
-	s.render(w, r, http.StatusOK, vrevision.TodayView(vm))
-}
-
 // todayChoices son los proyectos de los que u es miembro, con los ya elegidos marcados.
-func (s *Server) todayChoices(ctx context.Context, u store.User, chosen []uuid.UUID) []vrevision.TodayChoice {
+func (s *Server) todayChoices(ctx context.Context, u store.User, chosen []uuid.UUID) []vcuentas.ResumenChoice {
 	projects, _ := s.visibleProjects(ctx, &u)
 	projects = s.mayBeMember(ctx, u, projects)
 	orgs := map[uuid.UUID]string{}
-	var out []vrevision.TodayChoice
+	var out []vcuentas.ResumenChoice
 	for _, p := range projects {
 		on := slices.Contains(chosen, p.ID)
 		if len(out) >= dayChoicesLimit && !on || !s.isMember(ctx, p, &u) {
@@ -109,9 +83,9 @@ func (s *Server) todayChoices(ctx context.Context, u store.User, chosen []uuid.U
 			}
 			slug, orgs[p.OrgID] = org.Slug, org.Slug
 		}
-		out = append(out, vrevision.TodayChoice{ID: p.ID.String(), Name: slug + "/" + p.Slug, On: on})
+		out = append(out, vcuentas.ResumenChoice{ID: p.ID.String(), Name: slug + "/" + p.Slug, On: on})
 	}
-	slices.SortFunc(out, func(a, b vrevision.TodayChoice) int { return strings.Compare(a.Name, b.Name) })
+	slices.SortFunc(out, func(a, b vcuentas.ResumenChoice) int { return strings.Compare(a.Name, b.Name) })
 	return out
 }
 
@@ -137,16 +111,16 @@ func (s *Server) todayEmail(w http.ResponseWriter, r *http.Request, u store.User
 	ctx := r.Context()
 	every := r.PostFormValue("frecuencia")
 	if every != notify.EveryNever && !s.vivo.Mail {
-		s.finish(w, r, "/hoy", errString("Este servidor no envía correo."), "")
+		s.finish(w, r, "/ajustes/avisos", errString("Este servidor no envía correo."), "")
 		return
 	}
 	if every != notify.EveryNever && every != notify.EveryDay && every != notify.EveryWeek {
-		s.finish(w, r, "/hoy", errString("Elige nunca, cada día o cada semana."), "")
+		s.finish(w, r, "/ajustes/avisos", errString("Elige nunca, cada día o cada semana."), "")
 		return
 	}
 	_, sched, err := notify.DaySettings(ctx, s.q, u.ID)
 	if err != nil {
-		s.finish(w, r, "/hoy", err, "")
+		s.finish(w, r, "/ajustes/avisos", err, "")
 		return
 	}
 	if r.PostForm.Has("hora") {
@@ -167,17 +141,17 @@ func (s *Server) todayEmail(w http.ResponseWriter, r *http.Request, u store.User
 		}
 		// Marcó alguno que ya no vale: sin ninguno serían todos, que es justo lo que no pidió.
 		if len(r.PostForm["proyecto"]) > 0 && len(sched.Projects) == 0 || len(sched.Projects) > notify.DayMaxProjects {
-			s.finish(w, r, "/hoy", errString("Elige hasta "+strconv.Itoa(notify.DayMaxProjects)+" proyectos de los que seas miembro."), "")
+			s.finish(w, r, "/ajustes/avisos", errString("Elige hasta "+strconv.Itoa(notify.DayMaxProjects)+" proyectos de los que seas miembro."), "")
 			return
 		}
 	}
 	// Check va aparte para decirle qué está mal: finish daría su error por un fallo nuestro.
 	if err := sched.Check(); err != nil {
-		s.finish(w, r, "/hoy", errString(vbase.Capitalize(err.Error())+"."), "")
+		s.finish(w, r, "/ajustes/avisos", errString(vbase.Capitalize(idioma.Mensaje(ctx, err))+"."), "")
 		return
 	}
 	if err := notify.SetDaySchedule(ctx, s.q, u.ID, sched); err != nil {
-		s.finish(w, r, "/hoy", err, "")
+		s.finish(w, r, "/ajustes/avisos", err, "")
 		return
 	}
 	_, err = notify.SetDayFrequency(ctx, s.q, u.ID, every)
@@ -188,7 +162,7 @@ func (s *Server) todayEmail(w http.ResponseWriter, r *http.Request, u store.User
 	case notify.EveryWeek:
 		msg = "Te llegará el resumen a tu correo de avisos, las semanas en que haya pasado algo."
 	}
-	s.finish(w, r, "/hoy", err, msg)
+	s.finish(w, r, "/ajustes/avisos", err, msg)
 }
 
 // dailyDigests prepara el correo de quienes lo encendieron y a quienes ya les llegó su hora: el del día y el de la semana (desde
@@ -265,7 +239,7 @@ func (s *Server) prepareSummary(ctx context.Context, hub *notify.Hub, id uuid.UU
 	fresh := false
 	if tell {
 		fresh, err = hub.Publish(ctx, notify.Event{Kind: notify.KindDayDigest, Key: notify.DayDigestKey(id, period), Title: title, Body: body,
-			Targets: []uuid.UUID{id}, Href: "/hoy", Mail: notify.CatToday,
+			Targets: []uuid.UUID{id}, Href: "/", Mail: notify.CatToday,
 			Data: map[string]any{"proyectos": named, "semanal": ask.Weekly, "hasta": ask.Until, "desde": ask.After}})
 		if err != nil {
 			return false, err
@@ -293,6 +267,7 @@ func (s *Server) composeSummary(ctx context.Context, u store.User, ask summaryAs
 	if ask.Weekly {
 		window = 7 * hoy.Window
 	}
+	ctx = idioma.Con(ctx, u.Language) // el correo y el aviso van en el idioma de la persona
 	access := s.todayAccess(ctx, u, window, true)
 	sum, err := hoy.Load(ctx, s.q, u.ID, access, ask.Until)
 	if err != nil {
@@ -335,7 +310,7 @@ func (s *Server) composeSummary(ctx context.Context, u store.User, ask summaryAs
 		}
 		counts.Reviews = append(counts.Reviews, r.Project+mark+strconv.FormatInt(r.Number, 10))
 	}
-	ids, happened := mailReportLines(rep, since, &counts, full)
+	ids, happened := mailReportLines(ctx, rep, since, &counts, full)
 	named = slices.Concat(wk.ProjectIDs, ids)
 	slices.SortFunc(named, func(x, y uuid.UUID) int { return slices.Compare(x[:], y[:]) })
 	named = slices.Compact(named)
@@ -350,7 +325,7 @@ func (s *Server) composeSummary(ctx context.Context, u store.User, ask summaryAs
 		slices.SortFunc(named, func(x, y uuid.UUID) int { return slices.Compare(x[:], y[:]) })
 		named = slices.Compact(named)
 	}
-	title, body = notify.DayText(counts, lines)
+	title, body = notify.DayText(ctx, counts, lines)
 	return title, body, named, true, nil
 }
 

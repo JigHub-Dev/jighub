@@ -12,7 +12,9 @@ import (
 
 	"jighub/internal/audit"
 	"jighub/internal/authz"
+	"jighub/internal/idioma"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // Administración de la instalación: solo la hace quien tiene authz.InstanceRead (el administrador de la instalación). Cada
@@ -94,12 +96,12 @@ func (s *Service) AdminAccounts(ctx context.Context, c Caller, f AccountFilter, 
 	switch f.Kind {
 	case "", "person", "agent":
 	default:
-		return nil, false, invalid("El tipo de cuenta es persona o agente.")
+		return nil, false, errFijo(KindInvalid, textos.OrgAErrAccountKind)
 	}
 	switch f.State {
 	case "", "activa", "desactivada", "administradora":
 	default:
-		return nil, false, invalid("El estado es activa, desactivada o administradora.")
+		return nil, false, errFijo(KindInvalid, textos.OrgAErrAccountState)
 	}
 	if page < 0 {
 		page = 0
@@ -134,7 +136,7 @@ func (s *Service) AdminOrg(ctx context.Context, c Caller, slug string) (store.Or
 	}
 	org, err := s.q.GetOrgBySlug(ctx, slug)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return org, nil, notFound("No hay ninguna organización llamada «%s».", slug)
+		return org, nil, errCon1(KindNotFound, textos.OrgAErrNoOrg, slug)
 	}
 	if err != nil {
 		return org, nil, err
@@ -171,7 +173,7 @@ func (s *Service) notSuspended(ctx context.Context, handle string) (store.User, 
 	if _, _, found, err := s.suspension(ctx, owner); err != nil {
 		return u, err
 	} else if found {
-		return u, conflict("Hay una suspensión: levántala desde Moderación.")
+		return u, errFijo(KindConflict, textos.OrgAErrSuspended)
 	}
 	return u, nil
 }
@@ -183,9 +185,9 @@ func (s *Service) setDisabled(ctx context.Context, c Caller, handle string, disa
 		return target, err
 	}
 	if disabled && target.ID == c.Actor.ID {
-		return target, invalid("No puedes desactivar tu propia cuenta. Pídeselo a otro administrador.")
+		return target, errFijo(KindInvalid, textos.OrgAErrSelfDeactivate)
 	}
-	const reason = "cuenta desactivada"
+	const reason = "cuenta desactivada" // idioma: no, motivo que se guarda
 	var cut CutDone
 	ctx = cutEverywhere(ctx)
 	err = s.tx(ctx, nil, func(q *store.Queries) error {
@@ -196,16 +198,16 @@ func (s *Service) setDisabled(ctx context.Context, c Caller, handle string, disa
 		}
 		cur, err := q.GetUser(ctx, target.ID)
 		if err != nil {
-			return notFound("Esa cuenta no existe.")
+			return errFijo(KindNotFound, textos.OrgAErrNoSuchAccount)
 		}
 		if cur.DisabledAt.Valid == disabled {
 			if disabled {
-				return conflict("@%s ya está desactivada.", cur.Handle)
+				return errCon1(KindConflict, textos.OrgAErrAlreadyOff, cur.Handle)
 			}
-			return conflict("@%s ya está activa.", cur.Handle)
+			return errCon1(KindConflict, textos.OrgAErrAlreadyOn, cur.Handle)
 		}
 		if disabled && cur.IsInstanceAdmin {
-			if err := lastAdminGuard(ctx, q, cur.ID, "desactivar"); err != nil {
+			if err := lastAdminGuard(ctx, q, cur.ID, "desactivar"); err != nil { // idioma: no
 				return err
 			}
 		}
@@ -251,6 +253,12 @@ func (s *Service) setDisabled(ctx context.Context, c Caller, handle string, disa
 	return target, err
 }
 
+// lastAdminTexts es el «no» de lastAdminGuard según lo que se iba a hacer.
+var lastAdminTexts = map[string]idioma.Texto{
+	"desactivar": textos.OrgAErrLastAdminOff, "quitarle el cargo a": textos.OrgAErrLastAdminRole, // idioma: no
+	"suspender": textos.OrgAErrLastAdminSuspend, "borrar": textos.OrgAErrLastAdminDelete, // idioma: no
+}
+
 // lastAdminGuard falla si quitar el cargo (o desactivar) a `id` dejaría la instalación sin administradores activos. Bloquea
 // las filas de los administradores para que dos cambios a la vez no se salten la regla.
 func lastAdminGuard(ctx context.Context, q *store.Queries, id uuid.UUID, verb string) error {
@@ -265,7 +273,7 @@ func lastAdminGuard(ctx context.Context, q *store.Queries, id uuid.UUID, verb st
 		}
 	}
 	if others == 0 {
-		return conflict("Es el último administrador activo: nombra a otro antes de %s esta cuenta.", verb)
+		return errFijo(KindConflict, lastAdminTexts[verb])
 	}
 	return nil
 }
@@ -280,26 +288,26 @@ func (s *Service) AdminSetInstanceAdmin(ctx context.Context, c Caller, handle st
 		return target, err
 	}
 	if target.Kind != "person" {
-		return target, invalid("Solo una persona puede administrar la instalación; un agente no.")
+		return target, errFijo(KindInvalid, textos.OrgAErrAgentAdmin)
 	}
 	err = s.tx(ctx, nil, func(q *store.Queries) error {
 		cur, err := q.GetUser(ctx, target.ID)
 		if err != nil {
-			return notFound("Esa cuenta no existe.")
+			return errFijo(KindNotFound, textos.OrgAErrNoSuchAccount)
 		}
 		if cur.IsInstanceAdmin == admin {
 			if admin {
-				return conflict("@%s ya administra la instalación.", cur.Handle)
+				return errCon1(KindConflict, textos.OrgAErrAlreadyAdmin, cur.Handle)
 			}
-			return conflict("@%s no administra la instalación.", cur.Handle)
+			return errCon1(KindConflict, textos.OrgAErrIsNotAdmin, cur.Handle)
 		}
 		if admin && cur.DisabledAt.Valid {
-			return invalid("Esa cuenta está desactivada: reactívala antes.")
+			return errFijo(KindInvalid, textos.OrgAErrReactivateFirst)
 		}
 		action := audit.InstanceAdminGranted
 		if !admin {
 			action = audit.InstanceAdminRevoked
-			if err := lastAdminGuard(ctx, q, cur.ID, "quitarle el cargo a"); err != nil {
+			if err := lastAdminGuard(ctx, q, cur.ID, "quitarle el cargo a"); err != nil { // idioma: no
 				return err
 			}
 		}

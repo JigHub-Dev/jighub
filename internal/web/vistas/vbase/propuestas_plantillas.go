@@ -1,7 +1,9 @@
 package vbase
 
 import (
+	"context"
 	"jighub/internal/community"
+	"jighub/internal/textos"
 	"slices"
 	"strings"
 )
@@ -21,7 +23,7 @@ func (vm PropFormVM) HasTemplateChoice() bool {
 
 // preloadTemplate pone en un formulario nuevo la plantilla pedida en la dirección (`?plantilla=`) o, sin pedir ninguna, la del
 // proyecto.
-func (vm *PropFormVM) PreloadTemplate(asked string) {
+func (vm *PropFormVM) PreloadTemplate(ctx context.Context, asked string) {
 	vm.TemplateSlug = community.NoProposalTemplate
 	if asked == community.NoProposalTemplate {
 		return
@@ -32,7 +34,7 @@ func (vm *PropFormVM) PreloadTemplate(asked string) {
 			if r := []rune(asked); len(r) > 80 {
 				asked = string(r[:80]) + "…"
 			}
-			vm.TemplateNotice = "El proyecto no tiene la plantilla «" + asked + "»."
+			vm.TemplateNotice = textos.RevisionPropuestasSinEsaPlantilla.T(ctx, asked)
 		}
 		t, ok = vm.Template(community.DefaultProposalTemplate)
 	}
@@ -43,13 +45,13 @@ func (vm *PropFormVM) PreloadTemplate(asked string) {
 
 // useTemplate cambia de plantilla en un formulario que ya se envió. La descripción solo se sustituye si está vacía o es una de
 // las plantillas sin tocar; si tiene texto de quien propone se queda, y la plantilla pedida se enseña aparte.
-func (vm *PropFormVM) UseTemplate(asked string) {
+func (vm *PropFormVM) UseTemplate(ctx context.Context, asked string) {
 	vm.TemplateSlug = asked
 	var t community.ProposalTemplate
 	if asked != community.NoProposalTemplate {
 		var ok bool
 		if t, ok = vm.Template(asked); !ok {
-			vm.TemplateNotice = "Esa plantilla ya no está en el proyecto. Tu descripción sigue como estaba."
+			vm.TemplateNotice = textos.RevisionPropuestasPlantillaYaNoEsta.T(ctx)
 			return
 		}
 	}
@@ -60,9 +62,9 @@ func (vm *PropFormVM) UseTemplate(asked string) {
 		return
 	}
 	if asked == community.NoProposalTemplate {
-		vm.TemplateNotice = "Tu descripción se queda como está. Para dejarla vacía, bórrala."
+		vm.TemplateNotice = textos.RevisionPropuestasDescripcionSeQueda.T(ctx)
 		return
 	}
-	vm.TemplateNotice = "La descripción tiene texto tuyo y no se cambió."
+	vm.TemplateNotice = textos.RevisionPropuestasDescripcionTuya.T(ctx)
 	vm.TemplateOffered = t.Body
 }

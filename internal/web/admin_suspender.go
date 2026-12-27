@@ -13,6 +13,7 @@ import (
 
 	"jighub/internal/accounts"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vadmin"
 )
 
@@ -34,19 +35,19 @@ func (s *Server) adminSuspendMany(w http.ResponseWriter, r *http.Request, u stor
 		}
 	}
 	if len(handles) == 0 {
-		s.finish(w, r, back, errString("Marca al menos una cuenta."), "")
+		s.finish(w, r, back, errString(textos.OrgACheckOne.T(r.Context())), "")
 		return
 	}
 	if len(handles) > accounts.AdminPageSize {
-		s.finish(w, r, back, errString("Se suspenden hasta "+strconv.Itoa(accounts.AdminPageSize)+" cuentas a la vez."), "")
+		s.finish(w, r, back, errString(textos.OrgASuspendMax.T(r.Context(), strconv.Itoa(accounts.AdminPageSize))), "")
 		return
 	}
 	reason := formVal(r, "motivo")
 	if formVal(r, "confirmar") != "si" || reason == "" {
-		vm := vadmin.AdminSuspendVM{Page: s.adminPage(w, r, u, "Suspender cuentas", "Cuentas"), Handles: handles, Return: back}
+		vm := vadmin.AdminSuspendVM{Page: s.adminPage(w, r, u, textos.OrgASuspendTitle.T(r.Context()), textos.OrgAAccounts.T(r.Context())), Handles: handles, Return: back}
 		status := http.StatusOK
 		if formVal(r, "confirmar") == "si" {
-			vm.Error, status = "Escribe el motivo.", http.StatusUnprocessableEntity
+			vm.Error, status = textos.OrgAWriteReason.T(r.Context()), http.StatusUnprocessableEntity
 		}
 		s.render(w, r, status, vadmin.AdminSuspendPage(vm))
 		return
@@ -56,9 +57,9 @@ func (s *Server) adminSuspendMany(w http.ResponseWriter, r *http.Request, u stor
 	var left, failed []string
 	for _, h := range handles {
 		if _, err := s.accounts.Suspend(ctx, c, h, reason); err != nil {
-			msg := "fallo nuestro, mira el registro"
+			msg := textos.OrgAOurFaultLog.T(ctx)
 			if isUserFacing(err) {
-				msg = err.Error()
+				msg = accounts.Mensaje(ctx, err)
 			} else {
 				slog.ErrorContext(ctx, "administración: no se pudo suspender", "cuenta", h, "error", err)
 			}
@@ -67,11 +68,11 @@ func (s *Server) adminSuspendMany(w http.ResponseWriter, r *http.Request, u stor
 		}
 		done++
 	}
-	ok := "Cuentas suspendidas: " + strconv.Itoa(done) + "."
+	ok := textos.OrgASuspendedCount.T(ctx, strconv.Itoa(done))
 	if len(failed) > 0 {
 		// En la misma página y no en el aviso flotante, que recorta: quedan solo las que fallaron, para repetirlas.
-		vm := vadmin.AdminSuspendVM{Page: s.adminPage(w, r, u, "Suspender cuentas", "Cuentas"), Handles: left, Reason: reason, Return: back,
-			Error: ok + " Sin suspender o a medias: " + strings.Join(failed, " · ")}
+		vm := vadmin.AdminSuspendVM{Page: s.adminPage(w, r, u, textos.OrgASuspendTitle.T(r.Context()), textos.OrgAAccounts.T(r.Context())), Handles: left, Reason: reason, Return: back,
+			Error: ok + " " + textos.OrgANotSuspended.T(ctx) + " " + strings.Join(failed, " · ")}
 		s.render(w, r, http.StatusUnprocessableEntity, vadmin.AdminSuspendPage(vm))
 		return
 	}

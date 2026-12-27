@@ -4,6 +4,7 @@
 package sites
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -18,7 +19,9 @@ import (
 	"github.com/google/uuid"
 	"golang.org/x/net/publicsuffix"
 
+	"jighub/internal/idioma"
 	"jighub/internal/nombres"
+	"jighub/internal/textos"
 )
 
 // Cuándo se publica: al entrar cada cambio o solo lo probado.
@@ -57,39 +60,39 @@ func ParseDomain(value, baseURL string) (string, error) {
 	if strings.Contains(v, ":") {
 		h, p, err := net.SplitHostPort(v)
 		if err != nil {
-			return "", errors.New("se escribe «dominio» o «dominio:puerto», sin https:// ni barras")
+			return "", errors.New("se escribe «dominio» o «dominio:puerto», sin https:// ni barras") // idioma: no
 		}
 		if n, err := strconv.Atoi(p); err != nil || n < 1 || n > 65535 {
-			return "", fmt.Errorf("puerto %q inválido", p)
+			return "", fmt.Errorf("puerto %q inválido", p) // idioma: no
 		}
 		host, port = h, p
 	}
 	host = strings.TrimSuffix(host, ".")
 	labels := strings.Split(host, ".")
 	if len(labels) < 2 || len(host) > 253-64 || net.ParseIP(host) != nil {
-		return "", errors.New("hace falta un nombre de dominio con al menos un punto, no una dirección IP")
+		return "", errors.New("hace falta un nombre de dominio con al menos un punto, no una dirección IP") // idioma: no
 	}
 	for _, l := range labels {
 		if !dnsLabel.MatchString(l) {
-			return "", errors.New("solo letras sin acentos, cifras y guiones (un dominio con otros caracteres se escribe en punycode)")
+			return "", errors.New("solo letras sin acentos, cifras y guiones (un dominio con otros caracteres se escribe en punycode)") // idioma: no
 		}
 	}
 	if last := labels[len(labels)-1]; strings.Trim(last, "0123456789") == "" {
-		return "", errors.New("hace falta un nombre de dominio, no una dirección IP")
+		return "", errors.New("hace falta un nombre de dominio, no una dirección IP") // idioma: no
 	}
 	u, err := url.Parse(baseURL)
 	if err != nil {
-		return "", fmt.Errorf("JIGHUB_BASE_URL: %w", err)
+		return "", fmt.Errorf("JIGHUB_BASE_URL: %w", err) // idioma: no
 	}
 	base := strings.TrimSuffix(strings.ToLower(u.Hostname()), ".")
 	if base == "" {
-		return "", errors.New("JIGHUB_BASE_URL no tiene nombre de host")
+		return "", errors.New("JIGHUB_BASE_URL no tiene nombre de host") // idioma: no
 	}
 	if base == host || strings.HasSuffix(host, "."+base) || strings.HasSuffix(base, "."+host) {
-		return "", fmt.Errorf("tiene que ser un dominio distinto del de jighub (%s), no el mismo ni un subdominio", base)
+		return "", fmt.Errorf("tiene que ser un dominio distinto del de jighub (%s), no el mismo ni un subdominio", base) // idioma: no
 	}
 	if net.ParseIP(base) == nil && registrable(base) == registrable(host) {
-		return "", fmt.Errorf("comparte dominio registrable con jighub (%s): usa otro dominio", base)
+		return "", fmt.Errorf("comparte dominio registrable con jighub (%s): usa otro dominio", base) // idioma: no
 	}
 	if port != "" {
 		return host + ":" + port, nil
@@ -218,6 +221,19 @@ func cleanSegment(s string) bool {
 	return !strings.ContainsFunc(s, func(r rune) bool { return r < 0x20 || r == 0x7f || r == '\\' || r == '/' })
 }
 
+var errFolderShape = idioma.NuevoError(textos.ComunidadDominioCarpetaForma)
+
+// errFolderLong es una carpeta de más de MaxFolder caracteres; lleva su mensaje en los dos idiomas.
+type errFolderLong struct{}
+
+func (e errFolderLong) Error() string {
+	return e.Mensaje(idioma.Con(context.Background(), string(idioma.ES)))
+}
+
+func (errFolderLong) Mensaje(ctx context.Context) string {
+	return textos.ComunidadDominioCarpetaLarga.T(ctx, MaxFolder)
+}
+
 // CleanFolder deja la carpeta publicada en la forma en que se guarda («» es la raíz del tronco).
 func CleanFolder(s string) (string, error) {
 	s = strings.Trim(strings.TrimSpace(s), "/")
@@ -225,11 +241,11 @@ func CleanFolder(s string) (string, error) {
 		return "", nil
 	}
 	if len(s) > MaxFolder {
-		return "", fmt.Errorf("La carpeta no puede pasar de %d caracteres.", MaxFolder)
+		return "", errFolderLong{}
 	}
 	for _, seg := range strings.Split(s, "/") {
 		if !cleanSegment(seg) {
-			return "", errors.New("Escribe la carpeta como en el código, por ejemplo docs/sitio: sin «..» ni nombres que empiecen por punto.")
+			return "", errFolderShape
 		}
 	}
 	return s, nil

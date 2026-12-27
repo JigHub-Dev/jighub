@@ -20,13 +20,14 @@ import (
 	"jighub/internal/proposals"
 	"jighub/internal/rls"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/trunks"
 	"jighub/internal/web/vistas/vbase"
 )
 
 func init() {
-	flashTexts["prop-llevar-pedido"] = [2]string{"ok", "Quedó pedido. Cada tronco dice abajo en qué quedó."}
-	flashTexts["prop-llevar-quitado"] = [2]string{"ok", "Ya no se llevará a ese tronco."}
+	flashAdd("prop-llevar-pedido", "ok", textos.RevisionPropuestasAvisoLlevarPedido)
+	flashAdd("prop-llevar-quitado", "ok", textos.RevisionPropuestasAvisoLlevarQuitado)
 }
 
 func (s *Server) registerPropBackports(p *http.ServeMux, pp string) {
@@ -50,7 +51,7 @@ func (s *Server) wireBackports() {
 
 // RunBackports es el trabajo de la cola (jobs.Backporter).
 func (s *Server) RunBackports(ctx context.Context, a jobs.BackportArgs, last bool) error {
-	p, err := s.q.GetProjectByID(rls.Maintenance(ctx, "llevar al unirse: el proyecto de la propuesta"), a.ProjectID)
+	p, err := s.q.GetProjectByID(rls.Maintenance(ctx, "llevar al unirse: el proyecto de la propuesta"), a.ProjectID) // idioma: no (interno)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil
 	}
@@ -73,7 +74,7 @@ func (s *Server) RunBackports(ctx context.Context, a jobs.BackportArgs, last boo
 
 // StuckBackports es lo que mira el barrido (jobs.Backporter).
 func (s *Server) StuckBackports(ctx context.Context) ([]jobs.BackportArgs, error) {
-	rows, err := s.q.ListStuckProposalBackports(rls.Maintenance(ctx, "llevar al unirse: lo que quedó sin trabajo"))
+	rows, err := s.q.ListStuckProposalBackports(rls.Maintenance(ctx, "llevar al unirse: lo que quedó sin trabajo")) // idioma: no (interno)
 	if err != nil {
 		return nil, err
 	}
@@ -119,7 +120,7 @@ func (s *Server) propBackportDo(w http.ResponseWriter, r *http.Request, ref vbas
 		return
 	}
 	if err := r.ParseForm(); err != nil {
-		s.propPage(w, r, ref, &u, pr, "resumen", "No pudimos leer el formulario. Prueba otra vez.", statusRejected)
+		s.propPage(w, r, ref, &u, pr, "resumen", textos.RevisionPropuestasNoLeimosElFormulario.T(r.Context()), statusRejected)
 		return
 	}
 	session, err := s.backportSession(r)
@@ -128,7 +129,7 @@ func (s *Server) propBackportDo(w http.ResponseWriter, r *http.Request, ref vbas
 	}
 	if err != nil {
 		if e := llevar.Explain(err); e != nil {
-			s.propPage(w, r, ref, &u, pr, "resumen", e.Msg, e.Status)
+			s.propPage(w, r, ref, &u, pr, "resumen", e.Mensaje(r.Context()), e.Status)
 			return
 		}
 		s.logErr(r, err)

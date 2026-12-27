@@ -25,10 +25,12 @@ import (
 
 	"jighub/internal/accounts"
 	"jighub/internal/authz"
+	"jighub/internal/idioma"
 	"jighub/internal/jigd"
 	"jighub/internal/rls"
 	"jighub/internal/sites"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/tope"
 	"jighub/internal/web/vistas/vbase"
 )
@@ -116,7 +118,7 @@ type siteTarget struct {
 func (s *Server) resolveSite(ctx context.Context, host string) (siteTarget, bool, error) {
 	var none siteTarget
 	label, preview := sites.SplitPreview(host)
-	all := rls.Maintenance(ctx, "sitios: el host dice qué proyecto es antes de saber su organización")
+	all := rls.Maintenance(ctx, "sitios: el host dice qué proyecto es antes de saber su organización") // idioma: no
 	row, err := s.q.GetProjectSiteByLabel(all, label)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return none, false, nil
@@ -212,6 +214,9 @@ func (s *Server) siteViewer(ctx context.Context, c sites.Claims, p store.Project
 
 // serveSite atiende un host de sitios.
 func (s *Server) serveSite(w http.ResponseWriter, r *http.Request) {
+	// Aquí no hay cuenta ni cookies de jighub: el idioma lo dice el navegador.
+	r = r.WithContext(idioma.ConPeticion(r.Context(), idioma.DelNavegador("", r.Header.Get("Accept-Language"))))
+	lang := r.Context()
 	host, _ := r.Context().Value(siteLabelKey{}).(string)
 	ip := clientIP(r) // clientAddr ya puso en RemoteAddr la del cliente
 	h := w.Header()
@@ -227,25 +232,25 @@ func (s *Server) serveSite(w http.ResponseWriter, r *http.Request) {
 				panic(v)
 			}
 			slog.ErrorContext(r.Context(), "pánico al servir un sitio", "host", host, "ruta", r.URL.Path, "error", v, "pila", string(debug.Stack()))
-			siteMessage(w, http.StatusInternalServerError, "Algo se rompió", "Vuelve a probar en unos segundos.")
+			siteMessage(lang, w, http.StatusInternalServerError, textos.ComunidadPortalSitioRompio.T(lang), textos.ComunidadPortalSitioReintenta.T(lang))
 		}
 	}()
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
 		h.Set("Allow", "GET, HEAD")
-		siteMessage(w, http.StatusMethodNotAllowed, "Método no admitido", "Un sitio solo se lee.")
+		siteMessage(lang, w, http.StatusMethodNotAllowed, textos.ComunidadPortalSitioMetodo.T(lang), textos.ComunidadPortalSitioSoloLee.T(lang))
 		return
 	}
 	if ok, retry := s.sites.perIP.allow(ip); !ok {
-		siteTooMany(w, retry)
+		siteTooMany(lang, w, retry)
 		return
 	}
 	// Un service worker seguiría sirviendo el sitio en el navegador después de apagado.
 	if r.Header.Get("Service-Worker") != "" {
-		siteMessage(w, http.StatusForbidden, "No admitido", "Los sitios de jighub no registran service workers.")
+		siteMessage(lang, w, http.StatusForbidden, textos.ComunidadPortalSitioNoAdmitido.T(lang), textos.ComunidadPortalSitioSinWorkers.T(lang))
 		return
 	}
 	if host == "" {
-		siteNotFound(w)
+		siteNotFound(lang, w)
 		return
 	}
 	ctx := tope.WithOrigin(r.Context(), ip)
@@ -289,7 +294,7 @@ func (s *Server) serveSite(w http.ResponseWriter, r *http.Request) {
 	}
 	// El tope del sitio cuenta lo que ya se va a servir: si contara lo rechazado, un extraño cerraría un sitio privado.
 	if ok, retry := s.sites.perSite.allow(t.row.Label); !ok {
-		siteTooMany(w, retry)
+		siteTooMany(ctx, w, retry)
 		return
 	}
 	s.serveSiteFile(w, r.WithContext(ctx), t, private, ip)
@@ -300,7 +305,7 @@ func (s *Server) serveSite(w http.ResponseWriter, r *http.Request) {
 // contesta lo mismo que un pase que no vale, exista o no el sitio.
 func (s *Server) siteClosed(w http.ResponseWriter, r *http.Request, host string) {
 	if r.URL.Path == siteEnterPath {
-		siteEnterRefused(w)
+		siteEnterRefused(r.Context(), w)
 		return
 	}
 	if r.Method == http.MethodGet && strings.Contains(r.Header.Get("Accept"), "text/html") {
@@ -317,7 +322,7 @@ func (s *Server) siteClosed(w http.ResponseWriter, r *http.Request, host string)
 		http.Redirect(w, r, to, http.StatusFound)
 		return
 	}
-	siteNotFound(w)
+	siteNotFound(r.Context(), w)
 }
 
 // siteNonce es el secreto que trae el navegador; vacío si no trae.
@@ -329,8 +334,8 @@ func siteNonce(r *http.Request) string {
 	return c.Value
 }
 
-func siteEnterRefused(w http.ResponseWriter) {
-	siteMessage(w, http.StatusForbidden, "No se pudo abrir", "El pase caducó o no vale aquí. Vuelve a abrir la dirección del sitio.")
+func siteEnterRefused(ctx context.Context, w http.ResponseWriter) {
+	siteMessage(ctx, w, http.StatusForbidden, textos.ComunidadPortalSitioNoSeAbrio.T(ctx), textos.ComunidadPortalSitioPaseCaducado.T(ctx))
 }
 
 // siteEnter cambia un pase por la cookie de este host, solo en el navegador que lo pidió: ni quien lo capture lo canjea, ni se
@@ -347,7 +352,7 @@ func (s *Server) siteEnter(w http.ResponseWriter, r *http.Request, t siteTarget,
 		}
 	}
 	if !ok {
-		siteEnterRefused(w)
+		siteEnterRefused(r.Context(), w)
 		return
 	}
 	claims.Browser = ""
@@ -384,7 +389,7 @@ func (s *Server) serveSiteFile(w http.ResponseWriter, r *http.Request, t siteTar
 	tx := t.Preview
 	switch {
 	case tx > st.Tip:
-		siteNotFound(w)
+		siteNotFound(ctx, w)
 		return
 	case tx == 0 && t.row.Mode == sites.ModeTrunk:
 		tx = st.Tip
@@ -392,7 +397,7 @@ func (s *Server) serveSiteFile(w http.ResponseWriter, r *http.Request, t siteTar
 		tx = st.Green
 	}
 	if tx == 0 {
-		siteMessage(w, http.StatusNotFound, "Todavía no hay nada publicado", "El proyecto no tiene aún un cambio que este sitio pueda enseñar.")
+		siteMessage(ctx, w, http.StatusNotFound, textos.ComunidadPortalSitioSinPublicar.T(ctx), textos.ComunidadPortalSitioSinCambio.T(ctx))
 		return
 	}
 	file, ok := sites.FilePath(t.row.Folder, r.URL.Path)
@@ -419,7 +424,7 @@ func (s *Server) serveSiteFile(w http.ResponseWriter, r *http.Request, t siteTar
 		s.siteMissing(w, r, t, tx, ip)
 		return
 	case info.Size > sites.MaxFile:
-		siteMessage(w, http.StatusForbidden, "Archivo demasiado grande", "Un sitio sirve archivos de hasta 25 MiB.")
+		siteMessage(ctx, w, http.StatusForbidden, textos.ComunidadPortalSitioGrande.T(ctx), textos.ComunidadPortalSitioHasta25.T(ctx))
 		return
 	}
 	h.Set("Content-Type", sites.ContentType(file))
@@ -445,7 +450,7 @@ func (s *Server) siteMissing(w http.ResponseWriter, r *http.Request, t siteTarge
 	file := path.Join(t.row.Folder, "404.html")
 	info, err := s.catMemo(r.Context(), t.ref.Project, tx, file)
 	if err != nil || info.Kind != "file" || info.Size > sites.MaxFile {
-		siteNotFound(w)
+		siteNotFound(r.Context(), w)
 		return
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
@@ -461,13 +466,13 @@ func (s *Server) sendSiteFile(w http.ResponseWriter, r *http.Request, t siteTarg
 	}
 	ipDone, retry, ok := s.sites.bytesIP.Reserve(tope.OriginKey(ip), size)
 	if !ok {
-		siteTooMany(w, retry)
+		siteTooMany(r.Context(), w, retry)
 		return
 	}
 	siteDone, retry, ok := s.sites.bytesSite.Reserve(t.row.Label, size)
 	if !ok {
 		ipDone(0)
-		siteTooMany(w, retry)
+		siteTooMany(r.Context(), w, retry)
 		return
 	}
 	out := &siteWriter{ResponseWriter: w, send: tope.NewSender(w, false)}
@@ -509,34 +514,34 @@ func (w *siteWriter) Write(b []byte) (int, error) {
 func (w *siteWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
 
 // siteMessage es la página propia del host de sitios: sin nada de jighub, ni estilos ni guiones de fuera.
-func siteMessage(w http.ResponseWriter, code int, title, text string) {
+func siteMessage(ctx context.Context, w http.ResponseWriter, code int, title, text string) {
 	h := w.Header()
 	h.Del("ETag")
 	h.Del("Content-Length")
 	h.Set("Content-Type", "text/html; charset=utf-8")
 	h.Set("Cache-Control", "no-store")
 	w.WriteHeader(code)
-	_, _ = fmt.Fprintf(w, `<!doctype html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="color-scheme" content="light dark"><title>%[1]s</title></head><body style="font-family:system-ui,sans-serif;max-width:34rem;margin:15vh auto;padding:0 1.25rem;line-height:1.5"><main><h1 style="font-size:1.375rem">%[1]s</h1><p>%[2]s</p></main></body></html>`,
-		html.EscapeString(title), html.EscapeString(text))
+	_, _ = fmt.Fprintf(w, `<!doctype html><html lang="%[3]s"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="color-scheme" content="light dark"><title>%[1]s</title></head><body style="font-family:system-ui,sans-serif;max-width:34rem;margin:15vh auto;padding:0 1.25rem;line-height:1.5"><main><h1 style="font-size:1.375rem">%[1]s</h1><p>%[2]s</p></main></body></html>`,
+		html.EscapeString(title), html.EscapeString(text), idioma.Actual(ctx))
 }
 
-func siteNotFound(w http.ResponseWriter) {
-	siteMessage(w, http.StatusNotFound, "No hay nada aquí", "Revisa la dirección.")
+func siteNotFound(ctx context.Context, w http.ResponseWriter) {
+	siteMessage(ctx, w, http.StatusNotFound, textos.ComunidadPortalSitioNada.T(ctx), textos.ComunidadPortalSitioRevisa.T(ctx))
 }
 
-func siteTooMany(w http.ResponseWriter, retry time.Duration) {
+func siteTooMany(ctx context.Context, w http.ResponseWriter, retry time.Duration) {
 	tope.SetRetryAfter(w.Header(), retry)
-	siteMessage(w, http.StatusTooManyRequests, "Demasiado tráfico", "Se pasó el tope de este sitio o de tu dirección. Vuelve más tarde.")
+	siteMessage(ctx, w, http.StatusTooManyRequests, textos.ComunidadPortalSitioTrafico.T(ctx), textos.ComunidadPortalSitioTope.T(ctx))
 }
 
 func siteUnavailable(w http.ResponseWriter, r *http.Request, err error) {
 	var mem *tope.MemoryError
 	if errors.As(err, &mem) {
 		mem.SetHeader(w.Header())
-		siteMessage(w, mem.Status(), "El servidor está ocupado", mem.UserMessage())
+		siteMessage(r.Context(), w, mem.Status(), textos.ComunidadPortalSitioOcupado.T(r.Context()), mem.UserMessage())
 		return
 	}
 	slog.WarnContext(r.Context(), "no se pudo servir un sitio", "host", r.Host, "ruta", r.URL.Path, "error", err)
 	w.Header().Set("Retry-After", "10")
-	siteMessage(w, http.StatusServiceUnavailable, "No disponible", "No se pudo leer el sitio. Vuelve a probar en unos segundos.")
+	siteMessage(r.Context(), w, http.StatusServiceUnavailable, textos.ComunidadPortalSitioNoDisponible.T(r.Context()), textos.ComunidadPortalSitioNoSeLeyo.T(r.Context()))
 }

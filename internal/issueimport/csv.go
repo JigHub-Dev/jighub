@@ -12,7 +12,6 @@ import (
 	"encoding/csv"
 	"encoding/hex"
 	"errors"
-	"fmt"
 	"io"
 	"regexp"
 	"slices"
@@ -27,8 +26,10 @@ import (
 	xunicode "golang.org/x/text/encoding/unicode"
 
 	"jighub/internal/conv"
+	"jighub/internal/idioma"
 	"jighub/internal/issues"
 	"jighub/internal/md"
+	"jighub/internal/textos"
 )
 
 // KindCSV es el origen «archivo CSV».
@@ -69,7 +70,7 @@ const (
 // ErrCSV es un archivo que no se puede usar; su texto dice por qué.
 var ErrCSV = errors.New("archivo CSV no válido")
 
-func csvErr(format string, a ...any) error { return newErr(ErrCSV, fmt.Sprintf(format, a...)) }
+func csvErr(say Frase) error { return newErr(ErrCSV, say) }
 
 // CSVFile es un archivo subido y ya comprobado, a la espera de que se elijan las columnas. No cambia después de leerse.
 type CSVFile struct {
@@ -87,14 +88,17 @@ type CSVFile struct {
 }
 
 // Separator dice con qué se separan las columnas.
-func (f *CSVFile) Separator() string {
+func (f *CSVFile) Separator() string { return Frase(f.SeparatorIn).es() }
+
+// SeparatorIn es Separator en la lengua de quien mira.
+func (f *CSVFile) SeparatorIn(ctx context.Context) string {
 	switch f.comma {
 	case ';':
-		return "punto y coma"
+		return textos.IssuesICsvPuntoYComa.T(ctx)
 	case '\t':
-		return "tabulador"
+		return textos.IssuesICsvTabulador.T(ctx)
 	}
-	return "coma"
+	return textos.IssuesICsvComa.T(ctx)
 }
 
 // ReadCSV comprueba un archivo y lo deja listo para elegir columnas.
@@ -116,7 +120,7 @@ func ReadCSV(name string, data []byte) (*CSVFile, error) {
 		return nil, err
 	}
 	if len(recs) == 0 {
-		return nil, csvErr("El archivo está vacío.")
+		return nil, csvErr(textos.IssuesICsvVacio.T)
 	}
 	named := false
 	for i, h := range recs[0] {
@@ -129,7 +133,7 @@ func ReadCSV(name string, data []byte) (*CSVFile, error) {
 		f.Header = append(f.Header, h)
 	}
 	if !named {
-		return nil, csvErr("La primera fila tiene que llevar los nombres de las columnas.")
+		return nil, csvErr(textos.IssuesICsvSinNombres.T)
 	}
 	for _, r := range recs[1:] {
 		if blankRecord(r) {
@@ -139,17 +143,17 @@ func ReadCSV(name string, data []byte) (*CSVFile, error) {
 		}
 	}
 	if f.Rows == 0 {
-		return nil, csvErr("El archivo solo tiene el encabezado: no hay filas que importar.")
+		return nil, csvErr(textos.IssuesICsvSoloEncabezado.T)
 	}
 	return f, nil
 }
 
 func decodeCSV(data []byte) ([]byte, string, error) {
 	if len(data) > CSVMaxBytes {
-		return nil, "", csvErr("El archivo pasa de %d MiB. Pártelo en varios: lo ya importado no se duplica.", CSVMaxBytes>>20)
+		return nil, "", csvErr(say1(textos.IssuesICsvGrande, CSVMaxBytes>>20))
 	}
 	if bytes.HasPrefix(data, []byte("PK\x03\x04")) {
-		return nil, "", csvErr("Esto es un libro de Excel o un zip, no un CSV. Guárdalo como «CSV UTF-8» y súbelo.")
+		return nil, "", csvErr(textos.IssuesICsvEsExcel.T)
 	}
 	enc := "UTF-8"
 	var err error
@@ -157,7 +161,7 @@ func decodeCSV(data []byte) ([]byte, string, error) {
 	case bytes.HasPrefix(data, []byte{0xef, 0xbb, 0xbf}):
 		data = data[3:]
 		if !utf8.Valid(data) {
-			return nil, "", csvErr("El archivo dice ser UTF-8 y no lo es.")
+			return nil, "", csvErr(textos.IssuesICsvNoUTF8.T)
 		}
 	case bytes.HasPrefix(data, []byte{0xff, 0xfe}), bytes.HasPrefix(data, []byte{0xfe, 0xff}):
 		enc = "UTF-16"
@@ -167,13 +171,13 @@ func decodeCSV(data []byte) ([]byte, string, error) {
 		data, err = charmap.Windows1252.NewDecoder().Bytes(data)
 	}
 	if err != nil {
-		return nil, "", csvErr("No pudimos leer la codificación del archivo. Guárdalo como «CSV UTF-8».")
+		return nil, "", csvErr(textos.IssuesICsvCodificacion.T)
 	}
 	if bytes.IndexByte(data, 0) >= 0 {
-		return nil, "", csvErr("El archivo no es de texto.")
+		return nil, "", csvErr(textos.IssuesICsvNoTexto.T)
 	}
 	if len(data) > csvMaxText {
-		return nil, "", csvErr("El texto del archivo es demasiado grande. Pártelo en varios.")
+		return nil, "", csvErr(textos.IssuesICsvTextoGrande.T)
 	}
 	if bytes.IndexByte(data, '\n') < 0 { // finales de línea de Mac antiguo
 		data = bytes.ReplaceAll(data, []byte{'\r'}, []byte{'\n'})
@@ -233,7 +237,7 @@ func csvShape(text []byte, comma byte) error {
 			fields++
 			start, empty = true, false
 			if fields > CSVMaxColumns {
-				return csvErr("Una fila tiene más de %d columnas.", CSVMaxColumns)
+				return csvErr(say1(textos.IssuesICsvColumnas, CSVMaxColumns))
 			}
 		case c == '\n':
 			if !empty {
@@ -249,7 +253,7 @@ func csvShape(text []byte, comma byte) error {
 		rows++
 	}
 	if rows > CSVMaxRows+1 {
-		return csvErr("El archivo tiene %d filas y se importan como mucho %d de una vez. Pártelo en varios: lo ya importado no se duplica.", rows-1, CSVMaxRows)
+		return csvErr(say2(textos.IssuesICsvFilas, rows-1, CSVMaxRows))
 	}
 	return nil
 }
@@ -268,9 +272,9 @@ func (f *CSVFile) records() ([][]string, error) {
 		if err != nil {
 			var pe *csv.ParseError
 			if errors.As(err, &pe) {
-				return nil, csvErr("Hay unas comillas mal puestas en la fila que empieza en la línea %d (se notó en la línea %d). No se importó nada: corrige el archivo y súbelo de nuevo.", pe.StartLine, pe.Line)
+				return nil, csvErr(say2(textos.IssuesICsvComillas, pe.StartLine, pe.Line))
 			}
-			return nil, csvErr("No pudimos leer el archivo como CSV.")
+			return nil, csvErr(textos.IssuesICsvIlegible.T)
 		}
 		out = append(out, rec)
 	}
@@ -440,6 +444,7 @@ type csvRow struct {
 	assignees                           []string  // como vienen en el archivo
 	comments                            []csvComment
 	notes                               []string // lo que no entra de una fila que sí entra
+	said                                sayings  // bad y notes en la lengua de quien mira
 	moreNotes                           int
 	links                               []csvLink         // relaciones con otras filas
 	people                              map[string]string // CSVMapping.People
@@ -452,9 +457,9 @@ type csvComment struct {
 	at     time.Time // cero: sin fecha
 }
 
-func (r *csvRow) note(why string) {
+func (r *csvRow) note(why Frase) {
 	if len(r.notes) < csvMaxRowNotes {
-		r.notes = append(r.notes, why)
+		r.notes = append(r.notes, r.said.add(why))
 	} else {
 		r.moreNotes++
 	}
@@ -594,7 +599,7 @@ func csvState(s string) (open bool, reason string, known bool) {
 func (f *CSVFile) table(m CSVMapping, now time.Time) (csvTable, error) {
 	var t csvTable
 	if m.Title < 0 || m.Title >= len(f.Header) {
-		return t, csvErr("Elige qué columna es el título.")
+		return t, csvErr(textos.IssuesICsvEligeTitulo.T)
 	}
 	recs, err := f.records()
 	if err != nil {
@@ -646,13 +651,13 @@ func (f *CSVFile) table(m CSVMapping, now time.Time) (csvTable, error) {
 			continue
 		}
 		row := csvRow{num: n + 2, open: true, attachments: csvAttachments(f, r)}
-		fail := func(format string, a ...any) {
+		fail := func(why Frase) {
 			if row.bad == "" {
-				row.bad = fmt.Sprintf(format, a...)
+				row.bad = row.said.add(why)
 			}
 		}
 		if len(r) > len(f.Header) && !blankRecord(r[len(f.Header):]) {
-			fail("tiene más celdas que columnas tiene el encabezado (¿sobra un separador?)")
+			fail(textos.IssuesICsvMasCeldas.T)
 		}
 		title := cleanLine(cell(r, m.Title))
 		body := cleanText(cell(r, m.Body))
@@ -672,17 +677,21 @@ func (f *CSVFile) table(m CSVMapping, now time.Time) (csvTable, error) {
 				row.column = "review"
 			}
 		}
-		for name, v := range map[string]string{"el autor": row.author, "el estado": row.status, "el identificador": row.origin} {
-			if len(v) > csvMaxField {
-				fail("%s pasa de %d bytes", name, csvMaxField)
+		for _, field := range []struct {
+			name idioma.Texto
+			v    string
+		}{{textos.IssuesICsvElAutor, row.author}, {textos.IssuesICsvElEstado, row.status}, {textos.IssuesICsvElIdentificador, row.origin}} {
+			if len(field.v) > csvMaxField {
+				name := field.name
+				fail(func(ctx context.Context) string { return textos.IssuesICsvCampoGrande.T(ctx, name.T(ctx), csvMaxField) })
 			}
 		}
 		rawDate := cleanLine(cell(r, m.Date))
 		if title == "" {
-			fail("no tiene título")
+			fail(textos.IssuesICsvSinTitulo.T)
 		}
 		if len(title)+len(body) > conv.MaxBody-csvFootRoom {
-			fail("el título y el texto pasan de %d KiB", (conv.MaxBody-csvFootRoom)>>10)
+			fail(say1(textos.IssuesICsvTituloYTexto, (conv.MaxBody-csvFootRoom)>>10))
 		}
 		var key string
 		switch {
@@ -697,7 +706,7 @@ func (f *CSVFile) table(m CSVMapping, now time.Time) (csvTable, error) {
 		row.source = "csv:" + hex.EncodeToString(sum[:20])
 		if row.bad == "" {
 			if prev, ok := seen[row.source]; ok {
-				fail("es el mismo issue que la fila %d (mismo identificador, o mismo título, texto y fecha)", prev)
+				fail(say1(textos.IssuesICsvRepetida, prev))
 			}
 		}
 		if row.bad == "" {
@@ -716,7 +725,7 @@ func (f *CSVFile) table(m CSVMapping, now time.Time) (csvTable, error) {
 			}
 			when, ok := parseCSVDate(v, t.monthFirst, now)
 			if !ok {
-				fail("no entendimos la fecha de cierre «%s» (o es anterior a 1970 o futura)", Clip(v, 60))
+				fail(say1(textos.IssuesICsvFechaCierre, Clip(v, 60)))
 			}
 			row.closed = when
 			break
@@ -751,7 +760,7 @@ func (f *CSVFile) table(m CSVMapping, now time.Time) (csvTable, error) {
 				points := int32(n)
 				row.estimate = &points
 			} else {
-				row.note("no entendimos la estimación «" + Clip(v, 20) + "»: entra sin estimar")
+				row.note(say1(textos.IssuesICsvEstimacion, Clip(v, 20)))
 			}
 			break
 		}
@@ -764,7 +773,7 @@ func (f *CSVFile) table(m CSVMapping, now time.Time) (csvTable, error) {
 			if when, ok := parseCSVDate(v, t.monthFirst, now.AddDate(50, 0, 0)); ok {
 				row.due = when.Format(time.DateOnly)
 			} else {
-				row.note("no entendimos la fecha límite «" + Clip(v, 20) + "»: entra sin ella")
+				row.note(say1(textos.IssuesICsvFechaLimite, Clip(v, 20)))
 			}
 			break
 		}
@@ -776,9 +785,9 @@ func (f *CSVFile) table(m CSVMapping, now time.Time) (csvTable, error) {
 				switch {
 				case slices.Contains(row.assignees, name):
 				case len(name) > maxName:
-					fail("un asignado pasa de %d bytes", maxName)
+					fail(say1(textos.IssuesICsvAsignadoGrande, maxName))
 				case len(row.assignees) >= csvMaxAssignees:
-					fail("tiene más de %d asignados", csvMaxAssignees)
+					fail(say1(textos.IssuesICsvMuchosAsignados, csvMaxAssignees))
 				default:
 					row.assignees = append(row.assignees, name)
 				}
@@ -792,18 +801,19 @@ func (f *CSVFile) table(m CSVMapping, now time.Time) (csvTable, error) {
 			}
 			num++
 			author, text, at := splitComment(raw, t.monthFirst, now)
-			skip := func(format string, a ...any) {
-				row.note(fmt.Sprintf("comentario %d: ", num) + fmt.Sprintf(format, a...))
+			skip := func(why Frase) {
+				n := num
+				row.note(func(ctx context.Context) string { return textos.IssuesICsvComentario.T(ctx, n, why(ctx)) })
 			}
 			switch {
 			case text == "":
-				skip("no tiene texto")
+				skip(textos.IssuesICsvSinTexto.T)
 			case len(text) > conv.MaxBody-csvFootRoom:
-				skip("pasa de %d KiB", (conv.MaxBody-csvFootRoom)>>10)
+				skip(say1(textos.IssuesICsvPasaKiB, (conv.MaxBody-csvFootRoom)>>10))
 			case len(row.comments) >= csvMaxComments:
-				skip("de cada issue entran como mucho %d", csvMaxComments)
+				skip(say1(textos.IssuesICsvMaxComentarios, csvMaxComments))
 			case size+len(text) > csvMaxCommentBytes:
-				skip("los comentarios de un issue pasan de %d KiB", csvMaxCommentBytes>>10)
+				skip(say1(textos.IssuesICsvComentariosGrandes, csvMaxCommentBytes>>10))
 			default:
 				size += len(text)
 				row.comments = append(row.comments, csvComment{num: num, author: author, body: text, at: at})
@@ -812,7 +822,7 @@ func (f *CSVFile) table(m CSVMapping, now time.Time) (csvTable, error) {
 		for _, col := range m.Labels {
 			v := cell(r, col)
 			if len(v) > csvMaxLabelCell {
-				fail("las etiquetas pasan de %d bytes", csvMaxLabelCell)
+				fail(say1(textos.IssuesICsvEtiquetasGrandes, csvMaxLabelCell))
 				break
 			}
 			for _, l := range strings.FieldsFunc(v, func(r rune) bool { return r == ',' || r == ';' || r == '|' || r == '\n' }) {
@@ -820,9 +830,9 @@ func (f *CSVFile) table(m CSVMapping, now time.Time) (csvTable, error) {
 				switch {
 				case l == "" || slices.Contains(row.labels, l):
 				case utf8.RuneCountInString(l) > csvMaxLabelName:
-					fail("tiene una etiqueta de más de %d caracteres", csvMaxLabelName)
+					fail(say1(textos.IssuesICsvEtiquetaLarga, csvMaxLabelName))
 				case len(row.labels) >= csvMaxLabels:
-					fail("tiene más de %d etiquetas", csvMaxLabels)
+					fail(say1(textos.IssuesICsvMuchasEtiquetas, csvMaxLabels))
 				default:
 					row.labels = append(row.labels, l)
 				}
@@ -830,13 +840,13 @@ func (f *CSVFile) table(m CSVMapping, now time.Time) (csvTable, error) {
 		}
 		row.milestone = cleanLine(cell(r, m.Milestone))
 		if utf8.RuneCountInString(row.milestone) > csvMaxMilestone {
-			fail("el hito pasa de %d caracteres", csvMaxMilestone)
+			fail(say1(textos.IssuesICsvHitoLargo, csvMaxMilestone))
 			row.milestone = ""
 		}
 		if rawDate != "" {
 			v, ok := parseCSVDate(rawDate, t.monthFirst, now)
 			if !ok {
-				fail("no entendimos la fecha «%s» (o es anterior a 1970 o futura)", Clip(rawDate, 60))
+				fail(say1(textos.IssuesICsvFecha, Clip(rawDate, 60)))
 			}
 			row.created = v
 		}
@@ -893,6 +903,16 @@ type CSVPreview struct {
 	OtherPeople int
 	// Relations es cuántas relaciones (padre y bloqueos) hay entre filas que entrarán.
 	Relations int
+	said      sayings
+}
+
+// Said es s, un Reason o la DateNote de la vista previa, en la lengua de quien mira.
+func (p CSVPreview) Said(ctx context.Context, s string) string { return p.said.in(ctx, s) }
+
+func (p *CSVPreview) keep(from sayings, s string) {
+	if f, ok := from[s]; ok {
+		p.said.add(f)
+	}
 }
 
 // CSVType es un tipo de issue del archivo y cuántas filas lo llevan.
@@ -910,15 +930,16 @@ func (f *CSVFile) Preview(m CSVMapping, now time.Time) (CSVPreview, error) {
 	p := CSVPreview{UnknownStates: t.unknownStates, Relations: t.links}
 	switch {
 	case t.ambiguous:
-		p.DateNote = "Las fechas como 03/04/2024 se leen día/mes/año."
+		p.DateNote = p.said.add(textos.IssuesICsvFechasDMA.T)
 	case t.slashDates && t.monthFirst:
-		p.DateNote = "Las fechas como 03/04/2024 se leen mes/día/año."
+		p.DateNote = p.said.add(textos.IssuesICsvFechasMDA.T)
 	case t.slashDates:
-		p.DateNote = "Las fechas como 03/04/2024 se leen día/mes/año."
+		p.DateNote = p.said.add(textos.IssuesICsvFechasDMA.T)
 	}
 	for _, r := range t.rows {
 		if r.bad != "" {
 			p.Failed = append(p.Failed, CSVFailure{Row: r.num, Reason: r.bad})
+			p.keep(r.said, r.bad)
 			continue
 		}
 		p.Ready++
@@ -930,6 +951,7 @@ func (f *CSVFile) Preview(m CSVMapping, now time.Time) (CSVPreview, error) {
 		for _, why := range r.notes {
 			if len(p.Notes) < csvShownNotes {
 				p.Notes = append(p.Notes, CSVFailure{Row: r.num, Reason: why})
+				p.keep(r.said, why)
 			}
 		}
 		for _, name := range r.assignees {
@@ -1103,7 +1125,8 @@ func csvInput(ctx context.Context, file string, i Issue, by string) (issues.Impo
 		text += list
 	}
 	if len(text) > conv.MaxBody {
-		return issues.ImportInput{}, &plainErr{msg: fmt.Sprintf("el texto con su nota de procedencia pasa de %d KiB", conv.MaxBody>>10)}
+		say := say1(textos.IssuesICsvTextoConNota, int(conv.MaxBody>>10))
+		return issues.ImportInput{}, &bilingual{say, &plainErr{msg: say.es()}}
 	}
 	in := issues.ImportInput{
 		Source: r.source, SourceNumber: 1, SourceUpdated: i.UpdatedAt, Title: i.Title, Body: text, Author: by, Open: i.Open,
@@ -1117,7 +1140,7 @@ func csvInput(ctx context.Context, file string, i Issue, by string) (issues.Impo
 	for _, c := range r.comments {
 		body, err := md.Neutralize(ctx, c.body)
 		if errors.Is(err, md.ErrUnreadable) {
-			r.note(fmt.Sprintf("comentario %d: no se puede leer su texto", c.num))
+			r.note(say1(textos.IssuesICsvComentarioIlegible, c.num))
 			continue
 		} else if err != nil {
 			return issues.ImportInput{}, err
@@ -1137,7 +1160,7 @@ func csvInput(ctx context.Context, file string, i Issue, by string) (issues.Impo
 		}
 		text := "*" + head + "*\n\n" + body
 		if len(text) > conv.MaxBody {
-			r.note(fmt.Sprintf("comentario %d: con su nota de procedencia pasa de %d KiB", c.num, conv.MaxBody>>10))
+			r.note(say2(textos.IssuesICsvComentarioConNota, c.num, int(conv.MaxBody>>10)))
 			continue
 		}
 		last = at

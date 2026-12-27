@@ -4,7 +4,7 @@ package jigd
 // dejar el hueco.
 func (r Record) ListedMotive() string {
 	if r.Motive == "" && r.Omits(OmittedMotive) {
-		return "motivo no publicado"
+		return "motivo no publicado" // idioma: no (se guarda en el índice y lo reciben los programas)
 	}
 	return r.Motive
 }

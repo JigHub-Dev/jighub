@@ -3,7 +3,6 @@ package community
 import (
 	"context"
 	"errors"
-	"fmt"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -15,15 +14,24 @@ import (
 	"jighub/internal/campoerr"
 	"jighub/internal/conv"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/tope"
 )
 
 // spentQuota es ErrQuota diciendo qué cupo se gastó y cuándo vuelve a caber: errors.Is encuentra ErrQuota y errors.As, el
 // *accounts.Error de tipo KindRate que la web contesta con 429 y Retry-After.
-type spentQuota struct{ e *accounts.Error }
+type spentQuota struct {
+	e   *accounts.Error
+	say func(context.Context) string
+}
 
-func (q spentQuota) Error() string   { return q.e.Msg }
-func (q spentQuota) Unwrap() []error { return []error{ErrQuota, q.e} }
+func spent(retry time.Duration, say func(context.Context) string) error {
+	return spentQuota{&accounts.Error{Kind: accounts.KindRate, Retry: retry, Msg: say(enEspanol)}, say}
+}
+
+func (q spentQuota) Error() string                      { return q.e.Msg }
+func (q spentQuota) Unwrap() []error                    { return []error{ErrQuota, q.e} }
+func (q spentQuota) Mensaje(ctx context.Context) string { return q.say(ctx) }
 
 // discussionsSpent es el aviso del cupo diario de discusiones: opened son las de las últimas 24 horas, de la más vieja a la
 // más nueva y al menos most.
@@ -32,8 +40,9 @@ func discussionsSpent(opened []time.Time, most int, now time.Time) error {
 	if most > 0 {
 		retry = max(opened[len(opened)-most].Add(retry).Sub(now), time.Second)
 	}
-	return spentQuota{&accounts.Error{Kind: accounts.KindRate, Retry: retry, Msg: fmt.Sprintf(
-		"Llegaste al máximo de %d discusiones nuevas en 24 horas (también cuentan las de los demás agentes del mismo responsable). Puedes volver a intentarlo dentro de %s.", most, tope.Wait(retry))}}
+	return spent(retry, func(ctx context.Context) string {
+		return textos.ComunidadDominioDiscusionesAlDia.T(ctx, most, tope.Wait(retry))
+	})
 }
 
 // discussionBudget es de dónde sale la cuenta del cupo diario de discusiones de una cuenta.
@@ -117,12 +126,12 @@ const (
 
 // DefaultCategories son las categorías que recibe un proyecto la primera vez que alguien entra a Discusiones.
 var DefaultCategories = []store.CreateDiscussionCategoryParams{
-	{Slug: "anuncios", Name: "Anuncios", Description: "Novedades del proyecto. Las abre quien lo mantiene.", Kind: CatAnnouncement, Position: 0},
-	{Slug: "preguntas", Name: "Preguntas", Description: "Dudas de uso. Se marca la respuesta que resolvió.", Kind: CatQuestion, Position: 1},
-	{Slug: "ideas", Name: "Ideas", Description: "Propuestas para pensar antes de escribir código.", Kind: CatGeneral, Position: 2},
-	{Slug: "mostrar", Name: "Mostrar y contar", Description: "Lo que hiciste con el proyecto.", Kind: CatGeneral, Position: 3},
-	{Slug: "general", Name: "General", Description: "Todo lo demás.", Kind: CatGeneral, Position: 4},
-	{Slug: PollCategorySlug, Name: "Encuestas", Description: "Una pregunta con varias opciones para votar.", Kind: CatGeneral, Position: 5},
+	{Slug: "anuncios", Name: "Anuncios", Description: "Novedades del proyecto. Las abre quien lo mantiene.", Kind: CatAnnouncement, Position: 0}, // idioma: no
+	{Slug: "preguntas", Name: "Preguntas", Description: "Dudas de uso. Se marca la respuesta que resolvió.", Kind: CatQuestion, Position: 1},     // idioma: no
+	{Slug: "ideas", Name: "Ideas", Description: "Propuestas para pensar antes de escribir código.", Kind: CatGeneral, Position: 2},               // idioma: no
+	{Slug: "mostrar", Name: "Mostrar y contar", Description: "Lo que hiciste con el proyecto.", Kind: CatGeneral, Position: 3},                   // idioma: no
+	{Slug: "general", Name: "General", Description: "Todo lo demás.", Kind: CatGeneral, Position: 4},                                             // idioma: no
+	{Slug: PollCategorySlug, Name: "Encuestas", Description: "Una pregunta con varias opciones para votar.", Kind: CatGeneral, Position: 5},      // idioma: no
 }
 
 // Categories lista las categorías del proyecto; la primera vez siembra las de por defecto.
@@ -184,14 +193,14 @@ func openSlugs(cats []store.DiscussionCategory) []string {
 // proyecto, el interruptor de discusiones y el cupo diario del responsable según su reputación.
 func (s *Service) OpenDiscussion(ctx context.Context, in NewDiscussion) (store.Discussion, error) {
 	if !in.Project.DiscussionsOn {
-		return store.Discussion{}, userError("este proyecto tiene las discusiones apagadas")
+		return store.Discussion{}, userError{textos.ComunidadDominioDiscusionesApagadas}
 	}
 	if in.Project.DiscussionsReadOnly {
-		return store.Discussion{}, userError("las discusiones de este proyecto están en solo lectura")
+		return store.Discussion{}, userError{textos.ComunidadDominioDiscusionesSoloLectura}
 	}
 	title := strings.TrimSpace(in.Title)
 	if n := utf8.RuneCountInString(title); n < 3 || n > 200 {
-		return store.Discussion{}, campoerr.Con(userError("el título necesita entre 3 y 200 caracteres"), campoerr.Dato{Field: "title", Min: 3, Max: 200})
+		return store.Discussion{}, campoerr.Con(userError{textos.ComunidadDominioTituloDiscusion}, campoerr.Dato{Field: "title", Min: 3, Max: 200})
 	}
 	options, err := CleanPollOptions(in.PollOptions)
 	if err != nil {
@@ -202,10 +211,10 @@ func (s *Service) OpenDiscussion(ctx context.Context, in NewDiscussion) (store.D
 		return store.Discussion{}, err
 	}
 	if closes != nil && len(options) == 0 {
-		return store.Discussion{}, campoerr.Con(userError("la fecha de cierre es de una encuesta: escribe también sus opciones"), campoerr.Dato{Field: "poll_options", Min: MinPollOptions, Max: MaxPollOptions})
+		return store.Discussion{}, campoerr.Con(userError{textos.ComunidadDominioCierreEsDeEncuesta}, campoerr.Dato{Field: "poll_options", Min: MinPollOptions, Max: MaxPollOptions})
 	}
 	if in.PollMultiple && len(options) == 0 {
-		return store.Discussion{}, campoerr.Con(userError("elegir varias respuestas es de una encuesta: escribe también sus opciones"), campoerr.Dato{Field: "poll_options", Min: MinPollOptions, Max: MaxPollOptions})
+		return store.Discussion{}, campoerr.Con(userError{textos.ComunidadDominioVariasEsDeEncuesta}, campoerr.Dato{Field: "poll_options", Min: MinPollOptions, Max: MaxPollOptions})
 	}
 	if blocked, err := s.BlockedInProject(ctx, in.Project.ID, in.Author); err != nil {
 		return store.Discussion{}, err
@@ -216,7 +225,7 @@ func (s *Service) OpenDiscussion(ctx context.Context, in NewDiscussion) (store.D
 	releasing := conv.IsReleasing(ctx)
 	// Una que esperaba en la cola se publica aunque su fecha haya pasado: nace cerrada.
 	if closes != nil && !releasing && !closes.After(time.Now()) {
-		return store.Discussion{}, campoerr.Con(userError("la fecha de cierre tiene que estar por venir"), campoerr.Dato{Field: "poll_closes_at", Expected: "fecha futura"})
+		return store.Discussion{}, campoerr.Con(userError{textos.ComunidadDominioCierreFuturo}, campoerr.Dato{Field: "poll_closes_at", Expected: "fecha futura"}) // idioma: no
 	}
 	if !releasing {
 		if err := s.Gate(ctx, in.Project, in.Author, ActDiscussion); err != nil {
@@ -229,19 +238,23 @@ func (s *Service) OpenDiscussion(ctx context.Context, in NewDiscussion) (store.D
 	}
 	cat, err := s.q.GetDiscussionCategory(ctx, store.GetDiscussionCategoryParams{ProjectID: in.Project.ID, Slug: in.Category})
 	if err != nil {
-		return store.Discussion{}, campoerr.Con(userError("esa categoría no existe; las de este proyecto son: "+openCategories(cats)), campoerr.Dato{Field: "category", Allowed: openSlugs(cats)})
+		return store.Discussion{}, campoerr.Con(userData(func(ctx context.Context) string {
+			return textos.ComunidadDominioCategoriaNoExisteDeEstas.T(ctx, openCategories(cats))
+		}), campoerr.Dato{Field: "category", Allowed: openSlugs(cats)})
 	}
 	if cat.Archived {
-		return store.Discussion{}, campoerr.Con(userError("esa categoría está archivada: elige otra de "+openCategories(cats)), campoerr.Dato{Field: "category", Allowed: openSlugs(cats)})
+		return store.Discussion{}, campoerr.Con(userData(func(ctx context.Context) string {
+			return textos.ComunidadDominioCategoriaElegirOtra.T(ctx, openCategories(cats))
+		}), campoerr.Dato{Field: "category", Allowed: openSlugs(cats)})
 	}
 	if RequiresPoll(cat) && len(options) == 0 {
-		return store.Discussion{}, campoerr.Con(userError("una encuesta lleva de 2 a 8 opciones, una por línea"), campoerr.Dato{Field: "poll_options", Min: MinPollOptions, Max: MaxPollOptions})
+		return store.Discussion{}, campoerr.Con(userError{textos.ComunidadDominioEncuesta2a8}, campoerr.Dato{Field: "poll_options", Min: MinPollOptions, Max: MaxPollOptions})
 	}
 	if cat.Kind == CatAnnouncement && !in.IsMaintainer {
-		return store.Discussion{}, userError("los anuncios los abre quien mantiene el proyecto")
+		return store.Discussion{}, userError{textos.ComunidadDominioAnunciosMantenedor}
 	}
 	if in.Release != uuid.Nil && cat.Kind != CatAnnouncement {
-		return store.Discussion{}, userError("la discusión de una versión va en los anuncios")
+		return store.Discussion{}, userError{textos.ComunidadDominioVersionEnAnuncios}
 	}
 	// room dice si cabe otra en el cupo del día; nil: no se le aplica.
 	var room func(ctx context.Context, q store.Querier) error

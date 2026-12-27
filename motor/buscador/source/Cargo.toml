@@ -1,0 +1,17 @@
+[package]
+name = "find-source"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+jig-store.workspace = true
+jig-types.workspace = true
+anyhow.workspace = true
+blake3.workspace = true
+libc.workspace = true
+zstd.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

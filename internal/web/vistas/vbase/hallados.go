@@ -1,6 +1,9 @@
 package vbase
 
 import (
+	"context"
+
+	"jighub/internal/textos"
 	"jighub/internal/tokens"
 )
 
@@ -14,27 +17,27 @@ type ExposedVM struct {
 }
 
 // exposedKind dice qué es cada credencial.
-func exposedKind(kind string) string {
+func exposedKind(ctx context.Context, kind string) string {
 	switch kind {
 	case tokens.CredGrant:
-		return "Autorización"
+		return textos.ProyectoVariosAutorizacion.T(ctx)
 	case tokens.CredScim:
-		return "Token de SCIM"
+		return textos.ProyectoVariosTokenSCIM.T(ctx)
 	case tokens.CredClientSecret:
-		return "Secreto de aplicación"
+		return textos.ProyectoVariosSecretoAplicacion.T(ctx)
 	case tokens.CredInvite:
-		return "Enlace de invitación"
+		return textos.ProyectoVariosEnlaceInvitacion.T(ctx)
 	}
-	return "Token"
+	return textos.ComunToken.T(ctx)
 }
 
-func exposedTitle(x tokens.Exposed) string {
-	title := exposedKind(x.Kind)
+func exposedTitle(ctx context.Context, x tokens.Exposed) string {
+	title := exposedKind(ctx, x.Kind)
 	if x.Name != "" {
-		title += " «" + x.Name + "»"
+		title += textos.ProyectoVariosEntreComillas.T(ctx, x.Name)
 	}
 	if x.Holder != "" {
-		title += " de @" + x.Holder
+		title += textos.ProyectoVariosDeQuien.T(ctx, x.Holder)
 	}
 	return title
 }

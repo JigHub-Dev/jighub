@@ -118,9 +118,9 @@ type Gauge struct {
 
 // Write escribe las métricas en el formato de texto de Prometheus.
 func (r *Registry) Write(w io.Writer, version string, extra []Gauge) {
-	fmt.Fprintf(w, "# HELP jighub_build_info Versión del binario.\n# TYPE jighub_build_info gauge\njighub_build_info{version=%q} 1\n", version)
-	fmt.Fprintf(w, "# HELP jighub_uptime_seconds Segundos desde el arranque.\n# TYPE jighub_uptime_seconds gauge\njighub_uptime_seconds %.0f\n", time.Since(r.start).Seconds())
-	fmt.Fprintf(w, "# HELP jighub_http_in_flight Peticiones en curso.\n# TYPE jighub_http_in_flight gauge\njighub_http_in_flight %d\n", r.inflight.Load())
+	fmt.Fprintf(w, "# HELP jighub_build_info Versión del binario.\n# TYPE jighub_build_info gauge\njighub_build_info{version=%q} 1\n", version)                                 // idioma: no: métricas
+	fmt.Fprintf(w, "# HELP jighub_uptime_seconds Segundos desde el arranque.\n# TYPE jighub_uptime_seconds gauge\njighub_uptime_seconds %.0f\n", time.Since(r.start).Seconds()) // idioma: no: métricas
+	fmt.Fprintf(w, "# HELP jighub_http_in_flight Peticiones en curso.\n# TYPE jighub_http_in_flight gauge\njighub_http_in_flight %d\n", r.inflight.Load())                      // idioma: no: métricas
 
 	r.mu.Lock()
 	keys := make([][2]string, 0, len(r.reqs))
@@ -137,11 +137,11 @@ func (r *Registry) Write(w io.Writer, version string, extra []Gauge) {
 	for _, k := range keys {
 		fmt.Fprintf(w, "jighub_http_requests_total{method=%q,code=%q} %d\n", k[0], k[1], r.reqs[k])
 	}
-	fmt.Fprint(w, "# HELP jighub_http_request_duration_seconds Duración de las peticiones.\n# TYPE jighub_http_request_duration_seconds histogram\n")
+	fmt.Fprint(w, "# HELP jighub_http_request_duration_seconds Duración de las peticiones.\n# TYPE jighub_http_request_duration_seconds histogram\n") // idioma: no: métricas
 	for i, b := range buckets {
-		fmt.Fprintf(w, "jighub_http_request_duration_seconds_bucket{le=\"%g\"} %d\n", b, r.hist[i])
+		fmt.Fprintf(w, "jighub_http_request_duration_seconds_bucket{le=\"%g\"} %d\n", b, r.hist[i]) // idioma: no: métricas
 	}
-	fmt.Fprintf(w, "jighub_http_request_duration_seconds_bucket{le=\"+Inf\"} %d\n", r.hist[len(buckets)])
+	fmt.Fprintf(w, "jighub_http_request_duration_seconds_bucket{le=\"+Inf\"} %d\n", r.hist[len(buckets)]) // idioma: no: métricas
 	fmt.Fprintf(w, "jighub_http_request_duration_seconds_sum %g\njighub_http_request_duration_seconds_count %d\n", r.sum, r.count)
 	r.mu.Unlock()
 

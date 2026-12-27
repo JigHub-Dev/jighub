@@ -1,17 +1,19 @@
 package ui
 
+import "jighub/internal/textos"
+
 // AnnouncementBar son los avisos que tocan: el de la instalación y el de la organización de la página. Lo usan el shell y las
 // páginas que no lo llevan (portada y entrada). Cerrarlos funciona sin JavaScript (vuelve a la misma página); con htmx solo
 // se quita la franja y no se pierde lo escrito.
 templ AnnouncementBar() {
 	if a, ok := announcementFrom(ctx); ok {
-		@announcementStrip(a, "Aviso de la instalación")
+		@announcementStrip(a, textos.ProyectoVariosAvisoInstalacion.T(ctx))
 	}
 	if a, ok := orgAnnouncementFrom(ctx); ok {
-		@announcementStrip(a, "Aviso de la organización")
+		@announcementStrip(a, textos.ProyectoVariosAvisoOrganizacion.T(ctx))
 	}
 	if a, ok := projectAnnouncementFrom(ctx); ok {
-		@announcementStrip(a, "Anuncio del proyecto")
+		@announcementStrip(a, textos.ProyectoVariosAnuncioProyecto.T(ctx))
 	}
 }
 
@@ -21,15 +23,15 @@ templ announcementStrip(a Announcement, label string) {
 		<p>
 			{ a.Text }
 			if a.Href != "" {
-				<a href={ templ.SafeURL(a.Href) }>Ver el estado del servicio</a>
+				<a href={ templ.SafeURL(a.Href) }>{ textos.ProyectoVariosVerEstadoServicio.T(ctx) }</a>
 			}
 			if a.Report != "" {
-				<a href={ templ.SafeURL(a.Report) }>Reportar</a>
+				<a href={ templ.SafeURL(a.Report) }>{ textos.ProyectoVariosReportar.T(ctx) }</a>
 			}
 		</p>
 		<form method="post" action={ templ.SafeURL(a.Action) } hx-post={ a.Action } hx-target="closest .aviso-instalacion" hx-swap="delete">
 			<input type="hidden" name="id" value={ a.ID }/>
-			<button type="submit" class="boton-icono" aria-label="Cerrar el aviso">
+			<button type="submit" class="boton-icono" aria-label={ textos.ProyectoVariosCerrarAviso.T(ctx) }>
 				@Icon("x")
 			</button>
 		</form>

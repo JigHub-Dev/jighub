@@ -1,7 +1,13 @@
 package web
 
-import "jighub/internal/authz"
+import (
+	"jighub/internal/authz"
+
+	"jighub/internal/idioma"
+	"jighub/internal/textos"
+)
 
 func init() {
-	machinePermLabel[string(authz.OrgProfile)] = "página de organizaciones"
+	textos.CuentasConectarPermisos[string(authz.OrgProfile)] = textos.OrgGPermisoPaginaOrg
+	machinePermLabel[string(authz.OrgProfile)] = textos.OrgGPermisoPaginaOrg.En(idioma.ES)
 }

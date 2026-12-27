@@ -120,6 +120,7 @@ type projState struct {
 	lastTip    uint64
 	newsSince  time.Time // sin ningún land avisado y aún sin mirar desde cuál se avisa; cero: ya se sabe
 	sig        string    // de las pantallas (signature)
+	head       string    // de las pantallas, sin las carpetas (headSignature)
 	trunkSig   string    // del tronco (trunkSignature)
 	indexed    bool      // el índice del tronco se puso al día al armar este estado
 	pushed     bool      // ya se vio enlazado por `jig push` con la punta en @1
@@ -291,7 +292,7 @@ func (w *Watcher) followLead(ctx context.Context) {
 }
 
 // errChanged es que la fila desapareció, quedó en duda o apunta a otro proyecto de jig: su bucle termina.
-var errChanged = errors.New("el proyecto de jig de la fila ya no es el que se vigilaba")
+var errChanged = errors.New("el proyecto de jig de la fila ya no es el que se vigilaba") // idioma: no: registro
 
 // start reserva el bucle de una fila; false si ya lo tiene.
 func (w *Watcher) start(id uuid.UUID) bool {
@@ -371,7 +372,7 @@ func logStreak(n int) bool { return n > 0 && n&(n-1) == 0 }
 func (w *Watcher) safeStep(ctx context.Context, p store.Project, want wanted) (err error) {
 	defer func() {
 		if r := recover(); r != nil {
-			err = fmt.Errorf("pánico en el paso: %v", r)
+			err = fmt.Errorf("pánico en el paso: %v", r) // idioma: no: registro
 		}
 	}()
 	return w.step(ctx, p, want)
@@ -617,13 +618,11 @@ func (w *Watcher) step(ctx context.Context, p store.Project, want wanted) (err e
 		return err
 	}
 	st.owe &^= readFolders
-	sig := signature(f)
-	changed := sig != st.sig
-	st.sig = sig
+	kind, changed := st.screens(f)
 	if !lider {
 		st.owe = 0
 		if changed && w.Bus != nil {
-			w.Bus.Send(Signal{Project: p.ID, Kind: "estado", Tx: f.Tip})
+			w.Bus.Send(Signal{Project: p.ID, Kind: kind, Tx: f.Tip})
 		}
 		return w.relay(ctx, p, st)
 	}
@@ -634,7 +633,7 @@ func (w *Watcher) step(ctx context.Context, p store.Project, want wanted) (err e
 		// avisado lo que falta.
 		last, err := w.Q.LastEventTx(ctx, store.LastEventTxParams{ProjectID: &p.ID, Kind: string(notify.KindLand)})
 		if err != nil {
-			return fmt.Errorf("último land avisado: %w", err)
+			return fmt.Errorf("último land avisado: %w", err) // idioma: no: registro
 		}
 		st.lastTip = min(uint64(last), f.Tip)
 		if st.lastTip == 0 {
@@ -653,7 +652,7 @@ func (w *Watcher) step(ctx context.Context, p store.Project, want wanted) (err e
 	}
 	if !st.indexed {
 		if _, _, err := index.Refresh(ctx, w.Q, w.JD, p); err != nil {
-			failed = fmt.Errorf("índice: %w", err)
+			failed = fmt.Errorf("índice: %w", err) // idioma: no: registro
 		} else {
 			st.indexed = true
 		}
@@ -662,7 +661,7 @@ func (w *Watcher) step(ctx context.Context, p store.Project, want wanted) (err e
 	if !st.newsSince.IsZero() && st.indexed {
 		first, err := w.Q.FirstLandSince(ctx, store.FirstLandSinceParams{ProjectID: p.ID, Since: pgtype.Timestamptz{Time: st.newsSince, Valid: true}})
 		if err != nil {
-			failed = errors.Join(failed, fmt.Errorf("primer land sin avisar: %w", err))
+			failed = errors.Join(failed, fmt.Errorf("primer land sin avisar: %w", err)) // idioma: no: registro
 		} else {
 			st.lastTip, st.newsSince = f.Tip, time.Time{}
 			if first > 0 {
@@ -688,7 +687,7 @@ func (w *Watcher) step(ctx context.Context, p store.Project, want wanted) (err e
 		read func() error
 	}{
 		// Antes que el verificador: así una reversión con aviso de reparación no avisa dos veces.
-		{readNotices, "avisos de reparación", func() error { return w.repairEvents(ctx, p, st) }},
+		{readNotices, "avisos de reparación", func() error { return w.repairEvents(ctx, p, st) }}, // idioma: no: registro
 		// También antes: el verificador, al arrancar, cierra los avisos de incidentes que ya no están.
 		{readTrunks, "otros troncos", func() error { return w.trunkReads(ctx, p, st) }},
 		{readVerify, "verificador", func() error { return w.verifyEvents(ctx, p, st) }},
@@ -719,7 +718,7 @@ func (w *Watcher) step(ctx context.Context, p store.Project, want wanted) (err e
 	w.tellNow(ctx, p, st)
 	w.saveSeen(ctx, p, st, want.seen)
 	if changed && w.Bus != nil {
-		w.Bus.Send(Signal{Project: p.ID, Kind: "estado", Tx: f.Tip})
+		w.Bus.Send(Signal{Project: p.ID, Kind: kind, Tx: f.Tip})
 	}
 	return failed
 }
@@ -828,9 +827,25 @@ func trunkSignature(f jigd.Folders) string {
 }
 
 // signature cambia con todo lo que enseñan las pantallas en vivo, también con cada foto de una carpeta.
+// screens dice si lo que enseñan las pantallas cambió desde la última lectura y con qué clase de señal se avisa: «estado» si
+// cambió el tronco o su verificación, y FoldersOnly si solo se movieron las carpetas.
+func (st *projState) screens(f jigd.Folders) (kind string, changed bool) {
+	head, sig := headSignature(f), signature(f)
+	kind, changed = "estado", sig != st.sig
+	if head == st.head {
+		kind = FoldersOnly
+	}
+	st.sig, st.head = sig, head
+	return kind, changed
+}
+
+func headSignature(f jigd.Folders) string {
+	return fmt.Sprintf("%d|%v|%v|%s|%d|%d|%v|", f.Tip, ptr(f.Trunk.Green), ptr(f.Trunk.GreenFull), string(f.Trunk.Incident), f.Trunk.Unverified, f.Trunk.Unfull, f.Trunk.Verifying)
+}
+
 func signature(f jigd.Folders) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "%d|%v|%v|%s|%d|%d|%v|", f.Tip, ptr(f.Trunk.Green), ptr(f.Trunk.GreenFull), string(f.Trunk.Incident), f.Trunk.Unverified, f.Trunk.Unfull, f.Trunk.Verifying)
+	b.WriteString(headSignature(f))
 	for _, x := range f.Folders {
 		a := ""
 		if x.Agent != nil {
@@ -861,14 +876,14 @@ func (w *Watcher) responsibleOf(ctx context.Context, p store.Project, tx uint64)
 // desde verify_status con su informe).
 func (w *Watcher) landEvents(ctx context.Context, p store.Project, st *projState, tip uint64) error {
 	if _, _, err := index.Refresh(ctx, w.Q, w.JD, p); err != nil {
-		return fmt.Errorf("índice: %w", err) // st.lastTip no avanza: el próximo paso lo reintenta
+		return fmt.Errorf("índice: %w", err) // st.lastTip no avanza: el próximo paso lo reintenta; idioma: no: registro
 	}
 	if err := w.still(ctx, p); err != nil {
 		return err
 	}
 	rows, err := w.Q.ListTrunkRange(ctx, store.ListTrunkRangeParams{ProjectID: p.ID, Tx: int64(st.lastTip) + 1, Tx_2: int64(tip)})
 	if err != nil {
-		return fmt.Errorf("lands del tronco: %w", err)
+		return fmt.Errorf("lands del tronco: %w", err) // idioma: no: registro
 	}
 	for i := len(rows) - 1; i >= 0; i-- { // del más viejo al más nuevo
 		r := rows[i]
@@ -884,7 +899,7 @@ func (w *Watcher) landEvents(ctx context.Context, p store.Project, st *projState
 			Title: "@" + strconv.FormatUint(tx, 10) + " " + mensaje.Titulo(r.Motive), Body: mensaje.Titulo(r.Motive),
 			Href: w.base(p) + "/cambio/" + strconv.FormatUint(tx, 10), Key: fmt.Sprintf("land:%s:%d", p.ID, tx),
 		}); err != nil && !index.SetAside(ctx, w.Q, p, tx, err) {
-			return fmt.Errorf("evento de land @%d: %w", tx, err) // st.lastTip no avanza: se reintenta, y la Key no repite los ya avisados
+			return fmt.Errorf("evento de land @%d: %w", tx, err) // st.lastTip no avanza: se reintenta, y la Key no repite los ya avisados; idioma: no: registro
 		}
 		if w.OnLand != nil {
 			w.OnLand(ctx, p, r.Agent)
@@ -941,7 +956,7 @@ func (w *Watcher) verifyEvents(ctx context.Context, p store.Project, st *projSta
 		subject := "incidente " + strconv.FormatInt(in.ID, 10)
 		title := "Incidente abierto en " + w.fullName(p)
 		if in.Reason == reasonFrozenIncident {
-			title = frozenTitle(w.fullName(p))
+			title = frozenTitle(ctx, w.fullName(p))
 		}
 		_, err := w.Hub.Publish(ctx, notify.Event{
 			Project: p, OrgSlug: w.orgSlug(p), Kind: notify.KindIncident, Tx: firstTx(in.Suspects), Actor: actor, Task: task, Subject: subject,
@@ -961,12 +976,12 @@ func (w *Watcher) recordRun(ctx context.Context, p store.Project, st *projState,
 	}
 	saved, err := w.Q.ListVerifyRuns(ctx, store.ListVerifyRunsParams{ProjectID: p.ID, Limit: 5})
 	if err != nil {
-		return fmt.Errorf("corridas del verificador: %w", err)
+		return fmt.Errorf("corridas del verificador: %w", err) // idioma: no: registro
 	}
 	known := slices.ContainsFunc(saved, func(r store.VerifyRun) bool { return r.RunMs == run.TimeMs })
 	// Si no se puede guardar (la fila ya no existe) no sale a ningún webhook.
 	if err := w.Q.RecordVerifyRun(ctx, store.RecordVerifyRunParams{ProjectID: p.ID, RunMs: run.TimeMs, Ok: run.OK, Scope: run.Scope, Tip: int64(run.Tip), DurationMs: run.DurationMs}); err != nil {
-		return fmt.Errorf("corrida del verificador: %w", err)
+		return fmt.Errorf("corrida del verificador: %w", err) // idioma: no: registro
 	}
 	st.lastRunMs = run.TimeMs
 	// Una corrida vieja vista por primera vez es historia, no una novedad.
@@ -1017,11 +1032,11 @@ func (w *Watcher) boardEvents(ctx context.Context, p store.Project, st *projStat
 // cuenta, y de cómo acaban.
 func (w *Watcher) approvalEvents(ctx context.Context, p store.Project, st *projState) (failed error) {
 	if st.owe&readBoard != 0 {
-		return errors.New("falta el tablero, que dice cuántas hay")
+		return errors.New("falta el tablero, que dice cuántas hay") // idioma: no: registro
 	}
 	others, oerr := approvals.Others(ctx, w.JD, p.JigdProject)
 	if oerr != nil {
-		failed = fmt.Errorf("de otros troncos: %w", oerr)
+		failed = fmt.Errorf("de otros troncos: %w", oerr) // idioma: no: registro
 	}
 	otherPending := slices.ContainsFunc(others, func(h approvals.Held) bool { return h.Pending() })
 	if st.approvSet && st.nowApprovals == 0 && len(st.pending) == 0 && !otherPending {
@@ -1095,8 +1110,8 @@ func (w *Watcher) approvalEvents(ctx context.Context, p store.Project, st *projS
 			cur[id] = false
 		default:
 			if err := w.decisionEvent(ctx, p, a); err != nil {
-				failed = errors.Join(failed, fmt.Errorf("aviso de decisión: %w", err))
-				cur[id] = false // se sigue vigilando; la Key impide repetirlo
+				failed = errors.Join(failed, fmt.Errorf("aviso de decisión: %w", err)) // idioma: no: registro
+				cur[id] = false                                                        // se sigue vigilando; la Key impide repetirlo
 			}
 		}
 	}
@@ -1169,7 +1184,7 @@ func (w *Watcher) stalledEvents(ctx context.Context, p store.Project, st *projSt
 			Body:  body, Href: w.base(p) + "/enjambre", Data: map[string]any{"folder": bf.Folder, "responsible": fo.Responsible.VerifiedID()},
 			Key: fmt.Sprintf("parado:%s:%s:%d", p.ID, bf.Folder, since),
 		}); err != nil {
-			failed = errors.Join(failed, fmt.Errorf("agente parado en %s: %w", bf.Folder, err))
+			failed = errors.Join(failed, fmt.Errorf("agente parado en %s: %w", bf.Folder, err)) // idioma: no: registro
 		}
 	}
 	if !st.stalledSet {

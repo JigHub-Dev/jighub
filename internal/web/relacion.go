@@ -84,7 +84,7 @@ func (s *Server) conRelacionesJSON(ctx context.Context, ref vbase.ProjectRef, u 
 		for i := range t.Comments {
 			c := &t.Comments[i]
 			r := rel.Comment(c.AuthorID, c.Creado)
-			c.Rel, c.RelWhy = r.Label(), r.Explain()
+			c.Rel, c.RelWhy = r.LabelIn(ctx), r.ExplainIn(ctx)
 		}
 	}
 }

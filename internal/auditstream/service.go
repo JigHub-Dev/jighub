@@ -11,7 +11,6 @@ package auditstream
 import (
 	"context"
 	"errors"
-	"fmt"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -26,11 +25,13 @@ import (
 	"jighub/internal/accounts"
 	"jighub/internal/audit"
 	"jighub/internal/authz"
+	"jighub/internal/idioma"
 	"jighub/internal/netguard"
 	"jighub/internal/rls"
 	"jighub/internal/secret"
 	"jighub/internal/secretbox"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/webhooks"
 )
 
@@ -112,7 +113,7 @@ func (sc Scope) owns(org *uuid.UUID) bool {
 // siempre aquí: con un contexto equivocado un evento parecería no existir.
 func (sc Scope) pin(ctx context.Context) context.Context {
 	if sc.Org == uuid.Nil {
-		return rls.Maintenance(ctx, "auditoría: destinos de la instalación")
+		return rls.Maintenance(ctx, "auditoría: destinos de la instalación") // idioma: no
 	}
 	return rls.WithOrg(ctx, sc.Org)
 }
@@ -261,7 +262,24 @@ func (s *Service) List(ctx context.Context, sc Scope) ([]Stream, error) {
 	return out, nil
 }
 
-var errNotFound = &accounts.Error{Kind: accounts.KindNotFound, Msg: "Ese destino no existe."}
+var errNotFound = negar(accounts.KindNotFound, textos.ProyectoBaseAAudNoExiste)
+
+// errDestinosLlenos y errDemasiadasPruebas llevan su tope, que es fijo.
+var (
+	errDestinosLlenos    = conTope(textos.ProyectoBaseAAudMaximo, MaxPerScope)
+	errDemasiadasPruebas = conTope(textos.ProyectoBaseAAudPruebasTope, TestsPerMinute)
+)
+
+// conTope es t con n ya puesto, en los dos idiomas.
+func conTope(t idioma.Con1[int], n int) idioma.Texto {
+	en := func(l idioma.Lengua) string { return t.T(idioma.Con(context.Background(), string(l)), n) }
+	return idioma.Nuevo(en(idioma.EN), en(idioma.ES))
+}
+
+// negar es un rechazo: su mensaje y Error() siguen en español y la web lo enseña traducido.
+func negar(kind accounts.Kind, t idioma.Texto) error {
+	return textos.ProyectoBaseAConTexto(&accounts.Error{Kind: kind, Msg: t.En(idioma.ES)}, t)
+}
 
 // row lee un destino y comprueba que sea del ámbito.
 func (s *Service) row(ctx context.Context, sc Scope, id uuid.UUID) (store.AuditStream, error) {
@@ -299,9 +317,7 @@ var (
 	accessKeyRe = regexp.MustCompile(`^[A-Za-z0-9._+=-]{3,128}$`)
 )
 
-func invalid(format string, a ...any) error {
-	return &accounts.Error{Kind: accounts.KindInvalid, Msg: fmt.Sprintf(format, a...)}
-}
+func invalid(t idioma.Texto) error { return negar(accounts.KindInvalid, t) }
 
 // printable dice si una clave se puede poner en una cabecera: ASCII visible, sin espacios.
 func printable(v string) bool {
@@ -319,50 +335,50 @@ func (s *Service) clean(in Input) (Input, error) {
 	in.Prefix, in.AccessKeyID = strings.TrimSpace(in.Prefix), strings.TrimSpace(in.AccessKeyID)
 	in.Token, in.SecretKey = strings.TrimSpace(in.Token), strings.TrimSpace(in.SecretKey)
 	if n := len([]rune(in.Name)); n < 1 || n > 80 {
-		return in, invalid("Ponle un nombre de 1 a 80 caracteres.")
+		return in, invalid(textos.ProyectoBaseAAudNombre)
 	}
 	if err := webhooks.CheckURL(in.URL, s.allowPrivate); err != nil {
-		return in, invalid("La dirección debe ser https y pública, sin usuario ni contraseña.")
+		return in, invalid(textos.ProyectoBaseAAudDirHTTPS)
 	}
 	u, err := url.Parse(in.URL)
 	if err != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" {
-		return in, invalid("La dirección no puede llevar parámetros (?) ni ancla (#): las claves van en su campo.")
+		return in, invalid(textos.ProyectoBaseAAudDirSinParams)
 	}
 	if len(in.Token) > 4096 || !printable(in.Token) || len(in.SecretKey) > 256 || !printable(in.SecretKey) {
-		return in, invalid("Las claves no pueden llevar espacios, saltos de línea ni caracteres fuera de ASCII.")
+		return in, invalid(textos.ProyectoBaseAAudClavesASCII)
 	}
 	switch in.Kind {
 	case KindHTTPS:
 		if in.Format != FormatJSONL && in.Format != FormatSplunk && in.Format != FormatDatadog {
-			return in, invalid("Elige un formato: JSON por líneas, Splunk o Datadog.")
+			return in, invalid(textos.ProyectoBaseAAudFormato)
 		}
 		in.Bucket, in.Region, in.Prefix, in.AccessKeyID, in.SecretKey = "", "", "", "", ""
 	case KindS3:
 		in.Format, in.Token, in.DropToken = FormatJSONL, "", false
 		if u.Path != "" && u.Path != "/" {
-			return in, invalid("El punto de acceso es solo el servidor, sin ruta: el cubo y el prefijo tienen su campo.")
+			return in, invalid(textos.ProyectoBaseAAudPuntoAcceso)
 		}
 		in.URL = u.Scheme + "://" + u.Host
 		if !bucketRe.MatchString(in.Bucket) || strings.Contains(in.Bucket, "..") {
-			return in, invalid("Ese nombre de cubo no vale: de 3 a 63 minúsculas, números, puntos o guiones.")
+			return in, invalid(textos.ProyectoBaseAAudNombreCubo)
 		}
 		if in.Region == "" {
 			in.Region = "us-east-1"
 		}
 		if !regionRe.MatchString(in.Region) {
-			return in, invalid("Esa región no vale.")
+			return in, invalid(textos.ProyectoBaseAAudRegion)
 		}
 		if !prefixRe.MatchString(in.Prefix) || strings.HasPrefix(in.Prefix, "/") || strings.Contains(in.Prefix, "..") || strings.Contains(in.Prefix, "//") {
-			return in, invalid("El prefijo admite letras, números, punto, guion, guion bajo y /, sin empezar por / ni llevar «..».")
+			return in, invalid(textos.ProyectoBaseAAudPrefijo)
 		}
 		if in.Prefix != "" && !strings.HasSuffix(in.Prefix, "/") {
 			in.Prefix += "/"
 		}
 		if !accessKeyRe.MatchString(in.AccessKeyID) {
-			return in, invalid("Escribe el identificador de la clave de acceso.")
+			return in, invalid(textos.ProyectoBaseAAudIDClave)
 		}
 	default:
-		return in, invalid("Elige el tipo de destino: HTTPS o cubo S3.")
+		return in, invalid(textos.ProyectoBaseAAudTipo)
 	}
 	return in, nil
 }
@@ -407,7 +423,7 @@ func (s *Service) Create(ctx context.Context, sc Scope, actor authz.Actor, ip st
 	if err != nil {
 		return st, "", err
 	}
-	full := &accounts.Error{Kind: accounts.KindConflict, Msg: fmt.Sprintf("Ya hay %d destinos, que es el máximo. Quita uno para añadir otro.", MaxPerScope)}
+	full := negar(accounts.KindConflict, errDestinosLlenos)
 	if len(have) >= MaxPerScope {
 		return st, "", full
 	}
@@ -415,12 +431,12 @@ func (s *Service) Create(ctx context.Context, sc Scope, actor authz.Actor, ip st
 	sec := in.SecretKey
 	if in.Kind == KindHTTPS {
 		if needsToken(in.Format) && in.Token == "" {
-			return st, "", invalid("Ese formato necesita el token que da el receptor.")
+			return st, "", invalid(textos.ProyectoBaseAAudFaltaToken)
 		}
 		signing = secret.New(signPrefix, 32)
 		sec = signing
 	} else if sec == "" {
-		return st, "", invalid("Escribe la clave secreta del cubo.")
+		return st, "", invalid(textos.ProyectoBaseAAudFaltaSecreta)
 	}
 	p := store.CreateAuditStreamParams{ID: id, OrgID: sc.org(), Kind: in.Kind, Format: in.Format, Name: in.Name, Url: in.URL, Bucket: in.Bucket,
 		Region: in.Region, Prefix: in.Prefix, AccessKeyID: in.AccessKeyID, CreatedBy: &actor.ID}
@@ -475,7 +491,7 @@ func (s *Service) Update(ctx context.Context, sc Scope, id uuid.UUID, actor auth
 				return Stream{}, err
 			}
 		} else if moved || in.AccessKeyID != old.AccessKeyID {
-			return Stream{}, invalid("Vuelve a escribir la clave secreta: cambió el punto de acceso, el cubo o la clave de acceso.")
+			return Stream{}, invalid(textos.ProyectoBaseAAudOtraVezClave)
 		}
 	} else {
 		switch {
@@ -486,10 +502,10 @@ func (s *Service) Update(ctx context.Context, sc Scope, id uuid.UUID, actor auth
 		case in.DropToken:
 			p.TokenSealed = nil
 		case moved && len(old.TokenSealed) > 0:
-			return Stream{}, invalid("Vuelve a escribir el token (o marca que se quite): cambió la dirección.")
+			return Stream{}, invalid(textos.ProyectoBaseAAudOtraVezToken)
 		}
 		if needsToken(in.Format) && len(p.TokenSealed) == 0 {
-			return Stream{}, invalid("Ese formato necesita el token que da el receptor.")
+			return Stream{}, invalid(textos.ProyectoBaseAAudFaltaToken)
 		}
 	}
 	if err := s.q.UpdateAuditStream(ctx, p); err != nil {
@@ -512,7 +528,7 @@ func (s *Service) Rotate(ctx context.Context, sc Scope, id uuid.UUID, actor auth
 		return "", err
 	}
 	if r.Kind != KindHTTPS {
-		return "", invalid("Un cubo S3 no usa clave de firma.")
+		return "", invalid(textos.ProyectoBaseAAudSinFirmaEnCubos)
 	}
 	signing := secret.New(signPrefix, 32)
 	sealed, err := s.seal(id, "secret", signing)

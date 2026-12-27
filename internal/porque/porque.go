@@ -7,7 +7,6 @@ import (
 	"context"
 	"errors"
 	"slices"
-	"strconv"
 	"strings"
 
 	"github.com/google/uuid"
@@ -20,6 +19,7 @@ import (
 	"jighub/internal/parada"
 	"jighub/internal/presupuesto"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/tope"
 	"jighub/internal/topesagente"
 )
@@ -28,8 +28,7 @@ const (
 	maxAskers = 50 // agentes que se miran
 	maxOwn    = 10 // líneas con nombre por tarea
 
-	nobodyAsked = "Ningún agente ha pedido tarea en las últimas 24 horas."
-	couldTake   = "puede tomarla: la recibe cuando vuelva a pedir, si antes no le toca otra"
+	couldTake = "puede tomarla: la recibe cuando vuelva a pedir, si antes no le toca otra" // idioma: no: es la de textos.ProyectoBaseBPuedeTomarla
 )
 
 // Sources es lo que hace falta para explicar. Limits puede ser nil: sin topes por agente.
@@ -38,6 +37,16 @@ type Sources struct {
 	Q      store.Querier
 	Authz  *authz.Authorizer
 	Limits *topesagente.Service
+	// ForViewer: los motivos se escriben en el idioma de quien mira (la web). Sin él, en español (API).
+	ForViewer bool
+}
+
+// say es el contexto en cuyo idioma se escriben los motivos.
+func (s Sources) say(ctx context.Context) context.Context {
+	if s.ForViewer {
+		return ctx
+	}
+	return textos.ProyectoBaseBEnEspanol
 }
 
 // reason es un motivo ajeno a la tarea: entero para quien responde por el agente y, para los demás, sin nombres ni cifras y
@@ -76,18 +85,18 @@ func (s Sources) Explain(ctx context.Context, viewer authz.Actor, p store.Projec
 			continue
 		}
 		var lines []string
-		if stops := i.Stops(); len(stops) > 1 {
+		if stops := i.StopsIn(s.say(ctx)); len(stops) > 1 {
 			for _, stop := range stops[1:] {
-				lines = append(lines, "Además: "+strings.TrimSuffix(stop, ".")+".")
+				lines = append(lines, textos.ProyectoBaseBAdemas.T(s.say(ctx), strings.TrimSuffix(stop, ".")))
 			}
 		}
 		if halted != "" {
 			lines = append(lines, halted)
 		}
 		if len(askers) == 0 {
-			lines = append(lines, nobodyAsked)
+			lines = append(lines, textos.ProyectoBaseBNadieHaPedido.T(s.say(ctx)))
 		}
-		lines = append(lines, itemLines(i, askers, halted != "")...)
+		lines = append(lines, itemLinesIn(s.say(ctx), i, askers, halted != "")...)
 		if len(lines) > 0 {
 			out[i.Number] = lines
 		}
@@ -97,11 +106,16 @@ func (s Sources) Explain(ctx context.Context, viewer authz.Actor, p store.Projec
 
 // itemLines son los motivos de una tarea: una línea por agente propio y, de los demás, cuántos hay por cada motivo.
 func itemLines(i issues.QueueItem, askers []asker, halted bool) []string {
+	return itemLinesIn(textos.ProyectoBaseBEnEspanol, i, askers, halted)
+}
+
+// itemLinesIn es itemLines en el idioma de ctx.
+func itemLinesIn(ctx context.Context, i issues.QueueItem, askers []asker, halted bool) []string {
 	var own, shorts []string
 	others := map[string]int{}
 	for _, a := range askers {
 		var why []reason
-		if m := i.Misfit(a.taker); m != "" {
+		if m := i.MisfitIn(ctx, a.taker); m != "" {
 			why = append(why, reason{m, m})
 		}
 		why = append(why, a.gates...)
@@ -109,7 +123,7 @@ func itemLines(i issues.QueueItem, askers []asker, halted bool) []string {
 			if halted || !i.TakeableBy(a.taker) {
 				continue // lo que la frena vale para todos y ya se dice
 			}
-			why = []reason{{couldTake, "puede tomarla y aún no la ha recibido"}}
+			why = []reason{{textos.ProyectoBaseBPuedeTomarla.T(ctx), textos.ProyectoBaseBPuedeSinRecibir.T(ctx)}}
 		}
 		if a.mine {
 			full := make([]string, len(why))
@@ -127,12 +141,12 @@ func itemLines(i issues.QueueItem, askers []asker, halted bool) []string {
 		}
 	}
 	if more := len(own) - maxOwn; more > 0 {
-		own = append(own[:maxOwn], "Y "+strconv.Itoa(more)+" agentes tuyos más.")
+		own = append(own[:maxOwn], textos.ProyectoBaseBMasAgentes.T(ctx, more))
 	}
 	for _, short := range shorts {
-		who := "Un agente de otra persona"
+		who := textos.ProyectoBaseBAgenteAjeno.T(ctx)
 		if n := others[short]; n > 1 {
-			who = strconv.Itoa(n) + " agentes de otras personas"
+			who = textos.ProyectoBaseBAgentesAjenos.T(ctx, n)
 		}
 		own = append(own, who+": "+short+".")
 	}
@@ -173,7 +187,7 @@ func (s Sources) askers(ctx context.Context, viewer authz.Actor, p store.Project
 		if s.shut(ctx, p, a.User, agent) {
 			// No hay nada más que mirar; a quien no puede saber de ese agente no se le cuenta.
 			if mine {
-				out = append(out, asker{taker: t, mine: true, gates: []reason{{full: "perdió el acceso a este proyecto: no se le reparte"}}})
+				out = append(out, asker{taker: t, mine: true, gates: []reason{{full: textos.ProyectoBaseBSinAcceso.T(s.say(ctx))}}})
 			}
 			continue
 		}
@@ -229,19 +243,20 @@ func (s Sources) mine(ctx context.Context, viewer authz.Actor, user uuid.UUID, a
 // gates es lo que haría que Take no le diera nada a t, sea cual sea la tarea.
 func (s Sources) gates(ctx context.Context, p store.Project, t issues.Taker, agent *store.User, limits issues.QueueLimits, stops []issues.BreakerStop, halted bool) ([]reason, error) {
 	var out []reason
+	say := s.say(ctx)
 	if agent != nil {
 		if issues.AccountOff(*agent) {
-			return []reason{{"su cuenta está desactivada", "con la cuenta desactivada"}}, nil
+			return []reason{{textos.ProyectoBaseBCuentaOff.T(say), textos.ProyectoBaseBConCuentaOff.T(say)}}, nil
 		}
 		if agent.PausedAt.Valid {
-			out = append(out, reason{"está en pausa", "en pausa"})
+			out = append(out, reason{textos.ProyectoBaseBEstaEnPausa.T(say), textos.ProyectoBaseBEnPausa.T(say)})
 		}
 		closed, err := horario.Check(ctx, s.Q, agent.ID, s.Issues.Now())
 		if err != nil {
 			return nil, err
 		}
 		if closed != nil {
-			out = append(out, reason{closed.Error(), "fuera de su horario"})
+			out = append(out, reason{closed.Error(), textos.ProyectoBaseBFueraHorario.T(say)})
 		}
 		if s.Limits != nil {
 			st, err := s.Limits.State(ctx, agent.ID, t.Agent, s.Limits.Clock())
@@ -249,14 +264,14 @@ func (s Sources) gates(ctx context.Context, p store.Project, t issues.Taker, age
 				return nil, err
 			}
 			if st.Stopped() {
-				out = append(out, reason{st.Motivo(), "con un tope de agente alcanzado"})
+				out = append(out, reason{st.Motivo(), textos.ProyectoBaseBConTope.T(say)})
 			}
 		}
 	}
 	if k := slices.IndexFunc(stops, func(b issues.BreakerStop) bool {
 		return strings.EqualFold(b.Agent, t.Agent) || b.Account != nil && t.Assignee != nil && *b.Account == *t.Assignee
 	}); k >= 0 {
-		out = append(out, reason{"frenado por el cortacircuitos: " + stops[k].Changes(), "con el cortacircuitos puesto"})
+		out = append(out, reason{textos.ProyectoBaseBCortacircuitos.T(say, stops[k].ChangesIn(say)), textos.ProyectoBaseBConCortacircuitos.T(say)})
 	}
 	// Con el proyecto parado ya se ha dicho arriba: lo del agente no se puede separar.
 	if !halted && t.Assignee != nil {
@@ -265,7 +280,7 @@ func (s Sources) gates(ctx context.Context, p store.Project, t issues.Taker, age
 			return nil, err
 		}
 		if why != "" {
-			out = append(out, reason{why, "con la parada puesta o el presupuesto agotado"})
+			out = append(out, reason{why, textos.ProyectoBaseBConParada.T(say)})
 		}
 	}
 	held, err := s.Q.QueueHeld(ctx, store.QueueHeldParams{ProjectID: p.ID, Agent: t.Agent, Owner: t.Owner})
@@ -274,7 +289,7 @@ func (s Sources) gates(ctx context.Context, p store.Project, t issues.Taker, age
 	}
 	var full *tope.Lleno
 	if err := issues.HeldLimit(held, limits, t.Agent, limits.PerAgent); errors.As(err, &full) {
-		out = append(out, reason{full.Error(), "con el máximo de tareas tomadas a la vez"})
+		out = append(out, reason{full.Error(), textos.ProyectoBaseBConMaximo.T(say)})
 	}
 	return out, nil
 }

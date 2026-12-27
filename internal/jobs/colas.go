@@ -34,7 +34,7 @@ type Discarded struct {
 }
 
 // ErrNotDiscarded: el trabajo no existe o no está descartado.
-var ErrNotDiscarded = errors.New("no hay un trabajo descartado con ese número")
+var ErrNotDiscarded = errors.New("no hay un trabajo descartado con ese número") // idioma: no: terminal
 
 // Queues cuenta los trabajos sin terminar y los descartados, por cola y estado.
 func Queues(ctx context.Context, pool *pgxpool.Pool) ([]QueueCount, error) {
@@ -65,7 +65,7 @@ var mailAddress = regexp.MustCompile(`[^\s<>"'(),;:]+@[^\s<>"'(),;:]+\.[^\s<>"'(
 
 // safeError deja un error en una línea corta, sin direcciones de correo ni caracteres que muevan la terminal.
 func safeError(s string) string {
-	s = mailAddress.ReplaceAllString(s, "«correo»")
+	s = mailAddress.ReplaceAllString(s, "«correo»") // idioma: no: terminal
 	s = strings.Join(strings.FieldsFunc(s, func(r rune) bool { return unicode.IsSpace(r) || !unicode.IsPrint(r) }), " ")
 	if r := []rune(s); len(r) > 160 {
 		s = string(r[:160]) + "…"

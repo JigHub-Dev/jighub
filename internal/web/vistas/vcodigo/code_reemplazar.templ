@@ -4,6 +4,8 @@ import (
 	"slices"
 	"strconv"
 
+	"jighub/internal/idioma"
+	"jighub/internal/textos"
 	"jighub/internal/web/ui"
 	"jighub/internal/web/vistas/vbase"
 )
@@ -15,54 +17,54 @@ templ ReplaceView(vm ReplaceVM) {
 		<div class="pagina pagina-edicion" hx-boost="false">
 			<header class="pagina-cab">
 				<div>
-					<h1>Buscar y reemplazar</h1>
+					<h1>{ textos.CodigoEditarBuscarReemplazar.T(ctx) }</h1>
 					<p>
-						Cambia un texto, o un patrón, en muchos archivos. Primero ves qué cambiaría; después se escribe como un solo cambio.
-						<a href="/ayuda/reemplazar">Cómo funciona</a>
+						{ textos.CodigoEditarVariosTextos.T(ctx) }
+						<a href="/ayuda/reemplazar">{ textos.CodigoEditarComoFunciona.T(ctx) }</a>
 						if vm.Proj != nil {
-							<a href={ templ.SafeURL("/orgs/" + vbase.Escape(vm.Proj.Org.Slug) + "/reemplazar?buscar=" + EscQuery(vm.Form.Find) + "&nuevo=" + EscQuery(vm.Form.With)) }>En varios proyectos</a>
+							<a href={ templ.SafeURL("/orgs/" + vbase.Escape(vm.Proj.Org.Slug) + "/reemplazar?buscar=" + EscQuery(vm.Form.Find) + "&nuevo=" + EscQuery(vm.Form.With)) }>{ textos.CodigoEditarEnVarios.T(ctx) }</a>
 						}
 					</p>
 				</div>
 			</header>
 			<form class="ed-form" method="get" action={ templ.SafeURL(vm.Action) }>
 				<div class="campo">
-					<label for="rp-buscar">Buscar</label>
+					<label for="rp-buscar">{ textos.CodigoEditarBuscar.T(ctx) }</label>
 					<input class="entrada mono" id="rp-buscar" type="text" name="buscar" value={ vm.Form.Find } required maxlength="300" autocomplete="off" spellcheck="false"/>
 				</div>
 				<div class="campo">
-					<label for="rp-modo">Cómo se lee lo buscado</label>
+					<label for="rp-modo">{ textos.CodigoEditarComoSeLee.T(ctx) }</label>
 					<select class="entrada" id="rp-modo" name="modo">
-						<option value="" selected?={ vm.Form.Mode == "" }>Texto tal cual</option>
-						<option value="wildcard" selected?={ vm.Form.Mode == "wildcard" }>Con comodines: * es cualquier texto de la línea</option>
+						<option value="" selected?={ vm.Form.Mode == "" }>{ textos.CodigoEditarTextoTalCual.T(ctx) }</option>
+						<option value="wildcard" selected?={ vm.Form.Mode == "wildcard" }>{ textos.CodigoEditarComodines.T(ctx) }</option>
 						if vm.Form.RegexOn() {
-							<option value="regex" selected?={ vm.Form.Mode == "regex" }>Expresión regular (RE2)</option>
+							<option value="regex" selected?={ vm.Form.Mode == "regex" }>{ textos.CodigoEditarRegex.T(ctx) }</option>
 						}
 					</select>
 				</div>
 				<div class="campo">
-					<label for="rp-nuevo">Reemplazar con <span class="opcional">(vacío: lo quita)</span></label>
+					<label for="rp-nuevo">{ textos.CodigoEditarReemplazarCon.T(ctx) } <span class="opcional">{ textos.CodigoEditarVacioQuita.T(ctx) }</span></label>
 					<input class="entrada mono" id="rp-nuevo" type="text" name="nuevo" value={ vm.Form.With } maxlength="4000" autocomplete="off" spellcheck="false"/>
 				</div>
 				<div class="campo">
-					<label for="rp-rutas">Solo en <span class="opcional">(opcional: src/**, *.go, docs/)</span></label>
+					<label for="rp-rutas">{ textos.CodigoEditarSoloEn.T(ctx) } <span class="opcional">{ textos.CodigoEditarEjemploRutas.T(ctx) }</span></label>
 					<input class="entrada mono" id="rp-rutas" type="text" name="rutas" value={ vm.Form.Paths } autocomplete="off" spellcheck="false"/>
 				</div>
 				<div class="campo">
-					<label for="rp-excluir">Sin mirar <span class="opcional">(opcional)</span></label>
+					<label for="rp-excluir">{ textos.CodigoEditarSinMirar.T(ctx) } <span class="opcional">{ textos.CodigoEditarOpcional.T(ctx) }</span></label>
 					<input class="entrada mono" id="rp-excluir" type="text" name="excluir" value={ vm.Form.Exclude } autocomplete="off" spellcheck="false"/>
 				</div>
-				<label><input type="checkbox" name="sin_mayusculas" value="1" checked?={ vm.Form.IgnoreCase }/> No distinguir mayúsculas</label>
-				<label><input type="checkbox" name="palabra" value="1" checked?={ vm.Form.Word }/> Solo palabras enteras</label>
+				<label><input type="checkbox" name="sin_mayusculas" value="1" checked?={ vm.Form.IgnoreCase }/> { textos.CodigoEditarSinMayusculas.T(ctx) }</label>
+				<label><input type="checkbox" name="palabra" value="1" checked?={ vm.Form.Word }/> { textos.CodigoEditarPalabras.T(ctx) }</label>
 				<div class="form-acciones">
-					<button class="btn btn-primario" type="submit">Ver qué cambiaría</button>
+					<button class="btn btn-primario" type="submit">{ textos.CodigoEditarVerCambiaria.T(ctx) }</button>
 				</div>
 			</form>
 			if vm.Alert != "" {
 				<p class="prop-alerta" role="alert">@ui.Icon("triangle-alert")<span>{ vm.Alert }</span></p>
 			}
 			if len(vm.Problems) > 0 {
-				<ul class="ges-lista" role="list" aria-label="Lo que impide reemplazar" tabindex="0">
+				<ul class="ges-lista" role="list" aria-label={ textos.CodigoEditarImpide.T(ctx) } tabindex="0">
 					for _, p := range vm.Problems {
 						<li><span class="mono">{ p.Path }</span> { p.Why }</li>
 					}
@@ -76,20 +78,20 @@ templ ReplaceView(vm ReplaceVM) {
 }
 
 templ replaceResults(vm ReplaceVM) {
-	<p role="status">{ vm.Summary() }</p>
+	<p role="status">{ vm.Summary(ctx) }</p>
 	if vm.Binary > 0 {
-		<p class="ed-vacio">{ vbase.Plural(vm.Binary, "archivo binario o demasiado grande no se mira.", "archivos binarios o demasiado grandes no se miran.") }</p>
+		<p class="ed-vacio">{ textos.CodigoEditarBinarios.T(ctx, vm.Binary) }</p>
 	}
 	if vm.Incomplete != "" {
-		<p class="prop-alerta" role="alert">@ui.Icon("triangle-alert")<span>Lista incompleta, no se puede aplicar: { vm.Incomplete }</span></p>
+		<p class="prop-alerta" role="alert">@ui.Icon("triangle-alert")<span>{ textos.CodigoEditarIncompleta.T(ctx, vm.Incomplete) }</span></p>
 	}
 	if len(vm.Skipped) > 0 {
-		<ul class="ges-lista" role="list" aria-label="Archivos que no se miraron o no se cambian" tabindex="0">
+		<ul class="ges-lista" role="list" aria-label={ textos.CodigoEditarNoMirados.T(ctx) } tabindex="0">
 			for _, x := range vm.Skipped {
 				<li><span class="mono">{ x.Path }</span> { x.Why }</li>
 			}
 			if vm.More > 0 {
-				<li>Y { strconv.Itoa(vm.More) } más.</li>
+				<li>{ textos.CodigoEditarYNMas.T(ctx, vm.More) }</li>
 			}
 		</ul>
 	}
@@ -116,39 +118,39 @@ templ replaceResults(vm ReplaceVM) {
 							<label><input type="checkbox" name="archivo" value={ f.Path } checked?={ f.Chosen }/> { f.Path }</label>
 						</h2>
 						<span class="ed-cuenta">
-							<span>{ vbase.Plural(f.Matches, "coincidencia", "coincidencias") }</span>
-							<span class="ed-mas">+{ vbase.CifraEs(f.Added) }</span>
-							<span class="ed-menos">−{ vbase.CifraEs(f.Removed) }</span>
+							<span>{ textos.CodigoEditarCoincidencias.T(ctx, f.Matches) }</span>
+							<span class="ed-mas">+{ idioma.Numero(ctx, f.Added) }</span>
+							<span class="ed-menos">−{ idioma.Numero(ctx, f.Removed) }</span>
 						</span>
 					</header>
 					if f.Secret != "" {
-						<p class="ed-vacio">Parece guardar un secreto ({ f.Secret }).</p>
+						<p class="ed-vacio">{ textos.CodigoEditarGuardaSecreto.T(ctx, f.Secret) }</p>
 					}
 					if len(f.Diff) > 0 {
-						@vbase.DiffView(f.Diff, "Cambios de "+f.Path)
+						@vbase.DiffView(f.Diff, textos.CodigoEditarCambiosDe.T(ctx, f.Path))
 					}
 					if f.Omitted {
-						<p class="ed-vacio">El diff no cabe en esta página: acota con «Solo en» para verlo.</p>
+						<p class="ed-vacio">{ textos.CodigoEditarDiffAcota.T(ctx) }</p>
 					}
 					if f.Hidden > 0 {
-						<p class="ed-vacio">Y { vbase.Plural(f.Hidden, "línea más", "líneas más") } que no caben aquí.</p>
+						<p class="ed-vacio">{ textos.CodigoEditarLineasNoCaben.T(ctx, f.Hidden) }</p>
 					}
 				</section>
 			}
 			if vm.Incomplete == "" {
 				<fieldset class="ed-guardar">
-					<legend>Confirmar el reemplazo en los archivos marcados</legend>
+					<legend>{ textos.CodigoEditarConfirmaReempl.T(ctx) }</legend>
 					<div class="campo">
-						<label for="ed-motivo">{ vm.MotiveLabel() }</label>
+						<label for="ed-motivo">{ vm.MotiveLabel(ctx) }</label>
 						<input class="entrada" id="ed-motivo" type="text" name="motivo" value={ vm.Motive } required maxlength="200" autocomplete="off"/>
 					</div>
 					<div class="campo">
-						<label for="ed-notas">Notas <span class="opcional">(opcional, markdown)</span></label>
+						<label for="ed-notas">{ textos.CodigoEditarNotas.T(ctx) } <span class="opcional">{ textos.CodigoEditarOpcionalMd.T(ctx) }</span></label>
 						<textarea class="entrada" id="ed-notas" name="notas" rows="3" maxlength="20000">{ vm.Notes }</textarea>
 					</div>
 					if len(vm.Clobber) > 0 {
 						<div class="campo">
-							<p>Quitan casi todo lo que hay ahora. Márcalos solo si quieres reemplazarlos.</p>
+							<p>{ textos.CodigoEditarCasiTodoAhora.T(ctx) }</p>
 							for _, p := range vm.Clobber {
 								<label><input type="checkbox" name="reemplazar" value={ p } checked?={ slices.Contains(vm.Replace, p) }/> <span class="mono">{ p }</span></label>
 							}
@@ -156,16 +158,16 @@ templ replaceResults(vm ReplaceVM) {
 					}
 					if len(vm.Secrets) > 0 {
 						<div class="campo">
-							<p>Estos archivos parecen guardar secretos. Márcalos solo si de verdad deben entrar al tronco.</p>
+							<p>{ textos.CodigoEditarParecenSecretos.T(ctx) }</p>
 							for _, p := range vm.Secrets {
 								<label><input type="checkbox" name="secreto" value={ p } checked?={ slices.Contains(vm.Allowed, p) }/> <span class="mono">{ p }</span></label>
 							}
 						</div>
 					}
 					<div class="form-acciones">
-						<button class="btn btn-primario" type="submit">{ vm.SaveLabel() }</button>
+						<button class="btn btn-primario" type="submit">{ vm.SaveLabel(ctx) }</button>
 						if vm.Direct {
-							<button class="btn" type="submit" name="accion" value="proponer">Proponer para revisión</button>
+							<button class="btn" type="submit" name="accion" value="proponer">{ textos.CodigoEditarProponerRevisar.T(ctx) }</button>
 						}
 					</div>
 				</fieldset>

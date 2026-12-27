@@ -1,10 +1,12 @@
 package vcodigo
 
 import (
+	"context"
 	"strconv"
 
 	"jighub/internal/mensaje"
 	"jighub/internal/symbols"
+	"jighub/internal/textos"
 	"jighub/internal/web/ui"
 	"jighub/internal/web/vistas/vbase"
 )
@@ -24,13 +26,13 @@ templ SymDialog(base string, tx uint64, path, outline string) {
 templ symDialogEn(base, en, path, outline string) {
 	<dialog id="panel-sim" class="panel-sim" aria-labelledby="panel-sim-t" data-base={ base } data-en={ en } data-ruta={ path } data-esquema={ outline }>
 		<header class="panel-sim-cab">
-			<h2 id="panel-sim-t" tabindex="-1">Símbolos</h2>
-			<button type="button" class="btn btn-pequeno btn-fantasma" data-sim-cerrar aria-label="Cerrar el panel de símbolos">
+			<h2 id="panel-sim-t" tabindex="-1">{ textos.CodigoBuscaSymbols.T(ctx) }</h2>
+			<button type="button" class="btn btn-pequeno btn-fantasma" data-sim-cerrar aria-label={ textos.CodigoBuscaClosePanel.T(ctx) }>
 				@ui.Icon("x")
 			</button>
 		</header>
 		<div class="panel-sim-cuerpo" data-sim-cuerpo></div>
-		<footer class="panel-sim-pie"><kbd>Esc</kbd> cierra. En una línea elegida, <kbd>.</kbd> muestra sus nombres.</footer>
+		<footer class="panel-sim-pie"><kbd>Esc</kbd> { textos.CodigoBuscaEscCloses.T(ctx) } <kbd>.</kbd> { textos.CodigoBuscaDotShows.T(ctx) }</footer>
 	</dialog>
 	<div data-island="simbolos" hidden></div>
 }
@@ -39,25 +41,25 @@ templ symDialogEn(base, en, path, outline string) {
 
 // symOutlineFragment es el esquema de un archivo: lo que se ve en el panel «Símbolos».
 templ SymOutlineFragment(vm SymOutlineVM) {
-	<div data-titulo={ "Símbolos de " + vm.Path } data-sim-esquema>
+	<div data-titulo={ textos.CodigoBuscaSymbolsOf.T(ctx, vm.Path) } data-sim-esquema>
 		if !vm.Known {
-			<p class="sim-nota">Todavía no entendemos el lenguaje de este archivo. Se indexan Go, Python, JavaScript, TypeScript, Rust, C, C#, C++, Java, Ruby, PHP, shell, Kotlin, Swift y templ.</p>
+			<p class="sim-nota">{ textos.CodigoBuscaLangNotIndexed.T(ctx) }</p>
 		} else if vm.Err != "" {
 			<p class="sim-nota" role="alert">{ vm.Err }</p>
 		} else if vm.Skip != "" && vm.Skip != symbols.SkipCut {
-			<p class="sim-nota">Este archivo no se indexa: { symSkipText(vm.Skip) }.</p>
+			<p class="sim-nota">{ textos.CodigoBuscaFileNotIndexed.T(ctx) } { symSkipText(ctx, vm.Skip) }.</p>
 		} else if len(vm.Rows) == 0 {
-			<p class="sim-nota">No hay definiciones en este archivo (funciones, tipos, constantes…).</p>
+			<p class="sim-nota">{ textos.CodigoBuscaNoDefsInFile.T(ctx) }</p>
 			if vm.Skip == symbols.SkipCut {
 				@symCutNote()
 			}
 		} else {
 			<div class="sim-filtro">
-				<label class="sr" for="sim-filtro">Filtrar los símbolos de este archivo</label>
+				<label class="sr" for="sim-filtro">{ textos.CodigoBuscaFilterFileSyms.T(ctx) }</label>
 				@ui.Icon("search")
-				<input id="sim-filtro" class="entrada" type="search" placeholder="Filtrar por nombre, tipo o ámbito…" autocomplete="off" spellcheck="false" data-sim-filtro/>
+				<input id="sim-filtro" class="entrada" type="search" placeholder={ textos.CodigoBuscaFilterHint.T(ctx) } autocomplete="off" spellcheck="false" data-sim-filtro/>
 			</div>
-			<p class="sim-estado" role="status" aria-live="polite" data-sim-estado data-total={ strconv.Itoa(len(vm.Rows)) }>{ vbase.Plural(len(vm.Rows), "símbolo", "símbolos") }</p>
+			<p class="sim-estado" role="status" aria-live="polite" data-sim-estado data-total={ strconv.Itoa(len(vm.Rows)) }>{ textos.CodigoBuscaNSymbols.T(ctx, len(vm.Rows)) }</p>
 			if vm.Skip == symbols.SkipCut {
 				@symCutNote()
 			}
@@ -73,25 +75,25 @@ templ SymOutlineFragment(vm SymOutlineVM) {
 							<span class="sim-linea mut">L{ strconv.Itoa(r.Line) }</span>
 						</a>
 						if r.CallsURL != "" {
-							<a class="sim-llamar" href={ templ.SafeURL(r.CallsURL) } aria-label={ "Llamadas de " + r.Name }>Llamadas</a>
+							<a class="sim-llamar" href={ templ.SafeURL(r.CallsURL) } aria-label={ textos.CodigoBuscaCallsOf.T(ctx, r.Name) }>{ textos.CodigoBuscaCallsTitle.T(ctx) }</a>
 						}
 					</li>
 				}
 			</ul>
-			<p class="sim-nota sim-sin" hidden data-sim-sin>Ningún símbolo coincide con el filtro.</p>
+			<p class="sim-nota sim-sin" hidden data-sim-sin>{ textos.CodigoBuscaNoSymbolMatches.T(ctx) }</p>
 		}
 		if len(vm.Imports) > 0 {
 			<section aria-labelledby="sim-imp-t">
-				<h3 id="sim-imp-t" class="sim-sub">Importa de este proyecto <span class="cuenta">{ strconv.Itoa(len(vm.Imports)) }</span></h3>
+				<h3 id="sim-imp-t" class="sim-sub">{ textos.CodigoBuscaImportsHere.T(ctx) } <span class="cuenta">{ strconv.Itoa(len(vm.Imports)) }</span></h3>
 				<ul class="sim-defs">
 					for _, im := range vm.Imports {
 						<li class="sim-def">
 							<a class="sim-def-ruta mono" href={ templ.SafeURL(im.Href) }>{ im.Name }</a>
 							<span class="sim-ambito mut">
 								if im.Dir {
-									carpeta
+									{ textos.CodigoBuscaFolder.T(ctx) }
 								} else {
-									archivo
+									{ textos.CodigoBuscaFile.T(ctx) }
 								}
 							</span>
 							<a class="sim-linea mut" href={ templ.SafeURL("#L" + strconv.Itoa(im.Line)) }>L{ strconv.Itoa(im.Line) }</a>
@@ -103,18 +105,18 @@ templ SymOutlineFragment(vm SymOutlineVM) {
 	</div>
 }
 
-func symSkipText(why string) string {
+func symSkipText(ctx context.Context, why string) string {
 	switch why {
-	case "grande":
-		return "pesa más de 1 MiB"
-	case "minificado":
-		return "parece minificado"
-	case "generado":
-		return "es código generado o de dependencias"
-	case "binario":
-		return "no es texto"
+	case "grande": // idioma: no
+		return textos.CodigoBuscaSkipLarge.T(ctx)
+	case "minificado": // idioma: no
+		return textos.CodigoBuscaSkipMinified.T(ctx)
+	case "generado": // idioma: no
+		return textos.CodigoBuscaSkipGenerated.T(ctx)
+	case "binario": // idioma: no
+		return textos.CodigoBuscaSkipBinary.T(ctx)
 	}
-	return "no se pudo leer"
+	return textos.CodigoBuscaSkipUnread.T(ctx)
 }
 
 func symFilterKey(r SymOutlineRow) string {
@@ -123,25 +125,25 @@ func symFilterKey(r SymOutlineRow) string {
 
 // symDefsFragment es «Definiciones de X» y, debajo, el hueco donde el panel carga las referencias.
 templ SymDefsFragment(vm SymDefsVM) {
-	<div data-titulo={ "Definiciones de " + vm.Name } data-sim-nombre={ vm.Name }>
+	<div data-titulo={ textos.CodigoBuscaDefinitionsOf.T(ctx, vm.Name) } data-sim-nombre={ vm.Name }>
 		<section aria-labelledby="sim-def-t">
 			<h3 id="sim-def-t" class="sim-sub">
 				if len(vm.Rows) > 1 {
-					Candidatas
+					{ textos.CodigoBuscaCandidates.T(ctx) }
 				} else {
-					Definición
+					{ textos.CodigoBuscaDefinition.T(ctx) }
 				}
 				<span class="cuenta">{ strconv.Itoa(len(vm.Rows)) }{ symMore(vm.More) }</span>
 			</h3>
 			if vm.Recv.Type != "" {
-				<p class="sim-nota"><code>{ vm.Recv.Value }</code> es de tipo <code>{ vm.Recv.Type }</code>: sus definiciones van primero.</p>
+				<p class="sim-nota"><code>{ vm.Recv.Value }</code> { textos.CodigoBuscaHasType.T(ctx) } <code>{ vm.Recv.Type }</code>{ textos.CodigoBuscaItsDefsFirst.T(ctx) }</p>
 			} else if len(vm.Rows) > 1 {
-				<p class="sim-nota">Se compara el nombre, no los tipos: puede ser cualquiera de estas. Van primero las más cercanas al archivo que miras.</p>
+				<p class="sim-nota">{ textos.CodigoBuscaByNameOnly.T(ctx) }</p>
 			}
 			if len(vm.Rows) == 0 && vm.OutURL != "" {
-				<p class="sim-nota"><code>{ vm.Name }</code> no se define en este proyecto: este archivo lo importa de fuera.</p>
+				<p class="sim-nota"><code>{ vm.Name }</code> { textos.CodigoBuscaImportedFromOutside.T(ctx) }</p>
 			} else if len(vm.Rows) == 0 && !vm.Paths {
-				<p class="sim-nota">No hay ninguna definición de <code>{ vm.Name }</code> en <span class="mono">{ vbase.At(vm.At) }</span>. Puede venir de una biblioteca externa, de un lenguaje que todavía no indexamos o de un archivo que aún se está indexando.</p>
+				<p class="sim-nota">{ textos.CodigoBuscaNoDefinitionOf.T(ctx) } <code>{ vm.Name }</code> { textos.CodigoBuscaInScope.T(ctx) } <span class="mono">{ vbase.At(vm.At) }</span>. { textos.CodigoBuscaMayBeExternal.T(ctx) }</p>
 			} else if len(vm.Rows) > 0 {
 				<ul class="sim-defs">
 					for _, r := range vm.Rows {
@@ -149,24 +151,24 @@ templ SymDefsFragment(vm SymDefsVM) {
 							<a class="sim-def-ruta mono" href={ templ.SafeURL(r.Href) } data-sim-def>{ r.Path }<span class="mut">:{ strconv.Itoa(r.Line) }</span></a>
 							<span class={ "sim-tipo", "sim-tipo-" + r.Kind }>{ r.KindLabel }</span>
 							if r.Scope != "" {
-								<span class="sim-ambito mut">en { r.Scope }</span>
+								<span class="sim-ambito mut">{ textos.CodigoBuscaInScope.T(ctx) } { r.Scope }</span>
 							}
 							if r.Match == symbols.MatchSure {
-								<span class="sim-ambito">por el tipo de { vm.Recv.Value }</span>
+								<span class="sim-ambito">{ textos.CodigoBuscaByTypeOf.T(ctx) } { vm.Recv.Value }</span>
 							} else if r.Match == symbols.MatchPossible {
-								<span class="sim-ambito mut">posible, por el tipo de { vm.Recv.Value }</span>
+								<span class="sim-ambito mut">{ textos.CodigoBuscaPossibleByType.T(ctx) } { vm.Recv.Value }</span>
 							}
 							if r.Sig != "" {
 								<code class="sim-sig">{ r.Sig }</code>
 							}
 							if r.Why != nil {
-								@symWhy(r.Why, "Última vez cambiada", "Último cambio del archivo")
+								@symWhy(r.Why, textos.CodigoBuscaLastChanged.T(ctx), textos.CodigoBuscaLastFileChange.T(ctx))
 							}
 							if r.UsesURL != "" {
-								<a class="sim-otros" href={ templ.SafeURL(r.UsesURL) } data-sim-otros>Usos en otros proyectos</a>
+								<a class="sim-otros" href={ templ.SafeURL(r.UsesURL) } data-sim-otros>{ textos.CodigoBuscaUsesOthers.T(ctx) }</a>
 							}
 							if r.CallsURL != "" {
-								<a class="sim-otros" href={ templ.SafeURL(r.CallsURL) }>Quién la llama y a qué llama</a>
+								<a class="sim-otros" href={ templ.SafeURL(r.CallsURL) }>{ textos.CodigoBuscaCallersAndCallees.T(ctx) }</a>
 							}
 						</li>
 					}
@@ -176,19 +178,25 @@ templ SymDefsFragment(vm SymDefsVM) {
 		</section>
 		if vm.OutURL != "" {
 			<div class="sim-refs" data-sim-fuera={ vm.OutURL } aria-live="polite">
-				<p class="sim-nota"><a href={ templ.SafeURL(vm.OutURL) }>Ir a la definición en otros proyectos</a></p>
+				<p class="sim-nota"><a href={ templ.SafeURL(vm.OutURL) }>{ textos.CodigoBuscaGoToOutside.T(ctx) }</a></p>
 			</div>
 		}
 		<div class="sim-refs" data-sim-refs={ vm.RefsURL } aria-live="polite">
-			<p class="sim-nota">@ui.Icon("loader") Buscando referencias…</p>
+			<p class="sim-nota">
+				@ui.Icon("loader")
+				{ textos.CodigoBuscaLookingRefs.T(ctx) }
+			</p>
 		</div>
-		<p class="sim-pie"><a href={ templ.SafeURL(vm.SymURL) }>Abrir en la página de símbolos</a></p>
+		<p class="sim-pie"><a href={ templ.SafeURL(vm.SymURL) }>{ textos.CodigoBuscaOpenSymbolsPage.T(ctx) }</a></p>
 	</div>
 }
 
 // symCutNote avisa de un archivo indexado solo en parte.
 templ symCutNote() {
-	<p class="sim-nota" role="note">@ui.Icon("info") Este archivo se indexó en parte: tiene más símbolos o nombres de los que se guardan, así que puede faltar alguno.</p>
+	<p class="sim-nota" role="note">
+		@ui.Icon("info")
+		{ textos.CodigoBuscaPartlyIndexed.T(ctx) }
+	</p>
 }
 
 // symWhy es quién cambió algo por última vez y por qué. exact es la frase cuando se miraron las líneas de la definición.
@@ -200,12 +208,12 @@ templ symWhy(w *SymWhy, exact, whole string) {
 			} else {
 				{ exact }
 			}
-			en
+			{ textos.CodigoBuscaInScope.T(ctx) }
 		</span>
 		<a class="mono" href={ templ.SafeURL(w.Href) }>{ vbase.At(w.Tx) }</a>
-		<span class="mut">por { w.Agent }
+		<span class="mut">{ textos.CodigoBuscaBy.T(ctx) } { w.Agent }
 			if w.Human != "" {
-				, de { mensaje.SinCorreos(w.Human) }
+				{ textos.CodigoBuscaForHuman.T(ctx) } { mensaje.SinCorreos(w.Human) }
 			}
 		</span>
 		if !w.At.IsZero() {
@@ -223,13 +231,13 @@ templ symCoverage(c symbols.Coverage) {
 		<p class="sim-nota" role="note">
 			@ui.Icon("info")
 			if c.Skipped > 0 {
-				{ vbase.Plural(c.Skipped, "archivo no se indexa (es grande, generado, minificado o ilegible)", "archivos no se indexan (grandes, generados, minificados o ilegibles)") }.
+				{ textos.CodigoBuscaSkippedFiles.T(ctx, c.Skipped) }
 			}
 			if c.Cut > 0 {
-				{ vbase.Plural(c.Cut, "archivo indexado solo en parte", "archivos indexados solo en parte") }.
+				{ textos.CodigoBuscaPartFiles.T(ctx, c.Cut) }
 			}
 			if c.Over > 0 {
-				{ vbase.Plural(c.Over, "archivo queda fuera", "archivos quedan fuera") } por el tope de este proyecto.
+				{ textos.CodigoBuscaOverFiles.T(ctx, c.Over) }
 			}
 		</p>
 	}
@@ -237,9 +245,15 @@ templ symCoverage(c symbols.Coverage) {
 
 templ symIndexNote(left int, paths bool) {
 	if paths {
-		<p class="sim-nota" role="note">@ui.Icon("info") El índice de rutas todavía no llega a este { "@N" }: el resultado puede estar incompleto.</p>
+		<p class="sim-nota" role="note">
+			@ui.Icon("info")
+			{ textos.CodigoBuscaPathsNotAtN.T(ctx) }
+		</p>
 	} else if left > 0 {
-		<p class="sim-nota" role="note">@ui.Icon("info") Faltan { vbase.Plural(left, "archivo", "archivos") } de este { "@N" } por indexar: el resultado puede estar incompleto. Vuelve a intentarlo en unos segundos.</p>
+		<p class="sim-nota" role="note">
+			@ui.Icon("info")
+			{ textos.CodigoBuscaFilesLeft.T(ctx, left) }
+		</p>
 	}
 }
 
@@ -254,22 +268,22 @@ func symMore(more bool) string {
 templ SymRefsFragment(vm SymRefsVM) {
 	<section aria-labelledby="sim-ref-t">
 		<h3 id="sim-ref-t" class="sim-sub">
-			Referencias
+			{ textos.CodigoBuscaReferences.T(ctx) }
 			if vm.Total > 0 {
-				<span class="cuenta">{ vbase.Plural(vm.Total, "aparición", "apariciones") } en { vbase.Plural(len(vm.Files), "archivo", "archivos") }{ symMore(vm.MoreFiles || vm.Capped) }</span>
+				<span class="cuenta">{ textos.CodigoBuscaFoundIn.T(ctx, textos.CodigoBuscaOccurrences.T(ctx, vm.Total), textos.CodigoBuscaFiles.T(ctx, len(vm.Files))) }{ symMore(vm.MoreFiles || vm.Capped) }</span>
 			}
 		</h3>
 		if vm.Err != "" {
 			<p class="sim-nota" role="alert">{ vm.Err }</p>
 		} else if len(vm.Files) == 0 && !vm.Paths {
-			<p class="sim-nota">No encontramos otras apariciones de <code>{ vm.Name }</code> como palabra completa fuera de comentarios y cadenas.</p>
+			<p class="sim-nota">{ textos.CodigoBuscaNoOtherUses.T(ctx) } <code>{ vm.Name }</code> { textos.CodigoBuscaAsWholeWord.T(ctx) }</p>
 		} else {
 			<ul class="sim-ref-archivos">
 				for _, f := range vm.Files {
 					<li>
 						<p class="sim-ref-ruta"><a class="mono" href={ templ.SafeURL(f.Href) }>{ f.Path }</a> <span class="mut">{ strconv.Itoa(f.Count) }</span></p>
 						if f.Why != nil {
-							@symWhy(f.Why, "Archivo cambiado", "Archivo cambiado")
+							@symWhy(f.Why, textos.CodigoBuscaFileChanged.T(ctx), textos.CodigoBuscaFileChanged.T(ctx))
 						}
 						<ul class="sim-ref-lineas">
 							for _, o := range f.Occ {
@@ -278,24 +292,24 @@ templ SymRefsFragment(vm SymRefsVM) {
 										<span class="sim-n mut">{ strconv.Itoa(o.Line) }</span>
 										<code>{ o.Text }</code>
 										if o.IsDef {
-											<span class="sim-tipo sim-tipo-def">definición</span>
+											<span class="sim-tipo sim-tipo-def">{ textos.CodigoBuscaDefinitionTag.T(ctx) }</span>
 										}
 									</a>
 								</li>
 							}
 							if f.More > 0 {
-								<li class="mut sim-mas">y { vbase.Plural(f.More, "aparición más", "apariciones más") } en este archivo</li>
+								<li class="mut sim-mas">{ textos.CodigoBuscaAndMoreHere.T(ctx, f.More) }</li>
 							}
 						</ul>
 					</li>
 				}
 			</ul>
 			if vm.MoreFiles || vm.Capped {
-				<p class="sim-nota">Hay más resultados de los que se muestran.</p>
+				<p class="sim-nota">{ textos.CodigoBuscaMoreThanShown.T(ctx) }</p>
 			}
 		}
 		@symIndexNote(0, vm.Paths)
-		<p class="sim-nota">Solo cuenta el código: comentarios y cadenas quedan fuera. <a href={ templ.SafeURL(vm.TextURL) }>Buscar «{ vm.Name }» como texto</a>.</p>
+		<p class="sim-nota">{ textos.CodigoBuscaOnlyCode.T(ctx) } <a href={ templ.SafeURL(vm.TextURL) }>{ textos.CodigoBuscaSearchNameText.T(ctx, vm.Name) }</a>.</p>
 	</section>
 }
 
@@ -306,11 +320,11 @@ templ SymbolsPageView(vm SymbolsVM) {
 		<div class="pagina">
 			<header class="pagina-cab">
 				<div>
-					<h1>Símbolos</h1>
+					<h1>{ textos.CodigoBuscaSymbols.T(ctx) }</h1>
 					<p>
-						Funciones, tipos y constantes de { vm.Proj.Project.Name } en <span class="mono">{ vbase.RefSeg(vm.Trunk, vm.Tx) }</span>
+						{ textos.CodigoBuscaSymbolsLede.T(ctx, vm.Proj.Project.Name) } <span class="mono">{ vbase.RefSeg(vm.Trunk, vm.Tx) }</span>
 						if vm.Totals.Symbols > 0 {
-							· { vbase.Plural(vm.Totals.Symbols, "definición", "definiciones") } en { vbase.Plural(vm.Totals.Files, "archivo", "archivos") }
+							· { textos.CodigoBuscaFoundIn.T(ctx, textos.CodigoBuscaDefsCount.T(ctx, vm.Totals.Symbols), textos.CodigoBuscaFiles.T(ctx, vm.Totals.Files)) }
 						}
 					</p>
 				</div>
@@ -320,51 +334,51 @@ templ SymbolsPageView(vm SymbolsVM) {
 					<input type="hidden" name="tronco" value={ vm.Trunk }/>
 				}
 				<div class="buscador buscador-grande">
-					<label class="sr" for="sim-q">Nombre del símbolo</label>
+					<label class="sr" for="sim-q">{ textos.CodigoBuscaSymbolName.T(ctx) }</label>
 					@ui.Icon("search")
-					<input id="sim-q" class="entrada" type="search" name="q" value={ vm.Q } placeholder="Nombre de una función, tipo o constante…" autocomplete="off" spellcheck="false" autofocus?={ vm.Q == "" }/>
-					<button type="submit" class="btn btn-primario">Buscar</button>
+					<input id="sim-q" class="entrada" type="search" name="q" value={ vm.Q } placeholder={ textos.CodigoBuscaSymbolHint.T(ctx) } autocomplete="off" spellcheck="false" autofocus?={ vm.Q == "" }/>
+					<button type="submit" class="btn btn-primario">{ textos.CodigoBuscaSearch.T(ctx) }</button>
 				</div>
 				<div class="sim-filtros">
-					<label for="sim-tipo">Tipo</label>
+					<label for="sim-tipo">{ textos.CodigoBuscaKind.T(ctx) }</label>
 					<select id="sim-tipo" class="entrada" name="tipo">
-						<option value="">Todos</option>
+						<option value="">{ textos.CodigoBuscaAllKinds.T(ctx) }</option>
 						for _, o := range vm.Kinds {
 							<option value={ o.Value } selected?={ o.On }>{ o.Label }</option>
 						}
 					</select>
-					<label for="sim-leng">Lenguaje</label>
+					<label for="sim-leng">{ textos.CodigoBuscaFacetLang.T(ctx) }</label>
 					<select id="sim-leng" class="entrada" name="lenguaje">
-						<option value="">Todos</option>
+						<option value="">{ textos.CodigoBuscaAllKinds.T(ctx) }</option>
 						for _, o := range vm.Langs {
 							<option value={ o.Value } selected?={ o.On }>{ o.Label }</option>
 						}
 					</select>
-					<label for="sim-coincide">Coincide</label>
+					<label for="sim-coincide">{ textos.CodigoBuscaMatching.T(ctx) }</label>
 					<select id="sim-coincide" class="entrada" name="coincide">
-						<option value="contiene" selected?={ vm.Contains }>Contiene</option>
-						<option value="empieza" selected?={ !vm.Contains }>Empieza por</option>
+						<option value="contiene" selected?={ vm.Contains }>{ textos.CodigoBuscaContains.T(ctx) }</option>
+						<option value="empieza" selected?={ !vm.Contains }>{ textos.CodigoBuscaStartsWith.T(ctx) }</option>
 					</select>
-					<label for="sim-en">En</label>
+					<label for="sim-en">{ textos.CodigoBuscaIn.T(ctx) }</label>
 					<input id="sim-en" class="entrada ref-campo" name="en" value={ symEnValue(vm) } size="7" autocomplete="off" spellcheck="false" placeholder="@N"/>
 				</div>
 			</form>
 			@symIndexNote(vm.Left, vm.Paths)
 			@symCoverage(vm.Cover)
 			if vm.Partial {
-				<p class="mut">El árbol de este tronco es muy grande: quedaron carpetas sin mirar y puede faltar algo.</p>
+				<p class="mut">{ textos.CodigoBuscaHugeTrunk.T(ctx) }</p>
 			}
 			if vm.Q == "" {
 				if vm.Totals.Symbols == 0 && vm.Left == 0 && !vm.Paths {
-					@ui.EmptyState("Todavía no hay símbolos indexados", "Aparecen cuando el proyecto tiene archivos de código en un lenguaje que entendemos y el índice termina de leerlos.", nil)
+					@ui.EmptyState(textos.CodigoBuscaNoSymbolsYet.T(ctx), textos.CodigoBuscaNoSymbolsYetBody.T(ctx), nil)
 				} else {
-					@ui.EmptyState("Escribe el nombre que buscas", "Busca por parte del nombre de una función, un tipo o una constante. Con ⌘K también: escribe # y el nombre.", nil)
+					@ui.EmptyState(textos.CodigoBuscaTypeSymbol.T(ctx), textos.CodigoBuscaTypeSymbolBody.T(ctx), nil)
 				}
 			} else if len(vm.Rows) == 0 && !vm.Paths {
-				@ui.EmptyState("No encontramos ese símbolo", symEmptyHelp(vm), nil)
+				@ui.EmptyState(textos.CodigoBuscaSymbolNotFound.T(ctx), symEmptyHelp(ctx, vm), nil)
 			} else if len(vm.Rows) > 0 {
-				<section class="seccion" aria-label="Resultados">
-					<h2>Definiciones <span class="cuenta">{ strconv.Itoa(len(vm.Rows)) }{ symMore(vm.More) }</span></h2>
+				<section class="seccion" aria-label={ textos.CodigoBuscaResults.T(ctx) }>
+					<h2>{ textos.CodigoBuscaDefinitions.T(ctx) } <span class="cuenta">{ strconv.Itoa(len(vm.Rows)) }{ symMore(vm.More) }</span></h2>
 					<ul class="sim-resultados">
 						for _, r := range vm.Rows {
 							<li class="sim-res">
@@ -373,10 +387,10 @@ templ SymbolsPageView(vm SymbolsVM) {
 								<span class="sim-lang mut">{ r.LangLabel }</span>
 								<span class="sim-res-donde mono mut">{ r.Path }:{ strconv.Itoa(r.Line) }</span>
 								if r.UsesURL != "" {
-									<a class="sim-otros" href={ templ.SafeURL(r.UsesURL) }>Usos en otros proyectos</a>
+									<a class="sim-otros" href={ templ.SafeURL(r.UsesURL) }>{ textos.CodigoBuscaUsesOthers.T(ctx) }</a>
 								}
 								if r.CallsURL != "" {
-									<a class="sim-otros" href={ templ.SafeURL(r.CallsURL) }>Llamadas</a>
+									<a class="sim-otros" href={ templ.SafeURL(r.CallsURL) }>{ textos.CodigoBuscaCallsTitle.T(ctx) }</a>
 								}
 								if r.Sig != "" {
 									<code class="sim-sig">{ r.Sig }</code>
@@ -402,12 +416,12 @@ func symEnValue(vm SymbolsVM) string {
 	return vbase.At(vm.Tx)
 }
 
-func symEmptyHelp(vm SymbolsVM) string {
+func symEmptyHelp(ctx context.Context, vm SymbolsVM) string {
 	if vm.Left > 0 {
-		return "Todavía faltan archivos por indexar en este @N; prueba de nuevo en unos segundos."
+		return textos.CodigoBuscaStillIndexing.T(ctx)
 	}
 	if vm.Filtered {
-		return "Quita el filtro de tipo o de lenguaje, o prueba con «Contiene» en lugar de «Empieza por»."
+		return textos.CodigoBuscaDropSymFilter.T(ctx)
 	}
-	return "Prueba con menos letras o con «Contiene». Los símbolos de código generado y de dependencias no se indexan."
+	return textos.CodigoBuscaFewerLetters.T(ctx)
 }

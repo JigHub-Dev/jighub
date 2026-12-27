@@ -9,7 +9,6 @@ package wiki
 import (
 	"context"
 	"errors"
-	"fmt"
 	"log/slog"
 	"net/http"
 	"strconv"
@@ -24,9 +23,11 @@ import (
 	"jighub/internal/community"
 	"jighub/internal/conv"
 	"jighub/internal/hechos"
+	"jighub/internal/idioma"
 	"jighub/internal/md"
 	"jighub/internal/rls"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // Estados de una sugerencia.
@@ -51,22 +52,54 @@ const (
 const KindSuggestion = "wiki-sugerencia"
 
 var (
-	ErrNoSuggestion   = &Error{http.StatusNotFound, "Esa sugerencia no existe."}
-	ErrSuggestionsOff = &Error{http.StatusForbidden, "Este proyecto no admite sugerencias a la wiki."}
-	ErrSuggestLogin   = &Error{http.StatusUnauthorized, "Entra con una cuenta para sugerir cambios."}
-	ErrCanEdit        = &Error{http.StatusConflict, "Puedes editar esta wiki: guarda el cambio directamente."}
-	ErrSuggestScope   = &Error{http.StatusForbidden, "Sugerir pide el permiso project.comment."}
-	ErrSameAsPage     = &Error{http.StatusUnprocessableEntity, "Tu texto es igual al de la página: no hay nada que sugerir."}
-	ErrPageExists     = &Error{http.StatusConflict, "Ya hay una página con ese título: sugiere el cambio sobre ella."}
-	ErrPageMoved      = &Error{http.StatusConflict, "La página cambió mientras escribías. No se envió nada: revisa la versión de ahora y vuelve a enviar."}
-	ErrDecides        = &Error{http.StatusForbidden, "Las sugerencias las resuelve quien mantiene el proyecto."}
-	ErrDecided        = &Error{http.StatusConflict, "Esa sugerencia ya estaba resuelta."}
-	ErrSuggestionGone = &Error{http.StatusConflict, "La página de esta sugerencia ya no está a la vista: recházala o restaura la página."}
-	ErrSuggestionOld  = &Error{http.StatusConflict, "La página cambió desde que se sugirió. Mira la diferencia y confirma que quieres reemplazar esos cambios."}
-	ErrReason         = &Error{http.StatusUnprocessableEntity, "Escribe el motivo del rechazo, en una línea de hasta 500 caracteres."}
-	ErrSwitchPerson   = &Error{http.StatusForbidden, "Las sugerencias las enciende una persona."}
-	ErrSwitch         = &Error{http.StatusForbidden, "Si la wiki admite sugerencias lo decide quien mantiene el proyecto."}
+	ErrNoSuggestion   = refusal(http.StatusNotFound, textos.RevisionTroncoWikiNoExiste)
+	ErrSuggestionsOff = refusal(http.StatusForbidden, textos.RevisionTroncoWikiApagadas)
+	ErrSuggestLogin   = refusal(http.StatusUnauthorized, textos.RevisionTroncoWikiEntra)
+	ErrCanEdit        = refusal(http.StatusConflict, textos.RevisionTroncoWikiPuedesEditar)
+	ErrSuggestScope   = refusal(http.StatusForbidden, textos.RevisionTroncoWikiPermiso)
+	ErrSameAsPage     = refusal(http.StatusUnprocessableEntity, textos.RevisionTroncoWikiIgual)
+	ErrPageExists     = refusal(http.StatusConflict, textos.RevisionTroncoWikiYaHayPagina)
+	ErrPageMoved      = refusal(http.StatusConflict, textos.RevisionTroncoWikiCambioAlEscribir)
+	ErrDecides        = refusal(http.StatusForbidden, textos.RevisionTroncoWikiResuelveMantiene)
+	ErrDecided        = refusal(http.StatusConflict, textos.RevisionTroncoWikiYaResuelta)
+	ErrSuggestionGone = refusal(http.StatusConflict, textos.RevisionTroncoWikiPaginaNoEsta)
+	ErrSuggestionOld  = refusal(http.StatusConflict, textos.RevisionTroncoWikiPaginaCambio)
+	ErrReason         = refusal(http.StatusUnprocessableEntity, textos.RevisionTroncoWikiMotivo)
+	ErrSwitchPerson   = refusal(http.StatusForbidden, textos.RevisionTroncoWikiEnciendePersona)
+	ErrSwitch         = refusal(http.StatusForbidden, textos.RevisionTroncoWikiEnciendeMantiene)
 )
+
+// fixedTexts es un *Error (errors.As lo encuentra) con su texto en los dos idiomas, para idioma.Mensaje.
+type fixedTexts struct {
+	e    *Error
+	text idioma.Texto
+}
+
+func (t fixedTexts) Error() string       { return t.e.Msg }
+func (t fixedTexts) Unwrap() error       { return t.e }
+func (t fixedTexts) Texto() idioma.Texto { return t.text }
+
+func refusal(status int, text idioma.Texto) error {
+	return fixedTexts{&Error{status, text.En(idioma.ES)}, text}
+}
+
+// said es como fixedTexts para un texto con datos, que idioma.Mensaje no puede armar: lo dice Message.
+type said struct {
+	e   *Error
+	say func(context.Context) string
+}
+
+func (s *said) Error() string { return s.e.Msg }
+func (s *said) Unwrap() error { return s.e }
+
+// Message es lo que la web le enseña a una persona de un fallo de la wiki, en el idioma de ctx.
+func Message(ctx context.Context, err error) string {
+	var own *said
+	if errors.As(err, &own) {
+		return own.say(ctx)
+	}
+	return idioma.Mensaje(ctx, err)
+}
 
 // Suggestion es una sugerencia vista por quien la pide.
 type Suggestion struct {
@@ -263,10 +296,11 @@ func (s *Service) Suggest(ctx context.Context, p store.Project, who Who, slug st
 			return err
 		}
 		if mine >= limit {
-			return &Error{http.StatusConflict, fmt.Sprintf("Ya tienes %d sugerencias abiertas en este proyecto, el máximo (lo de tus agentes cuenta). Retira alguna o espera respuesta.", mine)}
+			say := func(ctx context.Context) string { return textos.RevisionTroncoWikiDemasiadasTuyas.T(ctx, mine) }
+			return &said{&Error{http.StatusConflict, say(idioma.Con(ctx, "es"))}, say}
 		}
 		if all >= MaxSuggestionsOpen {
-			return &Error{http.StatusConflict, "Este proyecto tiene demasiadas sugerencias esperando. Inténtalo cuando resuelvan algunas."}
+			return refusal(http.StatusConflict, textos.RevisionTroncoWikiDemasiadasProyecto)
 		}
 		if err := s.conv.ChargeIn(ctx, q, actor, p.ID, conv.WriteComment, len(d.Body)); err != nil {
 			return err
@@ -636,7 +670,7 @@ func (s *Service) Accept(ctx context.Context, p store.Project, who Who, n, rev i
 			s.avisar(ctx, p, who, kind, pageData(number, to, title))
 		}
 	}
-	s.tellAuthor(ctx, p, who, n, author, "Aceptaron tu sugerencia a la wiki de ", "Ya es la versión de la página.")
+	s.tellAuthor(ctx, p, who, n, author, textos.RevisionTroncoWikiAvisoAceptada, textos.RevisionTroncoWikiAvisoAceptadaCuerpo.T)
 	return to, nil
 }
 
@@ -672,7 +706,8 @@ func (s *Service) Reject(ctx context.Context, p store.Project, who Who, n int32,
 		return ErrDecided
 	}
 	if v.AuthorID != nil {
-		s.tellAuthor(ctx, p, who, n, *v.AuthorID, "Rechazaron tu sugerencia a la wiki de ", "Motivo: "+reason)
+		why := func(ctx context.Context) string { return textos.RevisionTroncoWikiAvisoMotivo.T(ctx, reason) }
+		s.tellAuthor(ctx, p, who, n, *v.AuthorID, textos.RevisionTroncoWikiAvisoRechazada, why)
 	}
 	return nil
 }
@@ -696,7 +731,7 @@ func (s *Service) Withdraw(ctx context.Context, p store.Project, who Who, n int3
 			return ErrDecides
 		}
 		if v.State != SuggestionRejected {
-			return &Error{http.StatusConflict, "Primero recházala con un motivo; después se puede borrar su texto."}
+			return refusal(http.StatusConflict, textos.RevisionTroncoWikiPrimeroRechaza)
 		}
 	}
 	if v.State != SuggestionOpen && v.State != SuggestionRejected {
@@ -747,16 +782,20 @@ func (s *Service) tellMaintainers(ctx context.Context, p store.Project, who Who)
 			return err
 		}
 		name := org.Slug + "/" + p.Slug
+		es, en := idioma.Con(ctx, "es"), idioma.Con(ctx, "en") // cada aviso, en el idioma de quien lo recibe
 		_, err = s.conv.Pool().Exec(ctx, `INSERT INTO notifications (user_id, project_id, kind, urgency, group_key, subject, title, body, href, emailed_at)
-			SELECT u.id, $2::uuid, $3::text, 'inmediata', $3::text || ':' || ($2::uuid)::text, 'sugerencias de la wiki', $4::text, $5::text, $6::text, now()
+			SELECT u.id, $2::uuid, $3::text, 'inmediata', $3::text || ':' || ($2::uuid)::text, 'sugerencias de la wiki',
+				CASE coalesce(nullif(u.language, ''), $9::text) WHEN 'es' THEN $4::text ELSE $10::text END,
+				CASE coalesce(nullif(u.language, ''), $9::text) WHEN 'es' THEN $5::text ELSE $11::text END, $6::text, now()
 			FROM users u WHERE u.id = ANY($1::uuid[]) AND u.id <> $7::uuid
 			  AND NOT EXISTS (SELECT 1 FROM user_blocks b WHERE b.blocker_id = u.id AND b.blocked_id = $8::uuid)
 			  AND NOT EXISTS (SELECT 1 FROM project_subscriptions ps WHERE ps.project_id = $2::uuid AND ps.user_id = u.id AND ps.level = 'silencio')
 			ON CONFLICT (user_id, group_key) WHERE group_key <> '' AND state <> 'hecha' DO UPDATE SET count = notifications.count + 1,
 				title = EXCLUDED.title, body = EXCLUDED.body, href = EXCLUDED.href, updated_at = now(),
 				state = CASE WHEN notifications.state = 'vista' THEN 'nueva' ELSE notifications.state END`,
-			ids, p.ID, KindSuggestion, "Sugerencias para la wiki de "+name, "@"+who.User.Handle+" sugiere un cambio y espera respuesta.",
-			"/"+name+"/wiki/-/sugerencias", who.User.ID, community.Root(who.User))
+			ids, p.ID, KindSuggestion, textos.RevisionTroncoWikiAvisoHayTitulo.T(es, name), textos.RevisionTroncoWikiAvisoHayCuerpo.T(es, who.User.Handle),
+			"/"+name+"/wiki/-/sugerencias", who.User.ID, community.Root(who.User),
+			string(idioma.Actual(idioma.Con(ctx, ""))), textos.RevisionTroncoWikiAvisoHayTitulo.T(en, name), textos.RevisionTroncoWikiAvisoHayCuerpo.T(en, who.User.Handle))
 		return err
 	}()
 	if err != nil {
@@ -765,7 +804,7 @@ func (s *Service) tellMaintainers(ctx context.Context, p store.Project, who Who)
 }
 
 // tellAuthor avisa a quien sugirió de cómo quedó.
-func (s *Service) tellAuthor(ctx context.Context, p store.Project, who Who, n int32, author uuid.UUID, title, body string) {
+func (s *Service) tellAuthor(ctx context.Context, p store.Project, who Who, n int32, author uuid.UUID, title idioma.Con1[string], body func(context.Context) string) {
 	if author == who.User.ID {
 		return
 	}
@@ -777,10 +816,15 @@ func (s *Service) tellAuthor(ctx context.Context, p store.Project, who Who, n in
 			return err
 		}
 		name := org.Slug + "/" + p.Slug
+		u, err := s.q.GetUser(ctx, author)
+		if err != nil {
+			return err
+		}
+		lang := idioma.Con(ctx, u.Language)
 		_, err = s.conv.Pool().Exec(ctx, `INSERT INTO notifications (user_id, project_id, kind, urgency, subject, title, body, href, emailed_at)
 			SELECT u.id, $2::uuid, $3::text, 'inmediata', 'sugerencia ' || $4::text, $5::text, $6::text, $7::text, now()
 			FROM users u WHERE u.id = $1::uuid`,
-			author, p.ID, KindSuggestion, strconv.Itoa(int(n)), title+name, body, "/"+name+"/wiki/-/sugerencias/"+strconv.Itoa(int(n)))
+			author, p.ID, KindSuggestion, strconv.Itoa(int(n)), title.T(lang, name), body(lang), "/"+name+"/wiki/-/sugerencias/"+strconv.Itoa(int(n)))
 		return err
 	}()
 	if err != nil {

@@ -8,6 +8,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -15,7 +16,10 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"unicode/utf8"
+
+	"jighub/internal/terminalid"
 )
 
 // maxCarpeta es lo que pueden pesar en total los archivos que se suben desde una carpeta: el máximo al que una instalación puede
@@ -31,7 +35,46 @@ func ejecutarJig(ctx context.Context, variable func(string) string, dir string, 
 	}
 	cmd := exec.CommandContext(ctx, bin, args...)
 	cmd.Dir = dir
+	cmd.Env = entornoJig()
+	if hogar := hogarDeLaCarpeta(variable, dir); hogar != "" {
+		cmd.Env = append(cmd.Env, "JIG_HOME="+hogar)
+	}
 	return cmd.Output()
+}
+
+// entornoJig es el del jig que corre jh: habla el idioma de jh, que repite lo que dice. En «jh jig» habla el de la persona.
+func entornoJig() []string { return append(os.Environ(), "JIG_LANG=es") }
+
+// hogarDeLaCarpeta es el JIG_HOME de una carpeta que dio «jh jig»: jig solo reconoce solas las que cuelgan de ~/.jig. Vacío con
+// JIG_HOME ya puesto o fuera de lo que escribe «jh jig»; nunca sale de lo que diga la propia carpeta.
+func hogarDeLaCarpeta(variable func(string) string, dir string) string {
+	base := variable(variableCarpetaJig)
+	if base == "" && variable("HOME") != "" {
+		base = filepath.Join(variable("HOME"), "."+terminalid.Nombre+"-jig")
+	}
+	if base == "" || variable("JIG_HOME") != "" {
+		return ""
+	}
+	real := func(ruta string) string {
+		abs, err := filepath.Abs(ruta)
+		if err == nil {
+			abs, err = filepath.EvalSymlinks(abs)
+		}
+		if err != nil {
+			return ""
+		}
+		return abs
+	}
+	base, dir = real(base), real(dir)
+	if base == "" || dir == "" {
+		return ""
+	}
+	rel, err := filepath.Rel(base, dir)
+	partes := strings.Split(rel, string(filepath.Separator))
+	if err != nil || len(partes) < 3 || partes[0] == ".." {
+		return ""
+	}
+	return filepath.Join(base, partes[0], partes[1])
 }
 
 // rutaDeJig es el `jig` de la máquina: el del PATH o el de ~/.jig/bin.
@@ -65,6 +108,10 @@ func (p *peticion) preguntarJig(dir string, en any, args ...string) error {
 	}
 	if json.Unmarshal(salida, &r) != nil {
 		if errJig != nil {
+			var salio *exec.ExitError
+			if errors.As(errJig, &salio) && len(bytes.TrimSpace(salio.Stderr)) > 0 { // lo que dijo jig dice qué hacer
+				return fallo(salidaOtro, "jig no quiso: "+linea(string(bytes.TrimSpace(salio.Stderr))))
+			}
 			return fallo(salidaOtro, "No se pudo preguntar a jig: comprueba que está instalado y que esa es una carpeta de «jig start».")
 		}
 		return fallo(salidaOtro, "jig contestó algo que no se entiende.")

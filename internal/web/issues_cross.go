@@ -16,19 +16,16 @@ import (
 	"jighub/internal/conv"
 	"jighub/internal/issues"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 )
 
 func init() {
-	for k, v := range map[string][2]string{
-		"rel-otro-inexistente": {"aviso", "No existe ese issue en ese proyecto, o no tienes acceso."},
-		"rel-otro-permiso":     {"aviso", "Para relacionar dos proyectos necesitas poder entrar cambios (triaje) en los dos."},
-		"rel-otro-archivado":   {"aviso", "Un proyecto archivado no admite relaciones nuevas."},
-		"rel-otro-tope":        {"aviso", "Un issue admite hasta 50 relaciones con otros proyectos."},
-		"rel-otro-apagado":     {"aviso", "Los issues están apagados en uno de los dos proyectos."},
-	} {
-		flashTexts[k] = v
-	}
+	avisoDeIssues("rel-otro-inexistente", "aviso", textos.IssuesNAvisoRelOtroInexistente)
+	avisoDeIssues("rel-otro-permiso", "aviso", textos.IssuesNAvisoRelOtroPermiso)
+	avisoDeIssues("rel-otro-archivado", "aviso", textos.IssuesNAvisoRelOtroArchivado)
+	avisoDeIssues("rel-otro-tope", "aviso", textos.IssuesNAvisoRelOtroTope)
+	avisoDeIssues("rel-otro-apagado", "aviso", textos.IssuesNAvisoRelOtroApagado)
 }
 
 // crossIssueRef lee `otro#12`: el proyecto y el número. Sin proyecto delante no es de otro proyecto.

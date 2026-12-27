@@ -45,5 +45,5 @@ func TestTarjetaDeOrganizacion(t *testing.T) {
 	if !strings.Contains(w.Header().Get("Cache-Control"), "public") || w.Header().Get("ETag") == "" {
 		t.Errorf("se guarda y lleva ETag: %q %q", w.Header().Get("Cache-Control"), w.Header().Get("ETag"))
 	}
-	expect(t, anon.get(t, "/equipo"), 200, `http://localhost:8080/equipo/tarjeta.png`)
+	expect(t, anon.get(t, "/equipo"), 200, `http://localhost:8080/equipo/tarjeta.png?v=`)
 }

@@ -14,11 +14,13 @@ import (
 	"jighub/internal/authz"
 	"jighub/internal/campoerr"
 	"jighub/internal/conv"
+	"jighub/internal/idioma"
 	"jighub/internal/issues"
 	"jighub/internal/jigd"
 	"jighub/internal/notify"
 	"jighub/internal/store"
 	"jighub/internal/tapado"
+	"jighub/internal/textos"
 )
 
 // Propuestas sin movimiento: a los StaleDays sin actividad (comentarios o versiones) se avisa a la autora; si pasan otros
@@ -57,10 +59,10 @@ func (s *Service) SaveStaleSettings(ctx context.Context, p store.Project, st Sta
 
 func saveStale(ctx context.Context, q store.Querier, p store.Project, st StaleSettings) error {
 	if st.Days < 7 || st.Days > 365 {
-		return badField(campoerr.Dato{Field: "stale_days", Min: 7, Max: 365}, "El aviso por falta de movimiento va de 7 a 365 días.")
+		return campoerr.Con(diTexto(textos.RevisionTroncoAvisoSinMovimientoRango), campoerr.Dato{Field: "stale_days", Min: 7, Max: 365})
 	}
 	if st.CloseDays < 1 || st.CloseDays > 365 {
-		return badField(campoerr.Dato{Field: "stale_close_days", Min: 1, Max: 365}, "El cierre tras el aviso va de 1 a 365 días.")
+		return campoerr.Con(diTexto(textos.RevisionTroncoCierreTrasAvisoRango), campoerr.Dato{Field: "stale_close_days", Min: 1, Max: 365})
 	}
 	return q.UpsertProposalSettings(ctx, store.UpsertProposalSettingsParams{ProjectID: p.ID, StaleEnabled: st.Enabled, StaleDays: int32(st.Days), StaleCloseDays: int32(st.CloseDays)})
 }
@@ -111,10 +113,11 @@ func (s *Service) warnStale(ctx context.Context, p store.Project, row store.Prop
 	_ = s.conv.RecordEvent(ctx, Subject(s.cp(ctx, p), int(row.Number)), systemActor, "proposal_stale", map[string]any{"idle_days": idle, "close_in_days": st.CloseDays})
 	if s.hub != nil {
 		if t, ok := recipientOf(row); ok {
+			theirs := s.languageOf(ctx, t)
 			s.publish(ctx, nil, notify.Event{
 				Project: p, Kind: notify.KindProposal, Targets: []uuid.UUID{t}, Actor: "jighub", Subject: subjectOf(row.Number),
-				Title: fmt.Sprintf("Sin movimiento hace %d días: #%d %s", idle, row.Number, row.Title),
-				Body:  fmt.Sprintf("Si nadie comenta ni sube una versión en %d días, se cierra sola.", st.CloseDays),
+				Title: textos.RevisionTroncoSinMovimientoTitulo.T(theirs, idle, row.Number, row.Title),
+				Body:  textos.RevisionTroncoSinMovimientoCuerpo.T(theirs, st.CloseDays),
 				Href:  s.Href(ctx, p, int(row.Number)), Key: fmt.Sprintf("propuesta:%s:%d:sin-movimiento:%d", p.ID, row.Number, now.Unix()),
 				Data: map[string]any{"number": row.Number},
 			})
@@ -137,7 +140,7 @@ func (s *Service) closeStale(ctx context.Context, p store.Project, row store.Pro
 		return false // otra petición la cerró, la unió o la tocó a la vez
 	}
 	_ = s.conv.RecordEvent(ctx, Subject(s.cp(ctx, p), int(row.Number)), systemActor, "proposal_closed", map[string]any{"reason": reason, "idle_days": st.Days + st.CloseDays})
-	s.autoOff(ctx, p, row.ID, "se cerró por falta de movimiento", nil)
+	s.autoOff(ctx, p, row.ID, "se cerró por falta de movimiento", nil) // idioma: no (queda anotado en la historia de la propuesta)
 	// El único cierre por inactividad es este (30+14 días); el tronco se crea con `keep`. Nadie lo pidió (el repaso corre al abrir
 	// la lista), así que no lo firma ni quien mira ni quien propuso.
 	if name, ok := s.retireTrunkOf(ctx, r.ID, "stale"); ok {
@@ -147,10 +150,11 @@ func (s *Service) closeStale(ctx context.Context, p store.Project, row store.Pro
 	if s.hub != nil {
 		if t, ok := recipientOf(r); ok && !s.muted(ctx, p, int(r.Number), t) {
 			told = []uuid.UUID{t}
+			theirs := s.languageOf(ctx, t)
 			s.publish(ctx, nil, notify.Event{
 				Project: p, Kind: notify.KindProposal, Targets: []uuid.UUID{t}, Actor: "jighub", Subject: subjectOf(r.Number),
-				Title: fmt.Sprintf("Se cerró por falta de movimiento: #%d %s", r.Number, r.Title),
-				Body:  "Puedes reabrirla desde su página con el botón «Reabrir».", Href: s.Href(ctx, p, int(r.Number)),
+				Title: textos.RevisionTroncoCerradaSinMovimientoTitulo.T(theirs, r.Number, r.Title),
+				Body:  textos.RevisionTroncoCerradaSinMovimientoCuerpo.T(theirs), Href: s.Href(ctx, p, int(r.Number)),
 				Key:  fmt.Sprintf("propuesta:%s:%d:cerrada-stale:%d", p.ID, r.Number, noticed.Unix()),
 				Data: map[string]any{"number": r.Number},
 			})
@@ -161,6 +165,12 @@ func (s *Service) closeStale(ctx context.Context, p store.Project, row store.Pro
 }
 
 var systemActor = conv.Actor{Kind: "system", Name: "jighub"}
+
+// languageOf es ctx con el idioma de quien recibe el aviso.
+func (s *Service) languageOf(ctx context.Context, user uuid.UUID) context.Context {
+	u, _ := s.q.GetUser(ctx, user) // sin la cuenta, el idioma por omisión
+	return idioma.Con(ctx, u.Language)
+}
 
 // sweepEvery es cada cuánto, como máximo, una instalación repasa las propuestas de un mismo proyecto al abrir su lista.
 const sweepEvery = 10 * time.Minute

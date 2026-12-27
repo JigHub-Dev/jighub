@@ -43,7 +43,7 @@ var suggestedRE = regexp.MustCompile(`^(?:Sugerencia|[0-9]+ sugerencias) de @([^
 // ya estaba: no son aportaciones. De aplicar sugerencias cuenta quien sugirió, no quien pulsó; la nota la puede escribir
 // cualquiera, así que solo vale por sugerencia si la propuesta ya anotó a esa persona (known).
 func contributed(by, note string, known []string) []string {
-	if strings.HasPrefix(note, "Puesta al día ") || strings.HasPrefix(note, "Repartida ") {
+	if strings.HasPrefix(note, "Puesta al día ") || strings.HasPrefix(note, "Repartida ") { // idioma: no (prefijo de una nota guardada)
 		return nil
 	}
 	if m := suggestedRE.FindStringSubmatch(note); m != nil {
@@ -84,7 +84,7 @@ func Firmas(ctx context.Context, q store.Querier, project uuid.UUID, txs []uint6
 		if len(copied) == 0 {
 			break
 		}
-		all := rls.Maintenance(ctx, "autoría: las firmas de un original público para lo que un derivado copió de él")
+		all := rls.Maintenance(ctx, "autoría: las firmas de un original público para lo que un derivado copió de él") // idioma: no (motivo interno de RLS)
 		theirs, err := q.ListMergedSignatures(all, store.ListMergedSignaturesParams{ProjectID: o.id, Txs: copied})
 		if err != nil {
 			slog.WarnContext(ctx, "no se pudo leer quién propuso en el original", "error", err)
@@ -140,7 +140,7 @@ func Propuestos(ctx context.Context, q store.Querier, project uuid.UUID, agent s
 		out[uint64(t)] = true
 	}
 	for _, o := range origenesPublicos(ctx, q, project) {
-		all := rls.Maintenance(ctx, "autoría: qué propuso en un original público lo que un derivado copió de él")
+		all := rls.Maintenance(ctx, "autoría: qué propuso en un original público lo que un derivado copió de él") // idioma: no (motivo interno de RLS)
 		theirs, err := q.ListTxsProposedBy(all, store.ListTxsProposedByParams{ProjectID: o.id, Agent: agent})
 		if err != nil {
 			slog.WarnContext(ctx, "no se pudo leer qué propuso en el original", "error", err)

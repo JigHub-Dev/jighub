@@ -12,7 +12,9 @@ import (
 	"jighub/internal/campoerr"
 	"jighub/internal/community"
 	"jighub/internal/conv"
+	"jighub/internal/idioma"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // Qué se puede escribir en una propuesta (D61). Quien no tiene triaje (project.land):
@@ -27,23 +29,17 @@ import (
 // La regla está solo aquí. La conversación la pregunta por conv.Kind.Guard (web, API y /mcp escriben por ella), y AddRevision,
 // Rewrite y Reopening la aplican.
 
-const (
-	lockedMessage  = "Quien mantiene el proyecto bloqueó la conversación de esta propuesta: no puedes comentar en ella, cambiar su título o descripción ni reabrirla. Sí puedes borrar tus comentarios."
-	mergedMessage  = "La propuesta ya está unida: su título y su descripción son el registro de lo que entró, y solo quien puede unir en este proyecto los cambia."
-	pendingMessage = "La propuesta espera la aprobación de una zona protegida: hasta que jig la decida, solo quien puede unir en este proyecto cambia su título o descripción."
-)
+type moderated struct{ said idioma.Texto }
 
-type moderated struct{ msg string }
-
-func (m moderated) Error() string      { return m.msg }
+func (m moderated) Error() string      { return m.said.En(idioma.ES) }
 func (moderated) Is(target error) bool { return target == conv.ErrLocked }
-func (m moderated) Unwrap() error      { return &Error{Msg: m.msg} }
+func (m moderated) Unwrap() error      { return diTexto(m.said) }
 
 // Los rechazos. Todos son también conv.ErrLocked y errores de la persona (IsUserError).
 var (
-	ErrModerated     error = moderated{lockedMessage}  // conversación bloqueada
-	ErrMergedRecord  error = moderated{mergedMessage}  // título o descripción de una propuesta unida
-	ErrPendingRecord error = moderated{pendingMessage} // título o descripción con la aprobación de zona pendiente
+	ErrModerated     error = moderated{textos.RevisionUnionModBloqueada} // conversación bloqueada
+	ErrMergedRecord  error = moderated{textos.RevisionUnionModUnida}     // título o descripción de una propuesta unida
+	ErrPendingRecord error = moderated{textos.RevisionUnionModPendiente} // título o descripción con la aprobación de zona pendiente
 )
 
 // Moderated dice si actor no puede escribir en la propuesta; rewrite es cambiar su título o descripción y no solo comentar.
@@ -124,12 +120,12 @@ func (s *Service) Rewrite(ctx context.Context, p store.Project, u store.User, nu
 	}
 	land := s.canLand(ctx, p, u)
 	if cur.Author.ID != u.ID && !land {
-		return Proposal{}, fail("Solo quien la propuso o quien puede unir en este proyecto cambia su título y descripción.")
+		return Proposal{}, diTexto(textos.RevisionUnionModSoloAutor)
 	}
 	// Con el cerrojo de versión: «Unir» no lee un título que está cambiando, ni entra a la vez una versión.
 	ver := s.versionLock(cur.ID)
 	if !ver.LockWithin(2 * time.Second) {
-		return Proposal{}, fail("La propuesta se está subiendo o uniendo ahora mismo. Espera unos segundos y prueba otra vez.")
+		return Proposal{}, diTexto(textos.RevisionUnionPropuestaOcupada)
 	}
 	defer ver.Unlock()
 	if cur, err = s.Get(ctx, p, number); err != nil {
@@ -147,9 +143,9 @@ func (s *Service) Rewrite(ctx context.Context, p store.Project, u store.User, nu
 	if title != nil {
 		switch t = cleanTitle(*title); {
 		case t == "":
-			return Proposal{}, badField(campoerr.Dato{Field: "title", Min: 1, Max: MaxTitle}, "El título no puede quedar vacío.")
+			return Proposal{}, campoerr.Con(diTexto(textos.RevisionUnionTituloVacio), campoerr.Dato{Field: "title", Min: 1, Max: MaxTitle})
 		case len([]rune(t)) > MaxTitle:
-			return Proposal{}, badField(campoerr.Dato{Field: "title", Min: 1, Max: MaxTitle}, "El título admite hasta %d caracteres.", MaxTitle)
+			return Proposal{}, campoerr.Con(diTexto1(textos.RevisionUnionTituloLargo, MaxTitle), campoerr.Dato{Field: "title", Min: 1, Max: MaxTitle})
 		}
 	}
 	if err := s.mayEdit(ctx, p, u, cur, t, body); err != nil {

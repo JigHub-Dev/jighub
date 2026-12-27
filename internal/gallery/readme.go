@@ -64,6 +64,7 @@ func FromReadme(ctx context.Context, dir string, src []byte, open func(name stri
 type readmeText struct {
 	Summary string
 	Images  []imgRef
+	Lead    []imgRef // las de antes del primer texto (hero.go)
 }
 
 func readReadme(src []byte) readmeText {
@@ -80,7 +81,7 @@ func readReadme(src []byte) readmeText {
 	for _, n := range nodes {
 		images(n, &refs)
 	}
-	return readmeText{pickSummary(nodes), refs}
+	return readmeText{pickSummary(nodes), refs, leading(nodes)}
 }
 
 func init() {
@@ -116,7 +117,7 @@ func outline(src []byte) []*html.Node {
 				var k, v []byte
 				k, v, more = z.TagAttr()
 				switch key := string(k); key {
-				case "src", "width", "height":
+				case "src", "alt", "width", "height":
 					el.Attr = append(el.Attr, html.Attribute{Key: key, Val: string(v)})
 				}
 			}
@@ -285,7 +286,7 @@ func cleanText(s string) string {
 }
 
 var abbreviations = map[string]bool{"e.g": true, "i.e": true, "p.ej": true, "ej": true, "vs": true, "sr": true, "sra": true,
-	"dr": true, "dra": true, "aprox": true, "cf": true, "núm": true, "num": true, "st": true, "mr": true, "mrs": true}
+	"dr": true, "dra": true, "aprox": true, "cf": true, "núm": true, "num": true, "st": true, "mr": true, "mrs": true} // idioma: no (abreviaturas que no cierran frase)
 
 // firstSentence corta en el primer punto que de verdad cierra una oración.
 func firstSentence(s string) string {
@@ -359,7 +360,7 @@ var (
 )
 
 type imgRef struct {
-	Src           string
+	Src, Alt      string
 	Width, Height int // los atributos, si son números; 0 si no
 }
 
@@ -374,6 +375,8 @@ func images(n *html.Node, out *[]imgRef) {
 				switch a.Key {
 				case "src":
 					ref.Src = strings.TrimSpace(a.Val)
+				case "alt":
+					ref.Alt = a.Val
 				case "width":
 					ref.Width = pixels(a.Val)
 				case "height":

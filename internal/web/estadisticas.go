@@ -14,8 +14,10 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"jighub/internal/estadisticas"
+	"jighub/internal/idioma"
 	"jighub/internal/jigd"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/trunks"
 	"jighub/internal/web/vistas/vadmin"
 	"jighub/internal/web/vistas/vbase"
@@ -30,7 +32,7 @@ func (s *Server) stats(w http.ResponseWriter, r *http.Request, ref vbase.Project
 		return
 	}
 	ctx := r.Context()
-	pg, err := s.projectPage(ctx, ref, u, "estadisticas", "Estadísticas", vbase.Crumb{Label: "Estadísticas"})
+	pg, err := s.projectPage(ctx, ref, u, "estadisticas", textos.OrgCEstadisticas.T(ctx), vbase.Crumb{Label: textos.OrgCEstadisticas.T(ctx)})
 	if err != nil {
 		s.jigdFail(w, r, err)
 		return
@@ -55,7 +57,8 @@ func (s *Server) stats(w http.ResponseWriter, r *http.Request, ref vbase.Project
 		estadisticas.ServirCSV(w, p.Slug+"-"+strconv.Itoa(dias)+"d", c, now)
 		return
 	}
-	d, err := memo(s.cache, fmt.Sprintf("estad:%s:%d:%t", p.ID, dias, miembro), 5*time.Second, func() (vbase.StatsData, error) {
+	// El idioma va en la clave: StatsData lleva textos ya escritos.
+	d, err := memo(s.cache, fmt.Sprintf("estad:%s:%d:%t:%s", p.ID, dias, miembro, idioma.Actual(ctx)), 5*time.Second, func() (vbase.StatsData, error) {
 		return s.loadStats(ctx, p, dias, miembro, time.Now())
 	})
 	if err != nil {
@@ -112,14 +115,14 @@ func (s *Server) statsTronco(w http.ResponseWriter, r *http.Request, ref vbase.P
 		estadisticas.ServirCSV(w, p.Slug+c.Sufijo()+"-"+strconv.Itoa(dias)+"d", c, now)
 		return
 	}
-	pg, err := s.projectPage(ctx, ref, u, "estadisticas", "Estadísticas de "+nombre,
-		vbase.Crumb{Label: "Estadísticas", Href: ref.Base() + "/estadisticas"}, vbase.Crumb{Label: nombre})
+	pg, err := s.projectPage(ctx, ref, u, "estadisticas", textos.OrgCEstadisticasDe.T(ctx, nombre),
+		vbase.Crumb{Label: textos.OrgCEstadisticas.T(ctx), Href: ref.Base() + "/estadisticas"}, vbase.Crumb{Label: nombre})
 	if err != nil {
 		s.jigdFail(w, r, err)
 		return
 	}
 	dd := estadisticas.LandsPorDia(c.Desde, now, c.PorDia)
-	vm := vbase.StatsVM{Page: pg, StatsData: vbase.StatsData{Dias: dias, Now: now, Inicio: c.Desde, Cifras: c, LandsDia: graficoLands(dd)}}
+	vm := vbase.StatsVM{Page: pg, StatsData: vbase.StatsData{Dias: dias, Now: now, Inicio: c.Desde, Cifras: c, LandsDia: graficoLands(ctx, dd)}}
 	vm.Lands = vm.LandsDia.Total
 	for _, n := range estadisticas.Rangos {
 		href := ref.Base() + "/estadisticas?tronco=" + url.QueryEscape(nombre) + "&dias=" + strconv.Itoa(n)
@@ -151,7 +154,7 @@ func (s *Server) loadStats(ctx context.Context, p store.Project, dias int, miemb
 	for _, x := range dd {
 		d.Lands += x.Lands
 	}
-	d.LandsDia = graficoLands(dd)
+	d.LandsDia = graficoLands(ctx, dd)
 	if !v.Enabled {
 		return d, nil
 	}
@@ -162,13 +165,20 @@ func (s *Server) loadStats(ctx context.Context, p store.Project, dias int, miemb
 		d.Verde.Hay, d.SinVerde = false, true
 	}
 	if d.Verde.Hay {
-		d.VerdePct = vadmin.PctTexto(d.Verde.Pct)
+		d.VerdePct = vadmin.PctTextoIn(ctx, d.Verde.Pct)
 	}
 	d.Recup = estadisticas.TiempoDeRecuperacion(desde, ivs)
-	d.RecupMedia, d.RecupMax = vbase.FmtDur(d.Recup.Media.Milliseconds()), vbase.FmtDur(d.Recup.Maximo.Milliseconds())
-	d.Linea = lineaRota(d.Verde, now, ivs)
+	d.RecupMedia = vadmin.DurIn(ctx, vbase.FmtDur(d.Recup.Media.Milliseconds()))
+	d.RecupMax = vadmin.DurIn(ctx, vbase.FmtDur(d.Recup.Maximo.Milliseconds()))
+	d.Linea = lineaRota(ctx, d.Verde, now, ivs)
 	d.Incidentes, d.NIncidentes = incidentesDelRango(v, desde, now)
-	d.Roto = fmtRoto(d.Verde.Roto.Milliseconds(), d.NIncidentes)
+	for i := range d.Incidentes {
+		d.Incidentes[i].Duracion = vadmin.DurIn(ctx, d.Incidentes[i].Duracion)
+	}
+	d.Roto = fmtRotoIn(ctx, d.Verde.Roto.Milliseconds(), d.NIncidentes)
+	if d.NIncidentes == 0 {
+		d.Roto = textos.OrgCSinIncidentesRoto.T(ctx)
+	}
 
 	pruebas := make([]estadisticas.Prueba, 0, len(v.TestHistory))
 	for _, t := range v.TestHistory {
@@ -188,7 +198,7 @@ func (s *Server) loadStats(ctx context.Context, p store.Project, dias int, miemb
 			cs = append(cs, estadisticas.Corrida{Fin: time.UnixMilli(ru.FinishedMs), OK: ru.OK, Fail: ru.Counts.Fail, Flaky: ru.Counts.Flaky})
 		}
 		d.Corridas = estadisticas.ResumirCorridas(desde, now, cs)
-		d.CorridasG = graficoCorridas(d.Corridas)
+		d.CorridasG = graficoCorridas(ctx, d.Corridas)
 		if rs.NextBefore != nil && len(rs.Runs) > 0 && !time.UnixMilli(rs.Runs[len(rs.Runs)-1].FinishedMs).Before(desde) {
 			d.Truncadas = true
 		}
@@ -230,7 +240,7 @@ func incidentesDelRango(v jigd.VerifyFull, desde, now time.Time) ([]vbase.Incide
 }
 
 // lineaRota convierte los incidentes en tramos de una franja de ancho tramosAncho que va de v.Desde a ahora.
-func lineaRota(v estadisticas.Verde, now time.Time, ivs []estadisticas.Intervalo) []vbase.Tramo {
+func lineaRota(ctx context.Context, v estadisticas.Verde, now time.Time, ivs []estadisticas.Intervalo) []vbase.Tramo {
 	if !v.Hay || v.Total <= 0 {
 		return nil
 	}
@@ -257,7 +267,7 @@ func lineaRota(v estadisticas.Verde, now time.Time, ivs []estadisticas.Intervalo
 		if x+w > tramosAncho {
 			x = tramosAncho - w
 		}
-		out = append(out, vbase.Tramo{X: x, W: w, Titulo: "Roto del " + vadmin.DiaCorto(a) + " al " + vadmin.DiaCorto(b) + " (" + vbase.FmtDur(b.Sub(a).Milliseconds()) + ")"})
+		out = append(out, vbase.Tramo{X: x, W: w, Titulo: textos.OrgCRotoDelAl.T(ctx, vadmin.DiaCortoIn(ctx, a), vadmin.DiaCortoIn(ctx, b), vadmin.DurIn(ctx, vbase.FmtDur(b.Sub(a).Milliseconds())))})
 	}
 	return out
 }
@@ -284,7 +294,7 @@ func barras(vals []int, max, paso, ancho int, titulo func(i int) string, clase f
 	return out
 }
 
-func graficoLands(dd []estadisticas.Dia) vbase.Grafico {
+func graficoLands(ctx context.Context, dd []estadisticas.Dia) vbase.Grafico {
 	vals := make([]int, len(dd))
 	total, pico := 0, 0
 	for i, x := range dd {
@@ -299,19 +309,20 @@ func graficoLands(dd []estadisticas.Dia) vbase.Grafico {
 	if len(dd) == 0 {
 		return g
 	}
+	dia := func(t time.Time) string { return vadmin.DiaCortoIn(ctx, t) }
 	g.Barras = barras(vals, m, grafPaso, grafAncho, func(i int) string {
-		return vadmin.DiaCorto(dd[i].Dia) + ": " + vbase.Plural(dd[i].Lands, "land", "lands")
+		return dia(dd[i].Dia) + ": " + textos.OrgCNLands.T(ctx, dd[i].Lands)
 	}, func(int) string { return "barra" })
-	g.Desde, g.Hasta = vadmin.DiaCorto(dd[0].Dia), vadmin.DiaCorto(dd[len(dd)-1].Dia)
-	g.Resumen = fmt.Sprintf("Lands por día del %s al %s: %s en total", g.Desde, g.Hasta, vbase.Plural(total, "land", "lands"))
+	g.Desde, g.Hasta = dia(dd[0].Dia), dia(dd[len(dd)-1].Dia)
+	g.Resumen = textos.OrgCLandsPorDiaResumen.T(ctx, g.Desde, g.Hasta, textos.OrgCNLands.T(ctx, total))
 	if total > 0 {
-		g.Pico = fmt.Sprintf("%s el %s", vbase.Plural(vals[pico], "land", "lands"), vadmin.DiaCorto(dd[pico].Dia))
-		g.Resumen += "; el máximo, " + g.Pico
+		g.Pico = textos.OrgCPicoEl.T(ctx, textos.OrgCNLands.T(ctx, vals[pico]), dia(dd[pico].Dia))
+		g.Resumen += "; " + textos.OrgCElMaximo.T(ctx, g.Pico)
 	}
 	return g
 }
 
-func graficoCorridas(c estadisticas.Corridas) vbase.Grafico {
+func graficoCorridas(ctx context.Context, c estadisticas.Corridas) vbase.Grafico {
 	if !c.Hay {
 		return vbase.Grafico{}
 	}
@@ -329,19 +340,21 @@ func graficoCorridas(c estadisticas.Corridas) vbase.Grafico {
 	m := estadisticas.Max(vals)
 	huecos := max(len(vals), 24) // pocas corridas no se estiran hasta ocupar todo el ancho
 	g := vbase.Grafico{W: huecos*grafPaso - (grafPaso - grafAncho), H: grafAlto}
+	dia := func(t time.Time) string { return vadmin.DiaCortoIn(ctx, t) }
 	g.Barras = barras(vals, m, grafPaso, grafAncho, func(i int) string {
 		p := c.Puntos[i]
-		estado := "en verde"
+		texto := textos.OrgCCorridaVerde
 		if !p.OK {
-			estado = "en rojo"
+			texto = textos.OrgCCorridaRoja
 		}
-		return vadmin.DiaCorto(p.Fin) + ", corrida " + estado + ": " + vbase.Plural(p.Fail, "fallo", "fallos") + ", " + vbase.Plural(p.Flaky, "inestable", "inestables")
+		return texto.T(ctx, dia(p.Fin), textos.OrgCNFallos.T(ctx, p.Fail), textos.OrgCNInestables.T(ctx, p.Flaky))
 	}, func(i int) string {
 		if !c.Puntos[i].OK {
 			return "barra-rev"
 		}
 		return "barra-aviso"
 	})
-	g.Resumen = fmt.Sprintf("Fallos e inestables de %s del %s al %s; %d en rojo", vbase.Plural(len(vals), "corrida", "corridas"), vadmin.DiaCorto(c.Puntos[0].Fin), vadmin.DiaCorto(c.Puntos[len(c.Puntos)-1].Fin), rojas)
+	g.Resumen = textos.OrgCResumenCorridas.T(ctx, textos.OrgCNCorridas.T(ctx, len(vals)), dia(c.Puntos[0].Fin), dia(c.Puntos[len(c.Puntos)-1].Fin)) +
+		"; " + textos.OrgCNEnRojo.T(ctx, rojas)
 	return g
 }

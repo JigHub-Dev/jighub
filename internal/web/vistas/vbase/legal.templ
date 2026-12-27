@@ -1,5 +1,7 @@
 package vbase
 
+import "jighub/internal/textos"
+
 // termsNote va junto a todo botón que puede crear una cuenta: crearla es aceptar, y la versión queda registrada.
 templ TermsNote(version string) {
 	if version != "" {
@@ -14,9 +16,9 @@ templ LegalLinks(version string, abuse bool) {
 	if version != "" || abuse {
 		<p class="mut acceso-pie">
 			if version != "" {
-				<a href="/legal/condiciones">Condiciones</a>
+				<a href="/legal/condiciones">{ textos.PortadaCondiciones.T(ctx) }</a>
 				<span aria-hidden="true">·</span>
-				<a href="/legal/privacidad">Privacidad</a>
+				<a href="/legal/privacidad">{ textos.PortadaPrivacidad.T(ctx) }</a>
 			}
 			if version != "" && abuse {
 				<span aria-hidden="true">·</span>

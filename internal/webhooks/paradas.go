@@ -72,7 +72,7 @@ func (b Bridge) AgentContained(ctx context.Context, agent, by uuid.UUID, project
 
 // agentProjects son los proyectos donde el agente está trabajando.
 func (b Bridge) agentProjects(ctx context.Context, agent store.User) []uuid.UUID {
-	ids, err := b.S.q.AgentActiveProjects(rls.Maintenance(ctx, "webhooks: un agente parado se cuenta donde trabaja, en cualquier organización"),
+	ids, err := b.S.q.AgentActiveProjects(rls.Maintenance(ctx, "webhooks: un agente parado se cuenta donde trabaja, en cualquier organización"), // idioma: no (va al registro)
 		store.AgentActiveProjectsParams{AgentID: agent.ID, Handle: agent.Handle, Owner: agent.ResponsibleUserID,
 			Since: pgtype.Timestamptz{Time: time.Now().Add(-agentActiveFor), Valid: true}})
 	if err != nil {
@@ -86,7 +86,7 @@ func (b Bridge) agentEmit(ctx context.Context, typ string, agent *uuid.UUID, by 
 	ctx, cancel := detached(ctx)
 	defer cancel()
 	// Quien para a su agente no tiene por qué ver los proyectos de otra organización donde trabaja: allí también se cuenta.
-	ctx = rls.Maintenance(ctx, "webhooks: parar o reanudar a un agente se anota en cada proyecto donde trabaja")
+	ctx = rls.Maintenance(ctx, "webhooks: parar o reanudar a un agente se anota en cada proyecto donde trabaja") // idioma: no (va al registro)
 	handle := ""
 	if agent != nil {
 		u, err := b.S.q.GetUser(ctx, *agent)

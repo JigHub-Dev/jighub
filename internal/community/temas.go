@@ -4,23 +4,25 @@ package community
 
 import (
 	"context"
-	"errors"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"jighub/internal/db"
+	"jighub/internal/idioma"
 	"jighub/internal/rls"
+	"jighub/internal/textos"
 )
 
 // TopicFollowsMax es cuántos temas sigue una cuenta.
 const TopicFollowsMax = 50
 
 // ErrTooManyTopics: la cuenta ya sigue el máximo.
-var ErrTooManyTopics = errors.New("ya sigues 50 temas: deja de seguir alguno")
+var ErrTooManyTopics = idioma.NuevoError(textos.ComunidadDominioTopeTemas)
 
 // ErrBadTopic: eso no puede ser el tema de ningún proyecto.
-const ErrBadTopic = userError("ese tema no vale: de 2 a 30 letras sin acentos, números, guion o punto, sin espacios")
+var ErrBadTopic = userError{textos.ComunidadDominioTemaNoVale}
 
 // FollowTopic apunta el tema, con la forma que tienen los de los proyectos. Repetirlo no hace nada.
 func (s *Service) FollowTopic(ctx context.Context, user uuid.UUID, topic string) error {
@@ -53,7 +55,7 @@ func (s *Service) UnfollowTopic(ctx context.Context, user uuid.UUID, topic strin
 
 // FollowedTopics son los temas de la cuenta, por orden alfabético.
 func (s *Service) FollowedTopics(ctx context.Context, user uuid.UUID) ([]string, error) {
-	rows, err := s.pool.Query(ctx, `SELECT topic FROM topic_follows WHERE user_id = $1 ORDER BY topic`, user)
+	rows, err := db.Joined{Pool: s.pool}.Query(ctx, `SELECT topic FROM topic_follows WHERE user_id = $1 ORDER BY topic`, user)
 	if err != nil {
 		return nil, err
 	}
@@ -68,7 +70,8 @@ type TopicProject struct {
 
 // NewInTopic son los proyectos públicos de un tema, los más nuevos primero.
 func (s *Service) NewInTopic(ctx context.Context, topic string, limit int) ([]TopicProject, error) {
-	rows, err := s.pool.Query(rls.Maintenance(ctx, "feed de un tema: solo públicos"), `
+	rows, err := s.pool.Query(rls.Maintenance(ctx, "feed de un tema: solo públicos"), // idioma: no
+		`
 		SELECT o.slug, p.slug, p.description, p.created_at FROM projects p JOIN organizations o ON o.id = p.org_id
 		WHERE $1 = ANY(p.topics) AND `+publicProject+` AND p.archived_at IS NULL
 		ORDER BY p.created_at DESC, p.id LIMIT $2`, topic, limit)

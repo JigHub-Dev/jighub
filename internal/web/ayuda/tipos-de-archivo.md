@@ -23,7 +23,7 @@ Salen las celdas y las salidas que quedaron guardadas en el archivo. Se muestran
 
 Una tabla con la primera fila de encabezado. Una fórmula se ve como texto. Se lee el primer MB, con un máximo de 1 000 columnas y un millón de celdas. Cada página lleva hasta 1 000 filas, o menos si hay muchas columnas, y una celda larga se recorta. **Vista | Código** cambia entre la tabla y el texto.
 
-**Filtrar filas** deja las que contienen el texto en cualquier columna, o en la que elijas al lado, sin mirar mayúsculas ni tildes. Pulsar el nombre de una columna ordena de menor a mayor, otra vez de mayor a menor y una tercera devuelve el orden del archivo; las celdas vacías quedan al final. El número de cada fila sigue siendo el del archivo. El filtro y el orden van en la dirección, así que se puede compartir. En un fragmento funcionan igual.
+**Filtrar filas** deja las que contienen el texto en cualquier columna, o en la que elijas al lado, sin mirar mayúsculas ni tildes. Pulsar el nombre de una columna ordena de menor a mayor, otra vez de mayor a menor y una tercera devuelve el orden del archivo; las celdas vacías quedan al final. El número de cada fila sigue siendo el del archivo. El filtro y el orden van en la dirección, así que se puede compartir.
 
 ## Comprimidos (`.zip`, `.tar.gz`)
 
@@ -55,10 +55,6 @@ En un cambio, **Vista** compara las dos versiones por operaciones y esquemas, no
 ## Licencia
 
 Sobre el `LICENSE` (o `COPYING`) de la raíz, si su texto es el de una licencia conocida, sale un resumen de qué permite, qué pide y qué no da. Es orientativo: manda el texto. De una licencia con cambios no se resume nada.
-
-## En un fragmento
-
-Los archivos de un fragmento se ven igual que en el código: markdown, reStructuredText, AsciiDoc, tablas CSV y TSV, cuadernos, JSON, mapas, piezas STL, diagramas Mermaid y descripciones OpenAPI.
 
 ## Caracteres que no se ven
 

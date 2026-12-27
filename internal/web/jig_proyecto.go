@@ -35,7 +35,7 @@ func init() {
 		p.HandleFunc("GET /{org}/{proj}/.well-known/jig-project", func(w http.ResponseWriter, r *http.Request) {
 			ip := clientIP(r)
 			if !lim.allow(ip) {
-				s.jigProjectError(w, http.StatusTooManyRequests, "rate_limited", overRate(w, r, lim, ip, "consultas del proyecto desde tu dirección"))
+				s.jigProjectError(w, http.StatusTooManyRequests, "rate_limited", overRate(w, r, lim, ip, "consultas del proyecto desde tu dirección")) // idioma: no (lo recibe jig)
 				return
 			}
 			// Con `jig login` verificado no se gasta el cupo de la dirección.
@@ -122,7 +122,7 @@ func (s *Server) jigProject(w http.ResponseWriter, r *http.Request) {
 	w.Header().Add("Vary", "Authorization")
 	broken := func(err error) {
 		slog.ErrorContext(ctx, "jig-project", "ruta", r.URL.Path, "error", err)
-		s.jigProjectError(w, http.StatusServiceUnavailable, "temporarily_unavailable", "No se pudo comprobar el acceso; vuelve a intentarlo.")
+		s.jigProjectError(w, http.StatusServiceUnavailable, "temporarily_unavailable", "No se pudo comprobar el acceso; vuelve a intentarlo.") // idioma: no (lo recibe jig)
 	}
 	var machine *jigMachine
 	if r.Header.Get("Authorization") != "" {
@@ -132,7 +132,7 @@ func (s *Server) jigProject(w http.ResponseWriter, r *http.Request) {
 				Detail: map[string]any{"ruta": r.URL.Path}})
 			tope.Refused(ctx, tope.ByHeader)
 			w.Header().Set("WWW-Authenticate", `DPoP error="invalid_token", algs="Ed25519"`)
-			s.jigProjectError(w, http.StatusUnauthorized, "invalid_token", "El token no es válido, venció o la máquina se revocó: jig login.")
+			s.jigProjectError(w, http.StatusUnauthorized, "invalid_token", "El token no es válido, venció o la máquina se revocó: jig login.") // idioma: no (lo recibe jig)
 			return
 		}
 		if err != nil {
@@ -147,7 +147,7 @@ func (s *Server) jigProject(w http.ResponseWriter, r *http.Request) {
 	case err != nil:
 		broken(err)
 	case !ok:
-		s.jigProjectError(w, http.StatusNotFound, "not_found", "No existe o no tienes acceso.")
+		s.jigProjectError(w, http.StatusNotFound, "not_found", "No existe o no tienes acceso.") // idioma: no (lo recibe jig)
 	case s.cfg.JigdRemoteURL() == "":
 		s.jigProjectError(w, http.StatusServiceUnavailable, "remote_unavailable", onboarding.NoJigAddressAny)
 	default:

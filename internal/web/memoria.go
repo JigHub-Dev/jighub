@@ -18,6 +18,7 @@ import (
 	"jighub/internal/openapi"
 	"jighub/internal/stl"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/tope"
 	"jighub/internal/web/vistas/vbase"
 	"jighub/internal/web/vistas/vcodigo"
@@ -30,7 +31,6 @@ const (
 	searchMemory   = codesearch.MemoryPerSearch // recorrer la foto del código, ponerla al día si toca y buscar en ella
 	downloadMemory = 32 << 20                   // zip o tar.gz: el archivo que se está comprimiendo y sus búferes
 	exportMemory   = 96 << 20                   // todos los datos de la cuenta en un JSON
-	fragmentMemory = 48 << 20                   // un fragmento pintado: sus archivos y una página de comentarios, o el diff de dos versiones
 )
 
 // searchPageMemory es lo que se queda apartado mientras se pinta y se envía un resultado, ya sin hueco: se suma a lo de las
@@ -95,25 +95,24 @@ func editorMemory(n int64) int64 {
 func memoryWeights() []tope.Weight {
 	big := gestionSnap{Files: []vcodigo.GestionFile{{Size: 1 << 30}}}
 	return []tope.Weight{
-		{Name: "comparar", Min: capped(compareMemory), Max: capped(compareMemory)},
-		{Name: "comparar por celdas", Min: capped(cellsMemory), Max: capped(cellsMemory)},
-		{Name: "resumen de revisión", Min: capped(reviewSummaryMemory), Max: capped(reviewSummaryMemory)},
-		{Name: "historia de líneas", Min: capped(lineHistoryMemory), Max: capped(lineHistoryMemory)},
-		{Name: "texto en la historia", Min: capped(textHistoryMemory), Max: capped(textHistoryMemory)},
-		{Name: "símbolos", Min: capped(symbolsMemory), Max: capped(symbolsMemory)},
-		{Name: "buscar", Min: capped(searchMemory), Max: capped(searchMemory)},
-		{Name: "zip y tar.gz", Min: capped(downloadMemory), Max: capped(downloadMemory)},
-		{Name: "descargar mis datos", Min: capped(exportMemory), Max: capped(exportMemory)},
-		{Name: "fragmento", Min: capped(fragmentMemory), Max: capped(fragmentMemory)},
-		{Name: "subir una carpeta", Min: uploadMemory(0), Max: uploadMemory(-1)},
-		{Name: "editor", Min: editorMemory(vcodigo.EditBigBody), Max: editorMemory(-1)},
-		{Name: "mover o renombrar", Min: moveMemory(gestionSnap{}), Max: moveMemory(big)},
-		{Name: "dependencias y SBOM", Min: capped(vcodigo.DepsMemory), Max: capped(vcodigo.DepsMemory)},
-		{Name: "pintar un README", Min: readmeMemory(nil), Max: readmeMemory(make([]byte, 1<<20))},
-		{Name: "archivo tal cual", Min: rawMemory(0), Max: rawMemory(1 << 30)},
-		{Name: "índice de npm", Min: packumentWeight(0), Max: packumentWeight(1 << 30)},
-		{Name: "ver una tabla", Min: tableMemory(0), Max: tableMemory(vbase.MaxViewBytes)},
-		{Name: "ver un cuaderno", Min: notebookMemory(0), Max: notebookMemory(vcodigo.MaxNotebookBytes)},
+		{Name: "comparar", Min: capped(compareMemory), Max: capped(compareMemory)},                        // idioma: no
+		{Name: "comparar por celdas", Min: capped(cellsMemory), Max: capped(cellsMemory)},                 // idioma: no
+		{Name: "resumen de revisión", Min: capped(reviewSummaryMemory), Max: capped(reviewSummaryMemory)}, // idioma: no
+		{Name: "historia de líneas", Min: capped(lineHistoryMemory), Max: capped(lineHistoryMemory)},      // idioma: no
+		{Name: "texto en la historia", Min: capped(textHistoryMemory), Max: capped(textHistoryMemory)},    // idioma: no
+		{Name: "símbolos", Min: capped(symbolsMemory), Max: capped(symbolsMemory)},                        // idioma: no
+		{Name: "buscar", Min: capped(searchMemory), Max: capped(searchMemory)},                            // idioma: no
+		{Name: "zip y tar.gz", Min: capped(downloadMemory), Max: capped(downloadMemory)},                  // idioma: no
+		{Name: "descargar mis datos", Min: capped(exportMemory), Max: capped(exportMemory)},               // idioma: no
+		{Name: "subir una carpeta", Min: uploadMemory(0), Max: uploadMemory(-1)},                          // idioma: no
+		{Name: "editor", Min: editorMemory(vcodigo.EditBigBody), Max: editorMemory(-1)},                   // idioma: no
+		{Name: "mover o renombrar", Min: moveMemory(gestionSnap{}), Max: moveMemory(big)},                 // idioma: no
+		{Name: "dependencias y SBOM", Min: capped(vcodigo.DepsMemory), Max: capped(vcodigo.DepsMemory)},   // idioma: no
+		{Name: "pintar un README", Min: readmeMemory(nil), Max: readmeMemory(make([]byte, 1<<20))},        // idioma: no
+		{Name: "archivo tal cual", Min: rawMemory(0), Max: rawMemory(1 << 30)},                            // idioma: no
+		{Name: "índice de npm", Min: packumentWeight(0), Max: packumentWeight(1 << 30)},                   // idioma: no
+		{Name: "ver una tabla", Min: tableMemory(0), Max: tableMemory(vbase.MaxViewBytes)},                // idioma: no
+		{Name: "ver un cuaderno", Min: notebookMemory(0), Max: notebookMemory(vcodigo.MaxNotebookBytes)},  // idioma: no
 	}
 }
 
@@ -265,7 +264,7 @@ func (s *Server) visitorTurn(next http.Handler) http.HandlerFunc {
 			if r.Context().Err() == nil {
 				obs.CountRateLimited(obs.LimiterGlobal)
 				w.Header().Set("Retry-After", "5")
-				s.fail(w, r, http.StatusTooManyRequests, "Hay demasiadas lecturas a la vez desde tu dirección", "Sin sesión se atienden "+strconv.Itoa(tope.VisitorReadsPerOrigin)+" a la vez. Inicia sesión o vuelve a intentarlo en unos segundos.")
+				s.fail(w, r, http.StatusTooManyRequests, textos.ProyectoVariosDemasiadasLecturas.T(r.Context()), textos.ProyectoVariosSinSesionSeAtienden.T(r.Context(), tope.VisitorReadsPerOrigin)) // idioma: no
 			}
 			return
 		}
@@ -363,7 +362,7 @@ func (s *Server) visitorSearch(w http.ResponseWriter, r *http.Request, next http
 		if hx {
 			w.Header().Set("HX-Redirect", r.URL.RequestURI())
 		}
-		vm := s.errorVM(r, http.StatusServiceUnavailable, "Hay demasiadas búsquedas a la vez", "Inicia sesión o inténtalo de nuevo en unos segundos.", "")
+		vm := s.errorVM(r, http.StatusServiceUnavailable, textos.ProyectoVariosDemasiadasBusquedas.T(r.Context()), textos.ProyectoVariosEntraOIntenta.T(r.Context()), "") // idioma: no
 		vm.Back = r.URL.RequestURI()
 		s.render(w, r, vm.Code, vtrabajo.ErrorPage(vm))
 	default: // con hueco y memoria, o una negativa que la propia página explica (la cuota)

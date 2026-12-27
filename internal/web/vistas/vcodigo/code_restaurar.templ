@@ -3,6 +3,8 @@ package vcodigo
 import (
 	"path"
 
+	"jighub/internal/idioma"
+	"jighub/internal/textos"
 	"jighub/internal/web/ui"
 	"jighub/internal/web/vistas/vbase"
 )
@@ -13,12 +15,12 @@ templ RestorePage(vm RestoreVM) {
 		<div class="pagina pagina-edicion" hx-boost="false">
 			<header class="pagina-cab">
 				<div>
-					<h1 class="mono-titulo">{ "Restaurar " + path.Base(vm.Path) }</h1>
+					<h1 class="mono-titulo">{ textos.OrgBRestaurarRuta.T(ctx, path.Base(vm.Path)) }</h1>
 					<p>
 						if vm.Direct {
-							Al confirmar, <span class="mono">{ vm.Path }</span> queda en principal tal cual estaba en { vm.Source() }, en un cambio nuevo a nombre de tu cuenta.
+							{ textos.OrgBAlConfirmar.T(ctx) } <span class="mono">{ vm.Path }</span> { textos.OrgBQuedaEn.T(ctx) } { vm.Source() + textos.OrgBNuevoCambio.T(ctx) }
 						} else {
-							Aquí no entras directo al tronco: al confirmar se crea una propuesta que deja <span class="mono">{ vm.Path }</span> como estaba en { vm.Source() }.
+							{ textos.OrgBNoDirecto.T(ctx) } <span class="mono">{ vm.Path }</span> { textos.OrgBComoEstabaEn.T(ctx) } { vm.Source() + "." }
 						}
 					</p>
 				</div>
@@ -32,48 +34,48 @@ templ RestorePage(vm RestoreVM) {
 				<header class="caja-cab">
 					<h2 id="ed-cambios-t">
 						if vm.Recreates && vm.Elsewhere() {
-							El archivo no está en principal: se crea
+							{ textos.OrgBNoEnPrincipal.T(ctx) }
 						} else if vm.Recreates {
-							El archivo se vuelve a crear
+							{ textos.OrgBSeVuelveACrear.T(ctx) }
 						} else {
-							Cambios contra { vbase.At(vm.Tip) }
+							{ textos.OrgBCambiosContra.T(ctx, vbase.At(vm.Tip)) }
 						}
 					</h2>
 					if vm.NoDiff == "" {
 						<span class="ed-cuenta">
-							<span class="ed-mas">+{ vbase.CifraEs(vm.Added) }</span>
-							<span class="ed-menos">−{ vbase.CifraEs(vm.Removed) }</span>
+							<span class="ed-mas">+{ idioma.Numero(ctx, vm.Added) }</span>
+							<span class="ed-menos">−{ idioma.Numero(ctx, vm.Removed) }</span>
 						</span>
 					}
 				</header>
 				if vm.NoDiff != "" {
 					<p class="ed-vacio">{ vm.NoDiff }</p>
 				} else if len(vm.Diff) == 0 {
-					<p class="ed-vacio">El texto es el mismo: solo cambian los saltos de línea o el permiso de ejecución.</p>
+					<p class="ed-vacio">{ textos.OrgBTextoMismo.T(ctx) }</p>
 				} else {
-					@vbase.DiffView(vm.Diff, "Cambios del archivo")
+					@vbase.DiffView(vm.Diff, textos.OrgBCambiosArchivo.T(ctx))
 				}
 				if vm.Hidden > 0 {
-					<p class="ed-vacio">Y { vbase.Plural(vm.Hidden, "línea más", "líneas más") } que no caben aquí.</p>
+					<p class="ed-vacio">{ textos.OrgBLineasNoCaben.T(ctx, vm.Hidden) }</p>
 				}
 			</section>
 			<form class="ed-form" method="post" action={ templ.SafeURL(vm.Action) }>
 				<input type="hidden" name="de" value={ vm.Source() }/>
 				<input type="hidden" name="visto" value={ vm.Seen }/>
 				<fieldset class="ed-guardar">
-					<legend>Confirmar la restauración</legend>
+					<legend>{ textos.OrgBConfirmarRestauracion.T(ctx) }</legend>
 					<div class="campo">
-						<label for="ed-motivo">{ vm.MotiveLabel() }</label>
+						<label for="ed-motivo">{ vm.MotiveLabel(ctx) }</label>
 						<input class="entrada" id="ed-motivo" type="text" name="motivo" value={ vm.Motive } required maxlength="200" autocomplete="off"/>
 					</div>
 					<div class="campo">
-						<label for="ed-notas">Notas <span class="opcional">(opcional, markdown)</span></label>
+						<label for="ed-notas">{ textos.OrgBNotas.T(ctx) } <span class="opcional">{ textos.OrgBOpcionalMd.T(ctx) }</span></label>
 						<textarea class="entrada" id="ed-notas" name="notas" rows="3" maxlength="20000">{ vm.Notes }</textarea>
 					</div>
 					if vm.Secret {
 						<label class="opcion">
 							<input type="checkbox" name="secreto" value={ vm.Path }/>
-							<span>No es una clave: restaurarlo igual.</span>
+							<span>{ textos.OrgBNoEsClave.T(ctx) }</span>
 						</label>
 					}
 					if vm.SecretOK {
@@ -82,19 +84,19 @@ templ RestorePage(vm RestoreVM) {
 					for _, f := range vm.Clobber {
 						<label class="opcion">
 							<input type="checkbox" name="reemplazar" value={ f.Path }/>
-							<span>Reemplazar <span class="mono">{ f.Path }</span>: quita casi todo lo que hay ahora.</span>
+							<span>{ textos.OrgBReemplazar.T(ctx) } <span class="mono">{ f.Path }</span>{ textos.OrgBQuitaCasiTodo.T(ctx) }</span>
 						</label>
 					}
 					if vm.SoleApprover {
-						<p class="prop-alerta" role="alert">@ui.Icon("triangle-alert")<span>Todavía no se ha restaurado. En este proyecto solo puede aprobar una persona: si proteges esta zona, lo que esa persona o sus agentes escriban en ella no lo podrá aprobar nadie, solo retirarlo. Conviene invitar antes a alguien como mantenedor (Ajustes → Acceso del proyecto). Para protegerla igual, vuelve a pulsar «{ vm.SaveLabel() }».</span></p>
+						<p class="prop-alerta" role="alert">@ui.Icon("triangle-alert")<span>{ textos.OrgBSoloUnaRestaurar.T(ctx, vm.SaveLabel(ctx)) }</span></p>
 						<input type="hidden" name="zona_sola" value="1"/>
 					}
 					<div class="form-acciones">
-						<button class="btn btn-primario" type="submit">{ vm.SaveLabel() }</button>
+						<button class="btn btn-primario" type="submit">{ vm.SaveLabel(ctx) }</button>
 						if vm.Direct {
-							<button class="btn" type="submit" name="accion" value="proponer">Proponer para revisión</button>
+							<button class="btn" type="submit" name="accion" value="proponer">{ textos.OrgBProponerRevision.T(ctx) }</button>
 						}
-						<a class="btn btn-fantasma" href={ templ.SafeURL(vm.CancelHref) }>Cancelar</a>
+						<a class="btn btn-fantasma" href={ templ.SafeURL(vm.CancelHref) }>{ textos.ComunCancelar.T(ctx) }</a>
 					</div>
 				</fieldset>
 			</form>

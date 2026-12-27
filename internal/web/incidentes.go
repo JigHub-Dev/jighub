@@ -21,10 +21,12 @@ import (
 	"jighub/internal/authz"
 	"jighub/internal/conv"
 	"jighub/internal/hechos"
+	"jighub/internal/idioma"
 	"jighub/internal/incidentes"
 	"jighub/internal/jigd"
 	"jighub/internal/md"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vadmin"
 	"jighub/internal/web/vistas/vbase"
 	"jighub/internal/web/vistas/vcuentas"
@@ -70,7 +72,7 @@ func incidentRows(v jigd.VerifyFull, nowMs int64) []vadmin.IncidentRow {
 		if v.Incident != nil && h.ID == v.Incident.ID {
 			continue
 		}
-		r := vadmin.IncidentRow{ID: h.ID, Reason: vcuentas.ReasonLabel(h.Reason), Opened: time.UnixMilli(h.OpenedMs), Ms: -1, Length: "sin dato", Dismissed: h.Dismissed, Culprit: h.Responsible, Data: h.Incident}
+		r := vadmin.IncidentRow{ID: h.ID, Reason: vcuentas.ReasonLabel(h.Reason), Opened: time.UnixMilli(h.OpenedMs), Ms: -1, Length: textos.OrgDNoData.En(idioma.ES), Dismissed: h.Dismissed, Culprit: h.Responsible, Data: h.Incident}
 		if h.ClosedMs >= h.OpenedMs && h.ClosedMs > 0 {
 			r.Closed = time.UnixMilli(h.ClosedMs)
 			r.Ms = h.ClosedMs - h.OpenedMs
@@ -149,13 +151,13 @@ func (s *Server) incidentList(w http.ResponseWriter, r *http.Request, ref vbase.
 func (s *Server) incidentListFragment(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	vm, ok := s.incidentListVM(w, r, ref, u)
 	if ok {
-		s.render(w, r, http.StatusOK, vadmin.IncidentsLive(vm))
+		s.fragment(w, r, http.StatusOK, vadmin.IncidentsLive(vm))
 	}
 }
 
 func (s *Server) incidentListVM(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) (vadmin.IncidentsVM, bool) {
 	ctx := r.Context()
-	pg, err := s.projectPage(ctx, ref, u, "incidentes", "Incidentes", vbase.Crumb{Label: "Incidentes"})
+	pg, err := s.projectPage(ctx, ref, u, "incidentes", textos.OrgDIncidents.T(ctx), vbase.Crumb{Label: textos.OrgDIncidents.T(ctx)})
 	if err != nil {
 		s.jigdFail(w, r, err)
 		return vadmin.IncidentsVM{}, false
@@ -221,7 +223,7 @@ func (s *Server) incidentPageVM(w http.ResponseWriter, r *http.Request, ref vbas
 		return vadmin.IncidentPageVM{}, false
 	}
 	idTxt := strconv.FormatInt(id, 10)
-	pg, err := s.projectPage(ctx, ref, u, "incidentes", "Incidente #"+idTxt, vbase.Crumb{Label: "Incidentes", Href: ref.Base() + "/incidentes"}, vbase.Crumb{Label: "#" + idTxt})
+	pg, err := s.projectPage(ctx, ref, u, "incidentes", textos.OrgDIncidentNum.T(ctx, idTxt), vbase.Crumb{Label: textos.OrgDIncidents.T(ctx), Href: ref.Base() + "/incidentes"}, vbase.Crumb{Label: "#" + idTxt})
 	if err != nil {
 		s.jigdFail(w, r, err)
 		return vadmin.IncidentPageVM{}, false
@@ -273,7 +275,7 @@ func (s *Server) incidentPageVM(w http.ResponseWriter, r *http.Request, ref vbas
 		vm.Gone = true
 		vm.Row = vadmin.IncidentRow{ID: id, Ms: -1, Href: vm.Base}
 		vm.CanWrite = false
-		vm.Gaps = []string{"jig ya no guarda este incidente: no queda ni su hora de apertura. Se conservan las notas de postmortem, que son de jighub."}
+		vm.Gaps = []string{textos.OrgDIncGone.T(ctx)}
 		return vm, true
 	}
 	row.Href = vm.Base
@@ -296,10 +298,10 @@ func (s *Server) incidentPageVM(w http.ResponseWriter, r *http.Request, ref vbas
 	}
 
 	var evs []vadmin.TimelineEvt
-	open := vadmin.TimelineEvt{Icon: "triangle-alert", Tone: "peligro", At: row.Opened, Key: openedMs, Title: "Se abrió el incidente", Detail: row.Reason}
+	open := vadmin.TimelineEvt{Icon: "triangle-alert", Tone: "peligro", At: row.Opened, Key: openedMs, Title: textos.OrgDIncOpened.T(ctx), Detail: vadmin.IncidentReason(ctx, *row)}
 	in := row.Data
 	if in.Green > 0 {
-		open.Detail += ". El último verde era @" + strconv.FormatUint(in.Green, 10) + "."
+		open.Detail += textos.OrgDIncLastGreen.T(ctx, in.Green)
 		open.Links = append(open.Links, vadmin.TimelineLink{Label: "@" + strconv.FormatUint(in.Green, 10), Href: ref.Base() + "/cambio/" + strconv.FormatUint(in.Green, 10)})
 	}
 	evs = append(evs, open)
@@ -322,8 +324,8 @@ func (s *Server) incidentPageVM(w http.ResponseWriter, r *http.Request, ref vbas
 	if len(vm.Suspects) > 0 {
 		sp := vm.Suspects[0]
 		evs = append(evs, vadmin.TimelineEvt{Icon: "search", Tone: "aviso", At: row.Opened, Key: openedMs, NoTime: true,
-			Title:  "El servidor señala " + vbase.Plural(len(vm.Suspects), "sospechoso", "sospechosos"),
-			Detail: "El más probable es @" + strconv.FormatUint(sp.Tx, 10) + susDetail(sp),
+			Title:  textos.OrgDIncSuspects.T(ctx, len(vm.Suspects)),
+			Detail: textos.OrgDIncMostLikely.T(ctx, sp.Tx, susDetail(ctx, sp)),
 			Links:  []vadmin.TimelineLink{{Label: "@" + strconv.FormatUint(sp.Tx, 10), Href: ref.Base() + "/cambio/" + strconv.FormatUint(sp.Tx, 10)}}})
 	}
 	failed := uint64(0) // el @N cuyos fallos se listan: el culpable y, si no se señaló, el primer sospechoso
@@ -348,14 +350,14 @@ func (s *Server) incidentPageVM(w http.ResponseWriter, r *http.Request, ref vbas
 		s.titleMotives(ctx, p.ID, &rvm.Motive)
 		vm.Revert, vm.FixTx = &rvm, rvm.FixTx
 		revTx := strconv.FormatUint(rv.RevertTx, 10)
-		ev := vadmin.TimelineEvt{Icon: "undo-2", Tone: "info", At: rvm.At, Key: rv.TimeMs, Title: "Revertido con @" + revTx, NoTime: rv.TimeMs == 0,
-			Links: []vadmin.TimelineLink{{Label: "Informe de la reversión @" + revTx, Href: ref.Base() + "/cambio/" + revTx}}}
+		ev := vadmin.TimelineEvt{Icon: "undo-2", Tone: "info", At: rvm.At, Key: rv.TimeMs, Title: textos.OrgDIncRevertedWith.T(ctx, revTx), NoTime: rv.TimeMs == 0,
+			Links: []vadmin.TimelineLink{{Label: textos.OrgDIncRevertReport.T(ctx, revTx), Href: ref.Base() + "/cambio/" + revTx}}}
 		if ev.NoTime {
 			ev.Key = max(openedMs, closedMs-1)
 		}
 		if rv.Tx != 0 {
 			tx := strconv.FormatUint(rv.Tx, 10)
-			ev.Title = "Revertido @" + tx + " con @" + revTx
+			ev.Title = textos.OrgDIncRevertedOf.T(ctx, tx, revTx)
 			ev.Detail = rv.Agent
 			if rvm.Motive != "" {
 				ev.Detail += ": " + rvm.Motive
@@ -363,12 +365,12 @@ func (s *Server) incidentPageVM(w http.ResponseWriter, r *http.Request, ref vbas
 			if rv.Summary != "" {
 				ev.Detail += ". " + rv.Summary
 			}
-			ev.Links = append(ev.Links, vadmin.TimelineLink{Label: "Cambio revertido @" + tx, Href: ref.Base() + "/cambio/" + tx})
+			ev.Links = append(ev.Links, vadmin.TimelineLink{Label: textos.OrgDIncRevertedLink.T(ctx, tx), Href: ref.Base() + "/cambio/" + tx})
 		}
 		evs = append(evs, ev)
 		if rvm.FixTx != 0 {
 			// Sin hora conocida, el arreglo va tras la reversión y tras el cierre: lo habitual es que llegue cuando el tronco ya se recuperó.
-			fix := vadmin.TimelineEvt{Icon: "check", Tone: "ok", At: rvm.At, Key: max(rv.TimeMs, closedMs) + 1, NoTime: true, Title: "Arreglado por @" + strconv.FormatUint(rvm.FixTx, 10),
+			fix := vadmin.TimelineEvt{Icon: "check", Tone: "ok", At: rvm.At, Key: max(rv.TimeMs, closedMs) + 1, NoTime: true, Title: textos.OrgDIncFixedBy.T(ctx, strconv.FormatUint(rvm.FixTx, 10)),
 				Links: []vadmin.TimelineLink{{Label: "@" + strconv.FormatUint(rvm.FixTx, 10), Href: ref.Base() + "/cambio/" + strconv.FormatUint(rvm.FixTx, 10)}}}
 			if rec, err := s.q.GetTrunkRecord(ctx, store.GetTrunkRecordParams{ProjectID: p.ID, Tx: int64(rvm.FixTx)}); err == nil {
 				fix.At, fix.Key, fix.NoTime = rec.LandedAt.Time, rec.LandedAt.Time.UnixMilli(), false
@@ -383,33 +385,31 @@ func (s *Server) incidentPageVM(w http.ResponseWriter, r *http.Request, ref vbas
 	runs, source, kept := s.incidentRuns(ctx, ref, openedMs, closedMs, nowMs)
 	evs = append(evs, runs...)
 	if len(runs) == 0 {
-		g := "No quedan corridas de este tramo: jig guarda solo las últimas"
+		g := textos.OrgDIncNoRuns.T(ctx)
 		if kept > 0 {
-			g += " " + vbase.Plural(kept, "corrida", "corridas")
-		} else {
-			g += " corridas"
+			g = textos.OrgDIncNoRunsLast.T(ctx, kept)
 		}
-		vm.Gaps = append(vm.Gaps, g+" y jighub tampoco las había visto.")
+		vm.Gaps = append(vm.Gaps, g)
 	} else if source == "jighub" {
-		vm.Gaps = append(vm.Gaps, "Las corridas salen del registro de jighub, que no sabe cuántas pruebas fallaron: jig ya no guarda esas corridas.")
+		vm.Gaps = append(vm.Gaps, textos.OrgDIncRunsFromHub.T(ctx))
 	}
 
 	// Cierre.
 	switch {
 	case row.Open:
-		evs = append(evs, vadmin.TimelineEvt{Icon: "loader", Tone: "aviso", At: time.UnixMilli(nowMs), Key: nowMs, Title: "Sigue abierto desde hace " + row.Length, Detail: "El servidor sigue buscando al culpable y lo revierte solo."})
+		evs = append(evs, vadmin.TimelineEvt{Icon: "loader", Tone: "aviso", At: time.UnixMilli(nowMs), Key: nowMs, Title: textos.OrgDIncStillOpen.T(ctx, vadmin.IncidentDur(ctx, row.Length)), Detail: textos.OrgDIncStillLooking.T(ctx)})
 	default:
-		cl := vadmin.TimelineEvt{Icon: "circle-check", Tone: "ok", At: row.Closed, Key: closedMs, Title: "Se cerró"}
+		cl := vadmin.TimelineEvt{Icon: "circle-check", Tone: "ok", At: row.Closed, Key: closedMs, Title: textos.OrgDIncWasClosed.T(ctx)}
 		if closedMs == 0 {
 			cl.NoTime, cl.Key = true, math.MaxInt64-1
-			cl.Detail = "jig no guardó la hora del cierre."
+			cl.Detail = textos.OrgDIncNoCloseTime.T(ctx)
 		}
 		if d := row.Dismissed; d != nil {
-			cl.Title, cl.Tone, cl.Icon = "Se descartó", "info", "x"
+			cl.Title, cl.Tone, cl.Icon = textos.OrgDIncWasDismissed.T(ctx), "info", "x"
 			cl.Detail = d.Agent + ": " + d.Reason
 		} else if row.ClosedBy != 0 {
 			tx := strconv.FormatUint(row.ClosedBy, 10)
-			cl.Title = "Se cerró con @" + tx
+			cl.Title = textos.OrgDIncClosedWith.T(ctx, tx)
 			cl.Links = []vadmin.TimelineLink{{Label: "@" + tx, Href: ref.Base() + "/cambio/" + tx}}
 			if rec, err := s.q.GetTrunkRecord(ctx, store.GetTrunkRecordParams{ProjectID: p.ID, Tx: int64(row.ClosedBy)}); err == nil {
 				s.titleMotives(ctx, p.ID, &rec.Motive)
@@ -423,11 +423,11 @@ func (s *Server) incidentPageVM(w http.ResponseWriter, r *http.Request, ref vbas
 	return vm, true
 }
 
-func susDetail(sp vbase.Suspect) string {
+func susDetail(ctx context.Context, sp vbase.Suspect) string {
 	if !sp.Known {
 		return "."
 	}
-	return ", de " + sp.Agent + ": " + sp.Motive + "."
+	return textos.OrgDIncSuspectBy.T(ctx, sp.Agent, sp.Motive)
 }
 
 // incidentRuns da las corridas que caen en el tramo del incidente como hitos. Primero las de jig; si jig ya no guarda esas,
@@ -446,7 +446,7 @@ func (s *Server) incidentRuns(ctx context.Context, ref vbase.ProjectRef, openedM
 			if ru.FinishedMs < from || ru.FinishedMs > to {
 				continue
 			}
-			evs = append(evs, runEvt(base, ru.OK, ru.Scope, ru.Tip, ru.FinishedMs, ru.FinishedMs-ru.StartedMs, ru.Counts.Fail, ru.Counts.Flaky))
+			evs = append(evs, runEvt(ctx, base, ru.OK, ru.Scope, ru.Tip, ru.FinishedMs, ru.FinishedMs-ru.StartedMs, ru.Counts.Fail, ru.Counts.Flaky))
 		}
 	}
 	if len(evs) > 0 {
@@ -457,7 +457,7 @@ func (s *Server) incidentRuns(ctx context.Context, ref vbase.ProjectRef, openedM
 			if ru.RunMs < from || ru.RunMs > to {
 				continue
 			}
-			evs = append(evs, runEvt(base, ru.Ok, ru.Scope, uint64(ru.Tip), ru.RunMs, ru.DurationMs, -1, 0))
+			evs = append(evs, runEvt(ctx, base, ru.Ok, ru.Scope, uint64(ru.Tip), ru.RunMs, ru.DurationMs, -1, 0))
 		}
 	}
 	if len(evs) > 0 {
@@ -467,27 +467,44 @@ func (s *Server) incidentRuns(ctx context.Context, ref vbase.ProjectRef, openedM
 }
 
 // runEvt es el hito de una corrida; fail < 0 es «no se sabe cuántas pruebas fallaron».
-func runEvt(base string, ok bool, scope string, tip uint64, finishedMs, durMs int64, fail, flaky int) vadmin.TimelineEvt {
+func runEvt(ctx context.Context, base string, ok bool, scope string, tip uint64, finishedMs, durMs int64, fail, flaky int) vadmin.TimelineEvt {
 	e := vadmin.TimelineEvt{At: time.UnixMilli(finishedMs), Key: finishedMs}
 	tx := strconv.FormatUint(tip, 10)
 	e.Links = []vadmin.TimelineLink{{Label: "@" + tx, Href: base + "/cambio/" + tx}}
 	if ok {
-		e.Icon, e.Tone, e.Title = "circle-check", "ok", "Corrida en verde sobre @"+tx
+		e.Icon, e.Tone, e.Title = "circle-check", "ok", textos.OrgDIncRunGreen.T(ctx, tx)
 	} else {
-		e.Icon, e.Tone, e.Title = "circle-x", "peligro", "Corrida en rojo sobre @"+tx
+		e.Icon, e.Tone, e.Title = "circle-x", "peligro", textos.OrgDIncRunRed.T(ctx, tx)
 	}
-	d := vbase.ScopeTxt(scope)
+	d := incidentScope(ctx, scope)
 	if durMs > 0 {
-		d += " · " + vbase.FmtDur(durMs)
+		d += " · " + vadmin.DurIn(ctx, vbase.FmtDur(durMs))
 	}
 	if fail > 0 {
-		d += " · " + vbase.Plural(fail, "fallo", "fallos")
+		d += " · " + textos.OrgDIncFails.T(ctx, fail)
 	}
 	if flaky > 0 {
-		d += " · " + vbase.Plural(flaky, "inestable", "inestables")
+		d += " · " + textos.OrgDIncFlaky.T(ctx, flaky)
 	}
 	e.Detail = d
 	return e
+}
+
+// incidentScope es vbase.ScopeTxt en el idioma de ctx.
+func incidentScope(ctx context.Context, s string) string {
+	switch s {
+	case "full":
+		return textos.OrgDScopeFull.T(ctx)
+	case "affected":
+		return textos.OrgDScopeAffected.T(ctx)
+	case "narrow":
+		return textos.OrgDScopeNarrow.T(ctx)
+	case "receipt":
+		return textos.OrgDScopeReceipt.T(ctx)
+	case "unchanged":
+		return textos.OrgDScopeUnchanged.T(ctx)
+	}
+	return s
 }
 
 // ---------- notas de postmortem ----------
@@ -499,7 +516,7 @@ func (s *Server) incidentNotes(ctx context.Context, p store.Project, id int64, p
 	}
 	out := make([]vadmin.NoteVM, 0, len(rows))
 	for _, n := range rows {
-		x := vadmin.NoteVM{ID: n.ID, At: n.CreatedAt.Time, Author: "persona eliminada"}
+		x := vadmin.NoteVM{ID: n.ID, At: n.CreatedAt.Time, Author: textos.OrgDDeletedPerson.T(ctx)}
 		if n.AuthorID != nil {
 			x.AuthorID = *n.AuthorID
 		}
@@ -548,11 +565,11 @@ func (s *Server) deleteIncidentNote(w http.ResponseWriter, r *http.Request, ref 
 	}
 	if err != nil {
 		s.logErr(r, err)
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos borrar la nota", "No se borró nada. Vuelve a intentarlo.")
+		s.fail(w, r, http.StatusInternalServerError, textos.OrgDNoteCantDelete.T(ctx), textos.OrgDNoteNotDeleted.T(ctx))
 		return
 	}
 	hechos.NotaDeIncidente(ctx, s.q, p, hechos.IncidentNoteDeleted, authz.ActorOf(*u), id, note)
-	s.avisoSet(w, "ok", "Nota borrada.")
+	s.avisoSet(w, "ok", textos.OrgDNoteDeleted.T(ctx))
 	http.Redirect(w, r, incidentHref(ref, id)+"#notas", http.StatusSeeOther)
 }
 
@@ -561,7 +578,7 @@ func (s *Server) addIncidentNote(w http.ResponseWriter, r *http.Request, ref vba
 	ctx := r.Context()
 	p := ref.Project
 	if u == nil || !s.authz.Can(ctx, actorOf(u), authz.ProjectLand, authz.ProjectRes(p)) {
-		s.fail(w, r, http.StatusForbidden, "No puedes escribir en este incidente", "Hace falta ser miembro del proyecto con permiso de escritura.")
+		s.fail(w, r, http.StatusForbidden, textos.OrgDNoteForbidden.T(ctx), textos.OrgDNoteNeedsWrite.T(ctx))
 		return
 	}
 	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
@@ -589,9 +606,9 @@ func (s *Server) addIncidentNote(w http.ResponseWriter, r *http.Request, ref vba
 	msg := ""
 	switch n := utf8.RuneCountInString(body); {
 	case n == 0:
-		msg = "Escribe la nota antes de guardarla."
+		msg = textos.OrgDNoteEmpty.T(ctx)
 	case n > noteMaxChars:
-		msg = "La nota pasa de " + strconv.Itoa(noteMaxChars) + " caracteres (tiene " + strconv.Itoa(n) + "). Divídela en dos."
+		msg = textos.OrgDNoteTooLong.T(ctx, noteMaxChars, n)
 	}
 	if msg != "" {
 		vm, ok := s.incidentPageVM(w, r, ref, u)
@@ -614,7 +631,7 @@ func (s *Server) addIncidentNote(w http.ResponseWriter, r *http.Request, ref vba
 		if !ok {
 			return
 		}
-		vm.Draft, vm.DraftErr = body, over.Msg
+		vm.Draft, vm.DraftErr = body, accounts.Mensaje(ctx, over)
 		s.render(w, r, accounts.HTTPStatus(err), vadmin.IncidentDetailPage(vm))
 		return
 	}
@@ -625,7 +642,7 @@ func (s *Server) addIncidentNote(w http.ResponseWriter, r *http.Request, ref vba
 	s.audit.Log(ctx, audit.Event{OrgID: &p.OrgID, Action: "incident.note", ResourceKind: "incident", ResourceID: p.Slug + "/" + strconv.FormatInt(id, 10), Result: result, IP: clientIP(r),
 		Detail: map[string]any{"proyecto": p.Slug, "incidente": id}}.By(authz.ActorOf(*u)))
 	if err != nil {
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos guardar la nota", err.Error())
+		s.fail(w, r, http.StatusInternalServerError, textos.OrgDNoteCantSave.T(ctx), accounts.Mensaje(ctx, err))
 		return
 	}
 	hechos.NotaDeIncidente(ctx, s.q, p, hechos.IncidentNoteAdded, authz.ActorOf(*u), id, n.ID)
@@ -633,9 +650,9 @@ func (s *Server) addIncidentNote(w http.ResponseWriter, r *http.Request, ref vba
 	if err := s.q.RenewIncidentClaim(ctx, store.RenewIncidentClaimParams{ProjectID: p.ID, IncidentID: id, UserID: u.ID}); err != nil {
 		slog.WarnContext(ctx, "incidente: nota sin renovar la toma", "proyecto", p.Slug, "error", err)
 	}
-	msg = "Nota guardada. Queda con tu nombre y la hora; no se puede editar, una corrección va en otra nota."
+	msg = textos.OrgDNoteSaved.T(ctx)
 	if closed && s.keepClosingNote(context.WithoutCancel(ctx), convProject(ref), p, *u, id, body) {
-		msg += " Como el incidente está cerrado, queda también en las notas para agentes del proyecto."
+		msg += textos.OrgDNoteAlsoForAgent.T(ctx)
 	}
 	s.avisoSet(w, "ok", msg)
 	page := 1

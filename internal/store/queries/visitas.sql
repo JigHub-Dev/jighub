@@ -7,6 +7,11 @@ ON CONFLICT (user_id, project_id, subject_kind, subject_key) DO UPDATE SET
     seen_at = now()
 RETURNING since;
 
+-- Lo que devolvería TouchConvVisit, sin escribir: para una página que se prepara antes de que nadie la abra.
+-- name: NextConvVisit :one
+SELECT COALESCE((SELECT CASE WHEN v.seen_at < now() - interval '30 minutes' THEN v.seen_at ELSE v.since END
+    FROM conversation_visits v WHERE v.user_id = $1 AND v.project_id = $2 AND v.subject_kind = $3 AND v.subject_key = $4), now())::timestamptz AS since;
+
 -- name: GetConvVisit :one
 SELECT seen_at FROM conversation_visits WHERE user_id = $1 AND project_id = $2 AND subject_kind = $3 AND subject_key = $4;
 

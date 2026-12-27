@@ -52,6 +52,40 @@ func Saved(ctx context.Context, db DiffStore, jd *jigd.Client, p store.Project) 
 	return saved{MoveSource: jd, db: db, project: p.ID, scope: scope + jd.Vista(ctx, p.JigdProject)}
 }
 
+// SavedWalk es jd para Walk con la lista de archivos de cada cambio guardada como en Saved: en un cambio grande calcularla cuesta
+// cientos de milisegundos y no cambia. Los diffs de archivo van directos a jig, que Walk enseña también las líneas puestas.
+func SavedWalk(ctx context.Context, db DiffStore, jd *jigd.Client, p store.Project) Source {
+	if s, ok := Saved(ctx, db, jd, p).(saved); ok {
+		return savedWalk{Source: jd, saved: s}
+	}
+	return jd
+}
+
+type savedWalk struct {
+	Source
+	saved saved
+}
+
+// walkStat es la clave de la lista de Walk, que va entera: la de usedOfStat (”) está recortada. Ningún archivo se llama así.
+const walkStat = "/"
+
+func (w savedWalk) DiffStat(ctx context.Context, project string, tx uint64) (jigd.Diff, error) {
+	return w.saved.load(ctx, tx, walkStat, func() ([]jigd.FileDiff, error) {
+		d, err := w.Source.DiffStat(ctx, project, tx)
+		return withRemovals(d), err
+	})
+}
+
+// withRemovals son los archivos que perdieron líneas, en su orden: de los demás no pudo moverse nada.
+func withRemovals(d jigd.Diff) (out []jigd.FileDiff) {
+	for _, f := range d.Files {
+		if f.Removed > 0 {
+			out = append(out, jigd.FileDiff{Path: f.Path, Op: f.Op, Removed: f.Removed, Binary: f.Binary})
+		}
+	}
+	return out
+}
+
 func (s saved) DiffPath(ctx context.Context, project string, tx any, path string) (jigd.Diff, error) {
 	n, ok := tx.(uint64)
 	if !ok { // un rango: FollowMoves no los pide

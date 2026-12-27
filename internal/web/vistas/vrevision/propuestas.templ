@@ -1,30 +1,33 @@
 package vrevision
 
 import (
+	"context"
 	"net/url"
 	"slices"
 	"strconv"
 	"strings"
 	"github.com/google/uuid"
+	"jighub/internal/idioma"
 	"jighub/internal/issues"
 	"jighub/internal/jigd"
 	"jighub/internal/proposals"
+	"jighub/internal/textos"
 	"jighub/internal/web/ui"
 	"jighub/internal/web/vistas/vbase"
 	"jighub/internal/web/vistas/vcodigo"
 	"jighub/internal/web/vistas/vcomunidad"
 )
 
-func propPill(state string) (kind, icon, text string) {
+func propPill(state string) (kind, icon string, text idioma.Texto) {
 	switch state {
 	case proposals.StateDraft:
-		return "neutro", "circle-dashed", "Borrador"
+		return "neutro", "circle-dashed", textos.ComunBorrador
 	case proposals.StateMerged:
-		return "ok", "circle-check", "Unida"
+		return "ok", "circle-check", textos.RevisionPropuestasUnida
 	case proposals.StateClosed:
-		return "neutro", "circle-x", "Cerrada"
+		return "neutro", "circle-x", textos.RevisionPropuestasCerradaPill
 	}
-	return "accion", "circle-dot", "Abierta"
+	return "accion", "circle-dot", textos.RevisionPropuestasAbierta
 }
 
 // propPageURL es la dirección de la pestaña que se está mirando, para que el refresco en vivo pida la misma.
@@ -39,21 +42,21 @@ func propPageURL(vm vbase.PropVM) string {
 	return vm.CV.Base
 }
 
-func propFiles(n int) string { return vbase.Plural(n, "archivo", "archivos") }
+func propFiles(ctx context.Context, n int) string { return textos.RevisionPropuestasNArchivos.T(ctx, n) }
 
-func propTabs(vm vbase.PropVM) []ui.TabItem {
+func propTabs(ctx context.Context, vm vbase.PropVM) []ui.TabItem {
 	conv := ""
 	if vm.CV.X.Conv.Count > 0 {
 		conv = strconv.Itoa(vm.CV.X.Conv.Count)
 	}
 	files := strconv.Itoa(vm.P.Files)
 	if vm.CV.X.Conv.OpenLines > 0 {
-		files += " · " + strconv.Itoa(vm.CV.X.Conv.OpenLines) + " sin resolver"
+		files += " · " + textos.RevisionPropuestasSinResolver.T(ctx, vm.CV.X.Conv.OpenLines)
 	}
 	return []ui.TabItem{
-		{Key: "resumen", Label: "Resumen", Href: vm.Base(), Count: conv},
-		{Key: "archivos", Label: "Archivos", Href: vm.Base() + "/archivos", Count: files},
-		{Key: "versiones", Label: "Versiones", Href: vm.Base() + "/versiones", Count: strconv.Itoa(vm.P.Rev)},
+		{Key: "resumen", Label: textos.RevisionPropuestasResumen.T(ctx), Href: vm.Base(), Count: conv},
+		{Key: "archivos", Label: textos.ComunArchivos.T(ctx), Href: vm.Base() + "/archivos", Count: files},
+		{Key: "versiones", Label: textos.RevisionPropuestasVersiones.T(ctx), Href: vm.Base() + "/versiones", Count: strconv.Itoa(vm.P.Rev)},
 	}
 }
 
@@ -73,11 +76,11 @@ func propStateHref(vm vbase.PropListVM, state string) string {
 	return propQueryWith(vm, func(q *proposals.Query) { q.State, q.Draft, q.Stale = state, "", false })
 }
 
-func propFilterTabs(vm vbase.PropListVM) []ui.TabItem {
+func propFilterTabs(ctx context.Context, vm vbase.PropListVM) []ui.TabItem {
 	return []ui.TabItem{
-		{Key: "open", Label: "Abiertas", Href: propStateHref(vm, proposals.StateOpen), Count: strconv.Itoa(vm.Res.Open)},
-		{Key: "merged", Label: "Unidas", Href: propStateHref(vm, proposals.StateMerged), Count: strconv.Itoa(vm.Res.Merged)},
-		{Key: "closed", Label: "Cerradas", Href: propStateHref(vm, proposals.StateClosed), Count: strconv.Itoa(vm.Res.Closed)},
+		{Key: "open", Label: textos.RevisionPropuestasAbiertas.T(ctx), Href: propStateHref(vm, proposals.StateOpen), Count: strconv.Itoa(vm.Res.Open)},
+		{Key: "merged", Label: textos.RevisionPropuestasUnidas.T(ctx), Href: propStateHref(vm, proposals.StateMerged), Count: strconv.Itoa(vm.Res.Merged)},
+		{Key: "closed", Label: textos.RevisionPropuestasCerradasPestana.T(ctx), Href: propStateHref(vm, proposals.StateClosed), Count: strconv.Itoa(vm.Res.Closed)},
 	}
 }
 
@@ -87,18 +90,18 @@ func propActiveTab(vm vbase.PropListVM) string { return vm.Q.State }
 type propView struct{ Label, Q, Icon string }
 
 // propViews son las vistas guardadas de arriba de la lista. «Mis propuestas» pide entrar; «Esperan mi unión», poder hacer land.
-func propViews(vm vbase.PropListVM) []propView {
+func propViews(ctx context.Context, vm vbase.PropListVM) []propView {
 	var out []propView
 	if vm.LoggedIn {
-		out = append(out, propView{"Mis propuestas", "autor:yo", "inbox"}, propView{"Me piden revisión", "is:abierta revisor:yo", "eye"}, propView{"Asignadas a mí", "is:abierta asignado:yo", "circle-dot"})
+		out = append(out, propView{textos.RevisionPropuestasMisPropuestas.T(ctx), "autor:yo", "inbox"}, propView{textos.RevisionPropuestasMePidenRevision.T(ctx), "is:abierta revisor:yo", "eye"}, propView{textos.RevisionPropuestasAsignadasAMi.T(ctx), "is:abierta asignado:yo", "circle-dot"})
 	}
 	if vm.CanLand {
-		out = append(out, propView{"Esperan mi unión", "is:lista", "git-compare"}, propView{"Se unen solas", "is:esperando", "clock"})
+		out = append(out, propView{textos.RevisionPropuestasEsperanMiUnion.T(ctx), "is:lista", "git-compare"}, propView{textos.RevisionPropuestasSeUnenSolas.T(ctx), "is:esperando", "clock"})
 	}
 	return append(out,
-		propView{"Borradores", "is:borrador", "circle-dashed"},
-		propView{"Sin revisar", "is:abierta is:sin-revisar", "eye"},
-		propView{"Necesitan ponerse al día", "is:desactualizada", "refresh-cw"},
+		propView{textos.RevisionPropuestasBorradores.T(ctx), "is:borrador", "circle-dashed"},
+		propView{textos.RevisionPropuestasSinRevisar.T(ctx), "is:abierta is:sin-revisar", "eye"},
+		propView{textos.RevisionPropuestasNecesitanAlDia.T(ctx), "is:desactualizada", "refresh-cw"},
 	)
 }
 
@@ -110,29 +113,29 @@ func propViewCurrent(vm vbase.PropListVM, v propView) bool {
 	return want.String() == have.String()
 }
 
-func propEmptyText(vm vbase.PropListVM) string {
+func propEmptyText(ctx context.Context, vm vbase.PropListVM) string {
 	switch vm.Q.State {
 	case proposals.StateMerged:
-		return "Cuando un miembro una una propuesta, aparecerá aquí con el @N en que entró."
+		return textos.RevisionPropuestasVacioUnidas.T(ctx)
 	case proposals.StateClosed:
-		return "Las propuestas cerradas sin unir quedan aquí, con su conversación."
+		return textos.RevisionPropuestasVacioCerradas.T(ctx)
 	}
 	if vm.CanPropose {
-		return "Si no puedes cambiar el proyecto directamente, propón el cambio aquí y alguien del proyecto lo revisa. Puedes ser tú quien empiece."
+		return textos.RevisionPropuestasVacioPuedeProponer.T(ctx)
 	}
-	return "Si no puedes cambiar el proyecto directamente, propones el cambio aquí y alguien del proyecto lo revisa. Entra para proponer uno."
+	return textos.RevisionPropuestasVacioEntraParaProponer.T(ctx)
 }
 
-func propSortLabel(s string) string {
+func propSortLabel(ctx context.Context, s string) string {
 	switch s {
 	case proposals.SortOldest:
-		return "más antiguas"
+		return textos.RevisionPropuestasOrdenAntiguas.T(ctx)
 	case proposals.SortComments:
-		return "más comentadas"
+		return textos.RevisionPropuestasOrdenComentadas.T(ctx)
 	case proposals.SortActivity:
-		return "última actividad"
+		return textos.RevisionPropuestasOrdenActividad.T(ctx)
 	}
-	return "más recientes"
+	return textos.RevisionPropuestasOrdenRecientes.T(ctx)
 }
 
 func propPageHref(vm vbase.PropListVM, p int) string {
@@ -144,25 +147,25 @@ templ PropListView(vm vbase.PropListVM) {
 		<div class="pagina">
 			<header class="pagina-cab">
 				<div>
-					<h1>Propuestas</h1>
-					<p>Cambios que esperan a que alguien del proyecto los revise y los una. Los miembros y sus agentes entran los suyos directamente.</p>
+					<h1>{ textos.RevisionPropuestasPropuestas.T(ctx) }</h1>
+					<p>{ textos.RevisionPropuestasIntroLista.T(ctx) }</p>
 				</div>
 				<div class="pagina-acciones">
 					if vbase.CodeClosed(ctx) {
 						@vbase.ClosedNote()
 					} else if vm.LoggedIn && vm.OriginHref != "" {
-						@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Proponer a " + vm.OriginName, Href: vm.OriginHref, Icon: "git-fork"})
+						@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: textos.RevisionPropuestasProponerA.T(ctx, vm.OriginName), Href: vm.OriginHref, Icon: "git-fork"})
 					}
-					@ui.LinkButton(ui.ButtonProps{Variant: "fantasma", Label: "Cómo contribuir", Href: vm.ContribHref, Icon: "book-open"})
+					@ui.LinkButton(ui.ButtonProps{Variant: "fantasma", Label: textos.RevisionPropuestasComoContribuir.T(ctx), Href: vm.ContribHref, Icon: "book-open"})
 					if vm.LoggedIn && vm.AnyProposal {
-						@ui.LinkButton(ui.ButtonProps{Variant: "fantasma", Label: "Descargar CSV", Href: vm.Base + "/csv?q=" + url.QueryEscape(vm.QText), Icon: "arrow-down", Attrs: templ.Attributes{"hx-boost": "false"}})
+						@ui.LinkButton(ui.ButtonProps{Variant: "fantasma", Label: textos.RevisionPropuestasDescargarCSV.T(ctx), Href: vm.Base + "/csv?q=" + url.QueryEscape(vm.QText), Icon: "arrow-down", Attrs: templ.Attributes{"hx-boost": "false"}})
 					}
 					if vm.CanPropose {
-						@ui.LinkButton(ui.ButtonProps{Variant: "primario", Label: "Nueva propuesta", Href: vm.Base + "/nueva", Icon: "plus"})
+						@ui.LinkButton(ui.ButtonProps{Variant: "primario", Label: textos.RevisionPropuestasNuevaPropuesta.T(ctx), Href: vm.Base + "/nueva", Icon: "plus"})
 					} else if !vm.LoggedIn && !vbase.ReceiveOnly(ctx) {
-						@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Entra para proponer", Href: "/entrar", Icon: "log-in"})
+						@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: textos.RevisionPropuestasEntraParaProponer.T(ctx), Href: "/entrar", Icon: "log-in"})
 					} else if vm.ProposeOff {
-						@ui.Pill("neutro", "Propuestas de fuera cerradas por ahora")
+						@ui.Pill("neutro", textos.RevisionPropuestasDeFueraCerradas.T(ctx))
 					}
 				</div>
 			</header>
@@ -170,9 +173,9 @@ templ PropListView(vm vbase.PropListVM) {
 				@ui.StatusStrip(vbase.StatusProps(*vm.Proj, *vm.Status))
 			}
 			if vm.HasGuide {
-				<p class="contrib-pista">@ui.Icon("book-open")<span>Este proyecto tiene una guía de contribución. <a href={ templ.SafeURL(vm.Proj.Base() + "/comunidad/guia") }>Léela antes de proponer</a>.</span></p>
+				<p class="contrib-pista">@ui.Icon("book-open")<span>{ textos.RevisionPropuestasTieneGuia.T(ctx) } <a href={ templ.SafeURL(vm.Proj.Base() + "/comunidad/guia") }>{ textos.RevisionPropuestasLeelaAntes.T(ctx) }</a>.</span></p>
 			}
-			@ui.Tabs(propFilterTabs(vm), propActiveTab(vm))
+			@ui.Tabs(propFilterTabs(ctx, vm), propActiveTab(vm))
 			@propFilter(vm)
 			if vm.AnyProposal && vbase.ReceiveOnly(ctx) {
 				@vbase.ReceiveOnlyProposalNote(vm.Proj.Base())
@@ -180,13 +183,13 @@ templ PropListView(vm vbase.PropListVM) {
 			if !vm.AnyProposal && vbase.ReceiveOnly(ctx) {
 				@vbase.ReceiveOnlyProposalNote(vm.Proj.Base())
 			} else if !vm.AnyProposal {
-				@ui.EmptyState("Todavía no hay propuestas", propEmptyText(vm), vcomunidad.PropEmptyAction(vm))
-				<p class="mut"><a href="/ayuda/cambios">Cómo proponer y unir un cambio</a></p>
+				@ui.EmptyState(textos.RevisionPropuestasTodaviaNoHay.T(ctx), propEmptyText(ctx, vm), vcomunidad.PropEmptyAction(vm))
+				<p class="mut"><a href="/ayuda/cambios">{ textos.RevisionPropuestasComoProponerYUnir.T(ctx) }</a></p>
 			} else {
 				<div class="iss-lista">
 					<div class="iss-cab">
 						<span class="iss-estados">
-							{ vbase.Plural(vm.Res.Total, "propuesta", "propuestas") }
+							{ textos.RevisionPropuestasNPropuestas.T(ctx, vm.Res.Total) }
 						</span>
 						<span class="iss-orden">
 							@propSortMenu(vm)
@@ -195,9 +198,9 @@ templ PropListView(vm vbase.PropListVM) {
 					if len(vm.Rows) == 0 {
 						<div class="iss-vacio">
 							if vm.Res.Unknown {
-								@ui.EmptyState("Esa etiqueta no existe", "Revisa el nombre en la búsqueda; las etiquetas se administran en Etiquetas.", propClearAction(vm))
+								@ui.EmptyState(textos.RevisionPropuestasEtiquetaNoExiste.T(ctx), textos.RevisionPropuestasRevisaElNombre.T(ctx), propClearAction(vm))
 							} else {
-								@ui.EmptyState("Ninguna propuesta coincide", "Prueba con menos filtros o con otro texto.", propClearAction(vm))
+								@ui.EmptyState(textos.RevisionPropuestasNingunaCoincide.T(ctx), textos.RevisionPropuestasMenosFiltros.T(ctx), propClearAction(vm))
 							}
 						</div>
 					} else {
@@ -212,35 +215,34 @@ templ PropListView(vm vbase.PropListVM) {
 			}
 			if vm.CanSet {
 				<section class="caja prop-ajustes" aria-labelledby="unir-t">
-					<header class="caja-cab"><h2 id="unir-t">Antes de unir</h2></header>
+					<header class="caja-cab"><h2 id="unir-t">{ textos.RevisionPropuestasAntesDeUnir.T(ctx) }</h2></header>
 					<div class="caja-cuerpo">
 						<form class="form-com" method="post" action={ templ.SafeURL(vm.Base + "/ajustes") }>
 							<input type="hidden" name="seccion" value="unir"/>
 							if vm.OrgResolved {
-								<p class="campo-ayuda" role="note">Tu organización exige conversaciones resueltas: rige aquí aunque la casilla esté sin marcar.</p>
+								<p class="campo-ayuda" role="note">{ textos.RevisionPropuestasOrgExigeResueltas.T(ctx) }</p>
 							}
 							<label class="opcion">
 								<input type="checkbox" name="resueltas" value="si" checked?={ vm.RequireResolved }/>
 								<span>
-									Exigir conversaciones resueltas
-									<small>Una propuesta con hilos abiertos en el diff no se une, ni a mano, ni por la API, ni con «Unir cuando pase».</small>
+									{ textos.RevisionPropuestasExigirResueltas.T(ctx) }
+									<small>{ textos.RevisionPropuestasExigirResueltasAyuda.T(ctx) }</small>
 								</span>
 							</label>
 							if vm.OrgReview != nil {
 								<p class="campo-ayuda" role="note">
-									Tu organización pide más que esto. Rigen { strconv.Itoa(max(vm.OrgReview.MinApprovals, 1)) } vistos buenos como mínimo.
-									Aquí se cambia solo lo del proyecto.
+									{ textos.RevisionPropuestasOrgPideMas.T(ctx, strconv.Itoa(max(vm.OrgReview.MinApprovals, 1))) }
 								</p>
 							}
 							<label class="opcion">
 								<input type="checkbox" name="exigir" value="si" checked?={ vm.Review.Required }/>
 								<span>
-									Pedir visto bueno para unir
-									<small>Hacen falta vistos buenos de personas que puedan escribir en el proyecto, y que nadie con ese permiso tenga cambios pedidos.</small>
+									{ textos.RevisionPropuestasPedirVistoBueno.T(ctx) }
+									<small>{ textos.RevisionPropuestasPedirVistoBuenoAyuda.T(ctx) }</small>
 								</span>
 							</label>
 							<label class="opcion">
-								<span>Cuántos vistos buenos</span>
+								<span>{ textos.RevisionPropuestasCuantosVistos.T(ctx) }</span>
 								<select class="entrada entrada-corta" name="vistos">
 									for n := 1; n <= proposals.MaxMinApprovals; n++ {
 										<option value={ strconv.Itoa(n) } selected?={ n == max(vm.Review.MinApprovals, 1) }>{ strconv.Itoa(n) }</option>
@@ -250,74 +252,74 @@ templ PropListView(vm vbase.PropListVM) {
 							<label class="opcion">
 								<input type="checkbox" name="caducar" value="si" checked?={ vm.Review.DismissOnPush }/>
 								<span>
-									El visto bueno cae al entrar una versión nueva
-									<small>Los vistos buenos de versiones anteriores dejan de contar. Los cambios pedidos siguen.</small>
+									{ textos.RevisionPropuestasVistoBuenoCae.T(ctx) }
+									<small>{ textos.RevisionPropuestasVistoBuenoCaeAyuda.T(ctx) }</small>
 								</span>
 							</label>
 							<label class="opcion">
 								<input type="checkbox" name="duenos" value="si" checked?={ vm.Review.AskOwners }/>
 								<span>
-									Pedir revisión a los responsables
-									<small>Al abrir una propuesta o subir una versión, se pide sola a quien CODEOWNERS da lo que toca. No cambia lo que hace falta para unir.</small>
+									{ textos.RevisionPropuestasPedirARevisores.T(ctx) }
+									<small>{ textos.RevisionPropuestasPedirARevisoresAyuda.T(ctx) }</small>
 								</span>
 							</label>
 							<div class="form-acciones">
-								<button class="btn btn-secundario" type="submit">Guardar</button>
+								<button class="btn btn-secundario" type="submit">{ textos.ComunGuardar.T(ctx) }</button>
 							</div>
 						</form>
 					</div>
 				</section>
 				<section class="caja prop-ajustes" aria-labelledby="rutas-t">
-					<header class="caja-cab"><h2 id="rutas-t">Etiquetas según las rutas</h2></header>
+					<header class="caja-cab"><h2 id="rutas-t">{ textos.RevisionPropuestasEtiquetasPorRutas.T(ctx) }</h2></header>
 					<div class="caja-cuerpo">
 						<form class="form-com" method="post" action={ templ.SafeURL(vm.Base + "/ajustes") }>
 							<input type="hidden" name="seccion" value="etiquetas"/>
-							<label class="campo" for="reglas-etiquetas">Una regla por línea</label>
-							<textarea class="entrada mono" id="reglas-etiquetas" name="reglas" rows="4" maxlength="4000" spellcheck="false" placeholder="docs/** = documentación">{ vm.LabelRules }</textarea>
-							<p class="mut">Se escribe «patrón = etiqueta», con las rutas como en CODEOWNERS. Al abrir una propuesta o subir una versión se le ponen las de lo que toca; la que alguien quita no vuelve.</p>
+							<label class="campo" for="reglas-etiquetas">{ textos.RevisionPropuestasUnaReglaPorLinea.T(ctx) }</label>
+							<textarea class="entrada mono" id="reglas-etiquetas" name="reglas" rows="4" maxlength="4000" spellcheck="false" placeholder={ textos.RevisionPropuestasEjemploRegla.T(ctx) }>{ vm.LabelRules }</textarea>
+							<p class="mut">{ textos.RevisionPropuestasComoSeEscribeRegla.T(ctx) }</p>
 							<div class="form-acciones">
-								<button class="btn btn-secundario" type="submit">Guardar</button>
+								<button class="btn btn-secundario" type="submit">{ textos.ComunGuardar.T(ctx) }</button>
 							</div>
 						</form>
 					</div>
 				</section>
 				<section class="caja prop-ajustes" aria-labelledby="rec-t">
-					<header class="caja-cab"><h2 id="rec-t">Revisiones pendientes</h2></header>
+					<header class="caja-cab"><h2 id="rec-t">{ textos.RevisionPropuestasRevisionesPendientes.T(ctx) }</h2></header>
 					<div class="caja-cuerpo">
 						<form class="form-com" method="post" action={ templ.SafeURL(vm.Base + "/ajustes") }>
 							<input type="hidden" name="seccion" value="recordar"/>
-							<label class="campo" for="recordar-dias">Recordar tras (días sin actividad)</label>
+							<label class="campo" for="recordar-dias">{ textos.RevisionPropuestasRecordarTras.T(ctx) }</label>
 							<input class="entrada entrada-corta" type="number" id="recordar-dias" name="recordar" min="0" max={ strconv.Itoa(proposals.MaxReminderDays) } value={ strconv.Itoa(vm.ReminderDays) }/>
-							<p class="mut">A quien se le pidió revisar y no ha contestado le llega un aviso cuando en la propuesta no pasa nada durante esos días. Con 0 no se avisa. No cierra ni cambia nada.</p>
+							<p class="mut">{ textos.RevisionPropuestasRecordarAyuda.T(ctx) }</p>
 							<div class="form-acciones">
-								<button class="btn btn-secundario" type="submit">Guardar</button>
+								<button class="btn btn-secundario" type="submit">{ textos.ComunGuardar.T(ctx) }</button>
 							</div>
 						</form>
 					</div>
 				</section>
 				<section class="caja prop-ajustes" aria-labelledby="sm-t">
-					<header class="caja-cab"><h2 id="sm-t">Propuestas sin movimiento</h2></header>
+					<header class="caja-cab"><h2 id="sm-t">{ textos.RevisionPropuestasSinMovimientoTitulo.T(ctx) }</h2></header>
 					<div class="caja-cuerpo">
 						<form class="form-com prop-form-linea" method="post" action={ templ.SafeURL(vm.Base + "/ajustes") }>
 							<div class="prop-campos">
 								<div class="campo">
-									<label for="sm-on">Cierre automático</label>
+									<label for="sm-on">{ textos.RevisionPropuestasCierreAutomatico.T(ctx) }</label>
 									<select class="entrada" id="sm-on" name="activo">
-										<option value="1" selected?={ vm.Stale.Enabled }>Activado</option>
-										<option value="0" selected?={ !vm.Stale.Enabled }>Desactivado</option>
+										<option value="1" selected?={ vm.Stale.Enabled }>{ textos.RevisionPropuestasActivado.T(ctx) }</option>
+										<option value="0" selected?={ !vm.Stale.Enabled }>{ textos.RevisionPropuestasDesactivado.T(ctx) }</option>
 									</select>
 								</div>
 								<div class="campo">
-									<label for="sm-dias">Aviso a la autora tras (días sin actividad)</label>
+									<label for="sm-dias">{ textos.RevisionPropuestasAvisoALaAutora.T(ctx) }</label>
 									<input class="entrada" id="sm-dias" type="number" name="dias" min="7" max="365" value={ strconv.Itoa(vm.Stale.Days) }/>
 								</div>
 								<div class="campo">
-									<label for="sm-cierre">Cierre tras el aviso (días)</label>
+									<label for="sm-cierre">{ textos.RevisionPropuestasCierreTrasAviso.T(ctx) }</label>
 									<input class="entrada" id="sm-cierre" type="number" name="cierre" min="1" max="365" value={ strconv.Itoa(vm.Stale.CloseDays) }/>
 								</div>
 							</div>
 							<div class="form-acciones">
-								<button class="btn btn-secundario" type="submit">Guardar</button>
+								<button class="btn btn-secundario" type="submit">{ textos.ComunGuardar.T(ctx) }</button>
 							</div>
 						</form>
 					</div>
@@ -328,18 +330,18 @@ templ PropListView(vm vbase.PropListVM) {
 }
 
 templ propClearAction(vm vbase.PropListVM) {
-	@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Quitar los filtros", Href: propsHref(vm.Base, "is:abierta"), Icon: "x"})
+	@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: textos.RevisionPropuestasQuitarFiltros.T(ctx), Href: propsHref(vm.Base, "is:abierta"), Icon: "x"})
 }
 
 templ propPager(vm vbase.PropListVM) {
 	if vm.Res.Pages > 1 {
-		<nav class="iss-paginas" aria-label="Páginas de propuestas">
+		<nav class="iss-paginas" aria-label={ textos.RevisionPropuestasPaginasDePropuestas.T(ctx) }>
 			if vm.Res.Page > 1 {
-				@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Anteriores", Href: propPageHref(vm, vm.Res.Page-1), Icon: "arrow-left", Small: true})
+				@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: textos.RevisionPropuestasAnteriores.T(ctx), Href: propPageHref(vm, vm.Res.Page-1), Icon: "arrow-left", Small: true})
 			}
-			<span class="mut">Página { strconv.Itoa(vm.Res.Page) } de { strconv.Itoa(vm.Res.Pages) }</span>
+			<span class="mut">{ textos.RevisionPropuestasPaginaDe.T(ctx, strconv.Itoa(vm.Res.Page), strconv.Itoa(vm.Res.Pages)) }</span>
 			if vm.Res.Page < vm.Res.Pages {
-				@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Siguientes", Href: propPageHref(vm, vm.Res.Page+1), Icon: "arrow-right", Small: true})
+				@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: textos.RevisionPropuestasSiguientes.T(ctx), Href: propPageHref(vm, vm.Res.Page+1), Icon: "arrow-right", Small: true})
 			}
 		</nav>
 	}
@@ -348,28 +350,28 @@ templ propPager(vm vbase.PropListVM) {
 // propFilter es el buscador de la lista: la misma sintaxis y los mismos componentes que el del Tronco y el de Issues.
 templ propFilter(vm vbase.PropListVM) {
 	<form class="filtro iss-filtro" method="get" action={ templ.SafeURL(vm.Base) } role="search">
-		<label class="sr" for="prop-q">Buscar en las propuestas</label>
+		<label class="sr" for="prop-q">{ textos.RevisionPropuestasBuscarEnPropuestas.T(ctx) }</label>
 		<div class="filtro-campo">
 			@ui.Icon("search")
-			<input class="entrada" id="prop-q" name="q" type="search" value={ vm.QText } placeholder="is:abierta etiqueta:bug autor:ana texto del título" autocomplete="off" spellcheck="false"/>
+			<input class="entrada" id="prop-q" name="q" type="search" value={ vm.QText } placeholder={ textos.RevisionPropuestasEjemploBusqueda.T(ctx) } autocomplete="off" spellcheck="false"/>
 		</div>
-		<button class="btn btn-secundario" type="submit">Buscar</button>
+		<button class="btn btn-secundario" type="submit">{ textos.ComunBuscar.T(ctx) }</button>
 		<details class="iss-menu">
-			<summary class="btn btn-fantasma">@ui.Icon("funnel")<span>Filtros</span></summary>
+			<summary class="btn btn-fantasma">@ui.Icon("funnel")<span>{ textos.RevisionPropuestasFiltros.T(ctx) }</span></summary>
 			<div class="iss-menu-panel">
 				<div>
-					<p class="iss-menu-t">Vistas</p>
+					<p class="iss-menu-t">{ textos.RevisionPropuestasVistas.T(ctx) }</p>
 					<ul role="list">
-						for _, v := range propViews(vm) {
+						for _, v := range propViews(ctx, vm) {
 							<li><a href={ templ.SafeURL(propsHref(vm.Base, v.Q)) } aria-current={ vbase.BoolStr(propViewCurrent(vm, v)) }>@ui.Icon(v.Icon)<span>{ v.Label }</span></a></li>
 						}
 					</ul>
 				</div>
 				<div>
-					<p class="iss-menu-t">Etiqueta</p>
+					<p class="iss-menu-t">{ textos.RevisionPropuestasEtiqueta.T(ctx) }</p>
 					<ul role="list">
 						if len(vm.Labels) == 0 {
-							<li class="mut">El proyecto no tiene etiquetas.</li>
+							<li class="mut">{ textos.RevisionPropuestasSinEtiquetas.T(ctx) }</li>
 						}
 						for _, l := range vm.Labels {
 							<li><a href={ templ.SafeURL(propQueryWith(vm, func(q *proposals.Query) { q.Labels = append(q.Labels, l.Name) })) }>@ui.LabelChip(vbase.LabelProps(l))</a></li>
@@ -377,39 +379,39 @@ templ propFilter(vm vbase.PropListVM) {
 					</ul>
 				</div>
 				<div>
-					<p class="iss-menu-t">Revisión</p>
+					<p class="iss-menu-t">{ textos.RevisionPropuestasRevision.T(ctx) }</p>
 					<ul role="list">
-						<li><a href={ templ.SafeURL(propQueryWith(vm, func(q *proposals.Query) { q.State, q.Draft = proposals.StateOpen, "lista" })) }>Listas para unir</a></li>
-						<li><a href={ templ.SafeURL(propQueryWith(vm, func(q *proposals.Query) { q.Review = "comentada" })) }>Con comentarios</a></li>
-						<li><a href={ templ.SafeURL(propQueryWith(vm, func(q *proposals.Query) { q.State, q.Review = proposals.StateOpen, "cambios-pedidos" })) }>Con cambios pedidos</a></li>
-						<li><a href={ templ.SafeURL(propQueryWith(vm, func(q *proposals.Query) { q.State, q.Review = proposals.StateOpen, "aprobada" })) }>Con visto bueno</a></li>
+						<li><a href={ templ.SafeURL(propQueryWith(vm, func(q *proposals.Query) { q.State, q.Draft = proposals.StateOpen, "lista" })) }>{ textos.RevisionPropuestasListasParaUnir.T(ctx) }</a></li>
+						<li><a href={ templ.SafeURL(propQueryWith(vm, func(q *proposals.Query) { q.Review = "comentada" })) }>{ textos.RevisionPropuestasConComentarios.T(ctx) }</a></li>
+						<li><a href={ templ.SafeURL(propQueryWith(vm, func(q *proposals.Query) { q.State, q.Review = proposals.StateOpen, "cambios-pedidos" })) }>{ textos.RevisionPropuestasConCambiosPedidos.T(ctx) }</a></li>
+						<li><a href={ templ.SafeURL(propQueryWith(vm, func(q *proposals.Query) { q.State, q.Review = proposals.StateOpen, "aprobada" })) }>{ textos.RevisionPropuestasConVistoBueno.T(ctx) }</a></li>
 					</ul>
 				</div>
 				<div>
-					<p class="iss-menu-t">Autor</p>
+					<p class="iss-menu-t">{ textos.ComunAutor.T(ctx) }</p>
 					<ul role="list">
 						if vm.LoggedIn {
-							<li><a href={ templ.SafeURL(propQueryWith(vm, func(q *proposals.Query) { q.Author = "yo" })) }>Mías</a></li>
+							<li><a href={ templ.SafeURL(propQueryWith(vm, func(q *proposals.Query) { q.Author = "yo" })) }>{ textos.RevisionPropuestasMias.T(ctx) }</a></li>
 						}
-						<li><a href={ templ.SafeURL(propQueryWith(vm, func(q *proposals.Query) { q.AuthorKind = "agent" })) }>De agentes</a></li>
-						<li><a href={ templ.SafeURL(propQueryWith(vm, func(q *proposals.Query) { q.AuthorKind = "user" })) }>De personas</a></li>
+						<li><a href={ templ.SafeURL(propQueryWith(vm, func(q *proposals.Query) { q.AuthorKind = "agent" })) }>{ textos.RevisionPropuestasDeAgentes.T(ctx) }</a></li>
+						<li><a href={ templ.SafeURL(propQueryWith(vm, func(q *proposals.Query) { q.AuthorKind = "user" })) }>{ textos.RevisionPropuestasDePersonas.T(ctx) }</a></li>
 					</ul>
 				</div>
 			</div>
 		</details>
 		if vm.QText != "is:abierta" {
-			@ui.LinkButton(ui.ButtonProps{Variant: "fantasma", Label: "Quitar", Href: propsHref(vm.Base, "is:abierta"), Icon: "x"})
+			@ui.LinkButton(ui.ButtonProps{Variant: "fantasma", Label: textos.ComunQuitar.T(ctx), Href: propsHref(vm.Base, "is:abierta"), Icon: "x"})
 		}
 	</form>
 }
 
 templ propSortMenu(vm vbase.PropListVM) {
 	<details class="iss-menu iss-menu-der">
-		<summary class="btn btn-fantasma btn-pequeno">@ui.Icon("list")<span>Orden: { propSortLabel(vm.Q.Sort) }</span></summary>
+		<summary class="btn btn-fantasma btn-pequeno">@ui.Icon("list")<span>{ textos.RevisionPropuestasOrden.T(ctx, propSortLabel(ctx, vm.Q.Sort)) }</span></summary>
 		<div class="iss-menu-panel iss-menu-chico">
 			<ul role="list">
 				for _, o := range []string{proposals.SortRecent, proposals.SortOldest, proposals.SortComments, proposals.SortActivity} {
-					<li><a href={ templ.SafeURL(propQueryWith(vm, func(q *proposals.Query) { q.Sort = o })) } aria-current={ vbase.BoolStr(vm.Q.Sort == o) }>{ propSortLabel(o) }</a></li>
+					<li><a href={ templ.SafeURL(propQueryWith(vm, func(q *proposals.Query) { q.Sort = o })) } aria-current={ vbase.BoolStr(vm.Q.Sort == o) }>{ propSortLabel(ctx, o) }</a></li>
 				}
 			</ul>
 		</div>
@@ -425,23 +427,23 @@ templ propRowView(vm vbase.PropListVM, row vbase.PropRow) {
 			<p class="prop-titulo">
 				<a href={ templ.SafeURL(row.Href) }>{ row.P.Title }</a>
 				if row.P.Draft && row.P.State == proposals.StateOpen {
-					<span class="pill">Borrador</span>
+					<span class="pill">{ textos.ComunBorrador.T(ctx) }</span>
 				}
 				if row.P.PendingApproval != "" {
-					<span class="pill pill-aviso" title="Una zona protegida retuvo el cambio: entra cuando se apruebe">@ui.Icon("shield-check")<span>{ "Espera " + row.P.PendingApproval }</span></span>
+					<span class="pill pill-aviso" title={ textos.RevisionPropuestasZonaRetuvo.T(ctx) }>@ui.Icon("shield-check")<span>{ textos.RevisionPropuestasEsperaZona.T(ctx, row.P.PendingApproval) }</span></span>
 				}
 				if row.Auto {
-					<span class="pill pill-info" title="Se une sola cuando pase la verificación">@ui.Icon("clock")<span>Unir cuando pase</span></span>
+					<span class="pill pill-info" title={ textos.RevisionPropuestasSeUneSolaAlPasar.T(ctx) }>@ui.Icon("clock")<span>{ textos.RevisionPropuestasUnirCuandoPase.T(ctx) }</span></span>
 				}
 				switch row.Review {
 					case proposals.VerdictApprove:
-						<span class="pill pill-ok">@ui.Icon("circle-check")<span>Visto bueno</span></span>
+						<span class="pill pill-ok">@ui.Icon("circle-check")<span>{ textos.RevisionPropuestasVistoBueno.T(ctx) }</span></span>
 					case proposals.VerdictChanges:
-						<span class="pill pill-aviso">@ui.Icon("triangle-alert")<span>Cambios pedidos</span></span>
+						<span class="pill pill-aviso">@ui.Icon("triangle-alert")<span>{ textos.RevisionPropuestasCambiosPedidos.T(ctx) }</span></span>
 					case proposals.MarkApprovedOld:
-						<span class="pill pill-info">@ui.Icon("info")<span>Cambió tras el visto bueno</span></span>
+						<span class="pill pill-info">@ui.Icon("info")<span>{ textos.RevisionPropuestasCambioTrasVisto.T(ctx) }</span></span>
 					case proposals.MarkAgentOnly:
-						<span class="pill">@ui.Icon("info")<span>Solo la revisó un agente</span></span>
+						<span class="pill">@ui.Icon("info")<span>{ textos.RevisionPropuestasSoloAgente.T(ctx) }</span></span>
 				}
 				@propMark(row)
 				for _, l := range row.Labels {
@@ -454,16 +456,16 @@ templ propRowView(vm vbase.PropListVM, row vbase.PropRow) {
 					@row.Refs
 				}
 				if row.P.State == proposals.StateMerged {
-					<span>unida como <a class="mono" href={ templ.SafeURL(vbase.TxHref(vm.Proj.Base(), row.P.MergedTx)) }>{ vbase.Txs(row.P.MergedTx) }</a> por { row.P.MergedBy }</span>
+					<span>{ textos.RevisionPropuestasUnidaComo.T(ctx) } <a class="mono" href={ templ.SafeURL(vbase.TxHref(vm.Proj.Base(), row.P.MergedTx)) }>{ vbase.Txs(row.P.MergedTx) }</a> { textos.RevisionPropuestasPor.T(ctx) } { row.P.MergedBy }</span>
 				} else if row.P.State == proposals.StateClosed && row.P.CloseReason == "stale" {
-					<span>cerrada por falta de movimiento</span>
+					<span>{ textos.RevisionPropuestasCerradaPorInactividad.T(ctx) }</span>
 				} else if row.P.State == proposals.StateClosed {
-					<span>cerrada</span>
+					<span>{ textos.RevisionPropuestasCerradaMinuscula.T(ctx) }</span>
 				} else if !row.P.Draft {
-					<span>abierta</span>
+					<span>{ textos.RevisionPropuestasAbiertaMinuscula.T(ctx) }</span>
 				}
 				<span>
-					por
+					{ textos.RevisionPropuestasPor.T(ctx) }
 					if row.P.Author.Kind == "agent" {
 						@ui.Cuenta(row.P.Author.Handle, true)
 					} else {
@@ -471,10 +473,10 @@ templ propRowView(vm vbase.PropListVM, row vbase.PropRow) {
 					}
 				</span>
 				@ui.TimeEl(row.P.UpdatedAt)
-				<span>{ propFiles(row.P.Files) } <span class="prop-mas">+{ vbase.CifraEs(row.P.Added) }</span> <span class="prop-menos">−{ vbase.CifraEs(row.P.Removed) }</span></span>
-				<span>sobre <span class="mono">{ vbase.Txs(row.P.BaseTx) }</span></span>
+				<span>{ propFiles(ctx, row.P.Files) } <span class="prop-mas">+{ idioma.Numero(ctx, row.P.Added) }</span> <span class="prop-menos">−{ idioma.Numero(ctx, row.P.Removed) }</span></span>
+				<span>{ textos.RevisionPropuestasSobre.T(ctx) } <span class="mono">{ vbase.Txs(row.P.BaseTx) }</span></span>
 				if row.Cambio > 0 {
-					<span><a href={ templ.SafeURL(row.Href + "/archivos?desde=" + strconv.Itoa(row.Cambio)) }>Cambió desde tu revisión (versión { strconv.Itoa(row.Cambio) })</a></span>
+					<span><a href={ templ.SafeURL(row.Href + "/archivos?desde=" + strconv.Itoa(row.Cambio)) }>{ textos.RevisionPropuestasCambioDesdeTuRevision.T(ctx, strconv.Itoa(row.Cambio)) }</a></span>
 				}
 				if row.Origin != nil {
 					@propOrigen(row.Origin)
@@ -483,7 +485,7 @@ templ propRowView(vm vbase.PropListVM, row vbase.PropRow) {
 		</div>
 		<div class="prop-lado">
 			if row.Comments > 0 {
-				<span class="prop-com" title="Comentarios">@ui.Icon("message-square")<span>{ strconv.Itoa(row.Comments) }</span></span>
+				<span class="prop-com" title={ textos.ComunComentarios.T(ctx) }>@ui.Icon("message-square")<span>{ strconv.Itoa(row.Comments) }</span></span>
 			}
 		</div>
 	</li>
@@ -492,16 +494,16 @@ templ propRowView(vm vbase.PropListVM, row vbase.PropRow) {
 // propMark es cómo van las comprobaciones de una abierta, según la última vez que se calcularon; lleva a verlas.
 templ propMark(row vbase.PropRow) {
 	if row.Mark != "" {
-		<a class="prop-marca" href={ templ.SafeURL(row.Href + "#estado") } title="Según la última comprobación">
+		<a class="prop-marca" href={ templ.SafeURL(row.Href + "#estado") } title={ textos.RevisionPropuestasSegunUltimaComprobacion.T(ctx) }>
 			switch row.Mark {
 				case proposals.MarkClash:
-					@ui.PillIcon("aviso", "triangle-alert", "Choca con el tronco")
+					@ui.PillIcon("aviso", "triangle-alert", textos.RevisionPropuestasChocaConElTronco.T(ctx))
 				case proposals.MarkRed:
-					@ui.PillIcon("peligro", "circle-x", "Pruebas fallan")
+					@ui.PillIcon("peligro", "circle-x", textos.RevisionPropuestasPruebasFallan.T(ctx))
 				case proposals.MarkPending:
-					@ui.PillIcon("neutro", "loader", "Pruebas pendientes")
+					@ui.PillIcon("neutro", "loader", textos.RevisionPropuestasPruebasPendientes.T(ctx))
 				case proposals.MarkGreen:
-					@ui.PillIcon("ok", "circle-check", "Pruebas en verde")
+					@ui.PillIcon("ok", "circle-check", textos.RevisionPropuestasPruebasVerde.T(ctx))
 			}
 		</a>
 	}
@@ -511,14 +513,14 @@ templ propMark(row vbase.PropRow) {
 templ propOrigen(o *vbase.PropOrigin) {
 	<span class="prop-origen">
 		if o.Gone {
-			desde un proyecto borrado
+			{ textos.RevisionPropuestasDesdeProyectoBorrado.T(ctx) }
 		} else if o.Name == "" {
-			desde otro proyecto
+			{ textos.RevisionPropuestasDesdeOtroProyecto.T(ctx) }
 		} else {
-			desde <a href={ templ.SafeURL(o.Base) }>{ o.Name }</a>
+			{ textos.RevisionPropuestasDesde.T(ctx) } <a href={ templ.SafeURL(o.Base) }>{ o.Name }</a>
 			<span class="prop-origen-rango"><a class="mono" { propOrigenTx(o, o.From)... }>{ jigd.Ref(o.Trunk, o.From) }</a>..<a class="mono" { propOrigenTx(o, o.To)... }>{ jigd.Ref(o.Trunk, o.To) }</a></span>
 			if o.Rev != 0 {
-				{ "(traído en la versión " + strconv.Itoa(o.Rev) + ")" }
+				{ textos.RevisionPropuestasTraidoEnVersion.T(ctx, strconv.Itoa(o.Rev)) }
 			}
 		}
 	</span>
@@ -527,21 +529,21 @@ templ propOrigen(o *vbase.PropOrigin) {
 templ propStateIcon(state string) {
 	switch state {
 		case proposals.StateMerged:
-			<span class="prop-ic prop-ic-unida" title="Unida">@ui.Icon("circle-check")<span class="sr">Unida</span></span>
+			<span class="prop-ic prop-ic-unida" title={ textos.RevisionPropuestasUnida.T(ctx) }>@ui.Icon("circle-check")<span class="sr">{ textos.RevisionPropuestasUnida.T(ctx) }</span></span>
 		case proposals.StateClosed:
-			<span class="prop-ic prop-ic-cerrada" title="Cerrada">@ui.Icon("circle-x")<span class="sr">Cerrada</span></span>
+			<span class="prop-ic prop-ic-cerrada" title={ textos.RevisionPropuestasCerradaPill.T(ctx) }>@ui.Icon("circle-x")<span class="sr">{ textos.RevisionPropuestasCerradaPill.T(ctx) }</span></span>
 		case proposals.StateDraft:
-			<span class="prop-ic prop-ic-borrador" title="Borrador">@ui.Icon("circle-dashed")<span class="sr">Borrador</span></span>
+			<span class="prop-ic prop-ic-borrador" title={ textos.ComunBorrador.T(ctx) }>@ui.Icon("circle-dashed")<span class="sr">{ textos.ComunBorrador.T(ctx) }</span></span>
 		default:
-			<span class="prop-ic prop-ic-abierta" title="Abierta">@ui.Icon("circle-dot")<span class="sr">Abierta</span></span>
+			<span class="prop-ic prop-ic-abierta" title={ textos.RevisionPropuestasAbierta.T(ctx) }>@ui.Icon("circle-dot")<span class="sr">{ textos.RevisionPropuestasAbierta.T(ctx) }</span></span>
 	}
 }
 
-func propFormTitle(vm vbase.PropFormVM) string {
+func propFormTitle(ctx context.Context, vm vbase.PropFormVM) string {
 	if vm.Update != nil {
-		return "Subir una versión nueva de " + vbase.PropN(vm.Update.Number)
+		return textos.RevisionPropuestasSubirVersionDe.T(ctx, vbase.PropN(vm.Update.Number))
 	}
-	return "Nueva propuesta"
+	return textos.RevisionPropuestasNuevaPropuesta.T(ctx)
 }
 
 func propFormAction(vm vbase.PropFormVM) string {
@@ -560,12 +562,12 @@ templ PropFormView(vm vbase.PropFormVM) {
 		<div class="pagina pagina-angosta">
 			<header class="pagina-cab">
 				<div>
-					<h1>{ propFormTitle(vm) }</h1>
+					<h1>{ propFormTitle(ctx, vm) }</h1>
 					<p>
 						if vm.Update != nil {
-							La conversación se conserva. Sube lo que cambió respecto a la punta actual ({ "@" + strconv.FormatUint(vm.Tip, 10) }).
+							{ textos.RevisionPropuestasConversacionSeConserva.T(ctx, "@"+strconv.FormatUint(vm.Tip, 10)) }
 						} else {
-							Propón un cambio sobre la punta del tronco (<span class="mono">{ "@" + strconv.FormatUint(vm.Tip, 10) }</span>). No entra hasta que un miembro lo una.
+							{ textos.RevisionPropuestasProponSobrePunta.T(ctx) } (<span class="mono">{ "@" + strconv.FormatUint(vm.Tip, 10) }</span>). { textos.RevisionPropuestasNoEntraHasta.T(ctx) }
 						}
 					</p>
 				</div>
@@ -577,7 +579,7 @@ templ PropFormView(vm vbase.PropFormVM) {
 			<form class="prop-form form-com" method="post" action={ templ.SafeURL(propFormAction(vm)) }>
 				if vm.HasTemplateChoice() {
 					// Intro envía con el primer botón del formulario: que sea proponer y no el de cambiar de plantilla.
-					<button class="sr" type="submit" tabindex="-1" aria-hidden="true">Proponer el cambio</button>
+					<button class="sr" type="submit" tabindex="-1" aria-hidden="true">{ textos.RevisionPropuestasProponerElCambio.T(ctx) }</button>
 				}
 				if vm.BaseTx != "" {
 					<input type="hidden" name="base" value={ vm.BaseTx }/>
@@ -588,8 +590,8 @@ templ PropFormView(vm vbase.PropFormVM) {
 					<input type="hidden" name="descripcion_antes" value={ vm.BodySeen }/>
 				}
 				<div class="campo">
-					<label for="p-titulo">Título</label>
-					<input class="entrada" id="p-titulo" type="text" name="titulo" value={ vm.Title } required maxlength="200" autocomplete="off" placeholder="Qué cambia, en una frase"/>
+					<label for="p-titulo">{ textos.ComunTitulo.T(ctx) }</label>
+					<input class="entrada" id="p-titulo" type="text" name="titulo" value={ vm.Title } required maxlength="200" autocomplete="off" placeholder={ textos.RevisionPropuestasQueCambia.T(ctx) }/>
 				</div>
 				if vm.HasTemplateChoice() {
 					@propTemplateChoice(vm)
@@ -597,74 +599,74 @@ templ PropFormView(vm vbase.PropFormVM) {
 					<p class="campo-ayuda" role="status">{ vm.TemplateNotice }</p>
 				}
 				<div class="campo">
-					<label for="p-desc">Descripción <span class="opcional">(markdown, opcional)</span></label>
-					<textarea class="entrada" id="p-desc" name="descripcion" rows="5" maxlength="40000" placeholder="Por qué, cómo probarlo. @nombre avisa a alguien; #7 y @12 enlazan.">{ vm.Body }</textarea>
+					<label for="p-desc">{ textos.ComunDescripcion.T(ctx) } <span class="opcional">{ textos.RevisionPropuestasMarkdownOpcional.T(ctx) }</span></label>
+					<textarea class="entrada" id="p-desc" name="descripcion" rows="5" maxlength="40000" placeholder={ textos.RevisionPropuestasEjemploDescripcion.T(ctx) }>{ vm.Body }</textarea>
 					if vm.TemplateFrom != "" {
-						<p class="campo-ayuda">Viene de la plantilla de { vm.TemplateFrom } (<span class="mono">{ vm.TemplatePath }</span>). Llénala o bórrala.</p>
+						<p class="campo-ayuda">{ textos.RevisionPropuestasVienePlantillaDe.T(ctx, vm.TemplateFrom) } (<span class="mono">{ vm.TemplatePath }</span>). { textos.RevisionPropuestasLlenalaOBorrala.T(ctx) }</p>
 					} else if vm.TemplatePath != "" {
-						<p class="campo-ayuda">Viene de la plantilla del proyecto (<span class="mono">{ vm.TemplatePath }</span>). Llénala o bórrala.</p>
+						<p class="campo-ayuda">{ textos.RevisionPropuestasVienePlantillaProyecto.T(ctx) } (<span class="mono">{ vm.TemplatePath }</span>). { textos.RevisionPropuestasLlenalaOBorrala.T(ctx) }</p>
 					}
 				</div>
 				if vm.Update == nil {
 					<div class="campo">
-						<label for="p-sobre">Encima de la propuesta número <span class="opcional">(opcional, si aún no entró)</span></label>
+						<label for="p-sobre">{ textos.RevisionPropuestasEncimaDeLaPropuesta.T(ctx) } <span class="opcional">{ textos.RevisionPropuestasOpcionalSiNoEntro.T(ctx) }</span></label>
 						<input class="entrada" id="p-sobre" type="number" min="1" name="sobre" value={ vm.On }/>
 					</div>
 				}
 				if vm.Update != nil {
 					<div class="campo">
-						<label for="p-nota">Qué cambió en esta versión <span class="opcional">(opcional)</span></label>
+						<label for="p-nota">{ textos.RevisionPropuestasQueCambioVersion.T(ctx) } <span class="opcional">{ textos.RevisionPropuestasOpcional.T(ctx) }</span></label>
 						<input class="entrada" id="p-nota" type="text" name="nota" value={ vm.Note } maxlength="200" autocomplete="off"/>
 					</div>
 				}
 				<fieldset class="campo prop-modos">
-					<legend>Cómo subes el cambio</legend>
-					<label class="prop-modo"><input type="radio" name="modo" value="archivo" checked?={ vm.Mode == "archivo" }/> <span>Editar archivos</span></label>
-					<label class="prop-modo"><input type="radio" name="modo" value="parche" checked?={ vm.Mode == "parche" }/> <span>Pegar un parche</span></label>
+					<legend>{ textos.RevisionPropuestasComoSubes.T(ctx) }</legend>
+					<label class="prop-modo"><input type="radio" name="modo" value="archivo" checked?={ vm.Mode == "archivo" }/> <span>{ textos.RevisionPropuestasEditarArchivos.T(ctx) }</span></label>
+					<label class="prop-modo"><input type="radio" name="modo" value="parche" checked?={ vm.Mode == "parche" }/> <span>{ textos.RevisionPropuestasPegarParche.T(ctx) }</span></label>
 					if len(vm.Forks) > 0 {
-						<label class="prop-modo"><input type="radio" name="modo" value="derivado" checked?={ vm.Mode == "derivado" }/> <span>Desde un derivado</span></label>
+						<label class="prop-modo"><input type="radio" name="modo" value="derivado" checked?={ vm.Mode == "derivado" }/> <span>{ textos.RevisionPropuestasDesdeUnDerivado.T(ctx) }</span></label>
 					}
 				</fieldset>
 				<section class="prop-seccion" data-modo="archivo">
-					<p class="mut">Hasta tres archivos enteros. Una ruta que no existe se crea; marca «Borrar» para quitar un archivo. Para más archivos o para un cambio ya hecho con git, pega un parche.</p>
+					<p class="mut">{ textos.RevisionPropuestasHastaTresArchivos.T(ctx) }</p>
 					for i := range vm.Files {
 						<div class="prop-archivo">
 							<div class="campo">
-								<label for={ propSlotID(i) + "-ruta" }>Ruta del archivo { strconv.Itoa(i + 1) }</label>
+								<label for={ propSlotID(i) + "-ruta" }>{ textos.RevisionPropuestasRutaDelArchivo.T(ctx, strconv.Itoa(i + 1)) }</label>
 								<input class="entrada mono" id={ propSlotID(i) + "-ruta" } type="text" name="ruta" value={ vm.Files[i].Path } maxlength="300" autocomplete="off" spellcheck="false" placeholder="src/main.go"/>
 							</div>
 							<div class="campo">
-								<label for={ propSlotID(i) }>Contenido entero</label>
+								<label for={ propSlotID(i) }>{ textos.RevisionPropuestasContenidoEntero.T(ctx) }</label>
 								<textarea class="entrada mono prop-contenido" id={ propSlotID(i) } name="contenido" rows="10" spellcheck="false">{ "\n" + vm.Files[i].Content }</textarea>
 							</div>
 							<input type="hidden" name="eol" value={ vm.Files[i].EOL }/>
-							<label class="prop-borrar"><input type="checkbox" name="borrar" value={ propSlotNum(i) } checked?={ vm.Files[i].Delete }/> <span>Borrar este archivo</span></label>
+							<label class="prop-borrar"><input type="checkbox" name="borrar" value={ propSlotNum(i) } checked?={ vm.Files[i].Delete }/> <span>{ textos.RevisionPropuestasBorrarEsteArchivo.T(ctx) }</span></label>
 						</div>
 					}
 				</section>
 				<section class="prop-seccion" data-modo="parche">
 					<div class="campo">
-						<label for="p-parche">Parche (diff unificado)</label>
-						<textarea class="entrada mono prop-contenido" id="p-parche" name="parche" rows="16" spellcheck="false" placeholder="diff --git a/ruta b/ruta&#10;--- a/ruta&#10;+++ b/ruta&#10;@@ -1,3 +1,3 @@">{ vm.Patch }</textarea>
-						<p class="campo-ayuda">La salida de <code>git diff</code> o <code>diff -u</code>, hecha contra el tronco actual. Hasta 4 MiB.</p>
+						<label for="p-parche">{ textos.RevisionPropuestasParcheUnificado.T(ctx) }</label>
+						<textarea class="entrada mono prop-contenido" id="p-parche" name="parche" rows="16" spellcheck="false" placeholder={ textos.RevisionPropuestasEjemploParche.T(ctx) }>{ vm.Patch }</textarea>
+						<p class="campo-ayuda">{ textos.RevisionPropuestasLaSalidaDe.T(ctx) } <code>git diff</code> { textos.RevisionPropuestasO.T(ctx) } <code>diff -u</code>, { textos.RevisionPropuestasHechaContraElTronco.T(ctx) }</p>
 					</div>
 				</section>
 				@propDerivado(vm)
 				if vm.Update == nil {
-					<label class="prop-borrar prop-borrador-caja"><input type="checkbox" name="borrador" value="1" checked?={ vm.Draft }/> <span>Subirla como borrador: nadie puede unirla ni recibe aviso hasta que la marques «Lista para revisión».</span></label>
+					<label class="prop-borrar prop-borrador-caja"><input type="checkbox" name="borrador" value="1" checked?={ vm.Draft }/> <span>{ textos.RevisionPropuestasSubirComoBorrador.T(ctx) }</span></label>
 				}
 				for _, p := range vm.SecretPaths {
-					<label class="prop-borrar prop-borrador-caja"><input type="checkbox" name="secreto" value={ p }/> <span><span class="mono">{ p }</span> no lleva claves: subirlo igual.</span></label>
+					<label class="prop-borrar prop-borrador-caja"><input type="checkbox" name="secreto" value={ p }/> <span><span class="mono">{ p }</span> { textos.RevisionPropuestasNoLlevaClaves.T(ctx) }</span></label>
 				}
 				<div class="form-acciones">
 					<button class="btn btn-primario" type="submit">
 						if vm.Update != nil {
-							Subir la versión
+							{ textos.RevisionPropuestasSubirLaVersion.T(ctx) }
 						} else {
-							Proponer el cambio
+							{ textos.RevisionPropuestasProponerElCambio.T(ctx) }
 						}
 					</button>
-					<a class="btn btn-fantasma" href={ templ.SafeURL(vm.Base) }>Cancelar</a>
+					<a class="btn btn-fantasma" href={ templ.SafeURL(vm.Base) }>{ textos.ComunCancelar.T(ctx) }</a>
 				</div>
 			</form>
 			if vm.NoSpace && len(vm.Forks) == 0 {
@@ -699,7 +701,7 @@ templ PropPageView(vm vbase.PropVM) {
 						<span class="mono">{ vbase.PropN(vm.P.Number) }</span>
 						@propPillView(vm.P.Visible())
 						if vm.P.PendingApproval != "" {
-							<span class="pill pill-aviso">@ui.Icon("shield-check")<span>{ "Espera " + vm.P.PendingApproval }</span></span>
+							<span class="pill pill-aviso">@ui.Icon("shield-check")<span>{ textos.RevisionPropuestasEsperaZona.T(ctx, vm.P.PendingApproval) }</span></span>
 						}
 						@propReviewPills(vm)
 					</p>
@@ -708,13 +710,13 @@ templ PropPageView(vm vbase.PropVM) {
 					</h1>
 					if vm.CV.X.CanDescribe {
 						<details class="editor desc-editor">
-							<summary class="btn btn-fantasma btn-pequeno">@ui.Icon("pencil")<span>Cambiar el título</span></summary>
+							<summary class="btn btn-fantasma btn-pequeno">@ui.Icon("pencil")<span>{ textos.RevisionPropuestasCambiarElTitulo.T(ctx) }</span></summary>
 							<form class="form-com" method="post" action={ templ.SafeURL(vm.Base() + "/titulo") }>
 								<input type="hidden" name="volver" value={ vm.Base() }/>
 								<input type="hidden" name="titulo_antes" value={ vm.P.Title }/>
-								<label class="sr" for="prop-nuevo-titulo">Título</label>
+								<label class="sr" for="prop-nuevo-titulo">{ textos.ComunTitulo.T(ctx) }</label>
 								<input class="entrada" id="prop-nuevo-titulo" name="titulo" type="text" value={ vm.P.Title } required maxlength="200"/>
-								<div class="form-acciones"><button class="btn btn-primario btn-pequeno" type="submit">Guardar título</button></div>
+								<div class="form-acciones"><button class="btn btn-primario btn-pequeno" type="submit">{ textos.RevisionPropuestasGuardarTitulo.T(ctx) }</button></div>
 							</form>
 						</details>
 					}
@@ -726,9 +728,9 @@ templ PropPageView(vm vbase.PropVM) {
 						}
 						@RelacionAutor(vm.CV.X.Relaciones.Opened(&vm.P.Author.ID))
 						<span>
-							propone cambiar { propFiles(vm.P.Files) }
-							<span class="prop-mas">+{ vbase.CifraEs(vm.P.Added) }</span> <span class="prop-menos">−{ vbase.CifraEs(vm.P.Removed) }</span>
-							sobre <a class="mono" href={ templ.SafeURL(vbase.TxHref(vm.CV.Proj.Base(), vm.P.BaseTx)) }>{ vbase.Txs(vm.P.BaseTx) }</a>
+							{ textos.RevisionPropuestasProponeCambiar.T(ctx) } { propFiles(ctx, vm.P.Files) }
+							<span class="prop-mas">+{ idioma.Numero(ctx, vm.P.Added) }</span> <span class="prop-menos">−{ idioma.Numero(ctx, vm.P.Removed) }</span>
+							{ textos.RevisionPropuestasSobre.T(ctx) } <a class="mono" href={ templ.SafeURL(vbase.TxHref(vm.CV.Proj.Base(), vm.P.BaseTx)) }>{ vbase.Txs(vm.P.BaseTx) }</a>
 						</span>
 						if vm.Origin != nil {
 							@propOrigen(vm.Origin)
@@ -745,23 +747,23 @@ templ PropPageView(vm vbase.PropVM) {
 				</div>
 				<div class="pagina-acciones">
 					if vm.CanUpdate {
-						@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Subir una versión", Href: vm.Base() + "/actualizar", Icon: "pencil", Small: true})
+						@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: textos.RevisionPropuestasSubirUnaVersion.T(ctx), Href: vm.Base() + "/actualizar", Icon: "pencil", Small: true})
 					}
 					// En «resumen» está el panel, que lo mira sin salir de la página.
 					if vm.SignedIn && vm.P.State == proposals.StateOpen && vm.Tab != "resumen" {
-						@ui.LinkButton(ui.ButtonProps{Variant: "fantasma", Label: "Quién lo usa fuera", Href: vcodigo.ImpactURL(vm.CV.Proj.Base(), "propuesta", uint64(vm.P.Number)), Icon: "search", Small: true})
+						@ui.LinkButton(ui.ButtonProps{Variant: "fantasma", Label: textos.RevisionPropuestasQuienLoUsaFuera.T(ctx), Href: vcodigo.ImpactURL(vm.CV.Proj.Base(), "propuesta", uint64(vm.P.Number)), Icon: "search", Small: true})
 					}
 					@vbase.CopiarOrden(vbase.OrdenDePropuesta(vm.CV.Proj, vm.P.Number, vm.Tab))
 					@vbase.ReportLink(vm.CV.Proj.Base() + "/propuestas/" + vbase.Nstr(vm.P.Number))
 				</div>
 			</header>
-			@ui.Tabs(propTabs(vm), vm.Tab)
+			@ui.Tabs(propTabs(ctx, vm), vm.Tab)
 			if vm.P.State == proposals.StateMerged && vm.Purged() && vm.Tab != "versiones" {
 				<p class="mut" role="status">
-					Quien pagaba la copia de los archivos de esta propuesta la borró para liberar espacio. Lo que entró está en
+					{ textos.RevisionPropuestasCopiaDeArchivosBorrada.T(ctx) }
 					<a class="mono" href={ templ.SafeURL(vbase.TxHref(vm.CV.Proj.Base(), vm.P.MergedTx)) }>{ vbase.Txs(vm.P.MergedTx) }</a>.
 					if vm.SignedIn {
-						Aquí el diff de cada archivo se rearma al abrirlo.
+						{ textos.RevisionPropuestasDiffSeRearma.T(ctx) }
 					}
 				</p>
 			}
@@ -775,11 +777,11 @@ templ PropPageView(vm vbase.PropVM) {
 					} else {
 						if !vm.Purged() {
 							<p class="mut">
-								Descargar esta propuesta: <a href={ templ.SafeURL(vm.Base() + ".patch") } download hx-boost="false">como .patch</a> o <a href={ templ.SafeURL(vm.Base() + ".diff") } download hx-boost="false">como .diff</a>.
+								{ textos.RevisionPropuestasDescargarEsta.T(ctx) } <a href={ templ.SafeURL(vm.Base() + ".patch") } download hx-boost="false">{ textos.RevisionPropuestasComoPatch.T(ctx) }</a> { textos.RevisionPropuestasO.T(ctx) } <a href={ templ.SafeURL(vm.Base() + ".diff") } download hx-boost="false">{ textos.RevisionPropuestasComoDiff.T(ctx) }</a>.
 							</p>
 						}
 						if vm.Rev.CanReview {
-							<p><a href={ templ.SafeURL(vm.Base() + "#revision") }>Dejar tu revisión</a></p>
+							<p><a href={ templ.SafeURL(vm.Base() + "#revision") }>{ textos.RevisionPropuestasDejarTuRevision.T(ctx) }</a></p>
 						}
 						<div class="diff-marco">
 							@ui.DiffIsland(ui.DiffIslandProps{Src: vm.Base() + "/diff.json?v=" + strconv.Itoa(vm.P.Rev), Whole: vbase.PropWhole(vm), ViewBefore: vbase.ViewAt(vm.CV.Proj, vm.P.BaseTx), Tx: vm.P.Rev, Why: vm.Base() + "/motivo.json?v=" + strconv.Itoa(vm.P.Rev) + "&archivo={path}&linea={line}&lado={side}", Comments: vm.Base(), Analysis: vm.Analysis, Mine: vm.Mine, ViewedURL: vm.Base() + "/vistos.json?v=" + strconv.Itoa(vm.P.Rev), MarkURL: vm.Base() + "/archivo/visto?v=" + strconv.Itoa(vm.P.Rev)})
@@ -800,14 +802,14 @@ templ propDesdeAviso(vm vbase.PropVM) {
 		@ui.Icon("refresh-cw")
 		<span>
 			if vm.Desde.Sight {
-				Cambió desde la versión que viste (versión { strconv.Itoa(vm.Desde.K) }).
+				{ textos.RevisionPropuestasCambioDesdeVista.T(ctx, strconv.Itoa(vm.Desde.K)) }
 			} else {
-				Cambió desde tu revisión (versión { strconv.Itoa(vm.Desde.K) }).
+				{ textos.RevisionPropuestasCambioDesdeRevisionPunto.T(ctx, strconv.Itoa(vm.Desde.K)) }
 			}
 			if vm.Desde.Gone {
-				La copia de esa versión se borró para liberar espacio: no se puede comparar.
+				{ textos.RevisionPropuestasCopiaDeVersionBorrada.T(ctx) }
 			} else {
-				<a href={ templ.SafeURL(vm.Base() + "/archivos?desde=" + strconv.Itoa(vm.Desde.K)) }>Ver solo lo que cambió</a>
+				<a href={ templ.SafeURL(vm.Base() + "/archivos?desde=" + strconv.Itoa(vm.Desde.K)) }>{ textos.RevisionPropuestasVerSoloLoQueCambio.T(ctx) }</a>
 			}
 		</span>
 	</p>
@@ -816,21 +818,21 @@ templ propDesdeAviso(vm vbase.PropVM) {
 // propComparaView es Archivos con solo lo que cambió desde una versión anterior.
 templ PropComparaView(vm vbase.PropVM) {
 	<p class="mut">
-		<strong>Lo que cambió de la versión { strconv.Itoa(vm.Compara.From) } a la { strconv.Itoa(vm.P.Rev) }.</strong>{ " " }
-		<a href={ templ.SafeURL(vm.Base() + "/archivos") }>Ver la propuesta entera</a>, que es donde se comenta por línea.
+		<strong>{ textos.RevisionPropuestasLoQueCambio.T(ctx, strconv.Itoa(vm.Compara.From), strconv.Itoa(vm.P.Rev)) }</strong>{ " " }
+		<a href={ templ.SafeURL(vm.Base() + "/archivos") }>{ textos.RevisionPropuestasVerPropuestaEntera.T(ctx) }</a>, { textos.RevisionPropuestasDondeSeComenta.T(ctx) }
 		if (vm.CanMerge || vm.CanApprove) && vm.Seen < vm.P.Rev {
-			Esta comparación no cuenta como haber visto la versión { strconv.Itoa(vm.P.Rev) } para unirla.
+			{ textos.RevisionPropuestasComparacionNoCuenta.T(ctx, strconv.Itoa(vm.P.Rev)) }
 		}
 	</p>
 	if vm.Compara.Why != "" {
 		<p class="prop-aviso" role="status">@ui.Icon("triangle-alert")<span>{ vm.Compara.Why }</span></p>
 	} else if vm.Compara.Same {
-		<p class="mut" role="status">Las dos versiones dejan los archivos igual: no hay nada que comparar.</p>
+		<p class="mut" role="status">{ textos.RevisionPropuestasVersionesIguales.T(ctx) }</p>
 	} else {
 		if vm.Compara.BaseFrom != vm.Compara.BaseTo {
 			<p class="prop-aviso" role="status">
 				@ui.Icon("triangle-alert")
-				<span>Las dos versiones parten de puntos distintos del tronco ({ vbase.Txs(vm.Compara.BaseFrom) } y { vbase.Txs(vm.Compara.BaseTo) }). Los archivos que el tronco también cambió llevan un aviso: en ellos se mezclan cambios ajenos con los de quien propone.</span>
+				<span>{ textos.RevisionPropuestasPuntosDistintos.T(ctx, vbase.Txs(vm.Compara.BaseFrom), vbase.Txs(vm.Compara.BaseTo)) }</span>
 			</p>
 		}
 		<div class="diff-marco">
@@ -840,14 +842,14 @@ templ PropComparaView(vm vbase.PropVM) {
 }
 
 templ propPillView(state string) {
-	@ui.PillIcon(propKind(state), propIcon(state), propText(state))
+	@ui.PillIcon(propKind(state), propIcon(state), propText(ctx, state))
 }
 
 func propKind(s string) string { k, _, _ := propPill(s); return k }
 
 func propIcon(s string) string { _, i, _ := propPill(s); return i }
 
-func propText(s string) string { _, _, t := propPill(s); return t }
+func propText(ctx context.Context, s string) string { _, _, t := propPill(s); return t.T(ctx) }
 
 templ propSummaryView(vm vbase.PropVM) {
 	<div class="cambio-cols">
@@ -859,19 +861,19 @@ templ propSummaryView(vm vbase.PropVM) {
 			@vbase.ReminderBox(vm.CV.Reminder)
 			@DescriptionPanel(vm.CV)
 			<section class="conversacion" aria-labelledby="conv-titulo">
-				<h2 id="conv-titulo" class="conv-titulo">Conversación <span class="tab-n">{ strconv.Itoa(vm.CV.X.Conv.Count) }</span></h2>
+				<h2 id="conv-titulo" class="conv-titulo">{ textos.RevisionPropuestasConversacion.T(ctx) } <span class="tab-n">{ strconv.Itoa(vm.CV.X.Conv.Count) }</span></h2>
 				if vm.CV.X.Conv.Pending > 0 {
 					<p class="composer-nota lote-aviso">
 						@ui.Icon("messages-square")
-						<span>Tienes { PendientesTexto(vm.CV.X.Conv.Pending) } sin enviar. Solo tú los ves hasta que envíes la revisión.</span>
-						<a href={ templ.SafeURL(vm.Base() + "/archivos") }>Ir a Archivos</a>
+						<span>{ textos.RevisionPropuestasTienesSinEnviar.T(ctx, PendientesTexto(ctx, vm.CV.X.Conv.Pending)) }</span>
+						<a href={ templ.SafeURL(vm.Base() + "/archivos") }>{ textos.RevisionPropuestasIrAArchivos.T(ctx) }</a>
 					</p>
 				}
 				@vbase.UnseenNote(vm.CV.Unseen)
 				if len(vm.CV.X.Conv.Entries) > 0 {
 					@TimelineView(vm.CV)
 				} else {
-					<p class="mut conv-vacia">Nadie comentó todavía. Los comentarios por línea se escriben en la pestaña Archivos.</p>
+					<p class="mut conv-vacia">{ textos.RevisionPropuestasNadieComento.T(ctx) }</p>
 				}
 				@Composer(vm.CV)
 			</section>
@@ -892,18 +894,18 @@ templ propSummaryView(vm vbase.PropVM) {
 			if vm.SignedIn && vcodigo.DepsProposalTouches(vm.Changes) {
 				@propDependencias(vm)
 			}
-			@ui.Panel(ui.PanelProps{Title: "Archivos que toca", Actions: propFilesAction(vm)}) {
+			@ui.Panel(ui.PanelProps{Title: textos.RevisionPropuestasArchivosQueToca.T(ctx), Actions: propFilesAction(vm)}) {
 				<ul class="tocados" role="list">
 					for _, f := range vm.Changes {
 						<li>
-							<span class={ "tocado-op", "op-" + f.Op }>{ vbase.OpLabel(f.Op) }</span>
+							<span class={ "tocado-op", "op-" + f.Op }>{ vbase.OpLabelCtx(ctx, f.Op) }</span>
 							<span class="mono tocado-ruta">{ f.Path }</span>
 							if f.Binary {
-								<span class="mut num">binario</span>
+								<span class="mut num">{ textos.RevisionPropuestasBinario.T(ctx) }</span>
 							} else if f.NotCompared() {
-								<span class="mut">sin comparar línea a línea</span>
+								<span class="mut">{ textos.RevisionPropuestasSinCompararCorto.T(ctx) }</span>
 							} else {
-								<span class="num"><span class="prop-mas">+{ vbase.CifraEs(f.Added) }</span> <span class="prop-menos">−{ vbase.CifraEs(f.Removed) }</span></span>
+								<span class="num"><span class="prop-mas">+{ idioma.Numero(ctx, f.Added) }</span> <span class="prop-menos">−{ idioma.Numero(ctx, f.Removed) }</span></span>
 							}
 						</li>
 					}
@@ -916,11 +918,11 @@ templ propSummaryView(vm vbase.PropVM) {
 // propAfectados mira bajo demanda quién usa fuera lo que toca la propuesta (impacto.go): la página no espera a la búsqueda.
 // hx-preserve guarda lo hallado cuando la actualización en vivo repinta; el id cambia con la versión, y entonces se vuelve a pedir.
 templ propAfectados(vm vbase.PropVM) {
-	@ui.Panel(ui.PanelProps{Title: "Afectados fuera"}) {
+	@ui.Panel(ui.PanelProps{Title: textos.RevisionPropuestasAfectadosFuera.T(ctx)}) {
 		<div id={ "afectados-" + vm.P.ID.String() + "-" + strconv.Itoa(vm.P.Rev) } hx-preserve="true">
-			<p class="mut">Qué otros proyectos que puedes ver usan lo que esta propuesta quita, mueve o cambia.</p>
+			<p class="mut">{ textos.RevisionPropuestasQueProyectosUsan.T(ctx) }</p>
 			<p>
-				<a class="btn btn-secundario btn-pequeno" href={ templ.SafeURL(vcodigo.ImpactURL(vm.CV.Proj.Base(), "propuesta", uint64(vm.P.Number))) } hx-get={ vcodigo.ImpactURL(vm.CV.Proj.Base(), "propuesta", uint64(vm.P.Number)) + "&parte=panel" } hx-target="closest div" hx-swap="innerHTML" hx-push-url="false">Mirar quién lo usa</a>
+				<a class="btn btn-secundario btn-pequeno" href={ templ.SafeURL(vcodigo.ImpactURL(vm.CV.Proj.Base(), "propuesta", uint64(vm.P.Number))) } hx-get={ vcodigo.ImpactURL(vm.CV.Proj.Base(), "propuesta", uint64(vm.P.Number)) + "&parte=panel" } hx-target="closest div" hx-swap="innerHTML" hx-push-url="false">{ textos.RevisionPropuestasMirarQuienLoUsa.T(ctx) }</a>
 			</p>
 		</div>
 	}
@@ -928,18 +930,18 @@ templ propAfectados(vm vbase.PropVM) {
 
 // propDependencias lleva lo que la propuesta cambia en sus archivos de bloqueo, que se pide al pulsar (deps_revision.go).
 templ propDependencias(vm vbase.PropVM) {
-	@ui.Panel(ui.PanelProps{Title: "Dependencias"}) {
+	@ui.Panel(ui.PanelProps{Title: textos.RevisionPropuestasDependencias.T(ctx)}) {
 		<div id={ "dependencias-" + vm.P.ID.String() + "-" + strconv.Itoa(vm.P.Rev) } hx-preserve="true">
-			<p class="mut">Toca un archivo de bloqueo: qué paquetes añade, quita o cambia y qué fallos conocidos trae.</p>
+			<p class="mut">{ textos.RevisionPropuestasTocaArchivoBloqueo.T(ctx) }</p>
 			<p>
-				<a class="btn btn-secundario btn-pequeno" href={ templ.SafeURL(vcodigo.DepsReviewURL(vm.CV.Proj.Base(), "propuesta", uint64(vm.P.Number))) } hx-get={ vcodigo.DepsReviewURL(vm.CV.Proj.Base(), "propuesta", uint64(vm.P.Number)) + "&parte=panel" } hx-target="closest div" hx-swap="innerHTML" hx-push-url="false">Revisar las dependencias</a>
+				<a class="btn btn-secundario btn-pequeno" href={ templ.SafeURL(vcodigo.DepsReviewURL(vm.CV.Proj.Base(), "propuesta", uint64(vm.P.Number))) } hx-get={ vcodigo.DepsReviewURL(vm.CV.Proj.Base(), "propuesta", uint64(vm.P.Number)) + "&parte=panel" } hx-target="closest div" hx-swap="innerHTML" hx-push-url="false">{ textos.RevisionPropuestasRevisarDependencias.T(ctx) }</a>
 			</p>
 		</div>
 	}
 }
 
 templ propFilesAction(vm vbase.PropVM) {
-	@ui.LinkButton(ui.ButtonProps{Variant: "fantasma", Label: "Ver el diff", Href: vm.Base() + "/archivos", Icon: "git-compare", Small: true})
+	@ui.LinkButton(ui.ButtonProps{Variant: "fantasma", Label: textos.RevisionPropuestasVerElDiff.T(ctx), Href: vm.Base() + "/archivos", Icon: "git-compare", Small: true})
 }
 
 func checkIcon(state string) string {
@@ -961,7 +963,7 @@ func checkIcon(state string) string {
 templ propCierres(list []issues.Cierre) {
 	if slices.ContainsFunc(list, func(c issues.Cierre) bool { return c.May }) {
 		<fieldset class="prop-cierres">
-			<legend>Al unir se cerrarán:</legend>
+			<legend>{ textos.RevisionPropuestasAlUnirSeCerraran.T(ctx) }</legend>
 			for _, c := range list {
 				if c.May {
 					<label class="prop-borrar"><input type="checkbox" name="cierra" value={ c.Ref() } checked/> <span>{ c.Ref() } { c.Title }</span></label>
@@ -971,7 +973,7 @@ templ propCierres(list []issues.Cierre) {
 	}
 	for _, c := range list {
 		if !c.May {
-			<p class="mut prop-porque">No puedes cerrar { c.Ref() } { c.Title }: quedará enlazado y abierto.</p>
+			<p class="mut prop-porque">{ textos.RevisionPropuestasNoPuedesCerrarIssue.T(ctx) } { c.Ref() } { c.Title }: { textos.RevisionPropuestasQuedaraEnlazado.T(ctx) }</p>
 		}
 	}
 }
@@ -982,20 +984,20 @@ templ PropMergeBox(vm vbase.PropVM) {
 			<h2 id="estado-t">
 				switch vm.P.State {
 					case proposals.StateMerged:
-						Unida
+						{ textos.RevisionPropuestasUnida.T(ctx) }
 					case proposals.StateClosed:
-						Cerrada sin unir
+						{ textos.RevisionPropuestasCerradaSinUnir.T(ctx) }
 					default:
 						if vm.P.Draft {
-							Borrador
+							{ textos.ComunBorrador.T(ctx) }
 						} else if vm.P.PendingApproval != "" {
-							Espera la aprobación de una zona
+							{ textos.RevisionPropuestasEsperaZonaTitulo.T(ctx) }
 						} else if len(vm.Rev.State.Blocking) > 0 {
-							Con cambios pedidos
+							{ textos.RevisionPropuestasConCambiosPedidos.T(ctx) }
 						} else if vm.Rev.State.Approvals > 0 {
-							Con visto bueno
+							{ textos.RevisionPropuestasConVistoBueno.T(ctx) }
 						} else {
-							Lista para revisar
+							{ textos.RevisionPropuestasListaParaRevisar.T(ctx) }
 						}
 				}
 			</h2>
@@ -1011,8 +1013,8 @@ templ PropMergeBox(vm vbase.PropVM) {
 					<p class="prop-resultado">
 						@ui.Icon("circle-check")
 						<span>
-							Entró al tronco como <a class="mono" href={ templ.SafeURL(vbase.TxHref(vm.CV.Proj.Base(), vm.P.MergedTx)) }>{ vbase.Txs(vm.P.MergedTx) }</a>,
-							unida por <strong>{ vm.P.MergedBy }</strong>,{ " " }
+							{ textos.RevisionPropuestasEntroAlTroncoComo.T(ctx) } <a class="mono" href={ templ.SafeURL(vbase.TxHref(vm.CV.Proj.Base(), vm.P.MergedTx)) }>{ vbase.Txs(vm.P.MergedTx) }</a>,
+							{ textos.RevisionPropuestasUnidaPor.T(ctx) } <strong>{ vm.P.MergedBy }</strong>,{ " " }
 							@ui.TimeEl(vm.P.MergedAt)
 							@vcodigo.SalidaDonde(vm.CV.Proj.Base(), vm.Salida)
 						</span>
@@ -1020,29 +1022,29 @@ templ PropMergeBox(vm vbase.PropVM) {
 					if vm.P.MergedBy != vm.P.Author.Handle {
 						<p class="mut prop-nota">
 							@ui.Icon("info")
-							<span>En el historial el cambio queda a nombre de <strong>{ vm.P.Author.Handle }</strong>, que lo propuso, y no de quien lo unió.</span>
+							<span>{ textos.RevisionPropuestasHistorialANombre.T(ctx) } <strong>{ vm.P.Author.Handle }</strong>, { textos.RevisionPropuestasQueLoPropuso.T(ctx) }</span>
 						</p>
 					}
 					if vm.RevertHref != "" {
-						@ui.LinkButton(ui.ButtonProps{Variant: "fantasma", Label: "Revertir", Href: vm.RevertHref, Icon: "undo-2", Small: true})
+						@ui.LinkButton(ui.ButtonProps{Variant: "fantasma", Label: textos.RevisionPropuestasRevertir.T(ctx), Href: vm.RevertHref, Icon: "undo-2", Small: true})
 					}
 					if vm.CanUndo {
 						<form method="post" action={ templ.SafeURL(vm.Base() + "/deshacer") }>
-							<button class="btn btn-fantasma" type="submit">Proponer deshacerla</button>
+							<button class="btn btn-fantasma" type="submit">{ textos.RevisionPropuestasProponerDeshacerla.T(ctx) }</button>
 						</form>
 					}
 				case proposals.StateClosed:
 					<p class="prop-resultado prop-resultado-cerrada">
 						@ui.Icon("circle-x")
 						<span>
-							Cerrada por <strong>{ vm.P.ClosedBy }</strong>{ " " }
+							{ textos.RevisionPropuestasCerradaPor.T(ctx) } <strong>{ vm.P.ClosedBy }</strong>{ " " }
 							@ui.TimeEl(vm.P.ClosedAt)
-							{ " · " + propCloseWhy(vm.P) }
+							{ " · " + propCloseWhy(ctx, vm.P) }
 						</span>
 					</p>
 					if vm.CanReopen {
 						<form id="prop-reabrir" method="post" action={ templ.SafeURL(vm.Base() + "/reabrir") }>
-							<button class="btn btn-secundario" type="submit">Reabrir</button>
+							<button class="btn btn-secundario" type="submit">{ textos.RevisionPropuestasReabrir.T(ctx) }</button>
 						</form>
 					} else if vm.ReopenWhy != "" {
 						<p class="mut">{ vm.ReopenWhy }</p>
@@ -1074,19 +1076,19 @@ templ PropMergeBox(vm vbase.PropVM) {
 					}
 					if vm.Moved != nil {
 						<div class="prop-acciones">
-							@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Traer lo nuevo a " + vm.Moved.Derived, Href: vm.Moved.Href, Icon: "git-fork"})
-							<p class="mut prop-porque">El original avanzó { vbase.Plural(vm.Moved.Behind, "cambio", "cambios") } y choca con esta propuesta.</p>
+							@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: textos.RevisionPropuestasTraerLoNuevo.T(ctx, vm.Moved.Derived), Href: vm.Moved.Href, Icon: "git-fork"})
+							<p class="mut prop-porque">{ textos.RevisionPropuestasOriginalAvanzo.T(ctx, vm.Moved.Behind) }</p>
 						</div>
 					}
 					if vm.P.Draft {
-						<p class="prop-aviso">@ui.Icon("circle-dashed")<span>Es un borrador: no se puede unir y nadie que apruebe recibió aviso. { vm.P.Author.Handle } la marca «Lista para revisión» cuando esté.</span></p>
+						<p class="prop-aviso">@ui.Icon("circle-dashed")<span>{ textos.RevisionPropuestasEsBorradorNadie.T(ctx, vm.P.Author.Handle) }</span></p>
 					}
 					if vm.Withdraw != "" {
 						<div class="prop-acciones">
 							<form id="prop-retirar" method="post" action={ templ.SafeURL(vm.CV.Proj.Base() + "/propuestas/" + strconv.Itoa(vm.P.Number) + "/retirar") } hx-boost="false">
-								<button class="btn btn-secundario" type="submit">@ui.Icon("x")<span>Retirar esta versión</span></button>
+								<button class="btn btn-secundario" type="submit">@ui.Icon("x")<span>{ textos.RevisionPropuestasRetirarVersion.T(ctx) }</span></button>
 							</form>
-							<p class="mut prop-porque">Espera la aprobación de una zona protegida y no puedes aprobarla porque es en parte tuya. Si la retiras no entra al tronco, queda tu nombre y la propuesta sigue abierta: admite otra versión, que pide aprobación otra vez.</p>
+							<p class="mut prop-porque">{ textos.RevisionPropuestasRetirarAyuda.T(ctx) }</p>
 						</div>
 					}
 					if vm.ActAs != nil {
@@ -1097,11 +1099,11 @@ templ PropMergeBox(vm vbase.PropVM) {
 							@ui.Icon("triangle-alert")
 							<span>
 								if vm.Seen == 0 {
-									Todavía no se han mostrado aquí los cambios de la versión { strconv.Itoa(vm.P.Rev) }.
+									{ textos.RevisionPropuestasNoSeHanMostrado.T(ctx, strconv.Itoa(vm.P.Rev)) }
 								} else {
-									Viste los cambios de la versión { strconv.Itoa(vm.Seen) } y la propuesta va por la { strconv.Itoa(vm.P.Rev) }.
+									{ textos.RevisionPropuestasVisteVersion.T(ctx, strconv.Itoa(vm.Seen), strconv.Itoa(vm.P.Rev)) }
 								}
-								<a href={ templ.SafeURL(vm.Base() + "/archivos") }>Mira los cambios de ahora</a> antes de unirla o aprobar sus pruebas.
+								<a href={ templ.SafeURL(vm.Base() + "/archivos") }>{ textos.RevisionPropuestasMiraLosCambios.T(ctx) }</a> { textos.RevisionPropuestasAntesDeUnirlaOAprobar.T(ctx) }
 							</span>
 						</p>
 					}
@@ -1110,16 +1112,16 @@ templ PropMergeBox(vm vbase.PropVM) {
 							<p class="prop-aviso" role="status">
 								@ui.Icon("clock")
 								<span>
-									Se unirá sola cuando la verificación previa de la versión { strconv.Itoa(vm.P.Rev) } quede en verde
+									{ textos.RevisionPropuestasSeUniraSola.T(ctx, strconv.Itoa(vm.P.Rev)) }
 									if vm.AutoBy != "" {
-										, a nombre de quien la pidió: <strong>{ vm.AutoBy }</strong>
+										, { textos.RevisionPropuestasANombreDeQuienLaPidio.T(ctx) } <strong>{ vm.AutoBy }</strong>
 									}
-									. Si cambia la versión, pasa a borrador, falla o hay choque, se desactiva.
+									. { textos.RevisionPropuestasSeDesactivaSi.T(ctx) }
 								</span>
 							</p>
 							if vm.AutoCancel {
 								<form id="prop-cancelar-union" method="post" action={ templ.SafeURL(vm.Base() + "/cancelar-union") }>
-									<button class="btn btn-fantasma" type="submit">Cancelar la unión automática</button>
+									<button class="btn btn-fantasma" type="submit">{ textos.RevisionPropuestasCancelarUnionAutomatica.T(ctx) }</button>
 								</form>
 							}
 						</div>
@@ -1127,63 +1129,63 @@ templ PropMergeBox(vm vbase.PropVM) {
 					<div class="prop-acciones">
 						if vm.CanReady {
 							<form id="prop-lista" method="post" action={ templ.SafeURL(vm.Base() + "/lista") }>
-								<button class="btn btn-primario" type="submit">@ui.Icon("circle-check")<span>Lista para revisión</span></button>
+								<button class="btn btn-primario" type="submit">@ui.Icon("circle-check")<span>{ textos.RevisionPropuestasListaParaRevision.T(ctx) }</span></button>
 							</form>
 						}
 						if vm.CanMerge {
-							<form id="prop-unir" data-visto={ vm.Base() + "#" + strconv.Itoa(vm.Seen) + "#" + vm.P.Title } method="post" action={ templ.SafeURL(vm.Base() + "/unir") }>
+							<form id="prop-unir" data-visto={ vm.Base() + "#" + strconv.Itoa(vm.Seen) + "#" + vm.P.Title + pideEnLaMarca(vm.PideMotivo) } method="post" action={ templ.SafeURL(vm.Base() + "/unir") }>
 								<input type="hidden" name="version" value={ strconv.Itoa(vm.P.Rev) }/>
 								<input type="hidden" name="titulo" value={ vm.P.Title }/>
 								@propCierres(vm.Cierres)
 								if len(vm.PideMotivo) > 0 {
-									<p class="prop-aviso">@ui.Icon("triangle-alert")<span>{ propCambiosPedidos(vm.PideMotivo) }</span></p>
-									<label for="prop-motivo-union">Motivo para unirla igualmente</label>
+									<p class="prop-aviso">@ui.Icon("triangle-alert")<span>{ propCambiosPedidos(ctx, vm.PideMotivo) }</span></p>
+									<label for="prop-motivo-union">{ textos.RevisionPropuestasMotivoParaUnirIgual.T(ctx) }</label>
 									<textarea class="entrada" id="prop-motivo-union" name="motivo" rows="2" maxlength={ strconv.Itoa(proposals.MaxOverrideReason) } required></textarea>
 								}
-								<button class={ "btn", templ.KV("btn-primario", vm.MergeWhy == "" && vm.Seen >= vm.P.Rev), templ.KV("btn-secundario", vm.MergeWhy != "" || vm.Seen < vm.P.Rev) } type="submit" disabled?={ vm.MergeWhy != "" || vm.Seen < vm.P.Rev } title={ vm.MergeWhy } hx-confirm={ "¿Unir " + vbase.PropN(vm.P.Number) + " «" + vm.P.Title + "» al tronco? Entra como un solo cambio a nombre de " + vm.P.Author.Handle + "; tú quedas como quien la unió." + propRunWarning(vm.CanApprove, vm.CV.Page.Status.Prueba) }>@ui.Icon("git-compare")<span>Unir al tronco (versión { strconv.Itoa(vm.P.Rev) })</span></button>
+								<button class={ "btn", templ.KV("btn-primario", vm.MergeWhy == "" && vm.Seen >= vm.P.Rev), templ.KV("btn-secundario", vm.MergeWhy != "" || vm.Seen < vm.P.Rev) } type="submit" disabled?={ vm.MergeWhy != "" || vm.Seen < vm.P.Rev } title={ vm.MergeWhy } hx-confirm={ textos.RevisionPropuestasConfirmaUnir.T(ctx, vbase.PropN(vm.P.Number), vm.P.Title, vm.P.Author.Handle) + propRunWarning(ctx, vm.CanApprove, vm.CV.Page.Status.Prueba) }>@ui.Icon("git-compare")<span>{ textos.RevisionPropuestasUnirAlTroncoVersion.T(ctx, strconv.Itoa(vm.P.Rev)) }</span></button>
 								if vm.AutoOffer {
-									<button class="btn btn-secundario" type="submit" formaction={ templ.SafeURL(vm.Base() + "/unir-cuando-pase") } disabled?={ vm.Seen < vm.P.Rev } title="Se une sola cuando esta versión quede en verde y tenga los vistos buenos que pide el proyecto" hx-confirm={ "¿Unir " + vbase.PropN(vm.P.Number) + " «" + vm.P.Title + "» cuando pase? Se unirá sola, como si la unieras tú, cuando la versión " + strconv.Itoa(vm.P.Rev) + " quede en verde y tenga los vistos buenos que pide el proyecto." }>@ui.Icon("clock")<span>Unir cuando pase</span></button>
+									<button class="btn btn-secundario" type="submit" formaction={ templ.SafeURL(vm.Base() + "/unir-cuando-pase") } disabled?={ vm.Seen < vm.P.Rev } title={ textos.RevisionPropuestasSeUneSolaCuandoEsta.T(ctx) } hx-confirm={ textos.RevisionPropuestasConfirmaUnirCuandoPase.T(ctx, vbase.PropN(vm.P.Number), vm.P.Title, strconv.Itoa(vm.P.Rev)) }>@ui.Icon("clock")<span>{ textos.RevisionPropuestasUnirCuandoPase.T(ctx) }</span></button>
 								}
 							</form>
 							@propQueFalta(vm)
 							if vm.CanApprove && vm.MergeWhy == "" {
-								<p class="mut prop-porque">{ "Sus pruebas todavía no se han aprobado: " + alUnirCorre(vm.CV.Page.Status.Prueba) }</p>
+								<p class="mut prop-porque">{ textos.RevisionPropuestasPruebasSinAprobar.T(ctx, alUnirCorre(ctx, vm.CV.Page.Status.Prueba)) }</p>
 							}
 						}
 						if vm.CanRebase {
 							<form id="prop-poner-al-dia" hx-boost="false" method="post" action={ templ.SafeURL(vm.Base() + "/poner-al-dia") }>
 								<input type="hidden" name="version" value={ strconv.Itoa(vm.P.Rev) }/>
-								<button class="btn btn-secundario" type="submit" title="Sube una versión nueva sobre la punta de ahora, si todo entra limpio">@ui.Icon("refresh-cw")<span>Poner al día con la punta</span></button>
+								<button class="btn btn-secundario" type="submit" title={ textos.RevisionPropuestasPonerAlDiaAyuda.T(ctx) }>@ui.Icon("refresh-cw")<span>{ textos.RevisionPropuestasPonerAlDia.T(ctx) }</span></button>
 							</form>
 						}
 						if vm.CanUpdate && vm.Cadena.Orphan {
 							<form id="prop-desencadenar" hx-boost="false" method="post" action={ templ.SafeURL(vm.Base() + "/desencadenar") }>
 								<input type="hidden" name="version" value={ strconv.Itoa(vm.P.Rev) }/>
-								<button class="btn btn-secundario" type="submit" title="Sube una versión nueva que va sobre el tronco, si entra limpia">Quitar de la cadena</button>
+								<button class="btn btn-secundario" type="submit" title={ textos.RevisionPropuestasQuitarDeCadenaAyuda.T(ctx) }>{ textos.RevisionPropuestasQuitarDeLaCadena.T(ctx) }</button>
 							</form>
 						}
 						if vm.CanApprove && vm.SinProbar == "" {
 							<form id="prop-aprobar-pruebas" data-visto={ vm.Base() } method="post" action={ templ.SafeURL(vm.Base() + "/aprobar-pruebas") }>
 								<input type="hidden" name="version" value={ strconv.Itoa(vm.P.Rev) }/>
-								<button class="btn btn-fantasma" type="submit" title={ propAprobarTitulo(vm.CV.Page.Status.Prueba) }>Aprobar correr las pruebas de la versión { strconv.Itoa(vm.P.Rev) }</button>
+								<button class="btn btn-fantasma" type="submit" title={ propAprobarTitulo(ctx, vm.CV.Page.Status.Prueba) }>{ textos.RevisionPropuestasAprobarPruebasVersion.T(ctx, strconv.Itoa(vm.P.Rev)) }</button>
 							</form>
 						}
 						if vm.CanUpdate && len(vm.Changes) > 1 {
-							<a class="btn btn-fantasma" href={ templ.SafeURL(vm.Base() + "/repartir") } title="Saca propuestas más pequeñas por grupos de archivos">Repartir en varias</a>
+							<a class="btn btn-fantasma" href={ templ.SafeURL(vm.Base() + "/repartir") } title={ textos.RevisionPropuestasRepartirAyuda.T(ctx) }>{ textos.RevisionPropuestasRepartirEnVarias.T(ctx) }</a>
 						}
 						if vm.CanDraft {
 							<form id="prop-borrador" method="post" action={ templ.SafeURL(vm.Base() + "/borrador") }>
-								<button class="btn btn-fantasma" type="submit" title="Deja de poder unirse hasta que la marques lista otra vez">Volver a borrador</button>
+								<button class="btn btn-fantasma" type="submit" title={ textos.RevisionPropuestasVolverABorradorAyuda.T(ctx) }>{ textos.RevisionPropuestasVolverABorrador.T(ctx) }</button>
 							</form>
 						}
 						if vm.CanClose {
 							<form id="prop-cerrar" method="post" action={ templ.SafeURL(vm.Base() + "/cerrar") }>
-								<button class="btn btn-fantasma" type="submit" hx-confirm={ propCloseConfirm(vm.Withdraw != "") }>Cerrar sin unir</button>
+								<button class="btn btn-fantasma" type="submit" hx-confirm={ propCloseConfirm(ctx, vm.Withdraw != "") }>{ textos.RevisionPropuestasCerrarSinUnir.T(ctx) }</button>
 							</form>
 						}
 						if vm.CanSpam {
 							<form id="prop-spam" method="post" action={ templ.SafeURL(vm.Base() + "/spam") }>
-								<button class="btn btn-fantasma" type="submit" hx-confirm="Se cierra como spam y baja los cupos de quien responde por ella. Reabrirla lo deshace.">Cerrar como spam</button>
+								<button class="btn btn-fantasma" type="submit" hx-confirm={ textos.RevisionPropuestasConfirmaSpam.T(ctx) }>{ textos.RevisionPropuestasCerrarComoSpam.T(ctx) }</button>
 							</form>
 						}
 					</div>
@@ -1197,16 +1199,16 @@ templ PropMergeBox(vm vbase.PropVM) {
 						<p class="mut prop-porque" role="status">{ vm.MergeWhy }</p>
 					}
 					if vm.MergeWhy == "" && vm.CanMerge && vm.NoAuto && !vm.Auto {
-						<p class="mut prop-porque">Hay cambios pedidos: puedes unirla tú, pero no dejar pedido que se una sola.</p>
+						<p class="mut prop-porque">{ textos.RevisionPropuestasHayCambiosPedidos.T(ctx) }</p>
 					}
 					if vm.CanMerge && vm.MergeWhy == "" {
 						<p class="mut prop-nota">
 							@ui.Icon("info")
-							<span>Unir entra la propuesta en principal como un solo { "@N" } a nombre de <strong>{ vm.P.Author.Handle }</strong> (autoría delegada) y deja <strong>{ vm.CV.Page.User.Handle }</strong> en el motivo como quien la unió.</span>
+							<span>{ textos.RevisionPropuestasUnirEntraComoUnSolo.T(ctx) } { "@N" } { textos.RevisionPropuestasANombreDe.T(ctx) } <strong>{ vm.P.Author.Handle }</strong> { textos.RevisionPropuestasAutoriaDelegada.T(ctx) } { textos.RevisionPropuestasYDeja.T(ctx) } <strong>{ vm.CV.Page.User.Handle }</strong> { textos.RevisionPropuestasEnElMotivo.T(ctx) }</span>
 						</p>
 					}
 					if vm.P.ChecksOK != "" {
-						<p class="mut">Pruebas previas aprobadas por { vm.P.ChecksOK }.</p>
+						<p class="mut">{ textos.RevisionPropuestasPruebasAprobadasPor.T(ctx, vm.P.ChecksOK) }</p>
 					}
 			}
 			@propBackports(vm)
@@ -1214,46 +1216,45 @@ templ PropMergeBox(vm vbase.PropVM) {
 	</section>
 }
 
-func propCloseConfirm(waiting bool) string {
+func propCloseConfirm(ctx context.Context, waiting bool) string {
 	if waiting {
-		return "¿Cerrar la propuesta sin unirla? La versión que espera aprobación se retira y no entra al tronco."
+		return textos.RevisionPropuestasConfirmaCerrarEsperando.T(ctx)
 	}
-	return "¿Cerrar la propuesta sin unirla?"
+	return textos.RevisionPropuestasConfirmaCerrar.T(ctx)
 }
 
 // propCambiosPedidos se dice antes de unir por encima de lo pedido.
-func propCambiosPedidos(who []string) string {
-	return "@" + strings.Join(who, ", @") + " pidió cambios. Puedes unirla diciendo por qué: se ve en la conversación y le llega un aviso."
+func propCambiosPedidos(ctx context.Context, who []string) string {
+	return textos.RevisionPropuestasPidioCambios.T(ctx, "@"+strings.Join(who, ", @"))
 }
 
 // propRunWarning avisa en «Unir» de que unir también es aprobar correr unas pruebas que nadie aprobó.
-func propRunWarning(unapproved bool, quien jigd.Pruebas) string {
+func propRunWarning(ctx context.Context, unapproved bool, quien jigd.Pruebas) string {
 	if unapproved {
-		return " Sus pruebas no se han aprobado: " + alUnirCorre(quien)
+		return " " + textos.RevisionPropuestasPruebasNoAprobadasAviso.T(ctx, alUnirCorre(ctx, quien))
 	}
 	return ""
 }
 
 // alUnirCorre dice qué pasa con el código de fuera: es un aviso de riesgo, así que sin saber quién prueba se avisa igual.
-func alUnirCorre(quien jigd.Pruebas) string {
+func alUnirCorre(ctx context.Context, quien jigd.Pruebas) string {
 	if quien == jigd.PruebasSolas {
-		return "al unir, ese código se ejecuta en la máquina que prueba el proyecto."
+		return textos.RevisionPropuestasAlUnirSeEjecuta.T(ctx)
 	}
-	return "al unir, ese código entra al tronco y correrá cuando se pruebe el proyecto."
+	return textos.RevisionPropuestasAlUnirEntra.T(ctx)
 }
 
-func propAprobarTitulo(quien jigd.Pruebas) string {
-	t := "Deja que el código de esta versión se suba al tronco corto de la propuesta"
+func propAprobarTitulo(ctx context.Context, quien jigd.Pruebas) string {
 	if quien == jigd.PruebasSolas {
-		return t + " y se pruebe antes de unir"
+		return textos.RevisionPropuestasAprobarTituloYPrueba.T(ctx)
 	}
-	return t
+	return textos.RevisionPropuestasAprobarTitulo.T(ctx)
 }
 
 // propFalta es la lista corta de lo que falta para unir; el detalle de cada punto está en las comprobaciones de arriba.
 templ propFalta(t proposals.ToMerge) {
 	if list := t.Pending(); len(list) > 0 {
-		<h3 class="prop-check-t" id="falta-t">Falta para unir</h3>
+		<h3 class="prop-check-t" id="falta-t">{ textos.RevisionPropuestasFaltaParaUnir.T(ctx) }</h3>
 		<ul class="prop-checks" aria-labelledby="falta-t">
 			for _, n := range list {
 				<li class={ "prop-check", "prop-check-" + needCheck(n.State) }>
@@ -1263,7 +1264,7 @@ templ propFalta(t proposals.ToMerge) {
 						<p class="mut">
 							{ n.Action }
 							if n.Who != "" {
-								{ " Lo resuelve: " + n.Who + "." }
+								{ " " + textos.RevisionPropuestasLoResuelve.T(ctx, n.Who) }
 							}
 						</p>
 					</div>
@@ -1285,70 +1286,70 @@ func needCheck(state string) string {
 templ propQueFalta(vm vbase.PropVM) {
 	switch {
 		case vm.ActAs != nil && vm.MergeWhy != "":
-			<a class="btn btn-secundario" href="#prop-actas">Ver qué falta</a>
+			<a class="btn btn-secundario" href="#prop-actas">{ textos.RevisionPropuestasVerQueFalta.T(ctx) }</a>
 		case vm.P.Draft:
 		case vm.PorRevision:
-			<a class="btn btn-secundario" href="#revision">Ver la revisión</a>
+			<a class="btn btn-secundario" href="#revision">{ textos.RevisionPropuestasVerLaRevision.T(ctx) }</a>
 		case len(vm.Deps.Unmet()) > 0:
-			<a class="btn btn-secundario" href="#depende">Ver de qué depende</a>
+			<a class="btn btn-secundario" href="#depende">{ textos.RevisionPropuestasVerDeQueDepende.T(ctx) }</a>
 		case vm.MergeWhy != "":
 			if vm.CanUpdate {
-				<a class="btn btn-primario" href={ templ.SafeURL(vm.Base() + "/actualizar") }>Subir una versión</a>
+				<a class="btn btn-primario" href={ templ.SafeURL(vm.Base() + "/actualizar") }>{ textos.RevisionPropuestasSubirUnaVersion.T(ctx) }</a>
 			}
 		case vm.Seen < vm.P.Rev:
-			<a class="btn btn-primario" href={ templ.SafeURL(vm.Base() + "/archivos") }>Ver los cambios</a>
+			<a class="btn btn-primario" href={ templ.SafeURL(vm.Base() + "/archivos") }>{ textos.RevisionPropuestasVerLosCambios.T(ctx) }</a>
 	}
 }
 
-func propCloseWhy(p proposals.Proposal) string {
+func propCloseWhy(ctx context.Context, p proposals.Proposal) string {
 	switch p.CloseReason {
 	case proposals.ReasonAuthor:
 		if p.ClosedBy != p.Author.Handle {
-			return "en nombre de " + p.Author.Handle + ", por quien responde por él"
+			return textos.RevisionPropuestasEnNombreDe.T(ctx, p.Author.Handle)
 		}
-		return "por quien la propuso"
+		return textos.RevisionPropuestasPorQuienLaPropuso.T(ctx)
 	case proposals.ReasonStale:
-		return "sin movimiento"
+		return textos.RevisionPropuestasPorSinMovimiento.T(ctx)
 	case proposals.ReasonSpam:
-		return "como spam"
+		return textos.RevisionPropuestasComoSpam.T(ctx)
 	}
-	return "por un miembro"
+	return textos.RevisionPropuestasPorUnMiembro.T(ctx)
 }
 
 // actAsBox explica el permiso que falta en jig; la línea de jigd.toml solo la recibe quien administra la instalación.
 templ ActAsBox(n *vbase.ActAsNotice) {
 	<div class="prop-actas" id="prop-actas" role="note">
-		<p class="prop-actas-t">En esta instalación no se puede unir</p>
-		<p>A esta instalación le falta un permiso para anotar quién escribió cada cambio. La propuesta queda guardada aquí.</p>
+		<p class="prop-actas-t">{ textos.RevisionPropuestasActasTitulo.T(ctx) }</p>
+		<p>{ textos.RevisionPropuestasActasFalta.T(ctx) }</p>
 		if n.Admin {
-			<p>Añade esto a <code>{ n.File }</code> (si ya tiene <code>[delegates]</code>, suma el usuario a <code>allow</code>) y reinicia jigd, que solo lo lee al arrancar:</p>
+			<p>{ textos.RevisionPropuestasActasAnade.T(ctx) } <code>{ n.File }</code> ({ textos.RevisionPropuestasActasSiYaTiene.T(ctx) } <code>[delegates]</code>, { textos.RevisionPropuestasActasSumaUsuario.T(ctx) } <code>allow</code>) { textos.RevisionPropuestasActasReinicia.T(ctx) }</p>
 			<pre tabindex="0"><code>{ n.Lines }</code></pre>
-			<p>El permiso es del usuario del sistema: lo recibe cualquier proceso suyo que abra el socket. Es opcional: ponlo solo si aceptas eso.</p>
+			<p>{ textos.RevisionPropuestasActasDelUsuario.T(ctx) }</p>
 		} else if n.Admins != "" {
-			<p>Pídeselo a quien administra esta instalación: <strong>{ n.Admins }</strong>.</p>
+			<p>{ textos.RevisionPropuestasActasPideseloA.T(ctx) } <strong>{ n.Admins }</strong>.</p>
 		} else {
-			<p>Pídeselo a quien administra esta instalación.</p>
+			<p>{ textos.RevisionPropuestasActasPideselo.T(ctx) }</p>
 		}
 	</div>
 }
 
 templ propVersionsView(vm vbase.PropVM) {
 	<section class="caja">
-		<header class="caja-cab"><h2>Versiones subidas</h2></header>
+		<header class="caja-cab"><h2>{ textos.RevisionPropuestasVersionesSubidas.T(ctx) }</h2></header>
 		<div class="caja-cuerpo">
 			<ol class="prop-versiones" role="list">
 				for i := len(vm.Revs) - 1; i >= 0; i-- {
 					<li>
-						<p><strong>Versión { strconv.Itoa(vm.Revs[i].Rev) }</strong>
+						<p><strong>{ textos.RevisionPropuestasVersionN.T(ctx, strconv.Itoa(vm.Revs[i].Rev)) }</strong>
 							if vm.Revs[i].Rev == vm.P.Rev {
-								<span class="pill pill-accion">actual</span>
+								<span class="pill pill-accion">{ textos.RevisionPropuestasActual.T(ctx) }</span>
 							}
-							<span class="mut">por { vm.Revs[i].By }</span>
+							<span class="mut">{ textos.RevisionPropuestasPor.T(ctx) } { vm.Revs[i].By }</span>
 							@ui.TimeEl(vm.Revs[i].At)
 						</p>
 						<p class="mut">
-							sobre <span class="mono">{ vbase.Txs(vm.Revs[i].BaseTx) }</span> · { propFiles(vm.Revs[i].Files) }
-							<span class="prop-mas">+{ vbase.CifraEs(vm.Revs[i].Added) }</span> <span class="prop-menos">−{ vbase.CifraEs(vm.Revs[i].Removed) }</span>
+							{ textos.RevisionPropuestasSobre.T(ctx) } <span class="mono">{ vbase.Txs(vm.Revs[i].BaseTx) }</span> · { propFiles(ctx, vm.Revs[i].Files) }
+							<span class="prop-mas">+{ idioma.Numero(ctx, vm.Revs[i].Added) }</span> <span class="prop-menos">−{ idioma.Numero(ctx, vm.Revs[i].Removed) }</span>
 							if vm.Revs[i].Note != "" {
 								· { vm.Revs[i].Note }
 							}
@@ -1362,14 +1363,14 @@ templ propVersionsView(vm vbase.PropVM) {
 
 // propChoques dice, archivo por archivo, por qué no entra y en qué cambios de principal se tocó.
 templ propChoques(proyecto string, clashes []proposals.Clash) {
-	<ul class="prop-choques" aria-label="Archivos que chocan">
+	<ul class="prop-choques" aria-label={ textos.RevisionPropuestasArchivosQueChocan.T(ctx) }>
 		for _, c := range clashes {
 			<li>
 				<code class="mono">{ c.Path }</code>
-				<span>{ c.Why }</span>
+				<span>{ c.WhyIn(ctx) }</span>
 				if len(c.Txs) > 0 {
 					<span class="mut">
-						Lo cambió
+						{ textos.RevisionPropuestasLoCambio.T(ctx) }
 						for _, tx := range c.Txs {
 							<a class="mono" href={ templ.SafeURL(proyecto + "/cambio/" + strconv.FormatUint(tx, 10)) }>{ "@" + strconv.FormatUint(tx, 10) }</a>
 						}
@@ -1378,4 +1379,12 @@ templ propChoques(proyecto string, clashes []proposals.Clash) {
 			</li>
 		}
 	</ul>
+}
+
+// pideEnLaMarca cambia la marca de «Unir» cuando alguien pide cambios o deja de pedirlos, para que el formulario se repinte.
+func pideEnLaMarca(quien []string) string {
+	if len(quien) == 0 {
+		return ""
+	}
+	return "#" + strings.Join(quien, ",")
 }

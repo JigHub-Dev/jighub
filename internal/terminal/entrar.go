@@ -225,7 +225,7 @@ func (p *peticion) entrar() error {
 			if s.Clase == claseDispositivo { // no se va a guardar: que no quede abierta
 				p.ocultos.anota(s.Token, s.Refresco)
 				if p.revocar(s) != nil {
-					p.di("La sesión recién aprobada no se pudo cerrar en %s: ciérrala en Ajustes, Máquinas.", s.Servidor)
+					p.di("La sesión recién aprobada no se pudo cerrar en %s: ciérrala en Ajustes → Máquinas y claves → Máquinas.", s.Servidor)
 				}
 			}
 			return err
@@ -242,6 +242,7 @@ func (p *peticion) entrar() error {
 	}
 	defer soltar()
 	antes, errAntes := alm.leerPropia()
+	p.leida = nil
 	if err := alm.guardar(s); err != nil {
 		return err
 	}
@@ -264,7 +265,7 @@ func (p *peticion) entrar() error {
 	if errAntes == nil && antes.Clase == claseDispositivo { // la sesión que se reemplaza no debe quedar viva
 		p.ocultos.anota(antes.Token, antes.Refresco)
 		if p.revocar(antes) != nil {
-			p.di("La sesión anterior no se pudo cerrar en %s: ciérrala en Ajustes, Máquinas.", antes.Servidor)
+			p.di("La sesión anterior no se pudo cerrar en %s: ciérrala en Ajustes → Máquinas y claves → Máquinas.", antes.Servidor)
 		}
 	}
 	p.limpiarVieja(s)
@@ -351,7 +352,7 @@ func (p *peticion) salir() error {
 		if berr := alm.borrar(); berr != nil {
 			return berr
 		}
-		p.di("Se borró la sesión guardada. No se pudo leer, así que no se cerró en el servidor: mira Ajustes, Máquinas.")
+		p.di("Se borró la sesión guardada. No se pudo leer, así que no se cerró en el servidor: mira Ajustes → Máquinas y claves → Máquinas.")
 		return nil
 	}
 	p.ocultos.anota(s.Token, s.Refresco)
@@ -364,7 +365,7 @@ func (p *peticion) salir() error {
 	}
 	switch {
 	case errRevocar != nil:
-		return fallo(salidaServidor, "Se borró la sesión de esta máquina, pero no se pudo cerrar en "+s.Servidor+": ciérrala en Ajustes, Máquinas. ("+errRevocar.Error()+")")
+		return fallo(salidaServidor, "Se borró la sesión de esta máquina, pero no se pudo cerrar en "+s.Servidor+": ciérrala en Ajustes → Máquinas y claves → Máquinas. ("+errRevocar.Error()+")")
 	case s.Clase == claseToken:
 		p.di("Se borró el token de esta máquina. El token sigue valiendo: revócalo en jighub si ya no lo quieres.")
 	default:
@@ -383,6 +384,13 @@ func (p *peticion) sesionVigente(gastado string) (sesion, error) {
 	if err != nil {
 		return sesion{}, err
 	}
+	vale := func(s sesion) bool {
+		return s.Clase != claseDispositivo || (s.Token != gastado && p.e.Ahora().Add(30*time.Second).Before(s.Vence))
+	}
+	if c := p.leida; c != nil && c.dir == alm.dir && p.e.Ahora().Before(c.hasta) && vale(c.s) {
+		p.ocultos.anota(c.s.Token, c.s.Refresco)
+		return c.s, nil
+	}
 	s, err := alm.leerPropia()
 	if errors.Is(err, errSinSesion) && p.destino != "" {
 		err = fallo(salidaSesion, "No has entrado en "+p.destino+". Usa: "+terminalid.Nombre+" entrar "+p.destino)
@@ -391,10 +399,8 @@ func (p *peticion) sesionVigente(gastado string) (sesion, error) {
 		return s, err
 	}
 	p.ocultos.anota(s.Token, s.Refresco)
-	vale := func(s sesion) bool {
-		return s.Clase != claseDispositivo || (s.Token != gastado && p.e.Ahora().Add(30*time.Second).Before(s.Vence))
-	}
 	if vale(s) {
+		p.recuerda(alm.dir, s)
 		return s, nil
 	}
 	soltar, err := alm.cerrojo()
@@ -411,6 +417,7 @@ func (p *peticion) sesionVigente(gastado string) (sesion, error) {
 		return nueva, fallo(salidaSesion, "La sesión cambió de servidor mientras tanto: repite la orden.")
 	}
 	if vale(nueva) {
+		p.recuerda(alm.dir, nueva)
 		return nueva, nil
 	}
 	if len(nueva.Clave) != ed25519.SeedSize {
@@ -435,6 +442,7 @@ func (p *peticion) sesionVigente(gastado string) (sesion, error) {
 	if err := p.deSesion(&nueva, t); err != nil {
 		return nueva, err
 	}
+	p.recuerda(alm.dir, nueva)
 	return nueva, alm.guardar(nueva)
 }
 

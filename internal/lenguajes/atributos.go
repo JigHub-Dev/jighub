@@ -54,7 +54,7 @@ type reglaAtributos struct {
 func LeerAtributos(data []byte) Atributos {
 	a, err := ajeno.Analizar(context.Background(), "gitattributes", len(data), ajeno.Tope, ajeno.Plazo, func() (Atributos, error) { return leerAtributosHere(data), nil })
 	if err != nil {
-		return Atributos{Avisos: []AvisoAtributos{{0, "no se pudo analizar"}}}
+		return Atributos{Avisos: []AvisoAtributos{{0, "no se pudo analizar"}}} // idioma: no: avisos que no se enseñan en ningún sitio
 	}
 	return a
 }
@@ -68,7 +68,7 @@ func leerAtributosHere(data []byte) Atributos {
 	}
 	if len(data) > MaxAtributos {
 		data = data[:MaxAtributos]
-		avisar(0, "pasa de 64 KiB: solo se lee el principio")
+		avisar(0, "pasa de 64 KiB: solo se lee el principio") // idioma: no: avisos que no se enseñan en ningún sitio
 	}
 	bytesPatrones := 0
 	for i, l := range strings.Split(string(data), "\n") {
@@ -79,23 +79,23 @@ func leerAtributosHere(data []byte) Atributos {
 		patron := campos[0]
 		switch {
 		case strings.HasPrefix(patron, `"`):
-			avisar(n, "jighub no lee patrones entre comillas: usa ? en lugar del espacio")
+			avisar(n, "jighub no lee patrones entre comillas: usa ? en lugar del espacio") // idioma: no: avisos que no se enseñan en ningún sitio
 			continue
 		case strings.HasPrefix(patron, "!"):
-			avisar(n, "un patrón de .gitattributes no puede empezar por !: escribe el atributo con -, como -linguist-detectable")
+			avisar(n, "un patrón de .gitattributes no puede empezar por !: escribe el atributo con -, como -linguist-detectable") // idioma: no: avisos que no se enseñan en ningún sitio
 			continue
 		case strings.HasSuffix(patron, "/"):
-			avisar(n, "un patrón acabado en / no alcanza ningún archivo: escribe "+recorta(patron)+"**")
+			avisar(n, "un patrón acabado en / no alcanza ningún archivo: escribe "+recorta(patron)+"**") // idioma: no: avisos que no se enseñan en ningún sitio
 			continue
 		case len(patron) > maxPatron:
-			avisar(n, "el patrón es demasiado largo")
+			avisar(n, "el patrón es demasiado largo") // idioma: no: avisos que no se enseñan en ningún sitio
 			continue
 		case len(a.reglas) == maxReglas:
-			avisar(n, "hay más de 500 reglas: las demás no se leen")
+			avisar(n, "hay más de 500 reglas: las demás no se leen") // idioma: no: avisos que no se enseñan en ningún sitio
 			return a
 		}
 		if bytesPatrones += len(patron); bytesPatrones > maxPatrones {
-			avisar(n, "los patrones pasan de 16 KiB entre todos: desde esta línea no se leen")
+			avisar(n, "los patrones pasan de 16 KiB entre todos: desde esta línea no se leen") // idioma: no: avisos que no se enseñan en ningún sitio
 			return a
 		}
 		r := reglaAtributos{porNombre: !strings.Contains(patron, "/"), tramos: strings.Split(strings.TrimPrefix(patron, "/"), "/")}
@@ -127,13 +127,13 @@ func leerAtributosHere(data []byte) Atributos {
 				lang := ""
 				if puesto {
 					if lang = highlight.NombreDeLenguaje(valor); lang == "" {
-						avisar(n, "jighub no conoce el lenguaje «"+recorta(valor)+"»: usa su nombre habitual (go, python, typescript…)")
+						avisar(n, "jighub no conoce el lenguaje «"+recorta(valor)+"»: usa su nombre habitual (go, python, typescript…)") // idioma: no: avisos que no se enseñan en ningún sitio
 						continue
 					}
 				}
 				r.lenguaje = &lang
 			default:
-				avisar(n, "«"+recorta(nombre)+"» no es un atributo que jighub lea: vendored, generated, documentation, detectable o language")
+				avisar(n, "«"+recorta(nombre)+"» no es un atributo que jighub lea: vendored, generated, documentation, detectable o language") // idioma: no: avisos que no se enseñan en ningún sitio
 			}
 		}
 		a.reglas = append(a.reglas, r)

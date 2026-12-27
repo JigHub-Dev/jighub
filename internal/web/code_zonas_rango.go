@@ -3,12 +3,13 @@ package web
 import (
 	"context"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 
+	"jighub/internal/idioma"
 	"jighub/internal/jigd"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 	"jighub/internal/web/vistas/vcodigo"
 )
@@ -44,13 +45,14 @@ func (s *Server) rangeZonePlan(ctx context.Context, p store.Project) (key, note 
 	pol, err := s.zonePolicy(ctx, p)
 	switch {
 	case err != nil:
-		return "", "No se pudieron leer las zonas protegidas del proyecto: no se miró ningún archivo de este rango."
+		return "", textos.RevisionCompararZonasNoLeidas.T(ctx)
 	case !pol.Enabled || len(pol.Zones) == 0:
 		return "", ""
 	case jigd.TrunkOf(ctx) != "": // la política de zonas que se enseña es la de principal
-		return "", "En otro tronco no se miran las zonas protegidas: no se miró ningún archivo de este rango."
+		return "", textos.RevisionCompararZonasOtroTronco.T(ctx)
 	}
-	return zonesHash(pol), ""
+	// La nota guardada con el rango va traducida: la clave lleva el idioma.
+	return zonesHash(pol) + ":" + string(idioma.Actual(ctx)), ""
 }
 
 // compareStat cuenta el rango @a..@b y, con zones, mira las de todos sus archivos.
@@ -127,9 +129,9 @@ func (s *Server) scanZones(ctx context.Context, p store.Project, files []rangeFi
 	if out.Unchecked > 0 {
 		why := ans.Why
 		if why == "" {
-			why = "jig no dio la lista entera"
+			why = textos.RevisionCompararZonasListaIncompleta.T(ctx)
 		}
-		out.Note = uncheckedNote(out.Unchecked, total, why)
+		out.Note = uncheckedNote(ctx, out.Unchecked, total, why)
 	}
 	return out
 }
@@ -154,11 +156,10 @@ func groupZones(hits []*vbase.ZoneNote) (groups []vcodigo.ZoneGroup) {
 	return groups
 }
 
-func uncheckedNote(n, total int, why string) string {
-	verbo := " quedaron"
+func uncheckedNote(ctx context.Context, n, total int, why string) string {
+	texto := textos.RevisionCompararZonasSinMirarVarios
 	if n == 1 {
-		verbo = " quedó"
+		texto = textos.RevisionCompararZonasSinMirarUno
 	}
-	return strconv.Itoa(n) + " de " + vbase.Plural(total, "archivo", "archivos") + verbo + " sin mirar (" + why +
-		"): puede haber zonas protegidas que aquí no se ven."
+	return texto.T(ctx, textos.RevisionCompararZonasDe.T(ctx, idioma.Numero(ctx, n), textos.RevisionCompararZonasArchivos.T(ctx, total)), why)
 }

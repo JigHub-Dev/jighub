@@ -86,7 +86,7 @@ func Projects(ctx context.Context, jd ProjectsJD, pair comparar.Pair, res compar
 		}
 	}
 	if uncounted > 0 {
-		out.Truncated = append(out.Truncated, "Las líneas +/- cuentan solo lo que se leyó: faltan las de "+strconv.Itoa(uncounted)+" archivo(s).")
+		out.Truncated = append(out.Truncated, "Las líneas +/- cuentan solo lo que se leyó: faltan las de "+strconv.Itoa(uncounted)+" archivo(s).") // idioma: no (va en resumen.json, que leen los agentes)
 	}
 	return out, ctx.Err()
 }

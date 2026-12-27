@@ -1,6 +1,7 @@
 package vcodigo
 
 import (
+	"jighub/internal/textos"
 	"jighub/internal/web/ui"
 	"jighub/internal/web/vistas/vbase"
 )
@@ -8,58 +9,58 @@ import (
 // fileTools son los botones de utilidad de la barra de un archivo: copiar la ruta, ajustar las líneas largas, el modo ancho y descargarlo.
 // El aviso (aria-live) lo llena la isla web/src/islands/archivo.js.
 templ fileTools(vm vbase.FileVM) {
-	<button type="button" class="btn btn-pequeno btn-fantasma btn-compacta" data-copiar-ruta={ vm.Path } title="Copia la ruta del archivo dentro del proyecto">
+	<button type="button" class="btn btn-pequeno btn-fantasma btn-compacta" data-copiar-ruta={ vm.Path } title={ textos.CodigoVerCopiaRutaTitulo.T(ctx) }>
 		@ui.Icon("file")
-		<span>Copiar ruta</span>
+		<span>{ textos.CodigoVerCopiarRuta.T(ctx) }</span>
 	</button>
 	<details class="menu-mas">
 		<summary class="btn btn-pequeno btn-fantasma">
-			<span>Copiar como</span>
+			<span>{ textos.CodigoVerCopiarComo.T(ctx) }</span>
 			@ui.Icon("chevron-down")
 		</summary>
 		<div class="menu-mas-cuerpo">
-			<button type="button" class="opcion-menu" data-copiar={ vm.Copias.Markdown } data-copiar-ancla="md" data-copiado="Enlace en Markdown copiado">Enlace en Markdown</button>
+			<button type="button" class="opcion-menu" data-copiar={ vm.Copias.Markdown } data-copiar-ancla="md" data-copiado={ textos.CodigoVerEnlaceMDCopiado.T(ctx) }>{ textos.CodigoVerEnlaceMD.T(ctx) }</button>
 			if vm.Copias.Ver != "" {
-				<button type="button" class="opcion-menu" data-copiar={ vm.Copias.Ver } data-copiar-ancla="jh" data-copiado="Orden copiada">Orden jh para leerlo</button>
+				<button type="button" class="opcion-menu" data-copiar={ vm.Copias.Ver } data-copiar-ancla="jh" data-copiado={ textos.CodigoVerOrdenCopiada.T(ctx) }>{ textos.CodigoVerOrdenLeer.T(ctx) }</button>
 			}
 			if vm.Copias.Bajar != "" {
-				<button type="button" class="opcion-menu" data-copiar={ vm.Copias.Bajar } data-copiado="Orden copiada">Orden jh para bajarlo</button>
+				<button type="button" class="opcion-menu" data-copiar={ vm.Copias.Bajar } data-copiado={ textos.CodigoVerOrdenCopiada.T(ctx) }>{ textos.CodigoVerOrdenBajar.T(ctx) }</button>
 			}
 		</div>
 	</details>
 	if vm.Copiable() {
-		<button type="button" class="btn btn-pequeno btn-fantasma btn-compacta" data-copiar-archivo={ vm.L.Raw(vm.Path) } data-copiado="Contenido copiado" title="Copia el archivo entero">
+		<button type="button" class="btn btn-pequeno btn-fantasma btn-compacta" data-copiar-archivo={ vm.L.Raw(vm.Path) } data-copiado={ textos.CodigoVerContenidoCopiado.T(ctx) } title={ textos.CodigoVerCopiaEntero.T(ctx) }>
 			@ui.Icon("copy")
-			<span>Copiar contenido</span>
+			<span>{ textos.CodigoVerCopiarContenido.T(ctx) }</span>
 		</button>
 	}
 	if vm.Kind == vbase.KindText || vm.Kind == vbase.KindHuge {
-		<button type="button" class="btn btn-pequeno btn-fantasma btn-compacta" data-ir-linea-abrir aria-haspopup="dialog" aria-keyshortcuts="l" title="Ir a una línea ( l )">
+		<button type="button" class="btn btn-pequeno btn-fantasma btn-compacta" data-ir-linea-abrir aria-haspopup="dialog" aria-keyshortcuts="l" title={ textos.CodigoVerIrLineaTitulo.T(ctx) }>
 			@ui.Icon("list")
-			<span>Ir a línea</span>
+			<span>{ textos.CodigoVerIrALinea.T(ctx) }</span>
 		</button>
 		@irLineaDialogo()
-		<button type="button" class="btn btn-pequeno btn-fantasma btn-compacta" data-ajuste-conmutar aria-pressed="false" title="Parte las líneas largas en vez de desplazar en horizontal">
+		<button type="button" class="btn btn-pequeno btn-fantasma btn-compacta" data-ajuste-conmutar aria-pressed="false" title={ textos.CodigoVerAjustarTitulo.T(ctx) }>
 			@ui.Icon("corner-down-right")
-			<span>Ajustar líneas</span>
+			<span>{ textos.CodigoVerAjustar.T(ctx) }</span>
 		</button>
 	}
 	if vm.Kind != vbase.KindLink {
-		<button type="button" class="btn btn-pequeno btn-fantasma btn-compacta" data-plegar-todo title="Pliega o despliega los bloques según su sangrado" hidden>
+		<button type="button" class="btn btn-pequeno btn-fantasma btn-compacta" data-plegar-todo title={ textos.CodigoVerPlegarTitulo.T(ctx) } hidden>
 			@ui.Icon("chevrons-up-down")
-			<span>Plegar todo</span>
+			<span>{ textos.CodigoVerPlegarTodo.T(ctx) }</span>
 		</button>
-		<button type="button" class="btn btn-pequeno btn-fantasma btn-compacta" data-ancho-conmutar aria-pressed="false" title="Quita el ancho máximo de la página">
+		<button type="button" class="btn btn-pequeno btn-fantasma btn-compacta" data-ancho-conmutar aria-pressed="false" title={ textos.CodigoVerAnchoTitulo.T(ctx) }>
 			@ui.Icon("move-horizontal")
-			<span>Modo ancho</span>
+			<span>{ textos.CodigoVerModoAncho.T(ctx) }</span>
 		</button>
 	}
 	if vm.Kind != vbase.KindLink {
 		<a class="btn btn-pequeno btn-fantasma" href={ templ.SafeURL(vm.L.Raw(vm.Path) + "?descargar=1") } download={ vm.Name } data-sin-impulso hx-boost="false">
 			@ui.Icon("arrow-down")
-			<span>Descargar</span>
+			<span>{ textos.ComunDescargar.T(ctx) }</span>
 		</a>
-		<a class="btn btn-pequeno btn-fantasma btn-compacta" href={ templ.SafeURL(vm.L.Raw(vm.Path) + "?suma=sha256") } title="La suma SHA-256 del archivo, para comprobar lo descargado" data-sin-impulso hx-boost="false">
+		<a class="btn btn-pequeno btn-fantasma btn-compacta" href={ templ.SafeURL(vm.L.Raw(vm.Path) + "?suma=sha256") } title={ textos.CodigoVerSumaTitulo.T(ctx) } data-sin-impulso hx-boost="false">
 			<span>SHA-256</span>
 		</a>
 	}
@@ -71,16 +72,16 @@ templ fileTools(vm vbase.FileVM) {
 templ irLineaDialogo() {
 	<dialog class="dialogo" data-ir-linea aria-labelledby="ir-linea-t">
 		<div class="dialogo-cab">
-			<h2 id="ir-linea-t">Ir a línea</h2>
-			<button type="button" class="boton-icono" data-cerrar-dialogo aria-label="Cerrar">
+			<h2 id="ir-linea-t">{ textos.CodigoVerIrALinea.T(ctx) }</h2>
+			<button type="button" class="boton-icono" data-cerrar-dialogo aria-label={ textos.ComunCerrar.T(ctx) }>
 				@ui.Icon("x")
 			</button>
 		</div>
 		<form method="dialog" class="ir-linea" data-ir-linea-form novalidate>
-			<label for="ir-linea-n">Línea o tramo, como <span class="mono">120</span> o <span class="mono">10-20</span></label>
+			<label for="ir-linea-n">{ textos.CodigoVerLineaOTramo.T(ctx) } <span class="mono">120</span> { textos.CodigoVerO.T(ctx) } <span class="mono">10-20</span></label>
 			<input id="ir-linea-n" class="mono" type="text" name="linea" autocomplete="off" spellcheck="false" aria-describedby="ir-linea-error"/>
 			<p id="ir-linea-error" class="ir-linea-error" role="alert" data-ir-linea-error></p>
-			<button type="submit" class="btn btn-primario">Ir</button>
+			<button type="submit" class="btn btn-primario">{ textos.CodigoVerIr.T(ctx) }</button>
 		</form>
 	</dialog>
 }

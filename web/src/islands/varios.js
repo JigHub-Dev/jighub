@@ -2,6 +2,7 @@
 // proyecto, con el prefijo de conserva.js: así js/envio.js lo borra al cerrar sesión. Todo lo que viene de un archivo se pinta como
 // texto (textContent y value), nunca como HTML.
 
+import { tx, txn } from '../js/idioma.js'
 import { teclas } from './teclas.js'
 
 const PREFIJO = 'jighub:conserva:'
@@ -11,9 +12,9 @@ const DIAS = 7
 export const claveBorrador = (proyecto, usuario) => `${PREFIJO}varios:${proyecto}:${usuario}`
 
 export function operacion(c) {
-  if (c.borrar) return 'Se elimina'
-  if (!c.orig) return 'Nuevo'
-  return c.orig === c.ruta ? 'Editado' : `Se mueve desde ${c.orig}`
+  if (c.borrar) return tx('Deleted', 'Se elimina')
+  if (!c.orig) return tx('New', 'Nuevo')
+  return c.orig === c.ruta ? tx('Edited', 'Editado') : tx(`Moved from ${c.orig}`, `Se mueve desde ${c.orig}`)
 }
 
 const vacio = () => ({ motivo: '', notas: '', cambios: [] })
@@ -100,7 +101,7 @@ export function montar(marca) {
   const guardaYa = () => {
     clearTimeout(espera)
     sinCopia = !guardaBorrador(localStorage, clave, estado)
-    if (sinCopia) avisa('No se pudo guardar la copia en este navegador (es demasiado grande o no lo permite). No cierres la pestaña sin guardar el cambio.')
+    if (sinCopia) avisa(tx('The copy couldn’t be saved in this browser (it’s too large or not allowed). Don’t close the tab without saving the change.', 'No se pudo guardar la copia en este navegador (es demasiado grande o no lo permite). No cierres la pestaña sin guardar el cambio.'))
   }
   const guardaLuego = () => {
     clearTimeout(espera)
@@ -118,11 +119,11 @@ export function montar(marca) {
         const elige = boton(c.borrar ? c.orig : c.ruta, () => abre(c), 'va-elige')
         elige.append(' ', el('span', 'va-op', operacion(c)))
         if (c === actual) elige.setAttribute('aria-current', 'true')
-        const fuera = boton('Quitar', () => {
-          if (!c.borrar && !confirm(`¿Quitar ${c.ruta} del cambio? Se pierde lo que escribiste en él.`)) return
+        const fuera = boton(tx('Remove', 'Quitar'), () => {
+          if (!c.borrar && !confirm(tx(`Remove ${c.ruta} from the change? What you wrote in it is lost.`, `¿Quitar ${c.ruta} del cambio? Se pierde lo que escribiste en él.`))) return
           quita(c)
         })
-        fuera.setAttribute('aria-label', `Quitar ${c.ruta || c.orig} del cambio`)
+        fuera.setAttribute('aria-label', tx(`Remove ${c.ruta || c.orig} from the change`, `Quitar ${c.ruta || c.orig} del cambio`))
         li.append(elige, fuera)
         return li
       }),
@@ -166,10 +167,10 @@ export function montar(marca) {
         return true
       }
       if (!ya.orig) {
-        avisa('Ese archivo es nuevo: usa «Quitar».')
+        avisa(tx('That file is new: use “Remove”.', 'Ese archivo es nuevo: usa «Quitar».'))
         return false
       }
-      if (!confirm(`¿Eliminar ${ya.orig}? Se pierde lo que escribiste en él.`)) return false
+      if (!confirm(tx(`Delete ${ya.orig}? What you wrote in it is lost.`, `¿Eliminar ${ya.orig}? Se pierde lo que escribiste en él.`))) return false
       estado.cambios = estado.cambios.filter((x) => x !== ya)
       ruta = ya.orig
     }
@@ -179,7 +180,7 @@ export function montar(marca) {
       return true
     }
     ocupado = true
-    estadoTexto.textContent = 'Abriendo…'
+    estadoTexto.textContent = tx('Opening…', 'Abriendo…')
     try {
       const r = await fetch(`${proyecto}/varios/archivo/${ruta.split('/').map(encodeURIComponent).join('/')}`, { headers: { Accept: 'application/json' }, signal })
       const j = await r.json()
@@ -190,13 +191,13 @@ export function montar(marca) {
       }
       const c = { orig: j.ruta, ruta: j.ruta, base: j.base, hash: j.hash, eol: j.eol || 'lf', exec: j.exec, texto: que === 'borrar' ? '' : j.texto, borrar: que === 'borrar' }
       if (c.texto.length + JSON.stringify(estado).length > TOPE) {
-        avisa('No cabe otro archivo en la copia del navegador. Guarda este cambio y sigue en otro.')
+        avisa(tx('Another file doesn’t fit in the browser copy. Save this change and continue in a new one.', 'No cabe otro archivo en la copia del navegador. Guarda este cambio y sigue en otro.'))
         return false
       }
       pon(c)
       return true
     } catch (e) {
-      if (e.name !== 'AbortError') avisa(e.message || 'No se pudo abrir el archivo.')
+      if (e.name !== 'AbortError') avisa(e.message || tx('Couldn’t open the file.', 'No se pudo abrir el archivo.'))
       return false
     } finally {
       ocupado = false
@@ -206,25 +207,26 @@ export function montar(marca) {
 
   const pintaVistas = (j) => {
     const piezas = []
-    if (j.zonas?.length) piezas.push(el('p', 'nota-zona', `Toca zonas protegidas (${j.zonas.join(', ')}): puede quedar esperando una aprobación.`))
+    const zonas = j.zonas?.join(', ')
+    if (zonas) piezas.push(el('p', 'nota-zona', tx(`Touches protected zones (${zonas}): it may wait for approval.`, `Toca zonas protegidas (${zonas}): puede quedar esperando una aprobación.`)))
     if (j.zonas_dudosas) piezas.push(el('p', 'nota-zona', j.zonas_dudosas))
     for (const v of j.archivos || []) {
       const caja = el('section', 'caja ed-cambios')
       const cab = el('header', 'caja-cab')
-      const nombre = v.desde ? `${v.desde} pasa a ${v.ruta}` : v.ruta
+      const nombre = v.desde ? tx(`${v.desde} becomes ${v.ruta}`, `${v.desde} pasa a ${v.ruta}`) : v.ruta
       const cuenta = el('span', 'ed-cuenta')
       cuenta.append(el('span', 'ed-mas', `+${v.mas}`), ' ', el('span', 'ed-menos', `−${v.menos}`))
-      cab.append(el('h2', '', `${nombre} (${v.igual ? 'sin cambios' : v.op})`), cuenta)
+      cab.append(el('h2', '', `${nombre} (${v.igual ? tx('unchanged', 'sin cambios') : v.op})`), cuenta)
       caja.append(cab)
       if (v.lineas?.length) {
         const diff = el('div', 'ed-diff')
         diff.tabIndex = 0
         diff.setAttribute('role', 'group')
-        diff.setAttribute('aria-label', `Cambios de ${v.ruta}`)
+        diff.setAttribute('aria-label', tx(`Changes to ${v.ruta}`, `Cambios de ${v.ruta}`))
         diff.append(...v.lineas.map((l) => el('span', l.c, l.t)))
         caja.append(diff)
       }
-      if (v.ocultas) caja.append(el('p', 'ed-vacio', `Y ${v.ocultas} líneas más que no caben aquí.`))
+      if (v.ocultas) caja.append(el('p', 'ed-vacio', txn(v.ocultas, ['And %s more line that doesn’t fit here.', 'And %s more lines that don’t fit here.'], ['Y %s línea más que no cabe aquí.', 'Y %s líneas más que no caben aquí.'])))
       piezas.push(caja)
     }
     vistas.replaceChildren(...piezas)
@@ -249,9 +251,9 @@ export function montar(marca) {
       }
       const caja = el('section', 'caja ed-conflicto')
       const cab = el('header', 'caja-cab')
-      cab.append(el('h2', '', x.ya_no ? `${x.orig} ya no está en el tronco` : `${x.orig} cambió en el tronco`))
+      cab.append(el('h2', '', x.ya_no ? tx(`${x.orig} is no longer on the trunk`, `${x.orig} ya no está en el tronco`) : tx(`${x.orig} changed on the trunk`, `${x.orig} cambió en el tronco`)))
       const cuerpo = el('div', 'caja-cuerpo ed-conf-cuerpo')
-      cuerpo.append(el('p', '', `Lo abriste antes de @${x.base}. Tu texto sigue aquí.`))
+      cuerpo.append(el('p', '', tx(`You opened it before @${x.base}. Your text is still here.`, `Lo abriste antes de @${x.base}. Tu texto sigue aquí.`)))
       const resuelve = (hacer) => () => {
         hacer()
         abre(estado.cambios.includes(c) ? c : null)
@@ -260,16 +262,16 @@ export function montar(marca) {
         guardaYa()
       }
       const acciones = el('div', 'va-acciones')
-      if (x.combinado !== undefined) acciones.append(boton('Usar el combinado de los dos', resuelve(() => aLaPunta(x.combinado)), 'btn btn-primario'))
-      if (x.ya_no && !c.borrar) acciones.append(boton('Crearlo de nuevo con mi texto', resuelve(() => Object.assign(c, { orig: '', hash: '', base: x.base }))))
-      if (!x.ya_no && c.borrar) acciones.append(boton('Eliminar de todos modos', resuelve(() => aLaPunta())))
-      if (!x.ya_no && !c.borrar && x.hash && !x.hash.startsWith('jig:')) acciones.append(boton('Usar mi texto (sustituye el actual)', resuelve(() => aLaPunta())))
-      acciones.append(boton('Quitar mi cambio', resuelve(() => (estado.cambios = estado.cambios.filter((y) => y !== c)))))
+      if (x.combinado !== undefined) acciones.append(boton(tx('Use the merge of both', 'Usar el combinado de los dos'), resuelve(() => aLaPunta(x.combinado)), 'btn btn-primario'))
+      if (x.ya_no && !c.borrar) acciones.append(boton(tx('Create it again with my text', 'Crearlo de nuevo con mi texto'), resuelve(() => Object.assign(c, { orig: '', hash: '', base: x.base }))))
+      if (!x.ya_no && c.borrar) acciones.append(boton(tx('Delete anyway', 'Eliminar de todos modos'), resuelve(() => aLaPunta())))
+      if (!x.ya_no && !c.borrar && x.hash && !x.hash.startsWith('jig:')) acciones.append(boton(tx('Use my text (replaces the current one)', 'Usar mi texto (sustituye el actual)'), resuelve(() => aLaPunta())))
+      acciones.append(boton(tx('Drop my change', 'Quitar mi cambio'), resuelve(() => (estado.cambios = estado.cambios.filter((y) => y !== c)))))
       if (x.actual !== undefined) {
         const d = el('details', 'ed-actual')
         const pre = el('pre', 'ed-actual-texto', x.actual)
         pre.tabIndex = 0
-        d.append(el('summary', '', 'Ver la versión actual'), pre)
+        d.append(el('summary', '', tx('View the current version', 'Ver la versión actual')), pre)
         cuerpo.append(d)
       }
       cuerpo.append(acciones)
@@ -285,12 +287,12 @@ export function montar(marca) {
 
   const envia = async (accion) => {
     if (ocupado) return
-    if (!estado.cambios.length) return avisa('Añade al menos un archivo al cambio.')
+    if (!estado.cambios.length) return avisa(tx('Add at least one file to the change.', 'Añade al menos un archivo al cambio.'))
     ocupado = true
     avisa('')
     const enviado = new Map(estado.cambios.map((c) => [c.orig, c.texto]))
     const salva = accion !== 'revisar'
-    estadoTexto.textContent = salva ? 'Guardando…' : 'Comparando con el tronco…'
+    estadoTexto.textContent = salva ? tx('Saving…', 'Guardando…') : tx('Comparing with the trunk…', 'Comparando con el tronco…')
     texto.readOnly = destino.readOnly = salva
     try {
       const cuerpo = new URLSearchParams({ accion, motivo: motivo.value, notas: notas.value, cambios: JSON.stringify(estado.cambios) })
@@ -312,7 +314,7 @@ export function montar(marca) {
       pintaChoques(j.choques, enviado)
       if (j.claves) {
         choques.append(
-          boton('No son claves: guardar igual', () => {
+          boton(tx('These aren’t keys: save anyway', 'No son claves: guardar igual'), () => {
             claves = j.claves
             choques.replaceChildren()
             envia(accion)
@@ -321,7 +323,7 @@ export function montar(marca) {
       }
       if (!salva && r.ok) pintaVistas(j)
     } catch (e) {
-      if (e.name !== 'AbortError') avisa('El servidor no contestó como se esperaba. Lo que escribiste sigue en este navegador: pulsa «Ver cambios» antes de repetir.')
+      if (e.name !== 'AbortError') avisa(tx('The server didn’t answer as expected. What you wrote is still in this browser: press “View changes” before trying again.', 'El servidor no contestó como se esperaba. Lo que escribiste sigue en este navegador: pulsa «Ver cambios» antes de repetir.'))
     } finally {
       ocupado = false
       texto.readOnly = destino.readOnly = false
@@ -429,7 +431,7 @@ export function montar(marca) {
     if (pedido) await anade('editar', pedido)
     if (habia) {
       await envia('revisar') // se avisa antes de guardar si el tronco cambió algo mientras tanto
-      estadoTexto.textContent = 'Recuperamos lo que no habías guardado.'
+      estadoTexto.textContent = tx('We restored what you hadn’t saved.', 'Recuperamos lo que no habías guardado.')
     }
   })()
 }

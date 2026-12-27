@@ -20,6 +20,7 @@ import (
 	"jighub/internal/autoria"
 	"jighub/internal/claves"
 	"jighub/internal/conv"
+	"jighub/internal/idioma"
 	"jighub/internal/incidentes"
 	"jighub/internal/issues"
 	"jighub/internal/jigd"
@@ -27,6 +28,7 @@ import (
 	"jighub/internal/prevision"
 	"jighub/internal/secciones"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/vistazo"
 )
 
@@ -52,20 +54,25 @@ const (
 	QueueNeedsYou vistazo.Kind = "queue_needs_person"
 )
 
-var labels = map[vistazo.Kind]string{Halted: "Enjambre parado", AgentStopped: "Tu agente, parado", QueueNeedsYou: "Cola de agentes"}
+var labels = map[vistazo.Kind]idioma.Texto{Halted: textos.EnjambreParteEnjambreParado, AgentStopped: textos.EnjambreParteAgenteParado, QueueNeedsYou: textos.EnjambreParteColaDeAgentes}
 
 // Label es cómo se llama la clase en pantalla.
-func Label(k vistazo.Kind) string { return cmp.Or(labels[k], k.Label()) }
+func Label(ctx context.Context, k vistazo.Kind) string {
+	if t, ok := labels[k]; ok {
+		return t.T(ctx)
+	}
+	return k.Label(ctx)
+}
 
 // ClashLabel dice en palabras cómo acabó un intento de entrar que no salió.
-func ClashLabel(outcome string) string {
+func ClashLabel(ctx context.Context, outcome string) string {
 	switch outcome {
 	case "conflict":
-		return "Choque"
+		return textos.EnjambreParteChoque.T(ctx)
 	case "check_failed":
-		return "No compiló"
+		return textos.EnjambreParteNoCompilo.T(ctx)
 	}
-	return "Rechazado"
+	return textos.EnjambreParteRechazado.T(ctx)
 }
 
 // Pending es algo que requiere a una persona o está atascado ahora, con su proyecto («» si es de la cuenta).
@@ -89,13 +96,13 @@ type Question struct {
 }
 
 // ProceededNote es lo que se dice de una pregunta que venció con algo anunciado; vacío en las demás y mientras espera.
-func (q Question) ProceededNote() string {
+func (q Question) ProceededNote(ctx context.Context) string {
 	if q.IfNoAnswer == "" || q.Waiting {
 		return ""
 	}
-	note := "sin respuesta, siguió con lo anunciado: " + q.IfNoAnswer
+	note := textos.EnjambreParteSiguioAnunciado.T(ctx, q.IfNoAnswer)
 	if q.Corrected {
-		note += " (corregida después)"
+		note += textos.EnjambreParteCorregidaDespues.T(ctx)
 	}
 	return note
 }
@@ -225,6 +232,94 @@ func (s Sources) One(ctx context.Context, actor authz.Actor, p store.Project, pe
 	return out, true, nil
 }
 
+// Wrongs es solo lo que salió mal en projects, de los que actor es miembro: el tronco en rojo, lo revertido, los
+// despliegues y los intentos sin salir. No lee nada más: es para quien no enseña el resto (Inicio). orgs da el identificador
+// de la organización de cada proyecto, por su id.
+func (s Sources) Wrongs(ctx context.Context, actor authz.Actor, projects []store.Project, orgs map[uuid.UUID]string, per Period) (Report, error) {
+	out := Report{Period: per}
+	ids := make([]uuid.UUID, len(projects))
+	for i, p := range projects {
+		ids[i] = p.ID
+	}
+	rows, err := s.Q.ReportWrongProjects(ctx, store.ReportWrongProjectsParams{ProjectIds: ids, Since: stamp(per.Since), Until: stamp(per.Until)})
+	if err != nil {
+		return out, err
+	}
+	some := map[uuid.UUID]store.ReportWrongProjectsRow{}
+	for _, r := range rows {
+		some[r.ProjectID] = r
+	}
+	// La marca de todos los diarios va en una pregunta: al proyecto que no se movió no se le vuelve a preguntar por sus pruebas
+	// ni su cola. Si jig no contesta o no las da, se pregunta a cada uno, que es donde se dice qué faltó.
+	var marks map[string]jigd.DiaryMarks
+	if len(projects) > 0 {
+		marks, _, _ = s.JD.DiaryMarks(ctx)
+	}
+	found := make([]Project, len(projects))
+	g, gctx := errgroup.WithContext(ctx)
+	g.SetLimit(allWorkers)
+	for i, p := range projects {
+		g.Go(func() (err error) {
+			defer func() {
+				// Fuera de la goroutine de la petición nadie más recoge un pánico.
+				if v := recover(); v != nil {
+					err = fmt.Errorf("lo que salió mal en %s/%s: %v", orgs[p.ID], p.Slug, v) // idioma: no (va al registro)
+				}
+			}()
+			found[i], err = s.wrong(gctx, p, orgs[p.ID], per, some[p.ID], marks[p.JigdProject][jigd.Principal])
+			return err
+		})
+	}
+	if err := g.Wait(); err != nil {
+		return out, err
+	}
+	for _, p := range found {
+		if !p.quiet() {
+			out.Projects = append(out.Projects, p)
+		}
+	}
+	out.sort()
+	return out, nil
+}
+
+func (s Sources) wrong(ctx context.Context, p store.Project, org string, per Period, has store.ReportWrongProjectsRow, mark jigd.DiaryMark) (Project, error) {
+	name := org + "/" + p.Slug
+	g := &one{Sources: s, ctx: ctx, p: p, cp: conv.Project{ID: p.ID, OrgID: p.OrgID, OrgSlug: org, Slug: p.Slug}, per: per,
+		out: Project{Name: name, Path: "/" + name}, reverts: map[uint64][]string{}}
+	if v, err := g.JD.VerifyFullAt(ctx, p.JigdProject, mark); err != nil {
+		g.missing(textos.EnjambreParteVerificacion.T(ctx), err)
+	} else {
+		g.verification(&v)
+	}
+	if q, err := g.JD.QueueAt(ctx, p.JigdProject, mark); err != nil {
+		g.missing(textos.EnjambreParteColaDeLand.T(ctx), err)
+	} else {
+		g.clashes(&q)
+	}
+	if has.Reverted {
+		if err := g.reverted(); err != nil {
+			return g.out, err
+		}
+	}
+	if g.out.Reverts = len(g.out.Reverted); g.out.Reverts == maxReverts { // puede haber más de las que se leyeron
+		counts, err := g.Q.ReportCounts(ctx, store.ReportCountsParams{ProjectID: p.ID, Since: stamp(per.Since), Until: stamp(per.Until)})
+		if err != nil {
+			return g.out, err
+		}
+		g.out.Reverts = int(counts.Reverts)
+	}
+	if has.Failed && !secciones.Off(p, secciones.Issues) {
+		if err := g.failed(); err != nil {
+			return g.out, err
+		}
+	}
+	var err error
+	if has.Deployed {
+		g.out.Deploys, err = g.deploys(nil)
+	}
+	return g.out, err
+}
+
 // All es el parte de todos los proyectos de los que actor es miembro, y de sus agentes parados.
 func (s Sources) All(ctx context.Context, actor authz.Actor, per Period) (Report, error) {
 	out := Report{Period: per}
@@ -239,7 +334,7 @@ func (s Sources) All(ctx context.Context, actor authz.Actor, per Period) (Report
 		}
 		for _, a := range mine {
 			users = append(users, a.ID)
-			out.account(a)
+			out.account(ctx, a)
 		}
 	} else {
 		me, err := s.Q.GetUser(ctx, actor.ID)
@@ -249,7 +344,7 @@ func (s Sources) All(ctx context.Context, actor authz.Actor, per Period) (Report
 		if me.ResponsibleUserID != nil {
 			users = append(users, *me.ResponsibleUserID)
 		}
-		out.account(me)
+		out.account(ctx, me)
 	}
 	projects, err := s.mine(ctx, actor, users, per)
 	if err != nil {
@@ -280,7 +375,7 @@ func (s Sources) All(ctx context.Context, actor authz.Actor, per Period) (Report
 			defer func() {
 				// Fuera de la goroutine de la petición nadie más recoge un pánico.
 				if v := recover(); v != nil {
-					err = fmt.Errorf("parte de %s/%s: %v", slugs[i], p.Slug, v)
+					err = fmt.Errorf("parte de %s/%s: %v", slugs[i], p.Slug, v) // idioma: no (va al registro)
 				}
 			}()
 			parts[i] = Report{Period: per}
@@ -358,18 +453,17 @@ func (s Sources) mine(ctx context.Context, actor authz.Actor, users []uuid.UUID,
 }
 
 // account anota un agente parado o en pausa: no es de ningún proyecto.
-func (r *Report) account(a store.User) {
-	var reason, how string
+func (r *Report) account(ctx context.Context, a store.User) {
+	var reason, title string
 	var at time.Time
 	switch {
 	case a.HaltedAt.Valid:
-		how, reason, at = "parado", a.HaltReason, a.HaltedAt.Time
+		title, reason, at = textos.EnjambreParteAgenteEstaParado.T(ctx, a.Handle), a.HaltReason, a.HaltedAt.Time
 	case a.PausedAt.Valid:
-		how, reason, at = "en pausa", a.PauseReason, a.PausedAt.Time
+		title, reason, at = textos.EnjambreParteAgenteEstaEnPausa.T(ctx, a.Handle), a.PauseReason, a.PausedAt.Time
 	default:
 		return
 	}
-	title := a.Handle + " está " + how
 	if reason != "" {
 		title += ": " + reason
 	}
@@ -413,7 +507,7 @@ func (s Sources) add(ctx context.Context, actor authz.Actor, r *Report, p store.
 
 	folders, err := s.JD.Folders(ctx, p.JigdProject)
 	if err != nil {
-		g.missing("las carpetas", err)
+		g.missing(textos.EnjambreParteCarpetas.T(ctx), err)
 	}
 	now := s.Sources.Load(ctx, actor, p, g.cp, g.out.Path, folders.Folders)
 	for _, m := range now.Missing {
@@ -444,7 +538,7 @@ func (s Sources) add(ctx context.Context, actor authz.Actor, r *Report, p store.
 
 	if f, err := s.Sources.Forecast(ctx, actor, p, g.cp); err != nil {
 		slog.WarnContext(ctx, "parte: previsión sin calcular", "proyecto", p.Slug, "error", err)
-		g.note("la previsión")
+		g.note(textos.EnjambrePartePrevision.T(ctx))
 	} else {
 		g.out.Forecast = f
 	}
@@ -485,7 +579,7 @@ func (g *one) verification(read *jigd.VerifyFull) {
 	if read == nil {
 		v, err := g.JD.VerifyFull(g.ctx, g.p.JigdProject)
 		if err != nil {
-			g.missing("la verificación", err)
+			g.missing(textos.EnjambreParteVerificacion.T(g.ctx), err)
 			return
 		}
 		read = &v
@@ -507,7 +601,7 @@ func (g *one) red(v jigd.VerifyFull) {
 		if !red.Open && (red.Closed.IsZero() && red.Opened.Before(g.per.Since) || !red.Closed.IsZero() && red.Closed.Before(g.per.Since)) {
 			return
 		}
-		red.Summary = Line(cmp.Or(in.Summary, incidentes.Razon(in.Reason), "las pruebas fallan"))
+		red.Summary = Line(cmp.Or(in.Summary, incidentes.Razon(in.Reason), textos.EnjambrePartePruebasFallan.T(g.ctx)))
 		if in.Responsible != nil {
 			red.Agent = in.Responsible.Agent
 		}
@@ -529,7 +623,7 @@ func (g *one) red(v jigd.VerifyFull) {
 			red.Closed = time.UnixMilli(h.ClosedMs).UTC()
 		}
 		if h.Dismissed != nil {
-			red.Dismissed = Line(cmp.Or(h.Dismissed.Reason, "sin motivo"))
+			red.Dismissed = Line(cmp.Or(h.Dismissed.Reason, textos.EnjambreParteSinMotivo.T(g.ctx)))
 		}
 		if h.RevertTx != nil {
 			red.RevertedByTx = *h.RevertTx
@@ -543,7 +637,7 @@ func (g *one) clashes(q *jigd.Queue) {
 	if q == nil {
 		read, err := g.JD.Queue(g.ctx, g.p.JigdProject)
 		if err != nil {
-			g.missing("la cola de land", err)
+			g.missing(textos.EnjambreParteColaDeLand.T(g.ctx), err)
 			return
 		}
 		q = &read
@@ -575,6 +669,23 @@ func (g *one) clashes(q *jigd.Queue) {
 }
 
 // trunk saca lo que entró, lo que se deshizo y el gasto.
+// reverted son las reversiones del periodo, las más recientes primero.
+func (g *one) reverted() error {
+	since, until := stamp(g.per.Since), stamp(g.per.Until)
+	reverts, err := g.Q.ReportReverts(g.ctx, store.ReportRevertsParams{ProjectID: g.p.ID, Since: since, Until: until, MaxRows: maxReverts})
+	if err != nil {
+		return err
+	}
+	for _, x := range reverts {
+		rv := Revert{Tx: uint64(x.Tx), OfTx: uint64(x.OfTx), Agent: x.Agent, Motive: Line(mensaje.Titulo(x.Motive)), Why: Line(mensaje.Titulo(x.Why)), At: x.LandedAt.Time}
+		for _, t := range g.reverts[rv.Tx] {
+			rv.Tests = append(rv.Tests, Line(t))
+		}
+		g.out.Reverted = append(g.out.Reverted, rv)
+	}
+	return nil
+}
+
 func (g *one) trunk() error {
 	since, until := stamp(g.per.Since), stamp(g.per.Until)
 	counts, err := g.Q.ReportCounts(g.ctx, store.ReportCountsParams{ProjectID: g.p.ID, Since: since, Until: until})
@@ -591,16 +702,8 @@ func (g *one) trunk() error {
 	}
 	// Lo unido desde una propuesta se cuenta a quien la propuso.
 	autoria.Firmar(g.ctx, g.Q, g.p.ID, g.out.Landed, func(c *Change) uint64 { return c.Tx }, func(c *Change, f autoria.Firma) { c.Agent = f.Autor })
-	reverts, err := g.Q.ReportReverts(g.ctx, store.ReportRevertsParams{ProjectID: g.p.ID, Since: since, Until: until, MaxRows: maxReverts})
-	if err != nil {
+	if err := g.reverted(); err != nil {
 		return err
-	}
-	for _, x := range reverts {
-		rv := Revert{Tx: uint64(x.Tx), OfTx: uint64(x.OfTx), Agent: x.Agent, Motive: Line(mensaje.Titulo(x.Motive)), Why: Line(mensaje.Titulo(x.Why)), At: x.LandedAt.Time}
-		for _, t := range g.reverts[rv.Tx] {
-			rv.Tests = append(rv.Tests, Line(t))
-		}
-		g.out.Reverted = append(g.out.Reverted, rv)
 	}
 	spend, err := g.Q.ReportSpend(g.ctx, store.ReportSpendParams{ProjectID: g.p.ID, Since: since, Until: until, MaxRows: maxSpend})
 	if err != nil {
@@ -621,9 +724,9 @@ func (g *one) halt() error {
 	if err != nil {
 		return err
 	}
-	title := "El enjambre está parado"
+	title := textos.EnjambreParteEnjambreEstaParado.T(g.ctx)
 	if h.ByHandle != "" {
-		title += "; lo paró " + h.ByHandle
+		title += textos.EnjambreParteLoParo.T(g.ctx, h.ByHandle)
 	}
 	if h.Reason != "" {
 		title += ": " + h.Reason
@@ -634,6 +737,20 @@ func (g *one) halt() error {
 
 // queue saca de la cola de agentes lo terminado, lo que se intentó sin salir y lo que espera a una persona; y las preguntas
 // que vencieron. Todo ello va con la sección Issues.
+// failed son los intentos de la cola de agentes que no salieron en el periodo.
+func (g *one) failed() error {
+	since, until := stamp(g.per.Since), stamp(g.per.Until)
+	attempts, err := g.Q.ReportQueueAttempts(g.ctx, store.ReportQueueAttemptsParams{ProjectID: g.p.ID, Since: since, Until: until, Agent: "", MaxRows: maxQueue})
+	if err != nil {
+		return err
+	}
+	for _, a := range attempts {
+		g.out.Failed = append(g.out.Failed, Attempt{Number: int(a.Number), Title: Line(a.Title), Agent: a.Agent, Outcome: a.Outcome,
+			Tried: Line(a.Tried), Why: Line(a.Why), At: a.EndedAt.Time})
+	}
+	return nil
+}
+
 func (g *one) queue() error {
 	since, until := stamp(g.per.Since), stamp(g.per.Until)
 	expired, err := g.Q.ReportExpiredQuestions(g.ctx, store.ReportExpiredQuestionsParams{ProjectID: g.p.ID, Since: since, Until: until, MaxRows: maxQuestions})
@@ -651,13 +768,8 @@ func (g *one) queue() error {
 	for _, d := range done {
 		g.out.Done = append(g.out.Done, Done{Number: int(d.Number), Title: Line(d.Title), Agent: d.Agent, At: d.DoneAt.Time})
 	}
-	attempts, err := g.Q.ReportQueueAttempts(g.ctx, store.ReportQueueAttemptsParams{ProjectID: g.p.ID, Since: since, Until: until, Agent: "", MaxRows: maxQueue})
-	if err != nil {
+	if err := g.failed(); err != nil {
 		return err
-	}
-	for _, a := range attempts {
-		g.out.Failed = append(g.out.Failed, Attempt{Number: int(a.Number), Title: Line(a.Title), Agent: a.Agent, Outcome: a.Outcome,
-			Tried: Line(a.Tried), Why: Line(a.Why), At: a.EndedAt.Time})
 	}
 	if g.Issues == nil {
 		return nil
@@ -667,7 +779,7 @@ func (g *one) queue() error {
 		return err
 	}
 	if w := limits.Pause; w.On() {
-		title := "El reparto de la cola está pausado"
+		title := textos.EnjambreParteRepartoPausado.T(g.ctx)
 		if w.Reason != "" {
 			title += ": " + w.Reason
 		}

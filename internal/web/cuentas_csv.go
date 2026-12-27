@@ -14,7 +14,9 @@ import (
 	"jighub/internal/accounts"
 	"jighub/internal/audit"
 	"jighub/internal/cuentas"
+	"jighub/internal/idioma"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 )
 
@@ -22,7 +24,7 @@ func init() {
 	cuentasRoutes = append(cuentasRoutes, func(s *Server, g, _ *http.ServeMux) {
 		g.HandleFunc("GET /admin/cuentas.csv", s.adminOnly(s.adminAccountsCSV))
 	})
-	vbase.AuditLabels[audit.InstanceAccountsRead] = "Sacó la lista de accesos"
+	vbase.AuditLabels[audit.InstanceAccountsRead] = textos.CuentasDatosAuditListaAccesos.En(idioma.ES)
 }
 
 // SetInstanceAccounts conecta la lista: la usan /admin y la API.
@@ -58,18 +60,18 @@ func (s *Server) adminAccountsCSV(w http.ResponseWriter, r *http.Request, _ stor
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Content-Disposition", `attachment; filename="jighub-accesos-`+time.Now().UTC().Format(time.DateOnly)+`.csv"`)
-	writeAccessCSV(csv.NewWriter(w), list)
+	writeAccessCSV(r.Context(), csv.NewWriter(w), list)
 }
 
-func writeAccessCSV(out *csv.Writer, list []cuentas.Cuenta) {
+func writeAccessCSV(ctx context.Context, out *csv.Writer, list []cuentas.Cuenta) {
 	yes := func(b bool) string {
 		if b {
-			return "sí"
+			return textos.CuentasDatosCSVSi.T(ctx)
 		}
-		return "no"
+		return textos.CuentasDatosCSVNo.T(ctx)
 	}
 	n := func(v int64) string { return strconv.FormatInt(v, 10) }
-	_ = out.Write([]string{"usuario", "tipo", "administra", "desactivada", "código de verificación", "passkeys", "entradas externas", "sesiones", "tokens", "última actividad"})
+	_ = out.Write([]string{textos.CuentasDatosCSVUsuario.T(ctx), textos.CuentasDatosCSVTipo.T(ctx), textos.CuentasDatosCSVAdministra.T(ctx), textos.CuentasDatosCSVDesactivada.T(ctx), textos.CuentasDatosCSVCodigo.T(ctx), textos.CuentasDatosCSVPasskeys.T(ctx), textos.CuentasDatosCSVExternas.T(ctx), textos.CuentasDatosCSVSesiones.T(ctx), textos.CuentasDatosCSVTokens.T(ctx), textos.CuentasDatosCSVActividad.T(ctx)})
 	for _, c := range list {
 		seen := ""
 		if c.Actividad != nil {

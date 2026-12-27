@@ -7,7 +7,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"mime"
 	"net/http"
 	"time"
@@ -16,10 +15,12 @@ import (
 
 	"jighub/internal/accounts"
 	"jighub/internal/audit"
+	"jighub/internal/idioma"
 	"jighub/internal/jigd"
 	"jighub/internal/jobs"
 	"jighub/internal/projectexport"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 	"jighub/internal/web/vistas/vcuentas"
 )
@@ -32,20 +33,20 @@ func init() {
 		p.HandleFunc("POST "+b, s.project(s.projectExportRequest))
 		p.HandleFunc("GET "+b+"/run/{id}", s.project(s.projectExportDownload))
 	})
-	vbase.AuditLabels[audit.ProjectExportRequested] = "Pidió exportar el proyecto"
-	vbase.AuditLabels[audit.ProjectExportReady] = "Se preparó una exportación del proyecto"
-	vbase.AuditLabels[audit.ProjectExportFailed] = "No se preparó una exportación del proyecto"
-	vbase.AuditLabels[audit.ProjectExportDownloaded] = "Descargó una exportación del proyecto"
+	vbase.AuditText(audit.ProjectExportRequested, textos.EntregaDAuditExportAsked)
+	vbase.AuditText(audit.ProjectExportReady, textos.EntregaDAuditExportReady)
+	vbase.AuditText(audit.ProjectExportFailed, textos.EntregaDAuditExportFailed)
+	vbase.AuditText(audit.ProjectExportDownloaded, textos.EntregaDAuditExportDownloaded)
 }
 
 // ProjectExports es el servicio de exportaciones de proyecto de este servidor (lo usan las páginas y la cola).
 func (s *Server) ProjectExports() *projectexport.Service {
 	return &projectexport.Service{
-		Pool: s.pool, Q: s.q, Authz: s.authz, Audit: s.audit, Space: s.space, Wiki: s.wiki, Releases: s.rels, Issues: s.IssueExports(), Boards: s.boards.svc,
+		Pool: s.pool, Q: s.q, Authz: s.authz, Audit: s.audit, Space: s.space, Wiki: s.wiki, Releases: s.rels, Issues: s.IssueExports(),
 		Code: s.exportCode, History: s.exportHistory, Markers: s.exportMarkers, Dir: s.cfg.DataDir, Remote: s.cfg.JigdRemoteURL(),
 		Enqueue: func(ctx context.Context, id uuid.UUID) error {
 			if s.jobs == nil {
-				return errors.New("sin cola de trabajos")
+				return errors.New("sin cola de trabajos") // idioma: no, registro
 			}
 			return jobs.EnqueueProjectExport(ctx, s.jobs, id)
 		},
@@ -53,6 +54,11 @@ func (s *Server) ProjectExports() *projectexport.Service {
 }
 
 // salidaExportada adapta el destino de la exportación a lo que pide escribeDescarga.
+// exportSkipped es el porqué de algo que no va: en español para el índice y traducible para el LEEME.
+func exportSkipped(say textos.EntregaAFrase) *projectexport.Skipped {
+	return &projectexport.Skipped{Why: say.ES(), Say: say}
+}
+
 type salidaExportada struct{ projectexport.CodeSink }
 
 // Close no cierra nada: el zip del proyecto sigue con lo demás.
@@ -61,17 +67,19 @@ func (salidaExportada) Close() error { return nil }
 // exportCode escribe los archivos de la punta de principal, con los topes de la descarga zip/tar.gz: entero o nada.
 func (s *Server) exportCode(ctx context.Context, p store.Project, prefix string, out projectexport.CodeSink) (uint64, error) {
 	if p.JigdDoubtMs != nil || p.JigdUnlinkedName != nil || accounts.Replaced(p.JigdProject) {
-		return 0, &projectexport.Skipped{Why: "jighub no puede asegurar cuál es el código de este registro."}
+		return 0, exportSkipped(textos.EntregaDCodeUnsure.T)
 	}
 	root, err := s.jd.Tree(ctx, p.JigdProject, 0, "")
 	if jigd.IsNotFound(err) {
-		return 0, &projectexport.Skipped{Why: "el proyecto no está en jig."}
+		return 0, exportSkipped(textos.EntregaDNotInJig.T)
 	}
 	if err != nil {
 		return 0, err
 	}
 	maxBytes, maxFiles, _ := s.descargas.topes()
-	big := &projectexport.Skipped{Why: fmt.Sprintf("pasa del tope de %d archivos o %s.", maxFiles, vbase.HumanSize(maxBytes))}
+	big := exportSkipped(func(ctx context.Context) string {
+		return textos.EntregaDOverLimit.T(ctx, maxFiles, idioma.Tamano(ctx, maxBytes))
+	})
 	walk := &descargaCaminante{jd: s.jd, ProjectV: p.JigdProject, tx: root.Tx, sem: make(chan struct{}, descargaListaPar), vuelo: &s.descargas.vuelo, maxFiles: int64(maxFiles), maxBytes: maxBytes}
 	items, err := walk.recorre(ctx, "", "", root.Entries)
 	var tooBig *errDescargaGrande
@@ -89,11 +97,11 @@ var _ escritorDescarga = salidaExportada{}
 // exportMarkers lee de jig los marcadores vivos del proyecto.
 func (s *Server) exportMarkers(ctx context.Context, p store.Project) ([]projectexport.Marker, error) {
 	if p.JigdDoubtMs != nil || p.JigdUnlinkedName != nil || accounts.Replaced(p.JigdProject) {
-		return nil, &projectexport.Skipped{Why: "jighub no puede asegurar cuáles son los de este registro."}
+		return nil, exportSkipped(textos.EntregaDMarkersUnsure.T)
 	}
 	res, err := s.jd.Markers(ctx, p.JigdProject)
 	if jigd.IsNotFound(err) {
-		return nil, &projectexport.Skipped{Why: "el proyecto no está en jig."}
+		return nil, exportSkipped(textos.EntregaDNotInJig.T)
 	}
 	if err != nil {
 		return nil, err
@@ -108,14 +116,14 @@ func (s *Server) exportMarkers(ctx context.Context, p store.Project) ([]projecte
 // exportHistory trae la historia de principal como `git bundle` (jig la niega si no puede salir).
 func (s *Server) exportHistory(ctx context.Context, p store.Project, path string, max int64) (uint64, error) {
 	if p.JigdDoubtMs != nil || p.JigdUnlinkedName != nil || accounts.Replaced(p.JigdProject) {
-		return 0, &projectexport.Skipped{Why: "jighub no puede asegurar cuál es el código de este registro."}
+		return 0, exportSkipped(textos.EntregaDCodeUnsure.T)
 	}
 	ok, err := s.jd.AcceptsGitBundle(ctx)
 	if err != nil {
 		return 0, err
 	}
 	if !ok {
-		return 0, &projectexport.Skipped{Why: "el jigd de este jighub todavía no sabe entregarla."}
+		return 0, exportSkipped(textos.EntregaDNoBundle.T)
 	}
 	bundle, err := s.jd.GitBundle(ctx, p.JigdProject, 0, path, max)
 	var refused *jigd.Error
@@ -127,13 +135,13 @@ func (s *Server) exportHistory(ctx context.Context, p store.Project, path string
 	}
 	switch {
 	case errors.Is(err, jigd.ErrBundleTooLarge):
-		return 0, &projectexport.Skipped{Why: fmt.Sprintf("pasa de %s, lo más que cabe en este archivo.", vbase.HumanSize(max))}
+		return 0, exportSkipped(func(ctx context.Context) string { return textos.EntregaDOverBundle.T(ctx, idioma.Tamano(ctx, max)) })
 	case d.Reason == "private_paths":
-		return 0, &projectexport.Skipped{Why: "algún cambio llevó una ruta que jig.toml marca [export] private, y jig no deja salir esa historia así."}
+		return 0, exportSkipped(textos.EntregaDPrivatePaths.T)
 	case d.Reason == "private_content":
-		return 0, &projectexport.Skipped{Why: "las reglas de exportación del servidor de jig encontraron contenido que no puede salir; la orden se negará igual hasta que quien administra el servidor las revise."}
+		return 0, exportSkipped(textos.EntregaDPrivateContent.T)
 	case jigd.IsNotFound(err):
-		return 0, &projectexport.Skipped{Why: "el proyecto no está en jig."}
+		return 0, exportSkipped(textos.EntregaDNotInJig.T)
 	case err != nil:
 		return 0, err
 	}
@@ -161,7 +169,12 @@ func (s *Server) projectExportRows(ctx context.Context, p store.Project, u store
 	}
 	out := make([]vcuentas.ProjectExportRow, len(rows))
 	for i, x := range rows {
-		out[i] = vcuentas.ProjectExportRow{ID: x.ID.String(), State: projectexport.ShownState(x, time.Now()), Error: x.Error, Notes: x.Notes, History: x.WithHistory,
+		why := x.Error
+		if why == textos.EntregaDExportFailed.En(idioma.ES) { // lo guarda jobs en español
+			why = textos.EntregaDExportFailed.T(ctx)
+		}
+		why = textos.EntregaEGuardado(ctx, why)
+		out[i] = vcuentas.ProjectExportRow{ID: x.ID.String(), State: projectexport.ShownState(x, time.Now()), Error: why, Notes: textos.EntregaEGuardados(ctx, x.Notes), History: x.WithHistory,
 			Bytes: x.Bytes, Asked: x.CreatedAt.Time, Expires: x.ExpiresAt.Time}
 	}
 	return out, nil
@@ -171,13 +184,13 @@ func (s *Server) projectExportPage(w http.ResponseWriter, r *http.Request, ref v
 	if !s.projectExportGate(w, r, ref, u) {
 		return
 	}
-	base, _, ok := s.settingsBase(w, r, ref, u, "avanzado", "Exportar el proyecto")
+	base, _, ok := s.settingsBase(w, r, ref, u, "avanzado", textos.EntregaDExportTitle.T(r.Context()))
 	if !ok {
 		return
 	}
 	runs, err := s.projectExportRows(r.Context(), ref.Project, *u)
 	if err != nil {
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer las exportaciones", "Es un fallo nuestro; mira el registro del servidor.")
+		s.fail(w, r, http.StatusInternalServerError, textos.EntregaDNoExports.T(r.Context()), textos.EntregaDOurFaultLog.T(r.Context()))
 		return
 	}
 	// Si no se puede preguntar, se anuncia: al preparar el archivo se dice si faltó.
@@ -191,7 +204,7 @@ func (s *Server) projectExportStatus(w http.ResponseWriter, r *http.Request, ref
 	}
 	runs, err := s.projectExportRows(r.Context(), ref.Project, *u)
 	if err != nil {
-		http.Error(w, "No pudimos leer las exportaciones.", http.StatusInternalServerError)
+		http.Error(w, textos.EntregaDNoExportsDot.T(r.Context()), http.StatusInternalServerError)
 		return
 	}
 	s.render(w, r, http.StatusOK, vcuentas.ProjectExportList(vcuentas.ProjectExportVM{ProjectSettingsVM: vbase.ProjectSettingsVM{Ref: ref}, Runs: runs}))
@@ -208,11 +221,11 @@ func (s *Server) projectExportRequest(w http.ResponseWriter, r *http.Request, re
 	_, err := s.ProjectExports().Request(r.Context(), ref.Project, *u, r.PostFormValue("historia") == "1", clientIP(r))
 	switch {
 	case err == nil:
-		s.avisoSet(w, "ok", "Se está preparando el archivo. Puedes cerrar esta página y volver luego.")
+		s.avisoSet(w, "ok", textos.EntregaDPreparing.T(r.Context()))
 	case errors.Is(err, projectexport.ErrBusy), errors.Is(err, projectexport.ErrNotAllowed):
-		s.avisoSet(w, "aviso", err.Error())
+		s.avisoSet(w, "aviso", idioma.Mensaje(r.Context(), err))
 	default:
-		s.avisoSet(w, "peligro", messageFor(r.Context(), err, "No pudimos pedir la exportación."))
+		s.avisoSet(w, "peligro", messageFor(r.Context(), err, textos.EntregaDNoRequest.T(r.Context())))
 	}
 	http.Redirect(w, r, back, http.StatusSeeOther)
 }
@@ -233,11 +246,11 @@ func (s *Server) projectExportDownload(w http.ResponseWriter, r *http.Request, r
 		s.notFound(w, r)
 		return
 	case errors.Is(err, projectexport.ErrNotReady), errors.Is(err, projectexport.ErrLostAccess), errors.Is(err, projectexport.ErrNotAllowed):
-		s.avisoSet(w, "aviso", err.Error())
+		s.avisoSet(w, "aviso", idioma.Mensaje(r.Context(), err))
 		http.Redirect(w, r, back, http.StatusSeeOther)
 		return
 	case err != nil:
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos abrir el archivo", "Es un fallo nuestro; mira el registro del servidor.")
+		s.fail(w, r, http.StatusInternalServerError, textos.EntregaDNoOpen.T(r.Context()), textos.EntregaDOurFaultLog.T(r.Context()))
 		return
 	}
 	defer f.Close()

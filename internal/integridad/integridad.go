@@ -14,13 +14,16 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"jighub/internal/idioma"
 	"jighub/internal/jigd"
 	"jighub/internal/rls"
+	"jighub/internal/textos"
 )
 
 // Jig es lo que se le pregunta a jigd (*jigd.Client).
@@ -97,7 +100,7 @@ func (g *Grupo) anota(p Problema, grave bool) {
 
 // Revisar mira todo lo que puede antes de que venza ctx.
 func Revisar(ctx context.Context, pool *pgxpool.Pool, jig Jig, dir string, o Opciones) Informe {
-	ctx = rls.Maintenance(ctx, "comprobación de integridad de la instalación")
+	ctx = rls.Maintenance(ctx, "comprobación de integridad de la instalación") // idioma: no: motivo interno de RLS
 	inf := Informe{OK: true, Complete: true, Checksums: o.Sumas}
 	grupos := []Grupo{proyectos(ctx, pool, jig)}
 	for _, t := range tablas {
@@ -116,11 +119,11 @@ func Revisar(ctx context.Context, pool *pgxpool.Pool, jig Jig, dir string, o Opc
 // fallo deja el motivo en el registro y en el informe uno sin detalles: un error de la base puede llevar datos.
 func fallo(ctx context.Context, g *Grupo, err error, que string) {
 	if ctx.Err() != nil {
-		g.Error = "no dio tiempo a revisarlo todo: repítelo en el servidor con «jighub admin integridad»"
+		g.Error = textos.ProyectoBaseBIntegSinTiempo.T(textos.ProyectoBaseBEnEspanol)
 		return
 	}
 	slog.WarnContext(ctx, "integridad: "+que, "grupo", g.Key, "error", err)
-	g.Error = que + "; el motivo está en el registro"
+	g.Error = que + textos.ProyectoBaseBIntegEnRegistro.T(textos.ProyectoBaseBEnEspanol)
 }
 
 type proyecto struct {
@@ -131,21 +134,21 @@ type proyecto struct {
 }
 
 func proyectos(ctx context.Context, pool *pgxpool.Pool, jig Jig) Grupo {
-	g := Grupo{Key: Proyectos, Name: "Repositorios de los proyectos en jig", Problems: []Problema{},
-		Remedy: "repón el almacén de jigd desde el respaldo (docs/DESPLIEGUE.md, «Respaldos»)"}
+	g := Grupo{Key: Proyectos, Name: textos.ProyectoBaseBIntegProyectos.T(textos.ProyectoBaseBEnEspanol), Problems: []Problema{},
+		Remedy: textos.ProyectoBaseBIntegRemedioProyectos.T(textos.ProyectoBaseBEnEspanol)}
 	rows, err := pool.Query(ctx, `SELECT id, jigd_project, jigd_unlinked_name IS NOT NULL, jigd_doubt_ms IS NOT NULL FROM projects ORDER BY id`)
 	if err != nil {
-		fallo(ctx, &g, err, "no se pudieron leer los proyectos")
+		fallo(ctx, &g, err, textos.ProyectoBaseBIntegSinProyectos.T(textos.ProyectoBaseBEnEspanol))
 		return g
 	}
 	todos, err := pgx.CollectRows(rows, pgx.RowToStructByPos[proyecto])
 	if err != nil {
-		fallo(ctx, &g, err, "no se pudieron leer los proyectos")
+		fallo(ctx, &g, err, textos.ProyectoBaseBIntegSinProyectos.T(textos.ProyectoBaseBEnEspanol))
 		return g
 	}
 	nombres, err := jig.Projects(ctx)
 	if err != nil {
-		fallo(ctx, &g, err, "jigd no contesta")
+		fallo(ctx, &g, err, textos.ProyectoBaseBIntegSinJigd.T(textos.ProyectoBaseBEnEspanol))
 		return g
 	}
 	hay := make(map[string]bool, len(nombres))
@@ -204,18 +207,18 @@ type tabla struct {
 }
 
 var tablas = []tabla{
-	{clave: Adjuntos, nombre: "Archivos adjuntos a versiones",
+	{clave: Adjuntos, nombre: textos.ProyectoBaseBIntegAdjuntos.T(textos.ProyectoBaseBEnEspanol),
 		lista:   `SELECT id, storage_key, size, sha256 FROM release_attachments ORDER BY id`,
 		existe:  `SELECT EXISTS (SELECT 1 FROM release_attachments WHERE id = $1 AND storage_key = $2)`,
-		remedio: "repón la carpeta de datos desde el respaldo, o vuelve a subir el archivo a su versión"},
-	{clave: Descargas, nombre: "Descargas de código de las versiones",
+		remedio: textos.ProyectoBaseBIntegRemedioAdjuntos.T(textos.ProyectoBaseBEnEspanol)},
+	{clave: Descargas, nombre: textos.ProyectoBaseBIntegDescargas.T(textos.ProyectoBaseBEnEspanol),
 		lista:   `SELECT id, storage_key, size, sha256 FROM release_assets WHERE state = 'ready' ORDER BY id`,
 		existe:  `SELECT EXISTS (SELECT 1 FROM release_assets WHERE id = $1 AND storage_key = $2 AND state = 'ready')`,
-		remedio: "no se pierde nada: en la versión, vuelve a preparar las descargas", regenerable: true},
-	{clave: Paquetes, nombre: "Archivos de paquetes",
+		remedio: textos.ProyectoBaseBIntegRemedioDescargas.T(textos.ProyectoBaseBEnEspanol), regenerable: true},
+	{clave: Paquetes, nombre: textos.ProyectoBaseBIntegPaquetes.T(textos.ProyectoBaseBEnEspanol),
 		lista:   `SELECT id, storage_key, size, sha256 FROM package_files ORDER BY id`,
 		existe:  `SELECT EXISTS (SELECT 1 FROM package_files WHERE id = $1 AND storage_key = $2)`,
-		remedio: "repón la carpeta de datos desde el respaldo, o publica otra versión del paquete"},
+		remedio: textos.ProyectoBaseBIntegRemedioPaquetes.T(textos.ProyectoBaseBEnEspanol)},
 }
 
 type archivo struct {
@@ -229,12 +232,12 @@ func archivos(ctx context.Context, pool *pgxpool.Pool, dir string, t tabla, o Op
 	g := Grupo{Key: t.clave, Name: t.nombre, Remedy: t.remedio, Problems: []Problema{}}
 	rows, err := pool.Query(ctx, t.lista)
 	if err != nil {
-		fallo(ctx, &g, err, "no se pudo leer la lista")
+		fallo(ctx, &g, err, textos.ProyectoBaseBIntegSinLista.T(textos.ProyectoBaseBEnEspanol))
 		return g
 	}
 	todos, err := pgx.CollectRows(rows, pgx.RowToStructByPos[archivo])
 	if err != nil {
-		fallo(ctx, &g, err, "no se pudo leer la lista")
+		fallo(ctx, &g, err, textos.ProyectoBaseBIntegSinLista.T(textos.ProyectoBaseBEnEspanol))
 		return g
 	}
 	for _, a := range todos {
@@ -302,17 +305,59 @@ func (c conPlazo) Read(p []byte) (int, error) {
 }
 
 // Texto de cada problema.
-var dicho = map[string]string{
-	Falta: "falta", Tamano: "tamaño distinto", Suma: "contenido distinto", SinComprobar: "no se pudo comprobar",
-	Desligado: "desligado de jig", EnDuda: "en duda: jig tiene otro con su nombre", Sobra: "sobra",
+var dicho = map[string]idioma.Texto{
+	Falta: textos.ProyectoBaseBIntegFalta, Tamano: textos.ProyectoBaseBIntegTamano, Suma: textos.ProyectoBaseBIntegSuma,
+	SinComprobar: textos.ProyectoBaseBIntegSinComprobar, Desligado: textos.ProyectoBaseBIntegDesligado,
+	EnDuda: textos.ProyectoBaseBIntegEnDuda, Sobra: textos.ProyectoBaseBIntegSobra,
+}
+
+// Los textos de un grupo se guardan en español; al escribirlos se buscan aquí.
+var (
+	nombresDeGrupo = map[string]idioma.Texto{Proyectos: textos.ProyectoBaseBIntegProyectos, Adjuntos: textos.ProyectoBaseBIntegAdjuntos,
+		Descargas: textos.ProyectoBaseBIntegDescargas, Paquetes: textos.ProyectoBaseBIntegPaquetes,
+		SobraEnJig: textos.ProyectoBaseBIntegSobraJig, SobraEnDisco: textos.ProyectoBaseBIntegSobraDisco}
+	remedios = map[string]idioma.Texto{Proyectos: textos.ProyectoBaseBIntegRemedioProyectos, Adjuntos: textos.ProyectoBaseBIntegRemedioAdjuntos,
+		Descargas: textos.ProyectoBaseBIntegRemedioDescargas, Paquetes: textos.ProyectoBaseBIntegRemedioPaquetes,
+		SobraEnJig: textos.ProyectoBaseBIntegRemedioSobraJig, SobraEnDisco: textos.ProyectoBaseBIntegRemedioSobraDisco}
+	motivos = []idioma.Texto{textos.ProyectoBaseBIntegSinTiempo, textos.ProyectoBaseBIntegSinProyectos, textos.ProyectoBaseBIntegSinJigd,
+		textos.ProyectoBaseBIntegSinLista, textos.ProyectoBaseBIntegSinCarpeta}
+)
+
+// motivoEn dice en el idioma de ctx el motivo guardado en un grupo.
+func motivoEn(ctx context.Context, s string) string {
+	que, registro := strings.CutSuffix(s, textos.ProyectoBaseBIntegEnRegistro.En(idioma.ES))
+	for _, t := range motivos {
+		if que != t.En(idioma.ES) {
+			continue
+		}
+		if que = t.T(ctx); registro {
+			return que + textos.ProyectoBaseBIntegEnRegistro.T(ctx)
+		}
+		return que
+	}
+	return s
+}
+
+// traducido es el texto del grupo key en el idioma de ctx, o stored si no es de los de este paquete.
+func traducido(ctx context.Context, known map[string]idioma.Texto, key, stored string) string {
+	if t, ok := known[key]; ok && stored == t.En(idioma.ES) {
+		return t.T(ctx)
+	}
+	return stored
 }
 
 // Escribir pone el informe en texto. Con nombres, dice además dónde está cada cosa (solo en la terminal del servidor).
 func Escribir(w io.Writer, inf Informe, conNombres bool) {
+	EscribirEn(textos.ProyectoBaseBEnEspanol, w, inf, conNombres)
+}
+
+// EscribirEn es Escribir en el idioma de ctx.
+func EscribirEn(ctx context.Context, w io.Writer, inf Informe, conNombres bool) {
 	for _, g := range inf.Groups {
-		fmt.Fprintf(w, "%s: %d revisados, %d bien, %d mal, %d avisos\n", g.Name, g.Total, g.Good, g.Bad, g.Warn)
+		fmt.Fprintf(w, "%s%s\n", textos.ProyectoBaseBIntegCuentas.T(ctx, traducido(ctx, nombresDeGrupo, g.Key, g.Name), g.Total, g.Good),
+			textos.ProyectoBaseBIntegMalas.T(ctx, g.Bad, g.Warn))
 		if g.Error != "" {
-			fmt.Fprintf(w, "  SIN REVISAR: %s\n", g.Error)
+			fmt.Fprintf(w, "  %s\n", textos.ProyectoBaseBIntegSinRevisar.T(ctx, motivoEn(ctx, g.Error)))
 		}
 		for _, p := range g.Problems {
 			donde := p.ID.String()
@@ -320,28 +365,32 @@ func Escribir(w io.Writer, inf Informe, conNombres bool) {
 			case p.ID == uuid.Nil && conNombres && p.Donde != "":
 				donde = p.Donde
 			case p.ID == uuid.Nil:
-				donde = "(el nombre sale en el servidor)"
+				donde = textos.ProyectoBaseBIntegNombreEnServidor.T(ctx)
 			case conNombres && p.Donde != "":
 				donde = p.Donde + " (" + donde + ")"
 			}
-			fmt.Fprintf(w, "  %s: %s\n", dicho[p.Problem], donde)
+			problema := p.Problem
+			if t, ok := dicho[p.Problem]; ok {
+				problema = t.T(ctx)
+			}
+			fmt.Fprintf(w, "  %s: %s\n", problema, donde)
 		}
 		if n := g.Bad + g.Warn - len(g.Problems); n > 0 {
-			fmt.Fprintf(w, "  y %d más\n", n)
+			fmt.Fprintf(w, "  %s\n", textos.ProyectoBaseBIntegMas.T(ctx, n))
 		}
 		if g.Bad > 0 || g.Warn > 0 {
-			fmt.Fprintf(w, "  → %s\n", g.Remedy)
+			fmt.Fprintf(w, "  → %s\n", traducido(ctx, remedios, g.Key, g.Remedy))
 		}
 	}
 	switch {
 	case !inf.OK:
-		fmt.Fprintln(w, "\nFaltan cosas o están dañadas.")
+		fmt.Fprintln(w, "\n"+textos.ProyectoBaseBIntegHayDanos.T(ctx))
 	case !inf.Complete:
-		fmt.Fprintln(w, "\nNada perdido en lo revisado, pero no se revisó todo.")
+		fmt.Fprintln(w, "\n"+textos.ProyectoBaseBIntegIncompleto.T(ctx))
 	default:
-		fmt.Fprintln(w, "\nTodo lo que dice la base está.")
+		fmt.Fprintln(w, "\n"+textos.ProyectoBaseBIntegTodoEsta.T(ctx))
 	}
 	if !inf.Checksums {
-		fmt.Fprintln(w, "Se comparó que los archivos estén y su tamaño, no su contenido («jighub admin integridad --sumas»).")
+		fmt.Fprintln(w, textos.ProyectoBaseBIntegSinSumas.T(ctx))
 	}
 }

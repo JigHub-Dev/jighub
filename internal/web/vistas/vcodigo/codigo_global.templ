@@ -1,6 +1,10 @@
 package vcodigo
 
 import (
+	"context"
+
+	"jighub/internal/idioma"
+	"jighub/internal/textos"
 	"jighub/internal/web/ui"
 	"jighub/internal/web/vistas/vbase"
 )
@@ -10,24 +14,31 @@ templ GlobalCodePage(vm GlobalCodeVM) {
 		<div class="pagina pagina-busqueda">
 			<header class="pagina-cab">
 				<div>
-					<h1>Buscar código</h1>
-					<p>Texto exacto y expresiones regulares en el código de todos los proyectos que puedes ver.</p>
+					<h1>{ textos.CodigoBuscaSearchCode.T(ctx) }</h1>
+					<p>{ textos.CodigoBuscaGlobalLede.T(ctx) }</p>
 				</div>
 			</header>
 			<form class="busq-form" action="/buscar/codigo" method="get" role="search" data-busqueda>
 				<div class="buscador buscador-grande">
-					<label class="sr" for="buscar-q">Texto o expresión regular</label>
+					<label class="sr" for="buscar-q">{ textos.CodigoBuscaBoxLabel.T(ctx) }</label>
 					@ui.Icon("search")
-					<input id="buscar-q" class="entrada mono" type="search" name="q" value={ vm.Q } placeholder="Texto, «frase exacta» o expresión regular…" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="search"/>
-					<button type="submit" class="btn btn-primario">Buscar</button>
+					<input id="buscar-q" class="entrada mono" type="search" name="q" value={ vm.Q } placeholder={ textos.CodigoBuscaBoxPlaceholder.T(ctx) } autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="search"/>
+					<button type="submit" class="btn btn-primario">{ textos.CodigoBuscaSearch.T(ctx) }</button>
 				</div>
 				<div class="busq-opciones">
-					<label class="marca-fila"><input type="checkbox" name="re" value="1" checked?={ vm.Regex }/> <span>Expresión regular</span></label>
-					<label class="marca-fila"><input type="checkbox" name="may" value="1" checked?={ vm.Case }/> <span>Distinguir mayúsculas</span></label>
-					<label class="marca-fila"><input type="checkbox" name="pal" value="1" checked?={ vm.Word }/> <span>Palabra completa</span></label>
-					<label class="marca-fila"><input type="checkbox" name="nombres" value="1" checked?={ vm.Names }/> <span>Solo nombres de archivo</span></label>
+					<label class="marca-fila"><input type="checkbox" name="re" value="1" checked?={ vm.Regex }/> <span>{ textos.CodigoBuscaRegex.T(ctx) }</span></label>
+					<label class="marca-fila"><input type="checkbox" name="may" value="1" checked?={ vm.Case }/> <span>{ textos.CodigoBuscaMatchCase.T(ctx) }</span></label>
+					<label class="marca-fila"><input type="checkbox" name="pal" value="1" checked?={ vm.Word }/> <span>{ textos.CodigoBuscaWholeWord.T(ctx) }</span></label>
+					<label class="marca-fila"><input type="checkbox" name="nombres" value="1" checked?={ vm.Names }/> <span>{ textos.CodigoBuscaNamesOnly.T(ctx) }</span></label>
 				</div>
-				<p class="mut">Filtros: <code>org:acme</code> <code>proyecto:acme/web</code> <code>ruta:src</code> <code>-ruta:vendor</code> <code>archivo:server.go</code> <code>lenguaje:go</code> <code>-lenguaje:markdown</code> <code>agente:ana</code> <code>contiene:ctx</code> <code>-contiene:"nolint"</code>. <a href="/ayuda/buscar-codigo">Cómo funciona</a> · <a href="/buscar/simbolos">Buscar definiciones por nombre</a></p>
+				<p class="mut">
+					{ textos.CodigoBuscaFiltersColon.T(ctx) }
+					for _, code := range globalFilterExamples(ctx) {
+						<code>{ code }</code>
+						{ " " }
+					}
+					<a href="/ayuda/buscar-codigo">{ textos.CodigoBuscaHowItWorks.T(ctx) }</a> · <a href="/buscar/simbolos">{ textos.CodigoBuscaDefsByName.T(ctx) }</a>
+				</p>
 			</form>
 			if vm.ErrReason != "" {
 				<div class="busq-error" role="alert">
@@ -50,7 +61,7 @@ templ GlobalCodePage(vm GlobalCodeVM) {
 						<p class="busq-nota busq-parcial">{ vm.Stopped }</p>
 					}
 					if vm.Short {
-						<p class="busq-nota">Para que la página no pese demasiado, de algunos archivos se ven solo las primeras líneas.</p>
+						<p class="busq-nota">{ textos.CodigoBuscaShortPageAll.T(ctx) }</p>
 					}
 				</div>
 				for _, p := range vm.Projects {
@@ -60,7 +71,7 @@ templ GlobalCodePage(vm GlobalCodeVM) {
 							if p.Note != "" {
 								{ p.Note + " · " }
 							}
-							<a href={ templ.SafeURL(p.SearchURL) }>Ver todo en este proyecto</a>
+							<a href={ templ.SafeURL(p.SearchURL) }>{ textos.CodigoBuscaSeeAllHere.T(ctx) }</a>
 						</p>
 						for _, f := range p.Named {
 							<p class="busq-nota"><a class="mono" href={ templ.SafeURL(f.Href) }>{ f.Path }</a></p>
@@ -76,7 +87,7 @@ templ GlobalCodePage(vm GlobalCodeVM) {
 				}
 				if len(vm.Unsearched) > 0 {
 					<section>
-						<h2>Sin mirar</h2>
+						<h2>{ textos.CodigoBuscaNotChecked.T(ctx) }</h2>
 						<ul>
 							for _, x := range vm.Unsearched {
 								<li><a href={ templ.SafeURL(x.SearchURL) }>{ x.Name }</a>: { x.Why }</li>
@@ -85,12 +96,12 @@ templ GlobalCodePage(vm GlobalCodeVM) {
 					</section>
 				}
 				if vm.NextURL != "" || vm.FirstURL != "" {
-					<nav class="busq-pagina" aria-label="Más proyectos">
+					<nav class="busq-pagina" aria-label={ textos.CodigoBuscaMoreProjects.T(ctx) }>
 						if vm.FirstURL != "" {
-							<a class="btn btn-pequeno" href={ templ.SafeURL(vm.FirstURL) }>Desde el principio</a>
+							<a class="btn btn-pequeno" href={ templ.SafeURL(vm.FirstURL) }>{ textos.CodigoBuscaFromStart.T(ctx) }</a>
 						}
 						if vm.NextURL != "" {
-							<a class="btn btn-pequeno" href={ templ.SafeURL(vm.NextURL) } rel="next">Seguir en los siguientes proyectos</a>
+							<a class="btn btn-pequeno" href={ templ.SafeURL(vm.NextURL) } rel="next">{ textos.CodigoBuscaNextProjects.T(ctx) }</a>
 						}
 					</nav>
 				}
@@ -111,7 +122,18 @@ templ globalCodeSave(vm GlobalCodeVM) {
 		if vm.Word {
 			<input type="hidden" name="pal" value="1"/>
 		}
-		@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Avisarme si aparece algo nuevo", Icon: "bell", Type: "submit"})
-		<a href="/ajustes/busquedas">Búsquedas guardadas</a>
+		@ui.Button(ui.ButtonProps{Variant: "secundario", Label: textos.CodigoBuscaNotifyNew.T(ctx), Icon: "bell", Type: "submit"})
+		<a href="/ajustes/busquedas">{ textos.CodigoBuscaSavedSearches.T(ctx) }</a>
 	</form>
+}
+
+// globalFilterExamples son los filtros de ejemplo de la página, con la clave en el idioma de quien lee.
+func globalFilterExamples(ctx context.Context) []string {
+	path, lang := textos.CodigoBuscaKeyPath.T(ctx), textos.CodigoBuscaKeyLang.T(ctx)
+	file := "archivo:" // idioma: no
+	if idioma.Actual(ctx) == idioma.EN {
+		file = "filename:"
+	}
+	return []string{"org:acme", textos.CodigoBuscaKeyProject.T(ctx) + "acme/web", path + "src", "-" + path + "vendor", file + "server.go",
+		lang + "go", "-" + lang + "markdown", textos.CodigoBuscaKeyAgent.T(ctx) + "ana", "contiene:ctx", `-contiene:"nolint"`} // idioma: no
 }

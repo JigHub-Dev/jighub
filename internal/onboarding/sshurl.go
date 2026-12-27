@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"jighub/internal/netguard"
+	"jighub/internal/textos"
 )
 
 // Direcciones ssh (docs/PROYECTOS.md): `ssh://[usuario@]host[:puerto]/ruta` y la forma scp `usuario@host:ruta`. Todo lo que sale de
@@ -36,7 +37,7 @@ func (p Policy) CheckGit(ctx context.Context, raw string) (*url.URL, error) {
 	if !IsSSH(raw) {
 		return p.Check(ctx, raw)
 	}
-	bad := invalid("Esa dirección ssh no se entiende. Pega la del repositorio, por ejemplo git@github.com:organizacion/proyecto.git.")
+	bad := invalidB(textos.EntregaDBadSSH)
 	var user, host, port, path string
 	if m := scpRe.FindStringSubmatch(raw); m != nil && !strings.Contains(raw, "://") {
 		user, host, path = m[1], strings.Trim(m[2], "[]"), m[3]
@@ -49,10 +50,10 @@ func (p Policy) CheckGit(ctx context.Context, raw string) (*url.URL, error) {
 			return nil, bad
 		}
 		if _, has := u.User.Password(); has {
-			return nil, invalid("No pegues contraseñas en la dirección: por ssh se entra con la llave que genera jighub.")
+			return nil, invalidB(textos.EntregaDSSHPassword)
 		}
 		if u.RawQuery != "" || u.Fragment != "" {
-			return nil, invalid("La dirección del repositorio no lleva «?» ni «#».")
+			return nil, invalidB(textos.EntregaDSSHQuery)
 		}
 		if u.User != nil {
 			if user = u.User.Username(); user == "" {
@@ -77,11 +78,11 @@ func (p Policy) CheckGit(ctx context.Context, raw string) (*url.URL, error) {
 	}
 	path = strings.TrimRight(path, "/")
 	if !sshPathRe.MatchString(path) || path == "/~" {
-		return nil, invalid("Falta el repositorio o la ruta tiene caracteres que no se admiten por ssh.")
+		return nil, invalidB(textos.EntregaDSSHPath)
 	}
 	for _, seg := range strings.Split(path, "/") {
 		if strings.HasPrefix(seg, "-") {
-			return nil, invalid("Ningún tramo de la ruta puede empezar por «-».")
+			return nil, invalidB(textos.EntregaDSSHDash)
 		}
 	}
 	if _, err := p.pinIP(ctx, host); err != nil {
@@ -131,6 +132,11 @@ func Remote(u *url.URL) string {
 
 // DeployKeyPlace dice dónde se pega la clave pública en el servidor de esa dirección.
 func DeployKeyPlace(raw string) (label, href string) {
+	return DeployKeyPlaceIn(textos.EntregaAES(), raw)
+}
+
+// DeployKeyPlaceIn es DeployKeyPlace en el idioma de ctx.
+func DeployKeyPlaceIn(ctx context.Context, raw string) (label, href string) {
 	var host, path string
 	if m := scpRe.FindStringSubmatch(raw); m != nil && !strings.Contains(raw, "://") {
 		host, path = m[2], m[3]
@@ -140,9 +146,9 @@ func DeployKeyPlace(raw string) (label, href string) {
 	path = strings.TrimSuffix(strings.Trim(strings.TrimPrefix(path, homePrefix), "/"), ".git")
 	switch host = strings.ToLower(host); {
 	case host == "github.com" || host == "ssh.github.com":
-		return "GitHub: Settings → Deploy keys → Add deploy key, sin marcar «Allow write access»", "https://github.com/" + path + "/settings/keys/new"
+		return textos.EntregaDKeyGitHub.T(ctx), "https://github.com/" + path + "/settings/keys/new"
 	case strings.Contains(host, "gitlab"):
-		return "GitLab: Settings → Repository → Deploy keys, sin permiso de escritura", "https://" + host + "/" + path + "/-/settings/repository"
+		return textos.EntregaDKeyGitLab.T(ctx), "https://" + host + "/" + path + "/-/settings/repository"
 	}
-	return "las llaves de despliegue del repositorio en tu servidor de git, solo con permiso de lectura", ""
+	return textos.EntregaDKeyOther.T(ctx), ""
 }

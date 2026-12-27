@@ -22,9 +22,13 @@ import (
 type Signal struct {
 	Project uuid.UUID
 	Cursor  int64
-	Kind    string // estado | land | incidente | reversion | aprobacion | reparo | mencion ...
+	Kind    string // estado | FoldersOnly | land | incidente | reversion | aprobacion | reparo | mencion ...
 	Tx      uint64
 }
+
+// FoldersOnly es la señal de estado de cuando solo cambiaron las carpetas de los agentes (una foto, quién trabaja). Con
+// muchos agentes llega cada pocos segundos: solo le importa a las pantallas de un proyecto que los enseñan.
+const FoldersOnly = "carpetas"
 
 // Bus reparte señales a los suscriptores de cada proyecto. Es en memoria: un reinicio los reconecta y recuperan lo perdido
 // con el cursor (la tabla `events`).

@@ -18,25 +18,26 @@ import (
 	"strings"
 	"time"
 
+	"jighub/internal/idioma"
 	"jighub/internal/obs"
 	"jighub/internal/pintor"
+	"jighub/internal/textos"
 )
 
 var (
 	// ErrUnavailable es que no se pudo leer un texto. Nunca significa que no tenga nada.
-	ErrUnavailable = errors.New("No se pudo leer el texto ahora mismo. Inténtalo de nuevo en unos segundos.")
+	ErrUnavailable = idioma.NuevoError(textos.EnjambreAgentesTextoSinLeer)
 	// ErrUnreadable es que es el propio texto el que no se puede leer: repetirlo no lo arregla.
 	ErrUnreadable error = unreadable{}
 	// errNotShown acompaña al texto sin formato de lo que no se pudo pintar: como ErrBusy, no se guarda en ninguna caché de
 	// arriba (el pintor ya recuerda los que fallan).
-	errNotShown = fmt.Errorf("no se pudo mostrar con formato: %w", ErrBusy)
+	errNotShown = fmt.Errorf("no se pudo mostrar con formato: %w", ErrBusy) // idioma: no
 )
 
 type unreadable struct{}
 
-func (unreadable) Error() string {
-	return "El texto es demasiado complejo para leerlo: simplifícalo o divídelo."
-}
+func (unreadable) Error() string        { return textos.EnjambreAgentesTextoIlegible.En(idioma.ES) }
+func (unreadable) Texto() idioma.Texto  { return textos.EnjambreAgentesTextoIlegible }
 func (unreadable) Is(target error) bool { return target == ErrUnavailable }
 
 // Env son los ajustes del servidor que el pintor necesita. No lleva secretos: las direcciones del proxy de imágenes se firman
@@ -49,7 +50,7 @@ type Env struct {
 var (
 	imageMark   = func() string { var b [16]byte; _, _ = rand.Read(b[:]); return hex.EncodeToString(b[:]) }()
 	imageMarked = regexp.MustCompile(`https://img\.pintor\.invalid/` + imageMark + `/([A-Za-z0-9_-]*)`)
-	unformatted = "No se pudo mostrar con formato."
+	unformatted = "No se pudo mostrar con formato." // idioma: no
 )
 
 func env() Env {
@@ -314,6 +315,9 @@ func remoteReadme(ctx context.Context, src []byte, job readmeJob, o HTMLOptions)
 
 // RenderRichWith es RenderRich con ajustes por texto.
 func RenderRichWith(src []byte, l Linker, o RichOptions) (string, error) {
+	if o.Lang == "" && (o.Tasks != nil || len(o.Subs) > 0) { // solo ahí hay rótulos: el resto comparte la caché entre idiomas
+		o.Lang = idioma.Actual(owner(o.Ctx))
+	}
 	local := func() (string, error) { return renderRichWithHere(src, l, o) }
 	if !pintor.Active() {
 		return local()

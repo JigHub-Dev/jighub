@@ -20,7 +20,9 @@ import (
 	"jighub/internal/authz"
 	"jighub/internal/autoria"
 	"jighub/internal/blame"
+	"jighub/internal/idioma"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 const (
@@ -51,24 +53,27 @@ type SuggestedAuthor struct {
 }
 
 // Why es el porqué en una frase, igual en la web, la API, MCP y jh.
-func (a SuggestedAuthor) Why() string {
+func (a SuggestedAuthor) Why() string { return a.WhyIn(idioma.Con(context.Background(), "es")) }
+
+// WhyIn es Why en el idioma de ctx.
+func (a SuggestedAuthor) WhyIn(ctx context.Context) string {
 	var b strings.Builder
 	if a.Via != "" {
-		b.WriteString("responde por " + a.Via + ", que ")
+		b.WriteString(textos.RevisionTroncoAutorResponde.T(ctx, a.Via))
 	}
-	b.WriteString("escribió el " + strconv.Itoa(a.Percent) + " % de ")
+	b.WriteString(textos.RevisionTroncoAutorEscribio.T(ctx, a.Percent))
 	switch a.Of {
 	case AuthorChanged:
-		b.WriteString("lo que se cambia en ")
+		b.WriteString(textos.RevisionTroncoAutorLoCambiado.T(ctx))
 	case AuthorAround:
-		b.WriteString("lo que rodea lo que se añade en ")
+		b.WriteString(textos.RevisionTroncoAutorLoQueRodea.T(ctx))
 	}
 	b.WriteString(a.Path)
 	switch n := a.Files - 1; {
 	case n == 1:
-		b.WriteString(" (y líneas en otro archivo)")
+		b.WriteString(textos.RevisionTroncoAutorOtroArchivo.T(ctx))
 	case n > 1:
-		b.WriteString(" (y líneas en otros " + strconv.Itoa(n) + " archivos)")
+		b.WriteString(textos.RevisionTroncoAutorOtrosArchivos.T(ctx, n))
 	}
 	return b.String()
 }

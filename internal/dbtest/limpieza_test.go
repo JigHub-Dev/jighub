@@ -66,6 +66,23 @@ func TestSobrantesPlantillas(t *testing.T) {
 	}
 }
 
+// Las copias libres se quitan cuando llevan rato sin usarse, sean de las migraciones que sean.
+func TestSobrantesCopiasLibres(t *testing.T) {
+	ahora := time.Now()
+	libre := func(n int, usada time.Time, enUso bool) baseHallada {
+		return baseHallada{Nombre: fmt.Sprintf("jighub_libre_0123456789abcdef_%08x", n),
+			Nota: fmt.Sprintf(`{"usada":%d}`, usada.Unix()), EnUso: enUso}
+	}
+	vieja, sinNota := libre(1, ahora.Add(-31*time.Minute), false), libre(2, ahora, false)
+	sinNota.Nota = ""
+	bases := []baseHallada{vieja, sinNota, libre(3, ahora.Add(-29*time.Minute), false), libre(4, ahora.Add(-time.Hour), true),
+		{Nombre: "jighub_libre_de_otra_cosa"}}
+	quitar, _ := sobrantes(bases, ahora, "")
+	if want := []string{vieja.Nombre, sinNota.Nombre}; !slices.Equal(quitar, want) {
+		t.Fatalf("quitar = %q, quería %q", quitar, want)
+	}
+}
+
 // Contra el servidor: solo actúa en uno desechable.
 func TestLimpiarEnElServidor(t *testing.T) {
 	url := os.Getenv("JIGHUB_TEST_DATABASE_URL")

@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"log/slog"
 	"slices"
 	"strconv"
@@ -15,13 +14,15 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"jighub/internal/avisoref"
+	"jighub/internal/idioma"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // El correo de avisos (docs/NOTIFICACIONES.md, «Correo»): junta lo de `notifications` y lo de la conversación
 // (`conv_notices`) en un correo por persona.
 
-// maxEntries es cuántos avisos se detallan en un correo; el resto se cuenta y se ve en «Para mirar».
+// maxEntries es cuántos avisos se detallan en un correo; el resto se cuenta y se ve en «Avisos».
 const maxEntries = 25
 
 // entry es un aviso pendiente, venga de donde venga.
@@ -84,14 +85,14 @@ func (q *mailQueue) add(r recipient, e entry) {
 	have.list = append(have.list, e)
 }
 
-func entryOfRow(base string, r store.ListPendingEmailRow) entry {
+func entryOfRow(ctx context.Context, base string, r store.ListPendingEmailRow) entry {
 	e := entry{id: r.ID, kind: r.Kind, subject: r.Subject, category: r.Category, title: sinEnlaces(r.Title), body: sinEnlaces(r.Body), since: r.UpdatedAt.Time}
 	e.informa, e.by = Informational(r.Kind, r.Urgency), NoticeAgent(r.Detail)
 	if r.Href != "" {
 		e.link = base + r.Href
 	}
 	if r.Kind == string(KindQuestion) {
-		e.actions = answerLinks(base, r.Href, r.Detail)
+		e.actions = answerLinks(ctx, base, r.Href, r.Detail)
 	}
 	e.account = AboutAccount(Kind(r.Kind)) || r.Category == CatAccount || r.Category == CatInvite
 	if rest, ok := strings.CutPrefix(r.Href, "/orgs/"); ok && r.ProjectID == nil {
@@ -109,7 +110,7 @@ func entryOfRow(base string, r store.ListPendingEmailRow) entry {
 			e.lands, e.reverted = int32(d.Lands), int32(d.Revertidos)
 			if d.Antes > 0 || d.AntesRevertidos > 0 {
 				d.Lands, d.Revertidos = d.Lands-d.Antes, d.Revertidos-d.AntesRevertidos
-				e.title = sinEnlaces(DigestTitle(d))
+				e.title = sinEnlaces(DigestTitle(ctx, d))
 			}
 		}
 	}
@@ -141,7 +142,7 @@ func entryOfRow(base string, r store.ListPendingEmailRow) entry {
 
 // answerLinks son los enlaces para contestar una pregunta eligiendo opción. href es el del aviso
 // (/org/proyecto/preguntas#p-id) y detail lleva las opciones, que las escribió un agente.
-func answerLinks(base, href string, detail []byte) []string {
+func answerLinks(ctx context.Context, base, href string, detail []byte) []string {
 	path, id, ok := strings.Cut(href, "#p-")
 	var d struct {
 		Opciones []string `json:"opciones"`
@@ -151,41 +152,41 @@ func answerLinks(base, href string, detail []byte) []string {
 	}
 	out := make([]string, len(d.Opciones))
 	for k, o := range d.Opciones {
-		out[k] = "Contestar «" + sinEnlaces(o) + "»: " + avisoref.Marked(base+path+"?contestar="+id+"&opcion="+strconv.Itoa(k+1)+"#p-"+id)
+		out[k] = textos.EnjambreAgentesContestar.T(ctx, sinEnlaces(o), avisoref.Marked(base+path+"?contestar="+id+"&opcion="+strconv.Itoa(k+1)+"#p-"+id))
 	}
 	return out
 }
 
-func noticeVerb(kind string) string {
+func noticeVerb(ctx context.Context, kind string) string {
 	switch kind {
 	case "mention":
-		return "te mencionó en"
+		return textos.EnjambreAgentesVerboMenciono.T(ctx)
 	case "reply":
-		return "te respondió en"
+		return textos.EnjambreAgentesVerboRespondio.T(ctx)
 	case "answer_accepted":
-		return "aceptó tu respuesta en"
+		return textos.EnjambreAgentesVerboAcepto.T(ctx)
 	case "announcement":
-		return "anunció en"
+		return textos.EnjambreAgentesVerboAnuncio.T(ctx)
 	case "welcome":
-		return "te saluda en"
+		return textos.EnjambreAgentesVerboSaluda.T(ctx)
 	case "review":
-		return "dejó un reparo en"
+		return textos.EnjambreAgentesVerboReparo.T(ctx)
 	case "review_ok":
-		return "revisó sin reparos"
+		return textos.EnjambreAgentesVerboRevisoOk.T(ctx)
 	case "purge_request":
-		return "pidió eliminar para siempre un texto tuyo en"
+		return textos.EnjambreAgentesVerboPidioBorrar.T(ctx)
 	case "purge_confirm":
-		return "pide que confirmes eliminar un texto en"
+		return textos.EnjambreAgentesVerboPideConfirma.T(ctx)
 	case "stale":
-		return "avisa: sin actividad en"
+		return textos.EnjambreAgentesVerboSinActividad.T(ctx)
 	}
 	if verb, ok := FollowVerb(kind); ok {
-		return verb
+		return verb.T(ctx)
 	}
-	return "te pidió revisar"
+	return textos.EnjambreAgentesVerboPidioRevisar.T(ctx)
 }
 
-func (m *Mailer) entryOfNotice(n store.ListPendingNoticeMailRow) entry {
+func (m *Mailer) entryOfNotice(ctx context.Context, n store.ListPendingNoticeMailRow) entry {
 	project := n.OrgSlug + "/" + n.ProjectSlug
 	ref, link := n.SubjectKind+" "+n.SubjectKey, m.Cfg.BaseURL+"/avisos"
 	if m.Subject != nil {
@@ -201,7 +202,7 @@ func (m *Mailer) entryOfNotice(n store.ListPendingNoticeMailRow) entry {
 	}
 	e := entry{noticeID: n.ID, category: n.Category, project: project, needs: []uuid.UUID{n.ProjectID}, account: n.Kind == "purge_request",
 		informa: Informational(n.Kind, ""),
-		title:   sinEnlaces(n.FromName + " " + noticeVerb(n.Kind) + " " + ref), body: sinEnlaces(n.Excerpt), link: link, since: n.CreatedAt.Time}
+		title:   sinEnlaces(n.FromName + " " + noticeVerb(ctx, n.Kind) + " " + ref), body: sinEnlaces(n.Excerpt), link: link, since: n.CreatedAt.Time}
 	switch {
 	case n.CommentID != nil:
 		e.same = "comentario:" + n.CommentID.String()
@@ -226,11 +227,24 @@ func (m *Mailer) flushNotices(ctx context.Context, rows []store.ListPendingEmail
 		return 0, nil
 	}
 	queue := &mailQueue{byUser: map[uuid.UUID]*recipient{}}
+	// Cada correo se escribe en el idioma de quien lo recibe.
+	langs := map[uuid.UUID]context.Context{}
+	in := func(user uuid.UUID) context.Context {
+		if have, ok := langs[user]; ok {
+			return have
+		}
+		lang := ""
+		if u, err := m.Q.GetUser(ctx, user); err == nil {
+			lang = u.Language
+		}
+		langs[user] = idioma.Con(ctx, lang)
+		return langs[user]
+	}
 	for _, n := range notices {
-		queue.add(recipient{user: n.UserID, handle: n.Handle, name: n.DisplayName, email: n.Email, last: n.LastNoticeAt}, m.entryOfNotice(n))
+		queue.add(recipient{user: n.UserID, handle: n.Handle, name: n.DisplayName, email: n.Email, last: n.LastNoticeAt}, m.entryOfNotice(in(n.UserID), n))
 	}
 	for _, r := range rows {
-		queue.add(recipient{user: r.UserID, handle: r.Handle, name: r.DisplayName, email: r.Email, last: r.LastNoticeAt}, entryOfRow(m.Cfg.BaseURL, r))
+		queue.add(recipient{user: r.UserID, handle: r.Handle, name: r.DisplayName, email: r.Email, last: r.LastNoticeAt}, entryOfRow(in(r.UserID), m.Cfg.BaseURL, r))
 	}
 	readers := NewReader(m.Q)
 	sent, deferred, held := 0, 0, 0
@@ -254,9 +268,9 @@ func (m *Mailer) flushNotices(ctx context.Context, rows []store.ListPendingEmail
 			// El de «Hoy» se arma al enviarlo, con lo que la persona puede ver en ese momento y sin lo que una organización
 			// retiene: lo guardado en la web no lleva el detalle. Leer un proyecto no basta, parte de él es de sus miembros.
 			if Kind(e.kind) == KindDayDigest && m.Resummarize != nil {
-				rctx := ctx
+				rctx := in(r.user)
 				if len(fence.orgs) > 0 {
-					rctx = context.WithValue(ctx, mailFenceKey{}, fence)
+					rctx = context.WithValue(rctx, mailFenceKey{}, fence)
 				}
 				title, body, send, err := m.Resummarize(rctx, r.user, e.detail)
 				if err != nil {
@@ -330,12 +344,11 @@ func (m *Mailer) flushNotices(ctx context.Context, rows []store.ListPendingEmail
 			daily := devolver
 			devolver, near = func() { daily(); back() }, top
 		}
-		subject, body, unsubscribe := m.compose(r, list)
+		subject, body, unsubscribe := m.compose(in(r.user), r, list)
 		if near {
-			body += "\nPara no llenarte el buzón salen como mucho " + strconv.Itoa(m.Cfg.PerHour) + " correos de avisos por hora: lo que llegue ahora " +
-				"se junta en uno solo cuando pase. Todo está ya en " + m.Cfg.BaseURL + "/para-mirar\n"
+			body += "\n" + textos.EnjambreAgentesCorreoCupoHora.T(in(r.user), m.Cfg.PerHour, m.Cfg.BaseURL+"/avisos") + "\n"
 		}
-		err = m.deliver(ctx, class, r.email, subject, body, unsubscribe, hiloDe(list))
+		err = m.deliver(in(r.user), class, r.email, subject, body, unsubscribe, hiloDe(list))
 		if errors.Is(err, ErrDailyLimit) {
 			deferred++
 		}
@@ -445,7 +458,7 @@ func writeEntry(b *strings.Builder, project, title, body, link string, actions .
 }
 
 // mailSubject nombra siempre los proyectos de lo que lleva el correo.
-func mailSubject(list []entry) string {
+func mailSubject(ctx context.Context, list []entry) string {
 	var projects []string
 	for _, e := range list {
 		if e.project != "" && !slices.Contains(projects, e.project) {
@@ -462,21 +475,21 @@ func mailSubject(list []entry) string {
 			return e.project + ": " + e.title
 		}
 	}
-	count := strconv.Itoa(len(list)) + " avisos"
+	count := textos.EnjambreAgentesCorreoAvisos.T(ctx, len(list))
 	switch len(projects) {
 	case 0:
-		return "jighub: " + count + " para ti"
+		return textos.EnjambreAgentesCorreoParaTi.T(ctx, count)
 	case 1:
-		return projects[0] + ": " + count + " para ti"
+		return textos.EnjambreAgentesCorreoParaTiEn.T(ctx, projects[0], count)
 	case 2:
-		return count + " en " + projects[0] + " y " + projects[1]
+		return textos.EnjambreAgentesCorreoEnDos.T(ctx, count, projects[0], projects[1])
 	}
-	return fmt.Sprintf("%s en %s, %s y %d más", count, projects[0], projects[1], len(projects)-2)
+	return textos.EnjambreAgentesCorreoEnVarios.T(ctx, count, projects[0]+", "+projects[1], len(projects)-2)
 }
 
 // compose arma el asunto, el cuerpo y la dirección de baja de un correo de avisos. La cabecera da de baja de la categoría del
 // correo, o de todo si lleva varias; el cuerpo ofrece cada una por separado.
-func (m *Mailer) compose(r *recipient, list []entry) (subject, body, unsubscribe string) {
+func (m *Mailer) compose(ctx context.Context, r *recipient, list []entry) (subject, body, unsubscribe string) {
 	var shown []entry
 	seen := map[string]bool{}
 	var cats []string
@@ -502,56 +515,56 @@ func (m *Mailer) compose(r *recipient, list []entry) (subject, body, unsubscribe
 		}
 		return 1
 	})
-	packed := groupEntries(m.Cfg.BaseURL, shown)
+	packed := groupEntries(ctx, m.Cfg.BaseURL, shown)
 	titled := shown // el asunto cuenta los avisos, no las entradas
 	if len(packed) == 1 {
 		titled = packed
 	}
 	var b strings.Builder
-	b.WriteString("Hola " + r.name + ",\n\n")
+	b.WriteString(textos.EnjambreAgentesCorreoHola.T(ctx, r.name) + "\n\n")
 	for i, e := range packed {
 		if i == maxEntries {
-			b.WriteString(overflow(m.Cfg.BaseURL, packed[maxEntries:]))
+			b.WriteString(overflow(ctx, m.Cfg.BaseURL, packed[maxEntries:]))
 			break
 		}
 		writeEntry(&b, e.project, e.title, e.body, e.link, e.actions...)
 	}
 	if len(cats) == 0 {
-		b.WriteString("Te llega porque afecta a tu cuenta; no se puede apagar.\n")
-		return mailSubject(titled), b.String(), ""
+		b.WriteString(textos.EnjambreAgentesPorCuenta.T(ctx) + "\n")
+		return mailSubject(ctx, titled), b.String(), ""
 	}
 	switch {
 	case len(cats) == 1 && cats[0] == CatToday:
-		b.WriteString("Es el resumen de Hoy que encendiste. Solo llega si hubo algo.\n")
+		b.WriteString(textos.EnjambreAgentesPorHoy.T(ctx) + "\n")
 	case len(cats) == 1 && cats[0] == CatInvite:
-		b.WriteString("Te llega porque alguien te invitó y espera tu respuesta.\n")
+		b.WriteString(textos.EnjambreAgentesPorInvitacion.T(ctx) + "\n")
 	case len(cats) == 1 && cats[0] == CatExpiry:
-		b.WriteString("Te llega porque una credencial que administras está por caducar o acaba de hacerlo.\n")
+		b.WriteString(textos.EnjambreAgentesPorCaducidad.T(ctx) + "\n")
 	case len(cats) == 1 && cats[0] == CatFollow:
-		b.WriteString("Te llega porque hubo novedades en algo que sigues.\n")
+		b.WriteString(textos.EnjambreAgentesPorSeguido.T(ctx) + "\n")
 	case slices.ContainsFunc(cats, func(c string) bool { return slices.Contains(PersonalCategories, c) }):
-		b.WriteString("Te llega porque te mencionaron, te respondieron, revisaron o unieron algo tuyo")
+		b.WriteString(textos.EnjambreAgentesPorPersonal.T(ctx))
 		if slices.Contains(cats, CatFollow) {
-			b.WriteString(", o hubo novedades en algo que sigues")
+			b.WriteString(textos.EnjambreAgentesPorPersonalMas.T(ctx))
 		}
 		b.WriteString(".\n")
 	case slices.Contains(cats, CatDigest) && len(cats) == 1:
-		b.WriteString("Es un resumen que pediste. El resumen semanal de las cuentas que sigues solo llega si hubo algo.\n")
+		b.WriteString(textos.EnjambreAgentesPorResumen.T(ctx) + "\n")
 	default:
-		b.WriteString("Te llega porque encendiste el correo de avisos de operación de tus proyectos.\n")
+		b.WriteString(textos.EnjambreAgentesPorOperacion.T(ctx) + "\n")
 	}
 	link := func(cat string) string {
 		return m.Cfg.BaseURL + UnsubscribePath + "?t=" + UnsubscribeToken(m.Cfg.UnsubKey, r.user, cat)
 	}
-	b.WriteString("\nPara dejar de recibirlo, sin iniciar sesión:\n")
+	b.WriteString("\n" + textos.EnjambreAgentesCorreoBaja.T(ctx) + "\n")
 	for _, c := range cats {
-		b.WriteString("  " + CategoryLabel(c) + ": " + link(c) + "\n")
+		b.WriteString("  " + CategoryLabel(ctx, c) + ": " + link(c) + "\n")
 	}
 	header := cats[0]
 	if len(cats) > 1 {
 		header = CatAll
-		b.WriteString("  " + CategoryLabel(CatAll) + ": " + link(CatAll) + "\n")
+		b.WriteString("  " + CategoryLabel(ctx, CatAll) + ": " + link(CatAll) + "\n")
 	}
-	b.WriteString("Elige qué llega en " + m.Cfg.BaseURL + "/ajustes/avisos\n")
-	return mailSubject(titled), b.String(), link(header)
+	b.WriteString(textos.EnjambreAgentesCorreoElige.T(ctx, m.Cfg.BaseURL+"/ajustes/avisos") + "\n")
+	return mailSubject(ctx, titled), b.String(), link(header)
 }

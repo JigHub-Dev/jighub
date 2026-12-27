@@ -4,6 +4,8 @@ import (
 	"strconv"
 
 	"jighub/internal/apiusage"
+	"jighub/internal/idioma"
+	"jighub/internal/textos"
 	"jighub/internal/web/ui"
 	"jighub/internal/web/vistas/vbase"
 )
@@ -19,31 +21,31 @@ templ UsagePage(vm UsageVM) {
 					<p>{ vm.Intro }</p>
 				</div>
 				<div class="pagina-acciones">
-					@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Volver", Href: vm.Back, Icon: "arrow-left"})
+					@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: textos.ComunVolver.T(ctx), Href: vm.Back, Icon: "arrow-left"})
 				</div>
 			</header>
 			<p class="mut">
-				Últimos { strconv.Itoa(vm.Days) } días, desde el { vbase.Fecha(vm.Since) } (UTC). Ver <a href="?dias=1">hoy</a> · <a href="?dias=7">7 días</a> · <a href="?dias=30">30 días</a>. Las cifras llegan con hasta 30 segundos de retraso.
+				{ textos.OrgFUsageSince.T(ctx, vm.Days, idioma.Dia(ctx, vm.Since.Local())) } <a href="?dias=1">{ textos.OrgFToday.T(ctx) }</a> · <a href="?dias=7">{ textos.OrgFDays7.T(ctx) }</a> · <a href="?dias=30">{ textos.OrgFDays30.T(ctx) }</a>. { textos.OrgFUsageDelay.T(ctx) }
 			</p>
 			if vm.App != nil {
 				<section class="seccion" aria-labelledby="uso-app-t">
-					<h2 id="uso-app-t">{ vbase.Plural(int(vm.App.Users), "persona la usó", "personas la usaron") }</h2>
+					<h2 id="uso-app-t">{ textos.OrgFPeopleUsed.T(ctx, int(vm.App.Users)) }</h2>
 					@usageFigures(vm.App.Totals)
 					@usageRoutesTable(vm.App.Routes)
 				</section>
 			} else {
 				if len(vm.Subjects) == 0 {
-					@ui.EmptyState("Sin peticiones en estos días", "Aquí aparece cada token o aplicación en cuanto haga una petición.", nil)
+					@ui.EmptyState(textos.OrgFNoRequests.T(ctx), textos.OrgFNoRequestsHint.T(ctx), nil)
 				}
 				for _, s := range vm.Subjects {
 					<section class="seccion">
 						<h2>
 							{ s.Name }
 							if s.Kind == apiusage.KindApp {
-								@ui.Pill("neutro", "aplicación")
+								@ui.Pill("neutro", textos.OrgFAppPill.T(ctx))
 							}
 							if s.Ended {
-								@ui.Pill("neutro", "ya no vale")
+								@ui.Pill("neutro", textos.OrgFEndedPill.T(ctx))
 							}
 						</h2>
 						@usageFigures(s.Totals)
@@ -57,29 +59,29 @@ templ UsagePage(vm UsageVM) {
 
 templ usageFigures(t apiusage.Totals) {
 	<p>
-		<b>{ usageNumber(t.Requests) }</b> peticiones · <b>{ usageNumber(t.Errors) }</b> con error · <b>{ usageNumber(t.Limited) }</b> rechazadas por el límite
+		<b>{ usageNumber(t.Requests) }</b> { textos.OrgFRequestsWord.T(ctx) } · <b>{ usageNumber(t.Errors) }</b> { textos.OrgFErroredWord.T(ctx) } · <b>{ usageNumber(t.Limited) }</b> { textos.OrgFLimitedWord.T(ctx) }
 	</p>
 }
 
 templ usageRoutesTable(rows []apiusage.Route) {
 	if len(rows) > 0 {
-		<div class="tabla-envoltura" tabindex="0" role="region" aria-label="Rutas más usadas">
+		<div class="tabla-envoltura" tabindex="0" role="region" aria-label={ textos.OrgFTopRoutes.T(ctx) }>
 			<table class="tabla tabla-apilable">
 				<thead>
 					<tr>
-						<th scope="col">Ruta</th>
-						<th scope="col">Peticiones</th>
-						<th scope="col">Errores</th>
-						<th scope="col">Por límite</th>
+						<th scope="col">{ textos.OrgFRoute.T(ctx) }</th>
+						<th scope="col">{ textos.OrgFRequests.T(ctx) }</th>
+						<th scope="col">{ textos.OrgFErrors.T(ctx) }</th>
+						<th scope="col">{ textos.OrgFByLimit.T(ctx) }</th>
 					</tr>
 				</thead>
 				<tbody>
 					for _, x := range rows {
 						<tr>
 							<th scope="row"><code>{ x.Route }</code></th>
-							<td data-label="Peticiones">{ usageNumber(x.Requests) }</td>
-							<td data-label="Errores">{ usageNumber(x.Errors) }</td>
-							<td data-label="Por límite">{ usageNumber(x.Limited) }</td>
+							<td data-label={ textos.OrgFRequests.T(ctx) }>{ usageNumber(x.Requests) }</td>
+							<td data-label={ textos.OrgFErrors.T(ctx) }>{ usageNumber(x.Errors) }</td>
+							<td data-label={ textos.OrgFByLimit.T(ctx) }>{ usageNumber(x.Limited) }</td>
 						</tr>
 					}
 				</tbody>

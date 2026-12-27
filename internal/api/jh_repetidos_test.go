@@ -11,7 +11,6 @@ import (
 	"jighub/internal/api"
 	"jighub/internal/authz"
 	"jighub/internal/automations"
-	"jighub/internal/boards"
 	"jighub/internal/conv"
 	"jighub/internal/issues"
 	"jighub/internal/labels"
@@ -24,7 +23,7 @@ func TestJhRepeticiones(t *testing.T) {
 	c := conv.New(f.pool, f.q)
 	l := labels.New(f.q, c)
 	iss := issues.New(f.pool, f.q, c, l)
-	f.a.SetAutomations(api.AutomationTools{Automations: automations.New(f.pool, f.q, authz.New(f.q), iss, l, boards.New(f.pool, f.q, iss, l), c)})
+	f.a.SetAutomations(api.AutomationTools{Automations: automations.New(f.pool, f.q, authz.New(f.q), iss, l, c)})
 	f.botEnCerrado(t, "maintainer")
 	base := f.servidor(t)
 	jh := jhDe(t, base, f.token(t, f.bot, f.ana, authz.ProjectRead, authz.ProjectSettings, authz.ProjectComment, authz.UserRead))
@@ -82,7 +81,7 @@ func TestJhTrabajoProgramadoEsDePersonas(t *testing.T) {
 	c := conv.New(f.pool, f.q)
 	l := labels.New(f.q, c)
 	iss := issues.New(f.pool, f.q, c, l)
-	f.a.SetAutomations(api.AutomationTools{Automations: automations.New(f.pool, f.q, authz.New(f.q), iss, l, boards.New(f.pool, f.q, iss, l), c)})
+	f.a.SetAutomations(api.AutomationTools{Automations: automations.New(f.pool, f.q, authz.New(f.q), iss, l, c)})
 	f.botEnCerrado(t, "maintainer")
 	base := f.servidor(t)
 	perms := []authz.Action{authz.ProjectRead, authz.ProjectSettings, authz.ProjectComment, authz.ProjectLand, authz.UserRead}
@@ -129,7 +128,7 @@ func TestMCPTrabajoProgramadoEsDePersonas(t *testing.T) {
 	c := conv.New(f.pool, f.q)
 	l := labels.New(f.q, c)
 	iss := issues.New(f.pool, f.q, c, l)
-	f.a.SetAutomations(api.AutomationTools{Automations: automations.New(f.pool, f.q, authz.New(f.q), iss, l, boards.New(f.pool, f.q, iss, l), c)})
+	f.a.SetAutomations(api.AutomationTools{Automations: automations.New(f.pool, f.q, authz.New(f.q), iss, l, c)})
 	f.botEnCerrado(t, "maintainer")
 	perms := []authz.Action{authz.ProjectRead, authz.ProjectSettings, authz.ProjectComment, authz.ProjectLand, authz.UserRead}
 	agent := f.mcpReal(t, f.token(t, f.bot, f.ana, perms...))

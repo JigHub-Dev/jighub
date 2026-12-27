@@ -10,7 +10,7 @@ import (
 	"jighub/internal/automations"
 )
 
-// RunAutomationsArgs aplica las reglas de issues y tableros que toca mirar (internal/automations); lo dispara el reloj cada
+// RunAutomationsArgs aplica las reglas de issues que toca mirar (internal/automations); lo dispara el reloj cada
 // minuto y cada pasada está acotada.
 type RunAutomationsArgs struct{}
 

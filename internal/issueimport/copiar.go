@@ -282,7 +282,7 @@ func (t *Tally) failed(ctx context.Context, err error, file bool) string {
 	switch {
 	case errors.Is(err, ErrPictureRoom):
 		t.noRoom, t.stop = true, true
-		return "no queda espacio: libera sitio en Ajustes → Espacio"
+		return "no queda espacio: libera sitio en Ajustes → Tu trabajo → Espacio"
 	case errors.As(err, &rl):
 		t.stop = true
 		return "el origen pidió esperar por su límite de peticiones"

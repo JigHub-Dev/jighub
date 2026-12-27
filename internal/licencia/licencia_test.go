@@ -8,7 +8,7 @@ import (
 
 func texto(t *testing.T, spdx string) string {
 	t.Helper()
-	b, err := textos.ReadFile("textos/" + spdx + ".txt")
+	b, err := plantillas.ReadFile("textos/" + spdx + ".txt")
 	if err != nil {
 		t.Fatal(err)
 	}

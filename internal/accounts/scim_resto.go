@@ -128,7 +128,7 @@ func (s *Service) completeScimGroup(ctx context.Context, orgID, team uuid.UUID) 
 				}
 				if added > 0 {
 					if err := audit.Write(ctx, q, p.event(audit.ScimGroupUpdate, "team", cur.Slug,
-						map[string]any{"miembros_añadidos": added, "motivo": "completa un alta a medias"})); err != nil {
+						map[string]any{"miembros_añadidos": added, "motivo": "completa un alta a medias"})); err != nil { // idioma: no (auditoría)
 						return err
 					}
 				}
@@ -152,7 +152,7 @@ func (s *Service) discardGroupRest(ctx context.Context, p ScimPrincipal, team uu
 			return err
 		}
 		ev := p.event(audit.ScimGroupReject, "team", team.String(), map[string]any{
-			"motivo": "el token que pidió el alta ya no vale", "sin_añadir": pending})
+			"motivo": "el token que pidió el alta ya no vale", "sin_añadir": pending}) // idioma: no (auditoría)
 		ev.Result = audit.Denied
 		return audit.Write(ctx, q, ev)
 	})

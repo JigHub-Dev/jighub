@@ -3,7 +3,6 @@ package community
 import (
 	"context"
 	"errors"
-	"fmt"
 	"log/slog"
 	"strings"
 	"time"
@@ -12,7 +11,9 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"jighub/internal/idioma"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // Events son los avisos de moderación: la capa web los convierte en notificaciones (internal/notify). Todos son opcionales.
@@ -39,18 +40,45 @@ const (
 // Step es un paso de la escala de sanciones.
 type Step struct{ Key, Label, Help string }
 
+// stepTexts son el nombre y la ayuda de cada paso.
+var stepTexts = map[string][2]idioma.Texto{
+	StepWarn:  {textos.ComunidadDominioPasoAviso, textos.ComunidadDominioPasoAvisoAyuda},
+	StepLimit: {textos.ComunidadDominioPasoLimite, textos.ComunidadDominioPasoLimiteAyuda},
+	StepBlock: {textos.ComunidadDominioPasoBloqueo, textos.ComunidadDominioPasoBloqueoAyuda},
+}
+
+func step(key string) Step {
+	t := stepTexts[key]
+	return Step{key, t[0].En(idioma.ES), t[1].En(idioma.ES)}
+}
+
 // Steps es la escala, de menor a mayor.
-var Steps = []Step{
-	{StepWarn, "Aviso", "Una nota para la persona. Queda en su historial y le resta reputación, pero puede seguir participando."},
-	{StepLimit, "Límite", "No puede participar en el proyecto durante un plazo de 24 horas a 6 meses."},
-	{StepBlock, "Bloqueo", "No puede participar hasta que alguien lo quite."},
+var Steps = []Step{step(StepWarn), step(StepLimit), step(StepBlock)}
+
+// LabelIn es Label en el idioma de ctx.
+func (s Step) LabelIn(ctx context.Context) string {
+	if t, ok := stepTexts[s.Key]; ok {
+		return t[0].T(ctx)
+	}
+	return s.Label
+}
+
+// HelpIn es Help en el idioma de ctx.
+func (s Step) HelpIn(ctx context.Context) string {
+	if t, ok := stepTexts[s.Key]; ok {
+		return t[1].T(ctx)
+	}
+	return s.Help
 }
 
 // StepLabel es el nombre de un paso.
-func StepLabel(k string) string {
+func StepLabel(k string) string { return StepLabelIn(enEspanol, k) }
+
+// StepLabelIn es StepLabel en el idioma de ctx.
+func StepLabelIn(ctx context.Context, k string) string {
 	for _, s := range Steps {
 		if s.Key == k {
-			return s.Label
+			return s.LabelIn(ctx)
 		}
 	}
 	return k
@@ -124,7 +152,7 @@ func orderSteps(in []string) []string {
 // SetConduct guarda los pasos que usa el proyecto y su nota. Hace falta al menos uno.
 func (s *Service) SetConduct(ctx context.Context, p store.Project, by store.User, steps []string, note string) (Conduct, error) {
 	if by.Kind == "agent" {
-		return Conduct{}, userError("el código de conducta lo declaran personas")
+		return Conduct{}, userError{textos.ComunidadDominioConductaPersonas}
 	}
 	for _, k := range steps {
 		if !validStep(k) {
@@ -133,11 +161,11 @@ func (s *Service) SetConduct(ctx context.Context, p store.Project, by store.User
 	}
 	steps = orderSteps(steps)
 	if len(steps) == 0 {
-		return Conduct{}, userError("el proyecto necesita al menos un paso en su escala de sanciones")
+		return Conduct{}, userError{textos.ComunidadDominioConductaUnPaso}
 	}
 	note = strings.TrimSpace(note)
 	if len([]rune(note)) > 1000 {
-		return Conduct{}, userError("la nota admite hasta 1000 caracteres")
+		return Conduct{}, userError{textos.ComunidadDominioConductaNota}
 	}
 	r, err := s.q.SetProjectConduct(ctx, store.SetProjectConductParams{ProjectID: p.ID, Steps: steps, Note: note, UpdatedBy: &by.ID})
 	if err != nil {
@@ -163,7 +191,7 @@ type SanctionInput struct {
 // cortan la participación) y lo anota en su reputación. Quien llama ya comprobó que modera el proyecto.
 func (s *Service) Sanction(ctx context.Context, in SanctionInput) (store.Sanction, error) {
 	if in.By.Kind == "agent" {
-		return store.Sanction{}, userError("las sanciones las aplican personas")
+		return store.Sanction{}, userError{textos.ComunidadDominioSancionesPersonas}
 	}
 	if !validStep(in.Level) {
 		return store.Sanction{}, ErrBadInput
@@ -173,7 +201,9 @@ func (s *Service) Sanction(ctx context.Context, in SanctionInput) (store.Sanctio
 		return store.Sanction{}, err
 	}
 	if !cond.Has(in.Level) {
-		return store.Sanction{}, userError(fmt.Sprintf("este proyecto no usa el paso «%s» de la escala", strings.ToLower(StepLabel(in.Level))))
+		return store.Sanction{}, userData(func(ctx context.Context) string {
+			return textos.ComunidadDominioPasoNoUsado.T(ctx, strings.ToLower(StepLabelIn(ctx, in.Level)))
+		})
 	}
 	root := Root(in.Target)
 	if root == Root(in.By) {
@@ -188,11 +218,11 @@ func (s *Service) Sanction(ctx context.Context, in SanctionInput) (store.Sanctio
 		return store.Sanction{}, err
 	}
 	if _, maintainer := s.accessOf(ctx, rootUser, p); maintainer {
-		return store.Sanction{}, userError("no se sanciona a quien mantiene el proyecto: eso lo decide quien lo administra")
+		return store.Sanction{}, userError{textos.ComunidadDominioSancionMantenedor}
 	}
 	note := clip(strings.TrimSpace(in.Note), 1000)
 	if note == "" {
-		return store.Sanction{}, userError("escribe una nota para la persona: qué pasó y qué se espera de ahora en adelante")
+		return store.Sanction{}, userError{textos.ComunidadDominioSancionNota}
 	}
 	var expires *time.Time
 	if in.Level == StepLimit {
@@ -203,7 +233,7 @@ func (s *Service) Sanction(ctx context.Context, in SanctionInput) (store.Sanctio
 			}
 		}
 		if d == 0 {
-			return store.Sanction{}, userError("elige un plazo para el límite")
+			return store.Sanction{}, userError{textos.ComunidadDominioSancionPlazo}
 		}
 		t := time.Now().Add(d)
 		expires = &t
@@ -239,7 +269,7 @@ func (s *Service) Sanction(ctx context.Context, in SanctionInput) (store.Sanctio
 				return err
 			}
 		}
-		if err := q.AddReputationMark(ctx, store.AddReputationMarkParams{UserID: root, Kind: "reporte-confirmado", Weight: int32(w), ProjectID: &in.ProjectID, Ref: out.ID.String(), Note: "Sanción: " + strings.ToLower(StepLabel(in.Level)), CreatedBy: &in.By.ID}); err != nil {
+		if err := q.AddReputationMark(ctx, store.AddReputationMarkParams{UserID: root, Kind: "reporte-confirmado", Weight: int32(w), ProjectID: &in.ProjectID, Ref: out.ID.String(), Note: "Sanción: " + strings.ToLower(StepLabel(in.Level)), CreatedBy: &in.By.ID}); err != nil { // idioma: no
 			return err
 		}
 		if in.inTx != nil {
@@ -278,7 +308,7 @@ func (s *Service) LiftSanction(ctx context.Context, id uuid.UUID, by store.User,
 func liftSanction(ctx context.Context, q *store.Queries, id uuid.UUID, by store.User, reason string, giveBack bool) (store.Sanction, error) {
 	out, err := q.LiftSanction(ctx, store.LiftSanctionParams{ID: id, LiftedBy: &by.ID, LiftReason: clip(strings.TrimSpace(reason), 1000)})
 	if errors.Is(err, pgx.ErrNoRows) {
-		return out, userError("esa sanción ya no estaba vigente")
+		return out, userError{textos.ComunidadDominioSancionNoVigente}
 	}
 	if err != nil {
 		return out, err
@@ -295,7 +325,7 @@ func liftSanction(ctx context.Context, q *store.Queries, id uuid.UUID, by store.
 		return out, err
 	}
 	if giveBack && out.Weight < 0 {
-		return out, q.AddReputationMark(ctx, store.AddReputationMarkParams{UserID: out.UserID, Kind: "ajuste", Weight: -out.Weight, ProjectID: &out.ProjectID, Ref: id.String(), Note: "Sanción levantada tras una apelación", CreatedBy: &by.ID})
+		return out, q.AddReputationMark(ctx, store.AddReputationMarkParams{UserID: out.UserID, Kind: "ajuste", Weight: -out.Weight, ProjectID: &out.ProjectID, Ref: id.String(), Note: "Sanción levantada tras una apelación", CreatedBy: &by.ID}) // idioma: no
 	}
 	return out, nil
 }
@@ -415,7 +445,7 @@ func (s *Service) UnblockInProject(ctx context.Context, by store.User, projectID
 // Appeal abre la apelación de una sanción. Solo la apela la persona sancionada (los agentes no: lo hace su responsable) y solo una vez.
 func (s *Service) Appeal(ctx context.Context, sanctionID uuid.UUID, by store.User, body string) (store.Appeal, error) {
 	if by.Kind == "agent" {
-		return store.Appeal{}, userError("las apelaciones las hace la persona responsable: pídeselo a quien responde por tu cuenta")
+		return store.Appeal{}, userError{textos.ComunidadDominioApelaResponsable}
 	}
 	sn, err := s.q.GetSanction(ctx, sanctionID)
 	if errors.Is(err, pgx.ErrNoRows) || (err == nil && sn.UserID != by.ID) {
@@ -425,16 +455,16 @@ func (s *Service) Appeal(ctx context.Context, sanctionID uuid.UUID, by store.Use
 		return store.Appeal{}, err
 	}
 	if sn.LiftedAt.Valid {
-		return store.Appeal{}, userError("esa sanción ya se levantó")
+		return store.Appeal{}, userError{textos.ComunidadDominioSancionLevantada}
 	}
 	body = strings.TrimSpace(body)
 	if n := len([]rune(body)); n == 0 || n > 2000 {
-		return store.Appeal{}, userError("cuenta tu versión en 2000 caracteres o menos")
+		return store.Appeal{}, userError{textos.ComunidadDominioSancionVersion}
 	}
 	ap, err := s.q.InsertAppeal(ctx, store.InsertAppealParams{SanctionID: sanctionID, ProjectID: sn.ProjectID, UserID: by.ID, Body: body})
 	if err != nil {
 		if strings.Contains(err.Error(), "appeals_sanction_key") {
-			return store.Appeal{}, userError("esa sanción ya tiene una apelación")
+			return store.Appeal{}, userError{textos.ComunidadDominioSancionConApelacion}
 		}
 		return store.Appeal{}, err
 	}
@@ -466,7 +496,7 @@ func (s *Service) AppealReviewers(ctx context.Context, p store.Project, sn store
 // ResolveAppeal acepta (levanta la sanción y devuelve los puntos) o rechaza una apelación abierta, con el motivo que lee la persona.
 func (s *Service) ResolveAppeal(ctx context.Context, id uuid.UUID, by store.User, accept bool, note string) (store.Appeal, store.Sanction, error) {
 	if by.Kind == "agent" {
-		return store.Appeal{}, store.Sanction{}, userError("las apelaciones las resuelven personas")
+		return store.Appeal{}, store.Sanction{}, userError{textos.ComunidadDominioApelacionResuelvePersonas}
 	}
 	ap, err := s.q.GetAppeal(ctx, id)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -477,7 +507,7 @@ func (s *Service) ResolveAppeal(ctx context.Context, id uuid.UUID, by store.User
 	}
 	note = strings.TrimSpace(note)
 	if note == "" {
-		return ap, store.Sanction{}, userError("explica la decisión: la persona la va a leer")
+		return ap, store.Sanction{}, userError{textos.ComunidadDominioSancionExplica}
 	}
 	sn, err := s.q.GetSanction(ctx, ap.SanctionID)
 	if err != nil {
@@ -496,7 +526,7 @@ func (s *Service) ResolveAppeal(ctx context.Context, id uuid.UUID, by store.User
 		allowed = allowed || r == by.ID
 	}
 	if !allowed {
-		return ap, sn, userError("esta apelación la resuelve otra persona: quien puso la sanción no puede decidir sobre ella")
+		return ap, sn, userError{textos.ComunidadDominioSancionOtraPersona}
 	}
 	state := "rechazada"
 	if accept {
@@ -508,13 +538,13 @@ func (s *Service) ResolveAppeal(ctx context.Context, id uuid.UUID, by store.User
 		var err error
 		ap, err = q.ResolveAppeal(ctx, store.ResolveAppealParams{ID: id, State: state, ResolutionNote: clip(note, 1000), ResolvedBy: &by.ID})
 		if errors.Is(err, pgx.ErrNoRows) {
-			return userError("esa apelación ya estaba resuelta")
+			return userError{textos.ComunidadDominioApelacionYaResuelta}
 		}
 		if err != nil || !accept {
 			return err
 		}
-		out, err := liftSanction(ctx, q, sn.ID, by, "Apelación aceptada: "+note, true)
-		if IsUser(err) { // ya no estaba vigente: la apelación queda decidida igual
+		out, err := liftSanction(ctx, q, sn.ID, by, "Apelación aceptada: "+note, true) // idioma: no
+		if IsUser(err) {                                                               // ya no estaba vigente: la apelación queda decidida igual
 			return nil
 		}
 		lifted = out

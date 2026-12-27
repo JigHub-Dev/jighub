@@ -46,7 +46,7 @@ func (s *Service) Usage(ctx context.Context, u store.User) ([]tope.Consumo, erro
 	}
 	now := time.Now()
 	return []tope.Consumo{
-		tope.Windowed("discussions_reputation_day", "Discusiones nuevas en 24 horas en proyectos que no mantienes", q.DiscussionsPerDay, opened, 24*time.Hour, now),
-		tope.Windowed("reports_day", "Reportes en 24 horas", q.ReportsPerDay, reports, 24*time.Hour, now),
+		tope.Windowed("discussions_reputation_day", "Discusiones nuevas en 24 horas en proyectos que no mantienes", q.DiscussionsPerDay, opened, 24*time.Hour, now), // idioma: no
+		tope.Windowed("reports_day", "Reportes en 24 horas", q.ReportsPerDay, reports, 24*time.Hour, now),                                                           // idioma: no
 	}, nil
 }

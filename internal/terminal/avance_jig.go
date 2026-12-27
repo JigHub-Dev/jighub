@@ -170,7 +170,7 @@ func (p *peticion) conAvance(haciendo string, llamada func(*peticion) (json.RawM
 				return nil, err
 			}
 			cmd := exec.CommandContext(ctx, bin, args...)
-			cmd.Dir, cmd.Stderr = dir, a
+			cmd.Dir, cmd.Env, cmd.Stderr = dir, entornoJig(), a
 			salida, err := cmd.Output()
 			var sale *exec.ExitError
 			if errors.As(err, &sale) { // jigNeutro saca de aquí el motivo cuando jig no lo da en la salida

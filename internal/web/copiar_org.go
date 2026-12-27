@@ -4,6 +4,7 @@ package web
 // organización de la dirección es la que cambia; «desde» es la de origen.
 
 import (
+	"context"
 	"net/http"
 	"strings"
 
@@ -11,7 +12,9 @@ import (
 	"jighub/internal/audit"
 	"jighub/internal/authz"
 	"jighub/internal/copiarorg"
+	"jighub/internal/idioma"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 )
 
@@ -21,11 +24,11 @@ func init() {
 		g.HandleFunc("GET "+b, s.acct(s.orgConfigCompare))
 		g.HandleFunc("POST "+b, s.acct(s.fresh(s.orgConfigApply)))
 	})
-	vbase.AuditLabels[audit.OrgConfigCopied] = "Copió la configuración de otra organización"
+	vbase.AuditLabels[audit.OrgConfigCopied] = textos.OrgBAuditCopio.En(idioma.ES)
 }
 
-func (s *Server) orgCopier() *copiarorg.Service {
-	return &copiarorg.Service{Q: s.q, Authz: s.authz, Accounts: s.accounts, Tokens: s.tokens}
+func (s *Server) orgCopier(ctx context.Context) *copiarorg.Service {
+	return &copiarorg.Service{Q: s.q, Authz: s.authz, Accounts: s.accounts, Tokens: s.tokens, Lang: idioma.Actual(ctx)}
 }
 
 // orgConfigBase arma la página. A quien no es dueño de la organización no le existe.
@@ -38,22 +41,22 @@ func (s *Server) orgConfigBase(w http.ResponseWriter, r *http.Request, u store.U
 		s.notFound(w, r)
 		return vbase.OrgConfigVM{}, org, false
 	}
-	return vbase.OrgConfigVM{OrgVM: s.orgBase(w, r, u, c, org, role, "seguridad", "Copiar configuración")}, org, true
+	return vbase.OrgConfigVM{OrgVM: s.orgBase(w, r, u, c, org, role, "seguridad", textos.OrgBCopiarConfig.T(r.Context()))}, org, true
 }
 
 // orgConfigReport compara y deja en la página la comparación o por qué no salió.
 func (s *Server) orgConfigReport(r *http.Request, c accounts.Caller, org store.Organization, vm *vbase.OrgConfigVM) int {
-	rep, err := s.orgCopier().Compare(r.Context(), c, vm.From, org)
+	rep, err := s.orgCopier(r.Context()).Compare(r.Context(), c, vm.From, org)
 	switch {
 	case err == nil:
 		vm.Report = &rep
 		return http.StatusOK
 	case isUserFacing(err):
-		vm.Problem = err.Error()
+		vm.Problem = idioma.Mensaje(r.Context(), err)
 		return accounts.HTTPStatus(err)
 	}
 	s.logErr(r, err)
-	vm.Problem = "No pudimos comparar las dos organizaciones. Vuelve a intentarlo."
+	vm.Problem = textos.OrgBNoComparar.T(r.Context())
 	return http.StatusInternalServerError
 }
 
@@ -78,7 +81,7 @@ func (s *Server) orgConfigApply(w http.ResponseWriter, r *http.Request, u store.
 		return
 	}
 	vm.From = strings.TrimSpace(r.PostFormValue("desde"))
-	res, err := s.orgCopier().Apply(r.Context(), c, vm.From, org, r.PostForm["cambio"])
+	res, err := s.orgCopier(r.Context()).Apply(r.Context(), c, vm.From, org, r.PostForm["cambio"])
 	status := http.StatusOK
 	switch {
 	case err == nil:
@@ -89,10 +92,10 @@ func (s *Server) orgConfigApply(w http.ResponseWriter, r *http.Request, u store.
 		}
 		status = s.orgConfigReport(r, c, org, &vm)
 	case isUserFacing(err):
-		vm.Problem, status = err.Error(), accounts.HTTPStatus(err)
+		vm.Problem, status = idioma.Mensaje(r.Context(), err), accounts.HTTPStatus(err)
 	default:
 		s.logErr(r, err)
-		vm.Problem, status = "Algo falló a medias. Vuelve a comparar para ver qué quedó puesto.", http.StatusInternalServerError
+		vm.Problem, status = textos.OrgBFalloAMedias.T(r.Context()), http.StatusInternalServerError
 	}
 	s.render(w, r, status, vbase.OrgConfigPage(vm))
 }

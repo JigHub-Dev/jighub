@@ -5,6 +5,7 @@
 //    días, separados por cuenta, hasta que el envío entra o se cierra la sesión.
 
 import { avisaBaseVieja } from './base_vieja.js'
+import { tx } from './idioma.js'
 import { retiraResultado } from './resultado.js'
 
 const AVISO = 'X-Jighub-Aviso'
@@ -12,14 +13,16 @@ const DESTINO = 'X-Jighub-Destino'
 export const PREFIJO = 'jighub:borrador:'
 const DIAS = 7
 
-const POR_ESTADO = {
-  401: 'Tu sesión venció. Entra en otra pestaña y vuelve a enviarlo.',
-  403: 'No tienes permiso para hacer esto. Pídeselo a quien administra el proyecto.',
-  404: 'Eso ya no está, o ya no puedes verlo.',
-  409: 'Algo cambió mientras tanto. Copia lo que escribiste y recarga.',
-  413: 'Es demasiado grande para enviarlo. Acórtalo y vuelve a enviar.',
-  429: 'Demasiadas peticiones seguidas. Espera un minuto y vuelve a intentarlo.',
-}
+// porEstado es una función para que el idioma se mire al avisar.
+const porEstado = (estado) =>
+  ({
+    401: tx('Your session expired. Sign in in another tab and send it again.', 'Tu sesión venció. Entra en otra pestaña y vuelve a enviarlo.'),
+    403: tx('You don’t have permission to do this. Ask whoever manages the project.', 'No tienes permiso para hacer esto. Pídeselo a quien administra el proyecto.'),
+    404: tx('That’s gone, or you can no longer see it.', 'Eso ya no está, o ya no puedes verlo.'),
+    409: tx('Something changed in the meantime. Copy what you wrote and reload.', 'Algo cambió mientras tanto. Copia lo que escribiste y recarga.'),
+    413: tx('It’s too large to send. Shorten it and send it again.', 'Es demasiado grande para enviarlo. Acórtalo y vuelve a enviar.'),
+    429: tx('Too many requests in a row. Wait a minute and try again.', 'Demasiadas peticiones seguidas. Espera un minuto y vuelve a intentarlo.'),
+  })[estado]
 
 const decodifica = (s) => {
   try {
@@ -31,17 +34,17 @@ const decodifica = (s) => {
 
 // estado 0: no hubo respuesta.
 export function explica({ estado, aviso, escritura, escrito }) {
-  let msg = decodifica(aviso) || POR_ESTADO[estado]
+  let msg = decodifica(aviso) || porEstado(estado)
   if (!msg && !estado)
     msg = escritura
-      ? 'Sin respuesta del servidor. No sabemos si se hizo: compruébalo en otra pestaña antes de repetirlo.'
-      : 'Sin conexión con el servidor. Reintenta cuando vuelva.'
+      ? tx('No response from the server. We don’t know if it was done: check in another tab before repeating it.', 'Sin respuesta del servidor. No sabemos si se hizo: compruébalo en otra pestaña antes de repetirlo.')
+      : tx('No connection to the server. Try again when it’s back.', 'Sin conexión con el servidor. Reintenta cuando vuelva.')
   if (!msg)
     msg =
       escritura && estado >= 500
-        ? `El servidor falló (${estado}). No sabemos si se hizo: compruébalo en otra pestaña antes de repetirlo.`
-        : `El servidor respondió ${estado}. Reintenta en unos segundos.`
-  return escritura && escrito ? msg + ' Lo que escribiste sigue aquí.' : msg
+        ? tx(`The server failed (${estado}). We don’t know if it was done: check in another tab before repeating it.`, `El servidor falló (${estado}). No sabemos si se hizo: compruébalo en otra pestaña antes de repetirlo.`)
+        : tx(`The server answered ${estado}. Try again in a few seconds.`, `El servidor respondió ${estado}. Reintenta en unos segundos.`)
+  return escritura && escrito ? `${msg} ${tx('What you wrote is still here.', 'Lo que escribiste sigue aquí.')}` : msg
 }
 
 // Las cifras de la cabecera se piden solas al llegar un cambio, y las sugerencias mientras se escribe (data-sin-aviso).
@@ -178,9 +181,9 @@ function arranca() {
     const escrito = [...campos].some((c) => c.value !== c.defaultValue && c.value.trim())
     const destino = decodifica(xhr?.getResponseHeader(DESTINO))
     let enlace = null
-    if (estado === 401) enlace = { texto: 'Entrar', href: '/entrar' }
+    if (estado === 401) enlace = { texto: tx('Sign in', 'Entrar'), href: '/entrar' }
     else if (/^\/(?![/\\])/.test(destino) && new URL(destino, location.href).pathname !== location.pathname)
-      enlace = { texto: 'Ver', href: destino }
+      enlace = { texto: tx('View', 'Ver'), href: destino }
     if (escritura) retiraResultado(document)
     window.jighub.toast(explica({ estado, aviso: xhr?.getResponseHeader(AVISO), escritura, escrito }), 'peligro', enlace)
   }

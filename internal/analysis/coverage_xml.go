@@ -37,7 +37,7 @@ const (
 // groupSep separa el módulo (<group>) del nombre en un informe JaCoCo agregado. El XML no admite ese carácter.
 const groupSep = "\x00"
 
-var errDTD = "el XML no puede traer definiciones propias (DTD o entidades)"
+var errDTD = "el XML no puede traer definiciones propias (DTD o entidades)" // idioma: no
 
 // XMLReport es un informe XML leído, con los archivos nombrados como los escribe quien lo generó.
 type XMLReport struct {
@@ -108,13 +108,13 @@ func (p *coverParser) raw(name string) *acc {
 
 // ParseXML lee un informe Cobertura, JaCoCo o Clover.
 func ParseXML(r io.Reader, format string) (out *XMLReport, err error) {
-	defer ajeno.Red("cobertura", func(error) { out, err = nil, badReport("no se pudo analizar el informe") })
+	defer ajeno.Red("cobertura", func(error) { out, err = nil, badReport("no se pudo analizar el informe") }) // idioma: no
 	return parseXMLHere(r, format)
 }
 
 func parseXMLHere(r io.Reader, format string) (*XMLReport, error) {
 	if !XMLFormat(format) {
-		return nil, badReport("formato de cobertura desconocido: usa go, lcov, cobertura, jacoco o clover")
+		return nil, badReport("formato de cobertura desconocido: usa go, lcov, cobertura, jacoco o clover") // idioma: no
 	}
 	jacoco := format == FormatJaCoCo
 	clover := format == FormatClover // raíz <coverage>, como Cobertura, pero con <file> y <line num>
@@ -129,7 +129,7 @@ func parseXMLHere(r io.Reader, format string) (*XMLReport, error) {
 		if strings.EqualFold(charset, "us-ascii") || strings.EqualFold(charset, "ascii") {
 			return input, nil
 		}
-		return nil, badReport("el XML tiene que venir en UTF-8")
+		return nil, badReport("el XML tiene que venir en UTF-8") // idioma: no
 	}
 
 	var (
@@ -167,7 +167,7 @@ func parseXMLHere(r io.Reader, format string) (*XMLReport, error) {
 			name := t.Name.Local
 			if len(stack) == 0 {
 				if rooted || name != root {
-					return nil, badReport("el XML no es un informe " + format + ": su raíz es <" + root + ">")
+					return nil, badReport("el XML no es un informe " + format + ": su raíz es <" + root + ">") // idioma: no
 				}
 				rooted = true
 			}
@@ -262,7 +262,7 @@ func parseXMLHere(r io.Reader, format string) (*XMLReport, error) {
 		}
 	}
 	if !rooted || len(x.p.files)+len(x.p.bad) == 0 {
-		return nil, badReport("el informe no trae ningún archivo en ese formato")
+		return nil, badReport("el informe no trae ningún archivo en ese formato") // idioma: no
 	}
 	return x, nil
 }

@@ -13,7 +13,6 @@ import (
 	"io"
 	"net"
 	"os"
-	"strings"
 	"sync/atomic"
 	"time"
 
@@ -37,6 +36,9 @@ var writeOps = map[string]bool{"approve": true, "reject": true}
 
 // Client habla con un jigd por su socket Unix (New) o por HTTPS con tokens (NewNet). Es seguro para uso concurrente.
 type Client struct {
+	verified recall[VerifyFull] // recuerdo.go
+	queued   recall[Queue]
+
 	socket  string
 	timeout time.Duration
 	dial    func(ctx context.Context) (net.Conn, error)
@@ -44,6 +46,8 @@ type Client struct {
 
 	actAs   actAsProbe  // si jigd deja declarar autores (actas.go)
 	bundles atomic.Bool // jigd ya contestó que conoce `git_bundle` (bundle.go)
+
+	noCodeSearch atomic.Int64 // hasta cuándo no se pide `code_search` (UnixNano; codesearch.go)
 
 	trunkAllowed atomic.Pointer[TrunkAllowed]   // en qué troncos puede entrar quien pide (troncos_permiso.go)
 	trunkScope   atomic.Pointer[trunkScopeSeen] // si jigd entiende `land:<tronco>`
@@ -121,18 +125,18 @@ func outdated(err error) error {
 	if !errors.As(err, &e) || e.Code != "InvalidArgument" {
 		return err
 	}
-	switch {
-	case strings.HasPrefix(e.Message, "operación desconocida"):
-		return outdatedErr(e.Op, fmt.Sprintf("no conoce la operación «%s»", e.Op))
-	case (e.Op == "land" || e.Op == "graft") && e.Message == "falta el argumento 'folder'":
-		return outdatedErr(e.Op, fmt.Sprintf("su «%s» todavía pide una carpeta de trabajo", e.Op))
+	switch d := e.details(); {
+	case d.Reason == ReasonUnknownOp:
+		return outdatedErr(e.Op, fmt.Sprintf("no conoce la operación «%s»", e.Op)) // idioma: no (error del protocolo con jigd)
+	case (e.Op == "land" || e.Op == "graft") && d.Reason == ReasonMissingArgument && d.Argument == "folder":
+		return outdatedErr(e.Op, fmt.Sprintf("su «%s» todavía pide una carpeta de trabajo", e.Op)) // idioma: no (error del protocolo con jigd)
 	}
 	return err
 }
 
 // outdatedErr es el único mensaje de versión: lack dice qué le falta a ese jigd.
 func outdatedErr(op, lack string) *Error {
-	return &Error{Op: op, Code: CodeOutdated, Message: "jigd es demasiado viejo para esta versión de jighub: " + lack + ". Actualiza jigd a una versión de jig que entre y una cambios sin carpeta de trabajo."}
+	return &Error{Op: op, Code: CodeOutdated, Message: "jigd es demasiado viejo para esta versión de jighub: " + lack + ". Actualiza jigd a una versión de jig que entre y una cambios sin carpeta de trabajo."} // idioma: no (error del protocolo con jigd)
 }
 
 // IsMissing es IsNotFound dicho por jig: sirve para dar por hecho que lo que se pedía ya no existe.
@@ -148,7 +152,7 @@ func IsNotFound(err error) bool {
 }
 
 // ErrUnavailable envuelve los fallos de conexión: jigd no corre o el socket no es el esperado.
-var ErrUnavailable = errors.New("jigd no responde")
+var ErrUnavailable = errors.New("jigd no responde") // idioma: no (error del protocolo con jigd)
 
 type request struct {
 	ID   string         `json:"id"`
@@ -187,7 +191,7 @@ func (c *Client) send(ctx context.Context, op string, args map[string]any, out a
 func (c *Client) sendOnce(ctx context.Context, op string, args map[string]any, out any) error {
 	// Toda operación pasa por aquí: además de estar registrada tiene que ser del servidor.
 	if !readOnlyOps[op] && !writeOps[op] || !jigdops.Allowed(op) {
-		return fmt.Errorf("jigd: la operación %q no es de lectura y jighub no la envía", op)
+		return fmt.Errorf("jigd: la operación %q no es de lectura y jighub no la envía", op) // idioma: no (error del protocolo con jigd)
 	}
 	if args == nil {
 		args = map[string]any{}
@@ -239,7 +243,7 @@ func (c *Client) sendOnce(ctx context.Context, op string, args map[string]any, o
 	}
 	if !resp.OK {
 		if resp.Error == nil {
-			return &Error{Op: op, Code: "Unknown", Message: "respuesta sin ok ni error"}
+			return &Error{Op: op, Code: "Unknown", Message: "respuesta sin ok ni error"} // idioma: no (error del protocolo con jigd)
 		}
 		return &Error{Op: op, Code: resp.Error.Code, Message: resp.Error.Message, Details: resp.Error.Details}
 	}

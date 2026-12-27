@@ -6,6 +6,7 @@ package api
 
 import (
 	"cmp"
+	"context"
 	"errors"
 	"log/slog"
 	"net/http"
@@ -17,6 +18,7 @@ import (
 
 	"jighub/internal/autoria"
 	"jighub/internal/claves"
+	"jighub/internal/idioma"
 	"jighub/internal/prevision"
 	"jighub/internal/vistazo"
 )
@@ -80,7 +82,7 @@ func (a *API) attention(items []vistazo.Item) []attentionJSON {
 	base := strings.TrimRight(a.d.BaseURL, "/")
 	out := make([]attentionJSON, 0, len(items))
 	for _, i := range items {
-		j := attentionJSON{Kind: string(i.Kind), Label: i.Kind.Label(), ID: i.ID, Agent: i.Agent, Title: i.Title, Since: optionalTime(i.Since)}
+		j := attentionJSON{Kind: string(i.Kind), Label: i.Kind.Label(idioma.Con(context.Background(), "es")), ID: i.ID, Agent: i.Agent, Title: i.Title, Since: optionalTime(i.Since)}
 		if i.Path != "" {
 			j.URL = base + i.Path
 		}
@@ -120,7 +122,7 @@ func (a *API) swarm(w http.ResponseWriter, r *http.Request, c caller) {
 	var signs map[string]vistazo.Sign
 	if a.member(ctx, c, p) {
 		out.HaltReason = haltReason
-		view = a.swarmSources().Load(ctx, c.actor, p, cp, "/"+org.Slug+"/"+p.Slug, f.Folders)
+		view = a.swarmSources().Load(idioma.Con(ctx, "es"), c.actor, p, cp, "/"+org.Slug+"/"+p.Slug, f.Folders)
 		signs = view.Signs
 		if out.Forecast, err = a.swarmSources().Forecast(ctx, c.actor, p, cp); err != nil {
 			slog.WarnContext(ctx, "api: previsión del enjambre", "proyecto", p.Slug, "error", err)

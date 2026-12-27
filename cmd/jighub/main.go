@@ -132,12 +132,13 @@ func serve() error {
 	slog.SetDefault(obs.NewLogger(obs.LogFormat(), os.Stderr))
 	avisarPocaMemoria(tope.Limit())
 	codesearch.SetRegexOff(!cfg.Regex)
+	codesearch.SetSecond(cfg.CodeSearch)
 	netguard.SetPublicURL(cfg.BaseURL) // lo que resuelva es este servidor: nadie de fuera lo alcanza desde dentro
 	web.Version = version
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	pool, err := connectDB(ctx, cfg)
+	pool, err := connectDB(ctx, cfg, db.KeepWarm())
 	if err != nil {
 		return err
 	}
@@ -302,7 +303,12 @@ func serve() error {
 		osvSync = osv.NewSyncer(pool, osv.Config{URL: cfg.OSVURL, MaxBytes: cfg.OSVMaxMB << 20, DBMaxBytes: cfg.OSVDBMaxMB << 20, Dir: filepath.Join(cfg.DataDir, "osv")})
 	}
 
-	rc, err := jobs.New(pool, q, jd, jobs.WithMailer(mailer), jobs.WithWebhooks(srv.Webhooks()), jobs.WithOnboarding(imports),
+	queuePool, err := db.ForQueue(ctx, pool)
+	if err != nil {
+		return err
+	}
+	defer cerrarPool(queuePool)
+	rc, err := jobs.New(pool, q, jd, jobs.WithQueuePool(queuePool), jobs.WithMailer(mailer), jobs.WithWebhooks(srv.Webhooks()), jobs.WithOnboarding(imports),
 		jobs.WithMigrations(migrations), jobs.WithSecurityNotices(hub), jobs.WithQueueSweep(srv), jobs.WithAccessExpiry(srv.Accounts()), jobs.WithLimitExpiry(srv), jobs.WithSpace(srv.Space()), jobs.WithPurge(srv.Conversation()), jobs.WithCopies(srv), jobs.WithAutoMerge(srv), jobs.WithAffectedNotices(srv), jobs.WithRestacks(srv), jobs.WithBackports(srv), jobs.WithReviewReminders(srv), jobs.WithSecrets(srv.Secrets()),
 		jobs.WithAutomations(srv.Automations()),
 		jobs.WithIssueExports(srv.IssueExports()), jobs.WithIssueLoads(srv.IssueLoads()), jobs.WithProjectExports(srv.ProjectExports()), jobs.WithScheduledDeletions(srv), jobs.WithScheduledReleases(srv),
@@ -350,7 +356,9 @@ func serve() error {
 	vigia := newHealth(cfg, pool, q, jd, mailer, srv, queue.Up)
 	srv.SetHealth(vigia)
 	srv.SetSupportReport(func(ctx context.Context) string { return informeSoporte(ctx, pool, jd) })
-	srv.SetMailTest(func(_ context.Context, to string) []comprobar.Resultado { return comprobar.Correo(mailCfg, to) })
+	srv.SetMailTest(func(ctx context.Context, to string) []comprobar.Resultado {
+		return comprobar.CorreoEn(ctx, mailCfg, to)
+	})
 	srv.SetJobsControl(jobs.PoolControl{Pool: pool})
 	srv.SetInstanceAccounts(func(ctx context.Context, f cuentas.Filtro) ([]cuentas.Cuenta, error) {
 		return cuentas.Listar(ctx, pool, f, time.Now())
@@ -388,11 +396,11 @@ func serve() error {
 }
 
 // connectDB abre el pool que corresponde al modo: en cloud, con la organización de cada consulta puesta en la sesión.
-func connectDB(ctx context.Context, cfg config.Config) (*pgxpool.Pool, error) {
+func connectDB(ctx context.Context, cfg config.Config, opts ...db.Option) (*pgxpool.Pool, error) {
 	if cfg.Mode == config.ModeCloud {
-		return db.ConnectCloud(ctx, cfg.DatabaseURL)
+		return db.ConnectCloud(ctx, cfg.DatabaseURL, opts...)
 	}
-	return db.Connect(ctx, cfg.DatabaseURL)
+	return db.Connect(ctx, cfg.DatabaseURL, opts...)
 }
 
 func admin(args []string) error {

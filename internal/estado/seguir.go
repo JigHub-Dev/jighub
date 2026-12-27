@@ -37,9 +37,9 @@ const (
 
 var (
 	// ErrBadLink es un enlace de confirmación caducado, usado o inventado.
-	ErrBadLink = errors.New("estado: el enlace de confirmación no vale")
+	ErrBadLink = errors.New("estado: el enlace de confirmación no vale") // idioma: no
 	// ErrListFull es la lista en su tope.
-	ErrListFull = errors.New("estado: la lista de avisos por correo está llena")
+	ErrListFull = errors.New("estado: la lista de avisos por correo está llena") // idioma: no
 )
 
 // DB es lo que piden estas funciones: el pool o una transacción.

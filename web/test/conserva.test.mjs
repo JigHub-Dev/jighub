@@ -3,6 +3,8 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { clave, guardable, repone, reponeYAvisa, toma } from '../src/js/conserva.js'
 
+globalThis.document = { documentElement: { lang: 'es' } } // lo que se comprueba son los textos en español
+
 const campo = (name, value, type = 'text') => ({ name, value, type, checked: false })
 const form = (...elements) => ({ elements })
 

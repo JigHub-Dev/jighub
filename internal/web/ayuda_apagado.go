@@ -21,32 +21,32 @@ type helpState struct {
 }
 
 // uploadFromHere es lo que dicen las páginas sobre traer código; noRemote va en su lugar sin la dirección de jig para la red.
-const uploadFromHere = "El servidor no descarga repositorios de otro sitio: el código lo subes tú desde tu computadora, con su historia. " +
-	"Abre [Nuevo proyecto](/nuevo), deja marcada **Voy a subir un repositorio que ya tengo** y al crearlo salen las órdenes."
+const uploadFromHere = "El servidor no descarga repositorios de otro sitio: el código lo subes tú desde tu computadora, con su historia. " + // idioma: no
+	"Abre [Nuevo proyecto](/nuevo), deja marcada **Voy a subir un repositorio que ya tengo** y al crearlo salen las órdenes." // idioma: no
 
-const noRemote = "Traer un repositorio con su historia va por jig. " + onboarding.NoJigAddressAny
+const noRemote = "Traer un repositorio con su historia va por jig. " + onboarding.NoJigAddressAny // idioma: no
 
-const uploadWithout = " Mientras tanto, crea el proyecto y sube tu carpeta con «Subir archivos»: entra sin su historia."
+const uploadWithout = " Mientras tanto, crea el proyecto y sube tu carpeta con «Subir archivos»: entra sin su historia." // idioma: no
 
 // testsElsewhere vale con runner y sin él: cómo quedan los cambios lo cuenta la página de pruebas.
-const testsElsewhere = "En esta instalación el servidor no ejecuta las pruebas de tu proyecto. Cómo quedan los cambios, en [Pruebas de tu proyecto](/ayuda/pruebas-propias)."
+const testsElsewhere = "En esta instalación el servidor no ejecuta las pruebas de tu proyecto. Cómo quedan los cambios, en [Pruebas de tu proyecto](/ayuda/pruebas-propias)." // idioma: no
 
 type helpSwap struct{ Old, new string }
 
 // helpNoRemote son los trozos que cambian con jig cerrado por red: no se puede subir un repositorio.
 var helpNoRemote = map[string][]helpSwap{
 	"crear-proyecto": {
-		{"resumen: Empieza un proyecto vacío, desde una plantilla o con el repositorio que ya tienes.", "resumen: Empieza un proyecto vacío o desde una plantilla."},
+		{"resumen: Empieza un proyecto vacío, desde una plantilla o con el repositorio que ya tienes.", "resumen: Empieza un proyecto vacío o desde una plantilla."}, // idioma: no
 		{uploadFromHere, noRemote + uploadWithout},
 	},
-	"empezar":      {{"[Crea un proyecto o trae el que ya tienes](/ayuda/crear-proyecto)", "[Crea un proyecto](/ayuda/crear-proyecto)"}},
-	"conectar-jig": {{"- [Crea un proyecto](/nuevo) o [trae el repositorio que ya tienes](/nuevo) con su historia.", "- [Crea un proyecto](/nuevo)."}},
+	"empezar":      {{"[Crea un proyecto o trae el que ya tienes](/ayuda/crear-proyecto)", "[Crea un proyecto](/ayuda/crear-proyecto)"}},               // idioma: no
+	"conectar-jig": {{"- [Crea un proyecto](/nuevo) o [trae el repositorio que ya tienes](/nuevo) con su historia.", "- [Crea un proyecto](/nuevo)."}}, // idioma: no
 }
 
 func swapHelp(slug, raw string) (string, error) {
 	for _, w := range helpNoRemote[slug] {
 		if !strings.Contains(raw, w.Old) {
-			return "", fmt.Errorf("ayuda/%s: ya no tiene «%s»", slug, w.Old)
+			return "", fmt.Errorf("ayuda/%s: ya no tiene «%s»", slug, w.Old) // idioma: no
 		}
 		raw = strings.Replace(raw, w.Old, w.new, 1)
 	}
@@ -83,9 +83,9 @@ func installHelp(base *vcomunidad.Help, st helpState, maquina string) (*vcomunid
 				return nil, err
 			}
 		}
-		before, after, ok := strings.Cut(raw, "\n\nPara traer además")
+		before, after, ok := strings.Cut(raw, "\n\nPara traer además") // idioma: no
 		if !ok {
-			return nil, fmt.Errorf("ayuda/crear-proyecto: ya no tiene el párrafo de migrar")
+			return nil, fmt.Errorf("ayuda/crear-proyecto: ya no tiene el párrafo de migrar") // idioma: no
 		}
 		_, rest, _ := strings.Cut(after, "\n") // el párrafo es una línea
 		edited["crear-proyecto"] = before + "\n" + rest
@@ -114,9 +114,9 @@ func installHelp(base *vcomunidad.Help, st helpState, maquina string) (*vcomunid
 		if err != nil {
 			return nil, err
 		}
-		before, after, ok := strings.Cut(raw, "\n\nSi el proyecto viene de GitHub, sus discusiones")
+		before, after, ok := strings.Cut(raw, "\n\nSi el proyecto viene de GitHub, sus discusiones") // idioma: no
 		if !ok {
-			return nil, fmt.Errorf("ayuda/discusiones: ya no tiene el párrafo de migrar")
+			return nil, fmt.Errorf("ayuda/discusiones: ya no tiene el párrafo de migrar") // idioma: no
 		}
 		_, rest, _ := strings.Cut(after, "\n") // el párrafo es una línea
 		page, err := parseHelp("discusiones", before+"\n"+rest)
@@ -126,7 +126,7 @@ func installHelp(base *vcomunidad.Help, st helpState, maquina string) (*vcomunid
 		out = out.WithPage(page)
 	}
 	if !st.Remote { // el código y la ayuda la enlazan (un puntero de Git LFS): dice qué falta en vez de dar 404
-		page, err := parseHelp("traer-repositorio", "---\ntitulo: Traer un repositorio de tu computadora\nresumen: Lo que falta en esta instalación para subir un repositorio con su historia.\ngrupo: Empezar\norden: 5\n---\n\n"+noRemote+uploadWithout+"\n")
+		page, err := parseHelp("traer-repositorio", "---\ntitulo: Traer un repositorio de tu computadora\nresumen: Lo que falta en esta instalación para subir un repositorio con su historia.\ngrupo: Empezar\norden: 5\n---\n\n"+noRemote+uploadWithout+"\n") // idioma: no
 		if err != nil {
 			return nil, err
 		}
@@ -137,11 +137,11 @@ func installHelp(base *vcomunidad.Help, st helpState, maquina string) (*vcomunid
 		if err != nil {
 			return nil, err
 		}
-		a, z := strings.Index(raw, "La foto se sube como archivo"), strings.Index(raw, "No se enlazan imágenes de otros servidores.")
+		a, z := strings.Index(raw, "La foto se sube como archivo"), strings.Index(raw, "No se enlazan imágenes de otros servidores.") // idioma: no
 		if a < 0 || z < a {
-			return nil, fmt.Errorf("ayuda/comunidad: ya no tiene el párrafo de la foto")
+			return nil, fmt.Errorf("ayuda/comunidad: ya no tiene el párrafo de la foto") // idioma: no
 		}
-		page, err := parseHelp("comunidad", raw[:a]+"Subir una foto de perfil llegará más adelante: por ahora salen las iniciales. "+raw[z:])
+		page, err := parseHelp("comunidad", raw[:a]+"Subir una foto de perfil llegará más adelante: por ahora salen las iniciales. "+raw[z:]) // idioma: no
 		if err != nil {
 			return nil, err
 		}
@@ -160,7 +160,7 @@ func installHelp(base *vcomunidad.Help, st helpState, maquina string) (*vcomunid
 			}
 			head, body, ok := strings.Cut(raw, "\n---\n")
 			if !ok {
-				return nil, fmt.Errorf("ayuda/%s: sin cabecera", slug)
+				return nil, fmt.Errorf("ayuda/%s: sin cabecera", slug) // idioma: no
 			}
 			page, err := parseHelp(slug, head+"\n---\n\n"+notice+body)
 			if err != nil {
@@ -199,7 +199,7 @@ func guideFor(guide string, st helpState) (string, error) {
 	line := func(start, repl string) {
 		a := strings.Index(body, "\n"+start)
 		if a < 0 {
-			missing = fmt.Errorf("guía de GitHub: ya no tiene «%s»", start)
+			missing = fmt.Errorf("guía de GitHub: ya no tiene «%s»", start) // idioma: no
 			return
 		}
 		z := a + 1 + strings.IndexByte(body[a+1:]+"\n", '\n')
@@ -212,7 +212,7 @@ func guideFor(guide string, st helpState) (string, error) {
 	section := func(title, repl string) {
 		a := strings.Index(body, "\n## "+title)
 		if a < 0 {
-			missing = fmt.Errorf("guía de GitHub: ya no tiene el apartado «%s»", title)
+			missing = fmt.Errorf("guía de GitHub: ya no tiene el apartado «%s»", title) // idioma: no
 			return
 		}
 		z := strings.Index(body[a+1:], "\n## ")
@@ -223,39 +223,39 @@ func guideFor(guide string, st helpState) (string, error) {
 	}
 	phrase := func(old, repl string) {
 		if !strings.Contains(body, old) {
-			missing = fmt.Errorf("guía de GitHub: ya no tiene «%s»", old)
+			missing = fmt.Errorf("guía de GitHub: ya no tiene «%s»", old) // idioma: no
 		}
 		body = strings.Replace(body, old, repl, 1)
 	}
 	if !st.migrateOpen {
-		section("Migración asistida", "")
-		line("**Lo demás**", "**Issues.** Se importan desde `/{org}/{proyecto}/issues/importar`; los pull requests no.") // apuntaba al apartado quitado
+		section("Migración asistida", "")                                                                                // idioma: no
+		line("**Lo demás**", "**Issues.** Se importan desde `/{org}/{proyecto}/issues/importar`; los pull requests no.") // apuntaba al apartado quitado // idioma: no
 	}
 	if !st.Remote {
-		section("Traer el código", "## Traer el código\n\n"+noRemote+uploadWithout+"\n")
-		phrase(" Al subir tu repositorio, las fusiones de git se aplanan en un solo cambio.", "")
+		section("Traer el código", "## Traer el código\n\n"+noRemote+uploadWithout+"\n")          // idioma: no
+		phrase(" Al subir tu repositorio, las fusiones de git se aplanan en un solo cambio.", "") // idioma: no
 		if st.migrateOpen {
-			phrase(" Sube antes el código, para que las versiones y los pull requests cuelguen de su `@N`.", "")
+			phrase(" Sube antes el código, para que las versiones y los pull requests cuelguen de su `@N`.", "") // idioma: no
 		}
 	}
 	if st.Cloud {
-		line("- **«Unir primero, probar después».**", "- **«Unir primero, probar después».** "+testsElsewhere)
-		line("| GitHub Actions |", "| GitHub Actions | `check`, `[verify]` y `@verde` | El servidor no ejecuta las pruebas. Ver [Pruebas de tu proyecto](/ayuda/pruebas-propias). |")
-		machine := "## Trabajar desde tu máquina\n\n" + onboarding.NoJigAddressAny + " Hoy los cambios entran desde la web: sube archivos o usa el editor.\n"
+		line("- **«Unir primero, probar después».**", "- **«Unir primero, probar después».** "+testsElsewhere)                                                                        // idioma: no
+		line("| GitHub Actions |", "| GitHub Actions | `check`, `[verify]` y `@verde` | El servidor no ejecuta las pruebas. Ver [Pruebas de tu proyecto](/ayuda/pruebas-propias). |") // idioma: no
+		machine := "## Trabajar desde tu máquina\n\n" + onboarding.NoJigAddressAny + " Hoy los cambios entran desde la web: sube archivos o usa el editor.\n"                         // idioma: no
 		if st.Remote {
-			machine = "## Trabajar desde tu máquina\n\nSigue [Trabajar desde tu máquina, con tus agentes](/ayuda/tu-maquina): instala `jig`, entra con tu cuenta y haz el primer cambio.\n"
+			machine = "## Trabajar desde tu máquina\n\nSigue [Trabajar desde tu máquina, con tus agentes](/ayuda/tu-maquina): instala `jig`, entra con tu cuenta y haz el primer cambio.\n" // idioma: no
 		}
 		section("Seguir usando git mientras tanto", machine+"\n")
-		section("Migrar un equipo con agentes, paso a paso", "")
+		section("Migrar un equipo con agentes, paso a paso", "")                                                               // idioma: no
 		phrase(" (abajo)", "")                                                                                                 // apuntaba al apartado que se acaba de quitar
-		phrase("[Conectar jig con esta instalación](/ayuda/conectar-jig)", "[Trabajar en tus proyectos](/ayuda/conectar-jig)") // su título en la nube
+		phrase("[Conectar jig con esta instalación](/ayuda/conectar-jig)", "[Trabajar en tus proyectos](/ayuda/conectar-jig)") // su título en la nube // idioma: no
 		if st.Remote {
-			line("| `git remote add` y `git clone url` |", "") // el puente git-remote-jig no se ofrece aquí
+			line("| `git remote add` y `git clone url` |", "") // el puente git-remote-jig no se ofrece aquí // idioma: no
 		} else {
-			section("De git a jig: tabla de comandos", "")
+			section("De git a jig: tabla de comandos", "") // idioma: no
 		}
 	} else if !st.Remote {
-		line("2. **Sube el proyecto**", "2. **Crea el proyecto** en [Nuevo proyecto](/nuevo), sube tu carpeta con «Subir archivos» y abre su «Primeros pasos». La historia de git no viene.")
+		line("2. **Sube el proyecto**", "2. **Crea el proyecto** en [Nuevo proyecto](/nuevo), sube tu carpeta con «Subir archivos» y abre su «Primeros pasos». La historia de git no viene.") // idioma: no
 	}
 	return body, missing
 }

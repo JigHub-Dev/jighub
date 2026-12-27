@@ -4,6 +4,7 @@ package parte
 // agente: en el informe de uno van solo las tareas que corrieron a su nombre y los despliegues que pidió.
 
 import (
+	"context"
 	"strconv"
 	"strings"
 	"time"
@@ -11,7 +12,9 @@ import (
 	"github.com/google/uuid"
 
 	"jighub/internal/atasco"
+	"jighub/internal/idioma"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 const maxDeploys = 20
@@ -23,34 +26,34 @@ type Runs struct {
 }
 
 // VerifySentence son las corridas de verificación del tronco; «» si no hubo.
-func (r Runs) VerifySentence() string {
-	return r.sentence("corrida de verificación", "corridas de verificación", "en rojo", "en rojo")
+func (r Runs) VerifySentence(ctx context.Context) string {
+	return r.sentence(ctx, textos.EnjambreAgentesCorridas, textos.EnjambreAgentesEnRojo)
 }
 
 // TaskSentence son las ejecuciones de tareas en runners; «» si no hubo.
-func (r Runs) TaskSentence() string {
-	return r.sentence("ejecución de tareas", "ejecuciones de tareas", "fallida", "fallidas")
+func (r Runs) TaskSentence(ctx context.Context) string {
+	return r.sentence(ctx, textos.EnjambreAgentesEjecuciones, textos.EnjambreAgentesFallidas)
 }
 
-func (r Runs) sentence(one, many, badOne, badMany string) string {
+func (r Runs) sentence(ctx context.Context, runs, bad idioma.Plural) string {
 	if r.Count == 0 {
 		return ""
 	}
-	count := func(n int, one, many string) string {
-		if n == 1 {
-			return "1 " + one
-		}
-		return strconv.Itoa(n) + " " + many
-	}
-	out := count(r.Count, one, many)
+	out := runs.T(ctx, r.Count)
 	if r.Failed > 0 {
-		out += ", " + count(r.Failed, badOne, badMany)
+		out += ", " + bad.T(ctx, r.Failed)
 	}
-	took := atasco.Span(r.Took)
+	took := atasco.SpanIn(ctx, r.Took)
 	if r.Took < time.Minute {
 		took = strconv.Itoa(int(r.Took/time.Second)) + " s"
 	}
-	return out + ", " + took + " en total"
+	return out + ", " + textos.EnjambreAgentesEnTotal.T(ctx, took)
+}
+
+// Los estados de un despliegue en palabras.
+var deployStates = map[string]idioma.Texto{
+	"pedido": textos.EnjambreAgentesDesplieguePedido, "autorizado": textos.EnjambreAgentesDespliegueAutorizado, "en_curso": textos.EnjambreAgentesDespliegueEnCurso, // idioma: no
+	"correcto": textos.EnjambreAgentesDespliegueOk, "fallido": textos.EnjambreAgentesDespliegueFallido, "rechazado": textos.EnjambreAgentesDespliegueRechazado, "cancelado": textos.EnjambreAgentesDespliegueCancelado, // idioma: no
 }
 
 // Deploy es un despliegue pedido o terminado en el periodo.
@@ -65,17 +68,21 @@ type Deploy struct {
 }
 
 // Sentence dice qué se pidió, cómo está, quién lo pidió y quién lo decidió.
-func (d Deploy) Sentence() string {
-	out := change(d.Tx) + " en " + d.Environment
+func (d Deploy) Sentence(ctx context.Context) string {
+	out := textos.EnjambreAgentesCambioEn.T(ctx, change(d.Tx), d.Environment)
 	if d.Rollback {
-		out = "vuelta a " + out
+		out = textos.EnjambreAgentesVueltaA.T(ctx, out)
 	}
-	out += ": " + strings.ReplaceAll(d.State, "_", " ")
+	if state, ok := deployStates[d.State]; ok {
+		out += ": " + state.T(ctx)
+	} else {
+		out += ": " + strings.ReplaceAll(d.State, "_", " ")
+	}
 	if d.By != "" {
-		out += ", lo pidió " + d.By
+		out += ", " + textos.EnjambreAgentesLoPidio.T(ctx, d.By)
 	}
 	if d.DecidedBy != "" && d.DecidedBy != d.By {
-		out += ", lo decidió " + d.DecidedBy
+		out += ", " + textos.EnjambreAgentesLoDecidio.T(ctx, d.DecidedBy)
 	}
 	return out
 }
@@ -137,10 +144,10 @@ func runLines(runs ...string) []string {
 	return out
 }
 
-func deployLines(items []Deploy) []string {
+func deployLines(ctx context.Context, items []Deploy) []string {
 	var out []string
 	for _, d := range items {
-		out = append(out, "- "+Join(when(d.At), d.Sentence()))
+		out = append(out, "- "+Join(when(d.At), d.Sentence(ctx)))
 	}
 	return out
 }

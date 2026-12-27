@@ -1,6 +1,6 @@
 package api
 
-// Filtros de la bandeja por tipo de aviso y por proyecto, los mismos de «Para mirar».
+// Filtros de la bandeja por tipo de aviso y por proyecto, los mismos de «Avisos».
 
 import (
 	"net/http"

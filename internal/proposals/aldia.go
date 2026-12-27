@@ -10,7 +10,6 @@ package proposals
 import (
 	"context"
 	"errors"
-	"fmt"
 	"log/slog"
 	"math"
 	"slices"
@@ -20,10 +19,12 @@ import (
 
 	"jighub/internal/candado"
 	"jighub/internal/claves"
+	"jighub/internal/idioma"
 	"jighub/internal/jigd"
 	"jighub/internal/mensaje"
 	"jighub/internal/rls"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/tope"
 	"jighub/internal/udiff"
 )
@@ -38,8 +39,7 @@ type ClashError struct {
 }
 
 func clashError(paths []string) error {
-	return &ClashError{Paths: paths, msg: &Error{Msg: "Estos archivos cambiaron en los dos proyectos y no se pueden mezclar solos: " +
-		strings.Join(paths, ", ") + ". Arréglalos en el derivado y vuelve a intentarlo."}}
+	return &ClashError{Paths: paths, msg: diTexto1(textos.RevisionAgentesAldiaChoquePropuesta, strings.Join(paths, ", "))}
 }
 
 func (e *ClashError) Error() string { return e.msg.Msg }
@@ -47,19 +47,21 @@ func (e *ClashError) Error() string { return e.msg.Msg }
 // Unwrap la hace un error que se le enseña a la persona tal cual.
 func (e *ClashError) Unwrap() error { return e.msg }
 
-// PullResolve dice cómo resolver, en la máquina de quien pide, un choque al traer hasta el @to del original.
-func PullResolve(to uint64) string {
-	return fmt.Sprintf("Tu derivado no se tocó. Para resolverlo con jig en tu máquina: en una carpeta de tu derivado («jig start»), "+
-		"guarda aparte tu versión de esos archivos, déjalos como quedan en el @%d del original (en una copia del original hecha con "+
-		"«jig clone», «jig cat @%d RUTA»; los que allí no existan, bórralos) y entra con «jig land». Después trae hasta @%d y vuelve a "+
-		"aplicar tus cambios encima. Si no tienes rol en el original, «jig clone» solo lo trae si al autorizar «jig login» marcaste "+
-		"ese proyecto: «Todos en los que tengas un rol» no lo incluye.", to, to, to)
+// PullResolve dice cómo resolver, en la máquina de quien pide, un choque al traer hasta el @to del original. En español, que es
+// lo que leen la API, MCP y jh; la web usa PullResolveIn.
+func PullResolve(to uint64) string { return PullResolveIn(idioma.Con(context.Background(), "es"), to) }
+
+// PullResolveIn es PullResolve en el idioma de ctx.
+func PullResolveIn(ctx context.Context, to uint64) string {
+	return textos.RevisionAgentesAldiaComoResolver.T(ctx, to, to, to)
 }
 
 // pullClash es el choque al traer: a diferencia del de una propuesta, dice los pasos.
 func pullClash(paths []string, to uint64) error {
-	return &ClashError{Paths: paths, msg: &Error{Msg: "Estos archivos cambiaron en los dos proyectos y no se pueden mezclar solos: " +
-		strings.Join(paths, ", ") + ". " + PullResolve(to)}}
+	join := strings.Join(paths, ", ")
+	return &ClashError{Paths: paths, msg: decir(func(ctx context.Context) string {
+		return textos.RevisionAgentesAldiaChoqueTraer.T(ctx, join) + " " + PullResolveIn(ctx, to)
+	})}
 }
 
 // excluded son las rutas que el derivado dejó fuera al traer de ese original entre sus @after (sin él) y @upto. ctx debe ver la
@@ -320,7 +322,7 @@ func (s *Service) PreviewPull(ctx context.Context, derived, origin store.Project
 func (s *Service) planPull(ctx context.Context, derived, origin store.Project, until uint64, withConfig bool) (Pull, []target, error) {
 	var out Pull
 	if derived.OriginProjectID == nil || *derived.OriginProjectID != origin.ID {
-		return out, nil, fail("Ese proyecto no es el original de este.")
+		return out, nil, diTexto(textos.RevisionAgentesAldiaNoEsElOriginal)
 	}
 	var st PullState
 	err := tope.Heavy.Await(ctx, waitWeight(0), func() (err error) {
@@ -331,7 +333,7 @@ func (s *Service) planPull(ctx context.Context, derived, origin store.Project, u
 		return out, nil, err
 	}
 	if st.Synced == 0 {
-		return out, nil, fail("No se sabe en qué cambio se cortó este derivado, así que no se puede traer lo nuevo.")
+		return out, nil, diTexto(textos.RevisionAgentesAldiaSinCorte)
 	}
 	lr, err := s.logAside(ctx, origin.JigdProject, 0, 0, 1)
 	if err != nil {
@@ -370,7 +372,7 @@ func (s *Service) planPull(ctx context.Context, derived, origin store.Project, u
 	case errors.As(err, &clash):
 		clashes = clash.Paths
 	case errors.As(err, &big):
-		return out, nil, fail("%s pesa más de %s y no se puede traer desde la web: prueba hasta un @N anterior a ese cambio.", big.Path, size(int64(CurrentLimits().FileBytes)))
+		return out, nil, diTexto2(textos.RevisionAgentesAldiaArchivoGrande, big.Path, size(int64(CurrentLimits().FileBytes)))
 	case err != nil:
 		return out, nil, pullError(err)
 	}
@@ -404,7 +406,7 @@ func (s *Service) planPull(ctx context.Context, derived, origin store.Project, u
 		paths[i] = Change{Path: t.path, OldPath: t.oldPath, Op: t.op}
 		loaded += len(t.base) + len(t.next)
 	}
-	if err := s.refusePaths(ctx, "No se puede traer (prueba hasta un @N anterior a ese cambio).", derived.JigdProject, out.base, paths, loaded); err != nil {
+	if err := s.refusePaths(ctx, textos.RevisionTroncoNoSePuedeTraer.En(idioma.ES), derived.JigdProject, out.base, paths, loaded); err != nil {
 		return out, nil, pullError(err)
 	}
 	for _, t := range ts {
@@ -445,16 +447,29 @@ func (s *Service) leftOut(ctx context.Context, derived, origin store.Project, sy
 }
 
 // pullWords quita de los topes y avisos compartidos con las propuestas la palabra que aquí no toca.
-var pullWords = strings.NewReplacer("Una propuesta admite", "Traer admite", "una propuesta admite", "traer admite",
-	"Lo que toca esta propuesta", "Lo que toca este tramo", "de la misma propuesta", "de lo que entra",
-	"hazla por partes", "prueba hasta un @N anterior", "traer nada entre estos proyectos", "traer nada de este original")
+var pullWords = strings.NewReplacer("Una propuesta admite", "Traer admite", "una propuesta admite", "traer admite", // idioma: no
+	"Lo que toca esta propuesta", "Lo que toca este tramo", "de la misma propuesta", "de lo que entra", // idioma: no
+	"hazla por partes", "prueba hasta un @N anterior", "traer nada entre estos proyectos", "traer nada de este original") // idioma: no
+
+// pullWordsEN es pullWords sobre los mismos avisos en inglés.
+var pullWordsEN = strings.NewReplacer("A proposal takes up to", "Pulling takes up to", "a proposal takes up to", "pulling takes up to", // idioma: no
+	"What a proposal touches", "What this range touches", "of the same proposal", "of what comes in", "split it into parts", "try up to an earlier @N") // idioma: no
 
 func pullError(err error) error {
 	var said *Error
-	if errors.As(err, &said) {
-		return &Error{Msg: pullWords.Replace(said.Msg), Retry: said.Retry}
+	if !errors.As(err, &said) {
+		return err
 	}
-	return err
+	out := &Error{Msg: pullWords.Replace(said.Msg), Retry: said.Retry}
+	if say := said.Dicho; say != nil {
+		out.Dicho = func(ctx context.Context) string {
+			if idioma.Actual(ctx) == idioma.ES {
+				return pullWords.Replace(say(ctx))
+			}
+			return pullWordsEN.Replace(say(ctx))
+		}
+	}
+	return out
 }
 
 // isJigConfig dice si la ruta es, o está dentro de, algo que el disco de alguien tomaría por jig.toml: decide qué órdenes
@@ -488,9 +503,9 @@ type Pulled struct {
 	Confirmed *claves.Stop
 }
 
-var errPullOnlyConfig = &Error{Msg: "En este tramo solo cambia jig.toml, que no se trae sin marcar la casilla. No entró nada ni se da por traído."}
+var errPullOnlyConfig = diTexto(textos.RevisionAgentesAldiaSoloConfig)
 
-var errPullMoved = &Error{Msg: "Esto cambió mientras lo mirabas (puede que ya se trajera). Revisa otra vez lo que entraría."}
+var errPullMoved = diTexto(textos.RevisionAgentesAldiaCambioMientras)
 
 // ApplyPull entra en el derivado lo nuevo del original como un solo cambio.
 func (s *Service) ApplyPull(ctx context.Context, derived, origin store.Project, in PullRequest) (Pulled, error) {
@@ -503,13 +518,13 @@ func (s *Service) ApplyPull(ctx context.Context, derived, origin store.Project, 
 	// Uno a la vez por derivado: dos envíos del mismo botón no entran dos veces.
 	lock, err := candado.Intentar(ctx, s.pool, "jighub:traer:"+derived.ID.String())
 	if errors.Is(err, candado.ErrLleno) {
-		return none, fail("Hay demasiadas operaciones a la vez. Espera un momento y vuelve a probar.")
+		return none, diTexto(textos.RevisionAgentesAldiaDemasiadas)
 	}
 	if err != nil {
 		return none, err
 	}
 	if lock == nil {
-		return none, fail("Alguien está trayendo lo nuevo a este derivado ahora mismo. Espera un momento y vuelve a mirar.")
+		return none, diTexto(textos.RevisionAgentesAldiaYaTrayendo)
 	}
 	defer lock.Soltar(context.WithoutCancel(ctx))
 	if err := in.Allowed(ctx); err != nil {
@@ -520,7 +535,7 @@ func (s *Service) ApplyPull(ctx context.Context, derived, origin store.Project, 
 	case err != nil:
 		return none, err
 	case plan.Waiting != "":
-		return none, fail("Lo último que se trajo sigue esperando aprobación (%s). Cuando se decida podrás traer más.", plan.Waiting)
+		return none, diTexto1(textos.RevisionAgentesAldiaEsperaAprobacion, plan.Waiting)
 	case plan.From != in.From || plan.To != in.To:
 		return none, errPullMoved
 	case len(plan.Clashes) > 0:
@@ -531,7 +546,7 @@ func (s *Service) ApplyPull(ctx context.Context, derived, origin store.Project, 
 	row := store.InsertUpstreamPullParams{ProjectID: derived.ID, OriginProjectID: origin.ID, FromTx: int64(plan.From), ToTx: int64(plan.To),
 		Contributors: []string{}, Excluded: append([]string{}, plan.Excluded...)}
 	if len(plan.Excluded) > 0 { // el historial no da por traído lo que no entró
-		in.Motive += " (sin jig.toml)"
+		in.Motive += " (sin jig.toml)" // idioma: no (queda en el historial de jig)
 	}
 	row.Motive = in.Motive
 	if len(ts) == 0 {
@@ -607,7 +622,7 @@ func (s *Service) ApplyPull(ctx context.Context, derived, origin store.Project, 
 		return err
 	}
 	landed, err := s.jig.Land(work, jigd.LandInput{Project: derived.JigdProject, Base: plan.base, Files: files, Motive: in.Motive, Notes: in.Notes,
-		Task: "Traer lo nuevo del original", Agent: in.Agent, Human: in.Human, Gate: gate})
+		Task: "Traer lo nuevo del original", Agent: in.Agent, Human: in.Human, Gate: gate}) // idioma: no (queda en el historial de jig)
 	if err != nil {
 		// Solo se quita lo apuntado si consta que nada entró ni quedó retenido: jig contestó que no, o la petición no salió. Ante
 		// la duda se queda: quitarlo dejaría a quien escribió en el original aprobar lo suyo.

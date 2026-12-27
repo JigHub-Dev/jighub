@@ -116,7 +116,7 @@ func (r *Recorder) flushClients(ctx context.Context) error {
 	slices.SortFunc(rows, func(a, b clientRow) int {
 		return cmp.Or(slices.Compare(a.UserID[:], b.UserID[:]), cmp.Compare(a.Client, b.Client))
 	})
-	ctx = rls.Maintenance(ctx, "versiones de cliente: volcado de las de todas las cuentas")
+	ctx = rls.Maintenance(ctx, "versiones de cliente: volcado de las de todas las cuentas") // idioma: no
 	for start := 0; start < len(rows); start += batchSize {
 		raw, err := json.Marshal(rows[start:min(start+batchSize, len(rows))])
 		if err == nil {

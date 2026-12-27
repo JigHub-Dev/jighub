@@ -82,7 +82,7 @@ func (s *Server) titleMotives(ctx context.Context, project uuid.UUID, motives ..
 func (s *Server) titleMotivesIn(ctx context.Context, motives []motiveIn) {
 	defer func() {
 		for _, m := range motives {
-			*m.text = mensaje.Titulo(*m.text)
+			*m.text = mensaje.EnIdioma(ctx, mensaje.Titulo(*m.text))
 		}
 	}()
 	in := make([]autoria.Motivo, len(motives))

@@ -17,9 +17,11 @@ import (
 
 	"jighub/internal/audit"
 	"jighub/internal/authz"
+	"jighub/internal/idioma"
 	"jighub/internal/jigd"
 	"jighub/internal/rls"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 const (
@@ -35,14 +37,14 @@ const (
 
 // keptByJig es por qué se queda un proyecto que jig se negó a borrar (jigd.DeleteRefusal). Lo ve quien administra.
 var keptByJig = map[string]string{
-	"head_moved":                    "cambió en jig después de comprobarlo",
-	"pending":                       "tiene cambios esperando para entrar",
-	"expect_head_needs_every_trunk": "tiene otros troncos",
+	"head_moved":                    textos.EntregaCRestoCambio.En(idioma.ES),
+	"pending":                       textos.EntregaCRestoEsperando.En(idioma.ES),
+	"expect_head_needs_every_trunk": textos.EntregaCRestoOtrosTroncos.En(idioma.ES),
 }
 
 // sweepWrites deshace lo que dejaron altas que ya no van a seguir.
 func (s *Service) sweepWrites(ctx context.Context) {
-	ids, err := s.Q.ListDeadImportWrites(rls.Maintenance(ctx, "deshacer lo que un alta que no terminó dejó en jig"))
+	ids, err := s.Q.ListDeadImportWrites(rls.Maintenance(ctx, "deshacer lo que un alta que no terminó dejó en jig")) // idioma: no (rls)
 	if err != nil {
 		slog.Warn("altas: no se pudo mirar lo que quedó escrito en jig", "error", err)
 		return
@@ -59,7 +61,7 @@ func (s *Service) sweepWrites(ctx context.Context) {
 // undoWrite aparta un apunte (mientras dure, nadie más lo toca) y deshace lo que se pueda.
 func (s *Service) undoWrite(ctx context.Context, id uuid.UUID) {
 	// Es una tarea de jighub, no actúa por nadie, y cruza organizaciones: el nombre en jig no es de ninguna.
-	ctx, cancel := context.WithTimeout(authz.AsSystem(rls.Maintenance(ctx, "deshacer lo que un alta que no terminó dejó en jig")), undoTimeout)
+	ctx, cancel := context.WithTimeout(authz.AsSystem(rls.Maintenance(ctx, "deshacer lo que un alta que no terminó dejó en jig")), undoTimeout) // idioma: no (rls)
 	defer cancel()
 	w, err := s.Q.ClaimImportWrite(ctx, id)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -72,7 +74,7 @@ func (s *Service) undoWrite(ctx context.Context, id uuid.UUID) {
 	gone, why, err := s.removeWritten(ctx, w)
 	if err != nil { // el detalle lleva rutas y direcciones del servidor: va al registro, no a la base
 		slog.Warn("altas: no se pudo deshacer lo escrito en jig", "apunte", id, "error", err)
-		gone, why = false, "no se pudo comprobar o borrar: el detalle está en el registro"
+		gone, why = false, textos.EntregaCRestoSinComprobar.En(idioma.ES)
 	}
 	if !gone {
 		slog.Warn("altas: queda en jig un proyecto sin registrar", "apunte", id, "proyecto", w.JigdProject, "motivo", why)
@@ -101,14 +103,14 @@ func (s *Service) removeWritten(ctx context.Context, w store.ProjectImportWrite)
 	if taken, err := s.Q.ProjectNameTaken(ctx, name); err != nil {
 		return false, "", err
 	} else if taken {
-		return false, "otra creación está usando el nombre", nil
+		return false, textos.EntregaCRestoNombreEnUso.En(idioma.ES), nil
 	}
 	known := w.MadeID != "" || w.MadeMs != 0
 	info, err := s.JD.ProjectInfo(ctx, name)
 	switch {
 	case jigd.IsMissing(err):
 		if !known && s.now().Sub(w.RequestedAt.Time) < writeSettle {
-			return false, "jig puede estar todavía escribiendo", nil
+			return false, textos.EntregaCRestoEscribiendo.En(idioma.ES), nil
 		}
 		return true, "", nil
 	case err != nil:
@@ -128,7 +130,7 @@ func (s *Service) removeWritten(ctx context.Context, w store.ProjectImportWrite)
 			return false, "", err
 		}
 		if !proven {
-			return false, "no se sabe si lo creó este alta", nil
+			return false, textos.EntregaCRestoNoSeSabe.En(idioma.ES), nil
 		}
 		// La ficha se vuelve a leer: pudo entrar un land mientras se demostraba, y se compara con la punta demostrada.
 		fresh, err := s.JD.ProjectInfo(ctx, name)
@@ -136,7 +138,7 @@ func (s *Service) removeWritten(ctx context.Context, w store.ProjectImportWrite)
 			return false, "", err
 		}
 		if fresh.ProjectID != info.ProjectID || fresh.CreatedUnixMs != info.CreatedUnixMs {
-			return false, "el proyecto cambió mientras se comprobaba", nil
+			return false, textos.EntregaCRestoCambioMientras.En(idioma.ES), nil
 		}
 		info = fresh
 		w.MadeTip = int64(tip)
@@ -146,18 +148,18 @@ func (s *Service) removeWritten(ctx context.Context, w store.ProjectImportWrite)
 	}
 	switch {
 	case int64(info.Tip) != w.MadeTip:
-		return false, "tiene cambios posteriores al alta", nil
+		return false, textos.EntregaCRestoCambiosPosteriores.En(idioma.ES), nil
 	case info.Public:
-		return false, "es público", nil
+		return false, textos.EntregaCRestoPublico.En(idioma.ES), nil
 	case len(info.Derivatives) > 0:
-		return false, "tiene derivados", nil
+		return false, textos.EntregaCRestoDerivados.En(idioma.ES), nil
 	}
 	trunks, err := s.JD.Trunks(ctx, name)
 	if err != nil {
 		return false, "", err
 	}
 	if len(trunks.Trunks) > 1 {
-		return false, "tiene otros troncos", nil
+		return false, textos.EntregaCRestoOtrosTroncos.En(idioma.ES), nil
 	}
 	// jig comprueba otra vez al borrar que es el mismo proyecto, que las puntas siguen siendo las que se dieron por propias y que
 	// nada espera para entrar.
@@ -171,11 +173,11 @@ func (s *Service) removeWritten(ctx context.Context, w store.ProjectImportWrite)
 	}
 	if _, err := s.JD.ProjectDelete(del, name, name, "jighub"); err != nil && !jigd.IsMissing(err) {
 		if jigd.BusyFolders(err) != nil {
-			return false, "tiene carpetas ocupadas", nil
+			return false, textos.EntregaCRestoCarpetas.En(idioma.ES), nil
 		}
 		reason := jigd.DeleteRefusal(err)
 		if reason == "project_mismatch" { // lo comprobado ya no está ahí: el siguiente repaso mira qué hay
-			return false, "el proyecto cambió mientras se comprobaba", nil
+			return false, textos.EntregaCRestoCambioMientras.En(idioma.ES), nil
 		}
 		if why := keptByJig[reason]; why != "" {
 			return false, why, nil

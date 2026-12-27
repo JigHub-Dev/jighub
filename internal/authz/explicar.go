@@ -31,7 +31,7 @@ func TokenPermission(a Action) Action {
 	switch a {
 	case ProjectWiki:
 		return ProjectLand
-	case ProjectSite, OrgBoardPublish:
+	case ProjectSite:
 		return ProjectVisibility
 	}
 	return a

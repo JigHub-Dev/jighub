@@ -99,9 +99,16 @@ func (j Joined) Exec(ctx context.Context, sql string, args ...any) (pgconn.Comma
 }
 
 func (j Joined) Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error) {
+	if r := enLote(ctx, sql, args); r != nil {
+		rows := r.consultar(ctx, j.on(ctx), sql, args)
+		return rows, rows.Err()
+	}
 	return j.on(ctx).Query(ctx, sql, args...)
 }
 
 func (j Joined) QueryRow(ctx context.Context, sql string, args ...any) pgx.Row {
+	if r := enLote(ctx, sql, args); r != nil {
+		return filaLote{r.consultar(ctx, j.on(ctx), sql, args)}
+	}
 	return j.on(ctx).QueryRow(ctx, sql, args...)
 }

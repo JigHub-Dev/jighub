@@ -1,15 +1,18 @@
 package vbase
 
 import (
+	"context"
+	"net/url"
+	"strconv"
+	"strings"
+	"time"
+
 	"jighub/internal/autoria"
 	"jighub/internal/blame"
 	"jighub/internal/jigd"
 	"jighub/internal/md"
 	"jighub/internal/ocultos"
-	"net/url"
-	"strconv"
-	"strings"
-	"time"
+	"jighub/internal/textos"
 )
 
 // RefInfo dice qué @N se está mirando.
@@ -153,6 +156,8 @@ const (
 // FileVM es el dato de la vista de un archivo.
 type FileVM struct {
 	Page
+	// Habla es el contexto de la petición, para las frases que se arman aquí (SetBlame, FillPrior). nil: el idioma de omisión.
+	Habla      context.Context
 	Ref        RefInfo
 	L          CodeLinks
 	Path       string
@@ -163,6 +168,8 @@ type FileVM struct {
 	Size       int64
 	Lang       string
 	Lines      []string      // HTML seguro, uno por línea
+	Llanas     []string      // en un archivo largo, las mismas líneas sin color; nil: se pinta entero (code_tramos.go)
+	TramoQuery string        // lo que la dirección de ahora pide, para pedir sus tramos igual
 	Ocultos    ocultos.Found // caracteres que no se ven o reordenan el texto (internal/ocultos); van marcados en Lines
 	NLines     int
 	Cols       int // columnas de la línea más larga (para el ancho)
@@ -181,9 +188,11 @@ type FileVM struct {
 	Target     string        // destino de un enlace simbólico
 	TargetHref string        // su dirección, si está dentro del proyecto
 	Perma      string
-	Copias     CopiasVM    // lo que la barra del archivo deja copiar (code_copiar.go)
-	Talks      string      // de dónde se cargan las conversaciones abiertas que enlazan sus líneas (code_hablan.go)
-	Author     *LastChange // quién escribió esta versión
+	Copias     CopiasVM // lo que la barra del archivo deja copiar (code_copiar.go)
+	// PorqueAbierto: el panel «¿Por qué?» se carga con la página.
+	PorqueAbierto bool
+	Talks         string      // de dónde se cargan las conversaciones abiertas que enlazan sus líneas (code_hablan.go)
+	Author        *LastChange // quién escribió esta versión
 	// AuthorPending: el índice de rutas todavía no llega a este @N, así que aún no se sabe quién la escribió.
 	AuthorPending bool
 	Version       uint64
@@ -225,11 +234,19 @@ const (
 	ChunkLines    = 100
 )
 
+// habla es el contexto en cuyo idioma se arman las frases del archivo.
+func (vm *FileVM) habla() context.Context {
+	if vm.Habla == nil {
+		return context.Background()
+	}
+	return vm.Habla
+}
+
 // waiting deja la página sondeando la autoría; tras unos 30 intentos deja de insistir y lo dice.
 func (vm *FileVM) WaitingV() {
 	if vm.Tries >= 30 {
 		vm.BState, vm.BPoll = BlameFailed, ""
-		vm.BNote = "La autoría tarda más de lo normal. Recarga la página para volver a intentarlo."
+		vm.BNote = textos.CodigoVerAutoriaTarda.T(vm.habla())
 		return
 	}
 	vm.BState, vm.BPoll = BlameWaiting, vm.PollURLV()
@@ -275,10 +292,11 @@ func (vm *FileVM) SetBlame(lines []BlameLine, res blame.Result) {
 	}
 	vm.Shares = autoria.LineShares(byAgent)
 	if res.Truncated {
-		vm.BNote = "La historia del archivo es muy larga: las líneas más viejas se atribuyen al cambio más antiguo que se recorrió."
+		vm.BNote = textos.CodigoVerHistoriaLarga.T(vm.habla())
 	}
 	if len(res.RenamedFrom) > 0 {
-		vm.BNote = strings.TrimSpace(vm.BNote + " La autoría sigue al archivo por sus renombres: antes se llamó «" + strings.Join(res.RenamedFrom, "», «") + "».")
+		names := strings.Join(res.RenamedFrom, textos.CodigoVerEntreComillas.T(vm.habla()))
+		vm.BNote = strings.TrimSpace(vm.BNote + " " + textos.CodigoVerRenombres.T(vm.habla(), names))
 	}
 	vm.FillPrior(res)
 }

@@ -1,9 +1,11 @@
 package vcodigo
 
 import (
+	"jighub/internal/idioma"
 	"jighub/internal/jigd"
 	"jighub/internal/md"
 	"jighub/internal/releases"
+	"jighub/internal/textos"
 	"jighub/internal/trunks"
 	"jighub/internal/web/vistas/vbase"
 )
@@ -113,12 +115,12 @@ type RelDraft struct {
 // el que además cambió otra persona: ahí no se guarda nada.
 func (d RelDraft) Changes(cur releases.Release) (title, notes *string, pre *bool, clash string) {
 	if write, c := vbase.FieldChange(d.Title, d.SeenTitle, cur.Title); c {
-		clash = "el título"
+		clash = textos.EntregaCVerElTitulo.En(idioma.ES)
 	} else if write {
 		title = &d.Title
 	}
 	if write, c := vbase.FieldChange(d.Notes, d.SeenNotes, cur.NotesMD); c {
-		clash = "las notas"
+		clash = textos.EntregaCVerLasNotas.En(idioma.ES)
 	} else if write {
 		notes = &d.Notes
 	}

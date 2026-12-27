@@ -1,6 +1,7 @@
 package vcomunidad
 
 import (
+	"jighub/internal/textos"
 	"jighub/internal/web/ui"
 	"jighub/internal/web/vistas/vbase"
 )
@@ -11,26 +12,26 @@ templ BadgeKeyView(vm BadgeKeyVM) {
 		<div class="pagina">
 			<header class="pagina-cab">
 				<div>
-					<h1>Clave de insignias</h1>
-					<p>Cópiala ahora: no se vuelve a enseñar. La anterior ya no vale.</p>
+					<h1>{ textos.ComunidadGenteClaveInsignias.T(ctx) }</h1>
+					<p>{ textos.ComunidadGenteClaveInsigniasAyuda.T(ctx) }</p>
 				</div>
 			</header>
-			<section class="seccion" aria-label="Clave y texto para pegar">
-				<p class="mut">Solo sirve para las insignias publicadas de este proyecto. Quien lea la dirección de la imagen puede verlas, y nada más.</p>
+			<section class="seccion" aria-label={ textos.ComunidadGenteClaveYTexto.T(ctx) }>
+				<p class="mut">{ textos.ComunidadGenteClaveSoloSirve.T(ctx) }</p>
 				<div class="campo">
-					<label for="insc-clave">Clave</label>
+					<label for="insc-clave">{ textos.ComunidadGenteClave.T(ctx) }</label>
 					<input class="entrada mono" id="insc-clave" readonly value={ vm.Key }/>
 				</div>
 				for _, m := range vm.Snippets {
 					<div class="campo">
-						<label for={ m.ID }>{ "Markdown: " + m.Title }</label>
+						<label for={ m.ID }>{ textos.ComunidadGenteMarkdownX.T(ctx, m.Title) }</label>
 						<textarea class="entrada" id={ m.ID } rows="3" readonly spellcheck="false">{ m.Markdown }</textarea>
 					</div>
 				}
 				if len(vm.Snippets) == 0 {
-					<p>Todavía no hay ninguna insignia publicada. Publícalas en los ajustes y crea la clave después, o añade <code>?clave=</code> y la clave a la dirección de la imagen.</p>
+					<p>{ textos.ComunidadGenteNingunaPublicada1.T(ctx) } <code>?clave=</code> { textos.ComunidadGenteNingunaPublicada2.T(ctx) }</p>
 				}
-				<p><a href={ templ.SafeURL(vm.PS.Ref.Base() + "/ajustes") }>Volver a los ajustes</a></p>
+				<p><a href={ templ.SafeURL(vm.PS.Ref.Base() + "/ajustes") }>{ textos.ComunidadGenteVolverAjustes.T(ctx) }</a></p>
 			</section>
 		</div>
 	}
@@ -40,8 +41,8 @@ templ BadgeKeyView(vm BadgeKeyVM) {
 templ manualBadges(m vbase.ManualBadgesVM) {
 	if len(m.Rows) > 0 {
 		<section class="seccion" aria-labelledby="insp-t">
-			<h2 id="insp-t">Insignias que se publican a mano</h2>
-			<p class="mut">Apagadas de fábrica: enseñan fuera algo que hoy solo ve quien tiene permiso. Las enciende una persona.</p>
+			<h2 id="insp-t">{ textos.ComunidadGenteManualTitulo.T(ctx) }</h2>
+			<p class="mut">{ textos.ComunidadGenteManualAyuda.T(ctx) }</p>
 			<ul class="lista">
 				for _, row := range m.Rows {
 					<li class="fila">
@@ -49,9 +50,9 @@ templ manualBadges(m vbase.ManualBadgesVM) {
 							{ row.Title }
 							<small class="mut">
 								if row.Published {
-									Publicada
+									{ textos.ComunidadGentePublicada.T(ctx) }
 								} else {
-									Sin publicar
+									{ textos.ComunidadGenteSinPublicar.T(ctx) }
 								}
 							</small>
 						</span>
@@ -59,10 +60,10 @@ templ manualBadges(m vbase.ManualBadgesVM) {
 							<input type="hidden" name="insignia" value={ row.Key }/>
 							if row.Published {
 								<input type="hidden" name="publicar" value="0"/>
-								@ui.Button(ui.ButtonProps{Variant: "fantasma", Label: "Retirar", Type: "submit", Small: true})
+								@ui.Button(ui.ButtonProps{Variant: "fantasma", Label: textos.ComunidadGenteRetirar.T(ctx), Type: "submit", Small: true})
 							} else {
 								<input type="hidden" name="publicar" value="1"/>
-								@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Publicar", Type: "submit", Small: true})
+								@ui.Button(ui.ButtonProps{Variant: "secundario", Label: textos.ComunidadGentePublicar.T(ctx), Type: "submit", Small: true})
 							}
 						</form>
 					</li>
@@ -72,30 +73,29 @@ templ manualBadges(m vbase.ManualBadgesVM) {
 				if row.Published && m.Public {
 					<div class="insignia-md">
 						<div class="campo">
-							<label for={ "insp-" + row.Key }>{ "Markdown: " + row.Title }</label>
+							<label for={ "insp-" + row.Key }>{ textos.ComunidadGenteMarkdownX.T(ctx, row.Title) }</label>
 							<textarea class="entrada" id={ "insp-" + row.Key } rows="3" readonly spellcheck="false">{ row.Markdown }</textarea>
 						</div>
 						<div class="form-acciones">
-							@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Copiar", Icon: "copy", Small: true, Attrs: templ.Attributes{"data-copiar": row.Markdown, "data-copiado": "Markdown copiado"}})
+							@ui.Button(ui.ButtonProps{Variant: "secundario", Label: textos.ComunCopiar.T(ctx), Icon: "copy", Small: true, Attrs: templ.Attributes{"data-copiar": row.Markdown, "data-copiado": textos.ComunidadGenteMarkdownCopiado.T(ctx)}})
 						</div>
 					</div>
 				}
 			}
 			if !m.Public {
 				<p class="mut">
-					Este proyecto no es público: una insignia publicada solo se ve con sesión y permiso, o con la clave de insignias en
-					su dirección, que no sirve para nada más.
+					{ textos.ComunidadGenteManualNoPublico.T(ctx) }
 					if m.KeyAt != "" {
-						Hay una clave, creada el { m.KeyAt }.
+						{ textos.ComunidadGenteHayClave.T(ctx, m.KeyAt) }
 					}
 				</p>
 				<div class="form-acciones">
 					<form method="post" action={ templ.SafeURL(m.Base + "/ajustes/insignias/clave") } hx-boost="false">
-						@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Crear una clave nueva", Type: "submit", Small: true})
+						@ui.Button(ui.ButtonProps{Variant: "secundario", Label: textos.ComunidadGenteCrearClaveNueva.T(ctx), Type: "submit", Small: true})
 					</form>
 					if m.KeyAt != "" {
 						<form method="post" action={ templ.SafeURL(m.Base + "/ajustes/insignias/clave/quitar") } hx-boost="false">
-							@ui.Button(ui.ButtonProps{Variant: "fantasma", Label: "Anular la clave", Type: "submit", Small: true})
+							@ui.Button(ui.ButtonProps{Variant: "fantasma", Label: textos.ComunidadGenteAnularClave.T(ctx), Type: "submit", Small: true})
 						</form>
 					}
 				</div>
@@ -107,12 +107,12 @@ templ manualBadges(m vbase.ManualBadgesVM) {
 // badgeSection es «Insignia para tu README» en Ajustes del proyecto: la vista previa, el markdown y un botón para copiarlo.
 templ BadgeSection(b vbase.BadgeVM) {
 	<section class="seccion" aria-labelledby="ins-t">
-		<h2 id="ins-t">Insignia para tu README</h2>
-		<p class="mut">La primera dice si el tronco está en verde, sin probar, con incidente o sin verificador. Las demás, la última versión y las tareas para empezar. Se actualizan solas: quien guarda una copia pregunta cada vez si sigue igual.</p>
+		<h2 id="ins-t">{ textos.ComunidadGenteInsigniaReadme.T(ctx) }</h2>
+		<p class="mut">{ textos.ComunidadGenteInsigniaReadmeAyuda.T(ctx) }</p>
 		if b.Public {
 			<p class="insignia-vista">
-				<img src={ b.Preview } alt="Vista previa de la insignia de estado" height="20"/>
-				<span class="mut">Vista previa con el estado de ahora mismo.</span>
+				<img src={ b.Preview } alt={ textos.ComunidadGenteVistaPreviaEstado.T(ctx) } height="20"/>
+				<span class="mut">{ textos.ComunidadGenteVistaPreviaAhora.T(ctx) }</span>
 			</p>
 			<div class="insignia-md">
 				<div class="campo">
@@ -120,29 +120,29 @@ templ BadgeSection(b vbase.BadgeVM) {
 					<textarea class="entrada" id="ins-md" rows="5" readonly spellcheck="false">{ b.Markdown }</textarea>
 				</div>
 				<div class="form-acciones">
-					@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Copiar", Icon: "copy", Small: true, Attrs: templ.Attributes{"data-copiar": b.Markdown, "data-copiado": "Markdown copiado"}})
+					@ui.Button(ui.ButtonProps{Variant: "secundario", Label: textos.ComunCopiar.T(ctx), Icon: "copy", Small: true, Attrs: templ.Attributes{"data-copiar": b.Markdown, "data-copiado": textos.ComunidadGenteMarkdownCopiado.T(ctx)}})
 				</div>
 			</div>
 			for _, m := range b.More {
 				<p class="insignia-vista">
-					<img src={ m.Preview } alt={ "Vista previa: " + m.Title } height="20"/>
+					<img src={ m.Preview } alt={ textos.ComunidadGenteVistaPreviaX.T(ctx, m.Title) } height="20"/>
 					<span class="mut">{ m.Title }</span>
 				</p>
 				<div class="insignia-md">
 					<div class="campo">
-						<label for={ m.ID }>{ "Markdown: " + m.Title }</label>
+						<label for={ m.ID }>{ textos.ComunidadGenteMarkdownX.T(ctx, m.Title) }</label>
 						<textarea class="entrada" id={ m.ID } rows="3" readonly spellcheck="false">{ m.Markdown }</textarea>
 					</div>
 					<div class="form-acciones">
-						@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Copiar", Icon: "copy", Small: true, Attrs: templ.Attributes{"data-copiar": m.Markdown, "data-copiado": "Markdown copiado"}})
+						@ui.Button(ui.ButtonProps{Variant: "secundario", Label: textos.ComunCopiar.T(ctx), Icon: "copy", Small: true, Attrs: templ.Attributes{"data-copiar": m.Markdown, "data-copiado": textos.ComunidadGenteMarkdownCopiado.T(ctx)}})
 					</div>
 				</div>
 			}
-			<p class="mut insignia-nota">Añade <code>?estilo=plano-cuadrado</code> a la dirección de la imagen para esquinas rectas.</p>
+			<p class="mut insignia-nota">{ textos.ComunidadGenteEstilo1.T(ctx) } <code>?estilo=plano-cuadrado</code> { textos.ComunidadGenteEstilo2.T(ctx) }</p>
 		} else {
 			<div class="insignia-nota insignia-aviso">
 				@ui.PillIcon("aviso", "lock", b.Visib)
-				<span>La insignia solo la sirve un proyecto público y este no lo es: quien no tiene acceso no puede ver ni su estado. Cambia la visibilidad arriba, o publica la del estado abajo y úsala con una clave.</span>
+				<span>{ textos.ComunidadGenteInsigniaSoloPublico.T(ctx) }</span>
 			</div>
 		}
 	</section>

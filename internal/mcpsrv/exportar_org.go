@@ -14,7 +14,7 @@ import (
 
 type orgExportInput struct {
 	Organization string `json:"organization" jsonschema:"organización (nombre corto)"`
-	Sections     string `json:"sections,omitempty" jsonschema:"separadas por comas (miembros, equipos, tableros…); sin ellas, cuáles hay"`
+	Sections     string `json:"sections,omitempty" jsonschema:"separadas por comas (miembros, equipos…); sin ellas, cuáles hay"`
 }
 
 func registerOrgExport(srv *mcp.Server, s *session) {

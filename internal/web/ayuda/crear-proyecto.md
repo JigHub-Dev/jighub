@@ -24,7 +24,7 @@ Quien administra la organización elige en **Organización, Proyectos nuevos** t
 
 - **La visibilidad por omisión.** Es la que sale marcada y la que vale si no se dice otra. Nunca abre algo más que su origen: desde una plantilla, como mucho la del origen.
 - **Las etiquetas de issue.** Una por línea (nombre, color, descripción). Sustituyen a las de fábrica en los proyectos nuevos. Si una plantilla o una migración trae una con el mismo nombre, gana la suya.
-- **Las secciones apagadas** (issues, wiki, discusiones). Los proyectos nacen sin ellas y quien administra cada uno puede encenderlas en **Ajustes, Secciones**. Una plantilla puede apagar más, nunca encender.
+- **Las secciones apagadas** (issues, wiki, discusiones). Los proyectos nacen sin ellas y quien administra cada uno puede encenderlas en **Ajustes > General > Avanzado > Secciones**. Una plantilla puede apagar más, nunca encender.
 
 Los proyectos que ya existen no cambian.
 
@@ -69,7 +69,7 @@ Lo demás solo añade:
 - Reglas de revisión: solo endurecen (pedir visto bueno, más vistos buenos, conversaciones resueltas) y ponen lo que el destino no tenga configurado. A un agente no se le copia lo que solo cambia una persona.
 - Automatizaciones: las encendidas que no asignan personas, a nombre de quien copia y con sus permisos.
 
-Los tipos de issue y los tableros son de la organización: ya valen en todos sus proyectos. No se copian secretos, tokens, webhooks, miembros, permisos, visibilidad ni zonas protegidas.
+Los tipos de issue son de la organización: ya valen en todos sus proyectos. No se copian secretos, tokens, webhooks, miembros, permisos, visibilidad ni zonas protegidas.
 
 Hace falta administrar cada proyecto de destino y poder leer el de origen (administrarlo, para copiar sus referencias, reglas de revisión y automatizaciones; ser miembro, para lo del enjambre). Para los hitos hace falta además poder unir cambios en el destino. Un proyecto archivado no se cambia. Si uno falla, los demás siguen.
 

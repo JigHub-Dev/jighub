@@ -1,6 +1,7 @@
 package vbase
 
 import (
+	"jighub/internal/textos"
 	"jighub/internal/web/ui"
 )
 
@@ -8,30 +9,30 @@ import (
 templ PropMilestonePanel(vm PropVM) {
 	if vm.Milestone != nil || len(vm.Milestones) > 0 {
 		<section class="caja" id="hito">
-			<header class="caja-cab"><h2>Hito</h2></header>
+			<header class="caja-cab"><h2>{ textos.RevisionUnionHito.T(ctx) }</h2></header>
 			<div class="caja-cuerpo">
 				if vm.Milestone == nil {
-					<p class="mut">Sin hito.</p>
+					<p class="mut">{ textos.RevisionUnionSinHitoPunto.T(ctx) }</p>
 				} else {
 					<p>
 						<a href={ templ.SafeURL(vm.Proyecto + "/hitos/" + vm.Milestone.ID.String()) }>{ vm.Milestone.Title }</a>
 						if vm.Milestone.State == "closed" {
 							{ " " }
-							@ui.PillIcon("", "circle-check", "cerrado")
+							@ui.PillIcon("", "circle-check", textos.RevisionUnionHitoCerrado.T(ctx))
 						}
 					</p>
 				}
 				if vm.CanAssign && len(vm.Milestones) > 0 {
 					<form class="etq-poner" method="post" action={ templ.SafeURL(vm.Base() + "/hito") }>
 						<input type="hidden" name="volver" value={ vm.Base() }/>
-						<label class="sr" for="hito-sel">Hito de la propuesta</label>
+						<label class="sr" for="hito-sel">{ textos.RevisionUnionHitoProp.T(ctx) }</label>
 						<select class="entrada" id="hito-sel" name="hito">
-							<option value="">Sin hito</option>
+							<option value="">{ textos.RevisionUnionSinHito.T(ctx) }</option>
 							for _, m := range vm.Milestones {
 								<option value={ m.ID.String() } selected?={ vm.Milestone != nil && vm.Milestone.ID == m.ID }>{ m.Title }</option>
 							}
 						</select>
-						<button class="btn btn-secundario btn-pequeno" type="submit">Guardar</button>
+						<button class="btn btn-secundario btn-pequeno" type="submit">{ textos.ComunGuardar.T(ctx) }</button>
 					</form>
 				}
 			</div>

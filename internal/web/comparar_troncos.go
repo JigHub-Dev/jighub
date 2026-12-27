@@ -18,6 +18,7 @@ import (
 	"jighub/internal/jigd"
 	"jighub/internal/proposals"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/tope"
 	"jighub/internal/trunks"
 	"jighub/internal/web/vistas/vbase"
@@ -108,7 +109,7 @@ func (s *Server) comparePatchCross(w http.ResponseWriter, r *http.Request, ref v
 		return
 	}
 	if why != "" {
-		s.fail(w, r, http.StatusNotFound, "Ese punto no existe", why)
+		s.fail(w, r, http.StatusNotFound, textos.RevisionCompararCompararNoExistePunto.T(r.Context()), why)
 		return
 	}
 	ctx, release, err := tope.Heavy.Reserve(r.Context(), compareMemory)
@@ -119,7 +120,7 @@ func (s *Server) comparePatchCross(w http.ResponseWriter, r *http.Request, ref v
 	defer release()
 	mail := ""
 	if ext == "patch" {
-		mail = proposals.PatchMail(proposals.Proposal{Title: "Cambios de " + a.jigRef() + " a " + b.jigRef()})
+		mail = proposals.PatchMail(proposals.Proposal{Title: textos.RevisionCompararCompararCambiosDeA.T(ctx, a.jigRef(), b.jigRef())})
 	}
 	file := func(x crossPoint) string {
 		return strings.ReplaceAll(strings.ReplaceAll(x.jigRef(), "@", "-"), "/", "-")
@@ -143,12 +144,12 @@ func (s *Server) crossCheck(ctx context.Context, p store.Project, points ...cros
 				return "", err
 			}
 			if !found {
-				return "No hay un tronco llamado «" + x.Trunk + "» en este proyecto.", nil
+				return textos.RevisionCompararCompararSinTroncoLlamado.T(ctx, x.Trunk), nil
 			}
 			tip = t.Tip
 		}
 		if x.Tx > tip {
-			return "El punto " + x.jigRef() + " todavía no existe: ese tronco va en @" + strconv.FormatUint(tip, 10) + ".", nil
+			return textos.RevisionCompararCompararPuntoNoExiste.T(ctx, x.jigRef(), strconv.FormatUint(tip, 10)), nil
 		}
 	}
 	return "", nil
@@ -163,12 +164,12 @@ func (s *Server) codeCompareCross(w http.ResponseWriter, r *http.Request, ref vb
 		return
 	}
 	if why != "" {
-		s.fail(w, r, http.StatusNotFound, "Ese punto no existe", why)
+		s.fail(w, r, http.StatusNotFound, textos.RevisionCompararCompararNoExistePunto.T(r.Context()), why)
 		return
 	}
 	from, to := vbase.RefSeg(a.Trunk, a.Tx), vbase.RefSeg(b.Trunk, b.Tx)
-	pg, err := s.projectPage(ctx, ref, u, "tronco", "Comparar "+from+".."+to,
-		vbase.Crumb{Label: "Troncos", Href: ref.Base() + "/troncos"}, vbase.Crumb{Label: from + ".." + to})
+	pg, err := s.projectPage(ctx, ref, u, "tronco", textos.RevisionCompararCompararRango.T(ctx, from+".."+to),
+		vbase.Crumb{Label: textos.RevisionCompararCompararTroncos.T(ctx), Href: ref.Base() + "/troncos"}, vbase.Crumb{Label: from + ".." + to})
 	if err != nil {
 		s.jigdFail(w, r, err)
 		return
@@ -206,12 +207,12 @@ func (s *Server) codeCompareCrossJSON(w http.ResponseWriter, r *http.Request, re
 	rel, errRel := cleanPath(r.URL.Query().Get("ruta"))
 	file, errFile := cleanPath(r.URL.Query().Get("archivo"))
 	if errRel != nil || errFile != nil {
-		s.writeJSON(w, http.StatusBadRequest, map[string]string{"error": "ruta inválida"})
+		s.writeJSON(w, http.StatusBadRequest, map[string]string{"error": textos.RevisionCompararCompararRutaInvalida.T(ctx)})
 		return
 	}
 	why, err := s.crossCheck(ctx, p, a, b)
 	if err != nil {
-		s.writeJSON(w, http.StatusBadGateway, map[string]string{"error": ownFault(ctx, "jig no pudo dar el diff.", err)})
+		s.writeJSON(w, http.StatusBadGateway, map[string]string{"error": ownFault(ctx, textos.RevisionCompararCompararNoDiff.T(ctx), err)})
 		return
 	}
 	if why != "" {
@@ -219,7 +220,7 @@ func (s *Server) codeCompareCrossJSON(w http.ResponseWriter, r *http.Request, re
 		return
 	}
 	if r.URL.Query().Get("imagen") != "" || r.URL.Query().Get("celdas") != "" {
-		s.writeJSON(w, http.StatusNotFound, map[string]string{"error": "Por celdas y como imagen solo se compara dentro de un mismo tronco."})
+		s.writeJSON(w, http.StatusNotFound, map[string]string{"error": textos.RevisionCompararCompararSoloMismoTronco.T(ctx)})
 		return
 	}
 	spec := a.jigRef() + ".." + b.jigRef()
@@ -231,10 +232,10 @@ func (s *Server) codeCompareCrossJSON(w http.ResponseWriter, r *http.Request, re
 	})
 	if err != nil {
 		if jigd.IsNotFound(err) {
-			s.writeJSON(w, http.StatusNotFound, map[string]string{"error": "Ese archivo o ese cambio no están en el proyecto."})
+			s.writeJSON(w, http.StatusNotFound, map[string]string{"error": textos.RevisionCompararCompararNoEnProyecto.T(ctx)})
 			return
 		}
-		s.writeJSON(w, http.StatusBadGateway, map[string]string{"error": ownFault(ctx, "jig no pudo dar el diff.", err)})
+		s.writeJSON(w, http.StatusBadGateway, map[string]string{"error": ownFault(ctx, textos.RevisionCompararCompararNoDiff.T(ctx), err)})
 		return
 	}
 	cache := cacheSoloPublico(p, "private, max-age=86400") // ningún @N cambia, en ningún tronco

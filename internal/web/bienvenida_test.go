@@ -11,7 +11,7 @@ import (
 	"jighub/internal/store"
 )
 
-// Primeros pasos: cada paso se marca con un dato real de la cuenta, y el aviso de Para mirar solo sale a una cuenta nueva y sin actividad.
+// Primeros pasos: cada paso se marca con un dato real de la cuenta, y el aviso de Inicio solo sale a una cuenta nueva y sin actividad.
 func TestBienvenidaYAviso(t *testing.T) {
 	e := newEnv(t)
 	ctx := context.Background()
@@ -37,8 +37,8 @@ func TestBienvenidaYAviso(t *testing.T) {
 		t.Errorf("sin actividad ningún paso está hecho")
 	}
 
-	// El aviso de Para mirar aparece a una cuenta nueva sin actividad.
-	expect(t, e.get(t, "/para-mirar"), 200, "Tu cuenta es nueva", "Ver los primeros pasos", `action="/bienvenida/ocultar"`)
+	// El aviso de Inicio aparece a una cuenta nueva sin actividad.
+	expect(t, e.get(t, "/"), 200, "Tu cuenta es nueva", "Ver los primeros pasos", `action="/bienvenida/ocultar"`)
 
 	// Datos reales: passkey, perfil, estrella.
 	pool := e.pool(t)
@@ -61,12 +61,12 @@ func TestBienvenidaYAviso(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Con passkey y perfil el aviso sigue (no hay actividad). Una estrella lo apaga y marca el paso.
-	expect(t, e.get(t, "/para-mirar"), 200, "Tu cuenta es nueva")
+	expect(t, e.get(t, "/"), 200, "Tu cuenta es nueva")
 	if _, err := pool.Exec(ctx, `INSERT INTO stars (user_id, project_id) VALUES ($1, $2)`, luz.ID, p.ID); err != nil {
 		t.Fatal(err)
 	}
 	expect(t, e.get(t, "/bienvenida"), 200, "3 de 8")
-	if b := body(e.get(t, "/para-mirar")); strings.Contains(b, "Tu cuenta es nueva") {
+	if b := body(e.get(t, "/")); strings.Contains(b, "Tu cuenta es nueva") {
 		t.Errorf("con actividad el aviso desaparece")
 	}
 
@@ -93,7 +93,7 @@ func TestBienvenidaYAviso(t *testing.T) {
 
 	// «Ahora no» deja una cookie y el aviso no vuelve en ese navegador.
 	rec := e.post(t, "/bienvenida/ocultar", url.Values{}, nil)
-	if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/para-mirar" {
+	if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/" {
 		t.Fatalf("ocultar: %d %s", rec.Code, rec.Header().Get("Location"))
 	}
 	var hide *http.Cookie
@@ -105,7 +105,7 @@ func TestBienvenidaYAviso(t *testing.T) {
 	if hide == nil {
 		t.Fatal("ocultar no dejó la cookie")
 	}
-	r := httptest.NewRequest(http.MethodGet, "http://localhost:8080/para-mirar", nil)
+	r := httptest.NewRequest(http.MethodGet, "http://localhost:8080/", nil)
 	r.AddCookie(e.cookie)
 	r.AddCookie(hide)
 	w := httptest.NewRecorder()
@@ -113,7 +113,7 @@ func TestBienvenidaYAviso(t *testing.T) {
 	if w.Code != 200 || strings.Contains(w.Body.String(), "Tu cuenta es nueva") {
 		t.Errorf("con la cookie el aviso no sale: %d", w.Code)
 	}
-	expect(t, e.get(t, "/para-mirar"), 200, "Tu cuenta es nueva") // sin la cookie, sí
+	expect(t, e.get(t, "/"), 200, "Tu cuenta es nueva") // sin la cookie, sí
 }
 
 // Quien es dueña de una organización (quien instala jighub lo es) ve además la invitación al equipo y, con las carpetas de jig,

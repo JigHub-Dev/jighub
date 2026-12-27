@@ -12,6 +12,7 @@ import (
 
 	"jighub/internal/store"
 	"jighub/internal/symbols"
+	"jighub/internal/textos"
 )
 
 const famRuby = "ruby"
@@ -64,16 +65,16 @@ func rubyOrigin(o *Origin, manifests []manifest, _ string) string {
 	})
 	spec, ok := nearest(o.Path, specs, func(m manifest) string { return m.Path })
 	if !ok {
-		return "No hay un .gemspec encima: otro proyecto no puede pedirlo como gema."
+		return o.no(textos.CodigoBuscaNoteRubyNoGemspec)
 	}
 	m := rbNameRE.FindStringSubmatch(spec.Src)
 	if m == nil {
-		return "Su .gemspec no dice el nombre de la gema como texto."
+		return o.no(textos.CodigoBuscaNoteRubyNoName)
 	}
 	rel := relDir(path.Dir(spec.Path), o.Path)
 	feature, inLib := strings.CutPrefix(rel, "lib/")
 	if !inLib {
-		return "No está en lib/: la gema no lo publica."
+		return o.no(textos.CodigoBuscaNoteRubyNotLib)
 	}
 	o.Package, o.Dist = m[1], m[1]
 	o.Exact = []string{strings.TrimSuffix(feature, ".rb"), o.Dist, strings.ReplaceAll(o.Dist, "-", "/")}
@@ -119,7 +120,7 @@ func rubyAnalyzer(ctx context.Context, s Search, o *Origin, p store.Project, man
 	return func(file, src string) (File, bool) {
 		f, ok := rubyUses(o, decls, file, src)
 		if ok && len(own) > 0 {
-			f.Certainty, f.Why = Maybe, append(f.Why, "este proyecto también define «"+o.Name+"» ahí")
+			f.perhaps(dice1(textos.CodigoBuscaDoubtAlsoDefines, o.Name))
 		}
 		return f, ok
 	}, nil
@@ -169,7 +170,7 @@ func rubyUses(o *Origin, decls []rubyDecl, file, raw string) (File, bool) {
 	case required || named:
 		res.sure = append(res.sure, exact...)
 	default:
-		res.doubt("no consta un `require` de la gema y el módulo no lleva su nombre")
+		res.doubt(dice(textos.CodigoBuscaDoubtRubyNoRequire))
 		res.maybe = append(res.maybe, exact...)
 	}
 	if len(exact) == 0 && (required || holder != "" && strings.Contains(masked, holder)) {
@@ -180,7 +181,7 @@ func rubyUses(o *Origin, decls []rubyDecl, file, raw string) (File, bool) {
 			lines = loose(masked, o.Name, nil)
 		}
 		if len(lines) > 0 {
-			res.doubt("lo escribe sin el módulo delante: sin ejecutar no se sabe a qué se refiere")
+			res.doubt(dice(textos.CodigoBuscaDoubtRubyBare))
 			res.maybe = append(res.maybe, lines...)
 		}
 	}

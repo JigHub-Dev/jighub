@@ -42,7 +42,7 @@ func adminTopes(ctx context.Context, pool *pgxpool.Pool, args []string, out io.W
 		}
 		limits = res.After
 		if c := res.Closed; c.Closes() {
-			fmt.Fprintf(out, "Cerrado: %d proyectos, %d tableros y %d fragmentos.\n", c.Projects, c.Boards, c.Snippets)
+			fmt.Fprintf(out, "Cerrado: %d proyectos.\n", c.Projects)
 		}
 	}
 	private, days := "no", "sin tope"

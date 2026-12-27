@@ -99,8 +99,14 @@ func TestProposalNoticesLinkAndComments(t *testing.T) {
 	if len(in) != 1 || in[0].Kind != "propuesta" || !strings.Contains(in[0].Title, "@carmen comentó en tu propuesta #1") || !strings.HasPrefix(in[0].Href, "/equipo/app/propuestas/1#c-") {
 		t.Fatalf("aviso de comentario a la autora: %+v", in)
 	}
-	if n, _ := e.q.CountOpenNotifications(e.ctx, e.owner.ID); n != 1 {
-		t.Fatalf("quien comenta no recibe el suyo (solo el de abierta): %d", n)
+	// Quien comenta no recibe nada de lo suyo y, como ya contestó, el aviso de propuesta abierta deja de estar pendiente.
+	if n, _ := e.q.CountOpenNotifications(e.ctx, e.owner.ID); n != 0 {
+		t.Fatalf("quien contesta no la tiene pendiente: %d", n)
+	}
+	for _, r := range e.inbox(t, e.owner) {
+		if strings.Contains(r.Title, "comentó") || strings.Contains(r.Title, "@carmen") {
+			t.Fatalf("quien comenta no recibe el suyo: %+v", r)
+		}
 	}
 
 	// Otro comentario seguido suma al mismo aviso.
@@ -111,7 +117,7 @@ func TestProposalNoticesLinkAndComments(t *testing.T) {
 
 	// Si comenta la autora, avisa a quienes aprueban y no a ella.
 	e.comment(t, pr, e.ana, "Es por consistencia")
-	if in = e.inbox(t, e.owner); len(in) != 1 || in[0].Count != 2 || !strings.Contains(in[0].Title, "@ana respondió en #1") {
+	if in = e.inbox(t, e.owner); len(in) != 1 || in[0].Count != 1 || !strings.Contains(in[0].Title, "@ana respondió en #1") { // uno nuevo: el de abierta ya se cerró
 		t.Fatalf("aviso a quien aprueba: %+v", in)
 	}
 	if in = e.inbox(t, e.ana); len(in) != 1 || in[0].Count != 2 {

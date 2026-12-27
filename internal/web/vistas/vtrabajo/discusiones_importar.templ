@@ -1,8 +1,7 @@
 package vtrabajo
 
 import (
-	"fmt"
-
+	"jighub/internal/textos"
 	"jighub/internal/web/ui"
 	"jighub/internal/web/vistas/vbase"
 )
@@ -12,24 +11,24 @@ templ DiscussionImportView(vm DiscussionImportVM) {
 		<div class="pagina pagina-estrecha">
 			<header class="pagina-cab">
 				<div>
-					<h1>Traer discusiones</h1>
-					<p>Un zip con la carpeta «discusiones» de la exportación de un proyecto.</p>
+					<h1>{ textos.IssuesDDiscTraer.T(ctx) }</h1>
+					<p>{ textos.IssuesDDiscTraerIntro.T(ctx) }</p>
 				</div>
 				<div class="pagina-acciones">
-					@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Volver a las discusiones", Href: vm.Base, Icon: "arrow-left"})
+					@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: textos.IssuesDDiscVolver.T(ctx), Href: vm.Base, Icon: "arrow-left"})
 				</div>
 			</header>
 			if vm.Problem != "" {
 				@ui.Flash("peligro", vm.Problem)
 			}
 			if vm.Result != nil {
-				@ui.Flash("ok", fmt.Sprintf("Discusiones nuevas: %d. Ya estaban (no se tocaron): %d. Comentarios nuevos: %d.", vm.Result.Created, vm.Result.Existing, vm.Result.Comments))
+				@ui.Flash("ok", textos.IssuesDDiscTraidas.T(ctx, vm.Result.Created, vm.Result.Existing, vm.Result.Comments))
 				if vm.Result.Hidden > 0 {
-					<p class="mut">{ fmt.Sprintf("Comentarios ocultos o borrados en el origen, que no vienen: %d.", vm.Result.Hidden) }</p>
+					<p class="mut">{ textos.IssuesDDiscTraidasOcultos.T(ctx, vm.Result.Hidden) }</p>
 				}
 				if len(vm.Result.Cut) > 0 {
 					<section class="caja">
-						<header class="caja-cab"><h2>Discusiones que no entraron enteras</h2></header>
+						<header class="caja-cab"><h2>{ textos.IssuesDDiscNoEnteras.T(ctx) }</h2></header>
 						<div class="caja-cuerpo">
 							<ul>
 								for _, x := range vm.Result.Cut {
@@ -37,14 +36,14 @@ templ DiscussionImportView(vm DiscussionImportVM) {
 								}
 							</ul>
 							if vm.Result.MoreCut > 0 {
-								<p class="mut">{ fmt.Sprintf("Y %d más.", vm.Result.MoreCut) }</p>
+								<p class="mut">{ textos.IssuesDDiscYMas.T(ctx, vm.Result.MoreCut) }</p>
 							}
 						</div>
 					</section>
 				}
 				if len(vm.Result.Skipped) > 0 {
 					<section class="caja">
-						<header class="caja-cab"><h2>Discusiones que no entraron</h2></header>
+						<header class="caja-cab"><h2>{ textos.IssuesDDiscNoEntraron.T(ctx) }</h2></header>
 						<div class="caja-cuerpo">
 							<ul>
 								for _, x := range vm.Result.Skipped {
@@ -52,22 +51,19 @@ templ DiscussionImportView(vm DiscussionImportVM) {
 								}
 							</ul>
 							if vm.Result.More > 0 {
-								<p class="mut">{ fmt.Sprintf("Y %d más.", vm.Result.More) }</p>
+								<p class="mut">{ textos.IssuesDDiscYMas.T(ctx, vm.Result.More) }</p>
 							}
 						</div>
 					</section>
 				}
 			}
 			<form class="form" method="post" action={ templ.SafeURL(vm.Base + "/-/importar") } enctype="multipart/form-data" hx-boost="false">
-				@ui.Field(ui.FieldProps{ID: "zip", Label: "Archivo zip (hasta 16 MiB)"}) {
+				@ui.Field(ui.FieldProps{ID: "zip", Label: textos.IssuesDDiscArchivoZip.T(ctx)}) {
 					<input class="entrada" type="file" id="zip" name="zip" accept=".zip,application/zip" required/>
 				}
-				<p class="mut">
-					Entran la categoría, el título, el texto, los comentarios con sus hilos, la respuesta marcada y el estado. El autor queda como texto, sin cuenta,
-					y nadie recibe avisos. Las encuestas llegan como texto con sus cifras; no vienen los votos, las reacciones ni las imágenes. Lo que ya está no se duplica.
-				</p>
+				<p class="mut">{ textos.IssuesDDiscTraerNota.T(ctx) }</p>
 				<div class="form-acciones">
-					@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Traer", Type: "submit", Icon: "upload"})
+					@ui.Button(ui.ButtonProps{Variant: "primario", Label: textos.IssuesDDiscImportar.T(ctx), Type: "submit", Icon: "upload"})
 				</div>
 			</form>
 		</div>

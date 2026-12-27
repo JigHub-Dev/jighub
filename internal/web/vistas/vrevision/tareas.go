@@ -1,7 +1,9 @@
 package vrevision
 
 import (
+	"context"
 	"jighub/internal/tasks"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 	"strconv"
 	"strings"
@@ -53,48 +55,45 @@ type TareasSecretosVM struct {
 }
 
 // groupText dice qué pasa con la segunda del grupo de concurrencia.
-func groupText(d tasks.Definition) string {
-	then := "la segunda espera su turno"
+func groupText(ctx context.Context, d tasks.Definition) string {
 	if d.ReplaceWaiting {
-		then = "la nueva sustituye a la que espera turno"
+		return textos.RevisionTroncoGrupoSustituye.T(ctx, d.Group())
 	}
-	return "Grupo «" + d.Group() + "»: " + then + "."
+	return textos.RevisionTroncoGrupoEspera.T(ctx, d.Group())
 }
 
 // Lo que la tarea no hace mientras nadie que administra la acepte.
-func acceptMissing(d tasks.Definition) string {
+func acceptMissing(ctx context.Context, d tasks.Definition) string {
 	switch {
 	case !d.HasSecrets() && !d.Automatic():
-		return "Un agente (o quien use jh o la API) no la ejecuta hasta que alguien que administra la acepte."
+		return textos.RevisionTroncoFaltaAgente.T(ctx)
 	case !d.HasSecrets():
-		return "Corre sola: no se lanza hasta que alguien que administra la acepte."
+		return textos.RevisionTroncoFaltaSola.T(ctx)
 	case d.Automatic():
-		return "Usa secretos y corre sola: ni se lanza ni los recibe hasta que alguien que administra la acepte."
+		return textos.RevisionTroncoFaltaSecretosSola.T(ctx)
 	}
-	return "Usa secretos: no los recibe hasta que alguien que administra la acepte."
+	return textos.RevisionTroncoFaltaSecretos.T(ctx)
 }
 
 // acceptGrants es lo que se concede al aceptar.
-func acceptGrants(d tasks.Definition) string {
+func acceptGrants(ctx context.Context, d tasks.Definition) string {
 	switch {
 	case !d.HasSecrets() && !d.Automatic():
-		return "Al aceptar, un agente que pueda entrar cambios podrá ejecutarla en las máquinas del proyecto, sobre la punta y con los parámetros que declara."
+		return textos.RevisionTroncoDaAgente.T(ctx)
 	case !d.HasSecrets():
-		return "Al aceptar, se lanzará sola en las máquinas del proyecto, y un agente que pueda entrar cambios podrá ejecutarla."
+		return textos.RevisionTroncoDaSola.T(ctx)
 	case d.Automatic():
-		return "Al aceptar, se lanzará sola, y esta orden y todo lo que ejecute podrá leer esos secretos en una máquina autorizada."
+		return textos.RevisionTroncoDaSecretosSola.T(ctx)
 	}
-	return "Al aceptar, esta orden y todo lo que ejecute podrá leer esos secretos en una máquina autorizada."
+	return textos.RevisionTroncoDaSecretos.T(ctx)
 }
 
-const acceptScripts = "Sin secretos en las máquinas, la aceptación cubre lo escrito en jig.toml, no los guiones ni los archivos que la orden llame: un cambio en ellos corre sin volver a pedirla."
-
 // watchText dice qué se vigila de una tarea que corre donde hay secretos.
-func watchText(d tasks.Definition) string {
+func watchText(ctx context.Context, d tasks.Definition) string {
 	if len(d.Paths) == 0 {
-		return "Se vigila todo el árbol: cualquier cambio en el proyecto vuelve a pedir la aprobación."
+		return textos.RevisionTroncoVigilaTodo.T(ctx)
 	}
-	return "Se vigilan jig.toml (esta tarea) y estas rutas: " + strings.Join(d.Paths, ", ") + ". Lo demás que la orden llame corre sin volver a pedirla."
+	return textos.RevisionTroncoVigilaRutas.T(ctx, strings.Join(d.Paths, ", "))
 }
 
 // holdDiff es la comparación entre lo último aprobado y lo que se ve.

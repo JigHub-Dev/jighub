@@ -1,8 +1,11 @@
 package vrevision
 
 import (
+	"context"
 	"jighub/internal/approvals"
+	"jighub/internal/idioma"
 	"jighub/internal/jigd"
+	"jighub/internal/textos"
 	"jighub/internal/web/ui"
 	"jighub/internal/web/vistas/vbase"
 	"net/url"
@@ -11,11 +14,14 @@ import (
 )
 
 // histStates son los estados que ofrece el filtro, en el orden del selector. Valor de la URL -> texto.
-var HistStates = []struct{ Key, Label string }{
-	{"pendiente", "Pendiente"},
-	{"aprobada", "Aprobada"},
-	{"rechazada", "Rechazada"},
-	{"bloqueada", "Bloqueada"},
+var HistStates = []struct {
+	Key   string
+	Label idioma.Texto
+}{
+	{"pendiente", textos.RevisionAgentesAprobFiltroPendiente},
+	{"aprobada", textos.RevisionAgentesAprobFiltroAprobada},
+	{"rechazada", textos.RevisionAgentesAprobFiltroRechazada},
+	{"bloqueada", textos.RevisionAgentesAprobFiltroBloqueada},
 }
 
 // AprobHistQuery son los filtros del historial, tal como vienen en la URL.
@@ -110,40 +116,40 @@ func HistOptions(all, selected string, values []string) []vbase.AuditOption {
 	return out
 }
 
-func histStateOptions() []vbase.AuditOption {
-	out := []vbase.AuditOption{{Value: "", Label: "Todos los estados"}}
+func histStateOptions(ctx context.Context) []vbase.AuditOption {
+	out := []vbase.AuditOption{{Value: "", Label: textos.RevisionAgentesAprobTodosEstados.T(ctx)}}
 	for _, x := range HistStates {
-		out = append(out, vbase.AuditOption{Value: x.Key, Label: x.Label})
+		out = append(out, vbase.AuditOption{Value: x.Key, Label: x.Label.T(ctx)})
 	}
 	return out
 }
 
 // histPill es el estado de una aprobación con su icono: nunca solo color.
-func histPill(a jigd.Approval) (kind, icon, text string) {
+func histPill(ctx context.Context, a jigd.Approval) (kind, icon, text string) {
 	switch a.State {
 	case "pending":
-		return "aviso", "clock", "pendiente"
+		return "aviso", "clock", textos.RevisionAgentesAprobPillPendiente.T(ctx)
 	case "approved":
-		return "ok", "check", "aprobada, entrando"
+		return "ok", "check", textos.RevisionAgentesAprobEstadoEntrando.T(ctx)
 	case "landed":
-		return "ok", "check", "aprobada, entró"
+		return "ok", "check", textos.RevisionAgentesAprobEstadoEntro.T(ctx)
 	case "rejected":
 		if approvals.Withdrawn(a) { // retirar no es revisar
-			return "neutro", "circle-x", "retirada"
+			return "neutro", "circle-x", textos.RevisionAgentesAprobEstadoRetirada.T(ctx)
 		}
-		return "peligro", "circle-x", "rechazada"
+		return "peligro", "circle-x", textos.RevisionAgentesAprobEstadoRechazada.T(ctx)
 	case "blocked":
-		return "aviso", "triangle-alert", "aprobada, no pudo entrar"
+		return "aviso", "triangle-alert", textos.RevisionAgentesAprobPillNoPudo.T(ctx)
 	}
 	return "neutro", "circle-help", a.State
 }
 
 // histSummary dice cuántas aprobaciones se ven de las que cumplen los filtros.
-func histSummary(vm AprobHistoryVM) string {
+func histSummary(ctx context.Context, vm AprobHistoryVM) string {
 	h := vm.Hist
-	s := strconv.Itoa(len(h.Rows)) + " de " + vbase.Plural(h.Matching, "aprobación", "aprobaciones")
+	s := textos.RevisionAgentesAprobDeCuantas.T(ctx, len(h.Rows), textos.RevisionAgentesAprobCuantas.T(ctx, h.Matching))
 	if vm.Q.Active() {
-		s += " según los filtros (hay " + strconv.Itoa(h.Total) + " en total)"
+		s += textos.RevisionAgentesAprobSegunFiltros.T(ctx, h.Total)
 	}
-	return s + ", de la más nueva a la más antigua."
+	return s + textos.RevisionAgentesAprobOrden.T(ctx)
 }

@@ -10,8 +10,10 @@ import (
 	"jighub/internal/accounts"
 	"jighub/internal/authz"
 	"jighub/internal/conv"
+	"jighub/internal/idioma"
 	"jighub/internal/md"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/tope"
 )
 
@@ -54,10 +56,10 @@ func (s *Server) unread(w http.ResponseWriter, r *http.Request, err error) {
 		err = md.ErrUnavailable
 	}
 	if wantsJSON(r) {
-		s.writeJSON(w, status, map[string]string{"error": err.Error()})
+		s.writeJSON(w, status, map[string]string{"error": idioma.Mensaje(r.Context(), err)})
 		return
 	}
-	s.fail(w, r, status, "No se guardó", err.Error())
+	s.fail(w, r, status, textos.EnjambreAccesoNoSeGuardo.T(r.Context()), idioma.Mensaje(r.Context(), err))
 }
 
 // overLimit responde a una escritura que los topes de texto negaron o que no se pudo leer, y dice si lo hizo.
@@ -74,12 +76,12 @@ func (s *Server) overLimit(w http.ResponseWriter, r *http.Request, err error) bo
 	if !errors.As(err, &e) || (e.Kind != accounts.KindRate && e.Kind != accounts.KindConflict) {
 		return false
 	}
-	status, title := accounts.HTTPStatus(err), "Espera para seguir escribiendo"
+	status, title := accounts.HTTPStatus(err), textos.EnjambreAccesoEsperaEscribir.T(r.Context())
 	tope.SetRetryAfter(w.Header(), e.Retry)
 	if e.Kind == accounts.KindConflict {
-		title = "No cabe más texto en este proyecto"
+		title = textos.EnjambreAccesoNoCabeTexto.T(r.Context())
 		if e.Reason == accounts.ReasonOpenCap || e.Reason == accounts.ReasonOrgOpenCap {
-			title = "Llegaste al tope de abiertos"
+			title = textos.EnjambreAccesoTopeAbiertos.T(r.Context())
 		}
 	}
 	if wantsJSON(r) {

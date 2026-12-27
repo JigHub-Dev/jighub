@@ -35,5 +35,4 @@ test('el proyecto y el sujeto salen de la dirección', () => {
   assert.deepEqual(contexto('/equipo/jig/issues/nuevo'), { base: '/equipo/jig', de: 'issue', n: '' })
   assert.deepEqual(contexto('/equipo/jig/cambio/12/archivos'), { base: '/equipo/jig', de: 'land', n: '12' })
   assert.equal(contexto('/ajustes/respuestas'), null)
-  assert.equal(contexto('/fragmentos/abc'), null)
 })

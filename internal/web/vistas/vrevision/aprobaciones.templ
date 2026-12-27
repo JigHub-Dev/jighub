@@ -1,9 +1,10 @@
 package vrevision
 
 import (
+	"context"
 	"strconv"
 
-	"jighub/internal/approvals"
+	"jighub/internal/textos"
 	"jighub/internal/web/ui"
 	"jighub/internal/web/vistas/vbase"
 	"jighub/internal/web/vistas/vcodigo"
@@ -14,11 +15,11 @@ templ ApprovalsPage(vm ApprovalsVM) {
 		<div class="pagina">
 			<header class="pagina-cab">
 				<div>
-					<h1>Aprobaciones</h1>
-					<p>Un land que toca una zona protegida no entra hasta que una persona lo aprueba, en principal o en otro tronco. Es la única aprobación previa que hay: el resto se revisa después de entrar.</p>
+					<h1>{ textos.BarraAprobaciones.T(ctx) }</h1>
+					<p>{ textos.RevisionAgentesAprobExplica.T(ctx) }</p>
 				</div>
 				if !vm.Outsider {
-					@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Historial completo", Icon: "history", Href: vm.Proj.Base() + "/aprobaciones/historial"})
+					@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: textos.RevisionAgentesAprobHistorialCompleto.T(ctx), Icon: "history", Href: vm.Proj.Base() + "/aprobaciones/historial"})
 				}
 			</header>
 			@LivePoller(vm.Proj.Base()+"/aprobaciones/vivo", "#aprobaciones-vivo", vm.Proj.Base()+"/eventos")
@@ -31,54 +32,54 @@ templ ApprovalsLive(vm ApprovalsVM) {
 	<div id="aprobaciones-vivo" class="vivo">
 		@StatusStatic(*vm.Proj, *vm.Status)
 		if vm.Outsider {
-			@ui.EmptyState("Las aprobaciones son de los miembros", "Quien no es miembro del proyecto no ve la cola de aprobaciones.", nil)
+			@ui.EmptyState(textos.RevisionAgentesAprobSoloMiembros.T(ctx), textos.RevisionAgentesAprobSoloMiembrosExplica.T(ctx), nil)
 		} else {
 			<p class="politica">
 				@ui.Icon("shield-check")
 				<span>
-					Las decide una <b>persona autenticada</b>{ puedesTxt(vm.CanApprove) }, aquí o por la API. Nadie decide un cambio que escribió, editó o unió, ni el de un agente suyo o que lanzó con su token. Quien lo escribió, o responde por el agente que lo escribió, sí puede retirarlo.
+					{ textos.RevisionAgentesAprobLasDecide.T(ctx) } <b>{ textos.RevisionAgentesAprobPersonaAutenticada.T(ctx) }</b>{ puedesTxt(ctx, vm.CanApprove) }{ textos.RevisionAgentesAprobNadieLoSuyo.T(ctx) }
 				</span>
 			</p>
 			switch vm.Result {
 				case "aprobada":
-					@ui.Flash("ok", "Aprobada: el cambio entró al tronco.")
+					@ui.Flash("ok", textos.RevisionAgentesAprobHechaAprobada.T(ctx))
 				case "rechazada":
 					if vbase.JigFolders(ctx) {
-						@ui.Flash("aviso", "Rechazada: el agente puede recuperar el cambio con jig reclaim.")
+						@ui.Flash("aviso", textos.RevisionAgentesAprobHechaRechazadaJig.T(ctx))
 					} else {
-						@ui.Flash("aviso", "Rechazada: el cambio no entró al tronco.")
+						@ui.Flash("aviso", textos.RevisionAgentesAprobHechaRechazada.T(ctx))
 					}
 				case "retirada":
-					@ui.Flash("ok", "Retirada: el cambio no entró al tronco.")
+					@ui.Flash("ok", textos.RevisionAgentesAprobHechaRetirada.T(ctx))
 				case "tarde":
-					@ui.Flash("aviso", "No se retiró: la decisión de otra persona se registró antes.")
+					@ui.Flash("aviso", textos.RevisionAgentesAprobTarde.T(ctx))
 				case "retirada-antes":
-					@ui.Flash("aviso", "La retiraron antes de tu decisión: no se aprobó ni entró al tronco.")
+					@ui.Flash("aviso", textos.RevisionAgentesAprobRetiradaAntes.T(ctx))
 				case "ya":
-					@ui.Flash("info", "Esa aprobación ya no estaba pendiente.")
+					@ui.Flash("info", textos.RevisionAgentesAprobYaNoPendiente.T(ctx))
 				case "motivo":
-					@ui.Flash("aviso", "Para rechazar hace falta un motivo.")
+					@ui.Flash("aviso", textos.RevisionAgentesAprobFaltaMotivo.T(ctx))
 			}
 			if vm.Incomplete {
-				@ui.Flash("aviso", "No se pudieron leer las aprobaciones de los troncos que no son principal. Recarga en un momento.")
+				@ui.Flash("aviso", textos.RevisionAgentesAprobIncompleta.T(ctx))
 			}
 			if len(vm.Pending) == 0 {
-				@ui.EmptyState("Nada espera tu aprobación", emptyApprovals(vbase.JigUnreachable(ctx)), nil)
+				@ui.EmptyState(textos.RevisionAgentesAprobNadaEspera.T(ctx), emptyApprovals(ctx, vbase.JigUnreachable(ctx)), nil)
 			} else {
-				<ul class="aprobaciones" role="list" aria-label="Pendientes">
+				<ul class="aprobaciones" role="list" aria-label={ textos.RevisionAgentesAprobPendientes.T(ctx) }>
 					for _, a := range vm.Pending {
 						<li class="aprobacion" id={ a.Key() }>
 							<header class="aprobacion-cab">
 								<b class="mono">{ a.ID }</b>
-								@ui.PillIcon("aviso", "clock", "pendiente")
+								@ui.PillIcon("aviso", "clock", textos.RevisionAgentesAprobPillPendiente.T(ctx))
 								if a.Trunk != "" {
-									<span class="mut">en <b class="mono">{ a.Trunk }</b></span>
+									<span class="mut">{ textos.RevisionAgentesAprobEn.T(ctx) } <b class="mono">{ a.Trunk }</b></span>
 								}
 								if a.Agent != "" {
 									@ui.Agent(a.Agent)
 								}
 								if a.Author != "" && a.Author != a.Agent {
-									<span class="mut">escrito por { ui.NombreVisible(a.Author) }</span>
+									<span class="mut">{ textos.RevisionAgentesAprobEscritoPor.T(ctx, ui.NombreVisible(a.Author)) }</span>
 								}
 								@ui.TimeEl(a.At)
 							</header>
@@ -89,29 +90,29 @@ templ ApprovalsLive(vm ApprovalsVM) {
 								<p>{ a.Motive }</p>
 							}
 							if len(a.ZoneNames) > 0 {
-								<p class="aprobacion-zonas">@ui.Icon("shield-check") <span class="mut">Zona:</span> <span class="mono">{ joinNames(a.ZoneNames, nil) }</span></p>
+								<p class="aprobacion-zonas">@ui.Icon("shield-check") <span class="mut">{ textos.RevisionAgentesAprobZonaDosPuntos.T(ctx) }</span> <span class="mono">{ joinNames(a.ZoneNames, nil) }</span></p>
 							}
-							for _, w := range a.Why() {
+							for _, w := range a.WhyIn(ctx) {
 								<p class="aprobacion-zonas">@ui.Icon("triangle-alert") <span>{ w }</span></p>
 							}
 							if len(a.Matched) > 0 {
-								<p class="mut panel-nota">Rutas que la dispararon:</p>
+								<p class="mut panel-nota">{ textos.RevisionAgentesAprobRutasDisparo.T(ctx) }</p>
 								<ul class="rutas" role="list">
 									for _, p := range a.Matched {
 										<li class="mono">{ p }</li>
 									}
 									if a.MoreMatched > 0 {
-										<li class="mut">… y { strconv.Itoa(a.MoreMatched) } más</li>
+										<li class="mut">{ textos.RevisionAgentesAprobYMas.T(ctx, strconv.Itoa(a.MoreMatched)) }</li>
 									}
 								</ul>
 							}
 							if a.FilesTotal > 0 {
-								<p class="mut panel-nota">{ vbase.Plural(a.FilesTotal, "archivo en el cambio", "archivos en el cambio") }{ secretos(a) }</p>
+								<p class="mut panel-nota">{ textos.RevisionAgentesAprobArchivosEnCambio.T(ctx, a.FilesTotal) }{ secretos(ctx, a) }</p>
 							}
 							if a.Proposal > 0 {
-								<p class="panel-nota">Es la unión de la propuesta #{ strconv.Itoa(a.Proposal) }. <a href={ templ.SafeURL(vm.Proj.Base() + "/propuestas/" + strconv.Itoa(a.Proposal) + "/archivos") }>Ver sus cambios antes de decidir</a></p>
+								<p class="panel-nota">{ textos.RevisionAgentesAprobUnionDe.T(ctx, strconv.Itoa(a.Proposal)) } <a href={ templ.SafeURL(vm.Proj.Base() + "/propuestas/" + strconv.Itoa(a.Proposal) + "/archivos") }>{ textos.RevisionAgentesAprobVerAntes.T(ctx) }</a></p>
 							} else if a.Visible {
-								<p class="panel-nota"><a href={ templ.SafeURL(HeldHref(vm.Proj.Base(), a.Trunk, a.ID)) }>Ver sus cambios antes de decidir<span class="sr"> ({ a.Key() })</span></a></p>
+								<p class="panel-nota"><a href={ templ.SafeURL(HeldHref(vm.Proj.Base(), a.Trunk, a.ID)) }>{ textos.RevisionAgentesAprobVerAntes.T(ctx) }<span class="sr"> ({ a.Key() })</span></a></p>
 							} else if !vm.Outsider {
 								<div class="nota-zona" role="note">
 									@ui.Icon("shield-check")
@@ -122,61 +123,61 @@ templ ApprovalsLive(vm ApprovalsVM) {
 							}
 							<footer class="aprobacion-pie">
 								if a.Withdraw {
-									@ui.PillIcon("neutro", "lock", "es en parte tuyo: no puedes aprobarla")
+									@ui.PillIcon("neutro", "lock", textos.RevisionAgentesAprobNoAprobarPropio.T(ctx))
 									<form method="post" action={ templ.SafeURL(vm.Proj.Base() + "/aprobaciones/" + a.ID + "/retirar") } hx-boost="false">
 										@approvalTrunk(a.Trunk)
-										@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Retirar esta versión", Icon: "x", Type: "submit", Small: true})
+										@ui.Button(ui.ButtonProps{Variant: "secundario", Label: textos.RevisionAgentesAprobRetirarVersion.T(ctx), Icon: "x", Type: "submit", Small: true})
 									</form>
-									<span class="mut">Retirarla no es una revisión: no entra al tronco y lo que subas después pide aprobación otra vez. Para que entre, { approvals.OwnChangeNext }.</span>
+									<span class="mut">{ textos.RevisionAgentesAprobRetirarExplica.T(ctx, textos.RevisionAgentesAprobSiguientePaso.T(ctx)) }</span>
 								} else if a.Mine {
-									@ui.PillIcon("neutro", "lock", "es en parte tuyo: no puedes decidirla")
-									<span class="mut">{ vbase.Capitalize(approvals.OwnChangeNext) }.</span>
+									@ui.PillIcon("neutro", "lock", textos.RevisionAgentesAprobNoDecidirPropio.T(ctx))
+									<span class="mut">{ vbase.Capitalize(textos.RevisionAgentesAprobSiguientePaso.T(ctx)) }.</span>
 								} else if vm.CanApprove {
 									<form method="post" action={ templ.SafeURL(vm.Proj.Base() + "/aprobaciones/" + a.ID + "/aprobar") } hx-boost="false">
 										@approvalTrunk(a.Trunk)
-										@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Aprobar", Icon: "check", Type: "submit", Small: true})
+										@ui.Button(ui.ButtonProps{Variant: "primario", Label: textos.ComunAprobar.T(ctx), Icon: "check", Type: "submit", Small: true})
 									</form>
 									<form class="rechazo" data-visto={ a.Key() } method="post" action={ templ.SafeURL(vm.Proj.Base() + "/aprobaciones/" + a.ID + "/rechazar") } hx-boost="false">
 										@approvalTrunk(a.Trunk)
-										<input class="entrada" type="text" name="motivo" placeholder="Motivo del rechazo" aria-label={ "Motivo del rechazo de " + a.Key() } required/>
-										@ui.Button(ui.ButtonProps{Variant: "peligro", Label: "Rechazar", Icon: "x", Type: "submit", Small: true})
+										<input class="entrada" type="text" name="motivo" placeholder={ textos.RevisionAgentesAprobMotivoRechazo.T(ctx) } aria-label={ textos.RevisionAgentesAprobMotivoRechazoDe.T(ctx, a.Key()) } required/>
+										@ui.Button(ui.ButtonProps{Variant: "peligro", Label: textos.ComunRechazar.T(ctx), Icon: "x", Type: "submit", Small: true})
 									</form>
-									<span class="mut">El motivo del rechazo queda en la historia del proyecto para siempre.</span>
+									<span class="mut">{ textos.RevisionAgentesAprobMotivoQueda.T(ctx) }</span>
 								} else {
-									<span class="mut">Necesita a alguien con permiso de aprobar.</span>
+									<span class="mut">{ textos.RevisionAgentesAprobFaltaPermiso.T(ctx) }</span>
 								}
 							</footer>
 						</li>
 					}
 				</ul>
-				<p class="mut panel-nota">Al decidir, jighub se lo dice a jig a tu nombre y lo deja en la auditoría.{ " " }
+				<p class="mut panel-nota">{ textos.RevisionAgentesAprobAlDecidir.T(ctx) }{ " " }
 					if vbase.JigFolders(ctx) {
-						Rechazar devuelve el cambio a quien lo hizo: un agente lo recupera con <code>jig reclaim</code>.
+						{ textos.RevisionAgentesAprobRechazarDevuelveJig.T(ctx) } <code>jig reclaim</code>.
 					} else {
-						Rechazar devuelve el cambio a quien lo hizo.
+						{ textos.RevisionAgentesAprobRechazarDevuelve.T(ctx) }
 					}
 				</p>
 			}
 			if len(vm.Decided) > 0 {
-				@ui.Panel(ui.PanelProps{Title: "Decididas"}) {
+				@ui.Panel(ui.PanelProps{Title: textos.RevisionAgentesAprobDecididas.T(ctx)}) {
 					<ul class="corridas" role="list">
 						for _, a := range vm.Decided {
 							<li id={ a.Key() }>
 								<b class="mono">{ a.ID }</b>
 								if a.Trunk != "" {
-									<span class="mut">en <span class="mono">{ a.Trunk }</span></span>
+									<span class="mut">{ textos.RevisionAgentesAprobEn.T(ctx) } <span class="mono">{ a.Trunk }</span></span>
 								}
 								if a.State == "approved" || a.State == "landed" {
-									@ui.PillIcon("ok", "check", a.StateTxt)
+									@ui.PillIcon("ok", "check", a.StateLabel(ctx))
 								} else {
-									@ui.PillIcon("peligro", "circle-x", a.StateTxt)
+									@ui.PillIcon("peligro", "circle-x", a.StateLabel(ctx))
 								}
 								<span class="reciente-motivo">{ a.Motive }</span>
 								if a.DecidedBy != "" {
-									<span class="mut">por { a.DecidedBy }</span>
+									<span class="mut">{ textos.RevisionAgentesAprobPor.T(ctx, a.DecidedBy) }</span>
 								}
 								if a.Reason != "" {
-									<span class="mut" title={ a.Reason }>«{ a.Reason }»</span>
+									<span class="mut" title={ a.Reason }>{ textos.RevisionAgentesAprobCita.T(ctx, a.Reason) }</span>
 								}
 								<span class="corrida-hora">@ui.TimeEl(a.DecidedAt)</span>
 							</li>
@@ -186,9 +187,9 @@ templ ApprovalsLive(vm ApprovalsVM) {
 			}
 			@approvalPolicy(vm)
 			<dl class="vivo-datos">
-				<div><dt>Aprobadas</dt><dd>{ strconv.Itoa(vm.Counts.Approved) }</dd></div>
-				<div><dt>Rechazadas</dt><dd>{ strconv.Itoa(vm.Counts.Blocked) }</dd></div>
-				<div><dt>Pendientes</dt><dd>{ strconv.Itoa(vm.Counts.Pending) }</dd></div>
+				<div><dt>{ textos.RevisionAgentesAprobAprobadas.T(ctx) }</dt><dd>{ strconv.Itoa(vm.Counts.Approved) }</dd></div>
+				<div><dt>{ textos.RevisionAgentesAprobRechazadas.T(ctx) }</dt><dd>{ strconv.Itoa(vm.Counts.Blocked) }</dd></div>
+				<div><dt>{ textos.RevisionAgentesAprobPendientes.T(ctx) }</dt><dd>{ strconv.Itoa(vm.Counts.Pending) }</dd></div>
 			</dl>
 		}
 	</div>
@@ -196,8 +197,8 @@ templ ApprovalsLive(vm ApprovalsVM) {
 
 // heldBlind avisa de que no se puede ver lo que se decide, y qué hacer.
 templ heldBlind(id string) {
-	El contenido de este cambio no se puede ver desde jighub: el jig de este servidor no lo da, y aprobar sería a ciegas. Para verlo,
-	recházalo y pide a quien lo escribió que lo recupere con <code>jig reclaim { id }</code> y lo suba como propuesta.
+	{ textos.RevisionAgentesAprobCiegas.T(ctx) }
+	{ textos.RevisionAgentesAprobCiegasRecuperar.T(ctx) } <code>jig reclaim { id }</code> { textos.RevisionAgentesAprobCiegasSubir.T(ctx) }
 }
 
 // approvalTrunk dice en el formulario de qué tronco es la aprobación; sin él es de principal.
@@ -207,15 +208,15 @@ templ approvalTrunk(trunk string) {
 	}
 }
 
-func puedesTxt(can bool) string {
+func puedesTxt(ctx context.Context, can bool) string {
 	if can {
-		return " (tú puedes)"
+		return textos.RevisionAgentesAprobTuPuedes.T(ctx)
 	}
-	return " (tu rol no lo permite)"
+	return textos.RevisionAgentesAprobTuRolNo.T(ctx)
 }
 
 // secretos avisa de archivos que parecen secretos dentro de un cambio retenido.
-func secretos(a ApprovalRow) string {
+func secretos(ctx context.Context, a ApprovalRow) string {
 	n := 0
 	for _, p := range a.Paths {
 		if p.SecretLike {
@@ -225,36 +226,36 @@ func secretos(a ApprovalRow) string {
 	if n == 0 {
 		return ""
 	}
-	return ", " + vbase.Plural(n, "parece un secreto", "parecen secretos")
+	return ", " + textos.RevisionAgentesAprobParecenSecretos.T(ctx, n)
 }
 
 // approvalPolicy enseña qué zonas protege el proyecto (jig.toml de la punta).
 templ approvalPolicy(vm ApprovalsVM) {
 	if vm.Policy != nil {
-		@ui.Panel(ui.PanelProps{Title: "Política de aprobación"}) {
+		@ui.Panel(ui.PanelProps{Title: textos.RevisionAgentesAprobPolitica.T(ctx)}) {
 			if !vm.Policy.Enabled || (len(vm.Policy.Zones) == 0 && len(vm.Policy.SensitiveCommands) == 0) {
-				<p class="mut">Este proyecto no protege ninguna zona: todo entra sin aprobación previa. Se define en <code>[approval]</code> del <code>jig.toml</code>.</p>
+				<p class="mut">{ textos.RevisionAgentesAprobSinZonas.T(ctx) } <code>[approval]</code> { textos.RevisionAgentesAprobSinZonasDel.T(ctx) } <code>jig.toml</code>.</p>
 			} else {
 				<ul class="corridas" role="list">
 					for _, z := range vm.Policy.Zones {
 						<li>@ui.Icon("shield-check") <b>{ z.Name }</b> <span class="mono reciente-motivo">{ joinNames(z.Paths, nil) }</span></li>
 					}
 					if len(vm.Policy.SensitiveCommands) > 0 {
-						<li>@ui.Icon("triangle-alert") <b>Comandos sensibles</b> <span class="mono reciente-motivo">{ joinNames(vm.Policy.SensitiveCommands, nil) }</span></li>
+						<li>@ui.Icon("triangle-alert") <b>{ textos.RevisionAgentesAprobComandosSensibles.T(ctx) }</b> <span class="mono reciente-motivo">{ joinNames(vm.Policy.SensitiveCommands, nil) }</span></li>
 					}
 				</ul>
 			}
-			<p class="mut panel-nota">Leída del <code>{ vm.Policy.Source.File }</code> de <span class="mono">{ "@" + strconv.FormatUint(vm.Policy.Source.Tx, 10) }</span>.</p>
+			<p class="mut panel-nota">{ textos.RevisionAgentesAprobLeidaDel.T(ctx) } <code>{ vm.Policy.Source.File }</code> { textos.RevisionAgentesAprobLeidaDe.T(ctx) } <span class="mono">{ "@" + strconv.FormatUint(vm.Policy.Source.Tx, 10) }</span>.</p>
 		}
 	}
 }
 
 // emptyApprovals no nombra órdenes de jig mientras no se pueda conectar una máquina.
-func emptyApprovals(unreachable bool) string {
+func emptyApprovals(ctx context.Context, unreachable bool) string {
 	if unreachable {
-		return "Cuando un cambio toque una zona protegida, aparece aquí con la zona, las rutas y el motivo, y te avisamos."
+		return textos.RevisionAgentesAprobVacioSinJig.T(ctx)
 	}
-	return "Cuando un agente haga «jig land» sobre una zona protegida, aparece aquí con la zona, las rutas y el motivo, y te avisamos."
+	return textos.RevisionAgentesAprobVacioConJig.T(ctx)
 }
 
 // heldPage son los cambios de una retención, para decidirla sabiendo qué entra.
@@ -264,29 +265,29 @@ templ HeldPage(vm HeldVM) {
 			<header class="pagina-cab">
 				<div>
 					<h1>
-						Cambios de <span class="mono">{ vm.ID }</span>
+						{ textos.RevisionAgentesAprobCambiosDe.T(ctx) } <span class="mono">{ vm.ID }</span>
 						if vm.Trunk != "" {
-							en <span class="mono">{ vm.Trunk }</span>
+							{ textos.RevisionAgentesAprobEn.T(ctx) } <span class="mono">{ vm.Trunk }</span>
 						}
 					</h1>
-					<p>Retenido por una zona protegida: estos cambios no están en el tronco. Se comparan con la base con la que se hicieron.</p>
+					<p>{ textos.RevisionAgentesAprobRetenidoExplica.T(ctx) }</p>
 				</div>
-				@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Volver a Aprobaciones", Href: vm.Proj.Base() + "/aprobaciones"})
+				@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: textos.RevisionAgentesAprobVolver.T(ctx), Href: vm.Proj.Base() + "/aprobaciones"})
 			</header>
 			if vm.Motive != "" {
 				<p class="aprob-motivo">{ vm.Motive }</p>
 			}
 			<dl class="aprob-datos">
 				if vm.Agent != "" {
-					<dt>Agente</dt>
+					<dt>{ textos.ComunAgente.T(ctx) }</dt>
 					<dd>{ vm.Agent }</dd>
 				}
 				if vm.Task != "" {
-					<dt>Tarea</dt>
+					<dt>{ textos.ComunTarea.T(ctx) }</dt>
 					<dd>{ vm.Task }</dd>
 				}
 				for _, w := range vm.Why {
-					<dt>Retenida por</dt>
+					<dt>{ textos.RevisionAgentesAprobRetenidaPor.T(ctx) }</dt>
 					<dd>{ w }</dd>
 				}
 			</dl>
@@ -298,12 +299,12 @@ templ HeldPage(vm HeldVM) {
 					</span>
 				</div>
 			} else if len(vm.Files) == 0 {
-				@ui.EmptyState("Sin archivos", "jig no da ningún archivo para esta retención.", nil)
+				@ui.EmptyState(textos.RevisionAgentesAprobSinArchivos.T(ctx), textos.RevisionAgentesAprobSinArchivosExplica.T(ctx), nil)
 			} else {
 				<p class="mut">
-					{ vbase.Plural(len(vm.Files), "archivo", "archivos") }, <span class="mono">+{ strconv.Itoa(vm.Added) } −{ strconv.Itoa(vm.Removed) }</span>
+					{ textos.RevisionAgentesAprobArchivos.T(ctx, len(vm.Files)) }, <span class="mono">+{ strconv.Itoa(vm.Added) } −{ strconv.Itoa(vm.Removed) }</span>
 					if vm.One != "" {
-						. Solo se ve <span class="mono">{ vm.One }</span>: <a href={ templ.SafeURL(HeldHref(vm.Proj.Base(), vm.Trunk, vm.ID)) }>ver todos</a>
+						{ textos.RevisionAgentesAprobSoloSeVe.T(ctx) } <span class="mono">{ vm.One }</span>: <a href={ templ.SafeURL(HeldHref(vm.Proj.Base(), vm.Trunk, vm.ID)) }>{ textos.RevisionAgentesAprobVerTodos.T(ctx) }</a>
 					}
 				</p>
 				for _, f := range vm.Files {
@@ -311,12 +312,12 @@ templ HeldPage(vm HeldVM) {
 						<header class="caja-cab">
 							<h2 class="mono aprob-ruta">{ f.Path }</h2>
 							<span class="mut">
-								{ vcodigo.OpText(f.Op) }
+								{ vcodigo.OpLabel(ctx, f.Op) }
 								if f.OldPath != "" {
-									, antes <span class="mono">{ f.OldPath }</span>
+									{ textos.RevisionAgentesAprobAntes.T(ctx) } <span class="mono">{ f.OldPath }</span>
 								}
 								if f.Similarity > 0 && f.Similarity < 100 {
-									, { strconv.Itoa(f.Similarity) } % en común
+									{ textos.RevisionAgentesAprobEnComun.T(ctx, strconv.Itoa(f.Similarity)) }
 								}
 								if !f.Uncounted {
 									<span class="mono">+{ strconv.Itoa(f.Added) } −{ strconv.Itoa(f.Removed) }</span>
@@ -325,16 +326,16 @@ templ HeldPage(vm HeldVM) {
 						</header>
 						<div class="caja-cuerpo">
 							if len(f.Lines) > 0 {
-								@vbase.DiffView(f.Lines, "Cambios en "+f.Path)
+								@vbase.DiffView(f.Lines, textos.RevisionAgentesAprobCambiosEn.T(ctx, f.Path))
 							}
 							if f.Cut > 0 {
-								<p class="mut">{ vbase.Plural(f.Cut, "línea más que no se pinta", "líneas más que no se pintan") }.</p>
+								<p class="mut">{ textos.RevisionAgentesAprobLineasSinPintar.T(ctx, f.Cut) }.</p>
 							}
 							if f.Note != "" {
 								<p class="mut">{ f.Note }</p>
 							}
 							if f.Alone != "" {
-								<p><a href={ templ.SafeURL(f.Alone) }>Ver este archivo aparte</a>, que aquí no cabe.</p>
+								<p><a href={ templ.SafeURL(f.Alone) }>{ textos.RevisionAgentesAprobVerAparte.T(ctx) }</a>{ textos.RevisionAgentesAprobNoCabe.T(ctx) }</p>
 							}
 						</div>
 					</section>

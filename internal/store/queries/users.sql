@@ -84,3 +84,6 @@ INSERT INTO auth_ceremonies (id, kind, user_id, data, expires_at) VALUES ($1, $2
 
 -- name: FirstOwner :one
 SELECT u.* FROM users u ORDER BY u.created_at LIMIT 1;
+
+-- name: SetUserLanguage :exec
+UPDATE users SET language = $2 WHERE id = $1;

@@ -28,7 +28,7 @@ func Since(ctx context.Context, jd JD, props *proposals.Service, p store.Project
 		case c.Missing != "":
 			f.Unread = c.Missing
 		case c.Unread:
-			f.Unread = whyUnread + " o pasa de los topes (60 archivos, 8 MB, 1 MB cada uno)"
+			f.Unread = whyUnread + " o pasa de los topes (60 archivos, 8 MB, 1 MB cada uno)" // idioma: no
 		}
 		files[i] = f
 	}

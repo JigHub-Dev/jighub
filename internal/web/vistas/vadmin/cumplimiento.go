@@ -1,7 +1,9 @@
 package vadmin
 
 import (
+	"context"
 	"jighub/internal/accounts"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 	"strconv"
 	"strings"
@@ -13,33 +15,33 @@ type OrgComplianceVM struct {
 	Summary accounts.ComplianceSummary
 }
 
-func complianceReason(a accounts.ComplianceAgent) string {
+func complianceReason(ctx context.Context, a accounts.ComplianceAgent) string {
 	switch a.Reason {
 	case accounts.AgentResponsibleDisabled:
-		return "Su responsable, @" + a.Responsible + ", está desactivado."
+		return textos.OrgCResponsableApagado.T(ctx, a.Responsible)
 	case accounts.AgentResponsibleOutside:
-		return "Su responsable, @" + a.Responsible + ", ya no es de la organización."
+		return textos.OrgCResponsableFuera.T(ctx, a.Responsible)
 	}
-	return "No tiene responsable."
+	return textos.OrgCSinResponsable.T(ctx)
 }
 
-func complianceAccessTitle(x accounts.ComplianceAccess) string {
+func complianceAccessTitle(ctx context.Context, x accounts.ComplianceAccess) string {
 	switch {
 	case x.Kind == accounts.ComplianceAccessApp:
-		return "Aplicación " + x.Name
+		return textos.OrgCAplicacionX.T(ctx, x.Name)
 	case x.Name != "":
-		return "@" + x.Account + ", token «" + x.Name + "»"
+		return textos.OrgCCuentaTokenX.T(ctx, x.Account, x.Name)
 	}
 	return "@" + x.Account
 }
 
-func complianceAccessDetail(x accounts.ComplianceAccess) string {
+func complianceAccessDetail(ctx context.Context, x accounts.ComplianceAccess) string {
 	var what []string
 	if x.Name == "" && x.Tokens > 0 {
 		what = append(what, "tokens: "+strconv.Itoa(x.Tokens))
 	}
 	if x.Name == "" && x.Apps > 0 {
-		what = append(what, "aplicaciones: "+strconv.Itoa(x.Apps))
+		what = append(what, textos.OrgCNAplicaciones.T(ctx, x.Apps))
 	}
 	what = append(what, strings.Join(x.Permissions, ", "))
 	return strings.Join(what, " · ")

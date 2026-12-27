@@ -1,6 +1,9 @@
 package vcodigo
 
-import "jighub/internal/web/ui"
+import (
+	"jighub/internal/textos"
+	"jighub/internal/web/ui"
+)
 
 // relReady es la lista de antes de publicar; en una publicada, que su hito sigue abierto y lo que hace falta para mantenerla.
 templ relReady(vm RelVM) {
@@ -23,7 +26,7 @@ templ relReady(vm RelVM) {
 	}
 	if m := vm.Ready.Milestone; m != nil && m.State == "open" {
 		<p class="rel-suma">
-			<a href={ templ.SafeURL(vm.Proj.Base() + "/hitos/" + m.ID.String()) }>Ver el hito { m.Title }</a>
+			<a href={ templ.SafeURL(vm.Proj.Base() + "/hitos/" + m.ID.String()) }>{ textos.EntregaDSeeMilestone.T(ctx, m.Title) }</a>
 		</p>
 	}
 }
@@ -31,13 +34,13 @@ templ relReady(vm RelVM) {
 // relCloseMilestone es la casilla del formulario de publicar. Viene marcada si al hito no le queda nada abierto.
 templ relCloseMilestone(vm RelVM) {
 	if m := vm.Ready.Milestone; m != nil && m.State == "open" {
-		<label class="prop-borrar"><input type="checkbox" name="cerrar_hito" value="1" checked?={ m.Open == 0 && m.OpenProposals == 0 }/> <span>Cerrar el hito «{ m.Title }» al publicar</span></label>
+		<label class="prop-borrar"><input type="checkbox" name="cerrar_hito" value="1" checked?={ m.Open == 0 && m.OpenProposals == 0 }/> <span>{ textos.EntregaDCloseMilestone.T(ctx, m.Title) }</span></label>
 	}
 }
 
 // relScheduleCloseMilestone es la misma casilla en el formulario de programar: ya programada, dice lo que se pidió.
 templ relScheduleCloseMilestone(vm RelVM) {
 	if m := vm.Ready.Milestone; m != nil && m.State == "open" {
-		<label class="prop-borrar"><input type="checkbox" name="cerrar_hito" value="1" checked?={ vm.R.CloseMilestone || vm.R.PublishAt.IsZero() && m.Open == 0 && m.OpenProposals == 0 }/> <span>Cerrar el hito «{ m.Title }» al publicar</span></label>
+		<label class="prop-borrar"><input type="checkbox" name="cerrar_hito" value="1" checked?={ vm.R.CloseMilestone || vm.R.PublishAt.IsZero() && m.Open == 0 && m.OpenProposals == 0 }/> <span>{ textos.EntregaDCloseMilestone.T(ctx, m.Title) }</span></label>
 	}
 }

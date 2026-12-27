@@ -79,7 +79,7 @@ GROUP BY h.author_id`
 
 // PublicAgents lista los agentes públicos con trabajo verificado, en orden. text filtra por nombre o biografía.
 func (s *Service) PublicAgents(ctx context.Context, text string) ([]PublicAgent, error) {
-	ctx = rls.Maintenance(ctx, "directorio de agentes: solo agentes y proyectos públicos")
+	ctx = rls.Maintenance(ctx, "directorio de agentes: solo agentes y proyectos públicos") // idioma: no
 	rows, err := s.pool.Query(ctx, publicAgentsSQL, likeEscape(strings.ToLower(strings.TrimSpace(text))))
 	if err != nil {
 		return nil, err

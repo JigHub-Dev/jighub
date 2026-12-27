@@ -2,8 +2,10 @@ package web
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 
@@ -11,7 +13,9 @@ import (
 	"jighub/internal/audit"
 	"jighub/internal/authz"
 	"jighub/internal/community"
+	"jighub/internal/idioma"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/ui"
 	"jighub/internal/web/vistas/vbase"
 	"jighub/internal/web/vistas/vcomunidad"
@@ -45,8 +49,6 @@ func (s *Server) registerComunidad(g, p *http.ServeMux) {
 	s.registerSecciones(p)
 
 	// Actividad de lo que sigues y observas
-	g.HandleFunc("GET /actividad", s.needUser(s.activity))
-	g.HandleFunc("GET /actividad/para-ti", s.needUser(s.forYouPage)) // para_ti.go
 	s.registerPatrocinio(g)
 	g.HandleFunc("GET /insignias", s.logrosAyuda)
 
@@ -76,6 +78,7 @@ func (s *Server) registerComunidad(g, p *http.ServeMux) {
 	g.HandleFunc("POST /u/{handle}/presentacion", s.needUser(s.presentationPerson(true)))
 	g.HandleFunc("GET /orgs/{org}/presentacion", s.needUser(s.presentationOrg(false)))
 	g.HandleFunc("POST /orgs/{org}/presentacion", s.needUser(s.presentationOrg(true)))
+	g.HandleFunc("GET /orgs/{org}/visibilidad", s.needUser(s.orgVisibilityPage)) // organizaciones_privadas.go
 	g.HandleFunc("POST /orgs/{org}/visibilidad", s.needUser(s.orgVisibilityPost))
 	g.HandleFunc("GET /orgs/{org}/resumen", s.visitorTurn(http.HandlerFunc(s.orgPeriodPage))) // resumen_org.go
 	g.HandleFunc("GET /orgs/{org}/comunidad", s.needUser(s.orgHealthPage))                    // salud_org.go
@@ -150,9 +153,51 @@ func local(v, fallback string) string {
 // comErr deja pasar el mensaje de un error de comunidad; el resto se queda como fallo nuestro.
 func comErr(err error) error {
 	if err != nil && community.IsUser(err) && accounts.KindOf(err) == 0 { // un cupo gastado conserva su clase: es un 429
+		var say interface{ Mensaje(context.Context) string }
+		if errors.As(err, &say) {
+			return comSayErr{errString(err.Error()), say.Mensaje}
+		}
+		var con interface{ Texto() idioma.Texto }
+		if errors.As(err, &con) {
+			return comTextErr{errString(err.Error()), con.Texto()}
+		}
 		return errString(err.Error())
 	}
 	return err
+}
+
+// comTextErr es un errString que además lleva su texto en los dos idiomas (idioma.Mensaje lo encuentra).
+type comTextErr struct {
+	msg errString
+	t   idioma.Texto
+}
+
+func (e comTextErr) Error() string       { return string(e.msg) }
+func (e comTextErr) Texto() idioma.Texto { return e.t }
+
+func (e comTextErr) As(target any) bool {
+	p, ok := target.(*errString)
+	if ok {
+		*p = e.msg
+	}
+	return ok
+}
+
+// comSayErr es como comTextErr, para los errores que arman su frase en el idioma de quien la pide.
+type comSayErr struct {
+	msg errString
+	say func(context.Context) string
+}
+
+func (e comSayErr) Error() string                      { return string(e.msg) }
+func (e comSayErr) Mensaje(ctx context.Context) string { return e.say(ctx) }
+
+func (e comSayErr) As(target any) bool {
+	p, ok := target.(*errString)
+	if ok {
+		*p = e.msg
+	}
+	return ok
 }
 
 func (s *Server) userByHandle(ctx context.Context, h string) (store.User, error) {
@@ -161,34 +206,42 @@ func (s *Server) userByHandle(ctx context.Context, h string) (store.User, error)
 
 // ---------- portadas resumidas ----------
 
-func cardVM(c community.Card) vbase.CardVM {
+func cardVMIn(ctx context.Context, c community.Card) vbase.CardVM {
 	v := vbase.CardVM{
 		Href: c.Base(), Title: ui.FullName(c.OrgSlug, c.Project.Slug), Description: c.Project.Description, Topics: c.Project.Topics,
 		Stars: c.Stars, Forks: c.Forks, Watchers: c.Watchers, Agents: c.Agents24h, Lands: max(c.Lands-c.Reverts, 0), Fork: c.Project.OriginProjectID != nil,
 	}
 	switch {
 	case c.LastRunOK != nil && *c.LastRunOK && c.LastOKAt != nil && c.SinCubrir:
-		v.Green, v.GreenKind = "lo último sin probar · último verde "+ui.Rel(*c.LastOKAt), "neutro"
+		v.Green, v.GreenKind = textos.ComunidadGenteVerdeSinCubrir.T(ctx, vbase.RelIn(ctx, *c.LastOKAt)), "neutro"
 	case c.LastRunOK != nil && *c.LastRunOK && c.LastOKAt != nil:
-		v.Green, v.GreenKind = "verde "+ui.Rel(*c.LastOKAt), "ok"
+		v.Green, v.GreenKind = textos.ComunidadGenteVerde.T(ctx, vbase.RelIn(ctx, *c.LastOKAt)), "ok"
 	case c.LastRunOK != nil && !*c.LastRunOK:
-		v.Green, v.GreenKind = "en rojo", "peligro"
+		v.Green, v.GreenKind = textos.ComunidadGenteEnRojo.T(ctx), "peligro"
 		if c.LastOKAt != nil {
-			v.Green = "en rojo · último verde " + ui.Rel(*c.LastOKAt)
+			v.Green = textos.ComunidadGenteEnRojoUltimo.T(ctx, vbase.RelIn(ctx, *c.LastOKAt))
 		}
 	default:
-		v.Green, v.GreenKind = "Sin pruebas todavía", "neutro"
+		v.Green, v.GreenKind = textos.ComunidadGenteSinPruebas.T(ctx), "neutro"
 	}
 	if c.Project.Visibility != authz.VisPublic {
-		v.Private, v.Jig = authz.VisibilityLabel(c.Project.Visibility), c.Project.JigdProject
+		v.Private, v.Jig = textos.ComunPrivado.T(ctx), c.Project.JigdProject
+		if c.Project.Visibility == authz.VisInternal {
+			v.Private = textos.ComunidadGenteVisInterno.T(ctx)
+		}
 	}
 	return v
 }
 
+// cardVMs es cardVMsIn en español.
 func cardVMs(cs []community.Card) []vbase.CardVM {
+	return cardVMsIn(idioma.ConPeticion(context.Background(), idioma.ES), cs)
+}
+
+func cardVMsIn(ctx context.Context, cs []community.Card) []vbase.CardVM {
 	out := make([]vbase.CardVM, len(cs))
 	for i, c := range cs {
-		out[i] = cardVM(c)
+		out[i] = cardVMIn(ctx, c)
 	}
 	return out
 }
@@ -228,29 +281,29 @@ func (s *Server) socialFor(ctx context.Context, ref vbase.ProjectRef, u *store.U
 		}
 	}
 	v.Set = s.communitySetOf(ctx, ref, u)
-	v.Files = cfileVMs(ref, v.Set)
+	v.Files = cfileVMsIn(ctx, ref, v.Set)
 	_, v.Citation = v.Set.Root[community.CitationFile]
 	if g, err := s.com.GreenOf(ctx, p.ID); err == nil {
 		// Sin jig no se sabe qué cubre el @verde: vale lo último que se observó.
 		st, _ := s.loadStatus(ctx, p)
 		switch {
 		case g.Known && g.OK:
-			v.GreenText, v.GreenKind = "Verde "+ui.Rel(g.At), "ok"
+			v.GreenText, v.GreenKind = textos.ComunidadGenteVerdeMay.T(ctx, vbase.RelIn(ctx, g.At)), "ok"
 		case g.Known && !redNow(g, st.Green):
-			v.GreenText, v.GreenKind = "Verde", "ok"
+			v.GreenText, v.GreenKind = textos.ComunidadGenteVerdeSolo.T(ctx), "ok"
 			if g.HasOK {
-				v.GreenText += " " + ui.Rel(g.LastOKAt)
+				v.GreenText = textos.ComunidadGenteVerdeMay.T(ctx, vbase.RelIn(ctx, g.LastOKAt))
 			}
 		case g.Known:
-			v.GreenText, v.GreenKind = "En rojo", "peligro"
+			v.GreenText, v.GreenKind = textos.ComunidadGenteEnRojoMay.T(ctx), "peligro"
 			if g.HasOK {
-				v.GreenText += " · último verde " + ui.Rel(g.LastOKAt)
+				v.GreenText += textos.ComunidadGenteUltimoVerde.T(ctx, vbase.RelIn(ctx, g.LastOKAt))
 			}
 		}
 		if v.GreenKind == "ok" && st.PendienteSinRunner() {
-			v.GreenText, v.GreenKind = "Sin probar, no hay ningún runner conectado", "neutro"
+			v.GreenText, v.GreenKind = textos.ComunidadGenteSinRunner.T(ctx), "neutro"
 			if st.SinConexion {
-				v.GreenText = "Sin probar: aquí todavía no se pueden conectar máquinas de pruebas"
+				v.GreenText = textos.ComunidadGenteSinConexionPruebas.T(ctx)
 			}
 		}
 	}
@@ -329,13 +382,13 @@ func (s *Server) watchPost(w http.ResponseWriter, r *http.Request, ref vbase.Pro
 	msg := ""
 	switch level {
 	case community.WatchAll:
-		msg = "Observas todo: además de lo importante, recibes un resumen por tarea de lo que hacen los agentes."
+		msg = textos.ComunidadGenteObservaTodo.T(r.Context())
 	case community.WatchExceptions:
-		msg = "Observas solo lo importante: menciones, incidentes, reversiones y aprobaciones."
+		msg = textos.ComunidadGenteObservaImportante.T(r.Context())
 	case community.WatchNone:
-		msg = "No recibirás avisos de este proyecto, salvo que te mencionen."
+		msg = textos.ComunidadGenteObservaNada.T(r.Context())
 	default:
-		msg = "Dejaste de observar este proyecto."
+		msg = textos.ComunidadGenteObservaDejaste.T(r.Context())
 	}
 	s.finish(w, r, local(r.PostFormValue("volver"), ref.Base()), comErr(err), msg)
 }
@@ -343,13 +396,16 @@ func (s *Server) watchPost(w http.ResponseWriter, r *http.Request, ref vbase.Pro
 // ---------- presentación del proyecto (descripción, temas, Explorar) ----------
 
 func (s *Server) presentationForm(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
-	base, _, ok := s.settingsBase(w, r, ref, u, "presentacion", "Presentación")
+	base, _, ok := s.settingsBase(w, r, ref, u, "presentacion", textos.ComunidadGenteProyectoPresentacion.T(r.Context()))
 	if !ok {
 		return
 	}
 	vm := vbase.PresentationVM{ProjectSettingsVM: base, Topics: strings.Join(ref.Project.Topics, ", ")}
 	vm.Notice = s.projectNoticeForm(r.Context(), ref)
 	var err error
+	if vm.ShareFrom, vm.ShareSrc, vm.ShareToggle, err = s.shareState(r.Context(), ref); err != nil {
+		s.logErr(r, err) // sin ella los ajustes salen como siempre
+	}
 	if vm.CoverSrc, vm.CoverFrom, vm.CoverUploaded, err = s.coverState(r.Context(), ref); err != nil {
 		s.coverFail(w, r, err)
 		return
@@ -365,16 +421,21 @@ func (s *Server) presentationSave(w http.ResponseWriter, r *http.Request, ref vb
 	ctx := r.Context()
 	to := ref.Base() + "/ajustes/presentacion"
 	if !s.authz.Can(ctx, c.Actor, authz.ProjectSettings, authz.ProjectRes(ref.Project)) || !c.Actor.IsHuman() {
-		s.fail(w, r, http.StatusForbidden, "Eso lo hace una persona que mantiene el proyecto", "Los agentes no cambian la presentación pública.")
+		s.fail(w, r, http.StatusForbidden, textos.ComunidadGentePresentacionSoloPersona.T(ctx), textos.ComunidadGentePresentacionNoAgentes.T(ctx))
 		return
 	}
 	topics, err := community.NormalizeTopics(r.PostFormValue("temas"))
 	if err != nil {
-		s.finish(w, r, to, errString("Los temas van separados por comas: de 2 a 30 letras minúsculas sin acentos, números o guiones, hasta 12."), "")
+		s.finish(w, r, to, errString(textos.ComunidadGenteTemasMal.T(ctx)), "")
 		return
 	}
 	home, desc := formVal(r, "web"), formVal(r, "descripcion")
 	if fault := community.PresentationFault(desc, home); fault != "" {
+		if utf8.RuneCountInString(desc) > community.PresentationDescMax {
+			fault = textos.ComunidadGenteDescLarga.T(ctx)
+		} else {
+			fault = textos.ComunidadGenteWebMal.T(ctx)
+		}
 		s.finish(w, r, to, errString(fault), "")
 		return
 	}
@@ -384,5 +445,5 @@ func (s *Server) presentationSave(w http.ResponseWriter, r *http.Request, ref vb
 	if err == nil {
 		s.audit.Log(ctx, audit.Event{OrgID: &ref.Org.ID, Action: "project.presentation", ResourceKind: "project", ResourceID: ref.Project.ID.String(), IP: clientIP(r)}.By(c.Actor))
 	}
-	s.finish(w, r, to, err, "Presentación guardada.")
+	s.finish(w, r, to, err, textos.ComunidadGentePresentacionGuardada.T(ctx))
 }

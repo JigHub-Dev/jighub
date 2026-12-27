@@ -7,6 +7,7 @@ import (
 
 	"jighub/internal/proposals"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/tope"
 	"jighub/internal/web/vistas/vbase"
 )
@@ -33,12 +34,12 @@ func (s *Server) propPatch(w http.ResponseWriter, r *http.Request, ref vbase.Pro
 	defer release()
 	cs, err := s.props.Changes(ctx, pr, 0)
 	if err != nil {
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer los cambios de la propuesta", err.Error())
+		s.fail(w, r, http.StatusInternalServerError, textos.RevisionPropuestasNoLeimosLosCambios.T(ctx), proposals.Mensaje(ctx, err))
 		return
 	}
 	body, err := proposals.Patch(cs)
 	if err != nil { // solo pasa si se borró la copia
-		s.fail(w, r, http.StatusGone, "Esta propuesta ya no se puede descargar", err.Error())
+		s.fail(w, r, http.StatusGone, textos.RevisionPropuestasYaNoSePuedeDescargar.T(ctx), proposals.Mensaje(ctx, err))
 		return
 	}
 	if ext == "patch" {

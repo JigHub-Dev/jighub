@@ -11,7 +11,7 @@ import (
 	"jighub/internal/store"
 )
 
-// Avisos a quien sigue un sujeto (subscriptions.go). Van a «Para mirar» y a /avisos y salen por correo y al teléfono como los
+// Avisos a quien sigue un sujeto (subscriptions.go). Van a «Avisos» y a /avisos y salen por correo y al teléfono como los
 // demás de la conversación; al enviar se comprueba que la persona lo siga todavía.
 
 // Tipos de aviso a quien sigue.

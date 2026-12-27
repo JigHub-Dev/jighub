@@ -3,7 +3,6 @@ package community
 import (
 	"context"
 	"errors"
-	"fmt"
 	"slices"
 	"strconv"
 	"strings"
@@ -12,22 +11,23 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
-	"jighub/internal/authz"
 
+	"jighub/internal/authz"
 	"jighub/internal/campoerr"
 	"jighub/internal/papelera"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // Discusiones avanzadas: votos a favor, encuestas, convertir en issue y categorías editables (docs/COMUNIDAD-WEB.md).
 // Como el resto de la capa, aquí solo va lo propio de la comunidad; los permisos de lectura y de moderación los decide la web.
 
 var (
-	ErrAgentVote   = userError("los agentes no votan: vota la persona que los dirige")
-	ErrVoteLocked  = userError("esta discusión está bloqueada: ya no admite votos")
-	ErrPollClosed  = userError("la encuesta está cerrada: ya no admite cambios")
-	ErrNotAPoll    = userError("esta discusión no es una encuesta")
-	ErrNotInThread = userError("ese comentario no es de esta discusión")
+	ErrAgentVote   = userError{textos.ComunidadDominioAgentesNoVotan}
+	ErrVoteLocked  = userError{textos.ComunidadDominioVotoBloqueada}
+	ErrPollClosed  = userError{textos.ComunidadDominioEncuestaCerrada}
+	ErrNotAPoll    = userError{textos.ComunidadDominioNoEsEncuesta}
+	ErrNotInThread = userError{textos.ComunidadDominioComentarioAjeno}
 )
 
 // ---------- votos a favor ----------
@@ -134,11 +134,11 @@ func CleanPollOptions(raw []string) ([]string, error) {
 			continue
 		}
 		if utf8.RuneCountInString(l) > MaxPollLabel {
-			return nil, campoerr.Con(userError(fmt.Sprintf("cada opción admite hasta %d caracteres", MaxPollLabel)), campoerr.Dato{Field: "poll_options", Expected: "caracteres por opción", Max: MaxPollLabel})
+			return nil, campoerr.Con(userData(func(ctx context.Context) string { return textos.ComunidadDominioOpcionLarga.T(ctx, MaxPollLabel) }), campoerr.Dato{Field: "poll_options", Expected: "caracteres por opción", Max: MaxPollLabel}) // idioma: no
 		}
 		k := strings.ToLower(l)
 		if seen[k] {
-			return nil, campoerr.Con(userError("hay dos opciones iguales: cada una se escribe una vez"), campoerr.Dato{Field: "poll_options", Expected: "opciones distintas"})
+			return nil, campoerr.Con(userError{textos.ComunidadDominioOpcionesIguales}, campoerr.Dato{Field: "poll_options", Expected: "opciones distintas"}) // idioma: no
 		}
 		seen[k] = true
 		out = append(out, l)
@@ -147,7 +147,9 @@ func CleanPollOptions(raw []string) ([]string, error) {
 		return nil, nil
 	}
 	if len(out) < MinPollOptions || len(out) > MaxPollOptions {
-		return nil, campoerr.Con(userError(fmt.Sprintf("una encuesta lleva de %d a %d opciones, una por línea", MinPollOptions, MaxPollOptions)), campoerr.Dato{Field: "poll_options", Min: MinPollOptions, Max: MaxPollOptions})
+		return nil, campoerr.Con(userData(func(ctx context.Context) string {
+			return textos.ComunidadDominioEncuestaOpciones.T(ctx, MinPollOptions, MaxPollOptions)
+		}), campoerr.Dato{Field: "poll_options", Min: MinPollOptions, Max: MaxPollOptions})
 	}
 	return out, nil
 }
@@ -169,7 +171,7 @@ func ParsePollClose(raw string) (*time.Time, error) {
 			return &at, nil
 		}
 	}
-	return nil, campoerr.Con(userError("la fecha de cierre se escribe AAAA-MM-DD o AAAA-MM-DDTHH:MM (UTC)"), campoerr.Dato{Field: "poll_closes_at", Expected: "AAAA-MM-DD o RFC 3339"})
+	return nil, campoerr.Con(userError{textos.ComunidadDominioFechaCierreForma}, campoerr.Dato{Field: "poll_closes_at", Expected: "AAAA-MM-DD o RFC 3339"}) // idioma: no
 }
 
 // PollEnded dice si la encuesta ya no admite votos en el momento now: la cerró quien mantiene o pasó su fecha.
@@ -280,18 +282,18 @@ func (s *Service) VotePollMany(ctx context.Context, u store.User, d store.Discus
 	var picks []uuid.UUID
 	for _, id := range options {
 		if !ours[id] {
-			return userError("esa opción no es de esta encuesta")
+			return userError{textos.ComunidadDominioOpcionAjena}
 		}
 		if !slices.Contains(picks, id) {
 			picks = append(picks, id)
 		}
 	}
 	if len(picks) == 0 {
-		return userError("elige al menos una opción")
+		return userError{textos.ComunidadDominioElegirOpcion}
 	}
 	if !d.PollMultiple {
 		if len(picks) > 1 {
-			return userError("esta encuesta admite una sola respuesta")
+			return userError{textos.ComunidadDominioUnaRespuesta}
 		}
 		return s.q.UpsertPollVote(ctx, store.UpsertPollVoteParams{DiscussionID: d.ID, UserID: u.ID, OptionID: picks[0]})
 	}
@@ -361,7 +363,8 @@ func (s *Service) ConvertToIssue(ctx context.Context, projectID uuid.UUID, numbe
 		return 0, alreadyConverted(*d.ConvertedIssue)
 	}
 	if d.FromIssue != nil {
-		return 0, userError(fmt.Sprintf("esta discusión salió del issue #%d: no se convierte de vuelta", *d.FromIssue))
+		from := *d.FromIssue
+		return 0, userData(func(ctx context.Context) string { return textos.ComunidadDominioSalioDeIssue.T(ctx, from) })
 	}
 	return create(ctx, d, func(ctx context.Context, q store.Querier, issue int32) error {
 		n, err := q.MarkDiscussionConverted(ctx, store.MarkDiscussionConvertedParams{ProjectID: projectID, Number: number, ConvertedIssue: &issue})
@@ -420,10 +423,10 @@ func (t IssueText) IssueTitle(typed string) (string, error) {
 		return t.Title, nil
 	}
 	if typed = strings.TrimSpace(typed); typed == "" {
-		return "", userError("la discusión está oculta y su título no se copia: escribe un título nuevo para el issue")
+		return "", userError{textos.ComunidadDominioOcultaTitulo}
 	}
 	if SameTitle(typed, t.Title) {
-		return "", userError("ese es el título de la discusión oculta: escribe otro para el issue")
+		return "", userError{textos.ComunidadDominioOcultaMismoTitulo}
 	}
 	return typed, nil
 }
@@ -433,7 +436,7 @@ func SameTitle(a, b string) bool {
 	return strings.EqualFold(strings.Join(strings.Fields(a), " "), strings.Join(strings.Fields(b), " "))
 }
 
-var errIssueTextChanged = userError("la discusión cambió mientras se convertía: revísala y vuelve a intentarlo")
+var errIssueTextChanged = userError{textos.ComunidadDominioDiscusionCambio}
 
 // LockForIssue es issues.CreateInput.Lock al convertir: bloquea la discusión en la transacción que abre el issue, antes de
 // cobrar nada. Quien llega segundo espera aquí y recibe que ya se convirtió, no un «llegaste al máximo» por lo que cobró el
@@ -465,7 +468,7 @@ func (s *Service) LockForIssue(projectID uuid.UUID, number int32, want IssueText
 }
 
 func alreadyConverted(issue int32) error {
-	return userError(fmt.Sprintf("esta discusión ya se convirtió en el issue #%d", issue))
+	return userData(func(ctx context.Context) string { return textos.ComunidadDominioYaEsIssue.T(ctx, issue) })
 }
 
 // ---------- categorías editables ----------
@@ -487,16 +490,19 @@ func IsDefaultCategory(slug string) bool {
 }
 
 // CategoryKindLabel es el nombre que ve la persona de un tipo de categoría.
-func CategoryKindLabel(kind string) string {
+func CategoryKindLabel(kind string) string { return CategoryKindLabelIn(enEspanol, kind) }
+
+// CategoryKindLabelIn es CategoryKindLabel en el idioma de ctx.
+func CategoryKindLabelIn(ctx context.Context, kind string) string {
 	switch kind {
 	case CatQuestion:
-		return "Preguntas con respuesta marcada"
+		return textos.ComunidadDominioTipoPregunta.T(ctx)
 	case CatAnnouncement:
-		return "Anuncios (solo los abre quien mantiene)"
+		return textos.ComunidadDominioTipoAnuncio.T(ctx)
 	case CatPoll:
-		return "Encuestas (con opciones para votar)"
+		return textos.ComunidadDominioTipoEncuesta.T(ctx)
 	}
-	return "Conversación libre"
+	return textos.ComunidadDominioTipoGeneral.T(ctx)
 }
 
 var slugAccents = strings.NewReplacer("á", "a", "é", "e", "í", "i", "ó", "o", "ú", "u", "ü", "u", "ñ", "n", "à", "a", "è", "e", "ì", "i", "ò", "o", "ù", "u", "ç", "c")
@@ -528,10 +534,14 @@ func cleanCategoryText(name, help string) (string, string, error) {
 	name = strings.Join(strings.Fields(name), " ")
 	help = strings.Join(strings.Fields(help), " ")
 	if n := utf8.RuneCountInString(name); n < 1 || n > MaxCategoryName {
-		return "", "", campoerr.Con(userError(fmt.Sprintf("el nombre de la categoría lleva de 1 a %d caracteres", MaxCategoryName)), campoerr.Dato{Field: "name", Min: 1, Max: MaxCategoryName})
+		return "", "", campoerr.Con(userData(func(ctx context.Context) string {
+			return textos.ComunidadDominioCategoriaNombre.T(ctx, MaxCategoryName)
+		}), campoerr.Dato{Field: "name", Min: 1, Max: MaxCategoryName})
 	}
 	if utf8.RuneCountInString(help) > MaxCategoryHelp {
-		return "", "", campoerr.Con(userError(fmt.Sprintf("la descripción de la categoría admite hasta %d caracteres", MaxCategoryHelp)), campoerr.Dato{Field: "description", Max: MaxCategoryHelp})
+		return "", "", campoerr.Con(userData(func(ctx context.Context) string {
+			return textos.ComunidadDominioCategoriaDescripcion.T(ctx, MaxCategoryHelp)
+		}), campoerr.Dato{Field: "description", Max: MaxCategoryHelp})
 	}
 	return name, help, nil
 }
@@ -552,7 +562,7 @@ func (s *Service) CreateCategory(ctx context.Context, projectID uuid.UUID, name,
 		return store.DiscussionCategory{}, err
 	}
 	if kind != CatGeneral && kind != CatQuestion && kind != CatAnnouncement && kind != CatPoll {
-		return store.DiscussionCategory{}, campoerr.Con(userError("ese tipo de categoría no existe"), campoerr.Dato{Field: "kind", Allowed: []string{CatGeneral, CatQuestion, CatAnnouncement, CatPoll}})
+		return store.DiscussionCategory{}, campoerr.Con(userError{textos.ComunidadDominioTipoCategoria}, campoerr.Dato{Field: "kind", Allowed: []string{CatGeneral, CatQuestion, CatAnnouncement, CatPoll}})
 	}
 	var out store.DiscussionCategory
 	err = s.inTx(ctx, func(ctx context.Context, q *store.Queries) error {
@@ -564,14 +574,14 @@ func (s *Service) CreateCategory(ctx context.Context, projectID uuid.UUID, name,
 			return err
 		}
 		if len(cs) >= MaxCategories {
-			return userError(fmt.Sprintf("un proyecto admite hasta %d categorías: archiva o borra alguna", MaxCategories))
+			return userData(func(ctx context.Context) string { return textos.ComunidadDominioCategoriasMaximo.T(ctx, MaxCategories) })
 		}
 		if nameTaken(cs, name, "") {
-			return campoerr.Con(userError("ya hay una categoría con ese nombre"), campoerr.Dato{Field: "name", Expected: "un nombre que no use otra categoría"})
+			return campoerr.Con(userError{textos.ComunidadDominioCategoriaRepetida}, campoerr.Dato{Field: "name", Expected: "un nombre que no use otra categoría"}) // idioma: no
 		}
 		base := CategorySlug(name)
 		if base == "" {
-			return campoerr.Con(userError("el nombre necesita al menos una letra o un número"), campoerr.Dato{Field: "name", Expected: "al menos una letra o un número"})
+			return campoerr.Con(userError{textos.ComunidadDominioCategoriaLetraONumero}, campoerr.Dato{Field: "name", Expected: "al menos una letra o un número"}) // idioma: no
 		}
 		slug := base
 		for i := 2; ; i++ {
@@ -620,7 +630,7 @@ func (s *Service) RenameCategory(ctx context.Context, projectID uuid.UUID, slug,
 		return ErrNotFound
 	}
 	if nameTaken(cs, name, slug) {
-		return campoerr.Con(userError("ya hay una categoría con ese nombre"), campoerr.Dato{Field: "name", Expected: "un nombre que no use otra categoría"})
+		return campoerr.Con(userError{textos.ComunidadDominioCategoriaRepetida}, campoerr.Dato{Field: "name", Expected: "un nombre que no use otra categoría"}) // idioma: no
 	}
 	return s.q.UpdateDiscussionCategoryText(ctx, store.UpdateDiscussionCategoryTextParams{ProjectID: projectID, Slug: slug, Name: name, Description: help})
 }
@@ -675,7 +685,7 @@ func (s *Service) ArchiveCategory(ctx context.Context, projectID uuid.UUID, slug
 				}
 			}
 			if active == 0 {
-				return userError("tiene que quedar al menos una categoría activa")
+				return userError{textos.ComunidadDominioUnaCategoriaActiva}
 			}
 		}
 		return q.SetDiscussionCategoryArchived(ctx, store.SetDiscussionCategoryArchivedParams{ProjectID: projectID, Slug: slug, Archived: archived})
@@ -686,7 +696,7 @@ func (s *Service) ArchiveCategory(ctx context.Context, projectID uuid.UUID, slug
 // archivan.
 func (s *Service) DeleteCategory(ctx context.Context, projectID uuid.UUID, by authz.Actor, slug string) error {
 	if IsDefaultCategory(slug) {
-		return userError("las categorías de origen no se borran: archívala")
+		return userError{textos.ComunidadDominioCategoriaOrigen}
 	}
 	c, err := s.q.GetDiscussionCategory(ctx, store.GetDiscussionCategoryParams{ProjectID: projectID, Slug: slug})
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -699,7 +709,7 @@ func (s *Service) DeleteCategory(ctx context.Context, projectID uuid.UUID, by au
 		return err
 	}
 	if n > 0 {
-		return userError(fmt.Sprintf("la categoría tiene %d %s: archívala en vez de borrarla", n, map[bool]string{true: "discusión", false: "discusiones"}[n == 1]))
+		return userData(func(ctx context.Context) string { return textos.ComunidadDominioCategoriaConDiscusiones.T(ctx, int(n)) })
 	}
 	project, err := s.q.GetProjectByID(ctx, projectID)
 	if err != nil {

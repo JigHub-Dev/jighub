@@ -4,6 +4,7 @@ import (
 	"net/url"
 
 	"jighub/internal/community"
+	"jighub/internal/textos"
 	"jighub/internal/web/ui"
 	"jighub/internal/web/vistas/vbase"
 )
@@ -13,13 +14,13 @@ templ TopicsPageView(vm TopicsVM) {
 		<div class="pagina">
 			<header class="pagina-cab">
 				<div>
-					<h1>Temas</h1>
-					<p>Primero los que tienen cambios en verde esta semana en más organizaciones distintas; etiquetar muchos proyectos propios no sube un tema.</p>
+					<h1>{ textos.ComunidadGenteTemas.T(ctx) }</h1>
+					<p>{ textos.ComunidadGenteTemasIntro.T(ctx) }</p>
 					@vbase.ScreenHelp("temas")
 				</div>
 			</header>
 			if len(vm.Topics) == 0 {
-				@ui.EmptyState("Todavía no hay temas", "Los pone quien mantiene un proyecto público, en la presentación de sus ajustes.", nil)
+				@ui.EmptyState(textos.ComunidadGenteTemasVacio.T(ctx), textos.ComunidadGenteTemasVacioAyuda.T(ctx), nil)
 			} else {
 				<ul class="filas" role="list">
 					for _, t := range vm.Topics {
@@ -28,11 +29,11 @@ templ TopicsPageView(vm TopicsVM) {
 								<div>
 									<b><a href={ templ.SafeURL(GalleryHref(t.Topic, community.SortMoving, 1)) }>{ t.Topic }</a></b>
 									<small class="datos-linea">
-										<span>{ topicFacts(t) }</span>
+										<span>{ topicFacts(ctx, t) }</span>
 										if t.Moving > 0 {
-											<span><a href={ templ.SafeURL(GalleryHref(t.Topic, community.SortWeek, 1)) }>Ver esta semana</a></span>
+											<span><a href={ templ.SafeURL(GalleryHref(t.Topic, community.SortWeek, 1)) }>{ textos.ComunidadGenteVerEstaSemana.T(ctx) }</a></span>
 										}
-										<span><a href={ templ.SafeURL("/temas.atom?" + url.Values{"tema": {t.Topic}}.Encode()) } hx-boost="false">Feed Atom</a></span>
+										<span><a href={ templ.SafeURL("/temas.atom?" + url.Values{"tema": {t.Topic}}.Encode()) } hx-boost="false">{ textos.ComunidadGenteFeedAtom.T(ctx) }</a></span>
 									</small>
 								</div>
 							</div>
@@ -42,9 +43,9 @@ templ TopicsPageView(vm TopicsVM) {
 									<input type="hidden" name="volver" value="/temas"/>
 									if vm.Followed[t.Topic] {
 										<input type="hidden" name="accion" value="quitar"/>
-										@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Sigues", Icon: "check", Type: "submit", Attrs: templ.Attributes{"aria-label": "Sigues " + t.Topic + ", dejar de seguir"}})
+										@ui.Button(ui.ButtonProps{Variant: "secundario", Label: textos.ComunidadGenteSiguesBoton.T(ctx), Icon: "check", Type: "submit", Attrs: templ.Attributes{"aria-label": textos.ComunidadGenteSiguesDejar.T(ctx, t.Topic)}})
 									} else {
-										@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Seguir", Icon: "plus", Type: "submit", Attrs: templ.Attributes{"aria-label": "Seguir " + t.Topic}})
+										@ui.Button(ui.ButtonProps{Variant: "secundario", Label: textos.ComunSeguir.T(ctx), Icon: "plus", Type: "submit", Attrs: templ.Attributes{"aria-label": textos.ComunidadGenteSeguirTema.T(ctx, t.Topic)}})
 									}
 								</form>
 							}

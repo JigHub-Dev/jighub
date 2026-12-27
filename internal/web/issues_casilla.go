@@ -7,6 +7,7 @@ import (
 
 	"jighub/internal/conv"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 )
 
@@ -14,12 +15,8 @@ import (
 // internal/md junto a cada casilla sin marcar.
 
 func init() {
-	for k, v := range map[string][2]string{
-		"casilla-sub": {"ok", "Sub-issue abierto y enlazado a la casilla."},
-		"casilla-no":  {"aviso", "Esa casilla no se puede convertir: tiene que estar sin marcar, con texto y sin un #número delante."},
-	} {
-		flashTexts[k] = v
-	}
+	avisoDeIssues("casilla-sub", "ok", textos.IssuesNAvisoCasillaSub)
+	avisoDeIssues("casilla-no", "aviso", textos.IssuesNAvisoCasillaNo)
 }
 
 // issueTaskConvert: POST issues/{n}/casilla. Campos: n (el número de la casilla) y rev (la revisión de la descripción que se

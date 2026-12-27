@@ -17,6 +17,7 @@ import (
 	"jighub/internal/conv"
 	"jighub/internal/issues"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vadmin"
 	"jighub/internal/web/vistas/vbase"
 )
@@ -48,11 +49,11 @@ func (s *Server) bulkAccounts(ctx context.Context, ref vbase.ProjectRef, by stor
 	var t bulkTarget
 	target, err := s.userByHandle(ctx, strings.TrimPrefix(handle, "@"))
 	if err != nil {
-		return t, errString("No existe una cuenta con ese nombre.")
+		return t, errString(textos.OrgDNoSuchAccount.T(ctx))
 	}
 	root := community.Root(target)
 	if root == community.Root(by) {
-		return t, errString("Esa cuenta es tuya.")
+		return t, errString(textos.OrgDOwnAccountIs.T(ctx))
 	}
 	family, err := s.com.Family(ctx, root)
 	if err != nil {
@@ -61,7 +62,7 @@ func (s *Server) bulkAccounts(ctx context.Context, ref vbase.ProjectRef, by stor
 	t.handle, t.agents = target.Handle, []string{}
 	for _, u := range family {
 		if member, maintainer := s.comAccess(ctx, u, ref.Project); member || maintainer {
-			return t, errString("@" + u.Handle + " tiene un rol en el proyecto: modera lo suyo comentario a comentario, o quítale antes el acceso.")
+			return t, errString(textos.OrgDHasRoleHere.T(ctx, u.Handle))
 		}
 		t.ids = append(t.ids, u.ID)
 		if u.Kind == "agent" {
@@ -90,7 +91,7 @@ func (s *Server) moderateBulk(w http.ResponseWriter, r *http.Request, ref vbase.
 	}
 	action := formVal(r, "accion")
 	if span == nil || !knownReason || (action != "ocultar" && action != "restaurar") {
-		s.finish(w, r, to, errString("No entendimos esa acción."), "")
+		s.finish(w, r, to, errString(textos.OrgDUnknownAction.T(ctx)), "")
 		return
 	}
 	since := time.Unix(0, 0)
@@ -117,16 +118,16 @@ func (s *Server) moderateBulk(w http.ResponseWriter, r *http.Request, ref vbase.
 		s.audit.Log(ctx, audit.Event{OrgID: &ref.Org.ID, Action: "moderation.account." + verb, ResourceKind: "project", ResourceID: ref.Project.ID.String(),
 			Detail: map[string]any{"cuenta": t.handle, "motivo": reason, "desde": span.Key, "comentarios": n.comments, "discusiones": n.discussions, "issues": n.issues}, IP: clientIP(r)}.By(authz.ActorOf(*u)))
 	}
-	msg := "Ocultamos " + strconv.Itoa(n.comments) + " textos y " + strconv.Itoa(n.discussions) + " discusiones de @" + t.handle + " y sus agentes"
+	msg := textos.OrgDBulkHidDone.T(ctx, n.comments, n.discussions, t.handle)
 	if n.issues > 0 {
-		msg += ", y cerramos y bloqueamos " + strconv.Itoa(n.issues) + " issues (sus títulos siguen a la vista)"
+		msg += textos.OrgDBulkClosedIssues.T(ctx, n.issues)
 	}
-	msg += "." + sentStays
+	msg += "." + textos.OrgDSentStays.T(ctx)
 	if action == "restaurar" {
-		msg = "Restauramos " + strconv.Itoa(n.comments) + " textos y " + strconv.Itoa(n.discussions) + " discusiones de @" + t.handle + ". Los issues cerrados se reabren desde cada uno."
+		msg = textos.OrgDBulkShowDone.T(ctx, n.comments, n.discussions, t.handle)
 	}
 	if n.more {
-		msg += " Queda más: repítelo para seguir."
+		msg += textos.OrgDBulkThereIsMore.T(ctx)
 	}
 	s.finish(w, r, to, comErr(err), msg)
 }

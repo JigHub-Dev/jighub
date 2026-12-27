@@ -36,7 +36,7 @@ func (s *Service) OriginMoved(ctx context.Context, p store.Project, pr Proposal,
 	if i < 0 || !may(ctx, authz.ProjectRead, p) {
 		return nil
 	}
-	d, err := s.q.GetProjectByID(rls.Maintenance(ctx, "propuestas: el derivado del que salió, para ofrecer traerle lo nuevo"), pr.Source.ProjectID)
+	d, err := s.q.GetProjectByID(rls.Maintenance(ctx, "propuestas: el derivado del que salió, para ofrecer traerle lo nuevo"), pr.Source.ProjectID) // idioma: no (motivo interno de RLS)
 	if err != nil || d.OriginProjectID == nil || *d.OriginProjectID != p.ID || d.JigdUnlinkedName != nil || d.JigdDoubtMs != nil || d.ArchivedAt.Valid {
 		return nil
 	}

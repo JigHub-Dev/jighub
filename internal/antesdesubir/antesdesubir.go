@@ -16,6 +16,7 @@ import (
 	"jighub/internal/mensaje"
 	"jighub/internal/migcheck"
 	"jighub/internal/releases"
+	"jighub/internal/textos"
 )
 
 // Jig es lo que se lee del tronco (*jigd.Client).
@@ -297,12 +298,12 @@ func (n Notes) Markdown(back bool) string {
 	var b strings.Builder
 	line := func(s string) string { return strings.Join(strings.Fields(s), " ") }
 	if back {
-		b.WriteString("\n### Antes de volver atrás\n\nPoner el código anterior no deshace las migraciones ya aplicadas.\n")
+		b.WriteString("\n### Antes de volver atrás\n\nPoner el código anterior no deshace las migraciones ya aplicadas.\n") // idioma: no (Markdown lo recibe la API)
 	} else {
-		b.WriteString("\n### Antes de subir\n")
+		b.WriteString("\n### Antes de subir\n") // idioma: no (Markdown lo recibe la API)
 	}
 	if len(n.Migrations) > 0 {
-		b.WriteString("\nMigraciones:\n")
+		b.WriteString("\nMigraciones:\n") // idioma: no (Markdown lo recibe la API)
 		for _, m := range n.Migrations {
 			b.WriteString("- " + line(m.Path) + " (" + m.Change + ")\n")
 			for _, w := range m.Warnings {
@@ -311,40 +312,43 @@ func (n Notes) Markdown(back bool) string {
 		}
 	}
 	if len(n.Settings) > 0 {
-		b.WriteString("\nAjustes:\n")
+		b.WriteString("\nAjustes:\n") // idioma: no (Markdown lo recibe la API)
 		for _, s := range n.Settings {
 			b.WriteString("- " + line(s.Path) + ": " + s.Said() + "\n")
 		}
 	}
 	if len(n.RunFiles) > 0 {
-		b.WriteString("\nCambia cómo se levanta:\n")
+		b.WriteString("\nCambia cómo se levanta:\n") // idioma: no (Markdown lo recibe la API)
 		for _, f := range n.RunFiles {
 			b.WriteString("- " + line(f) + "\n")
 		}
 	}
 	if len(n.Breaking) > 0 {
-		b.WriteString("\nMarcado como incompatible:\n")
+		b.WriteString("\nMarcado como incompatible:\n") // idioma: no (Markdown lo recibe la API)
 		for _, c := range n.Breaking {
 			b.WriteString("- " + line(c.Trunk) + "@" + strconv.FormatUint(c.Tx, 10) + " " + line(c.Motive) + "\n")
 		}
 	}
 	if n.Partial {
-		b.WriteString("\nNo se pudo mirar todo: puede faltar algo.\n")
+		b.WriteString("\nNo se pudo mirar todo: puede faltar algo.\n") // idioma: no (Markdown lo recibe la API)
 	}
 	return b.String()
 }
 
-// Said es lo que le pasa a un archivo de ajustes, en una frase.
-func (s Setting) Said() string {
+// Said es lo que le pasa a un archivo de ajustes, en una frase, en español: es lo que reciben los programas.
+func (s Setting) Said() string { return s.SaidIn(textos.EntregaAES()) }
+
+// SaidIn es Said en el idioma de ctx.
+func (s Setting) SaidIn(ctx context.Context) string {
 	var said []string
 	if len(s.Added) > 0 {
-		said = append(said, "nuevas "+strings.Join(s.Added, ", "))
+		said = append(said, textos.EntregaAClavesNuevas.T(ctx, strings.Join(s.Added, ", ")))
 	}
 	if len(s.Removed) > 0 {
-		said = append(said, "ya no están "+strings.Join(s.Removed, ", "))
+		said = append(said, textos.EntregaAClavesQuitadas.T(ctx, strings.Join(s.Removed, ", ")))
 	}
 	if len(said) == 0 {
-		return "cambia"
+		return textos.EntregaAAjusteCambia.T(ctx)
 	}
 	return strings.Join(said, "; ")
 }

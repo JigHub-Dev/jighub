@@ -8,8 +8,10 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"jighub/internal/authz"
+	"jighub/internal/idioma"
 	"jighub/internal/jigd"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // MaxLines es el tope de líneas con autoría: más allá, la vista de archivo se muestra sin ella y lo dice.
@@ -28,7 +30,7 @@ type storedRun struct {
 }
 
 // ErrNotComputable dice que el archivo no admite autoría por línea (binario, muy grande, borrado).
-var ErrNotComputable = errors.New("este archivo no admite autoría por línea")
+var ErrNotComputable = idioma.NuevoError(textos.RevisionTroncoSinAutoriaPorLinea)
 
 // Service calcula y guarda la autoría por línea. El resultado depende solo de (proyecto, ruta, @N de la versión), que es
 // inmutable, así que la caché en PostgreSQL no vence nunca.

@@ -3,6 +3,7 @@ package vbase
 import (
 	"strings"
 
+	"jighub/internal/textos"
 	"jighub/internal/web/ui"
 )
 
@@ -12,59 +13,59 @@ templ SecurityOverviewView(vm SecurityOverviewVM) {
 		<div class="pagina">
 			<header class="pagina-cab">
 				<div>
-					<h1>Estado de seguridad</h1>
-					<p>Lo que está sin atender en este proyecto. <a href="/ayuda/estado-de-seguridad">Qué cuenta cada cifra</a></p>
+					<h1>{ textos.CodigoAnalisisEstadoSeg.T(ctx) }</h1>
+					<p>{ textos.CodigoAnalisisSinAtenderIntro.T(ctx) } <a href="/ayuda/estado-de-seguridad">{ textos.CodigoAnalisisQueCuenta.T(ctx) }</a></p>
 				</div>
 				<div class="pagina-acciones">
-					@ui.LinkButton(ui.ButtonProps{Variant: "fantasma", Label: "Reportes privados", Icon: "shield-check", Href: vm.Proj.Base() + "/reportes-de-seguridad"})
+					@ui.LinkButton(ui.ButtonProps{Variant: "fantasma", Label: textos.CodigoAnalisisReportesPrivados.T(ctx), Icon: "shield-check", Href: vm.Proj.Base() + "/reportes-de-seguridad"})
 					@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "CSV", Icon: "download", Href: vm.Proj.Base() + "/seguridad?format=csv", Attrs: templ.Attributes{"download": true, "hx-boost": "false"}})
 					@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "JSON", Icon: "download", Href: vm.Proj.Base() + "/seguridad?format=json", Attrs: templ.Attributes{"download": true, "hx-boost": "false"}})
 				</div>
 			</header>
-			<div class="tabla-envoltura" tabindex="0" role="region" aria-label="Estado de seguridad">
+			<div class="tabla-envoltura" tabindex="0" role="region" aria-label={ textos.CodigoAnalisisEstadoSeg.T(ctx) }>
 				<table class="tabla tabla-apilable">
 					<thead>
 						<tr>
-							<th scope="col">Qué</th>
-							<th scope="col">Sin atender</th>
+							<th scope="col">{ textos.CodigoAnalisisQue.T(ctx) }</th>
+							<th scope="col">{ textos.CodigoAnalisisSinAtender.T(ctx) }</th>
 						</tr>
 					</thead>
 					<tbody>
 						if vm.State.Dependencies != nil {
 							<tr>
-								<th scope="row"><a href={ templ.SafeURL(vm.Proj.Base() + "/dependencias") }>Avisos de dependencias</a></th>
-								<td data-label="Sin atender">{ securityDepsText(vm.State) }</td>
+								<th scope="row"><a href={ templ.SafeURL(vm.Proj.Base() + "/dependencias") }>{ textos.CodigoAnalisisAvisosDeps.T(ctx) }</a></th>
+								<td data-label={ textos.CodigoAnalisisSinAtender.T(ctx) }>{ securityDepsText(ctx, vm.State) }</td>
 							</tr>
 						}
 						if h := vm.State.Findings; h != nil {
 							<tr>
-								<th scope="row"><a href={ templ.SafeURL(vm.Proj.Base() + "/analisis?seguridad=1") }>Hallazgos de seguridad</a></th>
-								<td data-label="Sin atender">
+								<th scope="row"><a href={ templ.SafeURL(vm.Proj.Base() + "/analisis?seguridad=1") }>{ textos.CodigoAnalisisHallazgosSeg.T(ctx) }</a></th>
+								<td data-label={ textos.CodigoAnalisisSinAtender.T(ctx) }>
 									if vm.State.Analyzed != nil && !*vm.State.Analyzed {
-										<span class="mut">Nadie envió ningún análisis</span>
+										<span class="mut">{ textos.CodigoAnalisisNadieEnvio.T(ctx) }</span>
 									} else {
-										{ securityCountText(*h) }
+										{ securityCountText(ctx, *h) }
 									}
 								</td>
 							</tr>
 						}
 						if n := vm.State.Secrets; n != nil {
 							<tr>
-								<th scope="row"><a href={ templ.SafeURL(vm.Proj.Base() + "/claves") }>Claves filtradas</a></th>
-								<td data-label="Sin atender">{ securitySecretsText(*n) }</td>
+								<th scope="row"><a href={ templ.SafeURL(vm.Proj.Base() + "/claves") }>{ textos.CodigoAnalisisClavesFiltradas.T(ctx) }</a></th>
+								<td data-label={ textos.CodigoAnalisisSinAtender.T(ctx) }>{ securitySecretsText(ctx, *n) }</td>
 							</tr>
 						}
 						if p := vm.State.Policy; p != nil {
 							<tr>
-								<th scope="row">Política de seguridad</th>
-								<td data-label="Sin atender">
+								<th scope="row">{ textos.CodigoAnalisisPolitica.T(ctx) }</th>
+								<td data-label={ textos.CodigoAnalisisSinAtender.T(ctx) }>
 									if p.Present {
 										<a class="mono" href={ templ.SafeURL(securityPolicyHref(vm.State.Project, *p)) }>{ p.Path }</a>
 										if p.From != "" {
-											<span class="mut">{ " de " + p.From }</span>
+											<span class="mut">{ textos.CodigoAnalisisDeProyecto.T(ctx, p.From) }</span>
 										}
 									} else {
-										<span class="mut">No hay SECURITY.md</span>
+										<span class="mut">{ textos.CodigoAnalisisSinPolitica.T(ctx) }</span>
 									}
 								</td>
 							</tr>
@@ -73,7 +74,7 @@ templ SecurityOverviewView(vm SecurityOverviewVM) {
 				</table>
 			</div>
 			if !vm.State.Detail {
-				<p class="mut">Los avisos, los hallazgos y las claves los ve quien puede entrar cambios en este proyecto.</p>
+				<p class="mut">{ textos.CodigoAnalisisLosTresQuien.T(ctx) }</p>
 			}
 		</div>
 	}
@@ -85,11 +86,11 @@ templ OrgSecurityOverviewView(vm OrgSecurityOverviewVM) {
 		<div class="pagina pagina-ancha">
 			<header class="pagina-cab">
 				<div>
-					<h1>Estado de seguridad de { vm.Name }</h1>
-					<p>Los proyectos en los que puedes entrar cambios, lo más grave primero. <a href="/ayuda/estado-de-seguridad">Qué cuenta cada cifra</a></p>
+					<h1>{ textos.CodigoAnalisisEstadoSegDe.T(ctx, vm.Name) }</h1>
+					<p>{ textos.CodigoAnalisisDondeEntras.T(ctx) } <a href="/ayuda/estado-de-seguridad">{ textos.CodigoAnalisisQueCuenta.T(ctx) }</a></p>
 				</div>
 				<div class="pagina-acciones">
-					@ui.LinkButton(ui.ButtonProps{Variant: "fantasma", Label: "Avisos de dependencias", Icon: "package", Href: "/orgs/" + vm.Slug + "/dependencias"})
+					@ui.LinkButton(ui.ButtonProps{Variant: "fantasma", Label: textos.CodigoAnalisisAvisosDeps.T(ctx), Icon: "package", Href: "/orgs/" + vm.Slug + "/dependencias"})
 					if len(vm.Rows) > 0 {
 						@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "CSV", Icon: "download", Href: "/orgs/" + vm.Slug + "/seguridad-de-proyectos?format=csv", Attrs: templ.Attributes{"download": true, "hx-boost": "false"}})
 						@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "JSON", Icon: "download", Href: "/orgs/" + vm.Slug + "/seguridad-de-proyectos?format=json", Attrs: templ.Attributes{"download": true, "hx-boost": "false"}})
@@ -97,16 +98,16 @@ templ OrgSecurityOverviewView(vm OrgSecurityOverviewVM) {
 				</div>
 			</header>
 			if len(vm.Rows) == 0 {
-				@ui.EmptyState("No hay nada que puedas ver", "El estado de seguridad lo ve quien puede entrar cambios en el proyecto.", nil)
+				@ui.EmptyState(textos.CodigoAnalisisNadaQueVer.T(ctx), textos.CodigoAnalisisQuienVeEstado.T(ctx), nil)
 			} else {
-				<div class="tabla-envoltura" tabindex="0" role="region" aria-label="Estado de seguridad por proyecto">
+				<div class="tabla-envoltura" tabindex="0" role="region" aria-label={ textos.CodigoAnalisisPorProyecto.T(ctx) }>
 					<table class="tabla tabla-apilable">
 						<thead>
 							<tr>
-								<th scope="col">Proyecto</th>
-								<th scope="col">Dependencias</th>
-								<th scope="col">Hallazgos</th>
-								<th scope="col">Claves</th>
+								<th scope="col">{ textos.ComunProyecto.T(ctx) }</th>
+								<th scope="col">{ textos.CodigoAnalisisDependencias.T(ctx) }</th>
+								<th scope="col">{ textos.CodigoAnalisisHallazgos.T(ctx) }</th>
+								<th scope="col">{ textos.CodigoAnalisisClaves.T(ctx) }</th>
 								<th scope="col">SECURITY.md</th>
 							</tr>
 						</thead>
@@ -114,34 +115,34 @@ templ OrgSecurityOverviewView(vm OrgSecurityOverviewVM) {
 							for _, p := range vm.Rows {
 								<tr>
 									<th scope="row"><a href={ templ.SafeURL("/" + p.Project + "/seguridad") }>{ strings.TrimPrefix(p.Project, vm.Slug + "/") }</a></th>
-									<td data-label="Dependencias">
+									<td data-label={ textos.CodigoAnalisisDependencias.T(ctx) }>
 										if p.Dependencies != nil {
-											{ securityDepsText(p) }
+											{ securityDepsText(ctx, p) }
 										} else {
-											<span class="mut">sin dato</span>
+											<span class="mut">{ textos.CodigoAnalisisSinDato.T(ctx) }</span>
 										}
 									</td>
-									<td data-label="Hallazgos">
+									<td data-label={ textos.CodigoAnalisisHallazgos.T(ctx) }>
 										if p.Findings == nil {
-											<span class="mut">sin dato</span>
+											<span class="mut">{ textos.CodigoAnalisisSinDato.T(ctx) }</span>
 										} else if p.Analyzed != nil && !*p.Analyzed {
-											<span class="mut">sin análisis</span>
+											<span class="mut">{ textos.CodigoAnalisisSinAnalisis.T(ctx) }</span>
 										} else {
-											{ securityCountText(*p.Findings) }
+											{ securityCountText(ctx, *p.Findings) }
 										}
 									</td>
-									<td data-label="Claves">
+									<td data-label={ textos.CodigoAnalisisClaves.T(ctx) }>
 										if p.Secrets != nil {
-											{ securitySecretsText(*p.Secrets) }
+											{ securitySecretsText(ctx, *p.Secrets) }
 										} else {
-											<span class="mut">sin dato</span>
+											<span class="mut">{ textos.CodigoAnalisisSinDato.T(ctx) }</span>
 										}
 									</td>
 									<td data-label="SECURITY.md">
 										if p.Policy == nil {
-											<span class="mut">sin dato</span>
+											<span class="mut">{ textos.CodigoAnalisisSinDato.T(ctx) }</span>
 										} else if p.Policy.Present {
-											Sí
+											{ textos.CodigoAnalisisSi.T(ctx) }
 										} else {
 											<span class="mut">No</span>
 										}
@@ -153,7 +154,7 @@ templ OrgSecurityOverviewView(vm OrgSecurityOverviewVM) {
 				</div>
 			}
 			if vm.Omitted {
-				<p class="mut">Hay más proyectos de los que caben aquí. El CSV y el JSON los llevan todos.</p>
+				<p class="mut">{ textos.CodigoAnalisisMasProyectos.T(ctx) }</p>
 			}
 		</div>
 	}

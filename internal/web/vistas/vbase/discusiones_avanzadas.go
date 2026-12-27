@@ -1,7 +1,10 @@
 package vbase
 
 import (
+	"context"
+
 	"jighub/internal/community"
+	"jighub/internal/textos"
 )
 
 // PollVM es una encuesta lista para pintar.
@@ -16,17 +19,17 @@ type PollVM struct {
 }
 
 // Summary es la línea bajo la encuesta.
-func (p PollVM) Summary() string {
-	st := "abierta"
+func (p PollVM) Summary(ctx context.Context) string {
+	st := textos.IssuesDDiscEncuestaAbierta
 	if p.Closed {
-		st = "cerrada"
+		st = textos.IssuesDDiscEncuestaCerrada
 	}
-	out := CountLabel(p.Total, "voto", "votos") + " · encuesta " + st
+	out := textos.IssuesDDiscNVotos.T(ctx, p.Total) + " · " + st.T(ctx)
 	if p.Multiple {
-		out = CountLabel(p.Voters, "persona", "personas") + " · " + out + " · varias respuestas, porcentajes sobre personas"
+		out = textos.IssuesDDiscNPersonas.T(ctx, p.Voters) + " · " + out + " · " + textos.IssuesDDiscVariasSobre.T(ctx)
 	}
 	if p.ClosesAt != nil && !p.Closed {
-		out += " · cierra el " + p.ClosesAt.Format("2006-01-02 15:04") + " UTC"
+		out += " · " + textos.IssuesDDiscCierraEl.T(ctx, p.ClosesAt.Format("2006-01-02 15:04"))
 	}
 	return out
 }

@@ -150,7 +150,7 @@ func (b Bridge) convert(ctx context.Context, ev store.Event) (Event, bool) {
 		out.Data = map[string]any{"alert": data["alert"], "title": ev.Title, "detail": ev.Body, "since": data["since"], "url": u("/enjambre")}
 	case notify.KindStallOver:
 		out.Type = SwarmRecovered
-		out.Data = map[string]any{"alert": data["alert"], "title": strings.TrimPrefix(ev.Title, "Ya pasó: "), "since": data["since"], "url": u("/enjambre")}
+		out.Data = map[string]any{"alert": data["alert"], "title": strings.TrimPrefix(ev.Title, "Ya pasó: "), "since": data["since"], "url": u("/enjambre")} // idioma: no
 	case notify.KindRevert:
 		out.Type = Revert
 		out.Data = map[string]any{"tx": data["revierte"], "revert_tx": ev.Tx, "agent": ev.Actor, "motive": ev.Title, "summary": ev.Body, "url": u("/cambio/" + tx)}

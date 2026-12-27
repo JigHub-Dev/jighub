@@ -86,7 +86,7 @@ func Verify(secret, header string, body []byte, now time.Time, tolerance time.Du
 	at := time.Unix(sec, 0)
 	if tolerance > 0 {
 		if d := now.Sub(at); d > tolerance || d < -tolerance {
-			return errors.New("la marca de tiempo está fuera de la tolerancia")
+			return errors.New("la marca de tiempo está fuera de la tolerancia") // idioma: no
 		}
 	}
 	want := Sign(secret, at, body)
@@ -96,7 +96,7 @@ func Verify(secret, header string, body []byte, now time.Time, tolerance time.Du
 			return nil
 		}
 	}
-	return errors.New("la firma no coincide")
+	return errors.New("la firma no coincide") // idioma: no
 }
 
 // Backoff es la espera antes del reintento que sigue a `failed` intentos fallidos: 30 s, 2 min, 8 min, 32 min, 2 h 8 min…
@@ -131,7 +131,7 @@ func (c *deliverClient) checkURL(raw string) error {
 	}
 	u, err := url.Parse(raw)
 	if err != nil || u.Host == "" || u.User != nil {
-		return errors.New("dirección inválida")
+		return errors.New("dirección inválida") // idioma: no
 	}
 	if u.Scheme != "https" && !(c.allowPrivate && u.Scheme == "http") {
 		return errors.New("debe ser https")
@@ -177,7 +177,7 @@ func (s *Service) Deliver(ctx context.Context, id uuid.UUID, attempt, max int) (
 	}
 	// Un reenvío manual sale aunque el webhook esté pausado; lo automático no.
 	if d.RedeliveryOf == nil && d.EventType != Ping && (!w.Active || w.PausedAt.Valid) {
-		s.record(ctx, d.ID, "failed", 0, "el webhook estaba pausado", "", 0, attempt)
+		s.record(ctx, d.ID, "failed", 0, "el webhook estaba pausado", "", 0, attempt) // idioma: no
 		return Result{}, nil
 	}
 	// El agente que creó o redirigió el webhook pudo perder el acceso, o el proyecto volverse privado, mientras esto esperaba.
@@ -201,7 +201,7 @@ func (s *Service) Deliver(ctx context.Context, id uuid.UUID, attempt, max int) (
 			}
 		}
 		if !may {
-			s.record(ctx, d.ID, "failed", 0, "el parte diario está apagado", "", 0, attempt)
+			s.record(ctx, d.ID, "failed", 0, "el parte diario está apagado", "", 0, attempt) // idioma: no
 			return Result{}, nil
 		}
 	}
@@ -213,7 +213,7 @@ func (s *Service) Deliver(ctx context.Context, id uuid.UUID, attempt, max int) (
 			return Result{Retry: true}, err
 		}
 		if err == nil && u.QuarantinedAt.Valid {
-			s.record(ctx, d.ID, "failed", 0, "la cuenta que lo causó está apartada", "", 0, attempt)
+			s.record(ctx, d.ID, "failed", 0, "la cuenta que lo causó está apartada", "", 0, attempt) // idioma: no
 			return Result{}, nil
 		}
 	}
@@ -223,7 +223,7 @@ func (s *Service) Deliver(ctx context.Context, id uuid.UUID, attempt, max int) (
 		return Result{Retry: true}, err
 	}
 	if named {
-		s.record(ctx, d.ID, "failed", 0, "nombra una cuenta apartada", "", 0, attempt)
+		s.record(ctx, d.ID, "failed", 0, "nombra una cuenta apartada", "", 0, attempt) // idioma: no
 		return Result{}, nil
 	}
 	if err := s.withdraw(ctx, &d); err != nil { // reintentos y reenvíos: el comentario pudo borrarse después
@@ -232,7 +232,7 @@ func (s *Service) Deliver(ctx context.Context, id uuid.UUID, attempt, max int) (
 	body, err := s.body(w, d)
 	if err != nil {
 		slog.Warn("webhooks: no se pudo preparar el cuerpo", "entrega", d.ID, "error", err) // el detalle, solo aquí
-		msg := "no se pudo preparar el mensaje para este formato"
+		msg := "no se pudo preparar el mensaje para este formato"                           // idioma: no
 		if errors.Is(err, ErrTemplateBodySize) {
 			msg = err.Error() // texto fijo: no lleva nada del evento
 		}
@@ -241,21 +241,21 @@ func (s *Service) Deliver(ctx context.Context, id uuid.UUID, attempt, max int) (
 	}
 	sec, err := open(s.master, w.SecretSealed)
 	if err != nil {
-		s.record(ctx, d.ID, "failed", 0, "no se pudo leer el secreto", "", 0, attempt)
+		s.record(ctx, d.ID, "failed", 0, "no se pudo leer el secreto", "", 0, attempt) // idioma: no
 		return Result{}, nil
 	}
 	// En la base la dirección solo está cifrada: desde aquí w.Url la lleva en claro, en memoria.
 	if w = s.opened(w); w.Url == "" {
-		s.record(ctx, d.ID, "failed", 0, "no se pudo leer la dirección", "", 0, attempt)
+		s.record(ctx, d.ID, "failed", 0, "no se pudo leer la dirección", "", 0, attempt) // idioma: no
 		return Result{}, nil
 	}
 	address, token, err := s.sendTo(w)
 	if err != nil {
-		s.record(ctx, d.ID, "failed", 0, "no se pudo leer el token del bot", "", 0, attempt)
+		s.record(ctx, d.ID, "failed", 0, "no se pudo leer el token del bot", "", 0, attempt) // idioma: no
 		return Result{}, nil
 	}
 	if err := s.client.checkURL(address); err != nil {
-		s.record(ctx, d.ID, "failed", 0, "la dirección ya no es válida: "+err.Error(), "", 0, attempt)
+		s.record(ctx, d.ID, "failed", 0, "la dirección ya no es válida: "+err.Error(), "", 0, attempt) // idioma: no
 		s.fail(ctx, w, pausedAddressMsg, true)
 		return Result{}, nil
 	}
@@ -312,7 +312,7 @@ func (s *Service) Deliver(ctx context.Context, id uuid.UUID, attempt, max int) (
 		_ = s.q.ResetWebhookFailures(ctx, w.ID)
 		return Result{Delivered: true, Status: resp.StatusCode}, nil
 	}
-	msg := "respondió " + strconv.Itoa(resp.StatusCode)
+	msg := "respondió " + strconv.Itoa(resp.StatusCode) // idioma: no
 	if resp.StatusCode == http.StatusGone {
 		s.record(ctx, d.ID, "failed", resp.StatusCode, msg, ex, ms, attempt)
 		s.fail(ctx, w, pausedGoneMsg, true)
@@ -373,12 +373,12 @@ func (s *Service) record(ctx context.Context, id uuid.UUID, state string, status
 // Lo que ve la persona cuando la petición no sale. Son textos fijos: el error de red lleva direcciones internas y del
 // resolutor. Un nombre que no existe y uno que apunta a una red interna se dicen igual.
 const (
-	errAddress = "no se pudo usar la dirección: el nombre no existe o apunta a una red que no se permite"
-	errTimeout = "no respondió a tiempo (10 s)"
-	errTLS     = "falló la conexión segura (certificado o TLS)"
-	errConnect = "no se pudo conectar con el destino"
-	errCut     = "la conexión se cortó antes de recibir la respuesta"
-	errOther   = "no se pudo completar la petición"
+	errAddress = "no se pudo usar la dirección: el nombre no existe o apunta a una red que no se permite" // idioma: no
+	errTimeout = "no respondió a tiempo (10 s)"                                                           // idioma: no
+	errTLS     = "falló la conexión segura (certificado o TLS)"                                           // idioma: no
+	errConnect = "no se pudo conectar con el destino"                                                     // idioma: no
+	errCut     = "la conexión se cortó antes de recibir la respuesta"                                     // idioma: no
+	errOther   = "no se pudo completar la petición"                                                       // idioma: no
 )
 
 func cleanErr(err error) string {

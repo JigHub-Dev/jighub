@@ -17,6 +17,7 @@ import (
 	"jighub/internal/md"
 	"jighub/internal/rls"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 )
 
@@ -32,12 +33,12 @@ func init() {
 		g.HandleFunc("POST "+b+"/{id}/editar", s.acct(s.orgAutolinkEdit))
 		g.HandleFunc("POST "+b+"/{id}/quitar", s.acct(s.orgAutolinkRemove))
 	})
-	vbase.AuditLabels[audit.ProjectAutolinkAdded] = "Añadió una referencia automática"
-	vbase.AuditLabels[audit.ProjectAutolinkRemoved] = "Quitó una referencia automática"
-	vbase.AuditLabels[audit.ProjectAutolinkChanged] = "Cambió una referencia automática"
-	vbase.AuditLabels[audit.OrgAutolinkAdded] = "Añadió una referencia automática de la organización"
-	vbase.AuditLabels[audit.OrgAutolinkChanged] = "Cambió una referencia automática de la organización"
-	vbase.AuditLabels[audit.OrgAutolinkRemoved] = "Quitó una referencia automática de la organización"
+	issuesImportarAudit(audit.ProjectAutolinkAdded, textos.IssuesIRefAudAnadida)
+	issuesImportarAudit(audit.ProjectAutolinkRemoved, textos.IssuesIRefAudQuitada)
+	issuesImportarAudit(audit.ProjectAutolinkChanged, textos.IssuesIRefAudCambiada)
+	issuesImportarAudit(audit.OrgAutolinkAdded, textos.IssuesIRefAudOrgAnadida)
+	issuesImportarAudit(audit.OrgAutolinkChanged, textos.IssuesIRefAudOrgCambiada)
+	issuesImportarAudit(audit.OrgAutolinkRemoved, textos.IssuesIRefAudOrgQuitada)
 }
 
 // refsBeside son las referencias de un título o motivo que ya es un enlace, para ponerlas junto a él (nunca dentro); nil si no
@@ -75,7 +76,7 @@ func (l *listRefs) beside(p store.Project, text string) templ.Component {
 }
 
 func (s *Server) autolinksPage(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
-	base, c, ok := s.settingsBase(w, r, ref, u, "referencias", "Referencias")
+	base, c, ok := s.settingsBase(w, r, ref, u, "referencias", textos.IssuesIRefPestana.T(r.Context()))
 	if !ok {
 		return
 	}
@@ -86,7 +87,7 @@ func (s *Server) autolinksPage(w http.ResponseWriter, r *http.Request, ref vbase
 	}
 	if err != nil {
 		s.logErr(r, err)
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer las referencias", "No se cambió nada. Vuelve a cargar la página.")
+		s.fail(w, r, http.StatusInternalServerError, textos.IssuesIRefNoLeer.T(r.Context()), textos.IssuesIRefNoCambio.T(r.Context()))
 		return
 	}
 	vm := vbase.AutolinksVM{ProjectSettingsVM: base, Max: md.MaxAutolinks,
@@ -108,7 +109,7 @@ func (s *Server) autolinkAdd(w http.ResponseWriter, r *http.Request, ref vbase.P
 		return
 	}
 	_, err := s.accounts.AddProjectAutolink(r.Context(), c, ref.Project, formVal(r, "prefijo"), formVal(r, "direccion"))
-	s.finish(w, r, ref.Base()+"/ajustes/referencias", err, "Referencia añadida.")
+	s.finish(w, r, ref.Base()+"/ajustes/referencias", err, textos.IssuesIRefAnadida.T(r.Context()))
 }
 
 func (s *Server) autolinkRemove(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
@@ -121,7 +122,7 @@ func (s *Server) autolinkRemove(w http.ResponseWriter, r *http.Request, ref vbas
 		s.notFound(w, r)
 		return
 	}
-	s.finish(w, r, ref.Base()+"/ajustes/referencias", s.accounts.RemoveProjectAutolink(r.Context(), c, ref.Project, id), "Referencia quitada.")
+	s.finish(w, r, ref.Base()+"/ajustes/referencias", s.accounts.RemoveProjectAutolink(r.Context(), c, ref.Project, id), textos.IssuesIRefQuitada.T(r.Context()))
 }
 
 func (s *Server) autolinkEdit(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
@@ -135,7 +136,7 @@ func (s *Server) autolinkEdit(w http.ResponseWriter, r *http.Request, ref vbase.
 		return
 	}
 	_, err = s.accounts.UpdateProjectAutolink(r.Context(), c, ref.Project, id, formVal(r, "prefijo"), formVal(r, "direccion"))
-	s.finish(w, r, ref.Base()+"/ajustes/referencias", err, "Referencia guardada.")
+	s.finish(w, r, ref.Base()+"/ajustes/referencias", err, textos.IssuesIRefGuardada.T(r.Context()))
 }
 
 func (s *Server) orgAutolinks(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
@@ -146,11 +147,11 @@ func (s *Server) orgAutolinks(w http.ResponseWriter, r *http.Request, u store.Us
 	items, err := s.accounts.OrgAutolinks(r.Context(), c, org)
 	if err != nil {
 		s.logErr(r, err)
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer las referencias", "No se cambió nada. Vuelve a cargar la página.")
+		s.fail(w, r, http.StatusInternalServerError, textos.IssuesIRefNoLeer.T(r.Context()), textos.IssuesIRefNoCambio.T(r.Context()))
 		return
 	}
 	role, _ := s.authz.OrgRole(r.Context(), c.Actor, org.ID)
-	vm := vbase.OrgAutolinksVM{OrgVM: s.orgBase(w, r, u, c, org, role, "referencias", "Referencias"), Max: md.MaxOrgAutolinks}
+	vm := vbase.OrgAutolinksVM{OrgVM: s.orgBase(w, r, u, c, org, role, "referencias", textos.IssuesIRefPestana.T(r.Context())), Max: md.MaxOrgAutolinks}
 	for _, l := range items {
 		vm.Items = append(vm.Items, vbase.AutolinkRow{ID: l.ID.String(), Prefix: l.Prefix, URL: l.UrlTemplate})
 	}
@@ -167,7 +168,7 @@ func (s *Server) orgAutolinkPost(w http.ResponseWriter, r *http.Request, c accou
 }
 
 func (s *Server) orgAutolinkAdd(w http.ResponseWriter, r *http.Request, _ store.User, c accounts.Caller) {
-	s.orgAutolinkPost(w, r, c, "Referencia añadida.", func(org store.Organization) error {
+	s.orgAutolinkPost(w, r, c, textos.IssuesIRefAnadida.T(r.Context()), func(org store.Organization) error {
 		return s.accounts.AddOrgAutolink(r.Context(), c, org, formVal(r, "prefijo"), formVal(r, "direccion"))
 	})
 }
@@ -178,7 +179,7 @@ func (s *Server) orgAutolinkEdit(w http.ResponseWriter, r *http.Request, _ store
 		s.notFound(w, r)
 		return
 	}
-	s.orgAutolinkPost(w, r, c, "Referencia guardada.", func(org store.Organization) error {
+	s.orgAutolinkPost(w, r, c, textos.IssuesIRefGuardada.T(r.Context()), func(org store.Organization) error {
 		return s.accounts.UpdateOrgAutolink(r.Context(), c, org, id, formVal(r, "prefijo"), formVal(r, "direccion"))
 	})
 }
@@ -189,7 +190,7 @@ func (s *Server) orgAutolinkRemove(w http.ResponseWriter, r *http.Request, _ sto
 		s.notFound(w, r)
 		return
 	}
-	s.orgAutolinkPost(w, r, c, "Referencia quitada.", func(org store.Organization) error {
+	s.orgAutolinkPost(w, r, c, textos.IssuesIRefQuitada.T(r.Context()), func(org store.Organization) error {
 		return s.accounts.RemoveOrgAutolink(r.Context(), c, org, id)
 	})
 }

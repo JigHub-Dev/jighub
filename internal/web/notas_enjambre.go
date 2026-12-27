@@ -11,6 +11,7 @@ import (
 	"jighub/internal/authz"
 	"jighub/internal/issues"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 	"jighub/internal/web/vistas/vrevision"
 )
@@ -36,7 +37,7 @@ func (s *Server) swarmNotesPage(w http.ResponseWriter, r *http.Request, ref vbas
 		s.notFound(w, r)
 		return
 	}
-	pg, err := s.dbPage(ctx, ref, u, "issues", "Notas para agentes", vbase.Crumb{Label: "Notas para agentes"})
+	pg, err := s.dbPage(ctx, ref, u, "issues", textos.RevisionUnionNotasTitulo.T(ctx), vbase.Crumb{Label: textos.RevisionUnionNotasTitulo.T(ctx)})
 	if err != nil {
 		s.jigdFail(w, r, err)
 		return
@@ -48,11 +49,11 @@ func (s *Server) swarmNotesPage(w http.ResponseWriter, r *http.Request, ref vbas
 	f := issues.SwarmNoteFilter{Search: q.Get("q"), Path: q.Get("ruta"), All: q.Get("todas") != ""}
 	list, err := s.issues.SwarmNotes(ctx, convProject(ref), f)
 	if errors.Is(err, issues.ErrSwarmNotePath) {
-		pg.Flash, pg.FlashKind = flashTexts["nota-ruta"][1], flashTexts["nota-ruta"][0]
+		pg.FlashKind, pg.Flash, _ = flashIn(ctx, "nota-ruta")
 		list, err = nil, nil
 	}
 	if err != nil {
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer las notas", err.Error())
+		s.fail(w, r, http.StatusInternalServerError, textos.RevisionUnionNotasNoLeer.T(ctx), err.Error())
 		return
 	}
 	vm := vrevision.SwarmNotesVM{Page: pg, Base: ref.Base(), Search: f.Search, Path: f.Path, All: f.All, CanWrite: s.swarmNotePerson(ctx, ref, u)}
@@ -77,7 +78,7 @@ func (s *Server) swarmNoteDone(w http.ResponseWriter, r *http.Request, ref vbase
 	case errors.Is(err, issues.ErrNoSwarmNote), errors.Is(err, issues.ErrSwarmNoteRetired):
 		code = "nota-no"
 	case err != nil:
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos guardar la nota", err.Error())
+		s.fail(w, r, http.StatusInternalServerError, textos.RevisionUnionNotasNoGuardar.T(r.Context()), err.Error())
 		return
 	}
 	s.done(w, r, ref, code, "")
@@ -135,18 +136,14 @@ func (s *Server) swarmNoteDelete(ctx context.Context, _ *http.Request, ref vbase
 }
 
 func init() {
-	for k, v := range map[string][2]string{
-		"nota-guardada": {"ok", "Nota guardada: la recibirá quien trabaje ahí."},
-		"nota-fijada":   {"ok", "Nota fijada: no caduca y se entrega la primera."},
-		"nota-suelta":   {"ok", "Nota soltada."},
-		"nota-retirada": {"ok", "Retirada: ya no se entrega."},
-		"nota-borrada":  {"ok", "Nota borrada."},
-		"nota-texto":    {"aviso", "Escribe una o dos frases (hasta 400 caracteres; el motivo, hasta 200)."},
-		"nota-ruta":     {"aviso", "La ruta es la de un archivo o carpeta del proyecto, relativa y sin «..»."},
-		"nota-dias":     {"aviso", "Una nota dura de 1 a 180 días."},
-		"nota-tope":     {"aviso", "Hay demasiadas notas vigentes: borra o retira las que ya no sirvan."},
-		"nota-no":       {"aviso", "Esa nota ya no está o ya estaba retirada."},
-	} {
-		flashTexts[k] = v
-	}
+	flashAdd("nota-guardada", "ok", textos.RevisionUnionNotasGuardada)
+	flashAdd("nota-fijada", "ok", textos.RevisionUnionNotasYaFijada)
+	flashAdd("nota-suelta", "ok", textos.RevisionUnionNotasSoltada)
+	flashAdd("nota-retirada", "ok", textos.RevisionUnionNotasYaRetirada)
+	flashAdd("nota-borrada", "ok", textos.RevisionUnionNotasBorrada)
+	flashAdd("nota-texto", "aviso", textos.RevisionUnionNotasMalTexto)
+	flashAdd("nota-ruta", "aviso", textos.RevisionUnionNotasMalRuta)
+	flashAdd("nota-dias", "aviso", textos.RevisionUnionNotasMalDias)
+	flashAdd("nota-tope", "aviso", textos.RevisionUnionNotasTope)
+	flashAdd("nota-no", "aviso", textos.RevisionUnionNotasNoEsta)
 }

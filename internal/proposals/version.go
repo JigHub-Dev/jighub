@@ -2,13 +2,14 @@ package proposals
 
 import (
 	"context"
-	"fmt"
 	"slices"
 	"strings"
 
 	"github.com/google/uuid"
 
 	"jighub/internal/candado"
+	"jighub/internal/idioma"
+	"jighub/internal/textos"
 )
 
 // Unir y aprobar pruebas valen para la versión que se tenía delante y para ninguna otra: quien propone no puede colar otra entre
@@ -22,26 +23,28 @@ type ErrVersionChanged struct {
 	Upload                bool // se subía una versión nueva que partía de Seen
 }
 
-func (e *ErrVersionChanged) Error() string {
-	msg := fmt.Sprintf("No se hizo nada: la propuesta #%d va por la versión %d y tú revisaste la %d.", e.Number, e.Current, e.Seen)
+func (e *ErrVersionChanged) Error() string { return e.said(idioma.Con(context.Background(), "es")) }
+
+func (e *ErrVersionChanged) said(ctx context.Context) string {
+	msg := textos.RevisionTroncoVersionNadaHecho.T(ctx, e.Number, e.Current, e.Seen)
 	if e.Upload {
-		msg = fmt.Sprintf("No se subió nada: la propuesta #%d va por la versión %d y tu cambio parte de la %d.", e.Number, e.Current, e.Seen)
+		msg = textos.RevisionTroncoVersionNadaSubido.T(ctx, e.Number, e.Current, e.Seen)
 	}
 	if n := len(e.Paths); n > 0 {
 		shown := strings.Join(e.Paths[:min(n, 10)], ", ")
 		if n > 10 {
-			shown += fmt.Sprintf(" y %d más", n-10)
+			shown += textos.RevisionTroncoVersionYMas.T(ctx, n-10)
 		}
-		msg += " Entre las dos cambia: " + shown + "."
+		msg += textos.RevisionTroncoVersionEntreLasDos.T(ctx, shown)
 	}
 	if e.Upload {
-		return msg + fmt.Sprintf(" Rehaz el cambio sobre la versión %d y súbelo diciendo que parte de ella.", e.Current)
+		return msg + textos.RevisionTroncoVersionRehaz.T(ctx, e.Current)
 	}
-	return msg + " Mira la versión de ahora (en la web, en «Archivos») y repite con ella."
+	return msg + textos.RevisionTroncoVersionMiraLaNueva.T(ctx)
 }
 
 // Unwrap la hace un fallo que se enseña tal cual (IsUserError).
-func (e *ErrVersionChanged) Unwrap() error { return &Error{Msg: e.Error()} }
+func (e *ErrVersionChanged) Unwrap() error { return &Error{Msg: e.Error(), Dicho: e.said} }
 
 // versionLock ordena lo que cambia la versión de una propuesta (AddRevision) con lo que actúa sobre una versión concreta (Merge).
 // Es aparte del cerrojo del tronco corto, que una prueba en segundo plano puede tener minutos; quien toma los dos, primero aquel.

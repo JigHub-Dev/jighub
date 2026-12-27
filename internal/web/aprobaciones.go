@@ -13,10 +13,12 @@ import (
 
 	"jighub/internal/approvals"
 	"jighub/internal/authz"
+	"jighub/internal/idioma"
 	"jighub/internal/jigd"
 	"jighub/internal/notify"
 	"jighub/internal/store"
 	"jighub/internal/tapado"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 	"jighub/internal/web/vistas/vrevision"
 )
@@ -31,13 +33,13 @@ func (s *Server) approvals(w http.ResponseWriter, r *http.Request, ref vbase.Pro
 func (s *Server) approvalsFragment(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	vm, ok := s.approvalsVM(w, r, ref, u)
 	if ok {
-		s.render(w, r, http.StatusOK, vrevision.ApprovalsLive(vm))
+		s.fragment(w, r, http.StatusOK, vrevision.ApprovalsLive(vm))
 	}
 }
 
 func (s *Server) approvalsVM(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) (vrevision.ApprovalsVM, bool) {
 	ctx := r.Context()
-	pg, err := s.projectPage(ctx, ref, u, "aprobaciones", "Aprobaciones", vbase.Crumb{Label: "Aprobaciones"})
+	pg, err := s.projectPage(ctx, ref, u, "aprobaciones", textos.BarraAprobaciones.T(ctx), vbase.Crumb{Label: textos.BarraAprobaciones.T(ctx)})
 	if err != nil {
 		s.jigdFail(w, r, err)
 		return vrevision.ApprovalsVM{}, false
@@ -164,15 +166,15 @@ func (s *Server) decideApproval(approve bool) func(http.ResponseWriter, *http.Re
 		}
 		switch {
 		case errors.Is(err, approvals.ErrForbidden):
-			s.fail(w, r, http.StatusForbidden, "No puedes decidir esta aprobación", "Las aprobaciones de zona las decide una persona con permiso de aprobar en el proyecto.")
+			s.fail(w, r, http.StatusForbidden, textos.RevisionAgentesAprobNoPuedesDecidir.T(ctx), textos.RevisionAgentesAprobDecideOtro.T(ctx))
 		case errors.Is(err, approvals.ErrOwnChange):
-			s.fail(w, r, http.StatusForbidden, "No puedes decidir tu propio cambio", vbase.Capitalize(err.Error())+".")
+			s.fail(w, r, http.StatusForbidden, textos.RevisionAgentesAprobNoPropio.T(ctx), vbase.Capitalize(idioma.Mensaje(ctx, err))+".")
 		case stale != nil:
-			s.fail(w, r, http.StatusConflict, "No entró al tronco", vbase.Capitalize(err.Error())+".")
+			s.fail(w, r, http.StatusConflict, textos.RevisionAgentesAprobNoEntro.T(ctx), vbase.Capitalize(stale.Mensaje(ctx))+".")
 		case errors.Is(err, approvals.ErrBusy):
-			s.fail(w, r, http.StatusConflict, "Prueba otra vez", vbase.Capitalize(err.Error())+".")
+			s.fail(w, r, http.StatusConflict, textos.RevisionAgentesAprobPruebaOtra.T(ctx), vbase.Capitalize(idioma.Mensaje(ctx, err))+".")
 		case errors.Is(err, approvals.ErrTrunkClosed):
-			s.fail(w, r, http.StatusConflict, "Ese tronco ya está cerrado", vbase.Capitalize(err.Error())+".")
+			s.fail(w, r, http.StatusConflict, textos.RevisionAgentesAprobTroncoCerrado.T(ctx), vbase.Capitalize(idioma.Mensaje(ctx, err))+".")
 		case errors.Is(err, approvals.ErrReason):
 			http.Redirect(w, r, back+"?r=motivo", http.StatusSeeOther)
 		case errors.Is(err, approvals.ErrWithdrawn):
@@ -227,10 +229,10 @@ func (s *Server) withdraw(w http.ResponseWriter, r *http.Request, ref vbase.Proj
 	res, err := svc.Withdraw(ctx, actorOf(u), ref.Project, id, clientIP(r))
 	switch {
 	case errors.Is(err, approvals.ErrNotYours):
-		s.fail(w, r, http.StatusForbidden, "No puedes retirar este cambio", vbase.Capitalize(err.Error())+".")
+		s.fail(w, r, http.StatusForbidden, textos.RevisionAgentesAprobNoPuedesRetirar.T(ctx), vbase.Capitalize(idioma.Mensaje(ctx, err))+".")
 		return
 	case errors.Is(err, approvals.ErrTrunkClosed):
-		s.fail(w, r, http.StatusConflict, "Ese tronco ya está cerrado", vbase.Capitalize(err.Error())+".")
+		s.fail(w, r, http.StatusConflict, textos.RevisionAgentesAprobTroncoCerrado.T(ctx), vbase.Capitalize(idioma.Mensaje(ctx, err))+".")
 		return
 	case errors.Is(err, approvals.ErrDecided):
 		if n > 0 {

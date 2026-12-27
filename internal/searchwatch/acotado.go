@@ -13,11 +13,13 @@ import (
 
 	"jighub/internal/authz"
 	"jighub/internal/codesearch"
+	"jighub/internal/idioma"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // ErrScope es guardar, con un token limitado, una búsqueda que no se ciñe a sus proyectos. No dice si lo que nombra existe.
-var ErrScope = errors.New("este token está limitado a unos proyectos: la búsqueda tiene que ceñirse a ellos con proyecto:organización/nombre")
+var ErrScope = idioma.NuevoError(textos.CodigoBuscaSavedScope)
 
 // For es el servicio tal como lo ve quien pide con ese token; nil (sin token) lo ve todo.
 func (s *Service) For(scope *authz.TokenScope) *Service {

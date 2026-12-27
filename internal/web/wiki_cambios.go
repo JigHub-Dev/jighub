@@ -6,6 +6,7 @@ import (
 	"net/http"
 
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 	"jighub/internal/web/vistas/vtrabajo"
 )
@@ -20,6 +21,6 @@ func (s *Server) wikiChanges(w http.ResponseWriter, r *http.Request, ref vbase.P
 	if s.announceFeeds(r.Context()) {
 		vm.Feed = wikiFeedHref(ref)
 	}
-	vm.Page = s.wikiPage(w, r, ref, u, "Cambios recientes de la wiki", vbase.Crumb{Label: "Cambios recientes"})
+	vm.Page = s.wikiPage(w, r, ref, u, textos.IssuesDWikiRecientesWiki.T(r.Context()), vbase.Crumb{Label: textos.IssuesDWikiRecientes.T(r.Context())})
 	s.render(w, r, http.StatusOK, vtrabajo.WikiChangesView(vm))
 }

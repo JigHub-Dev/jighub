@@ -14,6 +14,7 @@ import (
 	"jighub/internal/jigd"
 	"jighub/internal/rls"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/tope"
 	"jighub/internal/trunks"
 	"jighub/internal/udiff"
@@ -53,29 +54,31 @@ type bigFile struct{ big *jigd.ContentTooLarge }
 
 func (b bigFile) Error() string { return fileTooBig(b.big.Path, b.big.Size) }
 
-func (b bigFile) Unwrap() []error { return []error{b.big, &Error{Msg: b.Error()}} }
+func (b bigFile) Unwrap() []error {
+	return []error{b.big, decir(func(c context.Context) string { return fileTooBigIn(c, b.big.Path, b.big.Size) })}
+}
 
 // fromSource arma el cambio que va de From a To en el proyecto fuente sobre el proyecto p en `base`, mezclando a tres vías: lo que
 // p ya tiene se salta, lo que p no tocó se toma entero y lo que tocaron los dos se mezcla por líneas o se rechaza con su ruta.
 func (s *Service) fromSource(ctx context.Context, p store.Project, base uint64, src SourceInput) ([]target, error) {
 	if !linked(p, src.Project) {
-		return nil, fail("Ese proyecto no es un derivado de este ni su original.")
+		return nil, diTexto(textos.RevisionUnionEntreNoDerivado)
 	}
 	// Una fila en duda no trae ni recibe: su nombre puede ser hoy el proyecto de otro.
 	if p.JigdDoubtMs != nil || src.Project.JigdDoubtMs != nil {
-		return nil, fail("No se puede traer nada entre estos proyectos hasta decidir si el que tiene jig es el mismo o es otro.")
+		return nil, diTexto(textos.RevisionUnionEntreEnDuda)
 	}
 	if src.Trunk != "" {
 		if trunks.ValidTrunkName(src.Trunk) != nil {
-			return nil, fail("Ese tronco no es válido.")
+			return nil, diTexto(textos.RevisionUnionTroncoInvalido)
 		}
 		// @1 es el nacimiento del tronco, con el árbol entero de donde salió: desde @0 se propondría todo ese árbol.
 		if src.From == 0 {
-			return nil, fail("En un tronco el rango empieza en @1, su nacimiento, o después.")
+			return nil, diTexto(textos.RevisionUnionEntreRangoDesde)
 		}
 	}
 	if src.To <= src.From {
-		return nil, fail("El rango de origen va de un @N a otro más nuevo (por ejemplo @%d..@%d).", src.From, src.From+1)
+		return nil, diTexto2(textos.RevisionUnionEntreRangoOrden, src.From, src.From+1)
 	}
 	from := src.Project.JigdProject
 	// Solo las lecturas del origen van a su tronco: lo que hay en p se lee siempre de `principal`.
@@ -97,7 +100,7 @@ func (s *Service) fromSource(ctx context.Context, p store.Project, base uint64, 
 		d, err = s.jig.DiffRange(theirCtx, from, src.From, src.To, "", true)
 		var refused *jigd.Error
 		if errors.As(err, &refused) && (refused.Code == "NotFound" || refused.Code == "InvalidArgument") {
-			return fail("No se encontró ese rango en el origen: comprueba el tronco y que @%d y @%d existan en él.", src.From, src.To)
+			return diTexto2(textos.RevisionUnionEntreRangoNoEsta, src.From, src.To)
 		}
 		return err
 	})
@@ -105,7 +108,7 @@ func (s *Service) fromSource(ctx context.Context, p store.Project, base uint64, 
 		return nil, err
 	}
 	if d.Next != nil {
-		return nil, fail("Ese rango toca demasiados archivos: hazlo por partes, con un @N más cercano.")
+		return nil, diTexto(textos.RevisionUnionEntreDemasiados)
 	}
 	// `fork` es el derivado, sea la fuente (se propone de vuelta) o el destino (se trae de su original).
 	back := derivedFrom(src.Project, p)
@@ -150,7 +153,7 @@ func (s *Service) fromSource(ctx context.Context, p store.Project, base uint64, 
 	// El tope de la propuesta cuenta lo que de verdad cambia (al final del bucle); este solo acota cuánto se lee para saberlo.
 	most := CurrentLimits().Files
 	if len(paths) > 10*most {
-		return nil, fail("Ese rango toca %d archivos: propónlo por partes, con un @N más cercano.", len(paths))
+		return nil, diTexto1(textos.RevisionUnionEntreToca, len(paths))
 	}
 	var out []target
 	count := 0 // archivos que cambian o chocan
@@ -259,7 +262,7 @@ func (s *Service) fromSource(ctx context.Context, p store.Project, base uint64, 
 		out = append(out, t)
 	}
 	if count > most {
-		return nil, fail("Ese rango toca %d archivos y una propuesta admite hasta %d (sobran %d): hazlo por partes, con un @N más cercano.", count, most, count-most)
+		return nil, diTexto3(textos.RevisionUnionEntreExceso, count, most, count-most)
 	}
 	if len(clashes) > 0 {
 		return out, clashError(clashes) // lo que sí se puede mezclar va con el error: «Traer» aparta antes lo que no trae

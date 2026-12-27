@@ -15,13 +15,15 @@ import (
 	"jighub/internal/accounts"
 	"jighub/internal/audit"
 	"jighub/internal/authz"
+	"jighub/internal/idioma"
 	"jighub/internal/labels"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 	"jighub/internal/web/vistas/vtrabajo"
 )
 
-func init() { vbase.AuditLabels[audit.LabelMerged] = "Fusionó una etiqueta en otra" }
+func init() { issuesImportarAudit(audit.LabelMerged, textos.IssuesIEtqAud) }
 
 // orgLabelSet es el juego por omisión de la organización del proyecto (vacío si no tiene uno propio).
 func (s *Server) orgLabelSet(ctx context.Context, ref vbase.ProjectRef) ([]labels.Input, error) {
@@ -39,11 +41,11 @@ func (s *Server) labelAddDefaults(w http.ResponseWriter, r *http.Request, ref vb
 	switch {
 	case err != nil:
 		s.logErr(r, err)
-		s.avisoSet(w, "peligro", "No se pudieron añadir todas las etiquetas. Vuelve a intentarlo.")
+		s.avisoSet(w, "peligro", textos.IssuesIEtqNoAnadidas.T(ctx))
 	case len(added) == 0:
-		s.avisoSet(w, "aviso", "No faltaba ninguna etiqueta.")
+		s.avisoSet(w, "aviso", textos.IssuesIEtqNoFaltaba.T(ctx))
 	default:
-		s.avisoSet(w, "ok", "Etiquetas añadidas: "+strings.Join(added, ", ")+".")
+		s.avisoSet(w, "ok", textos.IssuesIEtqAnadidas.T(ctx, strings.Join(added, ", ")))
 	}
 	http.Redirect(w, r, ref.Base()+"/etiquetas", http.StatusSeeOther)
 }
@@ -59,7 +61,7 @@ func (s *Server) mergeVM(w http.ResponseWriter, r *http.Request, ref vbase.Proje
 	}
 	list, err := s.labels.Effective(ctx, convProject(ref))
 	if err != nil {
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer las etiquetas", err.Error())
+		s.fail(w, r, http.StatusInternalServerError, textos.IssuesIEtqNoLeer.T(ctx), idioma.Mensaje(ctx, err))
 		return vm, false
 	}
 	for _, l := range list {
@@ -73,7 +75,7 @@ func (s *Server) mergeVM(w http.ResponseWriter, r *http.Request, ref vbase.Proje
 		s.notFound(w, r)
 		return vm, false
 	}
-	vm.Page, err = s.dbPage(ctx, ref, u, "etiquetas", "Fusionar etiqueta", vbase.Crumb{Label: "Etiquetas", Href: ref.Base() + "/etiquetas"}, vbase.Crumb{Label: "Fusionar"})
+	vm.Page, err = s.dbPage(ctx, ref, u, "etiquetas", textos.IssuesIEtqFusionarEtiqueta.T(ctx), vbase.Crumb{Label: textos.ComunEtiquetas.T(ctx), Href: ref.Base() + "/etiquetas"}, vbase.Crumb{Label: textos.IssuesIEtqFusionar.T(ctx)})
 	if err != nil {
 		s.jigdFail(w, r, err)
 		return vm, false
@@ -129,13 +131,13 @@ func (s *Server) labelMerge(w http.ResponseWriter, r *http.Request, ref vbase.Pr
 			s.mergeFail(w, r, ref, err)
 			return
 		}
-		vm.Plan, vm.Error = &plan, "No se cambió nada: marca la casilla para confirmar la fusión."
+		vm.Plan, vm.Error = &plan, textos.IssuesIEtqMarca.T(ctx)
 		s.render(w, r, http.StatusUnprocessableEntity, vtrabajo.LabelMergeView(vm))
 		return
 	}
 	m, err := s.labels.Merge(ctx, p, vm.From.ID, into, seen, actorOf(&u), clientIP(r))
 	if errors.Is(err, labels.ErrMergeConfirm) {
-		vm.Plan, vm.Error = &m, "No se cambió nada: los usos cambiaron mientras confirmabas. Revisa el recuento de ahora."
+		vm.Plan, vm.Error = &m, textos.IssuesIEtqUsosCambiaron.T(ctx)
 		s.render(w, r, http.StatusConflict, vtrabajo.LabelMergeView(vm))
 		return
 	}
@@ -143,7 +145,7 @@ func (s *Server) labelMerge(w http.ResponseWriter, r *http.Request, ref vbase.Pr
 		s.mergeFail(w, r, ref, err)
 		return
 	}
-	s.avisoSet(w, "ok", "«"+m.From.Name+"» se fusionó en «"+m.Into.Name+"» y ya no existe. "+vbase.CountLabel(m.Issues, "issue", "issues")+" cambiaron de etiqueta.")
+	s.avisoSet(w, "ok", textos.IssuesIEtqFusionada.T(ctx, m.From.Name, m.Into.Name, textos.IssuesIEtqIssuesCifra.T(ctx, m.Issues)))
 	to := ref.Base() + "/etiquetas"
 	if m.Doubles.Issues > 0 {
 		to += "?fusion=1&dobles=" + m.Into.ID.String()
@@ -156,10 +158,10 @@ func (s *Server) mergeFail(w http.ResponseWriter, r *http.Request, ref vbase.Pro
 	case errors.Is(err, labels.ErrNotFound):
 		s.notFound(w, r)
 	case errors.Is(err, labels.ErrMergeSame), errors.Is(err, labels.ErrMergeInherited), errors.Is(err, labels.ErrMergePeople):
-		s.avisoSet(w, "peligro", "No se cambió nada: "+err.Error()+".")
+		s.avisoSet(w, "peligro", textos.IssuesIEtqNoCambio.T(r.Context(), idioma.Mensaje(r.Context(), err)))
 		http.Redirect(w, r, ref.Base()+"/etiquetas", http.StatusSeeOther)
 	default:
 		s.logErr(r, err)
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos fusionar las etiquetas", "No se cambió nada. Vuelve a intentarlo.")
+		s.fail(w, r, http.StatusInternalServerError, textos.IssuesIEtqNoFusionar.T(r.Context()), textos.IssuesIEtqNoCambioReintenta.T(r.Context()))
 	}
 }

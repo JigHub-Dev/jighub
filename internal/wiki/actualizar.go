@@ -13,10 +13,11 @@ import (
 
 	"jighub/internal/md"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // ErrRelinkHidden: actualizar los enlaces a una página oculta escribiría su título en otras.
-var ErrRelinkHidden = &Error{http.StatusConflict, "La página está oculta por moderación: sus enlaces no se actualizan, porque eso escribiría su título en otras páginas."}
+var ErrRelinkHidden = newError(http.StatusConflict, textos.IssuesDWikiErrEnlacesOculta)
 
 const relinkNote = "Enlaces actualizados tras cambiar de nombre una página"
 
@@ -30,7 +31,18 @@ type Relinked struct {
 }
 
 // RelinkSkipped es una página que no se pudo cambiar.
-type RelinkSkipped struct{ Slug, Title, Why string }
+type RelinkSkipped struct {
+	Slug, Title, Why string // Why, en español: lo lee la API
+	err              *Error
+}
+
+// WhyIn es el porqué en el idioma de quien lo lee en la web.
+func (r RelinkSkipped) WhyIn(ctx context.Context) string {
+	if r.err != nil {
+		return r.err.Mensaje(ctx)
+	}
+	return r.Why
+}
 
 // oldAddresses son las direcciones anteriores de la página que todavía llevan a ella: las que hoy no tiene otra página.
 func (s *Service) oldAddresses(ctx context.Context, p store.Project, page Page) (map[string]bool, error) {
@@ -191,7 +203,7 @@ func (s *Service) Relink(ctx context.Context, p store.Project, who Who, slug, ba
 		var we *Error
 		switch {
 		case errors.As(err, &we):
-			out.Skipped = append(out.Skipped, RelinkSkipped{Slug: cur.Slug, Title: cur.Title, Why: we.Msg})
+			out.Skipped = append(out.Skipped, RelinkSkipped{Slug: cur.Slug, Title: cur.Title, Why: we.Msg, err: we})
 		case err != nil:
 			return out, err
 		default:

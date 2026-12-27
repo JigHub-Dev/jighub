@@ -16,8 +16,10 @@ import (
 	"jighub/internal/atasco"
 	"jighub/internal/audit"
 	"jighub/internal/authz"
+	"jighub/internal/idioma"
 	"jighub/internal/issues"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // Los ajustes del enjambre que se copian.
@@ -60,11 +62,12 @@ func (s *Service) SwarmSources(ctx context.Context, c accounts.Caller, org store
 func (s *Service) Pull(ctx context.Context, c accounts.Caller, org store.Organization, target, from string, kinds []Kind, apply bool) (Report, error) {
 	rep := Report{Applied: apply}
 	if !inSession(c) {
-		return rep, refuse(accounts.KindForbidden, "Los ajustes del enjambre los copia una persona, no un agente ni un token.")
+		return rep, negar(accounts.KindForbidden, textos.ProyectoBaseACopEnjPersona)
 	}
+	en := hablar(ctx)
 	for _, k := range kinds {
 		if !k.Swarm() {
-			return rep, refuse(accounts.KindInvalid, "«%s» no es un ajuste del enjambre.", k)
+			return rep, refuse(accounts.KindInvalid, textos.ProyectoBaseACopEnjNoEs.T(en, string(k)))
 		}
 	}
 	var want []Kind
@@ -74,12 +77,12 @@ func (s *Service) Pull(ctx context.Context, c accounts.Caller, org store.Organiz
 		}
 	}
 	if len(want) == 0 {
-		return rep, refuse(accounts.KindInvalid, "Elige al menos qué copiar.")
+		return rep, negar(accounts.KindInvalid, textos.ProyectoBaseACopEligeQue)
 	}
 	if from = strings.ToLower(strings.TrimSpace(from)); from == "" {
-		return rep, refuse(accounts.KindInvalid, "Elige el proyecto del que copiar.")
+		return rep, negar(accounts.KindInvalid, textos.ProyectoBaseACopEnjOrigen)
 	}
-	src, notes, err := s.readSource(ctx, c, org, from, want)
+	src, notes, err := s.readSource(ctx, en, c, org, from, want)
 	if err != nil {
 		return rep, err
 	}
@@ -95,12 +98,12 @@ func (s *Service) readSwarm(ctx context.Context, c accounts.Caller, org store.Or
 	}
 	p := src.p
 	if !s.Authz.Member(ctx, c.Actor, authz.ProjectRes(p)) {
-		return refuse(accounts.KindForbidden, "Los ajustes del enjambre solo los ven los miembros, y no eres miembro de %s.", p.Slug)
+		return refuse(accounts.KindForbidden, textos.ProyectoBaseACopEnjMiembros.T(src.en, p.Slug))
 	}
 	var err error
 	if slices.Contains(kinds, QueueLimits) || slices.Contains(kinds, QueueClash) || slices.Contains(kinds, QuestionLimits) {
 		if s.Issues == nil {
-			return refuse(accounts.KindConflict, "La cola y las preguntas no están disponibles.")
+			return negar(accounts.KindConflict, textos.ProyectoBaseACopEnjSinCola)
 		}
 		if src.queue, err = s.Issues.QueueLimits(ctx, convProject(org, p)); err != nil {
 			return err
@@ -119,30 +122,33 @@ func (s *Service) readSwarm(ctx context.Context, c accounts.Caller, org store.Or
 
 // change es una cifra: cómo se llama, la de ahora y la del origen.
 type change struct {
-	label    string
+	label    idioma.Texto
 	old, new int
 }
 
 // changed son las líneas de las cifras que difieren, con la de ahora y la nueva; off es cómo se dice un cero.
-func changed(off string, list ...change) []string {
-	text := func(n int) string {
-		if n == 0 && off != "" {
-			return off
-		}
-		return strconv.Itoa(n)
-	}
-	var out []string
+func changed(off idioma.Texto, list ...change) []frase {
+	var out []frase
 	for _, x := range list {
-		if x.old != x.new {
-			out = append(out, fmt.Sprintf("%s: %s → %s", x.label, text(x.old), text(x.new)))
+		if x.old == x.new {
+			continue
 		}
+		out = append(out, func(en context.Context) string {
+			text := func(n int) string {
+				if n == 0 && off != (idioma.Texto{}) {
+					return off.T(en)
+				}
+				return strconv.Itoa(n)
+			}
+			return fmt.Sprintf("%s: %s → %s", x.label.T(en), text(x.old), text(x.new))
+		})
 	}
 	return out
 }
 
 // save anota las líneas de un grupo; al aplicar, primero lo guarda y lo audita como su pantalla.
 func (s *Service) save(ctx context.Context, c accounts.Caller, org store.Organization, p store.Project, apply bool, res *Result,
-	what string, lines []string, action string, detail map[string]any, do func() error) {
+	what idioma.Texto, lines []frase, action string, detail map[string]any, do func() error) {
 	if len(lines) == 0 {
 		return
 	}
@@ -151,19 +157,19 @@ func (s *Service) save(ctx context.Context, c accounts.Caller, org store.Organiz
 			msg := ""
 			for _, known := range []error{issues.ErrQueueSettings, issues.ErrQuestionSettings, atasco.ErrSettings} {
 				if errors.Is(err, known) {
-					msg = known.Error()
+					msg = enSuIdioma(res.en(), known)
 				}
 			}
 			if msg == "" {
-				msg = reason(ctx, "guardarlo", err)
+				msg = reason(ctx, res.en(), textos.ProyectoBaseACopAlGuardarlo, err)
 			}
-			res.Failed = append(res.Failed, what+": "+msg)
+			res.falla(what, msg)
 			return
 		}
 		audit.New(s.Q).Log(ctx, audit.Event{OrgID: &org.ID, Action: action, ResourceKind: "project", ResourceID: p.ID.String(), IP: c.IP,
 			Detail: detail}.By(c.Actor))
 	}
-	res.Changes = append(res.Changes, lines...)
+	res.cambia(lines...)
 }
 
 // copyQueue deja el plazo y los topes de la cola, qué hacer con lo que choca, o las dos cosas, como en el origen. Lo que no
@@ -172,7 +178,7 @@ func (s *Service) copyQueue(ctx context.Context, c accounts.Caller, org store.Or
 	dst := convProject(org, p)
 	have, err := s.Issues.QueueLimits(ctx, dst)
 	if err != nil {
-		res.Failed = append(res.Failed, "Cola de agentes: "+reason(ctx, "leer sus ajustes", err))
+		res.falla(textos.ProyectoBaseACopDeCola, reason(ctx, res.en(), textos.ProyectoBaseACopAlLeerSusAjustes, err))
 		return
 	}
 	want := have
@@ -183,23 +189,25 @@ func (s *Service) copyQueue(ctx context.Context, c accounts.Caller, org store.Or
 	if slices.Contains(kinds, QueueClash) {
 		want.WaitOnClash = src.queue.WaitOnClash
 	}
-	lines := changed("",
-		change{"Cola, horas que dura lo que toma un agente", have.Hours, want.Hours},
-		change{"Cola, tomados a la vez por un agente", have.PerAgent, want.PerAgent},
-		change{"Cola, tomados a la vez por responsable", have.PerOwner, want.PerOwner},
-		change{"Cola, tomados a la vez en el proyecto", have.PerProject, want.PerProject},
-		change{"Cola, issues que caben", have.Max, want.Max},
-		change{"Cola, intentos antes de esperar a una persona", have.Tries, want.Tries})
+	lines := changed(idioma.Texto{},
+		change{textos.ProyectoBaseACopColaHoras, have.Hours, want.Hours},
+		change{textos.ProyectoBaseACopColaPorAgente, have.PerAgent, want.PerAgent},
+		change{textos.ProyectoBaseACopColaPorResp, have.PerOwner, want.PerOwner},
+		change{textos.ProyectoBaseACopColaEnProyecto, have.PerProject, want.PerProject},
+		change{textos.ProyectoBaseACopColaCaben, have.Max, want.Max},
+		change{textos.ProyectoBaseACopColaIntentos, have.Tries, want.Tries})
 	if have.WaitOnClash != want.WaitOnClash {
-		text := func(wait bool) string {
-			if wait {
-				return "esperar a que se libere"
+		lines = append(lines, func(en context.Context) string {
+			text := func(wait bool) string {
+				if wait {
+					return textos.ProyectoBaseACopColaEsperar.T(en)
+				}
+				return textos.ProyectoBaseACopColaRepartir.T(en)
 			}
-			return "repartirlo diciendo quién está"
-		}
-		lines = append(lines, fmt.Sprintf("Cola, si solo queda lo que comparte carpetas con alguien: %s → %s", text(have.WaitOnClash), text(want.WaitOnClash)))
+			return textos.ProyectoBaseACopColaSiChoca.T(en, text(have.WaitOnClash), text(want.WaitOnClash))
+		})
 	}
-	s.save(ctx, c, org, p, apply, res, "Cola de agentes", lines, audit.QueueSettings, map[string]any{"horas": want.Hours,
+	s.save(ctx, c, org, p, apply, res, textos.ProyectoBaseACopDeCola, lines, audit.QueueSettings, map[string]any{"horas": want.Hours,
 		"por_agente": want.PerAgent, "por_responsable": want.PerOwner, "en_proyecto": want.PerProject, "en_cola": want.Max,
 		"intentos": want.Tries, "esperar_por_choque": want.WaitOnClash}, func() error { return s.Issues.SetQueueLimits(ctx, dst, want) })
 }
@@ -209,17 +217,17 @@ func (s *Service) copyQuestions(ctx context.Context, c accounts.Caller, org stor
 	dst := convProject(org, p)
 	have, err := s.Issues.QuestionLimits(ctx, dst)
 	if err != nil {
-		res.Failed = append(res.Failed, "Preguntas: "+reason(ctx, "leer sus ajustes", err))
+		res.falla(textos.ProyectoBaseACopDePreguntas, reason(ctx, res.en(), textos.ProyectoBaseACopAlLeerSusAjustes, err))
 		return
 	}
 	want := src.questions
-	lines := changed("",
-		change{"Preguntas, horas que espera antes de caducar", have.Hours, want.Hours},
-		change{"Preguntas, esperando a la vez de un agente", have.PerAgent, want.PerAgent},
-		change{"Preguntas, esperando a la vez por responsable", have.PerOwner, want.PerOwner},
-		change{"Preguntas, esperando a la vez en el proyecto", have.PerProject, want.PerProject},
-		change{"Preguntas, en 24 horas por responsable", have.PerDayOwner, want.PerDayOwner})
-	s.save(ctx, c, org, p, apply, res, "Preguntas", lines, audit.QuestionSettings, map[string]any{"horas": want.Hours,
+	lines := changed(idioma.Texto{},
+		change{textos.ProyectoBaseACopPregHoras, have.Hours, want.Hours},
+		change{textos.ProyectoBaseACopPregPorAgente, have.PerAgent, want.PerAgent},
+		change{textos.ProyectoBaseACopPregPorResp, have.PerOwner, want.PerOwner},
+		change{textos.ProyectoBaseACopPregEnProyecto, have.PerProject, want.PerProject},
+		change{textos.ProyectoBaseACopPregPorDia, have.PerDayOwner, want.PerDayOwner})
+	s.save(ctx, c, org, p, apply, res, textos.ProyectoBaseACopDePreguntas, lines, audit.QuestionSettings, map[string]any{"horas": want.Hours,
 		"por_agente": want.PerAgent, "por_responsable": want.PerOwner, "en_proyecto": want.PerProject, "por_dia": want.PerDayOwner},
 		func() error { return s.Issues.SetQuestionLimits(ctx, dst, want) })
 }
@@ -228,17 +236,17 @@ func (s *Service) copyQuestions(ctx context.Context, c accounts.Caller, org stor
 func (s *Service) copyStalls(ctx context.Context, c accounts.Caller, org store.Organization, src source, p store.Project, apply bool, res *Result) {
 	have, _, err := atasco.SettingsOf(ctx, s.Q, p.ID)
 	if err != nil {
-		res.Failed = append(res.Failed, "Alertas de atasco: "+reason(ctx, "leer los umbrales", err))
+		res.falla(textos.ProyectoBaseACopDeAtascos, reason(ctx, res.en(), textos.ProyectoBaseACopAlLeerUmbrales, err))
 		return
 	}
 	want := src.stalls
-	lines := changed("apagada",
-		change{"Alertas, minutos sin que entre nada", have.NoLandMinutes, want.NoLandMinutes},
-		change{"Alertas, minutos con el tronco en rojo", have.RedMinutes, want.RedMinutes},
-		change{"Alertas, porcentaje revertido en la última hora", have.RevertPercent, want.RevertPercent},
-		change{"Alertas, veces seguidas que choca un archivo o falla un issue", have.Repeat, want.Repeat},
-		change{"Alertas, minutos de una tarea esperando máquina", have.RunnerMinutes, want.RunnerMinutes})
-	s.save(ctx, c, org, p, apply, res, "Alertas de atasco", lines, audit.StallSettings, map[string]any{"sin_entrar": want.NoLandMinutes,
+	lines := changed(textos.ProyectoBaseACopAlertaApagada,
+		change{textos.ProyectoBaseACopAlertaSinEntrar, have.NoLandMinutes, want.NoLandMinutes},
+		change{textos.ProyectoBaseACopAlertaRojo, have.RedMinutes, want.RedMinutes},
+		change{textos.ProyectoBaseACopAlertaRevertido, have.RevertPercent, want.RevertPercent},
+		change{textos.ProyectoBaseACopAlertaSeguidas, have.Repeat, want.Repeat},
+		change{textos.ProyectoBaseACopAlertaRunner, have.RunnerMinutes, want.RunnerMinutes})
+	s.save(ctx, c, org, p, apply, res, textos.ProyectoBaseACopDeAtascos, lines, audit.StallSettings, map[string]any{"sin_entrar": want.NoLandMinutes,
 		"rojo": want.RedMinutes, "revertidos": want.RevertPercent, "seguidas": want.Repeat, "maquina": want.RunnerMinutes},
 		func() error { return atasco.SaveSettings(ctx, s.Q, p.ID, c.Actor.ID, want) })
 }

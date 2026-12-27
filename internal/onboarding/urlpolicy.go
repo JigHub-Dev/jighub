@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"jighub/internal/netguard"
+	"jighub/internal/textos"
 )
 
 // Policy dice qué direcciones de repositorio acepta jighub. Por defecto solo https a máquinas públicas: el servidor hace la conexión,
@@ -30,27 +31,27 @@ func ValidBranch(b string) bool {
 func (p Policy) Check(ctx context.Context, raw string) (*url.URL, error) {
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
-		return nil, invalid("Falta la dirección del repositorio.")
+		return nil, invalidB(textos.EntregaCFaltaLaDireccion)
 	}
 	u, err := url.Parse(raw)
 	if err != nil || u.Host == "" {
-		return nil, invalid("Esa dirección no se entiende. Pega la del repositorio, por ejemplo https://github.com/organizacion/proyecto.")
+		return nil, invalidB(textos.EntregaCDireccionIlegible)
 	}
 	switch {
 	case u.Scheme == "https", u.Scheme == "http" && p.AllowHTTP:
 	case u.Scheme == "http":
-		return nil, invalid("Solo se importa por https: http envía el contenido y el token sin cifrar.")
+		return nil, invalidB(textos.EntregaCSoloHttps)
 	default:
-		return nil, invalid("Usa una dirección https o ssh del repositorio.")
+		return nil, invalidB(textos.EntregaCHttpsOSsh)
 	}
 	if u.User != nil {
-		return nil, invalid("No pegues usuario ni contraseña en la dirección: pon el token en su campo, donde se guarda cifrado y se borra al terminar.")
+		return nil, invalidB(textos.EntregaCSinUsuarioEnLaDireccion)
 	}
 	if u.RawQuery != "" || u.Fragment != "" {
-		return nil, invalid("La dirección del repositorio no lleva «?» ni «#».")
+		return nil, invalidB(textos.EntregaCSinConsultaEnLaDireccion)
 	}
 	if strings.Trim(u.Path, "/") == "" {
-		return nil, invalid("Falta el repositorio: la dirección es como https://github.com/organizacion/proyecto.")
+		return nil, invalidB(textos.EntregaCFaltaElRepositorio)
 	}
 	u.Path = strings.TrimRight(u.Path, "/")
 	if !p.AllowPrivate {
@@ -78,13 +79,13 @@ func (p Policy) lookup(ctx context.Context, host string) ([]net.IP, error) {
 	}
 	ips, err := lookup(ctx, host)
 	if err != nil || len(ips) == 0 {
-		return nil, invalid("No encontramos la máquina «%s». Revisa la dirección.", host)
+		return nil, invalidEntregaB(func(ctx context.Context) string { return textos.EntregaCMaquinaNoEncontrada.T(ctx, host) })
 	}
 	return ips, nil
 }
 
 func internalHost(host string) error {
-	return invalid("«%s» es una máquina de red interna. Esta instalación solo importa de direcciones públicas (el administrador puede abrirlo con JIGHUB_IMPORT_ALLOW_PRIVATE).", host)
+	return invalidEntregaB(func(ctx context.Context) string { return textos.EntregaCMaquinaInterna.T(ctx, host) })
 }
 
 func (p Policy) checkHost(ctx context.Context, host string) error {

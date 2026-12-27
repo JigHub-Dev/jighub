@@ -34,7 +34,7 @@ func (h *Hub) HeldRevert(ctx context.Context, ev Event, human string) error {
 	var failed []error
 	for _, u := range slices.Concat(who.Approvers, who.Responsible) {
 		if ok, err := readers.UserSees(ctx, u, string(ev.Kind), pid); err != nil {
-			failed = append(failed, fmt.Errorf("permiso de %s: %w", u, err))
+			failed = append(failed, fmt.Errorf("permiso de %s: %w", u, err)) // idioma: no
 			continue
 		} else if !ok || h.muted(ctx, u, ev.Actor, actorOf) {
 			continue

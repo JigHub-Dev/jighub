@@ -1,6 +1,9 @@
 package vbase
 
 import (
+	"jighub/internal/idioma"
+	"jighub/internal/textos"
+	"context"
 	"strconv"
 	"jighub/internal/notebook"
 	"jighub/internal/ocultos"
@@ -37,13 +40,13 @@ templ OcultosNote(f ocultos.Found, ancla string) {
 	if f.Chars > 0 {
 		<p class="aviso-autoria aviso-oculto" role="note">
 			@ui.Icon("triangle-alert")
-			<span>{ ocultosText(f) }</span>
+			<span>{ ocultosText(ctx, f) }</span>
 			if ancla != "" {
 				<span>
 					if len(f.Lines) == 1 && !f.More {
-						Línea
+						{ textos.CodigoVerLinea.T(ctx) }
 					} else {
-						Líneas
+						{ textos.CodigoVerLineas.T(ctx) }
 					}
 					for i, n := range f.Lines {
 						if i > 0 {
@@ -52,12 +55,12 @@ templ OcultosNote(f ocultos.Found, ancla string) {
 						<a href={ templ.SafeURL("#" + ancla + strconv.Itoa(n)) }>{ strconv.Itoa(n) }</a>
 					}
 					if f.More {
-						y más
+						{ textos.CodigoVerYMas.T(ctx) }
 					}
 					.
 				</span>
 			} else {
-				<span>Abre «Código» para ver dónde.</span>
+				<span>{ textos.CodigoVerAbreCodigo.T(ctx) }</span>
 			}
 		</p>
 	}
@@ -71,7 +74,7 @@ templ mediaView(vm FileVM) {
 		} else {
 			<audio controls preload="metadata" src={ vm.V.Media.Src } aria-label={ vm.V.Media.Label }></audio>
 		}
-		<p class="mut">Si el navegador no puede reproducirlo, <a href={ templ.SafeURL(vm.L.Raw(vm.Path) + "?descargar=1") } hx-boost="false">descárgalo</a>.</p>
+		<p class="mut">{ textos.CodigoVerNoReproduce.T(ctx) } <a href={ templ.SafeURL(vm.L.Raw(vm.Path) + "?descargar=1") } hx-boost="false">{ textos.CodigoVerDescargalo.T(ctx) }</a>.</p>
 	</div>
 }
 
@@ -79,8 +82,8 @@ templ pdfView(vm FileVM) {
 	<div id={ vm.viewID() } class="cuerpo-aviso">
 		@ui.Icon("file")
 		<div>
-			<p><b>PDF de { HumanSize(vm.Size) }.</b> jighub no lo abre dentro de la página.</p>
-			<p class="mut"><a href={ templ.SafeURL(vm.L.Raw(vm.Path) + "?descargar=1") } hx-boost="false">Descargar el PDF</a></p>
+			<p><b>{ textos.CodigoVerPDFDe.T(ctx, idioma.Tamano(ctx, vm.Size)) }</b> { textos.CodigoVerPDFNoAbre.T(ctx) }</p>
+			<p class="mut"><a href={ templ.SafeURL(vm.L.Raw(vm.Path) + "?descargar=1") } hx-boost="false">{ textos.CodigoVerDescargarPDF.T(ctx) }</a></p>
 		</div>
 	</div>
 }
@@ -108,10 +111,10 @@ templ jsonView(vm FileVM) {
 		if vm.V.JSON.Shown < vm.V.JSON.Total {
 			<p class="aviso-autoria" role="note">
 				@ui.Icon("info")
-				El JSON formateado tiene { Thousands(vm.V.JSON.Total) } líneas: se muestran las primeras { Thousands(vm.V.JSON.Shown) }. <a href={ templ.SafeURL(vm.L.Raw(vm.Path)) } target="_blank" rel="noopener" hx-boost="false">Ver el archivo crudo</a>.
+				{ textos.CodigoVerJSONCortado.T(ctx, ThousandsIn(ctx, vm.V.JSON.Total), ThousandsIn(ctx, vm.V.JSON.Shown)) } <a href={ templ.SafeURL(vm.L.Raw(vm.Path)) } target="_blank" rel="noopener" hx-boost="false">{ textos.CodigoVerVerCrudo.T(ctx) }</a>.
 			</p>
 		}
-		<div class={ "codigo", ColsClass(vm.V.JSON.Cols) } role="region" aria-label={ "JSON formateado de " + vm.Name } tabindex="0">
+		<div class={ "codigo", ColsClass(vm.V.JSON.Cols) } role="region" aria-label={ textos.CodigoVerJSONDe.T(ctx, vm.Name) } tabindex="0">
 			<div class="cuerpo">
 				for _, c := range ChunkRange(vm.V.JSON.Chunks) {
 					{{ a, b := jsonChunk(vm.V.JSON, c) }}
@@ -137,13 +140,13 @@ templ TableView(vm FileVM) {
 		if t.Lenient {
 			<p class="aviso-autoria" role="note">
 				@ui.Icon("info")
-				El archivo tiene comillas mal cerradas; se leyó de forma tolerante y alguna celda podría salir distinta de lo que se quiso escribir.
+				{ textos.CodigoVerComillas.T(ctx) }
 			</p>
 		}
 		if t.Truncated {
 			<p class="aviso-autoria" role="note">
 				@ui.Icon("triangle-alert")
-				El archivo pesa { HumanSize(vm.Size) }: se leyó solo el primer MB, y sobre eso se filtra y se ordena. Las filas que siguen están en el <a href={ templ.SafeURL(vm.L.Raw(vm.Path)) } target="_blank" rel="noopener" hx-boost="false">archivo crudo</a>.
+				{ textos.CodigoVerTablaCortada.T(ctx, idioma.Tamano(ctx, vm.Size)) } <a href={ templ.SafeURL(vm.L.Raw(vm.Path)) } target="_blank" rel="noopener" hx-boost="false">{ textos.CodigoVerCrudoMinuscula.T(ctx) }</a>.
 			</p>
 		}
 		if t.Action != "" && t.All > 0 {
@@ -154,19 +157,19 @@ templ TableView(vm FileVM) {
 				if t.Query.Desc {
 					<input type="hidden" name="dir" value="desc"/>
 				}
-				<input class="entrada" type="search" name="filtro" value={ t.Query.Filter } maxlength="100" placeholder="Filtrar filas" aria-label="Filtrar filas"/>
+				<input class="entrada" type="search" name="filtro" value={ t.Query.Filter } maxlength="100" placeholder={ textos.CodigoVerFiltrarFilas.T(ctx) } aria-label={ textos.CodigoVerFiltrarFilas.T(ctx) }/>
 				if len(t.Head) > 1 && len(t.Head) <= maxFilterColumns {
-					<select class="entrada" name="en" aria-label="Columna en la que filtrar">
-						<option value="">Todas las columnas</option>
+					<select class="entrada" name="en" aria-label={ textos.CodigoVerColumnaFiltro.T(ctx) }>
+						<option value="">{ textos.CodigoVerTodasColumnas.T(ctx) }</option>
 						for i, h := range t.Head {
-							<option value={ strconv.Itoa(i + 1) } selected?={ t.Query.In == i+1 }>{ h.Text }</option>
+							<option value={ strconv.Itoa(i + 1) } selected?={ t.Query.In == i+1 }>{ headText(ctx, i, h) }</option>
 						}
 					</select>
 				}
-				<button class="btn btn-pequeno" type="submit">Filtrar</button>
+				<button class="btn btn-pequeno" type="submit">{ textos.CodigoVerFiltrar.T(ctx) }</button>
 				if t.Query.Filter != "" {
-					<span class="mut" role="status">{ Thousands(t.Total) } de { Thousands(t.All) } filas</span>
-					<a href={ templ.SafeURL(t.Clear) }>Quitar filtro</a>
+					<span class="mut" role="status">{ textos.CodigoVerFilasFiltradas.T(ctx, ThousandsIn(ctx, t.Total), ThousandsIn(ctx, t.All)) }</span>
+					<a href={ templ.SafeURL(t.Clear) }>{ textos.CodigoVerQuitarFiltro.T(ctx) }</a>
 				}
 			</form>
 		}
@@ -174,11 +177,11 @@ templ TableView(vm FileVM) {
 			<div class="cuerpo-aviso">
 				@ui.Icon("info")
 				<div>
-					<p><b>Ninguna fila contiene «{ t.Query.Filter }».</b></p>
+					<p><b>{ textos.CodigoVerNingunaFila.T(ctx, t.Query.Filter) }</b></p>
 					if t.Query.In > 0 {
-						<p class="mut">Se busca solo en la columna elegida, sin mirar mayúsculas ni tildes.</p>
+						<p class="mut">{ textos.CodigoVerSoloColumna.T(ctx) }</p>
 					} else {
-						<p class="mut">Se busca en todas las columnas, sin mirar mayúsculas ni tildes.</p>
+						<p class="mut">{ textos.CodigoVerEnTodas.T(ctx) }</p>
 					}
 				</div>
 			</div>
@@ -186,18 +189,18 @@ templ TableView(vm FileVM) {
 			<div class="cuerpo-aviso">
 				@ui.Icon("info")
 				<div>
-					<p><b>La tabla no tiene filas.</b> Solo trae el encabezado ({ Plural(len(t.Head), "columna", "columnas") }).</p>
-					<p class="mut">El código muestra el archivo tal cual.</p>
+					<p><b>{ textos.CodigoVerSinFilas.T(ctx) }</b> { textos.CodigoVerSoloEncabezado.T(ctx, textos.CodigoVerColumnasN.T(ctx, len(t.Head))) }</p>
+					<p class="mut">{ textos.CodigoVerCodigoTalCual.T(ctx) }</p>
 				</div>
 			</div>
 		} else {
-			<div class="tabla-marco" role="region" aria-label={ "Tabla de " + vm.Name } tabindex="0">
+			<div class="tabla-marco" role="region" aria-label={ textos.CodigoVerTablaDe.T(ctx, vm.Name) } tabindex="0">
 				<table class="tabla-datos">
-					<caption class="sr">{ vm.Name }: filas { Thousands(t.From) } a { Thousands(t.To) } de { Thousands(t.Total) }</caption>
+					<caption class="sr">{ vm.Name }: { textos.CodigoVerTablaTitulo.T(ctx, ThousandsIn(ctx, t.From), ThousandsIn(ctx, t.To), ThousandsIn(ctx, t.Total)) }</caption>
 					<thead>
 						<tr>
-							<th scope="col" class="tn"><span class="sr">Fila</span></th>
-							for _, h := range t.Head {
+							<th scope="col" class="tn"><span class="sr">{ textos.CodigoVerFilaEncabezado.T(ctx) }</span></th>
+							for i, h := range t.Head {
 								<th
 									scope="col"
 									class={ templ.KV("num", h.Num), templ.KV("vacia", h.Empty) }
@@ -207,10 +210,10 @@ templ TableView(vm FileVM) {
 									}
 								>
 									if h.Href == "" {
-										{ h.Text }
+										{ headText(ctx, i, h) }
 									} else {
 										<a href={ templ.SafeURL(h.Href) }>
-											{ h.Text }
+											{ headText(ctx, i, h) }
 											if h.Sort == "ascending" {
 												@ui.Icon("chevron-up")
 											} else if h.Sort == "descending" {
@@ -235,20 +238,20 @@ templ TableView(vm FileVM) {
 				</table>
 			</div>
 			<footer class="tabla-pie">
-				<span>Filas { Thousands(t.From) } a { Thousands(t.To) } de { Thousands(t.Total) }</span>
+				<span>{ textos.CodigoVerTablaPie.T(ctx, ThousandsIn(ctx, t.From), ThousandsIn(ctx, t.To), ThousandsIn(ctx, t.Total)) }</span>
 				if t.Pages > 1 {
-					<nav class="tabla-paginas" aria-label="Páginas de la tabla">
+					<nav class="tabla-paginas" aria-label={ textos.CodigoVerPaginasTabla.T(ctx) }>
 						if t.Page > 1 {
-							<a class="btn btn-pequeno btn-fantasma" href={ templ.SafeURL(t.First) }>Primera</a>
+							<a class="btn btn-pequeno btn-fantasma" href={ templ.SafeURL(t.First) }>{ textos.CodigoVerPrimera.T(ctx) }</a>
 							<a class="btn btn-pequeno btn-fantasma" href={ templ.SafeURL(t.Prev) } rel="prev">
 								@ui.Icon("chevron-left")
-								<span>Anterior</span>
+								<span>{ textos.ComunAnterior.T(ctx) }</span>
 							</a>
 						}
-						<span class="tabla-pagina">Página { strconv.Itoa(t.Page) } de { strconv.Itoa(t.Pages) }</span>
+						<span class="tabla-pagina">{ textos.CodigoVerPaginaDe.T(ctx, t.Page, t.Pages) }</span>
 						if t.Next != "" {
 							<a class="btn btn-pequeno btn-fantasma" href={ templ.SafeURL(t.Next) } rel="next">
-								<span>Siguiente</span>
+								<span>{ textos.ComunSiguiente.T(ctx) }</span>
 								@ui.Icon("chevron-right")
 							</a>
 						}
@@ -271,25 +274,25 @@ templ NotebookView(vm FileVM) {
 		if nb.HasHTML {
 			<p class="aviso-autoria" role="note">
 				@ui.Icon("info")
-				Algunas salidas son HTML y no se muestran: jighub no ejecuta ni inserta HTML de un notebook. Míralas en <a href={ templ.SafeURL(vm.L.File(vm.Path) + "?fuente=1") }>Código</a>.
+				{ textos.CodigoVerSalidasHTML.T(ctx) } <a href={ templ.SafeURL(vm.L.File(vm.Path) + "?fuente=1") }>{ textos.ComunCodigo.T(ctx) }</a>.
 			</p>
 		}
 		if len(nb.Cells) == 0 && nb.Notice == "" {
 			<div class="cuerpo-aviso">
 				@ui.Icon("info")
 				<div>
-					<p><b>Este notebook no tiene celdas.</b></p>
-					<p class="mut">El código muestra el JSON del archivo.</p>
+					<p><b>{ textos.CodigoVerSinCeldas.T(ctx) }</b></p>
+					<p class="mut">{ textos.CodigoVerMuestraJSON.T(ctx) }</p>
 				</div>
 			</div>
 		}
 		for _, c := range nb.Cells {
-			<section class={ "nb-celda", "nb-" + c.Type } aria-label={ "Celda " + strconv.Itoa(c.Index) + ", " + cellKindLabel(c) }>
+			<section class={ "nb-celda", "nb-" + c.Type } aria-label={ textos.CodigoVerCeldaN.T(ctx, c.Index, cellKindLabel(ctx, c)) }>
 				switch c.Type {
 					case "code":
 						<div class="nb-fila">
 							<span class="nb-etq">{ execLabel(c.Exec) }</span>
-							<pre class="nb-codigo" tabindex="0" role="group" aria-label={ "Código de la celda " + strconv.Itoa(c.Index) }><code class="l">
+							<pre class="nb-codigo" tabindex="0" role="group" aria-label={ textos.CodigoVerCodigoCelda.T(ctx, c.Index) }><code class="l">
 								@templ.Raw(c.Lines)
 							</code></pre>
 						</div>
@@ -302,8 +305,8 @@ templ NotebookView(vm FileVM) {
 						</div>
 					default:
 						<div class="nb-fila">
-							<span class="nb-etq">Cruda</span>
-							<pre class="nb-codigo nb-cruda" tabindex="0" role="group" aria-label={ "Contenido crudo de la celda " + strconv.Itoa(c.Index) }>{ c.Raw }</pre>
+							<span class="nb-etq">{ textos.CodigoVerCruda.T(ctx) }</span>
+							<pre class="nb-codigo nb-cruda" tabindex="0" role="group" aria-label={ textos.CodigoVerCrudoCelda.T(ctx, c.Index) }>{ c.Raw }</pre>
 						</div>
 				}
 				for _, o := range c.Outputs {
@@ -320,11 +323,11 @@ templ notebookOutput(vm FileVM, o NBOut) {
 		<div class="nb-cuerpo-salida">
 			switch o.Kind {
 				case "imagen":
-					<img class="nb-imagen" src={ templ.SafeURL(o.Src) } alt="Imagen producida por la celda" loading="lazy" decoding="async"/>
+					<img class="nb-imagen" src={ templ.SafeURL(o.Src) } alt={ textos.CodigoVerImagenCelda.T(ctx) } loading="lazy" decoding="async"/>
 				case "error":
 					<p class="nb-error-titulo">{ errorTitle(o) }</p>
 					if o.Text != "" {
-						<pre class="nb-texto-salida nb-error" tabindex="0" role="group" aria-label="Traceback del error">{ o.Text }</pre>
+						<pre class="nb-texto-salida nb-error" tabindex="0" role="group" aria-label={ textos.CodigoVerTraceback.T(ctx) }>{ o.Text }</pre>
 					}
 				case "html", "omitida":
 					<p class="nb-nota">{ o.Note }</p>
@@ -336,7 +339,7 @@ templ notebookOutput(vm FileVM, o NBOut) {
 					if o.Table != nil {
 						@notebookTable(o.Table)
 					} else {
-						<pre class={ "nb-texto-salida", templ.KV("nb-stderr", o.Stream == "stderr") } tabindex="0" role="group" aria-label={ outputAria(o) }>{ o.Text }</pre>
+						<pre class={ "nb-texto-salida", templ.KV("nb-stderr", o.Stream == "stderr") } tabindex="0" role="group" aria-label={ outputAria(ctx, o) }>{ o.Text }</pre>
 					}
 			}
 			if o.Note != "" && o.Kind != "html" && o.Kind != "omitida" {
@@ -348,7 +351,7 @@ templ notebookOutput(vm FileVM, o NBOut) {
 
 // notebookTable es la tabla de una salida (un DataFrame): jighub escribe las etiquetas y el texto va escapado.
 templ notebookTable(t *notebook.Table) {
-	<div class="nb-tabla" tabindex="0" role="group" aria-label="Tabla de la salida">
+	<div class="nb-tabla" tabindex="0" role="group" aria-label={ textos.CodigoVerTablaSalida.T(ctx) }>
 		<table>
 			for _, row := range t.Rows {
 				<tr>
@@ -365,11 +368,19 @@ templ notebookTable(t *notebook.Table) {
 	</div>
 }
 
-func outputAria(o NBOut) string {
-	if o.Stream == "stderr" {
-		return "Salida de error estándar"
+// headText es el encabezado de la columna i; el de una columna sin nombre se escribe en el idioma de ctx.
+func headText(ctx context.Context, i int, h TCell) string {
+	if h.Empty {
+		return textos.CodigoVerColumnaN.T(ctx, i+1)
 	}
-	return "Salida de la celda"
+	return h.Text
+}
+
+func outputAria(ctx context.Context, o NBOut) string {
+	if o.Stream == "stderr" {
+		return textos.CodigoVerSalidaError.T(ctx)
+	}
+	return textos.CodigoVerSalidaCelda.T(ctx)
 }
 
 func titleAttr(t string) templ.Attributes {

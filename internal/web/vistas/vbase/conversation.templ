@@ -6,6 +6,7 @@ import (
 	"strings"
 	"jighub/internal/conv"
 	"jighub/internal/labels"
+	"jighub/internal/textos"
 	"jighub/internal/web/ui"
 )
 
@@ -40,17 +41,17 @@ templ ReactionsBar(vm ChangeVM, c conv.Comment, action string) {
 			<input type="hidden" name="volver" value={ ReturnTo(vm) }/>
 			for _, r := range c.Reactions {
 				if vm.X.CanComment {
-					<button class="reac" type="submit" name="emoji" value={ r.Emoji.Key } aria-pressed={ strconv.FormatBool(r.Mine) } title={ r.Emoji.Label + ": " + strings.Join(r.Who, ", ") }>
-						<span aria-hidden="true">{ r.Emoji.Glyph }</span><span>{ strconv.Itoa(r.Count) }</span><span class="sr">{ r.Emoji.Label }</span>
+					<button class="reac" type="submit" name="emoji" value={ r.Emoji.Key } aria-pressed={ strconv.FormatBool(r.Mine) } title={ r.Emoji.Name(ctx) + ": " + strings.Join(r.Who, ", ") }>
+						<span aria-hidden="true">{ r.Emoji.Glyph }</span><span>{ strconv.Itoa(r.Count) }</span><span class="sr">{ r.Emoji.Name(ctx) }</span>
 					</button>
 				} else {
-					<span class="reac" title={ r.Emoji.Label + ": " + strings.Join(r.Who, ", ") }><span aria-hidden="true">{ r.Emoji.Glyph }</span><span>{ strconv.Itoa(r.Count) }</span><span class="sr">{ r.Emoji.Label }</span></span>
+					<span class="reac" title={ r.Emoji.Name(ctx) + ": " + strings.Join(r.Who, ", ") }><span aria-hidden="true">{ r.Emoji.Glyph }</span><span>{ strconv.Itoa(r.Count) }</span><span class="sr">{ r.Emoji.Name(ctx) }</span></span>
 				}
 			}
 			if vm.X.CanComment {
 				<details class="reac-mas">
-					<summary class="reac" aria-label="Añadir una reacción">@ui.Icon("smile-plus")</summary>
-					<div class="reac-lista" role="group" aria-label="Reacciones">
+					<summary class="reac" aria-label={ textos.RevisionCompararConvAnadirReaccion.T(ctx) }>@ui.Icon("smile-plus")</summary>
+					<div class="reac-lista" role="group" aria-label={ textos.RevisionCompararConvReacciones.T(ctx) }>
 						for _, e := range vm.X.Emojis {
 							<button class="reac" type="submit" name="emoji" value={ e.Key } title={ e.Label }><span aria-hidden="true">{ e.Glyph }</span><span class="sr">{ e.Label }</span></button>
 						}

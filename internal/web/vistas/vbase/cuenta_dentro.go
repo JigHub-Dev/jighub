@@ -1,25 +1,56 @@
 package vbase
 
+import (
+	"context"
+
+	"jighub/internal/idioma"
+	"jighub/internal/textos"
+)
+
 // Lo que se le dice a quien entró y no ve lo que esperaba. Solo habla de su propia cuenta: nunca de si algo ajeno existe.
 
+// cuentasEntrarEnEspanol sirve a las formas sin idioma, que usan las pantallas que todavía no pasan el de la petición.
+var cuentasEntrarEnEspanol = idioma.Con(context.Background(), string(idioma.ES))
+
 // OtherAccount es la salida para quien entró con la cuenta que no era.
-const OtherAccount = "Si no es la cuenta que esperabas, elige «Salir» en el menú de tu cuenta y entra con la otra."
+var OtherAccount = OtherAccountIn(cuentasEntrarEnEspanol)
+
+// OtherAccountIn es OtherAccount en el idioma de ctx.
+func OtherAccountIn(ctx context.Context) string { return textos.CuentasEntrarOtraCuenta.T(ctx) }
 
 // SignedInAs dice con qué cuenta se entró y cómo cambiar.
-func SignedInAs(handle string) string { return "Entraste como @" + handle + ". " + OtherAccount }
+func SignedInAs(handle string) string { return SignedInAsIn(cuentasEntrarEnEspanol, handle) }
 
-// NoOrgTitle y NoOrgHint son de quien no está en ninguna organización y no puede crear una.
-func NoOrgTitle(handle string) string {
-	return "Tu cuenta @" + handle + " no está en ninguna organización"
+// SignedInAsIn es SignedInAs en el idioma de ctx.
+func SignedInAsIn(ctx context.Context, handle string) string {
+	return textos.CuentasEntrarEntraste.T(ctx, handle) + " " + OtherAccountIn(ctx)
 }
 
-const NoOrgHint = "Pide una invitación, o acceso a un proyecto, a quien administra la organización donde esperabas entrar. Si ya te invitaron, abre el enlace y pulsa Aceptar. " + OtherAccount
+// NoOrgTitle y NoOrgHint son de quien no está en ninguna organización y no puede crear una.
+func NoOrgTitle(handle string) string { return NoOrgTitleIn(cuentasEntrarEnEspanol, handle) }
+
+// NoOrgTitleIn es NoOrgTitle en el idioma de ctx.
+func NoOrgTitleIn(ctx context.Context, handle string) string {
+	return textos.CuentasEntrarSinOrgTitulo.T(ctx, handle)
+}
+
+var NoOrgHint = NoOrgHintIn(cuentasEntrarEnEspanol)
+
+// NoOrgHintIn es NoOrgHint en el idioma de ctx.
+func NoOrgHintIn(ctx context.Context) string {
+	return textos.CuentasEntrarSinOrgPista.T(ctx) + " " + OtherAccountIn(ctx)
+}
 
 // NoPlaceToCreate es el texto de quien no es mantenedor en ninguna organización. Solo se ofrece crear una a quien puede.
 func NoPlaceToCreate(handle string, canCreateOrg bool) string {
-	const lead = "Un proyecto vive en una organización donde seas mantenedor. "
+	return NoPlaceToCreateIn(cuentasEntrarEnEspanol, handle, canCreateOrg)
+}
+
+// NoPlaceToCreateIn es NoPlaceToCreate en el idioma de ctx.
+func NoPlaceToCreateIn(ctx context.Context, handle string, canCreateOrg bool) string {
+	lead := textos.CuentasEntrarSinSitio.T(ctx) + " "
 	if canCreateOrg {
-		return lead + "Crea la tuya o pide que te hagan mantenedor de una."
+		return lead + textos.CuentasEntrarSinSitioCrea.T(ctx)
 	}
-	return lead + "Aquí las organizaciones las crea quien administra la instalación: pide que te hagan mantenedor de una. " + SignedInAs(handle)
+	return lead + textos.CuentasEntrarSinSitioPide.T(ctx) + " " + SignedInAsIn(ctx, handle)
 }

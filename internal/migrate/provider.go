@@ -8,14 +8,15 @@ package migrate
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"io"
 	"time"
 
 	"github.com/google/uuid"
 	"jighub/internal/conv"
+	"jighub/internal/idioma"
 	"jighub/internal/issueimport"
+	"jighub/internal/textos"
 )
 
 // Piezas que se pueden migrar, en el orden en que corren. El código no se trae: se sube antes con `jig git upload`, y lo demás se
@@ -36,22 +37,25 @@ const (
 var Pieces = []string{PieceLabels, PieceMilestones, PieceIssues, PieceReleases, PiecePulls, PieceWiki, PieceDiscussions}
 
 // PieceTitle es el nombre de una pieza para la persona.
-func PieceTitle(piece string) string {
+func PieceTitle(piece string) string { return PieceTitleIn(textos.EntregaAES(), piece) }
+
+// PieceTitleIn es PieceTitle en el idioma de ctx.
+func PieceTitleIn(ctx context.Context, piece string) string {
 	switch piece {
 	case PieceLabels:
-		return "Etiquetas"
+		return textos.EntregaFPiezaEtiquetas.T(ctx)
 	case PieceMilestones:
-		return "Hitos"
+		return textos.EntregaFPiezaHitos.T(ctx)
 	case PieceIssues:
-		return "Issues"
+		return textos.EntregaFPiezaIssues.T(ctx)
 	case PieceReleases:
-		return "Versiones"
+		return textos.EntregaFPiezaVersiones.T(ctx)
 	case PiecePulls:
-		return "Pull requests cerrados"
+		return textos.EntregaFPiezaPulls.T(ctx)
 	case PieceWiki:
 		return "Wiki"
 	case PieceDiscussions:
-		return "Discusiones"
+		return textos.EntregaFPiezaDiscusiones.T(ctx)
 	}
 	return piece
 }
@@ -247,7 +251,7 @@ func Register(name string, o Opener) { openers[name] = o }
 func Open(name, repo, token, base string) (Provider, error) {
 	o, ok := openers[name]
 	if !ok {
-		return nil, fmt.Errorf("migrate: no hay un origen llamado «%s»", name)
+		return nil, fmt.Errorf("migrate: no hay un origen llamado «%s»", name) // idioma: no, error interno
 	}
 	return o(repo, token, base)
 }
@@ -289,14 +293,19 @@ func PullWord(provider string) string {
 
 // PieceTitleFor es PieceTitle con el vocabulario del origen.
 func PieceTitleFor(provider, piece string) string {
+	return PieceTitleForIn(textos.EntregaAES(), provider, piece)
+}
+
+// PieceTitleForIn es PieceTitleFor en el idioma de ctx.
+func PieceTitleForIn(ctx context.Context, provider, piece string) string {
 	if piece == PiecePulls && provider == "gitlab" {
-		return "Merge requests cerrados"
+		return textos.EntregaFPiezaMerges.T(ctx)
 	}
-	return PieceTitle(piece)
+	return PieceTitleIn(ctx, piece)
 }
 
 // ErrInvalidRepo se devuelve cuando lo escrito no es un repositorio de ese origen.
-var ErrInvalidRepo = errors.New("no entiendo ese repositorio")
+var ErrInvalidRepo = idioma.NuevoError(textos.EntregaFRepoNoEntiendo)
 
 // IssueImporter lo cumple un Provider que sabe traer los issues del origen. La pieza «Issues» lo pide; si el origen no lo cumple, la
 // pieza falla diciéndolo.

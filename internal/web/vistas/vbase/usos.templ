@@ -3,6 +3,7 @@ package vbase
 import (
 	"strconv"
 
+	"jighub/internal/textos"
 	"jighub/internal/web/ui"
 )
 
@@ -13,8 +14,8 @@ templ SymUsesPage(vm SymUsesVM) {
 		<div class="pagina">
 			<header class="pagina-cab">
 				<div>
-					<h1>Usos de <span class="mono">{ vm.Name }</span> en otros proyectos</h1>
-					<p>Definido en <a href={ templ.SafeURL(vm.Base) }>{ vm.Project }</a>. Solo se miran los proyectos que puedes ver.</p>
+					<h1>{ textos.OrgFUsesTitleBefore.T(ctx) } <span class="mono">{ vm.Name }</span> { textos.OrgFUsesTitleAfter.T(ctx) }</h1>
+					<p>{ textos.OrgFDefinedIn.T(ctx) } <a href={ templ.SafeURL(vm.Base) }>{ vm.Project }</a>. { textos.OrgFOnlyVisible.T(ctx) }</p>
 				</div>
 			</header>
 			@SymUsesBody(vm)
@@ -23,15 +24,15 @@ templ SymUsesPage(vm SymUsesVM) {
 }
 
 templ SymUsesBody(vm SymUsesVM) {
-	<div data-titulo={ "Usos de " + vm.Name + " en otros proyectos" }>
+	<div data-titulo={ textos.OrgFUsesElsewhere.T(ctx, vm.Name) }>
 		if vm.Partial {
-			<p><button type="button" class="btn btn-pequeno" data-sim-nombre={ vm.Name }>Volver a las definiciones</button></p>
+			<p><button type="button" class="btn btn-pequeno" data-sim-nombre={ vm.Name }>{ textos.OrgFBackToDefs.T(ctx) }</button></p>
 		}
 		if vm.Def != "" {
 			<p class="sim-nota">
 				<a class="mono" href={ templ.SafeURL(vm.DefHref) }>{ vm.Def }</a>
 				if vm.Package != "" {
-					· se importa como <code>{ vm.Package }</code>
+					{ textos.OrgFImportedAs.T(ctx) } <code>{ vm.Package }</code>
 				}
 			</p>
 		}
@@ -40,7 +41,7 @@ templ SymUsesBody(vm SymUsesVM) {
 		} else if vm.Note != "" {
 			<p class="sim-nota">{ vm.Note }</p>
 		} else if len(vm.Choices) > 0 {
-			<p class="sim-nota">Hay varias definiciones de <code>{ vm.Name }</code>. Elige una:</p>
+			<p class="sim-nota">{ textos.OrgFSeveralDefs.T(ctx) } <code>{ vm.Name }</code>{ textos.OrgFPickOne.T(ctx) }</p>
 			<ul class="sim-ref-archivos">
 				for _, c := range vm.Choices {
 					<li><a class="mono" href={ templ.SafeURL(c.Href) }>{ c.Where }</a></li>
@@ -52,10 +53,13 @@ templ SymUsesBody(vm SymUsesVM) {
 				@SymUsesProject(p)
 			}
 			if vm.Stopped != "" {
-				<p class="sim-nota" role="note">@ui.Icon("info") { vm.Stopped }</p>
+				<p class="sim-nota" role="note">
+					@ui.Icon("info")
+					{ vm.Stopped }
+				</p>
 			}
 			if len(vm.Unsearched) > 0 {
-				<h3 class="sim-sub">Sin mirar</h3>
+				<h3 class="sim-sub">{ textos.OrgFNotSearched.T(ctx) }</h3>
 				<ul class="sim-ref-archivos">
 					for _, x := range vm.Unsearched {
 						<li><a href={ templ.SafeURL(x.SearchURL) }>{ x.Name }</a> <span class="mut">{ x.Why }</span></li>
@@ -63,15 +67,14 @@ templ SymUsesBody(vm SymUsesVM) {
 				</ul>
 			}
 			if vm.NextURL != "" {
-				<p><a class="btn btn-pequeno" href={ templ.SafeURL(vm.NextURL) }>Seguir en los siguientes proyectos</a></p>
+				<p><a class="btn btn-pequeno" href={ templ.SafeURL(vm.NextURL) }>{ textos.OrgFKeepSearching.T(ctx) }</a></p>
 			}
 			if vm.FirstURL != "" {
-				<p><a href={ templ.SafeURL(vm.FirstURL) }>Volver a los primeros</a></p>
+				<p><a href={ templ.SafeURL(vm.FirstURL) }>{ textos.OrgFBackToFirst.T(ctx) }</a></p>
 			}
 		}
 		<p class="sim-nota">
-			Seguro: declara la dependencia e importa el módulo que publica el nombre. Posible: falta algo de eso o no se puede saber
-			sin compilar. <a href={ templ.SafeURL(vm.TextURL) }>Buscar «{ vm.Name }» como texto en todos los proyectos</a>.
+			{ textos.OrgFCertaintyHelp.T(ctx) } <a href={ templ.SafeURL(vm.TextURL) }>{ textos.OrgFSearchAsText.T(ctx, vm.Name) }</a>.
 		</p>
 	</div>
 }
@@ -89,13 +92,13 @@ templ SymUsesProject(p SymUsesProjectVM) {
 						<a class="mono" href={ templ.SafeURL(f.Href) }>{ f.Path }</a>
 						<span class="mut">{ strconv.Itoa(f.Count) }</span>
 						if f.Sure {
-							<span class="sim-tipo sim-tipo-def">seguro</span>
+							<span class="sim-tipo sim-tipo-def">{ textos.OrgFSure.T(ctx) }</span>
 						} else {
-							<span class="sim-tipo">posible</span>
+							<span class="sim-tipo">{ textos.OrgFMaybe.T(ctx) }</span>
 						}
 					</p>
 					if f.Why != "" {
-						<p class="sim-nota">Posible porque { f.Why }.</p>
+						<p class="sim-nota">{ textos.OrgFMaybeBecause.T(ctx, f.Why) }</p>
 					}
 					<ul class="sim-ref-lineas">
 						for _, o := range f.Imports {
@@ -120,7 +123,7 @@ templ SymUseLine(o SymOccVM, isImport bool) {
 			<span class="sim-n mut">{ strconv.Itoa(o.Line) }</span>
 			<code>{ o.Text }</code>
 			if isImport {
-				<span class="sim-tipo">importación</span>
+				<span class="sim-tipo">{ textos.OrgFImportWord.T(ctx) }</span>
 			}
 		</a>
 	</li>

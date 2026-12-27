@@ -1,6 +1,7 @@
 package vcodigo
 
 import (
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 )
 
@@ -10,18 +11,18 @@ templ ChangeReleaseInfo(c *vbase.ChangeReleases) {
 	if c.First == nil {
 		<span>
 			if c.Reverted {
-				En ninguna versión
+				{ textos.EntregaEEnNingunaVersion.T(ctx) }
 			} else {
-				Todavía en ninguna versión
+				{ textos.EntregaETodaviaEnNinguna.T(ctx) }
 			}
 		</span>
 	} else {
-		<span>Desde <a class="mono" href={ templ.SafeURL(c.First.Href) }>{ c.First.Tag }</a></span>
+		<span>{ textos.EntregaEDesde.T(ctx) } <a class="mono" href={ templ.SafeURL(c.First.Href) }>{ c.First.Tag }</a></span>
 		if c.First.Prerelease {
 			if c.Stable != nil {
-				<span>estable desde <a class="mono" href={ templ.SafeURL(c.Stable.Href) }>{ c.Stable.Tag }</a></span>
+				<span>{ textos.EntregaEEstableDesde.T(ctx) } <a class="mono" href={ templ.SafeURL(c.Stable.Href) }>{ c.Stable.Tag }</a></span>
 			} else {
-				<span>preliminar</span>
+				<span>{ textos.EntregaEPreliminar.T(ctx) }</span>
 			}
 		}
 	}

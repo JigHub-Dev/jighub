@@ -9,6 +9,7 @@ import (
 
 	"jighub/internal/autoria"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vcodigo"
 )
 
@@ -22,7 +23,7 @@ const (
 )
 
 // parseHistFilter lee los filtros de la dirección; el segundo valor dice qué no se entendió.
-func parseHistFilter(q url.Values) (vcodigo.HistFilter, string) {
+func parseHistFilter(ctx context.Context, q url.Values) (vcodigo.HistFilter, string) {
 	f := vcodigo.HistFilter{Agente: strings.TrimSpace(q.Get("agente")), Persona: strings.TrimSpace(q.Get("persona")),
 		Desde: strings.TrimSpace(q.Get("desde")), HastaDia: strings.TrimSpace(q.Get("hasta_dia"))}
 	for _, v := range []struct {
@@ -30,7 +31,7 @@ func parseHistFilter(q url.Values) (vcodigo.HistFilter, string) {
 		max         int
 	}{{"agente", f.Agente, maxFiltroAgente}, {"persona", f.Persona, maxFiltroPersona}} {
 		if !utf8.ValidString(v.value) || strings.ContainsRune(v.value, 0) || utf8.RuneCountInString(v.value) > v.max {
-			return vcodigo.HistFilter{}, "El nombre del filtro «" + v.name + "» es demasiado largo o lleva caracteres que no valen."
+			return vcodigo.HistFilter{}, textos.RevisionAgentesFiltroNombreMalo.T(ctx, v.name)
 		}
 	}
 	day := func(s string) (time.Time, bool) {
@@ -42,15 +43,15 @@ func parseHistFilter(q url.Values) (vcodigo.HistFilter, string) {
 	}
 	var ok bool
 	if f.Since, ok = day(f.Desde); !ok {
-		return vcodigo.HistFilter{}, "Escribe la fecha «desde» así: 2026-12-31."
+		return vcodigo.HistFilter{}, textos.RevisionAgentesFiltroDesde.T(ctx)
 	}
 	if f.Until, ok = day(f.HastaDia); !ok {
-		return vcodigo.HistFilter{}, "Escribe la fecha «hasta» así: 2026-12-31."
+		return vcodigo.HistFilter{}, textos.RevisionAgentesFiltroHasta.T(ctx)
 	}
 	if !f.Until.IsZero() {
 		f.Until = f.Until.AddDate(0, 0, 1) // el día entero
 		if !f.Since.IsZero() && !f.Since.Before(f.Until) {
-			return vcodigo.HistFilter{}, "La fecha «desde» va después de la fecha «hasta»."
+			return vcodigo.HistFilter{}, textos.RevisionAgentesFiltroOrden.T(ctx)
 		}
 	}
 	return f, ""

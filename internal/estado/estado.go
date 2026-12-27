@@ -15,6 +15,9 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"jighub/internal/idioma"
+	"jighub/internal/textos"
 )
 
 // Las partes. La clave es la que guarda service_incidents.part; vacía, el incidente no es de una parte concreta.
@@ -27,17 +30,20 @@ const (
 // PartKeys son las partes en el orden en que salen.
 var PartKeys = []string{PartWeb, PartCode, PartJobs}
 
-// PartName es el nombre que lee la persona.
-func PartName(key string) string {
+// PartName es el nombre de la parte en español, para la API y los avisos.
+func PartName(key string) string { return PartLabel(key).En(idioma.ES) }
+
+// PartLabel es el nombre que lee la persona, en los dos idiomas; vacío si la parte no existe.
+func PartLabel(key string) idioma.Texto {
 	switch key {
 	case PartWeb:
-		return "Web"
+		return textos.ProyectoBaseAEstadoWeb
 	case PartCode:
-		return "Motor de código"
+		return textos.ProyectoBaseAEstadoCodigo
 	case PartJobs:
-		return "Trabajos en segundo plano"
+		return textos.ProyectoBaseAEstadoTrabajos
 	}
-	return ""
+	return idioma.Texto{}
 }
 
 // ValidPart dice si un incidente puede llevar esa parte.

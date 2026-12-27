@@ -9,8 +9,10 @@ import (
 
 	"jighub/internal/accounts"
 	"jighub/internal/authz"
+	"jighub/internal/idioma"
 	"jighub/internal/onboarding"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 )
 
@@ -18,12 +20,12 @@ import (
 // está en internal/onboarding.
 
 func init() {
-	vbase.AuditLabels[onboarding.ActTemplateMarked] = "Marcó un proyecto como plantilla"
-	vbase.AuditLabels[onboarding.ActTemplateUnmarked] = "Dejó de usar un proyecto como plantilla"
-	vbase.AuditLabels[onboarding.ActTemplateUndone] = "Deshizo un alta desde plantilla que no terminó"
+	vbase.AuditLabels[onboarding.ActTemplateMarked] = textos.CuentasDatosAuditPlantillaMarca.En(idioma.ES)
+	vbase.AuditLabels[onboarding.ActTemplateUnmarked] = textos.CuentasDatosAuditPlantillaQuita.En(idioma.ES)
+	vbase.AuditLabels[onboarding.ActTemplateUndone] = textos.CuentasDatosAuditPlantillaDeshecha.En(idioma.ES)
 }
 
-var visibilityWord = map[string]string{authz.VisPrivate: "privada", authz.VisInternal: "interna", authz.VisPublic: "pública"}
+var visibilityWord = map[string]idioma.Texto{authz.VisPrivate: textos.CuentasDatosVisPrivada, authz.VisInternal: textos.CuentasDatosVisInterna, authz.VisPublic: textos.CuentasDatosVisPublica}
 
 // templateChoices son las plantillas que la persona puede usar, de las organizaciones donde crea o públicas.
 func (s *Server) templateChoices(ctx context.Context, u store.User, actor authz.Actor, picked string) ([]vbase.TemplateChoice, error) {
@@ -38,7 +40,7 @@ func (s *Server) templateChoices(ctx context.Context, u store.User, actor authz.
 	var out []vbase.TemplateChoice
 	for _, t := range list {
 		value := t.OrgSlug + "/" + t.Project.Slug
-		out = append(out, vbase.TemplateChoice{Value: value, Description: t.Project.Description, Visibility: visibilityWord[t.Project.Visibility], Checked: value == picked})
+		out = append(out, vbase.TemplateChoice{Value: value, Description: t.Project.Description, Visibility: visibilityWord[t.Project.Visibility].T(ctx), Checked: value == picked})
 	}
 	return out, nil
 }
@@ -46,13 +48,13 @@ func (s *Server) templateChoices(ctx context.Context, u store.User, actor authz.
 func (s *Server) renderFromTemplate(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller, val map[string]string, msg string, status int) {
 	ctx := r.Context()
 	vm := vbase.FromTemplateVM{Orgs: s.orgChoices(ctx, u, val["org"]), Val: val, Error: msg, CanCreateOrg: s.canCreateOrg(u)}
-	vm.Vis = visOptions(val["visibilidad"])
+	vm.Vis = visOptionsIn(r.Context(), val["visibilidad"])
 	var err error
 	if vm.Templates, err = s.templateChoices(ctx, u, c.Actor, val["desde"]); err != nil {
-		vm.Error, status = s.userMessage(err)
+		vm.Error, status = s.userMessageIn(r.Context(), err)
 	}
-	vm.Page = s.pageFor(w, r, u, "Nuevo proyecto desde una plantilla", "proyectos",
-		vbase.Crumb{Label: "Proyectos", Href: "/proyectos"}, vbase.Crumb{Label: "Nuevo", Href: "/nuevo"}, vbase.Crumb{Label: "Desde una plantilla"})
+	vm.Page = s.pageFor(w, r, u, textos.CuentasDatosNuevoDesdePlantilla.T(ctx), "proyectos",
+		vbase.Crumb{Label: textos.ComunProyectos.T(ctx), Href: "/proyectos"}, vbase.Crumb{Label: textos.CuentasDatosNuevo.T(ctx), Href: "/nuevo"}, vbase.Crumb{Label: textos.CuentasDatosDesdePlantilla.T(ctx)})
 	s.render(w, r, status, vbase.FromTemplatePage(vm))
 }
 
@@ -80,25 +82,25 @@ func (s *Server) fromTemplatePost(w http.ResponseWriter, r *http.Request, u stor
 		val["visibilidad"] = s.underTemplate(ctx, u, c.Actor, val["desde"], s.proposedFor(ctx, s.orgChoices(ctx, u, val["org"])))
 	}
 	org, err := s.q.GetOrgBySlug(ctx, val["org"])
-	if err != nil {
-		s.renderFromTemplate(w, r, u, c, val, "Elige la organización donde se crea el proyecto.", http.StatusUnprocessableEntity)
+	if err != nil || !s.mayName(ctx, c, org, u) {
+		s.renderFromTemplate(w, r, u, c, val, textos.CuentasDatosEligeOrg.T(ctx), http.StatusUnprocessableEntity)
 		return
 	}
 	from, slug, ok := strings.Cut(val["desde"], "/")
 	if !ok {
-		s.renderFromTemplate(w, r, u, c, val, "Elige la plantilla.", http.StatusUnprocessableEntity)
+		s.renderFromTemplate(w, r, u, c, val, textos.CuentasDatosEligePlantilla.T(ctx), http.StatusUnprocessableEntity)
 		return
 	}
 	res, err := s.onb.CreateFromTemplate(ctx, c, onboarding.NewFromTemplate{Org: org, TemplateOrg: from, TemplateSlug: slug,
 		Name: val["nombre"], Title: val["titulo"], Description: val["descripcion"], Visibility: val["visibilidad"]})
 	if err != nil {
-		msg, status := s.userMessage(err)
+		msg, status := s.userMessageIn(r.Context(), err)
 		s.renderFromTemplate(w, r, u, c, val, msg, limitStatus(w, r, err, status))
 		return
 	}
 	warnings := res.NotCopied // primero: un aviso largo se recorta por el final
 	if len(res.Skipped) > 0 {
-		warnings = append(warnings, "No se copiaron, porque suelen llevar secretos: "+strings.Join(res.Skipped, ", ")+".")
+		warnings = append(warnings, textos.CuentasDatosNoSeCopiaronSecretos.T(ctx, strings.Join(res.Skipped, ", ")))
 	}
 	if len(warnings) > 0 {
 		s.avisoSet(w, "info", strings.Join(warnings, " "))
@@ -113,9 +115,9 @@ func (s *Server) templateMarkPost(w http.ResponseWriter, r *http.Request, ref vb
 		return
 	}
 	on := formVal(r, "accion") != "desmarcar"
-	msg := "Ahora es una plantilla: se pueden crear proyectos a partir de él."
+	msg := textos.CuentasDatosAhoraEsPlantilla.T(r.Context())
 	if !on {
-		msg = "Ya no es una plantilla. Los proyectos creados a partir de él no cambian."
+		msg = textos.CuentasDatosYaNoEsPlantilla.T(r.Context())
 	}
 	s.finish(w, r, ref.Base()+"/ajustes/avanzado", s.onb.SetProjectTemplate(r.Context(), c, ref.Project, on), msg)
 }

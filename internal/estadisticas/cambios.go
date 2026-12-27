@@ -2,10 +2,13 @@ package estadisticas
 
 import (
 	"cmp"
+	"context"
 	"slices"
 	"sort"
 	"strings"
 	"time"
+
+	"jighub/internal/textos"
 )
 
 // Cambio es un land del rango.
@@ -61,7 +64,7 @@ type Desglose struct {
 const TopeFilas = 50
 
 // SinPersona agrupa los cambios sin persona declarada ni cuenta vinculada.
-const SinPersona = "(sin persona)"
+const SinPersona = "(sin persona)" // idioma: no (clave de la fila; NombreIn)
 
 // Prefijo es la carpeta (dos niveles) de una ruta, la misma regla que StatsRutas.
 func Prefijo(path string) string {
@@ -72,7 +75,18 @@ func Prefijo(path string) string {
 	case 2:
 		return p[0] + "/"
 	}
-	return "(raíz)"
+	return "(raíz)" // idioma: no (clave de la fila; NombreIn)
+}
+
+// NombreIn es el nombre de una fila en el idioma de ctx: las dos que pone jighub se traducen.
+func NombreIn(ctx context.Context, name string) string {
+	switch name {
+	case SinPersona:
+		return textos.RevisionAgentesCifrasSinPersona.T(ctx)
+	case Prefijo(""):
+		return textos.RevisionAgentesCifrasRaiz.T(ctx)
+	}
+	return name
 }
 
 // Sesion es el nombre del agente sin sus subagentes, como los agrupa jig.

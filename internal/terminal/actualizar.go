@@ -111,8 +111,11 @@ func (p *peticion) avisarVersion() {
 	if err != nil {
 		return
 	}
-	s, err := alm.leerPropia()
-	if err != nil {
+	// Solo hace falta el servidor: el que la orden ya leyó vale aunque haya pasado su plazo.
+	var s sesion
+	if c := p.leida; c != nil && c.dir == alm.dir {
+		s = c.s
+	} else if s, err = alm.leerPropia(); err != nil {
 		return
 	}
 	ruta := filepath.Join(alm.dir, archivoAviso)

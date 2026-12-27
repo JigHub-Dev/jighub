@@ -1,7 +1,10 @@
 package vrevision
 
 import (
+	"context"
 	"jighub/internal/bitacora"
+	"jighub/internal/idioma"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 	"strings"
 )
@@ -15,29 +18,42 @@ type AgentActivityVM struct {
 	Problem                 string
 }
 
-var activityKindLabels = map[string]string{
-	bitacora.Change: "Cambios", bitacora.Proposal: "Propuestas", bitacora.Issue: "Issues", bitacora.Discussion: "Discusiones",
-	bitacora.Comment: "Comentarios", bitacora.Run: "Ejecuciones", bitacora.Audit: "Auditoría",
+var activityKindLabels = map[string]idioma.Texto{
+	bitacora.Change: textos.RevisionAgentesActividadCambios, bitacora.Proposal: textos.RevisionAgentesActividadPropuestas, bitacora.Issue: textos.RevisionAgentesActividadIssues, bitacora.Discussion: textos.RevisionAgentesActividadDiscusiones,
+	bitacora.Comment: textos.RevisionAgentesActividadComentarios, bitacora.Run: textos.RevisionAgentesActividadEjecuciones, bitacora.Audit: textos.RevisionAgentesActividadAuditoria,
+}
+
+// cifraMiles es vbase.TokenCount con el separador del idioma.
+func cifraMiles(ctx context.Context, n int64) string {
+	s := vbase.TokenCount(n)
+	if idioma.Actual(ctx) != idioma.ES {
+		s = strings.ReplaceAll(s, ".", ",")
+	}
+	return s
 }
 
 // activityTitle es la línea principal de una acción.
-func activityTitle(e bitacora.Entry) string {
+func activityTitle(ctx context.Context, e bitacora.Entry) string {
 	switch e.Kind {
 	case bitacora.Audit:
 		return vbase.AuditLabel(e.Title)
 	case bitacora.Comment:
-		return "Comentó " + e.Title
+		return textos.RevisionAgentesActividadComento.T(ctx, e.Title)
 	}
 	return e.Title
 }
 
-func activityDetail(e bitacora.Entry) string {
+func activityDetail(ctx context.Context, e bitacora.Entry) string {
 	where := e.Project
 	if where == "" {
 		where = e.Org
 	}
+	var kind string
+	if l, ok := activityKindLabels[e.Kind]; ok {
+		kind = l.T(ctx)
+	}
 	var out []string
-	for _, x := range []string{vbase.FechaHora(e.At), activityKindLabels[e.Kind], where, e.Ref} {
+	for _, x := range []string{idioma.DiaHora(ctx, e.At.Local()), kind, where, e.Ref} {
 		if x != "" {
 			out = append(out, x)
 		}
@@ -45,14 +61,14 @@ func activityDetail(e bitacora.Entry) string {
 	return strings.Join(out, " · ")
 }
 
-func activitySummaryLine(counts []bitacora.Count, labels map[string]string) string {
+func activitySummaryLine(ctx context.Context, counts []bitacora.Count, labels map[string]idioma.Texto) string {
 	var out []string
 	for _, c := range counts {
 		name := c.Name
-		if l := labels[name]; l != "" {
-			name = l
+		if l, ok := labels[name]; ok {
+			name = l.T(ctx)
 		}
-		out = append(out, name+": "+vbase.TokenCount(int64(c.N)))
+		out = append(out, name+": "+cifraMiles(ctx, int64(c.N)))
 	}
 	return strings.Join(out, " · ")
 }

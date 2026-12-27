@@ -16,6 +16,7 @@ import (
 	"jighub/internal/jigd"
 	"jighub/internal/proposals"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/trunks"
 	"jighub/internal/web/vistas/vbase"
 	"jighub/internal/web/vistas/vrevision"
@@ -44,11 +45,11 @@ func (s *Server) derivedSource(ctx context.Context, ref vbase.ProjectRef, u *sto
 	text, trunk, _ := strings.Cut(vm.Fork, ":")
 	id, err := uuid.Parse(text)
 	if err != nil {
-		return nil, errors.New("Elige el derivado de donde sale el cambio.")
+		return nil, errors.New(textos.RevisionPropuestasEligeElDerivado.T(ctx))
 	}
 	fp, _, err := s.com.ProjectAcross(ctx, id)
 	if err != nil || fp == nil || fp.OriginProjectID == nil || *fp.OriginProjectID != ref.Project.ID || fp.JigdUnlinkedName != nil || !s.canWriteThere(ctx, *fp, u) {
-		return nil, errors.New("Ese proyecto no es un derivado tuyo de este.")
+		return nil, errors.New(textos.RevisionPropuestasNoEsDerivadoTuyo.T(ctx))
 	}
 	ask := proposals.SourceAsk{Project: *fp, Trunk: trunk, Consent: true} // el formulario enseña el aviso
 	number := func(text string) (*uint64, error) {
@@ -57,7 +58,7 @@ func (s *Server) derivedSource(ctx context.Context, ref vbase.ProjectRef, u *sto
 		}
 		n, err := strconv.ParseUint(strings.TrimPrefix(text, "@"), 10, 64)
 		if err != nil {
-			return nil, errors.New("Escribe cada cambio como un número, por ejemplo 12.")
+			return nil, errors.New(textos.RevisionPropuestasCambioComoNumero.T(ctx))
 		}
 		return &n, nil
 	}

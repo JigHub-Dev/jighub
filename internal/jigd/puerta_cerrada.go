@@ -4,7 +4,7 @@ package jigd
 // agente) o la de jig por una congelación (frozenRefusal). No se aplicó nada. Su motivo está escrito para la persona y el agente.
 type ClosedGate struct{ Motivo string }
 
-func (e *ClosedGate) Error() string { return "jighub no deja entrar: " + e.Motivo }
+func (e *ClosedGate) Error() string { return "jighub no deja entrar: " + e.Motivo } // idioma: no, registro
 
 // UserMessage hace que Plain enseñe el motivo tal cual.
 func (e *ClosedGate) UserMessage() string { return e.Motivo }

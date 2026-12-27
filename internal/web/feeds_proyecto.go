@@ -16,8 +16,10 @@ import (
 
 	"jighub/internal/authz"
 	"jighub/internal/community"
+	"jighub/internal/idioma"
 	"jighub/internal/labels"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 )
 
@@ -60,21 +62,22 @@ func (s *Server) startersAtom(w http.ResponseWriter, r *http.Request, ref vbase.
 		return
 	}
 	forAgents := r.URL.Query().Get("para") == "agentes"
-	label, query, title := labels.FirstChange, "", "Para empezar en "
+	ctx := r.Context()
+	label, query, title := labels.FirstChange, "", textos.ProyectoVariosParaEmpezarEn
 	if forAgents {
-		label, query, title = labels.AgentReady, "?para=agentes", "Para agentes en "
+		label, query, title = labels.AgentReady, "?para=agentes", textos.ProyectoVariosParaAgentesEn
 	}
-	res, err := s.com.Starters(r.Context(), community.StarterQuery{Label: label, Project: &p.ID, Limit: atomEntries})
+	res, err := s.com.Starters(ctx, community.StarterQuery{Label: label, Project: &p.ID, Limit: atomEntries})
 	if err != nil {
 		s.logErr(r, err)
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer las issues para empezar", err.Error())
+		s.fail(w, r, http.StatusInternalServerError, textos.ProyectoVariosNoLeerParaEmpezar.T(ctx), err.Error())
 		return
 	}
 	slug := ref.Org.Slug + "/" + p.Slug
 	base := s.abs(ref.Base())
 	self := base + "/para-empezar.atom" + query
-	feed := atomFeed{Lang: "es", ID: self, Title: title + slug,
-		Subtitle: "Issues abiertas con la etiqueta «" + label + "», sin responsable ni propuesta que las cierre.",
+	feed := atomFeed{Lang: string(idioma.Actual(ctx)), ID: self, Title: title.T(ctx, slug),
+		Subtitle: textos.ProyectoVariosParaEmpezarSubtitulo.T(ctx, label),
 		Links:    []atomLink{{Rel: "self", Type: "application/atom+xml", Href: self}, {Rel: "alternate", Type: "text/html", Href: base + "/contribuir"}}}
 	newest := p.CreatedAt.Time
 	for _, it := range res.Items {
@@ -87,7 +90,7 @@ func (s *Server) startersAtom(w http.ResponseWriter, r *http.Request, ref vbase.
 		for i, l := range it.Labels {
 			names[i] = l.Name
 		}
-		sum := "Issue #" + n + " de " + slug + ". Etiquetas: " + strings.Join(names, ", ") + "."
+		sum := textos.ProyectoVariosIssueResumen.T(ctx, n, slug, strings.Join(names, ", "))
 		feed.Entries = append(feed.Entries, atomEntry{
 			ID: href, Title: it.Title, Updated: atomTime(it.CreatedAt), Published: atomTime(it.CreatedAt), Author: atomName{Name: slug},
 			Link: atomLink{Rel: "alternate", Type: "text/html", Href: href}, Summary: sum, Content: atomText{Type: "text", Body: sum},

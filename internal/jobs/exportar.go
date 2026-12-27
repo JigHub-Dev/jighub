@@ -8,6 +8,9 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/riverqueue/river"
 	"github.com/riverqueue/river/rivertype"
+
+	"jighub/internal/idioma"
+	"jighub/internal/textos"
 )
 
 // Las exportaciones e importaciones de issues (internal/issueexport e internal/issueload) leen o escriben un proyecto entero:
@@ -68,7 +71,7 @@ func (w *exportIssuesWorker) Work(ctx context.Context, job *river.Job[ExportIssu
 	err := w.e.Run(ctx, job.Args.ExportID)
 	if err != nil && job.Attempt >= job.MaxAttempts {
 		// El plazo pudo vencer: anotar el fallo no depende de él.
-		w.e.Fail(context.WithoutCancel(ctx), job.Args.ExportID, "No se pudo preparar el archivo. Pide otra; si se repite, avisa a quien administra la instalación.")
+		w.e.Fail(context.WithoutCancel(ctx), job.Args.ExportID, textos.EntregaDExportFailed.En(idioma.ES))
 	}
 	return err
 }

@@ -19,7 +19,9 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"jighub/internal/idioma"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // SmallChange es lo que ocupa como mucho un cambio «que casi no ocupa» (un arreglo de pocas líneas): el tope de espacio no lo
@@ -53,33 +55,39 @@ func (r Resource) Valid() bool {
 }
 
 // Label es el nombre que ve la persona.
-func (r Resource) Label() string {
+func (r Resource) Label() string { return r.LabelIn(textos.ProyectoBaseBEnEspanol) }
+
+// LabelIn es Label en el idioma de ctx.
+func (r Resource) LabelIn(ctx context.Context) string {
 	switch r {
 	case Members:
-		return "miembros"
+		return textos.ProyectoBaseBCuotaMiembros.T(ctx)
 	case Projects:
-		return "proyectos"
+		return textos.ProyectoBaseBCuotaProyectos.T(ctx)
 	case Agents:
-		return "agentes"
+		return textos.ProyectoBaseBCuotaAgentes.T(ctx)
 	case TokensPerUser:
-		return "tokens por persona"
+		return textos.ProyectoBaseBCuotaTokens.T(ctx)
 	case StorageMB:
-		return "almacenamiento"
+		return textos.ProyectoBaseBCuotaEspacio.T(ctx)
 	case AuditDays:
-		return "retención de la auditoría"
+		return textos.ProyectoBaseBCuotaAuditoria.T(ctx)
 	case RunsPerMonth:
-		return "ejecuciones al mes"
+		return textos.ProyectoBaseBCuotaEjecuciones.T(ctx)
 	}
 	return string(r)
 }
 
 // Unit es la unidad de un límite («MB», «días»); vacía para los recuentos.
-func (r Resource) Unit() string {
+func (r Resource) Unit() string { return r.UnitIn(textos.ProyectoBaseBEnEspanol) }
+
+// UnitIn es Unit en el idioma de ctx.
+func (r Resource) UnitIn(ctx context.Context) string {
 	switch r {
 	case StorageMB:
 		return "MB"
 	case AuditDays:
-		return "días"
+		return textos.ProyectoBaseBDias.T(ctx)
 	}
 	return ""
 }
@@ -110,6 +118,8 @@ type Exceeded struct {
 	Subject  string // para los tokens: la cuenta que ya llegó a su límite
 	// Installation: quien no tiene sitio es la instalación entera, no el dueño; Limit y Used van a 0.
 	Installation bool
+	// Uses es qué ocupa el dueño por clase, si el rechazo es de espacio (reparto.go).
+	Uses []Use
 }
 
 // StoragePath es la pantalla donde se ve qué ocupa sitio y se libera.
@@ -136,64 +146,80 @@ func Size(bytes int64) string {
 	return fmt.Sprintf("%d B", bytes)
 }
 
+// SizeIn es Size con el separador de decimales del idioma de ctx.
+func SizeIn(ctx context.Context, bytes int64) string {
+	if idioma.Actual(ctx) == idioma.ES {
+		return Size(bytes)
+	}
+	return strings.Replace(Size(bytes), ",", ".", 1)
+}
+
 // decimal deja un decimal con coma, y ninguno si es cero.
 func decimal(v float64) string {
 	return strings.Replace(strings.TrimSuffix(fmt.Sprintf("%.1f", v), ".0"), ".", ",", 1)
 }
 
 // InstallationFullMessage es lo que se le dice a quien pide meter algo cuando la instalación entera llegó a su tope.
-const InstallationFullMessage = "no queda sitio en el servidor: la instalación llegó a su tope de almacenamiento y por ahora no entra contenido nuevo. Lo tuyo no se toca; vuelve a probar más tarde o avisa a quien la administra"
+var InstallationFullMessage = textos.ProyectoBaseBInstalacionLlena.En(idioma.ES)
 
-func (e *Exceeded) Error() string {
-	limit := e.noun(e.Limit)
+func (e *Exceeded) Error() string { return e.Mensaje(textos.ProyectoBaseBEnEspanol) }
+
+// Mensaje es Error en el idioma de ctx.
+func (e *Exceeded) Mensaje(ctx context.Context) string {
+	limit := e.noun(ctx, e.Limit)
+	admin := func() string { return textos.ProyectoBaseBAdminFijo.T(ctx, limit) }
+	plan := func() string { return textos.ProyectoBaseBPlanPermite.T(ctx, e.PlanName, limit) }
 	switch {
 	case e.Installation:
-		return InstallationFullMessage
+		return textos.ProyectoBaseBInstalacionLlena.T(ctx)
 	case e.Resource == StorageMB:
 		need := ""
 		if e.Add > 1 {
-			need = " y esto necesita " + Size(int64(e.Add)<<20) + " más"
+			need = textos.ProyectoBaseBYNecesita.T(ctx, SizeIn(ctx, int64(e.Add)<<20))
 		}
-		return fmt.Sprintf("No queda espacio: el dueño de este proyecto ya ocupa %s de %s entre código, historial, adjuntos y paquetes%s. Para hacer sitio borra adjuntos, retira versiones de paquetes o borra la copia de tus propuestas cerradas o unidas (Ajustes → Espacio). Si borras un proyecto, la copia que se guarda de él sigue contando hasta que caduca; quitar archivos del código no libera, y nada se borra solo.",
-			Size(int64(e.Used)<<20), Size(int64(e.Limit)<<20), need)
+		used, limit := SizeIn(ctx, int64(e.Used)<<20), SizeIn(ctx, int64(e.Limit)<<20)
+		if what := UsesText(ctx, e.Uses); what != "" {
+			return textos.EspacioNoQueda.T(ctx, used, limit, need) + " " + what + " " + textos.EspacioSigueAbierto.T(ctx)
+		}
+		return textos.ProyectoBaseBSinEspacio.T(ctx, used, limit, need)
 	case e.Resource == RunsPerMonth && e.Manual:
-		return fmt.Sprintf("El administrador de la instalación fijó el límite de esta organización en %s y este mes ya van %d. El cupo vuelve el día 1 (UTC); pídele que lo suba si no puede esperar.", limit, e.Used)
+		return admin() + textos.ProyectoBaseBAdminFijoMes.T(ctx, e.Used)
 	case e.Resource == RunsPerMonth:
-		return fmt.Sprintf("El plan %s permite %s y este mes ya van %d. El cupo vuelve el día 1 (UTC); pide un plan mayor si no puede esperar (mira «Plan y facturación»).", e.PlanName, limit, e.Used)
+		return plan() + textos.ProyectoBaseBPlanMes.T(ctx, e.Used)
 	case e.Resource == TokensPerUser && e.Manual:
-		return fmt.Sprintf("El administrador de la instalación fijó el límite de esta organización en %s y %s ya tiene %d. Revoca alguno o pídele que lo suba.", limit, e.Subject, e.Used)
+		return admin() + textos.ProyectoBaseBAdminFijoTokens.T(ctx, e.Subject, e.Used)
 	case e.Resource == TokensPerUser:
-		return fmt.Sprintf("El plan %s permite %s y %s ya tiene %d. Revoca alguno o pide un plan mayor (mira «Plan y facturación»).", e.PlanName, limit, e.Subject, e.Used)
+		return plan() + textos.ProyectoBaseBPlanTokens.T(ctx, e.Subject, e.Used)
 	case e.Manual:
-		return fmt.Sprintf("El administrador de la instalación fijó el límite de esta organización en %s y ya se usan %d.%s Pídele que lo suba o libera cupo.", limit, e.Used, e.fixed())
+		return admin() + textos.ProyectoBaseBAdminFijoUsados.T(ctx, e.Used, e.fixed(ctx))
 	}
-	return fmt.Sprintf("El plan %s permite %s y ya se usan %d.%s Libera cupo o pide un plan mayor (mira «Plan y facturación»).", e.PlanName, limit, e.Used, e.fixed())
+	return plan() + textos.ProyectoBaseBPlanUsados.T(ctx, e.Used, e.fixed(ctx))
 }
 
 // fixed avisa de que el tope de proyectos o de agentes no se libera solo. El de miembros no: las invitaciones que reservan plaza
 // vencen.
-func (e *Exceeded) fixed() string {
+func (e *Exceeded) fixed(ctx context.Context) string {
 	if e.Resource == Projects || e.Resource == Agents {
-		return " No es cuestión de esperar."
+		return textos.ProyectoBaseBNoEsEsperar.T(ctx)
 	}
 	return ""
 }
 
 // noun escribe un límite con su nombre: «5 miembros», «500 MB de almacenamiento».
-func (e *Exceeded) noun(n int) string {
+func (e *Exceeded) noun(ctx context.Context, n int) string {
 	switch e.Resource {
 	case Members:
-		return fmt.Sprintf("%d miembros (las invitaciones pendientes también cuentan)", n)
+		return textos.ProyectoBaseBNMiembros.T(ctx, n)
 	case TokensPerUser:
-		return fmt.Sprintf("%d tokens vigentes por persona", n)
+		return textos.ProyectoBaseBNTokens.T(ctx, n)
 	case StorageMB:
-		return fmt.Sprintf("%d MB de espacio", n)
+		return textos.ProyectoBaseBNEspacio.T(ctx, n)
 	case AuditDays:
-		return fmt.Sprintf("%d días de auditoría", n)
+		return textos.ProyectoBaseBNDiasAuditoria.T(ctx, n)
 	case RunsPerMonth:
-		return fmt.Sprintf("%d ejecuciones de tareas al mes", n)
+		return textos.ProyectoBaseBNEjecuciones.T(ctx, n)
 	}
-	return fmt.Sprintf("%d %s", n, e.Resource.Label())
+	return fmt.Sprintf("%d %s", n, e.Resource.LabelIn(ctx))
 }
 
 // Usage es lo que una organización usa hoy.
@@ -320,7 +346,7 @@ func (s *Service) Limits(ctx context.Context, q store.Querier, org uuid.UUID) (L
 	}
 	l.Sub = sub
 	if l.Plan, err = q.GetPlan(ctx, sub.PlanKey); err != nil {
-		return l, fmt.Errorf("el plan %q no existe: %w", sub.PlanKey, err)
+		return l, fmt.Errorf("el plan %q no existe: %w", sub.PlanKey, err) // idioma: no: error de arranque o de operador
 	}
 	for _, r := range All {
 		l.Limit[r] = s.LimitOf(l.Plan, r)

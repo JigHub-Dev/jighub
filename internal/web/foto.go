@@ -14,8 +14,10 @@ import (
 
 	"jighub/internal/accounts"
 	"jighub/internal/avatar"
+	"jighub/internal/idioma"
 	"jighub/internal/quota"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/ui"
 	"jighub/internal/web/vistas/vbase"
 )
@@ -102,12 +104,12 @@ func (s *Server) savePhoto(w http.ResponseWriter, r *http.Request, c accounts.Ca
 	defer done()
 	// Sin archivo (quitar) también vale un formulario corriente.
 	if err := r.ParseMultipartForm(1 << 20); err != nil && !errors.Is(err, http.ErrNotMultipart) {
-		msg := "No entendimos ese formulario. Recarga la página e inténtalo otra vez."
+		msg := textos.ComunidadGenteFormularioNoEntendido.T(r.Context())
 		var big *http.MaxBytesError
 		if errors.As(err, &big) {
-			msg = avatar.ErrSize.Error()
+			msg = idioma.Mensaje(r.Context(), avatar.ErrSize)
 			if !s.cfg.PhotoUpload {
-				msg = vbase.PhotoUploadOff
+				msg = textos.ComunidadGenteFotoApagada.T(r.Context())
 			}
 		}
 		s.finish(w, r, back, errString(msg), "")
@@ -119,35 +121,45 @@ func (s *Server) savePhoto(w http.ResponseWriter, r *http.Request, c accounts.Ca
 		}
 	}()
 	if r.PostFormValue("accion") == "quitar" {
-		s.photoDone(w, r, back, s.accounts.SetPhoto(r.Context(), c, who, nil), "Foto quitada.")
+		s.photoDone(w, r, back, s.accounts.SetPhoto(r.Context(), c, who, nil), textos.ComunidadGenteFotoQuitada.T(r.Context()))
 		return
 	}
 	if !s.cfg.PhotoUpload {
-		s.finish(w, r, back, errString(vbase.PhotoUploadOff), "")
+		s.finish(w, r, back, errString(textos.ComunidadGenteFotoApagada.T(r.Context())), "")
 		return
 	}
 	f, _, err := r.FormFile("foto")
 	if err != nil {
-		s.finish(w, r, back, errString("Elige una imagen antes de guardar."), "")
+		s.finish(w, r, back, errString(textos.ComunidadGenteFotoElige.T(r.Context())), "")
 		return
 	}
 	defer f.Close()
 	data, err := io.ReadAll(io.LimitReader(f, avatar.MaxBytes+1))
 	if err != nil {
-		s.finish(w, r, back, errString(avatar.ErrBroken.Error()), "")
+		s.finish(w, r, back, errString(idioma.Mensaje(r.Context(), avatar.ErrBroken)), "")
 		return
 	}
 	num := func(k string) int { n, _ := strconv.Atoi(r.PostFormValue(k)); return n }
 	p, err := avatar.Process(r.Context(), data, avatar.Crop{X: num("x"), Y: num("y"), Size: num("lado")})
 	if err != nil {
-		s.finish(w, r, back, imageError(err), "")
+		s.finish(w, r, back, photoError(r.Context(), err), "")
 		return
 	}
 	if err := s.photoRoom(r.Context(), who, int64(len(p.Large)+len(p.Small))); err != nil {
 		s.finish(w, r, back, err, "")
 		return
 	}
-	s.photoDone(w, r, back, s.accounts.SetPhoto(r.Context(), c, who, &p), "Foto guardada.")
+	s.photoDone(w, r, back, s.accounts.SetPhoto(r.Context(), c, who, &p), textos.ComunidadGenteFotoGuardada.T(r.Context()))
+}
+
+// photoError es imageError con los errores de avatar en el idioma de quien sube.
+func photoError(ctx context.Context, err error) error {
+	for _, own := range []error{avatar.ErrSize, avatar.ErrType, avatar.ErrPixels, avatar.ErrBroken} {
+		if errors.Is(err, own) {
+			return errString(idioma.Mensaje(ctx, own))
+		}
+	}
+	return imageError(err)
 }
 
 // photoRoom mira, antes de escribirla, que la foto quepa en el espacio de quien la paga: la persona, o quien responde por el
@@ -163,10 +175,10 @@ func (s *Server) photoRoom(ctx context.Context, who store.User, size int64) erro
 	_, err = s.space.Balance(ctx, owner, size, nil)
 	var full *quota.Exceeded
 	if errors.As(err, &full) && full.Installation {
-		return errString("No se guardó la foto: " + full.Error() + ".")
+		return errString(textos.ComunidadGenteFotoNoGuardada.T(ctx, idioma.Mensaje(ctx, full)))
 	}
 	if errors.As(err, &full) {
-		return errString("No queda espacio para la foto. Libera sitio en Ajustes → Espacio.")
+		return errString(textos.ComunidadGenteFotoSinEspacio.T(ctx))
 	}
 	return err
 }

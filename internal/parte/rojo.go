@@ -4,10 +4,12 @@ package parte
 // guarda del incidente; el parte es de miembros, así que las notas se pueden enseñar.
 
 import (
+	"context"
 	"strings"
 	"time"
 
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // redPeople pone en cada incidente del parte quién lo tomó y su última nota, que es la de cierre si la escribieron.
@@ -17,7 +19,7 @@ func (g *one) redPeople() {
 	}
 	owners, err := g.Q.ListIncidentOwners(g.ctx, g.p.ID)
 	if err != nil {
-		g.missing("quién llevó los incidentes", err)
+		g.missing(textos.EnjambreAccesoRojoQuienes.T(g.ctx), err)
 		return
 	}
 	for i := range g.out.Red {
@@ -29,7 +31,7 @@ func (g *one) redPeople() {
 		}
 		n, err := g.Q.CountNotesOfIncident(g.ctx, store.CountNotesOfIncidentParams{ProjectID: g.p.ID, IncidentID: x.ID})
 		if err != nil {
-			g.missing("las notas de los incidentes", err)
+			g.missing(textos.EnjambreAccesoRojoNotas.T(g.ctx), err)
 			return
 		}
 		if n == 0 {
@@ -37,7 +39,7 @@ func (g *one) redPeople() {
 		}
 		last, err := g.Q.ListIncidentNotes(g.ctx, store.ListIncidentNotesParams{ProjectID: g.p.ID, IncidentID: x.ID, MaxRows: 1, Skip: n - 1})
 		if err != nil {
-			g.missing("las notas de los incidentes", err)
+			g.missing(textos.EnjambreAccesoRojoNotas.T(g.ctx), err)
 			return
 		}
 		for _, note := range last {
@@ -58,25 +60,25 @@ func (r Red) Lasted() string {
 }
 
 // Who es la frase de quién lo llevó; con el rojo abierto y sin dueño, que nadie lo ha tomado.
-func (r Red) Who() string {
+func (r Red) Who(ctx context.Context) string {
 	switch {
 	case r.Owner != "" && r.Open:
-		return "lo tiene @" + r.Owner
+		return textos.EnjambreAccesoRojoLoTiene.T(ctx, r.Owner)
 	case r.Owner != "":
-		return "lo llevó @" + r.Owner
+		return textos.EnjambreAccesoRojoLoLlevo.T(ctx, r.Owner)
 	case r.Open:
-		return "nadie lo ha tomado"
+		return textos.EnjambreAccesoRojoNadie.T(ctx)
 	}
 	return ""
 }
 
 // LastNote es la última nota con quien la escribió.
-func (r Red) LastNote() string {
+func (r Red) LastNote(ctx context.Context) string {
 	switch {
 	case r.Note == "":
 		return ""
 	case r.NoteBy == "":
-		return "última nota: " + r.Note
+		return textos.EnjambreAccesoRojoUltimaNota.T(ctx, r.Note)
 	}
-	return "última nota, de @" + r.NoteBy + ": " + r.Note
+	return textos.EnjambreAccesoRojoUltimaNotaDe.T(ctx, r.NoteBy, r.Note)
 }

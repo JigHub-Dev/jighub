@@ -15,6 +15,7 @@ import (
 	"jighub/internal/obs"
 	"jighub/internal/rls"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/tokens"
 	"jighub/internal/twofactor"
 	"jighub/internal/web/vistas/vbase"
@@ -64,18 +65,18 @@ func init() {
 // ---- modelos ----
 
 // userFacing deja pasar al mensaje los errores de segundo factor que la persona debe leer.
-func tfErr(err error) error {
+func tfErr(ctx context.Context, err error) error {
 	var locked *twofactor.LockedError
 	var policy *twofactor.PolicyError
 	switch {
 	case err == nil:
 		return nil
 	case errors.As(err, &locked):
-		return &accounts.Error{Kind: accounts.KindRate, Msg: err.Error(), Retry: locked.RetryIn()} // finish: 429 con Retry-After
+		return &accounts.Error{Kind: accounts.KindRate, Msg: auth.Mensaje(ctx, err), Retry: locked.RetryIn()} // finish: 429 con Retry-After
 	case errors.As(err, &policy),
 		errors.Is(err, twofactor.ErrInvalidCode), errors.Is(err, twofactor.ErrNotEnabled),
 		errors.Is(err, twofactor.ErrAlreadyEnabled), errors.Is(err, twofactor.ErrNoEnrollment):
-		return errString(err.Error())
+		return errString(auth.Mensaje(ctx, err))
 	}
 	return err
 }
@@ -84,7 +85,7 @@ func tfErr(err error) error {
 
 func (s *Server) dosPasosVM(w http.ResponseWriter, r *http.Request, u store.User) (vcuentas.DosPasosVM, error) {
 	ctx := r.Context()
-	vm := vcuentas.DosPasosVM{Page: s.pageFor(w, r, u, "Verificación en dos pasos", "ajustes", vbase.Crumb{Label: "Ajustes", Href: "/ajustes/perfil"}, vbase.Crumb{Label: "Dos pasos"}), Account: u.Handle, SoloAlta: authz.Narrowed(ctx, u.ID)}
+	vm := vcuentas.DosPasosVM{Page: s.pageFor(w, r, u, textos.CuentasEntrarDosPasos.T(ctx), "ajustes", vbase.Crumb{Label: textos.ComunAjustes.T(ctx), Href: "/ajustes/perfil"}, vbase.Crumb{Label: textos.CuentasEntrarDosPasosMiga.T(ctx)}), Account: u.Handle, SoloAlta: authz.Narrowed(ctx, u.ID)}
 	st, err := s.twofactor.Status(ctx, u.ID)
 	if err != nil {
 		return vm, err
@@ -117,7 +118,7 @@ func (s *Server) dosPasosVM(w http.ResponseWriter, r *http.Request, u store.User
 func (s *Server) dosPasosView(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
 	vm, err := s.dosPasosVM(w, r, u)
 	if err != nil {
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer tu verificación en dos pasos", err.Error())
+		s.fail(w, r, http.StatusInternalServerError, textos.CuentasEntrarSinLeerDosPasos.T(r.Context()), auth.Mensaje(r.Context(), err))
 		return
 	}
 	noStore(w) // muestra la clave de configuración mientras el alta está en curso
@@ -129,7 +130,7 @@ func (s *Server) dosPasosBegin(w http.ResponseWriter, r *http.Request, u store.U
 		return
 	}
 	_, err := s.twofactor.Begin(r.Context(), u)
-	s.finish(w, r, "/ajustes/dos-pasos", tfErr(err), "")
+	s.finish(w, r, "/ajustes/dos-pasos", tfErr(r.Context(), err), "")
 }
 
 func (s *Server) dosPasosCancel(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
@@ -143,7 +144,7 @@ func (s *Server) dosPasosCancel(w http.ResponseWriter, r *http.Request, u store.
 func (s *Server) withCodes(w http.ResponseWriter, r *http.Request, u store.User, codes []string, title string) {
 	vm, err := s.dosPasosVM(w, r, u)
 	if err != nil {
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer tu verificación en dos pasos", err.Error())
+		s.fail(w, r, http.StatusInternalServerError, textos.CuentasEntrarSinLeerDosPasos.T(r.Context()), auth.Mensaje(r.Context(), err))
 		return
 	}
 	vm.Codes, vm.CodesTitle = codes, title
@@ -157,14 +158,14 @@ func (s *Server) dosPasosConfirm(w http.ResponseWriter, r *http.Request, u store
 	}
 	codes, err := s.twofactor.Confirm(r.Context(), u, formVal(r, "codigo"), c.IP)
 	if err != nil {
-		s.finish(w, r, "/ajustes/dos-pasos", tfErr(err), "")
+		s.finish(w, r, "/ajustes/dos-pasos", tfErr(r.Context(), err), "")
 		return
 	}
 	// Acaba de usar el factor nuevo en una sesión confirmada: no se le pide al instante siguiente.
 	if err := s.auth.RaiseConfirmation(r.Context(), u.ID, sessionToken(r), auth.ProofTOTP); err != nil {
 		slog.ErrorContext(r.Context(), "confirmar: no se pudo anotar el factor nuevo", "error", err)
 	}
-	s.withCodes(w, r, u, codes, "Tus códigos de recuperación")
+	s.withCodes(w, r, u, codes, textos.CuentasEntrarTusCodigos.T(r.Context()))
 }
 
 func (s *Server) dosPasosRegenerate(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
@@ -173,10 +174,10 @@ func (s *Server) dosPasosRegenerate(w http.ResponseWriter, r *http.Request, u st
 	}
 	codes, err := s.twofactor.RegenerateRecoveryCodes(r.Context(), u, c.IP)
 	if err != nil {
-		s.finish(w, r, "/ajustes/dos-pasos", tfErr(err), "")
+		s.finish(w, r, "/ajustes/dos-pasos", tfErr(r.Context(), err), "")
 		return
 	}
-	s.withCodes(w, r, u, codes, "Códigos de recuperación nuevos")
+	s.withCodes(w, r, u, codes, textos.CuentasEntrarCodigosNuevos.T(r.Context()))
 }
 
 func (s *Server) dosPasosDisable(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
@@ -184,13 +185,13 @@ func (s *Server) dosPasosDisable(w http.ResponseWriter, r *http.Request, u store
 		return
 	}
 	err := s.twofactor.Disable(r.Context(), u, c.IP)
-	s.finish(w, r, "/ajustes/dos-pasos", tfErr(err), "Verificación en dos pasos desactivada.")
+	s.finish(w, r, "/ajustes/dos-pasos", tfErr(r.Context(), err), textos.CuentasEntrarDosPasosApagado.T(r.Context()))
 }
 
 // codeRateLimited frena por IP los formularios que prueban códigos (además del bloqueo por cuenta).
 func (s *Server) codeRateLimited(w http.ResponseWriter, r *http.Request) bool {
 	if ip := clientIP(r); !s.codeLimit.allow(ip) {
-		s.fail(w, r, http.StatusTooManyRequests, "Demasiados intentos", overRate(w, r, s.codeLimit, ip, codeTries))
+		s.fail(w, r, http.StatusTooManyRequests, textos.CuentasEntrarDemasiadosTitulo.T(r.Context()), overRate(w, r, s.codeLimit, ip, codeTries.T(r.Context())))
 		return true
 	}
 	return false
@@ -214,21 +215,21 @@ func (s *Server) challengeFrom(w http.ResponseWriter, r *http.Request) (auth.Cha
 		}
 	}
 	s.auth.SetCookie(w, secondFactorCookie, "", -1)
-	s.avisoSet(w, "aviso", "La verificación venció. Vuelve a entrar.")
+	s.avisoSet(w, "aviso", textos.CuentasEntrarVerificacionEntra.T(r.Context()))
 	http.Redirect(w, r, "/entrar", http.StatusSeeOther)
 	return auth.Challenge{}, false
 }
 
-func viaText(via string) string {
+func viaText(ctx context.Context, via string) string {
 	switch via {
 	case "github":
-		return " con GitHub"
+		return textos.CuentasEntrarViaGitHub.T(ctx)
 	case "google":
-		return " con Google"
+		return textos.CuentasEntrarViaGoogle.T(ctx)
 	case "recuperacion":
-		return " con un enlace de recuperación"
+		return textos.CuentasEntrarViaEnlace.T(ctx)
 	case vbase.ViaEmail:
-		return " con un código de correo"
+		return textos.CuentasEntrarViaCorreo.T(ctx)
 	}
 	return ""
 }
@@ -239,7 +240,7 @@ func (s *Server) secondFactorForm(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	noStore(w)
-	s.render(w, r, http.StatusOK, vcuentas.SegundoFactorPage(vcuentas.SegundoFactorVM{AuthPage: vbase.AuthPage{Title: "Verificación en dos pasos", Origin: s.origin}, Handle: ch.User.Handle, ViaText: viaText(ch.Via)}))
+	s.render(w, r, http.StatusOK, vcuentas.SegundoFactorPage(vcuentas.SegundoFactorVM{AuthPage: vbase.AuthPage{Title: textos.CuentasEntrarDosPasos.T(r.Context()), Origin: s.origin}, Handle: ch.User.Handle, ViaText: viaText(r.Context(), ch.Via)}))
 }
 
 func (s *Server) secondFactorSubmit(w http.ResponseWriter, r *http.Request) {
@@ -252,10 +253,10 @@ func (s *Server) secondFactorSubmit(w http.ResponseWriter, r *http.Request) {
 	}
 	redo := func(code int, msg string) {
 		noStore(w)
-		s.render(w, r, code, vcuentas.SegundoFactorPage(vcuentas.SegundoFactorVM{AuthPage: vbase.AuthPage{Title: "Verificación en dos pasos", Origin: s.origin}, Handle: ch.User.Handle, ViaText: viaText(ch.Via), Error: msg}))
+		s.render(w, r, code, vcuentas.SegundoFactorPage(vcuentas.SegundoFactorVM{AuthPage: vbase.AuthPage{Title: textos.CuentasEntrarDosPasos.T(r.Context()), Origin: s.origin}, Handle: ch.User.Handle, ViaText: viaText(r.Context(), ch.Via), Error: msg}))
 	}
 	if ip := clientIP(r); !s.codeLimit.allow(ip) {
-		redo(http.StatusTooManyRequests, overRate(w, r, s.codeLimit, ip, codeTries))
+		redo(http.StatusTooManyRequests, overRate(w, r, s.codeLimit, ip, codeTries.T(r.Context())))
 		return
 	}
 	method, err := s.twofactor.Verify(r.Context(), ch.User, formVal(r, "codigo"), clientIP(r))
@@ -266,21 +267,21 @@ func (s *Server) secondFactorSubmit(w http.ResponseWriter, r *http.Request) {
 			code = limitStatus(w, r, locked, http.StatusTooManyRequests)
 			obs.CountRateLimited(obs.LimiterBloqueo)
 		}
-		msg := err.Error()
-		if tfErr(err) == err { // un fallo nuestro: no se muestra el detalle
-			msg = "No pudimos verificar el código. Inténtalo de nuevo."
+		msg := auth.Mensaje(r.Context(), err)
+		if tfErr(r.Context(), err) == err { // un fallo nuestro: no se muestra el detalle
+			msg = textos.CuentasEntrarSinVerificar.T(r.Context())
 		}
 		redo(code, vbase.Capitalize(msg))
 		return
 	}
 	if ch.Via == vbase.ViaEmail { // recuperar el acceso: el código no abre sesión, solo deja crear la passkey nueva
 		if err := s.auth.TakeSecondFactor(r.Context(), ch.ID); err != nil {
-			s.avisoSet(w, "aviso", "La verificación venció. Empieza de nuevo.")
+			s.avisoSet(w, "aviso", textos.CuentasEntrarVerificacionEmpieza.T(r.Context()))
 			http.Redirect(w, r, "/recuperar", http.StatusSeeOther)
 			return
 		}
 		s.audit.Log(r.Context(), audit.Event{ActorID: ch.User.ID, ActorKind: ch.User.Kind, Action: audit.SecondFactorPassed, ResourceKind: "user", ResourceID: ch.User.Handle, IP: clientIP(r),
-			Detail: map[string]any{"método": string(method)}})
+			Detail: map[string]any{"método": string(method)}}) // idioma: no
 		s.auth.SetCookie(w, secondFactorCookie, "", -1)
 		s.grantRecovery(w, r, ch.User)
 		return
@@ -288,12 +289,12 @@ func (s *Server) secondFactorSubmit(w http.ResponseWriter, r *http.Request) {
 	user, token, err := s.auth.FinishSecondFactor(r.Context(), ch.ID, clientOf(r))
 	if err != nil {
 		s.auth.SetCookie(w, secondFactorCookie, "", -1)
-		s.avisoSet(w, "aviso", "La verificación venció. Vuelve a entrar.")
+		s.avisoSet(w, "aviso", textos.CuentasEntrarVerificacionEntra.T(r.Context()))
 		http.Redirect(w, r, "/entrar", http.StatusSeeOther)
 		return
 	}
 	s.audit.Log(r.Context(), audit.Event{ActorID: user.ID, ActorKind: user.Kind, Action: audit.SecondFactorPassed, ResourceKind: "user", ResourceID: user.Handle, IP: clientIP(r),
-		Detail: map[string]any{"método": string(method)}})
+		Detail: map[string]any{"método": string(method)}}) // idioma: no
 	via := "auth.login." + ch.Via
 	if ch.Via == "recuperacion" {
 		via = audit.LoginRecovery // el aviso de seguridad sale de esta acción
@@ -302,7 +303,7 @@ func (s *Server) secondFactorSubmit(w http.ResponseWriter, r *http.Request) {
 		Detail: map[string]any{"segundo_factor": string(method)}})
 	s.auth.SetCookie(w, secondFactorCookie, "", -1)
 	s.startSession(w, token)
-	http.Redirect(w, r, "/proyectos", http.StatusSeeOther)
+	http.Redirect(w, r, "/", http.StatusSeeOther)
 }
 
 func (s *Server) secondFactorCancel(w http.ResponseWriter, r *http.Request) {
@@ -320,7 +321,7 @@ func (s *Server) secondFactorCancel(w http.ResponseWriter, r *http.Request) {
 // strongAuthPending son las organizaciones que dejan fuera a la persona por no tener passkey ni dos pasos. Tampoco le llegan
 // sus avisos (notify.Reader), así que se le dice al entrar. Solo nombres de organizaciones suyas, nunca de proyectos.
 func (s *Server) strongAuthPending(ctx context.Context, u store.User) []string {
-	own := rls.Maintenance(ctx, "aviso de dos pasos: las organizaciones de la propia persona")
+	own := rls.Maintenance(ctx, "aviso de dos pasos: las organizaciones de la propia persona") // idioma: no
 	orgs, err := s.q.StrongAuthOrgsOf(own, u.ID)
 	if err != nil || len(orgs) == 0 {
 		return nil
@@ -357,19 +358,19 @@ func (s *Server) strongAuthWall(w http.ResponseWriter, r *http.Request, org stor
 		return false
 	}
 	u, _ := s.currentUser(r)
-	vm := vcuentas.StrongAuthWallVM{Page: vbase.Page{Title: "Verificación en dos pasos", User: &u, Crumbs: []vbase.Crumb{{Label: org.Name}}}, Org: org,
+	vm := vcuentas.StrongAuthWallVM{Page: vbase.Page{Title: textos.CuentasEntrarDosPasos.T(r.Context()), User: &u, Crumbs: []vbase.Crumb{{Label: org.Name}}}, Org: org,
 		CanTurnOff: s.authz.Can(r.Context(), actor, authz.OrgSecurity, authz.OrgRes(org.ID))}
 	if authz.Narrowed(r.Context(), u.ID) {
 		vm.SSO, vm.SSOEnrol = true, s.ssoOnlyWayIn(r.Context(), u.ID, org.ID)
 	}
 	noStore(w)
-	setNotice(w, r, "Esta organización exige verificación en dos pasos. Actívala en otra pestaña y vuelve a enviar.")
+	setNotice(w, r, textos.CuentasEntrarOrgExigeDosPasosAv.T(r.Context()))
 	s.render(w, r, http.StatusForbidden, vcuentas.StrongAuthWallPage(vm))
 	return true
 }
 
 func (s *Server) failClosed(w http.ResponseWriter, r *http.Request, err error) bool {
-	s.fail(w, r, http.StatusInternalServerError, "No pudimos comprobar la política de seguridad", err.Error())
+	s.fail(w, r, http.StatusInternalServerError, textos.CuentasEntrarSinPolitica.T(r.Context()), auth.Mensaje(r.Context(), err))
 	return true
 }
 
@@ -405,7 +406,7 @@ func (s *Server) orgSecurity(w http.ResponseWriter, r *http.Request, u store.Use
 		}
 	}
 	role, _ := s.authz.OrgRole(r.Context(), c.Actor, org.ID)
-	base := s.orgBase(w, r, u, c, org, role, "seguridad", "Seguridad")
+	base := s.orgBase(w, r, u, c, org, role, "seguridad", textos.CuentasEntrarSeguridad.T(r.Context()))
 	s.render(w, r, http.StatusOK, vcuentas.OrgSecurityPage(vcuentas.OrgSecurityVM{OrgVM: base, Report: rep, Domain: domain, AgentTokens: agents}))
 }
 
@@ -415,9 +416,9 @@ func (s *Server) orgSecuritySave(w http.ResponseWriter, r *http.Request, u store
 		return
 	}
 	on := formVal(r, "exigir") == "si"
-	msg := "La política está apagada."
+	msg := textos.CuentasEntrarPoliticaApagada.T(r.Context())
 	if on {
-		msg = "Desde ahora quien no tenga una passkey o la verificación en dos pasos no abre los proyectos de la organización."
+		msg = textos.CuentasEntrarPoliticaEncendida.T(r.Context())
 	}
 	back := "/orgs/" + org.Slug + "/seguridad"
 	err := s.accounts.SetStrongAuth(r.Context(), c, org, on)

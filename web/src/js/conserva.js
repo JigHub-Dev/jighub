@@ -5,6 +5,7 @@
 //    el servidor dice que entró (cookie jighub_entro, internal/web/envio.go).
 // Los campos secretos y los archivos no se guardan nunca.
 
+import { tx } from './idioma.js'
 import { retiraResultado } from './resultado.js'
 
 export const PREFIJO = 'jighub:conserva:'
@@ -76,7 +77,10 @@ function arranca() {
         localStorage.removeItem(k) // una copia vieja haría creer que es la de ahora
       } catch {}
       if (!avisado)
-        window.jighub.toast('No se pudo guardar una copia de lo que escribes (es demasiado grande o el navegador no deja). Cópialo antes de salir de la página.', 'peligro')
+        window.jighub.toast(
+          tx('A copy of what you’re writing couldn’t be saved (it’s too large or the browser won’t allow it). Copy it before leaving the page.', 'No se pudo guardar una copia de lo que escribes (es demasiado grande o el navegador no deja). Cópialo antes de salir de la página.'),
+          'peligro',
+        )
       avisado = true
     }
   }
@@ -87,14 +91,14 @@ function arranca() {
     p.setAttribute('role', 'status')
     const s = document.createElement('span')
     s.textContent =
-      'Recuperamos lo que escribiste y no se había guardado.' +
+      tx('We restored what you wrote and hadn’t saved.', 'Recuperamos lo que escribiste y no se había guardado.') +
       (de.antes && de.antes !== de.ahora
-        ? ` El tronco avanzó desde entonces (de @${de.antes} a @${de.ahora}): si el archivo cambió, al guardar verás el conflicto y no se pisa nada.`
+        ? tx(` The trunk has moved since then (from @${de.antes} to @${de.ahora}): if the file changed, you’ll see the conflict when you save and nothing gets overwritten.`, ` El tronco avanzó desde entonces (de @${de.antes} a @${de.ahora}): si el archivo cambió, al guardar verás el conflicto y no se pisa nada.`)
         : '')
     const b = document.createElement('button')
     b.type = 'button'
     b.className = 'btn'
-    b.textContent = 'Descartar'
+    b.textContent = tx('Discard', 'Descartar')
     b.addEventListener('click', () => {
       reponeYAvisa(f, original)
       clearTimeout(temporizadores.get(f)) // después de avisar: ese «input» no debe guardar el original como copia
@@ -168,15 +172,15 @@ function arranca() {
       const quien = usuario()
       const no = (texto, enlace) => {
         retiraResultado(document)
-        window.jighub.toast(`${texto} No se envió nada: lo que escribiste sigue aquí.`, 'peligro', enlace)
+        window.jighub.toast(`${texto} ${tx('Nothing was sent: what you wrote is still here.', 'No se envió nada: lo que escribiste sigue aquí.')}`, 'peligro', enlace)
       }
-      const entrar = { texto: 'Entrar', href: '/entrar' }
+      const entrar = { texto: tx('Sign in', 'Entrar'), href: '/entrar' }
       try {
         const r = await fetch('/ajustes/sesion', { cache: 'no-store', credentials: 'same-origin' })
         const ahora = r.headers.get('Jighub-Usuario')
-        if (r.status === 401) no('Tu sesión venció. Entra en otra pestaña y vuelve a enviarlo.', entrar)
-        else if (r.status !== 204) no(`El servidor respondió ${r.status}. Reintenta en unos segundos.`)
-        else if (quien && ahora !== quien) no(`Ahora la sesión es de otra cuenta. Entra como ${quien} en otra pestaña.`, entrar)
+        if (r.status === 401) no(tx('Your session expired. Sign in in another tab and send it again.', 'Tu sesión venció. Entra en otra pestaña y vuelve a enviarlo.'), entrar)
+        else if (r.status !== 204) no(tx(`The server answered ${r.status}. Try again in a few seconds.`, `El servidor respondió ${r.status}. Reintenta en unos segundos.`))
+        else if (quien && ahora !== quien) no(tx(`You’re now signed in with another account. Sign in as ${quien} in another tab.`, `Ahora la sesión es de otra cuenta. Entra como ${quien} en otra pestaña.`), entrar)
         else {
           f.dataset.sesion = '1'
           try {
@@ -186,7 +190,7 @@ function arranca() {
           }
         }
       } catch {
-        no('Sin conexión con el servidor. Reintenta cuando vuelva.')
+        no(tx('No connection to the server. Try again when it’s back.', 'Sin conexión con el servidor. Reintenta cuando vuelva.'))
       } finally {
         preguntando = false
       }

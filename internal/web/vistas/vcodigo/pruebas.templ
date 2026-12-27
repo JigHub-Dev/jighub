@@ -1,9 +1,11 @@
 package vcodigo
 
 import (
+	"context"
 	"strconv"
 
 	"jighub/internal/historiaprueba"
+	"jighub/internal/textos"
 	"jighub/internal/web/ui"
 	"jighub/internal/web/vistas/vbase"
 )
@@ -11,45 +13,45 @@ import (
 // testsTab es la pestaña Pruebas de un cambio: dónde está respecto al verde y qué fallos le atribuye el verificador.
 templ TestsTab(vm vbase.ChangeVM) {
 	if vm.Cov != nil {
-		{{ kind, label, detail := PositionTxt(*vm.Cov, vm.Status) }}
+		{{ kind, label, detail := PositionTxtIn(ctx, *vm.Cov, vm.Status) }}
 		<section class="seccion" aria-labelledby="pr-t">
-			<h2 id="pr-t">Cómo lo cubrió el verificador</h2>
+			<h2 id="pr-t">{ textos.EntregaCPruComo.T(ctx) }</h2>
 			<p>
 				@ui.Pill(kind, label)
 				<span class="mut">{ detail }</span>
-				if label == "sin probar" && vm.Status != nil && vm.Status.SinRunner() {
+				if label == textos.EntregaCPruSinProbar.T(ctx) && vm.Status != nil && vm.Status.SinRunner() {
 					@ConectarMaquina(vm.CanSettings)
 				}
 			</p>
 			if vm.Cov.CoveredBy != nil || vm.Cov.FailedIn != nil || vm.Cov.RevertedBy != nil {
 			<dl class="vivo-datos">
 				if vm.Cov.CoveredBy != nil {
-					<div><dt>Corrida que lo cubre</dt><dd class="mono">{ runTxt(*vm.Cov.CoveredBy) }</dd></div>
+					<div><dt>{ textos.EntregaCPruCorridaCubre.T(ctx) }</dt><dd class="mono">{ runTxt(ctx, *vm.Cov.CoveredBy) }</dd></div>
 				}
 				if vm.Cov.FailedIn != nil {
-					<div><dt>Corrida que falló</dt><dd class="mono">{ runTxt(*vm.Cov.FailedIn) }</dd></div>
+					<div><dt>{ textos.EntregaCPruCorridaFallo.T(ctx) }</dt><dd class="mono">{ runTxt(ctx, *vm.Cov.FailedIn) }</dd></div>
 				}
 				if vm.Cov.RevertedBy != nil {
-					<div><dt>Revertido por</dt><dd><a class="mono" href={ templ.SafeURL(vm.Proj.Base() + "/cambio/" + strconv.FormatUint(*vm.Cov.RevertedBy, 10)) }>{ "@" + strconv.FormatUint(*vm.Cov.RevertedBy, 10) }</a></dd></div>
+					<div><dt>{ textos.EntregaCPruRevertidoPor.T(ctx) }</dt><dd><a class="mono" href={ templ.SafeURL(vm.Proj.Base() + "/cambio/" + strconv.FormatUint(*vm.Cov.RevertedBy, 10)) }>{ "@" + strconv.FormatUint(*vm.Cov.RevertedBy, 10) }</a></dd></div>
 				}
-				<div><dt>Fallos</dt><dd>{ strconv.Itoa(vm.Cov.Counts.Fail) }</dd></div>
-				<div><dt>Inestables</dt><dd>{ strconv.Itoa(vm.Cov.Counts.Flaky) }</dd></div>
-				<div><dt>Pasaron</dt><dd>{ countTxt(vm.Cov.Counts.Pass) }</dd></div>
+				<div><dt>{ textos.EntregaCPruFallos.T(ctx) }</dt><dd>{ strconv.Itoa(vm.Cov.Counts.Fail) }</dd></div>
+				<div><dt>{ textos.EntregaCPruInestables.T(ctx) }</dt><dd>{ strconv.Itoa(vm.Cov.Counts.Flaky) }</dd></div>
+				<div><dt>{ textos.EntregaCPruPasaron.T(ctx) }</dt><dd>{ countTxt(ctx, vm.Cov.Counts.Pass) }</dd></div>
 			</dl>
 			}
 		</section>
 		<section class="seccion" aria-labelledby="fa-t">
-			<h2 id="fa-t">Pruebas que fallaron</h2>
+			<h2 id="fa-t">{ textos.EntregaCPruLasQueFallaron.T(ctx) }</h2>
 			if len(vm.Cov.Failures) == 0 {
-				<p class="mut">{ verifierNoFailures(vm.Tests) }</p>
+				<p class="mut">{ verifierNoFailures(ctx, vm.Tests) }</p>
 			} else {
 				<ul class="corridas" role="list">
 					for _, f := range vm.Cov.Failures {
 						<li>
 							if f.Flaky {
-								@ui.PillIcon("aviso", "triangle-alert", "inestable")
+								@ui.PillIcon("aviso", "triangle-alert", textos.EntregaCPruInestable.T(ctx))
 							} else {
-								@ui.PillIcon("peligro", "circle-x", "falló")
+								@ui.PillIcon("peligro", "circle-x", textos.EntregaCPruFallo.T(ctx))
 							}
 							<a class="mono reciente-motivo" title={ f.Package } href={ templ.SafeURL(TestHref(vm.Proj.Base(), historiaprueba.Etiqueta(f))) }>{ f.Test }</a>
 							if f.File != "" {
@@ -59,23 +61,23 @@ templ TestsTab(vm vbase.ChangeVM) {
 					}
 				</ul>
 			}
-			<p class="mut panel-nota">jig solo sabe qué pruebas fallaron, no cuáles pasaron: no hay una lista completa por prueba. El archivo y la línea salen si el proyecto configura <code>[verify] failure_format</code>.</p>
+			<p class="mut panel-nota">{ textos.EntregaCPruSoloFallos.T(ctx) } <code>[verify] failure_format</code>.</p>
 		</section>
 	}
 	@vbase.TestsPanel(vm.Tests)
 }
 
 // verifierNoFailures dice que el verificador no atribuye fallos sin desmentir a los informes subidos, que salen debajo.
-func verifierNoFailures(uploaded *vbase.TestsVM) string {
+func verifierNoFailures(ctx context.Context, uploaded *vbase.TestsVM) string {
 	if uploaded != nil && uploaded.Counts.Failed > 0 {
-		return "El verificador no atribuye ninguna prueba fallada a este cambio. Los informes subidos sí traen fallos: están debajo."
+		return textos.EntregaCPruSinAtribuirConInformes.T(ctx)
 	}
-	return "El verificador no atribuye ninguna prueba fallada a este cambio."
+	return textos.EntregaCPruSinAtribuir.T(ctx)
 }
 
-func countTxt(n *int) string {
+func countTxt(ctx context.Context, n *int) string {
 	if n == nil {
-		return "no se sabe"
+		return textos.EntregaCPruNoSeSabe.T(ctx)
 	}
 	return strconv.Itoa(*n)
 }

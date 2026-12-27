@@ -1,8 +1,10 @@
 package vcuentas
 
 import (
+	"context"
 	"jighub/internal/accounts"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/tokens"
 	"jighub/internal/twofactor"
 	"jighub/internal/web/vistas/vbase"
@@ -60,16 +62,6 @@ func claveAgrupada(secret string) string {
 	return b.String()
 }
 
-func agentesFuera(n int) string {
-	if n == 1 {
-		return "1 agente de esas personas también queda fuera."
-	}
-	return vbase.ItoaN(n) + " agentes de esas personas también quedan fuera."
-}
-
-func pluralDP(n int) string {
-	if n == 1 {
-		return "código"
-	}
-	return "códigos"
+func agentesFuera(ctx context.Context, n int) string {
+	return textos.CuentasEntrarAgentesFuera.T(ctx, n)
 }

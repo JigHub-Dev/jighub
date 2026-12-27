@@ -2,9 +2,12 @@ package vbase
 
 import (
 	"cmp"
-	"jighub/internal/estadoseg"
+	"context"
 	"strconv"
 	"strings"
+
+	"jighub/internal/estadoseg"
+	"jighub/internal/textos"
 )
 
 // SecurityOverviewVM es el dato de la página de un proyecto.
@@ -27,7 +30,7 @@ func securityPolicyHref(project string, p estadoseg.SecurityPolicyFile) string {
 }
 
 // securityCountText escribe los abiertos de una fila: «3 (1 críticos, 2 altos)».
-func securityCountText(c estadoseg.SecurityCounts) string {
+func securityCountText(ctx context.Context, c estadoseg.SecurityCounts) string {
 	if c.Total == 0 {
 		return "0"
 	}
@@ -35,7 +38,7 @@ func securityCountText(c estadoseg.SecurityCounts) string {
 	for _, x := range []struct {
 		N     int    `json:"-"`
 		Label string `json:"-"`
-	}{{c.Critical, "críticos"}, {c.High, "altos"}, {c.Medium, "medios"}, {c.Low, "bajos"}, {c.Unknown, "sin clasificar"}} {
+	}{{c.Critical, textos.CodigoAnalisisCriticos.T(ctx)}, {c.High, textos.CodigoAnalisisAltos.T(ctx)}, {c.Medium, textos.CodigoAnalisisMedios.T(ctx)}, {c.Low, textos.CodigoAnalisisBajos.T(ctx)}, {c.Unknown, textos.CodigoAnalisisSinClasificar.T(ctx)}} {
 		if x.N > 0 {
 			parts = append(parts, strconv.Itoa(x.N)+" "+x.Label)
 		}
@@ -44,20 +47,20 @@ func securityCountText(c estadoseg.SecurityCounts) string {
 }
 
 // securityDepsText no da por bueno un cero de dependencias que aún no se leyeron.
-func securityDepsText(p estadoseg.ProjectSecurity) string {
+func securityDepsText(ctx context.Context, p estadoseg.ProjectSecurity) string {
 	if p.Checked != nil && !*p.Checked && p.Dependencies.Total == 0 {
-		return "Sin leer todavía"
+		return textos.CodigoAnalisisSinRevisarAun.T(ctx)
 	}
-	return securityCountText(*p.Dependencies)
+	return securityCountText(ctx, *p.Dependencies)
 }
 
-func securitySecretsText(n estadoseg.SecuritySecrets) string {
+func securitySecretsText(ctx context.Context, n estadoseg.SecuritySecrets) string {
 	if !n.Detecting && n.Open == 0 && n.Held == 0 {
-		return "Revisión apagada: no se buscan"
+		return textos.CodigoAnalisisRevisionApagada.T(ctx)
 	}
-	out := strconv.Itoa(n.Open) + " abiertas, " + strconv.Itoa(n.Held) + " retenidas"
+	out := textos.CodigoAnalisisAbiertasRet.T(ctx, n.Open, n.Held)
 	if !n.Detecting {
-		out += " (revisión apagada)"
+		out += textos.CodigoAnalisisApagadaPar.T(ctx)
 	}
 	return out
 }

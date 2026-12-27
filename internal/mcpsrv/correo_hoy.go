@@ -1,6 +1,6 @@
 package mcpsrv
 
-// La suscripción al resumen de «Hoy» por correo, en MCP: las mismas rutas de la API, con sus permisos.
+// La suscripción al resumen por correo, en MCP: las mismas rutas de la API, con sus permisos.
 
 import (
 	"context"
@@ -19,7 +19,7 @@ type todayEmailInput struct {
 }
 
 func registerTodayEmail(srv *mcp.Server, s *session) {
-	add(srv, "today_email", "Resumen de Hoy por correo", "Frecuencia y hora del correo de resumen; sin argumentos lo dice, con ellos lo cambia (solo la persona, con user.notifications).", false, s.todayEmail)
+	add(srv, "today_email", "Resumen por correo", "Frecuencia y hora del correo de resumen; sin argumentos lo dice, con ellos lo cambia (solo la persona, con user.notifications).", false, s.todayEmail)
 }
 
 func (s *session) todayEmail(ctx context.Context, in todayEmailInput) (string, error) {
@@ -67,5 +67,5 @@ func (s *session) todayEmail(ctx context.Context, in todayEmailInput) (string, e
 			which = "solo los elegidos, que este token no puede leer"
 		}
 	}
-	return fmt.Sprintf("Resumen de Hoy por correo: %s, a partir de las %02d:00 (%s), %s.", every, out.Hour, out.Timezone, which), nil
+	return fmt.Sprintf("Resumen por correo: %s, a partir de las %02d:00 (%s), %s.", every, out.Hour, out.Timezone, which), nil
 }

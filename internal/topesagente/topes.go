@@ -21,10 +21,11 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"jighub/internal/authz"
-	"jighub/internal/fecha"
+	"jighub/internal/idioma"
 	"jighub/internal/notify"
 	"jighub/internal/rls"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/tokens"
 )
 
@@ -38,7 +39,12 @@ const (
 )
 
 // ErrRange: un número fuera de lo admitido.
-var ErrRange = fmt.Errorf("los cambios por hora van de 1 a %d y los archivos por cambio de 1 a %d; deja vacío el que no quieras", MaxPerHour, MaxFiles)
+var ErrRange = errors.New(RangeText(idioma.Con(context.Background(), "es")))
+
+// RangeText es ErrRange en el idioma de ctx.
+func RangeText(ctx context.Context) string {
+	return textos.EnjambreAccesoTopeRango.T(ctx, MaxPerHour, MaxFiles)
+}
 
 // Limits son los topes; 0 es «sin tope».
 type Limits struct{ PerHour, MaxFiles int }
@@ -65,15 +71,16 @@ func (s State) Set() bool { return s.PerHour > 0 || s.MaxFiles > 0 }
 // Stopped dice si está parado.
 func (s State) Stopped() bool { return s.HourFull || s.Big != nil }
 
-// Motivo es la frase que leen la persona y el agente; vacía si no está parado.
-func (s State) Motivo() string {
+// Motivo es la frase que leen la persona y el agente; vacía si no está parado. Es la de la API y los avisos, en español.
+func (s State) Motivo() string { return s.MotivoPara(idioma.Con(context.Background(), "es")) }
+
+// MotivoPara es Motivo en el idioma de ctx, para la web.
+func (s State) MotivoPara(ctx context.Context) string {
 	switch {
 	case s.Big != nil:
-		return fmt.Sprintf("Este agente está parado: su cambio @%d tocó %d archivos y su tope es de %d por cambio. No entra nada más hasta que quien responde por él lo reanude en Ajustes, Agentes.",
-			s.Big.Tx, s.Big.Files, s.MaxFiles)
+		return textos.EnjambreAccesoTopeArchivos.T(ctx, s.Big.Tx, s.Big.Files, s.MaxFiles)
 	case s.HourFull:
-		return fmt.Sprintf("Este agente llegó a su tope de %d cambios por hora. Vuelve a poder entrar el %s, o antes si quien responde por él lo reanuda.",
-			s.PerHour, fecha.DiaHora(s.Until.Local()))
+		return textos.EnjambreAccesoTopeHora.T(ctx, s.PerHour, idioma.DiaHora(ctx, s.Until.Local()))
 	}
 	return ""
 }
@@ -150,7 +157,7 @@ func (s *Service) Clock() time.Time {
 func stamp(t time.Time) pgtype.Timestamptz { return pgtype.Timestamptz{Time: t, Valid: true} }
 
 func (s *Service) maintenance(ctx context.Context) context.Context {
-	return rls.Maintenance(ctx, "topes de un agente: sus cambios en todos los proyectos")
+	return rls.Maintenance(ctx, "topes de un agente: sus cambios en todos los proyectos") // idioma: no
 }
 
 // State es el estado del agente en `ahora`. handle es el nombre con que jig anota sus cambios.
@@ -284,7 +291,19 @@ func opt(n int) *int32 {
 // Resume levanta la parada: lo de antes ya no cuenta. Los topes siguen.
 func (s *Service) Resume(ctx context.Context, agent uuid.UUID) error {
 	defer s.Forget(agent)
-	return s.Q.AgentLimitsResume(ctx, store.AgentLimitsResumeParams{AgentID: agent, Now: stamp(s.Clock())})
+	if err := s.Q.AgentLimitsResume(ctx, store.AgentLimitsResumeParams{AgentID: agent, Now: stamp(s.Clock())}); err != nil {
+		return err
+	}
+	// Sus avisos de «se paró» ya no esperan a nadie. Ya está reanudado: si no se pueden cerrar, solo quedan en «Avisos».
+	all := s.maintenance(ctx)
+	u, err := s.Q.GetUser(all, agent)
+	if err == nil {
+		err = s.Q.DoneAskNotices(all, store.DoneAskNoticesParams{Kind: string(notify.KindAgentLimit), Subject: u.Handle})
+	}
+	if err != nil {
+		slog.WarnContext(ctx, "topes: no se cerraron los avisos de la parada", "agente", agent, "error", err)
+	}
+	return nil
 }
 
 // TokenCaps son los topes que lleva el token del agente para que jig los mire antes de que entre un cambio (tokens.Exchanger.Caps);
@@ -352,7 +371,7 @@ func (s *Service) OnLand(ctx context.Context, p store.Project, handle string) {
 	if s.OnStop != nil {
 		s.OnStop(ctx, where, agent, st, ahora)
 	}
-	s.Tell(ctx, agent, agent.Handle+" está parado por un tope", st.Motivo(), key)
+	s.Tell(ctx, agent, agent.Handle+" está parado por un tope", st.Motivo(), key) // idioma: no
 }
 
 // Tell avisa a quien responde por el agente: su responsable, o las dueñas de la organización responsable. La misma key

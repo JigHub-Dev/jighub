@@ -54,9 +54,6 @@ func TestPrivilegiosDeLosMiembros(t *testing.T) {
 			t.Errorf("crear proyectos, %s: %v", what, got)
 		}
 	}
-	if !az.Can(authz.ForBoards(ctx), authz.ActorOf(e.maint), authz.OrgProjectCreate, res) {
-		t.Error("los mantenedores siguen editando tableros")
-	}
 	if !az.Can(ctx, authz.ActorOf(e.maint), authz.OrgProjectCreate, authz.OrgRes(other.ID)) {
 		t.Error("la política de una organización no pasa a otra")
 	}

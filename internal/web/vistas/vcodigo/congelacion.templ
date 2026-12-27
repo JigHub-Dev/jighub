@@ -5,6 +5,7 @@ import (
 
 	"jighub/internal/web/ui"
 	"jighub/internal/web/vistas/vbase"
+	"jighub/internal/textos"
 )
 
 // ---------- Congelación de un proyecto ----------
@@ -14,14 +15,17 @@ templ FreezePageView(vm FreezeVM) {
 		<div class="pagina">
 			<header class="pagina-cab">
 				<div>
-					<h1>Congelación</h1>
-					<p>Fechas en que un tronco no admite cambios. Todas las horas son UTC.</p>
+					<h1>{ textos.EntregaACongelacion.T(ctx) }</h1>
+					<p>{ textos.EntregaASubtitulo.T(ctx) }</p>
 				</div>
 			</header>
+			if vm.Nav != nil {
+				@vbase.ProjSettingsTabs(*vm.Nav)
+			}
 			<section class="seccion" aria-labelledby="cg-t">
-				<h2 id="cg-t">Ventanas</h2>
+				<h2 id="cg-t">{ textos.EntregaAVentanas.T(ctx) }</h2>
 				if len(vm.Rows) == 0 && len(vm.Removing) == 0 {
-					<p class="mut">No hay ninguna puesta ni programada.</p>
+					<p class="mut">{ textos.EntregaASinVentanas.T(ctx) }</p>
 				} else {
 					<ul class="filas" role="list">
 						for _, row := range vm.Rows {
@@ -35,25 +39,25 @@ templ FreezePageView(vm FreezeVM) {
 			</section>
 			if len(vm.Requests) > 0 {
 				<section class="seccion" aria-labelledby="cg-pedidos-t">
-					<h2 id="cg-pedidos-t">Pases pedidos</h2>
+					<h2 id="cg-pedidos-t">{ textos.EntregaAPasesPedidos.T(ctx) }</h2>
 					<ul class="filas" role="list">
 						for _, req := range vm.Requests {
 							<li class="fila">
 								<div class="fila-id">
-									<p><strong>{ "@" + req.Handle }</strong> · { req.Scope }, hasta el { req.Until }</p>
-									<p>Motivo: { req.Reason }</p>
+									<p><strong>{ "@" + req.Handle }</strong> · { req.Scope }, { textos.EntregaAHastaEl.T(ctx, req.Until) }</p>
+									<p>{ textos.EntregaAMotivoEs.T(ctx, req.Reason) }</p>
 								</div>
 								if req.CanDecide {
 									<form method="post" action={ templ.SafeURL(vm.Ref.Base() + "/congelacion/peticiones/" + req.ID + "/aprobar") }>
-										@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Abrir el pase", Type: "submit", Small: true, Attrs: templ.Attributes{"aria-label": "Abrir el pase de " + req.Handle}})
+										@ui.Button(ui.ButtonProps{Variant: "primario", Label: textos.EntregaAAbrirPase.T(ctx), Type: "submit", Small: true, Attrs: templ.Attributes{"aria-label": textos.EntregaAAbrirPaseDe.T(ctx, req.Handle)}})
 									</form>
 								}
 								if req.CanDecide || req.Mine {
 									<form method="post" action={ templ.SafeURL(vm.Ref.Base() + "/congelacion/peticiones/" + req.ID + "/rechazar") }>
 										if req.Mine {
-											@ui.Button(ui.ButtonProps{Variant: "peligro", Label: "Retirar", Type: "submit", Small: true})
+											@ui.Button(ui.ButtonProps{Variant: "peligro", Label: textos.EntregaARetirar.T(ctx), Type: "submit", Small: true})
 										} else {
-											@ui.Button(ui.ButtonProps{Variant: "peligro", Label: "Rechazar", Type: "submit", Small: true, Attrs: templ.Attributes{"aria-label": "Rechazar el pase de " + req.Handle}})
+											@ui.Button(ui.ButtonProps{Variant: "peligro", Label: textos.ComunRechazar.T(ctx), Type: "submit", Small: true, Attrs: templ.Attributes{"aria-label": textos.EntregaARechazarPaseDe.T(ctx, req.Handle)}})
 										}
 									</form>
 								}
@@ -63,64 +67,64 @@ templ FreezePageView(vm FreezeVM) {
 				</section>
 			}
 			<section class="seccion" aria-labelledby="cg-que-t">
-				<h2 id="cg-que-t">Qué frena</h2>
+				<h2 id="cg-que-t">{ textos.EntregaAQueFrena.T(ctx) }</h2>
 				<ul>
 					<li>
-						En la web y la API de jighub, siempre: editar, subir, unir propuestas, revertir, aplicar sugerencias, aprobar lo retenido y traer cambios de un espejo.
+						{ textos.EntregaAFrenaWeb.T(ctx) }
 						if vm.Enforced && !vm.ProposalsOpen {
-							Revisar se puede seguir.
+							{ textos.EntregaARevisarSigue.T(ctx) }
 						} else {
-							Proponer y revisar se puede seguir.
+							{ textos.EntregaAProponerSigue.T(ctx) }
 						}
 					</li>
 					if vm.Enforced {
-						<li>Con <code>jig</code> también, desde otra máquina o por el socket local de su servidor: la ventana la aplica jig, sea de todo el proyecto o de un solo tronco.</li>
-						<li>El verificador de jig tampoco revierte en un tronco congelado: abre un incidente que espera a una persona y sale en <a href="/para-mirar">Para mirar</a>.</li>
+						<li>{ textos.EntregaACon.T(ctx) } <code>jig</code> { textos.EntregaAConJigRed.T(ctx) }</li>
+						<li>{ textos.EntregaAVerificadorNo.T(ctx) } <a href="/">{ textos.ComunInicio.T(ctx) }</a>.</li>
 						if vm.ProposalsOpen {
-							<li>Una ventana de todo el proyecto deja abiertos en jig los troncos de las propuestas: se pueden seguir subiendo versiones, pero no unirlas.</li>
+							<li>{ textos.EntregaAProyectoDejaProp.T(ctx) }</li>
 						} else {
-							<li>Una ventana de todo el proyecto cierra en jig también los troncos de las propuestas: no se pueden subir versiones nuevas. Para seguir proponiendo, congela solo <code>principal</code>.</li>
+							<li>{ textos.EntregaAProyectoCierraProp.T(ctx) } <code>principal</code>.</li>
 						}
 						if vm.NoPasses {
-							<li>Esta instalación habla con jig por su socket local, donde jig no distingue a las personas: los pases no sirven. Para dejar entrar algo hay que quitar la ventana.</li>
+							<li>{ textos.EntregaASinPasesLocal.T(ctx) }</li>
 						}
 					} else if vm.ByTrunk {
-						<li>Con <code>jig</code> desde otra máquina también: no se recibe permiso para entrar cambios en el tronco congelado, o en ninguno si la ventana es de todo el proyecto. Un permiso entregado justo antes vale hasta 5 minutos.</li>
+						<li>{ textos.EntregaACon.T(ctx) } <code>jig</code> { textos.EntregaADesdeOtraTronco.T(ctx) }</li>
 					} else if vm.ByNetwork {
-						<li>Con <code>jig</code> desde otra máquina, solo si la ventana es de todo el proyecto: no se recibe permiso para entrar cambios. Un permiso entregado justo antes vale hasta 5 minutos.</li>
-						<li>La ventana de un solo tronco no frena a <code>jig</code>, porque su permiso es por proyecto: aquí solo queda el aviso. Para frenarlo, congela todo el proyecto.</li>
+						<li>{ textos.EntregaACon.T(ctx) } <code>jig</code> { textos.EntregaADesdeOtraProyecto.T(ctx) }</li>
+						<li>{ textos.EntregaAUnTroncoNoFrena.T(ctx) } <code>jig</code>{ textos.EntregaAUnTroncoPermiso.T(ctx) }</li>
 					} else {
-						<li>Esta instalación habla con jig por su socket local, así que lo que entre con <code>jig</code> no se frena: aquí solo queda el aviso.</li>
+						<li>{ textos.EntregaALocalEntra.T(ctx) } <code>jig</code> { textos.EntregaALocalEntraFin.T(ctx) }</li>
 					}
 					if !vm.Enforced {
-						<li>No frena lo que entra por el socket local del servidor de jig ni las reversiones que hace solo el verificador de jig.</li>
+						<li>{ textos.EntregaANoFrenaLocal.T(ctx) }</li>
 					}
 				</ul>
-				<p class="mut"><a href="/ayuda/congelacion">Cómo funcionan las ventanas</a></p>
+				<p class="mut"><a href="/ayuda/congelacion">{ textos.EntregaAComoFuncionan.T(ctx) }</a></p>
 			</section>
 			if vm.Manage {
 				<section class="seccion" aria-labelledby="cg-nueva-t">
-					<h2 id="cg-nueva-t">Poner una ventana</h2>
+					<h2 id="cg-nueva-t">{ textos.EntregaAPonerVentanaTit.T(ctx) }</h2>
 					if vm.Error != "" {
 						@ui.Flash("peligro", vm.Error)
 					}
 					<form class="form form-ancho" method="post" action={ templ.SafeURL(vm.Ref.Base() + "/congelacion") }>
-						@ui.Field(ui.FieldProps{ID: "cg-tronco", Label: "Qué se congela"}) {
+						@ui.Field(ui.FieldProps{ID: "cg-tronco", Label: textos.EntregaAQueSeCongela.T(ctx)}) {
 							<select class="entrada" id="cg-tronco" name="tronco">
-								<option value="">Todo el proyecto</option>
-								<option value="principal" selected?={ vm.Form.Trunk == "principal" }>Solo el tronco principal</option>
+								<option value="">{ textos.EntregaATodoProyecto.T(ctx) }</option>
+								<option value="principal" selected?={ vm.Form.Trunk == "principal" }>{ textos.EntregaASoloPrincipal.T(ctx) }</option>
 								for _, t := range vm.Trunks {
-									<option value={ t } selected?={ vm.Form.Trunk == t }>Solo el tronco { t }</option>
+									<option value={ t } selected?={ vm.Form.Trunk == t }>{ textos.EntregaASoloTronco.T(ctx, t) }</option>
 								}
 							</select>
 						}
-						@ui.TextInput(ui.FieldProps{ID: "cg-desde", Name: "desde", Type: "datetime-local", Label: "Desde (UTC)", Value: vm.Form.From, Optional: true, Hint: "Vacío: desde ahora."})
-						@ui.TextInput(ui.FieldProps{ID: "cg-hasta", Name: "hasta", Type: "datetime-local", Label: "Hasta (UTC)", Value: vm.Form.Until, Required: true, Hint: "Como mucho 92 días después del principio."})
-						@ui.TextInput(ui.FieldProps{ID: "cg-motivo", Name: "motivo", Label: "Motivo", Value: vm.Form.Reason, Required: true, Autocomplete: "off", Hint: "Lo ve quien se encuentre la puerta cerrada. Hasta 500 caracteres."})
-						@ui.TextInput(ui.FieldProps{ID: "cg-excepciones", Name: "excepciones", Label: "Quién puede saltársela", Value: vm.Form.Exempt, Optional: true, Autocomplete: "off", Placeholder: "@ana, @beto", Hint: "Personas que pueden meter cambios aquí. Cada vez tendrán que escribir por qué."})
-						<label class="marca-fila"><input type="checkbox" name="semanal" value="1" checked?={ vm.Form.Weekly }/> <span>Repetir cada semana (dura como mucho 6 días)</span></label>
+						@ui.TextInput(ui.FieldProps{ID: "cg-desde", Name: "desde", Type: "datetime-local", Label: textos.EntregaADesdeUTC.T(ctx), Value: vm.Form.From, Optional: true, Hint: textos.EntregaAVacioAhora.T(ctx)})
+						@ui.TextInput(ui.FieldProps{ID: "cg-hasta", Name: "hasta", Type: "datetime-local", Label: textos.EntregaAHastaUTC.T(ctx), Value: vm.Form.Until, Required: true, Hint: textos.EntregaAMaximo92.T(ctx)})
+						@ui.TextInput(ui.FieldProps{ID: "cg-motivo", Name: "motivo", Label: textos.ComunMotivo.T(ctx), Value: vm.Form.Reason, Required: true, Autocomplete: "off", Hint: textos.EntregaAVePuerta.T(ctx)})
+						@ui.TextInput(ui.FieldProps{ID: "cg-excepciones", Name: "excepciones", Label: textos.EntregaAQuienSaltarsela.T(ctx), Value: vm.Form.Exempt, Optional: true, Autocomplete: "off", Placeholder: "@ana, @beto", Hint: textos.EntregaAQuienPistaProy.T(ctx)})
+						<label class="marca-fila"><input type="checkbox" name="semanal" value="1" checked?={ vm.Form.Weekly }/> <span>{ textos.EntregaARepetirSemana.T(ctx) }</span></label>
 						<div class="form-acciones">
-							@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Poner la ventana", Type: "submit"})
+							@ui.Button(ui.ButtonProps{Variant: "primario", Label: textos.EntregaAPonerVentana.T(ctx), Type: "submit"})
 						</div>
 					</form>
 				</section>
@@ -135,69 +139,69 @@ templ freezeRow(vm FreezeVM, row FreezeRow) {
 			<p>
 				<strong>{ row.Scope }</strong>
 				if row.Active {
-					@ui.Pill("aviso", "Rige ahora")
+					@ui.Pill("aviso", textos.EntregaARigeAhora.T(ctx))
 				} else {
-					@ui.Pill("neutro", "Programada")
+					@ui.Pill("neutro", textos.EntregaAProgramada.T(ctx))
 				}
 				if row.Pending {
-					@ui.Pill("aviso", "Sin aplicar en jig")
+					@ui.Pill("aviso", textos.EntregaASinAplicarEnJig.T(ctx))
 				}
 			</p>
-			<p>Del { row.From } al { row.Until }.</p>
+			<p>{ textos.EntregaADelAl.T(ctx, row.From, row.Until) }</p>
 			if row.Weekly {
-				<p class="mut">Se repite cada semana a la misma hora; quitarla acaba la serie.</p>
+				<p class="mut">{ textos.EntregaASeRepite.T(ctx) }</p>
 			}
-			<p>Motivo: { row.Reason }</p>
+			<p>{ textos.EntregaAMotivoEs.T(ctx, row.Reason) }</p>
 			<p class="mut">
 				if row.Pending {
 					if row.Network {
-						Frena la web, la API y jig por red.
+						{ textos.EntregaAFrenaTresRed.T(ctx) }
 					} else {
-						Frena la web y la API.
+						{ textos.EntregaAFrenaWebAPI.T(ctx) }
 					}
-					El servidor de jig aún no la tiene: se reintenta sola.
+					{ textos.EntregaAJigAunNo.T(ctx) }
 					if row.JigError != "" {
 						{ row.JigError }
 					}
 				} else if row.Jig {
-					Frena la web, la API y jig.
+					{ textos.EntregaAFrenaTres.T(ctx) }
 				} else if row.Network {
-					Frena la web, la API y jig por red.
+					{ textos.EntregaAFrenaTresRed.T(ctx) }
 				} else {
-					Frena la web y la API; lo que entre con jig no se frena.
+					{ textos.EntregaAFrenaSinJig.T(ctx) }
 				}
 				if row.By != "" {
-					La puso { "@" + row.By }.
+					{ textos.EntregaALaPuso.T(ctx, "@" + row.By) }
 				}
 				if len(row.Exempt) > 0 {
-					Pueden saltársela: { "@" + strings.Join(row.Exempt, ", @") }.
+					{ textos.EntregaAPuedenSaltarsela.T(ctx, "@"+strings.Join(row.Exempt, ", @")) }
 				}
 			</p>
 			for _, p := range row.Passes {
-				<p class="mut">{ "@" + p.Handle } tiene un pase hasta el { p.Until }: { p.Reason }</p>
+				<p class="mut">{ textos.EntregaATienePase.T(ctx, "@"+p.Handle, p.Until, p.Reason) }</p>
 			}
 			if row.CanPass && row.MyPass == "" {
 				<form class="form form-ancho" method="post" action={ templ.SafeURL(vm.Ref.Base() + "/congelacion/" + row.ID + "/pase") }>
-					@ui.TextInput(ui.FieldProps{ID: "cg-pase-" + row.ID, Name: "motivo", Label: "Por qué te la saltas", Required: true, Autocomplete: "off", Hint: "Queda en la auditoría. El pase dura una hora."})
+					@ui.TextInput(ui.FieldProps{ID: "cg-pase-" + row.ID, Name: "motivo", Label: textos.EntregaAPorQueSaltas.T(ctx), Required: true, Autocomplete: "off", Hint: textos.EntregaAQuedaAuditoria.T(ctx)})
 					<div class="form-acciones">
-						@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Abrir mi pase", Type: "submit", Small: true})
+						@ui.Button(ui.ButtonProps{Variant: "primario", Label: textos.EntregaAAbrirMiPase.T(ctx), Type: "submit", Small: true})
 					</div>
 				</form>
 			}
 			if row.CanAsk {
 				<form class="form form-ancho" method="post" action={ templ.SafeURL(vm.Ref.Base() + "/congelacion/" + row.ID + "/pedir-pase") }>
-					@ui.TextInput(ui.FieldProps{ID: "cg-pedir-" + row.ID, Name: "motivo", Label: "Necesito entrar algo", Required: true, Autocomplete: "off", Hint: "Lo decide quien administra el proyecto. El pase dura una hora."})
+					@ui.TextInput(ui.FieldProps{ID: "cg-pedir-" + row.ID, Name: "motivo", Label: textos.EntregaANecesitoEntrar.T(ctx), Required: true, Autocomplete: "off", Hint: textos.EntregaALoDecide.T(ctx)})
 					<div class="form-acciones">
-						@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Pedir un pase", Type: "submit", Small: true})
+						@ui.Button(ui.ButtonProps{Variant: "secundario", Label: textos.EntregaAPedirPase.T(ctx), Type: "submit", Small: true})
 					</div>
 				</form>
 			}
 		</div>
 		if row.FromOrg {
-			<p class="mut">De la organización</p>
+			<p class="mut">{ textos.EntregaADeLaOrg.T(ctx) }</p>
 		} else if vm.Manage {
 			<form method="post" action={ templ.SafeURL(vm.Ref.Base() + "/congelacion/" + row.ID + "/quitar") }>
-				@ui.Button(ui.ButtonProps{Variant: "peligro", Label: "Quitar", Type: "submit", Small: true, Attrs: templ.Attributes{"aria-label": "Quitar la ventana de " + row.Scope + " que acaba el " + row.Until}})
+				@ui.Button(ui.ButtonProps{Variant: "peligro", Label: textos.ComunQuitar.T(ctx), Type: "submit", Small: true, Attrs: templ.Attributes{"aria-label": textos.EntregaAQuitarVentanaDe.T(ctx, row.Scope, row.Until)}})
 			</form>
 		}
 	</li>
@@ -209,14 +213,14 @@ templ freezeRemoving(row FreezeRow) {
 		<div class="fila-id">
 			<p>
 				<strong>{ row.Scope }</strong>
-				@ui.Pill("aviso", "Quitada, sin aplicar en jig")
+				@ui.Pill("aviso", textos.EntregaAQuitadaSinJig.T(ctx))
 			</p>
-			<p>Del { row.From } al { row.Until }.</p>
+			<p>{ textos.EntregaADelAl.T(ctx, row.From, row.Until) }</p>
 			if row.Weekly {
-				<p class="mut">Se repite cada semana a la misma hora; quitarla acaba la serie.</p>
+				<p class="mut">{ textos.EntregaASeRepite.T(ctx) }</p>
 			}
-			<p>Motivo: { row.Reason }</p>
-			<p class="mut">Ya no frena la web ni la API. jig aún no confirmó que la quitó y puede seguir frenando: se reintenta sola.</p>
+			<p>{ textos.EntregaAMotivoEs.T(ctx, row.Reason) }</p>
+			<p class="mut">{ textos.EntregaAYaNoFrena.T(ctx) }</p>
 		</div>
 	</li>
 }

@@ -17,6 +17,7 @@ import (
 
 	"jighub/internal/authz"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // dailyWindow es «un día»: las últimas 24 horas, no el día del calendario de nadie.
@@ -149,15 +150,25 @@ func waitFor(retry, now time.Time) (in, at string) {
 }
 
 // dayLimit es el aviso de un tope de 24 horas: oldest es lo más viejo que cuenta; cuando salga de la ventana vuelve a caber.
+// El mensaje sale en español; dayLimitVisto lo da en el idioma de quien lo ve.
 func dayLimit(oldest, now time.Time, format string, a ...any) error {
+	msg := fmt.Sprintf(format, a...)
+	e := dayLimitVisto(oldest, now, func(context.Context) string { return msg })
+	e.ver = nil
+	return e
+}
+
+func dayLimitVisto(oldest, now time.Time, what func(context.Context) string) *Error {
 	retry := oldest.Add(dailyWindow)
 	in, at := waitFor(retry, now)
-	return &Error{Kind: KindRate, Retry: max(retry.Sub(now), time.Second), Msg: fmt.Sprintf(format, a...) + " Puedes volver a intentarlo dentro de " + in + " (a las " + at + " UTC)."}
+	e := errVisto(KindRate, func(ctx context.Context) string { return what(ctx) + " " + textos.OrgAErrRetryIn.T(ctx, in, at) })
+	e.Retry = max(retry.Sub(now), time.Second)
+	return e
 }
 
 func tooMany(limit int, retry, now time.Time) error {
 	in, at := waitFor(retry, now)
-	return &Error{Kind: KindRate, Retry: retry.Sub(now), Msg: fmt.Sprintf("Llegaste al máximo de %d proyectos creados, importados o derivados en 24 horas (los de tus agentes cuentan). "+
-		"Borrar un proyecto no devuelve el cupo. Puedes volver a intentarlo dentro de %s (a las %s UTC). "+
-		"Es el mismo para todas las cuentas; solo lo puede subir la administración de esta instalación.", limit, in, at)}
+	e := errVisto(KindRate, func(ctx context.Context) string { return textos.OrgAErrProjectsPerDay.T(ctx, limit, in, at) })
+	e.Retry = retry.Sub(now)
+	return e
 }

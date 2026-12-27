@@ -53,7 +53,7 @@ func allFamilies() []string { return append([]string{famGo, famJS, famPython, fa
 func Analyzes(path string) bool { return familyOf(path) != "" }
 
 // Analyzed son los lenguajes analizados, para decirlo en un aviso.
-const Analyzed = "Go (y templ), TypeScript, JavaScript, Python, Rust, Java, Kotlin, C#, Ruby, PHP, C, C++ y Swift"
+const Analyzed = "Go (y templ), TypeScript, JavaScript, Python, Rust, Java, Kotlin, C#, Ruby, PHP, C, C++ y Swift" // idioma: no
 
 func extraFamilyOf(lang string) string {
 	for _, k := range extraOrder {

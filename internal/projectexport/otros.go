@@ -41,7 +41,7 @@ func (w *writing) markers(ctx context.Context) error {
 	list, err := w.s.Markers(ctx, w.p)
 	var skipped *Skipped
 	if errors.As(err, &skipped) {
-		w.note("Los marcadores no van: %s", skipped.Why)
+		w.note("Los marcadores no van: %s", skipped.Why) // idioma: no (se guarda; al pintarlo, textos.EntregaEGuardado)
 		return nil
 	}
 	if err != nil || len(list) == 0 {
@@ -50,7 +50,7 @@ func (w *writing) markers(ctx context.Context) error {
 	slices.SortFunc(list, func(a, b Marker) int { return strings.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name)) })
 	if len(list) > markersCap {
 		list = list[:markersCap]
-		w.note("Solo van %d marcadores.", markersCap)
+		w.note("Solo van %d marcadores.", markersCap) // idioma: no (se guarda; al pintarlo, textos.EntregaEGuardado)
 	}
 	enc, err := w.b.lines("marcadores.jsonl")
 	if err != nil {
@@ -88,7 +88,7 @@ func (w *writing) rest(ctx context.Context) error {
 		return err
 	}
 	if cut {
-		w.note("Solo van %d notas de incidentes.", incidentNotesCap)
+		w.note("Solo van %d notas de incidentes.", incidentNotesCap) // idioma: no (se guarda; al pintarlo, textos.EntregaEGuardado)
 	}
 
 	var mime string
@@ -102,7 +102,7 @@ func (w *writing) rest(ctx context.Context) error {
 	}
 	name := coverNames[mime]
 	if name == "" {
-		w.note("La imagen de portada no va: no es PNG, JPEG, WebP ni GIF.")
+		w.note("La imagen de portada no va: no es PNG, JPEG, WebP ni GIF.") // idioma: no (se guarda; al pintarlo, textos.EntregaEGuardado)
 		return nil
 	}
 	out, _, ok, err := w.b.create(name, zip.Store, false)

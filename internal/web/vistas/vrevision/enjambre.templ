@@ -1,11 +1,14 @@
 package vrevision
 
 import (
+	"context"
 	"cmp"
 	"net/url"
 	"slices"
 	"strconv"
 	"strings"
+	"jighub/internal/textos"
+	"jighub/internal/idioma"
 	"jighub/internal/autoria"
 	"jighub/internal/issues"
 	"jighub/internal/jigd"
@@ -19,11 +22,11 @@ import (
 // Va FUERA del contenedor que reemplaza: los atributos hx-* se heredan, y si el contenedor llevara hx-get/hx-target, los enlaces
 // de dentro (que htmx «boostea») heredarían ese destino y pintarían la página entera dentro de él.
 // emptySwarm no nombra órdenes de jig mientras no se pueda conectar una máquina.
-func emptySwarm(unreachable bool, noAddress string) string {
+func emptySwarm(ctx context.Context, unreachable bool, noAddress string) string {
 	if unreachable {
-		return "Aquí se ve quién está trabajando, en qué tarea y con qué archivos. " + noAddress
+		return textos.RevisionUnionEnjVacioSinRed.T(ctx, noAddress)
 	}
-	return "Cuando un agente empiece una tarea con «jig start», aparece aquí con la tarea, desde cuándo y los archivos que lleva."
+	return textos.RevisionUnionEnjVacio.T(ctx)
 }
 
 templ LivePoller(url, target, events string) {
@@ -39,22 +42,25 @@ templ SwarmPage(vm SwarmVM) {
 		<div class="pagina">
 			<header class="pagina-cab">
 				<div>
-					<h1>Enjambre</h1>
-					<p>El enjambre son los agentes de IA y las personas trabajando a la vez en este proyecto. Aquí ves en qué anda cada uno; se actualiza solo.</p>
+					<h1>{ textos.BarraEnjambre.T(ctx) }</h1>
+					<p>{ textos.RevisionUnionEnjQueEs.T(ctx) }</p>
 				</div>
 				if !vm.Outsider {
 					<div class="pagina-acciones">
-						@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "¿Listo para esta noche?", Icon: "clipboard-check", Href: vm.Proj.Base() + "/enjambre/listo"})
-						@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Recados a agentes", Href: vm.Proj.Base() + "/enjambre/recados"})
-						@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Mientras no mirabas", Icon: "clock", Href: vm.Proj.Base() + "/enjambre/parte"})
-						@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Tropiezos de los agentes", Icon: "triangle-alert", Href: vm.Proj.Base() + "/enjambre/tropiezos"})
-						@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Toda la organización", Href: "/orgs/" + vm.Proj.Org.Slug + "/enjambre"})
+						@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: textos.RevisionUnionEnjListo.T(ctx), Icon: "clipboard-check", Href: vm.Proj.Base() + "/enjambre/listo"})
+						@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: textos.RevisionUnionEnjRecados.T(ctx), Href: vm.Proj.Base() + "/enjambre/recados"})
+						@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: textos.RevisionUnionEnjMientras.T(ctx), Icon: "clock", Href: vm.Proj.Base() + "/enjambre/parte"})
+						@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: textos.RevisionUnionEnjTropiezos.T(ctx), Icon: "triangle-alert", Href: vm.Proj.Base() + "/enjambre/tropiezos"})
+						@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: textos.RevisionUnionEnjTodaOrg.T(ctx), Href: "/orgs/" + vm.Proj.Org.Slug + "/enjambre"})
 					</div>
 				}
 			</header>
 			@vbase.SwarmHaltSection(vm.Proj.Base(), vm.Halt, !vm.Outsider, vm.CanHalt)
 			@LivePoller(vm.Proj.Base()+"/enjambre/vivo", "#enjambre-vivo", vm.Proj.Base()+"/eventos")
 			@SwarmLive(vm)
+			if vm.Suits != nil {
+				@swarmSuitsSection(*vm.Suits)
+			}
 			if len(vm.Facts) > 0 {
 				@vbase.SwarmFacts(vm.Facts)
 			}
@@ -70,11 +76,11 @@ templ SwarmLive(vm SwarmVM) {
 				<div class="caja-cuerpo">
 					<p class="vivo-cifra">
 						<strong>{ vbase.Burbuja(vm.Busy) }</strong>
-						<span>{ Plural2(vm.Busy, "agente trabajando ahora", "agentes trabajando ahora") }</span>
+						<span>{ textos.RevisionUnionEnjTrabajandoYa.T(ctx, vm.Busy) }</span>
 					</p>
-					<p class="mut">Las carpetas, tareas y rutas sin terminar solo las ve quien es miembro del proyecto.
+					<p class="mut">{ textos.RevisionUnionEnjSoloMiembros.T(ctx) }
 						if vm.User == nil {
-							<a href="/entrar">Entra</a> para verlas.
+							<a href="/entrar">{ textos.RevisionUnionEnjEntra.T(ctx) }</a> { textos.RevisionUnionEnjParaVerlas.T(ctx) }
 						}
 					</p>
 				</div>
@@ -88,11 +94,11 @@ templ SwarmLive(vm SwarmVM) {
 				@swarmHot(vm)
 			}
 			if len(vm.Cards) == 0 {
-				@ui.EmptyState("Nadie está trabajando ahora", emptySwarm(vbase.JigUnreachable(ctx), vbase.NoJigAddress(vm.User)), nil)
+				@ui.EmptyState(textos.RevisionUnionEnjNadie.T(ctx), emptySwarm(ctx, vbase.JigUnreachable(ctx), vbase.NoJigAddress(ctx, vm.User)), nil)
 			} else if len(vm.Cards) >= compactFrom {
 				@swarmRows(vm)
 			} else {
-				<ul class="tarjetas" role="list" aria-label="Carpetas ocupadas">
+				<ul class="tarjetas" role="list" aria-label={ textos.RevisionUnionEnjCarpetasOcup.T(ctx) }>
 					for _, c := range vm.Cards {
 						<li>@swarmCard(c, vm)</li>
 					}
@@ -132,7 +138,7 @@ func rank(c SwarmCard) int {
 }
 
 templ swarmRows(vm SwarmVM) {
-	<ul class="filas" role="list" aria-label="Carpetas ocupadas">
+	<ul class="filas" role="list" aria-label={ textos.RevisionUnionEnjCarpetasOcup.T(ctx) }>
 		for _, c := range StalledFirst(vm.Cards) {
 			<li>
 				<details id={ "c-" + c.Folder } data-recuerda>
@@ -142,21 +148,21 @@ templ swarmRows(vm SwarmVM) {
 							if c.Task != "" {
 								{ ui.NombreVisible(c.Task) }
 							} else {
-								<span class="mut">sin tarea declarada</span>
+								<span class="mut">{ textos.RevisionUnionEnjSinTarea.T(ctx) }</span>
 							}
 						</span>
-						@swarmState(c, "parada")
+						@swarmState(c, textos.RevisionUnionEnjParada)
 						if c.SaysStuck() {
-							@ui.PillIcon("aviso", "octagon-alert", "dice que está atascado")
+							@ui.PillIcon("aviso", "octagon-alert", textos.RevisionUnionEnjDiceAtascado.T(ctx))
 						}
 						if c.SubsStalled > 0 {
-							@ui.PillIcon("aviso", "clock", vbase.Plural(c.SubsStalled, "subagente parado", "subagentes parados"))
+							@ui.PillIcon("aviso", "clock", textos.RevisionUnionEnjSubParados.T(ctx, c.SubsStalled))
 						}
 						<span class="mut fila-dato">
 							if c.Draft > 0 {
-								{ vbase.Plural(c.Draft, "archivo", "archivos") }
+								{ textos.RevisionUnionEnjArchivos.T(ctx, c.Draft) }
 							} else {
-								sin cambios
+								{ textos.RevisionUnionEnjSinCambios.T(ctx) }
 							}
 						</span>
 						<span class="mut fila-dato">@ui.TimeEl(c.LastSign())</span>
@@ -176,39 +182,39 @@ func Plural2(n int, uno, varios string) string {
 }
 
 templ swarmQueue(vm SwarmVM) {
-	<dl class="vivo-datos" aria-label="Cola y carpetas">
+	<dl class="vivo-datos" aria-label={ textos.RevisionUnionEnjColaYCarpetas.T(ctx) }>
 		<div>
-			<dt>Trabajando</dt>
+			<dt>{ textos.RevisionUnionEnjTrabajando.T(ctx) }</dt>
 			<dd>{ vbase.Burbuja(vm.Busy) }</dd>
 		</div>
 		if vm.Subagents > 0 {
 			<div>
-				<dt>Subagentes</dt>
+				<dt>{ textos.RevisionUnionEnjSubagentes.T(ctx) }</dt>
 				<dd>
 					{ vbase.Burbuja(vm.Subagents) }
 					if n := subsParados(vm.Cards); n > 0 {
-						<small>{ vbase.Plural(n, "parado", "parados") }</small>
+						<small>{ textos.RevisionUnionEnjNParados.T(ctx, n) }</small>
 					}
 				</dd>
 			</div>
 		}
 		if len(vm.Cards) == 0 || !vm.Cards[0].NoFolder {
 			<div>
-				<dt>Carpetas libres</dt>
+				<dt>{ textos.RevisionUnionEnjLibres.T(ctx) }</dt>
 				<dd>{ vbase.Burbuja(vm.Free) }</dd>
 			</div>
 		}
 		if vm.HasQueue {
 			<div>
-				<dt>Cola de land</dt>
+				<dt>{ textos.RevisionUnionEnjColaLand.T(ctx) }</dt>
 				<dd>
 					<a href={ templ.SafeURL(vm.Proj.Base() + "/cola") }>
 						if len(vm.Queue.Waiting) > 0 {
-							{ vbase.Burbuja(len(vm.Queue.Waiting)) } esperando
+							{ textos.RevisionUnionEnjEsperando.T(ctx, vbase.Burbuja(len(vm.Queue.Waiting))) }
 						} else if vm.Queue.Running != nil {
-							{ faseTxt(vm.Queue.Running.Phase) }
+							{ faseTxt(ctx, vm.Queue.Running.Phase) }
 						} else {
-							vacía
+							{ textos.RevisionUnionEnjVacia.T(ctx) }
 						}
 					</a>
 				</dd>
@@ -216,13 +222,13 @@ templ swarmQueue(vm SwarmVM) {
 		}
 		if vm.Approvals.Pending > 0 {
 			<div>
-				<dt>Aprobaciones</dt>
-				<dd><a href={ templ.SafeURL(vm.Proj.Base() + "/aprobaciones") }>{ vbase.Burbuja(vm.Approvals.Pending) } pendientes</a></dd>
+				<dt>{ textos.RevisionUnionEnjAprobaciones.T(ctx) }</dt>
+				<dd><a href={ templ.SafeURL(vm.Proj.Base() + "/aprobaciones") }>{ textos.RevisionUnionEnjPendientes.T(ctx, vbase.Burbuja(vm.Approvals.Pending)) }</a></dd>
 			</div>
 		}
 		if len(vm.Concerns) > 0 {
 			<div>
-				<dt>Reparos abiertos</dt>
+				<dt>{ textos.RevisionUnionEnjReparos.T(ctx) }</dt>
 				<dd>{ vbase.Burbuja(len(vm.Concerns)) }</dd>
 			</div>
 		}
@@ -238,28 +244,28 @@ func subsParados(cards []SwarmCard) int {
 	return n
 }
 
-func faseTxt(f string) string {
+func faseTxt(ctx context.Context, f string) string {
 	switch f {
 	case "merge":
-		return "uniendo ahora"
+		return textos.RevisionUnionEnjUniendo.T(ctx)
 	case "check":
-		return "compilando ahora"
+		return textos.RevisionUnionEnjCompilando.T(ctx)
 	}
-	return "en curso"
+	return textos.RevisionUnionEnjEnCurso.T(ctx)
 }
 
-func loteTxt(o string) string {
+func loteTxt(ctx context.Context, o string) string {
 	switch o {
 	case "entered":
-		return "entró"
+		return textos.RevisionUnionEnjEntro.T(ctx)
 	case "empty":
-		return "ya estaba"
+		return textos.RevisionUnionEnjYaEstaba.T(ctx)
 	case "conflict":
-		return "choque"
+		return textos.RevisionUnionEnjChoque.T(ctx)
 	case "check_failed":
-		return "no compiló"
+		return textos.RevisionUnionEnjNoCompilo.T(ctx)
 	case "refused":
-		return "rechazado"
+		return textos.RevisionUnionEnjRechazado.T(ctx)
 	}
 	return o
 }
@@ -278,20 +284,20 @@ func loteKind(o string) string {
 // últimos 50 lotes, está en la pantalla Cola.
 templ swarmLandQueue(vm SwarmVM) {
 	if vm.HasQueue && (len(vm.Queue.Waiting) > 0 || vm.Queue.Running != nil || len(vm.Queue.Recent) > 0) {
-		@ui.Panel(ui.PanelProps{Title: "Cola de land", Actions: colaEnlace(vm.Proj.Base())}) {
-			<p class="caja-nota">Aquí esperan los cambios antes de entrar al tronco. jig los mete por tandas, que llama lotes.</p>
+		@ui.Panel(ui.PanelProps{Title: textos.RevisionUnionEnjColaLand.T(ctx), Actions: colaEnlace(vm.Proj.Base())}) {
+			<p class="caja-nota">{ textos.RevisionUnionEnjColaNota.T(ctx) }</p>
 			<p class="lote-ahora">
 				if vm.Queue.Running != nil {
-					@ui.PillIcon("accion", "loader", faseTxt(vm.Queue.Running.Phase))
-					<span class="mut">{ vbase.Plural(len(vm.Queue.Running.Members), "cambio", "cambios") } · lleva { FmtMs(vm.Queue.Running.ElapsedMs) }</span>
+					@ui.PillIcon("accion", "loader", faseTxt(ctx, vm.Queue.Running.Phase))
+					<span class="mut">{ textos.RevisionUnionEnjLleva.T(ctx, textos.RevisionUnionEnjNCambios.T(ctx, len(vm.Queue.Running.Members)), FmtMs(vm.Queue.Running.ElapsedMs)) }</span>
 				} else {
-					<span class="mut">Sin lote en curso.</span>
+					<span class="mut">{ textos.RevisionUnionEnjSinLote.T(ctx) }</span>
 				}
 				if n := len(vm.Queue.Waiting); n > 0 {
-					<span>{ vbase.Burbuja(n) } esperando</span>
+					<span>{ textos.RevisionUnionEnjEsperando.T(ctx, vbase.Burbuja(n)) }</span>
 				}
 				if len(vm.Queue.Recent) > 0 {
-					<span class="mut">Último lote: { loteTxt(vm.Queue.Recent[0].Outcome) }, { FmtMs(vm.Queue.Recent[0].TookMs) }</span>
+					<span class="mut">{ textos.RevisionUnionEnjUltimoLote.T(ctx, loteTxt(ctx, vm.Queue.Recent[0].Outcome), FmtMs(vm.Queue.Recent[0].TookMs)) }</span>
 				}
 			</p>
 		}
@@ -299,17 +305,17 @@ templ swarmLandQueue(vm SwarmVM) {
 }
 
 templ colaEnlace(base string) {
-	<a href={ templ.SafeURL(base + "/cola") }>Ver la cola</a>
+	<a href={ templ.SafeURL(base + "/cola") }>{ textos.RevisionUnionEnjVerCola.T(ctx) }</a>
 }
 
 templ swarmHot(vm SwarmVM) {
 	<div class="aviso-zonas" role="status">
 		@ui.Icon("triangle-alert")
 		<div>
-			<b>Zonas calientes.</b> Dos o más carpetas tocan lo mismo; no bloquea, pero conviene mirar antes de que choquen.
+			<b>{ textos.RevisionUnionEnjZonas.T(ctx) }</b> { textos.RevisionUnionEnjZonasTexto.T(ctx) }
 			<ul>
 				for _, z := range vm.Hot {
-					<li><code>{ z.Zone }</code> <span class="mut">{ HotNames(z.Folders) }</span></li>
+					<li><code>{ z.Zone }</code> <span class="mut">{ HotNames(ctx, z.Folders) }</span></li>
 				}
 			</ul>
 		</div>
@@ -317,13 +323,13 @@ templ swarmHot(vm SwarmVM) {
 }
 
 // hotNames dice quién toca una zona caliente (el agente, o la carpeta si no lo declaró), con un tope para que no sea un muro.
-func HotNames(folders []jigd.HotFolder) string {
+func HotNames(ctx context.Context, folders []jigd.HotFolder) string {
 	names := make([]string, len(folders))
 	for i, f := range folders {
 		names[i] = cmp.Or(f.Agent, f.Folder)
 	}
 	if len(names) > 6 {
-		return strings.Join(names[:6], ", ") + " y " + strconv.Itoa(len(names)-6) + " más"
+		return textos.RevisionUnionYMas.T(ctx, strings.Join(names[:6], ", "), strconv.Itoa(len(names)-6))
 	}
 	return strings.Join(names, ", ")
 }
@@ -343,22 +349,22 @@ templ swarmCard(c SwarmCard, vm SwarmVM) {
 			if c.Model != "" {
 				<span class="mut mono">{ c.Model }</span>
 			}
-			@swarmState(c, "parada")
+			@swarmState(c, textos.RevisionUnionEnjParada)
 			if c.Subs > 0 {
-				@ui.PillIcon("accion", "git-fork", vbase.Plural(c.Subs, "subagente", "subagentes"))
+				@ui.PillIcon("accion", "git-fork", textos.RevisionUnionEnjSubN.T(ctx, c.Subs))
 			}
 			if c.SubsStalled > 0 {
-				@ui.PillIcon("aviso", "clock", vbase.Plural(c.SubsStalled, "subagente parado", "subagentes parados"))
+				@ui.PillIcon("aviso", "clock", textos.RevisionUnionEnjSubParados.T(ctx, c.SubsStalled))
 			}
 			if c.ParentGone {
-				@ui.PillIcon("info", "corner-down-right", "subagente suelto")
+				@ui.PillIcon("info", "corner-down-right", textos.RevisionUnionEnjSubSuelto.T(ctx))
 			}
 		</header>
 		<p class="tarjeta-tarea">
 			if c.Task != "" {
 				{ ui.NombreVisible(c.Task) }
 			} else {
-				<span class="mut">sin tarea declarada</span>
+				<span class="mut">{ textos.RevisionUnionEnjSinTarea.T(ctx) }</span>
 			}
 		</p>
 		if c.Said != nil {
@@ -367,54 +373,54 @@ templ swarmCard(c SwarmCard, vm SwarmVM) {
 		if c.ParentGone {
 			<p class="mut tarjeta-linaje">
 				if c.ParentAgent != "" {
-					Lo lanzó <span class="mono">{ ui.NombreVisible(c.ParentAgent) }</span>, que ya no está trabajando.
+					{ textos.RevisionUnionEnjLoLanzo.T(ctx) } <span class="mono">{ ui.NombreVisible(c.ParentAgent) }</span>{ textos.RevisionUnionEnjYaNoTrabaja.T(ctx) }
 				} else {
-					Lo lanzó la carpeta <span class="mono">{ c.Parent }</span>, que ya no está ocupada.
+					{ textos.RevisionUnionEnjLoLanzoCarpeta.T(ctx) } <span class="mono">{ c.Parent }</span>{ textos.RevisionUnionEnjYaNoOcupada.T(ctx) }
 				}
 				if c.Subtask != "" {
-					{ " Subtarea: " + ui.NombreVisible(c.Subtask) }
+					{ " " + textos.RevisionUnionEnjSubtarea.T(ctx, ui.NombreVisible(c.Subtask)) }
 				}
 			</p>
 		}
 		<dl class="tarjeta-datos">
 			if !c.NoFolder {
-				<div><dt>Carpeta</dt><dd class="mono">{ c.Folder }</dd></div>
+				<div><dt>{ textos.RevisionUnionEnjCarpeta.T(ctx) }</dt><dd class="mono">{ c.Folder }</dd></div>
 			}
 			<div>
-				<dt>Base</dt>
+				<dt>{ textos.RevisionUnionBase.T(ctx) }</dt>
 				<dd>
 					<a class="mono" href={ templ.SafeURL(vm.Proj.Base() + "/cambio/" + strconv.FormatUint(c.BaseTx, 10)) }>{ "@" + strconv.FormatUint(c.BaseTx, 10) }</a>
 					if c.Behind > 0 {
-						<small>{ vbase.Burbuja(c.Behind) } detrás del tronco</small>
+						<small>{ textos.RevisionUnionEnjDetras.T(ctx, vbase.Burbuja(c.Behind)) }</small>
 					}
 				</dd>
 			</div>
-			<div><dt>Desde</dt><dd>@ui.TimeEl(c.Since)</dd></div>
+			<div><dt>{ textos.RevisionUnionEnjDesde.T(ctx) }</dt><dd>@ui.TimeEl(c.Since)</dd></div>
 			switch {
 				case !c.Presence:
-					<div><dt>Última foto</dt><dd>@ui.TimeEl(c.LastPhoto)</dd></div>
+					<div><dt>{ textos.RevisionUnionEnjUltFoto.T(ctx) }</dt><dd>@ui.TimeEl(c.LastPhoto)</dd></div>
 				case c.NoSignal:
-					<div><dt>Último latido</dt><dd>@ui.TimeEl(c.Seen)</dd></div>
+					<div><dt>{ textos.RevisionUnionEnjUltLatido.T(ctx) }</dt><dd>@ui.TimeEl(c.Seen)</dd></div>
 				case !c.Running.IsZero():
-					<div><dt>Comando en marcha desde</dt><dd>@ui.TimeEl(c.Running)</dd></div>
+					<div><dt>{ textos.RevisionUnionEnjComandoDesde.T(ctx) }</dt><dd>@ui.TimeEl(c.Running)</dd></div>
 				default:
-					<div><dt>Última actividad</dt><dd>@ui.TimeEl(c.Active)</dd></div>
+					<div><dt>{ textos.RevisionUnionEnjUltActividad.T(ctx) }</dt><dd>@ui.TimeEl(c.Active)</dd></div>
 			}
 		</dl>
 		if len(c.Paths) > 0 {
 			<div class="tarjeta-rutas">
-				<p class="mut">{ Plural2(c.Draft, "archivo en el borrador", "archivos en el borrador") }: { vbase.Burbuja(c.Draft) }</p>
+				<p class="mut">{ textos.RevisionUnionEnjEnBorrador.T(ctx, c.Draft) }: { vbase.Burbuja(c.Draft) }</p>
 				<ul class="rutas" role="list">
 					for _, p := range c.Paths {
 						<li class="mono">{ ui.NombreVisible(p) }</li>
 					}
 					if c.PathsMore > 0 {
-						<li class="mut">… y { vbase.Burbuja(c.PathsMore) } más</li>
+						<li class="mut">{ textos.RevisionUnionEnjYMas.T(ctx, vbase.Burbuja(c.PathsMore)) }</li>
 					}
 				</ul>
 			</div>
 		} else {
-			<p class="mut">Sin cambios en el borrador todavía.</p>
+			<p class="mut">{ textos.RevisionUnionEnjSinBorrador.T(ctx) }</p>
 		}
 		if len(c.Recent) > 0 {
 			<ul class="tarjeta-recientes" role="list">
@@ -428,11 +434,11 @@ templ swarmCard(c SwarmCard, vm SwarmVM) {
 			</ul>
 		}
 		if vm.User != nil && c.Agent != "" && c.Parent == "" && !strings.Contains(c.Agent, "/") {
-			<p><a href={ templ.SafeURL(vm.Proj.Base() + "/enjambre/recados?agente=" + url.QueryEscape(c.Agent)) }>Mandarle un recado</a></p>
+			<p><a href={ templ.SafeURL(vm.Proj.Base() + "/enjambre/recados?agente=" + url.QueryEscape(c.Agent)) }>{ textos.RevisionUnionEnjMandarRecado.T(ctx) }</a></p>
 		}
 		if len(c.Children) > 0 {
-			<section class="subagentes" aria-label={ "Subagentes de " + ui.NombreVisible(c.Agent) }>
-				<h3 class="subtitulo">{ vbase.Plural(c.Subs, "subagente", "subagentes") }</h3>
+			<section class="subagentes" aria-label={ textos.RevisionUnionEnjSubagentesDe.T(ctx, ui.NombreVisible(c.Agent)) }>
+				<h3 class="subtitulo">{ textos.RevisionUnionEnjSubN.T(ctx, c.Subs) }</h3>
 				@swarmKids(c.Children, vm)
 			</section>
 		}
@@ -450,16 +456,16 @@ templ swarmKids(kids []SwarmCard, vm SwarmVM) {
 						@ui.Icon("corner-down-right")
 						@ui.Agent(k.Agent)
 					</span>
-					@swarmState(k, "parado")
+					@swarmState(k, textos.RevisionUnionEnjParado)
 					if k.Subs > 0 {
-						@ui.PillIcon("accion", "git-fork", vbase.Plural(k.Subs, "subagente", "subagentes"))
+						@ui.PillIcon("accion", "git-fork", textos.RevisionUnionEnjSubN.T(ctx, k.Subs))
 					}
 				</div>
 				<p class="hijo-tarea">
 					if k.Subtask != "" {
 						{ k.Subtask }
 					} else {
-						<span class="mut">sin subtarea declarada</span>
+						<span class="mut">{ textos.RevisionUnionEnjSinSubtarea.T(ctx) }</span>
 					}
 				</p>
 				if k.Said != nil {
@@ -471,26 +477,26 @@ templ swarmKids(kids []SwarmCard, vm SwarmVM) {
 					}
 					if k.Presence {
 						<span>
-							{ "última actividad " }
+							{ textos.RevisionUnionEnjMinActividad.T(ctx) }
 							@ui.TimeEl(k.Active)
 						</span>
 					}
 					if !k.Since.IsZero() {
 						<span>
-							{ "desde " }
+							{ textos.RevisionUnionEnjMinDesde.T(ctx) }
 							@ui.TimeEl(k.Since)
 						</span>
 					}
 					if !k.LastPhoto.IsZero() {
 						<span>
-							{ "última foto " }
+							{ textos.RevisionUnionEnjMinFoto.T(ctx) }
 							@ui.TimeEl(k.LastPhoto)
 						</span>
 					}
 					if k.Draft > 0 {
-						<span>{ vbase.Plural(k.Draft, "archivo", "archivos") } en el borrador</span>
+						<span>{ textos.RevisionUnionEnjArchivosBorr.T(ctx, k.Draft) }</span>
 					} else {
-						<span>sin cambios</span>
+						<span>{ textos.RevisionUnionEnjSinCambios.T(ctx) }</span>
 					}
 				</p>
 				if len(k.Recent) > 0 {
@@ -510,11 +516,11 @@ templ swarmKids(kids []SwarmCard, vm SwarmVM) {
 
 // swarmIntentsPanel son los avisos de «voy a tocar» de todo el proyecto. Ruta y nota son texto ajeno: solo como texto.
 templ swarmIntentsPanel(vm SwarmVM) {
-	@ui.Panel(ui.PanelProps{Title: "Avisaron que van a tocar"}) {
+	@ui.Panel(ui.PanelProps{Title: textos.RevisionUnionEnjVanATocar.T(ctx)}) {
 		if vm.IntentsUnread {
-			<p class="mut panel-nota">No pudimos leer los avisos. Que aquí no salgan no quiere decir que no haya.</p>
+			<p class="mut panel-nota">{ textos.RevisionUnionEnjAvisosNoLeidos.T(ctx) }</p>
 		} else {
-			<p class="mut panel-nota">No bloquea a nadie: dice quién avisó, sobre qué y hasta cuándo vale.</p>
+			<p class="mut panel-nota">{ textos.RevisionUnionEnjNoBloquea.T(ctx) }</p>
 			<ul class="lista-agentes" role="list">
 				for _, i := range vm.Intents {
 					<li>
@@ -530,14 +536,14 @@ templ swarmIntent(i autoria.Intent) {
 	<div class="agente-fila">
 		@ui.Agent(i.Agent)
 		if !strings.EqualFold(i.Account, i.Agent) {
-			<span class="mut">con la cuenta { ui.NombreVisible(i.Account) }</span>
+			<span class="mut">{ textos.RevisionUnionEnjConCuenta.T(ctx, ui.NombreVisible(i.Account)) }</span>
 		}
-		<span class="mut">vence el { parte.Stamp(i.ExpiresAt) }</span>
+		<span class="mut">{ textos.RevisionUnionEnjVence.T(ctx, parte.Stamp(i.ExpiresAt)) }</span>
 	</div>
 	<p class="sub-hecho">
 		<code>{ ui.NombreVisible(i.Path) }</code>
 		if i.Note != "" {
-			<span>«{ ui.NombreVisible(i.Note) }»</span>
+			<span>{ textos.RevisionUnionEnjCita.T(ctx, ui.NombreVisible(i.Note)) }</span>
 		}
 	</p>
 }
@@ -546,7 +552,7 @@ templ swarmIntent(i autoria.Intent) {
 templ swarmSaid(p issues.AgentLine) {
 	<p class="sub-hecho">
 		if p.Stuck {
-			@ui.PillIcon("aviso", "octagon-alert", "dice que está atascado")
+			@ui.PillIcon("aviso", "octagon-alert", textos.RevisionUnionEnjDiceAtascado.T(ctx))
 		}
 		if p.Line != "" {
 			<span>{ p.Says() }</span>
@@ -557,7 +563,7 @@ templ swarmSaid(p issues.AgentLine) {
 
 // swarmSaidElsewhere son los que dicen en qué van sin tener carpeta ocupada.
 templ swarmSaidElsewhere(list []issues.AgentLine) {
-	@ui.Panel(ui.PanelProps{Title: "Agentes sin carpeta que dicen en qué van"}) {
+	@ui.Panel(ui.PanelProps{Title: textos.RevisionUnionEnjSinCarpeta.T(ctx)}) {
 		<ul class="lista-agentes" role="list">
 			for _, p := range list {
 				<li>
@@ -572,22 +578,22 @@ templ swarmSaidElsewhere(list []issues.AgentLine) {
 }
 
 templ swarmDone(vm SwarmVM) {
-	@ui.Panel(ui.PanelProps{Title: "Subagentes que terminaron"}) {
+	@ui.Panel(ui.PanelProps{Title: textos.RevisionUnionEnjTerminaron.T(ctx)}) {
 		<ul class="lista-agentes" role="list">
 			for _, d := range vm.Done {
 				<li>
 					<div class="agente-fila">
 						@ui.Agent(d.Agent)
 						if d.Unlanded > 0 {
-							@ui.PillIcon("aviso", "triangle-alert", vbase.Plural(d.Unlanded, "archivo sin entrar", "archivos sin entrar"))
+							@ui.PillIcon("aviso", "triangle-alert", textos.RevisionUnionEnjSinEntrar.T(ctx, d.Unlanded))
 						}
-						<span class="mut">lo lanzó { d.By } · duró { d.Length }</span>
+						<span class="mut">{ textos.RevisionUnionEnjLanzoDuro.T(ctx, d.By, d.Length) }</span>
 						@ui.TimeEl(d.At)
 					</div>
 					<p class="sub-hecho">
 						<span>{ d.What }</span>
 						if len(d.Entered) == 0 {
-							<span class="mut">no entró nada</span>
+							<span class="mut">{ textos.RevisionUnionEnjNoEntroNada.T(ctx) }</span>
 						}
 						for _, tx := range d.Entered {
 							<a class="mono" href={ templ.SafeURL(vm.Proj.Base() + "/cambio/" + strconv.FormatUint(tx, 10)) }>{ vbase.TxRef(tx) }</a>
@@ -600,18 +606,18 @@ templ swarmDone(vm SwarmVM) {
 }
 
 templ swarmRecent(vm SwarmVM) {
-	@ui.Panel(ui.PanelProps{Title: "Actividad reciente por agente"}) {
-		<p class="mut panel-nota">Sobre los últimos { vbase.Burbuja(vm.Window) } cambios del tronco.</p>
+	@ui.Panel(ui.PanelProps{Title: textos.RevisionUnionEnjActividad.T(ctx)}) {
+		<p class="mut panel-nota">{ textos.RevisionUnionEnjSobreUltimos.T(ctx, vbase.Burbuja(vm.Window)) }</p>
 		<ul class="lista-agentes" role="list">
 			for _, a := range vm.Recent {
 				<li>
 					<div class="agente-fila">
 						@ui.Agent(a.Agent)
 						if a.Busy {
-							@ui.PillIcon("accion", "activity", "trabajando")
+							@ui.PillIcon("accion", "activity", textos.RevisionUnionEnjMinTrabajando.T(ctx))
 						}
-						<span class="mut">{ Plural2(a.Lands, "1 land", vbase.Burbuja(a.Lands) + " lands") }</span>
-						<a class="agente-enlace" href={ templ.SafeURL(vm.Proj.Base() + "/tronco?agente=" + a.Agent) }>Ver en el tronco</a>
+						<span class="mut">{ textos.RevisionUnionEnjLands.T(ctx, a.Lands) }</span>
+						<a class="agente-enlace" href={ templ.SafeURL(vm.Proj.Base() + "/tronco?agente=" + a.Agent) }>{ textos.RevisionUnionEnjVerTronco.T(ctx) }</a>
 					</div>
 					<ul class="tarjeta-recientes" role="list">
 						for _, l := range a.Last {
@@ -629,17 +635,17 @@ templ swarmRecent(vm SwarmVM) {
 }
 
 // swarmState es la marca de estado de una fila. Con presencia (P16) distingue las tres; sin ella solo marca la parada.
-templ swarmState(c SwarmCard, stalled string) {
+templ swarmState(c SwarmCard, stalled idioma.Texto) {
 	switch {
 		case c.NoSignal:
-			@ui.PillIcon("neutro", "circle-dashed", "sin señal")
+			@ui.PillIcon("neutro", "circle-dashed", textos.RevisionUnionEnjSinSenal.T(ctx))
 		case c.Stalled:
 			if c.Presence {
-				@ui.PillIcon("aviso", "clock", "parado")
+				@ui.PillIcon("aviso", "clock", textos.RevisionUnionEnjParado.T(ctx))
 			} else {
-				@ui.PillIcon("aviso", "clock", stalled)
+				@ui.PillIcon("aviso", "clock", stalled.T(ctx))
 			}
 		case c.Presence:
-			@ui.PillIcon("info", "activity", "trabajando")
+			@ui.PillIcon("info", "activity", textos.RevisionUnionEnjMinTrabajando.T(ctx))
 	}
 }

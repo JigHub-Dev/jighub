@@ -13,7 +13,7 @@ import (
 	"sync"
 	"time"
 
-	"jighub/internal/fecha"
+	"jighub/internal/textos"
 )
 
 // CapFreezeWindows es la capacidad de `ping` que dice que jigd guarda las ventanas y las hace cumplir.
@@ -150,27 +150,32 @@ func frozenRefusal(err error) error {
 	if json.Unmarshal(e.Details, &d) != nil || d.Reason != reasonFrozen {
 		return err
 	}
-	msg := "El tronco «" + d.Trunk + "» está congelado"
-	if d.UntilMs > 0 {
-		msg += " hasta el " + fecha.DiaHora(time.UnixMilli(d.UntilMs).UTC()) + " UTC"
-	}
-	msg += "."
 	// El mensaje de jig acaba en «(ventana N): motivo» cuando la ventana lo tiene.
-	if _, why, ok := strings.Cut(e.Message, "): "); ok {
-		msg += " Motivo: " + strings.TrimRight(why, ". ") + "."
+	_, why, hasWhy := strings.Cut(e.Message, "): ")
+	op := e.Op
+	dice := func(ctx context.Context) string {
+		msg := textos.EntregaAJigCongelado.T(ctx, d.Trunk)
+		if d.UntilMs > 0 {
+			msg += textos.EntregaAJigHasta.T(ctx, textos.EntregaACuando(ctx, time.UnixMilli(d.UntilMs)))
+		}
+		msg += "."
+		if hasWhy {
+			msg += textos.EntregaAJigMotivo.T(ctx, strings.TrimRight(why, ". "))
+		}
+		// jig también niega lo que retira un tronco sin meterle nada.
+		switch op {
+		case "trunk_close":
+			msg += textos.EntregaAJigSigueAbierto.T(ctx)
+		case "project_delete":
+			msg += textos.EntregaAJigNoSeBorro.T(ctx)
+		default:
+			msg += textos.EntregaAJigNoEntro.T(ctx)
+		}
+		if strings.HasPrefix(d.Trunk, "propuesta/") { // solo puede venir de una ventana de todo el proyecto
+			msg += textos.EntregaAJigTodoProyecto.T(ctx)
+		}
+		return msg + textos.EntregaAJigQuienAdmin.T(ctx)
 	}
-	// jig también niega lo que retira un tronco sin meterle nada.
-	switch e.Op {
-	case "trunk_close":
-		msg += " El tronco sigue abierto."
-	case "project_delete":
-		msg += " No se borró nada."
-	default:
-		msg += " No entró nada."
-	}
-	if strings.HasPrefix(d.Trunk, "propuesta/") { // solo puede venir de una ventana de todo el proyecto
-		msg += " La ventana es de todo el proyecto y jig cierra con ella también los troncos de las propuestas."
-	}
-	msg += " Quien administra el proyecto puede quitar la ventana en la página Congelación; un pase recién abierto puede tardar un minuto en llegar a jig."
-	return &ClosedGate{Motivo: msg}
+	// Motivo va en español: lo leen también la API y el MCP.
+	return textos.EntregaAConFrase(&ClosedGate{Motivo: textos.EntregaAFrase(dice).ES()}, dice)
 }

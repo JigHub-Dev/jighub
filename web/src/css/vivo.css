@@ -1,4 +1,4 @@
-/* Pantallas «vivas»: Enjambre, Verificación, Aprobaciones y Para mirar. Solo tokens; nada de colores sueltos. */
+/* Pantallas «vivas»: Enjambre, Verificación, Aprobaciones y Avisos. Solo tokens; nada de colores sueltos. */
 .vivo { display: grid; gap: var(--e5); grid-template-columns: minmax(0, 1fr) }
 .vivo > * { min-width: 0 }
 .vivo-cifra { display: flex; align-items: baseline; gap: var(--e3) }
@@ -80,6 +80,8 @@
 
 .corridas { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--e2) }
 .corridas li { display: flex; align-items: center; gap: var(--e3); min-width: 0; font-size: var(--t-pequeno) }
+.corridas li.con-cuerpo { flex-wrap: wrap }
+.corrida-cuerpo { flex-basis: 100%; margin: 0; white-space: pre-line; overflow-wrap: anywhere; color: var(--texto-2) }
 .corrida-hora { margin-left: auto; white-space: nowrap; color: var(--texto-3) }
 
 .politica { display: flex; gap: var(--e3); align-items: flex-start; padding: var(--e3) var(--e4); border-radius: var(--r-control); background: var(--sup-panel-2); border: 1px solid var(--borde); font-size: var(--t-pequeno); color: var(--texto-2) }
@@ -92,7 +94,7 @@
 .aprobacion-pie { display: flex; align-items: center; flex-wrap: wrap; gap: var(--e3); padding-top: var(--e3); border-top: 1px solid var(--borde); font-size: var(--t-pequeno) }
 .aprobacion-pie code { padding: 2px var(--e2); border-radius: var(--r-fila); background: var(--sup-panel-2); border: 1px solid var(--borde) }
 
-/* Para mirar: lista a la izquierda, vista previa a la derecha (la Bandeja de la v3). */
+/* Avisos: lista a la izquierda, vista previa a la derecha (la Bandeja de la v3). */
 .bandeja { display: grid; grid-template-columns: minmax(17rem, 23rem) minmax(0, 1fr); gap: var(--e5); align-items: start }
 .bandeja-lista { list-style: none; margin: 0; padding: 0; border: 1px solid var(--borde); border-radius: var(--r-panel); background: var(--sup-panel); overflow: hidden }
 .bandeja-lista li + li { border-top: 1px solid var(--borde) }

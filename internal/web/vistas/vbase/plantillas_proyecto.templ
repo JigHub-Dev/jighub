@@ -1,27 +1,30 @@
 package vbase
 
-import "jighub/internal/web/ui"
+import (
+	"jighub/internal/textos"
+	"jighub/internal/web/ui"
+)
 
 templ FromTemplatePage(vm FromTemplateVM) {
 	@ui.Shell(ShellProps(ctx, vm.Page, "")) {
 		<div class="pagina pagina-estrecha">
 			<header class="pagina-cab">
 				<div>
-					<h1>Nuevo proyecto desde una plantilla</h1>
-					<p>Se copian los archivos de la plantilla, sus etiquetas, temas y ajustes, las secciones que tiene apagadas y su imagen. Si es de la organización donde creas, también los valores de sus propiedades y, si la administras, sus referencias automáticas. Sin historia, issues, miembros, secretos ni webhooks.</p>
+					<h1>{ textos.CuentasDatosNuevoDesdePlantilla.T(ctx) }</h1>
+					<p>{ textos.CuentasDatosSeCopian.T(ctx) }</p>
 				</div>
 			</header>
 			if vm.Error != "" {
 				@ui.Flash("peligro", vm.Error)
 			}
 			if len(vm.Orgs) == 0 {
-				@ui.EmptyState("No tienes dónde crearlo", NoPlaceToCreate(vm.User.Handle, vm.CanCreateOrg), ui.LinkButton(ui.ButtonProps{Variant: "primario", Label: "Organizaciones", Href: "/orgs"}))
+				@ui.EmptyState(textos.CuentasDatosSinDondeCrear.T(ctx), NoPlaceToCreateIn(ctx, vm.User.Handle, vm.CanCreateOrg), ui.LinkButton(ui.ButtonProps{Variant: "primario", Label: textos.ComunOrganizaciones.T(ctx), Href: "/orgs"}))
 			} else if len(vm.Templates) == 0 {
-				@ui.EmptyState("No hay plantillas que puedas usar", "Quien mantiene un proyecto lo marca como plantilla en sus ajustes avanzados.", ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Crear un proyecto nuevo", Href: "/nuevo"}))
+				@ui.EmptyState(textos.CuentasDatosSinPlantillas.T(ctx), textos.CuentasDatosQuienMarcaPlantilla.T(ctx), ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: textos.CuentasDatosCrearProyectoNuevo.T(ctx), Href: "/nuevo"}))
 			} else {
 				<form class="form form-ancho" method="post" action="/nuevo/plantilla" novalidate>
 					<fieldset class="opciones" id="n-desde">
-						<legend>Plantilla</legend>
+						<legend>{ textos.CuentasDatosPlantilla.T(ctx) }</legend>
 						for _, t := range vm.Templates {
 							<label class="opcion">
 								<input type="radio" name="desde" value={ t.Value } checked?={ t.Checked }/>
@@ -30,14 +33,14 @@ templ FromTemplatePage(vm FromTemplateVM) {
 						}
 					</fieldset>
 					@OrgSelect(vm.Orgs)
-					@NameField("n-nombre", vm.Val["nombre"], ProjectNameHint(JigFolders(ctx)))
-					@ui.TextArea(ui.FieldProps{ID: "n-desc", Name: "descripcion", Label: "Descripción", Value: vm.Val["descripcion"], Optional: true, Rows: 3})
+					@NameField("n-nombre", vm.Val["nombre"], ProjectNameHintIn(ctx, JigFolders(ctx)))
+					@ui.TextArea(ui.FieldProps{ID: "n-desc", Name: "descripcion", Label: textos.ComunDescripcion.T(ctx), Value: vm.Val["descripcion"], Optional: true, Rows: 3})
 					<div hx-get="/nuevo/visibilidad" hx-trigger="change from:#n-org, change from:#n-desde" hx-include="[name='org'], [name='desde']" hx-swap="innerHTML">
 						@VisFieldset(vm.Vis)
 					</div>
-					<p class="campo-ayuda">El proyecto nace como mucho igual de visible que la plantilla; después lo decide su dueño. Una plantilla que no es pública solo sirve en su organización y pide poder escribir en ella.</p>
+					<p class="campo-ayuda">{ textos.CuentasDatosNaceVisible.T(ctx) }</p>
 					<div class="form-acciones">
-						@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Crear proyecto", Type: "submit"})
+						@ui.Button(ui.ButtonProps{Variant: "primario", Label: textos.CuentasDatosCrearProyecto.T(ctx), Type: "submit"})
 					</div>
 				</form>
 			}

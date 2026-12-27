@@ -138,6 +138,8 @@ span.reac { cursor: default }
 .pagina > p + .rev-lista, .seccion > details + .rev-lista { margin-top: var(--e4) }
 .rev { padding-left: var(--e3); border-left: 2px solid var(--borde-fuerte) }
 .rev-abierto { border-left-color: var(--aviso-texto) }
+/* Los puntos de «Archivos que se borran», dentro del margen del texto. */
+.rev-borra ul { padding-inline-start: 1.25em; overflow-wrap: anywhere }
 .rev-cab { display: flex; align-items: center; flex-wrap: wrap; gap: var(--e2); margin-bottom: var(--e2); font-size: var(--t-pequeno) }
 .rev-cab b { min-width: 0; overflow-wrap: anywhere }
 .rev-cab .avatar { width: 22px; height: 22px; font-size: 9.5px }

@@ -1,14 +1,56 @@
 package vadmin
 
 import (
-	"jighub/internal/accounts"
-	"jighub/internal/salud"
-	"jighub/internal/store"
-	"jighub/internal/web/vistas/vbase"
-	"jighub/internal/web/vistas/vcomunidad"
+	"context"
+	"strconv"
 	"strings"
 	"time"
+
+	"jighub/internal/accounts"
+	"jighub/internal/idioma"
+	"jighub/internal/quota"
+	"jighub/internal/salud"
+	"jighub/internal/store"
+	"jighub/internal/textos"
+	"jighub/internal/web/vistas/vbase"
+	"jighub/internal/web/vistas/vcomunidad"
 )
+
+// readsCommand es la orden que aplica en el servidor la lectura sin cuenta.
+const readsCommand = "lecturas aplicar" // idioma: no, nombre de una orden
+
+// AdminSize escribe un tamaño como quota.Size, con punto decimal en inglés.
+func AdminSize(ctx context.Context, n int64) string {
+	s := quota.Size(n)
+	if idioma.Actual(ctx) != idioma.ES {
+		s = strings.Replace(s, ",", ".", 1)
+	}
+	return s
+}
+
+// AdminNum es un entero sin punto de millar en español y con coma en inglés.
+func AdminNum(ctx context.Context, n int) string {
+	if idioma.Actual(ctx) == idioma.ES {
+		return strconv.Itoa(n)
+	}
+	return idioma.Numero(ctx, n)
+}
+
+// orgAFecha es como vbase.Fecha, en el idioma de ctx.
+func orgAFecha(ctx context.Context, t time.Time) string {
+	if t.IsZero() {
+		return "—"
+	}
+	return idioma.Dia(ctx, t.Local())
+}
+
+// orgAFechaHora es como vbase.FechaHora, en el idioma de ctx.
+func orgAFechaHora(ctx context.Context, t time.Time) string {
+	if t.IsZero() {
+		return "—"
+	}
+	return idioma.DiaHora(ctx, t.Local())
+}
 
 // AdminHomeVM es el panel de la instalación.
 type AdminHomeVM struct {
@@ -54,11 +96,11 @@ type AdminUpdateVM struct {
 	Age              string // desde la última consulta que salió bien
 }
 
-func adminChannels(channels []string) string {
+func adminChannels(ctx context.Context, channels []string) string {
 	if len(channels) == 0 {
-		return "Nadie recibe estos avisos: configura el correo saliente o JIGHUB_ALERT_WEBHOOK_URL."
+		return textos.OrgAChannelsNone.T(ctx)
 	}
-	return "Cuando algo sigue mal, el aviso llega por: " + strings.Join(channels, ", ") + "."
+	return textos.OrgAChannels.T(ctx, strings.Join(channels, ", "))
 }
 
 // AdminAccountRow es una cuenta en la lista de administración.

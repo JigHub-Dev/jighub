@@ -10,8 +10,9 @@ import (
 
 	"github.com/google/uuid"
 
+	"jighub/internal/idioma"
 	"jighub/internal/store"
-	"jighub/internal/web/vistas/vbase"
+	"jighub/internal/textos"
 )
 
 // Feed Atom de la actividad pública de una cuenta: /u/{handle}.atom (docs/COMUNIDAD-WEB.md, «Perfil completo»).
@@ -79,7 +80,7 @@ func (s *Server) profileAtom(w http.ResponseWriter, r *http.Request, handle stri
 	fam := []store.User{who} // un agente responde solo por sí mismo; una persona, también por sus agentes
 	if who.Kind != "agent" {
 		if fam, err = s.com.Family(ctx, who.ID); err != nil {
-			s.fail(w, r, http.StatusInternalServerError, "No pudimos leer ese perfil", err.Error())
+			s.fail(w, r, http.StatusInternalServerError, textos.ComunidadGentePerfilNoLeido.T(ctx), idioma.Mensaje(ctx, err))
 			return
 		}
 	}
@@ -105,12 +106,12 @@ func (s *Server) profileAtom(w http.ResponseWriter, r *http.Request, handle stri
 		if what == "" {
 			what = strings.TrimSpace(wk.Motive)
 		}
-		sum := vbase.CountLabel(wk.Kept, "land sigue", "lands siguen") + " en el tronco de " + title
+		sum := textos.ComunidadGenteFeedEnTronco.T(ctx, textos.ComunidadGenteFeedLands.T(ctx, wk.Kept), title)
 		if wk.Motive != "" {
 			sum += ". " + wk.Motive
 		}
 		items = append(items, feedItem{At: wk.Last, Id: s.abs(path + "/cambio/" + strconv.FormatInt(wk.LastTx, 10)), kind: "land",
-			Title: what + " en " + title, Href: s.abs(workHref(path, wk.Task, wk.LastTx)), summary: sum})
+			Title: textos.ComunidadGenteFeedTrabajoEn.T(ctx, what, title), Href: s.abs(workHref(path, wk.Task, wk.LastTx)), summary: sum})
 	}
 	stars, _ := s.com.StarsOf(ctx, who.ID, ids, profileFeedEntries)
 	for _, st := range stars {
@@ -118,8 +119,8 @@ func (s *Server) profileAtom(w http.ResponseWriter, r *http.Request, handle stri
 		if !ok {
 			continue
 		}
-		items = append(items, feedItem{At: st.At, Id: site + "#estrella-" + title, kind: "estrella", Title: "Destacó " + title, Href: s.abs(path),
-			summary: who.DisplayName + " destacó el proyecto público " + title + "."})
+		items = append(items, feedItem{At: st.At, Id: site + "#estrella-" + title, kind: "estrella", Title: textos.ComunidadGenteFeedDestaco.T(ctx, title), Href: s.abs(path),
+			summary: textos.ComunidadGenteFeedDestacoResumen.T(ctx, who.DisplayName, title)})
 	}
 	made, _ := s.com.CreatedBy(ctx, who.ID, ids, profileFeedEntries)
 	for _, mk := range made {
@@ -127,12 +128,12 @@ func (s *Server) profileAtom(w http.ResponseWriter, r *http.Request, handle stri
 		if !ok {
 			continue
 		}
-		items = append(items, feedItem{At: mk.At, Id: site + "#proyecto-" + title, kind: "proyecto", Title: "Creó " + title, Href: s.abs(path),
-			summary: who.DisplayName + " creó el proyecto público " + title + "."})
+		items = append(items, feedItem{At: mk.At, Id: site + "#proyecto-" + title, kind: "proyecto", Title: textos.ComunidadGenteFeedCreo.T(ctx, title), Href: s.abs(path),
+			summary: textos.ComunidadGenteFeedCreoResumen.T(ctx, who.DisplayName, title)})
 	}
 	talks, err := s.com.DiscussionsBy(ctx, famIDs, ids, profileFeedEntries)
 	if err != nil {
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer ese perfil", err.Error())
+		s.fail(w, r, http.StatusInternalServerError, textos.ComunidadGentePerfilNoLeido.T(ctx), idioma.Mensaje(ctx, err))
 		return
 	}
 	for _, d := range talks {
@@ -141,12 +142,12 @@ func (s *Server) profileAtom(w http.ResponseWriter, r *http.Request, handle stri
 			continue
 		}
 		href := s.abs(path + "/discusiones/" + strconv.Itoa(d.Number))
-		items = append(items, feedItem{At: d.At, Id: href, kind: "discusion", Title: "Abrió una discusión en " + title + ": " + d.Title, Href: href,
-			summary: who.DisplayName + " abrió la discusión «" + d.Title + "» en " + title + "."})
+		items = append(items, feedItem{At: d.At, Id: href, kind: "discusion", Title: textos.ComunidadGenteFeedAbrioDiscusion.T(ctx, title, d.Title), Href: href,
+			summary: textos.ComunidadGenteFeedAbrioResumen.T(ctx, who.DisplayName, d.Title, title)})
 	}
 	releases, err := s.com.ReleasesOfAuthor(ctx, handles, famIDs, ids, profileFeedEntries)
 	if err != nil {
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer ese perfil", err.Error())
+		s.fail(w, r, http.StatusInternalServerError, textos.ComunidadGentePerfilNoLeido.T(ctx), idioma.Mensaje(ctx, err))
 		return
 	}
 	for _, v := range releases {
@@ -155,8 +156,8 @@ func (s *Server) profileAtom(w http.ResponseWriter, r *http.Request, handle stri
 			continue
 		}
 		href := s.abs(path + "/versiones/" + v.Tag)
-		items = append(items, feedItem{At: v.At, Id: href, kind: "version", Title: "Versión " + v.Tag + " de " + title, Href: href,
-			summary: "Se publicó la versión " + v.Tag + " de " + title + ": " + v.Title + "."})
+		items = append(items, feedItem{At: v.At, Id: href, kind: "version", Title: textos.ComunidadGenteFeedVersion.T(ctx, v.Tag, title), Href: href,
+			summary: textos.ComunidadGenteFeedVersionResumen.T(ctx, v.Tag, title, v.Title)})
 	}
 	sort.SliceStable(items, func(i, j int) bool { return items[i].At.After(items[j].At) })
 	if len(items) > profileFeedEntries {
@@ -168,8 +169,8 @@ func (s *Server) profileAtom(w http.ResponseWriter, r *http.Request, handle stri
 		newest = items[0].At
 	}
 	feed := atomFeed{
-		Lang: "es", ID: site, Title: "Actividad pública de " + who.DisplayName + " (@" + who.Handle + ") en jighub",
-		Subtitle: "Lands que siguen en el tronco, proyectos destacados y creados, discusiones abiertas y versiones publicadas, solo de proyectos públicos.",
+		Lang: string(idioma.Actual(ctx)), ID: site, Title: textos.ComunidadGenteFeedPerfilTitulo.T(ctx, who.DisplayName, who.Handle),
+		Subtitle: textos.ComunidadGenteFeedPerfilSubtitulo.T(ctx),
 		Links:    []atomLink{{Rel: "self", Type: "application/atom+xml", Href: site + ".atom"}, {Rel: "alternate", Type: "text/html", Href: site}},
 	}
 	for _, it := range items {

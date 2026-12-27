@@ -43,7 +43,7 @@ func (s *Service) rollbackFailed(ctx context.Context, p store.Project, env Envir
 			return err
 		}
 		return s.requestRollback(ctx, p, env, uint64(good.Tx),
-			fmt.Sprintf("Vuelta atrás automática: falló el despliegue de @%d; se vuelve a poner @%d, lo último que acabó bien.", failed.Tx, good.Tx))
+			fmt.Sprintf("Vuelta atrás automática: falló el despliegue de @%d; se vuelve a poner @%d, lo último que acabó bien.", failed.Tx, good.Tx)) // idioma: no (nota guardada y registro)
 	}()
 	if err != nil {
 		slog.WarnContext(ctx, "despliegues: no se pudo pedir la vuelta atrás automática", "entorno", env.Name, "despliegue", failed.ID, "error", err)
@@ -67,7 +67,7 @@ func (s *Service) deploying(ctx context.Context, p store.Project, env Environmen
 // AutoRollbacks mira lo puesto en los entornos con vuelta atrás automática: si el verificador revirtió un cambio que lleva,
 // pide volver.
 func (s *Service) AutoRollbacks(ctx context.Context) error {
-	all := rls.Maintenance(ctx, "volver atrás solos los entornos con un cambio que no pasó la verificación, de cualquier organización")
+	all := rls.Maintenance(ctx, "volver atrás solos los entornos con un cambio que no pasó la verificación, de cualquier organización") // idioma: no (nota guardada y registro)
 	rows, err := s.q.ListAutoRollbackEnvironments(all)
 	if err != nil {
 		return err
@@ -135,7 +135,7 @@ func (s *Service) autoRollback(ctx context.Context, r store.Environment) error {
 		}
 		if also == 0 {
 			return s.requestRollback(ctx, p, env, uint64(prev.Tx),
-				fmt.Sprintf("Vuelta atrás automática: @%d lleva @%d, que el verificador revirtió en @%d; se vuelve a @%d.", cur.Tx, change, revert, prev.Tx))
+				fmt.Sprintf("Vuelta atrás automática: @%d lleva @%d, que el verificador revirtió en @%d; se vuelve a @%d.", cur.Tx, change, revert, prev.Tx)) // idioma: no (nota guardada y registro)
 		}
 		below = also
 	}

@@ -14,11 +14,13 @@ import (
 	"sync"
 	"time"
 
+	"jighub/internal/idioma"
 	"jighub/internal/obs"
+	"jighub/internal/textos"
 )
 
 // ErrNoAnalizado es lo que queda de un análisis que falló, no acabó a tiempo o no cabe en su tope.
-var ErrNoAnalizado = errors.New("no se pudo analizar")
+var ErrNoAnalizado = idioma.NuevoError(textos.ProyectoBaseAAjenoNoAnalizado)
 
 // Plazo es lo que se espera a un análisis. Es holgado: los topes de cada analizador lo dejan muy por debajo.
 const Plazo = 10 * time.Second
@@ -27,7 +29,7 @@ const Plazo = 10 * time.Second
 const Tope = 32 << 20
 
 // Fallos cuenta los análisis que no se pudieron hacer.
-var Fallos = obs.NewCounterVec("jighub_analisis_fallidos_total", "Análisis de contenido ajeno que no se pudieron hacer, por analizador y motivo (panico, plazo, grande).", "analizador", "motivo")
+var Fallos = obs.NewCounterVec("jighub_analisis_fallidos_total", "Análisis de contenido ajeno que no se pudieron hacer, por analizador y motivo (panico, plazo, grande).", "analizador", "motivo") // idioma: no
 
 func init() { obs.Default.Register(Fallos) }
 
@@ -86,7 +88,7 @@ func Analizar[T any](ctx context.Context, que string, tam, tope int, plazo time.
 		}
 		Fallos.Inc(que, "plazo")
 		slog.Warn("no se pudo analizar", "analizador", que, "motivo", "plazo", "bytes", tam)
-		return nada, fmt.Errorf("%s: sin terminar a tiempo: %w", que, ErrNoAnalizado)
+		return nada, fmt.Errorf("%s: sin terminar a tiempo: %w", que, ErrNoAnalizado) // idioma: no
 	}
 	sitio := huecosDe(que)
 	select {

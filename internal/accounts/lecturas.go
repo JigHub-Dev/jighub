@@ -10,6 +10,7 @@ import (
 	"jighub/internal/politica"
 	"jighub/internal/rls"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // SetPublicReads mueve el interruptor «clonar sin cuenta» de la instalación y lo escribe en jig en cada proyecto público. Apagar
@@ -38,7 +39,7 @@ func (s *Service) setPublicReads(ctx context.Context, actor string, on bool, e a
 			return 0, err
 		}
 		if limits.PrivateMode || limits.MaxVisibility != politica.Public {
-			return 0, invalid("La instalación está en modo privado o limita la visibilidad: sin cuenta no se puede leer nada.")
+			return 0, errFijo(KindInvalid, textos.OrgDReadsPrivate)
 		}
 	}
 	err = s.tx(ctx, nil, func(q *store.Queries) error {
@@ -53,7 +54,7 @@ func (s *Service) setPublicReads(ctx context.Context, actor string, on bool, e a
 		return 0, err
 	}
 	// La fila ya está guardada: lo que sigue no se deja a medias porque quien pidió se vaya.
-	ctx = rls.Maintenance(context.WithoutCancel(ctx), "lecturas sin cuenta: se escribe en jig cada proyecto público")
+	ctx = rls.Maintenance(context.WithoutCancel(ctx), "lecturas sin cuenta: se escribe en jig cada proyecto público") // idioma: no
 	projects, err := s.q.ListAllProjects(ctx)
 	if err != nil {
 		return 0, err

@@ -127,7 +127,7 @@ func CheckedAt(ctx context.Context, q store.Querier, project uuid.UUID) (time.Ti
 // Sweep mira todos los proyectos en los que puede haber algo atascado, cada uno con su organización. El fallo de uno no deja
 // sin mirar a los demás.
 func (s *Service) Sweep(ctx context.Context) error {
-	all := rls.Maintenance(ctx, "alertas de atasco: qué proyectos de todas las organizaciones hay que mirar")
+	all := rls.Maintenance(ctx, "alertas de atasco: qué proyectos de todas las organizaciones hay que mirar") // idioma: no
 	ids, err := s.Q.StallCandidates(all, stamp(s.clock().Add(-activeWindow)))
 	if err != nil {
 		return err
@@ -237,14 +237,14 @@ func (s *Service) gather(ctx context.Context, p store.Project, set Settings, st 
 	if set.NoLandMinutes > 0 || set.RevertPercent > 0 {
 		var err error
 		if records, err = s.trunk(ctx, p); err != nil {
-			unknown("el tronco", err, NoLand, Reverts)
+			unknown("el tronco", err, NoLand, Reverts) // idioma: no
 		}
 	}
 	if set.NoLandMinutes <= 0 {
 		st.workingSince = time.Time{}
 	} else if !f.Unknown[NoLand] {
 		if w, err := s.work(ctx, p, st, lastEntry(records), now); err != nil {
-			unknown("la cola y las carpetas", err, NoLand)
+			unknown("la cola y las carpetas", err, NoLand) // idioma: no
 		} else {
 			f.Work = w
 		}
@@ -257,7 +257,7 @@ func (s *Service) gather(ctx context.Context, p store.Project, set Settings, st 
 		v, err := s.JD.VerifyFull(ctx, p.JigdProject)
 		switch {
 		case err != nil:
-			unknown("la verificación", err, Red)
+			unknown("la verificación", err, Red) // idioma: no
 		case v.Incident != nil && v.Incident.OpenedMs > 0:
 			f.Incident = &Incident{ID: v.Incident.ID, Since: time.UnixMilli(v.Incident.OpenedMs), Summary: claves.Redact(cmp.Or(v.Incident.Summary, v.Incident.Reason))}
 		}
@@ -265,7 +265,7 @@ func (s *Service) gather(ctx context.Context, p store.Project, set Settings, st 
 
 	if set.RunnerMinutes > 0 {
 		if q, err := s.runnerQueue(ctx, p, time.Duration(set.RunnerMinutes)*time.Minute, now); err != nil {
-			unknown("las tareas en espera", err, RunnerWait)
+			unknown("las tareas en espera", err, RunnerWait) // idioma: no
 		} else {
 			f.Runners = q
 		}
@@ -276,13 +276,13 @@ func (s *Service) gather(ctx context.Context, p store.Project, set Settings, st 
 		return f
 	}
 	if files, err := s.files(ctx, p.JigdProject, set.Repeat, st, now); err != nil {
-		unknown("los choques", err, File)
+		unknown("los choques", err, File) // idioma: no
 	} else {
 		f.Files = files
 	}
 	rows, err := s.Q.StallIssueStreaks(ctx, store.StallIssueStreaksParams{ProjectID: p.ID, MaxTries: issues.QueueMaxTries, MinTries: int32(set.Repeat)})
 	if err != nil {
-		unknown("la cola de agentes", err, Issue)
+		unknown("la cola de agentes", err, Issue) // idioma: no
 	}
 	for _, r := range rows {
 		f.Issues = append(f.Issues, IssueStreak{Number: int(r.Number), Tries: int(r.Tries), Exhausted: int(r.Tries) >= int(r.MaxTries)})
@@ -650,7 +650,7 @@ func (s *Service) publish(ctx context.Context, p store.Project, a store.StallAle
 		Href: "/" + org.Slug + "/" + p.Slug + a.Path, Key: "atasco:" + id,
 		Data: map[string]any{"alert": a.Kind, "since": a.SinceAt.Time.UTC().Format(time.RFC3339), "agents": append([]string{}, agents...)}}
 	if over {
-		ev.Kind, ev.Resolves, ev.Key, ev.Title = notify.KindStallOver, notify.KindStall, "atasco-fin:"+id, "Ya pasó: "+a.Title
+		ev.Kind, ev.Resolves, ev.Key, ev.Title = notify.KindStallOver, notify.KindStall, "atasco-fin:"+id, "Ya pasó: "+a.Title // idioma: no
 	}
 	_, err = s.Hub.Publish(ctx, ev)
 	return err

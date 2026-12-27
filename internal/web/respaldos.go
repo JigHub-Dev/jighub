@@ -5,6 +5,7 @@ package web
 // cuenta la fecha del archivo.
 
 import (
+	"context"
 	"log/slog"
 	"net/http"
 	"os"
@@ -18,14 +19,16 @@ import (
 	"jighub/internal/api"
 	"jighub/internal/audit"
 	"jighub/internal/claves"
+	"jighub/internal/idioma"
 	"jighub/internal/quota"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vadmin"
 	"jighub/internal/web/vistas/vbase"
 )
 
 func init() {
-	vbase.AuditLabels[audit.BackupRequested] = "Pidió un respaldo"
+	vbase.AuditText(audit.BackupRequested, textos.OrgHRespaldoPidio)
 	cuentasRoutes = append(cuentasRoutes, func(s *Server, g, p *http.ServeMux) {
 		s.api.SetBackups(backupTools()) // /api/v1/instance/backups
 		g.HandleFunc("GET /admin/respaldos", s.adminOnly(s.adminBackups))
@@ -43,11 +46,11 @@ func backupDirs() (status, request string) {
 // ReadBackups es la lectura de /admin/respaldos para quien no sirve la página.
 func ReadBackups(now time.Time) vadmin.AdminBackupsVM {
 	status, request := backupDirs()
-	return readBackups(status, request, now)
+	return readBackups(idioma.Con(context.Background(), string(idioma.ES)), status, request, now) // la API la lee en español
 }
 
 // readBackups junta lo que dicen la carpeta de estado y el pedido. Lo que falta se queda sin decir.
-func readBackups(dir, request string, now time.Time) (vm vadmin.AdminBackupsVM) {
+func readBackups(ctx context.Context, dir, request string, now time.Time) (vm vadmin.AdminBackupsVM) {
 	if dir == "" {
 		return vm
 	}
@@ -84,7 +87,7 @@ func readBackups(dir, request string, now time.Time) (vm vadmin.AdminBackupsVM) 
 		if n, err := strconv.ParseInt(f[1], 10, 64); err == nil && n > 0 {
 			vm.Size = quota.Size(n)
 		}
-		vm.Checked = f[2] == "comprobado"
+		vm.Checked = f[2] == "comprobado" // idioma: no, lo escribe el respaldo
 	}
 	attempt, failure := epoch(text("last_attempt")), epoch(text("last_failure"))
 	running := false
@@ -92,19 +95,19 @@ func readBackups(dir, request string, now time.Time) (vm vadmin.AdminBackupsVM) 
 	case attempt.IsZero() || !attempt.After(vm.Last):
 	case !failure.Before(attempt):
 		vm.Failed = true
-		vm.Notes = append(vm.Notes, "El último intento, el "+vbase.FechaHora(attempt)+", no terminó bien. El motivo está en el registro del respaldo.")
+		vm.Notes = append(vm.Notes, textos.OrgHRespaldoFallo.T(ctx, idioma.DiaHora(ctx, attempt.Local())))
 	default:
 		running = now.Sub(attempt) < respaldoEnMarcha
-		vm.Notes = append(vm.Notes, "Hay un respaldo empezado el "+vbase.FechaHora(attempt)+" que no ha terminado.")
+		vm.Notes = append(vm.Notes, textos.OrgHRespaldoSinTerminar.T(ctx, idioma.DiaHora(ctx, attempt.Local())))
 	}
 	if request != "" {
 		if asked := modTime(request); !asked.IsZero() && asked.Truncate(time.Second).After(attempt) && asked.Truncate(time.Second).After(vm.Last) {
-			vm.Notes = append(vm.Notes, "Pedido el "+vbase.FechaHora(asked)+"; todavía no ha empezado.")
+			vm.Notes = append(vm.Notes, textos.OrgHRespaldoPedidoEl.T(ctx, idioma.DiaHora(ctx, asked.Local())))
 		}
 	}
 	if !modTime(filepath.Join(dir, "copia_externa_fallo")).IsZero() {
 		vm.OffsiteFailed = true
-		vm.Notes = append(vm.Notes, "La última copia fuera de esta máquina falló: esa copia solo está aquí.")
+		vm.Notes = append(vm.Notes, textos.OrgHRespaldoCopiaFuera.T(ctx))
 	}
 	if a := text("aviso_sitio"); a != "" {
 		vm.Room = a
@@ -112,7 +115,7 @@ func readBackups(dir, request string, now time.Time) (vm vadmin.AdminBackupsVM) 
 	}
 	if !modTime(filepath.Join(dir, "restauracion_fallo")).IsZero() {
 		vm.RestoreFailed = true
-		vm.Notes = append(vm.Notes, "La última restauración de prueba falló.")
+		vm.Notes = append(vm.Notes, textos.OrgHRespaldoRestauracion.T(ctx))
 	}
 	vm.RestoreOK = modTime(filepath.Join(dir, "restauracion_ok"))
 	vm.VerifiedAt, vm.VerifiedOK, vm.VerifyReason = lastVerification(dir)
@@ -206,8 +209,9 @@ func askBackup(path string) error {
 
 func (s *Server) adminBackups(w http.ResponseWriter, r *http.Request, u store.User, _ accounts.Caller) {
 	status, request := backupDirs()
-	vm := readBackups(status, request, time.Now())
-	vm.Page = s.adminPage(w, r, u, "Respaldos", "Respaldos")
+	ctx := r.Context()
+	vm := readBackups(ctx, status, request, time.Now())
+	vm.Page = s.adminPage(w, r, u, textos.OrgATabBackups.T(ctx), textos.OrgATabBackups.T(ctx))
 	s.render(w, r, http.StatusOK, vadmin.AdminBackupsPage(vm))
 }
 
@@ -221,18 +225,18 @@ func (s *Server) adminAskBackup(w http.ResponseWriter, r *http.Request, u store.
 		return
 	}
 	// El formulario puede ser de antes: se mira otra vez, como en la API.
-	if vm := readBackups(status, request, time.Now()); !vm.Known {
+	if vm := readBackups(r.Context(), status, request, time.Now()); !vm.Known {
 		s.notFound(w, r)
 		return
 	} else if !vm.CanAsk {
-		s.finish(w, r, "/admin/respaldos", errString("Ya hay un respaldo en marcha."), "")
+		s.finish(w, r, "/admin/respaldos", errString(textos.OrgHRespaldoEnMarcha.T(r.Context())), "")
 		return
 	}
 	err := s.accounts.AdminRequestBackup(r.Context(), c, func() error { return askBackup(request) })
 	if err != nil && accounts.KindOf(err) != accounts.KindForbidden {
 		slog.ErrorContext(r.Context(), "administración: no se pudo pedir el respaldo", "error", err)
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos pedir el respaldo", "Es un fallo nuestro; mira el registro del servidor.")
+		s.fail(w, r, http.StatusInternalServerError, textos.OrgHRespaldoNoPedido.T(r.Context()), textos.OrgAOurFault.T(r.Context()))
 		return
 	}
-	s.finish(w, r, "/admin/respaldos", err, "Respaldo pedido. Empieza en un minuto como mucho.")
+	s.finish(w, r, "/admin/respaldos", err, textos.OrgHRespaldoPedido.T(r.Context()))
 }

@@ -1,7 +1,9 @@
 package web
 
 import (
+	"context"
 	"encoding/xml"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"path"
@@ -12,12 +14,14 @@ import (
 	"unicode/utf8"
 
 	"jighub/internal/authz"
+	"jighub/internal/card"
 	"jighub/internal/community"
 	"jighub/internal/politica"
 	"jighub/internal/store"
+	"jighub/internal/tapado"
+	"jighub/internal/textos"
 	"jighub/internal/web/ui"
 	"jighub/internal/web/vistas/vbase"
-	"jighub/internal/web/vistas/vcodigo"
 )
 
 // SEO y tarjetas sociales de lo público (COMUNIDAD.md §5). La regla de fondo: una página solo lleva metadatos de buscador si la ve
@@ -42,52 +46,98 @@ func clipTitle(s string, n int) string {
 	return strings.TrimRight(string(rs), " .,;:") + "…"
 }
 
+// cardURL es la dirección de una tarjeta con su versión: quien guarda la imagen por su dirección (Discord, X) pide la nueva
+// cuando cambia. La versión sale de lo que la página ya leyó, sin consultas; el día renueva las cifras que no conoce.
+func (s *Server) cardURL(path string, d card.Data) string {
+	d.Title, d.Description = tapado.Texto(d.Title), tapado.Texto(d.Description)
+	d.Day = ui.Ahora().UTC().Format(time.DateOnly)
+	return s.abs(path) + "?v=" + d.Key()
+}
+
+// coverURL es la dirección de la tarjeta de un proyecto con imagen propia, con la versión de esa imagen.
+func (s *Server) coverURL(ref vbase.ProjectRef, fingerprint string) string {
+	return s.abs(ref.Base()+"/tarjeta.png") + "?v=" + card.Data{Headline: fingerprint}.Key()
+}
+
+// projectCardVersion es lo estable de la tarjeta de un proyecto que sabe cualquier página suya.
+func projectCardVersion(ctx context.Context, ref vbase.ProjectRef) card.Data {
+	return card.Data{Kicker: textos.TarjetaProyecto.T(ctx), Prefix: ref.Org.Slug + "/", Title: ref.Project.Slug,
+		Description: ref.Project.Description, Footer: ref.Base()}
+}
+
 // metaProject son los metadatos de una página pública de un proyecto. Devuelve nil (solo noindex) si quien mira tiene sesión o si
 // el proyecto no es público. pathq es la ruta canónica con su consulta, si la lleva.
-func (s *Server) metaProject(ref vbase.ProjectRef, u *store.User, typ, title, desc, pathq string) *ui.Meta {
+func (s *Server) metaProject(ctx context.Context, ref vbase.ProjectRef, u *store.User, typ, title, desc, pathq string) *ui.Meta {
 	p := ref.Project
 	if u != nil || p.Visibility != authz.VisPublic {
 		return nil
 	}
-	full := ui.FullName(ref.Org.Slug, p.Slug)
 	return &ui.Meta{
 		Title: title, Description: clip(desc, 200), URL: s.abs(pathq), Type: typ,
-		Image: s.abs(ref.Base() + "/tarjeta.png"), ImageAlt: "Tarjeta de " + full,
+		Image:    s.cardURL(ref.Base()+"/tarjeta.png", projectCardVersion(ctx, ref)),
+		ImageAlt: textos.TarjetaAlt.T(ctx, ui.FullName(ref.Org.Slug, p.Slug)),
 	}
 }
 
 // projectDesc es la descripción de un proyecto, o una por defecto.
-func projectDesc(ref vbase.ProjectRef) string {
+func projectDesc(ctx context.Context, ref vbase.ProjectRef) string {
 	if d := strings.TrimSpace(ref.Project.Description); d != "" {
 		return d
 	}
-	return "Proyecto público de " + ref.Org.Name + " en jighub, con su tronco, su historia y la autoría de cada línea."
+	return textos.TarjetaSinDescripcion.T(ctx, ref.Org.Name)
 }
 
-// metaCode son los de la portada de un proyecto (rel vacío) o de una carpeta de su tronco.
-func (s *Server) metaCode(ref vbase.ProjectRef, u *store.User, rel string, tx uint64, social *vbase.SocialVM, r *http.Request) *ui.Meta {
-	full := ui.FullName(ref.Org.Slug, ref.Project.Slug)
-	if rel == "" {
-		desc := strings.TrimRight(projectDesc(ref), ". ") + "."
-		if social != nil && social.GreenText != "" {
-			desc += " " + social.GreenText + "."
-		}
-		if social == nil { // la raíz del árbol; la portada es Inicio
-			return s.metaProject(ref, u, "website", "Código · "+full, desc, ref.Base()+"/arbol/")
-		}
-		return s.metaProject(ref, u, "website", full, desc, ref.Base()+"/")
+// metaCode son los de la portada de un proyecto (rel vacío) o de una carpeta de su tronco. cover es la imagen subida, si hay.
+func (s *Server) metaCode(ref vbase.ProjectRef, u *store.User, rel string, tx uint64, social *vbase.SocialVM, cover string, r *http.Request) *ui.Meta {
+	ctx, full := r.Context(), ui.FullName(ref.Org.Slug, ref.Project.Slug)
+	at := "@" + strconv.FormatUint(tx, 10)
+	if rel != "" {
+		return s.metaProject(ctx, ref, u, "article", path.Base(rel)+" · "+full, textos.TarjetaCarpeta.T(ctx, rel, full, at)+" "+projectDesc(ctx, ref), r.URL.Path)
 	}
-	return s.metaProject(ref, u, "article", path.Base(rel)+" · "+full, "Carpeta "+rel+" de "+full+" en @"+strconv.FormatUint(tx, 10)+". "+projectDesc(ref), r.URL.Path)
+	title, pathq := full, ref.Base()+"/"
+	if social == nil { // la raíz del árbol; la portada es Inicio
+		title, pathq = textos.TarjetaTituloCodigo.T(ctx, full), ref.Base()+"/arbol/"
+	}
+	m := s.metaProject(ctx, ref, u, "website", title, "", pathq)
+	if m == nil {
+		return nil
+	}
+	m.Description = clipTitle(projectDesc(ctx, ref), 300) // la del dueño, tal cual
+	// Con una imagen propia la versión sale de su huella: cambia solo cuando cambia ella.
+	if cover != "" {
+		m.Image = s.coverURL(ref, cover)
+		return m
+	}
+	if rc, err := s.readmeCoverAt(ctx, ref.Project, tx); err != nil {
+		slog.WarnContext(ctx, "no se pudo mirar la portada del README", "error", err)
+	} else if rc.Hash != "" {
+		if _, dataOnly, err := s.coverChoice(ctx, ref.Project.ID); err == nil && !dataOnly {
+			m.Image = s.coverURL(ref, rc.Hash)
+			if rc.Alt != "" {
+				m.ImageAlt = tapado.Texto(clipTitle(rc.Alt, 200))
+			}
+			return m
+		}
+	}
+	version := projectCardVersion(ctx, ref)
+	version.Stats = []card.Stat{{Value: at}}
+	if social != nil {
+		version.Kind = social.GreenKind
+		version.Stats = append(version.Stats, card.Stat{Value: strconv.Itoa(social.Stars)})
+	}
+	m.Image = s.cardURL(ref.Base()+"/tarjeta.png", version)
+	return m
 }
 
 // metaFile son los de un archivo del tronco.
 func (s *Server) metaFile(ref vbase.ProjectRef, u *store.User, rel string, tx uint64, r *http.Request) *ui.Meta {
-	full := ui.FullName(ref.Org.Slug, ref.Project.Slug)
-	return s.metaProject(ref, u, "article", path.Base(rel)+" · "+full, "Archivo "+rel+" de "+full+" en @"+strconv.FormatUint(tx, 10)+". "+projectDesc(ref), r.URL.Path)
+	ctx, full := r.Context(), ui.FullName(ref.Org.Slug, ref.Project.Slug)
+	desc := textos.TarjetaArchivo.T(ctx, rel, full, "@"+strconv.FormatUint(tx, 10)) + " " + projectDesc(ctx, ref)
+	return s.metaProject(ctx, ref, u, "article", path.Base(rel)+" · "+full, desc, r.URL.Path)
 }
 
 // metaChange son los de un cambio @N: su motivo y su nota.
-func (s *Server) metaChange(ref vbase.ProjectRef, u *store.User, tx uint64, c vbase.Change) *ui.Meta {
+func (s *Server) metaChange(ctx context.Context, ref vbase.ProjectRef, u *store.User, tx uint64, c vbase.Change) *ui.Meta {
 	full := ui.FullName(ref.Org.Slug, ref.Project.Slug)
 	n := "@" + strconv.FormatUint(tx, 10)
 	desc := c.NotesRaw
@@ -95,35 +145,33 @@ func (s *Server) metaChange(ref vbase.ProjectRef, u *store.User, tx uint64, c vb
 		desc = c.Show.Motive
 	}
 	if strings.TrimSpace(desc) == "" {
-		desc = "Cambio " + n + " del tronco de " + full + "."
+		desc = textos.TarjetaCambioDelTronco.T(ctx, n, full)
 	}
-	return s.metaProject(ref, u, "article", n+" "+clip(c.Show.Motive, 80)+" · "+full, desc, ref.Base()+"/cambio/"+strconv.FormatUint(tx, 10))
+	return s.metaProject(ctx, ref, u, "article", n+" "+clip(c.Show.Motive, 80)+" · "+full, desc, ref.Base()+"/cambio/"+strconv.FormatUint(tx, 10))
 }
 
 // metaSite son los metadatos de las páginas de todos que no son de un proyecto: Explorar y las organizaciones.
-func (s *Server) metaSite(u *store.User, title, desc, pathq string, noindex bool) *ui.Meta {
+func (s *Server) metaSite(ctx context.Context, u *store.User, title, desc, pathq string, noindex bool) *ui.Meta {
 	if u != nil {
 		return nil
 	}
 	return &ui.Meta{
 		Title: title, Description: clip(desc, 200), URL: s.abs(pathq), Type: "website",
-		Image: s.abs("/tarjeta.png"), ImageAlt: "jighub: " + vcodigo.PortadaTitular, NoIndex: noindex,
+		Image: s.cardURL("/tarjeta.png", s.siteCardData(ctx)), ImageAlt: "jighub: " + textos.PortadaTitular.T(ctx), NoIndex: noindex,
 	}
 }
 
 // metaProfile son los de una cuenta con perfil público.
-func (s *Server) metaProfile(u *store.User, who store.User, desc string, lands int) *ui.Meta {
+func (s *Server) metaProfile(ctx context.Context, u *store.User, who store.User, desc string, st community.PersonStats) *ui.Meta {
 	if u != nil {
 		return nil
 	}
-	kind := "Persona"
-	if who.Kind == "agent" {
-		kind = "Agente"
-	}
+	version := card.Data{Kicker: textos.TarjetaPersona.T(ctx), Title: who.DisplayName, Footer: who.Handle, Stats: []card.Stat{
+		{Value: strconv.Itoa(st.Kept)}, {Value: strconv.Itoa(st.Projects)}, {Value: strconv.Itoa(st.Reverted)}, {Value: strconv.Itoa(st.Green)}}}
 	return &ui.Meta{
-		Title: who.DisplayName + " (@" + who.Handle + ") en jighub", Description: clip(desc, 200), URL: s.abs("/u/" + who.Handle), Type: "profile",
-		Image: s.abs("/u/" + who.Handle + "/tarjeta.png"), ImageAlt: kind + " " + who.DisplayName + ": lands que siguen y proyectos",
-		NoIndex: !community.ProfileIndexable(who.CreatedAt.Time, lands),
+		Title: textos.ComunidadGenteEnJighub.T(ctx, who.DisplayName+" (@"+who.Handle+")"), Description: clip(desc, 200), URL: s.abs("/u/" + who.Handle), Type: "profile",
+		Image: s.cardURL("/u/"+who.Handle+"/tarjeta.png", version), ImageAlt: textos.TarjetaAlt.T(ctx, who.DisplayName),
+		NoIndex: !community.ProfileIndexable(who.CreatedAt.Time, st.Kept),
 	}
 }
 
@@ -200,7 +248,7 @@ func (s *Server) robotsTxt(w http.ResponseWriter, r *http.Request) {
 	var b strings.Builder
 	b.WriteString("User-agent: *\nAllow: /\n")
 	for _, d := range []string{
-		"/ajustes", "/api/", "/oauth/", "/entrar", "/registro", "/recuperar", "/salir", "/invitacion/", "/avisos", "/para-mirar", "/por-revisar", "/hoy", "/preguntas$",
+		"/ajustes", "/api/", "/oauth/", "/entrar", "/registro", "/recuperar", "/salir", "/invitacion/", "/avisos",
 		"/proyectos", "/orgs/", "/moderacion", "/reportar", "/buscar", "/paleta", "/metrics", "/salud", "/listo",
 		// Dentro de un proyecto o de un perfil: ajustes, escrituras, vistas sin contenido propio y las que cuestan mucho.
 		"/*/*/ajustes", "/*/*/crudo/", "/*/*/historia", "/*/*/comparar", "/*/*/diff-rango/", "/*/*/buscar", "/*/*/estado$", "/*/*/ir$",

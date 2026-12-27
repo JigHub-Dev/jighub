@@ -14,6 +14,7 @@ import (
 	"unicode/utf8"
 
 	"jighub/internal/conv"
+	"jighub/internal/textos"
 )
 
 // El origen puede ser un servidor que escribe quien importa: nada de lo que manda se junta sin tope. Lo que no cabe queda fuera y se
@@ -109,6 +110,9 @@ func (e *limitError) Unwrap() error { return ErrLimit }
 
 func limitf(format string, a ...any) error { return &limitError{fmt.Sprintf(format, a...)} }
 
+// limited es limitf con el motivo en los dos idiomas.
+func limited(say Frase) error { return &bilingual{say, &limitError{say.es()}} }
+
 // Limits son los topes de una importación.
 type Limits struct {
 	PageBytes    int   // una respuesta
@@ -200,13 +204,23 @@ type thread struct {
 func (t *thread) add(c Comment) error {
 	c.Body, c.Author, c.URL = Clip(c.Body, conv.MaxBody), Clip(c.Author, maxName), Clip(c.URL, maxURL)
 	if len(t.all) >= t.max.Comments {
-		return limitf("solo se trajeron los primeros %d comentarios", len(t.all))
+		return limited(say1(textos.IssuesIImpSoloPrimeros, len(t.all)))
 	}
 	if t.bytes+len(c.Body) > t.max.CommentBytes {
-		return limitf("los comentarios pasan de %d MiB: se trajeron los primeros %d", t.max.CommentBytes>>20, len(t.all))
+		return limited(say2(textos.IssuesIImpComentariosGrandes, int(t.max.CommentBytes>>20), len(t.all)))
 	}
 	t.bytes += len(c.Body)
 	t.all = append(t.all, c)
+	return nil
+}
+
+type pageEndKey struct{}
+
+// pageEnd avisa, al acabar una página de la lista de issues, a quien la pidió: lo que junte se guarda antes de pedir otra.
+func pageEnd(ctx context.Context) error {
+	if end, ok := ctx.Value(pageEndKey{}).(func() error); ok {
+		return end()
+	}
 	return nil
 }
 
@@ -235,7 +249,7 @@ func (c *Core) listN(ctx context.Context, rawURL string, items int, each func(js
 	}
 	for n := 0; dec.More(); n++ {
 		if n >= items {
-			return nil, limitf("una página de %s trae más de %d elementos", c.name, items)
+			return nil, limited(say2(textos.IssuesIImpPagina, c.name, items))
 		}
 		var raw json.RawMessage
 		if err := dec.Decode(&raw); err != nil {

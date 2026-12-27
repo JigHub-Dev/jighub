@@ -9,9 +9,11 @@ import (
 
 	"jighub/internal/accounts"
 	"jighub/internal/authz"
+	"jighub/internal/idioma"
 	"jighub/internal/migrate"
 	"jighub/internal/motivo"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 	"jighub/internal/web/vistas/vcodigo"
 )
@@ -43,18 +45,18 @@ func (s *Server) registerMigrar(g *http.ServeMux) {
 
 func (s *Server) migReady(w http.ResponseWriter, r *http.Request) bool {
 	if s.mig == nil || s.onb == nil {
-		s.fail(w, r, http.StatusServiceUnavailable, "Migrar no está disponible", "Esta instalación arrancó sin el servicio de migraciones. Reiníciala con la configuración normal.")
+		s.fail(w, r, http.StatusServiceUnavailable, textos.EntregaDMigUnavailable.T(r.Context()), textos.EntregaDMigNoService.T(r.Context()))
 		return false
 	}
 	if s.mig.Off {
-		s.fail(w, r, http.StatusForbidden, "Migrar no está disponible", migrate.Soon)
+		s.fail(w, r, http.StatusForbidden, textos.EntregaDMigUnavailable.T(r.Context()), textos.EntregaFMigPronto.T(r.Context()))
 		return false
 	}
 	return true
 }
 
 // originLabel es el nombre del origen para la persona; vacío si no hay un origen con ese nombre.
-func originLabel(name string) string {
+func originLabel(ctx context.Context, name string) string {
 	known := false
 	for _, p := range migrate.Providers() {
 		known = known || p == name
@@ -68,29 +70,29 @@ func originLabel(name string) string {
 	case "gitlab":
 		return "GitLab"
 	case "gitea":
-		return "Gitea o Forgejo"
+		return textos.EntregaDMigGitea.T(ctx)
 	case "bitbucket":
 		return "Bitbucket Cloud"
 	}
 	return name
 }
 
-func pieceOptions(origin string, checked map[string]bool) []vcodigo.PieceOpt {
+func pieceOptions(ctx context.Context, origin string, checked map[string]bool) []vcodigo.PieceOpt {
 	hints := map[string]string{
-		migrate.PieceLabels:      "Nombre, color y descripción. Se pintan con un punto de color y el nombre: el color nunca va solo.",
-		migrate.PieceMilestones:  "Título, descripción, fecha y estado.",
-		migrate.PieceIssues:      "Con sus comentarios, etiquetas, hito, responsables que ya tengan cuenta aquí y relaciones entre ellos (sub-issues y bloqueos).",
-		migrate.PieceReleases:    "Cada release con su etiqueta como marcador fijo del @N de su commit y sus notas. Si el commit no aparece en el tronco, la versión queda anotada sin marcador y se dice por qué.",
-		migrate.PiecePulls:       pullHint(origin),
-		migrate.PieceWiki:        "Las páginas en Markdown, con sus enlaces entre ellas. Los archivos subidos a la wiki no se traen.",
-		migrate.PieceDiscussions: "Categorías, respuestas, la marcada y el estado. Pide un token (en uno de permisos finos, Discussions: read). No entran votos ni reacciones.",
+		migrate.PieceLabels:      textos.EntregaDMigHintLabels.T(ctx),
+		migrate.PieceMilestones:  textos.EntregaDMigHintMilestones.T(ctx),
+		migrate.PieceIssues:      textos.EntregaDMigHintIssues.T(ctx),
+		migrate.PieceReleases:    textos.EntregaDMigHintReleases.T(ctx),
+		migrate.PiecePulls:       pullHint(ctx, origin),
+		migrate.PieceWiki:        textos.EntregaDMigHintWiki.T(ctx),
+		migrate.PieceDiscussions: textos.EntregaDMigHintDiscussions.T(ctx),
 	}
 	var out []vcodigo.PieceOpt
 	for _, p := range migrate.Pieces {
 		if !migrate.PieceOffered(origin, p) {
 			continue
 		}
-		out = append(out, vcodigo.PieceOpt{Key: p, Title: migrate.PieceTitleFor(origin, p), Hint: hints[p], Checked: checked[p]})
+		out = append(out, vcodigo.PieceOpt{Key: p, Title: migrate.PieceTitleForIn(ctx, origin, p), Hint: hints[p], Checked: checked[p]})
 	}
 	return out
 }
@@ -100,7 +102,7 @@ func (s *Server) migrateForm(w http.ResponseWriter, r *http.Request, u store.Use
 		return
 	}
 	origin := r.PathValue("origen")
-	label := originLabel(origin)
+	label := originLabel(r.Context(), origin)
 	if label == "" {
 		s.notFound(w, r)
 		return
@@ -109,9 +111,9 @@ func (s *Server) migrateForm(w http.ResponseWriter, r *http.Request, u store.Use
 	if ex := strings.TrimSpace(r.URL.Query().Get("proyecto")); ex != "" {
 		val["existente"] = ex
 	}
-	vm := vcodigo.MigrateFormVM{Origin: origin, Label: label, Terms: termsFor(origin, label), Server: migrate.AcceptsServer(origin), Val: val, Closed: true,
-		Pieces: pieceOptions(origin, map[string]bool{migrate.PieceLabels: true, migrate.PieceMilestones: true, migrate.PieceIssues: true, migrate.PieceReleases: true, migrate.PiecePulls: true, migrate.PieceWiki: true, migrate.PieceDiscussions: true})}
-	vm.Page = s.pageFor(w, r, u, "Migrar desde "+label, "proyectos", vbase.Crumb{Label: "Proyectos", Href: "/proyectos"}, vbase.Crumb{Label: "Migrar desde " + label})
+	vm := vcodigo.MigrateFormVM{Origin: origin, Label: label, Terms: termsFor(r.Context(), origin, label), Server: migrate.AcceptsServer(origin), Val: val, Closed: true,
+		Pieces: pieceOptions(r.Context(), origin, map[string]bool{migrate.PieceLabels: true, migrate.PieceMilestones: true, migrate.PieceIssues: true, migrate.PieceReleases: true, migrate.PiecePulls: true, migrate.PieceWiki: true, migrate.PieceDiscussions: true})}
+	vm.Page = s.pageFor(w, r, u, textos.EntregaDMigFrom.T(r.Context(), label), "proyectos", vbase.Crumb{Label: textos.EntregaDMigProjects.T(r.Context()), Href: "/proyectos"}, vbase.Crumb{Label: textos.EntregaDMigFrom.T(r.Context(), label)})
 	s.render(w, r, http.StatusOK, vcodigo.MigrateFormPage(vm))
 }
 
@@ -120,7 +122,7 @@ func (s *Server) migratePost(w http.ResponseWriter, r *http.Request, u store.Use
 		return
 	}
 	origin := r.PathValue("origen")
-	label := originLabel(origin)
+	label := originLabel(r.Context(), origin)
 	if label == "" {
 		s.notFound(w, r)
 		return
@@ -137,24 +139,24 @@ func (s *Server) migratePost(w http.ResponseWriter, r *http.Request, u store.Use
 	}
 	closed := r.PostFormValue("cerrados") != ""
 	redo := func(msg string, status int) { // el token nunca vuelve a la página
-		vm := vcodigo.MigrateFormVM{Origin: origin, Label: label, Terms: termsFor(origin, label), Server: migrate.AcceptsServer(origin), Val: val, Pieces: pieceOptions(origin, checked),
+		vm := vcodigo.MigrateFormVM{Origin: origin, Label: label, Terms: termsFor(ctx, origin, label), Server: migrate.AcceptsServer(origin), Val: val, Pieces: pieceOptions(ctx, origin, checked),
 			Closed: closed, Error: msg}
-		vm.Page = s.pageFor(w, r, u, "Migrar desde "+label, "proyectos", vbase.Crumb{Label: "Proyectos", Href: "/proyectos"}, vbase.Crumb{Label: "Migrar desde " + label})
+		vm.Page = s.pageFor(w, r, u, textos.EntregaDMigFrom.T(r.Context(), label), "proyectos", vbase.Crumb{Label: textos.EntregaDMigProjects.T(r.Context()), Href: "/proyectos"}, vbase.Crumb{Label: textos.EntregaDMigFrom.T(r.Context(), label)})
 		s.render(w, r, status, vcodigo.MigrateFormPage(vm))
 	}
 	orgSlug, projSlug, ok := strings.Cut(strings.Trim(val["existente"], "/"), "/")
 	if !ok {
-		redo("Escribe el proyecto como organización/proyecto.", http.StatusUnprocessableEntity)
+		redo(textos.EntregaDMigTypeProject.T(ctx), http.StatusUnprocessableEntity)
 		return
 	}
 	org, err := s.q.GetOrgBySlug(ctx, orgSlug)
 	if err != nil {
-		redo("No hay una organización llamada «"+orgSlug+"».", http.StatusUnprocessableEntity)
+		redo(textos.EntregaDMigNoOrg.T(ctx, orgSlug), http.StatusUnprocessableEntity)
 		return
 	}
 	p, err := s.q.GetProject(ctx, store.GetProjectParams{OrgID: org.ID, Slug: projSlug})
 	if err != nil {
-		redo("No hay un proyecto llamado «"+orgSlug+"/"+projSlug+"».", http.StatusUnprocessableEntity)
+		redo(textos.EntregaDMigNoProject.T(ctx, orgSlug+"/"+projSlug), http.StatusUnprocessableEntity)
 		return
 	}
 	req := migrate.StartRequest{Provider: origin, Repo: val["repo"], Server: val["servidor"], Token: r.PostFormValue("token"), Org: org, Project: &p,
@@ -162,7 +164,7 @@ func (s *Server) migratePost(w http.ResponseWriter, r *http.Request, u store.Use
 	noStore(w)
 	m, err := s.mig.Start(ctx, c, req)
 	if err != nil {
-		msg, status := s.userMessage(err)
+		msg, status := s.userMessageIn(r.Context(), err)
 		redo(msg, limitStatus(w, r, err, status))
 		return
 	}
@@ -204,15 +206,15 @@ func (s *Server) migrationVM(ctx context.Context, w http.ResponseWriter, r *http
 	if err != nil {
 		return vcodigo.MigrationVM{}, err
 	}
-	m.Detail, m.Error = motivo.Limpio(m.Detail), motivo.Limpio(m.Error) // lo guardado antes tampoco sale crudo
-	vm := vcodigo.MigrationVM{M: m, Label: originLabel(m.Provider), Source: m.Source, Live: migrate.Live(m.State), Panel: panel,
+	m.Detail, m.Error = motivo.LimpioEn(ctx, m.Detail), motivo.LimpioEn(ctx, m.Error) // lo guardado antes tampoco sale crudo
+	vm := vcodigo.MigrationVM{M: m, Label: originLabel(ctx, m.Provider), Source: m.Source, Live: migrate.Live(m.State), Panel: panel,
 		Href: "/migraciones/" + m.ID.String(), PollHref: "/migraciones/" + m.ID.String() + "/estado"}
 	if vm.Label == "" {
 		vm.Label = m.Provider
 	}
 	done := 0
 	for _, st := range v.Steps {
-		ms := vcodigo.MigStep{Piece: st.Piece, Title: st.Title, State: stepState(st.State), Detail: st.Detail, Error: st.Error, Notes: v.NoteCount[st.Piece], Counts: stepCounts(st.MigrationStep)}
+		ms := vcodigo.MigStep{Piece: st.Piece, Title: st.Title, State: stepState(st.State), Detail: st.Detail, Error: st.Error, Notes: v.NoteCount[st.Piece], Counts: stepCounts(ctx, st.MigrationStep)}
 		if st.State == migrate.StepDone || st.State == migrate.StepSkipped {
 			done++
 			if ms.Detail != "" {
@@ -232,16 +234,17 @@ func (s *Server) migrationVM(ctx context.Context, w http.ResponseWriter, r *http
 		vm.Percent = 100
 	}
 	for _, n := range v.Notes {
-		vm.Notes = append(vm.Notes, vcodigo.MigNote{Piece: n.Piece, PieceTitle: migrate.PieceTitleFor(m.Provider, n.Piece), Ref: n.Ref, Message: n.Message, Body: n.Body, URL: n.Url})
+		vm.Notes = append(vm.Notes, vcodigo.MigNote{Piece: n.Piece, PieceTitle: migrate.PieceTitleForIn(ctx, m.Provider, n.Piece), Ref: n.Ref, Message: n.Message, Body: n.Body, URL: n.Url})
 	}
 	for _, l := range v.Log {
-		vm.Log = append(vm.Log, vcodigo.MigLine{At: l.At, Text: motivo.Limpio(l.Text)})
+		vm.Log = append(vm.Log, vcodigo.MigLine{At: l.At, Text: motivo.LimpioEn(ctx, l.Text)})
 	}
 	pending, ok, err := s.mig.StillAtOrigin(ctx, authz.ActorOf(u), m)
 	if err != nil {
 		return vcodigo.MigrationVM{}, err
 	}
 	if ok {
+		pending = pending.In(ctx)
 		vm.Pending = &pending
 	}
 	vm.CanCancel = vm.Live
@@ -254,7 +257,7 @@ func (s *Server) migrationVM(ctx context.Context, w http.ResponseWriter, r *http
 		}
 	}
 	if !panel {
-		vm.Page = s.pageFor(w, r, u, "Migración de "+m.Name, "proyectos", vbase.Crumb{Label: "Proyectos", Href: "/proyectos"}, vbase.Crumb{Label: "Migración de " + m.Name})
+		vm.Page = s.pageFor(w, r, u, textos.EntregaDMigTitle.T(ctx, m.Name), "proyectos", vbase.Crumb{Label: textos.EntregaDMigProjects.T(ctx), Href: "/proyectos"}, vbase.Crumb{Label: textos.EntregaDMigTitle.T(ctx, m.Name)})
 	}
 	return vm, nil
 }
@@ -266,7 +269,7 @@ func (s *Server) migrationPage(w http.ResponseWriter, r *http.Request, u store.U
 	}
 	vm, err := s.migrationVM(r.Context(), w, r, u, m, false)
 	if err != nil {
-		s.fail(w, r, http.StatusInternalServerError, "No se pudo leer la migración", "Es un fallo nuestro; inténtalo de nuevo.")
+		s.fail(w, r, http.StatusInternalServerError, textos.EntregaDMigNoRead.T(r.Context()), textos.EntregaDOurFaultRetry.T(r.Context()))
 		return
 	}
 	noStore(w)
@@ -281,7 +284,7 @@ func (s *Server) migrationStatus(w http.ResponseWriter, r *http.Request, u store
 	}
 	vm, err := s.migrationVM(r.Context(), w, r, u, m, true)
 	if err != nil {
-		s.fail(w, r, http.StatusInternalServerError, "No se pudo leer la migración", "Es un fallo nuestro; inténtalo de nuevo.")
+		s.fail(w, r, http.StatusInternalServerError, textos.EntregaDMigNoRead.T(r.Context()), textos.EntregaDOurFaultRetry.T(r.Context()))
 		return
 	}
 	noStore(w)
@@ -295,7 +298,7 @@ func (s *Server) migrationResume(w http.ResponseWriter, r *http.Request, u store
 	}
 	noStore(w)
 	_, err := s.mig.Resume(r.Context(), c, m.ID, r.PostFormValue("token"))
-	s.finish(w, r, "/migraciones/"+m.ID.String(), err, "La migración sigue donde se quedó.")
+	s.finish(w, r, "/migraciones/"+m.ID.String(), err, textos.EntregaDMigResumed.T(r.Context()))
 }
 
 func (s *Server) migrationCancel(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
@@ -304,23 +307,20 @@ func (s *Server) migrationCancel(w http.ResponseWriter, r *http.Request, u store
 		return
 	}
 	err := s.mig.Cancel(r.Context(), c, m.ID)
-	s.finish(w, r, "/migraciones/"+m.ID.String(), err, "Migración cancelada. Lo ya traído se queda.")
+	s.finish(w, r, "/migraciones/"+m.ID.String(), err, textos.EntregaDMigCanceledNote.T(r.Context()))
 }
 
 // stepCounts resume lo que lleva una pieza: «12 nuevos · 3 ya estaban · 2 sin enlazar · 1 falló».
-func stepCounts(st store.MigrationStep) string {
+func stepCounts(ctx context.Context, st store.MigrationStep) string {
 	var parts []string
-	add := func(n int32, one, many string) {
-		switch {
-		case n == 1:
-			parts = append(parts, "1 "+one)
-		case n > 1:
-			parts = append(parts, vbase.ItoaC(int(n))+" "+many)
+	add := func(n int32, say idioma.Plural) {
+		if n > 0 {
+			parts = append(parts, say.T(ctx, int(n)))
 		}
 	}
-	add(st.Created, "nuevo", "nuevos")
-	add(st.Existing, "ya estaba", "ya estaban")
-	add(st.Unlinked, "sin enlazar", "sin enlazar")
-	add(st.Failed, "falló", "fallaron")
+	add(st.Created, textos.EntregaDMigNew)
+	add(st.Existing, textos.EntregaDMigExisting)
+	add(st.Unlinked, textos.EntregaDMigUnlinked)
+	add(st.Failed, textos.EntregaDMigFailedCount)
 	return strings.Join(parts, " · ")
 }

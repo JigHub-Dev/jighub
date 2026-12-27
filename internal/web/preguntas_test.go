@@ -33,8 +33,11 @@ func TestQuestionsPageWhoSeesAndWhoAnswers(t *testing.T) {
 	if !strings.Contains(page, "¿sigo?") || strings.Contains(page, "<script>alert") {
 		t.Fatal("la pregunta no está o no salió escapada")
 	}
-	if !strings.Contains(body(e.get(t, "/para-mirar")), "claude-1 pregunta") {
-		t.Error("falta en Para mirar")
+	if !strings.Contains(body(e.get(t, "/")), "¿sigo?") {
+		t.Error("falta en Inicio")
+	}
+	if strings.Contains(body(e.get(t, "/avisos")), "claude-1 pregunta") {
+		t.Error("lo que espera no se repite en Avisos")
 	}
 	answer := "/equipo/jig/preguntas/" + x.ID.String()
 	bot, err := e.q.CreateUser(ctx, store.CreateUserParams{Handle: "bot", DisplayName: "Bot"})

@@ -1,7 +1,10 @@
 package vcodigo
 
 import (
-	"strconv"
+	"context"
+
+	"jighub/internal/idioma"
+	"jighub/internal/textos"
 )
 
 // LineQuoteVM es el dato del trozo citado.
@@ -19,10 +22,15 @@ type QuoteRow struct {
 	HTML string
 }
 
-// Span es «línea 3» o «líneas 3 a 9».
+// Span es «línea 3» o «líneas 3 a 9» en español; la web usa SpanIn.
 func (vm LineQuoteVM) Span() string {
+	return vm.SpanIn(idioma.Con(context.Background(), string(idioma.ES)))
+}
+
+// SpanIn es Span en el idioma de ctx.
+func (vm LineQuoteVM) SpanIn(ctx context.Context) string {
 	if vm.From == vm.To {
-		return "línea " + strconv.Itoa(vm.From)
+		return textos.CodigoVerLineaNum.T(ctx, vm.From)
 	}
-	return "líneas " + strconv.Itoa(vm.From) + " a " + strconv.Itoa(vm.To)
+	return textos.CodigoVerLineasTramo.T(ctx, vm.From, vm.To)
 }

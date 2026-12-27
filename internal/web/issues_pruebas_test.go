@@ -1,6 +1,7 @@
 package web
 
 import (
+	"context"
 	"strings"
 	"testing"
 
@@ -18,7 +19,7 @@ func TestFixesTexts(t *testing.T) {
 		jigd.PruebasAMano: "al entrar ese cambio en el tronco", jigd.PruebasNadie: "al entrar ese cambio en el tronco",
 		jigd.PruebasNoSeSabe: "queda enlazado con el issue",
 	} {
-		if got := vtrabajo.FixesCierra(quien); !strings.Contains(got, want) {
+		if got := vtrabajo.FixesCierra(context.Background(), quien); !strings.Contains(got, want) {
 			t.Errorf("quién %d: %q no dice %q", quien, got, want)
 		}
 	}
@@ -28,8 +29,8 @@ func TestFixesTexts(t *testing.T) {
 		issues.CierraAlEntrar:   {"al entrar en el tronco", "al entrar en el tronco"},
 		issues.CierraSinDecidir: {"dice arreglarlo", "aún no se ha cerrado"},
 	} {
-		land := vtrabajo.LandIssueText(issues.LandIssue{Rel: "fixes", State: "pending", CloseWhen: when})
-		link := vtrabajo.LandLinkText(issues.LandLink{Rel: "fixes", State: "pending", CloseWhen: when})
+		land := vtrabajo.LandIssueText(context.Background(), issues.LandIssue{Rel: "fixes", State: "pending", CloseWhen: when})
+		link := vtrabajo.LandLinkText(context.Background(), issues.LandLink{Rel: "fixes", State: "pending", CloseWhen: when})
 		if !strings.Contains(land, want[0]) || !strings.Contains(link, want[1]) {
 			t.Errorf("%s: %q y %q", when, land, link)
 		}

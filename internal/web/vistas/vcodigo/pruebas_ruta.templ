@@ -4,6 +4,7 @@ import (
 	"strconv"
 
 	"jighub/internal/historiaprueba"
+	"jighub/internal/textos"
 	"jighub/internal/web/ui"
 	"jighub/internal/web/vistas/vbase"
 )
@@ -13,42 +14,42 @@ templ PathFailuresView(vm PathFailuresVM) {
 		<div class="pagina">
 			<header class="pagina-cab">
 				<div>
-					<h1>Pruebas rotas por archivo</h1>
-					<p>Las pruebas que se rompieron en cambios que tocaron un archivo o una carpeta.</p>
+					<h1>{ textos.EntregaFRutaTitulo.T(ctx) }</h1>
+					<p>{ textos.EntregaFRutaIntro.T(ctx) }</p>
 				</div>
 				<div class="pagina-acciones">
-					@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Verificación", Icon: "verde", Href: vm.Proj.Base() + "/verificacion"})
+					@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: textos.EntregaDVerification.T(ctx), Icon: "verde", Href: vm.Proj.Base() + "/verificacion"})
 				</div>
 			</header>
 			<form method="get" action={ templ.SafeURL(vm.Proj.Base() + "/verificacion/ruta") } class="form-acciones">
-				<label for="ruta-rotura">Archivo o carpeta</label>
+				<label for="ruta-rotura">{ textos.CuentasDatosArchivoCarpeta.T(ctx) }</label>
 				<input id="ruta-rotura" class="mono" type="text" name="ruta" value={ vm.Ruta } required/>
-				@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Mirar", Type: "submit", Small: true})
+				@ui.Button(ui.ButtonProps{Variant: "secundario", Label: textos.EntregaFRutaMirar.T(ctx), Type: "submit", Small: true})
 			</form>
 			if vm.Ruta != "" {
 				if !vm.Ready {
-					@ui.Flash("aviso", "El índice de rutas todavía se está armando: vuelve a cargar en unos segundos.")
+					@ui.Flash("aviso", textos.EntregaFRutaIndice.T(ctx))
 				} else if len(vm.Pruebas) == 0 {
 					<p class="mut">
 						if vm.Attributed == 0 {
-							jig no tiene roturas atribuidas a ningún cambio: no hay de qué sacar nada.
+							{ textos.EntregaFRutaSinRoturas.T(ctx) }
 						} else {
-							Ninguna de las { strconv.Itoa(vm.Attributed) } roturas atribuidas que jig entrega es de un cambio que tocara esa ruta.
+							{ textos.EntregaFRutaNinguna.T(ctx, strconv.Itoa(vm.Attributed)) }
 						}
 					</p>
 				} else {
-					@ui.Panel(ui.PanelProps{Title: "Pruebas"}) {
+					@ui.Panel(ui.PanelProps{Title: textos.BarraPruebas.T(ctx)}) {
 						<ul class="corridas" role="list">
 							for _, t := range vm.Pruebas {
 								<li>
 									<a class="mono reciente-motivo" title={ t.Test } href={ templ.SafeURL(TestHref(vm.Proj.Base(), t.Test)) }>{ t.Test }</a>
-									<span class="mut">{ vbase.Plural(len(t.Cambios), "cambio", "cambios") }</span>
+									<span class="mut">{ textos.EntregaFNCambios.T(ctx, len(t.Cambios)) }</span>
 									<span class="corrida-hora">@ui.TimeEl(t.Ultima)</span>
 								</li>
 							}
 						</ul>
 					}
-					@ui.Panel(ui.PanelProps{Title: "Cambios que tocaron la ruta"}) {
+					@ui.Panel(ui.PanelProps{Title: textos.EntregaFRutaCambiosTocaron.T(ctx)}) {
 						<ul class="reversiones" role="list">
 							for _, a := range vm.Cambios {
 								<li class="reversion">
@@ -60,11 +61,11 @@ templ PathFailuresView(vm PathFailuresVM) {
 									</p>
 									<p class="reversion-acciones">
 										if a.Revertido {
-											@ui.PillIcon("peligro", "circle-x", "revertido")
+											@ui.PillIcon("peligro", "circle-x", textos.EntregaFRutaRevertido.T(ctx))
 										} else {
-											@ui.PillIcon("aviso", "triangle-alert", "culpable probable")
+											@ui.PillIcon("aviso", "triangle-alert", textos.EntregaFRutaCulpable.T(ctx))
 										}
-										<span class="mut">{ vbase.Plural(len(a.Tests), "prueba rota", "pruebas rotas") }</span>
+										<span class="mut">{ textos.EntregaFRutaRotas.T(ctx, len(a.Tests)) }</span>
 									</p>
 								</li>
 							}
@@ -72,7 +73,7 @@ templ PathFailuresView(vm PathFailuresVM) {
 					}
 				}
 			}
-			for _, l := range historiaprueba.LimitesDeRuta() {
+			for _, l := range historiaprueba.LimitesDeRutaIn(ctx) {
 				<p class="mut panel-nota">{ l }</p>
 			}
 		</div>

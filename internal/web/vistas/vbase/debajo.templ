@@ -5,6 +5,7 @@ import (
 
 	"jighub/internal/debajo"
 	"jighub/internal/mensaje"
+	"jighub/internal/textos"
 	"jighub/internal/web/ui"
 )
 
@@ -13,36 +14,36 @@ templ UnderPageView(vm UnderVM) {
 		<div class="pagina">
 			<header class="pagina-cab">
 				<div>
-					<h1>Qué cambió debajo</h1>
+					<h1>{ textos.ProyectoAjustesDebTitulo.T(ctx) }</h1>
 					if vm.Prop > 0 {
-						<p>Lo que entró en principal en los archivos de <a href={ templ.SafeURL(vm.PropHref) }>{ PropN(vm.Prop) } { vm.PropTitle }</a> desde que se hizo su versión actual.</p>
+						<p>{ textos.ProyectoAjustesDebDeLaPropuesta.T(ctx) } <a href={ templ.SafeURL(vm.PropHref) }>{ PropN(vm.Prop) } { vm.PropTitle }</a> { textos.ProyectoAjustesDebDesdeVersion.T(ctx) }</p>
 					} else {
-						<p>Lo que entró en principal desde un <span class="mono">{ "@N" }</span> en las rutas que te importan, con quién y por qué.</p>
+						<p>{ textos.ProyectoAjustesDebDesdeUn.T(ctx) } <span class="mono">{ "@N" }</span> { textos.ProyectoAjustesDebEnRutas.T(ctx) }</p>
 					}
 				</div>
 				<div class="pagina-acciones">
-					@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Historia", Href: vm.L.Base + "/historia", Icon: "file"})
+					@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: textos.ProyectoAjustesHistoria.T(ctx), Href: vm.L.Base + "/historia", Icon: "file"})
 				</div>
 			</header>
 			if vm.Prop == 0 {
 				<form method="get" action={ templ.SafeURL(vm.L.Base + "/debajo") } class="caja">
 					<div class="caja-cuerpo">
 						<p>
-							<label for="debajo-desde">Desde el cambio</label>
+							<label for="debajo-desde">{ textos.ProyectoAjustesDebDesdeCambio.T(ctx) }</label>
 							<input id="debajo-desde" class="entrada mono" type="text" name="desde" value={ vm.Since } placeholder="@42" required autocomplete="off"/>
 						</p>
 						<p>
-							<label for="debajo-rutas">Rutas, una por línea (vacío: todo)</label>
+							<label for="debajo-rutas">{ textos.ProyectoAjustesDebRutas.T(ctx) }</label>
 							<textarea id="debajo-rutas" class="entrada mono" name="ruta" rows="3" spellcheck="false" placeholder="src/&#10;go.mod&#10;src/a.go:10-40">{ vm.Paths }</textarea>
 						</p>
-						<button class="btn btn-secundario" type="submit">Mirar</button>
+						<button class="btn btn-secundario" type="submit">{ textos.ProyectoAjustesDebMirar.T(ctx) }</button>
 					</div>
 				</form>
 			}
 			if vm.Why != "" {
 				<p class="mut">{ vm.Why }</p>
 			} else if vm.Pending {
-				<p class="mut">El índice de rutas todavía se está armando. Recarga en unos segundos.</p>
+				<p class="mut">{ textos.ProyectoAjustesDebIndice.T(ctx) }</p>
 			} else if vm.Under != nil {
 				@underResult(vm, *vm.Under)
 			}
@@ -51,9 +52,9 @@ templ UnderPageView(vm UnderVM) {
 }
 
 templ underResult(vm UnderVM, x debajo.Under) {
-	<p role="status"><strong>{ underVerdictText(x) }</strong></p>
+	<p role="status"><strong>{ underVerdictText(ctx, x) }</strong></p>
 	if len(x.Changes) > 0 {
-		<section aria-label="Cambios que entraron debajo">
+		<section aria-label={ textos.ProyectoAjustesDebLista.T(ctx) }>
 			<ol class="prop-lista">
 				for _, c := range x.Changes {
 					<li class="prop-fila">
@@ -67,14 +68,14 @@ templ underResult(vm UnderVM, x debajo.Under) {
 							</p>
 							<p class="prop-meta">
 								<span>{ c.Agent }</span>
-								if a := c.Aparte(); a != "" {
+								if a := textos.ProyectoBaseAAparte(ctx, c.MergedBy, c.CoAuthors); a != "" {
 									<span>{ a }</span>
 								}
 								if c.Human != nil && *c.Human != "" && *c.Human != c.Agent {
-									<span>de { mensaje.SinCorreos(*c.Human) }</span>
+									<span>{ textos.ProyectoAjustesDebDe.T(ctx, mensaje.SinCorreos(*c.Human)) }</span>
 								}
 								if c.Reverts != nil {
-									<span>revierte { At(*c.Reverts) }</span>
+									<span>{ textos.ProyectoAjustesDebRevierte.T(ctx, At(*c.Reverts)) }</span>
 								}
 								if c.CreatedAt != nil {
 									@ui.TimeEl(*c.CreatedAt)
@@ -85,7 +86,7 @@ templ underResult(vm UnderVM, x debajo.Under) {
 									<li>
 										<a class="mono" href={ templ.SafeURL(vm.L.History(f.Path)) }>{ f.Path }</a>
 										if f.Lines != "" {
-											<span class="pill">{ underLinesText(f.Lines) }</span>
+											<span class="pill">{ underLinesText(ctx, f.Lines) }</span>
 										}
 										if len(f.Symbols) > 0 {
 											<span class="mut">{ strings.Join(f.Symbols, ", ") }</span>
@@ -94,7 +95,7 @@ templ underResult(vm UnderVM, x debajo.Under) {
 								}
 							</ul>
 							if c.MoreFiles > 0 {
-								<p class="mut">y { Plural(c.MoreFiles, "archivo más", "archivos más") }</p>
+								<p class="mut">{ textos.ProyectoAjustesDebMasArchivos.T(ctx, c.MoreFiles) }</p>
 							}
 						</div>
 					</li>
@@ -103,10 +104,10 @@ templ underResult(vm UnderVM, x debajo.Under) {
 		</section>
 	}
 	if x.More {
-		<p class="mut">Hay más cambios de los que caben. <a href={ templ.SafeURL(UnderHref(vm.L.Base, x.Next, strings.Split(vm.Paths, "\n")...)) }>Seguir desde { At(x.Next) }</a></p>
+		<p class="mut">{ textos.ProyectoAjustesDebHayMas.T(ctx) } <a href={ templ.SafeURL(UnderHref(vm.L.Base, x.Next, strings.Split(vm.Paths, "\n")...)) }>{ textos.ProyectoAjustesDebSeguirDesde.T(ctx, At(x.Next)) }</a></p>
 	}
 	if len(x.Unlisted) > 0 {
-		<p class="mut">Algún cambio tocó demasiados archivos para saber si alguno era de estos.</p>
+		<p class="mut">{ textos.ProyectoAjustesDebDemasiados.T(ctx) }</p>
 	}
 }
 
@@ -123,11 +124,11 @@ templ UnderSignalSlot(base string, n int, short bool) {
 
 templ UnderSignalView(href string, sig debajo.Signal, short bool) {
 	if short {
-		<a class="pill" href={ templ.SafeURL(href) } title={ strings.Join(sig.Files, ", ") }>Cambios debajo en las mismas líneas</a>
+		<a class="pill" href={ templ.SafeURL(href) } title={ strings.Join(sig.Files, ", ") }>{ textos.ProyectoAjustesDebCorto.T(ctx) }</a>
 	} else {
 		<p class={ "prop-debajo", templ.KV("mut", sig.Lines == 0) }>
 			@ui.Icon("git-compare")
-			<a href={ templ.SafeURL(href) } title={ strings.Join(sig.Files, ", ") }>{ underSignalText(sig) }</a>
+			<a href={ templ.SafeURL(href) } title={ strings.Join(sig.Files, ", ") }>{ underSignalText(ctx, sig) }</a>
 		</p>
 	}
 }

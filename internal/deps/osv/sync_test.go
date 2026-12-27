@@ -14,9 +14,11 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"jighub/internal/dbtest"
 	"jighub/internal/store"
+	"jighub/internal/tope"
 )
 
 func zipOf(t *testing.T, files map[string]string) []byte {
@@ -190,28 +192,37 @@ func TestZipHostil(t *testing.T) {
 	}
 	many := zipOf(t, files)
 	s := NewSyncer(nil, Config{})
+	walk := func(data []byte) (n int, err error) {
+		err = s.parts(bytes.NewReader(data), int64(len(data)), func(files []*zip.File) error { n += len(files); return nil })
+		return n, err
+	}
 
 	s.lim.entries = 10
-	if _, err := s.openZip(bytes.NewReader(many), int64(len(many))); err == nil {
+	if _, err := walk(many); err == nil {
 		t.Error("demasiadas entradas")
 	}
 	s.lim.entries, s.lim.dirBytes = 100, 500
-	if _, err := s.openZip(bytes.NewReader(many), int64(len(many))); err == nil {
+	if _, err := walk(many); err == nil {
 		t.Error("directorio demasiado grande")
 	}
 	s.lim.dirBytes = 1 << 20
-	zr, err := s.openZip(bytes.NewReader(many), int64(len(many)))
-	if err != nil || len(zr.File) != 20 {
-		t.Fatalf("dentro de los topes: %v", err)
+	if n, err := walk(many); err != nil || n != 20 {
+		t.Fatalf("dentro de los topes: %d, %v", n, err)
+	}
+	if _, err := walk(many[:len(many)/2]); err == nil {
+		t.Error("cortado a medias")
+	}
+	// Un directorio que trae menos entradas de las que dice su final no vale.
+	short := bytes.Clone(many)
+	short[len(short)-dirEnd+10]++
+	if _, err := walk(short); err == nil {
+		t.Error("el final dice más entradas de las que hay")
 	}
 
 	bomb := zipOf(t, map[string]string{"a.json": strings.Repeat(" ", 1<<20)})
-	zr, err = s.openZip(bytes.NewReader(bomb), int64(len(bomb)))
-	if err != nil {
-		t.Fatal(err)
-	}
 	var buf bytes.Buffer
-	if err := readEntry(zr.File[0], &buf, 1024); err == nil || buf.Len() > 1025 {
+	err := s.parts(bytes.NewReader(bomb), int64(len(bomb)), func(files []*zip.File) error { return readEntry(files[0], &buf, 1024) })
+	if err == nil || buf.Len() > 1025 {
 		t.Errorf("entrada sin tope: %v, %d bytes", err, buf.Len())
 	}
 }
@@ -233,16 +244,6 @@ func TestSinDiscoLibreNoSeEscribeLaDescarga(t *testing.T) {
 		t.Fatal(err)
 	}
 	_ = f.Close()
-}
-
-func TestCuentaFirmasPartidasEntreLecturas(t *testing.T) {
-	data := make([]byte, 200<<10)
-	for _, at := range []int{0, 64<<10 - 2, 128<<10 - 3, len(data) - 4} {
-		copy(data[at:], "PK\x01\x02")
-	}
-	if n, err := countEntries(bytes.NewReader(data), int64(len(data)), 100); err != nil || n != 4 {
-		t.Fatalf("%d, %v", n, err)
-	}
 }
 
 // Una descarga igual a la anterior no escribe filas; con cambios, solo las que cambian.
@@ -297,5 +298,62 @@ func TestSoloEscribeLoQueCambia(t *testing.T) {
 	}
 	if v := got[Ref{"dos", "2.5.0"}]; len(v) != 1 || v[0].FixedIn != "3.0.0" {
 		t.Errorf("la fila cambiada no quedó al día: %v", v)
+	}
+}
+
+// Con el presupuesto mínimo de memoria la descarga entra, y lo que sobra se quita aunque lo guardado ocupe varias páginas.
+func TestConPocaMemoriaEntraYQuitaLoQueSobraPorPaginas(t *testing.T) {
+	ctx := context.Background()
+	pool := dbtest.Pool(t)
+	total := tope.Heavy.Total()
+	tope.Heavy.SetTotal(tope.MinTotal)
+	t.Cleanup(func() { tope.Heavy.SetTotal(total) })
+	files := map[string]string{}
+	for i := range 7 {
+		files[fmt.Sprintf("%d.json", i)] = record(fmt.Sprintf("GHSA-%d", i), fmt.Sprintf("paquete%d", i), "1.0.0")
+	}
+	fake := newFakeOSV(t, zipOf(t, files))
+	s := NewSyncer(pool, Config{URL: fake.URL, Dir: t.TempDir()})
+	s.lim.stalePage = 2
+	if err := s.Sync(ctx, NPM); err != nil {
+		t.Fatal(err)
+	}
+	for _, gone := range []string{"0.json", "3.json", "4.json", "6.json"} {
+		delete(files, gone)
+	}
+	fake.set(zipOf(t, files))
+	if err := s.Sync(ctx, NPM); err != nil {
+		t.Fatal(err)
+	}
+	var left string
+	if err := pool.QueryRow(ctx, `SELECT string_agg(name, ' ' ORDER BY name) FROM osv_affected`).Scan(&left); err != nil || left != "paquete1 paquete2 paquete5" {
+		t.Errorf("quedan %q %v", left, err)
+	}
+}
+
+// Lo que falla queda apuntado para la administración hasta que sale bien o ya no lo usa nadie.
+func TestElFalloQuedaApuntadoHastaQueSale(t *testing.T) {
+	ctx := context.Background()
+	pool := dbtest.Pool(t)
+	fake := newFakeOSV(t, []byte("esto no es un zip"))
+	s := NewSyncer(pool, Config{URL: fake.URL, Dir: t.TempDir()})
+	db := New(store.New(pool))
+
+	if _, err := s.SyncStale(ctx, time.Hour, []string{NPM, Go}); err == nil {
+		t.Fatal("debía fallar")
+	}
+	broken, err := db.Failures(ctx)
+	if err != nil || len(broken) != 2 || broken[0].Ecosystem != Go || broken[1].Ecosystem != NPM ||
+		!strings.Contains(broken[1].Error, "no es un zip") || broken[1].At.IsZero() {
+		t.Fatalf("apuntado: %+v %v", broken, err)
+	}
+
+	fake.set(zipOf(t, map[string]string{"a.json": record("GHSA-a", "uno", "1.2.0")}))
+	if _, err := s.SyncStale(ctx, time.Hour, []string{NPM}); err != nil {
+		t.Fatal(err)
+	}
+	// npm salió; Go ya no lo pide nadie.
+	if broken, err = db.Failures(ctx); err != nil || len(broken) != 0 {
+		t.Errorf("quedó apuntado: %+v %v", broken, err)
 	}
 }

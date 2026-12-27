@@ -1,6 +1,7 @@
 // Imágenes en los cuadros de un issue: pegar, soltar o elegir. La página dice adónde se suben con [data-imagenes] (solo si
 // la instalación lo permite); sin JavaScript no sale ningún botón. Cada imagen se escribe en el texto como markdown, donde
 // está el cursor.
+import { tx } from './idioma.js'
 const TIPOS = ['image/png', 'image/jpeg', 'image/webp', 'image/gif']
 const TOPE = 4 * 1024 * 1024
 const POR_TEXTO = 10
@@ -19,7 +20,7 @@ function controles(t) {
   const boton = document.createElement('button')
   boton.type = 'button'
   boton.className = 'btn btn-fantasma btn-pequeno'
-  boton.textContent = 'Adjuntar imagen'
+  boton.textContent = tx('Attach image', 'Adjuntar imagen')
   const campo = document.createElement('input')
   campo.type = 'file'
   campo.accept = TIPOS.join(',')
@@ -67,44 +68,48 @@ async function sube(t, archivos) {
   const fallos = []
   let puestas = 0
   const falla = (f, por) => {
-    fallos.push(`«${f.name}»: ${por}`)
+    fallos.push(tx(`“${f.name}”: ${por}`, `«${f.name}»: ${por}`))
     dice(t, fallos.join(' '))
   }
   for (const f of archivos) {
     if (!TIPOS.includes(f.type)) {
-      falla(f, 'solo se admiten imágenes JPG, PNG, WebP o GIF. Guárdala en uno de esos formatos.')
+      falla(f, tx('only JPG, PNG, WebP or GIF images work. Save it in one of those formats.', 'solo se admiten imágenes JPG, PNG, WebP o GIF. Guárdala en uno de esos formatos.'))
       continue
     }
     if (f.size > TOPE) {
-      falla(f, 'pesa más de 4 MB. Redúcela y vuelve a subirla.')
+      falla(f, tx('it’s over 4 MB. Make it smaller and upload it again.', 'pesa más de 4 MB. Redúcela y vuelve a subirla.'))
       continue
     }
     if ((t.value.match(/-\/imagen\//g) || []).length >= POR_TEXTO) {
-      falla(f, `no se añadió: van como mucho ${POR_TEXTO} imágenes por texto.`)
+      falla(f, tx(`not added: a text can have at most ${POR_TEXTO} images.`, `no se añadió: van como mucho ${POR_TEXTO} imágenes por texto.`))
       break
     }
-    const marca = `![Subiendo imagen ${++serie}…]()`
+    const marca = `![${tx('Uploading image', 'Subiendo imagen')} ${++serie}…]()`
     escribe(t, marca)
     const form = t.form
     if (form) form.dataset.subiendo = Number(form.dataset.subiendo || 0) + 1
-    dice(t, 'Subiendo la imagen…')
+    dice(t, tx('Uploading the image…', 'Subiendo la imagen…'))
     try {
       const cuerpo = new FormData()
       cuerpo.append('imagen', f)
       const r = await fetch(url, { method: 'POST', body: cuerpo, headers: { Accept: 'application/json' }, credentials: 'same-origin' })
       const datos = await r.json().catch(() => ({}))
-      if (!r.ok || !datos.markdown) throw new Error(datos.error || 'No se pudo subir la imagen. Recarga la página y prueba otra vez.')
+      if (!r.ok || !datos.markdown) throw new Error(datos.error || tx('The image couldn’t be uploaded. Reload the page and try again.', 'No se pudo subir la imagen. Recarga la página y prueba otra vez.'))
       cambia(t, marca, datos.markdown)
       puestas++
       dice(t, fallos.join(' '))
     } catch (e) {
       cambia(t, marca, '')
-      falla(f, e instanceof TypeError ? 'no se pudo subir: revisa la conexión y vuelve a adjuntarla.' : e.message)
+      falla(f, e instanceof TypeError ? tx('it couldn’t be uploaded: check your connection and attach it again.', 'no se pudo subir: revisa la conexión y vuelve a adjuntarla.') : e.message)
     } finally {
       if (form) form.dataset.subiendo = Number(form.dataset.subiendo) - 1
     }
   }
-  if (puestas) dice(t, [...fallos, `${puestas === 1 ? 'Imagen añadida. La' : 'Imágenes añadidas. Las'} verán los demás cuando guardes el texto.`].join(' '))
+  const listas =
+    puestas === 1
+      ? tx('Image added. Others will see it when you save the text.', 'Imagen añadida. La verán los demás cuando guardes el texto.')
+      : tx('Images added. Others will see them when you save the text.', 'Imágenes añadidas. Las verán los demás cuando guardes el texto.')
+  if (puestas) dice(t, [...fallos, listas].join(' '))
 }
 
 document.addEventListener('paste', (e) => {
@@ -137,7 +142,7 @@ document.addEventListener(
     e.preventDefault()
     e.stopPropagation()
     const t = f.querySelector(CUADRO)
-    if (t) dice(t, 'Espera a que termine de subir la imagen.')
+    if (t) dice(t, tx('Wait for the image to finish uploading.', 'Espera a que termine de subir la imagen.'))
   },
   true,
 )

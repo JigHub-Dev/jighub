@@ -22,9 +22,11 @@ import (
 	"jighub/internal/authz"
 	"jighub/internal/campoerr"
 	"jighub/internal/conv"
+	"jighub/internal/idioma"
 	"jighub/internal/issues"
 	"jighub/internal/labels"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // Topes de los ajustes.
@@ -55,7 +57,7 @@ func DefaultNoteSections() []NoteSection {
 	return []NoteSection{
 		{Title: "Novedades", Labels: []string{"mejora"}},
 		{Title: "Errores corregidos", Labels: []string{"bug"}},
-		{Title: "Documentación", Labels: []string{"documentación"}},
+		{Title: "Documentación", Labels: []string{"documentación"}}, // idioma: no (contenido de las notas o detalle del error para la API)
 	}
 }
 
@@ -105,9 +107,9 @@ func (s *Service) SaveNoteRules(ctx context.Context, p store.Project, by authz.A
 func CleanNoteRules(in NoteRules) (NoteRules, error) {
 	out := NoteRules{Sections: []NoteSection{}, Exclude: []string{}}
 	if len(in.Sections) > MaxNoteSections {
-		return out, bad(campoerr.Dato{Field: "sections", Max: MaxNoteSections}, "Las notas admiten hasta %d secciones.", MaxNoteSections)
+		return out, badEntregaA(campoerr.Dato{Field: "sections", Max: MaxNoteSections}, func(ctx context.Context) string { return textos.EntregaAMaxSecciones.T(ctx, MaxNoteSections) })
 	}
-	names := func(in []string, limit int, where string) ([]string, error) {
+	names := func(in []string, limit int, where idioma.Texto) ([]string, error) {
 		list := []string{}
 		seen := map[string]bool{}
 		for _, n := range in {
@@ -116,13 +118,13 @@ func CleanNoteRules(in NoteRules) (NoteRules, error) {
 				continue
 			}
 			if !labels.ValidName(n) {
-				return nil, bad(campoerr.Dato{Field: "labels", Expected: "nombres de etiqueta sin comillas ni comas", Max: 50}, "«%s» no es un nombre de etiqueta: hasta 50 caracteres, sin comillas ni comas.", clipRunes(n, 60))
+				return nil, badEntregaA(campoerr.Dato{Field: "labels", Expected: "nombres de etiqueta sin comillas ni comas", Max: 50}, func(ctx context.Context) string { return textos.EntregaANombreEtiqueta.T(ctx, clipRunes(n, 60)) }) // idioma: no (contenido de las notas o detalle del error para la API)
 			}
 			seen[strings.ToLower(n)] = true
 			list = append(list, n)
 		}
 		if len(list) > limit {
-			return nil, bad(campoerr.Dato{Field: "labels", Max: limit}, "%s admite hasta %d etiquetas.", where, limit)
+			return nil, badEntregaA(campoerr.Dato{Field: "labels", Max: limit}, func(ctx context.Context) string { return textos.EntregaAMaxEtiquetas.T(ctx, where.T(ctx), limit) })
 		}
 		return list, nil
 	}
@@ -130,7 +132,7 @@ func CleanNoteRules(in NoteRules) (NoteRules, error) {
 	for _, sec := range in.Sections {
 		title, _ := issues.VisibleLine(sec.Title)
 		title = strings.TrimSpace(title)
-		list, err := names(sec.Labels, MaxSectionLabels, "Cada sección")
+		list, err := names(sec.Labels, MaxSectionLabels, textos.EntregaACadaSeccion)
 		if err != nil {
 			return out, err
 		}
@@ -141,20 +143,25 @@ func CleanNoteRules(in NoteRules) (NoteRules, error) {
 		case title == "" && len(list) == 0:
 			continue
 		case utf8.RuneCountInString(title) > MaxSectionTitle:
-			return out, bad(campoerr.Dato{Field: "sections[].title", Max: MaxSectionTitle}, "El título de una sección admite hasta %d caracteres.", MaxSectionTitle)
+			return out, badEntregaA(campoerr.Dato{Field: "sections[].title", Max: MaxSectionTitle}, func(ctx context.Context) string { return textos.EntregaATituloSeccion.T(ctx, MaxSectionTitle) })
 		case len(list) == 0:
-			return out, bad(campoerr.Dato{Field: "sections[].labels", Min: 1}, "La sección «%s» no tiene ninguna etiqueta.", title)
+			return out, badEntregaA(campoerr.Dato{Field: "sections[].labels", Min: 1}, func(ctx context.Context) string { return textos.EntregaASeccionSinLabel.T(ctx, title) })
 		case strings.EqualFold(title, noteOther):
-			return out, bad(campoerr.Dato{Field: "sections[].title", Expected: "otro título"}, "«%s» ya es la sección de lo que no encaja en las demás: usa otro título.", noteOther)
+			return out, badEntregaA(campoerr.Dato{Field: "sections[].title", Expected: "otro título"}, func(ctx context.Context) string { return textos.EntregaATituloReservado.T(ctx, noteOther) }) // idioma: no (contenido de las notas o detalle del error para la API)
 		case titles[strings.ToLower(title)]:
-			return out, bad(campoerr.Dato{Field: "sections[].title", Expected: "un título sin repetir"}, "La sección «%s» está repetida.", title)
+			return out, badEntregaA(campoerr.Dato{Field: "sections[].title", Expected: "un título sin repetir"}, func(ctx context.Context) string { return textos.EntregaASeccionRepetida.T(ctx, title) }) // idioma: no (contenido de las notas o detalle del error para la API)
 		}
 		titles[strings.ToLower(title)] = true
 		out.Sections = append(out.Sections, NoteSection{Title: title, Labels: list})
 	}
 	var err error
-	out.Exclude, err = names(in.Exclude, MaxExcludedLabels, "La lista de exclusión")
+	out.Exclude, err = names(in.Exclude, MaxExcludedLabels, textos.EntregaAListaExclusion)
 	return out, err
+}
+
+// badEntregaA es bad con la frase en los dos idiomas.
+func badEntregaA(d campoerr.Dato, f textos.EntregaAFrase) error {
+	return textos.EntregaAConFrase(bad(d, "%s", f.ES()), f)
 }
 
 func clipRunes(s string, n int) string {

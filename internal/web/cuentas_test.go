@@ -107,8 +107,8 @@ func TestPantallasDeCuentas(t *testing.T) {
 		"/orgs/equipo/equipos":       {"Crear un equipo"},
 		"/orgs/equipo/agentes":       {"Agentes de Equipo"},
 		"/orgs/equipo/auditoria":     {"solo escritura"},
-		"/equipo/jig/ajustes":        {"Ajustes de jig", "Visibilidad"},
-		"/equipo/jig/ajustes/acceso": {"Con acceso directo", "Dar acceso a una cuenta"},
+		"/equipo/jig/ajustes":        {"Ajustes de jig"},
+		"/equipo/jig/ajustes/acceso": {"Visibilidad", "Con acceso directo", "Dar acceso a una cuenta"},
 	}
 	for path, want := range pages {
 		w := e.get(t, path)
@@ -217,7 +217,7 @@ func TestOrganizacionDesdeLaWeb(t *testing.T) {
 	expect(t, e.get(t, "/orgs/equipo/miembros"), 200, "Beto", "Contribuidor")
 	admin := e.cookie
 	e.cookie = e.loginAs(t, "beto")
-	expect(t, e.get(t, "/para-mirar"), 200, "Te añadieron a la organización @equipo", "te dio el rol de Contribuidor")
+	expect(t, e.get(t, "/avisos"), 200, "Te añadieron a la organización @equipo", "te dio el rol de Contribuidor")
 	if b := expect(t, e.get(t, "/orgs/equipo/equipos"), 200, "Los crea quien mantiene la organización"); strings.Contains(b, "Crea uno para dar acceso") {
 		t.Error("quien no puede crear equipos no lee «Crea uno»")
 	}

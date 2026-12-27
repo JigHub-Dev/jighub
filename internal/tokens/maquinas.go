@@ -77,7 +77,7 @@ func (e *Exchanger) MachineAccess(ctx context.Context, access, proof, method, ht
 	var sent dpopClaims
 	sum := sha256.Sum256([]byte(access))
 	if json.Unmarshal(p.payload, &sent) != nil || sent.Ath != b64.EncodeToString(sum[:]) {
-		return none, fmt.Errorf("%w: la prueba no es de este token (ath)", ErrInvalidToken)
+		return none, fmt.Errorf("%w: la prueba no es de este token (ath)", ErrInvalidToken) // idioma: no: lo leen la API o los registros
 	}
 	keys := e.keys.JWKS(ctx)
 	for _, aud := range e.Audiences {
@@ -96,7 +96,7 @@ func RunnerSubject(id uuid.UUID) string { return "runner:" + id.String() }
 // solo es `run`.
 func (e *Exchanger) RunnerToken(ctx context.Context, runner store.Runner, clientID, audience string, scopes []string) (string, Claims, error) {
 	sub := RunnerSubject(runner.ID)
-	all := rls.Maintenance(ctx, "firmar hacia jigd: de quién es el runner")
+	all := rls.Maintenance(ctx, "firmar hacia jigd: de quién es el runner") // idioma: no: motivo para los registros
 	owner, err := e.q.GetUser(all, runner.OwnerUserID)
 	if err != nil {
 		return "", Claims{}, err
@@ -127,9 +127,9 @@ const probeTTL = 30 * time.Second
 // ningún proyecto. Con el runner ya revocado en jighub, o sin quien responda por él, no se firma.
 func (e *Exchanger) ProbeRunnerToken(ctx context.Context, runner store.Runner, jkt string) (string, error) {
 	if len(e.Audiences) == 0 {
-		return "", errors.New("no hay ningún jigd para el que firmar")
+		return "", errors.New("no hay ningún jigd para el que firmar") // idioma: no: lo leen la API o los registros
 	}
-	ctx = authz.AsSystem(rls.Maintenance(ctx, "preguntar a jigd por un runner"))
+	ctx = authz.AsSystem(rls.Maintenance(ctx, "preguntar a jigd por un runner")) // idioma: no: motivo para los registros
 	owner, err := e.q.GetUser(ctx, runner.OwnerUserID)
 	if err != nil {
 		return "", err

@@ -46,7 +46,7 @@ func Cargar(ctx context.Context, q store.Querier, project uuid.UUID, desde time.
 	c := Cifras{Desde: desde, Miembro: miembro}
 	filas, err := q.StatsVentana(ctx, store.StatsVentanaParams{ProjectID: project, Tope: TopeCambios})
 	if err != nil {
-		return c, fmt.Errorf("estadísticas: tronco: %w", err)
+		return c, fmt.Errorf("estadísticas: tronco: %w", err) // idioma: no
 	}
 	entradas := make([]entrada, len(filas))
 	recientes := 0
@@ -63,7 +63,7 @@ func Cargar(ctx context.Context, q store.Querier, project uuid.UUID, desde time.
 		if miembro {
 			cuentas, err := q.StatsCuentas(ctx, store.StatsCuentasParams{ProjectID: project, Txs: txs})
 			if err != nil {
-				return c, fmt.Errorf("estadísticas: autores: %w", err)
+				return c, fmt.Errorf("estadísticas: autores: %w", err) // idioma: no
 			}
 			for _, a := range cuentas {
 				firmar(cambios, a.Tx, a.Cuenta)
@@ -71,7 +71,7 @@ func Cargar(ctx context.Context, q store.Querier, project uuid.UUID, desde time.
 		}
 		rutas, err := q.StatsRutas(ctx, store.StatsRutasParams{ProjectID: project, DesdeTx: slices.Min(txs), Tope: TopeRutas})
 		if err != nil {
-			return c, fmt.Errorf("estadísticas: rutas: %w", err)
+			return c, fmt.Errorf("estadísticas: rutas: %w", err) // idioma: no
 		}
 		leidas := 0
 		por := map[int64][]string{}
@@ -88,7 +88,7 @@ func Cargar(ctx context.Context, q store.Querier, project uuid.UUID, desde time.
 	// Las corridas: las que pudieron probar algo del rango.
 	rows, err := q.StatsCorridasVerdes(ctx, store.StatsCorridasVerdesParams{ProjectID: project, DesdeMs: desde.UnixMilli(), Tope: TopeCorridas})
 	if err != nil {
-		return c, fmt.Errorf("estadísticas: corridas: %w", err)
+		return c, fmt.Errorf("estadísticas: corridas: %w", err) // idioma: no
 	}
 	verdes := make([]Verificada, len(rows))
 	for i, r := range rows {
@@ -101,14 +101,14 @@ func Cargar(ctx context.Context, q store.Querier, project uuid.UUID, desde time.
 	} else if ms, err := q.StatsPrimeraCorrida(ctx, project); err == nil {
 		medirDesde = time.UnixMilli(ms)
 	} else if !errors.Is(err, pgx.ErrNoRows) {
-		return c, fmt.Errorf("estadísticas: primera corrida: %w", err)
+		return c, fmt.Errorf("estadísticas: primera corrida: %w", err) // idioma: no
 	}
 
 	var choques []Choque
 	if miembro {
 		rs, err := q.StatsChoques(ctx, store.StatsChoquesParams{ProjectID: project, DesdeMs: desde.UnixMilli(), Tope: TopeChoques})
 		if err != nil {
-			return c, fmt.Errorf("estadísticas: choques: %w", err)
+			return c, fmt.Errorf("estadísticas: choques: %w", err) // idioma: no
 		}
 		c.ChoquesCortado = len(rs) == TopeChoques
 		for _, r := range rs {

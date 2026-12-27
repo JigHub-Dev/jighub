@@ -30,10 +30,12 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"jighub/internal/idioma"
 	"jighub/internal/nombres"
 	"jighub/internal/quota"
 	"jighub/internal/rls"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // TTL es cuánto vale una reserva: bastante más que el plazo más largo de una escritura en jig (una copia, 5 minutos).
@@ -43,7 +45,7 @@ const TTL = 30 * time.Minute
 const cleanupTimeout = 10 * time.Second
 
 // ErrTaken: el nombre ya lo usa (o lo está creando) otro proyecto de la organización o de jig.
-var ErrTaken = errors.New("ese nombre ya está en uso")
+var ErrTaken = idioma.NuevoError(textos.ProyectoBaseBNombreEnUso)
 
 // Un token hacia jigd nombra el proyecto y vive hasta 5 minutos (tokens.AccessTTL); jigd no mira la reclamación `project_id`
 // (docs/PETICIONES-A-JIG.md, RA1). Creado otro con el nombre de uno recién borrado, el token del borrado valdría en el nuevo:
@@ -57,7 +59,7 @@ const (
 )
 
 // ErrCooling: el nombre de jig es el de un proyecto borrado hace menos de NameCooldown.
-var ErrCooling = errors.New("Ese nombre se borró hace unos minutos y todavía no se puede volver a usar, para que ningún permiso dado al proyecto borrado valga en el nuevo. Espera seis minutos o elige otro. No se creó nada.")
+var ErrCooling = idioma.NuevoError(textos.ProyectoBaseBEnfriando)
 
 // El tope por acción y fecha usa el índice de la auditoría, que es solo de altas y sirve igual para todas las réplicas.
 const justDeleted = `SELECT EXISTS (SELECT 1 FROM audit_events
@@ -119,7 +121,7 @@ func TakeFree(ctx context.Context, pool *pgxpool.Pool, q *quota.Service, r Reque
 }
 
 func pick(ctx context.Context, pool *pgxpool.Pool, r Request, inJig []string) (string, error) {
-	all := rls.Maintenance(ctx, "reservas: si ese nombre de jig lo usa otro, en cualquier organización")
+	all := rls.Maintenance(ctx, "reservas: si ese nombre de jig lo usa otro, en cualquier organización") // idioma: no: motivo interno de RLS
 	held := func(name string) (yes bool, err error) {
 		if err = pool.QueryRow(all, nameHeld, name).Scan(&yes); err != nil || yes {
 			return yes, err
@@ -159,7 +161,7 @@ func pick(ctx context.Context, pool *pgxpool.Pool, r Request, inJig []string) (s
 func Take(ctx context.Context, pool *pgxpool.Pool, q *quota.Service, r Request) (Reservation, error) {
 	out := Reservation{Org: r.Org, JigdProject: r.JigdProject}
 	// Antes de abrir la transacción: no pide una segunda conexión del pool con la primera ocupada.
-	used, err := store.New(pool).JigdNameRegistered(rls.Maintenance(ctx, "reservas: el nombre de jig que registró cualquier organización"), r.JigdProject)
+	used, err := store.New(pool).JigdNameRegistered(rls.Maintenance(ctx, "reservas: el nombre de jig que registró cualquier organización"), r.JigdProject) // idioma: no: motivo interno de RLS
 	if err != nil {
 		return out, err
 	}
@@ -168,7 +170,7 @@ func Take(ctx context.Context, pool *pgxpool.Pool, q *quota.Service, r Request) 
 	}
 	// En cualquier organización: el nombre en jig es de toda la instalación, y la borrada puede haber dejado el suyo libre.
 	var cooling bool
-	if err := pool.QueryRow(rls.Maintenance(ctx, "reservas: si ese nombre de jig se borró hace un momento, en cualquier organización"),
+	if err := pool.QueryRow(rls.Maintenance(ctx, "reservas: si ese nombre de jig se borró hace un momento, en cualquier organización"), // idioma: no: motivo interno de RLS
 		justDeleted, int32(NameCooldown/time.Second), CoolingDetail, r.JigdProject).Scan(&cooling); err != nil {
 		return out, err
 	}
@@ -227,7 +229,7 @@ func Take(ctx context.Context, pool *pgxpool.Pool, q *quota.Service, r Request) 
 		return out, err
 	}
 	// Otra organización pudo registrar ese nombre de jig entre la comprobación y la reserva.
-	used, err = store.New(pool).JigdNameRegistered(rls.Maintenance(ctx, "reservas: el nombre de jig que registró cualquier organización"), r.JigdProject)
+	used, err = store.New(pool).JigdNameRegistered(rls.Maintenance(ctx, "reservas: el nombre de jig que registró cualquier organización"), r.JigdProject) // idioma: no: motivo interno de RLS
 	if err == nil && used {
 		err = ErrTaken
 	}

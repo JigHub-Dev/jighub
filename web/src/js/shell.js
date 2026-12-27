@@ -1,6 +1,7 @@
 // Comportamiento del shell: tema, cabecera, atajos, avisos, foco tras navegar y carga de islas bajo demanda.
 // Todo se engancha al documento (delegación), así sobrevive a los intercambios de htmx.
 import { muestraSecreto } from './secreto.js'
+import { tx } from './idioma.js'
 import { anclaDeHash } from './ancla.js'
 import { enfocaError, errorTrasEnvio } from './navegacion.js'
 
@@ -128,7 +129,7 @@ jighub.toast = (msg, tipo = 'info', enlace = null) => {
     const b = document.createElement('button')
     b.type = 'button'
     b.className = 'btn'
-    b.textContent = 'Cerrar'
+    b.textContent = tx('Close', 'Cerrar')
     b.addEventListener('click', () => t.remove())
     t.append(b)
     return
@@ -158,9 +159,9 @@ document.addEventListener('htmx:afterSettle', (e) => {
 const copia = async (texto, aviso) => {
   try {
     await navigator.clipboard.writeText(texto)
-    jighub.toast(aviso || 'Enlace copiado', 'ok')
+    jighub.toast(aviso || tx('Link copied', 'Enlace copiado'), 'ok')
   } catch {
-    jighub.toast('No se pudo copiar: hazlo a mano.', 'peligro')
+    jighub.toast(tx('Could not copy: do it by hand.', 'No se pudo copiar: hazlo a mano.'), 'peligro')
   }
 }
 // El contenido de un archivo se pide al pulsar. A ClipboardItem se le da la promesa porque Safari solo deja escribir si la
@@ -176,7 +177,7 @@ const copiaArchivo = async (url, aviso) => {
     } else await navigator.clipboard.writeText(await datos)
     jighub.toast(aviso, 'ok')
   } catch {
-    jighub.toast('No se pudo copiar: descarga el archivo.', 'peligro')
+    jighub.toast(tx('Could not copy: download the file.', 'No se pudo copiar: descarga el archivo.'), 'peligro')
   }
 }
 document.addEventListener('click', (e) => {
@@ -322,7 +323,7 @@ function montaIslas() {
         m.montar(el)
       },
       () => {
-        el.textContent = 'No se pudo cargar esta vista. Recarga la página.'
+        el.textContent = tx('This view could not be loaded. Reload the page.', 'No se pudo cargar esta vista. Recarga la página.')
         delete el.dataset.montada
       },
     )
@@ -334,8 +335,8 @@ function limpiaIslas() {
 
 // ---------- guiones de una sola clase de página (ninguna es la del diff): se descargan donde hacen falta ----------
 const porPagina = [
-  ['passkeys', 'form[data-passkey]'], ['issues', '[data-issues], [data-issue]'], ['codigo', '#vista-codigo, .codigo'], ['mirar', '[data-bandeja]'],
-  ['citar', '[data-citar]'], ['busqueda', '[data-busqueda]'], ['telefono', '[data-telefono]'], ['adjuntar', '[data-imagenes]'], ['lineas', '.prosa a[href*="/archivo/"][href*="#L"]'],
+  ['precarga', 'a'], ['passkeys', 'form[data-passkey]'], ['issues', '[data-issues], [data-issue]'], ['codigo', '#vista-codigo, .codigo'], ['mirar', '[data-bandeja]'],
+  ['citar', '[data-citar]'], ['busqueda', '[data-busqueda]'], ['telefono', '[data-telefono]'], ['adjuntar', '[data-imagenes]'], ['lineas', '.prosa a[href*="/archivo/"][href*="#L"]'], ['tramos', '.tramo'], ['cabecera-fija', '.codigo[data-ambitos]'],
 ]
 let conPasskeys = false
 const cargaPorPagina = () =>
@@ -419,7 +420,7 @@ function anotaVisita() {
   const titulo = () => ($('main h1') ? $('main h1').textContent.trim().replace(/\s+/g, ' ') : '')
   let m
   let it
-  if ((m = ruta.match(/^\/u\/([^/]+)$/))) it = { t: m[1], s: 'Persona', i: 'users', b: ruta }
+  if ((m = ruta.match(/^\/u\/([^/]+)$/))) it = { t: m[1], s: tx('Person', 'Persona'), i: 'users', b: ruta }
   else if (base && ruta.startsWith(base + '/')) {
     const resto = ruta.slice(base.length)
     const proy = base.slice(1)
@@ -457,10 +458,10 @@ document.addEventListener('keydown', (e) => {
 const DESPLAZABLES = '.tabla-envoltura, .formula, .prosa pre, .prosa table, .ctx-cod, .res-pre, .ref-caja, .ref-bloque, .entrega-detalle pre, .sugerencia-diff, .contrib-guia-cuerpo, .hook-eventos, .opciones-lista, .incidente-resumen, .tablero-estatico'
 const nombreDesplazable = (el) => {
   const cap = el.querySelector('caption')
-  if (cap && cap.textContent.trim()) return 'Tabla: ' + cap.textContent.trim()
-  if (el.matches('pre') || el.querySelector('pre, code')) return 'Bloque de código desplazable'
-  if (el.matches('table') || el.querySelector('table')) return 'Tabla desplazable'
-  return 'Zona desplazable'
+  if (cap && cap.textContent.trim()) return tx('Table: ', 'Tabla: ') + cap.textContent.trim()
+  if (el.matches('pre') || el.querySelector('pre, code')) return tx('Scrollable code block', 'Bloque de código desplazable')
+  if (el.matches('table') || el.querySelector('table')) return tx('Scrollable table', 'Tabla desplazable')
+  return tx('Scrollable area', 'Zona desplazable')
 }
 const marcaDesplazables = () => {
   for (const el of $$(DESPLAZABLES)) {
@@ -489,7 +490,7 @@ const anclasDeSeccion = () => {
     a.className = 'md-ancla'
     a.href = '#' + h.id
     a.textContent = '#'
-    a.setAttribute('aria-label', 'Enlace a la sección ' + h.textContent.trim())
+    a.setAttribute('aria-label', tx('Link to section ', 'Enlace a la sección ') + h.textContent.trim())
     h.append(a)
   }
 }

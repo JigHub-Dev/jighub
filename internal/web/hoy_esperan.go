@@ -14,6 +14,7 @@ import (
 	"jighub/internal/hoy"
 	"jighub/internal/secciones"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 )
 
@@ -64,7 +65,7 @@ func (s *Server) weeklyAwaiting(ctx context.Context, u store.User, a hoy.Access)
 		}
 		count := strconv.Itoa(len(list))
 		if more {
-			count = "más de " + count
+			count = textos.EnjambreParteMasDe.T(ctx, count)
 		}
 		parts = append(parts, org.Slug+"/"+p.Slug+" "+count)
 		ids = append(ids, p.ID)

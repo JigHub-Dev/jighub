@@ -23,7 +23,7 @@ func (s *Service) noticeOrg(ctx context.Context, w store.Webhook, change string)
 	detail := map[string]any{"por": who.Handle, "cambio": change, "host_destino": w.UrlHost}
 	if who.Kind == "agent" {
 		if len(w.AgentAuthors) > 0 {
-			detail["limitado"] = "sí" // solo entrega lo que el agente ve (agentes.go)
+			detail["limitado"] = "sí" // solo entrega lo que el agente ve (agentes.go) // idioma: no
 		}
 		if who.Token != nil && who.Token.Responsible != nil {
 			if p, err := s.q.GetUser(ctx, *who.Token.Responsible); err == nil {

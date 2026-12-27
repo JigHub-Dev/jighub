@@ -3,14 +3,14 @@ package approvals
 import (
 	"context"
 	"errors"
-	"regexp"
 	"slices"
-	"strconv"
 
 	"jighub/internal/authz"
 	"jighub/internal/autoria"
+	"jighub/internal/idioma"
 	"jighub/internal/jigd"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // Lo retenido en un tronco que no es principal. jig numera las aprobaciones por tronco (cada uno tiene su A1) y `approvals`,
@@ -74,7 +74,7 @@ func Others(ctx context.Context, jd *jigd.Client, project string) ([]Held, error
 }
 
 // errWaitingCut acompaña a una lista a la que le falta algo de lo que espera: quien avisa no debe cerrar nada con ella.
-var errWaitingCut = errors.New("hay más cambios esperando de los que caben en una lectura")
+var errWaitingCut = errors.New("hay más cambios esperando de los que caben en una lectura") // idioma: no (no se enseña)
 
 // acrossTrunks lo pide en dos llamadas: lo que espera (`state: "open"`, para que las decididas no empujen fuera una pendiente vieja)
 // y lo último decidido, que la web lista y los avisos necesitan para contar cómo acabó.
@@ -112,35 +112,27 @@ func onTrunk(ctx context.Context, detail map[string]any) map[string]any {
 	return detail
 }
 
-// injertoRE es lo que jig añade al final del motivo de un `graft`: de qué cambios sale lo retenido.
-var injertoRE = regexp.MustCompile(`\(injerto de (?:([^ ()@]+))?@([0-9]{1,9})(?:\.\.(?:[^ ()@]+)?@?([0-9]{1,9}))?\)$`)
-
 // maxGrafted es cuántos cambios de un rango injertado se miran; con más, no se decide desde jighub.
 const maxGrafted = 100
 
-var errGraftTooLong = errors.New("el injerto lleva demasiados cambios para saber quién puso algo en ellos: decídelo con jig")
+var errGraftTooLong = idioma.NuevoError(textos.RevisionTroncoInjertoLargo)
 
 // grafted marca como propio el injerto de un cambio en el que actor puso algo: el @N de origen es parte de lo retenido, aunque
 // quien lo llevó sea otra persona. Los nombres se suman a names.
 func (s *Service) grafted(ctx context.Context, p store.Project, actor authz.Actor, a jigd.Approval, names map[string]bool, st *Standing) error {
-	m := injertoRE.FindStringSubmatch(a.Motive)
-	if m == nil {
+	g := a.Graft()
+	if g == nil {
 		return nil
 	}
-	source := m[1]
+	source := g.Trunk
 	if source == jigd.Principal {
 		source = ""
 	}
-	from, _ := strconv.ParseUint(m[2], 10, 64)
-	to := from
-	if m[3] != "" {
-		to, _ = strconv.ParseUint(m[3], 10, 64)
-	}
-	if to >= from+maxGrafted {
+	if g.To >= g.From+maxGrafted {
 		return errGraftTooLong
 	}
 	if s.JD == nil {
-		return errors.New("no se puede saber de qué cambio sale el injerto") // ante la duda, no se decide
+		return idioma.NuevoError(textos.RevisionTroncoInjertoOrigen) // ante la duda, no se decide
 	}
 	// false: lo dice jig; si jighub ya lo anotó desde una cuenta (true), se queda así.
 	add := func(name string) {
@@ -149,7 +141,7 @@ func (s *Service) grafted(ctx context.Context, p store.Project, actor authz.Acto
 		}
 	}
 	sctx := jigd.WithTrunk(ctx, source)
-	for tx := from; tx <= to; tx++ {
+	for tx := g.From; tx <= g.To; tx++ {
 		sh, err := s.JD.Show(sctx, p.JigdProject, tx)
 		if err != nil {
 			return err

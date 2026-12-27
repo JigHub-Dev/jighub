@@ -7,8 +7,8 @@ orden: 20
 
 ## Dónde se ve
 
-- **Tu cuenta**: [Ajustes, Espacio](/ajustes/espacio) lista lo que ocupa cada proyecto y cada versión, de mayor a menor, y dónde liberarlo.
-- **Un proyecto**: en sus ajustes, «Espacio» (`/{org}/{proyecto}/ajustes/espacio`), desglosado por clase. Es para quien lo administra. Lo mismo dan `{{terminal}} espacio ver org/proyecto`, la herramienta `project_space` de `/mcp` y `GET /api/v1/projects/{org}/{proyecto}/space`.
+- **Tu cuenta**: [Ajustes > Tu trabajo > Espacio](/ajustes/espacio) lista lo que ocupa cada proyecto y cada versión, de mayor a menor, y dónde liberarlo.
+- **Un proyecto**: en Ajustes > Espacio y borrado > Espacio del proyecto (`/{org}/{proyecto}/ajustes/espacio`), desglosado por clase. Es para quien lo administra. Lo mismo dan `{{terminal}} espacio ver org/proyecto`, la herramienta `project_space` de `/mcp` y `GET /api/v1/projects/{org}/{proyecto}/space`.
 
 ## Qué cuenta
 
@@ -23,7 +23,7 @@ orden: 20
 | Imágenes y archivos en issues | Las paga quien las sube o importa. |
 | Portada y wiki | La imagen de portada y las de la wiki. |
 | Comprobaciones de CI y análisis | Los estados recibidos, su historial y los [informes de análisis](/ayuda/analisis) guardados. |
-| Conversación | Comentarios, issues y notas de incidente. |
+| Conversación | Comentarios, issues, notas de incidente y [lo que dejaron los agentes](/ayuda/lo-que-te-dejo) en los pedidos. |
 
 ## El tope
 
@@ -36,7 +36,7 @@ Al 80 % y al 95 % llega un aviso al dueño.
 Borrar archivos del código no libera sitio. Sí lo liberan:
 
 - quitar adjuntos de versiones y retirar versiones de paquetes;
-- borrar la copia de tus propuestas cerradas o unidas, en [Ajustes, Espacio](/ajustes/espacio) (la conversación y la historia se quedan);
+- borrar la copia de tus propuestas cerradas o unidas, en [Ajustes > Tu trabajo > Espacio](/ajustes/espacio) (la conversación y la historia se quedan);
 - borrar ejecuciones de tareas antiguas, en los ajustes del proyecto.
 
 Para las ejecuciones se elige la antigüedad (30 días si no dices otra, de 0 a 365) y si se borran enteras o solo sus archivos. Entran las terminadas, hasta 500 de una vez, las más viejas primero. Lo hace una persona que administra el proyecto y no se puede deshacer.

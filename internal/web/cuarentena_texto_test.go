@@ -427,27 +427,3 @@ func TestLoCitadoEntreRevisionesYComentariosSeApartaJunto(t *testing.T) {
 		t.Errorf("lo eliminado reapareció en %v", found)
 	}
 }
-
-func TestLosFragmentosDeUnaCuentaApartadaVanConElla(t *testing.T) {
-	var dir string
-	w := newWikiEnv(t, func(c *config.Config) { dir = c.DataDir })
-	ctx := context.Background()
-	carla := mustUser(t, w.env, "carla")
-	w.sql(t, `INSERT INTO snippets (key, owner_id, created_by_name, visibility) VALUES ('abcdefghijklmnopqrstuv', $1, 'carla', 'publico')`, carla.ID)
-	start := func(entries ...purgados.Entry) {
-		t.Helper()
-		listed(t, dir, entries...)
-		if err := w.srv.ReapplyPurged(ctx); err != nil {
-			t.Fatal(err)
-		}
-	}
-	const aside = `SELECT count(*) FROM snippets WHERE owner_id = $1 AND quarantined_at IS NOT NULL`
-	start(purgados.NewRow(purgados.Account, uuid.Nil, carla.ID))
-	if n := w.count(t, aside, carla.ID); n != 1 {
-		t.Errorf("fragmentos apartados: %d", n)
-	}
-	start()
-	if n := w.count(t, aside, carla.ID); n != 0 {
-		t.Errorf("siguen apartados: %d", n)
-	}
-}

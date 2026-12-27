@@ -1,9 +1,10 @@
 package vbase
 
 import (
+	"context"
 	"jighub/internal/codeowners"
 	"jighub/internal/review"
-	"strconv"
+	"jighub/internal/textos"
 )
 
 const (
@@ -63,11 +64,29 @@ type SolicitudesVM struct {
 }
 
 // cutText dice dónde y por qué no se leyó entero un CODEOWNERS.
-func cutText(line int, why string) string {
+func cutText(ctx context.Context, line int, why string) string {
+	why = codeownersWhy(ctx, why)
 	if line == 0 {
 		return why
 	}
-	return why + " (se pasa en la línea " + strconv.Itoa(line) + ")"
+	return textos.OrgGSePasaLinea.T(ctx, why, line)
+}
+
+// codeownersWhy escribe en el idioma de ctx un motivo de los que pone el servidor, que se guardan en español (van a una caché
+// sin idioma); el que no conoce vuelve como está.
+func codeownersWhy(ctx context.Context, why string) string {
+	es := textos.EntregaAES()
+	switch why {
+	case textos.OrgGCodeownersPesa.T(es, CodeownersLimit>>10):
+		return textos.OrgGCodeownersPesa.T(ctx, CodeownersLimit>>10)
+	case textos.OrgGCodeownersIncompleto.T(es):
+		return textos.OrgGCodeownersIncompleto.T(ctx)
+	case textos.OrgGCodeownersNoLeido.T(es):
+		return textos.OrgGCodeownersNoLeido.T(ctx)
+	case textos.OrgGJigNoDioLista.T(es):
+		return textos.OrgGJigNoDioLista.T(ctx)
+	}
+	return why
 }
 
 // PendingNames son los nombres de quienes tienen una solicitud pendiente.

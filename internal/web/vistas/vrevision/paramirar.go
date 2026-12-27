@@ -8,13 +8,13 @@ import (
 	"jighub/internal/onboarding"
 	"jighub/internal/web/ui"
 	"jighub/internal/web/vistas/vbase"
-	"jighub/internal/web/vistas/vcomunidad"
 	"net/url"
 	"strconv"
+	"strings"
 	"time"
 )
 
-// InboxItem es una fila de «Para mirar»: algo que espera a una persona.
+// InboxItem es una fila de «Avisos».
 type InboxItem struct {
 	Key      string // a<id> (aviso) o m<uuid> (mención de la conversación)
 	Kind     string
@@ -46,6 +46,8 @@ type InboxItem struct {
 // InboxVM es el dato de la bandeja.
 type InboxVM struct {
 	vbase.Page
+	// Shown es cuántas filas de Items se pintan; el resto llega al bajar o con «Ver más». 0: todas.
+	Shown    int
 	Items    []InboxItem
 	Snoozed  []InboxItem // «Pospuestos»: salen de la lista y del contador hasta su hora
 	Digests  []InboxItem
@@ -62,15 +64,9 @@ type InboxVM struct {
 	TabNow    string         // nombre del tipo elegido, para el menú de pantallas estrechas
 	Projects  []InboxProject // vacío si todo viene de un solo proyecto
 	Presets   []SnoozePreset
-	Empty     bool                      // no hay nada en ningún filtro: ni pendientes ni pospuestos
-	Welcome   *vcomunidad.WelcomeNotice // aviso de primeros pasos para una cuenta nueva (bienvenida.go)
-	// StrongAuth son las organizaciones cuyos avisos no llegan por falta de un segundo factor (dospasos.go).
-	StrongAuth []string
-	Invited    int            // invitaciones que la persona tiene por contestar (la nube)
-	Waiting    []InboxWaiting // «Se unirán solas» (paramirar_esperando.go); solo sin filtro de tipo
-	PrevPage   string         // páginas de «Guardados» (paramirar_guardados.go); vacíos si no hay
-	NextPage   string
-	Question   *InboxQuestion // el aviso elegido es una pregunta que espera: se contesta en la vista previa (paramirar_preguntas.go)
+	Empty     bool   // no hay nada en ningún filtro: ni pendientes ni pospuestos
+	PrevPage  string // páginas de «Guardados» (paramirar_guardados.go); vacíos si no hay
+	NextPage  string
 }
 
 // InboxTab es una pestaña de la lista: un tipo de aviso con su contador.
@@ -115,6 +111,27 @@ func ValidInboxTipo(t string) bool {
 }
 
 // inboxQuery arma la URL de la bandeja con sus filtros y la selección.
+// InboxStep es cuántas filas se pintan de entrada, y cuántas más cada vez que se llega al final.
+const InboxStep = 25
+
+// Painted son las filas de la lista que se pintan.
+func (vm InboxVM) Painted() []InboxItem {
+	if vm.Shown <= 0 || vm.Shown >= len(vm.Items) {
+		return vm.Items
+	}
+	return vm.Items[:vm.Shown]
+}
+
+// more es la dirección de la lista con ver filas, con los filtros y el elegido de ahora.
+func (vm InboxVM) more(base string, ver int) string {
+	v := strings.TrimPrefix(InboxQuery(vm.Tipo, vm.Proyecto, vm.NParam), "/avisos")
+	sep := "?"
+	if v != "" {
+		sep = "&"
+	}
+	return base + v + sep + "ver=" + strconv.Itoa(ver)
+}
+
 func InboxQuery(tipo, proyecto, n string) string {
 	v := url.Values{}
 	if tipo != "" {
@@ -127,9 +144,9 @@ func InboxQuery(tipo, proyecto, n string) string {
 		v.Set("n", n)
 	}
 	if len(v) == 0 {
-		return "/para-mirar"
+		return "/avisos"
 	}
-	return "/para-mirar?" + v.Encode()
+	return "/avisos?" + v.Encode()
 }
 
 // InboxPreview es la vista previa de la derecha: el motivo y los archivos del cambio al que se refiere el aviso.
@@ -279,7 +296,7 @@ func KindLabel(k string) (string, string) {
 	case "digest-seguidos":
 		return "Resumen semanal de lo que sigues", "activity"
 	case "resumen-dia":
-		return "Resumen de Hoy", "activity"
+		return "Resumen del día", "activity"
 	case "propuesta":
 		return "Propuesta", "git-compare"
 	case "parado":
@@ -312,8 +329,6 @@ func KindLabel(k string) (string, string) {
 		return "Reporte revisado", "flag"
 	case "apelacion-resuelta":
 		return "Respuesta a tu apelación", "gavel"
-	case "comentario-fragmento":
-		return "Comentario en un fragmento", "message-square"
 	case "bloqueo-org":
 		return "Bloqueo en una organización", "ban"
 	case "seguridad":

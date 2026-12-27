@@ -3,10 +3,10 @@ package web
 import (
 	"context"
 	"net/http"
-	"strconv"
 	"strings"
 
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/trunks"
 	"jighub/internal/web/vistas/vbase"
 )
@@ -40,24 +40,29 @@ const maxMarcadoresDichos = 10
 
 // noMarker responde el 404 de un marcador que no existe (o de `@verde` cuando todavía no hay verde).
 func (s *Server) noMarker(w http.ResponseWriter, r *http.Request, name string, names []string) {
-	head, detail := marcadorAusente(name, names)
+	head, detail := marcadorAusenteIn(r.Context(), name, names)
 	s.fail(w, r, http.StatusNotFound, head, detail)
 }
 
-// marcadorAusente es lo que se dice de un marcador que no existe.
+// marcadorAusente es lo que se dice de un marcador que no existe, en español.
 func marcadorAusente(name string, names []string) (head, detail string) {
+	return marcadorAusenteIn(codigoEditarES, name, names)
+}
+
+// marcadorAusenteIn es marcadorAusente en el idioma de ctx.
+func marcadorAusenteIn(ctx context.Context, name string, names []string) (head, detail string) {
 	if trunks.Reservados[name] {
-		return "@" + name + " todavía no apunta a ningún cambio", "Lo pone el servidor cuando las pruebas pasan. Mira la punta o elige un @N."
+		return textos.CodigoEditarMarcadorVacio.T(ctx, name), textos.CodigoEditarMarcadorPone.T(ctx)
 	}
-	detail = "Este tronco no tiene marcadores. Se crean en «Troncos y marcadores»."
+	detail = textos.CodigoEditarSinMarcadores.T(ctx)
 	if n := len(names); n > 0 {
 		rest := ""
 		if n > maxMarcadoresDichos {
-			names, rest = names[:maxMarcadoresDichos], " y "+strconv.Itoa(n-maxMarcadoresDichos)+" más"
+			names, rest = names[:maxMarcadoresDichos], textos.CodigoEditarYMas.T(ctx, n-maxMarcadoresDichos)
 		}
-		detail = "Los que hay: " + strings.Join(names, ", ") + rest + ". Un marcador borrado no vuelve a usar su nombre."
+		detail = textos.CodigoEditarLosQueHay.T(ctx, strings.Join(names, ", "), rest)
 	}
-	return "No hay un marcador @" + name, detail
+	return textos.CodigoEditarNoHayMarcador.T(ctx, name), detail
 }
 
 // markerSegment lee un primer segmento `@marcador` de una ruta de Código. `@35` no lo es: un nombre empieza con letra.

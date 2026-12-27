@@ -81,7 +81,7 @@ func (s *Service) CloseAccess(ctx context.Context, user uuid.UUID, tokens bool) 
 		}
 		c.Sessions = tag.RowsAffected()
 		if tokens {
-			n, err := cutCredentials(ctx, tx, who, nil, "cerrado desde el servidor")
+			n, err := cutCredentials(ctx, tx, who, nil, "cerrado desde el servidor") // idioma: no
 			if err != nil {
 				return err
 			}
@@ -92,7 +92,7 @@ func (s *Service) CloseAccess(ctx context.Context, user uuid.UUID, tokens bool) 
 			kind, id = "user", user.String()
 		}
 		return audit.Write(ctx, store.New(tx), audit.Event{ActorKind: "person", Action: audit.AccessClosed, ResourceKind: kind, ResourceID: id,
-			Detail: map[string]any{"por": "administración del servidor", "sesiones": c.Sessions, "tokens": c.Tokens, "aplicaciones": c.Apps}})
+			Detail: map[string]any{"por": "administración del servidor", "sesiones": c.Sessions, "tokens": c.Tokens, "aplicaciones": c.Apps}}) // idioma: no
 	})
 	return c, err
 }
@@ -106,7 +106,7 @@ func (o Owned) Total() int64 { return o.Tokens + o.Machines + o.Runners + o.Apps
 
 // Revocable cuenta lo que SecureAccount revocaría de la cuenta con Revoke.
 func (s *Service) Revocable(ctx context.Context, user uuid.UUID) (o Owned, err error) {
-	ctx = rls.Maintenance(ctx, "lo que una persona puede revocar: sus ejecutores están en varias organizaciones")
+	ctx = rls.Maintenance(ctx, "lo que una persona puede revocar: sus ejecutores están en varias organizaciones") // idioma: no
 	err = s.pool.QueryRow(ctx, `SELECT
 		(SELECT count(*) FROM api_tokens WHERE revoked_at IS NULL AND expires_at > now() AND user_id IN `+cuentas+`),
 		(SELECT count(*) FROM oauth_grants WHERE revoked_at IS NULL AND jkt <> '' AND runner_id IS NULL`+concedido+`),
@@ -134,7 +134,7 @@ type Secured struct {
 // SecureAccount cierra las demás sesiones de la cuenta y, según se pida, revoca lo que Owned describe y quita una passkey.
 // Todo en una transacción: si la passkey no se puede quitar, no se corta nada.
 func (s *Service) SecureAccount(ctx context.Context, user uuid.UUID, in Securing) (out Secured, err error) {
-	ctx = rls.Maintenance(ctx, "asegurar la cuenta: sus ejecutores y su auditoría están en varias organizaciones")
+	ctx = rls.Maintenance(ctx, "asegurar la cuenta: sus ejecutores y su auditoría están en varias organizaciones") // idioma: no
 	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		out = Secured{}
 		q := store.New(tx)
@@ -171,7 +171,7 @@ func (s *Service) SecureAccount(ctx context.Context, user uuid.UUID, in Securing
 
 // revokeOwned revoca lo que Owned describe y lo anota en out.
 func revokeOwned(ctx context.Context, tx pgx.Tx, user uuid.UUID, ip string, out *Secured) error {
-	const reason = "revocado por su dueña al asegurar la cuenta"
+	const reason = "revocado por su dueña al asegurar la cuenta" // idioma: no
 	q := store.New(tx)
 	// Las sesiones web de sus agentes, como hace CloseAccess.
 	if _, err := tx.Exec(ctx, `DELETE FROM sessions WHERE user_id IN (SELECT id FROM users WHERE responsible_user_id = $1)`, user); err != nil {
@@ -218,6 +218,6 @@ func revokeOwned(ctx context.Context, tx pgx.Tx, user uuid.UUID, ip string, out 
 		return nil
 	}
 	return audit.Write(ctx, q, audit.Event{ActorID: user, ActorKind: "person", Action: audit.AccessClosed, ResourceKind: "user",
-		ResourceID: user.String(), IP: ip, Detail: map[string]any{"por": "la propia cuenta", "tokens": out.Tokens,
-			"máquinas": out.Machines, "ejecutores": out.Runners, "aplicaciones": out.Apps}})
+		ResourceID: user.String(), IP: ip, Detail: map[string]any{"por": "la propia cuenta", "tokens": out.Tokens, // idioma: no
+			"máquinas": out.Machines, "ejecutores": out.Runners, "aplicaciones": out.Apps}}) // idioma: no
 }

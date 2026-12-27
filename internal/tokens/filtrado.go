@@ -181,7 +181,7 @@ func (s *Service) RevokeByHolder(ctx context.Context, raw, ip string) error {
 		return nil
 	}
 	prefix, hashes := split(raw)
-	ctx = rls.Maintenance(ctx, "anular un secreto que presenta quien lo tiene: se busca por su huella")
+	ctx = rls.Maintenance(ctx, "anular un secreto que presenta quien lo tiene: se busca por su huella") // idioma: no: motivo para los registros
 	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		h, ok, err := findHeld(ctx, tx, prefix, hashes)
 		if err != nil || !ok {

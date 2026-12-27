@@ -18,6 +18,7 @@ import (
 	"jighub/internal/authz"
 	"jighub/internal/purgados"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // freeBatch es cuántas ejecuciones se llevan de una vez; con más, se repite.
@@ -45,7 +46,7 @@ func (Cleanup) Batch() int { return freeBatch }
 
 func checkDays(days int) error {
 	if days < 0 || days > MaxRunDays {
-		return invalid("Los días van de 0 a 365.")
+		return invalidF(textos.EntregaFDiasRango.T)
 	}
 	return nil
 }
@@ -71,7 +72,7 @@ func (s *Runs) CleanupPreview(ctx context.Context, p store.Project, days int, fi
 func (s *Runs) Free(ctx context.Context, p store.Project, actor authz.Actor, ip string, days int, filesOnly bool) (Cleanup, error) {
 	var out Cleanup
 	if !s.Secrets.CanAdmin(ctx, actor, p) {
-		return out, forbidden("Libera espacio una persona que administra el proyecto.")
+		return out, forbiddenF(textos.EntregaFLiberaAdmin.T)
 	}
 	if err := checkDays(days); err != nil {
 		return out, err

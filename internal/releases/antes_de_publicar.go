@@ -7,9 +7,7 @@ package releases
 
 import (
 	"context"
-	"fmt"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 
@@ -18,6 +16,7 @@ import (
 	"jighub/internal/conv"
 	"jighub/internal/issues"
 	"jighub/internal/jigd"
+	"jighub/internal/textos"
 )
 
 // Los estados de un punto de la lista.
@@ -34,7 +33,16 @@ const maxReverted = 5
 type ReadyCheck struct {
 	Code  string `json:"code"`  // green | incident | reverted | milestone | proposals | notes | trunk | unreleased | pending
 	State string `json:"state"` // ok | warn | info
-	Text  string `json:"text"`
+	Text  string `json:"text"`  // en español, como lo da la API
+	dice  textos.EntregaAFrase
+}
+
+// TextIn es Text en el idioma de ctx, para la web. Los puntos sin traducción salen como están.
+func (c ReadyCheck) TextIn(ctx context.Context) string {
+	if c.dice == nil {
+		return c.Text
+	}
+	return c.dice(ctx)
 }
 
 // ReadyMilestone es el hito de la versión.
@@ -136,31 +144,33 @@ func BeforePublishing(ctx context.Context, hitos MilestoneSource, cp conv.Projec
 
 func readiness(rel Release, line ReadyLine, ms *ReadyMilestone) Readiness {
 	out := Readiness{Checks: []ReadyCheck{}, Milestone: ms}
-	add := func(code, state, format string, a ...any) {
-		out.Checks = append(out.Checks, ReadyCheck{Code: code, State: state, Text: fmt.Sprintf(format, a...)})
+	say := func(code, state string, f textos.EntregaAFrase) {
+		out.Checks = append(out.Checks, ReadyCheck{Code: code, State: state, Text: f.ES(), dice: f})
 	}
 	if !rel.Draft {
-		maintenance(add, rel, line)
+		maintenance(say, rel, line)
 		if ms != nil && ms.State == "open" {
-			add("milestone", CheckWarn, "El hito «%s» sigue abierto (%s).", ms.Title, countText(ms.Open, "issue abierta", "issues abiertas"))
+			say("milestone", CheckWarn, func(ctx context.Context) string {
+				return textos.EntregaAHitoSigueAbierto.T(ctx, ms.Title, textos.EntregaAIssuesAbiertas.T(ctx, ms.Open))
+			})
 		}
 		return out
 	}
 	ref, at := rel.Ref(), func(tx uint64) string { return TxRef(rel.Trunk, tx) }
 	switch {
 	case !line.Known:
-		add("green", CheckInfo, "No se pudo preguntar a jig si %s está en verde.", ref)
+		say("green", CheckInfo, func(ctx context.Context) string { return textos.EntregaANoSePreguntoJig.T(ctx, ref) })
 	case line.GreenFull > 0 && rel.Tx <= line.GreenFull:
-		add("green", CheckOK, "El verde completo va por %s: llega hasta %s.", at(line.GreenFull), ref)
+		say("green", CheckOK, func(ctx context.Context) string { return textos.EntregaAVerdeCompleto.T(ctx, at(line.GreenFull), ref) })
 	case line.Green > 0 && rel.Tx <= line.Green:
-		add("green", CheckOK, "El verde va por %s: llega hasta %s. El verde completo todavía no.", at(line.Green), ref)
+		say("green", CheckOK, func(ctx context.Context) string { return textos.EntregaAVerdeRapido.T(ctx, at(line.Green), ref) })
 	case line.Green > 0:
-		add("green", CheckWarn, "%s todavía no está verificado: el último verde es %s.", ref, at(line.Green))
+		say("green", CheckWarn, func(ctx context.Context) string { return textos.EntregaAAunNoVerificado.T(ctx, ref, at(line.Green)) })
 	default:
-		add("green", CheckWarn, "%s no está verificado: el tronco %s todavía no tiene ningún verde.", ref, TrunkName(rel.Trunk))
+		say("green", CheckWarn, func(ctx context.Context) string { return textos.EntregaASinVerde.T(ctx, ref, TrunkName(rel.Trunk)) })
 	}
 	if line.Incident {
-		add("incident", CheckWarn, "Hay un incidente abierto en %s.", TrunkName(rel.Trunk))
+		say("incident", CheckWarn, func(ctx context.Context) string { return textos.EntregaAIncidenteAbierto.T(ctx, TrunkName(rel.Trunk)) })
 	}
 	var bad []uint64
 	for tx, by := range line.Reverts {
@@ -170,33 +180,32 @@ func readiness(rel Release, line ReadyLine, ms *ReadyMilestone) Readiness {
 	}
 	if len(bad) > 0 {
 		slices.Sort(bad)
-		names := make([]string, 0, maxReverted)
-		for _, tx := range bad[max(0, len(bad)-maxReverted):] {
-			names = append(names, "@"+strconv.FormatUint(tx, 10)+" (se revirtió en @"+strconv.FormatUint(line.Reverts[tx], 10)+")")
-		}
-		add("reverted", CheckWarn, "Lleva %s que se revirtió después de %s: %s.", countText(len(bad), "cambio", "cambios"), ref, strings.Join(names, ", "))
+		say("reverted", CheckWarn, func(ctx context.Context) string {
+			names := make([]string, 0, maxReverted)
+			for _, tx := range bad[max(0, len(bad)-maxReverted):] {
+				names = append(names, textos.EntregaARevertidoEn.T(ctx, tx, line.Reverts[tx]))
+			}
+			return textos.EntregaALlevaRevertidos.T(ctx, textos.EntregaACambiosN.T(ctx, len(bad)), ref, strings.Join(names, ", "))
+		})
 	}
-	maintenance(add, rel, line)
+	maintenance(say, rel, line)
 	if ms != nil {
 		switch {
 		case ms.Open > 0:
-			add("milestone", CheckWarn, "El hito «%s» tiene %s (%d cerradas).", ms.Title, countText(ms.Open, "issue abierta", "issues abiertas"), ms.Closed)
+			say("milestone", CheckWarn, func(ctx context.Context) string {
+				return textos.EntregaAHitoConAbiertas.T(ctx, ms.Title, textos.EntregaAIssuesAbiertas.T(ctx, ms.Open), ms.Closed)
+			})
 		default:
-			add("milestone", CheckOK, "El hito «%s» no tiene issues abiertas (%d cerradas).", ms.Title, ms.Closed)
+			say("milestone", CheckOK, func(ctx context.Context) string { return textos.EntregaAHitoSinAbiertas.T(ctx, ms.Title, ms.Closed) })
 		}
 		if ms.OpenProposals > 0 {
-			add("proposals", CheckWarn, "El hito «%s» tiene %s sin unir.", ms.Title, countText(ms.OpenProposals, "propuesta abierta", "propuestas abiertas"))
+			say("proposals", CheckWarn, func(ctx context.Context) string {
+				return textos.EntregaAHitoSinUnir.T(ctx, ms.Title, textos.EntregaAPropuestasN.T(ctx, ms.OpenProposals))
+			})
 		}
 	}
 	if strings.TrimSpace(rel.NotesMD) == "" {
-		add("notes", CheckWarn, "No tiene notas escritas.")
+		say("notes", CheckWarn, textos.EntregaASinNotas.T)
 	}
 	return out
-}
-
-func countText(n int, one, many string) string {
-	if n == 1 {
-		return "1 " + one
-	}
-	return strconv.Itoa(n) + " " + many
 }

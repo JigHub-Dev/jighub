@@ -76,3 +76,106 @@ WHERE project_id = sqlc.arg(project_id) AND number = sqlc.arg(number) AND state 
 -- name: InsertEventAt :exec
 INSERT INTO conv_events (project_id, subject_kind, subject_key, kind, actor_kind, actor_name, data, created_at)
 VALUES ($1, $2, $3, $4, 'system', $5, $6, $7);
+
+-- Por tandas (internal/issues/importar_tanda.go y internal/issueimport/tandas.go): lo mismo que las de arriba con muchas filas
+-- en una sentencia. Las filas van en `rows` (JSON) y los disparadores y la seguridad por filas actúan en cada una.
+
+-- Lo que entra de golpe en una transacción no mantiene el texto de búsqueda fila a fila: se apaga para esa transacción y al
+-- final se llenan de una vez los issues nuevos (migración 20261251000150). Sin la segunda, no se encontrarían.
+-- name: DeferIssueSearch :exec
+SELECT set_config('jighub.busqueda', 'diferida', true);
+
+-- name: FillIssueSearch :exec
+SELECT jighub_issue_search_llenar(sqlc.arg(issue_ids)::uuid[]), set_config('jighub.busqueda', '', true);
+
+-- name: ListKnownImports :many
+SELECT source_number FROM issue_imports WHERE project_id = $1 AND source = $2 AND source_number = ANY(sqlc.arg(numbers)::int[]);
+
+-- Aparta `count` números seguidos y devuelve el último; como NextProjectNumber, sin filas si entra un archivo de issues.
+-- name: NextProjectNumbers :one
+INSERT INTO project_numbers (project_id, last_number)
+SELECT sqlc.arg(project_id)::uuid, sqlc.arg(count)::int
+WHERE NOT EXISTS (SELECT 1 FROM issue_file_imports f WHERE f.project_id = sqlc.arg(project_id)::uuid AND f.state = 'confirmed')
+ON CONFLICT (project_id) DO UPDATE SET last_number = project_numbers.last_number + sqlc.arg(count)::int
+RETURNING last_number;
+
+-- El issue entra ya con su tipo, estimación, fecha límite, bloqueo y la hora de su último comentario.
+-- name: InsertImportedIssues :many
+INSERT INTO issues (project_id, number, title, kind, state, close_reason, author_kind, author_name, milestone_id, created_at,
+                    updated_at, closed_at, closed_by, status, locked, lock_reason, type_id, estimate, due_on, due_quiet)
+SELECT sqlc.arg(project_id)::uuid, r.number, r.title, r.kind, r.state, r.close_reason, 'system', r.author_name, r.milestone_id, r.created_at,
+       GREATEST(CASE WHEN r.locked OR r.estimate IS NOT NULL THEN now() ELSE r.updated_at END, r.last_comment),
+       r.closed_at, r.closed_by, r.status, r.locked, r.lock_reason,
+       (SELECT t.id FROM issue_types t JOIN projects p ON p.org_id = t.org_id WHERE t.id = r.type_id AND p.id = sqlc.arg(project_id)::uuid),
+       r.estimate, r.due_on, r.due_quiet
+FROM jsonb_to_recordset(sqlc.arg(rows)::jsonb) AS r(number int, title text, kind text, state text, close_reason text, author_name text,
+     milestone_id uuid, created_at timestamptz, updated_at timestamptz, last_comment timestamptz, closed_at timestamptz, closed_by text,
+     status text, locked boolean, lock_reason text, type_id uuid, estimate int, due_on date, due_quiet date)
+RETURNING id, number;
+
+-- name: EnsureIssueDescriptions :many
+INSERT INTO conv_comments (project_id, subject_kind, subject_key, role, author_kind, author_name, body)
+SELECT sqlc.arg(project_id)::uuid, 'issue', k.key, 'description', 'system', '', '' FROM unnest(sqlc.arg(keys)::text[]) AS k(key)
+ON CONFLICT (project_id, subject_kind, subject_key) WHERE role = 'description' DO UPDATE SET project_id = EXCLUDED.project_id
+RETURNING id, subject_key;
+
+-- name: SetImportedDescriptions :exec
+UPDATE conv_comments c SET body = r.body, author_kind = 'system', author_name = r.author_name, created_at = r.created_at
+FROM jsonb_to_recordset(sqlc.arg(rows)::jsonb) AS r(id uuid, body text, author_name text, created_at timestamptz)
+WHERE c.id = r.id AND c.role = 'description' AND c.body = '';
+
+-- name: InsertIssueImports :exec
+INSERT INTO issue_imports (project_id, source, source_number, issue_number, source_updated_at, imported_by, pending)
+SELECT sqlc.arg(project_id)::uuid, sqlc.arg(source)::text, r.source_number, r.issue_number, r.source_updated_at, r.imported_by, r.pending
+FROM jsonb_to_recordset(sqlc.arg(rows)::jsonb) AS r(source_number int, issue_number int, source_updated_at timestamptz, imported_by text, pending boolean);
+
+-- name: InsertImportedEvents :exec
+INSERT INTO conv_events (project_id, subject_kind, subject_key, kind, actor_kind, actor_name, data, created_at)
+SELECT sqlc.arg(project_id)::uuid, 'issue', r.subject_key, r.kind, 'system', r.actor_name, r.data, r.created_at
+FROM jsonb_to_recordset(sqlc.arg(rows)::jsonb) AS r(subject_key text, kind text, actor_name text, data jsonb, created_at timestamptz);
+
+-- name: ApplyImportedLabels :exec
+INSERT INTO label_applications (label_id, project_id, subject_kind, subject_key, applied_by)
+SELECT r.label_id, sqlc.arg(project_id)::uuid, 'issue', r.subject_key, r.applied_by
+FROM jsonb_to_recordset(sqlc.arg(rows)::jsonb) AS r(label_id uuid, subject_key text, applied_by text)
+ON CONFLICT DO NOTHING;
+
+-- name: AssignImportedIssues :exec
+INSERT INTO issue_assignees (issue_id, name, kind, user_id, assigned_by)
+SELECT r.issue_id, r.name, r.kind, r.user_id, r.assigned_by
+FROM jsonb_to_recordset(sqlc.arg(rows)::jsonb) AS r(issue_id uuid, name text, kind text, user_id uuid, assigned_by text)
+ON CONFLICT DO NOTHING;
+
+-- name: InsertImportedComments :exec
+INSERT INTO conv_comments (id, project_id, subject_kind, subject_key, role, author_kind, author_name, body, created_at)
+SELECT r.id, sqlc.arg(project_id)::uuid, 'issue', r.subject_key, 'comment', 'system', r.author_name, r.body, r.created_at
+FROM jsonb_to_recordset(sqlc.arg(rows)::jsonb) AS r(id uuid, subject_key text, author_name text, body text, created_at timestamptz);
+
+-- name: InsertIssueImportComments :exec
+INSERT INTO issue_import_comments (project_id, source, source_number, source_comment_id, comment_id)
+SELECT sqlc.arg(project_id)::uuid, sqlc.arg(source)::text, r.source_number, r.source_comment_id, r.comment_id
+FROM jsonb_to_recordset(sqlc.arg(rows)::jsonb) AS r(source_number int, source_comment_id bigint, comment_id uuid)
+ON CONFLICT DO NOTHING;
+
+-- name: SettleIssueImports :exec
+UPDATE issue_imports SET pending = false WHERE project_id = $1 AND source = $2 AND source_number = ANY(sqlc.arg(numbers)::int[]);
+
+-- Los que están aquí y no se transfirieron (como ImportStateOf), con su número de aquí.
+-- name: ListImportedHere :many
+SELECT i.source_number, i.issue_number FROM issue_imports i
+WHERE i.project_id = sqlc.arg(project_id) AND i.source = sqlc.arg(source) AND i.source_number = ANY(sqlc.arg(numbers)::int[])
+  AND NOT EXISTS (SELECT 1 FROM issue_transfers t JOIN projects p ON p.id = t.to_project_id
+      WHERE t.from_project_id = i.project_id AND t.from_number = i.issue_number);
+
+-- name: ListPullImportTxs :many
+SELECT source_number, tx FROM pull_imports WHERE project_id = $1 AND source = $2 AND source_number = ANY(sqlc.arg(numbers)::int[]);
+
+-- name: ListImportedTextsOfIssues :many
+SELECT subject_key, id, body FROM conv_comments
+WHERE project_id = $1 AND subject_kind = 'issue' AND subject_key = ANY(sqlc.arg(keys)::text[]) AND author_kind = 'system' AND deleted_at IS NULL
+ORDER BY subject_key, created_at, id;
+
+-- name: SetImportedTexts :exec
+UPDATE conv_comments c SET body = r.body
+FROM jsonb_to_recordset(sqlc.arg(rows)::jsonb) AS r(id uuid, old_body text, body text)
+WHERE c.id = r.id AND c.author_kind = 'system' AND c.deleted_at IS NULL AND c.body = r.old_body;

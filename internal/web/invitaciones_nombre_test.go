@@ -77,10 +77,10 @@ func TestInvitacionPorNombreEnLaNube(t *testing.T) {
 	notice(id)
 
 	e.sessionFor(t, beto.ID)
-	expect(t, e.get(t, "/"), 200, "Tienes 1 invitación por contestar", "/orgs#invitaciones")
+	expect(t, e.get(t, "/"), 200, "Espera por ti", "/orgs#invitaciones")
 	// El aviso de acceso es la invitación: a quien solo está invitado no se le dice que lo añadieron.
-	if b := expect(t, e.get(t, "/para-mirar"), 200, "Te invitaron a la organización @equipo"); strings.Contains(b, "Te añadieron") {
-		t.Error("dice que lo añadieron y solo está invitado")
+	if b := expect(t, e.get(t, "/avisos"), 200); strings.Contains(b, "Te añadieron") || strings.Contains(b, "Te invitaron a la organización @equipo") {
+		t.Error("la invitación pendiente sale en Inicio, no en Avisos")
 	}
 	b := expect(t, e.get(t, "/orgs"), 200, "Invitaciones por contestar", "Equipo", "@ana", "Aceptar", "Rechazar", "/orgs/equipo/responder-invitacion")
 	if strings.Contains(b, "Quitar de mi perfil") || strings.Contains(b, "Mostrar en mi perfil") {
@@ -126,7 +126,7 @@ func TestInvitacionPorNombreEnLaNube(t *testing.T) {
 	if !isMember() {
 		t.Fatal("aceptada")
 	}
-	if b := expect(t, e.get(t, "/para-mirar"), 200); strings.Contains(b, "Te invitaron a la organización @equipo") {
+	if b := expect(t, e.get(t, "/avisos"), 200); strings.Contains(b, "Te invitaron a la organización @equipo") {
 		t.Error("contestada, la invitación ya no espera nada")
 	}
 
@@ -144,8 +144,8 @@ func TestInvitacionPorNombreEnLaNube(t *testing.T) {
 		t.Fatalf("al proyecto: %+v %v", rows, err)
 	}
 	e.cookie = caroCookie // sessionFor deja una sesión fija por cuenta: no se puede abrir dos veces
-	if b := expect(t, e.get(t, "/para-mirar"), 200, "Te invitaron al proyecto equipo/otro"); strings.Contains(b, "Te dieron acceso") {
-		t.Error("dice que tiene acceso y solo está invitada")
+	if b := expect(t, e.get(t, "/avisos"), 200); strings.Contains(b, "Te dieron acceso") || strings.Contains(b, "Te invitaron al proyecto equipo/otro") {
+		t.Error("la invitación pendiente sale en Inicio, no en Avisos")
 	}
 	e.cookie = ana
 	expect(t, e.cpost(t, base+"/invitacion/"+rows[0].ID.String()+"/retirar", nil), http.StatusSeeOther)

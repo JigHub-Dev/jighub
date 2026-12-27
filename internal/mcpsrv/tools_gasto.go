@@ -2,6 +2,7 @@ package mcpsrv
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -37,6 +38,31 @@ type tokenYieldRow struct {
 	Undone   int64  `json:"reverted_tokens"`
 	Other    int64  `json:"other_change_tokens"`
 	Without  int64  `json:"unassigned_tokens"`
+}
+
+type tokenStandingSpan struct {
+	Measured int  `json:"measured"`
+	Standing int  `json:"standing"`
+	FewData  bool `json:"few_data"`
+}
+
+func (p tokenStandingSpan) text(days int) string {
+	if p.Measured == 0 {
+		return fmt.Sprintf("a los %d días: aún ninguno los cumplió", days)
+	}
+	s := fmt.Sprintf("a los %d días: %d de %d en pie", days, p.Standing, p.Measured)
+	if p.FewData {
+		s += " (pocos datos)"
+	}
+	return s
+}
+
+type tokenStandingRow struct {
+	Account string            `json:"account"`
+	Changes int               `json:"changes"`
+	Tokens  int64             `json:"declared_tokens"`
+	After7  tokenStandingSpan `json:"after_7_days"`
+	After30 tokenStandingSpan `json:"after_30_days"`
 }
 
 // share es qué tanto por ciento de lo declarado en la fila no tiene @N.
@@ -89,6 +115,11 @@ func (s *session) getTokenUsage(ctx context.Context, in getTokenUsageIn) (string
 			Accounts  []tokenYieldRow `json:"accounts"`
 			Truncated bool            `json:"truncated"`
 		} `json:"yield"`
+		Standing *struct {
+			Days      int                `json:"window_days"`
+			Agents    []tokenStandingRow `json:"agents"`
+			Truncated bool               `json:"truncated"`
+		} `json:"standing"`
 	}
 	if err := s.get(ctx, path, &out); err != nil {
 		return "", err
@@ -113,6 +144,15 @@ func (s *session) getTokenUsage(ctx context.Context, in getTokenUsageIn) (string
 		}
 		if y.Truncated {
 			t.line("Hay demasiado gasto para sumarlo entero: pide menos días.")
+		}
+	}
+	if st := out.Standing; st != nil && len(st.Agents) > 0 {
+		t.line("Qué sigue en pie de cada agente (últimos %d días; en orden alfabético, no es una clasificación):", st.Days)
+		for _, a := range st.Agents {
+			t.line("%s: %d tokens declarados, %d cambios entrados; %s; %s.", a.Account, a.Tokens, a.Changes, a.After7.text(7), a.After30.text(30))
+		}
+		if st.Truncated {
+			t.line("Hay demasiados cambios: solo cuentan los más recientes.")
 		}
 	}
 	return t.finish(), nil

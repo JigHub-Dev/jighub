@@ -1,12 +1,40 @@
 package vcuentas
 
 import (
+	"context"
+	"jighub/internal/authz"
+	"jighub/internal/idioma"
 	"jighub/internal/purgados"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vadmin"
 	"jighub/internal/web/vistas/vbase"
 	"strings"
+	"time"
 )
+
+// DatosRoleText es authz.Role.Label en los dos idiomas.
+func DatosRoleText(r authz.Role) idioma.Texto {
+	switch r {
+	case authz.RoleReader:
+		return textos.CuentasDatosRolLector
+	case authz.RoleContributor:
+		return textos.CuentasDatosRolContribuidor
+	case authz.RoleMaintainer:
+		return textos.CuentasDatosRolMantenedor
+	case authz.RoleOwner:
+		return textos.CuentasDatosRolDueno
+	}
+	return textos.CuentasDatosRolSinAcceso
+}
+
+// datosFechaHora es vbase.FechaHora en el idioma de ctx.
+func datosFechaHora(ctx context.Context, t time.Time) string {
+	if t.IsZero() {
+		return "—"
+	}
+	return idioma.DiaHora(ctx, t.Local())
+}
 
 // restoredProject es un proyecto borrado del todo del que hoy queda algo.
 type RestoredProject struct {
@@ -27,15 +55,15 @@ func (p RestoredProject) Name() string {
 }
 
 // Where dice qué volvió.
-func (p RestoredProject) Where() string {
+func (p RestoredProject) Where(ctx context.Context) string {
 	var out []string
 	if p.Row != nil {
-		out = append(out, "en jighub")
+		out = append(out, textos.CuentasDatosEnJighub.T(ctx))
 	}
 	if p.JigName != "" {
-		out = append(out, "en jig como «"+p.JigName+"»")
+		out = append(out, textos.CuentasDatosEnJigComo.T(ctx, p.JigName))
 	}
-	return strings.Join(out, " y ")
+	return strings.Join(out, " "+textos.CuentasDatosY.T(ctx)+" ")
 }
 
 // AdminRestoredVM es la lista y, con Confirm, la confirmación de borrar los marcados.

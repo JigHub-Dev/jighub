@@ -61,15 +61,14 @@ func TestIdempotencyKeyVaEnLaCabeceraYDiceSiEsRepetida(t *testing.T) {
 }
 
 func TestLasHerramientasQueCreanAdmitenIdempotencyKey(t *testing.T) {
-	quieren := map[string]bool{"add_board_item": true, "answer_review": true, "ask_question": true, "comment": true, "open_discussion": true,
-		"open_issue": true, "post_board_update": true, "propose_change": true, "record_deployment": true, "review_proposal": true,
-		"save_snippet": true, "write_files": true,
-		"apply_suggestions": true, "backport_proposal": true, "comment_cell": true, "comment_snippet": true, "copy_snippet": true, "create_automation": true,
-		"create_board": true, "create_freeze": true, "create_organization": true, "create_plan": true, "create_project": true, "create_project_from_template": true,
+	quieren := map[string]bool{"answer_review": true, "ask_question": true, "comment": true, "open_discussion": true,
+		"open_issue": true, "propose_change": true, "record_deployment": true, "review_proposal": true,
+		"write_files": true, "apply_suggestions": true, "backport_proposal": true, "comment_cell": true, "create_automation": true,
+		"create_freeze": true, "create_organization": true, "create_plan": true, "create_project": true, "create_project_from_template": true,
 		"create_recurring_issue": true, "create_release": true, "create_webhook": true, "derive_project": true, "export_project": true,
 		"graft_change": true, "import_issues": true, "issue_filters": true, "launch_recurring_issue": true, "manage_collection": true, "manage_invite_links": true,
 		"manage_marker": true, "manage_profile_list": true, "manage_property": true, "manage_team": true, "manage_trunk": true,
-		"migrate_project": true, "open_release_discussion": true, "request_review": true, "restore_file": true, "revert_changes": true,
+		"migrate_project": true, "open_release_discussion": true, "request_review": true, "restore_file": true, "revert_changes": true, "undo_request": true,
 		"rollback_environment": true, "run_task": true, "save_label": true, "save_milestone": true, "save_org_milestone": true,
 		"save_reply_template": true, "save_search": true, "set_autolink": true, "set_discussion": true, "set_proposal_state": true,
 		"split_proposal": true, "update_incident": true, "wiki_suggest": true, "wiki_write": true}

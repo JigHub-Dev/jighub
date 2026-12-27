@@ -10,6 +10,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"jighub/internal/config"
+	"jighub/internal/deps/osv"
 	"jighub/internal/jigd"
 	"jighub/internal/notify"
 	"jighub/internal/salud"
@@ -30,12 +31,15 @@ func newHealth(cfg config.Config, pool *pgxpool.Pool, q store.Querier, jd *jigd.
 			return salud.Respaldo{Known: vm.Known, Last: vm.Last, Late: vm.Late, Failed: vm.Failed, RestoreFailed: vm.RestoreFailed,
 				OffsiteFailed: vm.OffsiteFailed, Room: vm.Room}
 		}}
+	if cfg.OSV {
+		v.OSVFallos = osv.New(q).Failures
+	}
 	// El instalador deja ese archivo junto a la marca de disco lleno cuando jigd.toml se quedó sin ella.
 	if cfg.DiskFullFile != "" {
 		marca := filepath.Join(filepath.Dir(cfg.DiskFullFile), "jigd-sin-freno")
 		v.JigSinFreno = func() bool { _, err := os.Stat(marca); return err == nil }
 	}
-	// Con tope de instalación el correo del disco lo manda internal/espacio, una vez y aunque no haya correo («Para mirar»).
+	// Con tope de instalación el correo del disco lo manda internal/espacio, una vez y aunque no haya correo («Avisos»).
 	if srv.Space().Total > 0 && !watched {
 		srv.Space().DiskUsed = disk
 		v.DiscoAjeno = true

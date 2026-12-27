@@ -11,7 +11,9 @@ import (
 	"jighub/internal/api"
 	"jighub/internal/authz"
 	"jighub/internal/config"
+	"jighub/internal/idioma"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vcomunidad"
 )
 
@@ -36,9 +38,9 @@ func (s *Server) installSteps(ctx context.Context, u store.User, projects, perso
 	cloud := s.cfg.Mode == config.ModeCloud
 	var steps []vcomunidad.InstallStep
 	if !cloud {
-		steps = append(steps, vcomunidad.InstallStep{Key: "direccion", Title: "Dirección pública con TLS",
-			Body:  "Sin una dirección https que otras máquinas alcancen, las cookies pueden viajar sin cifrar y los enlaces de los avisos no sirven fuera de este equipo. Las passkeys quedan atadas a la dirección: conviene fijarla antes de registrar ninguna.",
-			Check: "Se marca cuando la dirección es https, no apunta a esta máquina y el modo de desarrollo está apagado.",
+		steps = append(steps, vcomunidad.InstallStep{Key: "direccion", Title: textos.ComunidadPortalInstalarDirTitulo.T(ctx),
+			Body:  textos.ComunidadPortalInstalarDirCuerpo.T(ctx),
+			Check: textos.ComunidadPortalInstalarDirMarca.T(ctx),
 			Done:  s.cfg.PublicTLS(), Vars: []string{"JIGHUB_BASE_URL", "JIGHUB_DEV"}})
 	}
 	passkeys, err := s.q.CountPasskeys(ctx, u.ID)
@@ -51,38 +53,38 @@ func (s *Server) installSteps(ctx context.Context, u store.User, projects, perso
 	if s.cfg.JigdURL != "" {
 		engineVar = "JIGHUB_JIGD_URL"
 	}
-	backup, backupBody := false, "jighub no sabe si hay respaldos, porque no tiene dónde leer la marca del último. Si se daña el disco, se pierde todo lo que no esté copiado."
+	backup, backupBody := false, textos.ComunidadPortalInstalarSinMarcaRespaldo.T(ctx)
 	if dir := strings.TrimSpace(os.Getenv("JIGHUB_BACKUP_STATUS_DIR")); dir != "" {
 		backup = estadoRespaldo(dir, time.Now()) == "ok"
-		backupBody = "No consta un respaldo terminado bien en las últimas 26 horas. Si se daña el disco, se pierde todo lo posterior al último que haya."
+		backupBody = textos.ComunidadPortalInstalarSinRespaldoReciente.T(ctx)
 	}
 	steps = append(steps,
-		vcomunidad.InstallStep{Key: "acceso", Title: "Passkey o segundo factor en tu cuenta",
-			Body:  "Tu cuenta puede cambiar toda la instalación y todavía no tiene ninguno de los dos.",
-			Check: "Se marca cuando tu cuenta tiene una passkey o la verificación en dos pasos.",
-			Done:  secured, Action: "Ir a Seguridad", Href: "/ajustes/seguridad"},
-		vcomunidad.InstallStep{Key: "correo", Title: "Correo saliente",
-			Body:  "No sale ningún correo: los avisos solo se ven en la web y nadie puede crear ni recuperar su cuenta con un código por correo.",
-			Check: "Se marca cuando jighub arrancó con un servidor de correo y un remitente.",
+		vcomunidad.InstallStep{Key: "acceso", Title: textos.ComunidadPortalInstalarAccesoTitulo.T(ctx),
+			Body:  textos.ComunidadPortalInstalarAccesoCuerpo.T(ctx),
+			Check: textos.ComunidadPortalInstalarAccesoMarca.T(ctx),
+			Done:  secured, Action: textos.ComunidadPortalInstalarAccesoAccion.T(ctx), Href: "/ajustes/seguridad"},
+		vcomunidad.InstallStep{Key: "correo", Title: textos.ComunidadPortalInstalarCorreoTitulo.T(ctx),
+			Body:  textos.ComunidadPortalInstalarCorreoCuerpo.T(ctx),
+			Check: textos.ComunidadPortalInstalarCorreoMarca.T(ctx),
 			Done:  s.vivo.Mail, Vars: []string{"JIGHUB_SMTP_ADDR", "JIGHUB_SMTP_FROM"}},
-		vcomunidad.InstallStep{Key: "respaldos", Title: "Respaldos", Body: backupBody,
-			Check: "Se marca cuando hay un respaldo terminado bien en las últimas 26 horas.",
-			Done:  backup, Vars: []string{"JIGHUB_BACKUP_STATUS_DIR"}, Action: "Ver respaldos", Href: "/admin/respaldos"},
-		vcomunidad.InstallStep{Key: "motor", Title: "Conexión con jigd",
-			Body:  "jigd guarda el código. Sin él no se puede ver, crear ni importar proyectos.",
-			Check: "Se marca cuando jigd responde al abrir esta página.",
+		vcomunidad.InstallStep{Key: "respaldos", Title: textos.ComunidadPortalInstalarRespaldosTitulo.T(ctx), Body: backupBody,
+			Check: textos.ComunidadPortalInstalarRespaldosMarca.T(ctx),
+			Done:  backup, Vars: []string{"JIGHUB_BACKUP_STATUS_DIR"}, Action: textos.ComunidadPortalInstalarRespaldosAccion.T(ctx), Href: "/admin/respaldos"},
+		vcomunidad.InstallStep{Key: "motor", Title: textos.ComunidadPortalInstalarMotorTitulo.T(ctx),
+			Body:  textos.ComunidadPortalInstalarMotorCuerpo.T(ctx),
+			Check: textos.ComunidadPortalInstalarMotorMarca.T(ctx),
 			Done:  engineOK, Vars: []string{engineVar}},
 	)
 	if !cloud {
 		steps = append(steps,
-			vcomunidad.InstallStep{Key: "proyecto", Title: "Primer proyecto",
-				Body:  "La instalación no tiene ningún proyecto: no hay código que ver ni tronco donde entrar cambios.",
-				Check: "Se marca cuando hay al menos un proyecto.",
-				Done:  projects > 0, Action: "Crear un proyecto", Href: "/nuevo"},
-			vcomunidad.InstallStep{Key: "invitaciones", Title: "Invitar a alguien más",
-				Body:  "Solo hay una cuenta de persona: nadie más puede revisar, ni entrar si tú no puedes.",
-				Check: "Se marca cuando hay una segunda persona con cuenta; una invitación sin aceptar no basta.",
-				Done:  persons > 1, Action: "Invitar", Href: "/orgs/" + s.org.Slug + "/miembros"},
+			vcomunidad.InstallStep{Key: "proyecto", Title: textos.ComunidadPortalInstalarProyectoTitulo.T(ctx),
+				Body:  textos.ComunidadPortalInstalarProyectoCuerpo.T(ctx),
+				Check: textos.ComunidadPortalInstalarProyectoMarca.T(ctx),
+				Done:  projects > 0, Action: textos.ComunidadPortalInstalarProyectoAccion.T(ctx), Href: "/nuevo"},
+			vcomunidad.InstallStep{Key: "invitaciones", Title: textos.ComunidadPortalInstalarInvitarTitulo.T(ctx),
+				Body:  textos.ComunidadPortalInstalarInvitarCuerpo.T(ctx),
+				Check: textos.ComunidadPortalInstalarInvitarMarca.T(ctx),
+				Done:  persons > 1, Action: textos.ComunidadPortalInstalarInvitarAccion.T(ctx), Href: "/orgs/" + s.org.Slug + "/miembros"},
 		)
 	}
 	return steps
@@ -97,7 +99,7 @@ func (s *Server) setupStepsAPI(ctx context.Context, actor authz.Actor) ([]api.Se
 	}
 	_, _, engineOK, _ := s.pingBackends(ctx)
 	var out []api.SetupStep
-	for _, st := range s.installSteps(ctx, store.User{ID: actor.ID}, ov.Projects, ov.Persons, engineOK) {
+	for _, st := range s.installSteps(idioma.Con(ctx, string(idioma.ES)), store.User{ID: actor.ID}, ov.Projects, ov.Persons, engineOK) {
 		x := api.SetupStep{Key: st.Key, Title: st.Title, Done: st.Done, Body: st.Body, Check: st.Check, Variables: []string{}, Path: st.Href}
 		x.Variables = append(x.Variables, st.Vars...)
 		out = append(out, x)
@@ -134,7 +136,7 @@ func (s *Server) adminInstallSteps(w http.ResponseWriter, r *http.Request, u sto
 		return
 	}
 	_, _, engineOK, _ := s.pingBackends(r.Context())
-	vm := vcomunidad.InstallStepsVM{Page: s.adminPage(w, r, u, "Primeros pasos", "Primeros pasos"),
+	vm := vcomunidad.InstallStepsVM{Page: s.adminPage(w, r, u, textos.ComunidadPortalInstalarTitulo.T(r.Context()), textos.ComunidadPortalInstalarTitulo.T(r.Context())),
 		Steps: s.installSteps(r.Context(), u, ov.Projects, ov.Persons, engineOK), Hidden: installHidden(r)}
 	for _, st := range vm.Steps {
 		if st.Done {
@@ -150,10 +152,10 @@ func (s *Server) adminInstallStepsNotice(w http.ResponseWriter, r *http.Request,
 		return
 	}
 	cookie := &http.Cookie{Name: installCookie, Value: "1", Path: "/admin", MaxAge: 365 * 24 * 3600, HttpOnly: true, SameSite: http.SameSiteLaxMode, Secure: s.cfg.Secure()}
-	msg := "Aviso oculto en este navegador. La lista sigue en la pestaña Primeros pasos."
+	msg := textos.ComunidadPortalInstalarOculto.T(r.Context())
 	if r.PostFormValue("aviso") == "mostrar" {
 		cookie.Value, cookie.MaxAge = "", -1
-		msg = "El aviso vuelve a salir en el panel mientras falte algo."
+		msg = textos.ComunidadPortalInstalarVuelve.T(r.Context())
 	}
 	http.SetCookie(w, cookie)
 	to := "/admin/primeros-pasos"

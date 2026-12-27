@@ -23,9 +23,11 @@ import (
 	"jighub/internal/deps/lockfile"
 	"jighub/internal/deps/osv"
 	"jighub/internal/deps/sbom"
+	"jighub/internal/idioma"
 	"jighub/internal/jigd"
 	"jighub/internal/notify"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // Topes. Lo que queda fuera se dice (Status.Omitted, LockFile.Truncated).
@@ -56,10 +58,10 @@ const (
 )
 
 var (
-	ErrNotFound = errors.New("ese aviso no existe")
-	ErrState    = errors.New("el aviso ya está así")
-	ErrReason   = errors.New("escribe el motivo, de hasta 500 caracteres")
-	ErrFormat   = errors.New("el formato es spdx o cyclonedx")
+	ErrNotFound = errors.New("ese aviso no existe")                        // idioma: no
+	ErrState    = errors.New("el aviso ya está así")                       // idioma: no
+	ErrReason   = errors.New("escribe el motivo, de hasta 500 caracteres") // idioma: no
+	ErrFormat   = errors.New("el formato es spdx o cyclonedx")             // idioma: no
 )
 
 // Reader lee un archivo de un @N (jigd.Client).
@@ -82,6 +84,8 @@ type Service struct {
 	Hub   *notify.Hub // nil: no se avisa
 	// Base arma la base de fallos sobre unas consultas (las de la transacción); nil es osv.New.
 	Base func(store.Querier) Base
+	// Want pide descargar ya la base de esos ecosistemas; nil: esta instalación no descarga.
+	Want func(ctx context.Context, ecosystems []string)
 }
 
 func (s *Service) base(q store.Querier) Base {
@@ -114,8 +118,11 @@ type Status struct {
 	AlertsOmitted int
 	Files         []LockFile
 	Database      map[string]time.Time // ecosistema → última descarga; vacía, no hay base
-	Missing       []string             // ecosistemas que el proyecto usa y la base no tiene
+	Missing       []string             // ecosistemas que el proyecto usa y todavía no se han revisado
 }
+
+// checked dice si un proyecto calculado con esa marca (syncMark) se cruzó con la base de ecosystem.
+func checked(mark, ecosystem string) bool { return strings.Contains(";"+mark, ";"+ecosystem+"=") }
 
 // Total es cuántos paquetes hay entre todos los archivos.
 func (s Status) Total() int {
@@ -146,6 +153,7 @@ func (p Package) Ref() string { return p.Name + "@" + p.Version }
 // Status lee hasta dónde está calculado el proyecto.
 func (s *Service) Status(ctx context.Context, p store.Project) (Status, error) {
 	var out Status
+	var mark string
 	st, err := s.Q.GetDepsState(ctx, p.ID)
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
@@ -154,6 +162,7 @@ func (s *Service) Status(ctx context.Context, p store.Project) (Status, error) {
 	default:
 		out.Computed, out.Tx, out.ComputedAt, out.Omitted = st.Tx > 0, uint64(st.Tx), st.ComputedAt.Time, int(st.Omitted)
 		out.AlertsOmitted = int(st.AlertsOmitted)
+		mark = st.OsvSync
 	}
 	files, err := s.Q.ListDepsFiles(ctx, p.ID)
 	if err != nil {
@@ -165,7 +174,7 @@ func (s *Service) Status(ctx context.Context, p store.Project) (Status, error) {
 	for _, f := range files {
 		out.Files = append(out.Files, LockFile{Path: f.Path, Ecosystem: f.Ecosystem, Tx: uint64(f.Tx), Packages: int(f.Packages),
 			Truncated: f.Truncated, Error: f.Error, KnowsDirect: f.KnowsDirect, KnowsDev: f.KnowsDev})
-		if _, ok := out.Database[f.Ecosystem]; !ok && f.Packages > 0 && !slices.Contains(out.Missing, f.Ecosystem) {
+		if _, ok := out.Database[f.Ecosystem]; (!ok || !checked(mark, f.Ecosystem)) && f.Packages > 0 && !slices.Contains(out.Missing, f.Ecosystem) {
 			out.Missing = append(out.Missing, f.Ecosystem)
 		}
 	}
@@ -331,19 +340,19 @@ func severityRank(s string) int {
 	return 0
 }
 
-// SeverityName es la gravedad en español.
-func SeverityName(s string) string {
+// SeverityName es la gravedad como se lee.
+func SeverityName(s string) idioma.Texto {
 	switch s {
 	case "critical":
-		return "crítica"
+		return textos.CodigoAnalisisDepCritica
 	case "high":
-		return "alta"
+		return textos.CodigoAnalisisDepAlta
 	case "medium":
-		return "media"
+		return textos.CodigoAnalisisDepMedia
 	case "low":
-		return "baja"
+		return textos.CodigoAnalisisDepBaja
 	}
-	return "sin clasificar"
+	return textos.CodigoAnalisisSinClasificar
 }
 
 // Alerts devuelve todos los avisos, los más graves primero y, a igual gravedad, los que llevan más tiempo.

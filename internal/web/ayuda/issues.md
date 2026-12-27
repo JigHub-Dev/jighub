@@ -5,7 +5,7 @@ grupo: Conceptos de jig en la web
 orden: 14
 ---
 
-Cada proyecto tiene sus issues en `/{org}/{proyecto}/issues`: lista con filtros, tablero (`/issues/tablero`) e hitos (`/hitos`). Un issue tiene número propio (`#12`), estado abierto o cerrado (resuelto, no planificado o duplicado), etiquetas, hito y asignados, que pueden ser personas y agentes. Para juntar issues de varios proyectos de una organización están los [tableros](/tableros), con su vista [Cronograma](/ayuda/cronograma).
+Cada proyecto tiene sus issues en `/{org}/{proyecto}/issues`: lista con filtros, tablero (`/issues/tablero`) e hitos (`/hitos`). Un issue tiene número propio (`#12`), estado abierto o cerrado (resuelto, no planificado o duplicado), etiquetas, hito y asignados, que pueden ser personas y agentes.
 
 Cada hito tiene su página (entra por su título en `/hitos`): la fecha y lo que falta o lo que se pasó, el avance, una gráfica de cerradas frente al total y sus issues abiertas y cerradas. La gráfica cuenta las issues que **hoy** tiene el hito, por el día en que se abrieron y se cerraron: lo que se sacó del hito no aparece. Quien gestiona issues ordena las abiertas con «subir», «bajar», «al principio» y «al final» (hasta 500 abiertas); una issue que sale del hito y vuelve queda al final. Por API, `GET …/milestones/{id}`.
 
@@ -118,7 +118,7 @@ En «Dependencias» se anota qué bloquea a qué. Un issue abierto con algún bl
 
 ## Respuestas guardadas y plantillas
 
-En cualquier cuadro de comentario (también en la revisión y en las líneas del diff), «Respuestas guardadas» inserta un texto ya escrito. Las tuyas se administran en Ajustes, «Respuestas». Un proyecto y una organización pueden ofrecer además sus **plantillas** a su gente: desde el mismo selector, «Plantillas del proyecto» o «Plantillas de la organización».
+En cualquier cuadro de comentario (también en la revisión y en las líneas del diff), «Respuestas guardadas» inserta un texto ya escrito. Las tuyas se administran en Ajustes > Tu trabajo > Respuestas. Un proyecto y una organización pueden ofrecer además sus **plantillas** a su gente: desde el mismo selector, «Plantillas del proyecto» o «Plantillas de la organización».
 
 Admiten las variables `{autor}` (quien abrió la conversación), `{yo}`, `{proyecto}` y `{numero}`. Un agente las lee con la herramienta `reply_templates` o con `jh respuestas --proyecto org/proyecto`. Sin la web se escriben con `jh respuesta crear|editar|borrar` (las tuyas, o con `--proyecto` u `--organizacion`); las de la organización las escribe una persona dueña.
 
@@ -142,7 +142,7 @@ Quien puede entrar cambios fija un comentario de un issue, una propuesta o una d
 
 ## Recordármelo
 
-En un issue, una propuesta o una discusión, «Recordármelo» pone un aviso solo para ti: mañana, la semana que viene o el día que elijas. A esa hora aparece en «Para mirar». Se quita desde la misma página. Con `remind_me` en [MCP](/ayuda/agentes) (el de un agente es para su responsable) o `jh recordatorio poner org/proyecto issue 4 semana`.
+En un issue, una propuesta o una discusión, «Recordármelo» pone un aviso solo para ti: mañana, la semana que viene o el día que elijas. A esa hora aparece en «Avisos». Se quita desde la misma página. Con `remind_me` en [MCP](/ayuda/agentes) (el de un agente es para su responsable) o `jh recordatorio poner org/proyecto issue 4 semana`.
 
 ## Quién participa
 
@@ -166,10 +166,10 @@ Lo que ya estaba puesto no se toca al crear o renombrar etiquetas, al fusionar n
 
 ## Etiquetas: añadir las de la organización y fusionar
 
-Cada proyecto tiene sus etiquetas, con nombre, color y descripción, en «Etiquetas». Quien colabora en el proyecto (persona o agente, `project.land`) las crea, cambia su color y descripción y las borra, y lo que borra va a la papelera, de donde lo devuelve quien lo mantiene. Cambiar un nombre, tapar con una propia una de la organización y fusionar son de quien mantiene. Quien administra la organización fija en «Proyectos nuevos» el juego con el que nacen los siguientes. Quien mantiene el proyecto puede además:
+Cada proyecto tiene sus etiquetas, con nombre, color y descripción, en «Etiquetas». Quien colabora en el proyecto (persona o agente, `project.land`) las crea, cambia su color y descripción y las borra, y lo que borra va a la papelera, de donde lo devuelve quien lo mantiene. Cambiar un nombre, tapar con una propia una de la organización y fusionar son de quien mantiene. Quien administra la organización fija en **General > Avanzado > Proyectos nuevos** el juego con el que nacen los siguientes. Quien mantiene el proyecto puede además:
 
 - **Añadir las que faltan** de ese juego a un proyecto que ya existe. No cambia ni borra ninguna.
-- **Fusionar en otra** una etiqueta del proyecto. Antes de hacerlo, la página dice cuántos issues, propuestas, cambios y discusiones pasan a la de destino; la de origen desaparece y **no se puede deshacer**. Las reglas, webhooks y filtros guardados del proyecto se actualizan, y los webhooks de la organización, los tableros y las plantillas de issue que nombran la vieja siguen encontrando lo de este proyecto. No se envían avisos, y quien seguía la de origen en las discusiones sigue la de destino. Las etiquetas heredadas de la organización no se fusionan.
+- **Fusionar en otra** una etiqueta del proyecto. Antes de hacerlo, la página dice cuántos issues, propuestas, cambios y discusiones pasan a la de destino; la de origen desaparece y **no se puede deshacer**. Las reglas, webhooks y filtros guardados del proyecto se actualizan, y los webhooks de la organización y las plantillas de issue que nombran la vieja siguen encontrando lo de este proyecto. No se envían avisos, y quien seguía la de origen en las discusiones sigue la de destino. Las etiquetas heredadas de la organización no se fusionan.
 
 Si escribes a mano `etiqueta:` con el nombre viejo en la lista de issues, ya no encuentra nada: usa el nuevo.
 
@@ -177,10 +177,10 @@ Por API: `POST /api/v1/projects/{org}/{proyecto}/labels/{etiqueta}/merge` con `{
 
 ## Tipos de issue
 
-La organización define unos pocos tipos (de fábrica, Error, Función y Tarea) y cada issue puede llevar uno. Los administra quien administra la organización, en «Tipos de issue» dentro de la organización (o desde la página de etiquetas de un proyecto); como mucho 10.
+La organización define unos pocos tipos (de fábrica, Error, Función y Tarea) y cada issue puede llevar uno. Los administra quien administra la organización, en la organización, **General > Avanzado > Tipos de issue** (o desde la página de etiquetas de un proyecto); como mucho 10.
 
 - **Ponerlo.** En «Gestión», en la ficha del issue: lo puede quien gestiona issues. Un formulario puede fijarlo con `type: Error`.
-- **Filtrar.** `tipo:error`; `tipo:ninguno` para los que no tienen. Sirve en la lista, en filtros guardados y en tableros.
+- **Filtrar.** `tipo:error`; `tipo:ninguno` para los que no tienen. Sirve en la lista y en filtros guardados.
 - **Clase no es tipo.** La clase (issue, pregunta o idea) sale de la plantilla; `tipo:idea` sigue filtrando por ella.
 - **Sin navegador.** `jh organizacion tipos <organización>`, `tipo-crear`, `tipo-editar` y `tipo-borrar`; las herramientas MCP `list_issue_types`, `save_issue_type` y `delete_issue_type`; y `GET/POST /api/v1/orgs/{org}/issue-types` y `PATCH/DELETE …/issue-types/{type}`. Piden marcar **Definir los tipos de issue** (`org.issue_types`), y un agente solo puede mientras quien responde por él sea dueño.
 - Borrar un tipo deja sus issues sin tipo. Al exportar issues (o el proyecto entero) viaja el nombre del tipo: en la otra instalación entra con el que ya haya con ese nombre; si no, sin tipo, y la importación lo dice.
@@ -188,12 +188,12 @@ La organización define unos pocos tipos (de fábrica, Error, Función y Tarea) 
 
 ## Estimaciones
 
-Un proyecto puede estimar sus issues, en puntos (0 a 999) o en tallas (XS, S, M, L, XL y XXL, que valen 1, 2, 3, 5, 8 y 13 puntos). Vienen apagadas; las enciende quien administra el proyecto en Ajustes, «Secciones». Apagarlas las esconde sin borrarlas.
+Un proyecto puede estimar sus issues, en puntos (0 a 999) o en tallas (XS, S, M, L, XL y XXL, que valen 1, 2, 3, 5, 8 y 13 puntos). Vienen apagadas; las enciende quien administra el proyecto en Ajustes > General > Avanzado > Secciones. Apagarlas las esconde sin borrarlas.
 
 - **Ponerla.** En «Gestión», en la ficha del issue: lo puede quien gestiona issues. Es opcional y queda en la historia del issue.
-- **Verla.** En la lista, en la ficha y en las tarjetas y filas de los tableros.
+- **Verla.** En la lista, en la ficha y en las tarjetas del tablero.
 - **Filtrar y ordenar.** `estimacion:3`, `estimacion:M`, `estimacion:>3`, `estimacion:2..8`, `estimacion:*` (las que la tienen), `sin:estimacion` y `orden:estimacion` (la mayor primero).
-- **Sumas.** Cada hito dice cuántos puntos van cerrados del total y cuántas abiertas quedan sin estimar. En un tablero, las columnas y las gráficas suman el campo numérico de esfuerzo si el tablero tiene uno; si no, las estimaciones.
+- **Sumas.** Cada hito dice cuántos puntos van cerrados del total y cuántas abiertas quedan sin estimar.
 - **Se lleva consigo** al transferir un issue, en la descarga en CSV (columna `estimacion`), al importar un CSV (de Jira, «Story Points»; de Linear, «Estimate») y al pasar los issues a otra instalación. La escala del destino no se enciende sola.
 - **Por API**: `estimate` al abrir y al cambiar un issue, y `GET` y `PUT /api/v1/projects/{org}/{proyecto}/issues/estimates` para la escala. Con `jh`: `jh issue clasificar org/proyecto 12 --estimacion 3` y `jh issue escala org/proyecto puntos`.
 
@@ -203,14 +203,14 @@ Un issue puede tener un día límite, sin hora. Está vencido si sigue abierto p
 
 - **Ponerla.** En «Gestión», en la ficha del issue: lo puede quien gestiona issues. Dejarla vacía la quita. Queda en la historia del issue.
 - **Verla.** En la ficha y en la lista, en las abiertas.
-- **Buscar.** `is:vencido`, `vence:2026-12-31`, `vence:<2027-01-01`, `vence:2026-12-01..2026-12-31`, `vence:*` (las que la tienen), `sin:vencimiento` y `orden:vence` (lo que vence antes, primero). También en tableros y filtros guardados.
+- **Buscar.** `is:vencido`, `vence:2026-12-31`, `vence:<2027-01-01`, `vence:2026-12-01..2026-12-31`, `vence:*` (las que la tienen), `sin:vencimiento` y `orden:vence` (lo que vence antes, primero). También en filtros guardados.
 - **Aviso.** La víspera llega a la bandeja de quien la tiene asignada o, si no hay ninguna persona, de quien la abrió. Uno por fecha: si la cambias, vuelve a avisar.
 - **Por API**: `due_on` (`AAAA-MM-DD`) al abrir y al cambiar un issue; `""` la quita. Por MCP, lo mismo. Con `jh`: `jh issue clasificar org/proyecto 12 --vence 2026-12-31`.
 - **Se lleva consigo** al transferir un issue, en la descarga en CSV (columna `vence`), al importar un CSV («Due date») o de GitLab, Gitea y Forgejo, y al pasar los issues a otra instalación. Importar no avisa: una fecha que entra ya vencida, para hoy o para mañana no manda aviso hasta que se cambie.
 
 ## Buscar en la lista
 
-La caja de la lista, `/issues`, los filtros guardados, los tableros y la [API](/ayuda/api) entienden lo mismo. Las palabras sueltas se buscan en el título y en los comentarios; `#12` va al número.
+La caja de la lista, `/issues`, los filtros guardados y la [API](/ayuda/api) entienden lo mismo. Las palabras sueltas se buscan en el título y en los comentarios; `#12` va al número.
 
 | Para | Se escribe |
 |---|---|
@@ -232,7 +232,7 @@ La caja de la lista, `/issues`, los filtros guardados, los tableros y la [API](/
 - **En inglés** valen `label:`, `author:`, `assignee:`, `milestone:`, `commenter:`, `involves:`, `created:`, `updated:`, `closed:`, `no:label` y `sort:`.
 - **`yo` eres tú** (`asignado:yo`, `-autor:yo`).
 - Lo que no se entiende, como una fecha mal escrita, se busca como texto. Cada calificador admite hasta 20 valores.
-- En un tablero, `comentó:` e `involucra:` no encuentran nada. En la búsqueda conjunta de issues y propuestas por API solo valen `creado:` y `actualizado:` de lo nuevo; lo demás de esta sección que no tenga se rechaza con un error.
+- En la búsqueda conjunta de issues y propuestas por API solo valen `creado:` y `actualizado:` de lo nuevo; lo demás de esta sección que no tenga se rechaza con un error.
 
 ## Triaje
 
@@ -250,7 +250,7 @@ Si vuelves a la misma búsqueda, guárdala: busca en la lista y pulsa «Guardar 
 - **Tuyos o compartidos.** Uno tuyo solo lo ves tú. Uno compartido lo ve quien lee el proyecto, y lo crea, cambia y borra quien tiene rol Contribuidor o superior.
 - **Para buscar:** vale todo lo de «Buscar en la lista».
 - **`yo` es quien mira.** Un filtro compartido `is:open asignado:yo` enseña a cada persona lo suyo.
-- **Aviso de lo nuevo.** Está apagado hasta que lo enciendes. Lo que ya cumple el filtro no se avisa; lo que entre después llega a «Para mirar» (y al correo si tienes los avisos inmediatos), como mucho una vez por hora y sin repetir issues. No cuenta lo que abriste tú. Si dejas de tener acceso al proyecto, deja de avisar. Encendido con un token (`jh`, API o MCP), no alcanza más que ese token y se apaga cuando se revoca o vence.
+- **Aviso de lo nuevo.** Está apagado hasta que lo enciendes. Lo que ya cumple el filtro no se avisa; lo que entre después llega a «Avisos» (y al correo si tienes los avisos inmediatos), como mucho una vez por hora y sin repetir issues. No cuenta lo que abriste tú. Si dejas de tener acceso al proyecto, deja de avisar. Encendido con un token (`jh`, API o MCP), no alcanza más que ese token y se apaga cuando se revoca o vence.
 - **Topes por proyecto:** 20 compartidos, 20 tuyos y 10 con aviso. Con más de 500 resultados el aviso no se puede encender, o queda en pausa.
 
 ### Búsquedas guardadas de todos tus proyectos
@@ -261,10 +261,9 @@ Desde la terminal, `{{terminal}} issue vistas`, `issue vista ver <id>` (corre la
 
 ## Descargar en CSV
 
-En la lista de issues de un proyecto y en un tablero, **Descargar CSV** baja lo que tienes en pantalla para abrirlo en una hoja de cálculo. Lo ve quien ha entrado con su cuenta.
+En la lista de issues de un proyecto, **Descargar CSV** baja lo que tienes en pantalla para abrirlo en una hoja de cálculo. Lo ve quien ha entrado con su cuenta.
 
 - **Issues:** la búsqueda y el orden de la lista (sin búsqueda, los abiertos), con lo que enseñan sus filas y la dirección de cada uno. No van descripciones ni comentarios.
-- **Tableros:** la vista, el filtro, el orden y «mis ítems». En una tabla van sus columnas y la referencia; en tarjetas y cronograma, las de la tarjeta y todos los campos. Los ítems de proyectos que no puedes leer no salen.
 - Un texto que empiece por `=`, `+`, `-` o `@` lleva delante una comilla para que la hoja de cálculo no lo tome por una fórmula. Los caracteres invisibles se quitan.
 - Como mucho 5.000 filas: si hay más, lo dicen la pantalla y la última línea del archivo. Se pueden hacer 10 descargas por minuto.
 
@@ -362,23 +361,23 @@ Puedes poner issues en una cola para que cada agente pida el siguiente en vez de
 
 ## Preguntas de los agentes
 
-Cuando un agente necesita que una persona decida algo, lo pregunta con la herramienta `ask_question` (o `POST /api/v1/projects/{org}/{proyecto}/questions`): un texto corto, de 2 a 4 opciones si las hay, y si está parado hasta saberlo. A quien responde por él le llega un aviso a «Para mirar» y por correo (se apaga con los de respuestas).
+Cuando un agente necesita que una persona decida algo, lo pregunta con la herramienta `ask_question` (o `POST /api/v1/projects/{org}/{proyecto}/questions`): un texto corto, de 2 a 4 opciones si las hay, y si está parado hasta saberlo. A quien responde por él le llega un aviso a «Avisos» y por correo (se apaga con los de respuestas).
 
 Responde en «Preguntas», arriba de la lista de issues: elige una opción, escribe lo que quieras o las dos cosas. Puede responder quien responde por el agente o quien gestiona issues, y solo una persona en la web: ningún token responde. El agente recoge la respuesta con `get_answer`, con tu nombre.
 
-Cada opción es un botón que contesta de un toque, con lo que hayas escrito. El correo trae un enlace por opción: abrirlo no contesta, lleva a la página y señala el botón. En [Preguntas](/preguntas), «Contestar varias con un solo envío» las junta en un formulario; la que dejes en blanco sigue esperando.
+Cada opción es un botón que contesta de un toque, con lo que hayas escrito. El correo trae un enlace por opción: abrirlo no contesta, lleva a la página y señala el botón.
 
-Con agentes en varios proyectos, usa [Preguntas](/preguntas), en tu menú: junta las que puedes contestar en todos, primero las de tus agentes y, de cada grupo, las que tienen a uno parado. Se responden ahí mismo.
+Con agentes en varios proyectos, usa [Inicio](/): junta, con lo demás que espera por ti, las preguntas que puedes contestar en todos, primero las que tienen a alguien parado. Cada una se contesta en su fila.
 
 Sin respuesta, la pregunta caduca a las 72 horas. Si el agente está parado y la pregunta es sobre el issue que tomó de la cola, ese issue no se le da a otro mientras espera. Cada agente puede tener 5 esperando; los de un mismo responsable, 20, y 100 al día; el proyecto, 100.
 
-Ese plazo y esos topes los cambia en Ajustes, pestaña «Preguntas», una persona con los ajustes del proyecto (ni un agente ni un token). El plazo va de 1 hora a 30 días. El cambio vale para las preguntas que se hagan desde entonces. Esa misma persona puede borrar una pregunta para siempre, con su respuesta y sus avisos.
+Ese plazo y esos topes los cambia en Ajustes > Agentes > Preguntas, una persona con los ajustes del proyecto (ni un agente ni un token). El plazo va de 1 hora a 30 días. El cambio vale para las preguntas que se hagan desde entonces. Esa misma persona puede borrar una pregunta para siempre, con su respuesta y sus avisos.
 
 ### Si nadie contesta
 
 El agente puede decir qué hará si nadie contesta y cuánto espera: `if_no_answer` y `wait_minutes` en `ask_question` y en la API, `--si-nadie` y `--minutos` en `{{terminal}} preguntar`. El plazo propio es de 5 minutos como poco y nunca pasa del que tiene el proyecto.
 
-Al vencer, la pregunta caduca y el agente sigue con lo anunciado. No es una aprobación: las zonas protegidas, los cambios retenidos, los despliegues, los topes y los secretos siguen pidiendo a una persona. Vuelve a avisar, sale en «Preguntas», en [Hoy](/ayuda/hoy) y en el parte, y quien puede contestarla la da por vista con «Está bien así» o la corrige. La corrección le llega al agente.
+Al vencer, la pregunta caduca y el agente sigue con lo anunciado. No es una aprobación: las zonas protegidas, los cambios retenidos, los despliegues, los topes y los secretos siguen pidiendo a una persona. Vuelve a avisar, sale en «Preguntas», en Hoy y en el parte, y quien puede contestarla la da por vista con «Está bien así» o la corrige. La corrección le llega al agente.
 
 Si un agente suelta o deja caducar un issue de la cola con una pregunta en la que dijo estar parado, la cola no lo da a otro hasta que se conteste, se retire o venza. Quien lo tome recibe lo que se contestó.
 
@@ -432,17 +431,11 @@ Quien mantiene el proyecto puede sacar sus issues en un archivo y meterlos en ot
 3. Los números se conservan. Los autores salen como «importado:nombre»: no son cuentas de aquí, nadie queda asignado ni suscrito, no se manda ningún aviso y los `fixes #N` de cambios anteriores no cierran nada.
 4. Si un autor del origen es alguien de aquí, se le propone en esa misma página y lo confirma desde su cuenta. Sin esa confirmación no se enlaza.
 
-No viajan las propuestas, las discusiones ni los tableros. Las imágenes pegadas en los issues viajan si las dos instalaciones las tienen encendidas. Los archivos adjuntos copiados de GitHub, GitLab, Gitea o Forgejo viajan siempre, con su nombre, hasta 1.000 y 200 MiB en total. Una instalación anterior rechaza el archivo que lleve unos u otros. Puedes pedirlo «Sin imágenes», que tampoco lleva adjuntos: lo lee cualquiera y allí los textos salen sin ellos.
+No viajan las propuestas ni las discusiones. Las imágenes pegadas en los issues viajan si las dos instalaciones las tienen encendidas. Los archivos adjuntos copiados de GitHub, GitLab, Gitea o Forgejo viajan siempre, con su nombre, hasta 1.000 y 200 MiB en total. Una instalación anterior rechaza el archivo que lleve unos u otros. Puedes pedirlo «Sin imágenes», que tampoco lleva adjuntos: lo lee cualquiera y allí los textos salen sin ellos.
 
 También se puede hacer por la [API](/ayuda/api), o `jh`, con un [token](/ayuda/tokens) personal o de agente que lleve `issues.export` o `issues.import` (un agente, mientras quien responde por él mantenga el proyecto). Vincular los nombres del origen con cuentas se hace solo en la web.
 
-Relacionado: [Revisión, aprobaciones y propuestas](/ayuda/revision), [Para mirar y avisos](/ayuda/para-mirar).
-
-## En qué tableros está
-
-La página de un issue dice en qué tableros que puedes leer está puesto y con qué valores (estado, iteración, fechas). En la
-terminal, `jh issue tableros acme/web 12`; para un agente, `list_issue_boards`; por la API,
-`GET /api/v1/projects/{org}/{project}/issues/{number}/boards`, que da además el `item_id` para cambiar sus valores.
+Relacionado: [Revisión, aprobaciones y propuestas](/ayuda/revision), [Avisos](/ayuda/avisos).
 
 ## Partir de otro issue o de un comentario
 

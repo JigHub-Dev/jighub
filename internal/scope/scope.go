@@ -29,6 +29,8 @@ const (
 	TrunkClose = "trunk_close"
 	// Reject tampoco: solo deja rechazar, no aprobar. Con él retira alguien lo que escribió (internal/approvals).
 	Reject = "reject"
+	// VerifyNow tampoco: solo deja pedir una verificación, no cancelarla ni tocar sus reglas, que son de `admin`.
+	VerifyNow = "verify_now"
 )
 
 // All es el alcance de una operación sobre todos los proyectos.

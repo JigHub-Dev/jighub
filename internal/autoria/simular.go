@@ -30,17 +30,17 @@ type ZonePattern []string
 // CompileZone compila los patrones; el error dice cuál no vale y por qué.
 func CompileZone(patterns []string) ([]ZonePattern, error) {
 	if len(patterns) == 0 || len(patterns) > MaxZonePatterns {
-		return nil, fmt.Errorf("di de 1 a %d patrones", MaxZonePatterns)
+		return nil, fmt.Errorf("di de 1 a %d patrones", MaxZonePatterns) // idioma: no (solo API)
 	}
 	out := make([]ZonePattern, 0, len(patterns))
 	for _, p := range patterns {
 		if p == "" || len(p) > 512 || strings.HasPrefix(p, "/") || strings.ContainsAny(p, "[]{}\\\x00") {
-			return nil, fmt.Errorf("el patrón %q no es una ruta relativa con *, ? o **", p)
+			return nil, fmt.Errorf("el patrón %q no es una ruta relativa con *, ? o **", p) // idioma: no (solo API)
 		}
 		parts := strings.Split(strings.ToLower(p), "/")
 		for _, c := range parts {
 			if c == "" || c != "**" && strings.Contains(c, "**") {
-				return nil, fmt.Errorf("el patrón %q no vale: sin componentes vacíos, y ** tiene que ser un nombre entero", p)
+				return nil, fmt.Errorf("el patrón %q no vale: sin componentes vacíos, y ** tiene que ser un nombre entero", p) // idioma: no (solo API)
 			}
 		}
 		out = append(out, parts)

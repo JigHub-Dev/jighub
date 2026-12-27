@@ -3,14 +3,17 @@
 package mensaje
 
 import (
+	"context"
 	"regexp"
 	"strings"
+
+	"jighub/internal/textos"
 )
 
 // SinTitulo es lo que se lista de un mensaje que solo trae avales: un título vacío dejaría la fila sin nada que abrir.
-const SinTitulo = "Sin motivo"
+const SinTitulo = "Sin motivo" // idioma: no: EnIdioma lo traduce al pintar
 
-const oculto = "(correo oculto)"
+const oculto = "(correo oculto)" // idioma: no: EnIdioma lo traduce al pintar
 
 var (
 	// aval es una línea que firma el cambio o dice con qué se escribió: no cuenta por qué se hizo.
@@ -86,4 +89,12 @@ func SinCorreosP(s *string) *string {
 	}
 	limpio := SinCorreos(*s)
 	return &limpio
+}
+
+// EnIdioma traduce al idioma de ctx lo que este paquete pone en un título o en un texto: SinTitulo y el correo escondido.
+func EnIdioma(ctx context.Context, s string) string {
+	if s == SinTitulo {
+		return textos.ProyectoBaseBSinMotivo.T(ctx)
+	}
+	return strings.ReplaceAll(s, oculto, textos.ProyectoBaseBCorreoOculto.T(ctx))
 }

@@ -14,7 +14,7 @@ import (
 )
 
 // ErrBadText es lo que devuelve la lectura de un formulario que trae un texto que no vale.
-var ErrBadText = errors.New("texto con un carácter nulo o que no es UTF-8")
+var ErrBadText = errors.New("texto con un carácter nulo o que no es UTF-8") // idioma: no: interno; la web dice el suyo
 
 // Valid dice si s se puede guardar.
 func Valid(s string) bool { return utf8.ValidString(s) && strings.IndexByte(s, 0) < 0 }

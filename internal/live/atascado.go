@@ -129,7 +129,7 @@ func (w *Watcher) stuckEvents(ctx context.Context, p store.Project, ss *stuckSta
 			// Los milisegundos exactos bailan entre lecturas: se agrupan de 10 en 10 s para que sea la misma espera.
 			Key: fmt.Sprintf("atascado:%s:espera:%s:%d", p.ID, wt.Folder, since/10000),
 		}); err != nil {
-			failed = errors.Join(failed, fmt.Errorf("espera atascada de %s: %w", wt.Folder, err))
+			failed = errors.Join(failed, fmt.Errorf("espera atascada de %s: %w", wt.Folder, err)) // idioma: no: registro
 			unsent[subject] = true
 		}
 	}

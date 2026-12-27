@@ -6,7 +6,6 @@ package informeuso
 import (
 	"context"
 	"encoding/csv"
-	"errors"
 	"io"
 	"strconv"
 	"time"
@@ -16,7 +15,9 @@ import (
 
 	"jighub/internal/cuentas"
 	"jighub/internal/hojacsv"
+	"jighub/internal/idioma"
 	"jighub/internal/rls"
+	"jighub/internal/textos"
 )
 
 // DefaultDays son los días sin actividad a partir de los que una persona cuenta como inactiva si no se dice otra cosa.
@@ -84,7 +85,7 @@ type Cuenta struct {
 }
 
 // ErrDays: los días no valen.
-var ErrDays = errors.New("los días sin actividad son un número de 1 a 36500")
+var ErrDays = idioma.NuevoError(textos.OrgDDaysRange)
 
 // Resumir clasifica las personas con esos días de margen.
 func Resumir(people []cuentas.Persona, ahora time.Time, days int) (Personas, []Cuenta) {
@@ -146,7 +147,7 @@ func Leer(ctx context.Context, pool *pgxpool.Pool, days int, ahora time.Time) (I
 		return Informe{}, err
 	}
 	out.People, out.Accounts = Resumir(people, ahora, days)
-	ctx = rls.Maintenance(ctx, "informe de uso de la instalación")
+	ctx = rls.Maintenance(ctx, "informe de uso de la instalación") // idioma: no
 	if err := pool.QueryRow(ctx, `SELECT count(*), count(*) FILTER (WHERE disabled_at IS NOT NULL) FROM users
 		WHERE kind = 'agent' AND deleted_at IS NULL`).Scan(&out.Agents.Total, &out.Agents.Disabled); err != nil {
 		return Informe{}, err
@@ -191,7 +192,7 @@ func (inf Informe) WriteCSV(w io.Writer, section string) error {
 			_ = cw.Write([]string{hojacsv.Celda(c.Handle), c.State, strconv.FormatBool(c.Admin), c.CreatedAt.UTC().Format(time.RFC3339), last})
 		}
 	default:
-		return errors.New("la parte es organizations o accounts")
+		return idioma.NuevoError(textos.OrgDReportSection)
 	}
 	cw.Flush()
 	return cw.Error()

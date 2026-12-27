@@ -3,7 +3,6 @@ package issues
 import (
 	"context"
 	"errors"
-	"strconv"
 	"strings"
 	"time"
 
@@ -17,6 +16,7 @@ import (
 	"jighub/internal/labels"
 	"jighub/internal/papelera"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // Milestone es un hito con su progreso.
@@ -38,16 +38,16 @@ type Milestone struct {
 }
 
 // PointsText es lo hecho en puntos: «12 de 20 puntos · 2 abiertas sin estimar». Vacío si no hay nada que decir.
-func (m Milestone) PointsText() string {
+func (m Milestone) PointsText() string { return m.PointsTextIn(textos.IssuesEEspanol()) }
+
+// PointsTextIn es PointsText en el idioma de ctx.
+func (m Milestone) PointsTextIn(ctx context.Context) string {
 	if !m.Estimates || m.PointsTotal == 0 && (m.Unestimated == 0 || m.Total() == 0) {
 		return ""
 	}
-	t := strconv.Itoa(m.PointsDone) + " de " + strconv.Itoa(m.PointsTotal) + " puntos"
-	switch {
-	case m.Unestimated == 1:
-		t += " · 1 abierta sin estimar"
-	case m.Unestimated > 1:
-		t += " · " + strconv.Itoa(m.Unestimated) + " abiertas sin estimar"
+	t := textos.IssuesEPuntos.T(ctx, m.PointsDone, m.PointsTotal)
+	if m.Unestimated > 0 {
+		t += " · " + textos.IssuesESinEstimar.T(ctx, m.Unestimated)
 	}
 	return t
 }
@@ -136,6 +136,19 @@ func (s *Service) Milestones(ctx context.Context, p conv.Project) ([]Milestone, 
 			m.Estimates, m.PointsTotal, m.PointsDone, m.Unestimated = true, int(r.EstimateTotal), int(r.EstimateDone), int(r.UnestimatedOpen)
 		}
 		out = append(out, m)
+	}
+	return out, nil
+}
+
+// MilestoneNames son los hitos para elegir o filtrar: solo ID, título y estado, sin contar sus issues (Milestones los cuenta).
+func (s *Service) MilestoneNames(ctx context.Context, p conv.Project) ([]Milestone, error) {
+	rows, err := s.q.ListMilestoneNames(ctx, p.ID)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]Milestone, 0, len(rows))
+	for _, r := range rows {
+		out = append(out, Milestone{ID: r.ID, Title: r.Title, State: r.State})
 	}
 	return out, nil
 }

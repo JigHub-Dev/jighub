@@ -21,7 +21,7 @@ import (
 // plazo («Revocar»): lo anterior a esa hora que no cumplía el tope de entonces deja de servir.
 
 // TokenTooLongReason es la negativa por el tope de días.
-const TokenTooLongReason = "la organización o el proyecto admiten credenciales de menos días que esta: emite un token más corto o vuelve a iniciar la sesión"
+const TokenTooLongReason = "la organización o el proyecto admiten credenciales de menos días que esta: emite un token más corto o vuelve a iniciar la sesión" // idioma: no, motivo que comparan los programas e interno
 
 func (t *TokenScope) dated() bool { return t != nil && !t.Born.IsZero() }
 
@@ -66,7 +66,7 @@ func (a *Authorizer) outOfDays(ctx context.Context, t *TokenScope, org uuid.UUID
 	if rls.From(ctx).Covers(rls.Scope{Org: org}) {
 		err = read(ctx)
 	} else {
-		err = db.Seeing(ctx, org, "authz: tope de días de las credenciales", read)
+		err = db.Seeing(ctx, org, "authz: tope de días de las credenciales", read) // idioma: no, motivo que comparan los programas e interno
 	}
 	if err != nil {
 		return false, nil, err

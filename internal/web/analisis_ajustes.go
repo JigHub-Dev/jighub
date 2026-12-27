@@ -12,7 +12,9 @@ import (
 	"jighub/internal/analysis"
 	"jighub/internal/audit"
 	"jighub/internal/authz"
+	"jighub/internal/idioma"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 	"jighub/internal/web/vistas/vcodigo"
 )
@@ -25,13 +27,13 @@ func init() {
 		p.HandleFunc("POST "+b+"/umbrales", s.project(s.writer(authz.ProjectSettings, s.analysisThresholdSave)))
 		p.HandleFunc("POST "+b+"/umbrales/quitar", s.project(s.writer(authz.ProjectSettings, s.analysisThresholdRemove)))
 	})
-	vbase.AuditLabels[audit.AnalysisSettings] = "Cambió los ajustes de los informes de análisis"
-	vbase.AuditLabels[audit.AnalysisResultsGone] = "Envió un informe de análisis que quitó resultados abiertos"
+	vbase.AuditLabels[audit.AnalysisSettings] = textos.CodigoAnalisisAuditAjustes.En(idioma.ES)
+	vbase.AuditLabels[audit.AnalysisResultsGone] = textos.CodigoAnalisisAuditQuito.En(idioma.ES)
 }
 
 // analysisSettingsVM arma la pantalla con lo guardado. ok=false: ya respondió.
 func (s *Server) analysisSettingsVM(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) (vcodigo.AnalysisSettingsVM, bool) {
-	base, _, ok := s.settingsBase(w, r, ref, u, "analisis", "Análisis")
+	base, _, ok := s.settingsBase(w, r, ref, u, "analisis", textos.CodigoAnalisisAnalisis.T(r.Context()))
 	if !ok {
 		return vcodigo.AnalysisSettingsVM{}, false
 	}
@@ -39,13 +41,13 @@ func (s *Server) analysisSettingsVM(w http.ResponseWriter, r *http.Request, ref 
 	set, err := s.analysis.Settings(r.Context(), ref.Project.ID)
 	if err != nil {
 		s.logErr(r, err)
-		s.fail(w, r, http.StatusInternalServerError, "No se pudieron leer los ajustes", "Es un fallo nuestro; inténtalo de nuevo.")
+		s.fail(w, r, http.StatusInternalServerError, textos.CodigoAnalisisNoAjustes.T(r.Context()), textos.CodigoAnalisisFalloNuestro.T(r.Context()))
 		return vm, false
 	}
 	vm.Severity, vm.Coverage, vm.Notify, vm.All = set.GateSeverity, strconv.Itoa(set.GateCoverage), set.Notify, set.GateAll
 	if vm.Thresholds, err = s.analysis.Thresholds(r.Context(), ref.Project.ID); err != nil {
 		s.logErr(r, err)
-		s.fail(w, r, http.StatusInternalServerError, "No se pudieron leer los ajustes", "Es un fallo nuestro; inténtalo de nuevo.")
+		s.fail(w, r, http.StatusInternalServerError, textos.CodigoAnalisisNoAjustes.T(r.Context()), textos.CodigoAnalisisFalloNuestro.T(r.Context()))
 		return vm, false
 	}
 	return vm, true
@@ -81,7 +83,7 @@ func (s *Server) analysisThresholdRemove(w http.ResponseWriter, r *http.Request,
 
 func (s *Server) analysisThresholdDone(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u store.User, err error) {
 	if err == nil {
-		s.finish(w, r, ref.Base()+"/ajustes/analisis", nil, "Guardado.")
+		s.finish(w, r, ref.Base()+"/ajustes/analisis", nil, textos.CodigoAnalisisGuardado.T(r.Context()))
 		return
 	}
 	vm, ok := s.analysisSettingsVM(w, r, ref, &u)
@@ -92,13 +94,13 @@ func (s *Server) analysisThresholdDone(w http.ResponseWriter, r *http.Request, r
 	status := http.StatusUnprocessableEntity
 	switch {
 	case errors.As(err, &agent):
-		status, vm.Alert = http.StatusForbidden, agent.Msg
+		status, vm.Alert = http.StatusForbidden, agent.In(r.Context())
 	case errors.Is(err, analysis.ErrThreshold), errors.Is(err, analysis.ErrThresholdLimit):
-		vm.Alert = err.Error()
+		vm.Alert = idioma.Mensaje(r.Context(), err)
 	case errors.Is(err, analysis.ErrNotFound):
-		status, vm.Alert = http.StatusNotFound, "Ese umbral ya no está."
+		status, vm.Alert = http.StatusNotFound, textos.CodigoAnalisisUmbralNoEsta.T(r.Context())
 	default:
-		status, vm.Alert = http.StatusInternalServerError, ownFault(r.Context(), "No se guardó. Prueba otra vez en un momento.", err)
+		status, vm.Alert = http.StatusInternalServerError, ownFault(r.Context(), textos.CodigoAnalisisNoSeGuardoPrueba.T(r.Context()), err)
 	}
 	s.render(w, r, status, vcodigo.AnalysisSettingsView(vm))
 }
@@ -126,7 +128,7 @@ func (s *Server) analysisSettingsSave(w http.ResponseWriter, r *http.Request, re
 			analysis.Settings{GateSeverity: severity, GateCoverage: minimum, Notify: notify, GateAll: all}, authz.ActorOf(u), clientIP(r))
 	}
 	if err == nil {
-		s.finish(w, r, ref.Base()+"/ajustes/analisis", nil, "Guardado.")
+		s.finish(w, r, ref.Base()+"/ajustes/analisis", nil, textos.CodigoAnalisisGuardado.T(r.Context()))
 		return
 	}
 	vm, ok := s.analysisSettingsVM(w, r, ref, &u)
@@ -136,9 +138,9 @@ func (s *Server) analysisSettingsSave(w http.ResponseWriter, r *http.Request, re
 	vm.Severity, vm.Coverage, vm.Notify, vm.All = severity, coverage, notify, all
 	status := http.StatusUnprocessableEntity
 	if errors.Is(err, analysis.ErrSettings) {
-		vm.Alert = err.Error()
+		vm.Alert = idioma.Mensaje(r.Context(), err)
 	} else {
-		status, vm.Alert = http.StatusInternalServerError, ownFault(r.Context(), "No se guardó. Prueba otra vez en un momento.", err)
+		status, vm.Alert = http.StatusInternalServerError, ownFault(r.Context(), textos.CodigoAnalisisNoSeGuardoPrueba.T(r.Context()), err)
 	}
 	s.render(w, r, status, vcodigo.AnalysisSettingsView(vm))
 }

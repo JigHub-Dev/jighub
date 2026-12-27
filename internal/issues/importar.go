@@ -205,14 +205,15 @@ func (s *Service) importLabelIDs(ctx context.Context, p conv.Project, in []Impor
 	if len(in) == 0 {
 		return nil, nil
 	}
-	have, err := s.labels.Effective(ctx, p)
+	byName, err := s.labels.IDs(ctx, p) // corre una vez por issue o por tanda: sin el recuento de usos de Effective
 	if err != nil {
 		return nil, err
 	}
-	byName := map[string]uuid.UUID{}
-	for _, l := range have {
-		byName[strings.ToLower(l.Name)] = l.ID
-	}
+	return s.importLabelsNamed(ctx, p, in, byName)
+}
+
+// importLabelsNamed es importLabelIDs con los nombres que ya hay; las que crea quedan en byName.
+func (s *Service) importLabelsNamed(ctx context.Context, p conv.Project, in []ImportLabel, byName map[string]uuid.UUID) ([]uuid.UUID, error) {
 	var out []uuid.UUID
 	seen := map[uuid.UUID]bool{}
 	for _, l := range in {
@@ -299,13 +300,11 @@ func ensureScanState(ctx context.Context, q *store.Queries, projectID uuid.UUID)
 	return q.SetIssueScanState(ctx, store.SetIssueScanStateParams{ProjectID: projectID, ScannedTx: tip})
 }
 
-// Import guarda un issue de origen: lo abre si es nuevo, o pone al día el que ya se importó (estado y comentarios nuevos,
-// etiquetas y asignados que faltaban). Nada de lo que ya hay se borra ni se pisa: el texto y el título importados no se
-// vuelven a escribir, porque en jighub alguien pudo editarlos.
-func (s *Service) Import(ctx context.Context, p conv.Project, in ImportInput) (ImportResult, error) {
-	title := strings.Join(strings.Fields(in.Title), " ")
+// tidyImport deja el título, el autor y el motivo de cierre como se guardan.
+func tidyImport(in *ImportInput) (title string, err error) {
+	title = strings.Join(strings.Fields(in.Title), " ")
 	if title == "" {
-		return ImportResult{}, ErrImportTitle
+		return "", ErrImportTitle
 	}
 	if r := []rune(title); len(r) > 200 {
 		title = strings.TrimSpace(string(r[:200]))
@@ -315,6 +314,17 @@ func (s *Service) Import(ctx context.Context, p conv.Project, in ImportInput) (I
 	}
 	if !in.Open && in.Reason != Resolved && in.Reason != NotPlanned {
 		in.Reason = Resolved
+	}
+	return title, nil
+}
+
+// Import guarda un issue de origen: lo abre si es nuevo, o pone al día el que ya se importó (estado y comentarios nuevos,
+// etiquetas y asignados que faltaban). Nada de lo que ya hay se borra ni se pisa: el texto y el título importados no se
+// vuelven a escribir, porque en jighub alguien pudo editarlos.
+func (s *Service) Import(ctx context.Context, p conv.Project, in ImportInput) (ImportResult, error) {
+	title, err := tidyImport(&in)
+	if err != nil {
+		return ImportResult{}, err
 	}
 	labelIDs, err := s.importLabelIDs(ctx, p, in.Labels)
 	if err != nil {
@@ -490,38 +500,51 @@ func (s *Service) Import(ctx context.Context, p conv.Project, in ImportInput) (I
 	return res, err
 }
 
+// importShape es cómo entra un issue nuevo: su clase, su columna, sus horas y, si venía cerrado, por qué y quién.
+type importShape struct {
+	kind, column     string
+	updated          time.Time
+	reason, closedBy string
+	closedAt         time.Time
+}
+
+func shapeImport(in ImportInput) importShape {
+	out := importShape{kind: "issue", column: "todo", updated: in.SourceUpdated}
+	if out.updated.IsZero() || out.updated.Before(in.CreatedAt) {
+		out.updated = in.CreatedAt
+	}
+	if in.Kind == "pregunta" || in.Kind == "idea" {
+		out.kind = in.Kind
+	}
+	// La columna solo dice algo de un issue abierto.
+	if in.Open && (in.Column == "doing" || in.Column == "review") {
+		out.column = in.Column
+	}
+	if !in.Open {
+		out.reason, out.closedBy, out.closedAt = in.Reason, in.ClosedBy, out.updated
+		if out.closedBy == "" {
+			out.closedBy = "GitHub"
+		}
+		if in.ClosedAt != nil {
+			out.closedAt = *in.ClosedAt
+		}
+	}
+	return out
+}
+
 // importNew abre el issue con las fechas de origen, su descripción y, si venía cerrado, el evento de cierre con su fecha.
 func (s *Service) importNew(ctx context.Context, q *store.Queries, p conv.Project, in ImportInput, title string, milestoneID *uuid.UUID) (store.Issue, error) {
 	n, err := NextNumber(ctx, q, p.ID)
 	if err != nil {
 		return store.Issue{}, err
 	}
-	updated := in.SourceUpdated
-	if updated.IsZero() || updated.Before(in.CreatedAt) {
-		updated = in.CreatedAt
-	}
-	kind, column := "issue", "todo"
-	if in.Kind == "pregunta" || in.Kind == "idea" {
-		kind = in.Kind
-	}
-	// La columna solo dice algo de un issue abierto.
-	if in.Open && (in.Column == "doing" || in.Column == "review") {
-		column = in.Column
-	}
+	sh := shapeImport(in)
 	params := store.InsertIssueImportedParams{
-		ProjectID: p.ID, Number: int32(n), Title: title, Kind: kind, Status: column, State: "open", AuthorName: in.Author, MilestoneID: milestoneID,
-		CreatedAt: tstz(in.CreatedAt), UpdatedAt: tstz(updated),
+		ProjectID: p.ID, Number: int32(n), Title: title, Kind: sh.kind, Status: sh.column, State: "open", AuthorName: in.Author, MilestoneID: milestoneID,
+		CreatedAt: tstz(in.CreatedAt), UpdatedAt: tstz(sh.updated),
 	}
 	if !in.Open {
-		reason, by := in.Reason, in.ClosedBy
-		if by == "" {
-			by = "GitHub"
-		}
-		closedAt := in.ClosedAt
-		if closedAt == nil {
-			closedAt = &updated
-		}
-		params.State, params.CloseReason, params.ClosedAt, params.ClosedBy = "closed", &reason, tstz(*closedAt), &by
+		params.State, params.CloseReason, params.ClosedAt, params.ClosedBy = "closed", &sh.reason, tstz(sh.closedAt), &sh.closedBy
 	}
 	iss, err := q.InsertIssueImported(ctx, params)
 	if err != nil {

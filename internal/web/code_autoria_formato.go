@@ -9,6 +9,7 @@ import (
 	"jighub/internal/blame"
 	"jighub/internal/jigd"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/tope"
 	"jighub/internal/web/vistas/vbase"
 )
@@ -16,7 +17,7 @@ import (
 // La autoría que salta los cambios de solo formato en la página de un archivo (internal/blame/skip.go;
 // docs/diseno/AUTORIA-SIN-FORMATO.md). `?formato=ver` la enseña sin saltar nada.
 
-var errSkipBusy = errors.New("demasiados cálculos de autoría a la vez")
+var errSkipBusy = errors.New("demasiados cálculos de autoría a la vez") // idioma: no (interno: no se enseña)
 
 // skipFormat salta en lineTx (una entrada por línea de la vista de `data`, la versión vtx) los cambios que lista el proyecto en la
 // punta del tronco. ok es false si no hay nada que saltar o no se pudo: entonces la autoría sale como la da jig.
@@ -24,7 +25,7 @@ func (s *Server) skipFormat(ctx context.Context, vm *vbase.FileVM, p store.Proje
 	tip := vm.Ref.Tip
 	ignored, err := s.ignoredAt(ctx, p, tip)
 	if err != nil {
-		vm.Formato.Note = "No pudimos leer " + blame.IgnoreFile + ": la autoría sale sin saltar ningún cambio."
+		vm.Formato.Note = textos.RevisionAgentesFormatoNoLeimos.T(ctx, blame.IgnoreFile)
 		return blame.Skipped{}, false
 	}
 	listed := blame.Touches(lineTx, ignored)
@@ -38,7 +39,7 @@ func (s *Server) skipFormat(ctx context.Context, vm *vbase.FileVM, p store.Proje
 	key := fmt.Sprintf("autoria-salto:%s:%d:%d:%s", s.ambito(ctx, p), tip, vtx, rel)
 	res, err := s.skipMemo(ctx, p, key, blame.SkipInput{Path: rel, Renamed: renamed, Data: data, LineTx: lineTx, Ignored: ignored, View: true})
 	if err != nil || len(res.LineTx) != len(lineTx) {
-		vm.Formato.Note = "Ahora no pudimos saltar los cambios de solo formato; la autoría sale sin saltarlos. Recarga para reintentar."
+		vm.Formato.Note = textos.RevisionAgentesFormatoNoSaltamos.T(ctx)
 		return blame.Skipped{}, false
 	}
 	vm.Formato.Txs, vm.Formato.Kept = res.Txs, res.Kept

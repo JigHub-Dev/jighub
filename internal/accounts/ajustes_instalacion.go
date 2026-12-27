@@ -15,7 +15,7 @@ const SettingOAuthRegistration = "oauth_dynamic_registration"
 
 // SetOAuthRegistration abre o cierra el registro dinámico de clientes OAuth. Solo quien administra la instalación.
 func (s *Service) SetOAuthRegistration(ctx context.Context, c Caller, open bool) error {
-	if err := s.mustAdmin(ctx, c, "registro de aplicaciones"); err != nil {
+	if err := s.mustAdmin(ctx, c, "registro de aplicaciones"); err != nil { // idioma: no, recurso de la auditoría
 		return err
 	}
 	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {

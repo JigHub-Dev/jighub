@@ -7,6 +7,7 @@ import (
 
 	"jighub/internal/codesearch"
 	"jighub/internal/jigd"
+	"jighub/internal/textos"
 	"jighub/internal/tope"
 	"jighub/internal/web/vistas/vbase"
 )
@@ -27,14 +28,14 @@ func (p *palette) otherTrunk() (name string, tip uint64, ok bool) {
 }
 
 func (p *palette) goToTrunkFile(name string, tip uint64) {
-	const busy = "El servidor está ocupado. Vuelve a probar en unos segundos."
+	busy := textos.BarraPaletaOcupado.T(p.ctx)
 	query, err := codesearch.ParseNames(p.Raw)
 	if err != nil {
-		p.note = "Escribe parte del nombre o de la ruta del archivo. Con ruta: se acota la carpeta."
+		p.note = textos.BarraPaletaConRuta.T(p.ctx)
 		return
 	}
 	if tip == 0 {
-		p.note = "Ese tronco todavía no tiene archivos."
+		p.note = textos.BarraPaletaTroncoSinArchivos.T(p.ctx)
 		return
 	}
 	ctx, release, err := tope.Heavy.TryReserve(jigd.WithTrunk(p.ctx, name), capped(searchMemory))
@@ -46,14 +47,14 @@ func (p *palette) goToTrunkFile(name string, tip uint64) {
 	snap, done, err := p.s.textSnapshot(ctx, p.Cur.Project, tip)
 	switch {
 	case errors.Is(err, codesearch.ErrListTooBig):
-		p.note = "Este proyecto tiene demasiados archivos para buscar por nombre en otro tronco."
+		p.note = textos.BarraPaletaDemasiados.T(p.ctx)
 		return
 	case errors.Is(err, codesearch.ErrListBusy):
 		p.note = busy
 		return
 	case err != nil:
 		slog.WarnContext(p.ctx, "paleta: no se pudieron listar los archivos del tronco", "proyecto", p.Cur.Project.Slug, "error", err)
-		p.note = "No se pudieron buscar los archivos."
+		p.note = textos.BarraPaletaNoSeBuscaron.T(p.ctx)
 		return
 	}
 	defer done()
@@ -69,13 +70,13 @@ func (p *palette) goToTrunkFile(name string, tip uint64) {
 	l := vbase.CodeLinks{Base: p.Cur.Base(), Trunk: name, Tx: tip, AtTip: true}
 	var items []PaletteItem
 	for _, f := range hits {
-		items = append(items, PaletteItem{T: f.Path, S: "Tronco " + name, H: l.File(f.Path), I: "file", M: true, P: fileScore(terms, f.Path)})
+		items = append(items, PaletteItem{T: f.Path, S: textos.BarraPaletaTronco.T(p.ctx, name), H: l.File(f.Path), I: "file", M: true, P: fileScore(terms, f.Path)})
 	}
-	p.Add("archivos", "Archivos", items)
+	p.Add("archivos", textos.ComunArchivos.T(p.ctx), items)
 	switch {
 	case total == 0:
-		p.note = "Ningún archivo del tronco " + name + " cumple."
+		p.note = textos.BarraPaletaNingunoEnTronco.T(p.ctx, name)
 	case total > len(hits):
-		p.note = "Hay más archivos que coinciden: escribe un poco más."
+		p.note = textos.BarraPaletaHayMas.T(p.ctx)
 	}
 }

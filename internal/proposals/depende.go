@@ -20,6 +20,7 @@ import (
 	"jighub/internal/authz"
 	"jighub/internal/jigd"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/trunks"
 )
 
@@ -60,15 +61,22 @@ func (d Dependency) RemovableBy(canLand bool) bool {
 func removalStop(number int, d Dependency, canLand bool, agent uuid.UUID) error {
 	switch {
 	case agent != uuid.Nil && d.Agent != agent:
-		return forbid("La dependencia de #%d en #%d no la pusiste tú, o no consta quién: un agente solo quita las que puso él; las demás las quita una persona.", number, d.Number)
+		return forbidSaid(func(c context.Context) string { return textos.RevisionCompararPropDepNoTuya.T(c, number, d.Number) })
 	case d.Protected && !canLand:
-		return forbid("La dependencia de #%d en #%d la puso alguien que puede unir, o no consta quién: solo la quita alguien que pueda unir.", number, d.Number)
+		return forbidSaid(func(c context.Context) string { return textos.RevisionCompararPropDepDeQuienUne.T(c, number, d.Number) })
 	}
 	return nil
 }
 
 func forbid(format string, a ...any) error {
 	return &Error{Msg: fmt.Sprintf(format, a...), Forbidden: true}
+}
+
+// forbidSaid es forbid con el texto en el idioma de quien lo lee.
+func forbidSaid(say func(context.Context) string) error {
+	e := decir(say)
+	e.Forbidden = true
+	return e
 }
 
 // Dependencies es lo que ve una propuesta: DependsOn, las que tienen que entrar antes (también las que ya entraron); Blocks, las
@@ -239,12 +247,16 @@ func dependencyStop(number int, unmet []Dependency) error {
 	for _, d := range unmet {
 		switch d.State {
 		case StateClosed:
-			return fail("#%d depende de #%d, que se cerró sin entrar: así no puede entrar. Reabre #%d o quita la dependencia.", number, d.Number, d.Number)
+			return decir(func(c context.Context) string {
+				return textos.RevisionCompararPropDepCerrada.T(c, number, d.Number, d.Number)
+			})
 		case StateReverted:
-			return fail("#%d depende de #%d, que entró y se revirtió: así no puede entrar. Vuelve a meter lo de #%d o quita la dependencia.", number, d.Number, d.Number)
+			return decir(func(c context.Context) string {
+				return textos.RevisionCompararPropDepRevertida.T(c, number, d.Number, d.Number)
+			})
 		}
 	}
-	return fail("#%d depende de %s: primero tiene que entrar %s.", number, depNumbers(unmet), depNumbers(unmet))
+	return diTexto3(textos.RevisionCompararPropDepFalta, number, depNumbers(unmet), depNumbers(unmet))
 }
 
 // depsMet: no entra antes que aquello de lo que depende. Lo llama mergeable.
@@ -265,7 +277,7 @@ func (s *Service) mayDepend(ctx context.Context, p store.Project, account store.
 	if s.ActsForAuthor(ctx, account.ID, pr) || s.access != nil && s.access.Can(ctx, actor, authz.ProjectLand, authz.ProjectRes(p)) {
 		return nil
 	}
-	return fail("Las dependencias de #%d las cambia quien la propuso o alguien que pueda unir.", pr.Number)
+	return diTexto1(textos.RevisionCompararPropDepQuienCambia, pr.Number)
 }
 
 // agentID es la cuenta de agente que pide; uuid.Nil si es una persona.
@@ -287,7 +299,7 @@ func (s *Service) dependable(ctx context.Context, p store.Project, u store.User,
 	}
 	ver := s.versionLock(pr.ID)
 	if !ver.LockWithin(2 * time.Second) {
-		return Proposal{}, nil, fail("La propuesta se está subiendo o uniendo ahora mismo. Espera unos segundos y prueba otra vez.")
+		return Proposal{}, nil, diTexto(textos.RevisionCompararPropOcupada)
 	}
 	if pr, err = s.Get(ctx, p, number); err != nil {
 		ver.Unlock()
@@ -300,7 +312,7 @@ func (s *Service) dependable(ctx context.Context, p store.Project, u store.User,
 // (la repite quien puede unir, o una persona u otro agente la que puso un agente).
 func (s *Service) AddDependency(ctx context.Context, p store.Project, u store.User, number, on int) error {
 	if on == number {
-		return fail("Una propuesta no puede depender de sí misma.")
+		return diTexto(textos.RevisionCompararPropDepDeSi)
 	}
 	pr, unlock, err := s.dependable(ctx, p, u, number)
 	if err != nil {
@@ -309,28 +321,30 @@ func (s *Service) AddDependency(ctx context.Context, p store.Project, u store.Us
 	defer unlock()
 	other, err := s.Get(ctx, p, on)
 	if errors.Is(err, ErrNotFound) {
-		return fail("No hay ninguna propuesta #%d en este proyecto.", on)
+		return diTexto1(textos.RevisionCompararPropDepNoExiste, on)
 	} else if err != nil {
 		return err
 	}
 	switch {
 	case pr.State != StateOpen:
-		return fail("La propuesta #%d ya está %s.", number, stateWord(pr.State))
+		return decir(func(c context.Context) string {
+			return textos.RevisionCompararPropYaEsta.T(c, number, StateText(pr.State).T(c))
+		})
 	case pr.PendingApproval != "":
 		return pendingStop(pr)
 	case other.State == StateMerged:
-		return fail("#%d ya entró al tronco: no hace falta depender de ella.", on)
+		return diTexto1(textos.RevisionCompararPropDepYaEntro, on)
 	case other.State == StateClosed:
-		return fail("#%d se cerró sin entrar: reábrela antes de depender de ella.", on)
+		return diTexto1(textos.RevisionCompararPropDepSeCerro, on)
 	case pr.Below == on:
-		return fail("#%d ya va encima de #%d: no entra antes que ella.", number, on)
+		return diTexto2(textos.RevisionCompararPropDepEncima, number, on)
 	}
 	added, err := s.writeDependency(ctx, p, pr, on, s.canLand(ctx, p, u), agentID(ctx, u))
 	if err != nil || !added {
 		return err
 	}
 	_ = s.conv.RecordEvent(ctx, Subject(s.cp(ctx, p), number), convActor(u), eventDependsOn, map[string]any{"on": on})
-	s.autoOff(ctx, p, pr.ID, fmt.Sprintf("ahora depende de #%d", on), &u.ID)
+	s.autoOff(ctx, p, pr.ID, fmt.Sprintf("ahora depende de #%d", on), &u.ID) // idioma: no (se guarda con el evento)
 	return nil
 }
 
@@ -363,14 +377,14 @@ WHERE id = $1`, pr.ID, on, canLand, by); err != nil {
 		return false, tx.Commit(ctx)
 	}
 	if count >= MaxDependencies {
-		return false, fail("Una propuesta puede depender de %d como mucho.", MaxDependencies)
+		return false, diTexto1(textos.RevisionCompararPropDepTope, MaxDependencies)
 	}
 	var cycle bool
 	if err := tx.QueryRow(ctx, dependsCycleQuery, p.ID, on, pr.Number).Scan(&cycle); err != nil {
 		return false, err
 	}
 	if cycle {
-		return false, fail("#%d ya espera a #%d (directamente o a través de otras): se quedarían esperándose y no entraría ninguna.", on, pr.Number)
+		return false, diTexto2(textos.RevisionCompararPropDepCirculo, on, pr.Number)
 	}
 	if _, err := tx.Exec(ctx, `UPDATE proposals SET depends_on = array_append(depends_on, $2::int),
 depends_free = CASE WHEN $3::boolean THEN array_remove(depends_free, $2::int) ELSE array_append(array_remove(depends_free, $2::int), $2::int) END,
@@ -390,7 +404,9 @@ func (s *Service) RemoveDependency(ctx context.Context, p store.Project, u store
 	}
 	defer unlock()
 	if pr.State == StateMerged {
-		return fail("La propuesta #%d ya está %s.", number, stateWord(pr.State))
+		return decir(func(c context.Context) string {
+			return textos.RevisionCompararPropYaEsta.T(c, number, StateText(pr.State).T(c))
+		})
 	}
 	if err := s.dropDependency(ctx, pr, on, s.canLand(ctx, p, u), agentID(ctx, u)); err != nil {
 		return err
@@ -414,7 +430,7 @@ FROM proposals WHERE id = $1 FOR UPDATE`, pr.ID, on).Scan(&has, &d.Protected, &b
 		return err
 	}
 	if !has {
-		return fail("#%d no depende de #%d.", pr.Number, on)
+		return diTexto2(textos.RevisionCompararPropDepNoDepende, pr.Number, on)
 	}
 	if by != nil {
 		d.Agent = *by

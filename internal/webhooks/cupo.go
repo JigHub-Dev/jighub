@@ -13,7 +13,9 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"jighub/internal/idioma"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // Cupo de pruebas y reenvíos, juntos, por minuto (web y API). Es por proceso.
@@ -28,11 +30,10 @@ const (
 	MaxPendingPerOrg  = 1000
 )
 
-const queueFull = "cola llena: hay demasiadas entregas pendientes de este webhook o de su organización"
+const queueFull = "cola llena: hay demasiadas entregas pendientes de este webhook o de su organización" // idioma: no
 
 // ErrQueueFull dice que no cabe otra prueba o reenvío: saldría anotado como fallido sin llegar a mandarse.
-var ErrQueueFull = fmt.Errorf("la cola de entregas está llena (admite %d pendientes por webhook y %d por organización): espera un minuto a que salgan y vuelve a intentarlo",
-	MaxPendingPerHook, MaxPendingPerOrg)
+var ErrQueueFull = idioma.NuevoError(textos.EnjambreAgentesColaLlena(MaxPendingPerHook, MaxPendingPerOrg))
 
 // room comprueba que cabe otra entrega pedida a mano, antes de gastar cupo.
 func (s *Service) room(ctx context.Context, hook uuid.UUID) error {
@@ -47,8 +48,7 @@ func (s *Service) room(ctx context.Context, hook uuid.UUID) error {
 }
 
 // ErrTooMany dice que se gastó el cupo de pruebas y reenvíos del minuto.
-var ErrTooMany = fmt.Errorf("se llegó al cupo de pruebas y reenvíos (%d por minuto en cada webhook y %d en la organización); espera un minuto y vuelve a intentarlo",
-	MaxManualPerMinute, MaxManualPerOrgMinute)
+var ErrTooMany = idioma.NuevoError(textos.EnjambreAgentesCupoPruebas(MaxManualPerMinute, MaxManualPerOrgMinute))
 
 // manualQuota recuerda cuándo se pidió cada prueba o reenvío del último minuto. El valor cero sirve.
 type manualQuota struct {
@@ -115,7 +115,7 @@ func (s *Service) overDay(ctx context.Context, hook uuid.UUID) (string, error) {
 		return "", err
 	}
 	again := row.WindowStart.Time.Add(24 * time.Hour).UTC().Format("2006-01-02 15:04")
-	return fmt.Sprintf("se llegó al tope de %d entregas al día: se puede reenviar a partir del %s (UTC)", s.perOwnerDay, again), nil
+	return fmt.Sprintf("se llegó al tope de %d entregas al día: se puede reenviar a partir del %s (UTC)", s.perOwnerDay, again), nil // idioma: no
 }
 
 // TurnOf dice de quién es una entrega. found es falso si la entrega o su webhook ya no existen: no queda nada que hacer.

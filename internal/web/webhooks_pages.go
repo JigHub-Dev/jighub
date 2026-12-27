@@ -2,6 +2,7 @@ package web
 
 import (
 	"cmp"
+	"context"
 	"encoding/json"
 	"errors"
 	"log/slog"
@@ -16,9 +17,12 @@ import (
 
 	"jighub/internal/accounts"
 	"jighub/internal/audit"
+	"jighub/internal/auth"
 	"jighub/internal/authz"
+	"jighub/internal/idioma"
 	"jighub/internal/notify"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 	"jighub/internal/web/vistas/vcuentas"
 	"jighub/internal/webhooks"
@@ -28,9 +32,9 @@ import (
 // Las dos comparten lógica y vistas; solo cambia el alcance y las migas. El secreto de firma se muestra una sola vez.
 
 func init() {
-	vbase.AuditLabels[audit.OrgWebhookNotice] = "Cambió un webhook de una organización tuya"
-	vbase.AuditLabels[audit.OrgWebhookReview] = "Te tocó revisar webhooks de una organización tuya"
-	vbase.AuditLabels[audit.WebhookRedelivered] = "Reenvió una entrega de un webhook"
+	vbase.AuditLabels[audit.OrgWebhookNotice] = textos.CuentasTokensAuditWebhookOrg.En(idioma.ES)
+	vbase.AuditLabels[audit.OrgWebhookReview] = textos.CuentasTokensAuditRevisar.En(idioma.ES)
+	vbase.AuditLabels[audit.WebhookRedelivered] = textos.CuentasTokensAuditReenvio.En(idioma.ES)
 }
 
 // hookCtx es lo que comparten los manejadores: quién pide, dónde y con qué alcance.
@@ -75,7 +79,7 @@ func (s *Server) orgHook(f func(*hookCtx)) http.HandlerFunc {
 			return
 		}
 		if !s.authz.Can(r.Context(), c.Actor, authz.OrgSettings, authz.OrgRes(org.ID)) {
-			s.fail(w, r, http.StatusForbidden, "Los webhooks de la organización son de sus dueños", "Pídele el rol de dueño a quien administra la organización. Los de un proyecto los maneja su mantenedor en Ajustes → Webhooks.")
+			s.fail(w, r, http.StatusForbidden, textos.CuentasTokensHooksDuenos.T(r.Context()), textos.CuentasTokensHooksDuenosQue.T(r.Context()))
 			return
 		}
 		ov := s.orgBase(w, r, u, c, org, role, "webhooks", "Webhooks")
@@ -85,51 +89,64 @@ func (s *Server) orgHook(f func(*hookCtx)) http.HandlerFunc {
 	})
 }
 
+// hookRefusal es el *accounts.Error de un «no» de internal/webhooks, que la web enseña en el idioma de quien mira.
+type hookRefusal struct {
+	refusal *accounts.Error
+	cause   error
+}
+
+func (e *hookRefusal) Error() string                      { return e.refusal.Error() }
+func (e *hookRefusal) Unwrap() error                      { return e.refusal }
+func (e *hookRefusal) Mensaje(ctx context.Context) string { return auth.Mensaje(ctx, e.cause) }
+
 func hookErr(err error) error {
+	refuse := func(kind accounts.Kind) error {
+		return &hookRefusal{&accounts.Error{Kind: kind, Msg: err.Error()}, err}
+	}
 	var ue *webhooks.UnknownEventError
 	var te *webhooks.TemplateError
 	switch {
 	case errors.As(err, &te), errors.Is(err, webhooks.ErrTemplateFormat), errors.As(err, &ue), errors.Is(err, webhooks.ErrName), errors.Is(err, webhooks.ErrURL), errors.Is(err, webhooks.ErrFormat), errors.Is(err, webhooks.ErrEvents), errors.Is(err, webhooks.ErrLabels), errors.Is(err, webhooks.ErrPaths), errors.Is(err, webhooks.ErrTrunks),
 		errors.Is(err, webhooks.ErrTelegramToken), errors.Is(err, webhooks.ErrTelegramChat), errors.Is(err, webhooks.ErrTelegramURL), errors.Is(err, webhooks.ErrURLIsTelegram):
-		return &accounts.Error{Kind: accounts.KindInvalid, Msg: err.Error()}
+		return refuse(accounts.KindInvalid)
 	case errors.Is(err, webhooks.ErrDailyScope), errors.Is(err, webhooks.ErrDailyHour), errors.Is(err, webhooks.ErrDailyZone):
-		return &accounts.Error{Kind: accounts.KindInvalid, Msg: err.Error()}
+		return refuse(accounts.KindInvalid)
 	case errors.Is(err, webhooks.ErrDailyDenied):
-		return &accounts.Error{Kind: accounts.KindForbidden, Msg: err.Error()}
+		return refuse(accounts.KindForbidden)
 	case errors.Is(err, webhooks.ErrLimit):
-		return &accounts.Error{Kind: accounts.KindConflict, Msg: err.Error()}
+		return refuse(accounts.KindConflict)
 	case errors.Is(err, webhooks.ErrNotFound):
-		return &accounts.Error{Kind: accounts.KindNotFound, Msg: err.Error()}
+		return refuse(accounts.KindNotFound)
 	case errors.Is(err, webhooks.ErrTooMany), errors.Is(err, webhooks.ErrQueueFull):
-		return &accounts.Error{Kind: accounts.KindRate, Msg: err.Error(), Retry: time.Minute} // finish: 429 con Retry-After
+		return &hookRefusal{&accounts.Error{Kind: accounts.KindRate, Msg: err.Error(), Retry: time.Minute}, err} // finish: 429 con Retry-After
 	}
 	return err
 }
 
-func (s *Server) hookRow(h webhooks.Hook, base string) vcuentas.HookRow {
+func (s *Server) hookRow(ctx context.Context, h webhooks.Hook, base string) vcuentas.HookRow {
 	row := vcuentas.HookRow{Hook: h, Href: base + "/" + h.ID.String()}
 	if slices.Contains(h.Events, webhooks.Wildcard) {
-		row.EventText = "Todos los eventos"
+		row.EventText = textos.CuentasTokensTodosEventos.T(ctx)
 		for _, e := range h.Events {
 			if webhooks.Explicit(e) {
-				row.EventText += " y " + strings.ToLower(webhooks.TypeLabel(e))
+				row.EventText = textos.CuentasTokensYAdemas.T(ctx, row.EventText, strings.ToLower(webhooks.TypeLabel(e)))
 			}
 		}
 	} else {
 		var names []string
 		for _, e := range h.Events {
-			names = append(names, webhooks.TypeLabel(e))
+			names = append(names, webhooks.TypeName(ctx, e))
 		}
 		row.EventText = strings.Join(names, ", ")
 	}
 	if len(h.Labels) > 0 {
-		row.EventText += " · solo con etiqueta: " + strings.Join(h.Labels, ", ")
+		row.EventText += textos.CuentasTokensSoloEtiqueta.T(ctx, strings.Join(h.Labels, ", "))
 	}
 	if len(h.Paths) > 0 {
-		row.EventText += " · cambios solo en: " + strings.Join(h.Paths, ", ")
+		row.EventText += textos.CuentasTokensSoloRutas.T(ctx, strings.Join(h.Paths, ", "))
 	}
 	if len(h.Trunks) > 0 {
-		row.EventText += " · solo en los troncos: " + strings.Join(h.Trunks, ", ")
+		row.EventText += textos.CuentasTokensSoloTroncos.T(ctx, strings.Join(h.Trunks, ", "))
 	}
 	return row
 }
@@ -161,11 +178,11 @@ func (s *Server) auditHook(h *hookCtx, action, id string) {
 func (s *Server) hookList(h *hookCtx) {
 	list, err := s.hooks.List(h.r.Context(), h.scope)
 	if err != nil {
-		s.fail(h.w, h.r, http.StatusInternalServerError, "No pudimos leer los webhooks", err.Error())
+		s.fail(h.w, h.r, http.StatusInternalServerError, textos.CuentasTokensNoLeimosHooks.T(h.r.Context()), err.Error())
 		return
 	}
 	for _, x := range list {
-		h.vm.Hooks = append(h.vm.Hooks, s.hookRow(x, h.base))
+		h.vm.Hooks = append(h.vm.Hooks, s.hookRow(h.r.Context(), x, h.base))
 	}
 	s.render(h.w, h.r, http.StatusOK, vcuentas.HookListPage(h.vm))
 }
@@ -221,7 +238,7 @@ func (s *Server) hookCreate(h *hookCtx) {
 	}
 	s.auditHook(h, audit.WebhookCreated, hk.ID.String())
 	// El secreto solo se muestra aquí: la respuesta no se guarda en ninguna caché.
-	h.vm.Hook = ptr(s.hookRow(hk, h.base))
+	h.vm.Hook = ptr(s.hookRow(h.r.Context(), hk, h.base))
 	h.vm.Secret = secret
 	h.w.Header().Set("Cache-Control", "no-store")
 	s.hookDetailRender(h)
@@ -237,7 +254,7 @@ func (s *Server) hookPreviewTemplate(h *hookCtx) {
 	body, err := s.hooks.Preview(formVal(h.r, "plantilla"), formVal(h.r, "muestra"))
 	problem := ""
 	if err != nil {
-		problem = err.Error() // errores de validación: texto fijo y nombres de la propia plantilla
+		problem = auth.Mensaje(h.r.Context(), err) // errores de validación: texto fijo y nombres de la propia plantilla
 	}
 	s.render(h.w, h.r, http.StatusOK, vcuentas.HookPreview(string(body), problem))
 }
@@ -249,7 +266,7 @@ func (s *Server) hookDetail(h *hookCtx) {
 	if !ok {
 		return
 	}
-	h.vm.Hook = ptr(s.hookRow(hk, h.base))
+	h.vm.Hook = ptr(s.hookRow(h.r.Context(), hk, h.base))
 	s.hookDetailRender(h)
 }
 
@@ -281,11 +298,11 @@ func (s *Server) hookDetailRender(h *hookCtx) {
 	h.vm.HistoryDays = days
 	rows, next, err := s.hooks.Deliveries(h.r.Context(), h.vm.Hook.ID, cur, 20)
 	if err != nil {
-		s.fail(h.w, h.r, http.StatusInternalServerError, "No pudimos leer el historial", err.Error())
+		s.fail(h.w, h.r, http.StatusInternalServerError, textos.CuentasTokensNoLeimosHist.T(h.r.Context()), err.Error())
 		return
 	}
 	for _, d := range rows {
-		dr := vcuentas.DeliveryRow{Delivery: d, EventLabel: webhooks.TypeLabel(d.EventType), Pretty: prettyJSON(d.Payload)}
+		dr := vcuentas.DeliveryRow{Delivery: d, EventLabel: webhooks.TypeName(h.r.Context(), d.EventType), Pretty: prettyJSON(d.Payload)}
 		h.vm.Rows = append(h.vm.Rows, dr)
 	}
 	if next != nil {
@@ -317,7 +334,7 @@ func (s *Server) hookUpdate(h *hookCtx) {
 	if err == nil {
 		s.auditHook(h, audit.WebhookUpdated, hk.ID.String())
 	}
-	s.finish(h.w, h.r, h.base+"/"+hk.ID.String(), hookErr(err), "Cambios guardados.")
+	s.finish(h.w, h.r, h.base+"/"+hk.ID.String(), hookErr(err), textos.CuentasTokensGuardados.T(h.r.Context()))
 }
 
 func (s *Server) hookToggle(h *hookCtx) {
@@ -330,9 +347,9 @@ func (s *Server) hookToggle(h *hookCtx) {
 	if err == nil {
 		s.auditHook(h, audit.WebhookUpdated, hk.ID.String())
 	}
-	msg := "Webhook apagado."
+	msg := textos.CuentasTokensApagado.T(h.r.Context())
 	if on {
-		msg = "Webhook encendido."
+		msg = textos.CuentasTokensEncendido.T(h.r.Context())
 	}
 	s.finish(h.w, h.r, h.base+"/"+hk.ID.String(), hookErr(err), msg)
 }
@@ -344,14 +361,14 @@ func (s *Server) hookDaily(h *hookCtx) {
 		return
 	}
 	var d *webhooks.Daily
-	msg := "Parte diario apagado."
+	msg := textos.CuentasTokensParteApagado.T(h.r.Context())
 	if formVal(h.r, "parte") == "si" {
 		hour, err := strconv.Atoi(formVal(h.r, "hora"))
 		if err != nil {
 			hour = -1
 		}
 		d = &webhooks.Daily{Hour: hour, Zone: formVal(h.r, "zona")}
-		msg = "Parte diario encendido."
+		msg = textos.CuentasTokensParteEncendido.T(h.r.Context())
 	}
 	_, err := s.hooks.SetDaily(h.r.Context(), hk.ID, h.u.ID, d)
 	if err == nil {
@@ -372,7 +389,7 @@ func (s *Server) hookRotate(h *hookCtx) {
 	}
 	s.auditHook(h, audit.WebhookSecret, hk.ID.String())
 	cur, _ := s.hooks.Get(h.r.Context(), hk.ID)
-	h.vm.Hook = ptr(s.hookRow(cur, h.base))
+	h.vm.Hook = ptr(s.hookRow(h.r.Context(), cur, h.base))
 	h.vm.Secret = secret
 	h.w.Header().Set("Cache-Control", "no-store")
 	s.hookDetailRender(h)
@@ -388,7 +405,7 @@ func (s *Server) hookPing(h *hookCtx) {
 		s.finish(h.w, h.r, h.base+"/"+hk.ID.String(), hookErr(err), "")
 		return
 	}
-	s.finish(h.w, h.r, h.base+"/"+hk.ID.String(), nil, "Prueba enviada ("+d.ID.String()[:8]+"). El resultado aparece en el historial en unos segundos.")
+	s.finish(h.w, h.r, h.base+"/"+hk.ID.String(), nil, textos.CuentasTokensPruebaEnviada.T(h.r.Context(), d.ID.String()[:8]))
 }
 
 func (s *Server) hookDelete(h *hookCtx) {
@@ -400,7 +417,7 @@ func (s *Server) hookDelete(h *hookCtx) {
 	if err == nil {
 		s.auditHook(h, audit.WebhookDeleted, hk.ID.String())
 	}
-	s.finish(h.w, h.r, h.base, hookErr(err), "Webhook borrado.")
+	s.finish(h.w, h.r, h.base, hookErr(err), textos.CuentasTokensBorrado.T(h.r.Context()))
 }
 
 func (s *Server) hookRedeliver(h *hookCtx) {
@@ -413,7 +430,7 @@ func (s *Server) hookRedeliver(h *hookCtx) {
 		var d webhooks.Delivery
 		if d, err = s.hooks.GetDelivery(h.r.Context(), did); err == nil && d.WebhookID == hk.ID {
 			_, err = s.hooks.Redeliver(h.r.Context(), did)
-			s.finish(h.w, h.r, h.base+"/"+hk.ID.String(), hookErr(err), "Entrega reenviada. El resultado aparece arriba en el historial.")
+			s.finish(h.w, h.r, h.base+"/"+hk.ID.String(), hookErr(err), textos.CuentasTokensReenviada.T(h.r.Context()))
 			return
 		}
 	}

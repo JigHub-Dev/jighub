@@ -46,12 +46,14 @@ func (a *API) SetTools(t Tools) {
 	a.handle("GET "+b+"/changes/{tx}/my-files", a.need(a.changeMyFiles))            // mis_archivos.go
 	a.handle("GET "+b+"/changes/{tx}/patch", a.any(a.changePatch))                  // parche.go
 	a.handle("GET "+b+"/changes/{tx}/review-summary", a.any(a.changeReviewSummary)) // resumen_revision.go
+	a.handle("GET "+b+"/changes/{tx}/weakened-tests", a.any(a.changeWeakenedTests)) // pruebas_debilitadas.go
 	a.handle("GET "+b+"/compare/review-summary", a.any(a.compareReviewSummary))
 	a.handle("GET "+b+"/compare/patch", a.any(a.comparePatch))           // parche.go
 	a.handle("GET "+b+"/changes/{tx}/viewed", a.need(a.changeViewedGet)) // cambios_vistos.go
 	a.handle("PUT "+b+"/changes/{tx}/viewed", a.need(a.changeViewedPut))
 	a.handle("POST "+b+"/changes/{tx}/revert", a.need(a.changeRevert))
 	a.handle("POST "+b+"/reverts", a.need(a.revertMany))
+	a.registerUndos(b) // deshacer_pedidos.go
 	a.handle("GET "+b+"/changes/{tx}/graft", a.need(a.graftList))
 	a.handle("POST "+b+"/changes/{tx}/graft", a.need(a.changeGraft))
 	a.registerCommits() // commits.go: escribir archivos
@@ -88,6 +90,7 @@ func (a *API) SetTools(t Tools) {
 	a.handle("GET "+b+"/size", a.any(a.codeSize))              // peso_codigo.go
 	a.handle("GET "+b+"/most-changed", a.any(a.mostChanged))   // mas_cambiados.go
 	a.handle("GET "+b+"/path-authors", a.any(a.pathAuthors))
+	a.handle("GET "+b+"/attempts", a.any(a.attempts))            // intentos.go
 	a.handle("POST "+b+"/path-intents", a.need(a.declareIntent)) // intenciones.go
 	a.handle("DELETE "+b+"/path-intents", a.need(a.withdrawIntent))
 	a.handle("GET "+b+"/path-owners", a.any(a.pathOwners))              // responsables_ruta.go

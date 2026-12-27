@@ -3,14 +3,15 @@ package vcodigo
 import (
 	"jighub/internal/web/ui"
 	"jighub/internal/web/vistas/vbase"
+	"jighub/internal/textos"
 )
 
 templ OrgEnvsView(vm OrgEnvsVM) {
 	@ui.Shell(vbase.ShellProps(ctx, vm.Page, "")) {
 		<div class="pagina">
-			@vbase.OrgHeader(vm.OrgVM, "Entornos", "Qué @N hay puesto en cada sitio, en los proyectos que puedes ver.")
+			@vbase.OrgHeader(vm.OrgVM, textos.EntregaBEntornos.T(ctx), textos.EntregaBOrgQueHay.T(ctx))
 			if len(vm.List) == 0 {
-				@ui.EmptyState("Todavía no hay entornos", "Se crean en los ajustes de cada proyecto.", nil)
+				@ui.EmptyState(textos.EntregaBSinEntornos.T(ctx), textos.EntregaBOrgSeCrean.T(ctx), nil)
 			} else {
 				<ul class="filas">
 					for _, e := range vm.List {
@@ -20,21 +21,21 @@ templ OrgEnvsView(vm OrgEnvsVM) {
 									<b><a href={ templ.SafeURL("/" + vm.Org.Slug + "/" + e.Project.Slug + "/entornos/" + e.Name) }>{ e.Project.Slug } · { e.Name }</a></b>
 									<small>
 										if e.Tx > 0 {
-											<span class="mono">{ vbase.Txs(e.Tx) }</span> puesto por { e.By }
+											<span class="mono">{ vbase.Txs(e.Tx) }</span> { textos.EntregaBPuestoPor.T(ctx, e.By) }
 											{ " " }
 											@ui.TimeEl(e.At)
 										} else {
-											Todavía sin ningún despliegue correcto.
+											{ textos.EntregaBTodaviaSin.T(ctx) }
 										}
 									</small>
 									if e.Running > 0 {
-										<small>En curso: <span class="mono">{ vbase.Txs(e.Running) }</span>.</small>
+										<small>{ textos.EntregaBEnCursoDos.T(ctx) } <span class="mono">{ vbase.Txs(e.Running) }</span>.</small>
 									}
 									if e.Waiting > 0 {
-										<small>{ vbase.EnvCount(int64(e.Waiting), "1 pedido espera visto bueno.", "%d pedidos esperan visto bueno.") }</small>
+										<small>{ textos.EntregaBPedidosEsperan.T(ctx, int(e.Waiting)) }</small>
 									}
 									if e.Locked {
-										<small class="entorno-espera">Bloqueado: { e.LockReason }</small>
+										<small class="entorno-espera">{ textos.EntregaBBloqueadoDos.T(ctx, e.LockReason) }</small>
 									}
 								</div>
 							</div>
@@ -42,7 +43,7 @@ templ OrgEnvsView(vm OrgEnvsVM) {
 					}
 				</ul>
 				if vm.Truncated {
-					<p class="mut">Hay más de los que caben aquí.</p>
+					<p class="mut">{ textos.EntregaBHayMas.T(ctx) }</p>
 				}
 			}
 		</div>

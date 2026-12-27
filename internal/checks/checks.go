@@ -108,14 +108,14 @@ const rowBytes = 128
 
 // Errores de validación; las capas de arriba los traducen a respuestas.
 var (
-	ErrName    = errors.New("el nombre del check debe tener entre 1 y 80 caracteres, sin saltos de línea")
-	ErrState   = errors.New("el estado debe ser pending, success, failure o error")
-	ErrSummary = errors.New("el resumen admite hasta 280 caracteres y ningún carácter nulo")
-	ErrURL     = errors.New("el enlace de detalle debe ser https:// con un nombre de sitio, sin usuario ni contraseña, y de hasta 500 caracteres")
-	ErrNoLand  = errors.New("ese cambio no existe en el tronco")
-	ErrLimit   = errors.New("ese cambio ya tiene demasiados checks (máximo 50)")
+	ErrName    = errors.New("el nombre del check debe tener entre 1 y 80 caracteres, sin saltos de línea")                                         // idioma: no
+	ErrState   = errors.New("el estado debe ser pending, success, failure o error")                                                                // idioma: no
+	ErrSummary = errors.New("el resumen admite hasta 280 caracteres y ningún carácter nulo")                                                       // idioma: no
+	ErrURL     = errors.New("el enlace de detalle debe ser https:// con un nombre de sitio, sin usuario ni contraseña, y de hasta 500 caracteres") // idioma: no
+	ErrNoLand  = errors.New("ese cambio no existe en el tronco")                                                                                   // idioma: no
+	ErrLimit   = errors.New("ese cambio ya tiene demasiados checks (máximo 50)")                                                                   // idioma: no
 	// ErrReserved es reportar con un nombre que es de jighub, o que ya escribió otra fuente.
-	ErrReserved = errors.New("ese nombre de check está reservado: los que empiezan por «jighub/» los escribe jighub")
+	ErrReserved = errors.New("ese nombre de check está reservado: los que empiezan por «jighub/» los escribe jighub") // idioma: no
 )
 
 // IsUserError dice si el error es de validación (la persona puede corregirlo).
@@ -178,7 +178,7 @@ type Entry struct {
 }
 
 // ErrCursor es pedir el historial a partir de un reporte que ya no está.
-var ErrCursor = errors.New("la lista cambió desde que empezaste a leerla: pídela desde el principio")
+var ErrCursor = errors.New("la lista cambió desde que empezaste a leerla: pídela desde el principio") // idioma: no
 
 // Notifier recibe cada reporte que cambió algo (el puente de webhooks lo implementa).
 type Notifier func(ctx context.Context, p store.Project, c Check)
@@ -381,7 +381,7 @@ func (s *Service) report(ctx context.Context, p store.Project, tx uint64, actor 
 }
 
 // ErrNoCheck dice que ese cambio no tiene un check con ese nombre.
-var ErrNoCheck = errors.New("ese cambio no tiene un check con ese nombre")
+var ErrNoCheck = errors.New("ese cambio no tiene un check con ese nombre") // idioma: no
 
 // Get devuelve el check con ese nombre sobre el cambio tx, o ErrNoCheck (también si quien lee no puede verlo).
 func (s *Service) Get(ctx context.Context, projectID uuid.UUID, tx uint64, name string, see Sight) (Check, error) {
@@ -459,7 +459,7 @@ func (s *Service) History(ctx context.Context, c Check, after *uuid.UUID, limit 
 // Sweep recorta y cuenta, por lotes, los checks guardados antes del tope (`bytes` = 0): cada transacción toma unos pocos y borra
 // como mucho sweepRows filas. Devuelve las filas borradas. Cuando no queda nada, es una consulta.
 func (s *Service) Sweep(ctx context.Context) (int64, error) {
-	ctx = rls.Maintenance(ctx, "checks: recorte del historial anterior al tope, de todas las organizaciones")
+	ctx = rls.Maintenance(ctx, "checks: recorte del historial anterior al tope, de todas las organizaciones") // idioma: no
 	var total int64
 	for range sweepRounds {
 		seen, deleted, err := s.sweepBatch(ctx)

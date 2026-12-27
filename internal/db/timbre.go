@@ -39,13 +39,13 @@ func ponerTimbre(ctx context.Context, pool *pgxpool.Pool) error {
 	var puesto bool
 	if err := pool.QueryRow(ctx, `SELECT coalesce(obj_description(to_regproc('jighub_tocar_cola'), 'pg_proc') = $1, false)
   AND (SELECT count(*) FROM pg_trigger WHERE tgrelid = 'river_job'::regclass AND tgname IN ('jighub_timbre_nuevo', 'jighub_timbre_vuelve')) = 2`, timbreVersion).Scan(&puesto); err != nil {
-		return fmt.Errorf("avisos de la cola: %w", err)
+		return fmt.Errorf("avisos de la cola: %w", err) // idioma: no
 	}
 	if puesto {
 		return nil
 	}
 	if _, err := pool.Exec(ctx, timbreDeLaCola); err != nil {
-		return fmt.Errorf("avisos de la cola: %w", err)
+		return fmt.Errorf("avisos de la cola: %w", err) // idioma: no
 	}
 	return nil
 }

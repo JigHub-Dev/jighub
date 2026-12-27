@@ -12,6 +12,7 @@ import (
 	"golang.org/x/net/html"
 	"golang.org/x/net/html/atom"
 
+	"jighub/internal/idioma"
 	"jighub/internal/pintor"
 )
 
@@ -35,6 +36,8 @@ func TestMain(m *testing.M) {
 		}
 		os.Exit(0)
 	}
+	// Las pruebas de este paquete comparan textos en español y no eligen idioma.
+	idioma.FijarPorOmision(idioma.ES)
 	os.Exit(m.Run())
 }
 

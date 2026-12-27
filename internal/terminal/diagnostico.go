@@ -445,7 +445,7 @@ func (d *diagnostico) salidaDePrograma(ruta string, args ...string) (string, err
 	ctx, cortar := context.WithTimeout(d.p.ctx, plazoDiagnostico)
 	defer cortar()
 	cmd := exec.CommandContext(ctx, ruta, args...)
-	cmd.Dir = os.TempDir()
+	cmd.Dir, cmd.Env = os.TempDir(), entornoJig()
 	cmd.WaitDelay = time.Second
 	out, err := cmd.Output()
 	return string(out), err
@@ -496,6 +496,11 @@ func textoDeJig(v []uint64) string {
 
 // versionDeJig es la de ese ejecutable; falso si no contesta como jig.
 func (d *diagnostico) versionDeJig(ruta string) ([]uint64, bool) {
+	if out, err := d.salidaDePrograma(ruta, "--version", "--json"); err == nil {
+		if v := versionDicha(out); v != nil {
+			return v, true
+		}
+	}
 	out, err := d.salidaDePrograma(ruta, "--version")
 	m := reVersionJig.FindStringSubmatch(out)
 	if err != nil || m == nil {
@@ -649,16 +654,20 @@ func (d *diagnostico) jigd(j jigDeAqui, servidores []*servidorMirado) {
 		d.falla(salidaOtro, "jigd", "", msg, arreglo...)
 		return
 	}
-	out, err := d.salidaDePrograma(ruta, "--version")
+	out, err := d.salidaDePrograma(ruta, "--version", "--json")
 	var sale *exec.ExitError
 	if err != nil && !(errors.As(err, &sale) && bytes.HasPrefix(sale.Stderr, []byte("jigd:"))) {
 		d.falla(salidaOtro, "jigd", "", "jigd está en "+linea(ruta)+" pero no arranca (de otro sistema, dañado o no es jigd)"+sinEl, reinstalar()...)
 		return
 	}
 	msg := "jigd en " + linea(ruta)
-	switch m := reVersionJigd.FindStringSubmatch(out); {
-	case m != nil:
-		msg = "jigd " + textoDeJig(numerosDeJig(m[1], m[2])) + " en " + linea(ruta)
+	suya := versionDicha(out)
+	if m := reVersionJigd.FindStringSubmatch(out); m != nil { // la 313 no atiende a --json
+		suya = numerosDeJig(m[1], m[2])
+	}
+	switch {
+	case suya != nil:
+		msg = "jigd " + textoDeJig(suya) + " en " + linea(ruta)
 	case junto && j.version != nil:
 		msg += ", junto a tu jig (" + textoDeJig(j.version) + ")"
 	}
@@ -668,12 +677,10 @@ func (d *diagnostico) jigd(j jigDeAqui, servidores []*servidorMirado) {
 	}
 	// «jig --version» añade la del jigd que está en marcha, sin arrancar ninguno.
 	if j.ruta != "" && j.version != nil {
-		dice, _ := d.salidaDePrograma(j.ruta, "--version")
-		if m := reVersionJigd.FindStringSubmatch(dice); m != nil {
-			if v := numerosDeJig(m[1], m[2]); v != nil && slices.Compare(v, j.version) != 0 {
-				d.aviso("jigd", "", msg+". El que está en marcha es "+textoDeJig(v)+" y tu jig "+textoDeJig(j.version)+": páralo y el siguiente arranca al día.", "pkill -x jigd")
-				return
-			}
+		dice, _ := d.salidaDePrograma(j.ruta, "--version", "--json")
+		if v := versionEnMarcha(dice); v != nil && slices.Compare(v, j.version) != 0 {
+			d.aviso("jigd", "", msg+". El que está en marcha es "+textoDeJig(v)+" y tu jig "+textoDeJig(j.version)+": páralo y el siguiente arranca al día.", "pkill -x jigd")
+			return
 		}
 	}
 	d.bien("jigd", "", msg+".")
@@ -791,7 +798,7 @@ func (d *diagnostico) jigDelServidor(s *servidorMirado, j jigDeAqui) {
 			arreglo = []string{entra + " --ca autoridad.pem"}
 		}
 		// Un agente trabaja sin «jig login», con «jh jig»: no es un fallo, salvo que pregunte por una carpeta que quiere subir.
-		if s.agente && t.JigAgente && strings.Contains(bajo, "no ha entrado en") && (len(p.args) == 0 || reProyecto.MatchString(p.args[0])) {
+		if s.agente && t.JigAgente && motivoDeJig(err) == jigSinSesion && (len(p.args) == 0 || reProyecto.MatchString(p.args[0])) {
 			d.aviso("jig-sesion", s.base, "jig no tiene sesión en "+t.Remoto+". Para trabajar no te hace falta: con tu token, «"+terminalid.Nombre+
 				" jig <org/proyecto> -- clone». La piden «"+terminalid.Nombre+" subir», «"+terminalid.Nombre+" bajar» y «jig clone»: «"+entra+"» (lo aprueba quien responde por ti).")
 			return

@@ -25,6 +25,8 @@ type EspacioCuenta struct {
 	Otros string
 	// Unidas dice cuánto de lo que entró con propuestas unidas no cuenta.
 	Unidas string
+	// Lower son las clases que ocupan y cómo bajar cada una, cerca del tope o pasado.
+	Lower []string
 }
 
 // Bar es el valor de la barra, de 0 a 100.
@@ -51,6 +53,8 @@ type EspacioFila struct {
 	Earlier bool
 	// EnteredID es la unida de la que quien mira puede borrar además la copia de lo que entró.
 	EnteredID string
+	// Class es de qué clase es, para el resumen de Lower.
+	Class quota.Class
 }
 
 // Size escribe lo que ocupa.

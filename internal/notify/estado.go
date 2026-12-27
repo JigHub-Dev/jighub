@@ -7,7 +7,9 @@ import (
 	"strings"
 
 	"jighub/internal/estado"
+	"jighub/internal/idioma"
 	"jighub/internal/secret"
+	"jighub/internal/textos"
 )
 
 // El correo de quien sigue el estado del servicio (internal/estado/seguir.go): la confirmación de una dirección y las novedades
@@ -17,7 +19,7 @@ import (
 const (
 	statusNewsBatch    = 500
 	statusConfirmBatch = 50
-	statusWho          = "estado del servicio" // lo que sale en el registro en vez de un usuario
+	statusWho          = "estado del servicio" // lo que sale en el registro en vez de un usuario // idioma: no
 )
 
 // flushStatus envía lo pendiente del estado del servicio. Sin Status o sin la clave de las bajas no hace nada.
@@ -99,32 +101,41 @@ func (m *Mailer) flushStatusNews(ctx context.Context) (int, error) {
 
 // statusNewsMail arma el asunto y el texto: solo lo que ya enseña la página pública.
 func (m *Mailer) statusNewsMail(list []estado.News, unsubscribe string) (subject, body string) {
+	// Quien sigue el estado no tiene cuenta: va en el idioma de la instalación.
+	ctx := idioma.Con(context.Background(), "")
 	one := true
 	for _, n := range list {
 		one = one && n.Incident == list[0].Incident
 	}
 	switch {
 	case !one:
-		subject = "jighub: novedades del estado del servicio"
+		subject = textos.EnjambreAgentesEstadoNovedades.T(ctx)
 	case list[0].Closed:
-		subject = "jighub: cerrado el incidente «" + list[0].Title + "»"
+		subject = textos.EnjambreAgentesEstadoCerrado.T(ctx, list[0].Title)
 	default:
-		subject = "jighub: incidente «" + list[0].Title + "»"
+		subject = textos.EnjambreAgentesEstadoIncidente.T(ctx, list[0].Title)
 	}
 	var b strings.Builder
-	b.WriteString("Novedades del estado del servicio de " + m.statusHost() + ".\n")
+	b.WriteString(textos.EnjambreAgentesEstadoCabecera.T(ctx, m.statusHost()) + "\n")
 	for _, n := range list {
-		state := "abierto"
+		state := textos.EnjambreAgentesEstadoAbierto.T(ctx)
 		if n.Closed {
-			state = "cerrado"
+			state = textos.EnjambreAgentesEstadoCerradoCorto.T(ctx)
 		}
 		if n.Part != "" {
-			state = estado.PartName(n.Part) + ", " + state
+			part := estado.PartName(n.Part)
+			switch n.Part {
+			case estado.PartCode:
+				part = textos.EnjambreAgentesEstadoParteCodigo.T(ctx)
+			case estado.PartJobs:
+				part = textos.EnjambreAgentesEstadoParteTareas.T(ctx)
+			}
+			state = part + ", " + state
 		}
 		b.WriteString("\n" + n.Title + " (" + state + ")\n" + n.At.UTC().Format("2006-01-02 15:04") + " UTC\n" + n.Body + "\n")
 	}
-	b.WriteString("\nEstado actual: " + m.Cfg.BaseURL + "/estado-del-servicio\n\n" +
-		"Para dejar de recibir estos correos y borrar tu dirección:\n" + unsubscribe + "\n")
+	b.WriteString("\n" + textos.EnjambreAgentesEstadoActual.T(ctx, m.Cfg.BaseURL+"/estado-del-servicio") + "\n\n" +
+		textos.EnjambreAgentesEstadoBaja.T(ctx) + "\n" + unsubscribe + "\n")
 	return subject, b.String()
 }
 
@@ -162,11 +173,12 @@ func (m *Mailer) flushStatusConfirm(ctx context.Context) (int, error) {
 			devolver()
 			return sent, err
 		}
-		body := "Alguien pidió recibir en esta dirección los incidentes del servicio de " + m.statusHost() + ".\n\n" +
-			"Para confirmarlo abre este enlace y pulsa el botón (vale un día):\n" +
+		lang := idioma.Con(ctx, "") // no tiene cuenta: el idioma de la instalación
+		body := textos.EnjambreAgentesEstadoPidieron.T(lang, m.statusHost()) + "\n\n" +
+			textos.EnjambreAgentesEstadoConfirma.T(lang) + "\n" +
 			m.Cfg.BaseURL + estado.ConfirmPath + "?t=" + token + "\n\n" +
-			"Si no lo pediste, no hagas nada: sin confirmar no recibirás nada más y la dirección se borra.\n"
-		serr := m.deliver(ctx, ClassActivity, email, "jighub: confirma que quieres los avisos del servicio", body, "", "")
+			textos.EnjambreAgentesEstadoNoPediste.T(lang) + "\n"
+		serr := m.deliver(ctx, ClassActivity, email, textos.EnjambreAgentesEstadoAsunto.T(lang), body, "", "")
 		if errors.Is(serr, ErrDailyLimit) {
 			devolver()
 			break

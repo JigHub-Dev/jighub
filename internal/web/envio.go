@@ -1,11 +1,14 @@
 package web
 
 import (
+	"context"
 	"encoding/base64"
 	"net/http"
 	"net/url"
 	"strings"
 
+	"jighub/internal/idioma"
+	"jighub/internal/textos"
 	"jighub/internal/web/ui"
 	"jighub/internal/web/vistas/vbase"
 	"jighub/internal/web/vistas/vtrabajo"
@@ -19,11 +22,15 @@ const (
 	destHeader   = "X-Jighub-Destino" // a dónde habría llevado la respuesta
 	rejectHeader = "X-Jighub-Rechazo" // marca interna de finish: nunca sale a una escritura de htmx
 
-	noticeMax     = 600
-	keptCookie    = "jighub_conserva"
-	originNotice  = "No pudimos comprobar que el envío venía de esta página. Copia lo que escribiste, recárgala y vuelve a enviar."
-	sessionNotice = "Tu sesión venció. Entra en otra pestaña y vuelve a enviarlo."
-	unsureNotice  = "Es un fallo nuestro y no sabemos si se hizo: compruébalo en otra pestaña antes de repetirlo."
+	noticeMax  = 600
+	keptCookie = "jighub_conserva"
+)
+
+// Los motivos que se escriben fuera de aquí van en español y setNotice los pone en el idioma de quien envió.
+var (
+	originNotice  = textos.IssuesNAvisoOrigen.En(idioma.ES)
+	sessionNotice = textos.IssuesNAvisoSesion.En(idioma.ES)
+	noticeTexts   = map[string]idioma.Texto{originNotice: textos.IssuesNAvisoOrigen, sessionNotice: textos.IssuesNAvisoSesion}
 )
 
 // warnedOK son avisos que no son «ok» pero cuentan algo que sí se hizo: la página se vuelve a pintar como siempre.
@@ -71,6 +78,9 @@ func setNotice(w http.ResponseWriter, r *http.Request, msg string) {
 	if r.Header.Get("HX-Request") == "" {
 		return
 	}
+	if t, ok := noticeTexts[msg]; ok {
+		msg = t.T(r.Context())
+	}
 	if runes := []rune(msg); len(runes) > noticeMax {
 		msg = string(runes[:noticeMax]) + "…"
 	}
@@ -81,9 +91,9 @@ func setNotice(w http.ResponseWriter, r *http.Request, msg string) {
 func (s *Server) renderError(w http.ResponseWriter, r *http.Request, vm vbase.ErrVM) {
 	msg := strings.TrimSuffix(vm.Head, ".") + ". " + vm.Detail
 	if htmxWrite(r) && (vm.Code == http.StatusInternalServerError || vm.Code == http.StatusBadGateway) {
-		msg = strings.TrimSuffix(vm.Head, ".") + ". " + unsureNotice
+		msg = strings.TrimSuffix(vm.Head, ".") + ". " + textos.IssuesNAvisoSinSaber.T(r.Context())
 		if vm.RequestID != "" {
-			msg += " Identificador del fallo: " + vm.RequestID + "."
+			msg += " " + textos.IssuesNIdFallo.T(r.Context()) + " " + vm.RequestID + "."
 		}
 	}
 	setNotice(w, r, msg)
@@ -122,14 +132,15 @@ func (w *keepWriter) WriteHeader(code int) {
 	redirect := code >= 300 && code < 400 && code != http.StatusNotModified
 	if redirect && w.native {
 		to := h.Get("Location")
-		_, _, refused := rejection(h, marked)
+		_, _, refused := rejection(w.r.Context(), h, marked)
 		value := "si"
 		if refused || strings.HasPrefix(to, "/entrar") || strings.HasPrefix(to, "/registro") || strings.HasPrefix(to, "/confirmar") {
 			value = "no"
 		}
 		entered(w.ResponseWriter, value)
 	} else if redirect {
-		if msg, cookies, ok := rejection(h, marked); ok {
+		// Esta capa va por fuera de la que pone el idioma: aquí solo se sabe lo que pide el navegador.
+		if msg, cookies, ok := rejection(idiomaDePeticion(w.r.Context(), http.Header{}, w.r), h, marked); ok {
 			w.rejected = true
 			h.Set(destHeader, h.Get("Location"))
 			h.Del("Location")
@@ -148,7 +159,7 @@ func (w *keepWriter) WriteHeader(code int) {
 }
 
 // rejection lee el aviso que acompaña a una redirección y dice si es un rechazo; cookies son las demás que se conservan.
-func rejection(h http.Header, marked bool) (msg string, cookies []string, ok bool) {
+func rejection(ctx context.Context, h http.Header, marked bool) (msg string, cookies []string, ok bool) {
 	for _, line := range h.Values("Set-Cookie") {
 		c, err := http.ParseSetCookie(line)
 		if err != nil {
@@ -158,7 +169,8 @@ func rejection(h http.Header, marked bool) (msg string, cookies []string, ok boo
 		switch {
 		case c.Name == "jighub_flash" && c.MaxAge > 0:
 			if f, found := flashTexts[c.Value]; found && f[0] != "ok" && !warnedOK[c.Value] {
-				msg, ok = f[1], true
+				_, msg = textoAviso(ctx, c.Value)
+				ok = true
 				continue
 			}
 		case c.Name == flashCookie && c.MaxAge > 0:

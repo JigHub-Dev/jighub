@@ -1,7 +1,10 @@
 package vbase
 
 import (
+	"context"
 	"jighub/internal/community"
+	"jighub/internal/idioma"
+	"jighub/internal/textos"
 	"strings"
 )
 
@@ -89,14 +92,23 @@ type PresentationVM struct {
 	// La portada que se ve en el inicio: CoverSrc vacío es la generada.
 	CoverSrc, CoverFrom string
 	CoverUploaded       bool
-	Notice              ProjectNoticeVM // anuncio_proyecto.go
+	// Al compartir un proyecto público: de dónde sale la imagen, su vista previa y lo que se puede elegir (portadas.go).
+	ShareFrom, ShareSrc, ShareToggle string
+	Notice                           ProjectNoticeVM // anuncio_proyecto.go
 }
 
 // unstarConfirm es la pregunta antes de quitar una estrella que además saca el proyecto de listas.
 func unstarConfirm(lists []string) string {
-	que := "de tu lista"
+	return unstarConfirmIn(idioma.ConPeticion(context.Background(), idioma.ES), lists)
+}
+
+func unstarConfirmIn(ctx context.Context, lists []string) string {
+	t, sep := textos.ComunidadGenteDeTuLista, "”, “"
 	if len(lists) > 1 {
-		que = "de tus listas"
+		t = textos.ComunidadGenteDeTusListas
 	}
-	return "¿Quitar la estrella? El proyecto también sale " + que + " «" + strings.Join(lists, "», «") + "»."
+	if idioma.Actual(ctx) == idioma.ES {
+		sep = "», «"
+	}
+	return t.T(ctx, strings.Join(lists, sep))
 }

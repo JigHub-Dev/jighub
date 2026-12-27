@@ -10,8 +10,10 @@ import (
 	"strings"
 	"time"
 
+	"context"
 	"jighub/internal/authz"
 	"jighub/internal/bitacora"
+	"jighub/internal/idioma"
 	"jighub/internal/parte"
 )
 
@@ -160,7 +162,7 @@ func (a *API) agentReportFor(w http.ResponseWriter, r *http.Request, c caller) (
 		fail(w, http.StatusUnprocessableEntity, "invalid", err.Error())
 		return parte.AgentReport{}, false
 	}
-	rep, err := a.reportSources().Agent(r.Context(), c.actor, r.PathValue("handle"), per)
+	rep, err := a.reportSources().Agent(idioma.Con(r.Context(), "es"), c.actor, r.PathValue("handle"), per)
 	switch {
 	case errors.Is(err, parte.ErrNoAgent):
 		fail(w, http.StatusNotFound, "not_found", err.Error())
@@ -198,7 +200,7 @@ func (a *API) agentReport(w http.ResponseWriter, r *http.Request, c caller) {
 
 func (a *API) agentReportMarkdown(w http.ResponseWriter, r *http.Request, c caller) {
 	if rep, good := a.agentReportFor(w, r, c); good {
-		a.sendMarkdown(w, parte.FileName(rep.Agent, rep.Period), rep.Markdown(strings.TrimRight(a.d.BaseURL, "/"), time.Now()))
+		a.sendMarkdown(w, parte.FileName(rep.Agent, rep.Period), rep.Markdown(idioma.Con(r.Context(), "es"), strings.TrimRight(a.d.BaseURL, "/"), time.Now()))
 	}
 }
 
@@ -209,7 +211,7 @@ func (a *API) agentReportJSON(rep parte.AgentReport) agentReportJSON {
 		Said: []agentActionJSON{}, Timeline: []agentMomentJSON{}, TimelineNotes: rep.TimelineNotes, TimelineOmitted: rep.TimelineOmitted}
 	for _, x := range rep.Cuts {
 		out.QueueStops = append(out.QueueStops, agentQueueStopJSON{Project: x.Project, URL: base + x.Path, Txs: x.Txs, Hours: x.Hours,
-			Since: x.At.UTC(), Text: x.Sentence()})
+			Since: x.At.UTC(), Text: x.Sentence(idioma.Con(context.Background(), "es"))})
 	}
 	for _, x := range rep.Timeline {
 		m := agentMomentJSON{At: x.At.UTC(), Until: optionalTime(x.Until), Kind: x.Kind, Project: x.Project, Text: x.Text}
@@ -221,7 +223,7 @@ func (a *API) agentReportJSON(rep parte.AgentReport) agentReportJSON {
 	for _, p := range rep.Projects {
 		url := base + p.Path
 		j := agentReportProjectJSON{Project: p.Name, URL: url, Lands: p.Lands, Tokens: p.Tokens, Incomplete: p.Missing,
-			TasksRan: reportRuns(p.Tasks, p.Tasks.TaskSentence()), Deploys: reportDeploys(url, p.Deploys),
+			TasksRan: reportRuns(p.Tasks, p.Tasks.TaskSentence(idioma.Con(context.Background(), "es"))), Deploys: reportDeploys(url, p.Deploys),
 			Landed: []reportChangeJSON{}, Reverted: []reportRevertJSON{}, Held: []agentHeldJSON{}, Folders: []agentFolderJSON{},
 			Holding: []agentHoldingJSON{}, Questions: []agentQuestionJSON{}, Proposals: []agentProposalJSON{}, Failed: []reportAttemptJSON{},
 			Clashes: []reportClashJSON{}, Done: []reportTaskJSON{}, Runs: []agentRunJSON{}, Notes: []agentNoteJSON{}, Intents: []agentIntentJSON{},

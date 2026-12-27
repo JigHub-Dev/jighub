@@ -73,7 +73,7 @@ func ParseExploreQuery(v url.Values) ExploreQuery {
 var ExploreSorts = []string{SortMoving, SortWeek, SortSwarms, SortNew, SortStars}
 
 // ExploreFiltersHint resume los filtros que se escriben en la caja: los dicen la web, la API, MCP y `jh`.
-const ExploreFiltersHint = "tema:, lenguaje:, licencia:, is:verde, is:busca-ayuda, is:con-agentes, is:sin-agentes, actividad:<días>, actualizado: y orden:"
+const ExploreFiltersHint = "tema:, lenguaje:, licencia:, is:verde, is:busca-ayuda, is:con-agentes, is:sin-agentes, actividad:<días>, actualizado: y orden:" // idioma: no
 
 // maxActiveDays es lo más atrás que mira actividad:.
 const maxActiveDays = 3650

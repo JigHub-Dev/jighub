@@ -4,10 +4,13 @@ import (
 	"context"
 
 	"github.com/google/uuid"
+
+	"jighub/internal/idioma"
+	"jighub/internal/textos"
 )
 
 // BlockedMessage es lo que lee quien no puede participar porque lo bloqueó quien mantiene el proyecto: al enviar y al mirar.
-const BlockedMessage = "Quien mantiene este proyecto limitó tu participación: puedes leerlo, no participar. Mira la nota y cómo apelar en la pestaña Comunidad."
+var BlockedMessage = textos.ProyectoVariosBloqueado.En(idioma.ES)
 
 type blockedKey struct{}
 

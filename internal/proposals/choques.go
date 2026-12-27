@@ -4,17 +4,20 @@ package proposals
 // un `graft` con el que se une una propuesta.
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
 
 	"jighub/internal/filtro"
+	"jighub/internal/idioma"
 	"jighub/internal/jigd"
+	"jighub/internal/textos"
 )
 
 // NextStep es lo que se le pide a quien propone cuando su propuesta choca.
-const NextStep = "Sube una versión nueva («Subir una versión») que repita el cambio en esos archivos sobre principal como está ahora."
+const NextStep = "Sube una versión nueva («Subir una versión») que repita el cambio en esos archivos sobre principal como está ahora." // idioma: no (API; la web usa RevisionPropuestasSiguientePaso)
 
 // Clash es un archivo que no entra limpio.
 type Clash struct {
@@ -22,6 +25,13 @@ type Clash struct {
 	Why  string `json:"why"`
 	// Txs son los @N de principal que lo cambiaron desde que la propuesta se separó; vacío si no se sabe.
 	Txs []uint64 `json:"txs,omitempty"`
+	say saying   // Why en otro idioma, cuando lo vio el plan de jighub (merge.go)
+}
+
+// Said es c con su porqué en los dos idiomas: Why queda en español y WhyIn lo dice en el de quien mira.
+func (c Clash) Said(why func(context.Context) string) Clash {
+	c.Why, c.say = why(idioma.Con(context.Background(), "es")), why
+	return c
 }
 
 // ChangedIn dice en qué @N cambió principal el archivo («@5, @7»); vacío si no se sabe.
@@ -31,6 +41,23 @@ func (c Clash) ChangedIn() string {
 		refs[i] = fmt.Sprintf("@%d", tx)
 	}
 	return strings.Join(refs, ", ")
+}
+
+// WhyIn es Why en el idioma de ctx. Why va en español: se guarda con la comprobación y lo lee la API.
+func (c Clash) WhyIn(ctx context.Context) string {
+	if c.say != nil && c.Why == c.say.es() {
+		return c.say(ctx)
+	}
+	for _, t := range []idioma.Texto{textos.RevisionAgentesChoqueAmbos, textos.RevisionAgentesChoqueBorradoTronco, textos.RevisionAgentesChoqueBorradoPropuesta, textos.RevisionAgentesChoqueDosNuevos} {
+		if c.Why == t.En(idioma.ES) {
+			return t.T(ctx)
+		}
+	}
+	// El de restaurar una carpeta (internal/escritura/carpeta.go) lleva el @N.
+	if at, ok := strings.CutPrefix(c.Why, textos.RevisionAgentesChoqueCambioDespues.T(idioma.Con(ctx, "es"), "")); ok {
+		return textos.RevisionAgentesChoqueCambioDespues.T(ctx, at)
+	}
+	return c.Why
 }
 
 // ErrNeedsUpdate dice que la propuesta no entra limpia sobre la punta: hay que actualizarla. No se guardó nada.
@@ -50,35 +77,35 @@ func (e *ErrNeedsUpdate) Paths() []string {
 	return out
 }
 
-func (e *ErrNeedsUpdate) Error() string {
-	where := "con lo que entró después"
+// Error va en español, que es lo que leen la API, MCP y jh; la web usa Say.
+func (e *ErrNeedsUpdate) Error() string { return e.Say(idioma.Con(context.Background(), "es")) }
+
+// Say es Error en el idioma de ctx.
+func (e *ErrNeedsUpdate) Say(ctx context.Context) string {
+	where := textos.RevisionAgentesChoqueDespues.T(ctx)
 	if len(e.Clashes) > 0 {
-		where = "en " + strings.Join(e.Paths(), ", ")
+		where = textos.RevisionAgentesChoqueEn.T(ctx, strings.Join(e.Paths(), ", "))
 	}
-	return fmt.Sprintf("La propuesta ya no entra limpia sobre @%d: choca %s. No se guardó nada. %s", e.Tip, where, NextStep)
+	return textos.RevisionAgentesChoqueYaNoEntra.T(ctx, e.Tip, where, textos.RevisionPropuestasSiguientePaso.T(ctx))
 }
 
 // clashesOf traduce los choques de jig. «Mine» es la propuesta y «theirs», principal; un hash vacío es que ese lado no lo tiene.
 func clashesOf(conflicts []jigd.Conflict) []Clash {
 	out := make([]Clash, 0, len(conflicts))
 	for _, c := range conflicts {
-		why := "la propuesta y principal lo cambiaron a la vez y jig no puede combinarlo"
+		why := textos.RevisionAgentesChoqueAmbos.En(idioma.ES)
 		switch {
 		case c.TheirsHash == "":
-			why = "principal lo borró o lo movió y la propuesta lo cambia"
+			why = textos.RevisionAgentesChoqueBorradoTronco.En(idioma.ES)
 		case c.MineHash == "":
-			why = "la propuesta lo borra y principal lo cambió"
+			why = textos.RevisionAgentesChoqueBorradoPropuesta.En(idioma.ES)
 		case c.BaseHash == "":
-			why = "la propuesta y principal crearon este archivo con contenido distinto"
+			why = textos.RevisionAgentesChoqueDosNuevos.En(idioma.ES)
 		}
 		out = append(out, Clash{Path: c.Path, Why: why, Txs: c.Txs})
 	}
 	return out
 }
-
-// needsSquash es lo que se dice si jig no deja entrar paso a paso un tramo que toca una zona protegida. jighub siempre une como un
-// solo cambio, así que verlo quiere decir que jig y jighub no se entienden.
-const needsSquash = "La propuesta toca una parte protegida del proyecto que necesita la aprobación de una persona, y solo se puede unir como un único cambio. No se guardó nada: pulsa «Unir» otra vez y, si sigue igual, avisa a quien administra la instalación."
 
 // mapLandErr traduce los errores de `land` y `graft` a lo que se le dice a quien une. tip es la punta que se miró y seen, los
 // choques que ya se conocían, por si jig no los nombra.
@@ -112,23 +139,23 @@ func mapLandErr(err error, tip uint64, seen []Clash) error {
 		}
 		return out
 	case je.Code == "CheckFailed":
-		return fail("No se unió. %s", jigd.Plain(err))
+		return diTexto1(textos.RevisionAgentesChoqueNoSeUnio, jigd.Plain(err))
 	case je.Code == "Closed":
-		return fail("No se unió porque su copia de prueba está cerrada. Vuelve a pulsar «Unir»; si sigue igual, sube una versión nueva.")
+		return diTexto(textos.RevisionAgentesChoqueCopiaCerrada)
 	case je.Code == "Busy":
-		return pasajero{fail("El proyecto está ocupado con otros cambios. Espera unos segundos y pulsa «Unir» otra vez.")}
+		return pasajero{diTexto(textos.RevisionAgentesChoqueOcupado)}
 	case je.Code == jigd.CodeOutdated:
 		return fail("%s", jigd.Plain(err))
 	case d.Reason == "needs_squash":
-		return fail(needsSquash)
+		// jighub siempre une como un solo cambio: ver esto quiere decir que jig y jighub no se entienden.
+		return diTexto(textos.RevisionAgentesChoqueNecesitaUnSolo)
 	case d.Reason == "already_grafted":
-		as := ""
 		if d.Tx > 0 {
-			as = fmt.Sprintf(" como @%d", d.Tx)
+			return diTexto1(textos.RevisionAgentesChoqueYaEstaComo, d.Tx)
 		}
-		return fail("La propuesta ya está en el proyecto%s. Ciérrala.", as)
+		return diTexto(textos.RevisionAgentesChoqueYaEsta)
 	case je.Code == "InvalidArgument" || je.Code == "BlockedPath" || je.Code == "CaseCollision":
-		return fail("No se unió. %s", jigd.Plain(err))
+		return diTexto1(textos.RevisionAgentesChoqueNoSeUnio, jigd.Plain(err))
 	}
 	return err
 }

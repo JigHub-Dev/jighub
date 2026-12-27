@@ -1,6 +1,6 @@
 # 06. Flows
 
-Six paths through the system: what happens, which functions do it, how it fails.
+Seven paths through the system: what happens, which functions do it, how it fails.
 
 Related: [04-data-model](04-data-model.md), [07-web](07-web.md), [08-interfaces](08-interfaces.md), [09-security](09-security.md), [05-engine](05-engine.md).
 
@@ -8,12 +8,14 @@ Related: [04-data-model](04-data-model.md), [07-web](07-web.md), [08-interfaces]
 
 `serve` in `cmd/jighub/main.go` builds the server. `Server.Handler` in `internal/web/server.go` wraps the router in this order, in groups:
 
-1. Request id, client address, logging, user sites, compression, security headers, panic recovery.
+1. Request id, client address, logging, user sites, compression, security headers, panic recovery. The language of
+   the answer is noted here from the browser; the one chosen in the account wins once the user is known
+   (`internal/idioma`).
 2. Guards: database available, load limits.
 3. `withSession` and `guard`: who is calling.
 4. `scope`: which organization the request may see (see [04-data-model](04-data-model.md)).
 5. `withActor` puts the `authz.Actor` in the context. `sameOrigin` rejects cross-site writes.
-6. Disk and upload gates, then `dispatch`, which picks the global, boards or project router.
+6. Disk and upload gates, then `dispatch`, which picks the global or project router.
 
 The list is longer than this; the code is the reference.
 
@@ -123,6 +125,30 @@ Entry points: web `POST /{org}/{proj}/propuestas`, API `POST /api/v1/projects/{o
 
 Other errors: `ErrNotFound`, `ErrVersionChanged`, `ErrTitleChanged`.
 
+## Undoing a whole request
+
+A request is what one piece of work left on the trunk: an issue with its sub-issues (`internal/issues/pedido.go`), or
+an automatic one, the recent changes of one conversation, an agent and the ones under it, which nobody has to create
+(`pedido_auto.go`). Its page (`/{org}/{proj}/pedido/{n}` or `pedido-auto/{n}`) shows the changes, what agents left on
+it, and lets a person mark it as seen.
+
+Undoing it is `internal/revert/pedido.go`. The API, `jh pedido deshacer` and the MCP tool `undo_request` take an issue
+or a jig task; the web takes either kind of page.
+
+1. Gather the changes. For an issue, those that say they fix it or one of its sub-issues, or whose jig task names one;
+   for a task, the changes of that task; for an automatic request, those of the conversation. Changes in other projects
+   are listed and left alone.
+2. Rehearse (`Survey`), which writes nothing: the changes, the files, later changes by others to the same files, what
+   would clash, and a `seen` value that stands for this preview.
+3. Confirm with a reason and that `seen`. It asks the permission and brakes of reverting one change. There is one
+   revert per change, newest first, each with its own audit entry.
+4. It is done only when everything is undone and nothing new of the request has entered. Otherwise it stays open,
+   stopped or waiting for an approval, and can be continued. It does not continue past a change that was not shown
+   (`preview_changed`).
+
+One undo runs per project at a time (`undo_running`). The one running it holds a lease, so if the process dies another
+can carry on. An undo can be redone, which reverts its reverts.
+
 ## Uploading a project
 
 History goes from the user's machine to the engine with `jig push`. It does not pass through the jighub process.
@@ -174,6 +200,9 @@ Uploading single files or folders from the browser is another flow (`internal/we
      PostgreSQL, so a restart does not read everything again. A project is still read whole once a day, and again after
      jighub is upgraded. An engine that does not give these marks is read as a whole, one project at a time.
 2. `Bus` (`internal/live/bus.go`) fans signals out in memory. A slow reader loses signals rather than blocking.
+   A change that only concerns the agents' folders has its own signal (`live.FoldersOnly`). The stream of a signed-in
+   user, behind the home page and the notifications (`internal/web/eventos_usuario.go`), drops it, so those pages are
+   not fetched again for something they do not show.
 3. `GET /{org}/{proj}/eventos` (`eventsSSE` in `internal/web/eventos.go`) is a Server-Sent Events stream. A signal carries only its type and `@N`; the page then fetches the fragment. Durable events have an id and are replayed after a reconnect (`Last-Event-ID`). Permission is checked again while the stream is open.
 4. The browser island `web/src/islands/vivo-sse.js` turns signals into htmx refreshes; see [07-web](07-web.md).
 
@@ -181,7 +210,7 @@ Failures: 503 if the watcher is not connected; a limit on open streams; without 
 
 ## Background jobs
 
-The queue is River, in the same PostgreSQL database.
+The queue is River, in the same PostgreSQL database, with a small connection pool of its own (`db.ForQueue`).
 
 - **Declaring.** `jobs.New` in `internal/jobs/jobs.go` registers workers and periodic jobs. Each kind has an argument type with a `Kind()` name, and a queue with its own concurrency limit.
 - **Running.** `jobs.NewSupervisor` (`internal/jobs/supervisor.go`) starts the queue when the database answers and restarts it if it stalls.

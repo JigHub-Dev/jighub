@@ -1,6 +1,7 @@
 package web
 
 import (
+	"context"
 	"errors"
 	"log/slog"
 	"net/http"
@@ -8,7 +9,9 @@ import (
 
 	"jighub/internal/codesearch"
 	"jighub/internal/community"
+	"jighub/internal/idioma"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/ui"
 	"jighub/internal/wiki"
 
@@ -41,7 +44,7 @@ func (s *Server) searchDiscussionsAndTopics(r *http.Request, viewer *store.User,
 		limit = vcomunidad.SearchDiscsTodo
 	}
 	if filter, err := codesearch.ParseDiscussionQuery(vm.Text); err != nil {
-		vm.DiscProblem = err.Error()
+		vm.DiscProblem = idioma.Mensaje(ctx, err)
 		return
 	} else if filter.Qualified {
 		s.searchFilteredDiscussions(r, viewer, vm, ids, filter, limit)
@@ -71,20 +74,20 @@ func (s *Server) searchFilteredDiscussions(r *http.Request, viewer *store.User, 
 		filter.Viewer = &id
 	}
 	if err := filter.Resolve(ctx, s.q, me); err != nil {
-		vm.DiscProblem = err.Error()
+		vm.DiscProblem = idioma.Mensaje(ctx, err)
 		return
 	}
 	found, total, err := codesearch.Discussions(ctx, s.pool, ids, filter, 0, limit)
 	switch {
 	case errors.Is(err, codesearch.ErrBusy):
-		vm.DiscProblem = "Hay demasiadas búsquedas a la vez. Vuelve a intentarlo en unos segundos."
+		vm.DiscProblem = textos.ComunidadPortalBuscarOcupada.T(ctx)
 	case errors.Is(err, codesearch.ErrQuota):
-		vm.DiscProblem = "Gastaste tu tiempo de búsqueda de este minuto. " + codesearch.QuotaHint(err)
+		vm.DiscProblem = textos.ComunidadPortalBuscarCupo.T(ctx) + codesearch.QuotaHint(err)
 	case errors.Is(err, codesearch.ErrTicketsSlow):
-		vm.DiscProblem = "La búsqueda tardó demasiado. Acótala más."
+		vm.DiscProblem = textos.ComunidadPortalBuscarLenta.T(ctx)
 	case err != nil:
 		slog.WarnContext(ctx, "búsqueda global: discusiones con filtros", "error", err)
-		vm.DiscProblem = "No pudimos leer las discusiones."
+		vm.DiscProblem = textos.ComunidadPortalBuscarSinDiscusiones.T(ctx)
 	}
 	vm.DiscTotal = total
 	orgs := map[uuid.UUID]store.Organization{}
@@ -145,9 +148,9 @@ func (s *Server) searchWiki(r *http.Request, viewer *store.User, vm *vcomunidad.
 }
 
 // capCount escribe un recuento acotado: «30+» si la lista llegó a su tope y puede haber más.
-func capCount(n, limit int) string {
+func capCount(ctx context.Context, n, limit int) string {
 	if n >= limit {
-		return strconv.Itoa(limit) + "+"
+		return idioma.Numero(ctx, limit) + "+"
 	}
-	return strconv.Itoa(n)
+	return idioma.Numero(ctx, n)
 }

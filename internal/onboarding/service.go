@@ -24,6 +24,7 @@ import (
 	"jighub/internal/espacio"
 	"jighub/internal/filtro"
 	"jighub/internal/hechos"
+	"jighub/internal/idioma"
 	"jighub/internal/jigd"
 	"jighub/internal/purgados"
 	"jighub/internal/quota"
@@ -31,6 +32,7 @@ import (
 	"jighub/internal/rls"
 	"jighub/internal/secretbox"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // Acciones de auditoría de este paquete.
@@ -42,7 +44,7 @@ const (
 
 // CreationClosedMessage es lo que se anota en lo que se para porque su cuenta todavía no puede hacer llegar código a jig
 // (JIGHUB_PROJECT_CREATION).
-const CreationClosedMessage = "Crear proyectos y traerles código se abrirá pronto."
+const CreationClosedMessage = "Crear proyectos y traerles código se abrirá pronto." // idioma: no (se guarda en lo que se para)
 
 // Jigd es lo que este paquete necesita de jigd. *jigd.Client lo cumple; las pruebas pueden poner uno falso.
 type Jigd interface {
@@ -131,17 +133,19 @@ func (s *Service) CheckName(ctx context.Context, org store.Organization, raw str
 }
 
 // Las respuestas a un nombre que no se puede usar no dicen qué lo ocupa: puede ser algo que quien pide no ve.
-func unavailable() error { return conflict("Ese nombre no está disponible. Elige otro.") }
+func unavailable() error {
+	return textos.EntregaFFijo(conflict("%s", textos.EntregaFNombreNoDisponible.En(idioma.ES)), textos.EntregaFNombreNoDisponible)
+}
 
 func nameUnavailable(slug string, org store.Organization) error {
-	return conflict("El nombre «%s» no está disponible en %s. Elige otro.", slug, org.Name)
+	return dichoF(func(ctx context.Context) string { return textos.EntregaFNombreNoDisponibleEn.T(ctx, slug, org.Name) }, conflict)
 }
 
 // jigTaken devuelve el nombre con el que jigd ya tiene un proyecto como jigdName ("" si está libre).
 func (s *Service) jigTaken(ctx context.Context, jigdName string) (string, error) {
 	names, err := s.JD.Projects(ctx)
 	if err != nil {
-		return "", fmt.Errorf("no se pudo preguntar a jigd por los nombres: %w", err)
+		return "", fmt.Errorf("no se pudo preguntar a jigd por los nombres: %w", err) // idioma: no, error interno
 	}
 	for _, n := range names {
 		if strings.EqualFold(n, jigdName) {
@@ -175,7 +179,7 @@ func (s *Service) checkFree(ctx context.Context, org store.Organization, raw str
 func (s *Service) take(ctx context.Context, r reservas.Request) (reservas.Reservation, error) {
 	names, err := s.JD.Projects(ctx)
 	if err != nil {
-		return reservas.Reservation{}, fmt.Errorf("no se pudo preguntar a jigd por los nombres: %w", err)
+		return reservas.Reservation{}, fmt.Errorf("no se pudo preguntar a jigd por los nombres: %w", err) // idioma: no, error interno
 	}
 	return reservas.TakeFree(ctx, s.Pool, s.Quota, r, names)
 }
@@ -188,11 +192,15 @@ func (s *Service) mayCreate(ctx context.Context, c accounts.Caller, org store.Or
 		return nil
 	}
 	_ = audit.Record(ctx, s.Q, audit.Event{OrgID: &org.ID, Action: audit.AccessDenied, ResourceKind: "org", ResourceID: org.Slug, Result: audit.Denied, IP: c.IP,
-		Detail: map[string]any{"acción": string(authz.OrgProjectCreate)}}.By(c.Actor))
+		Detail: map[string]any{"acción": string(authz.OrgProjectCreate)}}.By(c.Actor)) // idioma: no (clave de auditoría)
 	if d, err := s.Authz.Decide(ctx, c.Actor, authz.OrgProjectCreate, authz.OrgRes(org.ID)); err == nil && d.Reason == authz.OwnersCreateProjectsReason {
-		return forbidden("En " + org.Name + " solo sus dueños crean proyectos.")
+		return textos.EntregaFCon(forbidden(textos.EntregaFSoloDuenosCrean.T(textos.EntregaAES(), org.Name)), func(ctx context.Context) string {
+			return textos.EntregaFSoloDuenosCrean.T(ctx, org.Name)
+		})
 	}
-	return forbidden("Crear proyectos en " + org.Name + " pide ser mantenedor de la organización.")
+	return textos.EntregaFCon(forbidden(textos.EntregaFCrearPideMantener.T(textos.EntregaAES(), org.Name)), func(ctx context.Context) string {
+		return textos.EntregaFCrearPideMantener.T(ctx, org.Name)
+	})
 }
 
 func checkVisibility(v string) error {
@@ -200,7 +208,7 @@ func checkVisibility(v string) error {
 	case authz.VisPrivate, authz.VisInternal, authz.VisPublic:
 		return nil
 	}
-	return invalid("La visibilidad es privado, interno o público.")
+	return textos.EntregaFFijo(invalid("%s", textos.EntregaFVisibilidadEs.En(idioma.ES)), textos.EntregaFVisibilidadEs)
 }
 
 func cleanText(s string, max int) string {
@@ -215,7 +223,7 @@ func cleanText(s string, max int) string {
 type Space interface {
 	CheckRoom(ctx context.Context, org uuid.UUID, add int64) error
 	ProjectAdded(ctx context.Context, p store.Project)
-	Explain(ctx context.Context, org, viewer uuid.UUID, need int64) string
+	ExplainIn(ctx context.Context, org, viewer uuid.UUID, need int64) string
 	// La copia que jig guarda al borrar la paga quien era dueño (espacio/copias.go).
 	ExpectCopy(ctx context.Context, p store.Project) (note store.DeletedBackup, fresh bool, err error)
 	ConfirmCopy(ctx context.Context, note store.DeletedBackup, bytes, expiresMs int64) error
@@ -233,12 +241,12 @@ func (s *Service) room(ctx context.Context, c accounts.Caller, org uuid.UUID, ad
 	case errors.As(err, &full):
 		err = s.quotaRefused(ctx, c, err)
 		var ae *accounts.Error
-		if msg := s.Space.Explain(ctx, org, c.Actor.ID, 0); msg != "" && errors.As(err, &ae) {
+		if msg := s.Space.ExplainIn(ctx, org, c.Actor.ID, 0); msg != "" && errors.As(err, &ae) {
 			ae.Msg = msg
 		}
 		return err
 	case errors.Is(err, espacio.ErrUnmeasured):
-		return &Failure{Code: CodeJigd, Msg: "No se pudo comprobar el espacio porque jig no responde. Inténtalo de nuevo en un momento."}
+		return textos.EntregaFFijo(&Failure{Code: CodeJigd, Msg: textos.EntregaFEspacioSinJig.En(idioma.ES)}, textos.EntregaFEspacioSinJig)
 	}
 	return err
 }
@@ -348,11 +356,11 @@ func (s *Service) Create(ctx context.Context, c accounts.Caller, in NewProject) 
 	in.Initial.Holder = cleanText(in.Initial.Holder, 80)
 	tpl, ok := ParseTemplate(in.Initial.Template)
 	if !ok {
-		return store.Project{}, invalid("Esa plantilla no existe.")
+		return store.Project{}, textos.EntregaFFijo(invalid("%s", textos.EntregaFPlantillaNoExiste.En(idioma.ES)), textos.EntregaFPlantillaNoExiste)
 	}
 	in.Initial.Template = tpl.ID
 	if !ValidLicense(in.Initial.License) {
-		return store.Project{}, invalid("Esa licencia no está en la lista.")
+		return store.Project{}, textos.EntregaFFijo(invalid("%s", textos.EntregaFLicenciaNoLista.En(idioma.ES)), textos.EntregaFLicenciaNoLista)
 	}
 	if err := s.Daily.Check(ctx, c.Actor.ID); err != nil {
 		return store.Project{}, err
@@ -364,7 +372,7 @@ func (s *Service) Create(ctx context.Context, c accounts.Caller, in NewProject) 
 	// en un nombre o una descripción no tiene sentido.
 	for name, text := range filesFor(preferred) {
 		if len(claves.Scan(name, []byte(text))) > 0 {
-			return store.Project{}, invalid("El nombre, la descripción o el titular llevan lo que parece una clave. Quítala: lo que entra en la historia no se borra.")
+			return store.Project{}, textos.EntregaFFijo(invalid("%s", textos.EntregaFNombreConClave.En(idioma.ES)), textos.EntregaFNombreConClave)
 		}
 	}
 	if err := s.room(ctx, c, in.Org.ID, 1); err != nil {
@@ -419,7 +427,9 @@ func (s *Service) Create(ctx context.Context, c accounts.Caller, in NewProject) 
 		reservas.Abandon(ctx, s.Pool, res)
 		var uf *accounts.Error
 		if errors.As(err, &uf) {
-			return store.Project{}, fmt.Errorf("%w (el proyecto «%s» ya está escrito en jig: repite con los mismos datos y se registrará)", err, jigdName)
+			return store.Project{}, textos.EntregaFCon(fmt.Errorf("%w"+textos.EntregaFYaEnJig.T(textos.EntregaAES(), jigdName), err), func(ctx context.Context) string {
+				return idioma.Mensaje(ctx, err) + textos.EntregaFYaEnJig.T(ctx, jigdName)
+			})
 		}
 		return store.Project{}, err
 	}
@@ -581,21 +591,35 @@ func (s *Service) tx(ctx context.Context, org *uuid.UUID, fn func(q *store.Queri
 // jigdFailure traduce un error de jigd a algo que se le puede mostrar a la persona; el detalle va al registro.
 func jigdFailure(err error) error {
 	if msg, ok := filtro.Refusal(err); ok {
-		return &Failure{Code: CodeJigd, Permanent: true, Msg: msg}
+		return textos.EntregaFCon(&Failure{Code: CodeJigd, Permanent: true, Msg: msg}, func(ctx context.Context) string {
+			said, _ := filtro.RefusalIn(ctx, err)
+			return said
+		})
 	}
 	var je *jigd.Error
 	switch {
 	case errors.Is(err, jigd.ErrUnavailable):
-		return &Failure{Code: CodeJigd, Msg: "El proyecto no responde ahora mismo. Inténtalo de nuevo en un momento."}
+		return textos.EntregaFFijo(&Failure{Code: CodeJigd, Msg: textos.EntregaFProyectoNoResponde.En(idioma.ES)}, textos.EntregaFProyectoNoResponde)
 	case errors.As(err, &je) && je.Code == "Forbidden":
 		slog.Error("crear proyecto: jigd no deja a jighub; el emisor necesita los alcances all:create y all:admin", "error", err)
-		return &Failure{Code: CodeJigd, Permanent: true, Msg: "Esta instalación no tiene permiso para crear proyectos. Avisa a quien la administra."}
+		return textos.EntregaFFijo(&Failure{Code: CodeJigd, Permanent: true, Msg: textos.EntregaFSinPermisoCrear.En(idioma.ES)}, textos.EntregaFSinPermisoCrear)
 	case errors.As(err, &je) && je.Code == "Conflict":
 		return unavailable()
 	case errors.As(err, &je) && (je.Code == "InvalidArgument" || je.Code == "NotFound" || je.Code == "BlockedPath" || je.Code == "CaseCollision"):
-		return &Failure{Code: CodeJigd, Permanent: true, Msg: "No se aceptó el contenido. " + jigd.Plain(err)}
+		return plainFailure(textos.EntregaFContenidoNo, true, err)
 	}
-	return &Failure{Code: CodeJigd, Msg: "No se pudo crear. " + jigd.Plain(err)}
+	return plainFailure(textos.EntregaFNoCreado, false, err)
+}
+
+// plainFailure es un fallo de jig con lo que jig contó detrás, en el idioma de quien mira.
+func plainFailure(head idioma.Texto, permanent bool, err error) error {
+	say := func(ctx context.Context) string { return head.T(ctx) + jigd.PlainIn(ctx, err) }
+	return textos.EntregaFCon(&Failure{Code: CodeJigd, Permanent: permanent, Msg: head.En(idioma.ES) + jigd.Plain(err)}, say)
+}
+
+// dichoF es invalid o conflict con la frase en los dos idiomas; Msg sigue en español.
+func dichoF(f textos.EntregaAFrase, fail func(string, ...any) error) error {
+	return textos.EntregaFCon(fail("%s", f.ES()), f)
 }
 
 // ---- token cifrado ----
@@ -611,7 +635,7 @@ func (s *Service) aead() (cipher.AEAD, error) { return tokenAEAD(s.MasterKey) }
 
 func tokenAEAD(master []byte) (cipher.AEAD, error) {
 	if len(master) != 32 {
-		return nil, errors.New("falta la clave maestra (JIGHUB_SECRET_KEY)")
+		return nil, errors.New("falta la clave maestra (JIGHUB_SECRET_KEY)") // idioma: no, error del servidor
 	}
 	blk, err := aes.NewCipher(TokenKey(master))
 	if err != nil {
@@ -653,7 +677,7 @@ func (s *Service) open(id uuid.UUID, sealed []byte) (string, error) {
 func cleanToken(t string) (string, error) {
 	t, ok := secretbox.CleanToken(t)
 	if !ok {
-		return "", invalid("El token tiene espacios o saltos de línea: pégalo tal cual lo dio el servidor de git.")
+		return "", textos.EntregaFFijo(invalid("%s", textos.EntregaFTokenGitEspacios.En(idioma.ES)), textos.EntregaFTokenGitEspacios)
 	}
 	return t, nil
 }

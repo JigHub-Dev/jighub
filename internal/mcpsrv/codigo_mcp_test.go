@@ -12,7 +12,7 @@ import (
 
 // Lo que escriben las herramientas de código, para la tabla de permisos_test.go. list_files y read_file solo leen.
 func init() {
-	read := herramientas["list_boards"]
+	read := herramientas["list_labels"]
 	read.args = []map[string]any{{"project": "a/b", "path": "x.go"}, {"project": "a/b", "path": "x.go", "proposal": 3}}
 	herramientas["read_file"] = read
 	read.args = []map[string]any{{"project": "a/b"}}

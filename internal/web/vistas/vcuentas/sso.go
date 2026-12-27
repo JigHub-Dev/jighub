@@ -1,10 +1,13 @@
 package vcuentas
 
 import (
+	"context"
+
 	"jighub/internal/accounts"
 	"jighub/internal/authz"
 	"jighub/internal/sso"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 )
 
@@ -27,11 +30,11 @@ type SSOLinkVM struct {
 }
 
 // Who nombra a la organización hasta donde esta persona puede saber de ella.
-func (v SSOLinkVM) Who() string {
+func (v SSOLinkVM) Who(ctx context.Context) string {
 	if v.OrgName != "" {
 		return v.OrgName
 	}
-	return "la organización del dominio " + v.Domain
+	return textos.CuentasEmpresaSSOOrgDelDominio.T(ctx, v.Domain)
 }
 
 // SSOWallVM es lo que ve quien abre una organización que exige SSO sin una sesión SSO reciente.
@@ -102,11 +105,11 @@ type ssoDisc = sso.Discovery
 
 func ssoBaseOf(vm SSOSettingsVM) string { return SsoBase(vm.Org) }
 
-func ssoSecretHint(f SSOForm) string {
+func ssoSecretHint(ctx context.Context, f SSOForm) string {
 	if f.HasSecret {
-		return "Ya hay uno guardado (cifrado). Déjalo vacío para conservarlo; escribe uno para cambiarlo."
+		return textos.CuentasEmpresaSSOSecretoHay.T(ctx)
 	}
-	return "Lo da el proveedor al crear la aplicación. Se guarda cifrado y no vuelve a mostrarse."
+	return textos.CuentasEmpresaSSOSecretoDa.T(ctx)
 }
 
-func ssoRoleLabel(role string) string { return authz.Role(role).Label() }
+func ssoRoleLabel(ctx context.Context, role string) string { return roleName(ctx, authz.Role(role)) }

@@ -3,7 +3,6 @@ package web
 import (
 	"context"
 	"errors"
-	"fmt"
 	"log/slog"
 	"net/http"
 	"slices"
@@ -18,8 +17,10 @@ import (
 	"jighub/internal/authz"
 	"jighub/internal/congelacion"
 	"jighub/internal/deployments"
+	"jighub/internal/idioma"
 	"jighub/internal/notify"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/ui"
 	"jighub/internal/web/vistas/vbase"
 	"jighub/internal/web/vistas/vcodigo"
@@ -36,15 +37,15 @@ func init() {
 		g.HandleFunc("GET /orgs/{org}/entornos", s.acct(s.orgEnvironments)) // despliegues_org.go
 		s.routesDeployments(p)
 	})
-	vbase.AuditLabels[audit.EnvironmentSaved] = "Guardó un entorno de despliegue"
-	vbase.AuditLabels[audit.EnvironmentRemoved] = "Quitó un entorno de despliegue"
-	vbase.AuditLabels[audit.DeploymentApproved] = "Dio el visto bueno a un despliegue"
-	vbase.AuditLabels[audit.DeploymentRejected] = "Rechazó un despliegue"
-	vbase.AuditLabels[audit.DeploymentRequested] = "Pidió o apuntó un despliegue"
-	vbase.AuditLabels[audit.DeploymentStatus] = "Cambió el estado de un despliegue"
-	vbase.AuditLabels[audit.DeploymentWaitSkipped] = "Saltó la espera de un despliegue"
-	vbase.AuditLabels[audit.EnvironmentLocked] = "Bloqueó un entorno de despliegue"
-	vbase.AuditLabels[audit.EnvironmentUnlocked] = "Desbloqueó un entorno de despliegue"
+	vbase.AuditText(audit.EnvironmentSaved, textos.EntregaBAudGuardoEntorno)
+	vbase.AuditText(audit.EnvironmentRemoved, textos.EntregaBAudQuitoEntorno)
+	vbase.AuditText(audit.DeploymentApproved, textos.EntregaBAudDioVisto)
+	vbase.AuditText(audit.DeploymentRejected, textos.EntregaBAudRechazo)
+	vbase.AuditText(audit.DeploymentRequested, textos.EntregaBAudPidio)
+	vbase.AuditText(audit.DeploymentStatus, textos.EntregaBAudEstado)
+	vbase.AuditText(audit.DeploymentWaitSkipped, textos.EntregaBAudSaltoEspera)
+	vbase.AuditText(audit.EnvironmentLocked, textos.EntregaBAudBloqueo)
+	vbase.AuditText(audit.EnvironmentUnlocked, textos.EntregaBAudDesbloqueo)
 }
 
 // wireDeployments crea el servicio y lo engancha a los webhooks, los avisos y la API.
@@ -137,7 +138,12 @@ func (s *Server) deploymentNotice(ctx context.Context, p store.Project, d deploy
 		return
 	}
 	subject := "despliegue " + d.ID.String()
-	at := "@" + strconv.FormatUint(d.Tx, 10) + " en " + d.Environment
+	// El aviso se guarda ya escrito: title y body lo escriben en el idioma de quienes lo leen (taskLang).
+	var title, body func(context.Context) string
+	at := func(in context.Context) string { return textos.EntregaBAvEn.T(in, d.Tx, d.Environment) }
+	said := func(x idioma.Con1[string]) func(context.Context) string {
+		return func(in context.Context) string { return x.T(in, at(in)) }
+	}
 	ev := notify.Event{Project: p, Kind: notify.KindDeployment, Tx: d.Tx, Actor: who.Actor.Handle, Subject: subject,
 		Href: "/" + org.Slug + "/" + p.Slug + "/entornos/" + d.Environment, Key: "despliegue:" + d.ID.String() + ":" + d.State}
 	rollback := action == deployments.ActionAuthorized && d.Rollback && d.DecidedAt.IsZero()
@@ -155,15 +161,23 @@ func (s *Server) deploymentNotice(ctx context.Context, p store.Project, d deploy
 	}
 	switch {
 	case action == deployments.ActionRequested || action == deployments.ActionReminder:
-		ev.Title, ev.Body = at+" espera visto bueno", "Lo pidió "+d.RequestedBy+"."
-		if d.Rollback && d.Automatic() {
-			ev.Body = d.Note
-		}
+		title = said(textos.EntregaBAvEspera)
 		if action == deployments.ActionReminder {
-			ev.Title = at + " sigue esperando visto bueno"
+			title = said(textos.EntregaBAvSigue)
 		}
-		if d.Required > 1 {
-			ev.Body += fmt.Sprintf(" Lleva %d de %d vistos buenos.", d.Approvals, d.Required)
+		var retired uint64 // lo puesto ahora, si aprobar retira cambios
+		body = func(in context.Context) string {
+			out := textos.EntregaBAvLoPidio.T(in, d.RequestedBy)
+			if d.Rollback && d.Automatic() {
+				out = textos.EntregaBNotaGuardada(in, d.Note)
+			}
+			if d.Required > 1 {
+				out += " " + textos.EntregaBAvLleva.T(in, d.Approvals, d.Required)
+			}
+			if retired > 0 {
+				out += " " + textos.EntregaBAvRetira.T(in, retired)
+			}
+			return out
 		}
 		ev.Except = append(d.Responsible(), d.ApprovedBy()...) // no pueden aprobar lo suyo, ni dos veces
 		// Con personas elegidas en el entorno, el aviso es solo para ellas.
@@ -201,12 +215,14 @@ func (s *Server) deploymentNotice(ctx context.Context, p store.Project, d deploy
 			return
 		}
 		if back, err := s.deploys.Retreat(ctx, p, d); err == nil && back != nil {
-			ev.Body += " Retira cambios: es anterior a @" + strconv.FormatUint(back.CurrentTx, 10) + ", lo puesto ahora."
+			retired = back.CurrentTx
 		}
 	case rollback:
-		ev.Title, ev.Body = "Volver a "+at, "Lo pidió "+d.RequestedBy+". Lo aplica el guion de despliegue."
+		title = said(textos.EntregaBVolverA)
+		body = func(in context.Context) string { return textos.EntregaBAvLoPidioGuion.T(in, d.RequestedBy) }
 		if d.Automatic() { // con su porqué: atras.go
-			ev.Title, ev.Body = "Vuelta atrás automática: "+at, d.Note
+			title = said(textos.EntregaBAvAtrasAuto)
+			body = func(in context.Context) string { return textos.EntregaBNotaGuardada(in, d.Note) }
 		}
 		ev.Except = []uuid.UUID{who.Actor.ID}
 		if env, err := s.deploys.Environment(ctx, p, d.Environment); err == nil && env.PeopleOnly {
@@ -231,21 +247,29 @@ func (s *Server) deploymentNotice(ctx context.Context, p store.Project, d deploy
 	default:
 		switch {
 		case action == deployments.ActionRejected:
-			ev.Title, ev.Body = "Sin visto bueno: "+at, who.Actor.Handle+" lo rechazó."
+			title = said(textos.EntregaBAvSinVisto)
+			body = func(in context.Context) string { return textos.EntregaBAvRechazo.T(in, who.Actor.Handle) }
 		case action == deployments.ActionReady:
-			ev.Title, ev.Body = "Ya se puede desplegar "+at, "Terminó la espera."
+			title = said(textos.EntregaBAvYaSePuede)
+			body = textos.EntregaBAvTerminoEspera.T
 			if d.SkippedBy != "" {
-				ev.Body = d.SkippedBy + " saltó la espera."
+				body = func(in context.Context) string { return textos.EntregaBSaltoEspera.T(in, d.SkippedBy) }
 			}
 		case action == deployments.ActionAuthorized && !d.DecidedAt.IsZero():
-			ev.Title, ev.Body = "Visto bueno para "+at, "Lo dio "+who.Actor.Handle+"."
-			if d.Waiting {
-				ev.Body += " Todavía espera: se avisará cuando pueda empezar."
+			title = said(textos.EntregaBAvVistoPara)
+			body = func(in context.Context) string {
+				out := textos.EntregaBAvLoDio.T(in, who.Actor.Handle)
+				if d.Waiting {
+					out += " " + textos.EntregaBAvTodaviaEspera.T(in)
+				}
+				return out
 			}
 		case d.State == deployments.StateCancelled && d.OutcomeNote != "":
-			ev.Title, ev.Body = "Cancelado: "+at, d.OutcomeNote
+			title = said(textos.EntregaBAvCancelado)
+			body = func(in context.Context) string { return textos.EntregaBNotaGuardada(in, d.OutcomeNote) }
 		case d.State == deployments.StateFailed:
-			ev.Title, ev.Body = "Falló el despliegue de "+at, "Lo apuntó "+who.Actor.Handle+"."
+			title = said(textos.EntregaBAvFallo)
+			body = func(in context.Context) string { return textos.EntregaBAvLoApunto.T(in, who.Actor.Handle) }
 		default:
 			return
 		}
@@ -263,6 +287,14 @@ func (s *Server) deploymentNotice(ctx context.Context, p store.Project, d deploy
 			return
 		}
 	}
+	readers := ev.Targets
+	if len(readers) == 0 { // lo reparte la política: quienes aprueban
+		if readers, err = s.vivo.hub.Approvers(ctx, p); err != nil {
+			slog.Warn("despliegues: no se pudo ver quién aprueba", "entorno", d.Environment, "error", err)
+		}
+	}
+	in := s.taskLang(ctx, readers)
+	ev.Title, ev.Body = title(in), body(in)
 	if _, err := s.vivo.hub.Publish(ctx, ev); err != nil {
 		slog.Warn("despliegues: no se pudo avisar", "entorno", d.Environment, "error", err)
 	}
@@ -304,7 +336,7 @@ func (s *Server) envCards(ctx context.Context, p store.Project, who deployments.
 				row.Approve = s.deploys.MayApprove(ctx, p, who, d) == nil
 				var err error
 				if !row.Approve {
-					if row.NoApprover, err = s.deploys.NoApprover(ctx, p, d); err != nil {
+					if row.NoApprover, err = s.deploys.NoApproverIn(ctx, p, d); err != nil {
 						slog.WarnContext(ctx, "despliegues: no se pudo ver si queda quien apruebe", "despliegue", d.ID, "error", err)
 					}
 				}
@@ -362,12 +394,12 @@ func (s *Server) depHistory(ctx context.Context, r *http.Request, p store.Projec
 
 func (s *Server) depBroken(w http.ResponseWriter, r *http.Request, err error) {
 	s.logErr(r, err)
-	s.fail(w, r, http.StatusInternalServerError, "No pudimos leer los despliegues", "Falló la lectura de la base de datos. Vuelve a cargar en unos segundos.")
+	s.fail(w, r, http.StatusInternalServerError, textos.EntregaBNoLeimos.T(r.Context()), textos.EntregaBFalloBase.T(r.Context()))
 }
 
 func (s *Server) envOverview(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	ctx, p := r.Context(), ref.Project
-	pg, err := s.dbPage(ctx, ref, u, "entornos", "Entornos", vbase.Crumb{Label: "Entornos"})
+	pg, err := s.dbPage(ctx, ref, u, "entornos", textos.BarraEntornos.T(ctx), vbase.Crumb{Label: textos.BarraEntornos.T(ctx)})
 	if err != nil {
 		s.jigdFail(w, r, err)
 		return
@@ -407,7 +439,7 @@ func (s *Server) envPage(w http.ResponseWriter, r *http.Request, ref vbase.Proje
 		s.notFound(w, r)
 		return
 	}
-	pg, err := s.dbPage(ctx, ref, u, "entornos", name, vbase.Crumb{Label: "Entornos", Href: ref.Base() + "/entornos"}, vbase.Crumb{Label: name})
+	pg, err := s.dbPage(ctx, ref, u, "entornos", name, vbase.Crumb{Label: textos.BarraEntornos.T(ctx), Href: ref.Base() + "/entornos"}, vbase.Crumb{Label: name})
 	if err != nil {
 		s.jigdFail(w, r, err)
 		return
@@ -532,15 +564,30 @@ func (s *Server) depDone(w http.ResponseWriter, r *http.Request, to string, err 
 	if err != nil {
 		var e *deployments.Error
 		if errors.As(err, &e) {
-			kind, msg = "peligro", e.Msg
+			kind, msg = "peligro", textos.EntregaAMensaje(r.Context(), err)
+			if msg == err.Error() {
+				msg = e.Msg
+			}
 		} else {
 			s.logErr(r, err)
-			kind, msg = "peligro", "No se pudo completar. Es un fallo nuestro: comprueba la lista antes de repetirlo."
+			kind, msg = "peligro", textos.EntregaBFalloNuestroLista.T(r.Context())
 		}
 	}
 	s.avisoSet(w, kind, msg)
 	http.Redirect(w, r, to, http.StatusSeeOther)
 }
+
+// depStateSaid es un estado de despliegue dentro de una frase; el que no se conoce, como llega.
+func depStateSaid(ctx context.Context, state string) string {
+	if t, ok := depStates[state]; ok {
+		return strings.ToLower(t.T(ctx))
+	}
+	return strings.ReplaceAll(state, "_", " ")
+}
+
+var depStates = map[string]idioma.Texto{deployments.StateRequested: textos.EntregaBEstadoPedido, deployments.StateAuthorized: textos.EntregaBAutorizado,
+	deployments.StateRunning: textos.EntregaBEnCurso, deployments.StateOK: textos.EntregaBCorrecto, deployments.StateFailed: textos.EntregaBFallido,
+	deployments.StateRejected: textos.EntregaBRechazado, deployments.StateCancelled: textos.EntregaBCancelado}
 
 // envBack es la página desde la que se envió el formulario, si es de los entornos de este proyecto.
 func envBack(r *http.Request, ref vbase.ProjectRef) string {
@@ -562,7 +609,7 @@ func (s *Server) envDeploy(w http.ResponseWriter, r *http.Request, ref vbase.Pro
 		if strings.EqualFold(raw, "latest") { // la última publicada que no es preliminar, como en la API
 			last, lerr := s.rels.Latest(ctx, ref.Project.ID)
 			if lerr == nil && last == nil {
-				s.depDone(w, r, to, &deployments.Error{Kind: deployments.KindInvalid, Msg: "Todavía no hay ninguna versión publicada que no sea preliminar."}, "")
+				s.depDone(w, r, to, &deployments.Error{Kind: deployments.KindInvalid, Msg: textos.EntregaBSinVersionEstable.T(r.Context())}, "")
 				return
 			}
 			if lerr == nil {
@@ -573,32 +620,32 @@ func (s *Server) envDeploy(w http.ResponseWriter, r *http.Request, ref vbase.Pro
 		if gerr == nil {
 			tx, err = rel.DeployTx()
 			if err != nil {
-				s.depDone(w, r, to, &deployments.Error{Kind: deployments.KindInvalid, Msg: "Esa versión no se despliega: tiene que estar publicada, sin retirar y ser del tronco principal."}, "")
+				s.depDone(w, r, to, &deployments.Error{Kind: deployments.KindInvalid, Msg: textos.EntregaBVersionNoDespliega.T(r.Context())}, "")
 				return
 			}
 		}
 	}
 	if err != nil || tx == 0 {
-		s.depDone(w, r, to, &deployments.Error{Kind: deployments.KindInvalid, Msg: "Escribe un @N del tronco principal, la etiqueta de una versión publicada o latest."}, "")
+		s.depDone(w, r, to, &deployments.Error{Kind: deployments.KindInvalid, Msg: textos.EntregaBEscribeTx.T(r.Context())}, "")
 		return
 	}
 	s.landExists(ctx, ref, tx) // un @N recién entrado se indexa antes de apuntarlo
 	d, err := s.deploys.Request(ctx, ref.Project, s.depWho(r, &u), deployments.Request{Environment: r.PathValue("name"), Tx: tx, LogURL: r.FormValue("registro"), Note: r.FormValue("nota")})
-	msg := "Apuntado. Está autorizado: aplícalo y marca cómo terminó."
+	msg := textos.EntregaBApuntado.T(ctx)
 	if d.Waiting {
-		msg = "Apuntado. Está autorizado, pero todavía tiene que esperar: se avisará cuando pueda empezar."
+		msg = textos.EntregaBApuntadoEspera.T(ctx)
 	}
 	if d.State == deployments.StateRequested {
-		msg = "Pedido. Espera el visto bueno de otra persona."
+		msg = textos.EntregaBPedidoEspera.T(ctx)
 	}
 	s.depDone(w, r, to, err, msg)
 }
 
 func (s *Server) envRollback(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u store.User) {
 	d, err := s.deploys.Rollback(r.Context(), ref.Project, s.depWho(r, &u), r.PathValue("name"))
-	msg := "Pedida la vuelta a @" + strconv.FormatUint(d.Tx, 10) + ". La aplica el guion de despliegue."
+	msg := textos.EntregaBPedidaVuelta.T(r.Context(), d.Tx)
 	if d.State == deployments.StateRequested {
-		msg = "Pedida la vuelta a @" + strconv.FormatUint(d.Tx, 10) + ". Espera el visto bueno de otra persona."
+		msg = textos.EntregaBPedidaVueltaVisto.T(r.Context(), d.Tx)
 	}
 	s.depDone(w, r, envBack(r, ref), err, msg)
 }
@@ -620,7 +667,7 @@ func (s *Server) deploymentState(w http.ResponseWriter, r *http.Request, ref vba
 	}
 	to := r.FormValue("estado")
 	_, err := s.deploys.SetState(r.Context(), ref.Project, s.depWho(r, &u), id, to, "", "")
-	s.depDone(w, r, envBack(r, ref), err, "Despliegue marcado como "+strings.ReplaceAll(to, "_", " ")+".")
+	s.depDone(w, r, envBack(r, ref), err, textos.EntregaBMarcadoComo.T(r.Context(), depStateSaid(r.Context(), to)))
 }
 
 func (s *Server) deploymentCancel(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u store.User) {
@@ -629,7 +676,7 @@ func (s *Server) deploymentCancel(w http.ResponseWriter, r *http.Request, ref vb
 		return
 	}
 	_, err := s.deploys.SetState(r.Context(), ref.Project, s.depWho(r, &u), id, deployments.StateCancelled, "", "")
-	s.depDone(w, r, envBack(r, ref), err, "Despliegue cancelado.")
+	s.depDone(w, r, envBack(r, ref), err, textos.EntregaBCanceladoOk.T(r.Context()))
 }
 
 func (s *Server) deploymentDecide(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u store.User) {
@@ -643,16 +690,16 @@ func (s *Server) deploymentDecide(w http.ResponseWriter, r *http.Request, ref vb
 		approve = true
 	case "rechazar":
 	default:
-		s.depDone(w, r, envBack(r, ref), &deployments.Error{Kind: deployments.KindInvalid, Msg: "Elige aprobar o rechazar."}, "")
+		s.depDone(w, r, envBack(r, ref), &deployments.Error{Kind: deployments.KindInvalid, Msg: textos.EntregaBEligeDecision.T(r.Context())}, "")
 		return
 	}
 	seen, _ := strconv.ParseUint(r.FormValue("retira"), 10, 64) // solo lo manda el formulario que enseñó lo que se retira
 	done, err := s.deploys.Decide(r.Context(), ref.Project, s.depWho(r, &u), id, approve, r.FormValue("nota"), seen)
-	msg := "Rechazado."
+	msg := textos.EntregaBRechazadoOk.T(r.Context())
 	if approve {
-		msg = "Visto bueno dado."
+		msg = textos.EntregaBVistoDado.T(r.Context())
 		if done.State == deployments.StateRequested {
-			msg = fmt.Sprintf("Visto bueno dado: van %d de %d.", done.Approvals, done.Required)
+			msg = textos.EntregaBVistoVan.T(r.Context(), done.Approvals, done.Required)
 		}
 	}
 	s.depDone(w, r, envBack(r, ref), err, msg)
@@ -664,13 +711,13 @@ func (s *Server) deploymentSkip(w http.ResponseWriter, r *http.Request, ref vbas
 		return
 	}
 	_, err := s.deploys.Skip(r.Context(), ref.Project, s.depWho(r, &u), id, r.FormValue("motivo"))
-	s.depDone(w, r, envBack(r, ref), err, "Espera saltada.")
+	s.depDone(w, r, envBack(r, ref), err, textos.EntregaBEsperaSaltada.T(r.Context()))
 }
 
 // ---------- ajustes ----------
 
 func (s *Server) envSettings(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
-	base, _, ok := s.settingsBase(w, r, ref, u, "entornos", "Entornos")
+	base, _, ok := s.settingsBase(w, r, ref, u, "entornos", textos.BarraEntornos.T(r.Context()))
 	if !ok {
 		return
 	}
@@ -688,7 +735,7 @@ func (s *Server) envSave(w http.ResponseWriter, r *http.Request, ref vbase.Proje
 	if raw := strings.TrimSpace(r.FormValue("orden")); raw != "" {
 		n, err := strconv.Atoi(raw)
 		if err != nil {
-			s.depDone(w, r, to, &deployments.Error{Kind: deployments.KindInvalid, Msg: "El orden va de 0 a 999."}, "")
+			s.depDone(w, r, to, &deployments.Error{Kind: deployments.KindInvalid, Msg: textos.EntregaBOrden.T(r.Context())}, "")
 			return
 		}
 		position = n
@@ -714,7 +761,7 @@ func (s *Server) envSave(w http.ResponseWriter, r *http.Request, ref vbase.Proje
 		if raw := strings.TrimSpace(r.FormValue(field)); raw != "" {
 			n, err := strconv.Atoi(raw)
 			if err != nil {
-				s.depDone(w, r, to, &deployments.Error{Kind: deployments.KindInvalid, Msg: "La espera, el límite, la caducidad y los vistos buenos son números enteros."}, "")
+				s.depDone(w, r, to, &deployments.Error{Kind: deployments.KindInvalid, Msg: textos.EntregaBSonEnteros.T(r.Context())}, "")
 				return
 			}
 			*dst = n
@@ -729,14 +776,14 @@ func (s *Server) envSave(w http.ResponseWriter, r *http.Request, ref vbase.Proje
 	// «Crear» no pisa uno que ya existe con ese nombre.
 	if r.FormValue("nuevo") == "1" {
 		if _, err := s.deploys.Environment(r.Context(), ref.Project, in.Name); err == nil {
-			s.depDone(w, r, to, &deployments.Error{Kind: deployments.KindConflict, Msg: "Ya hay un entorno con ese nombre. Cámbialo en su propio formulario."}, "")
+			s.depDone(w, r, to, &deployments.Error{Kind: deployments.KindConflict, Msg: textos.EntregaBYaHayEntorno.T(r.Context())}, "")
 			return
 		}
 	}
 	env, created, err := s.deploys.SaveEnvironment(r.Context(), ref.Project, who, in)
-	msg := "Entorno " + env.Name + " guardado."
+	msg := textos.EntregaBGuardado.T(r.Context(), env.Name)
 	if created {
-		msg = "Entorno " + env.Name + " creado."
+		msg = textos.EntregaBCreado.T(r.Context(), env.Name)
 	}
 	s.depDone(w, r, to, err, msg)
 }
@@ -744,5 +791,5 @@ func (s *Server) envSave(w http.ResponseWriter, r *http.Request, ref vbase.Proje
 func (s *Server) envRemove(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u store.User) {
 	name := r.PathValue("name")
 	err := s.deploys.RemoveEnvironment(r.Context(), ref.Project, s.depWho(r, &u), name)
-	s.depDone(w, r, ref.Base()+"/ajustes/entornos", err, "Entorno "+name+" quitado. Su historial se conserva.")
+	s.depDone(w, r, ref.Base()+"/ajustes/entornos", err, textos.EntregaBQuitado.T(r.Context(), name))
 }

@@ -1,7 +1,11 @@
 package vbase
 
 import (
+	"context"
+
 	"jighub/internal/estado"
+	"jighub/internal/idioma"
+	"jighub/internal/textos"
 )
 
 const (
@@ -26,30 +30,41 @@ type ServiceStatusAdminVM struct {
 }
 
 // statusHeadline resume la foto: su color y la frase.
-func statusHeadline(st estado.Snapshot) (kind, text string) {
+func statusHeadline(ctx context.Context, st estado.Snapshot) (kind, text string) {
 	switch n := len(st.Open); {
 	case n == 1:
-		return "aviso", "Hay un incidente abierto"
+		return "aviso", textos.ComunidadPortalEstadoUnAbierto.T(ctx)
 	case n > 1:
-		return "aviso", "Hay " + ItoaN(n) + " incidentes abiertos"
+		return "aviso", textos.ComunidadPortalEstadoVariosAbiertos.T(ctx, idioma.Numero(ctx, n))
 	}
 	for _, p := range st.Parts {
 		if !p.OK {
-			return "peligro", "Algo no está respondiendo"
+			return "peligro", textos.ComunidadPortalEstadoNoResponde.T(ctx)
 		}
 	}
-	return "ok", "Todo funciona"
+	return "ok", textos.ComunidadPortalEstadoTodo.T(ctx)
 }
 
 // statusPart es cómo está una parte: no responde, responde con un incidente abierto o funciona.
-func statusPart(p estado.Part, open []estado.Incident) (kind, text string) {
+func statusPart(ctx context.Context, p estado.Part, open []estado.Incident) (kind, text string) {
 	if !p.OK {
-		return "peligro", "No responde"
+		return "peligro", textos.ComunidadPortalEstadoParteNoResponde.T(ctx)
 	}
 	for _, in := range open {
 		if in.Part == p.Key {
-			return "aviso", "Con un incidente abierto"
+			return "aviso", textos.ComunidadPortalEstadoParteConIncidente.T(ctx)
 		}
 	}
-	return "ok", "Funciona"
+	return "ok", textos.ComunidadPortalEstadoParteFunciona.T(ctx)
+}
+
+// statusPartName es estado.PartName en el idioma de ctx.
+func statusPartName(ctx context.Context, key string) string {
+	switch key {
+	case estado.PartCode:
+		return textos.ComunidadPortalEstadoMotor.T(ctx)
+	case estado.PartJobs:
+		return textos.ComunidadPortalEstadoTrabajos.T(ctx)
+	}
+	return estado.PartName(key)
 }

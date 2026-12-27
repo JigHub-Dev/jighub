@@ -87,7 +87,7 @@ func (s *Service) SweepFiles(ctx context.Context) {
 		}
 		return
 	}
-	projects, err := s.q.ListAllProjects(rls.Maintenance(ctx, "barrer los archivos de proyectos que ya no existen"))
+	projects, err := s.q.ListAllProjects(rls.Maintenance(ctx, "barrer los archivos de proyectos que ya no existen")) // idioma: no (registro)
 	// Ningún proyecto en la base: puede ser la base equivocada. No se borra nada.
 	if err != nil || len(projects) == 0 {
 		return

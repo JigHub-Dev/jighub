@@ -1,7 +1,10 @@
 package vbase
 
 import (
-	"strconv"
+	"context"
+
+	"jighub/internal/idioma"
+	"jighub/internal/textos"
 )
 
 // PartsVM es por dónde va quien lee un archivo grande por partes.
@@ -14,10 +17,14 @@ type PartsVM struct {
 }
 
 // label dice qué parte es y qué líneas trae.
-func (p PartsVM) Label() string {
-	out := "Parte " + strconv.Itoa(p.N) + " de " + strconv.Itoa(p.Count)
+func (p PartsVM) Label(ctx context.Context) string {
+	out := textos.EnjambreAgentesParte.T(ctx, p.N, p.Count)
 	if p.To == 0 {
-		return out + ": cae dentro de una línea muy larga."
+		return textos.EnjambreAgentesParteLarga.T(ctx, out)
 	}
-	return out + ": líneas " + Thousands(p.From) + " a " + Thousands(p.To) + "."
+	number := Thousands
+	if idioma.Actual(ctx) != idioma.ES {
+		number = func(n int) string { return idioma.Numero(ctx, n) }
+	}
+	return textos.EnjambreAgentesParteLineas.T(ctx, out, number(p.From), number(p.To))
 }

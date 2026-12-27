@@ -4,6 +4,8 @@
 // Es una isla sin Preact: el shell la descarga cuando la página trae un panel de símbolos (data-island="simbolos"). Sin ella, los nombres siguen
 // siendo enlaces a la página de símbolos. Los manejadores van en el documento (delegación) y se instalan una sola vez.
 
+import { tx, txn } from '../js/idioma.js'
+
 const $ = (s, r = document) => r.querySelector(s)
 const $$ = (s, r = document) => [...r.querySelectorAll(s)]
 const enCampo = (t) => t && t.closest && t.closest('input,textarea,select,[contenteditable]')
@@ -38,7 +40,7 @@ const ponCuerpo = (p, html) => {
   const c = $('[data-sim-cuerpo]', p)
   c.innerHTML = html
   const raiz = c.firstElementChild
-  titulo(p, (raiz && raiz.dataset.titulo) || 'Símbolos')
+  titulo(p, (raiz && raiz.dataset.titulo) || tx('Symbols', 'Símbolos'))
   p.removeAttribute('aria-busy')
   return c
 }
@@ -54,7 +56,7 @@ const espera = (p, texto) => {
 const fallo = (p, otraVez) => {
   p.removeAttribute('aria-busy')
   reintenta = otraVez
-  $('[data-sim-cuerpo]', p).innerHTML = '<p class="sim-nota" role="alert">No se pudo cargar.</p><button type="button" class="btn btn-pequeno" data-sim-reintentar>Reintentar</button>'
+  $('[data-sim-cuerpo]', p).innerHTML = `<p class="sim-nota" role="alert">${tx('Could not load it.', 'No se pudo cargar.')}</p><button type="button" class="btn btn-pequeno" data-sim-reintentar>${tx('Retry', 'Reintentar')}</button>`
 }
 
 // ---------- esquema del archivo ----------
@@ -64,8 +66,8 @@ const muestraEsquema = async () => {
   abre(p)
   modo = 'esquema'
   const n = ++pedido
-  titulo(p, 'Símbolos')
-  espera(p, 'Leyendo los símbolos del archivo…')
+  titulo(p, tx('Symbols', 'Símbolos'))
+  espera(p, tx('Reading the symbols of the file…', 'Leyendo los símbolos del archivo…'))
   try {
     const html = await carga(p.dataset.esquema)
     if (n !== pedido) return
@@ -89,7 +91,9 @@ const filtra = (campo) => {
     if (ok) vistos++
   }
   const est = $('[data-sim-estado]', c)
-  est.textContent = terminos.length ? `${vistos} de ${filas.length} símbolos` : `${filas.length} ${filas.length === 1 ? 'símbolo' : 'símbolos'}`
+  est.textContent = terminos.length
+    ? tx(`${vistos} of ${filas.length} symbols`, `${vistos} de ${filas.length} símbolos`)
+    : txn(filas.length, ['%s symbol', '%s symbols'], ['%s símbolo', '%s símbolos'])
   $('[data-sim-sin]', c).hidden = vistos > 0
 }
 const filasVisibles = (c) => $$('[data-sim-lista] > li:not([hidden]) > .sim-fila', c)
@@ -104,7 +108,7 @@ const muestraNombre = async (nombre, cerca, linea) => {
   modo = 'nombre'
   const n = ++pedido
   titulo(p, nombre)
-  espera(p, 'Buscando definiciones…')
+  espera(p, tx('Looking for definitions…', 'Buscando definiciones…'))
   const q = new URLSearchParams({ nombre, en: p.dataset.en, desde: p.dataset.ruta })
   if (cerca) q.set('cerca', cerca)
   if (linea) q.set('linea', linea)
@@ -121,7 +125,7 @@ const muestraNombre = async (nombre, cerca, linea) => {
         const refs = await carga(hueco.dataset.simRefs)
         if (n === pedido && hueco.isConnected) hueco.innerHTML = refs
       } catch {
-        if (n === pedido && hueco.isConnected) hueco.innerHTML = '<p class="sim-nota" role="alert">No se pudieron cargar las referencias.</p>'
+        if (n === pedido && hueco.isConnected) hueco.innerHTML = `<p class="sim-nota" role="alert">${tx('Could not load the references.', 'No se pudieron cargar las referencias.')}</p>`
       }
     }
   } catch {
@@ -133,7 +137,7 @@ const muestraNombre = async (nombre, cerca, linea) => {
 // enlace a la página, que dice lo mismo.
 const cargaFuera = async (hueco, n) => {
   const enlace = hueco.innerHTML
-  hueco.innerHTML = '<p class="sim-nota" role="status">Buscando su definición en otros proyectos…</p>'
+  hueco.innerHTML = `<p class="sim-nota" role="status">${tx('Looking for its definition in other projects…', 'Buscando su definición en otros proyectos…')}</p>`
   try {
     const html = await carga(`${hueco.dataset.simFuera}&parcial=1`)
     if (n === pedido && hueco.isConnected) hueco.innerHTML = html
@@ -150,7 +154,7 @@ const muestraUsos = async (url) => {
   abre(p)
   modo = 'nombre'
   const n = ++pedido
-  espera(p, 'Buscando en otros proyectos…')
+  espera(p, tx('Searching other projects…', 'Buscando en otros proyectos…'))
   try {
     const html = await carga(`${url}&parcial=1`)
     if (n !== pedido) return
@@ -173,14 +177,14 @@ const muestraLinea = (fila) => {
   const nombres = nombresDe(fila)
   const num = numeroDe(fila)
   const cerca = $('a.sim', fila)?.dataset.simRuta
-  if (!nombres.length) return toast(`La línea ${num} no tiene nombres con definición en el proyecto.`, 'info')
+  if (!nombres.length) return toast(tx(`Line ${num} has no names defined in the project.`, `La línea ${num} no tiene nombres con definición en el proyecto.`), 'info')
   if (nombres.length === 1) return muestraNombre(nombres[0], cerca, num)
   const p = panel()
   abre(p)
   modo = 'linea'
   pedido++
   const raiz = document.createElement('div')
-  raiz.dataset.titulo = `Nombres de la línea ${num}`
+  raiz.dataset.titulo = tx(`Names on line ${num}`, `Nombres de la línea ${num}`)
   const ul = document.createElement('ul')
   ul.className = 'sim-lista'
   ul.dataset.simLista = ''
@@ -294,7 +298,7 @@ const alTeclado = (e) => {
   if (e.key === '.' && !e.metaKey && !e.ctrlKey && !e.altKey && !enCampo(e.target)) {
     if (!p || (window.jighub?.atajos && !window.jighub.atajos())) return
     const fila = filaElegida()
-    if (!fila) return toast('Elige una línea (clic en su número, o las flechas en un diff) y pulsa . para ver sus nombres.', 'info')
+    if (!fila) return toast(tx('Pick a line, then press . to see its names.', 'Elige una línea y pulsa . para ver sus nombres.'), 'info')
     e.preventDefault()
     muestraLinea(fila)
   }

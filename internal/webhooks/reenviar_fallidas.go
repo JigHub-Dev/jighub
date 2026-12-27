@@ -12,11 +12,13 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"jighub/internal/idioma"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // ErrOff dice que la tanda no sale porque el webhook está apagado o en pausa. Reenviar una sola entrega sí se puede.
-var ErrOff = errors.New("el webhook está apagado o en pausa: enciéndelo (active: true) y repite, o reenvía una sola entrega")
+var ErrOff = idioma.NuevoError(textos.EnjambreParteReenviarApagado)
 
 // MaxFailedScan es cuántas fallidas se miran de una vez: con más, Remaining es un mínimo.
 const MaxFailedScan = 100
@@ -85,7 +87,7 @@ func (s *Service) RedeliverFailed(ctx context.Context, hook uuid.UUID, since tim
 	var notice store.Webhook
 	defer func() {
 		if notice.ID != uuid.Nil {
-			s.noticeOrg(ctx, notice, "reenvió entregas fallidas de")
+			s.noticeOrg(ctx, notice, "reenvió entregas fallidas de") // idioma: no (clave; notify/seguridad.go la traduce)
 		}
 	}()
 	for _, r := range mine {

@@ -1,25 +1,36 @@
 package vbase
 
 import (
+	"context"
+	"jighub/internal/idioma"
+	"jighub/internal/textos"
 	"jighub/internal/web/ui"
 )
 
 func watchLabel(level string) string {
+	return watchLabelIn(idioma.ConPeticion(context.Background(), idioma.ES), level)
+}
+
+func watchLabelIn(ctx context.Context, level string) string {
 	switch level {
 	case "todo":
-		return "Observando todo"
+		return textos.ComunidadGenteObservandoTodo.T(ctx)
 	case "excepciones":
-		return "Observando lo importante"
+		return textos.ComunidadGenteObservandoImportante.T(ctx)
 	case "silencio":
-		return "Sin avisos"
+		return textos.ComunidadGenteSinAvisos.T(ctx)
 	}
-	return "Observar"
+	return textos.ComunidadGenteObservar.T(ctx)
 }
 
 // originTail cierra la frase «derivado de …»: el corte, si lo hay, y el punto.
 func OriginTail(o *OriginVM) string {
+	return OriginTailIn(idioma.ConPeticion(context.Background(), idioma.ES), o)
+}
+
+func OriginTailIn(ctx context.Context, o *OriginVM) string {
 	if o.Tx > 0 {
-		return ", cortado en " + AtTx(o.Tx) + "."
+		return textos.ComunidadGenteCortadoEn.T(ctx, AtTx(o.Tx))
 	}
 	return "."
 }

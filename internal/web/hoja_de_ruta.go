@@ -4,10 +4,12 @@ import (
 	"net/http"
 	"time"
 
+	"jighub/internal/idioma"
 	"jighub/internal/rls"
 	hoja "jighub/internal/roadmap"
 	"jighub/internal/secciones"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 	"jighub/internal/web/vistas/vtrabajo"
 )
@@ -33,14 +35,14 @@ func (s *Server) roadmapSource() hoja.Source {
 
 func (s *Server) roadmapPage(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	ctx := r.Context()
-	pg, err := s.dbPage(ctx, ref, u, "hoja-de-ruta", "Hoja de ruta", vbase.Crumb{Label: "Hoja de ruta"})
+	pg, err := s.dbPage(ctx, ref, u, "hoja-de-ruta", textos.IssuesTRoadmap.T(r.Context()), vbase.Crumb{Label: textos.IssuesTRoadmap.T(r.Context())})
 	if err != nil {
 		s.jigdFail(w, r, err)
 		return
 	}
 	road, err := hoja.Load(ctx, s.roadmapSource(), []hoja.Ref{{Org: ref.Org.Slug, Project: ref.Project, Base: ref.Base()}}, true, time.Now())
 	if err != nil {
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer la hoja de ruta", err.Error())
+		s.fail(w, r, http.StatusInternalServerError, textos.IssuesTReadRoadmapFail.T(r.Context()), idioma.Mensaje(ctx, err))
 		return
 	}
 	s.render(w, r, http.StatusOK, vtrabajo.RoadmapView(vtrabajo.RoadmapVM{Page: pg, Road: road, Base: ref.Base(), IssuesOff: secciones.Off(ref.Project, secciones.Issues)}))
@@ -58,9 +60,9 @@ func (s *Server) orgRoadmapPage(w http.ResponseWriter, r *http.Request) {
 	ctx := rls.WithOrg(r.Context(), org.ID)
 	road, err := hoja.Load(ctx, s.roadmapSource(), refs, false, time.Now())
 	if err != nil {
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer la hoja de ruta", err.Error())
+		s.fail(w, r, http.StatusInternalServerError, textos.IssuesTReadRoadmapFail.T(r.Context()), idioma.Mensaje(ctx, err))
 		return
 	}
-	pg := s.liteUser(w, r, up, "", "Hoja de ruta de "+org.Name, vbase.Crumb{Label: org.Name, Href: "/" + org.Slug}, vbase.Crumb{Label: "Hoja de ruta"})
+	pg := s.liteUser(w, r, up, "", textos.IssuesTRoadmapOf.T(r.Context(), org.Name), vbase.Crumb{Label: org.Name, Href: "/" + org.Slug}, vbase.Crumb{Label: textos.IssuesTRoadmap.T(r.Context())})
 	s.render(w, r, http.StatusOK, vtrabajo.RoadmapView(vtrabajo.RoadmapVM{Page: pg, Road: road, Org: true, Slug: org.Slug}))
 }

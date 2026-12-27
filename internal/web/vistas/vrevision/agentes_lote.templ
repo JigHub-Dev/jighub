@@ -1,6 +1,7 @@
 package vrevision
 
 import (
+	"jighub/internal/textos"
 	"jighub/internal/web/ui"
 	"jighub/internal/web/vistas/vbase"
 )
@@ -12,8 +13,8 @@ templ AgentBatchPage(vm AgentBatchVM) {
 		<div class="pagina">
 			<header class="pagina-cab">
 				<div>
-					<h1>Crear varios agentes</h1>
-					<p>Cada uno queda como si lo crearas en su página: mismos permisos, mismos cupos y su línea en la auditoría.</p>
+					<h1>{ textos.RevisionAgentesLoteTitulo.T(ctx) }</h1>
+					<p>{ textos.RevisionAgentesLoteExplica.T(ctx) }</p>
 				</div>
 			</header>
 			if vm.Error != "" {
@@ -31,20 +32,20 @@ templ AgentBatchPage(vm AgentBatchVM) {
 templ agentBatchResult(vm AgentBatchVM) {
 	if vm.Secrets != "" {
 		<section class="seccion" aria-labelledby="lote-tokens" data-secreto>
-			@ui.Flash("aviso", "Copia los tokens ahora: jighub solo guarda su huella y no se vuelven a mostrar.")
-			<h2 id="lote-tokens">{ vbase.Plural(vm.SecretsCount, "token", "tokens") }</h2>
-			<label for="lote-secretos" class="mut">Una línea por agente: el nombre, un tabulador y el token.</label>
+			@ui.Flash("aviso", textos.RevisionAgentesLoteCopiaTokens.T(ctx))
+			<h2 id="lote-tokens">{ textos.RevisionAgentesLoteTokens.T(ctx, vm.SecretsCount) }</h2>
+			<label for="lote-secretos" class="mut">{ textos.RevisionAgentesLoteUnaLinea.T(ctx) }</label>
 			<textarea class="entrada mono" id="lote-secretos" rows="8" readonly spellcheck="false" autocomplete="off">{ vm.Secrets }</textarea>
 			<p>
-				<button type="button" class="btn btn-pequeno" data-copiar={ vm.Secrets } data-copiado="Copiado">
+				<button type="button" class="btn btn-pequeno" data-copiar={ vm.Secrets } data-copiado={ textos.ComunCopiado.T(ctx) }>
 					@ui.Icon("copy")
-					Copiar todos
+					{ textos.RevisionAgentesCopiarTodos.T(ctx) }
 				</button>
 			</p>
 		</section>
 	}
 	<section class="seccion" aria-labelledby="lote-hecho">
-		<h2 id="lote-hecho">Lo que se hizo</h2>
+		<h2 id="lote-hecho">{ textos.RevisionAgentesLoQueSeHizo.T(ctx) }</h2>
 		<ul class="filas" role="list">
 			for _, row := range vm.Done {
 				<li class="fila">
@@ -64,38 +65,38 @@ templ agentBatchResult(vm AgentBatchVM) {
 					</div>
 					<div class="fila-datos">
 						if row.Href == "" {
-							@ui.Pill("peligro", "no se creó")
+							@ui.Pill("peligro", textos.RevisionAgentesLoteNoSeCreo.T(ctx))
 						} else if len(row.Problems) > 0 {
-							@ui.Pill("aviso", "creado, con algo pendiente")
+							@ui.Pill("aviso", textos.RevisionAgentesLoteCreadoPendiente.T(ctx))
 						} else {
-							@ui.Pill("ok", "creado")
+							@ui.Pill("ok", textos.RevisionAgentesLoteCreado.T(ctx))
 						}
 					</div>
 				</li>
 			}
 		</ul>
 		<p>
-			<a href={ templ.SafeURL(vm.List) }>Ver la lista de agentes</a> · El horario, los troncos y las reglas de la cola se ponen en uno y se copian a los demás desde <a href={ templ.SafeURL(vm.List + "-varios") }>Configurar varios</a>.
+			<a href={ templ.SafeURL(vm.List) }>{ textos.RevisionAgentesLoteVerLista.T(ctx) }</a> · { textos.RevisionAgentesLoteSeCopia.T(ctx) } <a href={ templ.SafeURL(vm.List + "-varios") }>{ textos.RevisionAgentesLoteConfigurarVarios.T(ctx) }</a>.
 		</p>
 	</section>
 }
 
 templ agentBatchFormView(vm AgentBatchVM) {
 	<form class="form form-ancho" method="post" action={ templ.SafeURL(vm.Base) } hx-boost="false" novalidate>
-		@ui.TextArea(ui.FieldProps{ID: "lote-nombres", Name: "nombres", Label: "Nombres", Value: vm.Form.Names, Required: true, Rows: 4, Placeholder: "revisor-01..40", Hint: "Uno por línea, o separados por comas. «revisor-01..40» crea cuarenta. Hasta 50 por envío."})
-		@ui.TextInput(ui.FieldProps{ID: "lote-bio", Name: "bio", Label: "Qué hacen", Value: vm.Form.Bio, Optional: true})
+		@ui.TextArea(ui.FieldProps{ID: "lote-nombres", Name: "nombres", Label: textos.RevisionAgentesLoteNombres.T(ctx), Value: vm.Form.Names, Required: true, Rows: 4, Placeholder: "revisor-01..40", Hint: textos.RevisionAgentesLoteNombresPista.T(ctx)})
+		@ui.TextInput(ui.FieldProps{ID: "lote-bio", Name: "bio", Label: textos.RevisionAgentesLoteQueHacen.T(ctx), Value: vm.Form.Bio, Optional: true})
 		if vm.Org == nil && len(vm.Orgs) > 0 {
-			@ui.Field(ui.FieldProps{ID: "lote-resp", Label: "Responsable", Hint: "Quien responde por lo que hagan."}) {
+			@ui.Field(ui.FieldProps{ID: "lote-resp", Label: textos.RevisionAgentesLoteResponsable.T(ctx), Hint: textos.RevisionAgentesLoteResponsablePista.T(ctx)}) {
 				<select class="entrada" id="lote-resp" name="responsable">
-					<option value="yo" selected?={ vm.Form.Resp == "yo" }>Yo</option>
+					<option value="yo" selected?={ vm.Form.Resp == "yo" }>{ textos.RevisionAgentesLoteYo.T(ctx) }</option>
 					for _, o := range vm.Orgs {
-						<option value={ o.Slug } selected?={ vm.Form.Resp == o.Slug }>La organización { o.Name }</option>
+						<option value={ o.Slug } selected?={ vm.Form.Resp == o.Slug }>{ textos.RevisionAgentesLoteLaOrg.T(ctx, o.Name) }</option>
 					}
 				</select>
 			}
 		}
 		if vm.Org != nil || len(vm.Orgs) > 0 {
-			@ui.Field(ui.FieldProps{ID: "lote-rol", Label: "Rol si son de una organización"}) {
+			@ui.Field(ui.FieldProps{ID: "lote-rol", Label: textos.RevisionAgentesLoteRolOrg.T(ctx)}) {
 				<select class="entrada entrada-corta" id="lote-rol" name="rol">
 					for _, r := range vm.Roles {
 						<option value={ string(r) } selected?={ r == vm.Form.Role }>{ r.Label() }</option>
@@ -104,9 +105,9 @@ templ agentBatchFormView(vm AgentBatchVM) {
 			}
 		}
 		<fieldset class="opciones">
-			<legend>Proyectos donde entran</legend>
+			<legend>{ textos.RevisionAgentesLoteProyectos.T(ctx) }</legend>
 			if len(vm.Projects) == 0 {
-				<p class="mut">No hay proyectos que ofrecer todavía.</p>
+				<p class="mut">{ textos.RevisionAgentesLoteSinProyectos.T(ctx) }</p>
 			}
 			<div class="opciones-lista">
 				for _, p := range vm.Projects {
@@ -117,26 +118,26 @@ templ agentBatchFormView(vm AgentBatchVM) {
 				}
 			</div>
 		</fieldset>
-		@ui.Field(ui.FieldProps{ID: "lote-rolp", Label: "Rol en esos proyectos"}) {
+		@ui.Field(ui.FieldProps{ID: "lote-rolp", Label: textos.RevisionAgentesLoteRolProyectos.T(ctx)}) {
 			<select class="entrada entrada-corta" id="lote-rolp" name="rol_proyecto">
 				for _, r := range vm.Roles {
 					<option value={ string(r) } selected?={ r == vm.Form.ProjectRole }>{ r.Label() }</option>
 				}
 			</select>
 		}
-		@ui.TextInput(ui.FieldProps{ID: "lote-hora", Name: "por_hora", Label: "Cambios por hora de cada uno", Type: "number", Value: vm.Form.PerHour, Optional: true, Hint: "Con jig land directo, van en el permiso del agente y también los hace cumplir jig; un tope nuevo vale al renovarse, en 5 minutos como mucho."})
-		@ui.TextInput(ui.FieldProps{ID: "lote-archivos", Name: "archivos", Label: "Archivos por cambio", Type: "number", Value: vm.Form.MaxFiles, Optional: true})
+		@ui.TextInput(ui.FieldProps{ID: "lote-hora", Name: "por_hora", Label: textos.RevisionAgentesLoteCambiosHora.T(ctx), Type: "number", Value: vm.Form.PerHour, Optional: true, Hint: textos.RevisionAgentesLoteCambiosHoraPista.T(ctx)})
+		@ui.TextInput(ui.FieldProps{ID: "lote-archivos", Name: "archivos", Label: textos.RevisionAgentesLoteArchivosCambio.T(ctx), Type: "number", Value: vm.Form.MaxFiles, Optional: true})
 		<fieldset class="opciones">
-			<legend>Token de cada uno</legend>
+			<legend>{ textos.RevisionAgentesLoteTokenCada.T(ctx) }</legend>
 			<label class="opcion">
 				<input type="checkbox" name="con_token" value="1" checked?={ vm.Form.Token }/>
-				<span>Crear un token para cada agente<small>Se enseñan todos juntos, una sola vez.</small></span>
+				<span>{ textos.RevisionAgentesLoteCrearToken.T(ctx) }<small>{ textos.RevisionAgentesLoteUnaVez.T(ctx) }</small></span>
 			</label>
-			@ui.TextInput(ui.FieldProps{ID: "lote-tnombre", Name: "token_nombre", Label: "Nombre del token", Value: vm.Form.TokenName})
-			@ui.Field(ui.FieldProps{ID: "lote-dias", Label: "Vence en"}) {
+			@ui.TextInput(ui.FieldProps{ID: "lote-tnombre", Name: "token_nombre", Label: textos.RevisionAgentesLoteNombreToken.T(ctx), Value: vm.Form.TokenName})
+			@ui.Field(ui.FieldProps{ID: "lote-dias", Label: textos.RevisionAgentesLoteVenceEn.T(ctx)}) {
 				<select class="entrada entrada-corta" id="lote-dias" name="dias">
 					for _, d := range vm.TTLDays {
-						<option value={ vbase.ItoaN(d) } selected?={ d == vm.Form.Days }>{ vbase.ItoaN(d) } días</option>
+						<option value={ vbase.ItoaN(d) } selected?={ d == vm.Form.Days }>{ textos.RevisionAgentesLoteDias.T(ctx, d) }</option>
 					}
 				</select>
 			}
@@ -148,18 +149,18 @@ templ agentBatchFormView(vm AgentBatchVM) {
 			}
 		</fieldset>
 		<fieldset class="opciones">
-			<legend>Dónde vale cada token</legend>
+			<legend>{ textos.RevisionAgentesLoteDondeVale.T(ctx) }</legend>
 			<label class="opcion">
 				<input type="radio" name="alcance" value="estos" checked?={ vm.Form.OnlyThese }/>
-				<span>Solo en los proyectos marcados arriba</span>
+				<span>{ textos.RevisionAgentesLoteSoloMarcados.T(ctx) }</span>
 			</label>
 			<label class="opcion">
 				<input type="radio" name="alcance" value="todos" checked?={ !vm.Form.OnlyThese }/>
-				<span>En todos a los que tenga acceso el agente<small>El token sigue las altas y bajas de acceso.</small></span>
+				<span>{ textos.RevisionAgentesLoteTodosLosSuyos.T(ctx) }<small>{ textos.RevisionAgentesLoteSigueAltas.T(ctx) }</small></span>
 			</label>
 		</fieldset>
 		<div class="form-acciones">
-			@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Crear los agentes", Type: "submit"})
+			@ui.Button(ui.ButtonProps{Variant: "primario", Label: textos.RevisionAgentesLoteCrear.T(ctx), Type: "submit"})
 		</div>
 	</form>
 }

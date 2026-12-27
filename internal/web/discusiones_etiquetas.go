@@ -10,8 +10,11 @@ import (
 	"github.com/google/uuid"
 
 	"jighub/internal/authz"
+	"jighub/internal/db"
+	"jighub/internal/idioma"
 	"jighub/internal/labels"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 )
 
@@ -38,18 +41,26 @@ func currentLabelName(all []labels.Label, name string) string {
 func (s *Server) loadDiscussionLabels(ctx context.Context, vm *vbase.DiscussionVM, u *store.User) error {
 	p := convProject(vm.Ref)
 	key := strconv.Itoa(int(vm.D.Number))
-	applied, err := s.labels.ForSubjects(ctx, p, "discussion", []string{key})
-	if err != nil {
+	canLabel := u != nil && s.can(ctx, u, authz.ProjectLand, vm.Ref)
+	var applied map[string][]labels.Label
+	var all []labels.Label
+	if err := db.Juntas(ctx,
+		func(ctx context.Context) (err error) {
+			applied, err = s.labels.ForSubjects(ctx, p, "discussion", []string{key})
+			return err
+		},
+		func(ctx context.Context) (err error) {
+			if canLabel {
+				all, err = s.labels.Effective(ctx, p)
+			}
+			return err
+		},
+	); err != nil {
 		return err
 	}
-	vm.Labels = applied[key]
-	vm.CanLabel = u != nil && s.can(ctx, u, authz.ProjectLand, vm.Ref)
-	if !vm.CanLabel {
+	vm.Labels, vm.CanLabel = applied[key], canLabel
+	if !canLabel {
 		return nil
-	}
-	all, err := s.labels.Effective(ctx, p)
-	if err != nil {
-		return err
 	}
 	have := map[uuid.UUID]bool{}
 	for _, l := range vm.Labels {
@@ -97,7 +108,7 @@ func (s *Server) discussionLabel(w http.ResponseWriter, r *http.Request, ref vba
 	to := ref.Base() + "/discusiones/" + strconv.Itoa(int(d.Number)) + "#etiquetas"
 	id, err := uuid.Parse(r.PostFormValue("etiqueta"))
 	if err != nil {
-		s.finish(w, r, to, errString("Elige una etiqueta del proyecto."), "")
+		s.finish(w, r, to, errString(textos.IssuesDDiscEligeEtiqueta.T(r.Context())), "")
 		return
 	}
 	sub := discussionSubject(ref, d.Number)
@@ -110,7 +121,7 @@ func (s *Server) discussionLabel(w http.ResponseWriter, r *http.Request, ref vba
 		return
 	}
 	if errors.Is(err, labels.ErrNotFound) {
-		err = errString(vbase.Capitalize(err.Error()) + ".")
+		err = errString(vbase.Capitalize(idioma.Mensaje(r.Context(), err)) + ".")
 	}
 	s.finish(w, r, to, err, "")
 }

@@ -56,7 +56,6 @@ Ofrécete solo si tu responsable te lo pidió. Cómo seguir: [Contribuir a un pr
 | Seguir un hilo, una categoría o una etiqueta | `set_subscription`, `list_subscriptions` | `{{terminal}} discusion seguir`, `{{terminal}} discusion categorias seguir`, `{{terminal}} discusion etiquetas seguir` |
 | Seguir a una cuenta o una organización | `follow_account` | `{{terminal}} cuenta seguir`, `{{terminal}} organizacion seguir` |
 | Cuánto te espera y qué es | `list_notifications` (`summary`) | `{{terminal}} avisos cuantos`, `{{terminal}} avisos` |
-| Qué pasó en lo que sigues | `followed_activity` | `{{terminal}} seguidos` |
 | Aguardar una respuesta | `wait_for` (`for=discussion`) | `{{terminal}} esperar discusion` |
 | Dar las discusiones por leídas | `mark_conversation_seen` (`all`) | `{{terminal}} discusion leidas equipo/proyecto` |
 | Guardar algo para leerlo luego | `save_for_later`, `list_saved_for_later` | `{{terminal}} para-despues` |

@@ -1,7 +1,7 @@
 package web
 
-// «Mientras no mirabas»: el parte del enjambre de todos tus proyectos (/hoy/enjambre) y de uno ({proyecto}/enjambre/parte).
-// Lo arma internal/parte, lo mismo que la API (docs/diseno/PARTE-DEL-ENJAMBRE.md).
+// «Mientras no mirabas»: el parte del enjambre de un proyecto ({proyecto}/enjambre/parte). Lo arma internal/parte, lo mismo que la
+// API (docs/diseno/PARTE-DEL-ENJAMBRE.md).
 
 import (
 	"log/slog"
@@ -15,16 +15,12 @@ import (
 	"jighub/internal/authz"
 	"jighub/internal/parte"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 )
 
-const swarmReportAllPath = "/hoy/enjambre"
-
 func init() {
-	cuentasRoutes = append(cuentasRoutes, func(s *Server, g, p *http.ServeMux) {
-		g.HandleFunc("GET /hoy/enjambre", s.needUser(s.swarmReportAll))
-		g.HandleFunc("GET /hoy/enjambre/markdown", s.needUser(s.swarmReportAllDownload))
-		g.HandleFunc("POST /hoy/enjambre/visto", s.needUser(s.swarmReportAllSeen))
+	cuentasRoutes = append(cuentasRoutes, func(s *Server, _, p *http.ServeMux) {
 		p.HandleFunc("GET /{org}/{proj}/enjambre/parte", s.project(s.swarmReportOne))
 		p.HandleFunc("GET /{org}/{proj}/enjambre/parte/markdown", s.project(s.swarmReportOneDownload))
 		p.HandleFunc("POST /{org}/{proj}/enjambre/parte/visto", s.project(s.swarmReportOneSeen))
@@ -54,7 +50,7 @@ func (s *Server) swarmReportPeriod(r *http.Request, user uuid.UUID, project *uui
 	now := time.Now()
 	per, err := parte.Parse(vm.Since, vm.Hours, seen, now)
 	if err != nil {
-		vm.Error = "El periodo no vale: la fecha tiene que ser pasada y las horas, de 1 a 720; no los dos a la vez. Se enseña el de siempre."
+		vm.Error = textos.EnjambrePartePeriodoNoVale.T(r.Context())
 		return parte.Parse("", "", seen, now)
 	}
 	return per, nil
@@ -62,21 +58,7 @@ func (s *Server) swarmReportPeriod(r *http.Request, user uuid.UUID, project *uui
 
 func (s *Server) swarmReportBroken(w http.ResponseWriter, r *http.Request, err error) {
 	slog.ErrorContext(r.Context(), "parte del enjambre", "error", err)
-	s.fail(w, r, http.StatusInternalServerError, "No pudimos armar el parte", "Falló la lectura. Vuelve a cargar en unos segundos.")
-}
-
-// swarmReportLoadAll arma el parte de todos los proyectos de u.
-func (s *Server) swarmReportLoadAll(w http.ResponseWriter, r *http.Request, u store.User) (vbase.SwarmReportVM, bool) {
-	vm := vbase.SwarmReportVM{All: true, Base: swarmReportAllPath}
-	per, err := s.swarmReportPeriod(r, u.ID, nil, &vm)
-	if err == nil {
-		vm.R, err = s.swarmReportSources().All(r.Context(), swarmReportActor(r, u), per)
-	}
-	if err != nil {
-		s.swarmReportBroken(w, r, err)
-		return vm, false
-	}
-	return vm, true
+	s.fail(w, r, http.StatusInternalServerError, textos.EnjambreParteNoArmamos.T(r.Context()), textos.EnjambreParteFalloLectura.T(r.Context()))
 }
 
 // swarmReportLoadOne arma el de un proyecto, que es de sus miembros.
@@ -97,21 +79,11 @@ func (s *Server) swarmReportLoadOne(w http.ResponseWriter, r *http.Request, ref 
 		return vm, false
 	}
 	if !member {
-		s.fail(w, r, http.StatusForbidden, "Es de los miembros", "Lo que hizo el enjambre de este proyecto lo ven sus miembros.")
+		s.fail(w, r, http.StatusForbidden, textos.EnjambreParteDeMiembros.T(r.Context()), textos.EnjambreParteLoVenMiembros.T(r.Context()))
 		return vm, false
 	}
 	vm.R = rep
 	return vm, true
-}
-
-func (s *Server) swarmReportAll(w http.ResponseWriter, r *http.Request, u store.User) {
-	vm, good := s.swarmReportLoadAll(w, r, u)
-	if !good {
-		return
-	}
-	vm.Page = s.pageFor(w, r, u, "Mientras no mirabas", "", vbase.Crumb{Label: "Hoy", Href: "/hoy"}, vbase.Crumb{Label: "Mientras no mirabas"})
-	w.Header().Set("Cache-Control", "no-store")
-	s.render(w, r, http.StatusOK, vbase.SwarmReportPage(vm))
 }
 
 func (s *Server) swarmReportOne(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
@@ -119,7 +91,7 @@ func (s *Server) swarmReportOne(w http.ResponseWriter, r *http.Request, ref vbas
 	if !good {
 		return
 	}
-	page, err := s.dbPage(r.Context(), ref, u, "enjambre", "Mientras no mirabas", vbase.Crumb{Label: "Enjambre", Href: ref.Base() + "/enjambre"}, vbase.Crumb{Label: "Mientras no mirabas"})
+	page, err := s.dbPage(r.Context(), ref, u, "enjambre", textos.EnjambreParteMientras.T(r.Context()), vbase.Crumb{Label: textos.BarraEnjambre.T(r.Context()), Href: ref.Base() + "/enjambre"}, vbase.Crumb{Label: textos.EnjambreParteMientras.T(r.Context())})
 	if err != nil {
 		s.swarmReportBroken(w, r, err)
 		return
@@ -129,16 +101,10 @@ func (s *Server) swarmReportOne(w http.ResponseWriter, r *http.Request, ref vbas
 	s.render(w, r, http.StatusOK, vbase.SwarmReportPage(vm))
 }
 
-func (s *Server) swarmReportAllDownload(w http.ResponseWriter, r *http.Request, u store.User) {
-	if vm, good := s.swarmReportLoadAll(w, r, u); good {
-		s.swarmReportSend(w, parte.FileName("todos", vm.R.Period), vm.R.Markdown("Mientras no mirabas", strings.TrimRight(s.cfg.BaseURL, "/"), time.Now()))
-	}
-}
-
 func (s *Server) swarmReportOneDownload(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	if vm, good := s.swarmReportLoadOne(w, r, ref, u); good {
-		name := "Mientras no mirabas: " + ref.Org.Slug + "/" + ref.Project.Slug
-		s.swarmReportSend(w, parte.FileName(ref.Project.Slug, vm.R.Period), vm.R.Markdown(name, strings.TrimRight(s.cfg.BaseURL, "/"), time.Now()))
+		name := textos.EnjambreParteMientrasDe.T(r.Context(), ref.Org.Slug+"/"+ref.Project.Slug)
+		s.swarmReportSend(w, parte.FileName(ref.Project.Slug, vm.R.Period), vm.R.Markdown(r.Context(), name, strings.TrimRight(s.cfg.BaseURL, "/"), time.Now()))
 	}
 }
 
@@ -157,11 +123,7 @@ func (s *Server) swarmReportMark(w http.ResponseWriter, r *http.Request, u store
 		at = time.Now()
 	}
 	err = parte.MarkSeen(r.Context(), s.q, u.ID, project, at)
-	s.finish(w, r, back, err, "Marcado como visto. El próximo parte empieza aquí.")
-}
-
-func (s *Server) swarmReportAllSeen(w http.ResponseWriter, r *http.Request, u store.User) {
-	s.swarmReportMark(w, r, u, nil, swarmReportAllPath)
+	s.finish(w, r, back, err, textos.EnjambreParteMarcadoVisto.T(r.Context()))
 }
 
 func (s *Server) swarmReportOneSeen(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
@@ -170,7 +132,7 @@ func (s *Server) swarmReportOneSeen(w http.ResponseWriter, r *http.Request, ref 
 		return
 	}
 	if !s.isMember(r.Context(), ref.Project, u) {
-		s.fail(w, r, http.StatusForbidden, "Es de los miembros", "Lo que hizo el enjambre de este proyecto lo ven sus miembros.")
+		s.fail(w, r, http.StatusForbidden, textos.EnjambreParteDeMiembros.T(r.Context()), textos.EnjambreParteLoVenMiembros.T(r.Context()))
 		return
 	}
 	s.swarmReportMark(w, r, *u, &ref.Project.ID, ref.Base()+"/enjambre/parte")

@@ -13,7 +13,9 @@ import (
 
 	"github.com/google/uuid"
 
+	"jighub/internal/idioma"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // De quién es el turno.
@@ -52,7 +54,30 @@ type SentItem struct {
 	Summary string // qué pasa o qué hay que hacer, en una frase
 	At      time.Time
 	Path    string // dentro del proyecto: /propuestas/3, /issues/4…
+	// title y summary escriben lo que arma jighub (Title y Summary lo llevan en español, para la API); title es nil cuando el
+	// título lo escribió una persona.
+	title, summary func(context.Context) string
 }
+
+// TitleIn es Title en el idioma de ctx.
+func (it SentItem) TitleIn(ctx context.Context) string {
+	if it.title == nil {
+		return it.Title
+	}
+	return it.title(ctx)
+}
+
+// SummaryIn es Summary en el idioma de ctx.
+func (it SentItem) SummaryIn(ctx context.Context) string {
+	if it.summary == nil {
+		return it.Summary
+	}
+	return it.summary(ctx)
+}
+
+func (it *SentItem) name(f func(context.Context) string) { it.title, it.Title = f, f(enEspanol) }
+
+func (it *SentItem) say(f func(context.Context) string) { it.summary, it.Summary = f, f(enEspanol) }
 
 type sentFamily struct {
 	root    uuid.UUID
@@ -133,9 +158,11 @@ func (s *Service) Sent(ctx context.Context, viewer store.User, projects []uuid.U
 		if c.InProposal || !slices.Contains(projects, c.ProjectID) {
 			continue
 		}
-		out = append(out, SentItem{Project: c.ProjectID, Kind: SentClaim, Number: c.Number, Title: c.Title, By: c.Handle, Turn: SentYours,
-			Summary: "La apartaste: propón el cambio o comenta cómo vas antes del " + c.Until.UTC().Format("2006-01-02") + ".",
-			At:      c.Seen, Path: "/issues/" + strconv.Itoa(c.Number)})
+		it := SentItem{Project: c.ProjectID, Kind: SentClaim, Number: c.Number, Title: c.Title, By: c.Handle, Turn: SentYours,
+			At: c.Seen, Path: "/issues/" + strconv.Itoa(c.Number)}
+		until := c.Until.UTC().Format("2006-01-02")
+		it.say(func(ctx context.Context) string { return textos.ComunidadDominioEnviadoApartada.T(ctx, until) })
+		out = append(out, it)
 	}
 	rank := map[string]int{SentYours: 0, SentTheirs: 1, SentDone: 2}
 	slices.SortStableFunc(out, func(a, b SentItem) int {
@@ -204,27 +231,34 @@ func (s *Service) sentProposals(ctx context.Context, f sentFamily, projects []uu
 		}
 		switch {
 		case state == "merged":
-			it.Turn, it.Summary = SentDone, "Unida."
+			it.Turn = SentDone
+			it.say(textos.ComunidadDominioEnviadoUnida.T)
 		case state != "open":
-			it.Turn, it.Summary = SentDone, "Cerrada sin unir."
+			it.Turn = SentDone
+			it.say(textos.ComunidadDominioEnviadoSinUnir.T)
 		case draft:
-			it.Turn, it.Summary = SentYours, "Está en borrador: márcala lista cuando quieras que la miren."
+			it.Turn = SentYours
+			it.say(textos.ComunidadDominioEnviadoBorrador.T)
 		case clash:
-			it.Turn, it.Summary = SentYours, "Ya no entra limpia en el tronco: ponla al día."
+			it.Turn = SentYours
+			it.say(textos.ComunidadDominioEnviadoChoca.T)
 		case green == "fail":
-			it.Turn, it.Summary = SentYours, "Las pruebas fallan."
+			it.Turn = SentYours
+			it.say(textos.ComunidadDominioEnviadoPruebasFallan.T)
 		case changesBy != "" && !answered:
-			it.Turn, it.Summary = SentYours, "@"+changesBy+" pidió cambios."
+			it.Turn = SentYours
+			it.say(func(ctx context.Context) string { return textos.ComunidadDominioEnviadoPidioCambios.T(ctx, changesBy) })
 		case replyBy != "":
-			it.Turn, it.Summary = SentYours, "@"+replyBy+" comentó después de ti."
+			it.Turn = SentYours
+			it.say(func(ctx context.Context) string { return textos.ComunidadDominioEnviadoComento.T(ctx, replyBy) })
 		case changesBy != "":
-			it.Summary = "Subiste una versión nueva: @" + changesBy + " tiene que volver a mirar."
+			it.say(func(ctx context.Context) string { return textos.ComunidadDominioEnviadoVersionNueva.T(ctx, changesBy) })
 		case green == "pending":
-			it.Summary = "Se están probando los cambios."
+			it.say(textos.ComunidadDominioEnviadoProbando.T)
 		case approved:
-			it.Summary = "Aprobada: falta que la unan."
+			it.say(textos.ComunidadDominioEnviadoAprobada.T)
 		default:
-			it.Summary = "Espera revisión."
+			it.say(textos.ComunidadDominioEnviadoEsperaRevision.T)
 		}
 		out = append(out, it)
 	}
@@ -263,18 +297,19 @@ func (s *Service) sentIssues(ctx context.Context, f sentFamily, projects []uuid.
 			it.Turn = SentDone
 			switch {
 			case reason == "duplicate" && duplicate > 0:
-				it.Summary = "Cerrado: duplicado de #" + strconv.Itoa(duplicate) + "."
+				it.say(func(ctx context.Context) string { return textos.ComunidadDominioEnviadoDuplicado.T(ctx, duplicate) })
 			case reason == "not_planned":
-				it.Summary = "Cerrado: no se hará."
+				it.say(textos.ComunidadDominioEnviadoNoSeHara.T)
 			default:
-				it.Summary = "Resuelto."
+				it.say(textos.ComunidadDominioEnviadoResuelto.T)
 			}
 		case replyBy != "":
-			it.Turn, it.Summary = SentYours, "@"+replyBy+" comentó después de ti."
+			it.Turn = SentYours
+			it.say(func(ctx context.Context) string { return textos.ComunidadDominioEnviadoComento.T(ctx, replyBy) })
 		case accepted:
-			it.Summary = "Aceptado: espera que alguien lo haga."
+			it.say(textos.ComunidadDominioEnviadoAceptado.T)
 		default:
-			it.Summary = "Espera respuesta."
+			it.say(textos.ComunidadDominioEnviadoEsperaRespuesta.T)
 		}
 		out = append(out, it)
 	}
@@ -306,13 +341,16 @@ func (s *Service) sentDiscussions(ctx context.Context, f sentFamily, projects []
 		it.Path = "/discusiones/" + strconv.Itoa(it.Number)
 		switch {
 		case answered:
-			it.Turn, it.Summary = SentDone, "Tiene respuesta aceptada."
+			it.Turn = SentDone
+			it.say(textos.ComunidadDominioEnviadoConRespuesta.T)
 		case state != "abierta":
-			it.Turn, it.Summary = SentDone, "Cerrada."
+			it.Turn = SentDone
+			it.say(textos.ComunidadDominioEnviadoCerrada.T)
 		case replyBy != "":
-			it.Turn, it.Summary = SentYours, "@"+replyBy+" contestó: mira si te sirve."
+			it.Turn = SentYours
+			it.say(func(ctx context.Context) string { return textos.ComunidadDominioEnviadoContesto.T(ctx, replyBy) })
 		default:
-			it.Summary = "Espera respuesta."
+			it.say(textos.ComunidadDominioEnviadoEsperaRespuesta.T)
 		}
 		out = append(out, it)
 	}
@@ -337,20 +375,24 @@ func (s *Service) sentHeld(ctx context.Context, f sentFamily, projects []uuid.UU
 			return nil, err
 		}
 		if kind == "comment" {
-			name := map[string]string{"issue": "el issue #", "proposal": "la propuesta #", "discussion": "la discusión #"}[subject]
-			if name == "" {
-				it.Title = "Un comentario"
+			on, ok := map[string]idioma.Con1[string]{"issue": textos.ComunidadDominioEnviadoComentarioIssue,
+				"proposal": textos.ComunidadDominioEnviadoComentarioPropuesta, "discussion": textos.ComunidadDominioEnviadoComentarioDiscusion}[subject]
+			if !ok {
+				it.name(textos.ComunidadDominioEnviadoUnComentario.T)
 			} else {
-				it.Title = "Comentario en " + name + key
+				it.name(func(ctx context.Context) string { return on.T(ctx, key) })
 			}
 		}
 		if state == "pending" {
-			it.Summary = "Todavía no se publicó: espera que una persona que mantiene el proyecto lo apruebe."
+			it.say(textos.ComunidadDominioEnviadoEnEspera.T)
 		} else {
-			it.Turn, it.Summary = SentDone, "No se publicó."
-			if note != "" {
-				it.Summary += " Motivo: " + note
-			}
+			it.Turn = SentDone
+			it.say(func(ctx context.Context) string {
+				if note == "" {
+					return textos.ComunidadDominioEnviadoNoPublicado.T(ctx)
+				}
+				return textos.ComunidadDominioEnviadoNoPublicado.T(ctx) + textos.ComunidadDominioEnviadoMotivo.T(ctx, note)
+			})
 		}
 		out = append(out, it)
 	}
@@ -378,24 +420,31 @@ func (s *Service) sentOffers(ctx context.Context, f sentFamily, projects []uuid.
 		if err := rows.Scan(&it.Project, &area, &issue, &status, &replied, &hidden, &it.By, &it.At); err != nil {
 			return nil, err
 		}
-		it.Title = "Te ofreciste a ayudar"
-		if area != "" {
-			it.Title += " en " + area
-		}
-		if issue > 0 {
-			it.Title += " (#" + strconv.Itoa(issue) + ")"
-		}
+		it.name(func(ctx context.Context) string {
+			title := textos.ComunidadDominioEnviadoTeOfreciste.T(ctx)
+			if area != "" {
+				title += textos.ComunidadDominioEnviadoOfertaArea.T(ctx, area)
+			}
+			if issue > 0 {
+				title += " (#" + strconv.Itoa(issue) + ")"
+			}
+			return title
+		})
 		switch {
 		case hidden:
-			it.Turn, it.Summary = SentDone, "Lo ocultó quien modera."
+			it.Turn = SentDone
+			it.say(textos.ComunidadDominioEnviadoOculto.T)
 		case status == HelpAccepted:
-			it.Turn, it.Summary = SentDone, "Te aceptaron."
+			it.Turn = SentDone
+			it.say(textos.ComunidadDominioEnviadoAceptaron.T)
 		case status == HelpRejected:
-			it.Turn, it.Summary = SentDone, "No te aceptaron esta vez."
+			it.Turn = SentDone
+			it.say(textos.ComunidadDominioEnviadoNoAceptaron.T)
 		case replied:
-			it.Turn, it.Summary = SentYours, "Te contestaron: léelo."
+			it.Turn = SentYours
+			it.say(textos.ComunidadDominioEnviadoTeContestaron.T)
 		default:
-			it.Summary = "Espera respuesta."
+			it.say(textos.ComunidadDominioEnviadoEsperaRespuesta.T)
 		}
 		out = append(out, it)
 	}

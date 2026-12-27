@@ -5,13 +5,15 @@ import (
 	"errors"
 
 	"jighub/internal/conv"
+	"jighub/internal/idioma"
+	"jighub/internal/textos"
 )
 
 var (
 	// ErrQueuePerson: a la cola de agentes solo la llena y la vacía una persona (docs/diseno/COLA-DE-AGENTES.md).
-	ErrQueuePerson = errors.New("la cola de agentes la llena una persona, no un agente")
+	ErrQueuePerson = idioma.NuevoError(textos.IssuesEColaPersona)
 	// ErrQueueChanged: en lote no se da por visto un texto que cambió, porque la lista no lo enseña.
-	ErrQueueChanged = errors.New("cambió su texto: léelo y vuelve a ponerlo desde su ficha")
+	ErrQueueChanged = idioma.NuevoError(textos.IssuesEColaCambio)
 )
 
 // bulkQueue pone en la cola de agentes (do = queue, value = prioridad en palabras) o saca de ella (do = dequeue) los issues

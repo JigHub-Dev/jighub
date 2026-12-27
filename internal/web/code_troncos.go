@@ -12,8 +12,10 @@ import (
 
 	"jighub/internal/authz"
 	"jighub/internal/blame"
+	"jighub/internal/idioma"
 	"jighub/internal/jigd"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 	"jighub/internal/web/vistas/vcodigo"
 )
@@ -192,7 +194,7 @@ func (s *Server) trunkInfo(ctx context.Context, p store.Project, name string) (j
 }
 
 func (s *Server) noTrunk(w http.ResponseWriter, r *http.Request, name string) {
-	s.fail(w, r, http.StatusNotFound, "Ese tronco no existe", "No hay un tronco llamado «"+name+"» en este proyecto. Mira la lista de troncos para ver cuáles hay.")
+	s.fail(w, r, http.StatusNotFound, textos.RevisionAgentesTroncoNoExiste.T(r.Context()), textos.RevisionAgentesTroncoNoHay.T(r.Context(), name))
 }
 
 // inTrunk pone el tronco en el contexto (las lecturas de jig llevan `trunk`) y en la referencia del proyecto (los enlaces lo conservan).
@@ -348,7 +350,7 @@ func (s *Server) fillBlameTrunk(ctx context.Context, vm *vbase.FileVM, p store.P
 		return
 	}
 	if vm.NLines > blame.MaxLines {
-		vm.BState, vm.BNote = vbase.BlameNone, "El archivo tiene más de "+strconv.Itoa(blame.MaxLines)+" líneas: no se calcula la autoría por línea."
+		vm.BState, vm.BNote = vbase.BlameNone, textos.RevisionAgentesTroncoSinAutoria.T(ctx, blame.MaxLines)
 		return
 	}
 	tx := vm.Ref.Tx
@@ -357,10 +359,10 @@ func (s *Server) fillBlameTrunk(ctx context.Context, vm *vbase.FileVM, p store.P
 		if jigd.IsUnsupportedFile(err) || jigd.IsNotFound(err) {
 			err = blame.ErrNotComputable
 		}
-		vm.BState, vm.BNote = blameFailure(err)
+		vm.BState, vm.BNote = blameFailureIn(ctx, err)
 		return
 	}
-	const mismatch = "La autoría de jig no coincide con el archivo que se muestra."
+	mismatch := textos.RevisionAgentesTroncoAutoriaNoCoincide.T(ctx)
 	if br.Lines > len(vm.Lines) { // jig nunca cuenta más líneas que la vista
 		vm.BState, vm.BNote = vbase.BlameFailed, mismatch
 		return
@@ -441,7 +443,7 @@ func (s *Server) historyTrunk(ctx context.Context, w http.ResponseWriter, r *htt
 	query := func(q jigd.LogQuery, failed string) {
 		pg, err := s.jd.LogQuery(ctx, p.JigdProject, filter.LogQuery(q))
 		if err != nil {
-			vm.Note = failed + " " + jigd.Plain(err)
+			vm.Note = failed + " " + jigd.PlainIn(r.Context(), err)
 		}
 		recs = pg.Records
 		if filter.Active() && pg.More && pg.NextBefore != nil && *pg.NextBefore > 1 {
@@ -450,22 +452,22 @@ func (s *Server) historyTrunk(ctx context.Context, w http.ResponseWriter, r *htt
 	}
 	switch {
 	case rel == "" && filter.Active():
-		query(jigd.LogQuery{To: upTo, Limit: historyPage + 1}, "No pudimos leer los cambios.")
+		query(jigd.LogQuery{To: upTo, Limit: historyPage + 1}, textos.RevisionAgentesTroncoNoLeimosCambios.T(ctx))
 	case rel == "":
 		lr, err := s.jd.Log(ctx, p.JigdProject, 0, upTo, historyPage+1)
 		if err != nil {
-			vm.Note = "No pudimos leer los cambios. " + jigd.Plain(err)
+			vm.Note = textos.RevisionAgentesTroncoNoLeimosCambios.T(ctx) + " " + jigd.PlainIn(r.Context(), err)
 		}
 		recs = lr.Records
 	default:
 		// `cat` de jig no responde sobre una carpeta: que sea carpeta se sabe porque `tree` la lista.
 		if _, err := s.folderHead(ctx, p, upTo, rel); err == nil {
 			vm.IsDir = true
-			vm.Note = "La historia de una carpeta solo se lee en principal: jig todavía no filtra el registro de un tronco por carpeta. Abre un archivo para ver la suya."
+			vm.Note = textos.RevisionAgentesTroncoHistoriaCarpeta.T(ctx)
 			vm.NoteHref = vm.Proj.Base() + "/historia/" + vbase.EscPath(rel)
 			break
 		}
-		query(jigd.LogQuery{Path: rel, To: upTo, Limit: historyPage + 1}, "No pudimos leer la historia del archivo.")
+		query(jigd.LogQuery{Path: rel, To: upTo, Limit: historyPage + 1}, textos.RevisionAgentesTroncoNoLeimosHistoria.T(ctx))
 	}
 	if len(recs) > historyPage {
 		vm.NextTo = recs[historyPage-1].Tx - 1
@@ -476,7 +478,7 @@ func (s *Server) historyTrunk(ctx context.Context, w http.ResponseWriter, r *htt
 		if i >= historyPage {
 			break
 		}
-		row := vcodigo.HistRow{Tx: rec.Tx, Agent: rec.Agent, Motive: rec.ListedMotive(), Task: rec.Task, At: rec.Time(), Files: rec.Files, State: st.StateOf(rec)}
+		row := vcodigo.HistRow{Tx: rec.Tx, Agent: rec.Agent, Motive: rec.ListedMotive(), Task: rec.Task, At: rec.Time(), Files: rec.Files, State: st.StateOfCtx(ctx, rec)}
 		if rec.Kind.Of != nil {
 			row.RevertOf = *rec.Kind.Of
 		}
@@ -499,7 +501,7 @@ func (s *Server) historyTrunk(ctx context.Context, w http.ResponseWriter, r *htt
 			crumbs[len(crumbs)-1].Href = vm.L.File(rel)
 		}
 		vm.Crumbs = append(vm.Crumbs, crumbs...)
-		vm.Crumbs = append(vm.Crumbs, vbase.Crumb{Label: "historia"})
+		vm.Crumbs = append(vm.Crumbs, vbase.Crumb{Label: textos.RevisionAgentesTroncoMigaHistoria.T(ctx)})
 	}
 	// El nombre viejo de un archivo movido dice adónde fue, como en principal.
 	if rel != "" && !vm.IsDir && !filter.Active() && len(vm.Rows) > 0 {
@@ -542,7 +544,7 @@ func (s *Server) rangeChangesTrunk(ctx context.Context, p store.Project, st vbas
 		}
 		recs, total = lr.Records, int64(b-a) // el tronco es lineal: entre @A y @B hay B-A cambios
 	}
-	rows := rowsOfRecords(st, recs)
+	rows := rowsOfRecordsCtx(ctx, st, recs)
 	s.titleMotives(ctx, p.ID, motiveFields(rows, trunkMotive)...)
 	s.signTrunk(ctx, p.ID, rows)
 	return rows, total, nil
@@ -550,10 +552,15 @@ func (s *Server) rangeChangesTrunk(ctx context.Context, p store.Project, st vbas
 
 // rowsOfRecords convierte registros de jig en filas del Tronco, con su estado respecto al verde del tronco.
 func rowsOfRecords(st vbase.Status, recs []jigd.Record) []vbase.TrunkRow {
+	return rowsOfRecordsCtx(idioma.Con(context.Background(), string(idioma.ES)), st, recs)
+}
+
+// rowsOfRecordsCtx es rowsOfRecords en el idioma de ctx.
+func rowsOfRecordsCtx(ctx context.Context, st vbase.Status, recs []jigd.Record) []vbase.TrunkRow {
 	out := make([]vbase.TrunkRow, 0, len(recs))
 	for _, rec := range recs {
 		row := vbase.TrunkRow{Tx: rec.Tx, Agent: rec.Agent, Motive: rec.ListedMotive(), Task: rec.Task, Files: rec.Files, At: rec.Time(),
-			State: st.StateOf(rec), IsTip: rec.Tx == st.Tip, IsGreen: st.Green != 0 && rec.Tx == st.Green}
+			State: st.StateOfCtx(ctx, rec), IsTip: rec.Tx == st.Tip, IsGreen: st.Green != 0 && rec.Tx == st.Green}
 		if rec.Model != nil {
 			row.Model = *rec.Model
 		}
@@ -577,7 +584,7 @@ func (s *Server) trunkLog(w http.ResponseWriter, r *http.Request, ref vbase.Proj
 	if !ok {
 		return
 	}
-	pg, err := s.projectPage(ctx, ref, u, "tronco", "Tronco "+name, vbase.Crumb{Label: "Tronco", Href: ref.Base() + "/tronco"}, vbase.Crumb{Label: name})
+	pg, err := s.projectPage(ctx, ref, u, "tronco", textos.RevisionAgentesTroncoTitulo.T(ctx, name), vbase.Crumb{Label: textos.ComunTronco.T(ctx), Href: ref.Base() + "/tronco"}, vbase.Crumb{Label: name})
 	if err != nil {
 		s.jigdFail(w, r, err)
 		return
@@ -591,7 +598,7 @@ func (s *Server) trunkLog(w http.ResponseWriter, r *http.Request, ref vbase.Proj
 	vm := vcodigo.TrunkLogVM{Page: pg, Agent: strings.TrimSpace(q.Get("agente"))}
 	vm.Task, vm.Path = trunkQuery(r)
 	if q.Get("q") != "" {
-		vm.Note = "La búsqueda por texto, las etiquetas y la revisión leen el índice de jighub, que es el de principal: aquí no se aplican."
+		vm.Note = textos.RevisionAgentesTroncoSinIndice.T(ctx)
 	}
 	if vm.Path != "" {
 		rel, cleanErr := cleanPath(vm.Path)
@@ -602,7 +609,7 @@ func (s *Server) trunkLog(w http.ResponseWriter, r *http.Request, ref vbase.Proj
 			}
 		}
 		if !good {
-			vm.Note, rel = "En un tronco de versión la ruta tiene que ser un archivo: por carpeta solo se filtra en principal. Se muestran sin filtrar por ruta.", ""
+			vm.Note, rel = textos.RevisionAgentesTroncoRutaArchivo.T(ctx), ""
 		}
 		vm.Path = rel
 	}
@@ -612,7 +619,7 @@ func (s *Server) trunkLog(w http.ResponseWriter, r *http.Request, ref vbase.Proj
 		return
 	}
 	vm.NextTo = next
-	vm.Rows = rowsOfRecords(st, recs)
+	vm.Rows = rowsOfRecordsCtx(ctx, st, recs)
 	s.titleMotives(ctx, ref.Project.ID, motiveFields(vm.Rows, trunkMotive)...)
 	vm.MotiveRefs = s.conv.Autolinks(ctx, ref.Project.ID)
 	s.render(w, r, http.StatusOK, vcodigo.TrunkLogPageView(vm))
@@ -664,7 +671,7 @@ func (s *Server) goRef(w http.ResponseWriter, r *http.Request, ref vbase.Project
 	if !ok {
 		trunk = trunkParam(q.Get("tronco"))
 		if marker, ok = parseMarkerRef(q.Get("ref")); !ok {
-			s.fail(w, r, http.StatusBadRequest, "Eso no es un @N ni un marcador", "Escribe el número de un cambio, por ejemplo @35 (o v1@35 para otro tronco), el nombre de un marcador, o «punta».")
+			s.fail(w, r, http.StatusBadRequest, textos.RevisionAgentesTroncoNoEsNada.T(r.Context()), textos.RevisionAgentesTroncoEscribeNumero.T(r.Context()))
 			return
 		}
 		tip = marker == "punta"
@@ -690,7 +697,7 @@ func (s *Server) goRef(w http.ResponseWriter, r *http.Request, ref vbase.Project
 		}
 		n = m.Tx
 	} else if !tip && n > st.Tip {
-		s.fail(w, r, http.StatusNotFound, "Ese @"+strconv.FormatUint(n, 10)+" todavía no existe", "El tronco va en @"+strconv.FormatUint(st.Tip, 10)+".")
+		s.fail(w, r, http.StatusNotFound, textos.RevisionAgentesTroncoNoHayN.T(ctx, n), textos.RevisionAgentesTroncoVaEn.T(ctx, st.Tip))
 		return
 	}
 	l := vbase.CodeLinks{Base: ref.Base(), Trunk: ref.Trunk, Tx: n, AtTip: tip}

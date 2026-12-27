@@ -17,6 +17,7 @@ import (
 
 	"jighub/internal/authz"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // Clases de ComplianceAccess.
@@ -120,7 +121,7 @@ func (s *Service) OrgCompliance(ctx context.Context, c Caller, org store.Organiz
 	err := s.txIn(ctx, &org.ID, func(ctx context.Context, q *store.Queries) error {
 		cur, err := q.GetOrgBySlug(ctx, org.Slug)
 		if err != nil {
-			return notFound("Esa organización no existe.")
+			return errFijo(KindNotFound, textos.OrgCOrgNoExiste)
 		}
 		out.RequiresStrongAuth = cur.RequireStrongAuth
 		domain, err := MemberDomainOf(ctx, q, org)

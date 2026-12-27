@@ -11,7 +11,9 @@ import (
 
 	"jighub/internal/claves"
 	"jighub/internal/conv"
+	"jighub/internal/idioma"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // Plazo y topes de la cola por proyecto, y el orden a mano (docs/diseno/COLA-DE-AGENTES.md). Las cifras las cambia una persona
@@ -28,8 +30,8 @@ const (
 var QueueMoves = []string{"arriba", "abajo", "primero"}
 
 var (
-	ErrQueueSettings = errors.New("el plazo va de 1 a 168 horas; por agente, de 1 a 30; por responsable, de 1 a 150; tomados en el proyecto y en la cola, de 1 a 500; intentos, de 1 a 10")
-	ErrQueueMove     = errors.New("di hacia dónde: arriba, abajo o primero")
+	ErrQueueSettings = idioma.NuevoError(textos.IssuesEColaAjustes)
+	ErrQueueMove     = idioma.NuevoError(textos.IssuesEColaMover)
 )
 
 // QueueLimits son el plazo, en horas, y los topes de la cola de un proyecto.

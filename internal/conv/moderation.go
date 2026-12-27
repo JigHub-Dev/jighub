@@ -8,8 +8,10 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"jighub/internal/idioma"
 	"jighub/internal/secciones"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // Moderación de una conversación (COMUNIDAD §6.8): ocultar un comentario con su motivo y bloquear el hilo de un sujeto. Como el resto
@@ -17,14 +19,15 @@ import (
 // puede restaurarlo, y el resto solo ve que hubo un comentario oculto.
 
 // ErrLocked: el hilo está bloqueado y quien comenta no modera.
-var ErrLocked = errors.New("la conversación está bloqueada")
+var ErrLocked = idioma.NuevoError(textos.IssuesDConvBloqueada)
 
 // ErrReadOnly: la wiki o las discusiones del proyecto están en solo lectura. Para quien ya trata ErrLocked, es lo mismo.
 var ErrReadOnly error = readOnly{}
 
 type readOnly struct{}
 
-func (readOnly) Error() string        { return "esta sección del proyecto está en solo lectura" }
+func (readOnly) Error() string        { return textos.IssuesDConvSoloLectura.En(idioma.ES) }
+func (readOnly) Texto() idioma.Texto  { return textos.IssuesDConvSoloLectura }
 func (readOnly) Is(target error) bool { return target == ErrLocked }
 
 // checkReadOnly frena lo que escribe en una discusión o en la wiki de un proyecto que las tiene en solo lectura. Aquí no
@@ -53,26 +56,26 @@ func (s *Service) checkReadOnly(ctx context.Context, sub Subject) error {
 }
 
 // ErrBadReason: el motivo no es de la lista.
-var ErrBadReason = errors.New("motivo desconocido")
+var ErrBadReason = idioma.NuevoError(textos.IssuesDConvMotivoRaro)
 
 // Reason es un motivo para ocultar un comentario o bloquear un hilo.
 type Reason struct{ Key, Label string }
 
 // HideReasons son los motivos para ocultar un comentario, como en GitHub.
 var HideReasons = []Reason{
-	{"spam", "Spam"},
-	{"abuso", "Abuso"},
-	{"fuera-de-tema", "Fuera de tema"},
-	{"resuelto", "Resuelto"},
+	{"spam", textos.IssuesDConvMotivoSpam.En(idioma.ES)},
+	{"abuso", textos.IssuesDConvMotivoAbuso.En(idioma.ES)},
+	{"fuera-de-tema", textos.IssuesDConvMotivoFueraTema.En(idioma.ES)},
+	{"resuelto", textos.IssuesDConvMotivoResuelto.En(idioma.ES)},
 }
 
 // LockReasons son los motivos para bloquear un hilo. Vacío vale: se bloquea sin explicar.
 var LockReasons = []Reason{
-	{"", "Sin motivo"},
-	{"acalorado", "Demasiado acalorado"},
-	{"fuera-de-tema", "Fuera de tema"},
-	{"resuelto", "Resuelto"},
-	{"ruido", "Ruido o spam"},
+	{"", textos.IssuesDConvMotivoSinMotivo.En(idioma.ES)},
+	{"acalorado", textos.IssuesDConvMotivoAcalorado.En(idioma.ES)},
+	{"fuera-de-tema", textos.IssuesDConvMotivoFueraTema.En(idioma.ES)},
+	{"resuelto", textos.IssuesDConvMotivoResuelto.En(idioma.ES)},
+	{"ruido", textos.IssuesDConvMotivoRuido.En(idioma.ES)},
 }
 
 func inReasons(list []Reason, k string) bool {
@@ -92,6 +95,24 @@ func ReasonLabel(k string) string {
 				return r.Label
 			}
 		}
+	}
+	return ""
+}
+
+var reasonNames = map[string]idioma.Texto{
+	"spam":          textos.IssuesDConvMotivoSpam,
+	"abuso":         textos.IssuesDConvMotivoAbuso,
+	"fuera-de-tema": textos.IssuesDConvMotivoFueraTema,
+	"resuelto":      textos.IssuesDConvMotivoResuelto,
+	"":              textos.IssuesDConvMotivoSinMotivo,
+	"acalorado":     textos.IssuesDConvMotivoAcalorado,
+	"ruido":         textos.IssuesDConvMotivoRuido,
+}
+
+// ReasonName es ReasonLabel en el idioma de ctx. La clave vacía es «sin motivo».
+func ReasonName(ctx context.Context, k string) string {
+	if t, ok := reasonNames[k]; ok {
+		return t.T(ctx)
 	}
 	return ""
 }

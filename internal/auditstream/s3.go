@@ -18,6 +18,9 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"jighub/internal/idioma"
+	"jighub/internal/textos"
 )
 
 type s3Target struct{ endpoint, region, bucket, accessKey, secretKey string }
@@ -43,7 +46,7 @@ func uriEncode(s string) string {
 func objectURL(endpoint, bucket, key string) (*url.URL, error) {
 	u, err := url.Parse(endpoint)
 	if err != nil || u.Host == "" {
-		return nil, errors.New("punto de acceso inválido")
+		return nil, errors.New("punto de acceso inválido") // idioma: no
 	}
 	path := "/" + bucket + "/" + key
 	if strings.HasSuffix(u.Hostname(), ".amazonaws.com") && !strings.Contains(bucket, ".") {
@@ -111,12 +114,12 @@ func signS3(req *http.Request, payloadHash, accessKey, secretKey, region string,
 }
 
 // s3Hints dice qué mirar ante los rechazos corrientes de un almacén.
-var s3Hints = map[string]string{
-	"AccessDenied":          ": esa clave no puede escribir en el cubo",
-	"InvalidAccessKeyId":    ": la clave de acceso no existe o se revocó",
-	"NoSuchBucket":          ": el cubo no existe",
-	"RequestTimeTooSkewed":  ": el reloj del servidor de jighub va desfasado",
-	"SignatureDoesNotMatch": ": la clave secreta no coincide",
+var s3Hints = map[string]idioma.Texto{
+	"AccessDenied":          textos.ProyectoBaseAAudHintAcceso,
+	"InvalidAccessKeyId":    textos.ProyectoBaseAAudHintClave,
+	"NoSuchBucket":          textos.ProyectoBaseAAudHintCubo,
+	"RequestTimeTooSkewed":  textos.ProyectoBaseAAudHintReloj,
+	"SignatureDoesNotMatch": textos.ProyectoBaseAAudHintSecreta,
 }
 
 var s3CodeRe = regexp.MustCompile(`<Code>([A-Za-z0-9]{1,60})</Code>`)

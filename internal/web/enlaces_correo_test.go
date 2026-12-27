@@ -92,7 +92,7 @@ func TestOpeningTheRecoveryLinkDoesNotSpendIt(t *testing.T) {
 	// Un navegador sin Sec-Fetch-* (Safari anterior a 16.4) manda solo el origen.
 	browser := map[string]string{"Origin": "http://localhost:8080"}
 	first := e.linkPost(u, browser)
-	if first.Code != http.StatusSeeOther || first.Header().Get("Location") != "/proyectos" {
+	if first.Code != http.StatusSeeOther || first.Header().Get("Location") != "/" {
 		t.Fatalf("el botón abre sesión y saca el token de la dirección: %d %q", first.Code, first.Header().Get("Location"))
 	}
 	if cookieOf(first, auth.CookieName) == nil {

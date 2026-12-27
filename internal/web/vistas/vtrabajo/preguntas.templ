@@ -3,6 +3,7 @@ package vtrabajo
 import (
 	"strings"
 	"jighub/internal/issues"
+	"jighub/internal/textos"
 	"jighub/internal/web/ui"
 	"jighub/internal/web/vistas/vbase"
 )
@@ -12,22 +13,22 @@ templ QuestionsView(vm QuestionsVM) {
 		<div class="pagina">
 			<header class="pagina-cab">
 				<div>
-					<h1>Preguntas</h1>
-					<p>Lo que los agentes preguntan a una persona. Responde quien responde por el agente o quien gestiona issues. Sin respuesta, una pregunta nueva caduca a las { vbase.Nstr(vm.Hours) } horas. <a href="/preguntas">Las de todos tus proyectos</a>. <a href={ templ.SafeURL(vm.Base + "/notas-agentes") }>Notas para agentes</a>.
+					<h1>{ textos.IssuesIPregTitulo.T(ctx) }</h1>
+					<p>{ textos.IssuesIPregExplica.T(ctx, vm.Hours) } <a href="/">{ textos.IssuesIPregDeTodos.T(ctx) }</a>. <a href={ templ.SafeURL(vm.Base + "/notas-agentes") }>{ textos.IssuesIPregNotas.T(ctx) }</a>.
 						if vm.CanLimits {
-							<a href={ templ.SafeURL(vm.Base + "/ajustes/preguntas") }>Plazo y topes</a>.
+							<a href={ templ.SafeURL(vm.Base + "/ajustes/preguntas") }>{ textos.IssuesIPregPlazo.T(ctx) }</a>.
 						}
 					</p>
 				</div>
 			</header>
 			if len(vm.Proceeded) > 0 {
-				<h2>Siguieron sin tu respuesta</h2>
+				<h2>{ textos.IssuesIPregSiguieron.T(ctx) }</h2>
 				for _, q := range vm.Proceeded {
 					<section class="caja" id={ "p-" + q.ID.String() }>
 						<header class="caja-cab">
 							<h3>
 								@ui.Agent(q.Agent)
-								{ " siguió con lo anunciado" }
+								{ " " + textos.IssuesIPregSiguio.T(ctx) }
 							</h3>
 						</header>
 						<div class="caja-cuerpo">
@@ -40,7 +41,7 @@ templ QuestionsView(vm QuestionsVM) {
 				}
 			}
 			if len(vm.Waiting) == 0 {
-				@ui.EmptyState("Nadie espera respuesta", "Cuando un agente necesite una decisión, aparecerá aquí y en «Para mirar» de quien responde por él.", nil)
+				@ui.EmptyState(textos.IssuesIPregNadie.T(ctx), textos.IssuesIPregNadieAyuda.T(ctx), nil)
 			}
 			for _, q := range vm.Waiting {
 				<section class="caja" id={ "p-" + q.ID.String() }>
@@ -48,9 +49,9 @@ templ QuestionsView(vm QuestionsVM) {
 						<h2>
 							@ui.Agent(q.Agent)
 							if q.Blocked {
-								{ " está parado esperando" }
+								{ " " + textos.IssuesIPregParado.T(ctx) }
 							} else {
-								{ " pregunta" }
+								{ " " + textos.IssuesIPregPregunta.T(ctx) }
 							}
 						</h2>
 					</header>
@@ -63,7 +64,7 @@ templ QuestionsView(vm QuestionsVM) {
 				</section>
 			}
 			if len(vm.Closed) > 0 {
-				<h2>Cerradas</h2>
+				<h2>{ textos.IssuesIPregCerradas.T(ctx) }</h2>
 				for _, q := range vm.Closed {
 					<section class="caja" id={ "p-" + q.ID.String() }>
 						<header class="caja-cab">
@@ -82,9 +83,9 @@ templ QuestionsView(vm QuestionsVM) {
 									<p>
 										<strong>
 											if q.AnsweredBy != "" {
-												{ "Respondió " + ui.NombreVisible(q.AnsweredBy) + ":" }
+												{ textos.IssuesIPregRespondio.T(ctx, ui.NombreVisible(q.AnsweredBy)) }
 											} else {
-												Respuesta:
+												{ textos.IssuesIPregRespuesta.T(ctx) }
 											}
 										</strong>
 									</p>
@@ -92,10 +93,10 @@ templ QuestionsView(vm QuestionsVM) {
 										<p>{ line }</p>
 									}
 								case issues.QuestionWithdrawn:
-									<p class="mut">El agente la retiró.</p>
+									<p class="mut">{ textos.IssuesIPregRetirada.T(ctx) }</p>
 								default:
 									if !q.Proceeded() {
-										<p class="mut">Caducó sin respuesta.</p>
+										<p class="mut">{ textos.IssuesIPregCaduco.T(ctx) }</p>
 									}
 							}
 							<p class="mut">
@@ -113,7 +114,7 @@ templ QuestionsView(vm QuestionsVM) {
 }
 
 templ questionEraseForm(base string, q vbase.QuestionRow) {
-	@vbase.PurgeForm(base+"/preguntas/"+q.ID.String()+"/borrar", "Borrar la pregunta", "Borrar definitivamente") {
-		<p class="mod-nota">Borra la pregunta, su respuesta y sus avisos. El agente que la hizo deja de encontrarla.</p>
+	@vbase.PurgeForm(base+"/preguntas/"+q.ID.String()+"/borrar", textos.IssuesIPregBorrar.T(ctx), textos.IssuesIPregBorrarDefinitivo.T(ctx)) {
+		<p class="mod-nota">{ textos.IssuesIPregBorrarExplica.T(ctx) }</p>
 	}
 }

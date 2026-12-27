@@ -10,6 +10,10 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+
+	"jighub/internal/db"
+	"jighub/internal/idioma"
+	"jighub/internal/textos"
 )
 
 // Búsquedas guardadas de la cuenta: las de «Issues» (/issues) y, con la misma tabla, las de discusiones y de proyectos
@@ -36,10 +40,10 @@ func ValidViewKind(kind string) bool {
 }
 
 var (
-	ErrView      = errors.New("esa búsqueda guardada no existe")
-	ErrViewTaken = errors.New("ya tienes una búsqueda guardada con ese nombre")
-	ErrViewLimit = errors.New("llegaste al máximo de 20 búsquedas guardadas: borra alguna para guardar otra")
-	ErrViewKind  = errors.New("la clase es issues, discusiones o proyectos")
+	ErrView      = idioma.NuevoError(textos.IssuesEBusquedaNoExiste)
+	ErrViewTaken = idioma.NuevoError(textos.IssuesEBusquedaRepetida)
+	ErrViewLimit = idioma.NuevoError(textos.IssuesEBusquedaTope)
+	ErrViewKind  = idioma.NuevoError(textos.IssuesEBusquedaClase)
 )
 
 // View es una búsqueda con nombre.
@@ -86,7 +90,7 @@ func (s *Service) Views(ctx context.Context, userID uuid.UUID) ([]View, error) {
 
 // ViewsOf son las de una clase.
 func (s *Service) ViewsOf(ctx context.Context, userID uuid.UUID, kind string) ([]View, error) {
-	rows, err := s.pool.Query(ctx, `SELECT `+viewCols+` FROM user_issue_views WHERE user_id = $1 AND kind = $2 ORDER BY lower(name)`, userID, kind)
+	rows, err := db.Joined{Pool: s.pool}.Query(ctx, `SELECT `+viewCols+` FROM user_issue_views WHERE user_id = $1 AND kind = $2 ORDER BY lower(name)`, userID, kind)
 	if err != nil {
 		return nil, err
 	}

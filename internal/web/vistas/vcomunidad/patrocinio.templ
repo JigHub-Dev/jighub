@@ -1,9 +1,10 @@
 package vcomunidad
 
 import (
+	"jighub/internal/textos"
 	"jighub/internal/web/ui"
-	"strconv"
 	"jighub/internal/web/vistas/vbase"
+	"strconv"
 )
 
 // simulatedNotice es el aviso fijo de todo lo de patrocinio: no se paga nada.
@@ -11,20 +12,20 @@ templ simulatedNotice() {
 	<div class="simulado" role="note">
 		@ui.Icon("info")
 		<p>
-			<b>Patrocinio simulado.</b>
-			Aquí no se paga nada: el proveedor de pruebas solo registra el compromiso y no mueve dinero. No te pedimos tarjeta ni datos de pago. El pago real todavía no existe.
+			<b>{ textos.ComunidadGentePatSimuladoTitulo.T(ctx) }</b>
+			{ textos.ComunidadGentePatSimuladoTexto.T(ctx) }
 		</p>
 	</div>
 }
 
 templ simulatedPill() {
-	@ui.PillIcon("aviso", "info", "simulado")
+	@ui.PillIcon("aviso", "info", textos.ComunidadGenteSimulado.T(ctx))
 }
 
 // sponsorList es la lista pública de patrocinadores: nombra a quien eligió ser público y solo cuenta a los anónimos.
 templ sponsorList(l vbase.SponsorListVM) {
 	if l.Total == 0 {
-		<p class="mut">Todavía no hay compromisos.</p>
+		<p class="mut">{ textos.ComunidadGentePatSinCompromisos.T(ctx) }</p>
 	} else {
 		<ul class="lista-simple" role="list">
 			for _, n := range l.Named {
@@ -41,9 +42,9 @@ templ sponsorList(l vbase.SponsorListVM) {
 			if l.Anonymous > 0 {
 				<li class="mut">
 					if len(l.Named) > 0 {
-						y { vbase.CountLabel(l.Anonymous, "patrocinador anónimo", "patrocinadores anónimos") }
+						{ textos.ComunidadGentePatY.T(ctx) } { textos.ComunidadGentePatAnonimos.T(ctx, l.Anonymous) }
 					} else {
-						{ vbase.CountLabel(l.Anonymous, "patrocinador anónimo", "patrocinadores anónimos") }
+						{ textos.ComunidadGentePatAnonimos.T(ctx, l.Anonymous) }
 					}
 				</li>
 			}
@@ -54,8 +55,8 @@ templ sponsorList(l vbase.SponsorListVM) {
 // sponsorBox es la sección «Patrocinadores» de un perfil.
 templ sponsorBox(b *vbase.SponsorBoxVM) {
 	<section class="seccion" aria-labelledby="pat-t">
-		<h2 id="pat-t">Patrocinadores @simulatedPill()</h2>
-		<p class="mut">Compromisos simulados: no se movió dinero.</p>
+		<h2 id="pat-t">{ textos.ComunidadGentePatrocinadores.T(ctx) } @simulatedPill()</h2>
+		<p class="mut">{ textos.ComunidadGentePatNoDinero.T(ctx) }</p>
 		@sponsorList(b.List)
 	</section>
 }
@@ -65,12 +66,12 @@ templ SponsorPageT(vm SponsorPageVM) {
 		<div class="pagina pagina-estrecha">
 			<header class="pagina-cab">
 				<div>
-					<h1>Patrocinar a { vm.Name }</h1>
+					<h1>{ textos.ComunidadGentePatrocinarA.T(ctx, vm.Name) }</h1>
 					<p><a href={ templ.SafeURL(vm.ProfileHref) }>{ vm.Handle }</a></p>
 				</div>
 				if vm.ManageHref != "" {
 					<div class="pagina-acciones">
-						@ui.LinkButton(ui.ButtonProps{Variant: "fantasma", Label: "Gestionar esta página", Href: vm.ManageHref, Icon: "ajustes", Small: true})
+						@ui.LinkButton(ui.ButtonProps{Variant: "fantasma", Label: textos.ComunidadGentePatGestionar.T(ctx), Href: vm.ManageHref, Icon: "ajustes", Small: true})
 					</div>
 				}
 			</header>
@@ -83,25 +84,25 @@ templ SponsorPageT(vm SponsorPageVM) {
 			}
 			if vm.Mine != nil {
 				<section class="seccion patrocinio-mio" aria-labelledby="mio-t">
-					<h2 id="mio-t">Tu compromiso @simulatedPill()</h2>
+					<h2 id="mio-t">{ textos.ComunidadGentePatTuCompromiso.T(ctx) } @simulatedPill()</h2>
 					<p>
 						{ vm.Mine.Amount } { vm.Mine.Period }
 						if vm.Mine.Tier != "" {
-							· nivel { vm.Mine.Tier }
+							· { textos.ComunidadGentePatNivelMin.T(ctx) } { vm.Mine.Tier }
 						}
-						· { vm.Mine.Privacy } · desde @ui.TimeEl(vm.Mine.Since)
-						<span>. Si registras otro, reemplaza a este.</span>
+						· { vm.Mine.Privacy } · { textos.ComunidadGentePatDesde.T(ctx) } @ui.TimeEl(vm.Mine.Since)
+						<span>{ textos.ComunidadGentePatReemplaza.T(ctx) }</span>
 					</p>
 					<form method="post" action={ templ.SafeURL("/ajustes/patrocinio/" + vm.Mine.ID + "/cancelar") }>
 						<input type="hidden" name="volver" value={ vm.Action }/>
-						@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Cancelar mi compromiso", Type: "submit", Small: true})
+						@ui.Button(ui.ButtonProps{Variant: "secundario", Label: textos.ComunidadGentePatCancelarMio.T(ctx), Type: "submit", Small: true})
 					</form>
 				</section>
 			}
 			if vm.CanSponsor {
 				<form class="form patrocinio-form" method="post" action={ templ.SafeURL(vm.Action) }>
 					<fieldset>
-						<legend>Nivel</legend>
+						<legend>{ textos.ComunidadGenteRepNivel.T(ctx) }</legend>
 						for i, t := range vm.Tiers {
 							<label class="marca-fila">
 								<input type="radio" name="nivel" value={ t.ID } checked?={ i == 0 }/>
@@ -110,31 +111,31 @@ templ SponsorPageT(vm SponsorPageVM) {
 						}
 						<label class="marca-fila">
 							<input type="radio" name="nivel" value="otro" checked?={ len(vm.Tiers) == 0 }/>
-							<span>Otro monto</span>
+							<span>{ textos.ComunidadGentePatOtroMonto.T(ctx) }</span>
 						</label>
-						@ui.TextInput(ui.FieldProps{ID: "monto", Name: "monto", Label: "Monto en " + vm.Currency, Optional: true, Hint: "Solo si eliges «Otro monto». Un número, por ejemplo 12,50."})
+						@ui.TextInput(ui.FieldProps{ID: "monto", Name: "monto", Label: textos.ComunidadGentePatMontoEn.T(ctx, vm.Currency), Optional: true, Hint: textos.ComunidadGentePatMontoAyuda.T(ctx)})
 					</fieldset>
 					<fieldset>
-						<legend>Periodicidad</legend>
-						<label class="marca-fila"><input type="radio" name="periodicidad" value="mensual" checked/> <span>Cada mes</span></label>
-						<label class="marca-fila"><input type="radio" name="periodicidad" value="anual"/> <span>Cada año</span></label>
-						<label class="marca-fila"><input type="radio" name="periodicidad" value="unica"/> <span>Una sola vez</span></label>
+						<legend>{ textos.ComunidadGentePatPeriodicidad.T(ctx) }</legend>
+						<label class="marca-fila"><input type="radio" name="periodicidad" value="mensual" checked/> <span>{ textos.ComunidadGentePatCadaMesOp.T(ctx) }</span></label>
+						<label class="marca-fila"><input type="radio" name="periodicidad" value="anual"/> <span>{ textos.ComunidadGentePatCadaAnoOp.T(ctx) }</span></label>
+						<label class="marca-fila"><input type="radio" name="periodicidad" value="unica"/> <span>{ textos.ComunidadGentePatUnaVezOp.T(ctx) }</span></label>
 					</fieldset>
 					<fieldset>
-						<legend>Privacidad</legend>
-						<label class="marca-fila"><input type="radio" name="privacidad" value="publico" checked/> <span>Público: aparezco en la lista de patrocinadores</span></label>
-						<label class="marca-fila"><input type="radio" name="privacidad" value="anonimo"/> <span>Anónimo: solo cuenta en el total; quien recibe sí me ve</span></label>
+						<legend>{ textos.ComunidadGentePrivacidad.T(ctx) }</legend>
+						<label class="marca-fila"><input type="radio" name="privacidad" value="publico" checked/> <span>{ textos.ComunidadGentePatPublicoOp.T(ctx) }</span></label>
+						<label class="marca-fila"><input type="radio" name="privacidad" value="anonimo"/> <span>{ textos.ComunidadGentePatAnonimoOp.T(ctx) }</span></label>
 					</fieldset>
-					@ui.TextArea(ui.FieldProps{ID: "mensaje", Name: "mensaje", Label: "Mensaje", Optional: true, Rows: 2, Hint: "Hasta 280 caracteres. Lo ve quien recibe."})
+					@ui.TextArea(ui.FieldProps{ID: "mensaje", Name: "mensaje", Label: textos.ComunidadGenteMensaje.T(ctx), Optional: true, Rows: 2, Hint: textos.ComunidadGentePatMensajeAyuda.T(ctx)})
 					<div class="form-acciones">
-						@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Registrar compromiso simulado", Type: "submit"})
-						<span class="mut">No se cobra nada.</span>
+						@ui.Button(ui.ButtonProps{Variant: "primario", Label: textos.ComunidadGentePatRegistrar.T(ctx), Type: "submit"})
+						<span class="mut">{ textos.ComunidadGentePatNoCobra.T(ctx) }</span>
 					</div>
 				</form>
 			} else if vm.Why != "" {
 				if len(vm.Tiers) > 0 {
 					<section class="seccion" aria-labelledby="niv-t">
-						<h2 id="niv-t">Niveles</h2>
+						<h2 id="niv-t">{ textos.ComunidadGentePatNiveles.T(ctx) }</h2>
 						<ul class="lista-simple" role="list">
 							for _, t := range vm.Tiers {
 								<li>
@@ -148,13 +149,13 @@ templ SponsorPageT(vm SponsorPageVM) {
 					</section>
 				}
 				if !vm.LoggedIn {
-					@ui.EmptyState("Entra para registrar un compromiso", vm.Why, loginAction())
+					@ui.EmptyState(textos.ComunidadGentePatEntraRegistrar.T(ctx), vm.Why, loginAction())
 				} else {
 					@ui.Flash("info", vm.Why)
 				}
 			}
 			<section class="seccion" aria-labelledby="pats-t">
-				<h2 id="pats-t">Patrocinadores</h2>
+				<h2 id="pats-t">{ textos.ComunidadGentePatrocinadores.T(ctx) }</h2>
 				@sponsorList(vm.List)
 			</section>
 		</div>
@@ -162,7 +163,7 @@ templ SponsorPageT(vm SponsorPageVM) {
 }
 
 templ loginAction() {
-	@ui.LinkButton(ui.ButtonProps{Variant: "primario", Label: "Entrar", Href: "/entrar", Icon: "log-in"})
+	@ui.LinkButton(ui.ButtonProps{Variant: "primario", Label: textos.ComunEntrar.T(ctx), Href: "/entrar", Icon: "log-in"})
 }
 
 templ sponsorRows(rows []SponsorRowVM, mine bool) {
@@ -189,7 +190,7 @@ templ sponsorRows(rows []SponsorRowVM, mine bool) {
 				</div>
 				<div class="fila-datos">
 					if r.Cancelled {
-						<span class="mut">cancelado</span>
+						<span class="mut">{ textos.ComunidadGentePatCanceladoEstado.T(ctx) }</span>
 					} else if r.Simulated {
 						@simulatedPill()
 					}
@@ -198,7 +199,7 @@ templ sponsorRows(rows []SponsorRowVM, mine bool) {
 				if mine && r.Simulated && !r.Cancelled {
 					<div class="fila-acciones">
 						<form method="post" action={ templ.SafeURL("/ajustes/patrocinio/" + r.ID + "/cancelar") }>
-							@ui.Button(ui.ButtonProps{Variant: "fantasma", Label: "Cancelar", Type: "submit", Small: true})
+							@ui.Button(ui.ButtonProps{Variant: "fantasma", Label: textos.ComunCancelar.T(ctx), Type: "submit", Small: true})
 						</form>
 					</div>
 				}
@@ -211,22 +212,22 @@ templ SponsorSettingsPage(vm SponsorSettingsVM) {
 	@ui.Shell(vbase.ShellProps(ctx, vm.Page, "")) {
 		<div class="pagina pagina-estrecha">
 			if vm.Org != nil {
-				@vbase.OrgHeader(*vm.Org, "Patrocinio", "Activa la página para que otras personas registren un compromiso con la organización.")
+				@vbase.OrgHeader(*vm.Org, textos.ComunidadGentePatrocinio.T(ctx), textos.ComunidadGentePatActivaOrg.T(ctx))
 				if vm.Active {
 					<p>
-						@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Ver la página pública", Href: vm.PublicHref, Icon: "globe", Small: true})
+						@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: textos.ComunidadGentePatVerPublica.T(ctx), Href: vm.PublicHref, Icon: "globe", Small: true})
 					</p>
 				}
 			} else {
 				<header class="pagina-cab">
 					<div>
-						<h1>Patrocinio</h1>
-						<p>Activa { vm.Owner } para que otras personas registren un compromiso, o gestiona los que tú hiciste.</p>
+						<h1>{ textos.ComunidadGentePatrocinio.T(ctx) }</h1>
+						<p>{ textos.ComunidadGentePatActivaIntro.T(ctx, vm.Owner) }</p>
 						@vbase.ScreenHelp("patrocinio")
 					</div>
 					if vm.Active {
 						<div class="pagina-acciones">
-							@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Ver la página pública", Href: vm.PublicHref, Icon: "globe", Small: true})
+							@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: textos.ComunidadGentePatVerPublica.T(ctx), Href: vm.PublicHref, Icon: "globe", Small: true})
 						</div>
 					}
 				</header>
@@ -235,14 +236,14 @@ templ SponsorSettingsPage(vm SponsorSettingsVM) {
 			@simulatedNotice()
 			<form class="form patrocinio-form" method="post" action={ templ.SafeURL(vm.Action) }>
 				if vm.OrgPrivate {
-					<p class="mut">Esta organización es privada: puedes preparar la página, pero no activarla.</p>
+					<p class="mut">{ textos.ComunidadGentePatOrgPrivada.T(ctx) }</p>
 				} else {
-					<label class="marca-fila"><input type="checkbox" name="activa" checked?={ vm.Active }/> <span>Página activa: aparece el botón «Patrocinar» y se aceptan compromisos simulados</span></label>
+					<label class="marca-fila"><input type="checkbox" name="activa" checked?={ vm.Active }/> <span>{ textos.ComunidadGentePatPaginaActiva.T(ctx) }</span></label>
 				}
-				@ui.TextInput(ui.FieldProps{ID: "titular", Name: "titular", Label: "Titular", Value: vm.Headline, Optional: true, Hint: "Una frase, hasta 120 caracteres."})
-				@ui.TextArea(ui.FieldProps{ID: "texto", Name: "texto", Label: "Texto", Value: vm.Body, Optional: true, Rows: 5, Hint: "Qué haces y en qué ayudaría. Hasta 2000 caracteres."})
+				@ui.TextInput(ui.FieldProps{ID: "titular", Name: "titular", Label: textos.ComunidadGentePatTitular.T(ctx), Value: vm.Headline, Optional: true, Hint: textos.ComunidadGentePatTitularAyuda.T(ctx)})
+				@ui.TextArea(ui.FieldProps{ID: "texto", Name: "texto", Label: textos.ComunidadGentePatTexto.T(ctx), Value: vm.Body, Optional: true, Rows: 5, Hint: textos.ComunidadGentePatTextoAyuda.T(ctx)})
 				<label class="campo-fila">
-					<span>Moneda</span>
+					<span>{ textos.ComunidadGentePatMoneda.T(ctx) }</span>
 					<select name="moneda">
 						for _, c := range vm.Currencies {
 							<option value={ c } selected?={ c == vm.Currency }>{ c }</option>
@@ -250,33 +251,33 @@ templ SponsorSettingsPage(vm SponsorSettingsVM) {
 					</select>
 				</label>
 				<fieldset>
-					<legend>Niveles</legend>
-					<p class="mut">Cada nivel lleva un nombre y un monto sugerido; quien patrocina puede elegir otro monto. Hasta 6 niveles. Para quitar uno, vacía su nombre y su monto.</p>
+					<legend>{ textos.ComunidadGentePatNiveles.T(ctx) }</legend>
+					<p class="mut">{ textos.ComunidadGentePatNivelesAyuda.T(ctx) }</p>
 					for _, r := range vm.Rows {
-						<div class="nivel-fila" role="group" aria-label={ "Nivel " + strconv.Itoa(r.N+1) }>
-							@ui.TextInput(ui.FieldProps{ID: "nn" + strconv.Itoa(r.N), Name: "nivel_nombre_" + strconv.Itoa(r.N), Label: "Nombre", Value: r.Name, Optional: true})
-							@ui.TextInput(ui.FieldProps{ID: "nm" + strconv.Itoa(r.N), Name: "nivel_monto_" + strconv.Itoa(r.N), Label: "Monto", Value: r.Amount, Optional: true, Placeholder: "5,00"})
-							@ui.TextInput(ui.FieldProps{ID: "nd" + strconv.Itoa(r.N), Name: "nivel_desc_" + strconv.Itoa(r.N), Label: "Descripción", Value: r.Description, Optional: true})
+						<div class="nivel-fila" role="group" aria-label={ textos.ComunidadGentePatNivelN.T(ctx, strconv.Itoa(r.N+1)) }>
+							@ui.TextInput(ui.FieldProps{ID: "nn" + strconv.Itoa(r.N), Name: "nivel_nombre_" + strconv.Itoa(r.N), Label: textos.ComunNombre.T(ctx), Value: r.Name, Optional: true})
+							@ui.TextInput(ui.FieldProps{ID: "nm" + strconv.Itoa(r.N), Name: "nivel_monto_" + strconv.Itoa(r.N), Label: textos.ComunidadGentePatMonto.T(ctx), Value: r.Amount, Optional: true, Placeholder: textos.ComunidadGentePatMontoEjemplo.T(ctx)})
+							@ui.TextInput(ui.FieldProps{ID: "nd" + strconv.Itoa(r.N), Name: "nivel_desc_" + strconv.Itoa(r.N), Label: textos.ComunDescripcion.T(ctx), Value: r.Description, Optional: true})
 						</div>
 					}
 				</fieldset>
 				<div class="form-acciones">
-					@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Guardar", Type: "submit"})
+					@ui.Button(ui.ButtonProps{Variant: "primario", Label: textos.ComunGuardar.T(ctx), Type: "submit"})
 				</div>
 			</form>
 			<section class="seccion" aria-labelledby="rec-t">
-				<h2 id="rec-t">Quienes patrocinan { vm.Owner }</h2>
+				<h2 id="rec-t">{ textos.ComunidadGentePatQuienes.T(ctx, vm.Owner) }</h2>
 				if len(vm.Received) == 0 {
-					<p class="mut">Todavía no hay compromisos. Los anónimos solo se ven aquí, con su nombre, para ti.</p>
+					<p class="mut">{ textos.ComunidadGentePatRecibidosVacio.T(ctx) }</p>
 				} else {
 					@sponsorRows(vm.Received, false)
 				}
 			</section>
 			if !vm.IsOrg {
 				<section class="seccion" aria-labelledby="hec-t">
-					<h2 id="hec-t">Compromisos que hice</h2>
+					<h2 id="hec-t">{ textos.ComunidadGentePatHechos.T(ctx) }</h2>
 					if len(vm.Made) == 0 {
-						<p class="mut">Todavía no te comprometiste con nadie. El botón «Patrocinar» está en los perfiles y en las portadas de proyectos con página activa.</p>
+						<p class="mut">{ textos.ComunidadGentePatHechosVacio.T(ctx) }</p>
 					} else {
 						@sponsorRows(vm.Made, true)
 					}

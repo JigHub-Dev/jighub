@@ -14,6 +14,7 @@ import (
 	"jighub/internal/checks"
 	"jighub/internal/jigd"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 	"jighub/internal/web/vistas/vcuentas"
 	"jighub/internal/web/vistas/vtrabajo"
@@ -24,19 +25,19 @@ const projectsPerPage = 50
 
 func (s *Server) projectList(w http.ResponseWriter, r *http.Request, u store.User) {
 	ctx := r.Context()
-	vm := vcuentas.ProjectsVM{Page: vbase.Page{Title: "Proyectos", User: &u, Active: "proyectos", Crumbs: []vbase.Crumb{{Label: "Proyectos"}}}}
+	vm := vcuentas.ProjectsVM{Page: vbase.Page{Title: textos.ComunProyectos.T(ctx), User: &u, Active: "proyectos", Crumbs: []vbase.Crumb{{Label: textos.ComunProyectos.T(ctx)}}}}
 	vm.FlashKind, vm.Flash = s.avisoTake(w, r) // aquí se llega al borrar un proyecto: el aviso dice dónde quedó el respaldo
 	if err := s.syncProjects(ctx); err != nil {
-		vm.Error = "El servidor de jig no responde, así que la lista puede estar incompleta."
+		vm.Error = textos.IssuesNJigNoRespondeLista.T(ctx)
 	}
 	projects, err := s.authz.VisibleProjects(ctx, actorOf(&u))
 	if err != nil {
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer los proyectos", err.Error())
+		s.fail(w, r, http.StatusInternalServerError, textos.IssuesNNoLeerProyectosLista.T(ctx), err.Error())
 		return
 	}
 	orgs, err := s.orgsOf(ctx, projects)
 	if err != nil {
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer los proyectos", err.Error())
+		s.fail(w, r, http.StatusInternalServerError, textos.IssuesNNoLeerProyectosLista.T(ctx), err.Error())
 		return
 	}
 	for _, p := range projects {
@@ -64,7 +65,7 @@ func (s *Server) projectList(w http.ResponseWriter, r *http.Request, u store.Use
 		if st, err := s.loadStatus(ctx, vm.Items[i].Ref.Project); err == nil {
 			vm.Items[i].Status = &st
 		} else {
-			vm.Items[i].Err = "sin datos por ahora"
+			vm.Items[i].Err = textos.IssuesNSinDatosAhora.T(ctx)
 		}
 	}
 	vm.NeedsOrg = s.needsOrg(ctx, u)
@@ -112,8 +113,6 @@ func (s *Server) projectPage(ctx context.Context, ref vbase.ProjectRef, u *store
 	return pg, nil
 }
 
-const noCodeNotice = "No podemos leer el código ahora. Los issues y la conversación sí funcionan."
-
 // dbPage es projectPage para las pantallas cuyo contenido vive en la base (issues, propuestas, versiones y etiquetas): si jig
 // no contesta se pintan igual, con Status a nil y un aviso.
 func (s *Server) dbPage(ctx context.Context, ref vbase.ProjectRef, u *store.User, active, title string, crumbs ...vbase.Crumb) (vbase.Page, error) {
@@ -122,7 +121,7 @@ func (s *Server) dbPage(ctx context.Context, ref vbase.ProjectRef, u *store.User
 		return pg, err
 	}
 	slog.WarnContext(ctx, "se pinta la página sin el código", "proyecto", ref.Project.Slug, "error", err)
-	pg = vbase.Page{Title: title + " · " + ref.Project.Name, User: u, Proj: &ref, Active: active, Flash: noCodeNotice, FlashKind: "aviso"}
+	pg = vbase.Page{Title: title + " · " + ref.Project.Name, User: u, Proj: &ref, Active: active, Flash: textos.IssuesNSinCodigo.T(ctx), FlashKind: "aviso"}
 	if u != nil {
 		pg.CanSettings = s.authz.Can(ctx, authz.ActorOf(*u), authz.ProjectSettings, authz.ProjectRes(ref.Project))
 	}
@@ -136,7 +135,7 @@ func (s *Server) trunk(w http.ResponseWriter, r *http.Request, ref vbase.Project
 		return
 	}
 	ctx := r.Context()
-	pg, err := s.projectPage(ctx, ref, u, "tronco", "Tronco", vbase.Crumb{Label: "Tronco"})
+	pg, err := s.projectPage(ctx, ref, u, "tronco", textos.ComunTronco.T(ctx), vbase.Crumb{Label: textos.ComunTronco.T(ctx)})
 	if err != nil {
 		s.jigdFail(w, r, err)
 		return
@@ -152,7 +151,7 @@ func (s *Server) trunk(w http.ResponseWriter, r *http.Request, ref vbase.Project
 	}
 	tp, err := s.loadTrunkFiltered(ctx, ref, u, *pg.Status, to, agent, r.URL.Query().Get("q"), extra)
 	if err != nil {
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer el índice del tronco", err.Error())
+		s.fail(w, r, http.StatusInternalServerError, textos.IssuesNNoLeerIndice.T(ctx), err.Error())
 		return
 	}
 	if taskCut > tp.NextTo { // «Cambios más antiguos» sigue buscando desde donde se paró
@@ -181,13 +180,13 @@ func (s *Server) changePage(w http.ResponseWriter, r *http.Request, ref vbase.Pr
 		s.notFound(w, r)
 		return
 	}
-	pg, err := s.projectPage(ctx, ref, u, "tronco", "@"+strconv.FormatUint(tx, 10), vbase.Crumb{Label: "Tronco", Href: ref.Base() + "/tronco"}, vbase.Crumb{Label: "@" + strconv.FormatUint(tx, 10)})
+	pg, err := s.projectPage(ctx, ref, u, "tronco", "@"+strconv.FormatUint(tx, 10), vbase.Crumb{Label: textos.ComunTronco.T(ctx), Href: ref.Base() + "/tronco"}, vbase.Crumb{Label: "@" + strconv.FormatUint(tx, 10)})
 	if err != nil {
 		s.jigdFail(w, r, err)
 		return
 	}
 	if tx > pg.Status.Tip {
-		s.fail(w, r, http.StatusNotFound, "Ese cambio todavía no existe", "El tronco va en @"+strconv.FormatUint(pg.Status.Tip, 10)+".")
+		s.fail(w, r, http.StatusNotFound, textos.IssuesNCambioNoExiste.T(ctx), textos.IssuesNTroncoVaEn.T(ctx, "@"+strconv.FormatUint(pg.Status.Tip, 10)))
 		return
 	}
 	member := s.isMember(ctx, ref.Project, u)
@@ -196,14 +195,85 @@ func (s *Server) changePage(w http.ResponseWriter, r *http.Request, ref vbase.Pr
 		s.jigdFail(w, r, err)
 		return
 	}
-	x, err := s.loadConv(ctx, ref, u, c, convRequest(r), reviewRequest(r))
+	vm := vbase.ChangeVM{Change: c, Tab: tab, Base: ref.Base() + "/cambio/" + strconv.FormatUint(tx, 10)}
+	var changed []string
+	if tab == "resumen" {
+		vm.Listed = c.Files[:min(len(c.Files), touchedListed)]
+		changed = make([]string, 0, len(c.Files))
+		for _, f := range c.Files {
+			changed = append(changed, f.Path)
+		}
+	}
+	// Lo que no depende de la conversación se lee a la vez que ella: cada lectura escribe solo sus campos.
+	lecturas := []func(context.Context) error{
+		func(lectura context.Context) error {
+			vm.Autoria = s.autoriaDeCambio(lectura, ref, u, c.Show.Record)
+			s.signChange(lectura, ref.Project.ID, &vm) // solo lo que se pinta: c sigue como lo da jig
+			return nil
+		},
+		func(lectura context.Context) error {
+			vm.RequestHref = s.requestLinks(lectura, ref, u, []uint64{tx})[tx]
+			return nil
+		},
+		func(lectura context.Context) error {
+			releases, err := s.changeReleases(lectura, ref, tx)
+			if err != nil {
+				s.logErr(r, err)
+			}
+			vm.Releases = releases
+			return nil
+		},
+	}
+	if member { // quién gastó qué es de los miembros (gasto.go)
+		lecturas = append(lecturas, func(lectura context.Context) error {
+			vm.Gasto = s.changeTokenUsage(r.WithContext(lectura), ref, tx)
+			return nil
+		})
+	}
+	if s.can(ctx, u, authz.ProjectLand, ref) {
+		lecturas = append(lecturas, func(lectura context.Context) error {
+			vm.NextUnreviewed = s.nextUnreviewed(lectura, ref, tx)
+			return nil
+		})
+	}
+	if member && s.deploys != nil { // en qué entornos está (despliegues.go)
+		lecturas = append(lecturas, func(lectura context.Context) error {
+			envs, err := s.deploys.Where(lectura, ref.Project, tx)
+			if err != nil {
+				s.logErr(r, err)
+			}
+			vm.Envs = envs
+			return nil
+		})
+	}
+	if tab == "resumen" {
+		lecturas = append(lecturas,
+			func(lectura context.Context) error {
+				vm.Checks = s.changeChecks(lectura, ref.Project, tx, checks.Sight(s.analysisMay(lectura, u, ref)))
+				return nil
+			},
+			func(lectura context.Context) error {
+				vm.Analysis = s.changeAnalysis(lectura, ref, u, tx, changed)
+				return nil
+			},
+			func(lectura context.Context) error {
+				vm.Tests = s.changeTestResults(lectura, ref, u, tx)
+				return nil
+			},
+			func(lectura context.Context) error {
+				vm.SinCheck = s.sinCheckDeCambio(lectura, ref.Project.ID, c.Show.Record)
+				return nil
+			},
+		)
+	}
+	x, err := s.loadConv(ctx, ref, u, c, convRequest(r), reviewRequest(r), lecturas...)
 	if err != nil {
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer la conversación", err.Error())
+		s.fail(w, r, http.StatusInternalServerError, textos.IssuesNNoLeerConversacion.T(ctx), err.Error())
 		return
 	}
 	if who, ok := s.purgerOf(ctx, r, ref, u); ok {
 		if x.Purge, err = s.reviewPurges(ctx, ref, tx, who, x); err != nil {
-			s.fail(w, r, http.StatusInternalServerError, "No pudimos leer las revisiones", err.Error())
+			s.fail(w, r, http.StatusInternalServerError, textos.IssuesNNoLeerRevisiones.T(ctx), err.Error())
 			return
 		}
 	}
@@ -216,35 +286,19 @@ func (s *Server) changePage(w http.ResponseWriter, r *http.Request, ref vbase.Pr
 			c.Zones[i].Matched, c.Zones[i].More = nil, 0
 		}
 	}
-	if kind, text := s.takeFlash(w, r); text != "" {
+	if kind, text := s.takeIssueFlash(w, r); text != "" {
 		pg.Flash, pg.FlashKind = text, kind
 	}
 	if kind, text := s.avisoTake(w, r); text != "" { // los avisos del `land` al guardar o subir desde la web
 		pg.Flash, pg.FlashKind = text, kind
 	}
 	if tab == "resumen" {
-		pg.Meta = s.metaChange(ref, u, tx, c)
+		pg.Meta = s.metaChange(r.Context(), ref, u, tx, c)
 	}
-	vm := vbase.ChangeVM{Page: pg, Change: c, Tab: tab, Base: ref.Base() + "/cambio/" + strconv.FormatUint(tx, 10), X: x}
-	vm.Autoria = s.autoriaDeCambio(ctx, ref, u, c.Show.Record)
-	s.signChange(ctx, ref.Project.ID, &vm) // solo lo que se pinta: c sigue como lo da jig
-	vm.Origin = declaredOrigin(c.Show.Record, member)
-	if member { // quién gastó qué es de los miembros (gasto.go)
-		vm.Gasto = s.changeTokenUsage(r, ref, tx)
-	}
+	vm.Page, vm.X, vm.Change.Approval = pg, x, c.Approval
+	vm.Origin = declaredOrigin(ctx, c.Show.Record, member)
 	vm.RevertHref = s.revertHref(r, ref, u, tx)
 	vm.FormatHref = s.formatHref(r, ref, u, tx)
-	if x.CanWrite {
-		vm.NextUnreviewed = s.nextUnreviewed(ctx, ref, tx)
-	}
-	if member && s.deploys != nil { // en qué entornos está (despliegues.go)
-		if vm.Envs, err = s.deploys.Where(ctx, ref.Project, tx); err != nil {
-			s.logErr(r, err)
-		}
-	}
-	if vm.Releases, err = s.changeReleases(ctx, ref, tx); err != nil {
-		s.logErr(r, err)
-	}
 	if tab == "archivos" {
 		vm.DiffAnalysis = s.analysisDiffHref(ctx, ref, u, vm.Base)
 		vm.DiffMine = s.mineHref(u, vm.Base)
@@ -252,18 +306,14 @@ func (s *Server) changePage(w http.ResponseWriter, r *http.Request, ref vbase.Pr
 	}
 	vm.CarryHref = s.carryHref(r, ref, u, tx, vm.Releases != nil)
 	if tab == "resumen" {
-		vm.Listed = c.Files[:min(len(c.Files), touchedListed)]
-		vm.Checks = s.changeChecks(ctx, ref.Project, tx, checks.Sight(s.analysisMay(ctx, u, ref)))
-		changed := make([]string, 0, len(c.Files))
-		for _, f := range c.Files {
-			changed = append(changed, f.Path)
+		if member && (c.State.Kind == "en-rojo" || c.State.Kind == "revertido") {
+			vm.RunLog = s.changeRunLog(r, ref.Project, tx)
 		}
-		vm.Analysis = s.changeAnalysis(ctx, ref, u, tx, changed)
-		vm.Tests = s.changeTestResults(ctx, ref, u, tx)
+		got := s.debiles(ctx, ref, tx, changed)
+		vm.Debiles, vm.PruebasNuevas = debilesVM(ctx, ref, tx, got.Avisos), got.Nuevas
 		if u != nil && ref.Trunk == "" { // el índice de rutas es el de principal
 			vm.Missing = s.missingFrom(ctx, ref.Project, tx-1, changed, vbase.CodeLinks{Base: ref.Base(), Tx: tx, AtTip: true})
 		}
-		vm.SinCheck = s.sinCheckDeCambio(ctx, ref.Project.ID, c.Show.Record)
 		vm.CITokenHref = s.ciTokenHref(ctx, ref, u)
 		if id := c.Show.ServerSaw.BatchID; id != 0 && s.isMember(ctx, ref.Project, u) {
 			vm.Batch = s.batchOf(ctx, ref, id)
@@ -307,7 +357,7 @@ func (s *Server) changeDiffJSON(w http.ResponseWriter, r *http.Request, ref vbas
 	}
 	rel, err := cleanPath(r.URL.Query().Get("archivo"))
 	if err != nil {
-		s.writeJSON(w, http.StatusBadRequest, map[string]string{"error": "ruta inválida"})
+		s.writeJSON(w, http.StatusBadRequest, map[string]string{"error": textos.IssuesNRutaInvalida.T(r.Context())})
 		return
 	}
 	if r.URL.Query().Get("imagen") != "" {
@@ -335,10 +385,10 @@ func (s *Server) changeDiffJSON(w http.ResponseWriter, r *http.Request, ref vbas
 	}
 	if err != nil {
 		if jigd.IsNotFound(err) {
-			s.writeJSON(w, http.StatusNotFound, map[string]string{"error": "Ese archivo o ese cambio no están en el proyecto."})
+			s.writeJSON(w, http.StatusNotFound, map[string]string{"error": textos.IssuesNArchivoNoEsta.T(r.Context())})
 			return
 		}
-		s.writeJSON(w, http.StatusBadGateway, map[string]string{"error": jigd.Plain(err)})
+		s.writeJSON(w, http.StatusBadGateway, map[string]string{"error": jigd.PlainIn(r.Context(), err)})
 		return
 	}
 	cache := cacheSoloPublico(ref.Project, "private, max-age=86400")
@@ -355,7 +405,7 @@ func (s *Server) changeDiffJSON(w http.ResponseWriter, r *http.Request, ref vbas
 func (s *Server) statusFragment(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	st, err := s.loadStatus(r.Context(), ref.Project)
 	if err != nil {
-		s.render(w, r, http.StatusServiceUnavailable, vtrabajo.StatusDown(ref))
+		s.fragment(w, r, http.StatusServiceUnavailable, vtrabajo.StatusDown(ref))
 		return
 	}
 	if v := r.URL.Query().Get("vista"); v == "codigo" || v == "inicio" {
@@ -364,5 +414,5 @@ func (s *Server) statusFragment(w http.ResponseWriter, r *http.Request, ref vbas
 		s.render(w, r, http.StatusOK, vbase.CodeStatus(h))
 		return
 	}
-	s.render(w, r, http.StatusOK, vtrabajo.StatusStrip(ref, st))
+	s.fragment(w, r, http.StatusOK, vtrabajo.StatusStrip(ref, st))
 }

@@ -10,7 +10,6 @@ import (
 func TestOpenAPICamposEmbebidos(t *testing.T) {
 	b := &builder{comps: map[string]*Schema{}}
 	for typ, want := range map[reflect.Type][]string{
-		reflect.TypeOf(boardDetailJSON{}):  {"number", "title", "fields"},
 		reflect.TypeOf(changeDetailJSON{}): {"tx", "motive", "changed_files"},
 		reflect.TypeOf(globalIssueJSON{}):  {"number", "org"},
 	} {

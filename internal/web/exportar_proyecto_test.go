@@ -151,6 +151,13 @@ func TestExportarProyectoLoQueVaYLoQueNo(t *testing.T) {
 	e.sql(t, `INSERT INTO security_reports (project_id, reporter_name, title, body)
 		SELECT id, 'eva', 'fallo-sin-publicar', 'detalle-del-fallo' FROM projects WHERE slug = 'jig'`)
 
+	// De la prueba de un pedido va la vigente: ni la versión anterior ni la quitada.
+	e.sql(t, `INSERT INTO request_proofs (project_id, issue_number, change_tx, rev, what, try_url, shots, changes, created_by_name, removed_at, created_at)
+		SELECT p.id, v.issue, v.tx, v.rev, v.what, 'https://probar.test', '[{"caption":"pie-de-captura","after":{"name":"despues.png","rev":1}}]', '{1}', 'ana', v.removed, v.written
+		FROM projects p, (VALUES (1, NULL::bigint, 1, 'prueba-vieja', NULL::timestamptz, now() - interval '1 hour'),
+			(1, NULL, 2, 'prueba-vigente', NULL, now()), (NULL, 1, 1, 'prueba-quitada', now(), now())) v(issue, tx, rev, what, removed, written)
+		WHERE p.slug = 'jig'`)
+
 	// Este jigd no sabe entregar la historia: se dice, con su orden, antes de pedir el archivo.
 	var jigName string
 	if err := e.pl.QueryRow(context.Background(), `SELECT jigd_project FROM projects WHERE slug = 'jig'`).Scan(&jigName); err != nil {
@@ -166,7 +173,7 @@ func TestExportarProyectoLoQueVaYLoQueNo(t *testing.T) {
 	files := e.bajarExportacion(t, id)
 
 	for _, name := range []string{"LEEME.md", "indice.json", "codigo/README.md", "codigo/src/main.go", "codigo/ñandú/árbol.txt",
-		"ajustes.json", "issues/manifest.json", "issues/comentarios.jsonl", "propuestas/1/propuesta.json", "propuestas/1/comentarios.jsonl", "versiones/v1.json", "versiones/v1.md"} {
+		"ajustes.json", "dejado/pruebas.json", "issues/manifest.json", "issues/comentarios.jsonl", "propuestas/1/propuesta.json", "propuestas/1/comentarios.jsonl", "versiones/v1.json", "versiones/v1.md"} {
 		if _, ok := files[name]; !ok {
 			t.Errorf("falta %s", name)
 		}
@@ -181,12 +188,12 @@ func TestExportarProyectoLoQueVaYLoQueNo(t *testing.T) {
 	for name, content := range files {
 		all.WriteString(name + "\n" + content + "\n")
 	}
-	for _, want := range []string{"texto-del-issue", "comentario-visible", "notas-publicadas", "motivo-de-retirada"} {
+	for _, want := range []string{"texto-del-issue", "comentario-visible", "notas-publicadas", "motivo-de-retirada", "prueba-vigente", "pie-de-captura", "despues.png", "https://probar.test"} {
 		if !strings.Contains(all.String(), want) {
 			t.Errorf("debería ir %q", want)
 		}
 	}
-	for _, no := range []string{"texto-oculto-del-issue", "borrador-sin-enviar", "borrador-de-beto", "correo-privado", "webhook-privado", "fallo-sin-publicar", "detalle-del-fallo"} {
+	for _, no := range []string{"texto-oculto-del-issue", "borrador-sin-enviar", "borrador-de-beto", "correo-privado", "webhook-privado", "fallo-sin-publicar", "detalle-del-fallo", "prueba-vieja", "prueba-quitada"} {
 		if strings.Contains(all.String(), no) {
 			t.Errorf("no puede ir %q", no)
 		}
@@ -435,10 +442,10 @@ func TestExportarProyectoSinLaHistoria(t *testing.T) {
 	}
 }
 
-// Las discusiones y las tarjetas de tablero van; lo oculto y lo de otros proyectos, no.
-func TestExportarProyectoDiscusionesYTableros(t *testing.T) {
+// Las discusiones van; lo oculto, no.
+func TestExportarProyectoDiscusiones(t *testing.T) {
 	e := exportEnv(t)
-	if w := e.post(t, "/equipo/jig/issues", url.Values{"titulo": {"issue-en-tablero"}, "body": {"cuerpo"}, "plantilla": {"-"}, "tipo": {"issue"}}, nil); w.Code != http.StatusSeeOther {
+	if w := e.post(t, "/equipo/jig/issues", url.Values{"titulo": {"un-issue"}, "body": {"cuerpo"}, "plantilla": {"-"}, "tipo": {"issue"}}, nil); w.Code != http.StatusSeeOther {
 		t.Fatalf("abrir el issue: %d %s", w.Code, body(w))
 	}
 	e.sql(t, `INSERT INTO discussion_categories (project_id, slug, name, kind) SELECT id, 'ideas', 'Ideas', 'general' FROM projects WHERE slug = 'jig'
@@ -471,20 +478,9 @@ func TestExportarProyectoDiscusionesYTableros(t *testing.T) {
 	}
 	e.sql(t, `UPDATE conv_comments SET body = body || ' ![a](-/imagen/' || $1 || ') ![b](-/imagen/' || $2 || ')' WHERE body = 'texto-de-la-discusion'`, seen, unseen)
 
-	// Un tablero con la tarjeta de este proyecto, la de otro y un borrador.
-	e.sql(t, `INSERT INTO projects (org_id, slug, name, jigd_project, visibility)
-		SELECT id, 'otro', 'otro', 'otro', 'private' FROM organizations WHERE slug = 'equipo'`)
-	e.sql(t, `INSERT INTO issues (project_id, number, title, author_kind, author_name)
-		SELECT id, 1, 'tarjeta-de-otro-proyecto', 'user', 'ana' FROM projects WHERE slug = 'otro'`)
-	e.sql(t, `INSERT INTO boards (org_id, number, title, description, created_by_name)
-		SELECT id, 7, 'Plan', 'descripcion-del-tablero', 'ana' FROM organizations WHERE slug = 'equipo'`)
-	e.sql(t, `INSERT INTO board_items (board_id, project_id, issue_number, position, added_by)
-		SELECT b.id, p.id, 1, 1024, 'ana' FROM boards b, projects p WHERE b.number = 7 AND p.slug IN ('jig', 'otro')`)
-	e.sql(t, `INSERT INTO board_items (board_id, title, position, added_by) SELECT id, 'borrador-de-tarjeta', 2048, 'ana' FROM boards WHERE number = 7`)
-
 	id := e.pedirExportacion(t)
 	files := e.bajarExportacion(t, id)
-	for _, name := range []string{"discusiones/categorias.json", "discusiones/1/discusion.json", "discusiones/1/comentarios.jsonl", "tableros/7.json"} {
+	for _, name := range []string{"discusiones/categorias.json", "discusiones/1/discusion.json", "discusiones/1/comentarios.jsonl"} {
 		if _, ok := files[name]; !ok {
 			t.Errorf("falta %s", name)
 		}
@@ -498,7 +494,7 @@ func TestExportarProyectoDiscusionesYTableros(t *testing.T) {
 			t.Errorf("debería ir %q", want)
 		}
 	}
-	for _, no := range []string{"discusion-oculta", "texto-de-la-oculta", "respuesta-moderada", "tarjeta-de-otro-proyecto", "borrador-de-tarjeta", "descripcion-del-tablero"} {
+	for _, no := range []string{"discusion-oculta", "texto-de-la-oculta", "respuesta-moderada"} {
 		if strings.Contains(all.String(), no) {
 			t.Errorf("no puede ir %q", no)
 		}
@@ -509,10 +505,7 @@ func TestExportarProyectoDiscusionesYTableros(t *testing.T) {
 	if _, ok := files["discusiones/-/imagen/"+unseen]; ok {
 		t.Error("salió la imagen de un texto oculto")
 	}
-	if !strings.Contains(files["tableros/7.json"], "issue-en-tablero") {
-		t.Errorf("falta la tarjeta: %s", files["tableros/7.json"])
-	}
-	for _, said := range []string{"Discusiones ocultas, que no van: 1.", "Comentarios de discusiones ocultos por moderación, que van sin texto: 1.", "las tarjetas de otros proyectos"} {
+	for _, said := range []string{"Discusiones ocultas, que no van: 1.", "Comentarios de discusiones ocultos por moderación, que van sin texto: 1."} {
 		if !strings.Contains(files["LEEME.md"], said) {
 			t.Errorf("el índice no dice %q:\n%s", said, files["LEEME.md"])
 		}

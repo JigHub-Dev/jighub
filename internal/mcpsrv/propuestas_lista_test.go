@@ -7,7 +7,7 @@ import (
 )
 
 func init() {
-	e := herramientas["list_boards"]
+	e := herramientas["list_labels"]
 	e.args = []map[string]any{{"project": "a/b"}, {"project": "a/b", "state": "all", "author": "ana", "label": "bug", "milestone": "v1", "query": "x", "cursor": "c"}}
 	herramientas["list_proposals"] = e
 }

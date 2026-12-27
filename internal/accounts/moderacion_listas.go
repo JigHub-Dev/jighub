@@ -8,7 +8,9 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"jighub/internal/audit"
+	"jighub/internal/idioma"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // Retirar el nombre y la descripción de una lista de proyectos o de una colección. La dirección salía del nombre, así que
@@ -25,7 +27,7 @@ func (s *Service) BlankList(ctx context.Context, c Caller, id uuid.UUID, reason 
 		blank: `UPDATE project_lists SET name = 'Lista retirada', description = '',
 			slug = 'retirada-' || left(replace(id::text, '-', ''), 12), updated_at = now() WHERE id = $1`,
 		action: "moderation.list.blank", kind: "project_list",
-		missing: "Esa lista no existe.", twice: "Los textos de esa lista ya están retirados.",
+		missing: textos.OrgHListaNoExiste, twice: textos.OrgHListaYaRetirada,
 	})
 }
 
@@ -39,12 +41,13 @@ func (s *Service) BlankCollection(ctx context.Context, c Caller, id uuid.UUID, r
 		blank: `UPDATE collections SET title = 'Colección retirada', description = '',
 			slug = 'retirada-' || left(replace(id::text, '-', ''), 12), updated_at = now() WHERE id = $1`,
 		action: "moderation.collection.blank", kind: "collection",
-		missing: "Esa colección no existe.", twice: "Los textos de esa colección ya están retirados.",
+		missing: textos.OrgHColeccionNoExiste, twice: textos.OrgHColeccionYaRetirada,
 	})
 }
 
 type blankTarget struct {
-	save, blank, action, kind, missing, twice string
+	save, blank, action, kind string
+	missing, twice            idioma.Texto
 }
 
 func (s *Service) blankTexts(ctx context.Context, c Caller, id uuid.UUID, reason string, t blankTarget) error {
@@ -61,11 +64,11 @@ func (s *Service) blankTexts(ctx context.Context, c Caller, id uuid.UUID, reason
 	var org *uuid.UUID
 	err = tx.QueryRow(all, t.save, id, reason, c.Actor.ID).Scan(&org)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return notFound("%s", t.missing)
+		return errFijo(KindNotFound, t.missing)
 	}
 	if err != nil {
 		if isUnique(err) {
-			return conflict("%s", t.twice)
+			return errFijo(KindConflict, t.twice)
 		}
 		return err
 	}

@@ -3,7 +3,6 @@ package community
 import (
 	"context"
 	"errors"
-	"fmt"
 	"slices"
 	"strings"
 	"time"
@@ -16,6 +15,7 @@ import (
 	"jighub/internal/db"
 	"jighub/internal/rls"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // Bloqueo por organización (docs/COMUNIDAD-WEB.md, «Moderación de la instalación»). Quien es dueña de una organización bloquea a una
@@ -49,7 +49,7 @@ func (s *Service) BlockInOrg(ctx context.Context, by store.User, org store.Organ
 // BlockInOrgFor es BlockInOrg por days días (uno de OrgBlockDays). Los roles que el veto quitó no vuelven al vencer.
 func (s *Service) BlockInOrgFor(ctx context.Context, by store.User, org store.Organization, target store.User, reason string, days int) error {
 	if !slices.Contains(OrgBlockDays, days) {
-		return userError("el bloqueo dura 1, 3, 7 o 30 días, o hasta que lo quites")
+		return userError{textos.ComunidadDominioBloqueoDura}
 	}
 	var until *time.Time
 	if days > 0 {
@@ -57,14 +57,14 @@ func (s *Service) BlockInOrgFor(ctx context.Context, by store.User, org store.Or
 		until = &t
 	}
 	if by.Kind == "agent" {
-		return userError("los bloqueos los ponen personas")
+		return userError{textos.ComunidadDominioBloqueosPonen}
 	}
 	reason = strings.TrimSpace(reason)
 	if reason == "" {
-		return userError("escribe el motivo: la persona lo va a leer")
+		return userError{textos.ComunidadDominioBloqueoMotivo}
 	}
 	if n := len([]rune(reason)); n > 500 {
-		return userError("el motivo admite hasta 500 caracteres")
+		return userError{textos.ComunidadDominioMotivoMax500}
 	}
 	root := Root(target)
 	if root == Root(by) {
@@ -76,7 +76,7 @@ func (s *Service) BlockInOrgFor(ctx context.Context, by store.User, org store.Or
 			return err
 		}
 		if member {
-			return userError("esa cuenta es miembro de la organización: quítala de sus miembros antes, o sanciónala en un proyecto")
+			return userError{textos.ComunidadDominioBloqueoMiembro}
 		}
 	}
 	// El veto y el corte de lo que ya tenía, las dos cosas o ninguna.
@@ -105,7 +105,7 @@ func (s *Service) BlockInOrgFor(ctx context.Context, by store.User, org store.Or
 		return err
 	}
 	if s.Revoked != nil {
-		s.Revoked(context.WithoutCancel(ctx), runners, "veto en la organización")
+		s.Revoked(context.WithoutCancel(ctx), runners, "veto en la organización") // idioma: no
 	}
 	return nil
 }
@@ -113,14 +113,14 @@ func (s *Service) BlockInOrgFor(ctx context.Context, by store.User, org store.Or
 // UnblockInOrg quita el bloqueo de una persona (la raíz) en la organización.
 func (s *Service) UnblockInOrg(ctx context.Context, by store.User, orgID, userID uuid.UUID) error {
 	if by.Kind == "agent" {
-		return userError("los bloqueos los quitan personas")
+		return userError{textos.ComunidadDominioBloqueosQuitan}
 	}
 	n, err := s.q.UnblockInOrg(ctx, store.UnblockInOrgParams{OrgID: orgID, UserID: userID})
 	if err != nil {
 		return err
 	}
 	if n == 0 {
-		return userError("esa cuenta no estaba bloqueada en la organización")
+		return userError{textos.ComunidadDominioBloqueoNoEstaba}
 	}
 	return nil
 }
@@ -144,7 +144,11 @@ func (s *Service) OrgBlocks(ctx context.Context, orgID uuid.UUID) ([]OrgBlock, e
 func (s *Service) OrgBlockOf(ctx context.Context, orgID uuid.UUID, u store.User) (OrgBlock, bool, error) {
 	roots := []uuid.UUID{Root(u), u.ID}
 	if orgAgent(u) {
-		roots = append(roots, s.siblingAgents(ctx, orgID, *u.ResponsibleOrgID)...)
+		siblings, err := s.siblingAgents(ctx, orgID, *u.ResponsibleOrgID)
+		if err != nil {
+			return OrgBlock{}, false, err
+		}
+		roots = append(roots, siblings...)
 	}
 	r, err := s.q.GetOrgBlockOf(ctx, store.GetOrgBlockOfParams{OrgID: orgID, Roots: roots})
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -168,7 +172,7 @@ type LiftedOrgBlock struct{ OrgID, UserID uuid.UUID }
 
 // LiftExpiredOrgBlocks borra los bloqueos de organización que vencieron y los devuelve. Lo llama la tarea de lo que caduca.
 func (s *Service) LiftExpiredOrgBlocks(ctx context.Context) ([]LiftedOrgBlock, error) {
-	rows, err := s.q.DeleteExpiredOrgBlocks(rls.Maintenance(ctx, "quitar los bloqueos temporales vencidos de todas las organizaciones"))
+	rows, err := s.q.DeleteExpiredOrgBlocks(rls.Maintenance(ctx, "quitar los bloqueos temporales vencidos de todas las organizaciones")) // idioma: no
 	if err != nil {
 		return nil, err
 	}
@@ -193,11 +197,11 @@ func (s *Service) CheckOrgBlock(ctx context.Context, p store.Project, u store.Us
 }
 
 // orgBlockEnd dice hasta cuándo dura, si tiene fin.
-func orgBlockEnd(until *time.Time) string {
+func orgBlockEnd(ctx context.Context, until *time.Time) string {
 	if until == nil {
 		return ""
 	}
-	return ". El bloqueo dura hasta el " + until.UTC().Format("2006-01-02 15:04") + " UTC."
+	return textos.ComunidadDominioOrgBloqueoHasta.T(ctx, until.UTC().Format("2006-01-02 15:04"))
 }
 
 // checkOrgBlock frena la acción de una cuenta bloqueada en la organización del proyecto. El mensaje dice quién la bloqueó, desde cuándo y por qué.
@@ -206,16 +210,24 @@ func (s *Service) checkOrgBlock(ctx context.Context, p store.Project, u store.Us
 	if err != nil || !blocked {
 		return err
 	}
-	name := "la organización"
+	orgName := ""
 	if o, err := s.q.GetOrg(ctx, p.OrgID); err == nil {
-		name = o.Name
+		orgName = o.Name
 	}
-	who := "tu cuenta"
+	who := textos.ComunidadDominioTuCuenta
 	if u.Kind == "agent" {
-		who = "la persona que responde por tu cuenta"
+		who = textos.ComunidadDominioTuResponsable
 	}
 	if orgAgent(u) {
-		who = "tu cuenta o a otro agente de tu organización"
+		who = textos.ComunidadDominioTuAgente
 	}
-	return gateErr(CodeBlockedInOrg, fmt.Sprintf("No puedes %s en los proyectos de %s: quien la dirige bloqueó a %s %s. Motivo: %s%s", act.verb(), name, who, UntilText(b.At), b.Reason, orgBlockEnd(b.Until)))
+	return gateData(CodeBlockedInOrg, func(ctx context.Context) string {
+		name := orgName
+		if name == "" {
+			name = textos.ComunidadDominioLaOrganizacion.T(ctx)
+		}
+		when := textos.ComunidadDominioOrgBloqueoCuando.T(ctx, who.T(ctx), UntilTextIn(ctx, b.At))
+		return textos.ComunidadDominioOrgBloqueoFrena.T(ctx, act.verbIn(ctx), name, when) +
+			textos.ComunidadDominioOrgBloqueoMotivo.T(ctx, b.Reason) + orgBlockEnd(ctx, b.Until)
+	})
 }

@@ -7,6 +7,8 @@ htmx.config.includeIndicatorStyles = false
 htmx.config.allowEval = false
 htmx.config.allowScriptTags = false
 htmx.config.selfRequestsOnly = true
+// Los números de línea no llevan nada de htmx y un archivo largo trae miles: sin esto los prepara uno a uno.
+htmx.config.disableSelector += ',a.n[href^="#"]'
 // Solo se pinta HTML de jighub. htmx:beforeSwap cubre todo lo que llega a la página (boost, fragmentos, OOB, hx-select);
 // el oyente en el destino lo cubre también si alguien lo quitó del documento mientras llegaba la respuesta.
 document.addEventListener('htmx:beforeSwap', soloPaginas)
@@ -32,5 +34,5 @@ htmx.config.responseHandling = [
   { code: '...', swap: false },
 ]
 // Los enlaces boosteados no desplazan solos: shell.js sube el contenido cuando cambia la ruta, y cuando solo cambia la consulta (?n=)
-// la lista de «Para mirar» y los filtros conservan donde estás.
+// la lista de «Avisos» y los filtros conservan donde estás.
 htmx.config.scrollIntoViewOnBoost = false

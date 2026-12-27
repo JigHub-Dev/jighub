@@ -4,61 +4,68 @@
 package filtro
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
-	"regexp"
-	"strconv"
 	"strings"
 
+	"jighub/internal/idioma"
 	"jighub/internal/jigd"
 	"jighub/internal/quota"
+	"jighub/internal/textos"
 )
 
 // listed es cuántos archivos se nombran en un mensaje.
 const listed = 3
 
-type file struct {
-	Path string `json:"path"`
-	Why  string `json:"why"`
-	Fix  string `json:"fix"`
+// File es un archivo que jig no deja entrar: por qué y cómo se arregla. Bytes y MaxBytes solo van si es por grande.
+type File struct {
+	Path     string `json:"path"`
+	Why      string `json:"why"`
+	Fix      string `json:"fix"`
+	Bytes    int64  `json:"bytes"`
+	MaxBytes int64  `json:"max_bytes"`
 }
 
-var tooBig = regexp.MustCompile(`^ocupa (\d+) bytes y el tope es (\d+) `)
-
-// plain escribe los tamaños como los lee una persona.
-func plain(why string) string {
-	m := tooBig.FindStringSubmatch(why)
-	if m == nil {
-		return why
+// Reason es el porqué, con los tamaños como los lee una persona. Lo demás es la frase de jig, tal cual.
+func (f File) Reason(ctx context.Context) string {
+	size, limit, big := f.Bytes, f.MaxBytes, f.MaxBytes > 0
+	if !big {
+		size, limit, big = jigd.Sizes313(f.Why)
 	}
-	size, err1 := strconv.ParseInt(m[1], 10, 64)
-	max, err2 := strconv.ParseInt(m[2], 10, 64)
-	if err1 != nil || err2 != nil {
-		return why
+	if !big {
+		return f.Why
 	}
-	return "ocupa " + quota.Size(size) + " y el máximo por archivo es " + quota.Size(max)
+	return textos.IssuesEArchivoPesa.T(ctx, sized(ctx, size), sized(ctx, limit))
 }
 
-// Why es el porqué de un archivo rechazado, con los tamaños como los lee una persona.
-func Why(why string) string { return plain(why) }
+// sized es un tamaño con la coma o el punto decimal del idioma de ctx.
+func sized(ctx context.Context, n int64) string {
+	if idioma.Actual(ctx) == idioma.ES {
+		return quota.Size(n)
+	}
+	return strings.Replace(quota.Size(n), ",", ".", 1)
+}
 
 // Refusal es el texto para la persona de un rechazo del filtro, del tope por cambio o de la falta de espacio. Falso: el error
 // es de otra cosa.
-func Refusal(err error) (string, bool) {
+func Refusal(err error) (string, bool) { return RefusalIn(textos.IssuesEEspanol(), err) }
+
+// RefusalIn es Refusal en el idioma de ctx. Lo que escribe jig sale como lo manda.
+func RefusalIn(ctx context.Context, err error) (string, bool) {
 	var je *jigd.Error
 	if !errors.As(err, &je) {
 		return "", false
 	}
 	if jigd.TooManyProjects(err) {
-		return jigd.TooManyProjectsMessage, true
+		return textos.IssuesEProyectosTope.T(ctx), true
 	}
 	if je.Code == "QuotaExceeded" {
-		return "No entró: no queda espacio para este cambio. Para hacer sitio borra adjuntos o la copia de tus propuestas cerradas o unidas (Ajustes → Espacio). Si borras un proyecto, la copia que se guarda de él sigue contando hasta que caduca; quitar archivos del código no libera, y nada se borra solo.", true
+		return textos.IssuesESinEspacio.T(ctx), true
 	}
 	var d struct {
 		Reason   string `json:"reason"`
-		Files    []file `json:"files"`
+		Files    []File `json:"files"`
 		NewBytes int64  `json:"new_bytes"`
 		MaxBytes int64  `json:"max_bytes"`
 	}
@@ -67,33 +74,35 @@ func Refusal(err error) (string, bool) {
 	}
 	switch d.Reason {
 	case "scan":
-		return scanRefusal(Findings(err)), true
+		return scanRefusal(ctx, Findings(err)), true
 	case "not_source":
 		var parts []string
 		for _, f := range d.Files[:min(len(d.Files), listed)] {
-			parts = append(parts, fmt.Sprintf("%s %s. Arreglo: %s.", f.Path, plain(f.Why), strings.TrimSuffix(f.Fix, ".")))
+			parts = append(parts, textos.IssuesEArreglo.T(ctx, f.Path, f.Reason(ctx), strings.TrimSuffix(f.Fix, ".")))
 		}
 		if more := len(d.Files) - len(parts); more > 0 {
-			parts = append(parts, fmt.Sprintf("Y %d más.", more))
+			parts = append(parts, textos.IssuesEYArchivosMas.T(ctx, more))
 		}
 		if len(parts) == 0 {
-			return "No entró: solo se versiona código fuente. " + je.Message, true
+			return textos.IssuesESoloCodigo.T(ctx, je.Message), true
 		}
-		return "No entró: solo se versiona código fuente. " + strings.Join(parts, " "), true
+		return textos.IssuesESoloCodigo.T(ctx, strings.Join(parts, " ")), true
 	case "secret_held":
 		return je.Message, true
 	case "ignored_path":
-		return "No entró: trae archivos que .gitignore o .jigignore ignoran; quítalos del envío o cambia esa regla. " + je.Message, true
+		return textos.IssuesEIgnorados.T(ctx, je.Message), true
 	case "land_too_large":
-		return fmt.Sprintf("No entró: el cambio trae %s de contenido nuevo y el máximo por cambio es %s. Divídelo o saca lo que no sea código.",
-			quota.Size(d.NewBytes), quota.Size(d.MaxBytes)), true
+		return textos.IssuesECambioGrande.T(ctx, sized(ctx, d.NewBytes), sized(ctx, d.MaxBytes)), true
 	}
 	return "", false
 }
 
 // Warnings son los avisos con que entró un cambio. La respuesta de `land` trae objetos (`code`, `message`); su ficha
 // (`server_saw.warnings`) solo los textos «código: ruta».
-func Warnings(raw json.RawMessage) []string {
+func Warnings(raw json.RawMessage) []string { return WarningsIn(textos.IssuesEEspanol(), raw) }
+
+// WarningsIn es Warnings en el idioma de ctx.
+func WarningsIn(ctx context.Context, raw json.RawMessage) []string {
 	var list []json.RawMessage
 	if len(raw) == 0 || json.Unmarshal(raw, &list) != nil {
 		return nil
@@ -114,9 +123,9 @@ func Warnings(raw json.RawMessage) []string {
 			code, path, ok := strings.Cut(brief, ": ")
 			switch {
 			case ok && code == "doubtful_file":
-				w.Code, w.Message = code, path+" parece contenido generado"
+				w.Code, w.Message = code, textos.IssuesEPareceGenerado.T(ctx, path)
 			case ok && code == "allowed_path":
-				w.Code, w.Message = code, path+" no es código fuente"
+				w.Code, w.Message = code, textos.IssuesENoEsCodigo.T(ctx, path)
 			case ok && (code == "public_secret" || code == "scan_warn"):
 				w.Code, w.Path = code, path
 				if field, text := strings.CutPrefix(path, "campo:"); text {
@@ -126,19 +135,19 @@ func Warnings(raw json.RawMessage) []string {
 		} else if json.Unmarshal(item, &w) != nil {
 			continue
 		}
-		if text, ok := scanWarning(w.Code, w.Path, w.Field, w.Type, w.Line); ok {
+		if text, ok := scanWarning(ctx, w.Code, w.Path, w.Field, w.Type, w.Line); ok {
 			out = append(out, text+".")
 			continue
 		}
-		text := plain(w.Message)
+		text := w.Message
 		if text == "" {
 			continue
 		}
 		switch w.Code {
 		case "allowed_path":
-			text += ". Entró por la excepción de [land] allow"
+			text = textos.IssuesEPorExcepcion.T(ctx, text)
 		case "doubtful_file":
-			text += ". Si no debe versionarse, añádelo a .jigignore y bórralo"
+			text = textos.IssuesENoVersionar.T(ctx, text)
 		default:
 			if w.Next != "" {
 				text += ". " + w.Next

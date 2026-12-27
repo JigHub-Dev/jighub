@@ -12,11 +12,14 @@ import (
 
 	"jighub/internal/authz"
 	"jighub/internal/card"
+	"jighub/internal/community"
+	"jighub/internal/fecha"
+	"jighub/internal/idioma"
 	"jighub/internal/store"
 	"jighub/internal/tapado"
+	"jighub/internal/textos"
 	"jighub/internal/web/ui"
 	"jighub/internal/web/vistas/vbase"
-	"jighub/internal/web/vistas/vcodigo"
 )
 
 // Tarjetas sociales (PNG 1200x630) e insignia de verde (SVG) de lo público. Solo existen para proyectos públicos y para perfiles que
@@ -48,62 +51,77 @@ func (s *Server) shortHost(path string) string {
 	return h + path
 }
 
-// when dice «hace 3 h», «ayer» o «el 3 ene» según cómo devuelva ui.Rel el momento.
-func when(t time.Time) string {
-	r := ui.Rel(t)
-	if strings.HasPrefix(r, "hace") || r == "ayer" || r == "ahora" {
-		return r
+// countStat es un dato con su nombre en el idioma de ctx; en cero queda vacío y no se dibuja.
+func countStat(ctx context.Context, n int, label idioma.Plural) card.Stat {
+	if n <= 0 {
+		return card.Stat{}
 	}
-	return "el " + r
+	return card.Stat{Value: idioma.Numero(ctx, n), Label: label.T(ctx, n)}
 }
 
-// projectCardData arma lo que se dibuja de un proyecto: nombre, descripción, temas y el estado del tronco (verde, agentes, lands).
+// shortDay es «Dec 26» o «26 dic», y «Dec 2025» si es de otro año. Va la fecha y no «hace 3 h»: la imagen se guarda fuera y
+// lo relativo envejece.
+func shortDay(ctx context.Context, t time.Time) string {
+	if t.IsZero() {
+		return ""
+	}
+	t = t.Local()
+	es := idioma.Actual(ctx) == idioma.ES
+	switch {
+	case t.Year() == ui.Ahora().Year() && es:
+		d := fecha.Dia(t)
+		return d[:strings.LastIndexByte(d, ' ')]
+	case t.Year() == ui.Ahora().Year():
+		return t.Format("Jan 2")
+	case es:
+		_, month, _ := strings.Cut(fecha.Dia(t), " ")
+		return month
+	}
+	return t.Format("Jan 2006")
+}
+
+// trunkStats son los datos grandes de uno o varios troncos: agentes de hoy (primero si hay más de uno), cambios y último cambio.
+func trunkStats(ctx context.Context, agents, changes int, last time.Time) []card.Stat {
+	a, c := countStat(ctx, agents, textos.TarjetaAgentes), countStat(ctx, changes, textos.TarjetaCambios)
+	out := []card.Stat{c, a}
+	if agents > 1 {
+		out = []card.Stat{a, c}
+	}
+	if day := shortDay(ctx, last); day != "" {
+		out = append(out, card.Stat{Value: day, Label: textos.TarjetaUltimoCambio.T(ctx)})
+	}
+	return out
+}
+
+func drawn(stats ...card.Stat) []card.Stat {
+	return slices.DeleteFunc(stats, func(st card.Stat) bool { return st.Value == "" })
+}
+
+// projectCardData arma lo que se dibuja de un proyecto: nombre, datos del tronco, estrellas y, si hay pruebas, su estado.
 func (s *Server) projectCardData(ctx context.Context, ref vbase.ProjectRef) (card.Data, error) {
-	cs, err := s.com.CardsOf(ctx, []uuid.UUID{ref.Project.ID})
+	p := ref.Project
+	cs, err := s.com.CardsOf(ctx, []uuid.UUID{p.ID})
 	if err != nil {
 		return card.Data{}, err
 	}
-	p := ref.Project
-	d := card.Data{
-		Kicker: "Proyecto público", Prefix: ref.Org.Slug + "/", Title: p.Slug, Description: strings.TrimSpace(p.Description),
-		Topics: p.Topics, Kind: card.KindNeutro, Headline: "Sin pruebas todavía", Footer: s.shortHost(ref.Base()),
+	changes, last, err := s.com.TrunkFigures(ctx, []uuid.UUID{p.ID})
+	if err != nil {
+		return card.Data{}, err
 	}
-	if d.Description == "" {
-		d.Description = "Proyecto de jig alojado en jighub, con su tronco, su historia y la autoría de cada línea."
+	var c community.Card
+	if len(cs) > 0 {
+		c = cs[0]
 	}
-	if len(cs) == 0 {
-		return d, nil
-	}
-	c := cs[0]
+	d := card.Data{Kicker: textos.TarjetaProyecto.T(ctx), Prefix: ref.Org.Slug + "/", Title: p.Slug, Footer: s.shortHost(ref.Base()),
+		Stats: drawn(append(trunkStats(ctx, c.Agents24h, changes, last), countStat(ctx, c.Stars, textos.TarjetaEstrellas))...)}
 	switch {
-	case c.LastRunOK != nil && *c.LastRunOK && c.LastOKAt != nil:
-		d.Kind, d.Headline = card.KindOK, "Tronco en verde "+when(*c.LastOKAt)
-	case c.LastRunOK != nil && !*c.LastRunOK:
-		d.Kind, d.Headline = card.KindRed, "Tronco en rojo"
-		if c.LastOKAt != nil {
-			d.Facts = append(d.Facts, "último verde "+when(*c.LastOKAt))
+	case c.LastRunOK == nil:
+	case !*c.LastRunOK:
+		d.Kind, d.Headline = card.KindRed, textos.TarjetaRojo.T(ctx)
+	case c.LastOKAt != nil && !c.SinCubrir: // lo último que entró está probado
+		if st, err := s.loadStatus(ctx, p); err != nil || !st.PendienteSinRunner() {
+			d.Kind, d.Headline = card.KindOK, textos.TarjetaVerde.T(ctx)
 		}
-	}
-	if d.Kind == card.KindOK {
-		if st, err := s.loadStatus(ctx, p); err == nil && st.PendienteSinRunner() {
-			d.Kind, d.Headline = card.KindNeutro, "Sin probar, sin runner"
-			if st.SinConexion {
-				d.Headline = "Sin probar"
-			}
-		}
-	}
-	if d.Kind == card.KindOK && c.SinCubrir {
-		d.Kind, d.Headline = card.KindNeutro, "Lo último, sin probar"
-		d.Facts = append(d.Facts, "último verde "+when(*c.LastOKAt))
-	}
-	if c.Agents24h > 0 {
-		d.Facts = append(d.Facts, vbase.NumPlural(c.Agents24h, "agente trabajando", "agentes trabajando"))
-	}
-	if kept := max(c.Lands-c.Reverts, 0); kept > 0 {
-		d.Facts = append(d.Facts, vbase.NumPlural(kept, "land sigue", "lands siguen"))
-	}
-	if c.Stars > 0 {
-		d.Facts = append(d.Facts, vbase.NumPlural(c.Stars, "estrella", "estrellas"))
 	}
 	return d, nil
 }
@@ -146,7 +164,7 @@ func etagMatch(header, etag string) bool {
 
 func (s *Server) projectCard(w http.ResponseWriter, r *http.Request) {
 	ref, ok := s.publicProject(w, r)
-	if !ok || s.ownCard(w, r, ref) {
+	if !ok || s.ownCard(w, r, ref) || s.readmeCard(w, r, ref) {
 		return
 	}
 	d, err := s.projectCardData(r.Context(), ref)
@@ -171,25 +189,19 @@ func (s *Server) profileCardData(ctx context.Context, who store.User) (card.Data
 	if err != nil {
 		return card.Data{}, err
 	}
-	d := card.Data{Kicker: "Persona", Title: who.DisplayName, Description: strings.TrimSpace(who.Bio), Kind: card.KindNeutro, Footer: s.shortHost("/u/" + who.Handle)}
+	d := card.Data{Kicker: textos.TarjetaPersona.T(ctx), Title: who.DisplayName, Footer: s.shortHost("/u/" + who.Handle),
+		Stats: drawn(countStat(ctx, st.Kept, textos.TarjetaCambios), countStat(ctx, st.Projects, textos.TarjetaProyectos))}
 	if who.Kind == "agent" {
-		d.Kicker = "Agente"
+		d.Kicker = textos.TarjetaAgente.T(ctx)
 	}
-	if d.Description == "" {
-		d.Description = "@" + who.Handle + " en jighub: lands que siguen en el tronco y proyectos donde trabaja."
-	}
-	d.Headline = vbase.NumPlural(st.Kept, "land sigue en el tronco", "lands siguen en el tronco")
 	if pct, ok := st.GreenPct(); ok {
-		d.Facts = append(d.Facts, strconv.Itoa(pct)+" % en verde")
+		d.Kind, d.Headline = card.KindNeutro, textos.TarjetaPctVerde.T(ctx, pct)
 		if pct >= 80 {
 			d.Kind = card.KindOK
 		}
-	}
-	if st.Reverted > 0 {
-		d.Facts = append(d.Facts, vbase.NumPlural(st.Reverted, "revertido", "revertidos"))
-	}
-	if st.Projects > 0 {
-		d.Facts = append(d.Facts, vbase.NumPlural(st.Projects, "proyecto", "proyectos"))
+		if st.Reverted > 0 {
+			d.Headline += "  ·  " + textos.TarjetaRevertidos.T(ctx, st.Reverted)
+		}
 	}
 	return d, nil
 }
@@ -222,14 +234,14 @@ func (s *Server) orgCardData(ctx context.Context, org store.Organization, pub []
 	if err != nil {
 		return card.Data{}, err
 	}
-	d := card.Data{Kicker: "Organización", Title: org.Name, Description: strings.TrimSpace(org.Description), Kind: card.KindNeutro,
-		Headline: "Sin pruebas todavía", Footer: s.shortHost("/" + org.Slug)}
-	if d.Description == "" {
-		d.Description = "Proyectos públicos de " + org.Name + " en jighub, con su tronco, su historia y la autoría de cada línea."
+	changes, last, err := s.com.TrunkFigures(ctx, ids)
+	if err != nil {
+		return card.Data{}, err
 	}
-	var green, red, kept, stars int
+	var tested, green, red, stars int
 	for _, c := range cards {
 		if c.LastRunOK != nil {
+			tested++
 			switch {
 			case !*c.LastRunOK:
 				red++
@@ -237,29 +249,18 @@ func (s *Server) orgCardData(ctx context.Context, org store.Organization, pub []
 				green++
 			}
 		}
-		kept += max(c.Lands-c.Reverts, 0)
 		stars += c.Stars
 	}
-	total := vbase.NumPlural(len(pub), "tronco", "troncos")
+	d := card.Data{Kicker: textos.TarjetaOrganizacion.T(ctx), Title: org.Name, Footer: s.shortHost("/" + org.Slug),
+		Stats: drawn(append(trunkStats(ctx, agents, changes, last),
+			countStat(ctx, len(pub), textos.TarjetaProyectos), countStat(ctx, stars, textos.TarjetaEstrellas))...)}
 	switch {
-	case len(pub) == 0:
-		d.Headline = "Todavía sin proyectos públicos"
+	case red > 0 && len(pub) > 1:
+		d.Kind, d.Headline = card.KindRed, textos.TarjetaRojos.T(ctx, red, len(pub))
 	case red > 0:
-		d.Kind, d.Headline = card.KindRed, strconv.Itoa(red)+" de "+total+" en rojo"
-	case green > 0:
-		d.Kind, d.Headline = card.KindOK, strconv.Itoa(green)+" de "+total+" en verde"
-	}
-	if len(pub) > 0 {
-		d.Facts = append(d.Facts, vbase.NumPlural(len(pub), "proyecto público", "proyectos públicos"))
-	}
-	if agents > 0 {
-		d.Facts = append(d.Facts, vbase.NumPlural(agents, "agente trabajando", "agentes trabajando"))
-	}
-	if kept > 0 {
-		d.Facts = append(d.Facts, vbase.NumPlural(kept, "land sigue", "lands siguen"))
-	}
-	if stars > 0 {
-		d.Facts = append(d.Facts, vbase.NumPlural(stars, "estrella", "estrellas"))
+		d.Kind, d.Headline = card.KindRed, textos.TarjetaRojo.T(ctx)
+	case tested > 0 && green == tested:
+		d.Kind, d.Headline = card.KindOK, textos.TarjetaVerde.T(ctx)
 	}
 	return d, nil
 }
@@ -289,9 +290,10 @@ func (s *Server) orgCard(w http.ResponseWriter, r *http.Request) {
 // siteCard es la tarjeta de todo lo que no es un proyecto, una cuenta ni una organización: la portada y Explorar. La marca ya
 // dice «jighub», así que el título es el titular de la portada, una frase por renglón.
 func (s *Server) siteCard(w http.ResponseWriter, r *http.Request) {
-	first, second, _ := strings.Cut(vcodigo.PortadaTitular, ". ")
-	s.sendCard(w, r, card.Data{
-		Title: first + ".", Title2: second, Description: vcodigo.PortadaOrden,
-		Footer: s.shortHost(""),
-	})
+	s.sendCard(w, r, s.siteCardData(r.Context()))
+}
+
+func (s *Server) siteCardData(ctx context.Context) card.Data {
+	first, second, _ := strings.Cut(textos.PortadaTitular.T(ctx), ". ")
+	return card.Data{Title: first + ".", Title2: second, Description: textos.PortadaOrden.T(ctx), Footer: s.shortHost("")}
 }

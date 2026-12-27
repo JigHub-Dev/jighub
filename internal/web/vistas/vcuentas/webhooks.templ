@@ -1,8 +1,10 @@
 package vcuentas
 
 import (
+	"context"
 	"fmt"
 	"strings"
+	"jighub/internal/textos"
 	"jighub/internal/web/ui"
 	"jighub/internal/webhooks"
 	"jighub/internal/web/vistas/vbase"
@@ -10,12 +12,12 @@ import (
 
 templ hookHeader(vm WebhooksVM) {
 	if vm.Org {
-		@vbase.OrgHeader(vm.OV, "Webhooks", "Reciben los eventos de todos los proyectos de la organización. Los de un solo proyecto se manejan en Ajustes → Webhooks de ese proyecto.")
+		@vbase.OrgHeader(vm.OV, "Webhooks", textos.CuentasTokensHooksOrgQue.T(ctx))
 	} else {
 		<header class="pagina-cab">
 			<div>
-				<h1>Ajustes de { vm.PS.Ref.Project.Name }</h1>
-				<p>Tu rol aquí: { vm.PS.MyRole.Label() }.</p>
+				<h1>{ textos.CuentasTokensAjustesDe.T(ctx, vm.PS.Ref.Project.Name) }</h1>
+				<p>{ textos.CuentasTokensTuRol.T(ctx, roleName(ctx, vm.PS.MyRole)) }</p>
 			</div>
 		</header>
 		@vbase.ProjSettingsTabs(vm.PS)
@@ -39,11 +41,11 @@ func hookFormatLabel(f string) string {
 templ hookStatus(h webhooks.Hook) {
 	switch {
 		case h.Paused():
-			@ui.PillIcon("aviso", "ban", "Pausado")
+			@ui.PillIcon("aviso", "ban", textos.CuentasTokensPausado.T(ctx))
 		case !h.Active:
-			@ui.Pill("neutro", "Apagado")
+			@ui.Pill("neutro", textos.CuentasTokensEstApagado.T(ctx))
 		default:
-			@ui.PillIcon("ok", "check", "Activo")
+			@ui.PillIcon("ok", "check", textos.CuentasTokensActivo.T(ctx))
 	}
 }
 
@@ -54,12 +56,11 @@ templ HookListPage(vm WebhooksVM) {
 			<section class="seccion" aria-labelledby="hk-lista-t">
 				<h2 id="hk-lista-t">Webhooks</h2>
 				<p class="mut">
-					Cada evento llega firmado con HMAC-SHA256 y marca de tiempo; si tu servidor no responde, jighub reintenta con esperas crecientes y, tras
-					{ fmt.Sprint(webhooks.MaxFailures) } entregas fallidas seguidas, pausa el webhook. Cómo verificar la firma:
-					<a href="/api/#webhooks">referencia de la API</a>.
+					{ textos.CuentasTokensCadaEvento.T(ctx, webhooks.MaxFailures) }
+					<a href="/api/#webhooks">{ textos.CuentasTokensRefAPI.T(ctx) }</a>.
 				</p>
 				if len(vm.Hooks) == 0 {
-					@ui.EmptyState("Todavía no hay webhooks", "Crea uno abajo y pulsa «Enviar prueba» para ver llegar el primer evento.", nil)
+					@ui.EmptyState(textos.CuentasTokensSinHooks.T(ctx), textos.CuentasTokensCreaUno.T(ctx), nil)
 				} else {
 					<ul class="filas" role="list">
 						for _, h := range vm.Hooks {
@@ -67,7 +68,7 @@ templ HookListPage(vm WebhooksVM) {
 								<div class="fila-id">
 									<div>
 										<b><a href={ templ.SafeURL(h.Href) }>{ h.Name }</a></b>
-										<small class="hook-url">{ hookTarget(h.Hook) }</small>
+										<small class="hook-url">{ hookTarget(ctx, h.Hook) }</small>
 										<small>{ h.EventText }</small>
 									</div>
 								</div>
@@ -76,7 +77,7 @@ templ HookListPage(vm WebhooksVM) {
 									@hookStatus(h.Hook)
 								</div>
 								<div class="fila-acciones">
-									@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Abrir", Href: h.Href, Small: true})
+									@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: textos.ComunAbrir.T(ctx), Href: h.Href, Small: true})
 								</div>
 							</li>
 						}
@@ -84,14 +85,14 @@ templ HookListPage(vm WebhooksVM) {
 				}
 			</section>
 			<section class="seccion" aria-labelledby="hk-nuevo-t">
-				<h2 id="hk-nuevo-t">Nuevo webhook</h2>
+				<h2 id="hk-nuevo-t">{ textos.CuentasTokensNuevoHook.T(ctx) }</h2>
 				if len(vm.Hooks) >= vm.Max {
-					<p class="mut">Ya hay { fmt.Sprint(vm.Max) } webhooks aquí, que es el máximo. Borra uno para crear otro.</p>
+					<p class="mut">{ textos.CuentasTokensYaHayMaximo.T(ctx, vm.Max) }</p>
 				} else {
 					<form class="form form-ancho" method="post" action={ templ.SafeURL(vm.Base) } novalidate>
 						@hookFields(vm, nil)
 						<div class="form-acciones">
-							@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Crear webhook", Type: "submit"})
+							@ui.Button(ui.ButtonProps{Variant: "primario", Label: textos.CuentasTokensCrearHook.T(ctx), Type: "submit"})
 						</div>
 					</form>
 				}
@@ -103,96 +104,92 @@ templ HookListPage(vm WebhooksVM) {
 // hookDailyForm enciende el parte diario al chat de un webhook de proyecto.
 templ hookDailyForm(vm WebhooksVM) {
 	<section class="seccion" aria-labelledby="hk-parte-t">
-		<h2 id="hk-parte-t">Parte diario</h2>
+		<h2 id="hk-parte-t">{ textos.CuentasTokensParteDiario.T(ctx) }</h2>
 		<p class="mut">
-			Un mensaje al día con cuántos cambios entraron, cuántos se revirtieron, el tronco en rojo, los atascos y cuántas cosas esperan a
-			una persona, con sus enlaces. Sin títulos, motivos, gasto ni texto escrito por nadie, y solo si pasó algo. Se arma con los
-			permisos de quien lo guarda y se apaga solo si esa persona deja de poder cambiar este webhook o de ser miembro del proyecto, o
-			si su cuenta se suspende o se borra. También se apaga si un agente manda el webhook a otro destino o lo vuelve a encender
-			estando apagado o en pausa.
+			{ textos.CuentasTokensParteQue.T(ctx) }
 		</p>
 		<form class="form form-ancho" method="post" action={ templ.SafeURL(vm.Base + "/" + vm.Hook.ID.String() + "/parte") }>
 			<label class="opcion">
 				<input type="checkbox" name="parte" value="si" checked?={ vm.Hook.Daily != nil }/>
-				<span>Enviar el parte diario</span>
+				<span>{ textos.CuentasTokensEnviarParte.T(ctx) }</span>
 			</label>
 			<div class="campo">
-				<label for="hk-hora">A esta hora</label>
+				<label for="hk-hora">{ textos.CuentasTokensAEstaHora.T(ctx) }</label>
 				<select class="entrada" id="hk-hora" name="hora">
 					for i := range 24 {
 						<option value={ fmt.Sprint(i) } selected?={ i == vm.DailyHour }>{ fmt.Sprintf("%02d:00", i) }</option>
 					}
 				</select>
 			</div>
-			@ui.TextInput(ui.FieldProps{ID: "hk-zona", Name: "zona", Label: "Zona horaria", Value: vm.DailyZone, Hint: "Como «America/Bogota», «Europe/Madrid» o «UTC»."})
+			@ui.TextInput(ui.FieldProps{ID: "hk-zona", Name: "zona", Label: textos.CuentasTokensZonaHoraria.T(ctx), Value: vm.DailyZone, Hint: textos.CuentasTokensZonaPista.T(ctx)})
 			<div class="form-acciones">
-				@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Guardar el parte diario", Type: "submit"})
+				@ui.Button(ui.ButtonProps{Variant: "secundario", Label: textos.CuentasTokensGuardarParte.T(ctx), Type: "submit"})
 			</div>
 		</form>
 	</section>
 }
 
 // hookURLKept explica el campo vacío al editar: la dirección es un secreto y no se vuelve a enseñar.
-func hookURLKept(masked string) string {
-	return "Ahora: " + masked + ". La dirección entera no se vuelve a mostrar; déjalo vacío para conservarla."
+func hookURLKept(ctx context.Context, masked string) string {
+	return textos.CuentasTokensAhoraURL.T(ctx, masked)
 }
 
 // hookFields son los campos comunes de crear y editar. h es nil al crear.
 templ hookFields(vm WebhooksVM, h *HookRow) {
 	if h == nil {
-		@ui.TextInput(ui.FieldProps{ID: "hk-nombre", Name: "nombre", Label: "Nombre", Required: true, Hint: "Para reconocerlo en la lista, por ejemplo «CI» o «#guardia»."})
-		@ui.TextInput(ui.FieldProps{ID: "hk-url", Name: "url", Label: "Dirección", Type: "url", Placeholder: "https://…", Hint: vbase.HookURLHint(vm.Private) + " Telegram no lleva dirección: déjala vacía."})
+		@ui.TextInput(ui.FieldProps{ID: "hk-nombre", Name: "nombre", Label: textos.ComunNombre.T(ctx), Required: true, Hint: textos.CuentasTokensNombrePista.T(ctx)})
+		@ui.TextInput(ui.FieldProps{ID: "hk-url", Name: "url", Label: textos.CuentasTokensDireccion.T(ctx), Type: "url", Placeholder: "https://…", Hint: hookURLHint(ctx, vm.Private) + " " + textos.CuentasTokensTelegramURL.T(ctx)})
 	} else {
-		@ui.TextInput(ui.FieldProps{ID: "hk-nombre", Name: "nombre", Label: "Nombre", Value: h.Name, Required: true})
-		@ui.TextInput(ui.FieldProps{ID: "hk-url", Name: "url", Label: "Dirección nueva (opcional)", Type: "url", Placeholder: "https://…", Hint: hookURLKept(hookTarget(h.Hook))})
+		@ui.TextInput(ui.FieldProps{ID: "hk-nombre", Name: "nombre", Label: textos.ComunNombre.T(ctx), Value: h.Name, Required: true})
+		@ui.TextInput(ui.FieldProps{ID: "hk-url", Name: "url", Label: textos.CuentasTokensDireccionNew.T(ctx), Type: "url", Placeholder: "https://…", Hint: hookURLKept(ctx, hookTarget(ctx, h.Hook))})
 	}
 	<fieldset class="opciones">
-		<legend>Formato</legend>
+		<legend>{ textos.CuentasTokensFormato.T(ctx) }</legend>
 		for _, f := range []string{"json", "slack", "discord", "teams", "telegram"} {
 			<label class="opcion">
 				<input type="radio" name="formato" value={ f } checked?={ hookFormatChecked(h, f) }/>
 				<span>
 					{ hookFormatLabel(f) }
-					<small>{ hookFormatHint(f) }</small>
+					<small>{ hookFormatHint(ctx, f) }</small>
 				</span>
 			</label>
 		}
 	</fieldset>
-	@ui.TextInput(ui.FieldProps{ID: "hk-token", Name: "token", Label: "Token del bot (solo Telegram)", Type: "password", Autocomplete: "new-password", Hint: hookTokenHint(h)})
-	@ui.TextInput(ui.FieldProps{ID: "hk-chat", Name: "chat", Label: "Chat (solo Telegram)", Value: hookChatValue(h), Placeholder: "-1001234567890 o @canal", Hint: "El número del chat o el @nombre de un canal. El bot tiene que estar dentro."})
+	@ui.TextInput(ui.FieldProps{ID: "hk-token", Name: "token", Label: textos.CuentasTokensBotToken.T(ctx), Type: "password", Autocomplete: "new-password", Hint: hookTokenHint(ctx, h)})
+	@ui.TextInput(ui.FieldProps{ID: "hk-chat", Name: "chat", Label: textos.CuentasTokensChat.T(ctx), Value: hookChatValue(h), Placeholder: textos.CuentasTokensChatEjemplo.T(ctx), Hint: textos.CuentasTokensChatPista.T(ctx)})
 	<fieldset class="opciones">
-		<legend>Qué recibe</legend>
+		<legend>{ textos.CuentasTokensQueRecibe.T(ctx) }</legend>
 		<label class="opcion">
 			<input type="radio" name="alcance" value="excepciones" checked?={ hookScopeChecked(h, "excepciones") }/>
 			<span>
-				Solo excepciones
-				<small>Tronco en rojo, incidentes, reversiones, reparos de revisión y aprobaciones pendientes. Lo que pide atención.</small>
+				{ textos.CuentasTokensExcepciones.T(ctx) }
+				<small>{ textos.CuentasTokensExcepQue.T(ctx) }</small>
 			</span>
 		</label>
 		<label class="opcion">
 			<input type="radio" name="alcance" value="todos" checked?={ hookScopeChecked(h, "todos") }/>
 			<span>
-				Todos los eventos
-				<small>También cada land, issue y comentario, y los que se añadan después.</small>
+				{ textos.CuentasTokensTodosEventos.T(ctx) }
+				<small>{ textos.CuentasTokensTodosQue.T(ctx) }</small>
 			</span>
 		</label>
 		<label class="opcion">
 			<input type="radio" name="alcance" value="elegir" checked?={ hookScopeChecked(h, "elegir") }/>
 			<span>
-				Elegir
-				<small>Marca abajo los eventos que quieres.</small>
+				{ textos.CuentasTokensElegir.T(ctx) }
+				<small>{ textos.CuentasTokensElegirQue.T(ctx) }</small>
 			</span>
 		</label>
 	</fieldset>
 	<details class="hook-elegir" open?={ hookScopeChecked(h, "elegir") }>
-		<summary>Eventos para «Elegir»</summary>
+		<summary>{ textos.CuentasTokensEventosDe.T(ctx) }</summary>
 		<div class="hook-eventos">
 			for _, t := range vm.Types {
 				if !webhooks.Explicit(t.Name) {
 					<label class="opcion">
 						<input type="checkbox" name="evento" value={ t.Name } checked?={ h != nil && hasEvent(h.Events, t.Name) && hookScopeChecked(h, "elegir") }/>
 						<span>
-							{ t.Label }
+							{ t.Label.T(ctx) }
 							<small class="mono">{ t.Name }</small>
 						</span>
 					</label>
@@ -205,31 +202,31 @@ templ hookFields(vm WebhooksVM, h *HookRow) {
 			<label class="opcion">
 				<input type="checkbox" name="aparte" value={ t.Name } checked?={ h != nil && hasEvent(h.Events, t.Name) }/>
 				<span>
-					También: { t.Label }
-					<small>{ webhooks.ExplicitNote(t.Name) }</small>
+					{ textos.CuentasTokensTambien.T(ctx, t.Label.T(ctx)) }
+					<small>{ webhooks.ExplicitNote(ctx, t.Name) }</small>
 				</span>
 			</label>
 		}
 	}
-	@ui.TextInput(ui.FieldProps{ID: "hk-etiquetas", Name: "etiquetas", Label: "Etiquetas (opcional, separadas por comas)", Value: hookLabelsValue(h), Placeholder: "bug, seguridad", Hint: "Solo llegan los eventos de cambios, issues y propuestas que lleven alguna de estas etiquetas del proyecto, sin distinguir mayúsculas. Vacío recibe todo. Los eventos sin etiqueta, como el tronco en rojo o un incidente, llegan siempre."})
-	@ui.TextInput(ui.FieldProps{ID: "hk-rutas", Name: "rutas", Label: "Rutas (opcional, separadas por comas)", Value: hookPathsValue(h), Placeholder: "src/, docs/**/*.md", Hint: "Los avisos de cambios del tronco (entró, revertido, comprobación, reparo) y los de propuestas solo llegan si tocan alguno de estos archivos, carpetas/ o patrones. Vacío recibe todo. Los demás eventos llegan igual."})
-	@ui.TextInput(ui.FieldProps{ID: "hk-troncos", Name: "troncos", Label: "Troncos (opcional, separados por comas)", Value: hookTrunksValue(h), Placeholder: "principal, v*", Hint: "Lo que pasa en un tronco (entra, verde, rojo, incidente, reversión, versión, marcador, congelación) solo llega si es en alguno de estos. Vacío recibe todo. Issues, propuestas y conversaciones llegan igual."})
+	@ui.TextInput(ui.FieldProps{ID: "hk-etiquetas", Name: "etiquetas", Label: textos.CuentasTokensEtiquetas.T(ctx), Value: hookLabelsValue(h), Placeholder: textos.CuentasTokensEtiqEjemplo.T(ctx), Hint: textos.CuentasTokensEtiqPista.T(ctx)})
+	@ui.TextInput(ui.FieldProps{ID: "hk-rutas", Name: "rutas", Label: textos.CuentasTokensRutas.T(ctx), Value: hookPathsValue(h), Placeholder: "src/, docs/**/*.md", Hint: textos.CuentasTokensRutasPista.T(ctx)})
+	@ui.TextInput(ui.FieldProps{ID: "hk-troncos", Name: "troncos", Label: textos.CuentasTokensTroncos.T(ctx), Value: hookTrunksValue(h), Placeholder: "principal, v*", Hint: textos.CuentasTokensTroncosPista.T(ctx)})
 	@hookTemplateFields(vm, h)
 }
 
 // hookTarget es adónde va un webhook: la dirección tapada o, en Telegram, el chat.
-func hookTarget(h webhooks.Hook) string {
+func hookTarget(ctx context.Context, h webhooks.Hook) string {
 	if h.Format == webhooks.FormatTelegram {
-		return "Telegram, chat " + h.Chat
+		return textos.CuentasTokensTelegramChat.T(ctx, h.Chat)
 	}
 	return h.URL
 }
 
-func hookTokenHint(h *HookRow) string {
+func hookTokenHint(ctx context.Context, h *HookRow) string {
 	if h != nil && h.Format == webhooks.FormatTelegram {
-		return "Guardado y cifrado; no se vuelve a mostrar. Déjalo vacío para conservarlo."
+		return textos.CuentasTokensTokenGuard.T(ctx)
 	}
-	return "El que da @BotFather. Se guarda cifrado y no se vuelve a mostrar."
+	return textos.CuentasTokensBotFather.T(ctx)
 }
 
 func hookChatValue(h *HookRow) string {
@@ -242,21 +239,21 @@ func hookChatValue(h *HookRow) string {
 // hookTemplateFields es la plantilla del cuerpo, con su vista previa (un evento inventado; no envía nada).
 templ hookTemplateFields(vm WebhooksVM, h *HookRow) {
 	<details class="hook-elegir" open?={ h != nil && h.Template != "" }>
-		<summary>Plantilla del cuerpo (opcional, solo con formato JSON)</summary>
-		@ui.TextArea(ui.FieldProps{ID: "hk-plantilla", Name: "plantilla", Label: "Plantilla", Value: hookTemplateValue(h), Rows: 8, Placeholder: hookTemplateExample, Hint: "Vacía: se envía el evento completo. Cada {{campo}} se cambia por el dato del evento, y {{campo|200}} lo recorta. No escribas contraseñas ni claves aquí: la plantilla se ve en los ajustes."})
+		<summary>{ textos.CuentasTokensPlantillaDe.T(ctx) }</summary>
+		@ui.TextArea(ui.FieldProps{ID: "hk-plantilla", Name: "plantilla", Label: textos.CuentasTokensPlantilla.T(ctx), Value: hookTemplateValue(h), Rows: 8, Placeholder: hookTemplateExample, Hint: textos.CuentasTokensPlantPista.T(ctx)})
 		<p class="mut">
-			Campos: <span class="mono">{ strings.Join(webhooks.TemplateFields, ", ") }</span>.
-			<a href="/ayuda/webhooks">Cómo escribirla</a>.
+			{ textos.CuentasTokensCampos.T(ctx) } <span class="mono">{ strings.Join(webhooks.TemplateFields, ", ") }</span>.
+			<a href="/ayuda/webhooks">{ textos.CuentasTokensComoEscribe.T(ctx) }</a>.
 		</p>
 		<div class="campo">
-			<label for="hk-muestra">Evento de muestra</label>
+			<label for="hk-muestra">{ textos.CuentasTokensMuestra.T(ctx) }</label>
 			<select class="entrada" id="hk-muestra" name="muestra">
 				for _, t := range vm.Types {
-					<option value={ t.Name }>{ t.Label }</option>
+					<option value={ t.Name }>{ t.Label.T(ctx) }</option>
 				}
 			</select>
 		</div>
-		<button class="btn btn-fantasma" type="button" hx-post={ vm.Base + "/vista-previa" } hx-include="closest form" hx-params="plantilla,muestra" hx-target="#hk-previa" hx-swap="innerHTML">Vista previa</button>
+		<button class="btn btn-fantasma" type="button" hx-post={ vm.Base + "/vista-previa" } hx-include="closest form" hx-params="plantilla,muestra" hx-target="#hk-previa" hx-swap="innerHTML">{ textos.CuentasTokensVistaPrevia.T(ctx) }</button>
 		<div id="hk-previa" aria-live="polite"></div>
 	</details>
 }
@@ -275,7 +272,7 @@ templ HookPreview(body, problem string) {
 	if problem != "" {
 		@ui.Flash("aviso", problem)
 	} else {
-		<p class="mut">Así saldría, con datos inventados. No se ha enviado nada.</p>
+		<p class="mut">{ textos.CuentasTokensAsiSaldria.T(ctx) }</p>
 		<pre><code>{ body }</code></pre>
 	}
 }
@@ -315,18 +312,18 @@ func hookScopeChecked(h *HookRow, key string) bool {
 	return hookScopeKey(h.Events) == key
 }
 
-func hookFormatHint(f string) string {
+func hookFormatHint(ctx context.Context, f string) string {
 	switch f {
 	case "slack":
-		return "Mensaje para un «Incoming Webhook» de Slack."
+		return textos.CuentasTokensHintSlack.T(ctx)
 	case "discord":
-		return "Mensaje para un webhook de canal de Discord."
+		return textos.CuentasTokensHintDiscord.T(ctx)
 	case "teams":
-		return "Tarjeta para un flujo de Workflows con el disparador «When a Teams webhook request is received»."
+		return textos.CuentasTokensHintTeams.T(ctx)
 	case "telegram":
-		return "Mensaje de un bot en un chat, grupo o canal. Pide el token y el chat de abajo en lugar de la dirección."
+		return textos.CuentasTokensHintTelegram.T(ctx)
 	}
-	return "El evento completo, firmado, para tu propio servidor."
+	return textos.CuentasTokensHintJSON.T(ctx)
 }
 
 templ HookDetailPage(vm WebhooksVM) {
@@ -336,60 +333,60 @@ templ HookDetailPage(vm WebhooksVM) {
 			<section class="seccion" aria-labelledby="hk-t">
 				<h2 id="hk-t">{ vm.Hook.Name }</h2>
 				<p class="mut">
-					<a href={ templ.SafeURL(vm.Base) }>← Todos los webhooks</a>
+					<a href={ templ.SafeURL(vm.Base) }>{ textos.CuentasTokensTodosHooks.T(ctx) }</a>
 				</p>
 				if vm.Secret != "" {
-					@vbase.SecretBox(vm.Secret, "Secreto de firma", "Guárdalo en tu servidor para verificar la cabecera Jighub-Signature. Es la única vez que se muestra; uno anterior, si lo había, sigue firmando las entregas durante 24 horas.")
+					@vbase.SecretBox(vm.Secret, textos.CuentasTokensSecretoFirma.T(ctx), textos.CuentasTokensSecretoGuarda.T(ctx))
 				}
 				if vm.Hook.Paused() {
-					@ui.Flash("aviso", "Pausado: "+vm.Hook.PausedReason+" Arregla el destino y reanúdalo; no se envía nada mientras tanto.")
+					@ui.Flash("aviso", textos.CuentasTokensPausadoPorQue.T(ctx, vm.Hook.PausedReason))
 					<div class="hook-acciones">
 						<form method="post" action={ templ.SafeURL(vm.Base + "/" + vm.Hook.ID.String() + "/activo") }>
 							<input type="hidden" name="activo" value="si"/>
-							@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Reanudar", Type: "submit"})
+							@ui.Button(ui.ButtonProps{Variant: "primario", Label: textos.CuentasTokensReanudar.T(ctx), Type: "submit"})
 						</form>
 					</div>
 				}
 				<div class="fila-datos">
 					@hookStatus(vm.Hook.Hook)
 					@ui.Pill("neutro", hookFormatLabel(vm.Hook.Format))
-					<span class="mono">secreto …{ vm.Hook.SecretHint }</span>
+					<span class="mono">{ textos.CuentasTokensSecretoFin.T(ctx, vm.Hook.SecretHint) }</span>
 					if vm.Hook.Failures > 0 && !vm.Hook.Paused() {
-						<span>{ fmt.Sprint(vm.Hook.Failures) } de { fmt.Sprint(webhooks.MaxFailures) } fallos seguidos</span>
+						<span>{ textos.CuentasTokensFallos.T(ctx, vm.Hook.Failures, webhooks.MaxFailures) }</span>
 					}
 				</div>
 			</section>
 			<section class="seccion" aria-labelledby="hk-acc-t">
-				<h2 id="hk-acc-t">Acciones</h2>
+				<h2 id="hk-acc-t">{ textos.CuentasTokensAcciones.T(ctx) }</h2>
 				<div class="hook-acciones">
 					<form method="post" action={ templ.SafeURL(vm.Base + "/" + vm.Hook.ID.String() + "/prueba") }>
-						@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Enviar prueba", Type: "submit", Icon: "arrow-right"})
+						@ui.Button(ui.ButtonProps{Variant: "secundario", Label: textos.CuentasTokensEnviarPrueba.T(ctx), Type: "submit", Icon: "arrow-right"})
 					</form>
 					<form method="post" action={ templ.SafeURL(vm.Base + "/" + vm.Hook.ID.String() + "/secreto") }>
-						@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Rotar secreto", Type: "submit", Attrs: templ.Attributes{"hx-confirm": "Durante 24 horas las entregas van firmadas con el nuevo y con el anterior. ¿Rotarlo?"}})
+						@ui.Button(ui.ButtonProps{Variant: "secundario", Label: textos.CuentasTokensRotarSecreto.T(ctx), Type: "submit", Attrs: templ.Attributes{"hx-confirm": textos.CuentasTokensRotarConfirma.T(ctx)}})
 					</form>
 					if vm.Hook.Active && !vm.Hook.Paused() {
 						<form method="post" action={ templ.SafeURL(vm.Base + "/" + vm.Hook.ID.String() + "/activo") }>
 							<input type="hidden" name="activo" value="no"/>
-							@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Apagar", Type: "submit"})
+							@ui.Button(ui.ButtonProps{Variant: "secundario", Label: textos.CuentasTokensApagar.T(ctx), Type: "submit"})
 						</form>
 					} else if !vm.Hook.Active {
 						<form method="post" action={ templ.SafeURL(vm.Base + "/" + vm.Hook.ID.String() + "/activo") }>
 							<input type="hidden" name="activo" value="si"/>
-							@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Encender", Type: "submit"})
+							@ui.Button(ui.ButtonProps{Variant: "secundario", Label: textos.CuentasTokensEncenderBoton.T(ctx), Type: "submit"})
 						</form>
 					}
 					<form method="post" action={ templ.SafeURL(vm.Base + "/" + vm.Hook.ID.String() + "/borrar") }>
-						@ui.Button(ui.ButtonProps{Variant: "peligro", Label: "Borrar", Type: "submit", Attrs: templ.Attributes{"hx-confirm": "Se borra el webhook y su historial de entregas. ¿Continuar?"}})
+						@ui.Button(ui.ButtonProps{Variant: "peligro", Label: textos.CuentasTokensBorrar.T(ctx), Type: "submit", Attrs: templ.Attributes{"hx-confirm": textos.CuentasTokensBorrarConfirma.T(ctx)}})
 					</form>
 				</div>
 			</section>
 			<section class="seccion" aria-labelledby="hk-cfg-t">
-				<h2 id="hk-cfg-t">Configuración</h2>
+				<h2 id="hk-cfg-t">{ textos.CuentasTokensConfiguracion.T(ctx) }</h2>
 				<form class="form form-ancho" method="post" action={ templ.SafeURL(vm.Base + "/" + vm.Hook.ID.String()) } novalidate>
 					@hookFields(vm, vm.Hook)
 					<div class="form-acciones">
-						@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Guardar", Type: "submit"})
+						@ui.Button(ui.ButtonProps{Variant: "primario", Label: textos.ComunGuardar.T(ctx), Type: "submit"})
 					</div>
 				</form>
 			</section>
@@ -397,10 +394,10 @@ templ HookDetailPage(vm WebhooksVM) {
 				@hookDailyForm(vm)
 			}
 			<section class="seccion" aria-labelledby="hk-his-t">
-				<h2 id="hk-his-t">Historial de entregas</h2>
-				<p class="mut">{ historyText(vm.HistoryDays) } «Reenviar» manda el mismo evento otra vez, con el mismo identificador, aunque el webhook esté pausado.</p>
+				<h2 id="hk-his-t">{ textos.CuentasTokensHistorial.T(ctx) }</h2>
+				<p class="mut">{ historyText(ctx, vm.HistoryDays) } { textos.CuentasTokensReenviarQue.T(ctx) }</p>
 				if len(vm.Rows) == 0 {
-					@ui.EmptyState("Sin entregas todavía", "Pulsa «Enviar prueba» o espera al primer evento.", nil)
+					@ui.EmptyState(textos.CuentasTokensSinEntregas.T(ctx), textos.CuentasTokensPulsaPrueba.T(ctx), nil)
 				} else {
 					<ul class="filas" role="list">
 						for _, d := range vm.Rows {
@@ -410,7 +407,7 @@ templ HookDetailPage(vm WebhooksVM) {
 										<b>{ d.EventLabel }</b>
 										<small class="mono">{ d.ID.String()[:8] }
 											if d.RedeliveryOf != nil {
-												<span class="mut"> · reenvío</span>
+												<span class="mut"> { textos.CuentasTokensReenvio.T(ctx) }</span>
 											}
 										</small>
 									</div>
@@ -418,11 +415,11 @@ templ HookDetailPage(vm WebhooksVM) {
 								<div class="fila-datos">
 									switch d.State {
 										case "delivered":
-											@ui.PillIcon("ok", "check", "Entregada")
+											@ui.PillIcon("ok", "check", textos.CuentasTokensEntregada.T(ctx))
 										case "failed":
-											@ui.PillIcon("peligro", "x", "Falló")
+											@ui.PillIcon("peligro", "x", textos.CuentasTokensFallo.T(ctx))
 										default:
-											@ui.PillIcon("aviso", "clock", "Reintentando")
+											@ui.PillIcon("aviso", "clock", textos.CuentasTokensReintentando.T(ctx))
 									}
 									if d.StatusCode > 0 {
 										<span class="mono">HTTP { fmt.Sprint(d.StatusCode) }</span>
@@ -431,7 +428,7 @@ templ HookDetailPage(vm WebhooksVM) {
 								</div>
 								<div class="fila-acciones">
 									<form method="post" action={ templ.SafeURL(vm.Base + "/" + vm.Hook.ID.String() + "/entregas/" + d.ID.String() + "/reenviar") }>
-										@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Reenviar", Type: "submit", Small: true})
+										@ui.Button(ui.ButtonProps{Variant: "secundario", Label: textos.CuentasTokensReenviar.T(ctx), Type: "submit", Small: true})
 									</form>
 								</div>
 								if d.Error != "" {
@@ -439,30 +436,30 @@ templ HookDetailPage(vm WebhooksVM) {
 								}
 								<details class="entrega-detalle">
 									if vm.Hook.Template != "" {
-										<summary>Evento e intentos</summary>
-										<p class="mut">Este webhook envía el cuerpo que sale de su plantilla. Aquí se ve el evento del que sale.</p>
+										<summary>{ textos.CuentasTokensEventoIntentos.T(ctx) }</summary>
+										<p class="mut">{ textos.CuentasTokensCuerpoPlantEs.T(ctx) }</p>
 									} else {
-										<summary>Cuerpo enviado e intentos</summary>
+										<summary>{ textos.CuentasTokensCuerpoIntentos.T(ctx) }</summary>
 									}
 									<pre><code>{ d.Pretty }</code></pre>
 									if len(d.Headers.Request) > 0 {
-										<p class="mut">Cabeceras enviadas:</p>
+										<p class="mut">{ textos.CuentasTokensCabEnviadas.T(ctx) }</p>
 										<pre><code>{ headerLines(d.Headers.Request) }</code></pre>
 									}
 									if len(d.Headers.Response) > 0 {
-										<p class="mut">Cabeceras de la respuesta:</p>
+										<p class="mut">{ textos.CuentasTokensCabRespuesta.T(ctx) }</p>
 										<pre><code>{ headerLines(d.Headers.Response) }</code></pre>
 									}
 									if len(d.Log) > 0 {
 										<table class="entrega-intentos">
 											<thead>
-												<tr><th>Intento</th><th>Cuándo</th><th>HTTP</th><th>Tiempo</th><th>Error</th></tr>
+												<tr><th>{ textos.CuentasTokensIntento.T(ctx) }</th><th>{ textos.CuentasTokensCuando.T(ctx) }</th><th>HTTP</th><th>{ textos.CuentasTokensTiempo.T(ctx) }</th><th>{ textos.ComunError.T(ctx) }</th></tr>
 											</thead>
 											<tbody>
 												for _, a := range d.Log {
 													<tr>
 														<td>{ fmt.Sprint(a.N) }</td>
-														<td>{ vbase.FechaHora(a.At) }</td>
+														<td>{ hookWhen(ctx, a.At) }</td>
 														<td>
 															if a.Status > 0 {
 																{ fmt.Sprint(a.Status) }
@@ -478,7 +475,7 @@ templ HookDetailPage(vm WebhooksVM) {
 										</table>
 									}
 									if d.ResponseExcerpt != "" {
-										<p class="mut">Respuesta del destino:</p>
+										<p class="mut">{ textos.CuentasTokensRespuesta.T(ctx) }</p>
 										<pre><code>{ d.ResponseExcerpt }</code></pre>
 									}
 								</details>
@@ -487,7 +484,7 @@ templ HookDetailPage(vm WebhooksVM) {
 					</ul>
 					if vm.Next != "" {
 						<p class="aviso-bloque">
-							@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Más antiguas", Href: vm.Next})
+							@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: textos.CuentasTokensMasAntiguas.T(ctx), Href: vm.Next})
 						</p>
 					}
 				}

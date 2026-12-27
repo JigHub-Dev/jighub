@@ -32,6 +32,7 @@ import (
 	"jighub/internal/rls"
 	"jighub/internal/sso"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // ScimUser es una persona tal como la ve SCIM.
@@ -179,7 +180,7 @@ func scimLoadUser(ctx context.Context, q *store.Queries, org, id uuid.UUID) (sto
 		return store.ScimListUsersRow{}, err
 	}
 	if len(rows) == 0 {
-		return store.ScimListUsersRow{}, notFound("Ese usuario no existe en esta organización.")
+		return store.ScimListUsersRow{}, errFijo(KindNotFound, textos.OrgEScimUsuarioNoExiste)
 	}
 	return rows[0], nil
 }
@@ -188,11 +189,11 @@ func scimLoadUser(ctx context.Context, q *store.Queries, org, id uuid.UUID) (sto
 func normalizeUserName(v string) (string, error) {
 	v = strings.ToLower(strings.TrimSpace(v))
 	if v == "" || len(v) > scimMaxUserName {
-		return "", invalid("userName es obligatorio y admite hasta %d caracteres.", scimMaxUserName)
+		return "", errCon1(KindInvalid, textos.OrgEScimUserNameHasta, scimMaxUserName)
 	}
 	for _, r := range v {
 		if r < 0x20 || r == 0x7f {
-			return "", invalid("userName no admite caracteres de control.")
+			return "", errFijo(KindInvalid, textos.OrgEScimUserNameControl)
 		}
 	}
 	return v, nil
@@ -205,7 +206,7 @@ func normalizeEmail(v string) (string, error) {
 	}
 	at := strings.IndexByte(v, '@')
 	if len(v) > scimMaxUserName || at < 1 || at == len(v)-1 || strings.ContainsAny(v, " \t\r\n<>,;") {
-		return "", invalid("«%s» no parece un correo.", v)
+		return "", errCon1(KindInvalid, textos.OrgEScimNoEsCorreo, v)
 	}
 	return v, nil
 }
@@ -213,7 +214,7 @@ func normalizeEmail(v string) (string, error) {
 func normalizeDisplayName(v string) (string, error) {
 	v = strings.TrimSpace(v)
 	if len(v) > scimMaxName {
-		return "", invalid("El nombre admite hasta %d caracteres.", scimMaxName)
+		return "", errCon1(KindInvalid, textos.OrgEScimNombreHasta, scimMaxName)
 	}
 	return v, nil
 }
@@ -255,7 +256,7 @@ func scimHandleBase(userName string) string {
 }
 
 // errHandleRace: otra alta creó la cuenta con el nombre elegido antes de que esta la guardara.
-var errHandleRace = errors.New("otra alta tomó ese nombre de cuenta")
+var errHandleRace = errors.New("otra alta tomó ese nombre de cuenta") // idioma: no (no se enseña)
 
 func uniqueScimHandle(ctx context.Context, q *store.Queries, userName string) (string, error) {
 	base := scimHandleBase(userName)
@@ -270,14 +271,14 @@ func uniqueScimHandle(ctx context.Context, q *store.Queries, userName string) (s
 			return "", err
 		}
 	}
-	return "", conflict("No se encontró un nombre de cuenta libre para «%s».", userName)
+	return "", errCon1(KindConflict, textos.OrgEScimSinNombreLibre, userName)
 }
 
 // ScimCreateUser da de alta a una persona. Si ya hay una cuenta con ese correo la enlaza; si SCIM ya conocía ese userName o
 // ese externalId, es un conflicto (409), como pide el RFC. Sin «active», nace activa y con el rol por defecto del token.
 func (s *Service) ScimCreateUser(ctx context.Context, p ScimPrincipal, in ScimUserInput) (ScimUser, error) {
 	if in.UserName == nil {
-		return ScimUser{}, invalid("userName es obligatorio.")
+		return ScimUser{}, errFijo(KindInvalid, textos.OrgEScimUserNameObligatorio)
 	}
 	userName, err := normalizeUserName(*in.UserName)
 	if err != nil {
@@ -371,7 +372,7 @@ func (s *Service) ScimCreateUser(ctx context.Context, p ScimPrincipal, in ScimUs
 		}
 		if len(rows) > 0 {
 			if rows[0].Linked {
-				return conflict("Ya existe un usuario con userName «%s».", userName)
+				return errCon1(KindConflict, textos.OrgEScimYaUserName, userName)
 			}
 			target, found = rows[0], true
 		}
@@ -382,7 +383,7 @@ func (s *Service) ScimCreateUser(ctx context.Context, p ScimPrincipal, in ScimUs
 				return err
 			}
 			if len(rows) > 0 {
-				return conflict("Ya existe un usuario con externalId «%s».", external)
+				return errCon1(KindConflict, textos.OrgEScimYaExternalId, external)
 			}
 		}
 		// 3. Una cuenta de la instalación con ese correo: se enlaza.
@@ -396,7 +397,7 @@ func (s *Service) ScimCreateUser(ctx context.Context, p ScimPrincipal, in ScimUs
 					return err
 				} else if len(rows) > 0 {
 					if rows[0].Linked {
-						return conflict("Ya existe un usuario con el correo «%s».", email)
+						return errCon1(KindConflict, textos.OrgEScimYaCorreo, email)
 					}
 					target, found = rows[0], true
 				} else if left, err := q.LeftOrgBySelf(ctx, store.LeftOrgBySelfParams{OrgID: p.Org.ID, UserID: u.ID}); err != nil {
@@ -416,15 +417,15 @@ func (s *Service) ScimCreateUser(ctx context.Context, p ScimPrincipal, in ScimUs
 			}
 			// Quien no es de la administración recibe lo mismo haya o no una cuenta con ese correo: el directorio no sirve para averiguarlo.
 			if taken || !(p.Admin || verified) {
-				return refuse(forbidden(scimForeignEmail))
+				return refuse(errFijo(KindForbidden, scimForeignEmail))
 			}
 			if !p.Admin {
 				// Una cuenta nacida desactivada no ocupa plaza del plan: sería crear cuentas sin límite.
 				if !active {
-					return refuse(forbidden("SCIM no crea cuentas desactivadas: dala de alta activa o invita a la persona."))
+					return refuse(errFijo(KindForbidden, textos.OrgEScimSinDesactivadas))
 				}
 				if s.NewDirectoryAccount == nil {
-					return forbidden("Esta instalación no admite cuentas nuevas desde el directorio de una organización.")
+					return errFijo(KindForbidden, textos.OrgEScimSinCuentasNuevas)
 				}
 				if err := s.NewDirectoryAccount(ctx, q, p.Org.ID, p.CreatedBy, p.IP); err != nil {
 					return err
@@ -450,13 +451,13 @@ func (s *Service) ScimCreateUser(ctx context.Context, p ScimPrincipal, in ScimUs
 			createdNew = true
 		}
 		if target.DisabledAt.Valid {
-			return conflict("Esa cuenta está desactivada por el administrador de la instalación.")
+			return errFijo(KindConflict, textos.OrgEScimDesactivadaPorAdmin)
 		}
 		stored := (*string)(nil)
 		detail := map[string]any{"user_name": userName, "external_id": external, "vinculada": !createdNew, "activo": active, "rol": role}
 		if !active {
 			if target.MemberRole == string(authz.RoleOwner) {
-				return forbidden("SCIM no puede desactivar a un dueño de la organización.")
+				return errFijo(KindForbidden, textos.OrgEScimNoDesactivaDueno)
 			}
 			// Un alta desactivada es siempre una baja nueva: SCIM no la conocía.
 			counts, _, err := s.scimDeactivate(ctx, q, p, target.ID, userName, target.MemberRole != "", true, &gone)
@@ -516,13 +517,13 @@ func (s *Service) ScimCreateUser(ctx context.Context, p ScimPrincipal, in ScimUs
 		}
 	}
 	if errors.Is(err, errHandleRace) {
-		return ScimUser{}, conflict("No se pudo elegir un nombre de cuenta para «%s». Vuelve a intentarlo.", userName)
+		return ScimUser{}, errCon1(KindConflict, textos.OrgEScimSinNombreElegido, userName)
 	}
 	if isUnique(err) {
-		return ScimUser{}, conflict("Ya existe un usuario con ese userName o externalId.")
+		return ScimUser{}, errFijo(KindConflict, textos.OrgEScimUserNameRepetido)
 	}
 	if err == nil {
-		s.NotifyRevokedRunners(ctx, gone, "desactivada por el proveedor de identidad")
+		s.NotifyRevokedRunners(ctx, gone, "desactivada por el proveedor de identidad") // idioma: no (se guarda)
 	}
 	QuotaRejected(ctx, s.q, err, p.event("", "org", p.Org.Slug, nil))
 	if err == nil && refused != nil {
@@ -540,7 +541,7 @@ func (s *Service) ScimUpdateUser(ctx context.Context, p ScimPrincipal, id uuid.U
 	var elsewhere int32
 	if !p.Admin && (in.DisplayName != nil || in.Email != nil) {
 		var err error
-		if elsewhere, err = s.q.CountOtherOrgMemberships(rls.Maintenance(ctx, "scim: saber si la cuenta es de otra organización"),
+		if elsewhere, err = s.q.CountOtherOrgMemberships(rls.Maintenance(ctx, "scim: saber si la cuenta es de otra organización"), // idioma: no
 			store.CountOtherOrgMembershipsParams{UserID: id, OrgID: p.Org.ID}); err != nil {
 			return out, err
 		}
@@ -569,7 +570,7 @@ func (s *Service) ScimUpdateUser(ctx context.Context, p ScimPrincipal, id uuid.U
 			wantActive = *in.Active
 		}
 		if isOwner && (!wantActive || (wantRole != "" && string(wantRole) != row.MemberRole)) {
-			return forbidden("SCIM no puede desactivar ni cambiar el rol de un dueño de la organización.")
+			return errFijo(KindForbidden, textos.OrgEScimNoCambiaDueno)
 		}
 		userName := cur.UserName
 		if in.UserName != nil {
@@ -610,12 +611,12 @@ func (s *Service) ScimUpdateUser(ctx context.Context, p ScimPrincipal, id uuid.U
 					if verified, err := scimVerifiedEmail(ctx, q, p.Org.ID, e); err != nil {
 						return err
 					} else if !verified && !p.Admin {
-						return forbidden(scimForeignEmail)
+						return errFijo(KindForbidden, scimForeignEmail)
 					}
 					if err := q.SetUserEmail(ctx, store.SetUserEmailParams{ID: id, Email: &e}); err != nil {
 						return err
 					}
-					ev := p.event(audit.AccountEmailChanged, "", "", map[string]any{"origen": "directorio", "organización": p.Org.Slug, "nueva": notify.MaskEmail(e)})
+					ev := p.event(audit.AccountEmailChanged, "", "", map[string]any{"origen": "directorio", "organización": p.Org.Slug, "nueva": notify.MaskEmail(e)}) // idioma: no (auditoría)
 					if err := notify.RecordEmailChange(ctx, q, ev, id, row.Handle, cur.Email, e); err != nil {
 						return err
 					}
@@ -662,21 +663,21 @@ func (s *Service) ScimUpdateUser(ctx context.Context, p ScimPrincipal, id uuid.U
 			}
 		case !member && wantActive:
 			if row.DisabledAt.Valid {
-				return invalid("Esa cuenta está desactivada por el administrador de la instalación: SCIM no puede reactivarla.")
+				return errFijo(KindInvalid, textos.OrgEScimNoReactiva)
 			}
 			if err := RefuseVetoed(ctx, q, p.Org.ID, id); err != nil {
 				return err
 			}
 			// A quien salió por su cuenta no la devuelve el directorio (las cuentas que él creó sí son suyas).
 			if row.LeftBySelf && !row.ScimCreated {
-				return forbidden("Esa persona salió de la organización por su cuenta: para volver, invítala.")
+				return errFijo(KindForbidden, textos.OrgEScimSalioSola)
 			}
 			// Volver a sumar una cuenta que no creó el directorio es lo mismo que enlazarla.
 			if !row.ScimCreated {
 				if verified, err := scimVerifiedEmail(ctx, q, p.Org.ID, cur.Email); err != nil {
 					return err
 				} else if !verified {
-					return forbidden(scimForeignEmail)
+					return errFijo(KindForbidden, scimForeignEmail)
 				}
 			}
 			role := wantRole
@@ -750,10 +751,10 @@ func (s *Service) ScimUpdateUser(ctx context.Context, p ScimPrincipal, id uuid.U
 		return err
 	})
 	if isUnique(err) {
-		return ScimUser{}, conflict("Ya existe un usuario con ese userName o externalId.")
+		return ScimUser{}, errFijo(KindConflict, textos.OrgEScimUserNameRepetido)
 	}
 	if err == nil {
-		s.NotifyRevokedRunners(ctx, gone, "desactivada por el proveedor de identidad")
+		s.NotifyRevokedRunners(ctx, gone, "desactivada por el proveedor de identidad") // idioma: no (se guarda)
 	}
 	QuotaRejected(ctx, s.q, err, p.event("", "org", p.Org.Slug, nil))
 	return out, err
@@ -766,7 +767,7 @@ func roleOrKeep(v *string, isOwner bool) (authz.Role, error) {
 	return scimRole(*v, isOwner)
 }
 
-const scimForeignEmail = "SCIM solo puede dar de alta o enlazar correos de un dominio que esta organización tenga verificado. A otra persona, invítala: es ella quien acepta."
+var scimForeignEmail = textos.OrgEScimCorreoAjeno
 
 // scimVerifiedEmail dice si el correo es de un dominio que la organización tiene verificado.
 func scimVerifiedEmail(ctx context.Context, q *store.Queries, org uuid.UUID, email string) (bool, error) {
@@ -794,7 +795,7 @@ func (s *Service) scimDeactivate(ctx context.Context, q *store.Queries, p ScimPr
 			return nil, false, err
 		}
 	}
-	const reason = "desactivada por el proveedor de identidad"
+	const reason = "desactivada por el proveedor de identidad" // idioma: no (se guarda)
 	// Antes de cortar y sacar: después la base ya las habría anulado y no se contarían.
 	named, err := q.RevokeMemberInvitesOfUser(ctx, store.RevokeMemberInvitesOfUserParams{OrgID: p.Org.ID, UserID: id})
 	if err != nil {

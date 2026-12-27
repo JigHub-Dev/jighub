@@ -121,31 +121,31 @@ var maxETagBytes = int(tope.OwnCaches.ETag)
 // NewNet crea un cliente que habla con jigd por HTTPS.
 func NewNet(cfg NetConfig) (*Client, error) {
 	if cfg.Auth == nil {
-		return nil, errors.New("jigd por red: falta el emisor de tokens")
+		return nil, errors.New("jigd por red: falta el emisor de tokens") // idioma: no, registro del servidor
 	}
 	u, err := url.Parse(cfg.URL)
 	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" {
-		return nil, fmt.Errorf("jigd por red: JIGHUB_JIGD_URL %q no es una dirección http(s)", cfg.URL)
+		return nil, fmt.Errorf("jigd por red: JIGHUB_JIGD_URL %q no es una dirección http(s)", cfg.URL) // idioma: no, registro del servidor
 	}
 	pub := cfg.PublicURL
 	if pub == "" {
 		pub = cfg.URL
 	}
 	if _, err := url.Parse(pub); err != nil {
-		return nil, fmt.Errorf("jigd por red: dirección pública inválida: %w", err)
+		return nil, fmt.Errorf("jigd por red: dirección pública inválida: %w", err) // idioma: no, registro del servidor
 	}
 	tlsCfg := &tls.Config{MinVersion: tls.VersionTLS12}
 	if cfg.CAFile != "" {
 		pem, err := os.ReadFile(cfg.CAFile)
 		if err != nil {
-			return nil, fmt.Errorf("jigd por red: no se pudo leer la CA: %w", err)
+			return nil, fmt.Errorf("jigd por red: no se pudo leer la CA: %w", err) // idioma: no, registro del servidor
 		}
 		pool, _ := x509.SystemCertPool()
 		if pool == nil {
 			pool = x509.NewCertPool()
 		}
 		if !pool.AppendCertsFromPEM(pem) {
-			return nil, errors.New("jigd por red: el archivo de CA no trae certificados PEM")
+			return nil, errors.New("jigd por red: el archivo de CA no trae certificados PEM") // idioma: no, registro del servidor
 		}
 		tlsCfg.RootCAs = pool
 	}
@@ -207,7 +207,7 @@ func (t *netTransport) token(ctx context.Context, r TokenRequest, force bool) (s
 	r.JKT = t.jkt
 	tok, exp, err := t.auth.Token(ctx, r)
 	if err != nil {
-		return "", fmt.Errorf("jigd por red: no se pudo emitir el token: %w", err)
+		return "", fmt.Errorf("jigd por red: no se pudo emitir el token: %w", err) // idioma: no, registro del servidor
 	}
 	if keep {
 		t.mu.Lock()
@@ -318,6 +318,7 @@ func (t *netTransport) call(ctx context.Context, op string, args map[string]any,
 			return err
 		}
 		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Accept-Language", jigLang)
 		req.Header.Set("Authorization", "DPoP "+tok)
 		req.Header.Set("DPoP", pr)
 		if rid := obs.RequestID(ctx); rid != "" {
@@ -357,6 +358,10 @@ func (t *netTransport) call(ctx context.Context, op string, args map[string]any,
 		return markLimited(decodeResponse(op, resp.StatusCode, raw, out), resp)
 	}
 }
+
+// jigLang es el idioma en que jig dice lo que rechaza antes de leer la petición; sin cabecera, en inglés. El resto ya lo dice en
+// español, que es como jighub guarda y traduce sus mensajes.
+const jigLang = "es"
 
 // markLimited anota en el error que jig rechazó por el tope (429) y cuánto pide esperar (cabecera o `details.retry_after_s`). Su
 // `TooBusy` pasa a llamarse `Busy`, con la garantía de que no aplicó nada; un 429 de un proxy de delante no la trae.
@@ -405,7 +410,7 @@ func decodeResponse(op string, status int, raw []byte, out any) error {
 	}
 	if !resp.OK {
 		if resp.Error == nil {
-			return &Error{Op: op, Code: codeForStatus(status), Message: "respuesta sin ok ni error", NotJig: true}
+			return &Error{Op: op, Code: codeForStatus(status), Message: "respuesta sin ok ni error", NotJig: true} // idioma: no, registro del servidor
 		}
 		return &Error{Op: op, Code: resp.Error.Code, Message: resp.Error.Message, Details: resp.Error.Details}
 	}
@@ -441,17 +446,17 @@ func codeForStatus(s int) string {
 }
 
 // ErrNoStream es lo que da StreamAll cuando el transporte no es de red: quien llama usa `events` con long-poll.
-var ErrNoStream = errors.New("este transporte no tiene flujo SSE")
+var ErrNoStream = errors.New("este transporte no tiene flujo SSE") // idioma: no, registro del servidor
 
 // ErrReauth es el fin normal de un flujo: el token caducó (`event: reauth`). Se reconecta con un token nuevo y el último cursor.
-var ErrReauth = errors.New("el flujo pide un token nuevo")
+var ErrReauth = errors.New("el flujo pide un token nuevo") // idioma: no, registro del servidor
 
 // CanStream dice si el cliente habla por red y por tanto tiene flujo SSE.
 func (c *Client) CanStream() bool { return c.net != nil }
 
 // ErrNoAllStream es lo que da StreamAll cuando el jigd conectado no conoce `all=1` (anterior a jig @224): lo contesta como el
 // flujo de un proyecto al que le falta el nombre. No hay otro camino: hasta que se actualice no hay avisos por el diario.
-var ErrNoAllStream = errors.New("el jigd conectado no admite el flujo de eventos de todos los proyectos (all=1, jig @224 o posterior)")
+var ErrNoAllStream = errors.New("el jigd conectado no admite el flujo de eventos de todos los proyectos (all=1, jig @224 o posterior)") // idioma: no, registro del servidor
 
 // StreamAll abre GET /v1/events?all=1, los diarios de todos los proyectos y troncos en una sola conexión, y llama a fn por cada
 // evento, en orden; de un nombre en duda (en_duda.go) solo llega `reset`, sin decir qué pasó. after es el cursor (el `id` del SSE, que se reenvía tal
@@ -494,6 +499,7 @@ func (t *netTransport) sse(ctx context.Context, after string, opened func(), fn 
 		return last, err
 	}
 	req.Header.Set("Accept", "text/event-stream")
+	req.Header.Set("Accept-Language", jigLang)
 	req.Header.Set("Authorization", "DPoP "+tok)
 	req.Header.Set("DPoP", pr)
 	if rid := obs.RequestID(ctx); rid != "" {

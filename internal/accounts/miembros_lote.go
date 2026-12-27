@@ -12,6 +12,7 @@ import (
 
 	"jighub/internal/authz"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // MaxBulkMembers es a cuántas cuentas se aplica un cambio en bloque.
@@ -24,7 +25,18 @@ type BulkResult struct {
 }
 
 // BulkSkip es una cuenta que se quedó como estaba.
-type BulkSkip struct{ Handle, Why string }
+type BulkSkip struct {
+	Handle, Why string
+	ver         error // el «no» del que salió Why, para escribirlo en el idioma de quien lo ve
+}
+
+// WhyIn es Why en el idioma de ctx.
+func (x BulkSkip) WhyIn(ctx context.Context) string {
+	if x.ver != nil {
+		return Mensaje(ctx, x.ver)
+	}
+	return x.Why
+}
 
 // one aplica fn a una cuenta. Un motivo que se le puede contar a quien lo pide deja la cuenta fuera y se sigue con las demás;
 // un fallo nuestro corta.
@@ -36,6 +48,7 @@ func (res *BulkResult) one(id uuid.UUID, handle string, fn func() error) error {
 		res.Done = append(res.Done, id)
 	case errors.As(err, &ae):
 		res.skip(handle, ae.Msg)
+		res.Skipped[len(res.Skipped)-1].ver = ae
 	default:
 		return err
 	}
@@ -50,10 +63,10 @@ func (res *BulkResult) skip(handle, why string) {
 // suelto no sirve para saber de quién es.
 func (s *Service) bulkTargets(ctx context.Context, org store.Organization, ids []uuid.UUID) ([]store.ListOrgMembersRow, error) {
 	if len(ids) == 0 {
-		return nil, invalid("No hay nadie marcado.")
+		return nil, errFijo(KindInvalid, textos.OrgDNobodyChecked)
 	}
 	if len(ids) > MaxBulkMembers {
-		return nil, invalid("De una vez van como mucho %d cuentas.", MaxBulkMembers)
+		return nil, errCon1(KindInvalid, textos.OrgDBulkMax, MaxBulkMembers)
 	}
 	want := map[uuid.UUID]bool{}
 	for _, id := range ids {
@@ -74,18 +87,18 @@ func (s *Service) bulkTargets(ctx context.Context, org store.Organization, ids [
 		}
 	}
 	if len(out) == 0 {
-		return nil, notFound("Ninguna de esas cuentas es de la organización.")
+		return nil, errFijo(KindNotFound, textos.OrgDNoneInOrg)
 	}
 	return out, nil
 }
 
 // untouchable dice por qué a m no se le cambia el rol ni se le quita en bloque; vacío si se puede.
-func untouchable(c Caller, m store.ListOrgMembersRow) string {
+func untouchable(ctx context.Context, c Caller, m store.ListOrgMembersRow) string {
 	switch {
 	case m.UserID == c.Actor.ID:
-		return "es tu cuenta: se cambia de una en una"
+		return textos.OrgDYourOwnAccount.T(ctx)
 	case m.Role == string(authz.RoleOwner):
-		return "es dueño: se cambia de uno en uno"
+		return textos.OrgDIsAnOwner.T(ctx)
 	}
 	return ""
 }
@@ -97,20 +110,20 @@ func (s *Service) BulkMemberRole(ctx context.Context, c Caller, org store.Organi
 		return res, err
 	}
 	if !role.Valid() {
-		return res, atField(invalid("Elige un rol: reader, contributor o maintainer."), badLinkRole)
+		return res, atField(errFijo(KindInvalid, textos.OrgDChooseBulkRole), badLinkRole)
 	}
 	if role == authz.RoleOwner {
-		return res, invalid("En bloque no se nombran dueños: propónlos de uno en uno.")
+		return res, errFijo(KindInvalid, textos.OrgDNoBulkOwners)
 	}
 	targets, err := s.bulkTargets(ctx, org, ids)
 	if err != nil {
 		return res, err
 	}
 	for _, m := range targets {
-		if why := untouchable(c, m); why != "" {
+		if why := untouchable(ctx, c, m); why != "" {
 			res.skip(m.Handle, why)
 		} else if m.Role == string(role) {
-			res.skip(m.Handle, "ya tenía ese rol")
+			res.skip(m.Handle, textos.OrgDHadRole.T(ctx))
 		} else if err := res.one(m.UserID, m.Handle, func() error { return s.SetMemberRole(ctx, c, org, m.UserID, role) }); err != nil {
 			return res, err
 		}
@@ -129,7 +142,7 @@ func (s *Service) BulkRemoveMembers(ctx context.Context, c Caller, org store.Org
 		return res, err
 	}
 	for _, m := range targets {
-		if why := untouchable(c, m); why != "" {
+		if why := untouchable(ctx, c, m); why != "" {
 			res.skip(m.Handle, why)
 		} else if err := res.one(m.UserID, m.Handle, func() error { return s.RemoveMember(ctx, c, org, m.UserID) }); err != nil {
 			return res, err
@@ -168,9 +181,9 @@ func (s *Service) BulkTeamMembers(ctx context.Context, c Caller, org store.Organ
 	for _, m := range targets {
 		switch {
 		case add && in[m.UserID]:
-			res.skip(m.Handle, "ya estaba en el equipo")
+			res.skip(m.Handle, textos.OrgDInTeam.T(ctx))
 		case !add && !in[m.UserID]:
-			res.skip(m.Handle, "no estaba en el equipo")
+			res.skip(m.Handle, textos.OrgDNotInTeam.T(ctx))
 		case add:
 			var above error
 			err := res.one(m.UserID, m.Handle, func() error {

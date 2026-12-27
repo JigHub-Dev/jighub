@@ -18,12 +18,13 @@ import (
 	"jighub/internal/authz"
 	"jighub/internal/rls"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/ui"
 	"jighub/internal/web/vistas/vbase"
 )
 
 func init() {
-	vbase.AuditLabels[audit.OrgDiscussionsChanged] = "Cambió de dónde salen las discusiones de la organización"
+	issuesImportarAudit(audit.OrgDiscussionsChanged, textos.IssuesDDiscAudOrigenOrg)
 }
 
 func (s *Server) registerOrgDiscusiones(g *http.ServeMux) {
@@ -115,7 +116,7 @@ func (s *Server) orgDiscussionsChoice(r *http.Request, org store.Organization) *
 		}
 		title := ui.FullName(org.Slug, p.Slug)
 		if !p.DiscussionsOn {
-			title += " (discusiones apagadas)"
+			title += textos.IssuesDDiscApagadas.T(ctx)
 		}
 		vm.Options = append(vm.Options, vbase.PinOption{ID: p.ID.String(), Title: title})
 	}
@@ -136,14 +137,14 @@ func (s *Server) orgDiscussionsSave(w http.ResponseWriter, r *http.Request, _ st
 	if v := formVal(r, "proyecto"); v != "" {
 		id, err := uuid.Parse(v)
 		if err != nil {
-			s.finish(w, r, to, &accounts.Error{Kind: accounts.KindInvalid, Msg: "Ese proyecto no es de la organización."}, "")
+			s.finish(w, r, to, &accounts.Error{Kind: accounts.KindInvalid, Msg: textos.IssuesDDiscNoEsDeLaOrg.T(r.Context())}, "")
 			return
 		}
 		project = &id
 	}
-	msg := "Las discusiones de la organización salen ahora de ese proyecto."
+	msg := textos.IssuesDDiscFlashOrigen.T(r.Context())
 	if project == nil {
-		msg = "La organización ya no muestra discusiones."
+		msg = textos.IssuesDDiscFlashSinOrigen.T(r.Context())
 	}
 	s.finish(w, r, to, s.accounts.SetOrgDiscussions(r.Context(), c, org, project), msg)
 }

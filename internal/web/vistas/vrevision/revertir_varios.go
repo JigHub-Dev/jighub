@@ -1,11 +1,12 @@
 package vrevision
 
 import (
+	"context"
 	"fmt"
 	"jighub/internal/revert"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 	"jighub/internal/web/vistas/vcodigo"
-	"strconv"
 	"strings"
 )
 
@@ -60,86 +61,86 @@ type VariosDoneVM struct {
 }
 
 // variosFileOp dice qué le pasa a un archivo al revertir lo que hizo el cambio.
-func variosFileOp(op string) string {
+func variosFileOp(ctx context.Context, op string) string {
 	switch op {
 	case "add":
-		return "se borra"
+		return textos.RevisionPropuestasSeBorra.T(ctx)
 	case "delete":
-		return "vuelve"
+		return textos.RevisionPropuestasVuelve.T(ctx)
 	}
-	return "vuelve a como estaba"
+	return textos.RevisionPropuestasVuelveAComoEstabaCorto.T(ctx)
 }
 
 // variosState es la marca de un @N en la vista previa y en el resultado.
-func variosState(st VariosStep, done bool) (label, tone string) {
+func variosState(ctx context.Context, st VariosStep, done bool) (label, tone string) {
 	switch st.State {
 	case revert.StepRevert:
 		switch {
 		case len(st.Clashes) > 0:
-			return "choca", "peligro"
+			return textos.RevisionPropuestasChoca.T(ctx), "peligro"
 		case st.Waits != 0:
-			return "esperará a " + vbase.Txs(st.Waits), "aviso"
+			return textos.RevisionPropuestasEsperaraA.T(ctx, vbase.Txs(st.Waits)), "aviso"
 		case len(st.Unknown) > 0:
-			return "no se sabe si choca", "aviso"
+			return textos.RevisionPropuestasNoSeSabeSiChoca.T(ctx), "aviso"
 		case len(st.Zones) > 0:
-			return "quedará por aprobar", "aviso"
+			return textos.RevisionPropuestasQuedaraPorAprobar.T(ctx), "aviso"
 		}
-		return "entra limpio", "ok"
+		return textos.RevisionPropuestasEntraLimpio.T(ctx), "ok"
 	case revert.StepAlready:
-		return "ya estaba revertido", "neutro"
+		return textos.RevisionPropuestasYaRevertido.T(ctx), "neutro"
 	case revert.StepCancels:
-		return "se anulan", "neutro"
+		return textos.RevisionPropuestasSeAnulan.T(ctx), "neutro"
 	case revert.StepPending:
-		return "espera aprobación", "aviso"
+		return textos.RevisionPropuestasEsperaAprobacion.T(ctx), "aviso"
 	case revert.StepRefused:
-		return "no se puede", "peligro"
+		return textos.RevisionPropuestasNoSePuede.T(ctx), "peligro"
 	case revert.StepReverted:
-		return "revertido", "ok"
+		return textos.RevisionPropuestasRevertido.T(ctx), "ok"
 	case revert.StepFailed:
-		return "no entró", "peligro"
+		return textos.RevisionPropuestasNoEntroCorto.T(ctx), "peligro"
 	case revert.StepWaiting:
-		return "sin intentar", "aviso"
+		return textos.RevisionPropuestasSinIntentar.T(ctx), "aviso"
 	}
 	if done {
-		return "sin intentar", "aviso"
+		return textos.RevisionPropuestasSinIntentar.T(ctx), "aviso"
 	}
 	return st.State, "neutro"
 }
 
 // variosNote explica la marca en una frase.
-func variosNote(st VariosStep, done bool) string {
+func variosNote(ctx context.Context, st VariosStep, done bool) string {
 	switch st.State {
 	case revert.StepRevert:
 		var out []string
 		if len(st.Shared) > 0 {
-			out = append(out, "Comparte archivos con "+variosList(st.Shared)+", que se revierten antes.")
+			out = append(out, textos.RevisionPropuestasComparteAntes.T(ctx, variosList(st.Shared)))
 		}
 		if len(st.Unknown) > 0 {
-			out = append(out, "Sobre "+strings.Join(st.Unknown, ", ")+" jig no puede decir si chocará hasta que esos estén revertidos, porque también lo tocaron cambios que no has elegido. Si choca, el lote se para aquí.")
+			out = append(out, textos.RevisionPropuestasSobreNoSeSabe.T(ctx, strings.Join(st.Unknown, ", ")))
 		}
 		if st.Waits != 0 {
-			out = append(out, "No se intentará mientras "+vbase.Txs(st.Waits)+" espere una aprobación.")
+			out = append(out, textos.RevisionPropuestasNoSeIntentara.T(ctx, vbase.Txs(st.Waits)))
 		}
 		return strings.Join(out, " ")
 	case revert.StepAlready:
 		if st.By != 0 {
-			return "Lo revirtió " + vbase.Txs(st.By) + ". No se vuelve a tocar."
+			return textos.RevisionPropuestasLoRevirtio.T(ctx, vbase.Txs(st.By))
 		}
-		return "El tronco ya no tiene lo que puso. No se toca."
+		return textos.RevisionPropuestasTroncoYaNoTiene.T(ctx)
 	case revert.StepCancels:
-		return "Con " + vbase.Txs(st.By) + " se anulan: uno revirtió al otro. No se toca ninguno."
+		return textos.RevisionPropuestasSeAnulanCon.T(ctx, vbase.Txs(st.By))
 	case revert.StepPending:
 		if done {
-			return "Toca una zona protegida y quedó esperando una aprobación" + vcodigo.PendingId(st.Approval) + ". Todavía no está revertido."
+			return textos.RevisionPropuestasQuedoEsperando.T(ctx, vcodigo.PendingId(st.Approval))
 		}
-		return "Su reversión ya espera una aprobación" + vcodigo.PendingId(st.Approval) + "."
+		return textos.RevisionPropuestasSuReversionEspera.T(ctx, vcodigo.PendingId(st.Approval))
 	case revert.StepWaiting:
-		return "Comparte archivos con " + vbase.Txs(st.By) + ", que espera una aprobación."
+		return textos.RevisionPropuestasComparteConEspera.T(ctx, vbase.Txs(st.By))
 	case revert.StepNotTried:
 		if st.Note != "" {
 			return st.Note
 		}
-		return "El lote se paró en " + vbase.Txs(st.By) + "."
+		return textos.RevisionPropuestasLoteSeParo.T(ctx, vbase.Txs(st.By))
 	}
 	return st.Note
 }
@@ -153,13 +154,13 @@ func variosList(list []uint64) string {
 }
 
 // variosSummary es la frase de arriba del resultado.
-func variosSummary(vm VariosDoneVM) string {
-	out := []string{vbase.Plural(vm.Reverted, "cambio revertido", "cambios revertidos")}
+func variosSummary(ctx context.Context, vm VariosDoneVM) string {
+	out := []string{textos.RevisionPropuestasCambiosRevertidos.T(ctx, vm.Reverted)}
 	if vm.Pending > 0 {
-		out = append(out, strconv.Itoa(vm.Pending)+" esperando aprobación")
+		out = append(out, textos.RevisionPropuestasNEsperando.T(ctx, vm.Pending))
 	}
 	if vm.Left > 0 {
-		out = append(out, strconv.Itoa(vm.Left)+" sin revertir")
+		out = append(out, textos.RevisionPropuestasNSinRevertir.T(ctx, vm.Left))
 	}
 	return fmt.Sprintf("%s.", strings.Join(out, ", "))
 }

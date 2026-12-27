@@ -8,7 +8,9 @@ import (
 	"github.com/google/uuid"
 
 	"jighub/internal/accounts"
+	"jighub/internal/idioma"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // Alta con un enlace de invitación. Los de la administración de la instalación dan de alta tal cual, también con el registro
@@ -18,8 +20,8 @@ import (
 // invitar, registrar, quitar y repetir crea cuentas sin fin.
 
 var (
-	ErrInviteClosed    = errors.New("esta instalación no admite cuentas nuevas: esta invitación solo sirve para una cuenta que ya exista")
-	ErrNeedProvenEmail = errors.New("para crear la cuenta con esta invitación hay que demostrar antes tu correo")
+	ErrInviteClosed    = idioma.NuevoError(textos.CuentasEntrarInvitacionSinAltas)
+	ErrNeedProvenEmail = idioma.NuevoError(textos.CuentasEntrarInvitacionCorreo)
 )
 
 // fromAdmin dice si quien invitó administra la instalación y sigue activa. Sin invitador conocido, no.
@@ -67,11 +69,13 @@ func (s *Service) DirectoryAccount(ctx context.Context, q store.Querier, org uui
 	var day *Throttled
 	switch {
 	case errors.Is(err, ErrDayFull) && errors.As(err, &day):
-		return &accounts.Error{Kind: accounts.KindRate, Retry: day.Wait, Msg: "Hoy ya no se pueden crear más cuentas nuevas: vuelve a probar " + within(day.Wait) + "."}
+		return cuentaConDatos(accounts.Error{Kind: accounts.KindRate, Retry: day.Wait}, func(ctx context.Context) string {
+			return textos.CuentasEntrarDirLlenoHoy.T(ctx, within(ctx, day.Wait))
+		})
 	case errors.Is(err, ErrInviteClosed):
-		return &accounts.Error{Kind: accounts.KindForbidden, Msg: "Esta instalación no admite cuentas nuevas: por aquí solo entran cuentas que ya existen."}
+		return cuentaFija(accounts.Error{Kind: accounts.KindForbidden}, textos.CuentasEntrarDirCerrado)
 	case errors.Is(err, ErrFull):
-		return &accounts.Error{Kind: accounts.KindForbidden, Msg: "Ahora mismo no se pueden crear cuentas nuevas: vuelve a probar más adelante."}
+		return cuentaFija(accounts.Error{Kind: accounts.KindForbidden}, textos.CuentasEntrarDirLleno)
 	case err != nil:
 		return err
 	}
@@ -82,11 +86,13 @@ func (s *Service) DirectoryAccount(ctx context.Context, q store.Querier, org uui
 		return err
 	}
 	if err = s.AllowNewAccount(ctx, ip); err == nil {
-		err = s.throttleIn(ctx, "alta-org:"+org.String(), "cuentas nuevas del directorio de esta organización", 24*time.Hour, directoryAccountsPerDay)
+		err = s.throttleIn(ctx, "alta-org:"+org.String(), textos.CuentasEntrarTopeAltasDirectorio, 24*time.Hour, directoryAccountsPerDay)
 	}
 	var full *Throttled
 	if errors.As(err, &full) {
-		return &accounts.Error{Kind: accounts.KindRate, Retry: full.Wait, Msg: "Se crearon demasiadas cuentas nuevas desde aquí (" + full.limit() + "): vuelve a probar " + within(full.Wait) + "."}
+		return cuentaConDatos(accounts.Error{Kind: accounts.KindRate, Retry: full.Wait}, func(ctx context.Context) string {
+			return textos.CuentasEntrarDirDemasiadas.T(ctx, full.limit(ctx), within(ctx, full.Wait))
+		})
 	}
 	return err
 }

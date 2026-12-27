@@ -12,7 +12,9 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"jighub/internal/idioma"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // WikiKind es el tipo de sujeto de una página de la wiki; su clave es el número de la página en el proyecto.
@@ -22,7 +24,7 @@ const WikiKind = "wiki"
 const DocMax = 256 << 10
 
 // ErrDoc es lo que responde un camino genérico de edición ante una página de la wiki.
-var ErrDoc = errors.New("las páginas de la wiki se editan desde la wiki")
+var ErrDoc = idioma.NuevoError(textos.IssuesDConvDesdeWiki)
 
 func wikiKind() Kind {
 	page := func(ctx context.Context, q store.Querier, projectID uuid.UUID, key string) (store.WikiPage, error) {

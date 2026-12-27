@@ -7,6 +7,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+
+	"jighub/internal/textos"
 )
 
 // Lo que jig entrega con P4 (docs/PROTOCOLO.md de jig): `tree`, `blame` y `cat` con el contenido en línea. Es la única vía: jighub
@@ -20,7 +22,12 @@ type ContentTooLarge struct {
 }
 
 func (e *ContentTooLarge) Error() string {
-	return fmt.Sprintf("%s pesa más de %d bytes", e.Path, e.Max)
+	return e.Mensaje(textos.EntregaAES())
+}
+
+// Mensaje es Error en el idioma de ctx.
+func (e *ContentTooLarge) Mensaje(ctx context.Context) string {
+	return textos.EntregaCPesaMas.T(ctx, e.Path, e.Max)
 }
 
 // NotAFile es pedir el contenido de algo que no es un archivo corriente; Info dice qué es (un enlace trae su Target).
@@ -30,7 +37,12 @@ type NotAFile struct {
 }
 
 func (e *NotAFile) Error() string {
-	return fmt.Sprintf("%s no es un archivo (es %s)", e.Path, e.Info.Kind)
+	return e.Mensaje(textos.EntregaAES())
+}
+
+// Mensaje es Error en el idioma de ctx.
+func (e *NotAFile) Mensaje(ctx context.Context) string {
+	return textos.EntregaCNoEsArchivo.T(ctx, e.Path, e.Info.Kind)
 }
 
 // IsUnsupportedFile dice si de eso no se puede leer contenido: jigd lo rechaza por el tipo o el tamaño (binario, más de
@@ -182,7 +194,7 @@ func (c *Client) catInline(ctx context.Context, project string, tx uint64, path 
 	case "utf8":
 		return ch, []byte(ch.Content), nil
 	}
-	return ch, nil, errors.New("jigd no entrega el contenido en línea")
+	return ch, nil, errors.New("jigd no entrega el contenido en línea") // idioma: no (error interno, no se enseña)
 }
 
 // readInline lee hasta max bytes de un archivo con `cat` en línea, pidiendo trozos hasta el final.
@@ -204,7 +216,7 @@ func (c *Client) readInline(ctx context.Context, project string, tx uint64, path
 			return buf.Bytes(), info, nil
 		}
 		if len(b) == 0 {
-			return nil, info, fmt.Errorf("%s: jigd no entregó más bytes antes del final", path)
+			return nil, info, fmt.Errorf("%s: jigd no entregó más bytes antes del final", path) // idioma: no (error interno, no se enseña)
 		}
 		offset += int64(len(b))
 	}

@@ -20,7 +20,7 @@ var retiraLoPropio = map[string]bool{
 }
 
 // repetirTieneEfecto solo escriben con PUT o DELETE, pero repetirlas cambia algo: corren un plazo o mueven otro puesto.
-var repetirTieneEfecto = map[string]bool{"claim_task": true, "order_milestone": true, "remind_me": true}
+var repetirTieneEfecto = map[string]bool{"claim_task": true, "order_milestone": true, "remind_me": true, "snooze_waiting": true}
 
 // Las anotaciones salen de las rutas que cada herramienta declara en la tabla de permisos_test.go, que ya exige que una de
 // solo lectura no escriba (TestCadaHerramientaDeclaraLoQueEscribe). La excepción es wait_for con doing o stuck, que manda la

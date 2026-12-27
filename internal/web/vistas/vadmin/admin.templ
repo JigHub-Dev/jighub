@@ -1,16 +1,19 @@
 package vadmin
 
 import (
+	"context"
 	"strings"
+
 	"jighub/internal/authz"
 	"jighub/internal/salud"
+	"jighub/internal/textos"
 	"jighub/internal/web/ui"
 	"jighub/internal/web/vistas/vbase"
 	"jighub/internal/web/vistas/vcomunidad"
 )
 
-func adminAltaOptions() []vbase.AuditOption {
-	return []vbase.AuditOption{{Value: "", Label: "Cualquiera"}, {Value: "24h", Label: "Últimas 24 horas"}}
+func adminAltaOptions(ctx context.Context) []vbase.AuditOption {
+	return []vbase.AuditOption{{Value: "", Label: textos.OrgAAny.T(ctx)}, {Value: "24h", Label: textos.OrgALast24h.T(ctx)}}
 }
 
 func adminAlta(recent bool) string {
@@ -21,11 +24,11 @@ func adminAlta(recent bool) string {
 }
 
 // adminRoom dice cuántas quedan de un tope; max 0 es sin tope.
-func AdminRoom(used, max int) string {
+func AdminRoom(ctx context.Context, used, max int) string {
 	if max <= 0 {
-		return "sin tope"
+		return textos.OrgANoLimit.T(ctx)
 	}
-	return "quedan " + vbase.ItoaN(positive(max-used)) + " de " + vbase.ItoaN(max)
+	return textos.OrgARoom.T(ctx, AdminNum(ctx, positive(max-used)), AdminNum(ctx, max))
 }
 
 func positive(n int) int {
@@ -35,16 +38,16 @@ func positive(n int) int {
 	return n
 }
 
-func adminKindLabel(kind string) string {
+func adminKindLabel(ctx context.Context, kind string) string {
 	if kind == "agent" {
-		return "agente"
+		return textos.OrgAKindAgent.T(ctx)
 	}
-	return "persona"
+	return textos.OrgAKindPerson.T(ctx)
 }
 
 templ adminStatus(ok bool, ms int64, down string) {
 	if ok {
-		@ui.Pill("ok", "responde · "+vbase.ItoaN(int(ms))+" ms")
+		@ui.Pill("ok", textos.OrgAResponds.T(ctx, int(ms)))
 	} else {
 		@ui.Pill("peligro", down)
 	}
@@ -52,120 +55,120 @@ templ adminStatus(ok bool, ms int64, down string) {
 
 templ adminUpdate(u AdminUpdateVM) {
 	if u.Error {
-		<span class="mut">no se pudo leer</span>
+		<span class="mut">{ textos.OrgAUpdateUnread.T(ctx) }</span>
 	} else if u.Version == "" {
-		<span class="mut">sin respuesta todavía</span>
+		<span class="mut">{ textos.OrgAUpdateNoAnswer.T(ctx) }</span>
 	} else {
 		if u.Newer {
-			@ui.Pill("aviso", "hay una versión nueva")
+			@ui.Pill("aviso", textos.OrgAUpdateNewer.T(ctx))
 		}
 		<span class="mono">{ u.Version }</span>
-		<a href={ templ.URL(u.Notes) } rel="noreferrer noopener">Notas de la versión</a>
-		<span class="mut"> · consultado hace { u.Age }</span>
+		<a href={ templ.URL(u.Notes) } rel="noreferrer noopener">{ textos.OrgAReleaseNotes.T(ctx) }</a>
+		<span class="mut"> · { textos.OrgAChecked.T(ctx, u.Age) }</span>
 	}
 }
 
 templ AdminHomePage(vm AdminHomeVM) {
 	@ui.Shell(vbase.ShellProps(ctx, vm.Page, "")) {
 		<div class="pagina pagina-ancha admin">
-			@vbase.AdminHeader("panel", "Administración de la instalación", "Lo que hay en esta instalación de jighub y cómo está. Solo lo ve quien la administra.")
+			@vbase.AdminHeader("panel", textos.OrgAHomeTitle.T(ctx), textos.OrgAHomeDesc.T(ctx))
 			@vcomunidad.InstallNoticeView(vm.Install)
 			@adminUnapplied(vm.Unapplied)
 			<section class="seccion" aria-labelledby="ad-estado-t">
-				<h2 id="ad-estado-t">Estado</h2>
+				<h2 id="ad-estado-t">{ textos.ComunEstado.T(ctx) }</h2>
 				<dl class="datos">
-					<div><dt>Base de datos</dt><dd>@adminStatus(vm.DBOK, vm.DBMs, "no responde")</dd></div>
-					<div><dt>jigd</dt><dd>@adminStatus(vm.JigdOK, vm.JigdMs, "caído")</dd></div>
-					<div><dt>Modo</dt><dd>{ adminMode(vm.Mode) }</dd></div>
-					<div><dt>Versión</dt><dd class="mono">{ vm.Version }</dd></div>
+					<div><dt>{ textos.OrgADatabase.T(ctx) }</dt><dd>@adminStatus(vm.DBOK, vm.DBMs, textos.OrgANotResponding.T(ctx))</dd></div>
+					<div><dt>jigd</dt><dd>@adminStatus(vm.JigdOK, vm.JigdMs, textos.OrgADown.T(ctx))</dd></div>
+					<div><dt>{ textos.OrgAMode.T(ctx) }</dt><dd>{ adminMode(ctx, vm.Mode) }</dd></div>
+					<div><dt>{ textos.OrgAVersion.T(ctx) }</dt><dd class="mono">{ vm.Version }</dd></div>
 					if vm.Update.On {
-						<div><dt>Versión publicada</dt><dd>@adminUpdate(vm.Update)</dd></div>
+						<div><dt>{ textos.OrgALatestRelease.T(ctx) }</dt><dd>@adminUpdate(vm.Update)</dd></div>
 					}
 				</dl>
 			</section>
 			@adminHealth(vm.Health, vm.Channels)
 			@adminPublicReadsView(vm.Reads)
 			<section class="seccion" aria-labelledby="ad-soporte-t">
-				<h2 id="ad-soporte-t">Informe de soporte</h2>
-				<p class="mut">Versión, ajustes, comprobaciones con su arreglo y colas, sin secretos ni datos personales. Sirve para diagnosticar la instalación o pedir ayuda.</p>
-				<p><a href="/admin/diagnostico">Ver el informe</a> · <a href="/admin/diagnostico?descargar=1" download>Descargarlo</a></p>
-				<p><a href="/admin/integridad">Comprobar que están los repositorios y los archivos que dice la base</a></p>
+				<h2 id="ad-soporte-t">{ textos.OrgASupportReport.T(ctx) }</h2>
+				<p class="mut">{ textos.OrgASupportDesc.T(ctx) }</p>
+				<p><a href="/admin/diagnostico">{ textos.OrgAViewReport.T(ctx) }</a> · <a href="/admin/diagnostico?descargar=1" download>{ textos.OrgADownloadIt.T(ctx) }</a></p>
+				<p><a href="/admin/integridad">{ textos.OrgAIntegrity.T(ctx) }</a></p>
 				<form method="post" action="/admin/correo/probar">
-					@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Mandarme un correo de prueba", Type: "submit"})
+					@ui.Button(ui.ButtonProps{Variant: "secundario", Label: textos.OrgATestMail.T(ctx), Type: "submit"})
 				</form>
-				<p><a href="/admin/trabajos">Trabajos de fondo</a></p>
+				<p><a href="/admin/trabajos">{ textos.OrgAJobs.T(ctx) }</a></p>
 				<form method="post" action="/admin/trabajos/reintentar">
-					@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Reintentar los trabajos descartados", Type: "submit"})
+					@ui.Button(ui.ButtonProps{Variant: "secundario", Label: textos.OrgARetryJobs.T(ctx), Type: "submit"})
 				</form>
 			</section>
 			<section class="seccion" aria-labelledby="ad-altas-t">
-				<h2 id="ad-altas-t">Altas y reportes</h2>
+				<h2 id="ad-altas-t">{ textos.OrgASignupsReports.T(ctx) }</h2>
 				<dl class="datos">
 					<div>
-						<dt>Altas en las últimas 24 horas</dt>
+						<dt>{ textos.OrgASignups24h.T(ctx) }</dt>
 						<dd>
-							<a href="/admin/cuentas?alta=24h">{ vbase.ItoaN(vm.Ov.Signups24h) }</a>
-							<span class="mut"> · { AdminRoom(vm.Ov.Signups24h, vm.Ov.SignupsMax) }</span>
+							<a href="/admin/cuentas?alta=24h">{ AdminNum(ctx, vm.Ov.Signups24h) }</a>
+							<span class="mut"> · { AdminRoom(ctx, vm.Ov.Signups24h, vm.Ov.SignupsMax) }</span>
 						</dd>
 					</div>
-					<div><dt>Quién crea cuentas</dt><dd>{ vm.Signup }</dd></div>
-					<div><dt>Plazas para cuentas</dt><dd>{ AdminRoom(vm.Ov.Places, vm.Ov.PlacesMax) }</dd></div>
-					<div><dt>Reportes en las últimas 24 horas</dt><dd><a href="/moderacion?desde=24h">{ vbase.ItoaN(vm.Ov.Reports24h) }</a></dd></div>
+					<div><dt>{ textos.OrgAWhoSignsUp.T(ctx) }</dt><dd>{ vm.Signup }</dd></div>
+					<div><dt>{ textos.OrgASeats.T(ctx) }</dt><dd>{ AdminRoom(ctx, vm.Ov.Places, vm.Ov.PlacesMax) }</dd></div>
+					<div><dt>{ textos.OrgAReports24h.T(ctx) }</dt><dd><a href="/moderacion?desde=24h">{ AdminNum(ctx, vm.Ov.Reports24h) }</a></dd></div>
 				</dl>
 			</section>
 			<section class="seccion" aria-labelledby="ad-datos-t">
-				<h2 id="ad-datos-t">Contenido</h2>
+				<h2 id="ad-datos-t">{ textos.OrgAContent.T(ctx) }</h2>
 				<dl class="datos">
 					<div>
-						<dt>Cuentas</dt>
+						<dt>{ textos.OrgAAccounts.T(ctx) }</dt>
 						<dd>
-							<a href="/admin/cuentas">{ vbase.Plural(vm.Ov.Persons, "persona", "personas") }, { vbase.Plural(vm.Ov.Agents, "agente", "agentes") }</a>
+							<a href="/admin/cuentas">{ textos.OrgANPersons.T(ctx, vm.Ov.Persons) }, { textos.OrgANAgents.T(ctx, vm.Ov.Agents) }</a>
 							if vm.Ov.Disabled > 0 {
-								<span class="mut"> · { vbase.Plural(vm.Ov.Disabled, "desactivada", "desactivadas") }</span>
+								<span class="mut"> · { textos.OrgANDisabled.T(ctx, vm.Ov.Disabled) }</span>
 							}
 						</dd>
 					</div>
-					<div><dt>Cuentas con rol de administración</dt><dd><a href="/admin/cuentas?estado=administradora">{ vbase.Plural(vm.Ov.Admins, "activa", "activas") }</a></dd></div>
-					<div><dt>Organizaciones</dt><dd><a href="/admin/organizaciones">{ vbase.ItoaN(vm.Ov.Orgs) }</a></dd></div>
-					<div><dt>Proyectos</dt><dd>{ vbase.ItoaN(vm.Ov.Projects) }</dd></div>
-					<div><dt>Tokens vigentes</dt><dd>{ vbase.ItoaN(vm.Ov.Tokens) }</dd></div>
-					<div><dt>Sesiones abiertas</dt><dd>{ vbase.ItoaN(vm.Ov.Sessions) }</dd></div>
+					<div><dt>{ textos.OrgAAdminAccounts.T(ctx) }</dt><dd><a href="/admin/cuentas?estado=administradora">{ textos.OrgANActive.T(ctx, vm.Ov.Admins) }</a></dd></div>
+					<div><dt>{ textos.ComunOrganizaciones.T(ctx) }</dt><dd><a href="/admin/organizaciones">{ AdminNum(ctx, vm.Ov.Orgs) }</a></dd></div>
+					<div><dt>{ textos.ComunProyectos.T(ctx) }</dt><dd>{ AdminNum(ctx, vm.Ov.Projects) }</dd></div>
+					<div><dt>{ textos.OrgAActiveTokens.T(ctx) }</dt><dd>{ AdminNum(ctx, vm.Ov.Tokens) }</dd></div>
+					<div><dt>{ textos.OrgAOpenSessions.T(ctx) }</dt><dd>{ AdminNum(ctx, vm.Ov.Sessions) }</dd></div>
 				</dl>
 			</section>
 			if vm.Copies.Error || len(vm.Copies.Rows) > 0 {
 				<section class="seccion" aria-labelledby="ad-copias-t">
-					<h2 id="ad-copias-t">Copias de proyectos borrados sin dueño</h2>
+					<h2 id="ad-copias-t">{ textos.OrgACopiesTitle.T(ctx) }</h2>
 					if vm.Copies.Error {
-						<p class="mut">jig no contestó, así que no se sabe qué copias quedan.</p>
+						<p class="mut">{ textos.OrgACopiesError.T(ctx) }</p>
 					} else {
-						<p class="mut">Ocupan { vm.Copies.Total } en el disco de jig. No se puede saber con seguridad de quién son, así que no cuentan en el espacio de nadie.</p>
+						<p class="mut">{ textos.OrgACopiesTotal.T(ctx, vm.Copies.Total) }</p>
 						<dl class="datos">
 							for _, c := range vm.Copies.Rows {
 								<div><dt class="mono">{ c.Project }</dt><dd>{ c.Size }, { c.Until }</dd></div>
 							}
 						</dl>
 						if vm.Copies.More > 0 {
-							<p class="mut">Y { vbase.ItoaN(vm.Copies.More) } más.</p>
+							<p class="mut">{ textos.OrgAAndMore.T(ctx, AdminNum(ctx, vm.Copies.More)) }</p>
 						}
 					}
 				</section>
 			}
 			@vbase.AdminOAuthRegistration(vm.OAuthReg)
 			<section class="seccion" aria-labelledby="ad-claves-t">
-				<h2 id="ad-claves-t">Clave de firma</h2>
-				<p class="mut">Con ella jighub firma los tokens de 5 minutos que jigd valida. Se rota sola a los { vm.KeyMax }. Una clave nueva se publica y empieza a firmar 10 minutos después; la anterior sigue publicada 24 horas.</p>
+				<h2 id="ad-claves-t">{ textos.OrgASigningKey.T(ctx) }</h2>
+				<p class="mut">{ textos.OrgASigningKeyDesc.T(ctx, vm.KeyMax) }</p>
 				<div class="fila-datos admin-clave">
 					if vm.HasKey {
-						<span>Tiene { vm.KeyAge }</span>
+						<span>{ textos.OrgAKeyAge.T(ctx, vm.KeyAge) }</span>
 						if vm.KeyOld {
-							@ui.Pill("aviso", "pasada de edad")
+							@ui.Pill("aviso", textos.OrgAKeyOld.T(ctx))
 						}
 						<span class="mono mut">{ vm.Ov.KeyID }</span>
 					} else {
-						@ui.Pill("aviso", "sin clave activa")
+						@ui.Pill("aviso", textos.OrgANoActiveKey.T(ctx))
 					}
 					<form method="post" action="/admin/claves/rotar">
-						@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Rotar claves", Type: "submit", Attrs: templ.Attributes{"hx-confirm": "¿Rotar la clave de firma? La actual sigue válida 24 horas."}})
+						@ui.Button(ui.ButtonProps{Variant: "secundario", Label: textos.OrgARotateKeys.T(ctx), Type: "submit", Attrs: templ.Attributes{"hx-confirm": textos.OrgARotateConfirm.T(ctx)}})
 					</form>
 				</div>
 			</section>
@@ -177,29 +180,29 @@ templ AdminHomePage(vm AdminHomeVM) {
 templ adminHealth(checks []salud.Senal, channels []string) {
 	if len(checks) > 0 {
 		<section class="seccion" aria-labelledby="ad-salud-t">
-			<h2 id="ad-salud-t">Comprobaciones</h2>
-			<p class="mut">{ adminChannels(channels) }</p>
-			<p><a href="/admin/avisos">Elegir qué avisa y a quién</a></p>
+			<h2 id="ad-salud-t">{ textos.OrgAChecks.T(ctx) }</h2>
+			<p class="mut">{ adminChannels(ctx, channels) }</p>
+			<p><a href="/admin/avisos">{ textos.OrgAChooseAlerts.T(ctx) }</a></p>
 			<dl class="datos">
 				for _, c := range checks {
 					if c.Clave != salud.Base && c.Clave != salud.Jigd {
 						<div>
-							<dt>{ c.Nombre }</dt>
+							<dt>{ c.NombreIn(ctx) }</dt>
 							<dd>
 								switch c.Estado {
 									case salud.Bien:
-										@ui.Pill("ok", "Bien")
+										@ui.Pill("ok", textos.OrgAGood.T(ctx))
 									case salud.Mal:
-										@ui.Pill("peligro", "Mal")
+										@ui.Pill("peligro", textos.OrgABad.T(ctx))
 									default:
-										@ui.Pill("neutro", "Sin dato")
+										@ui.Pill("neutro", textos.OrgANoData.T(ctx))
 								}
-								<span>{ " " + c.Detalle }</span>
+								<span>{ " " + c.DetalleIn(ctx) }</span>
 								if c.Remedio != "" {
-									<span class="mut">{ " " + c.Remedio }</span>
+									<span class="mut">{ " " + c.RemedioIn(ctx) }</span>
 								}
 								if c.Silenciada != nil {
-									<span class="mut">{ " Silenciada hasta el " + c.Silenciada.UTC().Format("2006-01-02 15:04") + " UTC." }</span>
+									<span class="mut">{ " " + textos.OrgAMutedUntil.T(ctx, c.Silenciada.UTC().Format("2006-01-02 15:04")) }</span>
 								}
 							</dd>
 						</div>
@@ -218,52 +221,52 @@ templ adminSelect(id, name, selected string, opts []vbase.AuditOption) {
 	</select>
 }
 
-func adminKinds() []vbase.AuditOption {
-	return []vbase.AuditOption{{Value: "", Label: "Todas"}, {Value: "persona", Label: "Personas"}, {Value: "agente", Label: "Agentes"}}
+func adminKinds(ctx context.Context) []vbase.AuditOption {
+	return []vbase.AuditOption{{Value: "", Label: textos.OrgAAllF.T(ctx)}, {Value: "persona", Label: textos.OrgAPeople.T(ctx)}, {Value: "agente", Label: textos.ComunAgentes.T(ctx)}}
 }
 
-func adminStates() []vbase.AuditOption {
-	return []vbase.AuditOption{{Value: "", Label: "Todas"}, {Value: "activa", Label: "Activas"}, {Value: "desactivada", Label: "Desactivadas"}, {Value: "administradora", Label: "Con rol de administración"}}
+func adminStates(ctx context.Context) []vbase.AuditOption {
+	return []vbase.AuditOption{{Value: "", Label: textos.OrgAAllF.T(ctx)}, {Value: "activa", Label: textos.OrgAActive.T(ctx)}, {Value: "desactivada", Label: textos.OrgADeactivatedF.T(ctx)}, {Value: "administradora", Label: textos.OrgAWithAdminRole.T(ctx)}}
 }
 
 templ AdminAccountsPage(vm AdminAccountsVM) {
 	@ui.Shell(vbase.ShellProps(ctx, vm.Page, "")) {
 		<div class="pagina pagina-ancha admin">
-			@vbase.AdminHeader("cuentas", "Cuentas", "Personas y agentes de la instalación. Desactivar una cuenta cierra sus sesiones y revoca sus tokens.")
-			<form class="filtros" method="get" action="/admin/cuentas" role="search" aria-label="Buscar cuentas">
+			@vbase.AdminHeader("cuentas", textos.OrgAAccounts.T(ctx), textos.OrgAAccountsDesc.T(ctx))
+			<form class="filtros" method="get" action="/admin/cuentas" role="search" aria-label={ textos.OrgASearchAccounts.T(ctx) }>
 				<div class="filtros-fila">
-					@ui.TextInput(ui.FieldProps{ID: "ad-q", Name: "q", Type: "search", Label: "Buscar", Value: vm.Q, Placeholder: "nombre, usuario o correo"})
-					@ui.Field(ui.FieldProps{ID: "ad-tipo", Label: "Tipo"}) {
-						@adminSelect("ad-tipo", "tipo", vm.Kind, adminKinds())
+					@ui.TextInput(ui.FieldProps{ID: "ad-q", Name: "q", Type: "search", Label: textos.ComunBuscar.T(ctx), Value: vm.Q, Placeholder: textos.OrgASearchWho.T(ctx)})
+					@ui.Field(ui.FieldProps{ID: "ad-tipo", Label: textos.OrgAType.T(ctx)}) {
+						@adminSelect("ad-tipo", "tipo", vm.Kind, adminKinds(ctx))
 					}
-					@ui.Field(ui.FieldProps{ID: "ad-estado", Label: "Estado"}) {
-						@adminSelect("ad-estado", "estado", vm.State, adminStates())
+					@ui.Field(ui.FieldProps{ID: "ad-estado", Label: textos.ComunEstado.T(ctx)}) {
+						@adminSelect("ad-estado", "estado", vm.State, adminStates(ctx))
 					}
-					@ui.Field(ui.FieldProps{ID: "ad-alta", Label: "Alta"}) {
-						@adminSelect("ad-alta", "alta", adminAlta(vm.Recent), adminAltaOptions())
+					@ui.Field(ui.FieldProps{ID: "ad-alta", Label: textos.OrgASignupDate.T(ctx)}) {
+						@adminSelect("ad-alta", "alta", adminAlta(vm.Recent), adminAltaOptions(ctx))
 					}
 				</div>
 				<div class="filtros-acciones">
-					@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Buscar", Type: "submit"})
+					@ui.Button(ui.ButtonProps{Variant: "primario", Label: textos.ComunBuscar.T(ctx), Type: "submit"})
 					if vm.Active {
-						@ui.LinkButton(ui.ButtonProps{Variant: "fantasma", Label: "Quitar filtros", Href: "/admin/cuentas"})
+						@ui.LinkButton(ui.ButtonProps{Variant: "fantasma", Label: textos.OrgAClearFilters.T(ctx), Href: "/admin/cuentas"})
 					}
-					<a href="/admin/cuentas.csv" download>Lista de accesos (CSV)</a>
+					<a href="/admin/cuentas.csv" download>{ textos.OrgASignInList.T(ctx) }</a>
 				</div>
 			</form>
 			if len(vm.Rows) == 0 {
-				@ui.EmptyState("Ninguna cuenta cumple eso", "Prueba con otro nombre o quita los filtros.", nil)
+				@ui.EmptyState(textos.OrgANoAccounts.T(ctx), textos.OrgANoAccountsHint.T(ctx), nil)
 			} else {
 				<form id="lote" class="form-acciones" method="post" action="/admin/cuentas/suspender">
 					<input type="hidden" name="volver" value={ vm.Return }/>
-					@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Suspender las marcadas", Small: true, Type: "submit"})
+					@ui.Button(ui.ButtonProps{Variant: "secundario", Label: textos.OrgASuspendChecked.T(ctx), Small: true, Type: "submit"})
 				</form>
 				<ul class="filas" role="list">
 					for _, a := range vm.Rows {
 						<li class="fila">
 							<div class="fila-id">
 								if a.Kind == "person" && !a.Self && !a.Disabled && !a.Admin {
-									<input type="checkbox" form="lote" name="cuenta" value={ a.Handle } aria-label={ "Marcar @" + a.Handle }/>
+									<input type="checkbox" form="lote" name="cuenta" value={ a.Handle } aria-label={ textos.OrgASelect.T(ctx, a.Handle) }/>
 								}
 								@ui.AvatarCuenta(a.Handle, a.Kind == "agent")
 								<div>
@@ -272,20 +275,20 @@ templ AdminAccountsPage(vm AdminAccountsVM) {
 										if a.Kind == "agent" {
 											@ui.AgenteDe(a.Handle)
 										} else {
-											{ adminKindLabel(a.Kind) }
+											{ adminKindLabel(ctx, a.Kind) }
 										}
-										· { vbase.Plural(a.Orgs, "organización", "organizaciones") } · { vbase.Plural(a.Sessions, "sesión", "sesiones") } · { vbase.Plural(a.Tokens, "token", "tokens") }</small>
+										· { textos.OrgANOrgs.T(ctx, a.Orgs) } · { textos.OrgANSessions.T(ctx, a.Sessions) } · { textos.OrgANTokens.T(ctx, a.Tokens) }</small>
 								</div>
 							</div>
 							<div class="fila-datos">
 								if a.Admin {
-									@ui.Pill("accion", "rol de administración")
+									@ui.Pill("accion", textos.OrgAAdminRole.T(ctx))
 								}
 								if a.Disabled {
-									@ui.Pill("peligro", "desactivada")
+									@ui.Pill("peligro", textos.OrgADeactivatedTag.T(ctx))
 								}
 								if a.Self {
-									<span class="mut">eres tú</span>
+									<span class="mut">{ textos.OrgAIsYou.T(ctx) }</span>
 								}
 							</div>
 							<div class="fila-acciones">
@@ -294,34 +297,34 @@ templ AdminAccountsPage(vm AdminAccountsVM) {
 										<input type="hidden" name="volver" value={ vm.Return }/>
 										if a.Admin {
 											<input type="hidden" name="cargo" value="quitar"/>
-											@ui.Button(ui.ButtonProps{Variant: "fantasma", Label: "Quitar rol de administración", Small: true, Type: "submit", Attrs: templ.Attributes{"hx-confirm": "¿Quitar a @" + a.Handle + " el rol de administración?"}})
+											@ui.Button(ui.ButtonProps{Variant: "fantasma", Label: textos.OrgARemoveAdmin.T(ctx), Small: true, Type: "submit", Attrs: templ.Attributes{"hx-confirm": textos.OrgARemoveAdminAsk.T(ctx, a.Handle)}})
 										} else {
 											<input type="hidden" name="cargo" value="dar"/>
-											@ui.Button(ui.ButtonProps{Variant: "fantasma", Label: "Dar rol de administración", Small: true, Type: "submit", Attrs: templ.Attributes{"hx-confirm": "¿Dar a @" + a.Handle + " el rol de administración? Controla toda la instalación."}})
+											@ui.Button(ui.ButtonProps{Variant: "fantasma", Label: textos.OrgAGiveAdmin.T(ctx), Small: true, Type: "submit", Attrs: templ.Attributes{"hx-confirm": textos.OrgAGiveAdminAsk.T(ctx, a.Handle)}})
 										}
 									</form>
 								}
 								if a.Kind == "person" {
-									@ui.LinkButton(ui.ButtonProps{Variant: "fantasma", Label: "Espacio", Small: true, Href: "/admin/cuentas/" + a.Handle + "/espacio"})
-									@ui.LinkButton(ui.ButtonProps{Variant: "fantasma", Label: "Agentes", Small: true, Href: "/admin/cuentas/" + a.Handle + "/agentes"})
+									@ui.LinkButton(ui.ButtonProps{Variant: "fantasma", Label: textos.OrgAStorage.T(ctx), Small: true, Href: "/admin/cuentas/" + a.Handle + "/espacio"})
+									@ui.LinkButton(ui.ButtonProps{Variant: "fantasma", Label: textos.ComunAgentes.T(ctx), Small: true, Href: "/admin/cuentas/" + a.Handle + "/agentes"})
 									<details class="admin-correo">
-										<summary>Cambiar dirección de avisos</summary>
+										<summary>{ textos.OrgAChangeAddrTitle.T(ctx) }</summary>
 										<form method="post" action={ templ.SafeURL("/admin/cuentas/" + a.Handle + "/correo") }>
 											<input type="hidden" name="volver" value={ vm.Return }/>
-											@ui.TextInput(ui.FieldProps{ID: "correo-" + a.Handle, Name: "correo", Type: "email", Label: "Dirección para @" + a.Handle, Optional: true, Hint: adminEmailHint(vm.MailOn)})
-											@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Cambiar dirección", Small: true, Type: "submit"})
+											@ui.TextInput(ui.FieldProps{ID: "correo-" + a.Handle, Name: "correo", Type: "email", Label: textos.OrgAAddressFor.T(ctx, a.Handle), Optional: true, Hint: adminEmailHint(ctx, vm.MailOn)})
+											@ui.Button(ui.ButtonProps{Variant: "secundario", Label: textos.OrgAChangeAddr.T(ctx), Small: true, Type: "submit"})
 										</form>
 									</details>
 								}
 								if a.Disabled {
 									<form method="post" action={ templ.SafeURL("/admin/cuentas/" + a.Handle + "/reactivar") }>
 										<input type="hidden" name="volver" value={ vm.Return }/>
-										@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Reactivar", Small: true, Type: "submit"})
+										@ui.Button(ui.ButtonProps{Variant: "secundario", Label: textos.OrgAReactivate.T(ctx), Small: true, Type: "submit"})
 									</form>
 								} else if !a.Self {
 									<form method="post" action={ templ.SafeURL("/admin/cuentas/" + a.Handle + "/desactivar") }>
 										<input type="hidden" name="volver" value={ vm.Return }/>
-										@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Desactivar", Small: true, Type: "submit", Attrs: templ.Attributes{"hx-confirm": "¿Desactivar a @" + a.Handle + "? Se cierran sus sesiones y se revocan sus tokens."}})
+										@ui.Button(ui.ButtonProps{Variant: "secundario", Label: textos.OrgADeactivate.T(ctx), Small: true, Type: "submit", Attrs: templ.Attributes{"hx-confirm": textos.OrgADeactivateAsk.T(ctx, a.Handle)}})
 									</form>
 								}
 							</div>
@@ -329,12 +332,12 @@ templ AdminAccountsPage(vm AdminAccountsVM) {
 					}
 				</ul>
 				if vm.Prev != "" || vm.Next != "" {
-					<nav class="paginas" aria-label="Páginas de cuentas">
+					<nav class="paginas" aria-label={ textos.OrgAAccountPages.T(ctx) }>
 						if vm.Prev != "" {
-							@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Anteriores", Href: vm.Prev})
+							@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: textos.OrgAPrevious.T(ctx), Href: vm.Prev})
 						}
 						if vm.Next != "" {
-							@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Siguientes", Href: vm.Next})
+							@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: textos.OrgANext.T(ctx), Href: vm.Next})
 						}
 					</nav>
 				}
@@ -343,10 +346,10 @@ templ AdminAccountsPage(vm AdminAccountsVM) {
 	}
 }
 
-func adminEmailHint(mailOn bool) string {
-	hint := "Rige enseguida, sin confirmarla. La anterior y la nueva reciben un aviso. Vacía, se quita."
+func adminEmailHint(ctx context.Context, mailOn bool) string {
+	hint := textos.OrgAEmailHint.T(ctx)
 	if !mailOn {
-		hint += " Este servidor todavía no envía correo."
+		hint += " " + textos.OrgAEmailNoMail.T(ctx)
 	}
 	return hint
 }
@@ -354,21 +357,21 @@ func adminEmailHint(mailOn bool) string {
 templ AdminOrgsPage(vm AdminOrgsVM) {
 	@ui.Shell(vbase.ShellProps(ctx, vm.Page, "")) {
 		<div class="pagina pagina-ancha admin">
-			@vbase.AdminHeader("organizaciones", "Organizaciones", "Todas las organizaciones de la instalación, con quién las dirige.")
-			<form class="filtros" method="get" action="/admin/organizaciones" role="search" aria-label="Buscar organizaciones">
+			@vbase.AdminHeader("organizaciones", textos.ComunOrganizaciones.T(ctx), textos.OrgAOrgsDesc.T(ctx))
+			<form class="filtros" method="get" action="/admin/organizaciones" role="search" aria-label={ textos.OrgASearchOrgs.T(ctx) }>
 				<div class="filtros-fila">
-					@ui.TextInput(ui.FieldProps{ID: "ao-q", Name: "q", Type: "search", Label: "Buscar", Value: vm.Q, Placeholder: "nombre o nombre corto"})
-					<label><input type="checkbox" name="sin-dueno" value="1" checked?={ vm.Ownerless }/> Sin dueño activo</label>
+					@ui.TextInput(ui.FieldProps{ID: "ao-q", Name: "q", Type: "search", Label: textos.ComunBuscar.T(ctx), Value: vm.Q, Placeholder: textos.OrgAOrgName.T(ctx)})
+					<label><input type="checkbox" name="sin-dueno" value="1" checked?={ vm.Ownerless }/> { textos.OrgANoActiveOwner.T(ctx) }</label>
 				</div>
 				<div class="filtros-acciones">
-					@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Buscar", Type: "submit"})
+					@ui.Button(ui.ButtonProps{Variant: "primario", Label: textos.ComunBuscar.T(ctx), Type: "submit"})
 					if vm.Q != "" || vm.Ownerless {
-						@ui.LinkButton(ui.ButtonProps{Variant: "fantasma", Label: "Quitar filtros", Href: "/admin/organizaciones"})
+						@ui.LinkButton(ui.ButtonProps{Variant: "fantasma", Label: textos.OrgAClearFilters.T(ctx), Href: "/admin/organizaciones"})
 					}
 				</div>
 			</form>
 			if len(vm.Rows) == 0 {
-				@ui.EmptyState("Ninguna organización cumple eso", "Prueba con otro nombre.", nil)
+				@ui.EmptyState(textos.OrgANoOrgs.T(ctx), textos.OrgATryAnotherName.T(ctx), nil)
 			} else {
 				<ul class="filas" role="list">
 					for _, o := range vm.Rows {
@@ -380,17 +383,17 @@ templ AdminOrgsPage(vm AdminOrgsVM) {
 									<small>
 										<span class="mono">{ o.Slug }</span>
 										if o.Owners != "" {
-											· dueños: <span class="mono">{ o.Owners }</span>
+											· { textos.OrgAOwners.T(ctx) }: <span class="mono">{ o.Owners }</span>
 										} else {
-											· <span class="mut">sin dueños activos</span>
+											· <span class="mut">{ textos.OrgANoOwners.T(ctx) }</span>
 										}
 									</small>
 								</div>
 							</div>
 							<div class="fila-datos">
-								<span>{ vbase.Plural(int(o.Members), "miembro", "miembros") }</span>
-								<span>{ vbase.Plural(int(o.Projects), "proyecto", "proyectos") }</span>
-								<time datetime={ o.CreatedAt.Time.UTC().Format("2006-01-02") }>{ vbase.Fecha(o.CreatedAt.Time) }</time>
+								<span>{ textos.OrgANMembers.T(ctx, int(o.Members)) }</span>
+								<span>{ textos.OrgANProjects.T(ctx, int(o.Projects)) }</span>
+								<time datetime={ o.CreatedAt.Time.UTC().Format("2006-01-02") }>{ orgAFecha(ctx, o.CreatedAt.Time) }</time>
 							</div>
 						</li>
 					}
@@ -403,44 +406,44 @@ templ AdminOrgsPage(vm AdminOrgsVM) {
 templ AdminOrgPage(vm AdminOrgVM) {
 	@ui.Shell(vbase.ShellProps(ctx, vm.Page, "")) {
 		<div class="pagina pagina-ancha admin">
-			@vbase.AdminHeader("organizaciones", vm.Org.Name, "Miembros de la organización, con su rol. Para cambiarlos, abre la organización: con el rol de administración de la instalación cuentas como dueño.")
+			@vbase.AdminHeader("organizaciones", vm.Org.Name, textos.OrgAOrgDesc.T(ctx))
 			<p class="aviso-bloque admin-abrir">
-				@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Abrir la organización", Href: "/orgs/" + vm.Org.Slug})
+				@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: textos.OrgAOpenOrg.T(ctx), Href: "/orgs/" + vm.Org.Slug})
 			</p>
 			<section class="seccion" aria-labelledby="ad-espacio-t">
-				<h2 id="ad-espacio-t">Espacio</h2>
+				<h2 id="ad-espacio-t">{ textos.OrgAStorage.T(ctx) }</h2>
 				if vm.Space.Error {
-					<p class="mut">Ahora mismo no se pudo medir.</p>
+					<p class="mut">{ textos.OrgAUnmeasured.T(ctx) }</p>
 				} else {
-					<p>Ocupa { vm.Space.Used } de { vm.Space.Limit }.</p>
+					<p>{ textos.OrgAUses.T(ctx, vm.Space.Used, vm.Space.Limit) }</p>
 					if vm.Space.Person != "" {
-						<p class="campo-ayuda">Cuenta en el espacio de <a href={ templ.SafeURL("/admin/cuentas/" + vm.Space.Person + "/espacio") }>{ "@" + vm.Space.Person }</a>, que la creó: la cifra incluye lo demás que tiene, y el tope se sube allí.</p>
+						<p class="campo-ayuda">{ textos.OrgACountsIn.T(ctx) } <a href={ templ.SafeURL("/admin/cuentas/" + vm.Space.Person + "/espacio") }>{ "@" + vm.Space.Person }</a>{ textos.OrgACountsInAfter.T(ctx) }</p>
 					}
 				}
 			</section>
 			if len(vm.Plans) > 0 {
 				<section class="seccion" aria-labelledby="ad-plan-t">
-					<h2 id="ad-plan-t">Plan</h2>
-					<p class="mut">Está en el plan { vm.InUse }. No se cobra nada; si el nuevo permite menos de lo que ya usa, nada se borra y solo se bloquea crear más.</p>
+					<h2 id="ad-plan-t">{ textos.OrgAPlan.T(ctx) }</h2>
+					<p class="mut">{ textos.OrgAOnPlan.T(ctx, vm.InUse) }</p>
 					<form class="en-linea" method="post" action={ templ.SafeURL("/admin/organizaciones/" + vm.Org.Slug + "/plan") }>
-						@ui.Field(ui.FieldProps{ID: "ad-plan", Label: "Plan nuevo"}) {
+						@ui.Field(ui.FieldProps{ID: "ad-plan", Label: textos.OrgANewPlan.T(ctx)}) {
 							@adminSelect("ad-plan", "plan", vm.Plan, vm.Plans)
 						}
-						@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Cambiar plan", Type: "submit"})
+						@ui.Button(ui.ButtonProps{Variant: "secundario", Label: textos.OrgAChangePlan.T(ctx), Type: "submit"})
 					</form>
 				</section>
 			}
 			if len(vm.Networks) > 0 {
 				<section class="seccion" aria-labelledby="ad-redes-t">
-					<h2 id="ad-redes-t">Redes permitidas</h2>
-					<p>Fuera de estas redes solo se ve lo público de la organización: <span class="mono">{ strings.Join(vm.Networks, ", ") }</span></p>
-					<p class="campo-ayuda">Quítalas si sus dueños se quedaron fuera. Pueden volver a ponerlas.</p>
-					<form method="post" action={ templ.SafeURL("/admin/organizaciones/" + vm.Org.Slug + "/redes/quitar") } hx-confirm="¿Quitar el límite de redes? Se podrá entrar en la organización desde cualquier dirección.">
-						@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Quitar el límite de redes", Type: "submit"})
+					<h2 id="ad-redes-t">{ textos.OrgANetworks.T(ctx) }</h2>
+					<p>{ textos.OrgANetworksOutside.T(ctx) } <span class="mono">{ strings.Join(vm.Networks, ", ") }</span></p>
+					<p class="campo-ayuda">{ textos.OrgANetworksHint.T(ctx) }</p>
+					<form method="post" action={ templ.SafeURL("/admin/organizaciones/" + vm.Org.Slug + "/redes/quitar") } hx-confirm={ textos.OrgANetworksAsk.T(ctx) }>
+						@ui.Button(ui.ButtonProps{Variant: "secundario", Label: textos.OrgANetworksRemove.T(ctx), Type: "submit"})
 					</form>
 				</section>
 			}
-			<section class="seccion" aria-label="Miembros">
+			<section class="seccion" aria-label={ textos.OrgAMembers.T(ctx) }>
 				<ul class="filas" role="list">
 					for _, m := range vm.Members {
 						<li class="fila">
@@ -453,15 +456,15 @@ templ AdminOrgPage(vm AdminOrgVM) {
 										if m.Kind == "agent" {
 											@ui.AgenteDe(m.Handle)
 										} else {
-											{ adminKindLabel(m.Kind) }
+											{ adminKindLabel(ctx, m.Kind) }
 										}
-										· desde { vbase.Fecha(m.CreatedAt.Time) }
+										· { textos.OrgASince.T(ctx, orgAFecha(ctx, m.CreatedAt.Time)) }
 									</small>
 								</div>
 							</div>
 							<div class="fila-datos">
 								if m.DisabledAt.Valid {
-									@ui.Pill("peligro", "desactivada")
+									@ui.Pill("peligro", textos.OrgADeactivatedTag.T(ctx))
 								}
 								@vbase.RolePill(authz.Role(m.Role))
 							</div>
@@ -474,11 +477,11 @@ templ AdminOrgPage(vm AdminOrgVM) {
 }
 
 // adminMode dice en palabras cómo corre la instalación (JIGHUB_MODE).
-func adminMode(mode string) string {
+func adminMode(ctx context.Context, mode string) string {
 	if mode == "cloud" {
-		return "nube, varias empresas"
+		return textos.OrgAModeCloud.T(ctx)
 	}
-	return "una empresa"
+	return textos.OrgAModeOne.T(ctx)
 }
 
 // adminUnapplied es el aviso de lo anotado como eliminado que la base todavía tiene (purgados.go).
@@ -486,13 +489,10 @@ templ adminUnapplied(counts string) {
 	if counts != "" {
 		<section class="bienvenida-aviso" aria-labelledby="ad-purga-t">
 			<div>
-				<h2 id="ad-purga-t">Cosas eliminadas que esta base todavía tiene</h2>
+				<h2 id="ad-purga-t">{ textos.OrgAUnappliedTitle.T(ctx) }</h2>
 				<p>
-					La lista de lo eliminado tiene líneas sin aplicar ({ counts }). No se ha borrado nada de eso: lo que haya vuelto
-					con una restauración está en cuarentena. Las cuentas no entran, las imágenes y los fragmentos no se sirven y un
-					proyecto con textos eliminados queda cerrado. Arrancar con <code>JIGHUB_PURGA=borrar</code> elimina lo que no sean
-					cuentas, y además enciende el borrado de lo que su autor borró hace más de 30 días. O decide uno a uno en
-					<a href="/admin/borrados-restaurados">Borrados restaurados</a>.
+					{ textos.OrgAUnappliedBefore.T(ctx, counts) } <code>JIGHUB_PURGA=borrar</code> { textos.OrgAUnappliedAfter.T(ctx) }
+					<a href="/admin/borrados-restaurados">{ textos.OrgARestored.T(ctx) }</a>.
 				</p>
 			</div>
 		</section>
@@ -501,12 +501,12 @@ templ adminUnapplied(counts string) {
 
 templ adminPublicReadsView(vm AdminReadsVM) {
 	<section class="seccion" aria-labelledby="ad-lecturas-t">
-		<h2 id="ad-lecturas-t">Clonar sin cuenta</h2>
+		<h2 id="ad-lecturas-t">{ textos.OrgAReadsTitle.T(ctx) }</h2>
 		<p class="mut">
 			if vm.On && vm.Blocked == "" {
-				Encendido: cualquiera puede copiar con jig los proyectos públicos, enteros, con su historia.
+				{ textos.OrgAReadsOn.T(ctx) }
 			} else {
-				Apagado: para copiar un proyecto con jig hace falta una cuenta.
+				{ textos.OrgAReadsOff.T(ctx) }
 			}
 		</p>
 		if vm.Blocked != "" {
@@ -515,15 +515,15 @@ templ adminPublicReadsView(vm AdminReadsVM) {
 		if vm.On {
 			<form method="post" action="/admin/lecturas">
 				<input type="hidden" name="lecturas" value="apagar"/>
-				@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Apagar", Type: "submit"})
+				@ui.Button(ui.ButtonProps{Variant: "secundario", Label: textos.OrgATurnOff.T(ctx), Type: "submit"})
 			</form>
-			<p class="mut">Si al encenderlo no lo aplicaste en el servidor, ejecuta allí la orden <span class="mono">lecturas aplicar</span> de tu instalación.</p>
+			<p class="mut">{ textos.OrgAReadsApplyOff.T(ctx) } <span class="mono">{ readsCommand }</span> { textos.OrgAOfInstall.T(ctx) }</p>
 		} else if vm.Blocked == "" {
 			<form method="post" action="/admin/lecturas">
 				<input type="hidden" name="lecturas" value="encender"/>
-				@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Encender", Type: "submit"})
+				@ui.Button(ui.ButtonProps{Variant: "secundario", Label: textos.OrgATurnOn.T(ctx), Type: "submit"})
 			</form>
-			<p class="mut">Además hay que aplicarlo en el servidor con la orden <span class="mono">lecturas aplicar</span> de tu instalación.</p>
+			<p class="mut">{ textos.OrgAReadsApplyOn.T(ctx) } <span class="mono">{ readsCommand }</span> { textos.OrgAOfInstall.T(ctx) }</p>
 		}
 	</section>
 }

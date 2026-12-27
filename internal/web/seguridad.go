@@ -4,8 +4,6 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
-	"jighub/internal/mcpsrv"
-	"jighub/internal/tope"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -16,13 +14,16 @@ import (
 	"jighub/internal/api"
 	"jighub/internal/config"
 	"jighub/internal/diseno"
+	"jighub/internal/idioma"
+	"jighub/internal/mcpsrv"
 	"jighub/internal/migrate"
 	"jighub/internal/obs"
 	"jighub/internal/packages"
 	"jighub/internal/releases"
 	"jighub/internal/ritmo"
 	"jighub/internal/tasks"
-	"jighub/internal/web/vistas/vbase"
+	"jighub/internal/textos"
+	"jighub/internal/tope"
 	"jighub/internal/web/vistas/vcodigo"
 	"jighub/internal/web/vistas/vtrabajo"
 )
@@ -122,7 +123,7 @@ func unlimited(path string) bool {
 
 func bodyLimit(path string) int64 {
 	switch {
-	case strings.HasPrefix(path, registryPrefix): // va primero: un paquete puede llamarse «propuestas» o «subir»
+	case registryPath(path): // va primero: un paquete puede llamarse «propuestas» o «subir»
 		return registryBodyLimit(path)
 	case api.IsIssueArchiveUpload(path): // un archivo de issues, como en la web
 		return issueLoadBodyLimit
@@ -152,8 +153,6 @@ func bodyLimit(path string) int64 {
 		return patchFormMax
 	case strings.Contains(path, "/propuestas"):
 		return bodyLimitProposals
-	case path == vbase.FragmentsPath || strings.HasPrefix(path, vbase.FragmentsPath+"/"):
-		return fragmentFormBody
 	case isFileEditor(path): // un archivo de hasta 1 MiB codificado en un formulario
 		return vcodigo.MaxEditBody
 	case isIssueLoadUpload(path):
@@ -200,8 +199,11 @@ func isFileEditor(path string) bool {
 
 // bearsToken dice si es una petición a la API o a /mcp que trae un token.
 func bearsToken(r *http.Request) bool {
+	if registryPath(r.URL.Path) { // cargo manda el token suelto; pip y docker, como Basic
+		return r.Header.Get("Authorization") != ""
+	}
 	scheme, _, _ := strings.Cut(r.Header.Get("Authorization"), " ")
-	return strings.EqualFold(scheme, "Bearer") && (strings.HasPrefix(r.URL.Path, "/api/") || r.URL.Path == "/mcp" || strings.HasPrefix(r.URL.Path, registryPrefix))
+	return strings.EqualFold(scheme, "Bearer") && (strings.HasPrefix(r.URL.Path, "/api/") || r.URL.Path == "/mcp")
 }
 
 // routePath es la dirección partida como la parte el enrutador: cada segmento decodificado, con las barras que iban dentro de él
@@ -269,9 +271,9 @@ func (s *Server) guardWith(next http.Handler, lim *windowLimiter) http.Handler {
 			if by != "" {
 				account = proven.account(sum)
 			}
-			charged, key, scope, whose := l, ip, "address", "desde tu dirección"
+			charged, key, scope, whose := l, ip, "address", textos.CodigoAnalisisDesdeDireccion
 			if account != "" {
-				charged, key, scope, whose = accountLimit(by), account, "account", "de tu cuenta"
+				charged, key, scope, whose = accountLimit(by), account, "account", textos.CodigoAnalisisDeTuCuenta
 			}
 			if ok, retry := charged.allow(key); !ok {
 				obs.CountRateLimited(obs.LimiterGlobal)
@@ -307,18 +309,18 @@ func (s *Server) guardWith(next http.Handler, lim *windowLimiter) http.Handler {
 			max := bodyLimit(path)
 			if r.ContentLength > max {
 				obs.CountBodyTooLarge()
-				detail := "Vuelve atrás y acórtalo, o súbelo como archivo."
+				detail := textos.CodigoAnalisisAcortalo.T(r.Context())
 				if isIssueLoadUpload(r.URL.Path) {
-					detail = "El archivo de issues puede pesar hasta 256 MiB. Vuelve atrás y elige otro."
+					detail = textos.CodigoAnalisisTopeIssues.T(r.Context())
 				}
 				if isIssueCSVUpload(r.URL.Path) {
-					detail = "El CSV puede pesar hasta 5 MiB. Pártelo en varios: lo ya importado no se duplica."
+					detail = textos.CodigoAnalisisTopeCSV.T(r.Context())
 				}
-				plain := "El cuerpo de la petición es demasiado grande."
-				if strings.HasPrefix(path, registryPrefix) {
+				plain := "El cuerpo de la petición es demasiado grande." // idioma: no
+				if registryPath(path) {
 					plain = packages.TooLargeMsg()
 				}
-				refuseEarly(w, r, http.StatusRequestEntityTooLarge, "Es demasiado grande para enviarlo", detail, plain)
+				refuseEarly(w, r, http.StatusRequestEntityTooLarge, textos.CodigoAnalisisMuyGrande.T(r.Context()), detail, plain)
 				return
 			}
 			r.Body = http.MaxBytesReader(w, r.Body, max)
@@ -328,11 +330,11 @@ func (s *Server) guardWith(next http.Handler, lim *windowLimiter) http.Handler {
 }
 
 // tooMany es el 429 de la puerta: qué cupo fue y cuándo reintentar; a la API y a /mcp, en su forma de error.
-func tooMany(w http.ResponseWriter, r *http.Request, scope, whose string, top, secs int) {
+func tooMany(w http.ResponseWriter, r *http.Request, scope string, whose idioma.Texto, top, secs int) {
 	w.Header().Set("Retry-After", strconv.Itoa(secs))
 	wait := strconv.Itoa(secs) + " s"
-	limit := fmt.Sprintf(" (el máximo es %d por minuto)", top)
-	plain := "Demasiadas peticiones " + whose + limit + ". Espera " + wait + " y vuelve a intentar."
+	limit := fmt.Sprintf(" (el máximo es %d por minuto)", top)                                                     // idioma: no
+	plain := "Demasiadas peticiones " + whose.En(idioma.ES) + limit + ". Espera " + wait + " y vuelve a intentar." // idioma: no
 	if strings.HasPrefix(r.URL.Path, "/api/") || r.URL.Path == "/mcp" {
 		h := w.Header()
 		h.Set("Cache-Control", "no-store")
@@ -342,8 +344,8 @@ func tooMany(w http.ResponseWriter, r *http.Request, scope, whose string, top, s
 			"details": map[string]any{"scope": scope, "limit_per_minute": top, "remaining": 0, "retry_after_seconds": secs}}})
 		return
 	}
-	refuseEarly(w, r, http.StatusTooManyRequests, "Demasiadas peticiones seguidas",
-		"Llegaste al máximo de peticiones "+whose+limit+". Espera "+wait+", vuelve atrás y envía de nuevo.", plain)
+	refuseEarly(w, r, http.StatusTooManyRequests, textos.CodigoAnalisisSeguidas.T(r.Context()),
+		textos.CodigoAnalisisLlegaste.T(r.Context(), whose.T(r.Context()), top, wait), plain)
 }
 
 // refuseEarly rechaza antes de atender: a un navegador, la página de error (sin consultar nada); a un programa, una línea.
@@ -351,7 +353,7 @@ func refuseEarly(w http.ResponseWriter, r *http.Request, status int, head, detai
 	h := w.Header()
 	h.Set("Cache-Control", "no-store")
 	setNotice(w, r, head+". "+detail)
-	if strings.HasPrefix(r.URL.Path, registryPrefix) { // npm y curl: la forma del registro, no la página ni texto suelto
+	if registryPath(r.URL.Path) { // npm y curl: la forma del registro, no la página ni texto suelto
 		regRefuse(w, status, plain)
 		return
 	}

@@ -6,7 +6,6 @@ package web
 import (
 	"context"
 	"errors"
-	"fmt"
 	"log/slog"
 	"net/http"
 	"strings"
@@ -20,6 +19,7 @@ import (
 	"jighub/internal/claves"
 	"jighub/internal/notify"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 	"jighub/internal/webhooks"
 )
@@ -36,10 +36,10 @@ func init() {
 			g.HandleFunc("POST "+base+"/parada", s.acct(s.agentResume))
 		}
 	})
-	vbase.AuditLabels[audit.AgentHalted] = "Paró a un agente"
-	vbase.AuditLabels[audit.AgentUnhalted] = "Reanudó a un agente parado"
-	vbase.AuditLabels[audit.SwarmHalted] = "Paró el enjambre de un proyecto"
-	vbase.AuditLabels[audit.SwarmResumed] = "Reanudó el enjambre de un proyecto"
+	vbase.AuditText(audit.AgentHalted, textos.OrgEAudParoAgente)
+	vbase.AuditText(audit.AgentUnhalted, textos.OrgEAudReanudoParado)
+	vbase.AuditText(audit.SwarmHalted, textos.OrgEAudParoEnjambre)
+	vbase.AuditText(audit.SwarmResumed, textos.OrgEAudReanudoEnjambre)
 }
 
 func (s *Server) swarmHaltState(ctx context.Context, p store.Project) vbase.SwarmHaltVM {
@@ -59,12 +59,12 @@ func (s *Server) swarmHalt(w http.ResponseWriter, r *http.Request, ref vbase.Pro
 	}
 	err := s.accounts.HaltProject(r.Context(), accounts.Caller{Actor: actorOf(&u), IP: clientIP(r)}, ref.Project,
 		strings.TrimPrefix(ref.Base(), "/"), formVal(r, "motivo"))
-	s.finish(w, r, ref.Base()+"/enjambre", err, "Enjambre parado. Los agentes leen y preguntan, pero no entran cambios ni toman tareas.")
+	s.finish(w, r, ref.Base()+"/enjambre", err, textos.OrgEEnjambreParado.T(r.Context()))
 }
 
 func (s *Server) swarmResume(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u store.User) {
 	err := s.accounts.ResumeProject(r.Context(), accounts.Caller{Actor: actorOf(&u), IP: clientIP(r)}, ref.Project)
-	s.finish(w, r, ref.Base()+"/enjambre", err, "Enjambre reanudado.")
+	s.finish(w, r, ref.Base()+"/enjambre", err, textos.OrgEEnjambreReanudado.T(r.Context()))
 }
 
 func (s *Server) agentHaltAll(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
@@ -72,18 +72,18 @@ func (s *Server) agentHaltAll(w http.ResponseWriter, r *http.Request, u store.Us
 		return
 	}
 	halted, err := s.accounts.HaltAgents(r.Context(), c, formVal(r, "motivo"))
-	msg := "Ningún agente nuevo que parar."
+	msg := textos.OrgENingunAgenteNuevo.T(r.Context())
 	if len(halted) > 0 {
-		msg = "Parados: " + strings.Join(halted, ", ") + "."
+		msg = textos.OrgEParados.T(r.Context(), strings.Join(halted, ", "))
 	}
 	s.finish(w, r, "/ajustes/agentes", err, msg)
 }
 
 func (s *Server) agentResumeAll(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
 	resumed, err := s.accounts.ResumeAgents(r.Context(), c)
-	msg := "No había ningún agente parado."
+	msg := textos.OrgENingunAgenteParado.T(r.Context())
 	if len(resumed) > 0 {
-		msg = "Reanudados: " + strings.Join(resumed, ", ") + "."
+		msg = textos.OrgEReanudados.T(r.Context(), strings.Join(resumed, ", "))
 	}
 	s.finish(w, r, "/ajustes/agentes", err, msg)
 }
@@ -93,7 +93,7 @@ func (s *Server) agentResume(w http.ResponseWriter, r *http.Request, u store.Use
 	if !ok {
 		return
 	}
-	s.finish(w, r, base, s.accounts.ResumeAgent(r.Context(), c, a), "@"+a.Handle+" vuelve a poder actuar.")
+	s.finish(w, r, base, s.accounts.ResumeAgent(r.Context(), c, a), textos.OrgEVuelveAActuar.T(r.Context(), a.Handle))
 }
 
 // agentStateEvent cuenta por webhook y al recoger eventos lo que se paró o vuelve (webhooks/paradas.go).
@@ -120,9 +120,11 @@ func (s *Server) haltNotice(ctx context.Context, n accounts.HaltNotice) {
 		return
 	}
 	ctx = otherCtx(context.WithoutCancel(ctx))
-	why := ""
-	if n.Reason != "" {
-		why = " Motivo: " + n.Reason + "."
+	why := func(lc context.Context) string {
+		if n.Reason == "" {
+			return ""
+		}
+		return textos.OrgEAvisoMotivo.T(lc, n.Reason)
 	}
 	ev := notify.Event{Kind: notify.KindAgentLimit, Actor: n.By.Handle, Mail: notify.CatReply}
 	if n.Project != nil {
@@ -131,9 +133,10 @@ func (s *Server) haltNotice(ctx context.Context, n accounts.HaltNotice) {
 			slog.Warn("parada: no se supo a quién avisar", "proyecto", n.Name, "error", err)
 			return
 		}
-		ev.Project, ev.Targets, ev.Subject = *n.Project, to, "enjambre "+n.Name
-		ev.Title = fmt.Sprintf("@%s paró el enjambre de %s", n.By.Handle, n.Name)
-		ev.Body = "Sus agentes no entran cambios ni toman tareas hasta que una persona lo reanude." + why
+		ev.Project, ev.Targets, ev.Subject = *n.Project, to, "enjambre "+n.Name // idioma: no (identificador)
+		lc := s.taskLang(ctx, to)
+		ev.Title = textos.OrgEAvisoParoEnjambre.T(lc, n.By.Handle, n.Name)
+		ev.Body = textos.OrgEAvisoParoEnjambreCuerpo.T(lc) + why(lc)
 		ev.Href = "/" + n.Name + "/enjambre"
 	} else {
 		if n.By.Token == nil {
@@ -143,9 +146,10 @@ func (s *Server) haltNotice(ctx context.Context, n accounts.HaltNotice) {
 		for _, a := range n.Agents {
 			names = append(names, "@"+a.Handle)
 		}
-		ev.Targets, ev.Subject = []uuid.UUID{n.By.ID}, "agentes parados"
-		ev.Title = "Se pararon tus agentes con un token"
-		ev.Body = strings.Join(names, ", ") + ". No entran cambios ni toman tareas hasta que los reanudes en la web." + why
+		ev.Targets, ev.Subject = []uuid.UUID{n.By.ID}, "agentes parados" // idioma: no (identificador)
+		lc := s.taskLang(ctx, ev.Targets)
+		ev.Title = textos.OrgEAvisoParadosToken.T(lc)
+		ev.Body = textos.OrgEAvisoParadosTokenCuerpo.T(lc, strings.Join(names, ", ")) + why(lc)
 		ev.Href = "/ajustes/agentes"
 	}
 	if len(ev.Targets) == 0 {

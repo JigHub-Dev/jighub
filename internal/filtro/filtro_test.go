@@ -21,7 +21,7 @@ func TestRechazosConPalabras(t *testing.T) {
 	}
 	got := refused("InvalidArgument", "x", `{"reason":"not_source","files":[
 		{"path":"web/node_modules/a.js","why":"está en node_modules/, que se regenera","fix":"añade node_modules/ a .jigignore"},
-		{"path":"video.mp4","why":"ocupa 20971520 bytes y el tope es 10485760 ([land] max_file_bytes)","fix":"sácalo del proyecto"},
+		{"path":"video.mp4","why":"is too big","bytes":20971520,"max_bytes":10485760,"fix":"sácalo del proyecto"},
 		{"path":"a","why":"es un binario compilado (ELF)","fix":"bórralo"},{"path":"b","why":"w","fix":"f"}]}`)
 	for _, want := range []string{"solo se versiona código fuente", "web/node_modules/a.js está en node_modules/", "video.mp4 ocupa 20 MB y el máximo por archivo es 10 MB", "Arreglo: bórralo.", "Y 1 más."} {
 		if !strings.Contains(got, want) {
@@ -31,7 +31,7 @@ func TestRechazosConPalabras(t *testing.T) {
 	if got := refused("InvalidArgument", "x", `{"reason":"land_too_large","new_bytes":314572800,"max_bytes":268435456}`); !strings.Contains(got, "300 MB") || !strings.Contains(got, "256 MB") {
 		t.Error(got)
 	}
-	if got := refused("QuotaExceeded", "x", `{"used_bytes":1,"quota_bytes":1}`); !strings.Contains(got, "Ajustes → Espacio") {
+	if got := refused("QuotaExceeded", "x", `{"used_bytes":1,"quota_bytes":1}`); !strings.Contains(got, "Ajustes → Tu trabajo → Espacio") {
 		t.Error(got)
 	}
 	for _, err := range []error{errors.New("otro"), &jigd.Error{Code: "InvalidArgument", Message: "falta motive"}, &jigd.Error{Code: "Conflict", Details: json.RawMessage(`{"paths":["a"]}`)}} {

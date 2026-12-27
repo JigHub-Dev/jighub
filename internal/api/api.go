@@ -32,8 +32,8 @@ import (
 	"jighub/internal/comprobar"
 	"jighub/internal/congelacion"
 	"jighub/internal/cuentas"
+	"jighub/internal/esperapormi"
 	"jighub/internal/estadisticas"
-	"jighub/internal/fragmentos"
 	"jighub/internal/idempotencia"
 	"jighub/internal/informeuso"
 	"jighub/internal/integridad"
@@ -100,19 +100,20 @@ type API struct {
 	agentLimits *topesagente.Service
 	consumption ConsumptionTools // consumo.go
 	budgets     *presupuesto.Service
-	pkg         PackageTools    // Paquetes (paquetes.go)
-	checks      CheckTools      // checks.go
-	dep         DeploymentTools // despliegues.go
-	leaks       *claves.Service // claves.go
-	com         CommunityTools  // comunidad.go: bloqueos, interruptor y límites en las escrituras
-	wiki        *wiki.Service   // wiki.go
-	purged      *purgados.List  // avisos.go
-	mailOn      bool            // hoy.go: la instalación envía correo
-	t           Tools           // tools.go
-	sites       SiteTools       // sitios.go: solo con dominio de sitios
-	health      HealthSource    // salud.go: comprobaciones de la instalación
-	files       IssueFileTools  // issues_archivo.go
-	images      IssueImageTools // issues_imagenes.go: solo con JIGHUB_ISSUE_IMAGES
+	pkg         PackageTools       // Paquetes (paquetes.go)
+	checks      CheckTools         // checks.go
+	dep         DeploymentTools    // despliegues.go
+	leaks       *claves.Service    // claves.go
+	com         CommunityTools     // comunidad.go: bloqueos, interruptor y límites en las escrituras
+	wiki        *wiki.Service      // wiki.go
+	purged      *purgados.List     // avisos.go
+	waiting     *esperapormi.Cache // espera_por_mi.go: la cuenta de lo que espera, medio minuto
+	mailOn      bool               // hoy.go: la instalación envía correo
+	t           Tools              // tools.go
+	sites       SiteTools          // sitios.go: solo con dominio de sitios
+	health      HealthSource       // salud.go: comprobaciones de la instalación
+	files       IssueFileTools     // issues_archivo.go
+	images      IssueImageTools    // issues_imagenes.go: solo con JIGHUB_ISSUE_IMAGES
 
 	support func(context.Context) string // soporte.go: el informe de soporte
 
@@ -141,10 +142,7 @@ type API struct {
 	figures estadisticas.Guardadas
 	// plantillas_proyecto.go; nil: esas rutas contestan 503.
 	onb *onboarding.Service
-	// fragmentos.go; nil: esas rutas contestan 503.
-	snippets         *fragmentos.Service
-	snippetCommented func(context.Context, fragmentos.Fragment, fragmentos.Comment)
-	lim              *limiter
+	lim *limiter
 	// commits.go: ritmo de `POST …/commits`.
 	commitLim   *limiter
 	usage       *apiusage.Recorder // uso.go; nil: no se cuenta
@@ -231,7 +229,7 @@ func New(d Deps) *API {
 		d.AnonPerMinute = defaultAnonPerMinute
 	}
 	a := &API{d: d, au: audit.New(d.Q), mux: http.NewServeMux(), lim: newLimiter(time.Minute), orgAgentsPerMinute: d.TokenPerMinute,
-		idem: idempotencia.Store{DB: d.DB, Master: d.SecretKey}}
+		idem: idempotencia.Store{DB: d.DB, Master: d.SecretKey}, waiting: esperapormi.NewCache()}
 	a.handle("GET /api/v1/user", a.need(a.user))
 	a.handle("GET /api/v1/instance/health", a.need(a.instanceHealth)) // salud.go
 	a.handle(uploadInfoRoute, a.need(a.uploadInfo))                   // subida.go
@@ -273,6 +271,7 @@ func New(d Deps) *API {
 	a.registerExternalDefinitions()
 	a.registerGlobalSymbols()
 	a.registerImpact()
+	a.registerWhy() // porque_codigo.go
 	a.registerChangeSearch()
 	a.registerTicketSearch()
 	a.registerDiscussionSearch()
@@ -287,7 +286,6 @@ func New(d Deps) *API {
 	a.registerParticipants() // participantes.go
 	a.registerReminders()    // recordatorios.go
 	a.registerUnread()       // pendientes.go
-	a.registerFragments()
 	a.registerCommunity()
 	a.registerApps()
 	a.registerProjectTemplates()

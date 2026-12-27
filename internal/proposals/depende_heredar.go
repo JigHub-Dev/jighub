@@ -13,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // lockDependencies es el candado del proyecto con el que se añaden dependencias: sin él, dos a la vez cierran un círculo.
@@ -73,16 +74,18 @@ func inheritDependencies(ctx context.Context, tx pgx.Tx, project, original uuid.
 	err := tx.QueryRow(ctx, noRoomForPartsQuery, project, number, more, MaxDependencies).Scan(&full)
 	switch {
 	case err == nil:
-		return nil, fail("#%d depende de #%d y no le caben %d dependencias más (como mucho, %d): haz menos grupos o que le quiten alguna antes. No se repartió nada.",
-			full, number, more, MaxDependencies)
+		return nil, decir(func(c context.Context) string {
+			return textos.RevisionCompararPropRepartoDepende.T(c, full, number) + " " + textos.RevisionCompararPropRepartoNoCaben.T(c, more, MaxDependencies)
+		})
 	case !errors.Is(err, pgx.ErrNoRows):
 		return nil, err
 	}
 	err = tx.QueryRow(ctx, noRoomForStackedQuery, project, number, len(parts), MaxDependencies).Scan(&full)
 	switch {
 	case err == nil:
-		return nil, fail("#%d iba encima de #%d (está cerrada) y no le caben %d dependencias más (como mucho, %d): haz menos grupos o que le quiten alguna antes. No se repartió nada.",
-			full, number, len(parts), MaxDependencies)
+		return nil, decir(func(c context.Context) string {
+			return textos.RevisionCompararPropRepartoEncima.T(c, full, number) + " " + textos.RevisionCompararPropRepartoNoCaben.T(c, len(parts), MaxDependencies)
+		})
 	case !errors.Is(err, pgx.ErrNoRows):
 		return nil, err
 	}
@@ -125,7 +128,7 @@ func (s *Service) tellHeirs(ctx context.Context, p store.Project, by store.User,
 			_ = s.conv.RecordEvent(ctx, Subject(s.cp(ctx, p), h.number), convActor(by), eventDependsOn, map[string]any{"on": on})
 		}
 		if h.open {
-			s.autoOff(ctx, p, h.id, fmt.Sprintf("ahora depende de %s", numberList(parts)), &by.ID)
+			s.autoOff(ctx, p, h.id, fmt.Sprintf("ahora depende de %s", numberList(parts)), &by.ID) // idioma: no (se guarda con el evento)
 		}
 		s.changed(p, h.number)
 	}

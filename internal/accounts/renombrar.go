@@ -7,7 +7,6 @@ package accounts
 import (
 	"context"
 	"errors"
-	"fmt"
 	"strings"
 	"time"
 
@@ -18,10 +17,12 @@ import (
 	"jighub/internal/authz"
 	"jighub/internal/campoerr"
 	"jighub/internal/hechos"
+	"jighub/internal/idioma"
 	"jighub/internal/nombres"
 	"jighub/internal/rls"
 	"jighub/internal/sites"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // RenameLimit es cuántas veces puede cambiar de nombre una misma cosa en 30 días.
@@ -36,19 +37,19 @@ const (
 )
 
 // orgRenameBlockers es por qué una organización (o un espacio personal) no puede cambiar de nombre todavía.
-var orgRenameBlockers = map[string]string{
-	"instalacion": "Es la organización de esta instalación: su nombre está en la configuración del servidor y no se cambia desde aquí.",
-	"personal":    "Es un espacio personal: su nombre es el de la cuenta. Su persona lo cambia en Ajustes, Nombre de usuario.",
-	"paquetes":    "Tiene paquetes publicados. La dirección de cada uno lleva este nombre y quien lo instala dejaría de encontrarlo.",
-	"moderacion":  "La administración la tiene cerrada, o a alguno de sus proyectos: no se cambia hasta que se levante.",
-	"importando":  "Hay una importación o una migración sin terminar. Espera a que acabe o cancélala.",
+var orgRenameBlockers = map[string]idioma.Texto{
+	"instalacion": textos.OrgEOrgDeInstalacion,
+	"personal":    textos.OrgEEspacioPersonalNombre,
+	"paquetes":    textos.OrgEOrgConPaquetes,
+	"moderacion":  textos.OrgEOrgCerradaModeracion,
+	"importando":  textos.OrgEImportacionSinTerminar,
 }
 
-var projectRenameBlockers = map[string]string{
-	"nombre":     "Ese nombre no está disponible en esta organización. Elige otro.",
-	"moderacion": "La administración tiene cerrado el proyecto o su organización: no se cambia hasta que se levante.",
-	"paquetes":   "Tiene paquetes genéricos publicados. Su dirección de descarga lleva el nombre del proyecto y dejaría de existir.",
-	"importando": "Hay una importación o una migración sin terminar. Espera a que acabe o cancélala.",
+var projectRenameBlockers = map[string]idioma.Texto{
+	"nombre":     textos.OrgENombreNoDisponible,
+	"moderacion": textos.OrgEProyectoCerradoModeracion,
+	"paquetes":   textos.OrgEProyectoConPaquetes,
+	"importando": textos.OrgEImportacionSinTerminar,
 }
 
 // OrgRenamePreview es lo que la pantalla enseña antes de confirmar: por qué no se puede, o qué queda apuntando al nombre de antes.
@@ -72,7 +73,7 @@ type ProjectRenamePreview struct {
 
 func ownSession(c Caller) error {
 	if c.Actor.Token != nil || !c.Actor.IsHuman() {
-		return forbidden("Un nombre lo cambia una persona con su sesión en la web, no un token ni un agente.")
+		return errFijo(KindForbidden, textos.OrgENombreConSesion)
 	}
 	return nil
 }
@@ -82,7 +83,7 @@ func ownSession(c Caller) error {
 func newAddress(c Caller, current, raw string) (string, error) {
 	name := strings.ToLower(strings.TrimSpace(raw))
 	if name == current {
-		return "", invalid("«%s» es el nombre que ya tiene.", name)
+		return "", errCon1(KindInvalid, textos.OrgEYaEsElNombre, name)
 	}
 	if err := ValidHandle(name); err != nil {
 		return "", err
@@ -94,7 +95,9 @@ func newAddress(c Caller, current, raw string) (string, error) {
 }
 
 func nameInUse(name string) error {
-	return &Error{Kind: KindConflict, Reason: HandleTaken, Msg: fmt.Sprintf("«%s» ya está en uso, reservado o se parece demasiado a un nombre que ya existe. Elige otro.", name)}
+	e := errCon1(KindConflict, textos.OrgENombreEnUso, name)
+	e.Reason = HandleTaken
+	return e
 }
 
 // nameFree exige que nadie más tenga, ni haya tenido, el nombre o uno que se le parezca.
@@ -116,8 +119,15 @@ func (s *Service) renameRate(ctx context.Context, q store.Querier, kind string, 
 		return err
 	}
 	again := r.Oldest.Time.Add(renameWindow)
-	return &Error{Kind: KindRate, Retry: max(again.Sub(s.now()), time.Minute),
-		Msg: fmt.Sprintf("Ya se cambió %d veces en 30 días. Podrás volver a cambiarlo el %s.", RenameLimit, again.Format("02/01/2006"))}
+	e := errVisto(KindRate, func(ctx context.Context) string {
+		day := again.Format("02/01/2006")
+		if idioma.Actual(ctx) != idioma.ES {
+			day = idioma.Dia(ctx, again)
+		}
+		return textos.OrgECambiosDeNombre.T(ctx, RenameLimit, day)
+	})
+	e.Retry = max(again.Sub(s.now()), time.Minute)
+	return e
 }
 
 // orgBlocker es el motivo, o "", de que esa organización no pueda cambiar de nombre. personal permite el espacio personal (lo
@@ -193,11 +203,13 @@ func (s *Service) PreviewOrgRename(ctx context.Context, c Caller, org store.Orga
 	if err != nil {
 		return out, err
 	}
-	out.Blocker = orgRenameBlockers[why]
+	if msg, ok := orgRenameBlockers[why]; ok {
+		out.Blocker = msg.T(ctx)
+	}
 	if out.Blocker == "" {
 		var rate *Error
 		if err := s.renameRate(ctx, s.q, renamedOrg, org.ID); errors.As(err, &rate) {
-			out.Blocker = rate.Msg
+			out.Blocker = Mensaje(ctx, rate)
 		} else if err != nil {
 			return out, err
 		}
@@ -213,7 +225,7 @@ func (s *Service) RenameOrg(ctx context.Context, c Caller, org store.Organizatio
 		return org, err
 	}
 	if strings.TrimSpace(typed) != org.Slug {
-		return org, invalid("Para cambiarlo, escribe el nombre de ahora exactamente: «%s».", org.Slug)
+		return org, errCon1(KindInvalid, textos.OrgEParaCambiarEscribe, org.Slug)
 	}
 	name, err := newAddress(c, org.Slug, raw)
 	if err != nil {
@@ -235,14 +247,14 @@ func (s *Service) RenameOrg(ctx context.Context, c Caller, org store.Organizatio
 			return err
 		}
 		if cur.Slug != org.Slug {
-			return conflict("La organización cambió mientras lo confirmabas. Vuelve a abrir la página.")
+			return errFijo(KindConflict, textos.OrgEOrgCambioMientras)
 		}
 		why, err := s.orgBlocker(in, q, cur, false)
 		if err != nil {
 			return err
 		}
 		if msg, ok := orgRenameBlockers[why]; ok {
-			return conflict("%s", msg)
+			return errFijo(KindConflict, msg)
 		}
 		if err := s.renameRate(in, q, renamedOrg, cur.ID); err != nil {
 			return err
@@ -281,7 +293,7 @@ func (s *Service) renamingAccount(ctx context.Context, c Caller) (store.User, er
 		return u, err
 	}
 	if u.Kind != "person" {
-		return u, forbidden("El nombre de un agente es con el que firma en jig: no se cambia.")
+		return u, errFijo(KindForbidden, textos.OrgENombreDeAgente)
 	}
 	return u, nil
 }
@@ -293,7 +305,7 @@ func (s *Service) PreviewAccountRename(ctx context.Context, c Caller) (AccountRe
 	if err != nil {
 		return out, err
 	}
-	ctx = rls.Maintenance(ctx, "cambio de nombre de usuario: su espacio personal; cada consulta filtra por sus ids")
+	ctx = rls.Maintenance(ctx, "cambio de nombre de usuario: su espacio personal; cada consulta filtra por sus ids") // idioma: no
 	if out.Space, err = s.personalSpace(ctx, u); err != nil {
 		return out, err
 	}
@@ -303,7 +315,7 @@ func (s *Service) PreviewAccountRename(ctx context.Context, c Caller) (AccountRe
 			return out, err
 		}
 		if msg, ok := orgRenameBlockers[why]; ok {
-			out.Blocker = "Tu espacio personal se renombra contigo y ahora no puede. " + msg
+			out.Blocker = textos.OrgEEspacioSeRenombra.T(ctx, msg.T(ctx))
 		}
 		if out.Effects, err = s.q.CountOrgRenameEffects(ctx, out.Space.ID); err != nil {
 			return out, err
@@ -312,7 +324,7 @@ func (s *Service) PreviewAccountRename(ctx context.Context, c Caller) (AccountRe
 	if out.Blocker == "" {
 		var rate *Error
 		if err := s.renameRate(ctx, s.q, renamedUser, u.ID); errors.As(err, &rate) {
-			out.Blocker = rate.Msg
+			out.Blocker = Mensaje(ctx, rate)
 		} else if err != nil {
 			return out, err
 		}
@@ -327,13 +339,13 @@ func (s *Service) RenameAccount(ctx context.Context, c Caller, raw, typed string
 		return u, err
 	}
 	if strings.TrimPrefix(strings.TrimSpace(typed), "@") != u.Handle {
-		return u, invalid("Para cambiarlo, escribe tu nombre de usuario de ahora exactamente: «%s».", u.Handle)
+		return u, errCon1(KindInvalid, textos.OrgEEscribeTuUsuario, u.Handle)
 	}
 	name, err := newAddress(c, u.Handle, raw)
 	if err != nil {
 		return u, err
 	}
-	all := rls.Maintenance(ctx, "cambio de nombre de usuario: sus firmas están en varias organizaciones; cada consulta filtra por sus ids")
+	all := rls.Maintenance(ctx, "cambio de nombre de usuario: sus firmas están en varias organizaciones; cada consulta filtra por sus ids") // idioma: no
 	space, err := s.personalSpace(all, u)
 	if err != nil {
 		return u, err
@@ -358,7 +370,7 @@ func (s *Service) RenameAccount(ctx context.Context, c Caller, raw, typed string
 			return err
 		}
 		if cur.Handle != u.Handle {
-			return conflict("Tu nombre cambió mientras lo confirmabas. Vuelve a abrir la página.")
+			return errFijo(KindConflict, textos.OrgENombreCambioMientras)
 		}
 		if space != nil {
 			why, err := s.orgBlocker(in, q, *space, true)
@@ -366,7 +378,7 @@ func (s *Service) RenameAccount(ctx context.Context, c Caller, raw, typed string
 				return err
 			}
 			if msg, ok := orgRenameBlockers[why]; ok {
-				return conflict("Tu espacio personal se renombra contigo y ahora no puede. %s", msg)
+				return errVisto(KindConflict, func(ctx context.Context) string { return textos.OrgEEspacioSeRenombra.T(ctx, msg.T(ctx)) })
 			}
 		}
 		if err := s.renameRate(in, q, renamedUser, u.ID); err != nil {
@@ -423,11 +435,11 @@ func (s *Service) mayRenameProject(ctx context.Context, c Caller, p store.Projec
 func renameable(p store.Project) error {
 	switch {
 	case p.ArchivedAt.Valid:
-		return conflict("Está archivado: reábrelo antes de cambiarle la dirección.")
+		return errFijo(KindConflict, textos.OrgEArchivadoSinDireccion)
 	case p.JigdDoubtMs != nil:
 		return errInDoubt
 	case Replaced(p.JigdProject):
-		return conflict("Este registro está desligado de jig: no se le cambia la dirección.")
+		return errFijo(KindConflict, textos.OrgEDesligadoSinDireccion)
 	}
 	return nil
 }
@@ -441,7 +453,7 @@ func (s *Service) PreviewProjectRename(ctx context.Context, c Caller, p store.Pr
 	ctx = rls.WithOrg(ctx, p.OrgID)
 	var refusal *Error
 	if err := renameable(p); errors.As(err, &refusal) {
-		out.Blocker = refusal.Msg
+		out.Blocker = Mensaje(ctx, refusal)
 	} else if err != nil {
 		return out, err
 	}
@@ -450,11 +462,13 @@ func (s *Service) PreviewProjectRename(ctx context.Context, c Caller, p store.Pr
 		if err != nil {
 			return out, err
 		}
-		out.Blocker = projectRenameBlockers[why]
+		if msg, ok := projectRenameBlockers[why]; ok {
+			out.Blocker = msg.T(ctx)
+		}
 	}
 	if out.Blocker == "" {
 		if err := s.renameRate(ctx, s.q, renamedProject, p.ID); errors.As(err, &refusal) {
-			out.Blocker = refusal.Msg
+			out.Blocker = Mensaje(ctx, refusal)
 		} else if err != nil {
 			return out, err
 		}
@@ -470,14 +484,14 @@ func (s *Service) RenameProject(ctx context.Context, c Caller, p store.Project, 
 		return p, err
 	}
 	if strings.TrimSpace(typed) != p.Slug {
-		return p, invalid("Para cambiarlo, escribe el nombre de ahora exactamente: «%s».", p.Slug)
+		return p, errCon1(KindInvalid, textos.OrgEParaCambiarEscribe, p.Slug)
 	}
 	name := strings.TrimSpace(raw)
 	if name == p.Slug {
-		return p, campoerr.Con(invalid("«%s» es el nombre que ya tiene.", name), campoerr.Dato{Field: "slug", Expected: "un nombre distinto del actual"})
+		return p, campoerr.Con(errCon1(KindInvalid, textos.OrgEYaEsElNombre, name), campoerr.Dato{Field: "slug", Expected: "un nombre distinto del actual"}) // idioma: no (detalle de la API)
 	}
 	if !nombres.ValidProject(name) {
-		return p, campoerr.Con(invalid("El nombre corto del proyecto usa letras, números, punto, guion y guion bajo, y empieza por letra o número."), campoerr.Dato{Field: "slug", Expected: "letras, números, punto, guion y guion bajo, y empieza por letra o número"})
+		return p, campoerr.Con(errFijo(KindInvalid, textos.OrgENombreCorto), campoerr.Dato{Field: "slug", Expected: "letras, números, punto, guion y guion bajo, y empieza por letra o número"}) // idioma: no (detalle de la API)
 	}
 	if nombres.ReservedProject(name) {
 		return p, reservedLookalike(name)
@@ -504,7 +518,7 @@ func (s *Service) RenameProject(ctx context.Context, c Caller, p store.Project, 
 		}
 		cur, err := q.LockProjectForTransfer(in, p.ID)
 		if errors.Is(err, pgx.ErrNoRows) || err == nil && (cur.OrgID != p.OrgID || cur.Slug != p.Slug) {
-			return conflict("El proyecto cambió mientras lo confirmabas. Vuelve a abrir la página.")
+			return errFijo(KindConflict, textos.OrgEProyectoCambioMientras)
 		}
 		if err != nil {
 			return err
@@ -517,7 +531,7 @@ func (s *Service) RenameProject(ctx context.Context, c Caller, p store.Project, 
 			return err
 		}
 		if msg, ok := projectRenameBlockers[why]; ok {
-			return conflict("%s", msg)
+			return errFijo(KindConflict, msg)
 		}
 		if err := s.renameRate(in, q, renamedProject, cur.ID); err != nil {
 			return err
@@ -565,6 +579,10 @@ func (s *Service) RenameProject(ctx context.Context, c Caller, p store.Project, 
 // FormerOrg es la organización que respondía en slug antes de cambiar de nombre. Solo con slug libre: quien llama ya no
 // encontró ninguna con él. No mira permisos.
 func FormerOrg(ctx context.Context, q store.Querier, slug string) (store.Organization, bool) {
+	// Casi siempre hay una organización con ese nombre, que la petición lee de todos modos: entonces no hay que buscar más.
+	if now, err := q.GetOrgBySlug(ctx, slug); err == nil && now.Slug == slug {
+		return store.Organization{}, false
+	}
 	org, err := q.GetOrgByFormerSlug(ctx, strings.ToLower(slug))
 	return org, err == nil && org.Slug != slug
 }

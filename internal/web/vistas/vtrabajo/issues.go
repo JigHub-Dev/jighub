@@ -1,9 +1,11 @@
 package vtrabajo
 
 import (
+	"context"
 	"github.com/google/uuid"
 	"jighub/internal/issues"
 	"jighub/internal/labels"
+	"jighub/internal/textos"
 	"jighub/internal/web/static"
 	"jighub/internal/web/vistas/vbase"
 	"jighub/internal/web/vistas/vcomunidad"
@@ -42,9 +44,9 @@ func hrefWith(vm vbase.IssueListVM, what, val string) string {
 	}))
 }
 
-func assigneeOption(p issues.Candidate) string {
+func assigneeOption(ctx context.Context, p issues.Candidate) string {
 	if p.Kind == "agent" {
-		return p.Name + " (agente)"
+		return textos.IssuesNConAgenteSufijo.T(ctx, p.Name)
 	}
 	return p.Name
 }
@@ -93,7 +95,7 @@ const CuentaVinculadaDespues = "sin_cuenta_al_entrar"
 // BoardCard es una tarjeta del tablero tal como la lee la isla.
 type BoardCard struct {
 	ID        string   `json:"id"`  // lo que el servidor entiende al mover la tarjeta ({mover}/{id}/mover)
-	Ref       string   `json:"ref"` // lo que ve la persona junto al título: #12, acuario#12 o borrador
+	Ref       string   `json:"ref"` // lo que ve la persona junto al título: #12
 	Title     string   `json:"titulo"`
 	Kind      string   `json:"tipo"`
 	Col       string   `json:"col"`
@@ -110,7 +112,6 @@ type BoardCard struct {
 	SubDone   int      `json:"subCerrados,omitempty"`  // sub-issues cerrados
 	SubTotal  int      `json:"subTotal,omitempty"`     // sub-issues
 	Blocked   int      `json:"bloqueadores,omitempty"` // bloqueadores abiertos (>0: bloqueado)
-	Points    float64  `json:"puntos,omitempty"`       // para la suma de la columna (tableros de planificación)
 }
 
 // BoardCol es una columna: id para el servidor, título para la persona.
@@ -122,11 +123,6 @@ type BoardCol struct {
 	Rest int    `json:"resto,omitempty"`
 	More string `json:"mas,omitempty"`
 	All  string `json:"todas,omitempty"`
-	// Tableros de planificación: límite de la columna y cuántos de sus ítems deja fuera el filtro (cuentan para el límite).
-	Max int `json:"limite,omitempty"`
-	Out int `json:"fuera,omitempty"`
-	// RestPoints es lo que suman las que no se pintan.
-	RestPoints float64 `json:"puntosResto,omitempty"`
 }
 
 // BoardData es lo que se entrega a la isla.
@@ -137,14 +133,6 @@ type BoardData struct {
 	Cols  []BoardCol  `json:"columnas"`
 	Cards []BoardCard `json:"tarjetas"`
 	Can   bool        `json:"puede"`
-	// Unit es cómo se llama lo que suman las columnas («Puntos» o el campo de esfuerzo); vacío si no hay nada que sumar.
-	Unit string `json:"unidad,omitempty"`
-	// Order dice que las tarjetas se pueden reordenar dentro de una columna (el servidor guarda el orden manual).
-	Order bool `json:"ordena,omitempty"`
-	// Select pone una casilla en cada tarjeta, para cambiar varias a la vez (tableros de planificación).
-	Select bool `json:"marca,omitempty"`
-	// New es el formulario «Añadir aquí» de cada columna; nil si quien mira no puede añadir.
-	New *BoardNew `json:"nuevo,omitempty"`
 }
 
 // IssueBoardVM es el dato de la página del tablero.

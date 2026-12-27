@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 
 	"jighub/internal/rls"
+	"jighub/internal/textos"
 )
 
 // SettingsName es el archivo de los ajustes dentro del zip.
@@ -90,11 +91,8 @@ const settingsQuery = `SELECT jsonb_build_object(
 		'dias_sin_actividad', r.stale_days,
 		'asigna_a', COALESCE((SELECT u.handle FROM users u WHERE u.id = r.assignee_user_id AND u.deleted_at IS NULL AND u.quarantined_at IS NULL),
 			NULLIF(r.assignee_agent, '')),
-		'tablero', (SELECT b.number FROM boards b WHERE b.id = r.board_id),
-		'campo', (SELECT f.name FROM board_fields f WHERE f.id = r.field_id),
-		'opcion', (SELECT o.name FROM board_options o WHERE o.id = r.option_id),
 		'encendida', r.enabled) ORDER BY r.created_at)
-		FROM automation_rules r WHERE r.project_id = p.id), '[]'::jsonb))
+		FROM automation_rules r WHERE r.project_id = p.id AND r.action NOT IN ('move', 'archive')), '[]'::jsonb))
 	FROM projects p WHERE p.id = $1`
 
 func (w *writing) settings(ctx context.Context) error {
@@ -138,7 +136,7 @@ func (w *writing) deployments(ctx context.Context) error {
 	}
 	if len(rows) > deploymentsCap {
 		rows = rows[:deploymentsCap]
-		w.note("Despliegues: van los %d más recientes.", deploymentsCap)
+		w.noteT(func(ctx context.Context) string { return textos.EntregaADesplieguesRecientes.T(ctx, deploymentsCap) })
 	}
 	return w.b.json(DeploymentsName, rows)
 }

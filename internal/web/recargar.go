@@ -13,7 +13,7 @@ import (
 // solo de las rutas registradas y del Referer de este sitio: no mira datos, así que no dice si algo existe o se puede ver.
 
 // machinePaths son las direcciones que usan programas: siguen respondiendo 405 aunque pidan HTML.
-var machinePaths = []string{"/api/", "/mcp", "/v1/", "/scim/", "/registry/", "/hooks/", "/oauth/token", "/oauth/revoke",
+var machinePaths = []string{"/api/", "/mcp", "/v1/", "/scim/", "/registry/", "/v2/", "/hooks/", "/oauth/token", "/oauth/revoke",
 	"/oauth/introspect", "/oauth/register", "/oauth/device_authorization"}
 
 func machinePath(p string) bool {

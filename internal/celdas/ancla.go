@@ -79,7 +79,7 @@ func locateCell(data []byte, n int) (int, string, bool) {
 	if err != nil || n > len(nb.Cells) {
 		return 0, "", false
 	}
-	text := "(celda vacía)"
+	text := "(celda vacía)" // idioma: no
 	for l := range strings.SplitSeq(nb.Cells[n-1].Source, "\n") {
 		if strings.TrimSpace(l) != "" {
 			text = l

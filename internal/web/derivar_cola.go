@@ -16,11 +16,13 @@ import (
 	"jighub/internal/accounts"
 	"jighub/internal/authz"
 	"jighub/internal/community"
+	"jighub/internal/idioma"
 	"jighub/internal/jigd"
 	"jighub/internal/jobs"
 	"jighub/internal/onboarding"
 	"jighub/internal/rls"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 	"jighub/internal/web/vistas/vcodigo"
 )
@@ -31,7 +33,7 @@ import (
 // copyQueued es «ahora no, más tarde»: no hay turno o jig pide esperar (jobs.CopyWait).
 type copyQueued struct{ wait jobs.CopyWait }
 
-func (copyQueued) Error() string { return "la copia espera turno" }
+func (copyQueued) Error() string { return "la copia espera turno" } // idioma: no (lo lee la cola)
 
 // queuedIfBusy convierte en copyQueued el fallo de jig tras el que una copia se repite.
 func queuedIfBusy(err error) (copyQueued, bool) {
@@ -54,12 +56,12 @@ func (s *Server) copyNow(dest context.Context, _ vbase.ProjectRef, u store.User,
 // queueCopy pone la copia en la cola y devuelve la ruta donde se sigue.
 func (s *Server) queueCopy(ctx context.Context, ref vbase.ProjectRef, in community.DeriveInput, noNotes bool, ip string, session []byte) (string, error) {
 	if s.jobs == nil {
-		return "", errString("No se puede copiar ahora mismo. Prueba otra vez en unos minutos.")
+		return "", textos.EntregaAVisto(ctx, textos.EntregaAConTexto(errString(textos.EntregaBNoCopiarAhora.En(idioma.ES)), textos.EntregaBNoCopiarAhora))
 	}
 	// Se anota el id de la sesión y no el hash de su token, que cambia al confirmar la identidad.
 	open, err := s.q.GetSessionID(ctx, session)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return "", errString("Tu sesión se cerró. Entra y vuelve a pedir la copia.")
+		return "", textos.EntregaAVisto(ctx, textos.EntregaAConTexto(errString(textos.EntregaBSesionCerrada.En(idioma.ES)), textos.EntregaBSesionCerrada))
 	}
 	if err != nil {
 		return "", err
@@ -69,7 +71,7 @@ func (s *Server) queueCopy(ctx context.Context, ref vbase.ProjectRef, in communi
 		return "", err
 	}
 	if res.UniqueSkippedAsDuplicate {
-		return "", errString("Ya tienes una copia en cola. Espera a que termine antes de pedir otra.")
+		return "", textos.EntregaAVisto(ctx, textos.EntregaAConTexto(errString(textos.EntregaBYaEnCola.En(idioma.ES)), textos.EntregaBYaEnCola))
 	}
 	return ref.Base() + "/derivar/" + strconv.FormatInt(res.Job.ID, 10), nil
 }
@@ -79,8 +81,8 @@ func (s *Server) RunCopy(ctx context.Context, a jobs.CopyArgs) (jobs.CopyResult,
 	refuse := func(why string) (jobs.CopyResult, *jobs.CopyWait, error) {
 		return jobs.CopyResult{Error: why}, nil, nil
 	}
-	const gone = "Ya no puedes crear este derivado: cambió el proyecto de origen, el destino o tus permisos."
-	all := rls.Maintenance(ctx, "derivar en cola: leer el origen, el destino y la cuenta que lo pidió")
+	gone := textos.EntregaBYaNoDerivas.En(idioma.ES)                                                    // se guarda con el trabajo; copyState lo traduce
+	all := rls.Maintenance(ctx, "derivar en cola: leer el origen, el destino y la cuenta que lo pidió") // idioma: no (registro)
 	u, err := s.q.GetUser(all, a.By)
 	if errors.Is(err, pgx.ErrNoRows) || err == nil && u.DisabledAt.Valid {
 		return refuse(gone)
@@ -115,7 +117,7 @@ func (s *Server) RunCopy(ctx context.Context, a jobs.CopyArgs) (jobs.CopyResult,
 	// tiene ahora (confirmar la identidad lo cambia sin cerrarla).
 	session, err := s.q.GetSessionTokenHash(all, store.GetSessionTokenHashParams{ID: a.SessionID, UserID: u.ID})
 	if errors.Is(err, pgx.ErrNoRows) {
-		return refuse("Tu sesión se cerró mientras la copia esperaba. Entra y vuelve a pedirla.")
+		return refuse(textos.EntregaBSesionMientras.En(idioma.ES))
 	}
 	if err != nil {
 		return jobs.CopyResult{}, nil, err
@@ -188,7 +190,7 @@ func (s *Server) RunCopy(ctx context.Context, a jobs.CopyArgs) (jobs.CopyResult,
 	case errors.As(err, &ae):
 		return refuse(ae.Msg)
 	case errors.As(err, &je):
-		return refuse(copyError(err).Error())
+		return refuse(copyError(idioma.Con(ctx, "es"), err).Error()) // el resultado de la cola se guarda
 	case err != nil:
 		return jobs.CopyResult{}, nil, err
 	}
@@ -204,7 +206,7 @@ func (s *Server) copyState(w http.ResponseWriter, r *http.Request, ref vbase.Pro
 	job, err := s.jobs.JobGet(r.Context(), id)
 	if err != nil && !errors.Is(err, river.ErrNotFound) {
 		slog.Error("derivar: no se pudo leer la copia en cola", "trabajo", id, "error", err)
-		s.fail(w, r, http.StatusServiceUnavailable, "No pudimos leer la copia", "Falló la lectura de la base de datos. Vuelve a cargar en unos segundos.")
+		s.fail(w, r, http.StatusServiceUnavailable, textos.EntregaBCopiaNoLeida.T(r.Context()), textos.EntregaBFalloBase.T(r.Context()))
 		return
 	}
 	var args jobs.CopyArgs
@@ -217,13 +219,15 @@ func (s *Server) copyState(w http.ResponseWriter, r *http.Request, ref vbase.Pro
 	switch job.State {
 	case rivertype.JobStateCompleted:
 		if json.Unmarshal(job.Output(), &vm.Result) != nil || vm.Result.URL == "" && vm.Result.Error == "" {
-			vm.Result.Error = "No se sabe cómo acabó. Mira en Derivados."
+			vm.Result.Error = textos.EntregaBCopiaSinSaber.T(r.Context())
 		}
+		vm.Result.Error = jobs.Dicho(r.Context(), vm.Result.Error)
 	case rivertype.JobStateCancelled, rivertype.JobStateDiscarded:
-		vm.Result.Error = "No se pudo copiar el proyecto. Vuelve a pedirlo."
+		vm.Result.Error = textos.EntregaBCopiaFallo.T(r.Context())
 	default:
 		vm.Waiting = true
 	}
-	vm.Page = s.lite(w, r, ref, u, "comunidad", "Derivar", vbase.Crumb{Label: "Comunidad", Href: ref.Base() + "/comunidad"}, vbase.Crumb{Label: "Derivar"})
+	vm.Result.Error = textos.EntregaBCopiaGuardada(r.Context(), vm.Result.Error)
+	vm.Page = s.lite(w, r, ref, u, "comunidad", textos.EntregaBDerivar.T(r.Context()), vbase.Crumb{Label: textos.EntregaBComunidad.T(r.Context()), Href: ref.Base() + "/comunidad"}, vbase.Crumb{Label: textos.EntregaBDerivar.T(r.Context())})
 	s.render(w, r, http.StatusOK, vcodigo.CopyStateView(vm))
 }

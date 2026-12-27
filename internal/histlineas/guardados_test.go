@@ -136,3 +136,50 @@ func TestLoGuardadoDeUnProyectoTieneTope(t *testing.T) {
 		t.Error("lo recién guardado no se borra")
 	}
 }
+
+// statRepo cuenta las listas de archivos que se le piden.
+type statRepo struct {
+	MoveSource
+	asked int
+}
+
+func (r *statRepo) DiffStat(context.Context, string, uint64) (jigd.Diff, error) {
+	r.asked++
+	return jigd.Diff{Files: []jigd.FileDiff{{Path: "nuevo.go", Op: "add", Added: 3}, {Path: "viejo.go", Op: "delete", Removed: 40}}}, nil
+}
+
+func (r *statRepo) DiffPath(context.Context, string, any, string) (jigd.Diff, error) {
+	return jigd.Diff{}, nil
+}
+
+// La historia de unas líneas pide una sola vez la lista de archivos de un cambio, y no comparte la recortada de la autoría.
+func TestHistoriaGuardaLaListaDeUnCambio(t *testing.T) {
+	ctx := context.Background()
+	q := store.New(dbtest.Pool(t))
+	org, err := q.CreateOrg(ctx, store.CreateOrgParams{Slug: "equipo", Name: "Equipo"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := q.EnsureProject(ctx, store.EnsureProjectParams{OrgID: org.ID, Slug: "uno", Name: "uno", JigdProject: "uno", Visibility: "private"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	repo := &statRepo{}
+	walk := savedWalk{Source: repo, saved: saved{MoveSource: repo, db: q, project: p.ID, scope: "uno"}}
+	for range 2 {
+		d, err := walk.DiffStat(ctx, "p", 7)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(d.Files) != 1 || d.Files[0].Path != "viejo.go" || d.Files[0].Op != "delete" || d.Files[0].Removed != 40 {
+			t.Fatalf("lista: %+v", d.Files)
+		}
+	}
+	if repo.asked != 1 {
+		t.Errorf("se pidió %d veces", repo.asked)
+	}
+}
+
+func (r *statRepo) LogQuery(context.Context, string, jigd.LogQuery) (jigd.LogPage, error) {
+	return jigd.LogPage{}, nil
+}

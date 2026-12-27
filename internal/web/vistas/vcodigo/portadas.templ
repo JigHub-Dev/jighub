@@ -2,6 +2,7 @@ package vcodigo
 
 import (
 	"jighub/internal/gallery"
+	"jighub/internal/textos"
 	"jighub/internal/web/ui"
 	"jighub/internal/web/vistas/vbase"
 )
@@ -10,12 +11,12 @@ import (
 
 templ CoverSection(vm vbase.PresentationVM) {
 	<section class="seccion" aria-labelledby="portada-t">
-		<h2 id="portada-t">Imagen del proyecto</h2>
-		<p class="mut">Sale en la cabecera del proyecto, en su tarjeta del inicio y, si es público, como tarjeta social al compartir un enlace. Sin una subida aquí, la tarjeta del inicio usa la primera imagen del README o una generada, y la tarjeta social es la generada.</p>
+		<h2 id="portada-t">{ textos.ProyectoAjustesPortadaTitulo.T(ctx) }</h2>
+		<p class="mut">{ textos.ProyectoAjustesPortadaIntro.T(ctx) }</p>
 		<figure class="portada-previa">
 			<div class="portada-marco">
 				if vm.CoverSrc != "" {
-					<img src={ vm.CoverSrc } alt="Imagen actual del proyecto" width="320" height="200"/>
+					<img src={ vm.CoverSrc } alt={ textos.ProyectoAjustesPortadaActual.T(ctx) } width="320" height="200"/>
 				} else {
 					@templ.Raw(gallery.Generated(vm.Ref.Project.ID))
 				}
@@ -24,18 +25,37 @@ templ CoverSection(vm vbase.PresentationVM) {
 		</figure>
 		<form class="form form-ancho rel-subir" method="post" enctype="multipart/form-data" hx-boost="false" action={ templ.SafeURL(vm.Ref.Base() + "/ajustes" + gallery.CoverPath) }>
 			<div class="campo">
-				<label for="portada-archivo">Imagen nueva</label>
+				<label for="portada-archivo">{ textos.ProyectoAjustesPortadaNueva.T(ctx) }</label>
 				<input class="entrada" id="portada-archivo" type="file" name="portada" accept="image/png,image/jpeg,image/webp,image/gif" required/>
-				<p class="campo-ayuda">JPG, PNG, WebP o GIF de hasta 4 MB. Se ve mejor apaisada, de 1280 por 640: en el inicio se recorta a 8 a 5 y como tarjeta social se encaja entera en 1200 por 630. Se guarda como JPEG, sin los datos de la cámara. De un GIF animado se usa el primer fotograma; el WebP animado no se admite.</p>
+				<p class="campo-ayuda">{ textos.ProyectoAjustesPortadaAyuda.T(ctx) }</p>
 			</div>
 			<div class="form-acciones">
-				@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Subir imagen", Type: "submit"})
+				@ui.Button(ui.ButtonProps{Variant: "primario", Label: textos.ProyectoAjustesPortadaSubir.T(ctx), Type: "submit"})
 			</div>
 		</form>
 		if vm.CoverUploaded {
 			<form class="portada-quitar" method="post" action={ templ.SafeURL(vm.Ref.Base() + "/ajustes" + gallery.CoverPath + "/quitar") }>
-				@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Quitar la imagen subida", Type: "submit"})
+				@ui.Button(ui.ButtonProps{Variant: "secundario", Label: textos.ProyectoAjustesPortadaQuitarSubida.T(ctx), Type: "submit"})
 			</form>
+		}
+		if vm.ShareFrom != "" {
+			<h3>{ textos.TarjetaAlCompartir.T(ctx) }</h3>
+			<figure class="portada-previa">
+				<div class="portada-marco">
+					<img src={ vm.ShareSrc } alt={ textos.TarjetaVistaPrevia.T(ctx) } width="320" height="168" loading="lazy"/>
+				</div>
+				<figcaption>{ vm.ShareFrom }</figcaption>
+			</figure>
+			if vm.ShareToggle != "" {
+				<form class="portada-quitar" method="post" action={ templ.SafeURL(vm.Ref.Base() + "/ajustes" + gallery.CoverPath + "/tarjeta") }>
+					<input type="hidden" name="tarjeta" value={ vm.ShareToggle }/>
+					if vm.ShareToggle == "datos" {
+						@ui.Button(ui.ButtonProps{Variant: "secundario", Label: textos.TarjetaUsarDatos.T(ctx), Type: "submit"})
+					} else {
+						@ui.Button(ui.ButtonProps{Variant: "secundario", Label: textos.TarjetaUsarReadme.T(ctx), Type: "submit"})
+					}
+				</form>
+			}
 		}
 	</section>
 }

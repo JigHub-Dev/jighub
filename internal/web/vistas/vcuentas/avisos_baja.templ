@@ -1,24 +1,25 @@
 package vcuentas
 
 import (
+	"jighub/internal/textos"
 	"jighub/internal/web/ui"
 	"jighub/internal/web/vistas/vbase"
 )
 
 templ UnsubscribePage(vm UnsubscribeVM) {
-	@vbase.AuthLayout("Correo de avisos") {
+	@vbase.AuthLayout(textos.CuentasDatosCorreoDeAvisos.T(ctx)) {
 		if vm.Done {
-			<h1>Baja hecha</h1>
-			<p role="status">La cuenta <b>{ "@" + vm.Handle }</b> ya no recibirá correo de { vm.Label }. En jighub los sigues viendo.</p>
+			<h1>{ textos.CuentasDatosBajaHecha.T(ctx) }</h1>
+			<p role="status">{ textos.CuentasDatosLaCuenta.T(ctx) } <b>{ "@" + vm.Handle }</b> { textos.CuentasDatosYaNoRecibira.T(ctx, vm.Label) }</p>
 		} else {
-			<h1>Dejar de recibir este correo</h1>
-			<p>Vas a apagar el correo de { vm.Label } de la cuenta <b>{ "@" + vm.Handle }</b>. En jighub los sigues viendo.</p>
+			<h1>{ textos.CuentasDatosDejarRecibir.T(ctx) }</h1>
+			<p>{ textos.CuentasDatosVasAApagar.T(ctx, vm.Label) } <b>{ "@" + vm.Handle }</b>{ textos.CuentasDatosLosSigues.T(ctx) }</p>
 			<form method="post" action={ templ.SafeURL("/avisos/baja?t=" + vm.Token) } hx-boost="false">
 				<div class="form-acciones">
-					@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Dejar de recibirlo", Type: "submit"})
+					@ui.Button(ui.ButtonProps{Variant: "primario", Label: textos.CuentasDatosDejarRecibirlo.T(ctx), Type: "submit"})
 				</div>
 			</form>
 		}
-		<p class="mut acceso-pie"><a href="/ajustes/avisos">Elegir qué llega por correo</a> (pide iniciar sesión).</p>
+		<p class="mut acceso-pie"><a href="/ajustes/avisos">{ textos.CuentasDatosElegirCorreo.T(ctx) }</a> { textos.CuentasDatosPideSesion.T(ctx) }</p>
 	}
 }

@@ -5,7 +5,7 @@ grupo: Conceptos de jig en la web
 orden: 18
 ---
 
-Si tus despliegues (Vercel, Netlify), tus acciones u otras integraciones miran un repositorio git, el proyecto puede enviarle cada cambio que entra en el tronco principal. Está en **Ajustes del proyecto, Envío a git**. Si no ves esa pestaña, tu instalación no lo admite. En una instalación propia viene encendido; en la nube, apagado. Quien instala lo cambia con `JIGHUB_GIT_PUSH_MIRROR`.
+Si tus despliegues (Vercel, Netlify), tus acciones u otras integraciones miran un repositorio git, el proyecto puede enviarle cada cambio que entra en el tronco principal. Está en **Ajustes del proyecto > Publicar > Avanzado > Envío a git**. Si no ves esa pestaña, tu instalación no lo admite. En una instalación propia viene encendido; en la nube, apagado. Quien instala lo cambia con `JIGHUB_GIT_PUSH_MIRROR`.
 
 **El código sale de esta instalación.** Se copia el tronco entero, con su historia, y en el destino mandan los permisos de allí. Por eso solo lo configura un dueño del proyecto, confirmando que es esa persona, y queda en la auditoría.
 

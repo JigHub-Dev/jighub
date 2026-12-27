@@ -4,6 +4,7 @@ import (
 	"strconv"
 	"strings"
 
+	"jighub/internal/textos"
 	"jighub/internal/web/ui"
 	"jighub/internal/web/vistas/vbase"
 )
@@ -42,9 +43,9 @@ templ cadenaNombre(r EntryRow) {
 // también se lee en la propia insignia.
 templ zonaInsignia(n *vbase.ZoneNote, dir bool, conNombre bool) {
 	if n != nil {
-		<span class="zona-ins" title={ n.Title(dir) }>
+		<span class="zona-ins" title={ n.TitleIn(ctx, dir) }>
 			@ui.Icon("shield-check")
-			<span class="zona-ins-t">zona protegida</span>
+			<span class="zona-ins-t">{ textos.CodigoVerZonaInsignia.T(ctx) }</span>
 			if conNombre {
 				<b class="zona-ins-n">{ n.Name() }</b>
 			}
@@ -57,17 +58,17 @@ templ ZonaFranja(z RangeZones) {
 	if len(z.Groups) > 0 {
 		<p class="zona-franja" role="note">
 			@ui.Icon("shield-check")
-			<span>Toca { vbase.Plural(len(z.Groups), "zona protegida", "zonas protegidas") }:</span>
+			<span>{ textos.CodigoVerToca.T(ctx, textos.CodigoVerZonasN.T(ctx, len(z.Groups))) }</span>
 			for _, g := range z.Groups {
-				<span class="zona-grupo" title={ g.Note.Title(false) }><b>{ g.Note.Name() }</b><span class="mut">{ vbase.Plural(g.Files, "archivo", "archivos") }</span></span>
+				<span class="zona-grupo" title={ g.Note.TitleIn(ctx, false) }><b>{ g.Note.Name() }</b><span class="mut">{ textos.CodigoVerArchivosN.T(ctx, g.Files) }</span></span>
 			}
-			<span class="mut">Un cambio así espera a una persona antes de entrar.</span>
+			<span class="mut">{ textos.CodigoVerEsperaPersona.T(ctx) }</span>
 		</p>
 	}
 	if z.Pending {
 		<p class="zona-franja" role="status">
 			@ui.Icon("info")
-			<span>Todavía se están mirando las zonas protegidas de los archivos del rango.</span>
+			<span>{ textos.CodigoVerMirandoZonas.T(ctx) }</span>
 		</p>
 	} else if z.Note != "" {
 		<p class="zona-franja" role="note">
@@ -81,9 +82,9 @@ templ ZonaFranja(z RangeZones) {
 
 // arbolBoton abre y cierra el panel: en escritorio lo pliega, en móvil abre la hoja. Sin JavaScript no se ve.
 templ arbolBoton() {
-	<button type="button" class="btn btn-pequeno arbol-conmutar" data-arbol-conmutar aria-controls="arbol-lateral" aria-expanded="false" title="Mostrar u ocultar el árbol de archivos">
+	<button type="button" class="btn btn-pequeno arbol-conmutar" data-arbol-conmutar aria-controls="arbol-lateral" aria-expanded="false" title={ textos.CodigoVerArbolMostrar.T(ctx) }>
 		@ui.Icon("panel-left")
-		<span>Archivos</span>
+		<span>{ textos.ComunArchivos.T(ctx) }</span>
 	</button>
 }
 
@@ -101,23 +102,23 @@ templ conArbol(a *vbase.ArbolVM) {
 // navegar. El panel lleva data-src estable entre páginas del mismo @N para que la navegación no lo rehaga (web/src/js/morph.js).
 templ arbolLateral(vm *vbase.ArbolVM) {
 	if vm != nil {
-		<aside id="arbol-lateral" class="arbol-lateral" aria-label="Archivos del proyecto" data-island="arbol" data-src={ vm.Src } data-base={ vm.Base }>
+		<aside id="arbol-lateral" class="arbol-lateral" aria-label={ textos.CodigoVerArchivosProyecto.T(ctx) } data-island="arbol" data-src={ vm.Src } data-base={ vm.Base }>
 			<div class="arbol-cab">
-				<h2>Archivos</h2>
-				<button type="button" class="boton-icono arbol-cerrar" data-arbol-conmutar aria-label="Cerrar el árbol de archivos">
+				<h2>{ textos.ComunArchivos.T(ctx) }</h2>
+				<button type="button" class="boton-icono arbol-cerrar" data-arbol-conmutar aria-label={ textos.CodigoVerArbolCerrar.T(ctx) }>
 					@ui.Icon("x")
 				</button>
 			</div>
 			<div class="arbol-filtro">
-				<label class="sr" for="arbol-filtro">Filtrar por nombre entre las carpetas ya abiertas</label>
-				<input id="arbol-filtro" type="search" class="entrada" placeholder="Filtrar lo abierto" autocomplete="off" spellcheck="false" data-arbol-filtro/>
+				<label class="sr" for="arbol-filtro">{ textos.CodigoVerArbolFiltrar.T(ctx) }</label>
+				<input id="arbol-filtro" type="search" class="entrada" placeholder={ textos.CodigoVerArbolFiltrarCorto.T(ctx) } autocomplete="off" spellcheck="false" data-arbol-filtro/>
 			</div>
 			<p class="arbol-nota" data-arbol-nota hidden></p>
 			<p class="sr" role="status" aria-live="polite" data-arbol-aviso></p>
-			<ul class="arbol-ul" role="tree" aria-label="Carpetas y archivos" data-arbol>
+			<ul class="arbol-ul" role="tree" aria-label={ textos.CodigoVerCarpetasArchivos.T(ctx) } data-arbol>
 				@arbolItems(vm.Root, 1)
 			</ul>
-			<div class="arbol-asa" role="separator" aria-orientation="vertical" aria-label="Ancho del árbol de archivos" aria-valuemin="200" aria-valuemax="480" aria-valuenow="272" tabindex="0" data-arbol-asa></div>
+			<div class="arbol-asa" role="separator" aria-orientation="vertical" aria-label={ textos.CodigoVerArbolAncho.T(ctx) } aria-valuemin="200" aria-valuemax="480" aria-valuenow="272" tabindex="0" data-arbol-asa></div>
 		</aside>
 		<div class="arbol-fondo" data-arbol-conmutar aria-hidden="true"></div>
 	}
@@ -134,16 +135,16 @@ templ arbolItems(nv vbase.ArbolNivel, nivel int) {
 			<div class="arbol-fila"><span>{ nv.Missing }</span></div>
 		</li>
 	} else if len(nv.Nodes) == 0 {
-		<li role="treeitem" class="arbol-nodo arbol-aviso" aria-disabled="true" aria-level={ strconv.Itoa(nivel) } aria-label="Sin contenido">
-			<div class="arbol-fila"><span>Sin contenido</span></div>
+		<li role="treeitem" class="arbol-nodo arbol-aviso" aria-disabled="true" aria-level={ strconv.Itoa(nivel) } aria-label={ textos.CodigoVerSinContenido.T(ctx) }>
+			<div class="arbol-fila"><span>{ textos.CodigoVerSinContenido.T(ctx) }</span></div>
 		</li>
 	}
 	for _, n := range nv.Nodes {
 		@arbolNodoView(n, nivel)
 	}
 	if nv.More > 0 {
-		<li role="treeitem" class="arbol-nodo arbol-mas" aria-level={ strconv.Itoa(nivel) } aria-label={ "Ver las " + strconv.Itoa(nv.More) + " entradas restantes" }>
-			<div class="arbol-fila"><a class="arbol-enlace" href={ templ.SafeURL(nv.MoreHref) }>y { vbase.Plural(nv.More, "entrada más", "entradas más") }</a></div>
+		<li role="treeitem" class="arbol-nodo arbol-mas" aria-level={ strconv.Itoa(nivel) } aria-label={ textos.CodigoVerEntradasRestantes.T(ctx, nv.More) }>
+			<div class="arbol-fila"><a class="arbol-enlace" href={ templ.SafeURL(nv.MoreHref) }>{ textos.CodigoVerY.T(ctx, textos.CodigoVerEntradasMas.T(ctx, nv.More)) }</a></div>
 		</li>
 	}
 }
@@ -193,14 +194,14 @@ templ arbolNodoView(n vbase.ArbolNodo, nivel int) {
 // tiene el archivo, no hay enlace: queda el icono apagado con el motivo.
 // blameRangeLink lleva de un bloque de la autoría a la historia de sus líneas; from es su primera línea.
 templ blameRangeLink(l vbase.CodeLinks, path string, from, count int) {
-	<a class="bl-prev" href={ templ.SafeURL(l.LineHistory(path) + "?l=" + BlockSpanV(from, count)) } title="Historia de estas líneas" aria-label={ "Por qué cambios pasaron las líneas " + BlockSpanV(from, count) }>
+	<a class="bl-prev" href={ templ.SafeURL(l.LineHistory(path) + "?l=" + BlockSpanV(from, count)) } title={ textos.CodigoVerHistoriaLineas.T(ctx) } aria-label={ textos.CodigoVerPorQueCambios.T(ctx, BlockSpanV(from, count)) }>
 		@ui.Icon("list")
 	</a>
 }
 
 templ blamePrior(bl vbase.BlameLine) {
 	if bl.Prior != "" {
-		<a class="bl-prev" href={ templ.SafeURL(bl.Prior) } title={ "Ver la autoría antes de este cambio, en " + vbase.At(bl.Tx-1) } aria-label={ "Ver el archivo con su autoría en " + vbase.At(bl.Tx-1) + ", antes del cambio " + vbase.At(bl.Tx) }>
+		<a class="bl-prev" href={ templ.SafeURL(bl.Prior) } title={ textos.CodigoVerAutoriaAntes.T(ctx, vbase.At(bl.Tx-1)) } aria-label={ textos.CodigoVerArchivoAntes.T(ctx, vbase.At(bl.Tx-1), vbase.At(bl.Tx)) }>
 			@ui.Icon("history")
 		</a>
 	} else if bl.NoPrior != "" {

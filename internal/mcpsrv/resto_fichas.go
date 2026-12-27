@@ -1,6 +1,6 @@
 package mcpsrv
 
-// Las fichas (hito, tablero, perfil, organización, plantillas, resumen) cortan algún texto largo: con «text_from» llega solo
+// Las fichas (hito, perfil, organización, plantillas, resumen) cortan algún texto largo: con «text_from» llega solo
 // ese texto desde ahí, igual que en resto.go.
 
 import "errors"

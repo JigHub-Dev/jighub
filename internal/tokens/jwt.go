@@ -84,7 +84,7 @@ func (k *Keyring) Mint(ctx context.Context, c Claims, backer uuid.UUID, now time
 		c.Jti = uuid.NewString()
 	}
 	if c.Iss == "" || c.Sub == "" || c.Aud == "" || c.ClientID == "" {
-		return "", c, errors.New("faltan iss, sub, aud o client_id")
+		return "", c, errors.New("faltan iss, sub, aud o client_id") // idioma: no: lo leen la API o los registros
 	}
 	// jig supone una persona si falta `responsible_kind`. Sale del mismo valor que `responsible`, que cada emisor toma de la
 	// cuenta guardada: se pone aquí para que ningún token lleve uno sin el otro.
@@ -120,13 +120,13 @@ func (k *Keyring) capToAccess(ctx context.Context, c *Claims) error {
 	if len(ids) == 0 {
 		return nil
 	}
-	at, err := k.q.NextProjectRoleExpiry(rls.Maintenance(ctx, "firmar hacia jigd: hasta cuándo valen los accesos de la cuenta"),
+	at, err := k.q.NextProjectRoleExpiry(rls.Maintenance(ctx, "firmar hacia jigd: hasta cuándo valen los accesos de la cuenta"), // idioma: no: motivo para los registros
 		store.NextProjectRoleExpiryParams{Ids: ids, Before: pgtype.Timestamptz{Time: time.Unix(c.Exp, 0), Valid: true}})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil
 	}
 	if err != nil {
-		return fmt.Errorf("caducidad de los accesos: %w", err)
+		return fmt.Errorf("caducidad de los accesos: %w", err) // idioma: no: lo leen la API o los registros
 	}
 	if at.Valid {
 		c.Exp = min(c.Exp, at.Time.Unix())
@@ -146,9 +146,9 @@ func (k *Keyring) bindProjects(ctx context.Context, c *Claims) error {
 	if len(names) == 0 {
 		return nil
 	}
-	rows, err := k.q.ListJigProjectIDs(rls.Maintenance(ctx, "firmar hacia jigd: a qué proyecto de jig se ata el token"), names)
+	rows, err := k.q.ListJigProjectIDs(rls.Maintenance(ctx, "firmar hacia jigd: a qué proyecto de jig se ata el token"), names) // idioma: no: motivo para los registros
 	if err != nil {
-		return fmt.Errorf("identificadores de los proyectos de jig: %w", err)
+		return fmt.Errorf("identificadores de los proyectos de jig: %w", err) // idioma: no: lo leen la API o los registros
 	}
 	ids, twice := map[string]string{}, map[string]bool{}
 	for _, r := range rows {
@@ -185,10 +185,10 @@ func Verify(token string, jwks JWKS, o VerifyOptions) (Claims, error) {
 		return c, err
 	}
 	if p.hdr.Typ != TypAccessToken {
-		return c, fmt.Errorf("typ %q: se esperaba %s", p.hdr.Typ, TypAccessToken)
+		return c, fmt.Errorf("typ %q: se esperaba %s", p.hdr.Typ, TypAccessToken) // idioma: no: lo leen la API o los registros
 	}
 	if p.hdr.Alg != AlgEd25519 {
-		return c, fmt.Errorf("algoritmo %q no admitido", p.hdr.Alg)
+		return c, fmt.Errorf("algoritmo %q no admitido", p.hdr.Alg) // idioma: no: lo leen la API o los registros
 	}
 	var key *JWK
 	for i := range jwks.Keys {
@@ -204,7 +204,7 @@ func Verify(token string, jwks JWKS, o VerifyOptions) (Claims, error) {
 		return c, err
 	}
 	if _, ok := pub.(ed25519.PublicKey); !ok {
-		return c, errors.New("la clave no es Ed25519")
+		return c, errors.New("la clave no es Ed25519") // idioma: no: lo leen la API o los registros
 	}
 	if err := p.verify(pub, alg); err != nil {
 		return c, err
@@ -223,16 +223,16 @@ func Verify(token string, jwks JWKS, o VerifyOptions) (Claims, error) {
 	case c.Aud == "" || c.Aud != o.Audience:
 		return c, errors.New("aud incorrecto")
 	case c.Sub == "" || c.Jti == "" || c.ClientID == "":
-		return c, errors.New("faltan sub, jti o client_id")
+		return c, errors.New("faltan sub, jti o client_id") // idioma: no: lo leen la API o los registros
 	case c.Exp <= now.Unix()-skew:
 		return c, errors.New("token vencido")
 	case c.Nbf > now.Unix()+skew || c.Iat > now.Unix()+skew:
-		return c, errors.New("token aún no válido")
+		return c, errors.New("token aún no válido") // idioma: no: lo leen la API o los registros
 	case c.Exp-c.Iat > int64(AccessTTL/time.Second):
-		return c, errors.New("el token vive más de 5 minutos")
+		return c, errors.New("el token vive más de 5 minutos") // idioma: no: lo leen la API o los registros
 	}
 	if o.JKT != "" && (c.Cnf == nil || c.Cnf.JKT != o.JKT) {
-		return c, errors.New("el token no está ligado a esa clave")
+		return c, errors.New("el token no está ligado a esa clave") // idioma: no: lo leen la API o los registros
 	}
 	return c, nil
 }

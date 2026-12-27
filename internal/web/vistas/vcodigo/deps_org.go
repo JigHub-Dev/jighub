@@ -2,6 +2,8 @@ package vcodigo
 
 import (
 	"jighub/internal/deps"
+	"jighub/internal/idioma"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 )
 
@@ -12,8 +14,9 @@ const OrgDepsShown = 200
 type OrgDepsVM struct {
 	vbase.Page
 	Slug, Name string
-	Severity   string // filtro
-	Allowed    int    // proyectos cuyos avisos ve quien mira
+	Severity   string   // filtro
+	Allowed    int      // proyectos cuyos avisos ve quien mira
+	Unchecked  []string // «proyecto (ecosistemas)» que aún no se han revisado
 	Projects   []OrgDepProject
 	Alerts     []OrgDepAlert
 	More       bool
@@ -32,7 +35,10 @@ type OrgDepAlert struct {
 	In, Href string // el proyecto
 }
 
-var orgDepsFilters = []struct{ Value, Query, Label string }{
-	{"", "", "Todos"}, {"critical", "?gravedad=critical", "Críticos"}, {"high", "?gravedad=high", "Altos"},
-	{"medium", "?gravedad=medium", "Medios"}, {"low", "?gravedad=low", "Bajos"}, {"unknown", "?gravedad=unknown", "Sin clasificar"},
+var orgDepsFilters = []struct {
+	Value, Query string
+	Label        idioma.Texto
+}{
+	{"", "", textos.OrgCDepTodos}, {"critical", "?gravedad=critical", textos.OrgCDepCriticos}, {"high", "?gravedad=high", textos.OrgCDepAltos},
+	{"medium", "?gravedad=medium", textos.OrgCDepMedios}, {"low", "?gravedad=low", textos.OrgCDepBajos}, {"unknown", "?gravedad=unknown", textos.OrgCDepSinClasificar},
 }

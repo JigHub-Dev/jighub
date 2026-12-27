@@ -71,7 +71,7 @@ func (s *Service) MayParticipate(ctx context.Context, p store.Project, u store.U
 		}
 	}
 	if blocked {
-		why = append(why, "Quien mantiene este proyecto limitó tu participación: puedes leerlo, no participar.")
+		why = append(why, "Quien mantiene este proyecto limitó tu participación: puedes leerlo, no participar.") // idioma: no
 	}
 	return can, why, nil
 }

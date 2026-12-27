@@ -9,7 +9,7 @@ import (
 
 	"github.com/google/uuid"
 
-	"jighub/internal/quota"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vadmin"
 )
 
@@ -35,9 +35,9 @@ func (s *Server) adminOrgSpace(ctx context.Context, org uuid.UUID) (out vadmin.A
 	if err != nil {
 		return fail(err)
 	}
-	out.Used, out.Limit = quota.Size(ov.Used()), "sin tope"
+	out.Used, out.Limit = vadmin.AdminSize(ctx, ov.Used()), textos.OrgANoLimit.T(ctx)
 	if ov.Limit != nil {
-		out.Limit = quota.Size(*ov.Limit)
+		out.Limit = vadmin.AdminSize(ctx, *ov.Limit)
 	}
 	return out
 }

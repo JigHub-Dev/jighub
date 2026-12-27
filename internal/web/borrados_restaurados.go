@@ -20,6 +20,7 @@ import (
 	"jighub/internal/purgados"
 	"jighub/internal/rls"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 	"jighub/internal/web/vistas/vcuentas"
 )
@@ -92,12 +93,13 @@ func (s *Server) restoredDeleted(ctx context.Context) (out []vcuentas.RestoredPr
 }
 
 func (s *Server) renderRestored(w http.ResponseWriter, r *http.Request, u store.User, vm vcuentas.AdminRestoredVM) {
-	vm.Page = s.adminPage(w, r, u, "Borrados restaurados", "Borrados restaurados")
+	title := textos.CuentasDatosBorradosRestaurados.T(r.Context())
+	vm.Page = s.adminPage(w, r, u, title, title)
 	s.render(w, r, http.StatusOK, vcuentas.AdminRestoredPage(vm))
 }
 
 func restoredContext(ctx context.Context) context.Context {
-	return rls.Maintenance(ctx, "decidir sobre los proyectos borrados que un respaldo trajo de vuelta")
+	return rls.Maintenance(ctx, "decidir sobre los proyectos borrados que un respaldo trajo de vuelta") // idioma: no
 }
 
 func (s *Server) adminRestored(w http.ResponseWriter, r *http.Request, u store.User, _ accounts.Caller) {
@@ -130,7 +132,7 @@ func (s *Server) adminRestoredDelete(w http.ResponseWriter, r *http.Request, u s
 		return !slices.Contains(r.PostForm["id"], p.Gone.Project.String())
 	})
 	if len(rows) == 0 {
-		s.finish(w, r, vbase.RestoredPath, errString("Marca qué proyectos borrar."), "")
+		s.finish(w, r, vbase.RestoredPath, errString(textos.CuentasDatosMarcaCualesBorrar.T(r.Context())), "")
 		return
 	}
 	if formVal(r, "confirmar") != "si" {
@@ -144,7 +146,7 @@ func (s *Server) adminRestoredDelete(w http.ResponseWriter, r *http.Request, u s
 	// Primero las filas: con el nombre en duda jig no deja borrarlo. Si jig falla, sigue en esta lista y sin fila nadie entra.
 	for _, p := range rows {
 		ev := audit.Event{Action: onboarding.ActProjectDeleted, ResourceKind: "project", ResourceID: p.Gone.Project.String(), IP: c.IP,
-			Detail: map[string]any{"motivo": "lo trajo de vuelta un respaldo restaurado", "proyecto": p.Name()}}
+			Detail: map[string]any{"motivo": "lo trajo de vuelta un respaldo restaurado", "proyecto": p.Name()}} // idioma: no
 		octx := ctx
 		if p.Row != nil {
 			octx, ev.OrgID, ev.ResourceID = rls.WithOrg(ctx, p.Row.OrgID), &p.Row.OrgID, p.Row.Slug
@@ -168,18 +170,18 @@ func (s *Server) adminRestoredDelete(w http.ResponseWriter, r *http.Request, u s
 		kept, err := s.onb.DeleteRestoredInJig(ctx, p.Gone)
 		if err != nil {
 			slog.WarnContext(ctx, "borrados restaurados: no se pudo borrar en jig", "proyecto_de_jig", p.JigName, "error", err)
-			kept = "jig falló; vuelve a intentarlo desde esta lista"
+			kept = textos.CuentasDatosJigFallo.T(r.Context())
 		}
 		if kept != "" {
 			problems = append(problems, p.JigName+" ("+kept+")")
 		}
 	}
 	if len(problems) > 0 {
-		err = errString("Borrado en jighub, pero no en jig: " + strings.Join(problems, "; ") + ".")
+		err = errString(textos.CuentasDatosBorradoNoEnJig.T(r.Context(), strings.Join(problems, "; ")))
 	} else if jigDown {
-		err = errString("Borrado en jighub. jig no contestaba: vuelve a mirar esta lista cuando conteste.")
+		err = errString(textos.CuentasDatosBorradoJigCaido.T(r.Context()))
 	}
-	s.finish(w, r, vbase.RestoredPath, err, "Borrado otra vez.")
+	s.finish(w, r, vbase.RestoredPath, err, textos.CuentasDatosBorradoOtraVez.T(r.Context()))
 }
 
 // adminRestoredKeep salva uno: queda en la lista y en la auditoría quién fue, y el proyecto sigue privado.
@@ -227,5 +229,5 @@ func (s *Server) adminRestoredKeep(w http.ResponseWriter, r *http.Request, u sto
 	}
 	s.accounts.RefreshHeld(context.WithoutCancel(ctx))
 	s.forgetJig()
-	s.finish(w, r, vbase.RestoredPath, nil, "Salvado: "+p.Name()+" sigue, privado.")
+	s.finish(w, r, vbase.RestoredPath, nil, textos.CuentasDatosSalvado.T(r.Context(), p.Name()))
 }

@@ -18,6 +18,7 @@ import (
 
 	"jighub/internal/secciones"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 const (
@@ -342,19 +343,22 @@ func (s *Service) responsePeriod(ctx context.Context, projects []store.Project, 
 }
 
 // WaitText dice una espera en la unidad que se entiende.
-func WaitText(seconds *int64) string {
+func WaitText(seconds *int64) string { return WaitTextIn(enEspanol, seconds) }
+
+// WaitTextIn es WaitText en el idioma de ctx.
+func WaitTextIn(ctx context.Context, seconds *int64) string {
 	if seconds == nil {
-		return "sin datos"
+		return textos.ComunidadDominioEsperaSinDatos.T(ctx)
 	}
 	switch v := *seconds; {
 	case v < 60:
-		return "menos de 1 min"
+		return textos.ComunidadDominioEsperaMenosMinuto.T(ctx)
 	case v < 3600:
 		return strconv.FormatInt(v/60, 10) + " min"
 	case v < 48*3600:
 		return strconv.FormatInt(v/3600, 10) + " h"
 	default:
-		return strconv.FormatInt(v/86400, 10) + " días"
+		return textos.ComunidadDominioEsperaDias.T(ctx, v/86400)
 	}
 }
 
@@ -371,9 +375,9 @@ func WriteResponseCSV(w io.Writer, h ResponseHealth) error {
 	}
 	yes := func(v bool) string {
 		if v {
-			return "si"
+			return "si" // idioma: no
 		}
-		return "no"
+		return "no" // idioma: no
 	}
 	cur, prev := h.Current, h.Previous
 	row("cifra", "periodo", "periodo_anterior")

@@ -1,6 +1,8 @@
 package vcodigo
 
 import (
+	"context"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 	"net/url"
 	"strconv"
@@ -48,14 +50,14 @@ func ImpactURL(projectBase, key string, n uint64) string {
 }
 
 // impactPanelFiles dice de un proyecto cuántos archivos lo usan y si alguno es seguro.
-func impactPanelFiles(p vbase.SymUsesProjectVM) string {
-	certainty := "posible"
+func impactPanelFiles(ctx context.Context, p vbase.SymUsesProjectVM) string {
+	certainty := textos.CodigoBuscaPossible
 	for _, f := range p.Files {
 		if f.Sure {
-			certainty = "seguro"
+			certainty = textos.CodigoBuscaCertain
 		}
 	}
-	return vbase.Plural(len(p.Files), "archivo", "archivos") + ", " + certainty
+	return textos.CodigoBuscaFiles.T(ctx, len(p.Files)) + ", " + certainty.T(ctx)
 }
 
 // impactPanelSkipped nombra los proyectos (todos legibles) que no se miraron enteros.

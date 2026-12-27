@@ -180,7 +180,7 @@ func (w *worker) kill() (own, cpu bool) {
 	return false, false
 }
 
-var errDead = errors.New("pintor: el proceso ya no estaba")
+var errDead = errors.New("pintor: el proceso ya no estaba") // idioma: no: error interno
 
 // roundtrip manda una petición y espera la respuesta, con el reloj corriendo.
 func (w *worker) roundtrip(req request, limit time.Duration) (response, error) {
@@ -204,7 +204,7 @@ func (p *Pool) call(ctx context.Context, req request) ([]byte, error) {
 }
 
 // errCut dice que las fórmulas de este texto no le caben a la visita sin sesión que lo pide.
-var errCut = errors.New("las fórmulas no caben en lo que le toca a una visita sin sesión")
+var errCut = errors.New("las fórmulas no caben en lo que le toca a una visita sin sesión") // idioma: no: error interno
 
 // visitKey es la clave de «a una visita sin sesión no le caben estas fórmulas»: solo la miran las visitas.
 func visitKey(req request) [32]byte {

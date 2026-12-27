@@ -1,6 +1,7 @@
 package vcomunidad
 
 import (
+	"jighub/internal/textos"
 	"jighub/internal/web/ui"
 	"jighub/internal/web/vistas/vbase"
 )
@@ -8,7 +9,7 @@ import (
 // logrosFila es la fila discreta de insignias bajo las cifras de un perfil: hechos, no premios.
 templ logrosFila(bs []vbase.LogroVM) {
 	if len(bs) > 0 {
-		<section class="logros" aria-label="Insignias">
+		<section class="logros" aria-label={ textos.ComunidadGenteInsigniasAria.T(ctx) }>
 			<ul role="list">
 				for _, b := range bs {
 					<li class="logro" title={ b.Rule }>
@@ -17,7 +18,7 @@ templ logrosFila(bs []vbase.LogroVM) {
 					</li>
 				}
 			</ul>
-			<a class="logros-ayuda" href="/insignias">Qué significa cada una</a>
+			<a class="logros-ayuda" href="/insignias">{ textos.ComunidadGenteQueSignificaCada.T(ctx) }</a>
 		</section>
 	}
 }
@@ -27,15 +28,15 @@ templ LogrosAyudaPage(vm LogrosAyudaVM) {
 		<div class="pagina pagina-estrecha">
 			<header class="pagina-cab">
 				<div>
-					<h1>Qué significa cada insignia</h1>
-					<p>Son hechos que jig y jighub pueden comprobar, no premios. No hay niveles, puntos ni ranking. No se pueden inflar: lo que habla de aportar cuenta solo lands en proyectos que no son propios, y lo que habla de calidad cuenta solo lands ya cubiertos por un verde. Cada perfil muestra únicamente lo que quien mira puede ver.</p>
+					<h1>{ textos.ComunidadGenteInsigniaQueSignifica.T(ctx) }</h1>
+					<p>{ textos.ComunidadGenteInsigniasAyuda.T(ctx) }</p>
 				</div>
 			</header>
 			<dl class="logros-reglas">
 				for _, r := range vm.Rules {
 					<div id={ r.Key }>
-						<dt>{ r.Name }</dt>
-						<dd>{ r.Rule }</dd>
+						<dt>{ r.NameIn(ctx) }</dt>
+						<dd>{ r.RuleIn(ctx) }</dd>
 					</div>
 				}
 			</dl>

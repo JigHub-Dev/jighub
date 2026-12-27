@@ -13,6 +13,7 @@ import (
 	"jighub/internal/histlineas"
 	"jighub/internal/jigd"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 	"jighub/internal/web/vistas/vcodigo"
 )
@@ -39,7 +40,7 @@ func (s *Server) codeLineHistory(w http.ResponseWriter, r *http.Request, ref vba
 		s.notFound(w, r)
 		return
 	}
-	pg, err := s.projectPage(ctx, ref, u, "codigo", "Historia de líneas")
+	pg, err := s.projectPage(ctx, ref, u, "codigo", textos.RevisionAgentesLineasTitulo.T(ctx))
 	if err != nil {
 		s.jigdFail(w, r, err)
 		return
@@ -60,31 +61,31 @@ func (s *Server) codeLineHistory(w http.ResponseWriter, r *http.Request, ref vba
 		return
 	}
 	vm := vcodigo.LineHistoryVM{Page: pg, L: l, Path: rel, Form: r.URL.Query().Get("l")}
-	vm.Title = "Historia de líneas de " + rel + " · " + p.Name
+	vm.Title = textos.RevisionAgentesLineasTituloDe.T(ctx, rel) + " · " + p.Name
 	crumbs := s.pathCrumbs(l, rel, true)
 	crumbs[len(crumbs)-1].Href = l.File(rel)
-	vm.Crumbs = append(append(vm.Crumbs, crumbs...), vbase.Crumb{Label: "historia de líneas"})
+	vm.Crumbs = append(append(vm.Crumbs, crumbs...), vbase.Crumb{Label: textos.RevisionAgentesLineasMiga.T(ctx)})
 	ask := func(status int, why string) {
 		vm.Ask = why
 		s.render(w, r, status, vcodigo.LineHistoryPage(vm))
 	}
 	if info.Kind == "dir" || info.Kind == "symlink" || info.Kind == "link" || info.Target != "" || info.Size > histlineas.MaxFile {
-		ask(http.StatusOK, "Solo se sigue dentro de archivos de texto de hasta 1 MiB.")
+		ask(http.StatusOK, textos.RevisionAgentesLineasSoloTexto.T(ctx))
 		return
 	}
 	if strings.TrimSpace(vm.Form) == "" {
-		ask(http.StatusOK, "Escribe qué líneas quieres seguir: una (12) o un tramo (12-30).")
+		ask(http.StatusOK, textos.RevisionAgentesLineasEscribe.T(ctx))
 		return
 	}
 	from, to, err := histlineas.ParseSpan(vm.Form)
 	if err != nil || to-from+1 > histlineas.MaxLines {
-		ask(http.StatusBadRequest, "Escribe una línea (12) o un tramo (12-30) de "+strconv.Itoa(histlineas.MaxLines)+" líneas como mucho.")
+		ask(http.StatusBadRequest, textos.RevisionAgentesLineasTramo.T(ctx, histlineas.MaxLines))
 		return
 	}
 	release, ok := histlineas.Gate.Acquire(ctx)
 	if !ok {
 		w.Header().Set("Retry-After", "5")
-		s.fail(w, r, http.StatusServiceUnavailable, "Hay demasiadas historias de líneas a la vez", "Vuelve a cargar en unos segundos.")
+		s.fail(w, r, http.StatusServiceUnavailable, textos.RevisionAgentesLineasDemasiadas.T(ctx), textos.RevisionAgentesLineasRecarga.T(ctx))
 		return
 	}
 	defer release()
@@ -94,7 +95,7 @@ func (s *Server) codeLineHistory(w http.ResponseWriter, r *http.Request, ref vba
 		return
 	}
 	if !utf8.Valid(data) || bytes.IndexByte(data[:min(len(data), 8192)], 0) >= 0 {
-		ask(http.StatusOK, "Este archivo es binario: no tiene líneas que seguir.")
+		ask(http.StatusOK, textos.RevisionAgentesLineasBinario.T(ctx))
 		return
 	}
 	// Como la cita de líneas: el mismo corte que la vista (comparten el resaltado) y las claves tapadas sobre el texto entero.
@@ -104,7 +105,7 @@ func (s *Server) codeLineHistory(w http.ResponseWriter, r *http.Request, ref vba
 	text := highlight.Normalize(data)
 	masked, ok := claves.RedactFile(text)
 	if !ok {
-		ask(http.StatusOK, "El archivo tiene demasiadas cosas con forma de clave: no se enseña.")
+		ask(http.StatusOK, textos.RevisionAgentesLineasClaves.T(ctx))
 		return
 	}
 	hash := info.Hash
@@ -113,7 +114,7 @@ func (s *Server) codeLineHistory(w http.ResponseWriter, r *http.Request, ref vba
 	}
 	raw := strings.Split(masked, "\n")
 	if len(data) == 0 || from > len(raw) {
-		ask(http.StatusBadRequest, "El archivo tiene "+vbase.Plural(histlineas.CountLines(data), "línea", "líneas")+".")
+		ask(http.StatusBadRequest, textos.RevisionAgentesLineasTiene.T(ctx, histlineas.CountLines(data)))
 		return
 	}
 	to = min(to, len(raw))
@@ -121,14 +122,14 @@ func (s *Server) codeLineHistory(w http.ResponseWriter, r *http.Request, ref vba
 	shown := min(to, from+lineHistoryShown-1)
 	vm.Now, vm.NowMore = quoteRows(raw, s.highlighted(ctx, hash, rel, data).Lines, from, shown), to-shown
 
-	res, err := histlineas.Walk(ctx, s.jd, p.JigdProject, histlineas.Point{Tx: rf.Tx, Path: rel, From: from, To: to})
+	res, err := histlineas.Walk(ctx, histlineas.SavedWalk(ctx, s.q, s.jd, p), p.JigdProject, histlineas.Point{Tx: rf.Tx, Path: rel, From: from, To: to})
 	if err != nil {
 		s.jigdFail(w, r, err)
 		return
 	}
-	vm.Ran, vm.Note = true, res.Why()
+	vm.Ran, vm.Note = true, res.WhyCtx(ctx)
 	for _, step := range res.Steps {
-		vm.Steps = append(vm.Steps, vcodigo.LineStepRow{Step: step, Motive: step.Record.ListedMotive(), State: pg.Status.StateOf(step.Record)})
+		vm.Steps = append(vm.Steps, vcodigo.LineStepRow{Step: step, Motive: step.Record.ListedMotive(), State: pg.Status.StateOfCtx(ctx, step.Record)})
 	}
 	s.titleMotives(ctx, p.ID, motiveFields(vm.Steps, stepMotive)...)
 	if len(vm.Steps) > 0 { // sin la lista no se marca nada

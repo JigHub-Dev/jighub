@@ -9,10 +9,13 @@
 package migcheck
 
 import (
+	"context"
 	"fmt"
 	"io/fs"
-	"slices"
 	"strings"
+
+	"jighub/internal/idioma"
+	"jighub/internal/textos"
 )
 
 // Hallazgo es algo de una sentencia que la versión anterior puede no soportar.
@@ -25,6 +28,18 @@ type Hallazgo struct {
 	// Marca es "compatible", "corte" o vacío; Razon, lo escrito junto a ella.
 	Marca string
 	Razon string
+	frase *frase
+}
+
+// frase dice Detalle en el idioma que se pida.
+type frase struct{ dice func(context.Context) string }
+
+// DetalleEn es Detalle en el idioma de ctx.
+func (h Hallazgo) DetalleEn(ctx context.Context) string {
+	if h.frase == nil {
+		return h.Detalle
+	}
+	return h.frase.dice(ctx)
 }
 
 // Corte dice si este hallazgo obliga a parar la versión anterior antes de migrar.
@@ -123,17 +138,28 @@ func (r *Revisor) revisarTexto(nombre, src string) []Hallazgo {
 	var out []Hallazgo
 	for _, s := range sentencias {
 		antes := len(out)
-		r.sentencia(&lector{p: s.piezas}, recreadas, func(rompe bool, formato string, args ...any) {
-			out = append(out, Hallazgo{Archivo: nombre, Linea: s.linea, Detalle: fmt.Sprintf(formato, args...), Rompe: rompe, Marca: s.marca, Razon: s.razon})
-		})
+		anota := func(rompe bool, dice func(context.Context) string) {
+			out = append(out, Hallazgo{Archivo: nombre, Linea: s.linea, Detalle: dice(textos.ProyectoBaseBEnEspanol), Rompe: rompe,
+				Marca: s.marca, Razon: s.razon, frase: &frase{dice}})
+		}
+		r.sentencia(&lector{p: s.piezas}, recreadas, anota)
 		if s.marca == "corte" && len(out) == antes {
-			out = append(out, Hallazgo{Archivo: nombre, Linea: s.linea, Detalle: "declarada incompatible con la versión anterior", Rompe: true, Marca: s.marca, Razon: s.razon})
+			anota(true, textos.ProyectoBaseBMigIncompatible.T)
 		}
 	}
 	return out
 }
 
-type anotar func(rompe bool, formato string, args ...any)
+type anotar func(rompe bool, dice func(context.Context) string)
+
+// con y con2 son un texto con los datos que ya se saben.
+func con(t idioma.Con1[string], a string) func(context.Context) string {
+	return func(ctx context.Context) string { return t.T(ctx, a) }
+}
+
+func con2(t idioma.Con2[string, string], a, b string) func(context.Context) string {
+	return func(ctx context.Context) string { return t.T(ctx, a, b) }
+}
 
 func (r *Revisor) sentencia(l *lector, recreadas map[string]bool, nota anotar) {
 	switch {
@@ -151,33 +177,33 @@ func (r *Revisor) sentencia(l *lector, recreadas map[string]bool, nota anotar) {
 		}
 	case l.come("ALTER"):
 		if l.contiene("RENAME", "VALUE") || l.contiene("RENAME", "TO") && !l.es(0, "INDEX") || l.contiene("SET", "SCHEMA") {
-			nota(true, "renombra o mueve un objeto que la versión anterior usa por su nombre")
+			nota(true, textos.ProyectoBaseBMigRenombraObjeto.T)
 		} else if l.es(0, "TYPE") && l.contiene("ADD", "VALUE") {
-			nota(false, "añade un valor a un tipo: la versión anterior puede no saber leerlo")
+			nota(false, textos.ProyectoBaseBMigValorDeTipo.T)
 		}
 	case l.come("DROP"):
 		r.borrar(l, recreadas, nota)
 	case l.come("TRUNCATE"):
-		nota(true, "vacía una tabla")
+		nota(true, textos.ProyectoBaseBMigVaciaTabla.T)
 	case l.come("LOCK"):
-		nota(true, "toma un bloqueo explícito de tabla")
+		nota(true, textos.ProyectoBaseBMigBloqueoExplicito.T)
 	case l.come("VACUUM", "FULL"), l.come("CLUSTER"):
-		nota(true, "reescribe la tabla con bloqueo exclusivo")
+		nota(true, textos.ProyectoBaseBMigReescribe.T)
 	case l.come("REINDEX"):
 		if !l.contiene("CONCURRENTLY") {
-			nota(true, "REINDEX sin CONCURRENTLY bloquea las escrituras")
+			nota(true, textos.ProyectoBaseBMigReindex.T)
 		}
 	case l.come("REVOKE"):
-		nota(true, "quita permisos que la versión anterior puede necesitar")
+		nota(true, textos.ProyectoBaseBMigRevoke.T)
 	case l.come("UPDATE"):
 		l.come("ONLY")
 		if t := l.nombre(); grandes[t] && !r.nuevas[t] {
-			nota(false, "reescribe filas de %s en una sola transacción: la versión anterior espera sus escrituras", t)
+			nota(false, con(textos.ProyectoBaseBMigReescribeFilas, t))
 		}
 	case l.come("DELETE", "FROM"):
 		l.come("ONLY")
 		if t := l.nombre(); grandes[t] && !r.nuevas[t] {
-			nota(false, "borra filas de %s en una sola transacción", t)
+			nota(false, con(textos.ProyectoBaseBMigBorraFilas, t))
 		}
 	case l.come("SELECT"):
 		if r.suelto || !strings.EqualFold(l.nombre(), "jighub_rls_aplicar") {
@@ -186,7 +212,7 @@ func (r *Revisor) sentencia(l *lector, recreadas map[string]bool, nota anotar) {
 		for _, p := range l.p[l.i:] {
 			if p.clase == cadena {
 				if !r.nuevas[p.texto] {
-					nota(true, "aísla por organización %s, que ya existía: añade org_id, la rellena entera y activa la política con bloqueo exclusivo", p.texto)
+					nota(true, con(textos.ProyectoBaseBMigAisla, p.texto))
 				}
 				return
 			}
@@ -201,7 +227,7 @@ func (r *Revisor) sentencia(l *lector, recreadas map[string]bool, nota anotar) {
 				texto := strings.ToUpper(p.texto)
 				if b.contiene("DROP") || b.contiene("RENAME") || b.contiene("TRUNCATE") || b.contiene("ALTER") ||
 					strings.Contains(texto, "'ALTER ") || strings.Contains(texto, "'DROP ") {
-					nota(true, "bloque DO con cambios de esquema que no se pueden comprobar")
+					nota(true, textos.ProyectoBaseBMigBloqueDo.T)
 					return
 				}
 			}
@@ -235,24 +261,24 @@ func (r *Revisor) crear(l *lector, nota anotar) {
 		switch {
 		case r.nuevas[t]:
 		case unico:
-			nota(true, "índice único nuevo en %s: la versión anterior puede escribir lo que ya no se admite", t)
+			nota(true, con(textos.ProyectoBaseBMigIndiceUnico, t))
 		case !concurrente && grandes[t]:
-			nota(true, "índice en %s sin CONCURRENTLY: bloquea sus escrituras mientras se construye", t)
+			nota(true, con(textos.ProyectoBaseBMigIndiceSinConcurrently, t))
 		case !concurrente:
-			nota(false, "índice en %s sin CONCURRENTLY: bloquea sus escrituras mientras se construye", t)
+			nota(false, con(textos.ProyectoBaseBMigIndiceSinConcurrently, t))
 		}
 	case l.come("TRIGGER"), l.come("CONSTRAINT", "TRIGGER"):
 		for !l.fin() && !l.come("ON") {
 			l.i++
 		}
 		if t := l.nombre(); !r.nuevas[t] {
-			nota(false, "disparador nuevo en %s: cambia lo que hacen las escrituras de la versión anterior", t)
+			nota(false, con(textos.ProyectoBaseBMigDisparador, t))
 		}
 	case l.come("POLICY"):
 		l.nombre()
 		l.come("ON")
 		if t := l.nombre(); !r.nuevas[t] {
-			nota(l.contiene("AS", "RESTRICTIVE"), "política nueva en %s", t)
+			nota(l.contiene("AS", "RESTRICTIVE"), con(textos.ProyectoBaseBMigPolitica, t))
 		}
 	}
 }
@@ -260,39 +286,39 @@ func (r *Revisor) crear(l *lector, nota anotar) {
 func (r *Revisor) accion(tabla string, a *lector, nota anotar) {
 	switch {
 	case a.come("RENAME", "CONSTRAINT"):
-		nota(false, "renombra una restricción de %s", tabla)
+		nota(false, con(textos.ProyectoBaseBMigRenombraRestriccion, tabla))
 	case a.come("RENAME"):
-		nota(true, "renombra una columna o la tabla %s", tabla)
+		nota(true, con(textos.ProyectoBaseBMigRenombraColumna, tabla))
 	case a.come("SET", "SCHEMA"):
-		nota(true, "mueve %s a otro esquema", tabla)
+		nota(true, con(textos.ProyectoBaseBMigMueveEsquema, tabla))
 	case a.come("DROP", "CONSTRAINT"):
 		a.come("IF", "EXISTS")
 		c := a.nombre()
 		if r.unicos[c] || strings.HasSuffix(c, "_pkey") || strings.HasSuffix(c, "_key") {
-			nota(true, "quita la restricción única %s de %s: los ON CONFLICT de la versión anterior dejan de funcionar", c, tabla)
+			nota(true, con2(textos.ProyectoBaseBMigQuitaUnica, c, tabla))
 		} else {
-			nota(false, "quita la restricción %s de %s", c, tabla)
+			nota(false, con2(textos.ProyectoBaseBMigQuitaRestriccion, c, tabla))
 		}
 	case a.come("DROP"):
 		a.come("COLUMN")
 		a.come("IF", "EXISTS")
-		nota(true, "borra la columna %s.%s", tabla, a.nombre())
+		nota(true, con2(textos.ProyectoBaseBMigBorraColumna, tabla, a.nombre()))
 	case a.come("ALTER"):
 		a.come("COLUMN")
 		col := a.nombre()
 		switch {
 		case a.come("TYPE"), a.come("SET", "DATA", "TYPE"):
-			nota(true, "cambia el tipo de %s.%s", tabla, col)
+			nota(true, con2(textos.ProyectoBaseBMigCambiaTipo, tabla, col))
 		case a.come("SET", "NOT", "NULL"):
-			nota(true, "%s.%s pasa a NOT NULL: la versión anterior puede escribir nulos", tabla, col)
+			nota(true, con2(textos.ProyectoBaseBMigPasaNotNull, tabla, col))
 		case a.come("DROP", "DEFAULT"):
-			nota(true, "quita el valor por omisión de %s.%s", tabla, col)
+			nota(true, con2(textos.ProyectoBaseBMigQuitaDefault, tabla, col))
 		case a.come("DROP", "NOT", "NULL"):
-			nota(false, "%s.%s admite nulos: la versión anterior puede no saber leerlos", tabla, col)
+			nota(false, con2(textos.ProyectoBaseBMigAdmiteNulos, tabla, col))
 		}
 	case a.come("ADD"):
 		if a.es(0, "CONSTRAINT") || a.es(0, "UNIQUE") || a.es(0, "PRIMARY") || a.es(0, "CHECK") || a.es(0, "FOREIGN") || a.es(0, "EXCLUDE") {
-			nota(true, "restricción nueva en %s: la versión anterior puede escribir lo que ya no se admite, y se comprueba con la tabla bloqueada", tabla)
+			nota(true, con(textos.ProyectoBaseBMigRestriccionNueva, tabla))
 			return
 		}
 		a.come("COLUMN")
@@ -301,56 +327,56 @@ func (r *Revisor) accion(tabla string, a *lector, nota anotar) {
 		tienePorDefecto := a.contiene("DEFAULT") || a.contiene("GENERATED") || a.es(0, "serial") || a.es(0, "bigserial") || a.es(0, "smallserial")
 		switch {
 		case !r.suelto && strings.EqualFold(col, "org_id"): // rls.VerifySchema de la anterior rechaza una tabla global con org_id
-			nota(true, "%s gana org_id: si la versión anterior la tiene por global, no vuelve a arrancar", tabla)
+			nota(true, con(textos.ProyectoBaseBMigGanaOrgID, tabla))
 		case a.contiene("PRIMARY", "KEY"):
-			nota(true, "clave primaria nueva en %s", tabla)
+			nota(true, con(textos.ProyectoBaseBMigClavePrimaria, tabla))
 		case a.contiene("NOT", "NULL") && !tienePorDefecto:
-			nota(true, "columna %s.%s NOT NULL sin DEFAULT: los INSERT de la versión anterior fallan", tabla, col)
+			nota(true, con2(textos.ProyectoBaseBMigNotNullSinDefault, tabla, col))
 		case a.contiene("GENERATED") || a.contiene("gen_random_uuid") || a.contiene("random") || a.contiene("clock_timestamp") || a.contiene("nextval") || a.es(0, "serial") || a.es(0, "bigserial"):
-			nota(grandes[tabla], "columna %s.%s con valor calculado fila a fila: reescribe la tabla con bloqueo exclusivo", tabla, col)
+			nota(grandes[tabla], con2(textos.ProyectoBaseBMigColumnaCalculada, tabla, col))
 		case a.contiene("UNIQUE"):
-			nota(grandes[tabla], "columna %s.%s UNIQUE: construye el índice con la tabla bloqueada", tabla, col)
+			nota(grandes[tabla], con2(textos.ProyectoBaseBMigColumnaUnica, tabla, col))
 		case a.contiene("REFERENCES"):
-			nota(grandes[tabla], "columna %s.%s con REFERENCES: valida la clave ajena con la tabla bloqueada; añade la columna sola y, en una migración "+
-				"NO TRANSACTION, ADD CONSTRAINT … NOT VALID y VALIDATE CONSTRAINT aparte", tabla, col)
+			nota(grandes[tabla], con2(textos.ProyectoBaseBMigColumnaReferencia, tabla, col))
 		}
 	case a.come("ENABLE", "ROW"), a.come("FORCE", "ROW"):
-		nota(true, "activa el aislamiento por filas en %s, que ya existía", tabla)
+		nota(true, con(textos.ProyectoBaseBMigAislaFilas, tabla))
 	case a.come("DETACH"):
-		nota(true, "separa una partición de %s", tabla)
+		nota(true, con(textos.ProyectoBaseBMigSeparaParticion, tabla))
 	case a.come("ATTACH"):
-		nota(false, "añade una partición a %s con bloqueo", tabla)
+		nota(false, con(textos.ProyectoBaseBMigAnadeParticion, tabla))
 	}
 }
 
 func (r *Revisor) borrar(l *lector, recreadas map[string]bool, nota anotar) {
-	var que string
+	var que idioma.Con1[string]
+	entero := false // una tabla o un esquema: volver a crearlo no lo salva
 	switch {
 	case l.come("TABLE"):
-		que = "la tabla"
+		que, entero = textos.ProyectoBaseBMigBorraTabla, true
 	case l.come("VIEW"), l.come("MATERIALIZED", "VIEW"):
-		que = "la vista"
+		que = textos.ProyectoBaseBMigBorraVista
 	case l.come("FUNCTION"), l.come("PROCEDURE"):
-		que = "la función"
+		que = textos.ProyectoBaseBMigBorraFuncion
 	case l.come("SCHEMA"):
-		que = "el esquema"
+		que, entero = textos.ProyectoBaseBMigBorraEsquema, true
 	case l.come("TYPE"), l.come("DOMAIN"):
-		que = "el tipo"
+		que = textos.ProyectoBaseBMigBorraTipo
 	case l.come("SEQUENCE"):
-		que = "la secuencia"
+		que = textos.ProyectoBaseBMigBorraSecuencia
 	case l.come("INDEX"):
 		l.come("CONCURRENTLY")
 		l.come("IF", "EXISTS")
 		for _, a := range l.acciones() {
 			if n := a.nombre(); r.unicos[n] {
-				nota(true, "borra el índice único %s: los ON CONFLICT de la versión anterior dejan de funcionar", n)
+				nota(true, con(textos.ProyectoBaseBMigBorraIndiceUnico, n))
 			} else {
-				nota(false, "borra el índice %s", n)
+				nota(false, con(textos.ProyectoBaseBMigBorraIndice, n))
 			}
 		}
 		return
 	case l.come("TRIGGER"):
-		nota(false, "borra un disparador")
+		nota(false, textos.ProyectoBaseBMigBorraDisparador.T)
 		return
 	default:
 		return // políticas, extensiones: no los usa el código por su nombre
@@ -358,9 +384,9 @@ func (r *Revisor) borrar(l *lector, recreadas map[string]bool, nota anotar) {
 	l.come("IF", "EXISTS")
 	for _, a := range l.acciones() {
 		n := a.nombre()
-		if r.nuevas[n] || recreadas[n] && !slices.Contains([]string{"la tabla", "el esquema"}, que) {
+		if r.nuevas[n] || recreadas[n] && !entero {
 			continue
 		}
-		nota(true, "borra %s %s", que, n)
+		nota(true, con(que, n))
 	}
 }

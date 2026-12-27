@@ -7,9 +7,9 @@ orden: 24
 
 ## Quién lo configura
 
-El **dueño de una organización** envía la auditoría de su organización desde su página de auditoría, con el botón «Envío continuo». Quien **administra la instalación** puede enviar la de todo jighub desde la auditoría de Administración, con el mismo botón. Cada cambio pide confirmar que eres tú. Caben 3 destinos por organización y 3 de instalación.
+El **dueño de una organización** envía la auditoría de su organización desde **Entrar y seguridad > Auditoría**, con el botón «Envío continuo». Quien **administra la instalación** puede enviar la de todo jighub desde la auditoría de Administración, con el mismo botón. Cada cambio pide confirmar que eres tú. Caben 3 destinos por organización y 3 de instalación.
 
-Se envía lo que pase **desde que creas el destino**. Lo anterior se descarga en la página de auditoría (CSV o JSON Lines).
+Se envía lo que pase **desde que creas el destino**. Lo anterior se descarga en la página de auditoría (en una organización, **Entrar y seguridad > Auditoría**; CSV o JSON Lines).
 
 La de toda la instalación la lee y la descarga quien la administra también sin entrar en la web: `jh instalacion auditoria` y
 `jh instalacion auditoria exportar --csv`, la herramienta MCP `instance_audit_log` o `GET /api/v1/instance/audit-log`, con un

@@ -1,6 +1,7 @@
 // Pegar o soltar una imagen en un .md del editor. El texto y las imágenes entran juntos en un solo cambio (o una sola
 // propuesta) por la misma puerta que «Subir archivos» (POST …/subir), con sus mismas comprobaciones: nada nuevo en el servidor.
 // Las imágenes viven solo en esta página hasta que se guarda.
+import { tx } from '../js/idioma.js'
 import { reemplaza } from './teclas.js'
 
 export const MAX_IMAGENES = 8
@@ -60,7 +61,7 @@ export function montaImagenes(form, ta, ruta, signal) {
   const aviso = el('p', 'prop-alerta')
   aviso.setAttribute('role', 'alert')
   aviso.hidden = true
-  const titulo = el('p', 'campo-ayuda', 'Estas imágenes entran con este cambio. Viven solo en esta página hasta que guardes; la vista previa las dará por inexistentes.')
+  const titulo = el('p', 'campo-ayuda', tx('These images land with this change. They only live on this page until you save; the preview will treat them as missing.', 'Estas imágenes entran con este cambio. Viven solo en esta página hasta que guardes; la vista previa las dará por inexistentes.'))
   const lista = el('ul', 'ed-imagenes-lista')
   caja.append(titulo, lista, aviso)
   campo.append(caja)
@@ -80,7 +81,7 @@ export function montaImagenes(form, ta, ruta, signal) {
     lista.replaceChildren(
       ...van.map((i) => {
         const li = el('li')
-        const quitar = el('button', 'btn btn-pequeno', 'Quitar')
+        const quitar = el('button', 'btn btn-pequeno', tx('Remove', 'Quitar'))
         quitar.type = 'button'
         quitar.addEventListener('click', () => {
           imagenes = imagenes.filter((x) => x !== i)
@@ -97,8 +98,8 @@ export function montaImagenes(form, ta, ruta, signal) {
     avisa('')
     const enlaces = []
     for (const a of archivos) {
-      if (a.size > TOPE_IMAGEN) avisa('Cada imagen puede pesar hasta 2 MB. Las más grandes súbelas con «Subir archivos».')
-      else if (usadas(ta.value, imagenes).length + enlaces.length >= MAX_IMAGENES) avisa(`Caben ${MAX_IMAGENES} imágenes en un cambio desde el editor.`)
+      if (a.size > TOPE_IMAGEN) avisa(tx('Each image can be up to 2 MB. Upload larger ones with “Upload files”.', 'Cada imagen puede pesar hasta 2 MB. Las más grandes súbelas con «Subir archivos».'))
+      else if (usadas(ta.value, imagenes).length + enlaces.length >= MAX_IMAGENES) avisa(tx(`A change made in the editor holds ${MAX_IMAGENES} images.`, `Caben ${MAX_IMAGENES} imágenes en un cambio desde el editor.`))
       else {
         const nombre = nombreDeImagen(a.name, a.type, new Date(), imagenes.map((i) => i.nombre))
         imagenes.push({ nombre, archivo: a })
@@ -131,7 +132,7 @@ export function montaImagenes(form, ta, ruta, signal) {
     for (const [nombre, v, archivo] of entradas(campos, ta.value, imagenes)) datos.append(nombre, v, ...(archivo ? [archivo] : []))
     const proyecto = form.getAttribute('action').replace(/\/editar$/, '')
     enviando = true
-    avisa('Guardando el texto y las imágenes…')
+    avisa(tx('Saving the text and images…', 'Guardando el texto y las imágenes…'))
     try {
       const r = await fetch(`${proyecto}/subir${accion === 'proponer' ? '?accion=proponer' : ''}`, { method: 'POST', headers: { Accept: 'application/json' }, body: datos, redirect: 'error', signal })
       const d = await r.json()
@@ -142,10 +143,10 @@ export function montaImagenes(form, ta, ruta, signal) {
         return
       }
       const detalle = (d.problems || []).slice(0, 3).map((p) => `${p.path}: ${p.why}`)
-      if (d.secret) detalle.push('Quita lo que parece un secreto, o súbelo con «Subir archivos», donde se puede confirmar.')
-      avisa([d.error || 'No se pudo guardar.', ...detalle].join(' '))
+      if (d.secret) detalle.push(tx('Remove what looks like a secret, or upload it with “Upload files”, where you can confirm it.', 'Quita lo que parece un secreto, o súbelo con «Subir archivos», donde se puede confirmar.'))
+      avisa([d.error || tx('Couldn’t save.', 'No se pudo guardar.'), ...detalle].join(' '))
     } catch (e) {
-      if (e.name !== 'AbortError') avisa('El servidor no contestó como se esperaba. Comprueba en la historia si entró antes de repetir.')
+      if (e.name !== 'AbortError') avisa(tx('The server didn’t answer as expected. Check the history to see if it landed before trying again.', 'El servidor no contestó como se esperaba. Comprueba en la historia si entró antes de repetir.'))
     } finally {
       enviando = false
     }
@@ -160,9 +161,9 @@ export function montaImagenes(form, ta, ruta, signal) {
       e.stopImmediatePropagation()
       const accion = e.submitter?.value || 'guardar'
       const rutaOrig = valor('ruta_orig')
-      if (accion !== 'guardar' && accion !== 'proponer') avisa('«Ver cambios» recarga la página y perdería las imágenes: guarda directamente, o quítalas antes.')
-      else if (rutaOrig && rutaOrig !== ruta.value.trim()) avisa('Para añadir imágenes no cambies la ruta en el mismo cambio.')
-      else if (!ES_MD.test(ruta.value.trim())) avisa('Las imágenes solo acompañan a un archivo .md.')
+      if (accion !== 'guardar' && accion !== 'proponer') avisa(tx('“View changes” reloads the page and would lose the images: save directly, or remove them first.', '«Ver cambios» recarga la página y perdería las imágenes: guarda directamente, o quítalas antes.'))
+      else if (rutaOrig && rutaOrig !== ruta.value.trim()) avisa(tx('To add images, don’t change the path in the same change.', 'Para añadir imágenes no cambies la ruta en el mismo cambio.'))
+      else if (!ES_MD.test(ruta.value.trim())) avisa(tx('Images can only go with a .md file.', 'Las imágenes solo acompañan a un archivo .md.'))
       else if (!enviando) envia(accion)
     },
     { signal, capture: true },

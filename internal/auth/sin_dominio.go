@@ -9,6 +9,9 @@ import (
 
 	"github.com/go-webauthn/webauthn/protocol"
 	"github.com/go-webauthn/webauthn/webauthn"
+
+	"jighub/internal/idioma"
+	"jighub/internal/textos"
 )
 
 // Una empresa en su red puede publicar jighub en una dirección IP. WebAuthn pide un nombre de dominio como Relying Party,
@@ -16,13 +19,13 @@ import (
 // comprobación se relaja: quien tenga passkeys de antes sigue teniendo que confirmar con ellas, o entrar por un enlace.
 
 // ErrSinPasskeys es lo que lee la persona que intenta usar una passkey en una instalación así.
-var ErrSinPasskeys = errors.New("las passkeys necesitan un nombre de dominio y aquí se entra por una dirección IP: pide un enlace de entrada a quien administra esta instalación, o entra con SSO o con un proveedor si los hay")
+var ErrSinPasskeys = idioma.NuevoError(textos.CuentasEntrarSinPasskeys)
 
 // AvisoSinPasskeys es lo que se le dice a quien administra, al arrancar y en «jighub admin comprobar».
-const AvisoSinPasskeys = "la dirección pública es una IP: no hay passkeys (WebAuthn pide un nombre de dominio). Se entra con GitHub o SSO, y con los enlaces de «jighub admin crear-dueno» y «jighub admin enlace <usuario>»; jig, jh, la API y los tokens funcionan igual. Un nombre (equipo.local o un dominio interno) las recupera"
+const AvisoSinPasskeys = "la dirección pública es una IP: no hay passkeys (WebAuthn pide un nombre de dominio). Se entra con GitHub o SSO, y con los enlaces de «jighub admin crear-dueno» y «jighub admin enlace <usuario>»; jig, jh, la API y los tokens funcionan igual. Un nombre (equipo.local o un dominio interno) las recupera" // idioma: no
 
 // ErrSinFormaDeEntrar es por lo que jighub no arranca con una IP y sin proveedor.
-var ErrSinFormaDeEntrar = errors.New("la dirección pública (JIGHUB_BASE_URL) es una IP y no hay ningún proveedor para entrar: sin passkeys nadie podría. Dos salidas: pon un nombre (por ejemplo https://equipo.local o un dominio interno) o configura un proveedor (GitHub: JIGHUB_GITHUB_CLIENT_ID y JIGHUB_GITHUB_CLIENT_SECRET; Google no admite direcciones IP)")
+var ErrSinFormaDeEntrar = errors.New("la dirección pública (JIGHUB_BASE_URL) es una IP y no hay ningún proveedor para entrar: sin passkeys nadie podría. Dos salidas: pon un nombre (por ejemplo https://equipo.local o un dominio interno) o configura un proveedor (GitHub: JIGHUB_GITHUB_CLIENT_ID y JIGHUB_GITHUB_CLIENT_SECRET; Google no admite direcciones IP)") // idioma: no
 
 // ssoLookup es lo que CheckWayIn pregunta a la base.
 type ssoLookup interface {

@@ -1,6 +1,7 @@
 package web
 
 import (
+	"context"
 	"embed"
 	"encoding/json"
 	"errors"
@@ -17,6 +18,7 @@ import (
 	"jighub/internal/marca"
 	"jighub/internal/push"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 	"jighub/internal/web/vistas/vcuentas"
 )
@@ -57,10 +59,10 @@ func init() {
 }
 
 func pwaFile(name, contentType, cache string) http.HandlerFunc {
-	return func(w http.ResponseWriter, _ *http.Request) {
+	return func(w http.ResponseWriter, r *http.Request) {
 		b, err := pwaFiles.ReadFile("pwa/" + name)
 		if err != nil {
-			http.Error(w, "no encontrado", http.StatusNotFound)
+			http.Error(w, textos.CuentasConectarNoEncontrado.T(r.Context()), http.StatusNotFound)
 			return
 		}
 		w.Header().Set("Content-Type", contentType)
@@ -87,9 +89,9 @@ func (s *Server) pushError(w http.ResponseWriter, status int, msg string) {
 	s.writeJSON(w, status, map[string]string{"error": msg})
 }
 
-func (s *Server) pushKey(w http.ResponseWriter, _ *http.Request) {
+func (s *Server) pushKey(w http.ResponseWriter, r *http.Request) {
 	if s.push == nil {
-		s.pushError(w, http.StatusNotFound, "Los avisos en el teléfono están apagados.")
+		s.pushError(w, http.StatusNotFound, textos.CuentasConectarAvisosApagados.T(r.Context()))
 		return
 	}
 	s.writeJSON(w, http.StatusOK, map[string]string{"clave": s.push.PublicKey()})
@@ -99,12 +101,12 @@ func (s *Server) pushKey(w http.ResponseWriter, _ *http.Request) {
 // para el reatado automático de uno que la cuenta no tiene, 410.
 func (s *Server) pushRegister(w http.ResponseWriter, r *http.Request) {
 	if s.push == nil {
-		s.pushError(w, http.StatusNotFound, "Los avisos en el teléfono están apagados.")
+		s.pushError(w, http.StatusNotFound, textos.CuentasConectarAvisosApagados.T(r.Context()))
 		return
 	}
 	u, ok := s.currentUser(r)
 	if !ok {
-		s.pushError(w, http.StatusUnauthorized, "Entra en jighub para activar los avisos.")
+		s.pushError(w, http.StatusUnauthorized, textos.CuentasConectarEntraParaAvisos.T(r.Context()))
 		return
 	}
 	var in struct {
@@ -117,7 +119,7 @@ func (s *Server) pushRegister(w http.ResponseWriter, r *http.Request) {
 		Anterior string `json:"anterior"`
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 8<<10)).Decode(&in); err != nil {
-		s.pushError(w, http.StatusBadRequest, "No entendimos la suscripción.")
+		s.pushError(w, http.StatusBadRequest, textos.CuentasConectarSuscripcionRara.T(r.Context()))
 		return
 	}
 	err := s.push.Register(r.Context(), u.ID, auth.SessionHash(sessionToken(r)), push.Registration{
@@ -126,24 +128,24 @@ func (s *Server) pushRegister(w http.ResponseWriter, r *http.Request) {
 	case err == nil:
 		w.WriteHeader(http.StatusNoContent)
 	case errors.Is(err, push.ErrDevice):
-		s.pushError(w, http.StatusBadRequest, "No se admite el servicio de avisos de este navegador.")
+		s.pushError(w, http.StatusBadRequest, textos.CuentasConectarNavegadorSinAvisos.T(r.Context()))
 	case errors.Is(err, push.ErrLimit):
-		s.pushError(w, http.StatusConflict, "Ya tienes 10 dispositivos con avisos.")
+		s.pushError(w, http.StatusConflict, textos.CuentasConectarTopeDispositivos.T(r.Context()))
 	case errors.Is(err, push.ErrUnknown):
-		s.pushError(w, http.StatusGone, "Este dispositivo no está en tu lista.")
+		s.pushError(w, http.StatusGone, textos.CuentasConectarNoEstaEnTuLista.T(r.Context()))
 	default:
 		slog.ErrorContext(r.Context(), "push: no se pudo apuntar un dispositivo", "usuario", u.Handle, "error", err)
-		s.pushError(w, http.StatusInternalServerError, "No se pudo activar.")
+		s.pushError(w, http.StatusInternalServerError, textos.CuentasConectarNoSePudoActivar.T(r.Context()))
 	}
 }
 
 func (s *Server) phoneView(w http.ResponseWriter, r *http.Request, u store.User, _ accounts.Caller) {
-	vm := vcuentas.PhoneVM{Page: s.pageFor(w, r, u, "Teléfono", "ajustes", vbase.Crumb{Label: "Ajustes", Href: "/ajustes/perfil"}, vbase.Crumb{Label: "Teléfono"})}
+	vm := vcuentas.PhoneVM{Page: s.pageFor(w, r, u, textos.CuentasConectarTelefono.T(r.Context()), "ajustes", vbase.Crumb{Label: textos.ComunAjustes.T(r.Context()), Href: "/ajustes/perfil"}, vbase.Crumb{Label: textos.CuentasConectarTelefono.T(r.Context())})}
 	if s.push != nil {
 		vm.Key = s.push.PublicKey()
 		list, err := s.push.Devices(r.Context(), u.ID)
 		if err != nil {
-			s.fail(w, r, http.StatusInternalServerError, "No pudimos leer tus dispositivos", err.Error())
+			s.fail(w, r, http.StatusInternalServerError, textos.CuentasConectarNoPudimosDispositivos.T(r.Context()), err.Error())
 			return
 		}
 		for _, row := range list {
@@ -168,14 +170,14 @@ func clockText(m *int16) string {
 }
 
 // quietHours lee las dos horas de silencio del formulario; vacías las dos, ninguna.
-func quietHours(from, to string) (*int16, *int16, error) {
+func quietHours(ctx context.Context, from, to string) (*int16, *int16, error) {
 	if from == "" && to == "" {
 		return nil, nil, nil
 	}
 	parse := func(v string) (*int16, error) {
 		t, err := time.Parse("15:04", strings.TrimSpace(v))
 		if err != nil {
-			return nil, errString("Pon las dos horas de silencio o deja las dos vacías.")
+			return nil, errString(textos.CuentasConectarLasDosHoras.T(ctx))
 		}
 		m := int16(t.Hour()*60 + t.Minute())
 		return &m, nil
@@ -189,7 +191,7 @@ func quietHours(from, to string) (*int16, *int16, error) {
 		return nil, nil, err
 	}
 	if *a == *b {
-		return nil, nil, errString("Las horas de silencio no pueden empezar y terminar a la vez.")
+		return nil, nil, errString(textos.CuentasConectarHorasIguales.T(ctx))
 	}
 	return a, b, nil
 }
@@ -204,9 +206,9 @@ func (s *Server) phoneDeviceID(w http.ResponseWriter, r *http.Request) (uuid.UUI
 	return id, true
 }
 
-func phoneErr(err error) error {
+func phoneErr(ctx context.Context, err error) error {
 	if errors.Is(err, push.ErrNotFound) {
-		return errString("Ese dispositivo ya no está en tu lista.")
+		return errString(textos.CuentasConectarYaNoEstaEnTuLista.T(ctx))
 	}
 	return err
 }
@@ -216,13 +218,13 @@ func (s *Server) phoneUpdate(w http.ResponseWriter, r *http.Request, u store.Use
 	if !ok || !s.formOrFail(w, r) {
 		return
 	}
-	from, to, err := quietHours(formVal(r, "desde"), formVal(r, "hasta"))
+	from, to, err := quietHours(r.Context(), formVal(r, "desde"), formVal(r, "hasta"))
 	if err == nil {
-		err = phoneErr(s.push.Update(r.Context(), u.ID, id, push.Prefs{Broken: formVal(r, "rotos") != "", Review: formVal(r, "revision") != "",
+		err = phoneErr(r.Context(), s.push.Update(r.Context(), u.ID, id, push.Prefs{Broken: formVal(r, "rotos") != "", Review: formVal(r, "revision") != "",
 			Mentions: formVal(r, "menciones") != "", Questions: formVal(r, "preguntas") != "", AgentStuck: formVal(r, "atascados") != "",
 			SwarmStall: formVal(r, "enjambre") != "", Limits: formVal(r, "topes") != "", AgentIdle: formVal(r, "parados") != "", QueueDrained: formVal(r, "cola_vacia") != "", ShowText: formVal(r, "texto") != "", QuietFrom: from, QuietTo: to}))
 	}
-	s.finish(w, r, phonePath, err, "Guardado.")
+	s.finish(w, r, phonePath, err, textos.CuentasConectarGuardado.T(r.Context()))
 }
 
 func (s *Server) phoneRemove(w http.ResponseWriter, r *http.Request, u store.User, _ accounts.Caller) {
@@ -230,7 +232,7 @@ func (s *Server) phoneRemove(w http.ResponseWriter, r *http.Request, u store.Use
 	if !ok {
 		return
 	}
-	s.finish(w, r, phonePath, phoneErr(s.push.Remove(r.Context(), u.ID, id)), "Dispositivo quitado. Ya no recibe avisos.")
+	s.finish(w, r, phonePath, phoneErr(r.Context(), s.push.Remove(r.Context(), u.ID, id)), textos.CuentasConectarDispositivoQuitado.T(r.Context()))
 }
 
 func (s *Server) phoneTest(w http.ResponseWriter, r *http.Request, u store.User, limit *windowLimiter) {
@@ -240,19 +242,19 @@ func (s *Server) phoneTest(w http.ResponseWriter, r *http.Request, u store.User,
 	}
 	var err error
 	if allowed, _ := limit.allow(u.ID.String()); !allowed {
-		err = errString("Ya pediste varios avisos de prueba. Espera un minuto.")
+		err = errString(textos.CuentasConectarVariasPruebas.T(r.Context()))
 	} else {
 		err = s.push.Test(r.Context(), u.ID, id)
 		switch {
 		case err == nil:
 		case errors.Is(err, push.ErrNotFound):
-			err = phoneErr(err)
+			err = phoneErr(r.Context(), err)
 		case errors.Is(err, push.ErrGone):
-			err = errString("El servicio de avisos ya no conoce ese dispositivo y lo quitamos. Actívalo otra vez desde él.")
+			err = errString(textos.CuentasConectarServicioNoConoce.T(r.Context()))
 		default:
 			slog.WarnContext(r.Context(), "push: no salió el aviso de prueba", "usuario", u.Handle, "error", err)
-			err = errString("El servicio de avisos no aceptó el envío. Prueba más tarde.")
+			err = errString(textos.CuentasConectarServicioNoAcepto.T(r.Context()))
 		}
 	}
-	s.finish(w, r, phonePath, err, "Aviso de prueba enviado. Llega en unos segundos.")
+	s.finish(w, r, phonePath, err, textos.CuentasConectarPruebaEnviada.T(r.Context()))
 }

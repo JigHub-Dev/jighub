@@ -10,6 +10,7 @@ import (
 	"net/http"
 
 	"jighub/internal/sobrecarga"
+	"jighub/internal/textos"
 )
 
 // codePages son los patrones de las páginas caras de Código, de s.projects y s.global. Las descargas no están: tienen sus
@@ -25,6 +26,7 @@ var codePages = map[string]bool{
 	"GET /{org}/{proj}/buscar":                          true,
 	"GET /{org}/{proj}/por-hacer":                       true,
 	"GET /{org}/{proj}/hablan/{path...}":                true,
+	"GET /{org}/{proj}/porque/{path...}":                true,
 	"GET /{org}/{proj}/debajo":                          true,
 	"GET /{org}/{proj}/historia-lineas/{path...}":       true,
 	"GET /{org}/{proj}/quien-puso":                      true,
@@ -73,7 +75,7 @@ func (s *Server) braked(mux *http.ServeMux, w http.ResponseWriter, r *http.Reque
 		var busy *sobrecarga.BusyError
 		if r.Context().Err() == nil && errors.As(err, &busy) {
 			rateReply(w, r, busy.RetryIn(), busy.Error())
-			s.fail(w, r, http.StatusTooManyRequests, "Hay demasiadas consultas pesadas a la vez", busy.Error())
+			s.fail(w, r, http.StatusTooManyRequests, textos.CodigoAnalisisPesadas.T(r.Context()), busy.Mensaje(r.Context()))
 		}
 		return
 	}

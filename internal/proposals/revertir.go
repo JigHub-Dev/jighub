@@ -19,6 +19,7 @@ import (
 	"jighub/internal/jigd"
 	"jighub/internal/releases"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/trunks"
 	"jighub/internal/udiff"
 )
@@ -59,10 +60,10 @@ func (s *Service) ProposeRevert(ctx context.Context, p store.Project, u store.Us
 		return Proposal{}, err
 	}
 	if pr.State != StateMerged || pr.MergedTx == 0 {
-		return Proposal{}, fail("Solo se puede deshacer una propuesta ya unida.")
+		return Proposal{}, diTexto(textos.RevisionPropuestasSoloSeDeshaceUnida)
 	}
 	if pr.Trunk != trunks.Principal {
-		return Proposal{}, fail("Desde aquí solo se deshace lo que entró en principal.")
+		return Proposal{}, diTexto(textos.RevisionPropuestasSoloDePrincipal)
 	}
 	// Antes de leer nada de jig: la petición cuenta y se mira si la cuenta puede proponer.
 	var in Input
@@ -73,7 +74,7 @@ func (s *Service) ProposeRevert(ctx context.Context, p store.Project, u store.Us
 		return Proposal{}, err
 	}
 	if pr.MergedTx <= 1 {
-		return Proposal{}, fail("@%d es el primer cambio del proyecto: no hay un estado anterior al que volver.", pr.MergedTx)
+		return Proposal{}, diTexto1(textos.RevisionPropuestasPrimerCambio, pr.MergedTx)
 	}
 	parent := pr.MergedTx - 1 // el tronco es lineal
 	diff, err := s.jig.DiffRange(ctx, p.JigdProject, parent, pr.MergedTx, "", true)
@@ -82,7 +83,7 @@ func (s *Service) ProposeRevert(ctx context.Context, p store.Project, u store.Us
 	}
 	var paths []string
 	for _, f := range diff.Files {
-		if f.Note == "carpeta vacía" {
+		if f.NoteCode == jigd.NoteEmptyDir {
 			continue
 		}
 		paths = append(paths, f.Path)
@@ -129,20 +130,19 @@ func (s *Service) ProposeRevert(ctx context.Context, p store.Project, u store.Us
 		case change:
 			in.Files = append(in.Files, FileInput{Path: path, Content: want.content, Executable: want.exec, SetMode: true, Delete: !want.exists})
 			if loaded += len(want.content); loaded > lim.Total {
-				return Proposal{}, fail("Deshacer #%d pasa de los %s que admite una propuesta: hazlo por partes con «jig revert».", number, size(int64(lim.Total)))
+				return Proposal{}, diTexto2(textos.RevisionPropuestasDeshacerDemasiado, number, size(int64(lim.Total)))
 			}
 		}
 	}
 	if len(clashes) > 0 {
-		return Proposal{}, fail("No se puede deshacer sola: lo que entró después de @%d tocó lo mismo en %s. No se creó nada. Corrige esos archivos a mano sobre la punta.",
-			pr.MergedTx, strings.Join(clashes, ", "))
+		return Proposal{}, diTexto2(textos.RevisionPropuestasNoSeDeshaceSola, pr.MergedTx, strings.Join(clashes, ", "))
 	}
 	if len(in.Files) == 0 {
-		return Proposal{}, fail("No hay nada que deshacer: el tronco ya no tiene lo que puso la propuesta #%d.", number)
+		return Proposal{}, diTexto1(textos.RevisionPropuestasNadaQueDeshacer, number)
 	}
 	in.BaseTx = lr.Tip
 	in.Title = undoTitle(number, pr.Title)
-	in.Body = fmt.Sprintf("Deshace la propuesta #%d, que entró como @%d.", number, pr.MergedTx)
+	in.Body = fmt.Sprintf("Deshace la propuesta #%d, que entró como @%d.", number, pr.MergedTx) // idioma: no (se guarda en la descripción)
 	if reason = strings.TrimSpace(reason); reason != "" {
 		in.Body = reason + "\n\n" + in.Body
 	}
@@ -183,7 +183,7 @@ func (s *Service) recordUndo(ctx context.Context, p store.Project, pr Proposal, 
 // undoTitle es «Deshacer #N: título», dentro de lo que admite un título y sin las palabras de cierre del original: deshacerlo no
 // vuelve a cerrar sus issues.
 func undoTitle(number int, title string) string {
-	r := []rune(fmt.Sprintf("Deshacer #%d: %s", number, issues.SinCierres(title)))
+	r := []rune(fmt.Sprintf("Deshacer #%d: %s", number, issues.SinCierres(title))) // idioma: no (título guardado que releases.UndoTitle reconoce)
 	if len(r) > MaxTitle {
 		r = append(r[:MaxTitle-1], '…')
 	}

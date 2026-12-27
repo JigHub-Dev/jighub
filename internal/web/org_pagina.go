@@ -18,7 +18,9 @@ import (
 	"jighub/internal/audit"
 	"jighub/internal/authz"
 	"jighub/internal/community"
+	"jighub/internal/idioma"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 )
 
@@ -79,10 +81,11 @@ func keepOrgAbout(vm *vbase.OrgAboutVM, f url.Values) {
 	}
 }
 
-// orgAboutParse valida sin guardar y devuelve cómo guardarlo. Un formulario sin `descripcion` no toca nada.
-func (s *Server) orgAboutParse(r *http.Request, org store.Organization) (func(context.Context) error, error) {
+// orgAboutParse valida sin guardar y devuelve cómo guardarlo, junto con lo que guarde rest: entra todo o nada. Un formulario
+// sin `descripcion` solo corre rest.
+func (s *Server) orgAboutParse(r *http.Request, org store.Organization) (func(context.Context, func(context.Context) error) error, error) {
 	if !r.PostForm.Has("descripcion") {
-		return func(context.Context) error { return nil }, nil
+		return s.enTransaccion, nil
 	}
 	f := r.PostForm
 	about, err := community.CleanOrgAbout(f.Get("descripcion"), f.Get("sitio"), f["enlace_etiqueta"], f["enlace_url"])
@@ -111,7 +114,7 @@ func (s *Server) orgAboutParse(r *http.Request, org store.Organization) (func(co
 			return nil, err
 		}
 	}
-	return func(ctx context.Context) error {
+	return func(ctx context.Context, rest func(context.Context) error) error {
 		had, err := s.com.OrgLinks(ctx, org.ID)
 		if err != nil {
 			return err
@@ -143,10 +146,20 @@ func (s *Server) orgAboutParse(r *http.Request, org store.Organization) (func(co
 		// El nombre y lo demás entran juntos o no entra nada.
 		if name != org.Name {
 			err = s.accounts.SetOrgNameWith(ctx, accounts.Caller{Actor: authz.ActorOf(u), IP: clientIP(r)}, org, name, func(ctx context.Context, tx pgx.Tx) error {
-				return community.WriteOrgPage(ctx, tx, org.ID, page)
+				if err := community.WriteOrgPage(ctx, tx, org.ID, page); err != nil {
+					return err
+				}
+				return rest(ctx)
 			})
-		} else if page.About != nil {
-			err = s.com.SetOrgPage(ctx, org.ID, page)
+		} else {
+			err = s.enTransaccion(ctx, func(ctx context.Context) error {
+				if page.About != nil {
+					if err := s.com.SetOrgPage(ctx, org.ID, page); err != nil {
+						return err
+					}
+				}
+				return rest(ctx)
+			})
 		}
 		if err != nil || page.About == nil {
 			return err
@@ -163,9 +176,9 @@ func (s *Server) orgAboutParse(r *http.Request, org store.Organization) (func(co
 const orgSearchFrom = 7
 
 // searchOrgCards filtra y ordena las tarjetas que quien mira ya ve: no añade ninguna.
-func searchOrgCards(cards []vbase.CardVM, q url.Values) ([]vbase.CardVM, vbase.OrgSearchVM) {
+func searchOrgCards(ctx context.Context, cards []vbase.CardVM, q url.Values) ([]vbase.CardVM, vbase.OrgSearchVM) {
 	vm := vbase.OrgSearchVM{Query: strings.TrimSpace(q.Get("buscar")), Order: q.Get("orden")}
-	if !slices.ContainsFunc(vbase.OrgOrderOptions(), func(o vbase.AuditOption) bool { return o.Value == vm.Order }) {
+	if !slices.ContainsFunc(vbase.OrgOrderOptions(ctx), func(o vbase.AuditOption) bool { return o.Value == vm.Order }) {
 		vm.Order = ""
 	}
 	vm.On = len(cards) >= orgSearchFrom || vm.Query != "" || vm.Order != ""
@@ -258,9 +271,9 @@ func (s *Server) orgListingSave(w http.ResponseWriter, r *http.Request, u store.
 		s.notFound(w, r)
 		return
 	}
-	msg := "Ya no sales en la página de " + org.Name + "."
+	msg := textos.OrgEYaNoSales.T(r.Context(), org.Name)
 	if listed {
-		msg = "Sales en la página de " + org.Name + "."
+		msg = textos.OrgESales.T(r.Context(), org.Name)
 	}
 	if err == nil {
 		s.audit.Log(context.WithoutCancel(r.Context()), audit.Event{OrgID: &org.ID, Action: audit.OrgMemberListing, ResourceKind: "org", ResourceID: org.Slug,
@@ -279,12 +292,12 @@ func (s *Server) orgReleasesAtom(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	rows, err := s.com.OrgReleases(ctx, ids, atomEntries)
 	if err != nil {
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer las versiones", err.Error())
+		s.fail(w, r, http.StatusInternalServerError, textos.OrgESinVersiones.T(ctx), err.Error())
 		return
 	}
 	page := s.abs("/" + org.Slug)
 	self := s.abs("/orgs/" + org.Slug + "/versiones.atom")
-	feed := atomFeed{Lang: "es", ID: self, Title: "Versiones de " + org.Name, Subtitle: "Cada versión publicada en sus proyectos públicos.",
+	feed := atomFeed{Lang: string(idioma.Actual(ctx)), ID: self, Title: textos.OrgEVersionesDe.T(ctx, org.Name), Subtitle: textos.OrgECadaVersion.T(ctx),
 		Links: []atomLink{{Rel: "self", Type: "application/atom+xml", Href: self}, {Rel: "alternate", Type: "text/html", Href: page}}}
 	newest := org.CreatedAt.Time
 	if len(rows) > 0 {

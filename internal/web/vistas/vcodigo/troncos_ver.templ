@@ -1,16 +1,18 @@
 package vcodigo
 
 import (
+	"context"
 	"strconv"
 	"strings"
+	"jighub/internal/textos"
 	"jighub/internal/trunks"
 	"jighub/internal/web/ui"
 	"jighub/internal/web/vistas/vbase"
 )
 
-func trunkOriginText(t trunks.Trunk) string {
+func trunkOriginText(ctx context.Context, t trunks.Trunk) string {
 	if t.OriginTrunk == "" {
-		return "sin origen"
+		return textos.RevisionTroncoSinOrigen.T(ctx)
 	}
 	return t.OriginTrunk + "@" + strconv.FormatUint(t.OriginTx, 10)
 }
@@ -29,18 +31,18 @@ func trunkPending(t trunks.Trunk) string {
 }
 
 // trunkMissingText dice cuántos de los que faltan tocan el programa.
-func trunkMissingText(program, total int) string {
+func trunkMissingText(ctx context.Context, program, total int) string {
 	switch {
 	case program == 0:
-		return "Ninguno toca el programa: son solo pruebas o documentación."
+		return textos.RevisionTroncoNingunoToca.T(ctx)
 	case program == total && total == 1:
-		return "Toca el programa."
+		return textos.RevisionTroncoToca.T(ctx)
 	case program == total:
-		return "Todos tocan el programa."
+		return textos.RevisionTroncoTodosTocan.T(ctx)
 	case program == 1:
-		return "1 toca el programa; los demás son solo pruebas o documentación."
+		return textos.RevisionTroncoUnoToca.T(ctx)
 	}
-	return strconv.Itoa(program) + " tocan el programa; los demás son solo pruebas o documentación."
+	return textos.RevisionTroncoVariosTocan.T(ctx, program)
 }
 
 // trunkMissingHref es la página del tronco con lo que le falta, filtrado o no por zona.
@@ -55,25 +57,25 @@ func trunkMissingHref(base, name, area string) string {
 templ trunkAreaPill(area string) {
 	switch area {
 		case "program":
-			<span class="pill">programa</span>
+			<span class="pill">{ textos.RevisionTroncoAreaPrograma.T(ctx) }</span>
 		case "tests":
-			<span class="pill">solo pruebas</span>
+			<span class="pill">{ textos.RevisionTroncoSoloPruebas.T(ctx) }</span>
 		case "docs":
-			<span class="pill">solo documentación</span>
+			<span class="pill">{ textos.RevisionTroncoSoloDocs.T(ctx) }</span>
 		default:
-			<span class="mut">sin clasificar todavía</span>
+			<span class="mut">{ textos.RevisionTroncoSinClasificar.T(ctx) }</span>
 	}
 }
 
 // trunkUnreleasedText dice cuántos cambios del tronco no han salido en ninguna versión.
-func trunkUnreleasedText(n uint64) string {
+func trunkUnreleasedText(ctx context.Context, n uint64) string {
 	switch n {
 	case 0:
-		return "No ha entrado nada después."
+		return textos.RevisionTroncoNadaDespues.T(ctx)
 	case 1:
-		return "1 cambio después, sin publicar."
+		return textos.RevisionTroncoUnoSinPublicar.T(ctx)
 	}
-	return strconv.FormatUint(n, 10) + " cambios después, sin publicar."
+	return textos.RevisionTroncoVariosSinPublicar.T(ctx, n)
 }
 
 // trunkRef escribe un cambio con su tronco: `v1@12`.
@@ -85,60 +87,60 @@ templ TrunkViewPage(vm TrunkViewVM) {
 			<header class="pagina-cab">
 				<div>
 					<h1><span class="mono">{ vm.T.Name }</span></h1>
-					<p>{ vm.T.Purpose }</p>
+					<p>{ vm.T.PurposeIn(ctx) }</p>
 				</div>
 				<div class="pagina-acciones">
 					if vm.T.Proposal > 0 {
-						@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Propuesta " + vbase.PropN(vm.T.Proposal), Href: vm.Base + "/propuestas/" + strconv.Itoa(vm.T.Proposal), Icon: "git-pull-request"})
+						@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: textos.RevisionTroncoPropuestaBoton.T(ctx, vbase.PropN(vm.T.Proposal)), Href: vm.Base + "/propuestas/" + strconv.Itoa(vm.T.Proposal), Icon: "git-pull-request"})
 					}
-					@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Estadísticas", Href: vm.Base + "/estadisticas?tronco=" + vbase.Qs(vm.T.Name), Icon: "chart-column"})
-					@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Todos los troncos", Href: vm.Base + "/troncos", Icon: "tronco"})
+					@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: textos.RevisionTroncoEstadisticas.T(ctx), Href: vm.Base + "/estadisticas?tronco=" + vbase.Qs(vm.T.Name), Icon: "chart-column"})
+					@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: textos.RevisionTroncoTodosLosTroncos.T(ctx), Href: vm.Base + "/troncos", Icon: "tronco"})
 				</div>
 			</header>
 			for _, n := range vm.Notes {
 				<p class="prop-aviso">@ui.Icon("info")<span>{ n }</span></p>
 			}
 			<section class="caja" aria-labelledby="tv-resumen">
-				<header class="caja-cab"><h2 id="tv-resumen">Resumen</h2></header>
-				<div class="tabla-envoltura" tabindex="0" role="region" aria-label="Resumen del tronco">
+				<header class="caja-cab"><h2 id="tv-resumen">{ textos.RevisionTroncoResumen.T(ctx) }</h2></header>
+				<div class="tabla-envoltura" tabindex="0" role="region" aria-label={ textos.RevisionTroncoResumenDelTronco.T(ctx) }>
 					<table class="tabla tabla-apilable tabla-ficha">
 						<tbody>
 							<tr>
-								<th scope="row">Estado</th>
+								<th scope="row">{ textos.ComunEstado.T(ctx) }</th>
 								<td>
 									if vm.T.State == "closed" {
-										@ui.PillIcon("neutro", "circle-x", trunkStateText(vm.T))
+										@ui.PillIcon("neutro", "circle-x", trunkStateText(ctx, vm.T))
 										{ " " }
 										@ui.TimeEl(vm.T.ClosedAt)
 										if trunkCloseReason(vm.T) != "" {
 											<span class="tr-motivo">{ trunkCloseReason(vm.T) }</span>
 										}
-										<span class="mut tr-motivo">Solo lectura: un tronco cerrado no se reabre.</span>
+										<span class="mut tr-motivo">{ textos.RevisionTroncoSoloLectura.T(ctx) }</span>
 									} else {
-										@ui.PillIcon("accion", "circle-dot", "abierto")
-										<span class="mut"> · { vmGreen(vm.T) }</span>
+										@ui.PillIcon("accion", "circle-dot", textos.RevisionTroncoAbierto.T(ctx))
+										<span class="mut"> · { vmGreen(ctx, vm.T) }</span>
 									}
 								</td>
 							</tr>
 							<tr>
-								<th scope="row">Nace en</th>
-								<td class="mono">{ trunkOriginText(vm.T) }</td>
+								<th scope="row">{ textos.RevisionTroncoNaceEn.T(ctx) }</th>
+								<td class="mono">{ trunkOriginText(ctx, vm.T) }</td>
 							</tr>
 							<tr>
-								<th scope="row">Punta</th>
+								<th scope="row">{ textos.RevisionTroncoPunta.T(ctx) }</th>
 								<td class="mono">{ trunkRef(vm.T.Name, vm.T.Tip) }</td>
 							</tr>
 							<tr>
-								<th scope="row">Distancia a principal</th>
+								<th scope="row">{ textos.RevisionTroncoDistanciaPrincipal.T(ctx) }</th>
 								<td>
-									{ trunkDistance(vm.T) }
+									{ trunkDistance(ctx, vm.T) }
 									if len(vm.T.Pending) > 0 {
-										<span class="mut tr-motivo">Falta injertar en { vm.T.PendingTo }: <span class="mono">{ trunkPending(vm.T) }</span></span>
+										<span class="mut tr-motivo">{ textos.RevisionTroncoFaltaInjertarEn.T(ctx, vm.T.PendingTo) } <span class="mono">{ trunkPending(vm.T) }</span></span>
 									}
 								</td>
 							</tr>
 							<tr>
-								<th scope="row">Dueño</th>
+								<th scope="row">{ textos.RevisionTroncoDueno.T(ctx) }</th>
 								<td>
 									if vm.T.OwnerKind == "agent" {
 										@ui.Agent(vm.T.OwnerName)
@@ -146,38 +148,38 @@ templ TrunkViewPage(vm TrunkViewVM) {
 										{ ui.NombreVisible(vm.T.OwnerName) }
 									}
 									if !vm.T.CreatedAt.IsZero() {
-										<span class="mut"> · creado </span>
+										<span class="mut"> · { textos.RevisionTroncoCreado.T(ctx) } </span>
 										@ui.TimeEl(vm.T.CreatedAt)
 									}
 								</td>
 							</tr>
 							if vm.LastTag != "" {
 								<tr>
-									<th scope="row">Última versión</th>
+									<th scope="row">{ textos.RevisionTroncoUltimaVersion.T(ctx) }</th>
 									<td>
 										<a href={ templ.SafeURL(vm.Base + "/versiones/" + vm.LastTag) }>{ vm.LastTag }</a>
-										<span class="mut"> en </span><span class="mono">{ trunkRef(vm.T.Name, vm.LastTx) }</span>
-										<span class="mut tr-motivo">{ trunkUnreleasedText(vm.Unreleased) }</span>
+										<span class="mut"> { textos.RevisionTroncoEn.T(ctx) } </span><span class="mono">{ trunkRef(vm.T.Name, vm.LastTx) }</span>
+										<span class="mut tr-motivo">{ trunkUnreleasedText(ctx, vm.Unreleased) }</span>
 										if vm.CanLand && vm.Unreleased > 0 && vm.T.State != "closed" {
-											<a class="tr-motivo" href={ templ.SafeURL(vm.Base + "/versiones/nueva?tronco=" + vbase.Qs(vm.T.Name)) }>Publicar la siguiente</a>
+											<a class="tr-motivo" href={ templ.SafeURL(vm.Base + "/versiones/nueva?tronco=" + vbase.Qs(vm.T.Name)) }>{ textos.RevisionTroncoPublicarSiguiente.T(ctx) }</a>
 										}
 									</td>
 								</tr>
 							}
 							<tr>
-								<th scope="row">Cierre por inactividad</th>
+								<th scope="row">{ textos.RevisionTroncoCierreInactividad.T(ctx) }</th>
 								<td>
 									@trunkAutoCloseCell(vm.T)
 								</td>
 							</tr>
 							<tr>
-								<th scope="row">Cupo del proyecto</th>
-								<td>{ strconv.Itoa(vm.Ov.Open) } de { strconv.Itoa(vm.Ov.Max) } troncos abiertos</td>
+								<th scope="row">{ textos.RevisionTroncoCupoProyecto.T(ctx) }</th>
+								<td>{ textos.RevisionTroncoTroncosAbiertos.T(ctx, vm.Ov.Open, vm.Ov.Max) }</td>
 							</tr>
 							if vm.T.State != "closed" {
 								<tr>
-									<th scope="row">Carpetas de trabajo</th>
-									<td>{ strconv.Itoa(vm.T.BusyFolders) } ocupadas</td>
+									<th scope="row">{ textos.RevisionTroncoCarpetas.T(ctx) }</th>
+									<td>{ textos.RevisionTroncoOcupadas.T(ctx, vm.T.BusyFolders) }</td>
 								</tr>
 							}
 						</tbody>
@@ -190,31 +192,31 @@ templ TrunkViewPage(vm TrunkViewVM) {
 							<input type="hidden" name="volver" value="ver"/>
 							<div class="prop-campos">
 								<div class="campo prop-ancho">
-									<label for="tv-motivo">Motivo del cierre <span class="opcional">(opcional)</span></label>
+									<label for="tv-motivo">{ textos.RevisionTroncoMotivoCierre.T(ctx) } <span class="opcional">{ textos.RevisionTroncoOpcional.T(ctx) }</span></label>
 									<input class="entrada" id="tv-motivo" type="text" name="motivo" maxlength="200" autocomplete="off" aria-describedby="tv-motivo-ayuda"/>
-									<p id="tv-motivo-ayuda" class="campo-ayuda">Queda en la historia del proyecto para siempre: no se puede editar ni borrar.</p>
+									<p id="tv-motivo-ayuda" class="campo-ayuda">{ textos.RevisionTroncoMotivoCierreAyuda.T(ctx) }</p>
 								</div>
 							</div>
 							<div class="form-acciones">
-								<button class="btn btn-secundario" type="submit" hx-confirm={ "¿Cerrar el tronco " + vm.T.Name + "? Queda como historia, de solo lectura, y no se reabre." }>Cerrar el tronco</button>
+								<button class="btn btn-secundario" type="submit" hx-confirm={ textos.RevisionTroncoConfirmaCerrar.T(ctx, vm.T.Name) }>{ textos.RevisionTroncoCerrarElTronco.T(ctx) }</button>
 							</div>
 						</form>
 					</div>
 				}
 			</section>
 			<section class="caja" aria-labelledby="tv-cambios">
-				<header class="caja-cab"><h2 id="tv-cambios">Cambios recientes</h2></header>
+				<header class="caja-cab"><h2 id="tv-cambios">{ textos.RevisionTroncoCambiosRecientes.T(ctx) }</h2></header>
 				if len(vm.Changes) == 0 {
-					<div class="caja-cuerpo"><p class="mut">Este tronco todavía no tiene cambios propios: su primer registro es el de su nacimiento.</p></div>
+					<div class="caja-cuerpo"><p class="mut">{ textos.RevisionTroncoSinCambios.T(ctx) }</p></div>
 				} else {
-					<div class="tabla-envoltura" tabindex="0" role="region" aria-label="Cambios recientes">
+					<div class="tabla-envoltura" tabindex="0" role="region" aria-label={ textos.RevisionTroncoCambiosRecientes.T(ctx) }>
 						<table class="tabla tabla-apilable">
 							<thead>
 								<tr>
-									<th scope="col">Cambio</th>
-									<th scope="col">Qué hizo</th>
-									<th scope="col">Quién</th>
-									<th scope="col">Cuándo</th>
+									<th scope="col">{ textos.ComunCambio.T(ctx) }</th>
+									<th scope="col">{ textos.RevisionTroncoQueHizo.T(ctx) }</th>
+									<th scope="col">{ textos.RevisionTroncoQuien.T(ctx) }</th>
+									<th scope="col">{ textos.RevisionTroncoCuando.T(ctx) }</th>
 								</tr>
 							</thead>
 							<tbody>
@@ -227,14 +229,14 @@ templ TrunkViewPage(vm TrunkViewVM) {
 												{ trunkRef(vm.T.Name, c.Tx) }
 											}
 										</th>
-										<td data-label="Qué hizo">
+										<td data-label={ textos.RevisionTroncoQueHizo.T(ctx) }>
 											{ c.Motive }
 											if c.Tx == 1 {
-												<span class="pill">nacimiento del tronco</span>
+												<span class="pill">{ textos.RevisionTroncoNacimiento.T(ctx) }</span>
 											}
 										</td>
-										<td class="col-media" data-label="Quién">@ui.Agent(c.Agent)</td>
-										<td class="col-media" data-label="Cuándo">@ui.TimeEl(c.Time())</td>
+										<td class="col-media" data-label={ textos.RevisionTroncoQuien.T(ctx) }>@ui.Agent(c.Agent)</td>
+										<td class="col-media" data-label={ textos.RevisionTroncoCuando.T(ctx) }>@ui.TimeEl(c.Time())</td>
 									</tr>
 								}
 							</tbody>
@@ -244,26 +246,26 @@ templ TrunkViewPage(vm TrunkViewVM) {
 			</section>
 			if vm.MissingTotal > 0 {
 				<section class="caja" aria-labelledby="tv-faltan">
-					<header class="caja-cab"><h2 id="tv-faltan">De principal que no tiene ({ strconv.Itoa(vm.MissingTotal) })</h2></header>
+					<header class="caja-cab"><h2 id="tv-faltan">{ textos.RevisionTroncoFaltanTitulo.T(ctx, vm.MissingTotal) }</h2></header>
 					<div class="caja-cuerpo">
-						<p class="mut">Entraron en principal después de que naciera y no se le han llevado. En la página de cada uno está «Llevar a una versión».</p>
-						<p>{ trunkMissingText(vm.MissingProgram, vm.MissingTotal) }</p>
+						<p class="mut">{ textos.RevisionTroncoFaltanNota.T(ctx) }</p>
+						<p>{ trunkMissingText(ctx, vm.MissingProgram, vm.MissingTotal) }</p>
 						<div class="prop-acciones">
 							if vm.MissingArea == "" {
-								@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Solo los que tocan el programa", Href: trunkMissingHref(vm.Base, vm.T.Name, "program"), Icon: "code"})
+								@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: textos.RevisionTroncoSoloLosDelPrograma.T(ctx), Href: trunkMissingHref(vm.Base, vm.T.Name, "program"), Icon: "code"})
 							} else {
-								@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Ver todos", Href: trunkMissingHref(vm.Base, vm.T.Name, ""), Icon: "tronco"})
+								@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: textos.RevisionTroncoVerTodos.T(ctx), Href: trunkMissingHref(vm.Base, vm.T.Name, ""), Icon: "tronco"})
 							}
 						</div>
 					</div>
-					<div class="tabla-envoltura" tabindex="0" role="region" aria-label="Cambios de principal que no tiene">
+					<div class="tabla-envoltura" tabindex="0" role="region" aria-label={ textos.RevisionTroncoFaltanTabla.T(ctx) }>
 						<table class="tabla tabla-apilable">
 							<thead>
 								<tr>
-									<th scope="col">Cambio</th>
-									<th scope="col">Qué hizo</th>
-									<th scope="col">Qué toca</th>
-									<th scope="col">Quién</th>
+									<th scope="col">{ textos.ComunCambio.T(ctx) }</th>
+									<th scope="col">{ textos.RevisionTroncoQueHizo.T(ctx) }</th>
+									<th scope="col">{ textos.RevisionTroncoQueToca.T(ctx) }</th>
+									<th scope="col">{ textos.RevisionTroncoQuien.T(ctx) }</th>
 								</tr>
 							</thead>
 							<tbody>
@@ -272,39 +274,39 @@ templ TrunkViewPage(vm TrunkViewVM) {
 										<th scope="row" class="mono">
 											<a href={ templ.SafeURL(vm.Base + "/cambio/" + strconv.FormatInt(c.Tx, 10)) }>{ "@" + strconv.FormatInt(c.Tx, 10) }</a>
 										</th>
-										<td data-label="Qué hizo">{ c.Motive }</td>
-										<td data-label="Qué toca">
+										<td data-label={ textos.RevisionTroncoQueHizo.T(ctx) }>{ c.Motive }</td>
+										<td data-label={ textos.RevisionTroncoQueToca.T(ctx) }>
 											@trunkAreaPill(vm.MissingAreas[uint64(c.Tx)])
 										</td>
-										<td class="col-media" data-label="Quién">@ui.Agent(c.Agent)</td>
+										<td class="col-media" data-label={ textos.RevisionTroncoQuien.T(ctx) }>@ui.Agent(c.Agent)</td>
 									</tr>
 								}
 							</tbody>
 						</table>
 					</div>
 					if vm.MissingArea == "" && vm.MissingTotal > len(vm.Missing) {
-						<div class="caja-cuerpo"><p class="mut">Se ven los { strconv.Itoa(len(vm.Missing)) } más nuevos. Todos: <code>jh cambios --sin-llevar { vm.T.Name }</code>.</p></div>
+						<div class="caja-cuerpo"><p class="mut">{ textos.RevisionTroncoSeVen.T(ctx, len(vm.Missing)) } <code>jh cambios --sin-llevar { vm.T.Name }</code>.</p></div>
 					}
 					if vm.MissingArea != "" {
-						<div class="caja-cuerpo"><p class="mut">Como mucho los { strconv.Itoa(TrunkMissingRows) } más nuevos de este filtro. Todos: <code>jh cambios --sin-llevar { vm.T.Name } --area { vm.MissingArea }</code>.</p></div>
+						<div class="caja-cuerpo"><p class="mut">{ textos.RevisionTroncoComoMucho.T(ctx, TrunkMissingRows) } <code>jh cambios --sin-llevar { vm.T.Name } --area { vm.MissingArea }</code>.</p></div>
 					}
 				</section>
 			}
 			<section class="caja" aria-labelledby="tv-codigo">
-				<header class="caja-cab"><h2 id="tv-codigo">Código de este tronco</h2></header>
+				<header class="caja-cab"><h2 id="tv-codigo">{ textos.RevisionTroncoCodigo.T(ctx) }</h2></header>
 				<div class="caja-cuerpo">
-					<p class="mut">Se lee de jig, con la autoría por línea y la historia de cada archivo, igual que en principal.</p>
+					<p class="mut">{ textos.RevisionTroncoCodigoNota.T(ctx) }</p>
 					<div class="prop-acciones">
-						@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Ver el código en la punta", Href: vm.Base + "/arbol/" + vbase.TipSeg(vm.T.Name), Icon: "code"})
-						@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Todos sus cambios", Href: vm.Base + "/tronco?tronco=" + vbase.Qs(vm.T.Name), Icon: "tronco"})
+						@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: textos.RevisionTroncoVerCodigoPunta.T(ctx), Href: vm.Base + "/arbol/" + vbase.TipSeg(vm.T.Name), Icon: "code"})
+						@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: textos.RevisionTroncoTodosSusCambios.T(ctx), Href: vm.Base + "/tronco?tronco=" + vbase.Qs(vm.T.Name), Icon: "tronco"})
 					</div>
 				</div>
 			</section>
 			if len(vm.Markers) > 0 {
 				<section class="caja" aria-labelledby="tv-marc">
 					<header class="caja-cab">
-						<h2 id="tv-marc">Marcadores de este tronco</h2>
-						<a class="btn btn-fantasma btn-pequeno" href={ templ.SafeURL(vm.Base + "/troncos?tronco=" + vbase.Qs(vm.T.Name) + "#marcadores") }>Administrar</a>
+						<h2 id="tv-marc">{ textos.RevisionTroncoMarcadoresDeEste.T(ctx) }</h2>
+						<a class="btn btn-fantasma btn-pequeno" href={ templ.SafeURL(vm.Base + "/troncos?tronco=" + vbase.Qs(vm.T.Name) + "#marcadores") }>{ textos.RevisionTroncoAdministrar.T(ctx) }</a>
 					</header>
 					<ul class="injertos" role="list">
 						for _, m := range vm.Markers {
@@ -312,7 +314,7 @@ templ TrunkViewPage(vm TrunkViewVM) {
 								<span class="mono">{ m.Label() }</span>
 								@ui.Icon("arrow-right")
 								<a class="mono" href={ templ.SafeURL(m.Href) }>{ trunkRef(vm.T.Name, m.Tx) }</a>
-								<span class="mut">{ markerKindText(m) }</span>
+								<span class="mut">{ markerKindText(ctx, m) }</span>
 							</li>
 						}
 					</ul>
@@ -320,17 +322,17 @@ templ TrunkViewPage(vm TrunkViewVM) {
 			}
 			if len(vm.T.GraftsOut) > 0 || len(vm.T.GraftsIn) > 0 {
 				<section class="caja" aria-labelledby="tv-inj">
-					<header class="caja-cab"><h2 id="tv-inj">Injertos</h2></header>
+					<header class="caja-cab"><h2 id="tv-inj">{ textos.RevisionTroncoInjertos.T(ctx) }</h2></header>
 					<ul class="injertos" role="list">
 						for _, g := range vm.T.GraftsIn {
 							<li>
 								@ui.Icon("corner-down-right")
-								<span>Entró desde</span>
+								<span>{ textos.RevisionTroncoEntroDesde.T(ctx) }</span>
 								@graftFrom(vm.Base, g)
 								@ui.Icon("arrow-right")
 								<span class="mono">{ trunkRef(g.ToTrunk, g.ToTx) }</span>
 								if !g.Exact {
-									<span class="pill">con ediciones</span>
+									<span class="pill">{ textos.RevisionTroncoConEdiciones.T(ctx) }</span>
 								}
 							</li>
 						}
@@ -340,7 +342,7 @@ templ TrunkViewPage(vm TrunkViewVM) {
 								@ui.Icon("arrow-right")
 								<a class="mono" href={ templ.SafeURL(graftToHref(vm.Base, g)) }>{ trunkRef(g.ToTrunk, g.ToTx) }</a>
 								if !g.Exact {
-									<span class="pill">con ediciones</span>
+									<span class="pill">{ textos.RevisionTroncoConEdiciones.T(ctx) }</span>
 								}
 							</li>
 						}

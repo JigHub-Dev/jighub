@@ -1,7 +1,10 @@
 package vcodigo
 
 import (
+	"context"
 	"jighub/internal/analysis"
+	"jighub/internal/idioma"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 	"strconv"
 )
@@ -27,11 +30,20 @@ type PeekCoverage struct {
 
 // coveragePercent es la parte cubierta, con un decimal.
 func CoveragePercent(covered, total int64) string {
+	return CoveragePercentIn(idioma.Con(context.Background(), string(idioma.ES)), covered, total)
+}
+
+// CoveragePercentIn es CoveragePercent en el idioma de ctx.
+func CoveragePercentIn(ctx context.Context, covered, total int64) string {
 	if total <= 0 {
-		return "0 %"
+		return textos.CodigoAnalisisPorciento.T(ctx, "0")
 	}
 	tenths := covered * 1000 / total
-	return strconv.FormatInt(tenths/10, 10) + "," + strconv.FormatInt(tenths%10, 10) + " %"
+	sep := "."
+	if idioma.Actual(ctx) == idioma.ES {
+		sep = ","
+	}
+	return textos.CodigoAnalisisPorciento.T(ctx, strconv.FormatInt(tenths/10, 10)+sep+strconv.FormatInt(tenths%10, 10))
 }
 
 // peekPlace es la dirección de una línea en el código del @N de la ejecución.

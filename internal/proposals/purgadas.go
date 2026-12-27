@@ -7,23 +7,34 @@ package proposals
 import (
 	"bytes"
 	"context"
-	"fmt"
 	"log/slog"
 
+	"jighub/internal/idioma"
 	"jighub/internal/jigd"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/udiff"
 )
 
 // ShiftedNote es lo que se dice de un diff rearmado que no es el que se revisó.
-const ShiftedNote = "El tronco había cambiado al unir: esto es lo que entró en el archivo, no el diff tal como se revisó."
+const ShiftedNote = "El tronco había cambiado al unir: esto es lo que entró en el archivo, no el diff tal como se revisó." // idioma: no (la API lo manda tal cual; la web usa el texto del catálogo)
 
 // PurgedNote es lo que se dice de un diff borrado a quien no se le rearma.
 func PurgedNote(merged uint64) string {
+	return PurgedNoteIn(idioma.Con(context.Background(), "es"), merged)
+}
+
+// PurgedNoteIn es PurgedNote en el idioma de ctx.
+func PurgedNoteIn(ctx context.Context, merged uint64) string {
 	if merged == 0 {
-		return "La copia se liberó."
+		return textos.RevisionPropuestasCopiaLiberada.T(ctx)
 	}
-	return fmt.Sprintf("La copia se liberó: el cambio está en @%d.", merged)
+	return textos.RevisionPropuestasCopiaLiberadaEn.T(ctx, merged)
+}
+
+// lacks anota por qué falta el diff: en español en Missing, que es lo que lee la API, y para la web en MissingIn.
+func (c *Change) lacks(say func(context.Context) string) {
+	c.Missing, c.missing = say(idioma.Con(context.Background(), "es")), say
 }
 
 // Rebuildable dice si el diff de c se borró y hay texto que rearmar (no lo hay de un binario, de un archivo sin cambios de
@@ -34,7 +45,7 @@ func (c Change) Rebuildable() bool {
 
 // purgedContent es lo que contesta quien necesitaría el archivo y ya no lo tiene.
 func purgedContent(path string) error {
-	return fail("La copia de %s se borró para liberar espacio: con esta propuesta ya no se puede hacer esto. Lo que entró está en el historial del proyecto.", path)
+	return diTexto1(textos.RevisionPropuestasCopiaBorrada, path)
 }
 
 // rebuild rearma el diff de c, con cuatro lecturas de jig como mucho. Primero el que se revisó: el archivo de la base y el que
@@ -42,7 +53,7 @@ func purgedContent(path string) error {
 // @N (entre @N-1 y @N). Si no hay de dónde, lo dice en Missing: un diff vacío parecería «sin cambios».
 func (s *Service) rebuild(ctx context.Context, p store.Project, merged, base uint64, c *Change) {
 	if merged == 0 {
-		c.Missing = "La copia se borró y la propuesta no anota en qué cambio entró."
+		c.lacks(textos.RevisionPropuestasSinCambioAnotado.T)
 		return
 	}
 	ctx = jigd.WithTrunk(ctx, jigd.Principal)
@@ -50,17 +61,17 @@ func (s *Service) rebuild(ctx context.Context, p store.Project, merged, base uin
 	switch {
 	case err != nil:
 		slog.WarnContext(ctx, "propuestas: no se pudo rearmar un diff borrado", "proyecto", p.Slug, "cambio", merged, "error", err)
-		c.Missing = fmt.Sprintf("La copia se borró y no se pudo leer del tronco. Vuelve a cargar; si sigue igual, míralo en @%d.", merged)
+		c.lacks(func(ctx context.Context) string { return textos.RevisionPropuestasNoSeLeyoDelTronco.T(ctx, merged) })
 		return
 	case old == nil && next == nil:
-		c.Missing = fmt.Sprintf("La copia se borró y el diff de este archivo no se puede rearmar desde el tronco: míralo en @%d.", merged)
+		c.lacks(func(ctx context.Context) string { return textos.RevisionPropuestasNoSeRearma.T(ctx, merged) })
 		return
 	}
 	diffCtx, cancel := context.WithTimeout(ctx, maxDiffTime)
 	defer cancel()
 	d := udiff.Make(diffCtx, string(old), string(next))
 	if d.Busy {
-		c.Missing = "Hay demasiadas comparaciones de texto a la vez: vuelve a cargar en unos segundos."
+		c.lacks(textos.RevisionPropuestasDemasiadasAlRearmar.T)
 		return
 	}
 	c.Diff, c.Added, c.Removed, c.Shifted = d.Text, d.Added, d.Removed, shifted

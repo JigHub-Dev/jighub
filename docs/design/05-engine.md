@@ -1,6 +1,6 @@
 # 5. The engine: `jighubd`
 
-Written against jighub `@5231`, with the jig library pinned at tag `313`.
+Written against jighub `@5540`, with the jig library pinned at tag `314`.
 
 `jighubd` is the process that stores the projects of a jighub server and applies every change to their trunks. It is a
 Rust program in `motor/` ("engine" in Spanish). The rest of jighub is Go and talks to it only through jig's protocol.
@@ -34,7 +34,7 @@ and scopes. Everything else lives in the Go server and PostgreSQL ([chapter 4](0
 library inside it.
 
 The container image built by `deploy/construir-jigd.sh` carries `jigd` by default. `JIGHUB_MOTOR=jighubd` builds it with
-`jighubd` instead.
+`jighubd` instead, and refuses while `motor/` needs jig code that is not released.
 
 ## Layout
 
@@ -44,6 +44,8 @@ The container image built by `deploy/construir-jigd.sh` carries `jigd` by defaul
 | `motor/jighubd/src/main.rs` | arguments, socket, orderly shutdown |
 | `motor/jighubd/src/lib.rs` | opens the engine for hosting; the list of what is used from the library |
 | `motor/jighubd/src/net/` | the network layer |
+| `motor/jighubd/src/enganche.rs` | where a code search engine plugs in |
+| `motor/jighubd/src/buscador.rs`, `buscador/` | the code search engine: indexes and limits |
 | `motor/jighubd/tests/` | tests against a running server |
 | `motor/red-de-jig.tsv` | where each file of `net/` came from and what was changed |
 | `motor/comprobar.sh` | checks the pin and the copied network layer, without compiling |
@@ -98,6 +100,11 @@ trusted. The Go server uses it when `JIGHUB_JIGD_SOCKET` is set.
 
 The Go server uses the network when `JIGHUB_JIGD_URL` is set. The client is `internal/jigd`; it signs its own tokens
 through `internal/jigdauth`.
+
+`trunk_blobs`, which carries the file contents of a clone, is answered compressed with zstd when the request says
+`Accept-Encoding: zstd`. Everyone else gets the same bytes uncompressed, and no other operation is compressed. Size
+limits and quotas count the uncompressed size (`motor/jighubd/src/net/reply.rs`). A clone of about ten thousand files
+went from 86.8 MB to 35.9 MB. It costs the server more processor time, and on a fast local network it is not quicker.
 
 The stream for all projects reads when an append announces news, not on a clock, and opens only the diary that the news
 names. When it starts, or after falling behind the news, it looks at every diary the token may read and opens those with
@@ -155,6 +162,9 @@ all:<what>                     every project, and operations of the whole server
 An unknown scope grants nothing and is not an error. Every operation must have a class: a unit test in `scope.rs` fails
 if jig adds one without it, so a new operation is closed until someone classifies it.
 
+A scope may name one operation instead of a class. jighub uses that for `verify_now`, asking for a verification: those
+who maintain a project and may land in it get it without `admin`. Reading the result takes `read`.
+
 Some operations are never served over the network, whatever the scope, because they write to a path of the server's disk
 or hand out a local credential. The list is `local_only` in the same file.
 
@@ -179,6 +189,11 @@ By default only an identity whose token names a person decides approvals (`[auth
 The access record is `access.log` in the engine's home folder: who, what and the result, never a token or a proof. A
 client with bad credentials is told only that it is not authenticated; the reason goes to the log.
 
+Refusals are worded in Spanish or English. One made before the body is read follows the `Accept-Language` header, and is
+in English without it; after that the `lang` field of the request decides, and without it they are in Spanish. The
+language does not change the status, the code or the details, so a client decides by those. The Go server asks for
+Spanish.
+
 ### Projects a caller cannot see
 
 A project the caller may not know about gets the same answer as one that does not exist.
@@ -202,6 +217,19 @@ The paths a project declares under `[export] private` are left out as well, unle
 otherwise.
 
 Making a project private takes effect on the next request.
+
+### Code search
+
+`code_search` is the one operation the jig library does not answer. A type that implements `Buscador`
+(`motor/jighubd/src/enganche.rs`) does, and without one the operation does not exist. The `jighubd` program in `motor/`
+starts without one.
+
+- The one that ships is `Indices` (`motor/jighubd/src/buscador.rs`, over the crates in `motor/buscador/`), off unless the
+  environment says `JIGHUBD_CODE_SEARCH=true`. It keeps one index per project in `<home>/code-index/`.
+- It is a read like `cat`: same class, same check, one project per request, and never without a token. The search engine
+  is only called for a trunk the caller may read, so it holds no permission of its own.
+- The engine is told when the tip of a trunk moves. It is asked to look at every trunk when the server starts, when a
+  project is deleted and when notices were lost.
 
 ## Limits
 
@@ -254,7 +282,7 @@ keeps part of the memory it freed.
 ### Measured
 
 Measured with jig `303`, in a Linux virtual machine with 4 CPUs and 3 GB. These measurements have not been repeated with
-jig `313`.
+jig `314`.
 
 | Situation | Resident memory | Peak |
 |---|---|---|
@@ -278,12 +306,13 @@ number of projects, and a way to release it when idle.
 From `motor/`, with the Rust version of `motor/rust-toolchain.toml`:
 
 ```sh
-JIGHUBD_JIG_N=313 cargo build -j 3 --release --locked
+JIGHUBD_JIG_N=314 cargo build -j 3 --release --locked
 cargo test -j 3 --locked -- --test-threads=3
 ./comprobar.sh
 ```
 
-`JIGHUBD_JIG_N` is the number that `jighubd --version` prints. It must match the pinned tag.
+`JIGHUBD_JIG_N` is the number that `jighubd --version` prints. It must match the pinned tag. Those two `cargo` commands
+build against the tag; while `red-de-jig.tsv` has an `# exportacion` line, build as below.
 
 ### Between jig releases
 

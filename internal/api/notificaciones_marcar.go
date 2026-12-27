@@ -1,7 +1,7 @@
 package api
 
 // Lo que se hace con un aviso o una mención propios: visto, hecho, no leído, pospuesto y guardado (internal/notify/acciones.go,
-// lo mismo que «Para mirar»). Cada cuenta toca solo los suyos (un agente, los de su bandeja, no los de su responsable) y un token
+// lo mismo que «Avisos»). Cada cuenta toca solo los suyos (un agente, los de su bandeja, no los de su responsable) y un token
 // solo los que ese mismo token puede leer.
 
 import (
@@ -77,14 +77,23 @@ func (m notificationMark) valid(now time.Time) (until time.Time, problem string)
 	if *m.Snooze == "" {
 		return until, ""
 	}
-	if at, known := notify.SnoozeAt(*m.Snooze, now); known {
-		return at, ""
-	}
-	at, err := time.Parse(time.RFC3339, *m.Snooze)
-	if err != nil || !at.After(now) || at.After(now.Add(maxSnooze)) {
+	at, good := snoozeUntil(*m.Snooze, now)
+	if !good {
 		return until, "snooze es «1h», «manana», «semana», una fecha RFC 3339 de aquí a un año, o vacío para despertar."
 	}
 	return at, ""
+}
+
+// snoozeUntil entiende hasta cuándo se pospone algo: «1h», «manana», «semana» o una fecha RFC 3339 de aquí a un año.
+func snoozeUntil(text string, now time.Time) (time.Time, bool) {
+	if at, known := notify.SnoozeAt(text, now); known {
+		return at, true
+	}
+	at, err := time.Parse(time.RFC3339, text)
+	if err != nil || !at.After(now) || at.After(now.Add(maxSnooze)) {
+		return time.Time{}, false
+	}
+	return at, true
 }
 
 // apply hace lo pedido sobre un aviso que ya se comprobó que es de quien llama. «vista» solo vale para un aviso numerado: el de

@@ -10,10 +10,14 @@ import (
 	"jighub/internal/authz"
 	"jighub/internal/espacio"
 	"jighub/internal/gallery"
+	"jighub/internal/idioma"
 	"jighub/internal/quota"
+	"jighub/internal/textos"
 )
 
-func init() { machinePermLabel[string(authz.ProjectImage)] = "imagen de proyectos" }
+func init() {
+	machinePermLabel[string(authz.ProjectImage)] = textos.ProyectoVariosPermImagenProyectos.En(idioma.ES)
+}
 
 // projectImageTools conecta la imagen por la API con el mismo tope de espacio que la web.
 func (s *Server) projectImageTools() api.ProjectImageTools {
@@ -22,12 +26,12 @@ func (s *Server) projectImageTools() api.ProjectImageTools {
 		var full *quota.Exceeded
 		switch {
 		case errors.As(err, &full):
-			if why := s.space.Explain(ctx, org, user, gallery.MaxUploadBytes); why != "" {
+			if why := s.space.ExplainIn(ctx, org, user, gallery.MaxUploadBytes); why != "" {
 				return nil, why, nil
 			}
-			return nil, full.Error(), nil
+			return nil, idioma.Mensaje(ctx, full), nil
 		case errors.Is(err, espacio.ErrUnmeasured):
-			return nil, espacio.ErrUnmeasured.Error(), nil
+			return nil, idioma.Mensaje(ctx, espacio.ErrUnmeasured), nil
 		}
 		return release, "", err
 	}}

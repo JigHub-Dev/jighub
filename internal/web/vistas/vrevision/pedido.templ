@@ -1,0 +1,427 @@
+package vrevision
+
+import (
+	"context"
+	"strconv"
+	"time"
+
+	"jighub/internal/revert"
+	"jighub/internal/textos"
+	"jighub/internal/web/ui"
+	"jighub/internal/web/vistas/vbase"
+)
+
+// La página del pedido: las piezas del tronco, de la portada del proyecto y del armazón de siempre.
+
+// PedidoVM es un pedido: el de un issue con sus sub-issues o el que nace solo de una conversación.
+type PedidoVM struct {
+	Page                   vbase.Page
+	Titulo                 string
+	Proyecto, ProyectoHref string
+	Filas                  []ui.TrunkRowProps
+	Mas, Cambios, SinVer   int
+	Revertidos, Archivos   int
+	// SinProbar son los cambios en pie sin probar: se dice una vez arriba. Probado, que todos pasaron las pruebas.
+	SinProbar          int
+	Probado, Cortado   bool
+	Agentes            []PedidoAgente
+	Tareas             []PedidoTarea
+	Otros              []PedidoOtro
+	Dejado             []PedidoDejado
+	// Debiles son las pruebas que sus cambios en pie debilitan; PruebasNuevas, las que añaden.
+	Debiles            []vbase.Debil
+	PruebasNuevas      int
+	Hasta              time.Time
+	Visto, Deshacer    string // a dónde se manda «dar por visto» y el ensayo de deshacer; vacíos para quien no puede
+	// Prueba es lo que cambia para quien usa el producto; nil si no se pudo leer.
+	Prueba *PedidoPrueba
+}
+
+// PedidoAgente es un agente del pedido y cuántos cambios entró.
+type PedidoAgente struct {
+	Nombre  string
+	Cambios int
+}
+
+// PedidoTarea es una tarea: un sub-issue, con su estado y su enlace, o una tarea de jig.
+type PedidoTarea struct{ Titulo, Estado, Href string }
+
+// PedidoOtro es un cambio del pedido que entró en otro proyecto.
+type PedidoOtro struct{ Donde, Motivo, Href string }
+
+// PedidoDejado es algo que un agente dejó al terminar.
+type PedidoDejado struct {
+	Nombre, Dato    string // el nombre del archivo y lo que se dice de él (tamaño, «captura»)
+	Enlace, Bajar   string // la dirección que se copia y la de descargar
+	Imagen          string // si se enseña como imagen
+	Texto           templ.Component
+}
+
+// PedidoEnsayoVM es lo que haría deshacer un pedido, antes de confirmar.
+type PedidoEnsayoVM struct {
+	Page                     vbase.Page
+	Titulo, Proyecto         string
+	Volver, Accion           string
+	Pasos                    []VariosStep
+	Fuera                    []PedidoOtro
+	Compartidos              string
+	Quedan                   int
+	Visto, Motivo, Alerta    string
+	Bloqueo                  string
+	Borra                    []string
+}
+
+// PedidoAvanceVM es por dónde va un deshacer.
+type PedidoAvanceVM struct {
+	Page                  vbase.Page
+	Titulo, Proyecto      string
+	Volver, Seguir        string // Seguir vacío: no hay nada que seguir
+	Aprobaciones          string
+	Estado, Porque        string
+	Hechos, Total         int
+	Pasos                 []VariosStep
+}
+
+func pedidoEstado(ctx context.Context, state string) string {
+	switch state {
+	case "done":
+		return textos.PedidoTareaHecha.T(ctx)
+	case "in_progress":
+		return textos.PedidoTareaEnCurso.T(ctx)
+	case "stuck":
+		return textos.PedidoTareaAtascada.T(ctx)
+	case "waiting_person", "blocked", "failed":
+		return textos.PedidoTareaEsperando.T(ctx)
+	case "discarded":
+		return textos.PedidoTareaDescartada.T(ctx)
+	}
+	return textos.PedidoTareaPendiente.T(ctx)
+}
+
+templ PedidoView(vm PedidoVM) {
+	@ui.Shell(vbase.ShellProps(ctx, vm.Page, "")) {
+		<div class="pagina">
+			<header class="pagina-cab">
+				<div>
+					<h1>{ vm.Titulo }</h1>
+					<p class="pedido-meta">
+						for _, a := range vm.Agentes {
+							@ui.Agent(a.Nombre)
+						}
+						// Aquí solo los de este proyecto; los de otros van en su caja.
+						if n := vm.Cambios - len(vm.Otros); n > 0 {
+							<span>
+								if n == 1 {
+									{ textos.PedidoUnCambioEn.T(ctx) }
+								} else {
+									{ textos.PedidoCambiosEn.T(ctx, n) }
+								}
+								{ " " }
+								<a href={ templ.SafeURL(vm.ProyectoHref) }>{ vm.Proyecto }</a>, { textos.PedidoElUltimo.T(ctx) }{ " " }
+								@ui.TimeEl(vm.Hasta)
+							</span>
+						}
+						if vm.Probado {
+							@ui.PillIcon("ok", "check", textos.PedidoProbado.T(ctx))
+						} else if vm.SinProbar > 0 && vm.SinProbar == vm.Cambios-vm.Revertidos {
+							@ui.PillIcon("neutro", "circle-dashed", textos.PedidoSinProbar.T(ctx))
+						} else if vm.SinProbar > 0 {
+							@ui.PillIcon("neutro", "circle-dashed", textos.PedidoSinProbarN.T(ctx, vm.SinProbar))
+						}
+					</p>
+				</div>
+				<div class="pagina-acciones">
+					if vm.SinVer > 0 && vm.Visto != "" {
+						<form method="post" action={ templ.SafeURL(vm.Visto) }>
+							<button type="submit" class="btn btn-primario">
+								@ui.Icon("check")
+								<span>
+									if vm.SinVer == 1 {
+										{ textos.PedidoDarPorVistoUno.T(ctx) }
+									} else {
+										{ textos.PedidoDarPorVistos.T(ctx, vm.SinVer) }
+									}
+								</span>
+							</button>
+						</form>
+					} else if vm.Visto != "" && vm.Cambios > 0 {
+						@ui.PillIcon("ok", "check", textos.PedidoVistoPorTi.T(ctx))
+					}
+				</div>
+			</header>
+			<div class="portada-cols">
+				<div class="portada-grid con-acerca">
+					<div class="portada-main pedido-main">
+						if vm.Prueba != nil {
+							@pedidoPrueba(*vm.Prueba)
+						}
+						if len(vm.Dejado) > 0 {
+							@pedidoDejado(vm.Dejado)
+						}
+						if len(vm.Debiles) > 0 {
+							<section class="caja" aria-labelledby="pedido-debiles">
+								<header class="caja-cab">
+									<h2 id="pedido-debiles">{ textos.DebilTitulo.T(ctx) }</h2>
+								</header>
+								<div class="caja-cuerpo">
+									@vbase.DebilesLista(vm.Debiles, vm.PruebasNuevas)
+								</div>
+							</section>
+						}
+						<section class="caja" aria-labelledby="pedido-cambios">
+							<header class="caja-cab">
+								<h2 id="pedido-cambios">{ textos.PedidoEntro.T(ctx) }</h2>
+							</header>
+							if len(vm.Filas) > 0 {
+								<div class="pedido-via">
+									@ui.TrunkList(vm.Filas)
+								</div>
+							} else {
+								<p class="pedido-nota">{ textos.PedidoNadaEntro.T(ctx) }</p>
+							}
+							if vm.Mas > 0 {
+								<p class="pedido-nota">{ textos.PedidoMasAntiguos.T(ctx, vm.Mas) }</p>
+							}
+							if vm.Cortado {
+								<p class="pedido-nota">{ textos.PedidoCortado.T(ctx) }</p>
+							}
+						</section>
+						if len(vm.Otros) > 0 {
+							<section class="caja" aria-labelledby="pedido-otros">
+								<header class="caja-cab">
+									<h2 id="pedido-otros">{ textos.PedidoOtrosProyectos.T(ctx) }</h2>
+								</header>
+								@pedidoOtros(vm.Otros)
+							</section>
+						}
+					</div>
+					<aside class="acerca" aria-label={ textos.PedidoAparte.T(ctx) }>
+						<h2 class="acerca-t">{ textos.PedidoElPedido.T(ctx) }</h2>
+						<div class="acerca-b">
+							<dl class="acerca-dl">
+								<div><dt>{ textos.PedidoCambios.T(ctx) }</dt><dd>{ strconv.Itoa(vm.Cambios) }</dd></div>
+								if vm.Visto != "" {
+									<div><dt>{ textos.PedidoSinVer.T(ctx) }</dt><dd>{ strconv.Itoa(vm.SinVer) }</dd></div>
+								}
+								if vm.Revertidos > 0 {
+									<div><dt>{ textos.PedidoRevertidos.T(ctx) }</dt><dd>{ strconv.Itoa(vm.Revertidos) }</dd></div>
+								}
+								<div><dt>{ textos.PedidoArchivosTocados.T(ctx) }</dt><dd>{ strconv.Itoa(vm.Archivos) }</dd></div>
+							</dl>
+						</div>
+						if len(vm.Agentes) > 0 {
+							<div class="acerca-b">
+								<h3>{ textos.PedidoQuienTrabajo.T(ctx) }</h3>
+								<dl class="acerca-dl">
+									for _, a := range vm.Agentes {
+										<div>
+											<dt>
+												@ui.Agent(a.Nombre)
+											</dt>
+											<dd>{ strconv.Itoa(a.Cambios) }</dd>
+										</div>
+									}
+								</dl>
+							</div>
+						}
+						if len(vm.Tareas) > 0 {
+							<div class="acerca-b">
+								<h3>{ textos.PedidoTareas.T(ctx) }</h3>
+								<ul class="pedido-tareas">
+									for _, t := range vm.Tareas {
+										<li>
+											if t.Href != "" {
+												<a href={ templ.SafeURL(t.Href) }>{ t.Titulo }</a>
+											} else {
+												<span>{ t.Titulo }</span>
+											}
+											if t.Estado != "" {
+												<span class="mut">{ pedidoEstado(ctx, t.Estado) }</span>
+											}
+										</li>
+									}
+								</ul>
+							</div>
+						}
+						if vm.Deshacer != "" {
+							<div class="acerca-b">
+								<h3>{ textos.PedidoDeshacer.T(ctx) }</h3>
+								<p class="acerca-nota">{ textos.PedidoDeshacerNota.T(ctx) }</p>
+								<p class="pedido-deshacer">
+									@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: textos.PedidoDeshacerBoton.T(ctx), Href: vm.Deshacer, Icon: "undo-2"})
+								</p>
+							</div>
+						}
+					</aside>
+				</div>
+			</div>
+		</div>
+	}
+}
+
+// pedidoDejado es lo que los agentes dejaron al terminar; sin nada, no sale.
+templ pedidoDejado(list []PedidoDejado) {
+	<section class="caja" aria-labelledby="pedido-dejado">
+		<header class="caja-cab">
+			<h2 id="pedido-dejado">{ textos.PedidoLoQueDejo.T(ctx) }</h2>
+			if len(list) == 1 {
+				@ui.Pill("neutro", textos.PedidoUnArchivo.T(ctx))
+			} else {
+				@ui.Pill("neutro", textos.PedidoArchivos.T(ctx, len(list)))
+			}
+		</header>
+		for _, d := range list {
+			<div class="caja-cuerpo pedido-dejo">
+				<div class="pedido-dejo-cab">
+					<strong class="mono">{ d.Nombre }</strong>
+					<span class="mut">{ d.Dato }</span>
+					<span class="pedido-dejo-acc">
+						<button type="button" class="btn btn-pequeno btn-fantasma" data-copiar={ d.Enlace } data-copiado={ textos.PedidoEnlaceCopiado.T(ctx) }><span>{ textos.PedidoCopiarEnlace.T(ctx) }</span></button>
+						<a class="btn btn-pequeno btn-fantasma" href={ templ.SafeURL(d.Bajar) } download><span>{ textos.PedidoDescargar.T(ctx) }</span></a>
+					</span>
+				</div>
+				if d.Texto != nil {
+					<div class="prosa" hx-disable>
+						@d.Texto
+					</div>
+				}
+				if d.Imagen != "" {
+					<img class="pedido-dejo-img" src={ d.Imagen } alt={ d.Nombre } loading="lazy"/>
+				}
+			</div>
+		}
+	</section>
+}
+
+templ pedidoOtros(list []PedidoOtro) {
+	<ul class="pedido-otros">
+		for _, o := range list {
+			<li><a class="mono" href={ templ.SafeURL(o.Href) }>{ o.Donde }</a> <span>{ o.Motivo }</span></li>
+		}
+	</ul>
+}
+
+// PedidoEnsayoView es lo que pasaría al deshacer, y el botón que lo confirma.
+templ PedidoEnsayoView(vm PedidoEnsayoVM) {
+	@ui.Shell(vbase.ShellProps(ctx, vm.Page, "")) {
+		<div class="pagina">
+			<header class="pagina-cab">
+				<div>
+					<h1>{ textos.PedidoDeshacerTitulo.T(ctx) }</h1>
+					<p>«{ vm.Titulo }». { textos.PedidoEnsayoNota.T(ctx) }</p>
+				</div>
+				<div class="pagina-acciones">
+					<a class="btn btn-fantasma" href={ templ.SafeURL(vm.Volver) }>{ textos.PedidoVolver.T(ctx) }</a>
+				</div>
+			</header>
+			if vm.Alerta != "" {
+				<p class="prop-aviso" role="alert" id="pedido-alerta">
+					@ui.Icon("triangle-alert")
+					<span>{ vm.Alerta }</span>
+				</p>
+			}
+			<section aria-labelledby="pedido-que">
+				<h2 id="pedido-que">{ textos.PedidoQuePasara.T(ctx) }</h2>
+				<ul class="var-pasos" role="list">
+					for _, st := range vm.Pasos {
+						@variosStepBox(vm.Proyecto, st, false)
+					}
+				</ul>
+			</section>
+			if len(vm.Fuera) > 0 {
+				<section class="caja pedido-bloque" aria-labelledby="pedido-fuera">
+					<header class="caja-cab">
+						<h2 id="pedido-fuera">{ textos.PedidoNoSeDeshacen.T(ctx) }</h2>
+					</header>
+					@pedidoOtros(vm.Fuera)
+				</section>
+			}
+			if vm.Compartidos != "" {
+				<p class="pedido-bloque">{ textos.PedidoTambienArreglan.T(ctx, vm.Compartidos) }</p>
+			}
+			if vm.Bloqueo != "" {
+				<p class="prop-aviso" role="status">
+					@ui.Icon("triangle-alert")
+					<span>{ vm.Bloqueo }</span>
+				</p>
+			} else if vm.Quedan == 0 {
+				<p class="pedido-bloque">{ textos.PedidoNadaQueDeshacer.T(ctx) }</p>
+			} else {
+				<form class="ed-form pedido-bloque" method="post" action={ templ.SafeURL(vm.Accion) } data-conserva>
+					<input type="hidden" name="visto" value={ vm.Visto }/>
+					@revertDeletes(vm.Borra)
+					<div class="campo">
+						<label for="pedido-motivo">{ textos.PedidoMotivo.T(ctx) }</label>
+						<input class="entrada" id="pedido-motivo" type="text" name="motivo" value={ vm.Motivo } aria-describedby="pedido-motivo-ayuda" required maxlength={ strconv.Itoa(revert.MaxReason) } autocomplete="off"/>
+						<p id="pedido-motivo-ayuda" class="campo-ayuda">{ textos.PedidoMotivoAyuda.T(ctx) }</p>
+					</div>
+					<div class="form-acciones">
+						<button class="btn btn-peligro" type="submit">
+							@ui.Icon("undo-2")
+							<span>
+								if vm.Quedan == 1 {
+									{ textos.PedidoConfirmarUno.T(ctx) }
+								} else {
+									{ textos.PedidoConfirmarN.T(ctx, vm.Quedan) }
+								}
+							</span>
+						</button>
+						<a class="btn btn-fantasma" href={ templ.SafeURL(vm.Volver) }>{ textos.ComunCancelar.T(ctx) }</a>
+					</div>
+				</form>
+			}
+		</div>
+	}
+}
+
+// PedidoAvanceView dice por dónde va un deshacer; mientras está en marcha se vuelve a pedir sola.
+templ PedidoAvanceView(vm PedidoAvanceVM) {
+	@ui.Shell(vbase.ShellProps(ctx, vm.Page, "")) {
+		<div class="pagina">
+			<header class="pagina-cab">
+				<div>
+					<h1>{ textos.PedidoAvanceTitulo.T(ctx) }</h1>
+					<p>«{ vm.Titulo }»</p>
+				</div>
+				<div class="pagina-acciones">
+					<a class="btn btn-fantasma" href={ templ.SafeURL(vm.Volver) }>{ textos.PedidoVolver.T(ctx) }</a>
+				</div>
+			</header>
+			<div
+				id="pedido-avance"
+				if vm.Estado == revert.UndoRunning {
+					hx-get=""
+					hx-trigger="every 3s"
+					hx-select="#pedido-avance"
+					hx-swap="outerHTML"
+				}
+			>
+				<p class="pedido-avance" role="status">
+					<strong>{ textos.PedidoAvanceHechos.T(ctx, vm.Hechos, vm.Total) }.</strong>
+					switch vm.Estado {
+						case revert.UndoRunning:
+							{ textos.PedidoAvanceEnMarcha.T(ctx) }
+						case revert.UndoDone, revert.UndoRedone:
+							{ textos.PedidoAvanceHecho.T(ctx) }
+						case revert.UndoWaiting:
+							{ textos.PedidoAvanceEspera.T(ctx) }
+							<a href={ templ.SafeURL(vm.Aprobaciones) }>{ textos.PedidoVerAprobaciones.T(ctx) }</a>
+						default:
+							{ textos.PedidoAvanceParado.T(ctx) } { vm.Porque }
+					}
+				</p>
+				<progress class="pedido-barra" max={ strconv.Itoa(max(vm.Total, 1)) } value={ strconv.Itoa(vm.Hechos) }></progress>
+				<ul class="var-pasos" role="list">
+					for _, st := range vm.Pasos {
+						@variosStepBox(vm.Proyecto, st, true)
+					}
+				</ul>
+				if vm.Seguir != "" {
+					<form class="pedido-bloque" method="post" action={ templ.SafeURL(vm.Seguir) }>
+						<button class="btn btn-primario" type="submit"><span>{ textos.PedidoSeguir.T(ctx) }</span></button>
+					</form>
+				}
+			</div>
+		</div>
+	}
+}

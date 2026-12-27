@@ -1,0 +1,150 @@
+package vbase
+
+import (
+	"jighub/internal/textos"
+	"jighub/internal/web/ui"
+)
+
+// ajustesNav son el buscador, las secciones y las páginas de la sección en la que se está.
+templ ajustesNav(secciones []AjSeccion, activa, buscar, q string) {
+	<div class="aj-nav">
+		<form class="aj-buscar" role="search" method="get" action={ templ.SafeURL(buscar) }>
+			<label class="sr" for="aj-q">{ textos.AjustesBuscar.T(ctx) }</label>
+			<input class="entrada" type="search" id="aj-q" name="q" value={ q } placeholder={ textos.AjustesBuscarEjemplo.T(ctx) }/>
+			<button type="submit" class="btn">{ textos.AjustesBuscarBoton.T(ctx) }</button>
+		</form>
+		<nav class="tabs aj-secciones" aria-label={ textos.AjustesSecciones.T(ctx) }>
+			for _, s := range secciones {
+				<a class="tab" href={ templ.SafeURL(s.Href()) } { seccionActual(s.Activa)... }>{ s.Nombre }</a>
+			}
+		</nav>
+		for _, s := range secciones {
+			if s.Activa && s.total() > 1 {
+				<nav class="tabs tabs-sub aj-paginas" aria-label={ s.Nombre }>
+					for _, it := range s.Paginas {
+						@ajEnlace(it, activa, "tab")
+					}
+					if len(s.Raras) > 0 {
+						<details class="aj-mas" open?={ s.EnAvanzado }>
+							<summary class="tab">{ textos.AjustesAvanzado.T(ctx) }</summary>
+							<div>
+								for _, it := range s.Raras {
+									@ajEnlace(it, activa, "tab")
+								}
+							</div>
+						</details>
+					}
+					for _, it := range s.Peligro {
+						@ajEnlace(it, activa, "tab aj-peligro")
+					}
+				</nav>
+			}
+		}
+	</div>
+}
+
+templ ajEnlace(it ui.TabItem, activa, clase string) {
+	<a
+		class={ clase }
+		href={ templ.SafeURL(it.Href) }
+		if it.Key == activa {
+			aria-current="page"
+		}
+	>{ it.Label }</a>
+}
+
+templ ajResultados(r []AjHallazgo) {
+	if len(r) == 0 {
+		@ui.EmptyState(textos.AjustesNadaTitulo.T(ctx), textos.AjustesNadaPista.T(ctx), nil)
+	} else {
+		<ul class="aj-resultados">
+			for _, h := range r {
+				<li>
+					<a href={ templ.SafeURL(h.Href) }>
+						<span>{ h.Titulo }</span>
+						<small>{ h.Donde }</small>
+					</a>
+				</li>
+			}
+		</ul>
+	}
+}
+
+func seccionActual(si bool) templ.Attributes {
+	if si {
+		return templ.Attributes{"aria-current": "true"}
+	}
+	return nil
+}
+
+// BuscarCuentaPagina es la página de resultados del buscador de la cuenta.
+templ BuscarCuentaPagina(p Page, q string) {
+	@ui.Shell(ShellProps(ctx, p, "")) {
+		<div class="pagina pagina-estrecha">
+			<header class="pagina-cab">
+				<div><h1>{ textos.AjustesBuscar.T(ctx) }</h1></div>
+			</header>
+			@ajustesNav(SeccionesCuenta(ctx, ""), "", "/ajustes/buscar", q)
+			@ajResultados(BuscarEnCuenta(ctx, q))
+		</div>
+	}
+}
+
+// BuscarProyectoPagina es la de un proyecto.
+templ BuscarProyectoPagina(vm ProjectSettingsVM, q string) {
+	@ui.Shell(ShellProps(ctx, vm.Page, "")) {
+		<div class="pagina">
+			<header class="pagina-cab">
+				<div><h1>{ textos.AjustesBuscar.T(ctx) }</h1></div>
+			</header>
+			@ajustesNav(SeccionesProyecto(ctx, vm), vm.Tab, vm.Ref.Base()+"/ajustes/buscar", q)
+			@ajResultados(BuscarEnProyecto(ctx, vm, q))
+		</div>
+	}
+}
+
+// BuscarOrgPagina es la de una organización.
+templ BuscarOrgPagina(vm OrgVM, q string) {
+	@ui.Shell(ShellProps(ctx, vm.Page, "")) {
+		<div class="pagina">
+			<header class="pagina-cab">
+				<div><h1>{ textos.AjustesBuscar.T(ctx) }</h1></div>
+			</header>
+			@ajustesNav(SeccionesOrg(ctx, vm), vm.Tab, "/orgs/"+vm.Org.Slug+"/ajustes/buscar", q)
+			@ajResultados(BuscarEnOrg(ctx, vm, q))
+		</div>
+	}
+}
+
+// VisibilidadProyecto es quién puede leer un proyecto: se cambia junto a archivar y borrar.
+templ VisibilidadProyecto(vm ProjectSettingsVM) {
+	<section class="seccion" aria-labelledby="vis-t">
+		<h2 id="vis-t">{ textos.CuentasEntrarVisibilidad.T(ctx) }</h2>
+		if vm.Closing != "" {
+			<p class="mut" role="status">{ vm.Closing }</p>
+		}
+		if vm.JigLink != "" {
+			<p><a href={ templ.SafeURL(vm.JigLink) }>{ textos.CuentasEntrarVerEnlaceJig.T(ctx) }</a></p>
+		}
+		<form class="form form-ancho" method="post" action={ templ.SafeURL(vm.Ref.Base() + "/ajustes/visibilidad") } novalidate>
+			<fieldset class="opciones" disabled?={ !vm.CanAccess }>
+				<legend>{ textos.CuentasEntrarQuienPuedeLeer.T(ctx) }</legend>
+				for _, v := range vm.Visibility {
+					<label class="opcion">
+						<input type="radio" name="visibilidad" value={ v.Value } checked?={ v.Checked } disabled?={ v.Disabled }/>
+						<span>{ v.Label }<small>{ v.Hint }</small></span>
+					</label>
+					@VisLink(v)
+				}
+			</fieldset>
+			<p class="campo-ayuda">{ textos.CuentasEntrarDerivadosVis.T(ctx) }</p>
+			if vm.CanAccess {
+				<div class="form-acciones">
+					@ui.Button(ui.ButtonProps{Variant: "secundario", Label: textos.CuentasEntrarCambiarVisibilidad.T(ctx), Type: "submit", Attrs: templ.Attributes{"hx-confirm": textos.CuentasEntrarCambiarVisConfirma.T(ctx, textos.CuentasEntrarAlHacerPublico.T(ctx))}})
+				</div>
+			} else {
+				<p class="mut">{ textos.CuentasEntrarSoloDuenoVis.T(ctx) }</p>
+			}
+		</form>
+	</section>
+}

@@ -13,11 +13,13 @@ import (
 	"jighub/internal/audit"
 	"jighub/internal/auth"
 	"jighub/internal/authz"
+	"jighub/internal/idioma"
 	"jighub/internal/issues"
 	"jighub/internal/jobs"
 	"jighub/internal/proposals"
 	"jighub/internal/rls"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 )
 
@@ -38,7 +40,7 @@ func (s *Server) wireAutoMerge() {
 
 // RunAutoMerge es el trabajo de la cola (jobs.AutoMerger).
 func (s *Server) RunAutoMerge(ctx context.Context, a jobs.AutoMergeArgs, last bool) error {
-	p, err := s.q.GetProjectByID(rls.Maintenance(ctx, "unir cuando pase: el proyecto de la petición"), a.ProjectID)
+	p, err := s.q.GetProjectByID(rls.Maintenance(ctx, "unir cuando pase: el proyecto de la petición"), a.ProjectID) // idioma: no
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil
 	}
@@ -62,7 +64,7 @@ func (s *Server) RunAutoMerge(ctx context.Context, a jobs.AutoMergeArgs, last bo
 
 // autoMergeSession actúa como la sesión con la que se pidió la unión, con el alcance que le dé el SSO del que nació.
 func (s *Server) autoMergeSession(ctx context.Context, u store.User, id uuid.UUID) (context.Context, store.User, bool, error) {
-	hash, err := s.q.GetSessionTokenHash(rls.Maintenance(ctx, "unir cuando pase: la sesión con la que se pidió"), store.GetSessionTokenHashParams{ID: id, UserID: u.ID})
+	hash, err := s.q.GetSessionTokenHash(rls.Maintenance(ctx, "unir cuando pase: la sesión con la que se pidió"), store.GetSessionTokenHashParams{ID: id, UserID: u.ID}) // idioma: no
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ctx, u, false, nil
 	}
@@ -104,7 +106,7 @@ func (s *Server) autoMergeCloses(ctx context.Context, p store.Project, merger st
 		}
 		target := p
 		if c.ProjectID != p.ID {
-			if target, err = s.q.GetProjectByID(rls.Maintenance(ctx, "unir cuando pase: el proyecto de un issue que se cierra"), c.ProjectID); err != nil {
+			if target, err = s.q.GetProjectByID(rls.Maintenance(ctx, "unir cuando pase: el proyecto de un issue que se cierra"), c.ProjectID); err != nil { // idioma: no
 				return nil, err
 			}
 		}
@@ -122,7 +124,7 @@ func (s *Server) propAutoMerge(w http.ResponseWriter, r *http.Request, ref vbase
 		return
 	}
 	if seenVersion(r, &u) == 0 {
-		s.propPage(w, r, ref, &u, pr, "archivos", notSeenMessage, statusRejected)
+		s.propPage(w, r, ref, &u, pr, "archivos", textos.EntregaEDiffNoVisto.T(r.Context()), statusRejected)
 		return
 	}
 	var cierres []issues.Cierre
@@ -132,7 +134,7 @@ func (s *Server) propAutoMerge(w http.ResponseWriter, r *http.Request, ref vbase
 	}
 	if err != nil {
 		s.logErr(r, err)
-		s.propPage(w, r, ref, &u, pr, "resumen", "No pudimos leer los issues que cerraría. No quedó pedido: prueba otra vez.", statusRejected)
+		s.propPage(w, r, ref, &u, pr, "resumen", textos.ProyectoAjustesUnirNoIssues.T(r.Context()), statusRejected)
 		return
 	}
 	version := reviewedVersion(r, &u) // lee el formulario: antes que sus casillas
@@ -150,7 +152,7 @@ func (s *Server) propAutoMerge(w http.ResponseWriter, r *http.Request, ref vbase
 			in.Session = &id
 		case !errors.Is(err, pgx.ErrNoRows):
 			s.logErr(r, err)
-			s.propPage(w, r, ref, &u, pr, "resumen", "No pudimos leer tu sesión. No quedó pedido: prueba otra vez.", statusRejected)
+			s.propPage(w, r, ref, &u, pr, "resumen", textos.ProyectoAjustesUnirNoSesion.T(r.Context()), statusRejected)
 			return
 		}
 	}
@@ -159,11 +161,11 @@ func (s *Server) propAutoMerge(w http.ResponseWriter, r *http.Request, ref vbase
 		switch {
 		case errors.Is(err, proposals.ErrTitleChanged):
 			if now, ok := s.propLoad(w, r, ref); ok {
-				s.propPage(w, r, ref, &u, now, "resumen", err.Error(), statusRejected)
+				s.propPage(w, r, ref, &u, now, "resumen", idioma.Mensaje(r.Context(), err), statusRejected)
 			}
 		case errors.As(err, &moved):
 			if now, ok := s.propLoad(w, r, ref); ok {
-				s.propPage(w, r, ref, &u, now, "archivos", err.Error(), statusRejected)
+				s.propPage(w, r, ref, &u, now, "archivos", idioma.Mensaje(r.Context(), err), statusRejected)
 			}
 		default:
 			s.propActionFail(w, r, ref, u, pr, err)

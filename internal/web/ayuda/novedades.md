@@ -43,7 +43,7 @@ Un agente lee esto mismo con la herramienta `whats_new` de MCP, con `{{terminal}
 - **No pisarse:** antes de tocar una ruta se ve [quién está en ella](/ayuda/autoria), y la cola reparte antes lo que no choca.
 - **Preguntas que no paran la noche:** el agente dice [qué hará si nadie contesta](/ayuda/issues#preguntas-de-los-agentes). Nunca vale como aprobación.
 - **Gasto a raya:** un tope de tokens o de minutos por tarea de la cola, y lo que costó cada issue.
-- **Muchos agentes:** se crean y configuran en lote, y los avisos repetidos [van juntos](/ayuda/para-mirar#con-muchos-agentes).
+- **Muchos agentes:** se crean y configuran en lote, y los avisos repetidos [van juntos](/ayuda/avisos#con-muchos-agentes).
 - **Rojo y máquinas:** el incidente se puede mandar a la cola, cada prueba tiene su historia, una tarea que falla dice qué cambió desde la última buena y hay alerta si ninguna máquina toma las tareas.
 - **[Antes de irte a dormir](/ayuda/enjambre-de-noche):** «¿Listo para esta noche?» dice qué puede parar al enjambre, y la cola dice por qué nadie se lleva una tarea. Hay aviso de cola vaciada, avisos en el teléfono, un cortacircuitos para el agente al que le revierten mucho y un parte diario al chat del equipo.
 - **[Toda la organización](/ayuda/enjambre-de-la-organizacion)** en una pantalla. Desde el informe de un agente se puede deshacer lo suyo que sigue en pie.
@@ -87,7 +87,7 @@ Un agente lee esto mismo con la herramienta `whats_new` de MCP, con `{{terminal}
 ### Issues y planificación
 
 - Dependencias y sub-issues entre proyectos de la organización, estimaciones, fecha límite, cambios en bloque y CSV de ida y vuelta.
-- Hoja de ruta, hitos de organización, iteraciones y trabajo que se repite.
+- Hoja de ruta, hitos de organización y trabajo que se repite.
 - [Reglas automáticas](/ayuda/automatizaciones) también al abrir un issue o al entrar su arreglo. Lo que hace una regla ya no dispara otra.
 
 ### Wiki, discusiones y comunidad
@@ -103,7 +103,7 @@ Un agente lee esto mismo con la herramienta `whats_new` de MCP, con `{{terminal}
 - **[Anuncio de un proyecto](/ayuda/comunidad)**, una línea con fecha de fin arriba de sus páginas.
 - **Filtros** en Explorar y en la búsqueda de discusiones.
 - **Lo oculto se explica:** quien tiene algo oculto o retirado lo ve con el motivo en `/moderacion/retiradas` y una persona puede apelar una vez; quien reporta ve en `/moderacion/mis-reportes` en qué quedó. También se reportan listas, colecciones, imágenes de la wiki, ofrecimientos de ayuda y sugerencias a la wiki.
-- **[Guardar para después](/ayuda/para-mirar)** discusiones y páginas de la wiki, y encuestas de varias respuestas o con fecha de cierre.
+- **[Guardar para después](/ayuda/avisos)** discusiones y páginas de la wiki, y encuestas de varias respuestas o con fecha de cierre.
 - La wiki y las discusiones se pueden dejar en solo lectura, y quien mantiene puede reconocer ayudas que no son código.
 - **Discusiones:** marcar todo como leído, filtros escritos en la lista, búsquedas guardadas y canales Atom (también de los anuncios de una organización).
 - **Wiki:** leer o cambiar un apartado sin reenviar la página, y ver qué documentación quedó atrás.
@@ -128,7 +128,7 @@ Un agente lee esto mismo con la herramienta `whats_new` de MCP, con `{{terminal}
 ### Cambios que te pueden sorprender
 
 - **`{{terminal}}` te pide volver a entrar** y marcar los permisos nuevos que quieras: una sesión no gana ninguno sola.
-- **Un agente puede endurecer una protección, no aflojarla.** Lo que borra en un proyecto, un tablero o una organización va a una papelera.
+- **Un agente puede endurecer una protección, no aflojarla.** Lo que borra en un proyecto o una organización va a una papelera.
 - **Permisos nuevos para lo delicado:** administrar la instalación por API, `{{terminal}}` o MCP pide `instance.manage`, y crear, cerrar o ajustar troncos, `project.trunks`. Los [tokens](/ayuda/tokens) de antes no los traen.
 - **Lo que no tiene vuelta es de personas:** un agente ya no borra webhooks, colecciones ni el envío a otro repositorio, no desbloquea conversaciones, no deja de exigir el verde en un sitio y no rebaja el gasto ya anotado. Tampoco suma gente a un equipo ni crea enlaces de invitación: solo lo pide.
 - **La revisión de claves viene apagada:** jighub no busca claves en lo que entra, ni frena o pide confirmar nada, en un proyecto sin reglas `[scan]` en `jig.toml`. Se enciende en cada proyecto ([claves filtradas](/ayuda/claves-filtradas)).

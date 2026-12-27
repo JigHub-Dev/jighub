@@ -50,7 +50,7 @@ func TestDoctorJigdQueNoArrancaYJigdEnMarchaViejo(t *testing.T) {
 	}
 
 	m.conJig(t, "302", true, true)
-	guion(t, filepath.Join(m.casa, ".jig", "bin", "jig"), "case \"$1\" in\n--version) echo 'jig 0.1.0 (tronco @302)'; echo 'jigd 0.1.0 (tronco @300)' ;;\ngit) echo '  jig git upload <repo>' ;;\nesac")
+	guion(t, filepath.Join(m.casa, ".jig", "bin", "jig"), "case \"$1\" in\n--version) echo '{\"built_from\":302,\"server\":{\"built_from\":\"300\",\"version\":\"0.1.0\"},\"version\":\"0.1.0\"}' ;;\ngit) echo '  jig git upload <repo>' ;;\nesac")
 	_, out, _ = m.correr(conSesion(t, srv.URL), "doctor", "--json")
 	if estado, arreglo := arregloDe(leerInforme(t, out), "jigd"); estado != diagAviso || arreglo != "pkill -x jigd" {
 		t.Errorf("en marcha viejo: %q %q %s", estado, arreglo, out)

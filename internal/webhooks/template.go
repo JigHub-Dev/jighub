@@ -2,12 +2,14 @@ package webhooks
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
-	"errors"
-	"fmt"
 	"strconv"
 	"strings"
 	"unicode/utf8"
+
+	"jighub/internal/idioma"
+	"jighub/internal/textos"
 )
 
 // Plantilla del cuerpo (docs/diseno/WEBHOOKS-PLANTILLA.md): quien integra con un sistema propio escribe el JSON que quiere
@@ -25,19 +27,25 @@ const (
 )
 
 // ErrTemplateFormat: la plantilla es del formato json propio; los de chat arman su mensaje.
-var ErrTemplateFormat = errors.New("la plantilla solo vale con el formato JSON: quítala para usar un formato de chat")
+var ErrTemplateFormat = idioma.NuevoError(textos.EnjambreAccesoPlantillaFormato)
 
 // ErrTemplateBodySize: con los datos de ese evento el cuerpo no cabe.
-var ErrTemplateBodySize = errors.New("el cuerpo que sale de la plantilla pasa de 64 KiB: recorta los campos largos con {{campo|N}}")
+var ErrTemplateBodySize = idioma.NuevoError(textos.EnjambreAccesoPlantillaCuerpo)
 
 // TemplateError dice por qué no vale una plantilla.
-type TemplateError struct{ Msg string }
-
-func (e *TemplateError) Error() string { return "plantilla: " + e.Msg }
-
-func badTemplate(format string, a ...any) error {
-	return &TemplateError{Msg: fmt.Sprintf(format, a...)}
+type TemplateError struct {
+	say func(context.Context) string
 }
+
+// Error es el de la API, en español; la web usa Mensaje.
+func (e *TemplateError) Error() string { return e.Mensaje(idioma.Con(context.Background(), "es")) }
+
+// Mensaje es el error en el idioma de ctx.
+func (e *TemplateError) Mensaje(ctx context.Context) string {
+	return textos.EnjambreAccesoPlantilla.T(ctx, e.say(ctx))
+}
+
+func badTemplate(say func(context.Context) string) error { return &TemplateError{say: say} }
 
 // TemplateFields son los únicos nombres que admite un marcador. Los de `data` son los que documenta Types (más `hidden_text`
 // y los de la prueba); un campo que el evento no trae sale vacío.
@@ -82,11 +90,11 @@ func ParseTemplate(src string) (Template, error) {
 	var t Template
 	switch {
 	case src == "":
-		return t, badTemplate("está vacía")
+		return t, badTemplate(textos.EnjambreAccesoPlantillaVacia.T)
 	case len(src) > MaxTemplateBytes:
-		return t, badTemplate("pasa de %d bytes", MaxTemplateBytes)
+		return t, badTemplate(func(ctx context.Context) string { return textos.EnjambreAccesoPlantillaBytes.T(ctx, MaxTemplateBytes) })
 	case !utf8.ValidString(src):
-		return t, badTemplate("no es texto UTF-8")
+		return t, badTemplate(textos.EnjambreAccesoPlantillaUTF8.T)
 	}
 	var skeleton strings.Builder
 	inString := false
@@ -103,7 +111,7 @@ func ParseTemplate(src string) (Template, error) {
 				n = 6
 			}
 			if i+n > len(src) || src[i+1] == '{' || n == 6 && !isHex(src[i+2:i+6]) {
-				return t, badTemplate("hay un escape \\ incompleto")
+				return t, badTemplate(textos.EnjambreAccesoPlantillaEscape.T)
 			}
 			i += n
 		case strings.HasPrefix(src[i:], "{{"):
@@ -111,23 +119,29 @@ func ParseTemplate(src string) (Template, error) {
 			rest = rest[:min(len(rest), maxMarkerBytes+2)]
 			end := strings.Index(rest, "}}")
 			if end < 0 {
-				return t, badTemplate("hay un marcador {{ sin cerrar (o de más de %d caracteres)", maxMarkerBytes)
+				return t, badTemplate(func(ctx context.Context) string {
+					return textos.EnjambreAccesoPlantillaSinCerrar.T(ctx, maxMarkerBytes)
+				})
 			}
 			name, num, hasCut := strings.Cut(rest[:end], "|")
 			name = strings.TrimSpace(name)
 			if !templateFields[name] {
-				return t, badTemplate("el campo %q no existe", name)
+				return t, badTemplate(func(ctx context.Context) string { return textos.EnjambreAccesoPlantillaCampo.T(ctx, name) })
 			}
 			cut := 0
 			if hasCut {
 				n, err := strconv.Atoi(strings.TrimSpace(num))
 				if err != nil || n < 1 || n > MaxTemplateCut {
-					return t, badTemplate("el recorte de %s debe ser un número de 1 a %d", name, MaxTemplateCut)
+					return t, badTemplate(func(ctx context.Context) string {
+						return textos.EnjambreAccesoPlantillaRecorte.T(ctx, name, MaxTemplateCut)
+					})
 				}
 				cut = n
 			}
 			if len(t.parts) == MaxTemplateMarkers {
-				return t, badTemplate("tiene más de %d marcadores", MaxTemplateMarkers)
+				return t, badTemplate(func(ctx context.Context) string {
+					return textos.EnjambreAccesoPlantillaMarcadores.T(ctx, MaxTemplateMarkers)
+				})
 			}
 			lit := src[start:i]
 			t.parts = append(t.parts, templatePart{lit: lit, field: name, cut: cut, quoted: inString})
@@ -144,7 +158,7 @@ func ParseTemplate(src string) (Template, error) {
 	t.tail = src[start:]
 	skeleton.WriteString(t.tail)
 	if !json.Valid([]byte(skeleton.String())) {
-		return t, badTemplate("con los marcadores puestos no queda JSON válido (revisa comas y comillas; un marcador fuera de comillas solo puede ir donde va un valor)")
+		return t, badTemplate(textos.EnjambreAccesoPlantillaNoJSON.T)
 	}
 	return t, nil
 }
@@ -205,7 +219,7 @@ func (t Template) Render(payload []byte) ([]byte, error) {
 	case out.Len() > MaxTemplateBody:
 		return nil, ErrTemplateBodySize
 	case !json.Valid(out.Bytes()): // no puede pasar (ParseTemplate); si pasara, no sale
-		return nil, badTemplate("el resultado no es JSON válido")
+		return nil, badTemplate(textos.EnjambreAccesoPlantillaResultado.T)
 	}
 	return out.Bytes(), nil
 }
@@ -390,8 +404,6 @@ var sampleKeys = map[string]string{
 	ProjectForked:     "agent responsible url",
 	SiteEnabled:       "agent responsible url",
 	SiteDisabled:      "agent responsible url",
-	BoardPublished:    "number agent responsible url",
-	BoardUnpublished:  "number agent responsible url",
 
 	ProjectCited:       "kind key source_project source_kind source_key source_url agent responsible url",
 	TokenUsageReported: "entries total_tokens agent responsible url",
@@ -428,19 +440,19 @@ var sampleKeys = map[string]string{
 func (s *Service) sample(event string) Envelope {
 	url := s.baseURL + "/tu-org/muestra"
 	values := map[string]any{
-		"alert": "no_land", "detail": "Mira en Enjambre lo atascado.", "since": "2026-01-02T03:00:00Z",
-		"action": "requested", "agent": "agente-de-muestra", "answered_by": "persona-de-muestra", "blocked": true, "issue": 7, "body": "Comentario de muestra con \"comillas\"\ny dos líneas.",
+		"alert": "no_land", "detail": "Mira en Enjambre lo atascado.", "since": "2026-01-02T03:00:00Z", // idioma: no
+		"action": "requested", "agent": "agente-de-muestra", "answered_by": "persona-de-muestra", "blocked": true, "issue": 7, "body": "Comentario de muestra con \"comillas\"\ny dos líneas.", // idioma: no
 		"by": "revisora-de-muestra", "comment_id": "00000000-0000-0000-0000-000000000002", "duration_ms": 5300, "environment": "produccion",
-		"format": "npm", "from": 2, "to": 142, "hook_id": "00000000-0000-0000-0000-000000000001", "id": "muestra-1", "kind": "bug", "message": "Prueba de jighub",
-		"motive": "Arregla el cálculo del total", "name": "muestra", "number": 7, "prerelease": false, "reason": "completed",
+		"format": "npm", "from": 2, "to": 142, "hook_id": "00000000-0000-0000-0000-000000000001", "id": "muestra-1", "kind": "bug", "message": "Prueba de jighub", // idioma: no
+		"motive": "Arregla el cálculo del total", "name": "muestra", "number": 7, "prerelease": false, "reason": "completed", // idioma: no
 		"revert_tx": 143, "rollback": false, "scope": "affected", "state": "success",
-		"subject": map[string]any{"kind": "issue", "key": "7", "title": "El total no cuadra"},
+		"subject": map[string]any{"kind": "issue", "key": "7", "title": "El total no cuadra"}, // idioma: no
 		"needs":   []string{"go"}, "priority": "normal", "tries": 3, "max_tries": 3,
-		"summary": "Falló una prueba del total", "suspects": []int{141, 142}, "task": "Total del pedido", "tests": []string{"TestTotal"},
+		"summary": "Falló una prueba del total", "suspects": []int{141, 142}, "task": "Total del pedido", "tests": []string{"TestTotal"}, // idioma: no
 		"responsible": "persona-de-muestra", "entries": 3, "total_tokens": 12000, "key": "7",
 		"source_project": "tu-org/otro", "source_kind": "issue", "source_key": "4", "source_url": url,
-		"text": "Falta una prueba para el redondeo.", "tip": 142, "title": "El total no cuadra", "tx": 142,
-		"url": url, "version": "1.2.0", "count": 2, "page": 3, "slug": "muestra", "derived_project": "otra-org/copia", "derived_url": url, "critical": 1, "high": 1, "tool": "herramienta de muestra",
+		"text": "Falta una prueba para el redondeo.", "tip": 142, "title": "El total no cuadra", "tx": 142, // idioma: no
+		"url": url, "version": "1.2.0", "count": 2, "page": 3, "slug": "muestra", "derived_project": "otra-org/copia", "derived_url": url, "critical": 1, "high": 1, "tool": "herramienta de muestra", // idioma: no
 	}
 	values["who"], values["who_kind"], values["verdict"], values["label"] = "revisora-de-muestra", "user", "approve", "urgente"
 	values["changed"] = []string{"title", "notes"}
@@ -463,13 +475,13 @@ func (s *Service) sample(event string) Envelope {
 	case ApprovalDecided:
 		values["state"] = "landed"
 	case ReleaseWithdrawn:
-		values["reason"] = "Pierde datos al actualizar"
+		values["reason"] = "Pierde datos al actualizar" // idioma: no
 	case TrunkCreated, TrunkClosed:
-		values["name"], values["origin"], values["grafted_to"], values["reason"] = "v1", "principal@142", "principal", "Se publicó la 1.0"
+		values["name"], values["origin"], values["grafted_to"], values["reason"] = "v1", "principal@142", "principal", "Se publicó la 1.0" // idioma: no
 	case MarkerCreated, MarkerMoved, MarkerDeleted:
-		values["name"], values["kind"], values["trunk"], values["reason"] = "estable", "moving", "", "Probado en preproducción"
+		values["name"], values["kind"], values["trunk"], values["reason"] = "estable", "moving", "", "Probado en preproducción" // idioma: no
 	case FreezeCreated, FreezeEnded:
-		values["trunk"], values["reason"] = "", "Fin de semana largo"
+		values["trunk"], values["reason"] = "", "Fin de semana largo" // idioma: no
 	case FreezePassRequested:
 		values["freeze_id"] = "00000000-0000-0000-0000-0000000000bb"
 	case FreezePassDecided:
@@ -499,5 +511,5 @@ func (s *Service) sample(event string) Envelope {
 		data[k] = values[k]
 	}
 	return Envelope{ID: "00000000-0000-0000-0000-0000000000aa", Type: event, CreatedAt: s.now().UTC(), Org: "tu-org", Actor: "persona-de-muestra",
-		Project: &ProjectRef{Slug: "muestra", Name: "Proyecto de muestra", URL: url}, Data: data}
+		Project: &ProjectRef{Slug: "muestra", Name: "Proyecto de muestra", URL: url}, Data: data} // idioma: no
 }

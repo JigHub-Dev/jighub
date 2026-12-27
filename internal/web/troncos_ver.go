@@ -12,6 +12,7 @@ import (
 	"jighub/internal/resumenrev"
 	"jighub/internal/resumenrev/cargar"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/trunks"
 	"jighub/internal/web/vistas/vbase"
 	"jighub/internal/web/vistas/vcodigo"
@@ -55,7 +56,7 @@ func (s *Server) trunkMissing(ctx context.Context, p store.Project, ts []trunks.
 		txs, err = s.trunks.Chain(p, ts).Missing(ctx, vm.T.Name, rows, origin)
 	}
 	if err != nil {
-		vm.Notes = append(vm.Notes, ownFault(ctx, "No pudimos ver qué le falta de principal. Recarga en un momento.", err))
+		vm.Notes = append(vm.Notes, ownFault(ctx, textos.RevisionTroncoNoVerFaltan.T(ctx), err))
 		return
 	}
 	missing := map[int64]bool{}
@@ -66,7 +67,7 @@ func (s *Server) trunkMissing(ctx context.Context, p store.Project, ts []trunks.
 	s.pathsReady(ctx, p) // si el índice de rutas no llega, lo que no se sabe cuenta como programa
 	areas, err := cargar.ChangeAreas(ctx, s.pool, p.ID, txs)
 	if err != nil {
-		vm.Notes = append(vm.Notes, ownFault(ctx, "No pudimos ver qué archivos tocó cada cambio. Recarga en un momento.", err))
+		vm.Notes = append(vm.Notes, ownFault(ctx, textos.RevisionTroncoNoVerArchivos.T(ctx), err))
 	}
 	vm.MissingAreas = areas
 	for _, r := range rows {
@@ -97,7 +98,7 @@ func (s *Server) trunkView(w http.ResponseWriter, r *http.Request, ref vbase.Pro
 		http.Redirect(w, r, vcodigo.TrunkHref(ref.Base(), ""), http.StatusSeeOther)
 		return
 	}
-	pg, err := s.projectPage(ctx, ref, u, "troncos", name, vbase.Crumb{Label: "Troncos", Href: ref.Base() + "/troncos"}, vbase.Crumb{Label: name})
+	pg, err := s.projectPage(ctx, ref, u, "troncos", name, vbase.Crumb{Label: textos.BarraTroncos.T(ctx), Href: ref.Base() + "/troncos"}, vbase.Crumb{Label: name})
 	if err != nil {
 		s.jigdFail(w, r, err)
 		return
@@ -119,7 +120,7 @@ func (s *Server) trunkView(w http.ResponseWriter, r *http.Request, ref vbase.Pro
 		}
 	}
 	if !found {
-		s.fail(w, r, http.StatusNotFound, "Ese tronco no existe", "No hay un tronco llamado «"+name+"» en este proyecto. Mira la lista de troncos para ver cuáles hay.")
+		s.fail(w, r, http.StatusNotFound, textos.RevisionTroncoEseNoExiste.T(ctx), textos.RevisionTroncoNoHayLlamado.T(ctx, name))
 		return
 	}
 	s.titleMotives(ctx, ref.Project.ID, &vm.T.Purpose)
@@ -134,7 +135,7 @@ func (s *Server) trunkView(w http.ResponseWriter, r *http.Request, ref vbase.Pro
 		}
 		s.titleMotives(ctx, ref.Project.ID, motiveFields(vm.Changes, func(r *jigd.Record) *string { return &r.Motive })...)
 	} else {
-		vm.Notes = append(vm.Notes, ownFault(ctx, "No pudimos leer los cambios del tronco. Recarga en un momento.", err))
+		vm.Notes = append(vm.Notes, ownFault(ctx, textos.RevisionTroncoNoLeerCambios.T(ctx), err))
 	}
 	if ms, err := s.trunks.Markers(tctx, ref.Project, trunks.PrincipalState{}); err == nil {
 		for _, m := range ms {
@@ -145,7 +146,7 @@ func (s *Server) trunkView(w http.ResponseWriter, r *http.Request, ref vbase.Pro
 	if s.rels != nil {
 		tag, tx, err := s.rels.LatestOnTrunk(ctx, ref.Project, name)
 		if err != nil {
-			vm.Notes = append(vm.Notes, ownFault(ctx, "No pudimos leer las versiones de este tronco. Recarga en un momento.", err))
+			vm.Notes = append(vm.Notes, ownFault(ctx, textos.RevisionTroncoNoLeerVersiones.T(ctx), err))
 		}
 		vm.LastTag, vm.LastTx, vm.Unreleased = tag, tx, vm.T.Tip-min(vm.T.Tip, tx)
 	}

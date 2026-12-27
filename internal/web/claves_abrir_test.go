@@ -80,7 +80,7 @@ func TestClavesAntesDeAbrir(t *testing.T) {
 
 	// Web.
 	const settings = "/equipo/demo/ajustes/visibilidad"
-	expect(t, e.get(t, "/equipo/demo/ajustes"), 200, enclaro.AlHacerPublico)
+	expect(t, e.get(t, "/equipo/demo/ajustes/acceso"), 200, enclaro.AlHacerPublico)
 	page := expect(t, e.post(t, settings, url.Values{"visibilidad": {"public"}}, nil), 422, append(slices.Clone(found), `name="confirmo"`, enclaro.AlHacerPublico)...)
 	noValues("web", page)
 	// Sin marcar la casilla, o confirmando solo una ruta, no se abre.

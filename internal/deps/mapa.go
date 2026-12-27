@@ -15,6 +15,7 @@ import (
 
 	"jighub/internal/deps/lockfile"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // Topes del mapa.
@@ -105,7 +106,7 @@ func (s *Service) Map(ctx context.Context, read Reader, members []MapMember) (Ma
 	slices.SortFunc(members, func(a, b MapMember) int { return strings.Compare(a.Name, b.Name) })
 	if len(members) > MaxMapProjects {
 		members = members[:MaxMapProjects]
-		out.Partial = append(out.Partial, "Hay más proyectos de los que caben en el mapa: faltan los últimos por nombre.")
+		out.Partial = append(out.Partial, textos.CodigoAnalisisMapaProyectos.T(ctx))
 	}
 	published := make([][]Published, len(members))
 	declared := make([][]Declared, len(members))
@@ -120,7 +121,7 @@ func (s *Service) Map(ctx context.Context, read Reader, members []MapMember) (Ma
 		out.Nodes = append(out.Nodes, MapNode{Name: m.Name, Publishes: pub})
 	}
 	if cut {
-		out.Partial = append(out.Partial, "No se leyeron todos los manifiestos o todas sus dependencias: pueden faltar usos.")
+		out.Partial = append(out.Partial, textos.CodigoAnalisisMapaManifiestos.T(ctx))
 	}
 
 	providers := mapProviders(members, published)
@@ -136,7 +137,7 @@ func (s *Service) Map(ctx context.Context, read Reader, members []MapMember) (Ma
 			return Map{}, err
 		}
 		if more {
-			out.Partial = append(out.Partial, moreLockUses)
+			out.Partial = append(out.Partial, textos.CodigoAnalisisMapaUsos.T(ctx))
 		}
 		names := map[uuid.UUID]string{}
 		for _, m := range members {
@@ -149,14 +150,14 @@ func (s *Service) Map(ctx context.Context, read Reader, members []MapMember) (Ma
 	out.Edges = builder.edges()
 	if len(out.Edges) > MaxMapEdges {
 		out.Edges = out.Edges[:MaxMapEdges]
-		out.Partial = append(out.Partial, "Hay más relaciones de las que caben: el mapa y el orden están incompletos.")
+		out.Partial = append(out.Partial, textos.CodigoAnalisisMapaRelaciones.T(ctx))
 	}
 	partial, err := s.mapImports(ctx, read, members, out.Edges)
 	if err != nil {
 		return Map{}, err
 	}
 	if partial {
-		out.Partial = append(out.Partial, "No se miraron las importaciones de todo el código.")
+		out.Partial = append(out.Partial, textos.CodigoAnalisisMapaImports.T(ctx))
 	}
 
 	levels := map[string]MapStep{}
@@ -172,14 +173,14 @@ func (s *Service) Map(ctx context.Context, read Reader, members []MapMember) (Ma
 
 	versions, more := divergences(members, declared)
 	if more {
-		out.Partial = append(out.Partial, "Hay más versiones distintas de las que se enseñan.")
+		out.Partial = append(out.Partial, textos.CodigoAnalisisMapaVersiones.T(ctx))
 	}
 	short, err := s.lockedVersions(ctx, members, versions)
 	if err != nil {
 		return Map{}, err
 	}
-	if short && !slices.Contains(out.Partial, moreLockUses) {
-		out.Partial = append(out.Partial, moreLockUses)
+	if short && !slices.Contains(out.Partial, textos.CodigoAnalisisMapaUsos.T(ctx)) {
+		out.Partial = append(out.Partial, textos.CodigoAnalisisMapaUsos.T(ctx))
 	}
 	out.Versions = versions
 	return out, nil
@@ -613,8 +614,6 @@ func divergences(members []MapMember, declared [][]Declared) (out []Divergence, 
 	}
 	return out, more
 }
-
-const moreLockUses = "Hay más usos en archivos de bloqueo de los que se miran."
 
 // lockedVersions añade la versión que dicen los archivos de bloqueo, si consta. more: había más usos de los que se miran.
 func (s *Service) lockedVersions(ctx context.Context, members []MapMember, list []Divergence) (more bool, err error) {

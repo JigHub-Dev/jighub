@@ -1,6 +1,7 @@
 package web
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -22,6 +23,8 @@ import (
 	"jighub/internal/autoria"
 	"jighub/internal/community"
 	"jighub/internal/conv"
+	"jighub/internal/db"
+	"jighub/internal/idioma"
 	"jighub/internal/issueload"
 	"jighub/internal/issues"
 	"jighub/internal/jigd"
@@ -30,10 +33,46 @@ import (
 	"jighub/internal/notify"
 	"jighub/internal/runners"
 	"jighub/internal/store"
+	"jighub/internal/textos"
+	"jighub/internal/visitas"
 	"jighub/internal/web/vistas/vbase"
 	"jighub/internal/web/vistas/vtrabajo"
 	"jighub/internal/webhooks"
 )
+
+// avisosIssues son los avisos de los issues en los dos idiomas; flashTexts guarda el español.
+var avisosIssues = map[string]idioma.Texto{}
+
+func avisoDeIssues(code, kind string, t idioma.Texto) {
+	flashTexts[code] = [2]string{kind, t.En(idioma.ES)}
+	avisosIssues[code] = t
+}
+
+// textoAviso es el aviso de un código en el idioma de ctx.
+func textoAviso(ctx context.Context, code string) (kind, text string) {
+	f := flashTexts[code]
+	if t, ok := avisosIssues[code]; ok {
+		return f[0], t.T(ctx)
+	}
+	return f[0], f[1]
+}
+
+// avisoEn es el texto de textoAviso, sin la clase.
+func avisoEn(ctx context.Context, code string) string {
+	_, text := textoAviso(ctx, code)
+	return text
+}
+
+// takeIssueFlash es takeFlash con los avisos de los issues en el idioma de quien mira.
+func (s *Server) takeIssueFlash(w http.ResponseWriter, r *http.Request) (kind, text string) {
+	kind, text = s.takeFlash(w, r)
+	if c, err := r.Cookie("jighub_flash"); err == nil {
+		if _, ok := avisosIssues[c.Value]; ok {
+			return textoAviso(r.Context(), c.Value)
+		}
+	}
+	return kind, text
+}
 
 // Issues en la web. La conversación, las reacciones, las etiquetas y los avisos son los de conversation.go (sujeto «issue»);
 // aquí van las pantallas de lista, detalle, tablero, hitos y las acciones de cada issue. Permisos, todos por Can():
@@ -44,73 +83,69 @@ import (
 //   - en un issue bloqueado solo comentan quienes tienen project.land
 
 func init() {
-	for k, v := range map[string][2]string{
-		"issue-creado":          {"ok", "Issue abierto."},
-		"issue-cerrado":         {"ok", "Issue cerrado."},
-		"issue-reabierto":       {"ok", "Issue reabierto."},
-		"issue-fallo":           {"peligro", "No pudimos abrir el issue. Es un fallo nuestro; lo que escribiste sigue aquí. Mira la lista de issues antes de repetirlo."},
-		"issue-titulo":          {"aviso", "El título debe tener entre 1 y 200 caracteres."},
-		"issue-motivo":          {"aviso", "Elige cómo se cierra: resuelto, no se hará o duplicado."},
-		"issue-duplicado":       {"aviso", "Un duplicado debe indicar de qué issue es copia, por ejemplo #7, y ese issue debe existir."},
-		"issue-estado":          {"aviso", "El issue ya estaba en ese estado."},
-		"issue-asignado":        {"aviso", "No encontré a esa persona o agente entre quienes participan en el proyecto o tienen acceso."},
-		"issue-agente-nombre":   {"aviso", "Ese nombre no sirve para un agente: usa el que pondrás en JIG_AGENT, sin espacios."},
-		"issue-sin-acceso":      {"aviso", "Asignado, pero ese agente todavía no tiene acceso a este proyecto: dale acceso en Ajustes para que pueda trabajarlo."},
-		"issue-bloqueado":       {"aviso", "La conversación está bloqueada: solo quien mantiene el proyecto puede comentar."},
-		"issue-sin-plantilla":   {"aviso", "Este proyecto no admite issues en blanco: elige una de sus plantillas."},
-		"issue-hito":            {"aviso", "Ese hito no existe."},
-		"issue-tipo":            {"aviso", "Ese tipo de issue ya no existe."},
-		"issue-estimacion":      {"aviso", "Una estimación es un número de 0 a 999, o una talla si el proyecto estima en tallas."},
-		"issue-fecha":           {"aviso", "La fecha límite es un día AAAA-MM-DD."},
-		"issue-sin-estimar":     {"aviso", "Este proyecto no usa estimaciones."},
-		"issue-importando":      {"aviso", "Se están trayendo los issues de otra instalación a este proyecto. Espera a que termine."},
-		"issue-fijado":          {"ok", "Issue fijado arriba de la lista."},
-		"issue-desfijado":       {"ok", "Issue desfijado."},
-		"issue-fijar-tope":      {"aviso", "Ya hay 3 issues fijados en este proyecto. Desfija uno para fijar este."},
-		"issue-suscrito":        {"ok", "Te suscribiste: recibirás los avisos de este issue."},
-		"issue-cada-comentario": {"ok", "Te avisaremos de cada comentario de este issue."},
-		"issue-silenciado":      {"ok", "Issue silenciado. Solo te avisaremos si te asignan o te mencionan."},
-		"cola-puesto":           {"ok", "En la cola: un agente puede tomarlo."},
-		"cola-sacado":           {"ok", "Fuera de la cola."},
-		"cola-soltado":          {"ok", "Soltado: vuelve a la cola."},
-		"cola-movido":           {"ok", "Orden de la cola guardado."},
-		"cola-tope":             {"ok", "Tope guardado."},
-		"cola-tope-mal":         {"aviso", "El tope son números enteros: tokens declarados y minutos (hasta 43200). Vacío o 0 lo quita."},
-		"cola-pausada":          {"ok", "Reparto pausado: nadie toma más."},
-		"cola-reanudada":        {"ok", "La cola vuelve a repartir."},
-		"cola-devueltos":        {"ok", "Devueltos a la cola, con intentos nuevos."},
-		"cola-devueltos-parte":  {"aviso", "Alguno no se devolvió: cambió su texto o ya no está en la cola. El resto sí."},
-		"cola-devolver-marca":   {"aviso", "Marca los que quieras devolver, hasta 100."},
-		"cola-capacidad":        {"aviso", "Cada capacidad es una palabra de hasta 30 letras o números; como mucho 10 por issue."},
-		"cola-motivo":           {"aviso", "Di en pocas palabras por qué lo sueltas (hasta 200 caracteres)."},
-		"cola-no":               {"aviso", "Ese issue ya no está en la cola o no lo tiene ese agente."},
-		"cola-llena":            {"aviso", "La cola de este proyecto está llena."},
-		"cola-borrado":          {"ok", "Texto del intento borrado. El intento sigue contando."},
-		"cola-confirma":         {"aviso", "Marca la casilla para borrar el texto del intento."},
-		"cola-sin-intento":      {"aviso", "Ese intento no existe o ya se borró lo que decía."},
-		"pregunta-respondida":   {"ok", "Respuesta enviada: el agente la recogerá."},
-		"pregunta-corregida":    {"ok", "La pregunta ya había vencido: tu respuesta quedó como corrección y se avisó al agente."},
-		"pregunta-vista":        {"ok", "Anotado como visto. No cuenta como respuesta ni como aprobación."},
-		"pregunta-vacia":        {"aviso", "Elige una opción o escribe la respuesta (hasta 2000 caracteres)."},
-		"pregunta-cerrada":      {"aviso", "Esa pregunta ya no espera respuesta."},
-		"pregunta-borrada":      {"ok", "Pregunta borrada para siempre."},
-		"pregunta-confirma":     {"aviso", "Marca la casilla para borrar la pregunta."},
-		"hito-ok":               {"ok", "Hito guardado."},
-		"hito-pasadas":          {"ok", "Hito cerrado y sus issues abiertas movidas."},
-		"hito-destino":          {"aviso", "Las abiertas pasan a otro hito abierto del proyecto, o se quedan sin hito."},
-		"hito-pasar-tope":       {"aviso", "Hay demasiadas issues abiertas para pasarlas de una vez: muévelas en tandas desde la lista de issues."},
-		"hito-borrado":          {"ok", "Hito borrado. Sus issues quedaron sin hito."},
-		"hito-titulo":           {"aviso", "El título del hito debe tener entre 1 y 80 caracteres y no puede llevar comillas ni comas."},
-		"hito-fecha":            {"aviso", "La fecha del hito se escribe AAAA-MM-DD."},
-		"hito-repetido":         {"aviso", "Ya hay un hito con ese título."},
-		"hito-orden":            {"aviso", "No se movió: esa issue ya no está abierta en este hito."},
-		"hito-orden-tope":       {"aviso", "Este hito tiene demasiadas issues abiertas para ordenarlas a mano."},
-		"lote-ok":               {"ok", "Hecho."},
-		"lote-nada":             {"aviso", "Marca al menos un issue."},
-		"lote-parcial":          {"aviso", "Se aplicó a los que podía; los demás ya estaban así o no existen."},
-	} {
-		flashTexts[k] = v
-	}
+	avisoDeIssues("issue-creado", "ok", textos.IssuesNAvisoIssueCreado)
+	avisoDeIssues("issue-cerrado", "ok", textos.IssuesNAvisoIssueCerrado)
+	avisoDeIssues("issue-reabierto", "ok", textos.IssuesNAvisoIssueReabierto)
+	avisoDeIssues("issue-fallo", "peligro", textos.IssuesNAvisoIssueFallo)
+	avisoDeIssues("issue-titulo", "aviso", textos.IssuesNAvisoIssueTitulo)
+	avisoDeIssues("issue-motivo", "aviso", textos.IssuesNAvisoIssueMotivo)
+	avisoDeIssues("issue-duplicado", "aviso", textos.IssuesNAvisoIssueDuplicado)
+	avisoDeIssues("issue-estado", "aviso", textos.IssuesNAvisoIssueEstado)
+	avisoDeIssues("issue-asignado", "aviso", textos.IssuesNAvisoIssueAsignado)
+	avisoDeIssues("issue-agente-nombre", "aviso", textos.IssuesNAvisoIssueAgenteNombre)
+	avisoDeIssues("issue-sin-acceso", "aviso", textos.IssuesNAvisoIssueSinAcceso)
+	avisoDeIssues("issue-bloqueado", "aviso", textos.IssuesNAvisoIssueBloqueado)
+	avisoDeIssues("issue-sin-plantilla", "aviso", textos.IssuesNAvisoIssueSinPlantilla)
+	avisoDeIssues("issue-hito", "aviso", textos.IssuesNAvisoIssueHito)
+	avisoDeIssues("issue-tipo", "aviso", textos.IssuesNAvisoIssueTipo)
+	avisoDeIssues("issue-estimacion", "aviso", textos.IssuesNAvisoIssueEstimacion)
+	avisoDeIssues("issue-fecha", "aviso", textos.IssuesNAvisoIssueFecha)
+	avisoDeIssues("issue-sin-estimar", "aviso", textos.IssuesNAvisoIssueSinEstimar)
+	avisoDeIssues("issue-importando", "aviso", textos.IssuesNAvisoIssueImportando)
+	avisoDeIssues("issue-fijado", "ok", textos.IssuesNAvisoIssueFijado)
+	avisoDeIssues("issue-desfijado", "ok", textos.IssuesNAvisoIssueDesfijado)
+	avisoDeIssues("issue-fijar-tope", "aviso", textos.IssuesNAvisoIssueFijarTope)
+	avisoDeIssues("issue-suscrito", "ok", textos.IssuesNAvisoIssueSuscrito)
+	avisoDeIssues("issue-cada-comentario", "ok", textos.IssuesNAvisoIssueCadaComentario)
+	avisoDeIssues("issue-silenciado", "ok", textos.IssuesNAvisoIssueSilenciado)
+	avisoDeIssues("cola-puesto", "ok", textos.IssuesNAvisoColaPuesto)
+	avisoDeIssues("cola-sacado", "ok", textos.IssuesNAvisoColaSacado)
+	avisoDeIssues("cola-soltado", "ok", textos.IssuesNAvisoColaSoltado)
+	avisoDeIssues("cola-movido", "ok", textos.IssuesNAvisoColaMovido)
+	avisoDeIssues("cola-tope", "ok", textos.IssuesNAvisoColaTope)
+	avisoDeIssues("cola-tope-mal", "aviso", textos.IssuesNAvisoColaTopeMal)
+	avisoDeIssues("cola-pausada", "ok", textos.IssuesNAvisoColaPausada)
+	avisoDeIssues("cola-reanudada", "ok", textos.IssuesNAvisoColaReanudada)
+	avisoDeIssues("cola-devueltos", "ok", textos.IssuesNAvisoColaDevueltos)
+	avisoDeIssues("cola-devueltos-parte", "aviso", textos.IssuesNAvisoColaDevueltosParte)
+	avisoDeIssues("cola-devolver-marca", "aviso", textos.IssuesNAvisoColaDevolverMarca)
+	avisoDeIssues("cola-capacidad", "aviso", textos.IssuesNAvisoColaCapacidad)
+	avisoDeIssues("cola-motivo", "aviso", textos.IssuesNAvisoColaMotivo)
+	avisoDeIssues("cola-no", "aviso", textos.IssuesNAvisoColaNo)
+	avisoDeIssues("cola-llena", "aviso", textos.IssuesNAvisoColaLlena)
+	avisoDeIssues("cola-borrado", "ok", textos.IssuesNAvisoColaBorrado)
+	avisoDeIssues("cola-confirma", "aviso", textos.IssuesNAvisoColaConfirma)
+	avisoDeIssues("cola-sin-intento", "aviso", textos.IssuesNAvisoColaSinIntento)
+	avisoDeIssues("pregunta-respondida", "ok", textos.IssuesNAvisoPreguntaRespondida)
+	avisoDeIssues("pregunta-corregida", "ok", textos.IssuesNAvisoPreguntaCorregida)
+	avisoDeIssues("pregunta-vista", "ok", textos.IssuesNAvisoPreguntaVista)
+	avisoDeIssues("pregunta-vacia", "aviso", textos.IssuesNAvisoPreguntaVacia)
+	avisoDeIssues("pregunta-cerrada", "aviso", textos.IssuesNAvisoPreguntaCerrada)
+	avisoDeIssues("pregunta-borrada", "ok", textos.IssuesNAvisoPreguntaBorrada)
+	avisoDeIssues("pregunta-confirma", "aviso", textos.IssuesNAvisoPreguntaConfirma)
+	avisoDeIssues("hito-ok", "ok", textos.IssuesNAvisoHitoOk)
+	avisoDeIssues("hito-pasadas", "ok", textos.IssuesNAvisoHitoPasadas)
+	avisoDeIssues("hito-destino", "aviso", textos.IssuesNAvisoHitoDestino)
+	avisoDeIssues("hito-pasar-tope", "aviso", textos.IssuesNAvisoHitoPasarTope)
+	avisoDeIssues("hito-borrado", "ok", textos.IssuesNAvisoHitoBorrado)
+	avisoDeIssues("hito-titulo", "aviso", textos.IssuesNAvisoHitoTitulo)
+	avisoDeIssues("hito-fecha", "aviso", textos.IssuesNAvisoHitoFecha)
+	avisoDeIssues("hito-repetido", "aviso", textos.IssuesNAvisoHitoRepetido)
+	avisoDeIssues("hito-orden", "aviso", textos.IssuesNAvisoHitoOrden)
+	avisoDeIssues("hito-orden-tope", "aviso", textos.IssuesNAvisoHitoOrdenTope)
+	avisoDeIssues("lote-ok", "ok", textos.IssuesNAvisoLoteOk)
+	avisoDeIssues("lote-nada", "aviso", textos.IssuesNAvisoLoteNada)
+	avisoDeIssues("lote-parcial", "aviso", textos.IssuesNAvisoLoteParcial)
 }
 
 func issueSubject(ref vbase.ProjectRef, n int) conv.Subject {
@@ -299,6 +334,7 @@ func (s *Server) routesIssues(p *http.ServeMux) {
 // wireIssues crea el servicio y lo conecta al vigilante de jigd (cierra los `fixes` y reabre al revertir).
 func (s *Server) wireIssues() {
 	s.issues = issues.New(s.pool, s.q, s.conv, s.labels)
+	s.issues.Room = s.space
 	s.issues.CanUserRead = func(ctx context.Context, userID, projectID uuid.UUID) bool {
 		u, err := s.q.GetUser(ctx, userID)
 		if err != nil {
@@ -464,59 +500,84 @@ func (s *Server) issueList(w http.ResponseWriter, r *http.Request, ref vbase.Pro
 	}
 	pg.Crumbs = pg.Crumbs[:1]
 	pg.Crumbs = []vbase.Crumb{{Label: ref.Project.Name, Href: ref.Base()}, {Label: "Issues"}}
-	if kind, text := s.takeFlash(w, r); text != "" {
+	if kind, text := s.takeIssueFlash(w, r); text != "" {
 		pg.Flash, pg.FlashKind = text, kind
 	}
 	q, lq := issueListQuery(r, u)
 	p := convProject(ref)
 	if q.TooBig {
-		pg.Flash, pg.FlashKind = issues.ErrFilterTerms.Error(), "error"
+		pg.Flash, pg.FlashKind = idioma.Mensaje(ctx, issues.ErrFilterTerms), "error"
 	}
-	res, err := s.issues.List(ctx, p, lq)
-	if err != nil {
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer los issues", err.Error())
-		return
-	}
-	vm := vbase.IssueListVM{Page: pg, Perms: s.issuePerms(ctx, u, ref), Q: q, QText: q.String(), Res: res, Base: ref.Base() + "/issues"}
-	vm.Prueba = s.pruebasDe(ctx, ref.Project)
-	// Sin la escala la lista sigue sirviendo: solo falta ofrecer ese orden.
-	scale, err := s.issues.EstimateScale(ctx, ref.Project.ID)
-	if err != nil {
-		slog.ErrorContext(ctx, "estimaciones: no se pudo leer la escala", "error", err)
-	}
-	vm.Estimates = scale != ""
-	vm.Member = s.isMember(ctx, ref.Project, u)
-	if vm.Perms.Triage { // solo quien hace triaje ve la barra de lote y su resultado
-		vm.Report, vm.Marked = parseBulkReport(r.URL.Query())
+	perms := s.issuePerms(ctx, u, ref)
+	vm := vbase.IssueListVM{Page: pg, Perms: perms, Q: q, QText: q.String(), Base: ref.Base() + "/issues", FiltersBase: ref.Base() + "/filtros"}
+	if perms.Triage { // solo quien hace triaje ve la barra de lote y su resultado
+		vm.Report, vm.Marked = parseBulkReport(r.Context(), r.URL.Query())
 		vm.BulkDo = r.URL.Query().Get("lote")
-		vm.Targets = s.transferTargets(ctx, ref, u)
 	}
-	if vm.Labels, err = s.labels.Effective(ctx, p); err != nil {
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer las etiquetas", err.Error())
-		return
-	}
-	if vm.Milestones, err = s.issues.Milestones(ctx, p); err != nil {
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer los hitos", err.Error())
-		return
-	}
-	vm.People, _ = s.issues.Candidates(ctx, p)
-	if vm.Perms.Triage {
-		if vm.Types, err = s.issues.Types(ctx, p.OrgID); err != nil {
-			s.fail(w, r, http.StatusInternalServerError, "No pudimos leer los tipos de issue", err.Error())
-			return
-		}
-	}
-	vm.FiltersBase = ref.Base() + "/filtros"
-	who := issues.FilterUser{Triage: vm.Perms.Triage}
+	who := issues.FilterUser{Triage: perms.Triage}
 	if u != nil {
 		who.ID, who.Name = u.ID, u.Handle
 	}
-	if vm.Saved, err = s.issues.Filters(ctx, p, who); err != nil {
-		// Sin ellos la lista sigue sirviendo.
-		slog.ErrorContext(ctx, "filtros: no se pudieron leer", "error", err)
+	// Ninguna de estas lecturas depende de otra: van juntas (db.Juntas).
+	var res issues.Result
+	var rules []md.Autolink
+	var counts []store.CountIssuesRow
+	var errList, errLabels, errMilestones, errTypes error
+	_ = db.Juntas(ctx,
+		func(ctx context.Context) error { res, errList = s.issues.List(ctx, p, lq); return nil },
+		func(ctx context.Context) error { vm.Prueba = s.pruebasDe(ctx, ref.Project); return nil },
+		func(ctx context.Context) error {
+			// Sin la escala la lista sigue sirviendo: solo falta ofrecer ese orden.
+			scale, err := s.issues.EstimateScale(ctx, ref.Project.ID)
+			if err != nil {
+				slog.ErrorContext(ctx, "estimaciones: no se pudo leer la escala", "error", err)
+			}
+			vm.Estimates = scale != ""
+			return nil
+		},
+		func(ctx context.Context) error { vm.Member = s.isMember(ctx, ref.Project, u); return nil },
+		func(ctx context.Context) error {
+			if perms.Triage {
+				vm.Targets = s.transferTargets(ctx, ref, u)
+			}
+			return nil
+		},
+		func(ctx context.Context) error { vm.Labels, errLabels = s.labels.Effective(ctx, p); return nil },
+		func(ctx context.Context) error {
+			vm.Milestones, errMilestones = s.issues.MilestoneNames(ctx, p)
+			return nil
+		},
+		func(ctx context.Context) error { vm.People, _ = s.issues.Candidates(ctx, p); return nil },
+		func(ctx context.Context) error {
+			if perms.Triage {
+				vm.Types, errTypes = s.issues.Types(ctx, p.OrgID)
+			}
+			return nil
+		},
+		func(ctx context.Context) error {
+			var err error
+			if vm.Saved, err = s.issues.Filters(ctx, p, who); err != nil {
+				// Sin ellos la lista sigue sirviendo.
+				slog.ErrorContext(ctx, "filtros: no se pudieron leer", "error", err)
+			}
+			return nil
+		},
+		func(ctx context.Context) error { counts, _ = s.q.CountIssues(ctx, ref.Project.ID); return nil },
+		func(ctx context.Context) error { vm.Unseen = s.unseenIn(ctx, ref, u, "issue"); return nil },
+		func(ctx context.Context) error { rules = s.conv.Autolinks(ctx, ref.Project.ID); return nil },
+	)
+	for _, step := range []struct {
+		err error
+		say idioma.Texto
+	}{{errList, textos.IssuesNNoLeerIssues}, {errLabels, textos.IssuesNNoLeerEtiquetas},
+		{errMilestones, textos.IssuesNNoLeerHitos}, {errTypes, textos.IssuesNNoLeerTipos}} {
+		if step.err != nil {
+			s.fail(w, r, http.StatusInternalServerError, step.say.T(ctx), step.err.Error())
+			return
+		}
 	}
+	vm.Res = res
 	vm.Unknown = res.Total == 0 && labelOrMilestoneUnknown(q, vm.Labels, vm.Milestones)
-	counts, _ := s.q.CountIssues(ctx, ref.Project.ID)
 	for _, c := range counts {
 		if c.State == "open" {
 			vm.OpenTotal = int(c.N)
@@ -525,12 +586,11 @@ func (s *Server) issueList(w http.ResponseWriter, r *http.Request, ref vbase.Pro
 		}
 	}
 	vm.AnyIssue = vm.OpenTotal+vm.ClosedTot > 0
-	if pg.Status != nil && s.isMember(ctx, ref.Project, u) {
+	if pg.Status != nil && vm.Member {
 		fs := jigd.Folders{Folders: pg.Status.Folders}
 		vm.Working = issues.WorkingSet(func(uuid.UUID) (jigd.Folders, string, bool) { return fs, ref.Project.Slug, true }, res.Items)
 	}
-	vm.Unseen = s.unseenIn(ctx, ref, u, "issue")
-	if rules := s.conv.Autolinks(ctx, ref.Project.ID); len(rules) > 0 {
+	if len(rules) > 0 {
 		vm.Refs = map[uuid.UUID]templ.Component{}
 		for _, i := range res.Items {
 			vm.Refs[i.ID] = refsBeside(i.Title, rules)
@@ -602,7 +662,7 @@ type newDraft struct {
 }
 
 func (s *Server) newIssueVM(ctx context.Context, ref vbase.ProjectRef, u *store.User, perms vbase.IssuePerms, d newDraft) (vtrabajo.IssueNewVM, error) {
-	pg, err := s.issuePage0(ctx, ref, u, "Nuevo issue", vbase.Crumb{Label: "Nuevo"})
+	pg, err := s.issuePage0(ctx, ref, u, textos.IssuesNNuevoIssue.T(ctx), vbase.Crumb{Label: textos.IssuesNMigaNuevo.T(ctx)})
 	if err != nil {
 		return vtrabajo.IssueNewVM{}, err
 	}
@@ -623,7 +683,7 @@ func (s *Server) newIssueVM(ctx context.Context, ref vbase.ProjectRef, u *store.
 	case "":
 	case "-":
 		if cat.BlankEnabled {
-			b := issues.Blank()
+			b := issues.BlankIn(ctx)
 			vm.Chosen = &b
 		}
 	default:
@@ -672,7 +732,7 @@ func (s *Server) newIssueVM(ctx context.Context, ref vbase.ProjectRef, u *store.
 	for _, id := range vm.Chosen.LabelIDs(vm.Labels) {
 		vm.Picked[id] = true
 	}
-	vm.Milestones, _ = s.issues.Milestones(ctx, p)
+	vm.Milestones, _ = s.issues.MilestoneNames(ctx, p)
 	if perms.Triage {
 		vm.Types, _ = s.issues.Types(ctx, p.OrgID)
 		if !d.Redo {
@@ -729,7 +789,7 @@ func (s *Server) issueNew(w http.ResponseWriter, r *http.Request, ref vbase.Proj
 			s.notFound(w, r)
 			return
 		} else if err != nil {
-			s.fail(w, r, http.StatusInternalServerError, "No pudimos leer el issue", "Es un fallo nuestro; inténtalo de nuevo.")
+			s.fail(w, r, http.StatusInternalServerError, textos.IssuesNNoLeerIssue.T(ctx), textos.IssuesNFalloReintenta.T(ctx))
 			return
 		}
 		d.Title, d.Body, d.Copy, d.CopyOf = vbase.FirstNonEmpty(d.Title, src.Title), src.Body, &src, n
@@ -739,7 +799,7 @@ func (s *Server) issueNew(w http.ResponseWriter, r *http.Request, ref vbase.Proj
 		s.jigdFail(w, r, err)
 		return
 	}
-	if kind, text := s.takeFlash(w, r); text != "" {
+	if kind, text := s.takeIssueFlash(w, r); text != "" {
 		vm.Flash, vm.FlashKind = text, kind
 	}
 	s.render(w, r, http.StatusOK, vtrabajo.IssueNewView(vm))
@@ -753,8 +813,8 @@ func (s *Server) issueNewAgain(w http.ResponseWriter, r *http.Request, ref vbase
 		s.jigdFail(w, r, err)
 		return
 	}
-	if f, ok := flashTexts[flash]; ok {
-		vm.FlashKind, vm.Flash = f[0], f[1]
+	if _, ok := flashTexts[flash]; ok {
+		vm.FlashKind, vm.Flash = textoAviso(r.Context(), flash)
 	}
 	s.render(w, r, http.StatusUnprocessableEntity, vtrabajo.IssueNewView(vm))
 }
@@ -780,7 +840,7 @@ func (s *Server) issueCreate(w http.ResponseWriter, r *http.Request, ref vbase.P
 	if tpl == nil {
 		for k := range r.PostForm {
 			if strings.HasPrefix(k, "campo_") {
-				s.fail(w, r, http.StatusServiceUnavailable, "No pudimos leer la plantilla", "No se abrió el issue. Vuelve atrás: lo que escribiste sigue en el formulario.")
+				s.fail(w, r, http.StatusServiceUnavailable, textos.IssuesNNoLeerPlantilla.T(ctx), textos.IssuesNNoSeAbrioPlantilla.T(ctx))
 				return
 			}
 		}
@@ -792,9 +852,9 @@ func (s *Server) issueCreate(w http.ResponseWriter, r *http.Request, ref vbase.P
 	// Con formulario, la descripción se compone de las respuestas; si algo no vale, vuelve la misma página con lo escrito.
 	if tpl != nil && tpl.Form {
 		draft.Answers = postedAnswers(*tpl, r.Form)
-		body, errs := tpl.Compose(draft.Answers)
+		body, errs := tpl.ComposeIn(ctx, draft.Answers)
 		if strings.TrimSpace(in.Title) == "" {
-			draft.TitleError = "Escribe un título."
+			draft.TitleError = textos.IssuesNEscribeTitulo.T(ctx)
 		}
 		if len(errs) > 0 || draft.TitleError != "" {
 			draft.Errors = errs
@@ -825,7 +885,7 @@ func (s *Server) issueCreate(w http.ResponseWriter, r *http.Request, ref vbase.P
 		in.LabelIDs, in.Assignees = in.LabelIDs[:0], nil
 		all, err := s.labels.Effective(ctx, p)
 		if err != nil {
-			s.fail(w, r, http.StatusInternalServerError, "No pudimos leer las etiquetas", err.Error())
+			s.fail(w, r, http.StatusInternalServerError, textos.IssuesNNoLeerEtiquetas.T(ctx), err.Error())
 			return
 		}
 		// Una etiqueta borrada mientras se escribía se deja fuera: Create las pone después de abrir el issue y fallaría a medias.
@@ -874,7 +934,7 @@ func (s *Server) issueCreate(w http.ResponseWriter, r *http.Request, ref vbase.P
 		}
 		switch {
 		case errors.Is(err, issues.ErrTitle):
-			draft.TitleError = "El título debe tener entre 1 y 200 caracteres."
+			draft.TitleError = textos.IssuesNTituloLargo.T(ctx)
 			s.issueNewAgain(w, r, ref, u, perms, draft, "")
 		case errors.Is(err, issues.ErrAssignee), errors.Is(err, issues.ErrMilestone), errors.Is(err, conv.ErrTooLong):
 			s.issueNewAgain(w, r, ref, u, perms, draft, issueFlash(err))
@@ -894,95 +954,393 @@ func (s *Server) issueCreate(w http.ResponseWriter, r *http.Request, ref vbase.P
 
 // ---------- detalle ----------
 
+// atiendeCola dice si la ficha enseña algo de la cola a quien mira: para él se devuelve antes lo caducado.
+func (s *Server) atiendeCola(ctx context.Context, ref vbase.ProjectRef, u *store.User) bool {
+	return s.isMember(ctx, ref.Project, u) || s.issuePerms(ctx, u, ref).Triage
+}
+
 func (s *Server) loadIssue(ctx context.Context, ref vbase.ProjectRef, u *store.User, n int, req conv.PageRequest) (vbase.IssueVM, error) {
-	var vm vbase.IssueVM
 	p := convProject(ref)
-	i, err := s.issues.Load(ctx, p, n)
+	i, err := s.issues.Get(ctx, p, n)
 	if err != nil {
-		return vm, err
+		return vbase.IssueVM{}, err
 	}
-	vm.Issue = i
-	if vm.EstimateScale, err = s.issues.EstimateScale(ctx, p.ID); err != nil {
-		return vm, err
+	if s.atiendeCola(ctx, ref, u) {
+		due, expire := s.issues.ExpireIfDue(p)
+		if err := cmp.Or(due(ctx), expire(ctx)); err != nil {
+			return vbase.IssueVM{}, err
+		}
 	}
-	if !i.Open() && i.ClosedByTx > 0 && i.ClosedByProjectID == uuid.Nil {
-		vm.Salida = s.salidaDe(ctx, ref, u, i.ClosedByTx)
-	}
-	vm.Autolinks = s.conv.Autolinks(ctx, ref.Project.ID)
+	return s.loadIssueOf(ctx, ref, u, i, req, false)
+}
+
+// loadIssueOf arma la ficha de un issue ya leído, con lo caducado de la cola ya devuelto. Las lecturas van juntas (db.Juntas):
+// cada cadena de abajo es lo que depende de algo anterior, y los viajes a la base son los de la más larga, haya los comentarios
+// y las filas que haya. stayed: ya se sabe que el issue no se ha transferido a otro sitio.
+func (s *Server) loadIssueOf(ctx context.Context, ref vbase.ProjectRef, u *store.User, i issues.Issue, req conv.PageRequest, stayed bool) (vbase.IssueVM, error) {
+	p, n := convProject(ref), i.Number
+	vm := vbase.IssueVM{Issue: i}
+	vm.Base = vbase.IssueBase(ref, n)
+	vm.Tab = "issue"
 	vm.Perms = s.issuePerms(ctx, u, ref)
-	var rights issues.Rights
-	if u != nil {
-		if rights, err = s.issues.RightsOf(ctx, p, i, convActor(*u), vm.Perms.Triage); err != nil {
-			return vm, err
-		}
-	}
-	own := isAuthor(i, u) && vm.Perms.Comment
-	vm.CanEdit = vm.Perms.Triage || (own && rights.Rewrite == nil)
-	vm.CanSplit = u != nil && vm.Perms.Comment && vm.Perms.Triage && i.Open() && s.catalogFor(ctx, ref, u).BlankEnabled
-	vm.CanClose = vm.Perms.Triage || (own && (i.Open() || rights.Reopen == nil))
-	if errors.Is(rights.Reopen, issues.ErrConverted) { // convertido en discusión: tampoco con triaje
-		vm.CanClose = false
-	}
-	if own && !vm.Perms.Triage {
-		vm.NoReturn = i.Open() && errors.Is(rights.Rewrite, issues.ErrAuthorLocked)
-		vm.NeedsReason = !i.Open() && rights.Reopen == nil && rights.NeedsReason
-		why := rights.Rewrite
-		if !i.Open() && rights.Reopen != nil {
-			why = rights.Reopen
-		}
-		if why != nil {
-			vm.AuthorNote = flashTexts[issueFlash(why)][1]
-		}
-	}
-	vm.CanComment = vm.Perms.Comment && (!i.Locked || vm.Perms.Triage)
-	vm.Claim = s.claimBox(ctx, ref, u, i)
+	triage := vm.Perms.Triage
+	member := s.isMember(ctx, ref.Project, u)
 	sub := issues.Subject(p, n)
 	archived := ref.Project.ArchivedAt.Valid
 	admin := vm.Perms.Admin && !archived // moderar también escribe
-	x := vbase.ChangeConv{CanComment: vm.CanComment, CanWrite: vm.Perms.Triage, CanSettings: admin, Emojis: conv.Emojis}
-	viewer := s.viewerOf(ctx, ref, u, admin)
-	viewer.Frozen = viewer.Frozen || archived       // como a quien está bloqueado: lee lo suyo, pero ni lo edita ni lo borra
-	viewer.FixedDescription = rights.Rewrite != nil // sin casillas que marcar en una descripción que no puede reescribir
-	viewer.FixedComments = rights.EditComments != nil
-	// Las casillas enlazadas a un sub-issue se pintan según su estado, y se ofrece convertir las demás a quien puede abrir issues
-	// y reescribir la descripción (issues_casilla.go).
-	if vm.Rel, err = s.issues.Relations(ctx, p, n); err != nil {
-		return vm, err
-	}
-	if vm.Cross, err = s.issues.Cross(ctx, p, n); err != nil {
-		return vm, err
-	}
-	if vm.Perms.Triage {
-		vm.CrossManage = s.crossManage(ctx, ref, u, vm.Cross)
-	}
-	if vm.Issue.SubTotal > 0 {
-		if vm.Tree, err = s.issues.Tree(ctx, p, n); err != nil {
-			return vm, err
+	full := i                            // lo completa LoadRest; las demás lecturas solo necesitan lo que ya trae i
+	var x vbase.ChangeConv
+	var all []labels.Label
+	var rights issues.Rights
+	// Un error por paso: gana el primero en el orden en que se leía la ficha.
+	var errRest, errRights, errRel, errCross, errTree, errPlan, errConv, errLabels, errLinks, errDropped, errPurge error
+	var errLands, errCost, errTransfer, errDisc, errSub, errTypes, errAttempts, errReverted, errQueued, errCap error
+	var seen visitas.Unseen
+
+	// El issue completo y lo que sale de él.
+	delIssue := func(ctx context.Context) error {
+		_ = db.Juntas(ctx,
+			func(ctx context.Context) error {
+				vm.EstimateScale, errRest = s.issues.LoadRest(ctx, p, &full)
+				return nil
+			},
+			func(ctx context.Context) error {
+				if triage {
+					vm.People, _ = s.issues.Candidates(ctx, p)
+				}
+				return nil
+			},
+		)
+		if errRest != nil {
+			return nil
 		}
-		if vm.Plan, err = s.issues.Progress(ctx, p, n, s.isMember(ctx, ref.Project, u)); err != nil {
-			return vm, err
+		return db.Juntas(ctx,
+			func(ctx context.Context) error {
+				vm.Claim = s.claimBox(ctx, ref, u, full)
+				return nil
+			},
+			func(ctx context.Context) error {
+				if full.SubTotal > 0 {
+					if vm.Tree, errTree = s.issues.TreeOf(ctx, p, full); errTree != nil {
+						return nil
+					}
+				}
+				if member {
+					var cost issues.Cost
+					if cost, errCost = s.issues.CostOf(ctx, p, n, vm.Tree); errCost == nil {
+						vm.Cost = &cost
+					}
+				}
+				return nil
+			},
+			func(ctx context.Context) error {
+				if full.SubTotal > 0 {
+					vm.Plan, errPlan = s.issues.ProgressOf(ctx, p, full, member)
+				}
+				return nil
+			},
+			func(ctx context.Context) error {
+				names := make([]string, 0, len(full.Assignees)+len(vm.People))
+				for _, a := range full.Assignees {
+					if a.UserID != nil { // un agente sin cuenta no lleva el estado de quien se llame igual
+						names = append(names, a.Name)
+					}
+				}
+				for _, c := range vm.People {
+					if c.Account {
+						names = append(names, c.Name)
+					}
+				}
+				vm.Estados = s.conEstados(ctx, u, vm.Estados, names)
+				return nil
+			},
+		)
+	}
+
+	// La conversación, sus lands y lo que puede hacer en ellos quien mira.
+	deLaConversacion := func(ctx context.Context) error {
+		var viewer conv.Viewer
+		var cat issues.Catalog
+		var before []issues.DroppedRelation
+		_ = db.Juntas(ctx,
+			func(ctx context.Context) error {
+				vm.Lands, errLands = s.issues.Lands(ctx, p, n)
+				return nil
+			},
+			func(ctx context.Context) error {
+				if u != nil {
+					rights, errRights = s.issues.RightsOf(ctx, p, i, convActor(*u), triage)
+				}
+				return nil
+			},
+			// Las casillas enlazadas a un sub-issue se pintan según su estado, y se ofrece convertir las demás a quien puede abrir
+			// issues y reescribir la descripción (issues_casilla.go).
+			func(ctx context.Context) error {
+				vm.Rel, errRel = s.issues.RelationsOf(ctx, p, i)
+				return nil
+			},
+			func(ctx context.Context) error {
+				if vm.Cross, errCross = s.issues.CrossOf(ctx, p, i); errCross == nil && triage {
+					vm.CrossManage = s.crossManage(ctx, ref, u, vm.Cross)
+				}
+				return nil
+			},
+			func(ctx context.Context) error {
+				vm.Autolinks = s.conv.Autolinks(ctx, ref.Project.ID)
+				return nil
+			},
+			func(ctx context.Context) error {
+				viewer = s.viewerOf(ctx, ref, u, admin)
+				return nil
+			},
+			func(ctx context.Context) error {
+				if u != nil && vm.Perms.Comment && (triage && i.Open() || !triage && isAuthor(i, u)) {
+					cat = s.catalogFor(ctx, ref, u)
+				}
+				return nil
+			},
+			func(ctx context.Context) error {
+				before, errDropped = s.issues.DroppedRelationsOf(ctx, p, i)
+				return nil
+			},
+		)
+		if errRights != nil || errRel != nil || errCross != nil {
+			return nil
 		}
+		own := isAuthor(i, u) && vm.Perms.Comment
+		vm.CanEdit = triage || (own && rights.Rewrite == nil)
+		vm.CanSplit = u != nil && vm.Perms.Comment && triage && i.Open() && cat.BlankEnabled
+		vm.CanClose = triage || (own && (i.Open() || rights.Reopen == nil))
+		if errors.Is(rights.Reopen, issues.ErrConverted) { // convertido en discusión: tampoco con triaje
+			vm.CanClose = false
+		}
+		if own && !triage {
+			vm.NoReturn = i.Open() && errors.Is(rights.Rewrite, issues.ErrAuthorLocked)
+			vm.NeedsReason = !i.Open() && rights.Reopen == nil && rights.NeedsReason
+			why := rights.Rewrite
+			if !i.Open() && rights.Reopen != nil {
+				why = rights.Reopen
+			}
+			if why != nil {
+				vm.AuthorNote = avisoEn(ctx, issueFlash(why))
+			}
+		}
+		vm.CanComment = vm.Perms.Comment && (!i.Locked || triage)
+		x = vbase.ChangeConv{CanComment: vm.CanComment, CanWrite: triage, CanSettings: admin, Emojis: conv.Emojis}
+		viewer.Frozen = viewer.Frozen || archived       // como a quien está bloqueado: lee lo suyo, pero ni lo edita ni lo borra
+		viewer.FixedDescription = rights.Rewrite != nil // sin casillas que marcar en una descripción que no puede reescribir
+		viewer.FixedComments = rights.EditComments != nil
+		viewer.Autolinks = &vm.Autolinks
+		for _, c := range vm.Rel.Children {
+			viewer.SubTasks = append(viewer.SubTasks, md.SubTask{N: uint64(c.Number), Closed: !c.Open()})
+		}
+		if vm.CanEdit && vm.Perms.Comment && (triage || cat.BlankEnabled) {
+			viewer.ConvertTask = vm.Base + "/casilla"
+		}
+
+		reads := []func(context.Context) error{
+			func(ctx context.Context) error {
+				if x.Conv, errConv = s.conv.LoadPage(ctx, sub, viewer, req); errConv != nil {
+					return nil
+				}
+				return db.Juntas(ctx,
+					func(ctx context.Context) error {
+						x.Relaciones = s.relaciones(ctx, ref, u, sub, x.Conv, i.AuthorID)
+						return nil
+					},
+					func(ctx context.Context) error {
+						vm.AgentSummary = s.summaryVM(ctx, ref, u, sub, vm.Base, x.Conv)
+						return nil
+					},
+					func(ctx context.Context) error {
+						s.issues.Redact(ctx, p, x.Conv.Entries) // lo de otros proyectos que quien mira no puede leer
+						if errDropped != nil {
+							return nil
+						}
+						x.Conv.Entries = withRelationHistory(x.Conv.Entries, before)
+						// Solo se pregunta si hay un título anterior a la vista: la mayoría de los issues no cambió nunca de título.
+						_, token := ctxActor(ctx)
+						if !archived && !token && u != nil && u.Kind != "agent" && slices.ContainsFunc(x.Conv.Entries, func(e conv.Entry) bool {
+							return e.Event != nil && e.Event.Kind == "renamed" && vbase.Str(e.Event.Data["from"]) != ""
+						}) {
+							who := conv.Purger{UserID: u.ID, Name: u.Handle, Moderator: s.canModerate(ctx, u, ref)}
+							vm.CanPurgeTitles, errPurge = s.issues.CanPurgeTitles(ctx, p, n, who)
+						}
+						return nil
+					},
+				)
+			},
+			func(ctx context.Context) error {
+				motives := make([]motiveIn, len(vm.Lands))
+				for k := range vm.Lands {
+					motives[k] = motiveIn{vm.Lands[k].ProjectID, &vm.Lands[k].Motive}
+				}
+				s.titleMotivesIn(ctx, motives)
+				return nil
+			},
+		}
+		waiting := map[string]bool{}
+		for k, l := range vm.Lands {
+			if l.NotClosed == issues.SinCuenta && i.Open() && !l.Hidden {
+				reads = append(reads, func(ctx context.Context) error {
+					if c, err := autoria.DeCambio(ctx, s.q, l.ProjectID, l.Tx); err == nil && (c.Autor != nil || c.Unio != nil) {
+						vm.Lands[k].NotClosed = vtrabajo.CuentaVinculadaDespues
+					} else if u != nil && u.Kind != "agent" {
+						role, err := s.authz.OrgRole(ctx, actorOf(u), ref.Project.OrgID)
+						vm.CanLinkName = err == nil && role == authz.RoleOwner
+					}
+					return nil
+				})
+			}
+			if l.Rel != "fixes" || l.State != "pending" || !i.Open() || l.Hidden || !issues.EsperaVerde(l.CloseWhen) || waiting[l.Project] {
+				continue
+			}
+			waiting[l.Project] = true
+			reads = append(reads, func(ctx context.Context) error {
+				var e vbase.EsperaPruebas
+				var sees bool
+				_ = db.Juntas(ctx,
+					func(ctx context.Context) error { e = s.esperaDeLand(ctx, ref, l.Project); return nil },
+					func(ctx context.Context) error { sees = s.veMaquina(ctx, ref, u, l, triage || vm.CanClose); return nil },
+					func(ctx context.Context) error {
+						if l.Project == "" {
+							if v, verr := s.verifyFor(ctx, ref.Project); verr == nil {
+								vm.VerifyMode = v.Mode
+							}
+						}
+						return nil
+					},
+				)
+				if !sees {
+					e.Vista = time.Time{}
+				}
+				if vm.Espera == nil {
+					vm.Espera = map[string]vbase.EsperaPruebas{}
+				}
+				vm.Espera[l.Project] = e
+				return nil
+			})
+		}
+		return db.Juntas(ctx, reads...)
 	}
-	for _, c := range vm.Rel.Children {
-		viewer.SubTasks = append(viewer.SubTasks, md.SubTask{N: uint64(c.Number), Closed: !c.Open()})
-	}
-	if vm.CanEdit && vm.Perms.Comment && (vm.Perms.Triage || s.catalogFor(ctx, ref, u).BlankEnabled) {
-		viewer.ConvertTask = vbase.IssueBase(ref, n) + "/casilla"
-	}
-	if x.Conv, err = s.conv.LoadPage(ctx, sub, viewer, req); err != nil {
+
+	_ = db.Juntas(ctx,
+		delIssue,
+		deLaConversacion,
+		func(ctx context.Context) error {
+			if x.Links, errLinks = s.conv.Links(ctx, sub); errLinks == nil {
+				s.titleLinks(ctx, p.ID, x.Links)
+			}
+			return nil
+		},
+		// A dónde fue o de dónde vino, la discusión y a qué proyectos se puede llevar.
+		func(ctx context.Context) error {
+			var became, born *store.Discussion
+			_ = db.Juntas(ctx,
+				func(ctx context.Context) error {
+					vm.Transfer, errTransfer = s.issues.TransferInfoFrom(ctx, p, n, stayed)
+					return nil
+				},
+				func(ctx context.Context) error {
+					became, born, errDisc = conv.IssueDiscussions(ctx, s.q, ref.Project.ID, int32(n))
+					return nil
+				},
+			)
+			if errTransfer != nil || errDisc != nil {
+				return nil
+			}
+			return db.Juntas(ctx,
+				func(ctx context.Context) error {
+					vm.ToDisc, errDisc = s.issueToDiscVM(ctx, ref, u, became, born, vm.Transfer.To != nil)
+					return nil
+				},
+				func(ctx context.Context) error {
+					if triage && vm.Transfer.To == nil {
+						vm.Targets = s.transferTargets(ctx, ref, u)
+					}
+					return nil
+				},
+			)
+		},
+		func(ctx context.Context) error {
+			if u != nil {
+				vm.Sub, errSub = s.issues.SubscriptionOf(ctx, p, n, u.ID)
+			}
+			return nil
+		},
+		func(ctx context.Context) error {
+			s.pinned(ctx, ref, u, sub, &vm.ChangeVM, vm.Base)
+			return nil
+		},
+		func(ctx context.Context) error {
+			vm.Participants = s.participants(ctx, sub)
+			return nil
+		},
+		func(ctx context.Context) error {
+			vm.Reminder = s.reminderVM(ctx, ref, u, sub, vm.Base)
+			return nil
+		},
+		func(ctx context.Context) error {
+			if triage {
+				vm.Queue.History, errAttempts = s.issues.AttemptsOf(ctx, p, i.ID)
+			}
+			return nil
+		},
+		func(ctx context.Context) error {
+			if triage {
+				vm.Queue.Reverted, vm.Queue.RevertedTotal, errReverted = s.issues.Reverted(ctx, p, n)
+			}
+			return nil
+		},
+		func(ctx context.Context) error {
+			if !triage {
+				return nil
+			}
+			if vm.Queue.QueueState, errQueued = s.issues.Queued(ctx, i.ID); errQueued != nil {
+				return nil
+			}
+			// Sin los motivos la ficha sigue sirviendo.
+			if vm.Queue.In && vm.Queue.Holder == "" && i.Open() && member {
+				if err := s.issueQueueWhy(ctx, ref, u, n, &vm.Queue); err != nil {
+					slog.WarnContext(ctx, "issue: no se pudo explicar por qué nadie lo toma", "issue", n, "error", err)
+				}
+			}
+			return nil
+		},
+		func(ctx context.Context) error {
+			if triage {
+				vm.Queue.Cap, errCap = s.issues.QueueCapOf(ctx, i.ID)
+			}
+			return nil
+		},
+		func(ctx context.Context) error {
+			if triage {
+				vm.Milestones, _ = s.issues.MilestoneNames(ctx, p)
+			}
+			return nil
+		},
+		// Las que escriben (etiquetas y tipos de fábrica, la visita), las últimas: escribir olvida los permisos leídos en la
+		// petición, y así las de arriba ya los preguntaron.
+		func(ctx context.Context) error {
+			all, errLabels = s.labels.Effective(ctx, p)
+			return nil
+		},
+		func(ctx context.Context) error {
+			if triage {
+				vm.Types, errTypes = s.issues.Types(ctx, p.OrgID)
+			}
+			return nil
+		},
+		func(ctx context.Context) error { seen = s.visitNow(ctx, u, sub); return nil },
+	)
+	if err := cmp.Or(errRest, errRights, errRel, errCross, errTree, errPlan, errConv, errLabels, errLinks, errDropped, errPurge,
+		errLands, errCost, errTransfer, errDisc, errSub, errTypes, errAttempts, errReverted, errQueued, errCap); err != nil {
 		return vm, err
 	}
-	x.Relaciones = s.relaciones(ctx, ref, u, sub, x.Conv, i.AuthorID)
-	if u != nil && i.AuthorID != nil && *i.AuthorID == u.ID {
-		vm.Welcome = s.welcomeFor(ctx, ref, u, sub.Kind, sub.Key, true)
-	}
-	x.Labels = i.Labels
-	all, err := s.labels.Effective(ctx, p)
-	if err != nil {
-		return vm, err
-	}
+	vm.Issue = full
+	x.Labels = full.Labels
 	have := map[uuid.UUID]bool{}
-	for _, l := range i.Labels {
+	for _, l := range full.Labels {
 		have[l.ID] = true
 	}
 	for _, l := range all {
@@ -990,134 +1348,16 @@ func (s *Server) loadIssue(ctx context.Context, ref vbase.ProjectRef, u *store.U
 			x.Available = append(x.Available, l)
 		}
 	}
-	if x.Links, err = s.conv.Links(ctx, sub); err != nil {
-		return vm, err
-	}
-	s.titleLinks(ctx, p.ID, x.Links)
-	s.issues.Redact(ctx, p, x.Conv.Entries) // lo de otros proyectos que quien mira no puede leer
-	before, err := s.issues.DroppedRelations(ctx, p, n)
-	if err != nil {
-		return vm, err
-	}
-	x.Conv.Entries = withRelationHistory(x.Conv.Entries, before)
-	// Solo se pregunta si hay un título anterior a la vista: la mayoría de los issues no cambió nunca de título.
-	_, token := ctxActor(ctx)
-	if !archived && !token && u != nil && u.Kind != "agent" && slices.ContainsFunc(x.Conv.Entries, func(e conv.Entry) bool {
-		return e.Event != nil && e.Event.Kind == "renamed" && vbase.Str(e.Event.Data["from"]) != ""
-	}) {
-		who := conv.Purger{UserID: u.ID, Name: u.Handle, Moderator: s.canModerate(ctx, u, ref)}
-		if vm.CanPurgeTitles, err = s.issues.CanPurgeTitles(ctx, p, n, who); err != nil {
-			return vm, err
-		}
-	}
 	vm.X = x
-	vm.Base = vbase.IssueBase(ref, n)
-	vm.Tab = "issue"
-	vm.AgentSummary = s.summaryVM(ctx, ref, u, sub, vm.Base, x.Conv)
-	vm.Unseen = s.visit(ctx, u, sub, &vm.X.Conv)
-	s.pinned(ctx, ref, u, sub, &vm.ChangeVM, vm.Base)
-	vm.Participants = s.participants(ctx, sub)
-	vm.Reminder = s.reminderVM(ctx, ref, u, sub, vm.Base)
-	if vm.Lands, err = s.issues.Lands(ctx, p, n); err != nil {
-		return vm, err
+	// Lo que sigue calcula en la memoria compartida (memo): va fuera de Juntas, donde esperar a otra carga no puede detener el lote.
+	if !full.Open() && full.ClosedByTx > 0 && full.ClosedByProjectID == uuid.Nil {
+		vm.Salida = s.salidaDe(ctx, ref, u, full.ClosedByTx)
 	}
-	if s.isMember(ctx, ref.Project, u) {
-		cost, err := s.issues.Cost(ctx, p, n)
-		if err != nil {
-			return vm, err
-		}
-		vm.Cost = &cost
+	if u != nil && full.AuthorID != nil && *full.AuthorID == u.ID {
+		vm.Welcome = s.welcomeFor(ctx, ref, u, sub.Kind, sub.Key, true)
 	}
-	motives := make([]motiveIn, len(vm.Lands))
-	for k := range vm.Lands {
-		motives[k] = motiveIn{vm.Lands[k].ProjectID, &vm.Lands[k].Motive}
-	}
-	s.titleMotivesIn(ctx, motives)
-	if vm.Transfer, err = s.issues.TransferInfoOf(ctx, p, n); err != nil {
-		return vm, err
-	}
-	if vm.ToDisc, err = s.issueToDiscVM(ctx, ref, u, i, vm.Transfer.To != nil); err != nil {
-		return vm, err
-	}
-	vm.Live = s.liveOfIssue(ctx, ref, u, i, vm.Lands)
-	for k, l := range vm.Lands {
-		if l.NotClosed != issues.SinCuenta || !i.Open() || l.Hidden {
-			continue
-		}
-		if c, err := autoria.DeCambio(ctx, s.q, l.ProjectID, l.Tx); err == nil && (c.Autor != nil || c.Unio != nil) {
-			vm.Lands[k].NotClosed = vtrabajo.CuentaVinculadaDespues
-		} else if u != nil && u.Kind != "agent" {
-			role, err := s.authz.OrgRole(ctx, actorOf(u), ref.Project.OrgID)
-			vm.CanLinkName = err == nil && role == authz.RoleOwner
-		}
-	}
-	for _, l := range vm.Lands {
-		if l.Rel != "fixes" || l.State != "pending" || !i.Open() || l.Hidden || !issues.EsperaVerde(l.CloseWhen) {
-			continue
-		}
-		if _, ok := vm.Espera[l.Project]; ok {
-			continue
-		}
-		if vm.Espera == nil {
-			vm.Espera = map[string]vbase.EsperaPruebas{}
-		}
-		e := s.esperaDeLand(ctx, ref, l.Project)
-		if !s.veMaquina(ctx, ref, u, l, vm.Perms.Triage || vm.CanClose) {
-			e.Vista = time.Time{}
-		}
-		vm.Espera[l.Project] = e
-		if l.Project == "" {
-			if v, verr := s.verifyFor(ctx, ref.Project); verr == nil {
-				vm.VerifyMode = v.Mode
-			}
-		}
-	}
-	if u != nil {
-		if vm.Sub, err = s.issues.SubscriptionOf(ctx, p, n, u.ID); err != nil {
-			return vm, err
-		}
-	}
-	if vm.Perms.Triage {
-		if vm.Types, err = s.issues.Types(ctx, p.OrgID); err != nil {
-			return vm, err
-		}
-		// Los intentos primero: leerlos devuelve a la cola lo caducado, y el estado sale ya al día.
-		if vm.Queue.History, err = s.issues.Attempts(ctx, p, n); err != nil {
-			return vm, err
-		}
-		if vm.Queue.Reverted, vm.Queue.RevertedTotal, err = s.issues.Reverted(ctx, p, n); err != nil {
-			return vm, err
-		}
-		if vm.Queue.QueueState, err = s.issues.Queued(ctx, i.ID); err != nil {
-			return vm, err
-		}
-		// Sin los motivos la ficha sigue sirviendo.
-		if vm.Queue.In && vm.Queue.Holder == "" && i.Open() && s.isMember(ctx, ref.Project, u) {
-			if err := s.issueQueueWhy(ctx, ref, u, n, &vm.Queue); err != nil {
-				slog.WarnContext(ctx, "issue: no se pudo explicar por qué nadie lo toma", "issue", n, "error", err)
-			}
-		}
-		if vm.Queue.Cap, err = s.issues.QueueCapOf(ctx, i.ID); err != nil {
-			return vm, err
-		}
-		vm.People, _ = s.issues.Candidates(ctx, p)
-		vm.Milestones, _ = s.issues.Milestones(ctx, p)
-		if vm.Transfer.To == nil {
-			vm.Targets = s.transferTargets(ctx, ref, u)
-		}
-	}
-	names := make([]string, 0, len(vm.Issue.Assignees)+len(vm.People))
-	for _, a := range vm.Issue.Assignees {
-		if a.UserID != nil { // un agente sin cuenta no lleva el estado de quien se llame igual
-			names = append(names, a.Name)
-		}
-	}
-	for _, c := range vm.People {
-		if c.Account {
-			names = append(names, c.Name)
-		}
-	}
-	vm.Estados = s.conEstados(ctx, u, vm.Estados, names)
+	vm.Live = s.liveOfIssue(ctx, ref, u, full, vm.Lands)
+	vm.Unseen = markUnseen(seen, &vm.X.Conv)
 	if archived {
 		soloLectura(&vm)
 	}
@@ -1151,18 +1391,51 @@ func (s *Server) issuePage(w http.ResponseWriter, r *http.Request, ref vbase.Pro
 	// Un issue transferido tiene redirección permanente a donde está hoy, salvo que se pida el original (`?original`) o quien mira
 	// no pueda leer el destino.
 	_, original := r.URL.Query()["original"]
-	if !original {
-		if mv, moved, err := s.issues.MovedTo(ctx, ref.Project.ID, n); err == nil && moved && conv.CanRead(ctx, ref.Project.ID, mv.ToProjectID) {
-			http.Redirect(w, r, "/"+ref.Org.Slug+"/"+mv.ToProject+"/issues/"+strconv.Itoa(mv.ToNumber), http.StatusPermanentRedirect)
-			return
-		}
+	p := convProject(ref)
+	var mv issues.Moved
+	var moved, readable bool
+	var i issues.Issue
+	var errMoved, errGet, errDue error
+	due, expire := s.issues.ExpireIfDue(p)
+	_ = db.Juntas(ctx,
+		func(ctx context.Context) error {
+			if original {
+				return nil
+			}
+			if mv, moved, errMoved = s.issues.MovedTo(ctx, ref.Project.ID, n); errMoved == nil && moved {
+				readable = conv.CanRead(ctx, ref.Project.ID, mv.ToProjectID)
+			}
+			return nil
+		},
+		func(ctx context.Context) error {
+			i, errGet = s.issues.Get(ctx, p, n)
+			return nil
+		},
+		func(ctx context.Context) error {
+			if s.atiendeCola(ctx, ref, u) {
+				errDue = due(ctx)
+			}
+			return nil
+		},
+	)
+	if readable {
+		http.Redirect(w, r, "/"+ref.Org.Slug+"/"+mv.ToProject+"/issues/"+strconv.Itoa(mv.ToNumber), http.StatusPermanentRedirect)
+		return
 	}
-	vm, err := s.loadIssue(ctx, ref, u, n, convRequest(r))
+	var vm vbase.IssueVM
+	err := cmp.Or(errGet, errDue)
+	if err == nil {
+		// Lo caducado vuelve a la cola antes de leer nada de ella; casi nunca hay nada que devolver.
+		err = expire(ctx)
+	}
+	if err == nil {
+		vm, err = s.loadIssueOf(ctx, ref, u, i, convRequest(r), !original && errMoved == nil && !moved)
+	}
 	if errors.Is(err, issues.ErrNotFound) {
-		s.fail(w, r, http.StatusNotFound, "Ese issue no existe", "El número #"+strconv.Itoa(n)+" no es un issue de este proyecto (puede ser una propuesta, o no existir todavía).")
+		s.fail(w, r, http.StatusNotFound, textos.IssuesNIssueNoExiste.T(r.Context()), textos.IssuesNNumeroNoEsIssue.T(r.Context(), strconv.Itoa(n)))
 		return
 	} else if err != nil {
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer el issue", err.Error())
+		s.fail(w, r, http.StatusInternalServerError, textos.IssuesNNoLeerIssue.T(ctx), err.Error())
 		return
 	}
 	pg, err := s.issuePage0(ctx, ref, u, "#"+strconv.Itoa(n)+" "+vm.Issue.Title, vbase.Crumb{Label: "#" + strconv.Itoa(n)})
@@ -1170,14 +1443,13 @@ func (s *Server) issuePage(w http.ResponseWriter, r *http.Request, ref vbase.Pro
 		s.jigdFail(w, r, err)
 		return
 	}
-	if kind, text := s.takeFlash(w, r); text != "" {
+	if kind, text := s.takeIssueFlash(w, r); text != "" {
 		pg.Flash, pg.FlashKind = text, kind
 	}
 	pg.Meta = s.metaIssue(ref, u, vm) // al compartir el enlace (seo_compartir.go)
 	vm.Page = pg
 	vm.Proj = &ref
 	vm.Original = original
-	vm.Boards = s.issueBoardLinks(ctx, ref, u, n)
 	// El vínculo de un nombre vale para lo que trajo el archivo: en un issue que llegó transferido, los nombres «importado:» son
 	// los de otro proyecto y pueden ser de otra persona.
 	if names := importedAuthors(vm); vm.Transfer.From == nil && len(names) > 0 {
@@ -1255,18 +1527,18 @@ func (s *Server) movedWrite(w http.ResponseWriter, r *http.Request, ref vbase.Pr
 	ctx := r.Context()
 	mv, moved, err := s.issues.MovedTo(ctx, ref.Project.ID, n)
 	if err != nil {
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer el issue", err.Error())
+		s.fail(w, r, http.StatusInternalServerError, textos.IssuesNNoLeerIssue.T(ctx), err.Error())
 		return true
 	}
 	if !moved {
 		return false
 	}
-	detail := firstUpper(issues.ErrTransferred.Error())
+	detail := firstUpper(idioma.Mensaje(ctx, issues.ErrTransferred))
 	if conv.CanRead(ctx, ref.Project.ID, mv.ToProjectID) {
-		detail += ": ahora es " + mv.ToProject + "#" + strconv.Itoa(mv.ToNumber) + ". Copia lo que escribiste y envíalo allí"
+		detail += textos.IssuesNAhoraEs.T(ctx, mv.ToProject+"#"+strconv.Itoa(mv.ToNumber))
 		w.Header().Set(destHeader, "/"+ref.Org.Slug+"/"+mv.ToProject+"/issues/"+strconv.Itoa(mv.ToNumber))
 	}
-	s.fail(w, r, http.StatusConflict, "No se guardó", detail+".")
+	s.fail(w, r, http.StatusConflict, textos.IssuesNNoSeGuardo.T(ctx), detail+".")
 	return true
 }
 
@@ -1294,7 +1566,7 @@ func (s *Server) issueComment(w http.ResponseWriter, r *http.Request, ref vbase.
 	} else {
 		// Si otro ya lo cerró o lo reabrió, el comentario que acompañaba a la acción no se publica suelto.
 		if (perms.Triage || isAuthor(i, &u)) && (action == "cerrar" && !i.Open() || action == "reabrir" && i.Open()) {
-			s.fail(w, r, http.StatusConflict, "No se guardó", flashTexts[issueFlash(issues.ErrState)][1]+" Lo que escribiste no se envió.")
+			s.fail(w, r, http.StatusConflict, textos.IssuesNNoSeGuardo.T(ctx), textos.IssuesNNoSeEnvio.T(ctx, avisoEn(ctx, issueFlash(issues.ErrState))))
 			return
 		}
 		if action == "cerrar" && (perms.Triage || isAuthor(i, &u)) && closeReason(r) == issues.Duplicate {
@@ -1406,7 +1678,7 @@ func (s *Server) issueTitle(w http.ResponseWriter, r *http.Request, ref vbase.Pr
 	}
 	err := s.issues.SetTitleAs(ctx, convProject(ref), i.Number, convActor(u), triage, title)
 	if errors.Is(err, conv.ErrStale) {
-		s.fail(w, r, http.StatusConflict, "El título no se guardó", "Alguien lo cambió mientras lo editabas. Copia lo que escribiste, recarga la página para ver el título nuevo y vuelve a guardar.")
+		s.fail(w, r, http.StatusConflict, textos.IssuesNTituloNoGuardado.T(r.Context()), textos.IssuesNCambiadoTitulo.T(r.Context()))
 		return
 	}
 	s.issueBack(w, r, ref, i, err, "guardado", "")
@@ -1899,13 +2171,13 @@ func labelGroups(ls []labels.Label) []string {
 
 func (s *Server) issueBoard(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	ctx := r.Context()
-	pg, err := s.issuePage0(ctx, ref, u, "Tablero", vbase.Crumb{Label: "Tablero"})
+	pg, err := s.issuePage0(ctx, ref, u, textos.IssuesNTablero.T(ctx), vbase.Crumb{Label: textos.IssuesNTablero.T(ctx)})
 	if err != nil {
 		s.jigdFail(w, r, err)
 		return
 	}
 	pg.Active = "tablero"
-	if kind, text := s.takeFlash(w, r); text != "" {
+	if kind, text := s.takeIssueFlash(w, r); text != "" {
 		pg.Flash, pg.FlashKind = text, kind
 	}
 	p := convProject(ref)
@@ -1913,7 +2185,7 @@ func (s *Server) issueBoard(w http.ResponseWriter, r *http.Request, ref vbase.Pr
 	q.State = ""
 	all, err := s.labels.Effective(ctx, p)
 	if err != nil {
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer las etiquetas", err.Error())
+		s.fail(w, r, http.StatusInternalServerError, textos.IssuesNNoLeerEtiquetas.T(ctx), err.Error())
 		return
 	}
 	vm := vtrabajo.IssueBoardVM{Page: pg, Perms: s.issuePerms(ctx, u, ref), Q: q, QText: q.String(), Mode: "estado", Base: ref.Base() + "/issues", Groups: labelGroups(all)}
@@ -1935,7 +2207,7 @@ func (s *Server) issueBoard(w http.ResponseWriter, r *http.Request, ref vbase.Pr
 			c.Agents = append(c.Agents, a.Kind == "agent")
 		}
 		if !i.Open() {
-			c.Reason = issues.ReasonLabel(i.CloseReason)
+			c.Reason = issues.ReasonText(ctx, i.CloseReason)
 		}
 		c.SubDone, c.SubTotal = i.SubClosed, i.SubTotal
 		if i.Type != "" {
@@ -1979,7 +2251,7 @@ func (s *Server) issueBoard(w http.ResponseWriter, r *http.Request, ref vbase.Pr
 		return total - len(list), more, vbase.IssuesHref(vm.Base, cq.String()), nil
 	}
 	if vm.Mode == "estado" {
-		data.Cols = []vtrabajo.BoardCol{{ID: "todo", Title: "Por hacer"}, {ID: "doing", Title: "En curso", Hint: "alguien lo está trabajando"}, {ID: "review", Title: "Para revisar"}, {ID: "closed", Title: "Cerrados", Hint: "los últimos 30"}}
+		data.Cols = []vtrabajo.BoardCol{{ID: "todo", Title: textos.IssuesNColPorHacer.T(ctx)}, {ID: "doing", Title: textos.IssuesNColEnCurso.T(ctx), Hint: textos.IssuesNColAlguien.T(ctx)}, {ID: "review", Title: textos.IssuesNColRevisar.T(ctx)}, {ID: "closed", Title: textos.IssuesNColCerrados.T(ctx), Hint: textos.IssuesNColUltimos.T(ctx)}}
 		for n := range data.Cols {
 			c := &data.Cols[n]
 			state, status, sort, max := "open", c.ID, "", limit
@@ -1987,7 +2259,7 @@ func (s *Server) issueBoard(w http.ResponseWriter, r *http.Request, ref vbase.Pr
 				state, status, sort, max = "closed", "", "actualizados", 30
 			}
 			if c.Rest, c.More, c.All, err = column(c.ID, state, status, sort, max); err != nil {
-				s.fail(w, r, http.StatusInternalServerError, "No pudimos leer los issues", err.Error())
+				s.fail(w, r, http.StatusInternalServerError, textos.IssuesNNoLeerIssues.T(ctx), err.Error())
 				return
 			}
 		}
@@ -1996,7 +2268,7 @@ func (s *Server) issueBoard(w http.ResponseWriter, r *http.Request, ref vbase.Pr
 		openQ.State = "open"
 		open, err := s.issues.All(ctx, p, openQ, 301) // uno de más: así se sabe si queda algo sin mostrar
 		if err != nil {
-			s.fail(w, r, http.StatusInternalServerError, "No pudimos leer los issues", err.Error())
+			s.fail(w, r, http.StatusInternalServerError, textos.IssuesNNoLeerIssues.T(ctx), err.Error())
 			return
 		}
 		if vm.Capped = len(open) > 300; vm.Capped {
@@ -2009,7 +2281,7 @@ func (s *Server) issueBoard(w http.ResponseWriter, r *http.Request, ref vbase.Pr
 				byName[l.Name] = l.ID.String()
 			}
 		}
-		data.Cols = append(data.Cols, vtrabajo.BoardCol{ID: "", Title: "Sin " + vm.Group})
+		data.Cols = append(data.Cols, vtrabajo.BoardCol{ID: "", Title: textos.IssuesNSinGrupo.T(ctx, vm.Group)})
 		for _, i := range open {
 			col := ""
 			for _, l := range i.Labels {
@@ -2077,9 +2349,9 @@ func (s *Server) issueMove(w http.ResponseWriter, r *http.Request, ref vbase.Pro
 		if s.overLimit(w, r, err) {
 			return
 		}
-		status, msg := http.StatusUnprocessableEntity, err.Error()
+		status, msg := http.StatusUnprocessableEntity, idioma.Mensaje(ctx, err)
 		if !isMoveRefusal(err) {
-			status, msg = http.StatusInternalServerError, ownFault(ctx, "Es un fallo nuestro. Recarga para ver dónde quedó la tarjeta e inténtalo otra vez.", err)
+			status, msg = http.StatusInternalServerError, ownFault(ctx, textos.IssuesNFalloTarjeta.T(ctx), err)
 		}
 		s.writeJSON(w, status, map[string]string{"error": msg})
 		return
@@ -2134,7 +2406,7 @@ func (s *Server) issueTabCounts(ctx context.Context, ref vbase.ProjectRef) (open
 			open = int(c.N)
 		}
 	}
-	ms, _ := s.issues.Milestones(ctx, convProject(ref))
+	ms, _ := s.issues.MilestoneNames(ctx, convProject(ref))
 	return open, len(ms)
 }
 
@@ -2148,21 +2420,21 @@ func (s *Server) milestonesPage(w http.ResponseWriter, r *http.Request, ref vbas
 // renderMilestones pinta los hitos; con draft, el formulario vuelve con lo escrito y el aviso flash.
 func (s *Server) renderMilestones(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User, status int, edit uuid.UUID, draft *issues.MilestoneInput, flash string) {
 	ctx := r.Context()
-	pg, err := s.issuePage0(ctx, ref, u, "Hitos", vbase.Crumb{Label: "Hitos"})
+	pg, err := s.issuePage0(ctx, ref, u, textos.IssuesNHitos.T(ctx), vbase.Crumb{Label: textos.IssuesNHitos.T(ctx)})
 	if err != nil {
 		s.jigdFail(w, r, err)
 		return
 	}
 	pg.Active = "hitos"
-	if kind, text := s.takeFlash(w, r); text != "" {
+	if kind, text := s.takeIssueFlash(w, r); text != "" {
 		pg.Flash, pg.FlashKind = text, kind
 	}
-	if f, ok := flashTexts[flash]; ok {
-		pg.FlashKind, pg.Flash = f[0], f[1]
+	if _, ok := flashTexts[flash]; ok {
+		pg.FlashKind, pg.Flash = textoAviso(ctx, flash)
 	}
 	ms, err := s.issues.Milestones(ctx, convProject(ref))
 	if err != nil {
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer los hitos", err.Error())
+		s.fail(w, r, http.StatusInternalServerError, textos.IssuesNNoLeerHitos.T(ctx), err.Error())
 		return
 	}
 	vm := vtrabajo.MilestonesVM{Page: pg, Perms: s.issuePerms(ctx, u, ref), Milestones: ms, Now: time.Now(), Base: ref.Base(), Draft: draft}
@@ -2205,7 +2477,7 @@ func (s *Server) milestoneEdit(w http.ResponseWriter, r *http.Request, ref vbase
 		}
 		if err := s.issues.UpdateMilestone(ctx, convProject(ref), convActor(u), id, in); err != nil {
 			if errors.Is(err, conv.ErrStale) {
-				s.fail(w, r, http.StatusConflict, "El hito no se guardó", "Alguien lo cambió mientras lo editabas. Copia lo que escribiste, recarga la página para ver la versión nueva y vuelve a guardar.")
+				s.fail(w, r, http.StatusConflict, textos.IssuesNHitoNoGuardado.T(r.Context()), textos.IssuesNCambiadoHito.T(r.Context()))
 				return
 			}
 			if !s.overLimit(w, r, err) {

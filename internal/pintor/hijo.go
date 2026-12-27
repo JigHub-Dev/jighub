@@ -98,11 +98,11 @@ func Serve(r io.Reader, w io.Writer) error {
 func handle(req request) (res response) {
 	h, ok := handlers[req.Op]
 	if !ok {
-		return response{Err: "operación desconocida: " + req.Op}
+		return response{Err: "operación desconocida: " + req.Op} // idioma: no: error interno
 	}
 	defer func() {
 		if recover() != nil {
-			res = response{Err: "el pintor falló"}
+			res = response{Err: "el pintor falló"} // idioma: no: error interno
 		}
 	}()
 	out, err := h(req.Opts, req.Src)

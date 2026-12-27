@@ -9,13 +9,13 @@ package accounts
 import (
 	"context"
 	"errors"
-	"fmt"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
 	"jighub/internal/conv"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // ReasonOpenCap es el Reason del *Error (KindConflict) de un tope de abiertos del proyecto; ReasonOrgOpenCap, del de toda la
@@ -46,7 +46,9 @@ func (l *TextLimit) CheckOpen(ctx context.Context, q store.Querier, project, by 
 			return err
 		}
 		if int(n) >= most.project {
-			return &Error{Kind: KindConflict, Reason: ReasonOpenCap, Msg: openCapMessage(kind, false, most.project, int(n)), Tope: openTope(kind, most.project, n)}
+			e := errVisto(KindConflict, openCapMessage(kind, false, most.project, int(n)))
+			e.Reason, e.Tope = ReasonOpenCap, openTope(kind, most.project, n)
+			return e
 		}
 	}
 	if most.org > 0 {
@@ -55,7 +57,9 @@ func (l *TextLimit) CheckOpen(ctx context.Context, q store.Querier, project, by 
 			return err
 		}
 		if int(n) >= most.org {
-			return &Error{Kind: KindConflict, Reason: ReasonOrgOpenCap, Msg: openCapMessage(kind, true, most.org, int(n)), Tope: openTope(kind, most.org, n)}
+			e := errVisto(KindConflict, openCapMessage(kind, true, most.org, int(n)))
+			e.Reason, e.Tope = ReasonOrgOpenCap, openTope(kind, most.org, n)
+			return e
 		}
 	}
 	return nil
@@ -66,7 +70,7 @@ func openTope(kind string, most int, have int64) *Tope {
 	if kind == conv.WriteDiscussion {
 		resource = "open_discussions"
 	}
-	return &Tope{Resource: resource, Limit: int64(most), Used: have, How: "Cierra lo que ya tengas abierto o espera a que se resuelva."}
+	return &Tope{Resource: resource, Limit: int64(most), Used: have, How: "Cierra lo que ya tengas abierto o espera a que se resuelva."} // idioma: no, API
 }
 
 // openLimits son los topes de abiertos que le tocan a una cuenta en un proyecto (el suyo y el de toda su organización; 0:
@@ -133,19 +137,15 @@ func orgOpenCount(ctx context.Context, q store.Querier, org, account uuid.UUID, 
 
 // openCapMessage dice qué tope paró a quien choca, el del proyecto o el de su organización. No nombra a nadie ni cuenta nada de
 // otras cuentas.
-func openCapMessage(kind string, ofOrg bool, most, have int) string {
-	one, many, gender := "issue abierto", "issues abiertos", "o"
-	if kind == conv.WriteDiscussion {
-		one, many, gender = "discusión abierta", "discusiones abiertas", "a"
+func openCapMessage(kind string, ofOrg bool, most, have int) func(context.Context) string {
+	noun, phrase := textos.OrgHNIssuesAbiertos, textos.OrgHTopeProyectoIssues
+	switch {
+	case kind == conv.WriteDiscussion && ofOrg:
+		noun, phrase = textos.OrgHNDiscusionesAbiertas, textos.OrgHTopeOrgDiscusiones
+	case kind == conv.WriteDiscussion:
+		noun, phrase = textos.OrgHNDiscusionesAbiertas, textos.OrgHTopeProyectoDiscusiones
+	case ofOrg:
+		phrase = textos.OrgHTopeOrgIssues
 	}
-	noun := many
-	if most == 1 {
-		noun = one
-	}
-	who, where := "Quien mantiene este proyecto", ""
-	if ofOrg {
-		who, where = "La organización de este proyecto", ", entre todos sus proyectos,"
-	}
-	return fmt.Sprintf("%s deja hasta %d %s a la vez%s a quien no es del proyecto, contando l%ss de tus agentes, "+
-		"y ya tienes %d. Cierra algun%s o espera a que se resuelvan.", who, most, noun, where, gender, have, gender)
+	return func(ctx context.Context) string { return phrase.T(ctx, noun.T(ctx, most), have) }
 }

@@ -1,44 +1,15 @@
 package api_test
 
 import (
-	"context"
 	"testing"
-	"time"
-
-	"github.com/jackc/pgx/v5/pgtype"
 
 	"jighub/internal/authz"
-	"jighub/internal/autoria"
-	"jighub/internal/store"
 )
 
-func TestResumenDelDiaPorAPI(t *testing.T) {
+// El correo del resumen pide user.notifications, no se enciende sin correo saliente y no es de agentes.
+func TestEncenderElResumenPorAPI(t *testing.T) {
 	f := setup(t)
-	ctx := context.Background()
-	for _, p := range []store.Project{f.pub, f.priv} {
-		if err := f.q.UpsertTrunkRecord(ctx, store.UpsertTrunkRecordParams{ProjectID: p.ID, Tx: 1, Kind: "land", Agent: "claude-ana", Motive: "m", Folder: "f",
-			LandedAt: pgtype.Timestamptz{Time: time.Now().Add(-time.Hour), Valid: true}}); err != nil {
-			t.Fatal(err)
-		}
-		if err := autoria.Registrar(ctx, f.q, p.ID, 1, f.bot.ID, f.ana.ID); err != nil {
-			t.Fatal(err)
-		}
-	}
-	const path = "/api/v1/user/today"
-	if code, _, _, _ := f.get(path, ""); code != 401 {
-		t.Errorf("sin token: %d", code)
-	}
-	code, got, _, _ := f.get(path, f.token(t, f.ana, f.ana, authz.UserRead, authz.ProjectRead))
-	if code != 200 || got["changes"] != float64(2) || got["email_frequency"] != "nunca" {
-		t.Fatalf("ana: %d %v", code, got)
-	}
-	// beto no lee el privado ni es responsable del agente: no cuenta nada.
-	code, got, _, _ = f.get(path, f.token(t, f.beto, f.beto, authz.UserRead, authz.ProjectRead))
-	if code != 200 || got["changes"] != float64(0) {
-		t.Fatalf("beto: %d %v", code, got)
-	}
-	// La frecuencia del correo: pide user.notifications, no se enciende sin correo saliente y no es de agentes.
-	const mail = path + "/email"
+	const mail = "/api/v1/user/today/email"
 	mark := f.token(t, f.ana, f.ana, authz.UserRead, authz.UserNotifications)
 	if code, _, _ := f.send("PUT", mail, mark, `{"frequency":"semana"}`); code != 409 {
 		t.Errorf("sin correo saliente: %d", code)
@@ -53,40 +24,8 @@ func TestResumenDelDiaPorAPI(t *testing.T) {
 	if code, set, _ := f.send("PUT", mail, mark, `{"frequency":"semana"}`); code != 200 || set["frequency"] != "semana" {
 		t.Fatalf("semanal: %d %v", code, set)
 	}
-	if _, got, _, _ := f.get(path, f.token(t, f.ana, f.ana, authz.UserRead)); got["email_frequency"] != "semana" {
-		t.Errorf("tras guardar: %v", got)
-	}
 	if code, _, _ := f.send("PUT", mail, f.token(t, f.bot, f.ana, authz.UserNotifications), `{"frequency":"dia"}`); code != 403 {
 		t.Errorf("agente: %d", code)
-	}
-	// Un agente no tiene resumen.
-	if code, _, _, _ := f.get(path, f.token(t, f.bot, f.ana, authz.ProjectRead)); code != 403 {
-		t.Errorf("agente: %d", code)
-	}
-}
-
-// La ventana y el agente: lo que queda fuera de las horas pedidas o es de otro agente no cuenta.
-func TestResumenDelDiaPorHorasYAgente(t *testing.T) {
-	f := setup(t)
-	ctx := context.Background()
-	if err := f.q.UpsertTrunkRecord(ctx, store.UpsertTrunkRecordParams{ProjectID: f.priv.ID, Tx: 1, Kind: "land", Agent: "claude-ana", Motive: "m", Folder: "f",
-		LandedAt: pgtype.Timestamptz{Time: time.Now().Add(-3 * time.Hour), Valid: true}}); err != nil {
-		t.Fatal(err)
-	}
-	if err := autoria.Registrar(ctx, f.q, f.priv.ID, 1, f.bot.ID, f.ana.ID); err != nil {
-		t.Fatal(err)
-	}
-	token := f.token(t, f.ana, f.ana, authz.UserRead, authz.ProjectRead)
-	for query, want := range map[string]float64{"": 1, "?hours=2": 0, "?hours=8&agent=@claude-ana": 1, "?agent=otro": 0} {
-		code, got, _, _ := f.get("/api/v1/user/today"+query, token)
-		if code != 200 || got["changes"] != want {
-			t.Errorf("%q: %d %v", query, code, got)
-		}
-	}
-	for _, query := range []string{"?hours=0", "?hours=169", "?hours=x"} {
-		if code, _, _, _ := f.get("/api/v1/user/today"+query, token); code != 422 {
-			t.Errorf("%q: %d", query, code)
-		}
 	}
 }
 

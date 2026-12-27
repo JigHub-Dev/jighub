@@ -31,7 +31,7 @@ func TestAgenteConSuResponsableYAvisoQueNombraLaDiscusion(t *testing.T) {
 		t.Errorf("las acciones de la respuesta van en su comentario")
 	}
 
-	expect(t, e.get(t, "/para-mirar?tipo=mencion"), 200, "beto te mencionó en la discusión «Cachear el diff»")
+	expect(t, e.get(t, "/avisos?tipo=mencion"), 200, "beto te mencionó en la discusión «Cachear el diff»")
 	expect(t, e.get(t, "/avisos"), 200, "la discusión «Cachear el diff»")
 
 	if _, err := e.pool(t).Exec(ctx, `UPDATE discussions SET author_id = $1, author_name = 'robotito' WHERE project_id = $2 AND number = 1`, bot.ID, p.ID); err != nil {
@@ -175,5 +175,5 @@ func TestAgenteConSuResponsableYAvisoQueNombraLaDiscusion(t *testing.T) {
 	}
 
 	// Patrocinio de la organización con su cabecera y sus pestañas.
-	expect(t, e.get(t, "/orgs/equipo/patrocinio"), 200, `aria-label="Secciones"`, "/orgs/equipo/miembros", "Patrocinio simulado")
+	expect(t, e.get(t, "/orgs/equipo/patrocinio"), 200, `aria-label="Secciones de los ajustes"`, "/orgs/equipo/miembros", "Patrocinio simulado")
 }

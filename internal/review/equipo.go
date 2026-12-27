@@ -17,15 +17,17 @@ import (
 
 	"jighub/internal/antes"
 	"jighub/internal/conv"
+	"jighub/internal/idioma"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // MaxTeamRequests son las personas a las que llega de una vez la petición a un equipo sobre un @N.
 const MaxTeamRequests = 10
 
 var (
-	ErrNoTeam     = errors.New("no hay ningún equipo con ese nombre al que puedas pedírselo")
-	ErrNoneInTeam = errors.New("en ese equipo no hay a quién pedírselo: nadie de él puede revisar este cambio sin tener parte en él")
+	ErrNoTeam     = idioma.NuevoError(textos.OrgCSinEquipoConEseNombre)
+	ErrNoneInTeam = idioma.NuevoError(textos.OrgCNadieEnElEquipo)
 )
 
 // TeamPeople son las personas de «org/equipo», también las de sus subequipos. ErrNoTeam si el equipo no existe, no es de la

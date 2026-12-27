@@ -1,11 +1,13 @@
 package vcuentas
 
 import (
-	"strconv"
 	"jighub/internal/conv"
+	"jighub/internal/idioma"
 	"jighub/internal/proposals"
+	"jighub/internal/textos"
 	"jighub/internal/web/ui"
 	"jighub/internal/web/vistas/vbase"
+	"strconv"
 )
 
 templ OldTitlesView(vm OldTitlesVM) {
@@ -13,28 +15,28 @@ templ OldTitlesView(vm OldTitlesVM) {
 		<div class="pagina pagina-estrecha">
 			<header class="pagina-cab">
 				<div>
-					<h1>Títulos anteriores de #{ strconv.Itoa(vm.Number) }</h1>
-					<p>Título actual: «{ vm.Current }». Para eliminarlo, primero cámbialo.</p>
+					<h1>{ textos.CuentasDatosTitulosAnteriores.T(ctx, vm.Number) }</h1>
+					<p>{ textos.CuentasDatosTituloActual.T(ctx, vm.Current) }</p>
 				</div>
 				<div class="pagina-acciones">
 					@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: vm.BackLabel, Href: vm.Href, Icon: "arrow-left"})
 				</div>
 			</header>
 			if vm.Arrived {
-				<p class="mut">Este issue llegó de otro proyecto. Los títulos que solo tuvo allí se eliminan desde el issue original.</p>
+				<p class="mut">{ textos.CuentasDatosIssueLlegado.T(ctx) }</p>
 			}
 			if vm.Second && len(vm.Titles) > 0 {
 				@vbase.SecondNote()
 			}
 			if len(vm.Titles) == 0 {
-				@ui.EmptyState("Sin títulos anteriores", "No queda guardado ningún título distinto del actual.", nil)
+				@ui.EmptyState(textos.CuentasDatosSinTitulos.T(ctx), textos.CuentasDatosSinTitulosDetalle.T(ctx), nil)
 			} else {
 				<ol class="rev-lista" role="list">
 					for _, t := range vm.Titles {
 						<li class="rev">
 							<p class="rev-cab">
-								<b>«{ t.Title }»</b>
-								<span class="mut">reemplazado por { t.By }</span>
+								<b>{ textos.CuentasDatosEntreComillas.T(ctx, t.Title) }</b>
+								<span class="mut">{ textos.CuentasDatosReemplazadoPor.T(ctx, t.By) }</span>
 								@ui.TimeEl(t.At)
 							</p>
 							if vm.Kept[t.Title] {
@@ -49,7 +51,7 @@ templ OldTitlesView(vm OldTitlesVM) {
 									}
 								}
 							} else {
-								@vbase.PurgeForm(vm.Href+"/titulos/borrar", vbase.PurgeSummary(vm.Second, "Eliminar este título"), vbase.PurgeSummary(vm.Second, "Eliminar el título")) {
+								@vbase.PurgeForm(vm.Href+"/titulos/borrar", vbase.PurgeSummary(vm.Second, textos.CuentasDatosEliminarEsteTitulo.T(ctx)), vbase.PurgeSummary(vm.Second, textos.CuentasDatosEliminarElTitulo.T(ctx))) {
 									<input type="hidden" name="cambio" value={ strconv.FormatInt(t.Event, 10) }/>
 									<input type="hidden" name="campo" value={ t.Field }/>
 									@titleInJigNote(vm.Ref.Base(), vm.InJig)
@@ -67,11 +69,11 @@ templ OldTitlesView(vm OldTitlesVM) {
 // escrito antes no se reescribe.
 templ titleInJigNote(base string, in proposals.InJig) {
 	if in.Merged != 0 {
-		<p class="mod-nota">Si este título se escribió cuando jighub aún copiaba los títulos, puede seguir en el historial del proyecto, por ejemplo en <a href={ templ.SafeURL(base + "/cambio/" + strconv.FormatUint(in.Merged, 10)) }>{ "@" + strconv.FormatUint(in.Merged, 10) }</a>, donde entró la propuesta: eliminarlo aquí no lo quita de ahí. Si era una clave, cámbiala.</p>
+		<p class="mod-nota">{ textos.CuentasDatosTituloEnHistorial.T(ctx) } <a href={ templ.SafeURL(base + "/cambio/" + strconv.FormatUint(in.Merged, 10)) }>{ "@" + strconv.FormatUint(in.Merged, 10) }</a>{ textos.CuentasDatosDondeEntro.T(ctx) }</p>
 	} else if in.Trunk != "" {
-		<p class="mod-nota">El tronco { in.Trunk } de esta propuesta puede llevar este título en el historial del proyecto, si se escribió cuando jighub aún copiaba los títulos: eliminarlo aquí no lo quita de ahí. Si era una clave, cámbiala.</p>
+		<p class="mod-nota">{ textos.CuentasDatosTituloEnTronco.T(ctx, in.Trunk) }</p>
 	} else if in.Waiting {
-		<p class="mod-nota">La unión de esta propuesta espera aprobación. Si se pidió cuando jighub aún copiaba los títulos, este puede quedar en el historial del proyecto: eliminarlo aquí no lo quita de ahí. Si era una clave, cámbiala.</p>
+		<p class="mod-nota">{ textos.CuentasDatosTituloEsperaUnion.T(ctx) }</p>
 	}
 }
 
@@ -81,63 +83,63 @@ templ TrashView(vm TrashVM) {
 		<div class="pagina">
 			<header class="pagina-cab">
 				<div>
-					<h1>Ajustes de { vm.Ref.Project.Name }</h1>
-					<p>Tu rol aquí: { vm.MyRole.Label() }.</p>
+					<h1>{ textos.CuentasDatosAjustesDe.T(ctx, vm.Ref.Project.Name) }</h1>
+					<p>{ textos.CuentasDatosTuRolAqui.T(ctx, DatosRoleText(vm.MyRole).T(ctx)) }</p>
 				</div>
 			</header>
 			@vbase.ProjSettingsTabs(vm.ProjectSettingsVM)
 			<section class="seccion" aria-labelledby="borrado-t">
-				<h2 id="borrado-t">Comentarios borrados</h2>
+				<h2 id="borrado-t">{ textos.CuentasDatosComentBorrados.T(ctx) }</h2>
 				if vm.Enabled {
-					<p class="mut">Dejan de verse al borrarlos, pero su texto y su historial siguen guardados y cuentan en la cuota de texto del proyecto. Lo que borró quien lo escribió se elimina a los 30 días; aquí puedes eliminarlo antes. Lo que borró otra persona no se elimina solo. Los que tengan un reporte abierto no se eliminan, ni solos ni a mano, hasta que se resuelva.</p>
+					<p class="mut">{ textos.CuentasDatosExplicaBorrados.T(ctx) }</p>
 					<p class="mut">
-						Eliminar el texto de otra persona pide que lo confirme alguien más con permiso.
-						<a href={ templ.SafeURL(vm.Ref.Base() + "/eliminaciones") }>Ver las eliminaciones pedidas</a>
+						{ textos.CuentasDatosOtroConfirma.T(ctx) }
+						<a href={ templ.SafeURL(vm.Ref.Base() + "/eliminaciones") }>{ textos.CuentasDatosVerPedidas.T(ctx) }</a>
 					</p>
 				} else {
-					<p class="mut">Dejan de verse al borrarlos, pero su texto y su historial siguen guardados. En esta instalación la eliminación de comentarios borrados está desactivada: no se eliminan solos ni desde esta página. Las páginas borradas de la wiki sí se pueden eliminar aquí, a mano.</p>
+					<p class="mut">{ textos.CuentasDatosExplicaApagada.T(ctx) }</p>
 					<p class="mut">
-						Eliminar el texto de otra persona pide que lo confirme alguien más con permiso.
-						<a href={ templ.SafeURL(vm.Ref.Base() + "/eliminaciones") }>Ver las eliminaciones pedidas</a>
+						{ textos.CuentasDatosOtroConfirma.T(ctx) }
+						<a href={ templ.SafeURL(vm.Ref.Base() + "/eliminaciones") }>{ textos.CuentasDatosVerPedidas.T(ctx) }</a>
 					</p>
 				}
 				if len(vm.Rows) == 0 {
-					@ui.EmptyState("Nada borrado", "No hay comentarios borrados guardados en este proyecto.", nil)
+					@ui.EmptyState(textos.CuentasDatosNadaBorrado.T(ctx), textos.CuentasDatosSinBorrados.T(ctx), nil)
 				} else {
 					<p class="mut">
-						Guardados: { strconv.Itoa(len(vm.Rows)) }, { vbase.HumanSize(vm.Bytes) }.
+						{ textos.CuentasDatosGuardados.T(ctx, len(vm.Rows), idioma.Tamano(ctx, vm.Bytes)) }
 						if vm.Full {
-							Hay más: aquí salen los más antiguos.
+							{ textos.CuentasDatosHayMas.T(ctx) }
 						}
 					</p>
 					if vm.canEmpty() {
-						@vbase.PurgeForm(vm.Ref.Base()+"/ajustes/borrado/eliminar", "Eliminar todo lo de esta lista", "Eliminar todo")
+						@vbase.PurgeForm(vm.Ref.Base()+"/ajustes/borrado/eliminar", textos.CuentasDatosEliminarLista.T(ctx), textos.CuentasDatosEliminarTodo.T(ctx))
 					}
 					<ul class="rev-lista" role="list">
 						for _, row := range vm.Rows {
 							<li class="rev">
 								<p class="rev-cab">
 									if row.Description {
-										<b>Descripción</b>
+										<b>{ textos.ComunDescripcion.T(ctx) }</b>
 									} else {
-										<b>Comentario de { row.Author }</b>
+										<b>{ textos.CuentasDatosComentarioDe.T(ctx, row.Author) }</b>
 									}
 									if row.Href != "" {
 										<a href={ templ.SafeURL(row.Href) }>{ row.Where }</a>
 									} else {
 										<span>{ row.Where }</span>
 									}
-									<span class="mut">borrado por { row.DeletedBy }</span>
+									<span class="mut">{ textos.CuentasDatosBorradoPor.T(ctx, row.DeletedBy) }</span>
 									@ui.TimeEl(row.DeletedAt)
-									<span class="mut">{ vbase.HumanSize(row.Bytes) }</span>
+									<span class="mut">{ idioma.Tamano(ctx, row.Bytes) }</span>
 									// Lo propio guardado no dice plazo ni motivo.
 									if !row.Own {
 										if vm.byHand(row) && row.Reported {
-											@ui.Pill("aviso", "reporte abierto")
+											@ui.Pill("aviso", textos.CuentasDatosReporteAbierto.T(ctx))
 										} else if vm.byHand(row) && row.Hidden {
-											@ui.Pill("aviso", "oculto")
+											@ui.Pill("aviso", textos.CuentasDatosOculto.T(ctx))
 										} else if row.PurgeAt != nil {
-											<span class="mut">se elimina a partir del { row.PurgeAt.UTC().Format("2006-01-02") }</span>
+											<span class="mut">{ textos.CuentasDatosSeEliminaDesde.T(ctx, row.PurgeAt.UTC().Format("2006-01-02")) }</span>
 										}
 									}
 								</p>
@@ -153,7 +155,7 @@ templ TrashView(vm TrashVM) {
 											}
 										}
 									} else {
-										@vbase.PurgeForm(vm.Ref.Base()+"/ajustes/borrado/eliminar", vbase.PurgeSummary(row.Second, "Eliminar ya"), vbase.PurgeSummary(row.Second, "Eliminar")) {
+										@vbase.PurgeForm(vm.Ref.Base()+"/ajustes/borrado/eliminar", vbase.PurgeSummary(row.Second, textos.CuentasDatosEliminarYa.T(ctx)), vbase.PurgeSummary(row.Second, textos.ComunEliminar.T(ctx))) {
 											<input type="hidden" name="id" value={ row.ID.String() }/>
 										}
 									}
@@ -173,18 +175,18 @@ templ PurgeRequestsView(vm PurgeReqVM) {
 		<div class="pagina pagina-estrecha">
 			<header class="pagina-cab">
 				<div>
-					<h1>Eliminaciones pedidas</h1>
+					<h1>{ textos.CuentasDatosPedidas.T(ctx) }</h1>
 					if vm.Moderator {
-						<p>Eliminar para siempre el texto de otra persona pide dos: quien lo pide y alguien más con permiso.</p>
+						<p>{ textos.CuentasDatosExplicaDos.T(ctx) }</p>
 					} else {
-						<p>Lo que se ha pedido eliminar para siempre de textos tuyos. Si reportas uno, no se elimina mientras el reporte esté abierto.</p>
+						<p>{ textos.CuentasDatosExplicaTuyos.T(ctx) }</p>
 					}
 				</div>
 			</header>
 			<section class="seccion" aria-labelledby="pend-t">
-				<h2 id="pend-t">Sin confirmar</h2>
+				<h2 id="pend-t">{ textos.CuentasDatosPorConfirmar.T(ctx) }</h2>
 				if len(vm.Open) == 0 {
-					@ui.EmptyState("Nada pendiente", "No hay eliminaciones esperando confirmación.", nil)
+					@ui.EmptyState(textos.CuentasDatosNadaPendiente.T(ctx), textos.CuentasDatosSinPendientes.T(ctx), nil)
 				} else {
 					<ul class="rev-lista" role="list">
 						for _, row := range vm.Open {
@@ -192,21 +194,21 @@ templ PurgeRequestsView(vm PurgeReqVM) {
 								@purgeReqHead(row)
 								if row.Reported {
 									<p>
-										@ui.Pill("aviso", "reporte abierto")
-										<span class="mut">No se elimina mientras siga abierto.</span>
+										@ui.Pill("aviso", textos.CuentasDatosReporteAbierto.T(ctx))
+										<span class="mut">{ textos.CuentasDatosNoMientrasAbrto.T(ctx) }</span>
 									</p>
 								} else if row.ReportHref == "" {
 									<p class="mut">{ row.Pending.Note() }</p>
 								} else if !row.Pending.AloneFrom.IsZero() {
 									<p class="mut">
-										Sin reporte, se puede eliminar a partir del { row.Pending.AloneFrom.UTC().Format("2006-01-02 15:04") } UTC.
+										{ textos.CuentasDatosSinReporteDesde.T(ctx, row.Pending.AloneFrom.UTC().Format("2006-01-02 15:04")) }
 									</p>
 								}
 								if row.ReportHref != "" {
-									<a class="btn btn-secundario btn-pequeno" href={ templ.SafeURL(row.ReportHref) }>@ui.Icon("flag")<span>Reportar</span></a>
+									<a class="btn btn-secundario btn-pequeno" href={ templ.SafeURL(row.ReportHref) }>@ui.Icon("flag")<span>{ textos.CuentasDatosReportar.T(ctx) }</span></a>
 								}
 								if row.ReadHref != "" {
-									<a href={ templ.SafeURL(row.ReadHref) }>Ver lo que se eliminaría</a>
+									<a href={ templ.SafeURL(row.ReadHref) }>{ textos.CuentasDatosVerSeEliminaria.T(ctx) }</a>
 								}
 								if row.Action != "" {
 									@vbase.PurgeForm(row.Action, row.Pending.ConfirmLabel(), row.Pending.ConfirmLabel()) {
@@ -217,7 +219,7 @@ templ PurgeRequestsView(vm PurgeReqVM) {
 								}
 								if row.CanCancel {
 									<form method="post" action={ templ.SafeURL(vm.Ref.Base() + "/eliminaciones/" + row.ID + "/descartar") }>
-										<button class="btn btn-fantasma btn-pequeno" type="submit">Descartar la petición</button>
+										<button class="btn btn-fantasma btn-pequeno" type="submit">{ textos.CuentasDatosDescartar.T(ctx) }</button>
 									</form>
 								}
 							</li>
@@ -227,18 +229,18 @@ templ PurgeRequestsView(vm PurgeReqVM) {
 			</section>
 			if len(vm.Closed) > 0 {
 				<section class="seccion" aria-labelledby="hechas-t">
-					<h2 id="hechas-t">Cerradas</h2>
+					<h2 id="hechas-t">{ textos.CuentasDatosCerradas.T(ctx) }</h2>
 					<ul class="rev-lista" role="list">
 						for _, row := range vm.Closed {
 							<li class="rev">
 								@purgeReqHead(row)
 								<p class="mut">
 									if row.Cancelled {
-										Descartada por { row.ClosedBy }
+										{ textos.CuentasDatosDescartadaPor.T(ctx, row.ClosedBy) }
 									} else if row.ClosedBy != "" {
-										Confirmada y eliminada por { row.ClosedBy }
+										{ textos.CuentasDatosConfirmadaPor.T(ctx, row.ClosedBy) }
 									} else {
-										Eliminado
+										{ textos.CuentasDatosEliminado.T(ctx) }
 									}
 									{ " " }
 									@ui.TimeEl(row.ClosedAt)
@@ -260,7 +262,7 @@ templ purgeReqHead(row PurgeReqRow) {
 		} else {
 			<span>{ row.Where }</span>
 		}
-		<span class="mut">pedida por { row.By }</span>
+		<span class="mut">{ textos.CuentasDatosPedidaPor.T(ctx, row.By) }</span>
 		@ui.TimeEl(row.At)
 	</p>
 }

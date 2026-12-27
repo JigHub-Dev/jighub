@@ -30,7 +30,7 @@ const (
 	maxLine   = 10_000_000
 )
 
-var errRanges = errors.New("los tramos son como 10-40 o 10-40,55: desde 1, hasta 20 tramos")
+var errRanges = errors.New("los tramos son como 10-40 o 10-40,55: desde 1, hasta 20 tramos") // idioma: no
 
 // SplitSpec parte «ruta:10-40,55» en la ruta y sus tramos. Sin un final así, todo es la ruta.
 func SplitSpec(spec string) (path string, ranges []Range, err error) {

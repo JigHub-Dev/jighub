@@ -65,7 +65,6 @@ func TestRlsContextoPorRuta(t *testing.T) {
 	}{
 		{"GET", "/acme/jighub/arbol/src", acme, false, false},
 		{"POST", "/otra/jighub/cambio/3/comentarios", otra, false, false},
-		{"GET", "/acme/tableros", acme, false, false},
 		{"GET", "/orgs/acme/miembros", acme, false, false},
 		{"GET", "/orgs/otra/auditoria", otra, false, false},
 		{"GET", "/orgs", uuid.Nil, true, false},

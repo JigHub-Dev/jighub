@@ -28,7 +28,7 @@ func Refresh(ctx context.Context, q store.Querier, jd *jigd.Client, project stor
 	ctx = tapado.ComoSistema(ctx) // lo que se guarda es de todos; se tapa al enseñarlo
 	head, err := jd.Log(ctx, project.JigdProject, 0, 0, 1)
 	if err != nil {
-		return 0, 0, fmt.Errorf("índice de %s: %w", project.Slug, err)
+		return 0, 0, fmt.Errorf("índice de %s: %w", project.Slug, err) // idioma: no: registro o mensaje para quien opera
 	}
 	tip = head.Tip
 	done, err := usableTip(ctx, q, jd, project, head)
@@ -41,7 +41,7 @@ func Refresh(ctx context.Context, q store.Querier, jd *jigd.Client, project stor
 	turn := turnOf(turnLog, project.ID)
 	if !tryTurn(turn) {
 		if err := waitTurn(ctx, turn); err != nil {
-			return 0, tip, fmt.Errorf("índice de %s: %w", project.Slug, err)
+			return 0, tip, fmt.Errorf("índice de %s: %w", project.Slug, err) // idioma: no: registro o mensaje para quien opera
 		}
 		if done, err = usableTip(ctx, q, jd, project, head); err != nil || int64(tip) <= done { // lo hizo quien tenía el turno
 			<-turn
@@ -80,7 +80,7 @@ func indexedTip(ctx context.Context, q store.Querier, project store.Project) (in
 		return 0, nil
 	}
 	// empezar de cero por un fallo de lectura haría retroceder el avance guardado
-	return 0, fmt.Errorf("índice de %s: %w", project.Slug, err)
+	return 0, fmt.Errorf("índice de %s: %w", project.Slug, err) // idioma: no: registro o mensaje para quien opera
 }
 
 // usableTip es indexedTip, salvo que lo indexado sea solo un @1 que ya no es el del servidor: `jig push` sustituye el del
@@ -92,19 +92,19 @@ func usableTip(ctx context.Context, q store.Querier, jd *jigd.Client, project st
 	}
 	if head.Tip != 1 {
 		if head, err = jd.Log(ctx, project.JigdProject, 1, 1, 1); err != nil {
-			return 0, fmt.Errorf("índice de %s: %w", project.Slug, err)
+			return 0, fmt.Errorf("índice de %s: %w", project.Slug, err) // idioma: no: registro o mensaje para quien opera
 		}
 	}
 	row, err := q.GetTrunkRecord(ctx, store.GetTrunkRecordParams{ProjectID: project.ID, Tx: 1})
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-		return 0, fmt.Errorf("índice de %s: %w", project.Slug, err)
+		return 0, fmt.Errorf("índice de %s: %w", project.Slug, err) // idioma: no: registro o mensaje para quien opera
 	}
 	if err != nil || len(head.Records) == 0 || row.LandedAt.Time.Equal(time.UnixMilli(head.Records[0].TimeUnixMs)) {
 		return done, nil
 	}
 	codesearch.Forget(project.JigdProject) // la lista de archivos del @1 de antes: la búsqueda no vería lo subido
 	if err := q.SetTouchTip(ctx, store.SetTouchTipParams{ProjectID: project.ID, TouchTip: 0}); err != nil {
-		return 0, fmt.Errorf("índice de %s: %w", project.Slug, err)
+		return 0, fmt.Errorf("índice de %s: %w", project.Slug, err) // idioma: no: registro o mensaje para quien opera
 	}
 	return 0, nil
 }
@@ -114,7 +114,7 @@ func indexRange(ctx context.Context, q store.Querier, jd *jigd.Client, project s
 	for {
 		res, err := jd.Log(ctx, project.JigdProject, from, to, batch)
 		if err != nil {
-			return n, fmt.Errorf("índice de %s: %w", project.Slug, err)
+			return n, fmt.Errorf("índice de %s: %w", project.Slug, err) // idioma: no: registro o mensaje para quien opera
 		}
 		if len(res.Records) == 0 {
 			return n, nil
@@ -129,12 +129,12 @@ func indexRange(ctx context.Context, q store.Querier, jd *jigd.Client, project s
 		}
 		// Antes que el índice: con la fila de source_commits, la autoría del cambio nunca sale de un nombre ni de un token.
 		if err := markUploaded(ctx, q, project.ID, res.Records); err != nil {
-			return n, fmt.Errorf("índice de %s: historia traída: %w", project.Slug, err)
+			return n, fmt.Errorf("índice de %s: historia traída: %w", project.Slug, err) // idioma: no: registro o mensaje para quien opera
 		}
 		for _, r := range res.Records {
 			lowest = min(lowest, r.Tx)
 			if r.Motive, err = CleanMotive(ctx, q, project.ID, r.Motive, origin); err != nil {
-				return n, fmt.Errorf("índice de %s: %w", project.Slug, err)
+				return n, fmt.Errorf("índice de %s: %w", project.Slug, err) // idioma: no: registro o mensaje para quien opera
 			}
 			if err := upsert(ctx, q, project.ID, r); err != nil {
 				if SetAside(ctx, q, project, r.Tx, err) {
@@ -144,12 +144,12 @@ func indexRange(ctx context.Context, q store.Querier, jd *jigd.Client, project s
 				return n, err
 			}
 			if err := autoria.Observar(ctx, q, project.ID, r); err != nil && !SetAside(ctx, q, project, r.Tx, err) {
-				return n, fmt.Errorf("autoría de %s: %w", project.Slug, err)
+				return n, fmt.Errorf("autoría de %s: %w", project.Slug, err) // idioma: no: registro o mensaje para quien opera
 			}
 			n++
 		}
 		if lowest > to { // jig repite lo más nuevo en vez de seguir hacia atrás
-			return n, fmt.Errorf("índice de %s: la historia no avanza de página (@%d)", project.Slug, lowest)
+			return n, fmt.Errorf("índice de %s: la historia no avanza de página (@%d)", project.Slug, lowest) // idioma: no: registro o mensaje para quien opera
 		}
 		if lowest <= from {
 			return n, nil

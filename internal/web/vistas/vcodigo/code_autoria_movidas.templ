@@ -1,16 +1,19 @@
 package vcodigo
 
 import (
+	"context"
+
+	"jighub/internal/textos"
 	"jighub/internal/web/ui"
 	"jighub/internal/web/vistas/vbase"
 )
 
 // movieron concuerda el verbo con los cambios que movieron código.
-func movieron(txs []uint64) string {
+func movieron(ctx context.Context, txs []uint64) string {
 	if len(txs) == 1 {
-		return "movió"
+		return textos.RevisionCompararMovidasMovio.T(ctx)
 	}
-	return "movieron"
+	return textos.RevisionCompararMovidasMovieron.T(ctx)
 }
 
 templ movidasNote(vm vbase.FileVM) {
@@ -24,15 +27,15 @@ templ movidasNote(vm vbase.FileVM) {
 		<p class="aviso-autoria" role="note">
 			@ui.Icon("info")
 			<span>
-				{ txList(vm.Movidas.Txs) + " " + movieron(vm.Movidas.Txs) } código: las líneas con «↷» siguen a nombre de quien las escribió.
-				<a href={ templ.SafeURL(vm.MovidasHref(true)) }>Ver sin seguirlas</a>
+				{ txList(ctx, vm.Movidas.Txs) + " " + movieron(ctx, vm.Movidas.Txs) } { textos.RevisionCompararMovidasCodigo.T(ctx) }
+				<a href={ templ.SafeURL(vm.MovidasHref(true)) }>{ textos.RevisionCompararMovidasVerSinSeguir.T(ctx) }</a>
 			</span>
 		</p>
 	}
 	if vm.Movidas.Off && vm.BState == vbase.BlameReady {
 		<p class="aviso-autoria" role="note">
 			@ui.Icon("info")
-			<span>Sin seguir el código movido: cada línea es de quien la puso aquí. <a href={ templ.SafeURL(vm.MovidasHref(false)) }>Seguirlo</a></span>
+			<span>{ textos.RevisionCompararMovidasSinSeguir.T(ctx) } <a href={ templ.SafeURL(vm.MovidasHref(false)) }>{ textos.RevisionCompararMovidasSeguir.T(ctx) }</a></span>
 		</p>
 	}
 }

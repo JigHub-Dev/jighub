@@ -10,8 +10,10 @@ import (
 	"github.com/google/uuid"
 
 	"jighub/internal/community"
+	"jighub/internal/idioma"
 	"jighub/internal/labels"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/ui"
 	"jighub/internal/web/vistas/vbase"
 	"jighub/internal/web/vistas/vcomunidad"
@@ -32,7 +34,7 @@ func (s *Server) exploreStarters(w http.ResponseWriter, r *http.Request) {
 	if vm.ForAgents {
 		vm.Label = labels.AgentReady
 	}
-	vm.Page = s.liteUser(w, r, up, "inicio", "Para empezar", vbase.Crumb{Label: "Para empezar"})
+	vm.Page = s.liteUser(w, r, up, "inicio", textos.ComunidadPortalEmpezarTitulo.T(ctx), vbase.Crumb{Label: textos.ComunidadPortalEmpezarTitulo.T(ctx)})
 	pageN, _ := strconv.Atoi(q.Get("pagina"))
 	pageN = min(max(pageN, 1), 1000)
 	sq := community.StarterQuery{Label: vm.Label, Language: vm.Language, Limit: startersPageSize, Offset: (pageN - 1) * startersPageSize}
@@ -43,7 +45,7 @@ func (s *Server) exploreStarters(w http.ResponseWriter, r *http.Request) {
 		if vm.Everywhere {
 			visible, err := s.authz.VisibleProjects(ctx, actorOf(up))
 			if err != nil {
-				s.fail(w, r, http.StatusInternalServerError, "No pudimos leer tus proyectos", err.Error())
+				s.fail(w, r, http.StatusInternalServerError, textos.ComunidadPortalEmpezarNoProyectos.T(ctx), idioma.Mensaje(ctx, err))
 				return
 			}
 			for _, p := range visible {
@@ -71,7 +73,7 @@ func (s *Server) exploreStarters(w http.ResponseWriter, r *http.Request) {
 	}
 	res, err := s.com.Starters(ctx, sq)
 	if err != nil {
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer las issues para empezar", err.Error())
+		s.fail(w, r, http.StatusInternalServerError, textos.ComunidadPortalEmpezarNoIssues.T(ctx), idioma.Mensaje(ctx, err))
 		return
 	}
 	vm.Total = res.Total
@@ -92,7 +94,7 @@ func (s *Server) exploreStarters(w http.ResponseWriter, r *http.Request) {
 		if on {
 			next = ""
 		}
-		vm.Languages = append(vm.Languages, vcomunidad.FilterChip{Label: o.Value, N: vbase.ItoaC(o.N), On: on, Href: href(vm.ForAgents, next, 1)})
+		vm.Languages = append(vm.Languages, vcomunidad.FilterChip{Label: o.Value, N: idioma.Numero(ctx, o.N), On: on, Href: href(vm.ForAgents, next, 1)})
 	}
 	if vm.Language != "" && !seen { // un lenguaje de la URL que no está en la lista: sigue visible y se puede quitar
 		vm.Languages = append([]vcomunidad.FilterChip{{Label: vm.Language, On: true, Href: href(vm.ForAgents, "", 1)}}, vm.Languages...)
@@ -114,8 +116,8 @@ func (s *Server) exploreStarters(w http.ResponseWriter, r *http.Request) {
 	if vm.Language != "" { // la canónica quita el lenguaje: la página N de lo filtrado no es la N de la lista entera
 		canonPage = 1
 	}
-	vm.Meta = s.metaSite(up, "Issues para empezar en jighub",
-		"Issues abiertas de proyectos públicos de jig marcadas para quien llega: personas y agentes.",
+	vm.Meta = s.metaSite(ctx, up, textos.ComunidadPortalEmpezarMetaTitulo.T(ctx),
+		textos.ComunidadPortalEmpezarMetaDetalle.T(ctx),
 		vcomunidad.InOrg(vcomunidad.StartersHref(vm.ForAgents, "", canonPage), vm.Org), vm.Language != "" || vm.FirstHref != "" || vm.Everywhere)
 	s.render(w, r, http.StatusOK, vcomunidad.StartersPage(vm))
 }

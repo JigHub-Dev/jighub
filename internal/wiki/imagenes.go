@@ -17,6 +17,7 @@ import (
 	"jighub/internal/gallery"
 	"jighub/internal/purgados"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/udiff"
 )
 
@@ -33,6 +34,8 @@ type Image struct {
 	ByID       *uuid.UUID
 	At         time.Time
 }
+
+var errImageOwner = newError(http.StatusForbidden, textos.IssuesDWikiErrImagenDueno)
 
 // ImagePath es cómo se escribe una imagen dentro de una página: relativo, así sigue valiendo si cambian de nombre el
 // proyecto o su organización.
@@ -172,7 +175,7 @@ func (s *Service) DeleteImage(ctx context.Context, p store.Project, who Who, id 
 		return ErrNotFound
 	}
 	if who.Actor.Token != nil && !s.authz.Can(ctx, who.Actor, authz.ProjectWiki, authz.ProjectRes(p)) || !own && !mod {
-		return &Error{http.StatusForbidden, "Una imagen la borra quien la subió o quien mantiene el proyecto."}
+		return errImageOwner
 	}
 	if !mod { // haberla subido no basta: quien ya no puede editar la wiki no la cambia
 		if err := s.canEdit(ctx, p, who); err != nil {

@@ -1,8 +1,10 @@
 package vtrabajo
 
 import (
+	"context"
 	"github.com/a-h/templ"
 	"jighub/internal/issues"
+	"jighub/internal/textos"
 	"jighub/internal/web/ui"
 	"net/url"
 	"strconv"
@@ -47,10 +49,10 @@ func firstErrorField(vm IssueNewVM) string {
 }
 
 // formErrors es el resumen de errores, en el orden del formulario, con enlace a cada campo.
-func FormErrors(vm IssueNewVM) []ui.FormError {
+func FormErrors(ctx context.Context, vm IssueNewVM) []ui.FormError {
 	var out []ui.FormError
 	if vm.TitleError != "" {
-		out = append(out, ui.FormError{FieldID: "iss-titulo", Message: "Título: " + vm.TitleError})
+		out = append(out, ui.FormError{FieldID: "iss-titulo", Message: textos.IssuesNErrorTitulo.T(ctx, vm.TitleError)})
 	}
 	if vm.Chosen != nil {
 		for _, f := range vm.Chosen.Fields {

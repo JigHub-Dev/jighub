@@ -6,34 +6,9 @@ import (
 
 	"jighub/internal/api"
 	"jighub/internal/authz"
-	"jighub/internal/boards"
 	"jighub/internal/conv"
-	"jighub/internal/issues"
 	"jighub/internal/labels"
-	"jighub/internal/store"
 )
-
-// Los tableros igual: el campo y lo que admite.
-func TestElNoDeUnTableroDiceElCampo(t *testing.T) {
-	f := setup(t)
-	c := conv.New(f.pool, f.q)
-	l := labels.New(f.q, c)
-	svc := boards.New(f.pool, f.q, issues.New(f.pool, f.q, c, l), l)
-	f.a.SetBoards(api.BoardTools{Boards: svc, Access: boards.Access{Authz: authz.New(f.q)}})
-	if err := f.q.UpsertOrgMember(t.Context(), store.UpsertOrgMemberParams{OrgID: f.org.ID, UserID: f.ana.ID, Role: "maintainer"}); err != nil {
-		t.Fatal(err)
-	}
-	maint := f.token(t, f.ana, f.ana, authz.OrgRead, authz.OrgProjectCreate)
-	for _, c := range []struct{ cuerpo, campo string }{
-		{`{"title":""}`, "title"},
-		{`{"title":"x","visibility":"secreta"}`, "visibility"},
-	} {
-		code, obj, _ := f.send("POST", "/api/v1/orgs/acme/boards", maint, c.cuerpo)
-		if msg, d := errDetails(obj); code != 422 || d["field"] != c.campo {
-			t.Errorf("%s: %d %q %v, quería %s", c.cuerpo, code, msg, d, c.campo)
-		}
-	}
-}
 
 // El «no» a un dato dice en error.details qué campo es y qué admite.
 func TestElNoAUnDatoDiceElCampo(t *testing.T) {

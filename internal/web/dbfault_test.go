@@ -11,7 +11,6 @@ func TestDBCaidaNoEs404(t *testing.T) {
 	e.login(t)
 	paths := []string{
 		"/equipo/jig/issues", "/equipo/jig/issues/tablero", "/equipo/jig/issues/1", "/issues", "/ajustes",
-		"/equipo/tableros", "/equipo/tableros/1", "/equipo/tableros/1/buscar?q=fallo",
 		"/api/v1/projects/equipo/jig/issues",
 	}
 	if w := e.get(t, "/equipo/jig/issues"); w.Code != http.StatusOK {

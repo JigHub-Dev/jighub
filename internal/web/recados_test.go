@@ -78,33 +78,3 @@ func TestRecadosEnLaWeb(t *testing.T) {
 		t.Fatalf("retirado: %+v", got)
 	}
 }
-
-// Desde «me toca revisar», donde sale el agente atascado, se le contesta con un recado en un paso.
-func TestRecadoDesdeMeTocaRevisar(t *testing.T) {
-	e := newEnv(t)
-	e.login(t)
-	ctx := context.Background()
-	org, _ := e.q.GetOrgBySlug(ctx, "equipo")
-	p, err := e.q.GetProject(ctx, store.GetProjectParams{OrgID: org.ID, Slug: "jig"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	ana, _ := e.q.GetUserByHandle(ctx, "ana")
-	svc := issues.New(e.pool(t), e.q, conv.New(e.pool(t), e.q), labels.New(e.q, conv.New(e.pool(t), e.q)))
-	cp := conv.Project{ID: p.ID, OrgID: org.ID, Slug: p.Slug, OrgSlug: org.Slug}
-	if _, err := svc.SayProgress(ctx, cp, issues.Taker{Actor: conv.Actor{UserID: &ana.ID}, Agent: "claude-1"}, "", true); err != nil {
-		t.Fatal(err)
-	}
-	const page = "/por-revisar?de=todo"
-	if out := body(e.get(t, page)); !strings.Contains(out, `action="/equipo/jig/enjambre/recados"`) {
-		t.Fatal("la fila del atascado no ofrece el recado")
-	}
-	w := e.postForm(t, "/equipo/jig/enjambre/recados", url.Values{"volver": {page}, "agente": {"claude-1"}, "texto": {"usa la otra"}})
-	if got := w.Header().Get("Location"); got != page {
-		t.Errorf("volvió a %q", got)
-	}
-	got, err := svc.PendingErrands(ctx, issues.ErrandReader{Accounts: []uuid.UUID{ana.ID}, Agent: "claude-1"}, true)
-	if err != nil || len(got) != 1 {
-		t.Fatalf("recado: %v %+v", err, got)
-	}
-}

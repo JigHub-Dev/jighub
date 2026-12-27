@@ -11,16 +11,17 @@ import (
 	"jighub/internal/authz"
 	"jighub/internal/notify"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 )
 
 func (s *Server) areasPage(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	ctx := r.Context()
 	vm := vbase.AreasVM{Ref: ref}
-	vm.Page = s.lite(w, r, ref, u, "comunidad", "A quién preguntar", vbase.Crumb{Label: "Comunidad", Href: ref.Base() + "/comunidad"}, vbase.Crumb{Label: "A quién preguntar"})
+	vm.Page = s.lite(w, r, ref, u, "comunidad", textos.ComunidadGenteAPreguntar.T(ctx), vbase.Crumb{Label: textos.ComunidadGenteComunidad.T(ctx), Href: ref.Base() + "/comunidad"}, vbase.Crumb{Label: textos.ComunidadGenteAPreguntar.T(ctx)})
 	fail := func(err error) {
 		slog.ErrorContext(ctx, "a quién preguntar", "proyecto", ref.Project.ID, "error", err)
-		s.fail(w, r, http.StatusServiceUnavailable, "No pudimos leer quién mantiene cada parte", "jig o la base de datos no responden. Vuelve a cargar en unos segundos.")
+		s.fail(w, r, http.StatusServiceUnavailable, textos.ComunidadGenteMantieneNoLeido.T(ctx), textos.ComunidadGenteJigBaseNoResponde.T(ctx))
 	}
 	tx, err := s.tipOf(ctx, ref.Project)
 	if err != nil {

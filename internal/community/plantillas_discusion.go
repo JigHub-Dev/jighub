@@ -1,11 +1,12 @@
 package community
 
 import (
-	"fmt"
+	"context"
 	"slices"
 	"strings"
 
 	"jighub/internal/issues"
+	"jighub/internal/textos"
 )
 
 // Plantillas de discusión. Viven en el proyecto, como las de issue: un archivo `.jighub/DISCUSSION_TEMPLATE/<categoría>.md`,
@@ -48,6 +49,11 @@ func InheritedDiscussionTemplates(list []DiscussionTemplate, from string) []Disc
 // devuelve false con lo que no se puede leer, no es texto o pasa de issues.MaxTemplateFile. Un archivo que no vale no sale y
 // deja un aviso para quien mantiene el proyecto.
 func DiscussionTemplates(root map[string]string, read func(path string) (string, bool)) ([]DiscussionTemplate, []issues.Warning) {
+	return DiscussionTemplatesIn(enEspanol, root, read)
+}
+
+// DiscussionTemplatesIn es DiscussionTemplates con los avisos en el idioma de ctx.
+func DiscussionTemplatesIn(ctx context.Context, root map[string]string, read func(path string) (string, bool)) ([]DiscussionTemplate, []issues.Warning) {
 	var names []string
 	for low := range root {
 		if name, ok := strings.CutPrefix(low, DiscussionTemplateDir); ok && !strings.Contains(name, "/") && !strings.HasPrefix(name, ".") {
@@ -66,11 +72,11 @@ func DiscussionTemplates(root map[string]string, read func(path string) (string,
 		slug, isMD := strings.CutSuffix(name, ".md")
 		if !isMD {
 			if strings.HasSuffix(name, ".yml") || strings.HasSuffix(name, ".yaml") {
-				warn(path, "las plantillas de discusión son archivos `.md`; los formularios `.yml` no se usan aquí")
+				warn(path, textos.ComunidadDominioPlantillaDiscusionYml.T(ctx))
 			}
 			continue
 		}
-		left := fmt.Sprintf("se leen como mucho %d archivos y %d KiB, por nombre: el resto no se ofrece", issues.MaxTemplateFiles, issues.MaxTemplateBytes>>10)
+		left := textos.ComunidadDominioPlantillaDiscusionResto.T(ctx, issues.MaxTemplateFiles, issues.MaxTemplateBytes>>10)
 		if seen == issues.MaxTemplateFiles {
 			warn(path, left)
 			break
@@ -78,7 +84,7 @@ func DiscussionTemplates(root map[string]string, read func(path string) (string,
 		seen++
 		text, ok := read(path)
 		if !ok {
-			warn(path, fmt.Sprintf("no se pudo leer: tiene que ser texto de %d KiB como mucho", issues.MaxTemplateFile>>10))
+			warn(path, textos.ComunidadDominioPlantillaDiscusionLeer.T(ctx, issues.MaxTemplateFile>>10))
 			continue
 		}
 		if size += len(text); size > issues.MaxTemplateBytes {

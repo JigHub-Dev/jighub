@@ -1,19 +1,22 @@
 package web
 
 import (
+	"context"
 	"net/http"
 	"sort"
 	"strings"
 
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vapi"
 	"jighub/internal/web/vistas/vbase"
 	"jighub/internal/webhooks"
 )
 
 func (s *Server) apiDocs(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
 	spec := s.api.Build()
-	vm := vapi.APIDocsVM{Page: vbase.Page{Title: "Referencia de la API", Active: "api", Crumbs: []vbase.Crumb{{Label: "Referencia de la API"}}}, Spec: spec, BaseURL: strings.TrimRight(s.cfg.BaseURL, "/"),
-		Types: webhooks.Types, Samples: apiSamples(strings.TrimRight(s.cfg.BaseURL, "/"))}
+	vm := vapi.APIDocsVM{Page: vbase.Page{Title: textos.ProyectoAjustesAPITitulo.T(ctx), Active: "api", Crumbs: []vbase.Crumb{{Label: textos.ProyectoAjustesAPITitulo.T(ctx)}}}, Spec: spec, BaseURL: strings.TrimRight(s.cfg.BaseURL, "/"),
+		Types: webhooks.Types, Samples: apiSamples(ctx, strings.TrimRight(s.cfg.BaseURL, "/"))}
 	if u, ok := s.currentUser(r); ok {
 		vm.User = &u
 	}
@@ -36,12 +39,12 @@ func (s *Server) apiDocs(w http.ResponseWriter, r *http.Request) {
 	s.render(w, r, http.StatusOK, vapi.ApiDocsPage(vm))
 }
 
-func apiSamples(base string) map[string]string {
+func apiSamples(ctx context.Context, base string) map[string]string {
 	return map[string]string{
-		"curl": "curl -H \"Authorization: Bearer $JIGHUB_TOKEN\" \\\n  " + base + "/api/v1/projects/mi-org/mi-proyecto/changes?limit=5",
+		"curl": "curl -H \"Authorization: Bearer $JIGHUB_TOKEN\" \\\n  " + base + "/api/v1/projects/" + textos.ProyectoAjustesAPIEjOrg.T(ctx) + "/" + textos.ProyectoAjustesAPIEjProyecto.T(ctx) + "/changes?limit=5",
 		"node": `import crypto from "node:crypto"
 
-// body: el cuerpo tal como llegó (Buffer, sin parsear). header: Jighub-Signature.
+// ` + textos.ProyectoAjustesAPIEjCuerpo.T(ctx) + `
 export function verify(secret, header, body, toleranceSeconds = 300) {
   const parts = Object.fromEntries(header.split(",").map((p) => p.trim().split("=")))
   if (Math.abs(Date.now() / 1000 - Number(parts.t)) > toleranceSeconds) return false
@@ -60,7 +63,7 @@ def verify(secret: str, header: str, body: bytes, tolerance: int = 300) -> bool:
 		"go": `import "github.com/jighub-dev/jighub/sdk/go/jighub/webhooks"
 
 err := webhooks.Verify(secret, r.Header.Get("Jighub-Signature"), body, time.Now(), 5*time.Minute)`,
-		"badge": "[![tronco](" + base + "/mi-org/mi-proyecto/insignia/verde.svg)](" + base + "/mi-org/mi-proyecto)",
+		"badge": "[![" + textos.ProyectoAjustesAPIEjTronco.T(ctx) + "](" + base + "/" + textos.ProyectoAjustesAPIEjOrg.T(ctx) + "/" + textos.ProyectoAjustesAPIEjProyecto.T(ctx) + "/insignia/verde.svg)](" + base + "/" + textos.ProyectoAjustesAPIEjOrg.T(ctx) + "/" + textos.ProyectoAjustesAPIEjProyecto.T(ctx) + ")",
 		"payload": `{
   "id": "0b5c0e2e-4a53-4c73-9f35-7d0f0c9d8a11",
   "type": "land.created",
@@ -68,7 +71,7 @@ err := webhooks.Verify(secret, r.Header.Get("Jighub-Signature"), body, time.Now(
   "org": "acme",
   "project": { "slug": "api", "name": "API", "url": "` + base + `/acme/api" },
   "actor": "claude-ana",
-  "data": { "tx": 412, "agent": "claude-ana", "motive": "arregla el login", "task": "login", "url": "` + base + `/acme/api/cambio/412" }
+  "data": { "tx": 412, "agent": "claude-ana", "motive": "` + textos.ProyectoAjustesAPIEjMotivo.T(ctx) + `", "task": "login", "url": "` + base + `/acme/api/cambio/412" }
 }`,
 	}
 }

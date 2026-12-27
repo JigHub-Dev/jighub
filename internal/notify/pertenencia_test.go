@@ -1,6 +1,7 @@
 package notify_test
 
 import (
+	"context"
 	"strings"
 	"testing"
 
@@ -11,13 +12,13 @@ import (
 
 func TestTextoDeLosAvisosDePertenencia(t *testing.T) {
 	d := map[string]any{"organización": "acme", "equipo": "nucleo"}
-	if title, body, href := notify.MembershipText(audit.TeamJoined, "ana", d); title == "" || !strings.Contains(body, "@ana") || href != "/orgs/acme/equipos/nucleo" {
+	if title, body, href := notify.MembershipText(context.Background(), audit.TeamJoined, "ana", d); title == "" || !strings.Contains(body, "@ana") || href != "/orgs/acme/equipos/nucleo" {
 		t.Fatalf("entrada: %q %q %q", title, body, href)
 	}
-	if _, body, _ := notify.MembershipText(audit.OrgRemoved, "ana", d); strings.Contains(body, "@ana") {
+	if _, body, _ := notify.MembershipText(context.Background(), audit.OrgRemoved, "ana", d); strings.Contains(body, "@ana") {
 		t.Fatalf("la salida no dice quién: %q", body)
 	}
-	if title, _, _ := notify.MembershipText(audit.TeamLeft, "ana", map[string]any{"organización": "acme"}); title != "" {
+	if title, _, _ := notify.MembershipText(context.Background(), audit.TeamLeft, "ana", map[string]any{"organización": "acme"}); title != "" {
 		t.Fatalf("sin equipo no hay aviso: %q", title)
 	}
 }

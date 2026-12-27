@@ -19,8 +19,6 @@ import (
 
 const orgHereRoute = "GET /api/v1/orgs/{org}/what-can-i-do"
 
-const hereBoardsLabel = "Cambiar los tableros de la organización"
-
 // hereOwners es cuántos dueños se nombran; todos, en GET /orgs/{org}/members?role=owner.
 const hereOwners = 10
 
@@ -67,11 +65,6 @@ func (a *API) whatCanIDoInOrg(w http.ResponseWriter, r *http.Request, c caller) 
 	for _, act := range authz.OrgActions() {
 		if authz.NeedsOf(act).HumanOnly && !authz.IsTokenMarked(authz.TokenPermission(act)) {
 			out.PeopleOnly = append(out.PeopleOnly, authz.ActionLabel(act))
-		}
-		// Cambiar tableros pide org.project.create, pero sin la política de quién crea proyectos ni la de quién los registra
-		// (boards.Access.CanEdit): se dice aparte, porque lo de «crear proyectos» puede salir negado.
-		if act == authz.OrgProjectCreate && a.d.Authz.Can(authz.ForBoards(ctx), c.actor, act, res) {
-			out.Can = append(out.Can, hereActionJSON{Permission: string(act), Label: hereBoardsLabel})
 		}
 		d := hereDeniedJSON{Permission: string(act), Label: authz.ActionLabel(act)}
 		switch {

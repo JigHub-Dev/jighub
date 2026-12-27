@@ -12,7 +12,6 @@ package plantexto
 
 import (
 	"context"
-	"fmt"
 	"regexp"
 	"slices"
 	"strconv"
@@ -20,6 +19,8 @@ import (
 	"unicode"
 
 	"jighub/internal/ajeno"
+	"jighub/internal/idioma"
+	"jighub/internal/textos"
 )
 
 // Task es una línea de tarea. Line es su número de línea en el texto; BlockedBy, los ID de las que espera, ya resueltos.
@@ -57,13 +58,32 @@ type Plan struct {
 type Problem struct {
 	Line int
 	Msg  string
+	// en es Msg en inglés; vacío en los problemas que arma quien llama, que ya vienen en su idioma.
+	en string
 }
 
-func (p Problem) String() string {
-	if p.Line == 0 {
-		return p.Msg
+// enEspanol e enIngles escriben cada problema en sus dos idiomas al leerlo.
+var (
+	enEspanol = idioma.Con(context.Background(), string(idioma.ES))
+	enIngles  = idioma.Con(context.Background(), string(idioma.EN))
+)
+
+func problema(line int, say func(context.Context) string) Problem {
+	return Problem{Line: line, Msg: say(enEspanol), en: say(enIngles)}
+}
+
+func (p Problem) String() string { return p.Decir(enEspanol) }
+
+// Decir es String en el idioma de ctx.
+func (p Problem) Decir(ctx context.Context) string {
+	msg := p.Msg
+	if p.en != "" && idioma.Actual(ctx) == idioma.EN {
+		msg = p.en
 	}
-	return "Línea " + strconv.Itoa(p.Line) + ": " + p.Msg
+	if p.Line == 0 {
+		return msg
+	}
+	return textos.CuentasDatosPlanLinea.T(ctx, p.Line, msg)
 }
 
 // keys son los datos que admite una línea de tarea.
@@ -86,7 +106,7 @@ func Parse(text string) (Plan, []Problem) {
 		return leido{plan, problemas}, nil
 	})
 	if err != nil {
-		return Plan{}, []Problem{{Line: 1, Msg: "no se pudo analizar el texto"}}
+		return Plan{}, []Problem{problema(1, textos.CuentasDatosPlanNoAnalizado.T)}
 	}
 	return r.plan, r.problemas
 }
@@ -94,9 +114,9 @@ func Parse(text string) (Plan, []Problem) {
 func parseHere(text string) (Plan, []Problem) {
 	var plan Plan
 	var problems []Problem
-	bad := func(line int, format string, a ...any) {
+	bad := func(line int, say func(context.Context) string) {
 		if len(problems) < maxProblems {
-			problems = append(problems, Problem{Line: line, Msg: fmt.Sprintf(format, a...)})
+			problems = append(problems, problema(line, say))
 		}
 	}
 	full := false
@@ -108,7 +128,7 @@ func parseHere(text string) (Plan, []Problem) {
 		case line == "":
 		case line == "#" || strings.HasPrefix(line, "# "):
 			if plan.Title != "" {
-				bad(n, "el título del trabajo ya estaba: solo una línea empieza por «# »")
+				bad(n, textos.CuentasDatosPlanTituloRepetido.T)
 				continue
 			}
 			plan.Title = strings.TrimSpace(line[1:])
@@ -117,7 +137,7 @@ func parseHere(text string) (Plan, []Problem) {
 		case len(plan.Tasks) == maxTasks:
 			if !full {
 				full = true
-				bad(n, "desde aquí no se lee: el plan tiene más de %d tareas", maxTasks)
+				bad(n, func(ctx context.Context) string { return textos.CuentasDatosPlanDemasiadas.T(ctx, maxTasks) })
 			}
 		default:
 			t, refs := task(n, line, bad)
@@ -126,7 +146,7 @@ func parseHere(text string) (Plan, []Problem) {
 	}
 	plan.Body = strings.TrimSpace(strings.Join(body, "\n"))
 	if len(plan.Tasks) == 0 {
-		bad(0, "Escribe las tareas, una por línea.")
+		bad(0, textos.CuentasDatosPlanEscribe.T)
 		return plan, problems
 	}
 
@@ -137,7 +157,7 @@ func parseHere(text string) (Plan, []Problem) {
 			t.ID = strconv.Itoa(k + 1)
 		}
 		if known[t.ID] {
-			bad(t.Line, "el nombre «%s» está repetido (una tarea sin nombre se llama por su número)", t.ID)
+			bad(t.Line, func(ctx context.Context) string { return textos.CuentasDatosPlanRepetido.T(ctx, t.ID) })
 		}
 		known[t.ID] = true
 	}
@@ -148,13 +168,13 @@ func parseHere(text string) (Plan, []Problem) {
 			if !known[id] {
 				n, err := strconv.Atoi(ref)
 				if err != nil || n < 1 || n > len(plan.Tasks) {
-					bad(t.Line, "depende de «%s», que no está en el plan", ref)
+					bad(t.Line, func(ctx context.Context) string { return textos.CuentasDatosPlanNoEsta.T(ctx, ref) })
 					continue
 				}
 				id = plan.Tasks[n-1].ID
 			}
 			if id == t.ID {
-				bad(t.Line, "depende de sí misma")
+				bad(t.Line, textos.CuentasDatosPlanDeSiMisma.T)
 				continue
 			}
 			if !slices.Contains(t.BlockedBy, id) {
@@ -163,14 +183,16 @@ func parseHere(text string) (Plan, []Problem) {
 		}
 	}
 	if lines := cycle(plan.Tasks); len(lines) > 0 {
-		bad(0, "Hay un ciclo de dependencias: las tareas de las líneas %s se esperan entre sí.", strings.Join(lines, ", "))
+		bad(0, func(ctx context.Context) string {
+			return textos.CuentasDatosPlanCiclo.T(ctx, strings.Join(lines, ", "))
+		})
 	}
 	slices.SortStableFunc(problems, func(a, b Problem) int { return a.Line - b.Line })
 	return plan, problems
 }
 
 // task lee una línea de tarea y devuelve además lo que dice «tras».
-func task(n int, line string, bad func(int, string, ...any)) (Task, []string) {
+func task(n int, line string, bad func(int, func(context.Context) string)) (Task, []string) {
 	t := Task{Line: n}
 	// Pegar una lista de Markdown también vale: se quitan la viñeta y la casilla.
 	for _, mark := range []string{"- ", "* "} {
@@ -197,11 +219,11 @@ func task(n int, line string, bad func(int, string, ...any)) (Task, []string) {
 		if closed && name.MatchString(id) {
 			t.ID, head = id, strings.TrimSpace(title)
 		} else {
-			bad(n, "el nombre entre corchetes lleva hasta 40 letras sin tilde, números, punto, guion o guion bajo, como [api]")
+			bad(n, textos.CuentasDatosPlanNombre.T)
 		}
 	}
 	if t.Title = head; t.Title == "" {
-		bad(n, "falta el título de la tarea")
+		bad(n, textos.CuentasDatosPlanSinTitulo.T)
 	}
 	var after []string
 	seen := map[string]bool{}
@@ -212,15 +234,17 @@ func task(n int, line string, bad func(int, string, ...any)) (Task, []string) {
 		key, value, ok := strings.Cut(part, ":")
 		key, value = strings.ToLower(strings.TrimSpace(key)), strings.TrimSpace(value)
 		if !ok || !slices.Contains(keys, key) {
-			bad(n, "«%s» no es un dato de tarea: usa %s. Si la barra es parte del título, escríbela \\|", part, strings.Join(keys, ", "))
+			bad(n, func(ctx context.Context) string {
+				return textos.CuentasDatosPlanNoEsDato.T(ctx, part, strings.Join(keys, ", "))
+			})
 			continue
 		}
 		if value == "" {
-			bad(n, "«%s:» no dice nada", key)
+			bad(n, func(ctx context.Context) string { return textos.CuentasDatosPlanDatoVacio.T(ctx, key) })
 			continue
 		}
 		if seen[key] {
-			bad(n, "«%s» está dos veces", key)
+			bad(n, func(ctx context.Context) string { return textos.CuentasDatosPlanDosVeces.T(ctx, key) })
 			continue
 		}
 		seen[key] = true

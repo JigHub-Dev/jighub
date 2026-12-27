@@ -546,16 +546,6 @@ func caseEnsureStopsWithContextAndResumes(t *testing.T, pool *pgxpool.Pool) {
 	}
 }
 
-func caseMigrationUsesPublicTrigramOpclass(t *testing.T, pool *pgxpool.Pool) {
-	var def string
-	if err := pool.QueryRow(context.Background(), `SELECT indexdef FROM pg_indexes WHERE indexname = 'code_file_trgm' AND schemaname = current_schema()`).Scan(&def); err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(def, "gin_trgm_ops") || !strings.Contains(def, "USING gin") {
-		t.Errorf("índice: %s", def)
-	}
-}
-
 func caseTotalLimitStopsNewProjectsOnly(t *testing.T, pool *pgxpool.Pool) {
 	old := newFixture(t, pool)
 	old.index(t, 1)
@@ -829,5 +819,4 @@ func TestCodeSearch(t *testing.T) {
 	t.Run("InterruptedSweepLosesNothing", func(t *testing.T) { caseInterruptedSweepLosesNothing(t, pool) })
 	t.Run("TipDisplacesWhatItNoLongerUses", func(t *testing.T) { caseTipDisplacesWhatItNoLongerUses(t, pool) })
 	t.Run("EnsureStopsWithContextAndResumes", func(t *testing.T) { caseEnsureStopsWithContextAndResumes(t, pool) })
-	t.Run("MigrationUsesPublicTrigramOpclass", func(t *testing.T) { caseMigrationUsesPublicTrigramOpclass(t, pool) })
 }

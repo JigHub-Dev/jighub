@@ -7,6 +7,8 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+
+	"jighub/internal/textos"
 )
 
 func (s *Server) environmentBadge(w http.ResponseWriter, r *http.Request) {
@@ -20,11 +22,11 @@ func (s *Server) environmentBadge(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	tx, shown, err := s.deploys.Badge(r.Context(), p, name)
-	b, status := Badge{Kind: badgeVersion, Label: clip(name, 40), Value: "nada todavía"}, http.StatusOK
+	b, status := Badge{Kind: badgeVersion, Label: clip(name, 40), Value: textos.EntregaDBadgeNothingYet.T(r.Context())}, http.StatusOK
 	switch {
 	case err != nil:
 		s.logErr(r, err)
-		b.Kind, b.Value, status = badgeSinDatos, "sin datos", http.StatusServiceUnavailable
+		b.Kind, b.Value, status = badgeSinDatos, textos.ComunidadGenteInsSinDatos.T(r.Context()), http.StatusServiceUnavailable
 	case !shown:
 		badgeNotFound(w)
 		return

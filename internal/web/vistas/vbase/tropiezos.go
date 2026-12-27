@@ -35,5 +35,3 @@ type TropiezosVM struct {
 	Flash     string
 	Hidden    bool // jig no entrega los tropiezos con el permiso de la persona: la página abre y lo dice
 }
-
-const TropiezoFueraDelProyecto = "Se da también fuera de este proyecto: lo marca como resuelto quien administra el servidor de jig."

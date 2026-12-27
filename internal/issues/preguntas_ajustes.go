@@ -8,7 +8,9 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"jighub/internal/conv"
+	"jighub/internal/idioma"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // Plazo y topes de las preguntas de un proyecto. Sin fila guardada rigen los de fábrica. Los cambia una persona con los
@@ -33,7 +35,7 @@ const (
 )
 
 // ErrQuestionSettings dice que una cifra se sale de su margen.
-var ErrQuestionSettings = errors.New("el plazo va de 1 a 720 horas; por agente, de 1 a 50; por responsable y en el proyecto, de 1 a 150; en 24 horas, de 1 a 1000")
+var ErrQuestionSettings = idioma.NuevoError(textos.IssuesEPreguntaAjustes)
 
 // DefaultQuestionLimits son los de un proyecto que no los ha cambiado.
 func DefaultQuestionLimits() QuestionLimits {

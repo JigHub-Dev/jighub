@@ -1,20 +1,23 @@
 package vcuentas
 
 import (
+	"context"
+
 	"jighub/internal/accounts"
+	"jighub/internal/textos"
 )
 
 // ssoRuleText dice qué da una regla.
-func ssoRuleText(r accounts.SSOGroupRule) string {
+func ssoRuleText(ctx context.Context, r accounts.SSOGroupRule) string {
 	out := ""
 	if r.Role != "" {
-		out = "Rol de " + r.Role.Label()
+		out = textos.CuentasEmpresaSSORolDe.T(ctx, roleName(ctx, r.Role))
 	}
 	if r.Team != "" {
 		if out != "" {
-			out += " y "
+			out += " " + textos.CuentasEmpresaSSOY.T(ctx) + " "
 		}
-		out += "equipo " + r.TeamName
+		out += textos.CuentasEmpresaSSOEquipoRegla.T(ctx, r.TeamName)
 	}
 	return out
 }

@@ -1,6 +1,7 @@
 package vbase
 
 import (
+	"jighub/internal/textos"
 	"jighub/internal/prevision"
 	"jighub/internal/web/ui"
 )
@@ -9,7 +10,7 @@ import (
 
 templ SwarmForecastPanel(f *prevision.Forecast) {
 	if f != nil {
-		@ui.Panel(ui.PanelProps{Title: "Cuánto queda (estimación)"}) {
+		@ui.Panel(ui.PanelProps{Title: textos.RevisionUnionCuantoQueda.T(ctx)}) {
 			@swarmForecastLines(f)
 		}
 	}
@@ -17,9 +18,9 @@ templ SwarmForecastPanel(f *prevision.Forecast) {
 
 templ swarmForecastLines(f *prevision.Forecast) {
 	<ul class="lista-agentes" role="list">
-		for _, l := range f.Lines() {
+		for _, l := range f.LinesIn(ctx) {
 			<li><p class="sub-hecho">{ l }</p></li>
 		}
 	</ul>
-	<p class="caja-nota">{ f.Note }</p>
+	<p class="caja-nota">{ f.NoteIn(ctx) }</p>
 }

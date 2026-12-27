@@ -16,8 +16,10 @@ import (
 	"jighub/internal/accounts"
 	"jighub/internal/audit"
 	"jighub/internal/authz"
+	"jighub/internal/idioma"
 	"jighub/internal/rls"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 )
 
@@ -31,10 +33,10 @@ func init() {
 		g.HandleFunc("POST /orgs/{org}/reglas/revocar", s.acct(s.orgRulesRevoke))
 		p.HandleFunc("POST /{org}/{proj}/ajustes/reglas/revocar", s.project(s.projRulesRevoke))
 	})
-	vbase.AuditLabels[audit.OrgRulesChanged] = "Cambió las reglas de la organización"
-	vbase.AuditLabels[audit.ProjectRulesChanged] = "Cambió las reglas del proyecto"
-	vbase.AuditLabels[audit.OrgTokensCut] = "Revocó las credenciales que no cumplían la caducidad"
-	vbase.AuditLabels[audit.ProjectTokensCut] = "Cortó en el proyecto las credenciales que no cumplían la caducidad"
+	vbase.AuditLabels[audit.OrgRulesChanged] = textos.ProyectoAjustesAuditReglasOrg.En(idioma.ES)
+	vbase.AuditLabels[audit.ProjectRulesChanged] = textos.ProyectoAjustesAuditReglasProyecto.En(idioma.ES)
+	vbase.AuditLabels[audit.OrgTokensCut] = textos.ProyectoAjustesAuditCortadasOrg.En(idioma.ES)
+	vbase.AuditLabels[audit.ProjectTokensCut] = textos.ProyectoAjustesAuditCortadasProyecto.En(idioma.ES)
 }
 
 // canDirect dice si u entra al tronco sin pasar por una propuesta: puede escribir y el proyecto no exige revisión.
@@ -63,7 +65,7 @@ func formDays(r *http.Request) (int, error) {
 	}
 	n, err := strconv.Atoi(raw)
 	if err != nil || n < 1 || n > accounts.MaxRuleTokenDays {
-		return 0, &accounts.Error{Kind: accounts.KindInvalid, Msg: "La caducidad máxima va de 1 a " + strconv.Itoa(accounts.MaxRuleTokenDays) + " días, o vacía para no poner tope. No se guardó nada."}
+		return 0, &accounts.Error{Kind: accounts.KindInvalid, Msg: textos.ProyectoAjustesRegDias.T(r.Context(), accounts.MaxRuleTokenDays)}
 	}
 	return n, nil
 }
@@ -94,15 +96,15 @@ func (s *Server) orgRules(w http.ResponseWriter, r *http.Request, u store.User, 
 	}
 	if err != nil {
 		s.logErr(r, err)
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer las reglas", "No se cambió nada. Vuelve a cargar la página.")
+		s.fail(w, r, http.StatusInternalServerError, textos.ProyectoAjustesRegNoLeidas.T(ctx), textos.ProyectoAjustesRegRecarga.T(ctx))
 		return
 	}
 	role, _ := s.authz.OrgRole(ctx, c.Actor, org.ID)
-	base := s.orgBase(w, r, u, c, org, role, "reglas", "Reglas")
+	base := s.orgBase(w, r, u, c, org, role, "reglas", textos.ProyectoAjustesRegTitulo.T(ctx))
 	floor, err := s.accounts.ReviewFloor(ctx, org.ID)
 	if err != nil {
 		s.logErr(r, err)
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer las reglas", "No se cambió nada. Vuelve a cargar la página.")
+		s.fail(w, r, http.StatusInternalServerError, textos.ProyectoAjustesRegNoLeidas.T(ctx), textos.ProyectoAjustesRegRecarga.T(ctx))
 		return
 	}
 	s.render(w, r, http.StatusOK, vbase.OrgRulesPage(vbase.OrgRulesVM{OrgVM: base, Rules: rules, Report: rep, StrongAuth: org.RequireStrongAuth, Privileges: priv, Floor: floor}))
@@ -122,11 +124,11 @@ func (s *Server) orgRulesSave(w http.ResponseWriter, r *http.Request, u store.Us
 		err = s.accounts.SetOrgRules(r.Context(), c, org, accounts.OrgRulesInput{MaxVisibility: formVal(r, "visibilidad_maxima"), RequireReview: formVal(r, "revision") == "si", MaxTokenDays: days,
 			ForbidPushMirror: formVal(r, "sin_envio") == "si", Review: floor})
 	}
-	s.finish(w, r, "/orgs/"+org.Slug+"/reglas", err, "Reglas guardadas. Nada de lo que ya existía cambió: mira abajo lo que no cumple.")
+	s.finish(w, r, "/orgs/"+org.Slug+"/reglas", err, textos.ProyectoAjustesRegGuardadas.T(r.Context()))
 }
 
 func (s *Server) projRules(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
-	base, _, ok := s.settingsBase(w, r, ref, u, "reglas", "Reglas")
+	base, _, ok := s.settingsBase(w, r, ref, u, "reglas", textos.ProyectoAjustesRegTitulo.T(r.Context()))
 	if !ok {
 		return
 	}
@@ -138,7 +140,7 @@ func (s *Server) projRules(w http.ResponseWriter, r *http.Request, ref vbase.Pro
 	}
 	if err != nil {
 		s.logErr(r, err)
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer las reglas", "No se cambió nada. Vuelve a cargar la página.")
+		s.fail(w, r, http.StatusInternalServerError, textos.ProyectoAjustesRegNoLeidas.T(ctx), textos.ProyectoAjustesRegRecarga.T(ctx))
 		return
 	}
 	vm := vbase.ProjectRulesVM{ProjectSettingsVM: base, OrgRules: org, Own: own}
@@ -152,7 +154,7 @@ func (s *Server) projRules(w http.ResponseWriter, r *http.Request, ref vbase.Pro
 	}
 	if err != nil {
 		s.logErr(r, err)
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer las reglas", "No se cambió nada. Vuelve a cargar la página.")
+		s.fail(w, r, http.StatusInternalServerError, textos.ProyectoAjustesRegNoLeidas.T(ctx), textos.ProyectoAjustesRegRecarga.T(ctx))
 		return
 	}
 	vm.Derived = len(stopped) > 0
@@ -168,7 +170,7 @@ func (s *Server) projRulesSave(w http.ResponseWriter, r *http.Request, ref vbase
 	if err == nil {
 		err = s.accounts.SetProjectRules(r.Context(), c, ref.Project, accounts.ProjectRulesInput{RequireReview: formVal(r, "revision") == "si", MaxTokenDays: days})
 	}
-	s.finish(w, r, ref.Base()+"/ajustes/reglas", err, "Reglas del proyecto guardadas.")
+	s.finish(w, r, ref.Base()+"/ajustes/reglas", err, textos.ProyectoAjustesRegProyectoGuardadas.T(r.Context()))
 }
 
 func (s *Server) orgRulesRevoke(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
@@ -177,7 +179,7 @@ func (s *Server) orgRulesRevoke(w http.ResponseWriter, r *http.Request, u store.
 		return
 	}
 	res, err := s.accounts.CutOrgTokens(r.Context(), c, org)
-	done := "Listo: lo que no cumplía ya no sirve en la organización. Revocadas del todo: " + strconv.Itoa(res.Tokens+res.Grants+res.Scim) + "."
+	done := textos.ProyectoAjustesRegCortadoOrg.T(r.Context(), res.Tokens+res.Grants+res.Scim)
 	s.finish(w, r, "/orgs/"+org.Slug+"/reglas", err, done)
 }
 
@@ -187,5 +189,5 @@ func (s *Server) projRulesRevoke(w http.ResponseWriter, r *http.Request, ref vba
 		return
 	}
 	err := s.accounts.CutProjectTokens(r.Context(), c, ref.Project)
-	s.finish(w, r, ref.Base()+"/ajustes/reglas", err, "Listo: lo que no cumplía ya no sirve en este proyecto.")
+	s.finish(w, r, ref.Base()+"/ajustes/reglas", err, textos.ProyectoAjustesRegCortadoProyecto.T(r.Context()))
 }

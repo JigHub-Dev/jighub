@@ -64,7 +64,8 @@ The large choices behind jighub, and what each one costs. Terms such as land, tr
 
 - Context: every extra service is something a self-hosted installation has to run.
 - Chosen: PostgreSQL holds accounts, permissions, conversations, audit and the job queue (River). Code search uses
-  it to preselect files. Uploaded files are kept on disk.
+  it to preselect files; under row-level security it cannot use a trigram index for that, so the index exists only
+  where the database role bypasses it. Uploaded files are kept on disk.
 - Discarded: a separate queue or cache service.
 - Cost: all load lands on one database. Object storage for user files is not implemented.
 
@@ -140,3 +141,12 @@ The large choices behind jighub, and what each one costs. Terms such as land, tr
   (`internal/pintor`). If it fails, the text is shown unformatted.
 - Discarded: fixing each hostile input inside the server process.
 - Cost: more memory and process management.
+
+## 18. The web in English and Spanish
+
+- Context: the web started in Spanish only.
+- Chosen: English by default; the language saved in the account wins, then the browser's. Interface texts are Go
+  values with both languages, and one that lacks a language does not compile (`internal/textos`, `internal/idioma`;
+  see [web](07-web.md), "Language").
+- Cost: every text is written twice. The conversion is not finished, and the API, MCP, `jh` and exported files are in
+  Spanish.

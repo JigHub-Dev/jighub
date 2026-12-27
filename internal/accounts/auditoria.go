@@ -13,6 +13,7 @@ import (
 	"jighub/internal/authz"
 	"jighub/internal/campoerr"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // Límites de la búsqueda y de la exportación de la auditoría.
@@ -46,7 +47,9 @@ func (f AuditFilter) Normalize(now time.Time) (AuditFilter, error) {
 	switch f.Result {
 	case "", audit.OK, audit.Denied, audit.Failed:
 	default:
-		return f, atField(invalid("El resultado debe ser %s, %s o %s.", audit.OK, audit.Denied, audit.Failed),
+		return f, atField(errVisto(KindInvalid, func(ctx context.Context) string {
+			return textos.OrgAErrAuditResult.T(ctx, audit.OK, audit.Denied, audit.Failed)
+		}),
 			campoerr.Dato{Field: "result", Allowed: []string{audit.OK, audit.Denied, audit.Failed}})
 	}
 	if f.From.IsZero() {
@@ -56,10 +59,10 @@ func (f AuditFilter) Normalize(now time.Time) (AuditFilter, error) {
 		f.Until = now.Add(24 * time.Hour)
 	}
 	if !f.Until.After(f.From) {
-		return f, invalid("La fecha final debe ser posterior a la inicial.")
+		return f, errFijo(KindInvalid, textos.OrgAErrAuditDates)
 	}
 	if len(f.Text) > 200 || len(f.ResourceID) > 200 {
-		return f, invalid("El texto de búsqueda es demasiado largo.")
+		return f, errFijo(KindInvalid, textos.OrgAErrAuditSearchLong)
 	}
 	return f, nil
 }
@@ -67,7 +70,7 @@ func (f AuditFilter) Normalize(now time.Time) (AuditFilter, error) {
 // Summary describe los filtros puestos (para el detalle de la exportación): solo los que tienen valor.
 func (f AuditFilter) Summary() map[string]any {
 	m := map[string]any{"desde": f.From.UTC().Format(time.RFC3339), "hasta": f.Until.UTC().Format(time.RFC3339)}
-	for k, v := range map[string]string{"actor": f.Actor, "acción": f.Action, "resultado": f.Result, "recurso_tipo": f.ResourceKind, "recurso_id": f.ResourceID, "texto": f.Text} {
+	for k, v := range map[string]string{"actor": f.Actor, "acción": f.Action, "resultado": f.Result, "recurso_tipo": f.ResourceKind, "recurso_id": f.ResourceID, "texto": f.Text} { // idioma: no, auditoría
 		if v != "" {
 			m[k] = v
 		}
@@ -178,7 +181,7 @@ func (s *Service) OpenAuditExport(ctx context.Context, c Caller, org *store.Orga
 		return nil, err
 	}
 	if format != "csv" && format != "jsonl" {
-		return nil, atField(invalid("El formato de exportación es csv o jsonl."), campoerr.Dato{Field: "format", Allowed: []string{"csv", "jsonl"}})
+		return nil, atField(errFijo(KindInvalid, textos.OrgAErrExportFormat), campoerr.Dato{Field: "format", Allowed: []string{"csv", "jsonl"}})
 	}
 	f, err := f.Normalize(s.now())
 	if err != nil {

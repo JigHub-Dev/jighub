@@ -1,12 +1,16 @@
 package vcuentas
 
 import (
-	"fmt"
-	"jighub/internal/incidentes"
-	"jighub/internal/jigd"
-	"jighub/internal/web/vistas/vbase"
+	"context"
 	"strings"
 	"time"
+
+	"jighub/internal/idioma"
+	"jighub/internal/incidentes"
+	"jighub/internal/issues"
+	"jighub/internal/jigd"
+	"jighub/internal/textos"
+	"jighub/internal/web/vistas/vbase"
 )
 
 // IncidentVM es el incidente abierto.
@@ -35,31 +39,46 @@ type RetenidoVM struct {
 }
 
 // Why dice por qué quedó retenido, según lo que dijo jig.
-func (h RetenidoVM) Why() string {
+func (h RetenidoVM) Why(ctx context.Context) string {
 	if h.Back != "" {
-		return "Este cambio " + h.Back + "."
+		return textos.CuentasEmpresaVerifVuelto.T(ctx, h.backIn(ctx))
 	}
-	said := strings.Join(h.Said, "\n")
 	switch {
-	case strings.Contains(said, "solo cambia jig.toml"):
-		return "Solo cambia las reglas del proyecto (jig.toml), y eso el servidor no lo deshace por su cuenta."
-	case strings.Contains(said, "no lo confirma"):
-		return "Una segunda ejecución de las pruebas no le dio la razón a la primera, así que el servidor no revierte."
+	case h.Says(jigd.SaidConfigOnly):
+		return textos.CuentasEmpresaVerifSoloReglas.T(ctx)
+	case h.Says(jigd.SaidNotConfirmed):
+		return textos.CuentasEmpresaVerifNoConfirma.T(ctx)
 	}
-	why := "Solo un runner ha dicho que este cambio rompe las pruebas y ningún otro lo ha confirmado, así que el servidor no revierte. Para que revierta solo hace falta un segundo runner con otra clave."
-	if strings.Contains(said, "comparten responsable") {
-		return why + " Los que hay son del mismo responsable y cuentan como uno, salvo que la instalación lleve trust_own_org_runners."
+	why := textos.CuentasEmpresaVerifUnSoloRunner.T(ctx)
+	if h.Says(jigd.SaidSameResponsible) {
+		return why + " " + textos.CuentasEmpresaVerifMismoDueno.T(ctx)
 	}
-	return why + " Si los dos son del mismo responsable, la instalación tiene que llevar además trust_own_org_runners."
+	return why + " " + textos.CuentasEmpresaVerifSiMismoDueno.T(ctx)
+}
+
+// backIn es Back en el idioma de ctx: en español, tal cual llegó; en otro, rehecho con lo que dice jig.
+func (h RetenidoVM) backIn(ctx context.Context) string {
+	if idioma.Actual(ctx) == idioma.ES || h.RevertedBy == 0 {
+		return h.Back
+	}
+	out := textos.CuentasEmpresaVerifVolvio.T(ctx, h.RevertedBy, h.BackBy)
+	if len(h.BackPaths) == 0 {
+		return out
+	}
+	paths := make([]string, len(h.BackPaths))
+	for i, p := range h.BackPaths {
+		paths[i], _ = issues.VisibleLine(p)
+	}
+	return out + " (" + strings.Join(paths, ", ") + ")"
 }
 
 // State dice cómo está el verde respecto al cambio.
-func (h RetenidoVM) State() string {
+func (h RetenidoVM) State(ctx context.Context) string {
 	switch {
 	case h.StillRed:
-		return fmt.Sprintf("El verde no avanza más allá mientras las pruebas sigan en rojo por @%d, y una rotura nueva quedaría tapada.", h.Tx)
+		return textos.CuentasEmpresaVerifSigueRojo.T(ctx, h.Tx)
 	case h.Green != nil:
-		return fmt.Sprintf("Las pruebas ya pasan en @%d, pero nadie ha cerrado la sospecha.", *h.Green)
+		return textos.CuentasEmpresaVerifYaPasan.T(ctx, *h.Green)
 	}
 	return ""
 }
@@ -113,6 +132,35 @@ type VerifyVM struct {
 // reasonLabel dice en una frase por qué jig abrió el incidente.
 func ReasonLabel(r string) string { return incidentes.Razon(r) }
 
+// ReasonLabelIn es ReasonLabel en el idioma de ctx.
+func ReasonLabelIn(ctx context.Context, r string) string {
+	switch r {
+	case "multiple_culprits":
+		return textos.CuentasEmpresaVerifRazonVarios.T(ctx)
+	case "interaction":
+		return textos.CuentasEmpresaVerifRazonJuntos.T(ctx)
+	case "no_baseline":
+		return textos.CuentasEmpresaVerifRazonSinVerde.T(ctx)
+	case "search_exhausted":
+		return textos.CuentasEmpresaVerifRazonAgotada.T(ctx)
+	case "revert_not_clean":
+		return textos.CuentasEmpresaVerifRazonChoca.T(ctx)
+	case "culprit_not_revertible":
+		return textos.CuentasEmpresaVerifRazonNoRevierte.T(ctx)
+	case "unstable_failure":
+		return textos.CuentasEmpresaVerifRazonInestable.T(ctx)
+	case "tip_moving":
+		return textos.CuentasEmpresaVerifRazonTroncoMueve.T(ctx)
+	case "auto_revert_off":
+		return textos.CuentasEmpresaVerifRazonApagada.T(ctx)
+	case "frozen":
+		return textos.CuentasEmpresaVerifRazonCongelado.T(ctx)
+	case "tests_failed", "failed":
+		return textos.CuentasEmpresaVerifRazonFallaron.T(ctx)
+	}
+	return textos.CuentasEmpresaVerifRazonSinSenal.T(ctx)
+}
+
 const (
 	failsShown    = 5
 	suspectsShown = 3
@@ -120,8 +168,13 @@ const (
 
 // Explain cuenta qué pasó: un incidente es justo el caso en que el servidor no puede arreglarlo solo.
 func (in IncidentVM) Explain() string {
-	why := ReasonLabel(in.Reason)
-	return strings.ToUpper(why[:1]) + why[1:] + ", así que el servidor no revierte nada por su cuenta. El incidente se cierra con la primera corrida en verde."
+	return in.ExplainIn(idioma.Con(context.Background(), string(idioma.ES)))
+}
+
+// ExplainIn es Explain en el idioma de ctx.
+func (in IncidentVM) ExplainIn(ctx context.Context) string {
+	why := ReasonLabelIn(ctx, in.Reason)
+	return textos.CuentasEmpresaVerifExplica.T(ctx, strings.ToUpper(why[:1])+why[1:])
 }
 
 // ShowSummary: el resumen de jig suele ser «prueba y 19 más», que la lista ya cuenta; se enseña cuando dice algo más.
@@ -136,15 +189,20 @@ func (in IncidentVM) ShowSummary() bool {
 
 // NextRun dice si alguien va a volver a probar: en modo manual, sin nadie que lo pida, el incidente no se cierra.
 func (vm VerifyVM) NextRun(folders bool) string {
+	return vm.NextRunIn(idioma.Con(context.Background(), string(idioma.ES)), folders)
+}
+
+// NextRunIn es NextRun en el idioma de ctx.
+func (vm VerifyVM) NextRunIn(ctx context.Context, folders bool) string {
 	switch {
 	case vm.Running:
-		return "Ahora hay una corrida en marcha: si sale en verde, se cierra solo."
+		return textos.CuentasEmpresaVerifEnMarcha.T(ctx)
 	case vm.Mode == "manual" && folders:
-		return "El verificador está en modo manual y no hay ninguna corrida en marcha: alguien tiene que pedirla con «jig verify --now»."
+		return textos.CuentasEmpresaVerifManualCarpetas.T(ctx)
 	case vm.Mode == "manual":
-		return "El verificador está en modo manual y no hay ninguna corrida en marcha: alguien tiene que pedirla."
+		return textos.CuentasEmpresaVerifManual.T(ctx)
 	}
-	return "El servidor vuelve a probar por su cuenta."
+	return textos.CuentasEmpresaVerifSola.T(ctx)
 }
 
 // failures junta las pruebas que jig da por rotas con el archivo y la línea que la cobertura conozca.
@@ -164,4 +222,29 @@ func Failures(tests []string, seen []jigd.TestFailure) []jigd.TestFailure {
 		out = append(out, f)
 	}
 	return out
+}
+
+// scopeText es vbase.ScopeTxt en el idioma de ctx.
+func scopeText(ctx context.Context, s string) string {
+	switch s {
+	case "full":
+		return textos.CuentasDatosAlcanceCompleta.T(ctx)
+	case "affected":
+		return textos.CuentasDatosAlcanceAfectado.T(ctx)
+	case "narrow":
+		return textos.CuentasDatosAlcanceEstrecha.T(ctx)
+	case "receipt":
+		return textos.CuentasDatosAlcanceComprobante.T(ctx)
+	case "unchanged":
+		return textos.CuentasDatosAlcanceSinCambios.T(ctx)
+	}
+	return s
+}
+
+// hookURLHint es vbase.HookURLHint en el idioma de ctx.
+func hookURLHint(ctx context.Context, private bool) string {
+	if private {
+		return textos.CuentasDatosGanchoPrivadas.T(ctx)
+	}
+	return textos.CuentasDatosGanchoPublica.T(ctx)
 }

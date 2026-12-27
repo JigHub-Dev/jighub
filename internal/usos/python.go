@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"jighub/internal/symbols"
+	"jighub/internal/textos"
 )
 
 var (
@@ -73,7 +74,7 @@ func (m manifest) requires(dist string) bool {
 // mismo proyecto ("" si no está).
 func pyOrigin(o *Origin, manifests []manifest, isPackage func(string) bool, read func(string) string) string {
 	if strings.HasPrefix(o.Name, "_") && !o.Member {
-		return "Empieza por guion bajo: en Python es privado de su módulo."
+		return o.no(textos.CodigoBuscaNotePyUnderscore)
 	}
 	dir := path.Dir(o.Path)
 	if dir == "." {
@@ -90,10 +91,10 @@ func pyOrigin(o *Origin, manifests []manifest, isPackage func(string) bool, read
 	rel = strings.TrimSuffix(strings.TrimSuffix(rel, "__init__"), "/")
 	if root == dir { // sin __init__.py: módulo suelto o paquete sin declarar
 		rel = strings.TrimPrefix(strings.TrimSuffix(o.Path, ".py"), "src/")
-		o.Doubt = append(o.Doubt, "su carpeta no tiene __init__.py: no consta cómo se importa")
+		o.Doubt = append(o.Doubt, dice(textos.CodigoBuscaDoubtPyNoInit))
 	}
 	if rel == "" {
-		return "No se sabe con qué nombre de módulo se importa."
+		return o.no(textos.CodigoBuscaNotePyNoModule)
 	}
 	parts := strings.Split(rel, "/")
 	module := strings.Join(parts, ".")
@@ -161,7 +162,7 @@ func pyUses(o *Origin, manifests []manifest, raw string) (File, bool) {
 			return
 		}
 		if len(lines) > 0 && !o.exact(spec) {
-			res.doubt("importa de «" + spec + "», y no consta que desde ahí se publique este nombre")
+			res.doubt(dice1(textos.CodigoBuscaDoubtImportsFrom, spec))
 		}
 		res.maybe = append(res.maybe, lines...)
 	}
@@ -222,7 +223,7 @@ func pyUses(o *Origin, manifests []manifest, raw string) (File, bool) {
 			switch {
 			case name == "*":
 				if o.exact(f.spec) && !o.Member {
-					res.doubt("importa con *: el nombre suelto puede ser de otra cosa")
+					res.doubt(dice(textos.CodigoBuscaDoubtPyStar))
 					res.maybe = append(res.maybe, alone(o.Name)...)
 				}
 			case name == o.Name:
@@ -255,7 +256,7 @@ func pyUses(o *Origin, manifests []manifest, raw string) (File, bool) {
 	}
 	if o.Member {
 		res.maybe = append(res.maybe, members(masked, o.Name, spans)...)
-		res.doubt("es un método: sin analizar tipos no se sabe sobre qué valor se llama")
+		res.doubt(dice(textos.CodigoBuscaDoubtMethodCall))
 	}
 	declared := ""
 	for _, m := range manifests {

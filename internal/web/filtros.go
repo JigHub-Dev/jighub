@@ -10,8 +10,10 @@ import (
 	"github.com/google/uuid"
 
 	"jighub/internal/authz"
+	"jighub/internal/idioma"
 	"jighub/internal/issues"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 )
 
@@ -19,29 +21,42 @@ import (
 // s.writer comprueban que quien pide lee el proyecto; internal/issues decide qué filtro ve y cuál puede cambiar.
 
 func init() {
-	for k, v := range map[string][2]string{
-		"filtro-guardado":        {"ok", "Filtro guardado."},
-		"filtro-guardado-amplio": {"aviso", "Filtro guardado sin aviso: tiene más de 500 issues. Estrecha la búsqueda y actívalo después."},
-		"filtro-guardado-lleno":  {"aviso", "Filtro guardado sin aviso: ya tienes 10 con aviso en este proyecto."},
-		"filtro-guardado-sin":    {"aviso", "Filtro guardado, pero no pudimos activar el aviso. Actívalo desde Filtros."},
-		"filtro-borrado":         {"ok", "Filtro borrado."},
-		"filtro-fijado":          {"ok", "Filtro fijado en la lista de issues."},
-		"filtro-suelto":          {"ok", "Filtro quitado de la lista de issues. Sigue en Filtros."},
-		"filtro-aviso-si":        {"ok", "Te avisaremos de los issues que entren desde ahora en este filtro."},
-		"filtro-aviso-no":        {"ok", "Ya no te avisaremos de este filtro."},
-		"filtro-no":              {"peligro", "Ese filtro ya no existe."},
-		"filtro-nombre":          {"peligro", "Ponle un nombre de 1 a 60 caracteres."},
-		"filtro-terminos":        {"peligro", "Son demasiados valores: como mucho 20 en cada calificador."},
-		"filtro-busqueda":        {"peligro", "La búsqueda del filtro debe tener entre 1 y 500 caracteres."},
-		"filtro-repetido":        {"peligro", "Ya hay un filtro con ese nombre. Elige otro."},
-		"filtro-tope":            {"peligro", "Llegaste a los 20 filtros de esa lista. Borra alguno para guardar otro."},
-		"filtro-triaje":          {"peligro", "Los filtros compartidos los cambia quien puede clasificar issues."},
-		"filtro-avisos":          {"peligro", "Ya tienes 10 filtros con aviso en este proyecto. Apaga alguno."},
-		"filtro-amplio":          {"peligro", "Ese filtro tiene más de 500 issues. Estrecha la búsqueda para activar el aviso."},
-		"filtro-error":           {"peligro", "No pudimos guardar el cambio. Vuelve a intentarlo."},
+	for k, v := range map[string]struct {
+		kind string
+		text idioma.Texto
+	}{
+		"filtro-guardado":        {"ok", textos.IssuesIFlashFiltroGuardado},
+		"filtro-guardado-amplio": {"aviso", textos.IssuesIFlashFiltroAmplio},
+		"filtro-guardado-lleno":  {"aviso", textos.IssuesIFlashFiltroLleno},
+		"filtro-guardado-sin":    {"aviso", textos.IssuesIFlashFiltroSinAviso},
+		"filtro-borrado":         {"ok", textos.IssuesIFlashFiltroBorrado},
+		"filtro-fijado":          {"ok", textos.IssuesIFlashFiltroFijado},
+		"filtro-suelto":          {"ok", textos.IssuesIFlashFiltroSuelto},
+		"filtro-aviso-si":        {"ok", textos.IssuesIFlashFiltroAvisoSi},
+		"filtro-aviso-no":        {"ok", textos.IssuesIFlashFiltroAvisoNo},
+		"filtro-no":              {"peligro", textos.IssuesIFlashFiltroNoExiste},
+		"filtro-nombre":          {"peligro", textos.IssuesIFlashFiltroNombre},
+		"filtro-terminos":        {"peligro", textos.IssuesIFlashFiltroTerminos},
+		"filtro-busqueda":        {"peligro", textos.IssuesIFlashFiltroLargo},
+		"filtro-repetido":        {"peligro", textos.IssuesIFlashFiltroRepetido},
+		"filtro-tope":            {"peligro", textos.IssuesIFlashFiltroTope},
+		"filtro-triaje":          {"peligro", textos.IssuesIFlashFiltroTriaje},
+		"filtro-avisos":          {"peligro", textos.IssuesIFlashFiltroAvisos},
+		"filtro-amplio":          {"peligro", textos.IssuesIFlashFiltroMuchos},
+		"filtro-error":           {"peligro", textos.IssuesIFlashFiltroError},
 	} {
-		flashTexts[k] = v
+		issuesImportarFlash(k, v.kind, v.text)
 	}
+}
+
+// issuesImportarFlash anota el aviso de un código. flashTexts guarda el español.
+func issuesImportarFlash(code, kind string, t idioma.Texto) {
+	flashTexts[code] = [2]string{kind, t.En(idioma.ES)}
+}
+
+// issuesImportarAudit anota el nombre de una acción de la auditoría. vbase.AuditLabels guarda el español.
+func issuesImportarAudit(action string, t idioma.Texto) {
+	vbase.AuditLabels[action] = t.En(idioma.ES)
 }
 
 func (s *Server) routesFilters(p *http.ServeMux) {
@@ -63,7 +78,7 @@ func (s *Server) filterUser(ctx context.Context, u *store.User, ref vbase.Projec
 
 func (s *Server) filtersPage(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	ctx := r.Context()
-	pg, err := s.issuePage0(ctx, ref, u, "Filtros guardados", vbase.Crumb{Label: "Filtros guardados"})
+	pg, err := s.issuePage0(ctx, ref, u, textos.IssuesIFiltroGuardados.T(ctx), vbase.Crumb{Label: textos.IssuesIFiltroGuardados.T(ctx)})
 	if err != nil {
 		s.jigdFail(w, r, err)
 		return
@@ -74,7 +89,7 @@ func (s *Server) filtersPage(w http.ResponseWriter, r *http.Request, ref vbase.P
 	}
 	vm := vbase.FiltersVM{Page: pg, Base: ref.Base() + "/filtros", IssuesBase: ref.Base() + "/issues", Who: s.filterUser(ctx, u, ref)}
 	if vm.Filters, err = s.issues.Filters(ctx, convProject(ref), vm.Who); err != nil {
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer los filtros", err.Error())
+		s.fail(w, r, http.StatusInternalServerError, textos.IssuesIFiltroNoLeer.T(ctx), idioma.Mensaje(ctx, err))
 		return
 	}
 	s.render(w, r, http.StatusOK, vbase.FiltersView(vm))

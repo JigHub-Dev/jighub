@@ -56,7 +56,7 @@ const actividadDe = `(SELECT max(` + visto + `) FROM users a WHERE a.id = u.id O
 
 // Personas devuelve las personas por nombre de usuario, con la actividad de sus agentes sumada a la suya.
 func Personas(ctx context.Context, pool *pgxpool.Pool) ([]Persona, error) {
-	ctx = rls.Maintenance(ctx, "actividad de las cuentas de la instalación")
+	ctx = rls.Maintenance(ctx, "actividad de las cuentas de la instalación") // idioma: no
 	rows, err := pool.Query(ctx, `SELECT u.id, u.handle, u.is_instance_admin, u.disabled_at IS NOT NULL, u.created_at,
 		`+actividadDe+`, u.reactivated_at
 		FROM users u WHERE u.kind = 'person' AND u.deleted_at IS NULL ORDER BY u.handle`)

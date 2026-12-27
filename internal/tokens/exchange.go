@@ -10,6 +10,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -43,12 +44,16 @@ const (
 // `note` no está, a propósito: en jigd deja abrir notas `review-concern` (que bloquean) y cerrar las de otros con
 // `resolve:<id>`, y jighub comenta también quien solo ve un proyecto por ser público. Las revisiones se escriben en jighub,
 // con el rol que pide cada una.
+//
+// `verify_now` es la operación suelta, no `admin`: la recibe quien mantiene el proyecto y puede escribir en él, porque una
+// verificación en rojo puede acabar revirtiendo. Nunca sale como `all:`.
 var scopeOps = []struct {
 	op  string
 	act authz.Action
 }{
 	{scope.Read, authz.ProjectRead},
 	{scope.Land, authz.ProjectLand},
+	{scope.VerifyNow, authz.ProjectSettings},
 }
 
 // OAuthError es un error de la respuesta del endpoint (RFC 6749 §5.2).
@@ -181,7 +186,16 @@ func scopeProject(s string) (string, bool) {
 	return name, ok
 }
 
-// mintFitting firma c. Si no le cabe a jigd, deja fuera proyectos enteros hasta que quepa. Delante de todo, lo que la cuenta creó en el
+// withoutVerify quita de una lista de alcances los de pedir una verificación.
+func withoutVerify(scopes string) string {
+	return strings.Join(slices.DeleteFunc(strings.Fields(scopes), func(s string) bool {
+		_, op, _, ok := scope.Parse(s)
+		return ok && op == scope.VerifyNow
+	}), " ")
+}
+
+// mintFitting firma c. Si no le cabe a jigd, quita primero los de pedir una verificación (si queda algo más) y, si aún no cabe, deja
+// fuera proyectos enteros hasta que quepa. Delante de todo, lo que la cuenta creó en el
 // último día (`created_by`, que nadie puede ponerle a otra): quien acaba de crear un proyecto lo usa ya. Del resto, primero los que `user` no tiene por un rol
 // propio, después aquellos donde solo lo sumaron, luego los que eligió (invitación, SSO, directorio, alta de la
 // administración o estrella) y al final los de las organizaciones que creó; dentro de cada grupo, los que tiene desde hace
@@ -191,6 +205,10 @@ func (e *Exchanger) mintFitting(ctx context.Context, c Claims, backer uuid.UUID,
 	tok, out, err := e.keys.Mint(ctx, c, backer, now)
 	if err != nil || len(tok) <= MaxTokenBytes {
 		return tok, out, err
+	}
+	if less := withoutVerify(c.Scope); less != "" && less != c.Scope {
+		c.Scope = less
+		return e.mintFitting(ctx, c, backer, now)
 	}
 	user, _ := uuid.Parse(c.UID) // un runner no tiene cuenta: con él manda el nombre
 	rows, err := e.q.ProjectsOfOwn(ctx, user)
@@ -308,7 +326,7 @@ func (e *Exchanger) scopesFor(ctx context.Context, actor authz.Actor, withAll, t
 	}
 	// En mantenimiento: el canje de CI llega aquí viendo solo la organización de su política, y el nombre lo puede tener en
 	// duda otra.
-	held, err := e.q.ListHeldJigdNames(rls.Maintenance(ctx, "alcance hacia jigd: los nombres en duda son de toda la instalación"))
+	held, err := e.q.ListHeldJigdNames(rls.Maintenance(ctx, "alcance hacia jigd: los nombres en duda son de toda la instalación")) // idioma: no: motivo para los registros
 	if err != nil {
 		return nil, err
 	}
@@ -319,7 +337,7 @@ func (e *Exchanger) scopesFor(ctx context.Context, actor authz.Actor, withAll, t
 	for i, p := range projects {
 		names[i] = p.JigdProject
 	}
-	reviewed, err := e.q.ListJigProjectsRequiringReview(rls.Maintenance(ctx, "token hacia jigd: qué proyectos exigen revisión"), names)
+	reviewed, err := e.q.ListJigProjectsRequiringReview(rls.Maintenance(ctx, "token hacia jigd: qué proyectos exigen revisión"), names) // idioma: no: motivo para los registros
 	if err != nil {
 		return nil, err
 	}
@@ -344,18 +362,31 @@ func (e *Exchanger) scopesFor(ctx context.Context, actor authz.Actor, withAll, t
 			}
 		}
 		outside := actor.Kind == "agent" && e.Outside != nil && e.Outside(ctx, actor, p.OrgID)
+		// Lo que le queda de `land` en este proyecto, sin mirar si exige revisión.
+		entry := sync.OnceValues(func() ([]string, *Veto) {
+			closed, proposals := e.puertaDelToken(ctx, actor, p)
+			if closed {
+				return nil, nil
+			}
+			return e.landScopes(ctx, actor, p, proposals)
+		})
 		for _, op := range scopeOps {
 			if !e.az.Can(ctx, actor, op.act, authz.ProjectRes(p)) || (outside || p.ArchivedAt.Valid) && op.op != scope.Read ||
 				op.op == scope.Land && slices.Contains(reviewed, p.JigdProject) {
 				continue
 			}
 			granted := []string{scope.Project(p.JigdProject, op.op)}
-			if op.op == scope.Land {
-				closed, proposals := e.puertaDelToken(ctx, actor, p)
-				if closed {
-					continue
+			if op.op == scope.VerifyNow {
+				if e.az.Can(ctx, actor, authz.ProjectLand, authz.ProjectRes(p)) {
+					// Con `land` limitado a unos troncos, o cerrado, tampoco se pide.
+					if land, _ := entry(); slices.Contains(land, scope.Project(p.JigdProject, scope.Land)) {
+						out = append(out, granted...)
+					}
 				}
-				land, why := e.landScopes(ctx, actor, p, proposals)
+				continue
+			}
+			if op.op == scope.Land {
+				land, why := entry()
 				if why != nil && len(land) > 0 && notes != nil { // sin ninguno, lo cuenta frenados()
 					*notes = append(*notes, frenado(p, *why))
 				}
@@ -455,16 +486,16 @@ func narrow(allowed []string, requested string) ([]string, error) {
 			}
 		}
 		if len(matches) == 0 && strings.HasSuffix(r, ":"+scope.Create) {
-			return nil, errors.New("no se emiten tokens para crear proyectos en jigd: créalo primero en jighub (web en /nuevo, API o jh)")
+			return nil, errors.New("no se emiten tokens para crear proyectos en jigd: créalo primero en jighub (web en /nuevo, API o jh)") // idioma: no: lo lee la API
 		}
 		if len(matches) == 0 && strings.HasSuffix(r, ":"+scope.Approve) {
-			return nil, errors.New("no se emiten tokens para aprobar en jigd: aprueba el cambio retenido en jighub (web o API …/approvals/{id}/approve)")
+			return nil, errors.New("no se emiten tokens para aprobar en jigd: aprueba el cambio retenido en jighub (web o API …/approvals/{id}/approve)") // idioma: no: lo lee la API
 		}
 		if len(matches) == 0 {
 			if _, op, _, ok := scope.Parse(r); ok && op == scope.Land {
-				return nil, errors.New("el alcance «" + r + "» no está permitido para ese token. Si el proyecto exige revisión no se entra directo: sube el cambio como propuesta")
+				return nil, errors.New("el alcance «" + r + "» no está permitido para ese token. Si el proyecto exige revisión no se entra directo: sube el cambio como propuesta") // idioma: no: lo lee la API
 			}
-			return nil, errors.New("el alcance «" + r + "» no está permitido para ese token")
+			return nil, errors.New("el alcance «" + r + "» no está permitido para ese token") // idioma: no: lo lee la API
 		}
 		for _, m := range matches {
 			if !seen[m] {
@@ -555,7 +586,7 @@ func (e *Exchanger) Exchange(ctx context.Context, r ExchangeRequest) (ExchangeRe
 	ctx, errAntes := e.Antes(ctx)
 	if errAntes != nil {
 		slog.ErrorContext(ctx, "canje: no se pudo preparar el registro", "error", errAntes)
-		return zero, oerr(500, "server_error", "no se pudo firmar el token")
+		return zero, oerr(500, "server_error", "no se pudo firmar el token") // idioma: no: lo lee la API
 	}
 	if r.SubjectTokenType == TypeJWT { // el token OIDC de un trabajo de CI (ci.go)
 		return e.exchangeCI(ctx, r)
@@ -564,14 +595,14 @@ func (e *Exchanger) Exchange(ctx context.Context, r ExchangeRequest) (ExchangeRe
 		return zero, oerr(400, "invalid_request", "subject_token_type admitido: "+TypeAccessToken)
 	}
 	if r.RequestedTokenType != "" && r.RequestedTokenType != TypeAccessToken && r.RequestedTokenType != TypeJWT {
-		return zero, oerr(400, "invalid_request", "requested_token_type admitido: access_token o jwt")
+		return zero, oerr(400, "invalid_request", "requested_token_type admitido: access_token o jwt") // idioma: no: lo lee la API
 	}
 	aud := r.Audience
 	if aud == "" && len(e.Audiences) == 1 {
 		aud = e.Audiences[0]
 	}
 	if aud == "" || !e.audienceOK(aud) {
-		return zero, oerr(400, "invalid_target", "audience desconocida: indica el jigd para el que pides el token")
+		return zero, oerr(400, "invalid_target", "audience desconocida: indica el jigd para el que pides el token") // idioma: no: lo lee la API
 	}
 	if oe := e.refusedByMaintenance(ctx, r.Scope); oe != nil {
 		return zero, oe
@@ -582,7 +613,7 @@ func (e *Exchanger) Exchange(ctx context.Context, r ExchangeRequest) (ExchangeRe
 	if err != nil {
 		if errors.Is(err, ErrAgentPaused) {
 			// El token es bueno, así que se sabe quién pide: la negativa queda a su nombre.
-			ev := audit.Event{Action: audit.TokenRejected, ResourceKind: "token", Result: audit.Denied, IP: r.IP, Detail: map[string]any{"motivo": "agente en pausa"}}
+			ev := audit.Event{Action: audit.TokenRejected, ResourceKind: "token", Result: audit.Denied, IP: r.IP, Detail: map[string]any{"motivo": "agente en pausa"}} // idioma: no: lo lee la API
 			if row, errFila := e.q.GetTokenByHash(ctx, secret.Hash(r.SubjectToken)); errFila == nil {
 				ev.ActorID, ev.ActorKind, ev.TokenID = row.UserID, row.OwnerKind, &row.ID
 			}
@@ -590,9 +621,9 @@ func (e *Exchanger) Exchange(ctx context.Context, r ExchangeRequest) (ExchangeRe
 			return zero, oerr(400, "invalid_grant", PausedMessage)
 		}
 		if errors.Is(err, ErrInvalidToken) {
-			return reject(oerr(400, "invalid_grant", "el token no es válido, venció o se revocó"), "token inválido")
+			return reject(oerr(400, "invalid_grant", "el token no es válido, venció o se revocó"), "token inválido") // idioma: no: lo lee la API
 		}
-		return zero, oerr(500, "server_error", "no se pudo validar el token")
+		return zero, oerr(500, "server_error", "no se pudo validar el token") // idioma: no: lo lee la API
 	}
 	// Desde aquí se sabe quién pide: sus negativas quedan a su nombre.
 	reject = func(oe *OAuthError, why string) (ExchangeResponse, *OAuthError) {
@@ -604,23 +635,23 @@ func (e *Exchanger) Exchange(ctx context.Context, r ExchangeRequest) (ExchangeRe
 	case r.DPoP != "":
 		if jkt, err = e.dpop.Verify(ctx, r.DPoP, http.MethodPost, e.TokenURL()); err != nil {
 			if !errors.Is(err, ErrDPoP) {
-				return zero, oerr(500, "server_error", "no se pudo comprobar la prueba DPoP")
+				return zero, oerr(500, "server_error", "no se pudo comprobar la prueba DPoP") // idioma: no: lo lee la API
 			}
 			return reject(oerr(400, "invalid_dpop_proof", err.Error()), "dpop")
 		}
 	case e.RequireDPoP:
-		return reject(oerr(400, "invalid_dpop_proof", "este servidor exige DPoP: envía la cabecera DPoP"), "dpop requerido")
+		return reject(oerr(400, "invalid_dpop_proof", "este servidor exige DPoP: envía la cabecera DPoP"), "dpop requerido") // idioma: no: lo lee la API
 	}
 	ctx = porPeticion(ctx)
 	var limited []Frenado // entra, pero no en cualquier tronco
 	allowed, err := e.allowedScopes(ctx, pr.Actor, r.Scope, &limited)
 	if err != nil {
-		return zero, oerr(500, "server_error", "no se pudo calcular el alcance")
+		return zero, oerr(500, "server_error", "no se pudo calcular el alcance") // idioma: no: lo lee la API
 	}
 	r.Scope = asAllowed(r.Scope, allowed)
 	stopped, err := e.frenados(ctx, pr.Actor, landCandidates(r.Scope, allowed))
 	if err != nil {
-		return zero, oerr(500, "server_error", "no se pudo calcular el alcance")
+		return zero, oerr(500, "server_error", "no se pudo calcular el alcance") // idioma: no: lo lee la API
 	}
 	scopes, err := narrow(allowed, sinFrenados(expandAll(r.Scope, allowed), stopped))
 	if err != nil {
@@ -631,7 +662,7 @@ func (e *Exchanger) Exchange(ctx context.Context, r ExchangeRequest) (ExchangeRe
 		// Si algo se quedó fuera porque el token no está autorizado con SSO, decir dónde se arregla (solo le pasa a un miembro).
 		if shut := authz.SSORejections(ctx); len(shut) > 0 {
 			if org, gerr := e.q.GetOrg(ctx, shut[0].Org); gerr == nil {
-				why += ". La organización " + org.Slug + " exige autorizar este token con su inicio de sesión único (SSO): " +
+				why += ". La organización " + org.Slug + " exige autorizar este token con su inicio de sesión único (SSO): " + // idioma: no: lo lee la API
 					strings.TrimRight(e.Issuer, "/") + "/orgs/" + org.Slug + "/autorizaciones"
 			}
 		}
@@ -642,7 +673,7 @@ func (e *Exchanger) Exchange(ctx context.Context, r ExchangeRequest) (ExchangeRe
 	}
 	owner, err := e.q.GetUser(ctx, pr.Actor.ID)
 	if err != nil {
-		return zero, oerr(500, "server_error", "no se pudo leer la cuenta")
+		return zero, oerr(500, "server_error", "no se pudo leer la cuenta") // idioma: no: lo lee la API
 	}
 	claims := e.accountClaims(ctx, owner)
 	claims.Aud, claims.ClientID, claims.Scope, claims.Nbf = aud, "pat:"+pr.Token.ID.String(), strings.Join(scopes, " "), now.Unix()
@@ -651,7 +682,7 @@ func (e *Exchanger) Exchange(ctx context.Context, r ExchangeRequest) (ExchangeRe
 	}
 	tok, claims, err := e.mint(ctx, claims, Backer(pr.Actor), now)
 	if err != nil {
-		return zero, oerr(500, "server_error", "no se pudo firmar el token")
+		return zero, oerr(500, "server_error", "no se pudo firmar el token") // idioma: no: lo lee la API
 	}
 	e.au.Log(ctx, audit.Event{OrgID: owner.ResponsibleOrgID, ActorID: owner.ID, ActorKind: owner.Kind, TokenID: &pr.Token.ID, Action: audit.TokenExchanged,
 		ResourceKind: "token", ResourceID: claims.Jti, IP: r.IP,
@@ -701,7 +732,7 @@ func (e *Exchanger) HandleToken(w http.ResponseWriter, r *http.Request) {
 	}
 	proofs := r.Header.Values("DPoP")
 	if len(proofs) > 1 {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid_dpop_proof", "error_description": "más de una cabecera DPoP"}, "no-store")
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid_dpop_proof", "error_description": "más de una cabecera DPoP"}, "no-store") // idioma: no: lo lee la API
 		return
 	}
 	req := ExchangeRequest{

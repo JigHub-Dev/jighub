@@ -4,6 +4,7 @@ import (
 	"strconv"
 	"strings"
 
+	"jighub/internal/textos"
 	"jighub/internal/web/ui"
 	"jighub/internal/web/vistas/vbase"
 )
@@ -13,8 +14,8 @@ templ QueuePageView(vm QueueVM) {
 		<div class="pagina">
 			<header class="pagina-cab">
 				<div>
-					<h1>Cola de land</h1>
-					<p>Los cambios que esperan entrar al tronco, el lote que se une ahora y cómo les fue a los últimos. Se actualiza solo.</p>
+					<h1>{ textos.RevisionCompararColaDeLand.T(ctx) }</h1>
+					<p>{ textos.RevisionCompararColaExplica.T(ctx) }</p>
 				</div>
 			</header>
 			@LivePoller(vm.Proj.Base()+"/cola/vivo", "#cola-viva", vm.Proj.Base()+"/eventos")
@@ -29,25 +30,25 @@ templ QueueLive(vm QueueVM) {
 		if vm.Outsider {
 			<section class="caja vivo-anonimo">
 				<div class="caja-cuerpo">
-					<p class="mut">Quién espera su turno, con qué tarea y a quién le chocó un cambio es trabajo sin terminar: solo lo ve quien es miembro del proyecto.
+					<p class="mut">{ textos.RevisionCompararColaSoloMiembros.T(ctx) }
 						if vm.User == nil {
-							<a href="/entrar">Entra</a> para verlo.
+							<a href="/entrar">{ textos.RevisionCompararColaEntra.T(ctx) }</a> { textos.RevisionCompararColaParaVerlo.T(ctx) }
 						}
 					</p>
 				</div>
 			</section>
 		} else if !vm.Has {
-			@ui.EmptyState("La cola todavía no está disponible", "Aquí se ven los cambios que esperan turno para entrar. Si sigue así, avisa a quien administra esta instalación.", nil)
+			@ui.EmptyState(textos.RevisionCompararColaNoDisponible.T(ctx), textos.RevisionCompararColaNoDisponiblePista.T(ctx), nil)
 		} else {
 			@queueNumbers(vm)
 			if vm.Running == nil && len(vm.Waiting) == 0 {
 				<section class="cola-vacia" role="status">
 					@ui.Icon("circle-check")
-					<p><b>La cola está libre.</b> <span class="mut">
+					<p><b>{ textos.RevisionCompararColaLibre.T(ctx) }</b> <span class="mut">
 						if vbase.JigUnreachable(ctx) {
-							Cuando entre un cambio, su lote aparece aquí con su fase.
+							{ textos.RevisionCompararColaCuandoEntre.T(ctx) }
 						} else {
-							Cuando un agente haga «jig land», su lote aparece aquí con su fase.
+							{ textos.RevisionCompararColaCuandoLand.T(ctx) }
 						}
 					</span></p>
 				</section>
@@ -64,38 +65,38 @@ templ QueueLive(vm QueueVM) {
 }
 
 templ queueNumbers(vm QueueVM) {
-	<dl class="vivo-datos" aria-label="Cifras de la cola">
+	<dl class="vivo-datos" aria-label={ textos.RevisionCompararColaCifras.T(ctx) }>
 		<div>
-			<dt>Lote en curso</dt>
+			<dt>{ textos.RevisionCompararColaLoteEnCurso.T(ctx) }</dt>
 			<dd>
 				if vm.Running != nil {
-					{ faseTxt(vm.Running.Phase) }
+					{ faseTxt(ctx, vm.Running.Phase) }
 				} else {
-					<span class="mut">ninguno</span>
+					<span class="mut">{ textos.RevisionCompararColaNinguno.T(ctx) }</span>
 				}
 			</dd>
 		</div>
 		<div>
-			<dt>Esperando</dt>
+			<dt>{ textos.RevisionCompararColaEsperando.T(ctx) }</dt>
 			<dd>{ vbase.Burbuja(len(vm.Waiting)) }</dd>
 		</div>
 		if vm.Stats.N > 0 {
 			<div>
-				<dt>Entraron limpios</dt>
+				<dt>{ textos.RevisionCompararColaEntraronLimpios.T(ctx) }</dt>
 				<dd>
-					{ vbase.Burbuja(vm.Stats.Clean) } de { vbase.Burbuja(vm.Stats.N) }
-					<small>{ Plural2(vm.Stats.N, "último lote", "últimos lotes") }</small>
+					{ vbase.Burbuja(vm.Stats.Clean) } { textos.RevisionCompararColaDe.T(ctx) } { vbase.Burbuja(vm.Stats.N) }
+					<small>{ textos.RevisionCompararColaUltimosLotes.T(ctx, vm.Stats.N) }</small>
 				</dd>
 			</div>
 			<div>
-				<dt>Con choque</dt>
+				<dt>{ textos.RevisionCompararColaConChoque.T(ctx) }</dt>
 				<dd>
 					{ vbase.Burbuja(vm.Stats.ClashPct) } %
-					<small>{ vbase.Plural(vm.Stats.WithClash, "lote", "lotes") }</small>
+					<small>{ textos.RevisionCompararColaLotes.T(ctx, vm.Stats.WithClash) }</small>
 				</dd>
 			</div>
 			<div>
-				<dt>Duración mediana</dt>
+				<dt>{ textos.RevisionCompararColaDuracionMediana.T(ctx) }</dt>
 				<dd>{ vm.Stats.Median }</dd>
 			</div>
 		}
@@ -104,16 +105,16 @@ templ queueNumbers(vm QueueVM) {
 
 templ queueRunning(vm QueueVM) {
 	<div id={ BatchAnchor(vm.Running.ID) } class="cola-bloque">
-		@ui.Panel(ui.PanelProps{Title: "Lote en curso"}) {
+		@ui.Panel(ui.PanelProps{Title: textos.RevisionCompararColaLoteEnCurso.T(ctx)}) {
 			<p class="lote-ahora">
-				@ui.PillIcon("accion", "loader", faseTxt(vm.Running.Phase))
-				<span class="mut">{ vbase.Plural(vm.Running.Count, "cambio", "cambios") } · lleva { vm.Running.Elapsed }</span>
+				@ui.PillIcon("accion", "loader", faseTxt(ctx, vm.Running.Phase))
+				<span class="mut">{ textos.RevisionCompararColaCambios.T(ctx, vm.Running.Count) } · { textos.RevisionCompararColaLleva.T(ctx, vm.Running.Elapsed) }</span>
 				if vm.Running.Stuck {
-					@ui.PillIcon("aviso", "clock", "atascado")
+					@ui.PillIcon("aviso", "clock", textos.RevisionCompararColaAtascado.T(ctx))
 				}
 			</p>
 			if vm.Running.Stuck {
-				<p class="panel-nota">Lleva más de { vm.StuckAfter }. jighub avisa a quienes administran el proyecto y a quien responde por estos agentes.</p>
+				<p class="panel-nota">{ textos.RevisionCompararColaLlevaMas.T(ctx, vm.StuckAfter) }</p>
 			}
 			<ul class="corridas" role="list">
 				for _, m := range vm.Running.Members {
@@ -125,28 +126,28 @@ templ queueRunning(vm QueueVM) {
 }
 
 templ queueWaiting(vm QueueVM) {
-	@ui.Panel(ui.PanelProps{Title: "Esperando su turno"}) {
-		<ol class="cola-espera" aria-label="Orden de entrada">
+	@ui.Panel(ui.PanelProps{Title: textos.RevisionCompararColaEsperandoTurno.T(ctx)}) {
+		<ol class="cola-espera" aria-label={ textos.RevisionCompararColaOrden.T(ctx) }>
 			for _, w := range vm.Waiting {
 				<li class={ "cola-fila", templ.KV("cola-fila-atascada", w.Stuck) }>
-					<span class="cola-pos num" aria-label={ "Puesto " + vbase.Burbuja(w.Pos) }>{ vbase.Burbuja(w.Pos) }</span>
+					<span class="cola-pos num" aria-label={ textos.RevisionCompararColaPuesto.T(ctx, vbase.Burbuja(w.Pos)) }>{ vbase.Burbuja(w.Pos) }</span>
 					<div class="cola-cuerpo">
 						<p class="cola-linea">
 							@ui.Agent(w.Agent)
 							<span class="mut mono">{ w.Folder }</span>
 							if w.Stuck {
-								@ui.PillIcon("aviso", "clock", "atascado")
+								@ui.PillIcon("aviso", "clock", textos.RevisionCompararColaAtascado.T(ctx))
 							}
 						</p>
 						<p class="cola-tarea">{ w.Task }</p>
 						<p class="cola-datos mut">
-							<span>{ vbase.Plural(w.Files, "archivo", "archivos") }</span>
+							<span>{ textos.RevisionCompararColaArchivos.T(ctx, w.Files) }</span>
 							if len(w.Zones) > 0 {
 								@ui.PillIcon("aviso", "shield-check", strings.Join(w.Zones, ", "))
 							}
 						</p>
 					</div>
-					<span class="corrida-hora">espera { w.Waited }</span>
+					<span class="corrida-hora">{ textos.RevisionCompararColaEspera.T(ctx, w.Waited) }</span>
 				</li>
 			}
 		</ol>
@@ -154,37 +155,37 @@ templ queueWaiting(vm QueueVM) {
 }
 
 templ queueBatches(vm QueueVM) {
-	@ui.Panel(ui.PanelProps{Title: "Últimos lotes"}) {
+	@ui.Panel(ui.PanelProps{Title: textos.RevisionCompararColaUltimos.T(ctx)}) {
 		if len(vm.Batches) == 0 {
-			<p class="mut">Todavía no hay lotes cerrados. El primer land que entre aparece aquí.</p>
+			<p class="mut">{ textos.RevisionCompararColaSinLotes.T(ctx) }</p>
 		} else {
 			<p class="panel-nota">
 				if len(vm.Batches) == 1 {
-					El único lote que se recuerda.
+					{ textos.RevisionCompararColaUnicoLote.T(ctx) }
 				} else {
-					Los últimos { vbase.Burbuja(len(vm.Batches)) } lotes que se recuerdan, del más reciente al más viejo.
+					{ textos.RevisionCompararColaUltimosN.T(ctx, vbase.Burbuja(len(vm.Batches))) }
 				}
-				{ " " }«Entraron limpios» cuenta los lotes en que ningún miembro chocó, falló al compilar o fue rechazado.</p>
+				{ " " }{ textos.RevisionCompararColaLimpiosExplica.T(ctx) }</p>
 			<div class="tabla-envoltura">
 				<table class="tabla tabla-lotes">
 					<thead>
 						<tr>
-							<th scope="col">Lote</th>
-							<th scope="col">Resultado</th>
-							<th scope="col">Entraron</th>
-							<th scope="col">No entraron</th>
-							<th scope="col">Duración</th>
-							<th scope="col">Cuándo</th>
+							<th scope="col">{ textos.RevisionCompararColaLote.T(ctx) }</th>
+							<th scope="col">{ textos.RevisionCompararColaResultado.T(ctx) }</th>
+							<th scope="col">{ textos.RevisionCompararColaEntraron.T(ctx) }</th>
+							<th scope="col">{ textos.RevisionCompararColaNoEntraron.T(ctx) }</th>
+							<th scope="col">{ textos.RevisionCompararColaDuracion.T(ctx) }</th>
+							<th scope="col">{ textos.RevisionCompararColaCuando.T(ctx) }</th>
 						</tr>
 					</thead>
 					<tbody>
 						for _, b := range vm.Batches {
 							<tr id={ b.Anchor }>
-								<th scope="row" title={ "Lote " + strconv.FormatInt(b.BatchID, 10) }>{ vbase.Plural(b.Size, "cambio", "cambios") }</th>
-								<td>@ui.PillIcon(loteKind(b.Outcome), loteIcono(b.Outcome), loteTxt(b.Outcome))</td>
+								<th scope="row" title={ textos.RevisionCompararColaLoteN.T(ctx, strconv.FormatInt(b.BatchID, 10)) }>{ textos.RevisionCompararColaCambios.T(ctx, b.Size) }</th>
+								<td>@ui.PillIcon(loteKind(b.Outcome), loteIcono(b.Outcome), loteTxt(ctx, b.Outcome))</td>
 								<td>
 									if len(b.Txs) == 0 {
-										<span class="mut">ninguno</span>
+										<span class="mut">{ textos.RevisionCompararColaNinguno.T(ctx) }</span>
 									}
 									for i, tx := range b.Txs {
 										if i > 0 {
@@ -195,7 +196,7 @@ templ queueBatches(vm QueueVM) {
 								</td>
 								<td>
 									if len(b.Problems) == 0 {
-										<span class="mut">todos entraron</span>
+										<span class="mut">{ textos.RevisionCompararColaTodosEntraron.T(ctx) }</span>
 									}
 									for _, p := range b.Problems {
 										<div class="cola-problema">
@@ -203,7 +204,7 @@ templ queueBatches(vm QueueVM) {
 												if p.Agent != "" {
 													@ui.Agent(p.Agent)
 												}
-												@ui.PillIcon(loteKind(p.Outcome), loteIcono(p.Outcome), loteTxt(p.Outcome))
+												@ui.PillIcon(loteKind(p.Outcome), loteIcono(p.Outcome), loteTxt(ctx, p.Outcome))
 											</p>
 											if p.Task != "" {
 												<p class="cola-tarea mut">{ p.Task }</p>

@@ -1,11 +1,14 @@
 package vtrabajo
 
 import (
-	"jighub/internal/community"
-	"jighub/internal/web/vistas/vbase"
+	"context"
 	"net/http"
 	"slices"
 	"strings"
+
+	"jighub/internal/community"
+	"jighub/internal/textos"
+	"jighub/internal/web/vistas/vbase"
 )
 
 func (vm DiscussionFormVM) Template(category string) (community.DiscussionTemplate, bool) {
@@ -45,20 +48,20 @@ func (vm *DiscussionFormVM) PreloadTemplate() {
 
 // useTemplate pone la plantilla de la categoría elegida en un formulario que ya se envió. El texto solo se sustituye si está
 // vacío o es una plantilla sin tocar; si tiene algo de quien escribe se queda, y la plantilla se enseña aparte.
-func (vm *DiscussionFormVM) UseTemplate() {
+func (vm *DiscussionFormVM) UseTemplate(ctx context.Context) {
 	t, ok := vm.Template(vm.Selected)
 	if vm.untouched() {
 		vm.Body, vm.TemplatePath, vm.TemplateFrom = t.Body, t.Path, t.From
 		if !ok {
-			vm.TemplateNotice = "Esta categoría no tiene plantilla."
+			vm.TemplateNotice = textos.IssuesDDiscSinPlantilla.T(ctx)
 		}
 		return
 	}
 	if !ok {
-		vm.TemplateNotice = "Esta categoría no tiene plantilla. Tu texto sigue como estaba."
+		vm.TemplateNotice = textos.IssuesDDiscSinPlantillaIgual.T(ctx)
 		return
 	}
-	vm.TemplateNotice = "El texto tiene cosas tuyas y no se cambió."
+	vm.TemplateNotice = textos.IssuesDDiscTextoTuyo.T(ctx)
 	vm.TemplateOffered = t.Body
 }
 

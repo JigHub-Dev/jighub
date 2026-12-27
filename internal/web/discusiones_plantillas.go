@@ -11,7 +11,9 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"jighub/internal/auth"
 	"jighub/internal/community"
+	"jighub/internal/idioma"
 	"jighub/internal/issues"
 	"jighub/internal/store"
 	"jighub/internal/tope"
@@ -47,13 +49,13 @@ func (s *Server) discussionTemplates(ctx context.Context, ref vbase.ProjectRef, 
 func (s *Server) ownDiscussionTemplates(ctx context.Context, ref vbase.ProjectRef) discTemplates {
 	p := ref.Project
 	ix, _ := s.q.GetIndexState(ctx, p.ID)
-	key := "disctpl:" + s.llave(ctx, p) + ":" + strconv.FormatInt(ix.TouchTip, 10)
+	key := "disctpl:" + s.llave(ctx, p) + ":" + strconv.FormatInt(ix.TouchTip, 10) + ":" + string(idioma.Actual(ctx)) // los avisos van en el idioma de quien mira
 	out, _ := memo(s.cache, key, time.Minute, func() (discTemplates, error) {
 		root, err := s.com.RootFiles(ctx, p.ID)
 		if err != nil {
 			return discTemplates{}, err
 		}
-		list, warnings := community.DiscussionTemplates(root, func(path string) (string, bool) {
+		list, warnings := community.DiscussionTemplatesIn(ctx, root, func(path string) (string, bool) {
 			b, _, err := s.jd.ReadFile(ctx, p.JigdProject, 0, path, issues.MaxTemplateFile)
 			if err != nil || !utf8.Valid(b) || strings.ContainsRune(string(b), 0) {
 				return "", false
@@ -74,7 +76,7 @@ func (s *Server) discussionFormFail(w http.ResponseWriter, r *http.Request, ref 
 	}
 	vm := s.discussionFormVM(w, r, ref, &u, formVal(r, "categoria"))
 	vm.Typed(r)
-	vm.Alert = vbase.Capitalize(err.Error())
+	vm.Alert = vbase.Capitalize(auth.Mensaje(r.Context(), err))
 	vm.PreloadTemplate()
 	s.render(w, r, limitStatus(w, r, err, http.StatusUnprocessableEntity), vtrabajo.DiscussionFormView(vm))
 }

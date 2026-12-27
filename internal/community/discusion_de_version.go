@@ -11,23 +11,24 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // La discusión de anuncio de una versión: una discusión corriente de una categoría de anuncios, enlazada con la versión. La
 // abre quien mantiene el proyecto, con las reglas de OpenDiscussion (NewDiscussion.Release).
 
 // ErrReleaseDiscussed: la versión ya tiene la suya.
-var ErrReleaseDiscussed = userError("esa versión ya tiene su discusión")
+var ErrReleaseDiscussed = userError{textos.ComunidadDominioVersionYaDiscutida}
 
 // ReleaseDiscussionText es el texto con el que nace. No repite las notas ni nombra la versión: el enlace a la ficha lo pinta
 // la página, que mira si quien lee puede verla.
-const ReleaseDiscussionText = "Aquí se conversa sobre esta versión. Sus notas y sus archivos están en su ficha."
+const ReleaseDiscussionText = "Aquí se conversa sobre esta versión. Sus notas y sus archivos están en su ficha." // idioma: no
 
 // ReleaseDiscussionTitle es el título de la discusión: el de la versión o, si no dice más que la etiqueta, «Versión v1».
 func ReleaseDiscussionTitle(title, tag string) string {
 	title = strings.TrimSpace(title)
 	if title == tag || utf8.RuneCountInString(title) < 3 {
-		return "Versión " + tag
+		return "Versión " + tag // idioma: no
 	}
 	return title
 }
@@ -49,10 +50,10 @@ func (s *Service) ReleaseDiscussion(ctx context.Context, projectID, releaseID uu
 func (s *Service) OpenReleaseDiscussion(ctx context.Context, in NewDiscussion) (store.Discussion, error) {
 	var none store.Discussion
 	if !in.Project.DiscussionsOn {
-		return none, userError("este proyecto tiene las discusiones apagadas")
+		return none, userError{textos.ComunidadDominioDiscusionesApagadas}
 	}
 	if in.Project.DiscussionsReadOnly {
-		return none, userError("las discusiones de este proyecto están en solo lectura")
+		return none, userError{textos.ComunidadDominioDiscusionesSoloLectura}
 	}
 	if d, err := s.ReleaseDiscussion(ctx, in.Project.ID, in.Release); err != nil {
 		return none, err
@@ -70,7 +71,7 @@ func (s *Service) OpenReleaseDiscussion(ctx context.Context, in NewDiscussion) (
 		}
 	}
 	if in.Category == "" {
-		return none, userError("no hay ninguna categoría de anuncios sin archivar")
+		return none, userError{textos.ComunidadDominioSinCategoriaAnuncios}
 	}
 	return s.OpenDiscussion(ctx, in)
 }
@@ -86,7 +87,7 @@ func linkRelease(ctx context.Context, q *store.Queries, discussion, release uuid
 		return err
 	}
 	if n == 0 {
-		return userError("solo una versión publicada tiene discusión")
+		return userError{textos.ComunidadDominioSoloPublicadaDiscusion}
 	}
 	return nil
 }

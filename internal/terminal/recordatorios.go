@@ -13,7 +13,7 @@ func ordenesRecordatorios() []orden {
 		{ruta: "recordatorio ver", args: donde, n: 3, hacer: (*peticion).recordatorioVer,
 			ayuda: "Cuándo te lo recordará."},
 		{ruta: "recordatorio poner", args: donde + " <cuándo>", n: 4, hacer: (*peticion).recordatorioPoner,
-			ayuda: "Recuérdamelo: 1h, manana, semana o AAAA-MM-DD. Aparece en «Para mirar»."},
+			ayuda: "Recuérdamelo: 1h, manana, semana o AAAA-MM-DD. Aparece en «Avisos»."},
 		{ruta: "recordatorio quitar", args: donde, n: 3, hacer: (*peticion).recordatorioQuitar,
 			ayuda: "Quita el recordatorio."},
 	}

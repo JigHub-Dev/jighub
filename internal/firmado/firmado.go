@@ -16,10 +16,10 @@ type Otros struct {
 func (c Otros) Aparte() string {
 	var parts []string
 	if c.MergedBy != "" {
-		parts = append(parts, "unida por @"+c.MergedBy)
+		parts = append(parts, "unida por @"+c.MergedBy) // idioma: no
 	}
 	if len(c.CoAuthors) > 0 {
-		parts = append(parts, "con @"+strings.Join(c.CoAuthors, ", @"))
+		parts = append(parts, "con @"+strings.Join(c.CoAuthors, ", @")) // idioma: no
 	}
 	return strings.Join(parts, " · ")
 }

@@ -1,6 +1,6 @@
 package web
 
-// Lo hecho con el proyecto fuera del código (internal/hechos), en el Enjambre y en Actividad: solo para miembros.
+// Lo hecho con el proyecto fuera del código (internal/hechos), en el Enjambre: solo para miembros.
 
 import (
 	"context"
@@ -65,5 +65,5 @@ func (s *Server) factVM(ctx context.Context, seen map[string]store.User, title s
 		return u
 	}
 	who := account(actor)
-	return vbase.FactVM{Title: title, Actor: who.Handle, Agent: who.Kind == "agent", Responsible: account(responsible).Handle, At: at}
+	return vbase.FactVM{Title: hechos.Traducir(ctx, title), Actor: who.Handle, Agent: who.Kind == "agent", Responsible: account(responsible).Handle, At: at}
 }

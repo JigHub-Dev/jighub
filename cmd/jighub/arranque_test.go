@@ -112,6 +112,7 @@ func TestArranqueNubeSobreDatosPrevios(t *testing.T) {
 			return 0, "", err
 		}
 		req.Host = "jighub.test" // lo que reenvía el proxy
+		req.Header.Set("Accept-Language", "es")
 		if cookie != "" {
 			req.AddCookie(&http.Cookie{Name: "jighub_sesion", Value: cookie})
 		}

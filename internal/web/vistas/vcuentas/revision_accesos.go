@@ -1,7 +1,10 @@
 package vcuentas
 
 import (
+	"context"
+
 	"jighub/internal/accounts"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 )
 
@@ -13,9 +16,9 @@ type AccessReviewVM struct {
 	Results  []accounts.ReviewResult
 }
 
-func reviewLastUse(it accounts.ReviewItem) string {
+func reviewLastUse(ctx context.Context, it accounts.ReviewItem) string {
 	if it.LastUsed == nil {
-		return "Sin uso anotado"
+		return textos.CuentasEmpresaSinUsoAnotado.T(ctx)
 	}
 	return it.LastUsed.UTC().Format(accounts.AccessDateLayout)
 }
@@ -27,14 +30,14 @@ func reviewGiven(it accounts.ReviewItem) string {
 	return it.Since.UTC().Format(accounts.AccessDateLayout)
 }
 
-func reviewWhat(it accounts.ReviewItem) string {
+func reviewWhat(ctx context.Context, it accounts.ReviewItem) string {
 	if l, ok := credentialLabels[it.Kind]; ok {
-		return l
+		return l.T(ctx)
 	}
 	if it.Agent {
-		return "Agente, " + it.Role
+		return textos.CuentasEmpresaRevisionAgente.T(ctx, it.RoleIn(ctx))
 	}
-	return "Persona, " + it.Role
+	return textos.CuentasEmpresaRevisionPersona.T(ctx, it.RoleIn(ctx))
 }
 
 func reviewName(it accounts.ReviewItem) string {

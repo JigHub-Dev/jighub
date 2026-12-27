@@ -1,0 +1,91 @@
+package textos
+
+import "jighub/internal/idioma"
+
+// Claves filtradas: los formatos que se reconocen (internal/secretos), lo que niega internal/claves y la regla [scan].
+var (
+	CuentasTokensRevocaEnProveedor = t("Revoke it at the provider, create a new one and keep it out of the code.", "Revócala en el proveedor, crea otra y guárdala fuera del código.")
+	CuentasTokensUnaClave          = t("a key", "una clave")
+	CuentasTokensClave             = t("Key", "Clave")
+	CuentasTokensClaveRecortada    = t("Cut-off key", "clave recortada")
+
+	CuentasTokensAWS            = t("AWS access key", "Clave de acceso de AWS")
+	CuentasTokensAWSFrase       = t("an AWS access key", "una clave de acceso de AWS")
+	CuentasTokensAWSConsejo     = t("Deactivate it in AWS IAM, create a new one and keep it out of the code.", "Desactívala en IAM de AWS, crea otra y guárdala fuera del código.")
+	CuentasTokensGitHub         = t("GitHub token", "Token de GitHub")
+	CuentasTokensGitHubFrase    = t("a GitHub token", "un token de GitHub")
+	CuentasTokensGitLab         = t("GitLab token", "Token de GitLab")
+	CuentasTokensGitLabFrase    = t("a GitLab token", "un token de GitLab")
+	CuentasTokensStripe         = t("Live Stripe secret key", "Clave secreta de Stripe en vivo")
+	CuentasTokensStripeFrase    = t("a live payment key", "una clave de pago en producción")
+	CuentasTokensStripeConsejo  = t("Generate a new one in the Stripe dashboard and check the transactions.", "Genera otra en el panel de Stripe y revisa los movimientos.")
+	CuentasTokensSlack          = t("Slack token", "Token de Slack")
+	CuentasTokensSlackFrase     = t("a Slack token", "un token de Slack")
+	CuentasTokensSlackWeb       = t("Slack webhook", "Webhook de Slack")
+	CuentasTokensSlackWebFrase  = t("a Slack webhook", "un webhook de Slack")
+	CuentasTokensSlackWebHaz    = t("Delete that webhook in Slack and create a new one.", "Borra ese webhook en Slack y crea otro.")
+	CuentasTokensGoogle         = t("Google API key", "Clave de API de Google")
+	CuentasTokensGoogleFrase    = t("a Google API key", "una clave de API de Google")
+	CuentasTokensGoogleConsejo  = t("Restrict it or delete it in the Google Cloud console and create a new one.", "Restríngela o bórrala en la consola de Google Cloud y crea otra.")
+	CuentasTokensAnthropic      = t("Anthropic API key", "Clave de API de Anthropic")
+	CuentasTokensAnthropicFrase = t("an Anthropic API key", "una clave de API de Anthropic")
+	CuentasTokensOpenAI         = t("OpenAI API key", "Clave de API de OpenAI")
+	CuentasTokensOpenAIFrase    = t("an OpenAI API key", "una clave de API de OpenAI")
+	CuentasTokensNpm            = t("npm token", "Token de npm")
+	CuentasTokensNpmFrase       = t("an npm token", "un token de npm")
+	CuentasTokensJighub         = t("jighub token", "Token de jighub")
+	CuentasTokensJighubFrase    = t("a jighub token", "un token de jighub")
+	CuentasTokensJighubConsejo  = t("Revoke it in jighub (Settings → Machines & keys → Tokens, or wherever it was created) and create a new one.", "Revócalo en jighub (Ajustes → Máquinas y claves → Tokens, o donde se creó) y crea otro.")
+	CuentasTokensPrivada        = t("Private key", "Clave privada")
+	CuentasTokensPrivadaFrase   = t("a private key", "una clave privada")
+	CuentasTokensPrivadaConsejo = t("Generate a new key pair and remove the old public key from wherever it was accepted.", "Genera un par de claves nuevo y quita la pública antigua de donde se aceptaba.")
+	CuentasTokensBaseURL        = t("Password in a database URL", "Contraseña en una dirección de base de datos")
+	CuentasTokensBaseURLFrase   = t("a password in a database URL", "una contraseña en una dirección de base de datos")
+	CuentasTokensBaseURLConsejo = t("Change the password in the database and put the URL in an environment variable.", "Cambia la contraseña en la base de datos y pon la dirección en una variable de entorno.")
+	CuentasTokensContra         = t("Password or secret written in the code", "Contraseña o secreto escrito en el código")
+	CuentasTokensContraFrase    = t("a password written in the code", "una contraseña escrita en el código")
+	CuentasTokensContraConsejo  = t("Change it wherever it’s used and read it from an environment variable or a secrets manager.", "Cámbialo donde se use y léelo de una variable de entorno o de un gestor de secretos.")
+)
+
+// Lo que niega internal/claves.
+var (
+	CuentasTokensEstadoNoExiste   = t("That status doesn’t exist", "ese estado no existe")
+	CuentasTokensHallazgoNoExiste = t("That finding doesn’t exist", "no existe ese hallazgo")
+	CuentasTokensLaEscribiste     = t("You wrote it, so another person who maintains the project has to mark it", "la escribiste tú: la marca otra persona que mantenga el proyecto")
+	CuentasTokensNoSeLeyo         = t("Couldn’t read what was uploaded to check it", "no se pudo leer lo subido para revisarlo")
+
+	CuentasTokensNoEntroRevisar  = t("It didn’t land: couldn’t check the change for keys.", "No entró: no se pudo revisar el cambio en busca de claves.")
+	CuentasTokensNoEntroArchivos = t("It didn’t land: the change has too many files to check for keys. Split it, or whoever maintains the project can turn off holding while it lands.", "No entró: el cambio tiene demasiados archivos para revisarlo en busca de claves. Divídelo, o quien mantiene el proyecto puede apagar la retención mientras entra.")
+	CuentasTokensNoEntroMuchas   = t("It didn’t land: this project holds changes with keys, and this one has too many matches to check them all. Split it, or whoever maintains the project can turn off holding while it lands.", "No entró: este proyecto retiene los cambios con claves y este trae demasiadas coincidencias para revisarlas todas. Divídelo, o quien mantiene el proyecto puede apagar la retención mientras entra.")
+	CuentasTokensNoEntroRecorte  = t("It didn’t land: the change’s file list arrived cut off, so it couldn’t be fully checked for keys. Split it, or whoever maintains the project can turn off holding while it lands.", "No entró: la lista de archivos del cambio llegó recortada y no se pudo revisar entera en busca de claves. Divídelo, o quien mantiene el proyecto puede apagar la retención mientras entra.")
+	CuentasTokensHallazgoEn      = idioma.Nuevo3[string, string, int]("%s in %s, line %d", "%s en %s, línea %d")
+	CuentasTokensYMas            = idioma.Nuevo1[int]("; and %d more", "; y %d más")
+	CuentasTokensFalsaAlarmaSi   = t("If it’s a false alarm, whoever maintains the project can mark it in Keys, and then you can try again.", "Si es una falsa alarma, quien mantiene el proyecto puede marcarla en Claves y después se puede repetir.")
+	CuentasTokensRetenidasMuchas = t("There are too many held findings without a mark, and not all of them were recorded in Keys: whoever maintains the project marks the pending ones and, when you try the change again, the missing ones will show up.", "Hay demasiadas retenidas sin marcar y no todas quedaron anotadas en Claves: quien mantiene el proyecto marca las pendientes y, al repetir el cambio, aparecerán las que falten.")
+	CuentasTokensNoEntroRetiene  = idioma.Nuevo2[string, string]("It didn’t land: this project holds changes with keys. Found: %s. Remove it from the change and, if it’s real, revoke it. %s", "No entró: este proyecto retiene los cambios con claves. Encontrado: %s. Quítala del cambio y, si es de verdad, revócala. %s")
+)
+
+// El aviso antes de que más gente vea un proyecto (claves.Stop).
+var (
+	CuentasTokensLineaHallazgo = idioma.Nuevo3[string, int, string]("%s, line %d (%s)", "%s, línea %d (%s)")
+	CuentasTokensListaCortada  = t("(file list cut off)", "(lista de archivos recortada)")
+	CuentasTokensNoSeMiro      = t("Couldn’t check whether the history has keys, so nothing changed. Try again in a few minutes.", "No se pudo mirar si la historia lleva claves, así que no se cambió nada. Repite en unos minutos.")
+	CuentasTokensMirando       = idioma.Nuevo2[int64, int64]("Before more people can see it, the whole history is checked, and that isn’t finished yet (%d of %d changes). Nothing changed: it keeps checking on its own; try again in a few minutes.", "Antes de que lo vea más gente se mira toda la historia y todavía no se acabó (%d de %d cambios). No se cambió nada: se sigue mirando solo; repite en unos minutos.")
+	CuentasTokensTraeClaves    = t("What would be brought in has keys, and here people who can’t see the original would see it. Nothing landed: change them in the original, or confirm those paths to continue.", "Lo que se traería lleva claves y aquí lo vería gente que no ve el original. No entró nada: cámbialas en el original, o confirma esas rutas para seguir.")
+	CuentasTokensDemasiadas    = idioma.Nuevo1[int]("There are %d or more unresolved keys, so the history can’t be fully checked. Nothing changed: mark them in Security, Keys, and try again.", "Hay %d claves sin resolver o más y así no se puede acabar de mirar la historia. No se cambió nada: márcalas en Seguridad, Claves, y repite.")
+	CuentasTokensSinResolver   = t("The history has unresolved keys, and with this more people would see it. Nothing changed: change them where they’re used and mark them in Security, Keys, or confirm those paths to continue.", "La historia lleva claves sin resolver y con esto la vería más gente. No se cambió nada: cámbialas donde se usen y márcalas en Seguridad, Claves, o confirma esas rutas para seguir.")
+	CuentasTokensEYMas         = idioma.Nuevo1[int]("and %d more", "y %d más")
+	CuentasTokensSinMirar      = idioma.Nuevo1[string]("couldn’t check: %s", "sin poder mirar: %s")
+	CuentasTokensEstanEn       = idioma.Nuevo2[string, string]("%s They’re in: %s.", "%s Están en: %s.")
+)
+
+// La regla [scan] de jig.toml (internal/reglaclaves).
+var (
+	CuentasTokensReglaOut         = t("The [scan] out rule in jig.toml doesn’t let this path in. Remove it or change the rule.", "La regla [scan] out de jig.toml no deja entrar esta ruta. Quítalo o cambia la regla.")
+	CuentasTokensReglaBlock       = idioma.Nuevo3[string, string, string]("The [scan] %s = \"block\" rule in jig.toml doesn’t let this file in, not even if you confirm it. Remove it or, if it should be versioned, first land in jig.toml a [[scan.allow]] with class = %q, path = %q and reason = why.", "La regla [scan] %s = \"block\" de jig.toml no deja entrar este archivo, tampoco confirmándolo. Quítalo o, si debe versionarse, haz entrar antes en jig.toml un [[scan.allow]] con class = %q, path = %q y reason = el porqué.")
+	CuentasTokensReglaClaves      = t("jig doesn’t let key or password files in, not even if you confirm them. ", "jig no deja entrar archivos de claves ni contraseñas, tampoco confirmándolo. ")
+	CuentasTokensReglaClavesEnv   = t("Remove it; to say which variables are needed, upload a .env.example without values. ", "Quítalo; para decir qué variables hacen falta, sube un .env.example sin valores. ")
+	CuentasTokensReglaClavesFuera = t("Remove it and keep it outside the project. ", "Quítalo y guárdalo fuera del proyecto. ")
+	CuentasTokensReglaVersionar   = idioma.Nuevo2[string, string]("If it should be versioned, first land in jig.toml [scan] with env = \"block\", keys = \"block\" (whatever [scan] doesn’t mention stays off) and a [[scan.allow]] with class = %q, path = %q and reason = why; jig.toml changes through a proposal that gets merged, or on the web.", "Si debe versionarse, haz entrar antes en jig.toml [scan] con env = \"block\", keys = \"block\" (lo que [scan] no diga queda apagado) y un [[scan.allow]] con class = %q, path = %q y reason = el porqué; jig.toml cambia con una propuesta que se une, o en la web.")
+	CuentasTokensExcepcionMal     = idioma.Nuevo1[int](" Note: the value of [[scan.allow]] no. %d can’t be read, so that exception wasn’t applied.", " Ojo: el value de [[scan.allow]] n.º %d no se puede leer y esa excepción no se aplicó.")
+)

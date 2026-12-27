@@ -12,13 +12,13 @@ import (
 	"jighub/internal/autoria"
 	"jighub/internal/jigd"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // Quién puede «traer lo nuevo» y lo que se anota al hacerlo: lo comparten la web y la API (con ella el MCP y `jh`).
 
 // ErrNoOrigin no distingue un original que no existe de uno que no se puede ver.
-var ErrNoOrigin = &Error{Msg: "No hay un original a la vista del que traer: puede que este proyecto no sea un derivado, que el original se haya borrado " +
-	"o que ya no lo puedas leer. Lo que ya tienes en tu copia se queda."}
+var ErrNoOrigin = diTexto(textos.RevisionAgentesAldiaSinOriginal)
 
 // Refuse es una negativa que se le enseña tal cual a quien pide.
 func Refuse(msg string) error { return &Error{Msg: msg} }
@@ -61,15 +61,15 @@ func (s *Service) PullStill(ctx context.Context, derivedID, originID, by uuid.UU
 	}
 	switch {
 	case p.JigdDoubtMs != nil:
-		return Refuse("Primero hay que decidir si el proyecto que tiene jig es este mismo. No entró nada.")
+		return diTexto(textos.RevisionAgentesAldiaDudaProyecto)
 	case p.ArchivedAt.Valid:
-		return Refuse("El proyecto se archivó y es de solo lectura. No entró nada.")
+		return diTexto(textos.RevisionAgentesAldiaSeArchivo)
 	case !may(ctx, authz.ProjectLand, p):
-		return Refuse("Ya no tienes permiso para escribir en este proyecto. No entró nada.")
+		return diTexto(textos.RevisionAgentesAldiaSinPermiso)
 	}
 	if s.community != nil {
 		if blocked, err := s.community.BlockedInProject(ctx, p.ID, u); err != nil || blocked || s.community.CheckOrgBlock(ctx, p, u) != nil {
-			return Refuse("Quien mantiene este proyecto limitó tu participación. No entró nada.")
+			return diTexto(textos.RevisionAgentesAldiaLimitada)
 		}
 	}
 	o, _ := s.PullOrigin(ctx, p, may)
@@ -86,9 +86,9 @@ func (s *Service) PullStill(ctx context.Context, derivedID, originID, by uuid.UU
 // reescribe (D118): el nombre y el rango solo se escriben de un original público.
 func PullHistory(o store.Project, name string, from, to uint64) (motive, notes string) {
 	if o.Visibility != authz.VisPublic || o.JigdDoubtMs != nil {
-		return "Trae lo nuevo del original", ""
+		return "Trae lo nuevo del original", "" // idioma: no (queda en el historial de jig)
 	}
-	return fmt.Sprintf("Trae @%d..@%d de %s", from, to, name), fmt.Sprintf("Lo nuevo de [%s](/%s) entre @%d y @%d.", name, name, from, to)
+	return fmt.Sprintf("Trae @%d..@%d de %s", from, to, name), fmt.Sprintf("Lo nuevo de [%s](/%s) entre @%d y @%d.", name, name, from, to) // idioma: no (queda en el historial de jig)
 }
 
 // PullOrder es quién trae, qué tramo y lo que solo sabe quien llama.

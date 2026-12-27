@@ -1,6 +1,7 @@
 package vadmin
 
 import (
+	"jighub/internal/textos"
 	"jighub/internal/web/ui"
 	"jighub/internal/web/vistas/vbase"
 )
@@ -8,25 +9,25 @@ import (
 templ AdminAccessPage(vm AdminAccessVM) {
 	@ui.Shell(vbase.ShellProps(ctx, vm.Page, "")) {
 		<div class="pagina pagina-ancha admin">
-			@vbase.AdminHeader("accesos", "Accesos", "Con qué entra cada cuenta y cuándo se la vio por última vez. Sin correos ni nombres completos.")
-			<form class="filtros" method="get" action={ templ.SafeURL(vbase.AccessAdminPath) } aria-label="Filtrar accesos">
+			@vbase.AdminHeader("accesos", textos.OrgASignIns.T(ctx), textos.OrgASignInsDesc.T(ctx))
+			<form class="filtros" method="get" action={ templ.SafeURL(vbase.AccessAdminPath) } aria-label={ textos.OrgAFilterSignIns.T(ctx) }>
 				<div class="filtros-fila">
-					<label><input type="checkbox" name="administran" value="1" checked?={ vm.Admins }/> Solo quienes administran</label>
-					<label><input type="checkbox" name="sin-segundo-paso" value="1" checked?={ vm.No2FA }/> Sin segundo paso</label>
-					@ui.TextInput(ui.FieldProps{ID: "ac-dias", Name: "sin-actividad", Type: "number", Label: "Días sin actividad", Value: vm.Days, Optional: true, Hint: "Por ejemplo, 90."})
+					<label><input type="checkbox" name="administran" value="1" checked?={ vm.Admins }/> { textos.OrgAOnlyAdmins.T(ctx) }</label>
+					<label><input type="checkbox" name="sin-segundo-paso" value="1" checked?={ vm.No2FA }/> { textos.OrgANoSecondStep.T(ctx) }</label>
+					@ui.TextInput(ui.FieldProps{ID: "ac-dias", Name: "sin-actividad", Type: "number", Label: textos.OrgAIdleDays.T(ctx), Value: vm.Days, Optional: true, Hint: textos.OrgAIdleDaysHint.T(ctx)})
 				</div>
 				<div class="filtros-acciones">
-					@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Filtrar", Type: "submit"})
+					@ui.Button(ui.ButtonProps{Variant: "primario", Label: textos.OrgAFilter.T(ctx), Type: "submit"})
 					if vm.Filtered {
-						@ui.LinkButton(ui.ButtonProps{Variant: "fantasma", Label: "Quitar filtros", Href: vbase.AccessAdminPath})
+						@ui.LinkButton(ui.ButtonProps{Variant: "fantasma", Label: textos.OrgAClearFilters.T(ctx), Href: vbase.AccessAdminPath})
 					}
-					<a href={ templ.SafeURL(vm.CSV) } download>Bajar en CSV</a>
+					<a href={ templ.SafeURL(vm.CSV) } download>{ textos.OrgADownloadCSVAll.T(ctx) }</a>
 				</div>
 			</form>
 			if len(vm.Rows) == 0 {
-				@ui.EmptyState("Ninguna cuenta cumple eso", "Quita algún filtro.", nil)
+				@ui.EmptyState(textos.OrgANoAccounts.T(ctx), textos.OrgARemoveAFilter.T(ctx), nil)
 			} else {
-				<p class="mut">{ vbase.Plural(vm.Total, "cuenta", "cuentas") }</p>
+				<p class="mut">{ textos.OrgANAccounts.T(ctx, vm.Total) }</p>
 				<ul class="filas" role="list">
 					for _, a := range vm.Rows {
 						<li class="fila">
@@ -34,33 +35,33 @@ templ AdminAccessPage(vm AdminAccessVM) {
 								@ui.AvatarCuenta(a.Handle, a.Agent)
 								<div>
 									<b class="mono"><a href={ templ.SafeURL("/admin/cuentas?q=" + vbase.Escape(a.Handle)) }>{ "@" + a.Handle }</a></b>
-									<small>{ a.Way } · { vbase.Plural(a.Sessions, "sesión", "sesiones") } · { vbase.Plural(a.Tokens, "token", "tokens") } · { a.Seen }</small>
+									<small>{ a.Way } · { textos.OrgANSessions.T(ctx, a.Sessions) } · { textos.OrgANTokens.T(ctx, a.Tokens) } · { a.Seen }</small>
 								</div>
 							</div>
 							<div class="fila-datos">
 								if a.Agent {
-									@ui.Pill("neutro", "agente")
+									@ui.Pill("neutro", textos.OrgAKindAgent.T(ctx))
 								}
 								if a.Admin {
-									@ui.Pill("accion", "rol de administración")
+									@ui.Pill("accion", textos.OrgAAdminRole.T(ctx))
 								}
 								if a.NoSecondStep {
-									@ui.Pill("aviso", "sin segundo paso")
+									@ui.Pill("aviso", textos.OrgANoSecondTag.T(ctx))
 								}
 								if a.Disabled {
-									@ui.Pill("peligro", "desactivada")
+									@ui.Pill("peligro", textos.OrgADeactivatedTag.T(ctx))
 								}
 							</div>
 						</li>
 					}
 				</ul>
 				if vm.Prev != "" || vm.Next != "" {
-					<nav class="paginas" aria-label="Páginas de accesos">
+					<nav class="paginas" aria-label={ textos.OrgASignInPages.T(ctx) }>
 						if vm.Prev != "" {
-							@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Anteriores", Href: vm.Prev})
+							@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: textos.OrgAPrevious.T(ctx), Href: vm.Prev})
 						}
 						if vm.Next != "" {
-							@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Siguientes", Href: vm.Next})
+							@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: textos.OrgANext.T(ctx), Href: vm.Next})
 						}
 					</nav>
 				}

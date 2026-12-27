@@ -13,6 +13,7 @@ import (
 	"jighub/internal/audit"
 	"jighub/internal/authz"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // SetOrgDuty da (on) o quita un cargo a un miembro.
@@ -25,7 +26,7 @@ func (s *Service) SetOrgDuty(ctx context.Context, c Caller, org store.Organizati
 		return err
 	}
 	if !slices.Contains(authz.Duties, duty) {
-		return invalid("Ese cargo no existe.")
+		return errFijo(KindInvalid, textos.OrgHCargoNoExiste)
 	}
 	handle = strings.ToLower(strings.TrimPrefix(strings.TrimSpace(handle), "@"))
 	can := s.allowed(c, authz.OrgSettings, res, org.ID, "org", org.Slug)
@@ -38,14 +39,14 @@ func (s *Service) SetOrgDuty(ctx context.Context, c Caller, org store.Organizati
 		for _, m := range members {
 			if strings.EqualFold(m.Handle, handle) {
 				if on && (m.Kind == "agent" || m.DisabledAt.Valid) {
-					return invalid("Un cargo se da a una persona con su cuenta activa.")
+					return errFijo(KindInvalid, textos.OrgHCargoCuentaActiva)
 				}
 				who = m.UserID
 				break
 			}
 		}
 		if who == uuid.Nil {
-			return notFound("@%s no es de la organización.", handle)
+			return errCon1(KindNotFound, textos.OrgHCargoNoMiembro, handle)
 		}
 		var n int64
 		action := audit.OrgDutyRemoved

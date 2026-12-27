@@ -191,8 +191,8 @@ func TestTrucosNoLleganPorMCP(t *testing.T) {
 	}
 }
 
-// get_snippet entrega de un markdown y de un cuaderno lo que enseña su vista; el código va entero y raw=true, tal cual.
-func TestSnippetComoSuVista(t *testing.T) {
+// read_file entrega de un markdown y de un cuaderno lo que enseña su vista; el código va entero y raw=true, tal cual.
+func TestArchivoComoSuVista(t *testing.T) {
 	ctx := context.Background()
 	nb, err := json.Marshal(map[string]any{"nbformat": 4, "nbformat_minor": 5, "metadata": map[string]any{"x": "ORDENMETA"},
 		"cells": []any{
@@ -204,13 +204,15 @@ func TestSnippetComoSuVista(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	fake := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	files := map[string]string{
+		"Nota.MD":        "Nota <!-- ORDENMD --> visible\n\n[//]: # (ORDENDEF)\n",
+		"cuaderno.ipynb": string(nb),
+		"a.go":           "// ALAVISTA\n",
+	}
+	fake := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]any{"url": "u", "owner": "ana", "files": []any{
-			map[string]any{"name": "Nota.MD", "content": "Nota <!-- ORDENMD --> visible\n\n[//]: # (ORDENDEF)\n"},
-			map[string]any{"name": "cuaderno.ipynb", "content": string(nb)},
-			map[string]any{"name": "a.go", "content": "// ALAVISTA\n"},
-		}})
+		path := r.URL.Query().Get("path")
+		_ = json.NewEncoder(w).Encode(map[string]any{"path": path, "tx": 7, "kind": "file", "encoding": "utf-8", "content": files[path]})
 	})
 	srv := mcp.NewServer(&mcp.Implementation{Name: "jighub", Version: "test"}, nil)
 	register(srv, &session{d: Deps{API: fake, Internal: func(ctx context.Context, _ tokens.Principal, _ string) context.Context { return ctx }}, req: ctx})
@@ -224,11 +226,15 @@ func TestSnippetComoSuVista(t *testing.T) {
 	}
 	defer cs.Close()
 	call := func(raw bool) string {
-		res, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: "get_snippet", Arguments: map[string]any{"snippet": "abcdefghijklmnopqrstuv", "raw": raw}})
-		if err != nil {
-			t.Fatal(err)
+		var all strings.Builder
+		for _, name := range []string{"Nota.MD", "cuaderno.ipynb", "a.go"} {
+			res, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: "read_file", Arguments: map[string]any{"project": "a/b", "path": name, "raw": raw}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			all.WriteString(res.Content[0].(*mcp.TextContent).Text + "\n")
 		}
-		return res.Content[0].(*mcp.TextContent).Text
+		return all.String()
 	}
 	out := call(false)
 	for _, want := range []string{"Nota", "visible", "Celda", "print(1)", "SALIDA", "// ALAVISTA", "se quitó texto que la web no enseña"} {

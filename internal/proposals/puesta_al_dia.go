@@ -20,7 +20,9 @@ import (
 
 	"jighub/internal/authz"
 	"jighub/internal/db"
+	"jighub/internal/idioma"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // RestackQueue deja encolada, dentro de tx, la puesta al día de lo que va encima de la #number.
@@ -40,7 +42,7 @@ func (s *Service) queueRestack(ctx context.Context, q store.Querier, p store.Pro
 	}
 	tx, ok := db.TxFrom(ctx)
 	if !ok {
-		return errors.New("proposals: la puesta al día se encola dentro de una transacción")
+		return errors.New("proposals: la puesta al día se encola dentro de una transacción") // idioma: no (interno)
 	}
 	return s.restacks(ctx, tx, p.ID, number)
 }
@@ -135,15 +137,15 @@ func (s *Service) restack(ctx context.Context, p store.Project, number int, last
 	if err != nil {
 		return err
 	}
-	verb := "cambió"
+	verb := "cambió" // idioma: no (se guarda con la versión y el aviso)
 	if low.State == StateMerged {
-		verb = "entró"
+		verb = "entró" // idioma: no (se guarda con la versión y el aviso)
 	}
 	u, err := s.authorNow(ctx, p, row)
 	if err == nil {
 		actor := authz.ActorOf(u)
 		_, err = s.rebase(authz.WithActor(ctx, func() authz.Actor { return actor }), p, u, number, pr.Rev,
-			rebaseOpts{note: fmt.Sprintf("Puesta al día sola: %s #%d", verb, low.Number)})
+			rebaseOpts{note: fmt.Sprintf("Puesta al día sola: %s #%d", verb, low.Number)}) // idioma: no (se guarda con la versión)
 	}
 	var moved *ErrVersionChanged
 	var clash *ErrNeedsUpdate
@@ -163,7 +165,7 @@ func (s *Service) restack(ctx context.Context, p store.Project, number int, last
 	default:
 		slog.Warn("propuestas: no se pudo poner al día sola", "proyecto", p.Slug, "propuesta", number, "error", err)
 		if why = before; why == "" { // un tropiezo al reintentar no es un motivo nuevo
-			why = "no se pudo comprobar."
+			why = "no se pudo comprobar." // idioma: no (se guarda con la propuesta)
 		}
 	}
 	now, err := s.Get(ctx, p, number)
@@ -187,7 +189,7 @@ func (s *Service) restack(ctx context.Context, p store.Project, number int, last
 		return nil
 	}
 	_ = s.conv.RecordEvent(ctx, Subject(s.cp(ctx, p), number), systemActor, "proposal_restack_failed", map[string]any{"below": low.Number, "reason": why})
-	s.notifyAuthor(ctx, p, row, nil, systemActor.Name, fmt.Sprintf("no pudo poner al día, cuando #%d %s, tu propuesta", low.Number, verb), "cadena-"+key)
+	s.notifyAuthor(ctx, p, row, nil, systemActor.Name, textos.RevisionPropuestasNoPudoPonerAlDia.T(idioma.Con(ctx, "es"), low.Number, verb), "cadena-"+key)
 	s.changed(p, number)
 	return nil
 }
@@ -207,13 +209,13 @@ func (s *Service) stuckBelow(ctx context.Context, p store.Project, lows []Propos
 		if i+1 < len(lows) {
 			under := lows[i+1]
 			if under.State == StateClosed {
-				out = append(out, fmt.Sprintf("#%d va encima de #%d, que se cerró sin entrar.", x.Number, under.Number))
+				out = append(out, textos.RevisionPropuestasVaEncimaDeCerrada.T(ctx, x.Number, under.Number))
 			} else if why := restackFailed(x, under); why != "" && behind(x, under) {
-				out = append(out, fmt.Sprintf("#%d no se pudo poner al día: %s", x.Number, why))
+				out = append(out, textos.RevisionPropuestasNoSePusoAlDia.T(ctx, x.Number, why))
 			}
 		}
 		if marks[x.ID] == VerdictChanges {
-			out = append(out, fmt.Sprintf("#%d tiene cambios pedidos.", x.Number))
+			out = append(out, textos.RevisionPropuestasTieneCambiosPedidos.T(ctx, x.Number))
 		}
 	}
 	return strings.Join(out, " "), nil

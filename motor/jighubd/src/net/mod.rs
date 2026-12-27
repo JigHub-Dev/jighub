@@ -2,8 +2,10 @@
 //! cuotas, los avisos y el diario de acceso. Los oyentes, la validación de tokens y las rutas de los runners son de
 //! `jig-net`; aquí va lo que se monta a su lado.
 //!
-//! Salvo este archivo, es una copia de `crates/jig-server/src/net` de jig 311: cada archivo dice qué cambia. No
-//! vinieron las pruebas de integración de jig (usan piezas privadas del motor).
+//! Salvo este archivo y `reply.rs`, es una copia de `crates/jig-server/src/net` de jig 311: cada archivo dice qué
+//! cambia. No vinieron las pruebas de integración de jig (usan piezas privadas del motor).
+
+// lang:file
 
 mod all_events;
 mod anonymous;
@@ -13,8 +15,10 @@ pub(crate) use jig_net::dpop;
 mod config;
 mod http;
 use jig_net::{jwks, jwt};
+use jig_types::tr;
 mod limit;
 mod policy;
+mod reply;
 mod scope;
 mod tip;
 
@@ -42,6 +46,7 @@ pub(crate) fn start(
     server: &Arc<Server>,
     home: &Path,
     cfg: NetConfig,
+    buscador: Option<Arc<dyn crate::Buscador>>,
 ) -> Result<(Option<SocketAddr>, Option<SocketAddr>)> {
     let mut auth = auth::Authenticator::new(&cfg.issuers);
     auth.remember_at_most(cfg.max_dpop_proofs);
@@ -53,8 +58,11 @@ pub(crate) fn start(
     server.set_send_pace(cfg.send_window, cfg.send_min);
     // Lo que `health` dice de la red. Como en el motor, el primer valor se queda.
     server.set_dpop_clock(auth.clock_notice());
-    auth.check_keys(http::wall_clock_ms())
-        .map_err(|e| JigError::invalid(format!("configuración de red inválida: {e}")))?;
+    auth.check_keys(http::wall_clock_ms()).map_err(|e| {
+        JigError::invalid(tr!(
+                es: "configuración de red inválida: {e}",
+                en: "invalid network configuration: {e}"))
+    })?;
     let access = audit::Access::open(home)?;
     // Los topes de disco los aplica el motor, y `health` mira con ellos las excepciones.
     server.set_net_limits(cfg.limits.clone());
@@ -112,6 +120,7 @@ pub(crate) fn start(
         clock: http::wall_clock_ms,
         limiter: Default::default(),
         presence: Default::default(),
+        buscador,
         access,
         auth: Arc::clone(&auth),
         cfg,

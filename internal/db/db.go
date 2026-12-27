@@ -20,26 +20,51 @@ import (
 // las herramientas (psql, respaldos, otras réplicas), así que el pool no debe querer más de lo que le toca.
 const DefaultMaxConns = 24
 
+// ColaConns es el tope del pool de la cola (ForQueue), aparte de MaxConns.
+const ColaConns = 4
+
 // Connect abre el pool del modo single (sin aislamiento por organización) y comprueba que la base responde.
 //
 // El tope de conexiones sale de JIGHUB_DB_MAX_CONNS (por omisión DefaultMaxConns); si la URL ya trae `pool_max_conns`, manda la
 // URL. El pool descarta solo las conexiones muertas (HealthCheckPeriod) y rota las viejas (MaxConnLifetime), así que se recupera
 // de un reinicio de PostgreSQL sin que haga falta reiniciar jighub.
-func Connect(ctx context.Context, url string) (*pgxpool.Pool, error) { return connect(ctx, url, false) }
+func Connect(ctx context.Context, url string, opts ...Option) (*pgxpool.Pool, error) {
+	return connect(ctx, url, false, opts)
+}
+
+// Option cambia la configuración del pool.
+type Option func(*pgxpool.Config)
+
+// KeepWarm guarda siempre abiertas unas pocas conexiones, para que la primera visita tras un rato no pague abrirlas ni que
+// PostgreSQL vuelva a leer el catálogo. Lo pide el servidor; una orden suelta, no. Si la URL trae `pool_min_conns`, manda la URL.
+func KeepWarm() Option {
+	return func(cfg *pgxpool.Config) {
+		if cfg.MinConns == 0 {
+			cfg.MinConns = min(warmConns, cfg.MaxConns)
+		}
+	}
+}
+
+// warmConns basta para lo que piden a la vez los trabajos fijos sin abrir otras, que nacerían frías.
+const warmConns = 6
 
 // ConnectCloud abre el pool del modo cloud: cada conexión sale con la organización del contexto de la consulta (package rls),
 // así que toda consulta corre bajo la RLS. Sin organización en el contexto no ve nada.
-func ConnectCloud(ctx context.Context, url string) (*pgxpool.Pool, error) {
-	return connect(ctx, url, true)
+func ConnectCloud(ctx context.Context, url string, opts ...Option) (*pgxpool.Pool, error) {
+	return connect(ctx, url, true, opts)
 }
 
-func connect(ctx context.Context, url string, cloud bool) (*pgxpool.Pool, error) {
+func connect(ctx context.Context, url string, cloud bool, opts []Option) (*pgxpool.Pool, error) {
 	cfg, err := pgxpool.ParseConfig(url)
 	if err != nil {
-		return nil, fmt.Errorf("base de datos: %w", err)
+		return nil, fmt.Errorf("base de datos: %w", err) // idioma: no
 	}
 	tunePool(cfg, url, os.Getenv("JIGHUB_DB_MAX_CONNS"))
+	for _, o := range opts {
+		o(cfg)
+	}
 	sinJIT(cfg)
+	UUIDDirecto(cfg)
 	cfg.ShouldPing = hayQuePreguntar
 	cfg.ConnConfig.Tracer = queryTracer{} // métricas de duración de consultas (trace.go)
 	if cloud {
@@ -47,13 +72,22 @@ func connect(ctx context.Context, url string, cloud bool) (*pgxpool.Pool, error)
 	}
 	pool, err := pgxpool.NewWithConfig(ctx, cfg)
 	if err != nil {
-		return nil, fmt.Errorf("base de datos: %w", err)
+		return nil, fmt.Errorf("base de datos: %w", err) // idioma: no
 	}
 	if err := pool.Ping(ctx); err != nil {
 		pool.Close()
-		return nil, fmt.Errorf("la base de datos no responde (¿está corriendo PostgreSQL y existe la base?): %w", err)
+		return nil, fmt.Errorf("la base de datos no responde (¿está corriendo PostgreSQL y existe la base?): %w", err) // idioma: no
 	}
 	return pool, nil
+}
+
+// ForQueue abre un pool pequeño con la configuración de pool, para lo que River pregunta de su propia tabla. Sus colas preguntan todas
+// en el mismo instante, una conexión cada una: en el pool de las páginas eso mantenía abiertas y en uso más de una docena, y
+// PostgreSQL retiene en cada una el catálogo de las tablas que tocó y sus consultas preparadas (nace con 1,5 MB y llega a decenas).
+func ForQueue(ctx context.Context, pool *pgxpool.Pool) (*pgxpool.Pool, error) {
+	cfg := pool.Config() // una copia
+	cfg.MaxConns, cfg.MinConns, cfg.MinIdleConns = min(ColaConns, cfg.MaxConns), 0, 0
+	return pgxpool.NewWithConfig(ctx, cfg)
 }
 
 // VerifyCloud es la comprobación de arranque del modo cloud: el rol de la base obedece a la RLS, la política rige en las
@@ -99,7 +133,7 @@ func tunePool(cfg *pgxpool.Config, url, maxEnv string) {
 		cfg.MaxConnLifetimeJitter = 5 * time.Minute
 	}
 	if !strings.Contains(url, "pool_max_conn_idle_time") {
-		cfg.MaxConnIdleTime = 10 * time.Minute
+		cfg.MaxConnIdleTime = 90 * time.Second // una oleada de visitas abre muchas, y cada una retiene memoria en PostgreSQL (ForQueue)
 	}
 	if cfg.ConnConfig.ConnectTimeout == 0 {
 		cfg.ConnConfig.ConnectTimeout = 10 * time.Second // sin esto, una base que no contesta deja colgado cada intento de conexión

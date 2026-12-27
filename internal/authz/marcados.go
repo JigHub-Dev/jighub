@@ -4,9 +4,12 @@ import (
 	"context"
 
 	"github.com/google/uuid"
+
+	"jighub/internal/idioma"
+	"jighub/internal/textos"
 )
 
-// agentMarked decide una acción de TokenMarked (o publicar un tablero) para un agente con el permiso en su token: el agente
+// agentMarked decide una acción de TokenMarked para un agente con el permiso en su token: el agente
 // tiene que trabajar en el proyecto u organización (contribuye o más; que algo sea público no basta) y quien responde por él
 // tiene que poder hacerlo ahora mismo.
 // En el agente de una persona es ella; en el de una organización, quien emitió el token.
@@ -30,7 +33,7 @@ func (a *Authorizer) agentMarked(ctx context.Context, actor Actor, act Action, r
 		return Decision{}, err
 	}
 	if !role.AtLeast(RoleContributor) {
-		return deny("el agente no trabaja aquí")
+		return deny(textos.OrgDAgentNotHere.En(idioma.ES))
 	}
 	u, found, err := a.account(ctx, actor.ID)
 	if err != nil || !found {
@@ -45,13 +48,13 @@ func (a *Authorizer) agentMarked(ctx context.Context, actor Actor, act Action, r
 	}
 	p, found, err := a.account(ctx, who)
 	if err != nil || !found || p.Kind == "agent" {
-		return deny("nadie responde por este agente")
+		return deny(textos.OrgDAgentNobody.En(idioma.ES))
 	}
 	d, err := a.Decide(ctx, ActorOf(p), act, res)
 	if err != nil || !d.Allowed {
-		return Decision{Reason: "quien responde por este agente no puede hacerlo"}, err
+		return Decision{Reason: textos.OrgDAgentRespCannot.En(idioma.ES)}, err
 	}
-	return Decision{Allowed: true, Reason: "permiso marcado y puede quien responde por él", Role: role}, nil
+	return Decision{Allowed: true, Reason: textos.OrgDAgentMarkedOK.En(idioma.ES), Role: role}, nil
 }
 
 // CanBacked es Can y, si quien pide es un agente, además que quien responde por él pueda hacerlo ahora mismo. Para acciones

@@ -12,6 +12,7 @@ import (
 	"jighub/internal/jigd"
 	"jighub/internal/proposals"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/tope"
 	"jighub/internal/udiff"
 	"jighub/internal/web/vistas/vbase"
@@ -94,7 +95,7 @@ func (s *Server) comparePatch(w http.ResponseWriter, r *http.Request, ref vbase.
 	name := ref.Project.Slug + "-" + strconv.FormatUint(a, 10) + "-" + strconv.FormatUint(b, 10)
 	mail := ""
 	if ext == "patch" {
-		mail = proposals.PatchMail(proposals.Proposal{Title: "Cambios de @" + strconv.FormatUint(a, 10) + " a @" + strconv.FormatUint(b, 10)})
+		mail = proposals.PatchMail(proposals.Proposal{Title: textos.ProyectoVariosCambiosDeAA.T(ctx, a, b)})
 	}
 	s.writePatch(ctx, w, r, ref.Project, jigd.RangeSpec(a, b), rel, mail, name+"."+ext)
 }

@@ -8,7 +8,7 @@ import "regexp"
 var project = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,60}$`)
 
 // reservedProjects son direcciones que bajo /{org}/ ya son de otra cosa.
-var reservedProjects = map[string]bool{"tableros": true, "tarjeta.png": true}
+var reservedProjects = map[string]bool{"tarjeta.png": true}
 
 // Key baja A-Z y nada más: strings.ToLower plegaría en a-z letras de fuera (la K del kelvin).
 func Key(name string) string {

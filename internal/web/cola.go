@@ -8,6 +8,7 @@ import (
 	"jighub/internal/jigd"
 	"jighub/internal/notify"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 	"jighub/internal/web/vistas/vrevision"
 )
@@ -36,13 +37,13 @@ func (s *Server) queuePage(w http.ResponseWriter, r *http.Request, ref vbase.Pro
 func (s *Server) queueFragment(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	vm, ok := s.queueVM(w, r, ref, u)
 	if ok {
-		s.render(w, r, http.StatusOK, vrevision.QueueLive(vm))
+		s.fragment(w, r, http.StatusOK, vrevision.QueueLive(vm))
 	}
 }
 
 func (s *Server) queueVM(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) (vrevision.QueueVM, bool) {
 	ctx := r.Context()
-	pg, err := s.projectPage(ctx, ref, u, "cola", "Cola de land", vbase.Crumb{Label: "Cola"})
+	pg, err := s.projectPage(ctx, ref, u, "cola", textos.RevisionCompararColaDeLand.T(ctx), vbase.Crumb{Label: textos.RevisionCompararColaCorta.T(ctx)})
 	if err != nil {
 		s.jigdFail(w, r, err)
 		return vrevision.QueueVM{}, false

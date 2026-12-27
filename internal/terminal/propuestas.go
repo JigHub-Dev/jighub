@@ -341,6 +341,9 @@ func (p *peticion) revisionDePropuesta(r revisionPropuesta) {
 		}
 		p.di("%s", partes(arroba(v.Reviewer.Handle), dicho, "versión "+strconv.Itoa(v.Version), nota, "veredicto "+linea(v.ID)))
 	}
+	if len(r.Blocking) > 0 {
+		p.di("Lo que piden: %s propuesta comentarios %s %s", terminalid.Nombre, linea(p.args[0]), linea(strings.TrimPrefix(p.args[1], "#")))
+	}
 }
 
 type hilo struct {

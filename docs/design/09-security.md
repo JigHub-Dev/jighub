@@ -33,6 +33,7 @@ flowchart LR
 | CI job | The OIDC token of its platform, exchanged under a trust policy that names one agent (`internal/citrust`, `internal/tokens`) |
 | Third-party app, MCP client | OAuth 2.1 authorization code with PKCE (`internal/oauthsrv`) |
 | Directory service | SCIM 2.0 with its own token (`internal/scim`) |
+| Package tool (npm, Cargo, pip, twine, docker) | A personal or agent token, or a CI job's short-lived one |
 
 - A second factor (TOTP, `internal/twofactor`) is available for sign-ins that do not use a passkey.
 - Some sensitive actions, such as changing how you sign in or creating a credential, ask you to confirm who you
@@ -120,10 +121,11 @@ not send an operation that is missing from the table. Project visibility is mirr
 
 | Layer | Where | Checks |
 |---|---|---|
-| TLS proxy | `deploy/Caddyfile.ejemplo` | Only the listed jigd paths are reachable from outside |
+| TLS proxy | `deploy/Caddyfile.ejemplo` | Only the listed jigd paths are reachable from outside. The Helm Ingress and `docs/DESPLIEGUE.md` carry the same list. |
 | HTTP chain | `internal/web/server.go` (`Handler`) | Host, rate and body limits, security headers, origin of writes, session |
 | API | `internal/api` | Token only, never cookies. Anonymous callers read public things only. |
 | MCP | `internal/mcpsrv` | Each tool calls the REST API, so the same checks apply |
+| Package registries | `internal/web/paquetes_registro.go` | Token only, never cookies. Without one, public packages only. |
 | Authorization | `internal/authz` | The decision above |
 | Database | `internal/rls` | In cloud mode, PostgreSQL row-level security limits each query to the request's organization |
 | jigd | scopes and `land` rules | Signature, scope, DPoP, approval by a human |
@@ -145,6 +147,8 @@ Cloud mode refuses to start with a database role that could skip it, or without 
 
 - Markdown, HTML, notebooks, highlighting and some image formats are rendered by `jighub pintar`, a separate process
   with no database, network or secrets (`internal/pintor`).
+- A file an agent leaves on a request is shown inline only if its content is a real image; anything else downloads.
+  It is served with a sandbox policy, is not cached, and permission is checked on every read.
 - Outbound requests to addresses a person typed (webhooks, SSO, migrations) go through `internal/netguard`, which
   checks the address it really connects to.
 - git, used only for the optional mirror to an external repository, runs through one package

@@ -1,10 +1,13 @@
 package vcodigo
 
 import (
-	"jighub/internal/jigd"
-	"jighub/internal/web/vistas/vbase"
+	"context"
 	"path"
 	"time"
+
+	"jighub/internal/jigd"
+	"jighub/internal/textos"
+	"jighub/internal/web/vistas/vbase"
 )
 
 const (
@@ -114,15 +117,15 @@ type EditVM struct {
 	SecretConfirmed string
 }
 
-func (vm EditVM) Heading() string {
+func (vm EditVM) Heading(ctx context.Context) string {
 	name := vm.Orig
 	if name == "" {
 		name = vm.Path
 	}
 	if vm.Mode == "crear" {
-		return "Crear un archivo"
+		return textos.CodigoEditarCrearUnArchivo.T(ctx)
 	}
-	return "Editar " + path.Base(name)
+	return textos.CodigoEditarEditarQue.T(ctx, path.Base(name))
 }
 
 // NoEditorConfig son las carpetas de la ruta del editor sin `.editorconfig`.
@@ -133,18 +136,18 @@ func (vm EditVM) NoEditorConfig() []string {
 	return vm.SinEdConfig(vm.Path)
 }
 
-func (vm EditVM) SaveLabel() string {
+func (vm EditVM) SaveLabel(ctx context.Context) string {
 	if vm.Direct {
-		return "Guardar en el tronco"
+		return textos.CodigoEditarGuardarTronco.T(ctx)
 	}
-	return "Proponer el cambio"
+	return textos.CodigoEditarProponerCambio.T(ctx)
 }
 
-func (vm EditVM) MotiveLabel() string {
+func (vm EditVM) MotiveLabel(ctx context.Context) string {
 	if vm.Direct {
-		return "Motivo del cambio"
+		return textos.CodigoEditarMotivoCambio.T(ctx)
 	}
-	return "Título de la propuesta"
+	return textos.CodigoEditarTituloPropuesta.T(ctx)
 }
 
 // EditDoneVM es la página de un cambio que una zona protegida retuvo.

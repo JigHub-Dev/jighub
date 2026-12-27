@@ -9,6 +9,8 @@ import (
 	"context"
 
 	"github.com/google/uuid"
+
+	"jighub/internal/db"
 )
 
 func (s *Service) offersEveryComment(sub Subject) bool {
@@ -37,7 +39,7 @@ func (s *Service) markEveryComment(ctx context.Context, sub Subject, userID uuid
 // EveryComment dice si la persona sigue el sujeto y pidió cada comentario.
 func (s *Service) EveryComment(ctx context.Context, sub Subject, userID uuid.UUID) (bool, error) {
 	var on bool
-	err := s.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM conv_subscriptions
+	err := db.Joined{Pool: s.pool}.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM conv_subscriptions
 		WHERE project_id = $1 AND subject_kind = $2 AND subject_key = $3 AND user_id = $4 AND state = 'subscribed' AND every_comment)`,
 		sub.Project.ID, sub.Kind, sub.Key, userID).Scan(&on)
 	return on, err

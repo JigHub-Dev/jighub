@@ -1,12 +1,15 @@
 package issueimport_test
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -23,18 +26,22 @@ import (
 
 // fakeGitHub imita la parte de la API REST que usa la importación.
 type fakeGitHub struct {
-	mu        sync.Mutex
-	issues    []map[string]any
-	comments  map[int][]map[string]any
-	perPage   int
-	budget    int // peticiones antes de agotar el límite; 0 = sin límite
-	served    int
-	reset     time.Time
-	tokens    []string // Authorization recibidos
-	agents    []string // User-Agent recibidos
-	paths     []string
-	searchOff bool
-	srv       *httptest.Server
+	mu       sync.Mutex
+	issues   []map[string]any
+	comments map[int][]map[string]any
+	perPage  int
+	budget   int // peticiones antes de agotar el límite; 0 = sin límite
+	served   int
+	reset    time.Time
+	tokens   []string // Authorization recibidos
+	agents   []string // User-Agent recibidos
+	paths    []string
+	// noRepoList quita la lista de comentarios de todo el repositorio, y repoPages la corta a partir de esa página, como hace
+	// GitHub en las muy largas.
+	noRepoList bool
+	repoPages  int
+	searchOff  bool
+	srv        *httptest.Server
 }
 
 func newFake(t *testing.T) *fakeGitHub {
@@ -112,12 +119,52 @@ func (f *fakeGitHub) handle(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Link", fmt.Sprintf(`<%s%s?%s>; rel="next", <%s%s?page=9>; rel="last"`, f.srv.URL, r.URL.Path, q.Encode(), f.srv.URL, r.URL.Path))
 		}
 		_ = json.NewEncoder(w).Encode(all[from:to])
-	case strings.HasPrefix(r.URL.Path, "/repos/acme/app/issues/") && strings.HasSuffix(r.URL.Path, "/comments"):
+	case r.URL.Path == "/repos/acme/app/issues/comments" && !f.noRepoList:
+		f.repoComments(w, r)
+	case strings.HasPrefix(r.URL.Path, "/repos/acme/app/issues/") && strings.HasSuffix(r.URL.Path, "/comments") && r.URL.Path != "/repos/acme/app/issues/comments":
 		n, _ := strconv.Atoi(strings.Split(r.URL.Path, "/")[5])
 		_ = json.NewEncoder(w).Encode(f.comments[n])
 	default:
 		w.WriteHeader(http.StatusNotFound)
 	}
+}
+
+// repoComments da los comentarios de todos los issues, por fecha de creación, desde los puestos al día después de `since`.
+func (f *fakeGitHub) repoComments(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	since, _ := time.Parse(time.RFC3339, q.Get("since"))
+	var all []map[string]any
+	for n, list := range f.comments {
+		for _, c := range list {
+			at, _ := c["updated_at"].(string)
+			if at == "" {
+				at, _ = c["created_at"].(string)
+			}
+			if updated, _ := time.Parse(time.RFC3339, at); !updated.After(since) {
+				continue
+			}
+			out := maps.Clone(c)
+			out["issue_url"] = f.srv.URL + "/repos/acme/app/issues/" + strconv.Itoa(n)
+			all = append(all, out)
+		}
+	}
+	slices.SortFunc(all, func(a, b map[string]any) int {
+		at, bt := a["created_at"].(string), b["created_at"].(string)
+		return cmp.Or(cmp.Compare(at, bt), cmp.Compare(fmt.Sprintf("%012v", a["id"]), fmt.Sprintf("%012v", b["id"])))
+	})
+	page, _ := strconv.Atoi(q.Get("page"))
+	page = max(page, 1)
+	if f.repoPages > 0 && page > f.repoPages {
+		w.WriteHeader(http.StatusUnprocessableEntity)
+		_, _ = w.Write([]byte(`{"message":"pagination is limited for this resource"}`))
+		return
+	}
+	from, to := min((page-1)*f.perPage, len(all)), min(page*f.perPage, len(all))
+	if to < len(all) {
+		q.Set("page", strconv.Itoa(page+1))
+		w.Header().Set("Link", fmt.Sprintf(`<%s%s?%s>; rel="next"`, f.srv.URL, r.URL.Path, q.Encode()))
+	}
+	_ = json.NewEncoder(w).Encode(all[from:to])
 }
 
 func ghIssue(n int, state, reason, body string, comments int, created, updated time.Time) map[string]any {

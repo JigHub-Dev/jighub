@@ -17,6 +17,7 @@ import (
 	"jighub/internal/community"
 	"jighub/internal/notify"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 	"jighub/internal/web/vistas/vcomunidad"
 )
@@ -73,12 +74,12 @@ func (s *Server) autocomplete(w http.ResponseWriter, r *http.Request, ref vbase.
 	case "#":
 		out, err = s.suggestItems(r.Context(), ref, up, v.Get("p"), text)
 	default:
-		s.writeJSON(w, http.StatusBadRequest, map[string]string{"error": "Falta saber qué se busca."})
+		s.writeJSON(w, http.StatusBadRequest, map[string]string{"error": textos.ComunidadPortalSugerirSinQue.T(r.Context())})
 		return
 	}
 	if err != nil {
 		slog.WarnContext(r.Context(), "autocompletar", "proyecto", ref.Project.Slug, "error", err)
-		s.writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "No se pudieron leer las sugerencias."})
+		s.writeJSON(w, http.StatusInternalServerError, map[string]string{"error": textos.ComunidadPortalSugerirFallo.T(r.Context())})
 		return
 	}
 	if out == nil {
@@ -150,7 +151,7 @@ func (s *Server) suggestTeams(ctx context.Context, ref vbase.ProjectRef, me stor
 		if strings.HasSuffix(t.Slug, "-") { // internal/md no lee el guion final
 			continue
 		}
-		out = append(out, Suggestion{V: "@" + org + "/" + t.Slug, D: t.Name, K: "equipo"})
+		out = append(out, Suggestion{V: "@" + org + "/" + t.Slug, D: t.Name, K: textos.ComunidadPortalSugerirEquipo.T(ctx)})
 	}
 	return out, nil
 }
@@ -171,7 +172,7 @@ func (s *Server) suggestPeople(ctx context.Context, ref vbase.ProjectRef, me sto
 			seen[u.ID] = true
 			c := mentionCandidate{user: u, note: note, listed: listed}
 			if c.note == "" && u.Kind == "agent" {
-				c.note = "agente"
+				c.note = textos.ComunidadPortalSugerirAgente.T(ctx)
 			}
 			cands = append(cands, c)
 		}
@@ -182,7 +183,7 @@ func (s *Server) suggestPeople(ctx context.Context, ref vbase.ProjectRef, me sto
 		if err != nil {
 			return nil, err
 		}
-		add(users, "participa", false)
+		add(users, textos.ComunidadPortalSugerirParticipa.T(ctx), false)
 	}
 	if s.authz.Member(ctx, actor, authz.ProjectRes(ref.Project)) {
 		role, err := s.authz.OrgRole(ctx, actor, ref.Org.ID)
@@ -261,7 +262,7 @@ func (s *Server) suggestPeople(ctx context.Context, ref vbase.ProjectRef, me sto
 			// Quien está bloqueado ya se saltó arriba. El estado avisa antes de mencionar a quien no está.
 			if st, err := s.com.StatusOf(ctx, u.ID); err != nil {
 				return nil, err
-			} else if short := st.Short(); short != "" {
+			} else if short := st.ShortIn(ctx); short != "" {
 				if sg.K != "" {
 					sg.K += " · "
 				}
@@ -278,7 +279,7 @@ func (s *Server) suggestPeople(ctx context.Context, ref vbase.ProjectRef, me sto
 			break
 		}
 		if a != me.Handle && !account[a] {
-			out = append(out, Suggestion{V: "@" + a, K: "agente"})
+			out = append(out, Suggestion{V: "@" + a, K: textos.ComunidadPortalSugerirAgente.T(ctx)})
 		}
 	}
 	return append(out, teams[:min(len(teams), mentionMax-len(out))]...), nil
@@ -319,19 +320,19 @@ func (s *Server) suggestItems(ctx context.Context, ref vbase.ProjectRef, up *sto
 	}
 	var items []item
 	for _, i := range issues {
-		label := "issue"
+		label := textos.ComunidadPortalSugerirIssue.T(ctx)
 		if i.State != "open" {
-			label = "issue, cerrado"
+			label = textos.ComunidadPortalSugerirIssueCerrado.T(ctx)
 		}
 		items = append(items, item{i.Number, i.Title, label, i.State == "open"})
 	}
 	for _, x := range proposals {
-		label := "propuesta"
+		label := textos.ComunidadPortalSugerirPropuesta.T(ctx)
 		switch x.State {
 		case "merged":
-			label = "propuesta, unida"
+			label = textos.ComunidadPortalSugerirPropuestaUnida.T(ctx)
 		case "closed":
-			label = "propuesta, cerrada"
+			label = textos.ComunidadPortalSugerirPropuestaCerrada.T(ctx)
 		}
 		items = append(items, item{x.Number, x.Title, label, x.State == "open"})
 	}

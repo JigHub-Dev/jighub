@@ -18,8 +18,8 @@ func servidorDeEstado(t *testing.T, estados map[string]int) (string, *[]string) 
 		t.Fatal(err)
 	}
 	cuerpos := map[string]string{
-		"/api/v1/user/review-queue": `{"items":[{"kind":"pedida","org":"o","project":"p","number":3,"title":` + string(hostilJSON) + `},
-			{"kind":"cambio","org":"o","project":"p","change":12,"title":"Un cambio"}]}`,
+		"/api/v1/user/waiting": `{"items":[{"kind":"pedida","org":"o","project":"p","ask":` + string(hostilJSON) + `},
+			{"kind":"cambio","org":"o","project":"p","ask":"Revisa @12"}],"total":2}`,
 		"/api/v1/user/notifications": `{"data":[{"id":"41","kind":"mencion","project":"o/p","title":"Te nombraron"}],"next_cursor":"abc"}`,
 		"/api/v1/proposals":          `{"data":[{"org":"o","project":"p","number":5,"title":"Mi propuesta"}]}`,
 		"/api/v1/search/issues":      `{"data":[{"type":"issue","org":"o","project":"q","issue":{"number":7,"title":"Arreglar la guía"}}]}`,
@@ -47,14 +47,14 @@ func TestEstadoJuntaLoQueMeToca(t *testing.T) {
 		t.Fatalf("%d %q %q", code, out, errs)
 	}
 	sinOrdenes(t, "estado", out)
-	for _, quiero := range []string{"Por revisar (2):", "o/p #3", "o/p @12", "[41] mencion  o/p  Te nombraron", "jh avisos",
+	for _, quiero := range []string{"Esperan por ti (2):", "o/p  Revisa @12", "[41] mencion  o/p  Te nombraron", "jh avisos",
 		"o/p #5  Mi propuesta", "o/q #7  Arreglar la guía"} {
 		if !strings.Contains(out, quiero) {
 			t.Errorf("falta %q en:\n%s", quiero, out)
 		}
 	}
 	junto := strings.Join(*pedido, "\n")
-	for _, quiero := range []string{"GET /api/v1/user/review-queue", "GET /api/v1/user/notifications?limit=5",
+	for _, quiero := range []string{"GET /api/v1/user/waiting?limit=5", "GET /api/v1/user/notifications?limit=5",
 		"GET /api/v1/proposals?limit=5&state=open&ver=mias", "GET /api/v1/search/issues?limit=5&q=is%3Aopen+is%3Aissue+asignado%3Ayo"} {
 		if !strings.Contains(junto, quiero) {
 			t.Errorf("falta %q en:\n%s", quiero, junto)
@@ -62,13 +62,13 @@ func TestEstadoJuntaLoQueMeToca(t *testing.T) {
 	}
 
 	code, out, _ = correr(dir, "estado", "--limite", "1")
-	if code != salidaBien || strings.Contains(out, "o/p @12") || !strings.Contains(out, "jh por-revisar") {
+	if code != salidaBien || strings.Contains(out, "Revisa @12") || !strings.Contains(out, "jh espera-por-mi") {
 		t.Errorf("con límite: %d\n%s", code, out)
 	}
 
 	code, out, errs = correr(dir, "estado", "--json")
 	var x map[string]json.RawMessage
-	if code != salidaBien || json.Unmarshal([]byte(out), &x) != nil || len(x) != 4 || x["to_review"] == nil || x["issues"] == nil {
+	if code != salidaBien || json.Unmarshal([]byte(out), &x) != nil || len(x) != 4 || x["waiting"] == nil || x["issues"] == nil {
 		t.Errorf("json: %d %q %q", code, out, errs)
 	}
 
@@ -87,7 +87,7 @@ func TestEstadoSigueSinUnPermiso(t *testing.T) {
 	// Sin sesión válida no se enseña media pantalla.
 	url, _ = servidorDeEstado(t, map[string]int{"/api/v1/proposals": http.StatusUnauthorized})
 	code, out, _ = correr(conSesion(t, url), "estado")
-	if code == salidaBien || strings.Contains(out, "Por revisar") {
+	if code == salidaBien || strings.Contains(out, "Esperan por ti") {
 		t.Errorf("con 401: %d %q", code, out)
 	}
 }

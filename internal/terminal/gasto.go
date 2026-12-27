@@ -68,11 +68,25 @@ func (p *peticion) gastoVer() error {
 			Accounts  []gastoRinde `json:"accounts"`
 			Truncated bool         `json:"truncated"`
 		} `json:"yield"`
+		Standing *struct {
+			Days      int        `json:"window_days"`
+			Agents    []gastoPie `json:"agents"`
+			Truncated bool       `json:"truncated"`
+		} `json:"standing"`
 	}) {
 		for _, l := range x.Data {
 			p.di("%s  %s  %d  (entrada %d, salida %d, caché leída %d, escrita %d)", linea(l.Account), linea(l.Model), l.Total, l.Input, l.Output, l.Read, l.Write)
 		}
 		p.di("Total: %d tokens.", x.Total.Total)
+		if st := x.Standing; st != nil && len(st.Agents) > 0 {
+			p.di("\nQué sigue en pie de cada agente (últimos %d días; en orden alfabético, no es una clasificación):", st.Days)
+			for _, a := range st.Agents {
+				p.di("  %s: %d tokens declarados, %d cambios entrados; %s; %s", linea(a.Account), a.Tokens, a.Changes, a.After7.texto(7), a.After30.texto(30))
+			}
+			if st.Truncated {
+				p.di("  Hay demasiados cambios: solo cuentan los más recientes.")
+			}
+		}
 		y := x.Yield
 		if y == nil {
 			return
@@ -89,6 +103,32 @@ func (p *peticion) gastoVer() error {
 			p.di("Hay demasiado gasto para sumarlo entero: pide menos días.")
 		}
 	})
+}
+
+type gastoPlazo struct {
+	Measured int  `json:"measured"`
+	Standing int  `json:"standing"`
+	FewData  bool `json:"few_data"`
+}
+
+func (g gastoPlazo) texto(dias int) string {
+	if g.Measured == 0 {
+		return fmt.Sprintf("a los %d días: aún ninguno los cumplió", dias)
+	}
+	s := fmt.Sprintf("a los %d días: %d de %d en pie", dias, g.Standing, g.Measured)
+	if g.FewData {
+		s += " (pocos datos)"
+	}
+	return s
+}
+
+// gastoPie es lo de un agente que sigue en pie.
+type gastoPie struct {
+	Account string     `json:"account"`
+	Changes int        `json:"changes"`
+	Tokens  int64      `json:"declared_tokens"`
+	After7  gastoPlazo `json:"after_7_days"`
+	After30 gastoPlazo `json:"after_30_days"`
 }
 
 // gastoRinde es una fila de lo gastado cruzado con lo que entró.

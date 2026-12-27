@@ -158,7 +158,7 @@ func (c *Client) DiffRange(ctx context.Context, project string, from, to uint64,
 	err := c.Call(ctx, "diff", args, &out)
 	for from := 0; err == nil && stat && out.Next != nil; {
 		if *out.Next <= from {
-			return out, fmt.Errorf("jig: el diff de %s no avanza de página (%d)", args["tx"], *out.Next)
+			return out, fmt.Errorf("jig: el diff de %s no avanza de página (%d)", args["tx"], *out.Next) // idioma: no, registro y API
 		}
 		from = *out.Next
 		args["all"], args["from"] = true, from
@@ -269,7 +269,7 @@ func (c *Client) diffAll(ctx context.Context, project string, tx any, path strin
 			size += len(f.Diff)
 			if size > maxAllBytes {
 				f.Diff = ""
-				f.Note = "diff omitido por tamaño"
+				f.Note, f.NoteCode = "diff omitido por tamaño", NoteTooLarge // idioma: no, registro y API
 			}
 			total.Files = append(total.Files, f)
 		}
@@ -277,7 +277,7 @@ func (c *Client) diffAll(ctx context.Context, project string, tx any, path strin
 			break
 		}
 		if *page.Next <= next {
-			return total, fmt.Errorf("jig: el diff de %v no avanza de página (%d)", tx, *page.Next)
+			return total, fmt.Errorf("jig: el diff de %v no avanza de página (%d)", tx, *page.Next) // idioma: no, registro y API
 		}
 		next = *page.Next
 	}

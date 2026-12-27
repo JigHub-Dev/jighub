@@ -33,7 +33,6 @@ var services = map[string]serviceDef{
 	"Verificación y enjambre":   {"Verification", []string{"verification"}},
 	"Webhooks":                  {"Webhooks", []string{"webhooks"}},
 	"Estados de CI":             {"Checks", []string{"changes", "checks"}},
-	"Tableros":                  {"Boards", []string{"orgs", "boards"}},
 	"Entornos y despliegues":    {"Deployments", []string{"deployments"}},
 	"Automatizaciones":          {"Automations", []string{"automations"}},
 	"Referencia":                {"Reference", nil},
@@ -44,6 +43,8 @@ var services = map[string]serviceDef{
 
 // nameOverrides fija el nombre de un método cuando la regla no da uno bueno. La clave es el operationId.
 var nameOverrides = map[string]string{
+	"get_projects_org_project_undos":                      "ListUndos",
+	"post_projects_org_project_undos":                     "CreateUndo",
 	"post_projects_org_project_help_offers":               "OfferHelp",
 	"post_user_agents_halt":                               "HaltMine",
 	"post_projects_org_project_analysis_findings_dismiss": "DismissFindings",
@@ -57,7 +58,6 @@ var nameOverrides = map[string]string{
 	"post_projects_org_project_proposals_number_versions":  "CreateVersion",
 
 	"get_user_stars":                    "ListStars",
-	"get_user_today":                    "Today",
 	"get_user_limits":                   "AgentLimits",
 	"put_projects_org_project_star":     "Star",
 	"delete_projects_org_project_star":  "Unstar",

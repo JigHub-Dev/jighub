@@ -3,12 +3,15 @@
 package ansi
 
 import (
+	"context"
 	"html"
 	"strconv"
 	"strings"
 	"unicode/utf8"
 
 	"jighub/internal/ajeno"
+	"jighub/internal/idioma"
+	"jighub/internal/textos"
 )
 
 // maxSpans son los tramos con color que salen como mucho; pasados, el resto va sin color.
@@ -105,8 +108,13 @@ func escape(s string) (size int, sgr string, isSGR bool) {
 }
 
 // HTML es el registro escapado y con sus colores. Una línea reescrita con «\r» (una barra de progreso) deja solo lo último.
-func HTML(log string) (out string) {
-	defer ajeno.Red("ansi", func(error) { out = "no se pudo analizar el registro" })
+func HTML(log string) string {
+	return HTMLContext(idioma.Con(context.Background(), string(idioma.ES)), log)
+}
+
+// HTMLContext es HTML con el aviso de que no se pudo analizar en el idioma de ctx.
+func HTMLContext(ctx context.Context, log string) (out string) {
+	defer ajeno.Red("ansi", func(error) { out = textos.ProyectoBaseAAnsiRegistro.T(ctx) })
 	return htmlHere(log)
 }
 
@@ -129,7 +137,7 @@ func htmlHere(log string) string {
 
 // Strip es el registro sin colores ni nada de control, para quien no es una terminal.
 func Strip(log string) (out string) {
-	defer ajeno.Red("ansi", func(error) { out = "no se pudo analizar el registro" })
+	defer ajeno.Red("ansi", func(error) { out = "no se pudo analizar el registro" }) // idioma: no
 	return stripHere(log)
 }
 

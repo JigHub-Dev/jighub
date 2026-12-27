@@ -3,6 +3,8 @@ package vbase
 import (
 	"strconv"
 
+	"jighub/internal/idioma"
+	"jighub/internal/textos"
 	"jighub/internal/web/ui"
 )
 
@@ -11,21 +13,21 @@ templ OrgPeriodView(vm OrgPeriodVM) {
 		<div class="pagina">
 			<header class="pagina-cab">
 				<div>
-					<h1>{ "Resumen de " + vm.Org.Name }</h1>
+					<h1>{ textos.EnjambreAccesoResumenDe.T(ctx, vm.Org.Name) }</h1>
 					if vm.Problem == "" {
-						<p>{ orgPeriodSpan(vm.Data) }</p>
+						<p>{ orgPeriodSpan(ctx, vm.Data) }</p>
 					}
 				</div>
-				<nav class="rango" aria-label="Periodo">
+				<nav class="rango" aria-label={ textos.EnjambreAccesoPeriodo.T(ctx) }>
 					for _, d := range periodRanges {
-						<a href={ templ.SafeURL("/orgs/" + vm.Org.Slug + "/resumen?dias=" + strconv.Itoa(d)) } { ActualRango(d == vm.Days)... }>{ strconv.Itoa(d) } días</a>
+						<a href={ templ.SafeURL("/orgs/" + vm.Org.Slug + "/resumen?dias=" + strconv.Itoa(d)) } { ActualRango(d == vm.Days)... }>{ textos.EnjambreAccesoNDias.T(ctx, d) }</a>
 					}
 				</nav>
 			</header>
-			<form class="filtros" method="get" action={ templ.SafeURL("/orgs/" + vm.Org.Slug + "/resumen") } aria-label="Elegir fechas">
-				<label>Desde <input type="date" name="desde" value={ vm.Since } required/></label>
-				<label>Hasta <input type="date" name="hasta" value={ vm.Until }/></label>
-				@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Ver esas fechas", Type: "submit", Small: true})
+			<form class="filtros" method="get" action={ templ.SafeURL("/orgs/" + vm.Org.Slug + "/resumen") } aria-label={ textos.EnjambreAccesoElegirFechas.T(ctx) }>
+				<label>{ textos.EnjambreAccesoDesde.T(ctx) } <input type="date" name="desde" value={ vm.Since } required/></label>
+				<label>{ textos.EnjambreAccesoHasta.T(ctx) } <input type="date" name="hasta" value={ vm.Until }/></label>
+				@ui.Button(ui.ButtonProps{Variant: "secundario", Label: textos.EnjambreAccesoVerFechas.T(ctx), Type: "submit", Small: true})
 			</form>
 			if vm.Problem != "" {
 				@ui.Flash("aviso", vm.Problem)
@@ -38,10 +40,10 @@ templ OrgPeriodView(vm OrgPeriodVM) {
 
 templ orgPeriodBody(vm OrgPeriodVM) {
 	<section class="seccion" aria-labelledby="ro-p">
-		<h2 id="ro-p">Proyectos con movimiento <span class="mut">{ strconv.Itoa(vm.Data.Active) } de { strconv.Itoa(vm.Data.Visible) }</span></h2>
-		<p class="mut">{ orgPeriodTotals(vm.Data.Totals) }</p>
+		<h2 id="ro-p">{ textos.EnjambreAccesoConMovimiento.T(ctx) } <span class="mut">{ textos.EnjambreAccesoDeTotal.T(ctx, idioma.Numero(ctx, vm.Data.Active), idioma.Numero(ctx, vm.Data.Visible)) }</span></h2>
+		<p class="mut">{ orgPeriodTotals(ctx, vm.Data.Totals) }</p>
 		if len(vm.Data.Projects) == 0 {
-			<p>En este periodo no se movió nada.</p>
+			<p>{ textos.EnjambreAccesoSinMovimiento.T(ctx) }</p>
 		} else {
 			<ul class="filas" role="list">
 				for _, p := range vm.Data.Projects {
@@ -49,21 +51,21 @@ templ orgPeriodBody(vm OrgPeriodVM) {
 						<div class="fila-id">
 							<div>
 								<b><a href={ templ.SafeURL("/" + p.Project + "/comunidad/periodo" + vm.Query()) }>{ p.Project }</a></b>
-								<small>{ orgPeriodLine(p.Counts) }</small>
+								<small>{ orgPeriodLine(ctx, p.Counts) }</small>
 							</div>
 						</div>
 					</li>
 				}
 			</ul>
 			if vm.Data.Active > len(vm.Data.Projects) {
-				<p class="mut">{ "Se enseñan los " + strconv.Itoa(len(vm.Data.Projects)) + " con más movimiento; los totales los cuentan todos." }</p>
+				<p class="mut">{ textos.EnjambreAccesoMasMovimiento.T(ctx, idioma.Numero(ctx, len(vm.Data.Projects))) }</p>
 			}
 		}
 	</section>
 	@responseHealthSection(vm.Data.Responses, "/orgs/"+vm.Org.Slug+"/resumen", vm.Days, vm.Since, vm.Until)
 	if len(vm.Data.Releases) > 0 {
 		<section class="seccion" aria-labelledby="ro-v">
-			<h2 id="ro-v">Versiones publicadas</h2>
+			<h2 id="ro-v">{ textos.EnjambreAccesoVersionesPublicadas.T(ctx) }</h2>
 			<ul class="filas" role="list">
 				for _, v := range vm.Data.Releases {
 					<li class="fila">
@@ -76,7 +78,7 @@ templ orgPeriodBody(vm OrgPeriodVM) {
 						</div>
 						<div class="fila-datos">
 							if v.Prerelease {
-								@ui.Pill("neutro", "Preliminar")
+								@ui.Pill("neutro", textos.EnjambreAccesoPreliminar.T(ctx))
 							}
 							@ui.TimeEl(v.At)
 						</div>

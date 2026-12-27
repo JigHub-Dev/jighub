@@ -4,6 +4,7 @@ import (
 	"strconv"
 	"strings"
 
+	"jighub/internal/textos"
 	"jighub/internal/web/ui"
 	"jighub/internal/web/vistas/vbase"
 )
@@ -14,8 +15,8 @@ templ DepsReviewView(vm DepsRevVM) {
 		<div class="pagina">
 			<header class="pagina-cab">
 				<div>
-					<h1>Dependencias que cambia { vm.What }</h1>
-					<p><a href={ templ.SafeURL(vm.BackHref) }>Volver</a></p>
+					<h1>{ textos.RevisionCompararDepsQueCambia.T(ctx, vm.What) }</h1>
+					<p><a href={ templ.SafeURL(vm.BackHref) }>{ textos.ComunVolver.T(ctx) }</a></p>
 				</div>
 			</header>
 			@DepsReviewBody(vm)
@@ -28,10 +29,10 @@ templ DepsReviewBody(vm DepsRevVM) {
 		<p class="mut">{ vm.Err }</p>
 	} else {
 		if vm.Version > 0 {
-			<p class="mut">Sobre la versión { strconv.Itoa(vm.Version) } de la propuesta.</p>
+			<p class="mut">{ textos.RevisionCompararDepsSobreVersion.T(ctx, strconv.Itoa(vm.Version)) }</p>
 		}
 		if len(vm.Review.Changes) == 0 {
-			<p class="mut">No cambia ningún paquete en los archivos de bloqueo comparados.</p>
+			<p class="mut">{ textos.RevisionCompararDepsNingunPaquete.T(ctx) }</p>
 		} else {
 			<ul>
 				for _, b := range vm.Review.Changes {
@@ -43,33 +44,33 @@ templ DepsReviewBody(vm DepsRevVM) {
 						for _, f := range b.Added {
 							<div>
 								{{ sevKind, sevLabel := depsSeverity(f.Severity) }}
-								@ui.Pill(sevKind, sevLabel)
-								Trae <span class="mono">{ f.ID }</span> ({ f.Version }). { f.Summary }
+								@ui.Pill(sevKind, sevLabel.T(ctx))
+								{ textos.RevisionCompararDepsTrae.T(ctx) } <span class="mono">{ f.ID }</span> ({ f.Version }). { f.Summary }
 								if f.FixedIn != "" {
-									<span class="mut">Arreglado en { f.FixedIn }.</span>
+									<span class="mut">{ textos.RevisionCompararDepsArregladoEn.T(ctx, f.FixedIn) }</span>
 								} else {
-									<span class="mut">Sin arreglo publicado.</span>
+									<span class="mut">{ textos.RevisionCompararDepsSinArreglo.T(ctx) }</span>
 								}
 							</div>
 						}
 						for _, f := range b.Fixed {
-							<div class="mut">Arregla <span class="mono">{ f.ID }</span> ({ f.Version }).</div>
+							<div class="mut">{ textos.RevisionCompararDepsArregla.T(ctx) } <span class="mono">{ f.ID }</span> ({ f.Version }).</div>
 						}
 					</li>
 				}
 			</ul>
 		}
 		if !vm.Faults {
-			<p class="mut">Los fallos conocidos solo los ve quien puede entrar cambios: aquí no se miraron.</p>
+			<p class="mut">{ textos.RevisionCompararDepsFallosSolo.T(ctx) }</p>
 		}
 		if len(vm.Review.Unread) > 0 {
-			<p class="mut">No se leyeron enteros: <span class="mono">{ strings.Join(vm.Review.Unread, ", ") }</span>.</p>
+			<p class="mut">{ textos.RevisionCompararDepsNoLeidos.T(ctx) } <span class="mono">{ strings.Join(vm.Review.Unread, ", ") }</span>.</p>
 		}
 		if len(vm.Review.NoBase) > 0 {
-			<p class="mut">Sin base de fallos para { strings.Join(vm.Review.NoBase, ", ") }: esos paquetes no se revisan.</p>
+			<p class="mut">{ textos.RevisionCompararDepsSinBase.T(ctx, strings.Join(vm.Review.NoBase, ", ")) }</p>
 		}
 		if vm.Review.Omitted > 0 {
-			<p class="mut">Fuera de los topes: { strconv.Itoa(vm.Review.Omitted) }.</p>
+			<p class="mut">{ textos.RevisionCompararDepsFueraTopes.T(ctx, strconv.Itoa(vm.Review.Omitted)) }</p>
 		}
 	}
 }

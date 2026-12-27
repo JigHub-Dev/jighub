@@ -8,6 +8,7 @@ import (
 
 	"jighub/internal/deployments"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 	"jighub/internal/web/vistas/vcodigo"
 )
@@ -32,7 +33,7 @@ func (s *Server) deploymentPage(w http.ResponseWriter, r *http.Request, ref vbas
 		s.depBroken(w, r, err)
 		return
 	}
-	pg, err := s.dbPage(ctx, ref, u, "entornos", "Despliegue de "+vbase.Txs(d.Tx)+" en "+d.Environment, vbase.Crumb{Label: "Entornos", Href: ref.Base() + "/entornos"},
+	pg, err := s.dbPage(ctx, ref, u, "entornos", textos.EntregaBDespliegueDe.T(ctx, vbase.Txs(d.Tx), d.Environment), vbase.Crumb{Label: textos.BarraEntornos.T(ctx), Href: ref.Base() + "/entornos"},
 		vbase.Crumb{Label: d.Environment, Href: ref.Base() + "/entornos/" + d.Environment}, vbase.Crumb{Label: vbase.Txs(d.Tx)})
 	if err != nil {
 		s.jigdFail(w, r, err)

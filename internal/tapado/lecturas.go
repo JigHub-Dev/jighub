@@ -19,6 +19,48 @@ type lecturas struct{ recuerdo.Queries }
 // Lecturas es q tapando a quien no es miembro el motivo y la tarea de lo que lee, y a todos la bandeja de avisos.
 func Lecturas(q *store.Queries) store.Querier { return lecturas{recuerdo.Queries{Queries: q}} }
 
+func (l lecturas) AutoRequestLands(ctx context.Context, arg store.AutoRequestLandsParams) ([]store.AutoRequestLandsRow, error) {
+	v, err := l.Queries.AutoRequestLands(ctx, arg)
+	porMiembro(ctx, arg.ProjectID, &v, "motive", "task")
+	return v, err
+}
+
+func (l lecturas) CreateRequestUndo(ctx context.Context, arg store.CreateRequestUndoParams) (store.RequestUndo, error) {
+	v, err := l.Queries.CreateRequestUndo(ctx, arg)
+	porMiembro(ctx, arg.ProjectID, &v, "motive", "stoppedwhy")
+	return v, err
+}
+
+func (l lecturas) AttemptLandsSince(ctx context.Context, arg store.AttemptLandsSinceParams) ([]store.AttemptLandsSinceRow, error) {
+	v, err := l.Queries.AttemptLandsSince(ctx, arg)
+	porMiembro(ctx, arg.ProjectID, &v, "motive")
+	return v, err
+}
+
+func (l lecturas) AttemptNext(ctx context.Context, arg store.AttemptNextParams) ([]store.AttemptNextRow, error) {
+	v, err := l.Queries.AttemptNext(ctx, arg)
+	porMiembro(ctx, arg.ProjectID, &v, "motive")
+	return v, err
+}
+
+func (l lecturas) AttemptObjections(ctx context.Context, arg store.AttemptObjectionsParams) ([]store.AttemptObjectionsRow, error) {
+	v, err := l.Queries.AttemptObjections(ctx, arg)
+	porMiembro(ctx, arg.ProjectID, &v, "body")
+	return v, err
+}
+
+func (l lecturas) AttemptRejected(ctx context.Context, arg store.AttemptRejectedParams) ([]store.AttemptRejectedRow, error) {
+	v, err := l.Queries.AttemptRejected(ctx, arg)
+	porMiembro(ctx, arg.ProjectID, &v, "title")
+	return v, err
+}
+
+func (l lecturas) AttemptReverts(ctx context.Context, arg store.AttemptRevertsParams) ([]store.AttemptRevertsRow, error) {
+	v, err := l.Queries.AttemptReverts(ctx, arg)
+	porMiembro(ctx, arg.ProjectID, &v, "motive", "task", "backmotive")
+	return v, err
+}
+
 func (l lecturas) DirHistory(ctx context.Context, arg store.DirHistoryParams) ([]store.DirHistoryRow, error) {
 	v, err := l.Queries.DirHistory(ctx, arg)
 	porMiembro(ctx, arg.ProjectID, &v, "motive", "task")
@@ -73,6 +115,12 @@ func (l lecturas) GetRelease(ctx context.Context, arg store.GetReleaseParams) (s
 	return v, err
 }
 
+func (l lecturas) GetRequestUndo(ctx context.Context, arg store.GetRequestUndoParams) (store.RequestUndo, error) {
+	v, err := l.Queries.GetRequestUndo(ctx, arg)
+	porMiembro(ctx, arg.ProjectID, &v, "motive", "stoppedwhy")
+	return v, err
+}
+
 func (l lecturas) GetTrunkRecord(ctx context.Context, arg store.GetTrunkRecordParams) (store.TrunkIndex, error) {
 	v, err := l.Queries.GetTrunkRecord(ctx, arg)
 	porMiembro(ctx, arg.ProjectID, &v, "motive", "task")
@@ -82,6 +130,12 @@ func (l lecturas) GetTrunkRecord(ctx context.Context, arg store.GetTrunkRecordPa
 func (l lecturas) GetTrunkRecords(ctx context.Context, arg store.GetTrunkRecordsParams) ([]store.TrunkIndex, error) {
 	v, err := l.Queries.GetTrunkRecords(ctx, arg)
 	porMiembro(ctx, arg.ProjectID, &v, "motive", "task")
+	return v, err
+}
+
+func (l lecturas) LandsOfAuthorsIn(ctx context.Context, arg store.LandsOfAuthorsInParams) ([]store.LandsOfAuthorsInRow, error) {
+	v, err := l.Queries.LandsOfAuthorsIn(ctx, arg)
+	porMiembro(ctx, uuid.Nil, &v, "motive", "task")
 	return v, err
 }
 
@@ -151,6 +205,12 @@ func (l lecturas) ListReleasesNewest(ctx context.Context, arg store.ListReleases
 	return v, err
 }
 
+func (l lecturas) ListRequestUndos(ctx context.Context, projectID uuid.UUID) ([]store.RequestUndo, error) {
+	v, err := l.Queries.ListRequestUndos(ctx, projectID)
+	porMiembro(ctx, projectID, &v, "motive", "stoppedwhy")
+	return v, err
+}
+
 func (l lecturas) ListRevertMotives(ctx context.Context, arg store.ListRevertMotivesParams) ([]store.ListRevertMotivesRow, error) {
 	v, err := l.Queries.ListRevertMotives(ctx, arg)
 	porMiembro(ctx, arg.ProjectID, &v, "motive", "task")
@@ -217,6 +277,12 @@ func (l lecturas) ListTrunkTasks(ctx context.Context, projectID uuid.UUID) ([]st
 	return v, err
 }
 
+func (l lecturas) OpenRequestUndo(ctx context.Context, arg store.OpenRequestUndoParams) (store.RequestUndo, error) {
+	v, err := l.Queries.OpenRequestUndo(ctx, arg)
+	porMiembro(ctx, arg.ProjectID, &v, "motive", "stoppedwhy")
+	return v, err
+}
+
 func (l lecturas) PaletteChangesAt(ctx context.Context, arg store.PaletteChangesAtParams) ([]store.PaletteChangesAtRow, error) {
 	v, err := l.Queries.PaletteChangesAt(ctx, arg)
 	porMiembro(ctx, uuid.Nil, &v, "motive", "task")
@@ -226,6 +292,12 @@ func (l lecturas) PaletteChangesAt(ctx context.Context, arg store.PaletteChanges
 func (l lecturas) PaletteRecentChanges(ctx context.Context, arg store.PaletteRecentChangesParams) ([]store.PaletteRecentChangesRow, error) {
 	v, err := l.Queries.PaletteRecentChanges(ctx, arg)
 	porMiembro(ctx, arg.ProjectID, &v, "motive", "task")
+	return v, err
+}
+
+func (l lecturas) PedidoLinks(ctx context.Context, arg store.PedidoLinksParams) ([]store.PedidoLinksRow, error) {
+	v, err := l.Queries.PedidoLinks(ctx, arg)
+	porMiembro(ctx, uuid.Nil, &v, "motive", "task")
 	return v, err
 }
 

@@ -1,0 +1,143 @@
+package vcodigo
+
+import (
+	"jighub/internal/textos"
+	"jighub/internal/web/ui"
+	"jighub/internal/web/vistas/vbase"
+)
+
+// porqueBoton abre el panel desde la barra del archivo. Las líneas elegidas las lee web/src/js/porque.js de la dirección.
+templ porqueBoton(vm vbase.FileVM) {
+	<button
+		type="button"
+		class="btn btn-pequeno btn-fantasma"
+		data-porque-abrir
+		aria-controls="porque"
+		title={ textos.PorqueBotonTitulo.T(ctx) }
+		hx-get={ porqueURL(vm) }
+		hx-target="#porque"
+		hx-swap="innerHTML"
+		hx-push-url="false"
+	>
+		@ui.Icon("circle-help")
+		<span>{ textos.PorqueBoton.T(ctx) }</span>
+	</button>
+}
+
+func porqueURL(vm vbase.FileVM) string {
+	u := vm.L.Base + "/porque/" + vbase.RefSeg(vm.L.Trunk, vm.Ref.Tx) + "/" + vbase.EscPath(vm.Path)
+	if vm.Source {
+		u += "?fuente=1"
+	}
+	return u
+}
+
+// Porque es el panel de fuentes: un fragmento que htmx mete en #porque.
+templ Porque(vm PorqueVM) {
+	<aside class="porque" data-island="porque" data-porque-panel aria-labelledby="porque-t">
+		<header class="porque-cab">
+			<h2 id="porque-t" tabindex="-1">{ textos.PorqueTitulo.T(ctx) }</h2>
+			<button type="button" class="btn btn-pequeno btn-fantasma" data-porque-cerrar aria-label={ textos.PorqueCerrar.T(ctx) }>
+				@ui.Icon("x")
+			</button>
+		</header>
+		<div class="porque-cuerpo">
+			if vm.HayLines {
+				<form class="porque-form" hx-get={ vm.URL } hx-target="#porque" hx-swap="innerHTML" hx-push-url="false">
+					<label>
+						<span>{ textos.PorqueLineas.T(ctx) }</span>
+						<input class="entrada" name="lineas" value={ vm.Lineas } placeholder={ textos.PorqueLineasPega.T(ctx) } autocomplete="off" spellcheck="false" data-porque-campo/>
+					</label>
+					if len(vm.Simbolos) > 0 {
+						<label>
+							<span>{ textos.PorqueFuncion.T(ctx) }</span>
+							<select class="entrada" name="simbolo" data-porque-simbolo>
+								<option value="">{ textos.PorqueNinguna.T(ctx) }</option>
+								for _, s := range vm.Simbolos {
+									<option value={ s.Value } selected?={ s.Value == vm.Simbolo }>{ s.Label }</option>
+								}
+							</select>
+						</label>
+					}
+					if vm.Fuente {
+						<input type="hidden" name="fuente" value="1"/>
+					}
+					<button type="submit" class="btn btn-pequeno">{ textos.PorqueVer.T(ctx) }</button>
+				</form>
+			}
+			if vm.Error != "" {
+				<p class="porque-error" role="alert">{ vm.Error }</p>
+			} else if vm.Espera != "" {
+				<p class="porque-nota" role="status" hx-get={ vm.Espera } hx-trigger="load delay:500ms" hx-target="#porque" hx-swap="innerHTML" hx-push-url="false">
+					@ui.Icon("loader")
+					{ textos.CodigoVerCalculandoAutoria.T(ctx) }
+				</p>
+			} else {
+				<p class="porque-objetivo">{ vm.Objetivo }</p>
+				<p class="porque-nota">{ textos.PorqueNoContesta.T(ctx) }</p>
+				if len(vm.Grupos) == 0 {
+					<p class="porque-nota">{ textos.PorqueVacio.T(ctx) }</p>
+				} else {
+					<button type="button" class="btn btn-pequeno porque-copiar" data-copiar={ vm.Copia } data-copiado={ textos.PorqueCopiado.T(ctx) }>
+						@ui.Icon("copy")
+						<span>{ textos.PorqueCopiar.T(ctx) }</span>
+					</button>
+				}
+				for _, g := range vm.Grupos {
+					<section class="porque-grupo">
+						<h3>{ g.Titulo }</h3>
+						<ol>
+							for _, f := range g.Fuentes {
+								@porqueFuente(vm.LineBase, f)
+							}
+						</ol>
+					</section>
+				}
+				if len(vm.Parcial) > 0 {
+					<div class="porque-parcial">
+						<h3>{ textos.PorqueNoMirado.T(ctx) }</h3>
+						<ul>
+							for _, p := range vm.Parcial {
+								<li>{ p }</li>
+							}
+						</ul>
+					</div>
+				}
+			}
+		</div>
+	</aside>
+}
+
+templ porqueFuente(lineBase string, f PorqueFuente) {
+	<li class="porque-fuente">
+		<p class="porque-tit">
+			if f.URL != "" {
+				<a class="mono" href={ templ.SafeURL(f.URL) }>{ f.Ref }</a>
+			} else {
+				<span class="mono">{ f.Ref }</span>
+			}
+			<span>{ f.Titulo }</span>
+		</p>
+		if len(f.Texto) > 220 {
+			<details class="porque-mas">
+				<summary>{ textos.PorqueLeerEntero.T(ctx) }</summary>
+				<p class="porque-texto">{ f.Texto }</p>
+			</details>
+		} else if f.Texto != "" {
+			<p class="porque-texto">{ f.Texto }</p>
+		}
+		<p class="porque-meta">
+			if f.Autor != "" {
+				<span>{ ui.NombreVisible(f.Autor) }</span>
+			}
+			if !f.Fecha.IsZero() {
+				<span>
+					@ui.TimeEl(f.Fecha)
+				</span>
+			}
+			if f.Tramos != "" {
+				<a href={ templ.SafeURL(lineBase + porqueAncla(f)) } data-porque-linea>{ textos.PorqueLineasEn.T(ctx, f.Tramos) }</a>
+			}
+		</p>
+	</li>
+}

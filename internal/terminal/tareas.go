@@ -279,6 +279,7 @@ func (p *peticion) tareaRegistro() error {
 		err = cerr
 	}
 	if err != nil {
+		_ = os.Remove(destino) // lo creó esta orden: a medias estorbaría al repetirla
 		return fallo(salidaOtro, "No se pudo escribir "+linea(destino)+".")
 	}
 	p.di("Guardado en %s.", linea(destino))

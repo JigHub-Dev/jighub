@@ -2,6 +2,7 @@ package vrevision
 
 import (
 	"jighub/internal/community"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 )
 
@@ -9,20 +10,20 @@ import (
 // lo escrito vuelve tal cual.
 templ propTemplateChoice(vm vbase.PropFormVM) {
 	<fieldset class="campo prop-plantillas">
-		<legend>Plantilla de la descripción</legend>
+		<legend>{ textos.RevisionPropuestasPlantillaDescripcion.T(ctx) }</legend>
 		for _, t := range vm.Templates {
 			@propTemplateOption(t.Slug, t.Name, t.About, vm.TemplateSlug == t.Slug)
 		}
-		@propTemplateOption(community.NoProposalTemplate, "Sin plantilla", "", vm.TemplateSlug == community.NoProposalTemplate)
+		@propTemplateOption(community.NoProposalTemplate, textos.RevisionPropuestasSinPlantilla.T(ctx), "", vm.TemplateSlug == community.NoProposalTemplate)
 		<div>
-			<button class="btn btn-secundario btn-pequeno" type="submit" name="usar_plantilla" value="1" formnovalidate>Usar esta plantilla</button>
+			<button class="btn btn-secundario btn-pequeno" type="submit" name="usar_plantilla" value="1" formnovalidate>{ textos.RevisionPropuestasUsarPlantilla.T(ctx) }</button>
 		</div>
 		if vm.TemplateNotice != "" {
 			<p class="campo-ayuda" role="status">{ vm.TemplateNotice }</p>
 		}
 		if vm.TemplateOffered != "" {
 			<details class="prop-plantilla-texto">
-				<summary>Ver el texto de la plantilla para copiar lo que sirva</summary>
+				<summary>{ textos.RevisionPropuestasVerTextoPlantilla.T(ctx) }</summary>
 				<pre tabindex="0">{ vm.TemplateOffered }</pre>
 			</details>
 		}

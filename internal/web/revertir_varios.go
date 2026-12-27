@@ -13,6 +13,7 @@ import (
 	"jighub/internal/jigd"
 	"jighub/internal/revert"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 	"jighub/internal/web/vistas/vcodigo"
 	"jighub/internal/web/vistas/vrevision"
@@ -46,6 +47,8 @@ func (s *Server) revertManySteps(ctx context.Context, ref vbase.ProjectRef, b re
 	out := make([]vrevision.VariosStep, len(b.Steps))
 	var motives []*string
 	for i, st := range b.Steps {
+		st.Clashes = revert.ClashesIn(ctx, st.Clashes)
+		st.Note = st.NoteIn(ctx)
 		out[i] = vrevision.VariosStep{Step: st, Href: vbase.TxHref(ref.Base(), st.Tx),
 			Remove: vrevision.RevertManyLink(ref.Base(), slices.DeleteFunc(slices.Clone(all), func(tx uint64) bool { return tx == st.Tx }))}
 		if st.New != 0 {
@@ -62,8 +65,8 @@ func (s *Server) revertManySteps(ctx context.Context, ref vbase.ProjectRef, b re
 }
 
 func (s *Server) revertManyPage(ctx context.Context, ref vbase.ProjectRef, u store.User) (vrevision.RevertManyVM, error) {
-	pg, err := s.projectPage(ctx, ref, &u, "tronco", "Revertir varios cambios",
-		vbase.Crumb{Label: "Tronco", Href: ref.Base() + "/tronco"}, vbase.Crumb{Label: "Revertir varios"})
+	pg, err := s.projectPage(ctx, ref, &u, "tronco", textos.RevisionPropuestasRevertirVariosCambios.T(ctx),
+		vbase.Crumb{Label: textos.ComunTronco.T(ctx), Href: ref.Base() + "/tronco"}, vbase.Crumb{Label: textos.RevisionPropuestasRevertirVarios.T(ctx)})
 	if err != nil {
 		return vrevision.RevertManyVM{}, err
 	}
@@ -82,9 +85,9 @@ func (s *Server) revertManyRecentList(ctx context.Context, ref vbase.ProjectRef,
 			First: rec.Parent == 0 || rec.Kind.Type == "import" || rec.Kind.Type == "origin"}
 		switch {
 		case rec.RevertedBy != nil:
-			row.Note = "revertido en " + vbase.Txs(*rec.RevertedBy)
+			row.Note = textos.RevisionPropuestasRevertidoEn.T(ctx, vbase.Txs(*rec.RevertedBy))
 		case rec.Kind.Type == "revert" && rec.Kind.Of != nil:
-			row.Note = "reversión de " + vbase.Txs(*rec.Kind.Of)
+			row.Note = textos.RevisionPropuestasReversionDe.T(ctx, vbase.Txs(*rec.Kind.Of))
 		}
 		listed[rec.Tx] = !row.First
 		vm.Recent = append(vm.Recent, row)
@@ -131,12 +134,12 @@ func (s *Server) revertManyShow(w http.ResponseWriter, r *http.Request, ref vbas
 				s.revertFail(w, r, err)
 				return
 			}
-			status, vm.Alert, vm.Text = e.Status, e.Msg, written
+			status, vm.Alert, vm.Text = e.Status, e.MsgIn(ctx), written
 		}
 	}
 	if batch != nil {
 		vm.Steps = s.revertManySteps(ctx, ref, *batch)
-		vm.Blocker, vm.Ready, vm.Seen = batch.Blocker(), batch.Ready(), batch.Seen()
+		vm.Blocker, vm.Ready, vm.Seen = batch.BlockerIn(ctx), batch.Ready(), batch.Seen()
 		vm.Deletes = batch.Deletes()
 		vm.Selection = revert.FormatSelection(chosen)
 		add := slices.Clone(chosen)
@@ -178,9 +181,9 @@ func (s *Server) revertManyAccess(w http.ResponseWriter, r *http.Request, ref vb
 	case !s.can(r.Context(), u, authz.ProjectLand, ref):
 		s.deny(w, r, ref)
 	case ref.Project.ArchivedAt.Valid:
-		s.fail(w, r, http.StatusForbidden, "Este proyecto está archivado", "Un proyecto archivado es de solo lectura. Quien es dueño puede reabrirlo en Ajustes → Avanzado.")
+		s.fail(w, r, http.StatusForbidden, textos.RevisionPropuestasProyectoEstaArchivado.T(r.Context()), textos.RevisionPropuestasArchivadoSoloLectura.T(r.Context()))
 	case s.otroTronco(r, ref.Project) != "":
-		s.fail(w, r, http.StatusNotFound, "Revertir solo cubre principal", "En otro tronco se revierte con jig.")
+		s.fail(w, r, http.StatusNotFound, textos.RevisionPropuestasRevertirSoloPrincipal.T(r.Context()), textos.RevisionPropuestasRevertirEnOtroTronco.T(r.Context()))
 	default:
 		return true
 	}
@@ -195,7 +198,7 @@ func (s *Server) revertManyOpen(w http.ResponseWriter, r *http.Request, ref vbas
 	written := strings.TrimSpace(strings.Join(append(q["tx"], q.Get("cambios")), " "))
 	if written != "" {
 		if _, view := s.edicion.limiters(); !view.allow(u.ID.String()) {
-			s.fail(w, r, http.StatusTooManyRequests, "Demasiadas vistas previas seguidas", overRate(w, r, view, u.ID.String(), vcodigo.EditViews))
+			s.fail(w, r, http.StatusTooManyRequests, textos.RevisionPropuestasDemasiadasVistasPrevias.T(r.Context()), overRate(w, r, view, u.ID.String(), vcodigo.EditViews))
 			return
 		}
 	}
@@ -214,7 +217,7 @@ func (s *Server) revertManyPost(w http.ResponseWriter, r *http.Request, ref vbas
 		s.revertManyShow(w, r, ref, u, written, http.StatusUnprocessableEntity, reason, "")
 		return
 	}
-	if msg := revert.CheckReason(reason); msg != "" {
+	if msg := revert.CheckReasonIn(ctx, reason); msg != "" {
 		s.revertManyShow(w, r, ref, u, written, http.StatusUnprocessableEntity, reason, msg)
 		return
 	}
@@ -253,15 +256,16 @@ func (s *Server) revertManyPost(w http.ResponseWriter, r *http.Request, ref vbas
 			s.revertFail(w, r, err)
 			return
 		}
+		msg := e.MsgIn(ctx)
 		var mass *revert.MassDeleteError
 		if errors.As(err, &mass) {
-			e.Msg = webMassDelete
+			msg = textos.RevisionPropuestasReversionBorraMucho.T(ctx)
 		}
-		s.revertManyShow(w, r, ref, u, written, e.Status, reason, e.Msg)
+		s.revertManyShow(w, r, ref, u, written, e.Status, reason, msg)
 		return
 	}
-	pg, err := s.projectPage(ctx, ref, &u, "tronco", "Resultado de revertir",
-		vbase.Crumb{Label: "Tronco", Href: ref.Base() + "/tronco"}, vbase.Crumb{Label: "Revertir varios"})
+	pg, err := s.projectPage(ctx, ref, &u, "tronco", textos.RevisionPropuestasResultadoDeRevertir.T(ctx),
+		vbase.Crumb{Label: textos.ComunTronco.T(ctx), Href: ref.Base() + "/tronco"}, vbase.Crumb{Label: textos.RevisionPropuestasRevertirVarios.T(ctx)})
 	if err != nil {
 		s.jigdFail(w, r, err)
 		return

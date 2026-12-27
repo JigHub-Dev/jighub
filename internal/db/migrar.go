@@ -61,8 +61,8 @@ func (p Pendientes) RequiereCorte() bool {
 }
 
 // ErrRequiereCorte es el arranque que se niega a migrar porque dejaría rota a la versión que sigue atendiendo.
-var ErrRequiereCorte = errors.New("hay migraciones que la versión en marcha no soporta: párala antes de arrancar esta (corte avisado) o " +
-	"publica el cambio en dos versiones; detalle con `jighub admin migraciones-pendientes`")
+var ErrRequiereCorte = errors.New("hay migraciones que la versión en marcha no soporta: párala antes de arrancar esta (corte avisado) o " + // idioma: no, para quien opera el servidor
+	"publica el cambio en dos versiones; detalle con `jighub admin migraciones-pendientes`") // idioma: no, para quien opera el servidor
 
 // MigracionesPendientes mira, sin escribir nada, qué migraciones le faltan a la base y si alguna obliga a cortar.
 func MigracionesPendientes(ctx context.Context, pool *pgxpool.Pool) (Pendientes, error) {
@@ -87,7 +87,7 @@ func MigracionesPendientes(ctx context.Context, pool *pgxpool.Pool) (Pendientes,
 		pref, _, _ := strings.Cut(n, "_")
 		v, err := strconv.ParseInt(pref, 10, 64)
 		if err != nil {
-			return p, fmt.Errorf("migración %s sin número: %w", n, err)
+			return p, fmt.Errorf("migración %s sin número: %w", n, err) // idioma: no, para quien opera el servidor
 		}
 		conocidas[v] = true
 		if !aplicadas[v] {
@@ -119,11 +119,11 @@ func MigracionesPendientes(ctx context.Context, pool *pgxpool.Pool) (Pendientes,
 
 	river, err := versiones(ctx, pool, "river_migration", "SELECT version FROM river_migration WHERE line = 'main'")
 	if err != nil {
-		return p, fmt.Errorf("migraciones de river aplicadas: %w", err)
+		return p, fmt.Errorf("migraciones de river aplicadas: %w", err) // idioma: no, para quien opera el servidor
 	}
 	m, err := rivermigrate.New(riverpgxv5.New(pool), nil)
 	if err != nil {
-		return p, fmt.Errorf("migraciones de river: %w", err)
+		return p, fmt.Errorf("migraciones de river: %w", err) // idioma: no, para quien opera el servidor
 	}
 	for _, v := range m.AllVersions() {
 		if !river[int64(v.Version)] {
@@ -253,10 +253,10 @@ func aplicar(ctx context.Context, pool *pgxpool.Pool) error {
 	}
 	m, err := rivermigrate.New(riverpgxv5.New(pool), nil)
 	if err != nil {
-		return fmt.Errorf("migraciones de river: %w", err)
+		return fmt.Errorf("migraciones de river: %w", err) // idioma: no, para quien opera el servidor
 	}
 	if _, err := m.Migrate(ctx, rivermigrate.DirectionUp, nil); err != nil {
-		return fmt.Errorf("migraciones de river: %w", err)
+		return fmt.Errorf("migraciones de river: %w", err) // idioma: no, para quien opera el servidor
 	}
 	return ponerTimbre(ctx, pool)
 }
@@ -275,7 +275,7 @@ type Descuadre struct {
 
 // Descuadres cuenta esas filas en toda la instalación, sin mirar su contenido ni cambiar nada.
 func Descuadres(ctx context.Context, pool *pgxpool.Pool) ([]Descuadre, error) {
-	rows, err := pool.Query(rls.Maintenance(ctx, "comprobación: filas cuya organización no es la de su fila padre"),
+	rows, err := pool.Query(rls.Maintenance(ctx, "comprobación: filas cuya organización no es la de su fila padre"), // idioma: no, para quien opera el servidor
 		"SELECT tabla, filas FROM jighub_rls_descuadres() UNION ALL SELECT tabla, filas FROM jighub_proyecto_descuadres()")
 	if err != nil {
 		return nil, err

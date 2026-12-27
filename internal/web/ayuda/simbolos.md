@@ -70,7 +70,7 @@ Puede faltar algún uso: el valor por omisión de un módulo JavaScript importad
 
 ## Avisos a quien se ve afectado
 
-Al abrirse una propuesta de quien puede unir cambios en su proyecto, jighub busca quién usa en otros proyectos lo que quita o cambia. A quien mantiene cada uno le queda un aviso en **Para mirar** (y en los resúmenes), uno por propuesta y proyecto. Hay que poder leer los dos proyectos. Se apaga en los ajustes de avisos, o con «Silencio» en el proyecto. Es informativo: no bloquea la unión, y solo mira lo que quien propone puede leer.
+Al abrirse una propuesta de quien puede unir cambios en su proyecto, jighub busca quién usa en otros proyectos lo que quita o cambia. A quien mantiene cada uno le queda un aviso en **Avisos** (y en los resúmenes), uno por propuesta y proyecto. Hay que poder leer los dos proyectos. Se apaga en los ajustes de avisos, o con «Silencio» en el proyecto. Es informativo: no bloquea la unión, y solo mira lo que quien propone puede leer.
 
 ## Quién se ve afectado fuera
 

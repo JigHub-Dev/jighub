@@ -10,6 +10,7 @@ import (
 	"jighub/internal/audit"
 	"jighub/internal/authz"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // Pedir unirse a un equipo y mantenedores de equipo (docs/diseno/pedir-unirse-a-un-equipo.md). Contesta quien administra los
@@ -25,9 +26,9 @@ const (
 )
 
 var (
-	errTeamFedNoRequest = invalid("Ese equipo lo llena el proveedor de identidad y no se pide desde aquí: pídeselo a quien administra el directorio de tu organización.")
-	errTeamFedNoChange  = forbidden("Ese equipo lo llena el proveedor de identidad: sus miembros se cambian en el directorio.")
-	errRequestGone      = conflict("Esa petición ya no está pendiente.")
+	errTeamFedNoRequest = errFijo(KindInvalid, textos.OrgCEquipoFedSinPedir)
+	errTeamFedNoChange  = errFijo(KindForbidden, textos.OrgCEquipoFedSinCambio)
+	errRequestGone      = errFijo(KindConflict, textos.OrgCPeticionYaNo)
 )
 
 // ProviderFills dice si el proveedor de identidad llena este equipo (no un subequipo suyo): está conectado y la organización
@@ -90,7 +91,7 @@ func stillMaintains(ctx context.Context, q *store.Queries, c Caller, org, team u
 // mantenedor del equipo, que solo suma personas y no toca lo que llena el proveedor.
 func addToTeam(ctx context.Context, q *store.Queries, c Caller, org store.Organization, t store.Team, u store.User, byMaintainer bool) error {
 	if _, err := q.GetOrgMemberRole(ctx, store.GetOrgMemberRoleParams{OrgID: org.ID, UserID: u.ID}); err != nil {
-		return atField(invalid("@%s no es de la organización: súmalo primero como miembro.", u.Handle), badTeamMember)
+		return atField(errCon1(KindInvalid, textos.OrgCNoEsDeLaOrgSumalo, u.Handle), badTeamMember)
 	}
 	if err := stillEnabled(ctx, q, u.ID); err != nil {
 		return err
@@ -103,7 +104,7 @@ func addToTeam(ctx context.Context, q *store.Queries, c Caller, org store.Organi
 		}
 		// Sumar a un agente es dar el acceso a quien tenga sus tokens: eso lo decide quien administra equipos.
 		if u.Kind != "person" {
-			return forbidden("Un mantenedor del equipo solo suma personas: a un agente lo suma quien administra los equipos de la organización.")
+			return errFijo(KindForbidden, textos.OrgCMantenedorSoloPersonas)
 		}
 	}
 	if err := teamWithinReach(ctx, q, c.Actor, t.ID); err != nil {
@@ -130,8 +131,8 @@ func addToTeam(ctx context.Context, q *store.Queries, c Caller, org store.Organi
 		return err
 	}
 	// La línea de quien entra, para su registro de seguridad. Sin organización, para no repetir la de arriba en la suya.
-	joined := map[string]any{"organización": org.Slug, "equipo": t.Slug, "aprobado_por": c.Actor.Handle}
-	if asked > 0 { // la respuesta a su petición ya le avisa
+	joined := map[string]any{"organización": org.Slug, "equipo": t.Slug, "aprobado_por": c.Actor.Handle} // idioma: no, auditoría
+	if asked > 0 {                                                                                       // la respuesta a su petición ya le avisa
 		joined["por_peticion"] = true
 	}
 	return audit.Write(ctx, q, audit.Event{Action: audit.TeamJoined, ResourceKind: "user", ResourceID: u.Handle, IP: c.IP, Detail: joined}.By(c.Actor))
@@ -140,7 +141,7 @@ func addToTeam(ctx context.Context, q *store.Queries, c Caller, org store.Organi
 func teamOf(ctx context.Context, q *store.Queries, org, team uuid.UUID) (store.Team, error) {
 	t, err := q.GetTeam(ctx, team)
 	if err != nil || t.OrgID != org {
-		return store.Team{}, notFound("Ese equipo no existe.")
+		return store.Team{}, errFijo(KindNotFound, textos.OrgCEquipoNoExiste)
 	}
 	return t, nil
 }
@@ -158,14 +159,14 @@ func (s *Service) RequestTeamJoin(ctx context.Context, c Caller, org store.Organ
 		}
 		// La administración de la instalación pasa el permiso sin ser miembro: aquí hay que serlo.
 		if _, err := q.GetOrgMemberRole(ctx, store.GetOrgMemberRoleParams{OrgID: org.ID, UserID: c.Actor.ID}); errors.Is(err, pgx.ErrNoRows) {
-			return forbidden("Solo los miembros de la organización piden entrar a sus equipos.")
+			return errFijo(KindForbidden, textos.OrgCSoloMiembrosPiden)
 		} else if err != nil {
 			return err
 		}
 		if in, err := q.IsTeamMember(ctx, store.IsTeamMemberParams{TeamID: teamID, UserID: c.Actor.ID}); err != nil {
 			return err
 		} else if in {
-			return conflict("Ya estás en ese equipo.")
+			return errFijo(KindConflict, textos.OrgCYaEstasEnEquipo)
 		}
 		if fed, err := providerFills(ctx, q, org.ID, teamID); err != nil {
 			return err
@@ -173,7 +174,7 @@ func (s *Service) RequestTeamJoin(ctx context.Context, c Caller, org store.Organ
 			return errTeamFedNoRequest
 		}
 		if _, err := q.GetPendingTeamJoinRequest(ctx, store.GetPendingTeamJoinRequestParams{TeamID: teamID, UserID: c.Actor.ID}); err == nil {
-			return conflict("Ya tienes una petición pendiente para ese equipo.")
+			return errFijo(KindConflict, textos.OrgCYaPedisteEquipo)
 		} else if !errors.Is(err, pgx.ErrNoRows) {
 			return err
 		}
@@ -182,14 +183,14 @@ func (s *Service) RequestTeamJoin(ctx context.Context, c Caller, org store.Organ
 			return err
 		}
 		if n.Pending >= MaxTeamRequestsPending {
-			return invalid("Tienes %d peticiones de equipo sin contestar, que es el tope: anula alguna o espera la respuesta.", n.Pending)
+			return errCon1(KindInvalid, textos.OrgCTopePeticionesPropias, int64(n.Pending))
 		}
 		if n.Today >= MaxTeamRequestsPerDay {
 			oldest, err := q.OldestTeamJoinRequestSince(ctx, store.OldestTeamJoinRequestSinceParams{OrgID: org.ID, UserID: c.Actor.ID})
 			if err != nil {
 				return err
 			}
-			return dayLimit(oldest.Time, s.now(), "Llegaste al máximo de %d peticiones para entrar a equipos en 24 horas (cuentan las anuladas y las contestadas).", MaxTeamRequestsPerDay)
+			return dayLimitVisto(oldest.Time, s.now(), func(ctx context.Context) string { return textos.OrgCMaxPeticionesEntrar.T(ctx, MaxTeamRequestsPerDay) })
 		}
 		if _, err := q.CreateTeamJoinRequest(ctx, store.CreateTeamJoinRequestParams{OrgID: org.ID, TeamID: teamID, UserID: c.Actor.ID}); err != nil {
 			return err
@@ -318,7 +319,7 @@ func (s *Service) SetTeamMaintainer(ctx context.Context, c Caller, org store.Org
 	}
 	u, err := s.q.GetUser(ctx, userID)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return notFound("Esa persona no está en el equipo.")
+		return errFijo(KindNotFound, textos.OrgCNoEstaEnEquipo)
 	} else if err != nil {
 		return err
 	}
@@ -331,13 +332,13 @@ func (s *Service) SetTeamMaintainer(ctx context.Context, c Caller, org store.Org
 		if in, err := q.IsTeamMember(ctx, store.IsTeamMemberParams{TeamID: teamID, UserID: userID}); err != nil {
 			return err
 		} else if !in {
-			return notFound("Esa persona no está en el equipo.")
+			return errFijo(KindNotFound, textos.OrgCNoEstaEnEquipo)
 		}
 		action := audit.TeamMaintainerRemoved
 		if on {
 			action = audit.TeamMaintainerAdded
 			if u.Kind != "person" {
-				return invalid("Solo una persona puede ser mantenedora de un equipo.")
+				return errFijo(KindInvalid, textos.OrgCSoloPersonaMantiene)
 			}
 			if fed, err := providerFills(ctx, q, org.ID, teamID); err != nil {
 				return err

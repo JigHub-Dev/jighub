@@ -20,9 +20,11 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 
 	"jighub/internal/authz"
+	"jighub/internal/idioma"
 	"jighub/internal/notify"
 	"jighub/internal/rls"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 const (
@@ -61,7 +63,7 @@ const (
 )
 
 // ErrNoHelpOffer: no hay un ofrecimiento abierto sobre el que actuar.
-var ErrNoHelpOffer = userError("ese ofrecimiento ya no está abierto")
+var ErrNoHelpOffer = userError{textos.ComunidadDominioOfertaNoAbierta}
 
 // HelpOfferInput es lo que escribe quien se ofrece.
 type HelpOfferInput struct {
@@ -108,7 +110,7 @@ func (s *Service) SetAsksForHelp(ctx context.Context, p store.Project, by store.
 		return err
 	}
 	if p.ArchivedAt.Valid {
-		return userError("el proyecto está archivado: no busca ayuda")
+		return userError{textos.ComunidadDominioOfertaArchivadoNoBusca}
 	}
 	_, err := s.pool.Exec(ctx, `INSERT INTO project_help_wanted (project_id, marked_by) VALUES ($1, $2) ON CONFLICT (project_id) DO NOTHING`, p.ID, by.ID)
 	return err
@@ -120,29 +122,29 @@ func (s *Service) OfferHelp(ctx context.Context, p store.Project, u store.User, 
 	area, text := strings.TrimSpace(in.Area), strings.TrimSpace(in.Text)
 	switch {
 	case p.ArchivedAt.Valid:
-		return none, userError("el proyecto está archivado: no recibe ofrecimientos")
+		return none, userError{textos.ComunidadDominioOfertaArchivadoNoRecibe}
 	case text == "":
-		return none, userError("cuenta en qué quieres ayudar")
+		return none, userError{textos.ComunidadDominioOfertaEnQue}
 	case utf8.RuneCountInString(text) > MaxHelpText:
-		return none, userError("el texto admite 500 caracteres")
+		return none, userError{textos.ComunidadDominioOfertaTexto}
 	case utf8.RuneCountInString(area) > MaxHelpArea || strings.ContainsAny(area, "\r\n"):
-		return none, userError("el área es una línea de 80 caracteres como mucho")
+		return none, userError{textos.ComunidadDominioOfertaArea}
 	case in.Issue < 0 || in.Issue > math.MaxInt32:
-		return none, userError("ese número de tarea no vale")
+		return none, userError{textos.ComunidadDominioOfertaNumeroTarea}
 	}
 	asks, err := s.AsksForHelp(ctx, p)
 	if err != nil {
 		return none, err
 	}
 	if !asks {
-		return none, gateErr(CodeHelpOff, "este proyecto no marcó que busca ayuda")
+		return none, gateErr(CodeHelpOff, textos.ComunidadDominioOfertaSinMarca)
 	}
 	blocked, err := s.BlockedInProject(ctx, p.ID, u)
 	if err != nil {
 		return none, err
 	}
 	if blocked {
-		return none, gateErr(CodeBlockedInProject, "quien mantiene este proyecto limitó tu participación: no puedes ofrecerte")
+		return none, gateErr(CodeBlockedInProject, textos.ComunidadDominioOfertaLimitada)
 	}
 	if err := s.Gate(ctx, p, u, ActComment); err != nil {
 		return none, err
@@ -154,7 +156,7 @@ func (s *Service) OfferHelp(ctx context.Context, p store.Project, u store.User, 
 	}
 	// Se pregunta por la persona responsable, sin el recorte de la sesión de quien llama.
 	if _, maintains := s.accessOf(authz.WithSession(ctx, nil), person, p); maintains {
-		return none, gateErr(CodeHelpOwn, "ya mantienes este proyecto: no hace falta ofrecerte")
+		return none, gateErr(CodeHelpOwn, textos.ComunidadDominioOfertaPropia)
 	}
 	var issue *int32
 	if in.Issue > 0 {
@@ -164,7 +166,7 @@ func (s *Service) OfferHelp(ctx context.Context, p store.Project, u store.User, 
 			return none, err
 		}
 		if !there {
-			return none, userError("no existe esa tarea en este proyecto")
+			return none, userError{textos.ComunidadDominioOfertaTareaNoExiste}
 		}
 		issue = &n
 	}
@@ -183,7 +185,7 @@ func (s *Service) OfferHelp(ctx context.Context, p store.Project, u store.User, 
 // saveHelpOffer comprueba los topes y guarda, con un cerrojo por cuenta. Los topes de una cuenta cuentan en todas las
 // organizaciones, así que va en mantenimiento y cada consulta filtra por la cuenta o el proyecto.
 func (s *Service) saveHelpOffer(ctx context.Context, p store.Project, user, root uuid.UUID, area string, issue *int32, text string) (uuid.UUID, error) {
-	all := rls.Maintenance(ctx, "ofrecimientos de ayuda: los topes de una cuenta cuentan en todas las organizaciones")
+	all := rls.Maintenance(ctx, "ofrecimientos de ayuda: los topes de una cuenta cuentan en todas las organizaciones") // idioma: no
 	tx, err := s.pool.Begin(all)
 	if err != nil {
 		return uuid.Nil, err
@@ -207,22 +209,22 @@ func (s *Service) saveHelpOffer(ctx context.Context, p store.Project, user, root
 	}
 	switch {
 	case here > 0:
-		return uuid.Nil, gateErr(CodeHelpOpen, "ya tienes un ofrecimiento abierto en este proyecto, tuyo o de tus agentes: retíralo o espera la respuesta")
+		return uuid.Nil, gateErr(CodeHelpOpen, textos.ComunidadDominioOfertaYaAbiertaAgentes)
 	case refused > 0:
-		return uuid.Nil, gateErr(CodeHelpLimit, "este proyecto dijo que no hace poco: espera una semana antes de volver a ofrecerte")
+		return uuid.Nil, gateErr(CodeHelpLimit, textos.ComunidadDominioOfertaRechazadaHacePoco)
 	case open >= MaxHelpOpenPerAccount:
-		return uuid.Nil, gateErr(CodeHelpLimit, "tienes 5 ofrecimientos sin contestar, que es el tope: retira alguno o espera la respuesta")
+		return uuid.Nil, gateErr(CodeHelpLimit, textos.ComunidadDominioOfertaTope5)
 	case today >= MaxHelpPerDay:
-		return uuid.Nil, gateErr(CodeHelpLimit, "llegaste al máximo de 10 ofrecimientos en 24 horas (cuentan los retirados)")
+		return uuid.Nil, gateErr(CodeHelpLimit, textos.ComunidadDominioOfertaMax10)
 	case waiting >= MaxHelpOpenPerProject:
-		return uuid.Nil, gateErr(CodeHelpLimit, "este proyecto ya tiene muchos ofrecimientos sin contestar: inténtalo más adelante")
+		return uuid.Nil, gateErr(CodeHelpLimit, textos.ComunidadDominioOfertaProyectoSaturado)
 	}
 	var id uuid.UUID
 	err = tx.QueryRow(all, `INSERT INTO help_offers (project_id, user_id, root_id, area, issue_number, body)
 		VALUES ($1, $2, $3, $4, $5, $6) RETURNING id`, p.ID, user, root, area, issue, text).Scan(&id)
 	var pe *pgconn.PgError
 	if errors.As(err, &pe) && pe.Code == "23505" {
-		return uuid.Nil, gateErr(CodeHelpOpen, "ya tienes un ofrecimiento abierto en este proyecto")
+		return uuid.Nil, gateErr(CodeHelpOpen, textos.ComunidadDominioOfertaYaAbierta)
 	}
 	if err != nil {
 		return uuid.Nil, err
@@ -310,13 +312,13 @@ func (s *Service) ReplyHelp(ctx context.Context, p store.Project, by store.User,
 	reply = strings.TrimSpace(reply)
 	switch {
 	case decision != "" && decision != HelpAccept && decision != HelpReject:
-		return none, userError("la decisión es aceptar o rechazar")
+		return none, userError{textos.ComunidadDominioOfertaDecision}
 	case decision != "" && by.Kind == "agent":
-		return none, userError("aceptar o rechazar un ofrecimiento lo hace una persona")
+		return none, userError{textos.ComunidadDominioOfertaDecidePersona}
 	case decision == "" && reply == "":
-		return none, userError("escribe la respuesta")
+		return none, userError{textos.ComunidadDominioOfertaEscribeRespuesta}
 	case utf8.RuneCountInString(reply) > MaxHelpText:
-		return none, userError("la respuesta admite 500 caracteres")
+		return none, userError{textos.ComunidadDominioOfertaRespuestaMax}
 	}
 	status := HelpPending
 	switch decision {
@@ -387,7 +389,10 @@ func (s *Service) noticeHelpOffer(ctx context.Context, p store.Project, o HelpOf
 		if blocked, err := s.q.BlocksBetween(ctx, store.BlocksBetweenParams{RootA: []uuid.UUID{m}, RootB: []uuid.UUID{o.RootID}}); err != nil || blocked {
 			continue
 		}
-		s.helpNotice(ctx, m, p, "ofrecimiento:"+o.RootID.String(), full+": @"+o.Handle+" se ofrece a ayudar", "/"+full+"/ofrecimientos", o.Handle)
+		title := func(ctx context.Context) string {
+			return textos.ComunidadDominioOfrecimientoNuevo.T(ctx, full, o.Handle)
+		}
+		s.helpNotice(ctx, m, p, "ofrecimiento:"+o.RootID.String(), title, "/"+full+"/ofrecimientos", o.Handle)
 	}
 }
 
@@ -403,19 +408,25 @@ func (s *Service) noticeHelpAnswer(ctx context.Context, p store.Project, by stor
 		return
 	}
 	full := org.Slug + "/" + p.Slug
-	what := "contestaron tu ofrecimiento de ayuda"
+	what := textos.ComunidadDominioOfrecimientoContestado
 	switch o.Status {
 	case HelpAccepted:
-		what = "aceptaron tu ofrecimiento de ayuda"
+		what = textos.ComunidadDominioOfrecimientoAceptado
 	case HelpRejected:
-		what = "no aceptaron tu ofrecimiento de ayuda"
+		what = textos.ComunidadDominioOfrecimientoRechazado
 	}
-	s.helpNotice(ctx, o.RootID, p, "ofrecimiento-respuesta:"+o.ID.String(), full+": "+what, "/"+full+"/ofrecimientos", by.Handle)
+	title := func(ctx context.Context) string { return what.T(ctx, full) }
+	s.helpNotice(ctx, o.RootID, p, "ofrecimiento-respuesta:"+o.ID.String(), title, "/"+full+"/ofrecimientos", by.Handle)
 }
 
 // helpNotice deja un aviso en la bandeja, marcado como ya enviado para que no salga por correo. Con uno sin terminar del mismo
 // asunto, lo renueva en lugar de sumar otro: retirar y volver a ofrecerse no llena la bandeja.
-func (s *Service) helpNotice(ctx context.Context, to uuid.UUID, p store.Project, subject, title, href, by string) {
+func (s *Service) helpNotice(ctx context.Context, to uuid.UUID, p store.Project, subject string, titleIn func(context.Context) string, href, by string) {
+	lang := ctx // el aviso va en el idioma de quien lo recibe
+	if u, err := s.q.GetUser(ctx, to); err == nil {
+		lang = idioma.Con(ctx, u.Language)
+	}
+	title := titleIn(lang)
 	raw, err := json.Marshal(map[string]any{"por": by})
 	if err != nil {
 		return

@@ -15,6 +15,7 @@ import (
 	"jighub/internal/proposals"
 	"jighub/internal/quota"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vadmin"
 )
 
@@ -37,7 +38,7 @@ func (s *Server) proposalRows(ctx context.Context, u store.User, person *uuid.UU
 	for _, r := range rows {
 		free := min(r.Entered, exempt)
 		exempt -= free
-		f := vadmin.EspacioFila{Name: "Propuesta en un proyecto que no puedes abrir", Detail: "Su contenido", Bytes: r.Bytes - free}
+		f := vadmin.EspacioFila{Name: textos.RevisionUnionEspAjena.T(ctx), Detail: textos.RevisionUnionEspContenido.T(ctx), Bytes: r.Bytes - free}
 		if p, err := s.q.GetProjectByID(ctx, r.ProjectID); err == nil && s.authz.Can(ctx, authz.ActorOf(u), authz.ProjectRead, authz.ProjectRes(p)) {
 			org, err := s.q.GetOrg(ctx, p.OrgID)
 			if err != nil {
@@ -51,13 +52,13 @@ func (s *Server) proposalRows(ctx context.Context, u store.User, person *uuid.UU
 		case proposals.StateMerged:
 			switch {
 			case r.EnteredPurged && !r.EnteredKept:
-				f.Detail += " (unida: la copia de lo que entró ya se borró)"
+				f.Detail += textos.RevisionUnionEspBorrada.T(ctx)
 			case free == r.Entered:
-				f.Detail += " (unida: los archivos que entraron no cuentan)"
+				f.Detail += textos.RevisionUnionEspNoCuentan.T(ctx)
 			case free == 0:
-				f.Detail += " (unida: cuenta entera)"
+				f.Detail += textos.RevisionUnionEspEntera.T(ctx)
 			default:
-				f.Detail += " (unida: parte de los archivos que entraron sí cuenta)"
+				f.Detail += textos.RevisionUnionEspParte.T(ctx)
 			}
 			if r.Earlier {
 				f.PurgeID, f.Earlier = r.ID.String(), true
@@ -68,7 +69,7 @@ func (s *Server) proposalRows(ctx context.Context, u store.User, person *uuid.UU
 		case proposals.StateClosed:
 			f.PurgeID = r.ID.String()
 		default:
-			f.PurgeID, f.Detail = r.ID.String(), f.Detail+" (abierta: al borrar se retira)"
+			f.PurgeID, f.Detail = r.ID.String(), f.Detail+textos.RevisionUnionEspAbierta.T(ctx)
 		}
 		out = append(out, f)
 	}
@@ -76,11 +77,11 @@ func (s *Server) proposalRows(ctx context.Context, u store.User, person *uuid.UU
 }
 
 func (s *Server) spacePurge(w http.ResponseWriter, r *http.Request, u store.User, _ accounts.Caller) {
-	s.purgeProposal(w, r, u, s.props.Purge, "Contenido borrado.")
+	s.purgeProposal(w, r, u, s.props.Purge, textos.RevisionUnionEspBorradoOk.T(r.Context()))
 }
 
 func (s *Server) spacePurgeEntered(w http.ResponseWriter, r *http.Request, u store.User, _ accounts.Caller) {
-	s.purgeProposal(w, r, u, s.props.PurgeEntered, "Copia borrada. La conversación y la historia se quedan.")
+	s.purgeProposal(w, r, u, s.props.PurgeEntered, textos.RevisionUnionEspCopiaBorrada.T(r.Context()))
 }
 
 func (s *Server) purgeProposal(w http.ResponseWriter, r *http.Request, u store.User, purge func(context.Context, store.User, uuid.UUID) error, done string) {
@@ -95,7 +96,7 @@ func (s *Server) purgeProposal(w http.ResponseWriter, r *http.Request, u store.U
 		s.notFound(w, r)
 		return
 	case proposals.IsUserError(err):
-		s.avisoSet(w, "peligro", err.Error())
+		s.avisoSet(w, "peligro", proposals.Mensaje(r.Context(), err))
 		http.Redirect(w, r, quota.StoragePath, http.StatusSeeOther)
 		return
 	}

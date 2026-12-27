@@ -10,18 +10,14 @@ import (
 	"jighub/internal/community"
 )
 
-func TestTemasSeguidosEnActividad(t *testing.T) {
+func TestTemasSeguidosEnElResumen(t *testing.T) {
 	e := newEnv(t)
 	if _, err := e.pool.Exec(e.ctx, `UPDATE projects SET topics = '{agentes}', visibility = 'public' WHERE id = $1`, e.proj.ID); err != nil {
 		t.Fatal(err)
 	}
 	feed := func() []community.FeedItem {
 		t.Helper()
-		items, _, err := e.svc.Feed(e.ctx, community.FeedInput{Viewer: e.beto.ID, Visible: []uuid.UUID{e.proj.ID}})
-		if err != nil {
-			t.Fatal(err)
-		}
-		return items
+		return mustFeed(t, e, community.FeedInput{Viewer: e.beto.ID, Visible: []uuid.UUID{e.proj.ID}})
 	}
 	if got := feed(); len(got) != 0 {
 		t.Fatalf("sin seguir el tema no sale: %+v", got)

@@ -180,7 +180,7 @@ func violationsOut(rep accounts.RuleReport) []ruleViolationJSON {
 	}
 	for _, t := range rep.Scim {
 		end := t.ExpiresAt.Time
-		out = append(out, ruleViolationJSON{Rule: "token_days", Kind: "scim_token", Name: t.Name, ExpiresAt: &end, Fix: "Revócalo y crea otro más corto en Seguridad, SCIM."})
+		out = append(out, ruleViolationJSON{Rule: "token_days", Kind: "scim_token", Name: t.Name, ExpiresAt: &end, Fix: "Revócalo y crea otro más corto en Organización → Entrar y seguridad → Seguridad → Aprovisionamiento SCIM."})
 	}
 	if rep.NoStrongAuth > 0 {
 		out = append(out, ruleViolationJSON{Rule: "strong_auth", Kind: "members", Count: rep.NoStrongAuth, Blocked: true, Fix: "Cada persona activa una passkey o la verificación en dos pasos."})

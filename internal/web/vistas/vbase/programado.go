@@ -1,8 +1,9 @@
 package vbase
 
 import (
-	"fmt"
+	"context"
 	"jighub/internal/automations"
+	"jighub/internal/textos"
 )
 
 // ScheduledVM es la página del trabajo programado.
@@ -26,7 +27,7 @@ func (vm ScheduledVM) CanLaunch(r automations.Recurring) bool {
 }
 
 // scheduledWhat dice en llano qué crea.
-func scheduledWhat(r automations.Recurring) string {
+func scheduledWhat(ctx context.Context, r automations.Recurring) string {
 	switch {
 	case len(r.Plan) > 0:
 		n := 0
@@ -35,9 +36,9 @@ func scheduledWhat(r automations.Recurring) string {
 				n++
 			}
 		}
-		return fmt.Sprintf("Plan de %d tareas, %d a la cola de agentes", len(r.Plan), n)
+		return textos.EnjambrePartePlanDeTareas.T(ctx, len(r.Plan), n)
 	case r.Queue:
-		return "Un issue, a la cola de agentes"
+		return textos.EnjambreParteUnIssueCola.T(ctx)
 	}
-	return "Un issue"
+	return textos.EnjambreParteUnIssue.T(ctx)
 }

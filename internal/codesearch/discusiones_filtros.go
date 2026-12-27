@@ -6,19 +6,20 @@ package codesearch
 
 import (
 	"context"
-	"errors"
 	"slices"
 	"strings"
 
+	"jighub/internal/idioma"
 	"jighub/internal/issues"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // DiscussionKinds son los tipos de categoría por los que se filtran las discusiones.
 var DiscussionKinds = []string{"general", "pregunta", "anuncio", "encuesta"}
 
 // DiscussionFiltersHint resume el lenguaje: lo dicen la web, la API, MCP y `jh`.
-const DiscussionFiltersHint = "autor:, -autor:, etiqueta:, -etiqueta:, sin:etiqueta, categoria:, -categoria:, tipo:, is:abierta, is:cerrada, is:respondida, is:sin-responder, respuesta:agente o respuesta:persona, motivo: (resuelta, desactualizada o duplicada), is:agente, is:persona, comenta:, creado:, actualizado:, org:, proyecto: y orden: (actividad, recientes, antiguos, comentados o votos)"
+const DiscussionFiltersHint = "autor:, -autor:, etiqueta:, -etiqueta:, sin:etiqueta, categoria:, -categoria:, tipo:, is:abierta, is:cerrada, is:respondida, is:sin-responder, respuesta:agente o respuesta:persona, motivo: (resuelta, desactualizada o duplicada), is:agente, is:persona, comenta:, creado:, actualizado:, org:, proyecto: y orden: (actividad, recientes, antiguos, comentados o votos)" // idioma: no
 
 // ParseDiscussionQuery lee lo escrito en la caja. Lo que no es un calificador queda como texto.
 func ParseDiscussionQuery(raw string) (DiscussionFilter, error) {
@@ -36,10 +37,13 @@ func ParseDiscussionQuery(raw string) (DiscussionFilter, error) {
 	}
 	q := issues.ParseQuery(strings.Join(others, " "))
 	if q.TooBig {
-		return DiscussionFilter{}, errors.New("Cada filtro admite hasta 20 valores.")
+		return DiscussionFilter{}, idioma.NuevoError(textos.CodigoBuscaTwentyValues)
 	}
-	if extra := notForDiscussions(q); extra != "" {
-		return DiscussionFilter{}, errors.New("Las discusiones no se filtran por " + extra + ". Puedes usar " + DiscussionFiltersHint + ".")
+	if extra := notForDiscussions(q); extra != nil {
+		return DiscussionFilter{}, &twoError{
+			es: textos.CodigoBuscaDiscNoFilter.T(ctxES, extra(ctxES), DiscussionFiltersHint),
+			en: textos.CodigoBuscaDiscNoFilter.T(ctxEN, extra(ctxEN), textos.CodigoBuscaDiscFilters.T(ctxEN)),
+		}
 	}
 	switch q.State {
 	case "open":
@@ -90,7 +94,7 @@ func (f *DiscussionFilter) applyOwn(name, val string) bool {
 		}
 	case "respondida", "answered":
 		switch v {
-		case "si", "sí", "yes", "true":
+		case "si", "sí", "yes", "true": // idioma: no
 			f.Answered = "si"
 		case "no", "false":
 			f.Answered = "no"
@@ -103,14 +107,14 @@ func (f *DiscussionFilter) applyOwn(name, val string) bool {
 			f.AnsweredBy = "agent"
 		case "persona", "person", "humano":
 			f.AnsweredBy = "user"
-		case "si", "sí", "yes":
+		case "si", "sí", "yes": // idioma: no
 			f.Answered = "si"
 		case "no", "ninguna":
 			f.Answered = "no"
 		default:
 			return false
 		}
-	case "motivo", "razon", "razón", "reason":
+	case "motivo", "razon", "razón", "reason": // idioma: no
 		switch v {
 		case "resuelta", "resolved":
 			f.Reason = "resolved"
@@ -121,13 +125,13 @@ func (f *DiscussionFilter) applyOwn(name, val string) bool {
 		default:
 			return false
 		}
-	case "categoria", "categoría", "category":
+	case "categoria", "categoría", "category": // idioma: no
 		vs := issues.ListValues(strings.ToLower(val))
 		if len(vs) == 0 || len(f.Categories)+len(vs) > issues.MaxValues {
 			return false
 		}
 		f.Categories = append(f.Categories, vs...)
-	case "-categoria", "-categoría", "-category":
+	case "-categoria", "-categoría", "-category": // idioma: no
 		vs := issues.ListValues(strings.ToLower(val))
 		if len(vs) == 0 || len(f.NotCategories)+len(vs) > issues.MaxValues {
 			return false
@@ -161,53 +165,54 @@ func (f *DiscussionFilter) applyOwn(name, val string) bool {
 	return true
 }
 
-// notForDiscussions nombra el primer filtro de issues que aquí no significa nada; "" si todos valen. Un «categoria:» con
+// notForDiscussions nombra el primer filtro de issues que aquí no significa nada; nil si todos valen. Un «categoria:» con
 // demasiados valores llega al texto y no pasa por aquí.
-func notForDiscussions(q issues.Query) string {
+func notForDiscussions(q issues.Query) func(context.Context) string {
 	switch {
 	case q.Assignee != "" || len(q.Assignees) > 0 || len(q.NotAssignees) > 0 || q.AssigneeKind != "":
-		return "asignado"
+		return textos.CodigoBuscaNfAssignee.T
 	case q.Milestone != "" || len(q.NotMilestones) > 0:
-		return "hito"
+		return textos.CodigoBuscaNfMilestone.T
 	case q.TypeName != "" || (q.Kind != "" && q.Kind != "pregunta"):
-		return "tipo de issue"
+		return textos.CodigoBuscaNfIssueType.T
 	case q.Status != "":
-		return "columna"
+		return textos.CodigoBuscaNfColumn.T
 	case q.Reason != "":
-		return "motivo"
+		return textos.CodigoBuscaNfReason.T
 	case q.Involves != "":
-		return "participa"
+		return textos.CodigoBuscaNfInvolves.T
 	case q.Mentions != "":
-		return "menciona"
+		return textos.CodigoBuscaNfMentions.T
 	case len(q.Estimate) > 0 || q.Estimated != "":
-		return "estimación"
+		return textos.CodigoBuscaNfEstimate.T
 	case !q.Due.IsZero() || q.Dated != "" || q.Overdue:
-		return "fecha límite"
+		return textos.CodigoBuscaNfDue.T
 	case !q.Closed.IsZero():
-		return "fecha de cierre"
+		return textos.CodigoBuscaNfClosed.T
 	case q.Parent > 0 || q.NoParent || q.Children != "":
-		return "sub-issues"
+		return textos.CodigoBuscaNfSubIssues.T
 	case q.Blocked != "" || q.Blocks != "":
-		return "bloqueos"
+		return textos.CodigoBuscaNfBlocking.T
 	case q.Queued != "":
-		return "cola"
+		return textos.CodigoBuscaNfQueue.T
 	case q.Pinned:
-		return "fijado"
+		return textos.CodigoBuscaNfPinned.T
 	case q.Accepted:
-		return "aceptado"
+		return textos.CodigoBuscaNfAccepted.T
 	case q.Response != "" && q.Response != issues.NoResponse:
-		return "respuesta:" + q.Response
+		response := q.Response
+		return func(ctx context.Context) string { return textos.CodigoBuscaNfResponse.T(ctx, response) }
 	case q.Sort != "":
-		return "ese orden"
+		return textos.CodigoBuscaNfSort.T
 	}
-	return ""
+	return nil
 }
 
 // Resolve cambia `yo` por el nombre de quien mira y un nombre antiguo por el de hoy. me vacío: sin sesión.
 func (f *DiscussionFilter) Resolve(ctx context.Context, qr store.Querier, me string) error {
 	in := issues.Query{Authors: f.Authors, NotAuthors: f.NotAuthors, Commenter: f.Commenter}
 	if me == "" && in.UsesMe() {
-		return errors.New("«yo» pide haber entrado.")
+		return idioma.NuevoError(textos.CodigoBuscaMeNeedsSignIn)
 	}
 	out := issues.CurrentNames(ctx, qr, in.Resolve(me))
 	f.Authors, f.NotAuthors, f.Commenter = out.Authors, out.NotAuthors, out.Commenter

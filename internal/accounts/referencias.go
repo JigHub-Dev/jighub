@@ -18,6 +18,7 @@ import (
 	"jighub/internal/campoerr"
 	"jighub/internal/md"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // ProjectAutolinks son las referencias automáticas del proyecto, para quien las administra.
@@ -41,8 +42,8 @@ func checkedAutolink(prefix, tmpl string) (string, string, error) {
 // autolinkChange es el detalle de auditoría de una edición.
 func autolinkChange(oldPrefix, oldTmpl, prefix, tmpl string) map[string]any {
 	return map[string]any{
-		"antes":   map[string]any{"prefijo": oldPrefix, "dirección": oldTmpl},
-		"después": map[string]any{"prefijo": prefix, "dirección": tmpl},
+		"antes":   map[string]any{"prefijo": oldPrefix, "dirección": oldTmpl}, // idioma: no, auditoría
+		"después": map[string]any{"prefijo": prefix, "dirección": tmpl},       // idioma: no, auditoría
 	}
 }
 
@@ -66,18 +67,18 @@ func (s *Service) AddProjectAutolink(ctx context.Context, c Caller, p store.Proj
 		}
 		for _, l := range have {
 			if l.Prefix == prefix {
-				return conflict("El proyecto ya tiene una referencia con el prefijo %s. Edítala para cambiar su dirección.", prefix)
+				return errCon1(KindConflict, textos.OrgHRefPrefijoRepetidoEdita, prefix)
 			}
 		}
 		if len(have) >= md.MaxAutolinks {
-			return conflict("El proyecto ya tiene %d referencias automáticas, que son el máximo. Quita alguna para añadir otra.", md.MaxAutolinks)
+			return errCon1(KindConflict, textos.OrgHRefMaximo, md.MaxAutolinks)
 		}
 		by := c.Actor.ID
 		if out, err = q.InsertProjectAutolink(ctx, store.InsertProjectAutolinkParams{ProjectID: p.ID, Prefix: prefix, UrlTemplate: tmpl, CreatedBy: &by}); err != nil {
 			return err
 		}
 		return audit.Write(ctx, q, audit.Event{OrgID: &p.OrgID, Action: audit.ProjectAutolinkAdded, ResourceKind: "project", ResourceID: p.Slug, IP: c.IP,
-			Detail: map[string]any{"prefijo": prefix, "dirección": tmpl}}.By(c.Actor))
+			Detail: map[string]any{"prefijo": prefix, "dirección": tmpl}}.By(c.Actor)) // idioma: no, auditoría
 	})
 	return out, err
 }
@@ -98,7 +99,7 @@ func (s *Service) UpdateProjectAutolink(ctx context.Context, c Caller, p store.P
 		}
 		i := slices.IndexFunc(have, func(l store.ListProjectAutolinksRow) bool { return l.ID == id })
 		if i < 0 {
-			return notFound("Esa referencia ya no está en el proyecto. Vuelve a cargar la página.")
+			return errFijo(KindNotFound, textos.OrgHRefYaNoEsta)
 		}
 		old := have[i]
 		newPrefix, newTmpl, err := checkedAutolink(cmp.Or(strings.TrimSpace(prefix), old.Prefix), cmp.Or(strings.TrimSpace(tmpl), old.UrlTemplate))
@@ -106,7 +107,7 @@ func (s *Service) UpdateProjectAutolink(ctx context.Context, c Caller, p store.P
 			return err
 		}
 		if slices.ContainsFunc(have, func(l store.ListProjectAutolinksRow) bool { return l.ID != id && l.Prefix == newPrefix }) {
-			return conflict("El proyecto ya tiene otra referencia con el prefijo %s.", newPrefix)
+			return errCon1(KindConflict, textos.OrgHRefPrefijoRepetido, newPrefix)
 		}
 		if newPrefix == old.Prefix && newTmpl == old.UrlTemplate {
 			out = store.UpdateProjectAutolinkRow{ID: old.ID, Prefix: old.Prefix, UrlTemplate: old.UrlTemplate}
@@ -129,12 +130,12 @@ func (s *Service) RemoveProjectAutolink(ctx context.Context, c Caller, p store.P
 	return s.tx(ctx, &p.OrgID, func(q *store.Queries) error {
 		gone, err := q.DeleteProjectAutolink(ctx, store.DeleteProjectAutolinkParams{ProjectID: p.ID, ID: id})
 		if errors.Is(err, pgx.ErrNoRows) {
-			return notFound("Esa referencia ya no está en el proyecto. Vuelve a cargar la página.")
+			return errFijo(KindNotFound, textos.OrgHRefYaNoEsta)
 		}
 		if err != nil {
 			return err
 		}
 		return audit.Write(ctx, q, audit.Event{OrgID: &p.OrgID, Action: audit.ProjectAutolinkRemoved, ResourceKind: "project", ResourceID: p.Slug, IP: c.IP,
-			Detail: map[string]any{"prefijo": gone.Prefix, "dirección": gone.UrlTemplate}}.By(c.Actor))
+			Detail: map[string]any{"prefijo": gone.Prefix, "dirección": gone.UrlTemplate}}.By(c.Actor)) // idioma: no, auditoría
 	})
 }

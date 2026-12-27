@@ -5,7 +5,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
-	"fmt"
 	"net/http"
 	"sync"
 	"time"
@@ -17,6 +16,7 @@ import (
 	"jighub/internal/db"
 	"jighub/internal/rls"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/tope"
 )
 
@@ -91,7 +91,7 @@ func (s *Server) streamSlot(w http.ResponseWriter, r *http.Request) (release fun
 	}
 	if release, ok = s.streams.take(limits); !ok {
 		w.Header().Set("Retry-After", "60")
-		http.Error(w, fmt.Sprintf("demasiadas páginas en vivo abiertas a la vez (el máximo es %d por cuenta y %d por dirección): cierra alguna pestaña", liveStreamsPerUser, liveStreamsPerIP), http.StatusTooManyRequests)
+		http.Error(w, textos.EnjambreAccesoVivoDemasiadas.T(r.Context(), liveStreamsPerUser, liveStreamsPerIP), http.StatusTooManyRequests)
 	}
 	return release, ok
 }

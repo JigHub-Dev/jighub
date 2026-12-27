@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"jighub/internal/conv"
+	"jighub/internal/jigd"
 	"jighub/internal/notify"
 	"jighub/internal/proposals"
 	"jighub/internal/store"
@@ -79,5 +80,64 @@ func TestUnirConCambiosPedidosYVistoBuenoExigidoNoSeSalta(t *testing.T) {
 	e.mustReview(e.carmen, 1, proposals.VerdictChanges, "así no")
 	if err := e.mergeAs(e.diego, "el arreglo urge"); !proposals.IsUserError(err) || !strings.Contains(err.Error(), "la unión espera") {
 		t.Fatalf("no se salta: %v", err)
+	}
+}
+
+// Con la versión corregida ya subida, lo que falta no es subir otra sino que quien pidió cambios vuelva a mirar.
+func TestLoPedidoYConVersionNuevaEsperaAQuienLoPidio(t *testing.T) {
+	e := newAutoEnv(t)
+	item := func() proposals.MergeNeed {
+		t.Helper()
+		m, err := e.svc.ToMerge(e.ctx, e.p, e.now(), proposals.Asker{User: e.diego, Member: true, CanLand: true}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, it := range m.Items {
+			if it.Key == "changes" {
+				return it
+			}
+		}
+		t.Fatalf("sin «cambios»: %+v", m.Items)
+		return proposals.MergeNeed{}
+	}
+	e.mustReview(e.carmen, 1, proposals.VerdictChanges, "así no")
+	if got := item(); !strings.HasPrefix(got.Action, "Lee lo que pide en la conversación, corrige y sube una versión.") {
+		t.Fatalf("antes: %q", got.Action)
+	}
+	e.push(e.ana, "package main // mejor\n")
+	if got := item(); !strings.HasPrefix(got.Action, "Falta que @carmen mire la versión nueva") || !strings.Contains(got.Detail, "sobre la versión 1 y ya está la 2") {
+		t.Fatalf("después: %q / %q", got.Detail, got.Action)
+	}
+}
+
+// Donde nadie prueba no se pide aprobar las pruebas de quien viene de fuera: no habría qué correr.
+func TestDondeNadiePruebaNoSePideAprobarPruebas(t *testing.T) {
+	e := newAutoEnv(t)
+	fuera, err := e.q.CreateUser(e.ctx, store.CreateUserParams{Handle: "fuera", DisplayName: "Fuera"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	pr, err := e.svc.Create(e.ctx, e.p, fuera, proposals.Input{Title: "De fuera", Files: []proposals.FileInput{{Path: "notas.txt", Content: []byte("x\n")}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	pide := func(checks []proposals.Check) bool {
+		t.Helper()
+		m, err := e.svc.ToMerge(e.ctx, e.p, pr, proposals.Asker{User: e.diego, Member: true, CanLand: true}, checks)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, it := range m.Items {
+			if it.Key == "run_approval" {
+				return true
+			}
+		}
+		return false
+	}
+	if !pide(nil) {
+		t.Fatal("con quien pruebe, se pide aprobarlas")
+	}
+	if pide([]proposals.Check{{Name: "verde", State: "info", Detail: jigd.NadiePrueba}}) {
+		t.Fatal("sin quien pruebe no hay nada que aprobar")
 	}
 }

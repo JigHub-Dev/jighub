@@ -1,6 +1,8 @@
 package vadmin
 
 import (
+	"jighub/internal/idioma"
+	"jighub/internal/textos"
 	"jighub/internal/web/ui"
 	"jighub/internal/web/vistas/vbase"
 )
@@ -9,8 +11,8 @@ import (
 templ QuarantineSection(rows []QuarantineRow) {
 	if len(rows) > 0 {
 		<section class="seccion" aria-labelledby="bq-t">
-			<h2 id="bq-t">Eliminado que ha vuelto</h2>
-			<p>Está apartado, sin borrar. Las cuentas no entran. Marca lo demás que quieras eliminar otra vez.</p>
+			<h2 id="bq-t">{ textos.OrgCQVuelto.T(ctx) }</h2>
+			<p>{ textos.OrgCQApartado.T(ctx) }</p>
 			<form method="post" action={ templ.SafeURL(QuarantinePath) }>
 				<ul class="filas" role="list">
 					for _, q := range rows {
@@ -24,7 +26,7 @@ templ QuarantineSection(rows []QuarantineRow) {
 						</li>
 					}
 				</ul>
-				@ui.Button(ui.ButtonProps{Variant: "peligro", Label: "Eliminar lo marcado", Type: "submit"})
+				@ui.Button(ui.ButtonProps{Variant: "peligro", Label: textos.OrgCQEliminarMarcado.T(ctx), Type: "submit"})
 			</form>
 		</section>
 	}
@@ -33,15 +35,15 @@ templ QuarantineSection(rows []QuarantineRow) {
 templ quarantineRowText(q QuarantineRow) {
 	<span>
 		<b class="mono">{ q.Where }</b>
-		<small>{ q.What } · eliminado el { vbase.FechaHora(q.At) }</small>
+		<small>{ textos.OrgCQEliminadoEl.T(ctx, q.What, idioma.DiaHora(ctx, q.At.Local())) }</small>
 	</span>
 }
 
 templ QuarantineConfirmPage(pg vbase.Page, rows []QuarantineRow) {
 	@ui.Shell(vbase.ShellProps(ctx, pg, "")) {
 		<div class="pagina admin">
-			@vbase.AdminHeader("borrados", "Borrados restaurados", "Lo que se había eliminado y un respaldo restaurado trajo de vuelta.")
-			<p><b>¿Eliminar definitivamente esto? No se puede deshacer.</b></p>
+			@vbase.AdminHeader("borrados", textos.OrgARestored.T(ctx), textos.OrgCQExplica.T(ctx))
+			<p><b>{ textos.OrgCQSeguro.T(ctx) }</b></p>
 			<form method="post" action={ templ.SafeURL(QuarantinePath) }>
 				<input type="hidden" name="confirmar" value="si"/>
 				<ul class="filas" role="list">
@@ -54,8 +56,8 @@ templ QuarantineConfirmPage(pg vbase.Page, rows []QuarantineRow) {
 						</li>
 					}
 				</ul>
-				@ui.Button(ui.ButtonProps{Variant: "peligro", Label: "Eliminar definitivamente", Type: "submit"})
-				@ui.LinkButton(ui.ButtonProps{Variant: "fantasma", Label: "Cancelar", Href: vbase.RestoredPath})
+				@ui.Button(ui.ButtonProps{Variant: "peligro", Label: textos.OrgCEliminarDefinitivo.T(ctx), Type: "submit"})
+				@ui.LinkButton(ui.ButtonProps{Variant: "fantasma", Label: textos.ComunCancelar.T(ctx), Href: vbase.RestoredPath})
 			</form>
 		</div>
 	}

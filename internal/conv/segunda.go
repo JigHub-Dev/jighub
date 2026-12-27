@@ -17,7 +17,9 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"jighub/internal/antes"
+	"jighub/internal/idioma"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // PurgeWait es cuánto espera quien es la única persona con permiso, con quien escribió el texto avisado.
@@ -30,7 +32,7 @@ const (
 )
 
 // ErrNeedsSecond: el texto es ajeno y todavía no se puede eliminar; la petición quedó anotada (PurgePending).
-var ErrNeedsSecond = errors.New("falta que lo confirme otra persona")
+var ErrNeedsSecond = idioma.NuevoError(textos.IssuesDConvFaltaOtra)
 
 // PurgePending es la petición que aún no se puede cumplir. Es el error que devuelven las eliminaciones: la petición ya está
 // guardada.
@@ -43,11 +45,15 @@ type PurgePending struct {
 }
 
 func (p *PurgePending) Error() string {
+	return p.Mensaje(idioma.Con(context.Background(), string(idioma.ES)))
+}
+
+// Mensaje es la petición anotada en el idioma de ctx.
+func (p *PurgePending) Mensaje(ctx context.Context) string {
 	if p.AloneFrom.IsZero() {
-		return "queda pedido: el texto es de otra persona y lo tiene que confirmar alguien más con permiso"
+		return textos.IssuesDConvPedidoOtra.T(ctx)
 	}
-	return "queda pedido: eres la única persona con permiso; podrás eliminarlo a partir del " + p.AloneFrom.UTC().Format("2006-01-02 15:04") +
-		" UTC si quien lo escribió no lo reporta"
+	return textos.IssuesDConvPedidoSola.T(ctx, p.AloneFrom.UTC().Format("2006-01-02 15:04"))
 }
 
 // Is hace que errors.Is(err, ErrNeedsSecond) valga.
@@ -525,7 +531,7 @@ func (s *Service) Reported(ctx context.Context, c store.ConvComment) (bool, erro
 // ---------- restaurar lo oculto ----------
 
 // ErrOwnRestore: lo ocultó otra persona; quien escribió en ello no lo restaura (y por tanto no lo elimina después).
-var ErrOwnRestore = errors.New("lo ocultó otra persona: quien escribió en este texto no puede restaurarlo")
+var ErrOwnRestore = idioma.NuevoError(textos.IssuesDConvOcultoOtra)
 
 // restorable devuelve ErrOwnRestore si by escribió c (o algo dentro) y alguna de las ocultaciones es de quien no lo escribió.
 func (s *Service) restorable(ctx context.Context, id, by uuid.UUID) error {

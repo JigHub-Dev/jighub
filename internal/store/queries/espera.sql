@@ -1,7 +1,7 @@
 -- «Todo lo que espera de mí» (internal/porrevisar/espera.go). Cada consulta trae lo de esos proyectos; el permiso lo mira quien llama.
 
 -- name: ListHeldContributionsWaiting :many
-SELECT h.id, h.project_id, h.kind, h.title, u.handle::text AS author, h.created_at
+SELECT h.id, h.project_id, h.kind, h.title, u.handle::text AS author, h.created_at, h.subject_kind, h.subject_key
 FROM held_contributions h JOIN users u ON u.id = h.author_id
 WHERE h.project_id = ANY(sqlc.arg(project_ids)::uuid[]) AND h.state = 'pending'
 ORDER BY h.created_at, h.id

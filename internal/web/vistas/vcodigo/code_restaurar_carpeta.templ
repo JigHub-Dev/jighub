@@ -4,6 +4,8 @@ import (
 	"path"
 	"strconv"
 
+	"jighub/internal/idioma"
+	"jighub/internal/textos"
 	"jighub/internal/web/ui"
 	"jighub/internal/web/vistas/vbase"
 )
@@ -14,14 +16,14 @@ templ RestoreFolderPage(vm RestoreFolderVM) {
 		<div class="pagina pagina-edicion" hx-boost="false">
 			<header class="pagina-cab">
 				<div>
-					<h1 class="mono-titulo">{ "Restaurar la carpeta " + path.Base(vm.Path) }</h1>
+					<h1 class="mono-titulo">{ textos.OrgBRestaurarCarpeta.T(ctx, path.Base(vm.Path)) }</h1>
 					<p>
 						if vm.Direct {
-							Al confirmar, <span class="mono">{ vm.Path }</span> queda en principal como estaba en { vm.Source() }, en un solo cambio a nombre de tu cuenta.
+							{ textos.OrgBAlConfirmar.T(ctx) } <span class="mono">{ vm.Path }</span> { textos.OrgBQuedaComoEstaba.T(ctx) } { vm.Source() + textos.OrgBUnSoloCambio.T(ctx) }
 						} else {
-							Aquí no entras directo al tronco: al confirmar se crea una propuesta que deja <span class="mono">{ vm.Path }</span> como estaba en { vm.Source() }.
+							{ textos.OrgBNoDirecto.T(ctx) } <span class="mono">{ vm.Path }</span> { textos.OrgBComoEstabaEn.T(ctx) } { vm.Source() + "." }
 						}
-						Un cambio admite hasta { strconv.Itoa(vm.MaxFiles) } archivos y { vbase.HumanSize(vm.MaxBytes) }.
+						{ textos.OrgBAdmiteHasta.T(ctx, strconv.Itoa(vm.MaxFiles), idioma.Tamano(ctx, vm.MaxBytes)) }
 					</p>
 				</div>
 			</header>
@@ -31,16 +33,16 @@ templ RestoreFolderPage(vm RestoreFolderVM) {
 				<p class="prop-alerta" role="alert">@ui.Icon("triangle-alert")<span>{ vm.Alert }</span></p>
 			}
 			if len(vm.Problems) > 0 {
-				<ul class="ges-lista" role="list" aria-label="Lo que impide restaurar" tabindex="0">
+				<ul class="ges-lista" role="list" aria-label={ textos.OrgBLoQueImpide.T(ctx) } tabindex="0">
 					for _, p := range vm.Problems {
 						<li><span class="mono">{ p.Path }</span> { p.Why }</li>
 					}
 				</ul>
 			}
 			if vm.Blocked {
-				<p><a class="btn" href={ templ.SafeURL(vm.CancelHref) }>Volver</a></p>
+				<p><a class="btn" href={ templ.SafeURL(vm.CancelHref) }>{ textos.ComunVolver.T(ctx) }</a></p>
 			} else {
-				<p>{ vbase.Plural(len(vm.Files), "archivo cambia", "archivos cambian") } contra { vbase.At(vm.Tip) }.</p>
+				<p>{ textos.OrgBContra.T(ctx, textos.OrgBArchivosCambian.T(ctx, len(vm.Files)), vbase.At(vm.Tip)) }</p>
 				for _, f := range vm.Files {
 					<section class="caja ed-cambios">
 						<header class="caja-cab">
@@ -48,8 +50,8 @@ templ RestoreFolderPage(vm RestoreFolderVM) {
 							<span class="ed-cuenta">
 								<span>{ f.Verb }</span>
 								if len(f.Diff) > 0 {
-									<span class="ed-mas">+{ vbase.CifraEs(f.Added) }</span>
-									<span class="ed-menos">−{ vbase.CifraEs(f.Removed) }</span>
+									<span class="ed-mas">+{ idioma.Numero(ctx, f.Added) }</span>
+									<span class="ed-menos">−{ idioma.Numero(ctx, f.Removed) }</span>
 								}
 							</span>
 						</header>
@@ -60,10 +62,10 @@ templ RestoreFolderPage(vm RestoreFolderVM) {
 							<p class="ed-vacio">{ f.Note }</p>
 						}
 						if len(f.Diff) > 0 {
-							@vbase.DiffView(f.Diff, "Cambios de "+f.Path)
+							@vbase.DiffView(f.Diff, textos.OrgBCambiosDe.T(ctx, f.Path))
 						}
 						if f.Hidden > 0 {
-							<p class="ed-vacio">Y { vbase.Plural(f.Hidden, "línea más", "líneas más") } que no caben aquí.</p>
+							<p class="ed-vacio">{ textos.OrgBLineasNoCaben.T(ctx, f.Hidden) }</p>
 						}
 					</section>
 				}
@@ -71,18 +73,18 @@ templ RestoreFolderPage(vm RestoreFolderVM) {
 					<input type="hidden" name="de" value={ vm.Source() }/>
 					<input type="hidden" name="visto" value={ strconv.FormatUint(vm.Tip, 10) }/>
 					<fieldset class="ed-guardar">
-						<legend>Confirmar la restauración</legend>
+						<legend>{ textos.OrgBConfirmarRestauracion.T(ctx) }</legend>
 						<div class="campo">
-							<label for="ed-motivo">{ vm.MotiveLabel() }</label>
+							<label for="ed-motivo">{ vm.MotiveLabel(ctx) }</label>
 							<input class="entrada" id="ed-motivo" type="text" name="motivo" value={ vm.Motive } required maxlength="200" autocomplete="off"/>
 						</div>
 						<div class="campo">
-							<label for="ed-notas">Notas <span class="opcional">(opcional, markdown)</span></label>
+							<label for="ed-notas">{ textos.OrgBNotas.T(ctx) } <span class="opcional">{ textos.OrgBOpcionalMd.T(ctx) }</span></label>
 							<textarea class="entrada" id="ed-notas" name="notas" rows="3" maxlength="20000">{ vm.Notes }</textarea>
 						</div>
 						if len(vm.Clobber) > 0 {
 							<div class="campo">
-								<p>Quitan casi todo lo que hay ahora. Márcalos solo si quieres reemplazarlos.</p>
+								<p>{ textos.OrgBQuitanCasiTodo.T(ctx) }</p>
 								for _, p := range vm.Clobber {
 									<label><input type="checkbox" name="reemplazar" value={ p }/> <span class="mono">{ p }</span></label>
 								}
@@ -90,18 +92,18 @@ templ RestoreFolderPage(vm RestoreFolderVM) {
 						}
 						if len(vm.Secrets) > 0 {
 							<div class="campo">
-								<p>Estos archivos parecen guardar secretos. Márcalos solo si de verdad deben volver al tronco.</p>
+								<p>{ textos.OrgBGuardanSecretos.T(ctx) }</p>
 								for _, p := range vm.Secrets {
 									<label><input type="checkbox" name="secreto" value={ p }/> <span class="mono">{ p }</span></label>
 								}
 							</div>
 						}
 						<div class="form-acciones">
-							<button class="btn btn-primario" type="submit">{ vm.SaveLabel() }</button>
+							<button class="btn btn-primario" type="submit">{ vm.SaveLabel(ctx) }</button>
 							if vm.Direct {
-								<button class="btn" type="submit" name="accion" value="proponer">Proponer para revisión</button>
+								<button class="btn" type="submit" name="accion" value="proponer">{ textos.OrgBProponerRevision.T(ctx) }</button>
 							}
-							<a class="btn btn-fantasma" href={ templ.SafeURL(vm.CancelHref) }>Cancelar</a>
+							<a class="btn btn-fantasma" href={ templ.SafeURL(vm.CancelHref) }>{ textos.ComunCancelar.T(ctx) }</a>
 						</div>
 					</fieldset>
 				</form>

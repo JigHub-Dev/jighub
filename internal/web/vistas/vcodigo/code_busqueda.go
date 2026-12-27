@@ -1,15 +1,19 @@
 package vcodigo
 
 import (
+	"context"
 	"html"
-	"jighub/internal/codesearch"
-	"jighub/internal/escritura"
-	"jighub/internal/web/vistas/vbase"
 	"net/http"
 	"net/url"
 	"strconv"
 	"strings"
 	"time"
+
+	"jighub/internal/codesearch"
+	"jighub/internal/escritura"
+	"jighub/internal/idioma"
+	"jighub/internal/textos"
+	"jighub/internal/web/vistas/vbase"
 )
 
 // TextFileVM es un archivo con coincidencias, listo para pintar.
@@ -163,50 +167,69 @@ func MilesEs(n int) string {
 func (vm TextVM) Partial() bool { return vm.Slow || vm.Broken > 0 || vm.Behind > 0 || vm.Unindexed > 0 }
 
 // textHeadline es el titular del resumen: cuántas coincidencias (líneas) y en cuántos archivos.
-func textHeadline(vm TextVM) string {
-	found := MilesEs(vm.NLines) + " " + vbase.PluralWord(vm.NLines, "coincidencia", "coincidencias") + " en " + vbase.Plural(vm.NFiles, "archivo", "archivos")
+func textHeadline(ctx context.Context, vm TextVM) string {
+	found := textos.CodigoBuscaFoundIn.T(ctx, CountIn(ctx, textos.CodigoBuscaMatches, vm.NLines), textos.CodigoBuscaFiles.T(ctx, vm.NFiles))
 	switch {
 	case vm.Unindexed > 0 && !vm.Slow && vm.NFiles == 0:
-		return "Resultado parcial: no se buscó en todos los archivos"
+		return textos.CodigoBuscaPartialIndex.T(ctx)
 	case vm.Partial() && vm.NFiles == 0:
-		return "Resultado parcial: la búsqueda no terminó"
+		return textos.CodigoBuscaPartialUnfinished.T(ctx)
 	case vm.Partial():
-		return "Resultado parcial: ≥ " + found
+		return textos.CodigoBuscaPartialAtLeast.T(ctx, found)
 	case vm.State == "sin":
-		return "Sin coincidencias"
+		return textos.CodigoBuscaNoResults.T(ctx)
 	case vm.Cut:
-		return "≥ " + found + " (la búsqueda se cortó)"
+		return textos.CodigoBuscaCutAt.T(ctx, found)
 	}
 	return found
 }
 
-// textUnindexed dice en cuántos archivos no se buscó y por qué.
-func textUnindexed(vm TextVM) string {
-	out := "No se buscó en "
-	if vm.Cut { // cortada antes de mirar todos: pueden ser más
-		out += "al menos "
+// MilesIn escribe un entero con los miles separados como se acostumbra en el idioma de quien lee.
+func MilesIn(ctx context.Context, n int) string {
+	if idioma.Actual(ctx) == idioma.ES {
+		return MilesEs(n)
 	}
-	out += vbase.Plural(vm.Unindexed, "archivo", "archivos")
-	if vm.Prog.Full {
-		return out + " porque el índice de búsqueda de esta instalación está lleno y no admite proyectos nuevos. Para buscar en todo, descarga el proyecto."
-	}
-	if vm.Prog.Left > 0 {
-		return out + " porque el índice de búsqueda guarda como mucho " + strconv.FormatInt(codesearch.MaxProjectBytes()>>20, 10) +
-			" MiB de texto por proyecto. Para buscar en todo, descarga el proyecto."
-	}
-	return out + " porque su texto no estaba en el índice. Vuelve a buscar."
+	return idioma.Numero(ctx, n)
 }
 
-func TextElapsed(d time.Duration) string {
+// CountIn es «N cosas», con los miles separados como MilesIn.
+func CountIn(ctx context.Context, what idioma.Plural, n int) string {
+	return strings.Replace(what.T(ctx, n), idioma.Numero(ctx, n), MilesIn(ctx, n), 1)
+}
+
+// textUnindexed dice en cuántos archivos no se buscó y por qué.
+func textUnindexed(ctx context.Context, vm TextVM) string {
+	files := textos.CodigoBuscaFiles.T(ctx, vm.Unindexed)
+	if vm.Cut { // cortada antes de mirar todos: pueden ser más
+		files = textos.CodigoBuscaAtLeastN.T(ctx, files)
+	}
+	out := textos.CodigoBuscaNotSearched.T(ctx, files)
+	if vm.Prog.Full {
+		return textos.CodigoBuscaBecauseFull.T(ctx, out)
+	}
+	if vm.Prog.Left > 0 {
+		return textos.CodigoBuscaBecauseLimit.T(ctx, out, codesearch.MaxProjectBytes()>>20)
+	}
+	return textos.CodigoBuscaBecauseMissing.T(ctx, out)
+}
+
+// TextElapsed es TextElapsedIn para quien no dice el idioma.
+func TextElapsed(d time.Duration) string { return TextElapsedIn(context.Background(), d) }
+
+// TextElapsedIn es lo que tardó una búsqueda.
+func TextElapsedIn(ctx context.Context, d time.Duration) string {
 	if d < time.Millisecond {
-		return "menos de 1 ms"
+		return textos.CodigoBuscaUnder1ms.T(ctx)
 	}
 	return strconv.FormatInt(d.Milliseconds(), 10) + " ms"
 }
 
-// lineHTML arma el HTML de una línea de resultado, sin espacios de más (la línea va en `white-space: pre`): el texto escapado y las
+// LineHTML es LineHTMLIn para quien no dice el idioma.
+func LineHTML(l codesearch.Line) string { return LineHTMLIn(context.Background(), l) }
+
+// LineHTMLIn arma el HTML de una línea de resultado, sin espacios de más (la línea va en `white-space: pre`): el texto escapado y las
 // coincidencias en <mark>.
-func LineHTML(l codesearch.Line) string {
+func LineHTMLIn(ctx context.Context, l codesearch.Line) string {
 	var b strings.Builder
 	if l.CutL {
 		b.WriteString(`<span class="busq-elipsis" aria-hidden="true">…</span>`)
@@ -224,7 +247,7 @@ func LineHTML(l codesearch.Line) string {
 		b.WriteString(`<span class="busq-elipsis" aria-hidden="true">…</span>`)
 	}
 	if l.Cut {
-		b.WriteString(`<span class="sr"> (línea recortada)</span>`)
+		b.WriteString(`<span class="sr">` + html.EscapeString(textos.CodigoBuscaLineCut.T(ctx)) + `</span>`)
 	}
 	return b.String()
 }

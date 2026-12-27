@@ -38,7 +38,7 @@ type Llevada struct {
 // si la propuesta se cerró sin unir. Los motivos del servidor van en Ajeno.
 func Llevado(x Llevada, tronco string, cerrada bool) (Resultado, string) {
 	if cerrada && x.MergedTx == 0 {
-		return Resultado{Imposible: "la propuesta se cerró sin unir: no hay nada que llevar."}, MotivoCerrada
+		return Resultado{Imposible: "la propuesta se cerró sin unir: no hay nada que llevar."}, MotivoCerrada // idioma: no
 	}
 	var llegaron, faltan, retenidas, fallidas, porque []string
 	for _, r := range x.Requests {
@@ -67,27 +67,27 @@ func Llevado(x Llevada, tronco string, cerrada bool) (Resultado, string) {
 	ajeno := strings.Join(porque, "; ")
 	switch {
 	case len(fallidas) > 0:
-		return Resultado{Imposible: "no entró en " + strings.Join(fallidas, ", ") + ": hay que arreglarlo y volver a pedirlo.", Ajeno: ajeno}, MotivoNoEntro
+		return Resultado{Imposible: "no entró en " + strings.Join(fallidas, ", ") + ": hay que arreglarlo y volver a pedirlo.", Ajeno: ajeno}, MotivoNoEntro // idioma: no
 	case len(faltan)+len(retenidas) > 0:
-		falta := "que llegue a " + strings.Join(append(slices.Clone(faltan), retenidas...), ", ")
+		falta := "que llegue a " + strings.Join(append(slices.Clone(faltan), retenidas...), ", ") // idioma: no
 		if x.MergedTx == 0 {
-			falta = "que la propuesta entre en principal y llegue a " + strings.Join(faltan, ", ")
+			falta = "que la propuesta entre en principal y llegue a " + strings.Join(faltan, ", ") // idioma: no
 		}
 		if len(retenidas) > 0 {
-			falta += "; en " + strings.Join(retenidas, ", ") + " tienen que aprobar una zona protegida"
+			falta += "; en " + strings.Join(retenidas, ", ") + " tienen que aprobar una zona protegida" // idioma: no
 		}
 		return Resultado{Falta: falta, Ajeno: ajeno}, MotivoPendiente
 	case len(llegaron) > 0:
-		return Resultado{Hecho: "llegó a " + strings.Join(llegaron, ", ") + "."}, MotivoLlevada
+		return Resultado{Hecho: "llegó a " + strings.Join(llegaron, ", ") + "."}, MotivoLlevada // idioma: no
 	case tronco == "":
-		return Resultado{Imposible: "nadie pidió llevarla a ningún tronco de versión."}, MotivoNadieLaPidio
+		return Resultado{Imposible: "nadie pidió llevarla a ningún tronco de versión."}, MotivoNadieLaPidio // idioma: no
 	}
 	for _, t := range x.InTrunks {
 		if t.Trunk == tronco {
-			return Resultado{Hecho: tronco + " ya la tiene."}, MotivoLlevada
+			return Resultado{Hecho: tronco + " ya la tiene."}, MotivoLlevada // idioma: no
 		}
 	}
-	return Resultado{Imposible: "nadie pidió llevarla a " + tronco + "."}, MotivoNadieLaPidio
+	return Resultado{Imposible: "nadie pidió llevarla a " + tronco + "."}, MotivoNadieLaPidio // idioma: no
 }
 
 // PropuestaAbierta es lo que se mira de GET …/proposals/{n} para saber si todavía puede entrar.
@@ -127,7 +127,7 @@ func Atasco(p PropuestaAbierta, puntos []Punto, opiniones []Opinion) Resultado {
 	if p.State != "open" && p.State != "draft" {
 		return Resultado{}
 	}
-	const asi = "la propuesta no puede entrar así; "
+	const asi = "la propuesta no puede entrar así; " // idioma: no
 	for _, o := range opiniones {
 		if o.Verdict == "request_changes" && o.Counts && o.Version == p.Version {
 			return Resultado{Imposible: asi + "piden cambios.", Motivo: MotivoPidenCambios}
@@ -158,7 +158,7 @@ func Atasco(p PropuestaAbierta, puntos []Punto, opiniones []Opinion) Resultado {
 	case len(fallan) > 0:
 		return Resultado{Imposible: asi + "fallan comprobaciones.", Ajeno: strings.Join(fallan, ", "), Motivo: MotivoFalla}
 	case len(bloquea) > 0:
-		return Resultado{Imposible: asi + "está bloqueada.", Ajeno: strings.Join(bloquea, " "), Motivo: Bloqueo(claves)}
+		return Resultado{Imposible: asi + "está bloqueada.", Ajeno: strings.Join(bloquea, " "), Motivo: Bloqueo(claves)} // idioma: no
 	}
 	motivo, por := SinAvance(Abierta{Borrador: p.State == "draft", SinAprobar: p.AwaitsRunApproval,
 		CadenaFallida: p.Chain != nil && p.Chain.Failed != "", Pendientes: pendientes, Faltan: faltan})

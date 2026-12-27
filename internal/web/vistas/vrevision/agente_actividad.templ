@@ -3,6 +3,8 @@ package vrevision
 import (
 	"net/url"
 
+	"jighub/internal/idioma"
+	"jighub/internal/textos"
 	"jighub/internal/bitacora"
 	"jighub/internal/web/ui"
 	"jighub/internal/web/vistas/vbase"
@@ -13,60 +15,60 @@ templ AgentActivityPage(vm AgentActivityVM) {
 		<div class="pagina">
 			<header class="pagina-cab">
 				<div>
-					<h1>Qué ha hecho { "@" + vm.Handle }</h1>
+					<h1>{ textos.RevisionAgentesActividadQueHaHecho.T(ctx, "@"+vm.Handle) }</h1>
 					<p>
-						Sus acciones en lo que puedes leer.
+						{ textos.RevisionAgentesActividadExplica.T(ctx) }
 						if vm.Report.Only != "" {
-							Solo lo de la organización { vm.Report.Only }.
+							{ textos.RevisionAgentesActividadSoloOrg.T(ctx, vm.Report.Only) }
 						}
 					</p>
 				</div>
 				<div class="pagina-acciones">
-					@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Informe", Href: "/agentes/" + url.PathEscape(vm.Handle) + "/informe"})
-					@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Volver", Href: vm.Back, Icon: "arrow-left"})
+					@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: textos.RevisionAgentesActividadInforme.T(ctx), Href: "/agentes/" + url.PathEscape(vm.Handle) + "/informe"})
+					@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: textos.ComunVolver.T(ctx), Href: vm.Back, Icon: "arrow-left"})
 				</div>
 			</header>
-			<form class="filtros" method="get" action={ templ.SafeURL(vm.Base) } role="search" aria-label="Filtrar la actividad">
+			<form class="filtros" method="get" action={ templ.SafeURL(vm.Base) } role="search" aria-label={ textos.RevisionAgentesActividadFiltrarAria.T(ctx) }>
 				<div class="filtros-fila">
-					@ui.TextInput(ui.FieldProps{ID: "act-desde", Name: "desde", Type: "date", Label: "Desde", Value: vm.From})
-					@ui.TextInput(ui.FieldProps{ID: "act-hasta", Name: "hasta", Type: "date", Label: "Hasta", Value: vm.To})
-					@ui.TextInput(ui.FieldProps{ID: "act-proyecto", Name: "proyecto", Label: "Proyecto", Value: vm.Project, Placeholder: "organización/proyecto"})
-					@ui.Field(ui.FieldProps{ID: "act-tipo", Label: "Tipo"}) {
+					@ui.TextInput(ui.FieldProps{ID: "act-desde", Name: "desde", Type: "date", Label: textos.RevisionAgentesHorarioDesde.T(ctx), Value: vm.From})
+					@ui.TextInput(ui.FieldProps{ID: "act-hasta", Name: "hasta", Type: "date", Label: textos.RevisionAgentesHorarioHasta.T(ctx), Value: vm.To})
+					@ui.TextInput(ui.FieldProps{ID: "act-proyecto", Name: "proyecto", Label: textos.ComunProyecto.T(ctx), Value: vm.Project, Placeholder: textos.RevisionAgentesActividadProyectoEjemplo.T(ctx)})
+					@ui.Field(ui.FieldProps{ID: "act-tipo", Label: textos.RevisionAgentesActividadTipo.T(ctx)}) {
 						<select class="entrada" id="act-tipo" name="tipo">
-							<option value="">Todos</option>
+							<option value="">{ textos.ComunTodos.T(ctx) }</option>
 							for _, k := range bitacora.Kinds {
-								<option value={ k } selected?={ k == vm.Kind }>{ activityKindLabels[k] }</option>
+								<option value={ k } selected?={ k == vm.Kind }>{ activityKindLabels[k].T(ctx) }</option>
 							}
 						</select>
 					}
 				</div>
 				<div class="filtros-acciones">
-					@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Filtrar", Type: "submit"})
+					@ui.Button(ui.ButtonProps{Variant: "primario", Label: textos.RevisionAgentesFiltrar.T(ctx), Type: "submit"})
 				</div>
 			</form>
-			<p class="mut">Ver <a href="?dias=1">hoy</a> · <a href="?dias=7">7 días</a> · <a href="?dias=30">30 días</a></p>
+			<p class="mut">{ textos.ComunVer.T(ctx) } <a href="?dias=1">{ textos.RevisionAgentesActividadHoy.T(ctx) }</a> · <a href="?dias=7">{ textos.RevisionAgentesActividad7Dias.T(ctx) }</a> · <a href="?dias=30">{ textos.RevisionAgentesActividad30Dias.T(ctx) }</a></p>
 			if vm.Problem != "" {
 				<p role="alert">{ vm.Problem }</p>
 			} else {
 				<section class="seccion" aria-labelledby="act-resumen-t">
-					<h2 id="act-resumen-t">Resumen del { vbase.Fecha(vm.Report.From) } al { vbase.Fecha(vm.Report.Until) }</h2>
+					<h2 id="act-resumen-t">{ textos.RevisionAgentesActividadResumen.T(ctx, idioma.Dia(ctx, vm.Report.From.Local()), idioma.Dia(ctx, vm.Report.Until.Local())) }</h2>
 					<p>
-						<b>{ vbase.TokenCount(int64(vm.Report.Summary.Total)) }</b> acciones
+						<b>{ cifraMiles(ctx, int64(vm.Report.Summary.Total)) }</b> { textos.RevisionAgentesActividadAcciones.T(ctx, vm.Report.Summary.Total) }
 						if vm.Report.Summary.Tokens > 0 {
-							· <b>{ vbase.TokenCount(vm.Report.Summary.Tokens) }</b> tokens enviados
+							· <b>{ cifraMiles(ctx, vm.Report.Summary.Tokens) }</b> { textos.RevisionAgentesActividadTokensEnviados.T(ctx, int(vm.Report.Summary.Tokens)) }
 						}
 					</p>
 					if len(vm.Report.Summary.Kinds) > 0 {
-						<p class="mut">{ activitySummaryLine(vm.Report.Summary.Kinds, activityKindLabels) }</p>
+						<p class="mut">{ activitySummaryLine(ctx, vm.Report.Summary.Kinds, activityKindLabels) }</p>
 					}
 					if len(vm.Report.Summary.Projects) > 0 {
-						<p class="mut">{ activitySummaryLine(vm.Report.Summary.Projects, nil) }</p>
+						<p class="mut">{ activitySummaryLine(ctx, vm.Report.Summary.Projects, nil) }</p>
 					}
 				</section>
 				<section class="seccion" aria-labelledby="act-crono-t">
-					<h2 id="act-crono-t">Cronología</h2>
+					<h2 id="act-crono-t">{ textos.RevisionAgentesActividadCronologia.T(ctx) }</h2>
 					if len(vm.Report.Entries) == 0 {
-						@ui.EmptyState("Nada en ese periodo", "No hay acciones suyas que puedas leer con esos filtros.", nil)
+						@ui.EmptyState(textos.RevisionAgentesActividadNada.T(ctx), textos.RevisionAgentesActividadNadaExplica.T(ctx), nil)
 					} else {
 						<ul class="filas" role="list">
 							for _, e := range vm.Report.Entries {
@@ -75,12 +77,12 @@ templ AgentActivityPage(vm AgentActivityVM) {
 										<div>
 											<b>
 												if e.Path != "" {
-													<a href={ templ.SafeURL(e.Path) }>{ activityTitle(e) }</a>
+													<a href={ templ.SafeURL(e.Path) }>{ activityTitle(ctx, e) }</a>
 												} else {
-													{ activityTitle(e) }
+													{ activityTitle(ctx, e) }
 												}
 											</b>
-											<small>{ activityDetail(e) }</small>
+											<small>{ activityDetail(ctx, e) }</small>
 										</div>
 									</div>
 									if e.State != "" {
@@ -93,7 +95,7 @@ templ AgentActivityPage(vm AgentActivityVM) {
 						</ul>
 					}
 					if vm.Report.Truncated {
-						<p class="mut">Se enseñan las acciones más nuevas. Para ver las anteriores, acorta las fechas; el resumen las cuenta todas.</p>
+						<p class="mut">{ textos.RevisionAgentesActividadRecortada.T(ctx) }</p>
 					}
 				</section>
 			}

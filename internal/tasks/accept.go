@@ -10,14 +10,16 @@ import (
 
 	"jighub/internal/audit"
 	"jighub/internal/authz"
+	"jighub/internal/idioma"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // Quién puede qué, la aceptación de una definición con secretos y las máquinas que pueden recibirlos.
 
 var (
-	ErrDefinitionChanged = errors.New("la tarea cambió desde que la viste: revísala y acéptala otra vez")
-	ErrNoSuchRunner      = errors.New("esa máquina no está asignada a este proyecto o está revocada")
+	ErrDefinitionChanged = idioma.NuevoError(textos.EntregaATareaCambio)
+	ErrNoSuchRunner      = idioma.NuevoError(textos.EntregaANoHayMaquina)
 )
 
 // person dice si quien pide es una persona con sesión web: ni un agente ni un token.

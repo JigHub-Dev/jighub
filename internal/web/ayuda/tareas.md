@@ -164,7 +164,7 @@ En un proyecto **público** cada tarea tiene una insignia para el README, en `/o
 
 ## Avisos
 
-Cuando una tarea espera aprobación, quien administra el proyecto lo ve en **Para mirar** (una vez, aunque sigan entrando cambios). Quien la pidió recibe lo que se decidió: «Aprobada» o, si se retira la aceptación, «Sin aprobación»; para un agente, quien responde por él. El correo se apaga en Ajustes, Avisos.
+Cuando una tarea espera aprobación, quien administra el proyecto lo ve en **[Inicio](/)** (una vez, aunque sigan entrando cambios). Quien la pidió recibe lo que se decidió: «Aprobada» o, si se retira la aceptación, «Sin aprobación»; para un agente, quien responde por él. El correo se apaga en Ajustes, Avisos.
 
 Si una ejecución falla, caduca sin máquina o la pierde, avisa a quien la lanzó (o a quien responde por el agente). Si salió sola, a quien aceptó la tarea, una vez hasta que vuelva a ir bien.
 

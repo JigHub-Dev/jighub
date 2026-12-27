@@ -1,6 +1,7 @@
 package vcuentas
 
 import (
+	"jighub/internal/textos"
 	"jighub/internal/web/ui"
 	"jighub/internal/web/vistas/vadmin"
 	"jighub/internal/web/vistas/vbase"
@@ -9,16 +10,16 @@ import (
 templ AdminRestoredPage(vm AdminRestoredVM) {
 	@ui.Shell(vbase.ShellProps(ctx, vm.Page, "")) {
 		<div class="pagina admin">
-			@vbase.AdminHeader("borrados", "Borrados restaurados", "Lo eliminado que un respaldo restaurado trajo de vuelta. Está cerrado o apartado hasta que decidas.")
+			@vbase.AdminHeader("borrados", textos.CuentasDatosBorradosRestaurados.T(ctx), textos.CuentasDatosRestauradosExplica.T(ctx))
 			if vm.JigDown {
-				<p>jig no contesta: no se sabe qué proyectos tiene. Vuelve a cargar antes de decidir.</p>
+				<p>{ textos.CuentasDatosJigNoContesta.T(ctx) }</p>
 			}
 			if len(vm.Rows) == 0 {
 				if len(vm.Quarantine) == 0 {
-					@ui.EmptyState("Nada por decidir", "Nada eliminado ha vuelto.", nil)
+					@ui.EmptyState(textos.CuentasDatosNadaPorDecidir.T(ctx), textos.CuentasDatosNadaHaVuelto.T(ctx), nil)
 				}
 			} else if vm.Confirm {
-				<p><b>¿Borrar definitivamente estos proyectos? No se puede deshacer.</b></p>
+				<p><b>{ textos.CuentasDatosBorrarDefinitivoPreg.T(ctx) }</b></p>
 				<form method="post" action={ templ.SafeURL(vbase.RestoredPath + "/borrar") }>
 					<input type="hidden" name="confirmar" value="si"/>
 					<ul class="filas" role="list">
@@ -28,17 +29,17 @@ templ AdminRestoredPage(vm AdminRestoredVM) {
 								<div class="fila-id">
 									<div>
 										<b class="mono">{ p.Name() }</b>
-										<small>{ p.Where() } · borrado el { vbase.FechaHora(p.Gone.At) }</small>
+										<small>{ p.Where(ctx) } · { textos.CuentasDatosBorradoEl.T(ctx, datosFechaHora(ctx, p.Gone.At)) }</small>
 									</div>
 								</div>
 							</li>
 						}
 					</ul>
-					@ui.Button(ui.ButtonProps{Variant: "peligro", Label: "Borrar definitivamente", Type: "submit"})
-					@ui.LinkButton(ui.ButtonProps{Variant: "fantasma", Label: "Cancelar", Href: vbase.RestoredPath})
+					@ui.Button(ui.ButtonProps{Variant: "peligro", Label: textos.CuentasDatosBorrarDefinitivamente.T(ctx), Type: "submit"})
+					@ui.LinkButton(ui.ButtonProps{Variant: "fantasma", Label: textos.ComunCancelar.T(ctx), Href: vbase.RestoredPath})
 				</form>
 			} else {
-				<p>Marca los que quieras borrar otra vez. «Salvar» conserva uno, privado, y queda apuntado que fuiste tú.</p>
+				<p>{ textos.CuentasDatosMarcaLosBorrar.T(ctx) }</p>
 				<ul class="filas" role="list">
 					for _, p := range vm.Rows {
 						<li class="fila">
@@ -46,20 +47,20 @@ templ AdminRestoredPage(vm AdminRestoredVM) {
 								<input type="checkbox" name="id" value={ p.Gone.Project.String() } form="borrar"/>
 								<span>
 									<b class="mono">{ p.Name() }</b>
-									<small>{ p.Where() } · borrado el { vbase.FechaHora(p.Gone.At) }</small>
+									<small>{ p.Where(ctx) } · { textos.CuentasDatosBorradoEl.T(ctx, datosFechaHora(ctx, p.Gone.At)) }</small>
 								</span>
 							</label>
 							<div class="fila-acciones">
 								<form method="post" action={ templ.SafeURL(vbase.RestoredPath + "/salvar") }>
 									<input type="hidden" name="id" value={ p.Gone.Project.String() }/>
-									@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Salvar", Small: true, Type: "submit", Attrs: templ.Attributes{"hx-confirm": "Lo restaurado se queda y vuelve a verse. ¿Salvarlo?"}})
+									@ui.Button(ui.ButtonProps{Variant: "secundario", Label: textos.CuentasDatosSalvar.T(ctx), Small: true, Type: "submit", Attrs: templ.Attributes{"hx-confirm": textos.CuentasDatosSalvarConfirma.T(ctx)}})
 								</form>
 							</div>
 						</li>
 					}
 				</ul>
 				<form id="borrar" method="post" action={ templ.SafeURL(vbase.RestoredPath + "/borrar") }>
-					@ui.Button(ui.ButtonProps{Variant: "peligro", Label: "Borrar los marcados", Type: "submit"})
+					@ui.Button(ui.ButtonProps{Variant: "peligro", Label: textos.CuentasDatosBorrarMarcados.T(ctx), Type: "submit"})
 				</form>
 			}
 			@vadmin.QuarantineSection(vm.Quarantine)

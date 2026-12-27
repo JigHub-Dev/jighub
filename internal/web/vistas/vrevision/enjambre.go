@@ -101,6 +101,8 @@ type SwarmVM struct {
 	IntentsUnread bool
 	Window        int // cuántos @N recientes cubre el historial por agente
 	Fragment      string
+	// Suits es «qué agente conviene»: solo para miembros y solo en la página entera.
+	Suits *SuitsVM
 }
 
 // presence pone el estado según la presencia de P16; `nowMs` es la hora del servidor, para no depender del reloj local.

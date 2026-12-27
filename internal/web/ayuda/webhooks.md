@@ -5,7 +5,7 @@ grupo: Conceptos de jig en la web
 orden: 21
 ---
 
-Un webhook manda lo que pasa en un proyecto a una dirección tuya. Los de un proyecto están en **Ajustes, Webhooks** (los maneja quien mantiene) y los de toda la organización en **Organización, Webhooks** (solo sus dueños). Hay hasta 20 en cada sitio.
+Un webhook manda lo que pasa en un proyecto a una dirección tuya. Los de un proyecto están en **Ajustes > Automatizar > Webhooks** (los maneja quien mantiene) y los de toda la organización en **Organización > Automatizar > Webhooks** (solo sus dueños). Hay hasta 20 en cada sitio.
 
 ## Preguntas de los agentes
 

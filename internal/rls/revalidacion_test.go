@@ -29,14 +29,13 @@ import (
 // orgPropia son las tablas con org_id que no lo copian de una fila padre: lo escribe quien inserta y lo vigila la política. Una
 // tabla nueva con org_id que cuelgue de otra va con jighub_rls_aplicar y su columna padre; solo si de verdad no cuelga, aquí.
 var orgPropia = strings.Fields(`
-	account_imports api_token_org_cuts api_usage app_installations audit_events audit_stream_queue audit_streams board_numbers
-	boards collections deleted_backups invoices issue_types issue_types_seeded jig_name_links labels labels_seeded migrations
+	account_imports api_token_org_cuts api_usage app_installations audit_events audit_stream_queue audit_streams collections deleted_backups invoices issue_types issue_types_seeded jig_name_links labels labels_seeded migrations
 	oauth_org_apps oauth_org_requests oauth_org_settings org_access_requests org_access_reviews org_announcements org_autolinks org_blocks org_contacts org_custom_roles org_deletion_grace org_design_images org_designs org_discussions
 	org_domains org_duties org_first_contribution_holds org_former_members org_images org_interaction_limits oauth_grant_org_approvals oauth_grant_org_cuts org_invitation_uses org_invitations org_links org_member_invites org_member_readmes org_member_privileges org_members org_networks org_new_project_settings org_open_caps
-	org_properties org_quota_overrides org_rules org_subscriptions org_agent_ceiling org_token_approval_policy org_token_approvals org_token_policy_since org_usage_days org_usage_months package_numbers project_deploy_keys
+	org_properties org_quota_overrides org_rules org_subscriptions org_agent_ceiling org_token_approval_policy org_token_approvals org_token_policy_since org_usage_days org_usage_months package_fixed_tags package_numbers package_pending_blobs project_deploy_keys
 	project_import_writes project_imports project_lists project_mirrors project_push_mirrors project_redirects
 	project_reservations project_roles project_transfer_requests projects runners scim_bajas scim_group_rest scim_resources scim_team_pending
-	scim_tokens shared_replies snippet_comments snippet_versions snippets sponsor_profiles sso_connections sso_group_rules sso_saml_assertions
+	scim_tokens shared_replies sponsor_profiles sso_connections sso_group_rules sso_saml_assertions
 	sso_token_authorizations storage_holds team_join_requests team_members teams trash_entries trust_policies trust_policy_org_approvals trust_policy_org_cuts trust_token_uses webhooks`)
 
 // hija es una tabla que copia org_id de su fila padre.
@@ -424,14 +423,9 @@ func TestTraspasosConLaPoliticaPuesta(t *testing.T) {
 	exec("UPDATE migrations SET state = 'done'")
 	_, _, err = setup.CreateProjectInvitation(bg, caller, rows["plaza"], authz.RoleReader, "")
 	check(err)
-	var board uuid.UUID
-	check(admin.QueryRow(bg, "INSERT INTO boards (org_id, number, title, created_by_name) VALUES ($1, 1, 'plan', 'duena') RETURNING id", old).Scan(&board))
-	number := int32(numbers[0])
-	_, err = q.InsertBoardIssueItem(bg, store.InsertBoardIssueItemParams{BoardID: board, ProjectID: &plaza, IssueNumber: &number, Position: 1, AddedBy: "duena"})
-	check(err)
 	_, err = q.CreateSharedReply(norte, store.CreateSharedReplyParams{OrgID: old, ProjectID: &plaza, Title: "gracias", Body: "gracias", MaxTotal: 1})
 	check(err)
-	own := []string{"labels", "webhooks", "project_push_mirrors", "project_deploy_keys", "org_discussions", "migrations", "org_invitations", "board_items", "shared_replies"}
+	own := []string{"labels", "webhooks", "project_push_mirrors", "project_deploy_keys", "org_discussions", "migrations", "org_invitations", "shared_replies"}
 	for _, table := range own {
 		if count(norte, table, "project_id = $1", plaza) != 1 {
 			t.Fatalf("%s: la prueba no dejó su fila", table)
@@ -448,7 +442,7 @@ func TestTraspasosConLaPoliticaPuesta(t *testing.T) {
 			t.Errorf("%s debía irse con el proyecto: %d", table, n)
 		}
 	}
-	for _, table := range []string{"webhooks", "project_push_mirrors", "project_deploy_keys", "org_discussions", "board_items"} {
+	for _, table := range []string{"webhooks", "project_push_mirrors", "project_deploy_keys", "org_discussions"} {
 		if n := count(rls.Maintenance(bg, "prueba"), table, "project_id = $1", plaza); n != 0 {
 			t.Errorf("%s debía borrarse en el traspaso: %d", table, n)
 		}

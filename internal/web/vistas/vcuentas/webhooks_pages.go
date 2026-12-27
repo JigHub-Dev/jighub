@@ -1,12 +1,16 @@
 package vcuentas
 
 import (
-	"jighub/internal/web/vistas/vbase"
-	"jighub/internal/webhooks"
+	"context"
 	"maps"
 	"slices"
-	"strconv"
 	"strings"
+	"time"
+
+	"jighub/internal/idioma"
+	"jighub/internal/textos"
+	"jighub/internal/web/vistas/vbase"
+	"jighub/internal/webhooks"
 )
 
 // HookRow es un webhook para pintar.
@@ -69,14 +73,19 @@ func hookScopeKey(events []string) string {
 func hasEvent(events []string, name string) bool { return webhooks.Matches(events, name) }
 
 // historyText dice cuánto se guarda el historial de entregas.
-func historyText(days int) string {
-	switch {
-	case days <= 0:
-		return "Se guardan el tiempo que fije la instalación."
-	case days == 1:
-		return "Se guardan 1 día."
+func historyText(ctx context.Context, days int) string {
+	if days <= 0 {
+		return textos.CuentasTokensHistPlazo.T(ctx)
 	}
-	return "Se guardan " + strconv.Itoa(days) + " días."
+	return textos.CuentasTokensHistDias.T(ctx, days)
+}
+
+// hookWhen es vbase.FechaHora en el idioma de quien mira.
+func hookWhen(ctx context.Context, t time.Time) string {
+	if t.IsZero() {
+		return "—"
+	}
+	return idioma.DiaHora(ctx, t.Local())
 }
 
 // headerLines pinta unas cabeceras, una por línea y en orden.

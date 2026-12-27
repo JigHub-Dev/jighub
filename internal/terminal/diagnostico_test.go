@@ -266,7 +266,7 @@ func TestDiagnosticoJigSinSesion(t *testing.T) {
 func TestDiagnosticoUnAgenteNoNecesitaJigLogin(t *testing.T) {
 	m := nuevaMaquina(t)
 	m.conJig(t, "300", true, true)
-	m.jigDice = `{"ok":false,"error":{"message":"esta máquina no ha entrado en https://jig.example.com: jig login https://jig.example.com"}}`
+	m.jigDice = `{"ok":false,"error":{"code":"Forbidden","details":{"reason":"not_signed_in"},"message":"not signed in to https://jig.example.com: jig login https://jig.example.com"}}`
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/api/v1/user":

@@ -86,6 +86,26 @@ SELECT coalesce(jsonb_agg(t), '[]'::jsonb)::jsonb AS datos FROM (
     FROM issue_images i WHERE i.uploader_id = ANY(sqlc.arg(ids)::uuid[]) ORDER BY i.created_at
 ) t;
 
+-- name: MisDatosDejadoEnPedidos :one
+SELECT coalesce(jsonb_agg(t), '[]'::jsonb)::jsonb AS datos FROM (
+    SELECT f.project_id AS proyecto_id, f.issue_number AS issue, f.change_tx AS cambio, f.name AS nombre, f.rev AS version,
+           f.bytes, f.created_at AS subida, f.removed_at AS quitada
+    FROM request_files f WHERE f.created_by = ANY(sqlc.arg(ids)::uuid[])
+      AND NOT EXISTS (SELECT 1 FROM projects q WHERE q.id = f.project_id AND q.quarantined_at IS NOT NULL)
+    ORDER BY f.created_at
+) t;
+
+-- name: MisDatosPruebasDePedidos :one
+-- Las que escribieron ella o sus agentes. De las capturas, solo el pie: los archivos son de quien los dejó.
+SELECT coalesce(jsonb_agg(t), '[]'::jsonb)::jsonb AS datos FROM (
+    SELECT f.project_id AS proyecto_id, f.issue_number AS issue, f.change_tx AS cambio, f.rev AS version, f.what AS texto,
+           f.try_url AS enlace, ARRAY(SELECT x->>'caption' FROM jsonb_array_elements(f.shots) x) AS pies, f.changes AS cambios,
+           f.created_at AS escrita, f.removed_at AS quitada, true AS solo_tuyo
+    FROM request_proofs f WHERE f.created_by = ANY(sqlc.arg(ids)::uuid[])
+      AND NOT EXISTS (SELECT 1 FROM projects q WHERE q.id = f.project_id AND q.quarantined_at IS NOT NULL)
+    ORDER BY f.created_at
+) t;
+
 -- name: MisDatosTemas :one
 SELECT coalesce(jsonb_agg(t), '[]'::jsonb)::jsonb AS datos FROM (
     SELECT f.topic AS tema, f.created_at AS desde FROM topic_follows f WHERE f.user_id = sqlc.arg(user_id)::uuid ORDER BY f.created_at

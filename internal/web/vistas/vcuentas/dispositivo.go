@@ -1,11 +1,15 @@
 package vcuentas
 
 import (
+	"context"
+	"time"
+
 	"github.com/google/uuid"
+
 	"jighub/internal/oauthsrv"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
-	"time"
 )
 
 // DeviceCodeVM es la pantalla donde se escribe el código.
@@ -114,9 +118,9 @@ func orDash(v string) string {
 	return v
 }
 
-func machineName(v string) string {
+func machineName(ctx context.Context, v string) string {
 	if v == "" {
-		return "Máquina sin nombre"
+		return textos.CuentasConectarMaquinaSinNombre.T(ctx)
 	}
 	return v
 }

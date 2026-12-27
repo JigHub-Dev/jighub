@@ -461,7 +461,7 @@ func (a *API) gateOpen(ctx context.Context, c caller, p store.Project) bool {
 	if err != nil {
 		return false
 	}
-	if blocked, err := a.com.Com.BlockedInProject(ctx, p.ID, u); err == nil && blocked {
+	if blocked, err := a.com.Com.BlockedInProject(ctx, p.ID, u); err != nil || blocked {
 		return false
 	}
 	return a.com.Com.CheckOrgBlock(ctx, p, u) == nil

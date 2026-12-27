@@ -17,6 +17,7 @@ import (
 	"jighub/internal/parte"
 	"jighub/internal/rls"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 	"jighub/internal/web/vistas/vrevision"
 )
@@ -69,7 +70,7 @@ func (s *Server) agentRevertView(w http.ResponseWriter, r *http.Request, u store
 	now := time.Now()
 	per, err := parte.Parse(vm.Form.Since, vm.Form.Hours, time.Time{}, now)
 	if err != nil {
-		vm.Form.Error = "El periodo no vale: la fecha tiene que ser pasada y las horas, de 1 a 720; no los dos a la vez. Se enseñan las últimas 24 horas."
+		vm.Form.Error = textos.RevisionPropuestasPeriodoNoVale.T(ctx)
 		per, err = parte.Parse("", "", time.Time{}, now)
 	}
 	var list parte.Standing
@@ -82,7 +83,7 @@ func (s *Server) agentRevertView(w http.ResponseWriter, r *http.Request, u store
 		return
 	case err != nil:
 		slog.ErrorContext(ctx, "revertir lo de un agente", "error", err)
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos armar la lista", "Falló la lectura y no se revirtió nada. Vuelve a cargar en unos segundos.")
+		s.fail(w, r, http.StatusInternalServerError, textos.RevisionPropuestasNoArmamosLaLista.T(ctx), textos.RevisionPropuestasFalloLaLectura.T(ctx))
 		return
 	}
 	vm.Agent, vm.Period, vm.Closed, vm.Omitted = list.Agent, list.Period, list.Closed, list.Omitted
@@ -99,7 +100,7 @@ func (s *Server) agentRevertView(w http.ResponseWriter, r *http.Request, u store
 		}
 		vm.Projects = append(vm.Projects, x)
 	}
-	vm.Page = s.pageFor(w, r, u, "Revertir lo de "+vm.Agent, "", vbase.Crumb{Label: "Agente " + vm.Agent}, vbase.Crumb{Label: "Informe", Href: vm.Report}, vbase.Crumb{Label: "Revertir"})
+	vm.Page = s.pageFor(w, r, u, textos.RevisionPropuestasRevertirLoDe.T(ctx, vm.Agent), "", vbase.Crumb{Label: textos.RevisionPropuestasAgenteNombre.T(ctx, vm.Agent)}, vbase.Crumb{Label: textos.RevisionPropuestasInforme.T(ctx), Href: vm.Report}, vbase.Crumb{Label: textos.RevisionPropuestasRevertir.T(ctx)})
 	w.Header().Set("Cache-Control", "no-store")
 	s.render(w, r, http.StatusOK, vrevision.AgentRevertPage(vm))
 }

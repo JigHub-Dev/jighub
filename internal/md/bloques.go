@@ -46,7 +46,7 @@ func (detailsParser) Open(_ ast.Node, reader text.Reader, _ parser.Context) (ast
 	}
 	title := strings.Join(strings.Fields(rest), " ")
 	if title == "" {
-		title = "Detalles"
+		title = "Detalles" // idioma: no: se traduce al pintar (EnIdioma)
 	}
 	if r := []rune(title); len(r) > maxDetailsTitle {
 		title = string(r[:maxDetailsTitle-1]) + "…"

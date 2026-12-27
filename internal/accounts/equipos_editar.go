@@ -10,6 +10,7 @@ import (
 	"jighub/internal/audit"
 	"jighub/internal/authz"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 const (
@@ -27,7 +28,7 @@ func (s *Service) EditTeam(ctx context.Context, c Caller, org store.Organization
 	if name != nil {
 		v := strings.TrimSpace(*name)
 		if v == "" || utf8.RuneCountInString(v) > maxTeamName {
-			return atField(invalid("El nombre del equipo tiene de 1 a %d caracteres.", maxTeamName), badTeamName)
+			return atField(errCon1(KindInvalid, textos.OrgCNombreEquipoLargo, maxTeamName), badTeamName)
 		}
 		if err := CheckVisibleName(ctx, s.q, v, org.Slug); err != nil {
 			return atField(err, badTeamName)
@@ -37,7 +38,7 @@ func (s *Service) EditTeam(ctx context.Context, c Caller, org store.Organization
 	if desc != nil {
 		v := strings.TrimSpace(*desc)
 		if utf8.RuneCountInString(v) > maxTeamDescription {
-			return atField(invalid("La descripción del equipo tiene como mucho %d caracteres.", maxTeamDescription), badTeamDesc)
+			return atField(errCon1(KindInvalid, textos.OrgCDescEquipoLarga, maxTeamDescription), badTeamDesc)
 		}
 		desc = &v
 	}
@@ -74,13 +75,13 @@ func (s *Service) SetTeamReviewRule(ctx context.Context, c Caller, org store.Org
 		return err
 	}
 	if method != "" && method != store.ReviewByTurn && method != store.ReviewByLoad {
-		return atField(invalid("El reparto es «turno», «carga» o ninguno."), badTeamReviewMethod)
+		return atField(errFijo(KindInvalid, textos.OrgCReparto), badTeamReviewMethod)
 	}
 	if count == 0 || method == "" {
 		count = 1
 	}
 	if count < 1 || count > store.MaxReviewSplit {
-		return atField(invalid("Se reparte a entre 1 y %d personas.", store.MaxReviewSplit), badTeamReviewCount)
+		return atField(errCon1(KindInvalid, textos.OrgCRepartoCuantos, store.MaxReviewSplit), badTeamReviewCount)
 	}
 	next := store.TeamReviewRule{Method: method, Count: count}
 	return s.locked(ctx, org.ID, can, nil, func(ctx context.Context, q *store.Queries) error {

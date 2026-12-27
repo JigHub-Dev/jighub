@@ -24,7 +24,7 @@ const orphanAge = 24 * time.Hour
 
 // inOrg deja ctx en la organización del proyecto, como una tarea propia de jighub.
 func (s *Runs) inOrg(ctx context.Context, id uuid.UUID) (context.Context, store.Project, error) {
-	p, err := s.q.GetProjectByID(rls.Maintenance(ctx, "tareas: solo para saber de qué organización es el proyecto"), id)
+	p, err := s.q.GetProjectByID(rls.Maintenance(ctx, "tareas: solo para saber de qué organización es el proyecto"), id) // idioma: no (registro)
 	if err != nil {
 		return ctx, p, err
 	}
@@ -33,7 +33,7 @@ func (s *Runs) inOrg(ctx context.Context, id uuid.UUID) (context.Context, store.
 
 // Tick sigue las ejecuciones vivas y lanza lo que toque. Un proyecto que falla no frena a los demás.
 func (s *Runs) Tick(ctx context.Context) error {
-	all := rls.Maintenance(ctx, "tareas: seguir las ejecuciones de todas las organizaciones")
+	all := rls.Maintenance(ctx, "tareas: seguir las ejecuciones de todas las organizaciones") // idioma: no (registro)
 	active, err := s.q.ListActiveTaskRuns(all, 500)
 	if err != nil {
 		return err
@@ -82,7 +82,7 @@ func (s *Runs) Tick(ctx context.Context) error {
 
 // Clean borra los archivos y las ejecuciones que pasaron del plazo de su proyecto y las carpetas que ya no son de nadie.
 func (s *Runs) Clean(ctx context.Context) error {
-	ctx = rls.Maintenance(ctx, "tareas: borrar lo vencido de todas las organizaciones")
+	ctx = rls.Maintenance(ctx, "tareas: borrar lo vencido de todas las organizaciones") // idioma: no (registro)
 	now := time.Now()
 	files, err := s.q.ListExpiredTaskFiles(ctx, store.ListExpiredTaskFilesParams{Now: stamp(now), DefaultDays: DefaultFileDays, MaxRows: 500})
 	if err != nil {

@@ -11,6 +11,7 @@ import (
 
 	"jighub/internal/rls"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // MaxRunMinutes es el límite más largo que admite un entorno: 7 días.
@@ -18,7 +19,7 @@ const MaxRunMinutes = 7 * 24 * 60
 
 // TimeOut cierra como fallidos los que pasaron el límite.
 func (s *Service) TimeOut(ctx context.Context) error {
-	all := rls.Maintenance(ctx, "dar por fallidos los despliegues que pasaron el límite de su entorno, de cualquier organización")
+	all := rls.Maintenance(ctx, "dar por fallidos los despliegues que pasaron el límite de su entorno, de cualquier organización") // idioma: no (rls)
 	rows, err := s.q.ListRunningDeployments(all)
 	if err != nil {
 		return err
@@ -49,7 +50,7 @@ func (s *Service) timeOut(ctx context.Context, r store.Deployment) error {
 	if env.Removed || env.RunTimeoutMinutes == 0 || !r.StartedAt.Valid || r.StartedAt.Time.Add(time.Duration(env.RunTimeoutMinutes)*time.Minute).After(s.now()) {
 		return nil
 	}
-	note := fmt.Sprintf("Se dio por fallido: llevaba más de %d minutos en curso sin que nadie dijera cómo acabó.", env.RunTimeoutMinutes)
+	note := textos.EntregaCNotaDadoPorFallido.T(textos.EntregaAES(), env.RunTimeoutMinutes)
 	d, err := s.move(ctx, p, system, env, store.AdvanceDeploymentParams{State: StateFailed, OutcomeNote: note, ProjectID: p.ID, ID: r.ID,
 		FromStates: []string{StateRunning}}, "", note, nil)
 	var e *Error

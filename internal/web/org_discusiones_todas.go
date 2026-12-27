@@ -15,9 +15,11 @@ import (
 	"github.com/google/uuid"
 
 	"jighub/internal/codesearch"
+	"jighub/internal/idioma"
 	"jighub/internal/issues"
 	"jighub/internal/rls"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 	"jighub/internal/web/vistas/vtrabajo"
 )
@@ -80,7 +82,7 @@ func (s *Server) orgAllDiscussions(w http.ResponseWriter, r *http.Request) {
 	page, _ := strconv.Atoi(query.Get("pagina"))
 	page = min(max(page, 1), codesearch.MaxTicketDepth/orgAllDiscPage)
 
-	projects, _ := s.visibleProjects(ctx, up)
+	projects, _ := s.visibleProjectsOfOrg(ctx, up, org.ID)
 	byID := map[uuid.UUID]store.Project{}
 	var ids []uuid.UUID
 	for _, p := range projects {
@@ -96,16 +98,16 @@ func (s *Server) orgAllDiscussions(w http.ResponseWriter, r *http.Request) {
 	}
 	switch {
 	case parseErr != nil:
-		vm.Problem = parseErr.Error()
+		vm.Problem = idioma.Mensaje(ctx, parseErr)
 	case errors.Is(err, codesearch.ErrBusy):
-		vm.Problem = "Hay demasiadas búsquedas a la vez. Vuelve a intentarlo en unos segundos."
+		vm.Problem = textos.IssuesDDiscOcupado.T(ctx)
 	case errors.Is(err, codesearch.ErrQuota):
-		vm.Problem = "Gastaste tu tiempo de búsqueda de este minuto. " + codesearch.QuotaHint(err)
+		vm.Problem = textos.IssuesDDiscSinTiempo.T(ctx) + " " + codesearch.QuotaHint(err)
 	case errors.Is(err, codesearch.ErrTicketsSlow):
-		vm.Problem = "La búsqueda tardó demasiado. Escribe un texto más concreto."
+		vm.Problem = textos.IssuesDDiscLenta.T(ctx)
 	case err != nil:
 		slog.ErrorContext(ctx, "discusiones de la organización: no se pudieron leer las de sus proyectos", "error", err)
-		vm.Problem = "No pudimos leer las discusiones."
+		vm.Problem = textos.IssuesDDiscNoLeidas.T(ctx)
 	}
 	more := len(hits) > orgAllDiscPage
 	if more {
@@ -124,7 +126,7 @@ func (s *Server) orgAllDiscussions(w http.ResponseWriter, r *http.Request) {
 	if more && page < codesearch.MaxTicketDepth/orgAllDiscPage {
 		vm.Next = vtrabajo.OrgAllDiscHref(vm, vm.View, page+1)
 	}
-	vm.Page = s.liteUser(w, r, up, "", "Discusiones de "+org.Name, vbase.Crumb{Label: org.Name, Href: "/" + org.Slug}, vbase.Crumb{Label: "Discusiones"})
+	vm.Page = s.liteUser(w, r, up, "", textos.IssuesDDiscDe.T(ctx, org.Name), vbase.Crumb{Label: org.Name, Href: "/" + org.Slug}, vbase.Crumb{Label: textos.IssuesDDiscTitulo.T(ctx)})
 	current := ""
 	if parseErr == nil {
 		current = orgAllDiscSaved(vm.Text, vm.View, org.Slug, filter.Org)

@@ -11,21 +11,34 @@ import (
 	"time"
 
 	"jighub/internal/authz"
+	"jighub/internal/idioma"
 	"jighub/internal/notify"
 	"jighub/internal/rls"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 )
 
 // La página del enlace cuando el proyecto de jig se volvió a crear por fuera (accounts/identidad.go). Un proyecto de jighub es
 // para siempre de un solo proyecto de jig: se puede desligar, y volver a enlazar solo con ese mismo.
 
+// visibilityName es authz.VisibilityLabel en el idioma de ctx.
+func visibilityName(ctx context.Context, v string) string {
+	switch v {
+	case authz.VisPublic:
+		return textos.ComunPublico.T(ctx)
+	case authz.VisInternal:
+		return textos.CuentasConectarInterno.T(ctx)
+	}
+	return textos.ComunPrivado.T(ctx)
+}
+
 // notifyDoubt avisa a la administración de la instalación de que hay que decidir sobre un proyecto (accounts.OnDoubt).
 func (s *Server) notifyDoubt(ctx context.Context, p store.Project, createdMs int64, taken bool) {
 	if s.vivo.hub == nil {
 		return
 	}
-	ctx = rls.Maintenance(ctx, "aviso a la administración: un proyecto de jig se volvió a crear")
+	ctx = rls.Maintenance(ctx, "aviso a la administración: un proyecto de jig se volvió a crear") // idioma: no
 	admins, err := s.q.ListActiveInstanceAdmins(ctx)
 	org, oerr := s.q.GetOrg(ctx, p.OrgID)
 	if owners, err := s.q.ListOrgOwnerIDs(ctx, p.OrgID); err == nil { // quien puede decir «es otro»
@@ -70,8 +83,8 @@ func (s *Server) jigLinkPage(w http.ResponseWriter, r *http.Request, ref vbase.P
 		s.notFound(w, r)
 		return
 	}
-	vm := vbase.JigLinkVM{Ref: ref, JigName: p.JigdProject, Held: p.JigdDoubtMs != nil, CanRelink: actor.Admin, Registered: vbase.FechaHora(p.CreatedAt.Time)}
-	vm.Page = vbase.Page{Title: "Enlace con jig · " + p.Name, User: u, Proj: &ref, Crumbs: []vbase.Crumb{{Label: p.Name, Href: ref.Base()}, {Label: "Enlace con jig"}}}
+	vm := vbase.JigLinkVM{Ref: ref, JigName: p.JigdProject, Held: p.JigdDoubtMs != nil, CanRelink: actor.Admin, Registered: idioma.DiaHora(r.Context(), p.CreatedAt.Time.Local())}
+	vm.Page = vbase.Page{Title: textos.CuentasConectarEnlaceConJigDe.T(r.Context(), p.Name), User: u, Proj: &ref, Crumbs: []vbase.Crumb{{Label: p.Name, Href: ref.Base()}, {Label: textos.CuentasConectarEnlaceConJig.T(r.Context())}}}
 	vm.Page.FlashKind, vm.Page.Flash = s.avisoTake(w, r)
 	switch {
 	case vm.Held:
@@ -83,7 +96,7 @@ func (s *Server) jigLinkPage(w http.ResponseWriter, r *http.Request, ref vbase.P
 		vm.JigName = *p.JigdUnlinkedName
 	}
 	if vm.Seen != 0 {
-		vm.CreatedInJig = vbase.FechaHora(time.UnixMilli(vm.Seen))
+		vm.CreatedInJig = idioma.DiaHora(r.Context(), time.UnixMilli(vm.Seen).Local())
 	}
 	s.render(w, r, http.StatusOK, vbase.JigLinkPage(vm))
 }
@@ -99,15 +112,15 @@ func (s *Server) jigLinkDecide(w http.ResponseWriter, r *http.Request, ref vbase
 	switch formVal(r, "decision") {
 	case "mismo":
 		err = s.accounts.RelinkJigProject(r.Context(), c, ref.Project, seen)
-		done = "Enlazado otra vez. Sigue privado."
+		done = textos.CuentasConectarEnlazado.T(r.Context())
 		if was := ref.Project.JigdDoubtVisibility; was != nil && *was != authz.VisPrivate {
-			done = "Enlazado otra vez. Antes era «" + authz.VisibilityLabel(*was) + "» y ahora es privado: cámbialo en Ajustes si quieres."
+			done = textos.CuentasConectarEnlazadoAntesEra.T(r.Context(), visibilityName(r.Context(), *was))
 		}
 	case "otro":
 		err = s.accounts.UnlinkJigProject(r.Context(), c, ref.Project, seen)
-		done = "Desligado. El proyecto que hay ahora en jig no se ha tocado."
+		done = textos.CuentasConectarDesligado.T(r.Context())
 	default:
-		s.fail(w, r, http.StatusBadRequest, "No entendimos ese formulario", "Recarga la página e inténtalo otra vez.")
+		s.fail(w, r, http.StatusBadRequest, textos.CuentasConectarFormularioRaro.T(r.Context()), textos.CuentasConectarRecargaEIntentalo.T(r.Context()))
 		return
 	}
 	s.forgetJig()

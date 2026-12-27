@@ -29,6 +29,7 @@ import (
 	"jighub/internal/antes"
 	"jighub/internal/autoria"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // Kind es el tipo de un evento.
@@ -84,8 +85,6 @@ const (
 	KindReportReviewed Kind = "reporte-revisado"
 	// KindOrgBlock: la organización bloqueó a una persona en todos sus proyectos; lee el motivo. Va solo a `Targets`, sin proyecto.
 	KindOrgBlock Kind = "bloqueo-org"
-	// KindSnippetComment: comentaron un fragmento suelto. Sin proyecto; va solo a `Targets`, que ya pueden verlo.
-	KindSnippetComment Kind = "comentario-fragmento"
 	// KindIssueOpened: se abrió un issue. Sale por webhook y llega a quien mantiene: en un resumen del día o, si lleva la etiqueta
 	// de seguridad (`Data["urgent"]`), al momento (issues_nuevas.go).
 	KindIssueOpened Kind = "issue-abierto"
@@ -146,7 +145,7 @@ const (
 	// KindExpiry: una credencial va a caducar o acaba de hacerlo (internal/caducidad). Sin proyecto; va solo a `Targets`, quien
 	// la administra.
 	KindExpiry Kind = "caducidad"
-	// KindVisibility: cambió quién puede ver un proyecto, su sitio o un tablero. No es un evento: lo escribe internal/hechos
+	// KindVisibility: cambió quién puede ver un proyecto o su sitio. No es un evento: lo escribe internal/hechos
 	// para quienes lo administran.
 	KindVisibility Kind = "visibilidad"
 	// KindDigest es el tipo de la notificación agrupada (no es un evento).
@@ -264,7 +263,7 @@ const fanoutTimeout = 30 * time.Second
 // existía (misma Key). Si ctx lleva una transacción (db.WithTx), todo entra con ella.
 func (h *Hub) Publish(ctx context.Context, ev Event) (bool, error) {
 	if ev.Key == "" {
-		return false, fmt.Errorf("notify: el evento %q no trae Key", ev.Kind)
+		return false, fmt.Errorf("notify: el evento %q no trae Key", ev.Kind) // idioma: no (va al registro)
 	}
 	data := ev.Data
 	if data == nil {
@@ -379,7 +378,7 @@ func Plan(ev Event, who Who) []Delivery {
 		out = append(out, Delivery{User: u, Urgency: urg, Group: group})
 	}
 	switch ev.Kind {
-	case KindMention, KindReport, KindAppeal, KindSanction, KindAppealResult, KindOrgBlock, KindSecurity, KindAppRequest, KindAccess, KindDependency, KindFilter, KindLeak, KindSnippetComment, KindExpiry, KindAgentLimit, KindBudget, KindTaskHold, KindTaskFailed, KindDue:
+	case KindMention, KindReport, KindAppeal, KindSanction, KindAppealResult, KindOrgBlock, KindSecurity, KindAppRequest, KindAccess, KindDependency, KindFilter, KindLeak, KindExpiry, KindAgentLimit, KindBudget, KindTaskHold, KindTaskFailed, KindDue:
 		for _, u := range ev.Targets {
 			add(u, Immediate, "")
 		}
@@ -514,7 +513,7 @@ func (h *Hub) deliver(ctx context.Context, ev Event, row store.Event) error {
 		// Venga de Targets o de un rol, el aviso de un proyecto solo llega a quien lo lee ahora.
 		if pid != nil && !AboutAccount(ev.Kind) {
 			if ok, err := readers.UserSees(ctx, d.User, string(ev.Kind), *pid); err != nil {
-				failed = append(failed, fmt.Errorf("permiso de %s: %w", d.User, err))
+				failed = append(failed, fmt.Errorf("permiso de %s: %w", d.User, err)) // idioma: no (va al registro)
 				continue
 			} else if !ok {
 				continue
@@ -642,7 +641,7 @@ func (h *Hub) upsertDigest(ctx context.Context, q store.Querier, d Delivery, ev 
 		}
 	}
 	raw, _ := json.Marshal(cur)
-	title := DigestTitle(cur)
+	title := DigestTitle(conIdiomaDe(ctx, q, d.User), cur)
 	_, err := q.UpsertDigest(ctx, store.UpsertDigestParams{
 		UserID: d.User, ProjectID: &pid, EventID: &row.ID, GroupKey: d.Group, Title: title, Body: ev.Body, Href: ev.Href, Tx: tx, Detail: raw,
 	})
@@ -705,7 +704,7 @@ func (h *Hub) countReverted(ctx context.Context, ev Event) error {
 			}
 			raw, _ := json.Marshal(cur)
 			_, err = q.UpsertDigest(ctx, store.UpsertDigestParams{
-				UserID: u, ProjectID: &pid, EventID: old.EventID, GroupKey: key, Title: DigestTitle(cur), Body: old.Body, Href: old.Href, Tx: old.Tx, Detail: raw,
+				UserID: u, ProjectID: &pid, EventID: old.EventID, GroupKey: key, Title: DigestTitle(conIdiomaDe(ctx, q, u), cur), Body: old.Body, Href: old.Href, Tx: old.Tx, Detail: raw,
 			})
 			return err
 		}))
@@ -714,23 +713,15 @@ func (h *Hub) countReverted(ctx context.Context, ev Event) error {
 }
 
 // DigestTitle es la frase del resumen: «12 lands de la tarea X».
-func DigestTitle(d Digest) string {
-	n := strconv.Itoa(d.Lands)
-	what := n + " lands"
-	if d.Lands == 1 {
-		what = "1 land"
-	}
-	t := what
+func DigestTitle(ctx context.Context, d Digest) string {
+	t := textos.EnjambreParteLands.T(ctx, d.Lands)
 	if d.Task != "" {
-		t += " de la tarea «" + d.Task + "»"
+		t += textos.EnjambreParteResumenTarea.T(ctx, d.Task)
 	} else if len(d.Agents) == 1 {
-		t += " de " + d.Agents[0]
+		t += textos.EnjambreParteResumenAgente.T(ctx, d.Agents[0])
 	}
 	if d.Revertidos > 0 {
-		t += ", " + strconv.Itoa(d.Revertidos) + " revertido"
-		if d.Revertidos > 1 {
-			t += "s"
-		}
+		t += ", " + textos.EnjambreParteHoyRevertidos.T(ctx, d.Revertidos)
 	}
 	return t
 }

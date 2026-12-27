@@ -12,6 +12,7 @@ import (
 	"jighub/internal/audit"
 	"jighub/internal/notify"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // GrantRow es una aplicación que una persona autorizó, con lo que hace falta para mostrarla.
@@ -20,7 +21,7 @@ type GrantRow = store.ListOAuthGrantsOfUserRow
 // GrantsOf lista las autorizaciones vivas de quien pide.
 func (s *Service) GrantsOf(ctx context.Context, c accounts.Caller) ([]GrantRow, error) {
 	if c.Actor.IsAnonymous() || !c.Actor.IsHuman() || c.Actor.Token != nil {
-		return nil, &accounts.Error{Kind: accounts.KindForbidden, Msg: "Solo una persona con sesión ve sus aplicaciones autorizadas."}
+		return nil, refuse(accounts.KindForbidden, textos.CuentasOauthSoloPersonaVe)
 	}
 	return s.q.ListOAuthGrantsOfUser(ctx, c.Actor.ID)
 }
@@ -28,23 +29,23 @@ func (s *Service) GrantsOf(ctx context.Context, c accounts.Caller) ([]GrantRow, 
 // RevokeGrant retira una autorización: sus tokens dejan de valer ya. Es de la persona que la dio; nadie más la ve.
 func (s *Service) RevokeGrant(ctx context.Context, c accounts.Caller, id uuid.UUID) error {
 	if c.Actor.IsAnonymous() || !c.Actor.IsHuman() || c.Actor.Token != nil {
-		return &accounts.Error{Kind: accounts.KindForbidden, Msg: "Solo una persona con sesión retira una autorización."}
+		return refuse(accounts.KindForbidden, textos.CuentasOauthSoloPersonaRetira)
 	}
 	g, err := s.q.GetOAuthGrant(ctx, id)
 	if err != nil || g.UserID != c.Actor.ID || g.Jkt != "" { // las de máquinas se cierran en «Máquinas» (RevokeMachine)
-		return &accounts.Error{Kind: accounts.KindNotFound, Msg: "Esa autorización no existe."}
+		return refuse(accounts.KindNotFound, textos.CuentasOauthAutorizacionNoExiste)
 	}
 	app, err := s.q.GetOAuthApp(ctx, g.AppID)
 	if err != nil {
 		return err
 	}
 	return s.tx(ctx, func(q *store.Queries) error {
-		n, err := q.RevokeOAuthGrant(ctx, store.RevokeOAuthGrantParams{ID: id, RevokedBy: &c.Actor.ID, RevokedReason: "retirada por la persona"})
+		n, err := q.RevokeOAuthGrant(ctx, store.RevokeOAuthGrantParams{ID: id, RevokedBy: &c.Actor.ID, RevokedReason: "retirada por la persona"}) // idioma: no
 		if err != nil {
 			return err
 		}
 		if n == 0 {
-			return &accounts.Error{Kind: accounts.KindNotFound, Msg: "Esa autorización ya estaba retirada."}
+			return refuse(accounts.KindNotFound, textos.CuentasOauthAutorizacionYaRetirada)
 		}
 		if err := q.RevokeOAuthTokensOfGrant(ctx, id); err != nil {
 			return err
@@ -91,7 +92,7 @@ func (s *Service) SetRequireApproval(ctx context.Context, c accounts.Caller, org
 			return err
 		}
 		return audit.Write(ctx, q, audit.Event{OrgID: &org, Action: audit.OAuthOrgPolicy, ResourceKind: "organization", ResourceID: org.String(), IP: c.IP,
-			Detail: map[string]any{"exigir_aprobación": on}}.By(c.Actor))
+			Detail: map[string]any{"exigir_aprobación": on}}.By(c.Actor)) // idioma: no
 	})
 }
 
@@ -104,7 +105,7 @@ func (s *Service) ApproveForOrg(ctx context.Context, c accounts.Caller, org uuid
 	clientID = strings.TrimSpace(clientID)
 	app, err := s.q.GetOAuthAppByClientID(ctx, clientID)
 	if err != nil {
-		return bad("No hay ninguna aplicación con ese identificador de cliente. Pídeselo a quien la hizo: empieza por «" + PrefixClient + "».")
+		return badWith(func(ctx context.Context) string { return textos.CuentasOauthPideElIdentificador.T(ctx, PrefixClient) })
 	}
 	if app.OwnerOrgID != nil && *app.OwnerOrgID == org {
 		// Lo único que la propia organización puede necesitar es deshacer un «quitar».
@@ -114,10 +115,10 @@ func (s *Service) ApproveForOrg(ctx context.Context, c accounts.Caller, org uuid
 				return err
 			}
 			if tag.RowsAffected() == 0 {
-				return bad("Esa aplicación es de esta organización: no necesita aprobación.")
+				return bad(textos.CuentasOauthEsDeLaOrg)
 			}
 			return audit.Write(ctx, q, audit.Event{OrgID: &org, Action: audit.OAuthOrgAppApproved, ResourceKind: "oauth_app", ResourceID: app.ID.String(), IP: c.IP,
-				Detail: map[string]any{"aplicación": app.Name, "cliente": app.ClientID}}.By(c.Actor))
+				Detail: map[string]any{"aplicación": app.Name, "cliente": app.ClientID}}.By(c.Actor)) // idioma: no
 		})
 	}
 	return s.txDir(ctx, func(ctx context.Context, q *store.Queries) error {
@@ -135,7 +136,7 @@ func (s *Service) ApproveForOrg(ctx context.Context, c accounts.Caller, org uuid
 			return err
 		}
 		return audit.Write(ctx, q, audit.Event{OrgID: &org, Action: audit.OAuthOrgAppApproved, ResourceKind: "oauth_app", ResourceID: app.ID.String(), IP: c.IP,
-			Detail: map[string]any{"aplicación": app.Name, "cliente": app.ClientID}}.By(c.Actor))
+			Detail: map[string]any{"aplicación": app.Name, "cliente": app.ClientID}}.By(c.Actor)) // idioma: no
 	})
 }
 
@@ -150,7 +151,7 @@ func (s *Service) RemoveApproval(ctx context.Context, c accounts.Caller, org, ap
 			return err
 		}
 		if n == 0 {
-			return &accounts.Error{Kind: accounts.KindNotFound, Msg: "Esa aplicación no estaba en la lista."}
+			return refuse(accounts.KindNotFound, textos.CuentasOauthNoEstabaEnLaLista)
 		}
 		// Si estaba instalada, quitarla de la lista no puede dejarla con más que antes (sin su techo): queda quitada.
 		if _, err := s.raw().Exec(ctx, `UPDATE app_installations SET removed_at = now(), updated_at = now() WHERE org_id = $1 AND app_id = $2 AND removed_at IS NULL`, org, appID); err != nil {

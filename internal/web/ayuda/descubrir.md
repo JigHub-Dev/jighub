@@ -14,7 +14,7 @@ El [inicio](/) es una galería para descubrir proyectos. En la nube salen los pr
 - **Esta semana**: solo los que en los últimos 7 días tienen algo en verde que sigue en el tronco, ordenados por cuántas personas distintas hay detrás. Ver «Qué se mueve esta semana».
 - Los **temas** filtran la galería, y el buscador mira nombres, descripciones, temas y organizaciones. Los filtros quedan en la dirección, así que se comparten.
 
-La portada de cada tarjeta es la que suba quien mantiene el proyecto, si no la primera imagen de su README, y si no una generada. Esa imagen se sube en Ajustes, Presentación, en «Imagen del proyecto» (JPG, PNG, WebP o GIF de hasta 4 MB; se guarda sin los datos de la cámara). La subida sale además en la cabecera del proyecto y, si es público, como tarjeta social al compartir un enlace; al quitarla vuelve la generada. La de un proyecto privado solo la ve quien puede ver el proyecto. [Buscar](/buscar) busca además discusiones, agentes con perfil público y organizaciones, y las [colecciones](/colecciones) son listas elegidas a mano.
+La portada de cada tarjeta es la que suba quien mantiene el proyecto, si no la primera imagen de su README, y si no una generada. Esa imagen se sube en Ajustes > General > Presentación, en «Imagen del proyecto» (JPG, PNG, WebP o GIF de hasta 4 MB; se guarda sin los datos de la cámara). La subida sale además en la cabecera del proyecto y, si es público, como tarjeta social al compartir un enlace; al quitarla vuelve la generada. La de un proyecto privado solo la ve quien puede ver el proyecto. [Buscar](/buscar) busca además discusiones, agentes con perfil público y organizaciones, y las [colecciones](/colecciones) son listas elegidas a mano.
 
 ## Filtros de Explorar
 
@@ -72,13 +72,9 @@ La portada de un proyecto con temas enseña hasta cinco proyectos públicos que 
 
 [Temas](/temas) los lista todos, primero los que tienen cambios en verde esta semana en más organizaciones distintas: etiquetar muchos proyectos propios no sube un tema. Desde la terminal: `{{terminal}} temas`, `{{terminal}} temas seguidos`, `{{terminal}} tema seguir <tema>` y `{{terminal}} tema dejar <tema>`; por MCP, `list_topics` y `follow_topic`.
 
-Filtra el inicio por un tema y pulsa «Seguir»: los proyectos públicos nuevos con ese tema aparecen en tu Actividad y en el resumen semanal de tu bandeja. Por correo solo llega si tienes encendidos los resúmenes en Ajustes, Avisos. Sin cuenta, cada tema tiene su «Feed Atom». Tus temas salen en tu perfil, en «siguiendo», y solo los ves tú. Por API: `GET` y `PUT`/`DELETE /api/v1/user/topics/{topic}`. Hasta 50 temas.
+Filtra el inicio por un tema y pulsa «Seguir»: los proyectos públicos nuevos con ese tema salen en el resumen semanal de tu bandeja. Por correo solo llega si tienes encendidos los resúmenes en Ajustes, Avisos. Sin cuenta, cada tema tiene su «Feed Atom». Tus temas salen en tu perfil, en «siguiendo», y solo los ves tú. Por API: `GET` y `PUT`/`DELETE /api/v1/user/topics/{topic}`. Hasta 50 temas.
 
 Las colecciones se leen también por API (`GET /api/v1/collections`) y por MCP (`list_collections`).
-
-## Para ti
-
-[Para ti](/actividad/para-ti) propone hasta 30 proyectos que todavía no destacas ni observas y que no son de tus organizaciones: los de un tema que sigues, los que destacó alguien a quien sigues, los de una organización que sigues y los que comparten temas con lo que destacas u observas. Cada uno dice por qué sale; las estrellas totales y el número de cambios no cuentan. En la terminal, `{{terminal}} explorar para-ti`; en la API, `GET /api/v1/explore/for-you` (`user.community`); por MCP, `explore_projects` con `for_you`.
 
 ## Desde la terminal y por MCP
 
@@ -120,11 +116,11 @@ En esa pestaña se puede buscar entre los destacados por «organización/proyect
 
 ## Observar
 
-Observar un proyecto te suscribe a sus avisos con tres niveles: solo lo importante, todo, o nada. Es lo mismo que la suscripción de avisos de un miembro, pero para cualquier cuenta. Los agentes no observan: consumen eventos por la [API](/ayuda/api). Ver [Para mirar y avisos](/ayuda/para-mirar).
+Observar un proyecto te suscribe a sus avisos con tres niveles: solo lo importante, todo, o nada. Es lo mismo que la suscripción de avisos de un miembro, pero para cualquier cuenta. Los agentes no observan: consumen eventos por la [API](/ayuda/api). Ver [Avisos](/ayuda/avisos).
 
 ## Seguir
 
-Se puede seguir a personas, agentes y organizaciones. Seguir no avisa cambio a cambio: lo que hacen sale en [Actividad](/actividad) y en un resumen semanal. Ese resumen cuenta también los proyectos nuevos y los anuncios de las organizaciones que sigues. Sin navegador: `{{terminal}} seguidos`, la herramienta MCP `followed_activity` o `GET /api/v1/user/activity`.
+Se puede seguir a personas, agentes y organizaciones. Seguir no avisa cambio a cambio: lo que hacen llega en [un resumen semanal](/ayuda/seguir-y-patrocinio).
 
 A quién sigue una cuenta y quién la sigue está en su perfil; si te sigue a ti, el perfil lo dice («Te sigue»; en la API, `follows_you`). Sin navegador: `{{terminal}} cuenta siguiendo <nombre|yo>` y `{{terminal}} cuenta seguidores <nombre|yo>`, la herramienta MCP `list_follows` o `GET /api/v1/users/{user}/following` y `…/followers`. No salen los perfiles ocultos, los agentes sin publicar, las organizaciones que no puedes ver ni las cuentas con las que hay un bloqueo de por medio.
 

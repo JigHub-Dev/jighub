@@ -8,6 +8,7 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -16,21 +17,23 @@ import (
 	"jighub/internal/api"
 	"jighub/internal/audit"
 	"jighub/internal/authz"
+	"jighub/internal/idioma"
 	"jighub/internal/md"
 	"jighub/internal/packages"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 	"jighub/internal/web/vistas/vcodigo"
 )
 
 func init() {
-	flashTexts["paquete-retirado"] = [2]string{"ok", "Versión retirada. Su número queda gastado."}
-	flashTexts["paquete-ajustes"] = [2]string{"ok", "Ajuste guardado."}
-	vbase.AuditLabels["package.published"] = "Publicó un paquete"
-	vbase.AuditLabels["package.retracted"] = "Retiró una versión de un paquete"
-	vbase.AuditLabels["package.restored"] = "Sacó de la papelera una versión de un paquete"
-	vbase.AuditLabels["package.tagged"] = "Cambió las etiquetas de un paquete"
-	vbase.AuditLabels["package.settings"] = "Cambió cuántas versiones conserva un paquete"
+	avisoDeIssues("paquete-retirado", "ok", textos.EntregaDPkgRetractedFlash)
+	avisoDeIssues("paquete-ajustes", "ok", textos.EntregaDPkgSettingSaved)
+	vbase.AuditText("package.published", textos.EntregaDAuditPkgPublished)
+	vbase.AuditText("package.retracted", textos.EntregaDAuditPkgRetracted)
+	vbase.AuditText("package.restored", textos.EntregaDAuditPkgRestored)
+	vbase.AuditText("package.tagged", textos.EntregaDAuditPkgTagged)
+	vbase.AuditText("package.settings", textos.EntregaDAuditPkgSettings)
 }
 
 // wirePaquetes crea el servicio y lo conecta con la auditoría y los webhooks. Va después de wireWebhooks.
@@ -44,7 +47,7 @@ func (s *Server) wirePaquetes() {
 	}
 	s.pkgs.OnRetract = func(ctx context.Context, p store.Project, pkg packages.Package, version, by string) {
 		full := s.packageName(ctx, p, pkg)
-		s.auditPackage(ctx, p, "package.retracted", full+"@"+version, map[string]any{"formato": pkg.Format, "quién": by})
+		s.auditPackage(ctx, p, "package.retracted", full+"@"+version, map[string]any{"formato": pkg.Format, "quién": by}) // idioma: no, clave de auditoría
 		s.bridge.PackageRetracted(ctx, p, full, pkg.Format, version, by)
 	}
 }
@@ -54,7 +57,15 @@ func (s *Server) packageName(ctx context.Context, p store.Project, pkg packages.
 	if err != nil {
 		return pkg.Name
 	}
-	return "@" + org.Slug + "/" + pkg.Name
+	return pkgFullName(pkg.Format, org.Slug, pkg.Name)
+}
+
+// pkgFullName es como se nombra al usarlo: en npm y en archivos, con @, que es el ámbito de npm; en los demás, `org/nombre`.
+func pkgFullName(format, org, name string) string {
+	if format != packages.NPM && format != packages.Generic {
+		return org + "/" + name
+	}
+	return "@" + org + "/" + name
 }
 
 // apiPaquetes es lo que la API toma de la web.
@@ -94,7 +105,7 @@ func (s *Server) registerPaquetes(g, p *http.ServeMux) {
 
 func (s *Server) pkgList(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	ctx := r.Context()
-	pg, err := s.dbPage(ctx, ref, u, "paquetes", "Paquetes", vbase.Crumb{Label: "Paquetes"})
+	pg, err := s.dbPage(ctx, ref, u, "paquetes", textos.EntregaDPackages.T(r.Context()), vbase.Crumb{Label: textos.EntregaDPackages.T(r.Context())})
 	if err != nil {
 		s.jigdFail(w, r, err)
 		return
@@ -108,10 +119,9 @@ func (s *Server) pkgList(w http.ResponseWriter, r *http.Request, ref vbase.Proje
 		s.pkgFail(w, r, err)
 		return
 	}
-	base := strings.TrimRight(s.cfg.BaseURL, "/")
-	vm := vcodigo.PkgListVM{Page: pg, Org: ref.Org.Slug, Project: ref.Project.Slug, Registry: base + npmRegistryPath, Generic: base + genericPrefix}
+	vm := vcodigo.PkgListVM{Page: pg, Org: ref.Org.Slug, Project: ref.Project.Slug, Help: s.pkgPublishHelp(r.Context(), ref)}
 	for _, x := range list {
-		vm.Items = append(vm.Items, vcodigo.PkgRow{Name: "@" + ref.Org.Slug + "/" + x.Name, Format: x.Format, Latest: x.Latest, Downloads: x.Downloads,
+		vm.Items = append(vm.Items, vcodigo.PkgRow{Name: pkgFullName(x.Format, ref.Org.Slug, x.Name), Format: x.Format, Latest: x.Latest, Downloads: x.Downloads,
 			Href: ref.Base() + "/paquetes/" + x.Format + "/" + url.PathEscape(x.Name)})
 	}
 	vm.OrgList = len(vm.Items) > 0
@@ -159,7 +169,7 @@ func (s *Server) orgPackages(w http.ResponseWriter, r *http.Request) {
 		if p == nil {
 			continue
 		}
-		vm.Items = append(vm.Items, vcodigo.PkgRow{Name: "@" + org.Slug + "/" + x.Name, Format: x.Format, Latest: x.Latest, Downloads: x.Downloads, Project: p.Slug,
+		vm.Items = append(vm.Items, vcodigo.PkgRow{Name: pkgFullName(x.Format, org.Slug, x.Name), Format: x.Format, Latest: x.Latest, Downloads: x.Downloads, Project: p.Slug,
 			Href: "/" + org.Slug + "/" + p.Slug + "/paquetes/" + x.Format + "/" + url.PathEscape(x.Name)})
 	}
 	// Sin nada que enseñar, a quien no es de la organización se le responde como si no existiera.
@@ -170,12 +180,12 @@ func (s *Server) orgPackages(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	vm.Page = s.liteUser(w, r, u, "orgs", "Paquetes de "+org.Name, vbase.Crumb{Label: org.Name, Href: "/orgs/" + org.Slug}, vbase.Crumb{Label: "Paquetes"})
+	vm.Page = s.liteUser(w, r, u, "orgs", textos.EntregaDPackagesOf.T(r.Context(), org.Name), vbase.Crumb{Label: org.Name, Href: "/orgs/" + org.Slug}, vbase.Crumb{Label: textos.EntregaDPackages.T(r.Context())})
 	s.render(w, r, http.StatusOK, vcodigo.OrgPkgView(vm))
 }
 
 func (s *Server) pkgFail(w http.ResponseWriter, r *http.Request, err error) {
-	status, _, msg := packages.Classify(err)
+	status, _, msg := packages.ClassifyIn(r.Context(), err)
 	if status == http.StatusNotFound {
 		s.notFound(w, r)
 		return
@@ -183,7 +193,7 @@ func (s *Server) pkgFail(w http.ResponseWriter, r *http.Request, err error) {
 	if status == http.StatusInternalServerError {
 		s.logErr(r, err)
 	}
-	s.fail(w, r, status, "No se pudo hacer", msg)
+	s.fail(w, r, status, textos.EntregaDNotDone.T(r.Context()), msg)
 }
 
 // pkgOf lee el paquete de la dirección, que tiene que ser de ese proyecto.
@@ -210,8 +220,8 @@ func (s *Server) pkgPage(w http.ResponseWriter, r *http.Request, ref vbase.Proje
 		s.pkgFail(w, r, err)
 		return
 	}
-	full := "@" + ref.Org.Slug + "/" + pkg.Name
-	pg, err := s.dbPage(ctx, ref, u, "paquetes", full, vbase.Crumb{Label: "Paquetes", Href: ref.Base() + "/paquetes"}, vbase.Crumb{Label: pkg.Name})
+	full := pkgFullName(pkg.Format, ref.Org.Slug, pkg.Name)
+	pg, err := s.dbPage(ctx, ref, u, "paquetes", full, vbase.Crumb{Label: textos.EntregaDPackages.T(r.Context()), Href: ref.Base() + "/paquetes"}, vbase.Crumb{Label: pkg.Name})
 	if err != nil {
 		s.jigdFail(w, r, err)
 		return
@@ -249,31 +259,39 @@ func (s *Server) pkgPage(w http.ResponseWriter, r *http.Request, ref vbase.Proje
 			vm.Readme = html
 		}
 	}
-	vm.Setup, vm.Install = s.pkgHelp(ref, pkg, vm.Selected)
+	var config string
+	config, vm.Setup, vm.Install = packages.UsageIn(r.Context(), s.pkgPlace(ref), pkg, vm.Selected)
+	vm.SetupTitle = textos.EntregaDInYour.T(r.Context(), config)
 	if kind, text := s.takeFlash(w, r); text != "" {
 		vm.Flash, vm.FlashKind = text, kind
 	}
 	s.render(w, r, http.StatusOK, vcodigo.PkgView(vm))
 }
 
-// pkgHelp es lo que se copia para instalar una versión.
-func (s *Server) pkgHelp(ref vbase.ProjectRef, pkg packages.Package, v packages.Version) (setup, install string) {
-	base := strings.TrimRight(s.cfg.BaseURL, "/")
-	private := ref.Project.Visibility != authz.VisPublic
-	if pkg.Format == packages.NPM {
-		setup = packages.NPMRC(base, ref.Org.Slug, private)
-		if v.Version != "" {
-			install = "npm install @" + ref.Org.Slug + "/" + pkg.Name + "@" + v.Version
-		}
-		return setup, install
-	}
-	if v.File != nil {
-		install = packages.DownloadCommand(packages.GenericURL(base, ref.Org.Slug, ref.Project.Slug, pkg.Name, v.Version, v.File.Name),
-			v.File.Name, v.File.SHA256, private)
-	}
-	return "", install
+func (s *Server) pkgPlace(ref vbase.ProjectRef) packages.Place {
+	return packages.Place{Base: s.cfg.BaseURL, Org: ref.Org.Slug, Project: ref.Project.Slug, Private: ref.Project.Visibility != authz.VisPublic}
 }
 
+// pkgPublishHelp es cómo publicar en cada formato.
+func (s *Server) pkgPublishHelp(ctx context.Context, ref vbase.ProjectRef) string {
+	var out []string
+	for _, f := range packages.Formats() {
+		h := packages.HelpForIn(ctx, f, s.pkgPlace(ref))
+		if h.Publish == "" {
+			continue
+		}
+		label := h.Label
+		if f == packages.Generic {
+			label = textos.EntregaDPkgFiles.T(ctx)
+		}
+		block := "# " + label
+		if h.Config != "" {
+			block += textos.EntregaDPkgConfigIn.T(ctx, h.ConfigName) + h.Config
+		}
+		out = append(out, block+"\n"+h.Publish)
+	}
+	return strings.Join(out, "\n\n")
+}
 func (s *Server) pkgDownload(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	if !s.can(r.Context(), u, authz.PackageRead, ref) {
 		s.notFound(w, r)
@@ -296,6 +314,22 @@ func (s *Server) pkgDownload(w http.ResponseWriter, r *http.Request, ref vbase.P
 	if !ok || !v.Retracted.IsZero() || v.File == nil {
 		s.notFound(w, r)
 		return
+	}
+	if name := r.URL.Query().Get("archivo"); name != "" {
+		i := slices.IndexFunc(v.Files, func(f packages.File) bool { return f.Name == name })
+		if i < 0 {
+			s.notFound(w, r)
+			return
+		}
+		v.File = &v.Files[i]
+	}
+	if name := r.URL.Query().Get("archivo"); name != "" {
+		i := slices.IndexFunc(v.Files, func(f packages.File) bool { return f.Name == name })
+		if i < 0 {
+			s.notFound(w, r)
+			return
+		}
+		v.File = &v.Files[i]
 	}
 	s.serveFile(w, r, v)
 }
@@ -326,7 +360,7 @@ func (s *Server) pkgKeep(w http.ResponseWriter, r *http.Request, ref vbase.Proje
 	var err error
 	if raw := strings.TrimSpace(r.PostFormValue("conservar")); raw != "" {
 		if keep, err = strconv.Atoi(raw); err != nil {
-			err = &packages.Error{Status: http.StatusUnprocessableEntity, Msg: "Escribe un número, o déjalo vacío para conservarlas todas."}
+			err = textos.EntregaAConTexto(&packages.Error{Status: http.StatusUnprocessableEntity, Msg: textos.EntregaDPkgKeepNumber.En(idioma.ES)}, textos.EntregaDPkgKeepNumber)
 		}
 	}
 	if err == nil {
@@ -340,7 +374,7 @@ func (s *Server) pkgKeep(w http.ResponseWriter, r *http.Request, ref vbase.Proje
 		s.pkgFail(w, r, err)
 		return
 	}
-	s.auditPackage(r.Context(), ref.Project, "package.settings", "@"+ref.Org.Slug+"/"+pkg.Name, map[string]any{"conservar": keep})
+	s.auditPackage(r.Context(), ref.Project, "package.settings", pkgFullName(pkg.Format, ref.Org.Slug, pkg.Name), map[string]any{"conservar": keep})
 	s.setFlash(w, "paquete-ajustes")
 	http.Redirect(w, r, ref.Base()+"/paquetes/"+pkg.Format+"/"+url.PathEscape(pkg.Name), http.StatusSeeOther)
 }

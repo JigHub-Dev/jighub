@@ -9,6 +9,7 @@ import (
 
 	"jighub/internal/jigd"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // maxMissingChecks acota las preguntas a jig por una vista previa: un README con cientos de imágenes no las comprueba todas.
@@ -60,7 +61,7 @@ func (s *Server) markMissingImages(ctx context.Context, p store.Project, tx uint
 		if a := reAlt.FindStringSubmatch(tag); a != nil && a[1] != "" {
 			alt = " (" + a[1] + ")" // ya viene escapado
 		}
-		return `<span class="img-ausente" role="note">La imagen «` + html.EscapeString(rel) + `»` + alt +
-			` todavía no está en el tronco: se verá cuando entre.</span>`
+		return `<span class="img-ausente" role="note">` + textos.ProyectoVariosImagenAusente.T(ctx, html.EscapeString(rel)) + alt +
+			textos.ProyectoVariosAunNoEnTronco.T(ctx) + `</span>`
 	})
 }

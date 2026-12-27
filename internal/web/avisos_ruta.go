@@ -7,8 +7,10 @@ import (
 	"errors"
 	"net/http"
 
+	"jighub/internal/idioma"
 	"jighub/internal/pathwatch"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 	"jighub/internal/web/vistas/vcuentas"
 )
@@ -29,22 +31,22 @@ func (s *Server) pathWatchPage(w http.ResponseWriter, r *http.Request, ref vbase
 	paths, err := s.pathWatches().List(r.Context(), ref.Project.ID, u.ID)
 	if err != nil {
 		s.logErr(r, err)
-		s.fail(w, r, http.StatusServiceUnavailable, "No pudimos leer tus avisos", "Vuelve a cargar en unos segundos.")
+		s.fail(w, r, http.StatusServiceUnavailable, textos.EnjambreAgentesRutaSinLeer.T(r.Context()), textos.EnjambreAgentesRutaRecarga.T(r.Context()))
 		return
 	}
 	vm := vcuentas.PathWatchVM{Base: ref.Base() + "/avisos-de-ruta",
-		Page: s.lite(w, r, ref, u, "codigo", "Rutas que sigues", vbase.Crumb{Label: "Rutas que sigues"})}
+		Page: s.lite(w, r, ref, u, "codigo", textos.EnjambreAgentesRutasQueSigues.T(r.Context()), vbase.Crumb{Label: textos.EnjambreAgentesRutasQueSigues.T(r.Context())})}
 	for _, p := range paths {
 		vm.Paths = append(vm.Paths, vcuentas.PathWatchRow{Path: p, History: vbase.CodeLinks{Base: ref.Base(), AtTip: true}.History(p)})
 	}
 	code, err := s.codeWatches().List(r.Context(), ref.Project.ID, u.ID)
 	if err != nil {
 		s.logErr(r, err)
-		s.fail(w, r, http.StatusServiceUnavailable, "No pudimos leer tus avisos", "Vuelve a cargar en unos segundos.")
+		s.fail(w, r, http.StatusServiceUnavailable, textos.EnjambreAgentesRutaSinLeer.T(r.Context()), textos.EnjambreAgentesRutaRecarga.T(r.Context()))
 		return
 	}
 	for _, c := range code {
-		vm.Code = append(vm.Code, vcuentas.CodeWatchRow{ID: c.ID.String(), Path: c.Path, What: codeWhat(c), Lost: c.Lost, Users: c.Users,
+		vm.Code = append(vm.Code, vcuentas.CodeWatchRow{ID: c.ID.String(), Path: c.Path, What: codeWhat(r.Context(), c), Lost: c.Lost, Users: c.Users,
 			History: vbase.CodeLinks{Base: ref.Base(), AtTip: true}.History(c.Path)})
 	}
 	q := r.URL.Query()
@@ -59,7 +61,7 @@ func (s *Server) pathWatchSave(w http.ResponseWriter, r *http.Request, ref vbase
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, 16<<10)
 	if err := r.ParseForm(); err != nil {
-		s.fail(w, r, http.StatusBadRequest, "No entendimos ese formulario", "Recarga la página e inténtalo otra vez.")
+		s.fail(w, r, http.StatusBadRequest, textos.EnjambreAgentesRutaFormulario.T(r.Context()), textos.EnjambreAgentesRutaOtraVez.T(r.Context()))
 		return
 	}
 	ctx := r.Context()
@@ -83,16 +85,16 @@ func (s *Server) pathWatchSave(w http.ResponseWriter, r *http.Request, ref vbase
 	}
 	switch {
 	case errors.Is(err, pathwatch.ErrPath):
-		s.fail(w, r, http.StatusUnprocessableEntity, "Esa ruta no vale", err.Error())
+		s.fail(w, r, http.StatusUnprocessableEntity, textos.EnjambreAgentesRutaNoVale.T(r.Context()), idioma.Mensaje(ctx, err))
 		return
 	case errors.Is(err, pathwatch.ErrLimit):
-		s.fail(w, r, http.StatusTooManyRequests, "No se puede", err.Error())
+		s.fail(w, r, http.StatusTooManyRequests, textos.EnjambreAgentesRutaNoSePuede.T(r.Context()), idioma.Mensaje(ctx, err))
 		return
 	case err != nil:
 		s.logErr(r, err)
-		s.fail(w, r, http.StatusServiceUnavailable, "No se pudo guardar", "Vuelve a intentarlo en unos segundos.")
+		s.fail(w, r, http.StatusServiceUnavailable, textos.EnjambreAgentesRutaNoGuardo.T(r.Context()), textos.EnjambreAgentesRutaReintenta.T(r.Context()))
 		return
 	}
-	s.avisoSet(w, "ok", "Guardado.")
+	s.avisoSet(w, "ok", textos.EnjambreAgentesRutaGuardado.T(r.Context()))
 	http.Redirect(w, r, back, http.StatusSeeOther)
 }

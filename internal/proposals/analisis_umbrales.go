@@ -10,6 +10,7 @@ import (
 
 	"jighub/internal/analysis"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 func (s *Service) analysisResults(ctx context.Context, p store.Project, pr Proposal) ([]analysis.ThresholdResult, error) {
@@ -31,7 +32,7 @@ func (s *Service) analysisGuard(ctx context.Context, p store.Project, pr Proposa
 	if err != nil || why == "" {
 		return err // ante la duda, no se une
 	}
-	return fail("%s Este proyecto no deja unir sin cumplirlo. No se unió.", why)
+	return diTexto1(textos.RevisionAgentesUmbralNoSeUnio, why)
 }
 
 // needAnalysis pone un punto por umbral. El detalle solo lo ve quien puede unir, que es quien ve los resultados: a los demás
@@ -44,8 +45,9 @@ func (s *Service) needAnalysis(ctx context.Context, p store.Project, pr Proposal
 	for i, r := range results {
 		if !who.CanLand {
 			if r.Blocks {
-				add(MergeNeed{Key: "analysis", State: NeedMissing, Optional: true, Title: "Hay comprobaciones de análisis que solo ve quien puede entrar cambios",
-					Who: whoLander})
+				n := needOf("analysis", NeedMissing, says(textos.RevisionAgentesUmbralOculto), nil, nil, nil).optional()
+				n.Who = whoLander // In lo traduce
+				add(n)
 				return nil
 			}
 			continue
@@ -53,14 +55,14 @@ func (s *Service) needAnalysis(ctx context.Context, p store.Project, pr Proposal
 		n := MergeNeed{Key: "analysis-" + strconv.Itoa(i+1), State: NeedDone, Title: r.Name(), Detail: r.Detail}
 		if r.State != analysis.ThresholdPass {
 			n.State, n.Optional, n.Who = NeedMissing, !r.Blocks, "@"+pr.Author.Handle
+			say := says(textos.RevisionAgentesUmbralEnviar)
 			if r.State == analysis.ThresholdFail {
-				n.Action = "Arréglalo y sube una versión nueva con sus informes."
+				say = says(textos.RevisionAgentesUmbralArreglar)
 				if r.Blocks {
 					n.State = NeedBlocked
 				}
-			} else {
-				n.Action = "Envía el informe de esta versión (jh analisis, API o MCP)."
 			}
+			n.Action, n.say[3] = say.es(), say
 		}
 		add(n)
 	}

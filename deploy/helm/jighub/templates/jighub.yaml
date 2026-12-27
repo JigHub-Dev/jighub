@@ -54,6 +54,9 @@ spec:
             {{- if .Values.regex }}
             - { name: JIGHUB_REGEX, value: "true" }
             {{- end }}
+            {{- with .Values.codeSearch }}
+            - { name: JIGHUB_CODE_SEARCH, value: {{ . | quote }} }
+            {{- end }}
             {{- if .Values.issueImages }}
             - { name: JIGHUB_ISSUE_IMAGES, value: "true" }
             {{- end }}
@@ -83,7 +86,7 @@ spec:
             - { name: JIGHUB_BACKUP_REQUEST_FILE, value: /data/pedir-respaldo }
             {{- end }}
             {{- /* Lo que el chart ya pone: repetirlo en jighubEnv daría dos entradas con el mismo nombre. */}}
-            {{- $propias := list "JIGHUB_BASE_URL" "JIGHUB_JIGD_URL" "JIGHUB_JIGD_PUBLIC_URL" "JIGHUB_JIGD_AUDIENCE" "JIGHUB_ORG_SLUG" "JIGHUB_ORG_NAME" "JIGHUB_ORG_VISIBILITY" "JIGHUB_SIGNUP" "JIGHUB_SIGNUP_DOMAINS" "JIGHUB_SIGNUP_BLOCKED_DOMAINS" "JIGHUB_TRAFFIC" "JIGHUB_UPDATE_CHECK_URL" "JIGHUB_JH" "JIGHUB_PUSH" "JIGHUB_REGEX" "JIGHUB_ISSUE_IMAGES" "JIGHUB_REQUIRE_DPOP" "JIGHUB_DB_MAX_CONNS" "JIGHUB_IMPORT_DIR" "JIGHUB_IMPORT_MAX_MB" "JIGHUB_MAX_FILES" "JIGHUB_LAND_MAX_MB" "JIGHUB_IMPORT_ALLOW_PRIVATE" "JIGHUB_IMPORT_ALLOW_HTTP" "JIGHUB_TRUSTED_PROXIES" "JIGHUB_CLIENT_IP_HEADER" "JIGHUB_SITES_DOMAIN" "JIGHUB_BACKUP_STATUS_DIR" "JIGHUB_BACKUP_REQUEST_FILE" }}
+            {{- $propias := list "JIGHUB_BASE_URL" "JIGHUB_JIGD_URL" "JIGHUB_JIGD_PUBLIC_URL" "JIGHUB_JIGD_AUDIENCE" "JIGHUB_ORG_SLUG" "JIGHUB_ORG_NAME" "JIGHUB_ORG_VISIBILITY" "JIGHUB_SIGNUP" "JIGHUB_SIGNUP_DOMAINS" "JIGHUB_SIGNUP_BLOCKED_DOMAINS" "JIGHUB_TRAFFIC" "JIGHUB_UPDATE_CHECK_URL" "JIGHUB_JH" "JIGHUB_PUSH" "JIGHUB_REGEX" "JIGHUB_CODE_SEARCH" "JIGHUB_ISSUE_IMAGES" "JIGHUB_REQUIRE_DPOP" "JIGHUB_DB_MAX_CONNS" "JIGHUB_IMPORT_DIR" "JIGHUB_IMPORT_MAX_MB" "JIGHUB_MAX_FILES" "JIGHUB_LAND_MAX_MB" "JIGHUB_IMPORT_ALLOW_PRIVATE" "JIGHUB_IMPORT_ALLOW_HTTP" "JIGHUB_TRUSTED_PROXIES" "JIGHUB_CLIENT_IP_HEADER" "JIGHUB_SITES_DOMAIN" "JIGHUB_BACKUP_STATUS_DIR" "JIGHUB_BACKUP_REQUEST_FILE" }}
             {{- range $nombre, $valor := .Values.jighubEnv }}
             {{- if has $nombre $propias }}{{ fail (printf "jighubEnv.%s: el chart ya la pone; usa su valor propio en values.yaml" $nombre) }}{{ end }}
             {{- /* Un número grande llega como flotante y saldría en notación científica. */}}
@@ -114,6 +117,9 @@ spec:
             {{- end }}
             - { name: JIGD_JWKS_FETCH, value: "http://127.0.0.1:8080/.well-known/jwks.json" }
             - { name: JIGD_TRUSTED_PROXIES, value: {{ .Values.jigdTrustedProxies | default "" | quote }} }
+            {{- if .Values.jigdCodeSearch }}
+            - { name: JIGHUBD_CODE_SEARCH, value: "true" }
+            {{- end }}
             {{- with .Values.jigdDiskFullFile }}
             - { name: JIGD_DISK_FULL_FILE, value: {{ . | quote }} }
             {{- end }}
@@ -196,7 +202,7 @@ spec:
         # Un Ingress no limita cuántas van a la vez: allí /v1/git_mirror pasa de una en una y /v1/git_bundle de cuatro en cuatro
         # (cargan memoria en jigd). Ponlo en tu controlador de ingress si hay cuentas en las que no confías.
         paths:
-          {{- range list "health" "auth-info" "trunk_tree" "trunk_records" "trunk_blobs" "blob_missing" "blob_put" "land" "log" "show" "diff" "cat" "tree" "blame" "why" "ping" "git_mirror" "git_bundle" "git_bundle_put" "git_bundle_apply" "history_base" "history_missing" "history_put" "history_pack" "history_apply" "push_state" "push_apply" "tip" "events" "runner_claim" "runner_heartbeat" "job_tree" "blob_get" "runner_result" }}
+          {{- range list "health" "auth-info" "trunk_tree" "trunk_records" "trunk_blobs" "blob_missing" "blob_put" "land" "log" "show" "diff" "cat" "tree" "blame" "why" "ping" "git_mirror" "git_bundle" "git_bundle_put" "git_bundle_apply" "history_base" "history_missing" "history_put" "history_pack" "history_apply" "push_state" "push_apply" "tip" "events" "runner_claim" "runner_heartbeat" "job_tree" "blob_get" "runner_result" "verify_status" "runs" "verify_now" }}
           - { path: /v1/{{ . }}, pathType: Exact, backend: { service: { name: {{ $.Release.Name }}, port: { name: jigd } } } }
           {{- end }}
           {{- if eq .Values.motor "jighubd" }}

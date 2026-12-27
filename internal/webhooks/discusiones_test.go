@@ -18,7 +18,7 @@ func TestEventosDeDiscusion(t *testing.T) {
 	r := newRecv(200)
 	defer r.srv.Close()
 	sc := webhooks.Scope{OrgID: e.org.ID, ProjectID: &e.p.ID}
-	if _, _, err := e.s.Create(e.ctx, sc, nil, webhooks.Input{Name: "d", URL: r.srv.URL, Events: []string{webhooks.DiscussionCreated, webhooks.DiscussionAnswered, webhooks.DiscussionUnanswered}}); err != nil {
+	if _, _, err := e.s.Create(e.ctx, sc, nil, webhooks.Input{Name: "d", URL: r.srv.URL, Events: []string{webhooks.DiscussionCreated, webhooks.DiscussionAnswered, webhooks.DiscussionUnanswered, webhooks.CommentCreated}}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := e.pool.Exec(e.ctx, `UPDATE projects SET discussions_on = true`); err != nil {
@@ -68,12 +68,22 @@ func TestEventosDeDiscusion(t *testing.T) {
 	if third.Type != webhooks.DiscussionUnanswered || third.Data["title"] != "¿Cómo se instala?" {
 		t.Fatalf("sin respuesta: %+v", third)
 	}
+	comment := func() {
+		id := uuid.New()
+		b.Hook(e.ctx, conv.Occurrence{Subject: conv.Subject{Project: conv.Project{ID: e.p.ID, OrgID: e.org.ID}, Kind: "discussion", Key: "1"},
+			Actor: conv.Actor{Kind: "person", Name: "ana"}, Kind: "comment", CommentID: &id, Body: "vale"})
+	}
+	comment()
+	if n := r.count(); n != 4 {
+		t.Fatalf("un comentario en una discusión a la vista avisa: %d", n)
+	}
 	if err := e.q.HideDiscussion(e.ctx, store.HideDiscussionParams{ProjectID: e.p.ID, Number: 1}); err != nil {
 		t.Fatal(err)
 	}
 	happens("answer_marked", nil)
 	happens("answer_unmarked", nil)
-	if n := r.count(); n != 3 {
+	comment()
+	if n := r.count(); n != 4 {
 		t.Fatalf("de una oculta no sale nada: %d", n)
 	}
 	// Lo ya anotado de ella tampoco se recoge después.

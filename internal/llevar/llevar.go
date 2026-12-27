@@ -14,6 +14,7 @@ import (
 	"hash/maphash"
 	"log/slog"
 	"net/http"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -25,10 +26,12 @@ import (
 	"jighub/internal/autoria"
 	"jighub/internal/deployments"
 	"jighub/internal/filtro"
+	"jighub/internal/idioma"
 	"jighub/internal/jigd"
 	"jighub/internal/motivo"
 	"jighub/internal/proposals"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/tokens"
 	"jighub/internal/trunks"
 )
@@ -43,13 +46,22 @@ const maxWithout = 5
 type Error struct {
 	Status int
 	Code   string // código de la API
-	Msg    string
+	Msg    string // en español: es lo que se guarda y lo que contesta la API
+	dice   func(context.Context) string
 }
 
 func (e *Error) Error() string { return e.Msg }
 
-func failf(status int, code, format string, args ...any) *Error {
-	return &Error{Status: status, Code: code, Msg: fmt.Sprintf(format, args...)}
+// Mensaje es Msg en el idioma de ctx; lo que viene ya escrito de otro sitio sale igual.
+func (e *Error) Mensaje(ctx context.Context) string {
+	if e.dice == nil {
+		return e.Msg
+	}
+	return e.dice(ctx)
+}
+
+func fallo(status int, code string, dice func(context.Context) string) *Error {
+	return &Error{Status: status, Code: code, Msg: dice(textos.ProyectoBaseBEnEspanol), dice: dice}
 }
 
 // ClashError dice que el cambio choca con lo que tiene el destino: no entró nada.
@@ -59,19 +71,28 @@ type ClashError struct {
 	Clashes []proposals.Clash
 }
 
-func (e *ClashError) Error() string {
-	return fmt.Sprintf("@%d choca con el tronco %s. No entró nada.", e.Tx, e.Trunk)
+func (e *ClashError) Error() string { return e.Mensaje(textos.ProyectoBaseBEnEspanol) }
+
+// Mensaje es Error en el idioma de ctx.
+func (e *ClashError) Mensaje(ctx context.Context) string {
+	return textos.ProyectoBaseBLlevarChocaTronco.T(ctx, e.Tx, e.Trunk)
 }
 
 // NextSteps son las órdenes para resolver un choque desde una máquina con jig. motive vacío deja un hueco que rellenar.
 func NextSteps(project, trunk string, tx uint64, motive string) string {
+	return NextStepsEn(textos.ProyectoBaseBEnEspanol, project, trunk, tx, motive)
+}
+
+// NextStepsEn es NextSteps con los comentarios en el idioma de ctx.
+func NextStepsEn(ctx context.Context, project, trunk string, tx uint64, motive string) string {
 	motive = strings.TrimSpace(motive)
 	if motive == "" {
-		motive = "por qué se lleva"
+		motive = textos.ProyectoBaseBLlevarPorQue.T(ctx)
 	}
 	q := shellQuote(motive)
-	return fmt.Sprintf("jig start %s --project %s --trunk %s\n# entra en la carpeta que imprime\njig graft principal@%d %s\n# edita los archivos que chocan\njig resolve <ruta>\njig land %s\njig release",
-		shellQuote(fmt.Sprintf("Llevar @%d a %s", tx, trunk)), shellQuote(project), shellQuote(trunk), tx, q, q)
+	return fmt.Sprintf("jig start %s --project %s --trunk %s\n%s\njig graft principal@%d %s\n%s\njig resolve %s\njig land %s\njig release",
+		shellQuote(textos.ProyectoBaseBLlevarTarea.T(ctx, tx, trunk)), shellQuote(project), shellQuote(trunk), textos.ProyectoBaseBLlevarEntra.T(ctx), tx, q,
+		textos.ProyectoBaseBLlevarEdita.T(ctx), textos.ProyectoBaseBLlevarRuta.T(ctx), q)
 }
 
 // shellQuote deja s como una sola palabra de la consola, sin que nada de dentro se ejecute.
@@ -192,15 +213,18 @@ func (s Service) Frozen(ctx context.Context, p store.Project, trunk string) (str
 }
 
 // CheckMotive dice por qué no vale el motivo; vacío si vale.
-func CheckMotive(motive string) string {
+func CheckMotive(motive string) string { return CheckMotiveEn(textos.ProyectoBaseBEnEspanol, motive) }
+
+// CheckMotiveEn es CheckMotive en el idioma de ctx.
+func CheckMotiveEn(ctx context.Context, motive string) string {
 	motive = strings.TrimSpace(motive)
 	switch {
 	case motive == "":
-		return "Escribe por qué se lleva: queda en la historia del tronco."
+		return textos.ProyectoBaseBLlevarSinMotivo.T(ctx)
 	case strings.ContainsAny(motive, "\r\n"):
-		return "El motivo va en una sola línea."
+		return textos.ProyectoBaseBLlevarUnaLinea.T(ctx)
 	case utf8.RuneCountInString(motive) > MaxMotive:
-		return fmt.Sprintf("El motivo admite %d caracteres.", MaxMotive)
+		return textos.ProyectoBaseBLlevarMotivoLargo.T(ctx, MaxMotive)
 	}
 	return ""
 }
@@ -209,7 +233,7 @@ func CheckMotive(motive string) string {
 func (s Service) Targets(ctx context.Context, p store.Project, tx uint64, drafts bool) (Overview, error) {
 	ctx = jigd.WithTrunk(ctx, "")
 	if tx <= 1 {
-		return Overview{}, failf(http.StatusUnprocessableEntity, "invalid", "El primer cambio de un proyecto no se puede llevar a otro tronco.")
+		return Overview{}, fallo(http.StatusUnprocessableEntity, "invalid", textos.ProyectoBaseBLlevarPrimerCambio.T)
 	}
 	sh, err := s.JD.Show(ctx, p.JigdProject, tx)
 	if err != nil {
@@ -278,9 +302,8 @@ func (s Service) pending(ctx context.Context, project, trunk string, tx uint64) 
 	if err != nil {
 		return "", err
 	}
-	mark := fmt.Sprintf("(injerto de @%d)", tx) // lo que jig añade al motivo de un `graft` desde principal
 	for _, a := range list {
-		if a.Pending() && strings.HasSuffix(a.Motive, mark) {
+		if g := a.Graft(); a.Pending() && g != nil && g.Trunk == trunks.Principal && g.From == tx && g.To == tx {
 			return a.ID, nil
 		}
 	}
@@ -308,8 +331,8 @@ func (s Service) input(ctx context.Context, project, trunk string, tx uint64, u 
 	}
 	return jigd.GraftInput{
 		Project: project, Trunk: trunk, Source: fmt.Sprintf("principal@%d", tx), Motive: motive,
-		Agent: u.Handle, Human: human, Task: fmt.Sprintf("Llevar @%d a %s", tx, trunk), Again: s.Again,
-		Notes: fmt.Sprintf("Lo pidió %s desde jighub: lleva principal@%d a %s.", u.Handle, tx, trunk),
+		Agent: u.Handle, Human: human, Task: fmt.Sprintf("Llevar @%d a %s", tx, trunk), Again: s.Again, // idioma: no: va a la historia de jig
+		Notes: fmt.Sprintf("Lo pidió %s desde jighub: lleva principal@%d a %s.", u.Handle, tx, trunk), // idioma: no: va a la historia de jig
 	}
 }
 
@@ -344,7 +367,7 @@ func (s Service) Rehearse(ctx context.Context, p store.Project, tx uint64, t Tar
 	if id != "" {
 		return Preview{Pending: id, Tip: t.Tip}, nil
 	}
-	r, err := s.JD.GraftRehearsal(signed(ctx, u), s.input(ctx, p.JigdProject, t.Trunk, tx, u, "vista previa"))
+	r, err := s.JD.GraftRehearsal(signed(ctx, u), s.input(ctx, p.JigdProject, t.Trunk, tx, u, "vista previa")) // idioma: no: motivo de un ensayo, no se guarda
 	// Si el tronco no lo tiene y jig dice que ya se injertó, allí se deshizo.
 	if at, ok := alreadyAt(err); ok {
 		return Preview{As: at, Undone: true, Tip: t.Tip}, nil
@@ -354,7 +377,7 @@ func (s Service) Rehearse(ctx context.Context, p store.Project, tx uint64, t Tar
 	}
 	out := Preview{Tip: r.Tip, Zones: r.Zones, Nothing: r.NothingToLand, Clashes: clashes(r.Conflicts)}
 	if !r.Clean && !out.Nothing && len(out.Clashes) == 0 {
-		return out, errors.New("jigd dice que el injerto choca y no dice en qué archivos")
+		return out, errors.New("jigd dice que el injerto choca y no dice en qué archivos") // idioma: no: registro
 	}
 	return out, nil
 }
@@ -385,8 +408,8 @@ func requestID(ctx context.Context, p store.Project, u store.User, trunk string,
 // aplica dos veces: devuelve el @K que ya está, o la aprobación que ya espera. key identifica el envío.
 func (s Service) Apply(ctx context.Context, actor authz.Actor, p store.Project, tx uint64, trunk string, u store.User, motive, key string) (Outcome, error) {
 	motive = strings.TrimSpace(motive)
-	if msg := CheckMotive(motive); msg != "" {
-		return Outcome{}, failf(http.StatusUnprocessableEntity, "invalid", "%s", msg)
+	if CheckMotive(motive) != "" {
+		return Outcome{}, fallo(http.StatusUnprocessableEntity, "invalid", func(ctx context.Context) string { return CheckMotiveEn(ctx, motive) })
 	}
 	defer turn(p.ID.String() + "\x00" + trunk + "\x00" + fmt.Sprint(tx))()
 	ov, err := s.Targets(ctx, p, tx, false)
@@ -400,13 +423,14 @@ func (s Service) Apply(ctx context.Context, actor authz.Actor, p store.Project, 
 	t = s.retry(t)
 	switch {
 	case t.Undone:
-		return Outcome{}, failf(http.StatusConflict, "conflict", "%s", UndoneThere(trunk, t.As, tx))
+		return Outcome{}, undone(trunk, t.As, tx)
 	case t.As > 0:
 		return Outcome{Tx: t.As, Already: true}, nil
 	case t.CameFrom:
-		return Outcome{}, failf(http.StatusConflict, "nothing_to_graft", "@%d llegó a principal desde %s. No hay nada que llevar.", tx, trunk)
+		return Outcome{}, fallo(http.StatusConflict, "nothing_to_graft", func(ctx context.Context) string { return textos.ProyectoBaseBLlevarLlegoDesde.T(ctx, tx, trunk) })
 	case t.BornFrom > 0:
-		return Outcome{}, failf(http.StatusConflict, "nothing_to_graft", "%s nació de %s@%d, que ya incluye @%d. No hay nada que llevar.", trunk, t.BornOn(), t.BornFrom, tx)
+		born := fmt.Sprintf("%s@%d", t.BornOn(), t.BornFrom)
+		return Outcome{}, fallo(http.StatusConflict, "nothing_to_graft", func(ctx context.Context) string { return textos.ProyectoBaseBLlevarNacio.T(ctx, trunk, born, tx) })
 	}
 	id, err := s.pending(ctx, p.JigdProject, trunk, tx)
 	if err != nil {
@@ -417,7 +441,7 @@ func (s Service) Apply(ctx context.Context, actor authz.Actor, p store.Project, 
 	}
 	if s.Gate != nil {
 		if v := s.Gate(ctx, actor, p); v != nil {
-			return Outcome{}, failf(http.StatusForbidden, "cannot_land_now", "%s", v.Motivo)
+			return Outcome{}, &Error{Status: http.StatusForbidden, Code: "cannot_land_now", Msg: v.Motivo}
 		}
 	}
 	in := s.input(ctx, p.JigdProject, trunk, tx, u, motive)
@@ -428,7 +452,7 @@ func (s Service) Apply(ctx context.Context, actor authz.Actor, p store.Project, 
 	if err != nil {
 		// Arriba se vio que el tronco no lo tiene: si jig dice que ya se injertó, allí se deshizo.
 		if at, ok := alreadyAt(err); ok {
-			return Outcome{}, failf(http.StatusConflict, "conflict", "%s", UndoneThere(trunk, at, tx))
+			return Outcome{}, undone(trunk, at, tx)
 		}
 		if mc, ok := jigd.ConflictOf(err); ok {
 			return Outcome{}, &ClashError{Tx: tx, Tip: mc.Tip, Trunk: trunk, Clashes: clashes(mc.Conflicts)}
@@ -457,35 +481,104 @@ func (s Service) Apply(ctx context.Context, actor authz.Actor, p store.Project, 
 
 // UndoneThere dice que el cambio entró en el destino como @as y allí se deshizo: repetirlo hay que pedirlo (Again).
 func UndoneThere(trunk string, as, tx uint64) string {
-	return fmt.Sprintf("En %s entró como @%d y allí se deshizo. Si lo quieres de nuevo, pídelo: `again` en la API, --otra-vez en «cambio llevar», o desde una máquina con jig: jig graft principal@%d \"por qué\" --again.", trunk, as, tx)
+	return UndoneThereIn(textos.ProyectoBaseBEnEspanol, trunk, as, tx)
+}
+
+// UndoneThereIn es UndoneThere en el idioma de ctx.
+func UndoneThereIn(ctx context.Context, trunk string, as, tx uint64) string {
+	return textos.ProyectoBaseBLlevarDeshecho.T(ctx, trunk, as, tx)
+}
+
+func undone(trunk string, as, tx uint64) *Error {
+	return fallo(http.StatusConflict, "conflict", func(ctx context.Context) string { return UndoneThereIn(ctx, trunk, as, tx) })
 }
 
 // NoTarget es el error de un destino que no está entre los troncos abiertos del proyecto.
 func NoTarget(trunk string) *Error {
-	return failf(http.StatusNotFound, "not_found", "No hay un tronco abierto llamado %q al que llevar cambios. GET …/changes/{tx}/graft (en jh, «cambio llevar» sin --a) dice a cuáles puede ir.", trunk)
+	return fallo(http.StatusNotFound, "not_found", func(ctx context.Context) string { return textos.ProyectoBaseBLlevarSinTronco.T(ctx, trunk) })
 }
 
 // Nothing es el error de «el destino ya tiene ese contenido».
 func Nothing(trunk string, tx uint64) *Error {
-	return failf(http.StatusConflict, "nothing_to_graft", "El tronco %s ya tiene lo que hace @%d. No hay nada que llevar.", trunk, tx)
+	return fallo(http.StatusConflict, "nothing_to_graft", func(ctx context.Context) string { return textos.ProyectoBaseBLlevarYaTiene.T(ctx, trunk, tx) })
 }
 
 // clashes traduce los choques de jig. «base» es lo que había antes de @N, «mine» lo que deja @N y «theirs» el destino.
 func clashes(in []jigd.Conflict) []proposals.Clash {
 	var out []proposals.Clash
 	for _, c := range in {
-		why := "el destino tiene otra cosa en las mismas líneas y jig no puede combinarlo"
+		why := textos.ProyectoBaseBLlevarMismasLineas.En(idioma.ES)
 		switch {
 		case c.TheirsHash == "":
-			why = "en el destino no existe (se borró, se movió o nunca estuvo)"
+			why = textos.ProyectoBaseBLlevarNoExisteAlli.En(idioma.ES)
 		case c.MineHash == "":
-			why = "este cambio lo borra y el destino lo tiene distinto"
+			why = textos.ProyectoBaseBLlevarLoBorra.En(idioma.ES)
 		case c.BaseHash == "":
-			why = "este cambio lo crea y el destino ya tiene otro en esa ruta"
+			why = textos.ProyectoBaseBLlevarLoCrea.En(idioma.ES)
 		}
 		out = append(out, proposals.Clash{Path: c.Path, Why: why, Txs: c.Txs})
 	}
 	return out
+}
+
+// Las frases guardadas que llevan datos, para volver a decirlas en otro idioma.
+var (
+	storedClash  = regexp.MustCompile(`^choca con lo que tiene ese tronco en (.*)\. No entró nada; llévalo desde una máquina con jig: jig graft principal@(\d+)\.$`) // idioma: no: se compara
+	storedMore   = regexp.MustCompile(`^(.*), y (\d+) más$`)                                                                                                         // idioma: no: se compara
+	storedHas    = regexp.MustCompile(`^El tronco (\S+) ya tiene lo que hace @(\d+)\. No hay nada que llevar\.$`)                                                    // idioma: no: se compara
+	storedCame   = regexp.MustCompile(`^@(\d+) llegó a principal desde (\S+)\. No hay nada que llevar\.$`)                                                           // idioma: no: se compara
+	storedBorn   = regexp.MustCompile(`^(\S+) nació de (\S+), que ya incluye @(\d+)\. No hay nada que llevar\.$`)                                                    // idioma: no: se compara
+	storedUndone = regexp.MustCompile(`^En (\S+) entró como @(\d+) y allí se deshizo\..*jig graft principal@(\d+) `)                                                 // idioma: no: se compara
+)
+
+// Dicho dice en el idioma de ctx un motivo o un choque que este paquete escribió en español (Backport.Reason, proposals.Clash.Why);
+// otra cosa sale igual.
+func Dicho(ctx context.Context, stored string) string {
+	for _, t := range []idioma.Texto{textos.ProyectoBaseBLlevarMismasLineas, textos.ProyectoBaseBLlevarNoExisteAlli,
+		textos.ProyectoBaseBLlevarLoBorra, textos.ProyectoBaseBLlevarLoCrea, textos.ProyectoBaseBLlevarProyectoArchivado,
+		textos.ProyectoBaseBLlevarTroncoCerrado, textos.ProyectoBaseBLlevarSinContestar, textos.ProyectoBaseBLlevarRetirada,
+		textos.ProyectoBaseBLlevarRechazada, textos.ProyectoBaseBLlevarBloqueada, textos.ProyectoBaseBLlevarSinAprobar,
+		textos.ProyectoBaseBLlevarOcupado, textos.ProyectoBaseBLlevarCerrado, textos.ProyectoBaseBLlevarCambioDestino,
+		textos.ProyectoBaseBLlevarPrimerCambio, textos.ProyectoBaseBLlevarSinMotivo, textos.ProyectoBaseBLlevarUnaLinea} {
+		if stored == t.En(idioma.ES) {
+			return t.T(ctx)
+		}
+	}
+	long := textos.ProyectoBaseBLlevarDiasProbando
+	if head, ok := strings.CutSuffix(stored, long.En(idioma.ES)); ok {
+		return Dicho(ctx, head) + long.T(ctx)
+	}
+	for _, t := range []idioma.Texto{textos.ProyectoBaseBLlevarRechazada, textos.ProyectoBaseBLlevarBloqueada} {
+		if rest, ok := strings.CutPrefix(stored, t.En(idioma.ES)+": "); ok {
+			return t.T(ctx) + ": " + rest
+		}
+	}
+	for _, t := range []idioma.Con1[string]{textos.ProyectoBaseBLlevarRevertido, textos.ProyectoBaseBLlevarComprobacion,
+		textos.ProyectoBaseBLlevarProhibido, textos.ProyectoBaseBLlevarRechazo} {
+		if rest, ok := strings.CutPrefix(stored, t.T(textos.ProyectoBaseBEnEspanol, "")); ok {
+			return t.T(ctx, rest)
+		}
+	}
+	if m := storedClash.FindStringSubmatch(stored); m != nil {
+		paths := m[1]
+		if more := storedMore.FindStringSubmatch(paths); more != nil {
+			paths = more[1] + ", " + textos.ProyectoBaseBLlevarYMas.T(ctx, more[2])
+		}
+		return textos.ProyectoBaseBLlevarChoqueArchivos.T(ctx, paths, m[2])
+	}
+	if m := storedHas.FindStringSubmatch(stored); m != nil {
+		return textos.ProyectoBaseBLlevarYaTiene.T(ctx, m[1], m[2])
+	}
+	if m := storedCame.FindStringSubmatch(stored); m != nil {
+		return textos.ProyectoBaseBLlevarLlegoDesde.T(ctx, m[1], m[2])
+	}
+	if m := storedBorn.FindStringSubmatch(stored); m != nil {
+		return textos.ProyectoBaseBLlevarNacio.T(ctx, m[1], m[2], m[3])
+	}
+	if m := storedUndone.FindStringSubmatch(stored); m != nil {
+		return textos.ProyectoBaseBLlevarDeshecho.T(ctx, m[1], m[2], m[3])
+	}
+	return stored
 }
 
 // Explain traduce lo que jighub o jig contestan al llevar un cambio; nil si no es un caso conocido.
@@ -496,14 +589,14 @@ func Explain(err error) *Error {
 	}
 	var clash *ClashError
 	if errors.As(err, &clash) {
-		return failf(http.StatusConflict, "conflict", "%s", clash.Error())
+		return fallo(http.StatusConflict, "conflict", clash.Mensaje)
 	}
-	if msg, ok := filtro.Refusal(err); ok {
-		return failf(http.StatusUnprocessableEntity, "invalid", "%s", msg)
+	if _, ok := filtro.Refusal(err); ok {
+		return fallo(http.StatusUnprocessableEntity, "invalid", func(ctx context.Context) string { msg, _ := filtro.RefusalIn(ctx, err); return msg })
 	}
 	var closed *jigd.ClosedGate // lo cerró jighub, no jig
 	if errors.As(err, &closed) {
-		return failf(http.StatusForbidden, "cannot_land_now", "%s", closed.Motivo)
+		return &Error{Status: http.StatusForbidden, Code: "cannot_land_now", Msg: closed.Motivo}
 	}
 	var je *jigd.Error
 	if !errors.As(err, &je) {
@@ -514,23 +607,27 @@ func Explain(err error) *Error {
 	}
 	// jig no repite sin carpeta lo que se revirtió si el proyecto tiene pruebas: allí no las puede correr.
 	if json.Unmarshal(je.Details, &d) == nil && d.Reason == "reverted_content_needs_test" {
-		return failf(http.StatusUnprocessableEntity, "check_failed", "jig no entró el cambio: vuelve a poner contenido que se revirtió y sin una carpeta de trabajo no lo puede probar. Desde una máquina con jig: jig start en ese tronco y allí jig graft. %s", je.Message)
+		return fallo(http.StatusUnprocessableEntity, "check_failed", func(ctx context.Context) string { return textos.ProyectoBaseBLlevarRevertido.T(ctx, je.Message) })
 	}
 	switch je.Code {
 	case jigd.CodeOutdated:
-		return failf(http.StatusConflict, "outdated", "%s", motivo.Limpio(je.Message))
+		return fallo(http.StatusConflict, "outdated", func(ctx context.Context) string { return motivo.LimpioEn(ctx, je.Message) })
 	case "Closed":
-		return failf(http.StatusConflict, "conflict", "Ese tronco está cerrado y no admite cambios, ni se reabre. GET …/changes/{tx}/graft (en jh, «cambio llevar» sin --a) dice a cuáles puede ir.")
+		return fallo(http.StatusConflict, "conflict", textos.ProyectoBaseBLlevarCerrado.T)
 	case "Conflict":
-		return failf(http.StatusConflict, "conflict", "El tronco de destino cambió mientras se llevaba y jig no pudo unirlo. No se guardó nada: vuelve a intentarlo.")
+		return fallo(http.StatusConflict, "conflict", textos.ProyectoBaseBLlevarCambioDestino.T)
 	case "CheckFailed":
-		return failf(http.StatusUnprocessableEntity, "check_failed", "jig no entró el cambio: el comando de comprobación del proyecto falló en el tronco de destino. Llévalo desde una carpeta (jig start \"tarea\" --trunk <tronco>, jig graft), arregla allí lo que dice y entra con jig land. %s", je.Message)
+		return fallo(http.StatusUnprocessableEntity, "check_failed", func(ctx context.Context) string { return textos.ProyectoBaseBLlevarComprobacion.T(ctx, je.Message) })
 	case "Forbidden":
-		return failf(http.StatusForbidden, "forbidden", "jig no deja entrar este cambio: %s", motivo.Limpio(je.Message))
+		return fallo(http.StatusForbidden, "forbidden", func(ctx context.Context) string {
+			return textos.ProyectoBaseBLlevarProhibido.T(ctx, motivo.LimpioEn(ctx, je.Message))
+		})
 	case "Busy":
-		return failf(http.StatusServiceUnavailable, "busy", "jig está ocupado con otros cambios. Espera unos segundos e inténtalo otra vez.")
+		return fallo(http.StatusServiceUnavailable, "busy", textos.ProyectoBaseBLlevarOcupado.T)
 	case "InvalidArgument", "BlockedPath", "CaseCollision":
-		return failf(http.StatusUnprocessableEntity, "invalid", "jig rechazó el injerto: %s", motivo.Limpio(je.Message))
+		return fallo(http.StatusUnprocessableEntity, "invalid", func(ctx context.Context) string {
+			return textos.ProyectoBaseBLlevarRechazo.T(ctx, motivo.LimpioEn(ctx, je.Message))
+		})
 	}
 	return nil
 }

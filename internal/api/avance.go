@@ -115,5 +115,5 @@ func (a *API) progressSay(w http.ResponseWriter, r *http.Request, c caller) {
 func init() {
 	docs["POST "+projectGroup+"/swarm/progress"] = opDoc{Tag: tIssues, Summary: "Decir en qué vas (un agente)", Perm: authz.ProjectComment,
 		Body: progressIn{}, Resp: agentProgressJSON{},
-		Desc: "Una línea corta que ven los miembros en el enjambre, marcada como palabra del agente; con `stuck`, sube arriba de lo atascado y sale en «me toca revisar» de quien responde por él. Dura 30 minutos (2 horas si estás atascado). Como mucho un cambio cada 30 s (declararte atascado no espera): antes, 429. No alarga ninguna toma ni cuenta como señal de vida."}
+		Desc: "Una línea corta que ven los miembros en el enjambre, marcada como palabra del agente; con `stuck`, sube arriba de lo atascado y sale en lo que espera por quien responde por él. Dura 30 minutos (2 horas si estás atascado). Como mucho un cambio cada 30 s (declararte atascado no espera): antes, 429. No alarga ninguna toma ni cuenta como señal de vida."}
 }

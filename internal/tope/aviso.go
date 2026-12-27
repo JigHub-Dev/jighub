@@ -4,11 +4,15 @@ package tope
 // que no se libera solo, no pasa por aquí: no lleva Retry-After.
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/http"
 	"strconv"
 	"time"
+
+	"jighub/internal/idioma"
+	"jighub/internal/textos"
 )
 
 // RetryIn es cuánto falta, según err, para que vuelva a caber; 0 si no es un tope por tiempo. Lo dicen los errores que tienen
@@ -46,15 +50,18 @@ func Wait(d time.Duration) string {
 	return fmt.Sprintf("%d h %d min", m/60, m%60)
 }
 
-// Every escribe la ventana en la que cuenta un tope: «por minuto», «cada 10 minutos», «por hora», «cada 24 horas».
-func Every(d time.Duration) string {
+// Every escribe en español la ventana en la que cuenta un tope: «por minuto», «cada 10 minutos», «por hora», «cada 24 horas».
+func Every(d time.Duration) string { return EveryIn(idioma.Con(context.Background(), "es"), d) }
+
+// EveryIn es Every en el idioma de ctx.
+func EveryIn(ctx context.Context, d time.Duration) string {
 	switch {
 	case d == time.Minute:
-		return "por minuto"
+		return textos.EnjambreAgentesCadaMinuto.T(ctx)
 	case d == time.Hour:
-		return "por hora"
+		return textos.EnjambreAgentesCadaHora.T(ctx)
 	case d%time.Hour == 0:
-		return fmt.Sprintf("cada %d horas", d/time.Hour)
+		return textos.EnjambreAgentesCadaHoras.T(ctx, int(d/time.Hour))
 	}
-	return fmt.Sprintf("cada %d minutos", d/time.Minute)
+	return textos.EnjambreAgentesCadaMinutos.T(ctx, int(d/time.Minute))
 }

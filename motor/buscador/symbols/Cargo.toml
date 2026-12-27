@@ -1,0 +1,30 @@
+[package]
+name = "find-symbols"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+tree-sitter = "=0.27.3"
+tree-sitter-bash = "=0.25.1"
+tree-sitter-c = "=0.24.2"
+tree-sitter-c-sharp = "=0.25.1"
+tree-sitter-cpp = "=0.23.4"
+tree-sitter-go = "=0.25.0"
+tree-sitter-java = "=0.23.5"
+tree-sitter-javascript = "=0.25.0"
+tree-sitter-kotlin-sg = "=0.4.1"
+tree-sitter-lua = "=0.5.0"
+tree-sitter-php = "=0.26.0"
+tree-sitter-python = "=0.25.0"
+tree-sitter-ruby = "=0.23.1"
+tree-sitter-rust = "=0.24.2"
+tree-sitter-swift = "=0.7.4"
+# The published crate is far behind.
+tree-sitter-templ = { git = "https://github.com/vrischmann/tree-sitter-templ", rev = "14b3c846ca3a48df7c6f56be9b72bba3f855e86f" }
+tree-sitter-typescript = "=0.23.2"
+tree-sitter-zig = "=1.1.2"
+
+[dev-dependencies]
+libc.workspace = true

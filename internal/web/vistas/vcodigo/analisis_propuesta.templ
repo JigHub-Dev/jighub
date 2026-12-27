@@ -3,16 +3,16 @@ package vcodigo
 import (
 	"strconv"
 
+	"jighub/internal/textos"
 	"jighub/internal/analysis"
 	"jighub/internal/web/ui"
-	"jighub/internal/web/vistas/vbase"
 )
 
 // propAnalysisDigest resume en la página de la propuesta los informes de la versión. Lo que dice un resultado vino en el
 // informe: se pinta como texto.
 templ PropAnalysisDigest(files string, rev int, d *analysis.ProposalDigest) {
 	<section aria-labelledby="prop-analisis">
-		<h3 id="prop-analisis">Análisis de la versión { strconv.Itoa(rev) }</h3>
+		<h3 id="prop-analisis">{ textos.RevisionAgentesAnalisisVersion.T(ctx, rev) }</h3>
 		<ul>
 			for _, t := range d.Tools {
 				<li>
@@ -20,23 +20,23 @@ templ PropAnalysisDigest(files string, rev int, d *analysis.ProposalDigest) {
 					if t.Category != "" {
 						<span class="mut">({ t.Category })</span>
 					}
-					: { vbase.Plural(t.Results, "resultado", "resultados") }, { strconv.Itoa(t.New) } sin estar en el principal
+					: { textos.RevisionAgentesAnalisisResultados.T(ctx, t.Results) }, { textos.RevisionAgentesAnalisisSinEstar.T(ctx, t.New) }
 					if t.By != "" {
-						<span class="mut">{ " " }(enviado por { t.By })</span>
+						<span class="mut">{ " " }{ textos.RevisionAgentesAnalisisEnviadoPor.T(ctx, t.By) }</span>
 					}
 					if t.Cut {
-						<span class="mut">{ " " }El informe no cupo entero.</span>
+						<span class="mut">{ " " }{ textos.RevisionAgentesAnalisisNoCupo.T(ctx) }</span>
 					}
 				</li>
 			}
 			if d.HasCoverage {
 				<li>
 					if !d.Measured {
-						Cobertura enviada sin las líneas cambiadas.
+						{ textos.RevisionAgentesAnalisisSinCambiadas.T(ctx) }
 					} else if d.Changed == 0 {
-						La cobertura no mide ninguna de las líneas cambiadas.
+						{ textos.RevisionAgentesAnalisisNoMide.T(ctx) }
 					} else {
-						Cobertura de lo cambiado: { AnalysisPercent(d.Covered, d.Changed) } ({ strconv.FormatInt(d.Covered, 10) } de { strconv.FormatInt(d.Changed, 10) } líneas)
+						{ textos.RevisionAgentesAnalisisCobertura.T(ctx, AnalysisPercent(ctx, d.Covered, d.Changed), strconv.FormatInt(d.Covered, 10), strconv.FormatInt(d.Changed, 10)) }
 					}
 				</li>
 			}
@@ -46,17 +46,17 @@ templ PropAnalysisDigest(files string, rev int, d *analysis.ProposalDigest) {
 				for _, f := range d.New {
 					<li>
 						{{ kind, label := AnalysisBadge(analysis.Finding{Severity: f.Severity, Level: f.Level}) }}
-						@ui.Pill(kind, label)
-						<span class="mono">{ analysisWhere(analysis.Finding{Path: f.Path, Line: int(f.Line)}) }</span>
+						@ui.Pill(kind, label.T(ctx))
+						<span class="mono">{ analysisWhere(ctx, analysis.Finding{Path: f.Path, Line: int(f.Line)}) }</span>
 						<div>{ f.Message }</div>
 						<div class="mut mono">{ f.Tool } { f.RuleID }</div>
 					</li>
 				}
 			</ul>
 			if d.NNew > len(d.New) {
-				<p class="mut">Se nombran { strconv.Itoa(len(d.New)) } de { strconv.Itoa(d.NNew) }.</p>
+				<p class="mut">{ textos.RevisionAgentesAnalisisSeNombran.T(ctx, len(d.New), d.NNew) }</p>
 			}
 		}
-		<p><a href={ templ.SafeURL(files) }>Verlo sobre las líneas en «Archivos»</a></p>
+		<p><a href={ templ.SafeURL(files) }>{ textos.RevisionAgentesAnalisisVerEnArchivos.T(ctx) }</a></p>
 	</section>
 }

@@ -1,13 +1,14 @@
 package vrevision
 
 import (
+	"context"
 	"strconv"
 	"strings"
 
+	"jighub/internal/textos"
 	"jighub/internal/web/ui"
 	"jighub/internal/web/vistas/vbase"
 	"jighub/internal/web/vistas/vcodigo"
-	"jighub/internal/web/vistas/vcomunidad"
 )
 
 templ InboxPage(vm InboxVM) {
@@ -15,36 +16,35 @@ templ InboxPage(vm InboxVM) {
 		<div class="pagina pagina-ancha">
 			<header class="pagina-cab">
 				<div>
-					<h1>Para mirar</h1>
-					<p>Lo que espera que decidas o hagas algo: propuestas por unir, aprobaciones, incidentes sin dueño, reversiones y paradas de tus agentes, reparos de revisión. También las menciones y respuestas, que además salen en <a href="/avisos">Avisos</a>, y los accesos que te dan.</p>
+					<h1>{ textos.BarraAvisos.T(ctx) }</h1>
+					<p>{ textos.AvisosIntro.T(ctx) }</p>
 				</div>
 				<div class="pagina-acciones">
-					@ui.LinkButton(ui.ButtonProps{Variant: "fantasma", Label: "Ajustes de avisos", Href: "/ajustes/avisos", Icon: "bell", Small: true})
+					@ui.LinkButton(ui.ButtonProps{Variant: "fantasma", Label: textos.RevisionCompararConvMisSuscripciones.T(ctx), Href: "/avisos/suscripciones", Small: true})
+					@ui.LinkButton(ui.ButtonProps{Variant: "fantasma", Label: textos.AvisosAjustes.T(ctx), Href: "/ajustes/avisos", Icon: "bell", Small: true})
 					if len(vm.Items) > 0 && vm.Tipo != InboxSaved {
-						<form method="post" action="/para-mirar/todo-hecho">
+						<form method="post" action="/avisos/todo-hecho">
 							@inboxHidden(vm)
-							@ui.Button(ui.ButtonProps{Variant: "secundario", Label: inboxDoneAllLabel(vm), Icon: "check", Type: "submit", Small: true})
+							@ui.Button(ui.ButtonProps{Variant: "secundario", Label: inboxDoneAllLabel(ctx, vm), Icon: "check", Type: "submit", Small: true})
 						</form>
 					}
 				</div>
 			</header>
-			@vbase.InvitedNotice(vm.Invited)
-			@vbase.StrongAuthNotice(vm.StrongAuth)
-			@vcomunidad.WelcomeNoticeView(vm.Welcome)
-			<div hidden aria-hidden="true" data-island="vivo-sse" data-pausa-oculta data-vivo-sse="/para-mirar/eventos" hx-get={ inboxURL(vm) } hx-trigger="every 30s, vivo" hx-target="#bandeja-vivo" hx-swap="morph:outerHTML"></div>
 			@InboxLive(vm)
 		</div>
 	}
 }
 
+// InboxLive es lo que se refresca. El sondeo va dentro de lo que reemplaza: así su dirección lleva las filas que ya se
+// cargaron y el refresco no las recorta.
 templ InboxLive(vm InboxVM) {
 	<div id="bandeja-vivo" data-bandeja>
-		@inboxWaitingList(vm.Waiting)
+		<div hidden aria-hidden="true" data-island="vivo-sse" data-pausa-oculta data-vivo-sse="/avisos/eventos" hx-get={ inboxURL(vm) } hx-trigger="every 30s, vivo" hx-target="#bandeja-vivo" hx-swap="morph:outerHTML"></div>
 		if vm.Empty {
-			@ui.EmptyState("No hay nada que mirar", "Cuando algo necesite a una persona (una aprobación, un incidente, una reversión de un agente tuyo, un agente parado, una mención) aparece aquí y te llega un aviso. Lo que hacen los agentes sin fallar no te interrumpe.", nil)
+			@ui.EmptyState(textos.AvisosVacio.T(ctx), textos.AvisosVacioAyuda.T(ctx), nil)
 		} else {
 			<div class="bandeja-filtros">
-				<nav aria-label="Filtrar por tipo">
+				<nav aria-label={ textos.AvisosFiltrarTipo.T(ctx) }>
 					<ul class="filtros-tipos" role="list">
 						for _, t := range vm.Tabs {
 							<li>
@@ -78,7 +78,7 @@ templ InboxLive(vm InboxVM) {
 							if vm.Proyecto != "" {
 								<span>{ vm.Proyecto }</span>
 							} else {
-								<span>Todos los proyectos</span>
+								<span>{ textos.AvisosTodosProyectos.T(ctx) }</span>
 							}
 							@ui.Icon("chevron-down")
 						</summary>
@@ -100,16 +100,21 @@ templ InboxLive(vm InboxVM) {
 							@ui.Icon("circle-check")
 							<span>
 								if vm.Tipo != "" || vm.Proyecto != "" {
-									Nada con estos filtros. <a href="/para-mirar">Quitar los filtros</a>
+									{ textos.AvisosNadaConFiltros.T(ctx) } <a href="/avisos">{ textos.AvisosQuitarFiltros.T(ctx) }</a>
 								} else {
-									Nada por mirar ahora.
+									{ textos.AvisosNadaAhora.T(ctx) }
 								}
 							</span>
 						</p>
 					} else {
-						<ul class="bandeja-lista" role="list" aria-label="Pendientes">
-							for _, it := range vm.Items {
+						<ul class="bandeja-lista" role="list" aria-label={ textos.AvisosPendientes.T(ctx) }>
+							for _, it := range vm.Painted() {
 								<li>@inboxRow(vm, it)</li>
+							}
+							if rest := len(vm.Items) - len(vm.Painted()); rest > 0 {
+								<li>
+									<a class="btn btn-pequeno btn-fantasma" href={ templ.SafeURL(vm.more("/avisos", len(vm.Painted())+InboxStep)) } hx-get={ vm.more("/avisos/vivo", len(vm.Painted())+InboxStep) } hx-trigger="intersect once, click" hx-target="#bandeja-vivo" hx-swap="morph:outerHTML">{ textos.AvisosVerMas.T(ctx, rest) }</a>
+								</li>
 							}
 						</ul>
 					}
@@ -117,7 +122,7 @@ templ InboxLive(vm InboxVM) {
 						<section class="bandeja-pospuestos" aria-labelledby="pospuestos-t">
 							<h2 id="pospuestos-t">
 								@ui.Icon("clock")
-								<span>Pospuestos</span>
+								<span>{ textos.AvisosPospuestos.T(ctx) }</span>
 								<span class="filtro-cuenta">{ strconv.Itoa(len(vm.Snoozed)) }</span>
 							</h2>
 							<ul class="bandeja-lista" role="list">
@@ -128,40 +133,41 @@ templ InboxLive(vm InboxVM) {
 						</section>
 					}
 					if vm.PrevPage != "" || vm.NextPage != "" {
-						<nav class="paginas" aria-label="Páginas de guardados">
+						<nav class="paginas" aria-label={ textos.AvisosPaginas.T(ctx) }>
 							if vm.PrevPage != "" {
-								@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Página anterior", Href: vm.PrevPage, Small: true})
+								@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: textos.AvisosPaginaAnterior.T(ctx), Href: vm.PrevPage, Small: true})
 							}
 							if vm.NextPage != "" {
-								@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Página siguiente", Href: vm.NextPage, Small: true})
+								@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: textos.AvisosPaginaSiguiente.T(ctx), Href: vm.NextPage, Small: true})
 							}
 						</nav>
 					}
 				</div>
-				<section class="bandeja-vista" aria-label="Vista previa">
+				<section class="bandeja-vista" aria-label={ textos.AvisosVistaPrevia.T(ctx) }>
 					if vm.Selected != nil {
 						@InboxPreviewV(vm)
 					} else if vm.NParam == "-" {
-						<p class="mut">Marcado como no leído. Elige un aviso de la lista para verlo.</p>
+						<p class="mut">{ textos.AvisosMarcadoNoLeido.T(ctx) }</p>
 					}
 				</section>
 			</div>
 		}
 		if len(vm.Digests) > 0 {
-			@ui.Panel(ui.PanelProps{Title: "Resumen de lo que hacen los agentes"}) {
+			@ui.Panel(ui.PanelProps{Title: textos.AvisosResumenAgentes.T(ctx)}) {
 				<ul class="corridas" role="list">
 					for _, d := range vm.Digests {
-						<li>
+						<li class={ templ.KV("con-cuerpo", d.Kind == "digest-seguidos") }>
 							@ui.Icon(d.Icon)
 							<span class="reciente-motivo">{ d.Title }</span>
 							if d.Project != "" {
 								<a href={ templ.SafeURL(d.ProjHref + "/tronco") }>{ d.Project }</a>
-							} else if d.Kind == "digest-seguidos" {
-								<a href={ templ.SafeURL(d.Href) }>Ver en Actividad</a>
 							} else if d.Kind == "resumen-dia" {
-								<a href={ templ.SafeURL(d.Href) }>Ver Hoy</a>
+								<a href="/">{ textos.AvisosIrInicio.T(ctx) }</a>
 							}
 							<span class="corrida-hora">@ui.TimeEl(d.At)</span>
+							if d.Kind == "digest-seguidos" {
+								<p class="corrida-cuerpo">{ d.Body }</p>
+							}
 						</li>
 					}
 				</ul>
@@ -172,7 +178,7 @@ templ InboxLive(vm InboxVM) {
 
 // inboxRow es una fila de la lista (pendientes y pospuestos).
 templ inboxRow(vm InboxVM, it InboxItem) {
-	<a data-fila id={ "fila-" + it.Key } class={ "bandeja-fila", templ.KV("bandeja-nueva", it.New), templ.KV("bandeja-hecha", it.Done) } href={ templ.SafeURL(InboxQuery(vm.Tipo, vm.Proyecto, it.Key)) } aria-current={ strconv.FormatBool(vm.Selected != nil && vm.Selected.Key == it.Key) }>
+	<a data-fila id={ "fila-" + it.Key } class={ "bandeja-fila", templ.KV("bandeja-nueva", it.New), templ.KV("bandeja-hecha", it.Done) } href={ templ.SafeURL(rowHref(vm, it.Key)) } aria-current={ strconv.FormatBool(vm.Selected != nil && vm.Selected.Key == it.Key) }>
 		<span class="bandeja-icono">@ui.Icon(it.Icon)</span>
 		<span class="bandeja-texto">
 			<span class="bandeja-titulo">{ it.Title }</span>
@@ -186,19 +192,19 @@ templ inboxRow(vm InboxVM, it InboxItem) {
 			if it.Snoozed || it.Saved || it.Done {
 				<span class="bandeja-estados">
 					if it.Done {
-						<span class="estado-fila">@ui.Icon("check") <span>Hecho</span></span>
+						<span class="estado-fila">@ui.Icon("check") <span>{ textos.AvisosHecho.T(ctx) }</span></span>
 					}
 					if it.Snoozed {
-						<span class="estado-fila">@ui.Icon("clock") <span>Vuelve { SnoozeLabel(it.Until) }</span></span>
+						<span class="estado-fila">@ui.Icon("clock") <span>{ textos.AvisosVuelve.T(ctx, SnoozeLabel(it.Until)) }</span></span>
 					}
 					if it.Saved {
-						<span class="estado-fila">@ui.Icon("bookmark") <span>Guardado</span></span>
+						<span class="estado-fila">@ui.Icon("bookmark") <span>{ textos.AvisosGuardado.T(ctx) }</span></span>
 					}
 				</span>
 			}
 		</span>
 		if it.New && !it.Snoozed {
-			<span class="punto" aria-hidden="true"></span><span class="sr">Nuevo</span>
+			<span class="punto" aria-hidden="true"></span><span class="sr">{ textos.AvisosNuevo.T(ctx) }</span>
 		}
 	</a>
 }
@@ -213,22 +219,34 @@ templ inboxHidden(vm InboxVM) {
 	}
 }
 
-func inboxDoneAllLabel(vm InboxVM) string {
+func inboxDoneAllLabel(ctx context.Context, vm InboxVM) string {
 	if vm.Tipo != "" || vm.Proyecto != "" {
-		return "Marcar lo mostrado como hecho"
+		return textos.AvisosMostradoHecho.T(ctx)
 	}
-	return "Marcar todo como hecho"
+	return textos.AvisosTodoHecho.T(ctx)
+}
+
+// rowHref abre un aviso sin recortar las filas que ya se cargaron.
+func rowHref(vm InboxVM, key string) string {
+	h := InboxQuery(vm.Tipo, vm.Proyecto, key)
+	if n := len(vm.Painted()); n > InboxStep {
+		h += "&ver=" + strconv.Itoa(n)
+	}
+	return h
 }
 
 func inboxURL(vm InboxVM) string {
-	return "/para-mirar/vivo" + strings.TrimPrefix(InboxQuery(vm.Tipo, vm.Proyecto, vm.NParam), "/para-mirar")
+	if len(vm.Painted()) > InboxStep {
+		return vm.more("/avisos/vivo", len(vm.Painted()))
+	}
+	return "/avisos/vivo" + strings.TrimPrefix(InboxQuery(vm.Tipo, vm.Proyecto, vm.NParam), "/avisos")
 }
 
 templ InboxPreviewV(vm InboxVM) {
 	<article class="vista">
 		<a class="bandeja-volver" href="#bandeja-vivo">
 			@ui.Icon("arrow-left")
-			<span>Volver a la lista</span>
+			<span>{ textos.AvisosVolverLista.T(ctx) }</span>
 		</a>
 		<header class="vista-cab">
 			<p class="vista-tipo">@ui.Icon(vm.Selected.Icon) <span>{ vm.Selected.Label }</span></p>
@@ -247,18 +265,10 @@ templ InboxPreviewV(vm InboxVM) {
 				@ui.TimeEl(vm.Selected.At)
 			</p>
 			if vm.Selected.More > 0 {
-				<p><a href={ templ.SafeURL(vm.Selected.MoreHref) }>Ver los { strconv.Itoa(vm.Selected.More + 1) } juntos</a></p>
+				<p><a href={ templ.SafeURL(vm.Selected.MoreHref) }>{ textos.AvisosVerJuntos.T(ctx, vm.Selected.More+1) }</a></p>
 			}
 		</header>
-		if vm.Question != nil {
-			<div class="vista-cambio">
-				if vm.Question.Proceeded() {
-					@vbase.QuestionProceeded(vm.Question.Base, vm.Question.Back, vm.Question.QuestionRow)
-				} else {
-					@vbase.QuestionWaiting(vm.Question.Base, vm.Question.Back, vm.Question.QuestionRow)
-				}
-			</div>
-		} else if vm.Selected.Body != "" {
+		if vm.Selected.Body != "" {
 			<p class="vista-cuerpo">{ vm.Selected.Body }</p>
 		}
 		if vm.Preview != nil {
@@ -296,39 +306,39 @@ templ InboxPreviewV(vm InboxVM) {
 						}
 					</ul>
 					if vm.Preview.Hidden > 0 {
-						<p class="mut">… y { strconv.Itoa(vm.Preview.Hidden) } archivos más</p>
+						<p class="mut">{ textos.AvisosArchivosMas.T(ctx, vm.Preview.Hidden) }</p>
 					}
 				}
 			</div>
 		}
 		if rec, ok := vm.Selected.Detail["recuperar"].(string); ok && rec != "" && vbase.JigFolders(ctx) {
-			<p class="mut">Recuperarlo: <code>{ rec }</code></p>
+			<p class="mut">{ textos.AvisosRecuperarlo.T(ctx) } <code>{ rec }</code></p>
 		}
 		if by, ok := vm.Selected.Detail["por"].(string); ok && by != "" && vm.Selected.Kind == "acceso" {
 			<div class="vista-acciones">
-				@ui.LinkButton(ui.ButtonProps{Variant: "fantasma", Label: "Denunciar a @" + by, Href: "/u/" + by + "/reportar", Icon: "flag", Small: true})
+				@ui.LinkButton(ui.ButtonProps{Variant: "fantasma", Label: textos.AvisosDenunciar.T(ctx, by), Href: "/u/" + by + "/reportar", Icon: "flag", Small: true})
 				<form method="post" action={ templ.SafeURL("/u/" + by + "/bloquear") }>
 					<button type="submit" class="btn btn-pequeno btn-fantasma">
 						@ui.Icon("ban")
-						<span>Bloquear a { "@" + by }</span>
+						<span>{ textos.AvisosBloquear.T(ctx, by) }</span>
 					</button>
 				</form>
 			</div>
 		}
 		if vm.Selected.Snoozed {
-			<p class="vista-aviso">@ui.Icon("clock") <span>Pospuesto: vuelve { SnoozeLabel(vm.Selected.Until) }.</span></p>
+			<p class="vista-aviso">@ui.Icon("clock") <span>{ textos.AvisosPospuestoHasta.T(ctx, SnoozeLabel(vm.Selected.Until)) }</span></p>
 		}
 		<footer class="vista-pie">
 			<div class="vista-acciones">
 			if vm.Selected.Href != "" {
-				@ui.LinkButton(ui.ButtonProps{Variant: "primario", Label: "Abrir", Href: vm.Selected.Href, Icon: "arrow-right", Small: true})
+				@ui.LinkButton(ui.ButtonProps{Variant: "primario", Label: textos.AvisosAbrir.T(ctx), Href: vm.Selected.Href, Icon: "arrow-right", Small: true})
 			}
 			if !vm.Selected.Done {
-				<form method="post" action={ templ.SafeURL("/para-mirar/" + vm.Selected.Key + "/hecho") }>
+				<form method="post" action={ templ.SafeURL("/avisos/" + vm.Selected.Key + "/hecho") }>
 					@inboxHidden(vm)
 					<button type="submit" class="btn btn-pequeno" data-tecla="e">
 						@ui.Icon("check")
-						<span>Hecho</span>
+						<span>{ textos.AvisosHecho.T(ctx) }</span>
 						<kbd>e</kbd>
 					</button>
 				</form>
@@ -337,20 +347,20 @@ templ InboxPreviewV(vm InboxVM) {
 			<div class="vista-acciones vista-acciones-2">
 			if !vm.Selected.Done {
 				if vm.Selected.Snoozed {
-					<form method="post" action={ templ.SafeURL("/para-mirar/" + vm.Selected.Key + "/despertar") }>
+					<form method="post" action={ templ.SafeURL("/avisos/" + vm.Selected.Key + "/despertar") }>
 						@inboxHidden(vm)
 						<button type="submit" class="btn btn-pequeno btn-fantasma">
 							@ui.Icon("arrow-left")
-							<span>Volver ahora</span>
+							<span>{ textos.AvisosVolverAhora.T(ctx) }</span>
 						</button>
 					</form>
 				} else {
 					<details class="menu-mas menu-posponer" data-posponer>
-						<summary class="btn btn-pequeno btn-fantasma" data-tecla="s" title="Posponer (s)" aria-keyshortcuts="s">
+						<summary class="btn btn-pequeno btn-fantasma" data-tecla="s" title={ textos.AvisosPosponerTecla.T(ctx) } aria-keyshortcuts="s">
 							@ui.Icon("clock")
-							<span>Posponer</span>
+							<span>{ textos.AvisosPosponer.T(ctx) }</span>
 						</summary>
-						<form method="post" action={ templ.SafeURL("/para-mirar/" + vm.Selected.Key + "/posponer") } class="menu-mas-cuerpo">
+						<form method="post" action={ templ.SafeURL("/avisos/" + vm.Selected.Key + "/posponer") } class="menu-mas-cuerpo">
 							@inboxHidden(vm)
 							for _, pr := range vm.Presets {
 								<button type="submit" name="hasta" value={ pr.Key } class="opcion-menu opcion-hora">
@@ -363,38 +373,38 @@ templ InboxPreviewV(vm InboxVM) {
 				}
 			}
 			if vm.Selected.Thread && !vm.Selected.Done {
-				<form method="post" action={ templ.SafeURL("/para-mirar/" + vm.Selected.Key + "/silenciar") }>
+				<form method="post" action={ templ.SafeURL("/avisos/" + vm.Selected.Key + "/silenciar") }>
 					@inboxHidden(vm)
-					<button type="submit" class="btn btn-pequeno btn-fantasma" data-tecla="m" title="No avisarme más de esta conversación (m)" aria-keyshortcuts="m">
+					<button type="submit" class="btn btn-pequeno btn-fantasma" data-tecla="m" title={ textos.AvisosSilenciarTecla.T(ctx) } aria-keyshortcuts="m">
 						@ui.Icon("eye-off")
-						<span>Silenciar</span>
+						<span>{ textos.AvisosSilenciar.T(ctx) }</span>
 					</button>
 				</form>
 			}
 			if !vm.Selected.Done || vm.Selected.Saved {
-				<form method="post" action={ templ.SafeURL("/para-mirar/" + vm.Selected.Key + "/guardar") }>
+				<form method="post" action={ templ.SafeURL("/avisos/" + vm.Selected.Key + "/guardar") }>
 					@inboxHidden(vm)
 					if vm.Selected.Saved {
 						<input type="hidden" name="guardar" value="0"/>
-						<button type="submit" class="btn btn-pequeno btn-fantasma" data-tecla="g" aria-pressed="true" title="Soltar de guardados (g)" aria-keyshortcuts="g">
+						<button type="submit" class="btn btn-pequeno btn-fantasma" data-tecla="g" aria-pressed="true" title={ textos.AvisosSoltar.T(ctx) } aria-keyshortcuts="g">
 							@ui.Icon("bookmark")
-							<span>Guardado</span>
+							<span>{ textos.AvisosGuardado.T(ctx) }</span>
 						</button>
 					} else {
 						<input type="hidden" name="guardar" value="1"/>
-						<button type="submit" class="btn btn-pequeno btn-fantasma" data-tecla="g" aria-pressed="false" title="Guardar (g)" aria-keyshortcuts="g">
+						<button type="submit" class="btn btn-pequeno btn-fantasma" data-tecla="g" aria-pressed="false" title={ textos.AvisosGuardarTecla.T(ctx) } aria-keyshortcuts="g">
 							@ui.Icon("bookmark")
-							<span>Guardar</span>
+							<span>{ textos.AvisosGuardar.T(ctx) }</span>
 						</button>
 					}
 				</form>
 			}
 			if !vm.Selected.New && !vm.Selected.Snoozed {
-				<form method="post" action={ templ.SafeURL("/para-mirar/" + vm.Selected.Key + "/no-leido") }>
+				<form method="post" action={ templ.SafeURL("/avisos/" + vm.Selected.Key + "/no-leido") }>
 					@inboxHidden(vm)
-					<button type="submit" class="btn btn-pequeno btn-fantasma" data-tecla="u" title="Marcar como no leído (u)" aria-keyshortcuts="u">
+					<button type="submit" class="btn btn-pequeno btn-fantasma" data-tecla="u" title={ textos.AvisosNoLeidoTecla.T(ctx) } aria-keyshortcuts="u">
 						@ui.Icon("circle-dot")
-						<span>No leído</span>
+						<span>{ textos.AvisosNoLeido.T(ctx) }</span>
 					</button>
 				</form>
 			}

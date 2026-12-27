@@ -7,12 +7,14 @@ import (
 	"github.com/google/uuid"
 
 	"jighub/internal/authz"
+	"jighub/internal/idioma"
 	"jighub/internal/notify"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // titleVerifyFailed es la comprobación «verde» cuando el verificador abrió un incidente en el tronco de la propuesta.
-const titleVerifyFailed = "Verificación previa: falló"
+const titleVerifyFailed = "Verificación previa: falló" // idioma: no (título guardado de la comprobación)
 
 // tellBroken avisa a quien propuso (o responde por su agente) de que la propuesta dejó de entrar limpia o de que no pasó la
 // verificación previa: quien la subió la daba por buena y no tiene por qué volver a mirarla. Una vez por versión y motivo (la
@@ -22,14 +24,15 @@ func (s *Service) tellBroken(ctx context.Context, p store.Project, pr Proposal, 
 		return
 	}
 	for _, c := range checks {
-		var what, kind string
+		var what idioma.Texto
+		var kind string
 		switch {
 		case c.State != "fail":
 			continue
 		case c.Name == "aplica":
-			what, kind = "ya no entra limpia en el tronco", "no-entra"
+			what, kind = textos.RevisionAgentesFallaNoEntra, "no-entra"
 		case c.Name == "verde" && c.Title == titleVerifyFailed:
-			what, kind = "no pasó la verificación previa", "verificacion"
+			what, kind = textos.RevisionAgentesFallaVerificacion, "verificacion"
 		default:
 			continue
 		}
@@ -43,7 +46,7 @@ func (s *Service) tellBroken(ctx context.Context, p store.Project, pr Proposal, 
 		}
 		s.publish(ctx, nil, notify.Event{
 			Project: p, Kind: notify.KindProposal, Targets: []uuid.UUID{t}, Actor: "jighub", Subject: subjectOf(row.Number),
-			Title: fmt.Sprintf("#%d %s: %s", row.Number, what, row.Title), Body: excerpt(c.Detail, 200),
+			Title: fmt.Sprintf("#%d %s: %s", row.Number, what.T(s.languageOf(ctx, t)), row.Title), Body: excerpt(c.Detail, 200),
 			Href: s.Href(ctx, p, pr.Number), Key: fmt.Sprintf("propuesta:%s:%d:%s:v%d", p.ID, row.Number, kind, pr.Rev),
 			Data: map[string]any{"number": row.Number}, Mail: notify.CatReview,
 		})
@@ -69,7 +72,7 @@ func (s *Service) askRunAgain(ctx context.Context, p store.Project, by store.Use
 	}
 	s.publish(ctx, &by.ID, notify.Event{
 		Project: p, Kind: notify.KindProposal, Targets: []uuid.UUID{u.ID}, Actor: by.Handle, Subject: subjectOf(int32(pr.Number)),
-		Title: fmt.Sprintf("#%d tiene versión nueva y vuelve a esperar que apruebes correr las pruebas: %s", pr.Number, pr.Title),
+		Title: textos.RevisionAgentesFallaOtraVezPruebas.T(idioma.Con(ctx, u.Language), pr.Number, pr.Title),
 		Href:  s.Href(ctx, p, pr.Number), Key: fmt.Sprintf("propuesta:%s:%d:pruebas:v%d", p.ID, pr.Number, pr.Rev),
 		Data: map[string]any{"number": pr.Number, "te_espera": true}, Mail: notify.CatReview,
 	})

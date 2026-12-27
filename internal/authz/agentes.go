@@ -8,9 +8,11 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"jighub/internal/db"
+	"jighub/internal/idioma"
 	"jighub/internal/politica"
 	"jighub/internal/rls"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // Un agente nunca vale más que quien responde por él, y se comprueba en cada decisión, no solo al revocar: un token que
@@ -62,12 +64,12 @@ func (a *Authorizer) standing(ctx context.Context, actor Actor) (standing, error
 // whyUnusable es el motivo que se le dice a quien actúa con una cuenta que Usable rechaza.
 func (a *Authorizer) whyUnusable(ctx context.Context, actor Actor) string {
 	if actor.IsAnonymous() {
-		return "esta instalación es privada: hay que entrar"
+		return textos.OrgAReasonPrivate.En(idioma.ES)
 	}
 	if u, found, err := a.account(ctx, actor.ID); err == nil && found && u.PausedAt.Valid {
-		return "el agente está en pausa"
+		return textos.OrgAReasonPaused.En(idioma.ES)
 	}
-	return "quien responde por este agente ya no tiene acceso"
+	return textos.OrgAReasonNoAccess.En(idioma.ES)
 }
 
 func (a *Authorizer) account(ctx context.Context, id uuid.UUID) (store.User, bool, error) {
@@ -113,7 +115,7 @@ func (a *Authorizer) stillManages(ctx context.Context, person, org uuid.UUID) (b
 	if rls.From(ctx).Covers(rls.Scope{Org: org}) {
 		err = check(ctx)
 	} else {
-		err = db.Seeing(ctx, org, "authz: quién emitió el token del agente sigue en su organización", check)
+		err = db.Seeing(ctx, org, "authz: quién emitió el token del agente sigue en su organización", check) // idioma: no
 	}
 	return manages && err == nil, err
 }

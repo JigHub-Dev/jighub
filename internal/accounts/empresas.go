@@ -8,6 +8,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // En la nube el acceso de empresas (SSO y SCIM de una organización) todavía no está abierto: solo lo configura y lo usa la
@@ -19,11 +20,12 @@ const ReasonEnterpriseClosed = "empresas-cerrado"
 
 // EnterpriseClosed es el rechazo que ve quien no puede. contact es el contacto público ya configurado (vacío si no hay).
 func EnterpriseClosed(contact string) *Error {
-	msg := "El acceso de empresas todavía no está abierto"
+	e := errFijo(KindForbidden, textos.OrgCEmpresasCerrado)
 	if contact != "" { // sin contacto configurado no se invita a escribir a ninguna parte
-		msg += ". Escríbenos: " + contact
+		e = errCon1(KindForbidden, textos.OrgCEmpresasEscribenos, contact)
 	}
-	return &Error{Kind: KindForbidden, Reason: ReasonEnterpriseClosed, Msg: msg + "."}
+	e.Reason = ReasonEnterpriseClosed
+	return e
 }
 
 // ByAdmin dice si la cuenta es de una persona que administra la instalación y sigue activa. nil no lo es.
@@ -54,7 +56,7 @@ func (s *Service) adminMade(ctx context.Context, q store.Querier, by *uuid.UUID)
 	}
 	ok, err := ByAdmin(ctx, q, by)
 	if err == nil && !ok {
-		return invalid("Esta conexión la puso un dueño de la organización antes de que el acceso de empresas pasara a la administración: bórrala y crea otra.")
+		return errFijo(KindInvalid, textos.OrgCConexionDeDueno)
 	}
 	return err
 }

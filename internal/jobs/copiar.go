@@ -10,6 +10,7 @@ import (
 	"github.com/riverqueue/river/rivertype"
 
 	"jighub/internal/jigd"
+	"jighub/internal/textos"
 )
 
 // QueueCopy es la cola de las copias de proyecto (derivar) que no pudieron hacerse al momento. Dos a la vez: jig admite pocas en
@@ -110,9 +111,9 @@ func nextCopyTry(before CopyResult, wait CopyWait, age time.Duration) (next Copy
 	}
 	switch {
 	case next.Unexplained >= copyMaxUnexplained:
-		return CopyResult{Error: "jig no pudo abrir el proyecto de origen para copiarlo y no dijo por qué. No se creó nada; prueba más tarde."}, 0
+		return CopyResult{Error: textos.ProyectoBaseBCopiaSinMotivo.T(textos.ProyectoBaseBEnEspanol)}, 0
 	case next.Tries >= copyMaxTries || age >= copyMaxWait:
-		return CopyResult{Error: "El servidor siguió ocupado con otras copias. No se creó nada; vuelve a pedirla más tarde."}, 0
+		return CopyResult{Error: textos.ProyectoBaseBCopiaOcupado.T(textos.ProyectoBaseBEnEspanol)}, 0
 	}
 	pause = min(copyFirstWait<<min(next.Tries-1, 10), copyLongestWait)
 	return next, jigd.Jitter(max(pause, min(wait.After, copyMaxRetryAfter)))

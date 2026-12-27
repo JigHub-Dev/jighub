@@ -16,7 +16,7 @@ import (
 // emisor nuevo no se escapa: si no dice quién responde por un agente de organización, no obtiene firma.
 
 // ErrNobody: hoy no hay nadie que responda por ese token.
-var ErrNobody = errors.New("nadie responde hoy por este token")
+var ErrNobody = errors.New("nadie responde hoy por este token") // idioma: no: lo leen la API o los registros
 
 // vouched comprueba a quien responde por el token. backer es la persona que responde además del titular (quien emitió el token
 // largo, aprobó la sesión de máquina o confirmó la política de CI); uuid.Nil si no hay, y solo vale para quien no la necesita.
@@ -24,7 +24,7 @@ func (k *Keyring) vouched(ctx context.Context, c Claims, backer uuid.UUID) error
 	if c.UID == "" && c.Kind != "runner" && c.Sub == "jighub" && c.ClientID == "jighub-server" && c.Human == "" && c.Responsible == "" {
 		return nil // la identidad de servicio de jighub no es de ninguna cuenta
 	}
-	ctx = rls.Maintenance(ctx, "firmar hacia jigd: quién responde por el token")
+	ctx = rls.Maintenance(ctx, "firmar hacia jigd: quién responde por el token") // idioma: no: motivo para los registros
 	var err error
 	if c.Kind == "runner" {
 		err = k.vouchedRunner(ctx, c)

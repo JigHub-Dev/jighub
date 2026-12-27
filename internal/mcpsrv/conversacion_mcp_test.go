@@ -41,8 +41,6 @@ func init() {
 	herramientas["list_notifications"] = h
 	h.args = []map[string]any{{"project": "a/b"}, {"query": "base", "state": "answered"}}
 	herramientas["list_questions"] = h
-	h.args = []map[string]any{{}}
-	herramientas["today_summary"] = h
 }
 
 // conversationAPI apunta lo que se le pide (método, ruta y consulta, y el cuerpo) y contesta lo que haya para esa ruta.
@@ -93,14 +91,12 @@ func TestCorregirComentarioYSeguirPorMCP(t *testing.T) {
 	}
 }
 
-func TestAvisosPreguntasYHoyPorMCP(t *testing.T) {
+func TestAvisosYPreguntasPorMCP(t *testing.T) {
 	var seen []string
 	s, ctx := conversationAPI(map[string]string{
 		"GET /api/v1/user/notifications": `{"data":[{"id":"7","urgency":"normal","state":"nueva","title":"zzaviso","count":2}],"next_cursor":"7"}`,
 		"GET /api/v1/projects/a/b/questions": `{"data":[{"id":"q1","agent":"zzagente","question":"zzpregunta","options":["zzsi","zzno"],
 			"state":"answered","answer":"zzrespuesta","answered_by":"ana"}]}`,
-		"GET /api/v1/user/today": `{"changes":3,"agents":[{"agent":"zzagente","changes":3,"projects":["a/b"]}],
-			"questions":[{"project":"a/b","agent":"zzagente","question":"zzpregunta","asked_at":"2026-12-22T10:00:00Z"}],"pending":[{"count":2}]}`,
 	}, &seen)
 	check := func(out string, err error, wants ...string) {
 		t.Helper()
@@ -120,12 +116,9 @@ func TestAvisosPreguntasYHoyPorMCP(t *testing.T) {
 	check(out, err, "[7]", "zzaviso", "x2", "cursor=7")
 	out, err = s.listQuestions(ctx, questionListInput{Project: "a/b", Agent: "uno"})
 	check(out, err, "zzpregunta", "zzsi | zzno", "zzrespuesta")
-	out, err = s.todaySummary(ctx, todayInput{})
-	check(out, err, "en 24 horas: 3", "Avisos sin ver: 2", "zzpregunta", "2026-12-22 10:00")
 	want := []string{
 		"GET /api/v1/user/notifications?done=true&limit=30",
 		"GET /api/v1/projects/a/b/questions?agent=uno&limit=30",
-		"GET /api/v1/user/today",
 	}
 	if strings.Join(seen, "\n") != strings.Join(want, "\n") {
 		t.Errorf("pidió:\n%s", strings.Join(seen, "\n"))

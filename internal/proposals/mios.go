@@ -36,7 +36,7 @@ func (s *Service) OwnedPaths(ctx context.Context, p store.Project, tx uint64, us
 	}
 	out.HasFile = true
 	if info.Size > ownersLimit || int64(len(b)) < info.Size {
-		out.Unread = "pesa demasiado o llegó incompleto"
+		out.Unread = "pesa demasiado o llegó incompleto" // idioma: no (solo la API y jh)
 		return out, nil
 	}
 	file := codeowners.Parse(string(b))

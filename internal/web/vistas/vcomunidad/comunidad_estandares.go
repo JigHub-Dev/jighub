@@ -1,7 +1,9 @@
 package vcomunidad
 
 import (
+	"context"
 	"jighub/internal/community"
+	"jighub/internal/textos"
 )
 
 // StandardVM es un ítem de «Estándares de comunidad» ya listo para pintar.
@@ -21,12 +23,12 @@ type StandardVM struct {
 }
 
 // missingProfileNote completa el aviso de un archivo que falta: si la organización tiene un proyecto `perfil`, tampoco tiene el archivo.
-func missingProfileNote(vm CommunityFileVM) string {
+func missingProfileNote(ctx context.Context, vm CommunityFileVM) string {
 	if !community.Inheritable(vm.File.Key) {
 		return ""
 	}
 	if vm.HasProfile {
-		return " Tampoco lo tiene " + vm.ProfileName + ", el proyecto perfil de la organización, que lo daría a todos sus proyectos."
+		return textos.ComunidadGenteTampocoPerfil.T(ctx, vm.ProfileName)
 	}
-	return " Si lo añades al proyecto perfil de la organización, lo heredan todos sus proyectos que no tengan el suyo."
+	return textos.ComunidadGenteSiAnadesPerfil.T(ctx)
 }

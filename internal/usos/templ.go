@@ -9,6 +9,8 @@ import (
 	"path"
 	"strconv"
 	"strings"
+
+	"jighub/internal/textos"
 )
 
 func isTempl(file string) bool { return strings.HasSuffix(file, ".templ") }
@@ -135,7 +137,7 @@ func templUses(o *Origin, mod goMod, src string) (File, bool) {
 	masked := templMask(src)
 	if o.Member {
 		res.maybe = append(res.maybe, members(masked, o.Name, nil)...)
-		res.doubt("es un método: sin analizar tipos no se sabe sobre qué valor se llama")
+		res.doubt(dice(textos.CodigoBuscaDoubtMethodCall))
 		return goResult(res, o, mod)
 	}
 	var loose []int
@@ -154,12 +156,12 @@ func templUses(o *Origin, mod goMod, src string) (File, bool) {
 	}
 	// Lo que solo sale en el texto no es un uso si ya hay otros en el código; si es lo único, se enseña como dudoso.
 	if len(res.sure) == 0 && len(loose) > 0 {
-		res.doubt("en una plantilla no consta que esa línea sea código")
+		res.doubt(dice(textos.CodigoBuscaDoubtTemplateLine))
 		res.maybe = append(res.maybe, loose...)
 	}
 	if dot {
 		for _, line := range bare(masked, o.Name, nil) {
-			res.doubt("lo importa con punto: el nombre suelto puede ser de otra cosa")
+			res.doubt(dice(textos.CodigoBuscaDoubtDotImport))
 			res.maybe = append(res.maybe, line)
 		}
 	}

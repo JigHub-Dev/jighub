@@ -14,7 +14,9 @@ import (
 
 	"jighub/internal/audit"
 	"jighub/internal/authz"
+	"jighub/internal/idioma"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // maxNetworkText es lo más que puede medir lo escrito en el formulario.
@@ -24,24 +26,24 @@ const maxNetworkText = 16 << 10
 // repetidos, en el orden escrito. Vacía es vacía: sin límite.
 func ParseNetworks(text string) ([]string, error) {
 	if len(text) > maxNetworkText {
-		return nil, invalid("La lista es demasiado larga: caben %d rangos.", authz.MaxNetworks)
+		return nil, errCon1(KindInvalid, textos.OrgERedesListaLarga, authz.MaxNetworks)
 	}
 	out := []string{}
 	for _, f := range strings.FieldsFunc(text, func(r rune) bool { return r == ',' || r == ';' || r == ' ' || r == '\t' || r == '\r' || r == '\n' }) {
 		p, err := authz.ParseNetwork(f)
 		if err != nil {
-			return nil, invalid("«%.60s» %s. Escribe una dirección (203.0.113.7) o un rango (198.51.100.0/24, 2001:db8::/32).", f, err.Error())
+			return nil, errVisto(KindInvalid, func(ctx context.Context) string { return textos.OrgERedesNoEs.T(ctx, f, idioma.Mensaje(ctx, err)) })
 		}
 		// Un rango de todo Internet no limita nada: que se vea como lo que es.
 		if p.Bits() == 0 {
-			return nil, invalid("«%.60s» deja entrar desde cualquier dirección. Para no limitar, deja la lista vacía.", f)
+			return nil, errCon1(KindInvalid, textos.OrgERedesTodo, f)
 		}
 		if s := p.String(); !slices.Contains(out, s) {
 			out = append(out, s)
 		}
 	}
 	if len(out) > authz.MaxNetworks {
-		return nil, invalid("Caben %d rangos y escribiste %d: junta los que puedas en un rango mayor.", authz.MaxNetworks, len(out))
+		return nil, errVisto(KindInvalid, func(ctx context.Context) string { return textos.OrgERedesCaben.T(ctx, authz.MaxNetworks, len(out)) })
 	}
 	return out, nil
 }
@@ -63,7 +65,7 @@ func (s *Service) SetOrgNetworks(ctx context.Context, c Caller, org store.Organi
 		return err
 	}
 	if c.Actor.Token != nil || !c.Actor.IsHuman() {
-		return forbidden("Las redes se cambian con tu sesión en la web, no con un token.")
+		return errFijo(KindForbidden, textos.OrgERedesConSesion)
 	}
 	list, err := ParseNetworks(text)
 	if err != nil {
@@ -72,10 +74,10 @@ func (s *Service) SetOrgNetworks(ctx context.Context, c Caller, org store.Organi
 	if len(list) > 0 {
 		addr := authz.ParseClientAddr(c.IP)
 		if !addr.IsValid() {
-			return invalid("No sabemos desde qué dirección guardas, así que no podemos asegurar que no te dejes fuera. No se guardó.")
+			return errFijo(KindInvalid, textos.OrgERedesSinDireccion)
 		}
 		if !authz.InNetworks(addr, list) {
-			return invalid("Tu dirección, %s, no está en la lista: guardarla te dejaría fuera. Añádela o guarda desde una de esas redes.", addr)
+			return errCon1[any](KindInvalid, textos.OrgERedesTeDejaFuera, addr)
 		}
 	}
 	can := s.allowed(c, authz.OrgSettings, res, org.ID, "org", org.Slug)
@@ -94,7 +96,7 @@ func (s *Service) SetOrgNetworks(ctx context.Context, c Caller, org store.Organi
 			return err
 		}
 		return audit.Write(ctx, q, audit.Event{OrgID: &org.ID, Action: audit.OrgNetworksChanged, ResourceKind: "org", ResourceID: org.Slug, IP: c.IP,
-			Detail: map[string]any{"antes": before, "después": list}}.By(c.Actor))
+			Detail: map[string]any{"antes": before, "después": list}}.By(c.Actor)) // idioma: no (auditoría)
 	})
 }
 
@@ -105,7 +107,7 @@ func (s *Service) RemoveOrgNetworks(ctx context.Context, c Caller, slug string) 
 		return store.Organization{}, err
 	}
 	if c.Actor.Token != nil || !c.Actor.IsHuman() {
-		return store.Organization{}, forbidden("Las redes se quitan con tu sesión en la web, no con un token.")
+		return store.Organization{}, errFijo(KindForbidden, textos.OrgERedesQuitanConSesion)
 	}
 	org, _, err := s.removeNetworks(ctx, slug, audit.Event{IP: c.IP}.By(c.Actor), map[string]any{})
 	return org, err
@@ -122,7 +124,7 @@ func (s *Service) removeNetworks(ctx context.Context, slug string, e audit.Event
 	var before []string
 	org, err := s.q.GetOrgBySlug(ctx, slug)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return org, nil, notFound("No hay ninguna organización llamada «%s».", slug)
+		return org, nil, errCon1(KindNotFound, textos.OrgERedesNoHayOrg, slug)
 	}
 	if err != nil {
 		return org, nil, err
@@ -136,7 +138,7 @@ func (s *Service) removeNetworks(ctx context.Context, slug string, e audit.Event
 			return err
 		}
 		if n == 0 {
-			return conflict("Esa organización no tiene límite de redes.")
+			return errFijo(KindConflict, textos.OrgERedesSinLimite)
 		}
 		detail["antes"] = before
 		e.OrgID, e.Action, e.ResourceKind, e.ResourceID, e.Detail = &org.ID, audit.OrgNetworksRemovedByAdmin, "org", org.Slug, detail

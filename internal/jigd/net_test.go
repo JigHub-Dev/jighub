@@ -63,6 +63,9 @@ type netServer struct {
 }
 
 func (s *netServer) check(w http.ResponseWriter, r *http.Request) (tok string, ok bool) {
+	if got := r.Header.Get("Accept-Language"); got != "es" { // sin ella jig rechaza en inglés
+		s.t.Errorf("%s %s pide el idioma %q", r.Method, r.URL.Path, got)
+	}
 	h := r.Header.Get("Authorization")
 	tok = strings.TrimPrefix(h, "DPoP ")
 	if !strings.HasPrefix(h, "DPoP ") {

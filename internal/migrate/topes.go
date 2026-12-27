@@ -37,7 +37,7 @@ func (l *releaseList) add(r Release) error {
 		size += len(r.Files[i].ID) + len(r.Files[i].Name)
 	}
 	if len(l.all) >= maxReleases || l.bytes+size > maxReleaseBytes {
-		return overLimit("solo se traen %d versiones", len(l.all))
+		return overLimit("solo se traen %d versiones", len(l.all)) // idioma: no (se guarda en la migración)
 	}
 	l.bytes += size
 	l.all = append(l.all, r)
@@ -55,7 +55,7 @@ func (t *conversation) add(c Comment) error {
 	c.Body = issueimport.Clip(c.Body, maxBodyText)
 	c.Author, c.URL, c.Path = issueimport.Clip(c.Author, 100), issueimport.Clip(c.URL, 2000), issueimport.Clip(c.Path, 1000)
 	if len(t.all) >= t.max.Comments || t.bytes+len(c.Body) > t.max.CommentBytes {
-		return overLimit("solo se trajeron los primeros %d comentarios", len(t.all))
+		return overLimit("solo se trajeron los primeros %d comentarios", len(t.all)) // idioma: no (se guarda en la migración)
 	}
 	t.bytes += len(c.Body)
 	t.all = append(t.all, c)
@@ -72,8 +72,8 @@ func (r *runner) oversized() int {
 
 // leftOut cierra una pieza que llegó a un tope: lo traído se queda, y la nota dice qué falta.
 func (r *runner) leftOut(ctx context.Context, piece string, pr *progress, err error) error {
-	r.addNote(ctx, piece, "", "Quedó fuera: "+oneLine(err.Error()), "", "")
-	pr.detail = "Se llegó a un tope: lo que faltaba quedó fuera"
+	r.addNote(ctx, piece, "", "Quedó fuera: "+oneLine(err.Error()), "", "") // idioma: no (se guarda en la migración)
+	pr.detail = "Se llegó a un tope: lo que faltaba quedó fuera"            // idioma: no (se guarda en la migración)
 	pr.flush(ctx, true)
 	if err := r.s.Q.SetMigrationStepState(ctx, store.SetMigrationStepStateParams{MigrationID: r.m.ID, Piece: piece, State: StepDone, Detail: pr.summary()}); err != nil {
 		return err

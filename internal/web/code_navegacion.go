@@ -15,6 +15,7 @@ import (
 	"jighub/internal/jigd"
 	"jighub/internal/obs"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 	"jighub/internal/web/vistas/vcodigo"
 )
@@ -153,7 +154,7 @@ func treeShared[T any](ctx context.Context, c *cache, key string, load func(cont
 		}
 		return f.val.(T), nil
 	}
-	val, err := zero, errors.New("la lectura de la carpeta se cortó") // lo que reciben los demás si load entra en pánico
+	val, err := zero, errors.New("la lectura de la carpeta se cortó") // lo que reciben los demás si load entra en pánico // idioma: no
 	defer func() { c.tree.finish(flight, f, val, err) }()
 	val, err = load(lctx)
 	if err == nil {
@@ -180,7 +181,7 @@ func (s *Server) folderHead(ctx context.Context, p store.Project, tx uint64, rel
 }
 
 // errCarpetaIncompleta es una carpeta por tramos cuya lista jig dejó a medias.
-var errCarpetaIncompleta = errors.New("la lectura de la carpeta quedó incompleta")
+var errCarpetaIncompleta = errors.New("la lectura de la carpeta quedó incompleta") // idioma: no
 
 // folderSlice da las entradas [from, to) de la carpeta que empieza en head (folderBounds: from es múltiplo de folderPageSize).
 // En una carpeta por tramos, jig solo sabe seguir desde un nombre: lo que queda antes de from se salta de maxTreeLimit en
@@ -201,7 +202,7 @@ func (s *Server) folderSlice(ctx context.Context, p store.Project, tx uint64, re
 			}
 			// Sin entradas o con el mismo cursor no se avanza: seguir pidiendo sería repetir hasta el plazo.
 			if l.Next == "" || len(l.Entries) == 0 || l.Next == after {
-				return Listing{}, fmt.Errorf("%w: %s en @%d", errCarpetaIncompleta, rel, tx)
+				return Listing{}, fmt.Errorf("%w: %s en @%d", errCarpetaIncompleta, rel, tx) // idioma: no
 			}
 			skip -= len(l.Entries)
 			after = l.Next
@@ -403,7 +404,7 @@ func (s *Server) arbolLateral(w http.ResponseWriter, r *http.Request, ref vbase.
 			s.jigdFail(w, r, err)
 			return
 		}
-		nv = vbase.ArbolNivel{Missing: "Esta carpeta no existe en @" + strconv.FormatUint(rf.Tx, 10) + "."}
+		nv = vbase.ArbolNivel{Missing: textos.CodigoVerCarpetaNoExiste.T(ctx, rf.Tx)}
 	}
 	if hasRef { // la punta se queda con lo de cualquier página de sesión
 		w.Header().Set("Cache-Control", cacheSoloPublico(ref.Project, cacheInmutable))

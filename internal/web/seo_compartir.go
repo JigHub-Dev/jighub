@@ -4,12 +4,14 @@ package web
 // solo de lo público). Los de un issue y una versión se ven bien al compartirlos pero no se indexan.
 
 import (
+	"context"
 	"regexp"
 	"strconv"
 	"strings"
 
 	"jighub/internal/releases"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/ui"
 	"jighub/internal/web/vistas/vbase"
 	"jighub/internal/wiki"
@@ -17,6 +19,8 @@ import (
 
 // htmlComment son los comentarios que dejan las plantillas en el texto: la página no los enseña y la tarjeta tampoco.
 var htmlComment = regexp.MustCompile(`(?s)<!--.*?(-->|$)`)
+
+// La tarjeta es para quien llega sin sesión: sus frases van en el idioma de la instalación (context.Background), como en seo.go.
 
 // shareText es el texto de la tarjeta: el del autor sin comentarios o, si no queda nada, la frase por omisión.
 func shareText(src, fallback string) string {
@@ -28,7 +32,7 @@ func shareText(src, fallback string) string {
 
 // metaShared es metaProject para compartir sin indexar.
 func (s *Server) metaShared(ref vbase.ProjectRef, u *store.User, title, desc, pathq string) *ui.Meta {
-	m := s.metaProject(ref, u, "article", title, desc, pathq)
+	m := s.metaProject(context.Background(), ref, u, "article", title, desc, pathq)
 	if m != nil {
 		m.NoIndex = true
 	}
@@ -43,7 +47,7 @@ func (s *Server) metaIssue(ref vbase.ProjectRef, u *store.User, vm vbase.IssueVM
 	if vm.X.Conv.Description.Hidden != nil {
 		raw = ""
 	}
-	return s.metaShared(ref, u, "#"+n+" "+clipTitle(vm.Issue.Title, 80)+" · "+full, shareText(raw, "Issue #"+n+" de "+full+"."), ref.Base()+"/issues/"+n)
+	return s.metaShared(ref, u, "#"+n+" "+clipTitle(vm.Issue.Title, 80)+" · "+full, shareText(raw, textos.ComunidadPortalCompartirIssue.T(context.Background(), n, full)), ref.Base()+"/issues/"+n)
 }
 
 // metaRelease son los de una versión publicada; un borrador no tiene.
@@ -52,7 +56,7 @@ func (s *Server) metaRelease(ref vbase.ProjectRef, u *store.User, rel releases.R
 		return nil
 	}
 	full := ui.FullName(ref.Org.Slug, ref.Project.Slug)
-	fallback := "Versión " + rel.Tag + " de " + full + ", en @" + strconv.FormatUint(rel.Tx, 10) + "."
+	fallback := textos.ComunidadPortalCompartirVersion.T(context.Background(), rel.Tag, full, strconv.FormatUint(rel.Tx, 10))
 	return s.metaShared(ref, u, clipTitle(rel.Title, 80)+" · "+full, shareText(rel.NotesMD, fallback), ref.Base()+"/versiones/"+rel.Tag)
 }
 
@@ -66,8 +70,8 @@ func (s *Server) metaWiki(ref vbase.ProjectRef, u *store.User, doc wiki.Page) *u
 	}
 	full := ui.FullName(ref.Org.Slug, ref.Project.Slug)
 	text := shareLinks.ReplaceAllString(htmlComment.ReplaceAllString(doc.Body, ""), "$1$2")
-	return s.metaProject(ref, u, "article", clipTitle(doc.Title, 80)+" · Wiki de "+full,
-		shareText(text, "Página de la wiki de "+full+"."), wikiBase(ref)+"/"+doc.Slug)
+	return s.metaProject(context.Background(), ref, u, "article", clipTitle(doc.Title, 80)+" · "+textos.ComunidadPortalCompartirWikiDe.T(context.Background(), full),
+		shareText(text, textos.ComunidadPortalCompartirPagina.T(context.Background(), full)), wikiBase(ref)+"/"+doc.Slug)
 }
 
 // metaWikiIndex es el índice de la wiki. Sin páginas a la vista no hay nada que compartir.
@@ -75,7 +79,7 @@ func (s *Server) metaWikiIndex(ref vbase.ProjectRef, u *store.User, pages []wiki
 	for _, p := range pages {
 		if !p.Hidden {
 			full := ui.FullName(ref.Org.Slug, ref.Project.Slug)
-			return s.metaProject(ref, u, "website", "Wiki de "+full, "Las páginas de la wiki de "+full+", en jighub.", wikiBase(ref))
+			return s.metaProject(context.Background(), ref, u, "website", textos.ComunidadPortalCompartirWikiDe.T(context.Background(), full), textos.ComunidadPortalCompartirPaginas.T(context.Background(), full), wikiBase(ref))
 		}
 	}
 	return nil
@@ -87,5 +91,5 @@ func (s *Server) metaTopic(u *store.User, topic string, total int, pathq string)
 	if total == 0 {
 		return nil
 	}
-	return s.metaSite(u, "Proyectos sobre "+topic+" en jighub", "Proyectos públicos de jighub con el tema "+topic+", con el estado de su tronco.", pathq, false)
+	return s.metaSite(context.Background(), u, textos.ComunidadPortalCompartirTema.T(context.Background(), topic), textos.ComunidadPortalCompartirTemaDetalle.T(context.Background(), topic), pathq, false)
 }

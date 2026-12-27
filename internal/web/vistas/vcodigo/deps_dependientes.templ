@@ -3,6 +3,7 @@ package vcodigo
 import (
 	"net/url"
 
+	"jighub/internal/textos"
 	"jighub/internal/web/ui"
 	"jighub/internal/web/vistas/vbase"
 )
@@ -13,51 +14,51 @@ templ DepsDependentsView(vm DepsDependentsVM) {
 		<div class="pagina pagina-ancha">
 			<header class="pagina-cab">
 				<div>
-					<h1>Quién depende de este proyecto</h1>
-					<p>Otros proyectos, de los que puedes ver, que tienen en sus archivos de bloqueo lo que este publica. <a href="/ayuda/dependencias">Cómo se sabe</a></p>
+					<h1>{ textos.CodigoAnalisisQuienDepProy.T(ctx) }</h1>
+					<p>{ textos.CodigoAnalisisDepIntro.T(ctx) } <a href="/ayuda/dependencias">{ textos.CodigoAnalisisComoSeSabe.T(ctx) }</a></p>
 				</div>
 			</header>
 			if len(vm.Published) == 0 {
-				@ui.EmptyState("No declara ningún paquete", "Hace falta un go.mod, package.json, Cargo.toml, pyproject.toml, composer.json, pom.xml, .csproj con PackageId o .gemspec que diga el nombre.", nil)
+				@ui.EmptyState(textos.CodigoAnalisisNoDeclara.T(ctx), textos.CodigoAnalisisHaceFalta.T(ctx), nil)
 			} else {
 				<p class="mut">
-					Publica:
+					{ textos.CodigoAnalisisPublica.T(ctx) }
 					for _, p := range vm.Published {
 						<span class="mono">{ p.Name }</span> ({ p.Ecosystem }, { p.Manifest }){ " " }
 					}
 				</p>
 				if len(vm.Dependents) == 0 {
-					@ui.EmptyState("Ninguno de los que puedes ver", "No aparece en los archivos de bloqueo calculados de otros proyectos.", nil)
+					@ui.EmptyState(textos.CodigoAnalisisNingunoVisible.T(ctx), textos.CodigoAnalisisNoAparece.T(ctx), nil)
 				} else {
-					<div class="tabla-envoltura" tabindex="0" role="region" aria-label="Proyectos que dependen de este">
+					<div class="tabla-envoltura" tabindex="0" role="region" aria-label={ textos.CodigoAnalisisDependientesDe.T(ctx) }>
 						<table class="tabla tabla-apilable">
 							<thead>
 								<tr>
-									<th scope="col">Proyecto</th>
-									<th scope="col">Paquete</th>
-									<th scope="col">Versión</th>
-									<th scope="col">Cómo</th>
-									<th scope="col">Archivo</th>
+									<th scope="col">{ textos.ComunProyecto.T(ctx) }</th>
+									<th scope="col">{ textos.CodigoAnalisisPaquete.T(ctx) }</th>
+									<th scope="col">{ textos.CodigoAnalisisVersion.T(ctx) }</th>
+									<th scope="col">{ textos.CodigoAnalisisComo.T(ctx) }</th>
+									<th scope="col">{ textos.ComunArchivo.T(ctx) }</th>
 								</tr>
 							</thead>
 							<tbody>
 								for _, d := range vm.Dependents {
 									<tr>
 										<th scope="row"><a href={ templ.SafeURL("/" + d.Of + "/dependencias?paquete=" + url.QueryEscape(d.Name+"@"+d.Version)) }>{ d.Of }</a></th>
-										<td class="mono" data-label="Paquete">{ d.Name }</td>
-										<td class="mono" data-label="Versión">{ d.Version }</td>
-										<td data-label="Cómo">{ depsTags(d.Direct, d.Dev) }</td>
-										<td class="mono" data-label="Archivo">{ d.Path }</td>
+										<td class="mono" data-label={ textos.CodigoAnalisisPaquete.T(ctx) }>{ d.Name }</td>
+										<td class="mono" data-label={ textos.CodigoAnalisisVersion.T(ctx) }>{ d.Version }</td>
+										<td data-label={ textos.CodigoAnalisisComo.T(ctx) }>{ depsTags(ctx, d.Direct, d.Dev) }</td>
+										<td class="mono" data-label={ textos.ComunArchivo.T(ctx) }>{ d.Path }</td>
 									</tr>
 								}
 							</tbody>
 						</table>
 					</div>
 				}
-				<p class="mut">Es por nombre: un paquete público puede llamarse igual.</p>
+				<p class="mut">{ textos.CodigoAnalisisPorNombre.T(ctx) }</p>
 			}
 			if vm.Partial || vm.More {
-				<p class="mut">La lista puede estar incompleta por los topes.</p>
+				<p class="mut">{ textos.CodigoAnalisisIncompleta.T(ctx) }</p>
 			}
 		</div>
 	}

@@ -14,7 +14,7 @@ import (
 var nulJSON = []byte(`\u0000`)
 
 // NulRefused es lo que se contesta a quien manda el carácter nulo en el texto de un cambio.
-const NulRefused = "El texto lleva el carácter nulo (U+0000), que no se admite: quítalo y repite. No se escribió nada."
+const NulRefused = "El texto lleva el carácter nulo (U+0000), que no se admite: quítalo y repite. No se escribió nada." // idioma: no (lo recibe la API; escritura lo devuelve tal cual)
 
 const nulSubstitute = "\uFFFD"
 

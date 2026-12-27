@@ -12,6 +12,7 @@ import (
 	"jighub/internal/authz"
 	"jighub/internal/notify"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // LiftScimMark levanta la marca de baja que el proveedor de identidad dejó sobre un correo en la organización, y dice si
@@ -26,7 +27,7 @@ func (s *Service) LiftScimMark(ctx context.Context, c Caller, org store.Organiza
 	email = strings.TrimSpace(email)
 	masked := notify.MaskEmail(email) // en la auditoría y en el aviso: de una cuenta borrada no se guarda el correo
 	if masked == "" || len(email) > 254 {
-		return false, invalid("Escribe el correo completo, como ana@example.com.")
+		return false, errFijo(KindInvalid, textos.OrgHScimCorreoCompleto)
 	}
 	lifted := false
 	can := s.allowed(c, authz.OrgSecurity, authz.OrgRes(org.ID), org.ID, "org", org.Slug)
@@ -49,8 +50,7 @@ func (s *Service) LiftScimMark(ctx context.Context, c Caller, org store.Organiza
 				return err
 			}
 			if tokens > 0 {
-				return conflict("No se levanta: tu proveedor de identidad sigue teniendo desactivado ese correo en la organización. " +
-					"Para que vuelva, reactívalo en el proveedor. Si ya no usas SCIM, revoca sus tokens y repítelo.")
+				return errFijo(KindConflict, textos.OrgHScimNoSeLevanta)
 			}
 			if loosened, err = q.ScimSoltarBajaDeCorreo(ctx, store.ScimSoltarBajaDeCorreoParams{OrgID: org.ID, Email: email}); err != nil {
 				return err
@@ -73,7 +73,7 @@ func (s *Service) LiftScimMark(ctx context.Context, c Caller, org store.Organiza
 				continue
 			}
 			if err := audit.Write(ctx, q, audit.Event{Action: audit.ScimMarkNotice, ResourceKind: "user", ResourceID: handle,
-				Detail: map[string]any{"organización": org.Slug, "por": c.Actor.Handle, "correo": masked}}); err != nil {
+				Detail: map[string]any{"organización": org.Slug, "por": c.Actor.Handle, "correo": masked}}); err != nil { // idioma: no, auditoría
 				return err
 			}
 		}

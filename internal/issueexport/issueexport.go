@@ -27,9 +27,11 @@ import (
 	"jighub/internal/authz"
 	"jighub/internal/conv"
 	"jighub/internal/espacio"
+	"jighub/internal/idioma"
 	"jighub/internal/issuefile"
 	"jighub/internal/issues"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // TTL es cuánto se conserva un archivo listo.
@@ -40,11 +42,11 @@ const dirName = "exportaciones"
 
 // Los rechazos que se le enseñan a quien pide o descarga.
 var (
-	ErrNotAllowed = errors.New("Exportar los issues pide una persona que mantenga el proyecto.")
-	ErrBusy       = errors.New("Ya hay una exportación de este proyecto en preparación. Espera a que termine.")
-	ErrNotFound   = errors.New("No hay ninguna exportación tuya con ese identificador.")
-	ErrNotReady   = errors.New("Ese archivo no está disponible: no terminó, falló o caducó. Pide otra exportación.")
-	ErrLostAccess = errors.New("El archivo nombra un proyecto que ya no puedes leer. Pide otra exportación.")
+	ErrNotAllowed = idioma.NuevoError(textos.IssuesIExpErrPersona)
+	ErrBusy       = idioma.NuevoError(textos.IssuesIExpErrOcupado)
+	ErrNotFound   = idioma.NuevoError(textos.IssuesIExpErrNoHay)
+	ErrNotReady   = idioma.NuevoError(textos.IssuesIExpErrNoLista)
+	ErrLostAccess = idioma.NuevoError(textos.IssuesIExpErrAcceso)
 )
 
 // Service pide, prepara, entrega y barre las exportaciones. Q, Authz, Conv e Issues tienen que consultar por db.Joined: la
@@ -120,7 +122,7 @@ func (s *Service) Request(ctx context.Context, p store.Project, u store.User, no
 	if authz.DiskFull() {
 		return none, authz.ErrDiskFull
 	}
-	if err := s.Space.CheckRoom(ctx, p.OrgID, 1); err != nil {
+	if err := s.Space.CheckDownload(ctx, p.OrgID, 1); err != nil {
 		return none, err
 	}
 	row, err := s.Q.InsertIssueExport(ctx, store.InsertIssueExportParams{ProjectID: p.ID, RequestedBy: u.ID,
@@ -222,7 +224,7 @@ func (s *Service) Run(ctx context.Context, id uuid.UUID) error {
 		return err
 	}
 	if s.Space.Enforced() {
-		if err := s.Space.HoldFor(ctx, p.OrgID, id, size, TTL); err != nil {
+		if err := s.Space.HoldDownload(ctx, p.OrgID, id, size, TTL); err != nil {
 			return deny("No cabe en el espacio de la organización: " + err.Error())
 		}
 	}

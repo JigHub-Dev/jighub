@@ -4,6 +4,7 @@ import (
 	"strconv"
 
 	"jighub/internal/estadisticas"
+	"jighub/internal/textos"
 	"jighub/internal/web/ui"
 	"jighub/internal/web/vistas/vbase"
 	"jighub/internal/web/vistas/vrevision"
@@ -13,17 +14,19 @@ import (
 templ tokenYieldSection(vm vbase.TokenUsageVM) {
 	if vm.Yield.Total.Declarado() > 0 {
 		<section aria-labelledby="gasto-rinde">
-			<h2 id="gasto-rinde">Cuánto rinde</h2>
+			<h2 id="gasto-rinde">{ textos.OrgCCuantoRinde.T(ctx) }</h2>
 			<p>
-				De { vbase.TokenCount(vm.Yield.Total.Declarado()) } tokens declarados, { vbase.TokenCount(vm.Yield.Total.Tokens) } fueron a { strconv.Itoa(vm.Yield.Total.Cambios) } cambios entrados (mediana de { vbase.TokenCount(vm.Yield.Total.Mediana) } por cambio). De esos cambios se revirtieron { strconv.Itoa(vm.Yield.Total.Revertidos) }, que se llevaron { vbase.TokenCount(vm.Yield.Total.TokensRevertidos) } tokens.
+				{ textos.OrgCDeTokensDeclarados.T(ctx, tokenCountIn(ctx, vbase.TokenCount(vm.Yield.Total.Declarado())), tokenCountIn(ctx, vbase.TokenCount(vm.Yield.Total.Tokens)), strconv.Itoa(vm.Yield.Total.Cambios)) }
+				{ textos.OrgCMedianaPorCambioDe.T(ctx, tokenCountIn(ctx, vbase.TokenCount(vm.Yield.Total.Mediana))) }
+				{ textos.OrgCSeRevirtieron.T(ctx, strconv.Itoa(vm.Yield.Total.Revertidos), tokenCountIn(ctx, vbase.TokenCount(vm.Yield.Total.TokensRevertidos))) }
 			</p>
-			<p><strong>{ yieldShare(vm.Yield.Total) } % del gasto no tiene { "@N" }</strong> ({ vbase.TokenCount(vm.Yield.Total.SinCambio) } tokens). Otros { vbase.TokenCount(vm.Yield.Total.Otros) } llevan un { "@N" } que no es un cambio entrado en principal.</p>
-			<p>Es lo declarado, no una medida: puede faltar gasto y el { "@N" } lo pone quien envía. <a href={ templ.SafeURL(vm.Proj.Base() + "/gasto?format=csv&dias=" + strconv.Itoa(vm.Days)) }>Descargar en CSV</a></p>
+			<p><strong>{ textos.OrgCGastoSinN.T(ctx, yieldShare(ctx, vm.Yield.Total)) }</strong> ({ tokenCountIn(ctx, vbase.TokenCount(vm.Yield.Total.SinCambio)) } tokens). { textos.OrgCOtrosConN.T(ctx, tokenCountIn(ctx, vbase.TokenCount(vm.Yield.Total.Otros))) }</p>
+			<p>{ textos.OrgCEsLoDeclarado.T(ctx) } <a href={ templ.SafeURL(vm.Proj.Base() + "/gasto?format=csv&dias=" + strconv.Itoa(vm.Days)) }>{ textos.OrgCDescargarEnCSV.T(ctx) }</a></p>
 			if vm.Yield.Recortado {
-				<p>Hay demasiado gasto en este periodo para sumarlo entero: las cifras con { "@N" } quedan cortas. Elige menos días.</p>
+				<p>{ textos.OrgCDemasiadoGasto.T(ctx) }</p>
 			}
-			@tokenYieldTable("Por modelo", "Modelo", vm.Yield.Modelos)
-			@tokenYieldTable("Por quien lo envió", "Quién lo envió", vm.Yield.Envios)
+			@tokenYieldTable(textos.OrgCPorModelo.T(ctx), textos.OrgCModelo.T(ctx), vm.Yield.Modelos)
+			@tokenYieldTable(textos.OrgCPorQuienEnvio.T(ctx), textos.OrgCQuienEnvio.T(ctx), vm.Yield.Envios)
 		</section>
 	}
 }
@@ -35,12 +38,12 @@ templ tokenYieldTable(title, column string, rows []estadisticas.FilaRinde) {
 			<thead>
 				<tr>
 					<th scope="col">{ column }</th>
-					<th scope="col">Cambios entrados</th>
-					<th scope="col">Tokens en ellos</th>
-					<th scope="col">Mediana por cambio</th>
-					<th scope="col">Revertidos</th>
-					<th scope="col">Tokens en revertidos</th>
-					<th scope="col">Sin { "@N" }</th>
+					<th scope="col">{ textos.OrgCCambiosEntrados.T(ctx) }</th>
+					<th scope="col">{ textos.OrgCTokensEnEllos.T(ctx) }</th>
+					<th scope="col">{ textos.OrgCMedianaPorCambio.T(ctx) }</th>
+					<th scope="col">{ textos.OrgCRevertidos.T(ctx) }</th>
+					<th scope="col">{ textos.OrgCTokensEnRevertidos.T(ctx) }</th>
+					<th scope="col">{ textos.OrgCSinN.T(ctx) }</th>
 				</tr>
 			</thead>
 			<tbody>
@@ -54,11 +57,11 @@ templ tokenYieldTable(title, column string, rows []estadisticas.FilaRinde) {
 							}
 						</td>
 						<td>{ strconv.Itoa(x.Cambios) }</td>
-						<td>{ vbase.TokenCount(x.Tokens) }</td>
-						<td>{ vbase.TokenCount(x.Mediana) }</td>
+						<td>{ tokenCountIn(ctx, vbase.TokenCount(x.Tokens)) }</td>
+						<td>{ tokenCountIn(ctx, vbase.TokenCount(x.Mediana)) }</td>
 						<td>{ strconv.Itoa(x.Revertidos) }</td>
-						<td>{ vbase.TokenCount(x.TokensRevertidos) }</td>
-						<td>{ vbase.TokenCount(x.SinCambio) } ({ yieldShare(x) } %)</td>
+						<td>{ tokenCountIn(ctx, vbase.TokenCount(x.TokensRevertidos)) }</td>
+						<td>{ tokenCountIn(ctx, vbase.TokenCount(x.SinCambio)) } { textos.OrgCPorciento.T(ctx, yieldShare(ctx, x)) }</td>
 					</tr>
 				}
 			</tbody>
@@ -71,17 +74,17 @@ templ TokenSpendPage(vm vbase.TokenUsageVM) {
 		<div class="pagina">
 			<header class="pagina-cab">
 				<div>
-					<h1>Gasto de tokens</h1>
+					<h1>{ textos.OrgCGastoDeTokens.T(ctx) }</h1>
 					if vm.Member {
-						<p>Lo que cada persona o su agente ha enviado. Es voluntario: puede faltar gasto, y quien lo envió puede borrarlo (<code>jh gasto</code>).</p>
+						<p>{ textos.OrgCGastoEnviado.T(ctx) } (<code>jh gasto</code>).</p>
 					} else {
-						<p>El envío es voluntario, así que puede faltar gasto. Quién lo envió, con qué modelo y los presupuestos solo lo ven los miembros del proyecto. Lo que hayas enviado se borra con <code>jh gasto borrar</code>.</p>
+						<p>{ textos.OrgCGastoVoluntario.T(ctx) } <code>jh gasto borrar</code>.</p>
 					}
-					<p>Total de los últimos { strconv.Itoa(vm.Days) } días: <strong>{ vbase.TokenCount(vm.Total) }</strong> tokens.</p>
+					<p>{ textos.OrgCTotalUltimos.T(ctx, strconv.Itoa(vm.Days)) } <strong>{ tokenCountIn(ctx, vbase.TokenCount(vm.Total)) }</strong> tokens.</p>
 				</div>
-				<nav class="rango" aria-label="Rango de días">
+				<nav class="rango" aria-label={ textos.OrgCRangoDias.T(ctx) }>
 					for _, d := range TokenUsagePeriods {
-						<a href={ templ.SafeURL(vm.Proj.Base() + "/gasto?dias=" + strconv.Itoa(d)) } { vbase.ActualRango(d == vm.Days)... }>{ strconv.Itoa(d) } días</a>
+						<a href={ templ.SafeURL(vm.Proj.Base() + "/gasto?dias=" + strconv.Itoa(d)) } { vbase.ActualRango(d == vm.Days)... }>{ textos.OrgCNDias.T(ctx, d) }</a>
 					}
 				</nav>
 			</header>
@@ -89,19 +92,19 @@ templ TokenSpendPage(vm vbase.TokenUsageVM) {
 				@vrevision.TokenBudgetSection(vm)
 				@tokenYieldSection(vm)
 				if len(vm.Rows) == 0 {
-					@ui.EmptyState("Nadie ha enviado gasto en este periodo", "Se envía con jh gasto importar o jh gasto anotar, o por la API y MCP.", nil)
+					@ui.EmptyState(textos.OrgCNadieEnvioGasto.T(ctx), textos.OrgCSeEnviaCon.T(ctx), nil)
 				} else {
 					<div class="tabla-envoltura">
 						<table class="tabla">
 							<thead>
 								<tr>
-									<th scope="col">Quién lo envió</th>
-									<th scope="col">Modelo</th>
-									<th scope="col">Entrada</th>
-									<th scope="col">Salida</th>
-									<th scope="col">Caché leída</th>
-									<th scope="col">Caché escrita</th>
-									<th scope="col">Total</th>
+									<th scope="col">{ textos.OrgCQuienEnvio.T(ctx) }</th>
+									<th scope="col">{ textos.OrgCModelo.T(ctx) }</th>
+									<th scope="col">{ textos.OrgCEntrada.T(ctx) }</th>
+									<th scope="col">{ textos.OrgCSalida.T(ctx) }</th>
+									<th scope="col">{ textos.OrgCCacheLeida.T(ctx) }</th>
+									<th scope="col">{ textos.OrgCCacheEscrita.T(ctx) }</th>
+									<th scope="col">{ textos.OrgCTotal.T(ctx) }</th>
 								</tr>
 							</thead>
 							<tbody>
@@ -115,11 +118,11 @@ templ TokenSpendPage(vm vbase.TokenUsageVM) {
 											}
 										</td>
 										<td class="mono">{ x.Model }</td>
-										<td>{ vbase.TokenCount(x.InputTokens) }</td>
-										<td>{ vbase.TokenCount(x.OutputTokens) }</td>
-										<td>{ vbase.TokenCount(x.CacheReadTokens) }</td>
-										<td>{ vbase.TokenCount(x.CacheWriteTokens) }</td>
-										<td>{ TokenSum(x.InputTokens, x.OutputTokens, x.CacheReadTokens, x.CacheWriteTokens) }</td>
+										<td>{ tokenCountIn(ctx, vbase.TokenCount(x.InputTokens)) }</td>
+										<td>{ tokenCountIn(ctx, vbase.TokenCount(x.OutputTokens)) }</td>
+										<td>{ tokenCountIn(ctx, vbase.TokenCount(x.CacheReadTokens)) }</td>
+										<td>{ tokenCountIn(ctx, vbase.TokenCount(x.CacheWriteTokens)) }</td>
+										<td>{ tokenCountIn(ctx, TokenSum(x.InputTokens, x.OutputTokens, x.CacheReadTokens, x.CacheWriteTokens)) }</td>
 									</tr>
 								}
 							</tbody>
@@ -129,20 +132,20 @@ templ TokenSpendPage(vm vbase.TokenUsageVM) {
 			}
 			if vm.CanImage {
 				<section aria-labelledby="gasto-imagen">
-					<h2 id="gasto-imagen">Imagen para el README</h2>
-					<p>Pública y con solo el total del periodo. Está apagada mientras no la enciendas.</p>
+					<h2 id="gasto-imagen">{ textos.OrgCImagenReadme.T(ctx) }</h2>
+					<p>{ textos.OrgCImagenPublica.T(ctx) }</p>
 					if !vm.Public {
-						<p>Este proyecto no es público: la imagen no se sirve aunque la enciendas.</p>
+						<p>{ textos.OrgCImagenNoPublico.T(ctx) }</p>
 					}
 					<form class="form-acciones" method="post" action={ templ.SafeURL(vm.Proj.Base() + "/gasto/imagen") }>
-						<label for="gasto-dias">Imagen</label>
+						<label for="gasto-dias">{ textos.OrgCImagen.T(ctx) }</label>
 						<select class="entrada" id="gasto-dias" name="dias">
-							<option value="0" selected?={ vm.ImageDays == 0 }>Apagada</option>
+							<option value="0" selected?={ vm.ImageDays == 0 }>{ textos.OrgCApagada.T(ctx) }</option>
 							for _, d := range TokenUsagePeriods {
-								<option value={ strconv.Itoa(d) } selected?={ vm.ImageDays == d }>Total de { strconv.Itoa(d) } días</option>
+								<option value={ strconv.Itoa(d) } selected?={ vm.ImageDays == d }>{ textos.OrgCTotalDeDias.T(ctx, strconv.Itoa(d)) }</option>
 							}
 						</select>
-						@ui.Button(ui.ButtonProps{Label: "Guardar", Type: "submit"})
+						@ui.Button(ui.ButtonProps{Label: textos.ComunGuardar.T(ctx), Type: "submit"})
 					</form>
 					if vm.ImageDays > 0 {
 						<p><code>{ vm.Markdown }</code></p>

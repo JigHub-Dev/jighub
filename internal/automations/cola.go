@@ -17,7 +17,7 @@ import (
 // ReasonLabeler es el código de una línea del registro que no encoló porque la etiqueta no la puso quien puede.
 const ReasonLabeler = "etiquetador"
 
-var errLabeler = errors.New("la etiqueta no la puso una persona que pueda ordenar la cola")
+var errLabeler = errors.New("la etiqueta no la puso una persona que pueda ordenar la cola") // idioma: no (no se enseña: solo se guarda el código ReasonLabeler)
 
 // labelerSQL es quién puso la etiqueta que el issue lleva ahora, si consta que fue una persona: por su entrada en la línea de
 // tiempo, o porque el issue nació con ella y lo abrió esa persona.

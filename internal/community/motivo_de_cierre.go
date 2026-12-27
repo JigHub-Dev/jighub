@@ -11,6 +11,7 @@ import (
 
 	"jighub/internal/campoerr"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // Los motivos, como se guardan y como salen por la API.
@@ -21,14 +22,17 @@ const (
 )
 
 // CloseReasonLabel es el motivo como se lee; "" si no es uno de los tres.
-func CloseReasonLabel(reason string) string {
+func CloseReasonLabel(reason string) string { return CloseReasonLabelIn(enEspanol, reason) }
+
+// CloseReasonLabelIn es CloseReasonLabel en el idioma de ctx.
+func CloseReasonLabelIn(ctx context.Context, reason string) string {
 	switch reason {
 	case CloseResolved:
-		return "Resuelta"
+		return textos.ComunidadDominioCierreResuelta.T(ctx)
 	case CloseOutdated:
-		return "Desactualizada"
+		return textos.ComunidadDominioCierreDesactualizada.T(ctx)
 	case CloseDuplicate:
-		return "Duplicada"
+		return textos.ComunidadDominioCierreDuplicada.T(ctx)
 	}
 	return ""
 }
@@ -43,7 +47,7 @@ func (s *Service) CheckCloseReason(ctx context.Context, d store.Discussion, reas
 	case CloseResolved, CloseOutdated:
 		return &reason, nil, nil
 	case CloseDuplicate:
-		missing := campoerr.Con(userError("una duplicada debe indicar de qué otra discusión de este proyecto es copia, por ejemplo #7"), campoerr.Dato{Field: "duplicate_of", Expected: "el número de otra discusión de este proyecto"})
+		missing := campoerr.Con(userError{textos.ComunidadDominioDuplicadaDeCual}, campoerr.Dato{Field: "duplicate_of", Expected: "el número de otra discusión de este proyecto"}) // idioma: no
 		if of <= 0 || of > math.MaxInt32 || int32(of) == d.Number {
 			return nil, nil, missing
 		}
@@ -57,7 +61,7 @@ func (s *Service) CheckCloseReason(ctx context.Context, d store.Discussion, reas
 		}
 		return &reason, &n, nil
 	}
-	return nil, nil, campoerr.Con(userError("ese motivo de cierre no existe: elige resuelta, desactualizada o duplicada"), campoerr.Dato{Field: "state_reason", Allowed: []string{CloseResolved, CloseOutdated, CloseDuplicate}})
+	return nil, nil, campoerr.Con(userError{textos.ComunidadDominioMotivoCierre}, campoerr.Dato{Field: "state_reason", Allowed: []string{CloseResolved, CloseOutdated, CloseDuplicate}})
 }
 
 // Original es la discusión de la que otra es duplicada. visible es false si no hay número, si no existe o si está oculta y quien

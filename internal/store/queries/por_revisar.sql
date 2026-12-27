@@ -60,7 +60,9 @@ LIMIT sqlc.arg(max_rows);
 -- name: ListDeploymentsAwaitingMe :many
 -- Los despliegues que esperan el visto bueno y esta persona puede dar: no los pidió, no responde del agente que los pidió, no
 -- dio ya el suyo y, si el entorno elige quién aprueba, está entre ellos. El permiso de aprobar lo mira quien llama.
-SELECT d.id, d.project_id, d.tx, d.requested_by, d.note, d.created_at, e.name AS environment
+SELECT d.id, d.project_id, d.tx, d.requested_by, d.note, d.created_at, e.name AS environment, d.environment_id,
+    -- Si hay que mirar que quien aprueba no escribió lo que entra (deployments.WroteIncoming).
+    (e.authors_excluded OR (d.requested_by_id IS NULL AND cardinality(d.responsible_ids) = 0))::boolean AS authors_excluded
 FROM deployments d JOIN environments e ON e.id = d.environment_id
 WHERE d.project_id = ANY(sqlc.arg(project_ids)::uuid[]) AND d.state = 'pedido' AND e.removed_at IS NULL
   AND NOT (sqlc.arg(me)::uuid = ANY(d.responsible_ids)) AND NOT (sqlc.arg(me)::uuid = ANY(d.approved_by_ids))

@@ -1,6 +1,7 @@
 package vcodigo
 
 import (
+	"jighub/internal/textos"
 	"jighub/internal/web/ui"
 	"jighub/internal/web/vistas/vbase"
 )
@@ -11,8 +12,8 @@ templ OrgDepsUseView(vm OrgDepsUseVM) {
 		<div class="pagina pagina-ancha">
 			<header class="pagina-cab">
 				<div>
-					<h1>Dónde se usa un paquete</h1>
-					<p>En los archivos de bloqueo de los proyectos de la organización que puedes leer. <a href="/ayuda/dependencias">Qué se lee y qué no</a></p>
+					<h1>{ textos.OrgCDondeSeUsaPaquete.T(ctx) }</h1>
+					<p>{ textos.OrgCLockfiles.T(ctx) } <a href="/ayuda/dependencias">{ textos.OrgCDepQueSeLee.T(ctx) }</a></p>
 				</div>
 			</header>
 			@orgDepsUseForm(vm)
@@ -20,28 +21,28 @@ templ OrgDepsUseView(vm OrgDepsUseVM) {
 				<section class="seccion" aria-labelledby="org-uso">
 					<h2 id="org-uso" class="mono">{ vm.Package }</h2>
 					if len(vm.Rows) == 0 {
-						<p class="mut">Ningún archivo de bloqueo de los proyectos que puedes ver lo tiene. Se busca el nombre exacto.</p>
+						<p class="mut">{ textos.OrgCNingunLockfile.T(ctx) }</p>
 					} else {
-						<p class="mut">En { vbase.Plural(vm.Projects, "proyecto", "proyectos") }.</p>
-						<div class="tabla-envoltura" tabindex="0" role="region" aria-label="Dónde se usa">
+						<p class="mut">{ textos.OrgCEnProyectos.T(ctx, vm.Projects) }</p>
+						<div class="tabla-envoltura" tabindex="0" role="region" aria-label={ textos.OrgCDondeSeUsa.T(ctx) }>
 							<table class="tabla tabla-apilable">
 								<thead>
 									<tr>
-										<th scope="col">Proyecto</th>
-										<th scope="col">Ecosistema</th>
-										<th scope="col">Versión</th>
-										<th scope="col">Uso</th>
-										<th scope="col">Archivo</th>
+										<th scope="col">{ textos.ComunProyecto.T(ctx) }</th>
+										<th scope="col">{ textos.OrgCEcosistema.T(ctx) }</th>
+										<th scope="col">{ textos.OrgCVersion.T(ctx) }</th>
+										<th scope="col">{ textos.OrgCUso.T(ctx) }</th>
+										<th scope="col">{ textos.ComunArchivo.T(ctx) }</th>
 									</tr>
 								</thead>
 								<tbody>
 									for _, u := range vm.Rows {
 										<tr>
 											<th scope="row"><a href={ templ.SafeURL(u.Href) }>{ u.In }</a></th>
-											<td class="col-media" data-label="Ecosistema">{ u.Ecosystem }</td>
-											<td class="mono col-media" data-label="Versión">{ u.Version }</td>
-											<td class="mut col-media">{ depsTags(u.Direct, u.Dev) }</td>
-											<td class="mono col-media" data-label="Archivo">{ u.Path }</td>
+											<td class="col-media" data-label={ textos.OrgCEcosistema.T(ctx) }>{ u.Ecosystem }</td>
+											<td class="mono col-media" data-label={ textos.OrgCVersion.T(ctx) }>{ u.Version }</td>
+											<td class="mut col-media">{ depsTags(ctx, u.Direct, u.Dev) }</td>
+											<td class="mono col-media" data-label={ textos.ComunArchivo.T(ctx) }>{ u.Path }</td>
 										</tr>
 									}
 								</tbody>
@@ -49,7 +50,7 @@ templ OrgDepsUseView(vm OrgDepsUseVM) {
 						</div>
 					}
 					if vm.More {
-						<p class="mut">La lista está incompleta por los topes. Elige ecosistema o versión para acotar.</p>
+						<p class="mut">{ textos.OrgCListaIncompleta.T(ctx) }</p>
 					}
 				</section>
 			}
@@ -58,21 +59,21 @@ templ OrgDepsUseView(vm OrgDepsUseVM) {
 }
 
 templ orgDepsUseForm(vm OrgDepsUseVM) {
-	<form class="filtros" method="get" action={ templ.SafeURL("/orgs/" + vm.Slug + "/dependencias/uso") } role="search" aria-label="Buscar un paquete">
+	<form class="filtros" method="get" action={ templ.SafeURL("/orgs/" + vm.Slug + "/dependencias/uso") } role="search" aria-label={ textos.OrgCBuscarPaquete.T(ctx) }>
 		<div class="filtros-fila">
-			@ui.TextInput(ui.FieldProps{ID: "uso-nombre", Name: "nombre", Type: "search", Label: "Nombre del paquete", Value: vm.Package, Required: true})
-			@ui.Field(ui.FieldProps{ID: "uso-eco", Label: "Ecosistema"}) {
+			@ui.TextInput(ui.FieldProps{ID: "uso-nombre", Name: "nombre", Type: "search", Label: textos.OrgCNombrePaquete.T(ctx), Value: vm.Package, Required: true})
+			@ui.Field(ui.FieldProps{ID: "uso-eco", Label: textos.OrgCEcosistema.T(ctx)}) {
 				<select class="entrada" id="uso-eco" name="ecosistema">
-					<option value="">Cualquiera</option>
+					<option value="">{ textos.OrgCCualquiera.T(ctx) }</option>
 					for _, e := range depsEcosystems {
 						<option value={ e } selected?={ vm.Ecosystem == e }>{ e }</option>
 					}
 				</select>
 			}
-			@ui.TextInput(ui.FieldProps{ID: "uso-version", Name: "version", Label: "Versión (opcional)", Value: vm.Only})
+			@ui.TextInput(ui.FieldProps{ID: "uso-version", Name: "version", Label: textos.OrgCVersionOpcional.T(ctx), Value: vm.Only})
 		</div>
 		<div class="filtros-acciones">
-			@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Buscar", Type: "submit"})
+			@ui.Button(ui.ButtonProps{Variant: "secundario", Label: textos.ComunBuscar.T(ctx), Type: "submit"})
 		</div>
 	</form>
 }

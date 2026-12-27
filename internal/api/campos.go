@@ -9,7 +9,6 @@ import (
 
 	"jighub/internal/analysis"
 	"jighub/internal/automations"
-	"jighub/internal/boards"
 	"jighub/internal/campoerr"
 	"jighub/internal/checks"
 	"jighub/internal/conv"
@@ -77,43 +76,9 @@ var fieldRules = []struct {
 	{labels.ErrName, campoerr.Dato{Field: "name", Expected: "sin comillas, comas ni saltos de línea", Min: 1, Max: 50}},
 	{labels.ErrColor, campoerr.Dato{Field: "color", Expected: expectedColor}},
 	{labels.ErrDesc, campoerr.Dato{Field: "description", Max: 200}},
-	// tableros
-	{boards.ErrTitle, campoerr.Dato{Field: "title", Min: 1, Max: 80}},
-	{boards.ErrDraftTitle, campoerr.Dato{Field: "title", Min: 1, Max: 200}},
-	{boards.ErrVisibility, campoerr.Dato{Field: "visibility", Allowed: []string{"private", "internal", "public"}}},
-	{boards.ErrPrivateOrg, campoerr.Dato{Field: "visibility", Allowed: []string{"private", "internal"}}},
-	{boards.ErrAboveCap, campoerr.Dato{Field: "visibility", Expected: "una que admita la instalación"}},
-	{boards.ErrArchiveDays, campoerr.Dato{Field: "archive_after_days", Expected: "0 para no archivar", Max: 365}},
-	{boards.ErrIssue, campoerr.Dato{Field: "issue", Expected: "proyecto#12"}},
-	{boards.ErrFieldName, campoerr.Dato{Field: "name", Expected: "sin comillas ni dos puntos", Min: 1, Max: 40}},
-	{boards.ErrFieldKind, campoerr.Dato{Field: "kind", Allowed: []string{boards.KindText, boards.KindNumber, boards.KindDate, boards.KindSelect, boards.KindIteration}}},
-	{boards.ErrOption, campoerr.Dato{Field: "value", Expected: "una opción del campo"}},
-	{boards.ErrOptionName, campoerr.Dato{Field: "name", Min: 1, Max: 40}},
-	{boards.ErrColor, campoerr.Dato{Field: "color", Expected: "seis cifras hexadecimales, por ejemplo 2f6fed"}},
-	{boards.ErrIteration, campoerr.Dato{Field: "value", Expected: "una iteración del campo"}},
-	{boards.ErrIterDays, campoerr.Dato{Field: "days", Min: 1, Max: 90}},
-	{boards.ErrDate, campoerr.Dato{Field: "value", Expected: expectedDay}},
-	{boards.ErrNumber, campoerr.Dato{Field: "value", Expected: "un número, por ejemplo 3 o 2,5"}},
-	{boards.ErrValue, campoerr.Dato{Field: "value", Expected: "texto o número que sirva para el campo"}},
-	{boards.ErrLayout, campoerr.Dato{Field: "layout", Allowed: []string{boards.LayoutTable, boards.LayoutBoard, boards.LayoutRoadmap}}},
-	{boards.ErrScale, campoerr.Dato{Field: "scale", Allowed: []string{boards.ScaleWeeks, boards.ScaleMonths}}},
-	{boards.ErrViewName, campoerr.Dato{Field: "name", Min: 1, Max: 40}},
-	{boards.ErrTrigger, campoerr.Dato{Field: "trigger", Allowed: boards.Triggers}},
-	{boards.ErrRule, campoerr.Dato{Field: "field", Expected: "un campo de selección y una de sus opciones"}},
-	{boards.ErrStatusValue, campoerr.Dato{Field: "status", Allowed: []string{"on_track", "at_risk", "off_track", "complete", "inactive"}}},
-	{boards.ErrStatusBody, campoerr.Dato{Field: "body", Max: 4000}},
-	{boards.ErrStatusDates, campoerr.Dato{Field: "starts_on", Expected: "AAAA-MM-DD, no posterior a target_on"}},
-	{boards.ErrMatchSearch, campoerr.Dato{Field: "query", Expected: "una búsqueda de issues, por ejemplo is:open"}},
-	{boards.ErrBulkNone, campoerr.Dato{Field: "items", Min: 1, Max: boards.MaxBulk}},
-	{boards.ErrBulkMax, campoerr.Dato{Field: "items", Max: boards.MaxBulk}},
-	{boards.ErrBulkAction, campoerr.Dato{Field: "action", Allowed: []string{boards.BulkField, boards.BulkClose, boards.BulkCloseNotPlanned, boards.BulkReopen,
-		boards.BulkStatus, boards.BulkLabel, boards.BulkUnlabel, boards.BulkAssign, boards.BulkUnassign, boards.BulkMilestone, boards.BulkNoMilestone}}},
-	{boards.ErrBulkValue, campoerr.Dato{Field: "value", Expected: "la etiqueta, el hito, la columna o a quién asignar"}},
 	// automatizaciones e issues que se repiten
 	{automations.ErrDays, campoerr.Dato{Field: "days", Min: 1, Max: automations.MaxStaleDays}},
-	{automations.ErrPair, campoerr.Dato{Field: "action", Expected: "con opened, labeled o fixed: assign, move o label; con labeled, además queue; con opened o labeled, además due; con closed, assign, move, label o archive; con stale, notify o unassign"}},
-	{automations.ErrBoard, campoerr.Dato{Field: "board", Expected: "el número de un tablero abierto de la organización"}},
-	{automations.ErrColumn, campoerr.Dato{Field: "field", Expected: "un campo de selección del tablero y una de sus opciones (option)"}},
+	{automations.ErrPair, campoerr.Dato{Field: "action", Expected: "con opened, labeled o fixed: assign o label; con labeled, además queue; con opened o labeled, además due; con closed, assign o label; con stale, notify o unassign"}},
 	{automations.ErrTemplate, campoerr.Dato{Field: "template", Expected: "el nombre de archivo de una plantilla de issue, sin extensión"}},
 	{automations.ErrTemplateRequired, campoerr.Dato{Field: "template", Expected: "una plantilla de issue del proyecto, y sin plan"}},
 	{automations.ErrTemplateBody, campoerr.Dato{Field: "body", Expected: "vacío cuando va template"}},

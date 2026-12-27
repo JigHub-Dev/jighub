@@ -15,6 +15,7 @@ import (
 	"jighub/internal/notify"
 	"jighub/internal/secret"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // La dirección de correo de avisos es la única que una persona cambia a mano (la de la cuenta, users.email, viene de su
@@ -35,7 +36,7 @@ const (
 	NoticeEmailPending                          // espera la confirmación desde la dirección nueva
 )
 
-const errEmailLink = "Ese enlace ya no sirve: vale un día y una sola vez. Si todavía quieres la dirección nueva, vuelve a pedirla."
+var errEmailLink = errFijo(KindNotFound, textos.OrgCEnlaceCorreo)
 
 // NoticeEmail devuelve la dirección de avisos en vigor ("" si no hay).
 func (s *Service) NoticeEmail(ctx context.Context, c Caller) (string, error) {
@@ -84,7 +85,7 @@ func (s *Service) ChangeNoticeEmail(ctx context.Context, c Caller, email string,
 			return applyNoticeEmail(ctx, q, c, u, cur, email, originSettings)
 		}
 		if !mailOn {
-			return invalid("Este servidor no tiene el correo configurado, así que no se puede confirmar esa dirección. No la cambiamos. Quien administra la instalación puede cambiarla por ti.")
+			return errFijo(KindInvalid, textos.OrgCSinCorreoSaliente)
 		}
 		res = NoticeEmailPending
 		if p, err := q.GetPendingEmailConfirmation(ctx, u.ID); err == nil && strings.EqualFold(p.Email, email) {
@@ -101,7 +102,7 @@ func (s *Service) ChangeNoticeEmail(ctx context.Context, c Caller, email string,
 			if err != nil {
 				return err
 			}
-			return dayLimit(since.Time, s.now(), "Llegaste al máximo de %d cambios de dirección en 24 horas.", emailChangesPerDay)
+			return dayLimitVisto(since.Time, s.now(), func(ctx context.Context) string { return textos.OrgCMaxCambiosCorreo.T(ctx, emailChangesPerDay) })
 		}
 		// La dirección nueva recibe el enlace; la anterior y la de la cuenta, el aviso.
 		ev := audit.Event{Action: audit.AccountEmailChangeRequested, IP: c.IP, Detail: map[string]any{"nueva": notify.MaskEmail(email)}}.By(c.Actor)
@@ -121,12 +122,12 @@ func (s *Service) AdminSetNoticeEmail(ctx context.Context, c Caller, handle, ema
 		return target, false, err
 	}
 	if target.Kind != "person" {
-		return target, false, invalid("Los agentes no reciben avisos por correo.")
+		return target, false, errFijo(KindInvalid, textos.OrgCAgentesSinCorreo)
 	}
 	if email = strings.TrimSpace(email); email != "" {
 		a, perr := mail.ParseAddress(email)
 		if perr != nil || len(a.Address) > 254 {
-			return target, false, invalid("Ese correo no parece válido.")
+			return target, false, errFijo(KindInvalid, textos.OrgCCorreoNoValido)
 		}
 		email = a.Address
 	}
@@ -179,7 +180,7 @@ func applyNoticeEmail(ctx context.Context, q *store.Queries, c Caller, u store.U
 func (s *Service) CheckEmailToken(ctx context.Context, c Caller, token string) (string, error) {
 	email, err := s.q.PeekEmailConfirmation(ctx, store.PeekEmailConfirmationParams{UserID: c.Actor.ID, TokenHash: secret.Hash(token)})
 	if errors.Is(err, pgx.ErrNoRows) {
-		return "", notFound(errEmailLink)
+		return "", errEmailLink
 	}
 	return email, err
 }
@@ -189,7 +190,7 @@ func (s *Service) ConfirmNoticeEmail(ctx context.Context, c Caller, token string
 	return s.tx(ctx, nil, func(q *store.Queries) error {
 		email, err := q.TakeEmailConfirmation(ctx, store.TakeEmailConfirmationParams{UserID: c.Actor.ID, TokenHash: secret.Hash(token)})
 		if errors.Is(err, pgx.ErrNoRows) {
-			return notFound(errEmailLink)
+			return errEmailLink
 		}
 		if err != nil {
 			return err
@@ -214,7 +215,7 @@ func (s *Service) CancelNoticeEmail(ctx context.Context, c Caller) error {
 			return err
 		}
 		if n == 0 {
-			return notFound("No hay ningún cambio de dirección pendiente.")
+			return errFijo(KindNotFound, textos.OrgCSinCambioPendiente)
 		}
 		return audit.Write(ctx, q, audit.Event{Action: audit.AccountEmailChangeCancelled, ResourceKind: "user", ResourceID: c.Actor.Handle, IP: c.IP}.By(c.Actor))
 	})

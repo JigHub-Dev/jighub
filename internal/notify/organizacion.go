@@ -13,6 +13,7 @@ import (
 
 	"jighub/internal/audit"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 var orgSensitiveActions = []string{
@@ -22,63 +23,62 @@ var orgSensitiveActions = []string{
 }
 
 // OrgChangeText es el aviso de un cambio sensible: título y qué pasó. Título vacío: ese hecho no avisa.
-func OrgChangeText(action, resourceID, actor string, detail map[string]any) (title, what string) {
+func OrgChangeText(ctx context.Context, action, resourceID, actor string, detail map[string]any) (title, what string) {
 	// Sin actor lo hizo la línea de comandos o el sistema.
-	who := "Desde el servidor se"
+	who := textos.EnjambreParteDesdeServidor.T(ctx)
 	if actor != "" {
 		who = "@" + actor
 	}
-	did := func(verb string) string { return who + " " + verb }
 	text := func(k string) string { s, _ := detail[k].(string); return s }
 	switch action {
 	case audit.MemberAdded, audit.MemberRole:
-		title = "Cambió quién es dueño de una organización tuya"
+		title = textos.EnjambreParteOrgTDueno.T(ctx)
 		switch {
-		case text("propuesto") == "owner" && text("después") != "owner" && text("rol") != "owner":
-			what = did("propuso como dueño a @" + resourceID)
-		case text("antes") == "owner" && text("después") != "owner":
-			what = did("quitó la propiedad a @" + resourceID)
-		case text("rol") == "owner" || text("después") == "owner":
-			what = did("hizo dueño a @" + resourceID)
+		case text("propuesto") == "owner" && text("después") != "owner" && text("rol") != "owner": // idioma: no (claves del detalle)
+			what = textos.EnjambreParteOrgPropusoDueno.T(ctx, who, resourceID)
+		case text("antes") == "owner" && text("después") != "owner": // idioma: no (claves del detalle)
+			what = textos.EnjambreParteOrgQuitoDueno.T(ctx, who, resourceID)
+		case text("rol") == "owner" || text("después") == "owner": // idioma: no (claves del detalle)
+			what = textos.EnjambreParteOrgHizoDueno.T(ctx, who, resourceID)
 		default:
 			return "", ""
 		}
 	case audit.OrgStrongAuthOff:
-		title, what = "Se dejó de exigir dos pasos en una organización tuya", did("apagó la exigencia de dos pasos o passkey")
+		title, what = textos.EnjambreParteOrgTDosPasos.T(ctx), textos.EnjambreParteOrgApagoDosPasos.T(ctx, who)
 	case audit.OrgMemberDomainOff:
-		title, what = "Se dejó de limitar los miembros por dominio", did("apagó la regla de miembros con correo de tus dominios")
+		title, what = textos.EnjambreParteOrgTDominio.T(ctx), textos.EnjambreParteOrgApagoDominio.T(ctx, who)
 	case audit.OrgSessionLimitOff:
-		title, what = "Se quitó el límite de duración de la sesión", did("quitó la duración máxima de la sesión")
+		title, what = textos.EnjambreParteOrgTSesion.T(ctx), textos.EnjambreParteOrgQuitoSesion.T(ctx, who)
 	case audit.OrgMailDomainOff:
-		title, what = "Los avisos ya pueden salir a cualquier correo", did("apagó la regla de avisos solo a tus dominios verificados")
+		title, what = textos.EnjambreParteOrgTCorreo.T(ctx), textos.EnjambreParteOrgApagoCorreo.T(ctx, who)
 	case audit.SSONotRequired:
-		title, what = "Se dejó de exigir el inicio de sesión único", did("dejó de exigir el inicio de sesión único")
+		title, what = textos.EnjambreParteOrgTSSONo.T(ctx), textos.EnjambreParteOrgDejoSSO.T(ctx, who)
 	case audit.SSOConnectionCreated:
-		title, what = "Cambió el inicio de sesión único de una organización tuya", did("creó una conexión de inicio de sesión único")
+		title, what = textos.EnjambreParteOrgTSSO.T(ctx), textos.EnjambreParteOrgCreoSSO.T(ctx, who)
 	case audit.SSOConnectionUpdated:
-		title, what = "Cambió el inicio de sesión único de una organización tuya", did("cambió la conexión de inicio de sesión único")
+		title, what = textos.EnjambreParteOrgTSSO.T(ctx), textos.EnjambreParteOrgCambioSSO.T(ctx, who)
 	case audit.SSOConnectionDeactivated:
-		title, what = "Cambió el inicio de sesión único de una organización tuya", did("desactivó el inicio de sesión único")
+		title, what = textos.EnjambreParteOrgTSSO.T(ctx), textos.EnjambreParteOrgDesactivoSSO.T(ctx, who)
 	case audit.SSOConnectionDeleted:
-		title, what = "Cambió el inicio de sesión único de una organización tuya", did("borró la conexión de inicio de sesión único")
+		title, what = textos.EnjambreParteOrgTSSO.T(ctx), textos.EnjambreParteOrgBorroSSO.T(ctx, who)
 	case audit.OrgNetworksChanged:
-		title, what = "Cambiaron las redes permitidas de una organización tuya", did("cambió las redes desde las que se entra")
+		title, what = textos.EnjambreParteOrgTRedes.T(ctx), textos.EnjambreParteOrgCambioRedes.T(ctx, who)
 	case audit.OrgNetworksRemovedByAdmin:
-		title, what = "Se quitó el límite de redes de una organización tuya", "La administración de la instalación quitó el límite de redes"
+		title, what = textos.EnjambreParteOrgTRedesAdmin.T(ctx), textos.EnjambreParteOrgQuitoRedesAdmin.T(ctx)
 	case audit.OrgRulesChanged:
-		title, what = "Cambiaron las reglas de una organización tuya", did("cambió las reglas que se piden a sus proyectos")
+		title, what = textos.EnjambreParteOrgTReglas.T(ctx), textos.EnjambreParteOrgCambioReglas.T(ctx, who)
 	case audit.OAuthOrgPolicy:
-		title, what = "Cambió la política de aplicaciones de una organización tuya", did("cambió si las aplicaciones de terceros necesitan aprobación")
-		if on, ok := detail["exigir_aprobación"].(bool); ok && !on {
-			what = did("dejó de exigir aprobación a las aplicaciones de terceros")
+		title, what = textos.EnjambreParteOrgTApps.T(ctx), textos.EnjambreParteOrgCambioApps.T(ctx, who)
+		if on, ok := detail["exigir_aprobación"].(bool); ok && !on { // idioma: no (claves del detalle)
+			what = textos.EnjambreParteOrgDejoApps.T(ctx, who)
 		}
 	case audit.ScimTokenCreated:
-		title, what = "Se creó un token SCIM en una organización tuya", did("creó un token SCIM, que da de alta y de baja cuentas")
+		title, what = textos.EnjambreParteOrgTScim.T(ctx), textos.EnjambreParteOrgCreoScim.T(ctx, who)
 	case audit.AppInstalled:
-		title = "Se instaló una aplicación en una organización tuya"
-		what = did("instaló una aplicación")
-		if n := text("aplicación"); n != "" {
-			what = did("instaló la aplicación «" + n + "»")
+		title = textos.EnjambreParteOrgTApp.T(ctx)
+		what = textos.EnjambreParteOrgInstaloApp.T(ctx, who)
+		if n := text("aplicación"); n != "" { // idioma: no (claves del detalle)
+			what = textos.EnjambreParteOrgInstaloAppNombre.T(ctx, who, n)
 		}
 	}
 	return title, what
@@ -94,12 +94,13 @@ func (h *Hub) publishOrgChanges(ctx context.Context) (int, error) {
 	for _, r := range rows {
 		var detail map[string]any
 		_ = json.Unmarshal(r.Detail, &detail)
-		title, what := OrgChangeText(r.Action, r.ResourceID, r.ActorHandle, detail)
+		lang := conIdiomaDe(ctx, h.q, r.UserID)
+		title, what := OrgChangeText(lang, r.Action, r.ResourceID, r.ActorHandle, detail)
 		if title == "" {
 			continue
 		}
 		fresh, err := h.Publish(ctx, Event{Kind: KindSecurity, Targets: []uuid.UUID{r.UserID}, Title: title,
-			Body: what + " en la organización " + r.OrgSlug + ". Si no lo esperabas, revisa su auditoría.",
+			Body: textos.EnjambreParteOrgCuerpo.T(lang, what, r.OrgSlug),
 			Href: "/orgs/" + r.OrgSlug + "/auditoria", Data: map[string]any{"at": r.At.Time},
 			Key: "orgsec:" + strconv.FormatInt(r.ID, 10) + ":" + r.UserID.String()})
 		if err != nil {

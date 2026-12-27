@@ -1,7 +1,9 @@
 package vbase
 
 import (
+	"context"
 	"jighub/internal/community"
+	"jighub/internal/textos"
 	"time"
 )
 
@@ -17,18 +19,18 @@ type PeriodVM struct {
 
 var periodRanges = []int{7, 30, 90}
 
-func periodSpan(p community.Period) string {
-	return "Del " + p.From.Format(time.DateOnly) + " al " + p.To.Add(-time.Second).Format(time.DateOnly) + " (UTC)."
+func periodSpan(ctx context.Context, p community.Period) string {
+	return textos.ComunidadGenteDelAl.T(ctx, p.From.Format(time.DateOnly), p.To.Add(-time.Second).Format(time.DateOnly))
 }
 
-func closeReasonLabel(k string) string {
+func closeReasonLabel(ctx context.Context, k string) string {
 	switch k {
 	case "resolved":
-		return "resuelto"
+		return textos.ComunidadGenteResuelto.T(ctx)
 	case "not_planned":
-		return "no se hará"
+		return textos.ComunidadGenteNoSeHara.T(ctx)
 	case "duplicate":
-		return "duplicado"
+		return textos.ComunidadGenteDuplicado.T(ctx)
 	}
 	return ""
 }

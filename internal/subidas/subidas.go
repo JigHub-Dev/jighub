@@ -3,15 +3,20 @@
 package subidas
 
 import (
-	"fmt"
+	"context"
 	"sync"
+
+	"jighub/internal/textos"
 )
 
 // PorCuenta es el máximo de subidas simultáneas de una cuenta.
 const PorCuenta = 3
 
 // Full es lo que se contesta a quien ya las tiene todas en marcha, en la web y en la API.
-var Full = fmt.Sprintf("Ya tienes %d subidas en marcha, que es el máximo a la vez por cuenta. Espera a que termine alguna y vuelve a intentarlo.", PorCuenta)
+var Full = FullIn(textos.ProyectoBaseBEnEspanol)
+
+// FullIn es Full en el idioma de ctx.
+func FullIn(ctx context.Context) string { return textos.ProyectoBaseBSubidas.T(ctx, PorCuenta) }
 
 // Puerta cuenta las subidas en marcha de cada cuenta. Su valor cero sirve.
 type Puerta struct {

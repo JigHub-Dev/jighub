@@ -16,7 +16,9 @@ import (
 
 	"jighub/internal/authz"
 	"jighub/internal/campoerr"
+	"jighub/internal/db"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // MaxOrgDescription es el largo de la descripción de una organización.
@@ -33,23 +35,23 @@ type OrgAbout struct {
 func CleanOrgAbout(description, website string, labels, urls []string) (OrgAbout, error) {
 	a := OrgAbout{Description: strings.Join(strings.Fields(description), " ")}
 	if utf8.RuneCountInString(a.Description) > MaxOrgDescription || hasControl(a.Description) {
-		return OrgAbout{}, campoerr.Con(userError("la descripción va en una línea de hasta 280 caracteres"), campoerr.Dato{Field: "description", Max: MaxOrgDescription})
+		return OrgAbout{}, campoerr.Con(userError{textos.ComunidadDominioOrgDescripcion}, campoerr.Dato{Field: "description", Max: MaxOrgDescription})
 	}
 	if strings.TrimSpace(website) != "" {
-		l, err := CleanLink("Sitio", website)
+		l, err := CleanLink(siteLabel, website)
 		if err != nil {
-			return OrgAbout{}, campoerr.Con(err, campoerr.Dato{Field: "website", Expected: "una dirección web"})
+			return OrgAbout{}, campoerr.Con(err, campoerr.Dato{Field: "website", Expected: "una dirección web"}) // idioma: no
 		}
 		a.Website = l.URL
 	}
 	var err error
 	a.Links, err = CleanLinks(labels, urls)
-	return a, campoerr.Con(err, campoerr.Dato{Field: "links", Expected: "cada uno con su dirección web en url y su nombre en label", Max: MaxProfileLinks})
+	return a, campoerr.Con(err, campoerr.Dato{Field: "links", Expected: "cada uno con su dirección web en url y su nombre en label", Max: MaxProfileLinks}) // idioma: no
 }
 
 // OrgLinks son los enlaces de una organización en su orden.
 func (s *Service) OrgLinks(ctx context.Context, orgID uuid.UUID) ([]Link, error) {
-	rows, err := s.pool.Query(ctx, `SELECT label, url FROM org_links WHERE org_id = $1 ORDER BY position`, orgID)
+	rows, err := db.Joined{Pool: s.pool}.Query(ctx, `SELECT label, url FROM org_links WHERE org_id = $1 ORDER BY position`, orgID)
 	if err != nil {
 		return nil, err
 	}
@@ -82,7 +84,7 @@ type OrgPageWrite struct {
 
 // SetOrgPage guarda todo lo que venga en una sola transacción. El permiso y la validación son de quien llama.
 func (s *Service) SetOrgPage(ctx context.Context, orgID uuid.UUID, w OrgPageWrite) error {
-	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error { return WriteOrgPage(ctx, tx, orgID, w) })
+	return pgx.BeginFunc(ctx, s.joined(), func(tx pgx.Tx) error { return WriteOrgPage(ctx, tx, orgID, w) })
 }
 
 // WriteOrgPage es SetOrgPage dentro de una transacción de quien llama.
@@ -224,7 +226,7 @@ func (s *Service) OrgReleases(ctx context.Context, projects []uuid.UUID, limit i
 	if len(projects) == 0 {
 		return nil, nil
 	}
-	rows, err := s.pool.Query(ctx, `
+	rows, err := db.Joined{Pool: s.pool}.Query(ctx, `
 		SELECT project_id, tag, title, published_at FROM releases
 		WHERE state = 'published' AND NOT prerelease AND published_at IS NOT NULL AND project_id = ANY($1)
 		ORDER BY published_at DESC, tag LIMIT $2`, projects, limit)
@@ -242,7 +244,7 @@ func (s *Service) OrgReleases(ctx context.Context, projects []uuid.UUID, limit i
 // llama (org.read).
 func (s *Service) MemberReadme(ctx context.Context, orgID uuid.UUID) (string, error) {
 	var text string
-	err := s.pool.QueryRow(ctx, `SELECT readme FROM org_member_readmes WHERE org_id = $1`, orgID).Scan(&text)
+	err := db.Joined{Pool: s.pool}.QueryRow(ctx, `SELECT readme FROM org_member_readmes WHERE org_id = $1`, orgID).Scan(&text)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return "", nil
 	}
@@ -284,7 +286,7 @@ func (s *Service) concealedMembers(ctx context.Context, orgID uuid.UUID) (map[uu
 
 // Listing dice si la cuenta es miembro y si sale en la página de la organización.
 func (s *Service) Listing(ctx context.Context, orgID, userID uuid.UUID) (member, listed bool, err error) {
-	err = s.pool.QueryRow(ctx, `SELECT NOT concealed FROM org_members WHERE org_id = $1 AND user_id = $2`, orgID, userID).Scan(&listed)
+	err = db.Joined{Pool: s.pool}.QueryRow(ctx, `SELECT NOT concealed FROM org_members WHERE org_id = $1 AND user_id = $2`, orgID, userID).Scan(&listed)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return false, false, nil
 	}

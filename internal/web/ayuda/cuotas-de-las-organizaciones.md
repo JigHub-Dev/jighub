@@ -31,7 +31,7 @@ Sin cupo, lo lanzado a mano se rechaza y lo automático no sale; vuelve a haber 
 Quien administra la instalación puede fijar a una organización un límite distinto del de su plan, o ninguno. La excepción
 manda sobre el plan, sigue puesta aunque cambie de plan y queda en la auditoría de la organización.
 
-- En la web: «Plan y facturación» de la organización, «Límites a mano».
+- En la web: en la organización, **Plan y borrado > Plan y facturación**, «Límites a mano».
 - En el servidor: `jighub admin cuotas` lista las excepciones; `jighub admin cuotas <org>` enseña la ficha;
   `jighub admin cuotas <org> fijar projects 40 --nota "piloto"`, `… quitar projects` y `… plan equipo`.
 - Desde la terminal: `jh instalacion cuotas <org>`, `jh instalacion cuotas poner <org> runs_month ilimitado`,
@@ -44,4 +44,4 @@ manda sobre el plan, sigue puesta aunque cambie de plan y queda en la auditoría
 Por la terminal y la API solo puede la persona que administra la instalación, con un token sin límite de proyectos ni de
 organizaciones, con `instance.manage`.
 
-La organización ve su plan, su uso y sus límites en «Plan y facturación» y en `GET /api/v1/orgs/{org}`.
+La organización ve su plan, su uso y sus límites en **Plan y borrado > Plan y facturación** y en `GET /api/v1/orgs/{org}`.

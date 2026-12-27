@@ -1,6 +1,7 @@
 // Ajustes → Teléfono (docs/diseno/telefono.md): registra el service worker y activa los avisos en este dispositivo. El permiso
 // se pide solo al pulsar el botón. Sin exportaciones: vale como <script> corriente y como módulo que carga shell.js.
 import { DUENO, VISTO, envia, esIOS, estado, huella, porQueNo, suscribe } from './push.js'
+import { tx } from './idioma.js'
 
 const $ = (s, r = document) => r.querySelector(s)
 const compatible = () => 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window
@@ -42,7 +43,7 @@ async function pinta() {
     const marca = document.createElement('span')
     marca.className = 'pill pill-accion'
     marca.dataset.telefonoEste = ''
-    marca.textContent = 'este dispositivo'
+    marca.textContent = tx('this device', 'este dispositivo')
     const sitio = mia.tagName === 'TR' ? mia.cells[0] : mia
     sitio.append(marca)
   }
@@ -65,8 +66,8 @@ async function activa(boton) {
     // Lo primero, con el toque aún vigente: iOS no pregunta fuera de él.
     const permiso = await Notification.requestPermission()
     if (permiso === 'denied') return await pinta()
-    if (permiso !== 'granted') return di(seccion, 'No se dio el permiso. Pulsa otra vez para que el navegador lo pregunte.')
-    di(seccion, 'Activando los avisos…')
+    if (permiso !== 'granted') return di(seccion, tx('Permission was not granted. Press again so the browser asks.', 'No se dio el permiso. Pulsa otra vez para que el navegador lo pregunte.'))
+    di(seccion, tx('Turning on notifications…', 'Activando los avisos…'))
     await registra()
     const registro = await navigator.serviceWorker.ready
     const status = await envia(await suscribe(registro.pushManager, seccion.dataset.clave), navigator)
@@ -74,7 +75,7 @@ async function activa(boton) {
     localStorage.setItem(DUENO, usuario())
     location.reload() // la lista la pinta el servidor
   } catch {
-    di(seccion, 'No se pudo activar en este navegador. Recarga la página y reintenta.')
+    di(seccion, tx('Could not turn them on in this browser. Reload the page and try again.', 'No se pudo activar en este navegador. Recarga la página y reintenta.'))
   } finally {
     boton.disabled = false
   }

@@ -12,6 +12,7 @@ import (
 	"github.com/riverqueue/river/rivertype"
 
 	"jighub/internal/dbtest"
+	"jighub/internal/store"
 )
 
 // fila mete una fila con lo que se dice y, en lo obligatorio que falte, un valor cualquiera de su tipo. Va a una tabla temporal con
@@ -220,5 +221,36 @@ func TestLaSondaDeAtascoPreguntaUnaVez(t *testing.T) {
 	}
 	if q := consultas.Tomar(""); len(q) != 1 {
 		t.Fatalf("hizo %d consultas", len(q))
+	}
+}
+
+// Con pool propio, River pregunta por él y no por el de las páginas: sus colas preguntan todas a la vez, y en el de las páginas eso
+// mantendría abierta una conexión por cola.
+func TestLaColaPreguntaPorSuPool(t *testing.T) {
+	base := dbtest.Pool(t)
+	paginas, dePaginas := dbtest.Contado(t, base)
+	cola, deCola := dbtest.Contado(t, base)
+	rc, err := New(paginas, store.New(paginas), nil, WithQueuePool(cola))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	if err := rc.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	pedidas := 0
+	for ctx.Err() == nil && pedidas < 2*len(QueueLimits(1)) {
+		pedidas += len(deCola.Tomar("JobGetAvailable"))
+		time.Sleep(20 * time.Millisecond)
+	}
+	if err := rc.Stop(context.WithoutCancel(ctx)); err != nil {
+		t.Fatal(err)
+	}
+	if ctx.Err() != nil {
+		t.Fatal("la cola no preguntó por su pool")
+	}
+	if q := dePaginas.Tomar("river_queue"); len(q) != 0 {
+		t.Fatalf("River preguntó %d veces por el pool de las páginas: %q", len(q), q[0])
 	}
 }

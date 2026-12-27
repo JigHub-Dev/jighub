@@ -7,15 +7,17 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"jighub/internal/idioma"
 	"jighub/internal/md"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // Convertir una casilla de una descripción en un sub-issue (docs/diseno/CASILLA-A-SUB-ISSUE.md). Aquí va lo del texto: leer la
 // casilla que la persona vio y ponerle delante el «#N» del issue nuevo, en la transacción que lo crea (issues.ConvertTask).
 
 // ErrTaskFixed: la casilla ya está marcada, ya empieza por un issue, no tiene texto o el texto está oculto.
-var ErrTaskFixed = errors.New("esa casilla no se puede convertir: tiene que estar sin marcar, con texto a la vista y sin un #número delante")
+var ErrTaskFixed = idioma.NuevoError(textos.IssuesDConvCasillaFija)
 
 // TaskDraft es una casilla de una descripción a punto de volverse sub-issue.
 type TaskDraft struct {

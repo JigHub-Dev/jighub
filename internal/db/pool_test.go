@@ -23,7 +23,7 @@ func TestTunePoolDefaults(t *testing.T) {
 	if cfg.MaxConns != DefaultMaxConns {
 		t.Errorf("MaxConns=%d, esperaba %d", cfg.MaxConns, DefaultMaxConns)
 	}
-	if cfg.HealthCheckPeriod != 30*time.Second || cfg.MaxConnLifetime != 30*time.Minute || cfg.MaxConnIdleTime != 10*time.Minute {
+	if cfg.HealthCheckPeriod != 30*time.Second || cfg.MaxConnLifetime != 30*time.Minute || cfg.MaxConnIdleTime != 90*time.Second {
 		t.Errorf("tiempos del pool: %v %v %v", cfg.HealthCheckPeriod, cfg.MaxConnLifetime, cfg.MaxConnIdleTime)
 	}
 	if cfg.ConnConfig.ConnectTimeout != 10*time.Second {

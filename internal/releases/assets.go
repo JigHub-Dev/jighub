@@ -23,11 +23,13 @@ import (
 	"github.com/google/uuid"
 
 	"jighub/internal/authz"
+	"jighub/internal/idioma"
 	"jighub/internal/jigd"
 	"jighub/internal/obs"
 	"jighub/internal/quota"
 	"jighub/internal/rls"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // Formats son los empaquetados de cada versión.
@@ -136,12 +138,12 @@ func (s *Service) Build(ctx context.Context, p store.Project, rel Release, mtime
 	ctx = jigd.WithTrunk(ctx, rel.Trunk)
 	if !rel.OnPrincipal() {
 		if mtime, err = s.trunkTime(ctx, p, rel); err != nil {
-			return s.failAll(ctx, assets, fmt.Errorf("no pude leer %s en jig: %w", rel.Ref(), err))
+			return s.failAll(ctx, assets, fmt.Errorf("no pude leer %s en jig: %w", rel.Ref(), err)) // idioma: no (registro)
 		}
 	}
 	entries, err := s.collect(ctx, p.JigdProject, rel.Tx)
 	if err != nil {
-		return s.failAll(ctx, assets, fmt.Errorf("no pude leer el árbol de %s en jig: %w", rel.Ref(), err))
+		return s.failAll(ctx, assets, fmt.Errorf("no pude leer el árbol de %s en jig: %w", rel.Ref(), err)) // idioma: no (registro)
 	}
 	// Antes de escribir nada se aparta lo más que pueden ocupar los que faltan: publicar versión tras versión no llena el disco.
 	var missing int64
@@ -154,18 +156,18 @@ func (s *Service) Build(ctx context.Context, p store.Project, rel Release, mtime
 		return nil
 	}
 	if authz.DiskFull() {
-		return s.failAll(ctx, assets, fail("El servidor tiene el disco casi lleno: no se generan archivos. Vuelve a pedirlos más tarde."))
+		return s.failAll(ctx, assets, failEntregaATexto(textos.EntregaADiscoCasiLleno))
 	}
 	release, err := s.Storage.Reserve(ctx, p.OrgID, missing)
 	if err != nil {
 		var full *quota.Exceeded
 		if errors.As(err, &full) && full.Installation {
-			return s.failAll(ctx, assets, fail("El servidor no tiene sitio: no se generan archivos. Vuelve a pedirlos más tarde."))
+			return s.failAll(ctx, assets, failEntregaATexto(textos.EntregaASinSitio))
 		}
 		if errors.As(err, &full) { // el mensaje lo ve quien ve la versión: no dice cuánto ocupa el dueño
-			return s.failAll(ctx, assets, fail("No queda espacio para generar los archivos: libera sitio en Ajustes → Espacio y vuelve a pedirlos."))
+			return s.failAll(ctx, assets, failEntregaATexto(textos.EntregaASinEspacioArch))
 		}
-		return s.failAll(ctx, assets, fmt.Errorf("no se pudo comprobar el espacio: %w", err))
+		return s.failAll(ctx, assets, fmt.Errorf("no se pudo comprobar el espacio: %w", err)) // idioma: no (registro)
 	}
 	defer release()
 	if err := os.MkdirAll(s.assetDir(p.ID, rel.ID), 0o755); err != nil {
@@ -198,13 +200,22 @@ func (s *Service) Build(ctx context.Context, p store.Project, rel Release, mtime
 	return firstErr
 }
 
+// failEntregaATexto y failEntregaA son fail con la frase en los dos idiomas; Error() sigue en español.
+func failEntregaATexto(t idioma.Texto) error {
+	return textos.EntregaAConTexto(fail("%s", t.En(idioma.ES)), t)
+}
+
+func failEntregaA(f textos.EntregaAFrase) error {
+	return textos.EntregaAConFrase(fail("%s", f.ES()), f)
+}
+
 // buildFailed es lo que se guarda y ve cualquiera que vea la versión. Un fallo que no se escribió para la persona puede llevar
 // rutas del servidor o lo que dijo jig: eso solo va al registro (StartBuild).
 func buildFailed(err error) string {
 	if IsUserError(err) {
 		return err.Error()
 	}
-	return "No se pudieron generar los archivos. Vuelve a pedirlos en un momento."
+	return textos.EntregaANoSeGeneraron.En(idioma.ES) // se guarda y lo da la API
 }
 
 func (s *Service) failAll(ctx context.Context, assets []store.ReleaseAsset, err error) error {
@@ -252,7 +263,7 @@ func (s *Service) collect(ctx context.Context, project string, tx uint64) ([]ent
 				continue
 			}
 			if e.Hash == nil {
-				return fmt.Errorf("%s: jig no dio la huella de su contenido", e.Path)
+				return fmt.Errorf("%s: jig no dio la huella de su contenido", e.Path) // idioma: no (registro)
 			}
 			it := entry{rel: e.Path, mode: 0o644, size: e.Size, hash: *e.Hash, symlink: e.Kind == "symlink"}
 			if it.symlink {
@@ -260,7 +271,7 @@ func (s *Service) collect(ctx context.Context, project string, tx uint64) ([]ent
 			} else {
 				m, err := strconv.ParseUint(e.Mode, 8, 32)
 				if err != nil {
-					return fmt.Errorf("%s: jig no dio sus permisos", e.Path)
+					return fmt.Errorf("%s: jig no dio sus permisos", e.Path) // idioma: no (registro)
 				}
 				if m&0o111 != 0 {
 					it.mode = 0o755
@@ -433,14 +444,14 @@ func (s *Service) packEntries(ctx context.Context, project string, tx uint64, en
 			left--
 			var ok bool
 			if data, ok = blobs[e.hash]; !ok {
-				return fmt.Errorf("%s: jig no dio su contenido", e.rel)
+				return fmt.Errorf("%s: jig no dio su contenido", e.rel) // idioma: no (registro)
 			}
 			if e.symlink {
 				if e.link = string(data); e.link == "" {
-					return fmt.Errorf("%s: jig no dio el destino del enlace", e.rel)
+					return fmt.Errorf("%s: jig no dio el destino del enlace", e.rel) // idioma: no (registro)
 				}
 			} else if int64(len(data)) != e.size {
-				return fmt.Errorf("%s: jig dio %d bytes y son %d", e.rel, len(data), e.size)
+				return fmt.Errorf("%s: jig dio %d bytes y son %d", e.rel, len(data), e.size) // idioma: no (registro)
 			}
 		}
 		if err := outs.add(e); err != nil {
@@ -459,7 +470,7 @@ func (s *Service) packEntries(ctx context.Context, project string, tx uint64, en
 			if n, err := s.jig.StreamContent(ctx, project, tx, e.rel, outs); err != nil {
 				return fmt.Errorf("%s: %w", e.rel, err)
 			} else if n != e.size {
-				return fmt.Errorf("%s: jig dio %d bytes y son %d", e.rel, n, e.size)
+				return fmt.Errorf("%s: jig dio %d bytes y son %d", e.rel, n, e.size) // idioma: no (registro)
 			}
 		}
 	}
@@ -546,11 +557,11 @@ func (s *Service) OpenAsset(ctx context.Context, p store.Project, rel Release, n
 	}
 	asset := Asset{ID: a.ID, Format: a.Format, Name: a.Name, State: a.State, Size: a.Size, SHA256: a.Sha256, Error: a.Error, BuiltAt: a.BuiltAt.Time}
 	if a.State != "ready" {
-		return nil, asset, fail("Ese archivo todavía no está listo.")
+		return nil, asset, failEntregaATexto(textos.EntregaAArchivoNoListo)
 	}
 	f, err := os.Open(filepath.Join(s.dir, a.StorageKey))
 	if err != nil {
-		return nil, asset, fail("El archivo no está en el disco de jighub: pide que se vuelva a construir.")
+		return nil, asset, failEntregaATexto(textos.EntregaAArchivoNoEnDisco)
 	}
 	return f, asset, nil
 }
@@ -558,7 +569,7 @@ func (s *Service) OpenAsset(ctx context.Context, p store.Project, rel Release, n
 // Rebuild vuelve a construir los archivos fallidos o perdidos de una versión publicada.
 func (s *Service) Rebuild(ctx context.Context, p store.Project, rel Release, mtime time.Time) error {
 	if rel.Draft {
-		return fail("Los archivos se preparan al publicar la versión.")
+		return failEntregaATexto(textos.EntregaAAlPublicar)
 	}
 	assets, err := s.q.ListReleaseAssets(ctx, rel.ID)
 	if err != nil {

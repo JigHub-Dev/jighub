@@ -1,5 +1,7 @@
 package ui
 
+import "jighub/internal/textos"
+
 // LabelProps es una etiqueta lista para pintar. Color son seis cifras hexadecimales sin #.
 type LabelProps struct {
 	Name        string
@@ -20,7 +22,7 @@ templ LabelChip(l LabelProps) {
 templ TypeChip(name, color string) {
 	<span class="etq etq-tipo">
 		<svg class="etq-punto" viewBox="0 0 8 8" aria-hidden="true" focusable="false"><rect width="8" height="8" rx="1.5" fill={ "#" + color }></rect></svg>
-		<span><span class="sr">Tipo: </span>{ name }</span>
+		<span><span class="sr">{ textos.ProyectoVariosTipo.T(ctx) }</span>{ name }</span>
 	</span>
 }
 

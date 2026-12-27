@@ -4,10 +4,10 @@ package web
 
 import (
 	"net/http"
-	"strconv"
 
 	"jighub/internal/accounts"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 func init() {
@@ -27,11 +27,9 @@ func (s *Server) agentPauseAll(w http.ResponseWriter, r *http.Request, u store.U
 		return
 	}
 	paused, err := s.accounts.PauseAgents(r.Context(), c, slug, formVal(r, "motivo"))
-	msg := "Ningún agente nuevo en pausa."
-	if n := len(paused); n == 1 {
-		msg = "Un agente en pausa."
-	} else if n > 1 {
-		msg = strconv.Itoa(n) + " agentes en pausa."
+	msg := textos.EnjambreAgentesPausadosNinguno.T(r.Context())
+	if n := len(paused); n > 0 {
+		msg = textos.EnjambreAgentesPausados.T(r.Context(), n)
 	}
-	s.finish(w, r, back, err, msg+" La pausa se quita en la página de cada uno.")
+	s.finish(w, r, back, err, msg+" "+textos.EnjambreAgentesPausaSeQuita.T(r.Context()))
 }

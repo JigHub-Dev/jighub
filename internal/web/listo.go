@@ -8,6 +8,7 @@ import (
 
 	"jighub/internal/listo"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 )
 
@@ -24,7 +25,7 @@ func (s *Server) swarmReady(w http.ResponseWriter, r *http.Request, ref vbase.Pr
 	vm := vbase.SwarmReadyVM{Base: ref.Base() + "/enjambre/listo"}
 	hours, err := listo.ParseHours(r.URL.Query().Get("horas"))
 	if err != nil {
-		vm.Error = "Las horas van de 1 a 48: se miran las de siempre."
+		vm.Error = textos.OrgDReadyBadHours.T(ctx)
 	}
 	sources := listo.Sources{Sources: s.swarmVistaSources(), Freeze: s.freeze, MailOn: s.vivo.Mail}
 	vm.R, err = sources.Load(ctx, actor, ref.Project, convProject(ref), ref.Base(), hours)
@@ -32,8 +33,9 @@ func (s *Server) swarmReady(w http.ResponseWriter, r *http.Request, ref vbase.Pr
 		s.notFound(w, r)
 		return
 	}
-	page, err := s.dbPage(ctx, ref, u, "enjambre", "¿Listo para esta noche?",
-		vbase.Crumb{Label: "Enjambre", Href: ref.Base() + "/enjambre"}, vbase.Crumb{Label: "¿Listo para esta noche?"})
+	title := textos.OrgDReadyTitle.T(ctx)
+	page, err := s.dbPage(ctx, ref, u, "enjambre", title,
+		vbase.Crumb{Label: textos.OrgDSwarm.T(ctx), Href: ref.Base() + "/enjambre"}, vbase.Crumb{Label: title})
 	if err != nil {
 		s.jigdFail(w, r, err)
 		return

@@ -18,10 +18,12 @@ import (
 	"jighub/internal/authz"
 	"jighub/internal/claves"
 	"jighub/internal/gitsandbox"
+	"jighub/internal/idioma"
 	"jighub/internal/jigd"
 	"jighub/internal/motivo"
 	"jighub/internal/notify"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // Espejo saliente (docs/diseno/ESPEJO-SALIENTE.md): cada @N del tronco principal se envía a un repositorio git de fuera. La
@@ -63,20 +65,33 @@ const (
 )
 
 // PushMirrorSoon y PushMirrorNotHere son lo que se dice donde el envío no está.
-const (
-	PushMirrorSoon    = "El envío a un repositorio externo no está abierto en esta instalación."
-	PushMirrorNotHere = "El envío a un repositorio externo no está disponible en esta instalación: no puede preparar la historia git del proyecto. Avisa a quien la administra."
-	PushForbidden     = "Las reglas de la organización no permiten enviar el código a repositorios externos."
+var (
+	PushMirrorSoon    = textos.EntregaBEnvioSinAbrir.En(idioma.ES)
+	PushMirrorNotHere = textos.EntregaBEnvioNoAqui.En(idioma.ES)
+	PushForbidden     = textos.EntregaBEnvioProhibido.En(idioma.ES)
 )
 
+// Los motivos se guardan en español; textos.EntregaBEnvioGuardado los traduce al pintarlos.
+var (
+	pushLinkMsg      = textos.EntregaBEnvioSinEnlace.En(idioma.ES)
+	pushPrivateMsg   = textos.EntregaBEnvioPrivados.En(idioma.ES)
+	pushMovedMsg     = textos.EntregaBEnvioTraspasado.En(idioma.ES)
+	pushContentMsg   = textos.EntregaBEnvioReglas.En(idioma.ES)
+	pushRewrittenMsg = textos.EntregaBEnvioRehecha.En(idioma.ES)
+	pushOwnerMsg     = textos.EntregaBEnvioSinDueno.En(idioma.ES)
+	pushDivergedMsg  = textos.EntregaBEnvioDivergio.En(idioma.ES)
+)
+
+// forbiddenB, conflictB e invalidB son forbidden, conflict e invalid con la frase en los dos idiomas; Msg sigue en español.
+func forbiddenB(t idioma.Texto) error { return textos.EntregaAConTexto(forbidden(t.En(idioma.ES)), t) }
+func conflictB(t idioma.Texto) error {
+	return textos.EntregaAConTexto(conflict("%s", t.En(idioma.ES)), t)
+}
+func invalidB(t idioma.Texto) error {
+	return textos.EntregaAConTexto(invalid("%s", t.En(idioma.ES)), t)
+}
+
 const (
-	pushLinkMsg      = "Este proyecto no está enlazado con su proyecto de jig: no se envía nada. Mira el enlace con jig del proyecto."
-	pushPrivateMsg   = "En la historia del proyecto hay archivos que `[export] private` del jig.toml marca como privados, ahora o cuando entraron. El envío manda la historia entera, así que no se envió nada."
-	pushMovedMsg     = "El proyecto cambió de dueña: el envío se borra con el traspaso. Vuelve a cargar la página."
-	pushContentMsg   = "La historia del proyecto incumple las reglas de esta instalación sobre lo que puede salir: no se envió nada. Habla con quien la administra."
-	pushRewrittenMsg = "La historia del proyecto ya no continúa la de lo último enviado (se rehízo) y el destino conserva la anterior. No se fuerza: borra allí la rama y reintenta, o apaga el envío y configúralo hacia un repositorio vacío u otra rama."
-	pushOwnerMsg     = "Quien configuró este envío ya no administra el proyecto. Revisa el destino y reinténtalo para que siga."
-	pushDivergedMsg  = "El destino tiene historia que jighub no envió (alguien confirmó allí, o no estaba vacío). No se fuerza: usa un repositorio vacío u otra rama, o deja la rama como estaba, y reintenta."
 	pushTimeout      = 30 * time.Minute
 	pushNotifyStreak = 3 // fallos pasajeros seguidos antes de avisar a quien lo configuró
 )
@@ -92,17 +107,17 @@ type PushMirrorRequest struct {
 // que entregue la historia (`git_bundle`). Si no se puede preguntar, no.
 func (s *Service) PushMirrorsHere(ctx context.Context) error {
 	if s.PushMirrorOff {
-		return forbidden(PushMirrorSoon)
+		return forbiddenB(textos.EntregaBEnvioSinAbrir)
 	}
 	if !gitsandbox.Ready() {
-		return forbidden(PushMirrorNotHere)
+		return forbiddenB(textos.EntregaBEnvioNoAqui)
 	}
 	ok, err := s.JD.AcceptsGitBundle(ctx)
 	if err != nil {
 		slog.Warn("envío: no se pudo preguntar a jigd", "error", err)
 	}
 	if err != nil || !ok {
-		return forbidden(PushMirrorNotHere)
+		return forbiddenB(textos.EntregaBEnvioNoAqui)
 	}
 	return nil
 }
@@ -122,14 +137,14 @@ func (s *Service) pushPolicy() Policy {
 // mayPush: el proyecto está enlazado con jig y su organización permite enviar.
 func (s *Service) mayPush(ctx context.Context, p store.Project) error {
 	if p.JigdDoubtMs != nil || p.JigdUnlinkedName != nil {
-		return conflict(pushLinkMsg)
+		return conflictB(textos.EntregaBEnvioSinEnlace)
 	}
 	no, err := s.PushMirrorForbidden(ctx, p.OrgID)
 	if err != nil {
 		return err
 	}
 	if no {
-		return forbidden(PushForbidden)
+		return forbiddenB(textos.EntregaBEnvioProhibido)
 	}
 	return nil
 }
@@ -138,8 +153,8 @@ func (s *Service) mayPush(ctx context.Context, p store.Project) error {
 func (s *Service) pushGuard(ctx context.Context, c accounts.Caller, p store.Project) error {
 	if !s.Authz.Can(ctx, c.Actor, authz.ProjectSettings, authz.ProjectRes(p)) {
 		_ = audit.Record(ctx, s.Q, audit.Event{OrgID: &p.OrgID, Action: audit.AccessDenied, ResourceKind: "project", ResourceID: p.Slug, Result: audit.Denied, IP: c.IP,
-			Detail: map[string]any{"acción": string(authz.ProjectSettings)}}.By(c.Actor))
-		return forbidden("El envío a un repositorio externo es de mantenedores del proyecto.")
+			Detail: map[string]any{"acción": string(authz.ProjectSettings)}}.By(c.Actor)) // idioma: no (auditoría)
+		return forbiddenB(textos.EntregaBEnvioMantenedores)
 	}
 	return nil
 }
@@ -149,8 +164,8 @@ func (s *Service) pushGuard(ctx context.Context, c accounts.Caller, p store.Proj
 func (s *Service) pushOwner(ctx context.Context, c accounts.Caller, p store.Project) error {
 	if !s.Authz.Can(ctx, c.Actor, authz.ProjectCredentials, authz.ProjectRes(p)) {
 		_ = audit.Record(ctx, s.Q, audit.Event{OrgID: &p.OrgID, Action: audit.AccessDenied, ResourceKind: "project", ResourceID: p.Slug, Result: audit.Denied, IP: c.IP,
-			Detail: map[string]any{"acción": string(authz.ProjectCredentials)}}.By(c.Actor))
-		return forbidden("Solo un dueño del proyecto decide adónde se envía su código.")
+			Detail: map[string]any{"acción": string(authz.ProjectCredentials)}}.By(c.Actor)) // idioma: no (auditoría)
+		return forbiddenB(textos.EntregaBEnvioSoloDueno)
 	}
 	return nil
 }
@@ -173,7 +188,7 @@ func (s *Service) loadPush(ctx context.Context, c accounts.Caller, p store.Proje
 		return m, err
 	}
 	if !ok {
-		return m, &accounts.Error{Kind: accounts.KindNotFound, Msg: "Este proyecto no envía su código a ningún repositorio."}
+		return m, textos.EntregaAConTexto(&accounts.Error{Kind: accounts.KindNotFound, Msg: textos.EntregaBEnvioNoHay.En(idioma.ES)}, textos.EntregaBEnvioNoHay)
 	}
 	return m, nil
 }
@@ -197,7 +212,7 @@ func (s *Service) EnablePushMirror(ctx context.Context, c accounts.Caller, in Pu
 		return none, err
 	}
 	if c.Actor.Token != nil {
-		return none, forbidden("El envío se configura con tu sesión en la web, no con un token.")
+		return none, forbiddenB(textos.EntregaBEnvioConSesion)
 	}
 	if err := s.mayPush(ctx, p); err != nil {
 		return none, err
@@ -213,18 +228,18 @@ func (s *Service) EnablePushMirror(ctx context.Context, c accounts.Caller, in Pu
 	bySSH := u.Scheme == "ssh"
 	switch {
 	case bySSH && token != "":
-		return none, invalid("Por ssh no se usa token: jighub entra con la llave del proyecto.")
+		return none, invalidB(textos.EntregaBEnvioSshSinToken)
 	case bySSH && !SSHAvailable():
-		return none, invalid("Este servidor no tiene cliente ssh: usa la dirección https o pide a quien administra jighub que lo instale.")
+		return none, invalidB(textos.EntregaBEnvioSinSsh)
 	case !bySSH && token == "":
-		return none, invalid("Para escribir en el destino hace falta un token de acceso con permiso de escritura.")
+		return none, invalidB(textos.EntregaBEnvioFaltaToken)
 	}
 	branch := strings.TrimSpace(in.Branch)
 	if !validPushBranch(branch) {
-		return none, invalid("Escribe el nombre de la rama de destino (por ejemplo main).")
+		return none, invalidB(textos.EntregaBEnvioFaltaRama)
 	}
 	if s.EnqueuePushMirror == nil {
-		return none, errors.New("la cola de trabajos no está conectada")
+		return none, errors.New("la cola de trabajos no está conectada") // idioma: no (fallo interno, va a registros)
 	}
 	// Lo que se envía ya no se puede recoger: antes se mira la historia.
 	confirmed, err := s.reviewPush(ctx, p, in.AllowSecrets)
@@ -260,11 +275,11 @@ func (s *Service) EnablePushMirror(ctx context.Context, c accounts.Caller, in Pu
 		return none, err
 	}
 	if ruled {
-		return none, forbidden(PushForbidden)
+		return none, forbiddenB(textos.EntregaBEnvioProhibido)
 	}
 	err = tx.QueryRow(ctx, "SELECT org_id FROM projects WHERE id = $1 FOR SHARE", p.ID).Scan(&owner)
 	if errors.Is(err, pgx.ErrNoRows) || err == nil && owner != p.OrgID {
-		return none, conflict(pushMovedMsg)
+		return none, conflictB(textos.EntregaBEnvioTraspasado)
 	}
 	if err != nil {
 		return none, err
@@ -288,7 +303,7 @@ func (s *Service) EnablePushMirror(ctx context.Context, c accounts.Caller, in Pu
 	m, err := q.CreatePushMirror(ctx, store.CreatePushMirrorParams{ID: id, OrgID: p.OrgID, ProjectID: p.ID, Url: Remote(u), Branch: branch,
 		TokenSealed: sealed, Status: status, PauseReason: reason, CreatedBy: &by})
 	if store.IsUnique(err) {
-		return none, conflict("Este proyecto ya envía a un repositorio. Apágalo antes de configurar otro.")
+		return none, conflictB(textos.EntregaBEnvioYaHay)
 	}
 	if err != nil {
 		return none, err
@@ -333,13 +348,13 @@ func (s *Service) RetryPushMirror(ctx context.Context, c accounts.Caller, p stor
 		return err
 	}
 	if c.Actor.Token != nil {
-		return forbidden("Reintentar un envío parado es con tu sesión en la web, no con un token.")
+		return forbiddenB(textos.EntregaBEnvioReintentarWeb)
 	}
 	if err := s.mayPush(ctx, p); err != nil {
 		return err
 	}
 	if m.OrgID != p.OrgID {
-		return conflict(pushMovedMsg)
+		return conflictB(textos.EntregaBEnvioTraspasado)
 	}
 	if token != "" {
 		if err := s.pushOwner(ctx, c, p); err != nil {
@@ -347,13 +362,13 @@ func (s *Service) RetryPushMirror(ctx context.Context, c accounts.Caller, p stor
 		}
 	}
 	if token != "" && IsSSH(m.Url) {
-		return invalid("Por ssh no se usa token.")
+		return invalidB(textos.EntregaBEnvioSshNoToken)
 	}
 	if m.RunningSince.Valid && time.Since(m.RunningSince.Time) < time.Hour {
-		return conflict("Ya se está enviando. Espera a que termine.")
+		return conflictB(textos.EntregaBEnvioEnMarcha)
 	}
 	if s.EnqueuePushMirror == nil {
-		return errors.New("la cola de trabajos no está conectada")
+		return errors.New("la cola de trabajos no está conectada") // idioma: no (fallo interno, va a registros)
 	}
 	var sealed []byte
 	if token != "" {
@@ -413,13 +428,13 @@ func (s *Service) PushNowMirror(ctx context.Context, c accounts.Caller, p store.
 		return err
 	}
 	if m.Status != MirrorActive {
-		return conflict("El envío está parado: se reanuda en la web, confirmando tu identidad.")
+		return conflictB(textos.EntregaBEnvioParado)
 	}
 	if m.RunningSince.Valid && time.Since(m.RunningSince.Time) < time.Hour {
-		return conflict("Ya se está enviando. Espera a que termine.")
+		return conflictB(textos.EntregaBEnvioEnMarcha)
 	}
 	if s.EnqueuePushMirror == nil {
-		return errors.New("la cola de trabajos no está conectada")
+		return errors.New("la cola de trabajos no está conectada") // idioma: no (fallo interno, va a registros)
 	}
 	keep, back, err := s.spendDaily(ctx, c.Actor.ID)
 	if err != nil {
@@ -450,7 +465,7 @@ func (s *Service) PushNowMirror(ctx context.Context, c accounts.Caller, p store.
 // DisablePushMirror apaga el envío y olvida la credencial. Vale también con el interruptor de la instalación apagado.
 func (s *Service) DisablePushMirror(ctx context.Context, c accounts.Caller, p store.Project) error {
 	if !c.Actor.IsHuman() {
-		return forbidden("Quitar el envío a otro repositorio olvida su credencial y no se deshace: lo hace una persona.")
+		return forbiddenB(textos.EntregaBEnvioQuitarPersona)
 	}
 	m, err := s.loadPush(ctx, c, p)
 	if err != nil {
@@ -547,7 +562,7 @@ func (s *Service) RunPushMirror(ctx context.Context, id uuid.UUID, manual bool) 
 			return err
 		}
 		settled = true
-		s.tellPush(ctx, m, project, "Se pausó el envío a un repositorio", msg)
+		s.tellPush(ctx, m, project, "Se pausó el envío a un repositorio", msg) // idioma: no (se guarda en el aviso)
 		if s.OnPushPaused != nil {
 			s.OnPushPaused(ctx, project, reason)
 		}
@@ -571,7 +586,7 @@ func (s *Service) RunPushMirror(ctx context.Context, id uuid.UUID, manual bool) 
 		return s.pushFailed(ctx, m, project, pushJigd(err), &settled)
 	}
 	if err == nil && !accounts.SameJigPrint(project, accounts.JigPrint{ID: info.ProjectID, CreatedMs: info.CreatedUnixMs}) {
-		return pause(ctx, PauseLink, "En jig ese nombre es ahora otro proyecto: no se envió nada.")
+		return pause(ctx, PauseLink, textos.EntregaBEnvioOtroProyecto.En(idioma.ES))
 	}
 	may, err := s.Authz.Decide(ctx, by, authz.ProjectSettings, authz.ProjectRes(project))
 	if err != nil {
@@ -606,7 +621,7 @@ func (s *Service) RunPushMirror(ctx context.Context, id uuid.UUID, manual bool) 
 
 // pushFailed anota un fallo pasajero; el reloj lo vuelve a intentar cada vez más tarde.
 func (s *Service) pushFailed(ctx context.Context, m store.ProjectPushMirror, p store.Project, err error, settled *bool) error {
-	const failed = "No se pudo enviar. Se vuelve a probar solo."
+	failed := textos.EntregaBEnvioNoSePudo.En(idioma.ES)
 	var f *Failure
 	var msg string
 	if errors.As(err, &f) {
@@ -624,7 +639,7 @@ func (s *Service) pushFailed(ctx context.Context, m store.ProjectPushMirror, p s
 	}
 	*settled = true
 	if row.Failures == pushNotifyStreak {
-		s.tellPush(ctx, m, p, "Falla el envío a un repositorio", msg)
+		s.tellPush(ctx, m, p, "Falla el envío a un repositorio", msg) // idioma: no (se guarda en el aviso)
 	}
 	return nil
 }
@@ -634,10 +649,10 @@ func pushJigd(err error) error {
 	var je *jigd.Error
 	if errors.As(err, &je) && (je.Code == "Forbidden" || je.Code == "Unauthorized") {
 		slog.Error("envío: jigd no deja a jighub leer el espejo git", "error", err)
-		return &Failure{Code: PausePermission, Permanent: true, Msg: "Esta instalación no tiene permiso para leer la copia git del proyecto. Avisa a quien la administra."}
+		return &Failure{Code: PausePermission, Permanent: true, Msg: textos.EntregaBEnvioSinLeerCopia.En(idioma.ES)}
 	}
 	slog.Warn("envío: jigd no preparó la copia git", "error", err)
-	return &Failure{Code: CodeJigd, Msg: "El proyecto no responde ahora mismo. Se reintenta solo."}
+	return &Failure{Code: CodeJigd, Msg: textos.EntregaBEnvioNoResponde.En(idioma.ES)}
 }
 
 var commitRe = regexp.MustCompile(`^[0-9a-f]{40}([0-9a-f]{24})?$`)
@@ -656,14 +671,14 @@ func classifyPush(out string, u *url.URL) *Failure {
 	stop := func(code, msg string) *Failure {
 		return &Failure{Code: code, Permanent: true, Msg: oculto(msg, lastLine(out))}
 	}
-	noWrite := "El destino no deja escribir: el token necesita permiso de escritura sobre ese repositorio y la rama no puede estar protegida."
+	noWrite := textos.EntregaBEnvioNoEscribe.En(idioma.ES)
 	if u.Scheme == "ssh" {
 		where, _ := DeployKeyPlace(Remote(u))
-		noWrite = "El destino no deja escribir con la llave del proyecto. Añádela en " + where + " con permiso de escritura y reintenta."
+		noWrite = textos.EntregaBNoEscribeLlave.T(textos.EntregaAES(), where)
 	}
 	switch {
 	case has("remote host identification has changed", "host key verification failed"):
-		return stop(CodeHostKey, "La clave del servidor «"+u.Hostname()+"» no es la que jighub conocía, así que no se conectó. Lo revisa quien administra jighub.")
+		return stop(CodeHostKey, textos.EntregaBClaveServidor.T(textos.EntregaAES(), u.Hostname()))
 	case has("marked as read only", "read-only", "not allowed to push", "write access to repository not granted", "returned error: 403", "authentication failed",
 		"could not read username", "could not read password", "invalid username or password", "http basic: access denied", "returned error: 401",
 		"permission denied", "too many authentication failures") || has("permission to ") && has(" denied"):
@@ -671,14 +686,14 @@ func classifyPush(out string, u *url.URL) *Failure {
 	case has("[rejected]") && has("non-fast-forward", "fetch first", "stale info", "already exists"):
 		return stop(PushDiverged, pushDivergedMsg)
 	case has("[remote rejected]", "[rejected]"):
-		return stop(PushRefused, "El destino no aceptó el envío (una rama protegida o una regla suya, como la que frena claves en el código). Revísalo allí y reintenta.")
+		return stop(PushRefused, textos.EntregaBEnvioRechazado.En(idioma.ES))
 	case has("repository not found", "returned error: 404", "does not appear to be a git repository", "repository does not exist", "could not be found"):
-		return stop(CodeNotFound, "No existe ese repositorio, o la credencial no lo puede ver.")
-	case has("could not resolve", "timed out", "connection refused", "connection reset", "connection closed", "no route to host", "network is unreachable",
-		"early eof", "the remote end hung up", "unexpected disconnect", "returned error: 5", "ssl", "tls"):
+		return stop(CodeNotFound, textos.EntregaBEnvioNoExisteRepo.En(idioma.ES))
+	case has("could not resolve", "timed out", "connection refused", "connection reset", "connection closed", "no route to host", "network is unreachable", // idioma: no (lo que dice git)
+		"early eof", "the remote end hung up", "unexpected disconnect", "returned error: 5", "ssl", "tls"): // idioma: no (lo que dice git)
 		return &Failure{Code: CodeNetwork, Msg: oculto(redCaida(low), lastLine(out))}
 	}
-	return &Failure{Code: CodeGit, Msg: oculto("git no pudo enviar al destino. Revisa la dirección y la rama.", lastLine(out))}
+	return &Failure{Code: CodeGit, Msg: oculto(textos.EntregaBEnvioGitFallo.En(idioma.ES), lastLine(out))}
 }
 
 // tellPush deja un aviso en la bandeja de quien puede arreglar el envío (notify.IntegrationOwners).

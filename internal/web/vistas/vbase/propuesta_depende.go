@@ -1,19 +1,22 @@
 package vbase
 
 import (
+	"context"
+
 	"jighub/internal/proposals"
+	"jighub/internal/textos"
 )
 
-func dependencyState(state string) string {
+func dependencyState(ctx context.Context, state string) string {
 	switch state {
 	case proposals.StateMerged:
-		return "ya entró"
+		return textos.RevisionPropuestasDepYaEntro.T(ctx)
 	case proposals.StateClosed:
-		return "cerrada sin unir"
+		return textos.RevisionPropuestasDepCerradaSinUnir.T(ctx)
 	case proposals.StateDraft:
-		return "borrador"
+		return textos.RevisionPropuestasDepBorrador.T(ctx)
 	case proposals.StateReverted:
-		return "entró y se revirtió"
+		return textos.RevisionPropuestasDepRevertida.T(ctx)
 	}
-	return "abierta"
+	return textos.RevisionPropuestasDepAbierta.T(ctx)
 }

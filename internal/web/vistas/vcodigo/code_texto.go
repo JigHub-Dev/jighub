@@ -1,10 +1,14 @@
 package vcodigo
 
 import (
-	"jighub/internal/histtexto"
-	"jighub/internal/web/vistas/vbase"
+	"context"
 	"strconv"
 	"strings"
+
+	"jighub/internal/histtexto"
+	"jighub/internal/idioma"
+	"jighub/internal/textos"
+	"jighub/internal/web/vistas/vbase"
 )
 
 // TextHistoryVM es el dato de la búsqueda de un texto en la historia.
@@ -33,14 +37,14 @@ type TextHitRow struct {
 	State  vbase.TxState
 }
 
-func textHitPill(k histtexto.Kind) (string, string) {
+func textHitPill(k histtexto.Kind) (string, idioma.Texto) {
 	switch k {
 	case histtexto.Added:
-		return "ok", "Lo añadió"
+		return "ok", textos.CodigoVerLoPuso
 	case histtexto.Removed:
-		return "alerta", "Lo quitó"
+		return "alerta", textos.CodigoVerLoQuito
 	}
-	return "info", "Lo movió"
+	return "info", textos.CodigoVerLoMovio
 }
 
 // lineValue y blockValue son lo que se escribe en cada cuadro: uno de una línea no puede llevar saltos.
@@ -69,14 +73,14 @@ func textHitLineNumber(kind byte, old, new int) string {
 }
 
 // unreadText nombra los cambios con algo sin leer.
-func unreadText(tx []uint64, more int) string {
+func unreadText(ctx context.Context, tx []uint64, more int) string {
 	names := make([]string, len(tx))
 	for i, t := range tx {
 		names[i] = "@" + strconv.FormatUint(t, 10)
 	}
 	out := strings.Join(names, ", ")
 	if more > 0 {
-		out += " y " + vbase.Plural(more, "cambio más", "cambios más")
+		out += " " + textos.CodigoVerY.T(ctx, textos.CodigoVerCambiosMas.T(ctx, more))
 	}
 	return out
 }

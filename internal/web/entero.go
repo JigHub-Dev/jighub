@@ -8,6 +8,7 @@ import (
 
 	"jighub/internal/proposals"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 )
 
@@ -15,12 +16,12 @@ import (
 // ve la propuesta.
 func (s *Server) propWholeFile(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User, pr proposals.Proposal) {
 	if u == nil {
-		s.writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "Entra para ver el archivo entero."})
+		s.writeJSON(w, http.StatusUnauthorized, map[string]string{"error": textos.ProyectoVariosEntraVerEntero.T(r.Context())})
 		return
 	}
 	file, err := cleanPath(r.URL.Query().Get("archivo"))
 	if err != nil || file == "" || r.URL.Query().Get("v") != strconv.Itoa(pr.Rev) {
-		s.writeJSON(w, http.StatusBadRequest, map[string]string{"error": "Esa versión ya no es la actual: recarga la página."})
+		s.writeJSON(w, http.StatusBadRequest, map[string]string{"error": textos.ProyectoVariosVersionYaNoActual.T(r.Context())})
 		return
 	}
 	ctx, release, err := s.props.ReserveSides(r.Context(), pr, 0)
@@ -32,9 +33,9 @@ func (s *Server) propWholeFile(w http.ResponseWriter, r *http.Request, ref vbase
 	sides, found, err := s.props.FileSides(ctx, ref.Project, pr, file, proposals.CurrentLimits().FileBytes)
 	switch {
 	case err != nil:
-		s.writeJSON(w, http.StatusInternalServerError, map[string]string{"error": ownFault(ctx, "No pudimos leer el archivo de la propuesta.", err)})
+		s.writeJSON(w, http.StatusInternalServerError, map[string]string{"error": ownFault(ctx, textos.ProyectoVariosNoLeerArchivoProp.T(ctx), err)})
 	case !found || sides.After == nil:
-		s.writeJSON(w, http.StatusNotFound, map[string]string{"error": "No hay archivo que enseñar."})
+		s.writeJSON(w, http.StatusNotFound, map[string]string{"error": textos.ProyectoVariosNoHayArchivo.T(ctx)})
 	default:
 		h := w.Header()
 		h.Set("Content-Type", "text/plain; charset=utf-8")

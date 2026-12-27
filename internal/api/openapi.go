@@ -176,11 +176,11 @@ var tagDescs = []struct{ Tag, Desc string }{
 	{"Etiquetas", "Etiquetas del proyecto (se heredan de la organización)."},
 	{"Propuestas", "Cambios de quien no tiene permiso de escribir en el tronco."},
 	{"Versiones y marcadores", "Versiones publicadas (con notas y archivos descargables) y marcadores fijos o móviles del tronco, como `@v1.4` o `@produccion`."},
-	{"Paquetes", "Lo que un proyecto publica para instalar (npm y archivos). Publicar e instalar van por los registros `/registry/npm/` y `/registry/generic/`."},
+	{"Paquetes", "Lo que un proyecto publica para instalar (npm, Cargo, PyPI, contenedores y archivos). Publicar e instalar van por los registros `/registry/…` y, los contenedores, `/v2/`."},
 	{"Troncos", "Los troncos de un proyecto: el principal, los de mantenimiento y los de propuestas."},
 	{"Verificación y enjambre", "El verde, los incidentes, las reversiones, las aprobaciones de zona y las carpetas de trabajo de los agentes."},
 	{"Webhooks", "Recibe los eventos de un proyecto en tu servidor. Los de una organización entera se manejan desde la web."},
-	{"Automatizaciones", "Reglas sin código sobre issues y tableros: al etiquetar, al cerrar o tras días sin actividad."},
+	{"Automatizaciones", "Reglas sin código sobre issues: al etiquetar, al cerrar o tras días sin actividad."},
 	{"Referencia", "Descripción de la propia API."},
 }
 
@@ -238,10 +238,10 @@ var docs = map[string]opDoc{
 	"GET /api/v1/user/notifications": {Tag: tCuenta, Summary: "Tus notificaciones", Perm: authz.UserRead, List: true, Resp: notificationJSON{},
 		Query: paged(Param{Name: "done", In: "query", Type: "boolean", Desc: "`true` incluye las ya hechas."}, Param{Name: "unread", In: "query", Type: "boolean", Desc: "`true` da solo las no leídas (`state` `nueva`)."}, Param{Name: "snoozed", In: "query", Type: "boolean", Desc: "`true` incluye las pospuestas (con `snoozed_until`); por defecto no salen hasta que vencen."},
 			Param{Name: "saved", In: "query", Type: "boolean", Desc: "`true` da solo «Guardados», entero (también lo pospuesto)."},
-			Param{Name: "type", In: "query", Type: "string", Desc: "Solo los avisos de ese tipo, como las pestañas de «Para mirar».", Enum: noticeTypeKeys()},
+			Param{Name: "type", In: "query", Type: "string", Desc: "Solo los avisos de ese tipo, como las pestañas de «Avisos».", Enum: noticeTypeKeys()},
 			Param{Name: "project", In: "query", Type: "string", Desc: "Solo un proyecto, como `organización/proyecto`."},
 			Param{Name: "summary", In: "query", Type: "boolean", Desc: "`true`: en vez de la lista, cuánto está sin leer: `total`, `by_type`, `by_project` y `truncated` si hay más de lo que se cuenta."}),
-		Desc: "La bandeja «Para mirar», las más recientes primero y lo hecho al final: menciones y respuestas de la conversación, incidentes, reversiones, aprobaciones pendientes y resúmenes por tarea. El `id` es texto: un número en los avisos de jighub y un uuid en las menciones. Una mención no trae el título de una discusión, y su `state` es `nueva` o `hecha` (leída). `project` es `organización/proyecto` y falta si el aviso no es de un proyecto. Un token limitado a proyectos u organizaciones (o de una aplicación que una organización no aprobó) solo recibe los de proyectos que alcanza."},
+		Desc: "La bandeja «Avisos», las más recientes primero y lo hecho al final: menciones y respuestas de la conversación, incidentes, reversiones, aprobaciones pendientes y resúmenes por tarea. El `id` es texto: un número en los avisos de jighub y un uuid en las menciones. Una mención no trae el título de una discusión, y su `state` es `nueva` o `hecha` (leída). `project` es `organización/proyecto` y falta si el aviso no es de un proyecto. Un token limitado a proyectos u organizaciones (o de una aplicación que una organización no aprobó) solo recibe los de proyectos que alcanza."},
 	"GET /api/v1/user/subscriptions": {Tag: tCuenta, Summary: "Lo que sigues o silencias", Perm: authz.UserRead, List: true, Resp: subscriptionItemJSON{},
 		Query: paged(Param{Name: "state", In: "query", Type: "string", Desc: "Solo lo que sigues o solo lo silenciado.", Enum: []string{"subscribed", "muted"}},
 			Param{Name: "reason", In: "query", Type: "string", Desc: "Por qué está en la lista.", Enum: []string{"manual", "author", "comment", "assigned", "mention"}},
@@ -250,12 +250,6 @@ var docs = map[string]opDoc{
 	"GET /api/v1/user/subscriptions/projects": {Tag: tCuenta, Summary: "Los proyectos que observas", Perm: authz.UserRead, List: true, Resp: watchedProjectJSON{},
 		Query: paged(Param{Name: "level", In: "query", Type: "string", Desc: "Solo los que observas con ese nivel.", Enum: []string{"todo", "excepciones", "silencio"}}),
 		Desc:  "Los proyectos enteros que sigue quien llama y que este token puede leer, por nombre. Para cambiar el nivel o dejar de observar están `PUT` y `DELETE …/watch`."},
-	"GET /api/v1/user/today": {Tag: tCuenta, Summary: "Resumen del día", Perm: authz.UserRead, Resp: todayJSON{},
-		Query: []Param{
-			{Name: "hours", In: "query", Type: "integer", Desc: "Las últimas N horas, de 1 a 168. Sin él, 24."},
-			{Name: "agent", In: "query", Type: "string", Desc: "Solo lo de ese agente tuyo: cambios, revertidos, preguntas, propuestas y tareas tomadas."},
-		},
-		Desc: "Lo de las últimas 24 horas (o `hours`) de tu cuenta y de tus agentes, lo revertido, las tareas que tienen tomadas (`taken`) y lo que te espera. Solo cuenta proyectos que el token alcanza. `email_frequency` dice cada cuánto llega por correo (`nunca`, `dia` o `semana`). Un agente recibe 403."},
 	"GET /api/v1/user/today/email": {Tag: tCuenta, Summary: "La suscripción al resumen por correo", Perm: authz.UserRead, Resp: todayEmailJSON{},
 		Desc: "`frequency` (`nunca`, `dia` o `semana`), la hora (`hour`, en `timezone`) y los proyectos: `all_projects` o los de `projects` que este token puede leer. Un agente lee la de quien responde por él."},
 	"PUT /api/v1/user/today/email": {Tag: tCuenta, Summary: "Cambiar la suscripción al resumen por correo", Perm: authz.UserNotifications, Body: todayEmailIn{}, Resp: todayEmailJSON{},
@@ -540,7 +534,7 @@ var docs = map[string]opDoc{
 	"PUT " + projectGroup + "/issues/{number}/queue/cap": {Tag: tIssues, Summary: "Poner un tope a una tarea de la cola", Perm: authz.ProjectLand, Body: queueCapIn{}, NoContent: true,
 		Desc: "Para que una tarea no se coma el presupuesto. Solo una persona. `max_tokens` (tokens declarados) y `max_minutes` (tiempo tomada) suman todas sus " +
 			"tomas; con los dos a 0 se quita. Los tokens son los que el agente dice al renovar o soltar (`tokens`): no es una medida y jighub no puede cortar su " +
-			"gasto. Al llegar, se le dice que entregue o suelte con relevo, no se reparte más, sale en «me toca revisar» y como `queue.capped`; con `take_away` " +
+			"gasto. Al llegar, se le dice que entregue o suelte con relevo, no se reparte más, sale en lo que espera por una persona y como `queue.capped`; con `take_away` " +
 			"además se le quita y cuenta un intento (salvo con su propuesta en revisión). Con `plan` vale para lo que cuelga del issue, lo que ya está en la cola " +
 			"y lo que se ponga después. Sin `plan`, 404 si no está en la cola. Volver a ponerlo en la cola empieza la cuenta de nuevo."},
 	"DELETE " + projectGroup + "/issues/{number}/queue": {Tag: tIssues, Summary: "Sacar un issue de la cola", Perm: authz.ProjectLand, NoContent: true,
@@ -687,7 +681,7 @@ var docs = map[string]opDoc{
 	"DELETE " + projectGroup + "/proposals/{number}/comments/{id}/resolved": {Tag: tProps, Summary: "Reabrir un hilo", Perm: authz.ProjectComment, NoContent: true,
 		Desc: "Las mismas reglas que al resolverlo."},
 	"GET " + projectGroup + "/packages":                                       {Tag: tPkgs, Summary: "Paquetes del proyecto", Public: true, Perm: authz.PackageRead, List: true, Resp: packageJSON{}, Query: paged()},
-	"GET " + projectGroup + "/packages/setup":                                 {Tag: tPkgs, Summary: "Cómo publicar e instalar aquí", Public: true, Perm: authz.PackageRead, Resp: packageSetupJSON{}, Desc: "Órdenes y configuración con la dirección de esta instalación (npm, curl y CI) y si este token puede publicar."},
+	"GET " + projectGroup + "/packages/setup":                                 {Tag: tPkgs, Summary: "Cómo publicar e instalar aquí", Public: true, Perm: authz.PackageRead, Resp: packageSetupJSON{}, Desc: "Órdenes y configuración con la dirección de esta instalación (cada formato y CI) y si este token puede publicar."},
 	"GET /api/v1/orgs/{org}/packages":                                         {Tag: tPkgs, Summary: "Paquetes de la organización", Public: true, Desc: "Solo los de proyectos que puedes leer.", List: true, Resp: packageJSON{}, Query: paged()},
 	"GET " + projectGroup + "/packages/{format}/{name}":                       {Tag: tPkgs, Summary: "Un paquete con sus versiones", Public: true, Perm: authz.PackageRead, Resp: packageDetailJSON{}},
 	"PATCH " + projectGroup + "/packages/{format}/{name}":                     {Tag: tPkgs, Summary: "Cuántas versiones conservar", Perm: authz.ProjectSettings, Body: packagePatch{}, Resp: packageDetailJSON{}, Desc: "`keep_versions` a 0 las conserva todas; las que tienen etiqueta no cuentan. Las que sobren al publicar van a la papelera del proyecto, publique quien publique: se restauran o una persona las elimina, y mientras tanto ocupan. Las que sobren en el momento de cambiar el número las retira para siempre si lo cambia una persona; si lo cambia un agente, van a la papelera."},
@@ -778,18 +772,15 @@ var docs = map[string]opDoc{
 		Desc: redeliverFailedDesc},
 	"GET " + projectGroup + "/automations": {Tag: tAutos, Summary: "Reglas del proyecto", Perm: authz.ProjectSettings, List: true, Resp: automationJSON{}, Query: paged()},
 	"POST " + projectGroup + "/automations": {Tag: tAutos, Summary: "Crear una regla", Perm: authz.ProjectSettings, Body: automationIn{}, Resp: automationJSON{}, Status: 201,
-		Desc: "Parejas admitidas: `labeled` con `assign` o `move`; `closed` con `archive`; `stale` con `notify`. Además de `project.settings`, piden `project.read`; `assign`, `project.land`; `move` y `archive`, `org.project.create`. La regla actúa a nombre de quien la crea; creada con un token, queda limitada a lo que ese token alcanza y se apaga si el token se revoca o vence. Hasta 20 por proyecto; 30 acciones por hora y regla y 100 por proyecto."},
+		Desc: "Parejas admitidas: `opened`, `labeled` o `fixed` con `assign` o `label`; `labeled`, además `queue`; `opened` o `labeled`, además `due`; `closed` con `assign` o `label`; `stale` con `notify` o `unassign`. Además de `project.settings`, piden `project.read`; `assign`, `project.land`. La regla actúa a nombre de quien la crea; creada con un token, queda limitada a lo que ese token alcanza y se apaga si el token se revoca o vence. Hasta 20 por proyecto; 30 acciones por hora y regla y 100 por proyecto."},
 	"GET " + projectGroup + "/automations/preview": {Tag: tAutos, Summary: "A qué afectaría una regla", Perm: authz.ProjectSettings, Resp: automationPreviewJSON{},
 		Desc: "No guarda nada. Pide los mismos permisos que crear la regla. `labeled` enseña los abiertos que hoy llevan la etiqueta y `closed` los cerrados en los últimos 30 días: al crear la regla, esas dos solo cuentan lo que pase después.",
 		Query: []Param{
 			{Name: "trigger", In: "query", Type: "string", Required: true, Enum: []string{"labeled", "closed", "stale"}},
-			{Name: "action", In: "query", Type: "string", Required: true, Enum: []string{"assign", "move", "archive", "notify"}},
+			{Name: "action", In: "query", Type: "string", Required: true, Enum: []string{"assign", "notify"}},
 			{Name: "label", In: "query", Type: "string", Desc: "Con `labeled`."},
 			{Name: "days", In: "query", Type: "integer", Desc: "Con `stale`: de 1 a 365."},
 			{Name: "assignee", In: "query", Type: "string", Desc: "Con `assign`."},
-			{Name: "board", In: "query", Type: "integer", Desc: "Con `move` y `archive`: número del tablero."},
-			{Name: "field", In: "query", Type: "string", Desc: "Con `move`: campo de selección."},
-			{Name: "option", In: "query", Type: "string", Desc: "Con `move`: opción del campo."},
 		}},
 	"GET " + projectGroup + "/automations/runs": {Tag: tAutos, Summary: "Lo que hicieron las reglas", Perm: authz.ProjectSettings, List: true, Resp: automationRunJSON{}, Query: paged(), Desc: "Las 200 más recientes. El registro dura 90 días."},
 	"PATCH " + projectGroup + "/automations/{id}": {Tag: tAutos, Summary: "Pausar o encender una regla", Perm: authz.ProjectSettings, Body: automationPatchIn{}, Resp: automationJSON{},

@@ -1,6 +1,6 @@
 package conv
 
-// Silenciar desde un aviso: «no quiero saber más de esto», sin ir a la conversación. Vale para «Para mirar», la API, `jh` y
+// Silenciar desde un aviso: «no quiero saber más de esto», sin ir a la conversación. Vale para «Avisos», la API, `jh` y
 // /mcp. Es la misma suscripción «silenciada» de la ficha del issue, la propuesta o la discusión.
 
 import (

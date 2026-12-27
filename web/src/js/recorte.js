@@ -1,5 +1,6 @@
 // Recorte cuadrado de la foto de perfil: se arrastra la imagen (o se usan las flechas) y se acerca. Solo anota en el formulario
 // qué cuadro de la imagen se quiere; el recorte y la recodificación los hace el servidor.
+import { tx } from './idioma.js'
 const VISTA = 560
 const MAX_BYTES = 5 * 1024 * 1024
 const estados = new WeakMap()
@@ -17,7 +18,7 @@ export function montar(el) {
   // El nombre del archivo elegido, junto al botón en español que sustituye al del navegador.
   const elegidoNombre = form.querySelector('[data-foto-nombre]')
   const nombra = () => {
-    if (elegidoNombre) elegidoNombre.textContent = archivo.files && archivo.files[0] ? archivo.files[0].name : 'Ninguna imagen elegida'
+    if (elegidoNombre) elegidoNombre.textContent = archivo.files && archivo.files[0] ? archivo.files[0].name : tx('No image chosen', 'Ninguna imagen elegida')
   }
   nombra()
   archivo.addEventListener('change', nombra)
@@ -30,11 +31,11 @@ export function montar(el) {
     height: VISTA,
     tabindex: '0',
     role: 'application',
-    'aria-label': 'Recorte de la foto. Flechas para mover la imagen; más y menos para acercar o alejar.',
+    'aria-label': tx('Photo crop. Arrows move the image; plus and minus zoom in and out.', 'Recorte de la foto. Flechas para mover la imagen; más y menos para acercar o alejar.'),
   })
   const zoom = crea('input', { type: 'range', id: 'recorte-zoom', min: '1', max: '4', step: '0.01', value: '1' })
   const rotulo = crea('label', { for: 'recorte-zoom' })
-  rotulo.textContent = 'Acercar'
+  rotulo.textContent = tx('Zoom', 'Acercar')
   const fila = crea('div', { class: 'recorte-zoom' })
   fila.append(rotulo, zoom)
   const aviso = crea('p', { class: 'campo-error', role: 'alert' })
@@ -87,12 +88,12 @@ export function montar(el) {
     suelta()
     const f = archivo.files && archivo.files[0]
     if (!f) return
-    if (f.size > MAX_BYTES) return falla('La imagen pesa más de 5 MB. Elige una más pequeña.')
+    if (f.size > MAX_BYTES) return falla(tx('The image is over 5 MB. Choose a smaller one.', 'La imagen pesa más de 5 MB. Elige una más pequeña.'))
     let nueva
     try {
       nueva = await createImageBitmap(f, { imageOrientation: 'from-image' })
     } catch {
-      if (t === turno) falla('No pudimos abrir esa imagen. Usa JPG, PNG, WebP o GIF.')
+      if (t === turno) falla(tx('We couldn’t open that image. Use JPG, PNG, WebP or GIF.', 'No pudimos abrir esa imagen. Usa JPG, PNG, WebP o GIF.'))
       return
     }
     if (t !== turno) return nueva.close()

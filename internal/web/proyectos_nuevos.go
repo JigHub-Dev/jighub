@@ -15,10 +15,12 @@ import (
 
 	"jighub/internal/accounts"
 	"jighub/internal/authz"
+	"jighub/internal/idioma"
 	"jighub/internal/jigd"
 	"jighub/internal/onboarding"
 	"jighub/internal/rls"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 	"jighub/internal/web/vistas/vcodigo"
 )
@@ -79,10 +81,15 @@ func (s *Server) registerProyectosNuevos(g, p *http.ServeMux) {
 // ---------- formularios ----------
 
 func visOptions(selected string) []vbase.VisOpt {
+	return visOptionsIn(idioma.Con(context.Background(), string(idioma.ES)), selected)
+}
+
+// visOptionsIn son las tres visibilidades de un formulario de alta, en el idioma de ctx.
+func visOptionsIn(ctx context.Context, selected string) []vbase.VisOpt {
 	out := []vbase.VisOpt{
-		{Value: authz.VisPrivate, Label: "Privado", Hint: "Solo quien tenga acceso al proyecto. Es lo más seguro para empezar."},
-		{Value: authz.VisInternal, Label: "Interno", Hint: "Toda la organización lo lee."},
-		{Value: authz.VisPublic, Label: "Público", Hint: "Cualquiera lo lee, también sin cuenta. En una organización, solo si es pública."},
+		{Value: authz.VisPrivate, Label: textos.ComunPrivado.T(ctx), Hint: textos.ProyectoAjustesNuevoPrivadoAyuda.T(ctx)},
+		{Value: authz.VisInternal, Label: textos.ProyectoAjustesRegInterno.T(ctx), Hint: textos.ProyectoAjustesNvoTodaOrg.T(ctx)},
+		{Value: authz.VisPublic, Label: textos.ComunPublico.T(ctx), Hint: textos.ProyectoAjustesNuevoPublicoAyuda.T(ctx)},
 	}
 	for i := range out {
 		out[i].Checked = out[i].Value == selected
@@ -92,7 +99,7 @@ func visOptions(selected string) []vbase.VisOpt {
 
 // newProjectVis añade a «Público» el enlace para hacer pública la organización elegida, si es privada.
 func (s *Server) newProjectVis(ctx context.Context, u store.User, orgs []vbase.OrgChoice, selected string) []vbase.VisOpt {
-	out := visOptions(selected)
+	out := visOptionsIn(ctx, selected)
 	for _, o := range orgs {
 		if o.Selected {
 			org, err := s.q.GetOrgBySlug(ctx, o.Slug)
@@ -105,7 +112,7 @@ func (s *Server) newProjectVis(ctx context.Context, u store.User, orgs []vbase.O
 			if rules, err := accounts.RulesOfOrg(ctx, s.q, org.ID); err == nil {
 				for i := range out {
 					if !accounts.VisibilityAllowed(rules, out[i].Value) {
-						out[i].Disabled, out[i].Hint, out[i].Link = true, "No la admiten las reglas de "+org.Name+".", ""
+						out[i].Disabled, out[i].Hint, out[i].Link = true, textos.ProyectoAjustesNuevoNoAdmiten.T(ctx, org.Name), ""
 					}
 				}
 			}
@@ -132,7 +139,7 @@ func (s *Server) orgChoices(ctx context.Context, u store.User, want string) []vb
 	for i, o := range orgs {
 		name := o.Name
 		if i == 0 && own >= 0 {
-			name = o.Slug + " (tú)"
+			name = textos.ProyectoAjustesNuevoTu.T(ctx, o.Slug)
 		}
 		out = append(out, vbase.OrgChoice{Slug: o.Slug, Name: name, Selected: i == pick})
 	}
@@ -141,7 +148,7 @@ func (s *Server) orgChoices(ctx context.Context, u store.User, want string) []vb
 
 // isOwnSpace dice si esa organización es el espacio personal de u.
 func (s *Server) isOwnSpace(ctx context.Context, u store.User, org uuid.UUID) bool {
-	mine, err := s.q.PersonalSpaceOf(rls.Maintenance(ctx, "saber cuál es el espacio propio"), u.ID)
+	mine, err := s.q.PersonalSpaceOf(rls.Maintenance(ctx, "saber cuál es el espacio propio"), u.ID) // idioma: no
 	return err == nil && mine == org
 }
 
@@ -158,7 +165,7 @@ func (s *Server) lacksSpace(ctx context.Context, u store.User) bool {
 	if !s.cfg.OpenOrgs || u.Kind != "person" {
 		return false
 	}
-	_, err := s.q.PersonalSpaceOf(rls.Maintenance(ctx, "saber si la cuenta tiene espacio propio"), u.ID)
+	_, err := s.q.PersonalSpaceOf(rls.Maintenance(ctx, "saber si la cuenta tiene espacio propio"), u.ID) // idioma: no
 	return errors.Is(err, pgx.ErrNoRows)
 }
 
@@ -180,14 +187,14 @@ func (s *Server) ownSpaceCreate(w http.ResponseWriter, r *http.Request, u store.
 	}
 	err := s.accounts.EnsurePersonalSpace(ctx, u, c.IP)
 	if errors.Is(err, accounts.ErrSpaceNameTaken) {
-		err = errString("No se pudo crear: ya hay una organización con tu nombre de usuario. Cambia el nombre en Ajustes y vuelve.")
+		err = errString(textos.ProyectoAjustesNuevoEspacioOcupado.T(ctx))
 	}
-	s.finish(w, r, to, err, "Tu espacio personal está creado.")
+	s.finish(w, r, to, err, textos.ProyectoAjustesNuevoEspacioCreado.T(ctx))
 }
 
 func (s *Server) onbReady(w http.ResponseWriter, r *http.Request) bool {
 	if s.onb == nil {
-		s.fail(w, r, http.StatusServiceUnavailable, "Crear proyectos no está disponible", "Esta instalación arrancó sin el servicio de proyectos. Reiníciala con la configuración normal.")
+		s.fail(w, r, http.StatusServiceUnavailable, textos.ProyectoAjustesNuevoNoDisponible.T(r.Context()), textos.ProyectoAjustesNuevoSinServicio.T(r.Context()))
 		return false
 	}
 	return true
@@ -203,7 +210,7 @@ func (s *Server) newProjectForm(w http.ResponseWriter, r *http.Request, u store.
 		Checked: map[string]bool{"subir_repo": remote, "readme": true, "gitignore": true, "jigtoml": s.jigFolders()}, Templates: onboarding.Templates, Lic: onboarding.Licenses,
 		CanUpload: remote, CanCreateOrg: s.canCreateOrg(u)}
 	vm.Vis = s.newProjectVis(r.Context(), u, vm.Orgs, vm.Val["visibilidad"])
-	vm.Page = s.pageFor(w, r, u, "Nuevo proyecto", "proyectos", vbase.Crumb{Label: "Proyectos", Href: "/proyectos"}, vbase.Crumb{Label: "Nuevo"})
+	vm.Page = s.pageFor(w, r, u, textos.ProyectoAjustesNuevoTitulo.T(r.Context()), "proyectos", vbase.Crumb{Label: textos.ComunProyectos.T(r.Context()), Href: "/proyectos"}, vbase.Crumb{Label: textos.ProyectoAjustesNuevo.T(r.Context())})
 	s.render(w, r, http.StatusOK, vcodigo.NewProjectPage(vm))
 }
 
@@ -212,7 +219,7 @@ func (s *Server) sentToCreateOrg(w http.ResponseWriter, r *http.Request, u store
 	if !s.needsOrg(r.Context(), u) {
 		return false
 	}
-	s.avisoSet(w, "info", "Para tener proyectos, crea primero tu organización.")
+	s.avisoSet(w, "info", textos.ProyectoAjustesNuevoPrimeroOrg.T(r.Context()))
 	http.Redirect(w, r, "/orgs", http.StatusSeeOther)
 	return true
 }
@@ -220,23 +227,28 @@ func (s *Server) sentToCreateOrg(w http.ResponseWriter, r *http.Request, u store
 // userMessage traduce un fallo a lo que se dice en el formulario. Responde 422 también cuando la culpa no es de quien
 // lo envió: htmx descarta el cuerpo de un 5xx y el mensaje no se vería.
 func (s *Server) userMessage(err error) (msg string, status int) {
+	return s.userMessageIn(idioma.Con(context.Background(), string(idioma.ES)), err)
+}
+
+// userMessageIn es userMessage en el idioma de ctx.
+func (s *Server) userMessageIn(ctx context.Context, err error) (msg string, status int) {
 	var f *onboarding.Failure
 	switch {
 	case accounts.KindOf(err) == accounts.KindForbidden:
-		return err.Error(), http.StatusForbidden
+		return idioma.Mensaje(ctx, err), http.StatusForbidden
 	case accounts.KindOf(err) == accounts.KindNotFound:
-		return err.Error(), http.StatusNotFound
+		return idioma.Mensaje(ctx, err), http.StatusNotFound
 	case accounts.KindOf(err) == accounts.KindRate:
-		return err.Error(), http.StatusTooManyRequests
+		return idioma.Mensaje(ctx, err), http.StatusTooManyRequests
 	case accounts.KindOf(err) != 0:
-		return err.Error(), http.StatusUnprocessableEntity
+		return idioma.Mensaje(ctx, err), http.StatusUnprocessableEntity
 	case errors.As(err, &f):
 		return f.Msg, http.StatusUnprocessableEntity
 	case errors.Is(err, jigd.ErrUnavailable):
-		return "El servidor de jig no responde ahora mismo. Inténtalo de nuevo en un momento.", http.StatusUnprocessableEntity
+		return textos.ProyectoAjustesNuevoJigNoResponde.T(ctx), http.StatusUnprocessableEntity
 	}
 	slog.Error("proyectos: error inesperado", "error", err)
-	return "No se pudo completar. Es un fallo nuestro; inténtalo de nuevo y, si sigue, mira el registro del servidor.", http.StatusUnprocessableEntity
+	return textos.ProyectoAjustesNuevoFallo.T(ctx), http.StatusUnprocessableEntity
 }
 
 func (s *Server) newProjectPost(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
@@ -245,6 +257,9 @@ func (s *Server) newProjectPost(w http.ResponseWriter, r *http.Request, u store.
 	}
 	ctx := r.Context()
 	org, err := s.q.GetOrgBySlug(ctx, formVal(r, "org"))
+	if err == nil && !s.mayName(ctx, c, org, u) {
+		err = pgx.ErrNoRows
+	}
 	val := map[string]string{"org": formVal(r, "org"), "nombre": formVal(r, "nombre"), "titulo": formVal(r, "titulo"), "descripcion": formVal(r, "descripcion"),
 		"visibilidad": formVal(r, "visibilidad"), "plantilla": formVal(r, "plantilla"), "licencia": formVal(r, "licencia"), "titular": formVal(r, "titular")}
 	// Sin decir nada vale la de la organización, resuelta aquí: si es pública también pide confirmar.
@@ -269,15 +284,15 @@ func (s *Server) newProjectPost(w http.ResponseWriter, r *http.Request, u store.
 	val["url"] = address
 	redo := func(msg string, status int) {
 		vm := vcodigo.NewProjectVM{Orgs: s.orgChoices(ctx, u, val["org"]), Val: val, Checked: checked, Vis: s.newProjectVis(ctx, u, s.orgChoices(ctx, u, val["org"]), val["visibilidad"]), Templates: onboarding.Templates, Lic: onboarding.Licenses, Error: msg, CanUpload: s.cfg.JigdRemoteURL() != "", CanCreateOrg: s.canCreateOrg(u)}
-		vm.Page = s.pageFor(w, r, u, "Nuevo proyecto", "proyectos", vbase.Crumb{Label: "Proyectos", Href: "/proyectos"}, vbase.Crumb{Label: "Nuevo"})
+		vm.Page = s.pageFor(w, r, u, textos.ProyectoAjustesNuevoTitulo.T(r.Context()), "proyectos", vbase.Crumb{Label: textos.ComunProyectos.T(r.Context()), Href: "/proyectos"}, vbase.Crumb{Label: textos.ProyectoAjustesNuevo.T(r.Context())})
 		s.render(w, r, status, vcodigo.NewProjectPage(vm))
 	}
 	if badAddress {
-		redo(badCloneAddress, http.StatusUnprocessableEntity)
+		redo(textos.EntregaDBadCloneAddress.T(r.Context()), http.StatusUnprocessableEntity)
 		return
 	}
 	if err != nil {
-		redo("Elige la organización donde se crea el proyecto.", http.StatusUnprocessableEntity)
+		redo(textos.ProyectoAjustesNuevoEligeOrg.T(ctx), http.StatusUnprocessableEntity)
 		return
 	}
 	initial := onboarding.Initial{Readme: checked["readme"], License: val["licencia"], Gitignore: checked["gitignore"], JigToml: checked["jigtoml"],
@@ -288,7 +303,7 @@ func (s *Server) newProjectPost(w http.ResponseWriter, r *http.Request, u store.
 	p, err := s.onb.Create(ctx, c, onboarding.NewProject{Org: org, Name: val["nombre"], Title: val["titulo"], Description: val["descripcion"], Visibility: val["visibilidad"],
 		Initial: initial})
 	if err != nil {
-		msg, status := s.userMessage(err)
+		msg, status := s.userMessageIn(ctx, err)
 		redo(msg, limitStatus(w, r, err, status))
 		return
 	}
@@ -299,6 +314,12 @@ func (s *Server) newProjectPost(w http.ResponseWriter, r *http.Request, u store.
 		to += "&subir=1#traer-repo"
 	}
 	http.Redirect(w, r, to, http.StatusSeeOther)
+}
+
+// mayName dice si a quien manda un formulario se le puede nombrar esa organización: puede crear en ella o ve su perfil. Si no, se
+// contesta como si no existiera.
+func (s *Server) mayName(ctx context.Context, c accounts.Caller, org store.Organization, u store.User) bool {
+	return s.authz.Can(rls.WithOrg(ctx, org.ID), c.Actor, authz.OrgProjectCreate, authz.OrgRes(org.ID)) || s.orgShown(ctx, org, &u)
 }
 
 // nameCheck responde el estado de un nombre mientras se escribe: un fragmento, no una página. Solo para las organizaciones donde
@@ -317,11 +338,11 @@ func (s *Server) nameCheck(w http.ResponseWriter, r *http.Request, u store.User,
 		return
 	}
 	if err := s.onb.CheckName(ctx, org, name); err != nil {
-		msg, _ := s.userMessage(err)
+		msg, _ := s.userMessageIn(ctx, err)
 		s.render(w, r, http.StatusOK, vbase.NameStatus("peligro", msg))
 		return
 	}
-	s.render(w, r, http.StatusOK, vbase.NameStatus("ok", "Ese nombre está libre."))
+	s.render(w, r, http.StatusOK, vbase.NameStatus("ok", textos.ProyectoAjustesNuevoNombreLibre.T(ctx)))
 }
 
 // /importar era traer un repositorio por su dirección: ahora es «Nuevo proyecto», que enseña cómo subirlo (subir_repo.go). No
@@ -368,7 +389,7 @@ func (s *Server) firstSteps(w http.ResponseWriter, r *http.Request, ref vbase.Pr
 	// Con jig abierto por red se trabaja desde otra máquina: ahí `git clone jig::` no sirve, y jh solo donde se reparte.
 	if remote := s.cfg.JigdRemoteURL(); remote != "" {
 		vm.GitByNet, vm.Guide.Git = true, nil
-		vm.Guide.ByNet(s.cfg.BaseURL, remote, ref.Base(), ref.Project.JigdProject)
+		vm.Guide.ByNetIn(r.Context(), s.cfg.BaseURL, remote, ref.Base(), ref.Project.JigdProject)
 		if jhDir() != "" {
 			vm.Guide.Git = onboarding.GitNetSteps(s.cfg.BaseURL, remote, ref.Org.Slug, ref.Project.Slug, ref.Project.Visibility)
 		}
@@ -385,11 +406,11 @@ func (s *Server) firstSteps(w http.ResponseWriter, r *http.Request, ref vbase.Pr
 	if r.URL.Query().Get("subir") != "1" {
 		vm.Repo.Blocked = "" // solo se le explica a quien venía a subir
 	}
-	vm.Page = s.lite(w, r, ref, u, "", "Primeros pasos", vbase.Crumb{Label: "Primeros pasos"})
+	vm.Page = s.lite(w, r, ref, u, "", textos.ProyectoAjustesPasosTitulo.T(ctx), vbase.Crumb{Label: textos.ProyectoAjustesPasosTitulo.T(ctx)})
 	if kind, text := s.takeFlash(w, r); text != "" {
 		vm.Page.Flash, vm.Page.FlashKind = text, kind
 	} else if unread != nil && vm.Page.Flash == "" {
-		vm.Page.Flash, vm.Page.FlashKind = "No pudimos leer los archivos del proyecto: puede faltar el paso para subir un repositorio. Vuelve a cargar la página.", "aviso"
+		vm.Page.Flash, vm.Page.FlashKind = textos.ProyectoAjustesPasosNoArchivos.T(ctx), "aviso"
 	}
 	s.render(w, r, http.StatusOK, vcodigo.FirstStepsPage(vm))
 }
@@ -397,7 +418,7 @@ func (s *Server) firstSteps(w http.ResponseWriter, r *http.Request, ref vbase.Pr
 // ---------- archivar y borrar ----------
 
 func (s *Server) advancedSettings(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
-	base, _, ok := s.settingsBase(w, r, ref, u, "avanzado", "Avanzado")
+	base, _, ok := s.settingsBase(w, r, ref, u, "avanzado", textos.AjustesArchivarBorrar.T(r.Context()))
 	if !ok {
 		return
 	}
@@ -409,7 +430,7 @@ func (s *Server) advancedSettings(w http.ResponseWriter, r *http.Request, ref vb
 	}
 	var err error
 	if vm.IsTemplate, err = s.q.IsProjectTemplate(r.Context(), ref.Project.ID); err != nil {
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos cargar los ajustes", "Es un fallo nuestro; mira el registro del servidor.")
+		s.fail(w, r, http.StatusInternalServerError, textos.ProyectoAjustesAvzNoCargar.T(r.Context()), textos.ProyectoAjustesExtMiraRegistro.T(r.Context()))
 		return
 	}
 	if vm.CanDelete {
@@ -426,9 +447,9 @@ func (s *Server) archivePost(w http.ResponseWriter, r *http.Request, ref vbase.P
 	}
 	archive := formVal(r, "accion") != "reabrir"
 	_, err := s.onb.Archive(r.Context(), c, ref.Project, archive)
-	msg := "Proyecto archivado: ahora es de solo lectura."
+	msg := textos.ProyectoAjustesAvzArchivado.T(r.Context())
 	if !archive {
-		msg = "Proyecto reabierto."
+		msg = textos.ProyectoAjustesAvzReabierto.T(r.Context())
 	}
 	s.finish(w, r, ref.Base()+"/ajustes/avanzado", err, msg)
 }
@@ -440,7 +461,7 @@ func (s *Server) unlinkPost(w http.ResponseWriter, r *http.Request, ref vbase.Pr
 		return
 	}
 	err := s.onb.Unlink(r.Context(), c, ref.Project, formVal(r, "confirmar"))
-	s.finish(w, r, ref.Base()+"/ajustes/avanzado", err, "Proyecto desenlazado: ya no recibe subidas y sus cambios se entran aquí.")
+	s.finish(w, r, ref.Base()+"/ajustes/avanzado", err, textos.ProyectoAjustesAvzDesenlazado.T(r.Context()))
 }
 
 func (s *Server) deletePost(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
@@ -453,7 +474,7 @@ func (s *Server) deletePost(w http.ResponseWriter, r *http.Request, ref vbase.Pr
 		s.finish(w, r, ref.Base()+"/ajustes/avanzado", err, "")
 		return
 	} else if must {
-		s.avisoSet(w, "aviso", "En esta organización los proyectos solo se borran con margen: prográmalo aquí.")
+		s.avisoSet(w, "aviso", textos.ProyectoAjustesAvzConMargen.T(r.Context()))
 		http.Redirect(w, r, ref.Base()+deletionPath, http.StatusSeeOther)
 		return
 	}
@@ -463,7 +484,7 @@ func (s *Server) deletePost(w http.ResponseWriter, r *http.Request, ref vbase.Pr
 		s.finish(w, r, ref.Base()+"/ajustes/avanzado", err, "")
 		return
 	}
-	s.avisoSet(w, "ok", deletedNotice(deletedName(ref.Org.Slug, ref.Project), res, s.recoverHow()...))
+	s.avisoSet(w, "ok", deletedNoticeIn(r.Context(), deletedName(ref.Org.Slug, ref.Project), res, s.recoverHowIn(r.Context())...))
 	http.Redirect(w, r, "/proyectos", http.StatusSeeOther)
 }
 
@@ -483,14 +504,18 @@ func (s *Server) seenJigID(ctx context.Context, p store.Project) string {
 // recoverHow es cómo se pide recuperar un proyecto borrado donde no hay acceso al servidor de jig (la nube). Vacío: lo que
 // dice deletedNotice por defecto.
 func (s *Server) recoverHow() []string {
+	return s.recoverHowIn(idioma.Con(context.Background(), string(idioma.ES)))
+}
+
+// recoverHowIn es recoverHow en el idioma de ctx.
+func (s *Server) recoverHowIn(ctx context.Context) []string {
 	if s.jigFolders() {
 		return nil
 	}
-	who := "escribe a soporte."
 	if c := s.cfg.AbuseContact; c != "" {
-		who = "escribe a soporte: " + c + "."
+		return []string{textos.ProyectoAjustesAvzSoporteA.T(ctx, c)}
 	}
-	return []string{"Para recuperarlo, " + who}
+	return []string{textos.ProyectoAjustesAvzSoporte.T(ctx)}
 }
 
 // deletedName es cómo se nombra lo borrado. Un derivado suele llevar el título de su original: con solo el título parecería
@@ -504,25 +529,35 @@ func deletedName(org string, p store.Project) string {
 
 // deletedNotice dice qué quedó tras borrar: con respaldo, o que no se puede recuperar.
 func deletedNotice(name string, res jigd.Deleted, after ...string) string {
-	msg := "Proyecto «" + name + "» borrado."
-	how := "Recuperarlo es cosa de quien administra ese servidor."
+	return deletedNoticeIn(idioma.Con(context.Background(), string(idioma.ES)), name, res, after...)
+}
+
+// deletedNoticeIn es deletedNotice en el idioma de ctx.
+func deletedNoticeIn(ctx context.Context, name string, res jigd.Deleted, after ...string) string {
+	msg := textos.ProyectoAjustesAvzBorrado.T(ctx, name)
+	how := textos.ProyectoAjustesAvzRecuperar.T(ctx)
 	if len(after) > 0 {
 		how = after[0]
 	}
 	switch {
 	case res.Backup.Confirmed() && res.Backup.ExpiresMs == 0:
-		msg += " jig guarda un respaldo sin fecha de caducidad, y puede quitarlo si el servidor necesita espacio. " + how
+		msg += " " + textos.ProyectoAjustesAvzRespaldoSinFecha.T(ctx, how)
 	case res.Backup.Confirmed():
-		msg += " jig guarda un respaldo hasta el " + fechaLarga(time.UnixMilli(res.Backup.ExpiresMs)) + ", y puede quitarlo antes si el servidor necesita espacio. " + how
+		expires := time.UnixMilli(res.Backup.ExpiresMs)
+		until := fechaLarga(expires)
+		if idioma.Actual(ctx) != idioma.ES {
+			until = idioma.Dia(ctx, expires)
+		}
+		msg += " " + textos.ProyectoAjustesAvzRespaldoHasta.T(ctx, until, how)
 	case res.BackupSkipped == "over_cap":
-		msg += " No quedó respaldo porque no cabía en el servidor de jig: no se puede recuperar."
+		msg += " " + textos.ProyectoAjustesAvzNoCabia.T(ctx)
 	case res.BackupSkipped != "":
-		msg += " jig lo borró sin respaldo: no se puede recuperar."
+		msg += " " + textos.ProyectoAjustesAvzSinRespaldo.T(ctx)
 	default:
-		msg += " No pudimos confirmar la copia: pregunta a quien administra el servidor de jig antes de darla por guardada."
+		msg += " " + textos.ProyectoAjustesAvzSinConfirmar.T(ctx)
 	}
 	if len(res.Warnings) > 0 {
-		msg += " Quedaron restos en jig: " + strings.Join(res.Warnings, "; ")
+		msg += " " + textos.ProyectoAjustesAvzRestos.T(ctx, strings.Join(res.Warnings, "; "))
 	}
 	return msg
 }

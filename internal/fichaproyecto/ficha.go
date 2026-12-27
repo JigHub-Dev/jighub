@@ -231,11 +231,11 @@ func license(root []string, read Read) *ProjectLicense {
 	}
 	b, ok := read(name, maxManifest)
 	if !ok {
-		return &ProjectLicense{File: name, Label: "sin leer"}
+		return &ProjectLicense{File: name, Label: "sin leer"} // idioma: no
 	}
 	r := licencia.Detectar(b)
 	if r.Nivel == licencia.Vacia {
-		return &ProjectLicense{File: name, Label: "vacía"}
+		return &ProjectLicense{File: name, Label: "vacía"} // idioma: no
 	}
 	return &ProjectLicense{File: name, Label: r.Etiqueta()}
 }

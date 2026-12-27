@@ -119,7 +119,7 @@ func TestWalkStopsAndSaysWhatItDidNotRead(t *testing.T) {
 	for tx := uint64(MaxLooked + 5); tx > 0; tx-- {
 		f.txs = append(f.txs, tx)
 	}
-	f.diffs[MaxLooked+5] = []jigd.FileDiff{{Path: "g.sql", Op: "modify", Added: 9000, Note: "diff omitido por tamaño"}}
+	f.diffs[MaxLooked+5] = []jigd.FileDiff{{Path: "g.sql", Op: "modify", Added: 9000, Note: "x", NoteCode: jigd.NoteTooLarge}}
 	res, err := Walk(context.Background(), f, "p", Query{Text: "algo", Tx: MaxLooked + 5})
 	if err != nil || res.Stop != StopMore || res.Looked != MaxLooked || res.NextTx != 5 || len(res.Unread) != 1 {
 		t.Fatalf("%v %+v", err, res)

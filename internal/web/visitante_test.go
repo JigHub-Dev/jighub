@@ -36,7 +36,7 @@ func TestElVisitanteNoVeLoQueNoPuedeAbrir(t *testing.T) {
 	if _, err := e.pool(t).Exec(ctx, `UPDATE projects SET visibility='public', discussions_on=true WHERE id=$1`, p.ID); err != nil {
 		t.Fatal(err)
 	}
-	expect(t, e.get(t, "/equipo/jig/"), http.StatusOK, `href="/proyectos"`, `href="/tableros"`, `href="/orgs"`, `href="/ajustes/perfil"`, "Destacar", "Derivar")
+	expect(t, e.get(t, "/equipo/jig/"), http.StatusOK, `href="/proyectos"`, `href="/orgs"`, `href="/ajustes/perfil"`, "Destacar", "Derivar")
 
 	anon := &env{h: e.h, q: e.q}
 	const proyecto = "/equipo/jig/"

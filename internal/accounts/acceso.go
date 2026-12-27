@@ -12,6 +12,7 @@ import (
 	"jighub/internal/authz"
 	"jighub/internal/miembros"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // El cerrojo de acceso (docs/CUENTAS-Y-PERMISOS.md, «Salir, ser expulsada o desactivada»). Dar y quitar acceso en una
@@ -67,9 +68,9 @@ func lockOut(ctx context.Context, q *store.Queries, user uuid.UUID) error {
 }
 
 var (
-	errStale = errors.New("quien actúa ya no puede")
+	errStale = errors.New("quien actúa ya no puede") // idioma: no, no sale de aquí
 	// errLeft: quien iba a recibir era miembro al empezar y ya no lo es.
-	errLeft = conflict("Esa cuenta acaba de salir de la organización: no se le ha dado nada.")
+	errLeft error = errFijo(KindConflict, textos.OrgAErrJustLeft)
 )
 
 // permit es lo que tiene que seguir siendo cierto de quien actúa, y cómo se le niega. El valor cero no comprueba nada (quien
@@ -186,7 +187,7 @@ func stillMembers(ctx context.Context, q *store.Queries, org uuid.UUID, was []uu
 func stillEnabled(ctx context.Context, q *store.Queries, id uuid.UUID) error {
 	u, err := q.GetUser(ctx, id)
 	if err == nil && (u.DisabledAt.Valid || u.DeletedAt.Valid) {
-		return invalid("Esa cuenta está desactivada.")
+		return errFijo(KindInvalid, textos.OrgAErrDeactivated)
 	}
 	return err
 }
@@ -238,5 +239,5 @@ func expel(ctx context.Context, q *store.Queries, c Cut) (CutDone, error) {
 			return done, err
 		}
 	}
-	return done, conflict("Mientras se quitaba el acceso entró algo más: repite la expulsión.")
+	return done, errFijo(KindConflict, textos.OrgAErrExpelRace)
 }

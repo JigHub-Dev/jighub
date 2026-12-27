@@ -18,8 +18,10 @@ import (
 	"jighub/internal/accounts"
 	"jighub/internal/audit"
 	"jighub/internal/authz"
+	"jighub/internal/idioma"
 	"jighub/internal/rls"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // Executor y Beginner son lo que hace falta de la base (un *pgxpool.Pool cumple los dos).
@@ -52,7 +54,7 @@ const sweepBatch = 100
 // SweepSightings mira lo anotado desde la última pasada: borra lo que no es de ninguna credencial que valga y avisa de lo
 // demás, como mucho una vez al día por secreto. Devuelve de cuántos avisó.
 func SweepSightings(ctx context.Context, db Beginner) (noticed int, err error) {
-	ctx = rls.Maintenance(ctx, "avisar de secretos de jighub a la vista: se buscan por su huella")
+	ctx = rls.Maintenance(ctx, "avisar de secretos de jighub a la vista: se buscan por su huella") // idioma: no: motivo para los registros
 	for range sweepBatch {
 		var done, sent bool
 		err := pgx.BeginFunc(ctx, db, func(tx pgx.Tx) (err error) {
@@ -112,13 +114,14 @@ func noticeNext(ctx context.Context, tx pgx.Tx) (done, sent bool, err error) {
 	}
 	az := authz.New(q)
 	for _, u := range people {
-		where, projectOrg, err := placeName(authz.WithSession(ctx, nil), q, az, authz.ActorOf(u), placeKind, place, project)
+		say, projectOrg, err := placeName(authz.WithSession(ctx, nil), q, az, authz.ActorOf(u), placeKind, place, project)
 		if err != nil {
 			return false, false, err
 		}
+		where := say(spanish)
 		// La línea queda en la auditoría de la organización de la credencial: no nombra proyectos de otra.
 		if org != nil && projectOrg != nil && *projectOrg != *org {
-			where = "un proyecto de otra organización"
+			where = textos.CuentasTokensOtraOrg.En(idioma.ES)
 		}
 		if err := audit.Write(ctx, q, audit.Event{OrgID: org, Action: audit.CredentialExposed, ResourceKind: "user", ResourceID: u.Handle,
 			Detail: map[string]any{"clase": h.kind, "nombre": h.name, "titular": holder, "donde": where}}); err != nil {
@@ -128,16 +131,14 @@ func noticeNext(ctx context.Context, tx pgx.Tx) (done, sent bool, err error) {
 	return false, len(people) > 0, nil
 }
 
-// placeName dice dónde se vio, nombrando el proyecto solo a quien puede leerlo. projectOrg es la organización del proyecto
-// cuando el texto lo nombra.
-func placeName(ctx context.Context, q *store.Queries, az *authz.Authorizer, actor authz.Actor, kind, key string, project *uuid.UUID) (string, *uuid.UUID, error) {
+// placeName dice dónde se vio, nombrando el proyecto solo a quien puede leerlo; lo devuelve sin idioma, para escribirlo en el
+// que toque. projectOrg es la organización del proyecto cuando el texto lo nombra.
+func placeName(ctx context.Context, q *store.Queries, az *authz.Authorizer, actor authz.Actor, kind, key string, project *uuid.UUID) (func(context.Context) string, *uuid.UUID, error) {
 	switch kind {
 	case "security":
-		return "un informe de seguridad privado", nil, nil
-	case "snippet":
-		return "un comentario de un fragmento", nil, nil
+		return textos.CuentasTokensInformeSegur.T, nil, nil
 	}
-	const hidden = "un sitio que no puedes abrir"
+	hidden := textos.CuentasTokensSitioCerrado.T
 	if project == nil {
 		return hidden, nil, nil
 	}
@@ -145,31 +146,34 @@ func placeName(ctx context.Context, q *store.Queries, az *authz.Authorizer, acto
 	if errors.Is(err, pgx.ErrNoRows) {
 		return hidden, nil, nil
 	} else if err != nil {
-		return "", nil, err
+		return nil, nil, err
 	}
 	if !az.Can(ctx, actor, authz.ProjectRead, authz.ProjectRes(p)) {
 		return hidden, nil, nil
 	}
 	org, err := q.GetOrg(ctx, p.OrgID)
 	if err != nil {
-		return "", nil, err
+		return nil, nil, err
 	}
 	name := org.Slug + "/" + p.Slug
 	number := ""
 	if key != "" && strings.Trim(key, "0123456789") == "" {
 		number = " " + key
 	}
+	var say func(context.Context) string
 	switch kind {
 	case "code":
-		return "el código de " + name + ", archivo " + key, &p.OrgID, nil
+		say = func(ctx context.Context) string { return textos.CuentasTokensCodigoDe.T(ctx, name, key) }
 	case "issue":
-		return "el issue" + number + " de " + name, &p.OrgID, nil
+		say = func(ctx context.Context) string { return textos.CuentasTokensIssueDe.T(ctx, number, name) }
 	case "proposal":
-		return "la propuesta" + number + " de " + name, &p.OrgID, nil
+		say = func(ctx context.Context) string { return textos.CuentasTokensPropuestaDe.T(ctx, number, name) }
 	case "discussion":
-		return "la discusión" + number + " de " + name, &p.OrgID, nil
+		say = func(ctx context.Context) string { return textos.CuentasTokensDiscusionDe.T(ctx, number, name) }
+	default:
+		say = func(ctx context.Context) string { return textos.CuentasTokensConversacionDe.T(ctx, name) }
 	}
-	return "una conversación de " + name, &p.OrgID, nil
+	return say, &p.OrgID, nil
 }
 
 // Exposed es una credencial que todavía vale y cuyo secreto se vio escrito en jighub.
@@ -179,12 +183,22 @@ type Exposed struct {
 	Name string
 	// Holder es la cuenta que actúa con ella; vacío si es de una organización.
 	Holder string
-	Where  string
+	Where  string // en español, lo que lee la API; para la web, WhereIn
 	Found  time.Time
+
+	say func(context.Context) string
+}
+
+// WhereIn es Where en el idioma de ctx.
+func (e Exposed) WhereIn(ctx context.Context) string {
+	if e.say == nil {
+		return e.Where
+	}
+	return e.say(ctx)
 }
 
 // ErrNoExposed es la respuesta a todo lo que no se puede anular por aquí: que no exista, que ya no valga o que sea de otra.
-var ErrNoExposed = &accounts.Error{Kind: accounts.KindNotFound, Msg: "No hay ningún secreto tuyo a la vista con ese identificador."}
+var ErrNoExposed = refuse(accounts.KindNotFound, textos.CuentasTokensNadaALaVista)
 
 const exposedQuery = `
 WITH duenas AS (SELECT org_id FROM org_members WHERE user_id = $1 AND role = 'owner'),
@@ -237,7 +251,7 @@ func (s *Service) reaches(ctx context.Context, actor authz.Actor, account, org *
 }
 
 // errExposedOnWeb: se ve, pero anularla es administrar la seguridad de la organización y eso no lo lleva ningún token.
-var errExposedOnWeb = &accounts.Error{Kind: accounts.KindForbidden, Msg: "Las credenciales de una organización se anulan desde la web, en /ajustes/hallados."}
+var errExposedOnWeb = refuse(accounts.KindForbidden, textos.CuentasTokensSeAnulanEnWeb)
 
 // Exposed lista las credenciales de actor (las suyas, las de sus agentes y las de las organizaciones que posee) cuyo secreto
 // se vio escrito y que todavía valen. truncated: hay más de los que salen.
@@ -245,7 +259,7 @@ func (s *Service) Exposed(ctx context.Context, actor authz.Actor) (out []Exposed
 	if actor.IsAnonymous() || actor.Disabled {
 		return nil, false, nil
 	}
-	inside := rls.Maintenance(ctx, "secretos a la vista de quien los pide: sus credenciales y las que responde")
+	inside := rls.Maintenance(ctx, "secretos a la vista de quien los pide: sus credenciales y las que responde") // idioma: no: motivo para los registros
 	type row struct {
 		ID                  uuid.UUID
 		Kind, Name, Holder  string
@@ -270,11 +284,11 @@ func (s *Service) Exposed(ctx context.Context, actor authz.Actor) (out []Exposed
 		if len(out) == MaxExposed {
 			return out, true, nil
 		}
-		where, _, err := placeName(inside, s.q, s.az, actor, r.PlaceKind, r.PlaceKey, r.Project)
+		say, _, err := placeName(inside, s.q, s.az, actor, r.PlaceKind, r.PlaceKey, r.Project)
 		if err != nil {
 			return nil, false, err
 		}
-		out = append(out, Exposed{ID: r.ID, Kind: r.Kind, Name: r.Name, Holder: r.Holder, Where: where, Found: r.Found})
+		out = append(out, Exposed{ID: r.ID, Kind: r.Kind, Name: r.Name, Holder: r.Holder, Where: say(spanish), Found: r.Found, say: say})
 	}
 	return out, truncated, nil
 }
@@ -284,7 +298,7 @@ func (s *Service) RevokeExposed(ctx context.Context, actor authz.Actor, ip strin
 	if actor.IsAnonymous() || actor.Disabled {
 		return ErrNoExposed
 	}
-	inside := rls.Maintenance(ctx, "anular una credencial propia, o por la que se responde, cuyo secreto se vio escrito")
+	inside := rls.Maintenance(ctx, "anular una credencial propia, o por la que se responde, cuyo secreto se vio escrito") // idioma: no: motivo para los registros
 	return pgx.BeginFunc(inside, s.pool, func(tx pgx.Tx) error {
 		var prefix string
 		var hash []byte

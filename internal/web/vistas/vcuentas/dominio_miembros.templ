@@ -1,6 +1,7 @@
 package vcuentas
 
 import (
+	"jighub/internal/textos"
 	"jighub/internal/web/ui"
 	"jighub/internal/web/vistas/vbase"
 )
@@ -8,20 +9,20 @@ import (
 // memberDomainSection es la regla de dominios de la pestaña Seguridad.
 templ memberDomainSection(vm OrgSecurityVM) {
 	<section class="seccion" aria-labelledby="dominio-t">
-		<h2 id="dominio-t">Miembros solo de tus dominios
+		<h2 id="dominio-t">{ textos.CuentasEmpresaDominioTitulo.T(ctx) }
 			if vm.Domain.Required {
-				@ui.Pill("ok", "Encendida")
+				@ui.Pill("ok", textos.CuentasEmpresaDominioEncendida.T(ctx))
 			} else {
-				@ui.Pill("neutro", "Apagada")
+				@ui.Pill("neutro", textos.CuentasEmpresaDominioApagada.T(ctx))
 			}
 		</h2>
-		<p class="mut">Quien entre como miembro necesita un correo demostrado de un dominio verificado, venga por invitación, enlace, directorio, inicio de sesión único o alta a mano. Quien ya es miembro sigue, y a los colaboradores externos no les afecta.</p>
+		<p class="mut">{ textos.CuentasEmpresaDominioNota.T(ctx) }</p>
 		if len(vm.Domain.Domains) == 0 {
-			<p class="mut">No hay ningún dominio verificado. <a href={ templ.SafeURL("/orgs/" + vm.Org.Slug + "/seguridad/sso") }>Verifica uno en el inicio de sesión único</a>.</p>
+			<p class="mut">{ textos.CuentasEmpresaDominioNinguno.T(ctx) } <a href={ templ.SafeURL("/orgs/" + vm.Org.Slug + "/seguridad/sso") }>{ textos.CuentasEmpresaDominioVerifica.T(ctx) }</a>.</p>
 		} else {
-			<p class="mut">Dominios verificados: { vbase.JoinList(vm.Domain.Domains) }.</p>
+			<p class="mut">{ textos.CuentasEmpresaDominioVerificados.T(ctx, vbase.JoinList(vm.Domain.Domains)) }</p>
 			if len(vm.Domain.Outsiders) > 0 {
-				<p class="mut">Miembros sin correo de esos dominios: { vbase.JoinList(vm.Domain.Outsiders) }.</p>
+				<p class="mut">{ textos.CuentasEmpresaDominioSinCorreo.T(ctx, vbase.JoinList(vm.Domain.Outsiders)) }</p>
 			}
 		}
 		if vm.Domain.Required || len(vm.Domain.Domains) > 0 {
@@ -29,10 +30,10 @@ templ memberDomainSection(vm OrgSecurityVM) {
 				<div class="form-acciones">
 					if vm.Domain.Required {
 						<input type="hidden" name="exigir" value="no"/>
-						@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Apagar la regla", Type: "submit", Attrs: templ.Attributes{"hx-confirm": "Se podrá sumar a cuentas con cualquier correo. ¿Apagar la regla?"}})
+						@ui.Button(ui.ButtonProps{Variant: "secundario", Label: textos.CuentasEmpresaDominioApagar.T(ctx), Type: "submit", Attrs: templ.Attributes{"hx-confirm": textos.CuentasEmpresaDominioApagarSeguro.T(ctx)}})
 					} else {
 						<input type="hidden" name="exigir" value="si"/>
-						@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Limitar a estos dominios", Type: "submit"})
+						@ui.Button(ui.ButtonProps{Variant: "secundario", Label: textos.CuentasEmpresaDominioLimitar.T(ctx), Type: "submit"})
 					}
 				</div>
 			}

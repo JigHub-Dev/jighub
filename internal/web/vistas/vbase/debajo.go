@@ -1,9 +1,12 @@
 package vbase
 
 import (
-	"jighub/internal/debajo"
+	"context"
 	"net/url"
 	"strconv"
+
+	"jighub/internal/debajo"
+	"jighub/internal/textos"
 )
 
 // UnderVM es la página de lo que cambió debajo.
@@ -63,41 +66,41 @@ func underSlotURL(base string, n int, short bool) string {
 }
 
 // underVerdictText dice en una frase lo que entró.
-func underVerdictText(x debajo.Under) string {
+func underVerdictText(ctx context.Context, x debajo.Under) string {
 	since := At(x.Since)
 	switch x.Verdict {
 	case "clear":
-		return "No entró nada en lo que miras desde " + since + "."
+		return textos.ProyectoAjustesDebNada.T(ctx, since)
 	case "other_lines":
-		return "Entraron cambios en esos archivos desde " + since + ", en otras líneas."
+		return textos.ProyectoAjustesDebOtrasLineas.T(ctx, since)
 	case "near_lines":
-		return "Entraron cambios pegados a esas líneas desde " + since + ": al unir suele chocar."
+		return textos.ProyectoAjustesDebCerca.T(ctx, since)
 	case "same_lines":
-		return "Entraron cambios en las mismas líneas desde " + since + "."
+		return textos.ProyectoAjustesDebMismas.T(ctx, since)
 	case "unknown":
-		return "No se pudo mirar todo lo que entró desde " + since + ": puede haber cambios en las mismas líneas."
+		return textos.ProyectoAjustesDebSinSaber.T(ctx, since)
 	}
-	return "Entraron cambios en lo que miras desde " + since + "."
+	return textos.ProyectoAjustesDebCambios.T(ctx, since)
 }
 
 // underLinesText marca un archivo según cuánto se acercó a las líneas miradas.
-func underLinesText(lines string) string {
+func underLinesText(ctx context.Context, lines string) string {
 	switch lines {
 	case debajo.LinesSame:
-		return "mismas líneas"
+		return textos.ProyectoAjustesDebLineasMismas.T(ctx)
 	case debajo.LinesNear:
-		return "líneas pegadas"
+		return textos.ProyectoAjustesDebLineasPegadas.T(ctx)
 	case debajo.LinesApart:
-		return "otras líneas"
+		return textos.ProyectoAjustesDebLineasOtras.T(ctx)
 	case debajo.LinesUnknown:
-		return "líneas sin comprobar"
+		return textos.ProyectoAjustesDebLineasSinVer.T(ctx)
 	}
 	return ""
 }
 
-func underSignalText(sig debajo.Signal) string {
+func underSignalText(ctx context.Context, sig debajo.Signal) string {
 	if sig.Lines > 0 {
-		return "Hay cambios debajo en las mismas líneas (" + Plural(sig.Lines, "cambio", "cambios") + ")"
+		return textos.ProyectoAjustesDebSenalMismas.T(ctx, textos.ProyectoAjustesDebCuantos.T(ctx, sig.Lines))
 	}
-	return "Cambió debajo desde que se propuso (" + Plural(sig.Changes, "cambio", "cambios") + " en sus archivos)"
+	return textos.ProyectoAjustesDebSenalCambio.T(ctx, sig.Changes)
 }

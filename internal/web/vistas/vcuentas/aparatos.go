@@ -1,8 +1,12 @@
 package vcuentas
 
 import (
-	"jighub/internal/aparatos"
+	"context"
 	"strings"
+
+	"jighub/internal/aparatos"
+	"jighub/internal/auth"
+	"jighub/internal/textos"
 )
 
 // DeviceGroup es lo de una cuenta: la propia o la de un agente a cargo.
@@ -13,18 +17,26 @@ type DeviceGroup struct {
 }
 
 // deviceDetail dice de dónde viene y desde dónde se usó, con lo que haya.
-func deviceDetail(x aparatos.Item) string {
-	parts := []string{x.Kind.Label()}
+func deviceDetail(ctx context.Context, x aparatos.Item) string {
+	parts := []string{x.Kind.Label(ctx)}
 	if x.System != "" {
 		parts = append(parts, x.System)
 	}
 	if x.ApprovedBy != "" {
-		parts = append(parts, "aprobada por @"+x.ApprovedBy)
+		parts = append(parts, textos.CuentasConectarAprobadaPor.T(ctx, x.ApprovedBy))
 	}
-	if ips := SessionIPs(x.IP, x.LastIP); ips != "" {
+	if ips := SessionIPsIn(ctx, x.IP, x.LastIP); ips != "" {
 		parts = append(parts, ips)
 	}
 	return strings.Join(parts, " · ")
+}
+
+// deviceName es el nombre del aparato; el de una sesión de navegador se arma desde su user agent y se traduce.
+func deviceName(ctx context.Context, x aparatos.Item) string {
+	if x.Kind == aparatos.Web {
+		return auth.DeviceLabelIn(ctx, x.Name)
+	}
+	return x.Name
 }
 
 func deviceItemPath(x aparatos.Item) string {

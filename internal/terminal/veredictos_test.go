@@ -27,13 +27,16 @@ func TestPropuestaVerEnsenaLaRevisionYSeDescarta(t *testing.T) {
 	dir := conSesion(t, srv.URL)
 
 	code, out, errs := correr(dir, "propuesta", "ver", "o/p", "3")
-	for _, quiero := range []string{"cambios pedidos por @beto", "pide cambios", "veredicto abc"} {
+	for _, quiero := range []string{"cambios pedidos por @beto", "pide cambios", "veredicto abc", "propuesta comentarios o/p 3"} {
 		if code != 0 || !strings.Contains(out, quiero) {
 			t.Fatalf("falta %q: %d %s %s", quiero, code, out, errs)
 		}
 	}
 	if code, out, errs = correr(dir, "propuesta", "ver", "o/p", "3", "--json"); code != 0 || !strings.Contains(out, `"review"`) || !strings.Contains(out, `"title"`) {
 		t.Fatalf("con --json va en un solo objeto: %d %s %s", code, out, errs)
+	}
+	if code, _, errs = correr(dir, "cambio", "comentarios", "o/p", "propuesta:3"); code == 0 || !strings.Contains(errs, "propuesta comentarios o/p 3") {
+		t.Fatalf("una propuesta pedida como cambio dice su orden: %d %s", code, errs)
 	}
 	pedido = nil
 	if code, _, _ = correr(dir, "propuesta", "revisar", "o/p", "3", "--descartar", "abc"); code == 0 || len(pedido) != 0 {

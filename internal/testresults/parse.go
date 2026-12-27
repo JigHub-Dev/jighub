@@ -32,8 +32,8 @@ const (
 )
 
 var (
-	ErrTooBig = errors.New(fmt.Sprintf("el informe de pruebas pasa de %d MiB sin comprimir: repártelo y usa una categoría por parte", MaxRaw>>20))
-	ErrFormat = errors.New("no es un informe JUnit con al menos una prueba (XML con <testsuites> o <testsuite>, sin entidades propias)")
+	ErrTooBig = errors.New(fmt.Sprintf("el informe de pruebas pasa de %d MiB sin comprimir: repártelo y usa una categoría por parte", MaxRaw>>20)) // idioma: no: API
+	ErrFormat = errors.New("no es un informe JUnit con al menos una prueba (XML con <testsuites> o <testsuite>, sin entidades propias)")           // idioma: no: API
 )
 
 // Case es una prueba tal como se guarda.

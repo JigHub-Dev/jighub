@@ -6,6 +6,7 @@ import (
 
 	"jighub/internal/authz"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 	"jighub/internal/web/vistas/vcomunidad"
 )
@@ -13,7 +14,7 @@ import (
 func (s *Server) communityPage(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	ctx := r.Context()
 	vm := vcomunidad.CommunityVM{Ref: ref, AgentFilter: agentFilterOf(r)}
-	vm.Page = s.lite(w, r, ref, u, "comunidad", "Comunidad", vbase.Crumb{Label: "Comunidad"})
+	vm.Page = s.lite(w, r, ref, u, "comunidad", textos.ComunidadGenteComunidad.T(ctx), vbase.Crumb{Label: textos.ComunidadGenteComunidad.T(ctx)})
 	vm.PathsPending = !s.pathsReady(ctx, ref.Project) // antes de leer la raíz: así se lee lo más al día posible
 	vm.Social = s.socialFor(ctx, ref, u, 0)
 	vm.Files = vm.Social.Files
@@ -37,7 +38,7 @@ func (s *Server) communityPage(w http.ResponseWriter, r *http.Request, ref vbase
 		for _, g := range rows {
 			if s.listed(ctx, g.Kind, g.ProfileHidden, g.AgentPublic, g.ResponsibleOrgID) {
 				ref := personRef(g.Handle, g.DisplayName, g.Kind)
-				ref.Note = map[string]string{"todo": "observa todo", "excepciones": "solo lo importante"}[g.Level]
+				ref.Note = map[string]string{"todo": textos.ComunidadGenteObservaTodoNota.T(ctx), "excepciones": textos.ComunidadGenteObservaImportanteNota.T(ctx)}[g.Level]
 				vm.Watching = append(vm.Watching, ref)
 			}
 		}
@@ -88,7 +89,7 @@ func (s *Server) communityFile(w http.ResponseWriter, r *http.Request, ref vbase
 		s.notFound(w, r)
 		return
 	}
-	pg, err := s.projectPage(ctx, ref, u, "comunidad", file.Label, vbase.Crumb{Label: "Comunidad", Href: ref.Base() + "/comunidad"}, vbase.Crumb{Label: file.Label})
+	pg, err := s.projectPage(ctx, ref, u, "comunidad", file.Label, vbase.Crumb{Label: textos.ComunidadGenteComunidad.T(ctx), Href: ref.Base() + "/comunidad"}, vbase.Crumb{Label: file.Label})
 	if err != nil {
 		s.jigdFail(w, r, err)
 		return

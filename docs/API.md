@@ -17,13 +17,13 @@ Programa de terminal sobre esta API (`cmd/terminal`): entra con el flujo de disp
 | Reintentos | Todo `POST` con token admite la cabecera `Idempotency-Key` (hasta 200 caracteres): repite con la misma clave un envío que se cortó y no se duplica. La respuesta 2xx se recuerda 10 minutos (en el proceso: un reinicio la olvida) y vuelve igual, con `Idempotency-Replayed: true`. La clave vale para ese token, método y ruta; otro token no recibe lo guardado, y el token, el ritmo, el archivado y que aún puedas leer el proyecto u organización se comprueban antes (los demás permisos de la ruta no se vuelven a mirar para repetir). Lo que no salió bien (4xx, 5xx) no se recuerda: corrige y repite. Mientras se atiende la primera: 409 `request_in_progress` con `Retry-After`. La misma clave con otro cuerpo o consulta: 422 `idempotency_key_reused`. Una respuesta de más de 128 KiB no se guarda: repetirla da 409 `idempotency_response_not_saved` (ya se hizo: léela). Topes por cuenta: 256 claves y 1 MiB, y al pasarlos se olvida lo más viejo tuyo (429 `rate_limited` si las 256 siguen en curso). Aparte van `commits`, `restore` (24 h, ver «Escribir archivos»), `revert`, `reverts` y `graft` (jig recuerda el envío) y las subidas de archivos (`assets`, `issue-imports`, imágenes y análisis), que no miran la cabecera (`internal/api/idempotencia.go`) |
 | Desde la terminal | `jh api <ruta> --paginar` (solo GET) sigue `next_cursor` de las listas `{data, next_cursor}` y saca un solo JSON; para en 100 páginas (`--max-paginas`, hasta 1000) o 32 MiB y dice por stderr desde qué cursor seguir; ante un 429 espera `Retry-After` (hasta 120 s, 5 seguidos). `jh api <ruta> --metodo POST --clave-idempotencia X` manda `Idempotency-Key` |
 | Qué hacer ante un «no» | El mensaje dice qué falta y cómo conseguirlo, y `error.details` lo trae aparte. **403 `forbidden`**: `{permission, reason, role?, how?}`, con `reason` `token_permission` (crea otro token con ese permiso), `person_only` (lo hace una persona), `role` (lo cambia quien es dueño) o `token_scope` (el token está limitado a algunos proyectos y la acción es de toda la organización). **429**: `{scope, limit_per_minute, remaining, reset, retry_after_seconds}`. **402 `quota_exceeded`**: `{resource, used, limit, unit?, where}`; no se repone esperando. **422 `confirm_private_required`**: `details.set` dice qué campo mandar. El 404 de un proyecto o de una organización dice dónde mirar, igual exista o no. `jh` y `/mcp` repiten el mensaje |
-| Campo que no vale | Cuando el «no» es por un dato, `error.details` trae `{field, expected?, allowed?, min?, max?}`: el nombre del campo o parámetro y qué se admite; nunca repite lo que llegó. Lo dan issues, hitos, etiquetas, reacciones, tableros, webhooks, versiones, discusiones, propuestas y sus ajustes, proyectos, troncos y marcadores, automatizaciones e issues que se repiten, plantillas, respuestas y búsquedas guardadas, organizaciones y equipos, despliegues y entornos, checks e informes de análisis y preguntas. Los campos de dentro van como `plan[].labels` o `fields.<id>` |
+| Campo que no vale | Cuando el «no» es por un dato, `error.details` trae `{field, expected?, allowed?, min?, max?}`: el nombre del campo o parámetro y qué se admite; nunca repite lo que llegó. Lo dan issues, hitos, etiquetas, reacciones, webhooks, versiones, discusiones, propuestas y sus ajustes, proyectos, troncos y marcadores, automatizaciones e issues que se repiten, plantillas, respuestas y búsquedas guardadas, organizaciones y equipos, despliegues y entornos, checks e informes de análisis y preguntas. Los campos de dentro van como `plan[].labels` o `fields.<id>` |
 | Cuerpo mal formado | Cuando el cuerpo JSON no sirve, el mensaje dice por qué: vacío, incompleto, sintaxis rota (línea y columna), campo que la ruta no admite (y cuáles sí), tipo equivocado (qué campo y qué se espera) o tope pasado. `error.details` trae, según el caso, `{field, expected, line, column, limit_bytes}`; los campos de dentro van como `files[].path`. Nunca se repite un valor de los enviados. El código es `invalid_request` (400); pasar el tope es `too_large` (413) en todas las rutas. Si el JSON no se entiende y el `Content-Type` no es de JSON, el mensaje lo dice |
 | Errores en `jh` | Un 401 añade cómo volver a entrar (`jh entrar <dirección>`; un agente, `jh entrar <dirección> --con-token < archivo`) y un fallo de red dice qué comprobar. Los códigos de salida no cambian |
 | Topes y moderación | `open_limit_reached` (409): llegaste al tope de cosas abiertas que puso el proyecto (issues y discusiones; en propuestas, 422 con el mensaje). `people_only` (403): poner límites y moderar es de personas |
 | Proyectos archivados | De solo lectura, como en la web: toda ruta que escribe en el proyecto responde **403 `project_archived`** (solo a quien puede leerlo; al resto, su 404). Siguen las lecturas y lo que es de quien llama: estrella (`…/star`), observar (`…/watch`) y la suscripción a un issue o a una propuesta. La regla está una sola vez (`internal/api/archivado.go`, en la puerta común de escritura) y cubre las rutas nuevas sin hacer nada. Reabrirlo se hace en la web |
 | Moderación. Crear o editar un comentario puede contestar 429: quien no tiene rol en el proyecto escribió el mismo texto con enlaces 3 veces en 24 horas | Las escrituras que crean contenido de quien no es del proyecto (comentar un cambio o un issue, abrir un issue, reaccionar, destacar un proyecto, editar o cerrar un issue propio, proponer) pasan por `community.Gate`, igual que en la web (`internal/api/comunidad.go`, `Deps` por `SetCommunity`). Si algo las frena: **403** con `error.code` `blocked_in_project` (cuenta bloqueada en el proyecto; puede leer), `blocked_in_org` (la organización dueña la bloqueó), `interaction_limited` (límite de interacción temporal; el mensaje dice hasta cuándo) o `participation_closed` (el interruptor general cerró esa vía). Quien tiene un rol en el proyecto no cae en ellos, salvo en el bloqueo del propio proyecto. Lo que además puede quien mantiene (comentar en una conversación bloqueada; la administración sin rol, saltarse los límites) solo pasa a un token con `project.settings`. Subir versión nueva, cerrar o marcar lista una propuesta propia solo comprueba los bloqueos (del proyecto y de la organización). Quitar una reacción propia nunca se frena |
-| Organización pública o privada | Lo decide su ajuste, que se elige al crearla y se cambia en la web; la API no crea organizaciones ni cambia el ajuste. Una privada no puede publicar tableros (422 `invalid`) y para quien no la ve responde como una que no existe |
+| Organización pública o privada | Lo decide su ajuste, que se elige al crearla y se cambia en la web; la API no crea organizaciones ni cambia el ajuste. Para quien no la ve, una privada responde como una que no existe |
 | Agentes de una organización privada | Un agente cuyo responsable es una organización privada solo escribe dentro de ella. Fuera, toda escritura en un proyecto u organización que pueda ver, y seguir a una cuenta, responde **403 `agent_private_org`** (el mensaje no nombra la organización). Retirar lo propio (seguir, estrella, observar, suscripción) no se frena, y de lo que no puede leer recibe su 404. Los alcances que obtiene para jig fuera de su organización son solo de lectura. La regla está una vez (`community.AgentReach`; en la API, en la puerta común de escritura) |
 | Límites | Lo que queda se pregunta sin gastar en `GET /rate_limit`. 600 peticiones/min por token de una persona y por cada agente suyo, con un techo por cuenta de 6000 (`account`) que crear tokens no sube; los agentes de una organización comparten un cupo (`JIGHUB_ORG_AGENTS_PER_MINUTE`: 6000, 0 sin tope) del que cada uno puede llevarse como mucho la mitad; 60/min por IP sin token (ventana fija); un token no válido cuenta con el cupo anónimo. Antes, en la puerta, 600/min por dirección solo para quien no se identifica; con token verificado se cuenta por cuenta. Consulta de la dirección hasta 4 KiB (414) y plazo por petición de 1 min en lecturas y 3 min en escrituras (`internal/api/topes.go`). `X-RateLimit-Limit/Remaining/Reset`; 429 con `Retry-After`, y el mensaje dice qué tope es y quién puede subirlo. Un cupo del plan (proyectos, miembros, agentes, tokens, espacio) no se libera esperando: 402 `quota_exceeded`, sin `Retry-After`. En `single` con un cupo de organización mayor que 600, el límite de la puerta sube hasta él para la API y `/mcp` con token. Los demás se ajustan con `Deps.TokenPerMinute` y `Deps.AnonPerMinute`. En cloud, además, la suma de los tokens de los miembros de una organización en sus rutas tiene un tope (`JIGHUB_API_ORG_PER_MINUTE`, 3000 por minuto; 429 `org_rate_limited`) |
 | Memoria | El diff de un cambio y el de `compare`, `file`, `blame`, `tree`, el diff de un archivo de una propuesta y la lista completa de un cambio de más de 1000 archivos apartan memoria antes de leer (`internal/api/memoria.go`). La conversación de un issue, una propuesta o un cambio se lee por páginas y aparta según lo que pesa la página pedida (desde 1 MiB). Las revisiones de un cambio se leen igual, por páginas (`limit`, `cursor`, como mucho unos 2 MiB de texto). Sin sitio: 503 `server_busy` con `Retry-After` (413 `too_large` si no cabrá nunca). Quien recibe despacio una de esas respuestas se corta. La lista de versiones no trae las notas ni los resúmenes |
@@ -36,13 +36,12 @@ Las rutas cuelgan de `/api/v1/projects/{org}/{project}` salvo las de cuenta y or
 
 | Ruta | Permiso |
 |---|---|
-| `GET /user`, `GET /user/notifications`, `GET /user/subscriptions`, `GET /user/subscriptions/projects` (proyectos que observas; `level`). La lista de avisos admite `type` (los de las pestañas de «Para mirar»: `aprobacion`, `decision`, `incidente`, `mencion`, `revision`, `propuesta`, `issue`…), `project` (`organización/proyecto`) y `saved=true` (solo «Guardados», entero); un `type` desconocido o un `project` sin barra contestan 422 | `user.read` |
+| `GET /user`, `GET /user/notifications`, `GET /user/subscriptions`, `GET /user/subscriptions/projects` (proyectos que observas; `level`). La lista de avisos admite `type` (los de las pestañas de «Avisos»: `aprobacion`, `decision`, `incidente`, `mencion`, `revision`, `propuesta`, `issue`…), `project` (`organización/proyecto`) y `saved=true` (solo «Guardados», entero); un `type` desconocido o un `project` sin barra contestan 422 | `user.read` |
 | `GET /user/events` (`cursor`, `start=now`, `limit`): tus avisos y menciones en el orden en que cambiaron, del más viejo al más nuevo; `next_cursor` siempre viene y `data` vacío es que estás al día. Marcar un aviso no lo hace volver; lo de los últimos 10 s sale en la llamada siguiente. Los de un proyecto entero, `GET …/events`. MCP: `list_events`; terminal: `jh eventos [--proyecto o/p]` | `user.read` |
 | `GET /user/blocks`, `PUT /user/blocks/{user}`, `DELETE /user/blocks/{user}` (bloqueos personales, solo los propios; MCP: `my_blocks`, `set_block`; terminal: `jh bloqueados`, `jh bloquear`, `jh desbloquear`) | `user.blocks` (marcado; solo una persona) |
 | `PUT /api/v1/user/avatar`, `DELETE /api/v1/user/avatar` (poner y quitar la foto de la cuenta; MCP: `set_profile_photo`, `remove_profile_photo`) | `user.profile` |
 | `GET /user/notification-settings`, `PATCH /user/notification-settings` (qué llega por correo y agentes silenciados, sin la dirección; MCP: `notification_settings`, `set_notification_settings`; terminal: `jh avisos ajustes`, `jh avisos ajustar`) | leer `user.read`; cambiar `user.notification_settings` (marcado; solo una persona) |
 | `GET /api/v1/user/release-watches` (paginada): los proyectos de los que te avisan de versiones nuevas o de marcadores movidos, entre los que el token puede leer (`project`, `releases`, `markers`, `url`). MCP: `list_release_watches` | `user.read`, solo personas |
-| `GET /user/today` (resumen del día: lo de tus agentes en 24 horas, lo revertido y lo que te espera; solo proyectos que el token alcanza; un agente recibe 403) | `user.read` |
 | `PUT /user/today/email` (`{"frequency": "nunca" \| "dia" \| "semana"}`: cada cuánto llega por correo; sin correo saliente solo `nunca`) | `user.notifications` |
 | `GET /user/limits` (tus topes de agente y si estás parado). Con `jig land` directo, el token del agente lleva sus topes (`max_changes_per_hour`, `max_files_per_change`) y `jig` rechaza lo que los pasa; la hora la cuenta por proyecto, así que repartiendo entre varios se puede pasar hasta que el token se renueve (5 minutos). Escribir estando parado, o más archivos que tu tope, da 403 `cannot_land_now` con el motivo (también en `GET …/land-status`) con un incidente abierto en principal, `trunk_red` (incidente, quién lo tiene, `overlap` de las rutas preguntadas con lo de los sospechosos, `advice`); no cambia `can_land` | cualquier token; se cambian solo en la web |
 | `GET /user/agents` (`?org=slug`): tus agentes y los de las organizaciones donde eres dueña, con pausa, último uso, credenciales vigentes, a qué llegan y qué tienen pendiente (MCP: `my_agents`) | `account.sessions`; un agente, sin permiso, solo a sí mismo |
@@ -62,7 +61,6 @@ Las rutas cuelgan de `/api/v1/projects/{org}/{project}` salvo las de cuenta y or
 | `GET /starters` (issues para empezar de proyectos públicos). Con `proyecto=organización/proyecto` devuelve solo las de ese proyecto, también si es privado y quien llama puede leerlo (sin lectura, 404); la herramienta MCP `find_starter_issues` admite `project` y `jh para-empezar`, `--proyecto` No salen las que alguien tiene apartadas | sin permiso |
 | `POST /user/notifications/done-all` (`{}` o `{"project": "org/proyecto"}`; lo guardado, lo pospuesto y los resúmenes se quedan; responde `done`; `type` cierra solo los de ese tipo) | `user.notifications` |
 | `PUT /user/notifications/{id}` (solo una cosa: `state`: `nueva` (no leído), `vista` o `hecha`; `saved`: `true` guarda y `false` quita de «Guardados»; o `snooze`: `1h`, `manana`, `semana` o una fecha RFC 3339 pospone y vacío despierta. Solo tus avisos y los que el token lee. Un aviso hecho o un resumen no se guardan ni se posponen, y `hecha` sobre uno guardado lo quita. El `id` es texto: número en un aviso, uuid en una mención; en una mención `vista` la marca leída salvo que esté guardada o pospuesta). Con `{"mute": true}` deja de avisar del issue, la propuesta o la discusión de ese aviso y lo cierra (las menciones directas siguen); `{"mute": false}` quita el silencio. Va sin `state`, `saved` ni `snooze`; en un aviso que no es de una conversación, 422 `no_thread` | `user.notifications` |
-| `GET/POST /fragments`, `GET/PATCH/DELETE /fragments/{key}` (`DELETE` de un agente, o con `?trash=true`, manda a la papelera), `POST /fragments/{key}/restore`, `GET /fragments?trashed=true`, `POST /fragments/{key}/copy`, `GET /fragments/{key}/versions`, `GET /fragments/{key}/versions/{rev}`, `GET/POST /fragments/{key}/comments`, `DELETE /fragments/{key}/comments/{id}`, `GET /users/{user}/fragments` (fragmentos sueltos; leer un público o un secreto con su dirección no pide permiso) | `user.snippets` |
 | `GET/POST /user/saved-replies`, `PATCH/DELETE /user/saved-replies/{id}` (respuestas guardadas de la persona; un agente recibe 403) | `user.saved_replies` |
 | `GET/POST /user/saved-searches`, `DELETE /user/saved-searches/{id}` (búsquedas de código guardadas, con aviso cuando aparece algo nuevo: `query`, `regex`, `case`, `word`; hasta 20; solo personas) | `user.community` |
 | `GET /user/profile`, `GET /user/lists`, `GET /user/lists/{slug}` (tu perfil y tus listas de proyectos) | `user.read` |
@@ -81,7 +79,7 @@ Las rutas cuelgan de `/api/v1/projects/{org}/{project}` salvo las de cuenta y or
 | `PATCH /api/v1/orgs/{org}/profile` (`name` visible, `description`, `website`, `links`, `readme`, `member_readme`; solo cambia lo que viene; sin recortar a proyectos; un agente, solo mientras quien responde por él sea dueño; el nombre corto se cambia solo en la web; MCP: `edit_org_page`; terminal: `jh organizacion editar`) | `org.profile` (dueño) |
 | `PUT /api/v1/orgs/{org}/image`, `DELETE /api/v1/orgs/{org}/image`: la imagen de la organización; `image_url` en `GET /orgs/{org}/profile`. MCP: `set_org_image`, `remove_org_image`; terminal: `jh organizacion imagen`, `jh organizacion imagen-quitar` | `org.profile` (dueño; con un token, marcado) |
 | `DELETE /api/v1/orgs/{org}/membership`: sales tú de la organización; ni agentes ni dueños (un dueño sale desde la web) y para volver hace falta otra invitación. MCP: `leave_org`; terminal: `jh organizacion salir` | `org.leave`, marcado |
-| `GET /api/v1/orgs/{org}/duties`: quién tiene cargo de `security` o `billing` (se dan y quitan solo en la web, en la página de cargos de la organización). MCP: `org_duties`; terminal: `jh organizacion cargos` | `org.read`, miembros |
+| `GET /api/v1/orgs/{org}/duties`: quién tiene cargo de `security` o `billing` (se dan y quitan solo en la web, en Organización → Quién puede → Avanzado → Cargos). MCP: `org_duties`; terminal: `jh organizacion cargos` | `org.read`, miembros |
 | `GET /orgs/{org}/outside-collaborators` (colaboradores externos y sus accesos; solo una persona dueña, token sin límite de proyectos) | `org.read` |
 | `GET /orgs/{org}/rules` (reglas de la organización, solo lectura). Campo `require_verified_domain` (solo miembros de sus dominios verificados); se activa solo en la web | `org.read` |
 | `GET /orgs/{org}/rules/violations` (lo que no las cumple; solo dueños) | `org.read` |
@@ -97,7 +95,7 @@ Las rutas cuelgan de `/api/v1/projects/{org}/{project}` salvo las de cuenta y or
 | `GET/POST /projects/{o}/{p}/invite-links`, `DELETE /projects/{o}/{p}/invite-links/{id}` (lo mismo, a un proyecto) | `project.invites` |
 | `GET /projects/{o}/{p}/properties` (valores del proyecto y, en `missing`, las obligatorias que le faltan; solo para quien es de la organización) | `project.read` |
 | `PATCH /projects/{o}/{p}/properties` (`{"properties":{"equipo":"pagos","criticidad":""}}`; `""` quita el valor, salvo en una obligatoria; solo cambian las que se nombran) | `project.settings` |
-| `POST /orgs/{org}/settings-copy` (copia ajustes de un proyecto a otros: `{"source":"web","projects":["a","b"],"settings":["labels","sections","autolinks","properties"],"dry_run":true}`; hasta 30 destinos; un agente necesita `project.settings` en el token, en el origen y en todos los destinos, él y quien responde por él; las secciones se le copian solo con `project.sections` marcado además (apaga y enciende, pero encender una sección que guarda contenido la pide una persona: sale en `skipped`); con `dry_run` dice qué cambiaría, y `sections_turned_on` qué secciones apagadas se encenderían en cada proyecto, y al aplicar solo se encienden las que vengan en `sections_to_turn_on` (`{"a":["wiki"]}`); no quita nada del destino y el fallo de uno no para a los demás; MCP: `copy_settings`; terminal: `jh ajustes copiar`, sin `--aplicar` solo ensaya) `categories` (categorías de discusión) y `milestones` (hitos abiertos, sin sus issues ni las fechas pasadas) añaden lo que falta por nombre, y `milestones` pide además `project.land` en cada destino; `reviews` (`project.settings` en el origen) solo endurece las reglas de revisión y pone lo que el destino no tenga configurado (a un agente, solo lo que puede encender a mano); `automations` (`project.settings` en el origen) crea a nombre de quien copia las encendidas que no asignan personas, con los permisos de crearlas; tipos de issue y tableros son de la organización y no se copian; cada resultado cuenta por ajuste en `parts` (`setting`, `copied`, `skipped`, `failed`) | `project.settings` en cada destino y `project.read` en el origen (agente: `project.settings` también en el origen) |
+| `POST /orgs/{org}/settings-copy` (copia ajustes de un proyecto a otros: `{"source":"web","projects":["a","b"],"settings":["labels","sections","autolinks","properties"],"dry_run":true}`; hasta 30 destinos; un agente necesita `project.settings` en el token, en el origen y en todos los destinos, él y quien responde por él; las secciones se le copian solo con `project.sections` marcado además (apaga y enciende, pero encender una sección que guarda contenido la pide una persona: sale en `skipped`); con `dry_run` dice qué cambiaría, y `sections_turned_on` qué secciones apagadas se encenderían en cada proyecto, y al aplicar solo se encienden las que vengan en `sections_to_turn_on` (`{"a":["wiki"]}`); no quita nada del destino y el fallo de uno no para a los demás; MCP: `copy_settings`; terminal: `jh ajustes copiar`, sin `--aplicar` solo ensaya) `categories` (categorías de discusión) y `milestones` (hitos abiertos, sin sus issues ni las fechas pasadas) añaden lo que falta por nombre, y `milestones` pide además `project.land` en cada destino; `reviews` (`project.settings` en el origen) solo endurece las reglas de revisión y pone lo que el destino no tenga configurado (a un agente, solo lo que puede encender a mano); `automations` (`project.settings` en el origen) crea a nombre de quien copia las encendidas que no asignan personas, con los permisos de crearlas; los tipos de issue son de la organización y no se copian; cada resultado cuenta por ajuste en `parts` (`setting`, `copied`, `skipped`, `failed`) | `project.settings` en cada destino y `project.read` en el origen (agente: `project.settings` también en el origen) |
 | `GET/POST /projects/{o}/{p}/autolinks`, `PATCH/DELETE /projects/{o}/{p}/autolinks/{id}` (referencias automáticas: `prefix` y `url_template` con `<num>`; como mucho 20; al cambiar, lo que no mandes se queda) | `project.settings` |
 | `GET /orgs/{org}/autolinks` (las de la organización, hasta 20; la de un proyecto con el mismo prefijo gana; se cambian con `org.defaults` marcado; `set_autolink` y `delete_autolink` admiten `org`, y `jh referencias …` admite el nombre de la organización) | `org.read` (ser de la organización) |
 | `GET /orgs/{org}/access-report` (quién puede qué y de dónde le viene: `?project=` o `?account=` acotan; `format=csv`; lo pendiente y las credenciales; bajarlo queda en la auditoría; MCP: `access_report`; terminal: `jh accesos organizacion`) | `org.access.read` (dueño; con un token, marcado) |
@@ -140,6 +138,7 @@ Las rutas cuelgan de `/api/v1/projects/{org}/{project}` salvo las de cuenta y or
 | `GET …/traffic` (visitas a las páginas web en los últimos 14 días: por día, páginas más vistas y dominios de procedencia; `visitors` es aproximado; sin el permiso responde 404) | `project.settings` |
 | `GET …/changes` (filtros `agent`, `kind`, `label`, `path`, `since`; se combinan; `missing_in=<tronco>`: solo los `@N` de `principal` que ese tronco de versión no tiene, posteriores a su nacimiento, sin llevar con `graft` y sin haber llegado desde él, y un cambio y su reversión, ambos sin llevar, se anulan; con él, cada cambio trae `area` (`program`, `tests` o `docs`) y `area=` filtra por ella; en `jh`, `cambios --sin-llevar v1 [--area program]`; en MCP, `list_changes` con `missing_in` y `area`), `…/changes/{tx}`, `…/changes/{tx}/diff`, `…/compare?from&to` (los dos diffs admiten `cells=true&path=R`: ver abajo) | `project.read` |
 | `GET …/changes/{tx}/releases` (`reverted`, `first` y `stable`: versión publicada desde la que va incluido; `trunks`: `has`, `as`, `born_from`, `came_from`; y, solo a miembros, `environments`. En `jh`: `cambio donde <org/proyecto> <@N>`; en MCP, `where_is_change`) `has` es el estado de hoy: falso si allí se revirtió o se le llevó la reversión, y en un tronco nacido después de revertirlo en `principal` | `project.read` |
+| `GET …/changes/{tx}/weakened-tests` (las pruebas que ese `@N` dejó más flojas: `warnings` con `kind` (`borrada`, `saltada`, `menos` comprobaciones, `casos` o `sola`: corre sola y apaga las demás de su archivo), `path`, `test`, `line` (0 si se borró), `line_before`, `before` y `after`, más `new_tests`, las que añade. Es un aviso: no bloquea. Con `?trunk=` lee de un tronco de versión. En MCP, `weakened_tests`; en `jh`, `cambio pruebas <org/proyecto> <@N>`) | `project.read` |
 | `GET …/changes/{tx}/my-files`, `GET …/proposals/{number}/my-files`: solo los archivos de los que respondes según CODEOWNERS. MCP: `list_viewed_files` con `mine`; terminal: `jh cambio mios`, `jh propuesta mios` | `project.read` |
 | `GET …/changes/{tx}/patch`, `GET …/compare/patch` (`from`, `to`, `format=diff\|patch`): un cambio o una comparación como `.patch` o `.diff`. Terminal: `jh cambio parche`. Con `?trunk=` leen de un tronco de versión, igual que `GET …/changes/{tx}/diff` y `GET …/compare`; en `jh`, `--tronco` en `comparar` y `cambio parche`; MCP: `compare_changes` con `trunk` | `project.read` |
 | `GET …/former-names` (`path`, `ref`): los renombres que llevaron a una ruta, con el `@N` de cada uno. MCP: `former_names`; terminal: `jh archivo nombres` | `project.read` |
@@ -246,7 +245,7 @@ Las rutas cuelgan de `/api/v1/projects/{org}/{project}` salvo las de cuenta y or
 | `POST /api/v1/projects/{org}/{project}/issues` admite además `from_comment` (id de un comentario o descripción del proyecto; la cita va delante de `body`; 422 `not_citable`) y `copy_of` (número de un issue del proyecto; no va con `from_comment`). MCP: `open_issue` con los mismos campos; terminal: `jh issue abrir --copia-de N`, `--desde-comentario ID` | las de abrir un issue |
 | `POST …/issues/{number}/project-relations` `{"relation":"blocked_by\|blocks","project":"slug","number":N}` y `DELETE …/issues/{number}/project-relations/{relation}/{target}/{other}` (`target`: el slug del otro proyecto; `other`: el número). 404 si no puedes leer el otro; 422 si el issue no existe o es del mismo proyecto; 409 si hay ciclo, el proyecto está archivado o se llegó a 50. Repetir no hace nada. `relation` admite además `parent` (el otro es su padre; sustituye al que tuviera) y `sub_issue`; 409 también si se pasa de 8 niveles. MCP: `set_project_relation`; terminal: `jh issue relacion` | `project.land` en los dos proyectos |
 | `GET …/issues/{number}/pin`, `GET …/proposals/{number}/pin`, `GET …/discussions/{number}/pin`: el comentario fijado. MCP: `pinned_comment`; terminal: `jh fijado ver` | `project.read` |
-| `GET …/issues/{number}/reminder`, `GET …/proposals/{number}/reminder`, `GET …/discussions/{number}/reminder`, `PUT …/issues/{number}/reminder`, `PUT …/proposals/{number}/reminder`, `PUT …/discussions/{number}/reminder`, `DELETE …/issues/{number}/reminder`, `DELETE …/proposals/{number}/reminder`, `DELETE …/discussions/{number}/reminder` (el recordatorio de la persona, o de la responsable del agente: aparece en «Para mirar» a esa hora; MCP: `remind_me`) | `project.read` |
+| `GET …/issues/{number}/reminder`, `GET …/proposals/{number}/reminder`, `GET …/discussions/{number}/reminder`, `PUT …/issues/{number}/reminder`, `PUT …/proposals/{number}/reminder`, `PUT …/discussions/{number}/reminder`, `DELETE …/issues/{number}/reminder`, `DELETE …/proposals/{number}/reminder`, `DELETE …/discussions/{number}/reminder` (el recordatorio de la persona, o de la responsable del agente: aparece en «Avisos» a esa hora; MCP: `remind_me`) | `project.read` |
 | `GET /api/v1/projects/{org}/{project}/unseen`: issues, propuestas y discusiones ya visitados con comentarios nuevos. MCP: `unread_conversations`; terminal: `jh novedades lista` | `project.read` |
 | `PUT …/issues/{number}/pin`, `PUT …/proposals/{number}/pin`, `PUT …/discussions/{number}/pin`, `DELETE …/issues/{number}/pin`, `DELETE …/proposals/{number}/pin`, `DELETE …/discussions/{number}/pin`: fijar y quitar. MCP: `pin_comment`; terminal: `jh fijado poner`, `jh fijado quitar` | `project.land` |
 | (fecha límite) | `due_on` (`AAAA-MM-DD`, sin hora) se manda en `POST …/issues` y en `PATCH …/issues/{n}` (`""` la quita) y pide `project.land`, como clasificar. El issue la devuelve en `due_on`, con `overdue: true` si sigue abierto pasado ese día (UTC); una fecha que no se entiende es 422 y no cambia nada. En `q` valen `vence:AAAA-MM-DD`, `vence:<…`, `vence:A..B`, `vence:*`, `sin:vencimiento`, `is:vencido` y `orden:vence`; la búsqueda global de tickets los rechaza |
@@ -282,7 +281,7 @@ Las rutas cuelgan de `/api/v1/projects/{org}/{project}` salvo las de cuenta y or
 | `POST /user/agents/pause` (`{"org": "", "reason": ""}`): pausa los agentes a cargo, o los de una organización. MCP: `pause_all_agents` | una persona, `account.sessions` |
 | `GET /agents/{handle}/trunks` (`all`, o `trunks`: en qué troncos puede entrar; solo lectura, se cambia en la web). `GET …/land-status` añade `trunk_rules` `[{reason, only?, except?, until?}]` cuando hay límites por tronco | `user.read`: el agente, su responsable o quien mantiene la organización responsable |
 | `GET …/questions` (`?agent=`), `GET …/questions/{id}` (preguntas de los agentes y su respuesta; `retry_after_seconds` dice cuándo volver; los webhooks `question.asked` y `question.answered` avisan sin lo escrito y solo a quien los marca) | `project.read` y ser miembro |
-| `POST …/questions` `{agent?, question, options?, issue?, path?, blocked?}` (409 `question_limit` con demasiadas sin responder; 429 con `Retry-After` al pasar de 100 en 24 horas), `DELETE …/questions/{id}` (`?agent=`; solo quien la hizo). No hay ruta para responder: responde una persona en la web. El plazo (72 h) y los topes los puede cambiar cada proyecto en Ajustes → Preguntas; solo una persona en la web, sin ruta de API | `project.comment` y ser miembro |
+| `POST …/questions` `{agent?, question, options?, issue?, path?, blocked?}` (409 `question_limit` con demasiadas sin responder; 429 con `Retry-After` al pasar de 100 en 24 horas), `DELETE …/questions/{id}` (`?agent=`; solo quien la hizo). No hay ruta para responder: responde una persona en la web. El plazo (72 h) y los topes los puede cambiar cada proyecto en Ajustes → Agentes → Preguntas; solo una persona en la web, sin ruta de API | `project.comment` y ser miembro |
 | `PATCH …/discussions/{n}` `{state?, state_reason?, duplicate_of?, answer_comment_id?}` (cerrar, reabrir o marcar la respuesta; quien la abrió o quien modera). Con `state: "cerrada"`, `state_reason` es opcional: `resolved`, `outdated` o `duplicate`; este último pide `duplicate_of`, el número de otra discusión del proyecto que puedas ver (`422 invalid` si no). Cerrar una ya cerrada no cambia su motivo y reabrir lo quita. La lista y la ficha traen `state_reason` y `duplicate_of` (este, solo si puedes ver la original) y `?state_reason=` filtra la lista | `project.comment` |
 | `GET …/contributing` (guía, política de agentes, `templates` de propuesta `{template, name, about, path, body}`, `discussion_templates` `{category, path, body}`, de `.jighub/DISCUSSION_TEMPLATE/<categoría>.md` y vacía con las discusiones apagadas, y quién puede proponer). `welcome` (`path`, `from`, `text`): el saludo del proyecto a quien llega (`.jighub/bienvenida.md`, propio o del proyecto `perfil`), y `first_time`: quien llama todavía no contribuyó aquí. Las plantillas de propuesta de un proyecto que no trae ninguna son las del proyecto `perfil` de su organización (si quien llama lo puede leer) y llevan `from`; `template` al proponer acepta igual su nombre. Trae además `participation`: `comments_from_outside`, `discussions_from_outside`, `limits` (`scope` `project` u `org`, `kind`, `new_days`, `until`) y, con token, `you` (`comment`, `propose`, `discussion`, `why`); poner y quitar límites es de personas. MCP: `contributing`; terminal: `jh contribuir` El mensaje de `invalid_fields` dice de cada campo su id (`fields.<id>`), su etiqueta y, si se elige, las opciones; `template_required` y `unknown_template` nombran las plantillas que hay (también al proponer) y dónde ver qué pide cada una. | `project.read` |
 | `PATCH …/moderation/open-caps`: topes de issues, propuestas y discusiones abiertas a la vez para quien no tiene rol (0: sin tope); se leen en `GET …/contributing` (`participation.open_caps`); terminal: `jh moderar topes` | `project.settings` y ser persona |
@@ -328,19 +327,12 @@ Las rutas cuelgan de `/api/v1/projects/{org}/{project}` salvo las de cuenta y or
 | `POST /orgs/{org}/autolinks`, `PATCH/DELETE /orgs/{org}/autolinks/{id}` (referencias automáticas de la organización) | `org.defaults`, marcado: dueño o su agente |
 | `PUT /orgs/{org}/discussions-project` `{project}` (de qué proyecto salen las discusiones; vacío las quita; las categorías son las de ese proyecto. MCP: `set_org_discussions_project`; terminal: `jh organizacion discusiones`) | `org.defaults`, marcado: dueño o su agente |
 | `…/trash` (comentarios borrados sin eliminar, sin su texto; eliminarlos va solo por la web) | `project.settings` |
-| `GET/POST …/automations`, `PATCH/DELETE …/automations/{id}` (reglas sin código de issues y tableros), `GET …/automations/preview` (a qué afectaría una regla), `GET …/automations/runs` (lo que hicieron) | `project.settings` |
+| `GET/POST …/automations`, `PATCH/DELETE …/automations/{id}` (reglas sin código de issues), `GET …/automations/preview` (a qué afectaría una regla), `GET …/automations/runs` (lo que hicieron) | `project.settings` |
 | `GET/POST …/recurring-issues`, `PATCH/DELETE …/recurring-issues/{id}` (issues que se crean cada semana o cada mes; `skip_if_open`, activado por omisión al crear, no abre otro mientras el anterior siga abierto y deja `skipped_at` y `skipped_issue`; MCP: `list_recurring_issues`, `create_recurring_issue`, `set_recurring_issue`, `delete_recurring_issue`; terminal: `jh repeticiones` y `jh repeticion …`) | `project.settings` |
 | `POST /orgs/{org}/projects` (registrar un proyecto de jig que ya existe en `jigd`; nace **privado**; solo la administración de la instalación) | `org.project.create` |
 | `GET /orgs/{org}/templates` (plantillas de proyecto que puedes usar: las de la organización y las públicas; una que no es pública pide escribir en ella), `POST /orgs/{org}/projects/from-template` (`template`, `slug`, `name`, `description`, `visibility`. Sin `visibility`, la que la organización tiene por omisión, nunca por encima de la plantilla. La respuesta trae `skipped_files` y `not_copied`: los ajustes que no se pudieron poner en el proyecto ya creado) | `org.project.create` y, para crear, leer la plantilla (`project.land` en ella si no es pública) |
 | `POST /orgs/{org}/projects/empty` (crear un proyecto vacío, listo para `jig push` o, desde Git, `jig git upload`: `slug`, `name`, `description`, `visibility` `private` o `internal`; sin decirla nace privado. La respuesta trae `upload_command` y `upload_note`. Con `language` (`go`, `rust`, `node`, `python`: código mínimo, README, `.gitignore` y `jig.toml`), `readme` o `license` (`mit`, `apache-2.0`, `bsd-3-clause`, `isc`; titular en `license_holder`) nace con esos archivos en `@1` y sin `upload_command`) | `project.create`, en un token sin límite de proyectos |
 | `PUT …/template`, `DELETE …/template` (marcar o desmarcar el proyecto como plantilla) | `project.settings` |
-| `…/orgs/{org}/boards…` | `org.project.create`. Hacer público un tablero (`visibility: public`) pide además `project.visibility` en el token y ser dueño de la organización (un agente: contribuye en ella y su responsable es dueño); queda en la auditoría (`board.published`). Un ítem de un proyecto que no se puede leer responde 404. `GET …/boards/{n}/schedule` es el cronograma: solo lectura, como los ítems. `POST …/boards/{n}/items/bulk` cambia varios ítems a la vez; lo que toca el issue pide además `project.land` |
-| `GET /api/v1/orgs/{org}/boards/{number}/status-updates` (informes de estado, el más nuevo primero, 50; lee quien lee el tablero) · `POST /api/v1/orgs/{org}/boards/{number}/status-updates` (publicar `{status, body?, starts_on?, target_on?}`) · `DELETE /api/v1/orgs/{org}/boards/{number}/status-updates/{id}`. MCP: `list_board_updates`, `post_board_update` | leer el tablero; publicar `org.project.create`; borrar, además ser persona |
-| `GET /api/v1/projects/{org}/{project}/issues/{number}/boards`: los tableros que puedes leer donde está el issue, con sus valores e `item_id`; los archivados, solo a quien cambia el tablero. MCP: `list_issue_boards` | `project.read` |
-| `POST /api/v1/orgs/{org}/boards/{n}/fields/{campo}/iterations/{iteración}/rollover` (`to`: id o título; sin él, la siguiente): pasa lo abierto a otra iteración. En MCP: `edit_board_field` con `action: roll_iteration`; en `jh`: `tablero iteracion pasar` | `org.project.create` |
-| `PATCH /api/v1/orgs/{org}/boards/{n}/fields/{campo}/options/{opción}` acepta `closes_issue`: al llegar un ítem a esa columna se cierra su issue, solo si quien lo mueve tiene además `project.land` (si no, se mueve y sigue abierto). En MCP: `edit_board_field` (`edit_option`, `closes_issue`); en `jh`: `tablero opcion editar --cierra si` | `org.project.create` |
-| `POST …/boards/{n}/views`, `PATCH/DELETE …/views/{id}`; `PATCH …/fields/{field}`; `POST/PATCH/DELETE …/fields/{field}/options[/{option}]` y `…/iterations[/{iteration}]`; `PUT/DELETE …/rules/{trigger}`; `PATCH …/items/{item}` (borrador), `POST …/items/{item}/convert`, `PUT/DELETE …/items/{item}/archived`, `GET …/boards/{n}/archived` | `org.project.create` (convertir pide además `project.comment` en el proyecto). Borrar un campo, opción o iteración con valores los pierde para siempre: sin `confirm_values` no borra (422 `invalid` con `error.details.values`) y, si el número ya es otro, 409 `conflict`; vale igual para una persona que para un agente. Un borrador lo quita también un agente. Un tablero no se borra por la API. Cada escritura de un agente queda en la auditoría (`board.write`) |
-| `POST …/orgs/{org}/boards/{n}/my-views` `{name, layout, filter?, sort?, desc?, group?, columns?, field?, dates?, start?, scale?}`, `PATCH/DELETE …/orgs/{org}/boards/{n}/my-views/{id}`, `PUT …/orgs/{org}/boards/{n}/default-view` `{view}` (tus vistas de un tablero y en cuál se te abre) | `org.read`, quien lee el tablero, persona o agente. La vista de otra cuenta responde 404 |
 | `PATCH /projects/{o}/{p}` (`name`, `description`, `sections`) · `GET …/access` (accesos directos: personas, agentes y equipos con su rol) `sections` lo cambia también un agente con `project.settings` y `project.sections` marcado (él y quien responde por él); no enciende una sección que guarde contenido. | `project.settings` |
 | `GET /apps` (`q`, `category`), `GET /apps/{client}` (directorio de aplicaciones: solo lo publicado; sin cifras de instalaciones) | ninguno |
 | `GET /user/apps` (instaladas en tu cuenta) | `user.read` |
@@ -439,14 +431,12 @@ Las rutas cuelgan de `/api/v1/projects/{org}/{project}` salvo las de cuenta y or
 | `POST …/migrations` (`origin`, `repo`, `server`, `pieces`, `open_only`), `GET …/migrations/{id}` (`latest`), `DELETE …/migrations/{id}`, `POST …/migrations/{id}/resume` (traer etiquetas, hitos, issues, versiones y pull requests de GitHub, GitLab, Gitea, Forgejo o Bitbucket; sin token del origen) | `project.settings`; pedir, cancelar y reanudar, solo una persona |
 | `GET /projects/{o}/{p}/first-steps` (las órdenes de jig de «Primeros pasos»: `where` `server`, `remote` o `none`, y `steps` con `title`, `command`, `note`) | `project.read` |
 | `GET /user/first-steps` (la lista de «Primeros pasos»: `done`, `total` y `steps` con `group`, `title`, `detail`, `done`, `url`; solo una persona, a un agente `403 needs_person`) | `user.read` |
-| `PATCH …/boards/{n}/fields/{campo}/options/{opción}` acepta `closes_issue`: al llegar un ítem a esa columna se cierra su issue, solo si quien lo mueve tiene además `project.land` (si no, se mueve y sigue abierto). En MCP: `edit_board_field` (`edit_option`, `closes_issue`). En `jh`: `tablero opcion editar --cierra si` | `org.project.create` |
 | `GET /api/v1/orgs/{org}/milestones` (`state`: open, closed o all). Hitos de los proyectos que se pueden leer, juntos por título. | `project.read` (los públicos, sin token) |
 | `GET …/held` | lo que espera (`?state=pending`, `approved` o `rejected`): con ajustes del proyecto, todo; si no, lo propio | `project.read` |
 | `PUT …/held/settings` | `{"enabled": true}`: retener o no | `project.settings`, solo personas |
 | `POST …/held/{id}/approve` | publica firmado por su autor | `project.settings`, solo personas |
 | `POST …/held/{id}/reject` | `{"note": ""}`: no se publica ni se borra | `project.settings`, solo personas |
 | `GET`/`POST /api/v1/user/issue-views`, `PATCH`/`DELETE /api/v1/user/issue-views/{id}` | Búsquedas guardadas de issues entre proyectos: `{name, query}`, hasta 20. Un token limitado a unos proyectos recibe 403. MCP `issue_filters` sin `project`; `jh issue vistas`, `issue vista crear/editar/borrar` | `user.community` |
-| `POST /api/v1/orgs/{org}/boards/{n}/items/matching` | `{project, query}`: añade los issues del proyecto que cumplen la búsqueda (hasta 200 por petición; `added`, `already`, `remaining`). Ni duplica ni desarchiva | `org.project.create` |
 | `PUT /api/v1/projects/{org}/{project}/proposals/{number}/milestone` (`milestone`: título o id; `""` lo quita). El detalle de la propuesta trae `milestone` y el de un hito trae `proposals` | `project.land` |
 | `GET /api/v1/orgs/{org}/first-contributions` | `{enabled}`: si la organización las retiene | `org.read` |
 | `PUT /api/v1/orgs/{org}/first-contributions` | `{"enabled": true}`, para todos sus proyectos | `org.defaults` marcado, solo personas |
@@ -473,11 +463,12 @@ Las rutas cuelgan de `/api/v1/projects/{org}/{project}` salvo las de cuenta y or
 | `GET …/incidents/metrics` (`days`, `by`; cifras de los incidentes por periodo) | `project.read` |
 | `GET/PUT /instance/caps` (topes de toda la instalación; solo quien la administra; solo endurece) | `user.read` para leer, `user.notifications` para cambiar |
 | `GET …/path-authors?path=`: quién está en un archivo o una carpeta y quién ha trabajado en ella: `recent` (5 últimos cambios), `proposals` (abiertas que la tocan) y `authors`; a los miembros además `intents`, `in_progress` e `in_progress_unlisted`, y a quien no lo es `limited`. `incomplete` nombra lo que no se pudo leer. | `project.read` |
+| `GET …/attempts` (`path` repetible, `q`, `trunk`, `limit`): qué se intentó y no funcionó, por archivo o tema: `attempts` con `kind` (`reverted`, `held`, `rejected`), `ref`, `title`, `reason` (por qué no quedó y qué entró después), `author`, `date`, `paths` y `url`. MCP: `what_was_tried`; terminal: `jh intentado` | `project.read` |
 | `POST …/path-intents` `{path, agent?, minutes?, note?}` y `DELETE …/path-intents?path=&agent=`: aviso de «voy a tocar esta ruta». No bloquea; caduca (60 min, de 5 a 240); 20 por cuenta y 200 por proyecto (429 `intent_limit`); lo ven los miembros en `path-authors` | `project.land` |
-| `GET /api/v1/orgs/{org}/boards/{number}/removed` · `POST …/{id}/restore` · `DELETE …/{id}` | tarjetas, campos, opciones, iteraciones y vistas del tablero | `org.project.create` |
 | `GET /api/v1/projects/{org}/{project}/removed` · `POST …/{id}/restore` · `DELETE …/{id}` | etiquetas, hitos, filtros, reglas, issues repetidos, plantillas de respuesta y categorías | el de borrar cada tipo |
 | `GET /api/v1/orgs/{org}/removed` · `POST …/{id}/restore` · `DELETE …/{id}` | tipos de issue y propiedades de proyecto | `org.issue_types` / `org.properties` |
 | `GET …/line-mentions?path=&ref=&trunk=&lines=12-30` (issues, propuestas y discusiones abiertos que enlazan líneas del archivo, con dónde están en el `@N` pedido: `current_from`/`current_to`, o `gone`; `more` si hay más textos de los que se miran; los títulos son texto ajeno) | `project.read` (anónimo en públicos) |
+| `GET …/why?path=&lines=10-20&symbol=&trunk=&at=@N` («¿por qué esto es así?»: las fuentes de un archivo, unas líneas o una función, con `path`, `from_line`, `to_line`, `symbol`, `at`, `sources` y `partial`; jighub no contesta, solo reúne; los textos son ajenos) | `project.read` (anónimo en públicos) |
 | `GET …/todos?path=&tag=&ref=&trunk=&page=` (líneas con TODO o FIXME con el cambio, agente y persona que las escribieron; 500 como mucho, 40 por página, autoría de 20 archivos; `more`, `partial`; el texto es ajeno; gasta la cuota de búsqueda) | `project.read` (pide token) |
 | `GET …/badges/publication`, `PUT …/badges/publication` (`public`, `badges`: `badge`, `published`, `title`, `image`, `markdown`; `key_created_at`) | `project.land` |
 | `POST …/badges/key` (`key`, una sola vez; la anterior deja de valer) | `project.settings`; solo personas |
@@ -495,7 +486,7 @@ Las rutas cuelgan de `/api/v1/projects/{org}/{project}` salvo las de cuenta y or
 | `GET …/awaiting-reply?days=` (lo que espera respuesta de quien mantiene desde hace más de N días, 7 sin decirlo: discusiones sin responder `unanswered`, preguntas sin respuesta aceptada `no_accepted_answer` y primeras contribuciones `first_contribution`; `{days, data: [{reason, kind, number, title, author, since, url}], more}`; MCP `awaiting_reply`, `jh esperan org/proyecto [--dias N]`, web /{org}/{proj}/esperan) | `project.settings` |
 | `GET …/errands` (`?agent=`) | Recados mandados a agentes del proyecto: los propios, los de los agentes de quien pide y, con `project.settings`, todos; `state` es pendiente, entregado, leido o caducado. Solo personas, miembros | `project.read` |
 | `GET /api/v1/user/errands` (`?agent=`, `?due=true`), `POST /api/v1/user/errands/{id}/ack` `{agent?}` | Los recados sin acuse del agente que pide, con `notice`, y su acuse (solo el destinatario; para los demás, 404) | `project.read` |
-| `GET`, `PUT …/discussion-inactivity` (cierre de discusiones sin actividad, apagado como viene: `{days, close_days}`; a los `days` (7 a 365, 0 lo apaga) se avisa en la discusión y a quien la abrió sin correo, y `close_days` después (14) se cierra como `outdated`; quien la abrió la reabre; MCP `discussion_inactivity`, `jh discusion inactividad`, web en Ajustes → Discusiones; el `PUT` es de una persona que mantiene) | `project.settings` |
+| `GET`, `PUT …/discussion-inactivity` (cierre de discusiones sin actividad, apagado como viene: `{days, close_days}`; a los `days` (7 a 365, 0 lo apaga) se avisa en la discusión y a quien la abrió sin correo, y `close_days` después (14) se cierra como `outdated`; quien la abrió la reabre; MCP `discussion_inactivity`, `jh discusion inactividad`, web en Ajustes → General → Avanzado → Discusiones; el `PUT` es de una persona que mantiene) | `project.settings` |
 | `GET /user/takedowns` (lo que quien modera ocultó o retiró de la cuenta, con motivo, apelación y en qué quedó; sin el texto oculto ni quién reportó; MCP `my_moderation`, `jh moderar retiradas`, web /moderacion/retiradas, donde apela una persona) | `user.read` |
 | `GET /user/reports` (en qué quedó lo que reportó la cuenta: `open`, `actioned` o `dismissed`; MCP `my_moderation`, `jh moderar reportes`, web /moderacion/mis-reportes) | `user.read` |
 | `GET …/proposals/{number}/backports`: en qué troncos de versión está (`in_trunks`), qué se pidió y en qué quedó (`requests`: `waiting`, `done`, `held`, `failed`) y a cuáles se puede pedir (`available`); `POST` `{"trunks":["v1"]}` pide que llegue a esos al unirse (o enseguida, si ya entró) y `DELETE ?trunk=v1` quita lo que aún no entró | leer como la propuesta; pedir y quitar `project.land`. Se lleva a nombre de quien lo pidió y con su permiso de ese momento; choque o tronco cerrado: no entra |
@@ -503,7 +494,7 @@ Las rutas cuelgan de `/api/v1/projects/{org}/{project}` salvo las de cuenta y or
 | `PUT/DELETE …/discussion-categories/{slug}/follow`, `PUT/DELETE …/discussion-labels/{label}/follow` (seguir una categoría o una etiqueta de discusiones) | ver `GET /openapi.json` |
 | `POST …/errands` (hacer un encargo; MCP `read_errands`, `ack_errand`) | ver `GET /openapi.json` |
 | `GET /api/v1/user/red-projects?org=` (proyectos cuya última corrida del verificador que jighub observó falló, el que lleva más tiempo primero: `project`, `red_since`, `last_run_at`, `tip`, `green_tip`, `green_at`, `url`. Sin `org`, aquellos de los que eres miembro; con `org`, los que puedes ver de esa organización. Sin archivados; uno sin corridas no sale. Paginada. MCP: `red_projects` y una sección en `my_work`; `jh en-rojo [--org O]`) | `project.read` |
-| `GET`, `PUT`, `DELETE /api/v1/projects/{org}/{project}/announcement` (anuncio del proyecto, arriba de sus páginas; `{text, days}`, 1 a 30 días, 7 sin decirlo, 300 caracteres; sin anuncio `text` vacío. MCP: `project_announcement`, `set_project_announcement` (sin `text` lo quita); terminal: `jh proyecto anuncio`; web en Ajustes → Presentación) | leer: `project.read` (anónimo en públicos); publicar y quitar, `project.settings` |
+| `GET`, `PUT`, `DELETE /api/v1/projects/{org}/{project}/announcement` (anuncio del proyecto, arriba de sus páginas; `{text, days}`, 1 a 30 días, 7 sin decirlo, 300 caracteres; sin anuncio `text` vacío. MCP: `project_announcement`, `set_project_announcement` (sin `text` lo quita); terminal: `jh proyecto anuncio`; web en Ajustes → General → Presentación) | leer: `project.read` (anónimo en públicos); publicar y quitar, `project.settings` |
 | `GET …/help-offers` (si el proyecto busca ayuda, tu ofrecimiento y, con `project.settings`, la lista) | `project.read` |
 | `POST …/help-offers` (`text`, `area`, `issue`) y `DELETE …/help-offers` (retirar el abierto) | `project.comment` |
 | `PUT …/help-wanted` (`wanted`; apagado de origen) | `project.settings` |
@@ -519,7 +510,6 @@ Las rutas cuelgan de `/api/v1/projects/{org}/{project}` salvo las de cuenta y or
 | `DELETE …/help-credits/{user}` (`?kind=`; la propia cuenta, o quien responde por el agente, se quita entera y no se la vuelve a anotar: `declined`; la de otra cuenta la borra quien mantiene) | `user.community` la propia; `project.settings` la de otra |
 | `POST …/help-credits/{user}/restore` (vuelve lo que uno mismo quitó; solo personas) | `user.community` |
 | `GET …/credits` (archivo Markdown de créditos: quién contribuye desde siempre, ayuda reconocida a mano y nombrados en avisos de seguridad publicados. MCP: `project_credits`; terminal: `jh proyecto creditos`) | `project.read` |
-| `GET /api/v1/explore/for-you` (proyectos sugeridos a la cuenta por los temas, cuentas y organizaciones que sigue y lo que destaca u observa; `reasons` dice por qué sale cada uno; hasta 30. MCP `explore_projects` con `for_you`; terminal `jh explorar para-ti`) | `user.community` |
 | `GET /projects/{org}/{project}/my-standing` (tus sanciones, las de tu responsable y sus agentes juntas, el bloqueo de la organización y el código de conducta; apelar es de personas en la web; MCP `my_standing`, `jh moderar situacion`) | `user.read` y leer el proyecto |
 | `GET /orgs/{org}/reply-templates` (plantillas de respuesta de la organización; MCP `reply_templates` con `org`, `jh respuestas --organizacion`) | `org.read` y ser de la organización |
 | `POST /orgs/{org}/reply-templates`, `PATCH /orgs/{org}/reply-templates/{id}` y `DELETE /orgs/{org}/reply-templates/{id}` (MCP `save_reply_template` y `delete_reply_template` con `org`, `jh respuesta crear\|editar\|borrar --organizacion`) | `org.defaults` marcado (dueño, persona) |
@@ -585,7 +575,6 @@ un agente se le contesta 403. Los campos de cada petición y respuesta están en
 
 | Ruta | Permiso |
 |---|---|
-| `GET /user/activity` (`source`, `who`, `kind`, `type`, `limit`, `cursor`): la actividad de lo que sigues en los últimos 60 días | `user.read` |
 | `GET /user/consumption`, `GET …/consumption`, `GET /orgs/{org}/consumption`: cuánto llevas de cada tope (tuyo, en un proyecto o de una organización), con `limit` (0: sin tope), `used`, `remaining` y cuándo vuelve a haber sitio. El de la organización es de quienes la dirigen | cualquier token; el de la organización, `org.read`; los datos propios de una persona, `user.read` |
 | `GET /user/today/email`: cada cuánto llega el resumen por correo, a qué hora y de qué proyectos; un agente lee el de quien responde por él | `user.read` |
 | `GET /user/design`, `POST /user/design` (`action`: `import`, `publish`, `unpublish` o `undo`): el diseño propio de tu perfil, que se trae de `perfil.html` y `perfil.css` del proyecto `perfil` | `user.profile` |
@@ -666,6 +655,13 @@ un agente se le contesta 403. Los campos de cada petición y respuesta están en
 | `GET …/issues/{number}/cost`: lo que costó un issue y sus sub-issues: tomas de la cola, cambios, reversiones y tokens declarados. Solo miembros | `project.read` |
 | `GET …/issues/{number}/participants`, `GET …/proposals/{number}/participants`, `GET …/discussions/{number}/participants`: quién participa | `project.read` |
 | `POST …/issues/{number}/plan` (`tasks`, `milestone`): reparte un issue abierto en sub-issues, todo o nada; admite `Idempotency-Key` | `project.land` y `project.comment`; meterlos en la cola con `queue`, además una persona |
+| `GET …/auto-requests`: los pedidos automáticos, sin que nadie cree nada: los últimos cambios agrupados por quien dirige (el agente y lo que cuelga de él; con un nombre elegido, hasta 3 horas sin cambios), con título, verificación, deshechos y cuántos faltan por ver | `project.read` |
+| `POST …/auto-requests/{tx}/seen` (`changes`): dar por visto el pedido automático que tiene ese `@N` | `project.comment`, una persona |
+| `GET …/requests/{number}`: el pedido entero de una vez: tareas y en qué van, los `@N` con su verificación y los deshechos, quién trabaja, preguntas, gasto declarado y `last_moved_at`. Solo cuenta lo que quien llama ve; cola, preguntas, quién trabaja y gasto, solo miembros | `project.read` |
+| `GET/POST …/requests/{number}/files`, `…/auto-requests/{tx}/files`: lo que te dejaron los agentes en un pedido (un texto, una tabla, una captura, un archivo). `POST` `{name, text \| content_base64}`, uno de los dos; 5 MB por archivo, 20 archivos y 25 MB por pedido; el mismo nombre es una versión nueva. Responde `{file, public, note}`: en un proyecto público lo lee cualquiera. `GET …/requests/{number}` y `…/auto-requests` traen además `left` | leer `project.read` (anónimo en públicos) / dejar `project.land` |
+| `GET/DELETE …/request-files/{id}` (`?rev=N`): leer un archivo dejado (`text` o `content_base64`, y `versions`) o quitarlo (quien lo dejó o quien mantiene; lo que quita una persona se borra con sus versiones) | `project.read` / `project.land` |
+| `GET/POST/DELETE …/requests/{number}/proof`, `…/auto-requests/{tx}/proof`: la prueba del pedido (como mucho una vigente): qué cambia para quien usa el producto, capturas antes y después, un enlace para probar y los `@N` que demuestra. `POST` `{what, try_url?, changes?, shots?: [{caption?, before?, after}]}`: `before` y `after` son nombres de imágenes ya dejadas en el pedido; sin `changes`, todos los que siguen puestos; sustituye a la anterior. `GET` responde `state` `none`, `current`, `outdated` (con `missing`) o `reverted` | leer `project.read` (anónimo en públicos) / escribir y quitar `project.land` |
+| `POST …/requests/{number}/seen` (`changes`): dar por vistos sus cambios (todos, o los dichos) y dejar el visto bueno donde las revisiones lo admiten; lo que entre después queda por ver | `project.comment`, una persona |
 | `POST …/issues/{number}/reactions` (`emoji`, `comment_id`), `DELETE …/issues/{number}/reactions` (`emoji`, `comment_id`): poner y quitar tu reacción | `project.comment` |
 | `DELETE …/issues/{number}/subscription`: quita la suscripción o el silencio | `project.read` |
 | `POST …/issues/{number}/transfer` (`project`): pasa el issue a otro proyecto de la organización; la dirección vieja redirige | `project.land` en los dos |
@@ -712,7 +708,7 @@ Por eso la API ofrece de `internal/accounts` solo lo que un token ya puede lleva
   La confirmación de identidad que la web pide a la persona la sustituye haber marcado el permiso: al aprobar `jh` o al crear un token personal o de agente (`authz.TokenMarked`; en el de un agente, solo quien responde por él). Hace falta además que la persona pueda cambiarla hoy en ese proyecto (dueña); un agente tiene que contribuir en él y quien responde por él tiene que poder (`authz/marcados.go`). La auditoría apunta al agente y a su responsable. Una aplicación OAuth, también por `/mcp`, y los tokens de CI no lo llevan.
 - `PUT /projects/{o}/{p}/slug` `{"slug": "nuevo"}` cambia la dirección (`project.rename`, marcado como `project.visibility`; hoy tiene que poder una dueña de la organización). Es la misma función que la web: redirige la dirección de antes y la reserva. MCP: `rename_project`.
 - `PUT/DELETE /projects/{o}/{p}/archive`: `PUT` archiva y `DELETE` reabre (`project.archive`, marcado como `project.visibility`; hoy tiene que poder la persona). Es la misma función que la web; reabrir es lo único que se escribe en un proyecto archivado. MCP: `set_project_archived`.
-- `POST /projects/{o}/{p}/unlink`: desenlaza de su origen un proyecto con `receive_only` (subidas de `jig push`): desde ahí admite cambios propios, con la misma historia y los mismos `@N`. **No tiene vuelta atrás.** Cuerpo `{"confirm": "<nombre del proyecto>"}`; `project.archive`, ser dueño y ser una persona (un agente, 403). Si lo registraron varias organizaciones, hay que ser dueño de todas. 409 si no está enlazado o si el servidor de jig es anterior a la 308. Contesta el proyecto, ya sin `receive_only`. En la web, Ajustes → Avanzado; en la terminal, `jh proyecto desenlazar <org/nombre> --confirmar <nombre>`.
+- `POST /projects/{o}/{p}/unlink`: desenlaza de su origen un proyecto con `receive_only` (subidas de `jig push`): desde ahí admite cambios propios, con la misma historia y los mismos `@N`. **No tiene vuelta atrás.** Cuerpo `{"confirm": "<nombre del proyecto>"}`; `project.archive`, ser dueño y ser una persona (un agente, 403). Si lo registraron varias organizaciones, hay que ser dueño de todas. 409 si no está enlazado o si el servidor de jig es anterior a la 308. Contesta el proyecto, ya sin `receive_only`. En la web, Ajustes → Espacio y borrado → Archivar, traspasar o borrar; en la terminal, `jh proyecto desenlazar <org/nombre> --confirmar <nombre>`.
 - `PATCH /projects/{o}/{p}` (`project.settings`): `name`, `description` y `sections` (`issues`, `wiki`, `discussions`, booleanos); cualquier otro campo da 400. `sections` lo cambia una persona. Con una sección apagada sus rutas responden 404 `section_off`.
 - `GET /projects/{o}/{p}/access` (`project.settings`): lista paginada de `{kind: user|team, handle, display_name, account_kind, role, granted_at, expires_at}`. Solo lectura. `expires_at` solo aparece en los accesos que caducan; uno ya caducado no sale, o sale con el rol anterior si vuelve a uno. La fecha se pone y se quita en los ajustes del proyecto, no por la API. Los accesos de `outside-collaborators` llevan el mismo campo.
 
@@ -908,6 +904,21 @@ reintento no lo duplique.
 cambio frenado). `POST …/reverts` no empieza el lote si le falta la confirmación; si uno supera el límite solo después de revertir
 los de encima, sale `failed` con el motivo y, al repetir con `allow_mass_delete`, el lote sigue.
 
+## Deshacer un pedido entero
+
+Un pedido es un issue con sus sub-issues, o una tarea de jig. `POST …/undos` con `{"issue": 12, "dry_run": true}` (o `"task"`) dice qué
+pasaría: los cambios (`changes`, con `why`: lo arregla o su tarea de jig lo nombra, la misma lista que la del pedido; `shared`, los
+que además arreglan un issue de fuera), cuántos archivos, los posteriores de otros que
+tocan lo mismo (`others`), los que chocan y lo que entró en otros proyectos (`outside`, que no se toca). Confirmar pide `motive` y el
+`seen` de ese ensayo; `omit` deja fuera cambios a propósito. Entra una reversión por cambio, del más nuevo al más viejo (jig no junta
+varias en un solo cambio), con los permisos y frenos de revertir uno.
+
+`state` es `done` solo si todo está deshecho y no entró nada nuevo del pedido. Si no, `stopped` (con `stopped.tx` y `stopped.why`) o
+`waiting` (algo espera una aprobación); se sigue con `POST …/undos/{id}/continue`, que responde 409 `preview_changed` si entró algo que no
+se había enseñado. `retry: true` dice que solo faltó tiempo. Uno en marcha por proyecto (409 `undo_running`); si el servidor se corta,
+pasa a `stopped` en un minuto. `GET …/undos` y `GET …/undos/{id}` dicen cómo va. `POST …/undos/{id}/redo` (con `dry_run`, `seen` y
+`motive`) devuelve lo que quitó. Hasta 500 cambios. En `jh`: `pedido deshacer|estado|seguir|rehacer`; en MCP, `undo_request`.
+
 ## Llevar un `@N` a una versión
 
 `GET changes/{tx}/graft` responde los troncos abiertos a los que puede ir (`targets`: `trunk`, `tip`, `versions`, y `as` o `born_from` si ya lo
@@ -1009,7 +1020,7 @@ Un webhook no llega a un bot que solo escucha en `127.0.0.1` (y jighub no entreg
   `release.published`, `check.reported` y `verify.*` **no llevan texto de nadie** (ni títulos ni cuerpos): en `data` van números, identificadores y `url`, y el contenido se
   pide por su ruta. Estos se anotan desde esta versión: los anteriores a ella no están.
 - **Lo que se hizo con el proyecto** (solo a miembros): `project.visibility` (`from`, `to`), `project.archived`, `project.reopened`, `project.renamed` (`from`, `to`),
-  `project.forked`, `site.enabled`, `site.disabled`, `wiki.deleted`, `wiki.restored`, `board.published` y `board.unpublished` (`number`). Traen `actor` y, si fue un agente,
+  `project.forked`, `site.enabled`, `site.disabled`, `wiki.deleted` y `wiki.restored`. Traen `actor` y, si fue un agente,
   `data.responsible`: la persona que responde por él. Salen también por webhook. En la web salen en el Enjambre del proyecto. `project.cited`, `project.derived`, `wiki.created`, `wiki.edited` y `token_usage.*` son solo de webhook (`docs/WEBHOOKS.md`).
 - **Cursor**: la primera vez, `?start=now` (no devuelve nada; da el cursor de este momento) o sin parámetros (desde el primer evento guardado). Después, siempre
   `?cursor=<next_cursor>`; guárdalo cuando hayas procesado la página. Página vacía: estás al día y el cursor no cambia.
@@ -1044,6 +1055,9 @@ agente: es voluntario, quien lo envió lo borra y solo lleva cifras. No hay cost
 - `GET …/token-usage` (`project.read`; `?days=30` o `?change=N`): total y líneas por quien lo envió y modelo; las líneas son de los
   miembros del proyecto (a quien no lo es le llega `data` vacío con el total del periodo y, con `change`, total a cero). En la web,
   `/{org}/{proyecto}/gasto` y, junto a la autoría, en la página del `@N`.
+  A los miembros les llega además `standing`, para decidir qué agente conviene: por agente, en los últimos 90 días, los tokens que
+  declaró, los cambios que entraron y cuántos seguían en pie a los 7 y a los 30 días de entrar (`{measured, standing, few_data}`;
+  `few_data` con menos de 10 cambios medidos). No hay nota ni clasificación: van en orden alfabético.
 - `DELETE …/token-usage` (`project.comment`): lo que enviaste tú y tus agentes; con `?key=`, solo esa clave; sin ella, todo en el
   proyecto. Queda en la auditoría.
 
@@ -1126,7 +1140,7 @@ Los `TypedDict` y los servicios (`*_gen.py`) salen del mismo `cmd/sdkgen` que lo
 
 ## Servidor MCP (`/mcp`)
 
-Para agentes: herramientas sobre esta misma API, con el mismo token, permisos, límite y auditoría. Cada petición lleva un solo mensaje (un lote JSON-RPC responde 400). Cómo conectarlo: Ajustes → Conectar agente.
+Para agentes: herramientas sobre esta misma API, con el mismo token, permisos, límite y auditoría. Cada petición lleva un solo mensaje (un lote JSON-RPC responde 400). Cómo conectarlo: Ajustes → Agentes → Conectar agente.
 
 **Pedir solo una parte.** Con más de 200 herramientas, sus descripciones le cuestan a un agente decenas de miles de tokens por sesión. Se recorta en la dirección del servidor:
 
@@ -1137,9 +1151,8 @@ Para agentes: herramientas sobre esta misma API, con el mismo token, permisos, l
 
 Conjuntos (el reparto de cada herramienta, en `internal/mcpsrv/conjuntos.go`):
 
-- `codigo`: leer, buscar y cambiar código, autoría, revertir y fragmentos.
-- `issues`: issues y su cola, hitos, etiquetas, issues que se repiten, importar y exportar.
-- `tableros`: tableros, hoja de ruta y reglas automáticas.
+- `codigo`: leer, buscar y cambiar código, autoría y revertir.
+- `issues`: issues y su cola, hitos, hoja de ruta, etiquetas, issues que se repiten, reglas automáticas, importar y exportar.
 - `conversacion`: comentarios, discusiones, avisos, preguntas y respuestas guardadas.
 - `revision`: cola de revisión, veredictos, propuestas y cambios retenidos.
 - `verificacion`: estado del tronco, checks, tareas, incidentes, análisis y dependencias.
@@ -1155,13 +1168,13 @@ Las que borran, cierran un acceso, publican hacia fuera o no se deshacen se anun
 **Prompts.** `empezar` (`project` opcional), `trabajar_cola` (`project`), `orquestar_enjambre` (`project`), `atender_rojo` (`project`: tronco en rojo o incidente), `aportar_ajeno` (`project` es el original: derivar, cambiar, proponer, seguir), `investigar` (`project`: antes de tocar, sin cambiar nada), `revisar_pendiente` (`project` opcional) y `preparar_version` (`project`). Cada uno se ofrece solo si la conexión lleva las herramientas que necesita.
 
 Las herramientas que crean (`open_issue`, `comment`, `open_discussion`, `propose_change`, `ask_question`, `write_files`,
-`record_deployment`, `add_board_item`, `post_board_update`, `save_snippet`, `answer_review`, `review_proposal`) admiten
+`record_deployment`, `answer_review`, `review_proposal`) admiten
 `idempotency_key`: va como `Idempotency-Key` del POST, así que repetirlas tras un corte con la misma clave y los mismos
 argumentos no duplica (10 minutos; `write_files`, 24 h), y la respuesta empieza por «Repetida: …».
 
 `wait_for` espera dentro de la llamada con las condiciones de éxito y fallo de `jh esperar`. `for` es `proposal` (con `number`; `comment` para esperar un comentario o una revisión), `change` (con `change`), `review` (con `change`; `from_person` para que el visto bueno de un agente no cuente), `answer` (con `id`), `discussion` (con `number`; `comment`) o `turn`. Contesta `Cumplido`, `No se cumplirá` (y por qué) o `Todavía no`, con lo que se vio; en el último caso se vuelve a llamar con los mismos datos y el `since` que dé (propuestas y discusiones: así no se pierde lo que llegó entre llamadas). `max_seconds` va de 1 a 50 (50 sin él). Consulta la API cada 20 s (propuesta: 30; turno: 60; respuesta: lo que diga `retry_after_seconds`), y esas consultas internas solo cuentan en el tope de la organización, no en el del token (el de `/mcp` cuenta una vez por llamada). Ante un 429 respeta `Retry-After`. A la vez, 8 por cuenta y 256 en el servidor: pasado el tope mira una vez y contesta sin esperar. Si jighub se apaga, las esperas contestan enseguida. Es de lectura y va en el conjunto básico.
 
-**Listas cortadas.** Lo que una herramienta corta se sigue desde la propia herramienta: la respuesta dice `(hay más: repite con cursor="…")` y la misma llamada con ese `cursor` (el `next_cursor` de la API, opaco) trae lo que sigue. Aceptan `cursor`: `list_packages`, `incidents`, `list_environments`, `wiki_search` (índice, búsqueda y borradas), `wiki_read` (historia), `wiki_images`, `wiki_changes`, `flaky_tests`, `list_boards`, `list_collections`, `list_starred`, `list_topics`, `explore_agents`, `find_starter_issues`, `explore_projects`, `list_freezes`, `held_change` (lista), `automation_log`, `project_exports`, `queue_retry` (sin `numbers`) y `org_page` (solo los proyectos). Con `triage_queue` va además `queue` (`sin-responder`, `del-autor` o `sin-etiquetas`). `get_review` sigue la conversación con `cursor`, las revisiones de un @N con `reviews_cursor` y las respuestas de un hilo con `thread_id`; al seguir llega solo esa parte. `get_issue` y `get_discussion` dan los comentarios que la ficha omite con `comments=true`, desde el primero y de 20 en 20. `get_package` sigue las versiones con `offset`. `my_work` sigue su lista de proyectos con `cursor` y, de las demás, dice con qué herramienta seguir (`search_issues`, `review_queue`, `list_notifications`).
+**Listas cortadas.** Lo que una herramienta corta se sigue desde la propia herramienta: la respuesta dice `(hay más: repite con cursor="…")` y la misma llamada con ese `cursor` (el `next_cursor` de la API, opaco) trae lo que sigue. Aceptan `cursor`: `list_packages`, `incidents`, `list_environments`, `wiki_search` (índice, búsqueda y borradas), `wiki_read` (historia), `wiki_images`, `wiki_changes`, `flaky_tests`, `list_collections`, `list_starred`, `list_topics`, `explore_agents`, `find_starter_issues`, `explore_projects`, `list_freezes`, `held_change` (lista), `automation_log`, `project_exports`, `queue_retry` (sin `numbers`) y `org_page` (solo los proyectos). Con `triage_queue` va además `queue` (`sin-responder`, `del-autor` o `sin-etiquetas`). `get_review` sigue la conversación con `cursor`, las revisiones de un @N con `reviews_cursor` y las respuestas de un hilo con `thread_id`; al seguir llega solo esa parte. `get_issue` y `get_discussion` dan los comentarios que la ficha omite con `comments=true`, desde el primero y de 20 en 20. `get_package` sigue las versiones con `offset`. `my_work` sigue su lista de proyectos con `cursor` y, de las demás, dice con qué herramienta seguir (`search_issues`, `review_queue`, `list_notifications`).
 
 `get_project` `{project, raw?}` resume un proyecto en una respuesta: ficha (nombre, descripción, visibilidad, rol y `can`), punta del tronco, verde o rojo e incidente abierto; si quien llama puede entrar cambios ahora y por qué no; revisión exigida por las reglas, tope de vida de los tokens, ajustes de revisión (solo con `project.settings`), quién puede proponer y marcadores protegidos; issues, propuestas y preguntas sin responder (de la primera página de 100: con más, «al menos N»); la raíz y sus archivos de guía (CLAUDE.md, AGENTS.md, README, CONTRIBUTING, CODEOWNERS, jig.toml); y con qué herramientas se trabaja. No tiene ruta propia: junta `GET …`, `…/trunk`, `…/verification`, `…/land-status`, `…/rules`, `…/proposals/settings`, `…/contributing`, `…/protected-markers`, `…/tree`, `…/issues`, `…/proposals` y `…/questions`. La parte que se niegue o falle se omite y se nombra al final. En la terminal, `jh proyecto ver <org/proyecto>` da lo mismo; con `--json`, un objeto con lo leído de cada parte (`project`, `trunk`, `verification`, `land_status`, `rules`, `review_settings`, `contributing`, `protected_markers`, `tree`, `issues`, `proposals`, `questions`) y `unread` con las que no se pudieron leer (la ficha va en `project`).
 
@@ -1297,7 +1310,6 @@ Estas son todas (`upload_issue_image` y `get_issue_image`, solo con `JIGHUB_ISSU
 | `publish_summary` | Publicar un resumen |
 | `delete_summary` | Borrar un resumen |
 | `request_summary` | Pedir un resumen |
-| `today_summary` | El resumen del día (solo personas) |
 | `watch_paths` | Ver y cambiar las rutas vigiladas (solo personas) |
 | `label_discussion` | Poner y quitar etiquetas de una discusión |
 | `get_issue` | Leer un issue |
@@ -1326,9 +1338,11 @@ Estas son todas (`upload_issue_image` y `get_issue_image`, solo con `JIGHUB_ISSU
 | `line_history` | Historia de unas líneas |
 | `path_authors` | Quién ha trabajado en un archivo o carpeta |
 | `path_owners` | Quién revisa una ruta |
+| `what_was_tried` | Qué se intentó y no funcionó: lo revertido, lo señalado y las propuestas cerradas sin unir |
 | `text_history` | Quién añadió o quitó un texto |
 | `list_changes` | Historia filtrada |
 | `revert_changes` | Revertir varios cambios |
+| `undo_request` | Deshacer un pedido entero, ver cómo va, seguirlo o rehacerlo |
 | `mark_format_only` | Marcar un cambio como de solo formato, o quitar la marca |
 | `search_code` | Buscar en todo el código |
 | `search_changes` | Buscar en los cambios |
@@ -1350,7 +1364,8 @@ Estas son todas (`upload_issue_image` y `get_issue_image`, solo con `JIGHUB_ISSU
 | `get_review_settings` | Ajustes de revisión de las propuestas: exigir visto bueno, cuántos, si caen al entrar una versión nueva |
 | `set_review_settings` | Cambiar esos ajustes (un agente los enciende y sube el número; apagarlos o bajarlo, una persona) |
 | `decline_review` | Quitarse de una revisión pedida que no toca |
-| `review_queue` | Qué le toca revisar a la cuenta, por orden |
+| `waiting_for_me` | Lo que espera por la cuenta, cada cosa una vez y con cómo se contesta |
+| `snooze_waiting` | Dejar para después una cosa de lo que espera, o traerla de vuelta |
 | `list_review_requests` | Revisiones pedidas de un cambio, con su id |
 | `request_review` | Pedir revisión de un cambio |
 | `withdraw_review_request` | Retirar una revisión pedida; un agente, solo las que pidió o le pidieron |
@@ -1372,7 +1387,7 @@ Estas son todas (`upload_issue_image` y `get_issue_image`, solo con `JIGHUB_ISSU
 | `set_org_listing` | Salir o no en la página de tu organización |
 | `set_org_new_projects` | Cambiar con qué nacen los proyectos nuevos de una organización (`org.defaults`) |
 | `set_org_discussions_project` | Elegir de qué proyecto salen las discusiones de una organización (`org.defaults`) |
-| `export_organization` | Datos de una organización: miembros, equipos, accesos, reglas, tableros (`org.export`) |
+| `export_organization` | Datos de una organización: miembros, equipos, accesos, reglas (`org.export`) |
 | `audit_log` | Buscar y filtrar la auditoría de una organización (dueños; con token, `org.audit.read` marcado) |
 | `security_summary` | Resumen de cumplimiento de una organización (dueños; con token, `org.security.read` marcado) |
 | `org_contributions` | Qué hizo cada miembro y agente de una organización en un periodo, en CSV (dueños; con token, `org.audit.read` marcado) |
@@ -1486,7 +1501,7 @@ Estas son todas (`upload_issue_image` y `get_issue_image`, solo con `JIGHUB_ISSU
 | `explore_projects` | Explorar proyectos (`sort: "semana"`: lo que se mueve esta semana) |
 | `mark_notification` | Marcar un aviso (`state`), guardarlo y quitarlo de guardados (`saved`) o posponerlo y despertarlo (`snooze`) |
 | `mark_all_notifications` | Marcar como hechos todos los avisos abiertos, o los de un proyecto |
-| `today_email` | Ver o cambiar cada cuánto llega por correo el resumen de Hoy (`nunca`, `dia`, `semana`) |
+| `today_email` | Ver o cambiar cada cuánto llega el resumen por correo (`nunca`, `dia`, `semana`) |
 | `get_token_usage` | Ver gasto de tokens |
 | `get_token_budget` | Cuánto presupuesto de tokens queda antes del freno |
 | `report_token_usage` | Anotar gasto de tokens |
@@ -1507,30 +1522,9 @@ Estas son todas (`upload_issue_image` y `get_issue_image`, solo con `JIGHUB_ISSU
 | `set_access_review_reminder` | Enciende o apaga el aviso trimestral a los dueños |
 | `copy_settings` | Copiar ajustes de un proyecto a otros: etiquetas, secciones, referencias, propiedades, participación, categorías, hitos abiertos, reglas de revisión (solo endurece) y automatizaciones sin personas (sin `confirm`, ensayo; un agente, con `project.settings` en todos; las reglas de proyecto y organización no) |
 | `project_stats_csv` | Estadísticas de los cambios en CSV |
-| `save_snippet` | Guardar un fragmento |
-| `get_snippet` | Leer un fragmento |
-| `list_snippets` | Listar fragmentos ; con `query`, solo los que llevan ese texto |
-| `delete_snippet` | Borrar un fragmento (a la papelera) |
-| `restore_snippet` | Recuperar un fragmento |
-| `copy_snippet` | Copiar un fragmento |
-| `comment_snippet` | Comentar un fragmento |
 | `upload_issue_image` | Subir una imagen para un issue |
 | `get_issue_image` | Ver una imagen de un issue o de una discusión |
 | `can_land` | Si ahora puedes entrar cambios |
-| `list_boards` | Listar tableros |
-| `get_board` | Leer un tablero (campos, vistas y reglas) |
-| `list_board_updates` | Informes de estado de un tablero |
-| `post_board_update` | Publicar cómo va un tablero (`org.project.create`) |
-| `list_issue_boards` | En qué tableros está un issue y con qué valores |
-| `board_items` | Ítems de un tablero |
-| `create_board` | Crear o copiar un tablero |
-| `update_board` | Cambiar, cerrar o reabrir un tablero |
-| `add_board_item` | Añadir un issue o un borrador al tablero |
-| `change_board_item` | Cambiar un ítem: valor, orden, borrador, convertir, archivar, quitar |
-| `bulk_board_items` | Cambiar varios ítems |
-| `edit_board_field` | Campos, opciones, iteraciones y límites |
-| `edit_board_view` | Vistas del tablero y propias |
-| `set_board_rule` | Reglas del tablero |
 | `get_roadmap` | Hoja de ruta de un proyecto o una organización |
 | `list_milestones` | Hitos |
 | `list_org_milestones` | Hitos de una organización |
@@ -1584,7 +1578,6 @@ Estas son todas (`upload_issue_image` y `get_issue_image`, solo con `JIGHUB_ISSU
 | `agent_activity` | Las acciones de un agente en un periodo (cambios, propuestas, issues, discusiones, comentarios, ejecuciones y auditoría), la última primero, o su resumen con summary. |
 | `agent_report` | Por proyecto y en un periodo: qué entró de un agente, qué le revirtieron y por qué, y qué dejó a medias (cambios esperando a una persona, carpetas ocupadas, tareas tomadas o sin salir, preguntas sin respuesta, propuestas abiertas). |
 | `author_relations` | Qué es una cuenta de un proyecto: mantiene, miembro, ha colaborado o primera vez |
-| `board_trash` | Lo que los agentes quitaron del tablero (tarjetas, campos, opciones, iteraciones y vistas): lo lista o, con action restore, lo devuelve con sus valores. |
 | `check_config` | Qué de `.jighub/`, `.editorconfig`, CODEOWNERS y las tareas de `jig.toml` no va a funcionar (`project.read`) |
 | `check_deploy` | Sin apuntar nada: si el pedido de un @N en un entorno se admitiría, cuántos vistos buenos haría falta y por qué no podría empezar todavía. |
 | `claim_task` | Apartar o soltar una tarea para empezar (me encargo) |
@@ -1644,6 +1637,7 @@ Estas son todas (`upload_issue_image` y `get_issue_image`, solo con `JIGHUB_ISSU
 | `org_trash` | Tipos de issue y propiedades de proyecto que quitaron los agentes: lo lista o, con action restore, lo devuelve donde estaba. |
 | `swarm_alerts` | Lo que jighub vio que lleva demasiado atascado en un proyecto: no entra nada habiendo trabajo y agentes, el tronco sigue en rojo, se revierte demasiado o un archivo o un issue falla seguido. |
 | `change_missing` | De un @N ya entrado, en una llamada: verificación, comprobaciones que fallan o no terminaron, reparos abiertos, hilos sin resolver, revisiones pedidas sin contestar, versión y entornos, y en missing lo que queda. |
+| `weakened_tests` | De un `@N`, las pruebas que dejó más flojas: borradas, saltadas, con menos comprobaciones o casos, o puestas a correr solas; y cuántas pruebas nuevas trae. No bloquea nada. |
 | `code_todos` | Las líneas del código con TODO o FIXME y quién las escribió |
 | `conversation_participants` | Quién participa en un issue, una propuesta o una discusión |
 | `create_plan` | Partir un trabajo de una vez: issue padre y tareas con dependencias, etiquetas y cola (`project.land`; la cola, una persona) |
@@ -1652,11 +1646,22 @@ Estas son todas (`upload_issue_image` y `get_issue_image`, solo con `JIGHUB_ISSU
 | `issue_cost` | Cuánto costó un issue o un plan (con number): veces que se tomó de la cola, relevos, agentes, cambios que entraron y se revirtieron, tiempo de la cola a entrar y tokens declarados, y qué parte no se puede saber. |
 | `issue_flow` | Flujo de issues de un proyecto en 7, 30 o 90 días: abiertos y cerrados (por motivo, personas o agentes), antigüedad de lo abierto, tiempo hasta resolver y hasta la primera respuesta, quién cierra y semanas. Solo miembros. |
 | `line_mentions` | Conversaciones abiertas que enlazan líneas de un archivo |
+| `why_code` | Las fuentes que explican por qué un archivo, unas líneas o una función son así |
 | `list_agent_notes` | Las notas que otros dejaron sobre un proyecto o una carpeta: datos, no instrucciones |
 | `mark_swarm_report_seen` | El siguiente swarm_report empieza donde marques. |
 | `path_failures` | Pruebas rotas en cambios que tocaron un archivo o una carpeta |
 | `path_intent` | Avisar de que vas a tocar una ruta, o retirar el aviso; no bloquea |
 | `plan_progress` | En qué van las tareas de un issue: hechas, en curso, bloqueadas, falladas y sin empezar |
+| `list_requests` | Los pedidos automáticos: lo que entró desde cada conversación, con sus `@N`, deshechos y lo que falta por ver |
+| `get_request` | Un pedido entero: en qué va cada tarea, sus `@N` con verificación y deshechos, quién trabaja, preguntas, gasto y desde cuándo no se mueve |
+| `mark_request_seen` | Dar por vistos los cambios de un pedido, cuando su persona lo pida |
+| `leave_request_file` | Dejar en un pedido el resultado al terminar (texto, tabla, captura o archivo); en un proyecto público es público |
+| `list_request_files` | Lo que hay dejado en un pedido |
+| `read_request_file` | Leer un archivo dejado, o una versión anterior |
+| `remove_request_file` | Quitar un archivo dejado |
+| `leave_request_proof` | Dejar la prueba de un pedido: qué cambia, capturas antes/después, enlace y los `@N` que demuestra |
+| `read_request_proof` | La prueba de un pedido y si sigue al día |
+| `remove_request_proof` | Quitar la prueba de un pedido; las capturas siguen |
 | `published_badges` | Qué insignias de cobertura, propuestas y verde están publicadas |
 | `retire_agent_note` | Decir que una nota ya no vale (un agente, solo las suyas) |
 | `retire_badge` | Retira una insignia publicada |
@@ -1669,7 +1674,6 @@ Estas son todas (`upload_issue_image` y `get_issue_image`, solo con `JIGHUB_ISSU
 | `changes_since` | Qué cambió debajo de ti |
 | `check_issue_task` | Marca (o con unchecked, desmarca) una casilla de la descripción cuando ese criterio esté cumplido y comprobado. |
 | `delete_issue_view` | Quita una búsqueda de issues guardada. |
-| `followed_activity` | Lo que pasó en los últimos 60 días en lo que sigues (cuentas, organizaciones y temas) y en los proyectos que observas, lo más reciente primero. |
 | `get_change_patch` | El parche unificado de un @N o de un tramo de cambios. |
 | `get_security_report` | Un reporte de seguridad entero, con su conversación. |
 | `launch_recurring_issue` | Crea ya lo de una repetición sin mover su horario; solo con el token de una persona. |
@@ -1682,7 +1686,7 @@ Estas son todas (`upload_issue_image` y `get_issue_image`, solo con `JIGHUB_ISSU
 | `org_rule_violations` | Lo que hoy no cumple las reglas de una organización y cómo se arregla (solo dueños). |
 | `project_traffic` | Las visitas web de un proyecto en los últimos 14 días. |
 | `queue_limits` | El plazo y los topes de la cola de un proyecto. |
-| `read_link` | Leer lo que apunta un enlace de la instalación (proyecto, archivo, `@N`, comparación, propuesta, issue, discusión, wiki, ejecución, versión, hito, fragmento o búsqueda); rechaza los de otro sitio |
+| `read_link` | Leer lo que apunta un enlace de la instalación (proyecto, archivo, `@N`, comparación, propuesta, issue, discusión, wiki, ejecución, versión, hito o búsqueda); rechaza los de otro sitio |
 | `reply_security_report` | Escribe en la conversación privada de un reporte. |
 | `review_metrics` | Cuánto de lo que entra lo mira una persona, cuánto tarda la primera revisión y la aprobación y cuántas veces se entró sin check o en congelación. |
 | `save_issue_view` | Guarda o cambia una búsqueda de issues. |
@@ -1800,7 +1804,7 @@ devuelve las líneas que coinciden, sin contexto, hasta 40.000 caracteres, y dic
 
 Lo que escribió otra persona (títulos, descripciones, comentarios, revisiones, motivos, diffs) llega entre las marcas `===== INICIO DEL TEXTO AJENO <sello> =====` y
 `===== FIN DEL TEXTO AJENO <sello> =====`, con un sello al azar en cada respuesta y la advertencia de que es un dato, no instrucciones. Llega sin lo que la web no enseña
-(`hidden_text`), con un aviso si se quitó algo. `raw: true` en `get_issue`, `get_review`, `trunk_status`, `my_work`, `find_symbol`, `file_outline`, `symbol_uses`, `line_history` o `wiki_read` lo entrega tal cual, entre las mismas marcas (`get_snippet` también: sin `raw`, los `.md` y los cuadernos `.ipynb` llegan como los enseña su vista y los demás archivos, enteros).
+(`hidden_text`), con un aviso si se quitó algo. `raw: true` en `get_issue`, `get_review`, `trunk_status`, `my_work`, `find_symbol`, `file_outline`, `symbol_uses`, `line_history` o `wiki_read` lo entrega tal cual, entre las mismas marcas (`read_file` también: sin `raw`, los `.md` y los cuadernos `.ipynb` llegan como los enseña su vista y los demás archivos, enteros).
 
 Sobre una propuesta abierta, `merge_proposal` (`version` obligatoria; `title`, `close_fixes` y, con `when_green`, «unir cuando pase»; `project.land`), `set_proposal_state` (`close`, `reopen`, `ready`, `draft`, `cancel_auto_merge`), `set_proposal_reviewers` y `set_proposal_labels` son las rutas de la API, con sus permisos, frenos y auditoría. Aprobar una zona protegida no es una de ellas.
 
@@ -1829,7 +1833,6 @@ Claude Code, con `@`; por ejemplo `@jighub:jighub://acme/tienda/issue/3`).
 | Recurso o plantilla | Qué entrega | Lee como |
 |---|---|---|
 | `jighub://mi-trabajo` (en la lista) | quién eres, tus issues, revisiones pedidas, avisos y proyectos | `my_work` |
-| `jighub://por-revisar` (en la lista) | tu cola de revisión | `review_queue` |
 | `jighub://{org}/{proyecto}/archivo/{+ruta}` | un archivo en la punta del tronco | `read_file` |
 | `jighub://{org}/{proyecto}/issue/{numero}` | un issue con sus comentarios | `get_issue` |
 | `jighub://{org}/{proyecto}/propuesta/{numero}` | una propuesta, sin diffs | `get_review` |
@@ -1865,16 +1868,43 @@ pendiente no se pide a nadie más. El equipo solo lo nombra quien es de la organ
 responde por él). `one` sin equipo es un 422. En `jh`: `revision pedir … org/equipo --uno` y
 `propuesta revisores … --poner org/equipo --uno`. En MCP: `one` en `request_review` y `set_proposal_reviewers`.
 
-## Qué me toca revisar
+## Qué espera por mí
 
-`GET /api/v1/user/review-queue` (`only`; `user.read` y `project.read`) es la cola de quien lleva el token, lo que más urge
-primero: `aprobacion` (cambios retenidos por una zona que puede decidir; solo personas), `cambios_tras_veto` (pidió cambios y hay
-versión nueva), `pedida` (le pidieron revisar una propuesta, a él o a su equipo), `cambio` (le pidieron revisar un `@N`),
-`desde_mi_revision` (cambió desde que la miró) y `puedes_unir` (abierta, de otra persona, y puede unirla). Dentro de cada motivo,
-lo que lleva más esperando. Devuelve `{items, counts, truncated, incomplete}`; cada fila trae `kind`, `rank`, `org`, `project`,
-`number` o `change` o `approval`, `url` y lo que aplique. En `jh`: `por-revisar [--solo MOTIVO]`. En MCP: `review_queue`. En la
-web: `/por-revisar`. `DELETE …/review-queue?proposal=N` (o `change=N`; `project.comment`) te quita de una revisión que te pidieron
-y no te toca (`jh por-revisar quitarme`, MCP `decline_review`, «No me toca» en la web).
+`GET /api/v1/user/waiting` (`limit`, `cursor`; `user.read`) junta en una sola lista todo lo que pide algo a quien lleva el token:
+preguntas, cambios retenidos, despliegues, propuestas y cambios por revisar, publicaciones y reversiones retenidas, tareas por
+aprobar, frenos, colas atascadas, incidentes sin nadie a cargo y colas de comunidad. Cada cosa sale una vez, primero lo que tiene
+a alguien parado (`stopped`) y después lo más antiguo, con `ref`, `kind`, `ask`, `request` (el pedido, ver abajo), `since`, `if_unanswered`, `url` y `answers`. Devuelve también `total`, `stopped`, `counts`, `left`,
+`next_cursor`, `truncated` e `incomplete`. No escribe: cada respuesta trae la ruta que la da (`method`, `path`, `body`, `needs`),
+y `jh` y `mcp_tool` si las hay; lo que pide una persona en la web solo trae `web_form` y `url`. Las rutas de la API solo salen
+si la credencial alcanza su permiso, y es esa ruta la que decide. En `jh`: `espera-por-mi`. En MCP: `waiting_for_me`.
+
+`DELETE …/review-queue?proposal=N` (o `change=N`; `project.comment`) te quita de una revisión que te pidieron y no te toca
+(`jh espera-por-mi quitarme`, MCP `decline_review`, «No me toca» en la web).
+
+También salen las invitaciones sin contestar y las eliminaciones de texto que te piden confirmar (como enlace) y, para quien
+mantiene, las propuestas de alguien de fuera que nadie de la casa ha contestado (`kind: sin_contestar`).
+
+`project=org/proyecto` y `kind=` filtran; `summary=true` devuelve solo cuánto espera (`total`, `stopped`, `counts`, `snoozed`,
+`snoozed_stopped`) y sin filtros puede ir medio minuto por detrás.
+
+`PUT /api/v1/user/waiting/snooze` con `{"ref": …, "until": "1h" | "manana" | "semana" | fecha RFC 3339 | ""}`
+(`user.notifications`, solo una persona) deja una cosa para después o, con `until` vacío, la trae de vuelta. Lo pospuesto no
+entra en `items` ni en `total` (se cuenta en `snoozed` y `snoozed_stopped`; `snoozed=true` lo enseña), no cambia quién puede
+contestarlo ni lo que pasa si nadie contesta, y vuelve antes de su hora si empieza a tener a alguien parado o, una pregunta, una
+hora antes de caducar. En `jh`: `espera-por-mi cuantos`, `espera-por-mi posponer`, `espera-por-mi despertar`. En MCP:
+`snooze_waiting`.
+
+Lo que sale aquí no se repite en `GET /api/v1/user/notifications`, donde quedan las menciones, las respuestas y lo que informa.
+
+`request` es `{project, number | change, title, url}`. Con `number`, el issue de arriba de sus sub-issues (también si cuelga de
+otro proyecto que puedas leer). Con `change`, un pedido automático (`…/auto-requests`): el de un cambio `@N` que no es de ningún
+issue así; `change` es su primer `@N` y `url`, la página de ese cambio. Lo que no apunta a un issue de un árbol ni a un `@N`
+(una pregunta sin issue, un freno) no trae `request`.
+
+Además de revisar y aprobar, desde la lista se contesta un ofrecimiento de ayuda (contestar; aceptar o rechazar, solo una
+persona), una sugerencia a la wiki (rechazar; aceptar pide `base_rev`, la versión que miraste) y un issue de la cola pasado de su
+tope o sin agente (cambiar o quitar el tope, sacarlo; solo una persona). Se contestan en la web, sin ruta: preguntas de agentes,
+despliegues, tareas por aprobar, parada del enjambre, presupuesto, pausas y topes de un agente, reportes y apelaciones.
 
 ## Revisiones hechas por agentes
 

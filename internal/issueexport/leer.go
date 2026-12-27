@@ -35,7 +35,6 @@ const (
 // omitted es lo que el manifiesto dice que no va.
 var omitted = []string{
 	"propuestas y sus conversaciones",
-	"tableros",
 	"discusiones",
 	"suscripciones y avisos",
 	"versiones anteriores de los textos",

@@ -1,12 +1,14 @@
 package vbase
 
+import "jighub/internal/textos"
+
 // askSupport dice a quién escribir en la nube.
 templ AskSupport() {
 	if c := SelfService(ctx).Contact; c == "" {
-		Escribe a soporte.
+		{ textos.ProyectoVariosEscribeSoporte.T(ctx) }
 	} else if href := ContactHref(c); href != "" {
-		Escribe a soporte: <a href={ templ.SafeURL(href) }>{ c }</a>
+		{ textos.ProyectoVariosEscribeSoporteEn.T(ctx) } <a href={ templ.SafeURL(href) }>{ c }</a>
 	} else {
-		Escribe a soporte: { c }
+		{ textos.ProyectoVariosEscribeSoporteEn.T(ctx) } { c }
 	}
 }

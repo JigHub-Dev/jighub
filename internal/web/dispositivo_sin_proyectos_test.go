@@ -199,7 +199,7 @@ func TestRealJigLoginSinProyectos(t *testing.T) {
 	if got != 200 {
 		t.Fatalf("renovar con proyecto: %d %v", got, out)
 	}
-	if want, s := "project:"+mio+":land project:"+mio+":read", jwtClaims(t, out)["scope"]; s != want {
+	if want, s := "project:"+mio+":land project:"+mio+":read project:"+mio+":verify_now", jwtClaims(t, out)["scope"]; s != want {
 		t.Fatalf("alcance %q, quería %q", s, want)
 	}
 	con := out["access_token"].(string)

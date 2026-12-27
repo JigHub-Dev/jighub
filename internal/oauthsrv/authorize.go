@@ -13,8 +13,10 @@ import (
 	"jighub/internal/accounts"
 	"jighub/internal/audit"
 	"jighub/internal/authz"
+	"jighub/internal/idioma"
 	"jighub/internal/secret"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // AuthRequest son los parámetros de GET /oauth/authorize (RFC 6749 §4.1.1, RFC 7636, RFC 8707).
@@ -46,9 +48,18 @@ type AuthFailure struct {
 	Code, Desc  string
 	RedirectURI string
 	State       string
+	say         func(context.Context) string
 }
 
 func (f *AuthFailure) Error() string { return f.Code + ": " + f.Desc }
+
+// Message es Desc en el idioma de ctx, para la página que lee la persona. A la aplicación va Desc.
+func (f *AuthFailure) Message(ctx context.Context) string {
+	if f.say == nil {
+		return f.Desc
+	}
+	return f.say(ctx)
+}
 
 var (
 	verifierRe  = regexp.MustCompile(`^[A-Za-z0-9._~-]{43,128}$`)
@@ -57,57 +68,59 @@ var (
 
 // ParseAuthRequest valida la petición. Primero lo que decide si se puede redirigir (cliente y dirección de retorno); después, el resto.
 func (s *Service) ParseAuthRequest(ctx context.Context, req AuthRequest) (*Authorization, *AuthFailure) {
-	page := func(code, desc string) (*Authorization, *AuthFailure) {
-		return nil, &AuthFailure{ToPage: true, Code: code, Desc: desc}
+	page := func(code string, text idioma.Texto) (*Authorization, *AuthFailure) {
+		return nil, &AuthFailure{ToPage: true, Code: code, Desc: text.En(idioma.ES), say: text.T}
 	}
 	if req.ClientID == "" || len(req.ClientID) > 100 {
-		return page("invalid_request", "Falta el identificador de la aplicación (client_id).")
+		return page("invalid_request", textos.CuentasOauthFaltaClientID)
 	}
 	app, err := s.q.GetOAuthAppByClientID(ctx, req.ClientID)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
-			return page("invalid_client", "Esa aplicación no existe o se borró.")
+			return page("invalid_client", textos.CuentasOauthNoExisteOBorrada)
 		}
-		return page("server_error", "No pudimos leer la aplicación.")
+		return page("server_error", textos.CuentasOauthNoSeLeyoLaApp)
 	}
 	redirect := req.RedirectURI
 	if redirect == "" && len(app.RedirectUris) == 1 {
 		redirect = app.RedirectUris[0]
 	}
 	if redirect == "" || !redirectMatches(app.RedirectUris, redirect) {
-		return page("invalid_request", "La dirección de retorno (redirect_uri) no es una de las que registró la aplicación.")
+		return page("invalid_request", textos.CuentasOauthRetornoNoRegistrado)
 	}
-	fail := func(code, desc string) (*Authorization, *AuthFailure) {
-		return nil, &AuthFailure{Code: code, Desc: desc, RedirectURI: redirect, State: req.State}
+	fail := func(code string, text idioma.Texto) (*Authorization, *AuthFailure) {
+		return nil, &AuthFailure{Code: code, Desc: text.En(idioma.ES), say: text.T, RedirectURI: redirect, State: req.State}
 	}
 	if req.ResponseType != "code" {
-		return fail("unsupported_response_type", "Solo se admite response_type=code.")
+		return fail("unsupported_response_type", textos.CuentasOauthSoloCode)
 	}
 	if req.State == "" || len(req.State) > 512 {
-		return fail("invalid_request", "Falta state (hasta 512 caracteres).")
+		return fail("invalid_request", textos.CuentasOauthFaltaState)
 	}
 	if !challengeRe.MatchString(req.CodeChallenge) {
-		return fail("invalid_request", "Falta code_challenge: PKCE es obligatorio (SHA-256 en base64url, 43 caracteres).")
+		return fail("invalid_request", textos.CuentasOauthFaltaChallenge)
 	}
 	if req.CodeChallengeMethod != "S256" {
-		return fail("invalid_request", "code_challenge_method debe ser S256: no se admite plain.")
+		return fail("invalid_request", textos.CuentasOauthSoloS256)
 	}
 	scopes, ok := ParseScopes(req.Scope)
 	if !ok {
-		return fail("invalid_scope", "Pides un permiso que no existe.")
+		return fail("invalid_scope", textos.CuentasOauthPermisoInexistente)
 	}
 	if len(scopes) == 0 {
 		scopes = intersect(actionStrings(defaultScopes), app.Scopes)
 		if len(scopes) == 0 {
-			return fail("invalid_scope", "Indica scope: la aplicación no tiene permisos de solo lectura.")
+			return fail("invalid_scope", textos.CuentasOauthIndicaScope)
 		}
 	}
 	if !subset(scopes, app.Scopes) {
-		return fail("invalid_scope", "Pides permisos que la aplicación no tiene registrados.")
+		return fail("invalid_scope", textos.CuentasOauthPermisosNoRegistrados)
 	}
 	resource, e := s.checkResource(req.Resources)
 	if e != nil {
-		return fail("invalid_target", e.Desc)
+		return nil, &AuthFailure{Code: "invalid_target", Desc: e.Desc, RedirectURI: redirect, State: req.State, say: func(ctx context.Context) string {
+			return textos.CuentasOauthRecurso.T(ctx, s.APIResource(), s.MCPResource())
+		}}
 	}
 	return &Authorization{App: app, RedirectURI: redirect, Scopes: scopes, State: req.State, Challenge: req.CodeChallenge, Resource: resource}, nil
 }
@@ -121,7 +134,7 @@ func (s *Service) checkResource(rs []string) (string, *Error) {
 			continue
 		}
 		if (r != s.APIResource() && r != s.MCPResource()) || (resource != "" && r != resource) {
-			return "", oerr(400, "invalid_target", "El recurso (resource) debe ser "+s.APIResource()+" o "+s.MCPResource()+", uno solo.")
+			return "", oerr(400, "invalid_target", textos.CuentasOauthRecurso.T(oauthSpanish, s.APIResource(), s.MCPResource()))
 		}
 		resource = r
 	}
@@ -237,7 +250,7 @@ func (s *Service) orgBlocks(ctx context.Context, org uuid.UUID, app store.OauthA
 // Comprueba otra vez todo lo que decide la persona: no se fía de lo que traiga el formulario.
 func (s *Service) Approve(ctx context.Context, c accounts.Caller, a Authorization, sel Selection) (string, error) {
 	if c.Actor.IsAnonymous() || !c.Actor.IsHuman() || c.Actor.Token != nil || c.Actor.Disabled {
-		return "", &accounts.Error{Kind: accounts.KindForbidden, Msg: "Solo una persona con sesión puede autorizar una aplicación."}
+		return "", refuse(accounts.KindForbidden, textos.CuentasOauthSoloPersonaAutoriza)
 	}
 	orgs, projects, err := s.checkSelection(ctx, c, a, sel)
 	if err != nil {
@@ -245,7 +258,7 @@ func (s *Service) Approve(ctx context.Context, c accounts.Caller, a Authorizatio
 	}
 	scopes, ok := s.withExtras(a, sel.Extra)
 	if !ok {
-		return "", bad("Marcaste un permiso que a esta aplicación no se le puede dar.")
+		return "", bad(textos.CuentasOauthPermisoNoConcedible)
 	}
 	raw := secret.New(PrefixCode, secretLen)
 	code := store.CreateOAuthCodeParams{CodeHash: secret.Hash(raw), AppID: a.App.ID, UserID: c.Actor.ID, Scopes: scopes,
@@ -274,7 +287,7 @@ func (s *Service) Approve(ctx context.Context, c accounts.Caller, a Authorizatio
 // stillReaches comprueba, con las consultas de la transacción de q, que la persona sigue alcanzando todo lo elegido.
 func stillReaches(ctx context.Context, q *store.Queries, actor authz.Actor, orgs, projects []uuid.UUID) error {
 	az := authz.New(q)
-	gone := &accounts.Error{Kind: accounts.KindForbidden, Msg: "Tu acceso cambió mientras autorizabas: vuelve a elegir."}
+	gone := refuse(accounts.KindForbidden, textos.CuentasOauthAccesoCambio)
 	if ok, err := accounts.Active(ctx, q, actor.ID); err != nil {
 		return err
 	} else if !ok {
@@ -304,15 +317,15 @@ func (s *Service) checkSelection(ctx context.Context, c accounts.Caller, a Autho
 		return nil, nil, nil
 	}
 	if len(sel.OrgIDs)+len(sel.ProjectIDs) == 0 {
-		return nil, nil, bad("Elige al menos una organización o un proyecto, o marca «Todo a lo que tengo acceso».")
+		return nil, nil, bad(textos.CuentasOauthEligeAlgo)
 	}
 	if len(sel.OrgIDs) > 100 || len(sel.ProjectIDs) > 200 {
-		return nil, nil, bad("Elegiste demasiadas organizaciones o proyectos: marca «Todo a lo que tengo acceso».")
+		return nil, nil, bad(textos.CuentasOauthElegisteDemasiados)
 	}
 	blockedMsg := func(name string) error {
 		s.au.Log(ctx, audit.Event{Action: audit.OAuthGrantBlocked, ResourceKind: "oauth_app", ResourceID: a.App.ID.String(), Result: audit.Denied, IP: c.IP,
-			Detail: map[string]any{"aplicación": a.App.Name, "cliente": a.App.ClientID}}.By(c.Actor))
-		return bad("La organización «" + name + "» exige que un dueño apruebe las aplicaciones de terceros y «" + a.App.Name + "» todavía no está aprobada.")
+			Detail: map[string]any{"aplicación": a.App.Name, "cliente": a.App.ClientID}}.By(c.Actor)) // idioma: no
+		return badWith(func(ctx context.Context) string { return textos.CuentasOauthOrgExigeAprobar.T(ctx, name, a.App.Name) })
 	}
 	seen := map[uuid.UUID]bool{}
 	for _, id := range sel.OrgIDs {
@@ -321,7 +334,7 @@ func (s *Service) checkSelection(ctx context.Context, c accounts.Caller, a Autho
 		}
 		seen[id] = true
 		if !s.az.Can(ctx, c.Actor, authz.OrgRead, authz.OrgRes(id)) {
-			return nil, nil, bad("Una de las organizaciones elegidas no existe o no eres parte de ella.")
+			return nil, nil, bad(textos.CuentasOauthOrgElegidaAjena)
 		}
 		blocked, err := s.orgBlocks(ctx, id, a.App)
 		if err != nil {
@@ -344,7 +357,7 @@ func (s *Service) checkSelection(ctx context.Context, c accounts.Caller, a Autho
 		seenP[id] = true
 		p, err := s.q.GetProjectByID(ctx, id)
 		if err != nil || !s.az.Can(ctx, c.Actor, authz.ProjectRead, authz.ProjectRes(p)) {
-			return nil, nil, bad("Uno de los proyectos elegidos no existe o no tienes acceso a él.")
+			return nil, nil, bad(textos.CuentasOauthProyectoElegidoAjeno)
 		}
 		blocked, err := s.orgBlocks(ctx, p.OrgID, a.App)
 		if err != nil {
@@ -365,6 +378,6 @@ func (s *Service) checkSelection(ctx context.Context, c accounts.Caller, a Autho
 // Deny registra que la persona rechazó la aplicación y devuelve la dirección con access_denied.
 func (s *Service) Deny(ctx context.Context, c accounts.Caller, a Authorization) string {
 	s.au.Log(ctx, audit.Event{Action: audit.OAuthGrantDenied, ResourceKind: "oauth_app", ResourceID: a.App.ID.String(), IP: c.IP,
-		Detail: map[string]any{"aplicación": a.App.Name, "cliente": a.App.ClientID}}.By(c.Actor))
-	return s.FailureURL(&AuthFailure{Code: "access_denied", Desc: "La persona no autorizó la aplicación.", RedirectURI: a.RedirectURI, State: a.State})
+		Detail: map[string]any{"aplicación": a.App.Name, "cliente": a.App.ClientID}}.By(c.Actor)) // idioma: no
+	return s.FailureURL(&AuthFailure{Code: "access_denied", Desc: "La persona no autorizó la aplicación.", RedirectURI: a.RedirectURI, State: a.State}) // idioma: no
 }

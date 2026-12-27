@@ -35,9 +35,9 @@ Si el proveedor de identidad llena un equipo o uno de sus subequipos (por SCIM o
 
 Si eres miembro de la organización y no estás en un equipo, su ficha tiene **Pedir entrar**. Contesta quien administra los equipos o un mantenedor de ese equipo. Para aceptarte tiene que tener ya, en cada proyecto al que el equipo llega, al menos el rol que da; quien administra los equipos puede rechazar aunque no lo tenga. Te avisamos con la respuesta. Mientras no la haya puedes **Anular la petición**.
 
-Una dueña puede **hacer externo** a un miembro desde Miembros, sin sacarlo de sus proyectos: deja de ser de la organización y conserva en cada proyecto el rol que tenía dado, suyo o por sus equipos (los roles propios que le llegaban por un equipo quedan en su rol base). Pierde los equipos, el rol de la organización, sus tokens y autorizaciones de aquí y lo de sus agentes, igual que al quitarlo. No vale para dueñas, agentes, uno mismo ni quien gestiona el directorio, y se hace solo en la web con tu sesión.
+Una dueña puede **hacer externo** a un miembro desde **Quién puede > Miembros**, sin sacarlo de sus proyectos: deja de ser de la organización y conserva en cada proyecto el rol que tenía dado, suyo o por sus equipos (los roles propios que le llegaban por un equipo quedan en su rol base). Pierde los equipos, el rol de la organización, sus tokens y autorizaciones de aquí y lo de sus agentes, igual que al quitarlo. No vale para dueñas, agentes, uno mismo ni quien gestiona el directorio, y se hace solo en la web con tu sesión.
 
-Si quitas a alguien, durante 90 días una dueña puede **devolverle el acceso que tenía** desde Miembros, **Quitados hace poco**: el rol, sus equipos (y si los mantenía) y los accesos a proyectos sin caducidad. No vuelven sus tokens, sus agentes, los roles propios ni los accesos con fecha; lo que ya no existe o ahora llena el proveedor de identidad se salta. En la nube le llega una invitación y lo recupera al aceptarla. Quien se va por su cuenta no sale en la lista. Solo en la web, con tu sesión.
+Si quitas a alguien, durante 90 días una dueña puede **devolverle el acceso que tenía** desde **Quién puede > Miembros**, **Quitados hace poco**: el rol, sus equipos (y si los mantenía) y los accesos a proyectos sin caducidad. No vuelven sus tokens, sus agentes, los roles propios ni los accesos con fecha; lo que ya no existe o ahora llena el proveedor de identidad se salta. En la nube le llega una invitación y lo recupera al aceptarla. Quien se va por su cuenta no sale en la lista. Solo en la web, con tu sesión.
 
 Para irte de un equipo en el que estás, **Salir del equipo** en su ficha, o `jh equipo salir organización equipo` (con el permiso de salir de organizaciones marcado al aprobar `jh`). Dejas de tener lo que daba y para volver hay que pedirlo. Lo hace cada persona con su sesión; de un equipo que llena el proveedor de identidad no se sale a mano.
 
@@ -72,7 +72,7 @@ La visibilidad se decide solo en jighub y se refleja en jig. Un derivado nunca e
 
 Una organización puede poner un tope a la visibilidad y exigir revisión: ver [Reglas de la organización](/ayuda/reglas).
 
-La organización entera es **pública o privada**, y de una privada no cuelga nada público. Lo cambian sus dueños en la presentación, o sin navegador con `jh organizacion visibilidad <organización> <publica|privada>`, la herramienta `set_org_visibility` o `PUT /api/v1/orgs/{org}/visibility`, marcando **Hacer pública o privada la organización** (`org.visibility`).
+La organización entera es **pública o privada**, y de una privada no cuelga nada público. Lo cambian sus dueños en **Quién puede > Visibilidad** (`/orgs/{organización}/visibilidad`), o sin navegador con `jh organizacion visibilidad <organización> <publica|privada>`, la herramienta `set_org_visibility` o `PUT /api/v1/orgs/{org}/visibility`, marcando **Hacer pública o privada la organización** (`org.visibility`).
 
 ## Solo personas deciden permisos
 
@@ -109,11 +109,11 @@ Cerrar las sesiones de alguien no detiene a sus agentes ni sus tokens: cada uno 
 
 ## Quitar colaboradores externos desde fuera de la web
 
-Un dueño ve los externos en **Colaboradores externos**. Sin navegador: `jh organizacion externo-quitar <organización> <cuenta>` (con `--proyecto` quita un solo acceso; sin `--confirmar` solo dice qué quitaría), la herramienta MCP `remove_outside_collaborator` o `DELETE /api/v1/orgs/{org}/outside-collaborators/{cuenta}`. Pide **Quitar el acceso a colaboradores externos** (`org.outside.remove`) marcado. Quitarlo todo corta también sus tokens, runners e invitaciones en la organización. Dar acceso se sigue haciendo en la web.
+Un dueño ve los externos en **Quién puede > Colaboradores externos**. Sin navegador: `jh organizacion externo-quitar <organización> <cuenta>` (con `--proyecto` quita un solo acceso; sin `--confirmar` solo dice qué quitaría), la herramienta MCP `remove_outside_collaborator` o `DELETE /api/v1/orgs/{org}/outside-collaborators/{cuenta}`. Pide **Quitar el acceso a colaboradores externos** (`org.outside.remove`) marcado. Quitarlo todo corta también sus tokens, runners e invitaciones en la organización. Dar acceso se sigue haciendo en la web.
 
 ## Accesos que caducan
 
-Al dar un rol en un proyecto a una persona o a un agente se puede poner una fecha, en **Caduca el** (en los ajustes del proyecto, **Acceso**). También en un enlace de invitación al proyecto. El día elegido cuenta entero: al acabar, a las 24:00 UTC, el acceso deja de valer, sin que haya que hacer nada más.
+Al dar un rol en un proyecto a una persona o a un agente se puede poner una fecha, en **Caduca el** (en el proyecto, **Ajustes > Quién puede > Acceso**). También en un enlace de invitación al proyecto. El día elegido cuenta entero: al acabar, a las 24:00 UTC, el acceso deja de valer, sin que haya que hacer nada más.
 
 - **Lo que ya tenía no se pierde.** Si tenía un rol menor sin fecha (o que dura más) y recibe uno mayor con fecha, al vencer vuelve al anterior; la lista lo dice. Aceptar un enlace o una invitación nunca baja el rol. Poner en los ajustes el mismo rol o uno menor con fecha sí sustituye al que tenía.
 - Junto a cada acceso se ve cuándo caduca, con **Cambiar fecha** (o **Poner fecha**). Dejar el campo vacío la quita.
@@ -126,17 +126,17 @@ Al dar un rol en un proyecto a una persona o a un agente se puede poner una fech
 
 ## Buscar en los miembros
 
-En **Miembros** de una organización, cuando son más de diez, se busca por nombre o usuario y se filtra por rol o por personas y agentes. Lo mismo con `jh organizacion miembros <organización> --buscar ana --papel maintainer --tipo agent`, con `GET /api/v1/orgs/{org}/members?q=…&role=…&kind=…` y con `list_members` en MCP.
+En **Quién puede > Miembros** de una organización, cuando son más de diez, se busca por nombre o usuario y se filtra por rol o por personas y agentes. Lo mismo con `jh organizacion miembros <organización> --buscar ana --papel maintainer --tipo agent`, con `GET /api/v1/orgs/{org}/members?q=…&role=…&kind=…` y con `list_members` en MCP.
 
 ## Invitaciones
 
 En la nube, nadie entra en una organización ajena sin aceptar. Las invitaciones están en [Organizaciones](/orgs), y aceptar o rechazar es un botón. Vencen a los 7 días. Hasta que aceptas no tienes permisos ni apareces en la organización. En la instalación de una empresa, quien gestiona los miembros puede sumarte directamente.
 
-Quien es dueño ve las que siguen sin contestar y las anula, en **Miembros** o con `jh organizacion invitaciones <organización>` y `jh organizacion invitacion-anular` (con un token, el permiso de invitar).
+Quien es dueño ve las que siguen sin contestar y las anula, en **Quién puede > Miembros** o con `jh organizacion invitaciones <organización>` y `jh organizacion invitacion-anular` (con un token, el permiso de invitar).
 
 ### Enlace de invitación
 
-Sirve para invitar a quien no sabes si tiene cuenta. El dueño de una organización lo crea en **Miembros**; el de un proyecto, en sus **Ajustes**, **Acceso**. Lo crea una persona: un agente los ve y los anula, pero no los crea, porque quien lo abre entra. Se elige el rol (lector, contribuidor o mantenedor), se copia el enlace, que solo se enseña una vez, y se manda por donde quieras: jighub no lo envía.
+Sirve para invitar a quien no sabes si tiene cuenta. El dueño de una organización lo crea en **Quién puede > Miembros**; el de un proyecto, en sus **Ajustes > Quién puede > Acceso**. Lo crea una persona: un agente los ve y los anula, pero no los crea, porque quien lo abre entra. Se elige el rol (lector, contribuidor o mantenedor), se copia el enlace, que solo se enseña una vez, y se manda por donde quieras: jighub no lo envía.
 
 - Vale para una sola persona y vence a los 7 días. Los que siguen sin usar están en la misma página, con **Anular**.
 - Quien lo abre ve quién le invita, a qué y con qué rol. No tiene nada hasta que pulsa **Aceptar**, ni siquiera si crea su cuenta desde ahí.
@@ -155,7 +155,7 @@ Sirve para invitar a quien no sabes si tiene cuenta. El dueño de una organizaci
 
 ## Colaboradores externos
 
-Son las cuentas que tienen un rol a su nombre en proyectos de la organización sin ser miembros. Los dueños las ven en la organización, **Colaboradores externos**, con cada proyecto, su rol, desde cuándo y quién lo dio. Los accesos por equipo no salen aquí: en un equipo solo hay miembros.
+Son las cuentas que tienen un rol a su nombre en proyectos de la organización sin ser miembros. Los dueños las ven en la organización, **Quién puede > Colaboradores externos**, con cada proyecto, su rol, desde cuándo y quién lo dio. Los accesos por equipo no salen aquí: en un equipo solo hay miembros.
 
 Si la organización exige verificación en dos pasos o una passkey, también se la exige a ellos: sin ninguna de las dos no abren sus proyectos, ni ellos ni sus agentes, hasta que activen una en sus ajustes. Lo suyo y lo de otras organizaciones no cambia.
 
@@ -173,7 +173,7 @@ En la instalación de una empresa, la organización puede conectar su proveedor 
 
 Cuando el proveedor de identidad desactiva a alguien por SCIM, esa persona no vuelve a la organización por invitación ni por SSO, tampoco con una cuenta nueva con el mismo correo. Si la reactiva en el proveedor, la marca se levanta sola.
 
-Un dueño de la organización también puede levantarla: **Seguridad**, **Levantar una baja**, y escribe el correo. Sirve, por ejemplo, si la dirección es ahora de otra persona, si la organización dejó SCIM o si alguien salió por su cuenta y después fue dado de baja. Escribe el correo de la cuenta con la que va a entrar. Mientras haya un token SCIM vigente, no se levanta lo que el proveedor tenga desactivado: reactívalo allí o, si ya no usas SCIM, revoca antes sus tokens. Queda en la auditoría y los demás dueños reciben un aviso. Levantarla no suma a nadie: hay que invitarle.
+Un dueño de la organización también puede levantarla: **Entrar y seguridad > Seguridad**, **Levantar una baja**, y escribe el correo. Sirve, por ejemplo, si la dirección es ahora de otra persona, si la organización dejó SCIM o si alguien salió por su cuenta y después fue dado de baja. Escribe el correo de la cuenta con la que va a entrar. Mientras haya un token SCIM vigente, no se levanta lo que el proveedor tenga desactivado: reactívalo allí o, si ya no usas SCIM, revoca antes sus tokens. Queda en la auditoría y los demás dueños reciben un aviso. Levantarla no suma a nadie: hay que invitarle.
 
 ## Dónde se gestiona
 

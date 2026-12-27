@@ -4,6 +4,7 @@ import (
 	"strconv"
 
 	"jighub/internal/community"
+	"jighub/internal/textos"
 	"jighub/internal/web/ui"
 )
 
@@ -20,18 +21,18 @@ templ AreasPageView(vm AreasVM) {
 		<div class="pagina">
 			<header class="pagina-cab">
 				<div>
-					<h1>A quién preguntar</h1>
-					<p>Quién mantiene cada parte, según <code>CODEOWNERS</code>. De las reglas que alcanzan un archivo, manda la de más abajo; en la cabecera de cada archivo sale la suya.</p>
+					<h1>{ textos.ComunidadGenteAPreguntar.T(ctx) }</h1>
+					<p>{ textos.ComunidadGenteAreasIntro1.T(ctx) } <code>CODEOWNERS</code>{ textos.ComunidadGenteAreasIntro2.T(ctx) }</p>
 					@ScreenHelp("pulso")
 				</div>
 			</header>
 			if vm.Data.Unread != "" {
-				@ui.Flash("aviso", "CODEOWNERS no se leyó entero ("+vm.Data.Unread+"), así que no se dice de quién es cada parte.")
+				@ui.Flash("aviso", textos.ComunidadGenteAreasNoLeido.T(ctx, vm.Data.Unread))
 			} else if len(vm.Data.Areas) == 0 {
-				@ui.EmptyState("Este proyecto no reparte sus partes", "Con un archivo CODEOWNERS en la raíz se dice quién responde por cada carpeta. Mientras, pregunta en las discusiones.", ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Ir a la comunidad", Href: vm.Ref.Base() + "/comunidad"}))
+				@ui.EmptyState(textos.ComunidadGenteAreasVacio.T(ctx), textos.ComunidadGenteAreasVacioAyuda.T(ctx), ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: textos.ComunidadGenteIrComunidad.T(ctx), Href: vm.Ref.Base() + "/comunidad"}))
 			} else {
 				<section class="seccion" aria-labelledby="am-p">
-					<h2 id="am-p">Por partes <span class="mut">{ strconv.Itoa(len(vm.Data.Areas)) }</span></h2>
+					<h2 id="am-p">{ textos.ComunidadGentePorPartes.T(ctx) } <span class="mut">{ strconv.Itoa(len(vm.Data.Areas)) }</span></h2>
 					<ul class="filas" role="list">
 						for _, a := range vm.Data.Areas {
 							<li class="fila">
@@ -41,7 +42,7 @@ templ AreasPageView(vm AreasVM) {
 										<b><code>{ a.Pattern }</code></b>
 										<small>
 											if len(a.Owners) == 0 {
-												Sin responsable
+												{ textos.ComunidadGenteSinResponsable.T(ctx) }
 											} else {
 												for _, o := range a.Owners {
 													@areaOwner(o)
@@ -55,14 +56,14 @@ templ AreasPageView(vm AreasVM) {
 						}
 					</ul>
 					if vm.Data.Truncated {
-						<p class="mut">Hay más reglas; el resto está en el archivo CODEOWNERS.</p>
+						<p class="mut">{ textos.ComunidadGenteMasReglas.T(ctx) }</p>
 					}
 				</section>
 			}
 			if len(vm.Data.Maintainers) > 0 {
 				<section class="seccion" aria-labelledby="am-m">
-					<h2 id="am-m">Mantienen el proyecto <span class="mut">{ strconv.Itoa(len(vm.Data.Maintainers)) }</span></h2>
-					<p class="mut">Esta lista solo la ve quien tiene permiso en el proyecto.</p>
+					<h2 id="am-m">{ textos.ComunidadGenteMantienen.T(ctx) } <span class="mut">{ strconv.Itoa(len(vm.Data.Maintainers)) }</span></h2>
+					<p class="mut">{ textos.ComunidadGenteListaSoloPermiso.T(ctx) }</p>
 					<ul class="filas" role="list">
 						for _, m := range vm.Data.Maintainers {
 							<li class="fila">

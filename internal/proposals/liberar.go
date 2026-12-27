@@ -14,10 +14,11 @@ import (
 	"jighub/internal/purgados"
 	"jighub/internal/rls"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 func crossPayer(ctx context.Context) context.Context {
-	return rls.Maintenance(ctx, "propuestas: quien paga el contenido lo ve y lo libera aunque sea de un proyecto ajeno")
+	return rls.Maintenance(ctx, "propuestas: quien paga el contenido lo ve y lo libera aunque sea de un proyecto ajeno") // idioma: no (motivo de RLS)
 }
 
 // Charged son las propuestas cuyo contenido pagan esa persona (nil: ninguna) o esas organizaciones.
@@ -71,7 +72,7 @@ func (s *Service) purge(ctx context.Context, u store.User, id uuid.UUID, alsoEnt
 		return err
 	}
 	if alsoEntered && row.State != StateMerged { // lo confirmado era de una unida: aquí no se retira ni se borra nada
-		return fail("La propuesta #%d no está unida: no se borró nada.", row.Number)
+		return diTexto1(textos.RevisionUnionLiberarNoUnida, row.Number)
 	}
 	switch row.State {
 	case StateMerged, StateClosed:
@@ -81,7 +82,7 @@ func (s *Service) purge(ctx context.Context, u store.User, id uuid.UUID, alsoEnt
 			return err
 		}
 		if p.JigdDoubtMs != nil || p.JigdUnlinkedName != nil { // su nombre de jig puede ser hoy otro proyecto, o ninguno
-			return fail("La propuesta #%d sigue abierta y el enlace de su proyecto con jig está sin resolver: no se borró nada.", row.Number)
+			return diTexto1(textos.RevisionUnionLiberarEnlace, row.Number)
 		}
 		pctx := rls.WithOrg(ctx, p.OrgID)
 		cur, err := s.Get(pctx, p, int(row.Number))
@@ -89,9 +90,9 @@ func (s *Service) purge(ctx context.Context, u store.User, id uuid.UUID, alsoEnt
 			return err
 		}
 		if !s.ActsForAuthor(pctx, u.ID, cur) {
-			return fail("La propuesta #%d sigue abierta: ciérrala antes de borrar su contenido.", row.Number)
+			return diTexto1(textos.RevisionUnionLiberarAbierta, row.Number)
 		}
-		if err := s.Close(pctx, p, u, int(row.Number), ReasonAuthor, "Retirada para borrar su contenido y liberar espacio"); err != nil {
+		if err := s.Close(pctx, p, u, int(row.Number), ReasonAuthor, "Retirada para borrar su contenido y liberar espacio"); err != nil { // idioma: no (se guarda en la conversación)
 			return err
 		}
 	}
@@ -119,16 +120,16 @@ func (s *Service) purge(ctx context.Context, u store.User, id uuid.UUID, alsoEnt
 		var gone []purgados.Entry
 		switch {
 		case merged && row.State != StateMerged: // se unió mientras se pedía borrar: lo confirmado era otra cosa
-			return fail("La propuesta #%d se unió mientras pedías borrar: no se borró nada. Míralo otra vez en Ajustes → Espacio.", cur.Number)
+			return diTexto1(textos.RevisionUnionLiberarSeUnio, cur.Number)
 		case !merged && (cur.State != StateClosed || cur.PendingApproval != nil):
-			return fail("La propuesta #%d no está cerrada: no se borró nada. Ciérrala y vuelve a borrar su contenido.", cur.Number)
+			return diTexto1(textos.RevisionUnionLiberarNoCerrada, cur.Number)
 		}
 		revs, err := q.ListChargedRevisions(all, mineHere)
 		if err != nil {
 			return err
 		}
 		if len(revs) == 0 { // dejó de pagarlo mientras esperaba: sin esto se contestaba «borrado» sin borrar nada
-			return fail("Ya no pagas nada de la propuesta #%d: no se borró su contenido. Míralo otra vez en Ajustes → Espacio.", cur.Number)
+			return diTexto1(textos.RevisionUnionLiberarYaNoPagas, cur.Number)
 		}
 		if merged {
 			entered, err := q.GetProposalRevision(all, store.GetProposalRevisionParams{ProposalID: id, Rev: cur.Rev})
@@ -139,9 +140,9 @@ func (s *Service) purge(ctx context.Context, u store.User, id uuid.UUID, alsoEnt
 			revs = slices.DeleteFunc(revs, func(r uuid.UUID) bool { return r == entered.ID })
 			switch {
 			case alsoEntered && !mineEntered:
-				return fail("La versión de #%d que entró la paga otra cuenta: no se borró nada.", cur.Number)
+				return diTexto1(textos.RevisionUnionLiberarOtraCuenta, cur.Number)
 			case !alsoEntered && len(revs) == 0:
-				return fail("La propuesta #%d ya está unida: no queda nada de antes que borrar. La copia de lo que entró se borra aparte.", cur.Number)
+				return diTexto1(textos.RevisionUnionLiberarYaUnida, cur.Number)
 			}
 			if mineEntered {
 				if err := q.ChargeEnteredChanges(all, entered.ID); err != nil {

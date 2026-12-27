@@ -23,7 +23,7 @@ import (
 // trash manda what a la papelera y lo borra con del, en la misma transacción.
 func (s *Service) trash(ctx context.Context, who trunks.Actor, what papelera.What, del func(context.Context, *store.Queries) error) error {
 	if s.Pool == nil || who.ID == nil {
-		return errors.New("versiones: sin base de datos para la papelera; no se borra nada")
+		return errors.New("versiones: sin base de datos para la papelera; no se borra nada") // idioma: no, error interno
 	}
 	by := authz.Actor{ID: *who.ID, Kind: who.Kind, Handle: who.Name}
 	return papelera.Delete(ctx, s.Pool, by, what, func(ctx context.Context, tx pgx.Tx) error { return del(ctx, store.New(tx)) })

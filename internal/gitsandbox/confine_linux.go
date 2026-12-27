@@ -28,7 +28,7 @@ func confine(rw []string) error {
 	runtime.LockOSThread()
 	abi, _, errno := unix.Syscall(unix.SYS_LANDLOCK_CREATE_RULESET, 0, 0, unix.LANDLOCK_CREATE_RULESET_VERSION)
 	if errno != 0 || abi < 3 {
-		return errors.New("el núcleo no tiene Landlock (Linux 6.2 o posterior): no se corre git sin encerrarlo")
+		return errors.New("el núcleo no tiene Landlock (Linux 6.2 o posterior): no se corre git sin encerrarlo") // idioma: no (error técnico: registro)
 	}
 	attr := unix.LandlockRulesetAttr{Handled_access_fs: fsAll}
 	if abi >= 6 { // desde Linux 6.12: tampoco puede mandar señales a los trabajos de los demás

@@ -10,7 +10,9 @@ import (
 	"github.com/google/uuid"
 
 	"jighub/internal/community"
+	"jighub/internal/idioma"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vadmin"
 	"jighub/internal/web/vistas/vbase"
 )
@@ -18,7 +20,7 @@ import (
 // Lo que la página de perfil calcula además de las cifras: el calendario del año, los proyectos y lo que le falta a una cuenta
 // recién creada.
 
-var mesesLargos = [...]string{"enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre"}
+var mesesLargos = [...]string{"enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre"} // idioma: no
 
 // Medidas del calendario, en unidades del SVG (una unidad es un píxel a tamaño natural).
 const (
@@ -30,36 +32,58 @@ const (
 )
 
 func fechaLarga(t time.Time) string {
-	return strconv.Itoa(t.Day()) + " de " + mesesLargos[t.Month()-1] + " de " + strconv.Itoa(t.Year())
+	return strconv.Itoa(t.Day()) + " de " + mesesLargos[t.Month()-1] + " de " + strconv.Itoa(t.Year()) // idioma: no
 }
 
-func desde(t time.Time) string { return mesesLargos[t.Month()-1] + " de " + strconv.Itoa(t.Year()) }
+// fechaLargaEn y desdeEn son fechaLarga y desde en el idioma de quien mira.
+func fechaLargaEn(ctx context.Context, t time.Time) string {
+	if idioma.Actual(ctx) == idioma.ES {
+		return fechaLarga(t)
+	}
+	return idioma.Dia(ctx, t)
+}
 
-func activityText(a community.Activity) string {
+func desdeEn(ctx context.Context, t time.Time) string {
+	if idioma.Actual(ctx) == idioma.ES {
+		return desde(t)
+	}
+	return t.Format("January 2006")
+}
+
+func desde(t time.Time) string {
+	return mesesLargos[t.Month()-1] + " de " + strconv.Itoa(t.Year()) // idioma: no
+}
+
+func activityText(ctx context.Context, a community.Activity) string {
 	var parts []string
 	if a.Lands > 0 {
-		parts = append(parts, vbase.CountLabel(a.Lands, "cambio", "cambios"))
+		parts = append(parts, textos.ComunidadGenteCambios.T(ctx, a.Lands))
 	}
 	if a.Issues > 0 {
-		parts = append(parts, vbase.CountLabel(a.Issues, "issue resuelto", "issues resueltos"))
+		parts = append(parts, textos.ComunidadGenteIssuesResueltos.T(ctx, a.Issues))
 	}
 	if a.Proposals > 0 {
-		parts = append(parts, vbase.CountLabel(a.Proposals, "propuesta unida", "propuestas unidas"))
+		parts = append(parts, textos.ComunidadGentePropuestasUnidas.T(ctx, a.Proposals))
 	}
 	if a.Reviews > 0 {
-		parts = append(parts, vbase.CountLabel(a.Reviews, "revisión", "revisiones"))
+		parts = append(parts, textos.ComunidadGenteRevisiones.T(ctx, a.Reviews))
 	}
 	if a.Reverted > 0 {
-		parts = append(parts, vbase.CountLabel(a.Reverted, "revertido", "revertidos"))
+		parts = append(parts, textos.ComunidadGenteRevertidos.T(ctx, a.Reverted))
 	}
 	if len(parts) == 0 {
-		return "Sin actividad"
+		return textos.ComunidadGenteSinActividad.T(ctx)
 	}
 	return strings.Join(parts, ", ")
 }
 
-// calendar arma el año que termina hoy, en columnas de semanas de lunes a domingo.
+// calendar es calendarEn en español.
 func calendar(days map[string]community.Activity, now time.Time) *vbase.CalendarVM {
+	return calendarEn(idioma.ConPeticion(context.Background(), idioma.ES), days, now)
+}
+
+// calendarEn arma el año que termina hoy, en columnas de semanas de lunes a domingo.
+func calendarEn(ctx context.Context, days map[string]community.Activity, now time.Time) *vbase.CalendarVM {
 	today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
 	start := today.AddDate(0, 0, -int((today.Weekday()+6)%7)-7*(calWeeks-1))
 	peak := 0
@@ -68,7 +92,7 @@ func calendar(days map[string]community.Activity, now time.Time) *vbase.Calendar
 	}
 	w, h := calLeft+calWeeks*calStep, calTop+7*calStep
 	vm := &vbase.CalendarVM{Width: strconv.Itoa(w), Height: strconv.Itoa(h), ViewBox: "0 0 " + strconv.Itoa(w) + " " + strconv.Itoa(h)}
-	for i, name := range []string{"lun", "mié", "vie"} {
+	for i, name := range []string{textos.ComunidadGenteCalLunes.T(ctx), textos.ComunidadGenteCalMiercoles.T(ctx), textos.ComunidadGenteCalViernes.T(ctx)} {
 		vm.Weekdays = append(vm.Weekdays, vbase.CalTextVM{X: "0", Y: strconv.Itoa(calTop + i*2*calStep + calCell - 1), Text: name})
 	}
 	lastLabel := -3
@@ -81,7 +105,11 @@ func calendar(days map[string]community.Activity, now time.Time) *vbase.Calendar
 		x := calLeft + week*calStep
 		// El mes se rotula en la primera semana que empieza en él; dos rótulos no pueden pisarse.
 		if i%7 == 0 && d.Day() <= 7 && week-lastLabel >= 3 && week < calWeeks-1 {
-			vm.Months = append(vm.Months, vbase.CalTextVM{X: strconv.Itoa(x), Y: "10", Text: vadmin.MesesCortos[d.Month()-1]})
+			month := vadmin.MesesCortos[d.Month()-1]
+			if idioma.Actual(ctx) != idioma.ES {
+				month = d.Format("Jan")
+			}
+			vm.Months = append(vm.Months, vbase.CalTextVM{X: strconv.Itoa(x), Y: "10", Text: month})
 			lastLabel = week
 		}
 		a := days[d.Format(time.DateOnly)]
@@ -90,7 +118,7 @@ func calendar(days map[string]community.Activity, now time.Time) *vbase.Calendar
 		if n > 0 {
 			level = min(4, (n*4+peak-1)/peak)
 		}
-		title := activityText(a) + " · " + fechaLarga(d)
+		title := activityText(ctx, a) + " · " + fechaLargaEn(ctx, d)
 		vm.Days = append(vm.Days, vbase.CalDayVM{X: strconv.Itoa(x), Y: strconv.Itoa(calTop + (i%7)*calStep), Level: strconv.Itoa(level), Title: title})
 		if n > 0 || a.Reverted > 0 {
 			vm.Active = append([]string{title}, vm.Active...)
@@ -116,7 +144,7 @@ func (s *Server) profileCalendar(ctx context.Context, fam []store.User, handles 
 		slog.ErrorContext(ctx, "no se pudo leer la actividad del año", "error", err)
 		return nil
 	}
-	return calendar(days, now)
+	return calendarEn(ctx, days, now)
 }
 
 // profileProjects son los proyectos de una cuenta que quien mira puede ver: los de su espacio personal y aquellos donde tiene
@@ -142,17 +170,17 @@ func (s *Server) profileProjects(ctx context.Context, who store.User, handles []
 }
 
 // profileTodo propone lo siguiente a quien mira su propio perfil: solo lo que todavía no hizo.
-func profileTodo(vm *vbase.PublicProfileVM) []vbase.TodoVM {
+func profileTodo(ctx context.Context, vm *vbase.PublicProfileVM) []vbase.TodoVM {
 	var out []vbase.TodoVM
 	add := func(done bool, icon, title, detail, label, href string) {
 		if !done {
 			out = append(out, vbase.TodoVM{Icon: icon, Title: title, Detail: detail, Label: label, Href: href})
 		}
 	}
-	add(vm.PhotoHash != "" || !vm.CanUploadPhoto, "smile-plus", "Pon tu foto", "Así se te reconoce en cambios, conversaciones y listas.", "Subir foto", "/ajustes/perfil#foto")
-	add(vm.Who.Bio != "", "pencil", "Di quién eres", "Una o dos líneas sobre ti bastan.", "Escribir biografía", "/ajustes/perfil#datos")
-	add(len(vm.ProjectCards) > 0, "plus", "Crea tu primer proyecto", "También puedes traer uno que ya tienes en git.", "Crear un proyecto", "/nuevo")
-	add(vm.Intro.HTML != "", "book-open", "Escribe tu README", "Sale arriba de tu perfil: en qué trabajas y cómo encontrarte.", "Escribir README", "/ajustes/perfil#readme")
+	add(vm.PhotoHash != "" || !vm.CanUploadPhoto, "smile-plus", textos.ComunidadGenteTodoFoto.T(ctx), textos.ComunidadGenteTodoFotoDetalle.T(ctx), textos.ComunidadGenteTodoFotoBoton.T(ctx), "/ajustes/perfil#foto")
+	add(vm.Who.Bio != "", "pencil", textos.ComunidadGenteTodoBio.T(ctx), textos.ComunidadGenteTodoBioDetalle.T(ctx), textos.ComunidadGenteTodoBioBoton.T(ctx), "/ajustes/perfil#datos")
+	add(len(vm.ProjectCards) > 0, "plus", textos.ComunidadGenteTodoProyecto.T(ctx), textos.ComunidadGenteTodoProyectoDetalle.T(ctx), textos.ComunidadGenteCrearProyecto.T(ctx), "/nuevo")
+	add(vm.Intro.HTML != "", "book-open", textos.ComunidadGenteTodoReadme.T(ctx), textos.ComunidadGenteTodoReadmeDetalle.T(ctx), textos.ComunidadGenteTodoReadmeBoton.T(ctx), "/ajustes/perfil#readme")
 	return out
 }
 

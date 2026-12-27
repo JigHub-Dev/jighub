@@ -3,6 +3,7 @@ package review
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"strings"
 
 	"github.com/google/uuid"
@@ -66,18 +67,18 @@ func (m *memoQ) LinkedAccountForName(ctx context.Context, a store.LinkedAccountF
 	return remember(m, "link", a, func() (uuid.UUID, error) { return m.Querier.LinkedAccountForName(ctx, a) })
 }
 
-// recordarVinculos trae en una consulta los vínculos de los carriles sin cuenta de people: LinkedAccountForName contesta después
-// sin preguntar, también «sin vínculo». El nombre es el que pregunta autoria.CuentaDeNombre (la sesión, en minúsculas); si no
+// recordarVinculos trae en una consulta los vínculos de esos nombres de jig: LinkedAccountForName contesta después sin
+// preguntar, también «sin vínculo». El nombre es el que pregunta autoria.CuentaDeNombre (la sesión, en minúsculas); si no
 // coincidiera, solo se volvería a consultar.
-func (m *memoQ) recordarVinculos(ctx context.Context, org uuid.UUID, people []Person) error {
+func (m *memoQ) recordarVinculos(ctx context.Context, org uuid.UUID, written []string) error {
 	var names []string
-	for _, c := range people {
-		if c.UserID == nil {
-			root, _, _ := strings.Cut(c.Name, "/")
+	for _, w := range written {
+		if root, _, _ := strings.Cut(w, "/"); root != "" {
 			names = append(names, strings.ToLower(root))
 		}
 	}
-	if len(names) == 0 {
+	slices.Sort(names)
+	if names = slices.Compact(names); len(names) == 0 {
 		return nil
 	}
 	rows, err := m.Querier.ListNameLinksByName(ctx, store.ListNameLinksByNameParams{OrgID: org, Names: names})
@@ -95,6 +96,85 @@ func (m *memoQ) recordarVinculos(ctx context.Context, org uuid.UUID, people []Pe
 			}
 			return uuid.Nil, pgx.ErrNoRows
 		})
+	}
+	return nil
+}
+
+// recordarCuentas trae, con tres consultas como mucho, las cuentas que se llaman o se llamaron como esos nombres y sus
+// sesiones: lo que approvals pregunta nombre a nombre (antes.User y las borradas). Contesta lo mismo que cada consulta suelta.
+func (m *memoQ) recordarCuentas(ctx context.Context, written []string) error {
+	var names, lower []string // como se preguntan, y en minúsculas, que es como se guardan
+	for _, w := range written {
+		root, _, _ := strings.Cut(w, "/")
+		for _, n := range []string{w, root} {
+			if n != "" && !slices.Contains(names, n) {
+				names, lower = append(names, n), append(lower, strings.ToLower(n))
+			}
+		}
+	}
+	if len(names) == 0 {
+		return nil
+	}
+	now, err := m.Querier.UsersByHandles(ctx, lower)
+	if err != nil {
+		return err
+	}
+	byHandle := make(map[string]store.User, len(now))
+	for _, u := range now {
+		byHandle[u.Handle] = u
+	}
+	var rest []string
+	for i, n := range names {
+		u, ok := byHandle[lower[i]]
+		remember(m, "handle", n, func() (store.User, error) {
+			if ok {
+				return u, nil
+			}
+			return store.User{}, pgx.ErrNoRows
+		})
+		if !ok {
+			rest = append(rest, lower[i])
+		}
+	}
+	if len(rest) == 0 {
+		return nil
+	}
+	former, err := m.Querier.UsersByFormerHandles(ctx, rest)
+	if err != nil {
+		return err
+	}
+	byFormer := make(map[string]store.User, len(former))
+	for _, f := range former {
+		byFormer[f.Written] = f.User
+	}
+	var gone []string // nadie se llama ni se llamó así: puede ser de una cuenta borrada
+	for _, n := range rest {
+		u, ok := byFormer[n]
+		remember(m, "former", n, func() (store.User, error) {
+			if ok {
+				return u, nil
+			}
+			return store.User{}, pgx.ErrNoRows
+		})
+		if !ok {
+			gone = append(gone, n)
+		}
+	}
+	if len(gone) == 0 {
+		return nil
+	}
+	rows, err := m.Querier.ListDeletedUsersByHandles(ctx, gone)
+	if err != nil {
+		return err
+	}
+	deleted := map[string][]store.User{}
+	for _, r := range rows {
+		deleted[r.Written] = append(deleted[r.Written], r.User)
+	}
+	for i, n := range names {
+		if _, ok := byHandle[lower[i]]; !ok && slices.Contains(gone, lower[i]) {
+			remember(m, "deleted", n, func() ([]store.User, error) { return deleted[lower[i]], nil })
+		}
 	}
 	return nil
 }

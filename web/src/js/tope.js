@@ -2,6 +2,7 @@
 // caracteres: con acentos o emojis se pasa sin que el navegador diga nada. Aquí el formulario no sale y dice cuánto sobra.
 
 import { retiraResultado } from './resultado.js'
+import { tx, cifra } from './idioma.js'
 
 const TOPE = 40 * 1024
 const CAMPOS = 'textarea[maxlength="40000"]'
@@ -19,7 +20,7 @@ if (typeof document !== 'undefined')
         e.preventDefault()
         e.stopImmediatePropagation()
         retiraResultado(document)
-        window.jighub.toast(`No se envió: el texto pasa del tope de 40 KiB por ${n} bytes (un acento o un emoji ocupan más de uno). Acórtalo.`, 'peligro')
+        window.jighub.toast(tx('Not sent: the text is %s bytes over the 40 KiB limit (an accented letter or an emoji takes more than one). Shorten it.', 'No se envió: el texto pasa del tope de 40 KiB por %s bytes (un acento o un emoji ocupan más de uno). Acórtalo.').replace('%s', cifra(n)), 'peligro')
         t.focus()
         return
       }

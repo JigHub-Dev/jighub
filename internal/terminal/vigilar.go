@@ -20,7 +20,7 @@ func ordenesVigilar() []orden {
 			valores: []string{"versiones", "marcadores"}, hacer: (*peticion).vigilarVersiones,
 			ayuda: "Enseña o cambia tus avisos de versiones y marcadores móviles. Sin opciones solo los enseña; --marcadores cambia la lista entera\ny con \"\" la vacía. Solo para personas."},
 		{ruta: "marcador seguir", args: "<org/proyecto> <nombre|patrón>", n: 2, hacer: (*peticion).marcadorSeguir,
-			ayuda: "Te avisa cuando ese marcador móvil se mueva o se borre, o, con un patrón entre comillas (\"entorno-*\"), cuando se cree, se mueva o\nse borre uno que encaje. El aviso llega a «Para mirar» con el @N de antes y el de después; lo que muevas tú no avisa. Solo para personas."},
+			ayuda: "Te avisa cuando ese marcador móvil se mueva o se borre, o, con un patrón entre comillas (\"entorno-*\"), cuando se cree, se mueva o\nse borre uno que encaje. El aviso llega a «Avisos» con el @N de antes y el de después; lo que muevas tú no avisa. Solo para personas."},
 		{ruta: "marcador dejar", args: "<org/proyecto> <nombre|patrón>", n: 2, hacer: (*peticion).marcadorDejar,
 			ayuda: "Deja de avisarte de ese marcador o patrón (el texto, como lo seguiste). Solo para personas."},
 		{ruta: "vigilar rutas", args: "<org/proyecto>", opts: optLista, n: 1, valores: enLista, hacer: (*peticion).vigilarRutas,

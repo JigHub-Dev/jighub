@@ -1,0 +1,154 @@
+package vrevision
+
+import (
+	"strconv"
+	"time"
+
+	"jighub/internal/textos"
+	"jighub/internal/web/ui"
+)
+
+// La prueba de un pedido: lo que cambia para quien usa el producto, contado por quien la escribió.
+
+// PedidoPrueba es la prueba vigente de un pedido. Estado: none | current | outdated | reverted (los de internal/issues).
+type PedidoPrueba struct {
+	Estado          string
+	Que             templ.Component // su Markdown, ya saneado; nil si no hay
+	Enlace, Dominio string          // para probarlo; vacíos si no hay
+	Capturas        []PedidoCaptura
+	Cubre           []PedidoTx
+	Faltan          []PedidoTx // entraron en el pedido y la prueba no los cubre
+	Deshechos       []PedidoTx
+	Por             string
+	Agente          bool
+	Cuando          time.Time
+}
+
+// PedidoCaptura es un par antes y después; sin Antes es algo nuevo.
+type PedidoCaptura struct {
+	Pie            string
+	Antes, Despues *PedidoImagen
+	Iguales        bool
+}
+
+// PedidoImagen es una captura; sin URL es que la quitaron.
+type PedidoImagen struct{ URL string }
+
+// PedidoTx es un @N con su enlace.
+type PedidoTx struct {
+	N    uint64
+	Href string
+}
+
+templ pedidoPrueba(p PedidoPrueba) {
+	<section class="caja prueba" aria-labelledby="pedido-prueba">
+		<header class="caja-cab">
+			<h2 id="pedido-prueba">{ textos.PedidoPruebaTitulo.T(ctx) }</h2>
+			switch p.Estado {
+				case "current":
+					@ui.PillIcon("ok", "check", textos.PedidoPruebaAlDia.T(ctx))
+				case "outdated":
+					@ui.PillIcon("aviso", "clock", textos.PedidoPruebaVieja.T(ctx))
+				case "reverted":
+					@ui.PillIcon("neutro", "undo-2", textos.PedidoPruebaDeshecha.T(ctx))
+				default:
+					@ui.PillIcon("neutro", "circle-dashed", textos.PedidoPruebaSin.T(ctx))
+			}
+		</header>
+		if p.Estado == "none" {
+			<p class="pedido-nota">{ textos.PedidoPruebaSinNota.T(ctx) }</p>
+		} else {
+			<div class="caja-cuerpo prueba-cuerpo">
+				if len(p.Faltan) > 0 {
+					<p class="prueba-aviso" role="note">
+						@ui.Icon("clock")
+						<span>
+							{ textos.PedidoPruebaDespuesDe.T(ctx) }
+							@pruebaTxs(p.Faltan)
+						</span>
+					</p>
+				}
+				if len(p.Deshechos) > 0 {
+					<p class="prueba-aviso" role="note">
+						@ui.Icon("undo-2")
+						<span>
+							{ textos.PedidoPruebaYaNo.T(ctx) }
+							@pruebaTxs(p.Deshechos)
+						</span>
+					</p>
+				}
+				if p.Que != nil {
+					<div class="prosa" hx-disable>
+						@p.Que
+					</div>
+				}
+				for _, c := range p.Capturas {
+					@pruebaPar(c)
+				}
+				if p.Enlace != "" {
+					<p class="prueba-probar">
+						<a class="btn btn-secundario" href={ templ.SafeURL(p.Enlace) } target="_blank" rel="noopener noreferrer nofollow">
+							<span>{ textos.PedidoPruebaProbar.T(ctx) }</span>
+							@ui.Icon("arrow-right")
+						</a>
+						<span class="mut mono">{ p.Dominio }</span>
+					</p>
+				}
+				<p class="prueba-firma">
+					<span>{ textos.PedidoPruebaPor.T(ctx) }</span>
+					if p.Agente {
+						@ui.Agent(p.Por)
+					} else {
+						<span>{ ui.NombreVisible(p.Por) }</span>
+					}
+					@ui.TimeEl(p.Cuando)
+					if len(p.Cubre) > 0 {
+						<span>
+							{ textos.PedidoPruebaCubre.T(ctx) }
+							@pruebaTxs(p.Cubre)
+						</span>
+					}
+				</p>
+			</div>
+		}
+	</section>
+}
+
+templ pruebaTxs(list []PedidoTx) {
+	for _, tx := range list {
+		{ " " }
+		<a class="mono prueba-tx" href={ templ.SafeURL(tx.Href) }>&#64;{ strconv.FormatUint(tx.N, 10) }</a>
+	}
+}
+
+templ pruebaPar(c PedidoCaptura) {
+	<figure class="prueba-par">
+		if c.Pie != "" {
+			<figcaption>{ c.Pie }</figcaption>
+		}
+		<div class="prueba-imgs">
+			if c.Antes != nil {
+				@pruebaImagen(textos.PedidoPruebaAntes.T(ctx), c.Pie, *c.Antes)
+				if c.Despues != nil {
+					@pruebaImagen(textos.PedidoPruebaDespues.T(ctx), c.Pie, *c.Despues)
+				}
+			} else if c.Despues != nil {
+				@pruebaImagen(textos.PedidoPruebaNuevo.T(ctx), c.Pie, *c.Despues)
+			}
+		</div>
+		if c.Iguales {
+			<p class="prueba-nota">{ textos.PedidoPruebaIguales.T(ctx) }</p>
+		}
+	</figure>
+}
+
+templ pruebaImagen(label, pie string, img PedidoImagen) {
+	<div class="prueba-img">
+		<span class="prueba-lado">{ label }</span>
+		if img.URL != "" {
+			<a href={ templ.SafeURL(img.URL) }><img src={ templ.SafeURL(img.URL) } alt={ label + " " + pie } loading="lazy"/></a>
+		} else {
+			<p class="prueba-nota">{ textos.PedidoPruebaQuitada.T(ctx) }</p>
+		}
+	</div>
+}

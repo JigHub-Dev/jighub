@@ -4,14 +4,15 @@ import (
 	"context"
 	"errors"
 	"slices"
-	"strconv"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
 	"jighub/internal/conv"
+	"jighub/internal/idioma"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // La página de un hito: sus issues abiertas (en el orden puesto a mano) y cerradas, y el avance en el tiempo
@@ -34,8 +35,8 @@ const (
 )
 
 var (
-	ErrMilestoneOrderMax = errors.New("este hito tiene demasiadas issues abiertas para ordenarlas a mano (como mucho " + strconv.Itoa(MaxMilestoneOrder) + ")")
-	ErrMilestoneMove     = errors.New("movimiento desconocido: arriba, abajo, primero o ultimo")
+	ErrMilestoneOrderMax = idioma.NuevoError(textos.IssuesTErrMilestoneOrderMax(MaxMilestoneOrder))
+	ErrMilestoneMove     = idioma.NuevoError(textos.IssuesTErrMilestoneMove)
 )
 
 // MilestonePoint es un día de la gráfica: cuántas de las issues de hoy existían y cuántas estaban cerradas.

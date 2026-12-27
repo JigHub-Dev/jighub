@@ -3,16 +3,17 @@ package vcodigo
 import (
 	"context"
 	"errors"
-	"fmt"
 	"github.com/yuin/goldmark/util"
+	"strconv"
+	"strings"
+	"time"
+
 	"jighub/internal/highlight"
 	"jighub/internal/md"
 	"jighub/internal/notebook"
 	"jighub/internal/tabular"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
-	"strconv"
-	"strings"
-	"time"
 )
 
 const (
@@ -71,7 +72,7 @@ func TablePage(vm *vbase.FileVM, td *TableData, page int) *vbase.TableVM {
 	for i, h := range t.Header {
 		c := cell(h, false)
 		if c.Empty {
-			c.Text, c.Empty = "Columna "+strconv.Itoa(i+1), true
+			c.Text, c.Empty = "Columna "+strconv.Itoa(i+1), true // idioma: no (headText lo traduce al pintar)
 		}
 		c.Num = t.Numeric[i]
 		if sortable {
@@ -137,7 +138,7 @@ func FirstRunes(s string, n int) (string, bool) {
 func BuildNotebook(ctx context.Context, nb *notebook.Notebook, mo md.Options) *vbase.NBVM {
 	out := &vbase.NBVM{Version: nb.Version, Lang: nb.Lang}
 	if nb.Total > len(nb.Cells) {
-		out.Notice = fmt.Sprintf("Se muestran las primeras %d de %s celdas. El resto está en la vista Código.", len(nb.Cells), vbase.Thousands(nb.Total))
+		out.Notice = textos.CodigoVerPrimerasCeldas.T(ctx, len(nb.Cells), vbase.ThousandsIn(ctx, nb.Total))
 	}
 	// El resaltado tiene tope por celda y, además, para el cuaderno entero; las imágenes pegadas, un tope de lo que ocupan
 	// repetidas (cada referencia copia la imagen entera en la página).
@@ -172,7 +173,7 @@ func BuildNotebook(ctx context.Context, nb *notebook.Notebook, mo md.Options) *v
 			} else {
 				var omitted bool
 				if nc.HTML, omitted = Attach(html, c.Attachments, &budget); omitted {
-					out.Notice = strings.TrimSpace(out.Notice + " Algunas imágenes pegadas se repiten demasiado y no se muestran.")
+					out.Notice = strings.TrimSpace(out.Notice + " " + textos.CodigoVerImagenesRepetidas.T(ctx))
 				}
 			}
 		case "code":
@@ -229,9 +230,9 @@ func BuildNotebook(ctx context.Context, nb *notebook.Notebook, mo md.Options) *v
 				break
 			}
 			left -= size
-			no := vbase.NBOut{Kind: o.Kind, Stream: o.Stream, Text: o.Text, Name: o.Name, Value: o.Value, Note: o.Note, Table: o.Table}
+			no := vbase.NBOut{Kind: o.Kind, Stream: o.Stream, Text: o.Text, Name: o.Name, Value: o.Value, Note: notebook.NoteIn(ctx, o.Note), Table: o.Table}
 			if o.Table != nil && o.Table.Cut {
-				no.Note = strings.TrimSpace(no.Note + " Tabla recortada.")
+				no.Note = strings.TrimSpace(no.Note + " " + textos.CodigoVerTablaRecortada.T(ctx))
 			}
 			if o.Exec > 0 {
 				no.Label = "Out [" + strconv.Itoa(o.Exec) + "]"
@@ -248,7 +249,8 @@ func BuildNotebook(ctx context.Context, nb *notebook.Notebook, mo md.Options) *v
 			nc.Outputs = append(nc.Outputs, no)
 		}
 		if c.MoreOutputs > 0 && !full {
-			nc.Outputs = append(nc.Outputs, vbase.NBOut{Kind: notebook.OutOmit, Note: "Esta celda trae " + vbase.PluralMiles(c.MoreOutputs, "salida más, que no se muestra.", "salidas más, que no se muestran.")})
+			more := vbase.PluralIn(ctx, c.MoreOutputs, textos.CodigoVerSalidaMas, textos.CodigoVerSalidasMas)
+			nc.Outputs = append(nc.Outputs, vbase.NBOut{Kind: notebook.OutOmit, Note: textos.CodigoVerCeldaTrae.T(ctx, more)})
 		}
 		out.Cells = append(out.Cells, nc)
 		if full {
@@ -256,7 +258,7 @@ func BuildNotebook(ctx context.Context, nb *notebook.Notebook, mo md.Options) *v
 		}
 	}
 	if full {
-		out.Notice = strings.TrimSpace(out.Notice + " El notebook es demasiado grande para verlo entero: la vista se corta antes del final. El resto está en la vista Código.")
+		out.Notice = strings.TrimSpace(out.Notice + " " + textos.CodigoVerNotebookCortado.T(ctx))
 	}
 	return out
 }

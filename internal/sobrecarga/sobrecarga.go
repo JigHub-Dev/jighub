@@ -9,7 +9,6 @@ package sobrecarga
 import (
 	"context"
 	"errors"
-	"fmt"
 	"net/http"
 	"runtime"
 	"sync"
@@ -18,6 +17,7 @@ import (
 	"github.com/google/uuid"
 
 	"jighub/internal/obs"
+	"jighub/internal/textos"
 	"jighub/internal/tope"
 )
 
@@ -36,7 +36,7 @@ const (
 )
 
 // ErrTimeout es la causa (context.Cause) del plazo que pone Enter.
-var ErrTimeout = errors.New("sobrecarga: la consulta pasó su plazo")
+var ErrTimeout = errors.New("sobrecarga: la consulta pasó su plazo") // idioma: no: causa interna
 
 // Config son los topes. Un cero deja el valor por omisión.
 type Config struct {
@@ -105,19 +105,25 @@ type BusyError struct {
 	Limit int  // el tope que se alcanzó
 }
 
-func (e *BusyError) Error() string {
+func (e *BusyError) Error() string { return e.Mensaje(textos.ProyectoBaseBEnEspanol) }
+
+// Mensaje es la negativa en el idioma de ctx.
+func (e *BusyError) Mensaje(ctx context.Context) string {
 	if e.Mine {
-		return fmt.Sprintf("Tu cuenta (con sus agentes y tokens) ya tiene %d consultas pesadas de código en marcha, que es su máximo. Espera %s y repítela; lanza menos a la vez.", e.Limit, tope.Wait(RetryAfter))
+		return textos.ProyectoBaseBCuentaOcupada.T(ctx, e.Limit, tope.Wait(RetryAfter))
 	}
-	return fmt.Sprintf("El servidor está ocupado con otras consultas pesadas de código. Espera %s y repítela.", tope.Wait(RetryAfter))
+	return textos.ProyectoBaseBServidorOcupado.T(ctx, tope.Wait(RetryAfter))
 }
 
 // RetryIn hace de BusyError un tope por tiempo (tope.RetryIn).
 func (e *BusyError) RetryIn() time.Duration { return RetryAfter }
 
 // TimeoutMessage es lo que se le dice a quien pasó el plazo.
-func (b *Brake) TimeoutMessage() string {
-	return fmt.Sprintf("La consulta pasó de %s y se cortó. Estréchala (con path, ref, lang o un rango más corto) y repítela.", tope.Wait(b.Limits().Timeout))
+func (b *Brake) TimeoutMessage() string { return b.TimeoutMessageIn(textos.ProyectoBaseBEnEspanol) }
+
+// TimeoutMessageIn es TimeoutMessage en el idioma de ctx.
+func (b *Brake) TimeoutMessageIn(ctx context.Context) string {
+	return textos.ProyectoBaseBConsultaCortada.T(ctx, tope.Wait(b.Limits().Timeout))
 }
 
 // TimedOut dice si ctx venció por el plazo que puso Enter.

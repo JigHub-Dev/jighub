@@ -16,6 +16,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // closingSoon es desde cuándo el cierre del tronco de una versión es un aviso y no solo un dato.
@@ -41,26 +42,32 @@ func (s *Service) HasNewerOnTrunk(ctx context.Context, p store.Project, rel Rele
 
 // maintenance añade lo que hay que saber del tronco de rel para seguir arreglándola. De una publicada a la que ya siguió otra
 // de su tronco no hay nada que decir.
-func maintenance(add func(code, state, format string, a ...any), rel Release, line ReadyLine) {
+func maintenance(say func(code, state string, f textos.EntregaAFrase), rel Release, line ReadyLine) {
 	if rel.OnPrincipal() || !line.Known || !rel.Draft && line.Newer {
 		return
 	}
 	trunk := TrunkName(rel.Trunk)
-	if names := pendingUpTo(rel, line); names != "" {
-		add("pending", CheckWarn, "Lleva cambios que no están en %s (%s): si no se llevan allí, la siguiente versión puede salir sin ellos.", TrunkName(line.PendingTo), names)
+	if pendingUpTo(textos.EntregaAES(), rel, line) != "" {
+		say("pending", CheckWarn, func(ctx context.Context) string {
+			return textos.EntregaFVerSinLlevar.T(ctx, TrunkName(line.PendingTo), pendingUpTo(ctx, rel, line))
+		})
 	}
 	if !rel.Draft && line.Tip > rel.Tx {
-		add("unreleased", CheckInfo, "En %s hay cambios después de esta versión (va por %s) que no han salido en ninguna.", trunk, TxRef(rel.Trunk, line.Tip))
+		say("unreleased", CheckInfo, func(ctx context.Context) string {
+			return textos.EntregaFVerSinSalir.T(ctx, trunk, TxRef(rel.Trunk, line.Tip))
+		})
 	}
 	switch {
 	case line.Closed:
-		add("trunk", CheckInfo, "El tronco %s está cerrado y no se reabre: un arreglo de esta versión saldría de un tronco nuevo nacido de %s.", trunk, rel.Ref())
+		say("trunk", CheckInfo, func(ctx context.Context) string { return textos.EntregaFVerTroncoCerrado.T(ctx, trunk, rel.Ref()) })
 	case !line.ClosesAt.IsZero():
 		state := CheckInfo
 		if time.Until(line.ClosesAt) <= closingSoon {
 			state = CheckWarn
 		}
-		add("trunk", state, "jig cerrará el tronco %s el %s si no entra nada, y cerrado no se reabre. Para seguir arreglando esta versión, crea un tronco que se conserve nacido de %s.", trunk, line.ClosesAt.UTC().Format(time.DateOnly), rel.Ref())
+		say("trunk", state, func(ctx context.Context) string {
+			return textos.EntregaFVerTroncoCierra.T(ctx, trunk, line.ClosesAt.UTC().Format(time.DateOnly), rel.Ref())
+		})
 	}
 }
 
@@ -68,7 +75,7 @@ func maintenance(add func(code, state, format string, a ...any), rel Release, li
 const maxPending = 5
 
 // pendingUpTo escribe los tramos que rel lleva y que no se han llevado a su origen: «v1@2, v1@4..@6».
-func pendingUpTo(rel Release, line ReadyLine) string {
+func pendingUpTo(ctx context.Context, rel Release, line ReadyLine) string {
 	var out []string
 	for _, r := range line.Pending {
 		if r.From > rel.Tx {
@@ -81,7 +88,7 @@ func pendingUpTo(rel Release, line ReadyLine) string {
 		out = append(out, s)
 	}
 	if len(out) > maxPending {
-		out = append(out[:maxPending], "y más")
+		out = append(out[:maxPending], textos.EntregaFYMasTramos.T(ctx))
 	}
 	return strings.Join(out, ", ")
 }

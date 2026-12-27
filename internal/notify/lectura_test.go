@@ -95,7 +95,7 @@ func TestResumenSinProyectosNoSeEnsenaNiSeEnvia(t *testing.T) {
 	resumen := func(detail string) {
 		if _, err := q.InsertNotification(ctx, store.InsertNotificationParams{UserID: ana.ID, Kind: string(notify.KindFollowDigest), Urgency: string(notify.Summary),
 			Title: "Esta semana, de lo que sigues: 3 lands en 1 tarea", Body: "• «rotar la clave del banco» en equipo/secreto: 3 lands",
-			Href: "/actividad?fuente=seguidos", Detail: []byte(detail)}); err != nil {
+			Detail: []byte(detail)}); err != nil {
 			t.Fatal(err)
 		}
 	}

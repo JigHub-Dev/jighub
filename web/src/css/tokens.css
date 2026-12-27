@@ -102,13 +102,14 @@
 
   /* ---------- medidas del shell ---------- */
   --alto-cab: 52px;
-  --alto-superior: 93px;          /* cabecera: ruta y pestañas; con segundo nivel, ver :has(.cab-sub) */
+  --alto-superior: 93px;          /* cabecera: ruta y pestañas; con segundo nivel, ver .cab-sub abajo */
   --ancho-marco: 1280px;          /* lo que ocupan, como máximo, la cabecera y las páginas */
   --margen: var(--e8);            /* margen lateral de la cabecera y de las páginas */
 }
 
-:root:has(.cab-sub) { --alto-superior: 134px }
-:root:has(.cab-tercer) { --alto-superior: 175px }
+/* Con «>» en cada paso: un :has que busque en toda la página se vuelve a evaluar con cada trozo que llega de un archivo largo. */
+:root:has(> body > .app > .cab > .cab-sub) { --alto-superior: 134px }
+:root:has(> body > .app > .cab > .cab-tercer) { --alto-superior: 175px }
 @media (max-width: 700px) { :root { --margen: var(--e4) } }
 :root[data-tema='claro'] { color-scheme: light }
 :root[data-tema='oscuro'] { color-scheme: dark }

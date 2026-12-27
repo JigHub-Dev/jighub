@@ -17,8 +17,6 @@ type topesDeInstalacion struct {
 	MaxTokenDays  int    `json:"max_token_days"`
 	Closed        *struct {
 		Projects int `json:"projects"`
-		Boards   int `json:"boards"`
-		Snippets int `json:"snippets"`
 	} `json:"closed"`
 }
 
@@ -30,8 +28,8 @@ func (p *peticion) diTopes(x topesDeInstalacion) {
 	} else {
 		p.di("Token: como mucho %d días.", x.MaxTokenDays)
 	}
-	if c := x.Closed; c != nil && c.Projects+c.Boards+c.Snippets > 0 {
-		p.di("Cerrado: %d proyectos, %d tableros y %d fragmentos.", c.Projects, c.Boards, c.Snippets)
+	if c := x.Closed; c != nil && c.Projects > 0 {
+		p.di("Cerrado: %d proyectos.", c.Projects)
 	}
 }
 

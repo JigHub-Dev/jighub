@@ -9,12 +9,13 @@ import (
 	"jighub/internal/authz"
 	"jighub/internal/jigd"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 	"jighub/internal/web/vistas/vcuentas"
 )
 
 func init() {
-	vbase.AuditLabels[audit.VerifyCancelled] = "Canceló la corrida del verificador"
+	vbase.AuditText(audit.VerifyCancelled, textos.EntregaCAudCorridaCancelada)
 }
 
 // cancelNote busca si la última cancelación es posterior a lo que se está enseñando.
@@ -50,7 +51,7 @@ func (s *Server) forgetVerify(p store.Project) {
 func (s *Server) cancelVerify(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	ctx := r.Context()
 	if u == nil || !s.authz.Can(ctx, actorOf(u), authz.ProjectSettings, authz.ProjectRes(ref.Project)) {
-		s.fail(w, r, http.StatusForbidden, "No puedes cancelar la corrida", "Hace falta mantener el proyecto.")
+		s.fail(w, r, http.StatusForbidden, textos.EntregaCNoCancelasLaCorrida.T(ctx), textos.EntregaCHayQueMantener.T(ctx))
 		return
 	}
 	ctx, cancel := jigd.Uncut(ctx) // jig puede detener la corrida aunque se corte la petición, y tiene que constar

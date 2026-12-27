@@ -43,6 +43,11 @@ func (s *Service) DroppedRelations(ctx context.Context, p conv.Project, number i
 	if err != nil {
 		return nil, err
 	}
+	return s.DroppedRelationsOf(ctx, p, i)
+}
+
+// DroppedRelationsOf es DroppedRelations para quien ya leyó el issue.
+func (s *Service) DroppedRelationsOf(ctx context.Context, p conv.Project, i Issue) ([]DroppedRelation, error) {
 	rows, err := s.q.ListParentHistory(ctx, store.ListParentHistoryParams{ChildID: i.ID, OrgID: p.OrgID})
 	if err != nil {
 		return nil, err

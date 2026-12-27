@@ -98,7 +98,7 @@ func TestEntrarLimpiaLaSesionVieja(t *testing.T) {
 		if queda, err := os.ReadFile(ruta); err != nil || string(queda) != string(antes) {
 			t.Errorf("el archivo no quedó como estaba: %v", err)
 		}
-		if !strings.Contains(out, "no se pudo cerrar") || !strings.Contains(out, "Ajustes, Máquinas") {
+		if !strings.Contains(out, "no se pudo cerrar") || !strings.Contains(out, "Ajustes → Máquinas y claves → Máquinas") {
 			t.Errorf("no avisó: %s", out)
 		}
 	})

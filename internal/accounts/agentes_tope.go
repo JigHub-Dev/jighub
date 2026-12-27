@@ -11,7 +11,6 @@ package accounts
 import (
 	"context"
 	"errors"
-	"fmt"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -19,6 +18,7 @@ import (
 
 	"jighub/internal/audit"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // MaxAgentLimit es el tope más alto que se puede poner: más es un error al escribir.
@@ -42,7 +42,7 @@ func (s *Service) agentRoom(ctx context.Context, q *store.Queries, c Caller, per
 		return err
 	}
 	if int(n) >= limit {
-		return conflict("Llegaste al máximo de %d agentes activos por persona. No es cuestión de esperar: desactiva uno que no uses, o pide a la administración de esta instalación que te suba el tope.", limit)
+		return errCon1(KindConflict, textos.OrgAErrActiveAgents, limit)
 	}
 	return nil
 }
@@ -74,9 +74,10 @@ func (s *Service) agentDaily(ctx context.Context, q *store.Queries, c Caller) er
 	// Vuelve a caber cuando salgan de la ventana las que sobran.
 	retry := times[len(times)-s.AgentsPerDay].Time.Add(dailyWindow)
 	in, at := waitFor(retry, now)
-	return &Error{Kind: KindRate, Retry: retry.Sub(now), Msg: fmt.Sprintf("Llegaste al máximo de %d altas de agentes en 24 horas (cuentan los propios y los de organizaciones). "+
-		"Desactivar o quitar un agente no devuelve el cupo. Puedes volver a intentarlo dentro de %s (a las %s UTC). "+
-		"Es el mismo para todas las cuentas; solo lo puede subir la administración de esta instalación.", s.AgentsPerDay, in, at)}
+	perDay := s.AgentsPerDay
+	e := errVisto(KindRate, func(ctx context.Context) string { return textos.OrgAErrAgentsPerDay.T(ctx, perDay, in, at) })
+	e.Retry = retry.Sub(now)
+	return e
 }
 
 // AdminAgentLimit devuelve la persona, cuántos agentes activos tiene y el tope que se le puso (0: ninguno).
@@ -88,7 +89,7 @@ func (s *Service) AdminAgentLimit(ctx context.Context, c Caller, handle string) 
 		return u, 0, 0, err
 	}
 	if u.Kind != "person" {
-		return u, 0, 0, notFound("El tope de agentes es de las personas.")
+		return u, 0, 0, errFijo(KindNotFound, textos.OrgAErrLimitPeople)
 	}
 	n, err := s.q.CountActiveAgentsOfPerson(ctx, store.CountActiveAgentsOfPersonParams{UserID: u.ID})
 	if err != nil {
@@ -106,13 +107,13 @@ func (s *Service) AdminAgentLimit(ctx context.Context, c Caller, handle string) 
 func CheckAgentLimit(base, grant, n int) error {
 	switch {
 	case base <= 0:
-		return invalid("Esta instalación no tiene tope de agentes: no hay nada que subir.")
+		return errFijo(KindInvalid, textos.OrgAErrNoAgentLimit)
 	case n == 0 && grant == 0:
-		return conflict("Ya tiene el tope de la instalación.")
+		return errFijo(KindConflict, textos.OrgAErrAlreadyLimit)
 	case n != 0 && n <= base:
-		return invalid("El tope nuevo tiene que ser mayor que el de la instalación (%d).", base)
+		return errCon1(KindInvalid, textos.OrgAErrLimitTooLow, base)
 	case n > MaxAgentLimit:
-		return invalid("Ese tope es demasiado grande.")
+		return errFijo(KindInvalid, textos.OrgAErrLimitTooHigh)
 	}
 	return nil
 }

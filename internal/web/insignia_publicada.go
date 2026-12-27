@@ -10,13 +10,14 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
-	"strconv"
 
 	"jighub/internal/analysis"
 	"jighub/internal/audit"
 	"jighub/internal/authz"
 	"jighub/internal/community"
+	"jighub/internal/idioma"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 	"jighub/internal/web/vistas/vcodigo"
 	"jighub/internal/web/vistas/vcomunidad"
@@ -36,10 +37,10 @@ func init() {
 		p.HandleFunc("POST "+b+"/clave", s.project(s.writer(authz.ProjectSettings, s.badgeKeyNew)))
 		p.HandleFunc("POST "+b+"/clave/quitar", s.project(s.writer(authz.ProjectSettings, s.badgeKeyRemove)))
 	})
-	vbase.AuditLabels[audit.BadgePublished] = "Publicó una insignia"
-	vbase.AuditLabels[audit.BadgeUnpublished] = "Retiró una insignia publicada"
-	vbase.AuditLabels[audit.BadgeKeyCreated] = "Creó la clave de insignias"
-	vbase.AuditLabels[audit.BadgeKeyRemoved] = "Anuló la clave de insignias"
+	vbase.AuditText(audit.BadgePublished, textos.EntregaEAudInsigniaPublicada)
+	vbase.AuditText(audit.BadgeUnpublished, textos.EntregaEAudInsigniaRetirada)
+	vbase.AuditText(audit.BadgeKeyCreated, textos.EntregaEAudClaveInsignias)
+	vbase.AuditText(audit.BadgeKeyRemoved, textos.EntregaEAudClaveAnulada)
 }
 
 // publishedBadge es badgeAccess para las publicadas a mano: sin publicar no hay insignia para nadie; publicada, la ve quien
@@ -67,7 +68,7 @@ func (s *Server) publishedBadge(w http.ResponseWriter, r *http.Request, badge st
 		estilo = "plano"
 	case "plano-cuadrado":
 	default:
-		http.Error(w, "estilo desconocido: usa plano o plano-cuadrado", http.StatusBadRequest)
+		http.Error(w, textos.EntregaEEstiloDesconocido.T(ctx), http.StatusBadRequest)
 		return p, "", "", false
 	}
 	return p, estilo, cache, true
@@ -113,14 +114,14 @@ func (s *Server) coverageBadge(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	b, status := Badge{Kind: badgeCobertura, Label: "cobertura", Value: "sin datos"}, http.StatusOK
+	b, status := Badge{Kind: badgeCobertura, Label: textos.EntregaEInsCobertura.T(r.Context()), Value: textos.EntregaFInsSinDatos.T(r.Context())}, http.StatusOK
 	covered, total, err := s.analysis.CoverageTotals(r.Context(), p.ID)
 	switch {
 	case err != nil:
 		s.logErr(r, err)
 		b.Kind, status = badgeSinDatos, http.StatusServiceUnavailable
 	case total > 0:
-		b.Value = vcodigo.AnalysisPercent(covered, total)
+		b.Value = vcodigo.AnalysisPercent(idioma.Con(r.Context(), "es"), covered, total) // la insignia solo está en español
 	default:
 		b.Kind = badgeSinDatos
 	}
@@ -132,18 +133,15 @@ func (s *Server) proposalsBadge(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	b, status := Badge{Kind: badgePropuestas, Label: "propuestas", Value: "ninguna abierta"}, http.StatusOK
+	b, status := Badge{Kind: badgePropuestas, Label: textos.EntregaEInsPropuestas.T(r.Context()), Value: textos.EntregaEInsNingunaAbierta.T(r.Context())}, http.StatusOK
 	rows, err := s.q.CountProposals(r.Context(), p.ID)
 	if err != nil {
 		s.logErr(r, err)
-		b.Kind, b.Value, status = badgeSinDatos, "sin datos", http.StatusServiceUnavailable
+		b.Kind, b.Value, status = badgeSinDatos, textos.EntregaFInsSinDatos.T(r.Context()), http.StatusServiceUnavailable
 	}
 	for _, x := range rows {
 		if x.State == "open" && x.N > 0 {
-			b.Value = strconv.FormatInt(x.N, 10) + " abiertas"
-			if x.N == 1 {
-				b.Value = "1 abierta"
-			}
+			b.Value = textos.EntregaEInsAbiertas.T(r.Context(), int(x.N))
 		}
 	}
 	writeBadgeCached(w, r, RenderBadge(b, estilo), status, cache)
@@ -151,10 +149,13 @@ func (s *Server) proposalsBadge(w http.ResponseWriter, r *http.Request) {
 
 // ---- ajustes ----
 
-var manualBadgeTitles = []struct{ Key, Title string }{
-	{analysis.BadgeCoverage, "Cobertura"},
-	{analysis.BadgeProposals, "Propuestas abiertas"},
-	{analysis.BadgeGreen, "Estado del tronco"},
+var manualBadgeTitles = []struct {
+	Key   string
+	Title idioma.Texto
+}{
+	{analysis.BadgeCoverage, textos.EntregaEInsTituloCobertura},
+	{analysis.BadgeProposals, textos.EntregaEInsTituloAbiertas},
+	{analysis.BadgeGreen, textos.EntregaEInsTituloTronco},
 }
 
 func (s *Server) manualBadges(ctx context.Context, ref vbase.ProjectRef, public bool) vbase.ManualBadgesVM {
@@ -175,7 +176,7 @@ func (s *Server) manualBadges(ctx context.Context, ref vbase.ProjectRef, public 
 			continue
 		}
 		sh, _ := community.PublishedShield(s.abs(ref.Base()), ref.Project.Name, x.Key, "")
-		vm.Rows = append(vm.Rows, vbase.ManualBadgeRow{Key: x.Key, Title: x.Title, Markdown: sh.Markdown, Published: got.Has(x.Key)})
+		vm.Rows = append(vm.Rows, vbase.ManualBadgeRow{Key: x.Key, Title: x.Title.T(ctx), Markdown: sh.Markdown, Published: got.Has(x.Key)})
 	}
 	return vm
 }
@@ -187,14 +188,14 @@ func (s *Server) badgeSettingsDone(w http.ResponseWriter, r *http.Request, ref v
 	case err == nil:
 		s.finish(w, r, ref.Base()+"/ajustes", nil, done)
 	case errors.As(err, &agent):
-		s.fail(w, r, http.StatusForbidden, "No se cambió", agent.Msg)
+		s.fail(w, r, http.StatusForbidden, textos.EntregaENoSeCambio.T(r.Context()), agent.In(r.Context()))
 	case errors.Is(err, analysis.ErrBadge):
-		s.fail(w, r, http.StatusUnprocessableEntity, "No se cambió", err.Error())
+		s.fail(w, r, http.StatusUnprocessableEntity, textos.EntregaENoSeCambio.T(r.Context()), idioma.Mensaje(r.Context(), err))
 	case errors.Is(err, analysis.ErrNotFound):
-		s.finish(w, r, ref.Base()+"/ajustes", nil, "Ya no había clave.")
+		s.finish(w, r, ref.Base()+"/ajustes", nil, textos.EntregaEYaNoHabiaClave.T(r.Context()))
 	default:
 		s.logErr(r, err)
-		s.fail(w, r, http.StatusInternalServerError, "No se guardó", "Es un fallo nuestro; inténtalo de nuevo.")
+		s.fail(w, r, http.StatusInternalServerError, textos.EntregaENoSeGuardo.T(r.Context()), textos.EntregaEFalloNuestro.T(r.Context()))
 	}
 }
 
@@ -202,15 +203,15 @@ func (s *Server) badgePublish(w http.ResponseWriter, r *http.Request, ref vbase.
 	if !s.formOrFail(w, r) {
 		return
 	}
-	on, done := r.PostFormValue("publicar") == "1", "Insignia retirada: ya no se sirve."
+	on, done := r.PostFormValue("publicar") == "1", textos.EntregaEInsRetirada.T(r.Context())
 	if on {
-		done = "Insignia publicada."
+		done = textos.EntregaEInsPublicadaOk.T(r.Context())
 	}
 	s.badgeSettingsDone(w, r, ref, s.analysis.SetBadge(r.Context(), ref.Project, r.PostFormValue("insignia"), on, authz.ActorOf(u), clientIP(r)), done)
 }
 
 func (s *Server) badgeKeyRemove(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u store.User) {
-	s.badgeSettingsDone(w, r, ref, s.analysis.RemoveBadgeKey(r.Context(), ref.Project, authz.ActorOf(u), clientIP(r)), "Clave anulada.")
+	s.badgeSettingsDone(w, r, ref, s.analysis.RemoveBadgeKey(r.Context(), ref.Project, authz.ActorOf(u), clientIP(r)), textos.EntregaEClaveAnulada.T(r.Context()))
 }
 
 func (s *Server) badgeKeyNew(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u store.User) {
@@ -219,7 +220,7 @@ func (s *Server) badgeKeyNew(w http.ResponseWriter, r *http.Request, ref vbase.P
 		s.badgeSettingsDone(w, r, ref, err, "")
 		return
 	}
-	base, _, ok := s.settingsBase(w, r, ref, &u, "general", "Clave de insignias")
+	base, _, ok := s.settingsBase(w, r, ref, &u, "general", textos.EntregaEClaveDeInsignias.T(r.Context()))
 	if !ok {
 		return
 	}

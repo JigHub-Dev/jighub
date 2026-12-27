@@ -15,9 +15,11 @@ import (
 	"jighub/internal/conv"
 	"jighub/internal/db"
 	"jighub/internal/diferido"
+	"jighub/internal/idioma"
 	"jighub/internal/notify"
 	"jighub/internal/papelera"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // Filtros guardados (docs/diseno/FILTROS-GUARDADOS.md): búsquedas de issues con nombre, propias o compartidas con el proyecto, y
@@ -36,15 +38,15 @@ const (
 )
 
 var (
-	ErrFilter           = errors.New("ese filtro no existe")
-	ErrFilterName       = errors.New("el nombre del filtro debe tener entre 1 y 60 caracteres")
-	ErrFilterSearch     = errors.New("la búsqueda del filtro debe tener entre 1 y 500 caracteres")
-	ErrFilterTerms      = errors.New("son demasiados valores: como mucho 20 en cada calificador")
-	ErrFilterTaken      = errors.New("ya hay un filtro con ese nombre")
-	ErrFilterLimit      = errors.New("llegaste al máximo de 20 filtros en esta lista: borra alguno para guardar otro")
-	ErrFilterTriage     = errors.New("los filtros compartidos los cambia quien puede clasificar issues (rol Contribuidor o superior)")
-	ErrFilterAlertLimit = errors.New("ya tienes 10 filtros con aviso en este proyecto: apaga alguno")
-	ErrFilterBroad      = errors.New("ese filtro tiene más de 500 issues: estréchalo para activar el aviso")
+	ErrFilter           = idioma.NuevoError(textos.IssuesEFiltroNoExiste)
+	ErrFilterName       = idioma.NuevoError(textos.IssuesEFiltroNombre)
+	ErrFilterSearch     = idioma.NuevoError(textos.IssuesEFiltroBusqueda)
+	ErrFilterTerms      = idioma.NuevoError(textos.IssuesEFiltroValores)
+	ErrFilterTaken      = idioma.NuevoError(textos.IssuesEFiltroRepetido)
+	ErrFilterLimit      = idioma.NuevoError(textos.IssuesEFiltroTope)
+	ErrFilterTriage     = idioma.NuevoError(textos.IssuesEFiltroTriaje)
+	ErrFilterAlertLimit = idioma.NuevoError(textos.IssuesEFiltroAvisos)
+	ErrFilterBroad      = idioma.NuevoError(textos.IssuesEFiltroAncho)
 	ErrFilterToken      = errors.New("con este token no se puede encender un aviso: usa uno personal o de agente que siga vigente")
 )
 

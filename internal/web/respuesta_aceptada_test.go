@@ -49,5 +49,5 @@ func TestAvisoDeRespuestaAceptada(t *testing.T) {
 		t.Fatalf("avisos a quien marcó: %d", n)
 	}
 	e.cookie = deLuis
-	expect(t, e.get(t, "/para-mirar"), 200, "aceptó tu respuesta en")
+	expect(t, e.get(t, "/avisos"), 200, "aceptó tu respuesta en")
 }

@@ -1,5 +1,11 @@
 package vbase
 
+import (
+	"context"
+
+	"jighub/internal/textos"
+)
+
 // swarmHaltVM es el estado de parada que enseña la pantalla Enjambre.
 type SwarmHaltVM struct {
 	Halted bool
@@ -9,14 +15,14 @@ type SwarmHaltVM struct {
 }
 
 // Note dice desde cuándo, quién y por qué.
-func (h SwarmHaltVM) Note() string {
-	note := "Desde " + h.Since
+func (h SwarmHaltVM) Note(ctx context.Context) string {
+	note := textos.EnjambreParteDesdeCuando.T(ctx, h.Since)
 	if h.By != "" {
-		note += ", por @" + h.By
+		note += textos.EnjambrePartePorQuien.T(ctx, h.By)
 	}
 	note += "."
 	if h.Reason != "" {
-		note += " Motivo: " + h.Reason
+		note += " " + textos.EnjambreParteConMotivo.T(ctx, h.Reason)
 	}
 	return note
 }

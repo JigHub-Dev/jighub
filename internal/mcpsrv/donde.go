@@ -27,6 +27,7 @@ type shippedIn struct {
 
 func registerShipped(srv *mcp.Server, s *session) {
 	add(srv, "where_is_change", "Dónde está ya un cambio", "De un @N de principal: desde qué versión publicada va incluido, qué troncos de versión lo tienen y, a miembros, en qué entornos está. Para saber si un arreglo ya llegó a quien lo necesita.", true, s.whereIsChange)
+	registerWeakened(srv, s) // pruebas_debilitadas.go
 	add(srv, "change_missing", "Qué le falta a un cambio", "De un @N entrado, qué falta: verificación, comprobaciones, reparos, hilos, revisiones y entornos. Úsala tras entrar.", true, s.changeMissing)
 }
 

@@ -14,6 +14,8 @@ import (
 	"strings"
 
 	"jighub/internal/ajeno"
+	"jighub/internal/idioma"
+	"jighub/internal/textos"
 )
 
 const (
@@ -157,7 +159,7 @@ func each(b []byte, item func(*json.Decoder) error) error {
 		return err
 	}
 	if t != json.Delim('[') {
-		return errors.New("se esperaba una lista")
+		return errNotList
 	}
 	for dec.More() {
 		if err := item(dec); err != nil {
@@ -221,7 +223,40 @@ func (m *multiline) UnmarshalJSON(b []byte) error {
 	return nil
 }
 
-// Parse lee un notebook. Un archivo que no es JSON, o que no es nbformat 4, es un error con un texto para mostrar.
+var (
+	es         = idioma.Con(context.Background(), "es")
+	errNotList = idioma.NuevoError(textos.CodigoEditarEsperabaLista)
+)
+
+// readError es un motivo, con datos, por el que no se lee un notebook.
+type readError struct{ say func(context.Context) string }
+
+func (e *readError) Error() string { return e.say(es) }
+
+// Message es lo que hay que enseñar de err en el idioma de ctx; err.Error() sigue en español.
+func Message(ctx context.Context, err error) string {
+	var re *readError
+	if errors.As(err, &re) {
+		return re.say(ctx)
+	}
+	return idioma.Mensaje(ctx, err)
+}
+
+// NoteIn es un Output.Note en el idioma de ctx. Note va en español, que es lo que leen la API y jh.
+func NoteIn(ctx context.Context, note string) string {
+	also := textos.CodigoEditarNbTraeHTML
+	if head, ok := strings.CutSuffix(note, " "+also.En(idioma.ES)); ok {
+		return NoteIn(ctx, head) + " " + also.T(ctx)
+	}
+	for _, t := range []idioma.Texto{also, textos.CodigoEditarNbSalida, textos.CodigoEditarNbError, textos.CodigoEditarNbImagen, textos.CodigoEditarNbEsHTML} {
+		if note == t.En(idioma.ES) {
+			return t.T(ctx)
+		}
+	}
+	return note
+}
+
+// Parse lee un notebook. Un archivo que no es JSON, o que no es nbformat 4, es un error con un texto para mostrar (Message).
 func Parse(data []byte) (*Notebook, error) {
 	return ajeno.Analizar(context.Background(), "notebook", len(data), ajeno.Tope, ajeno.Plazo, func() (*Notebook, error) { return parseHere(data) })
 }
@@ -230,13 +265,14 @@ func parseHere(data []byte) (*Notebook, error) {
 	data = bytes.TrimPrefix(data, []byte("\xef\xbb\xbf"))
 	var raw rawNB
 	if err := json.Unmarshal(data, &raw); err != nil {
-		return nil, fmt.Errorf("no es JSON válido: %v", err)
+		return nil, &readError{func(ctx context.Context) string { return textos.CodigoEditarNoJSON.T(ctx, Message(ctx, err)) }}
 	}
 	if raw.Format == nil {
-		return nil, fmt.Errorf("falta nbformat: no parece un notebook de Jupyter")
+		return nil, idioma.NuevoError(textos.CodigoEditarFaltaNbformat)
 	}
 	if *raw.Format < 4 {
-		return nil, fmt.Errorf("nbformat %d: solo se leen los notebooks de la versión 4 en adelante", *raw.Format)
+		format := *raw.Format
+		return nil, &readError{func(ctx context.Context) string { return textos.CodigoEditarNbformatViejo.T(ctx, format) }}
 	}
 	nb := &Notebook{Version: fmt.Sprintf("%d.%d", *raw.Format, raw.Minor), Total: raw.Cells.total, Lang: language(raw.Metadata)}
 	images := 0
@@ -294,7 +330,7 @@ func output(ro rawOutput, images *int) (Output, bool) {
 		o := Output{Kind: OutText, Stream: ro.Name}
 		o.Text, o.Truncated = clip(StripANSI(string(ro.Text)))
 		if o.Truncated {
-			o.Note = "Salida recortada a los primeros 200 KB."
+			o.Note = textos.CodigoEditarNbSalida.En(idioma.ES)
 		}
 		return o, o.Text != ""
 	case "error":
@@ -304,7 +340,7 @@ func output(ro rawOutput, images *int) (Output, bool) {
 		o.Value, cutValue = clip(StripANSI(ro.EValue))
 		o.Text, cutText = clip(StripANSI(string(ro.Traceback)))
 		if o.Truncated = cutName || cutValue || cutText; o.Truncated {
-			o.Note = "Error recortado a los primeros 200 KB de cada parte."
+			o.Note = textos.CodigoEditarNbError.En(idioma.ES)
 		}
 		return o, true
 	case "execute_result", "display_data", "update_display_data":
@@ -316,7 +352,7 @@ func output(ro rawOutput, images *int) (Output, bool) {
 			if v, ok := ro.Data[mime]; ok {
 				m, b64, ok := checkImage(mime, string(v), images)
 				if !ok {
-					return Output{Kind: OutOmit, Exec: exec, Note: "Imagen omitida: es inválida o demasiado grande."}, true
+					return Output{Kind: OutOmit, Exec: exec, Note: textos.CodigoEditarNbImagen.En(idioma.ES)}, true
 				}
 				return Output{Kind: OutImage, Mime: m, B64: b64, Exec: exec}, true
 			}
@@ -336,10 +372,10 @@ func output(ro rawOutput, images *int) (Output, bool) {
 			o := Output{Kind: OutText, Exec: exec, Table: table}
 			o.Text, o.Truncated = clip(StripANSI(string(v)))
 			if o.Truncated {
-				o.Note = "Salida recortada a los primeros 200 KB."
+				o.Note = textos.CodigoEditarNbSalida.En(idioma.ES)
 			}
 			if _, html := ro.Data["text/html"]; html && table == nil {
-				o.Note = strings.TrimSpace(o.Note + " También trae HTML, que no se muestra.")
+				o.Note = strings.TrimSpace(o.Note + " " + textos.CodigoEditarNbTraeHTML.En(idioma.ES))
 			}
 			return o, true
 		}
@@ -349,7 +385,7 @@ func output(ro rawOutput, images *int) (Output, bool) {
 			return o, true
 		}
 		if len(ro.Data) > 0 {
-			return Output{Kind: OutHTML, Exec: exec, Note: "Esta salida es HTML u otro formato que no se muestra."}, true
+			return Output{Kind: OutHTML, Exec: exec, Note: textos.CodigoEditarNbEsHTML.En(idioma.ES)}, true
 		}
 	}
 	return Output{}, false
@@ -375,7 +411,7 @@ func richOutput(data map[string]multiline) (Output, bool) {
 			o := Output{Kind: OutText}
 			o.Text, o.Truncated = clip(b.String())
 			if o.Truncated {
-				o.Note = "Salida recortada a los primeros 200 KB."
+				o.Note = textos.CodigoEditarNbSalida.En(idioma.ES)
 			}
 			return o, true
 		}

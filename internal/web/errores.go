@@ -9,10 +9,12 @@ import (
 	"strings"
 
 	"jighub/internal/auth"
+	"jighub/internal/idioma"
 	"jighub/internal/jigd"
 	"jighub/internal/obs"
 	"jighub/internal/sobrecarga"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/tope"
 	"jighub/internal/web/vistas/vbase"
 )
@@ -34,9 +36,6 @@ func unreadSessionError(r *http.Request, code int, head, detail string) vbase.Er
 	return vbase.ErrVM{Page: vbase.Page{Title: head, SesionSinLeer: true}, Code: code, Head: head, Detail: detail, Back: back}
 }
 
-// failGeneric es lo que lee cualquiera cuando el fallo es nuestro: el detalle del error no le sirve y puede contar de más.
-const failGeneric = "Es un fallo de jighub, no tuyo. Recarga la página; si vuelve a pasar, avisa a quien administra esta instalación y dale el identificador del fallo."
-
 // errorVM arma la página de error. tech solo llega a quien administra la instalación.
 func (s *Server) errorVM(r *http.Request, code int, head, detail, tech string) vbase.ErrVM {
 	vm := vbase.ErrVM{Page: vbase.Page{Title: head}, Code: code, Head: head, Detail: detail}
@@ -57,9 +56,23 @@ func (s *Server) errorVM(r *http.Request, code int, head, detail, tech string) v
 // ownFault anota en el registro un fallo nuestro y devuelve lo que lee la persona: la frase y el identificador de la petición,
 // con el que quien administra lo encuentra. El error nunca sale en la respuesta.
 func ownFault(ctx context.Context, msg string, err error) string {
+	msg = ourText(ctx, msg)
 	slog.ErrorContext(ctx, "fallo al atender", "aviso", msg, "error", err)
 	if id := obs.RequestID(ctx); id != "" {
-		msg += " Identificador del fallo: " + id + "."
+		msg += textos.ProyectoVariosIdentificadorFallo.T(ctx, id)
+	}
+	return msg
+}
+
+// ourText traduce las frases fijas que otros archivos pasan como texto (formNotSaved y las de passkey).
+func ourText(ctx context.Context, msg string) string {
+	switch msg {
+	case formNotSaved:
+		return textos.ProyectoVariosNoPudimosGuardar.T(ctx)
+	case ceremonyNotStarted:
+		return textos.ProyectoVariosPasskeyNoEmpezada.T(ctx)
+	case ceremonyNotDone:
+		return textos.ProyectoVariosPasskeyNoTerminada.T(ctx)
 	}
 	return msg
 }
@@ -67,59 +80,52 @@ func ownFault(ctx context.Context, msg string, err error) string {
 // messageFor es el texto de un error escrito para la persona; de cualquier otro, `ours`.
 func messageFor(ctx context.Context, err error, ours string) string {
 	if isUserFacing(err) {
-		return err.Error()
+		return idioma.Mensaje(ctx, err)
 	}
 	return ownFault(ctx, ours, err)
 }
 
 // keptText es el aviso de un formulario rechazado que se vuelve a pintar con lo escrito.
 func keptText(why string) string {
+	return keptTextIn(idioma.Con(context.Background(), string(idioma.ES)), why)
+}
+
+// keptTextIn es keptText en el idioma de ctx.
+func keptTextIn(ctx context.Context, why string) string {
 	if !strings.HasSuffix(why, ".") {
 		why += "."
 	}
-	return why + " No se guardó; tus cambios siguen en el formulario."
+	return why + textos.ProyectoVariosSigueEnFormulario.T(ctx)
 }
 
-// partSaved es un fallo después de que una parte del formulario ya quedara guardada.
-type partSaved struct{ error }
-
-func (p partSaved) Unwrap() error { return p.error }
-
-// notSaved es el aviso de un formulario que no se guardó, entero o en parte, y que se vuelve a pintar con lo escrito.
+// notSaved es el aviso de un formulario que no se guardó y que se vuelve a pintar con lo escrito.
 func notSaved(ctx context.Context, err error) string {
-	why := messageFor(ctx, err, formNotSaved)
-	var p partSaved
-	if !errors.As(err, &p) {
-		return keptText(why)
-	}
-	if !strings.HasSuffix(why, ".") {
-		why += "."
-	}
-	return why + " Una parte ya quedó guardada; tus cambios siguen en el formulario."
+	return keptTextIn(ctx, messageFor(ctx, err, formNotSaved))
 }
 
-const formNotSaved = "No pudimos guardar. Es un fallo nuestro; inténtalo de nuevo."
+var formNotSaved = textos.ProyectoVariosNoPudimosGuardar.En(idioma.ES)
 
 // ceremonyFail contesta en JSON a una ceremonia de passkey que no pasó. status es el de un motivo que la persona puede leer.
 func (s *Server) ceremonyFail(w http.ResponseWriter, r *http.Request, status int, err error, ours string) {
 	msg := ""
 	switch {
 	case errors.Is(err, auth.ErrSinPasskeys):
-		status, msg = http.StatusConflict, auth.ErrSinPasskeys.Error()
+		status, msg = http.StatusConflict, idioma.Mensaje(r.Context(), auth.ErrSinPasskeys)
 	case errors.Is(err, auth.ErrPasskey): // lo que añade la biblioteca es técnico
 		slog.InfoContext(r.Context(), "passkey no verificada", "error", err)
-		msg = auth.ErrPasskey.Error()
+		msg = idioma.Mensaje(r.Context(), auth.ErrPasskey)
 	case isUserFacing(err), errors.Is(err, auth.ErrSetupClosed), errors.Is(err, auth.ErrInviteClosed), errors.Is(err, auth.ErrNeedProvenEmail), errors.Is(err, auth.ErrDomainNotAllowed):
-		msg = err.Error()
+		msg = idioma.Mensaje(r.Context(), err)
 	default:
 		status, msg = http.StatusInternalServerError, ownFault(r.Context(), ours, err)
 	}
 	s.writeJSON(w, status, map[string]string{"error": msg})
 }
 
-const (
-	ceremonyNotStarted = "No pudimos empezar la comprobación de la passkey. Es un fallo nuestro; inténtalo en unos minutos."
-	ceremonyNotDone    = "No pudimos terminar la comprobación de la passkey. Es un fallo nuestro; vuelve a intentarlo en un momento."
+// Van en español y ownFault las traduce al enseñarlas.
+var (
+	ceremonyNotStarted = textos.ProyectoVariosPasskeyNoEmpezada.En(idioma.ES)
+	ceremonyNotDone    = textos.ProyectoVariosPasskeyNoTerminada.En(idioma.ES)
 )
 
 // hiloIlegible es la respuesta de una escritura que se guardó pero cuyo hilo no se pudo volver a leer: nunca sale con un 2xx,
@@ -129,7 +135,7 @@ type hiloIlegible struct {
 }
 
 func unreadThread(ctx context.Context, err error) hiloIlegible {
-	return hiloIlegible{ownFault(ctx, "Se guardó, pero no pudimos volver a leerlo. Recarga antes de enviarlo otra vez.", err)}
+	return hiloIlegible{ownFault(ctx, textos.ProyectoVariosGuardadoSinLeer.T(ctx), err)}
 }
 
 // writeThread escribe el hilo repintado tras una escritura.
@@ -143,7 +149,7 @@ func (s *Server) writeThread(w http.ResponseWriter, status int, v any) {
 // fail pinta la página de error. En un 500 o un 502 el detalle de quien llama es técnico: va al registro y a quien administra.
 func (s *Server) fail(w http.ResponseWriter, r *http.Request, code int, head, detail string) {
 	if code >= http.StatusInternalServerError && sobrecarga.TimedOut(r.Context()) { // el plazo del freno, no un fallo nuestro
-		code, head, detail = http.StatusServiceUnavailable, "Tardó demasiado", sobrecarga.Code.TimeoutMessage()
+		code, head, detail = http.StatusServiceUnavailable, textos.ProyectoVariosTardoDemasiado.T(r.Context()), sobrecarga.Code.TimeoutMessageIn(r.Context())
 		tope.SetRetryAfter(w.Header(), sobrecarga.RetryAfter)
 		r = afterTimeout(r)
 	}
@@ -154,15 +160,16 @@ func (s *Server) fail(w http.ResponseWriter, r *http.Request, code int, head, de
 	// Un 500 porque jigd se cortó o no contesta no es «un fallo de jighub»: se dice qué pasó y si pudo quedar hecho.
 	if lost := jigd.Unanswered(r.Context()); lost != nil && (code == http.StatusInternalServerError || code == http.StatusBadGateway) {
 		slog.ErrorContext(r.Context(), "página de error por jigd sin respuesta", "titular", head, "detalle", detail, "error", lost)
-		code, head, detail = http.StatusServiceUnavailable, "El proyecto no responde ahora", jigd.Plain(lost)
+		code, head, detail = http.StatusServiceUnavailable, textos.ProyectoVariosNoResponde.T(r.Context()), jigd.PlainIn(r.Context(), lost)
 		if jigd.MaybeDone(lost) {
-			head = "No sabemos si se hizo"
+			head = textos.ProyectoVariosNoSabemosSiSeHizo.T(r.Context())
 		}
 	}
 	tech := ""
 	if code == http.StatusInternalServerError || code == http.StatusBadGateway {
 		slog.ErrorContext(r.Context(), "página de error", "código", code, "titular", head, "detalle", detail)
-		detail, tech = failGeneric, detail
+		// failGeneric: lo que lee cualquiera cuando el fallo es nuestro; el detalle no le sirve y puede contar de más.
+		detail, tech = textos.ProyectoVariosFalloDeJighub.T(r.Context()), detail
 	}
 	s.renderError(w, r, s.errorVM(r, code, head, detail, tech))
 }

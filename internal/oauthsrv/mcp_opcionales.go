@@ -16,7 +16,7 @@ import (
 // mcpOptional es lo que se puede dejar así.
 var mcpOptional = []authz.Action{authz.ProjectComment, authz.ProjectPropose, authz.ProjectLand, authz.ProjectChecks, authz.ProjectDeploy,
 	authz.ProjectApprove, authz.ProjectSettings, authz.ProjectVisibility, authz.ProjectArchive, authz.ProjectRename,
-	authz.ProjectCreate, authz.OrgProjectCreate, authz.UserNotifications, authz.UserCommunity, authz.UserSnippets,
+	authz.ProjectCreate, authz.OrgProjectCreate, authz.UserNotifications, authz.UserCommunity,
 	authz.OrgCollections, authz.UserProfile,
 	authz.OrgInvites, authz.ProjectInvites, authz.OrgProperties,
 	authz.AccountSessions, authz.OrgExport, authz.OrgTeams, authz.OrgAnnounce, authz.UserBlocks,
@@ -72,7 +72,7 @@ func (s *Service) capExtras(ctx context.Context, registered []string, perms []au
 	if !slices.ContainsFunc(perms, func(p authz.Action) bool { return !contains(registered, string(p)) }) {
 		return caps, nil
 	}
-	orgs, err := s.q.OAuthOrgsRequiringApproval(rls.Maintenance(ctx, "token de un cliente MCP: organizaciones que aprueban sus aplicaciones"))
+	orgs, err := s.q.OAuthOrgsRequiringApproval(rls.Maintenance(ctx, "token de un cliente MCP: organizaciones que aprueban sus aplicaciones")) // idioma: no
 	if err != nil {
 		return nil, err
 	}

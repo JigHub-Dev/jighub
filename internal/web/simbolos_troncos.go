@@ -16,6 +16,7 @@ import (
 	"jighub/internal/highlight"
 	"jighub/internal/store"
 	"jighub/internal/symbols"
+	"jighub/internal/textos"
 	"jighub/internal/tope"
 	"jighub/internal/web/vistas/vbase"
 	"jighub/internal/web/vistas/vcodigo"
@@ -38,18 +39,18 @@ func (s *Server) symbolsTrunkPage(w http.ResponseWriter, r *http.Request, ref vb
 		_, n, tip, ok := parseTxRef(raw, name)
 		switch {
 		case !ok:
-			s.fail(w, r, http.StatusBadRequest, "Eso no es un @N", "Escribe el número de un cambio, por ejemplo @35.")
+			s.fail(w, r, http.StatusBadRequest, textos.RevisionTroncoNoEsN.T(ctx), textos.RevisionTroncoEscribeN.T(ctx))
 			return
 		case tip:
 		case n > info.Tip:
-			s.fail(w, r, http.StatusNotFound, "Ese @"+strconv.FormatUint(n, 10)+" todavía no existe", "El tronco "+name+" va en @"+strconv.FormatUint(info.Tip, 10)+".")
+			s.fail(w, r, http.StatusNotFound, textos.RevisionTroncoEseNNoExiste.T(ctx, n), textos.RevisionTroncoElTroncoVaEn.T(ctx, name, info.Tip))
 			return
 		default:
 			tx = n
 		}
 	}
 	ctx, ref = inTrunk(ctx, ref, name)
-	pg, err := s.projectPage(ctx, ref, u, "codigo", "Símbolos", vbase.Crumb{Label: "Símbolos"})
+	pg, err := s.projectPage(ctx, ref, u, "codigo", textos.RevisionTroncoSimbolos.T(ctx), vbase.Crumb{Label: textos.RevisionTroncoSimbolos.T(ctx)})
 	if err != nil {
 		s.jigdFail(w, r, err)
 		return
@@ -63,7 +64,7 @@ func (s *Server) symbolsTrunkPage(w http.ResponseWriter, r *http.Request, ref vb
 	query := symbols.Query{Text: text, Contains: vm.Contains, Limit: symSearchLimit + 1}
 	kind, lang := q.Get("tipo"), q.Get("lenguaje")
 	for _, k := range symbols.Kinds {
-		vm.Kinds = append(vm.Kinds, vcodigo.SymOpt{Value: k, Label: symKindLabel(k), On: k == kind})
+		vm.Kinds = append(vm.Kinds, vcodigo.SymOpt{Value: k, Label: symKindLabelIn(ctx, k), On: k == kind})
 		if k == kind {
 			query.Kinds = []string{k}
 		}
@@ -86,7 +87,7 @@ func (s *Server) symbolsTrunkPage(w http.ResponseWriter, r *http.Request, ref vb
 	switch {
 	case errors.Is(err, symbols.ErrTrunkBusy), errors.Is(err, context.DeadlineExceeded):
 		w.Header().Set("Retry-After", "5")
-		s.fail(w, r, http.StatusServiceUnavailable, "El índice de este tronco se está haciendo", "Vuelve a cargar en unos segundos.")
+		s.fail(w, r, http.StatusServiceUnavailable, textos.RevisionTroncoIndiceHaciendose.T(ctx), textos.RevisionTroncoRecargaSegundos.T(ctx))
 		return
 	case err != nil:
 		s.jigdFail(w, r, err)
@@ -98,7 +99,7 @@ func (s *Server) symbolsTrunkPage(w http.ResponseWriter, r *http.Request, ref vb
 		if len(defs) > symSearchLimit {
 			vm.More, defs = true, defs[:symSearchLimit]
 		}
-		vm.Rows = e.rows(defs, "")
+		vm.Rows = symInLang(ctx, e.rows(defs, ""))
 		for _, d := range defs {
 			if strings.EqualFold(d.Name, text) && (vm.Exact == "" || d.Name == text) {
 				vm.Exact = d.Name
@@ -109,7 +110,7 @@ func (s *Server) symbolsTrunkPage(w http.ResponseWriter, r *http.Request, ref vb
 			vm.Refs = &refs
 		}
 	}
-	vm.Title = "Símbolos de " + name + " · " + ref.Project.Name
+	vm.Title = textos.RevisionTroncoSimbolosDe.T(ctx, name) + " · " + ref.Project.Name
 	if text != "" {
 		vm.Title = text + " · " + vm.Title
 	}
@@ -166,7 +167,7 @@ func (s *Server) symTrunkPanel(w http.ResponseWriter, r *http.Request, ref vbase
 	if raw := strings.TrimSpace(r.URL.Query().Get("en")); raw != "" {
 		_, n, tip, ok := parseTxRef(raw, name)
 		if !ok || !tip && n > info.Tip {
-			s.fail(w, r, http.StatusBadRequest, "Eso no es un @N de "+name, "El tronco va en @"+strconv.FormatUint(info.Tip, 10)+".")
+			s.fail(w, r, http.StatusBadRequest, textos.RevisionTroncoNoEsNDe.T(ctx, name), textos.RevisionTroncoVaEn.T(ctx, info.Tip))
 			return ctx, symEnv{}, nil, false
 		}
 		if !tip {
@@ -185,7 +186,7 @@ func (s *Server) symTrunkPanel(w http.ResponseWriter, r *http.Request, ref vbase
 	switch {
 	case errors.Is(err, symbols.ErrTrunkBusy), errors.Is(err, context.DeadlineExceeded):
 		w.Header().Set("Retry-After", "5")
-		s.fail(w, r, http.StatusServiceUnavailable, "El índice de este tronco se está haciendo", "Vuelve a cargar en unos segundos.")
+		s.fail(w, r, http.StatusServiceUnavailable, textos.RevisionTroncoIndiceHaciendose.T(ctx), textos.RevisionTroncoRecargaSegundos.T(ctx))
 		return ctx, e, nil, false
 	case err != nil:
 		s.jigdFail(w, r, err)
@@ -198,7 +199,7 @@ func (s *Server) symTrunkPanel(w http.ResponseWriter, r *http.Request, ref vbase
 func (s *Server) symbolsTrunkDefs(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, trunk string) {
 	name := r.URL.Query().Get("nombre")
 	if !symbols.ValidName(name) {
-		s.fail(w, r, http.StatusBadRequest, "Ese nombre no es un identificador", "Los símbolos son nombres de programa: letras, dígitos y guion bajo.")
+		s.fail(w, r, http.StatusBadRequest, textos.RevisionTroncoNoIdentificador.T(r.Context()), textos.RevisionTroncoSimbolosSon.T(r.Context()))
 		return
 	}
 	ctx, e, ix, ok := s.symTrunkPanel(w, r, ref, trunk)
@@ -223,7 +224,7 @@ func (s *Server) symbolsTrunkDefs(w http.ResponseWriter, r *http.Request, ref vb
 		txs[i] = d.Tx
 	}
 	changes := s.symService().TrunkChanges(ctx, ref.Project, trunk, txs)
-	vm.Rows = e.rows(defs, here)
+	vm.Rows = symInLang(ctx, e.rows(defs, here))
 	for i := range vm.Rows {
 		if c, ok := changes[defs[i].Tx]; ok {
 			vm.Rows[i].Why = e.why(c)
@@ -243,7 +244,7 @@ func (s *Server) symbolsTrunkDefs(w http.ResponseWriter, r *http.Request, ref vb
 func (s *Server) symbolsTrunkRefsPanel(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, trunk string) {
 	name := r.URL.Query().Get("nombre")
 	if !symbols.ValidName(name) {
-		s.fail(w, r, http.StatusBadRequest, "Ese nombre no es un identificador", "Los símbolos son nombres de programa: letras, dígitos y guion bajo.")
+		s.fail(w, r, http.StatusBadRequest, textos.RevisionTroncoNoIdentificador.T(r.Context()), textos.RevisionTroncoSimbolosSon.T(r.Context()))
 		return
 	}
 	ctx, e, ix, ok := s.symTrunkPanel(w, r, ref, trunk)
@@ -277,12 +278,12 @@ func (s *Server) symbolsTrunkOutline(w http.ResponseWriter, r *http.Request, ref
 			syms, err = s.symService().FileAt(ctx, ref.Project, trunk, rel, tx, file.Size)
 		}
 		if err != nil {
-			vm.Err = "No pudimos leer los símbolos de este archivo."
+			vm.Err = textos.RevisionTroncoNoLeerSimbolos.T(ctx)
 		}
 		vm.Skip = syms.Skip
 		vm.Imports = s.outlineImports(ctx, ref.Project, vbase.CodeLinks{Base: ref.Base(), Trunk: trunk, Tx: tx}, rel)
 		for _, sy := range syms.Symbols {
-			vm.Rows = append(vm.Rows, vcodigo.SymOutlineRow{Name: sy.Name, Kind: sy.Kind, KindLabel: symKindLabel(sy.Kind), Line: sy.Line, Scope: sy.Scope, Sig: sy.Sig,
+			vm.Rows = append(vm.Rows, vcodigo.SymOutlineRow{Name: sy.Name, Kind: sy.Kind, KindLabel: symKindLabelIn(ctx, sy.Kind), Line: sy.Line, Scope: sy.Scope, Sig: sy.Sig,
 				CallsURL: symCallsURL(ref.Base(), trunk, tx, sy.Name, sy.Kind, rel, sy.Line)})
 		}
 	}
@@ -298,7 +299,7 @@ func (s *Server) symTrunkRefs(ctx context.Context, e symEnv, ix *symbols.TrunkIn
 	defer cancel()
 	refs, err := svc.TrunkReferences(dctx, p, ix, name, "", symbols.RefLimits{Files: symMaxRefFiles, PerFile: symMaxPerFile, Total: symMaxRefTotal})
 	if err != nil {
-		vm.Err = "No pudimos leer el índice de referencias."
+		vm.Err = textos.RevisionTroncoNoLeerReferencias.T(ctx)
 		return vm
 	}
 	vm.Total, vm.MoreFiles, vm.Capped = refs.Total, refs.MoreFiles, refs.Capped
@@ -319,7 +320,7 @@ func (s *Server) symTrunkRefs(ctx context.Context, e symEnv, ix *symbols.TrunkIn
 	}
 	s.finishRefWhys(ctx, p.ID, vm.Files)
 	if refs.Failed && len(vm.Files) == 0 {
-		vm.Err = "No pudimos leer los archivos donde aparece. Vuelve a cargar en unos segundos."
+		vm.Err = textos.RevisionTroncoNoLeerApariciones.T(ctx)
 	}
 	return vm
 }

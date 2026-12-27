@@ -9,8 +9,10 @@ import (
 
 	"jighub/internal/audit"
 	"jighub/internal/authz"
+	"jighub/internal/idioma"
 	"jighub/internal/releases"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 	"jighub/internal/web/vistas/vrevision"
 )
@@ -21,12 +23,12 @@ func init() {
 		p.HandleFunc("GET "+b, s.project(s.noteSettingsPage))
 		p.HandleFunc("POST "+b, s.project(s.writer(authz.ProjectSettings, s.noteSettingsSave)))
 	})
-	vbase.AuditLabels[audit.ReleaseNotesSettings] = "Cambió cómo se escriben las notas de versión"
+	vbase.AuditText(audit.ReleaseNotesSettings, textos.RevisionUnionAudNotasVersion)
 }
 
 // noteSettingsVM arma la pantalla con lo guardado. ok=false: ya respondió.
 func (s *Server) noteSettingsVM(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) (vrevision.NoteSettingsVM, bool) {
-	base, _, ok := s.settingsBase(w, r, ref, u, "notas", "Notas de versión")
+	base, _, ok := s.settingsBase(w, r, ref, u, "notas", textos.RevisionUnionNVTitulo.T(r.Context()))
 	if !ok {
 		return vrevision.NoteSettingsVM{}, false
 	}
@@ -34,7 +36,7 @@ func (s *Server) noteSettingsVM(w http.ResponseWriter, r *http.Request, ref vbas
 	rules, custom, err := s.rels.NoteRules(r.Context(), ref.Project.ID)
 	if err != nil {
 		s.logErr(r, err)
-		s.fail(w, r, http.StatusInternalServerError, "No se pudieron leer los ajustes", "Es un fallo nuestro; inténtalo de nuevo.")
+		s.fail(w, r, http.StatusInternalServerError, textos.RevisionUnionNVNoLeer.T(r.Context()), textos.RevisionUnionNVFalloNuestro.T(r.Context()))
 		return vm, false
 	}
 	vm.Custom = custom
@@ -66,7 +68,7 @@ func (s *Server) noteSettingsSave(w http.ResponseWriter, r *http.Request, ref vb
 	_, err := s.rels.SaveNoteRules(r.Context(), ref.Project, authz.ActorOf(u),
 		releases.NoteRules{Sections: releases.ParseNoteSections(sections), Exclude: releases.ParseNoteExclude(exclude)})
 	if err == nil {
-		s.finish(w, r, ref.Base()+"/ajustes/notas-de-version", nil, "Guardado. Vale para las notas que se generen desde ahora.")
+		s.finish(w, r, ref.Base()+"/ajustes/notas-de-version", nil, textos.RevisionUnionNVGuardado.T(r.Context()))
 		return
 	}
 	vm, ok := s.noteSettingsVM(w, r, ref, &u)
@@ -76,9 +78,9 @@ func (s *Server) noteSettingsSave(w http.ResponseWriter, r *http.Request, ref vb
 	vm.Sections, vm.Exclude = sections, exclude
 	status := http.StatusUnprocessableEntity
 	if releases.IsUserError(err) {
-		vm.Alert = err.Error()
+		vm.Alert = idioma.Mensaje(r.Context(), err)
 	} else {
-		status, vm.Alert = http.StatusInternalServerError, ownFault(r.Context(), "No se guardó. Prueba otra vez en un momento.", err)
+		status, vm.Alert = http.StatusInternalServerError, ownFault(r.Context(), textos.RevisionUnionNVNoGuardado.T(r.Context()), err)
 	}
 	s.render(w, r, status, vrevision.NoteSettingsView(vm))
 }

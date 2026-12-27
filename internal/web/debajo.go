@@ -1,7 +1,7 @@
 package web
 
 // «Qué cambió debajo» en la web (internal/debajo): `/{org}/{proj}/debajo`, lo que entró desde un @N en unas rutas, o desde que
-// se hizo una propuesta en sus archivos y líneas; y la señal de la propuesta y de «Me toca revisar». Solo principal.
+// se hizo una propuesta en sus archivos y líneas; y la señal de la propuesta. Solo principal.
 
 import (
 	"context"
@@ -12,10 +12,12 @@ import (
 	"time"
 
 	"jighub/internal/debajo"
+	"jighub/internal/idioma"
 	"jighub/internal/jigd"
 	"jighub/internal/proposals"
 	"jighub/internal/sobrecarga"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 )
 
@@ -42,7 +44,7 @@ func (s *Server) underLooker(p store.Project) debajo.Looker {
 
 func (s *Server) codeUnder(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	ctx := r.Context()
-	pg, err := s.projectPage(ctx, ref, u, "codigo", "Qué cambió debajo")
+	pg, err := s.projectPage(ctx, ref, u, "codigo", textos.ProyectoAjustesDebTitulo.T(ctx))
 	if err != nil {
 		s.jigdFail(w, r, err)
 		return
@@ -50,8 +52,8 @@ func (s *Server) codeUnder(w http.ResponseWriter, r *http.Request, ref vbase.Pro
 	p := ref.Project
 	q := r.URL.Query()
 	vm := vbase.UnderVM{Page: pg, L: vbase.CodeLinks{Base: ref.Base(), AtTip: true}, Since: strings.TrimSpace(q.Get("desde"))}
-	vm.Title = "Qué cambió debajo · " + p.Name
-	vm.Crumbs = append(vm.Crumbs, vbase.Crumb{Label: "qué cambió debajo"})
+	vm.Title = textos.ProyectoAjustesDebTitulo.T(ctx) + " · " + p.Name
+	vm.Crumbs = append(vm.Crumbs, vbase.Crumb{Label: textos.ProyectoAjustesDebMiga.T(ctx)})
 	var lines []string
 	for _, v := range q["ruta"] {
 		for _, line := range strings.Split(v, "\n") {
@@ -63,7 +65,7 @@ func (s *Server) codeUnder(w http.ResponseWriter, r *http.Request, ref vbase.Pro
 	vm.Paths = strings.Join(lines, "\n")
 	show := func() { s.render(w, r, http.StatusOK, vbase.UnderPageView(vm)) }
 	if pg.Status == nil {
-		vm.Why = "Este proyecto no tiene ahora tronco que mirar."
+		vm.Why = textos.ProyectoAjustesDebSinTronco.T(ctx)
 		show()
 		return
 	}
@@ -83,17 +85,17 @@ func (s *Server) codeUnder(w http.ResponseWriter, r *http.Request, ref vbase.Pro
 			return
 		}
 		if err != nil {
-			s.fail(w, r, http.StatusInternalServerError, "No pudimos leer la propuesta", err.Error())
+			s.fail(w, r, http.StatusInternalServerError, textos.ProyectoAjustesDebNoPropuesta.T(ctx), idioma.Mensaje(ctx, err))
 			return
 		}
 		vm.Prop, vm.PropTitle, vm.PropHref = n, pr.Title, ref.Base()+"/propuestas/"+strconv.Itoa(n)
 		var ok bool
 		if watch, ok, err = s.props.UnderWatch(ctx, pr); err != nil {
-			s.fail(w, r, http.StatusInternalServerError, "No pudimos leer la propuesta", err.Error())
+			s.fail(w, r, http.StatusInternalServerError, textos.ProyectoAjustesDebNoPropuesta.T(ctx), idioma.Mensaje(ctx, err))
 			return
 		}
 		if !ok {
-			vm.Why = "Esta propuesta no va a principal: aquí solo se mira principal."
+			vm.Why = textos.ProyectoAjustesDebNoPrincipal.T(ctx)
 			show()
 			return
 		}
@@ -104,17 +106,17 @@ func (s *Server) codeUnder(w http.ResponseWriter, r *http.Request, ref vbase.Pro
 	default:
 		since, err := strconv.ParseUint(strings.TrimPrefix(vm.Since, "@"), 10, 63)
 		if err != nil {
-			s.fail(w, r, http.StatusBadRequest, "Ese @N no vale", "Usa un número de cambio, por ejemplo @35.")
+			s.fail(w, r, http.StatusBadRequest, textos.ProyectoAjustesDebNNoVale.T(ctx), textos.ProyectoAjustesDebUsaNumero.T(ctx))
 			return
 		}
 		if len(lines) > maxUnderPaths {
-			s.fail(w, r, http.StatusBadRequest, "Son demasiadas rutas", "Se miran como mucho 50 en una pregunta.")
+			s.fail(w, r, http.StatusBadRequest, textos.ProyectoAjustesDebDemasiadasRutas.T(ctx), textos.ProyectoAjustesDebMax50.T(ctx))
 			return
 		}
 		watch = debajo.NewWatch(since)
 		for _, line := range lines {
 			if !watch.AddSpec(line, webCleanPath) {
-				s.fail(w, r, http.StatusBadRequest, "Esa ruta no vale", "Escribe un archivo, una carpeta acabada en «/» o un archivo con líneas, como src/a.go:10-40.")
+				s.fail(w, r, http.StatusBadRequest, textos.ProyectoAjustesDebRutaNoVale.T(ctx), textos.ProyectoAjustesDebEscribeRuta.T(ctx))
 				return
 			}
 		}
@@ -123,7 +125,7 @@ func (s *Server) codeUnder(w http.ResponseWriter, r *http.Request, ref vbase.Pro
 		}
 	}
 	if watch.Since > tip {
-		s.fail(w, r, http.StatusBadRequest, "Ese @N todavía no existe", "La punta es "+vbase.At(tip)+".")
+		s.fail(w, r, http.StatusBadRequest, textos.ProyectoAjustesDebNNoExiste.T(ctx), textos.ProyectoAjustesDebPunta.T(ctx, vbase.At(tip)))
 		return
 	}
 	if !s.ensurePaths(ctx, p, tip) {
@@ -135,7 +137,7 @@ func (s *Server) codeUnder(w http.ResponseWriter, r *http.Request, ref vbase.Pro
 	out, err := s.underLooker(p).Look(ctx, tip, watch)
 	if err != nil {
 		s.logErr(r, err)
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer la historia", "Vuelve a intentarlo en unos segundos.")
+		s.fail(w, r, http.StatusInternalServerError, textos.ProyectoAjustesDebNoHistoria.T(ctx), textos.ProyectoAjustesDebReintenta.T(ctx))
 		return
 	}
 	debajo.Firmar(ctx, s.q, p.ID, out.Changes)
@@ -161,7 +163,7 @@ func (s *Server) underSignal(ctx context.Context, p store.Project, pr proposals.
 			return none, err
 		}
 		if !s.ensurePaths(ctx, p, res.Tip) {
-			return none, errors.New("el índice de rutas va atrasado") // no se guarda un «no hay nada»
+			return none, errors.New("el índice de rutas va atrasado") // no se guarda un «no hay nada» // idioma: no
 		}
 		look := s.underLooker(p)
 		look.Brake, look.MaxDiffs = sobrecarga.Code.Enter, signalDiffs
@@ -171,7 +173,7 @@ func (s *Server) underSignal(ctx context.Context, p store.Project, pr proposals.
 	return got, err == nil && got.Changes > 0
 }
 
-// propUnder es el trozo que piden la propuesta y «Me toca revisar» después de pintarse. Con ?corto=1, solo si hay cambios en
+// propUnder es el trozo que pide la propuesta después de pintarse. Con ?corto=1, solo si hay cambios en
 // las mismas líneas.
 func (s *Server) propUnder(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	n, ok := s.propNumber(r)

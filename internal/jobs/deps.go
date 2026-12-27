@@ -106,8 +106,13 @@ func enqueueDeps(ctx context.Context, projectID uuid.UUID) {
 	}
 }
 
-func registerDeps(workers *river.Workers, q store.Querier, pool *pgxpool.Pool, jd *jigd.Client, hub *notify.Hub) *river.PeriodicJob {
+func registerDeps(workers *river.Workers, q store.Querier, pool *pgxpool.Pool, jd *jigd.Client, hub *notify.Hub, osv bool) *river.PeriodicJob {
 	svc := &deps.Service{Q: q, Pool: pool, JD: jd, Authz: authz.New(q), Hub: hub}
+	if osv { // con las descargas apagadas no hay quién atienda la petición
+		svc.Want = func(ctx context.Context, ecosystems []string) {
+			insertWantOSV(ctx, river.ClientFromContext[pgx.Tx](ctx), ecosystems)
+		}
+	}
 	river.AddWorker(workers, &depsWorker{svc: svc, q: q})
 	river.AddWorker(workers, &depsSweepWorker{svc: svc, q: q})
 	return river.NewPeriodicJob(river.PeriodicInterval(depsEvery),

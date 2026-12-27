@@ -14,8 +14,11 @@ import (
 	"jighub/internal/authz"
 	"jighub/internal/community"
 	"jighub/internal/conv"
+	"jighub/internal/db"
+	"jighub/internal/idioma"
 	"jighub/internal/issues"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 	"jighub/internal/web/vistas/vtrabajo"
 )
@@ -45,8 +48,17 @@ func (s *Server) loadDiscussionExtras(ctx context.Context, vm *vbase.DiscussionV
 	if u != nil {
 		viewer = &u.ID
 	}
-	v, err := s.com.VotesOf(ctx, vm.D, viewer)
-	if err != nil {
+	var v community.DiscussionVotes
+	var poll community.Poll
+	if err := db.Juntas(ctx,
+		func(ctx context.Context) (err error) { v, err = s.com.VotesOf(ctx, vm.D, viewer); return err },
+		func(ctx context.Context) (err error) {
+			if vm.D.Poll {
+				poll, err = s.com.PollOf(ctx, vm.D, viewer)
+			}
+			return err
+		},
+	); err != nil {
 		return err
 	}
 	vm.VoteCounts, vm.VoteMine = map[string]int{}, map[string]bool{}
@@ -59,11 +71,7 @@ func (s *Server) loadDiscussionExtras(ctx context.Context, vm *vbase.DiscussionV
 	vm.Votes, vm.Voted = v.Counts[vm.D.ID], v.Mine[vm.D.ID]
 	vm.CanVote = u != nil && u.Kind != "agent" && !vm.D.Locked && !discussionsLocked(vm.Ref.Project) && s.can(ctx, u, authz.ProjectComment, vm.Ref)
 	if vm.D.Poll {
-		p, err := s.com.PollOf(ctx, vm.D, viewer)
-		if err != nil {
-			return err
-		}
-		vm.Poll = &vbase.PollVM{Poll: p, Base: vm.Base, CanVote: vm.CanVote && !p.Closed, CanClose: vm.CanModerate, LoggedIn: u != nil, Agent: u != nil && u.Kind == "agent", Locked: vm.D.Locked}
+		vm.Poll = &vbase.PollVM{Poll: poll, Base: vm.Base, CanVote: vm.CanVote && !poll.Closed, CanClose: vm.CanModerate, LoggedIn: u != nil, Agent: u != nil && u.Kind == "agent", Locked: vm.D.Locked}
 	}
 	if vm.D.ConvertedIssue != nil {
 		vm.Converted = int(*vm.D.ConvertedIssue)
@@ -88,7 +96,7 @@ func (s *Server) discussionVote(w http.ResponseWriter, r *http.Request, ref vbas
 	if t := r.PostFormValue("comentario"); t != "" {
 		id, perr := uuid.Parse(t)
 		if perr != nil {
-			s.finish(w, r, base, errString("Ese comentario no es de esta discusión."), "")
+			s.finish(w, r, base, errString(textos.IssuesDDiscComentarioAjeno.T(ctx)), "")
 			return
 		}
 		err = s.com.VoteComment(ctx, u, d, id, on)
@@ -116,26 +124,26 @@ func (s *Server) discussionPoll(w http.ResponseWriter, r *http.Request, ref vbas
 		for _, v := range r.PostForm["opcion"] {
 			id, perr := uuid.Parse(v)
 			if perr != nil {
-				s.finish(w, r, to, errString("Elige una opción para votar."), "")
+				s.finish(w, r, to, errString(textos.IssuesDDiscEligeParaVotar.T(ctx)), "")
 				return
 			}
 			picks = append(picks, id)
 		}
 		if len(picks) == 0 {
-			s.finish(w, r, to, errString("Elige una opción para votar."), "")
+			s.finish(w, r, to, errString(textos.IssuesDDiscEligeParaVotar.T(ctx)), "")
 			return
 		}
-		err, msg = s.com.VotePollMany(ctx, u, d, picks), "Tu voto quedó registrado."
+		err, msg = s.com.VotePollMany(ctx, u, d, picks), textos.IssuesDDiscFlashVoto.T(ctx)
 	case "quitar":
-		err, msg = s.com.UnvotePoll(ctx, u, d), "Quitaste tu voto."
+		err, msg = s.com.UnvotePoll(ctx, u, d), textos.IssuesDDiscFlashSinVoto.T(ctx)
 	case "cerrar", "reabrir":
 		if !s.canModerate(ctx, &u, ref) {
-			s.fail(w, r, http.StatusForbidden, "Eso lo hace quien mantiene el proyecto", "")
+			s.fail(w, r, http.StatusForbidden, textos.IssuesDDiscSoloMantiene.T(ctx), "")
 			return
 		}
-		msg = "Encuesta cerrada: ya no admite votos."
+		msg = textos.IssuesDDiscFlashEncuestaCerrada.T(ctx)
 		if act == "reabrir" {
-			msg = "Encuesta reabierta."
+			msg = textos.IssuesDDiscFlashEncuestaReabierta.T(ctx)
 		}
 		err = s.com.SetPollClosed(ctx, d, act == "cerrar")
 	default:
@@ -189,7 +197,7 @@ func (s *Server) discussionConvert(w http.ResponseWriter, r *http.Request, ref v
 		return int32(is.Number), nil
 	})
 	if errors.Is(err, issues.ErrTitle) { // el que escribió quien modera
-		err = errString(err.Error())
+		err = errString(idioma.Mensaje(r.Context(), err))
 	}
 	if err != nil {
 		s.finish(w, r, base, comErr(err), "")
@@ -202,20 +210,20 @@ func (s *Server) discussionConvert(w http.ResponseWriter, r *http.Request, ref v
 	if lerr := s.conv.AddLink(after, sub, actor, "relates", "#"+strconv.Itoa(int(n))); lerr != nil {
 		s.logErr(r, lerr) // el issue y el cierre ya están; solo falta el enlace de la línea de tiempo
 	}
-	s.finish(w, r, base, nil, "Convertida en el issue #"+strconv.Itoa(int(n))+". La discusión quedó cerrada.")
+	s.finish(w, r, base, nil, textos.IssuesDDiscFlashEnIssue.T(ctx, int(n)))
 }
 
 // ---------- categorías editables ----------
 
 func (s *Server) discussionCategories(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
-	base, _, ok := s.settingsBase(w, r, ref, u, "discusiones", "Discusiones")
+	base, _, ok := s.settingsBase(w, r, ref, u, "discusiones", textos.IssuesDDiscTitulo.T(r.Context()))
 	if !ok {
 		return
 	}
 	ctx := r.Context()
 	cats, err := s.com.Categories(ctx, ref.Project.ID)
 	if err != nil {
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer las categorías", err.Error())
+		s.fail(w, r, http.StatusInternalServerError, textos.IssuesDDiscNoLeerCategorias.T(ctx), err.Error())
 		return
 	}
 	per, _ := s.q.CountDiscussionsPerCategory(ctx, ref.Project.ID)
@@ -225,17 +233,30 @@ func (s *Server) discussionCategories(w http.ResponseWriter, r *http.Request, re
 	}
 	vm := vtrabajo.DiscussionCategoriesVM{ProjectSettingsVM: base, Max: community.MaxCategories}
 	for _, k := range []string{community.CatGeneral, community.CatQuestion, community.CatAnnouncement, community.CatPoll} {
-		vm.Kinds = append(vm.Kinds, vtrabajo.CatKindOpt{Value: k, Label: community.CategoryKindLabel(k)})
+		vm.Kinds = append(vm.Kinds, vtrabajo.CatKindOpt{Value: k, Label: categoryKindText(ctx, k)})
 	}
 	for i, c := range cats {
-		vm.Rows = append(vm.Rows, vtrabajo.CatAdminRow{Slug: c.Slug, Name: c.Name, Help: c.Description, Kind: c.Kind, KindLabel: community.CategoryKindLabel(c.Kind),
+		vm.Rows = append(vm.Rows, vtrabajo.CatAdminRow{Slug: c.Slug, Name: c.Name, Help: c.Description, Kind: c.Kind, KindLabel: categoryKindText(ctx, c.Kind),
 			Default: community.IsDefaultCategory(c.Slug), Archived: c.Archived, First: i == 0, Last: i == len(cats)-1, Discussions: n[c.ID]})
 	}
 	if vm.Quiet, err = s.com.Inactivity(ctx, ref.Project.ID); err != nil {
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer los plazos", err.Error())
+		s.fail(w, r, http.StatusInternalServerError, textos.IssuesDDiscNoLeerPlazos.T(ctx), err.Error())
 		return
 	}
 	s.render(w, r, http.StatusOK, vtrabajo.DiscussionCategoriesPage(vm))
+}
+
+// categoryKindText es el tipo de una categoría como se lee.
+func categoryKindText(ctx context.Context, kind string) string {
+	switch kind {
+	case community.CatQuestion:
+		return textos.IssuesDDiscTipoPregunta.T(ctx)
+	case community.CatAnnouncement:
+		return textos.IssuesDDiscTipoAnuncio.T(ctx)
+	case community.CatPoll:
+		return textos.IssuesDDiscTipoEncuesta.T(ctx)
+	}
+	return textos.IssuesDDiscTipoLibre.T(ctx)
 }
 
 // categoryAdmin comprueba que quien pide es una persona que mantiene el proyecto y lee el formulario.
@@ -245,7 +266,7 @@ func (s *Server) categoryAdmin(w http.ResponseWriter, r *http.Request, ref vbase
 		return store.User{}, false
 	}
 	if !s.canModerate(r.Context(), u, ref) {
-		s.fail(w, r, http.StatusForbidden, "Las categorías son de quien mantiene el proyecto", "Los agentes no las editan.")
+		s.fail(w, r, http.StatusForbidden, textos.IssuesDDiscCategoriasDeQuien.T(r.Context()), textos.IssuesDDiscAgentesNoEditan.T(r.Context()))
 		return store.User{}, false
 	}
 	if !s.formOrFail(w, r) {
@@ -267,7 +288,7 @@ func (s *Server) discussionCategoryCreate(w http.ResponseWriter, r *http.Request
 	if err == nil {
 		s.auditCategory(r, ref, me, c.Slug)
 	}
-	s.finish(w, r, ref.Base()+"/ajustes/discusiones", comErr(err), "Categoría creada.")
+	s.finish(w, r, ref.Base()+"/ajustes/discusiones", comErr(err), textos.IssuesDDiscFlashCatCreada.T(r.Context()))
 }
 
 func (s *Server) discussionCategoryAct(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
@@ -280,17 +301,17 @@ func (s *Server) discussionCategoryAct(w http.ResponseWriter, r *http.Request, r
 	msg := ""
 	switch r.PostFormValue("accion") {
 	case "renombrar":
-		err, msg = s.com.RenameCategory(ctx, pid, slug, r.PostFormValue("nombre"), r.PostFormValue("descripcion")), "Categoría guardada."
+		err, msg = s.com.RenameCategory(ctx, pid, slug, r.PostFormValue("nombre"), r.PostFormValue("descripcion")), textos.IssuesDDiscFlashCatGuardada.T(ctx)
 	case "subir":
-		err, msg = s.com.MoveCategory(ctx, pid, slug, -1), "Orden cambiado."
+		err, msg = s.com.MoveCategory(ctx, pid, slug, -1), textos.IssuesDDiscFlashOrden.T(ctx)
 	case "bajar":
-		err, msg = s.com.MoveCategory(ctx, pid, slug, 1), "Orden cambiado."
+		err, msg = s.com.MoveCategory(ctx, pid, slug, 1), textos.IssuesDDiscFlashOrden.T(ctx)
 	case "archivar":
-		err, msg = s.com.ArchiveCategory(ctx, pid, slug, true), "Categoría archivada: ya no admite discusiones nuevas."
+		err, msg = s.com.ArchiveCategory(ctx, pid, slug, true), textos.IssuesDDiscFlashCatArchivada.T(ctx)
 	case "restaurar":
-		err, msg = s.com.ArchiveCategory(ctx, pid, slug, false), "Categoría restaurada."
+		err, msg = s.com.ArchiveCategory(ctx, pid, slug, false), textos.IssuesDDiscFlashCatRestaurada.T(ctx)
 	case "borrar":
-		err, msg = s.com.DeleteCategory(ctx, pid, authz.ActorOf(*u), slug), "Categoría borrada."
+		err, msg = s.com.DeleteCategory(ctx, pid, authz.ActorOf(*u), slug), textos.IssuesDDiscFlashCatBorrada.T(ctx)
 	default:
 		s.notFound(w, r)
 		return

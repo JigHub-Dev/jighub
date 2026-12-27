@@ -1,13 +1,16 @@
 package vbase
 
 import (
-	"fmt"
-	"jighub/internal/jigd"
-	"jighub/internal/md"
-	"jighub/internal/store"
+	"context"
 	"maps"
 	"net/url"
 	"time"
+
+	"jighub/internal/idioma"
+	"jighub/internal/jigd"
+	"jighub/internal/md"
+	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // Status es el estado vivo del tronco de un proyecto, lo que enseña la franja de estado.
@@ -21,7 +24,7 @@ type Status struct {
 	Incident   bool
 	Held       int             // cambios retenidos sin revertir (jigd.Held)
 	Back       int             // retenidos ya revertidos de los que volvió parte
-	Red        map[uint64]bool // de los retenidos, los que siguen rompiendo las pruebas: no están «sin probar»
+	Red        map[uint64]bool // los que siguen rompiendo las pruebas (retenidos o sospechosos de un incidente): no están «sin probar»
 	Verifying  bool
 	Busy       int
 	Folders    []jigd.Folder
@@ -44,6 +47,14 @@ func (st *Status) Apply(by map[uint64]uint64, restored map[uint64]bool) {
 	st.Restored = restored
 }
 
+// MarkRed apunta que tx sigue rompiendo las pruebas.
+func (st *Status) MarkRed(tx uint64) {
+	if st.Red == nil {
+		st.Red = map[uint64]bool{}
+	}
+	st.Red[tx] = true
+}
+
 // sinRunner: nadie va a probar lo que entra porque no hay ningún runner. Con la verificación apagada conectar uno no arregla nada.
 func (st Status) SinRunner() bool { return st.Prueba == jigd.PruebasNadie && st.VerifyOn }
 
@@ -60,21 +71,32 @@ func (st Status) AvisoSinRunner() string {
 	return jigd.SinRunner
 }
 
+// enEspanol es el contexto de lo que todavía se pide sin petición: sale como antes, en español.
+var enEspanol = idioma.Con(context.Background(), string(idioma.ES))
+
+// avisoSinRunnerCtx es AvisoSinRunner en el idioma de quien mira.
+func (st Status) AvisoSinRunnerCtx(ctx context.Context) string {
+	if st.SinConexion {
+		return textos.ProyectoVariosSinMaquinas.T(ctx)
+	}
+	return textos.ProyectoVariosNingunRunner.T(ctx)
+}
+
 // porQueSigueSinProbar explica un @N sin cubrir. Solo con PruebasSolas está en cola: en lo demás no hay turno que esperar.
-func (st Status) porQueSigueSinProbar() string {
+func (st Status) porQueSigueSinProbar(ctx context.Context) string {
 	switch {
 	case st.SinRunner():
-		return st.AvisoSinRunner()
+		return st.AvisoSinRunnerCtx(ctx)
 	case st.Prueba == jigd.PruebasNadie:
-		return jigd.SinVerificacion
+		return textos.ProyectoVariosSinVerificacion.T(ctx)
 	case st.Prueba == jigd.PruebasAlConectar:
-		return "Sin probar. " + jigd.ProbaraAlConectar
+		return textos.ProyectoVariosProbaraAlConectar.T(ctx)
 	case st.Prueba == jigd.PruebasAMano:
-		return "Sin probar: se prueba cuando alguien lo pide."
+		return textos.ProyectoVariosSinProbarAMano.T(ctx)
 	case st.Prueba == jigd.PruebasSolas:
-		return "En cola: todavía no le ha tocado probarse."
+		return textos.ProyectoVariosEnColaTurno.T(ctx)
 	}
-	return "Entró al tronco sin probar."
+	return textos.ProyectoVariosEntroSinProbar.T(ctx)
 }
 
 // TxState dice dónde está un @N respecto al verde.
@@ -86,38 +108,41 @@ type TxState struct {
 	Declared bool
 }
 
-func (st Status) StateOf(r jigd.Record) TxState {
-	s := st.stateOf(r)
+func (st Status) StateOf(r jigd.Record) TxState { return st.StateOfCtx(enEspanol, r) }
+
+// StateOfCtx es StateOf con Label y Detail en el idioma de quien mira.
+func (st Status) StateOfCtx(ctx context.Context, r jigd.Record) TxState {
+	s := st.stateOf(ctx, r)
 	s.Declared = r.Declared()
 	return s
 }
 
-func (st Status) stateOf(r jigd.Record) TxState {
+func (st Status) stateOf(ctx context.Context, r jigd.Record) TxState {
 	switch {
 	case r.Kind.Type == "revert" && r.Kind.Of != nil:
 		detail := "" // a mano, la etiqueta y el apartado «Deshace» ya lo dicen
 		if st.ByVerifier[r.Tx] {
-			detail = "El servidor revirtió ese cambio al buscar al culpable."
+			detail = textos.ProyectoVariosRevertidoAlBuscar.T(ctx)
 		}
-		return TxState{Kind: "reversion", Label: fmt.Sprintf("reversión de @%d", *r.Kind.Of), Detail: detail}
+		return TxState{Kind: "reversion", Label: textos.ProyectoVariosReversionDe.T(ctx, int(*r.Kind.Of)), Detail: detail}
 	case st.Reverts[r.Tx] != 0:
-		detail := fmt.Sprintf("Se deshizo con @%d.", st.Reverts[r.Tx])
+		detail := textos.ProyectoVariosSeDeshizo.T(ctx, st.Reverts[r.Tx])
 		if st.ByVerifier[st.Reverts[r.Tx]] {
-			detail = "Las pruebas fallaron y el servidor lo revirtió."
+			detail = textos.ProyectoVariosFallaronYRevirtio.T(ctx)
 		}
-		return TxState{Kind: "revertido", Label: fmt.Sprintf("revertido en @%d", st.Reverts[r.Tx]), Detail: detail}
+		return TxState{Kind: "revertido", Label: textos.ProyectoVariosRevertidoEn.T(ctx, st.Reverts[r.Tx]), Detail: detail}
 	case r.RevertedBy != nil && !st.Restored[r.Tx]:
-		return TxState{Kind: "revertido", Label: fmt.Sprintf("revertido en @%d", *r.RevertedBy), Detail: fmt.Sprintf("Se deshizo con @%d.", *r.RevertedBy)}
+		return TxState{Kind: "revertido", Label: textos.ProyectoVariosRevertidoEn.T(ctx, *r.RevertedBy), Detail: textos.ProyectoVariosSeDeshizo.T(ctx, *r.RevertedBy)}
 	case st.Red[r.Tx]:
-		return TxState{Kind: "en-rojo", Label: "en rojo", Detail: "Las pruebas fallan y señalan a este cambio, pero el servidor no lo revierte solo: decide una persona en Pruebas, Verificación."}
+		return TxState{Kind: "en-rojo", Label: textos.ProyectoVariosEnRojoMin.T(ctx), Detail: textos.ProyectoVariosEnRojoExplica.T(ctx)}
 	case r.Declared(): // antes que el verde: lo declarado nunca sale como probado
-		return TxState{Kind: "declarado", Label: "declarado", Detail: "Subido con jig: es lo que declara el origen. Este servidor no lo ha probado."}
+		return TxState{Kind: "declarado", Label: textos.ProyectoVariosDeclarado.T(ctx), Detail: textos.ProyectoVariosDeclaradoExplica.T(ctx)}
 	case st.GreenFull != 0 && r.Tx <= st.GreenFull:
-		return TxState{Kind: "probado", Label: "probado", Detail: fmt.Sprintf("Cubierto por @verde-completo en @%d.", st.GreenFull)}
+		return TxState{Kind: "probado", Label: textos.ProyectoVariosProbado.T(ctx), Detail: textos.ProyectoVariosCubiertoCompleto.T(ctx, st.GreenFull)}
 	case st.Green != 0 && r.Tx <= st.Green:
-		return TxState{Kind: "probado", Label: "probado", Detail: fmt.Sprintf("Cubierto por @verde en @%d.", st.Green)}
+		return TxState{Kind: "probado", Label: textos.ProyectoVariosProbado.T(ctx), Detail: textos.ProyectoVariosCubiertoVerde.T(ctx, st.Green)}
 	default:
-		return TxState{Kind: "sin-probar", Label: "sin probar", Detail: st.porQueSigueSinProbar()}
+		return TxState{Kind: "sin-probar", Label: textos.ProyectoVariosSinProbar.T(ctx), Detail: st.porQueSigueSinProbar(ctx)}
 	}
 }
 

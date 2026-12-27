@@ -13,6 +13,8 @@ import (
 	"unicode/utf8"
 
 	"jighub/internal/ajeno"
+	"jighub/internal/idioma"
+	"jighub/internal/textos"
 )
 
 // Table es el resultado de leer un archivo. Header es la primera fila, completada hasta Cols; Rows, el resto, cada una con
@@ -27,7 +29,7 @@ type Table struct {
 }
 
 // ErrFormat es un archivo que no se puede leer como tabla.
-var ErrFormat = errors.New("no es una tabla válida")
+var ErrFormat = idioma.NuevoError(textos.ProyectoBaseBNoEsTabla)
 
 var candidates = []rune{',', ';', '\t', '|'}
 
@@ -96,7 +98,11 @@ const (
 	maxCells = 1_000_000
 )
 
-var errTooBig = errors.New("es demasiado ancha o demasiado larga para verla como tabla")
+var (
+	errTooBig = idioma.NuevoError(textos.ProyectoBaseBTablaGrande)
+	errEmpty  = idioma.NuevoError(textos.ProyectoBaseBArchivoVacio)
+	errQuote  = idioma.NuevoError(textos.ProyectoBaseBComilla)
+)
 
 // Parse lee todo el archivo. Con sep == 0 lo detecta. Un archivo vacío o con bytes nulos es un error de formato.
 func Parse(data []byte, sep rune) (*Table, error) {
@@ -106,7 +112,7 @@ func Parse(data []byte, sep rune) (*Table, error) {
 func parseHere(data []byte, sep rune) (*Table, error) {
 	data = trimBOM(data)
 	if len(bytes.TrimSpace(data)) == 0 {
-		return nil, errors.New("el archivo está vacío")
+		return nil, errEmpty
 	}
 	if bytes.IndexByte(data[:min(len(data), 8192)], 0) >= 0 || !utf8.Valid(data) {
 		return nil, ErrFormat
@@ -129,12 +135,12 @@ func parseHere(data []byte, sep rune) (*Table, error) {
 	for _, rec := range recs {
 		for _, c := range rec {
 			if strings.Count(c, "\n") > maxCellLines {
-				return nil, errors.New("una comilla sin cerrar se tragó el resto del archivo")
+				return nil, errQuote
 			}
 		}
 	}
 	if len(recs) == 0 {
-		return nil, errors.New("el archivo está vacío")
+		return nil, errEmpty
 	}
 	t := &Table{Sep: sep, Lenient: lenient}
 	for _, rec := range recs {
@@ -217,14 +223,17 @@ func IsNumber(s string) bool {
 }
 
 // SepName es el nombre del separador para decírselo a quien lee.
-func SepName(sep rune) string {
+func SepName(sep rune) string { return SepText(sep).En(idioma.ES) }
+
+// SepText es SepName en los dos idiomas.
+func SepText(sep rune) idioma.Texto {
 	switch sep {
 	case '\t':
-		return "tabulador"
+		return textos.ProyectoBaseBTabulador
 	case ';':
-		return "punto y coma"
+		return textos.ProyectoBaseBPuntoYComa
 	case '|':
-		return "barra vertical"
+		return textos.ProyectoBaseBBarra
 	}
-	return "coma"
+	return textos.ProyectoBaseBComa
 }

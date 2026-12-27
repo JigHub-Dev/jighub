@@ -9,7 +9,9 @@ import (
 	"net/http"
 	"time"
 
+	"jighub/internal/idioma"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/tope"
 	"jighub/internal/web/vistas/vbase"
 )
@@ -27,10 +29,10 @@ func (l *limiter) wait(key string) time.Duration {
 	return max(time.Until(hits[len(hits)-l.max].Add(l.window)), time.Second)
 }
 
-// refusal es el aviso completo a quien l acaba de negar, y lo que le falta. what dice qué se cuenta.
-func (l *limiter) refusal(key, what string) (string, time.Duration) {
+// refusal es el aviso completo a quien l acaba de negar, y lo que le falta. what dice qué se cuenta, ya en el idioma de ctx.
+func (l *limiter) refusal(ctx context.Context, key, what string) (string, time.Duration) {
 	d := l.wait(key)
-	return fmt.Sprintf("Llegaste al máximo de %d %s %s. Vuelve a intentarlo dentro de %s.", l.max, what, tope.Every(l.window), tope.Wait(d)), d
+	return textos.EnjambreAccesoMaximoDe.T(ctx, fmt.Sprintf("%d %s", l.max, what), tope.EveryIn(ctx, l.window), tope.Wait(d)), d
 }
 
 // oauthAllow es allow para /oauth: al negar, da el aviso completo y lo que falta.
@@ -38,7 +40,7 @@ func (l *limiter) oauthAllow(key string) (over string, retry time.Duration, ok b
 	if l.allow(key) {
 		return "", 0, true
 	}
-	over, retry = l.refusal(key, "peticiones de OAuth desde tu conexión")
+	over, retry = l.refusal(idioma.Con(context.Background(), "es"), key, "peticiones de OAuth desde tu conexión") // idioma: no
 	return over, retry, false
 }
 
@@ -60,7 +62,7 @@ func (s *Server) ownLimited(w http.ResponseWriter, r *http.Request, u store.User
 	if s.limit.allow(key) {
 		return false
 	}
-	s.writeJSON(w, http.StatusTooManyRequests, map[string]string{"error": overRate(w, r, s.limit, key, "pasos con passkey con tu cuenta")})
+	s.writeJSON(w, http.StatusTooManyRequests, map[string]string{"error": overRate(w, r, s.limit, key, textos.EnjambreAccesoPasosPasskey.T(r.Context()))})
 	return true
 }
 
@@ -72,7 +74,7 @@ func rateReply(w http.ResponseWriter, r *http.Request, d time.Duration, msg stri
 
 // overRate prepara el 429 de un limitador y devuelve el aviso, que quien llama enseña a su manera.
 func overRate(w http.ResponseWriter, r *http.Request, l *limiter, key, what string) string {
-	msg, d := l.refusal(key, what)
+	msg, d := l.refusal(r.Context(), key, what)
 	rateReply(w, r, d, msg)
 	return msg
 }
@@ -83,15 +85,15 @@ func limitStatus(w http.ResponseWriter, r *http.Request, err error, status int) 
 	if d <= 0 {
 		return status
 	}
-	rateReply(w, r, d, vbase.Capitalize(err.Error()))
+	rateReply(w, r, d, vbase.Capitalize(idioma.Mensaje(r.Context(), err)))
 	return http.StatusTooManyRequests
 }
 
 // entryTries es lo que cuenta s.limit: los pasos para entrar.
-const entryTries = "intentos de entrada desde tu conexión"
+var entryTries = textos.EnjambreAccesoIntentosEntrada
 
 // codeTries es lo que cuenta s.codeLimit: los formularios que prueban códigos.
-const codeTries = "códigos probados desde tu conexión"
+var codeTries = textos.EnjambreAccesoCodigosProbados
 
 // entryLimited frena por IP los pasos de entrada que contestan con una página, y dice si lo hizo.
 func (s *Server) entryLimited(w http.ResponseWriter, r *http.Request) bool {
@@ -99,6 +101,6 @@ func (s *Server) entryLimited(w http.ResponseWriter, r *http.Request) bool {
 	if s.limit.allow(ip) {
 		return false
 	}
-	s.fail(w, r, http.StatusTooManyRequests, "Demasiados intentos", overRate(w, r, s.limit, ip, entryTries))
+	s.fail(w, r, http.StatusTooManyRequests, textos.EnjambreAccesoDemasiadosIntentos.T(r.Context()), overRate(w, r, s.limit, ip, entryTries.T(r.Context())))
 	return true
 }

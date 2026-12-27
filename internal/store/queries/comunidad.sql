@@ -6,9 +6,6 @@ UPDATE projects SET description = $2, topics = $3, homepage = $4, discussions_on
 -- name: ListPublicProjectsOfOrg :many
 SELECT * FROM projects WHERE org_id = $1 AND visibility = 'public' ORDER BY name;
 
--- name: ListPublicBoardsOfOrg :many
-SELECT number, title FROM boards WHERE org_id = $1 AND visibility = 'public' ORDER BY number;
-
 -- name: ListCollectionsOfOrg :many
 SELECT slug, title FROM collections WHERE org_id = $1 ORDER BY slug;
 

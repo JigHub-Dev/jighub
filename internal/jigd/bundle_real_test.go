@@ -91,9 +91,6 @@ func nuevoRedBundle(t *testing.T) *redBundle {
 		emisor: scopedAuth{keys: keys, aud: public, ana: ana},
 		web:    &http.Client{Timeout: 10 * time.Minute, Transport: &http.Transport{TLSClientConfig: &tls.Config{RootCAs: raices, MinVersion: tls.VersionTLS12}}}}
 	sonda := r.pide("all:read", "git_bundle", nil)
-	if strings.HasPrefix(sonda.Error.Message, "operación desconocida") {
-		t.Skip("este jigd no tiene la operación git_bundle (jig @306): corre con uno que la traiga, JIGHUB_E2E_JIGD")
-	}
 	if sonda.Error.Code != "InvalidArgument" {
 		t.Fatalf("la sonda de git_bundle: %d %s", sonda.status, sonda.raw)
 	}

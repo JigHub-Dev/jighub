@@ -10,21 +10,22 @@ import (
 	"jighub/internal/accounts"
 	"jighub/internal/community"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 )
 
 // Ocultar un proyecto, vaciar un perfil y retirar el diseño, o la imagen y los textos, de una organización desde la cola de la instalación (internal/accounts/moderacion_acciones.go).
 
 func init() {
-	vbase.AuditLabels["moderation.project.hide"] = "Ocultó un proyecto por moderación"
-	vbase.AuditLabels["moderation.profile.blank"] = "Vació un perfil por moderación"
-	vbase.AuditLabels["moderation.writings.hide"] = "Ocultó lo que escribió una cuenta suspendida"
-	vbase.AuditLabels["moderation.org.design.blank"] = "Retiró el diseño de una organización por moderación"
-	vbase.AuditLabels["moderation.org.page.blank"] = "Retiró la imagen y los textos de una organización por moderación"
-	vbase.AuditLabels["moderation.project.text.blank"] = "Retiró la descripción y los temas de un proyecto por moderación"
-	vbase.AuditLabels["moderation.list.blank"] = "Retiró el nombre y la descripción de una lista por moderación"
-	vbase.AuditLabels["moderation.collection.blank"] = "Retiró el nombre y la descripción de una colección por moderación"
-	vbase.AuditLabels["moderation.undo"] = "Deshizo una acción de moderación"
+	vbase.AuditText("moderation.project.hide", textos.OrgDAuditProjectHide)
+	vbase.AuditText("moderation.profile.blank", textos.OrgDAuditProfileBlank)
+	vbase.AuditText("moderation.writings.hide", textos.OrgDAuditWritingsHide)
+	vbase.AuditText("moderation.org.design.blank", textos.OrgDAuditDesignBlank)
+	vbase.AuditText("moderation.org.page.blank", textos.OrgDAuditOrgPageBlank)
+	vbase.AuditText("moderation.project.text.blank", textos.OrgDAuditProjTextBlank)
+	vbase.AuditText("moderation.list.blank", textos.OrgDAuditListBlank)
+	vbase.AuditText("moderation.collection.blank", textos.OrgDAuditCollectionBl)
+	vbase.AuditText("moderation.undo", textos.OrgDAuditModerationUndo)
 	cuentasRoutes = append(cuentasRoutes, func(s *Server, g, _ *http.ServeMux) {
 		g.HandleFunc("POST /moderacion/ocultar-proyecto", s.adminOnly(s.hideProjectPost))
 		g.HandleFunc("POST /moderacion/retirar-textos-proyecto", s.adminOnly(s.blankProjectTextPost))
@@ -60,11 +61,11 @@ func (s *Server) hideProjectPost(w http.ResponseWriter, r *http.Request, _ store
 	}
 	p, ok := s.projectByAddress(r.Context(), formVal(r, "proyecto"))
 	if !ok {
-		s.finish(w, r, "/moderacion", errString("No encontramos ese proyecto. Escríbelo como organización/proyecto."), "")
+		s.finish(w, r, "/moderacion", errString(textos.OrgDNoProjectByAddress.T(r.Context())), "")
 		return
 	}
 	err := s.accounts.HideProject(r.Context(), c, p, formVal(r, "motivo"))
-	s.finish(w, r, "/moderacion", err, "Proyecto oculto: quedó en privado y no se puede volver a abrir hasta que lo deshagas.")
+	s.finish(w, r, "/moderacion", err, textos.OrgDProjectHidden.T(r.Context()))
 }
 
 func (s *Server) blankProjectTextPost(w http.ResponseWriter, r *http.Request, _ store.User, c accounts.Caller) {
@@ -73,11 +74,11 @@ func (s *Server) blankProjectTextPost(w http.ResponseWriter, r *http.Request, _ 
 	}
 	p, ok := s.projectByAddress(r.Context(), formVal(r, "proyecto"))
 	if !ok {
-		s.finish(w, r, "/moderacion", errString("No encontramos ese proyecto. Escríbelo como organización/proyecto."), "")
+		s.finish(w, r, "/moderacion", errString(textos.OrgDNoProjectByAddress.T(r.Context())), "")
 		return
 	}
 	err := s.accounts.BlankProjectText(r.Context(), c, p, formVal(r, "motivo"))
-	s.finish(w, r, "/moderacion", err, "Descripción, temas y sitio retirados. Se guardan y vuelven si lo deshaces.")
+	s.finish(w, r, "/moderacion", err, textos.OrgDProjTextRemoved.T(r.Context()))
 }
 
 // blankListPost retira los textos de la lista o la colección que haya en la dirección escrita.
@@ -88,7 +89,7 @@ func (s *Server) blankListPost(w http.ResponseWriter, r *http.Request, _ store.U
 	ctx := r.Context()
 	_, path := s.localAddress(formVal(r, "direccion"))
 	part := strings.Split(strings.Trim(path, "/"), "/")
-	err := error(errString("No encontramos esa lista o colección. Copia su dirección de la barra del navegador."))
+	err := error(errString(textos.OrgDNoListByAddress.T(ctx)))
 	switch {
 	case len(part) == 2 && part[0] == "colecciones":
 		if col, ferr := s.com.CollectionBySlug(ctx, part[1]); ferr == nil {
@@ -99,7 +100,7 @@ func (s *Server) blankListPost(w http.ResponseWriter, r *http.Request, _ store.U
 			err = s.accounts.BlankList(ctx, c, l.ID, formVal(r, "motivo"))
 		}
 	}
-	s.finish(w, r, "/moderacion", err, "Nombre y descripción retirados. Se guardan y vuelven si lo deshaces.")
+	s.finish(w, r, "/moderacion", err, textos.OrgDListTextRemoved.T(ctx))
 }
 
 // listAt es la lista slug de la cuenta (where «u») o de la organización (where «orgs») name.
@@ -130,7 +131,7 @@ func (s *Server) blankProfilePost(w http.ResponseWriter, r *http.Request, _ stor
 		return
 	}
 	u, err := s.accounts.BlankProfile(r.Context(), c, formVal(r, "cuenta"), formVal(r, "motivo"))
-	s.finish(w, r, "/moderacion", err, "Perfil de @"+u.Handle+" vaciado. Lo que había se guarda y vuelve si lo deshaces.")
+	s.finish(w, r, "/moderacion", err, textos.OrgDProfileCleared.T(r.Context(), u.Handle))
 }
 
 func (s *Server) blankOrgDesignPost(w http.ResponseWriter, r *http.Request, _ store.User, c accounts.Caller) {
@@ -138,7 +139,7 @@ func (s *Server) blankOrgDesignPost(w http.ResponseWriter, r *http.Request, _ st
 		return
 	}
 	org, err := s.accounts.BlankOrgDesign(r.Context(), c, formVal(r, "organizacion"), formVal(r, "motivo"))
-	s.finish(w, r, "/moderacion", err, "Diseño de "+org.Slug+" retirado. Se guarda y vuelve si lo deshaces.")
+	s.finish(w, r, "/moderacion", err, textos.OrgDDesignTaken.T(r.Context(), org.Slug))
 }
 
 func (s *Server) blankOrgPagePost(w http.ResponseWriter, r *http.Request, _ store.User, c accounts.Caller) {
@@ -146,7 +147,7 @@ func (s *Server) blankOrgPagePost(w http.ResponseWriter, r *http.Request, _ stor
 		return
 	}
 	org, err := s.accounts.BlankOrgPage(r.Context(), c, formVal(r, "organizacion"), formVal(r, "motivo"))
-	s.finish(w, r, "/moderacion", err, "Imagen y textos de "+org.Slug+" retirados. Se guardan y vuelven si lo deshaces.")
+	s.finish(w, r, "/moderacion", err, textos.OrgDOrgPageTaken.T(r.Context(), org.Slug))
 }
 
 func (s *Server) undoModerationPost(w http.ResponseWriter, r *http.Request, _ store.User, c accounts.Caller) {
@@ -158,5 +159,5 @@ func (s *Server) undoModerationPost(w http.ResponseWriter, r *http.Request, _ st
 		s.notFound(w, r)
 		return
 	}
-	s.finish(w, r, "/moderacion", s.accounts.UndoModeration(r.Context(), c, id), "Acción deshecha.")
+	s.finish(w, r, "/moderacion", s.accounts.UndoModeration(r.Context(), c, id), textos.OrgDActionUndone.T(r.Context()))
 }

@@ -9,13 +9,14 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // Ocultar una imagen por moderación: no se borra, deja de servirse, de listarse y de exportarse. La ocultan y la restauran las
 // personas que mantienen el proyecto, que la siguen viendo aparte.
 
 // ErrHiddenImage es lo que responde restaurar lo que no se puede.
-var ErrHiddenImage = &Error{http.StatusConflict, "Esa imagen ya estaba a la vista, o la subiste tú y la ocultó otra persona."}
+var ErrHiddenImage = newError(http.StatusConflict, textos.IssuesDWikiErrImagenVista)
 
 // HiddenImageInfo es una imagen oculta, sin sus bytes.
 type HiddenImageInfo struct {

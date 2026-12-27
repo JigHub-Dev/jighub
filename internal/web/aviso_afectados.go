@@ -23,10 +23,12 @@ import (
 
 	"jighub/internal/authz"
 	"jighub/internal/codesearch"
+	"jighub/internal/idioma"
 	"jighub/internal/jobs"
 	"jighub/internal/notify"
 	"jighub/internal/proposals"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/tope"
 	"jighub/internal/usos"
 )
@@ -100,7 +102,7 @@ func (s *Server) RunAffectedNotice(ctx context.Context, a jobs.AffectedNoticeArg
 	}
 	source := s.props.Project(ctx, p).OrgSlug + "/" + p.Slug
 	href := s.props.Href(ctx, p, a.Number)
-	subject := "propuesta " + source + "#" + strconv.Itoa(a.Number)
+	subject := "propuesta " + source + "#" + strconv.Itoa(a.Number) // idioma: no (clave guardada)
 	detail, err := json.Marshal(map[string]any{"proyectos": []uuid.UUID{p.ID}, "number": a.Number, "por": author.Handle})
 	if err != nil {
 		return err
@@ -120,22 +122,35 @@ func (s *Server) RunAffectedNotice(ctx context.Context, a jobs.AffectedNoticeArg
 			return err
 		}
 		list := affected[full]
-		body := "Usa lo que cambia la propuesta: " + strings.Join(list[:min(len(list), affectedNames)], ", ")
-		if len(list) > affectedNames {
-			body += " y " + strconv.Itoa(len(list)-affectedNames) + " más"
+		// El título y el texto se escriben para cada destinatario, en su idioma.
+		write := func(language string) (title, body string) {
+			lctx := idioma.Con(ctx, language)
+			names := make([]string, 0, affectedNames)
+			for _, d := range list[:min(len(list), affectedNames)] {
+				names = append(names, d.name+" ("+touchLabels[d.what].T(lctx)+")")
+			}
+			body = textos.EnjambreAgentesAfectaTexto.T(lctx, strings.Join(names, ", "))
+			if len(list) > affectedNames {
+				body += textos.EnjambreAgentesAfectaYMas.T(lctx, len(list)-affectedNames)
+			}
+			return textos.EnjambreAgentesAfectaTitulo.T(lctx, author.Handle, source, full), body + "."
 		}
-		title := "@" + author.Handle + " propone en " + source + " un cambio que afecta a " + full
-		if err := s.tellAffected(ctx, p, used, author.ID, asker.ID, store.InsertNotificationParams{ProjectID: &used.ID,
-			Kind: string(notify.KindAffected), Urgency: string(notify.Summary), Subject: subject, Title: title, Body: body + ".",
-			Href: href, Detail: detail}); err != nil {
+		if err := s.tellAffected(ctx, p, used, author.ID, asker.ID, write, store.InsertNotificationParams{ProjectID: &used.ID,
+			Kind: string(notify.KindAffected), Urgency: string(notify.Summary), Subject: subject, Href: href, Detail: detail}); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
+var touchLabels = map[string]idioma.Texto{usos.TouchRemoved: textos.EnjambreAgentesTocaQuitada, usos.TouchMoved: textos.EnjambreAgentesTocaMovida,
+	usos.TouchSignature: textos.EnjambreAgentesTocaFirma, usos.TouchBody: textos.EnjambreAgentesTocaCambiada}
+
+// touchedName es una definición que toca la propuesta y cómo la toca.
+type touchedName struct{ name, what string }
+
 // affectedBy dice, por proyecto («org/nombre»), qué definiciones de las que toca la propuesta usa.
-func (s *Server) affectedBy(ctx context.Context, p store.Project, number int, actor authz.Actor) (map[string][]string, error) {
+func (s *Server) affectedBy(ctx context.Context, p store.Project, number int, actor authz.Actor) (map[string][]touchedName, error) {
 	held := codesearch.Enter(ctx)
 	defer codesearch.Leave(held)
 	if err := codesearch.Refused(held); err != nil {
@@ -150,7 +165,7 @@ func (s *Server) affectedBy(ctx context.Context, p store.Project, number int, ac
 	if err != nil {
 		return nil, err
 	}
-	out := map[string][]string{}
+	out := map[string][]touchedName{}
 	search := usos.Search{Authz: s.authz, Q: s.q, DB: s.pool, JD: s.jd}
 	for range affectedPages {
 		res, err := search.Impact(mem, actor, in)
@@ -167,7 +182,7 @@ func (s *Server) affectedBy(ctx context.Context, p store.Project, number int, ac
 			}
 			for _, user := range x.Projects {
 				full := user.Org + "/" + user.Slug
-				out[full] = append(out[full], name+" ("+impactLabels[x.What]+")")
+				out[full] = append(out[full], touchedName{name, x.What})
 			}
 		}
 		if res.Next == "" {
@@ -179,7 +194,7 @@ func (s *Server) affectedBy(ctx context.Context, p store.Project, number int, ac
 }
 
 // tellAffected deja el aviso a quien mantiene used y puede leer también source.
-func (s *Server) tellAffected(ctx context.Context, source, used store.Project, author, asker uuid.UUID, n store.InsertNotificationParams) error {
+func (s *Server) tellAffected(ctx context.Context, source, used store.Project, author, asker uuid.UUID, write func(language string) (title, body string), n store.InsertNotificationParams) error {
 	ids, err := notify.Maintainers(ctx, s.q, s.authz, used)
 	if err != nil {
 		return err
@@ -238,6 +253,7 @@ func (s *Server) tellAffected(ctx context.Context, source, used store.Project, a
 			continue
 		}
 		n.UserID = u.ID
+		n.Title, n.Body = write(u.Language)
 		if _, err := s.q.InsertNotification(ctx, n); err != nil {
 			return err
 		}

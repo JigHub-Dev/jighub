@@ -4,8 +4,12 @@ package issues
 // parados. Los motivos son texto de jighub; los números, de issues que un miembro ve en la cola.
 
 import (
+	"context"
 	"slices"
 	"strings"
+
+	"jighub/internal/idioma"
+	"jighub/internal/textos"
 )
 
 // idleNumbers es cuántos números de ejemplo acompañan a cada motivo.
@@ -95,18 +99,27 @@ var blockMany = map[blockKind]string{
 
 // misfitOne es lo que depende de quién pide, dicho de un issue y de uno o varios agentes. Lo demás frena a todos y ya lo dice
 // Waiting.
-var misfitOne = map[blockKind]string{
-	blockReleased: "ya la soltaron y no se les vuelve a dar",
-	blockNeeds:    "pide saber algo no declarado al pedir",
-	blockFolders:  "toca carpetas no declaradas al pedir",
-	blockSize:     "su talla es mayor que la declarada",
-	blockLevel:    "el nivel que pide es mayor que el declarado",
-	blockRules:    "queda fuera de las reglas que una persona les puso",
-	blockClash:    "hay otro agente en sus carpetas",
+var misfitOne = map[blockKind]idioma.Texto{
+	blockReleased: textos.IssuesENoLeTocaSolto,
+	blockNeeds:    textos.IssuesENoLeTocaSaber,
+	blockFolders:  textos.IssuesENoLeTocaCarpetas,
+	blockSize:     textos.IssuesENoLeTocaTalla,
+	blockLevel:    textos.IssuesENoLeTocaNivel,
+	blockRules:    textos.IssuesENoLeTocaReglas,
+	blockClash:    textos.IssuesENoLeTocaChoque,
 }
 
 // Misfit dice por qué este issue no le toca a t por cómo es t; "" si no es por eso. t ya pasó por Declared.
-func (i QueueItem) Misfit(t Taker) string { return misfitOne[i.block(t)] }
+func (i QueueItem) Misfit(t Taker) string { return i.MisfitIn(textos.IssuesEEspanol(), t) }
+
+// MisfitIn es Misfit en el idioma de ctx.
+func (i QueueItem) MisfitIn(ctx context.Context, t Taker) string {
+	why, found := misfitOne[i.block(t)]
+	if !found {
+		return ""
+	}
+	return why.T(ctx)
+}
 
 // whyNot es block dicho a quien pide; "" si se lo podría llevar.
 func (i QueueItem) whyNot(t Taker) string { return blockMany[i.block(t)] }

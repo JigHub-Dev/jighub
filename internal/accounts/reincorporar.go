@@ -16,6 +16,7 @@ import (
 	"jighub/internal/quota"
 	"jighub/internal/retencion"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // Devolver a quien se quitó de la organización con el acceso que tenía: rol, equipos (y si los mantenía) y accesos directos
@@ -95,9 +96,9 @@ func (s *Service) RestoreMember(ctx context.Context, c Caller, org store.Organiz
 		return false, err
 	}
 	if !c.Actor.IsHuman() {
-		return false, forbidden("Devolver a alguien es dar acceso: lo hace una persona.")
+		return false, errFijo(KindForbidden, textos.OrgEDevolverPersona)
 	}
-	gone := notFound("No hay nada guardado de esa cuenta: súmala como a cualquier miembro.")
+	gone := errFijo(KindNotFound, textos.OrgENadaGuardado)
 	u, err := s.q.GetUser(ctx, userID)
 	if errors.Is(err, pgx.ErrNoRows) || err == nil && u.DeletedAt.Valid {
 		return false, gone
@@ -106,7 +107,7 @@ func (s *Service) RestoreMember(ctx context.Context, c Caller, org store.Organiz
 		return false, err
 	}
 	if u.DisabledAt.Valid {
-		return false, invalid("Esa cuenta está desactivada.")
+		return false, errFijo(KindInvalid, textos.OrgCCuentaDesactivada)
 	}
 	can := s.allowed(c, authz.OrgMembersManage, authz.OrgRes(org.ID), org.ID, "org", org.Slug)
 	err = s.locked(ctx, org.ID, can, receivers(u), func(ctx context.Context, q *store.Queries) error {
@@ -122,7 +123,7 @@ func (s *Service) RestoreMember(ctx context.Context, c Caller, org store.Organiz
 			return err
 		}
 		if _, err := q.GetOrgMemberRole(ctx, store.GetOrgMemberRoleParams{OrgID: org.ID, UserID: u.ID}); err == nil {
-			return conflict("@%s ya es de la organización.", u.Handle)
+			return errCon1(KindConflict, textos.OrgEYaEsDeLaOrg, u.Handle)
 		} else if !errors.Is(err, pgx.ErrNoRows) {
 			return err
 		}

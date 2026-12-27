@@ -1,7 +1,7 @@
 package espacio
 
 // Qué ocupa un proyecto, clase por clase, para quien lo administra. Es todo lo que jighub puede atribuir a un proyecto: lo que no
-// es de ninguno (fragmentos, fotos, logos, copias de proyectos borrados, lo apartado por importaciones y exportaciones) va solo en
+// es de ninguno (fotos, logos, copias de proyectos borrados, lo apartado por importaciones y exportaciones) va solo en
 // Ajustes → Espacio. Quién paga cada cosa lo dice la nota cuando no es el dueño del proyecto.
 
 import (
@@ -11,13 +11,16 @@ import (
 	"log/slog"
 	"slices"
 
+	"jighub/internal/idioma"
 	"jighub/internal/jigd"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // Las claves de cada clase (las que dan la API, MCP y `jh`).
 const (
 	PartCode        = "code"
+	PartGitCopy     = "git_copy"
 	PartUploads     = "uploads"
 	PartReleases    = "releases"
 	PartPackages    = "packages"
@@ -35,6 +38,28 @@ type Part struct {
 	Key, Name, Note string
 	Bytes           int64
 }
+
+// partTexts son el nombre y la nota de cada clase.
+var partTexts = map[string][2]idioma.Texto{
+	PartCode:        {textos.ProyectoBaseAEspCodigo, textos.ProyectoBaseAEspCodigoNota},
+	PartGitCopy:     {textos.ProyectoBaseAEspCopiaGit, textos.ProyectoBaseAEspCopiaGitNota},
+	PartUploads:     {textos.ProyectoBaseAEspSubidas, textos.ProyectoBaseAEspSubidasEstaNota},
+	PartReleases:    {textos.ProyectoBaseAEspVersiones, textos.ProyectoBaseAEspVersionesNota},
+	PartPackages:    {textos.ProyectoBaseAEspPaquetes, textos.ProyectoBaseAEspPaquetesNota},
+	PartRunFiles:    {textos.ProyectoBaseAEspArchivosEjec, textos.ProyectoBaseAEspArchivosEjecN},
+	PartRunLogs:     {textos.ProyectoBaseAEspRegistros, textos.ProyectoBaseAEspRegistrosNota},
+	PartProposals:   {textos.ProyectoBaseAEspPropuestas, textos.ProyectoBaseAEspPropuestasNota},
+	PartIssueImages: {textos.ProyectoBaseAEspImagenes, textos.ProyectoBaseAEspImagenesNota},
+	PartCovers:      {textos.ProyectoBaseAEspPortada, textos.ProyectoBaseAEspPortadaNota},
+	PartChecks:      {textos.ProyectoBaseAEspChecks, textos.ProyectoBaseAEspChecksNota},
+	PartTexts:       {textos.ProyectoBaseAEspConversacion, textos.ProyectoBaseAEspConversacionN},
+}
+
+// NameIn es el nombre de la clase en el idioma de ctx; Name lo lleva en español.
+func (p Part) NameIn(ctx context.Context) string { return partTexts[p.Key][0].T(ctx) }
+
+// NoteIn es la nota de la clase en el idioma de ctx; Note la lleva en español.
+func (p Part) NoteIn(ctx context.Context) string { return partTexts[p.Key][1].T(ctx) }
 
 // Breakdown es lo que ocupa un proyecto.
 type Breakdown struct {
@@ -54,7 +79,7 @@ func (s *Service) Breakdown(ctx context.Context, p store.Project) (Breakdown, er
 		return Breakdown{}, err
 	}
 	var out Breakdown
-	var code, uploads int64
+	var code, mirror, uploads int64
 	if p.JigdDoubtMs != nil || p.JigdUnlinkedName != nil {
 		out.Unmeasured = true
 	} else {
@@ -63,7 +88,7 @@ func (s *Service) Breakdown(ctx context.Context, p store.Project) (Breakdown, er
 		cancel()
 		switch {
 		case err == nil:
-			code, uploads = u.Billable(), u.UploadBytes
+			code, mirror, uploads = u.Billable()-u.MirrorBytes, u.MirrorBytes, u.UploadBytes
 		case jigd.IsNotFound(err): // ya no está en jig: no ocupa
 		case isOutdated(err):
 			out.Unmeasured = true
@@ -73,19 +98,21 @@ func (s *Service) Breakdown(ctx context.Context, p store.Project) (Breakdown, er
 		}
 	}
 	for _, part := range []Part{
-		{Key: PartCode, Name: "Código e historial", Note: "El historial conserva lo borrado: quitar archivos no lo encoge.", Bytes: code},
-		{Key: PartUploads, Name: "Subidas que todavía no entraron", Note: "Un cambio rechazado puede ocuparlo hasta la siguiente limpieza.", Bytes: uploads},
-		{Key: PartReleases, Name: "Versiones", Note: "Adjuntos, descargables y notas.", Bytes: n.Releases},
-		{Key: PartPackages, Name: "Paquetes", Note: "Archivos, README y metadatos.", Bytes: n.Packages},
-		{Key: PartRunFiles, Name: "Archivos de ejecuciones", Note: "Lo que dejaron las tareas en runners.", Bytes: n.RunFiles},
-		{Key: PartRunLogs, Name: "Registros de ejecuciones", Note: "Registro y salida final de cada una.", Bytes: n.RunLogs},
-		{Key: PartProposals, Name: "Contenido de propuestas", Note: "Lo de fuera lo paga quien lo propuso, y parte de lo unido puede no contar.", Bytes: n.Proposals},
-		{Key: PartIssueImages, Name: "Imágenes y archivos en issues", Note: "Las paga quien las sube.", Bytes: n.IssueImages},
-		{Key: PartCovers, Name: "Portada y wiki", Note: "La imagen de portada y las de la wiki.", Bytes: n.Covers},
-		{Key: PartChecks, Name: "Comprobaciones de CI y análisis", Note: "Los estados reportados, su historial y los informes de análisis guardados.", Bytes: n.Checks},
-		{Key: PartTexts, Name: "Conversación", Note: "Comentarios, issues y notas de incidente.", Bytes: n.Texts},
+		{Key: PartCode, Bytes: code},
+		{Key: PartGitCopy, Bytes: mirror},
+		{Key: PartUploads, Bytes: uploads},
+		{Key: PartReleases, Bytes: n.Releases},
+		{Key: PartPackages, Bytes: n.Packages},
+		{Key: PartRunFiles, Bytes: n.RunFiles},
+		{Key: PartRunLogs, Bytes: n.RunLogs},
+		{Key: PartProposals, Bytes: n.Proposals},
+		{Key: PartIssueImages, Bytes: n.IssueImages},
+		{Key: PartCovers, Bytes: n.Covers},
+		{Key: PartChecks, Bytes: n.Checks},
+		{Key: PartTexts, Bytes: n.Texts},
 	} {
 		if part.Bytes > 0 {
+			part.Name, part.Note = part.NameIn(enEspanol), part.NoteIn(enEspanol)
 			out.Parts = append(out.Parts, part)
 			out.Total += part.Bytes
 		}

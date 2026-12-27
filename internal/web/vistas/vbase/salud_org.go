@@ -1,8 +1,10 @@
 package vbase
 
 import (
+	"context"
 	"jighub/internal/community"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"strings"
 )
 
@@ -13,13 +15,13 @@ type OrgHealthVM struct {
 	H   community.OrgHealth
 }
 
-func orgHealthMissing(p community.ProjectHealth) string {
+func orgHealthMissing(ctx context.Context, p community.ProjectHealth) string {
 	if len(p.Missing) == 0 {
-		return "No le falta nada."
+		return textos.OrgFNothingMissing.T(ctx)
 	}
 	labels := make([]string, len(p.Missing))
 	for i, m := range p.Missing {
 		labels[i] = m.Label
 	}
-	return "Falta: " + strings.Join(labels, ", ")
+	return textos.OrgFMissing.T(ctx, strings.Join(labels, ", "))
 }

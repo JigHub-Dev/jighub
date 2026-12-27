@@ -17,9 +17,11 @@ import (
 	"jighub/internal/authz"
 	"jighub/internal/community"
 	"jighub/internal/conv"
+	"jighub/internal/idioma"
 	"jighub/internal/primeras"
 	"jighub/internal/proposals"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 	"jighub/internal/web/vistas/vcomunidad"
 )
@@ -38,7 +40,7 @@ func (s *Server) heldQueue() primeras.Queue {
 func (s *Server) heldList(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	ctx := r.Context()
 	if u == nil {
-		s.fail(w, r, http.StatusForbidden, "Entra con tu cuenta", "La cola solo la ven quien escribió cada texto y quien mantiene el proyecto.")
+		s.fail(w, r, http.StatusForbidden, textos.ComunidadPortalEsperaEntra.T(ctx), textos.ComunidadPortalEsperaSoloVen.T(ctx))
 		return
 	}
 	vm := vcomunidad.FirstPostsVM{Base: ref.Base(), Moderator: s.canModerate(ctx, u, ref)}
@@ -47,7 +49,7 @@ func (s *Server) heldList(w http.ResponseWriter, r *http.Request, ref vbase.Proj
 		_, family, _, err := s.conv.HeldFamily(ctx, u.ID)
 		if err != nil || len(family) == 0 {
 			s.logErr(r, err)
-			s.fail(w, r, http.StatusInternalServerError, "No pudimos leer la cola", "Vuelve a cargar en unos segundos.")
+			s.fail(w, r, http.StatusInternalServerError, textos.ComunidadPortalEsperaNoCola.T(ctx), textos.ComunidadPortalEsperaRecarga.T(ctx))
 			return
 		}
 		authors = family
@@ -55,7 +57,7 @@ func (s *Server) heldList(w http.ResponseWriter, r *http.Request, ref vbase.Proj
 	items, err := s.conv.HeldList(ctx, ref.Project.ID, authors, "")
 	if err != nil {
 		s.logErr(r, err)
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer la cola", "Vuelve a cargar en unos segundos.")
+		s.fail(w, r, http.StatusInternalServerError, textos.ComunidadPortalEsperaNoCola.T(ctx), textos.ComunidadPortalEsperaRecarga.T(ctx))
 		return
 	}
 	q := s.heldQueue()
@@ -74,7 +76,7 @@ func (s *Server) heldList(w http.ResponseWriter, r *http.Request, ref vbase.Proj
 		}
 		vm.Done = append(vm.Done, row)
 	}
-	vm.Page = s.lite(w, r, ref, u, "comunidad", "En espera", vbase.Crumb{Label: "En espera"})
+	vm.Page = s.lite(w, r, ref, u, "comunidad", textos.ComunidadPortalEsperaTitulo.T(ctx), vbase.Crumb{Label: textos.ComunidadPortalEsperaTitulo.T(ctx)})
 	w.Header().Set("Cache-Control", "no-store")
 	s.render(w, r, http.StatusOK, vcomunidad.FirstPostsPage(vm))
 }
@@ -98,19 +100,19 @@ func (s *Server) heldAudit(ctx context.Context, r *http.Request, ref vbase.Proje
 }
 
 // heldErr deja pasar lo que quien modera puede entender; el resto es un fallo nuestro.
-func heldErr(err error) error {
+func heldErr(ctx context.Context, err error) error {
 	switch {
 	case err == nil:
 		return nil
 	case errors.Is(err, conv.ErrNotFound):
-		return errString("Ya no existe aquello que comentaba: solo puedes rechazarlo.")
+		return errString(textos.ComunidadPortalEsperaYaNoExiste.T(ctx))
 	case errors.Is(err, community.ErrBlocked):
-		return errString("Quien lo escribió está bloqueado en este proyecto: solo puedes rechazarlo.")
+		return errString(textos.ComunidadPortalEsperaBloqueado.T(ctx))
 	case errors.Is(err, conv.ErrBadThread), errors.Is(err, conv.ErrBadAnchor):
-		return errString("El hilo al que respondía ya no está: solo puedes rechazarlo.")
+		return errString(textos.ComunidadPortalEsperaSinHilo.T(ctx))
 	}
 	if proposals.IsUserError(err) { // abrirla se comprueba otra vez: cupos, límites, rutas
-		return errString(err.Error())
+		return errString(idioma.Mensaje(ctx, err))
 	}
 	return comErr(err)
 }
@@ -126,9 +128,9 @@ func (s *Server) heldApprove(w http.ResponseWriter, r *http.Request, ref vbase.P
 		s.heldAudit(ctx, r, ref, u, "moderation.held.approve", map[string]any{"id": id.String()})
 	}
 	if conv.IsHeld(err) { // ya decidido: se cuenta y se queda en la cola
-		err = errString(err.Error())
+		err = errString(idioma.Mensaje(ctx, err))
 	}
-	s.finish(w, r, ref.Base()+"/en-espera", heldErr(err), "Publicado, firmado por quien lo escribió.")
+	s.finish(w, r, ref.Base()+"/en-espera", heldErr(ctx, err), textos.ComunidadPortalEsperaPublicado.T(ctx))
 }
 
 func (s *Server) heldReject(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
@@ -142,9 +144,9 @@ func (s *Server) heldReject(w http.ResponseWriter, r *http.Request, ref vbase.Pr
 		s.heldAudit(ctx, r, ref, u, "moderation.held.reject", map[string]any{"id": id.String()})
 	}
 	if conv.IsHeld(err) {
-		err = errString(err.Error())
+		err = errString(idioma.Mensaje(ctx, err))
 	}
-	s.finish(w, r, ref.Base()+"/en-espera", err, "Rechazado. No se publica y no se borra.")
+	s.finish(w, r, ref.Base()+"/en-espera", err, textos.ComunidadPortalEsperaRechazado.T(ctx))
 }
 
 func (s *Server) heldSetting(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
@@ -154,12 +156,12 @@ func (s *Server) heldSetting(w http.ResponseWriter, r *http.Request, ref vbase.P
 	ctx := r.Context()
 	on := formVal(r, "estado") == "encender"
 	err := s.conv.SetHold(ctx, ref.Project.ID, u.ID, on)
-	done := "Las primeras contribuciones ya no se retienen. Lo que esperaba sigue en la cola."
+	done := textos.ComunidadPortalEsperaNoRetiene.T(ctx)
 	if _, org, oerr := s.conv.HoldEnabled(ctx, ref.Project.ID); oerr == nil && org {
-		done = "Quitado en el proyecto. La organización las sigue reteniendo."
+		done = textos.ComunidadPortalEsperaQuitadoProyecto.T(ctx)
 	}
 	if on {
-		done = "Desde ahora las primeras contribuciones esperan a que las apruebes."
+		done = textos.ComunidadPortalEsperaDesde.T(ctx)
 	}
 	if err == nil {
 		s.heldAudit(ctx, r, ref, u, "moderation.held.setting", map[string]any{"puesto": on})
@@ -176,9 +178,9 @@ func (s *Server) orgHeldSetting(w http.ResponseWriter, r *http.Request, u store.
 	ctx := r.Context()
 	on := formVal(r, "estado") == "encender"
 	err := s.conv.SetOrgHold(ctx, org.ID, u.ID, on)
-	done := "La organización ya no retiene las primeras contribuciones. Los proyectos que lo tenían puesto siguen igual."
+	done := textos.ComunidadPortalEsperaOrgNoRetiene.T(ctx)
 	if on {
-		done = "Desde ahora las primeras contribuciones esperan aprobación en todos los proyectos de " + org.Name + "."
+		done = textos.ComunidadPortalEsperaOrgDesde.T(ctx, org.Name)
 	}
 	if err == nil {
 		s.audit.Log(ctx, audit.Event{OrgID: &org.ID, Action: "moderation.org.held.setting", ResourceKind: "organization", ResourceID: org.ID.String(),
@@ -189,14 +191,19 @@ func (s *Server) orgHeldSetting(w http.ResponseWriter, r *http.Request, u store.
 
 // heldMessage es lo que se le dice a quien escribe cuando la cola dejó lo suyo en espera o no lo admitió.
 func heldMessage(err error) string {
-	msg := err.Error()
+	return heldMessageIn(idioma.Con(context.Background(), string(idioma.ES)), err)
+}
+
+// heldMessageIn es heldMessage en el idioma de ctx.
+func heldMessageIn(ctx context.Context, err error) string {
+	msg := idioma.Mensaje(ctx, err)
 	first, n := utf8.DecodeRuneInString(msg)
 	return string(unicode.ToUpper(first)) + msg[n:] + "."
 }
 
 // answerHeld responde a una escritura que la cola dejó en espera o no admitió (conv.IsHeld).
 func (s *Server) answerHeld(w http.ResponseWriter, r *http.Request, err error) {
-	msg := heldMessage(err)
+	msg := heldMessageIn(r.Context(), err)
 	if wantsJSON(r) {
 		s.writeJSON(w, http.StatusConflict, map[string]string{"error": msg})
 		return
@@ -207,5 +214,5 @@ func (s *Server) answerHeld(w http.ResponseWriter, r *http.Request, err error) {
 		http.Redirect(w, r, held.Base+"/en-espera", http.StatusSeeOther)
 		return
 	}
-	s.fail(w, r, http.StatusUnprocessableEntity, "No se publicó", msg)
+	s.fail(w, r, http.StatusUnprocessableEntity, textos.ComunidadPortalEsperaNoSePublico.T(r.Context()), msg)
 }

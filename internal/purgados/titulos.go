@@ -12,7 +12,7 @@ import (
 )
 
 // TitlePlaceholder queda donde estaba un título eliminado que en la base restaurada todavía era el vigente.
-const TitlePlaceholder = "(título eliminado)"
+const TitlePlaceholder = "(título eliminado)" // idioma: no, se guarda en la base
 
 // TitleEntries son las veces que title estuvo puesto en el issue o la propuesta number, abierto en opened, cuyo título es hoy
 // current y cuyos «renamed» son events, en orden.

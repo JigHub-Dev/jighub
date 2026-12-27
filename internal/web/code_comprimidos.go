@@ -10,7 +10,9 @@ import (
 	"io"
 	"io/fs"
 
+	"jighub/internal/idioma"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 )
 
@@ -18,7 +20,7 @@ import (
 // ni se abre ningún archivo de dentro. El comprimido es de cualquiera: se lee hasta maxArchiveBytes, un .tar.gz se descomprime
 // hasta maxArchiveUnpacked y se enseñan maxArchiveEntries entradas.
 
-var errNotArchive = errors.New("no es un comprimido que se pueda leer")
+var errNotArchive = errors.New("no es un comprimido que se pueda leer") // idioma: no
 
 func listArchive(ctx context.Context, format string, data []byte) (*vbase.ArchiveVM, error) {
 	out := &vbase.ArchiveVM{}
@@ -86,7 +88,7 @@ func (s *Server) visorArchive(ctx context.Context, vm *vbase.FileVM, p store.Pro
 	}
 	vm.Kind, vm.BState = vbase.KindArchive, vbase.BlameNone
 	vm.V.Archive = list
-	vm.V.Meta = vbase.PluralMiles(len(list.Entries), "entrada", "entradas") + " · " + vbase.HumanSize(vm.Size)
+	vm.V.Meta = vbase.PluralIn(ctx, len(list.Entries), textos.CodigoVerEntrada, textos.CodigoVerEntradas) + " · " + idioma.Tamano(ctx, vm.Size)
 	s.fillAuthor(ctx, vm, p)
 	return true
 }

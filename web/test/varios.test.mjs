@@ -3,6 +3,8 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { TOPE, guardaBorrador, leeBorrador, operacion } from '../src/islands/varios.js'
 
+globalThis.document = { documentElement: { lang: 'es' } } // lo que se comprueba son los textos en español
+
 const almacen = (inicial) => {
   const m = new Map(Object.entries(inicial || {}))
   return { m, getItem: (k) => m.get(k) ?? null, setItem: (k, v) => void m.set(k, v), removeItem: (k) => void m.delete(k) }

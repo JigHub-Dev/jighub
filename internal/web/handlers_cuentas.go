@@ -13,6 +13,7 @@ import (
 	"jighub/internal/conv"
 	"jighub/internal/md"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/tope"
 	"jighub/internal/web/ui"
 	"jighub/internal/web/vistas/vbase"
@@ -85,26 +86,26 @@ func (s *Server) finish(w http.ResponseWriter, r *http.Request, to string, err e
 		link := "/orgs"
 		var ae *accounts.Error
 		if errors.As(err, &ae) && ae.Quota != nil && ae.Quota.Installation { // sin enlace: en su cuenta no hay nada que arreglar
-			s.avisoSet(w, "aviso", vbase.Capitalize(err.Error()))
+			s.avisoSet(w, "aviso", vbase.Capitalize(auth.Mensaje(r.Context(), err)))
 			break
 		}
 		if errors.As(err, &ae) && ae.Quota != nil && ae.Quota.OrgSlug != "" {
 			link = ae.Quota.BillingPath()
 		}
-		s.avisoSet(w, "aviso", err.Error()+ui.FlashLinkSep+link)
+		s.avisoSet(w, "aviso", auth.Mensaje(r.Context(), err)+ui.FlashLinkSep+link)
 	case tope.RetryIn(err) > 0:
 		// Un tope por tiempo no redirige: 429 con Retry-After. htmx no cambia la página, y lo escrito sigue en el formulario.
 		tope.SetRetryAfter(w.Header(), tope.RetryIn(err))
 		if conservado(r) {
 			entered(w, "no")
 		}
-		s.fail(w, r, http.StatusTooManyRequests, "Llegaste a un límite", vbase.Capitalize(err.Error()))
+		s.fail(w, r, http.StatusTooManyRequests, textos.CuentasEntrarLimiteAlcanzado.T(r.Context()), vbase.Capitalize(auth.Mensaje(r.Context(), err)))
 		return
 	case isUserFacing(err):
-		s.avisoSet(w, "peligro", err.Error())
+		s.avisoSet(w, "peligro", auth.Mensaje(r.Context(), err))
 	default:
 		slog.Error("error en un formulario de cuentas", "ruta", r.URL.Path, "error", err)
-		s.avisoSet(w, "peligro", "No se pudo completar. Es un fallo nuestro: comprueba si se hizo antes de repetirlo y, si sigue, mira el registro del servidor.")
+		s.avisoSet(w, "peligro", textos.CuentasEntrarSinCompletar.T(r.Context()))
 	}
 	if err != nil && (htmxWrite(r) || conservado(r)) {
 		w.Header().Set(rejectHeader, "1") // también los avisos que no son de «peligro», como un cupo
@@ -140,7 +141,7 @@ func formVal(r *http.Request, k string) string { return strings.TrimSpace(r.Post
 func (s *Server) formOrFail(w http.ResponseWriter, r *http.Request) bool {
 	r.Body = http.MaxBytesReader(w, r.Body, 64<<10)
 	if err := r.ParseForm(); err != nil {
-		s.fail(w, r, http.StatusBadRequest, "No entendimos ese formulario", "Recarga la página e inténtalo otra vez.")
+		s.fail(w, r, http.StatusBadRequest, textos.CuentasEntrarFormularioNo.T(r.Context()), textos.CuentasEntrarRecargaPagina.T(r.Context()))
 		return false
 	}
 	return true
@@ -171,6 +172,8 @@ func (s *Server) registerCuentas(g, p *http.ServeMux) {
 	g.HandleFunc("GET /ajustes", s.needUser(func(w http.ResponseWriter, r *http.Request, _ store.User) {
 		http.Redirect(w, r, "/ajustes/perfil", http.StatusSeeOther)
 	}))
+	g.HandleFunc("GET /ajustes/buscar", s.acct(s.acctSettingsSearch))
+	g.HandleFunc("GET /orgs/{org}/ajustes/buscar", s.acct(s.orgSettingsSearch))
 	g.HandleFunc("GET /ajustes/perfil", s.acct(s.profileView))
 	g.HandleFunc("POST /ajustes/perfil", s.acct(s.profileSave))
 	g.HandleFunc("GET /ajustes/seguridad", s.acct(s.securityView))
@@ -244,6 +247,7 @@ func (s *Server) registerCuentas(g, p *http.ServeMux) {
 	p.HandleFunc("GET /{org}/{proj}/enlace", s.project(s.jigLinkPage))
 	p.HandleFunc("POST /{org}/{proj}/enlace", s.project(s.jigLinkDecide))
 	p.HandleFunc("GET /{org}/{proj}/ajustes", s.project(s.projSettings))
+	p.HandleFunc("GET /{org}/{proj}/ajustes/buscar", s.project(s.projSettingsSearch))
 	p.HandleFunc("POST /{org}/{proj}/ajustes", s.project(s.projSettingsSave))
 	p.HandleFunc("POST /{org}/{proj}/ajustes/visibilidad", s.project(s.projVisibility))
 	p.HandleFunc("GET /{org}/{proj}/ajustes/acceso", s.project(s.projAccess))

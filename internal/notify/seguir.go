@@ -1,17 +1,22 @@
 package notify
 
+import (
+	"jighub/internal/idioma"
+	"jighub/internal/textos"
+)
+
 // followVerbs dice, para el correo y el teléfono, qué pasó en algo que la persona sigue (avisos de internal/conv/seguidores.go).
-var followVerbs = map[string]string{
-	"follow_comment":  "comentó en",
-	"follow_version":  "subió una versión de",
-	"follow_merged":   "unió",
-	"follow_closed":   "cerró",
-	"follow_approved": "dio el visto bueno a",
-	"follow_changes":  "pidió cambios en",
+var followVerbs = map[string]idioma.Texto{
+	"follow_comment":  textos.EnjambreAccesoVerboComento,
+	"follow_version":  textos.EnjambreAccesoVerboSubioVersion,
+	"follow_merged":   textos.EnjambreAccesoVerboUnio,
+	"follow_closed":   textos.EnjambreAccesoVerboCerro,
+	"follow_approved": textos.EnjambreAccesoVerboVistoBueno,
+	"follow_changes":  textos.EnjambreAccesoVerboPidioCambios,
 }
 
 // FollowVerb es el verbo de un aviso a quien sigue; false si kind no es de esos.
-func FollowVerb(kind string) (string, bool) {
+func FollowVerb(kind string) (idioma.Texto, bool) {
 	v, ok := followVerbs[kind]
 	return v, ok
 }

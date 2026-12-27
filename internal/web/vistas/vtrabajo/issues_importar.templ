@@ -1,7 +1,10 @@
 package vtrabajo
 
 import (
+	"context"
+
 	"jighub/internal/issueimport"
+	"jighub/internal/textos"
 	"jighub/internal/web/ui"
 	"jighub/internal/web/vistas/vbase"
 )
@@ -13,65 +16,65 @@ templ IssueImportView(vm IssueImportVM) {
 		<div class="pagina imp-pagina">
 			<header class="pagina-cab">
 				<div>
-					<h1>Importar issues</h1>
-					<p>Trae los issues de un repositorio de GitHub, Gitea o Forgejo, o de un proyecto de GitLab, a este proyecto, con sus comentarios, etiquetas, hitos y fechas originales. Se puede repetir: lo ya importado no se duplica y se ponen al día los comentarios nuevos y el estado.</p>
+					<h1>{ textos.IssuesIImpUiTitulo2.T(ctx) }</h1>
+					<p>{ textos.IssuesIImpUiIntro.T(ctx) }</p>
 				</div>
 			</header>
 			<p>
-				¿Vienes de Jira, Linear o una hoja de cálculo?
-				<a href={ templ.SafeURL(vm.Base + "/importar/csv") }>Importar desde un archivo CSV</a>.
+				{ textos.IssuesIImpUiVienes.T(ctx) }
+				<a href={ templ.SafeURL(vm.Base + "/importar/csv") }>{ textos.IssuesIImpUiDesdeCsv.T(ctx) }</a>.
 			</p>
 			if vm.Last != nil {
 				<p class="imp-ultima">
 					@ui.Icon("history")
 					<span>
-						Última importación: <b>{ vm.Last.Repo }</b> de { vm.Last.Name }, { importAgo(vm.Last.StartedAt) }.
-						<a href={ templ.SafeURL(vm.Base + "/importar/run/" + vm.Last.ID) }>Ver el resultado</a>
+						{ textos.IssuesIImpUiUltima.T(ctx) } <b>{ vm.Last.Repo }</b> { textos.IssuesIImpUiDeOrigen.T(ctx, vm.Last.Name, importAgo(ctx, vm.Last.StartedAt)) }
+						<a href={ templ.SafeURL(vm.Base + "/importar/run/" + vm.Last.ID) }>{ textos.IssuesIImpUiVerResultado.T(ctx) }</a>
 					</span>
 				</p>
 			}
 			@ui.Form(ui.FormProps{Action: vm.Base + "/importar", Attrs: templ.Attributes{"autocomplete": "off"}}) {
 				<fieldset class="opciones">
-					<legend>Origen</legend>
+					<legend>{ textos.IssuesIImpUiOrigen.T(ctx) }</legend>
 					<label class="opcion">
 						<input type="radio" name="origen" value="github" checked?={ vm.Kind == issueimport.KindGitHub }/>
-						<span>GitHub<small>github.com: repositorios públicos, o privados con token.</small></span>
+						<span>GitHub<small>{ textos.IssuesIImpUiGithub.T(ctx) }</small></span>
 					</label>
 					<label class="opcion">
 						<input type="radio" name="origen" value="gitlab" checked?={ vm.Kind == issueimport.KindGitLab }/>
-						<span>GitLab<small>gitlab.com o un servidor propio de GitLab.</small></span>
+						<span>GitLab<small>{ textos.IssuesIImpUiGitlab.T(ctx) }</small></span>
 					</label>
 					<label class="opcion">
 						<input type="radio" name="origen" value="gitea" checked?={ vm.Kind == issueimport.KindGitea }/>
-						<span>Gitea o Forgejo<small>Codeberg o una instalación propia; hace falta su dirección.</small></span>
+						<span>{ textos.IssuesIImpUiGiteaNombre.T(ctx) }<small>{ textos.IssuesIImpUiGitea.T(ctx) }</small></span>
 					</label>
 				</fieldset>
-				@ui.TextInput(ui.FieldProps{ID: "imp-repo", Name: "repo", Label: "Repositorio o proyecto", Value: vm.Repo, Placeholder: "dueño/repo o grupo/subgrupo/proyecto", Required: true, AutoFocus: true, Autocomplete: "off", Hint: "En GitHub, Gitea y Forgejo, dueño/repo (por ejemplo golang/go). En GitLab, la ruta completa del proyecto con sus subgrupos. También vale la dirección completa; en GitLab, Gitea y Forgejo, su servidor manda sobre el campo de abajo."})
-				@ui.TextInput(ui.FieldProps{ID: "imp-servidor", Name: "servidor", Label: "Servidor", Type: "url", Value: vm.Server, Placeholder: "https://gitlab.com", Optional: true, Autocomplete: "off", Hint: "Para GitLab, Gitea y Forgejo. En GitLab, vacío es gitlab.com; para un servidor propio, su dirección https (http solo vale en localhost). En Gitea y Forgejo hace falta si arriba no va la dirección completa (https://codeberg.org, o https://empresa.com/gitea si está bajo una subruta)."})
-				@ui.TextInput(ui.FieldProps{ID: "imp-token", Name: "token", Label: "Token de acceso", Type: "password", Optional: true, Autocomplete: "off", Hint: "Solo se usa para esta importación y no se guarda. Sin token, GitHub permite 60 peticiones por hora y GitLab, Gitea y Forgejo aplican el suyo: alcanza para un proyecto público pequeño. Para uno grande o privado, pega un token de solo lectura (en GitLab, con permiso read_api; en Gitea y Forgejo, de repositorios e issues)."})
-				<label class="marca-fila"><input type="checkbox" name="cerrados" checked?={ vm.IncludeClosed }/> <span>Incluir los issues cerrados</span></label>
+				@ui.TextInput(ui.FieldProps{ID: "imp-repo", Name: "repo", Label: textos.IssuesIImpUiRepo.T(ctx), Value: vm.Repo, Placeholder: textos.IssuesIImpUiRepoEjemplo.T(ctx), Required: true, AutoFocus: true, Autocomplete: "off", Hint: textos.IssuesIImpUiRepoAyuda.T(ctx)})
+				@ui.TextInput(ui.FieldProps{ID: "imp-servidor", Name: "servidor", Label: textos.IssuesIImpUiServidor.T(ctx), Type: "url", Value: vm.Server, Placeholder: "https://gitlab.com", Optional: true, Autocomplete: "off", Hint: textos.IssuesIImpUiServidorAyuda.T(ctx)})
+				@ui.TextInput(ui.FieldProps{ID: "imp-token", Name: "token", Label: textos.IssuesIImpUiToken.T(ctx), Type: "password", Optional: true, Autocomplete: "off", Hint: textos.IssuesIImpUiTokenAyuda.T(ctx)})
+				<label class="marca-fila"><input type="checkbox" name="cerrados" checked?={ vm.IncludeClosed }/> <span>{ textos.IssuesIImpUiCerrados.T(ctx) }</span></label>
 				<div class="form-acciones">
-					@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Importar", Icon: "arrow-down", Type: "submit"})
-					@ui.LinkButton(ui.ButtonProps{Variant: "fantasma", Label: "Cancelar", Href: vm.Base})
+					@ui.Button(ui.ButtonProps{Variant: "primario", Label: textos.IssuesIImpUiBoton.T(ctx), Icon: "arrow-down", Type: "submit"})
+					@ui.LinkButton(ui.ButtonProps{Variant: "fantasma", Label: textos.ComunCancelar.T(ctx), Href: vm.Base})
 				</div>
 			}
 			<section class="imp-nota" aria-labelledby="imp-que">
-				<h2 id="imp-que">Qué se importa</h2>
+				<h2 id="imp-que">{ textos.IssuesIImpUiQueSi.T(ctx) }</h2>
 				<ul>
-					<li>Título, texto en markdown, estado y motivo del cierre (resuelto o no se hará), con las fechas de creación y cierre del origen.</li>
-					<li>Etiquetas con su color y hitos con su fecha límite: se crean aquí si no existen.</li>
-					<li>Asignados: solo si su usuario del origen coincide con un usuario de jighub. Los demás quedan anotados en el texto.</li>
-					<li>Comentarios, con su autor como <code>github:usuario</code>, <code>gitlab:usuario</code> o <code>gitea:usuario</code> y un enlace al original.</li>
-					<li>Cada issue termina con «Importado de …#N» y la dirección del repositorio de origen (github.com/dueño/repo, gitlab.com/grupo/proyecto, codeberg.org/dueño/repo).</li>
-					<li>Reacciones, como un recuento escrito en el texto (👍 ×3). No se atribuyen a nadie de aquí.</li>
+					<li>{ textos.IssuesIImpUiSi1.T(ctx) }</li>
+					<li>{ textos.IssuesIImpUiSi2.T(ctx) }</li>
+					<li>{ textos.IssuesIImpUiSi3.T(ctx) }</li>
+					<li>{ textos.IssuesIImpUiSiComentarios.T(ctx) } <code>github:usuario</code>, <code>gitlab:usuario</code> { textos.IssuesIImpUiO.T(ctx) } <code>gitea:usuario</code> { textos.IssuesIImpUiSiEnlace.T(ctx) }</li>
+					<li>{ textos.IssuesIImpUiSi5.T(ctx) }</li>
+					<li>{ textos.IssuesIImpUiSi6.T(ctx) }</li>
 				</ul>
-				<h2>Qué no</h2>
+				<h2>{ textos.IssuesIImpUiQueNo.T(ctx) }</h2>
 				<ul>
-					<li>Los pull requests de GitHub, que se mezclan con los issues.</li>
-					<li>Los issues confidenciales de GitLab ni sus notas internas, ni las notas que escribe el sistema («cambió la etiqueta»).</li>
-					<li>Los <code>#N</code> y <code>{ "@usuario" }</code> del texto original: son del origen y no se enlazan aquí ni avisan a nadie.</li>
-					<li>Adjuntos ni el historial de ediciones.</li>
-					<li>Las reacciones a comentarios de GitLab.</li>
+					<li>{ textos.IssuesIImpUiNo1.T(ctx) }</li>
+					<li>{ textos.IssuesIImpUiNo2.T(ctx) }</li>
+					<li>{ textos.IssuesIImpUiNoLos.T(ctx) } <code>#N</code> { textos.IssuesIRespY.T(ctx) } <code>{ "@usuario" }</code> { textos.IssuesIImpUiNoEnlazan.T(ctx) }</li>
+					<li>{ textos.IssuesIImpUiNo4.T(ctx) }</li>
+					<li>{ textos.IssuesIImpUiNo5.T(ctx) }</li>
 				</ul>
 			</section>
 		</div>
@@ -85,14 +88,14 @@ templ IssueImportRunView(vm IssueImportRunVM) {
 		<div class="pagina imp-pagina">
 			<header class="pagina-cab">
 				<div>
-					<h1>Importación de { vm.Run.Repo }</h1>
+					<h1>{ textos.IssuesIImpUiDe.T(ctx, vm.Run.Repo) }</h1>
 					<p>
-						Desde { vm.Run.Name }, empezó { importAgo(vm.Run.StartedAt) }
+						{ textos.IssuesIImpUiDesde.T(ctx, vm.Run.Name, importAgo(ctx, vm.Run.StartedAt)) }
 						if vm.Run.Kind != issueimport.KindCSV {
 							if vm.Run.Authenticated {
-								con un token que no se guarda.
+								{ textos.IssuesIImpUiConToken.T(ctx) }
 							} else {
-								sin token.
+								{ textos.IssuesIImpUiSinToken.T(ctx) }
 							}
 						}
 					</p>
@@ -110,87 +113,87 @@ templ ImportProgress(vm IssueImportRunVM) {
 			switch vm.Run.Status {
 				case issueimport.Running:
 					if vm.Run.Queued {
-						@ui.PillIcon("aviso", "clock", "En cola")
+						@ui.PillIcon("aviso", "clock", textos.IssuesIImpUiEnCola.T(ctx))
 					} else {
-						@ui.PillIcon("accion", "loader", "Importando")
+						@ui.PillIcon("accion", "loader", textos.IssuesIImpUiImportando.T(ctx))
 					}
 				case issueimport.Done:
-					@ui.PillIcon("ok", "circle-check", "Terminada")
+					@ui.PillIcon("ok", "circle-check", textos.IssuesIImpUiTerminada.T(ctx))
 				case issueimport.RateLimited:
-					@ui.PillIcon("aviso", "clock", "En pausa: límite de "+vm.Run.Name)
+					@ui.PillIcon("aviso", "clock", textos.IssuesIImpUiEnPausa.T(ctx, vm.Run.Name))
 				default:
-					@ui.PillIcon("peligro", "circle-x", "Se detuvo")
+					@ui.PillIcon("peligro", "circle-x", textos.IssuesIImpUiSeDetuvo.T(ctx))
 			}
 			<p class="imp-cuenta num">
 				<b>{ vbase.Nstr(vm.Run.Seen()) }</b>
 				if vm.Run.Total > 0 {
-					{ " de " + vbase.Nstr(vm.Run.Total) + " issues" }
+					{ " " + textos.IssuesIImpUiDeTotal.T(ctx, vbase.Nstr(vm.Run.Total)) }
 				} else {
 					{ " issues" }
 				}
 			</p>
 		</div>
 		if vm.Run.Total > 0 {
-			<div class="hito-barra" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow={ vbase.Nstr(vm.Run.Percent()) } aria-label="Avance de la importación">
+			<div class="hito-barra" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow={ vbase.Nstr(vm.Run.Percent()) } aria-label={ textos.IssuesIImpUiAvance.T(ctx) }>
 				<svg viewBox="0 0 100 4" preserveAspectRatio="none" aria-hidden="true"><rect class="hito-fondo" width="100" height="4"></rect><rect class="hito-avance" width={ vbase.Nstr(vm.Run.Percent()) } height="4"></rect></svg>
 			</div>
 		}
 		<dl class="imp-cifras num">
-			<div><dt>Nuevos</dt><dd>{ vbase.Nstr(vm.Run.Created) }</dd></div>
-			<div><dt>Puestos al día</dt><dd>{ vbase.Nstr(vm.Run.Updated) }</dd></div>
-			<div><dt>Sin cambios</dt><dd>{ vbase.Nstr(vm.Run.Unchanged) }</dd></div>
-			<div><dt>Comentarios</dt><dd>{ vbase.Nstr(vm.Run.Comments) }</dd></div>
+			<div><dt>{ textos.IssuesIImpUiNuevos.T(ctx) }</dt><dd>{ vbase.Nstr(vm.Run.Created) }</dd></div>
+			<div><dt>{ textos.IssuesIImpUiAlDia.T(ctx) }</dt><dd>{ vbase.Nstr(vm.Run.Updated) }</dd></div>
+			<div><dt>{ textos.IssuesIImpUiSinCambios.T(ctx) }</dt><dd>{ vbase.Nstr(vm.Run.Unchanged) }</dd></div>
+			<div><dt>{ textos.IssuesIImpUiComentarios.T(ctx) }</dt><dd>{ vbase.Nstr(vm.Run.Comments) }</dd></div>
 			if vm.Run.Relations > 0 {
-				<div><dt>Relaciones</dt><dd>{ vbase.Nstr(vm.Run.Relations) }</dd></div>
+				<div><dt>{ textos.IssuesIImpUiRelaciones.T(ctx) }</dt><dd>{ vbase.Nstr(vm.Run.Relations) }</dd></div>
 			}
-			<div><dt>{ importSkippedLabel(vm.Run) }</dt><dd>{ vbase.Nstr(vm.Run.Skipped) }</dd></div>
-			<div><dt>Con error</dt><dd>{ vbase.Nstr(vm.Run.Failed) }</dd></div>
+			<div><dt>{ importSkippedLabel(ctx, vm.Run) }</dt><dd>{ vbase.Nstr(vm.Run.Skipped) }</dd></div>
+			<div><dt>{ textos.IssuesIImpUiConError.T(ctx) }</dt><dd>{ vbase.Nstr(vm.Run.Failed) }</dd></div>
 		</dl>
 		if vm.Run.Queued {
-			<p class="imp-sigue">Hay otras importaciones en marcha. Empieza sola cuando le toque; puedes cerrar esta página. Si el servidor se reinicia antes, hay que volver a pedirla.</p>
+			<p class="imp-sigue">{ textos.IssuesIImpUiEspera.T(ctx) }</p>
 		}
 		if vm.Run.Message != "" {
-			@ui.Flash(importMessageKind(vm.Run), vm.Run.Message)
+			@ui.Flash(importMessageKind(vm.Run), vm.Run.Said(ctx, vm.Run.Message))
 		}
 		if vm.Run.Status == issueimport.RateLimited {
-			<p class="imp-sigue">Lo importado hasta aquí ya está en el proyecto. Vuelve a importar cuando se libere el límite: sigue donde se quedó y no duplica nada.</p>
+			<p class="imp-sigue">{ textos.IssuesIImpUiLimite.T(ctx) }</p>
 		}
 		if len(vm.Run.Omitted) > 0 {
 			<div class="imp-errores">
-				<h2>Quedó fuera</h2>
+				<h2>{ textos.IssuesIImpUiFuera.T(ctx) }</h2>
 				<ul>
 					for _, e := range vm.Run.Omitted {
-						<li>{ e }</li>
+						<li>{ vm.Run.Said(ctx, e) }</li>
 					}
 				</ul>
 				if vm.Run.MoreOmitted > 0 {
-					<p class="mut">{ "Y " + vbase.Nstr(vm.Run.MoreOmitted) + " más." }</p>
+					<p class="mut">{ textos.IssuesIImpUiYMas.T(ctx, vbase.Nstr(vm.Run.MoreOmitted)) }</p>
 				}
 			</div>
 		}
 		// Las filas de un CSV son muchas: se listan al terminar y no en cada refresco.
 		if len(vm.Run.Errors) > 0 && (vm.Run.Finished() || vm.Run.Kind != issueimport.KindCSV) {
 			<div class="imp-errores">
-				<h2>Issues que no se pudieron importar</h2>
+				<h2>{ textos.IssuesIImpUiNoEntraron.T(ctx) }</h2>
 				<ul>
 					for _, e := range vm.Run.Errors {
-						<li>{ e }</li>
+						<li>{ vm.Run.Said(ctx, e) }</li>
 					}
 				</ul>
 				if vm.Run.Failed > len(vm.Run.Errors) {
-					<p class="mut">{ "Y " + vbase.Nstr(vm.Run.Failed-len(vm.Run.Errors)) + " más." }</p>
+					<p class="mut">{ textos.IssuesIImpUiYMas.T(ctx, vbase.Nstr(vm.Run.Failed-len(vm.Run.Errors))) }</p>
 				}
 			</div>
 		}
 		if !vm.Run.Finished() {
 			<form class="form-acciones" method="post" action={ templ.SafeURL(vm.Base + "/importar/run/" + vm.Run.ID + "/cancelar") }>
-				@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Cancelar la importación", Type: "submit"})
+				@ui.Button(ui.ButtonProps{Variant: "secundario", Label: textos.IssuesIImpUiCancelar.T(ctx), Type: "submit"})
 			</form>
 		}
 		if vm.Run.Finished() {
 			<div class="form-acciones">
-				@ui.LinkButton(ui.ButtonProps{Variant: "primario", Label: "Ver los issues", Href: vm.Base})
-				@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Importar otra vez", Href: importAgainHref(vm.Base, vm.Run)})
+				@ui.LinkButton(ui.ButtonProps{Variant: "primario", Label: textos.IssuesIImpUiVerIssues.T(ctx), Href: vm.Base})
+				@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: textos.IssuesIImpUiOtraVez.T(ctx), Href: importAgainHref(vm.Base, vm.Run)})
 			</div>
 		}
 	</section>
@@ -214,12 +217,12 @@ func importMessageKind(r issueimport.Run) string {
 }
 
 // importSkippedLabel dice qué se salta en cada origen.
-func importSkippedLabel(r issueimport.Run) string {
+func importSkippedLabel(ctx context.Context, r issueimport.Run) string {
 	if r.Kind == issueimport.KindCSV {
-		return "Saltados"
+		return textos.IssuesIImpUiSaltados.T(ctx)
 	}
 	if r.Kind == issueimport.KindGitLab {
-		return "Confidenciales saltados"
+		return textos.IssuesIImpUiConfidenciales.T(ctx)
 	}
-	return "Pull requests saltados"
+	return textos.IssuesIImpUiPrs.T(ctx)
 }

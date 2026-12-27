@@ -14,9 +14,9 @@ import (
 
 	"jighub/internal/authz"
 	"jighub/internal/community"
-	"jighub/internal/fragmentos"
-	"jighub/internal/obs"
+	"jighub/internal/idioma"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vadmin"
 	"jighub/internal/web/vistas/vbase"
 )
@@ -26,7 +26,7 @@ import (
 
 func init() {
 	reserved["reportar"] = true
-	rlsMaint["reportar"] = "reportar un abuso: lo reportado puede ser de cualquier organización; authz decide si quien reporta lo ve"
+	rlsMaint["reportar"] = "reportar un abuso: lo reportado puede ser de cualquier organización; authz decide si quien reporta lo ve" // idioma: no, registro
 	cuentasRoutes = append(cuentasRoutes, func(s *Server, g, _ *http.ServeMux) {
 		g.HandleFunc("GET /reportar", s.publicReportForm)
 		g.HandleFunc("POST /reportar", s.publicReportPost)
@@ -44,7 +44,7 @@ func (s *Server) localAddress(raw string) (address, path string) {
 }
 
 func (s *Server) publicReportVM(r *http.Request) vadmin.PublicReportVM {
-	vm := vadmin.PublicReportVM{Page: vbase.Page{Title: "Reportar un abuso", Visitante: true}, Reasons: community.ReportReasons, Reason: "spam"}
+	vm := vadmin.PublicReportVM{Page: vbase.Page{Title: textos.OrgCReportarAbuso.T(r.Context()), Visitante: true}, Reasons: community.ReportReasons, Reason: "spam"}
 	vm.Anon = true
 	if u, ok := s.currentUser(r); ok {
 		vm.Page.User, vm.Page.Visitante, vm.Anon = &u, false, false
@@ -72,46 +72,41 @@ func (s *Server) publicReportPost(w http.ResponseWriter, r *http.Request) {
 	}
 	address, path := s.localAddress(vm.Address)
 	if address == "" || len(address) > 500 || !community.ValidReason(vm.Reason) {
-		again("Escribe la dirección de lo que reportas (hasta 500 caracteres) y elige un motivo.")
+		again(textos.OrgCEscribeDireccion.T(ctx))
 		return
 	}
 	var err error
 	if vm.Anon {
 		if s.anonReports != nil && !s.anonReports.allow(clientIP(r)) {
 			w.Header().Set("Retry-After", strconv.Itoa(int(time.Hour.Seconds())))
-			s.fail(w, r, http.StatusTooManyRequests, "Ya enviaste varios reportes desde esta dirección", "Los recibimos. Puedes enviar más dentro de una hora, o entrar con tu cuenta.")
+			s.fail(w, r, http.StatusTooManyRequests, textos.OrgCYaEnviasteReportes.T(ctx), textos.OrgCLosRecibimos.T(ctx))
 			return
 		}
 		detail := vm.Detail
 		if vm.Contact != "" {
-			detail = "Contacto: " + vm.Contact + "\n" + detail
+			detail = "Contacto: " + vm.Contact + "\n" + detail // idioma: no, se guarda en el reporte
 		}
-		// Un fragmento se reconoce también sin cuenta, para que la cola pueda ocultarlo.
-		var target []community.ReportInput
-		if strings.Contains(address, vbase.FragmentsPath+"/") {
-			target = []community.ReportInput{s.reportTarget(ctx, nil, address, path)}
-		}
-		err = s.com.ReportAnonymous(ctx, address, path, vm.Reason, detail, target...)
+		err = s.com.ReportAnonymous(ctx, address, path, vm.Reason, detail)
 	} else {
 		in := s.reportTarget(ctx, vm.Page.User, address, path)
 		in.Reporter, in.Reason, in.Detail = *vm.Page.User, vm.Reason, vm.Detail
 		_, err = s.com.Report(ctx, in)
 	}
 	if vm.Anon && errors.Is(err, community.ErrQuota) { // la cola sin cuenta está llena: que quede otra vía
-		msg := "Ahora no podemos recibir más reportes sin cuenta. Entra con la tuya para enviarlo."
+		msg := textos.OrgCSinCuentaEntra.T(ctx)
 		if s.cfg.AbuseContact != "" {
-			msg = "Ahora no podemos recibir más reportes sin cuenta. Escribe a " + s.cfg.AbuseContact + " o entra con tu cuenta."
+			msg = textos.OrgCSinCuentaEscribe.T(ctx, s.cfg.AbuseContact)
 		}
-		s.fail(w, r, http.StatusTooManyRequests, "No pudimos recibir el reporte", msg)
+		s.fail(w, r, http.StatusTooManyRequests, textos.OrgCNoRecibimosReporte.T(ctx), msg)
 		return
 	}
 	if err != nil {
 		if !community.IsUser(err) {
 			slog.Error("no se pudo guardar un reporte", "error", err)
-			s.fail(w, r, http.StatusInternalServerError, "No pudimos guardar el reporte", "Es un fallo nuestro; inténtalo de nuevo.")
+			s.fail(w, r, http.StatusInternalServerError, textos.OrgCNoGuardamosReporte.T(ctx), textos.OrgCFalloReintenta.T(ctx))
 			return
 		}
-		vm.Error = err.Error() // el cupo del día es un 429 con Retry-After; lo demás, 422
+		vm.Error = idioma.Mensaje(ctx, err) // el cupo del día es un 429 con Retry-After; lo demás, 422
 		s.render(w, r, limitStatus(w, r, err, http.StatusUnprocessableEntity), vadmin.PublicReportPage(vm))
 		return
 	}
@@ -123,32 +118,14 @@ func (s *Server) publicReportPost(w http.ResponseWriter, r *http.Request) {
 func (s *Server) reportTarget(ctx context.Context, u *store.User, address, path string) community.ReportInput {
 	out := community.ReportInput{Kind: "url", TargetID: address, Label: address, Href: path}
 	parsed, err := url.Parse(path)
-	// La dirección de un fragmento no se guarda: se tapa la llave, se reconozca o no lo reportado.
-	if strings.Contains(address, vbase.FragmentsPath+"/") {
-		out.TargetID, out.Label, out.Href = obs.Redact(address), obs.Redact(address), ""
-	}
 	if path == "" || err != nil {
 		return out
 	}
 	part := strings.Split(strings.Trim(parsed.Path, "/"), "/")
 	switch {
-	case len(part) == 2 && part[0] == "fragmentos":
-		// Solo lo que quien reporta puede leer. `#c-<id>` apunta a un comentario.
-		svc := s.frags()
-		if f, err := svc.Get(ctx, fragmentos.Of(u), part[1]); err == nil {
-			out.Kind, out.TargetID, out.Label, out.TargetUser = "snippet", f.ID.String(), "el fragmento «"+f.Title()+"» de @"+f.OwnerHandle, &f.Owner
-			out.Href = reportedHref(f.ID)
-			if id, err := uuid.Parse(strings.TrimPrefix(parsed.Fragment, "c-")); err == nil {
-				if c, err := svc.CommentByID(ctx, id); err == nil && c.Snippet == f.ID {
-					out.Kind, out.TargetID, out.Label, out.TargetUser = "snippet-comment", c.ID.String(), "un comentario de @"+c.AuthorName+" en «"+f.Title()+"»", c.AuthorID
-					out.Href += "#c-" + c.ID.String()
-				}
-			}
-		}
-		return out
 	case len(part) == 3 && part[0] == "oauth" && part[1] == "apps":
 		if a, err := s.q.GetOAuthAppAunqueRetirada(ctx, part[2]); err == nil {
-			out.Kind, out.TargetID, out.Label, out.Href = "app", a.ID.String(), "la aplicación «"+a.Name+"» ("+a.ClientID+")", ""
+			out.Kind, out.TargetID, out.Label, out.Href = "app", a.ID.String(), "la aplicación «"+a.Name+"» ("+a.ClientID+")", "" // idioma: no, se guarda en el reporte
 			out.TargetUser = a.OwnerUserID
 			if out.TargetUser == nil {
 				out.TargetUser = a.CreatedBy
@@ -162,7 +139,7 @@ func (s *Server) reportTarget(ctx context.Context, u *store.User, address, path 
 		return out
 	case len(part) == 2 && part[0] == "colecciones":
 		if c, err := s.com.CollectionBySlug(ctx, part[1]); err == nil {
-			out.Kind, out.TargetID, out.Label = "collection", c.ID.String(), "la colección «"+c.Title+"»"
+			out.Kind, out.TargetID, out.Label = "collection", c.ID.String(), "la colección «"+c.Title+"»" // idioma: no, se guarda en el reporte
 		}
 		return out
 	case len(part) == 4 && part[2] == "listas" && (part[0] == "u" || part[0] == "orgs"):
@@ -183,12 +160,12 @@ func (s *Server) reportTarget(ctx context.Context, u *store.User, address, path 
 			owner = community.OrgOwner(org.ID)
 		}
 		if l, err := s.com.ListBySlug(ctx, owner, part[3]); err == nil && l.Public {
-			out.Kind, out.TargetID, out.Label, out.TargetUser = "list", l.ID.String(), "la lista «"+l.Name+"»", by
+			out.Kind, out.TargetID, out.Label, out.TargetUser = "list", l.ID.String(), "la lista «"+l.Name+"»", by // idioma: no, se guarda en el reporte
 		}
 		return out
 	case len(part) == 1:
 		if org, _, err := s.com.OrgTarget(ctx, actorOf(u), part[0], community.TieNone); err == nil {
-			out.Kind, out.TargetID, out.Label = "org", org.ID.String(), "la organización "+org.Slug
+			out.Kind, out.TargetID, out.Label = "org", org.ID.String(), "la organización "+org.Slug // idioma: no, se guarda en el reporte
 		}
 		return out
 	case len(part) < 2:
@@ -211,13 +188,13 @@ func (s *Server) reportTarget(ctx context.Context, u *store.User, address, path 
 	out.Project, out.TargetUser = &p.ID, p.CreatedBy
 	if len(part) == 5 && part[2] == "paquetes" {
 		if pkg, err := s.pkgs.Get(ctx, org.ID, part[3], part[4]); err == nil && pkg.ProjectID == p.ID {
-			out.Kind, out.TargetID, out.Label = "package", pkg.ID.String(), "el paquete @"+org.Slug+"/"+pkg.Name
+			out.Kind, out.TargetID, out.Label = "package", pkg.ID.String(), "el paquete @"+org.Slug+"/"+pkg.Name // idioma: no, se guarda en el reporte
 		}
 	}
 	if len(part) == 6 && part[2] == "wiki" && part[3] == "-" && part[4] == "imagen" {
 		if id, err := uuid.Parse(part[5]); err == nil {
 			if img, err := s.q.GetWikiImageUploader(ctx, store.GetWikiImageUploaderParams{ProjectID: p.ID, ID: id}); err == nil {
-				out.Kind, out.TargetID, out.Label, out.TargetUser = "wiki-image", id.String(), "la imagen «"+img.Name+"» de la wiki de "+name, img.UploadedBy
+				out.Kind, out.TargetID, out.Label, out.TargetUser = "wiki-image", id.String(), "la imagen «"+img.Name+"» de la wiki de "+name, img.UploadedBy // idioma: no, se guarda en el reporte
 			}
 		}
 	}
@@ -225,7 +202,7 @@ func (s *Server) reportTarget(ctx context.Context, u *store.User, address, path 
 	if len(part) == 6 && part[2] == "wiki" && part[3] == "-" && part[4] == "sugerencias" {
 		if n, err := strconv.ParseInt(part[5], 10, 32); err == nil {
 			if v, err := s.wiki.Suggestion(ctx, p, wikiWho(u), int32(n)); err == nil {
-				out.Kind, out.TargetID, out.Label, out.TargetUser = "wiki-suggestion", p.ID.String()+":"+part[5], "la sugerencia "+part[5]+" a la wiki de "+name, v.AuthorID
+				out.Kind, out.TargetID, out.Label, out.TargetUser = "wiki-suggestion", p.ID.String()+":"+part[5], "la sugerencia "+part[5]+" a la wiki de "+name, v.AuthorID // idioma: no, se guarda en el reporte
 			}
 		}
 	}
@@ -236,7 +213,7 @@ func (s *Server) reportTarget(ctx context.Context, u *store.User, address, path 
 			if id, err := uuid.Parse(part[3]); err == nil && u != nil {
 				if o, err := s.com.HelpOfferByID(ctx, p, id); err == nil &&
 					(o.UserID == u.ID || o.RootID == u.ID || s.can(ctx, u, authz.ProjectSettings, vbase.ProjectRef{Org: org, Project: p})) {
-					out.Kind, out.TargetID, out.Label, out.TargetUser = "help-offer", id.String(), "el ofrecimiento de @"+o.Handle+" en "+name, &o.UserID
+					out.Kind, out.TargetID, out.Label, out.TargetUser = "help-offer", id.String(), "el ofrecimiento de @"+o.Handle+" en "+name, &o.UserID // idioma: no, se guarda en el reporte
 				}
 			}
 		case "issues", "propuestas":
@@ -249,11 +226,11 @@ func (s *Server) reportTarget(ctx context.Context, u *store.User, address, path 
 					out.Kind, out.TargetID, out.Label, out.TargetUser = "issue", p.ID.String()+":"+part[3], name+"#"+part[3], i.AuthorID
 				}
 			} else if pr, err := s.q.GetProposal(ctx, store.GetProposalParams{ProjectID: p.ID, Number: int32(n)}); err == nil {
-				out.Kind, out.TargetID, out.Label, out.TargetUser = "proposal", p.ID.String()+":"+part[3], "la propuesta "+part[3]+" de "+name, pr.AuthorID
+				out.Kind, out.TargetID, out.Label, out.TargetUser = "proposal", p.ID.String()+":"+part[3], "la propuesta "+part[3]+" de "+name, pr.AuthorID // idioma: no, se guarda en el reporte
 			}
 		case "versiones":
 			if rel, err := s.q.GetRelease(ctx, store.GetReleaseParams{ProjectID: p.ID, Lower: part[3]}); err == nil {
-				out.Kind, out.TargetID, out.Label, out.TargetUser = "attachment", rel.ID.String(), "los adjuntos de "+name+" "+rel.Tag, rel.CreatedByID
+				out.Kind, out.TargetID, out.Label, out.TargetUser = "attachment", rel.ID.String(), "los adjuntos de "+name+" "+rel.Tag, rel.CreatedByID // idioma: no, se guarda en el reporte
 			}
 		}
 	}

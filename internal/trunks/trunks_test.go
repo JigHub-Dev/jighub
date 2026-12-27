@@ -105,7 +105,7 @@ func (f *fakeJig) MarkMove(ctx context.Context, _, name string, tx uint64, _, _ 
 	for i := range f.markers {
 		if f.markers[i].Name == name {
 			if f.markers[i].Kind == "fixed" {
-				return &jigd.Error{Code: "Conflict", Message: "un marcador fijo no se mueve"}
+				return &jigd.Error{Code: "Conflict", Message: "x", Details: []byte(`{"reason":"fixed"}`)}
 			}
 			f.markers[i].Tx = tx
 			return nil

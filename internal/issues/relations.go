@@ -9,7 +9,10 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"jighub/internal/conv"
+	"jighub/internal/db"
+	"jighub/internal/idioma"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // Sub-issues y dependencias entre issues del mismo proyecto (las de proyectos distintos, en cross.go).
@@ -30,11 +33,11 @@ const MaxDepth = 8
 const MaxDuplicates = 100
 
 var (
-	ErrSelfRelation = errors.New("un issue no puede relacionarse consigo mismo")
-	ErrParentCycle  = errors.New("eso crearía un ciclo: ese issue ya cuelga de este")
-	ErrDepth        = errors.New("los sub-issues llegan hasta 8 niveles")
-	ErrBlockCycle   = errors.New("eso crearía un ciclo de dependencias: ese issue ya depende de este")
-	ErrRelation     = errors.New("ese issue no existe en este proyecto")
+	ErrSelfRelation = idioma.NuevoError(textos.IssuesERelMismo)
+	ErrParentCycle  = idioma.NuevoError(textos.IssuesERelCicloPadre)
+	ErrDepth        = idioma.NuevoError(textos.IssuesERelNiveles)
+	ErrBlockCycle   = idioma.NuevoError(textos.IssuesERelCicloDep)
+	ErrRelation     = idioma.NuevoError(textos.IssuesERelNoExiste)
 )
 
 // Ref es un issue citado desde otro: lo justo para listarlo con su estado.
@@ -98,63 +101,73 @@ func isNoRows(err error) bool { return errors.Is(err, pgx.ErrNoRows) }
 
 // Relations devuelve el padre, los hijos y las dependencias de un issue.
 func (s *Service) Relations(ctx context.Context, p conv.Project, number int) (Relations, error) {
-	var out Relations
 	i, err := s.Get(ctx, p, number)
 	if err != nil {
-		return out, err
+		return Relations{}, err
 	}
-	if pr, err := s.q.IssueParentRef(ctx, i.ID); err == nil {
-		r := ref(pr.Number, pr.Title, pr.State, pr.CloseReason)
-		out.Parent = &r
-	} else if !isNoRows(err) {
-		return out, err
-	}
-	kids, err := s.q.ListIssueChildren(ctx, i.ID)
-	if err != nil {
-		return out, err
-	}
-	for _, k := range kids {
-		out.Children = append(out.Children, ref(k.Number, k.Title, k.State, k.CloseReason))
-	}
-	by, err := s.q.ListBlockersOf(ctx, i.ID)
-	if err != nil {
-		return out, err
-	}
-	for _, b := range by {
-		out.BlockedBy = append(out.BlockedBy, ref(b.Number, b.Title, b.State, b.CloseReason))
-	}
-	bl, err := s.q.ListBlockedBy(ctx, i.ID)
-	if err != nil {
-		return out, err
-	}
-	for _, b := range bl {
-		out.Blocking = append(out.Blocking, ref(b.Number, b.Title, b.State, b.CloseReason))
-	}
-	dups, err := s.q.ListDuplicatesOf(ctx, store.ListDuplicatesOfParams{ProjectID: p.ID, Number: int32(number)})
-	if err != nil {
-		return out, err
-	}
-	if len(dups) > MaxDuplicates {
-		dups, out.MoreDuplicates = dups[:MaxDuplicates], true
-	}
-	for _, d := range dups {
-		out.Duplicates = append(out.Duplicates, ref(d.Number, d.Title, d.State, d.CloseReason))
-	}
-	return out, nil
+	return s.RelationsOf(ctx, p, i)
+}
+
+// RelationsOf es Relations para quien ya leyó el issue.
+func (s *Service) RelationsOf(ctx context.Context, p conv.Project, i Issue) (Relations, error) {
+	var out Relations
+	err := db.Juntas(ctx,
+		func(ctx context.Context) error {
+			if pr, err := s.q.IssueParentRef(ctx, i.ID); err == nil {
+				r := ref(pr.Number, pr.Title, pr.State, pr.CloseReason)
+				out.Parent = &r
+			} else if !isNoRows(err) {
+				return err
+			}
+			return nil
+		},
+		func(ctx context.Context) error {
+			kids, err := s.q.ListIssueChildren(ctx, i.ID)
+			for _, k := range kids {
+				out.Children = append(out.Children, ref(k.Number, k.Title, k.State, k.CloseReason))
+			}
+			return err
+		},
+		func(ctx context.Context) error {
+			by, err := s.q.ListBlockersOf(ctx, i.ID)
+			for _, b := range by {
+				out.BlockedBy = append(out.BlockedBy, ref(b.Number, b.Title, b.State, b.CloseReason))
+			}
+			return err
+		},
+		func(ctx context.Context) error {
+			bl, err := s.q.ListBlockedBy(ctx, i.ID)
+			for _, b := range bl {
+				out.Blocking = append(out.Blocking, ref(b.Number, b.Title, b.State, b.CloseReason))
+			}
+			return err
+		},
+		func(ctx context.Context) error {
+			dups, err := s.q.ListDuplicatesOf(ctx, store.ListDuplicatesOfParams{ProjectID: p.ID, Number: int32(i.Number)})
+			if len(dups) > MaxDuplicates {
+				dups, out.MoreDuplicates = dups[:MaxDuplicates], true
+			}
+			for _, d := range dups {
+				out.Duplicates = append(out.Duplicates, ref(d.Number, d.Title, d.State, d.CloseReason))
+			}
+			return err
+		},
+	)
+	return out, err
 }
 
 // withCounts completa en un issue cargado el padre, el progreso de los hijos y los bloqueadores abiertos.
 func (s *Service) withCounts(ctx context.Context, i *Issue) error {
-	c, err := s.q.IssueRelationCounts(ctx, i.ID)
-	if err != nil {
+	var c store.IssueRelationCountsRow
+	var kids []store.CrossChildCountsRow
+	if err := db.Juntas(ctx,
+		func(ctx context.Context) (err error) { c, err = s.q.IssueRelationCounts(ctx, i.ID); return err },
+		func(ctx context.Context) (err error) { kids, err = s.q.CrossChildCounts(ctx, i.ID); return err },
+	); err != nil {
 		return err
 	}
 	i.Parent, i.SubTotal, i.SubClosed, i.OpenBlockers = int(c.ParentNumber), int(c.SubTotal), int(c.SubClosed), int(c.OpenBlockers)
 	// Los sub-issues de otros proyectos: solo los que quien mira puede leer (cross_tree.go).
-	kids, err := s.q.CrossChildCounts(ctx, i.ID)
-	if err != nil {
-		return err
-	}
 	for _, k := range kids {
 		if conv.CanRead(ctx, i.ProjectID, k.ProjectID) {
 			i.SubTotal += int(k.Total)

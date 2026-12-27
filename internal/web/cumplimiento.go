@@ -8,6 +8,7 @@ import (
 
 	"jighub/internal/accounts"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vadmin"
 )
 
@@ -25,13 +26,13 @@ func (s *Server) orgCompliancePage(w http.ResponseWriter, r *http.Request, u sto
 	rep, err := s.accounts.OrgCompliance(r.Context(), c, org)
 	if err != nil {
 		if accounts.KindOf(err) == accounts.KindForbidden {
-			s.fail(w, r, http.StatusForbidden, "Solo para dueños", "El resumen de seguridad de una organización lo ven sus dueños.")
+			s.fail(w, r, http.StatusForbidden, textos.OrgCSoloParaDuenos.T(r.Context()), textos.OrgCResumenLoVenDuenos.T(r.Context()))
 			return
 		}
 		slog.ErrorContext(r.Context(), "no se pudo armar el resumen de seguridad", "error", err)
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos armar el resumen", "Es un fallo nuestro; mira el registro del servidor.")
+		s.fail(w, r, http.StatusInternalServerError, textos.OrgCSinResumen.T(r.Context()), textos.OrgCFalloRegistro.T(r.Context()))
 		return
 	}
 	noStore(w)
-	s.render(w, r, http.StatusOK, vadmin.OrgCompliancePageView(vadmin.OrgComplianceVM{OrgVM: s.orgBase(w, r, u, c, org, role, "seguridad", "Resumen de seguridad"), Summary: rep}))
+	s.render(w, r, http.StatusOK, vadmin.OrgCompliancePageView(vadmin.OrgComplianceVM{OrgVM: s.orgBase(w, r, u, c, org, role, "seguridad", textos.OrgCResumenSeguridad.T(r.Context())), Summary: rep}))
 }

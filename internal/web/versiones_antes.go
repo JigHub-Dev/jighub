@@ -10,6 +10,7 @@ import (
 
 	"jighub/internal/releases"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 )
 
@@ -56,7 +57,7 @@ func (s *Server) closeMilestoneOnPublish(w http.ResponseWriter, r *http.Request,
 	}
 	if _, err := s.closeReleaseMilestone(r.Context(), ref, u, rel.Tag); err != nil {
 		s.logErr(r, err)
-		s.avisoSet(w, "aviso", "La versión se publicó, pero el hito no se cerró. Ciérralo desde Hitos.")
+		s.avisoSet(w, "aviso", textos.EntregaDMilestoneNotClosed.T(r.Context()))
 	}
 }
 

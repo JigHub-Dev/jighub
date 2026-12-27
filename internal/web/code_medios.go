@@ -7,7 +7,9 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"jighub/internal/idioma"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 )
 
@@ -58,12 +60,12 @@ func (s *Server) visorMedia(ctx context.Context, vm *vbase.FileVM, p store.Proje
 		return false
 	}
 	vm.Kind, vm.BState = vbase.KindMedia, vbase.BlameNone
-	label, meta := "Audio ", "Audio"
+	label, meta := textos.CodigoVerAudioDe, textos.CodigoVerAudio
 	if video {
-		label, meta = "Vídeo ", "Vídeo"
+		label, meta = textos.CodigoVerVideoDe, textos.CodigoVerVideo
 	}
-	vm.V.Media = &vbase.MediaVM{Src: vm.L.Raw(rel), Label: label + vm.Name, Video: video}
-	vm.V.Meta = meta + " · " + strings.ToUpper(strings.TrimPrefix(path.Ext(rel), ".")) + " · " + vbase.HumanSize(vm.Size)
+	vm.V.Media = &vbase.MediaVM{Src: vm.L.Raw(rel), Label: label.T(ctx, vm.Name), Video: video}
+	vm.V.Meta = meta.T(ctx) + " · " + strings.ToUpper(strings.TrimPrefix(path.Ext(rel), ".")) + " · " + idioma.Tamano(ctx, vm.Size)
 	s.fillAuthor(ctx, vm, p)
 	return true
 }

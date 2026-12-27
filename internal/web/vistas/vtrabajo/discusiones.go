@@ -1,12 +1,15 @@
 package vtrabajo
 
 import (
+	"context"
 	"github.com/google/uuid"
+	"time"
+
 	"jighub/internal/community"
 	"jighub/internal/issues"
 	"jighub/internal/labels"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
-	"time"
 )
 
 // DiscRow es una discusión en la lista.
@@ -42,12 +45,36 @@ var CloseReasons = []struct{ Slug, Code string }{
 	{"duplicada", community.CloseDuplicate},
 }
 
-// closeOption es un motivo como se ofrece al cerrar: la duplicada pide además de cuál.
-func closeOption(code string) string {
-	if code == community.CloseDuplicate {
-		return community.CloseReasonLabel(code) + " de…"
+// CloseReasonText es el motivo de cierre como se lee en el idioma de quien mira; "" si no es uno de los tres.
+func CloseReasonText(ctx context.Context, code string) string {
+	switch code {
+	case community.CloseResolved:
+		return textos.IssuesDDiscResuelta.T(ctx)
+	case community.CloseOutdated:
+		return textos.IssuesDDiscDesactualizada.T(ctx)
+	case community.CloseDuplicate:
+		return textos.IssuesDDiscDuplicada.T(ctx)
 	}
-	return community.CloseReasonLabel(code)
+	return ""
+}
+
+// closeOption es un motivo como se ofrece al cerrar: la duplicada pide además de cuál.
+func closeOption(ctx context.Context, code string) string {
+	if code == community.CloseDuplicate {
+		return textos.IssuesDDiscDuplicadaDeSel.T(ctx)
+	}
+	return CloseReasonText(ctx, code)
+}
+
+// discVisibility es la visibilidad de un proyecto de destino en palabras.
+func discVisibility(ctx context.Context, v string) string {
+	switch v {
+	case "public":
+		return textos.IssuesDDiscPublico.T(ctx)
+	case "private":
+		return textos.IssuesDDiscPrivado.T(ctx)
+	}
+	return v
 }
 
 // DiscussionsVM es la lista de discusiones de un proyecto.

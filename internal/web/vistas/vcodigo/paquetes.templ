@@ -1,30 +1,30 @@
 package vcodigo
 
 import (
+	"context"
 	"net/url"
 	"strconv"
 
 	"jighub/internal/packages"
 	"jighub/internal/releases"
+	"jighub/internal/textos"
 	"jighub/internal/web/ui"
 	"jighub/internal/web/vistas/vbase"
 )
 
-func formatLabel(f string) string {
-	if f == packages.NPM {
-		return "npm"
+// pkgLabel es el nombre de un formato en el idioma de ctx.
+func pkgLabel(ctx context.Context, format string) string {
+	if format == packages.Generic {
+		return textos.EntregaDPkgFiles.T(ctx)
 	}
-	return "archivos"
+	return packages.Label(format)
 }
 
-func pkgPublishHelp(registry, generic, org, project string) string {
-	return "# npm: en package.json\n" +
-		"\"name\": \"@" + org + "/mi-paquete\",\n\"jighub\": { \"project\": \"" + project + "\" }\n" +
-		"# en .npmrc, y después `npm publish`\n" +
-		"@" + org + ":registry=" + registry + "\n\n" +
-		"# un archivo cualquiera\n" +
-		"curl -f -X PUT -H \"Authorization: Bearer $JIGHUB_TOKEN\" --data-binary @app.tar.gz \\\n  " +
-		generic + org + "/" + project + "/mi-paquete/1.0.0/app.tar.gz"
+func pkgDownloads(ctx context.Context, n int64) string {
+	if n == 0 {
+		return textos.EntregaDNoDownloads.T(ctx)
+	}
+	return textos.EntregaDDownloads.T(ctx, int(n))
 }
 
 templ pkgRows(items []PkgRow, showProject bool) {
@@ -33,18 +33,18 @@ templ pkgRows(items []PkgRow, showProject bool) {
 			<li class="rel-fila">
 				<div class="rel-cab">
 					<a class="rel-titulo mono" href={ templ.SafeURL(it.Href) }>{ it.Name }</a>
-					@ui.PillIcon("info", "tag", formatLabel(it.Format))
+					@ui.PillIcon("info", "tag", pkgLabel(ctx, it.Format))
 				</div>
 				<p class="rel-meta">
 					if it.Latest != "" {
-						<span class="mono">{ it.Latest }</span>
+						<span class="mono">{ packages.ShortVersion(it.Latest) }</span>
 					} else {
-						<span>sin versiones vigentes</span>
+						<span>{ textos.EntregaDPkgNoLive.T(ctx) }</span>
 					}
 					if showProject {
-						<span>en { it.Project }</span>
+						<span>{ textos.EntregaDPkgInProject.T(ctx, it.Project) }</span>
 					}
-					<span>{ downloadsText(it.Downloads) }</span>
+					<span>{ pkgDownloads(ctx, it.Downloads) }</span>
 				</p>
 			</li>
 		}
@@ -56,25 +56,25 @@ templ PkgListView(vm PkgListVM) {
 		<div class="pagina">
 			<header class="pagina-cab">
 				<div>
-					<h1>Paquetes</h1>
-					<p>Lo que este proyecto publica para que otros lo instalen. Una versión publicada no se sobrescribe.</p>
+					<h1>{ textos.EntregaDPackages.T(ctx) }</h1>
+					<p>{ textos.EntregaDPkgIntro.T(ctx) }</p>
 				</div>
 				if vm.OrgList {
 					<div class="pagina-acciones">
-						@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Todos los de " + vm.Org, Href: "/orgs/" + vm.Org + "/paquetes"})
+						@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: textos.EntregaDPkgAllOf.T(ctx, vm.Org), Href: "/orgs/" + vm.Org + "/paquetes"})
 					</div>
 				}
 			</header>
-			<section class="seccion" aria-label="Publicados">
+			<section class="seccion" aria-label={ textos.EntregaDPkgPublishedList.T(ctx) }>
 				if len(vm.Items) == 0 {
-					@ui.EmptyState("Todavía no hay paquetes", "Publica el primero con npm o con curl y un token con el alcance de publicar paquetes.", nil)
+					@ui.EmptyState(textos.EntregaDPkgNone.T(ctx), textos.EntregaDPkgFirst.T(ctx), nil)
 				} else {
 					@pkgRows(vm.Items, false)
 				}
 			</section>
-			<section class="seccion" aria-label="Publicar">
-				@vbase.CopyExample("publicar", "Cómo publicar", pkgPublishHelp(vm.Registry, vm.Generic, vm.Org, vm.Project))
-				<p class="mut"><a href="/ayuda/paquetes">Cómo funcionan los paquetes</a></p>
+			<section class="seccion" aria-label={ textos.EntregaDPkgPublish.T(ctx) }>
+				@vbase.CopyExample("publicar", textos.EntregaDPkgHowPublish.T(ctx), vm.Help)
+				<p class="mut"><a href="/ayuda/paquetes">{ textos.EntregaDPkgHowWork.T(ctx) }</a></p>
 			</section>
 		</div>
 	}
@@ -85,12 +85,12 @@ templ OrgPkgView(vm OrgPkgVM) {
 		<div class="pagina">
 			<header class="pagina-cab">
 				<div>
-					<h1>Paquetes de { vm.Org }</h1>
-					<p>Los de los proyectos que puedes ver.</p>
+					<h1>{ textos.EntregaDPackagesOf.T(ctx, vm.Org) }</h1>
+					<p>{ textos.EntregaDPkgOfVisible.T(ctx) }</p>
 				</div>
 			</header>
 			if len(vm.Items) == 0 {
-				@ui.EmptyState("No hay paquetes que ver", "Se publican desde la pestaña Paquetes de cada proyecto.", nil)
+				@ui.EmptyState(textos.EntregaDPkgNoneVisible.T(ctx), textos.EntregaDPkgFromTab.T(ctx), nil)
 			} else {
 				@pkgRows(vm.Items, true)
 			}
@@ -105,27 +105,27 @@ templ PkgView(vm PkgVM) {
 				<div>
 					<h1 class="mono">{ vm.Full }</h1>
 					<p>
-						Paquete de { formatLabel(vm.Format) }, { downloadsText(vm.Downloads) }.
+						{ textos.EntregaDPkgKind.T(ctx, pkgLabel(ctx, vm.Format), pkgDownloads(ctx, vm.Downloads)) }
 						if vm.Selected.Version != "" {
-							Versión <span class="mono">{ vm.Selected.Version }</span>, publicada por { vm.Selected.PublishedBy } desde
+							{ textos.EntregaDPkgVersion.T(ctx) }<span class="mono">{ packages.ShortVersion(vm.Selected.Version) }</span>{ textos.EntregaDPkgPublishedBy.T(ctx, vm.Selected.PublishedBy) }
 							<a class="mono" href={ templ.SafeURL(vbase.TxHref(vm.Proj.Base(), vm.Selected.Tx)) }>{ vbase.Txs(vm.Selected.Tx) }</a>
 							if !vm.Selected.TxDeclared {
-								(la punta al publicar; no declaró otra)
+								{ textos.EntregaDPkgTip.T(ctx) }
 							}
 						} else {
-							Todas sus versiones están retiradas.
+							{ textos.EntregaDPkgAllWithdrawn.T(ctx) }
 						}
 					</p>
 				</div>
 			</header>
 			if vm.Setup != "" {
-				@vbase.CopyExample("registro", "En tu .npmrc", vm.Setup)
+				@vbase.CopyExample("registro", vm.SetupTitle, vm.Setup)
 			}
 			if vm.Install != "" {
-				@vbase.CopyExample("instalar", "Instalar", vm.Install)
+				@vbase.CopyExample("instalar", textos.EntregaDPkgInstall.T(ctx), vm.Install)
 			}
 			if vm.Selected.File != nil {
-				<section class="seccion" aria-label="Archivo">
+				<section class="seccion" aria-label={ textos.ComunArchivo.T(ctx) }>
 					<p>
 						<a class="btn btn-secundario" href={ templ.SafeURL(vm.Base + "/descargar/" + url.PathEscape(vm.Selected.Version)) } hx-boost="false">
 							@ui.Icon("arrow-down")
@@ -134,40 +134,52 @@ templ PkgView(vm PkgVM) {
 						</a>
 					</p>
 					<p class="rel-suma"><span class="mut">SHA-256</span> <code>{ vm.Selected.File.SHA256 }</code></p>
+					if len(vm.Selected.Files) > 1 {
+						for _, f := range vm.Selected.Files[1:] {
+							<p>
+								<a class="btn btn-secundario" href={ templ.SafeURL(vm.Base + "/descargar/" + url.PathEscape(vm.Selected.Version) + "?archivo=" + url.QueryEscape(f.Name)) } hx-boost="false">
+									@ui.Icon("arrow-down")
+									<span>{ f.Name }</span>
+									<span class="mut">{ releases.HumanBytes(f.Size) }</span>
+								</a>
+							</p>
+							<p class="rel-suma"><span class="mut">SHA-256</span> <code>{ f.SHA256 }</code></p>
+						}
+					}
 				</section>
 			}
 			<section class="seccion" aria-labelledby="versiones-t">
-				<h2 id="versiones-t">Versiones</h2>
+				<h2 id="versiones-t">{ textos.EntregaDPkgVersions.T(ctx) }</h2>
 				<ul class="rel-lista" role="list">
 					for _, v := range vm.Versions {
 						<li class="rel-fila">
 							<div class="rel-cab">
 								if v.Retracted.IsZero() {
-									<a class="rel-titulo mono" href={ templ.SafeURL(vm.Base + "?version=" + url.QueryEscape(v.Version)) }>{ v.Version }</a>
+									<a class="rel-titulo mono" href={ templ.SafeURL(vm.Base + "?version=" + url.QueryEscape(v.Version)) }>{ packages.ShortVersion(v.Version) }</a>
 									for _, t := range v.Tags {
 										@ui.PillIcon("ok", "tag", t)
 									}
 								} else {
-									<span class="rel-titulo mono">{ v.Version }</span>
-									@ui.PillIcon("aviso", "triangle-alert", "retirada")
+									<span class="rel-titulo mono">{ packages.ShortVersion(v.Version) }</span>
+									@ui.PillIcon("aviso", "triangle-alert", textos.EntregaDPkgWithdrawn.T(ctx))
 								}
 								if !v.Trashed.IsZero() && v.Retracted.IsZero() {
-									@ui.PillIcon("aviso", "triangle-alert", "en la papelera")
+									@ui.PillIcon("aviso", "triangle-alert", textos.EntregaDPkgInTrash.T(ctx))
 								}
 							</div>
 							<p class="rel-meta">
 								<a class="mono" href={ templ.SafeURL(vbase.TxHref(vm.Proj.Base(), v.Tx)) }>{ vbase.Txs(v.Tx) }</a>
 								<span>{ v.Published.UTC().Format("2006-01-02") }</span>
 								if v.Retracted.IsZero() {
-									<span>{ downloadsText(v.Downloads) }</span>
+									<span>{ pkgDownloads(ctx, v.Downloads) }</span>
 								} else {
-									<span>la retiró { v.RetractedBy }</span>
+									<span>{ textos.EntregaDPkgWithdrawnBy.T(ctx, v.RetractedBy) }</span>
 								}
 							</p>
 							if vm.CanRetract && v.Retracted.IsZero() {
 								<form method="post" action={ templ.SafeURL(vm.Base + "/retirar") }>
 									<input type="hidden" name="version" value={ v.Version }/>
-									<button class="btn btn-fantasma btn-pequeno" type="submit" hx-confirm={ "¿Retirar " + v.Version + "? Se borra su archivo y el número no se puede volver a usar." }>Retirar { v.Version }</button>
+									<button class="btn btn-fantasma btn-pequeno" type="submit" hx-confirm={ textos.EntregaDPkgConfirmRetract.T(ctx, packages.ShortVersion(v.Version)) }>{ textos.EntregaDPkgRetract.T(ctx, packages.ShortVersion(v.Version)) }</button>
 								</form>
 							}
 						</li>
@@ -176,10 +188,10 @@ templ PkgView(vm PkgVM) {
 			</section>
 			if vm.CanSettings {
 				<section class="seccion" aria-labelledby="conservar-t">
-					<h2 id="conservar-t">Versiones viejas</h2>
+					<h2 id="conservar-t">{ textos.EntregaDPkgOld.T(ctx) }</h2>
 					<form class="form-com" method="post" action={ templ.SafeURL(vm.Base + "/conservar") }>
 						<div class="campo">
-							<label for="conservar">Conservar solo las últimas</label>
+							<label for="conservar">{ textos.EntregaDPkgKeepOnly.T(ctx) }</label>
 							<input
 								class="entrada mono"
 								id="conservar"
@@ -191,10 +203,10 @@ templ PkgView(vm PkgVM) {
 									value={ strconv.Itoa(vm.Keep) }
 								}
 							/>
-							<p class="campo-ayuda">Vacío: se conservan todas. Al guardar, las que sobren se borran para siempre. Las que sobren al publicar van a la papelera del proyecto, de donde se restauran. Las que tienen etiqueta no se tocan.</p>
+							<p class="campo-ayuda">{ textos.EntregaDPkgKeepHelp.T(ctx) }</p>
 						</div>
 						<div class="form-acciones">
-							<button class="btn btn-secundario" type="submit" hx-confirm="Las versiones que sobren ahora se borran para siempre. ¿Guardar?">Guardar</button>
+							<button class="btn btn-secundario" type="submit" hx-confirm={ textos.EntregaDPkgConfirmKeep.T(ctx) }>{ textos.ComunGuardar.T(ctx) }</button>
 						</div>
 					</form>
 				</section>

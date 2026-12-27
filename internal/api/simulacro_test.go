@@ -9,11 +9,8 @@ import (
 
 	"jighub/internal/api"
 	"jighub/internal/authz"
-	"jighub/internal/boards"
 	"jighub/internal/conv"
-	"jighub/internal/issues"
 	"jighub/internal/labels"
-	"jighub/internal/store"
 )
 
 // foto resume cada tabla (filas y md5 de su contenido): dos fotos iguales son que no se escribió nada.
@@ -118,74 +115,6 @@ func TestIssueBulkDryRun(t *testing.T) {
 	}
 	if maps.Equal(before, f.foto(t)) {
 		t.Fatal("la foto no ve los cambios: la prueba no probaría nada")
-	}
-}
-
-// dry_run en ítems de tablero en lote: ni cierra, ni pone valores, ni (con un agente) deja su línea de auditoría.
-func TestBoardBulkDryRun(t *testing.T) {
-	f := setup(t)
-	ctx := context.Background()
-	c := conv.New(f.pool, f.q)
-	l := labels.New(f.q, c)
-	iss := issues.New(f.pool, f.q, c, l)
-	svc := boards.New(f.pool, f.q, iss, l)
-	svc.Hook()
-	f.a.SetBoards(api.BoardTools{Boards: svc, Access: boards.Access{Authz: authz.New(f.q)}})
-	for _, u := range []store.User{f.ana, f.bot} {
-		if err := f.q.UpsertOrgMember(ctx, store.UpsertOrgMemberParams{OrgID: f.org.ID, UserID: u.ID, Role: "maintainer"}); err != nil {
-			t.Fatal(err)
-		}
-	}
-	cp := conv.Project{ID: f.pub.ID, OrgID: f.org.ID, OrgSlug: "acme", Slug: f.pub.Slug}
-	if _, err := iss.Create(ctx, cp, conv.User(f.ana.ID, "ana"), issues.CreateInput{Title: "El login falla"}); err != nil {
-		t.Fatal(err)
-	}
-	all := []authz.Action{authz.OrgRead, authz.OrgProjectCreate, authz.ProjectRead, authz.ProjectComment, authz.ProjectLand}
-	persona := f.token(t, f.ana, f.ana, all...)
-	bot := f.token(t, f.bot, f.ana, all...)
-	base := "/api/v1/orgs/acme/boards"
-	if code, obj, _ := f.send("POST", base, persona, `{"title":"Camino"}`); code != 201 {
-		t.Fatalf("tablero: %d %v", code, obj)
-	}
-	if code, obj, _ := f.send("POST", base+"/1/items", persona, `{"issue":"abierto#1"}`); code != 201 {
-		t.Fatalf("issue: %d %v", code, obj)
-	}
-	code, obj, _ := f.send("POST", base+"/1/items", persona, `{"draft":{"title":"Idea"}}`)
-	if code != 201 {
-		t.Fatalf("borrador: %d %v", code, obj)
-	}
-	items := `"items":["abierto#1","` + obj["id"].(string) + `"]`
-	if _, err := iss.Create(ctx, cp, conv.User(f.ana.ID, "ana"), issues.CreateInput{Title: "Fuera del tablero"}); err != nil {
-		t.Fatal(err)
-	}
-	f.get(base+"/1/items", persona)
-	f.get(base+"/1/items", bot)
-
-	f.sinEscribir(t, func() {
-		code, obj, _ := f.send("POST", base+"/1/items/bulk", bot, `{`+items+`,"action":"close","dry_run":true}`)
-		if code != 200 || obj["dry_run"] != true || obj["changed"].(float64) != 1 || len(obj["failed"].([]any)) != 1 {
-			t.Fatalf("cerrar: %d %v", code, obj)
-		}
-		code, obj, _ = f.send("POST", base+"/1/items/bulk", bot, `{`+items+`,"action":"field","field":"Estado","value":"En curso","dry_run":true}`)
-		if code != 200 || obj["changed"].(float64) != 2 {
-			t.Fatalf("campo: %d %v", code, obj)
-		}
-		// añadir por búsqueda: lo que ya está no entra, y no se añade nada
-		code, obj, _ = f.send("POST", base+"/1/items/matching", bot, `{"project":"abierto","query":"is:open","dry_run":true}`)
-		if code != 200 || obj["dry_run"] != true || obj["added"].(float64) != 1 || obj["already"].(float64) != 1 || len(obj["numbers"].([]any)) != 1 {
-			t.Fatalf("por búsqueda: %d %v", code, obj)
-		}
-		// un valor que no sirve se rechaza como al aplicar
-		if code, obj, _ := f.send("POST", base+"/1/items/bulk", bot, `{`+items+`,"action":"field","field":"Estado","value":"no-existe","dry_run":true}`); code != 422 {
-			t.Fatalf("valor malo: %d %v", code, obj)
-		}
-	})
-	before := f.foto(t)
-	if code, obj, _ := f.send("POST", base+"/1/items/bulk", bot, `{`+items+`,"action":"close"}`); code != 200 || obj["changed"].(float64) != 1 {
-		t.Fatalf("de verdad: %d %v", code, obj)
-	}
-	if maps.Equal(before, f.foto(t)) {
-		t.Fatal("la foto no ve los cambios")
 	}
 }
 

@@ -37,7 +37,7 @@ func (a *API) registerPushMirror() {
 func init() {
 	for k, v := range map[string]opDoc{
 		"GET " + projectGroup + pushMirrorPath: {Tag: tProys, Summary: "Estado del envío del proyecto a un repositorio git externo", Perm: authz.ProjectSettings, Resp: pushMirrorJSON{},
-			Desc: "Nunca devuelve el token ni la llave. Se configura en la web (Ajustes del proyecto, Envío a git)."},
+			Desc: "Nunca devuelve el token ni la llave. Se configura en la web (Ajustes del proyecto → Publicar → Avanzado → Envío a git)."},
 		"POST " + projectGroup + pushMirrorPath + "/retry": {Tag: tProys, Summary: "Enviar ya al repositorio externo", Perm: authz.ProjectSettings, NoContent: true,
 			Desc: "Solo si el envío está activo. Uno parado se reanuda en la web, confirmando la identidad."},
 		"DELETE " + projectGroup + pushMirrorPath: {Tag: tProys, Summary: "Apagar el envío y borrar su credencial", Perm: authz.ProjectSettings, NoContent: true,

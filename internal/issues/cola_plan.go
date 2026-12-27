@@ -48,10 +48,6 @@ func (e *PlanCovered) Error() string {
 	return fmt.Sprintf("lo alcanza la pausa del plan #%d: reanuda ese", e.Plan)
 }
 
-func planPausedWaiting(plan int) string {
-	return fmt.Sprintf("plan #%d en pausa: lo reanuda una persona", plan)
-}
-
 // PausePlan deja de repartir #number y lo que cuelga de él. changed es falso si ya estaba pausado: se queda quién y desde cuándo.
 func (s *Service) PausePlan(ctx context.Context, p conv.Project, number int, by uuid.UUID, reason string) (changed bool, err error) {
 	reason, _, err = attemptText(reason, queuePauseMax, ErrQueuePauseReason)

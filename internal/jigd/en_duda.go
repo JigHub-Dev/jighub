@@ -44,5 +44,5 @@ func (c *Client) holds(op, project string, args map[string]any) error {
 	if public, _ := args["public"].(bool); op == "project_access" && !public {
 		return nil
 	}
-	return fmt.Errorf("%w: el proyecto «%s» está en espera de que alguien diga si es el mismo", ErrUnavailable, project)
+	return fmt.Errorf("%w: el proyecto «%s» está en espera de que alguien diga si es el mismo", ErrUnavailable, project) // idioma: no (va con ErrUnavailable a registros)
 }

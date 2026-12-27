@@ -17,7 +17,7 @@ import (
 )
 
 // ErrYaCambiada: todo lo cifrado abre ya con la clave nueva.
-var ErrYaCambiada = errors.New("todo está cifrado ya con la clave nueva: ponla en JIGHUB_SECRET_KEY y arranca jighub")
+var ErrYaCambiada = errors.New("todo está cifrado ya con la clave nueva: ponla en JIGHUB_SECRET_KEY y arranca jighub") // idioma: no: lo lee quien opera el servidor
 
 // columna es un sitio con datos cifrados: con qué columnas se identifica la fila y con qué clave y dato asociado lo escribe
 // jighub. Una columna cifrada nueva va aquí (y en deploy/linux/ayudas.py); la prueba TestNoFaltaNingunaColumna lo exige.
@@ -157,7 +157,7 @@ func recorrer(ctx context.Context, tx pgx.Tx, vieja, nueva []byte, mezcla bool) 
 	}
 	for n := range hay {
 		if !conocidas[n] {
-			return in, fmt.Errorf("la base tiene una columna cifrada que este jighub no conoce (%s): usa el binario de la versión instalada; no se cambió nada", n)
+			return in, fmt.Errorf("la base tiene una columna cifrada que este jighub no conoce (%s): usa el binario de la versión instalada; no se cambió nada", n) // idioma: no: lo lee quien opera el servidor
 		}
 	}
 	noAbren, yaNuevas := []string{}, 0
@@ -178,13 +178,13 @@ func recorrer(ctx context.Context, tx pgx.Tx, vieja, nueva []byte, mezcla bool) 
 	}
 	switch {
 	case len(noAbren) > 0:
-		return in, fmt.Errorf("la clave no abre lo guardado en %s: no se cambió nada", strings.Join(noAbren, ", "))
+		return in, fmt.Errorf("la clave no abre lo guardado en %s: no se cambió nada", strings.Join(noAbren, ", ")) // idioma: no: lo lee quien opera el servidor
 	case mezcla:
 		in.YaNuevos = yaNuevas
 	case yaNuevas > 0 && in.Secretos == 0:
 		return in, ErrYaCambiada
 	case yaNuevas > 0:
-		return in, fmt.Errorf("hay %d valores cifrados con la clave nueva y %d con la actual: no se cambió nada", yaNuevas, in.Secretos)
+		return in, fmt.Errorf("hay %d valores cifrados con la clave nueva y %d con la actual: no se cambió nada", yaNuevas, in.Secretos) // idioma: no: lo lee quien opera el servidor
 	}
 	return in, nil
 }

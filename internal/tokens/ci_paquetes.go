@@ -58,7 +58,7 @@ func (e *Exchanger) registryToken(ctx context.Context, r ExchangeRequest, pol st
 	var zero ExchangeResponse
 	all, err := e.q.ListProjects(ctx, pol.OrgID)
 	if err != nil {
-		return zero, oerr(500, "server_error", "no se pudo calcular el alcance")
+		return zero, oerr(500, "server_error", "no se pudo calcular el alcance") // idioma: no: lo lee la API
 	}
 	// Con jighub_project, solo ese aunque la política sea de toda la organización.
 	named := strings.ToLower(strings.TrimSpace(r.Project))
@@ -66,7 +66,7 @@ func (e *Exchanger) registryToken(ctx context.Context, r ExchangeRequest, pol st
 		return !ts.ProjectIDs[p.ID] || named != "" && !nombres.SameProject(p.Slug, named)
 	})
 	if len(projects) > maxPackageProjects {
-		return zero, oerr(400, "invalid_scope", "di el proyecto con jighub_project: son demasiados para un solo token")
+		return zero, oerr(400, "invalid_scope", "di el proyecto con jighub_project: son demasiados para un solo token") // idioma: no: lo lee la API
 	}
 	var allowed []string
 	if len(projects) > 0 {
@@ -75,8 +75,8 @@ func (e *Exchanger) registryToken(ctx context.Context, r ExchangeRequest, pol st
 	scopes, err := narrow(allowed, asAllowed(r.Scope, allowed))
 	if err != nil || len(scopes) == 0 {
 		e.au.Log(ctx, audit.Event{OrgID: &pol.OrgID, Action: audit.CIExchange, ResourceKind: "trust_policy", ResourceID: pol.ID.String(), Result: audit.Denied, IP: r.IP,
-			Detail: map[string]any{"politica": pol.Name, "motivo": "sin permiso de paquetes en lo que cubre la política"}})
-		return zero, oerr(400, "invalid_scope", "la política no da permiso de paquetes aquí")
+			Detail: map[string]any{"politica": pol.Name, "motivo": "sin permiso de paquetes en lo que cubre la política"}}) // idioma: no: lo lee la API
+		return zero, oerr(400, "invalid_scope", "la política no da permiso de paquetes aquí") // idioma: no: lo lee la API
 	}
 	ttl := time.Duration(pol.TtlSeconds) * time.Second
 	if ttl < citrust.MinTTL || ttl > citrust.MaxTTL {
@@ -88,7 +88,7 @@ func (e *Exchanger) registryToken(ctx context.Context, r ExchangeRequest, pol st
 		Handle: agent.Handle, Kind: "agent", Human: owner.human, Responsible: owner.responsible, Nbf: now.Unix(), Exp: now.Add(ttl).Unix(),
 	}, backer, now)
 	if err != nil || len(signed) > MaxTokenBytes {
-		return zero, oerr(500, "server_error", "no se pudo firmar el token")
+		return zero, oerr(500, "server_error", "no se pudo firmar el token") // idioma: no: lo lee la API
 	}
 	_ = e.q.TouchTrustPolicy(ctx, pol.ID)
 	e.au.Log(ctx, audit.Event{OrgID: &pol.OrgID, ActorID: agent.ID, ActorKind: "agent", Action: audit.CIExchange, ResourceKind: "trust_policy", ResourceID: pol.ID.String(), IP: r.IP,
@@ -115,7 +115,7 @@ func (e *Exchanger) PackageActor(ctx context.Context, raw string) (authz.Actor, 
 	if !ok || err != nil {
 		return none, ErrInvalidToken
 	}
-	pol, err := e.q.GetTrustPolicyForToken(rls.Maintenance(ctx, "registro de paquetes: la política de un token de CI"), polID)
+	pol, err := e.q.GetTrustPolicyForToken(rls.Maintenance(ctx, "registro de paquetes: la política de un token de CI"), polID) // idioma: no: motivo para los registros
 	if errors.Is(err, pgx.ErrNoRows) {
 		return none, ErrInvalidToken
 	}

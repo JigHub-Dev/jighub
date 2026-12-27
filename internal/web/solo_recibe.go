@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"jighub/internal/authz"
+	"jighub/internal/textos"
 )
 
 // codeWritePages son los primeros tramos, tras `/{org}/{proj}/`, de las pantallas que solo sirven para cambiar el código.
@@ -37,10 +38,10 @@ var proposalWritePages = map[string]bool{
 
 // refuseReceiveOnly responde en lugar de esas pantallas y dice si lo hizo: 200 al mirar, 409 al enviar.
 func (s *Server) refuseReceiveOnly(w http.ResponseWriter, r *http.Request) bool {
-	title, why := "Este proyecto solo recibe", authz.ReceiveOnlyPhrase
+	title, why := textos.ProyectoVariosSoloRecibe.T(r.Context()), authz.ReceiveOnlyPhrase
 	switch {
 	case proposalWritePages[r.Pattern]:
-		title, why = "Aquí no se abren ni se cambian propuestas", authz.ReceiveOnlyProposalPhrase
+		title, why = textos.ProyectoVariosNoSeAbrenPropuestas.T(r.Context()), authz.ReceiveOnlyProposalPhrase
 	case !writesCode(r.Pattern):
 		return false
 	}

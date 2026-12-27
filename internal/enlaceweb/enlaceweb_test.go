@@ -33,7 +33,6 @@ func TestLeer(t *testing.T) {
 		s + "/o/p/buscar?q=func+abrir":                              {Clase: Busqueda, Proyecto: "o/p", Consulta: "func abrir"},
 		s + "/o/p/versiones/v1.2.0":                                 {Clase: Version, Proyecto: "o/p", ID: "v1.2.0"},
 		s + "/o/p/incidentes/7/informe":                             {Clase: Incidente, Proyecto: "o/p", ID: "7", Vista: "informe"},
-		s + "/fragmentos/AbCd/archivo/n.md":                         {Clase: Fragmento, ID: "AbCd", Ruta: "n.md"},
 		s + "/issues?q=is%3Aopen":                                   {Clase: Busqueda, Vista: EnIssues, Consulta: "is:open"},
 		s + "/buscar/codigo?q=TODO&re=1":                            {Clase: Busqueda, Vista: EnCodigo, Consulta: "TODO", Filtros: map[string]string{"re": "1"}},
 	} {

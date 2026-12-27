@@ -11,6 +11,7 @@ import (
 	"jighub/internal/proposals"
 	"jighub/internal/resumenrev/cargar"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/tope"
 	"jighub/internal/web/vistas/vbase"
 )
@@ -33,9 +34,9 @@ func (s *Server) changeReviewSummaryJSON(w http.ResponseWriter, r *http.Request,
 	out, err := cargar.Change(ctx, s.fijas(ref.Project), ref.Project.JigdProject, tx, jigd.TrunkOf(ctx) == "")
 	switch {
 	case jigd.IsNotFound(err):
-		s.writeJSON(w, http.StatusNotFound, map[string]string{"error": "Ese cambio no está en el proyecto."})
+		s.writeJSON(w, http.StatusNotFound, map[string]string{"error": textos.EnjambreAccesoCambioNoEsta.T(ctx)})
 	case err != nil:
-		s.writeJSON(w, http.StatusBadGateway, map[string]string{"error": jigd.Plain(err)})
+		s.writeJSON(w, http.StatusBadGateway, map[string]string{"error": jigd.PlainIn(r.Context(), err)})
 	default:
 		s.writeBuiltJSON(ctx, w, out)
 	}
@@ -49,7 +50,7 @@ func (s *Server) rangeReviewSummaryJSON(w http.ResponseWriter, r *http.Request, 
 	}
 	trunk, a, b, ok := parseRangeT(r.PathValue("range"))
 	if !ok || a == 0 || a >= b {
-		s.writeJSON(w, http.StatusBadRequest, map[string]string{"error": "rango inválido"})
+		s.writeJSON(w, http.StatusBadRequest, map[string]string{"error": textos.EnjambreAccesoRangoInvalido.T(r.Context())})
 		return
 	}
 	scoped, ref, ok := s.scopeTrunk(w, r, ref, trunk)
@@ -65,9 +66,9 @@ func (s *Server) rangeReviewSummaryJSON(w http.ResponseWriter, r *http.Request, 
 	out, err := cargar.Range(ctx, s.fijas(ref.Project), ref.Project.JigdProject, a, b, jigd.TrunkOf(ctx) == "")
 	switch {
 	case jigd.IsNotFound(err):
-		s.writeJSON(w, http.StatusNotFound, map[string]string{"error": "Ese rango no está en el proyecto."})
+		s.writeJSON(w, http.StatusNotFound, map[string]string{"error": textos.EnjambreAccesoRangoNoEsta.T(ctx)})
 	case err != nil:
-		s.writeJSON(w, http.StatusBadGateway, map[string]string{"error": jigd.Plain(err)})
+		s.writeJSON(w, http.StatusBadGateway, map[string]string{"error": jigd.PlainIn(r.Context(), err)})
 	default:
 		s.writeBuiltJSON(ctx, w, out)
 	}
@@ -76,7 +77,7 @@ func (s *Server) rangeReviewSummaryJSON(w http.ResponseWriter, r *http.Request, 
 func (s *Server) crossReviewSummaryJSON(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, a, b crossPoint) {
 	why, err := s.crossCheck(r.Context(), ref.Project, a, b)
 	if err != nil {
-		s.writeJSON(w, http.StatusBadGateway, map[string]string{"error": ownFault(r.Context(), "jig no pudo dar el diff.", err)})
+		s.writeJSON(w, http.StatusBadGateway, map[string]string{"error": ownFault(r.Context(), textos.EnjambreAccesoSinDiff.T(r.Context()), err)})
 		return
 	}
 	if why != "" {
@@ -92,9 +93,9 @@ func (s *Server) crossReviewSummaryJSON(w http.ResponseWriter, r *http.Request, 
 	out, err := cargar.Cross(ctx, s.fijas(ref.Project), ref.Project.JigdProject, cargar.Point(a), cargar.Point(b))
 	switch {
 	case jigd.IsNotFound(err):
-		s.writeJSON(w, http.StatusNotFound, map[string]string{"error": "Ese rango no está en el proyecto."})
+		s.writeJSON(w, http.StatusNotFound, map[string]string{"error": textos.EnjambreAccesoRangoNoEsta.T(ctx)})
 	case err != nil:
-		s.writeJSON(w, http.StatusBadGateway, map[string]string{"error": jigd.Plain(err)})
+		s.writeJSON(w, http.StatusBadGateway, map[string]string{"error": jigd.PlainIn(r.Context(), err)})
 	default:
 		s.writeBuiltJSON(ctx, w, out)
 	}
@@ -103,13 +104,13 @@ func (s *Server) crossReviewSummaryJSON(w http.ResponseWriter, r *http.Request, 
 // compareProjectsSummaryJSON resume comparar-con: pide sesión y decide los permisos de los dos lados como su diff.
 func (s *Server) compareProjectsSummaryJSON(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	if u == nil {
-		s.writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "Entra para comparar proyectos."})
+		s.writeJSON(w, http.StatusUnauthorized, map[string]string{"error": textos.EnjambreAccesoEntraComparar.T(r.Context())})
 		return
 	}
 	ctx := r.Context()
 	ask, ok := compareParams(r)
 	if !ok {
-		s.writeJSON(w, http.StatusBadRequest, map[string]string{"error": "Petición inválida."})
+		s.writeJSON(w, http.StatusBadRequest, map[string]string{"error": textos.EnjambreAccesoPeticionInvalida.T(ctx)})
 		return
 	}
 	pair, err := s.comparePair(ctx, ref, u, ask)
@@ -137,7 +138,7 @@ func (s *Server) propReviewSummaryJSON(w http.ResponseWriter, r *http.Request, r
 		return
 	}
 	if u == nil {
-		s.writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "Entra para ver el resumen de la propuesta."})
+		s.writeJSON(w, http.StatusUnauthorized, map[string]string{"error": textos.EnjambreAccesoEntraResumenPropuesta.T(r.Context())})
 		return
 	}
 	if r.URL.Query().Get("desde") != "" { // solo lo que cambió desde esa versión, como diff.json?desde= (desde.go)
@@ -152,7 +153,7 @@ func (s *Server) propReviewSummaryJSON(w http.ResponseWriter, r *http.Request, r
 	defer release()
 	out, err := cargar.Proposal(ctx, s.fijas(ref.Project), s.props, ref.Project, pr)
 	if err != nil {
-		s.writeJSON(w, http.StatusInternalServerError, map[string]string{"error": ownFault(ctx, "No pudimos resumir la propuesta.", err)})
+		s.writeJSON(w, http.StatusInternalServerError, map[string]string{"error": ownFault(ctx, textos.EnjambreAccesoSinResumenPropuesta.T(ctx), err)})
 		return
 	}
 	s.writeBuiltJSON(ctx, w, out)
@@ -162,7 +163,7 @@ func (s *Server) propReviewSummaryJSON(w http.ResponseWriter, r *http.Request, r
 func (s *Server) propReviewSummarySinceJSON(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, pr proposals.Proposal) {
 	from, err := strconv.Atoi(r.URL.Query().Get("desde"))
 	if err != nil || from < 1 || from >= pr.Rev {
-		s.writeJSON(w, http.StatusNotFound, map[string]string{"error": "Esa versión no es anterior a la actual."})
+		s.writeJSON(w, http.StatusNotFound, map[string]string{"error": textos.EnjambreAccesoVersionNoAnterior.T(r.Context())})
 		return
 	}
 	ctx, release, err := s.props.ReserveCompareSides(r.Context(), pr, from, reviewSummaryMemory)
@@ -176,7 +177,7 @@ func (s *Server) propReviewSummarySinceJSON(w http.ResponseWriter, r *http.Reque
 	case proposals.IsUserError(err):
 		s.writeJSON(w, http.StatusConflict, map[string]string{"error": err.Error()})
 	case err != nil:
-		s.writeJSON(w, http.StatusInternalServerError, map[string]string{"error": ownFault(ctx, "No pudimos resumir lo que cambió.", err)})
+		s.writeJSON(w, http.StatusInternalServerError, map[string]string{"error": ownFault(ctx, textos.EnjambreAccesoSinResumenCambios.T(ctx), err)})
 	case why != "":
 		s.writeJSON(w, http.StatusConflict, map[string]string{"error": why})
 	default:

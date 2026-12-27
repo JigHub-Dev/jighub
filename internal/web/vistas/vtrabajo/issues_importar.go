@@ -1,9 +1,12 @@
 package vtrabajo
 
 import (
-	"jighub/internal/issueimport"
-	"jighub/internal/web/vistas/vbase"
+	"context"
 	"time"
+
+	"jighub/internal/issueimport"
+	"jighub/internal/textos"
+	"jighub/internal/web/vistas/vbase"
 )
 
 // IssueImportVM es el dato del formulario de importación.
@@ -36,13 +39,13 @@ func importAgainHref(base string, r issueimport.Run) string {
 	return h
 }
 
-func importAgo(t time.Time) string {
+func importAgo(ctx context.Context, t time.Time) string {
 	d := time.Since(t)
 	switch {
 	case d < time.Minute:
-		return "hace un momento"
+		return textos.IssuesIImpUiHaceNada.T(ctx)
 	case d < time.Hour:
-		return "hace " + vbase.Nstr(int(d/time.Minute)) + " min"
+		return textos.IssuesIImpUiHaceMin.T(ctx, vbase.Nstr(int(d/time.Minute)))
 	}
-	return "hace " + vbase.Nstr(int(d/time.Hour)) + " h"
+	return textos.IssuesIImpUiHaceHoras.T(ctx, vbase.Nstr(int(d/time.Hour)))
 }

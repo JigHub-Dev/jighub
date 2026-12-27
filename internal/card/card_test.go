@@ -10,11 +10,9 @@ import (
 
 func sample() Data {
 	return Data{
-		Kicker: "Proyecto público", Prefix: "equipo /", Title: "jig",
-		Description: "Control de versiones para enjambres de agentes de IA: tronco lineal, probar después de unir, culpable y reversión.",
-		Topics:      []string{"agentes", "jig", "control-de-versiones"},
-		Kind:        KindOK, Headline: "Tronco en verde hace 3 h",
-		Facts:  []string{"2 agentes trabajando", "14 lands siguen"},
+		Kicker: "Proyecto público", Prefix: "equipo/", Title: "jig",
+		Stats: []Stat{{"20", "agentes en las últimas 24 h"}, {"5503", "cambios en el tronco"}, {"26 dic", "último cambio"}},
+		Kind:  KindOK, Headline: "Todo en verde",
 		Footer: "jighub.dev/equipo/jig",
 	}
 }
@@ -23,8 +21,8 @@ func TestRenderEsUnPNGDe1200x630(t *testing.T) {
 	for _, d := range []Data{
 		sample(),
 		{Kind: KindRed, Title: "x", Headline: "Tronco en rojo", Kicker: "Proyecto público"},
-		{Kind: KindNeutro, Title: "Persona", Headline: "Sin pruebas todavía", Description: "日本語 y ñandú con acentos áéíóú"},
-		{Kind: KindOK, Prefix: strings.Repeat("organizacion-", 8), Title: strings.Repeat("nombre-muy-largo", 10), Description: strings.Repeat("palabra ", 200), Topics: strings.Fields("a b c d e f g h i j k l"), Headline: strings.Repeat("Titular larguísimo ", 10), Facts: []string{"uno", "dos"}},
+		{Kind: KindNeutro, Title: "Persona", Headline: "96 % en verde", Description: "日本語 y ñandú con acentos áéíóú"},
+		{Kind: KindOK, Prefix: strings.Repeat("organizacion-", 8), Title: strings.Repeat("nombre-muy-largo", 10), Description: strings.Repeat("palabra ", 200), Headline: strings.Repeat("Titular larguísimo ", 10), Stats: []Stat{{"123456789012", "uno"}, {"2", strings.Repeat("largo ", 40)}, {"3", "tres"}, {"999999999999", "cuatro"}, {"5", "cinco"}}},
 	} {
 		b, err := Render(d)
 		if err != nil {
@@ -51,21 +49,18 @@ func TestKeyDependeDeLoQueSeDibuja(t *testing.T) {
 	if a.Key() != b.Key() {
 		t.Fatal("la misma tarjeta debe dar la misma clave")
 	}
-	b.Headline = "Tronco en verde hace 4 h"
+	b.Headline = "En rojo"
 	if a.Key() == b.Key() {
 		t.Fatal("otro estado debe dar otra clave")
 	}
 	b = sample()
-	b.Topics = []string{"agentes", "jig"}
+	b.Stats[0].Value = "21"
 	if a.Key() == b.Key() {
-		t.Fatal("otros temas deben dar otra clave")
+		t.Fatal("otra cifra debe dar otra clave")
 	}
 	b = sample()
-	b.Facts = append(b.Facts, "extra")
-	b.Topics = nil
-	c := sample()
-	c.Topics = []string{"|", "extra"}
-	if b.Key() == c.Key() {
-		t.Fatal("la frontera entre temas y datos no debe confundirse")
+	b.Day = "2026-12-27"
+	if a.Key() == b.Key() {
+		t.Fatal("otro día debe dar otra dirección")
 	}
 }

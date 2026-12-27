@@ -29,6 +29,7 @@ import { numeroLado, clavesDe, clavesDeRango, dentro, rango, siguiente, primeraP
 import { Imagenes } from './imagenes.jsx'
 import { Celdas } from './celdas.jsx'
 import { leeEnlace, hashDeEnlace } from '../js/enlace-linea.js'
+import { tx, txn, cifra } from '../js/idioma.js'
 
 const RH = 24 // alto de una fila del diff
 // Atajos de una sola tecla: el diálogo de ayuda del shell los puede apagar (WCAG 2.1.4).
@@ -76,13 +77,13 @@ async function pide(url, signal) {
 }
 
 function textoError(st) {
-  if (st === 0) return 'No hubo respuesta del servidor. Revisa tu conexión y reintenta.'
-  if (st === -1) return 'La respuesta del servidor no es un diff válido. Reintenta; si sigue igual, avisa al equipo.'
-  if (st === 401) return 'Tu sesión expiró. Entra de nuevo y reintenta.'
-  if (st === 403) return 'No tienes permiso para ver este cambio.'
-  if (st === 404) return 'Este cambio ya no existe o su diff todavía no se puede calcular.'
-  if (st === 429) return 'Demasiadas peticiones seguidas. Espera unos segundos y reintenta.'
-  return `El servidor falló (${st}). Reintenta en unos segundos.`
+  if (st === 0) return tx('The server didn’t answer. Check your connection and retry.', 'No hubo respuesta del servidor. Revisa tu conexión y reintenta.')
+  if (st === -1) return tx('The server’s response isn’t a valid diff. Retry; if it keeps happening, tell your team.', 'La respuesta del servidor no es un diff válido. Reintenta; si sigue igual, avisa al equipo.')
+  if (st === 401) return tx('Your session expired. Sign in again and retry.', 'Tu sesión expiró. Entra de nuevo y reintenta.')
+  if (st === 403) return tx('You don’t have permission to view this change.', 'No tienes permiso para ver este cambio.')
+  if (st === 404) return tx('This change no longer exists, or its diff can’t be calculated yet.', 'Este cambio ya no existe o su diff todavía no se puede calcular.')
+  if (st === 429) return tx('Too many requests in a row. Wait a few seconds and retry.', 'Demasiadas peticiones seguidas. Espera unos segundos y reintenta.')
+  return tx(`The server failed (${st}). Retry in a few seconds.`, `El servidor falló (${st}). Reintenta en unos segundos.`)
 }
 
 // Lo que la persona marcó como visto en este cambio (GET vistos.json): ruta → hash del diff que vio. Solo hay casilla si el
@@ -134,7 +135,7 @@ function useMios(url) {
 }
 
 // Misma forma que el contador que pinta el servidor en la pestaña (filesTabCount, internal/web/vistos.go).
-const textoVistos = (total, vistos) => (vistos > 0 ? `${vistos} de ${total} vistos` : String(total))
+const textoVistos = (total, vistos) => (vistos > 0 ? tx(`${vistos} of ${total} viewed`, `${vistos} de ${total} vistos`) : String(total))
 
 // ---------- análisis del diff unificado ----------
 // Cada fila es un arreglo [tipo, númeroViejo, númeroNuevo, texto, ...]; los arreglos pesan poco con miles de líneas. El quinto
@@ -158,7 +159,7 @@ function analiza(texto) {
       }
     }
     if (c === 92) {
-      raw.push([K.meta, 0, 0, /no newline/i.test(t) ? 'Sin salto de línea al final del archivo' : t.slice(2)])
+      raw.push([K.meta, 0, 0, /no newline/i.test(t) ? tx('No newline at end of file', 'Sin salto de línea al final del archivo') : t.slice(2)])
       continue
     }
     let tipo = K.ctx, txt = c === 32 ? t.slice(1) : t
@@ -296,14 +297,14 @@ const partePath = (p) => {
   return k < 0 ? ['', p] : [p.slice(0, k + 1), p.slice(k + 1)]
 }
 const ICONO_OP = { add: 'file-plus', delete: 'file-minus', rename: 'arrow-right', modify: 'file' }
-const TEXTO_OP = { add: 'Añadido', delete: 'Eliminado', rename: 'Renombrado', modify: 'Modificado' }
-const plural = (n, a, b) => `${n.toLocaleString('es')} ${n === 1 ? a : b}`
+const textoOp = (op) =>
+  op === 'add' ? tx('Added', 'Añadido') : op === 'delete' ? tx('Deleted', 'Eliminado') : op === 'rename' ? tx('Renamed', 'Renombrado') : op === 'modify' ? tx('Modified', 'Modificado') : ''
 
 function Delta({ a, r }) {
   return (
     <span class="dl-delta">
-      {a > 0 && <span class="mas">+{a.toLocaleString('es')}</span>}
-      {r > 0 && <span class="menos">−{r.toLocaleString('es')}</span>}
+      {a > 0 && <span class="mas">+{cifra(a)}</span>}
+      {r > 0 && <span class="menos">−{cifra(r)}</span>}
     </span>
   )
 }
@@ -314,7 +315,7 @@ function Delta({ a, r }) {
 function ocul(t) {
   const ps = parteOcultos(t)
   if (ps.length === 1 && !ps[0][1]) return t
-  return ps.map(([s, c]) => (c ? <span class="car-oculto" data-u={c} title={'Carácter oculto ' + c}>{s}</span> : s))
+  return ps.map(([s, c]) => (c ? <span class="car-oculto" data-u={c} title={tx(`Hidden character ${c}`, `Carácter oculto ${c}`)}>{s}</span> : s))
 }
 // Una clase acabada en «+» es una palabra que cambió (palabras.js), además de su color.
 const claseDe = (c) => (c.endsWith('+') ? (c.length > 1 ? `hl-${c.slice(0, -1)} dp` : 'dp') : 'hl-' + c)
@@ -430,7 +431,7 @@ function Anotacion({ w, ancho, onAlto }) {
     return () => ro.disconnect()
   }, [w.clave])
   return (
-    <div class="an-nota" ref={ref} role="note" aria-label={`Resultados de análisis en la línea ${w.clave.slice(1)}`} style={{ width: ancho ? ancho + 'px' : undefined }}>
+    <div class="an-nota" ref={ref} role="note" aria-label={tx(`Analysis results on line ${w.clave.slice(1)}`, `Resultados de análisis en la línea ${w.clave.slice(1)}`)} style={{ width: ancho ? ancho + 'px' : undefined }}>
       {w.res.map((r, n) => (
         <p key={n}>
           <strong class={r.tone}>{r.severity}</strong> · {r.tool}{r.rule && ` · ${r.rule}`}: {r.message}
@@ -451,10 +452,11 @@ function resumenAnalisis(an, raw) {
     if (m.c.includes('an-res')) res++
   }
   const partes = []
-  if (sin) partes.push(`${plural(sin, 'sin cubrir', 'sin cubrir')} por las pruebas`)
-  if (res) partes.push(`${res.toLocaleString('es')} con resultados de análisis`)
-  if (partes.length) return `Líneas añadidas: ${partes.join(' y ')}.`
-  return cub ? 'Líneas añadidas: las que miden las pruebas están cubiertas.' : ''
+  if (sin) partes.push(txn(sin, ['%s not covered by tests', '%s not covered by tests'], ['%s sin cubrir por las pruebas', '%s sin cubrir por las pruebas']))
+  if (res) partes.push(txn(res, ['%s with analysis results', '%s with analysis results'], ['%s con resultados de análisis', '%s con resultados de análisis']))
+  const lista = partes.join(tx(' and ', ' y '))
+  if (partes.length) return tx(`Added lines: ${lista}.`, `Líneas añadidas: ${lista}.`)
+  return cub ? tx('Added lines: the ones the tests measure are covered.', 'Líneas añadidas: las que miden las pruebas están cubiertas.') : ''
 }
 
 // El número de una línea con su marca: el color no va solo, y lo mismo se oye y sale al apuntar.
@@ -468,20 +470,22 @@ const Numero = ({ n, m }) =>
 // marcas: « marca» (líneas de un rango comentado) y « elegida» (el rango que se está eligiendo). an: lo que dice el análisis.
 function Fila({ r, i, q, cur, activa, abre, iconos, comenta, color, sim, huecos, marcas, an, palabras }) {
   const k = r[0]
+  const saltadas = r[4]
   if (k === K.hunk)
     return (
       <div class="hk">
         <span>
-          Línea {r[2]}
-          {r[4] > 0 && `, tras ${plural(r[4], 'línea', 'líneas')} sin cambios`}
+          {tx(`Line ${r[2]}`, `Línea ${r[2]}`)}
+          {saltadas > 0 && txn(saltadas, [', after %s unchanged line', ', after %s unchanged lines'], [', tras %s línea sin cambios', ', tras %s líneas sin cambios'])}
         </span>
         {r[3] && <span class="sec">{r[3]}</span>}
       </div>
     )
+  const plegadas = r[2]
   if (k === K.pliegue)
     return (
       <button type="button" class="pl" onClick={() => abre(r[1])}>
-        <span><I n="chevrons-up-down" iconos={iconos} />Mostrar {plural(r[2], 'línea', 'líneas')} sin cambios</span>
+        <span><I n="chevrons-up-down" iconos={iconos} />{txn(plegadas, ['Show %s unchanged line', 'Show %s unchanged lines'], ['Mostrar %s línea sin cambios', 'Mostrar %s líneas sin cambios'])}</span>
       </button>
     )
   if (k === K.meta)
@@ -497,7 +501,7 @@ function Fila({ r, i, q, cur, activa, abre, iconos, comenta, color, sim, huecos,
     <div class={clase + (cur ? ' cur' : '') + (marcas || '') + (m ? ' ' + m.c : '')} data-i={i} data-linea={k === K.del ? r[1] : r[2]}>
       <span class="g">
         {comenta && (
-          <button type="button" class="cm-mas" tabindex={-1} aria-label={`Comentar la línea ${k === K.del ? r[1] : r[2]}`} title="Comentar esta línea (arrastra para varias)" onClick={(e) => !e.shiftKey && comenta(i)}>
+          <button type="button" class="cm-mas" tabindex={-1} aria-label={tx(`Comment on line ${k === K.del ? r[1] : r[2]}`, `Comentar la línea ${k === K.del ? r[1] : r[2]}`)} title={tx('Comment on this line (drag for several)', 'Comentar esta línea (arrastra para varias)')} onClick={(e) => !e.shiftKey && comenta(i)}>
             <I n="message-square-plus" iconos={iconos} />
           </button>
         )}
@@ -529,7 +533,7 @@ function Celda({ r, i, lado, q, cur, activa, iconos, comenta, color, sim, huecos
     <div class={clase + (cur ? ' cur' : '') + (marcas || '') + (m ? ' ' + m.c : '')} data-i={i} data-lado={lado} data-linea={no}>
       <span class="g">
         {comenta && (k !== K.ctx || lado === 'n') && (
-          <button type="button" class="cm-mas" tabindex={-1} aria-label={`Comentar la línea ${no}`} title="Comentar esta línea (arrastra para varias)" onClick={(e) => !e.shiftKey && comenta(i)}>
+          <button type="button" class="cm-mas" tabindex={-1} aria-label={tx(`Comment on line ${no}`, `Comentar la línea ${no}`)} title={tx('Comment on this line (drag for several)', 'Comentar esta línea (arrastra para varias)')} onClick={(e) => !e.shiftKey && comenta(i)}>
             <I n="message-square-plus" iconos={iconos} />
           </button>
         )}
@@ -555,11 +559,13 @@ function Estado({ icono, titulo, texto, iconos, error, accion }) {
 // Lo que se oye al mover el cursor por las líneas.
 function diceFila(r, lado) {
   const [k] = r
-  if (k === K.hunk) return `Bloque desde la línea ${r[2]}${r[3] ? `: ${r[3]}` : ''}`
-  if (k === K.pliegue) return `${plural(r[2], 'línea', 'líneas')} sin cambios, plegadas`
+  if (k === K.hunk) return r[3] ? tx(`Block from line ${r[2]}: ${r[3]}`, `Bloque desde la línea ${r[2]}: ${r[3]}`) : tx(`Block from line ${r[2]}`, `Bloque desde la línea ${r[2]}`)
+  const plegadas = r[2]
+  if (k === K.pliegue) return txn(plegadas, ['%s unchanged line, folded', '%s unchanged lines, folded'], ['%s línea sin cambios, plegadas', '%s líneas sin cambios, plegadas'])
   if (k === K.meta) return r[3]
-  const [tipo, n] = k === K.add ? ['Añadida', r[2]] : k === K.del ? ['Eliminada', r[1]] : ['Contexto', numeroEn(r, lado)]
-  return `${tipo}, línea ${n}: ${r[3].trim() || 'en blanco'}`
+  const [tipo, n] = k === K.add ? [tx('Added', 'Añadida'), r[2]] : k === K.del ? [tx('Deleted', 'Eliminada'), r[1]] : [tx('Context', 'Contexto'), numeroEn(r, lado)]
+  const texto = r[3].trim() || tx('blank', 'en blanco')
+  return tx(`${tipo}, line ${n}: ${texto}`, `${tipo}, línea ${n}: ${texto}`)
 }
 
 // ---------- lista de archivos ----------
@@ -594,39 +600,39 @@ function Lista({ files, vis, sel, onSel, filtro, setFiltro, resumen, uid, iconos
     onSel(x.fi)
   }
   return (
-    <aside class="dl" aria-label="Archivos del cambio" onKeyDown={(e) => e.key === 'Escape' && !(e.isComposing || e.keyCode === 229) && cierra()}>
+    <aside class="dl" aria-label={tx('Files in this change', 'Archivos del cambio')} onKeyDown={(e) => e.key === 'Escape' && !(e.isComposing || e.keyCode === 229) && cierra()}>
       <div class="dl-cab">
-        <div class="dl-titulo">{resumen}{vv.puede && <span class="dl-vistos">{vv.n} de {files.length} vistos</span>}<button type="button" class="boton-icono dl-cerrar" aria-label="Cerrar la lista de archivos" onClick={cierra}><I n="x" iconos={iconos} /></button></div>
+        <div class="dl-titulo">{resumen}{vv.puede && <span class="dl-vistos">{tx(`${vv.n} of ${files.length} viewed`, `${vv.n} de ${files.length} vistos`)}</span>}<button type="button" class="boton-icono dl-cerrar" aria-label={tx('Close the file list', 'Cerrar la lista de archivos')} onClick={cierra}><I n="x" iconos={iconos} /></button></div>
         <div class="dl-filtro">
           <I n="search" iconos={iconos} />
-          <label class="sr" for={`dl-f-${uid}`}>Filtrar archivos</label>
-          <input id={`dl-f-${uid}`} type="search" placeholder="Filtrar archivos" value={filtro} autocomplete="off" spellcheck={false} title="Parte de la ruta, ext:go, es:nuevo, es:prueba, es:generado, es:sin-ver, riesgo:sin-pruebas, dueño:@equipo; con - delante, lo contrario"
+          <label class="sr" for={`dl-f-${uid}`}>{tx('Filter files', 'Filtrar archivos')}</label>
+          <input id={`dl-f-${uid}`} type="search" placeholder={tx('Filter files', 'Filtrar archivos')} value={filtro} autocomplete="off" spellcheck={false} title={tx('Part of the path, ext:go, es:nuevo, es:prueba, es:generado, es:sin-ver, riesgo:sin-pruebas, dueño:@equipo; with - in front, the opposite', 'Parte de la ruta, ext:go, es:nuevo, es:prueba, es:generado, es:sin-ver, riesgo:sin-pruebas, dueño:@equipo; con - delante, lo contrario')}
             onInput={(e) => setFiltro(e.currentTarget.value)}
             onKeyDown={(e) => { if (e.key === 'ArrowDown' && el) { e.preventDefault(); el.focus() } }} />
         </div>
         {mios && (
           <label class="dl-mios">
             <input type="checkbox" checked={mios.solo} onChange={(e) => mios.pon(e.currentTarget.checked)} />
-            Solo los tuyos ({mios.n} de {files.length})
+            {tx(`Only yours (${mios.n} of ${files.length})`, `Solo los tuyos (${mios.n} de ${files.length})`)}
           </label>
         )}
         {files.length > 1 && (
           <label class="dl-mios">
             <input type="checkbox" checked={carpetas.puesto} onChange={(e) => carpetas.pon(e.currentTarget.checked)} />
-            Por carpetas
+            {tx('By folder', 'Por carpetas')}
           </label>
         )}
         {orden && files.length > 1 && (
-          <label class="dl-mios" title="Zonas protegidas, código sin pruebas y lo que quita o cambia firmas, arriba; lo generado, abajo">
+          <label class="dl-mios" title={tx('Protected zones, untested code, and removed or changed signatures go first; generated files go last', 'Zonas protegidas, código sin pruebas y lo que quita o cambia firmas, arriba; lo generado, abajo')}>
             <input type="checkbox" checked={orden.puesto} onChange={(e) => orden.pon(e.currentTarget.checked)} />
-            Primero lo delicado{orden.puesto && orden.fallo ? ': no se pudo ordenar' : ''}
+            {tx('Risky changes first', 'Primero lo delicado')}{orden.puesto && orden.fallo ? tx(': couldn’t sort', ': no se pudo ordenar') : ''}
           </label>
         )}
       </div>
-      <div class="dl-lista" ref={setEl} role={enArbol ? 'tree' : 'listbox'} tabindex={0} aria-label="Archivos"
+      <div class="dl-lista" ref={setEl} role={enArbol ? 'tree' : 'listbox'} tabindex={0} aria-label={tx('Files', 'Archivos')}
         aria-activedescendant={pos >= 0 ? idFila(filas[pos]) : undefined} onKeyDown={tecla}>
         {vis.length === 0 ? (
-          <p class="dl-nada" role="status">{filtro ? `Ningún archivo coincide con «${filtro}».` : 'Sin archivos.'}</p>
+          <p class="dl-nada" role="status">{filtro ? tx(`No files match “${filtro}”.`, `Ningún archivo coincide con «${filtro}».`) : tx('No files.', 'Sin archivos.')}</p>
         ) : (
           <div class="dl-lienzo" style={{ height: filas.length * lh + 'px' }}>
             {filas.slice(a, b).map((x, k) => {
@@ -637,7 +643,7 @@ function Lista({ files, vis, sel, onSel, filtro, setFiltro, resumen, uid, iconos
                   <div key={x.dir} id={idFila(x)} class="dl-carpeta" role="treeitem" aria-level={nivel} aria-expanded={x.abierta}
                     data-cursor={a + k === pos ? '' : undefined} style={estilo} title={x.dir} onClick={() => alterna(x.dir)}>
                     <I n={x.abierta ? 'chevron-down' : 'chevron-right'} iconos={iconos} />
-                    <span class="sr">Carpeta </span><span>{x.nom}</span> {x.n}
+                    <span class="sr">{tx('Folder ', 'Carpeta ')}</span><span>{x.nom}</span> {x.n}
                   </div>
                 )
               const fi = x.fi
@@ -649,11 +655,11 @@ function Lista({ files, vis, sel, onSel, filtro, setFiltro, resumen, uid, iconos
                   style={estilo} title={f.old_path ? `${f.old_path} → ${f.path}` : f.path}
                   onClick={() => { setFoco(null); onSel(fi); cierra() }}>
                   {vv.puede && (
-                    <input type="checkbox" class="dl-visto" tabindex={-1} checked={visto} aria-label={`Marcar ${f.path} como visto`}
+                    <input type="checkbox" class="dl-visto" tabindex={-1} checked={visto} aria-label={tx(`Mark ${f.path} as viewed`, `Marcar ${f.path} como visto`)}
                       onClick={(e) => e.stopPropagation()} onChange={(e) => vv.marca(f, e.currentTarget.checked)} />
                   )}
                   <I n={ICONO_OP[f.op] || 'file'} iconos={iconos} />
-                  <span class="sr">{visto ? 'Visto. ' : ''}{TEXTO_OP[f.op] || ''}:</span>
+                  <span class="sr">{visto ? tx('Viewed. ', 'Visto. ') : ''}{textoOp(f.op)}:</span>
                   <span class="dl-ruta"><span class="dl-nom">{nom}</span>{dir && <span class={carpetas.puesto ? 'sr' : 'dl-dir'}>{dir}</span>}</span>
                   <Delta a={f.added || 0} r={f.removed || 0} />
                 </div>
@@ -670,12 +676,12 @@ function Lista({ files, vis, sel, onSel, filtro, setFiltro, resumen, uid, iconos
 const sinTextoPlano = (f) => !!f.binary || !f.diff
 
 // ---------- vista del archivo ----------
-function Vista({ ver, verAntes, deshacer, traer, file, fi, analizado, color, reintenta, abiertos, abre, whyTpl, iconos, muestraLista, recuerdoSrc, uid, com, base, tx, vv, simbolos, modo, ponModo, ocultar, ponOcultar, todo, enlace, enlaceHecho, analisis, irA, otroArchivo, resumen, aHilo, hilos }) {
+function Vista({ ver, verAntes, deshacer, traer, file, fi, analizado, color, reintenta, abiertos, abre, whyTpl, iconos, muestraLista, recuerdoSrc, uid, com, base, tx: numero, vv, simbolos, modo, ponModo, ocultar, ponOcultar, todo, enlace, enlaceHecho, analisis, irA, otroArchivo, resumen, aHilo, hilos }) {
   const ancha = useAncha()
   const informe = useAnalisis(analisis, file)
   const an = informe && informe.lines
   const dichoAn = useMemo(() => (an && analizado ? resumenAnalisis(an, analizado.raw) : ''), [an, analizado])
-  const sim = useNombres(simbolos, tx, file)
+  const sim = useNombres(simbolos, numero, file)
   const huecos = useMemo(() => (sim ? noCodigo(file.diff, sim.lang) : null), [sim, file.diff])
   const [el, setEl] = useState(null)
   const [q, setQ] = useState('')
@@ -701,7 +707,7 @@ function Vista({ ver, verAntes, deshacer, traer, file, fi, analizado, color, rei
   const [nuevo, setNuevo] = useState(null) // hilo que se escribe: {clave de su última fila, desde: su primera línea}
   // Hilos sobre el archivo entero (sin línea), y el que se escribe: 'abre', 'repuesto' (un borrador que volvió) o nada.
   const delArchivo = useMemo(() => com.hilos.filter((h) => h.path === file.path && h.line === 0 && !h.outdated), [com.hilos, file.path])
-  const [escribeArchivo, setEscribeArchivo] = useState(() => (archivoAMedias(base, tx, file.path) ? 'repuesto' : null))
+  const [escribeArchivo, setEscribeArchivo] = useState(() => (archivoAMedias(base, numero, file.path) ? 'repuesto' : null))
   const cajaArchivo = useRef(null)
   const botonArchivo = useRef(null)
   const [sel, setSel] = useState(null) // rango que se está eligiendo: {lado, desde, hasta}
@@ -854,7 +860,7 @@ function Vista({ ver, verAntes, deshacer, traer, file, fi, analizado, color, rei
       if (e.target.closest && e.target.closest('input,textarea,select,[contenteditable],dialog')) return
       e.preventDefault()
       cambiaModo(dos ? 'uni' : 'dos')
-      window.jighub?.anuncia?.(dos ? 'Diff unificado' : 'Diff en dos columnas')
+      window.jighub?.anuncia?.(dos ? tx('Unified diff', 'Diff unificado') : tx('Split diff', 'Diff en dos columnas'))
     }
     document.addEventListener('keydown', f)
     return () => document.removeEventListener('keydown', f)
@@ -872,7 +878,7 @@ function Vista({ ver, verAntes, deshacer, traer, file, fi, analizado, color, rei
   const abreForm = (rg) => {
     if (!rg) return
     const clave = rg.lado + rg.hasta
-    if (nuevo && nuevo.clave !== clave) mudaBorrador(base, tx, file.path, nuevo.clave, clave)
+    if (nuevo && nuevo.clave !== clave) mudaBorrador(base, numero, file.path, nuevo.clave, clave)
     setNuevo({ clave, desde: rg.desde })
     setSel(null)
   }
@@ -882,7 +888,7 @@ function Vista({ ver, verAntes, deshacer, traer, file, fi, analizado, color, rei
   useEffect(() => {
     if (repuesto.current || !puede || !analizado) return
     repuesto.current = true
-    const m = aMedias(base, tx, file.path)
+    const m = aMedias(base, numero, file.path)
     if (m) setNuevo((n) => n || { ...m, repuesto: true })
   }, [puede, analizado])
   const comenta = puede ? (i) => {
@@ -971,7 +977,7 @@ function Vista({ ver, verAntes, deshacer, traer, file, fi, analizado, color, rei
     const sig = siguiente(analizado.raw, r, paso, a.columna)
     const rg = sig && rango(analizado.raw, a.r, sig, a.columna)
     if (!rg || (numeroLado(sig, rg.lado) && rg.ultima !== sig)) {
-      window.jighub?.anuncia?.(rg ? 'El rango no puede tener más líneas' : 'El rango no puede salir de este bloque')
+      window.jighub?.anuncia?.(rg ? tx('The range can’t have more lines', 'El rango no puede tener más líneas') : tx('The range can’t leave this block', 'El rango no puede salir de este bloque'))
       return
     }
     ocultaWhy()
@@ -986,8 +992,11 @@ function Vista({ ver, verAntes, deshacer, traer, file, fi, analizado, color, rei
     if (i < 0 || !sel) return
     setCur(i)
     muestraFila(el, offsets[visual(i)], RH)
-    const cuantas = sel.desde === sel.hasta ? `Línea ${sel.desde} elegida` : `Líneas ${sel.desde} a ${sel.hasta} elegidas`
-    window.jighub?.anuncia?.(`${cuantas}${sel.lado === 'o' ? ', de antes del cambio' : ''}. c o Intro para comentar, Esc para soltar.`)
+    const cuantas = sel.desde === sel.hasta
+      ? tx(`Line ${sel.desde} selected`, `Línea ${sel.desde} elegida`)
+      : tx(`Lines ${sel.desde} to ${sel.hasta} selected`, `Líneas ${sel.desde} a ${sel.hasta} elegidas`)
+    const antes = sel.lado === 'o' ? tx(', from before the change', ', de antes del cambio') : ''
+    window.jighub?.anuncia?.(tx(`${cuantas}${antes}. c or Enter to comment, Esc to clear.`, `${cuantas}${antes}. c o Intro para comentar, Esc para soltar.`))
   }, [rows, sel])
   const limpia = () => {
     origen.current = null
@@ -1014,7 +1023,7 @@ function Vista({ ver, verAntes, deshacer, traer, file, fi, analizado, color, rei
     if (!enlace || !el || !rows.length) return
     const clave = enlace.lado + enlace.desde
     if (!analizado.raw.some((r) => clavesDe(r).includes(clave))) {
-      com.avisa('La línea del enlace no está en este diff: puede que el archivo haya cambiado.')
+      com.avisa(tx('The linked line isn’t in this diff: the file may have changed.', 'La línea del enlace no está en este diff: puede que el archivo haya cambiado.'))
       return enlaceHecho()
     }
     const rg = { lado: enlace.lado, desde: enlace.desde, hasta: enlace.hasta }
@@ -1024,7 +1033,9 @@ function Vista({ ver, verAntes, deshacer, traer, file, fi, analizado, color, rei
     setCur(i)
     setLado(enlace.lado)
     muestraFila(el, offsets[visual(i)], RH, true)
-    window.jighub?.anuncia?.(rg.desde === rg.hasta ? `Enlace a la línea ${rg.desde}` : `Enlace a las líneas ${rg.desde} a ${rg.hasta}`)
+    window.jighub?.anuncia?.(rg.desde === rg.hasta
+      ? tx(`Link to line ${rg.desde}`, `Enlace a la línea ${rg.desde}`)
+      : tx(`Link to lines ${rg.desde} to ${rg.hasta}`, `Enlace a las líneas ${rg.desde} a ${rg.hasta}`))
     enlaceHecho()
   }, [enlace, el, rows])
   // La línea (o las líneas) a las que apuntaría un enlace ahora: lo elegido o, si no, la del cursor.
@@ -1046,9 +1057,9 @@ function Vista({ ver, verAntes, deshacer, traer, file, fi, analizado, color, rei
     const rg = rangoDeEnlace()
     if (!rg) return
     ponEnlace(rg)
-    const mal = () => window.jighub?.toast?.('No se pudo copiar: copia la dirección de la barra.', 'peligro')
+    const mal = () => window.jighub?.toast?.(tx('Couldn’t copy: copy the address from the address bar.', 'No se pudo copiar: copia la dirección de la barra.'), 'peligro')
     if (!navigator.clipboard) return mal()
-    navigator.clipboard.writeText(window.location.href).then(() => window.jighub?.toast?.('Enlace a las líneas copiado', 'ok'), mal)
+    navigator.clipboard.writeText(window.location.href).then(() => window.jighub?.toast?.(tx('Link to the lines copied', 'Enlace a las líneas copiado'), 'ok'), mal)
   }
   useEffect(() => {
     if (!el) return
@@ -1165,7 +1176,7 @@ function Vista({ ver, verAntes, deshacer, traer, file, fi, analizado, color, rei
       sobra -= dentro
       if (sobra > 0) document.getElementById('contenido')?.scrollBy(0, sobra)
     }
-    const nota = notaHoja(hoja.panel, 'Buscando quién la escribió…')
+    const nota = notaHoja(hoja.panel, tx('Finding who wrote it…', 'Buscando quién la escribió…'))
     aparta()
     if (conTeclado) hoja.cerrar.focus({ preventScroll: true })
     let d
@@ -1174,7 +1185,7 @@ function Vista({ ver, verAntes, deshacer, traer, file, fi, analizado, color, rei
     if (d) {
       nota.remove()
       pintaCambio(hoja.panel, d)
-    } else nota.textContent = 'No pudimos saber quién escribió esta línea.'
+    } else nota.textContent = tx('We couldn’t find who wrote this line.', 'No pudimos saber quién escribió esta línea.')
     aparta()
     window.jighub?.anuncia?.(d ? dice(d, linea.tipo, n) : nota.textContent)
   }
@@ -1210,7 +1221,7 @@ function Vista({ ver, verAntes, deshacer, traer, file, fi, analizado, color, rei
     setCur(i)
     muestraFila(el, offsets[visual(i)], RH)
     // El cursor es solo visual: el lector necesita oír la línea.
-    window.jighub?.anuncia?.(diceFila(rows[i], columna) + (movida.has(rows[i]) ? '. Línea movida' : ''))
+    window.jighub?.anuncia?.(diceFila(rows[i], columna) + (movida.has(rows[i]) ? tx('. Moved line', '. Línea movida') : ''))
     programaWhy(i, true, columna)
   }
   // v es una fila visual. La columna se recuerda al pasar por un hueco.
@@ -1244,7 +1255,7 @@ function Vista({ ver, verAntes, deshacer, traer, file, fi, analizado, color, rei
       e.preventDefault()
       e.stopPropagation()
       limpia()
-      window.jighub?.anuncia?.('Rango suelto')
+      window.jighub?.anuncia?.(tx('Range cleared', 'Rango suelto'))
       return
     }
     if (vertical || ['PageUp', 'PageDown', 'Home', 'End'].includes(e.key)) limpia()
@@ -1269,7 +1280,7 @@ function Vista({ ver, verAntes, deshacer, traer, file, fi, analizado, color, rei
     const desde = !conSaltos ? -1 : sinCursor ? logica(Math.min(total - 1, filaEn(offsets, el?.scrollTop || 0)), lado) - (d > 0 ? 1 : 0) : cur
     const i = conSaltos && total ? salto(rows, desde, d) : -1
     if (i >= 0) return (limpia(), vaA(i))
-    if (!otroArchivo(d)) window.jighub?.anuncia?.(d > 0 ? 'No hay más cambios' : 'No hay cambios antes')
+    if (!otroArchivo(d)) window.jighub?.anuncia?.(d > 0 ? tx('No more changes', 'No hay más cambios') : tx('No earlier changes', 'No hay cambios antes'))
   }
   const alSaltar = useRef(null)
   alSaltar.current = saltaCambio
@@ -1298,7 +1309,7 @@ function Vista({ ver, verAntes, deshacer, traer, file, fi, analizado, color, rei
   const esperada = useRef(null)
   const irALinea = (ladoDef, n) => {
     const k = conSaltos ? filaDeLinea(analizado.raw, ladoDef, n) : -1
-    if (k < 0) return window.jighub?.anuncia?.('Esa línea no está en este diff')
+    if (k < 0) return window.jighub?.anuncia?.(tx('That line isn’t in this diff', 'Esa línea no está en este diff'))
     const r = analizado.raw[k]
     const i = rows.indexOf(r)
     if (i >= 0) return (limpia(), vaA(i))
@@ -1344,13 +1355,16 @@ function Vista({ ver, verAntes, deshacer, traer, file, fi, analizado, color, rei
 
   const [dir, nom] = partePath(file.path)
   const sinTexto = file.binary
-    ? { t: 'Archivo binario', x: 'jighub no muestra su contenido. Cambió, pero no hay líneas que comparar.' }
+    ? { t: tx('Binary file', 'Archivo binario'), x: tx('jighub doesn’t show its contents. It changed, but there are no lines to compare.', 'jighub no muestra su contenido. Cambió, pero no hay líneas que comparar.') }
     : file.gone
-      ? { t: 'El diff no se puede mostrar', x: file.note }
+      ? { t: tx('The diff can’t be shown', 'El diff no se puede mostrar'), x: file.note }
     : !file.diff && file.truncated
-      ? { t: 'Sin comparar línea a línea', x: file.note || 'El diff es demasiado grande para mostrarlo.' }
+      ? { t: tx('Not compared line by line', 'Sin comparar línea a línea'), x: file.note || tx('The diff is too large to show.', 'El diff es demasiado grande para mostrarlo.') }
     : !file.diff
-      ? { t: file.op === 'rename' ? 'Solo cambió el nombre' : file.op === 'add' ? 'Archivo vacío' : 'Sin cambios de contenido', x: file.op === 'rename' ? 'El contenido del archivo es el mismo que antes.' : file.note || '' }
+      ? {
+          t: file.op === 'rename' ? tx('Only the name changed', 'Solo cambió el nombre') : file.op === 'add' ? tx('Empty file', 'Archivo vacío') : tx('No content changes', 'Sin cambios de contenido'),
+          x: file.op === 'rename' ? tx('The file’s contents are the same as before.', 'El contenido del archivo es el mismo que antes.') : file.note || '',
+        }
       : null
 
   const marcasDe = (claves) => (claves.some((k) => marcadas.has(k)) ? ' marca' : '') + (claves.some((k) => elegidas.has(k)) ? ' elegida' : '')
@@ -1364,7 +1378,7 @@ function Vista({ ver, verAntes, deshacer, traer, file, fi, analizado, color, rei
     )
   }
   const colgante = (w) => (
-    <Colgante key={w.clave} w={w} com={com} base={base} tx={tx} path={file.path} ancho={dos ? 0 : ancho} onAlto={altoReal}
+    <Colgante key={w.clave} w={w} com={com} base={base} tx={numero} path={file.path} ancho={dos ? 0 : ancho} onAlto={altoReal}
       ponDesde={(desde) => setNuevo((p) => (p ? { ...p, desde } : p))} cierraNuevo={() => { setNuevo(null); el?.focus({ preventScroll: true }) }} />
   )
   // La fila visual v. Un tramo, un pliegue o el aviso tras una línea sin cambios ocupan las dos columnas.
@@ -1409,126 +1423,139 @@ function Vista({ ver, verAntes, deshacer, traer, file, fi, analizado, color, rei
     )
   }
 
+  // Lo que oye quien usa lector de pantalla al entrar en las líneas.
+  const etiquetaLineas = () => {
+    const columnas = dos ? tx(', split: before and after', ', en dos columnas: antes y después') : ''
+    const quien = whyTpl ? tx(' and say who wrote each one', ' y dicen quién escribió cada una') : ''
+    const cambia = dos ? tx(', left and right switch columns', ', izquierda y derecha cambian de columna') : ''
+    const varias = comenta ? tx(', Shift with those arrows selects several and Enter comments on the selection', ', Mayús con esas flechas elige varias e Intro comenta lo elegido') : ''
+    return tx(`Lines of ${file.path}${columnas}. Up and down arrows move through the lines${quien}${cambia}${varias}.`, `Líneas de ${file.path}${columnas}. Flechas arriba y abajo recorren las líneas${quien}${cambia}${varias}.`)
+  }
+
   return (
-    <section class="dv" aria-label={`Diff de ${file.path}`}>
+    <section class="dv" aria-label={tx(`Diff of ${file.path}`, `Diff de ${file.path}`)}>
       <div class="dv-barra">
         <button type="button" class="btn btn-pequeno dv-archivos" onClick={muestraLista}>
-          <I n="list" iconos={iconos} />Archivos
+          <I n="list" iconos={iconos} />{tx('Files', 'Archivos')}
         </button>
         <div class="dv-ruta" title={file.old_path ? `${file.old_path} → ${file.path}` : file.path}>
           {file.old_path ? <span>{file.old_path} →</span> : dir && <span>{dir}</span>}
           <b>{nom}</b>
         </div>
         <div class="dv-acciones">
-          <button type="button" class="boton-icono" aria-label="Copiar la ruta" title="Copiar la ruta" data-copiar={file.path} data-copiado="Ruta copiada">
+          <button type="button" class="boton-icono" aria-label={tx('Copy path', 'Copiar la ruta')} title={tx('Copy path', 'Copiar la ruta')} data-copiar={file.path} data-copiado={tx('Path copied', 'Ruta copiada')}>
             <I n="copy" iconos={iconos} />
           </button>
           <Delta a={file.added || 0} r={file.removed || 0} />
           {com.puede && (
-            <button type="button" ref={botonArchivo} class="boton-icono" aria-label="Comentar el archivo entero" title="Comentar el archivo entero, sin línea" aria-expanded={!!escribeArchivo}
+            <button type="button" ref={botonArchivo} class="boton-icono" aria-label={tx('Comment on the whole file', 'Comentar el archivo entero')} title={tx('Comment on the whole file, not a line', 'Comentar el archivo entero, sin línea')} aria-expanded={!!escribeArchivo}
               onClick={() => (escribeArchivo ? cajaArchivo.current?.querySelector('textarea')?.focus() : setEscribeArchivo('abre'))}>
               <I n="message-square-plus" iconos={iconos} />
             </button>
           )}
           {ver && file.op !== 'delete' && (
-            <a class="btn btn-pequeno btn-fantasma" href={ver.replace('{path}', file.path.split('/').map(encodeURIComponent).join('/'))} title="El archivo como queda">
-              <I n="file" iconos={iconos} />Ver archivo
+            <a class="btn btn-pequeno btn-fantasma" href={ver.replace('{path}', file.path.split('/').map(encodeURIComponent).join('/'))} title={tx('The file as it ends up', 'El archivo como queda')}>
+              <I n="file" iconos={iconos} />{tx('View file', 'Ver archivo')}
             </a>
           )}
           {verAntes && file.op === 'delete' && (
-            <a class="btn btn-pequeno btn-fantasma" href={verAntes.replace('{path}', file.path.split('/').map(encodeURIComponent).join('/'))} title="El archivo como era antes de borrarlo">
-              <I n="file" iconos={iconos} />Ver antes de borrarlo
+            <a class="btn btn-pequeno btn-fantasma" href={verAntes.replace('{path}', file.path.split('/').map(encodeURIComponent).join('/'))} title={tx('The file as it was before deletion', 'El archivo como era antes de borrarlo')}>
+              <I n="file" iconos={iconos} />{tx('View before deletion', 'Ver antes de borrarlo')}
             </a>
           )}
           {!sinTexto && !plegado && !sinLineas && rangoDeEnlace() && (
-            <button type="button" class="btn btn-pequeno btn-fantasma" title="Copiar el enlace a las líneas elegidas (y)" onClick={copiaEnlace}>
-              <I n="link" iconos={iconos} />Copiar enlace
+            <button type="button" class="btn btn-pequeno btn-fantasma" title={tx('Copy the link to the selected lines (y)', 'Copiar el enlace a las líneas elegidas (y)')} onClick={copiaEnlace}>
+              <I n="link" iconos={iconos} />{tx('Copy link', 'Copiar enlace')}
             </button>
           )}
           {(deshacer || traer) && conLineas && (
-            <a class="btn btn-pequeno btn-fantasma" href={hrefParche()} title={deshacer ? 'Ver el cambio que devuelve este archivo a como estaba' : 'Ver qué cambiaría en principal al traer este archivo'}>
-              <I n="corner-down-right" iconos={iconos} />{deshacer ? 'Deshacer archivo' : 'Traer archivo a principal'}
+            <a class="btn btn-pequeno btn-fantasma" href={hrefParche()} title={deshacer
+              ? tx('See the change that puts this file back the way it was', 'Ver el cambio que devuelve este archivo a como estaba')
+              : tx('See what would change in principal if this file were brought over', 'Ver qué cambiaría en principal al traer este archivo')}>
+              <I n="corner-down-right" iconos={iconos} />{deshacer ? tx('Undo file', 'Deshacer archivo') : tx('Bring file to principal', 'Traer archivo a principal')}
             </a>
           )}
           {(deshacer || traer) && conLineas && !plegado && !sinLineas && (file.op === 'modify' || file.op === 'rename') && rangoDeEnlace() && (
-            <a class="btn btn-pequeno btn-fantasma" href={hrefParche(rangoDeEnlace())} title="Solo el tramo de la línea elegida">
-              {deshacer ? 'Deshacer tramo' : 'Traer tramo'}
+            <a class="btn btn-pequeno btn-fantasma" href={hrefParche(rangoDeEnlace())} title={tx('Only the hunk of the selected line', 'Solo el tramo de la línea elegida')}>
+              {deshacer ? tx('Undo hunk', 'Deshacer tramo') : tx('Bring hunk', 'Traer tramo')}
             </a>
           )}
           {conCodigo && !plegado && (
-            <div class="conmutador" role="group" aria-label="Cómo ver el SVG">
-              <button type="button" aria-pressed={!verCodigo} onClick={() => setEligeCodigo(false)}>Imagen</button>
-              <button type="button" aria-pressed={verCodigo} onClick={() => setEligeCodigo(true)}>Código</button>
+            <div class="conmutador" role="group" aria-label={tx('How to view the SVG', 'Cómo ver el SVG')}>
+              <button type="button" aria-pressed={!verCodigo} onClick={() => setEligeCodigo(false)}>{tx('Image', 'Imagen')}</button>
+              <button type="button" aria-pressed={verCodigo} onClick={() => setEligeCodigo(true)}>{tx('Code', 'Código')}</button>
             </div>
           )}
           {conCeldas && conTexto && !plegado && (
-            <div class="conmutador" role="group" aria-label="Cómo comparar este archivo">
-              <button type="button" aria-pressed={comoCeldas} onClick={() => setEligeLineas(false)}>{documento ? 'Vista' : 'Celdas'}</button>
-              <button type="button" aria-pressed={!comoCeldas} onClick={() => setEligeLineas(true)}>Líneas</button>
+            <div class="conmutador" role="group" aria-label={tx('How to compare this file', 'Cómo comparar este archivo')}>
+              <button type="button" aria-pressed={comoCeldas} onClick={() => setEligeLineas(false)}>{documento ? tx('Preview', 'Vista') : tx('Cells', 'Celdas')}</button>
+              <button type="button" aria-pressed={!comoCeldas} onClick={() => setEligeLineas(true)}>{tx('Lines', 'Líneas')}</button>
             </div>
           )}
           {conSaltos && (
-            <span role="group" aria-label="Saltar entre cambios">
-              <button type="button" class="boton-icono" title="Cambio anterior (p)" aria-label="Cambio anterior" onClick={() => saltaCambio(-1)}><I n="chevron-up" iconos={iconos} /></button>
-              <button type="button" class="boton-icono" title="Cambio siguiente (n)" aria-label="Cambio siguiente" onClick={() => saltaCambio(1)}><I n="chevron-down" iconos={iconos} /></button>
+            <span role="group" aria-label={tx('Jump between changes', 'Saltar entre cambios')}>
+              <button type="button" class="boton-icono" title={tx('Previous change (p)', 'Cambio anterior (p)')} aria-label={tx('Previous change', 'Cambio anterior')} onClick={() => saltaCambio(-1)}><I n="chevron-up" iconos={iconos} /></button>
+              <button type="button" class="boton-icono" title={tx('Next change (n)', 'Cambio siguiente (n)')} aria-label={tx('Next change', 'Cambio siguiente')} onClick={() => saltaCambio(1)}><I n="chevron-down" iconos={iconos} /></button>
             </span>
           )}
           {hilos && hilos.n > 0 && (
-            <button type="button" class="btn btn-fantasma btn-pequeno" title="Ir al comentario sin resolver que sigue (h; H, al anterior)" onClick={() => hilos.salta(1)}>{hilos.n} sin resolver</button>
+            <button type="button" class="btn btn-fantasma btn-pequeno" title={tx('Go to the next unresolved comment (h; H for the previous one)', 'Ir al comentario sin resolver que sigue (h; H, al anterior)')} onClick={() => hilos.salta(1)}>{tx(`${hilos.n} unresolved`, `${hilos.n} sin resolver`)}</button>
           )}
           {ofreceDos && (
-            <div class="conmutador dv-modo" role="group" aria-label="Diseño del diff">
-              <button type="button" aria-pressed={!dos} title="Unificado (d)" onClick={() => cambiaModo('uni')}>Unificado</button>
-              <button type="button" aria-pressed={dos} title="Dos columnas: antes y después (d)" onClick={() => cambiaModo('dos')}>Dos columnas</button>
+            <div class="conmutador dv-modo" role="group" aria-label={tx('Diff layout', 'Diseño del diff')}>
+              <button type="button" aria-pressed={!dos} title={tx('Unified (d)', 'Unificado (d)')} onClick={() => cambiaModo('uni')}>{tx('Unified', 'Unificado')}</button>
+              <button type="button" aria-pressed={dos} title={tx('Split: before and after (d)', 'Dos columnas: antes y después (d)')} onClick={() => cambiaModo('dos')}>{tx('Split', 'Dos columnas')}</button>
             </div>
           )}
           {conLineas && !plegado && !sinLineas && admiteDos(file) && (
-            <label class="dv-esp" title="Lo que solo cambió en espacios o sangría se ve como sin cambios">
+            <label class="dv-esp" title={tx('Whitespace-only or indentation-only changes show as unchanged', 'Lo que solo cambió en espacios o sangría se ve como sin cambios')}>
               <input type="checkbox" checked={ocultar} onChange={(e) => { setCur(-1); limpia(); ocultaWhy(); ponOcultar(e.currentTarget.checked) }} />
-              <span>Ocultar espacios</span>
+              <span>{tx('Hide whitespace', 'Ocultar espacios')}</span>
             </label>
           )}
           {todo && conLineas && !plegado && !sinLineas && (
-            <label class="dv-esp" title="Trae el resto del archivo: cada tramo sin cambios se despliega donde está">
+            <label class="dv-esp" title={tx('Loads the rest of the file: each unchanged stretch unfolds in place', 'Trae el resto del archivo: cada tramo sin cambios se despliega donde está')}>
               {/* sin «disabled»: la casilla perdería el foco del teclado mientras llega el archivo */}
               <input type="checkbox" checked={todo.puesto} aria-busy={todo.pidiendo} onChange={(e) => { if (todo.pidiendo) { e.currentTarget.checked = false; return } setCur(-1); limpia(); ocultaWhy(); todo.pon(e.currentTarget.checked) }} />
-              <span aria-live="polite">{todo.fallo || 'Archivo entero'}</span>
+              <span aria-live="polite">{todo.fallo || tx('Whole file', 'Archivo entero')}</span>
             </label>
           )}
           {resumen && (
-            <label class="dv-esp" title="Funciones y tipos tocados en el archivo, y señales de riesgo">
+            <label class="dv-esp" title={tx('Functions and types touched in the file, and risk signals', 'Funciones y tipos tocados en el archivo, y señales de riesgo')}>
               <input type="checkbox" checked={resumen.puesto} onChange={(e) => resumen.pon(e.currentTarget.checked)} />
-              <span>Resumen</span>
+              <span>{tx('Summary', 'Resumen')}</span>
             </label>
           )}
           {vv.puede && (
-            <label class="dv-visto" title="Marcar como visto (v)">
+            <label class="dv-visto" title={tx('Mark as viewed (v)', 'Marcar como visto (v)')}>
               <input type="checkbox" checked={visto} onChange={(e) => vv.marca(file, e.currentTarget.checked)} />
-              <span>Visto</span>
+              <span>{tx('Viewed', 'Visto')}</span>
             </label>
           )}
         </div>
         {!sinTexto && !plegado && !sinLineas && (
           <div class="dv-busca" role="search">
             <I n="search" iconos={iconos} />
-            <label class="sr" for={`dv-b-${uid}`}>Buscar en este archivo</label>
-            <input id={`dv-b-${uid}`} ref={busca} type="search" placeholder="Buscar" value={q} autocomplete="off" spellcheck={false}
+            <label class="sr" for={`dv-b-${uid}`}>{tx('Search in this file', 'Buscar en este archivo')}</label>
+            <input id={`dv-b-${uid}`} ref={busca} type="search" placeholder={tx('Search', 'Buscar')} value={q} autocomplete="off" spellcheck={false}
               onInput={(e) => { setQ(e.currentTarget.value); setMi(0) }} onKeyDown={teclaBusca} />
             {ql && (
               <span class="dv-cuenta" role="status">
-                {coincidencias.length ? `${Math.min(mi, coincidencias.length - 1) + 1} de ${coincidencias.length}` : 'Sin resultados'}
-                <button type="button" class="boton-icono" aria-label="Resultado anterior" onClick={() => salta(-1)}><I n="chevron-up" iconos={iconos} /></button>
-                <button type="button" class="boton-icono" aria-label="Resultado siguiente" onClick={() => salta(1)}><I n="chevron-down" iconos={iconos} /></button>
+                {coincidencias.length
+                  ? tx(`${Math.min(mi, coincidencias.length - 1) + 1} of ${coincidencias.length}`, `${Math.min(mi, coincidencias.length - 1) + 1} de ${coincidencias.length}`)
+                  : tx('No results', 'Sin resultados')}
+                <button type="button" class="boton-icono" aria-label={tx('Previous result', 'Resultado anterior')} onClick={() => salta(-1)}><I n="chevron-up" iconos={iconos} /></button>
+                <button type="button" class="boton-icono" aria-label={tx('Next result', 'Resultado siguiente')} onClick={() => salta(1)}><I n="chevron-down" iconos={iconos} /></button>
               </span>
             )}
           </div>
         )}
       </div>
-      {resumen?.puesto && <Resumen datos={resumen.datos} fallo={resumen.fallo} archivo={file.path} tx={tx} irALinea={irALinea} filtra={resumen.filtra} />}
+      {resumen?.puesto && <Resumen datos={resumen.datos} fallo={resumen.fallo} archivo={file.path} tx={numero} irALinea={irALinea} filtra={resumen.filtra} />}
       {file.truncated && file.diff && !sinLineas && (
         <p class="dv-aviso" role="status">
           <I n="triangle-alert" iconos={iconos} />
-          <span>El servidor recortó este diff porque es muy grande. Ves solo la parte que llegó; el resto no se muestra.</span>
+          <span>{tx('The server cut this diff because it’s very large. You’re seeing only the part that arrived; the rest isn’t shown.', 'El servidor recortó este diff porque es muy grande. Ves solo la parte que llegó; el resto no se muestra.')}</span>
         </p>
       )}
       {dichoAn && !plegado && (
@@ -1540,13 +1567,13 @@ function Vista({ ver, verAntes, deshacer, traer, file, fi, analizado, color, rei
       {ocultar && analizado?.ocultas > 0 && !plegado && !sinLineas && (
         <p class="dv-aviso" role="status">
           <I n="info" iconos={iconos} />
-          <span>{analizado.ocultas === 1 ? '1 línea que solo cambió en espacios sale como sin cambios.' : `${analizado.ocultas.toLocaleString('es')} líneas que solo cambiaron en espacios salen como sin cambios.`}</span>
+          <span>{txn(analizado.ocultas, ['%s line that only changed in whitespace shows as unchanged.', '%s lines that only changed in whitespace show as unchanged.'], ['%s línea que solo cambió en espacios sale como sin cambios.', '%s líneas que solo cambiaron en espacios salen como sin cambios.'])}</span>
         </p>
       )}
       {raros && !vistoPlegado && (
         <p class="dv-aviso" role="status">
           <I n="triangle-alert" iconos={iconos} />
-          <span>Este diff tiene caracteres que no se ven o que cambian el orden en que se lee. Van marcados con su código: míralos antes de aprobar.</span>
+          <span>{tx('This diff has characters that don’t show or that change the reading order. They’re marked with their code: check them before approving.', 'Este diff tiene caracteres que no se ven o que cambian el orden en que se lee. Van marcados con su código: míralos antes de aprobar.')}</span>
         </p>
       )}
       {file.aviso && (
@@ -1558,44 +1585,44 @@ function Vista({ ver, verAntes, deshacer, traer, file, fi, analizado, color, rei
       {visto && sinResolver > 0 && (
         <p class="dv-aviso" role="status">
           <I n="message-square-plus" iconos={iconos} />
-          <span>Marcado como visto, pero tiene {plural(sinResolver, 'comentario sin resolver', 'comentarios sin resolver')}: el diff sigue abierto.</span>
+          <span>{txn(sinResolver, ['Marked as viewed, but it has %s unresolved comment: the diff stays open.', 'Marked as viewed, but it has %s unresolved comments: the diff stays open.'], ['Marcado como visto, pero tiene %s comentario sin resolver: el diff sigue abierto.', 'Marcado como visto, pero tiene %s comentarios sin resolver: el diff sigue abierto.'])}</span>
         </p>
       )}
       {(delArchivo.length > 0 || (escribeArchivo && com.puede)) && (
         <div class="dv-archivo" ref={cajaArchivo}>
-          <DelArchivo hilos={delArchivo} nuevo={com.puede ? escribeArchivo : null} com={com} base={base} tx={tx} path={file.path}
+          <DelArchivo hilos={delArchivo} nuevo={com.puede ? escribeArchivo : null} com={com} base={base} tx={numero} path={file.path}
             cierraNuevo={() => { setEscribeArchivo(null); botonArchivo.current?.focus({ preventScroll: true }) }} />
         </div>
       )}
-      {!plegado && <Viejos hilos={com.hilos.filter((h) => h.outdated && h.path === file.path)} com={com} base={base} tx={tx} />}
-      {!plegado && !comoCeldas && <Viejos deCeldas hilos={com.hilos.filter((h) => h.cell && !h.outdated && h.path === file.path)} com={com} base={base} tx={tx} />}
+      {!plegado && <Viejos hilos={com.hilos.filter((h) => h.outdated && h.path === file.path)} com={com} base={base} tx={numero} />}
+      {!plegado && !comoCeldas && <Viejos deCeldas hilos={com.hilos.filter((h) => h.cell && !h.outdated && h.path === file.path)} com={com} base={base} tx={numero} />}
       {recogido && !vistoPlegado ? (
-        <Estado icono="info" titulo="Lo escribe una herramienta" texto={`Cambian ${(file.added + file.removed).toLocaleString('es')} líneas y su diff está plegado.`} iconos={iconos}
-          accion={<button type="button" class="btn" onClick={() => setAbiertoGen(file.path)}>Mostrar el diff</button>} />
+        <Estado icono="info" titulo={tx('Written by a tool', 'Lo escribe una herramienta')} texto={txn(file.added + file.removed, ['%s line changes and its diff is folded.', '%s lines change and its diff is folded.'], ['Cambian %s líneas y su diff está plegado.', 'Cambian %s líneas y su diff está plegado.'])} iconos={iconos}
+          accion={<button type="button" class="btn" onClick={() => setAbiertoGen(file.path)}>{tx('Show diff', 'Mostrar el diff')}</button>} />
       ) : vistoPlegado ? (
-        <Estado icono="circle-check" titulo="Archivo visto" texto="Plegamos su diff. Sigue marcado como visto." iconos={iconos}
-          accion={<button type="button" class="btn" onClick={() => vv.despliega(file.path)}>Mostrar el diff</button>} />
+        <Estado icono="circle-check" titulo={tx('File viewed', 'Archivo visto')} texto={tx('We folded its diff. It’s still marked as viewed.', 'Plegamos su diff. Sigue marcado como visto.')} iconos={iconos}
+          accion={<button type="button" class="btn" onClick={() => vv.despliega(file.path)}>{tx('Show diff', 'Mostrar el diff')}</button>} />
       ) : comoImagen ? (
         <Imagenes url={`${recuerdoSrc.src}${recuerdoSrc.src.includes('?') ? '&' : '?'}imagen=1&archivo=${encodeURIComponent(file.path)}${file.old_path ? `&antes=${encodeURIComponent(file.old_path)}` : ''}`}
           nombre={file.path} pide={pide} textoError={textoError} Estado={Estado} iconos={iconos} />
       ) : comoCeldas ? (
         <Celdas url={`${recuerdoSrc.src}${recuerdoSrc.src.includes('?') ? '&' : '?'}celdas=1&archivo=${encodeURIComponent(file.path)}${file.old_path ? `&antes=${encodeURIComponent(file.old_path)}` : ''}`}
           nombre={file.path} pide={pide} textoError={textoError} verLineas={conTexto ? () => setEligeLineas(true) : null} Estado={Estado} iconos={iconos}
-          com={com} base={base} tx={tx} />
+          com={com} base={base} tx={numero} />
       ) : file.pending ? (
         file.falla != null ? (
-          <Estado error icono="triangle-alert" titulo="No se pudo cargar este archivo" texto={textoError(file.falla)} iconos={iconos}
-            accion={<button type="button" class="btn" onClick={reintenta}><I n="refresh-cw" iconos={iconos} />Reintentar</button>} />
+          <Estado error icono="triangle-alert" titulo={tx('Couldn’t load this file', 'No se pudo cargar este archivo')} texto={textoError(file.falla)} iconos={iconos}
+            accion={<button type="button" class="btn" onClick={reintenta}><I n="refresh-cw" iconos={iconos} />{tx('Retry', 'Reintentar')}</button>} />
         ) : (
           <div class="diff-cargando" role="status" aria-busy="true">
-            <span class="sr">Cargando el archivo</span>
+            <span class="sr">{tx('Loading the file', 'Cargando el archivo')}</span>
             {Array.from({ length: 14 }, (_, i) => <i key={i} />)}
           </div>
         )
       ) : sinTexto ? (
         <Estado icono={file.binary ? 'file' : 'info'} titulo={sinTexto.t} texto={sinTexto.x} iconos={iconos} />
       ) : (
-        <div class="dv-scroll" ref={setEl} tabindex={0} role="region" aria-label={`Líneas de ${file.path}${dos ? ', en dos columnas: antes y después' : ''}. Flechas arriba y abajo recorren las líneas${whyTpl ? ' y dicen quién escribió cada una' : ''}${dos ? ', izquierda y derecha cambian de columna' : ''}${comenta ? ', Mayús con esas flechas elige varias e Intro comenta lo elegido' : ''}.`}
+        <div class="dv-scroll" ref={setEl} tabindex={0} role="region" aria-label={etiquetaLineas()}
           data-why={whyTpl ? '' : undefined} data-rango={comenta ? '' : undefined} onKeyDown={tecla} onPointerDown={pulsa} onPointerMove={sobre} onMouseLeave={ocultaWhy} onClick={toca}
           onBlur={(e) => e.target === el && ocultaWhy()}>
           <div class={'dv-lienzo' + (dos ? ' dos' : '')} style={{ [dos ? '--tx' : '--w']: dos ? `${analizado.ancho}ch` : `calc(${analizado.ancho}ch + 120px)`, height: offsets[total] + 'px' }}>
@@ -1611,7 +1638,7 @@ function Vista({ ver, verAntes, deshacer, traer, file, fi, analizado, color, rei
           <b>{sello(why.d)}</b>
           {why.d.agent && <span class="ag">{why.d.agent}</span>}
           {why.d.motive && <p>{why.d.motive}</p>}
-          {why.d.saltado && <p class="mut">Se saltó @{why.d.saltado} (solo formato)</p>}
+          {why.d.saltado && <p class="mut">{tx(`Skipped @${why.d.saltado} (format only)`, `Se saltó @${why.d.saltado} (solo formato)`)}</p>}
         </div>
       )}
     </section>
@@ -1622,11 +1649,11 @@ const motivoDe = recuerdaMotivos(pide)
 // ---------- isla ----------
 function Isla({ el }) {
   const src = el.dataset.src
-  const tx = el.dataset.tx
+  const numero = el.dataset.tx
   const whyTpl = el.dataset.why || ''
   const iconos = el.dataset.iconos || ''
   const base = el.dataset.comentarios || ''
-  const [cs, pon, recarga] = useComentarios(base, tx)
+  const [cs, pon, recarga] = useComentarios(base, numero)
   const [aviso, setAviso] = useState('')
   const [faltanVisto, setFaltanVisto] = useState(false) // cerró la nota de «faltan hilos antiguos»
   const com = useMemo(() => ({ ...cs, pon, recarga, iconos, avisa: setAviso }), [cs, pon, recarga, iconos])
@@ -1696,8 +1723,8 @@ function Isla({ el }) {
   // ----- archivos vistos -----
   // En un @N, data-vistos es «1» y las rutas salen de la base; una propuesta trae las suyas.
   const deCambio = el.dataset.vistos === '1'
-  const urlVistos = deCambio ? (base && tx ? `${base}/cambio/${tx}/vistos.json` : '') : el.dataset.vistos || ''
-  const urlMarcar = deCambio ? `${base}/cambio/${tx}/visto` : el.dataset.marcar
+  const urlVistos = deCambio ? (base && numero ? `${base}/cambio/${numero}/vistos.json` : '') : el.dataset.vistos || ''
+  const urlMarcar = deCambio ? `${base}/cambio/${numero}/visto` : el.dataset.marcar
   const [vs, setVs] = useVistos(urlVistos)
   const urlRes = urlResumen(src)
   const [conResumen, setConResumen] = useState(() => leeResumen())
@@ -1790,7 +1817,7 @@ function Isla({ el }) {
     if (!enlace || estado.fase !== 'listo') return
     const i = files.findIndex((f) => f.path === enlace.path)
     if (i < 0) {
-      setAviso('El archivo del enlace no está en este diff.')
+      setAviso(tx('The linked file isn’t in this diff.', 'El archivo del enlace no está en este diff.'))
       return setEnlace(null)
     }
     setFiltro('')
@@ -1835,8 +1862,8 @@ function Isla({ el }) {
     pon('pidiendo')
     const url = urlEntero.replace('{path}', path.split('/').map(encodeURIComponent).join('/'))
     traeLineas(url)
-      .then((lineas) => pon(lineas ? { lineas } : { fallo: 'Demasiado grande para verlo entero' }))
-      .catch(() => pon({ fallo: 'No se pudo traer el archivo: reintenta' }))
+      .then((lineas) => pon(lineas ? { lineas } : { fallo: tx('Too large to view in full', 'Demasiado grande para verlo entero') }))
+      .catch(() => pon({ fallo: tx('Couldn’t load the file: retry', 'No se pudo traer el archivo: reintenta') }))
   }
   const todo = urlEntero && files[sel] && files[sel].op !== 'add' && files[sel].op !== 'delete'
     ? { puesto: !!tengo?.lineas, pidiendo: tengo === 'pidiendo', fallo: tengo?.fallo, pon: ponEntero }
@@ -1875,7 +1902,11 @@ function Isla({ el }) {
       return m
     })
     const n = nVistos + (v ? 1 : -1)
-    setAnuncio(`${v ? 'Visto' : 'Sin ver'}: ${f.path}. ${n} de ${files.length} vistos.` + (v && abiertas ? ` Tiene ${plural(abiertas, 'comentario sin resolver', 'comentarios sin resolver')}; el diff sigue abierto.` : ''))
+    const estadoVisto = v ? tx('Viewed', 'Visto') : tx('Not viewed', 'Sin ver')
+    const quedan = v && abiertas
+      ? txn(abiertas, [' It has %s unresolved comment; the diff stays open.', ' It has %s unresolved comments; the diff stays open.'], [' Tiene %s comentario sin resolver; el diff sigue abierto.', ' Tiene %s comentarios sin resolver; el diff sigue abierto.'])
+      : ''
+    setAnuncio(tx(`${estadoVisto}: ${f.path}. ${n} of ${files.length} viewed.`, `${estadoVisto}: ${f.path}. ${n} de ${files.length} vistos.`) + quedan)
     try {
       await envia(urlMarcar, { path: f.path, seen: v })
     } catch (e) {
@@ -1951,7 +1982,7 @@ function Isla({ el }) {
     return (
       <div class="diff plano" aria-busy="true">
         <div class="diff-cargando" role="status">
-          <span class="sr">Cargando el diff</span>
+          <span class="sr">{tx('Loading the diff', 'Cargando el diff')}</span>
           {Array.from({ length: 14 }, (_, i) => <i key={i} />)}
         </div>
       </div>
@@ -1959,14 +1990,14 @@ function Isla({ el }) {
   if (estado.fase === 'error')
     return (
       <div class="diff plano">
-        <Estado error icono="triangle-alert" titulo="No se pudo cargar el diff" texto={textoError(estado.st)} iconos={iconos}
-          accion={<button type="button" class="btn" onClick={carga}><I n="refresh-cw" iconos={iconos} />Reintentar</button>} />
+        <Estado error icono="triangle-alert" titulo={tx('Couldn’t load the diff', 'No se pudo cargar el diff')} texto={textoError(estado.st)} iconos={iconos}
+          accion={<button type="button" class="btn" onClick={carga}><I n="refresh-cw" iconos={iconos} />{tx('Retry', 'Reintentar')}</button>} />
       </div>
     )
   if (!files.length)
     return (
       <div class="diff plano">
-        <Estado icono="file" titulo="Este cambio no tocó archivos de texto" texto="No hay líneas que comparar." iconos={iconos} />
+        <Estado icono="file" titulo={tx('This change didn’t touch text files', 'Este cambio no tocó archivos de texto')} texto={tx('There are no lines to compare.', 'No hay líneas que comparar.')} iconos={iconos} />
       </div>
     )
 
@@ -1974,13 +2005,13 @@ function Isla({ el }) {
   const label = d.label || {}
   const a = typeof d.added === 'number' ? d.added : files.reduce((s, f) => s + (f.added || 0), 0)
   const r = typeof d.removed === 'number' ? d.removed : files.reduce((s, f) => s + (f.removed || 0), 0)
-  const rango = label.rango || (tx ? '@' + tx : '')
+  const rango = label.rango || (numero ? '@' + numero : '')
   // Lo que jighub no puede enseñar línea a línea se dice arriba, antes de que nadie dé el cambio por revisado.
   const sinComparar = files.filter((f) => !f.diff && (f.truncated || f.gone)).length
   const resumen = (
     <>
-      <b>{plural(files.length, 'archivo', 'archivos')}</b>
-      {sinComparar > 0 && <b>{plural(sinComparar, 'archivo', 'archivos')} sin comparar</b>}
+      <b>{txn(files.length, ['%s file', '%s files'], ['%s archivo', '%s archivos'])}</b>
+      {sinComparar > 0 && <b>{txn(sinComparar, ['%s file not compared', '%s files not compared'], ['%s archivo sin comparar', '%s archivos sin comparar'])}</b>}
       <Delta a={a} r={r} />
       {rango && <span class="dl-rango">{rango}</span>}
     </>
@@ -1990,7 +2021,7 @@ function Isla({ el }) {
   saltaHilo.current = (d) => {
     const antes = visitado.current?.path === file.path ? visitado.current : { path: file.path }
     const h = hilo(com.hilos, orden, antes, d)
-    if (!h) return window.jighub?.anuncia?.(d > 0 ? 'No hay más comentarios sin resolver' : 'No hay comentarios sin resolver antes')
+    if (!h) return window.jighub?.anuncia?.(d > 0 ? tx('No more unresolved comments', 'No hay más comentarios sin resolver') : tx('No earlier unresolved comments', 'No hay comentarios sin resolver antes'))
     visitado.current = h
     aHilo.current = h
     const i = files.findIndex((f) => f.path === h.path)
@@ -2009,17 +2040,17 @@ function Isla({ el }) {
   }
   return (
     <div class="diff" ref={diff} data-lista={lista ? 'abierta' : undefined}>
-      {aviso && <p class="cm-aviso" role="alert"><I n="triangle-alert" iconos={iconos} /><span>{aviso}</span><button type="button" class="boton-icono" aria-label="Cerrar el aviso" onClick={() => setAviso('')}><I n="x" iconos={iconos} /></button></p>}
-      {cs.faltan && !faltanVisto && <p class="cm-aviso cm-aviso-nota" role="status"><I n="messages-square" iconos={iconos} /><span>Hay demasiados hilos para mostrarlos aquí: faltan los más antiguos.</span>{cs.conversacion && <a href={cs.conversacion}>Ver la conversación</a>}<button type="button" class="boton-icono" aria-label="Cerrar el aviso" onClick={() => setFaltanVisto(true)}><I n="x" iconos={iconos} /></button></p>}
-      {cs.fallo && <p class="cm-aviso" role="alert"><I n="triangle-alert" iconos={iconos} /><span>{cs.fallo}</span><button type="button" class="btn btn-fantasma btn-pequeno" onClick={recarga}>Reintentar</button></p>}
+      {aviso && <p class="cm-aviso" role="alert"><I n="triangle-alert" iconos={iconos} /><span>{aviso}</span><button type="button" class="boton-icono" aria-label={tx('Close the notice', 'Cerrar el aviso')} onClick={() => setAviso('')}><I n="x" iconos={iconos} /></button></p>}
+      {cs.faltan && !faltanVisto && <p class="cm-aviso cm-aviso-nota" role="status"><I n="messages-square" iconos={iconos} /><span>{tx('There are too many threads to show here: the oldest ones are missing.', 'Hay demasiados hilos para mostrarlos aquí: faltan los más antiguos.')}</span>{cs.conversacion && <a href={cs.conversacion}>{tx('View the conversation', 'Ver la conversación')}</a>}<button type="button" class="boton-icono" aria-label={tx('Close the notice', 'Cerrar el aviso')} onClick={() => setFaltanVisto(true)}><I n="x" iconos={iconos} /></button></p>}
+      {cs.fallo && <p class="cm-aviso" role="alert"><I n="triangle-alert" iconos={iconos} /><span>{cs.fallo}</span><button type="button" class="btn btn-fantasma btn-pequeno" onClick={recarga}>{tx('Retry', 'Reintentar')}</button></p>}
       <div class="sr" role="status">{anuncio}</div>
-      <PanelRevision com={com} base={base} tx={tx} />
+      <PanelRevision com={com} base={base} tx={numero} />
       <Lista files={files} vis={vis} sel={sel} onSel={elige} filtro={filtro} setFiltro={setFiltro} resumen={resumen} uid={uid} iconos={iconos}
         cierra={() => setLista(false)} vv={vv}
         orden={urlRes ? { puesto: urgentes, pon: setUrgentes, fallo: res.fallo } : null}
         carpetas={{ puesto: carpetas, pon: ponCarpetas, plegadas, alterna: alternaCarpeta }}
         mios={nMios > 0 && nMios < files.length ? { n: nMios, solo: soloMios, pon: setSoloMios } : null} />
-      <Vista key={sel} ver={el.dataset.verArchivo || ''} verAntes={el.dataset.verAntes || ''} deshacer={el.dataset.deshacer || ''} traer={el.dataset.traer || ''} file={file} fi={sel} analizado={aLaVista} ocultar={ocultar} ponOcultar={ponOcultar} todo={todo} color={color} reintenta={() => setPideOtra((n) => n + 1)} abiertos={abiertos[sel] || []} whyTpl={whyTpl} iconos={iconos} uid={uid} com={com} base={base} tx={tx} simbolos={el.dataset.simbolos || ''} analisis={el.dataset.analisis || ''}
+      <Vista key={sel} ver={el.dataset.verArchivo || ''} verAntes={el.dataset.verAntes || ''} deshacer={el.dataset.deshacer || ''} traer={el.dataset.traer || ''} file={file} fi={sel} analizado={aLaVista} ocultar={ocultar} ponOcultar={ponOcultar} todo={todo} color={color} reintenta={() => setPideOtra((n) => n + 1)} abiertos={abiertos[sel] || []} whyTpl={whyTpl} iconos={iconos} uid={uid} com={com} base={base} tx={numero} simbolos={el.dataset.simbolos || ''} analisis={el.dataset.analisis || ''}
         irA={irA} otroArchivo={otroArchivo}
         aHilo={aHilo} hilos={{ n: hilosAbiertos(com.hilos, orden).length, pedido, salta: (d) => saltaHilo.current?.(d) }}
         resumen={urlRes ? { puesto: conResumen, pon: ponResumen, datos: res.datos, fallo: res.fallo, filtra: (t) => { setFiltro(t); setLista(true) } } : null}

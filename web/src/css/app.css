@@ -10,6 +10,7 @@
 @import './formulas.css';
 @import './codigo.css';
 @import './simbolos.css';
+@import './porque.css';
 @import './visores.css';
 @import './edicion.css';
 @import './wiki.css';
@@ -25,9 +26,9 @@
 @import './conversacion.css';
 @import './issues.css';
 @import './respuestas.css';
-@import './tableros.css';
 @import './despliegues.css';
 @import './cuentas.css';
+@import './ajustes.css';
 @import './puerta.css';
 @import './autoria.css';
 @import './auditoria.css';
@@ -47,6 +48,8 @@
 @import './facturacion.css';
 @import './espacio.css';
 @import './acerca.css';
+@import './pedido.css';
+@import './inicio.css';
 @import './paramirar.css';
 @import './busqueda.css';
 @import './estadisticas.css';
@@ -61,5 +64,4 @@
 @import './claves.css';
 @import './conectar.css';
 @import './readme.css';
-@import './fragmentos.css';
 @import './impresion.css';

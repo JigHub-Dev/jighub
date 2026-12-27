@@ -84,7 +84,7 @@ func (c *Client) Blobs(ctx context.Context, project string, tx uint64, hashes []
 		before, had := len(pending), len(part)
 		for _, b := range out.Blobs {
 			if len(pending) == 0 || b.Hash != pending[0] {
-				return nil, fmt.Errorf("jigd trunk_blobs: contestó un contenido que no se pidió")
+				return nil, fmt.Errorf("jigd trunk_blobs: contestó un contenido que no se pidió") // idioma: no (error del protocolo con jigd)
 			}
 			data, err := base64.StdEncoding.DecodeString(b.Data)
 			if err != nil {
@@ -97,7 +97,7 @@ func (c *Client) Blobs(ctx context.Context, project string, tx uint64, hashes []
 			got[b.Hash], part, pending = part, nil, pending[1:]
 		}
 		if len(pending) == before && len(part) == had {
-			return nil, fmt.Errorf("jigd trunk_blobs: no avanza")
+			return nil, fmt.Errorf("jigd trunk_blobs: no avanza") // idioma: no (error del protocolo con jigd)
 		}
 	}
 	return got, nil

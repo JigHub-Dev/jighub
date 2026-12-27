@@ -12,6 +12,7 @@ import (
 	"jighub/internal/authz"
 	"jighub/internal/community"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 )
 
@@ -21,7 +22,7 @@ func (s *Server) discussionInactivitySave(w http.ResponseWriter, r *http.Request
 		return
 	}
 	if !s.canModerate(r.Context(), u, ref) {
-		s.fail(w, r, http.StatusForbidden, "El cierre por falta de actividad es de quien mantiene el proyecto", "Lo cambia una persona.")
+		s.fail(w, r, http.StatusForbidden, textos.ProyectoVariosInactivasQuien.T(r.Context()), textos.ProyectoVariosLoCambiaPersona.T(r.Context()))
 		return
 	}
 	if !s.formOrFail(w, r) {
@@ -39,7 +40,7 @@ func (s *Server) discussionInactivitySave(w http.ResponseWriter, r *http.Request
 		}
 		n, err := strconv.Atoi(v)
 		if err != nil || n < 0 {
-			s.finish(w, r, back, errString("Los días van en números."), "")
+			s.finish(w, r, back, errString(textos.ProyectoVariosDiasEnNumeros.T(r.Context())), "")
 			return
 		}
 		*f.to = n
@@ -51,9 +52,9 @@ func (s *Server) discussionInactivitySave(w http.ResponseWriter, r *http.Request
 	}
 	s.audit.Log(context.WithoutCancel(r.Context()), audit.Event{OrgID: &ref.Org.ID, Action: "project.discussion.inactivity", ResourceKind: "project", ResourceID: ref.Project.ID.String(),
 		IP: clientIP(r), Detail: map[string]any{"dias": saved.Days, "cierre": saved.CloseDays}}.By(authz.ActorOf(*u)))
-	msg := "Guardado: las discusiones sin actividad se avisan y se cierran."
+	msg := textos.ProyectoVariosInactivasEncendidas.T(r.Context())
 	if saved.Days == 0 {
-		msg = "Apagado: las discusiones sin actividad no se cierran solas."
+		msg = textos.ProyectoVariosInactivasApagadas.T(r.Context())
 	}
 	s.finish(w, r, back, nil, msg)
 }

@@ -40,7 +40,7 @@ func (w *purgeTrashWorker) Work(ctx context.Context, _ *river.Job[PurgeTrashArgs
 			return err
 		}
 		return audit.Write(ctx, q, audit.Event{OrgID: &p.OrgID, ActorKind: "system", Action: audit.ConversationPurge, ResourceKind: "project",
-			ResourceID: c.ProjectID.String(), Detail: conv.PurgeDetail(c, ids, bytes, "plazo de 30 días vencido")})
+			ResourceID: c.ProjectID.String(), Detail: conv.PurgeDetail(c, ids, bytes, "plazo de 30 días vencido")}) // idioma: no
 	})
 	switch {
 	case rep.Comments == 0 && rep.Failed == 0:

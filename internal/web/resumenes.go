@@ -14,6 +14,7 @@ import (
 	"jighub/internal/proposals"
 	"jighub/internal/resumen"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 )
 
@@ -21,14 +22,10 @@ import (
 const longConversation = 8
 
 func init() {
-	for k, v := range map[string][2]string{
-		"resumen-pedido":   {"ok", "Pedido. Tu agente lo verá entre sus peticiones de resumen."},
-		"resumen-retirado": {"ok", "Petición retirada."},
-		"resumen-borrado":  {"ok", "Resumen borrado."},
-		"resumen-fallo":    {"peligro", "No pudimos hacerlo. Es un fallo nuestro; inténtalo de nuevo."},
-	} {
-		flashTexts[k] = v
-	}
+	flashAdd("resumen-pedido", "ok", textos.RevisionPropuestasAvisoResumenPedido)
+	flashAdd("resumen-retirado", "ok", textos.RevisionPropuestasAvisoResumenRetirado)
+	flashAdd("resumen-borrado", "ok", textos.RevisionPropuestasAvisoResumenBorrado)
+	flashAdd("resumen-fallo", "peligro", textos.RevisionPropuestasAvisoResumenFallo)
 }
 
 func (s *Server) registerSummaries(p *http.ServeMux) {

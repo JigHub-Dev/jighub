@@ -7,7 +7,6 @@ package web
 import (
 	"context"
 	"errors"
-	"fmt"
 	"log/slog"
 	"net/http"
 	"net/url"
@@ -25,10 +24,12 @@ import (
 	"jighub/internal/auth"
 	"jighub/internal/authz"
 	"jighub/internal/hechos"
+	"jighub/internal/idioma"
 	"jighub/internal/jigd"
 	"jighub/internal/rls"
 	"jighub/internal/sites"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 	"jighub/internal/web/vistas/vcuentas"
 )
@@ -69,7 +70,7 @@ func (s *Server) siteOpen(w http.ResponseWriter, r *http.Request) {
 	}
 	// Sin las cookies del sitio, abrirlo daría vueltas entre los dos hosts. Se dice antes de mirar qué sitio es.
 	if !s.sites.cookiesWork(s.cfg.Secure()) {
-		s.fail(w, r, http.StatusForbidden, "Hace falta HTTPS", "Un sitio que no es público solo se abre por HTTPS, o en una dirección *.localhost al desarrollar.")
+		s.fail(w, r, http.StatusForbidden, textos.CuentasConectarHaceFaltaHTTPS.T(r.Context()), textos.CuentasConectarSoloPorHTTPS.T(r.Context()))
 		return
 	}
 	q := r.URL.Query()
@@ -180,13 +181,13 @@ func (s *Server) siteOpen(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) siteFail(w http.ResponseWriter, r *http.Request, err error) {
 	slog.ErrorContext(r.Context(), "sitios", "ruta", r.URL.Path, "error", err)
-	s.fail(w, r, http.StatusServiceUnavailable, "No pudimos abrir el sitio", "Falló una lectura. Vuelve a cargar en unos segundos.")
+	s.fail(w, r, http.StatusServiceUnavailable, textos.CuentasConectarNoSePudoAbrirSitio.T(r.Context()), textos.CuentasConectarFalloUnaLectura.T(r.Context()))
 }
 
 // ---------- ajustes del proyecto ----------
 
 func (s *Server) siteVM(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) (vcuentas.SiteSettingsVM, accounts.Caller, bool) {
-	base, c, ok := s.settingsBase(w, r, ref, u, "sitio", "Sitio")
+	base, c, ok := s.settingsBase(w, r, ref, u, "sitio", textos.CuentasConectarSitio.T(r.Context()))
 	if !ok {
 		return vcuentas.SiteSettingsVM{}, c, false
 	}
@@ -236,11 +237,11 @@ func (s *Server) siteSettings(w http.ResponseWriter, r *http.Request, ref vbase.
 		host, fits := sites.PreviewLabel(vm.Label, n)
 		switch {
 		case err != nil || n == 0:
-			vm.PreviewError = "Escribe el número de un cambio, por ejemplo 12."
+			vm.PreviewError = textos.CuentasConectarNumeroDeUnCambio.T(r.Context())
 		case !vm.NoStatus && n > vm.Tip:
-			vm.PreviewError = fmt.Sprintf("El tronco va en @%d.", vm.Tip)
+			vm.PreviewError = textos.CuentasConectarTroncoVaEn.T(r.Context(), vm.Tip)
 		case !fits:
-			vm.PreviewError = "Ese número es demasiado grande."
+			vm.PreviewError = textos.CuentasConectarNumeroDemasiadoGrande.T(r.Context())
 		default:
 			vm.PreviewURL = s.siteURL(host)
 		}
@@ -258,14 +259,14 @@ func (s *Server) siteSave(w http.ResponseWriter, r *http.Request, ref vbase.Proj
 		return
 	}
 	if !vm.Person {
-		s.fail(w, r, http.StatusForbidden, "En la web, solo una persona", "Un agente enciende y cambia el sitio por la API, MCP o jh.")
+		s.fail(w, r, http.StatusForbidden, textos.CuentasConectarSoloUnaPersona.T(r.Context()), textos.CuentasConectarAgentePorAPI.T(r.Context()))
 		return
 	}
 	ctx := r.Context()
 	to := ref.Base() + "/ajustes/sitio"
 	mode := formVal(r, "publicar")
 	if mode != sites.ModeTrunk && mode != sites.ModeGreen {
-		s.fail(w, r, http.StatusBadRequest, "No entendimos esa petición", "Elige cuándo se publica.")
+		s.fail(w, r, http.StatusBadRequest, textos.CuentasConectarPeticionRara.T(r.Context()), textos.CuentasConectarEligeCuando.T(r.Context()))
 		return
 	}
 	raw := formVal(r, "carpeta")
@@ -275,12 +276,12 @@ func (s *Server) siteSave(w http.ResponseWriter, r *http.Request, ref vbase.Proj
 	}
 	folder, err := sites.CleanFolder(raw)
 	if err != nil {
-		refuse(err.Error())
+		refuse(idioma.Mensaje(ctx, err))
 		return
 	}
 	// Con jig caído no se puede mirar el tronco: solo se admiten la raíz o la carpeta que ya se publicaba.
 	if vm.NoStatus && folder != "" && !(vm.On && folder == vm.Folder) {
-		refuse("No podemos comprobar la carpeta porque el proyecto en jig no responde. Vuelve a probar en unos segundos.")
+		refuse(textos.CuentasConectarSinComprobarCarpeta.T(ctx))
 		return
 	}
 	missing, err := s.siteFolderMissing(ctx, ref.Project, vm.Tip, folder)
@@ -289,21 +290,21 @@ func (s *Server) siteSave(w http.ResponseWriter, r *http.Request, ref vbase.Proj
 		return
 	}
 	if missing {
-		refuse(fmt.Sprintf("En @%d no hay ninguna carpeta «%s».", vm.Tip, folder))
+		refuse(textos.CuentasConectarSinCarpeta.T(ctx, vm.Tip, folder))
 		return
 	}
 	_, err = s.q.SaveProjectSite(ctx, store.SaveProjectSiteParams{ProjectID: ref.Project.ID, Label: vm.Label, Folder: folder, Mode: mode, EnabledBy: &u.ID})
 	if errors.Is(err, pgx.ErrNoRows) {
-		s.finish(w, r, to, errString("La administración de la instalación apagó este sitio: no se puede encender hasta que lo permita."), "")
+		s.finish(w, r, to, errString(textos.CuentasConectarSitioApagadoPorAdmin.T(ctx)), "")
 		return
 	}
 	if err != nil {
 		s.siteFail(w, r, err)
 		return
 	}
-	action, done := "site.enable", "El sitio quedó encendido."
+	action, done := "site.enable", textos.CuentasConectarSitioEncendido.T(ctx)
 	if vm.On {
-		action, done = "site.update", "Sitio guardado."
+		action, done = "site.update", textos.CuentasConectarSitioGuardado.T(ctx)
 	}
 	s.audit.Log(context.WithoutCancel(ctx), audit.Event{OrgID: &ref.Org.ID, Action: action, ResourceKind: "project",
 		ResourceID: ref.Project.ID.String(), IP: c.IP, Detail: map[string]any{"carpeta": folder, "publicar": mode}}.By(c.Actor))
@@ -315,7 +316,7 @@ func (s *Server) siteSave(w http.ResponseWriter, r *http.Request, ref vbase.Proj
 }
 
 func (s *Server) siteOff(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
-	_, c, ok := s.settingsBase(w, r, ref, u, "sitio", "Sitio")
+	_, c, ok := s.settingsBase(w, r, ref, u, "sitio", textos.CuentasConectarSitio.T(r.Context()))
 	if !ok {
 		return
 	}
@@ -331,7 +332,7 @@ func (s *Server) siteOff(w http.ResponseWriter, r *http.Request, ref vbase.Proje
 		hechos.Anotar(ctx, s.q, ref.Project, hechos.SiteDisabled, c.Actor, nil)
 		hechos.AvisarSitio(ctx, s.q, ref.Project, c.Actor, false)
 	}
-	s.finish(w, r, ref.Base()+"/ajustes/sitio", nil, "El sitio quedó apagado.")
+	s.finish(w, r, ref.Base()+"/ajustes/sitio", nil, textos.CuentasConectarSitioApagado.T(ctx))
 }
 
 // siteFolderMissing dice si en @tip folder no es una carpeta. La raíz siempre está, y sin tronco no hay nada que mirar.
@@ -390,13 +391,13 @@ const adminSitesPageSize = 50
 func (s *Server) adminSites(w http.ResponseWriter, r *http.Request, u store.User, _ accounts.Caller) {
 	n, _ := strconv.Atoi(r.URL.Query().Get("pagina"))
 	n = min(max(n, 1), 10000)
-	all := rls.Maintenance(r.Context(), "administración: los sitios web de todos los proyectos")
+	all := rls.Maintenance(r.Context(), "administración: los sitios web de todos los proyectos") // idioma: no
 	rows, err := s.q.ListProjectSites(all, store.ListProjectSitesParams{PageSize: adminSitesPageSize + 1, Skip: int32((n - 1) * adminSitesPageSize)})
 	if err != nil {
 		s.adminFail(w, r, err)
 		return
 	}
-	vm := vcuentas.AdminSitesVM{Page: s.adminPage(w, r, u, "Sitios web", "Sitios web"), N: n}
+	vm := vcuentas.AdminSitesVM{Page: s.adminPage(w, r, u, textos.CuentasConectarSitiosWeb.T(r.Context()), textos.CuentasConectarSitiosWeb.T(r.Context())), N: n}
 	if len(rows) > adminSitesPageSize {
 		vm.More, rows = true, rows[:adminSitesPageSize]
 	}
@@ -409,7 +410,7 @@ func (s *Server) adminSites(w http.ResponseWriter, r *http.Request, u store.User
 // adminSiteProject lee el proyecto de {id} para que una persona de la administración (adminOnly ya lo comprobó) actúe sobre
 // su sitio.
 func (s *Server) adminSiteProject(w http.ResponseWriter, r *http.Request, c accounts.Caller) (store.Project, context.Context, bool) {
-	ctx := rls.Maintenance(r.Context(), "administración: apagar o permitir el sitio de un proyecto")
+	ctx := rls.Maintenance(r.Context(), "administración: apagar o permitir el sitio de un proyecto") // idioma: no
 	id, err := uuid.Parse(r.PathValue("id"))
 	if err != nil || !c.Actor.IsHuman() {
 		s.notFound(w, r)
@@ -437,7 +438,7 @@ func (s *Server) adminSiteBlock(w http.ResponseWriter, r *http.Request, u store.
 	}
 	reason := formVal(r, "motivo")
 	if reason == "" || len(reason) > 500 {
-		s.finish(w, r, "/admin/sitios", errString("Escribe el motivo del apagado, hasta 500 caracteres."), "")
+		s.finish(w, r, "/admin/sitios", errString(textos.CuentasConectarMotivoDelApagado.T(r.Context())), "")
 		return
 	}
 	n, err := s.q.BlockProjectSite(ctx, store.BlockProjectSiteParams{BlockedBy: &u.ID, BlockedReason: reason, ProjectID: p.ID})
@@ -445,7 +446,7 @@ func (s *Server) adminSiteBlock(w http.ResponseWriter, r *http.Request, u store.
 		s.audit.Log(context.WithoutCancel(ctx), audit.Event{OrgID: &p.OrgID, Action: "site.block", ResourceKind: "project",
 			ResourceID: p.ID.String(), IP: c.IP, Detail: map[string]any{"motivo": reason}}.By(c.Actor))
 	}
-	s.finish(w, r, "/admin/sitios", err, "Sitio apagado. No se puede volver a encender hasta que lo permitas.")
+	s.finish(w, r, "/admin/sitios", err, textos.CuentasConectarApagadoHastaPermitir.T(r.Context()))
 }
 
 func (s *Server) adminSiteUnblock(w http.ResponseWriter, r *http.Request, _ store.User, c accounts.Caller) {
@@ -461,5 +462,5 @@ func (s *Server) adminSiteUnblock(w http.ResponseWriter, r *http.Request, _ stor
 		s.audit.Log(context.WithoutCancel(ctx), audit.Event{OrgID: &p.OrgID, Action: "site.unblock", ResourceKind: "project",
 			ResourceID: p.ID.String(), IP: c.IP}.By(c.Actor))
 	}
-	s.finish(w, r, "/admin/sitios", err, "Permitido. Quien mantiene el proyecto puede volver a encenderlo.")
+	s.finish(w, r, "/admin/sitios", err, textos.CuentasConectarPermitido.T(r.Context()))
 }

@@ -121,7 +121,7 @@ const (
 	WebhookDeleted      = "webhook.deleted"
 	WebhookSecret       = "webhook.secret.rotated"
 
-	// Automatizaciones de issues y tableros (internal/automations). Disabled es la que jighub apaga sola.
+	// Automatizaciones de issues (internal/automations). Disabled es la que jighub apaga sola.
 	AutomationCreated  = "automation.created"
 	AutomationPaused   = "automation.paused"
 	AutomationEnabled  = "automation.enabled"

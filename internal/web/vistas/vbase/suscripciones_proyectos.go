@@ -1,8 +1,10 @@
 package vbase
 
 import (
-	"fmt"
+	"context"
 	"jighub/internal/community"
+	"jighub/internal/idioma"
+	"jighub/internal/textos"
 )
 
 // MyWatchesVM es el dato de la pantalla.
@@ -23,23 +25,20 @@ type MyReleaseRow struct{ Project, Href, What string }
 // MyWatchRow es una fila.
 type MyWatchRow struct{ Value, Project, Href, Level string }
 
-func (vm MyWatchesVM) totalLine() string {
-	if vm.Total == 1 {
-		return "1 proyecto"
-	}
-	return fmt.Sprintf("%d proyectos", vm.Total)
+func (vm MyWatchesVM) totalLine(ctx context.Context) string {
+	return textos.EnjambreAccesoObsProyectos.T(ctx, vm.Total)
 }
 
-func (vm MyWatchesVM) hiddenLine() string {
-	if vm.Hidden == 1 {
-		return "Observas 1 proyecto que ahora no puedes leer."
-	}
-	return fmt.Sprintf("Observas %d proyectos que ahora no puedes leer.", vm.Hidden)
+func (vm MyWatchesVM) hiddenLine(ctx context.Context) string {
+	return textos.EnjambreAccesoObsOcultos.T(ctx, vm.Hidden)
 }
 
 // myWatchLevels son los niveles, en el orden del desplegable.
-var MyWatchLevels = []struct{ Key, Label string }{
-	{community.WatchExceptions, "Solo lo importante"},
-	{community.WatchAll, "Todo"},
-	{community.WatchNone, "Nada (silencio)"},
+var MyWatchLevels = []struct {
+	Key   string
+	Label idioma.Texto
+}{
+	{community.WatchExceptions, textos.EnjambreAccesoObsImportante},
+	{community.WatchAll, textos.EnjambreAccesoObsTodo},
+	{community.WatchNone, textos.EnjambreAccesoObsNada},
 }

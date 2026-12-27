@@ -12,33 +12,41 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"jighub/internal/authz"
-	"jighub/internal/fecha"
+	"jighub/internal/db"
+	"jighub/internal/idioma"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // UntilShort escribe hasta cuándo dura («hasta el 5 ene 2027»); vacío si no vence. Un vencimiento a las 00:00 UTC cuenta como
 // el día anterior entero, que es como lo eligió la persona.
-func (s Status) UntilShort() string {
+func (s Status) UntilShort() string { return s.UntilShortIn(enEspanol) }
+
+// UntilShortIn es UntilShort en el idioma de ctx.
+func (s Status) UntilShortIn(ctx context.Context) string {
 	if s.ExpiresAt.IsZero() {
 		return ""
 	}
 	t := s.ExpiresAt.UTC()
 	if t.Hour() == 0 && t.Minute() == 0 && t.Second() == 0 && t.Nanosecond() == 0 {
-		return "hasta el " + fecha.Dia(t.AddDate(0, 0, -1))
+		return textos.ComunidadDominioHastaEl.T(ctx, idioma.Dia(ctx, t.AddDate(0, 0, -1)))
 	}
-	return "hasta el " + fecha.Limite(t)
+	return textos.ComunidadDominioHastaEl.T(ctx, idioma.Limite(ctx, t))
 }
 
 // Short es el estado en una línea: «Fuera: de vacaciones (hasta el 5 ene 2027)».
-func (s Status) Short() string {
-	out := AvailabilityLabel(s.Availability)
+func (s Status) Short() string { return s.ShortIn(enEspanol) }
+
+// ShortIn es Short en el idioma de ctx.
+func (s Status) ShortIn(ctx context.Context) string {
+	out := AvailabilityLabelIn(ctx, s.Availability)
 	switch {
 	case out == "":
 		out = s.Message
 	case s.Message != "":
 		out += ": " + s.Message
 	}
-	if until := s.UntilShort(); out != "" && until != "" {
+	if until := s.UntilShortIn(ctx); out != "" && until != "" {
 		out += " (" + until + ")"
 	}
 	return out
@@ -81,27 +89,35 @@ func (s *Service) VisibleStatuses(ctx context.Context, actor authz.Actor, handle
 			blocked[b.ID] = true
 		}
 	}
+	// Lo de cada cuenta va a la vez (db.Juntas).
+	var reads []func(context.Context) error
 	for handle, st := range got {
-		u, err := s.q.GetUserByHandle(ctx, handle)
-		if errors.Is(err, pgx.ErrNoRows) {
-			continue
-		}
-		if err != nil {
-			return map[string]ShownStatus{}, err
-		}
-		if u.DisabledAt.Valid || !s.CanSeeProfile(ctx, actor, u) || blocked[u.ID] || blocked[Root(u)] {
-			continue
-		}
-		if !actor.IsAnonymous() {
-			theirs, err := s.q.ListUserBlocks(ctx, Root(u))
+		reads = append(reads, func(ctx context.Context) error {
+			u, err := s.q.GetUserByHandle(ctx, handle)
+			if errors.Is(err, pgx.ErrNoRows) {
+				return nil
+			}
 			if err != nil {
-				return map[string]ShownStatus{}, err
+				return err
 			}
-			if slices.ContainsFunc(theirs, func(b store.ListUserBlocksRow) bool { return b.ID == me }) {
-				continue
+			if u.DisabledAt.Valid || !s.CanSeeProfile(ctx, actor, u) || blocked[u.ID] || blocked[Root(u)] {
+				return nil
 			}
-		}
-		out[handle] = ShownStatus{Status: st, Agent: u.Kind == "agent"}
+			if !actor.IsAnonymous() {
+				theirs, err := s.q.ListUserBlocks(ctx, Root(u))
+				if err != nil {
+					return err
+				}
+				if slices.ContainsFunc(theirs, func(b store.ListUserBlocksRow) bool { return b.ID == me }) {
+					return nil
+				}
+			}
+			out[handle] = ShownStatus{Status: st, Agent: u.Kind == "agent"}
+			return nil
+		})
+	}
+	if err := db.Juntas(ctx, reads...); err != nil {
+		return map[string]ShownStatus{}, err
 	}
 	return out, nil
 }

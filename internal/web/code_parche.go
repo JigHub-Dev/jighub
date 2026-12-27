@@ -11,10 +11,12 @@ import (
 
 	"jighub/internal/authz"
 	"jighub/internal/escritura"
+	"jighub/internal/idioma"
 	"jighub/internal/jigd"
 	"jighub/internal/proposals"
 	"jighub/internal/quota"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/tope"
 	"jighub/internal/udiff"
 	"jighub/internal/web/vistas/vbase"
@@ -32,7 +34,7 @@ const (
 )
 
 func init() {
-	vbase.AuditLabels["code.patch"] = "Aplicó un parche desde la web"
+	vbase.AuditLabels["code.patch"] = textos.CodigoEditarAudParche.En(idioma.ES)
 }
 
 func (s *Server) registerParche(p *http.ServeMux) {
@@ -42,7 +44,7 @@ func (s *Server) registerParche(p *http.ServeMux) {
 }
 
 func (s *Server) patchView(r *http.Request, ref vbase.ProjectRef, u *store.User) (vcodigo.PatchVM, error) {
-	vm, err := s.editPage(r.Context(), ref, u, "", "Aplicar un parche")
+	vm, err := s.editPage(r.Context(), ref, u, "", textos.CodigoEditarUnParche.T(r.Context()))
 	if err != nil {
 		return vcodigo.PatchVM{}, err
 	}
@@ -110,10 +112,10 @@ func (s *Server) patchFromChange(w http.ResponseWriter, r *http.Request, ref vba
 	}
 	files, err := udiff.Select(d.Files, rel, line, q.Get("lado") == "antes", trunk == "")
 	if err == nil && len(files) == 0 {
-		err = errors.New("ese cambio no toca ese archivo")
+		err = idioma.NuevoError(textos.CodigoEditarNoTocaArchivo)
 	}
 	if err != nil {
-		vm.Alert = "No se pudo armar el parche: " + err.Error() + "."
+		vm.Alert = textos.CodigoEditarNoArmoParche.T(r.Context(), idioma.Mensaje(r.Context(), err))
 		s.render(w, r, http.StatusUnprocessableEntity, vcodigo.PatchPage(vm))
 		return
 	}
@@ -124,8 +126,8 @@ func (s *Server) patchFromChange(w http.ResponseWriter, r *http.Request, ref vba
 	if len(name) > 150 {
 		name = path.Base(rel)
 	}
-	if vm.Motive = "Deshacer en " + name + " lo de " + change; trunk != "" {
-		vm.Motive = "Traer de " + trunk + " lo de " + change + " en " + name
+	if vm.Motive = textos.CodigoEditarDeshacerEn.T(r.Context(), name, change); trunk != "" {
+		vm.Motive = textos.CodigoEditarTraerDe.T(r.Context(), trunk, change, name)
 	}
 	svc := escritura.Service{JD: s.jd, Q: s.q, Space: s.space, Props: s.props}
 	pd, err := svc.FromPatch(r.Context(), ref.Project, patch, 0, nil)
@@ -142,7 +144,7 @@ func formPatch(r *http.Request) (string, string) {
 	if v := r.PostFormValue(patchFormField); v != "" {
 		b, err := base64.StdEncoding.DecodeString(v)
 		if err != nil {
-			return "", "No se pudo leer el parche. Vuelve a pegarlo o a elegir el archivo."
+			return "", textos.CodigoEditarNoLeiParche.T(r.Context())
 		}
 		return string(b), ""
 	}
@@ -151,18 +153,18 @@ func formPatch(r *http.Request) (string, string) {
 	if f, _, err := r.FormFile("archivo"); err == nil {
 		defer f.Close()
 		if file, err = io.ReadAll(io.LimitReader(f, escritura.MaxPatch+1)); err != nil {
-			return "", "No se pudo leer el archivo. Vuelve a elegirlo."
+			return "", textos.CodigoEditarNoLeiArchivo.T(r.Context())
 		}
 	}
 	switch {
 	case len(file) > 0 && strings.TrimSpace(typed) != "":
-		return "", "Pega el parche o elige un archivo, no los dos."
+		return "", textos.CodigoEditarUnoDeDos.T(r.Context())
 	case len(file) > 0:
 		return string(file), ""
 	case strings.TrimSpace(typed) != "": // el navegador manda CRLF; y al pegar se suele perder el último salto
 		return strings.TrimSuffix(vbase.ToLF(typed), "\n") + "\n", ""
 	}
-	return "", "Pega un parche o elige su archivo."
+	return "", textos.CodigoEditarPegaOElige.T(r.Context())
 }
 
 func (s *Server) patchPost(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u store.User) {
@@ -178,7 +180,7 @@ func (s *Server) patchPost(w http.ResponseWriter, r *http.Request, ref vbase.Pro
 		lim, what = save, vcodigo.EditSaves
 	}
 	if !lim.allow(u.ID.String()) {
-		s.fail(w, r, http.StatusTooManyRequests, "Demasiados envíos seguidos", overRate(w, r, lim, u.ID.String(), what))
+		s.fail(w, r, http.StatusTooManyRequests, textos.CodigoEditarMuchosEnvios.T(ctx), overRate(w, r, lim, u.ID.String(), what))
 		return
 	}
 	vm, err := s.patchView(r, ref, &u)
@@ -219,7 +221,7 @@ func (s *Server) patchPost(w http.ResponseWriter, r *http.Request, ref vbase.Pro
 		return
 	}
 	req := pd.Request(patch, vm.Motive, strings.TrimSpace(vm.Notes))
-	req.Task, req.Origin = "Aplicar un parche desde la web", "Parche aplicado desde la web de jighub."
+	req.Task, req.Origin = "Aplicar un parche desde la web", "Parche aplicado desde la web de jighub." // idioma: no
 	res, err := s.saveRequest(ctx, ref, u, req, limits, direct)
 	if err != nil {
 		if errors.As(err, new(*escritura.Refusal)) { // lo escrito se conserva con su vista previa
@@ -263,12 +265,12 @@ func (s *Server) patchFail(w http.ResponseWriter, r *http.Request, ref vbase.Pro
 	status := 0
 	switch {
 	case errors.As(err, &no):
-		status, vm.Alert = no.Status, no.Msg
-		for _, p := range no.Problems {
+		status, vm.Alert = no.Status, no.MsgIn(r.Context())
+		for _, p := range no.ProblemsIn(r.Context()) {
 			vm.Problems = append(vm.Problems, p.Path+": "+p.Why)
 		}
 		for _, c := range no.Conflicts {
-			vm.Problems = append(vm.Problems, c.Path+": "+c.Why)
+			vm.Problems = append(vm.Problems, c.Path+": "+c.WhyIn(r.Context()))
 		}
 		if no.Code == "possible_secret" {
 			vm.Secrets = no.Paths
@@ -277,14 +279,14 @@ func (s *Server) patchFail(w http.ResponseWriter, r *http.Request, ref vbase.Pro
 			vm.Previewed, vm.Files, vm.Base = false, nil, 0
 		}
 	case errors.As(err, &full):
-		status, vm.Alert = http.StatusRequestEntityTooLarge, "No se escribió nada: "+full.Error()+"."
+		status, vm.Alert = http.StatusRequestEntityTooLarge, textos.CodigoEditarNadaEscrito.T(r.Context(), idioma.Mensaje(r.Context(), full))
 	case errors.As(err, &ue):
 		status, vm.Alert = limitStatus(w, r, ue, http.StatusUnprocessableEntity), ue.Msg
 	default:
 		st, msg, ok := s.writeProblem(w, r, ref, u, err)
 		if !ok {
 			s.logErr(r, err)
-			st, msg = http.StatusBadGateway, jigd.Plain(err)
+			st, msg = http.StatusBadGateway, jigd.PlainIn(r.Context(), err)
 		}
 		status, vm.Alert = st, msg
 	}

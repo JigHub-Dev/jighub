@@ -22,9 +22,11 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"jighub/internal/idioma"
 	"jighub/internal/purgados"
 	"jighub/internal/rls"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // PurgeAfter es lo que lo borrado espera antes de que el barrido lo elimine.
@@ -32,13 +34,13 @@ const PurgeAfter = 30 * 24 * time.Hour
 
 var (
 	// ErrPurgeOff: esta instalación no elimina lo borrado (PurgeEnabled apagado).
-	ErrPurgeOff = errors.New("la eliminación de lo borrado está desactivada en esta instalación")
+	ErrPurgeOff = idioma.NuevoError(textos.IssuesDConvSinEliminar)
 	// ErrNotAllowed: quien lo pide no puede eliminar esa versión.
-	ErrNotAllowed = errors.New("no puedes eliminar esta versión")
+	ErrNotAllowed = idioma.NuevoError(textos.IssuesDConvNoPuedesEliminar)
 	// ErrPurged: ya no hay nada que eliminar.
-	ErrPurged = errors.New("esa versión ya está eliminada")
+	ErrPurged = idioma.NuevoError(textos.IssuesDConvYaEliminada)
 	// ErrReported: hay un reporte abierto sobre ese texto y no se elimina hasta que se resuelva.
-	ErrReported = errors.New("hay un reporte abierto; se podrá vaciar cuando se resuelva")
+	ErrReported = idioma.NuevoError(textos.IssuesDConvReportado)
 )
 
 // Purger es la persona que elimina a mano. La capa web ya comprobó que entró con su sesión y que no es un agente.
@@ -717,7 +719,7 @@ func (s *Service) releaseVersion(ctx context.Context, q *store.Queries, c store.
 
 // ErrKept: es de quien lo pide, o escribió en él, y está guardado (reporte abierto, oculto, borrado o edición de moderación).
 // El mensaje es el mismo para todos los motivos: a quien lo escribió no se le dice cuál.
-var ErrKept = errors.New("este texto no se puede eliminar del todo por ahora")
+var ErrKept = idioma.NuevoError(textos.IssuesDConvGuardado)
 
 // PurgeRecord anota, en la transacción que elimina, qué se eliminó: el comentario pedido (c), las filas que se vaciaron (él y
 // los originales de un traslado), los bytes y, si el texto era ajeno, quién lo pidió (askedBy). Nunca el texto. Si falla, no

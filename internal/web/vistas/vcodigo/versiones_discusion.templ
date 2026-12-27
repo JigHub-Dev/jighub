@@ -1,6 +1,7 @@
 package vcodigo
 
 import (
+	"jighub/internal/textos"
 	"jighub/internal/web/ui"
 	"jighub/internal/web/vistas/vbase"
 )
@@ -8,13 +9,13 @@ import (
 // relDiscussionActions es, en las acciones de la ficha de una versión, el enlace a su discusión o el botón para abrirla.
 templ relDiscussionActions(vm RelVM) {
 	if vm.Social.Number > 0 {
-		@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Discusión #" + vbase.ItoaC(vm.Social.Number), Href: vm.Proj.Base() + "/discusiones/" + vbase.ItoaC(vm.Social.Number), Icon: "message-square", Small: true})
+		@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: textos.EntregaEDiscusionNumero.T(ctx, vbase.ItoaC(vm.Social.Number)), Href: vm.Proj.Base() + "/discusiones/" + vbase.ItoaC(vm.Social.Number), Icon: "message-square", Small: true})
 		if vm.Social.Hidden {
-			@ui.PillIcon("aviso", "eye-off", "oculta")
+			@ui.PillIcon("aviso", "eye-off", textos.EntregaEOculta.T(ctx))
 		}
 	} else if vm.Social.CanOpen {
 		<form method="post" action={ templ.SafeURL(vm.Base + "/" + vm.R.Tag + "/discusion") }>
-			<button class="btn btn-secundario btn-pequeno" type="submit">@ui.Icon("message-square")<span>Abrir discusión de esta versión</span></button>
+			<button class="btn btn-secundario btn-pequeno" type="submit">@ui.Icon("message-square")<span>{ textos.EntregaEAbrirDiscusion.T(ctx) }</span></button>
 		</form>
 	}
 }
@@ -28,15 +29,15 @@ templ relReactions(vm RelVM) {
 
 // relAnnounceBox es la casilla para abrir la discusión al publicar.
 templ relAnnounceBox(checked bool) {
-	<label class="prop-borrar"><input type="checkbox" name="discusion" value="1" checked?={ checked }/> <span>Abrir discusión de esta versión al publicarla (en los anuncios)</span></label>
+	<label class="prop-borrar"><input type="checkbox" name="discusion" value="1" checked?={ checked }/> <span>{ textos.EntregaEAbrirAlPublicar.T(ctx) }</span></label>
 }
 
 // discussionReleaseLink enlaza, en una discusión, la versión que anuncia.
 templ DiscussionReleaseLink(vm vbase.DiscussionVM) {
 	if vm.ReleaseHref != "" {
 		<span class="disc-convertida">
-			@ui.PillIcon("accion", "tag", "Anuncia una versión")
-			<a href={ templ.SafeURL(vm.ReleaseHref) }>{ "Versión " + vm.ReleaseTag }</a>
+			@ui.PillIcon("accion", "tag", textos.EntregaEAnunciaVersion.T(ctx))
+			<a href={ templ.SafeURL(vm.ReleaseHref) }>{ textos.EntregaEVersionEtiqueta.T(ctx, vm.ReleaseTag) }</a>
 		</span>
 	}
 }

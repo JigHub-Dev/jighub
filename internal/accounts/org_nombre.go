@@ -14,6 +14,7 @@ import (
 	"jighub/internal/audit"
 	"jighub/internal/authz"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // MaxOrgName es el largo del nombre visible de una organización.
@@ -26,7 +27,7 @@ func orgNameFits(name string) bool {
 }
 
 func errOrgNameShape() error {
-	return atField(invalid("El nombre visible va en una línea de hasta %d caracteres.", MaxOrgName), badOrgName)
+	return atField(errCon1(KindInvalid, textos.OrgGNombreVisibleLinea, MaxOrgName), badOrgName)
 }
 
 // CleanOrgName valida un nombre visible sin guardarlo. Vacío es el nombre corto. El que ya tiene pasa siempre: guardar el

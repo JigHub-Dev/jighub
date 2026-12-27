@@ -6,6 +6,8 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+
+	"jighub/internal/textos"
 )
 
 // RecheckBacked es Recheck para un trabajo en segundo plano que pudo pedir un agente con un permiso marcado, cuando ya no hay
@@ -53,5 +55,5 @@ func (a *Authorizer) RecheckBacked(ctx context.Context, userID *uuid.UUID, act A
 			return nil
 		}
 	}
-	return &revoked{"El agente ya no tiene un token vigente con ese permiso, o quien responde por él ya no puede."}
+	return &revoked{textos.OrgGAgenteSinToken.T}
 }

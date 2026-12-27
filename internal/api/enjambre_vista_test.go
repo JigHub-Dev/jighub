@@ -47,7 +47,10 @@ func jigAtascado(op string, args map[string]any) (any, string) {
 	case "trunks":
 		return map[string]any{"project": project, "trunks": []any{}}, ""
 	case "cuts":
-		return map[string]any{"total": 1, "cuts": []any{map[string]any{"id": "c1", "op": "start", "code": "Busy", "message": "no quedan carpetas",
+		// c2 no le pasó a ningún agente con nombre: no sale como atascado.
+		return map[string]any{"total": 2, "cuts": []any{map[string]any{"id": "c2", "op": "cat", "code": "NotFound", "message": "CODEOWNERS no existe en @N",
+			"count": 2, "state": "abierto", "last_ms": ago(time.Minute), "projects": map[string]any{project: 2},
+			"agents": []any{map[string]any{"agent": "?", "count": 2}}}, map[string]any{"id": "c1", "op": "start", "code": "Busy", "message": "no quedan carpetas",
 			"count": 3, "state": "abierto", "last_ms": ago(time.Minute), "projects": map[string]any{project: 3},
 			"examples": []any{map[string]any{"agent": "claude-ana", "project": project, "message": "x", "ms": ago(time.Minute)}}}}}, ""
 	}
@@ -83,6 +86,11 @@ func TestSwarmAtAGlance(t *testing.T) {
 	for _, k := range []string{"red", "conflict", "stalled", "no_signal", "cut"} {
 		if !slices.Contains(stuck, k) {
 			t.Errorf("atascado: falta %s en %v", k, stuck)
+		}
+	}
+	for _, x := range obj["stuck"].([]any) {
+		if title, _ := x.(map[string]any)["title"].(string); strings.Contains(title, "CODEOWNERS") {
+			t.Errorf("atascado: un tropiezo sin agente: %s", title)
 		}
 	}
 	if len(stuck) == 0 || stuck[0] != "red" {

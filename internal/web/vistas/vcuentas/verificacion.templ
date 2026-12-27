@@ -1,11 +1,13 @@
 package vcuentas
 
 import (
+	"context"
 	"strconv"
 	"time"
 
 	"jighub/internal/historiaprueba"
 	"jighub/internal/jigd"
+	"jighub/internal/textos"
 	"jighub/internal/web/ui"
 	"jighub/internal/web/vistas/vbase"
 	"jighub/internal/web/vistas/vcodigo"
@@ -17,23 +19,23 @@ templ VerifyPage(vm VerifyVM) {
 		<div class="pagina">
 			<header class="pagina-cab">
 				<div>
-					<h1>Verificación</h1>
+					<h1>{ textos.CuentasEmpresaVerifTitulo.T(ctx) }</h1>
 					<p>
 						switch vm.Status.Prueba {
 							case jigd.PruebasSolas:
-								Cada cambio entra primero y se prueba después.
+								{ textos.CuentasEmpresaVerifCadaCambio.T(ctx) }
 							case jigd.PruebasAlConectar:
-								{ jigd.ProbaraAlConectar }
+								{ textos.CuentasDatosProbaraAlConectar.T(ctx) }
 							case jigd.PruebasNadie:
-								{ jigd.NadiePrueba }
+								{ textos.CuentasDatosNadiePrueba.T(ctx) }
 								@vcodigo.ConectarMaquina(vm.CanSettings)
 						}
-						Aquí ves hasta cuál está en verde (pasó las pruebas), qué se está probando y qué se deshizo.
+						{ textos.CuentasEmpresaVerifAquiVes.T(ctx) }
 					</p>
 				</div>
 				<div class="pagina-acciones">
-					@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Rotas por archivo", Href: vm.Proj.Base() + "/verificacion/ruta"})
-					@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Incidentes", Icon: "triangle-alert", Href: vm.Proj.Base() + "/incidentes"})
+					@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: textos.CuentasEmpresaVerifRotasArchivo.T(ctx), Href: vm.Proj.Base() + "/verificacion/ruta"})
+					@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: textos.CuentasEmpresaVerifIncidentes.T(ctx), Icon: "triangle-alert", Href: vm.Proj.Base() + "/incidentes"})
 				</div>
 			</header>
 			@vrevision.LivePoller(vm.Proj.Base()+"/verificacion/vivo", "#verificacion-vivo", vm.Proj.Base()+"/eventos")
@@ -46,7 +48,7 @@ templ VerifyLive(vm VerifyVM) {
 	<div id="verificacion-vivo" class="vivo">
 		@vrevision.StatusStatic(*vm.Proj, *vm.Status)
 		if !vm.Verify.Enabled {
-			@ui.EmptyState("El verificador está apagado en este proyecto", "Sin verificador no hay verde ni reversiones automáticas: los cambios entran y nadie corre la batería. Se enciende en [verify] del jig.toml del proyecto.", nil)
+			@ui.EmptyState(textos.CuentasEmpresaVerifApagado.T(ctx), textos.CuentasEmpresaVerifApagadoNota.T(ctx), nil)
 		} else {
 			@verifyOutcome(vm)
 			@verifyNow(vm)
@@ -74,15 +76,15 @@ templ VerifyLive(vm VerifyVM) {
 }
 
 templ verifyNow(vm VerifyVM) {
-	<dl class="vivo-datos" aria-label="Estado del verde">
+	<dl class="vivo-datos" aria-label={ textos.CuentasEmpresaVerifEstadoVerde.T(ctx) }>
 		<div>
 			<dt>{ "@verde" }</dt>
 			<dd>
 				if vm.Verify.Green != nil {
 					<a class="mono" href={ templ.SafeURL(vm.Proj.Base() + "/cambio/" + strconv.FormatUint(vm.Verify.Green.Tx, 10)) }>{ "@" + strconv.FormatUint(vm.Verify.Green.Tx, 10) }</a>
-					<small>{ vbase.ScopeTxt(vm.Verify.Green.Scope) } · @ui.TimeEl(vm.GreenAge)</small>
+					<small>{ scopeText(ctx, vm.Verify.Green.Scope) } · @ui.TimeEl(vm.GreenAge)</small>
 				} else {
-					<span class="mut">ninguno todavía</span>
+					<span class="mut">{ textos.CuentasEmpresaVerifNingunoTodavia.T(ctx) }</span>
 				}
 			</dd>
 		</div>
@@ -92,80 +94,80 @@ templ verifyNow(vm VerifyVM) {
 				if vm.Verify.GreenFull != nil {
 					<a class="mono" href={ templ.SafeURL(vm.Proj.Base() + "/cambio/" + strconv.FormatUint(vm.Verify.GreenFull.Tx, 10)) }>{ "@" + strconv.FormatUint(vm.Verify.GreenFull.Tx, 10) }</a>
 				} else {
-					<span class="mut">ninguno</span>
+					<span class="mut">{ textos.CuentasEmpresaVerifNingunoVerde.T(ctx) }</span>
 				}
 			</dd>
 		</div>
 		<div>
-			<dt>Sin probar</dt>
+			<dt>{ textos.CuentasEmpresaVerifSinProbar.T(ctx) }</dt>
 			<dd>
 				{ vbase.Burbuja(vm.Verify.Unverified) }
 				if vm.Verify.Unfull != vm.Verify.Unverified {
-					<small>{ vbase.Burbuja(vm.Verify.Unfull) } sin la batería completa</small>
+					<small>{ textos.CuentasEmpresaVerifSinCompleta.T(ctx, vm.Verify.Unfull) }</small>
 				}
 				if u := vm.Verify.Untested; u != nil {
 					<small>
 						if vbase.JigUnreachable(ctx) && (u.Reason == "no_runner" || u.Reason == "no_matching_runner") {
-							{ "aquí todavía no se pueden conectar máquinas de pruebas" + sinceComma(u.SinceMs) }
+							{ textos.CuentasEmpresaVerifNoMaquinas.T(ctx) + sinceComma(ctx, u.SinceMs) }
 						} else {
-							{ untestedReason(u.Reason) + sinceComma(u.SinceMs) }
+							{ untestedReason(ctx, u.Reason) + sinceComma(ctx, u.SinceMs) }
 						}
 						if u.SinceMs > 0 {
 							@ui.TimeEl(time.UnixMilli(u.SinceMs))
 						}
 					</small>
 					if vm.User != nil && !vbase.JigUnreachable(ctx) {
-						<small><a href={ templ.SafeURL(vbase.MachinesPath) }>Tus runners</a></small>
+						<small><a href={ templ.SafeURL(vbase.MachinesPath) }>{ textos.CuentasEmpresaVerifTusRunners.T(ctx) }</a></small>
 					}
 				}
 			</dd>
 		</div>
 		<div>
-			<dt>Corrida</dt>
+			<dt>{ textos.CuentasEmpresaVerifCorrida.T(ctx) }</dt>
 			<dd>
 				if vm.Cancel != nil {
 					if vm.Cancel.Stopping {
-						@ui.PillIcon("aviso", "loader", "deteniéndose")
+						@ui.PillIcon("aviso", "loader", textos.CuentasEmpresaVerifDeteniendose.T(ctx))
 					} else {
-						@ui.PillIcon("neutro", "x", "cancelada")
+						@ui.PillIcon("neutro", "x", textos.CuentasEmpresaVerifCancelada.T(ctx))
 					}
 					<small>
 						if vm.Cancel.Who != "" {
-							por { vm.Cancel.Who } ·
+							{ textos.CuentasEmpresaVerifPor.T(ctx, vm.Cancel.Who) } ·
 						}
 						@ui.TimeEl(vm.Cancel.At)
 					</small>
-					<small>no cuenta como fallo</small>
+					<small>{ textos.CuentasEmpresaVerifNoCuenta.T(ctx) }</small>
 				} else if vm.Running {
-					@ui.PillIcon("accion", "loader", "en marcha")
+					@ui.PillIcon("accion", "loader", textos.CuentasEmpresaVerifPillEnMarcha.T(ctx))
 					if !vm.RunSince.IsZero() {
-						<small>desde @ui.TimeEl(vm.RunSince)</small>
+						<small>{ textos.CuentasEmpresaVerifDesdeHora.T(ctx) } @ui.TimeEl(vm.RunSince)</small>
 					}
 				} else if vm.LastRun != nil {
 					if vm.LastRun.OK {
-						@ui.PillIcon("ok", "circle-check", "última en verde")
+						@ui.PillIcon("ok", "circle-check", textos.CuentasEmpresaVerifUltimaVerde.T(ctx))
 					} else {
-						@ui.PillIcon("peligro", "circle-x", "última en rojo")
+						@ui.PillIcon("peligro", "circle-x", textos.CuentasEmpresaVerifUltimaRoja.T(ctx))
 					}
 					<small>{ vm.LastRun.Duration } · @ui.TimeEl(vm.LastRun.At)</small>
 				} else {
-					<span class="mut">ninguna</span>
+					<span class="mut">{ textos.CuentasEmpresaVerifNingunaCorrida.T(ctx) }</span>
 				}
 			</dd>
 		</div>
 		<div>
-			<dt>Modo</dt>
-			<dd>{ modoLabel(vm.Mode) }</dd>
+			<dt>{ textos.CuentasEmpresaVerifModo.T(ctx) }</dt>
+			<dd>{ modoLabel(ctx, vm.Mode) }</dd>
 		</div>
 		<div>
-			<dt>Tiempo roto, en total</dt>
+			<dt>{ textos.CuentasEmpresaVerifTiempoRoto.T(ctx) }</dt>
 			<dd>
 				{ vm.BrokenTot }
 				<small>
 					if vm.Verify.Stats.Incidents > 0 {
-						{ vbase.Burbuja(vm.Verify.Stats.Incidents) } incidentes ·
+						{ textos.CuentasEmpresaVerifNumIncidentes.T(ctx, vm.Verify.Stats.Incidents) }
 					}
-					{ vbase.Burbuja(vm.Verify.Stats.Reverts) } reversiones
+					{ textos.CuentasEmpresaVerifNumReversiones.T(ctx, vm.Verify.Stats.Reverts) }
 				</small>
 			</dd>
 		</div>
@@ -176,44 +178,44 @@ templ verifyNow(vm VerifyVM) {
 templ verifyOutcome(vm VerifyVM) {
 	switch vm.Outcome {
 		case "cancelada":
-			@ui.Flash("ok", "Corrida cancelada. No cuenta como fallo, no se revierte nada y el verde no se mueve.")
+			@ui.Flash("ok", textos.CuentasEmpresaVerifFlashCancelada.T(ctx))
 		case "nada":
-			@ui.Flash("aviso", "No había ninguna corrida en marcha: ya había terminado.")
+			@ui.Flash("aviso", textos.CuentasEmpresaVerifFlashNada.T(ctx))
 	}
 }
 
 // verifyCancel pide confirmación antes de detener la corrida. Lo desplegado no se cierra con la actualización en vivo.
 templ verifyCancel(vm VerifyVM) {
 	<details id="cancelar-corrida" class="cancelar-corrida" data-recuerda>
-		<summary>Cancelar la corrida</summary>
+		<summary>{ textos.CuentasEmpresaVerifCancelarCorrida.T(ctx) }</summary>
 		<form method="post" action={ templ.SafeURL(vm.Proj.Base() + "/verificacion/cancelar") } hx-disabled-elt="find button">
 			<p>
-				Se detiene lo que el verificador está ejecutando ahora. No cuenta como fallo, no se revierte nada y el verde no se mueve.
+				{ textos.CuentasEmpresaVerifSeDetiene.T(ctx) }
 				if vm.Mode == "manual" {
-					No se vuelve a lanzar sola: alguien tendrá que pedir otra
+					{ textos.CuentasEmpresaVerifNoSeRelanza.T(ctx) }
 					if vbase.JigFolders(ctx) {
-						con «jig verify --now».
+						{ textos.CuentasEmpresaVerifConVerifyNow.T(ctx) }
 					} else {
-						a mano.
+						{ textos.CuentasEmpresaVerifAMano.T(ctx) }
 					}
 				}
 			</p>
 			<div class="form-acciones">
-				@ui.Button(ui.ButtonProps{Variant: "peligro", Label: "Sí, cancelar la corrida", Icon: "x", Type: "submit", Small: true})
-				<span class="htmx-indicator mut" role="status">Deteniendo…</span>
+				@ui.Button(ui.ButtonProps{Variant: "peligro", Label: textos.CuentasEmpresaVerifSiCancelar.T(ctx), Icon: "x", Type: "submit", Small: true})
+				<span class="htmx-indicator mut" role="status">{ textos.CuentasEmpresaVerifDeteniendo.T(ctx) }</span>
 			</div>
 		</form>
 	</details>
 }
 
-func modoLabel(m string) string {
+func modoLabel(ctx context.Context, m string) string {
 	switch m {
 	case "manual":
-		return "manual (se corre a pedido)"
+		return textos.CuentasEmpresaVerifModoManual.T(ctx)
 	case "idle":
-		return "al quedar en calma"
+		return textos.CuentasEmpresaVerifModoCalma.T(ctx)
 	case "continuous":
-		return "continuo"
+		return textos.CuentasEmpresaVerifModoContinuo.T(ctx)
 	case "":
 		return "—"
 	}
@@ -224,54 +226,54 @@ templ verifyIncident(vm VerifyVM) {
 	<section class="incidente" aria-labelledby="inc-t">
 		<header class="incidente-cab">
 			@ui.Icon("triangle-alert")
-			<h2 id="inc-t">El tronco está roto desde hace { vm.Incident.Broken }</h2>
-			<span class="mut">Incidente #{ strconv.FormatInt(vm.Incident.ID, 10) } · { vbase.Plural(vm.Incident.Runs, "corrida", "corridas") }</span>
+			<h2 id="inc-t">{ textos.CuentasEmpresaVerifRotoDesde.T(ctx, vm.Incident.Broken) }</h2>
+			<span class="mut">{ textos.CuentasEmpresaVerifIncidenteNum.T(ctx, vm.Incident.ID) } · { textos.CuentasEmpresaVerifCorridas.T(ctx, vm.Incident.Runs) }</span>
 		</header>
-		<p>{ vm.Incident.Explain() }</p>
-		<p><b>Qué hacer:</b> arréglalo en un cambio nuevo. Los demás cambios siguen entrando. { vm.NextRun(vbase.JigFolders(ctx)) }</p>
+		<p>{ vm.Incident.ExplainIn(ctx) }</p>
+		<p><b>{ textos.CuentasEmpresaVerifQueHacer.T(ctx) }</b> { textos.CuentasEmpresaVerifArreglalo.T(ctx) } { vm.NextRunIn(ctx, vbase.JigFolders(ctx)) }</p>
 		if vm.Incident.ShowSummary() {
 			<p class="incidente-resumen mono">{ vm.Incident.Summary }</p>
 		}
 		if len(vm.Incident.Fails) > 0 {
-			<h3>Pruebas que fallan ({ strconv.Itoa(len(vm.Incident.Fails)) })</h3>
+			<h3>{ textos.CuentasEmpresaVerifFallan.T(ctx, len(vm.Incident.Fails)) }</h3>
 			@failList(vm.Proj.Base(), vm.Incident.Fails[:min(len(vm.Incident.Fails), failsShown)])
 			if len(vm.Incident.Fails) > failsShown {
 				<details id="inc-fallos" data-recuerda>
-					<summary>Ver las otras { strconv.Itoa(len(vm.Incident.Fails) - failsShown) }</summary>
+					<summary>{ textos.CuentasEmpresaVerifVerOtras.T(ctx, len(vm.Incident.Fails)-failsShown) }</summary>
 					@failList(vm.Proj.Base(), vm.Incident.Fails[failsShown:])
 				</details>
 			}
 		}
 		if len(vm.Incident.Suspects) > 0 {
-			<h3>Cambios sospechosos ({ strconv.Itoa(len(vm.Incident.Suspects)) }), del más probable al menos</h3>
+			<h3>{ textos.CuentasEmpresaVerifSospechosos.T(ctx, len(vm.Incident.Suspects)) }</h3>
 			@suspectList(vm, 0, min(len(vm.Incident.Suspects), suspectsShown))
 			if len(vm.Incident.Suspects) > suspectsShown {
 				<details id="inc-sospechosos" data-recuerda>
-					<summary>Ver los otros { strconv.Itoa(len(vm.Incident.Suspects) - suspectsShown) }</summary>
+					<summary>{ textos.CuentasEmpresaVerifVerOtros.T(ctx, len(vm.Incident.Suspects)-suspectsShown) }</summary>
 					@suspectList(vm, suspectsShown, len(vm.Incident.Suspects))
 				</details>
 			}
 		}
 		<footer class="incidente-pie">
 			if vm.Incident.Claimed {
-				@ui.PillIcon("info", "users", "lo lleva "+ui.NombreVisible(vm.Incident.OwnerName))
+				@ui.PillIcon("info", "users", textos.CuentasEmpresaVerifLoLleva.T(ctx, ui.NombreVisible(vm.Incident.OwnerName)))
 				if vm.Incident.Stale {
-					@ui.PillIcon("aviso", "eye", "sin señales")
+					@ui.PillIcon("aviso", "eye", textos.CuentasEmpresaVerifSinSenales.T(ctx))
 					if vm.Incident.CanClaim {
 						<form method="post" action={ templ.SafeURL(vm.Proj.Base() + "/verificacion/incidente/" + strconv.FormatInt(vm.Incident.ID, 10) + "/tomar") }>
-							@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Tomar el relevo", Icon: "check", Type: "submit", Small: true})
+							@ui.Button(ui.ButtonProps{Variant: "secundario", Label: textos.CuentasEmpresaVerifRelevo.T(ctx), Icon: "check", Type: "submit", Small: true})
 						</form>
 					}
 				}
 			} else {
-				@ui.PillIcon("aviso", "eye", "sin dueño")
+				@ui.PillIcon("aviso", "eye", textos.CuentasEmpresaVerifSinDueno.T(ctx))
 				if vm.Incident.CanClaim {
 					<form method="post" action={ templ.SafeURL(vm.Proj.Base() + "/verificacion/incidente/" + strconv.FormatInt(vm.Incident.ID, 10) + "/tomar") }>
-						@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Tomar el incidente", Icon: "check", Type: "submit", Small: true})
+						@ui.Button(ui.ButtonProps{Variant: "secundario", Label: textos.CuentasEmpresaVerifTomar.T(ctx), Icon: "check", Type: "submit", Small: true})
 					</form>
 				}
 			}
-			<a href={ templ.SafeURL(vm.Proj.Base() + "/incidentes/" + strconv.FormatInt(vm.Incident.ID, 10)) }>Línea de tiempo y notas</a>
+			<a href={ templ.SafeURL(vm.Proj.Base() + "/incidentes/" + strconv.FormatInt(vm.Incident.ID, 10)) }>{ textos.CuentasEmpresaVerifLineaTiempo.T(ctx) }</a>
 		</footer>
 	</section>
 }
@@ -285,7 +287,7 @@ templ failList(base string, fails []jigd.TestFailure) {
 					<span class="mut"> { f.File }:{ strconv.Itoa(f.Line) }</span>
 				}
 				if f.Flaky {
-					<span class="mut"> (inestable)</span>
+					<span class="mut"> { textos.CuentasEmpresaVerifInestableFila.T(ctx) }</span>
 				}
 			</li>
 		}
@@ -303,7 +305,7 @@ templ suspectList(vm VerifyVM, from, to int) {
 					@ui.TimeEl(vm.Incident.Suspects[i].At)
 				}
 				if i == 0 && vm.Incident.Reason != "multiple_culprits" {
-					@ui.Pill("peligro", "culpable más probable")
+					@ui.Pill("peligro", textos.CuentasEmpresaVerifCulpable.T(ctx))
 				}
 			</li>
 		}
@@ -311,7 +313,7 @@ templ suspectList(vm VerifyVM, from, to int) {
 }
 
 templ verifyHeld(vm VerifyVM) {
-	@ui.Panel(ui.PanelProps{Title: "Reversiones retenidas: decide una persona"}) {
+	@ui.Panel(ui.PanelProps{Title: textos.CuentasEmpresaVerifRetenidas.T(ctx)}) {
 		<ul class="reversiones" role="list">
 			for _, h := range vm.Held {
 				<li class="reversion">
@@ -321,13 +323,13 @@ templ verifyHeld(vm VerifyVM) {
 						<span>{ h.Motive }</span>
 						@ui.TimeEl(h.At)
 					</p>
-					<p>{ h.Why() } { h.State() }</p>
+					<p>{ h.Why(ctx) } { h.State(ctx) }</p>
 					if len(h.Tests) > 0 {
-						<p class="mut">Pruebas que fallan</p>
+						<p class="mut">{ textos.CuentasEmpresaVerifPruebasFallan.T(ctx) }</p>
 						@failList(vm.Proj.Base(), Failures(h.Tests, nil))
 					}
 					if len(h.Said) > 0 {
-						<p class="mut">Lo que dijo jig</p>
+						<p class="mut">{ textos.CuentasEmpresaVerifDijoJig.T(ctx) }</p>
 						for _, said := range h.Said {
 							<p class="reversion-resumen mono">{ said }</p>
 						}
@@ -335,7 +337,7 @@ templ verifyHeld(vm VerifyVM) {
 					if h.CanAct {
 						@retenidoActions(vm, h)
 					} else {
-						<p class="mut">Lo decide quien puede entrar cambios en el proyecto.</p>
+						<p class="mut">{ textos.CuentasEmpresaVerifDecide.T(ctx) }</p>
 					}
 				</li>
 			}
@@ -347,27 +349,27 @@ templ verifyHeld(vm VerifyVM) {
 // no da a nadie: se hace en la máquina del servidor.
 templ retenidoActions(vm VerifyVM, h RetenidoVM) {
 	if h.Back != "" {
-		<p>Mira <a class="mono" href={ templ.SafeURL(vm.Proj.Base() + "/cambio/" + strconv.FormatUint(h.BackBy, 10)) }>{ "@" + strconv.FormatUint(h.BackBy, 10) }</a>. Si lo que vuelve a traer rompe las pruebas, entra un arreglo. Si es una falsa alarma, descarta la sospecha.</p>
+		<p>{ textos.CuentasEmpresaVerifMira.T(ctx) } <a class="mono" href={ templ.SafeURL(vm.Proj.Base() + "/cambio/" + strconv.FormatUint(h.BackBy, 10)) }>{ "@" + strconv.FormatUint(h.BackBy, 10) }</a>{ textos.CuentasEmpresaVerifSiRompe.T(ctx) }</p>
 	} else {
-		<p>Mira el cambio. Si es el culpable, reviértelo o entra un arreglo. Si es una falsa alarma, descarta la sospecha.</p>
+		<p>{ textos.CuentasEmpresaVerifMiraCambio.T(ctx) }</p>
 	}
 	<p class="reversion-acciones">
 		if h.RevertHref != "" {
-			@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Revertir @" + strconv.FormatUint(h.Tx, 10), Href: h.RevertHref, Small: true})
+			@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: textos.CuentasEmpresaVerifRevertir.T(ctx, h.Tx), Href: h.RevertHref, Small: true})
 		}
 		if vbase.JigFolders(ctx) && h.Back == "" {
-			<span class="mut">Con jig:</span>
-			<code>{ "jig revert @" + strconv.FormatUint(h.Tx, 10) + " --reason \"motivo\"" }</code>
+			<span class="mut">{ textos.CuentasEmpresaVerifConJig.T(ctx) }</span>
+			<code>{ "jig revert @" + strconv.FormatUint(h.Tx, 10) + " --reason \"" + textos.CuentasEmpresaVerifMotivoEjemplo.T(ctx) + "\"" }</code>
 		}
 	</p>
 	<p class="reversion-acciones">
-		<span class="mut">Descartar, en la máquina del servidor:</span>
-		<code>{ "jig verify --dismiss @" + strconv.FormatUint(h.Tx, 10) + " \"motivo\" --project " + vm.Proj.Project.JigdProject }</code>
+		<span class="mut">{ textos.CuentasEmpresaVerifDescartarEn.T(ctx) }</span>
+		<code>{ "jig verify --dismiss @" + strconv.FormatUint(h.Tx, 10) + " \"" + textos.CuentasEmpresaVerifMotivoEjemplo.T(ctx) + "\" --project " + vm.Proj.Project.JigdProject }</code>
 	</p>
 }
 
 templ verifyReverts(vm VerifyVM) {
-	@ui.Panel(ui.PanelProps{Title: "Reversiones y cómo recuperarlas"}) {
+	@ui.Panel(ui.PanelProps{Title: textos.CuentasEmpresaVerifReversiones.T(ctx)}) {
 		<ul class="reversiones" role="list">
 			for _, r := range vm.Reverts {
 				<li class="reversion">
@@ -381,11 +383,11 @@ templ verifyReverts(vm VerifyVM) {
 						<p class="mut reversion-resumen mono">{ r.Summary }</p>
 					}
 					<p class="reversion-acciones">
-						<a href={ templ.SafeURL(vm.Proj.Base() + "/cambio/" + strconv.FormatUint(r.RevertTx, 10)) }>Informe de la reversión</a>
+						<a href={ templ.SafeURL(vm.Proj.Base() + "/cambio/" + strconv.FormatUint(r.RevertTx, 10)) }>{ textos.CuentasEmpresaVerifInforme.T(ctx) }</a>
 						if r.FixTx != 0 {
-							@ui.PillIcon("ok", "check", "arreglado en @"+strconv.FormatUint(r.FixTx, 10))
+							@ui.PillIcon("ok", "check", textos.CuentasEmpresaVerifArreglado.T(ctx, r.FixTx))
 						} else if r.Reapply != "" && vbase.JigFolders(ctx) {
-							<span class="mut">Recuperarlo:</span>
+							<span class="mut">{ textos.CuentasEmpresaVerifRecuperarlo.T(ctx) }</span>
 							<code>{ r.Reapply }</code>
 						}
 					</p>
@@ -396,32 +398,32 @@ templ verifyReverts(vm VerifyVM) {
 }
 
 templ verifyRuns(vm VerifyVM) {
-	@ui.Panel(ui.PanelProps{Title: "Corridas"}) {
+	@ui.Panel(ui.PanelProps{Title: textos.CuentasEmpresaVerifPanelCorridas.T(ctx)}) {
 		if vm.Quality != "" {
-			<p class="mut panel-nota">{ vm.Quality }. jig guarda las últimas { vbase.Burbuja(vm.RunsKept) } corridas.</p>
+			<p class="mut panel-nota">{ vm.Quality }. { textos.CuentasEmpresaVerifGuarda.T(ctx, vm.RunsKept) }</p>
 		}
 		if len(vm.Runs) == 0 {
-			<p class="mut">Todavía no hay corridas.</p>
+			<p class="mut">{ textos.CuentasEmpresaVerifSinCorridas.T(ctx) }</p>
 		} else {
 			<ul class="corridas" role="list">
 				for _, r := range vm.Runs {
 					<li>
 						if r.OK {
-							@ui.PillIcon("ok", "circle-check", "verde")
+							@ui.PillIcon("ok", "circle-check", textos.CuentasEmpresaVerifVerde.T(ctx))
 						} else {
-							@ui.PillIcon("peligro", "circle-x", "rojo")
+							@ui.PillIcon("peligro", "circle-x", textos.CuentasEmpresaVerifRojo.T(ctx))
 						}
 						<span class="mono">{ "@" + strconv.FormatUint(r.Tip, 10) }</span>
 						<span class="mut reciente-motivo">
-							{ vbase.ScopeTxt(r.Scope) } · { r.Duration }
+							{ scopeText(ctx, r.Scope) } · { r.Duration }
 							if r.To > 0 && r.From != 0 {
-								· cubre { "@" + strconv.FormatUint(r.From, 10) }..{ "@" + strconv.FormatUint(r.To, 10) }
+								{ textos.CuentasEmpresaVerifCubre.T(ctx) } { "@" + strconv.FormatUint(r.From, 10) }..{ "@" + strconv.FormatUint(r.To, 10) }
 							}
 							if r.Fail > 0 {
-								· { vbase.Plural(r.Fail, "fallo", "fallos") }
+								· { textos.CuentasEmpresaVerifFallos.T(ctx, r.Fail) }
 							}
 							if r.Flaky > 0 {
-								· { vbase.Plural(r.Flaky, "inestable", "inestables") }
+								· { textos.CuentasEmpresaVerifInestables.T(ctx, r.Flaky) }
 							}
 						</span>
 						<span class="corrida-hora">@ui.TimeEl(r.At)</span>
@@ -429,27 +431,27 @@ templ verifyRuns(vm VerifyVM) {
 				}
 			</ul>
 			if vm.RunsOlder != "" {
-				<p class="panel-nota"><a href={ templ.SafeURL(vm.RunsOlder) }>Corridas anteriores</a></p>
+				<p class="panel-nota"><a href={ templ.SafeURL(vm.RunsOlder) }>{ textos.CuentasEmpresaVerifAnteriores.T(ctx) }</a></p>
 			}
 		}
 	}
 }
 
 templ verifyTests(vm VerifyVM) {
-	@ui.Panel(ui.PanelProps{Title: "Pruebas que han fallado"}) {
+	@ui.Panel(ui.PanelProps{Title: textos.CuentasEmpresaVerifHanFallado.T(ctx)}) {
 		if len(vm.Tests) >= historiaprueba.JigDa {
-			<p class="mut panel-nota">jig entrega { strconv.Itoa(historiaprueba.JigDa) } como mucho, en orden alfabético: puede haber más.</p>
+			<p class="mut panel-nota">{ textos.CuentasEmpresaVerifJigEntrega.T(ctx, historiaprueba.JigDa) }</p>
 		}
 		if len(vm.Tests) == 0 {
-			<p class="mut">El verificador no da ninguna prueba: solo guarda las que fallan seguidas o han pasado al reintentar.</p>
+			<p class="mut">{ textos.CuentasEmpresaVerifSinPruebas.T(ctx) }</p>
 		} else {
 			<ul class="corridas" role="list">
 				for _, t := range vm.Tests {
 					<li>
 						if t.Unstable {
-							@ui.PillIcon("aviso", "triangle-alert", "inestable")
+							@ui.PillIcon("aviso", "triangle-alert", textos.CuentasEmpresaVerifInestable.T(ctx))
 						} else {
-							@ui.PillIcon("neutro", "circle-x", vbase.Burbuja(t.Fails)+" fallos")
+							@ui.PillIcon("neutro", "circle-x", textos.CuentasEmpresaVerifPruebaFallos.T(ctx, t.Fails))
 						}
 						<a class="mono reciente-motivo" title={ t.Name } href={ templ.SafeURL(vcodigo.TestHref(vm.Proj.Base(), t.Name)) }>{ t.Name }</a>
 						<span class="corrida-hora">@ui.TimeEl(t.Last)</span>
@@ -461,17 +463,17 @@ templ verifyTests(vm VerifyVM) {
 }
 
 templ verifyPast(vm VerifyVM) {
-	@ui.Panel(ui.PanelProps{Title: "Incidentes anteriores"}) {
+	@ui.Panel(ui.PanelProps{Title: textos.CuentasEmpresaVerifIncidentesAnt.T(ctx)}) {
 		<ul class="corridas" role="list">
 			for _, p := range vm.Past {
 				<li>
 					<a class="mono" href={ templ.SafeURL(vm.Proj.Base() + "/incidentes/" + strconv.FormatInt(p.ID, 10)) }>#{ strconv.FormatInt(p.ID, 10) }</a>
 					<span class="reciente-motivo">{ p.Reason }</span>
 					if p.Length != "" {
-						<span class="mut">roto { p.Length }</span>
+						<span class="mut">{ textos.CuentasEmpresaVerifRoto.T(ctx, p.Length) }</span>
 					}
 					if p.ClosedBy != 0 {
-						<span class="mut">cerrado por <a class="mono" href={ templ.SafeURL(vm.Proj.Base() + "/cambio/" + strconv.FormatUint(p.ClosedBy, 10)) }>{ "@" + strconv.FormatUint(p.ClosedBy, 10) }</a></span>
+						<span class="mut">{ textos.CuentasEmpresaVerifCerradoPor.T(ctx) } <a class="mono" href={ templ.SafeURL(vm.Proj.Base() + "/cambio/" + strconv.FormatUint(p.ClosedBy, 10)) }>{ "@" + strconv.FormatUint(p.ClosedBy, 10) }</a></span>
 					}
 					<span class="corrida-hora">@ui.TimeEl(p.Opened)</span>
 				</li>
@@ -481,9 +483,9 @@ templ verifyPast(vm VerifyVM) {
 }
 
 // sinceComma cierra el motivo cuando detrás va desde cuándo; pegado aquí, la coma no queda suelta tras un espacio.
-func sinceComma(sinceMs int64) string {
+func sinceComma(ctx context.Context, sinceMs int64) string {
 	if sinceMs > 0 {
-		return ", desde"
+		return textos.CuentasEmpresaVerifDesde.T(ctx)
 	}
 	return ""
 }

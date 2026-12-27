@@ -1,7 +1,11 @@
 package vadmin
 
 import (
+	"context"
+
 	"jighub/internal/community"
+	"jighub/internal/idioma"
+	"jighub/internal/textos"
 	"jighub/internal/web/ui"
 	"jighub/internal/web/vistas/vbase"
 )
@@ -11,14 +15,14 @@ templ ReportPage(vm ReportFormVM) {
 		<div class="pagina pagina-estrecha">
 			<header class="pagina-cab">
 				<div>
-					<h1>Reportar</h1>
-					<p>Vas a reportar <b>{ vm.What }</b>. { vm.Notice } Un reporte falso o repetido le resta a quien lo hace.</p>
+					<h1>{ textos.OrgDReport.T(ctx) }</h1>
+					<p>{ textos.OrgDYouReport.T(ctx) } <b>{ vm.What }</b>. { vm.Notice } { textos.OrgDFalseReport.T(ctx) }</p>
 					@vbase.ScreenHelp("moderacion")
 				</div>
 			</header>
 			<form class="form" method="post" action={ templ.SafeURL(vm.Action) }>
 				<fieldset class="opciones">
-					<legend>Motivo</legend>
+					<legend>{ textos.ComunMotivo.T(ctx) }</legend>
 					for _, rs := range vm.Reasons {
 						<label class="opcion">
 							<input type="radio" name="motivo" value={ rs.Key } checked?={ rs.Key == vm.Reason }/>
@@ -26,10 +30,10 @@ templ ReportPage(vm ReportFormVM) {
 						</label>
 					}
 				</fieldset>
-				@ui.TextArea(ui.FieldProps{ID: "detalle", Name: "detalle", Label: "Qué pasó", Optional: true, Rows: 5, MaxLength: 2000, Hint: "Una frase basta. Si es un secreto, no lo pegues aquí: di dónde está."})
+				@ui.TextArea(ui.FieldProps{ID: "detalle", Name: "detalle", Label: textos.OrgDWhatHappened.T(ctx), Optional: true, Rows: 5, MaxLength: 2000, Hint: textos.OrgDWhatHappenedHint.T(ctx)})
 				<div class="form-acciones">
-					@ui.Button(ui.ButtonProps{Variant: "peligro", Label: "Enviar el reporte", Icon: "flag", Type: "submit"})
-					@ui.LinkButton(ui.ButtonProps{Variant: "fantasma", Label: "Cancelar", Href: vm.Back})
+					@ui.Button(ui.ButtonProps{Variant: "peligro", Label: textos.OrgDSendReport.T(ctx), Icon: "flag", Type: "submit"})
+					@ui.LinkButton(ui.ButtonProps{Variant: "fantasma", Label: textos.ComunCancelar.T(ctx), Href: vm.Back})
 				</div>
 			</form>
 		</div>
@@ -52,29 +56,29 @@ templ reportCard(vm vbase.ModerationVM, r vbase.ReportRow) {
 				</div>
 				<small class="datos-linea">
 					if r.Reporter != "" {
-						<span>{ "reportó @" + r.Reporter }</span>
+						<span>{ textos.OrgDReportedBy.T(ctx, r.Reporter) }</span>
 					} else {
-						<span>reportado</span>
+						<span>{ textos.OrgDReported.T(ctx) }</span>
 					}
 					if r.Target != "" {
-						<span>{ "de @" + r.Target }</span>
+						<span>{ textos.OrgDFromAccount.T(ctx, r.Target) }</span>
 						if vm.Scope == "instalacion" {
-							<span><a href={ templ.SafeURL("/moderacion?suspender=" + r.Target + "#suspender") }>Suspender a { "@" + r.Target }</a></span>
-							<span><a href={ templ.SafeURL("/moderacion?vaciar=" + r.Target + "#acciones") }>Vaciar su perfil</a></span>
+							<span><a href={ templ.SafeURL("/moderacion?suspender=" + r.Target + "#suspender") }>{ textos.OrgDSuspendAccount.T(ctx, "@"+r.Target) }</a></span>
+							<span><a href={ templ.SafeURL("/moderacion?vaciar=" + r.Target + "#acciones") }>{ textos.OrgDClearTheirProfile.T(ctx) }</a></span>
 						}
 					}
 					if r.Kind == "org" && r.Href != "" && vm.Scope == "instalacion" {
-						<span><a href={ templ.SafeURL("/moderacion?vaciarorg=" + r.Href[1:] + "#acciones") }>Retirar su diseño</a></span>
-						<span><a href={ templ.SafeURL("/moderacion?vaciarpagina=" + r.Href[1:] + "#acciones") }>Retirar imagen y textos</a></span>
+						<span><a href={ templ.SafeURL("/moderacion?vaciarorg=" + r.Href[1:] + "#acciones") }>{ textos.OrgDRemoveItsDesign.T(ctx) }</a></span>
+						<span><a href={ templ.SafeURL("/moderacion?vaciarpagina=" + r.Href[1:] + "#acciones") }>{ textos.OrgDRemoveImageTexts.T(ctx) }</a></span>
 					}
 					if r.Kind == "project" && len(r.Href) > 1 && vm.Scope == "instalacion" {
-						<span><a href={ templ.SafeURL("/moderacion?textos=" + r.Href[1:] + "#acciones") }>Retirar descripción y temas</a></span>
+						<span><a href={ templ.SafeURL("/moderacion?textos=" + r.Href[1:] + "#acciones") }>{ textos.OrgDRemoveDescTopics.T(ctx) }</a></span>
 					}
 					if (r.Kind == "list" || r.Kind == "collection") && r.Href != "" && vm.Scope == "instalacion" {
-						<span><a href={ templ.SafeURL("/moderacion?lista=" + r.Href + "#acciones") }>Retirar su nombre y descripción</a></span>
+						<span><a href={ templ.SafeURL("/moderacion?lista=" + r.Href + "#acciones") }>{ textos.OrgDRemoveNameDesc.T(ctx) }</a></span>
 					}
 					if r.Project != "" {
-						<span>{ "en " + r.Project }</span>
+						<span>{ textos.OrgDInProject.T(ctx, r.Project) }</span>
 					}
 					@ui.TimeEl(r.At)
 				</small>
@@ -83,9 +87,9 @@ templ reportCard(vm vbase.ModerationVM, r vbase.ReportRow) {
 				}
 				if !r.Open {
 					<p class="mut">
-						Cerrado: { resolutionLabel(r.Resolution) }.
+						{ textos.OrgDClosedAs.T(ctx, resolutionLabel(ctx, r.Resolution)) }
 						if r.Note != "" {
-							Nota: { r.Note }
+							{ textos.OrgDNoteIs.T(ctx, r.Note) }
 						}
 					</p>
 				}
@@ -94,7 +98,7 @@ templ reportCard(vm vbase.ModerationVM, r vbase.ReportRow) {
 		if r.Open {
 			<form class="reporte-resolver" method="post" action={ templ.SafeURL(vm.Action + "/" + r.ID + "/resolver") }>
 				<label class="campo">
-					<span class="campo-etiqueta">Qué haces</span>
+					<span class="campo-etiqueta">{ textos.OrgDYourAction.T(ctx) }</span>
 					<select class="entrada" name="resolucion">
 						for _, o := range r.Options {
 							<option value={ o.Key }>{ o.Label }</option>
@@ -107,14 +111,14 @@ templ reportCard(vm vbase.ModerationVM, r vbase.ReportRow) {
 				<label class="campo">
 					<span class="campo-etiqueta">
 						if vm.Scope == "proyecto" {
-							Nota (la lee la persona si la sancionas)
+							{ textos.OrgDNoteIfSanction.T(ctx) }
 						} else {
-							Nota (opcional)
+							{ textos.OrgDNoteOptional.T(ctx) }
 						}
 					</span>
 					<input class="entrada" type="text" name="nota" maxlength="1000"/>
 				</label>
-				@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Cerrar", Small: true, Type: "submit"})
+				@ui.Button(ui.ButtonProps{Variant: "primario", Label: textos.ComunCerrar.T(ctx), Small: true, Type: "submit"})
 			</form>
 		}
 	</li>
@@ -130,16 +134,24 @@ func reasonKind(k string) string {
 	return "neutro"
 }
 
-func resolutionLabel(r string) string {
+func resolutionLabel(ctx context.Context, r string) string {
 	switch r {
 	case "ocultado":
-		return "se ocultó el contenido"
+		return textos.OrgDContentHidden.T(ctx)
 	case "aviso":
-		return "se avisó a la cuenta"
+		return textos.OrgDAccountWarned.T(ctx)
 	case "bloqueo":
-		return "se bloqueó o sancionó a la cuenta"
+		return textos.OrgDAccountBlocked.T(ctx)
 	}
-	return "no hacía falta actuar"
+	return textos.OrgDNoActionNeeded.T(ctx)
+}
+
+// modAppealsLabel es appealsLinkLabel en el idioma de ctx.
+func modAppealsLabel(ctx context.Context, open int) string {
+	if open == 0 {
+		return textos.OrgDAppealsLink.T(ctx)
+	}
+	return textos.OrgDAppealsLinkN.T(ctx, open)
 }
 
 templ ModerationPage(vm vbase.ModerationVM) {
@@ -149,39 +161,39 @@ templ ModerationPage(vm vbase.ModerationVM) {
 				<div>
 					<h1>
 						if vm.Scope == "proyecto" {
-							Moderación de { vm.Ref.Project.Name }
+							{ textos.OrgDModerationOf.T(ctx, vm.Ref.Project.Name) }
 						} else {
-							Moderación de la instalación
+							{ textos.OrgDModerationInst.T(ctx) }
 						}
 					</h1>
 					<p>
 						if vm.Scope == "proyecto" {
-							Lo reportado dentro de este proyecto y las herramientas para actuar: sanciones con apelación, apelaciones, interruptor general y límites de interacción. Una sanción recae en la persona responsable y en todos sus agentes, y le resta reputación.
+							{ textos.OrgDModIntroProject.T(ctx) }
 						} else {
-							Reportes de cuentas y proyectos, y los de seguridad o derechos de cualquier proyecto. La reputación solo se usa para cupos; nunca se muestra en público.
+							{ textos.OrgDModIntroInst.T(ctx) }
 						}
 					</p>
 				</div>
 				if vm.Scope == "instalacion" {
 					<div class="pagina-acciones">
-						@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: appealsLinkLabel(vm.OpenAppeals), Icon: "gavel", Href: "/moderacion/apelaciones"})
+						@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: modAppealsLabel(ctx, vm.OpenAppeals), Icon: "gavel", Href: "/moderacion/apelaciones"})
 					</div>
 				}
 			</header>
 			if vm.Scope == "instalacion" {
 				<p class="mut">
 					if vm.Recent {
-						Solo los reportes de las últimas 24 horas. <a href="/moderacion">Ver todos</a>
+						{ textos.OrgDOnlyLastDay.T(ctx) } <a href="/moderacion">{ textos.OrgDSeeAll.T(ctx) }</a>
 					} else {
-						<a href="/moderacion?desde=24h">Ver solo los de las últimas 24 horas</a>
+						<a href="/moderacion?desde=24h">{ textos.OrgDSeeLastDay.T(ctx) }</a>
 					}
 				</p>
 			}
 			@vbase.TakedownAppeals(vm)
 			<section class="seccion" aria-labelledby="ab-t">
-				<h2 id="ab-t">Abiertos <span class="mut">{ vbase.ItoaC(len(vm.Open)) }</span></h2>
+				<h2 id="ab-t">{ textos.OrgDOpenReports.T(ctx) } <span class="mut">{ vbase.ItoaC(len(vm.Open)) }</span></h2>
 				if len(vm.Open) == 0 {
-					<p class="mut">No hay reportes abiertos.</p>
+					<p class="mut">{ textos.OrgDNoOpenReports.T(ctx) }</p>
 				} else {
 					<ul class="filas" role="list">
 						for _, r := range vm.Open {
@@ -192,8 +204,8 @@ templ ModerationPage(vm vbase.ModerationVM) {
 			</section>
 			if vm.Scope == "proyecto" {
 				<section class="seccion" aria-labelledby="bl-t">
-					<h2 id="bl-t">Sin poder participar <span class="mut">{ vbase.ItoaC(len(vm.Blocks)) }</span></h2>
-					<p class="mut">No pueden participar, abrir discusiones ni destacar el proyecto. Sancionar a un agente sanciona a su responsable y a todos sus agentes.</p>
+					<h2 id="bl-t">{ textos.OrgDCannotParticipate.T(ctx) } <span class="mut">{ vbase.ItoaC(len(vm.Blocks)) }</span></h2>
+					<p class="mut">{ textos.OrgDCannotPartText.T(ctx) }</p>
 					if len(vm.Blocks) > 0 {
 						<ul class="filas" role="list">
 							for _, b := range vm.Blocks {
@@ -208,9 +220,9 @@ templ ModerationPage(vm vbase.ModerationVM) {
 													<span>{ ClipStr(b.Reason, 90) }</span>
 												}
 												if b.Until != nil {
-													<span>{ "hasta " + untilLabel(b.Until) }</span>
+													<span>{ textos.OrgDUntilWhen.T(ctx, untilWhen(ctx, b.Until)) }</span>
 												} else {
-													<span>sin fecha de fin</span>
+													<span>{ textos.OrgDNoEndDate.T(ctx) }</span>
 												}
 												@ui.TimeEl(b.At)
 											</small>
@@ -218,8 +230,8 @@ templ ModerationPage(vm vbase.ModerationVM) {
 									</div>
 									<div class="fila-acciones">
 										<form method="post" action={ templ.SafeURL(vm.Action + "/bloqueos/" + b.ID + "/quitar") }>
-											<input type="hidden" name="nota" value="Levantada por quien modera"/>
-											@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Quitar", Small: true, Type: "submit"})
+											<input type="hidden" name="nota" value={ textos.OrgDLiftedByModerator.En(idioma.ES) }/>
+											@ui.Button(ui.ButtonProps{Variant: "secundario", Label: textos.ComunQuitar.T(ctx), Small: true, Type: "submit"})
 										</form>
 									</div>
 								</li>
@@ -227,12 +239,12 @@ templ ModerationPage(vm vbase.ModerationVM) {
 						</ul>
 					}
 					<details class="editor">
-						<summary class="btn btn-fantasma btn-pequeno">@ui.Icon("gavel")<span>Sancionar a una cuenta</span></summary>
+						<summary class="btn btn-fantasma btn-pequeno">@ui.Icon("gavel")<span>{ textos.OrgDSanctionAccount.T(ctx) }</span></summary>
 						<form class="mod-form" method="post" action={ templ.SafeURL(vm.Action + "/bloqueos") }>
-							@ui.TextInput(ui.FieldProps{ID: "bl-cuenta", Name: "cuenta", Label: "Cuenta", Placeholder: "nombre de usuario", Required: true})
+							@ui.TextInput(ui.FieldProps{ID: "bl-cuenta", Name: "cuenta", Label: textos.ComunCuenta.T(ctx), Placeholder: textos.OrgDUsernameHint.T(ctx), Required: true})
 							<div class="en-linea">
 								<label class="campo campo-corto">
-									<span class="campo-etiqueta">Paso de la escala</span>
+									<span class="campo-etiqueta">{ textos.OrgDScaleStep.T(ctx) }</span>
 									<select class="entrada" name="nivel">
 										for _, st := range vm.Adv.Steps {
 											if vm.Adv.Conduct.Has(st.Key) {
@@ -243,9 +255,9 @@ templ ModerationPage(vm vbase.ModerationVM) {
 								</label>
 								@durationSelect("plazo", "bl-plazo", community.LimitDurations)
 							</div>
-							@ui.TextArea(ui.FieldProps{ID: "bl-nota", Name: "nota", Label: "Nota para la persona", Rows: 3, MaxLength: 1000, Required: true, Hint: "Qué pasó y qué se espera de ahora en adelante. La lee la persona y puede apelar. El plazo solo vale para el límite."})
+							@ui.TextArea(ui.FieldProps{ID: "bl-nota", Name: "nota", Label: textos.OrgDNoteForPerson.T(ctx), Rows: 3, MaxLength: 1000, Required: true, Hint: textos.OrgDNoteForPersonHint.T(ctx)})
 							<div class="form-acciones">
-								@ui.Button(ui.ButtonProps{Variant: "peligro", Label: "Aplicar la sanción", Icon: "gavel", Type: "submit"})
+								@ui.Button(ui.ButtonProps{Variant: "peligro", Label: textos.OrgDApplySanction.T(ctx), Icon: "gavel", Type: "submit"})
 							</div>
 						</form>
 					</details>
@@ -260,7 +272,7 @@ templ ModerationPage(vm vbase.ModerationVM) {
 			}
 			if len(vm.Closed) > 0 {
 				<section class="seccion" aria-labelledby="ce-t">
-					<h2 id="ce-t">Cerrados</h2>
+					<h2 id="ce-t">{ textos.OrgDClosedReports.T(ctx) }</h2>
 					<ul class="filas" role="list">
 						for _, r := range vm.Closed {
 							@reportCard(vm, r)

@@ -15,7 +15,9 @@ import (
 
 	"jighub/internal/accounts"
 	"jighub/internal/audit"
+	"jighub/internal/idioma"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // «Confirma que eres tú» antes de un cambio sensible (docs/CUENTAS-Y-PERMISOS.md). La confirmación vive en la sesión
@@ -60,7 +62,7 @@ func (p Proof) Satisfies(required Proof) bool {
 }
 
 // ErrWeakerProof se devuelve al intentar confirmar con algo más débil que lo que tiene la cuenta.
-var ErrWeakerProof = errors.New("tu cuenta tiene una forma más fuerte de confirmar quién eres: usa esa")
+var ErrWeakerProof = idioma.NuevoError(textos.CuentasEntrarPruebaDebil)
 
 func requiredProof(ctx context.Context, q store.Querier, user uuid.UUID) (Proof, error) {
 	if n, err := q.CountPasskeys(ctx, user); err != nil {
@@ -112,7 +114,7 @@ func (s *Service) Confirm(ctx context.Context, u store.User, token string, proof
 		return "", err
 	}
 	if !proof.Satisfies(required) {
-		s.ConfirmFailed(ctx, u, proof, "método más débil que el de la cuenta", ip)
+		s.ConfirmFailed(ctx, u, proof, "método más débil que el de la cuenta", ip) // idioma: no
 		return "", ErrWeakerProof
 	}
 	next, err := newSessionToken()
@@ -126,17 +128,17 @@ func (s *Service) Confirm(ctx context.Context, u store.User, token string, proof
 		return "", err
 	}
 	if n == 0 {
-		return "", errors.New("tu sesión ya no existe: vuelve a entrar")
+		return "", errSessionGone
 	}
 	audit.New(s.q).Log(ctx, audit.Event{ActorID: u.ID, ActorKind: u.Kind, Action: audit.Confirmed, ResourceKind: "user", ResourceID: u.Handle, IP: ip,
-		Detail: map[string]any{"método": string(proof)}})
+		Detail: map[string]any{"método": string(proof)}}) // idioma: no
 	return next, nil
 }
 
 // ConfirmFailed audita un intento de confirmación que no valió.
 func (s *Service) ConfirmFailed(ctx context.Context, u store.User, proof Proof, why, ip string) {
 	audit.New(s.q).Log(ctx, audit.Event{ActorID: u.ID, ActorKind: u.Kind, Action: audit.ConfirmFailed, ResourceKind: "user", ResourceID: u.Handle, Result: audit.Denied, IP: ip,
-		Detail: map[string]any{"método": string(proof), "motivo": why}})
+		Detail: map[string]any{"método": string(proof), "motivo": why}}) // idioma: no
 }
 
 // RaiseConfirmation se llama al dar de alta un factor dentro de una sesión ya confirmada: la persona acaba de usarlo, así
@@ -168,23 +170,36 @@ func (s *Service) NewProviderConfirm(token, subject, returnTo string, fresh bool
 	return &ProviderConfirm{Session: hash(token), Subject: subject, Since: s.now(), Return: returnTo, Fresh: fresh}
 }
 
+var errSessionGone = idioma.NuevoError(textos.CuentasEntrarSesionPerdida)
+
 // ErrProviderConfirm envuelve el motivo por el que la vuelta del proveedor no confirma nada.
-var ErrProviderConfirm = errors.New("no pudimos confirmar que eres tú")
+var ErrProviderConfirm = errors.New(textos.CuentasEntrarNoConfirmado.En(idioma.ES))
+
+// providerConfirmError es ErrProviderConfirm con su motivo. No tiene Texto(): se escribe entero con Mensaje.
+type providerConfirmError struct{ why idioma.Texto }
+
+func (e providerConfirmError) Error() string { return e.Mensaje(enEspanol) }
+func (e providerConfirmError) Unwrap() error { return ErrProviderConfirm }
+
+// Mensaje es el error en el idioma de ctx.
+func (e providerConfirmError) Mensaje(ctx context.Context) string {
+	return textos.CuentasEntrarNoConfirmado.T(ctx) + ": " + e.why.T(ctx)
+}
 
 // FinishProviderConfirm confirma la sesión si el proveedor devolvió a la misma persona y, donde se puede exigir, acaba de
 // identificarla. Quien llama ya verificó la respuesta del proveedor.
 func (s *Service) FinishProviderConfirm(ctx context.Context, u store.User, token string, pc ProviderConfirm, subject string, authTime time.Time, ip string) (string, error) {
-	reject := func(why string) (string, error) {
-		s.ConfirmFailed(ctx, u, ProofProvider, why, ip)
-		return "", fmt.Errorf("%w: %s", ErrProviderConfirm, why)
+	reject := func(why idioma.Texto) (string, error) {
+		s.ConfirmFailed(ctx, u, ProofProvider, why.En(idioma.ES), ip)
+		return "", providerConfirmError{why}
 	}
 	switch {
 	case string(pc.Session) != string(hash(token)):
-		return reject("la confirmación empezó en otra sesión")
+		return reject(textos.CuentasEntrarConfirmacionOtra)
 	case subject == "" || subject != pc.Subject:
-		return reject("el proveedor devolvió otra cuenta distinta de la tuya")
+		return reject(textos.CuentasEntrarOtraIdentidad)
 	case pc.Fresh && (authTime.IsZero() || authTime.Before(pc.Since.Add(-reauthSkew))):
-		return reject("el proveedor no volvió a identificarte")
+		return reject(textos.CuentasEntrarNoReidentificado)
 	}
 	return s.Confirm(ctx, u, token, ProofProvider, ip)
 }
@@ -213,14 +228,14 @@ func (s *Service) BeginConfirmPasskey(ctx context.Context, user uuid.UUID, token
 func (s *Service) FinishConfirmPasskey(ctx context.Context, ceremony uuid.UUID, u store.User, token, ip string, r *http.Request) (string, error) {
 	row, err := s.q.TakeCeremony(ctx, store.TakeCeremonyParams{ID: ceremony, Kind: "confirmar"})
 	if err != nil || row.UserID == nil || *row.UserID != u.ID {
-		return "", &accounts.Error{Kind: accounts.KindInvalid, Msg: "la ceremonia venció o no es tuya: empieza de nuevo"}
+		return "", cuentaFija(accounts.Error{Kind: accounts.KindInvalid}, textos.CuentasEntrarCeremoniaAjena)
 	}
 	var d confirmData
 	if err := json.Unmarshal(row.Data, &d); err != nil {
 		return "", err
 	}
 	if string(d.Bound) != string(hash(token)) {
-		return "", &accounts.Error{Kind: accounts.KindInvalid, Msg: "la ceremonia empezó en otra sesión: empieza de nuevo"}
+		return "", cuentaFija(accounts.Error{Kind: accounts.KindInvalid}, textos.CuentasEntrarCeremoniaOtra)
 	}
 	wu, err := s.loadUser(ctx, u.ID)
 	if err != nil {
@@ -228,7 +243,7 @@ func (s *Service) FinishConfirmPasskey(ctx context.Context, ceremony uuid.UUID, 
 	}
 	cred, err := s.wa.FinishLogin(wu, d.Session, r)
 	if err != nil {
-		s.ConfirmFailed(ctx, u, ProofPasskey, "passkey no verificada", ip)
+		s.ConfirmFailed(ctx, u, ProofPasskey, "passkey no verificada", ip) // idioma: no
 		return "", fmt.Errorf("%w: %w", ErrPasskey, err)
 	}
 	credJSON, _ := json.Marshal(cred)

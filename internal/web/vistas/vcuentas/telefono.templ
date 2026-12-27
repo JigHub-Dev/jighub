@@ -1,6 +1,7 @@
 package vcuentas
 
 import (
+	"jighub/internal/textos"
 	"jighub/internal/web/static"
 	"jighub/internal/web/ui"
 	"jighub/internal/web/vistas/vbase"
@@ -13,24 +14,24 @@ templ PhonePage(vm PhoneVM) {
 		<div class="pagina pagina-estrecha">
 			<header class="pagina-cab">
 				<div>
-					<h1>Teléfono</h1>
-					<p>Avisos cuando algo se rompe, un agente te pregunta o se atasca, te piden revisar o aprobar, o te mencionan.</p>
+					<h1>{ textos.CuentasConectarTelefono.T(ctx) }</h1>
+					<p>{ textos.CuentasConectarAvisosCuando.T(ctx) }</p>
 				</div>
 			</header>
 			@vbase.SettingsTabs("telefono")
 			if vm.Key == "" {
-				<p class="mut">Los avisos en el teléfono están apagados en esta instalación. Los enciende quien la administra.</p>
+				<p class="mut">{ textos.CuentasConectarApagadosEnInstalacion.T(ctx) }</p>
 			} else {
 				<section class="seccion" aria-labelledby="tel-este" data-telefono data-clave={ vm.Key }>
-					<h2 id="tel-este">Este dispositivo</h2>
-					<p class="mut" data-telefono-estado role="status">Comprobando este dispositivo…</p>
-					<button type="button" class="btn btn-primario" data-telefono-activar hidden>Activar avisos aquí</button>
-					<p class="mut">Los avisos pasan cifrados por el servicio de tu navegador (Google, Mozilla, Apple o Microsoft). <a href="/ayuda/telefono">Cómo funciona</a></p>
+					<h2 id="tel-este">{ textos.CuentasConectarEsteDispositivo.T(ctx) }</h2>
+					<p class="mut" data-telefono-estado role="status">{ textos.CuentasConectarComprobando.T(ctx) }</p>
+					<button type="button" class="btn btn-primario" data-telefono-activar hidden>{ textos.CuentasConectarActivarAqui.T(ctx) }</button>
+					<p class="mut">{ textos.CuentasConectarPasanCifrados.T(ctx) } <a href="/ayuda/telefono">{ textos.CuentasConectarComoFunciona.T(ctx) }</a></p>
 				</section>
 				<section class="seccion" aria-labelledby="tel-lista">
-					<h2 id="tel-lista">Dispositivos con avisos</h2>
+					<h2 id="tel-lista">{ textos.CuentasConectarDispositivosConAvisos.T(ctx) }</h2>
 					if len(vm.Devices) == 0 {
-						<p class="mut">Ninguno todavía. Abre esta página en el teléfono que quieras usar y activa los avisos.</p>
+						<p class="mut">{ textos.CuentasConectarNingunoTodavia.T(ctx) }</p>
 					}
 					for _, d := range vm.Devices {
 						@phoneDevice(d)
@@ -45,46 +46,49 @@ templ PhonePage(vm PhoneVM) {
 templ phoneDevice(d PhoneDevice) {
 	<section class="seccion" aria-labelledby={ "tel-" + d.ID }>
 		<h3 id={ "tel-" + d.ID } data-telefono-huella={ d.Print } data-telefono-sin-sesion?={ d.NoSession }>{ d.Name }</h3>
-		<p class="mut">Activado @ui.TimeEl(d.Created)</p>
+		<p class="mut">
+			{ textos.CuentasConectarActivado.T(ctx) }
+			@ui.TimeEl(d.Created)
+		</p>
 		if d.NoSession {
-			<p><strong>Sin sesión: no recibe.</strong> Entra en jighub desde ese dispositivo; lo que elegiste aquí se conserva.</p>
+			<p><strong>{ textos.CuentasConectarSinSesionNoRecibe.T(ctx) }</strong> { textos.CuentasConectarEntraDesdeEse.T(ctx) }</p>
 		}
 		<form method="post" action={ templ.SafeURL("/ajustes/telefono/" + d.ID) } class="ajustes-avisos">
 			<fieldset>
-				<legend>Qué llega</legend>
-				<label class="marca-fila"><input type="checkbox" name="rotos" value="1" checked?={ d.Broken }/> Algo se rompió</label>
-				<label class="marca-fila"><input type="checkbox" name="revision" value="1" checked?={ d.Review }/> Te piden revisión o aprobación, o hay novedades en lo que sigues</label>
-				<label class="marca-fila"><input type="checkbox" name="menciones" value="1" checked?={ d.Mentions }/> Te mencionan</label>
-				<label class="marca-fila"><input type="checkbox" name="preguntas" value="1" checked?={ d.Questions }/> Un agente te pregunta</label>
-				<label class="marca-fila"><input type="checkbox" name="atascados" value="1" checked?={ d.AgentStuck }/> Un agente tuyo dice que está atascado</label>
-				<label class="marca-fila"><input type="checkbox" name="parados" value="1" checked?={ d.AgentIdle }/> Un agente tuyo lleva rato sin actividad</label>
-				<label class="marca-fila"><input type="checkbox" name="enjambre" value="1" checked?={ d.SwarmStall }/> El enjambre de un proyecto se atasca</label>
-				<label class="marca-fila"><input type="checkbox" name="topes" value="1" checked?={ d.Limits }/> Un tope o un presupuesto para o avisa</label>
-				<label class="marca-fila"><input type="checkbox" name="cola_vacia" value="1" checked?={ d.QueueDrained }/> La cola de agentes de un proyecto se queda sin tareas</label>
+				<legend>{ textos.CuentasConectarQueLlega.T(ctx) }</legend>
+				<label class="marca-fila"><input type="checkbox" name="rotos" value="1" checked?={ d.Broken }/> { textos.CuentasConectarAlgoSeRompio.T(ctx) }</label>
+				<label class="marca-fila"><input type="checkbox" name="revision" value="1" checked?={ d.Review }/> { textos.CuentasConectarTePidenRevision.T(ctx) }</label>
+				<label class="marca-fila"><input type="checkbox" name="menciones" value="1" checked?={ d.Mentions }/> { textos.CuentasConectarTeMencionan.T(ctx) }</label>
+				<label class="marca-fila"><input type="checkbox" name="preguntas" value="1" checked?={ d.Questions }/> { textos.CuentasConectarAgentePregunta.T(ctx) }</label>
+				<label class="marca-fila"><input type="checkbox" name="atascados" value="1" checked?={ d.AgentStuck }/> { textos.CuentasConectarAgenteAtascado.T(ctx) }</label>
+				<label class="marca-fila"><input type="checkbox" name="parados" value="1" checked?={ d.AgentIdle }/> { textos.CuentasConectarAgenteParado.T(ctx) }</label>
+				<label class="marca-fila"><input type="checkbox" name="enjambre" value="1" checked?={ d.SwarmStall }/> { textos.CuentasConectarEnjambreAtascado.T(ctx) }</label>
+				<label class="marca-fila"><input type="checkbox" name="topes" value="1" checked?={ d.Limits }/> { textos.CuentasConectarTopeOPresupuesto.T(ctx) }</label>
+				<label class="marca-fila"><input type="checkbox" name="cola_vacia" value="1" checked?={ d.QueueDrained }/> { textos.CuentasConectarColaVacia.T(ctx) }</label>
 			</fieldset>
 			<fieldset>
-				<legend>Horas de silencio</legend>
-				<label class="campo-fila">Desde <input type="time" class="entrada" name="desde" value={ d.QuietFrom }/></label>
-				<label class="campo-fila">Hasta <input type="time" class="entrada" name="hasta" value={ d.QuietTo }/></label>
-				<p class="mut">Hora de { d.TZ }. Lo que llegue en ese rato sale junto al terminar. Deja las dos vacías para recibir a cualquier hora.</p>
+				<legend>{ textos.CuentasConectarHorasDeSilencio.T(ctx) }</legend>
+				<label class="campo-fila">{ textos.CuentasConectarHoraDesde.T(ctx) } <input type="time" class="entrada" name="desde" value={ d.QuietFrom }/></label>
+				<label class="campo-fila">{ textos.CuentasConectarHoraHasta.T(ctx) } <input type="time" class="entrada" name="hasta" value={ d.QuietTo }/></label>
+				<p class="mut">{ textos.CuentasConectarHoraDe.T(ctx, d.TZ) }</p>
 			</fieldset>
 			<fieldset>
-				<legend>Pantalla bloqueada</legend>
-				<label class="marca-fila"><input type="checkbox" name="texto" value="1" checked?={ d.ShowText }/> El aviso dice de qué trata</label>
-				<p class="mut">Apagado, solo dice la clase de aviso. Encendido, quien mire el teléfono puede leer el título.</p>
+				<legend>{ textos.CuentasConectarPantallaBloqueada.T(ctx) }</legend>
+				<label class="marca-fila"><input type="checkbox" name="texto" value="1" checked?={ d.ShowText }/> { textos.CuentasConectarAvisoDiceDeQue.T(ctx) }</label>
+				<p class="mut">{ textos.CuentasConectarSoloLaClase.T(ctx) }</p>
 			</fieldset>
 			<div class="form-acciones">
-				@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Guardar", Type: "submit", Attrs: templ.Attributes{"aria-label": "Guardar lo que llega a " + d.Name}})
+				@ui.Button(ui.ButtonProps{Variant: "secundario", Label: textos.ComunGuardar.T(ctx), Type: "submit", Attrs: templ.Attributes{"aria-label": textos.CuentasConectarGuardarLoQueLlega.T(ctx, d.Name)}})
 			</div>
 		</form>
 		<div class="form-acciones">
 			if !d.NoSession {
 				<form method="post" action={ templ.SafeURL("/ajustes/telefono/" + d.ID + "/probar") }>
-					@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Enviar aviso de prueba", Type: "submit", Small: true, Attrs: templ.Attributes{"aria-label": "Enviar aviso de prueba a " + d.Name}})
+					@ui.Button(ui.ButtonProps{Variant: "secundario", Label: textos.CuentasConectarEnviarPrueba.T(ctx), Type: "submit", Small: true, Attrs: templ.Attributes{"aria-label": textos.CuentasConectarEnviarPruebaA.T(ctx, d.Name)}})
 				</form>
 			}
 			<form method="post" action={ templ.SafeURL("/ajustes/telefono/" + d.ID + "/quitar") }>
-				@ui.Button(ui.ButtonProps{Variant: "fantasma", Label: "Quitar", Type: "submit", Small: true, Attrs: templ.Attributes{"aria-label": "Quitar " + d.Name}})
+				@ui.Button(ui.ButtonProps{Variant: "fantasma", Label: textos.ComunQuitar.T(ctx), Type: "submit", Small: true, Attrs: templ.Attributes{"aria-label": textos.CuentasConectarQuitarNombre.T(ctx, d.Name)}})
 			</form>
 		</div>
 	</section>

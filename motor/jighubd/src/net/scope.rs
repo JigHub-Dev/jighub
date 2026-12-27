@@ -89,10 +89,12 @@ pub(crate) fn class_of(op: &str) -> Option<Class> {
         | "trunk_blobs" | "freezes" | "task_list" => Class::Read,
         "job_submit" | "job_status" | "job_cancel" => Class::Jobs,
         "blob_missing" | "blob_put" => Class::Land,
-        "runner_list" | "notices" => Class::Read,
+        "runner_list" | "notices" | crate::enganche::BUSCAR => Class::Read,
         "runner_claim" | "runner_heartbeat" | "job_tree" | "blob_get" | "runner_result" => {
             Class::Run
         }
+        // Many reads at once, for a program of this machine: no network answers it.
+        "read_batch" => Class::Admin,
         "runner_revoke" => Class::Runners,
         "token_revoke" => Class::Tokens,
         "runner_allow" | "project_group" => Class::Admin,
@@ -148,9 +150,7 @@ pub(crate) fn class_of_request(op: &str, args: &serde_json::Value) -> Option<Cla
             "git_bundle_put" | "git_bundle_apply" | "history_missing" | "history_put"
             | "history_pack" | "history_apply" | "push_apply",
             _,
-        )
-            if args.get("new").and_then(serde_json::Value::as_bool) == Some(true) =>
-        {
+        ) if args.get("new").and_then(serde_json::Value::as_bool) == Some(true) => {
             Some(Class::Create)
         }
         // Rebuilding an index is work of the server, not a look at it.
@@ -190,14 +190,15 @@ pub(crate) fn anonymous_cost(op: &str, args: &serde_json::Value) -> Option<u32> 
         "show" if flag("diff") => 3,
         "projects" | "show" | "tree" | "derivatives" | "markers" => 1,
         // A text search reads every record: what it costs a member.
-        "log" if ["text", "task"]
-            .iter()
-            .any(|k| args.get(k).is_some_and(|v| !v.is_null())) =>
+        "log"
+            if ["text", "task"]
+                .iter()
+                .any(|k| args.get(k).is_some_and(|v| !v.is_null())) =>
         {
             20
         }
         "log" => 2,
-        "cat" if flag("inline") => 4,
+        "cat" if flag("inline") || flag("no_copy") => 4,
         "cat" => 1,
         "diff" if flag("all") => 60,
         "diff" => 3,
@@ -220,13 +221,13 @@ pub(crate) fn read_cost(op: &str, args: &serde_json::Value) -> u32 {
         "approval" if given("diff") => 3,
         "log" if given("text") => 20,
         "log" if crate::dossier::logq::wants_query(&crate::util::Args(args)) => 10,
-        "search" | "stats" => 10,
+        "search" | "stats" | crate::enganche::BUSCAR => 10,
         "git_bundle" if given("offset") => 4,
         "git_bundle" => 10,
         "trunk_records" | "trunk_tree" | "trunk_blobs" => 4,
         "diff" | "why" | "blame" => anonymous_cost(op, args).unwrap_or(0),
         "show" if given("diff") => anonymous_cost(op, args).unwrap_or(0),
-        "cat" if given("inline") || given("offset") => 4,
+        "cat" if given("inline") || given("offset") || given("no_copy") => 4,
         _ => 0,
     }
 }
@@ -265,10 +266,7 @@ pub(crate) fn permits(scopes: &[String], class: Class, op: &str, at: Where<'_>) 
 
 /// By project, the only trunks a request for `op` may write, for the projects whose `scopes` name
 /// trunks one by one and grant nothing wider. The append point of the trunk asks, whatever `op` is.
-pub(crate) fn trunk_limit<'a>(
-    scopes: &'a [String],
-    op: &str,
-) -> BTreeMap<&'a str, Vec<&'a str>> {
+pub(crate) fn trunk_limit<'a>(scopes: &'a [String], op: &str) -> BTreeMap<&'a str, Vec<&'a str>> {
     // `project:<p>:approve` is the class that decides approvals: it widens nothing here.
     let what = if op == "approve" { "land" } else { op };
     let mut limit = BTreeMap::new();
@@ -528,11 +526,23 @@ mod tests {
         assert!(!permits(&one, Class::Land, "blob_put", Where::Global));
         assert!(!permits(&one, Class::Trunk, "graft", at));
         assert!(!permits(&one, Class::Read, "log", at));
-        for op in ["land", "revert", "graft", "approve", "trunk_close", "a_new_one"] {
+        for op in [
+            "land",
+            "revert",
+            "graft",
+            "approve",
+            "trunk_close",
+            "a_new_one",
+        ] {
             let limit = trunk_limit(&one, op);
             assert_eq!(limit["demo"], ["v1", "propuesta/ana-1"], "{op}");
         }
-        for whole in ["project:demo:land", "all:land", "project:demo:admin", "all:*"] {
+        for whole in [
+            "project:demo:land",
+            "all:land",
+            "project:demo:admin",
+            "all:*",
+        ] {
             let both = s(&["project:demo:land:v1", whole]);
             assert!(trunk_limit(&both, "land").is_empty(), "{whole}");
         }

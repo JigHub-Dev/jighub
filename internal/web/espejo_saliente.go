@@ -8,9 +8,11 @@ import (
 
 	"jighub/internal/accounts"
 	"jighub/internal/authz"
+	"jighub/internal/idioma"
 	"jighub/internal/motivo"
 	"jighub/internal/onboarding"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 	"jighub/internal/web/vistas/vcodigo"
 )
@@ -38,16 +40,16 @@ func (s *Server) pushOffered(ctx context.Context, ref vbase.ProjectRef) bool {
 	return ok && err == nil
 }
 
-func pushPill(m store.ProjectPushMirror, running bool) (kind, label string) {
+func pushPill(ctx context.Context, m store.ProjectPushMirror, running bool) (kind, label string) {
 	switch {
 	case m.Status == onboarding.MirrorPaused:
-		return "aviso", "Parado"
+		return "aviso", textos.EntregaBPildoraParado.T(ctx)
 	case running:
-		return "accion", "Enviando"
+		return "accion", textos.EntregaBPildoraEnviando.T(ctx)
 	case m.Error != "":
-		return "peligro", "Último intento falló"
+		return "peligro", textos.EntregaBPildoraFallo.T(ctx)
 	}
-	return "ok", "Activo"
+	return "ok", textos.EntregaBPildoraActivo.T(ctx)
 }
 
 func (s *Server) pushVM(r *http.Request, base vbase.ProjectSettingsVM, ref vbase.ProjectRef) (vcodigo.PushMirrorVM, error) {
@@ -58,31 +60,31 @@ func (s *Server) pushVM(r *http.Request, base vbase.ProjectSettingsVM, ref vbase
 		return vm, err
 	}
 	if no {
-		vm.Off = onboarding.PushForbidden
+		vm.Off = textos.EntregaBEnvioProhibido.T(ctx)
 	}
 	if err := s.onb.PushMirrorsHere(ctx); err != nil {
 		var ae *accounts.Error
 		if !errors.As(err, &ae) {
 			return vm, err
 		}
-		vm.Off = ae.Msg
+		vm.Off = textos.EntregaAMensaje(ctx, err)
 	}
 	m, ok, err := s.onb.PushMirrorOf(ctx, ref.Project.ID)
 	if err != nil || !ok {
 		return vm, err
 	}
-	m.Error = motivo.Limpio(m.Error)
+	m.Error = textos.EntregaEGuardado(ctx, textos.EntregaBEnvioGuardado(ctx, motivo.Limpio(m.Error)))
 	vm.Enabled, vm.M = true, m
 	vm.Paused = m.Status == onboarding.MirrorPaused
 	vm.Running = m.RunningSince.Valid && time.Since(m.RunningSince.Time) < time.Hour
-	vm.Pill, vm.PillLabel = pushPill(m, vm.Running)
+	vm.Pill, vm.PillLabel = pushPill(ctx, m, vm.Running)
 	vm.LastSent = m.LastSentAt.Time
 	vm.BySSH = onboarding.IsSSH(m.Url)
 	if vm.BySSH {
 		if vm.PublicKey, _, err = s.onb.DeployKey(ctx, ref.Project.ID); err != nil {
 			return vm, err
 		}
-		vm.KeyPlace, vm.KeyHref = onboarding.DeployKeyPlace(m.Url)
+		vm.KeyPlace, vm.KeyHref = onboarding.DeployKeyPlaceIn(ctx, m.Url)
 	}
 	return vm, nil
 }
@@ -91,7 +93,7 @@ func (s *Server) pushPage(w http.ResponseWriter, r *http.Request, ref vbase.Proj
 	if !s.onbReady(w, r) {
 		return
 	}
-	base, _, ok := s.settingsBase(w, r, ref, u, "envio", "Envío a git")
+	base, _, ok := s.settingsBase(w, r, ref, u, "envio", textos.EntregaBEnvioAGit.T(r.Context()))
 	if !ok {
 		return
 	}
@@ -101,7 +103,7 @@ func (s *Server) pushPage(w http.ResponseWriter, r *http.Request, ref vbase.Proj
 	}
 	vm, err := s.pushVM(r, base, ref)
 	if err != nil {
-		s.fail(w, r, http.StatusInternalServerError, "No se pudo leer el envío", "Es un fallo nuestro; inténtalo de nuevo.")
+		s.fail(w, r, http.StatusInternalServerError, textos.EntregaBEnvioNoLeido.T(r.Context()), textos.EntregaBFalloNuestro.T(r.Context()))
 		return
 	}
 	s.render(w, r, http.StatusOK, vcodigo.PushMirrorPage(vm))
@@ -114,14 +116,14 @@ func (s *Server) pushEnable(w http.ResponseWriter, r *http.Request, ref vbase.Pr
 	}
 	m, err := s.onb.EnablePushMirror(r.Context(), c, onboarding.PushMirrorRequest{Project: ref.Project, URL: formVal(r, "url"), Branch: formVal(r, "rama"),
 		Token: formVal(r, "token"), AllowSecrets: allowedSecrets(r)})
-	if s.claveStop(w, r, ref, u, err, "Envío a git", ref.Base()+"/ajustes/envio") {
+	if s.claveStop(w, r, ref, u, err, textos.EntregaBEnvioAGit.T(r.Context()), ref.Base()+"/ajustes/envio") {
 		return
 	}
-	enabled := "Envío configurado: el primero ya está en la cola."
+	enabled := textos.EntregaBEnvioConfigurado.T(r.Context())
 	if m.PauseReason == onboarding.PauseKey {
-		enabled = "Envío guardado. Añade la clave pública al destino, con permiso de escritura, y pulsa «Reintentar»."
+		enabled = textos.EntregaBEnvioAnadeClave.T(r.Context())
 	}
-	s.finish(w, r, ref.Base()+"/ajustes/envio", err, enabled)
+	s.finish(w, r, ref.Base()+"/ajustes/envio", textos.EntregaAVisto(r.Context(), err), enabled)
 }
 
 func (s *Server) pushRetry(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
@@ -130,10 +132,10 @@ func (s *Server) pushRetry(w http.ResponseWriter, r *http.Request, ref vbase.Pro
 		return
 	}
 	err := s.onb.RetryPushMirror(r.Context(), c, ref.Project, formVal(r, "token"), allowedSecrets(r)...)
-	if s.claveStop(w, r, ref, u, err, "Envío a git", ref.Base()+"/ajustes/envio") {
+	if s.claveStop(w, r, ref, u, err, textos.EntregaBEnvioAGit.T(r.Context()), ref.Base()+"/ajustes/envio") {
 		return
 	}
-	s.finish(w, r, ref.Base()+"/ajustes/envio", err, "Envío pedido.")
+	s.finish(w, r, ref.Base()+"/ajustes/envio", textos.EntregaAVisto(r.Context(), err), textos.EntregaBEnvioPedido.T(r.Context()))
 }
 
 func (s *Server) pushDisable(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
@@ -146,17 +148,17 @@ func (s *Server) pushDisable(w http.ResponseWriter, r *http.Request, ref vbase.P
 	if err == nil && !s.pushOffered(r.Context(), ref) { // donde ya no se ofrece, esa pantalla no existe
 		to = ref.Base() + "/ajustes"
 	}
-	s.finish(w, r, to, err, "Envío apagado y credencial borrada. Lo ya enviado sigue en el destino: retira allí el acceso si ya no hace falta.")
+	s.finish(w, r, to, textos.EntregaAVisto(r.Context(), err), textos.EntregaBEnvioApagado.T(r.Context()))
 }
 
 func init() {
-	for k, v := range map[string]string{
-		onboarding.ActPushEnabled:  "Configuró el envío a un repositorio externo",
-		onboarding.ActPushSent:     "Envió código a un repositorio externo",
-		onboarding.ActPushRetried:  "Reintentó el envío a un repositorio externo",
-		onboarding.ActPushPaused:   "Se paró el envío a un repositorio externo",
-		onboarding.ActPushDisabled: "Apagó el envío a un repositorio externo",
+	for k, v := range map[string]idioma.Texto{
+		onboarding.ActPushEnabled:  textos.EntregaBAuditEnvioPuso,
+		onboarding.ActPushSent:     textos.EntregaBAuditEnvioEnvio,
+		onboarding.ActPushRetried:  textos.EntregaBAuditEnvioReintento,
+		onboarding.ActPushPaused:   textos.EntregaBAuditEnvioParo,
+		onboarding.ActPushDisabled: textos.EntregaBAuditEnvioApago,
 	} {
-		vbase.AuditLabels[k] = v
+		vbase.AuditText(k, v)
 	}
 }

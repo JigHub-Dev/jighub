@@ -10,6 +10,7 @@ package revert
 //   - Una ruta que tocan elegidos posteriores y también otros: no se sabe hasta revertir los de encima, y se dice así.
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -23,10 +24,12 @@ import (
 	"time"
 	"unicode"
 
+	"jighub/internal/idioma"
 	"jighub/internal/jigd"
 	"jighub/internal/motivo"
 	"jighub/internal/proposals"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // MaxBatch es cuántos cambios se revierten como mucho de una vez.
@@ -34,6 +37,9 @@ const MaxBatch = 20
 
 // maxSelection es lo más largo que se lee de una selección escrita.
 const maxSelection = 1000
+
+// OutOfTime es por qué se para un lote que no cupo en un envío: se sigue sin preguntar nada.
+const OutOfTime = "Se acabó el tiempo de este envío: repite con la misma selección y sigue por donde iba."
 
 // batchBudget es hasta cuándo se empiezan reversiones nuevas dentro de un envío: cada una puede compilar antes de entrar.
 const batchBudget = 100 * time.Second
@@ -74,6 +80,21 @@ type Step struct {
 	New      uint64
 	Approval string
 	Note     string
+	// said es Note en el idioma de quien lo lee (NoteIn); nil si no hay traducción.
+	said func(context.Context) string
+}
+
+// NoteIn es Note en el idioma de ctx.
+func (s Step) NoteIn(ctx context.Context) string {
+	if s.said == nil {
+		return s.Note
+	}
+	return s.said(ctx)
+}
+
+// say apunta la nota: en español, que es lo que lee la API, y con ello cómo se dice en la web.
+func (s *Step) say(said func(context.Context) string) {
+	s.Note, s.said = said(idioma.Con(context.Background(), "es")), said
 }
 
 // Batch es un lote: su vista previa o su resultado.
@@ -107,22 +128,25 @@ func (b Batch) Ready() int {
 }
 
 // Blocker dice por qué el lote no se puede confirmar; vacío si se puede.
-func (b Batch) Blocker() string {
+func (b Batch) Blocker() string { return b.BlockerIn(idioma.Con(context.Background(), "es")) }
+
+// BlockerIn es Blocker en el idioma de ctx.
+func (b Batch) BlockerIn(ctx context.Context) string {
 	for _, s := range b.Steps {
 		if s.State == StepRefused {
-			return fmt.Sprintf("@%d no se puede revertir desde aquí: quítalo de la selección.", s.Tx)
+			return textos.RevisionTroncoLoteNoDesdeAqui.T(ctx, s.Tx)
 		}
 	}
 	for _, s := range b.Steps {
 		if s.State == StepRevert && len(s.Clashes) > 0 {
-			return fmt.Sprintf("@%d choca con lo que entró después y el lote se pararía ahí. Añade esos cambios a la selección o quita @%d.", s.Tx, s.Tx)
+			return textos.RevisionTroncoLoteChoca.T(ctx, s.Tx, s.Tx)
 		}
 	}
 	if b.Ready() == 0 {
 		if b.Count(StepPending) > 0 {
-			return "No queda nada que revertir hasta que se apruebe o se rechace lo que está esperando."
+			return textos.RevisionTroncoLoteEsperando.T(ctx)
 		}
-		return "No queda nada que revertir: el tronco ya no tiene lo que pusieron esos cambios."
+		return textos.RevisionTroncoLoteNada.T(ctx)
 	}
 	return ""
 }
@@ -176,18 +200,20 @@ func (b Batch) Seen() string {
 }
 
 // ErrChanged dice que el tronco cambió entre la vista previa y la confirmación: no se escribió nada.
-var ErrChanged = &Error{Status: http.StatusConflict, Code: "preview_changed", Msg: "El tronco cambió desde la vista previa. No se revirtió nada: revísala otra vez y confirma."}
+var ErrChanged = &Error{Status: http.StatusConflict, Code: "preview_changed", said: textos.RevisionTroncoLoteCambio.T,
+	Msg: textos.RevisionTroncoLoteCambio.En(idioma.ES)}
 
 // CodeBlocked es el código de un lote que no se puede confirmar tal como está.
 const CodeBlocked = "batch_blocked"
 
 // ParseSelection lee «@12 @15, 20..23» (también «20-23») y devuelve los @N sin repetir, del más nuevo al más viejo.
 func ParseSelection(in string) ([]uint64, error) {
-	bad := func(format string, a ...any) ([]uint64, error) {
-		return nil, failf(http.StatusUnprocessableEntity, "invalid", format, a...)
+	bad := func(said func(context.Context) string) ([]uint64, error) {
+		return nil, says(http.StatusUnprocessableEntity, "invalid", said)
 	}
+	tooMany := func(ctx context.Context) string { return textos.RevisionTroncoSeleccionMaximo.T(ctx, MaxBatch) }
 	if len(in) > maxSelection {
-		return bad("La selección es demasiado larga.")
+		return bad(textos.RevisionTroncoSeleccionLarga.T)
 	}
 	num := func(s string) (uint64, bool) {
 		n, err := strconv.ParseUint(strings.TrimPrefix(s, "@"), 10, 64)
@@ -205,13 +231,13 @@ func ParseSelection(in string) ([]uint64, error) {
 		a, okA := num(from)
 		b, okB := num(to)
 		if !okA || !okB {
-			return bad("No se entiende «%s». Escribe cambios como @12 @15 o un rango como @20..@23, sin espacios dentro del rango.", part)
+			return bad(func(ctx context.Context) string { return textos.RevisionTroncoSeleccionNoSeEntiende.T(ctx, part) })
 		}
 		if a > b {
 			a, b = b, a
 		}
 		if b-a >= MaxBatch {
-			return bad("De una vez se revierten como mucho %d cambios.", MaxBatch)
+			return bad(tooMany)
 		}
 		for i := range b - a + 1 {
 			if n := a + i; !slices.Contains(out, n) {
@@ -219,11 +245,11 @@ func ParseSelection(in string) ([]uint64, error) {
 			}
 		}
 		if len(out) > MaxBatch {
-			return bad("De una vez se revierten como mucho %d cambios.", MaxBatch)
+			return bad(tooMany)
 		}
 	}
 	if len(out) == 0 {
-		return bad("Elige al menos un cambio.")
+		return bad(textos.RevisionTroncoSeleccionVacia.T)
 	}
 	slices.Sort(out)
 	slices.Reverse(out)
@@ -246,6 +272,8 @@ type records struct {
 	project string
 	tip     uint64
 	seen    map[uint64]jigd.Record
+	// own son las reversiones (y reversiones de reversiones) de los cambios que se miran: lo de cada uno, no de otros.
+	own map[uint64]bool
 }
 
 func (r *records) get(ctx context.Context, tx uint64) (jigd.Record, error) {
@@ -257,7 +285,7 @@ func (r *records) get(ctx context.Context, tx uint64) (jigd.Record, error) {
 		return jigd.Record{}, err
 	}
 	if len(log.Records) == 0 || log.Records[0].Tx != tx {
-		return jigd.Record{}, failf(http.StatusNotFound, "not_found", "@%d no existe en el tronco.", tx)
+		return jigd.Record{}, says(http.StatusNotFound, "not_found", func(ctx context.Context) string { return textos.RevisionTroncoCambioNoExiste.T(ctx, tx) })
 	}
 	r.tip, r.seen[tx] = log.Tip, log.Records[0]
 	return log.Records[0], nil
@@ -270,6 +298,9 @@ func (r *records) undoneBy(ctx context.Context, rec jigd.Record) (uint64, error)
 	}
 	first, x, live := *rec.RevertedBy, *rec.RevertedBy, true
 	for range MaxBatch {
+		if r.own != nil {
+			r.own[x] = true
+		}
 		next, err := r.get(ctx, x)
 		if err != nil {
 			return 0, err
@@ -285,8 +316,7 @@ func (r *records) undoneBy(ctx context.Context, rec jigd.Record) (uint64, error)
 	return first, nil
 }
 
-// waiting son las reversiones que ya esperan aprobación: @N revertido → aprobación. Se reconocen por el final que jig pone al
-// motivo.
+// waiting son las reversiones que ya esperan aprobación: @N revertido → aprobación.
 func (s Service) waiting(ctx context.Context, project string) (map[uint64]string, error) {
 	list, err := s.JD.Approvals(ctx, project)
 	if err != nil {
@@ -297,15 +327,8 @@ func (s Service) waiting(ctx context.Context, project string) (map[uint64]string
 		if a.State != "pending" && a.State != "approved" {
 			continue
 		}
-		_, tail, found := strings.Cut(a.Motive, " (revierte @")
-		for found {
-			num, rest, closed := strings.Cut(tail, ")")
-			if closed && rest == "" {
-				if tx, err := strconv.ParseUint(num, 10, 64); err == nil {
-					out[tx] = a.ID
-				}
-			}
-			_, tail, found = strings.Cut(tail, " (revierte @")
+		if tx := a.RevertOf(); tx != 0 {
+			out[tx] = a.ID
 		}
 	}
 	return out, nil
@@ -315,7 +338,7 @@ func (s Service) waiting(ctx context.Context, project string) (map[uint64]string
 func (s Service) PreviewMany(ctx context.Context, p store.Project, txs []uint64, u store.User) (Batch, error) {
 	ctx = signed(s.on(ctx), u)
 	project := p.JigdProject
-	rs := &records{jd: s.JD, project: project, seen: map[uint64]jigd.Record{}}
+	rs := &records{jd: s.JD, project: project, seen: map[uint64]jigd.Record{}, own: map[uint64]bool{}}
 	b := Batch{Trunk: s.Trunk, Steps: make([]Step, len(txs))}
 	at := make(map[uint64]int, len(txs))
 	for i, tx := range txs {
@@ -338,7 +361,8 @@ func (s Service) PreviewMany(ctx context.Context, p store.Project, txs []uint64,
 		}
 		rec := rs.seen[st.Tx]
 		if rec.Parent == 0 || rec.Kind.Type == "import" || rec.Kind.Type == "origin" {
-			st.State, st.Note = StepRefused, "Es el primer cambio del proyecto: no hay un estado anterior al que volver."
+			st.State = StepRefused
+			st.say(textos.RevisionTroncoRevertirPrimerCambio.T)
 			continue
 		}
 		if of := rec.Kind.Of; rec.Kind.Type == "revert" && of != nil && rec.RevertedBy == nil {
@@ -384,7 +408,10 @@ func (s Service) PreviewMany(ctx context.Context, p store.Project, txs []uint64,
 		if err != nil {
 			var je *jigd.Error
 			if errors.As(err, &je) && (je.Code == "InvalidArgument" || je.Code == "BlockedPath" || je.Code == "CaseCollision") {
-				st.State, st.Note = StepRefused, "jig rechazó la reversión: "+motivo.Limpio(je.Message)
+				st.State = StepRefused
+				st.say(func(ctx context.Context) string {
+					return textos.RevisionTroncoJigRechazoReversion.T(ctx, motivo.Limpio(je.Message))
+				})
 				continue
 			}
 			return Batch{}, err
@@ -404,6 +431,10 @@ func (s Service) PreviewMany(ctx context.Context, p store.Project, txs []uint64,
 				}
 				continue
 			}
+			// Lo ya deshecho y lo que lo deshizo, sumados, no cambian nada: no son «de otros».
+			if chosen && (b.Steps[j].State == StepAlready || b.Steps[j].State == StepCancels) || !chosen && rs.own[l.Tx] {
+				continue
+			}
 			st.Later = append(st.Later, l)
 			for _, path := range l.Paths {
 				others[path] = true
@@ -415,7 +446,7 @@ func (s Service) PreviewMany(ctx context.Context, p store.Project, txs []uint64,
 			}
 		}
 		if !r.Clean && len(r.Conflicts) == 0 {
-			return Batch{}, errors.New("jigd dice que la reversión choca y no dice en qué archivos")
+			return Batch{}, errors.New("jigd dice que la reversión choca y no dice en qué archivos") // idioma: no (fallo de jig, va al registro)
 		}
 		certain := slices.DeleteFunc(slices.Clone(r.Conflicts), func(c jigd.Conflict) bool { return above[c.Path] })
 		st.Clashes = clashes(certain)
@@ -481,6 +512,10 @@ type ManyInput struct {
 	Charge func() bool
 	// Done se llama tras cada reversión que jig aceptó (entró o quedó retenida), antes de seguir con la siguiente.
 	Done func(Step)
+	// Before se llama antes de pedirle a jig cada reversión; con error no se intenta y el lote se para ahí.
+	Before func(Step) error
+	// Budget es hasta cuándo se empiezan reversiones nuevas; 0: batchBudget.
+	Budget time.Duration
 }
 
 // ApplyMany revierte el lote del más nuevo al más viejo y se para en el primero que jig no entre: lo que ya entró se queda, y la
@@ -493,17 +528,24 @@ func (s Service) ApplyMany(ctx context.Context, p store.Project, u store.User, i
 	if in.Seen != "" && in.Seen != b.Seen() {
 		return b, ErrChanged
 	}
-	if msg := b.Blocker(); msg != "" {
-		return b, failf(http.StatusConflict, CodeBlocked, "%s No se revirtió nada.", msg)
+	if b.Blocker() != "" {
+		return b, says(http.StatusConflict, CodeBlocked, func(ctx context.Context) string {
+			return textos.RevisionTroncoLoteNoSeRevirtio.T(ctx, b.BlockerIn(ctx))
+		})
 	}
 	if mass := b.Braked(); mass != nil && !in.AllowMassDelete {
 		return b, mass
 	}
+	return s.applyBatch(ctx, p, u, b, in), nil
+}
+
+// applyBatch entra los pasos de una vista previa que ya se comprobó.
+func (s Service) applyBatch(ctx context.Context, p store.Project, u store.User, b Batch, in ManyInput) Batch {
 	ctx = context.WithoutCancel(ctx) // empezado el lote, se termina aunque quien lo pidió se vaya
 	start := time.Now()
 	held := map[string]uint64{}
 	var stopped uint64
-	why := ""
+	var why func(context.Context) string
 	for i := range b.Steps {
 		st := &b.Steps[i]
 		switch st.State {
@@ -521,15 +563,26 @@ func (s Service) ApplyMany(ctx context.Context, p store.Project, u store.User, i
 				continue
 			}
 			switch {
-			case time.Since(start) > batchBudget:
-				stopped, why = st.Tx, "Se acabó el tiempo de este envío: repite con la misma selección y sigue por donde iba."
+			case time.Since(start) > cmp.Or(in.Budget, batchBudget):
+				stopped, why = st.Tx, textos.RevisionTroncoLoteSinTiempo.T
 			case in.Charge != nil && !in.Charge():
-				stopped, why = st.Tx, "Has hecho muchos cambios seguidos: espera unos minutos y repite con la misma selección."
+				stopped, why = st.Tx, textos.RevisionTroncoLoteDemasiados.T
 			}
 		}
 		if stopped != 0 {
-			st.State, st.By, st.Note = StepNotTried, stopped, why
+			st.State, st.By = StepNotTried, stopped
+			if why != nil {
+				st.say(why)
+			}
 			continue
+		}
+		if in.Before != nil {
+			if err := in.Before(*st); err != nil {
+				stopped, why = st.Tx, failure(ctx, err)
+				st.State, st.By = StepNotTried, stopped
+				st.say(why)
+				continue
+			}
 		}
 		out, err := s.Apply(ctx, p, Plan{Tx: st.Tx}, u, in.Reason, in.Key, in.AllowMassDelete)
 		var own *Error
@@ -537,7 +590,8 @@ func (s Service) ApplyMany(ctx context.Context, p store.Project, u store.User, i
 		case errors.As(err, &own) && own.Code == CodeNothing:
 			st.State = StepAlready
 		case err != nil:
-			st.State, st.Note, stopped = StepFailed, failure(ctx, err), st.Tx
+			st.State, stopped = StepFailed, st.Tx
+			st.say(failure(ctx, err))
 			if own != nil && own.person { // a la persona hay que pedirle todos los que quedan, no solo este
 				var left []uint64
 				for _, x := range b.Steps[i:] {
@@ -545,7 +599,7 @@ func (s Service) ApplyMany(ctx context.Context, p store.Project, u store.User, i
 						left = append(left, x.Tx)
 					}
 				}
-				st.Note = askPerson(own.ask, p.Slug, s.Trunk, left).Msg
+				st.Note, st.said = askPerson(own.ask, p.Slug, s.Trunk, left).Msg, nil
 			}
 		case out.Pending:
 			st.State, st.Approval = StepPending, out.Approval
@@ -557,14 +611,14 @@ func (s Service) ApplyMany(ctx context.Context, p store.Project, u store.User, i
 			in.Done(*st)
 		}
 	}
-	return b, nil
+	return b
 }
 
 // failure es lo que se le dice a la persona de una reversión que no entró.
-func failure(ctx context.Context, err error) string {
+func failure(ctx context.Context, err error) func(context.Context) string {
 	if e := Explain(err); e != nil {
-		return e.Msg
+		return e.MsgIn
 	}
 	slog.ErrorContext(ctx, "no se pudo revertir dentro de un lote", "error", err)
-	return "jig no contestó bien. Si la reversión llegó a entrar, al repetir saldrá como ya revertida."
+	return textos.RevisionTroncoReversionSinRespuesta.T
 }

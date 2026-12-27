@@ -270,7 +270,7 @@ func (s *Runs) advance(ctx context.Context, p store.Project, d Definition, tx ui
 		if old.State != RunQueued {
 			continue
 		}
-		if err := s.revoke(ctx, p, old, fmt.Sprintf("La sustituyó una más nueva, sobre @%d.", tx)); err != nil {
+		if err := s.revoke(ctx, p, old, fmt.Sprintf("La sustituyó una más nueva, sobre @%d.", tx)); err != nil { // idioma: no (se guarda en la ejecución)
 			return err
 		}
 	}
@@ -327,7 +327,7 @@ func (s *Runs) DropReverted(ctx context.Context, p store.Project, run store.Task
 	if reverted, err := s.reverted(ctx, p, uint64(run.Tx)); err != nil || !reverted {
 		return err
 	}
-	return s.revoke(ctx, p, run, fmt.Sprintf("@%d se revirtió antes de empezar.", run.Tx))
+	return s.revoke(ctx, p, run, fmt.Sprintf("@%d se revirtió antes de empezar.", run.Tx)) // idioma: no (se guarda en la ejecución)
 }
 
 // once crea la ejecución si por ese suceso no se creó ya una desde since.

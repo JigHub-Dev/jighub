@@ -5,21 +5,20 @@ package claves
 
 import (
 	"context"
-	"fmt"
 	"log/slog"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 
 	"github.com/google/uuid"
 
 	"jighub/internal/authz"
-	"jighub/internal/enclaro"
+	"jighub/internal/idioma"
 	"jighub/internal/jigd"
 	"jighub/internal/rls"
 	"jighub/internal/secretos"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // shownFindings son los hallazgos que se escriben en el mensaje; las rutas van todas aparte.
@@ -37,9 +36,19 @@ type Finding struct {
 }
 
 // String es «ruta, línea N (@N): tipo».
-func (f Finding) String() string {
-	return f.Path + ", línea " + strconv.Itoa(f.Line) + " (" + f.At + "): " + f.Label
+func (f Finding) String() string { return f.in(enEspanol) }
+
+// in es String en el idioma de ctx.
+func (f Finding) in(ctx context.Context) string {
+	label := f.Label
+	if idioma.Actual(ctx) != idioma.ES && f.Type != "" {
+		label = LabelTexto(f.Type).T(ctx)
+	}
+	return textos.CuentasTokensLineaHallazgo.T(ctx, f.Path, f.Line, f.At) + ": " + label
 }
+
+// enEspanol es el contexto de lo que leen la API, los registros y la auditoría.
+var enEspanol = idioma.Con(context.Background(), string(idioma.ES))
 
 // Stop es por qué todavía no se abre. Nada se cambió.
 type Stop struct {
@@ -54,7 +63,7 @@ type Stop struct {
 // uncheckedPath es lo que se confirma de algo sin mirar: su ruta o, si no se sabe, la entrada entera.
 func uncheckedPath(entry string) string {
 	_, p, ok := strings.Cut(entry, " ")
-	if !ok || p == "(lista de archivos recortada)" {
+	if !ok || p == textos.CuentasTokensListaCortada.En(idioma.ES) { // así lo anota la revisión
 		return entry
 	}
 	return p
@@ -82,51 +91,59 @@ func (s *Stop) KnownAt(at time.Time) bool {
 func (s *Stop) Confirmable() bool { return !s.Running && !s.Failed && !s.Full }
 
 // Headline es el porqué en una frase, sin la lista.
-func (s *Stop) Headline() string {
+func (s *Stop) Headline() string { return s.HeadlineIn(enEspanol) }
+
+// HeadlineIn es Headline en el idioma de ctx.
+func (s *Stop) HeadlineIn(ctx context.Context) string {
 	if s.Public {
 		plain := *s
 		plain.Public = false
-		return enclaro.AlHacerPublico + " " + plain.Headline()
+		return textos.CuentasEntrarAlHacerPublico.T(ctx) + " " + plain.HeadlineIn(ctx)
 	}
 	switch {
 	case s.Failed:
-		return "No se pudo mirar si la historia lleva claves, así que no se cambió nada. Repite en unos minutos."
+		return textos.CuentasTokensNoSeMiro.T(ctx)
 	case s.Running:
-		return fmt.Sprintf("Antes de que lo vea más gente se mira toda la historia y todavía no se acabó (%d de %d cambios). "+
-			"No se cambió nada: se sigue mirando solo; repite en unos minutos.", s.Done, s.Total)
+		return textos.CuentasTokensMirando.T(ctx, s.Done, s.Total)
 	case s.Incoming:
-		return "Lo que se traería lleva claves y aquí lo vería gente que no ve el original. No entró nada: cámbialas en el original, o confirma esas rutas para seguir."
+		return textos.CuentasTokensTraeClaves.T(ctx)
 	case s.Full:
-		return fmt.Sprintf("Hay %d claves sin resolver o más y así no se puede acabar de mirar la historia. No se cambió nada: márcalas en Seguridad, Claves, y repite.", MaxOpen)
+		return textos.CuentasTokensDemasiadas.T(ctx, MaxOpen)
 	}
-	return "La historia lleva claves sin resolver y con esto la vería más gente. No se cambió nada: cámbialas donde se usen y márcalas en Seguridad, Claves, o confirma esas rutas para seguir."
+	return textos.CuentasTokensSinResolver.T(ctx)
 }
 
 // Lines son los hallazgos y lo que no se pudo mirar, una línea cada uno y como mucho shownFindings de cada.
-func (s *Stop) Lines() []string {
+func (s *Stop) Lines() []string { return s.LinesIn(enEspanol) }
+
+// LinesIn es Lines en el idioma de ctx.
+func (s *Stop) LinesIn(ctx context.Context) []string {
 	var out []string
 	for i, f := range s.Findings {
 		if i == shownFindings {
-			out = append(out, "y "+strconv.Itoa(len(s.Findings)-shownFindings)+" más")
+			out = append(out, textos.CuentasTokensEYMas.T(ctx, len(s.Findings)-shownFindings))
 			break
 		}
-		out = append(out, f.String())
+		out = append(out, f.in(ctx))
 	}
 	for i, u := range s.Unchecked {
 		if i == shownFindings {
 			break
 		}
-		out = append(out, "sin poder mirar: "+u)
+		out = append(out, textos.CuentasTokensSinMirar.T(ctx, u))
 	}
 	return out
 }
 
 // Error lleva la frase y la lista: es lo que leen la API, jh y MCP.
-func (s *Stop) Error() string {
-	if lines := s.Lines(); len(lines) > 0 {
-		return s.Headline() + " Están en: " + strings.Join(lines, "; ") + "."
+func (s *Stop) Error() string { return s.Mensaje(enEspanol) }
+
+// Mensaje es Error en el idioma de ctx, para la web (auth.Mensaje).
+func (s *Stop) Mensaje(ctx context.Context) string {
+	if lines := s.LinesIn(ctx); len(lines) > 0 {
+		return textos.CuentasTokensEstanEn.T(ctx, s.HeadlineIn(ctx), strings.Join(lines, "; "))
 	}
-	return s.Headline()
+	return s.HeadlineIn(ctx)
 }
 
 // Audit deja en el detalle de la auditoría lo que se confirmó: rutas y hallazgos, sin valores. Sin nada que confirmar no
@@ -149,7 +166,7 @@ func (s *Service) ReviewMirror(ctx context.Context, p store.Project, allow []str
 }
 
 func (s *Service) review(ctx context.Context, p store.Project, allow []string, all bool) (confirmed *Stop, err error) {
-	ctx = rls.Maintenance(ctx, "claves: revisión antes de que más gente vea el proyecto")
+	ctx = rls.Maintenance(ctx, "claves: revisión antes de que más gente vea el proyecto") // idioma: no: motivo para los registros
 	res, err := s.pass(ctx, p, all, reviewTime)
 	if err != nil {
 		slog.ErrorContext(ctx, "claves: no se pudo mirar antes de abrir", "proyecto", p.ID, "error", err)
@@ -221,7 +238,7 @@ func MoreReaders(ctx context.Context, q store.Querier, from, to store.Project, e
 	if to.Visibility == authz.VisPublic {
 		return true, nil
 	}
-	ctx = authz.WithoutOrigin(authz.WithoutSession(rls.Maintenance(ctx, "claves: quién verá lo que antes no veía")))
+	ctx = authz.WithoutOrigin(authz.WithoutSession(rls.Maintenance(ctx, "claves: quién verá lo que antes no veía"))) // idioma: no: motivo para los registros
 	ids, err := q.ListProjectRoleUserIDs(ctx, to.ID)
 	if err != nil {
 		return false, err

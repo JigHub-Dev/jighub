@@ -9,7 +9,7 @@ import (
 // Herramientas que igualan órdenes de jh: lo que usan de la API, para la tabla de permisos_test.go.
 func init() {
 	read := func(name string, args ...map[string]any) {
-		e := herramientas["list_boards"]
+		e := herramientas["list_labels"]
 		e.args = args
 		herramientas[name] = e
 	}

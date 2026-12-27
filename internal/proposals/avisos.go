@@ -12,10 +12,11 @@ import (
 	"jighub/internal/conv"
 	"jighub/internal/notify"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // Avisos de propuestas (docs/PROPUESTAS-TRONCOS-VERSIONES.md, «Avisos»). Todos son `notify.KindProposal`: llevan `Subject`
-// «propuesta #N», `Data.number` (para la vista previa de «Para mirar») y un `Href` completo, con organización y proyecto.
+// «propuesta #N», `Data.number` (para la vista previa de «Avisos») y un `Href` completo, con organización y proyecto.
 
 // Href es el enlace de una propuesta: /{org}/{proyecto}/propuestas/N.
 func (s *Service) Href(ctx context.Context, p store.Project, number int) string {
@@ -23,13 +24,13 @@ func (s *Service) Href(ctx context.Context, p store.Project, number int) string 
 	return fmt.Sprintf("/%s/%s/propuestas/%d", url.PathEscape(org), url.PathEscape(p.Slug), number)
 }
 
-func subjectOf(number int32) string { return fmt.Sprintf("propuesta #%d", number) }
+func subjectOf(number int32) string { return fmt.Sprintf("propuesta #%d", number) } // idioma: no (clave del asunto)
 
 // Resumen de lo que cambia una propuesta, para el cuerpo del aviso: «3 archivos, +12 −4».
 func summary(files, added, removed int) string {
-	w := "archivos"
+	w := "archivos" // idioma: no (va a varias personas)
 	if files == 1 {
-		w = "archivo"
+		w = "archivo" // idioma: no (va a varias personas)
 	}
 	return fmt.Sprintf("%d %s, +%d −%d", files, w, added, removed)
 }
@@ -48,7 +49,7 @@ func (s *Service) notifyOpened(ctx context.Context, p store.Project, row store.P
 	}
 	s.publish(ctx, row.AuthorID, notify.Event{
 		Project: p, Kind: notify.KindProposal, Actor: row.AuthorName, Subject: subjectOf(row.Number),
-		Title: fmt.Sprintf("@%s propone: %s", row.AuthorName, row.Title), Body: summary(len(changes), added, removed),
+		Title: fmt.Sprintf("@%s propone: %s", row.AuthorName, row.Title), Body: summary(len(changes), added, removed), // idioma: no (va a varias personas; purga.go lo reconoce)
 		Href: s.Href(ctx, p, int(row.Number)), Key: fmt.Sprintf("propuesta:%s:%d:abierta", p.ID, row.Number),
 		Data:   map[string]any{"number": row.Number, "te_espera": true}, // va al teléfono (internal/push)
 		Except: s.muters(ctx, p, int(row.Number)),
@@ -105,7 +106,7 @@ func mailCategory(kind string) string {
 }
 
 // NotifyComment avisa de un comentario nuevo en una propuesta: a la autora o a quienes aprueban (noticeComment) y, a quienes la
-// siguen y no recibieron ya ese aviso, una mención o una respuesta, en «Para mirar».
+// siguen y no recibieron ya ese aviso, una mención o una respuesta, en «Avisos».
 func (s *Service) NotifyComment(ctx context.Context, p store.Project, pr Proposal, by store.User, c store.ConvComment) {
 	if c.PendingBy != nil {
 		return // lo pendiente de una revisión por lotes no avisa hasta publicarse
@@ -132,6 +133,9 @@ func (s *Service) noticeComment(ctx context.Context, p store.Project, pr Proposa
 	}
 	t, hasTarget := recipientOf(row)
 	byAuthor := row.AuthorID != nil && *row.AuthorID == by.ID || row.ResponsibleID != nil && *row.ResponsibleID == by.ID
+	if !byAuthor { // quien contesta ya no la tiene pendiente
+		s.closeAsk(ctx, p, int32(pr.Number), by.ID)
+	}
 	ev := notify.Event{
 		Project: p, Kind: notify.KindProposal, Actor: by.Handle, Subject: subjectOf(row.Number), Body: excerpt(c.Body, 200),
 		Href: s.Href(ctx, p, int(row.Number)) + "#c-" + c.ID.String(), Key: fmt.Sprintf("propuesta:%s:%d:comentario:%s", p.ID, row.Number, c.ID),
@@ -142,7 +146,7 @@ func (s *Service) noticeComment(ctx context.Context, p store.Project, pr Proposa
 		if pr.Draft {
 			return nil // un borrador no avisa a quienes aprueban hasta que se marque lista
 		}
-		ev.Title = fmt.Sprintf("@%s respondió en #%d %s", by.Handle, row.Number, row.Title) // sin Targets: quienes aprueban
+		ev.Title = fmt.Sprintf("@%s respondió en #%d %s", by.Handle, row.Number, row.Title) // sin Targets: quienes aprueban // idioma: no (va a varias personas)
 		ev.Data["te_espera"] = true
 		ev.Except = append(ev.Except, s.muters(ctx, p, pr.Number)...)
 		if told, err = s.hub.Approvers(ctx, p); err != nil {
@@ -154,7 +158,7 @@ func (s *Service) noticeComment(ctx context.Context, p store.Project, pr Proposa
 		}
 		ev.Targets, ev.Mail = []uuid.UUID{t}, notify.CatReply
 		told = ev.Targets
-		ev.Title = fmt.Sprintf("@%s comentó en tu propuesta #%d %s", by.Handle, row.Number, row.Title)
+		ev.Title = textos.RevisionAgentesAvisoComento.T(s.languageOf(ctx, t), by.Handle, int(row.Number), row.Title)
 		mail, text, err := s.conv.Allowance(ctx, by.ID, t, p.ID)
 		if err != nil {
 			return nil

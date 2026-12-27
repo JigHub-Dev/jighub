@@ -7,6 +7,7 @@ import (
 	"jighub/internal/celdas"
 	"jighub/internal/md"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/tope"
 	"jighub/internal/web/ui"
 	"jighub/internal/web/vistas/vbase"
@@ -22,17 +23,17 @@ import (
 func (s *Server) previewPost(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u store.User) {
 	fail := func(status int, msg string) { s.writeJSON(w, status, map[string]string{"error": msg}) }
 	if live := s.edicion.previewLimiter(); !live.allow(u.ID.String()) {
-		fail(http.StatusTooManyRequests, overRate(w, r, live, u.ID.String(), vcodigo.PreviewTries)+" Tu texto no se pierde.")
+		fail(http.StatusTooManyRequests, textos.CodigoVerVistaNoPierde.T(r.Context(), overRate(w, r, live, u.ID.String(), vcodigo.PreviewTries)))
 		return
 	}
 	f := readEditForm(r)
 	rel, err := vcodigo.CheckEditPath(f.Path)
 	if err != nil || vcodigo.PreviewKind(rel) == "" {
-		fail(http.StatusUnprocessableEntity, vcodigo.PreviewKindsMsg)
+		fail(http.StatusUnprocessableEntity, textos.CodigoVerVistaTipos.T(r.Context()))
 		return
 	}
 	if f.Base == 0 {
-		fail(http.StatusUnprocessableEntity, "Falta el @N con el que abriste el archivo: vuelve a abrirlo.")
+		fail(http.StatusUnprocessableEntity, textos.CodigoVerFaltaPunto.T(r.Context()))
 		return
 	}
 	html, problem := vcodigo.RenderPreview(r.Context(), ref.Base(), f.Base, rel, f.Content)
@@ -57,11 +58,11 @@ func editCellDiff(ctx context.Context, orig, rel string, before, after []byte) s
 	} else if cellsKind(orig) != cellsKind(rel) {
 		return ""
 	}
-	ctx, release, err := tope.Heavy.TryReserve(ctx, capped(cellsMemory))
+	held, release, err := tope.Heavy.TryReserve(ctx, capped(cellsMemory))
 	if err != nil {
-		return "Sin comparación por celdas: el servidor está ocupado. Abajo está la de líneas."
+		return textos.CodigoVerSinCeldasOcupado.T(ctx)
 	}
 	defer release()
-	res := celdas.Compare(ctx, orig, rel, before, after)
-	return res.Text()
+	res := celdas.Compare(celdas.ForWeb(held), orig, rel, before, after)
+	return res.TextIn(ctx)
 }

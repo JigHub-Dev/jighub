@@ -4,6 +4,7 @@ package web
 // ven y quitan en /ajustes/busquedas.
 
 import (
+	"context"
 	"errors"
 	"net/http"
 
@@ -14,6 +15,7 @@ import (
 	"jighub/internal/codesearch"
 	"jighub/internal/searchwatch"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 	"jighub/internal/web/vistas/vcodigo"
 )
@@ -32,7 +34,7 @@ func init() {
 
 func (s *Server) searchWatches() *searchwatch.Service { return searchwatch.New(s.pool, s.q, s.jd) }
 
-func savedSearchRows(list []searchwatch.Search, crowded map[uuid.UUID][]string) []vbase.SavedSearchRow {
+func savedSearchRows(ctx context.Context, list []searchwatch.Search, crowded map[uuid.UUID][]string) []vbase.SavedSearchRow {
 	out := make([]vbase.SavedSearchRow, 0, len(list))
 	for _, x := range list {
 		vm := vcodigo.GlobalCodeVM{Regex: x.Regex, Case: x.Case, Word: x.Word}
@@ -44,21 +46,21 @@ func savedSearchRows(list []searchwatch.Search, crowded map[uuid.UUID][]string) 
 			row.Href = ""
 		}
 		if x.Regex {
-			row.Note = "expresión regular"
+			row.Note = textos.CodigoBuscaNoteRegex.T(ctx)
 			if x.Paused() {
-				row.Note = "expresión regular: ahora no se mira, esta instalación las tiene apagadas"
+				row.Note = textos.CodigoBuscaNoteRegexOff.T(ctx)
 			}
 		}
 		if x.Case {
-			row.Note = joinNote(row.Note, "distingue mayúsculas")
+			row.Note = joinNote(row.Note, textos.CodigoBuscaNoteCase.T(ctx))
 		}
 		if x.Word {
-			row.Note = joinNote(row.Note, "palabra completa")
+			row.Note = joinNote(row.Note, textos.CodigoBuscaNoteWord.T(ctx))
 		}
 		if x.Off {
-			row.Note = joinNote(row.Note, "apagada: el token con el que se guardó ya no vale; guárdala otra vez")
+			row.Note = joinNote(row.Note, textos.CodigoBuscaNoteOff.T(ctx))
 		}
-		row.Warning = searchwatch.CrowdedNote(crowded[x.ID])
+		row.Warning = searchwatch.CrowdedNote(ctx, crowded[x.ID])
 		out = append(out, row)
 	}
 	return out
@@ -79,18 +81,18 @@ func (s *Server) savedSearches(w http.ResponseWriter, r *http.Request, u store.U
 	list, err := s.searchWatches().List(r.Context(), u.ID)
 	if err != nil {
 		s.logErr(r, err)
-		s.fail(w, r, http.StatusServiceUnavailable, "No pudimos leer tus búsquedas", "Vuelve a cargar en unos segundos.")
+		s.fail(w, r, http.StatusServiceUnavailable, textos.CodigoBuscaCannotReadSaved.T(r.Context()), textos.CodigoBuscaReloadShortly.T(r.Context()))
 		return
 	}
-	vm := vbase.SavedSearchesVMV{Rows: savedSearchRows(list, crowded), Max: searchwatch.MaxPerUser,
-		Page: s.liteUser(w, r, &u, "inicio", "Búsquedas guardadas", vbase.Crumb{Label: "Buscar", Href: "/buscar"}, vbase.Crumb{Label: "Guardadas"})}
+	vm := vbase.SavedSearchesVMV{Rows: savedSearchRows(r.Context(), list, crowded), Max: searchwatch.MaxPerUser,
+		Page: s.liteUser(w, r, &u, "inicio", textos.CodigoBuscaSavedSearches.T(r.Context()), vbase.Crumb{Label: textos.ComunBuscar.T(r.Context()), Href: "/buscar"}, vbase.Crumb{Label: textos.CodigoBuscaSaved.T(r.Context())})}
 	s.render(w, r, http.StatusOK, vbase.SavedSearchesView(vm))
 }
 
 func (s *Server) savedSearchAdd(w http.ResponseWriter, r *http.Request, u store.User, _ accounts.Caller) {
 	r.Body = http.MaxBytesReader(w, r.Body, 16<<10)
 	if err := r.ParseForm(); err != nil {
-		s.fail(w, r, http.StatusBadRequest, "No entendimos ese formulario", "Recarga la página e inténtalo otra vez.")
+		s.fail(w, r, http.StatusBadRequest, textos.CodigoBuscaBadForm.T(r.Context()), textos.CodigoBuscaReloadRetry.T(r.Context()))
 		return
 	}
 	f := r.PostForm
@@ -99,42 +101,37 @@ func (s *Server) savedSearchAdd(w http.ResponseWriter, r *http.Request, u store.
 	var query *codesearch.QueryError
 	var syntax *codesearch.SyntaxError
 	var lang *codesearch.UnknownLangError
+	ctx := r.Context()
 	switch {
 	case errors.Is(err, searchwatch.ErrLimit), errors.Is(err, searchwatch.ErrFull):
-		s.fail(w, r, http.StatusTooManyRequests, "No se puede", err.Error())
+		s.fail(w, r, http.StatusTooManyRequests, textos.CodigoBuscaNotPossible.T(ctx), searchwatch.Mensaje(ctx, err))
 		return
 	case errors.Is(err, searchwatch.ErrPerson):
-		s.fail(w, r, http.StatusForbidden, "No se puede", err.Error())
+		s.fail(w, r, http.StatusForbidden, textos.CodigoBuscaNotPossible.T(ctx), searchwatch.Mensaje(ctx, err))
 		return
-	case errors.As(err, &query):
-		s.fail(w, r, http.StatusUnprocessableEntity, "Esa búsqueda no vale", query.Reason)
-		return
-	case errors.As(err, &syntax):
-		s.fail(w, r, http.StatusUnprocessableEntity, "Esa búsqueda no vale", syntax.Reason)
-		return
-	case errors.As(err, &lang):
-		s.fail(w, r, http.StatusUnprocessableEntity, "Esa búsqueda no vale", lang.Error())
+	case errors.As(err, &query), errors.As(err, &syntax), errors.As(err, &lang):
+		s.fail(w, r, http.StatusUnprocessableEntity, textos.CodigoBuscaBadSearch.T(ctx), codesearch.Mensaje(ctx, err))
 		return
 	case errors.Is(err, codesearch.ErrBusy), errors.Is(err, codesearch.ErrQuota):
 		if errors.Is(err, codesearch.ErrBusy) {
 			w.Header().Set("Retry-After", "5")
 		}
-		s.fail(w, r, http.StatusTooManyRequests, "No se pudo guardar ahora", err.Error())
+		s.fail(w, r, http.StatusTooManyRequests, textos.CodigoBuscaNotSavedNow.T(ctx), codesearch.Mensaje(ctx, err))
 		return
 	case err != nil:
 		s.logErr(r, err)
-		s.fail(w, r, http.StatusServiceUnavailable, "No se pudo guardar", "Vuelve a intentarlo en unos segundos.")
+		s.fail(w, r, http.StatusServiceUnavailable, textos.CodigoBuscaNotSaved.T(ctx), textos.CodigoBuscaRetryShortly.T(ctx))
 		return
 	}
-	said := "Guardada. Te avisaremos de lo que aparezca desde ahora."
+	said := textos.CodigoBuscaSavedNotify.T(ctx)
 	if s.jd != nil {
 		s.searchWatches().FirstPass(r.Context(), u.ID, saved.ID)
 		crowded, err := s.searchWatches().Crowded(r.Context(), authz.ActorOf(u), u.ID)
 		if err != nil {
 			s.logErr(r, err)
 		}
-		if note := searchwatch.CrowdedNote(crowded[saved.ID]); note != "" {
-			said = "Guardada. " + note
+		if note := searchwatch.CrowdedNote(r.Context(), crowded[saved.ID]); note != "" {
+			said = textos.CodigoBuscaSavedWith.T(ctx, note)
 		}
 	}
 	s.avisoSet(w, "ok", said)
@@ -150,13 +147,13 @@ func (s *Server) savedSearchDelete(w http.ResponseWriter, r *http.Request, u sto
 	}
 	switch {
 	case errors.Is(err, searchwatch.ErrNotFound):
-		s.fail(w, r, http.StatusNotFound, "No existe", err.Error())
+		s.fail(w, r, http.StatusNotFound, textos.CodigoBuscaNotFoundHead.T(r.Context()), searchwatch.Mensaje(r.Context(), err))
 		return
 	case err != nil:
 		s.logErr(r, err)
-		s.fail(w, r, http.StatusServiceUnavailable, "No se pudo quitar", "Vuelve a intentarlo en unos segundos.")
+		s.fail(w, r, http.StatusServiceUnavailable, textos.CodigoBuscaNotRemoved.T(r.Context()), textos.CodigoBuscaRetryShortly.T(r.Context()))
 		return
 	}
-	s.avisoSet(w, "ok", "Quitada.")
+	s.avisoSet(w, "ok", textos.CodigoBuscaRemoved.T(r.Context()))
 	http.Redirect(w, r, "/ajustes/busquedas", http.StatusSeeOther)
 }

@@ -43,7 +43,7 @@ func (s *Server) propSources(ctx context.Context, r *http.Request, u *store.User
 	if len(ids) == 0 {
 		return nil
 	}
-	ctx = rls.Maintenance(ctx, "propuestas entre proyectos: de dónde viene cada una, solo lo que puede ver quien mira")
+	ctx = rls.Maintenance(ctx, "propuestas entre proyectos: de dónde viene cada una, solo lo que puede ver quien mira") // idioma: no (interno)
 	ps, err := s.authz.VisibleAmong(ctx, actorOf(u), ids)
 	if err != nil {
 		s.logErr(r, err)

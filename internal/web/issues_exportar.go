@@ -14,9 +14,11 @@ import (
 
 	"jighub/internal/audit"
 	"jighub/internal/authz"
+	"jighub/internal/idioma"
 	"jighub/internal/issueexport"
 	"jighub/internal/jobs"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 	"jighub/internal/web/vistas/vtrabajo"
 )
@@ -29,10 +31,10 @@ func init() {
 		p.HandleFunc("POST "+b, s.project(s.issueExportRequest))
 		p.HandleFunc("GET "+b+"/run/{id}", s.project(s.issueExportDownload))
 	})
-	vbase.AuditLabels[audit.IssueExportRequested] = "Pidió exportar los issues"
-	vbase.AuditLabels[audit.IssueExportReady] = "Se preparó una exportación de issues"
-	vbase.AuditLabels[audit.IssueExportFailed] = "No se preparó una exportación de issues"
-	vbase.AuditLabels[audit.IssueExportDownloaded] = "Descargó una exportación de issues"
+	issuesImportarAudit(audit.IssueExportRequested, textos.IssuesIExpAudPidio)
+	issuesImportarAudit(audit.IssueExportReady, textos.IssuesIExpAudLista)
+	issuesImportarAudit(audit.IssueExportFailed, textos.IssuesIExpAudFallo)
+	issuesImportarAudit(audit.IssueExportDownloaded, textos.IssuesIExpAudDescargo)
 }
 
 // IssueExports es el servicio de exportaciones de este servidor (lo usan las páginas y la cola).
@@ -81,7 +83,7 @@ func (s *Server) issueExportPage(w http.ResponseWriter, r *http.Request, ref vba
 	if !s.exportGate(w, r, ref, u) {
 		return
 	}
-	pg, err := s.issuePage0(r.Context(), ref, u, "Exportar issues", vbase.Crumb{Label: "Exportar"})
+	pg, err := s.issuePage0(r.Context(), ref, u, textos.IssuesIExpTitulo.T(r.Context()), vbase.Crumb{Label: textos.IssuesIExpMiga.T(r.Context())})
 	if err != nil {
 		s.jigdFail(w, r, err)
 		return
@@ -89,7 +91,7 @@ func (s *Server) issueExportPage(w http.ResponseWriter, r *http.Request, ref vba
 	pg.FlashKind, pg.Flash = s.avisoTake(w, r)
 	runs, err := s.exportRows(r.Context(), ref.Project, *u)
 	if err != nil {
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer las exportaciones", "Es un fallo nuestro; mira el registro del servidor.")
+		s.fail(w, r, http.StatusInternalServerError, textos.IssuesIExpNoLeer.T(r.Context()), textos.IssuesIExpRegistro.T(r.Context()))
 		return
 	}
 	s.render(w, r, http.StatusOK, vtrabajo.IssueExportView(vtrabajo.IssueExportVM{Page: pg, Base: ref.Base() + "/issues", Runs: runs}))
@@ -101,7 +103,7 @@ func (s *Server) issueExportStatus(w http.ResponseWriter, r *http.Request, ref v
 	}
 	runs, err := s.exportRows(r.Context(), ref.Project, *u)
 	if err != nil {
-		http.Error(w, "No pudimos leer las exportaciones.", http.StatusInternalServerError)
+		http.Error(w, textos.IssuesIExpNoLeerPunto.T(r.Context()), http.StatusInternalServerError)
 		return
 	}
 	s.render(w, r, http.StatusOK, vtrabajo.IssueExportList(vtrabajo.IssueExportVM{Base: ref.Base() + "/issues", Runs: runs}))
@@ -118,11 +120,11 @@ func (s *Server) issueExportRequest(w http.ResponseWriter, r *http.Request, ref 
 	_, err := s.IssueExports().Request(r.Context(), ref.Project, *u, r.PostFormValue("sin_imagenes") != "", clientIP(r))
 	switch {
 	case err == nil:
-		s.avisoSet(w, "ok", "Se está preparando el archivo. Puedes cerrar esta página y volver luego.")
+		s.avisoSet(w, "ok", textos.IssuesIExpEnMarcha.T(r.Context()))
 	case errors.Is(err, issueexport.ErrBusy), errors.Is(err, issueexport.ErrNotAllowed):
-		s.avisoSet(w, "aviso", err.Error())
+		s.avisoSet(w, "aviso", idioma.Mensaje(r.Context(), err))
 	default:
-		s.avisoSet(w, "peligro", messageFor(r.Context(), err, "No pudimos pedir la exportación."))
+		s.avisoSet(w, "peligro", messageFor(r.Context(), err, textos.IssuesIExpNoPedir.T(r.Context())))
 	}
 	http.Redirect(w, r, back, http.StatusSeeOther)
 }
@@ -143,11 +145,11 @@ func (s *Server) issueExportDownload(w http.ResponseWriter, r *http.Request, ref
 		s.notFound(w, r)
 		return
 	case errors.Is(err, issueexport.ErrNotReady), errors.Is(err, issueexport.ErrLostAccess), errors.Is(err, issueexport.ErrNotAllowed):
-		s.avisoSet(w, "aviso", err.Error())
+		s.avisoSet(w, "aviso", idioma.Mensaje(r.Context(), err))
 		http.Redirect(w, r, back, http.StatusSeeOther)
 		return
 	case err != nil:
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos abrir el archivo", "Es un fallo nuestro; mira el registro del servidor.")
+		s.fail(w, r, http.StatusInternalServerError, textos.IssuesIExpNoAbrir.T(r.Context()), textos.IssuesIExpRegistro.T(r.Context()))
 		return
 	}
 	defer f.Close()

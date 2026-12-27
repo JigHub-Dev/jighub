@@ -3,11 +3,12 @@ package escritura
 import (
 	"context"
 	"errors"
-	"fmt"
 	"path"
 	"strings"
 
+	"jighub/internal/idioma"
 	"jighub/internal/jigd"
+	"jighub/internal/textos"
 	"jighub/internal/udiff"
 )
 
@@ -86,6 +87,20 @@ type Target struct {
 	Why      string // por qué no se puede escribir ahí
 	// SameButCase es el archivo que ya está en esa ruta escrito con otras mayúsculas o acentos (va con Why).
 	SameButCase string
+	say         func(context.Context) string
+}
+
+// WhyIn es Why en el idioma de ctx.
+func (t Target) WhyIn(ctx context.Context) string {
+	if t.say == nil {
+		return t.Why
+	}
+	return t.say(ctx)
+}
+
+// blocked es un Target que no se puede escribir, con el porqué en los dos idiomas.
+func blocked(say func(context.Context) string) Target {
+	return Target{Why: say(idioma.Con(context.Background(), "es")), say: say}
 }
 
 // Target dice qué hay en @tx donde iría p.
@@ -102,7 +117,8 @@ func (t *Tree) Target(ctx context.Context, p string) (Target, error) {
 		last := i == len(segs)-1
 		if !ok {
 			if name, clash := t.folded(dir, entries)[udiff.FoldPath(seg)]; clash {
-				out := Target{Why: fmt.Sprintf("En el proyecto ya está «%s», que solo se diferencia en mayúsculas o acentos.", path.Join(dir, name))}
+				twin := path.Join(dir, name)
+				out := blocked(func(c context.Context) string { return textos.RevisionAgentesArbolSoloMayusculas.T(c, twin) })
 				if last && entries[name].Kind == "file" {
 					out.SameButCase = path.Join(dir, name)
 				}
@@ -112,13 +128,13 @@ func (t *Tree) Target(ctx context.Context, p string) (Target, error) {
 		}
 		switch {
 		case e.Kind == "symlink":
-			return Target{Why: fmt.Sprintf("«%s» es un enlace simbólico en el proyecto: no se escribe encima ni dentro.", here)}, nil
+			return blocked(func(c context.Context) string { return textos.RevisionAgentesArbolEnlace.T(c, here) }), nil
 		case last && e.Kind == "dir":
-			return Target{Why: fmt.Sprintf("Ya hay una carpeta llamada «%s».", here)}, nil
+			return blocked(func(c context.Context) string { return textos.RevisionAgentesArbolHayCarpeta.T(c, here) }), nil
 		case last:
 			return Target{Replaces: true, LastTx: e.LastTx}, nil
 		case e.Kind != "dir":
-			return Target{Why: fmt.Sprintf("«%s» es un archivo, no una carpeta.", here)}, nil
+			return blocked(func(c context.Context) string { return textos.RevisionAgentesArbolEsArchivo.T(c, here) }), nil
 		}
 		dir = here
 	}

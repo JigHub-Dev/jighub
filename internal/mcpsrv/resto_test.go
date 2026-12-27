@@ -73,33 +73,20 @@ func TestElTextoCortadoDeUnaRevisionSeSigue(t *testing.T) {
 	}
 }
 
-// Las notas de una versión y los archivos de un fragmento cortados se siguen igual.
-func TestElTextoCortadoDeUnaVersionYUnFragmentoSeSigue(t *testing.T) {
+// Las notas de una versión cortadas se siguen, y un nombre con @ no confunde por dónde.
+func TestElTextoCortadoDeUnaVersionSeSigue(t *testing.T) {
 	var seen []string
 	long := strings.Repeat("a", 40000) + "cola"
 	s, ctx := conversationAPI(map[string]string{
-		"GET /api/v1/projects/a/b/releases/v1":         `{"tag":"v1","notes":"` + long + `"}`,
-		"GET /api/v1/fragments/abcdefghijklmnopqrstuv": `{"files":[{"name":"a@b.txt","content":"` + long + `"},{"name":"b.txt","content":"` + long + `"}]}`,
+		"GET /api/v1/projects/a/b/releases/v1": `{"tag":"v1","notes":"` + long + `"}`,
 	}, &seen)
 
 	out, err := s.getRelease(ctx, releaseGetInput{Project: "a/b", Tag: "v1", textFromInput: textFromInput{TextFrom: "notes@40000"}})
 	if err != nil || !strings.Contains(out, "  cola") {
 		t.Fatalf("%v\n%s", err, out)
 	}
-	in := getSnippetIn{Snippet: "abcdefghijklmnopqrstuv"}
-	out, err = s.getSnippet(ctx, in)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, want := range []string{`text_from="a@b.txt@40000"`, `text_from="b.txt@19996"`} {
-		if !strings.Contains(out, want) {
-			t.Errorf("falta %s", want)
-		}
-	}
-	in.TextFrom = "a@b.txt@40000"
-	out, err = s.getSnippet(ctx, in)
-	if err != nil || !strings.Contains(out, "  cola") || !strings.Contains(out, "INICIO DEL TEXTO AJENO") {
-		t.Fatalf("%v\n%s", err, out)
+	if id, from, err := splitTextFrom("a@b.txt@40000"); err != nil || id != "a@b.txt" || from != 40000 {
+		t.Fatalf("%q %d %v", id, from, err)
 	}
 }
 

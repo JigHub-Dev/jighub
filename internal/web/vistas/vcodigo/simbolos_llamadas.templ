@@ -4,6 +4,7 @@ import (
 	"strconv"
 	"strings"
 
+	"jighub/internal/textos"
 	"jighub/internal/web/ui"
 	"jighub/internal/web/vistas/vbase"
 )
@@ -16,9 +17,9 @@ templ SymCallsPage(vm SymCallsVM) {
 				<div>
 					<h1>
 						if vm.Callees {
-							A qué llama
+							{ textos.CodigoBuscaCalleesHead.T(ctx) }
 						} else {
-							Quién llama a
+							{ textos.CodigoBuscaCallersHead.T(ctx) }
 						}
 						<span class="mono">{ vm.Name }</span>
 					</h1>
@@ -27,26 +28,26 @@ templ SymCallsPage(vm SymCallsVM) {
 							<a class="mono" href={ templ.SafeURL(vm.Target.Href) }>{ vm.Target.Path }:{ strconv.Itoa(vm.Target.Line) }</a>
 							·
 						}
-						en <span class="mono">{ vm.At }</span>. Un nivel: despliega una entrada para seguir.
+						{ textos.CodigoBuscaInScope.T(ctx) } <span class="mono">{ vm.At }</span>. { textos.CodigoBuscaOneLevel.T(ctx) }
 					</p>
 				</div>
 			</header>
 			if vm.Target != nil {
-				<nav class="sim-sentidos" aria-label="Sentido de las llamadas">
+				<nav class="sim-sentidos" aria-label={ textos.CodigoBuscaCallDirection.T(ctx) }>
 					<a
 						class="btn btn-pequeno"
 						href={ templ.SafeURL(vm.CallersURL) }
 						if !vm.Callees {
 							aria-current="page"
 						}
-					>Quién la llama</a>
+					>{ textos.CodigoBuscaCallers.T(ctx) }</a>
 					<a
 						class="btn btn-pequeno"
 						href={ templ.SafeURL(vm.CalleesURL) }
 						if vm.Callees {
 							aria-current="page"
 						}
-					>A qué llama</a>
+					>{ textos.CodigoBuscaCallees.T(ctx) }</a>
 				</nav>
 			}
 			@symIndexNote(vm.Left, vm.Paths)
@@ -58,7 +59,7 @@ templ SymCallsPage(vm SymCallsVM) {
 // symCallsList es un nivel: la página lo usa entero y una entrada desplegada lo pide solo.
 templ SymCallsList(vm SymCallsVM) {
 	if len(vm.Candidates) > 0 {
-		<p class="sim-nota">Hay varias definiciones con ese nombre. Elige una para ver sus llamadas sin mezclarlas.</p>
+		<p class="sim-nota">{ textos.CodigoBuscaManyDefs.T(ctx) }</p>
 		<ul class="sim-defs">
 			for _, c := range vm.Candidates {
 				<li class="sim-def">
@@ -73,11 +74,11 @@ templ SymCallsList(vm SymCallsVM) {
 	}
 	if len(vm.Entries) == 0 {
 		if vm.Target == nil && len(vm.Candidates) == 0 {
-			<p class="sim-nota">Ninguna función se llama <code>{ vm.Name }</code> en este { "@N" }.</p>
+			<p class="sim-nota">{ textos.CodigoBuscaNoFunctionNamed.T(ctx) } <code>{ vm.Name }</code> { textos.CodigoBuscaInThisN.T(ctx) }</p>
 		} else if vm.Callees && vm.Target != nil {
-			<p class="sim-nota">No llama a nada definido en el proyecto.</p>
+			<p class="sim-nota">{ textos.CodigoBuscaCallsNothing.T(ctx) }</p>
 		} else if !vm.Callees {
-			<p class="sim-nota">No se ve quién la llama. Pasarla como valor no cuenta: para eso están sus usos.</p>
+			<p class="sim-nota">{ textos.CodigoBuscaNoCallers.T(ctx) }</p>
 		}
 	} else {
 		<ul class="sim-llamadas">
@@ -95,16 +96,16 @@ templ SymCallsList(vm SymCallsVM) {
 							}
 						</a>
 						if x.Row.Name == "" {
-							<span class="sim-ambito mut">fuera de una función</span>
+							<span class="sim-ambito mut">{ textos.CodigoBuscaOutsideFunction.T(ctx) }</span>
 						} else {
 							<span class={ "sim-tipo", "sim-tipo-" + x.Row.Kind }>{ x.Row.KindLabel }</span>
 							<span class="sim-ambito mono mut">{ x.Row.Path }:{ strconv.Itoa(x.Row.Line) }</span>
 						}
 						if x.Possible {
-							<span class="sim-ambito sim-posible">posible: { x.Why }</span>
+							<span class="sim-ambito sim-posible">{ textos.CodigoBuscaPossibleColon.T(ctx) } { x.Why }</span>
 						}
 						for _, o := range x.Others {
-							<a class="sim-otros mono" href={ templ.SafeURL(o.Href) }>o { o.Path }:{ strconv.Itoa(o.Line) }</a>
+							<a class="sim-otros mono" href={ templ.SafeURL(o.Href) }>{ textos.CodigoBuscaOr.T(ctx) } { o.Path }:{ strconv.Itoa(o.Line) }</a>
 						}
 					</div>
 					<ul class="sim-ref-lineas">
@@ -113,19 +114,19 @@ templ SymCallsList(vm SymCallsVM) {
 						}
 					</ul>
 					if x.Count > len(x.Sites) {
-						<p class="sim-nota">{ strconv.Itoa(x.Count) } llamadas en total.</p>
+						<p class="sim-nota">{ textos.CodigoBuscaCallsInTotal.T(ctx, x.Count) }</p>
 					}
 					if x.PartURL != "" {
 						<details class="sim-seguir" hx-get={ x.PartURL } hx-trigger="toggle once" hx-target="find div" hx-swap="innerHTML" hx-push-url="false">
 							<summary>
 								if vm.Callees {
-									A qué llama
+									{ textos.CodigoBuscaCalleesHead.T(ctx) }
 								} else {
-									Quién llama a
+									{ textos.CodigoBuscaCallersHead.T(ctx) }
 								}
 								<span class="mono">{ x.Row.Name }</span>
 							</summary>
-							<div class="sim-seguir-nivel" aria-live="polite"><a href={ templ.SafeURL(x.URL) }>Abrir en su página</a></div>
+							<div class="sim-seguir-nivel" aria-live="polite"><a href={ templ.SafeURL(x.URL) }>{ textos.CodigoBuscaOpenItsPage.T(ctx) }</a></div>
 						</details>
 					}
 				</li>
@@ -133,18 +134,18 @@ templ SymCallsList(vm SymCallsVM) {
 		</ul>
 	}
 	if len(vm.Outside) > 0 {
-		<p class="sim-nota">Sin definición en el proyecto: <span class="mono">{ strings.Join(vm.Outside, ", ") }</span></p>
+		<p class="sim-nota">{ textos.CodigoBuscaNoDefInProject.T(ctx) } <span class="mono">{ strings.Join(vm.Outside, ", ") }</span></p>
 	}
 	if vm.More {
 		<p class="sim-nota" role="note">
 			@ui.Icon("info")
-			Hay más de lo que se miró: la lista no está completa.
+			{ textos.CodigoBuscaMoreThanChecked.T(ctx) }
 		</p>
 	}
 	if vm.Partial {
 		<p class="sim-nota" role="note">
 			@ui.Icon("info")
-			Algún archivo no se pudo leer a tiempo. Vuelve a cargar en unos segundos.
+			{ textos.CodigoBuscaSlowFile.T(ctx) }
 		</p>
 	}
 }

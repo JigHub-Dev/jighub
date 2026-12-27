@@ -184,7 +184,7 @@ func giverText(c credential) (title, body, href string) {
 		after = "A esa hora vuelve al rol de " + authz.Role(c.next).Label() + ", que ya tenía."
 	}
 	return "El acceso de @" + c.holder + " a " + c.name + " caduca el " + fecha.Limite(c.expires),
-		after + " Puedes cambiar o quitar la fecha en Ajustes, Acceso.", "/" + c.name + "/ajustes/acceso"
+		after + " Puedes cambiar o quitar la fecha en Ajustes → Quién puede → Acceso.", "/" + c.name + "/ajustes/acceso"
 }
 
 // text es el aviso: nombra la credencial y enlaza donde se rota. Nunca lleva su valor ni su prefijo.
@@ -214,17 +214,17 @@ func text(c credential) (title, body, href string) {
 		expired = "El proveedor de identidad ya no puede sincronizar con él. Crea otro y cámbialo allí."
 	case "sso-secreto", "sso-proveedor", "sso-sp":
 		href = "/orgs/" + c.org + "/seguridad/sso"
-		expired = "Puede que ya nadie entre con inicio de sesión único. Cámbialo en Seguridad y haz una entrada de prueba."
+		expired = "Puede que ya nadie entre con inicio de sesión único. Cámbialo en Organización → Entrar y seguridad → Seguridad y haz una entrada de prueba."
 		switch c.kind {
 		case "sso-secreto":
 			what = "El secreto del cliente SSO de " + c.org
-			soon = "Crea otro en tu proveedor y pégalo en Seguridad antes de esa fecha: después nadie podrá entrar con SSO."
+			soon = "Crea otro en tu proveedor y pégalo en Organización → Entrar y seguridad → Seguridad antes de esa fecha: después nadie podrá entrar con SSO."
 		case "sso-proveedor":
 			what = "El certificado del proveedor SAML de " + c.org
-			soon = "Pega el nuevo en Seguridad antes de esa fecha: después nadie podrá entrar con SSO."
+			soon = "Pega el nuevo en Organización → Entrar y seguridad → Seguridad antes de esa fecha: después nadie podrá entrar con SSO."
 		default:
 			what = "El certificado del SP de " + c.org
-			soon = "Prepara y activa uno nuevo en Seguridad y cárgalo en tu proveedor."
+			soon = "Prepara y activa uno nuevo en Organización → Entrar y seguridad → Seguridad y cárgalo en tu proveedor."
 		}
 	case "ci":
 		what = "La identidad de CI «" + c.name + "» de " + c.org

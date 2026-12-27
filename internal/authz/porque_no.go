@@ -6,19 +6,23 @@ package authz
 
 import (
 	"cmp"
+	"context"
 	"maps"
 	"slices"
 	"strings"
+
+	"jighub/internal/idioma"
+	"jighub/internal/textos"
 )
 
 // outOfTokenScope es la razón de Decide cuando el token no lo lleva o no llega a ese recurso.
-const outOfTokenScope = "el alcance del token no incluye esto"
+const outOfTokenScope = "el alcance del token no incluye esto" // idioma: no, motivo que comparan los programas
 
 // Las razones de decide que hablan de ser persona, de tener rol o de entrar.
-var rankDenials = []string{"hay que entrar con una cuenta", "solo una persona decide esto", "solo un dueño de la organización decide esto",
-	"sin acceso al proyecto", "no eres de la organización"}
+var rankDenials = []string{"hay que entrar con una cuenta", "solo una persona decide esto", "solo un dueño de la organización decide esto", // idioma: no, motivo que comparan los programas
+	"sin acceso al proyecto", "no eres de la organización"} // idioma: no, motivo que comparan los programas
 
-const rankDenialPrefix = "hace falta el rol "
+const rankDenialPrefix = "hace falta el rol " // idioma: no, motivo que comparan los programas
 
 // Brake es la razón de un no que no se explica con el permiso del token, con ser persona ni con el rol. Vacío si no lo hay.
 func (d Decision) Brake() string {
@@ -38,39 +42,51 @@ func OrgActions() []Action {
 	})
 }
 
-// sessionLabel nombra las acciones que ningún token lleva, para que un «no» no enseñe solo el identificador.
-func sessionLabel(a Action) string {
+// sessionText nombra las acciones que ningún token lleva, para que un «no» no enseñe solo el identificador.
+func sessionText(a Action) (idioma.Texto, bool) {
 	switch a {
 	case OrgTeamParticipate:
-		return "Pedir entrar en un equipo"
+		return textos.OrgFActTeamJoin, true
 	case OrgTeamsManage:
-		return "Crear y administrar equipos"
+		return textos.OrgFActTeams, true
 	case OrgMembersManage:
-		return "Gestionar miembros y sus roles"
+		return textos.OrgFActMembers, true
 	case OrgSettings:
-		return "Cambiar los ajustes de la organización"
+		return textos.OrgFActOrgSettings, true
 	case OrgAgentCreate:
-		return "Crear agentes de la organización"
+		return textos.OrgFActOrgAgents, true
 	case OrgBillingRead:
-		return "Ver el plan, el uso y las facturas"
+		return textos.OrgFActBillingRead, true
 	case OrgBilling:
-		return "Cambiar el plan y el pago"
+		return textos.OrgFActBilling, true
 	case OrgSecurity:
-		return "Cambiar la política de seguridad de la organización"
-	case OrgBoardPublish:
-		return "Hacer público un tablero"
+		return textos.OrgFActSecurity, true
 	case OrgRoles:
-		return "Definir roles propios"
+		return textos.OrgFActRoles, true
 	case ProjectAccess:
-		return "Decidir quién tiene acceso al proyecto"
+		return textos.OrgFActAccess, true
 	case ProjectDelete:
-		return "Borrar el proyecto"
+		return textos.OrgFActDelete, true
 	case ProjectCredentials:
-		return "Manejar las credenciales de los espejos"
+		return textos.OrgFActCredentials, true
 	case ProjectSite:
-		return "Encender y cambiar el sitio web"
+		return textos.OrgFActSite, true
 	case ProjectWiki:
-		return "Escribir en la wiki"
+		return textos.OrgFActWiki, true
+	}
+	return idioma.Texto{}, false
+}
+
+func sessionLabel(a Action) string {
+	if t, ok := sessionText(a); ok {
+		return t.En(idioma.ES)
+	}
+	return string(a)
+}
+
+func sessionLabelIn(ctx context.Context, a Action) string {
+	if t, ok := sessionText(a); ok {
+		return t.T(ctx)
 	}
 	return string(a)
 }
@@ -79,51 +95,63 @@ func sessionLabel(a Action) string {
 func WhoLifts(brake string) string {
 	switch brake {
 	case NetworkBlocked:
-		return "Entra desde una red admitida; las redes las cambia un dueño de la organización."
+		return "Entra desde una red admitida; las redes las cambia un dueño de la organización." // idioma: no, solo lo recibe la API
 	case SSOTokenUnauthorized:
-		return "Lo autoriza el titular del token en la web."
-	case "la organización exige verificación en dos pasos o una passkey":
-		return "La activa cada persona en los ajustes de seguridad de su cuenta; la de un agente, quien responde por él."
-	case "la organización exige iniciar sesión con su inicio de sesión único (SSO)":
-		return "Entra con el SSO de la organización."
+		return "Lo autoriza el titular del token en la web." // idioma: no, solo lo recibe la API
+	case "la organización exige verificación en dos pasos o una passkey": // idioma: no, solo lo recibe la API
+		return "La activa cada persona en los ajustes de seguridad de su cuenta; la de un agente, quien responde por él." // idioma: no, solo lo recibe la API
+	case "la organización exige iniciar sesión con su inicio de sesión único (SSO)": // idioma: no, solo lo recibe la API
+		return "Entra con el SSO de la organización." // idioma: no, solo lo recibe la API
 	case SessionTooOldReason:
-		return "Confirma que eres tú, o cierra la sesión y vuelve a entrar; el límite lo cambia un dueño de la organización."
-	case "el agente está en pausa":
-		return "La pausa la quita quien responde por el agente, en la web."
-	case "quien responde por este agente ya no tiene acceso":
-		return "Tiene que responder por él una persona con acceso."
-	case "el agente no trabaja aquí":
-		return "Quien administra el proyecto o la organización le da al agente el rol de contribuidor o más."
-	case "quien responde por este agente no puede hacerlo", "quien responde por este agente no puede crear aquí":
-		return "Primero tiene que poder quien responde por él: su rol lo cambia un dueño."
-	case "la organización vetó a esta cuenta":
-		return "El veto lo quita un dueño de la organización."
-	case "la cuenta está desactivada":
-		return "La reactiva la administración de la instalación."
+		return "Confirma que eres tú, o cierra la sesión y vuelve a entrar; el límite lo cambia un dueño de la organización." // idioma: no, solo lo recibe la API
+	case "el agente está en pausa": // idioma: no, solo lo recibe la API
+		return "La pausa la quita quien responde por el agente, en la web." // idioma: no, solo lo recibe la API
+	case "quien responde por este agente ya no tiene acceso": // idioma: no, solo lo recibe la API
+		return "Tiene que responder por él una persona con acceso." // idioma: no, solo lo recibe la API
+	case "el agente no trabaja aquí": // idioma: no, solo lo recibe la API
+		return "Quien administra el proyecto o la organización le da al agente el rol de contribuidor o más." // idioma: no, solo lo recibe la API
+	case "quien responde por este agente no puede hacerlo", "quien responde por este agente no puede crear aquí": // idioma: no, solo lo recibe la API
+		return "Primero tiene que poder quien responde por él: su rol lo cambia un dueño." // idioma: no, solo lo recibe la API
+	case "la organización vetó a esta cuenta": // idioma: no, solo lo recibe la API
+		return "El veto lo quita un dueño de la organización." // idioma: no, solo lo recibe la API
+	case "la cuenta está desactivada": // idioma: no, solo lo recibe la API
+		return "La reactiva la administración de la instalación." // idioma: no, solo lo recibe la API
 	}
-	if strings.HasPrefix(brake, "la organización limita a sus agentes") {
-		return "El tope lo cambia un dueño de la organización."
+	if strings.HasPrefix(brake, "la organización limita a sus agentes") { // idioma: no, solo lo recibe la API
+		return "El tope lo cambia un dueño de la organización." // idioma: no, solo lo recibe la API
 	}
-	return ""
+	return "" // idioma: no, solo lo recibe la API
 }
 
 // DeniedText es el «no» de quien solo sabe qué acción negó: qué pide y quién lo da. No mira el recurso, así que lo ajeno y lo
 // que no existe contestan igual.
 func DeniedText(act Action, agent bool) string {
-	name := "«" + ActionLabel(act) + "» (" + string(act) + ")"
-	if ActionLabel(act) == string(act) {
-		name = "«" + string(act) + "»"
+	return DeniedTextIn(idioma.Con(context.Background(), string(idioma.ES)), act, agent)
+}
+
+// DeniedTextIn es DeniedText en el idioma de ctx.
+func DeniedTextIn(ctx context.Context, act Action, agent bool) string {
+	label := ActionLabelIn(ctx, act)
+	quoted := func(s string) string {
+		if idioma.Actual(ctx) == idioma.ES {
+			return "«" + s + "»"
+		}
+		return "“" + s + "”"
 	}
-	msg := "No tienes permiso para " + name + "."
+	name := quoted(label) + " (" + string(act) + ")"
+	if label == string(act) {
+		name = quoted(string(act))
+	}
+	msg := textos.OrgFDenied.T(ctx, name)
 	switch n := NeedsOf(act); {
 	case agent && n.HumanOnly && !IsTokenMarked(TokenPermission(act)):
-		return msg + " Lo decide una persona: pídeselo a quien responde por ti."
+		return msg + textos.OrgFDeniedPerson.T(ctx)
 	case n.OrgOwner:
-		return msg + " Lo decide un dueño de la organización."
+		return msg + textos.OrgFDeniedOwner.T(ctx)
 	case n.Role != RoleNone && n.OfOrg:
-		return msg + " Pide el rol «" + n.Role.Label() + "» o más en la organización; lo da un dueño de la organización."
+		return msg + textos.OrgFDeniedOrgRole.T(ctx, n.Role.LabelIn(ctx))
 	case n.Role != RoleNone:
-		return msg + " Pide el rol «" + n.Role.Label() + "» o más en el proyecto; lo da quien es dueño del proyecto."
+		return msg + textos.OrgFDeniedProjectRole.T(ctx, n.Role.LabelIn(ctx))
 	}
 	return msg
 }

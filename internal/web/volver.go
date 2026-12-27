@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 )
 
@@ -39,10 +40,10 @@ func (s *Server) takeReturn(w http.ResponseWriter, r *http.Request) string {
 }
 
 // newAccountDest es adónde va una cuenta recién creada: a sus primeros pasos, salvo que venía a abrir algo concreto
-// (entonces a /proyectos, que la devuelve allí con resumeReturn).
+// (entonces a Inicio, que la devuelve allí con resumeReturn).
 func newAccountDest(r *http.Request) string {
 	if _, err := r.Cookie(vbase.ReturnCookie); err == nil {
-		return "/proyectos"
+		return "/"
 	}
 	return "/bienvenida"
 }
@@ -53,7 +54,7 @@ func (s *Server) resumeReturn(next func(http.ResponseWriter, *http.Request, stor
 		if to := s.takeReturn(w, r); to != "" {
 			// La entrada SSO sale del sitio y a esta página se puede haber llegado enviando un formulario (el código de dos pasos).
 			if strings.HasPrefix(to, "/sso/") {
-				s.leavePage(w, r, to, "Seguimos con lo que ibas a abrir")
+				s.leavePage(w, r, to, textos.CuentasEntrarSeguimos.T(r.Context()))
 				return
 			}
 			http.Redirect(w, r, to, http.StatusSeeOther)

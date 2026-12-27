@@ -1,11 +1,10 @@
-// Package recordatorios es «recuérdame esta conversación»: un aviso propio que aparece en «Para mirar» a la hora elegida.
+// Package recordatorios es «recuérdame esta conversación»: un aviso propio que aparece en «Avisos» a la hora elegida.
 // Quien llama comprueba que la persona puede ver la conversación. El aviso no copia texto de ella: solo dice cuál es.
 package recordatorios
 
 import (
 	"context"
 	"errors"
-	"fmt"
 	"strings"
 	"time"
 
@@ -13,13 +12,15 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"jighub/internal/conv"
+	"jighub/internal/idioma"
 	"jighub/internal/notify"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 var (
-	ErrWhen     = errors.New("cuándo es «1h», «manana», «semana», una fecha (AAAA-MM-DD o RFC 3339) de aquí a un año")
-	ErrNotFound = errors.New("no hay ningún recordatorio puesto")
+	ErrWhen     = idioma.NuevoError(textos.EnjambreParteRecCuando)
+	ErrNotFound = idioma.NuevoError(textos.EnjambreParteRecNoHay)
 )
 
 // Target es la conversación y cómo se llega a ella.
@@ -31,11 +32,22 @@ type Target struct {
 func (t Target) label() string {
 	switch t.Sub.Kind {
 	case "proposal":
-		return "propuesta #" + t.Sub.Key
+		return "propuesta #" + t.Sub.Key // idioma: no (es la clave del recordatorio)
 	case "discussion":
-		return "discusión #" + t.Sub.Key
+		return "discusión #" + t.Sub.Key // idioma: no (es la clave del recordatorio)
 	}
 	return "issue #" + t.Sub.Key
+}
+
+// shown es label en el idioma de ctx, para el título.
+func (t Target) shown(ctx context.Context) string {
+	switch t.Sub.Kind {
+	case "proposal":
+		return textos.EnjambreParteRecPropuesta.T(ctx, t.Sub.Key)
+	case "discussion":
+		return textos.EnjambreParteRecDiscusion.T(ctx, t.Sub.Key)
+	}
+	return t.label()
 }
 
 func (t Target) href() string {
@@ -79,8 +91,12 @@ func (s *Service) Set(ctx context.Context, user uuid.UUID, t Target, at time.Tim
 	if _, err := s.q.DeletePendingReminder(ctx, store.DeletePendingReminderParams{UserID: user, ProjectID: t.Sub.Project.ID, Subject: t.label()}); err != nil {
 		return err
 	}
+	lang := ctx // el aviso va en el idioma de quien lo recibirá
+	if u, err := s.q.GetUser(ctx, user); err == nil {
+		lang = idioma.Con(ctx, u.Language)
+	}
 	return s.q.InsertReminder(ctx, store.InsertReminderParams{UserID: user, ProjectID: t.Sub.Project.ID, Subject: t.label(),
-		Title: fmt.Sprintf("Recordatorio: %s de %s/%s", t.label(), t.Org, t.Project), Href: t.href(),
+		Title: textos.EnjambreParteRecTitulo.T(lang, t.shown(lang), t.Org, t.Project), Href: t.href(),
 		At: pgTime(at)})
 }
 

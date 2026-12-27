@@ -9,7 +9,6 @@ import (
 	"jighub/internal/api"
 	"jighub/internal/authz"
 	"jighub/internal/automations"
-	"jighub/internal/boards"
 	"jighub/internal/congelacion"
 	"jighub/internal/conv"
 	"jighub/internal/issues"
@@ -25,7 +24,7 @@ func TestLoCreadoEnAjustesDevuelveSuPagina(t *testing.T) {
 	c := conv.New(f.pool, f.q)
 	l := labels.New(f.q, c)
 	iss := issues.New(f.pool, f.q, c, l)
-	f.a.SetAutomations(api.AutomationTools{Automations: automations.New(f.pool, f.q, authz.New(f.q), iss, l, boards.New(f.pool, f.q, iss, l), c)})
+	f.a.SetAutomations(api.AutomationTools{Automations: automations.New(f.pool, f.q, authz.New(f.q), iss, l, c)})
 	if err := f.q.UpsertOrgMember(context.Background(), store.UpsertOrgMemberParams{OrgID: f.org.ID, UserID: f.ana.ID, Role: string(authz.RoleOwner)}); err != nil {
 		t.Fatal(err)
 	}

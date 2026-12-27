@@ -1,6 +1,7 @@
 package vcodigo
 
 import (
+	"jighub/internal/textos"
 	"strconv"
 
 	"jighub/internal/web/ui"
@@ -14,32 +15,32 @@ templ HotPageView(vm HotVM) {
 				<div>
 					<h1 class="mono-titulo">
 						if vm.Path == "" {
-							Lo que más cambia
+							{ textos.CodigoVerMasCambiado.T(ctx) }
 						} else {
 							{ vm.Path }
 						}
 					</h1>
-					<p>Los archivos con más cambios en los últimos { vbase.Plural(vm.Days, "día", "días") }. Donde coinciden varios agentes es donde más fácil se pisan.</p>
-					<nav class="hist-enlaces" aria-label="Ventana">
+					<p>{ textos.CodigoVerCambianNota.T(ctx, textos.CodigoVerDias.T(ctx, vm.Days)) }</p>
+					<nav class="hist-enlaces" aria-label={ textos.CodigoVerVentana.T(ctx) }>
 						for _, d := range HotWindows {
 							if d == vm.Days {
-								<span aria-current="true">{ strconv.Itoa(d) } días</span>
+								<span aria-current="true">{ textos.CodigoVerDias.T(ctx, d) }</span>
 							} else {
-								<a href={ templ.SafeURL(hotHref(vm.L.Base, vm.Path) + "?dias=" + strconv.Itoa(d)) }>{ strconv.Itoa(d) } días</a>
+								<a href={ templ.SafeURL(hotHref(vm.L.Base, vm.Path) + "?dias=" + strconv.Itoa(d)) }>{ textos.CodigoVerDias.T(ctx, d) }</a>
 							}
 						}
 					</nav>
 				</div>
 				<div class="pagina-acciones">
-					@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Ver la carpeta", Href: vm.L.Tree(vm.Path), Icon: "folder"})
+					@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: textos.CodigoVerVerCarpeta.T(ctx), Href: vm.L.Tree(vm.Path), Icon: "folder"})
 				</div>
 			</header>
 			if vm.Pending {
-				<p class="mut">El índice de rutas todavía se está armando. Recarga en unos segundos.</p>
+				<p class="mut">{ textos.CodigoVerIndiceRutas.T(ctx) }</p>
 			} else if len(vm.Rows) == 0 {
-				@ui.EmptyState("Nada cambió aquí en ese plazo", "Prueba con una ventana más larga.", nil)
+				@ui.EmptyState(textos.CodigoVerNadaCambio.T(ctx), textos.CodigoVerVentanaLarga.T(ctx), nil)
 			} else {
-				<section class="caja cod-lista cod-cifras" aria-label="Archivos que más cambian">
+				<section class="caja cod-lista cod-cifras" aria-label={ textos.CodigoVerQueMasCambian.T(ctx) }>
 					<ul class="archivos" role="list">
 						for _, f := range vm.Rows {
 							<li>
@@ -47,10 +48,10 @@ templ HotPageView(vm HotVM) {
 									@ui.Icon("file")
 									<a class="archivo-nombre" href={ templ.SafeURL(vm.L.File(f.Path)) }>{ f.Path }</a>
 									<span class="archivo-meta">
-										<a href={ templ.SafeURL(vm.L.History(f.Path)) }>{ vbase.Plural(f.Changes, "cambio", "cambios") }</a>
-										<span>{ vbase.Plural(f.Agents, "agente", "agentes") }</span>
+										<a href={ templ.SafeURL(vm.L.History(f.Path)) }>{ textos.CodigoVerCambios.T(ctx, f.Changes) }</a>
+										<span>{ textos.CodigoVerAgentesN.T(ctx, f.Agents) }</span>
 										if f.Reverts > 0 {
-											<span>{ vbase.Plural(f.Reverts, "reversión", "reversiones") }</span>
+											<span>{ textos.CodigoVerReversionesN.T(ctx, f.Reverts) }</span>
 										}
 										<a class="via-n" href={ templ.SafeURL(vm.Proj.TxHref(f.LastTx)) }>{ vbase.At(f.LastTx) }</a>
 									</span>

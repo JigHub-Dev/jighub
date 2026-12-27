@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"jighub/internal/idioma"
 	"jighub/internal/store"
 )
 
@@ -168,25 +169,25 @@ func TestHorasDeSilencioEnLaZonaDelDispositivo(t *testing.T) {
 func TestSinTextoElAvisoSoloDiceLaClase(t *testing.T) {
 	items := []item{{class: classBroken, title: "SECRETO título", body: "SECRETO cuerpo", path: "/a/b", tag: "n1"}}
 	two := append(items, item{class: classMention, title: "SECRETO otro", path: "/a/c", tag: "c2"})
-	for _, m := range []message{compose(items, false, false), compose(two, false, false)} {
+	for _, m := range []message{compose(idioma.Con(context.Background(), "es"), items, false, false), compose(idioma.Con(context.Background(), "es"), two, false, false)} {
 		if strings.Contains(m.T+m.B+m.Tag, "SECRETO") {
 			t.Errorf("con el texto apagado salió %+v", m)
 		}
 	}
-	if m := compose(items, true, false); m.T != "SECRETO título" || m.B != "SECRETO cuerpo" || m.U != "/a/b" {
+	if m := compose(idioma.Con(context.Background(), "es"), items, true, false); m.T != "SECRETO título" || m.B != "SECRETO cuerpo" || m.U != "/a/b" {
 		t.Errorf("con el texto: %+v", m)
 	}
-	if m := compose(two, false, false); m.U != inbox || m.T != "2 avisos nuevos" || !strings.Contains(m.B, "Te mencionaron: 1") {
+	if m := compose(idioma.Con(context.Background(), "es"), two, false, false); m.U != inbox || m.T != "2 avisos nuevos" || !strings.Contains(m.B, "Te mencionaron: 1") {
 		t.Errorf("resumen: %+v", m)
 	}
 }
 
 func TestVariasPreguntasAbrenLaPaginaDePreguntas(t *testing.T) {
 	two := []item{{class: classQuestion, path: "/a/b/preguntas#p-1"}, {class: classQuestion, path: "/a/c/preguntas#p-2"}}
-	if m := compose(two, false, false); m.U != "/preguntas" || m.B != "Un agente te pregunta: 2" {
+	if m := compose(idioma.Con(context.Background(), "es"), two, false, false); m.U != "/" || m.B != "Un agente te pregunta: 2" {
 		t.Errorf("solo preguntas: %+v", m)
 	}
-	if m := compose(append(two, item{class: classLimit}), false, false); m.U != inbox {
+	if m := compose(idioma.Con(context.Background(), "es"), append(two, item{class: classLimit}), false, false); m.U != inbox {
 		t.Errorf("mezcladas: %+v", m)
 	}
 }

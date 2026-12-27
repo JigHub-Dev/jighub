@@ -1,7 +1,7 @@
 package conv
 
 // Avisos a quien sigue una discusión (subscriptions.go). En una discusión los comentarios son el hilo: quien la sigue recibe en
-// «Para mirar» y en /avisos los comentarios nuevos. No salen por correo ni al teléfono. Quien la silenció no recibe nada de
+// «Avisos» y en /avisos los comentarios nuevos. No salen por correo ni al teléfono. Quien la silenció no recibe nada de
 // esto; las menciones que le nombran siguen llegando, como en los issues.
 //
 // En un issue el mismo aviso llega solo a quien pidió cada comentario (cada_comentario.go).

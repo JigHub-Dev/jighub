@@ -1,6 +1,7 @@
 package vcomunidad
 
 import (
+	"jighub/internal/textos"
 	"jighub/internal/web/ui"
 	"jighub/internal/web/vistas/vbase"
 )
@@ -8,15 +9,15 @@ import (
 templ InstallStepsPage(vm InstallStepsVM) {
 	@ui.Shell(vbase.ShellProps(ctx, vm.Page, "")) {
 		<div class="pagina pagina-ancha admin">
-			@vbase.AdminHeader("primeros", "Primeros pasos", "Lo que falta por configurar en esta instalación. Cada punto se marca solo cuando se cumple.")
+			@vbase.AdminHeader("primeros", textos.ComunidadPortalInstalarTitulo.T(ctx), textos.ComunidadPortalInstalarIntro.T(ctx))
 			<p class="bienvenida-avance" role="status">
-				<span class="num">{ progressText(vm.Done, len(vm.Steps)) }</span> pasos hechos.
+				<span class="num">{ progressText(ctx, vm.Done, len(vm.Steps)) }</span> { textos.ComunidadPortalInstalarHechos.T(ctx) }
 				if vm.Done == len(vm.Steps) {
-					<span>Ya no queda ninguno pendiente.</span>
+					<span>{ textos.ComunidadPortalInstalarNinguno.T(ctx) }</span>
 				}
 			</p>
 			<section class="bienvenida-grupo" aria-labelledby="ad-puntos-t">
-				<h2 id="ad-puntos-t">Puntos</h2>
+				<h2 id="ad-puntos-t">{ textos.ComunidadPortalInstalarPuntos.T(ctx) }</h2>
 				<ol class="bv-lista" role="list">
 					for _, st := range vm.Steps {
 						<li class={ "bv-paso", templ.KV("bv-paso-hecho", st.Done) } data-paso={ st.Key }>
@@ -31,7 +32,7 @@ templ InstallStepsPage(vm InstallStepsVM) {
 								<h3>
 									{ st.Title }
 									if st.Done {
-										@ui.Pill("ok", "Hecho")
+										@ui.Pill("ok", textos.ComunidadPortalInstalarHecho.T(ctx))
 									}
 								</h3>
 								if !st.Done {
@@ -40,12 +41,12 @@ templ InstallStepsPage(vm InstallStepsVM) {
 								<p class="mut bv-paso-check">{ st.Check }</p>
 								if !st.Done && len(st.Vars) > 0 {
 									<p class="bv-paso-check">
-										Se arregla en las variables de entorno
+										{ textos.ComunidadPortalInstalarEnEntorno.T(ctx) }
 										for _, v := range st.Vars {
 											{ " " }
 											<code class="mono">{ v }</code>
 										}
-										{ " " }y reiniciando jighub.
+										{ " " }{ textos.ComunidadPortalInstalarReiniciar.T(ctx) }
 									</p>
 								}
 								if !st.Done && st.Href != "" {
@@ -56,14 +57,14 @@ templ InstallStepsPage(vm InstallStepsVM) {
 					}
 				</ol>
 			</section>
-			<p class="mut"><a href="/ayuda/primeros-pasos-instalacion">Ayuda sobre cada punto</a></p>
+			<p class="mut"><a href="/ayuda/primeros-pasos-instalacion">{ textos.ComunidadPortalInstalarAyuda.T(ctx) }</a></p>
 			<form method="post" action="/admin/primeros-pasos">
 				if vm.Hidden {
 					<input type="hidden" name="aviso" value="mostrar"/>
-					@ui.Button(ui.ButtonProps{Variant: "fantasma", Label: "Volver a mostrar el aviso en el panel", Type: "submit", Small: true})
+					@ui.Button(ui.ButtonProps{Variant: "fantasma", Label: textos.ComunidadPortalInstalarMostrar.T(ctx), Type: "submit", Small: true})
 				} else {
 					<input type="hidden" name="aviso" value="ocultar"/>
-					@ui.Button(ui.ButtonProps{Variant: "fantasma", Label: "No avisarme en el panel", Type: "submit", Small: true})
+					@ui.Button(ui.ButtonProps{Variant: "fantasma", Label: textos.ComunidadPortalInstalarNoAvisar.T(ctx), Type: "submit", Small: true})
 				}
 			</form>
 		</div>
@@ -75,7 +76,7 @@ templ InstallNoticeView(n *InstallNotice) {
 	if n != nil {
 		<section class="bienvenida-aviso" aria-labelledby="ad-pasos-t">
 			<div>
-				<h2 id="ad-pasos-t">Falta por configurar</h2>
+				<h2 id="ad-pasos-t">{ textos.ComunidadPortalInstalarFalta.T(ctx) }</h2>
 				<p>
 					for i, t := range n.Pending {
 						if i > 0 {
@@ -86,11 +87,11 @@ templ InstallNoticeView(n *InstallNotice) {
 				</p>
 			</div>
 			<div class="bienvenida-aviso-acciones">
-				@ui.LinkButton(ui.ButtonProps{Variant: "primario", Label: "Ver los primeros pasos", Href: "/admin/primeros-pasos", Small: true})
+				@ui.LinkButton(ui.ButtonProps{Variant: "primario", Label: textos.ComunidadPortalInstalarVer.T(ctx), Href: "/admin/primeros-pasos", Small: true})
 				<form method="post" action="/admin/primeros-pasos">
 					<input type="hidden" name="aviso" value="ocultar"/>
 					<input type="hidden" name="volver" value="/admin"/>
-					@ui.Button(ui.ButtonProps{Variant: "fantasma", Label: "Ocultar", Type: "submit", Small: true})
+					@ui.Button(ui.ButtonProps{Variant: "fantasma", Label: textos.ComunidadPortalInstalarOcultar.T(ctx), Type: "submit", Small: true})
 				</form>
 			</div>
 		</section>

@@ -1,7 +1,9 @@
 package vcodigo
 
 import (
+	"jighub/internal/idioma"
 	"jighub/internal/tasks"
+	"jighub/internal/textos"
 	"jighub/internal/web/ui"
 	"strconv"
 	"jighub/internal/web/vistas/vbase"
@@ -14,27 +16,27 @@ templ TaskRunsList(vm TaskRunsVM) {
 		<div class="pagina">
 			<header class="pagina-cab">
 				<div>
-					<h1>Ejecuciones</h1>
-					<p>{ "Las 100 últimas del proyecto que cumplen el filtro. Se guardan " + strconv.Itoa(vm.Days) + " días." }</p>
+					<h1>{ textos.ProyectoAjustesEjTitulo.T(ctx) }</h1>
+					<p>{ textos.ProyectoAjustesEjIntro.T(ctx, vm.Days) }</p>
 				</div>
-				@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Ver las tareas", Href: vm.Ref.Base() + "/tareas"})
+				@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: textos.ProyectoAjustesEjVerTareas.T(ctx), Href: vm.Ref.Base() + "/tareas"})
 			</header>
 			@taskRunsFilter(vm)
 			if vm.Error != "" {
 				@ui.Flash("aviso", vm.Error)
 			} else if len(vm.Rows) == 0 && vm.Filtered() {
-				@ui.EmptyState("Ninguna ejecución cumple el filtro", "Quita algún criterio.",
-					ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Ver todas", Href: vm.Ref.Base() + "/tareas/ejecuciones"}))
+				@ui.EmptyState(textos.ProyectoAjustesEjNingunaFiltro.T(ctx), textos.ProyectoAjustesEjQuitaCriterio.T(ctx),
+					ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: textos.ProyectoAjustesVerTodas.T(ctx), Href: vm.Ref.Base() + "/tareas/ejecuciones"}))
 			} else if len(vm.Rows) == 0 {
-				@ui.EmptyState("Todavía no hay ejecuciones", "Aparecen aquí cuando se lanza una tarea, a mano o sola.", nil)
+				@ui.EmptyState(textos.ProyectoAjustesEjSinEjecuciones.T(ctx), textos.ProyectoAjustesEjAparecen.T(ctx), nil)
 			} else {
 				<ul>
 					for _, row := range vm.Rows {
 						<li>
 							<a href={ templ.SafeURL(row.URL) }>{ row.Run.Task }</a>
-							{ ": " + row.State + ", en @" + strconv.FormatInt(row.Run.Tx, 10) + ", " + row.Trigger + ", " }
+							{ textos.ProyectoAjustesEjFila.T(ctx, row.State, row.Run.Tx, row.Trigger) }
 							if row.Run.ActorName != "" {
-								{ "por " + row.Run.ActorName + ", " }
+								{ textos.ProyectoAjustesEjPor.T(ctx, row.Run.ActorName) }
 							}
 							@ui.TimeEl(row.Run.CreatedAt.Time)
 						</li>
@@ -46,28 +48,28 @@ templ TaskRunsList(vm TaskRunsVM) {
 }
 
 templ taskRunsFilter(vm TaskRunsVM) {
-	<form class="form form-ancho" method="get" action={ templ.SafeURL(vm.Ref.Base() + "/tareas/ejecuciones") } aria-label="Filtrar ejecuciones">
-		@ui.TextInput(ui.FieldProps{ID: "tarea", Label: "Tarea", Value: vm.Filter.Task, Optional: true})
-		@ui.Field(ui.FieldProps{ID: "estado", Label: "Estado", Optional: true}) {
+	<form class="form form-ancho" method="get" action={ templ.SafeURL(vm.Ref.Base() + "/tareas/ejecuciones") } aria-label={ textos.ProyectoAjustesEjFiltrarAria.T(ctx) }>
+		@ui.TextInput(ui.FieldProps{ID: "tarea", Label: textos.ComunTarea.T(ctx), Value: vm.Filter.Task, Optional: true})
+		@ui.Field(ui.FieldProps{ID: "estado", Label: textos.ComunEstado.T(ctx), Optional: true}) {
 			<select class="entrada" id="estado" name="estado">
-				<option value="">Cualquiera</option>
+				<option value="">{ textos.ProyectoAjustesEjCualquiera.T(ctx) }</option>
 				for _, state := range vm.States {
-					<option value={ state } selected?={ state == vm.Filter.State }>{ tasks.StateLabel(state) }</option>
+					<option value={ state } selected?={ state == vm.Filter.State }>{ TaskStateLabel(ctx, state) }</option>
 				}
 			</select>
 		}
-		@ui.Field(ui.FieldProps{ID: "salio", Label: "Cómo salió", Optional: true}) {
+		@ui.Field(ui.FieldProps{ID: "salio", Label: textos.ProyectoAjustesEjComoSalio.T(ctx), Optional: true}) {
 			<select class="entrada" id="salio" name="salio">
-				<option value="">De cualquier forma</option>
+				<option value="">{ textos.ProyectoAjustesEjDeCualquierForma.T(ctx) }</option>
 				for _, trigger := range tasks.TriggerFilters {
-					<option value={ trigger } selected?={ trigger == vm.Filter.Trigger }>{ TaskTriggerLabel(trigger) }</option>
+					<option value={ trigger } selected?={ trigger == vm.Filter.Trigger }>{ TaskTriggerLabel(ctx, trigger) }</option>
 				}
 			</select>
 		}
-		@ui.TextInput(ui.FieldProps{ID: "quien", Label: "La lanzó", Value: vm.Filter.By, Optional: true})
+		@ui.TextInput(ui.FieldProps{ID: "quien", Label: textos.ProyectoAjustesEjLaLanzo.T(ctx), Value: vm.Filter.By, Optional: true})
 		@ui.TextInput(ui.FieldProps{ID: "cambio", Label: "@N", Value: vm.Change, Optional: true})
 		<div class="form-acciones">
-			@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Filtrar", Type: "submit"})
+			@ui.Button(ui.ButtonProps{Variant: "secundario", Label: textos.ProyectoAjustesFiltrar.T(ctx), Type: "submit"})
 		</div>
 	</form>
 }
@@ -78,11 +80,11 @@ templ TaskRunShow(vm TaskRunVM) {
 			<header class="pagina-cab">
 				<div>
 					<h1>{ vm.Run.Task }</h1>
-					<p>{ "Ejecución sobre @" + strconv.FormatInt(vm.Run.Tx, 10) + ", " + vm.Trigger + "." }</p>
+					<p>{ textos.ProyectoAjustesEjSobre.T(ctx, vm.Run.Tx, vm.Trigger) }</p>
 				</div>
 				<div class="pagina-acciones">
 					@vbase.CopiarOrden(vbase.OrdenDe("tarea ver", vm.Ref.Base(), vm.Run.ID.String()))
-					@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Ver las tareas", Href: vm.Ref.Base() + "/tareas"})
+					@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: textos.ProyectoAjustesEjVerTareas.T(ctx), Href: vm.Ref.Base() + "/tareas"})
 				</div>
 			</header>
 			@TaskRunBody(vm)
@@ -102,33 +104,33 @@ templ TaskRunBody(vm TaskRunVM) {
 		}
 	>
 		<section class="seccion imp" aria-labelledby="ejecucion-estado">
-			<h2 id="ejecucion-estado" role="status">{ "Estado: " + vm.StateText() }</h2>
+			<h2 id="ejecucion-estado" role="status">{ textos.ProyectoAjustesEjEstado.T(ctx, vm.StateText(ctx)) }</h2>
 			if vm.Waiting != "" {
 				<p class="mut">{ vm.Waiting }</p>
 			}
 			if vm.Ahead != "" {
-				<p><a href={ templ.SafeURL(vm.Ahead) }>Ver la que va delante</a></p>
+				<p><a href={ templ.SafeURL(vm.Ahead) }>{ textos.ProyectoAjustesEjVerDelante.T(ctx) }</a></p>
 			}
 			if vm.Run.Detail != "" {
 				@ui.Flash("aviso", vm.Run.Detail)
 			}
 			if len(vm.Diagnosis) > 0 {
-				<h3>Por qué pudo fallar</h3>
+				<h3>{ textos.ProyectoAjustesEjPorQue.T(ctx) }</h3>
 				for _, line := range vm.Diagnosis {
 					<p>{ line }</p>
 				}
 				if vm.LastOK != "" {
 					<p>
-						<a href={ templ.SafeURL(vm.LastOK) }>Ver la última que salió bien</a>
+						<a href={ templ.SafeURL(vm.LastOK) }>{ textos.ProyectoAjustesEjVerUltimaBuena.T(ctx) }</a>
 						if vm.Compare != "" {
-							· <a href={ templ.SafeURL(vm.Compare) }>Ver lo que cambió desde entonces</a>
+							· <a href={ templ.SafeURL(vm.Compare) }>{ textos.ProyectoAjustesEjVerCambios.T(ctx) }</a>
 						}
 					</p>
 				}
 			}
 			<dl class="datos">
 				<div>
-					<dt>La lanzó</dt>
+					<dt>{ textos.ProyectoAjustesEjLaLanzo.T(ctx) }</dt>
 					<dd>
 						if vm.Who != "" {
 							{ vm.Who }
@@ -138,86 +140,86 @@ templ TaskRunBody(vm TaskRunVM) {
 					</dd>
 				</div>
 				<div>
-					<dt>Pedida</dt>
+					<dt>{ textos.ProyectoAjustesEjPedida.T(ctx) }</dt>
 					<dd>
 						@ui.TimeEl(vm.Run.CreatedAt.Time)
 					</dd>
 				</div>
 				<div>
-					<dt>Máquina</dt>
+					<dt>{ textos.ProyectoAjustesEjMaquina.T(ctx) }</dt>
 					<dd>
 						if vm.Run.RunnerName != "" {
 							{ vm.Run.RunnerName }
 						} else {
-							Ninguna todavía
+							{ textos.ProyectoAjustesEjNingunaTodavia.T(ctx) }
 						}
 					</dd>
 				</div>
 				if vm.Duration() != "" {
-					<div><dt>Tardó</dt><dd>{ vm.Duration() }</dd></div>
+					<div><dt>{ textos.ProyectoAjustesEjTardo.T(ctx) }</dt><dd>{ vm.Duration() }</dd></div>
 				}
 				for _, p := range vm.Params {
-					<div><dt>{ "Parámetro " + p.Name }</dt><dd class="mono">{ p.Value }</dd></div>
+					<div><dt>{ textos.ProyectoAjustesEjParametro.T(ctx, p.Name) }</dt><dd class="mono">{ p.Value }</dd></div>
 				}
 			</dl>
 			if vm.CanCancel {
 				<form method="post" action={ templ.SafeURL(vm.URL() + "/cancelar") }>
-					@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Cancelar la ejecución", Type: "submit"})
+					@ui.Button(ui.ButtonProps{Variant: "secundario", Label: textos.ProyectoAjustesEjCancelar.T(ctx), Type: "submit"})
 				</form>
 			}
 			if vm.CanDelete {
 				<form method="post" action={ templ.SafeURL(vm.URL() + "/borrar") }>
-					<p class="mut">Borrarla quita el registro y los archivos que dejó.</p>
-					@ui.Button(ui.ButtonProps{Variant: "peligro", Label: "Borrar esta ejecución", Type: "submit", Attrs: templ.Attributes{"hx-confirm": "¿Borrar esta ejecución? Se pierden su registro y sus archivos, y no se puede deshacer."}})
+					<p class="mut">{ textos.ProyectoAjustesEjBorrarAviso.T(ctx) }</p>
+					@ui.Button(ui.ButtonProps{Variant: "peligro", Label: textos.ProyectoAjustesEjBorrarEsta.T(ctx), Type: "submit", Attrs: templ.Attributes{"hx-confirm": textos.ProyectoAjustesEjBorrarPregunta.T(ctx)}})
 				</form>
 			}
 			if vm.CanRepeat {
 				<form method="post" action={ templ.SafeURL(vm.URL() + "/repetir") }>
-					<p class="mut">{ "Repetir usa el mismo @" + strconv.FormatInt(vm.Run.Tx, 10) + " y los mismos parámetros." }</p>
+					<p class="mut">{ textos.ProyectoAjustesEjRepetirUsa.T(ctx, vm.Run.Tx) }</p>
 					if vm.Retires > 0 {
 						<input type="hidden" name="retira" value={ strconv.FormatUint(vm.Retires, 10) }/>
 						<p>
-							{ "En " + vm.Run.Environment + " está puesto @" + strconv.FormatUint(vm.Retires, 10) + ": repetirla retira los cambios posteriores a @" + strconv.FormatInt(vm.Run.Tx, 10) + ". " }
-							<a href={ templ.SafeURL(vm.Ref.Base() + "/comparar/@" + strconv.FormatInt(vm.Run.Tx, 10) + "..@" + strconv.FormatUint(vm.Retires, 10)) }>Ver lo que se retira</a>
+							{ textos.ProyectoAjustesEjRetira.T(ctx, vm.Run.Environment, vm.Retires, vm.Run.Tx) }
+							<a href={ templ.SafeURL(vm.Ref.Base() + "/comparar/@" + strconv.FormatInt(vm.Run.Tx, 10) + "..@" + strconv.FormatUint(vm.Retires, 10)) }>{ textos.ProyectoAjustesEjVerRetira.T(ctx) }</a>
 						</p>
 					}
-					@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Repetir", Type: "submit"})
+					@ui.Button(ui.ButtonProps{Variant: "secundario", Label: textos.ProyectoAjustesEjRepetir.T(ctx), Type: "submit"})
 				</form>
 			}
 		</section>
 		<section class="seccion imp" aria-labelledby="ejecucion-registro">
-			<h2 id="ejecucion-registro">Registro</h2>
+			<h2 id="ejecucion-registro">{ textos.ProyectoAjustesRegistro.T(ctx) }</h2>
 			if vm.Log == "" {
 				if vm.Live {
-					<p class="mut">Todavía no llegó nada de la máquina.</p>
+					<p class="mut">{ textos.ProyectoAjustesEjNadaTodavia.T(ctx) }</p>
 				} else {
-					<p class="mut">La orden no dejó registro.</p>
+					<p class="mut">{ textos.ProyectoAjustesEjSinRegistro.T(ctx) }</p>
 				}
 			} else {
 				if vm.LogCut {
-					<p class="mut">Se enseña el final. Descárgalo para verlo entero.</p>
+					<p class="mut">{ textos.ProyectoAjustesEjFinal.T(ctx) }</p>
 				}
-				<pre class="registro" tabindex="0" role="region" aria-label="Registro de la ejecución" hx-disable><code>@templ.Raw(LogNumbered(LogHTML(vm.Log), vm.LogCut))</code></pre>
-				<p><a href={ templ.SafeURL(vm.URL() + "/registro") } download>Descargar el registro</a></p>
+				<pre class="registro" tabindex="0" role="region" aria-label={ textos.ProyectoAjustesEjRegistroAria.T(ctx) } hx-disable><code>@templ.Raw(LogNumberedIn(ctx, LogHTMLIn(ctx, vm.Log), vm.LogCut))</code></pre>
+				<p><a href={ templ.SafeURL(vm.URL() + "/registro") } download>{ textos.ProyectoAjustesEjDescargarRegistro.T(ctx) }</a></p>
 			}
 		</section>
 		if len(vm.Files) > 0 {
 			<section class="seccion imp" aria-labelledby="ejecucion-archivos">
-				<h2 id="ejecucion-archivos">Archivos</h2>
-				<p class="mut">{ "Se guardan " + strconv.Itoa(vm.FileDays) + " días. Los dejó la orden: ábrelos con el mismo cuidado que cualquier descarga." }</p>
+				<h2 id="ejecucion-archivos">{ textos.ComunArchivos.T(ctx) }</h2>
+				<p class="mut">{ textos.ProyectoAjustesEjSeGuardan.T(ctx, vm.FileDays) }</p>
 				<ul>
 					for _, f := range vm.Files {
 						<li>
 							<a class="mono" href={ templ.SafeURL(vm.URL() + "/archivos/" + f.ID.String()) } download>{ f.Path }</a>
-							{ " (" + vbase.HumanSize(f.Size) + ")" }
+							{ " (" + idioma.Tamano(ctx, f.Size) + ")" }
 							if CanPeek(f.Path, f.Size) {
-								· <a href={ templ.SafeURL(vm.URL() + "/archivos/" + f.ID.String() + "/ver") } aria-label={ "Ver " + f.Path }>Ver</a>
+								· <a href={ templ.SafeURL(vm.URL() + "/archivos/" + f.ID.String() + "/ver") } aria-label={ textos.ProyectoAjustesVerNombre.T(ctx, f.Path) }>{ textos.ComunVer.T(ctx) }</a>
 							}
 						</li>
 					}
 				</ul>
 				if len(vm.Files) > 1 {
-					<p><a href={ templ.SafeURL(vm.URL() + "/archivos.zip") } download>Descargar todos en un zip</a></p>
+					<p><a href={ templ.SafeURL(vm.URL() + "/archivos.zip") } download>{ textos.ProyectoAjustesEjZip.T(ctx) }</a></p>
 				}
 			</section>
 		}

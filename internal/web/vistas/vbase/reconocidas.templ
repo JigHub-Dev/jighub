@@ -2,6 +2,7 @@ package vbase
 
 import (
 	"jighub/internal/community"
+	"jighub/internal/textos"
 	"jighub/internal/web/ui"
 )
 
@@ -9,7 +10,7 @@ import (
 templ ownCredits(vm PeopleVM) {
 	if len(vm.Mine) > 0 {
 		<section class="seccion" aria-labelledby="rm-t">
-			<h2 id="rm-t">Tu ayuda reconocida</h2>
+			<h2 id="rm-t">{ textos.ComunidadGenteTuAyuda.T(ctx) }</h2>
 			<ul class="filas" role="list">
 				for _, c := range vm.Mine {
 					<li class="fila">
@@ -17,9 +18,9 @@ templ ownCredits(vm PeopleVM) {
 							<div>
 								<b>{ "@" + c.Handle }</b>
 								<small>
-									{ community.CreditNames(c.Kinds) }
+									{ community.CreditNamesIn(ctx, c.Kinds) }
 									if c.Declined {
-										{ " (quitada: no sale)" }
+										{ textos.ComunidadGenteQuitadaNoSale.T(ctx) }
 									}
 								</small>
 							</div>
@@ -28,12 +29,12 @@ templ ownCredits(vm PeopleVM) {
 							if c.Declined {
 								<form method="post" action={ templ.SafeURL(vm.Ref.Base() + "/comunidad/gente/volver") } class="en-linea">
 									<input type="hidden" name="cuenta" value={ c.Handle }/>
-									<button type="submit" class="btn btn-pequeno">Volver a aparecer</button>
+									<button type="submit" class="btn btn-pequeno">{ textos.ComunidadGenteVolverAparecer.T(ctx) }</button>
 								</form>
 							} else {
 								<form method="post" action={ templ.SafeURL(vm.Ref.Base() + "/comunidad/gente/quitar") } class="en-linea">
 									<input type="hidden" name="cuenta" value={ c.Handle }/>
-									<button type="submit" class="btn btn-pequeno">Quitarme</button>
+									<button type="submit" class="btn btn-pequeno">{ textos.ComunidadGenteQuitarme.T(ctx) }</button>
 								</form>
 							}
 						</div>
@@ -47,18 +48,18 @@ templ ownCredits(vm PeopleVM) {
 // keptCredits es, para quien mantiene, el formulario para reconocer una ayuda y lo ya anotado.
 templ keptCredits(vm PeopleVM) {
 	<section class="seccion" aria-labelledby="rec-t">
-		<h2 id="rec-t">Reconocer una ayuda</h2>
-		<p class="mut">Para lo que no deja commits. La cuenta recibe un aviso y puede quitarse.</p>
+		<h2 id="rec-t">{ textos.ComunidadGenteReconocerAyuda.T(ctx) }</h2>
+		<p class="mut">{ textos.ComunidadGenteReconocerAyudaNota.T(ctx) }</p>
 		<form method="post" action={ templ.SafeURL(vm.Ref.Base() + "/comunidad/gente/reconocer") } class="en-linea">
-			@ui.TextInput(ui.FieldProps{ID: "rec-cuenta", Name: "cuenta", Label: "Cuenta", Required: true})
-			@ui.Field(ui.FieldProps{ID: "rec-ayuda", Label: "En qué ayudó"}) {
+			@ui.TextInput(ui.FieldProps{ID: "rec-cuenta", Name: "cuenta", Label: textos.ComunCuenta.T(ctx), Required: true})
+			@ui.Field(ui.FieldProps{ID: "rec-ayuda", Label: textos.ComunidadGenteEnQueAyudo.T(ctx)}) {
 				<select class="entrada" id="rec-ayuda" name="ayuda">
 					for _, k := range community.CreditKinds {
-						<option value={ k }>{ community.CreditName(k) }</option>
+						<option value={ k }>{ community.CreditNameIn(ctx, k) }</option>
 					}
 				</select>
 			}
-			@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Anotar", Type: "submit"})
+			@ui.Button(ui.ButtonProps{Variant: "secundario", Label: textos.ComunidadGenteAnotar.T(ctx), Type: "submit"})
 		</form>
 		if len(vm.Noted) > 0 {
 			<ul class="filas" role="list">
@@ -67,13 +68,13 @@ templ keptCredits(vm PeopleVM) {
 						<div class="fila-id">
 							<div>
 								<b>{ "@" + c.Handle }</b>
-								<small>{ community.CreditNames(c.Kinds) }</small>
+								<small>{ community.CreditNamesIn(ctx, c.Kinds) }</small>
 							</div>
 						</div>
 						<div class="fila-datos">
 							<form method="post" action={ templ.SafeURL(vm.Ref.Base() + "/comunidad/gente/quitar") } class="en-linea">
 								<input type="hidden" name="cuenta" value={ c.Handle }/>
-								<button type="submit" class="btn btn-pequeno">Quitar</button>
+								<button type="submit" class="btn btn-pequeno">{ textos.ComunQuitar.T(ctx) }</button>
 							</form>
 						</div>
 					</li>
@@ -87,7 +88,7 @@ templ keptCredits(vm PeopleVM) {
 templ ProfileCreditList(lines []CreditLine) {
 	if len(lines) > 0 {
 		<section aria-labelledby="rec-perfil-t">
-			<h2 id="rec-perfil-t">Ayuda reconocida</h2>
+			<h2 id="rec-perfil-t">{ textos.ComunidadGenteAyudaReconocida.T(ctx) }</h2>
 			<ul class="lista-simple" role="list">
 				for _, l := range lines {
 					<li>

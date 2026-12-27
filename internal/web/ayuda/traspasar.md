@@ -5,7 +5,7 @@ grupo: Cuentas y permisos
 orden: 27
 ---
 
-Un proyecto puede cambiar de dueña sin perder su historia, sus issues, propuestas, discusiones, wiki ni versiones. Está en **Ajustes, Avanzado, Traspasar**.
+Un proyecto puede cambiar de dueña sin perder su historia, sus issues, propuestas, discusiones, wiki ni versiones. Está en **Ajustes > Espacio y borrado > Archivar, traspasar o borrar, Traspasar**.
 
 ## Quién puede
 
@@ -32,7 +32,7 @@ La pantalla enseña las dos listas antes de confirmar.
 
 ## Qué se quita y hay que volver a poner
 
-Secretos de tareas, runners asignados, políticas de identidad de CI, webhooks del proyecto, espejo, llave SSH, automatizaciones, issues que se repiten, lo que estaba puesto para «unir cuando pase», sitio web (se apaga) y las tarjetas en tableros de la organización de antes. Las etiquetas de esa organización que estaban puestas pasan a ser etiquetas del proyecto.
+Secretos de tareas, runners asignados, políticas de identidad de CI, webhooks del proyecto, espejo, llave SSH, automatizaciones, issues que se repiten, lo que estaba puesto para «unir cuando pase» y sitio web (se apaga). Las etiquetas de esa organización que estaban puestas pasan a ser etiquetas del proyecto.
 
 ## Qué manda desde ese momento
 

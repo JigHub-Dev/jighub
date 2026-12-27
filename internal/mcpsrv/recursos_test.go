@@ -63,7 +63,7 @@ func TestRecursosQueSeAnuncian(t *testing.T) {
 		uris = append(uris, r.URI)
 	}
 	slices.Sort(uris)
-	if want := []string{"jighub://mi-trabajo", "jighub://por-revisar"}; !slices.Equal(uris, want) {
+	if want := []string{"jighub://mi-trabajo"}; !slices.Equal(uris, want) {
 		t.Errorf("recursos: %v, quería %v", uris, want)
 	}
 	tmpl, err := cs.ListResourceTemplates(ctx, nil)
@@ -101,7 +101,6 @@ func TestRecursosLeenPorLaAPI(t *testing.T) {
 		"/api/v1/projects/a/b/wiki/pages/guia": `{"id":"p","slug":"guia","title":"zzpagina","body":"zzwiki","rev":1,"by":"zzautor","by_kind":"person"}`,
 		"/api/v1/projects/a/b/changes/4":       `{"tx":4,"kind":"land","agent":"zzagente","motive":"zzmotivo","review":"ok"}`,
 		"/api/v1/user":                         `{"handle":"ana","kind":"person"}`,
-		"/api/v1/user/review-queue":            `{"items":[]}`,
 	}
 	var asked []string
 	cs := resourceClient(t, answers, &asked)
@@ -114,7 +113,6 @@ func TestRecursosLeenPorLaAPI(t *testing.T) {
 		{"jighub://a/b/wiki/guia", "GET /api/v1/projects/a/b/wiki/pages/guia", "zzpagina zzwiki"},
 		{"jighub://a/b/cambio/4", "GET /api/v1/projects/a/b/changes/4?limit=40", "zzagente zzmotivo"},
 		{"jighub://mi-trabajo", "GET /api/v1/user", "ana"},
-		{"jighub://por-revisar", "GET /api/v1/user/review-queue", ""},
 	} {
 		asked = nil
 		res, err := cs.ReadResource(ctx, &mcp.ReadResourceParams{URI: c.uri})

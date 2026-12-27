@@ -6,7 +6,6 @@ package api
 import (
 	"errors"
 	"net/http"
-	"strconv"
 
 	"github.com/jackc/pgx/v5"
 
@@ -81,9 +80,6 @@ func publicBlockers(org string, left accounts.PublicThings) []string {
 	out := []string{}
 	for _, p := range left.Projects {
 		out = append(out, "proyecto público "+org+"/"+p.Slug)
-	}
-	for _, b := range left.Boards {
-		out = append(out, "tablero público #"+strconv.Itoa(int(b.Number))+" "+b.Title)
 	}
 	if left.Sponsor {
 		out = append(out, "la página de patrocinio, activa")

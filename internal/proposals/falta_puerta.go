@@ -13,6 +13,7 @@ import (
 	"jighub/internal/community"
 	"jighub/internal/jigd"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/tope"
 )
 
@@ -21,20 +22,26 @@ func (s *Service) needBlocked(ctx context.Context, p store.Project, who Asker, a
 	if !who.CanLand || s.community == nil {
 		return
 	}
-	n := MergeNeed{Key: "blocked", State: NeedBlocked, Title: "Tu cuenta está bloqueada",
-		Who: "quien mantiene el proyecto", Action: "Pide que te quiten el bloqueo o que la una otra persona."}
-	// Un fallo al consultar el del proyecto no bloquea, igual que al unir.
-	if blocked, err := s.community.BlockedInProject(ctx, p.ID, who.User); err == nil && blocked {
-		n.Detail = "Quien mantiene el proyecto la bloqueó aquí."
-		add(n)
+	blocked := func(detail, person saying) {
+		add(needOf("blocked", NeedBlocked, says(textos.RevisionUnionCuentaBloqueada), detail, person, says(textos.RevisionUnionQuitenBloqueo)))
+	}
+	unread := func(err error) {
+		slog.WarnContext(ctx, "propuestas: no se pudo comprobar el bloqueo", "proyecto", p.Slug, "error", err)
+		add(needOf("blocked", NeedMissing, says(textos.ErroresRSinComprobarBloqueo), nil, nil, says(textos.RevisionUnionVuelveAMirar)))
+	}
+	switch in, err := s.community.BlockedInProject(ctx, p.ID, who.User); {
+	case err != nil:
+		unread(err)
+		return
+	case in:
+		blocked(says(textos.RevisionUnionBloqueadaAqui), says(textos.RevisionUnionQuienMantiene))
 		return
 	}
 	switch err := s.community.CheckOrgBlock(ctx, p, who.User); {
 	case community.IsUser(err):
-		n.Detail, n.Who = err.Error(), "quien dirige la organización"
-		add(n)
+		blocked(errSaid(err), says(textos.RevisionUnionQuienOrganizacion))
 	case err != nil:
-		slog.WarnContext(ctx, "propuestas: no se pudo comprobar el bloqueo", "proyecto", p.Slug, "error", err)
+		unread(err)
 	}
 }
 
@@ -67,12 +74,10 @@ func (s *Service) needSpace(ctx context.Context, p store.Project, pr Proposal, w
 	switch {
 	case err == nil:
 	case IsUserError(err):
-		add(MergeNeed{Key: "space", State: NeedBlocked, Title: "No cabe en la cuenta dueña del proyecto", Detail: err.Error(),
-			Who: "quien lleva la cuenta dueña del proyecto", Action: "Libera espacio o amplía el tope y vuelve a mirar."})
+		add(needOf("space", NeedBlocked, says(textos.RevisionUnionNoCabeDuena), errSaid(err), says(textos.RevisionUnionQuienCuenta), says(textos.RevisionUnionLiberaEspacio)))
 	default:
 		slog.WarnContext(ctx, "propuestas: no se pudo comprobar el sitio", "propuesta", pr.Number, "error", err)
-		add(MergeNeed{Key: "space", State: NeedMissing, Optional: true, Title: "No se pudo comprobar si cabe",
-			Action: "Vuelve a mirar en unos segundos."})
+		add(needOf("space", NeedMissing, says(textos.RevisionUnionNoComprobadoCabe), nil, nil, says(textos.RevisionUnionVuelveAMirar)).optional())
 	}
 }
 
@@ -103,8 +108,7 @@ func (s *Service) needTrunkCopy(ctx context.Context, p store.Project, pr Proposa
 	default:
 		return
 	}
-	add(MergeNeed{Key: "trunk_copy", State: NeedBlocked, Title: "La copia en jig no es la versión revisada", Detail: err.Error(),
-		Who: "@" + pr.Author.Handle, Action: "Sube una versión nueva."})
+	add(needOf("trunk_copy", NeedBlocked, says(textos.RevisionUnionCopiaNoEsRevisada), errSaid(err), lit("@"+pr.Author.Handle), says(textos.RevisionUnionSubeVersion)))
 }
 
 // maxZonePaths acota las rutas que se preguntan a jig, una a una.
@@ -156,8 +160,10 @@ func (s *Service) needZones(ctx context.Context, p store.Project, pr Proposal, w
 		return
 	}
 	slices.Sort(zones)
-	add(MergeNeed{Key: "zone", State: NeedMissing, Optional: true, Title: "Toca una zona protegida",
-		Detail: "«" + strings.Join(slices.Compact(zones), "», «") + "»: al unirla puede quedar esperando aprobación.",
-		Who:    "quien pueda aprobar la zona y no haya puesto nada en la propuesta",
-		Action: "No hay que hacer nada antes: si al unir se retiene, se decide en «Aprobaciones» y entra sola."})
+	names := slices.Compact(zones)
+	said := func(ctx context.Context) string {
+		return textos.RevisionUnionZonasEntre.T(ctx, strings.Join(names, textos.RevisionUnionZonasSeparador.T(ctx)))
+	}
+	n := needOf("zone", NeedMissing, says(textos.RevisionUnionTocaZona), said, says(textos.RevisionUnionQuienZona), says(textos.RevisionUnionNadaAntes))
+	add(n.optional())
 }

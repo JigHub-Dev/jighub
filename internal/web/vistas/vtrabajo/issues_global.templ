@@ -1,6 +1,7 @@
 package vtrabajo
 
 import (
+	"jighub/internal/textos"
 	"jighub/internal/web/ui"
 	"jighub/internal/web/vistas/vbase"
 	"jighub/internal/web/vistas/vcomunidad"
@@ -15,10 +16,10 @@ templ IssueGlobalView(vm vbase.IssueGlobalVM) {
 			<header class="pagina-cab">
 				<div>
 					<h1>Issues</h1>
-					<p>Los issues de todos los proyectos que puedes leer: lo que tienes asignado, lo que abriste y donde te mencionaron.</p>
+					<p>{ textos.IssuesNGlobalDesc.T(ctx) }</p>
 				</div>
 				<div class="pagina-acciones">
-					@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Issues para empezar", Href: vcomunidad.StartersPath})
+					@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: textos.IssuesNIssuesEmpezar.T(ctx), Href: vcomunidad.StartersPath})
 				</div>
 			</header>
 			<div id="iss-g-pestanas">
@@ -28,12 +29,12 @@ templ IssueGlobalView(vm vbase.IssueGlobalVM) {
 				<div hidden hx-get={ vm.CountsURL } hx-trigger="load" hx-target="this" hx-swap="outerHTML" hx-push-url="false" hx-sync="this:replace"></div>
 			}
 			<form class="filtro iss-filtro" method="get" action="/issues" role="search">
-				<label class="sr" for="iss-q">Buscar issues en todos los proyectos</label>
+				<label class="sr" for="iss-q">{ textos.IssuesNBuscarTodos.T(ctx) }</label>
 				<div class="filtro-campo">
 					@ui.Icon("search")
 					<input class="entrada" id="iss-q" name="q" type="search" value={ vm.QText } placeholder="is:open proyecto:jighub etiqueta:bug asignado:yo" autocomplete="off" spellcheck="false" data-iss-buscar/>
 				</div>
-				<button class="btn btn-secundario" type="submit">Buscar</button>
+				<button class="btn btn-secundario" type="submit">{ textos.ComunBuscar.T(ctx) }</button>
 			</form>
 			@vbase.GlobalSavedViews(vm)
 			<div class="iss-lista">
@@ -46,15 +47,15 @@ templ IssueGlobalView(vm vbase.IssueGlobalVM) {
 				switch {
 					case vm.NeedLogin:
 						<div class="iss-vacio">
-							@ui.EmptyState("Entra para ver lo tuyo", "«yo» solo tiene sentido con una cuenta. Sin entrar puedes buscar en los proyectos públicos: quita «yo» de la búsqueda.", globalLoginAction())
+							@ui.EmptyState(textos.IssuesNEntraParaVer.T(ctx), textos.IssuesNYoSoloCuenta.T(ctx), globalLoginAction())
 						</div>
 					case vm.NoProject:
 						<div class="iss-vacio">
-							@ui.EmptyState("No hay proyectos que puedas leer", "Cuando tengas acceso a un proyecto, sus issues aparecen aquí.", nil)
+							@ui.EmptyState(textos.IssuesNSinProyectosLeer.T(ctx), textos.IssuesNCuandoAcceso.T(ctx), nil)
 						</div>
 					case len(vm.Res.Items) == 0:
 						<div class="iss-vacio">
-							@ui.EmptyState("Ningún issue coincide", "Prueba con menos filtros, con otro proyecto o con otro texto.", globalClearAction())
+							@ui.EmptyState(textos.IssuesNNingunoCoincide.T(ctx), textos.IssuesNPruebaProyecto.T(ctx), globalClearAction())
 						</div>
 					default:
 						<ul class="iss-filas" role="list">
@@ -83,9 +84,9 @@ templ globalStates(vm vbase.IssueGlobalVM, oob bool) {
 			@ui.Icon("circle-dot")
 			<span>
 				if vm.CountsURL == "" {
-					{ vbase.Nstr(vm.Res.Open) } abiertos
+					{ textos.IssuesNCuentaAbiertos.T(ctx, vbase.Nstr(vm.Res.Open)) }
 				} else {
-					Abiertos
+					{ textos.IssuesNAbiertos.T(ctx) }
 				}
 			</span>
 		</a>
@@ -93,9 +94,9 @@ templ globalStates(vm vbase.IssueGlobalVM, oob bool) {
 			@ui.Icon("circle-check")
 			<span>
 				if vm.CountsURL == "" {
-					{ vbase.Nstr(vm.Res.Closed) } cerrados
+					{ textos.IssuesNCuentaCerrados.T(ctx, vbase.Nstr(vm.Res.Closed)) }
 				} else {
-					Cerrados
+					{ textos.IssuesNCerrados.T(ctx) }
 				}
 			</span>
 		</a>
@@ -113,22 +114,22 @@ templ IssueGlobalCounts(vm vbase.IssueGlobalVM) {
 // globalPager pasa de tanda sin saber cuántas hay.
 templ globalPager(vm vbase.IssueGlobalVM) {
 	if vm.Res.Page > 1 || vm.More {
-		<nav class="iss-paginas" aria-label="Páginas de issues">
+		<nav class="iss-paginas" aria-label={ textos.IssuesNPaginasIssues.T(ctx) }>
 			if vm.Res.Page > 1 {
-				@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Más nuevos", Href: pageHref(vm.IssueListVM, vm.Res.Page-1), Icon: "arrow-left", Small: true})
+				@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: textos.IssuesNMasNuevos.T(ctx), Href: pageHref(vm.IssueListVM, vm.Res.Page-1), Icon: "arrow-left", Small: true})
 			}
-			<span class="mut">Página { vbase.Nstr(vm.Res.Page) }</span>
+			<span class="mut">{ textos.IssuesNPaginaN.T(ctx, vbase.Nstr(vm.Res.Page)) }</span>
 			if vm.More {
-				@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Más antiguos", Href: pageHref(vm.IssueListVM, vm.Res.Page+1), Icon: "arrow-right", Small: true})
+				@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: textos.IssuesNMasAntiguos.T(ctx), Href: pageHref(vm.IssueListVM, vm.Res.Page+1), Icon: "arrow-right", Small: true})
 			}
 		</nav>
 	}
 }
 
 templ globalLoginAction() {
-	@ui.LinkButton(ui.ButtonProps{Variant: "primario", Label: "Entrar", Href: "/entrar", Icon: "log-in"})
+	@ui.LinkButton(ui.ButtonProps{Variant: "primario", Label: textos.ComunEntrar.T(ctx), Href: "/entrar", Icon: "log-in"})
 }
 
 templ globalClearAction() {
-	@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Ver todos los abiertos", Href: vbase.IssuesHref("/issues", "is:open"), Icon: "x"})
+	@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: textos.IssuesNVerAbiertos.T(ctx), Href: vbase.IssuesHref("/issues", "is:open"), Icon: "x"})
 }

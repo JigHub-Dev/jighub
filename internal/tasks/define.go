@@ -6,7 +6,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"math"
 	"regexp"
 	"slices"
@@ -15,7 +14,9 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"jighub/internal/idioma"
 	"jighub/internal/jigd"
+	"jighub/internal/textos"
 )
 
 // Topes de una definición (docs/diseno/TAREAS-EN-RUNNERS.md).
@@ -37,7 +38,7 @@ const (
 )
 
 // ErrNoSupport: el jig de esta instalación no conoce `task_list`.
-var ErrNoSupport = errors.New("este jig todavía no sabe de tareas")
+var ErrNoSupport = idioma.NuevoError(textos.EntregaBSinTareas)
 
 var (
 	taskName  = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$`)
@@ -83,6 +84,7 @@ type Definition struct {
 	// Needs son las tareas que tienen que haber salido bien en el mismo @N antes de que esta salga (`needs`).
 	Needs   []string
 	Problem string
+	problem textos.EntregaAFrase // Problem en los dos idiomas
 }
 
 // Group es el grupo de concurrencia: en él solo una ejecución tiene el turno. El declarado o, si no, el nombre del entorno en el
@@ -104,12 +106,37 @@ func (d Definition) DeployWarning() string {
 	if d.Environment != "" || !deployWords.MatchString(d.Name) && !deployWords.MatchString(d.Run) {
 		return ""
 	}
-	return "Parece que despliega (su nombre o su orden hablan de deploy o despliegue) y no declara environment: ninguna regla de entornos la frena. Si despliega, decláralo en jig.toml."
+	return textos.EntregaBPareceDespliega.En(idioma.ES) // la API lo da en español; la web usa DeployWarningIn
 }
+
+// DeployWarningIn es DeployWarning en el idioma de ctx.
+func (d Definition) DeployWarningIn(ctx context.Context) string {
+	if d.DeployWarning() == "" {
+		return ""
+	}
+	return textos.EntregaBPareceDespliega.T(ctx)
+}
+
+// ProblemIn es Problem en el idioma de ctx.
+func (d Definition) ProblemIn(ctx context.Context) string {
+	if d.Problem == "" || d.problem == nil {
+		return d.Problem
+	}
+	return d.problem(ctx)
+}
+
+// fault deja f como el problema de la definición; Problem va en español.
+func (d *Definition) fault(f textos.EntregaAFrase) { d.Problem, d.problem = f.ES(), f }
+
+// errEntregaB es un error con la frase en los dos idiomas; Error() va en español.
+func errEntregaB(f textos.EntregaAFrase) error { return textos.EntregaAConFrase(errors.New(f.ES()), f) }
 
 // Runnable devuelve nil si la definición se puede lanzar.
 func (d Definition) Runnable() error {
 	if d.Problem != "" {
+		if d.problem != nil {
+			return textos.EntregaAConFrase(errors.New(d.Problem), d.problem)
+		}
 		return errors.New(d.Problem)
 	}
 	return nil
@@ -185,7 +212,7 @@ func (d Definition) Due(now time.Time) (time.Time, bool) {
 func (d Definition) Env(given map[string]string) (map[string]string, error) {
 	for name := range given {
 		if !slices.ContainsFunc(d.Params, func(p Param) bool { return p.Name == name }) {
-			return nil, fmt.Errorf("la tarea no tiene un parámetro «%s»", name)
+			return nil, errEntregaB(func(ctx context.Context) string { return textos.EntregaBSinParametro.T(ctx, name) })
 		}
 	}
 	env, total := map[string]string{}, 0
@@ -195,16 +222,16 @@ func (d Definition) Env(given map[string]string) (map[string]string, error) {
 			v = p.Default
 		}
 		if len(p.Options) > 0 && !slices.Contains(p.Options, v) {
-			return nil, fmt.Errorf("«%s» no es una de las opciones de «%s»", v, p.Name)
+			return nil, errEntregaB(func(ctx context.Context) string { return textos.EntregaBNoEsOpcion.T(ctx, v, p.Name) })
 		}
 		if len(v) > MaxParamBytes || !utf8.ValidString(v) || strings.ContainsRune(v, 0) {
-			return nil, fmt.Errorf("el valor de «%s» es texto de hasta 1 KiB", p.Name)
+			return nil, errEntregaB(func(ctx context.Context) string { return textos.EntregaBValorTexto.T(ctx, p.Name) })
 		}
 		env[p.EnvName()] = v
 		total += len(p.EnvName()) + len(v)
 	}
 	if total > maxEnvBytes {
-		return nil, errors.New("los parámetros suman más de 4 KiB")
+		return nil, textos.EntregaAConTexto(errors.New(textos.EntregaBParametrosSuman.En(idioma.ES)), textos.EntregaBParametrosSuman)
 	}
 	return env, nil
 }
@@ -243,7 +270,7 @@ func Load(ctx context.Context, jig Jig, jigdProject string, tx uint64) (Defs, er
 	checkNeeds(d.Tasks)
 	for i := MaxTasks; i < len(d.Tasks); i++ {
 		if d.Tasks[i].Problem == "" {
-			d.Tasks[i].Problem = fmt.Sprintf("el proyecto declara más de %d tareas", MaxTasks)
+			d.Tasks[i].fault(func(ctx context.Context) string { return textos.EntregaBDemasiadasTareas.T(ctx, MaxTasks) })
 		}
 	}
 	return d, nil
@@ -280,11 +307,11 @@ func checkNeeds(list []Definition) {
 		}
 		for _, n := range t.Needs {
 			if _, ok := index[n]; !ok {
-				t.Problem = fmt.Sprintf("`needs` nombra «%s», que no es una tarea de este jig.toml", n)
+				t.fault(func(ctx context.Context) string { return textos.EntregaBNeedsNoEsTarea.T(ctx, n) })
 			}
 		}
 		if loops(t.Needs) {
-			t.Problem = fmt.Sprintf("`needs` forma un ciclo: «%s» acaba pidiéndose a sí misma", t.Name)
+			t.fault(func(ctx context.Context) string { return textos.EntregaBNeedsCiclo.T(ctx, t.Name) })
 		}
 	}
 }
@@ -318,18 +345,18 @@ func ordered(list []Definition) []Definition {
 // parse lee una tabla. El primer fallo queda en Problem; lo demás se sigue leyendo para que la pantalla lo enseñe.
 func parse(name string, table map[string]any) Definition {
 	d := Definition{Name: name, TimeoutS: DefaultTimeout}
-	bad := func(format string, args ...any) {
+	bad := func(f textos.EntregaAFrase) {
 		if d.Problem == "" {
-			d.Problem = fmt.Sprintf(format, args...)
+			d.fault(f)
 		}
 	}
 	if !taskName.MatchString(name) {
-		bad("el nombre de la tarea son letras, números, guion y guion bajo, hasta 64")
+		bad(textos.EntregaBNombreTarea.T)
 	}
 	if s, ok := table["run"].(string); ok && strings.TrimSpace(s) != "" {
 		d.Run = s
 	} else {
-		bad("falta `run`, la orden que se ejecuta")
+		bad(textos.EntregaBFaltaRun.T)
 	}
 	list := func(key string) []string {
 		v, ok := table[key]
@@ -338,7 +365,7 @@ func parse(name string, table map[string]any) Definition {
 		}
 		out, ok := stringList(v)
 		if !ok {
-			bad("`%s` es una lista de textos", key)
+			bad(func(ctx context.Context) string { return textos.EntregaBListaDeTextos.T(ctx, key) })
 		}
 		return out
 	}
@@ -346,18 +373,18 @@ func parse(name string, table map[string]any) Definition {
 	d.Needs = list("needs")
 	for i, n := range d.Needs {
 		if !taskName.MatchString(n) || slices.Contains(d.Needs[:i], n) {
-			bad("`needs` son nombres de otras tareas, sin repetir")
+			bad(textos.EntregaBNeedsNombres.T)
 		}
 	}
 	if _, ok := table["paths"]; ok {
 		given := list("paths")
 		if len(given) == 0 || len(given) > MaxPaths {
-			bad("`paths` son de 1 a %d rutas", MaxPaths)
+			bad(func(ctx context.Context) string { return textos.EntregaBPathsCuantas.T(ctx, MaxPaths) })
 		}
 		for _, w := range given {
 			c, ok := cleanWatch(w)
 			if !ok {
-				bad("`paths` son rutas relativas del proyecto, sin comodines: «%s» no vale", w)
+				bad(func(ctx context.Context) string { return textos.EntregaBPathsRelativas.T(ctx, w) })
 				continue
 			}
 			d.Paths = append(d.Paths, c)
@@ -366,7 +393,7 @@ func parse(name string, table map[string]any) Definition {
 	if v, ok := table["environment"]; ok {
 		s, _ := v.(string)
 		if !environmentName.MatchString(s) {
-			bad("`environment` es el nombre de un entorno: minúsculas, números y guiones, hasta 40")
+			bad(textos.EntregaBEnvironmentNombre.T)
 		} else {
 			d.Environment = s
 		}
@@ -374,7 +401,7 @@ func parse(name string, table map[string]any) Definition {
 	if v, ok := table["concurrency"]; ok {
 		s, _ := v.(string)
 		if !taskName.MatchString(s) {
-			bad("`concurrency` es el nombre de un grupo: letras, números, guion y guion bajo, hasta 64")
+			bad(textos.EntregaBConcurrencyNombre.T)
 		} else {
 			d.Concurrency = s
 		}
@@ -382,54 +409,56 @@ func parse(name string, table map[string]any) Definition {
 	if v, ok := table["replace_waiting"]; ok {
 		b, isBool := v.(bool)
 		if !isBool {
-			bad("`replace_waiting` es true o false")
+			bad(textos.EntregaBReplaceBool.T)
 		}
 		d.ReplaceWaiting = b
 		if b && d.Group() == "" {
-			bad("`replace_waiting` sustituye a la que espera en un grupo: declara `concurrency` o `environment`")
+			bad(textos.EntregaBReplaceSinGrupo.T)
 		}
 	}
 	if v, ok := table["timeout_s"]; ok {
 		n, ok := whole(v)
 		if !ok || n < 1 || n > MaxTimeout {
-			bad("`timeout_s` es un número de segundos entre 1 y %d", MaxTimeout)
+			bad(func(ctx context.Context) string { return textos.EntregaBTimeout.T(ctx, MaxTimeout) })
 		} else {
 			d.TimeoutS = n
 		}
 	}
 	if len(d.Secrets) > MaxSecrets {
-		bad("`secrets` nombra hasta %d secretos", MaxSecrets)
+		bad(func(ctx context.Context) string { return textos.EntregaBMaxSecretos.T(ctx, MaxSecrets) })
 	}
 	seen := map[string]bool{}
 	for _, s := range d.Secrets {
 		if err := CheckSecretName(s); err != nil {
-			bad("`secrets`: %v", err)
+			bad(func(ctx context.Context) string {
+				return textos.EntregaBSecretoMalo.T(ctx, textos.EntregaAMensaje(ctx, err))
+			})
 		}
 		if seen[s] {
-			bad("`secrets` repite «%s»", s)
+			bad(func(ctx context.Context) string { return textos.EntregaBSecretoRepetido.T(ctx, s) })
 		}
 		seen[s] = true
 	}
 	for _, e := range d.On {
 		if e != EventLand && e != EventGreen && e != EventRelease {
-			bad("`on` admite land, green y release")
+			bad(textos.EntregaBOnAdmite.T)
 		}
 	}
 	if v, ok := table["at"]; ok {
 		s, _ := v.(string)
 		if _, err := time.Parse("15:04", s); err != nil || len(s) != 5 {
-			bad("`at` es una hora UTC como \"03:00\"")
+			bad(textos.EntregaBAtHora.T)
 		} else {
 			d.At = s
 		}
 	}
 	for _, day := range d.Days {
 		if !slices.Contains(weekdays, day) {
-			bad("`days` admite mon, tue, wed, thu, fri, sat y sun")
+			bad(textos.EntregaBDaysAdmite.T)
 		}
 	}
 	if len(d.Days) > 0 && d.At == "" {
-		bad("`days` limita un horario: falta `at`")
+		bad(textos.EntregaBDaysSinAt.T)
 	}
 	if v, ok := table["params"]; ok {
 		d.Params = parseParams(v, bad)
@@ -437,14 +466,14 @@ func parse(name string, table map[string]any) Definition {
 	return d
 }
 
-func parseParams(v any, bad func(string, ...any)) []Param {
+func parseParams(v any, bad func(textos.EntregaAFrase)) []Param {
 	m, ok := v.(map[string]any)
 	if !ok {
-		bad("`params` es una tabla de parámetros")
+		bad(textos.EntregaBParamsTabla.T)
 		return nil
 	}
 	if len(m) > MaxParams {
-		bad("hay hasta %d parámetros por tarea", MaxParams)
+		bad(func(ctx context.Context) string { return textos.EntregaBMaxParams.T(ctx, MaxParams) })
 		return nil
 	}
 	names := make([]string, 0, len(m))
@@ -457,35 +486,35 @@ func parseParams(v any, bad func(string, ...any)) []Param {
 	for _, n := range names {
 		p := Param{Name: n}
 		if !paramName.MatchString(n) {
-			bad("el nombre del parámetro «%s» son letras, números y guion bajo", n)
+			bad(func(ctx context.Context) string { return textos.EntregaBParamNombre.T(ctx, n) })
 		}
 		if envs[p.EnvName()] {
-			bad("dos parámetros dan la misma variable %s", p.EnvName())
+			bad(func(ctx context.Context) string { return textos.EntregaBParamMismaVariable.T(ctx, p.EnvName()) })
 		}
 		envs[p.EnvName()] = true
 		t, ok := m[n].(map[string]any)
 		if !ok {
-			bad("el parámetro «%s» es una tabla con `default` y `options`", n)
+			bad(func(ctx context.Context) string { return textos.EntregaBParamTabla.T(ctx, n) })
 			continue
 		}
 		def, hasDefault := t["default"].(string)
 		if _, present := t["default"]; present && !hasDefault {
-			bad("el `default` de «%s» es un texto", n)
+			bad(func(ctx context.Context) string { return textos.EntregaBDefaultTexto.T(ctx, n) })
 		}
 		if o, present := t["options"]; present {
 			opts, ok := stringList(o)
 			if !ok || len(opts) == 0 {
-				bad("las `options` de «%s» son una lista de textos", n)
+				bad(func(ctx context.Context) string { return textos.EntregaBOptionsLista.T(ctx, n) })
 			}
 			p.Options = opts
 			if !hasDefault && len(opts) > 0 {
 				def = opts[0]
 			} else if len(opts) > 0 && !slices.Contains(opts, def) {
-				bad("el `default` de «%s» no está en sus `options`", n)
+				bad(func(ctx context.Context) string { return textos.EntregaBDefaultNoEsta.T(ctx, n) })
 			}
 		}
 		if len(def) > MaxParamBytes {
-			bad("el `default` de «%s» pasa de 1 KiB", n)
+			bad(func(ctx context.Context) string { return textos.EntregaBDefaultLargo.T(ctx, n) })
 		}
 		p.Default = def
 		out = append(out, p)

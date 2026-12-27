@@ -1,8 +1,10 @@
 package vcomunidad
 
 import (
+	"context"
 	"github.com/a-h/templ"
 	"jighub/internal/community"
+	"jighub/internal/textos"
 	"jighub/internal/web/ui"
 	"jighub/internal/web/vistas/vbase"
 	"net/url"
@@ -58,14 +60,14 @@ func actualEn(puesto bool) templ.Attributes {
 	return nil
 }
 
-func gallerySortItems(vm GalleryVM) []ui.TabItem {
+func gallerySortItems(ctx context.Context, vm GalleryVM) []ui.TabItem {
 	moving := GalleryHref(vm.Topic, community.SortMoving, 1)
 	if moving == "/" && vm.Visitor {
 		moving = vbase.GalleryAll // vm.All lleva el orden puesto: aquí hace falta el otro
 	}
 	return []ui.TabItem{
-		{Key: community.SortMoving, Label: "En movimiento", Href: moving},
-		{Key: community.SortNew, Label: "Nuevos", Href: GalleryHref(vm.Topic, community.SortNew, 1)},
-		{Key: community.SortWeek, Label: "Esta semana", Href: GalleryHref(vm.Topic, community.SortWeek, 1)},
+		{Key: community.SortMoving, Label: textos.ComunidadGenteOrdenMovimiento.T(ctx), Href: moving},
+		{Key: community.SortNew, Label: textos.ComunidadGenteOrdenNuevos.T(ctx), Href: GalleryHref(vm.Topic, community.SortNew, 1)},
+		{Key: community.SortWeek, Label: textos.ComunidadGenteOrdenSemana.T(ctx), Href: GalleryHref(vm.Topic, community.SortWeek, 1)},
 	}
 }

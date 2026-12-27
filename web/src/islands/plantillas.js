@@ -1,5 +1,6 @@
 // Plantillas para empezar un LICENSE o un .gitignore desde el editor. Los textos de licencia son los de SPDX, sin cambiar una
 // palabra: internal/community/files.go (DetectLicense) los reconoce por sus frases.
+import { tx } from '../js/idioma.js'
 import { reemplaza } from './teclas.js'
 
 const SIN_GARANTIA = `THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
@@ -13,7 +14,7 @@ SOFTWARE.
 
 const mit = (ano) => `MIT License
 
-Copyright (c) ${ano} [nombre del titular]
+Copyright (c) ${ano} ${tx('[copyright holder name]', '[nombre del titular]')}
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal
@@ -29,7 +30,7 @@ ${SIN_GARANTIA}`
 
 const isc = (ano) => `ISC License
 
-Copyright (c) ${ano} [nombre del titular]
+Copyright (c) ${ano} ${tx('[copyright holder name]', '[nombre del titular]')}
 
 Permission to use, copy, modify, and/or distribute this software for any
 purpose with or without fee is hereby granted, provided that the above
@@ -46,7 +47,7 @@ PERFORMANCE OF THIS SOFTWARE.
 
 const bsd = (ano, clausulas) => `BSD ${clausulas}-Clause License
 
-Copyright (c) ${ano}, [nombre del titular]
+Copyright (c) ${ano}, ${tx('[copyright holder name]', '[nombre del titular]')}
 
 Redistribution and use in source and binary forms, with or without
 modification, are permitted provided that the following conditions are met:
@@ -81,20 +82,20 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 const LICENCIAS = [
   ['MIT', mit],
   ['ISC', isc],
-  ['BSD de 2 cláusulas', (a) => bsd(a, 2)],
-  ['BSD de 3 cláusulas', (a) => bsd(a, 3)],
+  [tx('BSD 2-Clause', 'BSD de 2 cláusulas'), (a) => bsd(a, 2)],
+  [tx('BSD 3-Clause', 'BSD de 3 cláusulas'), (a) => bsd(a, 3)],
 ]
 
 // Lo que no debe entrar en el proyecto, por lenguaje. Claves y contraseñas van en todas.
-const SECRETOS = '\n# Claves y contraseñas\n.env\n.env.*\n!.env.example\n*.pem\n*.key\n'
-const COMUN = '\n# Del sistema y del editor\n.DS_Store\nThumbs.db\n.idea/\n.vscode/\n*.swp\n'
+const SECRETOS = `\n${tx('# Keys and passwords', '# Claves y contraseñas')}\n.env\n.env.*\n!.env.example\n*.pem\n*.key\n`
+const COMUN = `\n${tx('# System and editor files', '# Del sistema y del editor')}\n.DS_Store\nThumbs.db\n.idea/\n.vscode/\n*.swp\n`
 const IGNORADOS = [
   ['Go', '# Go\n/bin/\n*.exe\n*.test\n*.out\ncoverage.*\n'],
   ['Node', '# Node\nnode_modules/\ndist/\nbuild/\ncoverage/\n*.log\n.npm/\n'],
   ['Python', '# Python\n__pycache__/\n*.py[cod]\n.venv/\nvenv/\n*.egg-info/\ndist/\nbuild/\n.pytest_cache/\n.ipynb_checkpoints/\n'],
   ['Rust', '# Rust\ntarget/\n'],
   ['Java', '# Java\n*.class\n*.jar\ntarget/\nbuild/\n.gradle/\n'],
-  ['Solo lo común', ''],
+  [tx('Just the common ones', 'Solo lo común'), ''],
 ]
 
 // plantillasPara son [{nombre, texto}] para la ruta; ninguna si el archivo no es de los que tienen.
@@ -113,7 +114,7 @@ export function montaPlantillas(ta, ruta, signal) {
   caja.className = 'campo ed-plantilla'
   const etiqueta = document.createElement('label')
   etiqueta.htmlFor = 'ed-plantilla'
-  etiqueta.textContent = 'Empezar con una plantilla'
+  etiqueta.textContent = tx('Start from a template', 'Empezar con una plantilla')
   const lista = document.createElement('select')
   lista.id = 'ed-plantilla'
   lista.className = 'entrada'
@@ -127,7 +128,7 @@ export function montaPlantillas(ta, ruta, signal) {
       para = ruta.value
       puestas = plantillasPara(para)
       lista.replaceChildren(
-        ...['Elige una…', ...puestas.map((p) => p.nombre)].map((n, i) => {
+        ...[tx('Choose one…', 'Elige una…'), ...puestas.map((p) => p.nombre)].map((n, i) => {
           const o = document.createElement('option')
           o.value = i ? String(i - 1) : ''
           o.textContent = n

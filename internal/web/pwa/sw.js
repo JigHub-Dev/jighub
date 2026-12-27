@@ -24,7 +24,9 @@ function muestra(datos) {
   } catch {
     /* sin carga o no es JSON */
   }
-  const opciones = { body: c.b || 'Hay algo nuevo.', icon: ICONO, data: { u: destino(c.u) } }
+  // aquí no hay página de la que tomar el idioma: el del navegador
+  const nuevo = self.navigator.language?.startsWith('es') ? 'Hay algo nuevo.' : 'There’s something new.' // idioma: no (van los dos)
+  const opciones = { body: c.b || nuevo, icon: ICONO, data: { u: destino(c.u) } }
   // con «tag» el aviso sustituye al anterior de su grupo, y vuelve a sonar
   if (c.tag) Object.assign(opciones, { tag: String(c.tag), renotify: true })
   return self.registration.showNotification(c.t || 'jighub', opciones)
@@ -87,7 +89,7 @@ async function resuscribe(e) {
       p256dh: texto(sus.getKey('p256dh')),
       auth: texto(sus.getKey('auth')),
       tz: Intl.DateTimeFormat().resolvedOptions().timeZone,
-      nombre: sistema === 'Macintosh' ? 'Mac' : sistema || 'Navegador',
+      nombre: sistema === 'Macintosh' ? 'Mac' : sistema || 'Navegador', // idioma: no (se guarda con el dispositivo)
       reatar: true,
       anterior: vieja.endpoint,
     }),

@@ -15,11 +15,11 @@ import (
 type alertKind struct{ class, title, icon string }
 
 var alertKinds = map[string]alertKind{
-	"NOTE":      {"nota", "Nota", "info"},
-	"TIP":       {"consejo", "Consejo", "lightbulb"},
-	"IMPORTANT": {"importante", "Importante", "message-square-warning"},
-	"WARNING":   {"aviso", "Aviso", "triangle-alert"},
-	"CAUTION":   {"precaucion", "Precaución", "octagon-alert"},
+	"NOTE":      {"nota", "Nota", "info"},                               // idioma: no: se traduce al pintar (EnIdioma)
+	"TIP":       {"consejo", "Consejo", "lightbulb"},                    // idioma: no: se traduce al pintar (EnIdioma)
+	"IMPORTANT": {"importante", "Importante", "message-square-warning"}, // idioma: no: se traduce al pintar (EnIdioma)
+	"WARNING":   {"aviso", "Aviso", "triangle-alert"},                   // idioma: no: se traduce al pintar (EnIdioma)
+	"CAUTION":   {"precaucion", "Precaución", "octagon-alert"},          // idioma: no: se traduce al pintar (EnIdioma)
 }
 
 var kindAlert = ast.NewNodeKind("JighubAlert")

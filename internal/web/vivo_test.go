@@ -31,6 +31,9 @@ import (
 // vivoQueueSlow hace que la cola de fakeVivo lleve más de 10 minutos con el lote en curso y con un land esperando (cola_test.go).
 var vivoQueueSlow atomic.Bool
 
+// vivoNota se añade al motivo y a la tarea de A3 (retenidos_claves_web_test.go).
+var vivoNota atomic.Value
+
 var vivoCalls struct {
 	mu   sync.Mutex
 	list []string
@@ -81,8 +84,9 @@ func fakeVivo(t *testing.T) *jigd.Client {
 			return map[string]any{"project": "jig", "folders": []any{map[string]any{"folder": "jig-01", "agent": "ana", "behind": 1, "idle_s": 5, "files": 2, "paths": []string{"src/auth.go"}, "task": "migrar la autenticación", "base_tx": 2}},
 				"hot_zones": []any{map[string]any{"zone": "src", "folders": []any{map[string]any{"folder": "jig-01", "agent": "ana", "files": 1}, map[string]any{"folder": "jig-02", "agent": "bea", "files": 1}}}}, "approvals": map[string]any{"pending": 1}, "recent": []any{}}, nil
 		case "approvals":
+			nota, _ := vivoNota.Load().(string)
 			return map[string]any{"project": "jig", "approvals": []any{
-				map[string]any{"id": "A3", "agent": "bea", "task": "tocar pagos", "motive": "cambia el cobro", "state": "pending", "created_unix_ms": 1797865682778, "files_total": 3,
+				map[string]any{"id": "A3", "agent": "bea", "task": "tocar pagos" + nota, "motive": "cambia el cobro" + nota, "state": "pending", "created_unix_ms": 1797865682778, "files_total": 3,
 					"reasons": []any{map[string]any{"kind": "zone", "trigger": "path", "zone": "pagos", "rule": []string{"pagos/**"}, "matched_paths": []string{"pagos/cobro.go"}, "omitted": 0}},
 					"paths":   []any{map[string]any{"path": "pagos/cobro.go", "op": "modify", "secret_like": false}}},
 				map[string]any{"id": "A2", "agent": "bea", "task": "viejo", "motive": "ya decidido", "state": "landed", "tx": 7, "created_unix_ms": 1797865600000,
@@ -357,25 +361,25 @@ func TestApprovalsQueueAndDecisionRules(t *testing.T) {
 	}
 }
 
-func TestInboxListsOnlyWhatWaitsAndMarksDone(t *testing.T) {
+func TestAvisosListaYMarcaHecho(t *testing.T) {
 	e := newVivoEnv(t)
 	e.login(t)
 	ctx := context.Background()
 	u, _ := e.q.GetUserByHandle(ctx, "ana")
 	org, _ := e.q.GetOrgBySlug(ctx, "equipo")
 	p, _ := e.q.GetProject(ctx, store.GetProjectParams{OrgID: org.ID, Slug: "jig"})
-	n, err := e.q.InsertNotification(ctx, store.InsertNotificationParams{UserID: u.ID, ProjectID: &p.ID, Kind: "aprobacion", Urgency: "inmediata", Subject: "A3",
-		Title: "A3 espera aprobación en jig", Body: "toca pagos", Href: "/equipo/jig/aprobaciones", Detail: []byte("{}")})
+	n, err := e.q.InsertNotification(ctx, store.InsertNotificationParams{UserID: u.ID, ProjectID: &p.ID, Kind: "version-nueva", Urgency: "inmediata", Subject: "v2",
+		Title: "Versión v2 de jig", Body: "toca pagos", Href: "/equipo/jig/versiones", Detail: []byte("{}")})
 	if err != nil {
 		t.Fatal(err)
 	}
-	b := body(e.get(t, "/para-mirar"))
-	for _, want := range []string{"A3 espera aprobación en jig", "Aprobación pendiente", "toca pagos", "data-bandeja"} {
+	b := body(e.get(t, "/avisos"))
+	for _, want := range []string{"Versión v2 de jig", "Versión nueva", "toca pagos", "data-bandeja"} {
 		if !strings.Contains(b, want) {
-			t.Errorf("para mirar: falta %q", want)
+			t.Errorf("avisos: falta %q", want)
 		}
 	}
-	r := httptest.NewRequest(http.MethodPost, "http://localhost:8080/para-mirar/a"+strings.TrimSpace(itoa(n.ID))+"/hecho", nil)
+	r := httptest.NewRequest(http.MethodPost, "http://localhost:8080/avisos/a"+strings.TrimSpace(itoa(n.ID))+"/hecho", nil)
 	r.Header.Set("Origin", "http://localhost:8080")
 	r.AddCookie(e.cookie)
 	w := httptest.NewRecorder()
@@ -383,10 +387,10 @@ func TestInboxListsOnlyWhatWaitsAndMarksDone(t *testing.T) {
 	if w.Code != http.StatusSeeOther {
 		t.Fatalf("hecho: %d", w.Code)
 	}
-	if b := body(e.get(t, "/para-mirar")); strings.Contains(b, "A3 espera aprobación en jig") || !strings.Contains(b, "No hay nada que mirar") {
+	if b := body(e.get(t, "/avisos")); strings.Contains(b, "Versión v2 de jig") || !strings.Contains(b, "No hay avisos") {
 		t.Error("lo hecho sale de la bandeja")
 	}
-	expect(t, e.get(t, "/"), 200, `href="/para-mirar"`) // el inicio es la galería; Para mirar tiene su pestaña
+	expect(t, e.get(t, "/"), 200, `href="/avisos"`) // Avisos sigue a mano desde Inicio
 }
 
 func itoa(n int64) string { return strconv.FormatInt(n, 10) }

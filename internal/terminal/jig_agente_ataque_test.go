@@ -29,6 +29,7 @@ type agenteDePrueba struct {
 	agente   bool   // jig_agent
 	rechaza  string // error de OAuth del canje
 	proyecto bool   // existe
+	publico  bool
 	orden    string // la de jig; vacía, «log»
 	dormir   func(context.Context, time.Duration) error
 }
@@ -66,7 +67,11 @@ func (a *agenteDePrueba) sirve(w http.ResponseWriter, r *http.Request) {
 	case r.URL.Path == "/api/v1/user/upload":
 		_, _ = io.WriteString(w, `{"jig_remote":"https://jig.example.com"}`)
 	case r.URL.Path == "/api/v1/projects/acme/tienda" && a.proyecto:
-		_, _ = io.WriteString(w, `{"org":"acme","slug":"tienda","jig_project":"tienda","visibility":"private"}`)
+		vis := "private"
+		if a.publico {
+			vis = "public"
+		}
+		_, _ = io.WriteString(w, `{"org":"acme","slug":"tienda","jig_project":"tienda","visibility":"`+vis+`"}`)
 	default:
 		w.WriteHeader(http.StatusNotFound)
 		_, _ = io.WriteString(w, `{"error":{"code":"not_found","message":"No existe."}}`)
@@ -202,5 +207,56 @@ func TestJhJigCerradoONegadoNoArrancaJig(t *testing.T) {
 				t.Error("quedó un token en disco")
 			}
 		})
+	}
+}
+
+// Quien contribuye sin rol en un proyecto público: el token no lleva alcance de él, así que jig va sin sesión y se dice cómo
+// proponer. Entrar cambios no se intenta.
+func TestJhJigSinRolEnUnPublicoLeeYDiceComoProponer(t *testing.T) {
+	a := nuevoAgenteDePrueba(t)
+	a.publico, a.rechaza, a.orden = true, "invalid_scope", "clone"
+	code, todo := a.corre(tokenAgente, nil)
+	if code != salidaBien || !a.arrancoJig() || !strings.Contains(todo, "propuesta abrir acme/tienda --titulo T --carpeta .") || strings.Contains(todo, `land "por qué"`) {
+		t.Fatalf("%d %s %q", code, todo, a.pedidos)
+	}
+	entorno, err := os.ReadFile(filepath.Join(a.visto, "entorno"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(entorno), "JIG_TOKEN_FILE=/") {
+		t.Error("jig recibió un token")
+	}
+	a = nuevoAgenteDePrueba(t)
+	a.publico, a.rechaza, a.orden = true, "invalid_scope", "land"
+	if code, todo = a.corre(tokenAgente, nil); code != salidaPermiso || a.arrancoJig() || !strings.Contains(todo, "propuesta abrir acme/tienda") {
+		t.Fatalf("land: %d %s", code, todo)
+	}
+}
+
+// Las carpetas que da «jh jig» no cuelgan de ~/.jig: para preguntarles hay que decirle a jig su hogar, y solo el de lo que escribe
+// jh, nunca el que diga la carpeta.
+func TestHogarDeLaCarpetaDeUnAgente(t *testing.T) {
+	casa, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	suya := filepath.Join(casa, ".jh-jig", "acme", "tienda", "remotes", "s", "work", "tienda-01")
+	otra := filepath.Join(casa, "proyecto")
+	for _, d := range []string{suya, otra} {
+		if err := os.MkdirAll(d, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	entorno := map[string]string{"HOME": casa}
+	variable := func(k string) string { return entorno[k] }
+	if h := hogarDeLaCarpeta(variable, suya); h != filepath.Join(casa, ".jh-jig", "acme", "tienda") {
+		t.Errorf("hogar %q", h)
+	}
+	if h := hogarDeLaCarpeta(variable, otra); h != "" {
+		t.Errorf("fuera de lo de jh: %q", h)
+	}
+	entorno["JIG_HOME"] = otra
+	if h := hogarDeLaCarpeta(variable, suya); h != "" {
+		t.Errorf("con JIG_HOME puesto: %q", h)
 	}
 }

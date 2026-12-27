@@ -1,39 +1,47 @@
 package vbase
 
 import (
+	"context"
 	"jighub/internal/accounts"
+	"jighub/internal/idioma"
+	"jighub/internal/textos"
 	"jighub/internal/web/ui"
 )
 
 // profileTabs son las pestañas de un perfil. Seguidores y siguiendo se abren desde la columna de identidad.
 func ProfileTabs(vm PublicProfileVM) []ui.TabItem {
+	return ProfileTabsIn(idioma.ConPeticion(context.Background(), idioma.ES), vm)
+}
+
+// ProfileTabsIn son las mismas pestañas en el idioma de ctx.
+func ProfileTabsIn(ctx context.Context, vm PublicProfileVM) []ui.TabItem {
 	base := "/u/" + vm.Who.Handle
 	return []ui.TabItem{
-		{Key: "resumen", Label: "Resumen", Href: TabHref(base, "resumen")},
-		{Key: "proyectos", Label: "Proyectos", Href: TabHref(base, "proyectos"), Count: cifra(len(vm.ProjectCards))},
-		{Key: "destacados", Label: "Destacados", Href: TabHref(base, "destacados"), Count: cifra(vm.StarsCount)},
+		{Key: "resumen", Label: textos.ComunidadGentePerfilResumen.T(ctx), Href: TabHref(base, "resumen")},
+		{Key: "proyectos", Label: textos.ComunProyectos.T(ctx), Href: TabHref(base, "proyectos"), Count: cifra(len(vm.ProjectCards))},
+		{Key: "destacados", Label: textos.ComunidadGenteDestacados.T(ctx), Href: TabHref(base, "destacados"), Count: cifra(vm.StarsCount)},
 	}
 }
 
 templ ProfileActions(vm PublicProfileVM) {
 	if vm.FollowsMe {
-		<p class="mut">Te sigue</p>
+		<p class="mut">{ textos.ComunidadGentePerfilTeSigue.T(ctx) }</p>
 	}
 	if vm.EditHref != "" || vm.CanFollow || vm.Sponsor != nil {
 		<div class="perfil-acciones">
 			if vm.EditHref != "" {
-				@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Editar perfil", Href: vm.EditHref, Icon: "pencil"})
+				@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: textos.ComunidadGentePerfilEditar.T(ctx), Href: vm.EditHref, Icon: "pencil"})
 			}
 			if vm.Self && !vm.IsAgent {
-				@ui.LinkButton(ui.ButtonProps{Variant: "fantasma", Label: "Diseñar", Href: "/ajustes/perfil/diseno", Icon: "pencil"})
+				@ui.LinkButton(ui.ButtonProps{Variant: "fantasma", Label: textos.ComunidadGentePerfilDisenar.T(ctx), Href: "/ajustes/perfil/diseno", Icon: "pencil"})
 			}
 			if vm.CanFollow {
 				<form method="post" action={ templ.SafeURL("/u/" + vm.Who.Handle + "/seguir") }>
 					if vm.Follows {
 						<input type="hidden" name="accion" value="quitar"/>
-						@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Siguiendo", Icon: "check", Type: "submit", Attrs: templ.Attributes{"aria-label": "Siguiendo, dejar de seguir"}})
+						@ui.Button(ui.ButtonProps{Variant: "secundario", Label: textos.ComunidadGenteSiguiendo.T(ctx), Icon: "check", Type: "submit", Attrs: templ.Attributes{"aria-label": textos.ComunidadGenteSiguiendoDejar.T(ctx)}})
 					} else {
-						@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Seguir", Icon: "plus", Type: "submit"})
+						@ui.Button(ui.ButtonProps{Variant: "primario", Label: textos.ComunSeguir.T(ctx), Icon: "plus", Type: "submit"})
 					}
 				</form>
 			}
@@ -42,17 +50,17 @@ templ ProfileActions(vm PublicProfileVM) {
 			}
 			if vm.CanBlock {
 				<details class="menu-mas">
-					<summary class="btn btn-fantasma" aria-label="Más acciones">
+					<summary class="btn btn-fantasma" aria-label={ textos.ComunidadGenteMasAcciones.T(ctx) }>
 						@ui.Icon("ellipsis")
 					</summary>
 					<div class="menu-mas-cuerpo">
-						<a href={ templ.SafeURL("/u/" + vm.Who.Handle + "/reportar") }>Reportar esta cuenta</a>
+						<a href={ templ.SafeURL("/u/" + vm.Who.Handle + "/reportar") }>{ textos.ComunidadGenteReportarCuenta.T(ctx) }</a>
 						<form method="post" action={ templ.SafeURL("/u/" + vm.Who.Handle + "/bloquear") }>
 							if vm.BlockedByMe {
 								<input type="hidden" name="accion" value="quitar"/>
-								<button type="submit" class="btn-texto">Desbloquear</button>
+								<button type="submit" class="btn-texto">{ textos.ComunidadGenteDesbloquear.T(ctx) }</button>
 							} else {
-								<button type="submit" class="btn-texto btn-texto-peligro">Bloquear</button>
+								<button type="submit" class="btn-texto btn-texto-peligro">{ textos.ComunidadGenteBloquear.T(ctx) }</button>
 							}
 						</form>
 					</div>
@@ -62,9 +70,24 @@ templ ProfileActions(vm PublicProfileVM) {
 	}
 }
 
+// dubiousText es lo que dice accounts.Dubious en el idioma de quien mira.
+func dubiousText(ctx context.Context, why string) string {
+	switch why {
+	case "lleva caracteres que no se ven": // idioma: no
+		return textos.ComunidadGenteNombreInvisibles.T(ctx)
+	case "mezcla letras de varios alfabetos en una palabra": // idioma: no
+		return textos.ComunidadGenteNombreMezcla.T(ctx)
+	case "se lee como un nombre reservado": // idioma: no
+		return textos.ComunidadGenteNombreReservado.T(ctx)
+	case "usa letras de otro alfabeto que parecen latinas": // idioma: no
+		return textos.ComunidadGenteNombreOtroAlfabeto.T(ctx)
+	}
+	return why
+}
+
 // nameMark señala un nombre visible que puede pasar por otro (D56): no se cambia, se avisa.
 templ NameMark(name string) {
 	if why := accounts.Dubious(name); why != "" {
-		<small class="mut">Ojo: este nombre { why }.</small>
+		<small class="mut">{ textos.ComunidadGenteNombreOjo.T(ctx, dubiousText(ctx, why)) }</small>
 	}
 }

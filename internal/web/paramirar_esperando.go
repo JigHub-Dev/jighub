@@ -12,7 +12,7 @@ import (
 	"jighub/internal/web/vistas/vrevision"
 )
 
-// «Se unirán solas», en «Para mirar»: las propuestas que la persona (o un agente suyo) dejó con «Unir cuando pase» y todavía
+// «Se unirán solas», en «Avisos»: las propuestas que la persona (o un agente suyo) dejó con «Unir cuando pase» y todavía
 // esperan. No son avisos: salen mientras la petición está viva y no cuentan en el contador de la bandeja.
 
 // inboxWaiting lee las filas. Solo las de proyectos que la persona ve hoy, con la misma regla que /propuestas; los proyectos se

@@ -10,9 +10,11 @@ import (
 	"strconv"
 	"strings"
 
+	"jighub/internal/idioma"
 	"jighub/internal/jigd"
 	"jighub/internal/proposals"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 	"jighub/internal/web/vistas/vcodigo"
 )
@@ -45,7 +47,7 @@ type imagePair struct {
 }
 
 // setDelta dice cuánto creció o menguó y si las dos versiones son la misma.
-func (out *imagePair) setDelta() {
+func (out *imagePair) setDelta(ctx context.Context) {
 	x, y := out.Before, out.After
 	if x == nil || y == nil {
 		return
@@ -53,9 +55,9 @@ func (out *imagePair) setDelta() {
 	out.Same = x.hash != "" && x.hash == y.hash
 	switch d := y.Bytes - x.Bytes; {
 	case d > 0:
-		out.Delta = "+" + vbase.HumanSize(d)
+		out.Delta = "+" + idioma.Tamano(ctx, d)
 	case d < 0:
-		out.Delta = "−" + vbase.HumanSize(-d)
+		out.Delta = "−" + idioma.Tamano(ctx, -d)
 	}
 }
 
@@ -82,20 +84,28 @@ func imageFormat(ext string, head []byte) (w, h int, raster, ok bool) {
 	return 0, 0, false, false
 }
 
+// pixels es una medida en píxeles; en español, como el resto de los visores (vbase.Thousands).
+func pixels(ctx context.Context, n int) string {
+	if idioma.Actual(ctx) == idioma.ES {
+		return vbase.Thousands(n)
+	}
+	return idioma.Numero(ctx, n)
+}
+
 // describeImage decide qué se enseña de una versión: la imagen o por qué no.
-func describeImage(rel string, head []byte, info jigd.CatInfo) imageSide {
-	side := imageSide{Bytes: info.Size, Size: vbase.HumanSize(info.Size), hash: info.Hash}
+func describeImage(ctx context.Context, rel string, head []byte, info jigd.CatInfo) imageSide {
+	side := imageSide{Bytes: info.Size, Size: idioma.Tamano(ctx, info.Size), hash: info.Hash}
 	if info.Size > vbase.MaxImageBytes {
-		side.Note = "Pesa " + side.Size + ": pasa del tope de " + vbase.HumanSize(vbase.MaxImageBytes) + " y no se carga aquí."
+		side.Note = textos.RevisionCompararCompararImagenPesa.T(ctx, side.Size, idioma.Tamano(ctx, vbase.MaxImageBytes))
 		return side
 	}
 	w, h, raster, ok := imageFormat(strings.ToLower(path.Ext(rel)), head)
 	side.Width, side.Height = w, h
 	switch {
 	case !ok:
-		side.Note = "El contenido no es una imagen que el navegador sepa mostrar. No se carga."
+		side.Note = textos.RevisionCompararCompararNoEsImagen.T(ctx)
 	case raster && int64(w)*int64(h) > maxImagePixels:
-		side.Note = "Mide " + vbase.Thousands(w) + " × " + vbase.Thousands(h) + " px: es demasiado grande para mostrarla aquí."
+		side.Note = textos.RevisionCompararCompararImagenGrande.T(ctx, pixels(ctx, w), pixels(ctx, h))
 	default:
 		side.shown = true
 	}
@@ -108,15 +118,15 @@ func (s *Server) imageSideOf(ctx context.Context, ref vbase.ProjectRef, tx uint6
 		return nil, nil
 	}
 	p := ref.Project
-	side, err := memo(s.cache, "img:"+s.ambito(ctx, p)+":"+strconv.FormatUint(tx, 10)+":"+rel, forever, func() (imageSide, error) {
+	side, err := memo(s.cache, "img:"+string(idioma.Actual(ctx))+":"+s.ambito(ctx, p)+":"+strconv.FormatUint(tx, 10)+":"+rel, forever, func() (imageSide, error) {
 		head, info, err := s.jd.ReadHead(ctx, p.JigdProject, tx, rel, vcodigo.ImageHeadBytes)
 		if info.Kind != "" && info.Kind != "file" {
-			return imageSide{Size: vbase.HumanSize(info.Size), Bytes: info.Size, Note: "No es un archivo, así que no hay imagen que mostrar."}, nil
+			return imageSide{Size: idioma.Tamano(ctx, info.Size), Bytes: info.Size, Note: textos.RevisionCompararCompararNoEsArchivo.T(ctx)}, nil
 		}
 		if err != nil {
 			return imageSide{}, err
 		}
-		return describeImage(rel, head, info), nil
+		return describeImage(ctx, rel, head, info), nil
 	})
 	if jigd.IsNotFound(err) {
 		return nil, nil
@@ -137,7 +147,7 @@ func (s *Server) imageSideOf(ctx context.Context, ref vbase.ProjectRef, tx uint6
 func (s *Server) imageDiffJSON(ctx context.Context, w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, a, b uint64, file string) {
 	old, err := cleanPath(r.URL.Query().Get("antes"))
 	if err != nil || file == "" {
-		s.writeJSON(w, http.StatusBadRequest, map[string]string{"error": "ruta inválida"})
+		s.writeJSON(w, http.StatusBadRequest, map[string]string{"error": textos.RevisionCompararCompararRutaInvalida.T(r.Context())})
 		return
 	}
 	if old == "" {
@@ -149,14 +159,14 @@ func (s *Server) imageDiffJSON(ctx context.Context, w http.ResponseWriter, r *ht
 		out.After, err = s.imageSideOf(ctx, ref, b, file)
 	}
 	if err != nil {
-		s.writeJSON(w, http.StatusBadGateway, map[string]string{"error": ownFault(ctx, "jig no pudo dar la imagen.", err)})
+		s.writeJSON(w, http.StatusBadGateway, map[string]string{"error": ownFault(ctx, textos.RevisionCompararCompararNoImagen.T(ctx), err)})
 		return
 	}
 	if out.Before == nil && out.After == nil {
-		s.writeJSON(w, http.StatusNotFound, map[string]string{"error": "Ese archivo o ese cambio no están en el proyecto."})
+		s.writeJSON(w, http.StatusNotFound, map[string]string{"error": textos.RevisionCompararCompararNoEnProyecto.T(ctx)})
 		return
 	}
-	out.setDelta()
+	out.setDelta(ctx)
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.Header().Set("Cache-Control", cacheSoloPublico(ref.Project, "private, max-age=86400")) // los dos @N ya no cambian
 	_ = json.NewEncoder(w).Encode(out)
@@ -170,11 +180,11 @@ func isImageName(rel string) bool { return imageExt[strings.ToLower(path.Ext(rel
 
 // inlineImage es una versión de una imagen de una propuesta. No está en ningún @N que /crudo sirva, así que viaja dentro de la
 // respuesta como data:, con los mismos topes; dentro de <img> ni un SVG ejecuta nada.
-func inlineImage(rel string, data []byte) *imageSide {
+func inlineImage(ctx context.Context, rel string, data []byte) *imageSide {
 	if data == nil {
 		return nil
 	}
-	side := describeImage(rel, data[:min(len(data), vcodigo.ImageHeadBytes)], jigd.CatInfo{Size: int64(len(data)), Hash: proposals.ContentHash(data)})
+	side := describeImage(ctx, rel, data[:min(len(data), vcodigo.ImageHeadBytes)], jigd.CatInfo{Size: int64(len(data)), Hash: proposals.ContentHash(data)})
 	if side.shown {
 		side.Src = "data:" + imageExt[strings.ToLower(path.Ext(rel))] + ";base64," + base64.StdEncoding.EncodeToString(data)
 	}
@@ -185,12 +195,12 @@ func inlineImage(rel string, data []byte) *imageSide {
 // llama ya comprobó que se ve la propuesta.
 func (s *Server) propImageJSON(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User, pr proposals.Proposal) {
 	if u == nil {
-		s.writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "Entra para comparar las imágenes."})
+		s.writeJSON(w, http.StatusUnauthorized, map[string]string{"error": textos.RevisionCompararCompararEntraImagenes.T(r.Context())})
 		return
 	}
 	file, err := cleanPath(r.URL.Query().Get("archivo"))
 	if err != nil || imageExt[strings.ToLower(path.Ext(file))] == "" {
-		s.writeJSON(w, http.StatusBadRequest, map[string]string{"error": "ruta inválida"})
+		s.writeJSON(w, http.StatusBadRequest, map[string]string{"error": textos.RevisionCompararCompararRutaInvalida.T(r.Context())})
 		return
 	}
 	ctx, release, err := s.props.ReserveSides(r.Context(), pr, propImageMemory)
@@ -202,14 +212,14 @@ func (s *Server) propImageJSON(w http.ResponseWriter, r *http.Request, ref vbase
 	sides, found, err := s.props.FileSides(ctx, ref.Project, pr, file, proposals.CurrentLimits().FileBytes)
 	switch {
 	case err != nil:
-		s.writeJSON(w, http.StatusInternalServerError, map[string]string{"error": ownFault(ctx, "No pudimos leer el archivo de la propuesta.", err)})
+		s.writeJSON(w, http.StatusInternalServerError, map[string]string{"error": ownFault(ctx, textos.RevisionCompararCompararNoLeimosArchivo.T(ctx), err)})
 	case !found:
-		s.writeJSON(w, http.StatusNotFound, map[string]string{"error": "La versión no toca ese archivo."})
+		s.writeJSON(w, http.StatusNotFound, map[string]string{"error": textos.RevisionCompararCompararVersionNoToca.T(ctx)})
 	case sides.Why != "":
-		s.writeBuiltJSON(ctx, w, imagePair{Why: strings.ReplaceAll(sides.Why, " por celdas", "")})
+		s.writeBuiltJSON(ctx, w, imagePair{Why: strings.ReplaceAll(sides.Why, " por celdas", "")}) // idioma: no (quita ese trozo del motivo de proposals)
 	default:
-		out := imagePair{Before: inlineImage(sides.OldPath, sides.Before), After: inlineImage(file, sides.After)}
-		out.setDelta()
+		out := imagePair{Before: inlineImage(ctx, sides.OldPath, sides.Before), After: inlineImage(ctx, file, sides.After)}
+		out.setDelta(ctx)
 		s.writeBuiltJSON(ctx, w, out)
 	}
 }

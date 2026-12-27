@@ -3,29 +3,30 @@ package vbase
 import (
 	"strconv"
 	"jighub/internal/community"
+	"jighub/internal/textos"
 	"jighub/internal/web/ui"
 )
 
 // claimSettingsPanel: si se pueden apartar las tareas para empezar, y cuáles hay apartadas.
 templ ClaimSettingsPanel(a *AdvVM) {
 	<section class="seccion" aria-labelledby="apartar-t">
-		<h2 id="apartar-t">Apartar tareas para empezar</h2>
-		<p class="mut">Con esto encendido, en un proyecto público quien llega puede decir «me encargo» en las tareas «buen primer cambio» o «apto para agentes». No asigna ni da permisos, y caduca sola si no hay comentarios ni propuesta.</p>
+		<h2 id="apartar-t">{ textos.ProyectoVariosApartarTitulo.T(ctx) }</h2>
+		<p class="mut">{ textos.ProyectoVariosApartarExplica.T(ctx) }</p>
 		<form class="mod-form" method="post" action={ templ.SafeURL(a.Action + "/apartar") }>
 			<label class="opcion">
 				<input type="checkbox" name="activo" value="1" checked?={ a.Claims.Enabled }/>
-				<span>Dejar que se aparten tareas</span>
+				<span>{ textos.ProyectoVariosApartarDejar.T(ctx) }</span>
 			</label>
 			<label class="campo campo-corto">
-				<span class="campo-etiqueta">Días sin avance para caducar</span>
+				<span class="campo-etiqueta">{ textos.ProyectoVariosApartarDias.T(ctx) }</span>
 				<input class="entrada" type="number" name="dias" min="1" max={ strconv.Itoa(community.ClaimDaysMax) } inputmode="numeric" value={ strconv.Itoa(a.Claims.Days) }/>
 			</label>
 			<label class="campo campo-corto">
-				<span class="campo-etiqueta">A la vez por persona, con sus agentes</span>
+				<span class="campo-etiqueta">{ textos.ProyectoVariosApartarTope.T(ctx) }</span>
 				<input class="entrada" type="number" name="tope" min="1" max={ strconv.Itoa(community.ClaimPerPersonMax) } inputmode="numeric" value={ strconv.Itoa(a.Claims.PerPerson) }/>
 			</label>
 			<div class="form-acciones">
-				@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Guardar", Type: "submit"})
+				@ui.Button(ui.ButtonProps{Variant: "secundario", Label: textos.ComunGuardar.T(ctx), Type: "submit"})
 			</div>
 		</form>
 		if len(a.ClaimList) > 0 {
@@ -34,9 +35,9 @@ templ ClaimSettingsPanel(a *AdvVM) {
 					<li class="fila">
 						<a href={ templ.SafeURL(a.ProjectBase + "/issues/" + strconv.Itoa(c.Number)) }>{ "#" + strconv.Itoa(c.Number) + " " + c.Title }</a>
 						if c.Handle == "" {
-							<span class="mut">apartada</span>
+							<span class="mut">{ textos.ProyectoVariosApartadaMarca.T(ctx) }</span>
 						} else {
-							<span class="mut">{ "la lleva @" + c.Handle }</span>
+							<span class="mut">{ textos.ProyectoVariosLaLleva.T(ctx, c.Handle) }</span>
 						}
 					</li>
 				}

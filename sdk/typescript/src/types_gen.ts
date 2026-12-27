@@ -1018,6 +1018,27 @@ export interface AutoMergeOut {
   fixes_note?: string;
 }
 
+/** Esquema `AutoRequest` de la API. */
+export interface AutoRequest {
+  change: number;
+  title: string;
+  human?: string;
+  first_at: string;
+  last_at: string;
+  changes: RequestChange[];
+  changes_total: number;
+  changes_unseen: number;
+  left: RequestFile[];
+}
+
+/** Esquema `AutoRequests` de la API. */
+export interface AutoRequests {
+  requests: AutoRequest[];
+  more: boolean;
+  truncated: boolean;
+  incomplete: string[];
+}
+
 /** Esquema `Autolink` de la API. */
 export interface Autolink {
   id: string;
@@ -1039,9 +1060,6 @@ export interface Automation {
   label?: string;
   days?: number;
   assignee?: string;
-  board?: number;
-  field?: string;
-  option?: string;
   description: string;
   enabled: boolean;
   disabled_reason?: string;
@@ -1064,9 +1082,6 @@ export interface AutomationInput {
   label?: string;
   days?: number;
   assignee?: string;
-  board?: number;
-  field?: string;
-  option?: string;
   add_label?: string;
   priority?: string;
 }
@@ -1229,331 +1244,6 @@ export interface BlockedAccount {
   display_name: string;
   kind: string;
   blocked_at: string;
-}
-
-/** Esquema `Board` de la API. */
-export interface Board {
-  number: number;
-  title: string;
-  description: string;
-  text_version: string;
-  visibility: string;
-  closed: boolean;
-  archive_after_days: number;
-  items?: number | null;
-  created_by: string;
-  created_at: string;
-  updated_at: string;
-  url: string;
-}
-
-/** Esquema `BoardArchived` de la API. */
-export interface BoardArchived {
-  id: string;
-  project: string;
-  number: number;
-  title: string;
-  archived_at: string;
-}
-
-/** Esquema `BoardBulkFail` de la API. */
-export interface BoardBulkFail {
-  item: string;
-  ref: string;
-  error: string;
-}
-
-/** Esquema `BoardBulkInput` de la API. */
-export interface BoardBulkInput {
-  items: string[];
-  action: string;
-  field?: string;
-  value?: string;
-  dry_run?: boolean;
-}
-
-/** Esquema `BoardBulkOut` de la API. */
-export interface BoardBulkOut {
-  changed: number;
-  unchanged: number;
-  failed: BoardBulkFail[];
-  dry_run?: boolean;
-  closes?: string[];
-}
-
-/** Esquema `BoardConvertInput` de la API. */
-export interface BoardConvertInput {
-  project: string;
-}
-
-/** Esquema `BoardCopyInput` de la API. */
-export interface BoardCopyInput {
-  title?: string;
-  drafts?: boolean;
-  issues?: boolean;
-}
-
-/** Esquema `BoardCreateInput` de la API. */
-export interface BoardCreateInput {
-  title: string;
-  description?: string;
-  visibility?: string;
-}
-
-/** Esquema `BoardDefaultViewInput` de la API. */
-export interface BoardDefaultViewInput {
-  view: string;
-}
-
-/** Esquema `BoardDetail` de la API. */
-export interface BoardDetail {
-  number: number;
-  title: string;
-  description: string;
-  text_version: string;
-  visibility: string;
-  closed: boolean;
-  archive_after_days: number;
-  items?: number | null;
-  created_by: string;
-  created_at: string;
-  updated_at: string;
-  url: string;
-  fields: BoardField[];
-  views: View[];
-  rules: Rule[];
-  total_items: number;
-  closed_items: number;
-  hidden_items: number;
-  builtin_fields: string[];
-}
-
-/** Esquema `BoardDraftInput` de la API. */
-export interface BoardDraftInput {
-  title: string;
-  body?: string;
-}
-
-/** Esquema `BoardDraftPatchInput` de la API. */
-export interface BoardDraftPatchInput {
-  title?: string | null;
-  body?: string | null;
-}
-
-/** Esquema `BoardField` de la API. */
-export interface BoardField {
-  id: string;
-  name: string;
-  kind: string;
-  options?: FieldOption[];
-  iterations?: Iteration[];
-  progress?: Progress[];
-  url?: string;
-}
-
-/** Esquema `BoardFieldInput` de la API. */
-export interface BoardFieldInput {
-  name: string;
-  kind: string;
-  options?: string[];
-  starts_on?: string;
-  days?: number;
-  count?: number;
-}
-
-/** Esquema `BoardFieldRenameInput` de la API. */
-export interface BoardFieldRenameInput {
-  name: string;
-}
-
-/** Esquema `BoardFieldsOut` de la API. */
-export interface BoardFieldsOut {
-  data: BoardField[];
-}
-
-/** Esquema `BoardIssue` de la API. */
-export interface BoardIssue {
-  project: string;
-  number: number;
-  state: string;
-  state_reason?: string;
-  kind: string;
-  type?: string;
-  estimate?: string;
-  estimate_points?: number | null;
-  status?: string;
-  milestone?: string;
-  assignees: Assignee[];
-  labels: Label[];
-  url: string;
-}
-
-/** Esquema `BoardItem` de la API. */
-export interface BoardItem {
-  id: string;
-  type: string;
-  title: string;
-  body?: string;
-  issue?: BoardIssue | null;
-  values: Record<string, Value>;
-  added_by: string;
-  added_at: string;
-  url?: string;
-}
-
-/** Esquema `BoardItemInput` de la API. */
-export interface BoardItemInput {
-  issue?: string;
-  draft?: BoardDraftInput | null;
-  values?: Record<string, unknown>;
-}
-
-/** Esquema `BoardIterationPatchInput` de la API. */
-export interface BoardIterationPatchInput {
-  title?: string | null;
-  starts_on?: string | null;
-  days?: number | null;
-}
-
-/** Esquema `BoardIterationsInput` de la API. */
-export interface BoardIterationsInput {
-  count?: number;
-}
-
-/** Esquema `BoardIterationsOut` de la API. */
-export interface BoardIterationsOut {
-  data: Iteration[];
-}
-
-/** Esquema `BoardLimitsInput` de la API. */
-export interface BoardLimitsInput {
-  limits: Record<string, number | null>;
-}
-
-/** Esquema `BoardMatchInput` de la API. */
-export interface BoardMatchInput {
-  project: string;
-  query: string;
-  dry_run?: boolean;
-}
-
-/** Esquema `BoardMatchOut` de la API. */
-export interface BoardMatchOut {
-  added: number;
-  already: number;
-  remaining: number;
-  dry_run?: boolean;
-  numbers?: number[];
-}
-
-/** Esquema `BoardMyViewInput` de la API. */
-export interface BoardMyViewInput {
-  name: string;
-  layout: string;
-  filter?: string;
-  sort?: string;
-  desc?: boolean;
-  group?: string;
-  columns?: string[];
-  field?: string;
-  dates?: string;
-  start?: string;
-  scale?: string;
-}
-
-/** Esquema `BoardMyViewPatch` de la API. */
-export interface BoardMyViewPatch {
-  name?: string | null;
-  filter?: string | null;
-  sort?: string | null;
-  desc?: boolean | null;
-  group?: string | null;
-  columns?: string[] | null;
-  field?: string | null;
-  dates?: string | null;
-  start?: string | null;
-  scale?: string | null;
-}
-
-/** Esquema `BoardOptionInput` de la API. */
-export interface BoardOptionInput {
-  name: string;
-  color?: string;
-  description?: string;
-}
-
-/** Esquema `BoardOptionPatchInput` de la API. */
-export interface BoardOptionPatchInput {
-  name?: string | null;
-  color?: string | null;
-  description?: string | null;
-  closes_issue?: boolean | null;
-}
-
-/** Esquema `BoardPatchInput` de la API. */
-export interface BoardPatchInput {
-  title?: string | null;
-  description?: string | null;
-  visibility?: string | null;
-  closed?: boolean | null;
-  archive_after_days?: number | null;
-  text_version?: string | null;
-}
-
-/** Esquema `BoardPositionInput` de la API. */
-export interface BoardPositionInput {
-  before?: string;
-  after?: string;
-}
-
-/** Esquema `BoardRolloverInput` de la API. */
-export interface BoardRolloverInput {
-  to?: string;
-}
-
-/** Esquema `BoardRolloverOut` de la API. */
-export interface BoardRolloverOut {
-  moved: number;
-  to: Iteration;
-}
-
-/** Esquema `BoardRuleInput` de la API. */
-export interface BoardRuleInput {
-  field: string;
-  option: string;
-}
-
-/** Esquema `BoardStatus` de la API. */
-export interface BoardStatus {
-  id: string;
-  status: string;
-  body: string;
-  starts_on: string | null;
-  target_on: string | null;
-  author: string;
-  author_kind: string;
-  created_at: string;
-  url?: string;
-}
-
-/** Esquema `BoardStatusInput` de la API. */
-export interface BoardStatusInput {
-  status: string;
-  body?: string;
-  starts_on?: string;
-  target_on?: string;
-}
-
-/** Esquema `BoardStatusList` de la API. */
-export interface BoardStatusList {
-  data: BoardStatus[];
-  truncated?: boolean;
-  next_cursor?: string | null;
-}
-
-/** Esquema `BoardValueInput` de la API. */
-export interface BoardValueInput {
-  value: unknown;
 }
 
 /** Esquema `Breaking` de la API. */
@@ -1848,61 +1538,6 @@ export interface ChangedFile {
   size: number;
 }
 
-/** Esquema `ChartBurnup` de la API. */
-export interface ChartBurnup {
-  id: string;
-  title: string;
-  total: number;
-  closed_after_end: number;
-  days: ChartDay[];
-}
-
-/** Esquema `ChartDay` de la API. */
-export interface ChartDay {
-  date: string;
-  done: number;
-  total: number;
-}
-
-/** Esquema `ChartIteration` de la API. */
-export interface ChartIteration {
-  id: string;
-  title: string;
-  starts_on: string;
-  ends_on: string;
-  current: boolean;
-  total: number;
-  closed: number;
-  points?: number;
-  points_done?: number;
-}
-
-/** Esquema `ChartRow` de la API. */
-export interface ChartRow {
-  label: string;
-  open: number;
-  closed: number;
-  total: number;
-  points?: number;
-  points_done?: number;
-}
-
-/** Esquema `Charts` de la API. */
-export interface Charts {
-  by: string;
-  label: string;
-  rows: ChartRow[];
-  folded_groups: number;
-  total_items: number;
-  closed_items: number;
-  points_name?: string;
-  total_points?: number;
-  points_done?: number;
-  iterations: ChartIteration[];
-  omitted_iterations: number;
-  burnup?: ChartBurnup | null;
-}
-
 /** Esquema `Check` de la API. */
 export interface Check {
   name: string;
@@ -2108,6 +1743,32 @@ export interface CodeWatchInput {
 /** Esquema `CodeWatchList` de la API. */
 export interface CodeWatchList {
   watches: CodeWatch[];
+}
+
+/** Esquema `CodeWhy` de la API. */
+export interface CodeWhy {
+  path: string;
+  from_line?: number;
+  to_line?: number;
+  symbol?: string;
+  at: string;
+  sources: CodeWhySource[];
+  partial: string[];
+  untrusted_text: string;
+}
+
+/** Esquema `CodeWhySource` de la API. */
+export interface CodeWhySource {
+  kind: string;
+  relation: string;
+  ref: string;
+  title: string;
+  text?: string;
+  author?: string;
+  date?: string;
+  from_line?: number;
+  to_line?: number;
+  url: string;
 }
 
 /** Esquema `CodeownersCheck` de la API. */
@@ -3555,7 +3216,6 @@ export interface ExploreProject {
   url: string;
   week?: Week | null;
   help_wanted?: number;
-  reasons?: string[];
 }
 
 /** Esquema `Exposed` de la API. */
@@ -3607,16 +3267,6 @@ export interface ExternalDefinitions {
   searched: number;
   stopped?: string;
   next?: string;
-}
-
-/** Esquema `FieldOption` de la API. */
-export interface FieldOption {
-  id: string;
-  name: string;
-  color: string;
-  description?: string;
-  limit?: number;
-  closes_issue?: boolean;
 }
 
 /** Esquema `File` de la API. */
@@ -3754,29 +3404,6 @@ export interface FollowedDiscussionTopic {
   name: string;
 }
 
-/** Esquema `FollowedItem` de la API. */
-export interface FollowedItem {
-  type: string;
-  at: string;
-  project: string;
-  via: string;
-  task?: string;
-  motive?: string;
-  changes?: number;
-  reverted?: number;
-  agents?: string[];
-  change?: number;
-  topic?: string;
-  title?: string;
-  number?: number;
-  tag?: string;
-  prerelease?: boolean;
-  actor?: string;
-  responsible?: string;
-  stars?: number;
-  url: string;
-}
-
 /** Esquema `FollowedTopic` de la API. */
 export interface FollowedTopic {
   topic: string;
@@ -3838,67 +3465,6 @@ export interface FormerNames {
   tx: number;
   names: FormerName[];
   truncated?: boolean;
-}
-
-/** Esquema `Fragment` de la API. */
-export interface Fragment {
-  key: string;
-  url: string;
-  description: string;
-  visibility: string;
-  owner: string;
-  created_by: string;
-  agent: boolean;
-  revision: number;
-  copied_from?: string;
-  original_url?: string;
-  hidden?: boolean;
-  created_at: string;
-  updated_at: string;
-  files: FragmentFile[];
-}
-
-/** Esquema `FragmentComment` de la API. */
-export interface FragmentComment {
-  id: string;
-  author: string;
-  agent: boolean;
-  body: string;
-  hidden?: boolean;
-  created_at: string;
-  url?: string;
-}
-
-/** Esquema `FragmentFile` de la API. */
-export interface FragmentFile {
-  name: string;
-  size?: number;
-  content?: string;
-  raw_url?: string;
-}
-
-/** Esquema `FragmentFileInput` de la API. */
-export interface FragmentFileInput {
-  name?: string;
-  content: string;
-}
-
-/** Esquema `FragmentInput` de la API. */
-export interface FragmentInput {
-  description?: string | null;
-  visibility?: string | null;
-  files?: FragmentFileInput[];
-  base_revision?: number;
-}
-
-/** Esquema `FragmentVersion` de la API. */
-export interface FragmentVersion {
-  revision: number;
-  description: string;
-  by: string;
-  bytes: number;
-  created_at: string;
-  files?: FragmentFile[];
 }
 
 /** Esquema `Freeze` de la API. */
@@ -5224,22 +4790,6 @@ export interface Issue {
   queue?: QueueItem | null;
 }
 
-/** Esquema `IssueBoard` de la API. */
-export interface IssueBoard {
-  board: number;
-  title: string;
-  hidden_text?: boolean;
-  closed: boolean;
-  item_id: string;
-  archived: boolean;
-  fields: IssueField[];
-}
-
-/** Esquema `IssueBoardList` de la API. */
-export interface IssueBoardList {
-  data: IssueBoard[];
-}
-
 /** Esquema `IssueBulkFailure` de la API. */
 export interface IssueBulkFailure {
   number: number;
@@ -5384,12 +4934,6 @@ export interface IssueExport {
   without_images: boolean;
   images: number;
   images_left: number;
-}
-
-/** Esquema `IssueField` de la API. */
-export interface IssueField {
-  name: string;
-  value: string;
 }
 
 /** Esquema `IssueFilter` de la API. */
@@ -5745,16 +5289,6 @@ export interface Item {
   at?: string | null;
 }
 
-/** Esquema `Iteration` de la API. */
-export interface Iteration {
-  id: string;
-  title: string;
-  starts_on: string;
-  ends_on: string;
-  days: number;
-  limit?: number;
-}
-
 /** Esquema `JigLink` de la API. */
 export interface JigLink {
   agent: string;
@@ -6013,8 +5547,6 @@ export interface LastDelivery {
 /** Esquema `LimitImpact` de la API. */
 export interface LimitImpact {
   projects: number;
-  boards: number;
-  snippets: number;
 }
 
 /** Esquema `LimitInput` de la API. */
@@ -7560,10 +7092,29 @@ export interface PackageDetail {
   install?: PackageInstall | null;
 }
 
+/** Esquema `PackageFile` de la API. */
+export interface PackageFile {
+  file: string;
+  size: number;
+  sha256: string;
+  download_url: string;
+}
+
+/** Esquema `PackageFormat` de la API. */
+export interface PackageFormat {
+  format: string;
+  config_name?: string;
+  config?: string;
+  publish: string;
+  install: string;
+}
+
 /** Esquema `PackageInstall` de la API. */
 export interface PackageInstall {
   version: string;
   npmrc?: string;
+  config_name?: string;
+  config?: string;
   command: string;
 }
 
@@ -7587,6 +7138,7 @@ export interface PackageSetup {
   ci_command: string;
   ci_note: string;
   limits: string;
+  formats: PackageFormat[];
 }
 
 /** Esquema `PackageTagInput` de la API. */
@@ -7609,6 +7161,7 @@ export interface PackageVersion {
   size?: number;
   sha256?: string;
   download_url?: string;
+  more_files?: PackageFile[];
 }
 
 /** Esquema `PageSection` de la API. */
@@ -8045,18 +7598,6 @@ export interface ProfileStats {
   merged_proposals: number;
 }
 
-/** Esquema `Progress` de la API. */
-export interface Progress {
-  id?: string;
-  title: string;
-  color?: string;
-  starts_on?: string | null;
-  ends_on?: string | null;
-  total: number;
-  closed: number;
-  percent: number;
-}
-
 /** Esquema `ProgressInput` de la API. */
 export interface ProgressInput {
   agent?: string;
@@ -8275,6 +7816,53 @@ export interface ProjectSpace {
   stale: boolean;
   code_not_measured: boolean;
   url: string;
+}
+
+/** Esquema `Proof` de la API. */
+export interface Proof {
+  state: string;
+  rev?: number;
+  what?: string;
+  try_url?: string;
+  changes?: number[];
+  missing?: number[];
+  reverted?: number[];
+  shots?: ProofShot[];
+  by?: string;
+  agent?: boolean | null;
+  at?: string;
+}
+
+/** Esquema `ProofFile` de la API. */
+export interface ProofFile {
+  id: string;
+  name: string;
+  rev: number;
+  url?: string;
+  gone?: boolean;
+}
+
+/** Esquema `ProofInput` de la API. */
+export interface ProofInput {
+  what: string;
+  try_url?: string;
+  changes?: number[];
+  shots?: ProofShotInput[];
+}
+
+/** Esquema `ProofShot` de la API. */
+export interface ProofShot {
+  caption: string;
+  before?: ProofFile | null;
+  after?: ProofFile | null;
+  same: boolean;
+}
+
+/** Esquema `ProofShotInput` de la API. */
+export interface ProofShotInput {
+  caption?: string;
+  before?: string;
+  after: string;
 }
 
 /** Esquema `Prop` de la API. */
@@ -9949,6 +9537,194 @@ export interface ReportTask {
   url: string;
 }
 
+/** Esquema `Request` de la API. */
+export interface Request {
+  number: number;
+  title: string;
+  hidden_text?: boolean;
+  asked: string;
+  asked_by: string;
+  url: string;
+  state: string;
+  status: string;
+  created_at: string;
+  last_moved_at: string | null;
+  counts: RequestCounts;
+  tasks: RequestTask[];
+  changes: RequestChange[];
+  changes_unseen: number;
+  member: boolean;
+  working: RequestWorker[];
+  questions: RequestQuestion[];
+  spend: RequestSpend | null;
+  truncated: boolean;
+  incomplete: string[];
+  left: RequestFile[];
+}
+
+/** Esquema `RequestChange` de la API. */
+export interface RequestChange {
+  project?: string;
+  tx: number;
+  agent?: string;
+  human?: string;
+  motive?: string;
+  task?: string;
+  at: string;
+  url: string;
+  verification: string;
+  reverted_by?: number;
+  fixes: boolean;
+  issues: RequestRef[];
+  also_outside_request?: boolean;
+  seen: boolean;
+}
+
+/** Esquema `RequestCounts` de la API. */
+export interface RequestCounts {
+  total: number;
+  done: number;
+  in_progress: number;
+  stuck: number;
+  waiting_person: number;
+  pending: number;
+  discarded: number;
+}
+
+/** Esquema `RequestFile` de la API. */
+export interface RequestFile {
+  id: string;
+  name: string;
+  kind: string;
+  bytes: number;
+  rev: number;
+  by: string;
+  agent: boolean;
+  request?: number;
+  change?: number;
+  updated_at: string;
+  url: string;
+}
+
+/** Esquema `RequestFileData` de la API. */
+export interface RequestFileData {
+  id: string;
+  name: string;
+  kind: string;
+  bytes: number;
+  rev: number;
+  by: string;
+  agent: boolean;
+  request?: number;
+  change?: number;
+  updated_at: string;
+  url: string;
+  text?: string;
+  content_base64?: string;
+  versions: RequestFileVersion[];
+}
+
+/** Esquema `RequestFileInput` de la API. */
+export interface RequestFileInput {
+  name: string;
+  text?: string | null;
+  content_base64?: string | null;
+}
+
+/** Esquema `RequestFileSaved` de la API. */
+export interface RequestFileSaved {
+  file: RequestFile;
+  public: boolean;
+  note: string;
+}
+
+/** Esquema `RequestFileVersion` de la API. */
+export interface RequestFileVersion {
+  rev: number;
+  bytes: number;
+  by: string;
+  at: string;
+}
+
+/** Esquema `RequestFiles` de la API. */
+export interface RequestFiles {
+  files: RequestFile[];
+}
+
+/** Esquema `RequestQuestion` de la API. */
+export interface RequestQuestion {
+  project?: string;
+  number: number;
+  id: string;
+  agent: string;
+  text: string;
+  hidden_text?: boolean;
+  options?: string[];
+  blocked: boolean;
+  created_at: string;
+}
+
+/** Esquema `RequestRef` de la API. */
+export interface RequestRef {
+  project?: string;
+  number: number;
+}
+
+/** Esquema `RequestSeen` de la API. */
+export interface RequestSeen {
+  seen: number;
+  approved: number;
+  not_approved: RequestSkipped[];
+  changes_unseen: number;
+}
+
+/** Esquema `RequestSeenChange` de la API. */
+export interface RequestSeenChange {
+  project?: string;
+  tx: number;
+}
+
+/** Esquema `RequestSeenInput` de la API. */
+export interface RequestSeenInput {
+  changes?: RequestSeenChange[];
+}
+
+/** Esquema `RequestSkipped` de la API. */
+export interface RequestSkipped {
+  project?: string;
+  tx: number;
+  reason: string;
+}
+
+/** Esquema `RequestSpend` de la API. */
+export interface RequestSpend {
+  tokens: number;
+  changes_without_tokens: number;
+}
+
+/** Esquema `RequestTask` de la API. */
+export interface RequestTask {
+  project?: string;
+  number: number;
+  title: string;
+  hidden_text?: boolean;
+  state: string;
+  why?: string;
+  agent?: string;
+  line?: string;
+  blocked_by?: RequestRef[];
+}
+
+/** Esquema `RequestWorker` de la API. */
+export interface RequestWorker {
+  project?: string;
+  number: number;
+  agent: string;
+  line?: string;
+  stuck?: boolean;
+  since: string | null;
+}
+
 /** Esquema `ResolveInput` de la API. */
 export interface ResolveInput {
   resolution?: string;
@@ -10496,41 +10272,6 @@ export interface ReviewProposals {
   time_to_first_agent_review: ReviewWait;
 }
 
-/** Esquema `ReviewQueue` de la API. */
-export interface ReviewQueue {
-  items: ReviewQueueItem[];
-  counts: Record<string, number>;
-  truncated: boolean;
-  incomplete: boolean;
-}
-
-/** Esquema `ReviewQueueItem` de la API. */
-export interface ReviewQueueItem {
-  kind: string;
-  rank: number;
-  org: string;
-  project: string;
-  number?: number;
-  change?: number;
-  approval?: string;
-  deployment?: string;
-  environment?: string;
-  trunk?: string;
-  title?: string;
-  author?: string;
-  requested_by?: string;
-  note?: string;
-  since?: string | null;
-  version?: number;
-  seen_version?: number;
-  draft?: boolean;
-  url: string;
-  findings?: number;
-  severe_findings?: number;
-  unmet_thresholds?: number;
-  failed_tests?: number;
-}
-
 /** Esquema `ReviewResult` de la API. */
 export interface ReviewResult {
   key: string;
@@ -10707,13 +10448,6 @@ export interface RotatedToken {
   info: Token;
 }
 
-/** Esquema `Rule` de la API. */
-export interface Rule {
-  trigger: string;
-  field: string;
-  option: string;
-}
-
 /** Esquema `RuleEvent` de la API. */
 export interface RuleEvent {
   at: string;
@@ -10840,52 +10574,6 @@ export interface SavedSearchInput {
 /** Esquema `SavedSearchList` de la API. */
 export interface SavedSearchList {
   searches: SavedSearch[];
-}
-
-/** Esquema `Schedule` de la API. */
-export interface Schedule {
-  items: ScheduleItem[];
-  milestones: ScheduleMilestone[];
-  total_items: number;
-  total_milestones: number;
-  truncated: boolean;
-}
-
-/** Esquema `ScheduleItem` de la API. */
-export interface ScheduleItem {
-  id: string;
-  type: string;
-  title: string;
-  project?: string;
-  number?: number;
-  state?: string;
-  url?: string;
-  starts_on?: string | null;
-  ends_on?: string | null;
-  from?: string;
-  iteration?: string;
-  milestone?: string;
-  late: boolean;
-  waits_for: ScheduleWait[];
-}
-
-/** Esquema `ScheduleMilestone` de la API. */
-export interface ScheduleMilestone {
-  project: string;
-  title: string;
-  due_on: string;
-  total: number;
-  closed: number;
-  late: boolean;
-}
-
-/** Esquema `ScheduleWait` de la API. */
-export interface ScheduleWait {
-  number: number;
-  ends_on?: string | null;
-  ends_after: boolean;
-  starts_before: boolean;
-  url: string;
 }
 
 /** Esquema `SearchEvolution` de la API. */
@@ -12452,45 +12140,6 @@ export interface ToMerge {
   items: MergeNeed[];
 }
 
-/** Esquema `Today` de la API. */
-export interface Today {
-  since: string;
-  until: string;
-  changes: number;
-  agents: TodayAgent[];
-  reverts: TodayRevert[];
-  questions: TodayQuestion[];
-  proposals: TodayProposal[];
-  pending: TodayPending[];
-  to_review: TodayReview[];
-  to_review_total: number;
-  truncated: boolean;
-  more_questions: boolean;
-  more_proposals: boolean;
-  email_frequency: string;
-  announcements: TodayAnnouncement[];
-  more_announcements: boolean;
-  proceeded_questions: TodayQuestion[];
-  more_proceeded: boolean;
-  taken: TodayTaken[];
-}
-
-/** Esquema `TodayAgent` de la API. */
-export interface TodayAgent {
-  agent: string;
-  changes: number;
-  reverted: number;
-  projects: string[];
-}
-
-/** Esquema `TodayAnnouncement` de la API. */
-export interface TodayAnnouncement {
-  project: string;
-  number: number;
-  title: string;
-  published_at: string;
-}
-
 /** Esquema `TodayEmail` de la API. */
 export interface TodayEmail {
   frequency: string;
@@ -12507,64 +12156,6 @@ export interface TodayEmailInput {
   hour?: number | null;
   timezone?: string | null;
   projects?: string[] | null;
-}
-
-/** Esquema `TodayPending` de la API. */
-export interface TodayPending {
-  kind: string;
-  count: number;
-}
-
-/** Esquema `TodayProposal` de la API. */
-export interface TodayProposal {
-  project: string;
-  number: number;
-  title: string;
-  author: string;
-  updated_at: string;
-  url: string;
-}
-
-/** Esquema `TodayQuestion` de la API. */
-export interface TodayQuestion {
-  id: string;
-  project: string;
-  agent: string;
-  question: string;
-  blocked: boolean;
-  asked_at: string;
-  url: string;
-  if_no_answer?: string;
-}
-
-/** Esquema `TodayRevert` de la API. */
-export interface TodayRevert {
-  project: string;
-  tx: number;
-  reverted_tx: number;
-  agent: string;
-  at: string;
-  url: string;
-}
-
-/** Esquema `TodayReview` de la API. */
-export interface TodayReview {
-  project: string;
-  kind: string;
-  number?: number;
-  change?: number;
-  approval?: string;
-  title?: string;
-}
-
-/** Esquema `TodayTaken` de la API. */
-export interface TodayTaken {
-  agent: string;
-  project: string;
-  number: number;
-  title: string;
-  expires_at?: string | null;
-  url: string;
 }
 
 /** Esquema `Token` de la API. */
@@ -12725,6 +12316,23 @@ export interface Tree {
   entries: Entry[];
   total?: number | null;
   next?: string | null;
+}
+
+/** Esquema `Tried` de la API. */
+export interface Tried {
+  attempts: TriedItem[];
+}
+
+/** Esquema `TriedItem` de la API. */
+export interface TriedItem {
+  kind: string;
+  ref: string;
+  title: string;
+  reason: string;
+  author: string;
+  date?: string;
+  paths: string[];
+  url: string;
 }
 
 /** Esquema `Trunk` de la API. */
@@ -12902,6 +12510,91 @@ export interface UnderFile {
   symbols?: string[];
 }
 
+/** Esquema `UndoElsewhere` de la API. */
+export interface UndoElsewhere {
+  project: string;
+  txs: number[];
+}
+
+/** Esquema `UndoInput` de la API. */
+export interface UndoInput {
+  issue?: number;
+  task?: string;
+  omit?: number[];
+  dry_run?: boolean;
+  motive?: string;
+  seen?: string;
+  allow_mass_delete?: boolean;
+}
+
+/** Esquema `UndoListOut` de la API. */
+export interface UndoListOut {
+  undos: UndoOut[];
+}
+
+/** Esquema `UndoOther` de la API. */
+export interface UndoOther {
+  tx: number;
+  agent: string;
+  motive: string;
+  paths: string[];
+}
+
+/** Esquema `UndoOut` de la API. */
+export interface UndoOut {
+  id?: string;
+  source: UndoSource;
+  state: string;
+  motive?: string;
+  dry_run: boolean;
+  total: number;
+  undone: number;
+  left: number;
+  files?: number;
+  changes?: RevertStep[];
+  why?: Record<string, string>;
+  steps?: UndoStep[];
+  others?: UndoOther[];
+  outside?: UndoElsewhere[];
+  omitted?: number[];
+  shared?: number[];
+  meanwhile?: number[];
+  blocker?: string;
+  seen?: string;
+  stopped?: UndoStopped | null;
+  next?: string;
+  retry?: boolean;
+}
+
+/** Esquema `UndoRedoInput` de la API. */
+export interface UndoRedoInput {
+  dry_run?: boolean;
+  motive?: string;
+  seen?: string;
+  allow_mass_delete?: boolean;
+}
+
+/** Esquema `UndoSource` de la API. */
+export interface UndoSource {
+  kind: string;
+  ref: string;
+}
+
+/** Esquema `UndoStep` de la API. */
+export interface UndoStep {
+  tx: number;
+  why: string;
+  state: string;
+  new_tx?: number;
+  approval?: string;
+}
+
+/** Esquema `UndoStopped` de la API. */
+export interface UndoStopped {
+  tx?: number;
+  why: string;
+}
+
 /** Esquema `UnknownOwner` de la API. */
 export interface UnknownOwner {
   owner: string;
@@ -13046,6 +12739,29 @@ export interface UsageRoute {
   rate_limited: number;
 }
 
+/** Esquema `UsageStanding` de la API. */
+export interface UsageStanding {
+  window_days: number;
+  agents: UsageStandingRow[];
+  truncated: boolean;
+}
+
+/** Esquema `UsageStandingRow` de la API. */
+export interface UsageStandingRow {
+  account: string;
+  changes: number;
+  declared_tokens: number;
+  after_7_days: UsageStandingSpan;
+  after_30_days: UsageStandingSpan;
+}
+
+/** Esquema `UsageStandingSpan` de la API. */
+export interface UsageStandingSpan {
+  measured: number;
+  standing: number;
+  few_data: boolean;
+}
+
 /** Esquema `UsageSubject` de la API. */
 export interface UsageSubject {
   kind: string;
@@ -13076,6 +12792,7 @@ export interface UsageView {
   total: UsageTotals;
   data: UsageLine[];
   yield?: UsageYield | null;
+  standing?: UsageStanding | null;
 }
 
 /** Esquema `UsageYield` de la API. */
@@ -13176,13 +12893,6 @@ export interface UserQueueTaken {
   skipped?: QueueSkipped[];
 }
 
-/** Esquema `Value` de la API. */
-export interface Value {
-  kind: string;
-  value: unknown;
-  id?: string;
-}
-
 /** Esquema `Verdict` de la API. */
 export interface Verdict {
   id: string;
@@ -13244,25 +12954,6 @@ export interface VerifyCancel {
   tip?: number;
 }
 
-/** Esquema `View` de la API. */
-export interface View {
-  id: string;
-  name: string;
-  layout: string;
-  filter?: string;
-  sort?: string;
-  desc?: boolean;
-  group?: string;
-  columns?: string[];
-  field?: string;
-  dates?: string;
-  start?: string;
-  scale?: string;
-  mine?: boolean;
-  default?: boolean;
-  url?: string;
-}
-
 /** Esquema `ViewedFile` de la API. */
 export interface ViewedFile {
   path: string;
@@ -13307,6 +12998,79 @@ export interface VoteOut {
   votes: number;
 }
 
+/** Esquema `Waiting` de la API. */
+export interface Waiting {
+  items: WaitingThing[];
+  total: number;
+  stopped: number;
+  counts: Record<string, number>;
+  left: number;
+  next_cursor?: string | null;
+  truncated: boolean;
+  incomplete: boolean;
+  skipped_projects?: number;
+  snoozed: number;
+  snoozed_stopped: number;
+}
+
+/** Esquema `WaitingAnswer` de la API. */
+export interface WaitingAnswer {
+  id: string;
+  label: string;
+  method?: string;
+  path?: string;
+  body?: Record<string, unknown>;
+  needs?: string[];
+  jh?: string;
+  mcp_tool?: string;
+  web_form?: WaitingForm | null;
+  url?: string;
+}
+
+/** Esquema `WaitingForm` de la API. */
+export interface WaitingForm {
+  action: string;
+  fields?: Record<string, string>;
+  needs?: string[];
+}
+
+/** Esquema `WaitingPedido` de la API. */
+export interface WaitingPedido {
+  project: string;
+  number?: number;
+  change?: number;
+  title: string;
+  url: string;
+}
+
+/** Esquema `WaitingSnooze` de la API. */
+export interface WaitingSnooze {
+  ref: string;
+  until: string;
+}
+
+/** Esquema `WaitingSnoozed` de la API. */
+export interface WaitingSnoozed {
+  ref: string;
+  snoozed_until?: string | null;
+}
+
+/** Esquema `WaitingThing` de la API. */
+export interface WaitingThing {
+  ref: string;
+  kind: string;
+  org?: string;
+  project?: string;
+  ask: string;
+  request?: WaitingPedido | null;
+  since?: string | null;
+  if_unanswered?: string;
+  stopped: boolean;
+  url: string;
+  answers: WaitingAnswer[];
+  snoozed_until?: string | null;
+}
+
 /** Esquema `Watch` de la API. */
 export interface Watch {
   project: string;
@@ -13325,6 +13089,23 @@ export interface WatchedProject {
   level: string;
   url: string;
   updated_at: string;
+}
+
+/** Esquema `WeakenedTest` de la API. */
+export interface WeakenedTest {
+  kind: string;
+  path: string;
+  test: string;
+  line: number;
+  line_before: number;
+  before: number;
+  after: number;
+}
+
+/** Esquema `WeakenedTests` de la API. */
+export interface WeakenedTests {
+  warnings: WeakenedTest[];
+  new_tests: number;
 }
 
 /** Esquema `Webhook` de la API. */

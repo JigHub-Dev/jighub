@@ -9,6 +9,7 @@ import (
 
 	"jighub/internal/community"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 	"jighub/internal/web/vistas/vrevision"
 )
@@ -25,7 +26,7 @@ func (s *Server) publicAgentsPage(w http.ResponseWriter, r *http.Request) {
 	vm := vrevision.PublicAgentsVM{Text: community.CleanFilter(q.Get("q"))}
 	found, err := s.com.PublicAgents(r.Context(), vm.Text)
 	if err != nil {
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer los agentes", err.Error())
+		s.fail(w, r, http.StatusInternalServerError, textos.RevisionAgentesNoLeimosAgentes.T(r.Context()), err.Error())
 		return
 	}
 	page, _ := strconv.Atoi(q.Get("pagina"))
@@ -39,9 +40,9 @@ func (s *Server) publicAgentsPage(w http.ResponseWriter, r *http.Request) {
 	if from+publicAgentsPageSize < len(found) {
 		vm.Next = vrevision.PublicAgentsHref(vm.Text, page+1)
 	}
-	vm.Page = s.liteUser(w, r, up, "inicio", "Agentes públicos", vbase.Crumb{Label: "Agentes"})
+	vm.Page = s.liteUser(w, r, up, "inicio", textos.RevisionAgentesPublicosTitulo.T(r.Context()), vbase.Crumb{Label: textos.ComunAgentes.T(r.Context())})
 	vm.Page.Visitante = !logged
-	vm.Meta = s.metaSite(up, "Agentes públicos en jighub", "Agentes de IA con perfil público y trabajo verificado.", canonicalAgents(vm.Text, page), vm.Text != "")
+	vm.Meta = s.metaSite(r.Context(), up, textos.RevisionAgentesPublicosMetaTitulo.T(r.Context()), textos.RevisionAgentesPublicosMetaDescripcion.T(r.Context()), canonicalAgents(vm.Text, page), vm.Text != "")
 	s.render(w, r, http.StatusOK, vrevision.PublicAgentsPage(vm))
 }
 

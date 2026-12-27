@@ -168,3 +168,52 @@ func TestFeedsDeComunidadContestan304(t *testing.T) {
 		}
 	}
 }
+
+// La página lista los proyectos de su organización que quien mira puede ver, y ninguno de otra.
+func TestOrganizacionSoloListaSusProyectosVisibles(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	e.login(t) // ana, dueña de «equipo»
+	publicJig(t, e)
+	eq, _ := e.q.GetOrgBySlug(ctx, "equipo")
+	ajena, err := e.q.CreateOrg(ctx, store.CreateOrgParams{Slug: "zzajena", Name: "Zzajena"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	add := func(org store.Organization, slug, visibility string) {
+		if _, err := e.q.EnsureProject(ctx, store.EnsureProjectParams{OrgID: org.ID, Slug: slug, Name: slug, JigdProject: slug, Visibility: visibility}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	add(eq, "zzsecreto", "private")
+	add(ajena, "zzdeotra", "public")
+	anon := &env{h: e.h, q: e.q}
+
+	page := expect(t, anon.get(t, "/equipo"), 200, `href="/equipo/jig"`)
+	if strings.Contains(page, "zzsecreto") || strings.Contains(page, "zzdeotra") {
+		t.Error("sin cuenta solo salen los públicos de la organización")
+	}
+	if strings.Contains(expect(t, e.get(t, "/equipo"), 200, "zzsecreto"), "zzdeotra") {
+		t.Error("quien pertenece no ve proyectos de otra organización en esta página")
+	}
+}
+
+// Un fijado deja de verse cuando el proyecto deja de ser público para quien mira.
+func TestOrganizacionFijadoPrivadoNoSale(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	e.login(t) // ana, dueña de «equipo»
+	jig := publicJig(t, e)
+	eq, _ := e.q.GetOrgBySlug(ctx, "equipo")
+	if _, err := e.pool(t).Exec(ctx, `INSERT INTO profile_pins (owner_org_id, project_id, position) VALUES ($1, $2, 1)`, eq.ID, jig.ID); err != nil {
+		t.Fatal(err)
+	}
+	anon := &env{h: e.h, q: e.q}
+	expect(t, anon.get(t, "/equipo"), 200, "perfil-fijados")
+	if _, err := e.pool(t).Exec(ctx, `UPDATE projects SET visibility='private' WHERE id=$1`, jig.ID); err != nil {
+		t.Fatal(err)
+	}
+	if page := expect(t, anon.get(t, "/equipo"), 200); strings.Contains(page, "perfil-fijados") || strings.Contains(page, `href="/equipo/jig"`) {
+		t.Error("un fijado que dejó de ser público no sale a quien no tiene cuenta")
+	}
+}

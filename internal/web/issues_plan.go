@@ -18,18 +18,20 @@ import (
 
 	"jighub/internal/authz"
 	"jighub/internal/conv"
+	"jighub/internal/idioma"
 	"jighub/internal/issues"
 	"jighub/internal/jigd"
 	"jighub/internal/labels"
 	"jighub/internal/md"
 	"jighub/internal/plantexto"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 	"jighub/internal/web/vistas/vtrabajo"
 )
 
 func init() {
-	flashTexts["plan-creado"] = [2]string{"ok", "Plan creado. Sus tareas son los sub-issues de este issue."}
+	avisoDeIssues("plan-creado", "ok", textos.IssuesNAvisoPlanCreado)
 }
 
 // planTurns pone en fila los envíos iguales del formulario: el segundo de un doble clic espera al primero y encuentra lo creado.
@@ -57,7 +59,7 @@ func (s *Server) planBlank(w http.ResponseWriter, r *http.Request, ref vbase.Pro
 	if s.catalogFor(r.Context(), ref, u).BlankEnabled {
 		return true
 	}
-	s.fail(w, r, http.StatusUnprocessableEntity, "Este proyecto exige una plantilla", "Un plan no la lleva: abre cada issue con la suya.")
+	s.fail(w, r, http.StatusUnprocessableEntity, textos.IssuesNExigePlantilla.T(r.Context()), textos.IssuesNPlanSinPlantilla.T(r.Context()))
 	return false
 }
 
@@ -71,16 +73,16 @@ func (s *Server) planUnder(w http.ResponseWriter, r *http.Request, ref vbase.Pro
 		return nil, false
 	}
 	if !i.Open() {
-		s.fail(w, r, http.StatusUnprocessableEntity, "El issue está cerrado", "Reábrelo para partirlo en tareas. No se creó nada.")
+		s.fail(w, r, http.StatusUnprocessableEntity, textos.IssuesNIssueCerradoTitulo.T(r.Context()), textos.IssuesNReabreloPartir.T(r.Context()))
 		return nil, false
 	}
 	return &i, true
 }
 
 func (s *Server) planVM(ctx context.Context, ref vbase.ProjectRef, u *store.User, under *issues.Issue) (vtrabajo.IssuePlanVM, error) {
-	title, crumbs := "Nuevo plan", []vbase.Crumb{{Label: "Nuevo plan"}}
+	title, crumbs := textos.IssuesNNuevoPlan.T(ctx), []vbase.Crumb{{Label: textos.IssuesNNuevoPlan.T(ctx)}}
 	if under != nil {
-		title = "Partir en tareas"
+		title = textos.IssuesNPartirTareas.T(ctx)
 		crumbs = []vbase.Crumb{{Label: "#" + vbase.Nstr(under.Number), Href: vbase.IssueBase(ref, under.Number)}, {Label: title}}
 	}
 	pg, err := s.issuePage0(ctx, ref, u, title, crumbs...)
@@ -113,7 +115,7 @@ func (s *Server) issuePlanNew(w http.ResponseWriter, r *http.Request, ref vbase.
 		s.jigdFail(w, r, err)
 		return
 	}
-	if kind, text := s.takeFlash(w, r); text != "" {
+	if kind, text := s.takeIssueFlash(w, r); text != "" {
 		vm.Flash, vm.FlashKind = text, kind
 	}
 	s.render(w, r, http.StatusOK, vtrabajo.IssuePlanView(vm))
@@ -130,7 +132,7 @@ func (s *Server) issuePlanSubmit(w http.ResponseWriter, r *http.Request, ref vba
 		return
 	}
 	if err := r.ParseForm(); err != nil {
-		s.fail(w, r, http.StatusRequestEntityTooLarge, "No se creó el plan", "El texto pasa de lo que admite el formulario. Vuelve atrás y pártelo en dos planes.")
+		s.fail(w, r, http.StatusRequestEntityTooLarge, textos.IssuesNNoSeCreoPlan.T(r.Context()), textos.IssuesNTextoPasaFormulario.T(r.Context()))
 		return
 	}
 	under, ok := s.planUnder(w, r, ref)
@@ -172,7 +174,7 @@ func (s *Server) issuePlanSubmit(w http.ResponseWriter, r *http.Request, ref vba
 		unlock()
 		if !s.overLimit(w, r, err) {
 			s.logErr(r, err)
-			s.fail(w, r, http.StatusInternalServerError, "No pudimos comprobar el plan", "Es un fallo nuestro. No se creó nada; vuelve atrás y reinténtalo.")
+			s.fail(w, r, http.StatusInternalServerError, textos.IssuesNNoComprobarPlan.T(r.Context()), textos.IssuesNFalloVuelve.T(r.Context()))
 		}
 		return
 	}
@@ -194,10 +196,10 @@ func (s *Server) issuePlanSubmit(w http.ResponseWriter, r *http.Request, ref vba
 		if s.overLimit(w, r, err) {
 			return
 		}
-		msg := err.Error()
+		msg := textos.IssuesEMensaje(ctx, err)
 		if !planRefusal(err) {
 			s.logErr(r, err)
-			msg = "No pudimos crear el plan. Es un fallo nuestro: mira la lista de issues antes de enviarlo otra vez."
+			msg = textos.IssuesNNoCrearPlan.T(ctx)
 		}
 		vm.Problems = []string{msg}
 		s.render(w, r, http.StatusUnprocessableEntity, vtrabajo.IssuePlanView(vm))
@@ -230,24 +232,24 @@ func (s *Server) readPlan(ctx context.Context, ref vbase.ProjectRef, vm *vtrabaj
 	in := issues.PlanInput{Under: vm.Under, Title: strings.TrimSpace(vm.PlanTitle), Body: strings.TrimSpace(vm.PlanBody)}
 	if vm.Under > 0 {
 		if plan.Title != "" || plan.Body != "" {
-			whole("El issue ya tiene título y descripción: quita las líneas que empiezan por «# » o por «>».")
+			whole(textos.IssuesNPlanYaTiene.T(ctx))
 		}
 		plan.Title, plan.Body = "", ""
 	}
 	if plan.Title != "" {
 		if in.Title != "" {
-			whole("El título ya está en su campo: quita la línea que empieza por «# ».")
+			whole(textos.IssuesNPlanTituloCampo.T(ctx))
 		}
 		in.Title = plan.Title
 	}
 	if plan.Body != "" {
 		if in.Body != "" {
-			whole("La descripción ya está en su campo: quita las líneas que empiezan por «>».")
+			whole(textos.IssuesNPlanDescCampo.T(ctx))
 		}
 		in.Body = plan.Body
 	}
 	if in.Title == "" && in.Under == 0 {
-		whole("Escribe el título del trabajo.")
+		whole(textos.IssuesNPlanEscribeTitulo.T(ctx))
 	}
 	all, err := s.labels.Effective(ctx, p)
 	if err != nil {
@@ -272,16 +274,16 @@ func (s *Server) readPlan(ctx context.Context, ref vbase.ProjectRef, vm *vtrabaj
 		row.After = strings.Join(after, ", ")
 		for _, l := range t.Labels {
 			if !known[strings.ToLower(l)] {
-				add("no hay ninguna etiqueta «" + l + "» en este proyecto")
+				add(textos.IssuesNPlanSinEtiqueta.T(ctx, l))
 			}
 		}
 		task := issues.PlanTask{ID: t.ID, Title: t.Title, Body: t.Body, Labels: t.Labels, BlockedBy: t.BlockedBy, Queue: vm.Queue,
 			Needs: t.Needs, Folders: t.Folders, Size: t.Size, Level: t.Level}
 		if vm.Queue {
 			task.Priority = t.Priority
-			row.Queue = planQueueText(t)
+			row.Queue = planQueueText(ctx, t)
 		} else if keys := t.QueueKeys(); len(keys) > 0 {
-			add(strings.Join(keys, ", ") + " solo vale si el plan entra en la cola: marca «Meter las tareas en la cola» o quítalo")
+			add(textos.IssuesNPlanSoloCola.T(ctx, strings.Join(keys, ", ")))
 		}
 		vm.Rows = append(vm.Rows, row)
 		in.Tasks = append(in.Tasks, task)
@@ -294,17 +296,17 @@ func (s *Server) readPlan(ctx context.Context, ref vbase.ProjectRef, vm *vtrabaj
 			if errors.Is(err, md.ErrUnavailable) {
 				return in, err
 			}
-			add(err.Error())
+			add(textos.IssuesEMensaje(ctx, err))
 		}
 	}
 	n := len(in.Tasks)
 	if n > issues.PlanMaxTasks {
-		whole(fmt.Sprintf("Un plan lleva hasta %d tareas y este tiene %d.", issues.PlanMaxTasks, n))
+		whole(textos.IssuesNPlanMaximo.T(ctx, issues.PlanMaxTasks, n))
 	}
 	switch {
 	case !vm.Queue:
 	case !vm.CanQueue:
-		whole(issues.ErrQueuePerson.Error())
+		whole(idioma.Mensaje(ctx, issues.ErrQueuePerson))
 	default:
 		have, err := s.q.QueueCount(ctx, ref.Project.ID)
 		if err != nil {
@@ -315,7 +317,7 @@ func (s *Server) readPlan(ctx context.Context, ref vbase.ProjectRef, vm *vtrabaj
 			return in, err
 		}
 		if have+int64(n) > int64(limits.Max) {
-			whole(fmt.Sprintf("No caben en la cola: tiene %d de %d y el plan mete %d.", have, limits.Max, n))
+			whole(textos.IssuesNPlanNoCaben.T(ctx, have, int(limits.Max), n))
 		}
 	}
 	// Con todo lo demás bien, el plan entero: las dependencias y, si es nuevo, el título y el texto del padre.
@@ -324,20 +326,24 @@ func (s *Server) readPlan(ctx context.Context, ref vbase.ProjectRef, vm *vtrabaj
 			if errors.Is(err, md.ErrUnavailable) {
 				return in, err
 			}
-			whole(err.Error())
+			whole(textos.IssuesEMensaje(ctx, err))
 		}
 	}
 	vm.Problems = nil
 	for _, x := range problems {
-		vm.Problems = append(vm.Problems, x.String())
+		msg := x.String()
+		if x.Line > 0 {
+			msg = textos.IssuesNPlanLinea.T(ctx, vbase.Nstr(x.Line), x.Msg)
+		}
+		vm.Problems = append(vm.Problems, msg)
 	}
 	if n > 0 {
-		vm.Summary = "El issue «" + in.Title + "» y " + vbase.Plural(n, "tarea", "tareas") + " como sub-issues"
+		vm.Summary = textos.IssuesNPlanResumenNuevo.T(ctx, in.Title, textos.IssuesNNTareas.T(ctx, n))
 		if vm.Under > 0 {
-			vm.Summary = vbase.Plural(n, "tarea", "tareas") + " como sub-issues de #" + vbase.Nstr(vm.Under)
+			vm.Summary = textos.IssuesNPlanResumenBajo.T(ctx, textos.IssuesNNTareas.T(ctx, n), vbase.Nstr(vm.Under))
 		}
 		if vm.Queue {
-			vm.Summary += ", en la cola de agentes"
+			vm.Summary += textos.IssuesNEnColaAgentes.T(ctx)
 		}
 		vm.Summary += "."
 	}
@@ -345,23 +351,23 @@ func (s *Server) readPlan(ctx context.Context, ref vbase.ProjectRef, vm *vtrabaj
 }
 
 // planQueueText es lo que la tarea dirá a la cola.
-func planQueueText(t plantexto.Task) string {
+func planQueueText(ctx context.Context, t plantexto.Task) string {
 	priority := t.Priority
 	if priority == "" {
 		priority = "normal"
 	}
-	parts := []string{"prioridad " + priority}
+	parts := []string{textos.IssuesNPlanPrioridad.T(ctx, priority)}
 	if len(t.Needs) > 0 {
-		parts = append(parts, "pide "+strings.Join(t.Needs, ", "))
+		parts = append(parts, textos.IssuesNPlanPide.T(ctx, strings.Join(t.Needs, ", ")))
 	}
 	if t.Size != "" {
-		parts = append(parts, "talla "+t.Size)
+		parts = append(parts, textos.IssuesNPlanTalla.T(ctx, t.Size))
 	}
 	if t.Level != "" {
-		parts = append(parts, "nivel "+t.Level+" o más")
+		parts = append(parts, textos.IssuesNPlanNivel.T(ctx, t.Level))
 	}
 	if len(t.Folders) > 0 {
-		parts = append(parts, "carpetas "+strings.Join(t.Folders, ", "))
+		parts = append(parts, textos.IssuesNPlanCarpetas.T(ctx, strings.Join(t.Folders, ", ")))
 	}
 	return strings.Join(parts, " · ")
 }

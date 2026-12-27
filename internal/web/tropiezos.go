@@ -11,18 +11,20 @@ import (
 
 	"jighub/internal/audit"
 	"jighub/internal/authz"
+	"jighub/internal/idioma"
 	"jighub/internal/jigd"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 )
 
 // Tropiezos: los errores que jig devolvió a los agentes, agrupados por jig (`cuts`). Enseñan rutas y mensajes, así que son de los
 // miembros; marcar uno como resuelto es de quien mantiene el proyecto.
 
-var tropiezoFlash = map[string]string{
-	"resuelto": "Tropiezo marcado como resuelto. Si vuelve a pasar con un jig más nuevo, se reabre solo.",
-	"tx":       "Escribe el número del cambio que lo arregló, entre 1 y la punta del tronco.",
-	"nodisp":   "No se pudo marcar: ese dato no está disponible ahora en esta instalación.",
+var tropiezoFlash = map[string]idioma.Texto{
+	"resuelto": textos.EnjambreAccesoTropiezoMarcado,
+	"tx":       textos.EnjambreAccesoTropiezoTx,
+	"nodisp":   textos.EnjambreAccesoTropiezoNoDisponible,
 }
 
 // cutBeyond dice si jig no deja marcar el tropiezo desde este proyecto: por red jighub pide `project:<nombre>:land` para
@@ -73,12 +75,12 @@ func (s *Server) tropiezoView(ctx context.Context, ref vbase.ProjectRef, u *stor
 
 func (s *Server) cutsPage(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	ctx := r.Context()
-	pg, err := s.projectPage(ctx, ref, u, "enjambre", "Tropiezos", vbase.Crumb{Label: "Enjambre", Href: ref.Base() + "/enjambre"}, vbase.Crumb{Label: "Tropiezos"})
+	pg, err := s.projectPage(ctx, ref, u, "enjambre", textos.EnjambreAccesoTropiezos.T(ctx), vbase.Crumb{Label: textos.BarraEnjambre.T(ctx), Href: ref.Base() + "/enjambre"}, vbase.Crumb{Label: textos.EnjambreAccesoTropiezos.T(ctx)})
 	if err != nil {
 		s.jigdFail(w, r, err)
 		return
 	}
-	vm := vbase.TropiezosVM{Page: pg, Outsider: !s.isMember(ctx, ref.Project, u), Tip: pg.Status.Tip, Flash: tropiezoFlash[r.URL.Query().Get("r")]}
+	vm := vbase.TropiezosVM{Page: pg, Outsider: !s.isMember(ctx, ref.Project, u), Tip: pg.Status.Tip, Flash: tropiezoFlash[r.URL.Query().Get("r")].T(ctx)}
 	if !vm.Outsider {
 		cuts, total, err := s.jd.Cuts(ctx, ref.Project.JigdProject, "all", "")
 		switch {
@@ -108,7 +110,7 @@ func (s *Server) resolveCut(w http.ResponseWriter, r *http.Request, ref vbase.Pr
 	p := ref.Project
 	back := ref.Base() + "/enjambre/tropiezos"
 	deny := func() {
-		s.fail(w, r, http.StatusForbidden, "No puedes marcar este tropiezo", "Lo marca como resuelto quien mantiene todos los proyectos en los que se da.")
+		s.fail(w, r, http.StatusForbidden, textos.EnjambreAccesoNoPuedesMarcar.T(ctx), textos.EnjambreAccesoLoMarcaQuien.T(ctx))
 	}
 	if u == nil || !s.isMember(ctx, p, u) || !s.can(ctx, u, authz.ProjectSettings, ref) {
 		deny()
@@ -126,7 +128,7 @@ func (s *Server) resolveCut(w http.ResponseWriter, r *http.Request, ref vbase.Pr
 		return
 	}
 	if len(cuts) != 1 || cuts[0].Projects[p.JigdProject] == 0 {
-		s.fail(w, r, http.StatusNotFound, "No existe ese tropiezo", "Puede que jig ya lo haya descartado por antiguo.")
+		s.fail(w, r, http.StatusNotFound, textos.EnjambreAccesoNoExisteTropiezo.T(ctx), textos.EnjambreAccesoTropiezoDescartado.T(ctx))
 		return
 	}
 	if !s.canResolveCut(ctx, ref, u, cuts[0], s.authz.Maintains(actorOf(u))) {
@@ -134,7 +136,7 @@ func (s *Server) resolveCut(w http.ResponseWriter, r *http.Request, ref vbase.Pr
 		return
 	}
 	if cutBeyond(cuts[0], p.JigdProject, s.jd.ByNetwork()) {
-		s.fail(w, r, http.StatusForbidden, "Este tropiezo no se marca desde aquí", vbase.TropiezoFueraDelProyecto)
+		s.fail(w, r, http.StatusForbidden, textos.EnjambreAccesoNoSeMarcaAqui.T(ctx), textos.EnjambreAccesoTropiezoFuera.T(ctx))
 		return
 	}
 	tx, err := strconv.ParseUint(strings.TrimPrefix(strings.TrimSpace(r.PostFormValue("tx")), "@"), 10, 64)

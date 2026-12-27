@@ -29,7 +29,7 @@ func (a *Authorizer) AgentCeiling(ctx context.Context, org uuid.UUID) (Role, err
 	if rls.From(ctx).Covers(rls.Scope{Org: org}) {
 		err = read(ctx)
 	} else {
-		err = db.Seeing(ctx, org, "authz: tope de los agentes", read)
+		err = db.Seeing(ctx, org, "authz: tope de los agentes", read) // idioma: no, motivo interno
 	}
 	return Role(max), err
 }
@@ -71,5 +71,11 @@ func (a *Authorizer) aboveCeiling(ctx context.Context, actor Actor, res Resource
 	if err != nil || top == RoleNone || top.AtLeast(need) {
 		return "", err
 	}
-	return "la organización limita a sus agentes al rol " + string(top) + " y esto pide " + string(need), nil
+	return ceilingPrefix + string(top) + ceilingAsks + string(need), nil
 }
+
+// La razón del tope va en español dentro de Decision.Reason; ReasonLabelIn la traduce al enseñarla.
+const (
+	ceilingPrefix = "la organización limita a sus agentes al rol " // idioma: no
+	ceilingAsks   = " y esto pide "                                // idioma: no
+)

@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -41,6 +42,15 @@ type lectura struct {
 // Remember devuelve el contexto de una petición que recuerda sus lecturas repetidas (Once).
 func Remember(ctx context.Context) context.Context {
 	return context.WithValue(ctx, recuerdoKey{}, &recuerdo{reads: map[string]lectura{}})
+}
+
+// SinAdelantar apaga las lecturas por adelantado. Solo lo enciende la prueba que compara las respuestas con y sin ellas.
+var SinAdelantar atomic.Bool
+
+// Remembering dice si lo que se pregunte con ctx queda recordado: solo entonces sirve preguntarlo por adelantado.
+func Remembering(ctx context.Context) bool {
+	_, inTx := TxFrom(ctx)
+	return !inTx && memoria(ctx) != nil && !SinAdelantar.Load()
 }
 
 // Forgetful quita ese recuerdo: para quien vuelve a preguntar justo porque la respuesta pudo cambiar.
@@ -110,6 +120,7 @@ func OnceList[T any](ctx context.Context, name string, arg any, ask func() ([]T,
 var funcionesQueEscriben = []string{
 	"jighub_asentar_traspasos", "jighub_cola_tope_heredar", "jighub_cortar_agentes_de", "jighub_cortar_cuenta", "jighub_enlaces_sin_autor",
 	"jighub_ficha_marcar",
+	"jighub_issue_search_llenar", "jighub_issue_search_poner",
 	"jighub_mover_filas", "jighub_retirada", "jighub_retirada_levantada", "jighub_revocar_emitidos_para_otros",
 	"jighub_rls_aplicar", "jighub_sso_avisar_credenciales",
 	"jighub_traspasar_proyecto",
@@ -118,8 +129,34 @@ var funcionesQueEscriben = []string{
 var escribeDentro = regexp.MustCompile(`(?i)\b(insert|update|delete|merge|truncate|nextval|setval|` +
 	strings.Join(funcionesQueEscriben, "|") + `)\b|pg_(try_)?advisory`)
 
+// Lo que cambia contesta de cada sentencia se guarda: casi todas son constantes, y pasar la expresión por cada una en cada
+// petición era de lo que más CPU gastaba. Como mucho cambianTope sentencias de cambianLargo bytes (las que se arman al vuelo
+// no pasan de ahí); la respuesta solo depende del texto.
+const (
+	cambianTope  = 4096 // hay unas 3.000 en store: con menos, las que no caben pagan la expresión cada vez
+	cambianLargo = 16 << 10
+)
+
+var (
+	cambian  sync.Map // sql -> bool
+	cambianN atomic.Int32
+)
+
 // cambia dice si una sentencia puede cambiar lo que ya se leyó. Ante la duda, sí.
 func cambia(sql string) bool {
+	if v, ok := cambian.Load(sql); ok {
+		return v.(bool)
+	}
+	v := escribe(sql)
+	if len(sql) <= cambianLargo && cambianN.Load() < cambianTope {
+		if _, ya := cambian.LoadOrStore(sql, v); !ya {
+			cambianN.Add(1)
+		}
+	}
+	return v
+}
+
+func escribe(sql string) bool {
 	for {
 		sql = strings.TrimSpace(sql)
 		if !strings.HasPrefix(sql, "--") {

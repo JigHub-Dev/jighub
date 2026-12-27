@@ -3,6 +3,7 @@ package vtrabajo
 import (
 	"strconv"
 
+	"jighub/internal/textos"
 	"jighub/internal/web/ui"
 	"jighub/internal/web/vistas/vbase"
 )
@@ -14,11 +15,11 @@ templ IssuePlanView(vm IssuePlanVM) {
 			<header class="pagina-cab">
 				<div>
 					if vm.Under > 0 {
-						<h1>Partir en tareas</h1>
-						<p>Las tareas cuelgan de <a href={ templ.SafeURL(vm.Base + "/" + strconv.Itoa(vm.Under)) }>#{ strconv.Itoa(vm.Under) } { vm.UnderTitle }</a>, que no cambia; todo o nada. <a href="/ayuda/orquestar-un-enjambre#escribir-el-plan-como-texto">Cómo se escribe</a>.</p>
+						<h1>{ textos.IssuesNPartirTareas.T(ctx) }</h1>
+						<p>{ textos.IssuesNCuelganDe.T(ctx) } <a href={ templ.SafeURL(vm.Base + "/" + strconv.Itoa(vm.Under)) }>#{ strconv.Itoa(vm.Under) } { vm.UnderTitle }</a>{ textos.IssuesNNoCambiaTodoNada.T(ctx) } <a href="/ayuda/orquestar-un-enjambre#escribir-el-plan-como-texto">{ textos.IssuesNComoSeEscribe.T(ctx) }</a>.</p>
 					} else {
-						<h1>Nuevo plan</h1>
-						<p>Un trabajo y sus tareas de una vez: un issue padre y sus sub-issues, todo o nada. <a href="/ayuda/orquestar-un-enjambre#escribir-el-plan-como-texto">Cómo se escribe</a>.</p>
+						<h1>{ textos.IssuesNNuevoPlan.T(ctx) }</h1>
+						<p>{ textos.IssuesNPlanIntro.T(ctx) } <a href="/ayuda/orquestar-un-enjambre#escribir-el-plan-como-texto">{ textos.IssuesNComoSeEscribe.T(ctx) }</a>.</p>
 					}
 				</div>
 			</header>
@@ -26,7 +27,7 @@ templ IssuePlanView(vm IssuePlanVM) {
 				<input type="hidden" name="envio" value={ vm.Key }/>
 				if len(vm.Problems) > 0 {
 					<div class="form-errores" role="alert">
-						<h2>No se creó nada. Revisa { vbase.Plural(len(vm.Problems), "cosa", "cosas") }.</h2>
+						<h2>{ textos.IssuesNNadaCreado.T(ctx, len(vm.Problems)) }</h2>
 						<ul>
 							for _, p := range vm.Problems {
 								<li>{ p }</li>
@@ -36,17 +37,17 @@ templ IssuePlanView(vm IssuePlanVM) {
 				}
 				if len(vm.Rows) > 0 {
 					<section aria-labelledby="plan-vista-t">
-						<h2 id="plan-vista-t">Vista previa</h2>
+						<h2 id="plan-vista-t">{ textos.IssuesNVistaPrevia.T(ctx) }</h2>
 						<p class="mut">{ vm.Summary }</p>
 						<div class="tabla-envoltura">
 							<table class="tabla">
 								<thead>
 									<tr>
-										<th scope="col">Tarea</th>
-										<th scope="col">Espera a</th>
-										<th scope="col">Etiquetas</th>
+										<th scope="col">{ textos.ComunTarea.T(ctx) }</th>
+										<th scope="col">{ textos.IssuesNEsperaA.T(ctx) }</th>
+										<th scope="col">{ textos.ComunEtiquetas.T(ctx) }</th>
 										if vm.Queue {
-											<th scope="col">En la cola</th>
+											<th scope="col">{ textos.IssuesNEnLaCola.T(ctx) }</th>
 										}
 									</tr>
 								</thead>
@@ -72,21 +73,21 @@ templ IssuePlanView(vm IssuePlanVM) {
 					</section>
 				}
 				if vm.Under == 0 {
-					@ui.TextInput(ui.FieldProps{ID: "plan-titulo", Name: "titulo", Label: "Título del trabajo", Value: vm.PlanTitle, Autocomplete: "off"})
-					@ui.TextArea(ui.FieldProps{ID: "plan-texto", Name: "texto", Label: "Descripción", Value: vm.PlanBody, Rows: 4, Optional: true, Hint: "Markdown. Es el texto del issue padre."})
+					@ui.TextInput(ui.FieldProps{ID: "plan-titulo", Name: "titulo", Label: textos.IssuesNTituloTrabajo.T(ctx), Value: vm.PlanTitle, Autocomplete: "off"})
+					@ui.TextArea(ui.FieldProps{ID: "plan-texto", Name: "texto", Label: textos.ComunDescripcion.T(ctx), Value: vm.PlanBody, Rows: 4, Optional: true, Hint: textos.IssuesNTextoPadre.T(ctx)})
 				}
-				@ui.TextArea(ui.FieldProps{ID: "plan-tareas", Name: "tareas", Label: "Tareas", Value: vm.PlanText, Rows: 14, Required: true,
-					Hint: "Una por línea. Detrás del título, separados por |: tras, etiquetas, texto, carpetas, talla, nivel y necesita (sin la cola quedan apuntados para cuando entre); prioridad solo con la cola. Para nombrar una tarea, [nombre] delante; si no, se llama por su número."})
-				<p class="campo-ayuda">Ejemplo (con la cola marcada):</p>
-				<pre><code>{ planExample }</code></pre>
+				@ui.TextArea(ui.FieldProps{ID: "plan-tareas", Name: "tareas", Label: textos.IssuesNTareas.T(ctx), Value: vm.PlanText, Rows: 14, Required: true,
+					Hint: textos.IssuesNTareasAyuda.T(ctx)})
+				<p class="campo-ayuda">{ textos.IssuesNEjemploCola.T(ctx) }</p>
+				<pre><code>{ textos.IssuesNPlanEjemplo.T(ctx) }</code></pre>
 				if vm.CanQueue {
 					<div class="campo">
-						<label class="iss-etq"><input type="checkbox" name="cola" value="si" checked?={ vm.Queue }/> Meter las tareas en la cola de agentes</label>
+						<label class="iss-etq"><input type="checkbox" name="cola" value="si" checked?={ vm.Queue }/> { textos.IssuesNMeterEnCola.T(ctx) }</label>
 					</div>
 				}
 				<div class="en-linea">
-					@ui.Button(ui.ButtonProps{Type: "submit", Label: "Vista previa", Attrs: templ.Attributes{"name": "accion", "value": "ver"}})
-					@ui.Button(ui.ButtonProps{Type: "submit", Variant: "primario", Label: "Crear el plan", Attrs: templ.Attributes{"name": "accion", "value": "crear"}})
+					@ui.Button(ui.ButtonProps{Type: "submit", Label: textos.IssuesNVistaPrevia.T(ctx), Attrs: templ.Attributes{"name": "accion", "value": "ver"}})
+					@ui.Button(ui.ButtonProps{Type: "submit", Variant: "primario", Label: textos.IssuesNCrearPlan.T(ctx), Attrs: templ.Attributes{"name": "accion", "value": "crear"}})
 				</div>
 			</form>
 		</div>

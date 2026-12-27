@@ -53,7 +53,7 @@ func TestEtiquetaDeParte(t *testing.T) {
 		"Parte 1 de 5: líneas 1 a 12\u00a0000.":            {N: 1, Count: 5, From: 1, To: 12000},
 		"Parte 2 de 5: cae dentro de una línea muy larga.": {N: 2, Count: 5},
 	} {
-		if got := p.Label(); got != want {
+		if got := p.Label(context.Background()); got != want {
 			t.Errorf("%q, se esperaba %q", got, want)
 		}
 	}

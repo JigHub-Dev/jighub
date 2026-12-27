@@ -11,7 +11,7 @@ import (
 	"jighub/internal/web/vistas/vrevision"
 )
 
-// «Para mirar» con muchos agentes (docs/NOTIFICACIONES.md, «Con muchos agentes»): lo que pide algo va delante y no se queda
+// «Avisos» con muchos agentes (docs/NOTIFICACIONES.md, «Con muchos agentes»): lo que pide algo va delante y no se queda
 // fuera de la lista, y lo repetido se pliega en una fila.
 
 const (
@@ -59,7 +59,7 @@ type foldKey struct {
 
 // foldRepeated deja una fila por cada tanda de avisos pendientes del mismo tipo y proyecto (desde notify.GroupFrom): la primera,
 // que dice cuántos hay y lleva a verlos todos. keep es el aviso pedido en la dirección: no se pliega.
-func foldRepeated(items []vrevision.InboxItem, keep string) []vrevision.InboxItem {
+func foldRepeated(ctx context.Context, items []vrevision.InboxItem, keep string) []vrevision.InboxItem {
 	agentOf := func(it vrevision.InboxItem) string {
 		by, _ := it.Detail["por"].(string)
 		return by
@@ -81,7 +81,7 @@ func foldRepeated(items []vrevision.InboxItem, keep string) []vrevision.InboxIte
 			if !shown[k] {
 				shown[k] = true
 				it.More, it.MoreHref = n-1, vrevision.InboxQuery(it.Group, it.Project, "")
-				it.Title = notify.GroupTitle(it.Kind, n, agents[k]) + " · " + it.Title
+				it.Title = notify.GroupTitle(ctx, it.Kind, n, agents[k]) + " · " + it.Title
 			} else if it.Key != keep {
 				continue
 			}

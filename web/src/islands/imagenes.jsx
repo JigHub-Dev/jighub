@@ -1,11 +1,12 @@
 // Antes y después de una imagen (docs/diseno/COMPARAR-IMAGENES.md). Pide diff.json?imagen=1, que dice cómo es cada versión; las
 // imágenes las carga el navegador desde /crudo, siempre dentro de <img> (un SVG así no ejecuta nada).
 import { useState, useEffect } from 'preact/hooks'
+import { tx, cifra } from '../js/idioma.js'
 
-const MODOS = [['lado', 'Al lado'], ['superpuesta', 'Superpuestas'], ['cortina', 'Cortina']]
+const modos = () => [['lado', tx('Side by side', 'Al lado')], ['superpuesta', tx('Overlaid', 'Superpuestas')], ['cortina', tx('Swipe', 'Cortina')]]
 let modoElegido = 'lado' // se conserva al pasar de una imagen a otra
 
-const medidas = (m) => `${m[0].toLocaleString('es')} × ${m[1].toLocaleString('es')} px`
+const medidas = (m) => `${cifra(m[0])} × ${cifra(m[1])} px`
 
 function Par({ d, nombre }) {
   const [modo, setModo] = useState(modoElegido)
@@ -13,7 +14,7 @@ function Par({ d, nombre }) {
   const [medido, setMedido] = useState({}) // lado -> [ancho, alto] con que lo pinta el navegador
   const [fallo, setFallo] = useState({})
   const [vez, setVez] = useState({}) // cada reintento es un <img> nuevo
-  const lados = [['antes', 'Antes', d.before], ['despues', 'Después', d.after]].filter((l) => l[2])
+  const lados = [['antes', tx('Before', 'Antes'), d.before], ['despues', tx('After', 'Después'), d.after]].filter((l) => l[2])
   // Manda lo que pinta el navegador (una foto girada por su EXIF), salvo en un SVG: ahí valen las del archivo, y sin ellas el
   // tamaño que el navegador le inventa sirve para colocarlo pero no se dice.
   const svg = /\.svg$/i.test(nombre)
@@ -29,21 +30,21 @@ function Par({ d, nombre }) {
 
   return (
     <div class="cimg">
-      {!d.before && <p class="cimg-dicho">Imagen nueva: no había una versión anterior.</p>}
-      {!d.after && <p class="cimg-dicho">Imagen eliminada: no hay una versión nueva.</p>}
-      {d.same && <p class="cimg-dicho">Las dos versiones tienen exactamente el mismo contenido.</p>}
+      {!d.before && <p class="cimg-dicho">{tx('New image: there was no previous version.', 'Imagen nueva: no había una versión anterior.')}</p>}
+      {!d.after && <p class="cimg-dicho">{tx('Image deleted: there’s no new version.', 'Imagen eliminada: no hay una versión nueva.')}</p>}
+      {d.same && <p class="cimg-dicho">{tx('Both versions have exactly the same content.', 'Las dos versiones tienen exactamente el mismo contenido.')}</p>}
       {dos && (
         <div class="cimg-mandos">
-          <div class="conmutador" role="group" aria-label="Cómo comparar">
-            {MODOS.map(([m, t]) => <button key={m} type="button" aria-pressed={ver === m} onClick={() => elige(m)}>{t}</button>)}
+          <div class="conmutador" role="group" aria-label={tx('How to compare', 'Cómo comparar')}>
+            {modos().map(([m, t]) => <button key={m} type="button" aria-pressed={ver === m} onClick={() => elige(m)}>{t}</button>)}
           </div>
           {ver !== 'lado' && (
             <label class="cimg-control">
-              <span aria-hidden="true">Antes</span>
+              <span aria-hidden="true">{tx('Before', 'Antes')}</span>
               <input type="range" min="0" max="100" value={pos} onInput={(e) => setPos(+e.currentTarget.value)}
-                aria-label={ver === 'cortina' ? 'Posición de la cortina' : 'Opacidad de la versión nueva'}
-                aria-valuetext={ver === 'cortina' ? `${pos} %: antes a la izquierda de la línea, después a la derecha` : `Versión nueva al ${pos} %`} />
-              <span aria-hidden="true">Después</span>
+                aria-label={ver === 'cortina' ? tx('Swipe position', 'Posición de la cortina') : tx('Opacity of the new version', 'Opacidad de la versión nueva')}
+                aria-valuetext={ver === 'cortina' ? tx(`${pos}%: before to the left of the line, after to the right`, `${pos} %: antes a la izquierda de la línea, después a la derecha`) : tx(`New version at ${pos}%`, `Versión nueva al ${pos} %`)} />
+              <span aria-hidden="true">{tx('After', 'Después')}</span>
             </label>
           )}
         </div>
@@ -68,9 +69,9 @@ function Par({ d, nombre }) {
                     onError={() => setFallo((p) => ({ ...p, [k]: true }))} />
                 ) : (
                   <div>
-                    <p role="status">{fallo[k] ? 'No se pudo cargar la imagen. Puede que el servidor esté ocupado.' : s.note}</p>
-                    {fallo[k] && <button type="button" class="btn btn-pequeno" onClick={() => { setVez((p) => ({ ...p, [k]: (p[k] || 0) + 1 })); setFallo((p) => ({ ...p, [k]: false })) }}>Reintentar</button>}
-                    {s.download && <a href={s.download} download>Descargar</a>}
+                    <p role="status">{fallo[k] ? tx('The image couldn’t be loaded. The server may be busy.', 'No se pudo cargar la imagen. Puede que el servidor esté ocupado.') : s.note}</p>
+                    {fallo[k] && <button type="button" class="btn btn-pequeno" onClick={() => { setVez((p) => ({ ...p, [k]: (p[k] || 0) + 1 })); setFallo((p) => ({ ...p, [k]: false })) }}>{tx('Try again', 'Reintentar')}</button>}
+                    {s.download && <a href={s.download} download>{tx('Download', 'Descargar')}</a>}
                   </div>
                 )}
               </div>
@@ -97,16 +98,16 @@ export function Imagenes({ url, nombre, pide, textoError, Estado, iconos }) {
   }, [url, intento])
   if (st.fase === 'error')
     return (
-      <Estado error icono="triangle-alert" titulo="No se pudo comparar la imagen" texto={textoError(st.st)} iconos={iconos}
-        accion={<button type="button" class="btn" onClick={() => setIntento((n) => n + 1)}>Reintentar</button>} />
+      <Estado error icono="triangle-alert" titulo={tx('The image couldn’t be compared', 'No se pudo comparar la imagen')} texto={textoError(st.st)} iconos={iconos}
+        accion={<button type="button" class="btn" onClick={() => setIntento((n) => n + 1)}>{tx('Try again', 'Reintentar')}</button>} />
     )
   if (st.fase === 'cargando')
     return (
       <div class="diff-cargando" role="status" aria-busy="true">
-        <span class="sr">Cargando la imagen</span>
+        <span class="sr">{tx('Loading the image', 'Cargando la imagen')}</span>
         {Array.from({ length: 8 }, (_, i) => <i key={i} />)}
       </div>
     )
-  if (st.d.why) return <Estado icono="info" titulo="Sin comparación de la imagen" texto={st.d.why} iconos={iconos} />
+  if (st.d.why) return <Estado icono="info" titulo={tx('No image comparison', 'Sin comparación de la imagen')} texto={st.d.why} iconos={iconos} />
   return <Par d={st.d} nombre={nombre} />
 }

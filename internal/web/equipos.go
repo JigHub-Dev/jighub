@@ -10,6 +10,7 @@ import (
 	"jighub/internal/accounts"
 	"jighub/internal/authz"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 )
 
@@ -174,7 +175,7 @@ func (s *Server) orgTeamProvider(w http.ResponseWriter, r *http.Request, u store
 		return
 	}
 	err := s.accounts.AllowProviderFill(r.Context(), c, org, t.ID)
-	s.finish(w, r, "/orgs/"+org.Slug+"/equipos/"+t.Slug, err, "El proveedor de identidad ya puede llenar este equipo.")
+	s.finish(w, r, "/orgs/"+org.Slug+"/equipos/"+t.Slug, err, textos.CuentasEmpresaEquipoProveedor.T(r.Context()))
 }
 
 func (s *Server) orgTeamEdit(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
@@ -184,7 +185,7 @@ func (s *Server) orgTeamEdit(w http.ResponseWriter, r *http.Request, u store.Use
 	}
 	name, desc := formVal(r, "nombre"), formVal(r, "descripcion")
 	err := s.accounts.EditTeam(r.Context(), c, org, t.ID, &name, &desc)
-	s.finish(w, r, "/orgs/"+org.Slug+"/equipos/"+t.Slug, err, "Equipo guardado.")
+	s.finish(w, r, "/orgs/"+org.Slug+"/equipos/"+t.Slug, err, textos.CuentasEmpresaEquipoGuardado.T(r.Context()))
 }
 
 func (s *Server) orgTeamParent(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
@@ -194,14 +195,14 @@ func (s *Server) orgTeamParent(w http.ResponseWriter, r *http.Request, u store.U
 	}
 	to := "/orgs/" + org.Slug + "/equipos/" + t.Slug
 	var parent *uuid.UUID
-	msg := "Equipo padre quitado."
+	msg := textos.CuentasEmpresaEquipoPadreQuitado.T(r.Context())
 	if v := formVal(r, "padre"); v != "" {
 		id, err := uuid.Parse(v)
 		if err != nil {
-			s.finish(w, r, to, &accounts.Error{Kind: accounts.KindInvalid, Msg: "Elige un equipo padre."}, "")
+			s.finish(w, r, to, &accounts.Error{Kind: accounts.KindInvalid, Msg: textos.CuentasEmpresaEquipoElige.T(r.Context())}, "")
 			return
 		}
-		parent, msg = &id, "Equipo padre guardado."
+		parent, msg = &id, textos.CuentasEmpresaEquipoPadreGuardado.T(r.Context())
 	}
 	err := s.accounts.SetTeamParent(r.Context(), c, org, t.ID, parent)
 	if err == nil && parent != nil {
@@ -223,5 +224,5 @@ func (s *Server) orgTeamReviewRule(w http.ResponseWriter, r *http.Request, _ sto
 	}
 	count, _ := strconv.Atoi(formVal(r, "cuantos"))
 	err := s.accounts.SetTeamReviewRule(r.Context(), c, org, t.ID, formVal(r, "reparto"), count)
-	s.finish(w, r, "/orgs/"+org.Slug+"/equipos/"+t.Slug, err, "Reparto de revisiones guardado.")
+	s.finish(w, r, "/orgs/"+org.Slug+"/equipos/"+t.Slug, err, textos.CuentasEmpresaEquipoReparto.T(r.Context()))
 }

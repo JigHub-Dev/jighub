@@ -8,6 +8,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"jighub/internal/textos"
 )
 
 // goMod es lo que se lee de un go.mod.
@@ -58,22 +60,22 @@ func parseGoMod(at, src string) goMod {
 // desde fuera ("" si se puede).
 func goOrigin(o *Origin, mods []goMod, defSrc string) string {
 	if strings.HasSuffix(o.Path, "_test.go") {
-		return "Está en un archivo de pruebas: nada fuera de su paquete puede usarlo."
+		return o.no(textos.CodigoBuscaNoteGoTestFile)
 	}
 	if !token.IsExported(o.Name) {
-		return "No está exportado (empieza por minúscula): Go no deja usarlo desde fuera de su paquete."
+		return o.no(textos.CodigoBuscaNoteGoUnexported)
 	}
 	f, _ := parser.ParseFile(token.NewFileSet(), "x.go", defSrc, parser.PackageClauseOnly)
 	if f == nil || f.Name == nil {
-		return "No se pudo leer a qué paquete pertenece."
+		return o.no(textos.CodigoBuscaNoteGoNoPackage)
 	}
 	o.goName = f.Name.Name
 	if o.goName == "main" {
-		return "Es de un package main: ningún otro proyecto puede importarlo."
+		return o.no(textos.CodigoBuscaNoteGoMain)
 	}
 	mod, found := nearest(o.Path, mods, func(m goMod) string { return m.Path })
 	if !found || mod.Module == "" {
-		return "No hay un go.mod encima de su carpeta que diga con qué ruta se importa."
+		return o.no(textos.CodigoBuscaNoteGoNoMod)
 	}
 	o.goModule, o.Dist = mod.Module, mod.Module
 	o.Package = mod.Module
@@ -111,7 +113,7 @@ func goUses(o *Origin, mods []goMod, file, src string) (File, bool) {
 	}
 	res := newFound(src)
 	if err != nil {
-		res.doubt("el archivo no se pudo analizar entero")
+		res.doubt(dice(textos.CodigoBuscaDoubtPartial))
 	}
 	aliases, packages, dot := map[string]bool{}, map[string]bool{}, false
 	for _, im := range f.Imports {
@@ -162,14 +164,14 @@ func goUses(o *Origin, mods []goMod, file, src string) (File, bool) {
 			}
 		case *ast.Ident:
 			if dot && !o.Member && n.Name == o.Name && n.Obj == nil && !selected[n] {
-				res.doubt("lo importa con punto: el nombre suelto puede ser de otra cosa")
+				res.doubt(dice(textos.CodigoBuscaDoubtDotImport))
 				res.maybe = append(res.maybe, fset.PositionFor(n.Pos(), false).Line)
 			}
 		}
 		return true
 	})
 	if o.Member {
-		res.doubt("es un método: sin analizar tipos no se sabe sobre qué valor se llama")
+		res.doubt(dice(textos.CodigoBuscaDoubtMethodCall))
 	}
 	return goResult(res, o, mod)
 }
@@ -181,7 +183,7 @@ func goResult(res *found, o *Origin, mod goMod) (File, bool) {
 		declared = mod.Path
 	}
 	if mod.Replaced[o.goModule] {
-		res.doubt("su go.mod sustituye ese módulo con replace")
+		res.doubt(dice(textos.CodigoBuscaDoubtGoReplace))
 	}
 	return res.file(o, declared)
 }

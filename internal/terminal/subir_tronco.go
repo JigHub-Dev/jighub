@@ -193,7 +193,7 @@ func (p *peticion) traerTronco(r repoLocal, remoto, proyecto string) (string, er
 		return err
 	}
 	err := exportar()
-	if err != nil && strings.Contains(err.Error(), "no es un espejo") { // el proyecto se rehízo: el espejo es nuestro, se rehace
+	if motivoDeJig(err) == jigNoEsEspejo { // el proyecto se rehízo: el espejo es nuestro, se rehace
 		if err = os.RemoveAll(espejo); err == nil {
 			err = exportar()
 		}

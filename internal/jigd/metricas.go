@@ -11,8 +11,8 @@ import (
 
 // Métricas de las llamadas a jigd. La etiqueta `op` solo toma los valores de readOnlyOps y writeOps (lista cerrada).
 var (
-	callDuration = obs.NewHistogram("jighub_jigd_call_duration_seconds", "Duración de las llamadas a jigd, por operación.", "op", obs.LatencyBuckets)
-	callErrors   = obs.NewCounterVec("jighub_jigd_errors_total", "Llamadas a jigd que fallaron, por operación y tipo (unavailable, timeout, canceled, el código de jigd como NotFound, other).", "op", "type")
+	callDuration = obs.NewHistogram("jighub_jigd_call_duration_seconds", "Duración de las llamadas a jigd, por operación.", "op", obs.LatencyBuckets)                                                          // idioma: no (métrica para quien opera)
+	callErrors   = obs.NewCounterVec("jighub_jigd_errors_total", "Llamadas a jigd que fallaron, por operación y tipo (unavailable, timeout, canceled, el código de jigd como NotFound, other).", "op", "type") // idioma: no (métrica para quien opera)
 )
 
 func init() {

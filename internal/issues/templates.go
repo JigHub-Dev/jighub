@@ -11,7 +11,6 @@ import (
 	"net/url"
 	"runtime/debug"
 	"sort"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -22,6 +21,7 @@ import (
 	"jighub/internal/ajeno"
 	"jighub/internal/jigd"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/yamlguard"
 )
 
@@ -87,8 +87,11 @@ func DefaultTemplates() []Template {
 }
 
 // Blank es la plantilla vacía: siempre se puede abrir un issue sin plantilla.
-func Blank() Template {
-	return Template{Name: "Issue en blanco", About: "Sin plantilla.", Kind: "issue"}
+func Blank() Template { return BlankIn(textos.IssuesEEspanol()) }
+
+// BlankIn es Blank con el nombre en el idioma de ctx.
+func BlankIn(ctx context.Context) Template {
+	return Template{Name: textos.IssuesEEnBlanco.T(ctx), About: textos.IssuesESinPlantilla.T(ctx), Kind: "issue"}
 }
 
 // ContactLink es un enlace de `config.yml` que el selector muestra después de las plantillas.
@@ -102,6 +105,23 @@ type ContactLink struct {
 type Warning struct {
 	Source   string
 	Problems []string
+	phrases  []textos.IssuesEFrase // Problems antes de decirlos en un idioma
+}
+
+// ProblemsIn son Problems en el idioma de ctx.
+func (w Warning) ProblemsIn(ctx context.Context) []string {
+	if w.phrases == nil {
+		return w.Problems
+	}
+	out := make([]string, len(w.phrases))
+	for i, p := range w.phrases {
+		out[i] = p(ctx)
+	}
+	return out
+}
+
+func warning(source string, problems ...textos.IssuesEFrase) Warning {
+	return Warning{Source: source, Problems: textos.IssuesEEnEspanol(problems), phrases: problems}
 }
 
 // Catalog es lo que el proyecto ofrece al abrir un issue.
@@ -270,7 +290,9 @@ func readCatalog(ctx context.Context, jd *jigd.Client, jigdProject string) (Cata
 	}
 	cat := build.catalog()
 	if left {
-		cat.Warnings = append(cat.Warnings, Warning{Source: templateDir, Problems: []string{fmt.Sprintf("se leen como mucho %d archivos y %d KiB, por nombre: el resto no se ofrece", maxTemplateFiles, maxTemplateBytes>>10)}})
+		cat.Warnings = append(cat.Warnings, warning(templateDir, func(ctx context.Context) string {
+			return textos.IssuesETopeArchivos.T(ctx, maxTemplateFiles, maxTemplateBytes>>10)
+		}))
 	}
 	return cat, total, nil
 }
@@ -319,14 +341,14 @@ func (b *catalogBuilder) addHere(path string, src []byte) {
 	if fileExt(name) == ".md" {
 		t = ParseTemplate(slug, string(src))
 	} else {
-		var probs []string
-		if t, probs = ParseForm(slug, src); len(probs) > 0 {
-			b.cat.Warnings = append(b.cat.Warnings, Warning{Source: path, Problems: probs})
+		var probs []textos.IssuesEFrase
+		if t, probs = parseForm(slug, src); len(probs) > 0 {
+			b.cat.Warnings = append(b.cat.Warnings, warning(path, probs...))
 			return
 		}
 	}
 	if other, dup := b.seen[slug]; dup {
-		b.cat.Warnings = append(b.cat.Warnings, Warning{Source: path, Problems: []string{"el nombre «" + slug + "» ya lo usa " + other + "; cámbiale el nombre al archivo"}})
+		b.cat.Warnings = append(b.cat.Warnings, warning(path, func(ctx context.Context) string { return textos.IssuesENombreUsado.T(ctx, slug, other) }))
 		return
 	}
 	b.seen[slug] = path
@@ -363,34 +385,32 @@ func (c *Catalog) applyConfig(path string, src []byte) {
 	}
 	if err != nil {
 		if !errors.Is(err, io.EOF) {
-			c.Warnings = append(c.Warnings, Warning{Source: path, Problems: yamlProblems(err)})
+			c.Warnings = append(c.Warnings, warning(path, yamlProblems(err)...))
 		}
 		return
 	}
-	var probs []string
+	var probs []textos.IssuesEFrase
 	var links []ContactLink
 	for i, l := range raw.ContactLinks {
 		name, about, link := oneLine(l.Name), oneLine(l.About), strings.TrimSpace(l.URL)
 		u, err := url.Parse(link)
 		switch {
 		case name == "" || link == "":
-			probs = append(probs, "enlace "+itoa(i+1)+" de `contact_links`: faltan `name` o `url`")
+			probs = append(probs, func(ctx context.Context) string { return textos.IssuesEEnlaceFaltan.T(ctx, i+1) })
 		case err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "":
-			probs = append(probs, "enlace «"+name+"»: `url` debe ser una dirección http o https completa")
+			probs = append(probs, func(ctx context.Context) string { return textos.IssuesEEnlaceURL.T(ctx, name) })
 		default:
 			links = append(links, ContactLink{Name: name, URL: link, About: about})
 		}
 	}
 	if len(probs) > 0 {
-		c.Warnings = append(c.Warnings, Warning{Source: path, Problems: probs})
+		c.Warnings = append(c.Warnings, warning(path, probs...))
 	}
 	c.Links = links
 	if raw.BlankIssuesEnabled != nil {
 		c.BlankEnabled = *raw.BlankIssuesEnabled
 	}
 }
-
-func itoa(n int) string { return strconv.Itoa(n) }
 
 // ParseTemplate lee un archivo de plantilla. Un archivo sin encabezado es solo el cuerpo.
 func ParseTemplate(slug, src string) (out Template) {

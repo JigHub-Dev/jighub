@@ -12,7 +12,7 @@ Un proyecto puede publicar una carpeta de su tronco como sitio web: documentaci�
 
 Los sitios vienen apagados de fábrica. Quien instala jighub los enciende dándoles un dominio aparte con `JIGHUB_SITES_DOMAIN`; si ves esta página, ya están encendidos.
 
-En el proyecto, Ajustes, pestaña **Sitio**. Hace falta el permiso de ajustes (quien mantiene el proyecto). Un agente también puede, por la API, MCP o `jh`, si su token lleva el permiso de publicar (`project.visibility`), mantiene el proyecto y quien responde por él también.
+En el proyecto, **Ajustes > General > Sitio**. Hace falta el permiso de ajustes (quien mantiene el proyecto). Un agente también puede, por la API, MCP o `jh`, si su token lleva el permiso de publicar (`project.visibility`), mantiene el proyecto y quien responde por él también.
 
 - **Carpeta del tronco**: por ejemplo `docs/sitio`. Vacía, se publica la raíz.
 - **Cuándo se publica**: solo en verde (el último cambio que pasó las pruebas) o al entrar cada cambio. Con la verificación apagada no hay verde, así que usa la segunda.

@@ -3,6 +3,7 @@ package vadmin
 import (
 	"strconv"
 
+	"jighub/internal/textos"
 	"jighub/internal/web/ui"
 	"jighub/internal/web/vistas/vbase"
 	"jighub/internal/web/vistas/vrevision"
@@ -13,11 +14,11 @@ templ IncidentsPage(vm IncidentsVM) {
 		<div class="pagina">
 			<header class="pagina-cab">
 				<div>
-					<h1>Incidentes</h1>
-					<p>Un incidente se abre cuando una corrida rompe el verde y se cierra al recuperarlo. Aquí ves cuánto duró cada uno, qué cambio lo cerró, cuál fue el culpable y si hubo reversión.</p>
+					<h1>{ textos.OrgDIncidents.T(ctx) }</h1>
+					<p>{ textos.OrgDIncIntro.T(ctx) }</p>
 				</div>
 				<div class="pagina-acciones">
-					@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Verificación", Icon: "verde", Href: vm.Proj.Base() + "/verificacion"})
+					@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: textos.OrgDVerification.T(ctx), Icon: "verde", Href: vm.Proj.Base() + "/verificacion"})
 				</div>
 			</header>
 			@incidentsAuto(vm)
@@ -32,15 +33,15 @@ templ incidentsAuto(vm IncidentsVM) {
 	if vm.CanAuto {
 		@ui.Form(ui.FormProps{Action: vm.Proj.Base() + "/incidentes/cola-sola"}) {
 			if vm.AutoOn {
-				<p class="mut">Cada incidente entra solo en la cola de agentes al abrirse, con prioridad alta.</p>
-				@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Dejar de mandarlos solos", Type: "submit", Small: true})
+				<p class="mut">{ textos.OrgDIncAutoOn.T(ctx) }</p>
+				@ui.Button(ui.ButtonProps{Variant: "secundario", Label: textos.OrgDIncAutoStop.T(ctx), Type: "submit", Small: true})
 			} else {
 				<input type="hidden" name="on" value="1"/>
-				@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Mandar cada incidente solo a la cola", Type: "submit", Small: true})
+				@ui.Button(ui.ButtonProps{Variant: "secundario", Label: textos.OrgDIncAutoStart.T(ctx), Type: "submit", Small: true})
 			}
 		}
 	} else if vm.AutoOn {
-		<p class="mut">Cada incidente entra solo en la cola de agentes al abrirse, con prioridad alta.</p>
+		<p class="mut">{ textos.OrgDIncAutoOn.T(ctx) }</p>
 	}
 }
 
@@ -48,9 +49,9 @@ templ IncidentsLive(vm IncidentsVM) {
 	<div id="incidentes-vivo" class="vivo">
 		@vrevision.StatusStatic(*vm.Proj, *vm.Status)
 		if !vm.Enabled {
-			@ui.EmptyState("El verificador está apagado en este proyecto", "Sin verificador no hay verde y jig no abre incidentes. Se enciende en [verify] del jig.toml del proyecto.", nil)
+			@ui.EmptyState(textos.OrgDVerifierOff.T(ctx), textos.OrgDVerifierOffText.T(ctx), nil)
 		} else if len(vm.Rows) == 0 {
-			@ui.EmptyState("Todavía no hubo ningún incidente", "Cuando una corrida rompa el verde, el incidente queda aquí con su línea de tiempo, sus sospechosos y las notas del postmortem.", nil)
+			@ui.EmptyState(textos.OrgDIncNone.T(ctx), textos.OrgDIncNoneText.T(ctx), nil)
 		} else {
 			@incidentsSummary(vm.Sum)
 			@incidentsTable(vm)
@@ -62,60 +63,60 @@ templ IncidentsLive(vm IncidentsVM) {
 }
 
 templ incidentsSummary(sm IncidentSummary) {
-	<dl class="vivo-datos" aria-label="Resumen de incidentes">
+	<dl class="vivo-datos" aria-label={ textos.OrgDIncSummary.T(ctx) }>
 		<div>
-			<dt>Incidentes</dt>
-			<dd>{ strconv.Itoa(sm.Total) }<small>{ vbase.Plural(sm.Open, "abierto", "abiertos") } · { vbase.Plural(sm.Closed, "cerrado", "cerrados") }</small></dd>
+			<dt>{ textos.OrgDIncidents.T(ctx) }</dt>
+			<dd>{ strconv.Itoa(sm.Total) }<small>{ textos.OrgDIncNOpen.T(ctx, sm.Open) } · { textos.OrgDIncNClosed.T(ctx, sm.Closed) }</small></dd>
 		</div>
 		<div>
-			<dt>Tiempo medio de recuperación</dt>
+			<dt>{ textos.OrgDIncMTTR.T(ctx) }</dt>
 			<dd>
 				if sm.MTTR != "" {
-					{ sm.MTTR }
-					<small>el más largo, { sm.Longest }</small>
+					{ IncidentDur(ctx, sm.MTTR) }
+					<small>{ textos.OrgDIncLongest.T(ctx, IncidentDur(ctx, sm.Longest)) }</small>
 				} else {
-					<span class="mut">sin incidentes cerrados con hora</span>
+					<span class="mut">{ textos.OrgDIncNoTimed.T(ctx) }</span>
 				}
 			</dd>
 		</div>
 		<div>
-			<dt>Con reversión</dt>
-			<dd>{ strconv.Itoa(sm.Reverted) }<small>de { strconv.Itoa(sm.Total) }</small></dd>
+			<dt>{ textos.OrgDIncWithRevert.T(ctx) }</dt>
+			<dd>{ strconv.Itoa(sm.Reverted) }<small>{ textos.OrgDOfTotal.T(ctx, strconv.Itoa(sm.Total)) }</small></dd>
 		</div>
 	</dl>
 }
 
 templ incidentsWeeks(weeks []IncidentWeek) {
-	@ui.Panel(ui.PanelProps{Title: "Por semana"}) {
+	@ui.Panel(ui.PanelProps{Title: textos.OrgDByWeek.T(ctx)}) {
 		<div class="tabla-envoltura">
-			<table class="tabla" aria-label="Incidentes por semana">
+			<table class="tabla" aria-label={ textos.OrgDIncByWeek.T(ctx) }>
 				<thead>
 					<tr>
-						<th scope="col">Semana del</th>
-						<th scope="col" class="num">Abiertos</th>
-						<th scope="col" class="num">Recuperados</th>
-						<th scope="col" class="num">Tiempo en rojo</th>
-						<th scope="col" class="num">Recuperación media</th>
+						<th scope="col">{ textos.OrgDWeekOf.T(ctx) }</th>
+						<th scope="col" class="num">{ textos.OrgDColOpened.T(ctx) }</th>
+						<th scope="col" class="num">{ textos.OrgDColRecovered.T(ctx) }</th>
+						<th scope="col" class="num">{ textos.OrgDColRed.T(ctx) }</th>
+						<th scope="col" class="num">{ textos.OrgDColMeanRec.T(ctx) }</th>
 					</tr>
 				</thead>
 				<tbody>
 					for _, w := range weeks {
 						<tr>
-							<th scope="row">{ DiaCorto(w.From) }</th>
+							<th scope="row">{ DiaCortoIn(ctx, w.From) }</th>
 							<td class="num">{ strconv.Itoa(w.Opened) }</td>
 							<td class="num">{ strconv.Itoa(w.Recovered) }</td>
 							<td class="num">
 								if w.Red != "" {
-									{ w.Red }
+									{ IncidentDur(ctx, w.Red) }
 								} else {
-									<span class="mut">nada</span>
+									<span class="mut">{ textos.OrgDNothing.T(ctx) }</span>
 								}
 							</td>
 							<td class="num">
 								if w.MeanRecovery != "" {
-									{ w.MeanRecovery }
+									{ IncidentDur(ctx, w.MeanRecovery) }
 								} else {
-									<span class="mut">sin dato</span>
+									<span class="mut">{ textos.OrgDNoData.T(ctx) }</span>
 								}
 							</td>
 						</tr>
@@ -127,18 +128,18 @@ templ incidentsWeeks(weeks []IncidentWeek) {
 }
 
 templ incidentsTable(vm IncidentsVM) {
-	@ui.Panel(ui.PanelProps{Title: "Del más reciente al más antiguo"}) {
+	@ui.Panel(ui.PanelProps{Title: textos.OrgDNewestFirst.T(ctx)}) {
 		<div class="tabla-envoltura">
-			<table class="tabla tabla-incidentes" aria-label="Incidentes del proyecto">
+			<table class="tabla tabla-incidentes" aria-label={ textos.OrgDIncOfProject.T(ctx) }>
 				<thead>
 					<tr>
-						<th scope="col">Incidente</th>
-						<th scope="col">Estado</th>
-						<th scope="col">Tiempo roto</th>
-						<th scope="col">Lo cerró</th>
-						<th scope="col">Culpable</th>
-						<th scope="col">Reversión</th>
-						<th scope="col">Lo lleva</th>
+						<th scope="col">{ textos.OrgDIncident.T(ctx) }</th>
+						<th scope="col">{ textos.ComunEstado.T(ctx) }</th>
+						<th scope="col">{ textos.OrgDColBroken.T(ctx) }</th>
+						<th scope="col">{ textos.OrgDColClosedBy.T(ctx) }</th>
+						<th scope="col">{ textos.OrgDColCulprit.T(ctx) }</th>
+						<th scope="col">{ textos.OrgDColRevert.T(ctx) }</th>
+						<th scope="col">{ textos.OrgDColHandledBy.T(ctx) }</th>
 					</tr>
 				</thead>
 				<tbody>
@@ -147,9 +148,9 @@ templ incidentsTable(vm IncidentsVM) {
 							<th scope="row">
 								<a class="mono" href={ templ.SafeURL(r.Href) }>{ "#" + strconv.FormatInt(r.ID, 10) }</a>
 								<span class="inc-motivo">
-									{ r.Reason }
+									{ IncidentReason(ctx, r) }
 									if !vm.NotesHidden {
-										· { notesLabel(r.Notes) }
+										· { notesLabel(ctx, r.Notes) }
 									}
 								</span>
 							</th>
@@ -157,16 +158,16 @@ templ incidentsTable(vm IncidentsVM) {
 								@incState(r)
 								<span class="inc-motivo">@ui.TimeEl(r.Opened)</span>
 							</td>
-							<td class="num">{ r.Length }</td>
+							<td class="num">{ IncidentDur(ctx, r.Length) }</td>
 							<td>
 								if r.ClosedBy != 0 {
 									<a class="mono" href={ templ.SafeURL(vm.Proj.Base() + "/cambio/" + strconv.FormatUint(r.ClosedBy, 10)) }>{ vbase.TxRef(r.ClosedBy) }</a>
 								} else if r.Open {
-									<span class="mut">sigue abierto</span>
+									<span class="mut">{ textos.OrgDStillOpenTag.T(ctx) }</span>
 								} else if r.Dismissed != nil {
 									<span class="mut">{ ui.NombreVisible(r.Dismissed.Agent) }</span>
 								} else {
-									<span class="mut">sin dato</span>
+									<span class="mut">{ textos.OrgDNoData.T(ctx) }</span>
 								}
 							</td>
 							<td>
@@ -174,7 +175,7 @@ templ incidentsTable(vm IncidentsVM) {
 									<a class="mono" href={ templ.SafeURL(vm.Proj.Base() + "/cambio/" + strconv.FormatUint(c.Tx, 10)) }>{ vbase.TxRef(c.Tx) }</a>
 									<span class="inc-motivo">{ ui.NombreVisible(c.Agent) }</span>
 								} else {
-									<span class="mut">sin señalar</span>
+									<span class="mut">{ textos.OrgDNotIdentified.T(ctx) }</span>
 								}
 							</td>
 							<td>
@@ -186,14 +187,14 @@ templ incidentsTable(vm IncidentsVM) {
 										{ vbase.TxRef(r.Revert.RevertTx) }
 									</a>
 								} else {
-									<span class="mut">ninguna</span>
+									<span class="mut">{ textos.OrgDNoRevert.T(ctx) }</span>
 								}
 							</td>
 							<td>
 								if r.Owner != "" {
 									{ r.Owner }
 								} else if r.Open {
-									<span class="mut">sin dueño</span>
+									<span class="mut">{ textos.OrgDNoOwner.T(ctx) }</span>
 								} else {
 									<span class="mut">—</span>
 								}
@@ -204,7 +205,7 @@ templ incidentsTable(vm IncidentsVM) {
 			</table>
 		</div>
 		if vm.Hidden > 0 {
-			<p class="inc-pie">jig cuenta { vbase.Plural(vm.Hidden, "incidente más", "incidentes más") } en sus estadísticas que ya no conserva en su historia.</p>
+			<p class="inc-pie">{ textos.OrgDIncHidden.T(ctx, vm.Hidden) }</p>
 		}
 	}
 }
@@ -212,11 +213,11 @@ templ incidentsTable(vm IncidentsVM) {
 templ incState(r IncidentRow) {
 	switch {
 		case r.Open:
-			@ui.PillIcon("peligro", "triangle-alert", "abierto")
+			@ui.PillIcon("peligro", "triangle-alert", textos.OrgDStateOpen.T(ctx))
 		case r.Dismissed != nil:
-			@ui.PillIcon("info", "x", "descartado")
+			@ui.PillIcon("info", "x", textos.OrgDStateDismissed.T(ctx))
 		default:
-			@ui.PillIcon("ok", "circle-check", "cerrado")
+			@ui.PillIcon("ok", "circle-check", textos.OrgDStateClosed.T(ctx))
 	}
 }
 
@@ -225,18 +226,18 @@ templ IncidentDetailPage(vm IncidentPageVM) {
 		<div class="pagina">
 			<header class="pagina-cab">
 				<div>
-					<h1>{ "Incidente #" + strconv.FormatInt(vm.Row.ID, 10) }</h1>
+					<h1>{ textos.OrgDIncidentNum.T(ctx, strconv.FormatInt(vm.Row.ID, 10)) }</h1>
 					<p>
 						if vm.Gone {
-							jig ya no guarda este incidente.
+							{ textos.OrgDIncGoneShort.T(ctx) }
 						} else {
-							{ vm.Row.Reason }. { rotoTxt(vm.Row) }
+							{ IncidentReason(ctx, vm.Row) }. { rotoTxt(ctx, vm.Row) }
 						}
 					</p>
 				</div>
 				<div class="pagina-acciones">
-					@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Descargar informe", Icon: "arrow-down", Href: vm.Base + "/informe", Attrs: templ.Attributes{"hx-boost": "false"}})
-					@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Todos los incidentes", Icon: "triangle-alert", Href: vm.Proj.Base() + "/incidentes"})
+					@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: textos.OrgDDownloadReport.T(ctx), Icon: "arrow-down", Href: vm.Base + "/informe", Attrs: templ.Attributes{"hx-boost": "false"}})
+					@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: textos.OrgDAllIncidents.T(ctx), Icon: "triangle-alert", Href: vm.Proj.Base() + "/incidentes"})
 				</div>
 			</header>
 			@vrevision.StatusStatic(*vm.Proj, *vm.Status)
@@ -263,8 +264,8 @@ templ IncidentDetailPage(vm IncidentPageVM) {
 }
 
 templ incTimeline(vm IncidentPageVM) {
-	@ui.Panel(ui.PanelProps{Title: "Línea de tiempo"}) {
-		<ol class="linea" aria-label="Línea de tiempo del incidente">
+	@ui.Panel(ui.PanelProps{Title: textos.OrgDTimeline.T(ctx)}) {
+		<ol class="linea" aria-label={ textos.OrgDIncTimeline.T(ctx) }>
 			for _, ev := range vm.Timeline {
 				<li class={ "linea-hito", "linea-" + ev.Tone }>
 					<span class="linea-nodo">@ui.Icon(ev.Icon)</span>
@@ -272,7 +273,7 @@ templ incTimeline(vm IncidentPageVM) {
 						<p class="linea-titulo">
 							<b>{ ev.Title }</b>
 							if !ev.NoTime {
-								<time class="linea-hora" datetime={ isoUTC(ev.At) } title={ ui.Rel(ev.At) }>{ horaAbs(ev.At) }</time>
+								<time class="linea-hora" datetime={ isoUTC(ev.At) } title={ ui.RelIn(ctx, ev.At) }>{ horaAbs(ctx, ev.At) }</time>
 							}
 						</p>
 						if ev.Detail != "" {
@@ -296,7 +297,7 @@ templ incGaps(vm IncidentPageVM) {
 	<div class="politica inc-huecos" role="note">
 		@ui.Icon("info")
 		<div>
-			<b>Lo que jig no guarda de este incidente</b>
+			<b>{ textos.OrgDIncGaps.T(ctx) }</b>
 			<ul>
 				for _, g := range vm.Gaps {
 					<li>{ g }</li>
@@ -307,79 +308,79 @@ templ incGaps(vm IncidentPageVM) {
 }
 
 templ incFacts(vm IncidentPageVM) {
-	@ui.Panel(ui.PanelProps{Title: "Datos"}) {
+	@ui.Panel(ui.PanelProps{Title: textos.OrgDDetails.T(ctx)}) {
 		<dl class="inc-datos">
 			<div>
-				<dt>Estado</dt>
+				<dt>{ textos.ComunEstado.T(ctx) }</dt>
 				<dd>
 					@incState(vm.Row)
 				</dd>
 			</div>
 			<div>
-				<dt>Abierto</dt>
-				<dd>{ horaAbs(vm.Row.Opened) }</dd>
+				<dt>{ textos.OrgDOpenedAt.T(ctx) }</dt>
+				<dd>{ horaAbs(ctx, vm.Row.Opened) }</dd>
 			</div>
 			<div>
-				<dt>Tiempo roto</dt>
-				<dd>{ vm.Row.Length }</dd>
+				<dt>{ textos.OrgDColBroken.T(ctx) }</dt>
+				<dd>{ IncidentDur(ctx, vm.Row.Length) }</dd>
 			</div>
 			if !vm.Row.Open {
 				<div>
-					<dt>Lo cerró</dt>
+					<dt>{ textos.OrgDColClosedBy.T(ctx) }</dt>
 					<dd>
 						if vm.Row.Dismissed != nil {
-							<span>descartado por { ui.NombreVisible(vm.Row.Dismissed.Agent) }</span>
+							<span>{ textos.OrgDDismissedByName.T(ctx, ui.NombreVisible(vm.Row.Dismissed.Agent)) }</span>
 						} else if vm.Row.ClosedBy != 0 {
 							<a class="mono" href={ templ.SafeURL(vm.Proj.Base() + "/cambio/" + strconv.FormatUint(vm.Row.ClosedBy, 10)) }>{ vbase.TxRef(vm.Row.ClosedBy) }</a>
 						} else {
-							<span class="mut">sin dato</span>
+							<span class="mut">{ textos.OrgDNoData.T(ctx) }</span>
 						}
 					</dd>
 				</div>
 			}
 			<div>
-				<dt>Lo lleva</dt>
+				<dt>{ textos.OrgDColHandledBy.T(ctx) }</dt>
 				<dd>
 					if vm.Claimed {
 						@ui.PillIcon("info", "users", ui.NombreVisible(vm.OwnerName))
 						if vm.Stale {
-							@ui.PillIcon("aviso", "eye", "sin señales")
+							@ui.PillIcon("aviso", "eye", textos.OrgDNoSignOfLife.T(ctx))
 						}
 						if vm.CanClaim {
 							<form method="post" action={ templ.SafeURL(vm.Proj.Base() + "/verificacion/incidente/" + strconv.FormatInt(vm.Row.ID, 10) + "/tomar") }>
 								<input type="hidden" name="volver" value="incidente"/>
-								@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Tomar el relevo", Icon: "check", Type: "submit", Small: true})
+								@ui.Button(ui.ButtonProps{Variant: "secundario", Label: textos.OrgDTakeOver.T(ctx), Icon: "check", Type: "submit", Small: true})
 							</form>
 						}
 						if vm.CanRelease {
 							<form method="post" action={ templ.SafeURL(vm.Base + "/soltar") }>
-								@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Soltar", Type: "submit", Small: true})
+								@ui.Button(ui.ButtonProps{Variant: "secundario", Label: textos.OrgDRelease.T(ctx), Type: "submit", Small: true})
 							</form>
 						}
 					} else if vm.Row.Open {
-						@ui.PillIcon("aviso", "eye", "sin dueño")
+						@ui.PillIcon("aviso", "eye", textos.OrgDNoOwner.T(ctx))
 						if vm.CanClaim {
 							<form method="post" action={ templ.SafeURL(vm.Proj.Base() + "/verificacion/incidente/" + strconv.FormatInt(vm.Row.ID, 10) + "/tomar") }>
 								<input type="hidden" name="volver" value="incidente"/>
-								@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Tomar el incidente", Icon: "check", Type: "submit", Small: true})
+								@ui.Button(ui.ButtonProps{Variant: "secundario", Label: textos.OrgDTakeIncident.T(ctx), Icon: "check", Type: "submit", Small: true})
 							</form>
 						}
 					} else {
-						<span class="mut">nadie lo tomó</span>
+						<span class="mut">{ textos.OrgDNobodyTook.T(ctx) }</span>
 					}
 				</dd>
 			</div>
 			if vm.Issue != 0 {
 				<div>
-					<dt>Tarea en la cola</dt>
+					<dt>{ textos.OrgDQueueTask.T(ctx) }</dt>
 					<dd><a class="mono" href={ templ.SafeURL(vm.Proj.Base() + "/issues/" + strconv.Itoa(vm.Issue)) }>{ "#" + strconv.Itoa(vm.Issue) }</a></dd>
 				</div>
 			} else if vm.CanQueue {
 				<div>
-					<dt>Tarea en la cola</dt>
+					<dt>{ textos.OrgDQueueTask.T(ctx) }</dt>
 					<dd>
 						@ui.Form(ui.FormProps{Action: vm.Base + "/cola"}) {
-							@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Mandar a la cola", Type: "submit", Small: true})
+							@ui.Button(ui.ButtonProps{Variant: "secundario", Label: textos.OrgDSendToQueue.T(ctx), Type: "submit", Small: true})
 						}
 					</dd>
 				</div>
@@ -389,11 +390,11 @@ templ incFacts(vm IncidentPageVM) {
 }
 
 templ incCulprit(vm IncidentPageVM) {
-	@ui.Panel(ui.PanelProps{Title: "Responsable y sospechosos"}) {
+	@ui.Panel(ui.PanelProps{Title: textos.OrgDSuspectsPanel.T(ctx)}) {
 		if vm.Culprit != nil {
 			<p class="inc-culpable">
 				<a class="mono" href={ templ.SafeURL(vm.Proj.Base() + "/cambio/" + strconv.FormatUint(vm.Culprit.Tx, 10)) }>{ vbase.TxRef(vm.Culprit.Tx) }</a>
-				@ui.Pill("peligro", "culpable")
+				@ui.Pill("peligro", textos.OrgDCulpritTag.T(ctx))
 			</p>
 			<p class="inc-culpable-datos">
 				if vm.Culprit.Agent != "" {
@@ -402,12 +403,12 @@ templ incCulprit(vm IncidentPageVM) {
 				<span>{ vm.Culprit.Motive }</span>
 			</p>
 		} else if vm.Row.Open {
-			<p class="mut">El verificador todavía no señala a un culpable.</p>
+			<p class="mut">{ textos.OrgDNoCulpritYet.T(ctx) }</p>
 		} else {
-			<p class="mut">El verificador no señaló a un culpable.</p>
+			<p class="mut">{ textos.OrgDNoCulprit.T(ctx) }</p>
 		}
 		if len(vm.Suspects) > 0 {
-			<h3 class="subtitulo">Sospechosos, del más probable al menos</h3>
+			<h3 class="subtitulo">{ textos.OrgDSuspectsOrder.T(ctx) }</h3>
 			<ol class="sospechosos">
 				for _, sp := range vm.Suspects {
 					<li>
@@ -424,12 +425,12 @@ templ incCulprit(vm IncidentPageVM) {
 }
 
 templ incFailures(vm IncidentPageVM) {
-	@ui.Panel(ui.PanelProps{Title: "Pruebas que fallaron"}) {
+	@ui.Panel(ui.PanelProps{Title: textos.OrgDFailedTests.T(ctx)}) {
 		if vm.Summary != "" {
 			<p class="inc-salida mono">{ vm.Summary }</p>
 		}
 		if len(vm.Failures) > 0 {
-			<p class="mut panel-nota">Fallos de { vbase.TxRef(vm.FailuresOf) }.</p>
+			<p class="mut panel-nota">{ textos.OrgDFailuresOf.T(ctx, vbase.TxRef(vm.FailuresOf)) }</p>
 			<ul class="rutas" role="list">
 				for _, f := range vm.Failures {
 					<li class="mono">
@@ -438,7 +439,7 @@ templ incFailures(vm IncidentPageVM) {
 							<span class="mut">{ f.File }:{ strconv.Itoa(f.Line) }</span>
 						}
 						if f.Flaky {
-							<span class="mut">(inestable)</span>
+							<span class="mut">{ textos.OrgDFlakyTag.T(ctx) }</span>
 						}
 					</li>
 				}
@@ -450,7 +451,7 @@ templ incFailures(vm IncidentPageVM) {
 				}
 			</ul>
 		} else {
-			<p class="mut">jig no dejó qué pruebas fallaron en este incidente.</p>
+			<p class="mut">{ textos.OrgDNoFailedTests.T(ctx) }</p>
 		}
 	}
 }
@@ -458,26 +459,26 @@ templ incFailures(vm IncidentPageVM) {
 templ incNotes(vm IncidentPageVM) {
 	<section id="notas" aria-labelledby="notas-t" class="caja">
 		<header class="caja-cab">
-			<h2 id="notas-t">Notas de postmortem</h2>
+			<h2 id="notas-t">{ textos.OrgDPostmortem.T(ctx) }</h2>
 		</header>
 		<div class="caja-cuerpo">
 			if vm.NotesHidden {
 				if vm.Anonymous {
-					<p class="mut">Las notas son de los miembros del proyecto o de su organización. Entra con tu cuenta para leerlas.</p>
+					<p class="mut">{ textos.OrgDNotesSignIn.T(ctx) }</p>
 				} else {
-					<p class="mut">Las notas son de los miembros del proyecto o de su organización. Tu cuenta no lo es.</p>
+					<p class="mut">{ textos.OrgDNotesNotMember.T(ctx) }</p>
 				}
 			} else {
-				<p class="mut panel-nota">Cada nota lleva su autor y su hora y no se edita: una corrección va en otra nota, y quien la escribió puede borrarla. Se escriben en markdown.</p>
+				<p class="mut panel-nota">{ textos.OrgDNotesRules.T(ctx) }</p>
 				if !vm.Row.Open && vm.CanWrite {
-					<p class="mut panel-nota">El incidente está cerrado: la primera nota queda también, recortada, en las notas para agentes del proyecto.</p>
+					<p class="mut panel-nota">{ textos.OrgDNotesClosed.T(ctx) }</p>
 				}
 				if vm.NotesFailed {
-					<p class="mut" role="alert">No pudimos leer las notas. Recarga la página.</p>
+					<p class="mut" role="alert">{ textos.OrgDNotesUnreadable.T(ctx) }</p>
 				} else if len(vm.Notes) == 0 {
-					<p class="mut">Nadie escribió el postmortem todavía. Lo útil: qué pasó, por qué la batería no lo vio antes y qué cambia para que no se repita.</p>
+					<p class="mut">{ textos.OrgDNotesNone.T(ctx) }</p>
 				} else {
-					<ol class="notas" aria-label="Notas, de la más antigua a la más reciente">
+					<ol class="notas" aria-label={ textos.OrgDNotesList.T(ctx) }>
 						for _, n := range vm.Notes {
 							<li class="nota" id={ "nota-" + strconv.FormatInt(n.ID, 10) }>
 								<header class="nota-cab">
@@ -485,15 +486,15 @@ templ incNotes(vm IncidentPageVM) {
 									if n.Handle != "" {
 										<span class="mono mut">{ "@" + n.Handle }</span>
 									}
-									<time datetime={ isoUTC(n.At) } title={ ui.Rel(n.At) }>{ horaAbs(n.At) }</time>
+									<time datetime={ isoUTC(n.At) } title={ ui.RelIn(ctx, n.At) }>{ horaAbs(ctx, n.At) }</time>
 								</header>
 								@ui.Prose(n.HTML)
 								if n.Mine {
 									<details>
-										<summary>Borrar esta nota</summary>
-										<p class="mut">Se borra para siempre y no se puede deshacer.</p>
+										<summary>{ textos.OrgDNoteDeleteThis.T(ctx) }</summary>
+										<p class="mut">{ textos.OrgDNoteDeleteWarn.T(ctx) }</p>
 										@ui.Form(ui.FormProps{Action: vm.Base + "/notas/" + strconv.FormatInt(n.ID, 10) + "/borrar"}) {
-											@ui.Button(ui.ButtonProps{Variant: "peligro", Label: "Borrar la nota", Icon: "trash-2", Type: "submit", Small: true})
+											@ui.Button(ui.ButtonProps{Variant: "peligro", Label: textos.OrgDNoteDelete.T(ctx), Icon: "trash-2", Type: "submit", Small: true})
 										}
 									</details>
 								}
@@ -502,27 +503,27 @@ templ incNotes(vm IncidentPageVM) {
 					</ol>
 				}
 				if vm.NotePages > 1 {
-					<nav class="panel-nota" aria-label="Páginas de notas">
+					<nav class="panel-nota" aria-label={ textos.OrgDNotePages.T(ctx) }>
 						if vm.NotePage > 1 {
-							<a href={ templ.SafeURL(NotePageHref(vm.Base, vm.NotePage-1) + "#notas") }>Notas anteriores</a>
+							<a href={ templ.SafeURL(NotePageHref(vm.Base, vm.NotePage-1) + "#notas") }>{ textos.OrgDNotesOlder.T(ctx) }</a>
 						}
-						<span class="mut">Página { strconv.Itoa(vm.NotePage) } de { strconv.Itoa(vm.NotePages) }</span>
+						<span class="mut">{ textos.OrgDPageOf.T(ctx, strconv.Itoa(vm.NotePage), strconv.Itoa(vm.NotePages)) }</span>
 						if vm.NotePage < vm.NotePages {
-							<a href={ templ.SafeURL(NotePageHref(vm.Base, vm.NotePage+1) + "#notas") }>Notas siguientes</a>
+							<a href={ templ.SafeURL(NotePageHref(vm.Base, vm.NotePage+1) + "#notas") }>{ textos.OrgDNotesNewer.T(ctx) }</a>
 						}
 					</nav>
 				}
 				if vm.CanWrite {
 					<div class="nota-form">
 						@ui.Form(ui.FormProps{Action: vm.Base + "/notas", Errors: noteErrors(vm.DraftErr)}) {
-							@ui.TextArea(ui.FieldProps{ID: "nota", Label: "Nueva nota", Value: vm.Draft, Rows: 8, Required: true, Hint: "Markdown. Queda con tu nombre y la hora.", Error: vm.DraftErr})
+							@ui.TextArea(ui.FieldProps{ID: "nota", Label: textos.OrgDNoteNew.T(ctx), Value: vm.Draft, Rows: 8, Required: true, Hint: textos.OrgDNoteHint.T(ctx), Error: vm.DraftErr})
 							<div>
-								@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Guardar la nota", Icon: "message-square", Type: "submit"})
+								@ui.Button(ui.ButtonProps{Variant: "primario", Label: textos.OrgDNoteSave.T(ctx), Icon: "message-square", Type: "submit"})
 							</div>
 						}
 					</div>
 				} else if !vm.Gone {
-					<p class="mut nota-form">Escribir notas pide permiso de escritura en el proyecto.</p>
+					<p class="mut nota-form">{ textos.OrgDNoteWriteNeeded.T(ctx) }</p>
 				}
 			}
 		</div>

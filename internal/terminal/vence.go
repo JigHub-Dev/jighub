@@ -117,7 +117,7 @@ func (p *peticion) avisarPorVencer() {
 		en = strconv.Itoa(dias) + " días"
 	}
 	// «token rotar» no sirve aquí: cambia el secreto y conserva el plazo.
-	hacer := "Rótalo en la web (Ajustes, Tokens), que le da otro plazo"
+	hacer := "Rótalo en la web (Ajustes → Máquinas y claves → Tokens), que le da otro plazo"
 	if v.agente {
 		hacer = "No lo puedes renovar tú: díselo a tu responsable, que lo renueva o te da otro"
 	}

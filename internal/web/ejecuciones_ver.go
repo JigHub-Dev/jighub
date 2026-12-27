@@ -2,6 +2,7 @@ package web
 
 import (
 	"bytes"
+	"context"
 	"io"
 	"log/slog"
 	"net/http"
@@ -11,9 +12,11 @@ import (
 
 	"github.com/google/uuid"
 
+	"jighub/internal/idioma"
 	"jighub/internal/junit"
 	"jighub/internal/md"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 	"jighub/internal/web/vistas/vcodigo"
 )
@@ -25,18 +28,23 @@ var peekImages = map[string]bool{"image/png": true, "image/jpeg": true, "image/g
 
 // peekFile dice qué hay en los primeros bytes de un archivo.
 func peekFile(data []byte, size int64) (vm vcodigo.PeekVM, image string) {
+	return peekFileIn(idioma.Con(context.Background(), string(idioma.ES)), data, size)
+}
+
+// peekFileIn es peekFile en el idioma de ctx.
+func peekFileIn(ctx context.Context, data []byte, size int64) (vm vcodigo.PeekVM, image string) {
 	if kind := http.DetectContentType(data); peekImages[kind] {
 		if size > vcodigo.MaxPeekImage {
-			vm.Reason = "La imagen es demasiado grande para verla aquí."
+			vm.Reason = textos.ProyectoAjustesEjImagenGrande.T(ctx)
 			return vm, ""
 		}
 		return vm, kind
 	}
 	switch {
 	case size > vcodigo.MaxPeekText:
-		vm.Reason = "El archivo es demasiado grande para verlo aquí."
+		vm.Reason = textos.ProyectoAjustesEjArchivoGrande.T(ctx)
 	case bytes.IndexByte(data, 0) >= 0 || !utf8.Valid(data):
-		vm.Reason = "No es un texto ni una imagen que se pueda ver aquí."
+		vm.Reason = textos.ProyectoAjustesEjNoVisible.T(ctx)
 	default:
 		if r, ok := junit.Parse(data); ok {
 			vm.Report = &r
@@ -46,7 +54,7 @@ func peekFile(data []byte, size int64) (vm vcodigo.PeekVM, image string) {
 			return vm, ""
 		}
 		vm.Coverage = peekCoverage(data) // y debajo, el texto
-		vm.Text = vcodigo.LogNumbered(vcodigo.LogHTML(string(data)), false)
+		vm.Text = vcodigo.LogNumberedIn(ctx, vcodigo.LogHTMLIn(ctx, string(data)), false)
 	}
 	return vm, ""
 }
@@ -90,7 +98,7 @@ func (s *Server) taskRunPeek(w http.ResponseWriter, r *http.Request, ref vbase.P
 		s.notFound(w, r)
 		return
 	}
-	vm, image := peekFile(data, row.Size)
+	vm, image := peekFileIn(ctx, data, row.Size)
 	if format != "" && row.Size <= vbase.MaxArchiveBytes {
 		if list, err := listArchive(ctx, format, data); err == nil {
 			vm, image = vcodigo.PeekVM{Archive: list}, ""
@@ -126,17 +134,17 @@ func (s *Server) taskRunPeek(w http.ResponseWriter, r *http.Request, ref vbase.P
 		return
 	}
 	at := ref.Base() + "/tareas/ejecuciones/" + run.ID.String()
-	vm.Name, vm.Size = row.Path, vbase.HumanSize(row.Size)
+	vm.Name, vm.Size = row.Path, idioma.Tamano(ctx, row.Size)
 	vm.Back, vm.Download = at, at+"/archivos/"+row.ID.String()
 	vm.Code = vbase.CodeLinks{Base: ref.Base(), Tx: uint64(run.Tx)}
 	if image != "" {
 		vm.Image = vm.Download + "/imagen"
 	}
 	vm.Page, err = s.dbPage(ctx, ref, u, "tareas", row.Path,
-		vbase.Crumb{Label: "Tareas", Href: ref.Base() + "/tareas"}, vbase.Crumb{Label: run.Task, Href: at}, vbase.Crumb{Label: path.Base(row.Path)})
+		vbase.Crumb{Label: textos.ProyectoAjustesTareas.T(ctx), Href: ref.Base() + "/tareas"}, vbase.Crumb{Label: run.Task, Href: at}, vbase.Crumb{Label: path.Base(row.Path)})
 	if err != nil {
 		slog.ErrorContext(ctx, "tareas: no se pudo abrir un archivo", "ejecución", run.ID, "error", err)
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos abrir el archivo", "Es un fallo nuestro; inténtalo de nuevo.")
+		s.fail(w, r, http.StatusInternalServerError, textos.ProyectoAjustesEjNoArchivo.T(ctx), textos.ProyectoAjustesFalloNuestro.T(ctx))
 		return
 	}
 	s.render(w, r, http.StatusOK, vcodigo.TaskRunPeekPage(vm))

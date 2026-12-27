@@ -9,7 +9,9 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"jighub/internal/idioma"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // Lo que ve y puede cerrar quien administra cuando un alta que no terminó dejó un proyecto en jig que jighub no se atreve a
@@ -25,9 +27,9 @@ type Leftover struct {
 
 var (
 	// ErrNoLeftover: no hay apunte con ese identificador.
-	ErrNoLeftover = errors.New("no hay nada apuntado con ese identificador")
+	ErrNoLeftover = idioma.NuevoError(textos.EntregaANadaApuntado)
 	// ErrLeftoverBusy: el alta sigue en marcha o se está deshaciendo ahora mismo.
-	ErrLeftoverBusy = errors.New("el alta sigue en marcha o se está deshaciendo ahora: espera y vuelve a mirar")
+	ErrLeftoverBusy = idioma.NuevoError(textos.EntregaAAltaEnMarcha)
 )
 
 // Leftovers lista lo que quedó apuntado de altas que ya no van a seguir, lo más antiguo primero. ctx de mantenimiento.

@@ -2,17 +2,18 @@ package auth
 
 import (
 	"context"
-	"errors"
 	"log/slog"
 	"slices"
 	"strings"
 
 	"jighub/internal/accounts"
+	"jighub/internal/idioma"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // ErrDomainNotAllowed: la instalación solo admite altas por cuenta propia con correos de ciertos dominios.
-var ErrDomainNotAllowed = errors.New("aquí solo se puede crear una cuenta con el correo de los dominios admitidos: entra con ese correo o pide una invitación a quien administra")
+var ErrDomainNotAllowed = idioma.NuevoError(textos.CuentasEntrarDominioNoAdmitido)
 
 // signupDomainOK dice si ese correo puede abrir una cuenta por su cuenta. Con SignupDomains (JIGHUB_SIGNUP_DOMAINS) hace falta
 // una dirección demostrada de uno de esos dominios, tal cual (un subdominio se declara aparte). No toca a quien entra invitado

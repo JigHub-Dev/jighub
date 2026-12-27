@@ -15,9 +15,10 @@ import (
 	"jighub/internal/authz"
 	"jighub/internal/md"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
-var errNoOrgAutolink = notFound("Esa referencia ya no está en la organización. Vuelve a cargar la página.")
+var errNoOrgAutolink = errFijo(KindNotFound, textos.OrgFAutolinkMissing)
 
 // OrgAutolinks son las referencias de la organización, para quien la administra.
 func (s *Service) OrgAutolinks(ctx context.Context, c Caller, org store.Organization) ([]store.ListOrgAutolinksRow, error) {
@@ -59,17 +60,17 @@ func (s *Service) AddOrgAutolink(ctx context.Context, c Caller, org store.Organi
 			return err
 		}
 		if slices.ContainsFunc(have, func(l store.ListOrgAutolinksRow) bool { return l.Prefix == prefix }) {
-			return conflict("La organización ya tiene una referencia con el prefijo %s. Edítala para cambiar su dirección.", prefix)
+			return errCon1(KindConflict, textos.OrgFAutolinkTaken, prefix)
 		}
 		if len(have) >= md.MaxOrgAutolinks {
-			return conflict("La organización ya tiene %d referencias automáticas, que son el máximo. Quita alguna para añadir otra.", md.MaxOrgAutolinks)
+			return errCon1(KindConflict, textos.OrgFAutolinkFull, md.MaxOrgAutolinks)
 		}
 		by := c.Actor.ID
 		if _, err := q.InsertOrgAutolink(ctx, store.InsertOrgAutolinkParams{OrgID: org.ID, Prefix: prefix, UrlTemplate: tmpl, CreatedBy: &by}); err != nil {
 			return err
 		}
 		return audit.Write(ctx, q, audit.Event{OrgID: &org.ID, Action: audit.OrgAutolinkAdded, ResourceKind: "org", ResourceID: org.Slug, IP: c.IP,
-			Detail: map[string]any{"prefijo": prefix, "dirección": tmpl}}.By(c.Actor))
+			Detail: map[string]any{"prefijo": prefix, "dirección": tmpl}}.By(c.Actor)) // idioma: no, auditoría
 	})
 }
 
@@ -90,7 +91,7 @@ func (s *Service) UpdateOrgAutolink(ctx context.Context, c Caller, org store.Org
 			return err
 		}
 		if slices.ContainsFunc(have, func(l store.ListOrgAutolinksRow) bool { return l.ID != id && l.Prefix == newPrefix }) {
-			return conflict("La organización ya tiene otra referencia con el prefijo %s.", newPrefix)
+			return errCon1(KindConflict, textos.OrgFAutolinkOther, newPrefix)
 		}
 		if newPrefix == old.Prefix && newTmpl == old.UrlTemplate {
 			return nil
@@ -114,6 +115,6 @@ func (s *Service) RemoveOrgAutolink(ctx context.Context, c Caller, org store.Org
 			return err
 		}
 		return audit.Write(ctx, q, audit.Event{OrgID: &org.ID, Action: audit.OrgAutolinkRemoved, ResourceKind: "org", ResourceID: org.Slug, IP: c.IP,
-			Detail: map[string]any{"prefijo": gone.Prefix, "dirección": gone.UrlTemplate}}.By(c.Actor))
+			Detail: map[string]any{"prefijo": gone.Prefix, "dirección": gone.UrlTemplate}}.By(c.Actor)) // idioma: no, auditoría
 	})
 }

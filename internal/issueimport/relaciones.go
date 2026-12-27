@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"net/url"
 	"regexp"
 	"strconv"
@@ -12,6 +11,7 @@ import (
 
 	"jighub/internal/conv"
 	"jighub/internal/issues"
+	"jighub/internal/textos"
 )
 
 // Relaciones entre issues del origen (padre e hijos, «bloquea a»). Se leen al traer cada issue nuevo o cambiado y se
@@ -251,10 +251,18 @@ func (x *run) keepLinks(l issueLinks) {
 // permiso de quien importa.
 func (m *Manager) applyLinks(ctx context.Context, x *run, p conv.Project, by string, still func(bool) error) error {
 	missing, refused := 0, 0
-	// number es el del proyecto para un issue del origen; false si no entró o se transfirió.
-	number := func(source string, n int) (int, bool, error) {
-		st, err := m.svc.ImportStateOf(ctx, p, source, n)
-		return st.Number, st.Known && !st.Moved, err
+	// here es el número del proyecto de cada issue del origen que entró y no se transfirió.
+	ends := map[string][]int{}
+	for _, l := range x.links {
+		ends[l.source] = append(ends[l.source], l.from, l.to)
+	}
+	here := map[string]map[int]int{}
+	for source, list := range ends {
+		got, err := m.svc.ImportedHere(ctx, p, source, list)
+		if err != nil {
+			return err
+		}
+		here[source] = got
 	}
 	for n, l := range x.links {
 		if err := ctx.Err(); err != nil {
@@ -263,19 +271,14 @@ func (m *Manager) applyLinks(ctx context.Context, x *run, p conv.Project, by str
 		if err := still(n%recheckEvery == 0); err != nil {
 			return err
 		}
-		from, okFrom, err := number(l.source, l.from)
-		if err != nil {
-			return err
-		}
-		to, okTo, err := number(l.source, l.to)
-		if err != nil {
-			return err
-		}
+		from, okFrom := here[l.source][l.from]
+		to, okTo := here[l.source][l.to]
 		if !okFrom || !okTo {
 			missing++
 			continue
 		}
 		var added bool
+		var err error
 		if l.duplicate {
 			added, err = m.svc.ImportDuplicate(ctx, p, from, to)
 		} else {
@@ -296,10 +299,10 @@ func (m *Manager) applyLinks(ctx context.Context, x *run, p conv.Project, by str
 	}
 	x.links = nil
 	if missing > 0 {
-		x.omit(fmt.Sprintf("%d relaciones con issues que no están en este proyecto (cerrados que no se pidieron, pull requests o confidenciales)", missing))
+		x.omitSaid(say1(textos.IssuesIImpRelFuera, missing))
 	}
 	if refused > 0 {
-		x.omit(fmt.Sprintf("%d relaciones que aquí no valen: un ciclo, más de %d niveles o un issue que ya tiene otro padre", refused, issues.MaxDepth))
+		x.omitSaid(say2(textos.IssuesIImpRelNoValen, refused, issues.MaxDepth))
 	}
 	return nil
 }
@@ -307,15 +310,15 @@ func (m *Manager) applyLinks(ctx context.Context, x *run, p conv.Project, by str
 // linkOmissions dice lo que se quedó sin leer.
 func (x *run) linkOmissions() {
 	if x.linksOutside > 0 {
-		x.omit(fmt.Sprintf("%d relaciones con issues de otros repositorios", x.linksOutside))
+		x.omitSaid(say1(textos.IssuesIImpRelOtros, x.linksOutside))
 	}
 	if x.dupUnknown > 0 {
-		x.omit(fmt.Sprintf("el original de %d issues cerrados como duplicados, que quedan como «no se hará» (GitHub lo dice con un token o en un comentario «Duplicate of #N»)", x.dupUnknown))
+		x.omitSaid(say1(textos.IssuesIImpRelDuplicados, x.dupUnknown))
 	}
 	if x.linksLost > 0 {
-		x.omit(fmt.Sprintf("las relaciones de %d issues, que no se pudieron leer", x.linksLost))
+		x.omitSaid(say1(textos.IssuesIImpRelNoLeidas, x.linksLost))
 	}
 	if x.linksOver {
-		x.omit(fmt.Sprintf("las relaciones a partir de la número %d", maxLinks+1))
+		x.omitSaid(say1(textos.IssuesIImpRelDesde, maxLinks+1))
 	}
 }

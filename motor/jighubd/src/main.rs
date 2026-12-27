@@ -4,15 +4,17 @@
 //! Acepta los argumentos de `jigd` para poder ocupar su sitio (`--work`, `--read-timeout-ms`, `--max-connections`,
 //! `--replan-limit`, `--activity-max-bytes`, `--idle-exit`), salvo `--dash`: el tablero es de la persona.
 //! `--version` imprime `jig @N`. `JIG_DIE_WITH_PID=<pid>` (pruebas): sale cuando ese proceso deja de existir.
-//! La red está apagada mientras `jigd.toml` no tenga `[net]`.
+//! La red está apagada mientras `jigd.toml` no tenga `[net]`, y el buscador sin `JIGHUBD_CODE_SEARCH=true`.
 
+use std::ffi::{OsStr, OsString};
 use std::os::unix::fs::MetadataExt;
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::Arc;
 use std::time::Duration;
 
-use jighubd::{Ajustes, JIG_N, MARCA, Server, abrir, servir_red};
+use jighubd::buscador::Indices;
+use jighubd::{Ajustes, Buscador, JIG_N, MARCA, Server, abrir, servir_red};
 
 enum Orden {
     Version,
@@ -81,6 +83,15 @@ fn parse_args() -> Result<Orden, String> {
     Ok(Orden::Servir(Box::new(ajustes), idle_exit))
 }
 
+/// El interruptor del buscador de código.
+fn encendido(valor: Option<OsString>) -> Result<bool, &'static str> {
+    match valor.as_deref().map(OsStr::to_str) {
+        None | Some(Some("" | "false")) => Ok(false),
+        Some(Some("true")) => Ok(true),
+        _ => Err("JIGHUBD_CODE_SEARCH es true o false"),
+    }
+}
+
 /// Termina el proceso cuando `pid` ya no está. Se mira sin lanzar nada (`jigd` usa `kill -0`).
 fn die_with(pid: u32) {
     std::thread::spawn(move || {
@@ -146,14 +157,21 @@ fn main() -> ExitCode {
             limit.soft, limit.before
         );
     }
-    let grace =
-        match jig_server::load_shutdown_grace(&ajustes.home, ajustes.net_config.as_deref()) {
-            Ok(v) => v,
-            Err(e) => {
-                eprintln!("jighubd: {e}");
-                return ExitCode::from(1);
-            }
-        };
+    let grace = match jig_server::load_shutdown_grace(&ajustes.home, ajustes.net_config.as_deref())
+    {
+        Ok(v) => v,
+        Err(e) => {
+            eprintln!("jighubd: {e}");
+            return ExitCode::from(1);
+        }
+    };
+    let con_buscador = match encendido(std::env::var_os("JIGHUBD_CODE_SEARCH")) {
+        Ok(v) => v,
+        Err(e) => {
+            eprintln!("jighubd: {e}");
+            return ExitCode::from(1);
+        }
+    };
     eprintln!("jighubd: solo aloja ({MARCA})");
     let server = match abrir(&ajustes) {
         Ok(s) => s,
@@ -176,7 +194,14 @@ fn main() -> ExitCode {
     }
     eprintln!("jighubd: escuchando en {}", socket.display());
     watch_socket(&server, grace);
-    match servir_red(&server, &ajustes.home, ajustes.net_config.as_deref()) {
+    let buscador =
+        con_buscador.then(|| Arc::new(Indices::nuevo(&ajustes.home)) as Arc<dyn Buscador>);
+    match servir_red(
+        &server,
+        &ajustes.home,
+        ajustes.net_config.as_deref(),
+        buscador,
+    ) {
         Ok(None) => {}
         Ok(Some((https, http))) => {
             for (what, addr) in [("HTTPS", https), ("HTTP (proxy)", http)] {
@@ -207,4 +232,21 @@ fn main() -> ExitCode {
     }
     server.serve(listener);
     ExitCode::SUCCESS
+}
+
+#[cfg(test)]
+mod pruebas {
+    use super::*;
+
+    #[test]
+    fn el_buscador_solo_se_enciende_con_true() {
+        let con = |v: Option<&str>| encendido(v.map(OsString::from));
+        assert_eq!(con(None), Ok(false));
+        assert_eq!(con(Some("")), Ok(false));
+        assert_eq!(con(Some("false")), Ok(false));
+        assert_eq!(con(Some("true")), Ok(true));
+        for mala in ["1", "TRUE", "si", "true "] {
+            assert!(con(Some(mala)).is_err(), "{mala}");
+        }
+    }
 }

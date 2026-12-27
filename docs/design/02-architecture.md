@@ -81,6 +81,14 @@ value that must match the image. `jighubd` takes the same home, socket, configur
 `JIGHUB_MODE` is `single` (one company, the default for an installed copy) or `cloud` (many organizations: row level
 security in PostgreSQL through `internal/rls`, plans, quotas and stricter start-up checks).
 
+## Languages
+
+The web, and the e-mail and notifications sent to a person, speak English and Spanish. The order of choice is what the
+person set in their account, then in this browser (a cookie), then the browser's `Accept-Language`, and English if
+nothing says. Each text is a Go value with both versions (`internal/textos`), so one that lacks a language does not
+compile. What people write is not translated. The REST API, the MCP server and `jh` answer in Spanish, and jighub asks
+the engine for Spanish.
+
 ## Package map
 
 All packages under `internal/`. Names are mostly Spanish; see the glossary in [03 concepts](03-concepts.md).
@@ -126,6 +134,7 @@ Most packages state their purpose in their Go package comment.
 - `internal/obs`: JSON logs and Prometheus metrics
 - `internal/tope`: Shares heavy work between the whole installation and each person
 - `internal/sobrecarga`: Brake on expensive code queries
+- `internal/recuerdo`: Asks the session and permission queries once per request
 - `internal/live`: Watches the engine, turns changes into events and updates open pages
 - `internal/index`: Rebuildable index of the trunk
 - `internal/purgados`: List of what was deleted forever, so a backup does not bring it back
@@ -169,6 +178,7 @@ Most packages state their purpose in their Go package comment.
 - `internal/comparar`: Compares two projects or a fork with its original
 - `internal/celdas`: Compares CSV tables and notebooks by rows and cells
 - `internal/udiff`: Makes and applies unified diffs
+- `internal/hojacsv`: The rule for text cells in CSV exports
 - `internal/difftext`: Numbers a unified diff so lines can be commented
 - `internal/histlineas`: History of a range of lines
 - `internal/histtexto`: Which `@N` added or removed a text
@@ -189,11 +199,12 @@ Most packages state their purpose in their Go package comment.
 ### Trunk, review and delivery
 - `internal/trunks`: Named trunks, markers and grafts
 - `internal/llevar`: Carries an `@N` to a release trunk
-- `internal/revert`: Reverts an `@N` from the web or API
+- `internal/revert`: Reverts an `@N`, or undoes a whole request one `@N` at a time
 - `internal/review`: Review after a change entered
 - `internal/approvals`: Who may approve or reject a change held by a protected zone
 - `internal/proposals`: Changes from people who may not `land`, reviewed before entering
-- `internal/porrevisar`: Ordered queue of what a person or agent has to review
+- `internal/porrevisar`: Ordered queue of what a person or agent has to review or answer
+- `internal/esperapormi`: The one list of what waits for someone: each thing once, with how to answer it
 - `internal/resumenrev`: Summary of a change for its reviewer
 - `internal/antesdesubir`: What to look at before deploying a range of the trunk
 - `internal/congelacion`: Freeze windows
@@ -206,7 +217,7 @@ Most packages state their purpose in their Go package comment.
 - `internal/relwatch`: Notifies about new releases and moved markers
 - `internal/pathwatch`: Notifies when a path changes
 - `internal/searchwatch`: Saved code searches that notify
-- `internal/packages`: Package registry: npm and generic files
+- `internal/packages`: Package registry: npm, generic files, Cargo, PyPI and containers (OCI)
 - `internal/sites`: Database-free part of project web sites
 - `internal/onboarding`: Create, archive, delete and push a project to git
 - `internal/runners`: Registry of jig runners
@@ -216,7 +227,7 @@ Most packages state their purpose in their Go package comment.
 - `internal/vistazo`: One view of a project's swarm: stuck and waiting
 - `internal/panorama`: One row per project of an organization
 - `internal/parte`: What the swarm did while you were away
-- `internal/hoy`: Summary of a person's day
+- `internal/hoy`: Figures of the daily or weekly summary e-mail, which is off until a person turns it on
 - `internal/listo`: Is everything ready for the swarm to work tonight
 - `internal/espera`: Common rules of waiting on a swarm event
 - `internal/atasco`: Alerts when a swarm is stuck
@@ -235,16 +246,15 @@ Most packages state their purpose in their Go package comment.
 
 ### Conversation and community
 - `internal/conv`: Comments, threads, reactions, mentions, timeline
-- `internal/issues`: Issues
-- `internal/issueimport`: Import of issues from GitHub and GitLab
+- `internal/issues`: Issues, and requests: an issue with its sub-issues, or what one conversation landed
+- `internal/issueimport`: Import of issues from GitHub, GitLab, Gitea, Bitbucket and CSV
 - `internal/issuefile`: File format to move issues between installations
 - `internal/issueexport`: Builds that file
 - `internal/issueload`: Loads that file into a project
 - `internal/projectexport`: Background zip of everything in a project
 - `internal/migrate`: Assisted migration of labels, milestones, issues, releases and closed pull requests
-- `internal/automations`: Closed set of issue and board rules, and recurring issues
+- `internal/automations`: Closed set of issue rules, and recurring issues
 - `internal/labels`: Custom labels
-- `internal/boards`: Planning boards
 - `internal/roadmap`: Roadmap of milestones and releases
 - `internal/wiki`: Project wiki
 - `internal/community`: Stars, watching, profiles, explore, moderation, forks, discussions
@@ -257,7 +267,6 @@ Most packages state their purpose in their Go package comment.
 - `internal/replies`: Saved replies
 - `internal/recordatorios`: "Remind me of this conversation"
 - `internal/enlaceslineas`: Open conversations that talk about a file's lines
-- `internal/fragmentos`: Loose snippets shared by link
 - `internal/secreports`: Private security reports of a project
 
 ### Organization settings, plans and security state
@@ -323,6 +332,8 @@ Most packages state their purpose in their Go package comment.
 - `internal/gallery`: Data of the home page gallery
 - `internal/card`: Social card images
 - `internal/marca`: Logo and mascot
+- `internal/idioma`: Which language each person is spoken to in, and how figures and dates are written
+- `internal/textos`: Texts in English and Spanish
 - `internal/enclaro`: Server codes in plain Spanish for people
 - `internal/fecha`: Dates for people
 - `internal/logview`: Tail, range or filter of a log

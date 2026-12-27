@@ -4,11 +4,13 @@ package community
 // El archivo es texto ajeno: se limita en tamaño y en autores, y en BibTeX se escapa.
 
 import (
-	"errors"
+	"context"
 	"strings"
 	"unicode"
 
 	"jighub/internal/ajeno"
+	"jighub/internal/idioma"
+	"jighub/internal/textos"
 	"jighub/internal/yamlguard"
 )
 
@@ -24,7 +26,7 @@ const (
 )
 
 // ErrBadCitation: el archivo no es un CITATION.cff que se pueda citar.
-var ErrBadCitation = errors.New("el CITATION.cff no se puede leer: necesita al menos «title» y «authors»")
+var ErrBadCitation = idioma.NuevoError(textos.ComunidadDominioCitaNoSeLee)
 
 // Citation es lo que se usa del archivo.
 type Citation struct {
@@ -103,7 +105,10 @@ func citationValue(s string) string {
 }
 
 // Text es la cita en una línea, al estilo APA.
-func (c Citation) Text() string {
+func (c Citation) Text() string { return c.TextIn(enEspanol) }
+
+// TextIn es Text en el idioma de ctx.
+func (c Citation) TextIn(ctx context.Context) string {
 	names := make([]string, len(c.Authors))
 	for i, a := range c.Authors {
 		names[i] = a.Family
@@ -117,7 +122,7 @@ func (c Citation) Text() string {
 	}
 	out += ". " + c.Title
 	if c.Version != "" {
-		out += " (versión " + c.Version + ")"
+		out += textos.ComunidadDominioCitaVersion.T(ctx, c.Version)
 	}
 	out += "."
 	switch {

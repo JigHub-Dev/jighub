@@ -1,6 +1,6 @@
 package api
 
-// Un «no existe» de etiqueta, hito, tipo de issue o campo de tablero dice además cuáles hay: sin eso, quien planifica por
+// Un «no existe» de etiqueta, hito o tipo de issue dice además cuáles hay: sin eso, quien planifica por
 // API, MCP o `jh` tiene que adivinar y volver a intentar.
 
 import (
@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"strings"
 
-	"jighub/internal/boards"
 	"jighub/internal/campoerr"
 	"jighub/internal/conv"
 	"jighub/internal/issues"
@@ -69,31 +68,4 @@ func (a *API) typeByName(ctx context.Context, cp conv.Project, name string) (iss
 		names = append(names, x.Name)
 	}
 	return t, withValues(err, name, names, "La organización no tiene tipos de issue.")
-}
-
-// valueChoices dice, ante una opción o iteración que no existe en f, cuáles tiene.
-func valueChoices(err error, f boards.Field, raw string) error {
-	var names []string
-	switch {
-	case err == boards.ErrOption:
-		for _, o := range f.Options {
-			names = append(names, o.Name)
-		}
-	case err == boards.ErrIteration && f.Kind == boards.KindIteration:
-		for _, i := range f.Iterations {
-			names = append(names, i.Title)
-		}
-	default:
-		return err
-	}
-	return withValues(err, raw, names, "El campo no tiene ninguna todavía.")
-}
-
-// noField dice qué campos tiene el tablero cuando se nombra uno que no está.
-func noField(d *boards.Data, ref string) error {
-	var names []string
-	for _, f := range d.Fields {
-		names = append(names, f.Name)
-	}
-	return withValues(boards.ErrField, ref, names, "El tablero no tiene campos propios.")
 }

@@ -12,7 +12,6 @@ package issues
 import (
 	"context"
 	"errors"
-	"fmt"
 	"log/slog"
 	"strconv"
 	"strings"
@@ -24,30 +23,32 @@ import (
 
 	"jighub/internal/conv"
 	"jighub/internal/db"
+	"jighub/internal/idioma"
 	"jighub/internal/jigd"
 	"jighub/internal/labels"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // Errores que las capas de arriba traducen a respuestas.
 var (
-	ErrNotFound     = errors.New("ese issue no existe")
-	ErrTitle        = errors.New("el título debe tener entre 1 y 200 caracteres")
-	ErrReason       = errors.New("motivo de cierre desconocido: resuelto, no-se-hara o duplicado")
-	ErrDuplicate    = errors.New("un duplicado debe indicar de qué issue (#N) es copia")
-	ErrAssignee     = errors.New("no encontré a esa persona o agente entre quienes participan en el proyecto o tienen acceso")
-	ErrAgentName    = errors.New("nombre de agente no válido")
-	ErrMilestone    = errors.New("ese hito no existe")
-	ErrImporting    = errors.New("se están trayendo los issues de otra instalación a este proyecto: espera a que termine")
-	ErrMilestoneDue = errors.New("la fecha del hito no se entiende: usa AAAA-MM-DD")
-	ErrMilestoneTit = errors.New("el título del hito debe tener entre 1 y 80 caracteres y no puede llevar comillas ni comas")
-	ErrMilestoneDup = errors.New("ya hay un hito con ese título")
-	ErrLocked       = errors.New("la conversación está bloqueada")
-	ErrState        = errors.New("el issue no está en un estado que lo permita")
-	ErrKind         = errors.New("tipo desconocido: issue, pregunta o idea")
-	ErrStatus       = errors.New("columna desconocida: todo, doing o review")
-	ErrLockReason   = errors.New("motivo de bloqueo desconocido")
-	ErrSectionOff   = errors.New("los issues de este proyecto están apagados: quien lo administra los enciende en Ajustes → Secciones")
+	ErrNotFound     = idioma.NuevoError(textos.IssuesENoExiste)
+	ErrTitle        = idioma.NuevoError(textos.IssuesETitulo)
+	ErrReason       = idioma.NuevoError(textos.IssuesEMotivoCierre)
+	ErrDuplicate    = idioma.NuevoError(textos.IssuesEDuplicado)
+	ErrAssignee     = idioma.NuevoError(textos.IssuesEAsignado)
+	ErrAgentName    = idioma.NuevoError(textos.IssuesENombreAgente)
+	ErrMilestone    = idioma.NuevoError(textos.IssuesEHito)
+	ErrImporting    = idioma.NuevoError(textos.IssuesEImportando)
+	ErrMilestoneDue = idioma.NuevoError(textos.IssuesEHitoFecha)
+	ErrMilestoneTit = idioma.NuevoError(textos.IssuesEHitoTitulo)
+	ErrMilestoneDup = idioma.NuevoError(textos.IssuesEHitoRepetido)
+	ErrLocked       = idioma.NuevoError(textos.IssuesEBloqueada)
+	ErrState        = idioma.NuevoError(textos.IssuesEEstado)
+	ErrKind         = idioma.NuevoError(textos.IssuesETipoFijo)
+	ErrStatus       = idioma.NuevoError(textos.IssuesEColumna)
+	ErrLockReason   = idioma.NuevoError(textos.IssuesEMotivoBloqueo)
+	ErrSectionOff   = idioma.NuevoError(textos.IssuesEApagados)
 )
 
 // Cierre: motivos.
@@ -79,6 +80,8 @@ type Service struct {
 	Jig Motor
 	// Now es el reloj (las pruebas lo cambian).
 	Now func() time.Time
+	// Room es el tope de espacio del dueño para lo dejado en un pedido; nil: sin tope.
+	Room Room
 	// Brake, si está, frena a un agente que llegó a su presupuesto de tokens: la cola no le reparte.
 	Brake func(ctx context.Context, project uuid.UUID, agent *uuid.UUID) error
 	// OnBreaker se llama una vez cada vez que la cola frena a un agente por reversiones (cortacircuitos.go). Nil no hace nada.
@@ -122,14 +125,9 @@ type Service struct {
 	OnPlanDone    func(ctx context.Context, p conv.Project, actor conv.Actor, number, total int)
 	// OnMilestone se llama cuando un hito se cierra (open false) o se reabre. Nil no hace nada.
 	OnMilestone func(ctx context.Context, p conv.Project, actor conv.Actor, id uuid.UUID, title string, open bool)
-	// OnState avisa de que un issue se cerró (state = closed) o se reabrió (open), a mano o por un land. Los tableros
-	// de planificación lo usan para su automatización. Nil lo ignora.
-	OnState func(ctx context.Context, projectID uuid.UUID, number int, state string)
 	// OnIncidentAuto avisa de que se encendió que los incidentes de un proyecto vayan solos a la cola: el que ya esté abierto también
 	// va. Nil lo ignora.
 	OnIncidentAuto func(projectID uuid.UUID)
-	// OnAssigned avisa de que un issue abierto ganó un asignado (a mano, en lote, por la API o por una automatización).
-	OnAssigned func(ctx context.Context, projectID uuid.UUID, number int)
 	// CanUserRead dice si una cuenta puede leer un proyecto (la capa web lo pone con authz.Can). Decide a quién se le avisa y qué
 	// suscripciones viajan con una transferencia. Nil: solo se da por leído el proyecto del propio issue.
 	CanUserRead func(ctx context.Context, userID, projectID uuid.UUID) bool
@@ -179,6 +177,19 @@ func (s *Service) kind() conv.Kind {
 			}
 			t, _ := q.IssueTitle(ctx, store.IssueTitleParams{ProjectID: projectID, Number: int32(n)})
 			return t
+		},
+		Found: func(ctx context.Context, q store.Querier, projectID uuid.UUID, keys []string) (map[string]string, error) {
+			return conv.FoundByNumber(keys, func(key string) (int32, bool) {
+				n, err := strconv.ParseInt(key, 10, 32)
+				return int32(n), err == nil
+			}, func(numbers []int32) (map[int32]string, error) {
+				rows, err := q.IssueTitles(ctx, store.IssueTitlesParams{ProjectID: projectID, Numbers: numbers})
+				titles := make(map[int32]string, len(rows))
+				for _, r := range rows {
+					titles[r.Number] = r.Title
+				}
+				return titles, err
+			})
 		},
 		Locked: func(ctx context.Context, q store.Querier, projectID uuid.UUID, key string) (bool, error) {
 			n, err := strconv.ParseInt(key, 10, 32)
@@ -278,15 +289,18 @@ func (i Issue) Pinned() bool { return i.PinnedAt != nil }
 // Ref es cómo se escribe: #12.
 func (i Issue) Ref() string { return "#" + strconv.Itoa(i.Number) }
 
-// ReasonLabel es el motivo de cierre en palabras.
-func ReasonLabel(r string) string {
+// ReasonLabel es el motivo de cierre en palabras, las que entiende el buscador (Query.String).
+func ReasonLabel(r string) string { return ReasonText(textos.IssuesEEspanol(), r) }
+
+// ReasonText es ReasonLabel en el idioma de ctx, para enseñarlo.
+func ReasonText(ctx context.Context, r string) string {
 	switch r {
 	case Resolved:
-		return "resuelto"
+		return textos.IssuesEResuelto.T(ctx)
 	case NotPlanned:
-		return "no se hará"
+		return textos.IssuesENoSeHara.T(ctx)
 	case Duplicate:
-		return "duplicado"
+		return textos.IssuesEEsDuplicado.T(ctx)
 	}
 	return r
 }
@@ -388,7 +402,7 @@ type CreateInput struct {
 	TypeID      *uuid.UUID // tipo de issue; debe ser de la organización del proyecto
 	Estimate    string     // «3» o «M», según la escala del proyecto; vacío: sin estimar
 	Due         string     // fecha límite AAAA-MM-DD; vacía: sin ella
-	// Lock es para el issue que sale de otra cosa (una discusión, un borrador de tablero): corre lo primero en la transacción
+	// Lock es para el issue que sale de otra cosa (una discusión): corre lo primero en la transacción
 	// que lo crea, bloquea la fila de origen y dice si ya no puede dar un issue. Si falla, no se cobra ni se gasta número.
 	Lock func(ctx context.Context, q store.Querier) error
 	// InTx corre dentro de la transacción que crea el issue, ya con su número: si falla, no se crea nada.
@@ -415,7 +429,7 @@ func (s *Service) Create(ctx context.Context, p conv.Project, actor conv.Actor, 
 	if in.Queue != nil && (actor.Kind == "agent" || actor.UserID == nil) {
 		return Issue{}, ErrQueuePerson
 	}
-	// Crear llega también desde fuera de las rutas de issues (una discusión, un tablero).
+	// Crear llega también desde fuera de las rutas de issues (una discusión).
 	if dst, err := s.q.ProjectByID(ctx, p.ID); err != nil {
 		return Issue{}, err
 	} else if dst.IssuesOff {
@@ -607,35 +621,67 @@ func (s *Service) Load(ctx context.Context, p conv.Project, number int) (Issue, 
 	if err != nil {
 		return i, err
 	}
-	if i.MilestoneID != nil {
-		if m, err := s.q.GetMilestone(ctx, store.GetMilestoneParams{ProjectID: p.ID, ID: *i.MilestoneID}); err == nil {
-			i.MilestoneTitle = m.Title
+	return i, s.complete(ctx, p, &i, func(ctx context.Context) error { return s.fillEstimates(ctx, []*Issue{&i}) })
+}
+
+// LoadRest completa lo que trajo Get como Load, y devuelve además la escala de estimación del proyecto, que así se lee una vez.
+func (s *Service) LoadRest(ctx context.Context, p conv.Project, i *Issue) (scale string, err error) {
+	err = s.complete(ctx, p, i, func(ctx context.Context) (err error) {
+		if scale, err = s.EstimateScale(ctx, p.ID); err != nil || i.Estimate == nil {
+			return err
 		}
-	}
-	as, err := s.q.ListAssignees(ctx, i.ID)
-	if err != nil {
-		return i, err
-	}
-	i.Assignees = toAssignees(as)
-	ls, err := s.labels.ForSubjects(ctx, p, "issue", []string{strconv.Itoa(number)})
-	if err != nil {
-		return i, err
-	}
-	i.Labels = ls[strconv.Itoa(number)]
-	if err := s.fillTypes(ctx, []conv.Project{p}, []*Issue{&i}); err != nil {
-		return i, err
-	}
-	if err := s.fillEstimates(ctx, []*Issue{&i}); err != nil {
-		return i, err
-	}
-	if i.ClosedByProjectID != uuid.Nil && i.ClosedByProjectID != p.ID {
-		if !conv.CanRead(ctx, p.ID, i.ClosedByProjectID) {
-			i.ClosedByHidden = true
-		} else if row, err := s.q.ProjectByID(ctx, i.ClosedByProjectID); err == nil {
-			i.ClosedByProject = row.Slug
+		if scale != "" {
+			i.EstimateLabel = EstimateLabel(scale, *i.Estimate)
+		} else {
+			i.Estimate = nil
 		}
-	}
-	return i, s.withCounts(ctx, &i)
+		return nil
+	})
+	return scale, err
+}
+
+// complete pone en el issue sus listas y lo que cuelga de él, todo en la misma tanda de lecturas (db.Juntas).
+func (s *Service) complete(ctx context.Context, p conv.Project, i *Issue, estimate func(context.Context) error) error {
+	number := strconv.Itoa(i.Number)
+	return db.Juntas(ctx,
+		func(ctx context.Context) error {
+			if i.MilestoneID != nil {
+				if m, err := s.q.GetMilestone(ctx, store.GetMilestoneParams{ProjectID: p.ID, ID: *i.MilestoneID}); err == nil {
+					i.MilestoneTitle = m.Title
+				}
+			}
+			return nil
+		},
+		func(ctx context.Context) error {
+			as, err := s.q.ListAssignees(ctx, i.ID)
+			if err != nil {
+				return err
+			}
+			i.Assignees = toAssignees(as)
+			return nil
+		},
+		func(ctx context.Context) error {
+			ls, err := s.labels.ForSubjects(ctx, p, "issue", []string{number})
+			if err != nil {
+				return err
+			}
+			i.Labels = ls[number]
+			return nil
+		},
+		func(ctx context.Context) error { return s.fillTypes(ctx, []conv.Project{p}, []*Issue{i}) },
+		estimate,
+		func(ctx context.Context) error {
+			if i.ClosedByProjectID != uuid.Nil && i.ClosedByProjectID != p.ID {
+				if !conv.CanRead(ctx, p.ID, i.ClosedByProjectID) {
+					i.ClosedByHidden = true
+				} else if row, err := s.q.ProjectByID(ctx, i.ClosedByProjectID); err == nil {
+					i.ClosedByProject = row.Slug
+				}
+			}
+			return nil
+		},
+		func(ctx context.Context) error { return s.withCounts(ctx, i) },
+	)
 }
 
 func toAssignees(rows []store.IssueAssignee) []Assignee {
@@ -775,7 +821,7 @@ func (s *Service) Lock(ctx context.Context, p conv.Project, number int, actor co
 }
 
 // ErrAgentUnlock: abrir lo que alguien bloqueó es moderar.
-var ErrAgentUnlock = errors.New("abrir una conversación bloqueada es moderar y lo hace una persona")
+var ErrAgentUnlock = idioma.NuevoError(textos.IssuesEDesbloqueoAgente)
 
 // Unlock abre de nuevo la conversación.
 func (s *Service) Unlock(ctx context.Context, p conv.Project, number int, actor conv.Actor) error {
@@ -799,6 +845,13 @@ func (s *Service) Close(ctx context.Context, p conv.Project, number int, actor c
 	return s.closeWith(ctx, p, number, actor, reason, of, landRef{})
 }
 
+// duplicateError es ErrDuplicate diciendo qué pasa con el original que se dio.
+func duplicateError(t idioma.Con2[string, int], of int) error {
+	return &textos.IssuesEDetalle{Causa: ErrDuplicate, Frase: func(ctx context.Context) string {
+		return t.T(ctx, textos.IssuesEDuplicado.T(ctx), of)
+	}}
+}
+
 // CheckDuplicate dice si #of sirve como original de #number. Quien comenta y cierra a la vez lo pregunta antes de guardar el
 // comentario: si el cierre fallara después, el comentario ya estaría y al reintentar saldría repetido.
 func (s *Service) CheckDuplicate(ctx context.Context, p conv.Project, number, of int) error {
@@ -806,12 +859,12 @@ func (s *Service) CheckDuplicate(ctx context.Context, p conv.Project, number, of
 		return ErrDuplicate
 	}
 	if of == number {
-		return fmt.Errorf("%w: el #%d es este mismo", ErrDuplicate, of)
+		return duplicateError(textos.IssuesEDuplicadoEste, of)
 	}
 	if ok, err := s.q.IssueExists(ctx, store.IssueExistsParams{ProjectID: p.ID, Number: int32(of)}); err != nil {
 		return err
 	} else if !ok {
-		return fmt.Errorf("%w: el #%d no existe en este proyecto", ErrDuplicate, of)
+		return duplicateError(textos.IssuesEDuplicadoFalta, of)
 	}
 	return nil
 }
@@ -879,18 +932,7 @@ func (s *Service) closeWith(ctx context.Context, p conv.Project, number int, act
 			data["project"] = land.Project.Slug
 		}
 	}
-	sub := Subject(p, number)
-	s.queueNoticesDone(ctx, p, number) // cerrado ya no espera a nadie en la cola
-	if err := s.conv.RecordEvent(ctx, sub, actor, "closed", data); err != nil {
-		return err
-	}
-	if s.OnState != nil {
-		s.OnState(ctx, p.ID, number, "closed")
-	}
-	if err := s.notifyState(ctx, p, fromRow(r), actor, "closed", land); err != nil {
-		return err
-	}
-	if err := s.notifyUnblocked(ctx, p, fromRow(r), actor); err != nil {
+	if err := s.afterClose(ctx, p, fromRow(r), actor, data, land); err != nil {
 		return err
 	}
 	// En la historia del original, sin avisar a nadie.
@@ -898,6 +940,18 @@ func (s *Service) closeWith(ctx context.Context, p conv.Project, number int, act
 		return s.relEvent(ctx, p, of, actor, "dup_added", "", number)
 	}
 	return nil
+}
+
+// afterClose deja el evento y avisa de un cierre ya guardado.
+func (s *Service) afterClose(ctx context.Context, p conv.Project, i Issue, actor conv.Actor, data map[string]any, land landRef) error {
+	s.queueNoticesDone(ctx, p, i.Number) // cerrado ya no espera a nadie en la cola
+	if err := s.conv.RecordEvent(ctx, Subject(p, i.Number), actor, "closed", data); err != nil {
+		return err
+	}
+	if err := s.notifyState(ctx, p, i, actor, "closed", land); err != nil {
+		return err
+	}
+	return s.notifyUnblocked(ctx, p, i, actor)
 }
 
 // Reopen reabre un issue cerrado.
@@ -936,14 +990,11 @@ func (s *Service) afterReopen(ctx context.Context, p conv.Project, i Issue, acto
 			return err
 		}
 	}
-	if s.OnState != nil {
-		s.OnState(ctx, p.ID, i.Number, "open")
-	}
 	return s.notifyState(ctx, p, i, actor, "reopened", revert)
 }
 
 // notifyState avisa a las personas suscritas (quien lo abrió, comentó, tiene asignado o fue mencionado, salvo quien lo
-// silenció) de que el issue se cerró o reabrió, sin avisar a quien lo hizo. A los agentes asignados se les avisa por su nombre. Va a «Para mirar» (conv_notices): solo llega a personas.
+// silenció) de que el issue se cerró o reabrió, sin avisar a quien lo hizo. A los agentes asignados se les avisa por su nombre. Va a «Avisos» (conv_notices): solo llega a personas.
 // Quien ya no puede leer el proyecto no recibe nada, y el land de otro proyecto solo se nombra a quien puede leer ese otro.
 func (s *Service) notifyState(ctx context.Context, p conv.Project, i Issue, actor conv.Actor, kind string, land landRef) error {
 	sub := Subject(p, i.Number)
@@ -988,7 +1039,7 @@ func (s *Service) notifyState(ctx context.Context, p conv.Project, i Issue, acto
 		}
 	}
 	if kind == "closed" {
-		// Un cierre solo informa: queda en el registro de Avisos, pero no espera a nadie, así que no entra a «Para mirar».
+		// Un cierre solo informa: queda en el registro de Avisos, pero no espera a nadie, así que no entra a «Avisos».
 		return s.q.MarkClosedNoticesRead(ctx, store.MarkClosedNoticesReadParams{ProjectID: p.ID, SubjectKey: strconv.Itoa(i.Number)})
 	}
 	return nil

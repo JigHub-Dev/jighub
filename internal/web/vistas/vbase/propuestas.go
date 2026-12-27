@@ -1,6 +1,7 @@
 package vbase
 
 import (
+	"context"
 	"github.com/a-h/templ"
 	"github.com/google/uuid"
 	"jighub/internal/analysis"
@@ -9,6 +10,7 @@ import (
 	"jighub/internal/labels"
 	"jighub/internal/llevar"
 	"jighub/internal/proposals"
+	"jighub/internal/textos"
 	"slices"
 	"strings"
 )
@@ -119,12 +121,11 @@ type PropFork struct {
 
 // askSecrets pone las casillas de lo que falta confirmar y devuelve el porqué. Las ya marcadas siguen: un parche se mira dos
 // veces y perderlas haría pedirlas en bucle.
-func (vm *PropFormVM) AskSecrets(paths, confirmed []string) string {
+func (vm *PropFormVM) AskSecrets(ctx context.Context, paths, confirmed []string) string {
 	vm.SecretPaths = append(slices.Clone(confirmed), paths...)
 	slices.Sort(vm.SecretPaths)
 	vm.SecretPaths = slices.Compact(vm.SecretPaths)
-	return "Todavía no se subió nada: parece que hay claves en " + strings.Join(paths, ", ") +
-		". Si son de verdad, quítalas y cámbialas en su proveedor. Si no lo son, marca las casillas de abajo y vuelve a enviar."
+	return textos.RevisionPropuestasHayClaves.T(ctx, strings.Join(paths, ", "))
 }
 
 // PropVM es la página de una propuesta. CV lleva lo que comparten los paneles de conversación con la página de un cambio.

@@ -215,7 +215,7 @@ func TestEjemplosDeLaGuiaDelAgenteCasanConLaTabla(t *testing.T) {
 			}
 		}
 	}
-	if enteras < 80 {
+	if enteras < 70 {
 		t.Errorf("se leyeron pocas órdenes en los bloques: %d", enteras)
 	}
 }

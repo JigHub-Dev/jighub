@@ -25,7 +25,8 @@ func (e *env) bearer(t *testing.T, method, path, token, send string) *httptest.R
 	return w
 }
 
-// Retirar una invitación por token (API, jh, MCP) quita su aviso de los pendientes de la persona invitada, igual que la web.
+// La invitación sale en Inicio, entre lo que espera, y Avisos no la repite. Retirarla por token (API, jh, MCP) la quita de los dos:
+// si su aviso quedara pendiente, volvería a salir en Avisos al dejar de estar en Inicio.
 func TestRetirarInvitacionPorTokenQuitaElAviso(t *testing.T) {
 	e := newCloudEnv(t)
 	bus := live.NewBus()
@@ -48,19 +49,25 @@ func TestRetirarInvitacionPorTokenQuitaElAviso(t *testing.T) {
 	theirs := e.newToken(t, "ajeno", "project.read", "org.invites")
 	e.sessionFor(t, beto.ID)
 	betoCookie := e.cookie
-	const title = "Te invitaron a la organización @equipo"
-	expect(t, e.get(t, "/para-mirar"), 200, title)
+	const title, ask = "Te invitaron a la organización @equipo", "Aceptar o rechazar la invitación"
+	expect(t, e.get(t, "/"), 200, ask)
+	if b := expect(t, e.get(t, "/avisos"), 200); strings.Contains(b, title) {
+		t.Error("lo que ya espera en Inicio se repite en Avisos")
+	}
 
 	if w := e.bearer(t, http.MethodDelete, path, theirs, ""); w.Code == http.StatusNoContent {
 		t.Fatalf("otra cuenta retiró la invitación: %d", w.Code)
 	}
-	expect(t, e.get(t, "/para-mirar"), 200, title)
+	expect(t, e.get(t, "/"), 200, ask)
 
 	e.cookie = ana
 	expect(t, e.bearer(t, http.MethodDelete, path, mine, ""), http.StatusNoContent)
 	e.cookie = betoCookie
-	if b := expect(t, e.get(t, "/para-mirar"), 200); strings.Contains(b, title) {
+	if b := expect(t, e.get(t, "/avisos"), 200); strings.Contains(b, title) {
 		t.Error("retirada por token, el aviso sigue pendiente")
+	}
+	if b := expect(t, e.get(t, "/"), 200); strings.Contains(b, ask) {
+		t.Error("retirada por token, Inicio la sigue pidiendo")
 	}
 }
 
@@ -85,5 +92,5 @@ func TestPedirAccesoPorTokenAvisaAQuienContesta(t *testing.T) {
 
 	expect(t, e.bearer(t, http.MethodPost, "/api/v1/projects/equipo/abierto/access-requests", token, `{"role":"contributor"}`), http.StatusCreated)
 	e.cookie = ana
-	expect(t, e.get(t, "/para-mirar"), 200, "@beto pide acceso a equipo/abierto")
+	expect(t, e.get(t, "/avisos"), 200, "@beto pide acceso a equipo/abierto")
 }

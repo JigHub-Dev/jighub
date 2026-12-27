@@ -3,6 +3,7 @@ package vcodigo
 import (
 	"strings"
 
+	"jighub/internal/textos"
 	"jighub/internal/autoria"
 	"jighub/internal/jigd"
 	"jighub/internal/mensaje"
@@ -15,7 +16,7 @@ import (
 templ AutorDeCambio(r jigd.Record, a vbase.AutoriaCambio) {
 	if a.Autor.Handle == "" {
 		@ui.Agent(r.Agent)
-		<span class="mut" title="Es el nombre que declara jig. No está enlazado a ninguna cuenta de jighub.">sin cuenta</span>
+		<span class="mut" title={ textos.RevisionAgentesAutoriaNombreDeclarado.T(ctx) }>{ textos.RevisionAgentesAutoriaSinCuenta.T(ctx) }</span>
 	} else {
 		if mismoNombre(r.Agent, a.Autor) {
 			if a.Autor.Href != "" {
@@ -26,7 +27,7 @@ templ AutorDeCambio(r jigd.Record, a vbase.AutoriaCambio) {
 		} else {
 			@ui.Agent(r.Agent)
 			<span>
-				de{ " " }
+				{ textos.RevisionAgentesAutoriaDe.T(ctx) }{ " " }
 				@cuentaDeCambio(a.Autor)
 			</span>
 		}
@@ -35,7 +36,7 @@ templ AutorDeCambio(r jigd.Record, a vbase.AutoriaCambio) {
 		}
 	}
 	if nombre, _ := r.GitAuthor(); nombre != "" {
-		<span title="Lo dice la confirmación de git; jighub no lo comprobó.">autor en git: { mensaje.SinCorreos(nombre) }</span>
+		<span title={ textos.RevisionAgentesAutoriaSegunGit.T(ctx) }>{ textos.RevisionAgentesAutoriaAutorGit.T(ctx, mensaje.SinCorreos(nombre)) }</span>
 	}
 }
 
@@ -44,24 +45,24 @@ templ FirmasDeCambio(r jigd.Record, a vbase.AutoriaCambio) {
 	if a.Unio.Handle != "" {
 		if a.Unio.Handle != a.Autor.Handle {
 			<span>
-				unido por{ " " }
+				{ textos.RevisionAgentesAutoriaUnidoPorSolo.T(ctx) }{ " " }
 				@cuentaDeCambio(a.Unio)
 			</span>
 		}
 	} else if r.Declared() && r.MergedBy != nil && *r.MergedBy != "" {
-		<span title="Declarado por el origen, no comprobado aquí">unido por { mensaje.SinCorreos(*r.MergedBy) }</span>
+		<span title={ textos.RevisionAgentesAutoriaSegunOrigen.T(ctx) }>{ textos.RevisionAgentesAutoriaUnidoPor.T(ctx, mensaje.SinCorreos(*r.MergedBy)) }</span>
 	} else if r.MergedBy != nil && *r.MergedBy != "" {
-		<span title="Autoría delegada: el autor lo declaró quien unió el cambio, con el permiso act_as; jig comprobó quién lo unió">
+		<span title={ textos.RevisionAgentesAutoriaDelegada.T(ctx) }>
 			if a.Autor.Handle == "" && r.Human != nil {
-				autor { mensaje.SinCorreos(*r.Human) } ·
+				{ textos.RevisionAgentesAutoriaAutor.T(ctx, mensaje.SinCorreos(*r.Human)) } ·
 			}
-			unido por { mensaje.SinCorreos(*r.MergedBy) }
+			{ textos.RevisionAgentesAutoriaUnidoPor.T(ctx, mensaje.SinCorreos(*r.MergedBy)) }
 		</span>
 	} else if a.Autor.Handle == "" && r.Human != nil && *r.Human != "" {
-		<span title="Declarado por el agente al entrar el cambio; no cuenta como aprobación">responsable: { mensaje.SinCorreos(*r.Human) }</span>
+		<span title={ textos.RevisionAgentesAutoriaSegunAgente.T(ctx) }>{ textos.RevisionAgentesAutoriaResponsable.T(ctx, mensaje.SinCorreos(*r.Human)) }</span>
 	}
 	if len(a.Con) > 0 {
-		<span>con { "@" + strings.Join(a.Con, ", @") }</span>
+		<span>{ textos.RevisionAgentesAutoriaCon.T(ctx, "@"+strings.Join(a.Con, ", @")) }</span>
 	}
 }
 
@@ -79,8 +80,8 @@ templ AuthorshipPage(vm AutoriaVM) {
 		<div class="pagina">
 			<header class="pagina-cab">
 				<div>
-					<h1>Autoría</h1>
-					<p>Lo que haces desde jighub ya queda a tu nombre. Aquí se decide lo que llega por fuera: agentes que entran en jig directamente y cambios traídos de git.</p>
+					<h1>{ textos.RevisionAgentesAutoriaTitulo.T(ctx) }</h1>
+					<p>{ textos.RevisionAgentesAutoriaExplica.T(ctx) }</p>
 				</div>
 			</header>
 			@vbase.SettingsTabs("autoria")
@@ -94,8 +95,8 @@ templ AuthorshipPage(vm AutoriaVM) {
 templ unlinkedNames(vm AutoriaVM) {
 	if len(vm.Orgs) == 0 {
 		<section class="seccion" aria-labelledby="sueltos-t">
-			<h2 id="sueltos-t">Nombres en jig sin vincular</h2>
-			<p class="mut">Los vincula quien administra la organización.</p>
+			<h2 id="sueltos-t">{ textos.RevisionAgentesAutoriaSueltos.T(ctx) }</h2>
+			<p class="mut">{ textos.RevisionAgentesAutoriaLosVincula.T(ctx) }</p>
 		</section>
 	}
 	for _, o := range vm.Orgs {
@@ -108,15 +109,15 @@ templ unlinkedOrg(vm AutoriaVM, o autoria.OrgNombres) {
 	<section class="seccion" id={ "sueltos-" + o.Org.Slug } aria-labelledby={ "sueltos-t-" + o.Org.Slug }>
 		<h2 id={ "sueltos-t-" + o.Org.Slug }>
 			if len(vm.Orgs) == 1 {
-				Nombres en jig sin vincular
+				{ textos.RevisionAgentesAutoriaSueltos.T(ctx) }
 			} else {
-				Sin vincular en { o.Org.Name }
+				{ textos.RevisionAgentesAutoriaSinVincularEn.T(ctx, o.Org.Name) }
 			}
 		</h2>
 		if len(o.Sueltos) == 0 {
-			<p class="mut">No queda ningún nombre de sus troncos sin vincular.</p>
+			<p class="mut">{ textos.RevisionAgentesAutoriaNingunSuelto.T(ctx) }</p>
 		} else {
-			<p class="mut">Sin un token de jighub, jig solo sabe el nombre que se declara. Marca los que sean tuyos o de un agente tuyo: sus cambios pasan a contar en ese perfil. Ninguno se vincula solo por llamarse igual.</p>
+			<p class="mut">{ textos.RevisionAgentesAutoriaMarcaTuyos.T(ctx) }</p>
 			<form class="au-lote" method="post" hx-boost="false" action="/ajustes/autoria/nombres/lote">
 				<input type="hidden" name="organizacion" value={ o.Org.ID.String() }/>
 				@marcas(vm, "sueltos", o.Org.Slug, len(o.Sueltos))
@@ -127,10 +128,10 @@ templ unlinkedOrg(vm AutoriaVM, o autoria.OrgNombres) {
 								<input type="checkbox" name="nombre" value={ n.Name } checked?={ vm.marcada("sueltos", o.Org.Slug) }/>
 								<b class="mono">{ n.Name }</b>
 								<span class="au-datos">
-									{ vbase.Plural(int(n.Changes), "cambio", "cambios") } en { proyectosDe(n.Projects) } · último{ " " }
+									{ textos.RevisionAgentesAutoriaCambios.T(ctx, int(n.Changes)) } { textos.RevisionAgentesAutoriaEnUltimo.T(ctx, proyectosDe(ctx, n.Projects)) }{ " " }
 									@ui.TimeEl(n.LastAt.Time)
 									if !n.AsAgent {
-										{ " " }· solo como persona responsable
+										{ " " }· { textos.RevisionAgentesAutoriaSoloResponsable.T(ctx) }
 									}
 								</span>
 							</label>
@@ -138,22 +139,22 @@ templ unlinkedOrg(vm AutoriaVM, o autoria.OrgNombres) {
 					}
 				</ul>
 				<div class="au-barra">
-					<label for={ "au-cuenta-" + o.Org.Slug }>Cuenta</label>
+					<label for={ "au-cuenta-" + o.Org.Slug }>{ textos.RevisionAgentesAutoriaCuenta.T(ctx) }</label>
 					@targetSelect("au-cuenta-"+o.Org.Slug, o.Targets)
-					@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Vincular marcados", Type: "submit"})
+					@ui.Button(ui.ButtonProps{Variant: "primario", Label: textos.RevisionAgentesAutoriaVincularMarcados.T(ctx), Type: "submit"})
 				</div>
 			</form>
 		}
 		<details class="au-otro">
-			<summary>Vincular un nombre que no está en la lista</summary>
+			<summary>{ textos.RevisionAgentesAutoriaVincularOtro.T(ctx) }</summary>
 			<form class="form form-ancho" method="post" action="/ajustes/autoria/nombres">
 				<input type="hidden" name="organizacion" value={ o.Org.ID.String() }/>
-				@ui.TextInput(ui.FieldProps{ID: "au-nombre-" + o.Org.Slug, Name: "nombre", Label: "Nombre en jig", Required: true, Placeholder: "claude-revisor", Hint: "Por ejemplo, el de un agente que aún no ha entrado nada. Sin la parte de después de «/»."})
-				@ui.Field(ui.FieldProps{ID: "au-otra-cuenta-" + o.Org.Slug, Label: "Cuenta", Hint: "Tú o un agente del que respondes."}) {
+				@ui.TextInput(ui.FieldProps{ID: "au-nombre-" + o.Org.Slug, Name: "nombre", Label: textos.RevisionAgentesAutoriaNombreEnJig.T(ctx), Required: true, Placeholder: "claude-revisor", Hint: textos.RevisionAgentesAutoriaPistaNombre.T(ctx)})
+				@ui.Field(ui.FieldProps{ID: "au-otra-cuenta-" + o.Org.Slug, Label: textos.RevisionAgentesAutoriaCuenta.T(ctx), Hint: textos.RevisionAgentesAutoriaPistaCuenta.T(ctx)}) {
 					@targetSelect("au-otra-cuenta-"+o.Org.Slug, o.Targets)
 				}
 				<div>
-					@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Vincular", Type: "submit"})
+					@ui.Button(ui.ButtonProps{Variant: "secundario", Label: textos.RevisionAgentesAutoriaVincular.T(ctx), Type: "submit"})
 				</div>
 			</form>
 		</details>
@@ -166,7 +167,7 @@ templ targetSelect(id string, targets []store.User) {
 			<option value={ t.ID.String() }>
 				{ "@" + t.Handle }
 				if t.Kind == "agent" {
-					(agente)
+					{ textos.RevisionAgentesAutoriaAgente.T(ctx) }
 				}
 			</option>
 		}
@@ -176,13 +177,13 @@ templ targetSelect(id string, targets []store.User) {
 // marcas es «Marcar todos»: un enlace que vuelve a pedir la pantalla con la lista marcada.
 templ marcas(vm AutoriaVM, lista, org string, n int) {
 	<p class="au-marcas">
-		<span>{ vbase.Plural(n, "nombre", "nombres") }</span>
+		<span>{ textos.RevisionAgentesAutoriaNombres.T(ctx, n) }</span>
 		if n > 1 {
 			<a href={ templ.SafeURL(vm.marcarHref(lista, org)) } hx-boost="false">
 				if vm.marcada(lista, org) {
-					Quitar las marcas
+					{ textos.RevisionAgentesAutoriaQuitarMarcas.T(ctx) }
 				} else {
-					Marcar todos
+					{ textos.RevisionAgentesAutoriaMarcarTodos.T(ctx) }
 				}
 			</a>
 		}
@@ -192,17 +193,17 @@ templ marcas(vm AutoriaVM, lista, org string, n int) {
 templ linkedNames(vm AutoriaVM) {
 	if len(vm.Vinculados) == 0 {
 		<section class="seccion" aria-labelledby="vinculados-t">
-			<h2 id="vinculados-t">Nombres vinculados</h2>
-			<p class="mut">No hay ningún nombre vinculado.</p>
+			<h2 id="vinculados-t">{ textos.RevisionAgentesAutoriaLinked.T(ctx) }</h2>
+			<p class="mut">{ textos.RevisionAgentesAutoriaNingunVinculado.T(ctx) }</p>
 		</section>
 	}
 	for _, g := range vm.Vinculados {
 		<section class="seccion" id={ "vinculados-" + g.Slug } aria-labelledby={ "vinculados-t-" + g.Slug }>
 			<h2 id={ "vinculados-t-" + g.Slug }>
 				if len(vm.Vinculados) == 1 && len(vm.Orgs) <= 1 {
-					Nombres vinculados
+					{ textos.RevisionAgentesAutoriaLinked.T(ctx) }
 				} else {
-					Vinculados en { g.Name }
+					{ textos.RevisionAgentesAutoriaVinculadosEn.T(ctx, g.Name) }
 				}
 			</h2>
 			<form class="au-lote" method="post" hx-boost="false" action="/ajustes/autoria/nombres/quitar">
@@ -214,13 +215,13 @@ templ linkedNames(vm AutoriaVM) {
 							<label class="au-fila">
 								<input type="checkbox" name="nombre" value={ l.Name } checked?={ vm.marcada("vinculados", g.Slug) }/>
 								<b class="mono">{ l.Name }</b>
-								<span class="au-datos">cuenta como <a href={ templ.SafeURL("/u/" + l.Handle) }>{ "@" + l.Handle }</a></span>
+								<span class="au-datos">{ textos.RevisionAgentesAutoriaCuentaComo.T(ctx) } <a href={ templ.SafeURL("/u/" + l.Handle) }>{ "@" + l.Handle }</a></span>
 							</label>
 						</li>
 					}
 				</ul>
 				<div class="au-barra">
-					@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Quitar marcados", Type: "submit"})
+					@ui.Button(ui.ButtonProps{Variant: "secundario", Label: textos.RevisionAgentesAutoriaQuitarMarcados.T(ctx), Type: "submit"})
 				</div>
 			</form>
 		</section>
@@ -229,10 +230,10 @@ templ linkedNames(vm AutoriaVM) {
 
 templ emailAuthorship(vm AutoriaVM) {
 	<section class="seccion" aria-labelledby="correos-t">
-		<h2 id="correos-t">Correos de git</h2>
-		<p class="mut">Un cambio traído de git es tuyo si su autor usa un correo que tu cuenta tiene verificado.</p>
+		<h2 id="correos-t">{ textos.RevisionAgentesAutoriaCorreos.T(ctx) }</h2>
+		<p class="mut">{ textos.RevisionAgentesAutoriaCorreoTuyo.T(ctx) }</p>
 		if len(vm.Emails) == 0 {
-			<p class="mut">No tienes ningún correo verificado. Aparecen al entrar con un proveedor que lo confirma; se añade en <a href="/ajustes/seguridad">Seguridad</a>.</p>
+			<p class="mut">{ textos.RevisionAgentesAutoriaSinCorreos.T(ctx) } <a href="/ajustes/seguridad">{ textos.RevisionAgentesAutoriaSeguridad.T(ctx) }</a>.</p>
 		} else {
 			<ul class="filas" role="list">
 				for _, e := range vm.Emails {
@@ -241,9 +242,9 @@ templ emailAuthorship(vm AutoriaVM) {
 							<div>
 								<b>{ e.Email }</b>
 								<small>
-									{ vbase.Plural(int(e.Changes), "cambio importado", "cambios importados") }
+									{ textos.RevisionAgentesAutoriaImportados.T(ctx, int(e.Changes)) }
 									if e.Disowned {
-										· dijiste que no son tuyos
+										· { textos.RevisionAgentesAutoriaDijiste.T(ctx) }
 									}
 								</small>
 							</div>
@@ -253,10 +254,10 @@ templ emailAuthorship(vm AutoriaVM) {
 								<input type="hidden" name="correo" value={ e.Email }/>
 								if e.Disowned {
 									<input type="hidden" name="mio" value="si"/>
-									@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Volver a enlazar", Small: true, Type: "submit", Attrs: templ.Attributes{"aria-label": "Volver a enlazar los cambios de " + e.Email}})
+									@ui.Button(ui.ButtonProps{Variant: "secundario", Label: textos.RevisionAgentesAutoriaReenlazar.T(ctx), Small: true, Type: "submit", Attrs: templ.Attributes{"aria-label": textos.RevisionAgentesAutoriaReenlazarDe.T(ctx, e.Email)}})
 								} else {
 									<input type="hidden" name="mio" value="no"/>
-									@ui.Button(ui.ButtonProps{Variant: "fantasma", Label: "No son míos", Small: true, Type: "submit", Attrs: templ.Attributes{"aria-label": "Los cambios de " + e.Email + " no son míos"}})
+									@ui.Button(ui.ButtonProps{Variant: "fantasma", Label: textos.RevisionAgentesAutoriaNoMios.T(ctx), Small: true, Type: "submit", Attrs: templ.Attributes{"aria-label": textos.RevisionAgentesAutoriaNoMiosDe.T(ctx, e.Email)}})
 								}
 							</form>
 						</div>

@@ -260,3 +260,25 @@ func TestNombreEnVivoSegunLaOrganizacion(t *testing.T) {
 		}
 	}
 }
+
+// El formulario contesta por una organización que no se ve igual que por una que no existe.
+func TestFormularioNuevoSegunLaOrganizacion(t *testing.T) {
+	e := newEnv(t)
+	e.login(t)
+	e.withOnboarding(t)
+	if _, err := e.q.CreateOrg(context.Background(), store.CreateOrgParams{Slug: "reservada", Name: "Reservada SA", Private: true}); err != nil {
+		t.Fatal(err)
+	}
+	for path, form := range map[string]url.Values{
+		"/nuevo":           {"nombre": {"uno"}, "visibilidad": {"private"}},
+		"/nuevo/plantilla": {"nombre": {"uno"}, "visibilidad": {"private"}, "desde": {"equipo/nada"}},
+	} {
+		form.Set("org", "reservada")
+		got := e.cpost(t, path, form)
+		form.Set("org", "no-existe")
+		want := e.cpost(t, path, form)
+		if strings.Contains(body(got), "Reservada SA") || got.Code != want.Code {
+			t.Errorf("%s: %d (una que no existe: %d), con su nombre: %v", path, got.Code, want.Code, strings.Contains(body(got), "Reservada SA"))
+		}
+	}
+}

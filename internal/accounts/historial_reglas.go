@@ -43,7 +43,7 @@ var orgRuleActions = []string{audit.OrgRulesChanged, audit.OrgTokensCut, audit.F
 // RuleHistory son los hechos sobre las reglas de p, el más reciente primero. Quién puede verlos lo decide quien llama.
 func (s *Service) RuleHistory(ctx context.Context, org store.Organization, p store.Project) ([]RuleEvent, error) {
 	// Una dirección vieja puede ser de otra organización: se mira en mantenimiento y la consulta filtra por sus ids.
-	ctx = rls.Maintenance(ctx, "historial de reglas: atribuye la auditoría por el identificador del proyecto")
+	ctx = rls.Maintenance(ctx, "historial de reglas: atribuye la auditoría por el identificador del proyecto") // idioma: no, registro
 	// De qué proyecto es cada línea lo dice jighub_audit_proyecto_de: nunca solo el nombre, que otro pudo tener antes.
 	rows, err := s.pool.Query(ctx, `SELECT a.id, a.at, a.action, a.result, COALESCE(u.handle, ''), a.resource_kind = 'org', a.detail
 FROM audit_events a LEFT JOIN users u ON u.id = a.actor_id

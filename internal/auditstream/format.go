@@ -49,7 +49,7 @@ func encode(format, host string, events []event) (body []byte, contentType strin
 		}
 		return buf.Bytes(), "application/json", nil
 	}
-	return nil, "", fmt.Errorf("auditoría: formato desconocido %q", format)
+	return nil, "", fmt.Errorf("auditoría: formato desconocido %q", format) // idioma: no
 }
 
 // objectKey es el nombre del objeto de un lote. Depende solo de lo que lleva: un reintento reescribe el mismo.

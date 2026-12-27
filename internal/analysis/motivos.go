@@ -5,6 +5,9 @@ package analysis
 import (
 	"errors"
 	"slices"
+
+	"jighub/internal/idioma"
+	"jighub/internal/textos"
 )
 
 const (
@@ -22,23 +25,23 @@ const (
 var Causes = []string{CauseFalsePositive, CauseWontFix, CauseTests, CauseRisk, CauseOther}
 
 var (
-	ErrCause = errors.New("la categoría del descarte es false_positive, wont_fix, used_in_tests, accepted_risk u other")
-	ErrBatch = errors.New("marca entre 1 y 100 resultados")
+	ErrCause = errors.New("la categoría del descarte es false_positive, wont_fix, used_in_tests, accepted_risk u other") // idioma: no
+	ErrBatch = errors.New("marca entre 1 y 100 resultados")                                                              // idioma: no
 )
 
 // CauseName es la categoría como se lee.
-func CauseName(code string) string {
+func CauseName(code string) idioma.Texto {
 	switch code {
 	case CauseFalsePositive:
-		return "Falso positivo"
+		return textos.CodigoAnalisisFalsoPositivo
 	case CauseWontFix:
-		return "No se va a arreglar"
+		return textos.CodigoAnalisisNoSeArregla
 	case CauseTests:
-		return "Solo en pruebas"
+		return textos.CodigoAnalisisSoloPruebas
 	case CauseRisk:
-		return "Riesgo aceptado"
+		return textos.CodigoAnalisisRiesgoAceptado
 	}
-	return "Otro motivo"
+	return textos.CodigoAnalisisOtroMotivo
 }
 
 // cause da la categoría pedida; sin ninguna es «other».

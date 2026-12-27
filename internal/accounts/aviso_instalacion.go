@@ -10,7 +10,9 @@ import (
 	"jighub/internal/audit"
 	"jighub/internal/authz"
 	"jighub/internal/aviso"
+	"jighub/internal/idioma"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // El aviso de la instalación: solo quien la administra lo publica o lo quita, y cada cambio queda en la auditoría.
@@ -23,7 +25,7 @@ func (s *Service) mustAnnounce(ctx context.Context, c Caller) error {
 	if t := c.Actor.Token; t != nil && c.Actor.IsHuman() && t.Permissions[authz.InstanceManage] && !t.ListsProjects() {
 		c.Actor.Token = nil // c es una copia: la auditoría sigue apuntando el token
 	}
-	return s.mustAdmin(ctx, c, "aviso de la instalación")
+	return s.mustAdmin(ctx, c, "aviso de la instalación") // idioma: no, auditoría
 }
 
 // Announcement es el aviso guardado, esté o no a la vista; ok en false si no hay ninguno. Quien no administra la instalación
@@ -43,7 +45,7 @@ func (s *Service) PublishAnnouncement(ctx context.Context, c Caller, text string
 	}
 	text, err := aviso.Check(text, starts, ends, now)
 	if err != nil {
-		return invalid("%s", err)
+		return errVisto(KindInvalid, func(ctx context.Context) string { return idioma.Mensaje(ctx, err) })
 	}
 	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		if incident != nil {
@@ -52,7 +54,7 @@ func (s *Service) PublishAnnouncement(ctx context.Context, c Caller, text string
 				return err
 			}
 			if !found {
-				return invalid("Ese incidente no existe.")
+				return errFijo(KindInvalid, textos.OrgBErrNoIncidente)
 			}
 		}
 		by := c.Actor.ID

@@ -11,9 +11,11 @@ import (
 	"errors"
 	"regexp"
 	"regexp/syntax"
-	"strconv"
 	"strings"
 	"sync/atomic"
+
+	"jighub/internal/idioma"
+	"jighub/internal/textos"
 )
 
 // Options es lo que el usuario pidió buscar.
@@ -30,20 +32,32 @@ type Matcher struct {
 	Need *Need // lo que todo archivo con coincidencias contiene; nil si no se pudo deducir nada
 	// Literal es el texto buscado tal cual cuando no es regex; sirve para resaltar sin pasar por el motor.
 	Literal string
-	cost    int // instrucciones del programa: lo que cuesta cada byte que mira el motor
+	cost    int     // instrucciones del programa: lo que cuesta cada byte que mira el motor
+	opts    Options // lo pedido, para preguntar al segundo motor
 }
 
 // ErrEmpty es la consulta sin patrón.
-var ErrEmpty = errors.New("escribe qué buscar")
+var ErrEmpty = idioma.NuevoError(textos.CodigoBuscaEmpty)
 
-// SyntaxError es un patrón inválido, con una explicación en español y, si ayuda, una sugerencia.
+// SyntaxError es un patrón inválido, con una explicación y, si ayuda, una sugerencia. Reason y Hint van en español (los leen la API
+// y MCP); la web pide Explica.
 type SyntaxError struct {
-	Pattern string
-	Reason  string
-	Hint    string
+	Pattern          string
+	Reason           string
+	Hint             string
+	reasonEN, hintEN string
 }
 
 func (e *SyntaxError) Error() string { return e.Reason }
+
+// Explica es la explicación y la sugerencia en el idioma de ctx.
+func (e *SyntaxError) Explica(ctx context.Context) (reason, hint string) {
+	return enIdioma(ctx, e.Reason, e.reasonEN), enIdioma(ctx, e.Hint, e.hintEN)
+}
+
+func syntaxError(pattern string, reason func(context.Context) string, hint idioma.Texto) *SyntaxError {
+	return &SyntaxError{Pattern: pattern, Reason: reason(ctxES), reasonEN: reason(ctxEN), Hint: hint.En(idioma.ES), hintEN: hint.En(idioma.EN)}
+}
 
 // MaxPattern es el largo máximo del patrón en bytes.
 const MaxPattern = 500
@@ -65,7 +79,7 @@ func RegexOn() bool { return !regexOff.Load() }
 // cuando el patrón se rechaza. Sin hueco o sin cuota no se llega a mirar el patrón.
 func CompileFor(ctx context.Context, o Options) (*Matcher, error) {
 	if o.Regex && regexOff.Load() {
-		return nil, &SyntaxError{Pattern: o.Pattern, Reason: "Las expresiones regulares están apagadas en esta instalación.", Hint: "Busca como texto."}
+		return nil, syntaxError(o.Pattern, textos.CodigoBuscaRegexOff.T, textos.CodigoBuscaAsText)
 	}
 	done, err := turn(ctx)
 	if err != nil {
@@ -83,7 +97,7 @@ func Compile(o Options) (*Matcher, error) {
 		return nil, ErrEmpty
 	}
 	if len(p) > MaxPattern {
-		return nil, &SyntaxError{Pattern: p, Reason: "El patrón es demasiado largo (máximo " + strconv.Itoa(MaxPattern) + " caracteres)."}
+		return nil, syntaxError(p, func(ctx context.Context) string { return textos.CodigoBuscaPatternLong.T(ctx, MaxPattern) }, idioma.Texto{})
 	}
 	expr := p
 	if !o.Regex {
@@ -96,7 +110,7 @@ func Compile(o Options) (*Matcher, error) {
 		expr = `(?i)` + expr
 	}
 	// Primero lo que cuesta analizar, luego el tamaño sobre el árbol, y solo entonces se compila, una vez.
-	tooBig := &SyntaxError{Pattern: p, Reason: "La expresión es demasiado grande.", Hint: "Usa menos repeticiones como {100}, menos alternativas o menos clases Unicode."}
+	tooBig := syntaxError(p, textos.CodigoBuscaExprBig.T, textos.CodigoBuscaExprBigHint)
 	if o.Regex && parseTooCostly(expr) {
 		return nil, tooBig
 	}
@@ -105,7 +119,7 @@ func Compile(o Options) (*Matcher, error) {
 		return nil, explain(p, err)
 	}
 	// El motor es lineal en el texto y en el tamaño del programa: `(a{100}){10}` multiplica por mil cada byte del árbol.
-	m := &Matcher{cost: programSize(tree)}
+	m := &Matcher{cost: programSize(tree), opts: o}
 	if o.Regex && m.cost > maxProgram {
 		return nil, tooBig
 	}
@@ -123,56 +137,52 @@ func Compile(o Options) (*Matcher, error) {
 
 // explain traduce el error del motor de expresiones regulares.
 func explain(pattern string, err error) *SyntaxError {
-	out := &SyntaxError{Pattern: pattern, Reason: "La expresión regular no es válida."}
 	var se *syntax.Error
 	if !errors.As(err, &se) {
-		out.Reason = "La expresión regular no es válida: " + err.Error()
-		return out
+		why := err.Error()
+		return syntaxError(pattern, func(ctx context.Context) string { return textos.CodigoBuscaRegexBadWhy.T(ctx, why) }, idioma.Texto{})
 	}
 	frag := se.Expr
+	of := func(t idioma.Con1[string]) func(context.Context) string {
+		return func(ctx context.Context) string { return t.T(ctx, frag) }
+	}
+	reason, hint := textos.CodigoBuscaRegexBad.T, idioma.Texto{}
 	switch se.Code {
 	case syntax.ErrMissingParen:
-		out.Reason = "Falta cerrar un paréntesis."
-		out.Hint = "Para buscar un paréntesis literal escríbelo como \\( o \\)."
+		reason, hint = textos.CodigoBuscaParenOpen.T, textos.CodigoBuscaParenHint
 	case syntax.ErrUnexpectedParen:
-		out.Reason = "Hay un paréntesis de cierre que no abre nada."
-		out.Hint = "Para buscar un paréntesis literal escríbelo como \\( o \\)."
+		reason, hint = textos.CodigoBuscaParenClose.T, textos.CodigoBuscaParenHint
 	case syntax.ErrMissingBracket:
-		out.Reason = "Falta cerrar un corchete."
-		out.Hint = "Para buscar un corchete literal escríbelo como \\[ o \\]."
+		reason, hint = textos.CodigoBuscaBracketOpen.T, textos.CodigoBuscaBracketHint
 	case syntax.ErrMissingRepeatArgument:
-		out.Reason = "«" + frag + "» no tiene nada que repetir."
-		out.Hint = "Los operadores *, + y ? repiten lo anterior. Para buscarlos tal cual, escríbelos como \\*, \\+ o \\?."
+		reason, hint = of(textos.CodigoBuscaNothingRepeat), textos.CodigoBuscaRepeatHint
 	case syntax.ErrInvalidRepeatOp:
-		out.Reason = "Operador de repetición mal puesto: «" + frag + "»."
+		reason = of(textos.CodigoBuscaRepeatOp)
 	case syntax.ErrInvalidRepeatSize:
-		out.Reason = "El número de repeticiones «" + frag + "» es demasiado grande (el máximo es 1000)."
+		reason = of(textos.CodigoBuscaRepeatSize)
 	case syntax.ErrInvalidEscape:
-		out.Reason = "Secuencia con barra invertida no válida: «" + frag + "»."
+		reason = of(textos.CodigoBuscaEscape)
 		if strings.HasPrefix(frag, `\`) && len(frag) == 2 && frag[1] >= '1' && frag[1] <= '9' {
-			out.Reason = "RE2 no admite referencias hacia atrás como «" + frag + "»."
-			out.Hint = "Prueba con una búsqueda más simple; la sintaxis RE2 evita las expresiones que se vuelven lentas."
+			reason, hint = of(textos.CodigoBuscaBackref), textos.CodigoBuscaBackrefHint
 		}
 	case syntax.ErrTrailingBackslash:
-		out.Reason = "El patrón termina en una barra invertida sin nada después."
-		out.Hint = "Para buscar una barra invertida escríbela como \\\\."
+		reason, hint = textos.CodigoBuscaTrailing.T, textos.CodigoBuscaTrailingHint
 	case syntax.ErrInvalidCharRange:
-		out.Reason = "Rango de caracteres no válido: «" + frag + "»."
+		reason = of(textos.CodigoBuscaCharRange)
 	case syntax.ErrInvalidCharClass:
-		out.Reason = "Clase de caracteres no válida: «" + frag + "»."
+		reason = of(textos.CodigoBuscaCharClass)
 	case syntax.ErrInvalidPerlOp:
-		out.Reason = "Esa construcción no existe en RE2: «" + frag + "»."
-		out.Hint = "RE2 no tiene anticipación ni retroceso de lectura (?=, ?!, ?<=, ?<!). Sí admite (?i), (?:...) y (?P<nombre>...)."
+		reason, hint = of(textos.CodigoBuscaPerlOp), textos.CodigoBuscaPerlOpHint
 	case syntax.ErrInvalidNamedCapture:
-		out.Reason = "Nombre de grupo no válido: «" + frag + "»."
+		reason = of(textos.CodigoBuscaGroupName)
 	case syntax.ErrNestingDepth:
-		out.Reason = "Demasiados paréntesis anidados."
+		reason = textos.CodigoBuscaNesting.T
 	case syntax.ErrLarge:
-		out.Reason = "La expresión es demasiado grande."
+		reason = textos.CodigoBuscaExprBig.T
 	case syntax.ErrInvalidUTF8:
-		out.Reason = "El patrón tiene texto que no es UTF-8 válido."
+		reason = textos.CodigoBuscaNotUTF8.T
 	}
-	return out
+	return syntaxError(pattern, reason, hint)
 }
 
 // LooksLikeRegex dice si un texto buscado como literal tiene pinta de expresión regular (para sugerir activarla). Un paréntesis o un

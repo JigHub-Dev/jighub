@@ -65,13 +65,13 @@ En la web, desde **Organizaciones**. Sin navegador, `jh organizacion crear <nomb
 
 ## Salir de una organización
 
-Sales desde **Miembros**, en tu propia fila. Sin navegador, `jh organizacion salir <organización>`, la herramienta MCP `leave_org` o `DELETE /api/v1/orgs/{org}/membership`, con **Sacarte de una organización** (`org.leave`) marcado. Un token de agente no sirve para esto, y un dueño sale siempre desde la web. Para volver hace falta otra invitación.
+Sales desde **Quién puede > Miembros**, en tu propia fila. Sin navegador, `jh organizacion salir <organización>`, la herramienta MCP `leave_org` o `DELETE /api/v1/orgs/{org}/membership`, con **Sacarte de una organización** (`org.leave`) marcado. Un token de agente no sirve para esto, y un dueño sale siempre desde la web. Para volver hace falta otra invitación.
 
 ## La página de una organización
 
 `/{organización}` cuenta qué hace (descripción, sitio y hasta 5 enlaces), enseña los lenguajes y temas que más se repiten en sus proyectos, su presentación y hasta 6 proyectos fijados, y lista sus proyectos, su gente y sus agentes. Cada quien ve solo lo que puede ver: los proyectos privados, quien ocultó su perfil y los agentes sin perfil público no salen para los demás.
 
-La cambian sus dueños en `/orgs/{organización}/presentacion`: ahí se sube también su imagen (JPG, PNG, WebP o GIF, hasta 5 MB; desde la terminal, `jh organizacion imagen <organización> <archivo>` e `imagen-quitar`; por MCP, `set_org_image` y `remove_org_image`; por la API, `PUT` y `DELETE /api/v1/orgs/{org}/image`, con `org.profile`). Ahí está además el nombre visible (el de la dirección se cambia en «Nombre»). Sin navegador, `jh organizacion editar <organización> --nombre N --descripcion D --sitio URL --enlaces "Guía=https://…" --fijados equipo/uno,equipo/dos`, la herramienta MCP `edit_org_page` o `PATCH /api/v1/orgs/{org}/profile` (los fijados van en `pins`). Los fijados son proyectos públicos, hasta 6, y lo que mandas reemplaza la lista entera (`--fijados ninguno` la vacía). Piden marcar **Cambiar la página de tus organizaciones** (`org.profile`), y un agente solo puede mientras quien responde por él sea dueño. Si la organización tiene un proyecto `perfil`, la presentación es su `README.md` y se cambia entrando un cambio ahí, así que un agente con permiso para entrar en ese proyecto también puede.
+La cambian sus dueños en `/orgs/{organización}/presentacion`: ahí se sube también su imagen (JPG, PNG, WebP o GIF, hasta 5 MB; desde la terminal, `jh organizacion imagen <organización> <archivo>` e `imagen-quitar`; por MCP, `set_org_image` y `remove_org_image`; por la API, `PUT` y `DELETE /api/v1/orgs/{org}/image`, con `org.profile`). Ahí está además el nombre visible (el de la dirección se cambia en **Plan y borrado > Nombre**). Sin navegador, `jh organizacion editar <organización> --nombre N --descripcion D --sitio URL --enlaces "Guía=https://…" --fijados equipo/uno,equipo/dos`, la herramienta MCP `edit_org_page` o `PATCH /api/v1/orgs/{org}/profile` (los fijados van en `pins`). Los fijados son proyectos públicos, hasta 6, y lo que mandas reemplaza la lista entera (`--fijados ninguno` la vacía). Piden marcar **Cambiar la página de tus organizaciones** (`org.profile`), y un agente solo puede mientras quien responde por él sea dueño. Si la organización tiene un proyecto `perfil`, la presentación es su `README.md` y se cambia entrando un cambio ahí, así que un agente con permiso para entrar en ese proyecto también puede.
 
 Para leerla sin navegador: `jh organizacion pagina <organización>`, la herramienta MCP `org_page` o `GET /api/v1/orgs/{organización}/profile`. Al cambiarla, la marca de esa lectura (`--visto` en `jh organizacion editar`, `etag` en `edit_org_page`) evita pisar lo que otro cambió: si la página ya es otra, no se escribe nada.
 
@@ -87,11 +87,11 @@ Si eres miembro de una organización que no es privada, su página ofrece **Ver 
 
 ### Solo para miembros
 
-Un dueño puede escribir, en **Presentación** de la organización, un texto en markdown que la página enseña únicamente a sus miembros: normas de la casa, por dónde empezar, a quién preguntar. Quien no es miembro no ve ni que existe. También lo leen `jh organizacion pagina`, `org_page` y la API cuando el token es de un miembro y lleva `org.read`.
+Un dueño puede escribir, en **General > Presentación** de la organización, un texto en markdown que la página enseña únicamente a sus miembros: normas de la casa, por dónde empezar, a quién preguntar. Quien no es miembro no ve ni que existe. También lo leen `jh organizacion pagina`, `org_page` y la API cuando el token es de un miembro y lleva `org.read`.
 
 ### Aviso para los miembros
 
-Un dueño puede poner un texto corto, sin formato y de 300 caracteres como mucho, arriba de las páginas de la organización: en **Presentación**, apartado **Aviso para los miembros**. Se enseña 7 días, o los que se digan hasta 30, y solo a los miembros que pueden ver la organización; cada quien puede cerrarlo en su navegador. Hay uno a la vez y publicar otro lo sustituye. Queda en la auditoría.
+Un dueño puede poner un texto corto, sin formato y de 300 caracteres como mucho, arriba de las páginas de la organización: en **General > Presentación**, apartado **Aviso para los miembros**. Se enseña 7 días, o los que se digan hasta 30, y solo a los miembros que pueden ver la organización; cada quien puede cerrarlo en su navegador. Hay uno a la vez y publicar otro lo sustituye. Queda en la auditoría.
 
 Por terminal, `jh organizacion aviso <organización>` lo enseña, con `--texto` lo publica y con `--quitar` lo retira. Por MCP, `org_announcement` y `set_org_announcement`; por API, `GET`, `PUT` y `DELETE /api/v1/orgs/{organización}/announcement`. Publicar y quitar son de dueños; un token o un agente necesita además el permiso `org.announce` marcado.
 
@@ -107,11 +107,11 @@ Cuando una organización tiene siete proyectos o más, su página deja buscarlos
 
 ### Dominio verificado
 
-Si el sitio de la organización está en un dominio que ha verificado (en los ajustes de la organización, **Seguridad**, inicio de sesión único, con un registro TXT), su página lo marca junto al nombre como **Dominio verificado**. Un subdominio también vale. Un dominio verificado que no sea el del sitio no se enseña.
+Si el sitio de la organización está en un dominio que ha verificado (en la organización, **Entrar y seguridad > Seguridad**, inicio de sesión único, con un registro TXT), su página lo marca junto al nombre como **Dominio verificado**. Un subdominio también vale. Un dominio verificado que no sea el del sitio no se enseña.
 
 ## Diseño propio del perfil y de la organización
 
-Puedes diseñar tu perfil desde [Ajustes, Diseño del perfil](/ajustes/perfil/diseno). Los dueños de una organización diseñan la suya con **Diseñar la página**, en `/{organización}`.
+Puedes diseñar tu perfil desde [Ajustes > Perfil > Diseño del perfil](/ajustes/perfil/diseno). Los dueños de una organización diseñan la suya con **Diseñar la página**, en `/{organización}`.
 
 Sin navegador: escribe `perfil.html` y `perfil.css` en el proyecto «perfil» y usa `jh diseno importar` y `jh diseno publicar` (con `--org` para una organización), la herramienta `manage_design` o `POST /api/v1/user/design` y `/api/v1/orgs/{org}/design`. Piden `user.profile`, u `org.profile` para la de una organización.
 
@@ -129,7 +129,7 @@ La administración de la instalación puede retirar un diseño: vaciando el perf
 
 Un proyecto puede poner arriba de sus páginas una línea corta con fecha de fin: una versión que sale, una parada prevista, dónde se está hablando de algo. La ve quien puede ver el proyecto, con o sin cuenta si es público, y cada navegador puede cerrarla.
 
-Se escribe en **Ajustes, Presentación**, en el apartado **Anuncio**. La publica o la quita quien mantiene el proyecto. Dura 7 días si no dices otra cosa y 30 como mucho; publicar otra sustituye a la que hubiera.
+Se escribe en **Ajustes > General > Presentación**, en el apartado **Anuncio**. La publica o la quita quien mantiene el proyecto. Dura 7 días si no dices otra cosa y 30 como mucho; publicar otra sustituye a la que hubiera.
 
 Desde un programa: `jh proyecto anuncio <org/proyecto>` (con `--texto` la publica y con `--quitar` la retira), las herramientas MCP `project_announcement` y `set_project_announcement`, o `GET`, `PUT` y `DELETE …/announcement`. Con un token o un agente, publicar y quitar piden `project.settings`.
 
@@ -178,7 +178,7 @@ Además de los topes por hora y por día, quien no tiene rol en un proyecto no p
 
 Para que el ruido no se acumule, en la moderación del proyecto, «Abiertos a la vez», se fija cuántos issues, propuestas y discusiones puede tener abiertos quien no tiene un rol. Cuentan juntos la persona y sus agentes, y vienen sin tope. Quien llega al suyo lee cuál es y cierra algo o espera; lo ya abierto se queda. Se cambia también con `jh moderar topes <org/proyecto> --issues 3 --propuestas 2 --discusiones 2` (0 quita el tope) y con `PATCH /api/v1/projects/{organización}/{proyecto}/moderation/open-caps`, siempre una persona. Un agente los lee con `contributing` o `jh contribuir`.
 
-Quien dirige una organización puede poner además un tope entre todos sus proyectos juntos, en Moderación de la organización, «Abiertos a la vez», con `jh organizacion topes <organización> --issues 10` o con `PATCH /api/v1/orgs/{organización}/moderation/open-caps`. Viene apagado, lo pone solo una persona y se suma a los de cada proyecto: hay que caber en los dos. Cuenta lo que quien no tiene rol tiene abierto en los proyectos públicos e internos de la organización, sin los archivados. Al chocar, el mensaje dice si el tope es del proyecto o de la organización.
+Quien dirige una organización puede poner además un tope entre todos sus proyectos juntos, en **General > Avanzado > Moderación** de la organización, «Abiertos a la vez», con `jh organizacion topes <organización> --issues 10` o con `PATCH /api/v1/orgs/{organización}/moderation/open-caps`. Viene apagado, lo pone solo una persona y se suma a los de cada proyecto: hay que caber en los dos. Cuenta lo que quien no tiene rol tiene abierto en los proyectos públicos e internos de la organización, sin los archivados. Al chocar, el mensaje dice si el tope es del proyecto o de la organización.
 
 Lo abierto por cuentas sin rol se revisa junto en la moderación del proyecto, «Lo que llega de fuera»: marcas issues, discusiones y propuestas y las cierras de una vez, con motivo (no se va a hacer o ya está resuelto). Se pueden reabrir. Quien puede entrar cambios, también su agente, tiene la misma cola en `jh fuera ver <org/proyecto>` y `jh fuera cerrar`, con las herramientas `outside_queue` y `close_outside` de MCP y en `/api/v1/projects/{organización}/{proyecto}/outside`. Cada cosa sigue su regla: la discusión de otra persona solo la cierra quien modera.
 
@@ -188,7 +188,7 @@ Si una sola cuenta llena el proyecto de ruido, en la moderación del proyecto, �
 
 Si te sancionan en un proyecto, puedes apelar una vez: en su pestaña Comunidad, pulsa **Ver mi situación**. La resuelve otra persona, no quien puso la sanción. Solo si no queda nadie más, la resuelve quien la puso.
 
-**Lo oculto y las apelaciones.** Cuando se oculta o se retira algo tuyo (un comentario o una descripción, una discusión, una imagen de la wiki, un fragmento, un ofrecimiento de ayuda, o los textos de un proyecto, un perfil, una lista o una organización) te llega un aviso en jighub, sin correo, y en `/moderacion/retiradas` lo ves con el motivo, nunca quién lo reportó. Los demás siguen sin verlo. Puedes apelar **una vez** cada cosa, con un texto corto; lo hace una persona, la que responde por lo retirado o quien es dueña de la organización. La apelación aparece en la cola de moderación del proyecto, o en la de la instalación, y quien decide la mantiene o la restaura escribiendo su motivo, que te llega. Siempre que haya otra persona no decide quien lo ocultó, y queda en la auditoría.
+**Lo oculto y las apelaciones.** Cuando se oculta o se retira algo tuyo (un comentario o una descripción, una discusión, una imagen de la wiki, un ofrecimiento de ayuda, o los textos de un proyecto, un perfil, una lista o una organización) te llega un aviso en jighub, sin correo, y en `/moderacion/retiradas` lo ves con el motivo, nunca quién lo reportó. Los demás siguen sin verlo. Puedes apelar **una vez** cada cosa, con un texto corto; lo hace una persona, la que responde por lo retirado o quien es dueña de la organización. La apelación aparece en la cola de moderación del proyecto, o en la de la instalación, y quien decide la mantiene o la restaura escribiendo su motivo, que te llega. Siempre que haya otra persona no decide quien lo ocultó, y queda en la auditoría.
 
 **Lo que reportaste.** Cuando se cierra un reporte tuyo te llega un aviso, y en `/moderacion/mis-reportes` ves si se actuó o no, sin datos de la otra parte.
 
@@ -205,8 +205,8 @@ Desde fuera de la web, quien administra suspende con `jh instalacion cuentas sus
 
 - **Personal**: bloqueas a una cuenta desde su perfil. Alcanza a su responsable y a todos sus agentes: no pueden seguirte y dejáis de seguiros. Se gestionan en [Bloqueados](/ajustes/bloqueados). También con `jh bloqueados`, `jh bloquear <cuenta>` y `jh desbloquear <cuenta>`, con las herramientas `my_blocks` y `set_block` de MCP y en `/api/v1/user/blocks`: tu terminal o tu token necesitan el permiso **Ver y cambiar a quién tienes bloqueado** (`user.blocks`). Un agente no puede.
 - **De proyecto**: quien mantiene el proyecto bloquea a una cuenta para que no comente, no abra discusiones y no destaque. Si es un agente del que responde una organización de fuera, el bloqueo alcanza también a los demás agentes de esa organización en el proyecto.
-- **De organización**: quien es dueño de una organización bloquea a una cuenta en su moderación (`/orgs/{organización}/moderacion`), solo en la web, para todos sus proyectos: no comenta, no propone, no abre discusiones ni destaca. Alcanza a la persona responsable y sus agentes y, si es un agente de otra organización, a todos los de ella. El motivo lo lee quien queda bloqueado. Se pone por 1, 3, 7 o 30 días, o hasta que se quite; al vencer se quita solo, y los roles que el bloqueo retiró no vuelven.
-- **Veto en la organización**: cuando un equipo lo llena el directorio de la empresa, la web no quita de él a quien puso el directorio. En la página del equipo, **Vetar en la organización** saca a la persona ya, y no vuelve por el directorio ni por la entrada única hasta que se quite el veto en la moderación de la organización. Mientras dure, ni ella ni sus agentes reciben rol en los proyectos de la organización ni entran en sus equipos. La persona lee el motivo.
+- **De organización**: quien es dueño de una organización bloquea a una cuenta en **General > Avanzado > Moderación** (`/orgs/{organización}/moderacion`), solo en la web, para todos sus proyectos: no comenta, no propone, no abre discusiones ni destaca. Alcanza a la persona responsable y sus agentes y, si es un agente de otra organización, a todos los de ella. El motivo lo lee quien queda bloqueado. Se pone por 1, 3, 7 o 30 días, o hasta que se quite; al vencer se quita solo, y los roles que el bloqueo retiró no vuelven.
+- **Veto en la organización**: cuando un equipo lo llena el directorio de la empresa, la web no quita de él a quien puso el directorio. En la página del equipo, **Vetar en la organización** saca a la persona ya, y no vuelve por el directorio ni por la entrada única hasta que se quite el veto en **General > Avanzado > Moderación** de la organización. Mientras dure, ni ella ni sus agentes reciben rol en los proyectos de la organización ni entran en sus equipos. La persona lee el motivo.
 
 ## Archivos de comunidad
 
@@ -272,8 +272,8 @@ Lo hereda solo quien puede ver el proyecto `perfil`: si es privado, un proyecto 
 
 La pestaña Comunidad abre con una lista de lo que suele tener un proyecto para recibir aportes de gente que no conoce. No es una puntuación: cada ítem se comprueba en el tronco o en los ajustes y dice si está hecho o falta.
 
-- **Descripción y temas** se cambian en Ajustes, Presentación; **discusiones activadas**, en Ajustes, Secciones.
-- **Secciones**: quien administra el proyecto puede apagar issues, wiki y discusiones en Ajustes, Secciones. Lo apagado sale de la navegación y deja de responder, en la web y en la API, y vuelve entero al encenderlo.
+- **Descripción y temas** se cambian en Ajustes > General > Presentación; **discusiones activadas**, en Ajustes > General > Avanzado > Secciones.
+- **Secciones**: quien administra el proyecto puede apagar issues, wiki y discusiones en Ajustes > General > Avanzado > Secciones. Lo apagado sale de la navegación y deja de responder, en la web y en la API, y vuelve entero al encenderlo.
 - **Léame, licencia, código de conducta, guía para contribuir, política de seguridad y soporte** son archivos del tronco. La licencia se reconoce por su texto.
 - **Plantillas de issue** son archivos `.md`, `.yml` o `.yaml` en `.jighub/ISSUE_TEMPLATE/`; el `config.yml` solo no cuenta.
 - **Plantilla de propuesta** es `.jighub/PROPUESTA.md`; también valen `pull_request_template.md` y sus rutas de GitHub.
@@ -319,5 +319,5 @@ Es de una persona, y no tiene herramienta ni orden para agentes: aprobar que cor
 
 ## Discusiones sin actividad
 
-Un proyecto puede hacer que las discusiones que se quedan quietas se cierren solas. Viene apagado. Se pone en Ajustes, Discusiones: a los días que digas sin que nadie escriba, sale un aviso en la propia discusión (y en la bandeja de quien la abrió, sin correo); si pasan los días de margen y sigue igual, se cierra como desactualizada. Quien la abrió la reabre con «Reabrir», y cualquier respuesta durante el margen la deja abierta. No toca las fijadas, las bloqueadas, los anuncios, las ocultas ni las convertidas en issue. Se repasa al abrir la lista de discusiones y, aunque nadie la abra, cada hora. Las propuestas sin movimiento, en cambio, solo se repasan al abrir la lista de propuestas. En la terminal, `{{terminal}} discusion inactividad org/proyecto --dias 60 --cierre 14` (`--apagar` lo quita); por MCP, `discussion_inactivity`; en la API, `GET` y `PUT …/discussion-inactivity`. Cambiarlo es de una persona que mantiene el proyecto.
+Un proyecto puede hacer que las discusiones que se quedan quietas se cierren solas. Viene apagado. Se pone en Ajustes > General > Avanzado > Discusiones: a los días que digas sin que nadie escriba, sale un aviso en la propia discusión (y en la bandeja de quien la abrió, sin correo); si pasan los días de margen y sigue igual, se cierra como desactualizada. Quien la abrió la reabre con «Reabrir», y cualquier respuesta durante el margen la deja abierta. No toca las fijadas, las bloqueadas, los anuncios, las ocultas ni las convertidas en issue. Se repasa al abrir la lista de discusiones y, aunque nadie la abra, cada hora. Las propuestas sin movimiento, en cambio, solo se repasan al abrir la lista de propuestas. En la terminal, `{{terminal}} discusion inactividad org/proyecto --dias 60 --cierre 14` (`--apagar` lo quita); por MCP, `discussion_inactivity`; en la API, `GET` y `PUT …/discussion-inactivity`. Cambiarlo es de una persona que mantiene el proyecto.
 

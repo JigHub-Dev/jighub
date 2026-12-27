@@ -8,6 +8,9 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"jighub/internal/idioma"
+	"jighub/internal/textos"
 )
 
 // JIGHUB_DISK_FULL_FILE: el servidor crea ese archivo cuando su disco se llena y lo borra cuando baja (deploy/linux). Mientras
@@ -15,10 +18,10 @@ import (
 // que llega por HTTP; los trabajos de fondo lo miran). Entrar, leer, descargar, borrar y administrar siguen.
 
 // DiskFullMessage es lo que se le dice a quien pide algo de eso.
-const DiskFullMessage = "el servidor tiene el disco casi lleno: por ahora no se puede escribir ni subir nada; sí entrar, mirar y borrar. Vuelve a probar más tarde"
+const DiskFullMessage = "el servidor tiene el disco casi lleno: por ahora no se puede escribir ni subir nada; sí entrar, mirar y borrar. Vuelve a probar más tarde" // idioma: no, lo que reciben los programas; en la web, textos.OrgCDiscoLleno
 
 // ErrDiskFull es DiskFullMessage como error.
-var ErrDiskFull = errors.New(DiskFullMessage)
+var ErrDiskFull = idioma.NuevoError(textos.OrgCDiscoLleno)
 
 // diskEvery es cada cuánto la tarea de fondo vuelve a mirar el archivo.
 const diskEvery = 5 * time.Second

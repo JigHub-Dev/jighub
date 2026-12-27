@@ -3,6 +3,7 @@ package vcodigo
 import (
 	"strconv"
 
+	"jighub/internal/textos"
 	"jighub/internal/web/ui"
 	"jighub/internal/web/vistas/vbase"
 )
@@ -14,30 +15,30 @@ templ GlobalSymbolsPage(vm GlobalSymbolsVM) {
 		<div class="pagina pagina-busqueda">
 			<header class="pagina-cab">
 				<div>
-					<h1>Buscar definiciones</h1>
-					<p>Dónde está definida una función o un tipo, en los proyectos que puedes leer.</p>
+					<h1>{ textos.CodigoBuscaFindDefs.T(ctx) }</h1>
+					<p>{ textos.CodigoBuscaWhereDefined.T(ctx) }</p>
 				</div>
 			</header>
 			<form class="busq-form" action="/buscar/simbolos" method="get" role="search">
 				<div class="buscador buscador-grande">
-					<label class="sr" for="simbolo-q">Nombre de la definición</label>
+					<label class="sr" for="simbolo-q">{ textos.CodigoBuscaDefName.T(ctx) }</label>
 					@ui.Icon("search")
-					<input id="simbolo-q" class="entrada mono" type="search" name="q" value={ vm.Q } placeholder="Nombre de una función o un tipo…" minlength="2" maxlength="100" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="search"/>
-					<button type="submit" class="btn btn-primario">Buscar</button>
+					<input id="simbolo-q" class="entrada mono" type="search" name="q" value={ vm.Q } placeholder={ textos.CodigoBuscaDefHint.T(ctx) } minlength="2" maxlength="100" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="search"/>
+					<button type="submit" class="btn btn-primario">{ textos.CodigoBuscaSearch.T(ctx) }</button>
 				</div>
 				<div class="busq-opciones">
-					<label class="marca-fila"><input type="checkbox" name="prefijo" value="1" checked?={ vm.Prefix }/> <span>Solo los que empiezan así</span></label>
+					<label class="marca-fila"><input type="checkbox" name="prefijo" value="1" checked?={ vm.Prefix }/> <span>{ textos.CodigoBuscaOnlyPrefix.T(ctx) }</span></label>
 					<label class="marca-fila">
-						<span>Tipo</span>
+						<span>{ textos.CodigoBuscaKind.T(ctx) }</span>
 						<select class="entrada" name="tipo">
-							<option value="">Cualquiera</option>
+							<option value="">{ textos.CodigoBuscaAnyKind.T(ctx) }</option>
 							for _, k := range vm.Kinds {
 								<option value={ k.Value } selected?={ k.Selected }>{ k.Label }</option>
 							}
 						</select>
 					</label>
 				</div>
-				<p class="mut">¿Buscas texto? <a href="/buscar/codigo">Buscar código</a>.</p>
+				<p class="mut">{ textos.CodigoBuscaLookingText.T(ctx) } <a href="/buscar/codigo">{ textos.CodigoBuscaSearchCode.T(ctx) }</a>.</p>
 			</form>
 			if vm.Err != "" {
 				<div class="busq-error" role="alert">
@@ -61,7 +62,7 @@ templ GlobalSymbolsPage(vm GlobalSymbolsVM) {
 							<span class={ "sim-tipo", "sim-tipo-" + d.Kind }>{ d.KindLabel }</span>
 							<strong class="mono">{ d.Name }</strong>
 							if d.Scope != "" {
-								<span class="sim-ambito mut">en { d.Scope }</span>
+								<span class="sim-ambito mut">{ textos.CodigoBuscaInScope.T(ctx) } { d.Scope }</span>
 							}
 							<a class="mut" href={ templ.SafeURL(d.ProjectHref) }>{ d.Project }</a>
 							if d.Sig != "" {
@@ -72,7 +73,7 @@ templ GlobalSymbolsPage(vm GlobalSymbolsVM) {
 				</ul>
 				if len(vm.Skipped) > 0 {
 					<section>
-						<h2>Sin mirar</h2>
+						<h2>{ textos.CodigoBuscaNotChecked.T(ctx) }</h2>
 						<ul>
 							for _, x := range vm.Skipped {
 								<li><a href={ templ.SafeURL(x.SearchURL) }>{ x.Name }</a>: { x.Why }</li>
@@ -81,12 +82,12 @@ templ GlobalSymbolsPage(vm GlobalSymbolsVM) {
 					</section>
 				}
 				if vm.NextURL != "" || vm.FirstURL != "" {
-					<nav class="busq-pagina" aria-label="Más proyectos">
+					<nav class="busq-pagina" aria-label={ textos.CodigoBuscaMoreProjects.T(ctx) }>
 						if vm.FirstURL != "" {
-							<a class="btn btn-pequeno" href={ templ.SafeURL(vm.FirstURL) }>Desde el principio</a>
+							<a class="btn btn-pequeno" href={ templ.SafeURL(vm.FirstURL) }>{ textos.CodigoBuscaFromStart.T(ctx) }</a>
 						}
 						if vm.NextURL != "" {
-							<a class="btn btn-pequeno" href={ templ.SafeURL(vm.NextURL) } rel="next">Seguir en los siguientes proyectos</a>
+							<a class="btn btn-pequeno" href={ templ.SafeURL(vm.NextURL) } rel="next">{ textos.CodigoBuscaNextProjects.T(ctx) }</a>
 						}
 					</nav>
 				}

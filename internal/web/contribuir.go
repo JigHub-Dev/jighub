@@ -19,6 +19,7 @@ import (
 	"jighub/internal/onboarding"
 	"jighub/internal/proposals"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 	"jighub/internal/web/vistas/vcomunidad"
 )
@@ -62,7 +63,7 @@ func (s *Server) contribInfo(ctx context.Context, ref vbase.ProjectRef, tip uint
 	}
 	// Lo que falta aquí se toma del proyecto `perfil` de la organización, si quien mira lo puede ver (comunidad_estandares.go).
 	if info.Guide == nil || info.Conduct == "" || info.Security == "" || info.Support == "" {
-		for _, f := range cfileVMs(ref, s.communitySetOf(ctx, ref, u)) {
+		for _, f := range cfileVMsIn(ctx, ref, s.communitySetOf(ctx, ref, u)) {
 			if !f.Present || !f.Inherited {
 				continue
 			}
@@ -114,7 +115,7 @@ func dirOf(path string) string {
 
 func (s *Server) contribute(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	ctx := r.Context()
-	pg, err := s.projectPage(ctx, ref, u, "propuestas", "Cómo contribuir", vbase.Crumb{Label: "Propuestas", Href: ref.Base() + "/propuestas"}, vbase.Crumb{Label: "Cómo contribuir"})
+	pg, err := s.projectPage(ctx, ref, u, "propuestas", textos.ComunidadGenteComoContribuir.T(ctx), vbase.Crumb{Label: textos.ComunidadGentePropuestas.T(ctx), Href: ref.Base() + "/propuestas"}, vbase.Crumb{Label: textos.ComunidadGenteComoContribuir.T(ctx)})
 	if err != nil {
 		s.jigdFail(w, r, err)
 		return
@@ -135,7 +136,7 @@ func (s *Server) contribute(w http.ResponseWriter, r *http.Request, ref vbase.Pr
 	}
 	if u != nil {
 		if q, rep, err := s.com.QuotasOf(ctx, *u); err == nil {
-			vm.Quotas, vm.Rep, vm.MyQuota, vm.Level = q, rep, true, community.LevelLabel(rep.Level)
+			vm.Quotas, vm.Rep, vm.MyQuota, vm.Level = q, rep, true, community.LevelLabelIn(r.Context(), rep.Level)
 		}
 	}
 	vm.PathsPending = !s.ensurePaths(ctx, ref.Project, pg.Status.Tip)
@@ -148,15 +149,15 @@ func (s *Server) contribute(w http.ResponseWriter, r *http.Request, ref vbase.Pr
 	vm.Templates = s.proposalTemplates(ctx, ref, u, pg.Status.Tip)
 	slug := ref.Org.Slug + "/" + ref.Project.Slug
 	vm.API = strings.TrimRight(s.cfg.BaseURL, "/") + "/api/v1/projects/" + slug + "/proposals"
-	vm.Curl = contribCurl(vm.API, pg.Status.Tip)
+	vm.Curl = contribCurl(ctx, vm.API, pg.Status.Tip)
 	if remote := s.cfg.JigdRemoteURL(); s.jigFolders() && remote != "" {
 		// Sin el paso del instalador: /install.sh no lo sirve toda instalación propia.
-		vm.OtherMachine = onboarding.RemoteSteps(s.cfg.BaseURL, remote, ref.Base(), ref.Project.JigdProject)[2:4]
+		vm.OtherMachine = onboarding.RemoteStepsIn(ctx, s.cfg.BaseURL, remote, ref.Base(), ref.Project.JigdProject)[2:4]
 	}
 	if jhDir() != "" && !vbase.ReceiveOnly(ctx) {
-		vm.FromFolder = onboarding.ProposeSteps(s.cfg.BaseURL, slug)
+		vm.FromFolder = onboarding.ProposeStepsIn(ctx, s.cfg.BaseURL, slug)
 	}
-	vm.TokenHref = "/ajustes/tokens?" + url.Values{"nombre": {"Propuestas a " + slug}, "permiso": {string(authz.ProjectRead), string(authz.ProjectPropose)}, "proyecto": {slug}}.Encode()
+	vm.TokenHref = "/ajustes/tokens?" + url.Values{"nombre": {textos.ComunidadGentePropuestasA.T(ctx, slug)}, "permiso": {string(authz.ProjectRead), string(authz.ProjectPropose)}, "proyecto": {slug}}.Encode()
 	if op, org := s.visibleOrigin(ctx, ref.Project, u); op != nil && !s.jd.ReceiveOnly(ctx, op.JigdProject) {
 		vm.OriginName = org.Slug + "/" + op.Slug
 		vm.OriginHref = vbase.ProjectRef{Org: *org, Project: *op}.Base() + "/propuestas/nueva?derivado=" + slug
@@ -199,15 +200,15 @@ func (s *Server) contribute(w http.ResponseWriter, r *http.Request, ref vbase.Pr
 }
 
 // contribCurl es un ejemplo real de crear una propuesta con la API. El token va en una variable de entorno, nunca escrito.
-func contribCurl(api string, tip uint64) string {
+func contribCurl(ctx context.Context, api string, tip uint64) string {
 	return "curl -sS -X POST '" + api + "' \\\n" +
 		"  -H \"Authorization: Bearer $JIGHUB_TOKEN\" \\\n" +
 		"  -H 'Content-Type: application/json' \\\n" +
 		"  -d '{\n" +
-		"    \"title\": \"Corrige el enlace roto del README\",\n" +
-		"    \"body\": \"El enlace a la guía daba 404. Cierra #12.\",\n" +
+		"    \"title\": \"" + textos.ComunidadGenteCurlTitulo.T(ctx) + "\",\n" +
+		"    \"body\": \"" + textos.ComunidadGenteCurlCuerpo.T(ctx) + "\",\n" +
 		"    \"base_tx\": " + strconv.FormatUint(tip, 10) + ",\n" +
-		"    \"files\": [{\"path\": \"README.md\", \"content\": \"# Proyecto\\n\\nVer la [guía](docs/guia.md).\\n\"}]\n" +
+		"    \"files\": [{\"path\": \"README.md\", \"content\": \"" + textos.ComunidadGenteCurlContenido.T(ctx) + "\"}]\n" +
 		"  }'"
 }
 

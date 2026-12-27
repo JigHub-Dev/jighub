@@ -22,6 +22,7 @@ import (
 	"jighub/internal/congelacion"
 	"jighub/internal/conv"
 	"jighub/internal/horario"
+	"jighub/internal/idioma"
 	"jighub/internal/issues"
 	"jighub/internal/jigd"
 	"jighub/internal/notify"
@@ -29,7 +30,9 @@ import (
 	"jighub/internal/runners"
 	"jighub/internal/secciones"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/tokens"
+	"jighub/internal/topesagente"
 	"jighub/internal/vistazo"
 )
 
@@ -43,10 +46,10 @@ const (
 )
 
 // ErrNotMember: el detalle del enjambre es de los miembros.
-var ErrNotMember = errors.New("si el enjambre está listo lo ven los miembros del proyecto")
+var ErrNotMember = idioma.NuevoError(textos.OrgDReadyNotMember)
 
 // ErrHours: el plazo pedido no vale.
-var ErrHours = errors.New("las horas van de 1 a 48")
+var ErrHours = idioma.NuevoError(textos.OrgDReadyHoursRange)
 
 // Level dice cuánto pesa una cosa. Los valores son los de la API.
 type Level string
@@ -64,6 +67,61 @@ type Item struct {
 	Title string // una línea; puede llevar texto que escribió un agente
 	Fix   string // qué hacer
 	Path  string // dónde, desde la raíz del sitio
+
+	title, fix say // para escribir Title y Fix en otro idioma
+}
+
+// say escribe una frase en el idioma de ctx.
+type say = func(context.Context) string
+
+// enEspanol es el idioma de Title, Fix, Summary y Missing: los de la API.
+var enEspanol = idioma.Con(context.Background(), string(idioma.ES))
+
+// item escribe Title y Fix en español y guarda cómo escribirlos en otro idioma.
+func item(i Item, title, fix say) Item {
+	i.title, i.fix = title, fix
+	i.Title, i.Fix = title(enEspanol), fix(enEspanol)
+	return i
+}
+
+// TitleIn es Title en el idioma de ctx.
+func (i Item) TitleIn(ctx context.Context) string {
+	if i.title == nil {
+		return i.Title
+	}
+	return i.title(ctx)
+}
+
+// FixIn es Fix en el idioma de ctx.
+func (i Item) FixIn(ctx context.Context) string {
+	if i.fix == nil {
+		return i.Fix
+	}
+	return i.fix(ctx)
+}
+
+// sources son los nombres que puede llevar Missing, también los que anota el vistazo.
+var sources = []idioma.Texto{
+	textos.OrgDMissStop, textos.OrgDMissFreezes, textos.OrgDMissQueue, textos.OrgDMissBudgets, textos.OrgDMissBreaker,
+	textos.OrgDMissYourAgents, textos.OrgDMissOrgAgents, textos.OrgDMissTokens, textos.OrgDMissLimits, textos.OrgDMissHours,
+	textos.OrgDMissThresholds, textos.OrgDMissNotices, textos.OrgDMissJig, textos.OrgDMissWaitingRuns, textos.OrgDMissMachines,
+	textos.OrgDMissVerify, textos.OrgDMissBoard, textos.OrgDMissLandQueue, textos.OrgDMissApprovals, textos.OrgDMissOtherTrunks,
+	textos.OrgDMissQuestions, textos.OrgDMissDeploys, textos.OrgDMissTasks, textos.OrgDMissTrunk, textos.OrgDMissSnags,
+	textos.OrgDMissStallAlerts, textos.OrgDMissAgentSays,
+}
+
+// MissingIn es Missing en el idioma de ctx.
+func (r Report) MissingIn(ctx context.Context) []string {
+	out := slices.Clone(r.Missing)
+	for i, what := range out {
+		for _, t := range sources {
+			if t.En(idioma.ES) == what {
+				out[i] = t.T(ctx)
+				break
+			}
+		}
+	}
+	return out
 }
 
 // Report es la respuesta. Missing son las fuentes que no se pudieron leer: con alguna no se puede decir que esté listo.
@@ -93,21 +151,20 @@ func (r Report) Blockers() int {
 func (r Report) Ready() bool { return r.Blockers() == 0 && len(r.Missing) == 0 }
 
 // Summary es la respuesta en una frase.
-func (r Report) Summary() string {
+func (r Report) Summary() string { return r.SummaryIn(enEspanol) }
+
+// SummaryIn es Summary en el idioma de ctx.
+func (r Report) SummaryIn(ctx context.Context) string {
 	stops, rest := r.Blockers(), len(r.Items)-r.Blockers()
 	switch {
-	case stops == 1:
-		return "No está listo: hay 1 cosa que lo va a parar."
-	case stops > 1:
-		return "No está listo: hay " + strconv.Itoa(stops) + " cosas que lo van a parar."
+	case stops > 0:
+		return textos.OrgDReadyBlockers.T(ctx, stops)
 	case len(r.Missing) > 0:
-		return "Sin comprobar del todo: no se pudo leer " + strings.Join(r.Missing, ", ") + "."
-	case rest == 1:
-		return "Listo, con 1 cosa que conviene mirar."
-	case rest > 1:
-		return "Listo, con " + strconv.Itoa(rest) + " cosas que conviene mirar."
+		return textos.OrgDReadyUnchecked.T(ctx, strings.Join(r.MissingIn(ctx), ", "))
+	case rest > 0:
+		return textos.OrgDReadyWith.T(ctx, rest)
 	}
-	return "Todo listo para esta noche."
+	return textos.OrgDReadyAll.T(ctx)
 }
 
 // ParseHours lee las horas pedidas; vacío son DefaultHours.
@@ -190,12 +247,10 @@ func (g *gather) missing(what string, err error) {
 // project mira si el proyecto puede recibir trabajo y dice si se le puede preguntar a jig por él.
 func (g *gather) project() bool {
 	if g.p.ArchivedAt.Valid {
-		g.add(Item{Kind: "archived", Level: Stops, Title: "El proyecto está archivado: no entra ningún cambio",
-			Fix: "Desarchívalo en sus ajustes.", Path: g.base + "/ajustes"})
+		g.add(item(Item{Kind: "archived", Level: Stops, Path: g.base + "/ajustes"}, textos.OrgDArchived.T, textos.OrgDArchivedFix.T))
 	}
 	if g.p.JigdUnlinkedName != nil || g.p.JigdDoubtMs != nil {
-		g.add(Item{Kind: "unlinked", Level: Stops, Title: "El proyecto no tiene un enlace seguro con su código en jig",
-			Fix: "Quien es dueña de la organización decide en la web qué proyecto de jig es.", Path: g.base + "/ajustes"})
+		g.add(item(Item{Kind: "unlinked", Level: Stops, Path: g.base + "/ajustes"}, textos.OrgDUnlinked.T, textos.OrgDUnlinkedFix.T))
 		return false
 	}
 	return true
@@ -207,18 +262,20 @@ func (g *gather) halt() {
 		return
 	}
 	if err != nil {
-		g.missing("la parada", err)
+		g.missing(textos.OrgDMissStop.En(idioma.ES), err)
 		return
 	}
-	title := "El enjambre está parado"
-	if h.ByHandle != "" {
-		title += " por @" + h.ByHandle
+	title := func(ctx context.Context) string {
+		s := textos.OrgDHalted.T(ctx)
+		if h.ByHandle != "" {
+			s += textos.OrgDByWho.T(ctx, h.ByHandle)
+		}
+		if h.Reason != "" {
+			s += ": " + line(h.Reason)
+		}
+		return s
 	}
-	if h.Reason != "" {
-		title += ": " + line(h.Reason)
-	}
-	g.add(Item{Kind: "halted", Level: Stops, Title: title, Fix: "Reanúdalo en la pantalla Enjambre (pide los ajustes del proyecto).",
-		Path: g.base + "/enjambre"})
+	g.add(item(Item{Kind: "halted", Level: Stops, Path: g.base + "/enjambre"}, title, textos.OrgDHaltedFix.T))
 }
 
 func (g *gather) freeze() {
@@ -227,26 +284,30 @@ func (g *gather) freeze() {
 	}
 	windows, err := g.Freeze.List(g.ctx, g.p.ID)
 	if err != nil {
-		g.missing("las congelaciones", err)
+		g.missing(textos.OrgDMissFreezes.En(idioma.ES), err)
 		return
 	}
 	for _, w := range windows {
 		if !w.Ends.After(g.now) || !w.Starts.Before(g.until) {
 			continue
 		}
-		title := "Congelado " + w.Scope() + " hasta el " + congelacion.When(w.Ends)
-		if w.Starts.After(g.now) {
-			title = "Se congela " + w.Scope() + " el " + congelacion.When(w.Starts)
-		}
-		if w.Reason != "" {
-			title += ": " + line(w.Reason)
+		title := func(ctx context.Context) string {
+			s := ""
+			if w.Starts.After(g.now) {
+				s = textos.OrgDFreezesAt.T(ctx, w.ScopeIn(ctx), textos.EntregaACuando(ctx, w.Starts))
+			} else {
+				s = textos.OrgDFrozenUntil.T(ctx, w.ScopeIn(ctx), textos.EntregaACuando(ctx, w.Ends))
+			}
+			if w.Reason != "" {
+				s += ": " + line(w.Reason)
+			}
+			return s
 		}
 		level := Watch
 		if w.Trunk == "" || w.Trunk == congelacion.Principal {
 			level = Stops
 		}
-		g.add(Item{Kind: "frozen", Level: level, Title: title, Fix: "Quita o acorta la ventana, o abre un pase a quien deba entrar.",
-			Path: g.base + "/congelacion"})
+		g.add(item(Item{Kind: "frozen", Level: level, Path: g.base + "/congelacion"}, title, textos.OrgDFrozenFix.T))
 	}
 }
 
@@ -256,28 +317,30 @@ func (g *gather) queue() {
 	}
 	href := g.base + "/issues/cola"
 	if secciones.Off(g.p, secciones.Issues) {
-		g.add(Item{Kind: "queue_off", Level: Watch, Title: "Issues está apagado: no hay cola de la que tomar tareas",
-			Fix: "Si el enjambre reparte por la cola, enciende Issues en los ajustes.", Path: g.base + "/ajustes"})
+		g.add(item(Item{Kind: "queue_off", Level: Watch, Path: g.base + "/ajustes"}, textos.OrgDQueueOff.T, textos.OrgDQueueOffFix.T))
 		return
 	}
 	limits, err := g.Issues.QueueLimits(g.ctx, g.cp)
 	if err != nil {
-		g.missing("la cola", err)
+		g.missing(textos.OrgDMissQueue.En(idioma.ES), err)
 		return
 	}
 	if limits.Pause.On() {
-		title := "El reparto de la cola está pausado"
-		if limits.Pause.By != "" {
-			title += " por @" + limits.Pause.By
+		title := func(ctx context.Context) string {
+			s := textos.OrgDQueuePaused.T(ctx)
+			if limits.Pause.By != "" {
+				s += textos.OrgDByWho.T(ctx, limits.Pause.By)
+			}
+			if limits.Pause.Reason != "" {
+				s += ": " + line(limits.Pause.Reason)
+			}
+			return s
 		}
-		if limits.Pause.Reason != "" {
-			title += ": " + line(limits.Pause.Reason)
-		}
-		g.add(Item{Kind: "queue_paused", Level: Stops, Title: title, Fix: "Reanuda el reparto en «Cola de agentes».", Path: href})
+		g.add(item(Item{Kind: "queue_paused", Level: Stops, Path: href}, title, textos.OrgDQueuePausedFix.T))
 	}
 	items, err := g.Issues.Queue(g.ctx, g.cp)
 	if err != nil {
-		g.missing("la cola", err)
+		g.missing(textos.OrgDMissQueue.En(idioma.ES), err)
 		return
 	}
 	for _, i := range queueItems(items) {
@@ -289,20 +352,20 @@ func (g *gather) queue() {
 // queueItems dice qué tiene de malo la cola. La pausa va aparte: aquí se mira lo que habría al reanudar.
 func queueItems(list []issues.QueueItem) []Item {
 	if len(list) == 0 {
-		return []Item{{Kind: "queue_empty", Level: Stops, Title: "La cola está vacía: los agentes no tendrán de dónde tomar",
-			Fix: "Pon issues en la cola."}}
+		return []Item{item(Item{Kind: "queue_empty", Level: Stops}, textos.OrgDQueueEmpty.T, textos.OrgDQueueEmptyFix.T)}
 	}
 	type group struct {
-		kind, title, fix string
-		numbers          []int
+		kind       string
+		title, fix idioma.Texto
+		numbers    []int
 	}
 	groups := []*group{
-		{kind: "queue_unmatched", title: "ningún agente las puede tomar", fix: "Cambia su talla, nivel, carpetas o lo que piden saber, o las reglas del agente."},
-		{kind: "queue_exhausted", title: "agotaron sus intentos", fix: "Mira lo que se probó y pulsa «Devolver a la cola»."},
-		{kind: "queue_capped", title: "pasaron su tope de tokens o de tiempo", fix: "Sube el tope o vuelve a ponerlas en la cola."},
-		{kind: "queue_blocked", title: "están bloqueadas por otro issue abierto", fix: "Cierra o encola lo que las bloquea."},
-		{kind: "queue_asking", title: "esperan la respuesta a una pregunta", fix: "Contesta la pregunta."},
-		{kind: "queue_changed", title: "cambiaron de texto y no se reparten", fix: "Léelas y vuelve a ponerlas en la cola."},
+		{kind: "queue_unmatched", title: textos.OrgDWhyUnmatched, fix: textos.OrgDWhyUnmatchedFix},
+		{kind: "queue_exhausted", title: textos.OrgDWhyExhausted, fix: textos.OrgDWhyExhaustedFix},
+		{kind: "queue_capped", title: textos.OrgDWhyCapped, fix: textos.OrgDWhyCappedFix},
+		{kind: "queue_blocked", title: textos.OrgDWhyBlocked, fix: textos.OrgDWhyBlockedFix},
+		{kind: "queue_asking", title: textos.OrgDWhyAsking, fix: textos.OrgDWhyAskingFix},
+		{kind: "queue_changed", title: textos.OrgDWhyChanged, fix: textos.OrgDWhyChangedFix},
 	}
 	ready, taken := 0, 0
 	for _, i := range list {
@@ -336,32 +399,33 @@ func queueItems(list []issues.QueueItem) []Item {
 	var out []Item
 	switch {
 	case ready == 0 && taken == 0:
-		out = append(out, Item{Kind: "queue_nothing", Level: Stops, Title: "De lo que hay en la cola no se puede tomar nada",
-			Fix: "Arregla lo de abajo o pon tareas nuevas."})
+		out = append(out, item(Item{Kind: "queue_nothing", Level: Stops}, textos.OrgDQueueNothing.T, textos.OrgDQueueNothingFix.T))
 	case ready == 0:
-		out = append(out, Item{Kind: "queue_nothing_left", Level: Watch,
-			Title: "No queda nada libre en la cola: solo lo ya tomado (" + strconv.Itoa(taken) + ")", Fix: "Pon más tareas si quieres que sigan."})
+		out = append(out, item(Item{Kind: "queue_nothing_left", Level: Watch},
+			func(ctx context.Context) string { return textos.OrgDQueueNoneLeft.T(ctx, taken) }, textos.OrgDQueueNoneLeftFix.T))
 	}
 	for _, gr := range groups {
 		if n := len(gr.numbers); n > 0 {
-			title := "Tareas en la cola que " + gr.title + ": " + numbers(gr.numbers)
-			if n == 1 {
-				title = "1 tarea de la cola con problema (" + gr.title + "): " + numbers(gr.numbers)
+			title := func(ctx context.Context) string {
+				if n == 1 {
+					return textos.OrgDQueueGroupOne.T(ctx, gr.title.T(ctx), numbers(ctx, gr.numbers))
+				}
+				return textos.OrgDQueueGroup.T(ctx, gr.title.T(ctx), numbers(ctx, gr.numbers))
 			}
-			out = append(out, Item{Kind: gr.kind, Level: Watch, Title: title, Fix: gr.fix})
+			out = append(out, item(Item{Kind: gr.kind, Level: Watch}, title, gr.fix.T))
 		}
 	}
 	return out
 }
 
-func numbers(list []int) string {
+func numbers(ctx context.Context, list []int) string {
 	var out []string
 	for _, n := range list[:min(len(list), maxNumbers)] {
 		out = append(out, "#"+strconv.Itoa(n))
 	}
 	s := strings.Join(out, ", ")
 	if more := len(list) - maxNumbers; more > 0 {
-		s += " y " + strconv.Itoa(more) + " más"
+		s = textos.OrgDAndMore.T(ctx, s, more)
 	}
 	return s
 }
@@ -373,22 +437,27 @@ func (g *gather) budgets() {
 	}
 	states, err := g.Budgets.List(g.ctx, g.p)
 	if err != nil {
-		g.missing("los presupuestos", err)
+		g.missing(textos.OrgDMissBudgets.En(idioma.ES), err)
 		return
 	}
 	for _, s := range states {
-		who, agent := "del proyecto", ""
+		agent := ""
 		if s.Agent != nil {
-			who, agent = "de @"+s.Handle, s.Handle
+			agent = s.Handle
+		}
+		who := func(ctx context.Context) string {
+			if s.Agent != nil {
+				return textos.OrgDBudgetAgent.T(ctx, s.Handle)
+			}
+			return textos.OrgDBudgetProject.T(ctx)
 		}
 		switch {
 		case s.Stopped():
-			g.add(Item{Kind: "budget", Level: Stops, Agent: agent, Title: "Presupuesto de tokens " + who + " agotado: está frenado",
-				Fix: "Solo una persona levanta el freno, en «Gasto».", Path: g.base + "/gasto"})
+			g.add(item(Item{Kind: "budget", Level: Stops, Agent: agent, Path: g.base + "/gasto"},
+				func(ctx context.Context) string { return textos.OrgDBudgetOut.T(ctx, who(ctx)) }, textos.OrgDBudgetOutFix.T))
 		case s.Warning():
-			g.add(Item{Kind: "budget_low", Level: Watch, Agent: agent,
-				Title: "Presupuesto de tokens " + who + " casi agotado: lleva el " + strconv.Itoa(s.Percent()) + " %",
-				Fix:   "Súbelo antes de irte si no quieres que se frene a media noche.", Path: g.base + "/gasto"})
+			g.add(item(Item{Kind: "budget_low", Level: Watch, Agent: agent, Path: g.base + "/gasto"},
+				func(ctx context.Context) string { return textos.OrgDBudgetLow.T(ctx, who(ctx), s.Percent()) }, textos.OrgDBudgetLowFix.T))
 		}
 	}
 }
@@ -397,12 +466,12 @@ func (g *gather) budgets() {
 func (g *gather) breakers() {
 	rows, err := g.Q.BreakerStopsOpen(g.ctx, g.p.ID)
 	if err != nil {
-		g.missing("el cortacircuitos de la cola", err)
+		g.missing(textos.OrgDMissBreaker.En(idioma.ES), err)
 		return
 	}
 	for _, r := range rows {
-		g.add(Item{Kind: "breaker", Level: Stops, Agent: r.Agent, Title: "La cola no le da tareas a @" + r.Agent + ": le revirtieron demasiados cambios",
-			Fix: "Una persona con los ajustes lo vuelve a habilitar en la cola.", Path: g.base + "/issues/cola"})
+		g.add(item(Item{Kind: "breaker", Level: Stops, Agent: r.Agent, Path: g.base + "/issues/cola"},
+			func(ctx context.Context) string { return textos.OrgDBreaker.T(ctx, r.Agent) }, textos.OrgDBreakerFix.T))
 	}
 }
 
@@ -415,12 +484,12 @@ func (g *gather) agents() {
 	}
 	mine, err := g.Q.ListAgentsOfUser(g.ctx, &a.ID)
 	if err != nil {
-		g.missing("tus agentes", err)
+		g.missing(textos.OrgDMissYourAgents.En(idioma.ES), err)
 		return
 	}
 	ofOrg, err := g.Q.ListAgentsOfOrg(g.ctx, &g.p.OrgID)
 	if err != nil {
-		g.missing("los agentes de la organización", err)
+		g.missing(textos.OrgDMissOrgAgents.En(idioma.ES), err)
 		return
 	}
 	for _, agent := range append(mine, ofOrg...) {
@@ -429,7 +498,7 @@ func (g *gather) agents() {
 		}
 		responds, err := g.Authz.RespondsFor(g.ctx, a.ID, agent)
 		if err != nil {
-			g.missing("tus agentes", err)
+			g.missing(textos.OrgDMissYourAgents.En(idioma.ES), err)
 			return
 		}
 		if !responds || a.Token == nil && !g.Authz.Can(g.ctx, a, authz.AgentManage, authz.AgentRes(agent)) {
@@ -442,8 +511,7 @@ func (g *gather) agents() {
 		g.agent(agent)
 	}
 	if g.r.Agents == 0 {
-		g.add(Item{Kind: "no_agents", Level: Watch, Title: "Ningún agente tuyo tiene rol en este proyecto (los de otras personas no se miran aquí)",
-			Fix: "Si esperas que trabaje uno tuyo, dale un rol en el proyecto.", Path: "/ajustes/agentes"})
+		g.add(item(Item{Kind: "no_agents", Level: Watch, Path: "/ajustes/agentes"}, textos.OrgDNoAgentsHere.T, textos.OrgDNoAgentsHereFix.T))
 	}
 }
 
@@ -464,7 +532,7 @@ func (g *gather) here(agent store.User) bool {
 		}
 	}
 	if !errors.Is(err, pgx.ErrNoRows) {
-		g.missing("tus agentes", err)
+		g.missing(textos.OrgDMissYourAgents.En(idioma.ES), err)
 	}
 	return false
 }
@@ -478,18 +546,19 @@ func (g *gather) agentPath(a store.User) string {
 
 func (g *gather) agent(a store.User) {
 	path := g.agentPath(a)
-	stop := func(kind, title, fix string) {
-		g.add(Item{Kind: kind, Level: Stops, Agent: a.Handle, Title: title, Fix: fix, Path: path})
+	stop := func(kind string, title idioma.Con1[string], fix idioma.Texto) {
+		g.add(item(Item{Kind: kind, Level: Stops, Agent: a.Handle, Path: path},
+			func(ctx context.Context) string { return title.T(ctx, a.Handle) }, fix.T))
 	}
 	if a.QuarantinedAt.Valid {
-		stop("agent_quarantined", "@"+a.Handle+" está en cuarentena", "Lo decide la administración de la instalación.")
+		stop("agent_quarantined", textos.OrgDQuarantined, textos.OrgDQuarantinedFix)
 		return
 	}
 	if a.PausedAt.Valid {
-		stop("agent_paused", "@"+a.Handle+" está en pausa: no puede ni leer", "Quítale la pausa en su página.")
+		stop("agent_paused", textos.OrgDPaused, textos.OrgDPausedFix)
 	}
 	if a.HaltedAt.Valid {
-		stop("agent_halted", "@"+a.Handle+" está parado", "Reanúdalo en su página.")
+		stop("agent_halted", textos.OrgDStopped, textos.OrgDResumeFix)
 	}
 	if !a.PausedAt.Valid { // en pausa ningún token le deja nada: no se sabe cómo está el suyo
 		g.token(a, path)
@@ -500,23 +569,36 @@ func (g *gather) agent(a store.User) {
 	}
 	st, err := g.Limits.State(g.ctx, a.ID, a.Handle, g.Limits.Clock())
 	if err != nil {
-		g.missing("los topes", err)
+		g.missing(textos.OrgDMissLimits.En(idioma.ES), err)
 		return
 	}
+	reason := func(ctx context.Context) string { return limitReason(ctx, st) }
 	switch {
 	case st.Big != nil:
-		stop("agent_limit", st.Motivo(), "Reanúdalo en su página.")
+		g.add(item(Item{Kind: "agent_limit", Level: Stops, Agent: a.Handle, Path: path}, reason, textos.OrgDResumeFix.T))
 	case st.HourFull:
-		g.add(Item{Kind: "agent_limit_hour", Level: Watch, Agent: a.Handle, Title: st.Motivo(),
-			Fix: "Se quita solo; si esta noche va a necesitar más, sube su tope.", Path: path})
+		g.add(item(Item{Kind: "agent_limit_hour", Level: Watch, Agent: a.Handle, Path: path}, reason, textos.OrgDLimitHourFix.T))
 	}
+}
+
+// limitReason es st.Motivo en el idioma de ctx.
+func limitReason(ctx context.Context, st topesagente.State) string {
+	switch {
+	case idioma.Actual(ctx) == idioma.ES:
+		return st.Motivo()
+	case st.Big != nil:
+		return textos.OrgDLimitBig.T(ctx, st.Big.Tx, st.Big.Files, st.MaxFiles)
+	case st.HourFull:
+		return textos.OrgDLimitHour.T(ctx, st.PerHour, idioma.DiaHora(ctx, st.Until.Local()))
+	}
+	return ""
 }
 
 // token mira hasta cuándo tiene el agente un token que hoy le deje tomar tareas y entrar cambios aquí.
 func (g *gather) token(a store.User, path string) {
 	list, err := g.Q.ListTokensOfUser(g.ctx, a.ID)
 	if err != nil {
-		g.missing("los tokens", err)
+		g.missing(textos.OrgDMissTokens.En(idioma.ES), err)
 		return
 	}
 	ctx, res := authz.WithoutSession(g.ctx), authz.ProjectRes(g.p)
@@ -542,8 +624,11 @@ func (g *gather) token(a store.User, path string) {
 
 // tokenItems juzga los vencimientos: take y land son hasta cuándo puede tomar tareas y entrar cambios (cero: ahora no puede).
 func tokenItems(handle string, take, land, until time.Time) []Item {
-	item := func(kind string, level Level, title, fix string) []Item {
-		return []Item{{Kind: kind, Level: level, Agent: handle, Title: "@" + handle + " " + title, Fix: fix}}
+	one := func(kind string, level Level, title say, fix idioma.Texto) []Item {
+		return []Item{item(Item{Kind: kind, Level: level, Agent: handle}, title, fix.T)}
+	}
+	who := func(t idioma.Con1[string]) say {
+		return func(ctx context.Context) string { return t.T(ctx, handle) }
 	}
 	last := take
 	if land.After(last) {
@@ -551,25 +636,58 @@ func tokenItems(handle string, take, land, until time.Time) []Item {
 	}
 	switch {
 	case last.IsZero():
-		return item("agent_no_token", Stops, "no tiene un token vigente que sirva en este proyecto", "Créale un token en su página.")
+		return one("agent_no_token", Stops, who(textos.OrgDNoToken), textos.OrgDNoTokenFix)
 	case last.Before(until):
-		return item("agent_token_expires", Stops, "tiene un token que vence antes de la mañana, el "+stamp(last), "Renueva su token en su página.")
+		return one("agent_token_expires", Stops,
+			func(ctx context.Context) string { return textos.OrgDTokenExpires.T(ctx, handle, stamp(ctx, last)) }, textos.OrgDRenewTokenFix)
 	case land.IsZero():
-		return item("agent_cannot_land", Watch, "puede tomar tareas pero no entrar cambios", "Revisa su rol y los permisos de su token.")
+		return one("agent_cannot_land", Watch, who(textos.OrgDCannotLand), textos.OrgDCannotLandFix)
 	case land.Before(until):
-		return item("agent_token_expires", Stops, "deja de poder entrar cambios el "+stamp(land)+", antes de la mañana", "Renueva su token en su página.")
+		return one("agent_token_expires", Stops,
+			func(ctx context.Context) string { return textos.OrgDStopsLanding.T(ctx, handle, stamp(ctx, land)) }, textos.OrgDRenewTokenFix)
 	case take.Before(until):
-		return item("agent_cannot_take", Watch, "no puede tomar tareas de la cola toda la noche", "Dale a su token el permiso de comentar.")
+		return one("agent_cannot_take", Watch, who(textos.OrgDCannotTake), textos.OrgDCannotTakeFix)
 	}
 	return nil
 }
 
-func stamp(t time.Time) string { return t.UTC().Format("02/01 15:04") + " UTC" }
+func stamp(ctx context.Context, t time.Time) string {
+	if idioma.Actual(ctx) == idioma.ES {
+		return t.UTC().Format("02/01 15:04") + " UTC"
+	}
+	return t.UTC().Format("Jan 2, 15:04") + " UTC"
+}
+
+// whenIn es horario.When en el idioma de ctx.
+func whenIn(ctx context.Context, t time.Time) string {
+	if idioma.Actual(ctx) == idioma.ES {
+		return horario.When(t)
+	}
+	return fmt.Sprintf("%s (%s, UTC%s)", t.Format("Monday, January 2 at 15:04"), t.Location(), t.Format("-07:00"))
+}
+
+// scheduleIn es Schedule.String en el idioma de ctx.
+func scheduleIn(ctx context.Context, s horario.Schedule) string {
+	if idioma.Actual(ctx) == idioma.ES {
+		return s.String()
+	}
+	var days []string
+	for i := range 7 {
+		if d := time.Weekday((i + 1) % 7); s.Has(d) {
+			days = append(days, d.String())
+		}
+	}
+	hours := textos.OrgDHoursAllDay.T(ctx)
+	if s.From != s.To {
+		hours = textos.OrgDHoursRange.T(ctx, horario.Clock(s.From), horario.Clock(s.To))
+	}
+	return strings.Join(days, ", ") + " " + hours + " (" + s.Zone + ")"
+}
 
 func (g *gather) hours(a store.User, path string) {
 	s, err := horario.Load(g.ctx, g.Q, a.ID)
 	if err != nil {
-		g.missing("los horarios", err)
+		g.missing(textos.OrgDMissHours.En(idioma.ES), err)
 		return
 	}
 	if s == nil {
@@ -577,7 +695,7 @@ func (g *gather) hours(a store.User, path string) {
 	}
 	i, bad, err := hoursItem(a.Handle, *s, g.now, g.until)
 	if err != nil {
-		g.missing("los horarios", err)
+		g.missing(textos.OrgDMissHours.En(idioma.ES), err)
 		return
 	}
 	if bad {
@@ -592,39 +710,49 @@ func hoursItem(handle string, s horario.Schedule, now, until time.Time) (Item, b
 	if err != nil {
 		return Item{}, false, err
 	}
-	i := Item{Kind: "agent_hours", Level: Watch, Agent: handle, Fix: "Cambia su horario en su página si tiene que trabajar esta noche."}
+	i := Item{Kind: "agent_hours", Level: Watch, Agent: handle}
+	var title say
 	switch {
 	case starts.IsZero():
-		i.Level, i.Title = Stops, "El horario de @"+handle+" no cubre la noche: "+s.String()
+		i.Level = Stops
+		title = func(ctx context.Context) string { return textos.OrgDHoursNone.T(ctx, handle, scheduleIn(ctx, s)) }
 	case starts.After(now) && !stops.IsZero():
-		i.Title = "@" + handle + " solo puede trabajar desde el " + horario.When(starts) + " hasta el " + horario.When(stops)
+		title = func(ctx context.Context) string {
+			return textos.OrgDHoursWindow.T(ctx, handle, whenIn(ctx, starts), whenIn(ctx, stops))
+		}
 	case starts.After(now):
-		i.Title = "@" + handle + " no puede trabajar hasta el " + horario.When(starts)
+		title = func(ctx context.Context) string { return textos.OrgDHoursStarts.T(ctx, handle, whenIn(ctx, starts)) }
 	case !stops.IsZero():
-		i.Title = "@" + handle + " deja de poder trabajar el " + horario.When(stops)
+		title = func(ctx context.Context) string { return textos.OrgDHoursEnds.T(ctx, handle, whenIn(ctx, stops)) }
 	default:
 		return Item{}, false, nil
 	}
-	return i, true, nil
+	return item(i, title, textos.OrgDHoursFix.T), true, nil
 }
 
 // alerts avisa de las alertas de atasco apagadas: sin ellas nadie se entera de que se paró.
 func (g *gather) alerts() {
 	set, _, err := atasco.SettingsOf(g.ctx, g.Q, g.p.ID)
 	if err != nil {
-		g.missing("los umbrales de las alertas", err)
+		g.missing(textos.OrgDMissThresholds.En(idioma.ES), err)
 		return
 	}
-	var off []string
+	var off []idioma.Texto
 	if set.NoLandMinutes == 0 {
-		off = append(off, "«no entra nada»")
+		off = append(off, textos.OrgDAlertNoLand)
 	}
 	if set.RedMinutes == 0 {
-		off = append(off, "«rojo que dura»")
+		off = append(off, textos.OrgDAlertRed)
 	}
 	if len(off) > 0 {
-		g.add(Item{Kind: "alerts_off", Level: Watch, Title: "Alertas de atasco apagadas: " + strings.Join(off, " y "),
-			Fix: "Enciéndelas: sin ellas, un enjambre atascado no avisa.", Path: g.base + "/ajustes/alertas"})
+		title := func(ctx context.Context) string {
+			names := make([]string, len(off))
+			for i, t := range off {
+				names[i] = t.T(ctx)
+			}
+			return textos.OrgDAlertsOff.T(ctx, strings.Join(names, textos.OrgDAnd.T(ctx)))
+		}
+		g.add(item(Item{Kind: "alerts_off", Level: Watch, Path: g.base + "/ajustes/alertas"}, title, textos.OrgDAlertsOffFix.T))
 	}
 }
 
@@ -637,17 +765,16 @@ func (g *gather) notice() {
 	}
 	level, err := g.Q.GetSubscriptionLevel(g.ctx, store.GetSubscriptionLevelParams{UserID: a.ID, ProjectID: g.p.ID})
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-		g.missing("tus avisos", err)
+		g.missing(textos.OrgDMissNotices.En(idioma.ES), err)
 		return
 	}
 	if level == string(notify.LevelSilent) {
-		g.add(Item{Kind: "notice_muted", Level: Watch, Title: "Tienes este proyecto en silencio: no te llegarán sus avisos",
-			Fix: "Cambia cómo sigues el proyecto.", Path: "/ajustes/avisos"})
+		g.add(item(Item{Kind: "notice_muted", Level: Watch, Path: "/ajustes/avisos"}, textos.OrgDMuted.T, textos.OrgDMutedFix.T))
 		return
 	}
 	devices, err := g.Q.ListPushDevices(g.ctx, a.ID)
 	if err != nil {
-		g.missing("tus avisos", err)
+		g.missing(textos.OrgDMissNotices.En(idioma.ES), err)
 		return
 	}
 	var phones []store.PushDevice // los que sonarían si algo se para
@@ -662,7 +789,7 @@ func (g *gather) notice() {
 	}
 	prefs, err := g.Q.GetPrefs(g.ctx, a.ID)
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-		g.missing("tus avisos", err)
+		g.missing(textos.OrgDMissNotices.En(idioma.ES), err)
 		return
 	}
 	if err == nil && g.MailOn && prefs.EmailImmediate {
@@ -672,8 +799,7 @@ func (g *gather) notice() {
 		g.add(quietItem(from, to, g.now, g.MailOn))
 		return
 	}
-	g.add(Item{Kind: "no_notice", Level: Watch, Title: "No tienes ningún aviso encendido que te saque de la web: si algo se para, no te enteras",
-		Fix: "Enciende los avisos del teléfono o el correo enseguida.", Path: "/ajustes/avisos"})
+	g.add(item(Item{Kind: "no_notice", Level: Watch, Path: "/ajustes/avisos"}, textos.OrgDNoNotice.T, textos.OrgDNoNoticeFix.T))
 }
 
 // silence es el primer rato de [now, until) en el que todos esos dispositivos están en horas de silencio; from es cero si
@@ -701,25 +827,28 @@ func silence(devices []store.PushDevice, now, until time.Time) (from, to time.Ti
 
 // quietItem dice que el único aviso, el teléfono, calla parte de la noche: de from a to.
 func quietItem(from, to, now time.Time, mail bool) Item {
-	when := "entra en horas de silencio el " + horario.When(from) + ", hasta el " + horario.When(to)
-	if !from.After(now) {
-		when = "está en horas de silencio hasta el " + horario.When(to)
+	title := func(ctx context.Context) string {
+		when := ""
+		if from.After(now) {
+			when = textos.OrgDQuietStarts.T(ctx, whenIn(ctx, from), whenIn(ctx, to))
+		} else {
+			when = textos.OrgDQuietNow.T(ctx, whenIn(ctx, to))
+		}
+		return textos.OrgDQuietTitle.T(ctx, when)
 	}
-	fix := "Quita o acorta las horas de silencio del teléfono."
+	fix := textos.OrgDQuietFix
 	if mail {
-		fix = "Quita o acorta las horas de silencio del teléfono, o enciende el correo enseguida."
+		fix = textos.OrgDQuietFixMail
 	}
-	return Item{Kind: "notice_quiet", Level: Watch, Title: "Tu único aviso es el teléfono y " + when + ": lo que se pare en ese rato no suena hasta entonces",
-		Fix: fix, Path: "/ajustes/telefono"}
+	return item(Item{Kind: "notice_quiet", Level: Watch, Path: "/ajustes/telefono"}, title, fix.T)
 }
 
 // live es lo que ya pasa ahora: el vistazo (el tronco en rojo, lo que espera a una persona y lo atascado).
 func (g *gather) live() {
 	f, err := g.JD.Folders(g.ctx, g.p.JigdProject)
 	if err != nil {
-		g.missing("jig", err)
-		g.add(Item{Kind: "jig_down", Level: Stops, Title: "jig no contesta: no se puede entrar cambios ni ver el tronco",
-			Fix: "Comprueba que el servidor de jig esté en marcha.", Path: g.base + "/enjambre"})
+		g.missing(textos.OrgDMissJig.En(idioma.ES), err)
+		g.add(item(Item{Kind: "jig_down", Level: Stops, Path: g.base + "/enjambre"}, textos.OrgDJigDown.T, textos.OrgDJigDownFix.T))
 		return
 	}
 	v := g.Sources.Sources.Load(g.ctx, g.actor, g.p, g.cp, g.base, f.Folders)
@@ -728,58 +857,64 @@ func (g *gather) live() {
 			g.r.Missing = append(g.r.Missing, what)
 		}
 	}
-	for _, i := range vistaItems(v, g.base) {
+	for _, i := range vistaItems(g.ctx, v, g.base) {
 		g.add(i)
 	}
 }
 
 // waitingFix es qué hacer con cada cosa que espera a una persona.
-var waitingFix = map[vistazo.Kind]string{
-	vistazo.Question:   "Contéstala.",
-	vistazo.Approval:   "Apruébalo o recházalo.",
-	vistazo.HeldChange: "Decide si se deshace.",
-	vistazo.Deployment: "Da o niega el visto bueno.",
-	vistazo.Task:       "Aprueba la tarea o quítala.",
+var waitingFix = map[vistazo.Kind]idioma.Texto{
+	vistazo.Question:   textos.OrgDFixQuestion,
+	vistazo.Approval:   textos.OrgDFixApproval,
+	vistazo.HeldChange: textos.OrgDFixHeld,
+	vistazo.Deployment: textos.OrgDFixDeploy,
+	vistazo.Task:       textos.OrgDFixTask,
 }
 
 // vistaItems toma del vistazo lo que importa para la noche. Los topes y presupuestos se miran aparte, antes de que frenen.
-func vistaItems(v vistazo.View, base string) []Item {
+func vistaItems(ctx context.Context, v vistazo.View, base string) []Item {
 	var out []Item
 	for _, i := range v.Stuck {
 		switch i.Kind {
 		case vistazo.Red:
-			out = append(out, Item{Kind: "red", Level: Stops, Agent: i.Agent, Title: "El tronco está en rojo: " + i.Title,
-				Fix: "Que alguien lo tome: arreglarlo, revertirlo o repartirlo como tarea.", Path: i.Path})
+			out = append(out, item(Item{Kind: "red", Level: Stops, Agent: i.Agent, Path: i.Path},
+				func(ctx context.Context) string { return textos.OrgDTrunkRed.T(ctx, i.Title) }, textos.OrgDTrunkRedFix.T))
 		}
 	}
-	list := func(items []vistazo.Item, fix func(vistazo.Kind) string) {
+	list := func(items []vistazo.Item, fix func(vistazo.Kind) (idioma.Texto, bool)) {
 		n := 0
 		for _, i := range items {
-			how := fix(i.Kind)
-			if how == "" {
+			how, ok := fix(i.Kind)
+			if !ok {
 				continue
 			}
 			if n++; n > maxListed {
 				continue
 			}
-			out = append(out, Item{Kind: string(i.Kind), Level: Watch, Agent: i.Agent, Title: i.Kind.Label() + ": " + i.Title, Fix: how, Path: i.Path})
+			title := func(ctx context.Context) string {
+				return i.Kind.Label(ctx) + ": " + i.Title
+			}
+			out = append(out, item(Item{Kind: string(i.Kind), Level: Watch, Agent: i.Agent, Path: i.Path}, title, how.T))
 		}
 		if more := n - maxListed; more > 0 {
-			out = append(out, Item{Kind: "more", Level: Watch, Title: "Y " + strconv.Itoa(more) + " cosas más como estas", Fix: "Míralas en el enjambre.",
-				Path: base + "/enjambre"})
+			out = append(out, item(Item{Kind: "more", Level: Watch, Path: base + "/enjambre"},
+				func(ctx context.Context) string { return textos.OrgDMoreLikeThese.T(ctx, more) }, textos.OrgDSeeSwarm.T))
 		}
 	}
-	list(v.Waiting, func(k vistazo.Kind) string { return waitingFix[k] })
-	list(v.Stuck, func(k vistazo.Kind) string {
+	list(v.Waiting, func(k vistazo.Kind) (idioma.Texto, bool) {
+		t, ok := waitingFix[k]
+		return t, ok
+	})
+	list(v.Stuck, func(k vistazo.Kind) (idioma.Texto, bool) {
 		switch k {
 		case vistazo.Stalled, vistazo.NoSignal:
-			return "Mira si su agente sigue vivo; si no, suelta su tarea."
+			return textos.OrgDFixStalled, true
 		case vistazo.SaysStuck:
-			return "Mándale un recado o desbloquéalo."
+			return textos.OrgDFixSaysStuck, true
 		case vistazo.QueueStuck, vistazo.Blocked, vistazo.Alert:
-			return "Míralo y destrábalo antes de irte."
+			return textos.OrgDFixStuck, true
 		}
-		return ""
+		return idioma.Texto{}, false
 	})
 	return out
 }
@@ -791,7 +926,7 @@ func (g *gather) machines() {
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
 	case err != nil:
-		g.missing("las ejecuciones en espera", err)
+		g.missing(textos.OrgDMissWaitingRuns.En(idioma.ES), err)
 		return
 	default:
 		waiting = int(row.Waiting)
@@ -802,7 +937,7 @@ func (g *gather) machines() {
 	}
 	fleet, ferr := runners.TestersOf(g.Q).Fleet(g.ctx, g.p, live, err == nil, g.now)
 	if ferr != nil {
-		g.missing("las máquinas", ferr)
+		g.missing(textos.OrgDMissMachines.En(idioma.ES), ferr)
 		return
 	}
 	online := len(fleet.Others)
@@ -818,14 +953,13 @@ func (g *gather) machines() {
 }
 
 func machineItem(online, registered, waiting int) (Item, bool) {
-	const fix = "Enciende el ejecutor de la máquina o revisa su conexión."
 	switch {
 	case online > 0:
 	case waiting > 0:
-		return Item{Kind: "machines", Level: Stops, Fix: fix,
-			Title: fmt.Sprintf("Ejecuciones esperando máquina: %d, y ninguna máquina da señales", waiting)}, true
+		return item(Item{Kind: "machines", Level: Stops},
+			func(ctx context.Context) string { return textos.OrgDMachinesWaiting.T(ctx, waiting) }, textos.OrgDMachinesFix.T), true
 	case registered > 0:
-		return Item{Kind: "machines_quiet", Level: Watch, Fix: fix, Title: "Ninguna máquina del proyecto da señales"}, true
+		return item(Item{Kind: "machines_quiet", Level: Watch}, textos.OrgDMachinesQuiet.T, textos.OrgDMachinesFix.T), true
 	}
 	return Item{}, false
 }

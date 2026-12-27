@@ -17,7 +17,6 @@ import (
 	"net/url"
 	"path"
 	"slices"
-	"strconv"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -25,9 +24,11 @@ import (
 	"github.com/google/uuid"
 
 	"jighub/internal/gallery"
+	"jighub/internal/idioma"
 	"jighub/internal/md"
 	"jighub/internal/quota"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/wiki"
 )
 
@@ -71,8 +72,59 @@ type wikiArchive struct {
 	out    WikiZipResult     // lo que ya se sabe que no entra
 }
 
-func zipRefused(msg string) error {
-	return &wiki.Error{Status: http.StatusUnprocessableEntity, Msg: msg + " No se trajo nada."}
+func zipRefused(say textos.EntregaAFrase) error {
+	return &wiki.Error{Status: http.StatusUnprocessableEntity, Msg: zipNothing(say).ES()}
+}
+
+// zipNothing añade a un «no» del zip que no se trajo nada.
+func zipNothing(say textos.EntregaAFrase) textos.EntregaAFrase {
+	return func(ctx context.Context) string { return say(ctx) + textos.EntregaFZipNada.T(ctx) }
+}
+
+// zipTooBig y los demás son los «no» del zip con una cifra.
+func zipTooBig(ctx context.Context) string { return textos.EntregaFZipPasa.T(ctx, WikiZipMax>>20) }
+
+func zipTooManyRecords(n int) textos.EntregaAFrase {
+	return func(ctx context.Context) string { return textos.EntregaFZipDemasiados.T(ctx, n) }
+}
+
+func zipTooManyFiles(ctx context.Context) string { return textos.EntregaFZipMasDe.T(ctx, wikiZipFiles) }
+
+// zipRefusalIn pasa al idioma de quien subió el zip un «no» de readWikiArchive, que va escrito en español. ImportWikiZip
+// solo lo llama la web.
+func zipRefusalIn(ctx context.Context, err error) error {
+	var we *wiki.Error
+	if !errors.As(err, &we) {
+		return err
+	}
+	for _, say := range []textos.EntregaAFrase{zipNothing(textos.EntregaFZipMalo.T), zipNothing(textos.EntregaFZipRuta.T), zipNothing(textos.EntregaFZipCifrado.T),
+		zipNothing(textos.EntregaFZipSinPaginas.T), zipNothing(zipTooManyRecords(int(wikiZipRecords))), zipNothing(zipTooManyFiles), zipTooBig} {
+		if we.Msg == say.ES() {
+			return &wiki.Error{Status: we.Status, Msg: say(ctx)}
+		}
+	}
+	return err
+}
+
+// zipResultIn pasa al idioma de ctx por qué quedó fuera cada cosa que readWikiArchive ya descartó.
+func zipResultIn(ctx context.Context, out WikiZipResult) WikiZipResult {
+	es := textos.EntregaAES()
+	why := map[string]string{}
+	for _, t := range []idioma.Texto{textos.EntregaFZipEnlace, textos.EntregaFZipDanado, textos.EntregaFZipPagina, textos.EntregaFZipUTF8, textos.EntregaFZipVaciaF} {
+		why[t.T(es)] = t.T(ctx)
+	}
+	why[textos.EntregaFZipNoCabe.T(es, wiki.MaxPages)] = textos.EntregaFZipNoCabe.T(ctx, wiki.MaxPages)
+	for i := range out.Skipped {
+		if said, ok := why[out.Skipped[i].Why]; ok {
+			out.Skipped[i].Why = said
+		}
+	}
+	for i, left := range out.Left {
+		if name, ok := strings.CutSuffix(left, ": "+textos.EntregaFZipEnlace.T(es)); ok {
+			out.Left[i] = name + ": " + textos.EntregaFZipEnlace.T(ctx)
+		}
+	}
+	return out
 }
 
 // checkZipEnd mira el final del zip antes de dárselo a archive/zip, que carga el índice entero en memoria. Sin zip64, con el
@@ -83,7 +135,7 @@ func checkZipEnd(r io.ReaderAt, size int64) error {
 
 // checkZipEndMax es checkZipEnd con otros topes de entradas y de índice.
 func checkZipEndMax(r io.ReaderAt, size int64, maxRecords, maxIndex uint32) error {
-	bad := zipRefused("Eso no es un zip, o está dañado.")
+	bad := zipRefused(textos.EntregaFZipMalo.T)
 	n := min(size, 22+0xFFFF)
 	if n < 22 {
 		return bad
@@ -103,7 +155,7 @@ func checkZipEndMax(r io.ReaderAt, size int64, maxRecords, maxIndex uint32) erro
 		return bad
 	}
 	if uint32(records) > maxRecords || dirSize > maxIndex {
-		return zipRefused("El zip lleva demasiados archivos (como mucho " + strconv.Itoa(int(maxRecords)) + ").")
+		return zipRefused(zipTooManyRecords(int(maxRecords)))
 	}
 	return nil
 }
@@ -181,14 +233,14 @@ func readZipFile(f *zip.File, max int) ([]byte, error) {
 // readWikiArchive abre y comprueba el zip: las páginas con su texto y las imágenes que hay.
 func readWikiArchive(r io.ReaderAt, size int64) (*wikiArchive, error) {
 	if size > WikiZipMax {
-		return nil, &wiki.Error{Status: http.StatusRequestEntityTooLarge, Msg: "El zip pasa de " + strconv.Itoa(WikiZipMax>>20) + " MiB. Pártelo en varios: lo que ya esté no se duplica."}
+		return nil, &wiki.Error{Status: http.StatusRequestEntityTooLarge, Msg: zipTooBig(textos.EntregaAES())}
 	}
 	if err := checkZipEnd(r, size); err != nil {
 		return nil, err
 	}
 	zr, err := zip.NewReader(r, size)
 	if err != nil {
-		return nil, zipRefused("Eso no es un zip, o está dañado.")
+		return nil, zipRefused(textos.EntregaFZipMalo.T)
 	}
 	a := &wikiArchive{native: zr.Comment == wiki.ZipMark, images: map[string]*zip.File{}, asFile: map[string]string{}}
 	var files []*zip.File
@@ -196,21 +248,21 @@ func readWikiArchive(r io.ReaderAt, size int64) (*wikiArchive, error) {
 	seen := 0
 	for _, f := range zr.File {
 		if !safeZipName(f.Name) {
-			return nil, zipRefused("El zip lleva una ruta que se sale de su sitio.")
+			return nil, zipRefused(textos.EntregaFZipRuta.T)
 		}
 		if strings.HasSuffix(f.Name, "/") || hiddenZipName(f.Name) {
 			continue
 		}
 		if seen++; seen > wikiZipFiles {
-			return nil, zipRefused("El zip lleva más de " + strconv.Itoa(wikiZipFiles) + " archivos.")
+			return nil, zipRefused(zipTooManyFiles)
 		}
 		switch {
 		case f.Mode()&fs.ModeSymlink != 0:
-			a.out.leave(f.Name, "es un enlace simbólico")
+			a.out.leave(f.Name, textos.EntregaFZipEnlace.T(textos.EntregaAES()))
 		case !zipIsPage(f.Name) && !zipIsImage(f.Name):
 			a.out.leave(f.Name, "")
 		case f.Flags&1 != 0 || f.Method != zip.Deflate && f.Method != zip.Store:
-			return nil, zipRefused("El zip usa un cifrado o una compresión que no se admite.")
+			return nil, zipRefused(textos.EntregaFZipCifrado.T)
 		default:
 			files, names = append(files, f), append(names, f.Name)
 		}
@@ -239,15 +291,15 @@ func readWikiArchive(r io.ReaderAt, size int64) (*wikiArchive, error) {
 		body = bytes.TrimPrefix(body, []byte("\ufeff"))
 		switch {
 		case err != nil:
-			skip("no se pudo leer: el zip está dañado ahí")
+			skip(textos.EntregaFZipDanado.T(textos.EntregaAES()))
 		case len(body) > wiki.MaxBody:
-			skip("pasa de 256 KiB")
+			skip(textos.EntregaFZipPagina.T(textos.EntregaAES()))
 		case !utf8.Valid(body) || bytes.IndexByte(body, 0) >= 0:
-			skip("no es texto UTF-8")
+			skip(textos.EntregaFZipUTF8.T(textos.EntregaAES()))
 		case len(bytes.TrimSpace(body)) == 0:
-			skip("está vacía")
+			skip(textos.EntregaFZipVaciaF.T(textos.EntregaAES()))
 		case len(a.pages) >= wiki.MaxPages || text+len(body) > maxWikiBytes:
-			skip("no cabe: la wiki admite " + strconv.Itoa(wiki.MaxPages) + " páginas")
+			skip(textos.EntregaFZipNoCabe.T(textos.EntregaAES(), wiki.MaxPages))
 		default:
 			text += len(body)
 			a.pages = append(a.pages, SourcePage{Path: key, Title: title, Body: string(body)})
@@ -342,12 +394,12 @@ func ImportWikiZip(ctx context.Context, svc *wiki.Service, p store.Project, who 
 	defer release()
 	a, err := readWikiArchive(r, size)
 	if err != nil {
-		return WikiZipResult{}, err
+		return WikiZipResult{}, zipRefusalIn(ctx, err)
 	}
-	out := a.out
+	out := zipResultIn(ctx, a.out)
 	if len(a.pages) == 0 {
 		if len(out.Skipped) == 0 {
-			return out, zipRefused("El zip no lleva ninguna página en Markdown (.md).")
+			return out, zipRefusalIn(ctx, zipRefused(textos.EntregaFZipSinPaginas.T))
 		}
 		return out, nil
 	}
@@ -356,7 +408,7 @@ func ImportWikiZip(ctx context.Context, svc *wiki.Service, p store.Project, who 
 	drafts := make([]wiki.Draft, len(a.pages))
 	for i, pg := range a.pages {
 		known[wikiKey(pg.Path)] = titles[i]
-		drafts[i] = wiki.Draft{Title: titles[i], Body: pg.Body, Note: "Traída de un archivo"}
+		drafts[i] = wiki.Draft{Title: titles[i], Body: pg.Body, Note: "Traída de un archivo"} // idioma: no, se guarda en la historia de la página
 	}
 	for i, pg := range a.pages { // en la wiki de GitHub se nombra por el archivo, esté en la carpeta que esté
 		if k := wikiKey(path.Base(pg.Path)); known[k] == "" {
@@ -370,7 +422,7 @@ func ImportWikiZip(ctx context.Context, svc *wiki.Service, p store.Project, who 
 		}
 		stored[name] = "" // cada archivo se intenta una vez
 		if total >= wikiZipPictures {
-			out.leave(name, "son más de "+strconv.Itoa(wikiZipPictures)+" imágenes y archivos")
+			out.leave(name, textos.EntregaFZipImagenes.T(ctx, wikiZipPictures))
 			return "", nil
 		}
 		fileName, isFile := a.asFile[name]
@@ -380,11 +432,11 @@ func ImportWikiZip(ctx context.Context, svc *wiki.Service, p store.Project, who 
 		}
 		data, err := readZipFile(a.images[name], limit)
 		if err != nil {
-			out.leave(name, "no se pudo leer")
+			out.leave(name, textos.EntregaFZipNoLeido.T(ctx))
 			return "", nil
 		}
 		if sum += len(data); sum > wikiZipPictureSum {
-			out.leave(name, "las imágenes y los archivos pasan de 100 MiB")
+			out.leave(name, textos.EntregaFZipSuma.T(ctx))
 			return "", nil
 		}
 		var id uuid.UUID
@@ -392,10 +444,10 @@ func ImportWikiZip(ctx context.Context, svc *wiki.Service, p store.Project, who 
 		if isFile {
 			switch {
 			case len(data) > wikiZipFileMax:
-				out.leave(name, "el archivo pasa de "+strconv.Itoa(wikiZipFileMax>>20)+" MiB")
+				out.leave(name, textos.EntregaFZipArchivoPasa.T(ctx, wikiZipFileMax>>20))
 				return "", nil
 			case len(data) == 0:
-				out.leave(name, "está vacío")
+				out.leave(name, textos.EntregaFZipVacio.T(ctx))
 				return "", nil
 			}
 			id, added, err = svc.ImportFile(ctx, p, who, fileName, data)
@@ -404,7 +456,7 @@ func ImportWikiZip(ctx context.Context, svc *wiki.Service, p store.Project, who 
 			var bad gallery.UploadError
 			switch {
 			case errors.As(perr, &bad), errors.Is(perr, gallery.ErrBroken):
-				out.leave(name, perr.Error())
+				out.leave(name, idioma.Mensaje(ctx, perr))
 				return "", nil
 			case perr != nil:
 				return "", perr
@@ -415,7 +467,7 @@ func ImportWikiZip(ctx context.Context, svc *wiki.Service, p store.Project, who 
 		var over *quota.Exceeded
 		switch {
 		case errors.As(err, &over), errors.Is(err, wiki.ErrImagesFull):
-			out.leave(name, err.Error())
+			out.leave(name, idioma.Mensaje(ctx, err))
 			return "", nil
 		case err != nil:
 			return "", err

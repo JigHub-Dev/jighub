@@ -21,6 +21,7 @@ import (
 	"jighub/internal/obs"
 	"jighub/internal/rls"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 )
 
@@ -75,10 +76,6 @@ func (s *Server) SetAccessMail(mailer AccessMailer) {
 	s.accessMail = &accessMail{mailer: mailer, slots: make(chan struct{}, 8)}
 }
 
-// tightNotice se enseña al recuperar cuando quedan pocos envíos. Es igual para cualquier dirección.
-const tightNotice = "Hoy quedan pocos envíos de correo. Si la dirección es de una cuenta que no había pedido hoy varios códigos, le saldrá igual; " +
-	"si no llega en unos minutos, hoy ya no va a salir: vuelve a probar mañana."
-
 // accessClass es la clase de cupo del correo de un código: las altas no usan lo reservado para recuperar.
 func accessClass(purpose string) notify.Class {
 	if purpose == auth.CodeSignup {
@@ -94,7 +91,7 @@ func (m *accessMail) enqueue(class notify.Class, msg auth.Mail) {
 		defer obs.Rescue("web.correo")
 		m.slots <- struct{}{}
 		defer func() { <-m.slots }()
-		ctx, cancel := context.WithTimeout(rls.Maintenance(context.Background(), "correo de acceso: cupo del día"), time.Minute)
+		ctx, cancel := context.WithTimeout(rls.Maintenance(context.Background(), "correo de acceso: cupo del día"), time.Minute) // idioma: no
 		defer cancel()
 		var err error
 		if msg.Silent {
@@ -136,7 +133,7 @@ func (s *Server) rememberFrom(w http.ResponseWriter, r *http.Request) {
 
 // rememberProtected guarda la página que pedía sesión antes de mandar a entrar.
 func (s *Server) rememberProtected(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodGet || r.URL.Path == "/proyectos" || r.URL.Path == "/bienvenida" || !strings.Contains(r.Header.Get("Accept"), "text/html") {
+	if r.Method != http.MethodGet || r.URL.Path == "/" || r.URL.Path == "/proyectos" || r.URL.Path == "/bienvenida" || !strings.Contains(r.Header.Get("Accept"), "text/html") {
 		return
 	}
 	to, _ := askedURI(r) // de un aviso, sin la marca y con su ancla
@@ -155,7 +152,7 @@ func (s *Server) keepReturn(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) signupVM(r *http.Request) vbase.SignupVM {
 	policy := s.signupPolicy(r.Context())
-	vm := vbase.SignupVM{AuthPage: vbase.AuthPage{Title: "Crear una cuenta", Origin: s.origin, Signup: policy, Terms: s.terms(), Abuse: s.cfg.AbuseContact != ""}, Mail: s.accessMail != nil}
+	vm := vbase.SignupVM{AuthPage: vbase.AuthPage{Title: textos.CuentasEntrarCrearCuenta.T(r.Context()), Origin: s.origin, Signup: policy, Terms: s.terms(), Abuse: s.cfg.AbuseContact != ""}, Mail: s.accessMail != nil}
 	if policy == auth.SignupOpen {
 		full, err := s.auth.Full(r.Context())
 		if err != nil {
@@ -168,7 +165,7 @@ func (s *Server) signupVM(r *http.Request) vbase.SignupVM {
 		}
 	}
 	if policy == auth.SignupClosed {
-		vm.Title = "No se admiten cuentas nuevas"
+		vm.Title = textos.CuentasEntrarNoSeAdmiten.T(r.Context())
 	}
 	return vm
 }
@@ -178,7 +175,7 @@ func (s *Server) signupView(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.currentUser(r); ok {
 		back := r.URL.Query().Get("volver")
 		if !vbase.SafeReturn(back) {
-			back = "/proyectos"
+			back = "/"
 		}
 		http.Redirect(w, r, back, http.StatusSeeOther)
 		return
@@ -186,7 +183,7 @@ func (s *Server) signupView(w http.ResponseWriter, r *http.Request) {
 	s.rememberFrom(w, r)
 	vm := s.signupVM(r)
 	vm.NoticeKind, vm.Notice = s.avisoTake(w, r)
-	s.noticeNoPasskeys(&vm.AuthPage)
+	s.noticeNoPasskeys(r.Context(), &vm.AuthPage)
 	s.render(w, r, http.StatusOK, vbase.SignupPage(vm))
 }
 
@@ -201,7 +198,7 @@ func (s *Server) signupInvitation(w http.ResponseWriter, r *http.Request) {
 	token := inviteTokenRe.FindString(formVal(r, "invitacion"))
 	if token == "" || s.signupPolicy(r.Context()) == auth.SignupClosed {
 		vm := s.signupVM(r)
-		vm.InviteError = "Eso no es un enlace ni un código de invitación. Empieza por «jh_inv_» o es una dirección que acaba así."
+		vm.InviteError = textos.CuentasEntrarNoEsInvitacion.T(r.Context())
 		s.render(w, r, http.StatusUnprocessableEntity, vbase.SignupPage(vm))
 		return
 	}
@@ -249,7 +246,8 @@ func (s *Server) codeStart(purpose string) http.HandlerFunc {
 		s.auth.SetCookie(w, cookie, id.String(), auth.CodeTTL+auth.VerifiedTTL)
 		s.keepReturn(w, r)
 		if tight {
-			s.avisoSet(w, "aviso", tightNotice)
+			// Es igual para cualquier dirección.
+			s.avisoSet(w, "aviso", textos.CuentasEntrarPocosEnvios.T(r.Context()))
 		}
 		http.Redirect(w, r, next, http.StatusSeeOther)
 	}
@@ -270,7 +268,7 @@ func (s *Server) requestCode(w http.ResponseWriter, r *http.Request, purpose str
 		tight = !rest
 	}
 	if err != nil {
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos mandar el código", err.Error())
+		s.fail(w, r, http.StatusInternalServerError, textos.CuentasEntrarSinMandarCodigo.T(r.Context()), auth.Mensaje(r.Context(), err))
 		return id, http.StatusInternalServerError, "", false
 	}
 	var msg *auth.Mail
@@ -287,13 +285,13 @@ func (s *Server) requestCode(w http.ResponseWriter, r *http.Request, purpose str
 		case errors.Is(err, auth.ErrFull):
 			status = http.StatusForbidden
 		default:
-			s.fail(w, r, http.StatusInternalServerError, "No pudimos mandar el código", err.Error())
+			s.fail(w, r, http.StatusInternalServerError, textos.CuentasEntrarSinMandarCodigo.T(r.Context()), auth.Mensaje(r.Context(), err))
 			return id, http.StatusInternalServerError, "", false
 		}
 		s.rechazo(r, auth.DoorReason(err))
-		problem = vbase.Capitalize(err.Error()) + "."
+		problem = vbase.Capitalize(auth.Mensaje(r.Context(), err)) + "."
 		if purpose == auth.CodeRecover && errors.Is(err, auth.ErrThrottled) {
-			problem += " Si hoy ya te llegó un correo de recuperación, el enlace que trae sigue sirviendo."
+			problem += textos.CuentasEntrarEnlaceSigue.T(r.Context())
 		}
 		return id, status, problem, false
 	}
@@ -317,7 +315,7 @@ func (s *Server) pendingCode(w http.ResponseWriter, r *http.Request, purpose str
 			}
 		}
 		s.auth.SetCookie(w, cookie, "", -1)
-		s.avisoSet(w, "aviso", "El código venció. Pide otro.")
+		s.avisoSet(w, "aviso", textos.CuentasEntrarPideOtro.T(r.Context()))
 	}
 	http.Redirect(w, r, start, http.StatusSeeOther)
 	return id, "", false, false
@@ -325,7 +323,7 @@ func (s *Server) pendingCode(w http.ResponseWriter, r *http.Request, purpose str
 
 func (s *Server) renderCode(w http.ResponseWriter, r *http.Request, status int, purpose, email, problem string) {
 	noStore(w)
-	page := vbase.AuthPage{Title: "Revisa tu correo", Origin: s.origin}
+	page := vbase.AuthPage{Title: textos.CuentasEntrarRevisaCorreo.T(r.Context()), Origin: s.origin}
 	page.NoticeKind, page.Notice = s.avisoTake(w, r)
 	s.render(w, r, status, vbase.EmailCodePage(vbase.EmailCodeVM{AuthPage: page, Purpose: purpose, Email: email, Error: problem}))
 }
@@ -358,18 +356,18 @@ func (s *Server) codeSubmit(purpose string) http.HandlerFunc {
 		switch {
 		case err == nil:
 		case errors.Is(err, auth.ErrBadCode):
-			s.renderCode(w, r, http.StatusUnprocessableEntity, purpose, email, "Ese código no es correcto. Revisa el último correo que te llegó.")
+			s.renderCode(w, r, http.StatusUnprocessableEntity, purpose, email, textos.CuentasEntrarCodigoNoEs.T(r.Context()))
 			return
 		case errors.Is(err, auth.ErrThrottled):
-			s.renderCode(w, r, limitStatus(w, r, err, http.StatusTooManyRequests), purpose, email, vbase.Capitalize(err.Error())+".")
+			s.renderCode(w, r, limitStatus(w, r, err, http.StatusTooManyRequests), purpose, email, vbase.Capitalize(auth.Mensaje(r.Context(), err))+".")
 			return
 		case errors.Is(err, auth.ErrCodeExpired):
 			s.auth.SetCookie(w, cookie, "", -1)
-			s.avisoSet(w, "aviso", "Ese código ya no sirve: venció o se probó demasiadas veces. Pide otro.")
+			s.avisoSet(w, "aviso", textos.CuentasEntrarCodigoYaNo.T(r.Context()))
 			http.Redirect(w, r, start, http.StatusSeeOther)
 			return
 		default:
-			s.fail(w, r, http.StatusInternalServerError, "No pudimos comprobar el código", err.Error())
+			s.fail(w, r, http.StatusInternalServerError, textos.CuentasEntrarSinComprobarCod.T(r.Context()), auth.Mensaje(r.Context(), err))
 			return
 		}
 		s.codeProven(w, r, purpose, id, next)
@@ -394,14 +392,14 @@ func (s *Server) recoverByMailLink(w http.ResponseWriter, r *http.Request, token
 	switch {
 	case err == nil:
 	case errors.Is(err, auth.ErrThrottled):
-		s.fail(w, r, limitStatus(w, r, err, http.StatusTooManyRequests), "Demasiados intentos", vbase.Capitalize(err.Error())+".")
+		s.fail(w, r, limitStatus(w, r, err, http.StatusTooManyRequests), textos.CuentasEntrarDemasiadosTitulo.T(r.Context()), vbase.Capitalize(auth.Mensaje(r.Context(), err))+".")
 		return
 	case errors.Is(err, auth.ErrCodeExpired), errors.Is(err, auth.ErrBadCode):
 		s.rechazo(r, auth.DoorReason(err))
-		s.fail(w, r, http.StatusUnauthorized, "Ese enlace ya no sirve", "El enlace del correo vale una vez y durante 24 horas. Pide otro código.")
+		s.fail(w, r, http.StatusUnauthorized, textos.CuentasEntrarEnlaceNoSirve.T(r.Context()), textos.CuentasEntrarEnlaceUnDia.T(r.Context()))
 		return
 	default:
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos comprobar el enlace", err.Error())
+		s.fail(w, r, http.StatusInternalServerError, textos.CuentasEntrarSinComprobarEnl.T(r.Context()), auth.Mensaje(r.Context(), err))
 		return
 	}
 	cookie, _, _, next := vbase.CodePaths(auth.CodeRecover)
@@ -421,20 +419,20 @@ func (s *Server) signupAccountView(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	noStore(w)
-	s.render(w, r, http.StatusOK, vbase.SignupAccountPage(vbase.SignupAccountVM{AuthPage: vbase.AuthPage{Title: "Elige tu usuario", Origin: s.origin, Terms: s.terms()}, Email: email}))
+	s.render(w, r, http.StatusOK, vbase.SignupAccountPage(vbase.SignupAccountVM{AuthPage: vbase.AuthPage{Title: textos.CuentasEntrarEligeUsuario.T(r.Context()), Origin: s.origin, Terms: s.terms()}, Email: email}))
 }
 
 // signupRequest lee lo que mandan los pasos del alta con correo y el código que este navegador confirmó.
 func (s *Server) signupRequest(w http.ResponseWriter, r *http.Request) (req beginRequest, code uuid.UUID, ok bool) {
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<10)).Decode(&req); err != nil {
 		s.rechazo(r, "peticion")
-		s.writeJSON(w, http.StatusBadRequest, map[string]string{"error": "La petición no se entiende."})
+		s.writeJSON(w, http.StatusBadRequest, map[string]string{"error": textos.CuentasEntrarPeticionIlegible.T(r.Context())})
 		return req, code, false
 	}
 	c, err := r.Cookie(vbase.SignupCodeCookie)
 	if err != nil || !s.mailAllowed(r.Context(), auth.CodeSignup) {
 		s.rechazo(r, "sin-cookie")
-		s.writeJSON(w, http.StatusBadRequest, map[string]string{"error": "El alta venció: vuelve a escribir tu correo."})
+		s.writeJSON(w, http.StatusBadRequest, map[string]string{"error": textos.CuentasEntrarAltaOtroCorreo.T(r.Context())})
 		return req, code, false
 	}
 	code, _ = uuid.Parse(c.Value)
@@ -449,22 +447,22 @@ type handleAnswer struct {
 	Suggestion string `json:"sugerencia"`
 }
 
-func handleText(raw string, c auth.HandleCheck) string {
+func handleText(ctx context.Context, raw string, c auth.HandleCheck) string {
 	switch c.Reason {
 	case "":
 		if c.Name != strings.TrimSpace(raw) {
-			return "Quedará como «" + c.Name + "», que está libre."
+			return textos.CuentasEntrarQuedaraComo.T(ctx, c.Name)
 		}
-		return "«" + c.Name + "» está libre."
+		return textos.CuentasEntrarEstaLibre.T(ctx, c.Name)
 	case accounts.HandleTaken:
-		return "«" + c.Name + "» ya está en uso o se parece demasiado a un nombre que existe."
+		return textos.CuentasEntrarYaEnUso.T(ctx, c.Name)
 	case accounts.HandleReserved:
-		return "«" + c.Name + "» está reservado o se parece a un nombre reservado."
+		return textos.CuentasEntrarReservado.T(ctx, c.Name)
 	}
 	if strings.Contains(raw, "@") {
-		return "El usuario es público: no puede ser una dirección de correo."
+		return textos.CuentasEntrarUsuarioNoCorreo.T(ctx)
 	}
-	return "Usa de 2 a 39 letras, números o guiones, empezando por letra o número."
+	return textos.CuentasEntrarUsuarioFormato.T(ctx)
 }
 
 func (s *Server) signupHandleCheck(w http.ResponseWriter, r *http.Request) {
@@ -478,7 +476,7 @@ func (s *Server) signupHandleCheck(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	noStore(w)
-	s.writeJSON(w, http.StatusOK, handleAnswer{Name: got.Name, Free: got.Reason == "", Text: handleText(req.Handle, got), Suggestion: got.Suggestion})
+	s.writeJSON(w, http.StatusOK, handleAnswer{Name: got.Name, Free: got.Reason == "", Text: handleText(r.Context(), req.Handle, got), Suggestion: got.Suggestion})
 }
 
 func (s *Server) signupAccountBegin(w http.ResponseWriter, r *http.Request) {
@@ -507,7 +505,7 @@ func (s *Server) rechazo(r *http.Request, motivo string, attrs ...any) {
 // doorError contesta en JSON a las ceremonias de la puerta: lo que es culpa de lo pedido se dice; un fallo nuestro, no.
 func (s *Server) doorError(w http.ResponseWriter, r *http.Request, err error) {
 	if errors.Is(err, auth.ErrSinPasskeys) {
-		s.writeJSON(w, http.StatusConflict, map[string]string{"error": err.Error()})
+		s.writeJSON(w, http.StatusConflict, map[string]string{"error": auth.Mensaje(r.Context(), err)})
 		return
 	}
 	reason := auth.DoorReason(err)
@@ -517,7 +515,7 @@ func (s *Server) doorError(w http.ResponseWriter, r *http.Request, err error) {
 			status = http.StatusServiceUnavailable
 		}
 		slog.ErrorContext(r.Context(), "puerta: fallo", "ruta", r.URL.Path, "error", err)
-		s.writeJSON(w, status, map[string]string{"error": "No pudimos terminar: es un fallo nuestro. Vuelve a intentarlo en un momento."})
+		s.writeJSON(w, status, map[string]string{"error": textos.CuentasEntrarSinTerminar.T(r.Context())})
 		return
 	}
 	status := http.StatusBadRequest
@@ -536,9 +534,9 @@ func (s *Server) doorError(w http.ResponseWriter, r *http.Request, err error) {
 	} else {
 		s.rechazo(r, reason)
 	}
-	msg := err.Error()
+	msg := auth.Mensaje(r.Context(), err)
 	if reason == "passkey" { // lo que añade la biblioteca es técnico
-		msg = auth.ErrPasskey.Error()
+		msg = auth.Mensaje(r.Context(), auth.ErrPasskey)
 	}
 	s.writeJSON(w, status, map[string]string{"error": msg})
 }
@@ -550,7 +548,7 @@ func (s *Server) signupAccountFinish(w http.ResponseWriter, r *http.Request) {
 	id, err := s.ceremonyID(r)
 	if err != nil || !s.mailAllowed(r.Context(), auth.CodeSignup) {
 		s.rechazo(r, "sin-cookie")
-		s.writeJSON(w, http.StatusBadRequest, map[string]string{"error": "El alta venció: vuelve a escribir tu correo."})
+		s.writeJSON(w, http.StatusBadRequest, map[string]string{"error": textos.CuentasEntrarAltaOtroCorreo.T(r.Context())})
 		return
 	}
 	user, token, err := s.auth.FinishEmailAccount(r.Context(), id, r, clientOf(r), nil)
@@ -568,7 +566,7 @@ func (s *Server) signupAccountFinish(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) recoverVM(r *http.Request) vbase.RecoverVM {
 	_, signed := s.currentUser(r)
-	return vbase.RecoverVM{AuthPage: vbase.AuthPage{Title: "Recuperar el acceso", Origin: s.origin, Providers: s.providerLinks("")}, Mail: s.accessMail != nil, SignedIn: signed}
+	return vbase.RecoverVM{AuthPage: vbase.AuthPage{Title: textos.CuentasEntrarRecuperar.T(r.Context()), Origin: s.origin, Providers: s.providerLinks("")}, Mail: s.accessMail != nil, SignedIn: signed}
 }
 
 // recoverView es GET /recuperar sin enlace: las formas de volver a entrar.
@@ -579,7 +577,7 @@ func (s *Server) recoverView(w http.ResponseWriter, r *http.Request) {
 	}
 	vm := s.recoverVM(r)
 	vm.NoticeKind, vm.Notice = s.avisoTake(w, r)
-	s.noticeNoPasskeys(&vm.AuthPage)
+	s.noticeNoPasskeys(r.Context(), &vm.AuthPage)
 	s.render(w, r, http.StatusOK, vbase.RecoverPage(vm))
 }
 
@@ -594,7 +592,7 @@ func (s *Server) recoverAccountsView(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	noStore(w)
-	s.render(w, r, http.StatusOK, vbase.RecoverAccountsPage(vbase.RecoverAccountsVM{AuthPage: vbase.AuthPage{Title: "Elige la cuenta", Origin: s.origin}, Accounts: list}))
+	s.render(w, r, http.StatusOK, vbase.RecoverAccountsPage(vbase.RecoverAccountsVM{AuthPage: vbase.AuthPage{Title: textos.CuentasEntrarEligeCuenta.T(r.Context()), Origin: s.origin}, Accounts: list}))
 }
 
 func (s *Server) recoverAccountPick(w http.ResponseWriter, r *http.Request) {
@@ -615,7 +613,7 @@ func (s *Server) proceedRecovery(w http.ResponseWriter, r *http.Request, code, u
 	ctx := r.Context()
 	u, err := s.auth.SpendRecoveryCode(ctx, code, user)
 	if err != nil {
-		s.avisoSet(w, "aviso", "La recuperación venció. Empieza de nuevo.")
+		s.avisoSet(w, "aviso", textos.CuentasEntrarRecuperaEmpieza.T(r.Context()))
 		http.Redirect(w, r, "/recuperar", http.StatusSeeOther)
 		return
 	}
@@ -629,7 +627,7 @@ func (s *Server) proceedRecovery(w http.ResponseWriter, r *http.Request, code, u
 		}
 	}
 	if err != nil {
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos seguir con la recuperación", err.Error())
+		s.fail(w, r, http.StatusInternalServerError, textos.CuentasEntrarSinRecuperar.T(r.Context()), auth.Mensaje(r.Context(), err))
 		return
 	}
 	s.grantRecovery(w, r, u)
@@ -638,7 +636,7 @@ func (s *Server) proceedRecovery(w http.ResponseWriter, r *http.Request, code, u
 func (s *Server) grantRecovery(w http.ResponseWriter, r *http.Request, u store.User) {
 	grant, err := s.auth.GrantRecovery(r.Context(), u.ID)
 	if err != nil {
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos seguir con la recuperación", err.Error())
+		s.fail(w, r, http.StatusInternalServerError, textos.CuentasEntrarSinRecuperar.T(r.Context()), auth.Mensaje(r.Context(), err))
 		return
 	}
 	s.auth.SetCookie(w, vbase.RecoverCookie, grant.String(), 10*time.Minute)
@@ -662,12 +660,12 @@ func (s *Server) recoverPasskeyView(w http.ResponseWriter, r *http.Request) {
 		u, err = s.auth.RecoveryGrant(r.Context(), grant)
 	}
 	if !ok || err != nil {
-		s.avisoSet(w, "aviso", "La recuperación venció. Empieza de nuevo.")
+		s.avisoSet(w, "aviso", textos.CuentasEntrarRecuperaEmpieza.T(r.Context()))
 		http.Redirect(w, r, "/recuperar", http.StatusSeeOther)
 		return
 	}
 	noStore(w)
-	s.render(w, r, http.StatusOK, vbase.RecoverPasskeyPage(vbase.RecoverPasskeyVM{AuthPage: vbase.AuthPage{Title: "Crea una passkey nueva", Origin: s.origin}, Handle: u.Handle}))
+	s.render(w, r, http.StatusOK, vbase.RecoverPasskeyPage(vbase.RecoverPasskeyVM{AuthPage: vbase.AuthPage{Title: textos.CuentasEntrarNuevaPasskey.T(r.Context()), Origin: s.origin}, Handle: u.Handle}))
 }
 
 func (s *Server) recoverPasskeyBegin(w http.ResponseWriter, r *http.Request) {
@@ -676,7 +674,7 @@ func (s *Server) recoverPasskeyBegin(w http.ResponseWriter, r *http.Request) {
 	}
 	grant, ok := s.grantFrom(r)
 	if !ok {
-		s.writeJSON(w, http.StatusBadRequest, map[string]string{"error": "La recuperación venció: empieza de nuevo."})
+		s.writeJSON(w, http.StatusBadRequest, map[string]string{"error": textos.CuentasEntrarRecuperaEmpieza2.T(r.Context())})
 		return
 	}
 	id, creation, err := s.auth.BeginRecoveryPasskey(r.Context(), grant)
@@ -695,7 +693,7 @@ func (s *Server) recoverPasskeyFinish(w http.ResponseWriter, r *http.Request) {
 	grant, ok := s.grantFrom(r)
 	id, err := s.ceremonyID(r)
 	if !ok || err != nil {
-		s.writeJSON(w, http.StatusBadRequest, map[string]string{"error": "La recuperación venció: empieza de nuevo."})
+		s.writeJSON(w, http.StatusBadRequest, map[string]string{"error": textos.CuentasEntrarRecuperaEmpieza2.T(r.Context())})
 		return
 	}
 	_, token, err := s.auth.FinishRecoveryPasskey(r.Context(), id, grant, r, clientOf(r))
@@ -705,6 +703,6 @@ func (s *Server) recoverPasskeyFinish(w http.ResponseWriter, r *http.Request) {
 	}
 	s.auth.SetCookie(w, vbase.RecoverCookie, "", -1)
 	s.startSession(w, token)
-	s.avisoSet(w, "ok", "Passkey añadida. Quita las que ya no tengas. Si alguien pudo entrar, usa «Asegurar la cuenta», más abajo.")
+	s.avisoSet(w, "ok", textos.CuentasEntrarPasskeyYAsegura.T(r.Context()))
 	s.writeJSON(w, http.StatusOK, map[string]string{"redirect": "/ajustes/seguridad"})
 }

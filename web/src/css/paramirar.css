@@ -1,4 +1,4 @@
-/* Para mirar: filtros por tipo y proyecto, pospuestos, guardado y menú de posponer. */
+/* Avisos: filtros por tipo y proyecto, pospuestos, guardado y menú de posponer. */
 .bandeja-columna { display: grid; gap: var(--e5); min-width: 0 }
 
 .bandeja-filtros { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--e2) var(--e4); margin-bottom: var(--e4) }

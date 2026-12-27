@@ -3,6 +3,7 @@ package vcodigo
 import (
 	"strconv"
 
+	"jighub/internal/textos"
 	"jighub/internal/web/ui"
 	"jighub/internal/web/vistas/vbase"
 )
@@ -13,18 +14,18 @@ templ LineHistoryPage(vm LineHistoryVM) {
 			<header class="pagina-cab">
 				<div>
 					<h1 class="mono-titulo">{ vm.Path }</h1>
-					<p>Los cambios por los que pasaron estas líneas, del más nuevo al más viejo, vistas desde { vbase.RefSeg(vm.L.Trunk, vm.L.Tx) }.</p>
+					<p>{ textos.RevisionCompararLineasCambiosVistas.T(ctx) } { vbase.RefSeg(vm.L.Trunk, vm.L.Tx) }.</p>
 				</div>
 				<div class="pagina-acciones">
-					@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Ver el archivo", Href: vm.L.PermaFile(vm.Path), Icon: "file"})
-					@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Historia del archivo", Href: vm.L.History(vm.Path), Icon: "history"})
+					@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: textos.RevisionCompararLineasVerArchivo.T(ctx), Href: vm.L.PermaFile(vm.Path), Icon: "file"})
+					@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: textos.RevisionCompararLineasHistoriaArchivo.T(ctx), Href: vm.L.History(vm.Path), Icon: "history"})
 				</div>
 			</header>
 			@troncoAviso(vm.Tronco)
 			<form class="hlin-form" method="get" action={ templ.SafeURL(vm.L.LineHistory(vm.Path)) }>
-				<label for="hlin-l">Líneas</label>
+				<label for="hlin-l">{ textos.RevisionCompararLineasLineas.T(ctx) }</label>
 				<input class="entrada mono" id="hlin-l" name="l" value={ vm.Form } placeholder="10-30" inputmode="numeric" autocomplete="off" required/>
-				<button class="btn btn-secundario" type="submit">Ver su historia</button>
+				<button class="btn btn-secundario" type="submit">{ textos.RevisionCompararLineasVerHistoria.T(ctx) }</button>
 			</form>
 			if vm.Ask != "" {
 				<p class="hlin-aviso" role="status">{ vm.Ask }</p>
@@ -32,9 +33,9 @@ templ LineHistoryPage(vm LineHistoryVM) {
 			if len(vm.Now) > 0 {
 				<figure class="cita-codigo hlin-ahora">
 					<figcaption class="cita-cab">
-						<a href={ templ.SafeURL(vm.L.PermaFile(vm.Path) + lineAnchor(vm.From, vm.To)) }>Como están en { vbase.RefSeg(vm.L.Trunk, vm.L.Tx) }</a>
+						<a href={ templ.SafeURL(vm.L.PermaFile(vm.Path) + lineAnchor(vm.From, vm.To)) }>{ textos.RevisionCompararLineasComoEstan.T(ctx) } { vbase.RefSeg(vm.L.Trunk, vm.L.Tx) }</a>
 					</figcaption>
-					<div class="cita-cuerpo" tabindex="0" role="region" aria-label="Las líneas elegidas">
+					<div class="cita-cuerpo" tabindex="0" role="region" aria-label={ textos.RevisionCompararLineasElegidas.T(ctx) }>
 						for _, row := range vm.Now {
 							<div class="cita-f"><span class="cita-n">{ strconv.Itoa(row.N) }</span><span class="l">
 								@templ.Raw(row.HTML)
@@ -42,12 +43,12 @@ templ LineHistoryPage(vm LineHistoryVM) {
 						}
 					</div>
 					if vm.NowMore > 0 {
-						<a class="cita-mas" href={ templ.SafeURL(vm.L.PermaFile(vm.Path) + lineAnchor(vm.From, vm.To)) }>{ vbase.Plural(vm.NowMore, "línea más", "líneas más") } en el archivo</a>
+						<a class="cita-mas" href={ templ.SafeURL(vm.L.PermaFile(vm.Path) + lineAnchor(vm.From, vm.To)) }>{ textos.RevisionCompararLineasMasArchivo.T(ctx, vm.NowMore) }</a>
 					}
 				</figure>
 			}
 			if len(vm.Steps) > 0 {
-				<ol class="hist" aria-label="Cambios que tocaron estas líneas">
+				<ol class="hist" aria-label={ textos.RevisionCompararLineasCambiosTocaron.T(ctx) }>
 					for _, row := range vm.Steps {
 						@lineStep(vm, row)
 					}
@@ -56,12 +57,12 @@ templ LineHistoryPage(vm LineHistoryVM) {
 			if vm.Ran {
 				<p class="hlin-aviso">
 					if len(vm.Steps) == 0 {
-						Ningún cambio de los mirados tocó estas líneas.
+						{ textos.RevisionCompararLineasNingunCambio.T(ctx) }
 					}
 					{ vm.Note }
 				</p>
 				if vm.Next != "" {
-					@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Mirar los anteriores", Href: vm.Next, Icon: "history"})
+					@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: textos.RevisionCompararLineasMirarAnteriores.T(ctx), Href: vm.Next, Icon: "history"})
 				}
 			}
 		</div>
@@ -80,39 +81,39 @@ templ lineStep(vm LineHistoryVM, row LineStepRow) {
 					@ui.Agent(row.Record.Agent)
 					@ui.TimeEl(row.Record.Time())
 					if row.Record.Task != "" {
-						<span>tarea: { row.Record.Task }</span>
+						<span>{ textos.RevisionCompararLineasTarea.T(ctx) } { row.Record.Task }</span>
 					}
-					<span>{ row.Span() }</span>
+					<span>{ LineQuoteVM{From: row.From, To: row.To}.SpanIn(ctx) }</span>
 					<span>+{ strconv.Itoa(row.Added) } −{ strconv.Itoa(row.Removed) }</span>
 					if row.OldPath != "" {
-						<span>renombrado desde <code>{ row.OldPath }</code></span>
+						<span>{ textos.RevisionCompararLineasRenombrado.T(ctx) } <code>{ row.OldPath }</code></span>
 					}
 					if row.Moved != nil {
-						<span>movidas tal cual desde <code>{ row.Moved.Path }</code>, líneas { strconv.Itoa(row.Moved.From) } a { strconv.Itoa(row.Moved.To) }</span>
+						<span>{ textos.RevisionCompararLineasMovidasDesde.T(ctx) } <code>{ row.Moved.Path }</code>, { textos.RevisionCompararLineasLineasMin.T(ctx) } { strconv.Itoa(row.Moved.From) } { textos.RevisionCompararLineasA.T(ctx) } { strconv.Itoa(row.Moved.To) }</span>
 					}
 					if row.Path != vm.Path && row.OldPath == "" {
-						<span>entonces <code>{ row.Path }</code></span>
+						<span>{ textos.RevisionCompararLineasEntonces.T(ctx) } <code>{ row.Path }</code></span>
 					}
 				</p>
 			</div>
 			<div class="hist-der">
 				if row.FormatOnly {
-					@ui.Pill("info", "Solo formato")
+					@ui.Pill("info", textos.RevisionCompararLineasSoloFormato.T(ctx))
 				}
 				if row.Born {
-					@ui.Pill("info", "Aquí se escribieron")
+					@ui.Pill("info", textos.RevisionCompararLineasAquiEscribieron.T(ctx))
 				}
 				if row.Moved != nil {
-					@ui.Pill("info", "Código movido")
+					@ui.Pill("info", textos.RevisionCompararLineasCodigoMovido.T(ctx))
 				}
 				@ui.Pill(vbase.PillKind(row.State.Kind), row.State.Label)
 				<span class="hist-enlaces">
-					<a href={ templ.SafeURL(vm.L.CodeAt(row.Record.Tx).File(row.Path) + row.Anchor()) }>Ver en { vbase.At(row.Record.Tx) }</a>
+					<a href={ templ.SafeURL(vm.L.CodeAt(row.Record.Tx).File(row.Path) + row.Anchor()) }>{ textos.RevisionCompararLineasVerEn.T(ctx, vbase.At(row.Record.Tx)) }</a>
 				</span>
 			</div>
 		</div>
 		if len(row.Rows) > 0 {
-			<div class="hlin-diff" tabindex="0" role="region" aria-label={ "Lo que cambió " + vbase.At(row.Record.Tx) + " en estas líneas" }>
+			<div class="hlin-diff" tabindex="0" role="region" aria-label={ textos.RevisionCompararLineasLoQueCambio.T(ctx, vbase.At(row.Record.Tx)) }>
 				for _, d := range row.Rows {
 					if d.Gap {
 						<div class="hlin-f hlin-hueco" aria-hidden="true">…</div>
@@ -127,7 +128,7 @@ templ lineStep(vm LineHistoryVM, row LineStepRow) {
 			</div>
 		}
 		if row.More > 0 {
-			<a class="cita-mas" href={ templ.SafeURL(vm.Proj.TxHref(row.Record.Tx)) }>{ vbase.Plural(row.More, "fila más", "filas más") } en el cambio</a>
+			<a class="cita-mas" href={ templ.SafeURL(vm.Proj.TxHref(row.Record.Tx)) }>{ textos.RevisionCompararLineasMasFilas.T(ctx, row.More) }</a>
 		}
 	</li>
 }

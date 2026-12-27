@@ -681,7 +681,7 @@ func (s *Service) counts(ctx context.Context, p store.ListIssuesParams) (open, c
 		ProjectIds: p.ProjectIds, Reason: p.Reason, Kind: p.Kind, TypeName: p.TypeName, Status: p.Status, Author: p.Author, AuthorKind: p.AuthorKind,
 		Milestone: p.Milestone, Assignee: p.Assignee, AssigneeKind: p.AssigneeKind, NoLabel: p.NoLabel, LabelNames: p.LabelNames,
 		NotLabels: p.NotLabels, Commenter: p.Commenter, Involves: p.Involves, InvolvesUser: p.InvolvesUser,
-		MentionedUser: p.MentionedUser, Text: p.Text, Parent: p.Parent, Children: p.Children, NoParent: p.NoParent,
+		MentionedUser: p.MentionedUser, TextMatches: p.TextMatches, Parent: p.Parent, Children: p.Children, NoParent: p.NoParent,
 		Blocked: p.Blocked, Blocks: p.Blocks, OnlyNumbers: p.OnlyNumbers, PinnedOnly: p.PinnedOnly, Response: p.Response, AcceptedOnly: p.AcceptedOnly,
 		Estimated: p.Estimated, EstimateMin: p.EstimateMin, EstimateMax: p.EstimateMax,
 		Dated: p.Dated, Overdue: p.Overdue, DueFrom: p.DueFrom, DueTo: p.DueTo,
@@ -770,11 +770,11 @@ func (s *Service) decorate(ctx context.Context, ps []conv.Project, rows []store.
 	return items, s.fillTypes(ctx, ps, refs)
 }
 
-// likeLiteral deja el texto libre como texto en ILIKE: % y _ no son comodines.
+// likeLiteral deja el texto libre como texto en LIKE: % y _ no son comodines.
 var likeLiteral = strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
 
 // params traduce la búsqueda a parámetros de la consulta. empty = no puede haber resultados (no hay proyectos, la persona
-// que `menciona:` no existe o la búsqueda pasa de MaxValues). Las etiquetas y el hito se comparan por nombre en la propia consulta, así que valen igual en un
+// que `menciona:` no existe, ningún issue contiene el texto o la búsqueda pasa de MaxValues). Las etiquetas y el hito se comparan por nombre en la propia consulta, así que valen igual en un
 // proyecto que en varios.
 func (s *Service) params(ctx context.Context, ps []conv.Project, q Query) (store.ListIssuesParams, bool, error) {
 	// Si los fijados van arriba se decide con lo que se escribió, no con los nombres ya cambiados.
@@ -782,7 +782,7 @@ func (s *Service) params(ctx context.Context, ps []conv.Project, q Query) (store
 	q = CurrentNames(ctx, s.q, q)
 	pr := store.ListIssuesParams{
 		State: q.State, Reason: q.Reason, Kind: q.Kind, TypeName: q.TypeName, Status: q.Status, Author: q.Author, AuthorKind: q.AuthorKind,
-		Milestone: q.Milestone, Assignee: q.Assignee, AssigneeKind: q.AssigneeKind, NoLabel: q.NoLabel, Text: likeLiteral.Replace(q.Text), Sort: q.Sort,
+		Milestone: q.Milestone, Assignee: q.Assignee, AssigneeKind: q.AssigneeKind, NoLabel: q.NoLabel, Sort: q.Sort,
 		NotLabels: []string{}, Commenter: q.Commenter, Involves: q.Involves,
 		LabelNames: append([]string{}, q.Labels...), ProjectIds: make([]uuid.UUID, 0, len(ps)), MaxRows: PerPage,
 		Parent: int32(q.Parent), NoParent: q.NoParent, Children: q.Children, Blocked: q.Blocked, Blocks: q.Blocks, PinnedOnly: q.Pinned, AcceptedOnly: q.Accepted,
@@ -794,6 +794,9 @@ func (s *Service) params(ctx context.Context, ps []conv.Project, q Query) (store
 		AnyAssignees: lowered(q.Assignees), NotAssignees: lowered(q.NotAssignees), NotMilestones: lowered(q.NotMilestones),
 		CreatedFrom: stamp(q.Created.From), CreatedTo: stamp(q.Created.To), UpdatedFrom: stamp(q.Updated.From),
 		UpdatedTo: stamp(q.Updated.To), ClosedFrom: stamp(q.Closed.From), ClosedTo: stamp(q.Closed.To),
+	}
+	if q.Text != "" {
+		pr.TextMatches = []uuid.UUID{} // con texto nunca va nulo, que sería no filtrar por él
 	}
 	lo, hi := q.EstimateBounds()
 	if lo != nil {
@@ -844,6 +847,14 @@ func (s *Service) params(ctx context.Context, ps []conv.Project, q Query) (store
 			return pr, true, nil
 		}
 		pr.MentionedUser = u.ID
+	}
+	// El texto se busca una sola vez: la lista y la cuenta reciben los issues que lo cumplen.
+	if q.Text != "" {
+		ids, err := s.q.IssuesMatchingText(ctx, store.IssuesMatchingTextParams{ProjectIds: pr.ProjectIds, Text: likeLiteral.Replace(q.Text)})
+		if err != nil || len(ids) == 0 {
+			return pr, true, err
+		}
+		pr.TextMatches = ids
 	}
 	return pr, false, nil
 }

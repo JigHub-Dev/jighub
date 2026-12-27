@@ -2,12 +2,13 @@ package vbase
 
 import (
 	"jighub/internal/authz"
+	"jighub/internal/textos"
 	"jighub/internal/web/ui"
 )
 
 // closedNote va donde iría el botón que hoy no se puede usar.
 templ ClosedNote() {
-	<span class="mut">{ ClosedPhrase }</span>
+	<span class="mut">{ textos.ProyectoVariosProyectosPronto.T(ctx) }</span>
 }
 
 templ ReceiveOnlyNote() {
@@ -16,13 +17,13 @@ templ ReceiveOnlyNote() {
 
 // ReceiveOnlyProposalNote va donde se ofrecería abrir una propuesta; base es la del proyecto.
 templ ReceiveOnlyProposalNote(base string) {
-	<p class="mut">{ authz.ReceiveOnlyProposalPhrase } <a href={ templ.SafeURL(base + "/issues/nuevo") }>Abrir un issue</a></p>
+	<p class="mut">{ authz.ReceiveOnlyProposalPhrase } <a href={ templ.SafeURL(base + "/issues/nuevo") }>{ textos.ProyectoVariosAbrirIssue.T(ctx) }</a></p>
 }
 
 templ FullPage(pg Page) {
 	@ui.Shell(ShellProps(ctx, pg, "")) {
 		<div class="pagina pagina-estrecha">
-			@ui.EmptyState("El servidor tiene el disco casi lleno", "Por ahora no se puede escribir ni subir nada. Puedes entrar, mirar, descargar y borrar; vuelve a probar más tarde.", ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Ver proyectos", Href: "/"}))
+			@ui.EmptyState(textos.ProyectoVariosDiscoLleno.T(ctx), textos.ProyectoVariosDiscoLlenoExplica.T(ctx), ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: textos.ProyectoVariosVerProyectos.T(ctx), Href: "/"}))
 		</div>
 	}
 }
@@ -30,7 +31,7 @@ templ FullPage(pg Page) {
 templ ClosedPage(pg Page) {
 	@ui.Shell(ShellProps(ctx, pg, "")) {
 		<div class="pagina pagina-estrecha">
-			@ui.EmptyState(ClosedPhrase, "Mientras tanto puedes mirar los proyectos públicos, con su código y su historia.", ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Ver proyectos", Href: "/"}))
+			@ui.EmptyState(textos.ProyectoVariosProyectosPronto.T(ctx), textos.ProyectoVariosMientrasTanto.T(ctx), ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: textos.ProyectoVariosVerProyectos.T(ctx), Href: "/"}))
 		</div>
 	}
 }

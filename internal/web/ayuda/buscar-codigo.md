@@ -33,7 +33,7 @@ Un proyecto que no puedes ver no se mira ni se cuenta.
 
 ## Que te avise de lo nuevo
 
-Tras buscar, **Avisarme si aparece algo nuevo** guarda la búsqueda; en la búsqueda de un proyecto queda ceñida a él (`proyecto:`). Cuando en un proyecto que puedes leer aparece una línea que coincide y no estaba, te llega a «Para mirar», y a tu correo según tus ajustes. Lo que ya hay no avisa. Se miran cada pocos minutos, en el `@N` que tiene índice. Si en un proyecto coinciden más de 1 000 líneas, de ese no avisa: afina la búsqueda. Hasta 20; se quitan en [Búsquedas guardadas](/ajustes/busquedas). Por la API: `GET` y `POST /api/v1/user/saved-searches`, `DELETE …/{id}`; por `jh`: `busquedas`, `busqueda guardar` y `busqueda quitar`.
+Tras buscar, **Avisarme si aparece algo nuevo** guarda la búsqueda; en la búsqueda de un proyecto queda ceñida a él (`proyecto:`). Cuando en un proyecto que puedes leer aparece una línea que coincide y no estaba, te llega a «Avisos», y a tu correo según tus ajustes. Lo que ya hay no avisa. Se miran cada pocos minutos, en el `@N` que tiene índice. Si en un proyecto coinciden más de 1 000 líneas, de ese no avisa: afina la búsqueda. Hasta 20; se quitan en [Búsquedas guardadas](/ajustes/busquedas). Por la API: `GET` y `POST /api/v1/user/saved-searches`, `DELETE …/{id}`; por `jh`: `busquedas`, `busqueda guardar` y `busqueda quitar`.
 
 ## Cómo va con el tiempo
 

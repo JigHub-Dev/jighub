@@ -13,9 +13,11 @@ import (
 	"strconv"
 	"strings"
 
+	"jighub/internal/idioma"
 	"jighub/internal/issues"
 	"jighub/internal/mensaje"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/trunks"
 )
 
@@ -63,6 +65,45 @@ type NextVersion struct {
 	DecidingTotal int          `json:"deciding_total"`
 	Warnings      []string     `json:"warnings"`
 	Truncated     bool         `json:"truncated,omitempty"`
+
+	whyIn   []textos.EntregaAFrase // Why y Warnings para la web; las cadenas van en español, como las da la API
+	warnsIn []textos.EntregaAFrase
+}
+
+// explain pone en Why las frases, una tras otra.
+func (v *NextVersion) explain(said ...textos.EntregaAFrase) {
+	v.whyIn = said
+	v.Why = v.WhyIn(textos.EntregaAES())
+}
+
+// warn añade un aviso.
+func (v *NextVersion) warn(said textos.EntregaAFrase) {
+	v.warnsIn = append(v.warnsIn, said)
+	v.Warnings = append(v.Warnings, said.ES())
+}
+
+// WhyIn es Why en el idioma de ctx.
+func (v NextVersion) WhyIn(ctx context.Context) string {
+	if len(v.whyIn) == 0 {
+		return v.Why
+	}
+	parts := make([]string, len(v.whyIn))
+	for i, said := range v.whyIn {
+		parts[i] = said(ctx)
+	}
+	return strings.Join(parts, " ")
+}
+
+// WarningsIn es Warnings en el idioma de ctx.
+func (v NextVersion) WarningsIn(ctx context.Context) []string {
+	if len(v.warnsIn) != len(v.Warnings) {
+		return v.Warnings
+	}
+	out := make([]string, len(v.warnsIn))
+	for i, said := range v.warnsIn {
+		out[i] = said(ctx)
+	}
+	return out
 }
 
 // NextChange es un cambio de los que deciden el número.
@@ -72,6 +113,16 @@ type NextChange struct {
 	Proposal int      `json:"proposal,omitempty"`
 	Title    string   `json:"title"`
 	Labels   []string `json:"labels,omitempty"`
+
+	reverts string // el @N que revierte, si Title lo escribió jighub
+}
+
+// TitleIn es Title en el idioma de ctx: solo el de una reversión lo escribe jighub.
+func (c NextChange) TitleIn(ctx context.Context) string {
+	if c.reverts == "" {
+		return c.Title
+	}
+	return textos.EntregaFSigRevierte.T(ctx, c.reverts)
 }
 
 // SuggestVersion propone el número de la versión que se cortaría en in.Tx (0: la punta) de in.Trunk, contando desde la
@@ -90,18 +141,18 @@ func (s *Service) SuggestVersion(ctx context.Context, p store.Project, in NotesR
 	}
 	if n.prev == nil {
 		if len(heads) > 0 {
-			out.Why = "Ninguna versión publicada es anterior a ese cambio: no hay desde cuál contar. Pon el número a mano."
+			out.explain(textos.EntregaFSigSinDesde.T)
 			return out, nil
 		}
 		out.Level, out.Scheme = "primera", "semver"
-		out.Why = "Es la primera versión: 0.1.0 mientras el proyecto no prometa compatibilidad, y 1.0.0 cuando la prometa."
+		out.explain(textos.EntregaFSigPrimera.T)
 		return out, s.freeTag(ctx, p, &out, []uint64{0, 1, 0}, 1, dotted("v"))
 	}
 	prev := n.prev
 	out.PreviousTag, out.PreviousTx, out.PreviousTrunk = prev.Tag, prev.Tx, TrunkName(prev.Trunk)
 	last, ok := splitTag(prev.Tag)
 	if !ok {
-		out.Why = "«" + prev.Tag + "» no lleva un número que continuar: pon el número a mano."
+		out.explain(func(ctx context.Context) string { return textos.EntregaFSigSinNumero.T(ctx, prev.Tag) })
 		return out, nil
 	}
 	if prereleaseRE.MatchString(last.suffix) {
@@ -109,8 +160,8 @@ func (s *Service) SuggestVersion(ctx context.Context, p store.Project, in NotesR
 		_, err := s.Get(ctx, p.ID, tag)
 		if errors.Is(err, ErrNotFound) {
 			out.Tag, out.Level = tag, "definitiva"
-			out.Why = "«" + prev.Tag + "» es preliminar: la definitiva lleva el mismo número."
-			out.Warnings = append(out.Warnings, "Si va a ser otra preliminar, sube el número del final de «"+prev.Tag+"».")
+			out.explain(func(ctx context.Context) string { return textos.EntregaFSigPreliminar.T(ctx, prev.Tag) })
+			out.warn(func(ctx context.Context) string { return textos.EntregaFSigOtraPreliminar.T(ctx, prev.Tag) })
 			return out, nil
 		}
 		if err != nil {
@@ -120,7 +171,7 @@ func (s *Service) SuggestVersion(ctx context.Context, p store.Project, in NotesR
 
 	level := s.weigh(n, &out)
 	if level < 0 {
-		out.Why = "Desde «" + prev.Tag + "» no entró nada que siga dentro: no hay una versión nueva que proponer."
+		out.explain(func(ctx context.Context) string { return textos.EntregaFSigNada.T(ctx, prev.Tag) })
 		return out, nil
 	}
 	var family []tagParts
@@ -129,22 +180,26 @@ func (s *Service) SuggestVersion(ctx context.Context, p store.Project, in NotesR
 			family = append(family, t)
 		}
 	}
-	var what string
+	var what textos.EntregaAFrase
 	switch {
 	case level == bumpMajor:
-		what = "Desde «" + prev.Tag + "» entraron cambios marcados como incompatibles (" + strconv.Itoa(out.DecidingTotal) + ")."
+		what = func(ctx context.Context) string {
+			return textos.EntregaFSigIncompatibles.T(ctx, prev.Tag, out.DecidingTotal)
+		}
 	case level == bumpMinor:
-		what = "Desde «" + prev.Tag + "» entraron novedades (" + strconv.Itoa(out.DecidingTotal) + ") y nada marcado como incompatible."
+		what = func(ctx context.Context) string {
+			return textos.EntregaFSigNovedades.T(ctx, prev.Tag, out.DecidingTotal)
+		}
 	case out.DecidingTotal == 0:
-		what = "Todo lo que entró desde «" + prev.Tag + "» lleva etiquetas que lo dejan fuera de las notas."
+		what = func(ctx context.Context) string { return textos.EntregaFSigFuera.T(ctx, prev.Tag) }
 	default:
-		what = "Desde «" + prev.Tag + "» no entró nada con etiqueta de novedad ni de incompatibilidad."
+		what = func(ctx context.Context) string { return textos.EntregaFSigSinEtiqueta.T(ctx, prev.Tag) }
 	}
 	out.Level = bumpNames[level]
 
 	if isCalendar(last, family) {
 		out.Scheme = "calendario"
-		out.Why = what + " El proyecto numera por fecha: el número lo pone el calendario, no lo que cambió."
+		out.explain(what, textos.EntregaFSigFecha.T)
 		return out, s.nextByDate(ctx, p, &out, last, family)
 	}
 
@@ -156,18 +211,21 @@ func (s *Service) SuggestVersion(ctx context.Context, p store.Project, in NotesR
 	nums, pos := nextNumbers(last.nums, width, level, onTrunk)
 	switch len(nums) {
 	case 1:
-		out.Scheme, out.Why = "un-numero", what+" El proyecto numera con un solo número."
+		out.Scheme = "un-numero"
+		out.explain(what, textos.EntregaFSigUnNumero.T)
 	case 2:
-		out.Scheme, out.Why = "dos-numeros", what+" Sube el "+ordinal(pos)+" número."
+		out.Scheme = "dos-numeros"
+		out.explain(what, raises(pos))
 	default:
-		out.Scheme, out.Why = "semver", what+" Sube el "+ordinal(pos)+" número."
+		out.Scheme = "semver"
+		out.explain(what, raises(pos))
 	}
 	if level == bumpMajor && pos > 0 && last.nums[0] == 0 {
 		out.Level = bumpNames[bumpMinor]
-		out.Warnings = append(out.Warnings, "Mientras el primer número sea 0, un cambio incompatible sube el segundo (semver).")
+		out.warn(textos.EntregaFSigCeroSemver.T)
 	}
 	if level == bumpMajor && onTrunk {
-		out.Warnings = append(out.Warnings, "Estás en el tronco de una versión: lo incompatible suele salir desde principal.")
+		out.warn(textos.EntregaFSigTroncoVersion.T)
 	}
 	return out, s.freeTag(ctx, p, &out, nums, pos, dotted(last.head))
 }
@@ -238,7 +296,8 @@ func (s *Service) weigh(n noted, out *NextVersion) int {
 		w := weighed{level: bumpPatch}
 		w.change.Tx, w.change.Trunk = where(u.by)
 		of, trunk := where(u.of)
-		w.change.Title = "Revierte " + TxRef(trunk, of) + ", que ya había salido"
+		w.change.reverts = TxRef(trunk, of)
+		w.change.Title = textos.EntregaFSigRevierte.T(textos.EntregaAES(), w.change.reverts)
 		level = max(level, bumpPatch)
 		list = append(list, w)
 	}
@@ -252,13 +311,14 @@ func (s *Service) weigh(n noted, out *NextVersion) int {
 		}
 	}
 	if level >= 0 && level < bumpMajor && out.Unlabeled > 0 {
-		out.Warnings = append(out.Warnings, "Cambios sin etiqueta: "+strconv.Itoa(out.Unlabeled)+". Si alguno añade algo o rompe compatibilidad, el número tiene que subir más.")
+		n := out.Unlabeled
+		out.warn(func(ctx context.Context) string { return textos.EntregaFSigSinEtiquetas.T(ctx, n) })
 	}
 	if level < bumpMajor && reverted > 0 {
-		out.Warnings = append(out.Warnings, "Se revierte algo que ya había salido: si alguien dependía de ello, el número debería subir más.")
+		out.warn(textos.EntregaFSigReversion.T)
 	}
 	if level >= 0 && out.Truncated {
-		out.Warnings = append(out.Warnings, "No cupo todo el rango: solo se miraron los cambios más nuevos.")
+		out.warn(textos.EntregaFSigNoCupo.T)
 	}
 	return level
 }
@@ -395,7 +455,7 @@ func (s *Service) freeTag(ctx context.Context, p store.Project, out *NextVersion
 		if errors.Is(err, ErrNotFound) {
 			out.Tag = tag
 			if taken != "" {
-				out.Warnings = append(out.Warnings, "«"+taken+"» ya existe (publicada o en borrador): se propone la siguiente libre.")
+				out.warn(func(ctx context.Context) string { return textos.EntregaFSigYaExiste.T(ctx, taken) })
 			}
 			return nil
 		}
@@ -407,7 +467,7 @@ func (s *Service) freeTag(ctx context.Context, p store.Project, out *NextVersion
 		}
 		nums[pos]++
 	}
-	out.Warnings = append(out.Warnings, "Los números que siguen ya están cogidos: pon uno a mano.")
+	out.warn(textos.EntregaFSigCogidos.T)
 	return nil
 }
 
@@ -422,6 +482,7 @@ func dotted(head string) func([]uint64) string {
 	}
 }
 
-func ordinal(pos int) string {
-	return [...]string{"primer", "segundo", "tercer"}[pos]
+// raises dice qué número sube: pos es 0, 1 o 2.
+func raises(pos int) textos.EntregaAFrase {
+	return [...]idioma.Texto{textos.EntregaFSigSubePrimero, textos.EntregaFSigSubeSegundo, textos.EntregaFSigSubeTercero}[pos].T
 }

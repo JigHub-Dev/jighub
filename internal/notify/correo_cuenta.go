@@ -7,10 +7,11 @@ import (
 	"github.com/google/uuid"
 
 	"jighub/internal/audit"
+	"jighub/internal/idioma"
 	"jighub/internal/store"
 )
 
-// subjectEmail marca el aviso de un cambio de correo: en «Para mirar» sale como los demás de seguridad, pero sus correos van
+// subjectEmail marca el aviso de un cambio de correo: en «Avisos» sale como los demás de seguridad, pero sus correos van
 // aparte (RecordEmailChange), porque tienen que llegar también a la dirección que deja de ser la de la cuenta.
 const subjectEmail = "correo"
 
@@ -21,7 +22,11 @@ func RecordEmailChange(ctx context.Context, q store.Querier, ev audit.Event, use
 	if err := audit.Write(ctx, q, ev); err != nil {
 		return err
 	}
-	title, body, href := SecurityText(ev.Action, handle, ev.IP, ev.Detail)
+	u, err := q.GetUser(ctx, user)
+	if err != nil {
+		return err
+	}
+	title, body, href := SecurityText(idioma.Con(ctx, u.Language), ev.Action, handle, ev.IP, ev.Detail)
 	seen := map[string]bool{}
 	for _, a := range addresses {
 		k := strings.ToLower(a)

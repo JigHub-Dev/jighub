@@ -8,7 +8,9 @@ import (
 
 	"jighub/internal/accounts"
 	"jighub/internal/audit"
+	"jighub/internal/idioma"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 	"jighub/internal/web/vistas/vcuentas"
 )
@@ -18,7 +20,7 @@ import (
 const myDataPath = "/ajustes/datos"
 
 func init() {
-	vbase.AuditLabels[audit.AccountExported] = "Descargó sus datos"
+	vbase.AuditLabels[audit.AccountExported] = textos.CuentasDatosAuditDescargoDatos.En(idioma.ES)
 	cuentasRoutes = append(cuentasRoutes, func(s *Server, g, _ *http.ServeMux) {
 		g.HandleFunc("GET "+myDataPath, s.acct(s.myDataPage))
 		g.HandleFunc("GET "+myDataPath+"/descargar", s.heavy(fixed(exportMemory), s.acct(s.myDataDownload)))
@@ -26,7 +28,10 @@ func init() {
 }
 
 func (s *Server) myDataPage(w http.ResponseWriter, r *http.Request, u store.User, _ accounts.Caller) {
-	s.render(w, r, http.StatusOK, vcuentas.MyDataPage(s.pageFor(w, r, u, "Tus datos", "ajustes", vbase.Crumb{Label: "Ajustes", Href: "/ajustes/perfil"}, vbase.Crumb{Label: "Tus datos"}), vbase.ClosingOpen, s.cfg.AbuseContact))
+	ctx := r.Context()
+	title := textos.CuentasDatosTusDatos.T(ctx)
+	page := s.pageFor(w, r, u, title, "ajustes", vbase.Crumb{Label: textos.ComunAjustes.T(ctx), Href: "/ajustes/perfil"}, vbase.Crumb{Label: title})
+	s.render(w, r, http.StatusOK, vcuentas.MyDataPage(page, vbase.ClosingOpen, s.cfg.AbuseContact))
 }
 
 // myDataDownload entrega el archivo con la sesión web, sin «Confirma que eres tú»: las descargas no la piden (docs/DECISIONES.md,
@@ -35,7 +40,7 @@ func (s *Server) myDataDownload(w http.ResponseWriter, r *http.Request, u store.
 	data, err := s.accounts.Export(r.Context(), c, strings.TrimSuffix(s.cfg.BaseURL, "/"))
 	if err != nil {
 		slog.ErrorContext(r.Context(), "no se pudieron juntar los datos de la cuenta", "usuario", u.Handle, "error", err)
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos juntar tus datos", "Es un fallo nuestro; inténtalo de nuevo.")
+		s.fail(w, r, http.StatusInternalServerError, textos.CuentasDatosNoJuntarDatos.T(r.Context()), textos.CuentasDatosFalloNuestro.T(r.Context()))
 		return
 	}
 	noStore(w)

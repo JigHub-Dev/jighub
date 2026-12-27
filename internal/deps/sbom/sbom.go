@@ -222,7 +222,7 @@ func SPDX(w io.Writer, d Doc) error {
 		case spdxExpression(c.License):
 			p.LicenseDeclared = c.License
 		case c.License != "":
-			p.LicenseComments = "El archivo de bloqueo dice: " + c.License
+			p.LicenseComments = "El archivo de bloqueo dice: " + c.License // idioma: no
 		}
 		ref, _, _ := strings.Cut(c.purl, "#")
 		p.ExternalRefs = []spdxRef{{"PACKAGE-MANAGER", "purl", ref}}

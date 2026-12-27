@@ -1,9 +1,10 @@
 package vcodigo
 
 import (
+	"context"
 	"jighub/internal/autoria"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
-	"strconv"
 	"strings"
 )
 
@@ -31,11 +32,11 @@ func (vm AutoriaVM) marcarHref(lista, org string) string {
 }
 
 // proyectosDe nombra hasta tres proyectos y dice cuántos más hay.
-func proyectosDe(slugs []string) string {
+func proyectosDe(ctx context.Context, slugs []string) string {
 	if len(slugs) <= 3 {
 		return strings.Join(slugs, ", ")
 	}
-	return strings.Join(slugs[:3], ", ") + " y " + strconv.Itoa(len(slugs)-3) + " más"
+	return textos.RevisionAgentesAutoriaYMas.T(ctx, strings.Join(slugs[:3], ", "), len(slugs)-3)
 }
 
 const AutoriaPath = "/ajustes/autoria"

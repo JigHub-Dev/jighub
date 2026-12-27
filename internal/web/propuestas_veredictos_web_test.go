@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -136,6 +137,10 @@ func TestRevisarUnirConCambiosPedidosPideMotivoEnLaWeb(t *testing.T) {
 	}
 	if b := a.get(t, autoWebBase+"/1").Body.String(); !strings.Contains(b, "@diego pidió cambios") || !strings.Contains(b, `name="motivo"`) {
 		t.Fatal("se dice antes de unir quién pidió cambios, y se pide el motivo")
+	}
+	// El formulario se conserva al refrescarse la página solo mientras pida lo mismo: con lo pedido retirado, se repinta.
+	if b := a.get(t, autoWebBase+"/1").Body.String(); !regexp.MustCompile(`id="prop-unir" data-visto="[^"]*#diego"`).MatchString(b) {
+		t.Fatal("la marca de «Unir» no dice quién pide cambios")
 	}
 	unir := url.Values{"version": {"1"}, "titulo": {"Una guía"}}
 	if w := a.postSeen(t, autoWebBase+"/1/unir", unir); w.Code == http.StatusSeeOther || a.pr().State != proposals.StateOpen {

@@ -13,7 +13,9 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"jighub/internal/campoerr"
+	"jighub/internal/idioma"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/trunks"
 )
 
@@ -26,9 +28,9 @@ func (s *Service) Withdraw(ctx context.Context, p store.Project, who trunks.Acto
 	reason = strings.Join(strings.Fields(reason), " ")
 	switch {
 	case reason == "":
-		return Release{}, bad(campoerr.Dato{Field: "reason", Min: 1, Max: MaxWithdrawReason}, "Di por qué se retira: lo lee quien la vaya a usar.")
+		return Release{}, badEntregaA(campoerr.Dato{Field: "reason", Min: 1, Max: MaxWithdrawReason}, textos.EntregaCDiPorQueSeRetira.T)
 	case utf8.RuneCountInString(reason) > MaxWithdrawReason:
-		return Release{}, bad(campoerr.Dato{Field: "reason", Min: 1, Max: MaxWithdrawReason}, "El motivo tiene como mucho %d caracteres.", MaxWithdrawReason)
+		return Release{}, badEntregaA(campoerr.Dato{Field: "reason", Min: 1, Max: MaxWithdrawReason}, func(ctx context.Context) string { return textos.EntregaCMotivoLargo.T(ctx, MaxWithdrawReason) })
 	}
 	var done *Release
 	defer s.tellWithdrawn(ctx, p, who, &done, false)() // antes que los candados: se avisa ya sin ellos
@@ -38,7 +40,7 @@ func (s *Service) Withdraw(ctx context.Context, p store.Project, who trunks.Acto
 		return Release{}, err
 	}
 	if rel.Draft {
-		return Release{}, fail("«%s» es un borrador: no hay nada que retirar.", tag)
+		return Release{}, failEntregaA(func(ctx context.Context) string { return textos.EntregaCBorradorNoSeRetira.T(ctx, tag) })
 	}
 	if err := s.guardPublished(ctx, p, who, rel); err != nil {
 		return Release{}, err
@@ -70,7 +72,7 @@ func (s *Service) tellWithdrawn(ctx context.Context, p store.Project, who trunks
 // persona: retirar frena lo que se baja y lo que despliega un entorno que exige versión, y un agente puede frenar, no soltar.
 func (s *Service) Restore(ctx context.Context, p store.Project, who trunks.Actor, tag string) (Release, error) {
 	if who.Kind == "agent" {
-		return Release{}, &Error{Msg: "Un agente puede retirar una versión, pero no volver a ofrecerla: eso lo hace una persona que pueda publicar. Pídeselo. No se cambió nada.", Forbidden: true}
+		return Release{}, textos.EntregaFFijo(&Error{Msg: textos.EntregaCAgenteNoReofrece.En(idioma.ES), Forbidden: true}, textos.EntregaCAgenteNoReofrece)
 	}
 	var done *Release
 	defer s.tellWithdrawn(ctx, p, who, &done, true)()
@@ -80,7 +82,7 @@ func (s *Service) Restore(ctx context.Context, p store.Project, who trunks.Actor
 		return Release{}, err
 	}
 	if rel.Withdrawn.IsZero() {
-		return Release{}, fail("«%s» no está retirada.", tag)
+		return Release{}, failEntregaA(func(ctx context.Context) string { return textos.EntregaCNoEstaRetirada.T(ctx, tag) })
 	}
 	if err := s.guardPublished(ctx, p, who, rel); err != nil {
 		return Release{}, err

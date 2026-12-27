@@ -43,7 +43,7 @@ func (s *Server) esperaDeLand(ctx context.Context, ref vbase.ProjectRef, slug st
 	e := vbase.EsperaPruebas{Prueba: jigd.QuienPrueba(ctx, v.Status(), err, runners.TestersOf(s.q), p.ID), Apagadas: err == nil && !v.Enabled}
 	if e.Prueba == jigd.PruebasNadie && !e.Apagadas {
 		// El registro es de la organización del proyecto y quien mira puede no ser de ella: solo sale la fecha.
-		if seen, err := runners.TestersOf(s.q).LastSeen(rls.Maintenance(ctx, "¿desde cuándo no se conecta la máquina que prueba este proyecto?"), p.ID); err == nil {
+		if seen, err := runners.TestersOf(s.q).LastSeen(rls.Maintenance(ctx, "¿desde cuándo no se conecta la máquina que prueba este proyecto?"), p.ID); err == nil { // idioma: no (rls)
 			e.Vista = seen
 		}
 	}

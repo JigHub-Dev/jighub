@@ -1,12 +1,14 @@
 package vcodigo
 
 import (
-	"fmt"
+	"context"
+	"strings"
+
 	"jighub/internal/codesearch"
 	"jighub/internal/escritura"
 	"jighub/internal/reemplazo"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
-	"strings"
 )
 
 // ReplaceForm es lo que se escribió en el formulario.
@@ -62,24 +64,24 @@ type ReplaceVM struct {
 	ZoneUnsure string
 }
 
-func (vm ReplaceVM) SaveLabel() string {
+func (vm ReplaceVM) SaveLabel(ctx context.Context) string {
 	if vm.Direct {
-		return "Reemplazar en el tronco"
+		return textos.CodigoEditarReemplazarTronco.T(ctx)
 	}
-	return "Proponer el reemplazo"
+	return textos.CodigoEditarProponerReempl.T(ctx)
 }
 
-func (vm ReplaceVM) MotiveLabel() string {
+func (vm ReplaceVM) MotiveLabel(ctx context.Context) string {
 	if vm.Direct {
-		return "Motivo del cambio"
+		return textos.CodigoEditarMotivoCambio.T(ctx)
 	}
-	return "Título de la propuesta"
+	return textos.CodigoEditarTituloPropuesta.T(ctx)
 }
 
 // Summary cuenta lo hallado.
-func (vm ReplaceVM) Summary() string {
+func (vm ReplaceVM) Summary(ctx context.Context) string {
 	if len(vm.Files) == 0 {
-		return "No hay nada que reemplazar en " + vbase.At(vm.Tx) + "."
+		return textos.CodigoEditarNadaReemplazar.T(ctx, vbase.At(vm.Tx))
 	}
-	return fmt.Sprintf("%s en %s, sobre %s.", vbase.Plural(vm.Matches, "coincidencia", "coincidencias"), vbase.Plural(len(vm.Files), "archivo", "archivos"), vbase.At(vm.Tx))
+	return textos.CodigoEditarResumenReempl.T(ctx, textos.CodigoEditarCoincidencias.T(ctx, vm.Matches), textos.CodigoEditarArchivos.T(ctx, len(vm.Files)), vbase.At(vm.Tx))
 }

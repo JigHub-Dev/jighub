@@ -138,8 +138,8 @@ func (t *Timbre) anotar(nombre string, cuando time.Time) {
 
 // Run escucha hasta que ctx acabe.
 func (t *Timbre) Run(ctx context.Context) {
-	ctx = rls.Maintenance(ctx, "despertar la cola a la hora en que vence un trabajo")
-	var esquema string // los canales de cada instalación (y de cada prueba) son los suyos
+	ctx = rls.Maintenance(ctx, "despertar la cola a la hora en que vence un trabajo") // idioma: no: motivo interno de RLS
+	var esquema string                                                                // los canales de cada instalación (y de cada prueba) son los suyos
 	for t.Pool.QueryRow(ctx, "SELECT current_schema()").Scan(&esquema) != nil {
 		if !backoff.Sleep(ctx, repaso) {
 			return

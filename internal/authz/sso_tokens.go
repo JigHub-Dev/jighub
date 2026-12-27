@@ -7,8 +7,6 @@ import (
 
 	"github.com/google/uuid"
 
-	"jighub/internal/db"
-	"jighub/internal/rls"
 	"jighub/internal/store"
 )
 
@@ -18,9 +16,19 @@ import (
 // regla; authz la aplica en los mismos sitios que las redes (Decide, los roles, los listados y Member).
 
 // SSOTokenUnauthorized es la razón de un rechazo por credencial sin autorizar.
-const SSOTokenUnauthorized = "la organización exige autorizar este token con su inicio de sesión único (SSO)"
+const SSOTokenUnauthorized = "la organización exige autorizar este token con su inicio de sesión único (SSO)" // idioma: no (se compara; ReasonLabelIn lo traduce)
 
 type ssoKey struct{ org, account, credential uuid.UUID }
+
+// readTokenShut pregunta a la base; como con las redes, lo de otra organización no se puede quedar sin ver, o se dejaría pasar.
+func (a *Authorizer) readTokenShut(ctx context.Context, actor Actor, org uuid.UUID) (shut bool, err error) {
+	adminOnly, _ := ctx.Value(adminEnterpriseKey{}).(bool)
+	err = seeingOrg(ctx, org, "authz: token autorizado con SSO", func(ctx context.Context) error { // idioma: no (etiqueta interna de la base)
+		shut, err = a.q.SSOTokenShut(ctx, store.SSOTokenShutParams{OrgID: org, UserID: actor.ID, CredentialID: actor.Token.ID, AdminOnly: adminOnly})
+		return err
+	})
+	return shut, err
+}
 
 // SSOShutsToken dice si la organización deja fuera al token de quien actúa. Lo apunta entre los rechazos de la petición.
 func (a *Authorizer) SSOShutsToken(ctx context.Context, actor Actor, org uuid.UUID) (bool, error) {
@@ -37,19 +45,7 @@ func (a *Authorizer) SSOShutsToken(ctx context.Context, actor Actor, org uuid.UU
 			return got.outside, nil
 		}
 	}
-	adminOnly, _ := ctx.Value(adminEnterpriseKey{}).(bool)
-	shut := false
-	read := func(ctx context.Context) (err error) {
-		shut, err = a.q.SSOTokenShut(ctx, store.SSOTokenShutParams{OrgID: org, UserID: actor.ID, CredentialID: actor.Token.ID, AdminOnly: adminOnly})
-		return err
-	}
-	// Como con las redes: lo de otra organización no se puede quedar sin ver, o se dejaría pasar.
-	var err error
-	if rls.From(ctx).Covers(rls.Scope{Org: org}) {
-		err = read(ctx)
-	} else {
-		err = db.Seeing(ctx, org, "authz: token autorizado con SSO", read)
-	}
+	shut, err := a.readTokenShut(ctx, actor, org)
 	if err != nil {
 		return false, err
 	}

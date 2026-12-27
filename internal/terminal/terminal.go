@@ -92,6 +92,8 @@ type orden struct {
 	hacer      func(*peticion) error
 }
 
+type opcionEscrita struct{ nombre, valor string }
+
 // peticion es una orden ya leída.
 type peticion struct {
 	ctx      context.Context
@@ -102,11 +104,15 @@ type peticion struct {
 	valores  map[string]string
 	// repetidas guarda, por opción, cada valor de las repetibles, en el orden en que se escribieron.
 	repetidas map[string][]string
-	marcas    map[string]bool
-	alm       almacen
-	orden     string   // la que corre, ya con sus argumentos bien
-	elegida   *almacen // la carpeta del servidor de esta orden, cuando ya se eligió
-	destino   string   // el servidor pedido, si algo lo nombró
+	// enOrden son las mismas tal como se escribieron, para las que se emparejan entre sí (--antes y --despues).
+	enOrden []opcionEscrita
+	marcas  map[string]bool
+	alm     almacen
+	orden   string   // la que corre, ya con sus argumentos bien
+	elegida *almacen // la carpeta del servidor de esta orden, cuando ya se eligió
+	destino string   // el servidor pedido, si algo lo nombró
+	// leida es la última sesión que se leyó: cada lectura del llavero lanza un programa (ranuras.go).
+	leida *sesionLeida
 	// porVencer recoge lo que el servidor diga del vencimiento del token (vence.go).
 	porVencer *vencimientoOido
 	// soloRevisar: «jh subir» hace sus comprobaciones y se para antes de crear o subir (subir_varios.go).
@@ -272,6 +278,7 @@ func (p *peticion) correr(args []string) error {
 					p.repetidas = map[string][]string{}
 				}
 				p.repetidas[nombre] = append(p.repetidas[nombre], valor)
+				p.enOrden = append(p.enOrden, opcionEscrita{nombre, valor})
 			}
 		default:
 			return opcionDesconocida(*o, nombre)
@@ -431,6 +438,14 @@ func (p *peticion) numeroArg(i int) (string, error) {
 
 // cambioArg es el @N del argumento i.
 func (p *peticion) cambioArg(i int) (string, error) {
+	// «propuesta:2» es como se nombra una propuesta en otras partes: aquí se dice con qué orden va.
+	if n, es := strings.CutPrefix(p.args[i], "propuesta:"); es {
+		num, err := numero(n, "La propuesta")
+		if err != nil {
+			return "", err
+		}
+		return "", uso(fmt.Sprintf("Eso es una propuesta, no un cambio: usa las órdenes de «%s propuesta», por ejemplo «%s propuesta comentarios %s %d».", terminalid.Nombre, terminalid.Nombre, linea(p.args[0]), num))
+	}
 	n, err := numero(strings.TrimPrefix(p.args[i], "@"), "El cambio")
 	return strconv.FormatUint(n, 10), err
 }

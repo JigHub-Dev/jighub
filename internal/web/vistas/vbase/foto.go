@@ -4,7 +4,7 @@ import (
 	"context"
 )
 
-const PhotoUploadOff = "Subir foto está desactivado en esta instalación."
+const PhotoUploadOff = "Subir foto está desactivado en esta instalación." // idioma: no (lo usa org_imagen; aquí se pinta FotoApagada)
 
 type PhotoUploadKey struct{}
 

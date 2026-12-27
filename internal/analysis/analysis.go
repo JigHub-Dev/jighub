@@ -85,13 +85,13 @@ const (
 )
 
 var (
-	ErrNotFound = errors.New("no existe")
-	ErrState    = errors.New("ya está así")
-	ErrReason   = errors.New("escribe el motivo, de hasta 500 caracteres")
-	ErrCursor   = errors.New("la lista cambió desde que empezaste a leerla: pídela desde el principio")
-	ErrTooBig   = errors.New(fmt.Sprintf("el informe pasa de los topes de tamaño, anidado o cantidad (por envío, como mucho %d MiB sin comprimir, %d ejecuciones, %d resultados, %d archivos y %d niveles de anidado): repártelo por categorías", MaxRaw>>20, MaxRuns, MaxResults, MaxFiles, MaxDepth))
-	ErrLimit    = errors.New("el proyecto llegó al tope de resultados de análisis guardados")
-	ErrUnlinked = errors.New("el proyecto no está enlazado con jig")
+	ErrNotFound = errors.New("no existe")                                                                                                                                                                                                                                                               // idioma: no
+	ErrState    = errors.New("ya está así")                                                                                                                                                                                                                                                             // idioma: no
+	ErrReason   = errors.New("escribe el motivo, de hasta 500 caracteres")                                                                                                                                                                                                                              // idioma: no
+	ErrCursor   = errors.New("la lista cambió desde que empezaste a leerla: pídela desde el principio")                                                                                                                                                                                                 // idioma: no
+	ErrTooBig   = errors.New(fmt.Sprintf("el informe pasa de los topes de tamaño, anidado o cantidad (por envío, como mucho %d MiB sin comprimir, %d ejecuciones, %d resultados, %d archivos y %d niveles de anidado): repártelo por categorías", MaxRaw>>20, MaxRuns, MaxResults, MaxFiles, MaxDepth)) // idioma: no
+	ErrLimit    = errors.New("el proyecto llegó al tope de resultados de análisis guardados")                                                                                                                                                                                                           // idioma: no
+	ErrUnlinked = errors.New("el proyecto no está enlazado con jig")                                                                                                                                                                                                                                    // idioma: no
 )
 
 // FormatError es un informe que no se entiende; el mensaje es para quien lo envió.
@@ -424,16 +424,16 @@ func over(all []Report) bool {
 // restoreLimitError es limitError para un informe que no cabe al restaurarlo.
 func restoreLimitError(all []Report) error {
 	found, bytes := totals(all)
-	return fmt.Errorf("%w: al restaurarlo quedarían %d informes (tope %d), %d resultados (tope %d) y %d MiB (tope %d). "+
-		"Borra antes alguno que ya no sirva. No se restauró nada", ErrLimit, len(all), MaxReports, found, MaxFindings, (bytes+1<<20-1)>>20, MaxBytes>>20)
+	return fmt.Errorf("%w: al restaurarlo quedarían %d informes (tope %d), %d resultados (tope %d) y %d MiB (tope %d). "+ // idioma: no
+		"Borra antes alguno que ya no sirva. No se restauró nada", ErrLimit, len(all), MaxReports, found, MaxFindings, (bytes+1<<20-1)>>20, MaxBytes>>20) // idioma: no
 }
 
 // limitError dice qué quedaría guardado, los topes y qué hacer: a este punto solo quedan informes vigentes y los recién
 // enviados, que no se borran solos.
 func limitError(all []Report) error {
 	found, bytes := totals(all)
-	return fmt.Errorf("%w: con este envío quedarían %d informes (tope %d), %d resultados (tope %d) y %d MiB (tope %d). "+
-		"Los vigentes no se borran solos: borra alguno que ya no sirva («jh analisis borrar» o DELETE …/analysis/reports/{id}) o envía menos",
+	return fmt.Errorf("%w: con este envío quedarían %d informes (tope %d), %d resultados (tope %d) y %d MiB (tope %d). "+ // idioma: no
+		"Los vigentes no se borran solos: borra alguno que ya no sirva («jh analisis borrar» o DELETE …/analysis/reports/{id}) o envía menos", // idioma: no
 		ErrLimit, len(all), MaxReports, found, MaxFindings, (bytes+1<<20-1)>>20, MaxBytes>>20)
 }
 
@@ -628,12 +628,12 @@ func (s *Service) DismissMany(ctx context.Context, p store.Project, ids []uuid.U
 			}
 			if by.Kind == "agent" {
 				if set.GateSeverity != "" && f.Rank <= gateRank[set.GateSeverity] {
-					return &AgentError{Msg: "Este resultado cuenta para el umbral de gravedad del proyecto («" + set.GateSeverity + "»): un agente no lo descarta. Arréglalo en el código o pide a una persona que mantenga el proyecto que lo descarte. No se cambió nada."}
+					return &AgentError{Msg: "Este resultado cuenta para el umbral de gravedad del proyecto («" + set.GateSeverity + "»): un agente no lo descarta. Arréglalo en el código o pide a una persona que mantenga el proyecto que lo descarte. No se cambió nada."} // idioma: no
 				}
 				if slices.ContainsFunc(thresholds, func(t Threshold) bool {
 					return (t.Blocks || t.Trunk) && t.Kind == ThresholdFindings && (t.Tool == "" || strings.EqualFold(t.Tool, f.Tool)) && f.Rank <= findingRank[t.Level]
 				}) {
-					return &AgentError{Msg: "Este resultado cuenta para un umbral que bloquea la unión de propuestas o que se mira en el principal: un agente no lo descarta. Arréglalo en el código o pide a una persona que mantenga el proyecto que lo descarte. No se cambió nada."}
+					return &AgentError{Msg: "Este resultado cuenta para un umbral que bloquea la unión de propuestas o que se mira en el principal: un agente no lo descarta. Arréglalo en el código o pide a una persona que mantenga el proyecto que lo descarte. No se cambió nada."} // idioma: no
 				}
 			}
 			if int(have)+done >= MaxDismissals {
@@ -780,7 +780,7 @@ func keepRemoved(ctx context.Context, tx pgx.Tx, p store.Project, id uuid.UUID, 
 		return err
 	}
 	if held+size > MaxBytes {
-		return &AgentError{Msg: "La papelera de informes de este proyecto está llena: pide a una persona que mantenga el proyecto que elimine lo viejo (`jh quitado`). No se borró nada."}
+		return &AgentError{Msg: "La papelera de informes de este proyecto está llena: pide a una persona que mantenga el proyecto que elimine lo viejo (`jh quitado`). No se borró nada."} // idioma: no
 	}
 	return papelera.Keep(ctx, tx, by, papelera.What{Kind: papelera.AnalysisReport, ID: id, Org: p.OrgID, Project: p.ID, Bytes: size})
 }
@@ -806,7 +806,7 @@ func keepGated(ctx context.Context, q *store.Queries, project, id uuid.UUID) err
 	switch {
 	case all[i].Kind == KindSARIF && set.GateSeverity != "", all[i].Kind == KindCoverage && set.GateCoverage > 0,
 		slices.ContainsFunc(thresholds, func(t Threshold) bool { return t.onTrunk(all[i]) }):
-		return &AgentError{Msg: "El proyecto pide un umbral a estos informes: un agente no los borra, porque el check se calcularía sin ellos. Si el informe está mal, envía el bueno del mismo @N, herramienta y categoría (lo sustituye) o pide a una persona que mantenga el proyecto que lo borre. No se cambió nada."}
+		return &AgentError{Msg: "El proyecto pide un umbral a estos informes: un agente no los borra, porque el check se calcularía sin ellos. Si el informe está mal, envía el bueno del mismo @N, herramienta y categoría (lo sustituye) o pide a una persona que mantenga el proyecto que lo borre. No se cambió nada."} // idioma: no
 	}
 	return nil
 }

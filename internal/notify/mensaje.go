@@ -35,7 +35,7 @@ func asunto(s string) string {
 // queda como texto. Sin colores propios, para que el cliente pinte claro u oscuro.
 func cuerpoHTML(body, base string) string {
 	var b strings.Builder
-	b.WriteString(`<!doctype html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">` +
+	b.WriteString(`<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">` +
 		`<meta name="color-scheme" content="light dark"></head><body style="margin:0;padding:16px">` +
 		`<div style="max-width:600px;margin:0 auto;font:16px/1.5 system-ui,sans-serif">`)
 	if base != "" { // una imagen fija, igual para todos; bloqueada, queda su texto

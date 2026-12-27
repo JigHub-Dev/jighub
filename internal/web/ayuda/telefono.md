@@ -5,7 +5,7 @@ grupo: Conceptos de jig en la web
 orden: 17
 ---
 
-jighub se instala desde el navegador, sin tienda de aplicaciones, y puede avisarte en ese dispositivo aunque no tengas la página abierta. Los avisos se activan en [Ajustes, Teléfono](/ajustes/telefono), uno por dispositivo.
+jighub se instala desde el navegador, sin tienda de aplicaciones, y puede avisarte en ese dispositivo aunque no tengas la página abierta. Los avisos se activan en [Ajustes > Avisos > Teléfono](/ajustes/telefono), uno por dispositivo.
 
 Los avisos (notificaciones push) vienen apagados de fábrica. Quien instala jighub los enciende con `JIGHUB_PUSH=on`, y el servidor necesita salida https al servicio de avisos de cada navegador.
 
@@ -24,14 +24,14 @@ Se elige por dispositivo:
 - **Te mencionan**.
 - **Un agente te pregunta**: el aviso dice cuándo vence la pregunta y si tiene respuesta por defecto. Lo que escribió el agente se lee en la página, no en el aviso. Solo llega mientras espera respuesta.
 - **Un agente tuyo dice que está atascado**.
-- **Un agente tuyo lleva más de 2 horas sin actividad** en una carpeta que sigue ocupada: el [aviso de agente parado](/ayuda/para-mirar), sin la tarea. Si no se sabe quién responde por él, lo recibe quien administra.
+- **Un agente tuyo lleva más de 2 horas sin actividad** en una carpeta que sigue ocupada: el [aviso de agente parado](/ayuda/avisos), sin la tarea. Si no se sabe quién responde por él, lo recibe quien administra.
 - **El enjambre de un proyecto se atasca**: las [alertas de atasco](/ayuda/enjambre).
 - **Un tope o un presupuesto**: un agente parado o en pausa, y un presupuesto de tokens cerca del tope o agotado.
 - **La cola de agentes de un proyecto se queda sin tareas**: [cuántas terminaron y cuántas quedaron agotadas](/ayuda/cola-de-agentes). Es el único que viene apagado.
 
 Al tocar el aviso se abre la página donde se resuelve. Si en ese navegador no tienes sesión, sale la pantalla de entrar y, al entrar, vuelves a esa página. Con los enlaces de los correos de avisos pasa lo mismo.
 
-Los resúmenes de lo que hacen los agentes no van al teléfono. Con un proyecto en silencio, de su conversación solo suenan las menciones: las respuestas y lo que sigues a mano quedan en la bandeja. Los bloqueos y los agentes que silenciaste valen igual que en [Para mirar](/ayuda/para-mirar), y antes de enviar se comprueba otra vez que puedes leer aquello. Las menciones que no salen por correo porque quien escribe pasó su cupo tampoco van al teléfono.
+Los resúmenes de lo que hacen los agentes no van al teléfono. Con un proyecto en silencio, de su conversación solo suenan las menciones: las respuestas y lo que sigues a mano quedan en la bandeja. Los bloqueos y los agentes que silenciaste valen igual que en [Avisos](/ayuda/avisos), y antes de enviar se comprueba otra vez que puedes leer aquello. Las menciones que no salen por correo porque quien escribe pasó su cupo tampoco van al teléfono.
 
 ## Cuándo llega
 

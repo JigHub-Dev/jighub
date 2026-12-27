@@ -31,7 +31,7 @@ func (s *Service) SetSecurityReportSpam(ctx context.Context, reporter, project, 
 		return err
 	}
 	if spam {
-		return s.AddMark(ctx, root, "spam", -10, &project, report.String(), "Reporte de seguridad descartado como spam", by)
+		return s.AddMark(ctx, root, "spam", -10, &project, report.String(), "Reporte de seguridad descartado como spam", by) // idioma: no
 	}
 	if tag.RowsAffected() == 0 {
 		return nil

@@ -3,7 +3,9 @@ package vtrabajo
 import (
 	"strings"
 
+	"jighub/internal/idioma"
 	"jighub/internal/issueload"
+	"jighub/internal/textos"
 	"jighub/internal/web/ui"
 	"jighub/internal/web/vistas/vbase"
 )
@@ -13,8 +15,8 @@ templ IssueLoadView(vm IssueLoadVM) {
 		<div class="pagina imp-pagina">
 			<header class="pagina-cab">
 				<div>
-					<h1>Importar de otra instalación</h1>
-					<p>Trae el archivo que otra instalación de jighub preparó con «Exportar issues». Solo entra en un proyecto sin issues ni propuestas, y entra entero o no entra.</p>
+					<h1>{ textos.IssuesNImportarOtra.T(ctx) }</h1>
+					<p>{ textos.IssuesNImportarOtraDesc.T(ctx) }</p>
 				</div>
 			</header>
 			for _, m := range vm.Mine {
@@ -24,36 +26,36 @@ templ IssueLoadView(vm IssueLoadVM) {
 				if vm.CanUpload() {
 					<form class="form" method="post" action={ templ.SafeURL(vm.Base + "/importar-jighub") } enctype="multipart/form-data" hx-boost="false">
 						<div class="campo">
-							<label for="cargar-archivo">Archivo .zip</label>
+							<label for="cargar-archivo">{ textos.IssuesNArchivoZip.T(ctx) }</label>
 							<input class="entrada" id="cargar-archivo" type="file" name="archivo" accept=".zip,application/zip" required/>
-							<p class="campo-ayuda">Hasta 256 MiB. Primero se comprueba y ves lo que trae; no entra nada sin que lo confirmes.</p>
+							<p class="campo-ayuda">{ textos.IssuesNArchivoZipAyuda.T(ctx) }</p>
 						</div>
 						<div class="form-acciones">
-							@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Subir y comprobar", Type: "submit"})
-							@ui.LinkButton(ui.ButtonProps{Variant: "fantasma", Label: "Volver a los issues", Href: vm.Base})
+							@ui.Button(ui.ButtonProps{Variant: "primario", Label: textos.IssuesNSubirComprobar.T(ctx), Type: "submit"})
+							@ui.LinkButton(ui.ButtonProps{Variant: "fantasma", Label: textos.IssuesNVolverIssues.T(ctx), Href: vm.Base})
 						</div>
 					</form>
 				} else if !vm.Empty && len(vm.Names) == 0 {
-					<p>Este proyecto ya tiene issues o propuestas, así que no se puede importar un archivo en él. Crea un proyecto nuevo e impórtalo ahí.</p>
+					<p>{ textos.IssuesNYaTieneIssues.T(ctx) }</p>
 				}
 				@IssueLoadList(vm)
 				if len(vm.Names) > 0 {
 					@issueLoadNames(vm)
 				}
 				<section class="imp-nota" aria-labelledby="cargar-que">
-					<h2 id="cargar-que">Cómo entra</h2>
+					<h2 id="cargar-que">{ textos.IssuesNComoEntra.T(ctx) }</h2>
 					<ul>
-						<li>Los issues conservan sus números. Cada texto dice de dónde viene y quién lo escribió allí.</li>
-						<li>Los autores aparecen como «importado:nombre». No son cuentas de aquí y nadie queda asignado ni suscrito.</li>
-						<li>No se manda ningún aviso ni webhook, y los <code>fixes #N</code> de cambios anteriores no cierran nada.</li>
-						<li>Las menciones y las referencias que aquí no apuntan a lo mismo quedan como texto.</li>
+						<li>{ textos.IssuesNEntraNumeros.T(ctx) }</li>
+						<li>{ textos.IssuesNEntraAutores.T(ctx) }</li>
+						<li>{ textos.IssuesNEntraSinAvisos.T(ctx) } <code>fixes #N</code> { textos.IssuesNNoCierran.T(ctx) }</li>
+						<li>{ textos.IssuesNEntraMenciones.T(ctx) }</li>
 						if vbase.IssueImagesOn(ctx) {
-							<li>Las imágenes del archivo se comprueban y recodifican como al subirlas, y cuentan en tu espacio. Una que un texto nombre y el archivo no traiga se queda sin enseñar.</li>
-							<li>Los archivos adjuntos entran tal cual, solo se descargan y cuentan en tu espacio.</li>
+							<li>{ textos.IssuesNEntraImagenes.T(ctx) }</li>
+							<li>{ textos.IssuesNEntraAdjuntos.T(ctx) }</li>
 						} else {
-							<li>Aquí las imágenes en issues están apagadas: las del archivo no entran.</li>
+							<li>{ textos.IssuesNEntraSinImagenes.T(ctx) }</li>
 						}
-						<li>El tipo de cada issue se enlaza por nombre con los de esta organización. Si no hay uno igual, el issue entra sin tipo: no se crean tipos.</li>
+						<li>{ textos.IssuesNEntraTipos.T(ctx) }</li>
 					</ul>
 				</section>
 			}
@@ -63,27 +65,27 @@ templ IssueLoadView(vm IssueLoadVM) {
 
 // issueLoadMine es lo que se le pregunta a quien mira sobre un nombre del origen.
 templ issueLoadMine(base string, l issueload.Link) {
-	<section class="imp-estado" aria-label="Autor importado">
+	<section class="imp-estado" aria-label={ textos.IssuesNAutorImportado.T(ctx) }>
 		<p class="imp-cuenta">
 			if l.Confirmed {
-				Confirmaste que <code>{ l.Name }</code> eres tú.
+				{ textos.IssuesNConfirmaste.T(ctx) } <code>{ l.Name }</code> { textos.IssuesNEresTu.T(ctx) }
 			} else {
-				Quien mantiene este proyecto propone que <code>{ l.Name }</code> eres tú. Confírmalo solo si escribiste esos textos en la otra instalación: lo verá quien pueda leer los issues.
+				{ textos.IssuesNPropone.T(ctx) } <code>{ l.Name }</code> { textos.IssuesNEresTuConfirma.T(ctx) }
 			}
 		</p>
 		if !l.Confirmed {
 			@ui.Form(ui.FormProps{Action: base + "/importar-jighub/nombres/confirmar"}) {
 				<input type="hidden" name="name" value={ l.Name }/>
-				@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Sí, soy yo", Type: "submit"})
+				@ui.Button(ui.ButtonProps{Variant: "primario", Label: textos.IssuesNSiSoyYo.T(ctx), Type: "submit"})
 			}
 		}
 		@ui.Form(ui.FormProps{Action: base + "/importar-jighub/nombres/quitar"}) {
 			<input type="hidden" name="name" value={ l.Name }/>
 			<input type="hidden" name="user" value={ l.UserID.String() }/>
 			if l.Confirmed {
-				@ui.Button(ui.ButtonProps{Variant: "fantasma", Label: "Desenlazar", Type: "submit"})
+				@ui.Button(ui.ButtonProps{Variant: "fantasma", Label: textos.IssuesNDesenlazar.T(ctx), Type: "submit"})
 			} else {
-				@ui.Button(ui.ButtonProps{Variant: "fantasma", Label: "No soy yo", Type: "submit"})
+				@ui.Button(ui.ButtonProps{Variant: "fantasma", Label: textos.IssuesNNoSoyYo.T(ctx), Type: "submit"})
 			}
 		}
 	</section>
@@ -91,70 +93,70 @@ templ issueLoadMine(base string, l issueload.Link) {
 
 // issueLoadList es el bloque que htmx vuelve a pedir mientras algo está en marcha.
 templ IssueLoadList(vm IssueLoadVM) {
-	<section id="cargar-lista" class="imp" aria-live="polite" aria-label="Archivos subidos" { loadPoll(vm)... }>
+	<section id="cargar-lista" class="imp" aria-live="polite" aria-label={ textos.IssuesNArchivosSubidos.T(ctx) } { loadPoll(vm)... }>
 		for _, x := range vm.Runs {
 			<div class="imp-estado">
 				switch x.State {
 					case "uploaded":
-						@ui.PillIcon("accion", "loader", "Comprobando")
+						@ui.PillIcon("accion", "loader", textos.IssuesNComprobando.T(ctx))
 					case "checked":
-						@ui.PillIcon("aviso", "clock", "Falta confirmar")
+						@ui.PillIcon("aviso", "clock", textos.IssuesNFaltaConfirmar.T(ctx))
 					case "confirmed":
-						@ui.PillIcon("accion", "loader", "Importando")
+						@ui.PillIcon("accion", "loader", textos.IssuesNImportando.T(ctx))
 					case "done":
-						@ui.PillIcon("ok", "circle-check", "Importado")
+						@ui.PillIcon("ok", "circle-check", textos.IssuesNImportado.T(ctx))
 					case "failed":
-						@ui.PillIcon("peligro", "circle-x", "No se importó")
+						@ui.PillIcon("peligro", "circle-x", textos.IssuesNNoSeImporto.T(ctx))
 					default:
-						@ui.PillIcon("neutro", "clock", "Caducado")
+						@ui.PillIcon("neutro", "clock", textos.IssuesNCaducado.T(ctx))
 				}
 				<p class="imp-cuenta">
-					{ "Subido " }
+					{ textos.IssuesNSubido.T(ctx) }
 					@ui.TimeEl(x.Asked)
 					// El punto va dentro de un bloque: fuera, templ mete un espacio entre la hora y él.
 					switch x.State {
 						case "checked":
-							{ ". El archivo dice venir de " + x.Source + ", exportado por " + x.ExportedBy + " el " + vbase.FechaHora(x.ExportedAt) + "." }
+							{ textos.IssuesNArchivoDiceVenir.T(ctx, x.Source, x.ExportedBy, idioma.DiaHora(ctx, x.ExportedAt.Local())) }
 						case "failed":
 							{ ". " + x.Error }
 						default:
 							{ "." }
 					}
 					if x.State == "checked" || x.State == "done" {
-						{ " " + vbase.Plural(x.Issues, "issue", "issues") + ", " + vbase.Plural(x.Comments, "comentario", "comentarios") + "." }
+						{ " " + textos.IssuesNNIssues.T(ctx, x.Issues) + ", " + textos.IssuesNNComentarios.T(ctx, x.Comments) + "." }
 					}
 					if (x.State == "checked" || x.State == "done") && x.Neutralised > 0 {
-						{ " " + vbase.Plural(x.Neutralised, "referencia o mención queda como texto", "referencias o menciones quedan como texto") + "." }
+						{ " " + textos.IssuesNNNeutralizadas.T(ctx, x.Neutralised) + "." }
 					}
 					if (x.State == "checked" || x.State == "done") && x.Untyped > 0 {
-						{ " " + vbase.Plural(x.Untyped, "issue entra sin tipo", "issues entran sin tipo") + " porque aquí no hay uno con ese nombre" }
+						{ " " + textos.IssuesNNSinTipo.T(ctx, x.Untyped) }
 						if len(x.UnknownTypes) > 0 {
-							{ ": «" + strings.Join(x.UnknownTypes, "», «") + "»" }
+							{ textos.IssuesNListaTipos.T(ctx, strings.Join(x.UnknownTypes, textos.IssuesNSepLista.T(ctx))) }
 						}
 						{ "." }
 					}
 					if (x.State == "checked" || x.State == "done") && x.Images > 0 {
-						{ " " + vbase.Plural(x.Images, "imagen", "imágenes") + "." }
+						{ " " + textos.IssuesNNImagenes.T(ctx, x.Images) + "." }
 					}
 					if (x.State == "checked" || x.State == "done") && x.ImagesLost > 0 {
-						{ " " + vbase.Plural(x.ImagesLost, "imagen o archivo de los textos no llega", "imágenes o archivos de los textos no llegan") + "." }
+						{ " " + textos.IssuesNNImagenesPerdidas.T(ctx, x.ImagesLost) + "." }
 					}
 				</p>
 				if x.State == "checked" {
 					if !x.Own {
-						<p class="imp-cuenta">Lo subió otra persona, que es quien puede confirmarlo.</p>
+						<p class="imp-cuenta">{ textos.IssuesNLoSubioOtra.T(ctx) }</p>
 					}
 					if x.Own {
 						@ui.Form(ui.FormProps{Action: vm.Base + "/importar-jighub/run/" + x.ID + "/confirmar"}) {
-							@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Importar", Type: "submit"})
+							@ui.Button(ui.ButtonProps{Variant: "primario", Label: textos.IssuesNImportarBtn.T(ctx), Type: "submit"})
 						}
 					}
 					@ui.Form(ui.FormProps{Action: vm.Base + "/importar-jighub/run/" + x.ID + "/descartar"}) {
-						@ui.Button(ui.ButtonProps{Variant: "fantasma", Label: "Descartar", Type: "submit"})
+						@ui.Button(ui.ButtonProps{Variant: "fantasma", Label: textos.IssuesNDescartar.T(ctx), Type: "submit"})
 					}
 				}
 				if x.State == "done" {
-					<a class="btn" href={ templ.SafeURL(vm.Base) }>Ver los issues</a>
+					<a class="btn" href={ templ.SafeURL(vm.Base) }>{ textos.IssuesNVerIssues.T(ctx) }</a>
 				}
 			</div>
 		}
@@ -163,17 +165,17 @@ templ IssueLoadList(vm IssueLoadVM) {
 
 templ issueLoadNames(vm IssueLoadVM) {
 	<section class="imp" aria-labelledby="cargar-nombres">
-		<h2 id="cargar-nombres">Quién es quién</h2>
-		<p>Puedes proponer a qué cuenta de aquí corresponde un autor del origen. Solo se enlaza si esa persona lo confirma desde su cuenta. La autoría no cambia.</p>
+		<h2 id="cargar-nombres">{ textos.IssuesNQuienEsQuien.T(ctx) }</h2>
+		<p>{ textos.IssuesNQuienEsQuienDesc.T(ctx) }</p>
 		for _, n := range vm.Names {
 			<div class="imp-estado">
 				<p class="imp-cuenta">
-					<code>{ n.Name }</code>{ ": " + vbase.Plural(n.Total, "texto", "textos") + "." }
+					<code>{ n.Name }</code>{ ": " + textos.IssuesNNTextos.T(ctx, n.Total) + "." }
 					for _, l := range n.Links {
 						if l.Confirmed {
-							{ " Es @" + l.Handle + "." }
+							{ textos.IssuesNEsCuenta.T(ctx, l.Handle) }
 						} else {
-							{ " Propuesto a @" + l.Handle + ", sin confirmar." }
+							{ textos.IssuesNPropuestoA.T(ctx, l.Handle) }
 						}
 					}
 				</p>
@@ -181,14 +183,14 @@ templ issueLoadNames(vm IssueLoadVM) {
 					@ui.Form(ui.FormProps{Action: vm.Base + "/importar-jighub/nombres/quitar"}) {
 						<input type="hidden" name="name" value={ n.Name }/>
 						<input type="hidden" name="user" value={ l.UserID.String() }/>
-						@ui.Button(ui.ButtonProps{Variant: "fantasma", Label: "Quitar @" + l.Handle, Type: "submit"})
+						@ui.Button(ui.ButtonProps{Variant: "fantasma", Label: textos.IssuesNQuitarCuenta.T(ctx, l.Handle), Type: "submit"})
 					}
 				}
 			</div>
 		}
 		@ui.Form(ui.FormProps{Action: vm.Base + "/importar-jighub/nombres"}) {
 			<div class="campo">
-				<label for="cargar-nombre">Autor del origen</label>
+				<label for="cargar-nombre">{ textos.IssuesNAutorDelOrigen.T(ctx) }</label>
 				<select class="entrada" id="cargar-nombre" name="name">
 					for _, n := range vm.Names {
 						<option value={ n.Name }>{ n.Name }</option>
@@ -196,10 +198,10 @@ templ issueLoadNames(vm IssueLoadVM) {
 				</select>
 			</div>
 			<div class="campo">
-				<label for="cargar-usuario">Usuario de aquí</label>
+				<label for="cargar-usuario">{ textos.IssuesNUsuarioDeAqui.T(ctx) }</label>
 				<input class="entrada" id="cargar-usuario" type="text" name="handle" required autocomplete="off"/>
 			</div>
-			@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Proponer", Type: "submit"})
+			@ui.Button(ui.ButtonProps{Variant: "secundario", Label: textos.IssuesNProponer.T(ctx), Type: "submit"})
 		}
 	</section>
 }

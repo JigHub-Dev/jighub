@@ -3,7 +3,12 @@ package community
 // Lo que un proyecto público enseña fuera de jighub (docs/COMUNIDAD-WEB.md, «Feeds» e «Insignia»): las insignias para su
 // README, con el texto para copiar, y sus feeds Atom. Son direcciones fijas; lo usan la web y la API (y con ella `jh` y MCP).
 
-import "strings"
+import (
+	"context"
+	"strings"
+
+	"jighub/internal/textos"
+)
 
 // ReadmeShield es una insignia SVG que se pega en un README.
 type ReadmeShield struct {
@@ -32,12 +37,17 @@ func shield(key, title, image, link string) ReadmeShield {
 // ReadmeShields son las insignias de un proyecto. base es la dirección pública del proyecto, sin barra final; name, su nombre.
 // Sin issues no hay insignia de tareas.
 func ReadmeShields(base, name string, issuesOn bool) []ReadmeShield {
+	return ReadmeShieldsIn(enEspanol, base, name, issuesOn)
+}
+
+// ReadmeShieldsIn es ReadmeShields en el idioma de ctx.
+func ReadmeShieldsIn(ctx context.Context, base, name string, issuesOn bool) []ReadmeShield {
 	out := []ReadmeShield{
-		shield("verificacion", "Estado del tronco de "+name, base+"/insignia/verde.svg", base+"/tronco"),
-		shield("version", "Última versión de "+name, base+"/insignia/version.svg", base+"/versiones/ultima"),
+		shield("verificacion", textos.ComunidadDominioEscudoTronco.T(ctx, name), base+"/insignia/verde.svg", base+"/tronco"),
+		shield("version", textos.ComunidadDominioEscudoVersion.T(ctx, name), base+"/insignia/version.svg", base+"/versiones/ultima"),
 	}
 	if issuesOn {
-		out = append(out, shield("tareas", "Tareas para empezar en "+name, base+"/insignia/tareas.svg", base+"/contribuir"))
+		out = append(out, shield("tareas", textos.ComunidadDominioEscudoTareas.T(ctx, name), base+"/insignia/tareas.svg", base+"/contribuir"))
 	}
 	return out
 }
@@ -45,9 +55,9 @@ func ReadmeShields(base, name string, issuesOn bool) []ReadmeShield {
 // ProjectFeeds son los feeds de un proyecto; los de una sección apagada no salen.
 func ProjectFeeds(base string, issuesOn, discussionsOn, wikiOn bool) []ProjectFeed {
 	out := []ProjectFeed{
-		{Key: "cambios", Title: "Cambios del tronco", URL: base + "/tronco.atom"},
+		{Key: "cambios", Title: "Cambios del tronco", URL: base + "/tronco.atom"}, // idioma: no
 		{Key: "verificado", Title: "Actividad verificada", URL: base + "/tronco.atom?verificado=1"},
-		{Key: "versiones", Title: "Versiones", URL: base + "/versiones.atom"},
+		{Key: "versiones", Title: "Versiones", URL: base + "/versiones.atom"}, // idioma: no
 	}
 	if wikiOn {
 		out = append(out, ProjectFeed{Key: "wiki", Title: "Wiki", URL: base + "/wiki.atom"})
@@ -57,8 +67,8 @@ func ProjectFeeds(base string, issuesOn, discussionsOn, wikiOn bool) []ProjectFe
 	}
 	if issuesOn {
 		out = append(out,
-			ProjectFeed{Key: "para-empezar", Title: "Issues para empezar", URL: base + "/para-empezar.atom"},
-			ProjectFeed{Key: "para-agentes", Title: "Issues para agentes", URL: base + "/para-empezar.atom?para=agentes"})
+			ProjectFeed{Key: "para-empezar", Title: "Issues para empezar", URL: base + "/para-empezar.atom"},              // idioma: no
+			ProjectFeed{Key: "para-agentes", Title: "Issues para agentes", URL: base + "/para-empezar.atom?para=agentes"}) // idioma: no
 	}
 	return out
 }

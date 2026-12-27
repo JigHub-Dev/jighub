@@ -5,11 +5,14 @@ package proposals
 // tope.Heavy: con un tope que no cabe en memoria, la propuesta que lo alcanza se rechazaría siempre.
 
 import (
+	"context"
 	"fmt"
 	"strconv"
 	"sync/atomic"
 
 	"jighub/internal/campoerr"
+	"jighub/internal/idioma"
+	"jighub/internal/textos"
 )
 
 // Máximos duros: lo más a lo que puede subir un tope la configuración.
@@ -60,9 +63,9 @@ func maxStored() int64 { return max(MaxStored, 2*int64(CurrentLimits().Total)) }
 // maxHeld es lo que una petición puede llegar a tener leído: lo nuevo más lo que había en la base.
 func maxHeld() int { return CurrentLimits().Total + 16<<20 }
 
-// Phrase dice los topes antes de enviar.
-func (l Limits) Phrase() string {
-	return fmt.Sprintf("Caben hasta %d archivos, %s por archivo y %s en total.", l.Files, size(int64(l.FileBytes)), size(int64(l.Total)))
+// Phrase dice los topes antes de enviar, en el idioma de ctx.
+func (l Limits) Phrase(ctx context.Context) string {
+	return textos.RevisionUnionLimitesCaben.T(ctx, l.Files, size(int64(l.FileBytes)), size(int64(l.Total)))
 }
 
 // size es un tamaño como se le dice a la persona.
@@ -78,15 +81,20 @@ func size(n int64) string {
 
 func tooManyFiles(n int) error {
 	most := CurrentLimits().Files
-	return badField(campoerr.Dato{Field: "files", Max: most}, "Una propuesta admite hasta %d archivos y esta lleva %d (sobran %d): hazla por partes.", most, n, n-most)
+	return campoerr.Con(diTexto3(textos.RevisionUnionLimitesArchivos, most, n, n-most), campoerr.Dato{Field: "files", Max: most})
 }
 
 // fileTooBig: n es lo que pesa el archivo, o 0 si no se sabe.
 func fileTooBig(path string, n int64) string {
+	return fileTooBigIn(idioma.Con(context.Background(), "es"), path, n)
+}
+
+// fileTooBigIn es fileTooBig en el idioma de ctx.
+func fileTooBigIn(ctx context.Context, path string, n int64) string {
 	most := int64(CurrentLimits().FileBytes)
 	over := ""
 	if n > most {
-		over = " (sobran " + size(n-most) + ")"
+		over = textos.RevisionUnionLimitesSobran.T(ctx, size(n-most))
 	}
-	return fmt.Sprintf("%s pesa más de %d KiB%s: una propuesta no puede llevar archivos tan grandes. Quítalo o pártelo (aquí va código fuente; un binario que se publica se adjunta a una versión).", path, most>>10, over)
+	return textos.RevisionUnionLimitesPesa.T(ctx, path, most>>10, over)
 }

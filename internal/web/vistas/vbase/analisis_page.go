@@ -1,18 +1,21 @@
 package vbase
 
 import (
-	"jighub/internal/analysis"
-	"jighub/internal/web/ui"
+	"context"
 	"slices"
 	"strconv"
 	"strings"
+
+	"jighub/internal/analysis"
+	"jighub/internal/textos"
+	"jighub/internal/web/ui"
 )
 
 // navAnalysis añade «Análisis» bajo Seguridad: a quien mantiene el proyecto y a quien ya está en la página.
 func navAnalysis(sections []ui.NavSection, base string) []ui.NavSection {
 	for i := range sections {
 		if sections[i].Key == "seguridad" {
-			sections[i].Sub = append(slices.Clone(sections[i].Sub), ui.NavItem{Key: "analisis", Label: "Análisis", Icon: "shield-check", Href: base + "/analisis"})
+			sections[i].Sub = append(slices.Clone(sections[i].Sub), ui.NavItem{Key: "analisis", Label: textos.BarraAnalisis, Icon: "shield-check", Href: base + "/analisis"})
 		}
 	}
 	return sections
@@ -74,7 +77,7 @@ func (a *FileAnalysis) Class(n int) string {
 }
 
 // Label es lo que se dice de la línea n además de su número; vacío si nada. Las marcas no dependen solo del color.
-func (a *FileAnalysis) Label(n int) string {
+func (a *FileAnalysis) Label(ctx context.Context, n int) string {
 	if a == nil || a.Marks[n] == nil {
 		return ""
 	}
@@ -82,12 +85,12 @@ func (a *FileAnalysis) Label(n int) string {
 	var parts []string
 	switch {
 	case m.Covered:
-		parts = append(parts, "cubierta")
+		parts = append(parts, textos.CodigoAnalisisLineaCubierta.T(ctx))
 	case m.Miss:
-		parts = append(parts, "sin cubrir")
+		parts = append(parts, textos.CodigoAnalisisLineaSinCubrir.T(ctx))
 	}
 	if m.Count > 0 {
-		parts = append(parts, Plural(m.Count, "resultado", "resultados")+": "+strings.Join(m.Findings, " · "))
+		parts = append(parts, textos.CodigoAnalisisNResultados.T(ctx, m.Count)+": "+strings.Join(m.Findings, " · "))
 	}
 	return strings.Join(parts, ", ")
 }

@@ -2,11 +2,13 @@ package vcodigo
 
 import (
 	"context"
-	"jighub/internal/web/vistas/vbase"
 	"log/slog"
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"jighub/internal/textos"
+	"jighub/internal/web/vistas/vbase"
 )
 
 // Query es una búsqueda ya separada en texto libre y filtros.
@@ -85,8 +87,8 @@ type SearchResults struct {
 
 // failed deja dicho que una parte de la búsqueda no se pudo hacer: lo que no aparece puede existir.
 func (r *SearchResults) Failed(ctx context.Context, err error) {
-	slog.WarnContext(ctx, "búsqueda sin terminar", "error", err)
-	r.Err = "Una parte de la búsqueda falló: pueden faltar resultados. Vuelve a buscar."
+	slog.WarnContext(ctx, "búsqueda sin terminar", "error", err) // idioma: no
+	r.Err = textos.CodigoBuscaSearchFailedPart.T(ctx)
 }
 
 // SearchVM es el dato de la página de búsqueda.
@@ -101,8 +103,6 @@ type SearchVM struct {
 	Meaning      bool
 	AskedMeaning bool
 }
-
-const avisoSinSignificado = "La búsqueda por significado no está disponible en este servidor: jig no tiene el modelo listo."
 
 // markSeg es un tramo de una línea, resaltado si coincide con alguna palabra buscada.
 type MarkSeg struct {

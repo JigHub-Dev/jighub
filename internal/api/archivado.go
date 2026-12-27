@@ -17,7 +17,7 @@ import (
 
 const (
 	codeArchived = "project_archived"
-	msgArchived  = "El proyecto está archivado: es de solo lectura. Quien es dueño puede reabrirlo en la web, en Ajustes → Avanzado."
+	msgArchived  = "El proyecto está archivado: es de solo lectura. Quien es dueño puede reabrirlo en la web, en Ajustes → Espacio y borrado → Archivar, traspasar o borrar."
 )
 
 // personalWrites son las escrituras de un proyecto que son de quien llama y no lo cambian: valen también archivado. Se comparan con

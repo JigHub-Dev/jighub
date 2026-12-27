@@ -29,7 +29,7 @@ func FrenoSoloLectura(state ReadOnlyState) Freno {
 }
 
 // maintenanceNextStep sigue al aviso cuando se niega el intercambio.
-const maintenanceNextStep = " (No se emitió el token: pide solo alcances de lectura, o vuelve a intentarlo cuando quien administra la instalación quite el mantenimiento.)"
+const maintenanceNextStep = " (No se emitió el token: pide solo alcances de lectura, o vuelve a intentarlo cuando quien administra la instalación quite el mantenimiento.)" // idioma: no: va en la respuesta de la API
 
 // refusedByMaintenance niega el intercambio que pide escribir durante el mantenimiento, diciendo por qué: quedarse sin ese
 // alcance en silencio se leería como falta de permiso. Lo que no pide escribir por su nombre sigue (y sale sin `land`).

@@ -14,6 +14,7 @@ import (
 	"jighub/internal/deps"
 	"jighub/internal/rls"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 	"jighub/internal/web/vistas/vcodigo"
 )
@@ -49,7 +50,7 @@ func (s *Server) orgDepsUsePage(w http.ResponseWriter, r *http.Request, u store.
 		list, more, err := s.deps.Uses(ctx, ids, vm.Ecosystem, vm.Package, vm.Only, deps.MaxUses)
 		if err != nil {
 			slog.ErrorContext(ctx, "dónde se usa un paquete", "org", org.Slug, "error", err)
-			s.fail(w, r, http.StatusInternalServerError, "No pudimos buscar el paquete", "Vuelve a intentarlo en un momento.")
+			s.fail(w, r, http.StatusInternalServerError, textos.OrgCNoBuscamosPaquete.T(ctx), textos.OrgCReintentaMomento.T(ctx))
 			return
 		}
 		vm.More = vm.More || more
@@ -60,7 +61,7 @@ func (s *Server) orgDepsUsePage(w http.ResponseWriter, r *http.Request, u store.
 		}
 		vm.Projects = len(seen)
 	}
-	vm.Page = s.liteUser(w, r, &u, "inicio", "Dónde se usa un paquete en "+org.Name, vbase.Crumb{Label: org.Name, Href: "/" + org.Slug},
-		vbase.Crumb{Label: "Avisos de dependencias", Href: "/orgs/" + org.Slug + "/dependencias"}, vbase.Crumb{Label: "Dónde se usa"})
+	vm.Page = s.liteUser(w, r, &u, "inicio", textos.OrgCDondeSeUsaEn.T(r.Context(), org.Name), vbase.Crumb{Label: org.Name, Href: "/" + org.Slug},
+		vbase.Crumb{Label: textos.OrgCAvisosDep.T(r.Context()), Href: "/orgs/" + org.Slug + "/dependencias"}, vbase.Crumb{Label: textos.OrgCDondeSeUsa.T(r.Context())})
 	s.render(w, r, http.StatusOK, vcodigo.OrgDepsUseView(vm))
 }

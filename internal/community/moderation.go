@@ -3,7 +3,6 @@ package community
 import (
 	"context"
 	"errors"
-	"fmt"
 	"slices"
 	"strings"
 	"time"
@@ -12,20 +11,37 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
-	"jighub/internal/accounts"
+	"jighub/internal/idioma"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/tope"
 )
 
+// reasonTexts son el nombre y la ayuda de cada motivo.
+var reasonTexts = map[string][2]idioma.Texto{
+	"spam":         {textos.ComunidadDominioMotivoSpam, textos.ComunidadDominioMotivoSpamAyuda},
+	"abuso":        {textos.ComunidadDominioMotivoAbuso, textos.ComunidadDominioMotivoAbusoAyuda},
+	"seguridad":    {textos.ComunidadDominioMotivoSeguridad, textos.ComunidadDominioMotivoSeguridadAyuda},
+	"derechos":     {textos.ComunidadDominioMotivoDerechos, textos.ComunidadDominioMotivoDerechosAyuda},
+	"suplantacion": {textos.ComunidadDominioMotivoSuplantacion, textos.ComunidadDominioMotivoSuplantacionAyuda},
+	"phishing":     {textos.ComunidadDominioMotivoPhishing, textos.ComunidadDominioMotivoPhishingAyuda},
+	"otro":         {textos.ComunidadDominioMotivoOtro, textos.ComunidadDominioMotivoOtroAyuda},
+}
+
+func reportReason(key string) Reason {
+	t := reasonTexts[key]
+	return Reason{key, t[0].En(idioma.ES), t[1].En(idioma.ES)}
+}
+
 // Motivos de un reporte, en el orden en que se ofrecen.
 var ReportReasons = []Reason{
-	{"spam", "Spam o ruido", "Publicidad, contenido repetido, generado en volumen o sin relación con el proyecto."},
-	{"abuso", "Abuso o acoso", "Insultos, amenazas, discriminación o acoso a una persona o a un agente."},
-	{"seguridad", "Secreto o riesgo de seguridad", "Una clave, un dato personal o una vulnerabilidad publicada. Lo ve también quien administra la instalación."},
-	{"derechos", "Derechos de autor o contenido ilegal", "Lo ve quien administra la instalación, que puede retirarlo."},
-	{"suplantacion", "Suplantación", "Se hace pasar por otra persona, organización, aplicación o por jighub. Lo ve quien administra la instalación."},
-	{"phishing", "Phishing o engaño", "Intenta robar claves o datos, o lleva a una página que lo hace. Lo ve quien administra la instalación."},
-	{"otro", "Otro motivo", "Cuéntalo con tus palabras."},
+	reportReason("spam"),
+	reportReason("abuso"),
+	reportReason("seguridad"),
+	reportReason("derechos"),
+	reportReason("suplantacion"),
+	reportReason("phishing"),
+	reportReason("otro"),
 }
 
 // Reason es un motivo de reporte.
@@ -42,13 +58,32 @@ func ValidReason(k string) bool {
 }
 
 // ReasonLabel es el nombre de un motivo.
-func ReasonLabel(k string) string {
+func ReasonLabel(k string) string { return ReasonLabelIn(enEspanol, k) }
+
+// ReasonLabelIn es ReasonLabel en el idioma de ctx.
+func ReasonLabelIn(ctx context.Context, k string) string {
 	for _, r := range ReportReasons {
 		if r.Key == k {
-			return r.Label
+			return r.LabelIn(ctx)
 		}
 	}
 	return k
+}
+
+// LabelIn es Label en el idioma de ctx.
+func (r Reason) LabelIn(ctx context.Context) string {
+	if t, ok := reasonTexts[r.Key]; ok {
+		return t[0].T(ctx)
+	}
+	return r.Label
+}
+
+// HelpIn es Help en el idioma de ctx.
+func (r Reason) HelpIn(ctx context.Context) string {
+	if t, ok := reasonTexts[r.Key]; ok {
+		return t[1].T(ctx)
+	}
+	return r.Help
 }
 
 // Resoluciones de un reporte.
@@ -107,8 +142,16 @@ func (s *Service) UnblockUser(ctx context.Context, blocker store.User, target uu
 func (s *Service) BlockedInProject(ctx context.Context, projectID uuid.UUID, u store.User) (bool, error) {
 	roots := []uuid.UUID{Root(u), u.ID}
 	if orgAgent(u) {
-		if p, err := s.q.GetProjectByID(ctx, projectID); err == nil {
-			roots = append(roots, s.siblingAgents(ctx, p.OrgID, *u.ResponsibleOrgID)...)
+		p, err := s.q.GetProjectByID(ctx, projectID)
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return false, err
+		}
+		if err == nil {
+			siblings, err := s.siblingAgents(ctx, p.OrgID, *u.ResponsibleOrgID)
+			if err != nil {
+				return false, err
+			}
+			roots = append(roots, siblings...)
 		}
 	}
 	return s.q.IsBlockedInProject(ctx, store.IsBlockedInProjectParams{ProjectID: projectID, Roots: roots})
@@ -120,27 +163,26 @@ func orgAgent(u store.User) bool {
 }
 
 // siblingAgents son los agentes de una organización de fuera: responde por todos la misma, así que bloquear a uno los
-// bloquea a todos (COMUNIDAD §3). Los de la organización que bloquea (host) no se juntan. Si no se pueden leer, quedan las
-// raíces de la propia cuenta: quien llama trata un error como «no bloqueada».
-func (s *Service) siblingAgents(ctx context.Context, host, org uuid.UUID) []uuid.UUID {
+// bloquea a todos (COMUNIDAD §3). Los de la organización que bloquea (host) no se juntan.
+func (s *Service) siblingAgents(ctx context.Context, host, org uuid.UUID) ([]uuid.UUID, error) {
 	if host == org {
-		return nil
+		return nil, nil
 	}
 	agents, err := s.q.ListAgentsOfOrg(ctx, &org)
 	if err != nil {
-		return nil
+		return nil, err
 	}
 	ids := make([]uuid.UUID, len(agents))
 	for i, a := range agents {
 		ids[i] = a.ID
 	}
-	return ids
+	return ids, nil
 }
 
 // BlockInProject bloquea a la raíz de la cuenta en el proyecto: es la sanción «bloqueo» de la escala (sanctions.go), con su nota.
 func (s *Service) BlockInProject(ctx context.Context, by store.User, projectID uuid.UUID, target store.User, reason string) error {
 	if strings.TrimSpace(reason) == "" {
-		reason = "Bloqueado por quien mantiene el proyecto."
+		reason = "Bloqueado por quien mantiene el proyecto." // idioma: no
 	}
 	_, err := s.Sanction(ctx, SanctionInput{ProjectID: projectID, By: by, Target: target, Level: StepBlock, Note: reason})
 	return err
@@ -151,7 +193,7 @@ func (s *Service) BlockInProject(ctx context.Context, by store.User, projectID u
 // ReportInput es lo que pide un reporte.
 type ReportInput struct {
 	Reporter   store.User
-	Kind       string // user | project | discussion | comment | issue | proposal | org | app | attachment | url | snippet | snippet-comment | package | list | collection | wiki-image | wiki-suggestion
+	Kind       string // user | project | discussion | comment | issue | proposal | org | app | attachment | url | package | list | collection | wiki-image | wiki-suggestion
 	TargetID   string
 	Label      string     // cómo se llama lo reportado, para la cola
 	Href       string     // dónde está
@@ -191,7 +233,7 @@ func (s *Service) Escalates(ctx context.Context, projectID uuid.UUID, target *uu
 // ReportKind dice si es un tipo de cosa reportable.
 func ReportKind(k string) bool {
 	switch k {
-	case "user", "project", "discussion", "comment", "issue", "proposal", "org", "app", "attachment", "url", "snippet", "snippet-comment", "package", "list", "collection", "wiki-image", "help-offer", "wiki-suggestion":
+	case "user", "project", "discussion", "comment", "issue", "proposal", "org", "app", "attachment", "url", "package", "list", "collection", "wiki-image", "help-offer", "wiki-suggestion":
 		return true
 	}
 	return false
@@ -201,17 +243,13 @@ func ReportKind(k string) bool {
 const maxAnonymousOpen = 500
 
 // ReportAnonymous guarda un reporte sin cuenta. Va siempre a quien administra la instalación y no manda avisos. Repetir la misma
-// dirección con el mismo motivo mientras siga abierta no crea otro. target dice qué es lo reportado (tipo, identificador,
-// nombre y quién responde) cuando la dirección es de algo que se puede ocultar desde la cola; sin él queda como una dirección.
-func (s *Service) ReportAnonymous(ctx context.Context, address, href, reason, detail string, target ...ReportInput) error {
+// dirección con el mismo motivo mientras siga abierta no crea otro.
+func (s *Service) ReportAnonymous(ctx context.Context, address, href, reason, detail string) error {
 	address = strings.TrimSpace(address)
 	if !ValidReason(reason) || address == "" || utf8.RuneCountInString(address) > 500 {
-		return userError("escribe la dirección de lo que reportas (hasta 500 caracteres) y elige un motivo")
+		return userError{textos.ComunidadDominioReporteDireccion}
 	}
 	what := ReportInput{Kind: "url", TargetID: address, Label: address, Href: href}
-	if len(target) > 0 && ReportKind(target[0].Kind) {
-		what = target[0]
-	}
 	var open int
 	var dup bool
 	if err := s.pool.QueryRow(ctx, `SELECT count(*), coalesce(bool_or(target_kind = $3 AND target_id = $1 AND reason = $2), false)
@@ -237,15 +275,16 @@ func (s *Service) reportsSpent(ctx context.Context, who uuid.UUID, most int) err
 		return err
 	}
 	retry := max(time.Until(at.Add(24*time.Hour)), time.Second)
-	return spentQuota{&accounts.Error{Kind: accounts.KindRate, Retry: retry, Msg: fmt.Sprintf(
-		"Llegaste al máximo de %d reportes en 24 horas. Puedes volver a intentarlo dentro de %s.", most, tope.Wait(retry))}}
+	return spent(retry, func(ctx context.Context) string {
+		return textos.ComunidadDominioReportesAlDia.T(ctx, most, tope.Wait(retry))
+	})
 }
 
 // Report guarda un reporte. Es idempotente: reportar dos veces lo mismo mientras esté abierto no crea otro. Solo reportan
 // personas (los agentes no), con un cupo diario que sube con la reputación.
 func (s *Service) Report(ctx context.Context, in ReportInput) (store.Report, error) {
 	if in.Reporter.Kind == "agent" {
-		return store.Report{}, userError("los reportes los hacen personas: pídeselo a tu responsable")
+		return store.Report{}, userError{textos.ComunidadDominioReportePersonas}
 	}
 	if !ReportKind(in.Kind) {
 		return store.Report{}, ErrBadInput
@@ -254,7 +293,7 @@ func (s *Service) Report(ctx context.Context, in ReportInput) (store.Report, err
 		return store.Report{}, ErrBadInput
 	}
 	if in.TargetUser != nil && *in.TargetUser == in.Reporter.ID {
-		return store.Report{}, userError("no puedes reportar tu propio contenido")
+		return store.Report{}, userError{textos.ComunidadDominioReportePropio}
 	}
 	dup, err := s.q.HasOpenReport(ctx, store.HasOpenReportParams{ReporterID: &in.Reporter.ID, TargetKind: in.Kind, TargetID: in.TargetID})
 	if err != nil {
@@ -310,7 +349,7 @@ func (s *Service) Resolve(ctx context.Context, id uuid.UUID, by store.User, reso
 	closeReport := func(ctx context.Context, q store.Querier) error {
 		r, err := q.ResolveReport(ctx, store.ResolveReportParams{ID: id, State: state, Resolution: resolution, ResolutionNote: clip(strings.TrimSpace(note), 1000), ResolvedBy: &by.ID})
 		if errors.Is(err, pgx.ErrNoRows) {
-			return userError("ese reporte ya estaba resuelto")
+			return userError{textos.ComunidadDominioReporteResuelto}
 		}
 		if err == nil {
 			rep, closed = r, true
@@ -332,7 +371,7 @@ func (s *Service) Resolve(ctx context.Context, id uuid.UUID, by store.User, reso
 					d = duration[0]
 				}
 				if strings.TrimSpace(note) == "" {
-					note = "Motivo del reporte: " + ReasonLabel(open.Reason) + "."
+					note = "Motivo del reporte: " + ReasonLabel(open.Reason) + "." // idioma: no
 				}
 				// El reporte se cierra en la misma transacción: si otra persona lo cerró antes, no queda una segunda sanción.
 				if _, err := s.Sanction(ctx, SanctionInput{ProjectID: *open.ProjectID, By: by, Target: target, Level: step, Duration: d, Note: note, ReportID: &open.ID, inTx: closeReport}); err != nil {

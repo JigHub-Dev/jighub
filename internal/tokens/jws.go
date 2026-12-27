@@ -50,16 +50,16 @@ func (k JWK) Thumbprint() (string, error) {
 	switch k.Kty {
 	case "OKP":
 		if k.Crv != "Ed25519" || k.X == "" {
-			return "", errors.New("clave OKP no admitida")
+			return "", errors.New("clave OKP no admitida") // idioma: no: lo leen la API o los registros
 		}
 		canon = fmt.Sprintf(`{"crv":%q,"kty":"OKP","x":%q}`, k.Crv, k.X)
 	case "EC":
 		if k.Crv != "P-256" || k.X == "" || k.Y == "" {
-			return "", errors.New("clave EC no admitida")
+			return "", errors.New("clave EC no admitida") // idioma: no: lo leen la API o los registros
 		}
 		canon = fmt.Sprintf(`{"crv":%q,"kty":"EC","x":%q,"y":%q}`, k.Crv, k.X, k.Y)
 	default:
-		return "", errors.New("tipo de clave no admitido")
+		return "", errors.New("tipo de clave no admitido") // idioma: no: lo leen la API o los registros
 	}
 	sum := sha256.Sum256([]byte(canon))
 	return b64.EncodeToString(sum[:]), nil
@@ -75,7 +75,7 @@ func (k JWK) publicKey() (any, string, error) {
 	switch k.Kty {
 	case "OKP":
 		if k.Crv != "Ed25519" {
-			return nil, "", errors.New("curva no admitida")
+			return nil, "", errors.New("curva no admitida") // idioma: no: lo leen la API o los registros
 		}
 		x, err := b64.DecodeString(k.X)
 		if err != nil || len(x) != ed25519.PublicKeySize {
@@ -84,7 +84,7 @@ func (k JWK) publicKey() (any, string, error) {
 		return ed25519.PublicKey(x), AlgEd25519, nil
 	case "EC":
 		if k.Crv != "P-256" {
-			return nil, "", errors.New("curva no admitida")
+			return nil, "", errors.New("curva no admitida") // idioma: no: lo leen la API o los registros
 		}
 		x, errx := b64.DecodeString(k.X)
 		y, erry := b64.DecodeString(k.Y)
@@ -93,11 +93,11 @@ func (k JWK) publicKey() (any, string, error) {
 		}
 		pub := &ecdsa.PublicKey{Curve: elliptic.P256(), X: new(big.Int).SetBytes(x), Y: new(big.Int).SetBytes(y)}
 		if !pub.Curve.IsOnCurve(pub.X, pub.Y) {
-			return nil, "", errors.New("el punto no está en la curva")
+			return nil, "", errors.New("el punto no está en la curva") // idioma: no: lo leen la API o los registros
 		}
 		return pub, AlgES256, nil
 	}
-	return nil, "", errors.New("tipo de clave no admitido")
+	return nil, "", errors.New("tipo de clave no admitido") // idioma: no: lo leen la API o los registros
 }
 
 // header es la cabecera de un JWS compacto.
@@ -135,7 +135,7 @@ func parseJWS(tok string) (parsed, error) {
 	var p parsed
 	parts := strings.Split(tok, ".")
 	if len(parts) != 3 || len(tok) > 16<<10 {
-		return p, errors.New("no es un JWS compacto")
+		return p, errors.New("no es un JWS compacto") // idioma: no: lo leen la API o los registros
 	}
 	hb, err := b64.DecodeString(parts[0])
 	if err != nil {
@@ -158,7 +158,7 @@ func parseJWS(tok string) (parsed, error) {
 // cosa (none, HS256, EdDSA) se rechaza, no se «adapta».
 func (p parsed) verify(pub any, alg string) error {
 	if p.hdr.Alg != alg {
-		return fmt.Errorf("algoritmo %q no admitido", p.hdr.Alg)
+		return fmt.Errorf("algoritmo %q no admitido", p.hdr.Alg) // idioma: no: lo leen la API o los registros
 	}
 	switch k := pub.(type) {
 	case ed25519.PublicKey:
@@ -175,7 +175,7 @@ func (p parsed) verify(pub any, alg string) error {
 			return errors.New("firma incorrecta")
 		}
 	default:
-		return errors.New("clave no admitida")
+		return errors.New("clave no admitida") // idioma: no: lo leen la API o los registros
 	}
 	return nil
 }

@@ -1,6 +1,9 @@
 package vbase
 
-import "jighub/internal/web/ui"
+import (
+	"jighub/internal/textos"
+	"jighub/internal/web/ui"
+)
 
 // agentFilterChip es el botón conmutador «Ocultar agentes». Apagado manda `agentes=ocultar`; encendido no manda nada, que lo apaga.
 templ AgentFilterChip(f AgentFilterVM) {
@@ -9,9 +12,9 @@ templ AgentFilterChip(f AgentFilterVM) {
 			<input type="hidden" name={ h.Name } value={ h.Value }/>
 		}
 		if f.On {
-			<button class="sin-agentes" type="submit" aria-pressed="true">@ui.Icon("check")<span>Ocultar agentes</span></button>
+			<button class="sin-agentes" type="submit" aria-pressed="true">@ui.Icon("check")<span>{ textos.EnjambreAgentesOcultar.T(ctx) }</span></button>
 		} else {
-			<button class="sin-agentes" type="submit" name="agentes" value="ocultar" aria-pressed="false"><span>Ocultar agentes</span></button>
+			<button class="sin-agentes" type="submit" name="agentes" value="ocultar" aria-pressed="false"><span>{ textos.EnjambreAgentesOcultar.T(ctx) }</span></button>
 		}
 	</form>
 }

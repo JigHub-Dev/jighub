@@ -30,10 +30,12 @@ import (
 	"jighub/internal/conv"
 	"jighub/internal/db"
 	"jighub/internal/espacio"
+	"jighub/internal/idioma"
 	"jighub/internal/issuefile"
 	"jighub/internal/md"
 	"jighub/internal/quota"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // TTL es cuánto espera un archivo subido a que se confirme.
@@ -50,14 +52,14 @@ const (
 
 // Los rechazos que se le enseñan a una persona.
 var (
-	ErrNotAllowed = errors.New("Importar issues pide una persona que mantenga el proyecto.")
-	ErrNotEmpty   = errors.New("Este proyecto ya tiene issues o propuestas. El archivo solo entra en un proyecto que no tenga ninguno.")
-	ErrBusy       = errors.New("Ya hay un archivo esperando en este proyecto. Confírmalo o descártalo.")
-	ErrNotFound   = errors.New("No hay ningún archivo con ese identificador.")
-	ErrNotReady   = errors.New("Ese archivo no está para confirmar: aún se comprueba, falló o caducó.")
-	ErrNoPerson   = errors.New("No hay ninguna persona con ese usuario que pueda ver este proyecto.")
-	ErrNoName     = errors.New("Ese nombre no aparece en los issues importados.")
-	ErrTaken      = errors.New("Otra cuenta ya confirmó que ese nombre es suyo. Quien mantiene el proyecto puede deshacerlo.")
+	ErrNotAllowed = idioma.NuevoError(textos.IssuesICargaNoPermitido)
+	ErrNotEmpty   = idioma.NuevoError(textos.IssuesICargaNoVacio)
+	ErrBusy       = idioma.NuevoError(textos.IssuesICargaEsperando)
+	ErrNotFound   = idioma.NuevoError(textos.IssuesICargaNoExiste)
+	ErrNotReady   = idioma.NuevoError(textos.IssuesICargaNoLista)
+	ErrNoPerson   = idioma.NuevoError(textos.IssuesICargaSinPersona)
+	ErrNoName     = idioma.NuevoError(textos.IssuesICargaSinNombre)
+	ErrTaken      = idioma.NuevoError(textos.IssuesICargaTomado)
 )
 
 // Service recibe, comprueba, mete y barre los archivos. Q, Authz y Conv tienen que consultar por db.Joined.
@@ -417,7 +419,18 @@ func (s *Service) Run(ctx context.Context, id uuid.UUID) error {
 	} else if err != nil {
 		return err
 	}
+	// El texto de búsqueda se llena una vez, con todo escrito: fila a fila, cada comentario era una sentencia más.
+	if err := q.DeferIssueSearch(inTx); err != nil {
+		return err
+	}
 	if err := l.run(inTx); err != nil {
+		return final(err)
+	}
+	var created []uuid.UUID
+	for _, info := range l.infos {
+		created = append(created, info.id)
+	}
+	if err := q.FillIssueSearch(inTx, created); err != nil {
 		return final(err)
 	}
 	if ok, err := room(); !ok {

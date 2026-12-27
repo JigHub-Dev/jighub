@@ -20,6 +20,7 @@ import (
 	"jighub/internal/issues"
 	"jighub/internal/jigd"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 )
 
@@ -38,7 +39,7 @@ func (s *Server) mayCommandQueue(ctx context.Context, p store.Project, u store.U
 func (s *Server) onTrunkVerify(ctx context.Context, p store.Project, trunk string, v jigd.VerifyFull) error {
 	org, err := s.q.GetOrg(ctx, p.OrgID)
 	if err != nil {
-		return fmt.Errorf("incidente a la cola: organización del proyecto: %w", err)
+		return fmt.Errorf("incidente a la cola: organización del proyecto: %w", err) // idioma: no (error interno)
 	}
 	return s.incidentQueue(jigd.WithTrunk(ctx, trunk), p, conv.Project{ID: p.ID, OrgID: p.OrgID, OrgSlug: org.Slug, Slug: p.Slug}, v)
 }
@@ -56,17 +57,17 @@ func (s *Server) onTrunkClosed(ctx context.Context, p store.Project, trunk strin
 // vigilante repite la lectura.
 func (s *Server) incidentQueue(ctx context.Context, p store.Project, cp conv.Project, v jigd.VerifyFull) (failed error) {
 	warn := func(msg string, err error) {
-		failed = errors.Join(failed, fmt.Errorf("incidente a la cola: %s: %w", msg, err))
+		failed = errors.Join(failed, fmt.Errorf("incidente a la cola: %s: %w", msg, err)) // idioma: no (error interno)
 	}
 	if err := s.issues.CloseGreenIncidents(ctx, cp, v); err != nil {
-		warn("no se pudo cerrar lo que volvió a verde", err)
+		warn("no se pudo cerrar lo que volvió a verde", err) // idioma: no (error interno)
 	}
 	if v.Incident == nil {
 		return failed
 	}
 	by, err := s.issues.IncidentAuto(ctx, cp)
 	if err != nil {
-		warn("no se pudo leer el ajuste", err)
+		warn("no se pudo leer el ajuste", err) // idioma: no (error interno)
 		return failed
 	}
 	if by == uuid.Nil {
@@ -74,13 +75,13 @@ func (s *Server) incidentQueue(ctx context.Context, p store.Project, cp conv.Pro
 	}
 	if n, err := s.issues.IncidentIssue(ctx, cp, v.Incident.ID); err != nil || n != 0 {
 		if err != nil {
-			warn("no se pudo leer si ya se mandó", err)
+			warn("no se pudo leer si ya se mandó", err) // idioma: no (error interno)
 		}
 		return failed
 	}
 	u, err := s.q.GetUser(ctx, by)
 	if err != nil {
-		warn("no se pudo leer quién lo encendió", err)
+		warn("no se pudo leer quién lo encendió", err) // idioma: no (error interno)
 		return failed
 	}
 	// A nombre de quien lo encendió y solo mientras siga pudiendo ordenar la cola.
@@ -94,7 +95,7 @@ func (s *Server) incidentQueue(ctx context.Context, p store.Project, cp conv.Pro
 		// Se reintenta en la próxima lectura, mientras el incidente siga abierto.
 		slog.DebugContext(ctx, "incidente a la cola: ahora no cabe", "proyecto", p.Slug, "error", err)
 	case err != nil:
-		warn("no se pudo mandar", err)
+		warn("no se pudo mandar", err) // idioma: no (error interno)
 	case created:
 		detail := map[string]any{"proyecto": p.Slug, "incidente": v.Incident.ID, "issue": n, "solo": true}
 		if trunk != "" {
@@ -111,7 +112,7 @@ func (s *Server) queueIncident(w http.ResponseWriter, r *http.Request, ref vbase
 	ctx := r.Context()
 	p := ref.Project
 	if u == nil || !s.mayCommandQueue(ctx, p, *u) {
-		s.fail(w, r, http.StatusForbidden, "No puedes mandar este incidente a la cola", "A la cola la llena una persona que pueda ordenarla (permiso de entrar cambios).")
+		s.fail(w, r, http.StatusForbidden, textos.EntregaFColaNoPuedesMandar.T(ctx), textos.EntregaFColaQuien.T(ctx))
 		return
 	}
 	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
@@ -123,7 +124,7 @@ func (s *Server) queueIncident(w http.ResponseWriter, r *http.Request, ref vbase
 	n, err := s.issues.IncidentIssue(ctx, cp, id)
 	if err != nil {
 		s.logErr(r, err)
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos mandarlo a la cola", "No se creó nada. Vuelve a intentarlo.")
+		s.fail(w, r, http.StatusInternalServerError, textos.EntregaFColaNoPudimos.T(ctx), textos.EntregaFColaNadaCreado.T(ctx))
 		return
 	}
 	created := false
@@ -134,29 +135,29 @@ func (s *Server) queueIncident(w http.ResponseWriter, r *http.Request, ref vbase
 			return
 		}
 		if v.Incident == nil || v.Incident.ID != id {
-			s.fail(w, r, http.StatusConflict, "Ese incidente no está abierto", "A la cola solo se manda el que tiene el tronco en rojo.")
+			s.fail(w, r, http.StatusConflict, textos.EntregaFColaNoAbierto.T(ctx), textos.EntregaFColaSoloRojo.T(ctx))
 			return
 		}
 		n, created, err = s.issues.QueueIncident(ctx, cp, convActor(*u), issues.IncidentTaskOf(cp, *v.Incident))
 		switch {
 		case errors.Is(err, issues.ErrQueueFull):
-			s.fail(w, r, http.StatusConflict, "La cola está llena", "Saca algo de la cola y vuelve a mandarlo.")
+			s.fail(w, r, http.StatusConflict, textos.EntregaFColaLlena.T(ctx), textos.EntregaFColaSaca.T(ctx))
 			return
 		case errors.Is(err, issues.ErrSectionOff):
-			s.fail(w, r, http.StatusConflict, "Los issues están apagados", "La cola reparte issues: enciéndelos en los ajustes del proyecto.")
+			s.fail(w, r, http.StatusConflict, textos.EntregaFColaIssuesApagados.T(ctx), textos.EntregaFColaEnciende.T(ctx))
 			return
 		case err != nil:
 			s.logErr(r, err)
-			s.fail(w, r, http.StatusInternalServerError, "No pudimos mandarlo a la cola", "No se creó nada. Vuelve a intentarlo.")
+			s.fail(w, r, http.StatusInternalServerError, textos.EntregaFColaNoPudimos.T(ctx), textos.EntregaFColaNadaCreado.T(ctx))
 			return
 		}
 	}
 	if created {
 		s.audit.Log(ctx, audit.Event{OrgID: &p.OrgID, Action: "incident.queue", ResourceKind: "incident", ResourceID: p.Slug + "/" + strconv.FormatInt(id, 10), IP: clientIP(r),
 			Detail: map[string]any{"proyecto": p.Slug, "incidente": id, "issue": n}}.By(authz.ActorOf(*u)))
-		s.avisoSet(w, "ok", "En la cola como #"+strconv.Itoa(n)+", con prioridad alta. Se cierra solo cuando el tronco vuelva a verde.")
+		s.avisoSet(w, "ok", textos.EntregaFColaEnCola.T(ctx, strconv.Itoa(n)))
 	} else {
-		s.avisoSet(w, "ok", "Ya se había mandado: es el #"+strconv.Itoa(n)+".")
+		s.avisoSet(w, "ok", textos.EntregaFColaYaMandado.T(ctx, strconv.Itoa(n)))
 	}
 	http.Redirect(w, r, incidentHref(ref, id), http.StatusSeeOther)
 }
@@ -166,20 +167,20 @@ func (s *Server) incidentAutoSave(w http.ResponseWriter, r *http.Request, ref vb
 	ctx := r.Context()
 	p := ref.Project
 	if u == nil || !s.mayCommandQueue(ctx, p, *u) || !s.authz.Can(ctx, actorOf(u), authz.ProjectSettings, authz.ProjectRes(p)) {
-		s.fail(w, r, http.StatusForbidden, "No puedes cambiar este ajuste", "Lo cambia una persona que gestione el proyecto y pueda ordenar la cola.")
+		s.fail(w, r, http.StatusForbidden, textos.EntregaFColaNoCambias.T(ctx), textos.EntregaFColaQuienAjuste.T(ctx))
 		return
 	}
 	on := r.PostFormValue("on") == "1"
 	if err := s.issues.SetIncidentAuto(ctx, convProject(ref), u.ID, on); err != nil {
 		s.logErr(r, err)
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos guardar el ajuste", "Vuelve a intentarlo.")
+		s.fail(w, r, http.StatusInternalServerError, textos.EntregaFColaNoGuardado.T(ctx), textos.EntregaFVuelveIntentar.T(ctx))
 		return
 	}
 	s.audit.Log(ctx, audit.Event{OrgID: &p.OrgID, Action: "incident.queue_auto", ResourceKind: "project", ResourceID: p.ID.String(), IP: clientIP(r),
 		Detail: map[string]any{"proyecto": p.Slug, "encendido": on}}.By(authz.ActorOf(*u)))
-	msg := "Apagado: los incidentes ya no van solos a la cola."
+	msg := textos.EntregaFColaApagado.T(ctx)
 	if on {
-		msg = "Encendido: cada incidente que se abra entra en la cola a tu nombre, con prioridad alta."
+		msg = textos.EntregaFColaEncendido.T(ctx)
 	}
 	s.avisoSet(w, "ok", msg)
 	http.Redirect(w, r, ref.Base()+"/incidentes", http.StatusSeeOther)

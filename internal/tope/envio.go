@@ -19,7 +19,7 @@ var (
 const sendChunk = 32 << 10
 
 // ErrSlowClient es un cliente que no recibe al ritmo mínimo.
-var ErrSlowClient = errors.New("el cliente recibe demasiado despacio")
+var ErrSlowClient = errors.New("el cliente recibe demasiado despacio") // idioma: no
 
 // Sender escribe una respuesta renovando el plazo de escritura de la conexión.
 type Sender struct {

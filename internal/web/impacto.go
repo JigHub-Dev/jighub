@@ -13,9 +13,11 @@ import (
 	"strings"
 
 	"jighub/internal/codesearch"
+	"jighub/internal/idioma"
 	"jighub/internal/proposals"
 	"jighub/internal/store"
 	"jighub/internal/symbols"
+	"jighub/internal/textos"
 	"jighub/internal/tope"
 	"jighub/internal/usos"
 	"jighub/internal/web/ui"
@@ -23,7 +25,20 @@ import (
 	"jighub/internal/web/vistas/vcodigo"
 )
 
-var impactLabels = map[string]string{usos.TouchRemoved: "quitada", usos.TouchMoved: "movida", usos.TouchSignature: "cambia de firma", usos.TouchBody: "cambiada por dentro"}
+var impactTexts = map[string]idioma.Texto{usos.TouchRemoved: textos.ProyectoAjustesImpQuitada, usos.TouchMoved: textos.ProyectoAjustesImpMovida,
+	usos.TouchSignature: textos.ProyectoAjustesImpFirma, usos.TouchBody: textos.ProyectoAjustesImpDentro}
+
+// impactLabels es impactTexts en español, para los avisos (aviso_afectados.go).
+var impactLabels = map[string]string{usos.TouchRemoved: textos.ProyectoAjustesImpQuitada.En(idioma.ES), usos.TouchMoved: textos.ProyectoAjustesImpMovida.En(idioma.ES),
+	usos.TouchSignature: textos.ProyectoAjustesImpFirma.En(idioma.ES), usos.TouchBody: textos.ProyectoAjustesImpDentro.En(idioma.ES)}
+
+// impactLabel es qué le pasa a la definición; vacío si no se sabe.
+func impactLabel(ctx context.Context, what string) string {
+	if label, ok := impactTexts[what]; ok {
+		return label.T(ctx)
+	}
+	return ""
+}
 
 // impactGate es usesGate para /buscar/afectados.
 func (s *Server) impactGate(next http.Handler) http.HandlerFunc {
@@ -63,7 +78,7 @@ func (s *Server) symbolImpact(w http.ResponseWriter, r *http.Request, u store.Us
 	case q.Get("cambio") != "" && q.Get("propuesta") == "":
 		tx, ok := parseJump(q.Get("cambio"))
 		if !ok || tx == 0 {
-			s.fail(w, r, http.StatusBadRequest, "Eso no es un @N", "Escribe el número de un cambio, por ejemplo @35.")
+			s.fail(w, r, http.StatusBadRequest, textos.ProyectoAjustesImpNoN.T(ctx), textos.ProyectoAjustesImpEscribeN.T(ctx))
 			return
 		}
 		in.Change, key, n = tx, "cambio", tx
@@ -75,7 +90,7 @@ func (s *Server) symbolImpact(w http.ResponseWriter, r *http.Request, u store.Us
 			return
 		}
 		key, n = "propuesta", uint64(number)
-		vm.What, vm.BackHref = "la propuesta #"+strconv.Itoa(number), ref.Base()+"/propuestas/"+strconv.Itoa(number)
+		vm.What, vm.BackHref = textos.ProyectoAjustesImpPropuesta.T(ctx, number), ref.Base()+"/propuestas/"+strconv.Itoa(number)
 	default:
 		s.notFound(w, r)
 		return
@@ -83,7 +98,7 @@ func (s *Server) symbolImpact(w http.ResponseWriter, r *http.Request, u store.Us
 	// El panel de la propuesta pide solo el trozo: sin armar la página, que se llevaría el aviso pendiente.
 	panel := key == "propuesta" && q.Get("parte") == "panel" && r.Header.Get("HX-Request") == "true"
 	if !panel {
-		vm.Page = s.liteUser(w, r, &u, "inicio", "Quién usa fuera lo que toca "+vm.What, vbase.Crumb{Label: vm.Project, Href: ref.Base()}, vbase.Crumb{Label: vm.What, Href: vm.BackHref}, vbase.Crumb{Label: "Usos fuera"})
+		vm.Page = s.liteUser(w, r, &u, "inicio", textos.ProyectoAjustesImpTitulo.T(ctx, vm.What), vbase.Crumb{Label: vm.Project, Href: ref.Base()}, vbase.Crumb{Label: vm.What, Href: vm.BackHref}, vbase.Crumb{Label: textos.ProyectoAjustesImpUsos.T(ctx)})
 	}
 	if key == "propuesta" {
 		if in, vm.Version, err = s.impactProposal(ctx, in, int(n)); errors.Is(err, proposals.ErrNotFound) {
@@ -99,16 +114,16 @@ func (s *Server) symbolImpact(w http.ResponseWriter, r *http.Request, u store.Us
 	tope.Heavy.Yield(ctx, searchPageMemory)
 	switch {
 	case errors.Is(err, usos.ErrNoChange):
-		vm.Err = "Ese @N no está en el índice del proyecto."
+		vm.Err = textos.ProyectoAjustesImpNoIndice.T(ctx)
 	case errors.Is(err, codesearch.ErrBusy):
-		vm.Err = "Hay demasiadas búsquedas a la vez. Espera unos segundos y vuelve a intentarlo."
+		vm.Err = textos.ProyectoAjustesImpOcupado.T(ctx)
 	case errors.Is(err, codesearch.ErrQuota):
-		vm.Err = "Has gastado mucho tiempo de búsqueda. Espera un minuto."
+		vm.Err = textos.ProyectoAjustesImpCuota.T(ctx)
 	case err != nil:
 		s.jigdFail(w, r, err)
 		return
 	default:
-		vm = symImpactResult(vm, res)
+		vm = symImpactResult(ctx, vm, res)
 		base := url.Values{"proyecto": {org.Slug + "/" + p.Slug}, key: {strconv.FormatUint(n, 10)}}
 		if in.Range.After != "" {
 			vm.FirstURL = "/buscar/afectados?" + base.Encode()
@@ -151,8 +166,8 @@ func (s *Server) impactProposal(ctx context.Context, in usos.ImpactQuery, number
 }
 
 // symImpactResult pasa lo hallado a lo que se pinta.
-func symImpactResult(vm vcodigo.SymImpactVM, res usos.Impact) vcodigo.SymImpactVM {
-	vm.Note = res.Note
+func symImpactResult(ctx context.Context, vm vcodigo.SymImpactVM, res usos.Impact) vcodigo.SymImpactVM {
+	vm.Note = res.NoteIn(ctx)
 	if vm.Note != "" {
 		return vm
 	}
@@ -163,41 +178,41 @@ func symImpactResult(vm vcodigo.SymImpactVM, res usos.Impact) vcodigo.SymImpactV
 		if x.Scope != "" {
 			name = x.Scope + "." + name
 		}
-		row := vcodigo.SymImpactRow{Name: name, Kind: x.Kind, KindLabel: symKindLabel(x.Kind), What: impactLabels[x.What],
+		row := vcodigo.SymImpactRow{Name: name, Kind: x.Kind, KindLabel: symKindLabelIn(ctx, x.Kind), What: impactLabel(ctx, x.What),
 			Where: x.Path + ":" + strconv.Itoa(x.Line), Href: before.PermaFile(x.Path) + "#L" + strconv.Itoa(x.Line),
 			Sig: x.Sig, NewSig: x.NewSig, MovedTo: x.MovedTo}
 		if len(x.Projects) > 0 {
 			used++
-			row.Projects = symUsesResult(vbase.SymUsesVM{Name: x.Name, Base: vm.Base}, usos.Result{Projects: x.Projects}, "").Projects
+			row.Projects = symUsesResult(ctx, vbase.SymUsesVM{Name: x.Name, Base: vm.Base}, usos.Result{Projects: x.Projects}, "").Projects
 		}
 		vm.Symbols = append(vm.Symbols, row)
 	}
 	var left []string
 	if res.Over > 0 {
-		left = append(left, vbase.Plural(res.Over, "definición tocada más que no se buscó", "definiciones tocadas más que no se buscaron"))
+		left = append(left, textos.ProyectoAjustesImpSinBuscar.T(ctx, res.Over))
 	}
 	if res.Omitted > 0 {
-		left = append(left, vbase.Plural(res.Omitted, "archivo del cambio sin comparar", "archivos del cambio sin comparar"))
+		left = append(left, textos.ProyectoAjustesImpSinComparar.T(ctx, res.Omitted))
 	}
 	vm.Left = strings.Join(left, " · ")
 	for _, x := range res.Unsearched {
 		vm.Unsearched = append(vm.Unsearched, vbase.GlobalCodeSkipVM{Name: ui.FullName(x.Org, x.Slug),
-			SearchURL: "/" + url.PathEscape(x.Org) + "/" + url.PathEscape(x.Slug), Why: x.Why})
+			SearchURL: "/" + url.PathEscape(x.Org) + "/" + url.PathEscape(x.Slug), Why: x.WhyIn(ctx)})
 	}
 	// «Nadie» solo se afirma si se miró todo.
 	switch {
 	case used > 0:
-		vm.Headline = "Se usan fuera " + strconv.Itoa(used) + " de " + vbase.Plural(len(res.Symbols), "definición tocada", "definiciones tocadas") + " (" + vbase.Plural(res.Searched, "proyecto mirado", "proyectos mirados") + ")"
+		vm.Headline = textos.ProyectoAjustesImpSeUsan.T(ctx, used, textos.ProyectoAjustesImpTocadas.T(ctx, len(res.Symbols)), textos.ProyectoAjustesImpMirados.T(ctx, res.Searched))
 	case res.Next == "" && res.Stopped == "" && len(res.Unsearched) == 0 && vm.Left == "":
-		vm.Headline = "Ningún otro proyecto a tu alcance importa lo que toca (" + vbase.Plural(res.Searched, "proyecto mirado", "proyectos mirados") + ")"
+		vm.Headline = textos.ProyectoAjustesImpNingunOtro.T(ctx, textos.ProyectoAjustesImpMirados.T(ctx, res.Searched))
 	default:
-		vm.Headline = "Sin usos fuera en lo que se miró (" + vbase.Plural(res.Searched, "proyecto", "proyectos") + ")"
+		vm.Headline = textos.ProyectoAjustesImpSinUsosMirado.T(ctx, textos.ProyectoAjustesImpProyectos.T(ctx, res.Searched))
 	}
 	switch res.Stopped {
 	case usos.StopTime:
-		vm.Stopped = "Se acabó el tiempo de esta búsqueda antes de llegar a todos los proyectos."
+		vm.Stopped = textos.ProyectoAjustesImpSinTiempo.T(ctx)
 	case usos.StopFiles:
-		vm.Stopped = "Se leyó el máximo de archivos antes de llegar a todos los proyectos."
+		vm.Stopped = textos.ProyectoAjustesImpTopeArchivos.T(ctx)
 	}
 	return vm
 }

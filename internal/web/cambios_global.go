@@ -13,6 +13,7 @@ import (
 	"jighub/internal/mensaje"
 	"jighub/internal/rls"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/ui"
 	"jighub/internal/web/vistas/vbase"
 	"jighub/internal/web/vistas/vcodigo"
@@ -26,7 +27,7 @@ func (s *Server) globalChanges(w http.ResponseWriter, r *http.Request, u store.U
 	ctx := r.Context()
 	after := r.URL.Query().Get("sigue")
 	vm := vbase.GlobalChangesVM{Q: strings.TrimSpace(r.URL.Query().Get("q"))}
-	vm.Page = s.liteUser(w, r, &u, "inicio", "Buscar cambios", vbase.Crumb{Label: "Buscar", Href: "/buscar"}, vbase.Crumb{Label: "Cambios"})
+	vm.Page = s.liteUser(w, r, &u, "inicio", textos.RevisionAgentesCambiosTitulo.T(ctx), vbase.Crumb{Label: textos.ComunBuscar.T(ctx), Href: "/buscar"}, vbase.Crumb{Label: textos.ComunCambios.T(ctx)})
 	if vm.Q == "" {
 		s.render(w, r, http.StatusOK, vbase.GlobalChangesPage(vm))
 		return
@@ -36,19 +37,19 @@ func (s *Server) globalChanges(w http.ResponseWriter, r *http.Request, u store.U
 		var query *codesearch.QueryError
 		switch {
 		case errors.As(err, &query):
-			vm.ErrReason, vm.ErrHint = query.Reason, query.Hint
+			vm.ErrReason, vm.ErrHint = query.Explica(ctx)
 		case errors.Is(err, codesearch.ErrBusy):
-			vm.ErrReason, vm.ErrHint = "Hay demasiadas búsquedas a la vez.", "Espera unos segundos y vuelve a intentarlo."
+			vm.ErrReason, vm.ErrHint = textos.RevisionAgentesCambiosMuchas.T(ctx), textos.RevisionAgentesCambiosEspera.T(ctx)
 		case errors.Is(err, codesearch.ErrQuota):
-			vm.ErrReason, vm.ErrHint = "Has gastado mucho tiempo de búsqueda.", codesearch.QuotaHint(err)
+			vm.ErrReason, vm.ErrHint = textos.RevisionAgentesCambiosCuota.T(ctx), codesearch.QuotaHintFor(ctx, err)
 		default:
-			s.fail(w, r, http.StatusInternalServerError, "No pudimos buscar en los cambios", err.Error())
+			s.fail(w, r, http.StatusInternalServerError, textos.RevisionAgentesCambiosNoBuscamos.T(ctx), err.Error())
 			return
 		}
 		s.render(w, r, limitStatus(w, r, err, http.StatusOK), vbase.GlobalChangesPage(vm))
 		return
 	}
-	vm = globalChangesResult(vm, res, after)
+	vm = globalChangesResult(ctx, vm, res, after)
 	refs := s.listRefs(ctx)
 	for i, h := range res.Hits { // vm.Projects va en el orden de res.Hits
 		s.signGlobal(rls.WithOrg(ctx, h.Project.OrgID), h.Project.ID, vm.Projects[i].Rows)
@@ -60,7 +61,7 @@ func (s *Server) globalChanges(w http.ResponseWriter, r *http.Request, u store.U
 }
 
 // globalChangesResult pasa lo hallado a lo que pinta la página.
-func globalChangesResult(vm vbase.GlobalChangesVM, res codesearch.ChangesAcross, after string) vbase.GlobalChangesVM {
+func globalChangesResult(ctx context.Context, vm vbase.GlobalChangesVM, res codesearch.ChangesAcross, after string) vbase.GlobalChangesVM {
 	vm.Done = true
 	rest, _ := codesearch.SplitRange(vm.Q)
 	trunk := func(base string) string { return base + "/tronco?" + url.Values{"q": {rest}}.Encode() }
@@ -76,39 +77,39 @@ func globalChangesResult(vm vbase.GlobalChangesVM, res codesearch.ChangesAcross,
 			p.OlderURL = trunk(b) + "&hasta=" + strconv.FormatInt(max(h.Older-1, 1), 10)
 		}
 		for _, c := range h.Changes {
-			row := vbase.GlobalChangeRow{Tx: uint64(c.Tx), Href: vbase.TxHref(b, uint64(c.Tx)), Agent: c.Agent, Motive: mensaje.Titulo(c.Motive), Task: c.Task, At: c.At, Notes: c.InNotes}
+			row := vbase.GlobalChangeRow{Tx: uint64(c.Tx), Href: vbase.TxHref(b, uint64(c.Tx)), Agent: c.Agent, Motive: mensaje.EnIdioma(ctx, mensaje.Titulo(c.Motive)), Task: c.Task, At: c.At, Notes: c.InNotes}
 			switch c.Kind {
 			case "revert":
-				row.Kind = "reversión"
+				row.Kind = textos.RevisionAgentesCambiosReversion.T(ctx)
 			case "import":
-				row.Kind = "importación"
+				row.Kind = textos.RevisionAgentesCambiosImportacion.T(ctx)
 			}
 			if c.Declared {
-				row.Kind = strings.TrimPrefix(row.Kind+" · declarado", " · ")
+				row.Kind = strings.TrimPrefix(row.Kind+" · "+textos.RevisionAgentesCambiosDeclarado.T(ctx), " · ")
 			}
 			p.Rows = append(p.Rows, row)
 		}
 		vm.Projects = append(vm.Projects, p)
 	}
 	for _, x := range res.Unsearched {
-		vm.Unsearched = append(vm.Unsearched, vbase.GlobalCodeSkipVM{Name: ui.FullName(x.Org, x.Project.Slug), SearchURL: trunk(base(x.Target)), Why: x.Why})
+		vm.Unsearched = append(vm.Unsearched, vbase.GlobalCodeSkipVM{Name: ui.FullName(x.Org, x.Project.Slug), SearchURL: trunk(base(x.Target)), Why: x.Porque(ctx)})
 	}
 	// Nunca se dice «no hay» sin haber mirado todo.
 	switch {
 	case res.Projects == 0:
-		vm.Headline = "No hay proyectos donde buscar con esa consulta"
+		vm.Headline = textos.RevisionAgentesCambiosSinProyectos.T(ctx)
 	case res.Matches == 0 && all:
-		vm.Headline = "Sin coincidencias"
+		vm.Headline = textos.RevisionAgentesCambiosSin.T(ctx)
 	case res.Matches == 0:
-		vm.Headline = "Sin coincidencias en lo que se miró"
+		vm.Headline = textos.RevisionAgentesCambiosSinMirado.T(ctx)
 	case all:
-		vm.Headline = vbase.Plural(res.Matches, "cambio", "cambios")
+		vm.Headline = textos.RevisionAgentesCambiosTotal.T(ctx, res.Matches)
 	default:
-		vm.Headline = "≥ " + vbase.Plural(res.Matches, "cambio", "cambios")
+		vm.Headline = "≥ " + textos.RevisionAgentesCambiosTotal.T(ctx, res.Matches)
 	}
-	vm.Summary = "Se buscó en " + vbase.Plural(res.Searched, "proyecto", "proyectos") + " · " + vcodigo.TextElapsed(res.Elapsed)
+	vm.Summary = textos.RevisionAgentesCambiosBuscado.T(ctx, res.Searched) + " · " + vcodigo.TextElapsed(res.Elapsed)
 	if res.Stopped == codesearch.StopTime {
-		vm.Stopped = "Se acabó el tiempo de esta búsqueda antes de llegar a todos los proyectos."
+		vm.Stopped = textos.RevisionAgentesCambiosSinTiempo.T(ctx)
 	}
 	v := url.Values{"q": {vm.Q}}
 	if after != "" {
@@ -134,7 +135,8 @@ func (s *Server) trunkByMotive(ctx context.Context, ref vbase.ProjectRef, st vba
 		if !errors.As(perr, &query) {
 			return nil, "", 0, perr
 		}
-		return []int64{}, strings.TrimSpace(query.Reason + " " + query.Hint), 0, nil
+		reason, hint := query.Explica(ctx)
+		return []int64{}, strings.TrimSpace(reason + " " + hint), 0, nil
 	}
 	// Con `only`, el agente va aquí: la lista por @N no lo mira.
 	if !f.Active() && (only == nil || agent == "") {

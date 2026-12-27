@@ -17,31 +17,34 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 
+	"jighub/internal/idioma"
 	"jighub/internal/jigd"
+	"jighub/internal/textos"
 )
 
 // Generico es lo que se dice cuando de un texto guardado no se puede rescatar nada.
-const Generico = "Algo falló en el servidor. Prueba otra vez; si se repite, avisa a quien administra esta instalación."
-
-const sinCopia = "jighub no puede leer la copia git del proyecto. Avisa a quien administra esta instalación."
+var Generico = textos.ProyectoBaseBMotivoGenerico.En(idioma.ES)
 
 // crudos son los comienzos tras los que jighub pegaba la salida de git, de Go o del sistema. Desde ahí se cambia todo, también en
 // lo que ya estaba guardado.
-var crudos = []struct{ head, say string }{
-	{"git falló: ", "git falló. Reanuda para probar otra vez."},
-	{"No se pudo hablar con el servidor de git (", "No se pudo hablar con el servidor de git. Se reintenta solo; también puedes reanudar a mano."},
-	{"No se pudo ejecutar git en el servidor: ", "No se pudo ejecutar git en el servidor."},
-	{"No se pudo contar las confirmaciones: ", "No se pudo contar las confirmaciones."},
-	{"No se pudo preparar el clon del espejo: ", "No se pudo preparar el clon del espejo."},
-	{"No se pudo preparar la conexión del espejo: ", "No se pudo preparar la conexión del espejo."},
-	{"No se pudo leer la historia del origen: ", "No se pudo leer la historia del origen."},
-	{"No se pudo traer el espejo git de jig: ", sinCopia},
-	{"No se pudo leer la confirmación ", "No se pudo leer una confirmación del origen."},
-	{"No se pudo armar la confirmación sintética de ", "No se pudo preparar una confirmación del origen."},
-	{"No se pudo leer el árbol de la cabeza de jig: ", "No se pudo leer el estado actual del proyecto."},
-	{"No se pudo mirar el repositorio: ", "No se pudo mirar el repositorio."},
-	{"jighub no puede leer el espejo git de jig (", sinCopia},
-	{"jig no dijo dónde está su espejo git", sinCopia},
+var crudos = []struct {
+	head string
+	say  idioma.Texto
+}{
+	{"git falló: ", textos.ProyectoBaseBMotivoGit},                                            // idioma: no: comienzo que se compara
+	{"No se pudo hablar con el servidor de git (", textos.ProyectoBaseBMotivoSinHablar},       // idioma: no: comienzo que se compara
+	{"No se pudo ejecutar git en el servidor: ", textos.ProyectoBaseBMotivoSinEjecutar},       // idioma: no: comienzo que se compara
+	{"No se pudo contar las confirmaciones: ", textos.ProyectoBaseBMotivoSinContar},           // idioma: no: comienzo que se compara
+	{"No se pudo preparar el clon del espejo: ", textos.ProyectoBaseBMotivoSinClon},           // idioma: no: comienzo que se compara
+	{"No se pudo preparar la conexión del espejo: ", textos.ProyectoBaseBMotivoSinConexion},   // idioma: no: comienzo que se compara
+	{"No se pudo leer la historia del origen: ", textos.ProyectoBaseBMotivoSinHistoria},       // idioma: no: comienzo que se compara
+	{"No se pudo traer el espejo git de jig: ", textos.ProyectoBaseBMotivoSinCopia},           // idioma: no: comienzo que se compara
+	{"No se pudo leer la confirmación ", textos.ProyectoBaseBMotivoSinLeer},                   // idioma: no: comienzo que se compara
+	{"No se pudo armar la confirmación sintética de ", textos.ProyectoBaseBMotivoSinPreparar}, // idioma: no: comienzo que se compara
+	{"No se pudo leer el árbol de la cabeza de jig: ", textos.ProyectoBaseBMotivoSinEstado},   // idioma: no: comienzo que se compara
+	{"No se pudo mirar el repositorio: ", textos.ProyectoBaseBMotivoSinMirar},                 // idioma: no: comienzo que se compara
+	{"jighub no puede leer el espejo git de jig (", textos.ProyectoBaseBMotivoSinCopia},       // idioma: no: comienzo que se compara
+	{"jig no dijo dónde está su espejo git", textos.ProyectoBaseBMotivoSinCopia},              // idioma: no: comienzo que se compara
 }
 
 var (
@@ -50,7 +53,7 @@ var (
 	// interno son las señas de que un texto trae detalles del servidor. Las rutas cuentan si empiezan el texto o van sueltas: la
 	// ruta de una dirección o de un archivo del repositorio no.
 	interno = regexp.MustCompile(`SQLSTATE|exit status \d|signal: |\bfatal: |\b(?:dial|read|write) (?:tcp|udp|unix)\b|\bjigd [a-z_]+: |medir el repositorio|failed to connect to |goroutine \d+|panic: |runtime error|\blookup \S+ on |x509: |\btls: ` +
-		`|(?:^|[\s'"«(=])/(?:var|tmp|home|root|srv|opt|etc|usr|data|private|Users|mnt|run|app|proc|Library)/` +
+		`|(?:^|[\s'"«(=])/(?:var|tmp|home|root|srv|opt|etc|usr|data|private|Users|mnt|run|app|proc|Library)/` + // idioma: no: expresión regular
 		`|(?:^|[\s(])(?:\d{1,3}\.){3}\d{1,3}:\d+|\[[0-9a-fA-F:]*::[0-9a-fA-F:]*\]:\d+`)
 )
 
@@ -59,11 +62,25 @@ func Limpio(s string) string {
 	s = credencial.ReplaceAllString(s, "$1")
 	for _, c := range crudos {
 		if i := strings.Index(s, c.head); i >= 0 {
-			s = s[:i] + c.say
+			s = s[:i] + c.say.En(idioma.ES)
 		}
 	}
 	if interno.MatchString(s) {
 		return Generico
+	}
+	return s
+}
+
+// LimpioEn es Limpio en el idioma de ctx: traduce lo que Limpio pone, no lo que ya venía escrito.
+func LimpioEn(ctx context.Context, s string) string {
+	s = Limpio(s)
+	if s == Generico {
+		return textos.ProyectoBaseBMotivoGenerico.T(ctx)
+	}
+	for _, c := range crudos {
+		if rest, ok := strings.CutSuffix(s, c.say.En(idioma.ES)); ok {
+			return rest + c.say.T(ctx)
+		}
 	}
 	return s
 }

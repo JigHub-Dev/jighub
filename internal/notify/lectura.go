@@ -51,6 +51,8 @@ type Reader struct {
 	q    store.Querier
 	az   *authz.Authorizer
 	seen map[[2]uuid.UUID]bool
+
+	loaded map[uuid.UUID]store.Project // lo leído de una vez (Load)
 }
 
 // NewReader crea un Reader. No se guarda: los permisos cambian.
@@ -66,7 +68,7 @@ func (r *Reader) Reads(ctx context.Context, actor authz.Actor, project uuid.UUID
 	if ok, done := r.seen[k]; done {
 		return ok, nil
 	}
-	p, err := r.q.GetProjectByID(ctx, project)
+	p, err := r.project(ctx, project)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return false, nil
 	} else if err != nil {
@@ -96,7 +98,7 @@ func (r *Reader) Sees(ctx context.Context, actor authz.Actor, kind string, proje
 	if !ok || err != nil || need == "" {
 		return ok, err
 	}
-	p, err := r.q.GetProjectByID(ctx, project)
+	p, err := r.project(ctx, project)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return false, nil
 	} else if err != nil {

@@ -16,7 +16,9 @@ import (
 
 	"github.com/google/uuid"
 
+	"jighub/internal/idioma"
 	"jighub/internal/secretos"
+	"jighub/internal/textos"
 )
 
 const (
@@ -28,20 +30,26 @@ const (
 	maxRaw    = 10000
 )
 
-// Label es el nombre del tipo de hallazgo que ve la persona.
-func Label(id string) string {
+// Label es el nombre del tipo de hallazgo en español, lo que lee la API. Para la web, LabelTexto.
+func Label(id string) string { return LabelTexto(id).En(idioma.ES) }
+
+// LabelTexto es el nombre del tipo de hallazgo que ve la persona.
+func LabelTexto(id string) idioma.Texto {
 	if f := secretos.Por(id); f != nil {
 		return f.Nombre
 	}
-	return "Clave"
+	return textos.CuentasTokensClave
 }
 
-// Advice es qué hacer con un hallazgo de ese tipo.
-func Advice(id string) string {
+// Advice es qué hacer con un hallazgo de ese tipo, en español. Para la web, AdviceTexto.
+func Advice(id string) string { return AdviceTexto(id).En(idioma.ES) }
+
+// AdviceTexto es qué hacer con un hallazgo de ese tipo.
+func AdviceTexto(id string) idioma.Texto {
 	if f := secretos.Por(id); f != nil {
 		return f.Consejo
 	}
-	return "Revócala en el proveedor, crea otra y guárdala fuera del código."
+	return secretos.RevocaEnProveedor
 }
 
 // Match es una clave encontrada en un archivo.

@@ -1,6 +1,7 @@
 package web
 
 import (
+	"context"
 	"net/http"
 	"strconv"
 	"strings"
@@ -10,6 +11,7 @@ import (
 	"jighub/internal/antesdesubir"
 	"jighub/internal/deployments"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 	"jighub/internal/web/vistas/vcodigo"
 )
@@ -24,8 +26,8 @@ func (s *Server) envShip(w http.ResponseWriter, r *http.Request, ref vbase.Proje
 		s.notFound(w, r)
 		return
 	}
-	pg, err := s.dbPage(ctx, ref, u, "entornos", "Qué sale en "+name, vbase.Crumb{Label: "Entornos", Href: ref.Base() + "/entornos"},
-		vbase.Crumb{Label: name, Href: ref.Base() + "/entornos/" + name}, vbase.Crumb{Label: "Qué sale"})
+	pg, err := s.dbPage(ctx, ref, u, "entornos", textos.EntregaBQueSaleEn.T(ctx, name), vbase.Crumb{Label: textos.BarraEntornos.T(ctx), Href: ref.Base() + "/entornos"},
+		vbase.Crumb{Label: name, Href: ref.Base() + "/entornos/" + name}, vbase.Crumb{Label: textos.EntregaBQueSale.T(ctx)})
 	if err != nil {
 		s.jigdFail(w, r, err)
 		return
@@ -80,7 +82,7 @@ func (s *Server) envShip(w http.ResponseWriter, r *http.Request, ref vbase.Proje
 			to, ok = parseShipTx(raw)
 		}
 		if !ok {
-			vm.Alert = "Escribe los dos puntos como número de cambio, por ejemplo @35 y @42."
+			vm.Alert = textos.EntregaBDosPuntos.T(ctx)
 			vm.FromText, vm.ToText = q.Get("desde"), q.Get("hasta")
 			s.render(w, r, http.StatusBadRequest, vcodigo.EnvShipView(vm))
 			return
@@ -90,11 +92,11 @@ func (s *Server) envShip(w http.ResponseWriter, r *http.Request, ref vbase.Proje
 	status := http.StatusOK
 	switch {
 	case from > tip || to > tip:
-		vm.Alert, status = "El tronco va en "+vbase.Txs(tip)+": ese cambio todavía no existe.", http.StatusBadRequest
+		vm.Alert, status = textos.EntregaBTroncoVa.T(ctx, vbase.Txs(tip)), http.StatusBadRequest
 	case to == 0:
-		vm.Alert = "No hay nada que subir: el tronco todavía no tiene cambios."
+		vm.Alert = textos.EntregaBNadaQueSubir.T(ctx)
 	case from == to:
-		vm.Alert = "Los dos puntos son el mismo cambio, " + vbase.Txs(to) + ": no sale nada."
+		vm.Alert = textos.EntregaBMismoPunto.T(ctx, vbase.Txs(to))
 	default:
 		lo, hi := from, to
 		if from > to {
@@ -117,14 +119,16 @@ func (s *Server) envShip(w http.ResponseWriter, r *http.Request, ref vbase.Proje
 			}
 		}
 		s.titleMotives(ctx, p.ID, motives...)
-		switch {
-		case vm.Back:
-			vm.Heading = "Qué se retira de " + name + " al volver de " + vbase.Txs(from) + " a " + vbase.Txs(to)
-		case past:
-			vm.Heading = "Qué subió a " + name
-		default:
-			vm.Heading = "Qué sale en " + name
+		heading := func(in context.Context) string {
+			switch {
+			case vm.Back:
+				return textos.EntregaBQueSeRetira.T(in, name, vbase.Txs(from), vbase.Txs(to))
+			case past:
+				return textos.EntregaBQueSubioA.T(in, name)
+			}
+			return textos.EntregaBQueSaleEn.T(in, name)
 		}
+		vm.Heading = heading(ctx)
 		listed := 0
 		for _, g := range vm.Sh.Summary.Tasks {
 			listed += len(g.Items)
@@ -138,17 +142,17 @@ func (s *Server) envShip(w http.ResponseWriter, r *http.Request, ref vbase.Proje
 			jig = s.jd
 		}
 		vm.Before = antesdesubir.Look(ctx, jig, p.JigdProject, vm.Sh.From, vm.Sh.To, vm.Sh.Summary.Tasks)
-		vm.Text = vm.Sh.Text(vm.Heading) + vm.Before.Markdown(vm.Back)
+		vm.Text = vm.Sh.TextIn(ctx, heading(ctx)) + vm.Before.Markdown(vm.Back) // lo de antes de subir va todavía en español
 		if !past && !vm.Back && pg.Status != nil && pg.Status.VerifyOn {
 			if green := max(pg.Status.Green, pg.Status.GreenFull); to > green {
-				vm.Warning = vbase.Txs(to) + " todavía no pasó la verificación."
+				vm.Warning = textos.EntregaBSinVerificar.T(ctx, vbase.Txs(to))
 				if green > 0 {
-					vm.Warning += " El último verificado es " + vbase.Txs(green) + "."
+					vm.Warning += " " + textos.EntregaBUltimoVerificado.T(ctx, vbase.Txs(green))
 				}
 			} else if change, revert, err := s.deploys.Broken(ctx, p, to); err != nil {
 				s.logErr(r, err)
 			} else if change != 0 {
-				vm.Warning = vbase.Txs(to) + " todavía incluye " + vbase.Txs(change) + ", que el verificador revirtió en " + vbase.Txs(revert) + "."
+				vm.Warning = textos.EntregaBTodaviaIncluye.T(ctx, vbase.Txs(to), vbase.Txs(change), vbase.Txs(revert))
 			}
 		}
 	}

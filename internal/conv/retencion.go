@@ -11,7 +11,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"slices"
 	"time"
 
@@ -19,8 +18,10 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"jighub/internal/db"
+	"jighub/internal/idioma"
 	"jighub/internal/rls"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/tope"
 )
 
@@ -37,24 +38,32 @@ type HeldError struct {
 	Base string // ruta del proyecto, para llevar a la página de la cola
 }
 
-func (e *HeldError) Error() string {
-	return "tu texto quedó en espera: es tu primera contribución a este proyecto y la revisa quien lo mantiene antes de que se vea. No lo mandes otra vez"
-}
+func (e *HeldError) Error() string { return textos.IssuesDConvEnEspera.En(idioma.ES) }
+
+// Texto es el aviso en los dos idiomas.
+func (e *HeldError) Texto() idioma.Texto { return textos.IssuesDConvEnEspera }
 
 var (
 	// ErrHeldImages: quien revisa no ve una imagen sin publicar y la limpieza la borraría antes de aprobar.
-	ErrHeldImages = errors.New("tu primera contribución a este proyecto la revisa quien lo mantiene antes de publicarse, y no puede llevar imágenes: quítalas y vuelve a mandarla")
+	ErrHeldImages = idioma.NuevoError(textos.IssuesDConvEsperaImagenes)
 	// ErrHeldReview: una revisión por lotes no cabe en la cola.
-	ErrHeldReview = errors.New("es tu primera contribución a este proyecto: manda antes un comentario normal. Cuando lo aprueben podrás revisar línea a línea")
+	ErrHeldReview = idioma.NuevoError(textos.IssuesDConvEsperaRevision)
 	// ErrHeldFull: se pasó de alguno de los topes de la cola.
-	ErrHeldFull = errors.New("no caben más textos tuyos en espera en este proyecto: aguarda a que revisen los que hay")
+	ErrHeldFull = idioma.NuevoError(textos.IssuesDConvColaLlena)
 	// ErrHeldConversion: quien todavía no ha participado no puede abrir un issue a partir de otra cosa (no sabría volver).
-	ErrHeldConversion = errors.New("es tu primera contribución a este proyecto: abre el issue desde la lista de issues para que lo revise quien lo mantiene")
+	ErrHeldConversion = idioma.NuevoError(textos.IssuesDConvEsperaIssue)
 	// ErrHeldBig: la primera propuesta es demasiado grande para esperar en la cola.
-	ErrHeldBig = errors.New("es tu primera contribución a este proyecto y la revisa quien lo mantiene antes de publicarse: la propuesta no puede pasar de 256 KiB entre lo que cambia y su diff. Manda antes un cambio más pequeño o un issue")
+	ErrHeldBig = idioma.NuevoError(textos.IssuesDConvEsperaGrande)
 	// ErrHeldDecided: otra persona ya decidió, o no existe.
-	ErrHeldDecided = errors.New("ese texto ya no está en la cola: recarga la página")
+	ErrHeldDecided = idioma.NuevoError(textos.IssuesDConvYaDecidido)
 )
+
+// heldFull es ErrHeldFull con las cifras del tope que se pasó.
+type heldFull func(context.Context) string
+
+func (e heldFull) Error() string                      { return e(idioma.Con(context.Background(), string(idioma.ES))) }
+func (e heldFull) Mensaje(ctx context.Context) string { return e(ctx) }
+func (e heldFull) Unwrap() error                      { return ErrHeldFull }
 
 // IsHeld dice si err es alguno de los «no» (o el «en espera») de la cola: su texto es para quien escribe.
 func IsHeld(err error) bool {
@@ -334,13 +343,17 @@ func (s *Service) Hold(ctx context.Context, p Project, actor Actor, h Held) erro
 		switch {
 		case waiting >= MaxHeldPerPerson:
 			return &tope.Lleno{Name: "held_texts", Limit: MaxHeldPerPerson, Used: int64(waiting), How: "Se libera cuando revisen los que hay.",
-				Err: fmt.Errorf("%w (ya hay %d tuyos; caben %d a la vez, contando los de tus agentes)", ErrHeldFull, waiting, MaxHeldPerPerson)}
+				Err: heldFull(func(ctx context.Context) string {
+					return textos.IssuesDConvLlenaTuyos.T(ctx, waiting, MaxHeldPerPerson)
+				})}
 		case rejected >= MaxRejectedPerPerson:
 			return &tope.Lleno{Name: "held_rejected", Limit: MaxRejectedPerPerson, Used: int64(rejected), How: "Cada rechazo deja de contar a los 30 días.",
-				Err: fmt.Errorf("%w (te rechazaron %d en 30 días y el tope es %d: cada uno deja de contar a los 30 días)", ErrHeldFull, rejected, MaxRejectedPerPerson)}
+				Err: heldFull(func(ctx context.Context) string {
+					return textos.IssuesDConvLlenaRechazos.T(ctx, rejected, MaxRejectedPerPerson)
+				})}
 		case all >= MaxHeldPerProject:
 			return &tope.Lleno{Name: "held_texts_project", Limit: MaxHeldPerProject, How: "Se libera cuando revisen los que hay.",
-				Err: fmt.Errorf("%w (el proyecto ya tiene en espera los %d que caben)", ErrHeldFull, MaxHeldPerProject)}
+				Err: heldFull(func(ctx context.Context) string { return textos.IssuesDConvLlenaProyecto.T(ctx, MaxHeldPerProject) })}
 		}
 		fresh = true
 		return tx.QueryRow(ctx, `INSERT INTO held_contributions (project_id, author_id, kind, subject_kind, subject_key, title, body, extra)

@@ -7,24 +7,6 @@ import (
 	"time"
 )
 
-// NoticesVM es el dato de la página de avisos.
-type NoticesVM struct {
-	vbase.Page
-	Items []NoticeItem
-}
-
-// NoticeItem es un aviso listo para pintar.
-type NoticeItem struct {
-	Kind    string
-	From    string
-	Project string
-	Subject string
-	Href    string
-	Excerpt string
-	At      time.Time
-	Unread  bool
-}
-
 // HistoryVM es el dato de la página del historial de un comentario.
 type HistoryVM struct {
 	vbase.Page

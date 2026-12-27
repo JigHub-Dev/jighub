@@ -22,6 +22,7 @@ import (
 	"jighub/internal/obs"
 	"jighub/internal/rls"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 	"jighub/internal/web/vistas/vcodigo"
 )
@@ -123,13 +124,17 @@ func (s *Server) licenciaDe(ctx context.Context, p store.Project, tx uint64, ent
 		return licencia.Detectar(b), nil
 	})
 	if err != nil {
-		v.Etiqueta = "sin leer"
+		v.Etiqueta = textos.CodigoVerSinLeer.T(ctx)
 		return v
 	}
-	v.Nivel, v.Nombre, v.Parecido = r.Nivel, r.Nombre, int(r.Similitud*100+0.5)
+	v.Nivel, v.Nombre, v.Parecido = r.Nivel, licencia.Traducido(ctx, r.Nombre), int(r.Similitud*100+0.5)
 	switch r.Nivel {
 	case licencia.Vacia:
-		v.Etiqueta = "vacía"
+		v.Etiqueta = textos.CodigoVerVacia.T(ctx)
+	case licencia.Parecida:
+		v.Etiqueta = textos.CodigoVerParecidaA.T(ctx, r.SPDX)
+	case licencia.Personalizada:
+		v.Etiqueta = textos.CodigoVerPersonalizada.T(ctx)
 	default:
 		v.Etiqueta = r.Etiqueta()
 	}
@@ -259,17 +264,17 @@ func (s *Server) lenguajesPanel(ctx context.Context, ref vbase.ProjectRef, tx ui
 	c := s.calcularLenguajes(ctx, ref.Project, tx, root)
 	select {
 	case <-c.hecho:
-		return lenguajesVM(c, tx)
+		return lenguajesVM(ctx, c, tx)
 	default:
 	}
-	return lenguajesEnEspera(ref, tx, intento)
+	return lenguajesEnEspera(ctx, ref, tx, intento)
 }
 
-func lenguajesEnEspera(ref vbase.ProjectRef, tx uint64, intento int) vbase.LenguajesVM {
+func lenguajesEnEspera(ctx context.Context, ref vbase.ProjectRef, tx uint64, intento int) vbase.LenguajesVM {
 	base := ref.Base()
 	v := vbase.LenguajesVM{Estado: "calculando", Tx: tx}
 	if intento > 40 {
-		v.Estado, v.Nota = "error", "El cálculo tarda más de lo normal. Recarga la página para volver a intentarlo."
+		v.Estado, v.Nota = "error", textos.CodigoVerCalculoTarda.T(ctx)
 		return v
 	}
 	v.Poll = base + "/acerca/lenguajes?tx=" + strconv.FormatUint(tx, 10) + "&intento=" + strconv.Itoa(intento+1)
@@ -279,10 +284,10 @@ func lenguajesEnEspera(ref vbase.ProjectRef, tx uint64, intento int) vbase.Lengu
 	return v
 }
 
-func lenguajesVM(c *calculoLenguajes, tx uint64) vbase.LenguajesVM {
+func lenguajesVM(ctx context.Context, c *calculoLenguajes, tx uint64) vbase.LenguajesVM {
 	if c.err != nil {
 		slog.Warn("lenguajes: no se pudo recorrer el árbol", "error", c.err)
-		return vbase.LenguajesVM{Estado: "error", Tx: tx, Nota: "No pudimos calcular los lenguajes ahora."}
+		return vbase.LenguajesVM{Estado: "error", Tx: tx, Nota: textos.CodigoVerNoLenguajes.T(ctx)}
 	}
 	partes := lenguajes.Partes(c.res, maxLenguajes)
 	if len(partes) == 0 {
@@ -305,7 +310,7 @@ func lenguajesVM(c *calculoLenguajes, tx uint64) vbase.LenguajesVM {
 		x += w
 	}
 	if c.parcial {
-		v.Nota = "El árbol es muy grande: se contaron las primeras " + strconv.Itoa(maxCarpetasCalc) + " carpetas."
+		v.Nota = textos.CodigoVerArbolGrande.T(ctx, maxCarpetasCalc)
 	}
 	return v
 }
@@ -544,9 +549,9 @@ func (s *Server) acercaLenguajes(w http.ResponseWriter, r *http.Request, ref vba
 	var vm vbase.LenguajesVM
 	select {
 	case <-c.hecho:
-		vm = lenguajesVM(c, tx)
+		vm = lenguajesVM(ctx, c, tx)
 	default:
-		vm = lenguajesEnEspera(ref, tx, intento)
+		vm = lenguajesEnEspera(ctx, ref, tx, intento)
 	}
 	s.render(w, r, http.StatusOK, vbase.LenguajesBloque(vm))
 }

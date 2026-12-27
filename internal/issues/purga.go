@@ -14,12 +14,14 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"jighub/internal/conv"
+	"jighub/internal/idioma"
 	"jighub/internal/purgados"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // ErrCurrentTitle: ese es el título que tiene ahora el issue.
-var ErrCurrentTitle = errors.New("ese es el título actual: cámbialo primero y después elimina el anterior")
+var ErrCurrentTitle = idioma.NuevoError(textos.IssuesETituloActual)
 
 // OldTitle es un título anterior que sigue guardado. Event y Field («from» o «to») dicen en qué cambio aparece.
 type OldTitle struct {

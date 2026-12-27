@@ -1,6 +1,8 @@
 // Escribir código en los cuadros del editor (edicion.js, cuaderno.js y varios.js): sangría como la del archivo, Intro que la
 // conserva, comentar líneas, buscar y reemplazar, ir a una línea y saber dónde está el cursor. Todo pasa en el navegador.
 
+import { tx, txn } from '../js/idioma.js'
+
 export const TABULADOR = /(^|\/)(makefile|gnumakefile|go\.mod|go\.work)$|\.(go|mk|tsv)$/i
 const PROSA = /\.(md|markdown|txt|csv|tsv)$/i
 const MODIFICADORES = new Set(['Shift', 'Control', 'Alt', 'Meta'])
@@ -203,7 +205,7 @@ export function inicioDeLinea(texto, n) {
   return i
 }
 
-export const nombreUnidad = (u) => (u === '\t' ? 'tabulador' : `${u.length} espacios`)
+export const nombreUnidad = (u) => (u === '\t' ? tx('tab', 'tabulador') : txn(u.length, ['%s space', '%s spaces'], ['%s espacio', '%s espacios']))
 
 // lleva pone la selección a la vista: el navegador no desplaza el cuadro al seleccionar desde el programa.
 function lleva(ta, ini, fin, enfoca = true) {
@@ -304,8 +306,8 @@ const ajusta = (ta, si) => {
 // ajustesDeEscritura son los dos selectores de la barra: la sangría (solo para esta página) y el ajuste de líneas (se recuerda).
 function ajustesDeEscritura(ta, alCambiar) {
   const sangria = el('select', 'entrada ed-sangria')
-  sangria.setAttribute('aria-label', 'Sangría')
-  for (const [valor, texto] of [['', 'Sangría automática'], ['2', '2 espacios'], ['4', '4 espacios'], ['8', '8 espacios'], ['tab', 'Tabulador']]) {
+  sangria.setAttribute('aria-label', tx('Indentation', 'Sangría'))
+  for (const [valor, texto] of [['', tx('Automatic indentation', 'Sangría automática')], ['2', tx('2 spaces', '2 espacios')], ['4', tx('4 spaces', '4 espacios')], ['8', tx('8 spaces', '8 espacios')], ['tab', tx('Tab', 'Tabulador')]]) {
     const o = el('option', '', texto)
     o.value = valor
     sangria.append(o)
@@ -314,7 +316,7 @@ function ajustesDeEscritura(ta, alCambiar) {
     ta.dataset.sangria = sangria.value
     alCambiar()
   })
-  const marca = campo('checkbox', 'Ajustar líneas largas')
+  const marca = campo('checkbox', tx('Wrap long lines', 'Ajustar líneas largas'))
   const antes = recordado()
   if (antes) ajusta(ta, antes === 'si')
   marca.checked = antes ? antes === 'si' : getComputedStyle(ta).whiteSpace === 'pre-wrap'
@@ -325,7 +327,7 @@ function ajustesDeEscritura(ta, alCambiar) {
     } catch {}
   })
   const ajuste = el('label', 'ed-caso')
-  ajuste.append(marca, ' Ajustar líneas')
+  ajuste.append(marca, tx(' Wrap lines', ' Ajustar líneas'))
   return [sangria, ajuste]
 }
 
@@ -334,34 +336,36 @@ function ajustesDeEscritura(ta, alCambiar) {
 export function montaBarra(ta, ruta, signal) {
   const barra = el('div', 'ed-barra')
   const donde = el('span', 'ed-donde')
-  const ir = campo('number', 'Ir a la línea', 'entrada ed-ir')
+  const ir = campo('number', tx('Go to line', 'Ir a la línea'), 'entrada ed-ir')
   ir.min = '1'
   const panel = el('div', 'ed-buscar')
   panel.setAttribute('role', 'search')
   panel.hidden = true
-  const aguja = campo('text', 'Buscar', 'entrada mono')
-  const nuevo = campo('text', 'Reemplazar por', 'entrada mono')
-  const mayus = campo('checkbox', 'Distinguir mayúsculas')
+  const aguja = campo('text', tx('Find', 'Buscar'), 'entrada mono')
+  const nuevo = campo('text', tx('Replace with', 'Reemplazar por'), 'entrada mono')
+  const mayus = campo('checkbox', tx('Match case', 'Distinguir mayúsculas'))
   const caso = el('label', 'ed-caso')
-  caso.append(mayus, ' Distinguir mayúsculas')
+  caso.append(mayus, tx(' Match case', ' Distinguir mayúsculas'))
   const estado = el('span', 'ed-donde')
   estado.setAttribute('role', 'status')
 
   const situa = () => {
     const { linea, col } = posicion(ta.value, ta.selectionStart)
     const deProyecto = !ta.dataset.sangria && (ta.dataset.ecEstilo || ta.dataset.ecAncho) ? ' (.editorconfig)' : ''
-    donde.textContent = `Línea ${linea}, columna ${col} · sangría: ${nombreUnidad(unidadDeCuadro(ta, ruta()))}${deProyecto}`
+    const sangria = nombreUnidad(unidadDeCuadro(ta, ruta()))
+    donde.textContent = `${tx(`Line ${linea}, column ${col} · indentation: ${sangria}`, `Línea ${linea}, columna ${col} · sangría: ${sangria}`)}${deProyecto}`
   }
   const busca = (atras) => {
     const hay = coincidencias(ta.value, aguja.value, mayus.checked)
     if (!hay.length) {
-      estado.textContent = aguja.value ? 'No aparece.' : ''
+      estado.textContent = aguja.value ? tx('Not found.', 'No aparece.') : ''
       return
     }
     let k = atras ? hay.findLastIndex((i) => i < ta.selectionStart) : hay.findIndex((i) => i >= ta.selectionEnd)
     if (k < 0) k = atras ? hay.length - 1 : 0
     lleva(ta, hay[k], hay[k] + aguja.value.length, false)
-    estado.textContent = `${k + 1} de ${hay.length}${hay.length === TOPE_COINCIDENCIAS ? ' o más' : ''}`
+    const mas = hay.length === TOPE_COINCIDENCIAS ? tx(' or more', ' o más') : ''
+    estado.textContent = `${tx(`${k + 1} of ${hay.length}`, `${k + 1} de ${hay.length}`)}${mas}`
     situa()
   }
   const abre = () => {
@@ -390,7 +394,7 @@ export function montaBarra(ta, ruta, signal) {
       ta.select()
       reemplaza(ta, r.texto)
     }
-    estado.textContent = r.n === 1 ? '1 reemplazo.' : `${r.n} reemplazos.`
+    estado.textContent = txn(r.n, ['%s replacement.', '%s replacements.'], ['%s reemplazo.', '%s reemplazos.'])
     situa()
   }
 
@@ -423,16 +427,16 @@ export function montaBarra(ta, ruta, signal) {
   )
   for (const nombre of ['keyup', 'click', 'input', 'focus']) ta.addEventListener(nombre, situa, { signal })
 
-  barra.append(donde, ...ajustesDeEscritura(ta, situa), ir, boton('Buscar y reemplazar', () => (panel.hidden ? abre() : cierra())))
+  barra.append(donde, ...ajustesDeEscritura(ta, situa), ir, boton(tx('Find and replace', 'Buscar y reemplazar'), () => (panel.hidden ? abre() : cierra())))
   panel.append(
     aguja,
     nuevo,
     caso,
-    boton('Anterior', () => busca(true)),
-    boton('Siguiente', () => busca(false)),
-    boton('Reemplazar', unaVez),
-    boton('Reemplazar todo', todas),
-    boton('Cerrar', cierra),
+    boton(tx('Previous', 'Anterior'), () => busca(true)),
+    boton(tx('Next', 'Siguiente'), () => busca(false)),
+    boton(tx('Replace', 'Reemplazar'), unaVez),
+    boton(tx('Replace all', 'Reemplazar todo'), todas),
+    boton(tx('Close', 'Cerrar'), cierra),
     estado,
   )
   ta.after(barra, panel)

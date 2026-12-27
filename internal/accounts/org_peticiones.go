@@ -17,6 +17,7 @@ import (
 	"jighub/internal/authz"
 	"jighub/internal/rls"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 const (
@@ -28,13 +29,13 @@ const (
 	MaxOrgAccessRequestsWaiting = 100
 )
 
-const noSuchOrg = "No existe esa organización o no tienes acceso."
+var noSuchOrg = textos.OrgGNoExisteOrg
 
 // OrgForAccessRequest es la organización de ese nombre si quien llama la ve (o ya tiene una petición en ella).
 func (s *Service) OrgForAccessRequest(ctx context.Context, c Caller, slug string) (store.Organization, error) {
 	org, err := s.q.GetOrgBySlug(ctx, slug)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return store.Organization{}, notFound(noSuchOrg)
+		return store.Organization{}, errFijo(KindNotFound, noSuchOrg)
 	}
 	if err != nil {
 		return store.Organization{}, err
@@ -44,7 +45,7 @@ func (s *Service) OrgForAccessRequest(ctx context.Context, c Caller, slug string
 		return store.Organization{}, err
 	}
 	if !seen {
-		return store.Organization{}, notFound(noSuchOrg)
+		return store.Organization{}, errFijo(KindNotFound, noSuchOrg)
 	}
 	return org, nil
 }
@@ -91,21 +92,21 @@ func (s *Service) RequestOrgAccess(ctx context.Context, c Caller, slug, note str
 	}
 	note = strings.TrimSpace(note)
 	if utf8.RuneCountInString(note) > MaxAccessRequestNote {
-		return invalid("La nota admite %d caracteres.", MaxAccessRequestNote)
+		return errCon1(KindInvalid, textos.OrgGNotaAdmite, MaxAccessRequestNote)
 	}
-	if _, err := s.q.GetPersonalSpaceOwner(rls.Maintenance(ctx, "pedir entrar: saber si es un espacio personal"), org.ID); err == nil {
-		return invalid("Un espacio personal no admite miembros: pide acceso a un proyecto.")
+	if _, err := s.q.GetPersonalSpaceOwner(rls.Maintenance(ctx, "pedir entrar: saber si es un espacio personal"), org.ID); err == nil { // idioma: no (etiqueta interna de la base)
+		return errFijo(KindInvalid, textos.OrgGEspacioPersonalSinMiembros)
 	} else if !errors.Is(err, pgx.ErrNoRows) {
 		return err
 	}
 	me := c.Actor.ID
-	all := rls.Maintenance(ctx, "pedir entrar en una organización: los topes cuentan las peticiones de la persona en todas")
+	all := rls.Maintenance(ctx, "pedir entrar en una organización: los topes cuentan las peticiones de la persona en todas") // idioma: no (etiqueta interna de la base)
 	err = s.txIn(all, &org.ID, func(ctx context.Context, q *store.Queries) error {
 		if err := q.LockInviter(ctx, me); err != nil { // dos a la vez no pasan el tope
 			return err
 		}
 		if _, err := q.GetOrgMemberRole(ctx, store.GetOrgMemberRoleParams{OrgID: org.ID, UserID: me}); err == nil {
-			return conflict("Ya eres de %s.", org.Name)
+			return errCon1(KindConflict, textos.OrgGYaEresDe, org.Name)
 		} else if !errors.Is(err, pgx.ErrNoRows) {
 			return err
 		}
@@ -113,7 +114,7 @@ func (s *Service) RequestOrgAccess(ctx context.Context, c Caller, slug, note str
 		if err != nil {
 			return err
 		}
-		refused := forbidden("No puedes pedir entrar en esta organización.")
+		refused := errFijo(KindForbidden, textos.OrgGNoPuedesPedirEntrar)
 		if _, err := q.GetOrgBlockOf(ctx, store.GetOrgBlockOfParams{OrgID: org.ID, Roots: []uuid.UUID{me}}); err == nil {
 			return refused
 		} else if !errors.Is(err, pgx.ErrNoRows) {
@@ -128,7 +129,7 @@ func (s *Service) RequestOrgAccess(ctx context.Context, c Caller, slug, note str
 			return err
 		}
 		if _, err := q.GetPendingOrgAccessRequest(ctx, store.GetPendingOrgAccessRequestParams{OrgID: org.ID, UserID: me}); err == nil {
-			return conflict("Ya tienes una petición pendiente para esta organización.")
+			return errFijo(KindConflict, textos.OrgGPeticionPendiente)
 		} else if !errors.Is(err, pgx.ErrNoRows) {
 			return err
 		}
@@ -137,22 +138,22 @@ func (s *Service) RequestOrgAccess(ctx context.Context, c Caller, slug, note str
 			return err
 		}
 		if n.Pending >= MaxOrgAccessRequestsPending {
-			return invalid("Tienes %d peticiones para entrar sin contestar, que es el tope: retira alguna o espera la respuesta.", n.Pending)
+			return errCon1(KindInvalid, textos.OrgGDemasiadasSinContestar, int(n.Pending))
 		}
 		if n.Today >= MaxOrgAccessRequestsPerDay {
 			oldest, err := q.OldestOrgAccessRequestSince(ctx, me)
 			if err != nil {
 				return err
 			}
-			return dayLimit(oldest.Time, s.now(), "Llegaste al máximo de %d peticiones para entrar en 24 horas (cuentan las retiradas y las contestadas).", MaxOrgAccessRequestsPerDay)
+			return dayLimitVisto(oldest.Time, s.now(), func(ctx context.Context) string { return textos.OrgGMaximoPorDia.T(ctx, MaxOrgAccessRequestsPerDay) })
 		}
 		if waiting, err := q.CountOrgAccessRequestsWaiting(ctx, org.ID); err != nil {
 			return err
 		} else if waiting >= MaxOrgAccessRequestsWaiting {
-			return conflict("La organización ya tiene demasiadas peticiones esperando. Vuelve a intentarlo más adelante.")
+			return errFijo(KindConflict, textos.OrgGOrgDemasiadasPeticiones)
 		}
 		if _, err := q.CreateOrgAccessRequest(ctx, store.CreateOrgAccessRequestParams{OrgID: org.ID, UserID: me, Note: note}); isUnique(err) {
-			return conflict("Ya tienes una petición pendiente para esta organización.")
+			return errFijo(KindConflict, textos.OrgGPeticionPendiente)
 		} else if err != nil {
 			return err
 		}
@@ -177,7 +178,7 @@ func (s *Service) WithdrawOrgAccessRequest(ctx context.Context, c Caller, slug s
 	return s.txIn(ctx, &org.ID, func(ctx context.Context, q *store.Queries) error {
 		req, err := q.GetPendingOrgAccessRequest(ctx, store.GetPendingOrgAccessRequestParams{OrgID: org.ID, UserID: c.Actor.ID})
 		if errors.Is(err, pgx.ErrNoRows) {
-			return notFound("No tienes ninguna petición pendiente en esta organización.")
+			return errFijo(KindNotFound, textos.OrgGSinPeticionPendiente)
 		} else if err != nil {
 			return err
 		}
@@ -239,7 +240,7 @@ func (s *Service) decidableOrgRequest(ctx context.Context, c Caller, org store.O
 		if off, err := scimOff(ctx, q, org.ID, u); err != nil {
 			return err
 		} else if off {
-			return forbidden("El proveedor de identidad de la organización dio de baja esta cuenta: hay que reactivarla allí.")
+			return errFijo(KindForbidden, textos.OrgGIdpDioDeBaja)
 		}
 		return nil
 	})
@@ -256,7 +257,7 @@ func (s *Service) ApproveOrgAccessRequest(ctx context.Context, c Caller, org sto
 		role = authz.RoleReader
 	}
 	if role == authz.RoleOwner {
-		return u, invalid("Aceptar una petición no nombra dueños: hazlo en Miembros.")
+		return u, errFijo(KindInvalid, textos.OrgGAceptarNoNombraDuenos)
 	}
 	return u, s.AddMember(ctx, c, org, u.Handle, role)
 }

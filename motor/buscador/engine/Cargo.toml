@@ -1,0 +1,25 @@
+[package]
+name = "find-engine"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+find-grams.workspace = true
+find-index.workspace = true
+find-source.workspace = true
+find-symbols.workspace = true
+anyhow.workspace = true
+globset.workspace = true
+grep-matcher.workspace = true
+grep-regex.workspace = true
+grep-searcher.workspace = true
+regex-syntax.workspace = true
+
+[dev-dependencies]
+blake3.workspace = true
+jig-store.workspace = true
+jig-types.workspace = true
+regex.workspace = true
+tempfile.workspace = true

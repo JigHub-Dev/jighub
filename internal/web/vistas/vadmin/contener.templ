@@ -4,6 +4,7 @@ import (
 	"strconv"
 	"strings"
 
+	"jighub/internal/textos"
 	"jighub/internal/web/ui"
 	"jighub/internal/web/vistas/vbase"
 )
@@ -15,11 +16,11 @@ templ ContainPage(vm ContainVM) {
 		<div class="pagina">
 			<header class="pagina-cab">
 				<div>
-					<h1>Contener a { "@" + vm.Agent }</h1>
-					<p>Lo para y recoge lo que dejó en marcha, donde tienes permiso para cada cosa. Lo que ya entró no se deshace solo: está abajo para revertirlo.</p>
+					<h1>{ textos.OrgBContenerA.T(ctx, "@" + vm.Agent) }</h1>
+					<p>{ textos.OrgBContenerIntro.T(ctx) }</p>
 				</div>
 				<div class="pagina-acciones">
-					<a href={ templ.SafeURL(vm.Report) }>Volver al informe</a>
+					<a href={ templ.SafeURL(vm.Report) }>{ textos.OrgBVolverInforme.T(ctx) }</a>
 				</div>
 			</header>
 			if vm.Alert != "" {
@@ -27,25 +28,25 @@ templ ContainPage(vm ContainVM) {
 			}
 			if vm.Ran {
 				<p class="prop-aviso" role="status">
-					Se hicieron { strconv.Itoa(vm.DoneN) } y quedaron sin hacer { strconv.Itoa(vm.NotDoneN) }. Cada una se dice abajo.
-					<a href={ templ.SafeURL(vm.Action) }>Ver qué queda</a>
+					{ textos.OrgBSeHicieron.T(ctx, vm.DoneN, vm.NotDoneN) }
+					<a href={ templ.SafeURL(vm.Action) }>{ textos.OrgBVerQueQueda.T(ctx) }</a>
 				</p>
 			}
 			for _, g := range vm.Groups {
 				@containGroup(g, vm.Ran)
 			}
 			if vm.Omitted > 0 {
-				<p class="mut" role="alert">{ vbase.Plural(vm.Omitted, "proyecto quedó", "proyectos quedaron") } sin mirar: ahí no se toca nada.</p>
+				<p class="mut" role="alert">{ textos.OrgBSinMirarProy.T(ctx, vm.Omitted) }</p>
 			}
 			if !vm.Ran {
 				@containConfirm(vm)
 			}
-			@ui.Panel(ui.PanelProps{Title: "Lo que esto no hace"}) {
+			@ui.Panel(ui.PanelProps{Title: textos.OrgBLoQueNoHace.T(ctx)}) {
 				<ul class="lista-agentes" role="list">
-					<li>No lo pausa ni revoca sus credenciales: sigue pudiendo leer. Si no debe leer, hazlo en <a href={ templ.SafeURL(vm.AgentHref) }>su página</a>.</li>
-					<li>Un token de jig ya firmado vale hasta 5 minutos: en ese rato todavía puede entrar un cambio suyo.</li>
-					<li>Lo que hizo con el token de una persona sin dar su nombre no se distingue de lo de esa persona.</li>
-					<li>Solo mira el tronco principal de cada proyecto.</li>
+					<li>{ textos.OrgBNoPausa.T(ctx) } <a href={ templ.SafeURL(vm.AgentHref) }>{ textos.OrgBSuPagina.T(ctx) }</a>.</li>
+					<li>{ textos.OrgBTokenCinco.T(ctx) }</li>
+					<li>{ textos.OrgBTokenPersona.T(ctx) }</li>
+					<li>{ textos.OrgBSoloPrincipal.T(ctx) }</li>
 				</ul>
 			}
 			@vbase.SwarmReportPeriodForm(vm.Form)
@@ -57,16 +58,16 @@ templ ContainPage(vm ContainVM) {
 templ containGroup(g ContainGroup, ran bool) {
 	@ui.Panel(ui.PanelProps{Title: g.Title}) {
 		if g.Href != "" {
-			<p class="caja-nota"><a href={ templ.SafeURL(g.Href) }>Proyecto</a></p>
+			<p class="caja-nota"><a href={ templ.SafeURL(g.Href) }>{ textos.ComunProyecto.T(ctx) }</a></p>
 		}
 		if len(g.Missing) > 0 {
-			<p class="caja-nota" role="alert">No se pudo leer { strings.Join(g.Missing, ", ") }: puede faltar algo en esta lista.</p>
+			<p class="caja-nota" role="alert">{ textos.OrgBNoSeLeyo.T(ctx, strings.Join(g.Missing, ", ")) }</p>
 		}
 		<ul class="lista-agentes" role="list">
 			for _, x := range g.Steps {
 				<li>
 					<p class="sub-hecho">
-						<strong>{ containState(x, ran) }</strong>
+						<strong>{ containState(ctx, x, ran) }</strong>
 						if x.Href != "" {
 							<a href={ templ.SafeURL(x.Href) }>{ x.What }</a>
 						} else {
@@ -86,21 +87,21 @@ templ containGroup(g ContainGroup, ran bool) {
 }
 
 templ containConfirm(vm ContainVM) {
-	@ui.Panel(ui.PanelProps{Title: "Confirmar"}) {
+	@ui.Panel(ui.PanelProps{Title: textos.ComunConfirmar.T(ctx)}) {
 		if vm.PendingCount() == 0 {
-			<p class="caja-nota">No queda nada que puedas hacer desde aquí.</p>
+			<p class="caja-nota">{ textos.OrgBNadaQueHacer.T(ctx) }</p>
 		} else {
 			<form class="form form-ancho" method="post" action={ templ.SafeURL(vm.Action) }>
 				<label class="campo-fila">
-					<span>Motivo (opcional)</span>
+					<span>{ textos.OrgBMotivoOpcional.T(ctx) }</span>
 					<input type="text" name="motivo" maxlength="200" value={ vm.Reason }/>
 				</label>
 				<label class="marca-fila">
 					<input type="checkbox" name="confirmar" value="si" required/>
-					<span>He leído la lista: haz { vbase.Plural(vm.PendingCount(), "cosa", "cosas") } a la vez</span>
+					<span>{ textos.OrgBHeLeidoLista.T(ctx, vm.PendingCount()) }</span>
 				</label>
 				<div class="form-acciones">
-					@ui.Button(ui.ButtonProps{Variant: "peligro", Label: "Contener a @" + vm.Agent, Type: "submit"})
+					@ui.Button(ui.ButtonProps{Variant: "peligro", Label: textos.OrgBContenerArroba.T(ctx, vm.Agent), Type: "submit"})
 				</div>
 			</form>
 		}
@@ -108,17 +109,17 @@ templ containConfirm(vm ContainVM) {
 }
 
 templ containLandedList(vm ContainVM) {
-	@ui.Panel(ui.PanelProps{Title: "Lo que ya entró"}) {
-		<p class="caja-nota">{ vm.Period.Sentence() } Del más reciente al más antiguo.</p>
+	@ui.Panel(ui.PanelProps{Title: textos.OrgBLoQueEntro.T(ctx)}) {
+		<p class="caja-nota">{ vm.Period.Sentence(ctx) } { textos.OrgBMasReciente.T(ctx) }</p>
 		if len(vm.Landed) == 0 {
-			<p class="caja-nota">No entró nada suyo en este periodo en lo que puedes ver.</p>
+			<p class="caja-nota">{ textos.OrgBNadaEnPeriodo.T(ctx) }</p>
 		} else {
-			<p class="caja-nota">Aquí salen los últimos de cada proyecto. <a href={ templ.SafeURL(vm.Revert) }>Ver todo lo suyo que sigue en pie y revertirlo por tandas</a></p>
+			<p class="caja-nota">{ textos.OrgBUltimosDeCada.T(ctx) } <a href={ templ.SafeURL(vm.Revert) }>{ textos.OrgBVerTodoEnPie.T(ctx) }</a></p>
 			for _, t := range vm.Together {
 				<p class="caja-nota">
-					<a href={ templ.SafeURL(t.Href) }>Revisar la reversión de { vbase.Plural(t.Count, "cambio", "cambios") } de { t.Project }</a>
+					<a href={ templ.SafeURL(t.Href) }>{ textos.OrgBRevisarReversion.T(ctx, textos.OrgBCambios.T(ctx, t.Count), t.Project) }</a>
 					if t.Left > 0 {
-						<span class="mut">Quedan { strconv.Itoa(t.Left) } para otra tanda.</span>
+						<span class="mut">{ textos.OrgBQuedanTanda.T(ctx, t.Left) }</span>
 					}
 				</p>
 			}
@@ -132,18 +133,18 @@ templ containLandedList(vm ContainVM) {
 							{ x.Motive }
 						</p>
 						if x.RevertedBy != 0 {
-							<p class="sub-hecho mut">Ya revertido en <a href={ templ.SafeURL(x.RevertedHref) }>{ "@" + strconv.FormatUint(x.RevertedBy, 10) }</a></p>
+							<p class="sub-hecho mut">{ textos.OrgBYaRevertidoEn.T(ctx) } <a href={ templ.SafeURL(x.RevertedHref) }>{ "@" + strconv.FormatUint(x.RevertedBy, 10) }</a></p>
 						} else if x.RevertHref != "" {
-							<p class="sub-hecho"><a href={ templ.SafeURL(x.RevertHref) }>{ "Revertir @" + strconv.FormatUint(x.Tx, 10) }</a></p>
+							<p class="sub-hecho"><a href={ templ.SafeURL(x.RevertHref) }>{ textos.OrgBRevertirN.T(ctx, strconv.FormatUint(x.Tx, 10)) }</a></p>
 						} else {
-							<p class="sub-hecho mut">No puedes revertirlo desde aquí.</p>
+							<p class="sub-hecho mut">{ textos.OrgBNoPuedesRevertir.T(ctx) }</p>
 						}
 					</li>
 				}
 			</ul>
 		}
 		for _, m := range vm.More {
-			<p class="caja-nota">Y { vbase.Plural(m.Count, "cambio más", "cambios más") } de { m.Project } en <a href={ templ.SafeURL(m.Href) }>el tronco</a>.</p>
+			<p class="caja-nota">{ textos.OrgBYDeEn.T(ctx, textos.OrgBCambiosMas.T(ctx, m.Count), m.Project) } <a href={ templ.SafeURL(m.Href) }>{ textos.OrgBElTronco.T(ctx) }</a>.</p>
 		}
 	}
 }

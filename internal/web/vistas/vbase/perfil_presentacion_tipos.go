@@ -1,7 +1,10 @@
 package vbase
 
 import (
+	"context"
 	"jighub/internal/community"
+	"jighub/internal/idioma"
+	"jighub/internal/textos"
 	"strconv"
 )
 
@@ -15,6 +18,18 @@ func LinkNums() []int {
 
 func LinkID(kind string, i int) string { return "enlace-" + kind + "-" + strconv.Itoa(i+1) }
 
-func LinkLabelText(i int) string { return "Etiqueta del enlace " + strconv.Itoa(i+1) }
+func LinkLabelText(i int) string {
+	return LinkLabelTextIn(idioma.ConPeticion(context.Background(), idioma.ES), i)
+}
 
-func LinkURLText(i int) string { return "Dirección del enlace " + strconv.Itoa(i+1) }
+func LinkLabelTextIn(ctx context.Context, i int) string {
+	return textos.ComunidadGenteEnlaceEtiqueta.T(ctx, i+1)
+}
+
+func LinkURLText(i int) string {
+	return LinkURLTextIn(idioma.ConPeticion(context.Background(), idioma.ES), i)
+}
+
+func LinkURLTextIn(ctx context.Context, i int) string {
+	return textos.ComunidadGenteEnlaceDireccion.T(ctx, i+1)
+}

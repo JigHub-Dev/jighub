@@ -7,6 +7,7 @@ import (
 	"jighub/internal/accounts"
 	"jighub/internal/authz"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 	"jighub/internal/web/vistas/vcuentas"
 )
@@ -14,18 +15,18 @@ import (
 // Traspasar un proyecto a otra dueña (docs/diseno/traspaso-de-proyecto.md) y seguir la dirección vieja hasta la nueva.
 
 func (s *Server) transferPage(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
-	base, c, ok := s.settingsBase(w, r, ref, u, "avanzado", "Traspasar")
+	base, c, ok := s.settingsBase(w, r, ref, u, "avanzado", textos.CuentasEmpresaTraspasarCrumb.T(r.Context()))
 	if !ok {
 		return
 	}
 	ctx := r.Context()
 	preview, err := s.accounts.PreviewTransfer(ctx, c, ref.Project)
 	if accounts.KindOf(err) == accounts.KindForbidden {
-		s.fail(w, r, http.StatusForbidden, "Traspasar es de quien es dueño de la organización", "Pídeselo a un dueño de "+ref.Org.Slug+".")
+		s.fail(w, r, http.StatusForbidden, textos.CuentasEmpresaTraspasarSoloDueno.T(r.Context()), textos.CuentasEmpresaTraspasarPideselo.T(r.Context(), ref.Org.Slug))
 		return
 	}
 	if err != nil {
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos cargar el traspaso", "Es un fallo nuestro; mira el registro del servidor.")
+		s.fail(w, r, http.StatusInternalServerError, textos.CuentasEmpresaTraspasoNoCargado.T(r.Context()), textos.CuentasEmpresaTraspasoFalloLog.T(r.Context()))
 		return
 	}
 	vm := vcuentas.TransferVM{ProjectSettingsVM: base, Preview: preview, Archived: ref.Project.ArchivedAt.Valid}
@@ -48,12 +49,12 @@ func (s *Server) transferPost(w http.ResponseWriter, r *http.Request, ref vbase.
 	back := ref.Base() + "/ajustes/traspasar"
 	dest, err := s.q.GetOrgBySlug(r.Context(), formVal(r, "destino"))
 	if err != nil {
-		s.avisoSet(w, "aviso", "Elige a quién se lo pasas.")
+		s.avisoSet(w, "aviso", textos.CuentasEmpresaTraspasoElige.T(r.Context()))
 		http.Redirect(w, r, back, http.StatusSeeOther)
 		return
 	}
 	p, err := s.accounts.TransferProject(r.Context(), c, ref.Project, dest, formVal(r, "confirmar"), allowedSecrets(r)...)
-	if s.claveStop(w, r, ref, u, err, "Traspasar el proyecto", back) {
+	if s.claveStop(w, r, ref, u, err, textos.CuentasEmpresaTraspasarProyecto.T(r.Context()), back) {
 		return
 	}
 	if err != nil {
@@ -61,9 +62,9 @@ func (s *Server) transferPost(w http.ResponseWriter, r *http.Request, ref vbase.
 		return
 	}
 	s.cache.drop("")
-	msg := "«" + p.Name + "» ahora es de " + dest.Slug + "."
+	msg := textos.CuentasEmpresaTraspasoAhoraEs.T(r.Context(), p.Name, dest.Slug)
 	if p.Visibility != ref.Project.Visibility {
-		msg += " Era interno y quedó privado."
+		msg += " " + textos.CuentasEmpresaTraspasoEraInterno.T(r.Context())
 	}
 	s.avisoSet(w, "ok", msg)
 	http.Redirect(w, r, vbase.ProjectRef{Org: dest, Project: p}.Base(), http.StatusSeeOther)

@@ -1,12 +1,13 @@
 package web
 
-// Los registros de paquetes: lo que hablan npm (/registry/npm/) y curl (/registry/generic/). Solo se entra con token (o sin
-// nada, para lo público): la cookie de la web no vale aquí, así que no hay CSRF que frenar. Quien no puede ver un paquete
+// Los registros de paquetes: lo que hablan npm (/registry/npm/), curl (/registry/generic/), cargo (/registry/cargo/), pip y
+// twine (/registry/pypi/) y docker (/v2/, donde él lo busca). Solo se entra con token (o sin nada, para lo público): la cookie de la web no vale aquí, así que no hay CSRF que frenar. Quien no puede ver un paquete
 // recibe exactamente lo mismo que si no existiera.
 
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"io"
@@ -21,11 +22,13 @@ import (
 	"github.com/google/uuid"
 
 	"jighub/internal/authz"
+	"jighub/internal/idioma"
 	"jighub/internal/nombres"
 	"jighub/internal/packages"
 	"jighub/internal/releases"
 	"jighub/internal/store"
 	"jighub/internal/subidas"
+	"jighub/internal/textos"
 	"jighub/internal/tope"
 )
 
@@ -33,6 +36,10 @@ const (
 	registryPrefix     = "/registry/"
 	npmRegistryPath    = "/registry/npm/"
 	genericPrefix      = "/registry/generic/"
+	cargoPrefix        = "/registry/cargo/"
+	pypiPrefix         = "/registry/pypi/"
+	ociPrefix          = "/v2/"
+	ociAnonymous       = "anonimo"                       // el «token» que /v2/token da a quien no trae ninguno
 	npmBodyLimit       = packages.MaxNPMFile*4/3 + 4<<20 // el .tgz en base64 y el resto del documento
 	genericBodyLimit   = packages.MaxGenericFile + 1<<10
 	packumentMemory    = 48 << 20 // manifiestos (8 MiB) leídos, unidos y serializados
@@ -41,19 +48,38 @@ const (
 
 // registryBodyLimit es el tope del cuerpo de una escritura en los registros (seguridad.go).
 func registryBodyLimit(path string) int64 {
-	if strings.HasPrefix(path, genericPrefix) {
+	switch {
+	case strings.HasPrefix(path, genericPrefix):
 		return genericBodyLimit
+	case strings.HasPrefix(path, cargoPrefix):
+		return cargoBodyLimit(path)
+	case strings.HasPrefix(path, pypiPrefix):
+		return pypiBodyLimit(path)
+	case strings.HasPrefix(path, ociPrefix):
+		return ociBodyLimit(path)
 	}
 	return npmBodyLimit
 }
 
+// registryPath dice si la dirección es de un registro: sus propias credenciales, su forma de error y sin cookie.
+func registryPath(p string) bool {
+	return strings.HasPrefix(p, registryPrefix) || p == "/v2" || strings.HasPrefix(p, ociPrefix)
+}
+
 // registryOrg es la organización que nombra una dirección de los registros, para fijarla en la seguridad por filas (rls.go).
 func registryOrg(p string) string {
+	if rest, ok := strings.CutPrefix(p, ociPrefix); ok {
+		org, _, more := strings.Cut(rest, "/")
+		if !more {
+			return ""
+		}
+		return org
+	}
 	segs := strings.Split(strings.TrimPrefix(p, registryPrefix), "/")
 	if len(segs) < 2 {
 		return ""
 	}
-	if segs[0] == "generic" {
+	if segs[0] == "generic" || segs[0] == "cargo" || segs[0] == "pypi" {
 		return segs[1]
 	}
 	for _, s := range segs[1:] {
@@ -72,6 +98,7 @@ type regCall struct {
 
 func (s *Server) registerRegistro(g *http.ServeMux) {
 	g.HandleFunc(registryPrefix, s.registry)
+	g.HandleFunc(ociPrefix, s.registry)
 }
 
 func (s *Server) registry(w http.ResponseWriter, r *http.Request) {
@@ -80,11 +107,18 @@ func (s *Server) registry(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	path := c.r.URL.Path
 	switch {
 	case npm:
-		s.npmRoute(w, c, strings.TrimPrefix(c.r.URL.Path, npmRegistryPath))
-	case strings.HasPrefix(r.URL.Path, genericPrefix):
-		s.genericRoute(w, c, strings.TrimPrefix(c.r.URL.Path, genericPrefix))
+		s.npmRoute(w, c, strings.TrimPrefix(path, npmRegistryPath))
+	case strings.HasPrefix(path, genericPrefix):
+		s.genericRoute(w, c, strings.TrimPrefix(path, genericPrefix))
+	case strings.HasPrefix(path, cargoPrefix):
+		s.cargoRoute(w, c, strings.TrimPrefix(path, cargoPrefix))
+	case strings.HasPrefix(path, pypiPrefix):
+		s.pypiRoute(w, c, strings.TrimPrefix(path, pypiPrefix))
+	case strings.HasPrefix(path, ociPrefix):
+		s.ociRoute(w, c, strings.TrimPrefix(path, ociPrefix))
 	default:
 		regError(w, packages.ErrNotFound)
 	}
@@ -93,10 +127,11 @@ func (s *Server) registry(w http.ResponseWriter, r *http.Request) {
 // registryCaller identifica por el token. Un token roto es 401, nunca «anónimo».
 func (s *Server) registryCaller(w http.ResponseWriter, r *http.Request) (regCall, bool) {
 	actor := authz.Anonymous()
-	if h := r.Header.Get("Authorization"); h != "" {
-		scheme, raw, _ := strings.Cut(h, " ")
-		var err error = errors.New("sin Bearer")
-		if raw = strings.TrimSpace(raw); strings.EqualFold(scheme, "Bearer") {
+	h := r.Header.Get("Authorization")
+	raw, known := regToken(r.URL.Path, h)
+	if h != "" && !(known && raw == ociAnonymous && strings.HasPrefix(r.URL.Path, ociPrefix)) {
+		var err error = errors.New("credencial no admitida") // idioma: no (protocolo del registro: lo recibe el cliente de paquetes)
+		if known {
 			if strings.Count(raw, ".") == 2 { // el de un trabajo de CI (tokens/ci_paquetes.go); los demás no llevan puntos
 				actor, err = s.exch.PackageActor(r.Context(), raw)
 				authz.Identify(r.Context(), actor.ID)
@@ -111,13 +146,13 @@ func (s *Server) registryCaller(w http.ResponseWriter, r *http.Request) (regCall
 			tope.Refused(r.Context(), tope.ByHeader)
 			if retry, allowed := s.api.BadToken(clientIP(r)); !allowed {
 				tope.SetRetryAfter(w.Header(), retry)
-				regError(w, &packages.Error{Status: http.StatusTooManyRequests, Msg: "Demasiados tokens no válidos desde tu dirección; espera " + tope.Wait(retry) + "."})
+				regError(w, &packages.Error{Status: http.StatusTooManyRequests, Msg: "Demasiados tokens no válidos desde tu dirección; espera " + tope.Wait(retry) + "."}) // idioma: no (protocolo del registro: lo recibe el cliente de paquetes)
 				return regCall{}, false
 			}
-			w.Header().Set("WWW-Authenticate", `Bearer realm="jighub", error="invalid_token"`)
-			msg := "El token no es válido, venció o se revocó. El de CI dura minutos: canjéalo justo antes de usarlo. Si es personal o de agente, pide otro a una persona."
-			if !strings.EqualFold(scheme, "Bearer") {
-				msg = "El registro solo admite «Authorization: Bearer <token>»: en npm usa _authToken, no _auth ni usuario y contraseña."
+			s.regChallenge(w, r)
+			msg := "El token no es válido, venció o se revocó. El de CI dura minutos: canjéalo justo antes de usarlo. Si es personal o de agente, pide otro a una persona." // idioma: no (protocolo del registro: lo recibe el cliente de paquetes)
+			if !known {
+				msg = "El registro solo admite «Authorization: Bearer <token>»: en npm usa _authToken, no _auth ni usuario y contraseña." // idioma: no (protocolo del registro: lo recibe el cliente de paquetes)
 			}
 			regError(w, &packages.Error{Status: http.StatusUnauthorized, Msg: msg})
 			return regCall{}, false
@@ -141,8 +176,40 @@ func (s *Server) registryCaller(w http.ResponseWriter, r *http.Request) (regCall
 }
 
 func (s *Server) registrySSOError(org string) error {
-	return &packages.Error{Status: http.StatusForbidden, Msg: "La organización exige inicio de sesión único (SSO) y este token no está autorizado. Autorízalo en " +
+	return &packages.Error{Status: http.StatusForbidden, Msg: "La organización exige inicio de sesión único (SSO) y este token no está autorizado. Autorízalo en " + // idioma: no (protocolo del registro: lo recibe el cliente de paquetes)
 		strings.TrimRight(s.cfg.BaseURL, "/") + "/orgs/" + org + "/autorizaciones."}
+}
+
+// regToken saca el token de la cabecera como lo manda cada herramienta: Bearer en todas; cargo lo manda suelto; pip, twine
+// y docker como contraseña de Basic. false: esa forma no se admite ahí.
+func regToken(path, header string) (string, bool) {
+	scheme, rest, spaced := strings.Cut(header, " ")
+	switch {
+	case spaced && strings.EqualFold(scheme, "Bearer"):
+		return strings.TrimSpace(rest), true
+	case spaced && strings.EqualFold(scheme, "Basic") && (strings.HasPrefix(path, pypiPrefix) || strings.HasPrefix(path, ociPrefix)):
+		plain, err := base64.StdEncoding.DecodeString(strings.TrimSpace(rest))
+		if err != nil {
+			return "", false
+		}
+		_, pass, ok := strings.Cut(string(plain), ":")
+		return strings.TrimSpace(pass), ok
+	case !spaced && header != "" && strings.HasPrefix(path, cargoPrefix):
+		return header, true
+	}
+	return "", false
+}
+
+// regChallenge dice cómo identificarse, en la forma que entiende cada herramienta. Va en todo 401.
+func (s *Server) regChallenge(w http.ResponseWriter, r *http.Request) {
+	v := `Bearer realm="jighub"`
+	switch {
+	case strings.HasPrefix(r.URL.Path, ociPrefix):
+		v = `Bearer realm="` + strings.TrimRight(s.cfg.BaseURL, "/") + ociPrefix + `token",service="jighub"`
+	case strings.HasPrefix(r.URL.Path, pypiPrefix):
+		v = `Basic realm="jighub"`
+	}
+	w.Header().Set("WWW-Authenticate", v)
 }
 
 // regError contesta como lo entiende npm (`error`) y cualquier programa.
@@ -155,7 +222,30 @@ func regError(w http.ResponseWriter, err error) {
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(map[string]string{"error": msg, "code": code})
+	// `error` lo lee npm; `errors[].detail`, cargo; `errors[].code` y `message`, docker.
+	_ = json.NewEncoder(w).Encode(map[string]any{"error": msg, "code": code,
+		"errors": []map[string]string{{"code": ociCode(status, code), "message": msg, "detail": msg}}})
+}
+
+// ociCode es el código del protocolo de contenedores que corresponde a un fallo común.
+func ociCode(status int, code string) string {
+	switch {
+	case status == http.StatusUnauthorized:
+		return "UNAUTHORIZED"
+	case status == http.StatusForbidden:
+		return "DENIED"
+	case status == http.StatusNotFound:
+		return "NAME_UNKNOWN"
+	case status == http.StatusTooManyRequests:
+		return "TOOMANYREQUESTS"
+	case status == http.StatusRequestEntityTooLarge:
+		return "SIZE_INVALID"
+	case code == "invalid_name":
+		return "NAME_INVALID"
+	case status == http.StatusMethodNotAllowed:
+		return "UNSUPPORTED"
+	}
+	return "UNKNOWN"
 }
 
 // regRefuse es el «no» de antes de atender (tope de peticiones o de tamaño) con la forma del registro.
@@ -177,32 +267,32 @@ func regJSON(w http.ResponseWriter, status int, v any) {
 	_ = enc.Encode(v)
 }
 
-const needToken = "Para publicar hace falta un token con package.publish: en npm va en .npmrc (//servidor" + npmRegistryPath +
-	":_authToken=${JIGHUB_TOKEN}); con curl, en la cabecera «Authorization: Bearer $JIGHUB_TOKEN»."
+const needToken = "Para publicar hace falta un token con package.publish: en npm va en .npmrc (//servidor" + npmRegistryPath + // idioma: no (protocolo del registro: lo recibe el cliente de paquetes)
+	":_authToken=${JIGHUB_TOKEN}); con curl, en la cabecera «Authorization: Bearer $JIGHUB_TOKEN»." // idioma: no (protocolo del registro: lo recibe el cliente de paquetes)
 
 // notSeen dice, a quien no trae token, que lo privado lo pide: lo mismo exista o no.
 func notSeen(actor authz.Actor, err error) error {
 	if actor.IsAnonymous() && errors.Is(err, packages.ErrNotFound) {
-		return &packages.Error{Status: http.StatusNotFound, Code: "not_found", Msg: "No existe ese paquete, o es privado y falta el token (en npm, _authToken en .npmrc; con curl, «Authorization: Bearer»)."}
+		return &packages.Error{Status: http.StatusNotFound, Code: "not_found", Msg: "No existe ese paquete, o es privado y falta el token (en npm, _authToken en .npmrc; con curl, «Authorization: Bearer»)."} // idioma: no (protocolo del registro: lo recibe el cliente de paquetes)
 	}
 	return err
 }
 
 // noPublishThere es el «no» a publicar donde no se ve nada: igual exista o no, y con lo que hay que revisar.
 func noPublishThere(where string) error {
-	return &packages.Error{Status: http.StatusNotFound, Code: "not_found", Msg: "No puedes publicar en «" + where +
-		"»: o no existe aquí, o este token no llega. Revisa el nombre y usa un token con package.publish («Publicar y retirar paquetes») para ese proyecto; si no tienes uno, pídeselo a una persona."}
+	return &packages.Error{Status: http.StatusNotFound, Code: "not_found", Msg: "No puedes publicar en «" + where + // idioma: no (protocolo del registro: lo recibe el cliente de paquetes)
+		"»: o no existe aquí, o este token no llega. Revisa el nombre y usa un token con package.publish («Publicar y retirar paquetes») para ese proyecto; si no tienes uno, pídeselo a una persona."} // idioma: no (protocolo del registro: lo recibe el cliente de paquetes)
 }
 
 // badNPMPut explica una escritura de npm que no puede ser de ningún paquete. Es solo sintaxis: no dice nada de lo que hay.
 func badNPMPut(rest string, segs []string) error {
 	if strings.HasPrefix(rest, "-/") {
-		return &packages.Error{Status: http.StatusNotFound, Code: "not_found", Msg: "Este registro no tiene cuentas: en vez de `npm login`, pon el token en .npmrc (//servidor" +
+		return &packages.Error{Status: http.StatusNotFound, Code: "not_found", Msg: "Este registro no tiene cuentas: en vez de `npm login`, pon el token en .npmrc (//servidor" + // idioma: no (protocolo del registro: lo recibe el cliente de paquetes)
 			npmRegistryPath + ":_authToken=${JIGHUB_TOKEN})."}
 	}
 	if len(segs) < 2 || !strings.HasPrefix(segs[0], "@") || !packages.ValidName(packages.NPM, segs[1]) {
-		return &packages.Error{Status: http.StatusUnprocessableEntity, Code: "invalid_name", Msg: "Ese nombre de paquete no vale: es @organización/nombre, con minúsculas, números y . _ -, " +
-			"que empiece por letra o número, sin «..» y de hasta 128. Cambia «name» en package.json."}
+		return &packages.Error{Status: http.StatusUnprocessableEntity, Code: "invalid_name", Msg: "Ese nombre de paquete no vale: es @organización/nombre, con minúsculas, números y . _ -, " + // idioma: no (protocolo del registro: lo recibe el cliente de paquetes)
+			"que empiece por letra o número, sin «..» y de hasta 128. Cambia «name» en package.json."} // idioma: no (protocolo del registro: lo recibe el cliente de paquetes)
 	}
 	return nil
 }
@@ -266,16 +356,21 @@ func (s *Server) mayPublish(ctx context.Context, actor authz.Actor, p store.Proj
 		if !s.authz.Can(ctx, actor, authz.PackageRead, res) {
 			return store.User{}, packages.ErrNotFound
 		}
-		return store.User{}, &packages.Error{Status: http.StatusForbidden, Msg: "El token o tu rol no permiten publicar paquetes en este proyecto (alcance package.publish). Usa un token con «Publicar y retirar paquetes» (en CI, una política con ese permiso); si no lo tienes, pídeselo a quien mantiene el proyecto."}
+		return store.User{}, textos.EntregaAConTexto(&packages.Error{Status: http.StatusForbidden, Msg: textos.EntregaEPkgNoPublica.En(idioma.ES)}, textos.EntregaEPkgNoPublica)
 	}
 	forbidden := func(msg string) error { return &packages.Error{Status: http.StatusForbidden, Msg: msg} }
+	// say es forbidden de un texto del catálogo: la web lo traduce; los clientes reciben el español.
+	say := func(t idioma.Texto) error { return textos.EntregaAConTexto(forbidden(t.En(idioma.ES)), t) }
 	if p.JigdDoubtMs != nil {
-		return store.User{}, forbidden("Un dueño tiene que decidir primero en la web qué proyecto es.")
+		return store.User{}, say(textos.EntregaEPkgDecideDueno)
 	}
 	if p.ArchivedAt.Valid {
-		return store.User{}, forbidden("Un proyecto archivado es de solo lectura. Lo reabre quien es dueño, en Ajustes → Avanzado.")
+		return store.User{}, say(textos.EntregaEPkgArchivado)
 	}
 	if err := s.notSuspended(ctx, p); err != nil {
+		if errors.Is(err, packages.ErrSuspended) {
+			err = textos.EntregaAConTexto(err, textos.EntregaEPkgCerrado)
+		}
 		return store.User{}, err
 	}
 	u, err := s.q.GetUser(ctx, actor.ID)
@@ -285,11 +380,13 @@ func (s *Server) mayPublish(ctx context.Context, actor authz.Actor, p store.Proj
 	if s.com.AgentReach(ctx, u, p.OrgID) != nil {
 		return u, packages.ErrNotFound
 	}
-	if blocked, err := s.com.BlockedInProject(ctx, p.ID, u); err != nil || blocked {
-		return u, forbidden("Quien mantiene este proyecto limitó tu participación.")
+	if blocked, err := s.com.BlockedInProject(ctx, p.ID, u); err != nil {
+		return u, err
+	} else if blocked {
+		return u, say(textos.EntregaEPkgLimitado)
 	}
 	if err := s.com.CheckOrgBlock(ctx, p, u); err != nil {
-		return u, forbidden(err.Error())
+		return u, textos.EntregaAConFrase(forbidden(err.Error()), func(ctx context.Context) string { return textos.EntregaAMensaje(ctx, err) })
 	}
 	return u, nil
 }
@@ -319,7 +416,7 @@ func (s *Server) mayRetract(ctx context.Context, actor authz.Actor, p store.Proj
 		return err
 	}
 	if !role.AtLeast(authz.RoleMaintainer) {
-		return &packages.Error{Status: http.StatusForbidden, Msg: "Retirar una versión es de quien mantiene el proyecto."}
+		return textos.EntregaAConTexto(&packages.Error{Status: http.StatusForbidden, Msg: textos.EntregaEPkgRetiraMantiene.En(idioma.ES)}, textos.EntregaEPkgRetiraMantiene)
 	}
 	return nil
 }
@@ -328,7 +425,7 @@ func (s *Server) mayRetract(ctx context.Context, actor authz.Actor, p store.Proj
 func (s *Server) tipOf(ctx context.Context, p store.Project) (uint64, error) {
 	st, err := s.loadStatus(ctx, p)
 	if err != nil {
-		return 0, &packages.Error{Status: http.StatusBadGateway, Msg: "jig no responde y no se pudo saber la punta del tronco: inténtalo de nuevo, o di el @N."}
+		return 0, &packages.Error{Status: http.StatusBadGateway, Msg: "jig no responde y no se pudo saber la punta del tronco: inténtalo de nuevo, o di el @N."} // idioma: no (protocolo del registro: lo recibe el cliente de paquetes)
 	}
 	return st.Tip, nil
 }
@@ -343,7 +440,7 @@ func (s *Server) sourceTx(ctx context.Context, p store.Project, declared uint64,
 		return tip, nil
 	}
 	if declared < 1 || declared > tip {
-		return 0, &packages.Error{Status: http.StatusUnprocessableEntity, Code: "invalid", Msg: "Ese @N no existe en el tronco del proyecto."}
+		return 0, &packages.Error{Status: http.StatusUnprocessableEntity, Code: "invalid", Msg: "Ese @N no existe en el tronco del proyecto."} // idioma: no (protocolo del registro: lo recibe el cliente de paquetes)
 	}
 	return declared, nil
 }
@@ -391,7 +488,7 @@ func (s *Server) npmRoute(w http.ResponseWriter, c regCall, rest string) {
 		return
 	case rest == "-/whoami" && read:
 		if c.actor.IsAnonymous() {
-			regError(w, &packages.Error{Status: http.StatusUnauthorized, Msg: "Falta el token."})
+			regError(w, &packages.Error{Status: http.StatusUnauthorized, Msg: "Falta el token."}) // idioma: no (protocolo del registro: lo recibe el cliente de paquetes)
 			return
 		}
 		regJSON(w, http.StatusOK, map[string]string{"username": c.actor.Handle})
@@ -565,7 +662,7 @@ func (s *Server) packument(ctx context.Context, found pkgFound) ([]byte, error) 
 			"jighub": map[string]any{"project": found.Org.Slug + "/" + found.p.Slug, "tx": v.Tx},
 		}
 		if !v.Trashed.IsZero() { // npm no la elige de nuevas si hay otra, y quien ya la usa la sigue instalando
-			m["deprecated"] = "Esta versión está en la papelera del proyecto."
+			m["deprecated"] = "Esta versión está en la papelera del proyecto." // idioma: no (protocolo del registro: lo recibe el cliente de paquetes)
 		}
 		head, err := json.Marshal(m)
 		if err != nil {
@@ -632,7 +729,7 @@ func (s *Server) npmPublish(w http.ResponseWriter, c regCall, orgSlug, name stri
 			return err
 		}
 		if file != nil {
-			return &packages.Error{Status: http.StatusUnprocessableEntity, Code: "invalid", Msg: "La publicación trae más de un archivo."}
+			return &packages.Error{Status: http.StatusUnprocessableEntity, Code: "invalid", Msg: "La publicación trae más de un archivo."} // idioma: no (protocolo del registro: lo recibe el cliente de paquetes)
 		}
 		var err error
 		file, err = s.pkgs.Stage(ctx, org.ID, data, r.ContentLength/4*3, packages.MaxNPMFile)
@@ -647,16 +744,16 @@ func (s *Server) npmPublish(w http.ResponseWriter, c regCall, orgSlug, name stri
 	}
 	var doc npmPublishDoc
 	if json.Unmarshal(raw, &doc) != nil {
-		bad("El documento de publicación no es JSON válido.")
+		bad("El documento de publicación no es JSON válido.") // idioma: no (protocolo del registro: lo recibe el cliente de paquetes)
 		return
 	}
 	full := "@" + org.Slug + "/" + name
 	switch {
 	case file == nil:
-		bad("La publicación no trae el archivo. jighub no admite `npm deprecate` ni cambiar metadatos: publica otra versión.")
+		bad("La publicación no trae el archivo. jighub no admite `npm deprecate` ni cambiar metadatos: publica otra versión.") // idioma: no (protocolo del registro: lo recibe el cliente de paquetes)
 		return
 	case doc.Name != full || len(doc.Versions) != 1:
-		bad("La publicación tiene que traer una sola versión de " + full + ".")
+		bad("La publicación tiene que traer una sola versión de " + full + ".") // idioma: no (protocolo del registro: lo recibe el cliente de paquetes)
 		return
 	}
 	var version string
@@ -676,7 +773,7 @@ func (s *Server) npmPublish(w http.ResponseWriter, c regCall, orgSlug, name stri
 	}
 	m := tarball.Manifest
 	if pkgString(m["name"]) != full || pkgString(m["version"]) != version {
-		bad("El package.json del archivo dice otro nombre u otra versión que la publicación.")
+		bad("El package.json del archivo dice otro nombre u otra versión que la publicación.") // idioma: no (protocolo del registro: lo recibe el cliente de paquetes)
 		return
 	}
 	dist := doc.Versions[version].Dist
@@ -780,11 +877,11 @@ func (s *Server) npmProject(ctx context.Context, actor authz.Actor, org store.Or
 		case !publishes && !s.authz.Can(ctx, actor, authz.PackageRead, res):
 			return p, packages.ErrTaken
 		case !publishes:
-			return p, &packages.Error{Status: http.StatusForbidden, Msg: "«@" + org.Slug + "/" + name + "» es del proyecto " + org.Slug + "/" + p.Slug +
-				" y este token no publica ahí: usa uno con package.publish para ese proyecto, o publica con otro nombre."}
+			return p, &packages.Error{Status: http.StatusForbidden, Msg: "«@" + org.Slug + "/" + name + "» es del proyecto " + org.Slug + "/" + p.Slug + // idioma: no (protocolo del registro: lo recibe el cliente de paquetes)
+				" y este token no publica ahí: usa uno con package.publish para ese proyecto, o publica con otro nombre."} // idioma: no (protocolo del registro: lo recibe el cliente de paquetes)
 		}
-		return p, &packages.Error{Status: http.StatusConflict, Code: "name_taken", Msg: "«@" + org.Slug + "/" + name + "» ya es del proyecto " + org.Slug + "/" + p.Slug +
-			" y el package.json nombra otro: corrige «jighub.project» (o «repository»), o publica con otro nombre."}
+		return p, &packages.Error{Status: http.StatusConflict, Code: "name_taken", Msg: "«@" + org.Slug + "/" + name + "» ya es del proyecto " + org.Slug + "/" + p.Slug + // idioma: no (protocolo del registro: lo recibe el cliente de paquetes)
+			" y el package.json nombra otro: corrige «jighub.project» (o «repository»), o publica con otro nombre."} // idioma: no (protocolo del registro: lo recibe el cliente de paquetes)
 	case !errors.Is(err, packages.ErrNotFound):
 		return store.Project{}, err
 	}
@@ -794,7 +891,7 @@ func (s *Server) npmProject(ctx context.Context, actor authz.Actor, org store.Or
 	p, err := s.q.GetProject(ctx, store.GetProjectParams{OrgID: org.ID, Slug: slug})
 	if err != nil || !s.authz.Can(ctx, actor, authz.PackageRead, authz.ProjectRes(p)) {
 		return p, &packages.Error{Status: http.StatusUnprocessableEntity, Code: "no_project",
-			Msg: "No se sabe de qué proyecto es el paquete: añade al package.json \"jighub\": {\"project\": \"nombre-del-proyecto\"} con un proyecto de " + org.Slug + " donde puedas publicar."}
+			Msg: "No se sabe de qué proyecto es el paquete: añade al package.json \"jighub\": {\"project\": \"nombre-del-proyecto\"} con un proyecto de " + org.Slug + " donde puedas publicar."} // idioma: no (protocolo del registro: lo recibe el cliente de paquetes)
 	}
 	return p, nil
 }
@@ -875,7 +972,7 @@ func (s *Server) npmTags(w http.ResponseWriter, c regCall, org, name string, tai
 	case http.MethodPut, http.MethodPost:
 		var version string
 		if json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<10)).Decode(&version) != nil {
-			regError(w, &packages.Error{Status: http.StatusUnprocessableEntity, Code: "invalid", Msg: "Falta la versión."})
+			regError(w, &packages.Error{Status: http.StatusUnprocessableEntity, Code: "invalid", Msg: "Falta la versión."}) // idioma: no (protocolo del registro: lo recibe el cliente de paquetes)
 			return
 		}
 		err = s.pkgs.SetTag(ctx, found.pkg, tail[1], version, c.actor)
@@ -888,7 +985,7 @@ func (s *Server) npmTags(w http.ResponseWriter, c regCall, org, name string, tai
 		regError(w, err)
 		return
 	}
-	s.auditPackage(ctx, found.p, "package.tagged", "@"+org+"/"+name, map[string]any{"etiqueta": tail[1], "método": r.Method})
+	s.auditPackage(ctx, found.p, "package.tagged", "@"+org+"/"+name, map[string]any{"etiqueta": tail[1], "método": r.Method}) // idioma: no (protocolo del registro: lo recibe el cliente de paquetes)
 	regJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
@@ -900,11 +997,11 @@ func (s *Server) genericRoute(w http.ResponseWriter, c regCall, rest string) {
 	segs := strings.Split(rest, "/")
 	if r.Method == http.MethodPost {
 		w.Header().Set("Allow", "GET, HEAD, PUT, DELETE")
-		regError(w, &packages.Error{Status: http.StatusMethodNotAllowed, Code: "method_not_allowed", Msg: "Se publica con PUT y el archivo como cuerpo (curl -X PUT --data-binary @archivo), no con POST."})
+		regError(w, &packages.Error{Status: http.StatusMethodNotAllowed, Code: "method_not_allowed", Msg: "Se publica con PUT y el archivo como cuerpo (curl -X PUT --data-binary @archivo), no con POST."}) // idioma: no (protocolo del registro: lo recibe el cliente de paquetes)
 		return
 	}
 	if r.Method == http.MethodPut && len(segs) != 5 {
-		regError(w, &packages.Error{Status: http.StatusUnprocessableEntity, Code: "invalid", Msg: "La dirección para publicar es " + genericPrefix + "organización/proyecto/nombre/versión/archivo."})
+		regError(w, &packages.Error{Status: http.StatusUnprocessableEntity, Code: "invalid", Msg: "La dirección para publicar es " + genericPrefix + "organización/proyecto/nombre/versión/archivo."}) // idioma: no (protocolo del registro: lo recibe el cliente de paquetes)
 		return
 	}
 	if len(segs) != 4 && len(segs) != 5 {
@@ -988,18 +1085,18 @@ func (s *Server) genericPublish(w http.ResponseWriter, c regCall, orgSlug, proje
 	}
 	file, err := releases.CleanAttachmentName(rawFile)
 	if err != nil || file != path.Base(rawFile) {
-		invalid("El nombre del archivo no se admite.")
+		invalid("El nombre del archivo no se admite.") // idioma: no (protocolo del registro: lo recibe el cliente de paquetes)
 		return
 	}
 	if !packages.ValidName(packages.Generic, name) || !packages.ValidVersion(packages.Generic, version) {
-		invalid("El nombre (minúsculas, números y . _ -) o la versión no se admiten.")
+		invalid("El nombre (minúsculas, números y . _ -) o la versión no se admiten.") // idioma: no (protocolo del registro: lo recibe el cliente de paquetes)
 		return
 	}
 	var declared uint64
 	has := r.URL.Query().Get("tx") != ""
 	if has {
 		if declared, err = strconv.ParseUint(strings.TrimPrefix(r.URL.Query().Get("tx"), "@"), 10, 64); err != nil {
-			invalid("`tx` es el número de un cambio, por ejemplo tx=12.")
+			invalid("`tx` es el número de un cambio, por ejemplo tx=12.") // idioma: no (protocolo del registro: lo recibe el cliente de paquetes)
 			return
 		}
 	}
@@ -1021,7 +1118,7 @@ func (s *Server) genericPublish(w http.ResponseWriter, c regCall, orgSlug, proje
 	}
 	defer staged.Discard()
 	if want := r.Header.Get("X-Checksum-Sha256"); want != "" && !strings.EqualFold(want, staged.SHA256) {
-		invalid("La suma SHA-256 no coincide con X-Checksum-Sha256: el archivo se dañó por el camino.")
+		invalid("La suma SHA-256 no coincide con X-Checksum-Sha256: el archivo se dañó por el camino.") // idioma: no (protocolo del registro: lo recibe el cliente de paquetes)
 		return
 	}
 	again, ok := s.registryCaller(w, r)

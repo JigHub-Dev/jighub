@@ -1,8 +1,13 @@
 package vbase
 
+import (
+	"jighub/internal/idioma"
+	"jighub/internal/textos"
+)
+
 func HookURLHint(private bool) string {
 	if private {
-		return "Esta instalación también entrega a http y a redes privadas."
+		return textos.OrgAHookPrivate.En(idioma.ES)
 	}
-	return "Debe ser https y pública: jighub no entrega a redes privadas."
+	return textos.OrgAHookPublic.En(idioma.ES)
 }

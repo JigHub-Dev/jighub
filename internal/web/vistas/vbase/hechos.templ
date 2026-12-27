@@ -1,6 +1,9 @@
 package vbase
 
-import "jighub/internal/web/ui"
+import (
+	"jighub/internal/web/ui"
+	"jighub/internal/textos"
+)
 
 // factWho dice quién fue y, si fue un agente, quién responde por él.
 templ FactWho(f FactVM) {
@@ -10,12 +13,12 @@ templ FactWho(f FactVM) {
 		<span>{ "@" + f.Actor }</span>
 	}
 	if f.Responsible != "" {
-		<span class="mut">{ "responde @" + f.Responsible }</span>
+		<span class="mut">{ textos.ProyectoVariosResponde.T(ctx, f.Responsible) }</span>
 	}
 }
 
 templ SwarmFacts(facts []FactVM) {
-	@ui.Panel(ui.PanelProps{Title: "Hecho fuera del código"}) {
+	@ui.Panel(ui.PanelProps{Title: textos.ProyectoVariosHechoFuera.T(ctx)}) {
 		<ul class="lista-agentes" role="list">
 			for _, f := range facts {
 				<li>

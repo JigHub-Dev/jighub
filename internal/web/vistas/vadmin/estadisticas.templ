@@ -1,8 +1,10 @@
 package vadmin
 
 import (
+	"context"
 	"strconv"
 	"jighub/internal/estadisticas"
+	"jighub/internal/textos"
 	"jighub/internal/web/ui"
 	"jighub/internal/web/vistas/vbase"
 	"jighub/internal/web/vistas/vrevision"
@@ -13,17 +15,17 @@ templ StatsPage(vm vbase.StatsVM) {
 		<div class="pagina">
 			<header class="pagina-cab">
 				<div>
-					<h1>Estadísticas</h1>
-					<p>El tronco visto en el tiempo: cuánto estuvo en verde, qué se revirtió, cuánto tardó en recuperarse y qué pruebas fallan. Son hechos del tronco, no una puntuación.</p>
-					<p><a href={ templ.SafeURL(vm.Proj.Base() + "/gasto") }>Gasto de tokens de los agentes y cuánto rinde</a></p>
-					<p><a href={ templ.SafeURL(vm.Proj.Base() + "/estadisticas?formato=csv&dias=" + strconv.Itoa(vm.Dias)) } download>Descargar las cifras en CSV</a></p>
+					<h1>{ textos.OrgCEstadisticas.T(ctx) }</h1>
+					<p>{ textos.OrgCTroncoEnElTiempo.T(ctx) }</p>
+					<p><a href={ templ.SafeURL(vm.Proj.Base() + "/gasto") }>{ textos.OrgCGastoTokens.T(ctx) }</a></p>
+					<p><a href={ templ.SafeURL(vm.Proj.Base() + "/estadisticas?formato=csv&dias=" + strconv.Itoa(vm.Dias)) } download>{ textos.OrgCDescargarCSV.T(ctx) }</a></p>
 					if vm.CanSettings {
-						<p><a href={ templ.SafeURL(vm.Proj.Base() + "/trafico") }>Tráfico: visitas a las páginas del proyecto</a></p>
+						<p><a href={ templ.SafeURL(vm.Proj.Base() + "/trafico") }>{ textos.OrgCTrafico.T(ctx) }</a></p>
 					}
 				</div>
-				<nav class="rango" aria-label="Rango de días">
+				<nav class="rango" aria-label={ textos.OrgCRangoDias.T(ctx) }>
 					for _, r := range vm.Rangos {
-						<a href={ templ.SafeURL(r.Href) } { vbase.ActualRango(r.Actual)... }>{ strconv.Itoa(r.Dias) } días</a>
+						<a href={ templ.SafeURL(r.Href) } { vbase.ActualRango(r.Actual)... }>{ textos.OrgCNDias.T(ctx, r.Dias) }</a>
 					}
 				</nav>
 			</header>
@@ -33,7 +35,7 @@ templ StatsPage(vm vbase.StatsVM) {
 				if vm.Enabled {
 					@statsVerde(vm)
 				} else {
-					@ui.EmptyState("El verificador está apagado en este proyecto", "Sin verificador no hay verde, incidentes ni pruebas que seguir. Se enciende en [verify] del jig.toml del proyecto. Los lands, las reversiones y los agentes se ven igual.", nil)
+					@ui.EmptyState(textos.OrgCVerificadorApagado.T(ctx), textos.OrgCSinVerificador.T(ctx), nil)
 				}
 				@statsLands(vm)
 				@statsCambios(vm)
@@ -54,13 +56,13 @@ templ StatsTroncoPage(vm vbase.StatsVM) {
 		<div class="pagina">
 			<header class="pagina-cab">
 				<div>
-					<h1>Estadísticas de <span class="mono">{ vm.Cifras.Tronco }</span></h1>
-					<p>Lo que entró en este tronco desde que nació. El tiempo en verde, las pruebas, las carpetas y los choques solo se calculan en principal.</p>
-					<p><a href={ templ.SafeURL(vm.Proj.Base() + "/estadisticas?formato=csv&tronco=" + vbase.Qs(vm.Cifras.Tronco) + "&dias=" + strconv.Itoa(vm.Dias)) } download>Descargar las cifras en CSV</a></p>
+					<h1>{ textos.OrgCEstadisticasDeTronco.T(ctx) } <span class="mono">{ vm.Cifras.Tronco }</span></h1>
+					<p>{ textos.OrgCTroncoDesdeQueNacio.T(ctx) }</p>
+					<p><a href={ templ.SafeURL(vm.Proj.Base() + "/estadisticas?formato=csv&tronco=" + vbase.Qs(vm.Cifras.Tronco) + "&dias=" + strconv.Itoa(vm.Dias)) } download>{ textos.OrgCDescargarCSV.T(ctx) }</a></p>
 				</div>
-				<nav class="rango" aria-label="Rango de días">
+				<nav class="rango" aria-label={ textos.OrgCRangoDias.T(ctx) }>
 					for _, r := range vm.Rangos {
-						<a href={ templ.SafeURL(r.Href) } { vbase.ActualRango(r.Actual)... }>{ strconv.Itoa(r.Dias) } días</a>
+						<a href={ templ.SafeURL(r.Href) } { vbase.ActualRango(r.Actual)... }>{ textos.OrgCNDias.T(ctx, r.Dias) }</a>
 					}
 				</nav>
 			</header>
@@ -73,94 +75,94 @@ templ StatsTroncoPage(vm vbase.StatsVM) {
 }
 
 // lineaLabel describe la franja del verde para un lector de pantalla.
-func lineaLabel(vm vbase.StatsVM) string {
-	roto := "sin incidentes"
+func lineaLabel(ctx context.Context, vm vbase.StatsVM) string {
+	roto := textos.OrgCSinIncidentes.T(ctx)
 	if vm.NIncidentes > 0 {
-		roto = vm.Roto + " roto"
+		roto = textos.OrgCNRoto.T(ctx, vm.Roto)
 	}
-	return "Línea de tiempo del tronco: " + vm.VerdePct + " en verde, " + roto
+	return textos.OrgCLineaTiempo.T(ctx, vm.VerdePct, roto)
 }
 
 templ statsCifras(vm vbase.StatsVM) {
-	<dl class="vivo-datos" aria-label={ "Cifras de los últimos " + strconv.Itoa(vm.Dias) + " días" }>
+	<dl class="vivo-datos" aria-label={ textos.OrgCCifrasUltimos.T(ctx, strconv.Itoa(vm.Dias)) }>
 		if vm.Enabled {
 			<div>
-				<dt>En verde</dt>
+				<dt>{ textos.OrgCEnVerde.T(ctx) }</dt>
 				<dd>
 					if vm.Verde.Hay {
 						{ vm.VerdePct }
 						if vm.Verde.Desde.After(vm.Inicio) {
-							<small>desde el primer land, { vbase.FmtDur(vm.Verde.Total.Milliseconds()) } de tronco</small>
+							<small>{ textos.OrgCDesdePrimerLand.T(ctx, DurIn(ctx, vbase.FmtDur(vm.Verde.Total.Milliseconds()))) }</small>
 						} else {
-							<small>de los últimos { strconv.Itoa(vm.Dias) } días</small>
+							<small>{ textos.OrgCDeUltimosDias.T(ctx, strconv.Itoa(vm.Dias)) }</small>
 						}
 					} else if vm.SinVerde {
-						<span class="mut">ninguno todavía</span>
+						<span class="mut">{ textos.OrgCNingunoTodavia.T(ctx) }</span>
 					} else {
-						<span class="mut">sin tronco todavía</span>
+						<span class="mut">{ textos.OrgCSinTroncoTodavia.T(ctx) }</span>
 					}
 				</dd>
 			</div>
 			<div>
-				<dt>Tiempo roto</dt>
+				<dt>{ textos.OrgCTiempoRoto.T(ctx) }</dt>
 				<dd>
 					{ vm.Roto }
 					if vm.NIncidentes > 0 {
-						<small>{ vbase.Plural(vm.NIncidentes, "incidente", "incidentes") }</small>
+						<small>{ textos.OrgCNIncidentes.T(ctx, vm.NIncidentes) }</small>
 					}
 				</dd>
 			</div>
 			<div>
-				<dt>Recuperación media</dt>
+				<dt>{ textos.OrgCRecuperacionMedia.T(ctx) }</dt>
 				<dd>
 					if vm.Recup.N > 0 {
 						{ vm.RecupMedia }
-						<small>{ vbase.Plural(vm.Recup.N, "incidente cerrado", "incidentes cerrados") } · el más largo, { vm.RecupMax }</small>
+						<small>{ textos.OrgCNIncidentesCerrados.T(ctx, vm.Recup.N) } · { textos.OrgCElMasLargo.T(ctx, vm.RecupMax) }</small>
 					} else {
-						<span class="mut">sin incidentes cerrados</span>
+						<span class="mut">{ textos.OrgCSinIncidentesCerrados.T(ctx) }</span>
 					}
 				</dd>
 			</div>
 		}
 		<div>
-			<dt>Quedaron en verde</dt>
+			<dt>{ textos.OrgCQuedaronVerde.T(ctx) }</dt>
 			<dd>
 				if vm.Cifras.HayCorridas {
 					{ vbase.Burbuja(vm.Cifras.Total.EnVerde) }
-					<small>de { vbase.Plural(vm.Cifras.Total.Entraron, "cambio entrado", "cambios entrados") } · { vbase.Burbuja(vm.Cifras.Total.SinProbar) } sin probar</small>
+					<small>{ textos.OrgCDeCambios.T(ctx, textos.OrgCNCambiosEntrados.T(ctx, vm.Cifras.Total.Entraron)) } · { textos.OrgCNSinProbar.T(ctx, vbase.Burbuja(vm.Cifras.Total.SinProbar)) }</small>
 				} else {
-					<span class="mut">sin corridas en verde</span>
+					<span class="mut">{ textos.OrgCSinCorridasVerde.T(ctx) }</span>
 				}
 			</dd>
 		</div>
 		<div>
-			<dt>Hasta el verde</dt>
+			<dt>{ textos.OrgCHastaVerde.T(ctx) }</dt>
 			<dd>
 				if vm.Cifras.Total.Medidos > 0 {
-					{ vbase.FmtDur(vm.Cifras.Total.Mediana.Milliseconds()) }
-					<small>mediana de { vbase.Plural(vm.Cifras.Total.Medidos, "cambio", "cambios") }</small>
+					{ DurIn(ctx, vbase.FmtDur(vm.Cifras.Total.Mediana.Milliseconds())) }
+					<small>{ textos.OrgCMedianaDe.T(ctx, textos.OrgCNCambios.T(ctx, vm.Cifras.Total.Medidos)) }</small>
 				} else {
-					<span class="mut">sin datos</span>
+					<span class="mut">{ textos.OrgCSinDatos.T(ctx) }</span>
 				}
 			</dd>
 		</div>
 		if vm.Cifras.Miembro {
 			<div>
-				<dt>Choques</dt>
+				<dt>{ textos.OrgCChoques.T(ctx) }</dt>
 				<dd>
 					{ vbase.Burbuja(vm.Cifras.Total.Choques) }
-					<small>intentos de entrar que chocaron</small>
+					<small>{ textos.OrgCIntentosChocaron.T(ctx) }</small>
 				</dd>
 			</div>
 		}
 		if !vm.SinJig {
 			<div>
-				<dt>Reversiones</dt>
+				<dt>{ textos.OrgCReversiones.T(ctx) }</dt>
 				<dd>
 					{ vbase.Burbuja(vm.Jig.Totals.Reverted) }
-					<small>de { vbase.Plural(vm.Jig.Totals.Entered, "cambio entrado", "cambios entrados") }
+					<small>{ textos.OrgCDeCambios.T(ctx, textos.OrgCNCambiosEntrados.T(ctx, vm.Jig.Totals.Entered)) }
 						if vm.Jig.Totals.Reapplied > 0 {
-							· { vbase.Burbuja(vm.Jig.Totals.Reapplied) } reaplicadas
+							· { textos.OrgCNReaplicadas.T(ctx, vbase.Burbuja(vm.Jig.Totals.Reapplied)) }
 						}
 					</small>
 				</dd>
@@ -170,51 +172,51 @@ templ statsCifras(vm vbase.StatsVM) {
 }
 
 templ statsVerde(vm vbase.StatsVM) {
-	@ui.Panel(ui.PanelProps{Title: "Tiempo en verde"}) {
+	@ui.Panel(ui.PanelProps{Title: textos.OrgCTiempoEnVerde.T(ctx)}) {
 		if vm.SinVerde {
-			<p class="mut">Ningún cambio ha pasado las pruebas todavía, así que no hay verde que medir.</p>
+			<p class="mut">{ textos.OrgCNingunCambioPaso.T(ctx) }</p>
 		} else if !vm.Verde.Hay {
-			<p class="mut">Todavía no hay tronco en este rango, así que no hay verde que medir.</p>
+			<p class="mut">{ textos.OrgCSinTroncoRango.T(ctx) }</p>
 		} else {
 			<div class="linea-verde">
-				<svg class="linea-verde" viewBox="0 0 1000 14" preserveAspectRatio="none" role="img" aria-label={ lineaLabel(vm) }>
+				<svg class="linea-verde" viewBox="0 0 1000 14" preserveAspectRatio="none" role="img" aria-label={ lineaLabel(ctx, vm) }>
 					<rect class="tramo-verde" x="0" y="0" width="1000" height="14"></rect>
 					for _, t := range vm.Linea {
 						<rect class="tramo-roto" x={ vbase.Burbuja(t.X) } y="0" width={ vbase.Burbuja(t.W) } height="14"><title>{ t.Titulo }</title></rect>
 					}
 				</svg>
 				<div class="grafico-ejes">
-					<span>{ DiaCorto(vm.Verde.Desde) }</span>
-					<span>ahora</span>
+					<span>{ DiaCortoIn(ctx, vm.Verde.Desde) }</span>
+					<span>{ textos.OrgCAhora.T(ctx) }</span>
 				</div>
 			</div>
 			<p class="leyenda">
-				@ui.PillIcon("ok", "circle-check", "en verde")
-				@ui.PillIcon("peligro", "triangle-alert", "roto")
+				@ui.PillIcon("ok", "circle-check", textos.OrgCPildoraVerde.T(ctx))
+				@ui.PillIcon("peligro", "triangle-alert", textos.OrgCPildoraRoto.T(ctx))
 				if vm.Verde.Abierto {
-					@ui.PillIcon("aviso", "triangle-alert", "hay un incidente abierto")
+					@ui.PillIcon("aviso", "triangle-alert", textos.OrgCHayIncidenteAbierto.T(ctx))
 				}
 			</p>
 			if len(vm.Incidentes) > 0 {
-				<h3 class="subtitulo">Incidentes del rango</h3>
+				<h3 class="subtitulo">{ textos.OrgCIncidentesRango.T(ctx) }</h3>
 				<ul class="corridas" role="list">
 					for _, in := range vm.Incidentes {
 						<li>
 							<span class="mono">#{ strconv.FormatInt(in.ID, 10) }</span>
 							<span class="reciente-motivo">{ in.Razon }</span>
 							if in.Cerrado {
-								<span class="mut">roto { in.Duracion }</span>
+								<span class="mut">{ textos.OrgCRotoDurante.T(ctx, in.Duracion) }</span>
 								if in.ClosedBy != 0 {
-									<span class="mut">cerrado por <a class="mono" href={ templ.SafeURL(vm.Proj.Base() + "/cambio/" + strconv.FormatUint(in.ClosedBy, 10)) }>{ "@" + strconv.FormatUint(in.ClosedBy, 10) }</a></span>
+									<span class="mut">{ textos.OrgCCerradoPor.T(ctx) } <a class="mono" href={ templ.SafeURL(vm.Proj.Base() + "/cambio/" + strconv.FormatUint(in.ClosedBy, 10)) }>{ "@" + strconv.FormatUint(in.ClosedBy, 10) }</a></span>
 								}
 							} else {
-								@ui.PillIcon("peligro", "triangle-alert", "abierto desde hace "+in.Duracion)
+								@ui.PillIcon("peligro", "triangle-alert", textos.OrgCAbiertoDesdeHace.T(ctx, in.Duracion))
 							}
 							<span class="corrida-hora">@ui.TimeEl(in.Abierto)</span>
 						</li>
 					}
 				</ul>
-				<p class="panel-nota"><a href={ templ.SafeURL(vm.Proj.Base() + "/verificacion") }>Ver Verificación</a></p>
+				<p class="panel-nota"><a href={ templ.SafeURL(vm.Proj.Base() + "/verificacion") }>{ textos.OrgCVerVerificacion.T(ctx) }</a></p>
 			}
 		}
 	}
@@ -245,13 +247,14 @@ templ grafico(g vbase.Grafico, clase string) {
 }
 
 templ statsLands(vm vbase.StatsVM) {
-	@ui.Panel(ui.PanelProps{Title: "Lands por día"}) {
+	@ui.Panel(ui.PanelProps{Title: textos.OrgCLandsPorDia.T(ctx)}) {
 		if vm.Lands == 0 {
-			<p class="mut">Nadie entró nada en estos { strconv.Itoa(vm.Dias) } días.</p>
+			<p class="mut">{ textos.OrgCNadieEntroNada.T(ctx, strconv.Itoa(vm.Dias)) }</p>
 		} else {
-			<p class="panel-nota">{ vbase.Plural(vm.Lands, "land", "lands") } en { strconv.Itoa(vm.Dias) } días{ porDia(vm.Lands, vm.Dias) }.
+			<p class="panel-nota">
+				{ textos.OrgCLandsEnDias.T(ctx, textos.OrgCNLands.T(ctx, vm.Lands), strconv.Itoa(vm.Dias)) + porDia(ctx, vm.Lands, vm.Dias) + "." }
 				if vm.LandsDia.Pico != "" {
-					El máximo fue { vm.LandsDia.Pico }.
+					{ textos.OrgCElMaximoFue.T(ctx, vm.LandsDia.Pico) }
 				}
 			</p>
 			@grafico(vm.LandsDia, "grafico-lands")
@@ -260,14 +263,14 @@ templ statsLands(vm vbase.StatsVM) {
 }
 
 // porDia es «, a un promedio de N por día», o nada si el promedio se quedaría en cero.
-func porDia(n, dias int) string {
-	if p := promedio(n, dias); p != "0" {
-		return ", a un promedio de " + p + " por día"
+func porDia(ctx context.Context, n, dias int) string {
+	if p := promedio(ctx, n, dias); p != "0" {
+		return textos.OrgCPromedioPorDia.T(ctx, p)
 	}
 	return ""
 }
 
-func promedio(n, dias int) string {
+func promedio(ctx context.Context, n, dias int) string {
 	if dias <= 0 {
 		return "0"
 	}
@@ -275,42 +278,42 @@ func promedio(n, dias int) string {
 	if x >= 10 {
 		return strconv.Itoa(int(x + .5))
 	}
-	return pctSinSigno(x)
+	return pctSinSigno(ctx, x)
 }
 
 templ statsPruebas(vm vbase.StatsVM) {
-	@ui.Panel(ui.PanelProps{Title: "Pruebas inestables y las que más fallan"}) {
+	@ui.Panel(ui.PanelProps{Title: textos.OrgCPruebasInestables.T(ctx)}) {
 		if vm.Corridas.Hay {
 			<p class="panel-nota">
-				{ vbase.Plural(vm.Corridas.Total, "corrida", "corridas") } en el rango: { vbase.Burbuja(vm.Corridas.Rojas) } en rojo y { vbase.Burbuja(vm.Corridas.ConFlaky) } con pruebas inestables.
+				{ textos.OrgCCorridasEnRango.T(ctx, textos.OrgCNCorridas.T(ctx, vm.Corridas.Total), vbase.Burbuja(vm.Corridas.Rojas), vbase.Burbuja(vm.Corridas.ConFlaky)) }
 				if vm.Corridas.TendenciaOK {
-					Con inestables: { vbase.Burbuja(vm.Corridas.Mitad1) } % en la primera mitad del rango y { vbase.Burbuja(vm.Corridas.Mitad2) } % en la segunda.
+					{ textos.OrgCConInestables.T(ctx, vbase.Burbuja(vm.Corridas.Mitad1), vbase.Burbuja(vm.Corridas.Mitad2)) }
 				}
 				if vm.Truncadas {
-					Solo cuentan las últimas 200 corridas que guarda jig.
+					{ textos.OrgCSoloUltimas200.T(ctx) }
 				}
 			</p>
 			@grafico(vm.CorridasG, "grafico-corridas")
 			<p class="leyenda">
-				@ui.PillIcon("peligro", "circle-x", "corrida en rojo")
-				@ui.PillIcon("aviso", "triangle-alert", "en verde con inestables")
-				<span class="mut">Cada barra es una corrida con fallos o inestables, de la más antigua (izquierda) a la más reciente; las limpias no dejan barra.</span>
+				@ui.PillIcon("peligro", "circle-x", textos.OrgCPildoraCorridaRoja.T(ctx))
+				@ui.PillIcon("aviso", "triangle-alert", textos.OrgCVerdeConInestables.T(ctx))
+				<span class="mut">{ textos.OrgCCadaBarra.T(ctx) }</span>
 			</p>
 		} else {
-			<p class="panel-nota mut">Sin corridas en el rango.</p>
+			<p class="panel-nota mut">{ textos.OrgCSinCorridasRango.T(ctx) }</p>
 		}
 		if len(vm.Pruebas) == 0 {
-			<p class="mut">Ninguna prueba falló en el rango.</p>
+			<p class="mut">{ textos.OrgCNingunaPruebaFallo.T(ctx) }</p>
 		} else {
 			<div class="tabla-envoltura">
 				<table class="tabla">
 					<thead>
 						<tr>
-							<th scope="col">Prueba</th>
-							<th scope="col">Estado</th>
-							<th scope="col">Fallos</th>
-							<th scope="col">Pasó al reintentar</th>
-							<th scope="col">Última vez</th>
+							<th scope="col">{ textos.OrgCPrueba.T(ctx) }</th>
+							<th scope="col">{ textos.ComunEstado.T(ctx) }</th>
+							<th scope="col">{ textos.OrgCFallos.T(ctx) }</th>
+							<th scope="col">{ textos.OrgCPasoAlReintentar.T(ctx) }</th>
+							<th scope="col">{ textos.OrgCUltimaVez.T(ctx) }</th>
 						</tr>
 					</thead>
 					<tbody>
@@ -319,9 +322,9 @@ templ statsPruebas(vm vbase.StatsVM) {
 								<th scope="row"><span class="mono prueba-nombre" title={ t.Name }>{ t.Name }</span></th>
 								<td>
 									if t.Unstable {
-										@ui.PillIcon("aviso", "triangle-alert", "inestable")
+										@ui.PillIcon("aviso", "triangle-alert", textos.OrgCPildoraInestable.T(ctx))
 									} else {
-										@ui.PillIcon("neutro", "circle-x", "falla")
+										@ui.PillIcon("neutro", "circle-x", textos.OrgCPildoraFalla.T(ctx))
 									}
 								</td>
 								<td class="num">{ vbase.Burbuja(t.Fails) }</td>
@@ -333,7 +336,7 @@ templ statsPruebas(vm vbase.StatsVM) {
 				</table>
 			</div>
 			if vm.PruebasMas > 0 {
-				<p class="panel-nota mut">y { vbase.Plural(vm.PruebasMas, "prueba más", "pruebas más") }. La lista completa está en <a href={ templ.SafeURL(vm.Proj.Base() + "/verificacion") }>Verificación</a>.</p>
+				<p class="panel-nota mut">{ textos.OrgCNPruebasMas.T(ctx, vm.PruebasMas) }. { textos.OrgCListaCompletaEn.T(ctx) } <a href={ templ.SafeURL(vm.Proj.Base() + "/verificacion") }>{ textos.OrgCVerificacion.T(ctx) }</a>.</p>
 			}
 		}
 	}
@@ -341,12 +344,12 @@ templ statsPruebas(vm vbase.StatsVM) {
 
 templ statsReversion(vm vbase.StatsVM) {
 	if vm.SinJig {
-		@ui.Panel(ui.PanelProps{Title: "Reversión por agente"}) {
-			<p class="mut">jig no respondió las estadísticas. Vuelve a cargar en un momento.</p>
+		@ui.Panel(ui.PanelProps{Title: textos.OrgCReversionPorAgente.T(ctx)}) {
+			<p class="mut">{ textos.OrgCJigSinEstadisticas.T(ctx) }</p>
 		}
 	} else {
-		@statsTabla(vm, "agent", "Reversión por agente", "Agente")
-		@statsTabla(vm, "model", "Reversión por modelo", "Modelo")
+		@statsTabla(vm, "agent", textos.OrgCReversionPorAgente.T(ctx), textos.ComunAgente.T(ctx))
+		@statsTabla(vm, "model", textos.OrgCReversionPorModelo.T(ctx), textos.OrgCModelo.T(ctx))
 	}
 }
 
@@ -354,23 +357,23 @@ templ statsTabla(vm vbase.StatsVM, dim, titulo, columna string) {
 	@ui.Panel(ui.PanelProps{Title: titulo}) {
 		{{ filas, mas := vm.FilasTasa(dim) }}
 		if len(filas) == 0 {
-			<p class="mut">Nadie entró cambios en estos { strconv.Itoa(vm.Dias) } días.</p>
+			<p class="mut">{ textos.OrgCNadieEntroCambios.T(ctx, strconv.Itoa(vm.Dias)) }</p>
 		} else {
 			if vm.HayReversiones() {
-				<p class="panel-nota">Cambios que el verificador sacó del tronco, según jig. La tendencia compara los últimos 7 días con los 30 anteriores. Con menos de { strconv.Itoa(minCambiosTasa) } cambios no hay porcentaje.</p>
+				<p class="panel-nota">{ textos.OrgCCambiosSacados.T(ctx, strconv.Itoa(minCambiosTasa)) }</p>
 			} else {
-				<p class="panel-nota">Ningún cambio revertido ni incidente anotado en estos { strconv.Itoa(vm.Dias) } días: con esto no hay tasa ni tendencia que comparar.</p>
+				<p class="panel-nota">{ textos.OrgCNingunRevertido.T(ctx, strconv.Itoa(vm.Dias)) }</p>
 			}
 			<div class="tabla-envoltura">
 				<table class="tabla">
 					<thead>
 						<tr>
 							<th scope="col">{ columna }</th>
-							<th scope="col">Entraron</th>
+							<th scope="col">{ textos.OrgCEntraron.T(ctx) }</th>
 							if vm.HayReversiones() {
-								<th scope="col">Revertidos</th>
-								<th scope="col">Incidentes</th>
-								<th scope="col">Tendencia</th>
+								<th scope="col">{ textos.OrgCRevertidos.T(ctx) }</th>
+								<th scope="col">{ textos.OrgCIncidentes.T(ctx) }</th>
+								<th scope="col">{ textos.OrgCTendencia.T(ctx) }</th>
 							}
 						</tr>
 					</thead>
@@ -386,9 +389,9 @@ templ statsTabla(vm vbase.StatsVM, dim, titulo, columna string) {
 								</th>
 								<td class="num">{ vbase.Burbuja(f.Entered) }</td>
 								if vm.HayReversiones() {
-									<td class="num">{ revertidosTexto(f.Reverted, f.Entered) }</td>
+									<td class="num">{ revertidosTexto(ctx, f.Reverted, f.Entered) }</td>
 									<td class="num">{ vbase.Burbuja(f.Incidents) }</td>
-									<td>{ tendenciaTexto(f.Trend.Direction) }</td>
+									<td>{ tendenciaTexto(ctx, f.Trend.Direction) }</td>
 								}
 							</tr>
 						}
@@ -396,7 +399,7 @@ templ statsTabla(vm vbase.StatsVM, dim, titulo, columna string) {
 				</table>
 			</div>
 			if mas > 0 {
-				<p class="panel-nota mut">y { vbase.Burbuja(mas) } más.</p>
+				<p class="panel-nota mut">{ textos.OrgCNMas.T(ctx, vbase.Burbuja(mas)) }</p>
 			}
 		}
 	}
@@ -404,35 +407,35 @@ templ statsTabla(vm vbase.StatsVM, dim, titulo, columna string) {
 
 templ statsCambios(vm vbase.StatsVM) {
 	if vm.Cifras.Recortado {
-		<p class="panel-nota">Hay muchos cambios en este rango: solo cuentan los { strconv.Itoa(estadisticas.TopeCambios) } movimientos más recientes del tronco, y los primeros días no salen completos.</p>
+		<p class="panel-nota">{ textos.OrgCMuchosCambios.T(ctx, strconv.Itoa(estadisticas.TopeCambios)) }</p>
 	}
-	@statsDesglose(vm, "Cambios por agente", "Agente", vm.Cifras.Agentes, vm.Cifras.ConChoques())
+	@statsDesglose(vm, textos.OrgCCambiosPorAgente.T(ctx), textos.ComunAgente.T(ctx), vm.Cifras.Agentes, vm.Cifras.ConChoques())
 	if vm.Cifras.Miembro {
-		@statsDesglose(vm, "Cambios por persona", "Persona", vm.Cifras.Personas, false)
+		@statsDesglose(vm, textos.OrgCCambiosPorPersona.T(ctx), textos.ComunPersona.T(ctx), vm.Cifras.Personas, false)
 	}
 	if vm.Cifras.Tronco == "" {
-		@statsDesglose(vm, "Cambios por carpeta", "Carpeta", vm.Cifras.Ruta, vm.Cifras.ConChoques())
+		@statsDesglose(vm, textos.OrgCCambiosPorCarpeta.T(ctx), textos.OrgCCarpeta.T(ctx), vm.Cifras.Ruta, vm.Cifras.ConChoques())
 	}
 }
 
 templ statsDesglose(vm vbase.StatsVM, titulo, columna string, t estadisticas.Tabla, choques bool) {
 	@ui.Panel(ui.PanelProps{Title: titulo}) {
 		if len(t.Filas) == 0 {
-			<p class="mut">Sin cambios en estos { strconv.Itoa(vm.Dias) } días.</p>
+			<p class="mut">{ textos.OrgCSinCambiosDias.T(ctx, strconv.Itoa(vm.Dias)) }</p>
 		} else {
 			<p class="panel-nota">
-				En orden alfabético; no es una clasificación.
+				{ textos.OrgCOrdenAlfabetico.T(ctx) }
 				switch columna {
-					case "Persona":
-						La persona es la cuenta vinculada al cambio o, si no hay, la que declaró el agente.
-					case "Carpeta":
-						Un cambio que toca varias carpetas cuenta en cada una.
+					case textos.ComunPersona.T(ctx):
+						{ textos.OrgCLaPersonaEs.T(ctx) }
+					case textos.OrgCCarpeta.T(ctx):
+						{ textos.OrgCVariasCarpetas.T(ctx) }
 						if vm.Cifras.RutasCortas {
-							Los cambios más antiguos del rango quedan fuera de esta tabla: tocaron demasiados archivos.
+							{ textos.OrgCRutasCortas.T(ctx) }
 						}
 				}
 				if choques && vm.Cifras.ChoquesCortado {
-					Solo cuentan los { strconv.Itoa(estadisticas.TopeChoques) } choques más recientes.
+					{ textos.OrgCSoloChoques.T(ctx, strconv.Itoa(estadisticas.TopeChoques)) }
 				}
 			</p>
 			<div class="tabla-envoltura">
@@ -440,13 +443,13 @@ templ statsDesglose(vm vbase.StatsVM, titulo, columna string, t estadisticas.Tab
 					<thead>
 						<tr>
 							<th scope="col">{ columna }</th>
-							<th scope="col">Entraron</th>
-							<th scope="col">En verde</th>
-							<th scope="col">Sin probar</th>
-							<th scope="col">Revertidos</th>
-							<th scope="col">Hasta el verde (mediana)</th>
+							<th scope="col">{ textos.OrgCEntraron.T(ctx) }</th>
+							<th scope="col">{ textos.OrgCEnVerde.T(ctx) }</th>
+							<th scope="col">{ textos.OrgCSinProbar.T(ctx) }</th>
+							<th scope="col">{ textos.OrgCRevertidos.T(ctx) }</th>
+							<th scope="col">{ textos.OrgCHastaVerdeMediana.T(ctx) }</th>
 							if choques {
-								<th scope="col">Choques</th>
+								<th scope="col">{ textos.OrgCChoques.T(ctx) }</th>
 							}
 						</tr>
 					</thead>
@@ -459,15 +462,15 @@ templ statsDesglose(vm vbase.StatsVM, titulo, columna string, t estadisticas.Tab
 									<td class="num">{ vbase.Burbuja(f.EnVerde) }</td>
 									<td class="num">{ vbase.Burbuja(f.SinProbar) }</td>
 								} else {
-									<td class="num mut">sin datos</td>
-									<td class="num mut">sin datos</td>
+									<td class="num mut">{ textos.OrgCSinDatos.T(ctx) }</td>
+									<td class="num mut">{ textos.OrgCSinDatos.T(ctx) }</td>
 								}
 								<td class="num">{ vbase.Burbuja(f.Revertidos) }</td>
 								<td class="num">
 									if f.Medidos > 0 {
-										{ vbase.FmtDur(f.Mediana.Milliseconds()) }
+										{ DurIn(ctx, vbase.FmtDur(f.Mediana.Milliseconds())) }
 									} else {
-										<span class="mut">sin datos</span>
+										<span class="mut">{ textos.OrgCSinDatos.T(ctx) }</span>
 									}
 								</td>
 								if choques {
@@ -479,7 +482,7 @@ templ statsDesglose(vm vbase.StatsVM, titulo, columna string, t estadisticas.Tab
 				</table>
 			</div>
 			if t.Mas > 0 {
-				<p class="panel-nota mut">y { vbase.Burbuja(t.Mas) } más con actividad más antigua.</p>
+				<p class="panel-nota mut">{ textos.OrgCNMasAntiguos.T(ctx, vbase.Burbuja(t.Mas)) }</p>
 			}
 		}
 	}

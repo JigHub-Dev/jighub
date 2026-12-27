@@ -59,13 +59,15 @@ type Plan struct {
 }
 
 // ErrBlocked: hay comentarios, revisiones o propuestas atados a @N del tronco anterior.
-var ErrBlocked = errors.New("hay comentarios, revisiones o propuestas atados a cambios del proyecto de jig actual: no se cambió nada")
+var ErrBlocked = errors.New("hay comentarios, revisiones o propuestas atados a cambios del proyecto de jig actual: no se cambió nada") // idioma: no (terminal del servidor)
 
 var blocking = []struct{ name, sql string }{
 	{"propuestas", `SELECT count(*) FROM proposals WHERE project_id = $1 OR source_project_id = $1`},
 	{"comentarios en cambios o líneas", `SELECT count(*) FROM conv_comments WHERE project_id = $1 AND deleted_at IS NULL
 		AND (anchor_tx IS NOT NULL OR subject_kind = 'land')`},
 	{"revisiones de cambios", `SELECT count(*) FROM land_reviews WHERE project_id = $1`},
+	{"archivos dejados en cambios", `SELECT count(*) FROM request_files WHERE project_id = $1 AND change_tx IS NOT NULL AND removed_at IS NULL`},
+	{"pruebas de pedidos con cambios", `SELECT count(*) FROM request_proofs WHERE project_id = $1 AND (change_tx IS NOT NULL OR changes <> '{}') AND removed_at IS NULL`},
 }
 
 var kept = []struct{ name, sql string }{
@@ -80,9 +82,11 @@ var derived = []struct{ table, where string }{
 	{"blame_cache", ""}, {"move_diff_cache", ""}, {"path_touch", ""}, {"trunk_counts", ""}, {"project_now", ""}, {"project_figures", ""},
 	{"project_storage", ""}, {"code_search_state", ""}, {"code_search_counts", ""}, {"issue_land_links", ""},
 	{"land_diary_cursor", ""}, {"secret_scan_state", ""}, {"leaked_secrets", ""}, {"analysis_report", ""}, {"test_report", ""},
-	{"change_checks", ""}, {"change_marks", ""}, {"land_check_skips", ""}, {"file_views", ""}, {"source_commits", ""},
+	{"change_checks", ""}, {"change_marks", ""}, {"land_check_skips", ""}, {"file_views", ""}, {"change_seen", ""}, {"source_commits", ""},
 	{"upstream_pulls", ""}, {"task_runs", ""}, {"task_marks", ""}, {"incident_owners", ""}, {"incident_issues", ""},
 	{"stall_watch", ""}, {"review_requests", ""},
+	{"request_files", "project_id = $1 AND change_tx IS NOT NULL"},                       // con archivos a la vista no se llega aquí: quedan los quitados
+	{"request_proofs", "project_id = $1 AND (change_tx IS NOT NULL OR changes <> '{}')"}, // igual: solo las quitadas
 	{"notifications", "project_id = $1 AND tx IS NOT NULL"},
 	{"conv_events", "project_id = $1 AND subject_kind = 'land'"},
 	{"conv_notices", "project_id = $1 AND subject_kind = 'land'"},
@@ -164,13 +168,13 @@ func hasContent(ctx context.Context, jig Jig, name string, tip uint64) bool {
 // escribe ni en la base ni en jig. sink es por donde se escribe en jig la visibilidad de los dos. Si el plan queda Exposed, con o
 // sin confirm se llama a warn antes de cambiar nada.
 func Replace(ctx context.Context, pool *pgxpool.Pool, jig Jig, sink accounts.VisibilitySink, org, project, name string, confirm bool, warn func(Plan)) (Plan, error) {
-	ctx = authz.AsSystem(rls.Maintenance(ctx, "cambiar el proyecto de jig de un proyecto, desde la terminal del servidor"))
+	ctx = authz.AsSystem(rls.Maintenance(ctx, "cambiar el proyecto de jig de un proyecto, desde la terminal del servidor")) // idioma: no (terminal del servidor)
 	plan := Plan{Org: org, Project: project, New: name}
 	var id uuid.UUID
 	err := pool.QueryRow(ctx, `SELECT p.id FROM projects p JOIN organizations o ON o.id = p.org_id
 		WHERE o.slug = $1 AND jighub_clave(p.slug) = jighub_clave($2)`, org, project).Scan(&id)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return plan, fmt.Errorf("no hay ningún proyecto %s/%s", org, project)
+		return plan, fmt.Errorf("no hay ningún proyecto %s/%s", org, project) // idioma: no (terminal del servidor)
 	}
 	if err != nil {
 		return plan, err
@@ -185,11 +189,11 @@ func Replace(ctx context.Context, pool *pgxpool.Pool, jig Jig, sink accounts.Vis
 	plan.Old, plan.Visibility = p.JigdProject, p.Visibility
 	switch {
 	case !scope.ValidProject(name) || accounts.Replaced(name):
-		return plan, fmt.Errorf("«%s» no vale como nombre de proyecto en jig", name)
+		return plan, fmt.Errorf("«%s» no vale como nombre de proyecto en jig", name) // idioma: no (terminal del servidor)
 	case name == p.JigdProject:
-		return plan, fmt.Errorf("%s/%s ya está en el proyecto de jig «%s»", org, project, name)
+		return plan, fmt.Errorf("%s/%s ya está en el proyecto de jig «%s»", org, project, name) // idioma: no (terminal del servidor)
 	case unsettled(p):
-		return plan, errors.New("el proyecto está en duda, desligado, cerrado al restaurar o en cuarentena: resuélvelo antes")
+		return plan, errors.New("el proyecto está en duda, desligado, cerrado al restaurar o en cuarentena: resuélvelo antes") // idioma: no (terminal del servidor)
 	}
 	holder, err := holderOf(ctx, pool, p, name)
 	if err != nil {
@@ -202,23 +206,23 @@ func Replace(ctx context.Context, pool *pgxpool.Pool, jig Jig, sink accounts.Vis
 			return plan, err
 		}
 		if h.Visibility != authz.VisPrivate || unsettled(h) {
-			return plan, fmt.Errorf("«%s» es el proyecto de jig de %s/%s: para intercambiarlos tiene que ser privado y no estar en duda ni en cuarentena", name, org, h.Slug)
+			return plan, fmt.Errorf("«%s» es el proyecto de jig de %s/%s: para intercambiarlos tiene que ser privado y no estar en duda ni en cuarentena", name, org, h.Slug) // idioma: no (terminal del servidor)
 		}
 		other, plan.Swap = &h, h.Slug
 		if old, err = jig.ProjectInfo(ctx, p.JigdProject); err != nil {
-			return plan, fmt.Errorf("jig no da la ficha de «%s», que pasaría a %s/%s: %w", p.JigdProject, org, h.Slug, err)
+			return plan, fmt.Errorf("jig no da la ficha de «%s», que pasaría a %s/%s: %w", p.JigdProject, org, h.Slug, err) // idioma: no (terminal del servidor)
 		}
 	}
 	info, err := jig.ProjectInfo(ctx, name)
 	switch {
 	case jigd.IsNotFound(err):
 	case err != nil:
-		return plan, fmt.Errorf("jig no dice si tiene «%s»: %w", name, err)
+		return plan, fmt.Errorf("jig no dice si tiene «%s»: %w", name, err) // idioma: no (terminal del servidor)
 	default:
 		plan.Exists, plan.Tip = true, info.Tip
 	}
 	if other != nil && !plan.Exists {
-		return plan, fmt.Errorf("jig no tiene «%s», el proyecto de jig de %s/%s: no se intercambia", name, org, other.Slug)
+		return plan, fmt.Errorf("jig no tiene «%s», el proyecto de jig de %s/%s: no se intercambia", name, org, other.Slug) // idioma: no (terminal del servidor)
 	}
 	if err := plan.read(ctx, pool, p.ID, other); err != nil {
 		return plan, err
@@ -236,10 +240,10 @@ func Replace(ctx context.Context, pool *pgxpool.Pool, jig Jig, sink accounts.Vis
 
 	if !plan.Exists {
 		if _, err := jig.ProjectCreate(ctx, name, nil, "", ""); err != nil {
-			return plan, fmt.Errorf("jig no creó «%s»: %w", name, err)
+			return plan, fmt.Errorf("jig no creó «%s»: %w", name, err) // idioma: no (terminal del servidor)
 		}
 		if info, err = jig.ProjectInfo(ctx, name); err != nil {
-			return plan, fmt.Errorf("«%s» quedó creado en jig y vacío, sin usar: jig no da su ficha: %w", name, err)
+			return plan, fmt.Errorf("«%s» quedó creado en jig y vacío, sin usar: jig no da su ficha: %w", name, err) // idioma: no (terminal del servidor)
 		}
 		plan.Tip = info.Tip
 	}
@@ -252,7 +256,7 @@ func Replace(ctx context.Context, pool *pgxpool.Pool, jig Jig, sink accounts.Vis
 	// Lo que jig no confirme aquí lo corrige el servidor: el anterior queda apuntado como cierre pendiente.
 	if public == 0 {
 		if err := sink.SetPublic(ctx, "", plan.Old, false); err != nil {
-			plan.Warnings = append(plan.Warnings, fmt.Sprintf("jig no confirmó que «%s» quede privado (%v): el servidor lo reintenta", plan.Old, err))
+			plan.Warnings = append(plan.Warnings, fmt.Sprintf("jig no confirmó que «%s» quede privado (%v): el servidor lo reintenta", plan.Old, err)) // idioma: no (terminal del servidor)
 		}
 	}
 	reads, err := politica.PublicReads(ctx, q)
@@ -260,7 +264,7 @@ func Replace(ctx context.Context, pool *pgxpool.Pool, jig Jig, sink accounts.Vis
 		err = sink.SetPublic(ctx, "", name, reads && p.Visibility == authz.VisPublic)
 	}
 	if err != nil {
-		plan.Warnings = append(plan.Warnings, fmt.Sprintf("jig no aceptó la visibilidad de «%s» (%v): se corrige al reiniciar jighub", name, err))
+		plan.Warnings = append(plan.Warnings, fmt.Sprintf("jig no aceptó la visibilidad de «%s» (%v): se corrige al reiniciar jighub", name, err)) // idioma: no (terminal del servidor)
 	}
 	return plan, nil
 }
@@ -279,7 +283,7 @@ func holderOf(ctx context.Context, db querier, p store.Project, name string) (uu
 		OR EXISTS (SELECT 1 FROM project_reservations WHERE jigd_project = $1 AND expires_at > now())
 		OR EXISTS (SELECT 1 FROM project_imports WHERE jigd_project = $1 AND state <> 'done')`, name, p.OrgID, uuid.Nil).Scan(&holder, &elsewhere)
 	if err == nil && elsewhere {
-		err = fmt.Errorf("el proyecto de jig «%s» está registrado en otra organización, reservado o a medio importar", name)
+		err = fmt.Errorf("el proyecto de jig «%s» está registrado en otra organización, reservado o a medio importar", name) // idioma: no (terminal del servidor)
 	}
 	return holder, err
 }
@@ -301,7 +305,7 @@ func write(ctx context.Context, pool *pgxpool.Pool, plan *Plan, p store.Project,
 		return 0, err
 	}
 	if now != plan.Old || (other == nil) != (holder == uuid.Nil) || other != nil && holder != other.ID {
-		return 0, errors.New("otra persona cambió el proyecto mientras tanto: no se cambió nada")
+		return 0, errors.New("otra persona cambió el proyecto mientras tanto: no se cambió nada") // idioma: no (terminal del servidor)
 	}
 	if err := plan.read(ctx, tx, p.ID, other); err != nil {
 		return 0, err
@@ -339,7 +343,7 @@ func write(ctx context.Context, pool *pgxpool.Pool, plan *Plan, p store.Project,
 		}
 		if err := audit.Write(ctx, q, audit.Event{OrgID: &row.OrgID, ActorKind: "person", Action: audit.ProjectJigReplaced,
 			ResourceKind: "project", ResourceID: row.Slug,
-			Detail: map[string]any{"por": "administración del servidor", "antes": from, "después": to}}); err != nil {
+			Detail: map[string]any{"por": "administración del servidor", "antes": from, "después": to}}); err != nil { // idioma: no (terminal del servidor)
 			return 0, err
 		}
 	}
@@ -369,7 +373,7 @@ func move(ctx context.Context, tx pgx.Tx, q *store.Queries, p store.Project, nam
 	// Lo que sigue un @N continúa desde la punta nueva: su historia no vuelve a cerrar issues ni a avisar.
 	tip := int64(info.Tip)
 	exec(`INSERT INTO issue_scan_state (project_id, scanned_tx) VALUES ($1, $2)
-		ON CONFLICT (project_id) DO UPDATE SET scanned_tx = EXCLUDED.scanned_tx`, p.ID, tip)
+		ON CONFLICT (project_id) DO UPDATE SET scanned_tx = EXCLUDED.scanned_tx, unread = '{}'`, p.ID, tip)
 	exec(`UPDATE path_watches SET tx = $2 WHERE project_id = $1`, p.ID, tip)
 	exec(`UPDATE code_watches SET tx = $2 WHERE project_id = $1`, p.ID, tip)
 	exec(`UPDATE issues SET closed_by_tx = NULL WHERE closed_by_tx IS NOT NULL AND COALESCE(closed_by_project_id, project_id) = $1`, p.ID)

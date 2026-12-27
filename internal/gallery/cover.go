@@ -9,7 +9,9 @@ import (
 	"image"
 	"image/jpeg"
 
+	"jighub/internal/idioma"
 	"jighub/internal/imaging"
+	"jighub/internal/textos"
 )
 
 const (
@@ -27,15 +29,40 @@ const (
 // UploadError es un fallo de la imagen subida, con el texto que ve la persona.
 type UploadError = imaging.Error
 
-// Fallos de PrepareCover, además de los de imaging.
+// Fallos de imaging que PrepareCover deja pasar.
 const (
-	ErrEmpty  = UploadError("Elige una imagen JPG, PNG, WebP o GIF de hasta 4 MB.")
-	ErrTooBig = UploadError("La imagen pesa más de 4 MB. Redúcela y vuelve a subirla.")
-	ErrFormat = UploadError("Usa JPG, PNG, WebP o GIF: ese archivo no es una imagen de esos formatos.")
-	ErrPixels = UploadError("La imagen tiene demasiados píxeles (como mucho 20 megapíxeles y 16 384 de lado; menos si es un PNG grande). Redúcela y vuelve a subirla.")
 	ErrBroken = imaging.ErrBroken
 	ErrDepth  = imaging.ErrDepth
 )
+
+// Fallos de PrepareCover, además de los de imaging. Error() da el español; la web los enseña con Mensaje.
+var (
+	ErrEmpty  = UploadError(textos.ProyectoBaseAImgElige.En(idioma.ES))
+	ErrTooBig = UploadError(textos.ProyectoBaseAImgPesa.En(idioma.ES))
+	ErrFormat = UploadError(textos.ProyectoBaseAImgFormato.En(idioma.ES))
+	ErrPixels = UploadError(textos.ProyectoBaseAImgPixeles.En(idioma.ES))
+)
+
+// Mensaje es lo que se enseña de un fallo de imagen en el idioma de ctx.
+func Mensaje(ctx context.Context, err error) string {
+	var bad UploadError
+	if errors.As(err, &bad) {
+		for _, x := range []struct {
+			err UploadError
+			t   idioma.Texto
+		}{
+			{ErrEmpty, textos.ProyectoBaseAImgElige}, {ErrTooBig, textos.ProyectoBaseAImgPesa},
+			{ErrFormat, textos.ProyectoBaseAImgFormato}, {ErrPixels, textos.ProyectoBaseAImgPixeles},
+			{ErrLogoTooBig, textos.ProyectoBaseAImgLogoPesa}, {ErrLogoFormat, textos.ProyectoBaseAImgLogoFormato},
+			{ErrLogoPixels, textos.ProyectoBaseAImgLogoPixeles},
+		} {
+			if bad == x.err {
+				return x.t.T(ctx)
+			}
+		}
+	}
+	return idioma.Mensaje(ctx, err)
+}
 
 // Cover es una portada lista para guardar.
 type Cover struct {

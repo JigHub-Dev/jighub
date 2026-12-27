@@ -2,14 +2,15 @@ package proposals
 
 import (
 	"context"
-	"fmt"
 	"path"
 	"strings"
 
 	"golang.org/x/text/unicode/norm"
 
+	"jighub/internal/idioma"
 	"jighub/internal/jigd"
 	"jighub/internal/reglaclaves"
+	"jighub/internal/textos"
 	"jighub/internal/tope"
 	"jighub/internal/udiff"
 )
@@ -20,7 +21,31 @@ import (
 // La subida de archivos del navegador enseña además sus propios avisos archivo por archivo (internal/web/code_subir.go).
 
 // pathProblem es por qué una ruta no se puede escribir.
-type pathProblem struct{ Path, Why string }
+type pathProblem struct {
+	Path, Why string
+	dicho     saying // Why en el idioma de quien lo lee
+}
+
+// saying es un motivo que se dice en el idioma de ctx; nil es que no hay ninguno.
+type saying func(context.Context) string
+
+func says(t idioma.Texto) saying { return t.T }
+
+func says1[A any](t idioma.Con1[A], a A) saying {
+	return func(ctx context.Context) string { return t.T(ctx, a) }
+}
+
+func says2[A, B any](t idioma.Con2[A, B], a A, b B) saying {
+	return func(ctx context.Context) string { return t.T(ctx, a, b) }
+}
+
+// es es el motivo en español, que es lo que leen la API, MCP y jh.
+func (s saying) es() string {
+	if s == nil {
+		return ""
+	}
+	return s(idioma.Con(context.Background(), "es"))
+}
 
 // pathTree es el árbol de @tx contra el que se comprueban las rutas: cada carpeta se pide una vez.
 type pathTree struct {
@@ -105,13 +130,13 @@ func (t *pathTree) has(ctx context.Context, p string) (bool, error) {
 }
 
 // check mira una ruta contra el árbol. exists dice si ya hay un archivo exactamente en ella.
-func (t *pathTree) check(ctx context.Context, p string) (why string, exists bool, err error) {
+func (t *pathTree) check(ctx context.Context, p string) (why saying, exists bool, err error) {
 	segs := strings.Split(p, "/")
 	dir := ""
 	for i, seg := range segs {
 		d, err := t.dir(ctx, dir)
 		if err != nil {
-			return "", false, err
+			return nil, false, err
 		}
 		here := path.Join(dir, seg)
 		last := i == len(segs)-1
@@ -123,22 +148,22 @@ func (t *pathTree) check(ctx context.Context, p string) (why string, exists bool
 		gone := false
 		if ok {
 			if gone, err = t.gone(ctx, here, e); err != nil {
-				return "", false, err
+				return nil, false, err
 			}
 		}
 		if ok && !gone {
 			switch {
 			case e.Kind == "symlink":
-				return fmt.Sprintf("«%s» es un enlace simbólico en el proyecto: no se escribe encima ni dentro.", here), false, nil
+				return says1(textos.RevisionTroncoRutaEsEnlace, here), false, nil
 			case !last:
-				return fmt.Sprintf("«%s» es un archivo, no una carpeta.", here), false, nil
+				return says1(textos.RevisionTroncoRutaNoEsCarpeta, here), false, nil
 			case e.Kind == "dir":
-				return fmt.Sprintf("Ya hay una carpeta llamada «%s».", here), false, nil
+				return says1(textos.RevisionTroncoRutaYaHayCarpeta, here), false, nil
 			}
-			return "", true, nil
+			return nil, true, nil
 		}
 		// Desde aquí todo es nuevo. Los nombres se miran solo en lo nuevo: lo que ya está en el proyecto se puede modificar.
-		if why := newNames(segs, i); why != "" {
+		if why := newNames(segs, i); why != nil {
 			return why, false, nil
 		}
 		for _, other := range d.byFold[udiff.FoldPath(seg)] {
@@ -148,49 +173,51 @@ func (t *pathTree) check(ctx context.Context, p string) (why string, exists bool
 			full := path.Join(dir, other)
 			gone, err := t.gone(ctx, full, d.byName[other])
 			if err != nil {
-				return "", false, err
+				return nil, false, err
 			}
 			if !gone {
-				return fmt.Sprintf("En el proyecto ya está «%s», que solo se diferencia en mayúsculas o acentos: en macOS y Windows serían lo mismo.", full), false, nil
+				return says1(textos.RevisionTroncoRutaSoloCambiaLetras, full), false, nil
 			}
 		}
-		return "", false, nil
+		return nil, false, nil
 	}
-	return "", false, nil
+	return nil, false, nil
 }
 
 // maxDepth es cuántos tramos admite una ruta nueva: cada carpeta que existe es una petición a jigd.
 const maxDepth = 64
 
 // pathName es lo que no se admite en una ruta, haya lo que haya en el proyecto.
-func pathName(rule reglaclaves.Rule, p string) string {
+func pathName(rule reglaclaves.Rule, p string) string { return pathNameSaying(rule, p).es() }
+
+func pathNameSaying(rule reglaclaves.Rule, p string) saying {
 	if err := udiff.ValidPath(p); err != nil {
-		return err.Error()
+		return func(ctx context.Context) string { return udiff.Mensaje(ctx, err) }
 	}
 	if rule.Blocks(p) {
-		return rule.Why(p) // si no, la propuesta se crearía y fallaría al unirla
+		return func(context.Context) string { return rule.Why(p) } // si no, la propuesta se crearía y fallaría al unirla
 	}
-	return ""
+	return nil
 }
 
 // newNames es lo que no se admite en los tramos que la propuesta crea: los de segs desde from.
-func newNames(segs []string, from int) string {
+func newNames(segs []string, from int) saying {
 	if len(segs) > maxDepth {
-		return fmt.Sprintf("Tiene demasiadas carpetas: una ruta nueva admite hasta %d niveles.", maxDepth)
+		return says1(textos.RevisionTroncoRutaDemasiadasCarpetas, maxDepth)
 	}
 	for _, seg := range segs[from:] {
 		// «jig.toml» tal cual se puede proponer; sus variantes no: en el disco de quien mantiene serían ese archivo, que
 		// decide qué órdenes se ejecutan, sin que jig ni jighub lo traten como tal.
 		switch {
 		case seg != "jig.toml" && udiff.CanonicalName(seg) == "jig.toml":
-			return fmt.Sprintf("«%s» se confunde con jig.toml, que decide qué órdenes se ejecutan: usa exactamente «jig.toml» u otro nombre.", seg)
+			return says1(textos.RevisionTroncoRutaComoJigToml, seg)
 		case strings.TrimSpace(seg) != seg:
-			return "Una carpeta o el archivo empieza o termina con un espacio."
+			return says(textos.RevisionTroncoRutaConEspacio)
 		case strings.HasSuffix(seg, "."):
-			return "Una carpeta o el archivo termina con un punto, que Windows quita."
+			return says(textos.RevisionTroncoRutaConPunto)
 		}
 	}
-	return ""
+	return nil
 }
 
 // pathProblems comprueba, contra el árbol de @tx, las rutas que escriben los cambios.
@@ -217,38 +244,38 @@ func (s *Service) pathProblems(ctx context.Context, project string, tx uint64, c
 			continue
 		}
 		p := norm.NFC.String(c.Path) // una versión guardada puede venir en NFD; jig y el árbol van en NFC
-		if why := pathName(rule, p); why != "" {
-			out = append(out, pathProblem{c.Path, why})
+		if why := pathNameSaying(rule, p); why != nil {
+			out = append(out, pathProblem{c.Path, why.es(), why})
 			continue
 		}
 		why, exists, err := t.check(ctx, p)
 		if err != nil {
 			return nil, err
 		}
-		if why != "" {
-			out = append(out, pathProblem{c.Path, why})
+		if why != nil {
+			out = append(out, pathProblem{c.Path, why.es(), why})
 			continue
 		}
 		// Entre las propias rutas de la propuesta. Dos archivos que ya estaban así en el proyecto no son cosa de ella.
 		w := written{p, exists}
 		folded := udiff.FoldPath(p)
 		if o, ok := files[folded]; ok && !(o.exists && exists) {
-			why = fmt.Sprintf("Choca con «%s», de la misma propuesta: solo se diferencian en mayúsculas o acentos.", o.path)
+			why = says1(textos.RevisionTroncoRutaChocaPropuesta, o.path)
 		} else if o, ok := dirs[folded]; ok {
-			why = fmt.Sprintf("Es un archivo, pero «%s/» es una carpeta de la misma propuesta.", o.path)
+			why = says1(textos.RevisionTroncoRutaEsCarpetaPropuesta, o.path)
 		}
-		for dir := path.Dir(p); why == "" && dir != "."; dir = path.Dir(dir) {
+		for dir := path.Dir(p); why == nil && dir != "."; dir = path.Dir(dir) {
 			key := udiff.FoldPath(dir)
 			if o, ok := files[key]; ok {
-				why = fmt.Sprintf("Necesita la carpeta «%s/», pero «%s» es un archivo de la misma propuesta.", dir, o.path)
+				why = says2(textos.RevisionTroncoRutaNecesitaCarpeta, dir, o.path)
 			} else if o, ok := dirs[key]; ok && o.path != dir && !(o.exists && exists) {
-				why = fmt.Sprintf("Las carpetas «%s/» y «%s/» de la misma propuesta solo se diferencian en mayúsculas o acentos.", dir, o.path)
+				why = says2(textos.RevisionTroncoRutaCarpetasCasiIguales, dir, o.path)
 			} else if !ok {
 				dirs[key] = written{dir, exists}
 			}
 		}
-		if why != "" {
-			out = append(out, pathProblem{c.Path, why})
+		if why != nil {
+			out = append(out, pathProblem{c.Path, why.es(), why})
 			continue
 		}
 		files[folded] = w
@@ -258,7 +285,7 @@ func (s *Service) pathProblems(ctx context.Context, project string, tx uint64, c
 
 // checkPaths rechaza la versión entera si alguna de sus rutas no se puede escribir.
 func (s *Service) checkPaths(ctx context.Context, project string, tx uint64, changes []Change, loaded int) error {
-	return s.refusePaths(ctx, "No se puede proponer.", project, tx, changes, loaded)
+	return s.refusePaths(ctx, textos.RevisionPropuestasNoSePuedeProponer.En(idioma.ES), project, tx, changes, loaded)
 }
 
 // refusePaths es checkPaths diciendo con lead qué es lo que no se puede hacer («Traer» no es proponer).
@@ -268,12 +295,24 @@ func (s *Service) refusePaths(ctx context.Context, lead, project string, tx uint
 		return err
 	}
 	const shown = 5
-	var msg []string
-	for _, b := range bad[:min(len(bad), shown)] {
-		msg = append(msg, fmt.Sprintf("«%s»: %s", b.Path, b.Why))
+	return decir(func(c context.Context) string {
+		var msg []string
+		for _, b := range bad[:min(len(bad), shown)] {
+			msg = append(msg, textos.RevisionTroncoRutaConMotivo.T(c, b.Path, b.dicho(c)))
+		}
+		if n := len(bad) - shown; n > 0 {
+			msg = append(msg, textos.RevisionTroncoRutasMas.T(c, n))
+		}
+		return leadIn(c, lead) + " " + strings.Join(msg, " ")
+	})
+}
+
+// leadIn es lead en el idioma de ctx; llega en español porque es lo que leen la API, MCP y jh.
+func leadIn(ctx context.Context, lead string) string {
+	for _, t := range []idioma.Texto{textos.RevisionPropuestasNoSePuedeProponer, textos.RevisionPropuestasNoSePuedeAplicar, textos.RevisionTroncoNoSePuedeTraer} {
+		if t.En(idioma.ES) == lead {
+			return t.T(ctx)
+		}
 	}
-	if n := len(bad) - shown; n > 0 {
-		msg = append(msg, fmt.Sprintf("Y %d rutas más.", n))
-	}
-	return fail("%s %s", lead, strings.Join(msg, " "))
+	return lead
 }

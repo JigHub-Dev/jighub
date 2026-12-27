@@ -6,16 +6,21 @@ import (
 	"context"
 	"errors"
 	"net/http"
-	"strconv"
 
 	"github.com/jackc/pgx/v5"
 
 	"jighub/internal/authz"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // MaxPinned son las páginas que caben fijadas.
 const MaxPinned = 10
+
+var (
+	errWhoPins = newError(http.StatusForbidden, textos.IssuesDWikiErrQuienFija)
+	ErrPinned  = newError(http.StatusConflict, counted(textos.IssuesDWikiErrFijadas, MaxPinned))
+)
 
 // Pin fija la página de la dirección slug, o la suelta.
 func (s *Service) Pin(ctx context.Context, p store.Project, who Who, slug string, pinned bool) error {
@@ -33,7 +38,7 @@ func (s *Service) Pin(ctx context.Context, p store.Project, who Who, slug string
 		return ErrLogin
 	}
 	if !s.authz.Can(ctx, who.Actor, authz.ProjectSettings, authz.ProjectRes(fresh)) {
-		return &Error{http.StatusForbidden, "Qué páginas van fijadas lo decide quien mantiene el proyecto."}
+		return errWhoPins
 	}
 	if err := frozen(fresh); err != nil {
 		return err
@@ -59,7 +64,7 @@ func (s *Service) Pin(ctx context.Context, p store.Project, who Who, slug string
 				return err
 			}
 			if n >= MaxPinned {
-				return &Error{http.StatusConflict, "Ya hay " + strconv.Itoa(MaxPinned) + " páginas fijadas. Suelta alguna antes."}
+				return ErrPinned
 			}
 		}
 		return q.SetWikiPagePinned(ctx, store.SetWikiPagePinnedParams{Pinned: pinned, ID: cur.ID})

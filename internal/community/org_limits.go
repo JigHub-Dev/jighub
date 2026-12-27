@@ -3,7 +3,6 @@ package community
 import (
 	"context"
 	"errors"
-	"fmt"
 	"log/slog"
 	"strings"
 	"time"
@@ -15,6 +14,7 @@ import (
 	"jighub/internal/campoerr"
 	"jighub/internal/rls"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // Límite de interacción de una organización (docs/COMUNIDAD-WEB.md «Límite de la organización»): las categorías y los plazos de los de
@@ -50,7 +50,7 @@ func limitParts(kind, duration string, newDays int) (time.Duration, int, error) 
 		newDays = DefaultNewDays
 	}
 	if newDays < 1 || newDays > MaxNewDays {
-		return 0, 0, userError(fmt.Sprintf("los días de una cuenta nueva van de 1 a %d", MaxNewDays))
+		return 0, 0, userData(func(ctx context.Context) string { return textos.ComunidadDominioDiasCuentaNueva.T(ctx, MaxNewDays) })
 	}
 	return d, newDays, nil
 }
@@ -62,7 +62,7 @@ func orgLimitOf(r store.OrgInteractionLimit) Limit {
 // SetOrgLimit pone un límite a todos los proyectos de la organización: reemplaza al vigente. Quien llama ya comprobó que la dirige.
 func (s *Service) SetOrgLimit(ctx context.Context, orgID uuid.UUID, by store.User, kind, duration string, newDays int, reason string) (Limit, error) {
 	if by.Kind == "agent" {
-		return Limit{}, userError("los límites los ponen personas")
+		return Limit{}, userError{textos.ComunidadDominioLimitesPonen}
 	}
 	d, newDays, err := limitParts(kind, duration, newDays)
 	if err != nil {
@@ -111,7 +111,7 @@ func (s *Service) tellOrgLimit(ctx context.Context, orgID uuid.UUID, who string,
 // LiftOrgLimit quita el límite vigente de la organización antes de que venza. Dice si había alguno.
 func (s *Service) LiftOrgLimit(ctx context.Context, orgID uuid.UUID, by store.User) (bool, error) {
 	if by.Kind == "agent" {
-		return false, userError("los límites los quitan personas")
+		return false, userError{textos.ComunidadDominioLimitesQuitan}
 	}
 	n, err := s.q.LiftOrgInteractionLimits(ctx, store.LiftOrgInteractionLimitsParams{OrgID: orgID, LiftedBy: &by.ID})
 	if err == nil && n > 0 {

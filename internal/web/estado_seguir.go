@@ -15,7 +15,9 @@ import (
 	"jighub/internal/auth"
 	"jighub/internal/config"
 	"jighub/internal/estado"
+	"jighub/internal/idioma"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/tope"
 	"jighub/internal/web/vistas/vbase"
 )
@@ -62,7 +64,7 @@ func (h statusFollowHandlers) published(w http.ResponseWriter, r *http.Request, 
 }
 
 func (h statusFollowHandlers) fail(w http.ResponseWriter, r *http.Request, err error) {
-	h.s.fail(w, r, http.StatusInternalServerError, "No pudimos atender la petición", err.Error())
+	h.s.fail(w, r, http.StatusInternalServerError, textos.EnjambreAgentesEstadoSinAtender.T(r.Context()), err.Error())
 }
 
 func (h statusFollowHandlers) note(w http.ResponseWriter, r *http.Request, code int, title, text string) {
@@ -71,7 +73,7 @@ func (h statusFollowHandlers) note(w http.ResponseWriter, r *http.Request, code 
 
 func (h statusFollowHandlers) busy(w http.ResponseWriter, r *http.Request) {
 	tope.SetRetryAfter(w.Header(), time.Hour)
-	h.note(w, r, http.StatusTooManyRequests, "Demasiadas peticiones", "Prueba de nuevo dentro de un rato.")
+	h.note(w, r, http.StatusTooManyRequests, textos.EnjambreAgentesEstadoDemasiadas.T(r.Context()), textos.EnjambreAgentesEstadoLuego.T(r.Context()))
 }
 
 func (h statusFollowHandlers) ask(w http.ResponseWriter, r *http.Request) {
@@ -82,7 +84,7 @@ func (h statusFollowHandlers) ask(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	email, err := auth.NormalizeEmail(r.PostFormValue("correo"))
 	if err != nil {
-		h.note(w, r, http.StatusUnprocessableEntity, "Esa dirección no parece válida", "Vuelve a la página de estado y revísala.")
+		h.note(w, r, http.StatusUnprocessableEntity, textos.EnjambreAgentesEstadoDireccionMal.T(r.Context()), textos.EnjambreAgentesEstadoRevisala.T(r.Context()))
 		return
 	}
 	if !h.byIP.allow(clientIP(r)) {
@@ -115,11 +117,11 @@ func (h statusFollowHandlers) ask(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	h.note(w, r, http.StatusOK, "Revisa tu correo", "Si la dirección no estaba ya apuntada ni se pidió hace poco, en unos minutos llega un correo para confirmarla. Hasta que la confirmes no queda apuntada.")
+	h.note(w, r, http.StatusOK, textos.EnjambreAgentesEstadoRevisaCorreo.T(r.Context()), textos.EnjambreAgentesEstadoSiNoEstaba.T(r.Context()))
 }
 
 func (h statusFollowHandlers) badLink(w http.ResponseWriter, r *http.Request) {
-	h.s.fail(w, r, http.StatusNotFound, "Este enlace no vale", "Puede haber caducado, estar usado o estar cortado.")
+	h.s.fail(w, r, http.StatusNotFound, textos.EnjambreAgentesEstadoEnlaceMal.T(r.Context()), textos.EnjambreAgentesEstadoEnlaceMalPorQue.T(r.Context()))
 }
 
 func (h statusFollowHandlers) confirmForm(w http.ResponseWriter, r *http.Request) {
@@ -135,8 +137,8 @@ func (h statusFollowHandlers) confirmForm(w http.ResponseWriter, r *http.Request
 	case !ok:
 		h.badLink(w, r)
 	default:
-		h.s.render(w, r, http.StatusOK, vbase.StatusMailAskPage("Confirmar los avisos", "Vas a recibir en tu correo lo que se publique sobre los incidentes del servicio.",
-			vbase.StatusConfirmPath+"?t="+url.QueryEscape(token), "Confirmar"))
+		h.s.render(w, r, http.StatusOK, vbase.StatusMailAskPage(textos.EnjambreAgentesEstadoConfirmarTitulo.T(r.Context()), textos.EnjambreAgentesEstadoConfirmarTexto.T(r.Context()),
+			vbase.StatusConfirmPath+"?t="+url.QueryEscape(token), textos.ComunConfirmar.T(r.Context())))
 	}
 }
 
@@ -149,11 +151,11 @@ func (h statusFollowHandlers) confirm(w http.ResponseWriter, r *http.Request) {
 	case errors.Is(err, estado.ErrBadLink):
 		h.badLink(w, r)
 	case errors.Is(err, estado.ErrListFull):
-		h.note(w, r, http.StatusConflict, "La lista está llena", "Ahora no se pueden apuntar más direcciones. El canal Atom de la página de estado sigue disponible.")
+		h.note(w, r, http.StatusConflict, textos.EnjambreAgentesEstadoListaLlena.T(r.Context()), textos.EnjambreAgentesEstadoListaLlenaTexto.T(r.Context()))
 	case err != nil:
 		h.fail(w, r, err)
 	default:
-		h.note(w, r, http.StatusOK, "Dirección apuntada", "Te escribiremos cuando se publique algo de un incidente. Cada correo trae su enlace de baja.")
+		h.note(w, r, http.StatusOK, textos.EnjambreAgentesEstadoApuntada.T(r.Context()), textos.EnjambreAgentesEstadoApuntadaTexto.T(r.Context()))
 	}
 }
 
@@ -165,8 +167,8 @@ func (h statusFollowHandlers) unsubscribeForm(w http.ResponseWriter, r *http.Req
 		h.badLink(w, r)
 		return
 	}
-	h.s.render(w, r, http.StatusOK, vbase.StatusMailAskPage("Dejar de recibir los avisos", "Se borrará tu dirección y no llegarán más correos sobre incidentes.",
-		vbase.StatusUnsubPath+"?t="+url.QueryEscape(token), "Darme de baja"))
+	h.s.render(w, r, http.StatusOK, vbase.StatusMailAskPage(textos.EnjambreAgentesEstadoBajaTitulo.T(r.Context()), textos.EnjambreAgentesEstadoBajaTexto.T(r.Context()),
+		vbase.StatusUnsubPath+"?t="+url.QueryEscape(token), textos.EnjambreAgentesEstadoDarmeBaja.T(r.Context())))
 }
 
 func (h statusFollowHandlers) unsubscribe(w http.ResponseWriter, r *http.Request) {
@@ -180,7 +182,7 @@ func (h statusFollowHandlers) unsubscribe(w http.ResponseWriter, r *http.Request
 		h.fail(w, r, err)
 		return
 	}
-	h.note(w, r, http.StatusOK, "Baja hecha", "Tu dirección se borró. No llegarán más correos sobre incidentes.")
+	h.note(w, r, http.StatusOK, textos.EnjambreAgentesEstadoBajaHecha.T(r.Context()), textos.EnjambreAgentesEstadoBajaHechaTexto.T(r.Context()))
 }
 
 // feed es el canal Atom: una entrada por cada texto publicado, lo mismo que enseña la página y sin quién lo escribió.
@@ -200,14 +202,14 @@ func (h statusFollowHandlers) feed(w http.ResponseWriter, r *http.Request) {
 		e  atomEntry
 	}
 	var items []item
+	ctx := r.Context()
 	for _, in := range slices.Concat(open, past) {
-		state := "abierto"
+		summary := textos.EnjambreAgentesEstadoIncidenteAbierto.T(ctx)
 		if !in.Closed.IsZero() {
-			state = "cerrado"
+			summary = textos.EnjambreAgentesEstadoIncidenteCerrado.T(ctx)
 		}
-		summary := "Incidente " + state
 		if in.Part != "" {
-			summary += ". Parte: " + estado.PartName(in.Part)
+			summary += ". " + textos.EnjambreAgentesEstadoParte.T(ctx, estado.PartName(in.Part))
 		}
 		for _, u := range in.Updates {
 			id := page + "#" + in.ID.String() + "-" + strconv.FormatInt(u.At.UnixMicro(), 10)
@@ -216,7 +218,7 @@ func (h statusFollowHandlers) feed(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	slices.SortStableFunc(items, func(a, b item) int { return b.At.Compare(a.At) })
-	feed := atomFeed{Lang: "es", ID: self, Title: "Incidentes del servicio", Subtitle: "Lo que se publica sobre cada incidente.",
+	feed := atomFeed{Lang: string(idioma.Actual(ctx)), ID: self, Title: textos.EnjambreAgentesEstadoFeedTitulo.T(ctx), Subtitle: textos.EnjambreAgentesEstadoFeedSubtitulo.T(ctx),
 		Links: []atomLink{{Rel: "self", Type: "application/atom+xml", Href: self}, {Rel: "alternate", Type: "text/html", Href: page}}}
 	newest := time.Unix(0, 0)
 	for _, it := range items[:min(len(items), atomEntries)] {
@@ -231,6 +233,7 @@ func (h statusFollowHandlers) feed(w http.ResponseWriter, r *http.Request) {
 	hd.Set("Content-Type", "application/atom+xml; charset=utf-8")
 	hd.Set("X-Content-Type-Options", "nosniff")
 	hd.Set("Cache-Control", "public, max-age=300")
+	hd.Add("Vary", "Accept-Language, Cookie")
 	hd.Set("Last-Modified", newest.UTC().Truncate(time.Second).Format(http.TimeFormat))
 	_, _ = w.Write([]byte(xml.Header))
 	taparFeed(&feed)

@@ -12,6 +12,7 @@ import (
 	"jighub/internal/jigd"
 	"jighub/internal/porhacer"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/tope"
 	"jighub/internal/web/vistas/vbase"
 	"jighub/internal/web/vistas/vcodigo"
@@ -48,7 +49,7 @@ func (s *Server) issueFrom(base, perma string, m porhacer.Mark) string {
 
 func (s *Server) codeMarks(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	ctx := r.Context()
-	pg, err := s.projectPage(ctx, ref, u, "codigo", "TODO y FIXME", vbase.Crumb{Label: "TODO y FIXME"})
+	pg, err := s.projectPage(ctx, ref, u, "codigo", textos.CodigoEditarTodoFixme.T(ctx), vbase.Crumb{Label: textos.CodigoEditarTodoFixme.T(ctx)})
 	if err != nil {
 		s.jigdFail(w, r, err)
 		return
@@ -67,7 +68,7 @@ func (s *Server) buildMarksVM(ctx context.Context, r *http.Request, ref vbase.Pr
 	p := ref.Project
 	q := r.URL.Query()
 	vm := vcodigo.MarksVM{Page: pg, Base: ref.Base(), Tx: pg.Status.Tip, Tag: q.Get("marca")}
-	vm.Title = "TODO y FIXME · " + p.Name
+	vm.Title = textos.CodigoEditarTodoFixme.T(ctx) + " · " + p.Name
 	tip := pg.Status.Tip
 	if name := s.otroTronco(r, p, q.Get("en")); name != "" {
 		t, found, err := s.trunkInfo(ctx, p, name)
@@ -86,31 +87,31 @@ func (s *Server) buildMarksVM(ctx context.Context, r *http.Request, ref vbase.Pr
 	m, ok := porhacer.Matcher(vm.Tag)
 	if !ok {
 		vm.Tag = ""
-		return problem("Las marcas que se buscan son TODO y FIXME.")
+		return problem(textos.CodigoEditarSoloMarcas.T(ctx))
 	}
 	dir, err := cleanPath(q.Get("ruta"))
 	if err != nil {
-		return problem("Esa ruta no vale.")
+		return problem(textos.CodigoEditarRutaNoVale.T(ctx))
 	}
 	vm.Dir = dir
 	if en := strings.TrimSpace(q.Get("en")); en != "" {
 		trunk, n, latest, ok := parseTxRef(en, vm.Trunk)
 		if !ok || trunk != vm.Trunk || !latest && (n == 0 || n > tip) {
-			return problem("Escribe un @N del tronco, hasta @" + strconv.FormatUint(tip, 10) + ".")
+			return problem(textos.CodigoEditarEscribeN.T(ctx, tip))
 		}
 		if !latest {
 			vm.Tx = n
 		}
 	}
 	if s.pool == nil || vm.Tx == 0 {
-		return problem("Aquí no hay código en el que buscar.")
+		return problem(textos.CodigoEditarSinCodigo.T(ctx))
 	}
 	busy := func(err error) (vcodigo.MarksVM, error) {
 		switch {
 		case errors.Is(err, codesearch.ErrBusy):
-			return problem("Hay demasiadas búsquedas a la vez. Espera unos segundos y vuelve a intentarlo.")
+			return problem(textos.CodigoEditarBusquedas.T(ctx))
 		case errors.Is(err, codesearch.ErrQuota):
-			return problem("Has gastado mucho tiempo de búsqueda. " + codesearch.QuotaHint(err))
+			return problem(textos.CodigoEditarMuchoTiempo.T(ctx, codesearch.QuotaHintFor(ctx, err)))
 		}
 		return vm, err
 	}
@@ -120,9 +121,9 @@ func (s *Server) buildMarksVM(ctx context.Context, r *http.Request, ref vbase.Pr
 	snap, done, err := s.textSnapshot(ctx, p, vm.Tx)
 	switch {
 	case errors.Is(err, codesearch.ErrListTooBig):
-		return problem("Este proyecto tiene demasiados archivos para buscar en él.")
+		return problem(textos.CodigoEditarMuchosArchivos.T(ctx))
 	case errors.Is(err, codesearch.ErrListBusy):
-		return problem("El servidor está ocupado con otros proyectos grandes. Espera unos segundos.")
+		return problem(textos.CodigoEditarOtrosGrandes.T(ctx))
 	case err != nil:
 		return vm, err
 	}

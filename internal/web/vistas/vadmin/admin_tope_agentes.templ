@@ -1,8 +1,7 @@
 package vadmin
 
 import (
-	"strconv"
-
+	"jighub/internal/textos"
 	"jighub/internal/web/ui"
 	"jighub/internal/web/vistas/vbase"
 )
@@ -10,34 +9,34 @@ import (
 templ AdminAgentLimitPage(vm AdminAgentLimitVM) {
 	@ui.Shell(vbase.ShellProps(ctx, vm.Page, "")) {
 		<div class="pagina admin">
-			@vbase.AdminHeader("cuentas", "Agentes de @"+vm.Handle, "Cuántos agentes activos puede tener. Los desactivados no cuentan.")
+			@vbase.AdminHeader("cuentas", textos.OrgAAgentsOf.T(ctx, vm.Handle), textos.OrgAAgentsDesc.T(ctx))
 			if vm.Base <= 0 {
-				<p>Tiene { strconv.Itoa(vm.Active) } activos. Esta instalación no tiene tope de agentes.</p>
+				<p>{ textos.OrgAActiveNoLimit.T(ctx, AdminNum(ctx, vm.Active)) }</p>
 			} else if vm.Confirm != "" {
 				<p><b>{ vm.Confirm }</b></p>
 				<form method="post" action={ templ.SafeURL("/admin/cuentas/" + vm.Handle + "/agentes") }>
 					<input type="hidden" name="tope" value={ vm.ConfirmN }/>
 					<input type="hidden" name="confirmar" value="si"/>
-					@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Confirmar el cambio", Type: "submit"})
-					@ui.LinkButton(ui.ButtonProps{Variant: "fantasma", Label: "Cancelar", Href: "/admin/cuentas/" + vm.Handle + "/agentes"})
+					@ui.Button(ui.ButtonProps{Variant: "primario", Label: textos.OrgAConfirmChange.T(ctx), Type: "submit"})
+					@ui.LinkButton(ui.ButtonProps{Variant: "fantasma", Label: textos.ComunCancelar.T(ctx), Href: "/admin/cuentas/" + vm.Handle + "/agentes"})
 				</form>
 			} else {
 				<p>
-					Tiene { strconv.Itoa(vm.Active) } activos de { strconv.Itoa(vm.Limit) }.
+					{ textos.OrgAActiveOf.T(ctx, AdminNum(ctx, vm.Active), AdminNum(ctx, vm.Limit)) }
 					if vm.Granted {
-						El tope de la instalación es { strconv.Itoa(vm.Base) }; el suyo lo puso la administración.
+						{ textos.OrgATheirLimit.T(ctx, AdminNum(ctx, vm.Base)) }
 					} else {
-						Es el tope de la instalación.
+						{ textos.OrgAInstallLimit.T(ctx) }
 					}
 				</p>
 				<form method="post" action={ templ.SafeURL("/admin/cuentas/" + vm.Handle + "/agentes") }>
-					@ui.TextInput(ui.FieldProps{ID: "tope", Type: "number", Label: "Tope nuevo", Value: vm.Value, Error: vm.Error, Required: true, Hint: "Mayor que " + strconv.Itoa(vm.Base) + "."})
-					@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Revisar el cambio", Type: "submit"})
+					@ui.TextInput(ui.FieldProps{ID: "tope", Type: "number", Label: textos.OrgANewLimit.T(ctx), Value: vm.Value, Error: vm.Error, Required: true, Hint: textos.OrgAGreaterThan.T(ctx, AdminNum(ctx, vm.Base))})
+					@ui.Button(ui.ButtonProps{Variant: "primario", Label: textos.OrgAReviewChange.T(ctx), Type: "submit"})
 				</form>
 				if vm.Granted {
 					<form method="post" action={ templ.SafeURL("/admin/cuentas/" + vm.Handle + "/agentes") }>
 						<input type="hidden" name="tope" value="0"/>
-						@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Volver al tope de la instalación", Type: "submit"})
+						@ui.Button(ui.ButtonProps{Variant: "secundario", Label: textos.OrgABackToInstall.T(ctx), Type: "submit"})
 					</form>
 				}
 			}

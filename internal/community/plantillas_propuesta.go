@@ -1,10 +1,13 @@
 package community
 
 import (
+	"context"
 	"sort"
 	"strings"
 
+	"jighub/internal/idioma"
 	"jighub/internal/issues"
+	"jighub/internal/textos"
 )
 
 // Plantillas de propuesta. Viven en el proyecto, como las de issue: la de siempre (ProposalTemplateNames) y, además, las que
@@ -46,12 +49,24 @@ func HasProposalTemplates(root map[string]string) bool {
 	return len(namedProposalTemplates(root)) > 0
 }
 
+// NameIn es Name en el idioma de ctx: solo se traducen los que pone jighub; el resto es de quien escribió la plantilla.
+func (t ProposalTemplate) NameIn(ctx context.Context) string {
+	if t.Slug == DefaultProposalTemplate {
+		for _, x := range []idioma.Texto{textos.ComunidadDominioPlantillaOrg, textos.ComunidadDominioPlantillaProyecto} {
+			if t.Name == x.En(idioma.ES) {
+				return x.T(ctx)
+			}
+		}
+	}
+	return t.Name
+}
+
 // InheritedTemplates son las plantillas del proyecto `perfil` (from) vistas desde un proyecto que no trae ninguna. No toca list.
 func InheritedTemplates(list []ProposalTemplate, from string) []ProposalTemplate {
 	out := make([]ProposalTemplate, len(list))
 	for i, t := range list {
 		if t.From = from; t.Slug == DefaultProposalTemplate {
-			t.Name = "La de la organización"
+			t.Name = textos.ComunidadDominioPlantillaOrg.En(idioma.ES)
 		}
 		out[i] = t
 	}
@@ -66,7 +81,7 @@ func ProposalTemplates(root map[string]string, read func(path string) (string, b
 	for _, n := range ProposalTemplateNames {
 		if path, found := root[n]; found {
 			if text, ok := read(path); ok {
-				out = append(out, ProposalTemplate{Slug: DefaultProposalTemplate, Name: "La del proyecto", Path: path, Body: text})
+				out = append(out, ProposalTemplate{Slug: DefaultProposalTemplate, Name: textos.ComunidadDominioPlantillaProyecto.En(idioma.ES), Path: path, Body: text})
 				seen[DefaultProposalTemplate] = true
 				break
 			}

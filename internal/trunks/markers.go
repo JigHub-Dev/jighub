@@ -3,14 +3,15 @@ package trunks
 import (
 	"context"
 	"errors"
-	"fmt"
 	"regexp"
 	"sort"
 	"strings"
 	"time"
 
+	"jighub/internal/idioma"
 	"jighub/internal/jigd"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // Reservados son los marcadores que pone el servidor de jig: no se crean ni se mueven.
@@ -23,9 +24,9 @@ var markerRE = regexp.MustCompile(`^[a-z][a-z0-9._-]{0,63}$`)
 func ValidMarkerName(n string) error {
 	switch {
 	case Reservados[n]:
-		return fmt.Errorf("«%s» es un marcador que pone el servidor de jig", n)
+		return fraseError{func(ctx context.Context) string { return textos.ProyectoBaseBMarcadorReservado.T(ctx, n) }}
 	case !markerRE.MatchString(n):
-		return errors.New("el nombre del marcador empieza con una letra y usa minúsculas, números y . _ - (hasta 64 caracteres)")
+		return fraseError{textos.ProyectoBaseBNombreMarcador.T}
 	}
 	return nil
 }
@@ -46,6 +47,14 @@ type Marker struct {
 // Label es el nombre con la arroba, como se escribe en la CLI.
 func (m Marker) Label() string { return "@" + m.Name }
 
+// ReasonIn es Reason en el idioma de ctx: la de los marcadores del servidor la pone jighub; las demás, quien marcó.
+func (m Marker) ReasonIn(ctx context.Context) string {
+	if m.Kind == "auto" {
+		return textos.ProyectoBaseBMarcadorServidor.T(ctx)
+	}
+	return m.Reason
+}
+
 // Markers lista los marcadores del tronco principal tal como los da jig (`markers`): `@verde-completo` y `@verde` si ya hay verde,
 // y los personalizados. Los del servidor primero; dentro de cada grupo, el que apunta más arriba.
 func (s *Service) Markers(ctx context.Context, p store.Project, pr PrincipalState) ([]Marker, error) {
@@ -58,7 +67,7 @@ func (s *Service) Markers(ctx context.Context, p store.Project, pr PrincipalStat
 		if r.Tx == nil || r.Name == "punta" {
 			continue
 		}
-		out = append(out, Marker{Name: r.Name, Kind: "auto", Tx: *r.Tx, Reason: "Lo pone el servidor, no se crea ni se mueve a mano."})
+		out = append(out, Marker{Name: r.Name, Kind: "auto", Tx: *r.Tx, Reason: textos.ProyectoBaseBMarcadorServidor.En(idioma.ES)})
 	}
 	for _, m := range res.Markers {
 		mk := Marker{Name: m.Name, Kind: m.Kind, Tx: m.Tx, Reason: m.Reason, By: m.CreatedBy, Protected: m.Protected, Warning: m.Warning}
@@ -101,9 +110,42 @@ type Error struct {
 	// En TrunkLimit, qué tope se pasó, su cifra y cuántos hay (Resource vacío: no se sabe).
 	Resource    string
 	Limit, Used int
+	dice        func(context.Context) string // Msg en el idioma que se pida; nil: Msg ya venía escrito
 }
 
 func (e *Error) Error() string { return e.Msg }
+
+// Mensaje es Msg en el idioma de ctx.
+func (e *Error) Mensaje(ctx context.Context) string {
+	if e.dice == nil {
+		return e.Msg
+	}
+	return e.dice(ctx)
+}
+
+// fallo es un *Error con un texto de jighub.
+func fallo(code string, dice func(context.Context) string) *Error {
+	return &Error{Msg: dice(textos.ProyectoBaseBEnEspanol), Code: code, dice: dice}
+}
+
+// fraseError es un fallo con texto en los dos idiomas que no es un *Error: IsUserError no lo cuenta.
+type fraseError struct{ dice func(context.Context) string }
+
+func (e fraseError) Error() string { return e.dice(textos.ProyectoBaseBEnEspanol) }
+
+// Mensaje es Error en el idioma de ctx.
+func (e fraseError) Mensaje(ctx context.Context) string { return e.dice(ctx) }
+
+// dicho es el texto de err en el idioma que se pida.
+func dicho(err error) func(context.Context) string {
+	return func(ctx context.Context) string {
+		var m interface{ Mensaje(context.Context) string }
+		if errors.As(err, &m) {
+			return m.Mensaje(ctx)
+		}
+		return err.Error()
+	}
+}
 
 // IsUserError dice si el fallo se muestra tal cual.
 func IsUserError(err error) bool {
@@ -114,7 +156,7 @@ func IsUserError(err error) bool {
 // needReason rechaza un motivo vacío: jig lo exige y lo guarda en la historia del marcador.
 func needReason(reason string) error {
 	if strings.TrimSpace(reason) == "" {
-		return bad(badMarkerReason, "di por qué: el motivo queda en la historia del marcador")
+		return bad(badMarkerReason, textos.ProyectoBaseBDiPorQue.T)
 	}
 	return nil
 }
@@ -123,13 +165,13 @@ func needReason(reason string) error {
 func (s *Service) CreateMarker(ctx context.Context, p store.Project, who Actor, name, kind string, tx uint64, reason string) error {
 	ctx = signedBy(ctx, who)
 	if err := ValidMarkerName(name); err != nil {
-		return bad(badMarkerName, err.Error())
+		return bad(badMarkerName, dicho(err))
 	}
 	if kind != "fixed" && kind != "moving" {
-		return bad(badMarkerKind, "el marcador es fijo (no se mueve, sirve de versión) o móvil")
+		return bad(badMarkerKind, textos.ProyectoBaseBFijoOMovil.T)
 	}
 	if tx < 1 {
-		return bad(badMarkerTx, "falta el @N al que apunta")
+		return bad(badMarkerTx, textos.ProyectoBaseBFaltaNApunta.T)
 	}
 	if err := needReason(reason); err != nil {
 		return err
@@ -151,23 +193,23 @@ func markerError(err error, name string) error {
 	if !errors.As(err, &je) || je.Code != "Conflict" {
 		return jigError(err)
 	}
-	msg := "El nombre @%s ya se usó y no se puede repetir, aunque su marcador se haya borrado. Elige otro nombre."
-	switch {
-	case strings.Contains(je.Message, "protegido"):
-		msg = "El marcador @%s está protegido y no tienes permiso para moverlo ni borrarlo. Pídeselo a quien administra el proyecto."
-	case strings.Contains(je.Message, "ya existe"):
-		msg = "Ya hay un marcador @%s. Uno móvil se mueve a otro @N; para uno nuevo elige otro nombre."
-	case strings.Contains(je.Message, "no se mueve"):
-		msg = "El marcador @%s es fijo y no se mueve. Crea otro con un nombre nuevo."
+	msg := textos.ProyectoBaseBNombreUsado
+	switch je.Reason() {
+	case jigd.ReasonProtected:
+		msg = textos.ProyectoBaseBMarcadorProtegido
+	case jigd.ReasonExists:
+		msg = textos.ProyectoBaseBMarcadorYaHay
+	case jigd.ReasonFixed:
+		msg = textos.ProyectoBaseBMarcadorEsFijo
 	}
-	return &Error{Code: je.Code, Msg: fmt.Sprintf(msg, name)}
+	return fallo(je.Code, func(ctx context.Context) string { return msg.T(ctx, name) })
 }
 
 // MoveMarker mueve un marcador móvil a otro @N.
 func (s *Service) MoveMarker(ctx context.Context, p store.Project, who Actor, name string, tx uint64, reason string) error {
 	ctx = signedBy(ctx, who)
 	if tx < 1 {
-		return bad(badMarkerTx, "falta el @N al que se mueve")
+		return bad(badMarkerTx, textos.ProyectoBaseBFaltaNMueve.T)
 	}
 	if err := needReason(reason); err != nil {
 		return err
@@ -187,7 +229,7 @@ func (s *Service) MoveMarker(ctx context.Context, p store.Project, who Actor, na
 func (s *Service) DeleteMarker(ctx context.Context, p store.Project, who Actor, name, reason string) error {
 	ctx = signedBy(ctx, who)
 	if Reservados[name] {
-		return &Error{Msg: "los marcadores del servidor no se borran"}
+		return fallo("", textos.ProyectoBaseBServidorNoSeBorra.T)
 	}
 	if err := needReason(reason); err != nil {
 		return err
@@ -197,7 +239,7 @@ func (s *Service) DeleteMarker(ctx context.Context, p store.Project, who Actor, 
 		return err
 	}
 	if actor.Kind == "agent" {
-		return &Error{Code: "Forbidden", Msg: fmt.Sprintf("Un marcador borrado no vuelve y su nombre no se puede usar nunca más: @%s lo borra una persona. Pídeselo; si es móvil, puedes moverlo a otro @N. No se borró nada.", name)}
+		return fallo("Forbidden", func(ctx context.Context) string { return textos.ProyectoBaseBAgenteNoBorra.T(ctx, name) })
 	}
 	if err := s.GuardName(ctx, p, who, name); err != nil {
 		return err
@@ -214,7 +256,7 @@ func (s *Service) DeleteMarker(ctx context.Context, p store.Project, who Actor, 
 func (s *Service) EnsureFixedTag(ctx context.Context, p store.Project, who Actor, name string, tx uint64, reason string) error {
 	ctx = signedBy(ctx, who)
 	if err := ValidMarkerName(name); err != nil {
-		return &Error{Msg: err.Error()}
+		return fallo("", dicho(err))
 	}
 	// Antes de mirar si ya existe: publicar sobre un marcador protegido puesto por otro también pide mantener.
 	if err := s.GuardName(ctx, p, who, name); err != nil {
@@ -229,7 +271,7 @@ func (s *Service) EnsureFixedTag(ctx context.Context, p store.Project, who Actor
 			if m.Kind == "fixed" && m.Tx == tx {
 				return nil
 			}
-			return &Error{Msg: fmt.Sprintf("«%s» ya existe y apunta a @%d: un marcador fijo no se mueve ni se reutiliza", name, m.Tx)}
+			return fallo("", func(ctx context.Context) string { return textos.ProyectoBaseBMarcadorApunta.T(ctx, name, m.Tx) })
 		}
 	}
 	if err := s.jig.MarkCreate(ctx, p.JigdProject, name, "fixed", tx, reason, who.Name); err != nil {

@@ -31,23 +31,23 @@ func (c Config) validateCloud() error {
 	bad := func(format string, a ...any) { errs = append(errs, fmt.Errorf(format, a...)) }
 
 	if c.DatabaseURL == devDatabaseURL {
-		bad("define JIGHUB_DATABASE_URL con un rol de PostgreSQL sin superusuario ni BYPASSRLS (la base de desarrollo no vale)")
+		bad("define JIGHUB_DATABASE_URL con un rol de PostgreSQL sin superusuario ni BYPASSRLS (la base de desarrollo no vale)") // idioma: no
 	}
 	if k, err := base64.StdEncoding.DecodeString(c.SecretKey); err != nil || len(k) != 32 {
-		bad("define JIGHUB_SECRET_KEY con 32 bytes en base64 (openssl rand -base64 32): en cloud no se crea un archivo secret.key")
+		bad("define JIGHUB_SECRET_KEY con 32 bytes en base64 (openssl rand -base64 32): en cloud no se crea un archivo secret.key") // idioma: no
 	}
 	loopback := loopbackURL(c.BaseURL)
 	if c.Dev && !loopback {
-		bad("JIGHUB_DEV=1 en cloud solo vale con JIGHUB_BASE_URL en localhost")
+		bad("JIGHUB_DEV=1 en cloud solo vale con JIGHUB_BASE_URL en localhost") // idioma: no
 	}
 	if !strings.HasPrefix(c.BaseURL, "https://") && !(c.Dev && loopback) {
-		bad("JIGHUB_BASE_URL debe ser https:// (http solo con JIGHUB_DEV=1 en localhost)")
+		bad("JIGHUB_BASE_URL debe ser https:// (http solo con JIGHUB_DEV=1 en localhost)") // idioma: no
 	}
 	if c.SyncAll {
-		bad("JIGHUB_SYNC_ALL_PROJECTS debe ser false: registraría en la organización de la instalación los proyectos de los clientes")
+		bad("JIGHUB_SYNC_ALL_PROJECTS debe ser false: registraría en la organización de la instalación los proyectos de los clientes") // idioma: no
 	}
 	if c.Signup == "open" && !c.GitHub.Enabled() && !c.Google.Enabled() && !c.SMTP {
-		bad("JIGHUB_SIGNUP=open necesita una forma de crear cuentas: JIGHUB_GITHUB_CLIENT_ID/SECRET, JIGHUB_GOOGLE_CLIENT_ID/SECRET o el correo (JIGHUB_SMTP_ADDR y JIGHUB_SMTP_FROM)")
+		bad("JIGHUB_SIGNUP=open necesita una forma de crear cuentas: JIGHUB_GITHUB_CLIENT_ID/SECRET, JIGHUB_GOOGLE_CLIENT_ID/SECRET o el correo (JIGHUB_SMTP_ADDR y JIGHUB_SMTP_FROM)") // idioma: no
 	}
 	for _, f := range []struct {
 		on   bool
@@ -59,13 +59,13 @@ func (c Config) validateCloud() error {
 		{c.ImportAllowHTTP, "JIGHUB_IMPORT_ALLOW_HTTP"},
 	} {
 		if f.on {
-			bad("%s no se admite en cloud: un cliente podría alcanzar la red interna del servidor", f.name)
+			bad("%s no se admite en cloud: un cliente podría alcanzar la red interna del servidor", f.name) // idioma: no
 		}
 	}
 	if len(errs) == 0 {
 		return nil
 	}
-	return fmt.Errorf("JIGHUB_MODE=cloud no puede arrancar:\n%w", errors.Join(errs...))
+	return fmt.Errorf("JIGHUB_MODE=cloud no puede arrancar:\n%w", errors.Join(errs...)) // idioma: no
 }
 
 // HostLocal dice si ese nombre o IP (sin puerto ni corchetes) es la propia máquina: localhost y *.localhost, con las mayúsculas

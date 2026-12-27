@@ -8,6 +8,7 @@ import (
 
 	"jighub/internal/index"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 	"jighub/internal/web/vistas/vcodigo"
 )
@@ -22,7 +23,7 @@ func (s *Server) codeWeight(w http.ResponseWriter, r *http.Request, ref vbase.Pr
 		return
 	}
 	ctx := r.Context()
-	pg, err := s.projectPage(ctx, ref, u, "codigo", "Peso del código")
+	pg, err := s.projectPage(ctx, ref, u, "codigo", textos.CodigoVerPesoCodigo.T(ctx))
 	if err != nil {
 		s.jigdFail(w, r, err)
 		return
@@ -30,12 +31,12 @@ func (s *Server) codeWeight(w http.ResponseWriter, r *http.Request, ref vbase.Pr
 	upTo := pg.Status.Tip
 	p := ref.Project
 	vm := vcodigo.WeightVM{Page: pg, L: vbase.CodeLinks{Base: ref.Base(), Tx: upTo, AtTip: true}, Path: rel}
-	vm.Title = "Peso del código · " + p.Name
+	vm.Title = textos.CodigoVerPesoCodigo.T(ctx) + " · " + p.Name
 	if rel != "" {
-		vm.Title = "Peso de " + rel + " · " + p.Name
+		vm.Title = textos.CodigoVerPesoDe.T(ctx, rel) + " · " + p.Name
 		vm.Crumbs = append(vm.Crumbs, s.pathCrumbs(vm.L, rel, true)...)
 	}
-	vm.Crumbs = append(vm.Crumbs, vbase.Crumb{Label: "peso"})
+	vm.Crumbs = append(vm.Crumbs, vbase.Crumb{Label: textos.CodigoVerCrumbPeso.T(ctx)})
 	if !s.ensurePaths(ctx, p, upTo) {
 		vm.Pending = true
 		s.render(w, r, http.StatusOK, vcodigo.WeightPageView(vm))
@@ -43,7 +44,7 @@ func (s *Server) codeWeight(w http.ResponseWriter, r *http.Request, ref vbase.Pr
 	}
 	if vm.W, err = index.TreeWeight(ctx, s.pool, p.ID, rel, weightLargestShown); err != nil {
 		s.logErr(r, err)
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos medir el código", "Vuelve a intentarlo en unos segundos.")
+		s.fail(w, r, http.StatusInternalServerError, textos.CodigoVerNoMedido.T(ctx), textos.CodigoVerReintenta.T(ctx))
 		return
 	}
 	s.render(w, r, http.StatusOK, vcodigo.WeightPageView(vm))

@@ -2,6 +2,7 @@ package vcodigo
 
 import (
 	"jighub/internal/migrate"
+	"jighub/internal/textos"
 	"jighub/internal/web/ui"
 	"jighub/internal/web/vistas/vbase"
 )
@@ -12,19 +13,19 @@ templ MigrateFormPage(vm MigrateFormVM) {
 		<div class="pagina pagina-estrecha">
 			<header class="pagina-cab">
 				<div>
-					<h1>{ "Migrar desde " + vm.Label }</h1>
+					<h1>{ textos.EntregaDMigFrom.T(ctx, vm.Label) }</h1>
 					<p>
 						if offersIssues(vm.Pieces) {
-							Trae a un proyecto que ya está en jighub sus etiquetas, hitos, issues, versiones y { vm.Terms.Pulls } cerrados.
+							{ textos.EntregaDMigBringAll.T(ctx, vm.Terms.Pulls) }
 						} else {
-							Trae a un proyecto que ya está en jighub sus { vm.Terms.Pulls } cerrados.
+							{ textos.EntregaDMigBringPulls.T(ctx, vm.Terms.Pulls) }
 						}
 						if vbase.CanBringGit(ctx) {
-							El código no lo descarga el servidor: <a href="/nuevo">súbelo desde tu computadora</a> y después migra lo demás a ese proyecto.
+							{ textos.EntregaDMigCodeNotServer.T(ctx) }<a href="/nuevo">{ textos.EntregaDMigUploadIt.T(ctx) }</a>{ textos.EntregaDMigThenRest.T(ctx) }
 						} else {
-							El código no se trae aquí.
+							{ textos.EntregaDMigNoCode.T(ctx) }
 						}
-						<a href="/ayuda/de-github-a-jighub#que-token-crear">Qué token crear y qué no se trae.</a>
+						<a href="/ayuda/de-github-a-jighub#que-token-crear">{ textos.EntregaDMigWhichToken.T(ctx) }</a>
 					</p>
 				</div>
 			</header>
@@ -32,16 +33,16 @@ templ MigrateFormPage(vm MigrateFormVM) {
 				@ui.Flash("peligro", vm.Error)
 			}
 			<form class="form form-ancho" method="post" action={ templ.SafeURL("/migrar/" + vm.Origin) } novalidate autocomplete="off">
-				@ui.TextInput(ui.FieldProps{ID: "m-repo", Name: "repo", Label: "Repositorio de " + vm.Label, Value: vm.Val["repo"], Required: true, Placeholder: vm.Terms.RepoExample, Hint: vm.Terms.RepoHint})
+				@ui.TextInput(ui.FieldProps{ID: "m-repo", Name: "repo", Label: textos.EntregaDMigRepoOf.T(ctx, vm.Label), Value: vm.Val["repo"], Required: true, Placeholder: vm.Terms.RepoExample, Hint: vm.Terms.RepoHint})
 				if vm.Server {
-					@ui.TextInput(ui.FieldProps{ID: "m-servidor", Name: "servidor", Label: "Servidor de " + vm.Label, Value: vm.Val["servidor"], Optional: true, Placeholder: "https://git.empresa.com", Hint: vm.Terms.ServerHint})
+					@ui.TextInput(ui.FieldProps{ID: "m-servidor", Name: "servidor", Label: textos.EntregaDMigServerOf.T(ctx, vm.Label), Value: vm.Val["servidor"], Optional: true, Placeholder: "https://git.empresa.com", Hint: vm.Terms.ServerHint})
 				}
-				@ui.Field(ui.FieldProps{ID: "m-token", Label: "Token de acceso", Optional: true, Hint: vm.Terms.TokenHint}) {
+				@ui.Field(ui.FieldProps{ID: "m-token", Label: textos.EntregaDMigAccessToken.T(ctx), Optional: true, Hint: vm.Terms.TokenHint}) {
 					<input class="entrada mono" id="m-token" name="token" type="password" autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="m-token-ayuda"/>
 				}
-				@migrateExisting(vm.Val["existente"], "Como organización/proyecto. Pide poder cambiar sus ajustes.")
+				@migrateExisting(vm.Val["existente"], textos.EntregaDMigExistingHint.T(ctx))
 				<fieldset class="opciones">
-					<legend>Qué migrar</legend>
+					<legend>{ textos.EntregaDMigWhat.T(ctx) }</legend>
 					for _, p := range vm.Pieces {
 						<label class="opcion">
 							<input type="checkbox" name={ "pieza-" + p.Key } value="1" checked?={ p.Checked }/>
@@ -51,14 +52,14 @@ templ MigrateFormPage(vm MigrateFormVM) {
 					if offersIssues(vm.Pieces) {
 						<label class="opcion">
 							<input type="checkbox" name="cerrados" value="1" checked?={ vm.Closed }/>
-							<span>Issues cerrados también<small>Sin esto, solo los abiertos.</small></span>
+							<span>{ textos.EntregaDMigClosedToo.T(ctx) }<small>{ textos.EntregaDMigOpenOnly.T(ctx) }</small></span>
 						</label>
 					}
 				</fieldset>
-				<p class="mut">Repetir la migración no duplica nada: lo que ya está se salta, y lo que cambió en el origen se pone al día.</p>
+				<p class="mut">{ textos.EntregaDMigRepeat.T(ctx) }</p>
 				<div class="form-acciones">
-					@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Migrar", Icon: "arrow-down", Type: "submit"})
-					@ui.LinkButton(ui.ButtonProps{Variant: "fantasma", Label: "Cancelar", Href: "/proyectos"})
+					@ui.Button(ui.ButtonProps{Variant: "primario", Label: textos.EntregaDMigMigrate.T(ctx), Icon: "arrow-down", Type: "submit"})
+					@ui.LinkButton(ui.ButtonProps{Variant: "fantasma", Label: textos.ComunCancelar.T(ctx), Href: "/proyectos"})
 				</div>
 			</form>
 		</div>
@@ -66,7 +67,7 @@ templ MigrateFormPage(vm MigrateFormVM) {
 }
 
 templ migrateExisting(value, hint string) {
-	@ui.Field(ui.FieldProps{ID: "m-existente", Label: "Proyecto que ya existe", Required: true, Hint: hint}) {
+	@ui.Field(ui.FieldProps{ID: "m-existente", Label: textos.EntregaDMigExistingProject.T(ctx), Required: true, Hint: hint}) {
 		<input class="entrada mono" id="m-existente" name="existente" type="text" value={ value } autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="m-existente-ayuda"/>
 	}
 }
@@ -77,11 +78,11 @@ templ MigrationPageView(vm MigrationVM) {
 		<div class="pagina pagina-estrecha">
 			<header class="pagina-cab">
 				<div>
-					<h1>{ "Migración de " + vm.M.Name }</h1>
+					<h1>{ textos.EntregaDMigTitle.T(ctx, vm.M.Name) }</h1>
 					<p>
-						Desde <span class="mono">{ vm.Source }</span>
+						{ textos.EntregaDMigFromSource.T(ctx) }<span class="mono">{ vm.Source }</span>
 						if vm.Live {
-							<span>. Puedes cerrar esta página: la migración sigue en el servidor.</span>
+							<span>{ textos.EntregaDMigCanClose.T(ctx) }</span>
 						}
 					</p>
 				</div>
@@ -94,7 +95,7 @@ templ MigrationPageView(vm MigrationVM) {
 templ MigrationPanel(vm MigrationVM) {
 	<div id="mig-panel" class="imp" { migPollAttrs(vm)... }>
 		<div class="imp-cab">
-			{{ kind, label := migPill(vm.M.State) }}
+			{{ kind, label := migPill(ctx, vm.M.State) }}
 			@ui.Pill(kind, label)
 			<p class="imp-estado" role="status" aria-live="polite">
 				if vm.M.State != "failed" {
@@ -103,7 +104,7 @@ templ MigrationPanel(vm MigrationVM) {
 			</p>
 		</div>
 		if vm.Live || vm.M.State == "done" {
-			<progress class="progreso" max="100" value={ vbase.ItoaC(vm.Percent) } aria-label="Avance de la migración">{ vbase.ItoaC(vm.Percent) } %</progress>
+			<progress class="progreso" max="100" value={ vbase.ItoaC(vm.Percent) } aria-label={ textos.EntregaDMigProgress.T(ctx) }>{ vbase.ItoaC(vm.Percent) } %</progress>
 		}
 		if vm.M.State == "failed" {
 			@ui.Flash("peligro", vm.M.Error)
@@ -117,7 +118,7 @@ templ MigrationPanel(vm MigrationVM) {
 						<small>{ st.Detail }</small>
 					}
 					if st.Progress {
-						<progress class="progreso progreso-paso" max="100" value={ vbase.ItoaC(st.Percent) } aria-label={ "Avance de " + st.Title }>{ vbase.ItoaC(st.Percent) } %</progress>
+						<progress class="progreso progreso-paso" max="100" value={ vbase.ItoaC(st.Percent) } aria-label={ textos.EntregaDMigProgressOf.T(ctx, st.Title) }>{ vbase.ItoaC(st.Percent) } %</progress>
 					}
 					if st.Counts != "" {
 						<small>{ st.Counts }</small>
@@ -126,45 +127,45 @@ templ MigrationPanel(vm MigrationVM) {
 						<small>{ st.Error }</small>
 					}
 					if st.Notes > 0 {
-						<small><a href="#mig-notas">{ vbase.ItoaC(st.Notes) } { vbase.PluralWord(st.Notes, "nota", "notas") }</a></small>
+						<small><a href="#mig-notas">{ textos.EntregaDMigNotes.T(ctx, st.Notes) }</a></small>
 					}
 				</li>
 			}
 		</ol>
 		if vm.M.State == "done" && vm.ProjectHref != "" {
 			<div class="form-acciones imp-acciones">
-				@ui.LinkButton(ui.ButtonProps{Variant: "primario", Label: "Abrir el proyecto", Href: vm.ProjectHref, Icon: "arrow-right"})
+				@ui.LinkButton(ui.ButtonProps{Variant: "primario", Label: textos.EntregaDMigOpenProject.T(ctx), Href: vm.ProjectHref, Icon: "arrow-right"})
 				@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Issues", Href: vm.ProjectHref + "/issues"})
 			</div>
 		}
 		if vm.CanCancel {
 			<form method="post" action={ templ.SafeURL(vm.Href + "/cancelar") } class="imp-acciones">
-				@ui.Button(ui.ButtonProps{Variant: "fantasma", Label: "Cancelar la migración", Type: "submit"})
+				@ui.Button(ui.ButtonProps{Variant: "fantasma", Label: textos.EntregaDMigCancelIt.T(ctx), Type: "submit"})
 			</form>
 		}
 		if vm.CanResume {
 			<form method="post" action={ templ.SafeURL(vm.Href + "/reanudar") } class="form form-ancho imp-reanudar" autocomplete="off">
-				@ui.Field(ui.FieldProps{ID: "r-token", Label: "Token nuevo", Optional: true, Hint: "El anterior se borró al fallar. Con permiso de lectura sobre el repositorio y sobre lo que pida el fallo de arriba; se guarda cifrado solo mientras dure la migración."}) {
+				@ui.Field(ui.FieldProps{ID: "r-token", Label: textos.EntregaDMigNewToken.T(ctx), Optional: true, Hint: textos.EntregaDMigNewTokenHint.T(ctx)}) {
 					<input class="entrada mono" id="r-token" name="token" type="password" autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="r-token-ayuda"/>
 				}
-				<p class="mut">Reanudar sigue donde se quedó: lo ya traído se salta y no se duplica.</p>
+				<p class="mut">{ textos.EntregaDMigResumeNote.T(ctx) }</p>
 				<div class="form-acciones">
-					@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Reanudar", Icon: "refresh-cw", Type: "submit"})
-					@ui.LinkButton(ui.ButtonProps{Variant: "fantasma", Label: "Empezar otra", Href: "/migrar/" + vm.M.Provider})
+					@ui.Button(ui.ButtonProps{Variant: "primario", Label: textos.EntregaDMigResume.T(ctx), Icon: "refresh-cw", Type: "submit"})
+					@ui.LinkButton(ui.ButtonProps{Variant: "fantasma", Label: textos.EntregaDMigStartAnother.T(ctx), Href: "/migrar/" + vm.M.Provider})
 				</div>
 			</form>
 		} else if vm.M.State == "failed" && migrate.Offered() {
 			<div class="form-acciones imp-acciones">
-				@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Empezar otra", Href: "/migrar/" + vm.M.Provider})
+				@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: textos.EntregaDMigStartAnother.T(ctx), Href: "/migrar/" + vm.M.Provider})
 			</div>
 		}
 		if len(vm.Notes) > 0 {
 			<section class="seccion" id="mig-notas" aria-labelledby="mig-notas-t">
-				<h2 id="mig-notas-t">Lo que quedó sin enlazar</h2>
-				<p class="mut">Cada nota dice por qué. El texto de origen se guarda por si quieres pasarlo a mano.</p>
+				<h2 id="mig-notas-t">{ textos.EntregaDMigUnlinkedTitle.T(ctx) }</h2>
+				<p class="mut">{ textos.EntregaDMigUnlinkedIntro.T(ctx) }</p>
 				if len(vm.Notes) > 8 {
 					<details class="bitacora">
-						<summary>Ver las { vbase.ItoaC(len(vm.Notes)) } notas</summary>
+						<summary>{ textos.EntregaDMigSeeNotes.T(ctx, len(vm.Notes)) }</summary>
 						@migrationNotes(vm.Notes)
 					</details>
 				} else {
@@ -177,7 +178,7 @@ templ MigrationPanel(vm MigrationVM) {
 		}
 		if len(vm.Log) > 0 {
 			<details class="bitacora">
-				<summary>Bitácora ({ vbase.ItoaC(len(vm.Log)) })</summary>
+				<summary>{ textos.EntregaDMigLog.T(ctx) } ({ vbase.ItoaC(len(vm.Log)) })</summary>
 				<ul>
 					for _, l := range vm.Log {
 						<li>@ui.TimeEl(l.At)<span>{ l.Text }</span></li>
@@ -190,18 +191,18 @@ templ MigrationPanel(vm MigrationVM) {
 
 templ migrationPending(p migrate.Pending) {
 	<section class="seccion" id="mig-origen" aria-labelledby="mig-origen-t">
-		<h2 id="mig-origen-t">Lo que sigue apuntando al origen</h2>
+		<h2 id="mig-origen-t">{ textos.EntregaDMigStillAtOrigin.T(ctx) }</h2>
 		if p.Total == 0 {
-			<p class="mut">Ningún texto importado apunta ya al origen. El código y los archivos del repositorio no se miran aquí.</p>
+			<p class="mut">{ textos.EntregaDMigNothingPoints.T(ctx) }</p>
 		} else {
-			<p class="mut">{ vbase.ItoaC(p.Total) } { vbase.PluralWord(p.Total, "dirección deja", "direcciones dejan") } de abrir si borras el repositorio viejo.</p>
+			<p class="mut">{ textos.EntregaDMigBreaks.T(ctx, p.Total) }</p>
 			if p.Total > len(p.Links) {
-				<p class="mut">Aquí van las primeras { vbase.ItoaC(len(p.Links)) }, con los archivos delante.</p>
+				<p class="mut">{ textos.EntregaDMigFirstOnes.T(ctx, len(p.Links)) }</p>
 			}
 			<div class="tabla-envoltura">
 				<table class="tabla">
 					<thead>
-						<tr><th scope="col">Dónde</th><th scope="col">Dirección en el origen</th><th scope="col">Por qué</th></tr>
+						<tr><th scope="col">{ textos.EntregaDMigWhere.T(ctx) }</th><th scope="col">{ textos.EntregaDMigSourceAddress.T(ctx) }</th><th scope="col">{ textos.EntregaDMigWhy.T(ctx) }</th></tr>
 					</thead>
 					<tbody>
 						for _, l := range p.Links {
@@ -222,9 +223,9 @@ templ migrationPending(p migrate.Pending) {
 			</div>
 		}
 		if p.Partial {
-			<p class="mut">Hay más textos de los que se miran: puede haber otras.</p>
+			<p class="mut">{ textos.EntregaDMigMore.T(ctx) }</p>
 		}
-		<p class="mut">El código no se mira aquí y los pull requests abiertos no se traen. <a href="/ayuda/de-github-a-jighub#antes-de-borrar-el-repositorio-viejo">Qué hacer antes de borrar el repositorio viejo.</a></p>
+		<p class="mut">{ textos.EntregaDMigNotChecked.T(ctx) } <a href="/ayuda/de-github-a-jighub#antes-de-borrar-el-repositorio-viejo">{ textos.EntregaDMigBeforeDelete.T(ctx) }</a></p>
 	</section>
 }
 
@@ -232,7 +233,7 @@ templ migrationNotes(notes []MigNote) {
 	<div class="tabla-envoltura">
 		<table class="tabla">
 			<thead>
-				<tr><th scope="col">Pieza</th><th scope="col">Qué</th><th scope="col">Por qué</th></tr>
+				<tr><th scope="col">{ textos.EntregaDMigPiece.T(ctx) }</th><th scope="col">{ textos.EntregaDMigWhatCol.T(ctx) }</th><th scope="col">{ textos.EntregaDMigWhy.T(ctx) }</th></tr>
 			</thead>
 			<tbody>
 				for _, n := range notes {
@@ -249,7 +250,7 @@ templ migrationNotes(notes []MigNote) {
 							{ n.Message }
 							if n.Body != "" {
 								<details class="nota-origen">
-									<summary>Texto de origen</summary>
+									<summary>{ textos.EntregaDMigSourceText.T(ctx) }</summary>
 									<pre class="mono">{ n.Body }</pre>
 								</details>
 							}

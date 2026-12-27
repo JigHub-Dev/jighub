@@ -14,6 +14,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -833,4 +834,59 @@ func (s *session) manageLinks(ctx context.Context, in manageLinksInput) (string,
 	}
 	t.close()
 	return t.finish(), nil
+}
+
+// notebookRunes es el tope de texto de un cuaderno entero.
+const notebookRunes = 40_000
+
+// cellCost es lo que gasta del tope cada celda o salida aunque venga vacía.
+const cellCost = 100
+
+// notebook escribe un cuaderno como su vista: las celdas y sus salidas de texto, con un solo tope para todo el archivo.
+func (t *text) notebook(nb *notebook.Notebook) {
+	t.line("Cuaderno: van sus celdas y salidas de texto, como en la vista; los metadatos, el HTML y las imágenes no (raw=true: el archivo).")
+	left, short := notebookRunes, false
+	write := func(s string, markdown bool) bool {
+		if left <= 0 {
+			return false
+		}
+		short = short || utf8.RuneCountInString(s) > left
+		if markdown {
+			t.markdown(s, left)
+		} else {
+			t.code(s, left)
+		}
+		left -= cellCost + utf8.RuneCountInString(s)
+		return true
+	}
+	all := nb.Total <= len(nb.Cells)
+cells:
+	for i, c := range nb.Cells {
+		if left <= 0 {
+			all = false
+			break
+		}
+		kind := map[string]string{"markdown": "texto", "code": "código"}[c.Type]
+		if kind == "" {
+			kind = "sin formato"
+		}
+		t.line("[celda %d: %s]", i+1, kind)
+		write(c.Source, c.Type == "markdown")
+		for _, o := range c.Outputs {
+			out := "(salida que no va aquí)"
+			switch o.Kind {
+			case notebook.OutText:
+				out = o.Text
+			case notebook.OutError:
+				out = o.Name + ": " + o.Value + "\n" + o.Text
+			}
+			if !write(out, false) {
+				all = false
+				break cells
+			}
+		}
+	}
+	if !all || short {
+		t.line("(el resto del cuaderno no va: ábrelo en el enlace o pide raw=true)")
+	}
 }

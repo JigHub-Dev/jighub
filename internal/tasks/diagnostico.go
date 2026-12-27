@@ -6,13 +6,13 @@ package tasks
 import (
 	"context"
 	"errors"
-	"fmt"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 const (
@@ -34,8 +34,22 @@ type Diagnosis struct {
 	// MachineFailures son las seguidas que lleva la máquina sin una buena, contando esta, cuando son de tareas distintas y al
 	// menos machineStreak; 0: nada que señalar.
 	MachineFailures int
-	// Summary es lo mismo en frases; vacío: no hay diagnóstico.
+	// Summary es lo mismo en frases; vacío: no hay diagnóstico. Va en español; SummaryIn, en el idioma de quien lee.
 	Summary []string
+	said    []textos.EntregaAFrase
+}
+
+func (d *Diagnosis) say(f textos.EntregaAFrase) {
+	d.Summary, d.said = append(d.Summary, f.ES()), append(d.said, f)
+}
+
+// SummaryIn es Summary en el idioma de ctx.
+func (d Diagnosis) SummaryIn(ctx context.Context) []string {
+	out := make([]string, len(d.said))
+	for i, f := range d.said {
+		out[i] = f(ctx)
+	}
+	return out
 }
 
 // Changed dice si entre la última buena y esta el código avanzó: hay algo que comparar.
@@ -52,7 +66,7 @@ func (s *Runs) Diagnose(ctx context.Context, p store.Project, run store.TaskRun)
 	row, err := s.q.LastOKTaskRunBefore(ctx, store.LastOKTaskRunBeforeParams{ProjectID: p.ID, Task: run.Task, Params: run.Params, CreatedAt: run.CreatedAt})
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
-		d.Summary = append(d.Summary, "No queda guardada ninguna ejecución anterior buena de esta tarea con los mismos parámetros.")
+		d.say(textos.EntregaBSinBuenaAnterior.T)
 	case err != nil:
 		return Diagnosis{}, err
 	default:
@@ -60,11 +74,11 @@ func (s *Runs) Diagnose(ctx context.Context, p store.Project, run store.TaskRun)
 		when := d.LastOK.At.Format("2006-01-02 15:04") + " UTC"
 		switch {
 		case row.Tx == run.Tx:
-			d.Summary = append(d.Summary, fmt.Sprintf("El mismo @%d salió bien el %s con los mismos parámetros: el código no cambió; mira la máquina o algo de fuera.", run.Tx, when))
+			d.say(func(ctx context.Context) string { return textos.EntregaBMismoCambio.T(ctx, run.Tx, when) })
 		case row.Tx < run.Tx:
-			d.Summary = append(d.Summary, fmt.Sprintf("La última vez que salió bien con los mismos parámetros fue sobre @%d, el %s: mira lo que entró hasta @%d.", row.Tx, when, run.Tx))
+			d.say(func(ctx context.Context) string { return textos.EntregaBUltimaBuena.T(ctx, row.Tx, when, run.Tx) })
 		default:
-			d.Summary = append(d.Summary, fmt.Sprintf("Ya había salido bien sobre @%d, posterior a este @%d, el %s.", row.Tx, run.Tx, when))
+			d.say(func(ctx context.Context) string { return textos.EntregaBYaSalioDespues.T(ctx, row.Tx, run.Tx, when) })
 		}
 	}
 	if run.RunnerID == nil || !run.FinishedAt.Valid {
@@ -85,7 +99,7 @@ func (s *Runs) Diagnose(ctx context.Context, p store.Project, run store.TaskRun)
 	// Una sola tarea que falla varias veces es más probablemente el código que la máquina.
 	if bad >= machineStreak && len(names) > 1 {
 		d.MachineFailures = bad
-		d.Summary = append(d.Summary, fmt.Sprintf("La máquina «%s» llevaba %d ejecuciones seguidas de este proyecto sin una buena, de tareas distintas: puede ser ella (disco lleno, una herramienta que falta) y no el código.", run.RunnerName, bad))
+		d.say(func(ctx context.Context) string { return textos.EntregaBMaquinaSeguidas.T(ctx, run.RunnerName, bad) })
 	}
 	return d, nil
 }

@@ -21,8 +21,10 @@ import (
 
 	"jighub/internal/autoria"
 	"jighub/internal/conv"
+	"jighub/internal/idioma"
 	"jighub/internal/md"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // States son los estados de una revisión.
@@ -30,14 +32,14 @@ var States = []string{"ok", "concern"}
 
 // Errores.
 var (
-	ErrState    = errors.New("el estado de la revisión debe ser ok o concern")
-	ErrNeedBody = errors.New("explica el reparo: qué ves y qué esperabas")
-	ErrNoLand   = errors.New("ese cambio no existe en el tronco")
-	ErrNotOpen  = errors.New("ese reparo ya está resuelto o no existe")
+	ErrState    = idioma.NuevoError(textos.ProyectoBaseBRevisionEstado)
+	ErrNeedBody = idioma.NuevoError(textos.ProyectoBaseBExplicaReparo)
+	ErrNoLand   = idioma.NuevoError(textos.ProyectoBaseBSinCambio)
+	ErrNotOpen  = idioma.NuevoError(textos.ProyectoBaseBReparoCerrado)
 	// ErrNothingToWithdraw: WithdrawOK sin un visto bueno propio vigente.
-	ErrNothingToWithdraw = errors.New("no tienes un visto bueno vigente en este cambio. Un reparo no se retira: si lo dejaste por error, resuélvelo y di por qué")
+	ErrNothingToWithdraw = idioma.NuevoError(textos.ProyectoBaseBNadaQueRetirar)
 	// ErrNotYourConcern: lo que actúa como agente intentó cerrar un reparo que no puso él (Resolve).
-	ErrNotYourConcern = errors.New("un agente solo cierra los reparos que puso él: en este contesta en la conversación del cambio («corregido en @N»), eso avisa a quien lo puso y lo cierra esa persona o agente, u otra persona con permiso")
+	ErrNotYourConcern = idioma.NuevoError(textos.ProyectoBaseBReparoAjeno)
 )
 
 // JigNotes es la puerta de salida hacia jig (*jigd.Client): deja y cierra notas a nombre de la cuenta `by`. jig no deja editar ni
@@ -68,18 +70,26 @@ type Service struct {
 // jigNote es lo que se escribe en jig de una revisión: el resultado y dónde leerla. jig corta a 300 caracteres lo que enseña de
 // un reparo, así que no lleva nada más.
 func (s *Service) jigNote(p conv.Project, tx uint64, id uuid.UUID, state, reviewerKind string) (kind, text string) {
-	kind, text = "review-ok", "Visto bueno"
-	if reviewerKind == "agent" { // en la historia del proyecto no se confunde con el de una persona
-		text = "Visto bueno de un agente"
+	kind, text = "review-ok", "Visto bueno" // idioma: no: va a la historia de jig
+	if reviewerKind == "agent" {            // en la historia del proyecto no se confunde con el de una persona
+		text = "Visto bueno de un agente" // idioma: no: va a la historia de jig
 	}
 	if state == "concern" {
-		kind, text = "review-concern", "Con reparos"
+		kind, text = "review-concern", "Con reparos" // idioma: no: va a la historia de jig
 	}
 	return kind, text + ": " + strings.TrimRight(s.BaseURL, "/") + p.Base() + "/cambio/" + strconv.FormatUint(tx, 10) + "/revision#rev-" + id.String()
 }
 
 // New crea el servicio.
 func New(q store.Querier, c *conv.Service) *Service { return &Service{q: q, conv: c} }
+
+// Memo es el mismo servicio para una sola petición: las lecturas con las que se atribuye un cambio se hacen una vez aunque
+// las pregunten OwnChange y Parties. Solo para leer: no se guarda ni se usa después de escribir.
+func (s *Service) Memo() *Service {
+	c := *s
+	c.q = newMemoQ(s.q)
+	return &c
+}
 
 func sub(p conv.Project, tx uint64) conv.Subject {
 	return conv.Subject{Project: p, Kind: "land", Key: strconv.FormatUint(tx, 10)}
@@ -369,22 +379,22 @@ func (s Summary) State() string {
 }
 
 // Label es el texto para la persona.
-func (s Summary) Label() string {
+func (s Summary) Label() string { return s.LabelIn(textos.ProyectoBaseBEnEspanol) }
+
+// LabelIn es Label en el idioma de ctx.
+func (s Summary) LabelIn(ctx context.Context) string {
 	switch s.State() {
 	case "con-reparos":
-		if s.Open == 1 {
-			return "Con 1 reparo"
-		}
-		return "Con " + strconv.Itoa(s.Open) + " reparos"
+		return textos.ProyectoBaseBConReparos.T(ctx, s.Open)
 	case "revisado":
-		return "Revisado"
+		return textos.ProyectoBaseBRevisado.T(ctx)
 	case "reparos-resueltos":
-		return "Reparos resueltos"
+		return textos.ProyectoBaseBReparosResueltos.T(ctx)
 	}
 	if s.AgentOK > 0 {
-		return "Solo la revisó un agente"
+		return textos.ProyectoBaseBSoloAgente.T(ctx)
 	}
-	return "Sin revisar por otra persona"
+	return textos.ProyectoBaseBSinRevisar.T(ctx)
 }
 
 // Summaries calcula el estado de revisión de varios lands.

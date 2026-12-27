@@ -10,6 +10,7 @@ import (
 	"jighub/internal/audit"
 	"jighub/internal/authz"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // Nadie queda como dueña de una organización por decisión de otro. Al sumar o cambiar de rol se propone (la persona entra o
@@ -51,7 +52,7 @@ func (s *Service) AnswerOwnership(ctx context.Context, c Caller, org store.Organ
 		}
 		offer, err := q.GetOwnerOffer(ctx, store.GetOwnerOfferParams{OrgID: org.ID, UserID: c.Actor.ID})
 		if errors.Is(err, pgx.ErrNoRows) {
-			return notFound("No tienes ninguna propuesta pendiente en esta organización.")
+			return errFijo(KindNotFound, textos.OrgCSinPropuesta)
 		}
 		if err != nil {
 			return err
@@ -61,12 +62,12 @@ func (s *Service) AnswerOwnership(ctx context.Context, c Caller, org store.Organ
 			if ok, err := canStillName(ctx, q, org.ID, offer.OwnerOfferedBy); err != nil {
 				return err
 			} else if !ok {
-				return conflict("Quien te lo propuso ya no puede nombrar dueños: pide que te lo propongan de nuevo.")
+				return errFijo(KindConflict, textos.OrgCPropuestaCaducada)
 			}
 			if _, err := q.AcceptOwnerOffer(ctx, store.AcceptOwnerOfferParams{OrgID: org.ID, UserID: c.Actor.ID}); err != nil {
 				return err
 			}
-			detail = map[string]any{"antes": offer.Role, "después": authz.RoleOwner, "aceptado": true}
+			detail = map[string]any{"antes": offer.Role, "después": authz.RoleOwner, "aceptado": true} // idioma: no, auditoría
 		} else if err := q.ClearOwnerOffer(ctx, store.ClearOwnerOfferParams{OrgID: org.ID, UserID: c.Actor.ID}); err != nil {
 			return err
 		}

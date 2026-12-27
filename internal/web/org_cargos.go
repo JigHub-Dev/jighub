@@ -10,14 +10,16 @@ import (
 	"jighub/internal/accounts"
 	"jighub/internal/audit"
 	"jighub/internal/authz"
+	"jighub/internal/idioma"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 	"jighub/internal/web/vistas/vcuentas"
 )
 
 func init() {
-	vbase.AuditLabels[audit.OrgDutyGranted] = "Dio un cargo en la organización"
-	vbase.AuditLabels[audit.OrgDutyRemoved] = "Quitó un cargo en la organización"
+	vbase.AuditLabels[audit.OrgDutyGranted] = textos.CuentasEmpresaAuditCargoDado.En(idioma.ES)
+	vbase.AuditLabels[audit.OrgDutyRemoved] = textos.CuentasEmpresaAuditCargoQuito.En(idioma.ES)
 	cuentasRoutes = append(cuentasRoutes, func(s *Server, g, _ *http.ServeMux) {
 		g.HandleFunc("GET /orgs/{org}/cargos", s.acct(s.orgDutiesPage))
 		g.HandleFunc("POST /orgs/{org}/cargos", s.acct(s.fresh(s.orgDutiesSave)))
@@ -35,10 +37,10 @@ func (s *Server) orgDutiesPage(w http.ResponseWriter, r *http.Request, u store.U
 	}
 	rows, err := s.q.ListOrgDuties(r.Context(), org.ID)
 	if err != nil {
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer los cargos", "Es un fallo nuestro; mira el registro del servidor.")
+		s.fail(w, r, http.StatusInternalServerError, textos.CuentasEmpresaCargosNoLeidos.T(r.Context()), textos.CuentasEmpresaFalloNuestro.T(r.Context()))
 		return
 	}
-	vm := vcuentas.OrgDutiesVM{OrgVM: s.orgBase(w, r, u, c, org, role, "cargos", "Cargos"), Rows: rows,
+	vm := vcuentas.OrgDutiesVM{OrgVM: s.orgBase(w, r, u, c, org, role, "cargos", textos.CuentasEmpresaCargos.T(r.Context())), Rows: rows,
 		CanEdit: s.authz.Can(r.Context(), c.Actor, authz.OrgSettings, authz.OrgRes(org.ID))}
 	for _, x := range rows {
 		if x.UserID == u.ID && !slices.Contains(vm.Mine, x.Duty) {
@@ -54,9 +56,9 @@ func (s *Server) orgDutiesSave(w http.ResponseWriter, r *http.Request, _ store.U
 		return
 	}
 	on := formVal(r, "accion") != "quitar"
-	msg := "Cargo dado."
+	msg := textos.CuentasEmpresaCargoDado.T(r.Context())
 	if !on {
-		msg = "Cargo quitado."
+		msg = textos.CuentasEmpresaCargoQuitado.T(r.Context())
 	}
 	err := s.accounts.SetOrgDuty(r.Context(), c, org, formVal(r, "cuenta"), formVal(r, "cargo"), on)
 	s.finish(w, r, "/orgs/"+org.Slug+"/cargos", err, msg)

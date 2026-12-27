@@ -12,6 +12,7 @@ import (
 	"unicode/utf8"
 
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 	"jighub/internal/web/vistas/vtrabajo"
 	"jighub/internal/wiki"
@@ -64,13 +65,13 @@ func (s *Server) wikiSuggestions(w http.ResponseWriter, r *http.Request, ref vba
 		return
 	}
 	vm.Suggest = s.wikiMaySuggest(ctx, ref, u, access)
-	vm.Page = s.wikiPage(w, r, ref, u, "Sugerencias a la wiki", vbase.Crumb{Label: "Sugerencias"})
+	vm.Page = s.wikiPage(w, r, ref, u, textos.IssuesDWikiALaWiki.T(ctx), vbase.Crumb{Label: textos.IssuesDWikiSugerencias.T(ctx)})
 	s.render(w, r, http.StatusOK, vtrabajo.WikiSuggestionsView(vm))
 }
 
 func (s *Server) wikiSuggestPage(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User, status int, vm vtrabajo.WikiSuggestVM) {
 	vm.Base = wikiBase(ref)
-	vm.Page = s.wikiPage(w, r, ref, u, "Sugerir un cambio", vbase.Crumb{Label: "Sugerir"})
+	vm.Page = s.wikiPage(w, r, ref, u, textos.IssuesDWikiSugerirCambio.T(r.Context()), vbase.Crumb{Label: textos.IssuesDWikiSugerir.T(r.Context())})
 	s.render(w, r, status, vtrabajo.WikiSuggestView(vm))
 }
 
@@ -126,7 +127,7 @@ func (s *Server) wikiSuggestPost(w http.ResponseWriter, r *http.Request, ref vba
 	vm.PageTitle = vm.Title
 	who, ok := s.wikiSigned(r)
 	if !ok {
-		vm.Problem = wikiSessionGone
+		vm.Problem = textos.IssuesDWikiSesionCerrada.T(ctx)
 		s.wikiSuggestPage(w, r, ref, u, http.StatusUnauthorized, vm)
 		return
 	}
@@ -141,7 +142,7 @@ func (s *Server) wikiSuggestPost(w http.ResponseWriter, r *http.Request, ref vba
 	}
 	if r.PostFormValue("accion") == "vista" {
 		if len(vm.Body) > wiki.MaxBody || !utf8.ValidString(vm.Body) {
-			vm.Problem = wiki.ErrTooLong.Msg
+			vm.Problem = wiki.ErrTooLong.Mensaje(ctx)
 			s.wikiSuggestPage(w, r, ref, u, http.StatusUnprocessableEntity, vm)
 			return
 		}
@@ -156,7 +157,7 @@ func (s *Server) wikiSuggestPost(w http.ResponseWriter, r *http.Request, ref vba
 	}
 	n, err := s.wiki.Suggest(ctx, ref.Project, who, vm.Slug, vm.Rev, d)
 	if err != nil {
-		status, msg, ok := wikiProblem(w, err)
+		status, msg, ok := wikiProblem(ctx, w, err)
 		if !ok {
 			s.logErr(r, err)
 		}
@@ -164,7 +165,7 @@ func (s *Server) wikiSuggestPost(w http.ResponseWriter, r *http.Request, ref vba
 		s.wikiSuggestPage(w, r, ref, u, status, vm)
 		return
 	}
-	s.avisoSet(w, "ok", "Sugerencia enviada. Quien mantiene el proyecto la mirará.")
+	s.avisoSet(w, "ok", textos.IssuesDWikiEnviada.T(r.Context()))
 	http.Redirect(w, r, vtrabajo.WikiSuggestionHref(wikiBase(ref), n), http.StatusSeeOther)
 }
 
@@ -205,8 +206,8 @@ func (s *Server) wikiSuggestionShow(w http.ResponseWriter, r *http.Request, ref 
 			return
 		}
 	}
-	title := "Sugerencia " + strconv.Itoa(int(n))
-	vm.Page = s.wikiPage(w, r, ref, u, title, vbase.Crumb{Label: "Sugerencias", Href: vm.Base + "/-/sugerencias"}, vbase.Crumb{Label: title})
+	title := textos.IssuesDWikiSugerenciaN.T(ctx, int(n))
+	vm.Page = s.wikiPage(w, r, ref, u, title, vbase.Crumb{Label: textos.IssuesDWikiSugerencias.T(ctx), Href: vm.Base + "/-/sugerencias"}, vbase.Crumb{Label: title})
 	s.render(w, r, http.StatusOK, vtrabajo.WikiSuggestionView(vm))
 }
 
@@ -238,7 +239,7 @@ func (s *Server) wikiSuggestionAccept(w http.ResponseWriter, r *http.Request, re
 		s.wikiSuggestionFail(w, r, err)
 		return
 	}
-	s.avisoSet(w, "ok", "Sugerencia aceptada: ya es la versión de la página.")
+	s.avisoSet(w, "ok", textos.IssuesDWikiSugAceptada.T(r.Context()))
 	http.Redirect(w, r, wikiBase(ref)+"/"+to, http.StatusSeeOther)
 }
 
@@ -251,7 +252,7 @@ func (s *Server) wikiSuggestionReject(w http.ResponseWriter, r *http.Request, re
 		s.wikiSuggestionFail(w, r, err)
 		return
 	}
-	s.avisoSet(w, "ok", "Sugerencia rechazada.")
+	s.avisoSet(w, "ok", textos.IssuesDWikiSugRechazada.T(r.Context()))
 	http.Redirect(w, r, wikiBase(ref)+"/-/sugerencias", http.StatusSeeOther)
 }
 
@@ -264,7 +265,7 @@ func (s *Server) wikiSuggestionWithdraw(w http.ResponseWriter, r *http.Request, 
 		s.wikiSuggestionFail(w, r, err)
 		return
 	}
-	s.avisoSet(w, "ok", "Texto borrado.")
+	s.avisoSet(w, "ok", textos.IssuesDWikiTextoBorrado.T(r.Context()))
 	http.Redirect(w, r, vtrabajo.WikiSuggestionHref(wikiBase(ref), n), http.StatusSeeOther)
 }
 
@@ -281,6 +282,6 @@ func (s *Server) wikiSuggestSettings(w http.ResponseWriter, r *http.Request, ref
 		s.wikiSuggestionFail(w, r, err)
 		return
 	}
-	s.avisoSet(w, "ok", "Guardado.")
+	s.avisoSet(w, "ok", textos.IssuesDWikiGuardado.T(r.Context()))
 	http.Redirect(w, r, wikiBase(ref), http.StatusSeeOther)
 }

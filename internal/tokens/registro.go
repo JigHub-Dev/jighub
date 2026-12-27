@@ -42,7 +42,7 @@ func (e *Exchanger) Antes(ctx context.Context) (context.Context, error) {
 	hora := e.now()
 	foto, err := e.Emitidos.Foto(ctx)
 	if err != nil {
-		return ctx, fmt.Errorf("foto antes de calcular el alcance: %w", err)
+		return ctx, fmt.Errorf("foto antes de calcular el alcance: %w", err) // idioma: no: lo leen la API o los registros
 	}
 	return context.WithValue(ctx, antesKey{}, antes{foto: foto, hora: hora}), nil
 }
@@ -59,7 +59,7 @@ func (e *Exchanger) mint(ctx context.Context, c Claims, backer uuid.UUID, now ti
 	if err == nil && e.OnMint != nil {
 		if err := e.OnMint(ctx, out); err != nil {
 			slog.ErrorContext(ctx, "no se pudo apuntar lo firmado: no se entrega", "cuenta", out.Sub, "error", err)
-			return "", c, fmt.Errorf("apuntar lo firmado: %w", err)
+			return "", c, fmt.Errorf("apuntar lo firmado: %w", err) // idioma: no: lo leen la API o los registros
 		}
 	}
 	return tok, out, err
@@ -76,7 +76,7 @@ func (e *Exchanger) addCaps(ctx context.Context, c *Claims) error {
 	}
 	c.MaxChangesPerHour, c.MaxFilesPerChange, err = e.Caps(ctx, agent)
 	if err != nil {
-		return fmt.Errorf("topes del agente: %w", err)
+		return fmt.Errorf("topes del agente: %w", err) // idioma: no: lo leen la API o los registros
 	}
 	return nil
 }
@@ -87,7 +87,7 @@ func (e *Exchanger) mintNoted(ctx context.Context, c Claims, backer uuid.UUID, n
 	}
 	a, ok := ctx.Value(antesKey{}).(antes)
 	if !ok {
-		return "", c, errors.New("no se tomó la foto antes de calcular el alcance: no se firma")
+		return "", c, errors.New("no se tomó la foto antes de calcular el alcance: no se firma") // idioma: no: lo leen la API o los registros
 	}
 	for {
 		tok, out, err := e.mintFitting(ctx, c, backer, now)
@@ -97,14 +97,14 @@ func (e *Exchanger) mintNoted(ctx context.Context, c Claims, backer uuid.UUID, n
 		cerrados, err := e.Emitidos.Anotar(ctx, a.foto, out.Sub, out.Jti, out.Scope, time.Unix(out.Exp, 0))
 		if err != nil {
 			slog.ErrorContext(ctx, "no se pudo apuntar lo que alcanza el token: no se entrega", "cuenta", out.Sub, "error", err)
-			return "", c, fmt.Errorf("apuntar lo firmado: %w", err)
+			return "", c, fmt.Errorf("apuntar lo firmado: %w", err) // idioma: no: lo leen la API o los registros
 		}
 		if len(cerrados) == 0 {
 			return tok, out, nil
 		}
 		menos := sinCerrados(c.Scope, cerrados)
 		if menos == c.Scope { // cada vuelta quita algo, o no se entrega
-			return "", c, errors.New("el acceso cambió mientras se firmaba")
+			return "", c, errors.New("el acceso cambió mientras se firmaba") // idioma: no: lo leen la API o los registros
 		}
 		c.Scope = menos
 	}

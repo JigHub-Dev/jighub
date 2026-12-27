@@ -10,8 +10,10 @@ import (
 	"github.com/google/uuid"
 
 	"jighub/internal/codesearch"
+	"jighub/internal/idioma"
 	"jighub/internal/issues"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 	"jighub/internal/web/vistas/vcomunidad"
 )
@@ -31,7 +33,7 @@ func (s *Server) globalSearch(w http.ResponseWriter, r *http.Request) {
 	default:
 		vm.Kind = "todo"
 	}
-	vm.Page = s.liteUser(w, r, up, "inicio", "Buscar", vbase.Crumb{Label: "Buscar"})
+	vm.Page = s.liteUser(w, r, up, "inicio", textos.ComunBuscar.T(ctx), vbase.Crumb{Label: textos.ComunBuscar.T(ctx)})
 	textMax := 80
 	if f, err := codesearch.ParseDiscussionQuery(vm.Text); err != nil || f.Qualified {
 		textMax = orgAllDiscText // con filtros hace falta más sitio
@@ -59,12 +61,12 @@ func (s *Server) globalSearch(w http.ResponseWriter, r *http.Request) {
 		s.searchDiscussionsAndTopics(r, up, &vm)
 		s.searchWiki(r, up, &vm)
 		vm.Counts = map[string]string{
-			"proyectos":   vbase.ItoaC(projTotal),
-			"discusiones": vbase.ItoaC(vm.DiscTotal),
-			"wiki":        vbase.ItoaC(vm.WikiTotal),
-			"temas":       capCount(len(vm.Topics), vcomunidad.SearchTopicsLimit),
-			"personas":    capCount(len(vm.People), vcomunidad.SearchPeopleLimit),
-			"orgs":        capCount(len(vm.Orgs), vcomunidad.SearchOrgsLimit),
+			"proyectos":   idioma.Numero(ctx, projTotal),
+			"discusiones": idioma.Numero(ctx, vm.DiscTotal),
+			"wiki":        idioma.Numero(ctx, vm.WikiTotal),
+			"temas":       capCount(ctx, len(vm.Topics), vcomunidad.SearchTopicsLimit),
+			"personas":    capCount(ctx, len(vm.People), vcomunidad.SearchPeopleLimit),
+			"orgs":        capCount(ctx, len(vm.Orgs), vcomunidad.SearchOrgsLimit),
 		}
 		vm.Empty = projTotal+len(vm.People)+len(vm.Orgs)+vm.DiscTotal+vm.WikiTotal+len(vm.Topics) == 0 && vm.DiscProblem == "" && !vm.Failed
 	}
@@ -145,5 +147,5 @@ func (s *Server) searchProjects(r *http.Request, viewer *store.User, text string
 		order[id] = i
 	}
 	sort.SliceStable(cards, func(i, j int) bool { return order[cards[i].Project.ID] < order[cards[j].Project.ID] })
-	return cardVMs(cards), total, nil
+	return cardVMsIn(r.Context(), cards), total, nil
 }

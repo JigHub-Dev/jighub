@@ -1,10 +1,12 @@
 package vbase
 
 import (
-	"jighub/internal/proposals"
+	"context"
 	"slices"
-	"strconv"
 	"strings"
+
+	"jighub/internal/proposals"
+	"jighub/internal/textos"
 )
 
 // PullVM es la pantalla «Traer lo nuevo».
@@ -51,30 +53,32 @@ func (vm PullVM) excludedIf(mergeable bool) []string {
 	return out
 }
 
-func aheadText(n int) string {
-	return "El original va " + Plural(n, "cambio", "cambios") + " por delante."
+func aheadText(n int) string { return aheadTextCtx(enEspanol, n) }
+
+func aheadTextCtx(ctx context.Context, n int) string {
+	return textos.ProyectoVariosOriginalPorDelante.T(ctx, n)
 }
 
-func pullOpLabel(op string) string {
+func pullOpLabel(ctx context.Context, op string) string {
 	switch op {
 	case "add":
-		return "Nuevo"
+		return textos.ProyectoVariosOpNuevo.T(ctx)
 	case "delete":
-		return "Se borra"
+		return textos.ProyectoVariosOpSeBorra.T(ctx)
 	}
-	return "Cambia"
+	return textos.ProyectoVariosOpCambia.T(ctx)
 }
 
 // zoneHoldText dice, antes de pulsar, que el cambio no va a entrar directo.
-func zoneHoldText(zones, paths []string) string {
+func zoneHoldText(ctx context.Context, zones, paths []string) string {
 	const most = 5
 	list := strings.Join(paths[:min(len(paths), most)], ", ")
 	if len(paths) > most {
-		list += " y " + strconv.Itoa(len(paths)-most) + " más"
+		list += textos.ProyectoVariosYMas.T(ctx, len(paths)-most)
 	}
-	name := "la zona protegida "
+	hold := textos.ProyectoVariosNoEntraDirectoUna
 	if len(zones) > 1 {
-		name = "las zonas protegidas "
+		hold = textos.ProyectoVariosNoEntraDirectoVarias
 	}
-	return "No entra directo. Toca " + name + strings.Join(zones, ", ") + " (" + list + "): al pulsar queda esperando en «Aprobaciones» y entra cuando lo apruebe alguien que no haya puesto nada en él."
+	return hold.T(ctx, strings.Join(zones, ", "), list)
 }

@@ -27,9 +27,11 @@ import (
 	"jighub/internal/audit"
 	"jighub/internal/authz"
 	"jighub/internal/db"
+	"jighub/internal/idioma"
 	"jighub/internal/secret"
 	"jighub/internal/store"
 	"jighub/internal/terminalid"
+	"jighub/internal/textos"
 	"jighub/internal/tokens"
 	"jighub/internal/tope"
 )
@@ -130,13 +132,13 @@ func (s *Service) proof(r *http.Request, htu string) (string, tokens.JWK, *Error
 	var none tokens.JWK
 	proofs := r.Header.Values("DPoP")
 	if len(proofs) != 1 {
-		return "", none, oerr(http.StatusBadRequest, "invalid_dpop_proof", "envía una cabecera DPoP firmada con la clave de esta máquina")
+		return "", none, oerr(http.StatusBadRequest, "invalid_dpop_proof", "envía una cabecera DPoP firmada con la clave de esta máquina") // idioma: no
 	}
 	jkt, jwk, err := s.Devices.ProofKey(r.Context(), proofs[0], htu)
 	if err != nil {
 		if errors.Is(err, tokens.ErrDPoPHtu) {
 			// Lo habitual: se entró por un alias o por otra dirección que no es la de la instalación.
-			return "", none, oerr(http.StatusBadRequest, "invalid_dpop_proof", err.Error()+". La dirección de esta instalación es "+s.Issuer+": entra con esa")
+			return "", none, oerr(http.StatusBadRequest, "invalid_dpop_proof", err.Error()+". La dirección de esta instalación es "+s.Issuer+": entra con esa") // idioma: no
 		}
 		if errors.Is(err, tokens.ErrDPoP) {
 			return "", none, oerr(http.StatusBadRequest, "invalid_dpop_proof", err.Error())
@@ -164,7 +166,7 @@ func (s *Service) HandleDeviceAuthorization(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	if !app.Builtin {
-		writeError(w, oerr(http.StatusBadRequest, "unauthorized_client", "el flujo de dispositivo es solo para los programas de jighub"))
+		writeError(w, oerr(http.StatusBadRequest, "unauthorized_client", "el flujo de dispositivo es solo para los programas de jighub")) // idioma: no
 		return
 	}
 	jkt, jwk, e := s.proof(r, s.Devices.DeviceAuthorizationURL())
@@ -173,7 +175,7 @@ func (s *Service) HandleDeviceAuthorization(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	if app.ClientID == ClientRunner && jwk.Crv != "Ed25519" { // la misma clave firmará los resultados
-		writeError(w, oerr(http.StatusBadRequest, "invalid_dpop_proof", "la clave de un runner tiene que ser Ed25519"))
+		writeError(w, oerr(http.StatusBadRequest, "invalid_dpop_proof", "la clave de un runner tiene que ser Ed25519")) // idioma: no
 		return
 	}
 	resource := r.PostForm.Get("resource")
@@ -189,7 +191,7 @@ func (s *Service) HandleDeviceAuthorization(w http.ResponseWriter, r *http.Reque
 		audience, ok = s.Devices.Audience(resource)
 	}
 	if !ok {
-		writeError(w, oerr(http.StatusBadRequest, "invalid_target", "resource desconocido: indica el jigd (su `audience`)"))
+		writeError(w, oerr(http.StatusBadRequest, "invalid_target", "resource desconocido: indica el jigd (su `audience`)")) // idioma: no
 		return
 	}
 	ctx := r.Context()
@@ -225,7 +227,7 @@ func (s *Service) HandleDeviceAuthorization(w http.ResponseWriter, r *http.Reque
 	}
 	if full {
 		// Cuándo vence la más vieja no se consulta: pasada la vigencia de un código ya no queda ninguna de las de ahora.
-		e := oerr(http.StatusTooManyRequests, "slow_down", fmt.Sprintf("llegaste al máximo de %d peticiones sin aprobar desde esta dirección; aprueba o rechaza alguna, o espera: vencen en %s como mucho", maxPendingPerIP, tope.Wait(DeviceCodeTTL)))
+		e := oerr(http.StatusTooManyRequests, "slow_down", fmt.Sprintf("llegaste al máximo de %d peticiones sin aprobar desde esta dirección; aprueba o rechaza alguna, o espera: vencen en %s como mucho", maxPendingPerIP, tope.Wait(DeviceCodeTTL))) // idioma: no
 		e.Retry = DeviceCodeTTL
 		writeError(w, e)
 		return
@@ -238,9 +240,9 @@ func (s *Service) HandleDeviceAuthorization(w http.ResponseWriter, r *http.Reque
 func (s *Service) redeemDevice(ctx context.Context, app store.OauthApp, f url.Values, jkt, ip string) (TokenResponse, *Error) {
 	var zero TokenResponse
 	raw := f.Get("device_code")
-	bad := invalidGrant("el código de dispositivo no es válido")
+	bad := invalidGrant("el código de dispositivo no es válido") // idioma: no
 	if !app.Builtin {
-		return zero, oerr(http.StatusBadRequest, "unauthorized_client", "el flujo de dispositivo es solo para los programas de jighub")
+		return zero, oerr(http.StatusBadRequest, "unauthorized_client", "el flujo de dispositivo es solo para los programas de jighub") // idioma: no
 	}
 	if len(raw) > 200 || !strings.HasPrefix(raw, PrefixDevice) {
 		return zero, bad
@@ -268,7 +270,7 @@ func (s *Service) redeemDevice(ctx context.Context, app store.OauthApp, f url.Va
 	if code.AppID != app.ID || code.Jkt != jkt {
 		_ = tx.Rollback(ctx) // antes de registrar: el registro pide su propia conexión
 		s.au.Log(ctx, audit.Event{Action: audit.DeviceRejected, ResourceKind: "device", ResourceID: code.ID.String(), Result: audit.Denied, IP: ip,
-			Detail: map[string]any{"motivo": "otra clave o otro cliente", "cliente": app.ClientID}})
+			Detail: map[string]any{"motivo": "otra clave o otro cliente", "cliente": app.ClientID}}) // idioma: no
 		return zero, bad
 	}
 	now := s.now()
@@ -276,14 +278,14 @@ func (s *Service) redeemDevice(ctx context.Context, app store.OauthApp, f url.Va
 	case code.State == "redeemed":
 		return zero, bad
 	case code.State == "denied":
-		return zero, oerr(http.StatusBadRequest, "access_denied", "la persona rechazó la petición")
+		return zero, oerr(http.StatusBadRequest, "access_denied", "la persona rechazó la petición") // idioma: no
 	case !code.ExpiresAt.Time.After(now):
-		return zero, oerr(http.StatusBadRequest, "expired_token", "el código venció: empieza otra vez")
+		return zero, oerr(http.StatusBadRequest, "expired_token", "el código venció: empieza otra vez") // idioma: no
 	case code.State == "pending":
-		interval, e := code.IntervalS, oerr(http.StatusBadRequest, "authorization_pending", "todavía no la aprobó nadie")
+		interval, e := code.IntervalS, oerr(http.StatusBadRequest, "authorization_pending", "todavía no la aprobó nadie") // idioma: no
 		if code.LastPollAt.Valid && now.Sub(code.LastPollAt.Time) < time.Duration(interval)*time.Second {
 			interval += pollInterval
-			e = oerr(http.StatusBadRequest, "slow_down", fmt.Sprintf("sondea más despacio: deja al menos %d s entre intentos", interval))
+			e = oerr(http.StatusBadRequest, "slow_down", fmt.Sprintf("sondea más despacio: deja al menos %d s entre intentos", interval)) // idioma: no
 			e.Retry = time.Duration(interval) * time.Second
 		}
 		if q.PollDeviceCode(ctx, store.PollDeviceCodeParams{ID: code.ID, LastPollAt: pgTime(now), IntervalS: interval}) != nil || tx.Commit(ctx) != nil {
@@ -299,10 +301,10 @@ func (s *Service) redeemDevice(ctx context.Context, app store.OauthApp, f url.Va
 		return zero, serverErr()
 	}
 	if grant.RevokedAt.Valid {
-		return zero, oerr(http.StatusBadRequest, "access_denied", "la sesión se revocó antes de recogerla")
+		return zero, oerr(http.StatusBadRequest, "access_denied", "la sesión se revocó antes de recogerla") // idioma: no
 	}
 	if grant.RunnerID != nil && *grant.RunnerID != asked.runner { // se aprobó mientras tanto: se le atiende en el próximo sondeo
-		return zero, oerr(http.StatusBadRequest, "authorization_pending", "todavía no está lista; sigue sondeando")
+		return zero, oerr(http.StatusBadRequest, "authorization_pending", "todavía no está lista; sigue sondeando") // idioma: no
 	}
 	in, end := db.WithTx(ctx, tx) // permisos y firma consultan por la conexión que ya tiene tomada la fila
 	defer end()
@@ -334,8 +336,8 @@ func (s *Service) refreshMachine(ctx context.Context, tx pgx.Tx, app store.Oauth
 	if grant.Jkt == "" || jkt != grant.Jkt { // no se consume ni se revoca: la máquina de verdad sigue pudiendo usarlo
 		_ = tx.Rollback(ctx) // antes de registrar: el registro pide su propia conexión
 		s.au.Log(ctx, audit.Event{Action: audit.DeviceRejected, ResourceKind: "device", ResourceID: grant.ID.String(), Result: audit.Denied, IP: ip,
-			Detail: map[string]any{"motivo": "refresco con otra clave", "cliente": app.ClientID, "máquina": grant.Machine}})
-		return zero, invalidGrant("el token de refresco está ligado a otra clave")
+			Detail: map[string]any{"motivo": "refresco con otra clave", "cliente": app.ClientID, "máquina": grant.Machine}}) // idioma: no
+		return zero, invalidGrant("el token de refresco está ligado a otra clave") // idioma: no
 	}
 	in, end := db.WithTx(ctx, tx)
 	defer end()
@@ -357,11 +359,11 @@ func (s *Service) refreshMachine(ctx context.Context, tx pgx.Tx, app store.Oauth
 func (s *Service) issueTerminal(ctx context.Context, q *store.Queries, grant store.OauthGrant, ip string) (TokenResponse, *Error) {
 	var zero TokenResponse
 	if grant.RunnerID != nil || grant.ApprovedBy == nil || *grant.ApprovedBy != grant.UserID {
-		return zero, invalidGrant("la sesión no la aprobó quien la usa")
+		return zero, invalidGrant("la sesión no la aprobó quien la usa") // idioma: no
 	}
 	account, err := q.GetUser(ctx, grant.UserID)
 	if err != nil || account.DisabledAt.Valid || account.Kind == "agent" {
-		return zero, invalidGrant("la cuenta ya no está activa")
+		return zero, invalidGrant("la cuenta ya no está activa") // idioma: no
 	}
 	resp, err := s.issuePair(ctx, q, grant.ID, grant.CreatedAt.Time, grant.Scopes, grant.Scopes)
 	if err != nil {
@@ -410,8 +412,8 @@ func (s *Service) issueMachine(ctx context.Context, q *store.Queries, app store.
 			if renewing {
 				if _, told := s.idleTold.LoadOrStore(grant.ID, true); !told {
 					// `jig runner` solo escribe el campo `error`: la frase va ahí.
-					msg := "este runner no tiene ningún proyecto asignado (o quien lo registró ya no los administra): asígnale uno en " +
-						s.Issuer + "/ajustes/maquinas; no hace falta reiniciarlo"
+					msg := "este runner no tiene ningún proyecto asignado (o quien lo registró ya no los administra): asígnale uno en " + // idioma: no
+						s.Issuer + "/ajustes/maquinas; no hace falta reiniciarlo" // idioma: no
 					return zero, oerr(http.StatusBadRequest, msg, msg)
 				}
 			}
@@ -425,7 +427,7 @@ func (s *Service) issueMachine(ctx context.Context, q *store.Queries, app store.
 		}
 	} else {
 		if grant.ApprovedBy == nil {
-			return zero, invalidGrant("la sesión no la aprobó nadie")
+			return zero, invalidGrant("la sesión no la aprobó nadie") // idioma: no
 		}
 		account, scopes, err := s.machineScopes(ctx, grant.ID, grant.UserID, *grant.ApprovedBy, grant.Scopes, grant.ProjectIds, grant.CreatedAt.Time)
 		if err != nil {
@@ -481,8 +483,8 @@ func (s *Service) askAdmission(ctx context.Context, runner store.Runner, found e
 // refresco no se gasta: no es invalid_grant, así que el runner lo vuelve a intentar.
 func (s *Service) stillAdmitted(ctx context.Context, q *store.Queries, runner store.Runner, asked admission) *Error {
 	if asked.runner != runner.ID || asked.err != nil {
-		slog.WarnContext(ctx, "oauth: no se pudo comprobar en jigd si el runner sigue admitido", "runner", runner.ID, "error", asked.err)
-		e := oerr(http.StatusServiceUnavailable, "temporarily_unavailable", "no se pudo comprobar con jig que este runner siga admitido; vuelve a intentarlo")
+		slog.WarnContext(ctx, "oauth: no se pudo comprobar en jigd si el runner sigue admitido", "runner", runner.ID, "error", asked.err)                      // idioma: no
+		e := oerr(http.StatusServiceUnavailable, "temporarily_unavailable", "no se pudo comprobar con jig que este runner siga admitido; vuelve a intentarlo") // idioma: no
 		e.Retry = admissionRetry
 		return e
 	}
@@ -490,13 +492,23 @@ func (s *Service) stillAdmitted(ctx context.Context, q *store.Queries, runner st
 		return nil
 	}
 	if err := s.Runners.RecordDenied(ctx, q, runner); err != nil {
-		slog.ErrorContext(ctx, "oauth: no se pudo anotar un runner revocado en jig", "runner", runner.ID, "error", err)
+		slog.ErrorContext(ctx, "oauth: no se pudo anotar un runner revocado en jig", "runner", runner.ID, "error", err) // idioma: no
 		return serverErr()
 	}
-	e := invalidGrant("este runner está revocado en el servidor de jig")
+	e := invalidGrant("este runner está revocado en el servidor de jig") // idioma: no
 	e.commit = true
 	return e
 }
+
+// Los «no» de machineScopes: al renovar van al protocolo (en español) y al aprobar los enseña la web en su idioma.
+var (
+	errAccountGone            = idioma.NuevoError(textos.CuentasConectarCuentaInactiva)
+	errResponsibleGone        = idioma.NuevoError(textos.CuentasConectarResponsableSin)
+	errApproverGone           = idioma.NuevoError(textos.CuentasConectarAprobadorInactivo)
+	errApproverNotResponsible = idioma.NuevoError(textos.CuentasConectarAprobadorNoResponde)
+	errNoScope                = idioma.NuevoError(textos.CuentasConectarSinAlcance)
+	errTokenTooLong           = idioma.NuevoError(textos.CuentasConectarCredencialLarga)
+)
 
 // machineScopes es el alcance de la sesión de una persona o de un agente: lo que la cuenta puede hoy, recortado a lo aprobado y,
 // si es un agente, a lo que puede quien lo aprobó. Nunca más que ninguno de los dos. grantID es la sesión, con la que rige la
@@ -505,15 +517,20 @@ func (s *Service) machineScopes(ctx context.Context, grantID, accountID, approve
 	var zero store.User
 	account, err := s.q.GetUser(ctx, accountID)
 	if err != nil || account.DisabledAt.Valid {
-		return zero, nil, errors.New("la cuenta ya no está activa")
+		return zero, nil, errAccountGone
 	}
 	if ok, err := s.az.Usable(ctx, authz.ActorOf(account)); err != nil || !ok {
-		return zero, nil, errors.New("quien responde por ese agente ya no tiene acceso")
+		return zero, nil, errResponsibleGone
 	}
 	// La sesión se renueva sola: el tope de días se cuenta desde que se aprobó.
 	limit := authz.TokenScope{ID: grantID, Pending: grantID == uuid.Nil, Permissions: map[authz.Action]bool{}, Born: born}
 	for _, sc := range granted {
 		limit.Permissions[authz.Action(sc)] = true
+	}
+	// Este límite solo sirve para calcular alcances hacia jig. Con permiso para entrar cambios, quien además mantiene el proyecto
+	// puede pedir una verificación (scope.VerifyNow); no da ningún otro ajuste.
+	if limit.Permissions[authz.ProjectLand] {
+		limit.Permissions[authz.ProjectSettings] = true
 	}
 	if len(projects) > 0 {
 		limit.ProjectIDs = map[uuid.UUID]bool{}
@@ -525,10 +542,10 @@ func (s *Service) machineScopes(ctx context.Context, grantID, accountID, approve
 	if accountID != approverID {
 		approver, err = s.q.GetUser(ctx, approverID)
 		if err != nil || approver.DisabledAt.Valid {
-			return zero, nil, errors.New("quien aprobó la sesión ya no está activo")
+			return zero, nil, errApproverGone
 		}
 		if account.Kind != "agent" || !s.az.Can(ctx, authz.ActorOf(approver), authz.AgentManage, authz.AgentRes(account)) {
-			return zero, nil, errors.New("quien aprobó la sesión ya no responde por ese agente")
+			return zero, nil, errApproverNotResponsible
 		}
 	}
 	allowed := func(limit authz.TokenScope) ([]string, error) {
@@ -544,7 +561,7 @@ func (s *Service) machineScopes(ctx context.Context, grantID, accountID, approve
 	}
 	scopes, err := allowed(limit)
 	if err != nil {
-		return zero, nil, errors.New("no se pudo calcular el alcance")
+		return zero, nil, errNoScope
 	}
 	// Sin nada solo por el tope de días: se dice, en vez de renovar una sesión que no sirve.
 	if len(scopes) == 0 {
@@ -552,10 +569,10 @@ func (s *Service) machineScopes(ctx context.Context, grantID, accountID, approve
 		undated.Born = time.Time{}
 		would, err := allowed(undated)
 		if err != nil {
-			return zero, nil, errors.New("no se pudo calcular el alcance")
+			return zero, nil, errNoScope
 		}
 		if len(would) > 0 {
-			return zero, nil, errors.New(authz.TokenTooLongReason)
+			return zero, nil, errTokenTooLong
 		}
 	}
 	return account, scopes, nil

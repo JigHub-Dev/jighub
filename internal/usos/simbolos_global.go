@@ -18,8 +18,10 @@ import (
 
 	"jighub/internal/authz"
 	"jighub/internal/codesearch"
+	"jighub/internal/idioma"
 	"jighub/internal/rls"
 	"jighub/internal/symbols"
+	"jighub/internal/textos"
 )
 
 const (
@@ -31,7 +33,7 @@ const (
 )
 
 // ErrSymbolText dice que el nombre buscado es demasiado corto o demasiado largo.
-var ErrSymbolText = errors.New("el nombre que se busca es de 2 a 100 caracteres")
+var ErrSymbolText = idioma.NuevoError(textos.CodigoBuscaSymbolText)
 
 // SymbolQuery es qué nombre se busca y dónde.
 type SymbolQuery struct {
@@ -94,24 +96,24 @@ func (s Search) Symbols(ctx context.Context, actor authz.Actor, in SymbolQuery) 
 			}
 			break
 		}
-		skip := func(why string) {
-			res.Unsearched = append(res.Unsearched, Skipped{Org: t.Org, Slug: p.Slug, Why: why})
+		skip := func(why idioma.Texto) {
+			res.Unsearched = append(res.Unsearched, skipped(t.Org, p.Slug, dice(why)))
 			last, examined = t.Name(), examined+1
 		}
 		if p.JigdDoubtMs != nil || p.JigdUnlinkedName != nil {
-			skip("no está enlazado con jig")
+			skip(textos.CodigoBuscaNotLinked)
 			continue
 		}
 		own := rls.WithOrg(wall, p.OrgID)
 		st, err := s.Q.GetIndexState(own, p.ID)
 		switch {
 		case errors.Is(err, pgx.ErrNoRows) || err == nil && st.TouchTip == 0:
-			skip("todavía no está indexado")
+			skip(textos.CodigoBuscaNotIndexed)
 			continue
 		case ctx.Err() != nil:
 			return res, ctx.Err()
 		case err != nil && wall.Err() != nil:
-			skip("tardaba demasiado")
+			skip(textos.CodigoBuscaTookTooLong)
 			continue
 		case err != nil:
 			return res, err
@@ -126,14 +128,14 @@ func (s Search) Symbols(ctx context.Context, actor authz.Actor, in SymbolQuery) 
 		case ctx.Err() != nil:
 			return res, ctx.Err()
 		case err != nil && wall.Err() != nil:
-			skip("tardaba demasiado")
+			skip(textos.CodigoBuscaTookTooLong)
 			continue
 		case err != nil:
 			return res, err
 		}
 		if missing > 0 {
 			res.Index = append(res.Index, Pending{ID: p.ID, Tx: tx})
-			skip("le faltan archivos por indexar")
+			skip(textos.CodigoBuscaMissingFiles)
 			continue
 		}
 		if len(defs) > maxSymbolsPerProject {

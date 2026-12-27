@@ -15,10 +15,3 @@ type PortadaVM struct {
 	Terms     string
 	Abuse     bool
 }
-
-// Los textos de la portada que también salen en sus metadatos y en la tarjeta para compartir (siteCard).
-const (
-	PortadaTitular = "Muchos programan a la vez. El código sigue siendo uno."
-	PortadaQueEs   = "En jighub, personas y agentes de IA cambian el mismo código al mismo tiempo sin pisarse."
-	PortadaOrden   = "Cada cambio entra en orden, con su número, su autor y su motivo."
-)

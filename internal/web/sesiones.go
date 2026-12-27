@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/base64"
 	"net/http"
-	"strconv"
 	"strings"
 
 	"github.com/google/uuid"
@@ -13,6 +12,7 @@ import (
 	"jighub/internal/auth"
 	"jighub/internal/authz"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 	"jighub/internal/web/vistas/vcuentas"
 )
@@ -42,10 +42,10 @@ func sessionToken(r *http.Request) string {
 
 func (s *Server) sessionsView(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
 	ctx := r.Context()
-	vm := vcuentas.SessionsVM{Page: s.pageFor(w, r, u, "Sesiones", "ajustes", vbase.Crumb{Label: "Ajustes", Href: "/ajustes/perfil"}, vbase.Crumb{Label: "Sesiones"})}
+	vm := vcuentas.SessionsVM{Page: s.pageFor(w, r, u, textos.CuentasEntrarSesiones.T(ctx), "ajustes", vbase.Crumb{Label: textos.ComunAjustes.T(ctx), Href: "/ajustes/perfil"}, vbase.Crumb{Label: textos.CuentasEntrarSesiones.T(ctx)})}
 	list, err := s.auth.ListSessions(ctx, u.ID, sessionToken(r))
 	if err != nil {
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer tus sesiones", err.Error())
+		s.fail(w, r, http.StatusInternalServerError, textos.CuentasEntrarSinLeerSesiones.T(ctx), auth.Mensaje(ctx, err))
 		return
 	}
 	for _, x := range list {
@@ -61,18 +61,18 @@ func (s *Server) sessionsView(w http.ResponseWriter, r *http.Request, u store.Us
 		}
 	}
 	if vm.Owned, err = s.auth.Revocable(ctx, u.ID); err != nil {
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer tus tokens y máquinas", err.Error())
+		s.fail(w, r, http.StatusInternalServerError, textos.CuentasEntrarSinLeerTokensMaq.T(ctx), auth.Mensaje(ctx, err))
 		return
 	}
 	if vm.Devices, err = s.deviceGroups(ctx, s.devicesViewer(r, c)); err != nil {
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer tus máquinas y tokens", err.Error())
+		s.fail(w, r, http.StatusInternalServerError, textos.CuentasEntrarSinLeerMaqTokens.T(ctx), auth.Mensaje(ctx, err))
 		return
 	}
 	// Al abrir esta pantalla desde jighub los accesos nuevos quedan vistos y el aviso del shell deja de salir. Por un enlace de
 	// fuera, no: ese aviso es de seguridad.
 	if clickedInside(r) {
 		if err := s.auth.MarkAlertsSeen(ctx, u.ID); err != nil {
-			s.fail(w, r, http.StatusInternalServerError, "No pudimos marcar los avisos como vistos", err.Error())
+			s.fail(w, r, http.StatusInternalServerError, textos.CuentasEntrarSinMarcarAvisos.T(ctx), auth.Mensaje(ctx, err))
 			return
 		}
 	}
@@ -95,7 +95,7 @@ func (s *Server) sessionRevoke(w http.ResponseWriter, r *http.Request, u store.U
 		s.auth.SetCookie(w, auth.CookieName, "", -1)
 		http.Redirect(w, r, "/entrar", http.StatusSeeOther)
 	default:
-		s.finish(w, r, "/ajustes/sesiones", nil, "Sesión cerrada.")
+		s.finish(w, r, "/ajustes/sesiones", nil, textos.CuentasEntrarSesionCerrada.T(r.Context()))
 	}
 }
 
@@ -127,31 +127,29 @@ func (s *Server) secureAccountAndReport(w http.ResponseWriter, r *http.Request, 
 	revoke := formVal(r, "revocar") != ""
 	res, err := s.auth.SecureAccount(r.Context(), u.ID, auth.Securing{Current: sessionToken(r), IP: c.IP, Revoke: revoke, Passkey: passkey})
 	if err == nil {
-		s.accounts.NotifyRevokedRunners(r.Context(), res.Gone, "revocado en jighub por su dueña")
+		s.accounts.NotifyRevokedRunners(r.Context(), res.Gone, "revocado en jighub por su dueña") // idioma: no
 	}
-	s.finish(w, r, back, err, securedText(res, revoke, passkey != nil))
+	s.finish(w, r, back, err, securedText(r.Context(), res, revoke, passkey != nil))
 }
 
 // securedText dice qué se cortó.
-func securedText(res auth.Secured, revoke, passkey bool) string {
+func securedText(ctx context.Context, res auth.Secured, revoke, passkey bool) string {
 	var parts []string
 	if passkey {
-		parts = append(parts, "Passkey quitada.")
+		parts = append(parts, textos.CuentasEntrarPasskeyQuitada.T(ctx))
 	}
 	switch {
 	case res.Sessions == 0:
-		parts = append(parts, "No había otras sesiones abiertas.")
-	case res.Sessions == 1:
-		parts = append(parts, "Se cerró 1 sesión.")
+		parts = append(parts, textos.CuentasEntrarSinOtrasSesiones.T(ctx))
 	default:
-		parts = append(parts, "Se cerraron "+strconv.FormatInt(res.Sessions, 10)+" sesiones.")
+		parts = append(parts, textos.CuentasEntrarSesionesCerradas.T(ctx, int(res.Sessions)))
 	}
 	switch {
 	case !revoke:
 	case res.Total() == 0:
-		parts = append(parts, "No había tokens, máquinas ni aplicaciones que revocar.")
+		parts = append(parts, textos.CuentasEntrarNadaQueRevocar.T(ctx))
 	default:
-		parts = append(parts, "Revocado: "+vcuentas.OwnedText(res.Owned)+".")
+		parts = append(parts, textos.CuentasEntrarRevocado.T(ctx, vcuentas.OwnedText(ctx, res.Owned)))
 	}
 	return strings.Join(parts, " ")
 }

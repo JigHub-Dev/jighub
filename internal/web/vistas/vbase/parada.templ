@@ -1,6 +1,7 @@
 package vbase
 
 import (
+	"jighub/internal/textos"
 	"jighub/internal/web/ui"
 )
 
@@ -9,29 +10,29 @@ import (
 templ SwarmHaltSection(base string, h SwarmHaltVM, member, manage bool) {
 	if h.Halted {
 		<section class="seccion" aria-labelledby="parada">
-			<h2 id="parada">Enjambre parado</h2>
+			<h2 id="parada">{ textos.EnjambreParteEnjambreParado.T(ctx) }</h2>
 			<p>
-				Los agentes leen y preguntan, pero no toman tareas, no entran cambios, no proponen ni lanzan.
+				{ textos.EnjambreParteParadoCuerpo.T(ctx) }
 				if member {
-					<span class="mut">{ h.Note() }</span>
+					<span class="mut">{ h.Note(ctx) }</span>
 				}
 			</p>
 			if manage {
 				@ui.Form(ui.FormProps{Action: base + "/enjambre/reanudar"}) {
 					<div class="form-acciones">
-						@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Reanudar el enjambre", Type: "submit"})
+						@ui.Button(ui.ButtonProps{Variant: "primario", Label: textos.EnjambreParteReanudarEnjambre.T(ctx), Type: "submit"})
 					</div>
 				}
 			}
 		</section>
 	} else if manage {
 		<details class="seccion">
-			<summary>Parar el enjambre</summary>
-			<p class="mut">Todos los agentes de este proyecto dejan de tomar tareas, entrar cambios, proponer y lanzar. Siguen leyendo y preguntando.</p>
+			<summary>{ textos.EnjambrePartePararEnjambre.T(ctx) }</summary>
+			<p class="mut">{ textos.EnjambrePartePararCuerpo.T(ctx) }</p>
 			@ui.Form(ui.FormProps{Action: base + "/enjambre/parar"}) {
-				@ui.TextInput(ui.FieldProps{ID: "parada-motivo", Name: "motivo", Label: "Motivo", Optional: true})
+				@ui.TextInput(ui.FieldProps{ID: "parada-motivo", Name: "motivo", Label: textos.ComunMotivo.T(ctx), Optional: true})
 				<div class="form-acciones">
-					@ui.Button(ui.ButtonProps{Variant: "peligro", Label: "Parar el enjambre", Type: "submit"})
+					@ui.Button(ui.ButtonProps{Variant: "peligro", Label: textos.EnjambrePartePararEnjambre.T(ctx), Type: "submit"})
 				</div>
 			}
 		</details>

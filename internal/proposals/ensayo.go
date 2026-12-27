@@ -15,11 +15,12 @@ import (
 
 	"jighub/internal/jigd"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // ActAsMessage es lo que se dice cuando jig no deja a jighub declarar la autoría de otra persona. Quién puede arreglarlo y cómo
 // lo añade la web según quién esté mirando.
-const ActAsMessage = "A esta instalación le falta un permiso para anotar quién escribió el cambio. Solo lo puede dar quien administra la instalación."
+const ActAsMessage = "A esta instalación le falta un permiso para anotar quién escribió el cambio. Solo lo puede dar quien administra la instalación." // idioma: no (la web la compara y pone su texto)
 
 // ErrActAs es el `Forbidden` de `act_as` en `land` o `graft`.
 type ErrActAs struct{}
@@ -27,12 +28,14 @@ type ErrActAs struct{}
 func (e *ErrActAs) Error() string { return ActAsMessage }
 
 // Unwrap hace que se trate como los demás fallos que se enseñan tal cual.
-func (e *ErrActAs) Unwrap() error { return &Error{Msg: ActAsMessage} }
+func (e *ErrActAs) Unwrap() error {
+	return &Error{Msg: ActAsMessage, Dicho: textos.RevisionUnionActAs.T}
+}
 
 // forbidden traduce un `Forbidden` de jig.
 func forbidden(je *jigd.Error) error {
 	if refusedByRole(je) {
-		return fail("No se puede. %s", jigd.Plain(je))
+		return diTexto1(textos.RevisionUnionNoSePuede, jigd.Plain(je))
 	}
 	if jigd.NeedsActAs(je) {
 		return &ErrActAs{}
@@ -97,7 +100,7 @@ func (s *Service) rehearse(ctx context.Context, p store.Project, pr Proposal, m 
 	// Por red el ensayo es de quien mira: si no puede escribir, jighub no le da token y la propuesta se enseña sin ensayo.
 	res, err := s.jig.GraftRehearsal(asRequester(ctx), jigd.GraftInput{
 		Project: p.JigdProject, Source: fmt.Sprintf("%s@2..%s@%d", row.Name, row.Name, row.Tip),
-		Motive: fmt.Sprintf("Ensayar la propuesta #%d", pr.Number), Agent: "jighub", Squash: true,
+		Motive: fmt.Sprintf("Ensayar la propuesta #%d", pr.Number), Agent: "jighub", Squash: true, // idioma: no (motivo que recibe jig)
 	})
 	if err != nil {
 		var je *jigd.Error
@@ -111,7 +114,8 @@ func (s *Service) rehearse(ctx context.Context, p store.Project, pr Proposal, m 
 	if !res.Clean {
 		out.clashes = clashesOf(res.Conflicts)
 		if len(out.clashes) == 0 {
-			out.clashes = []Clash{{Path: "archivos que jig no nombró", Why: "jig no dijo cuáles"}}
+			said := says(textos.RevisionUnionChoqueSinDecir)
+			out.clashes = []Clash{{Path: "archivos que jig no nombró", Why: said.es(), say: said}} // idioma: no (la ruta es un dato)
 		}
 	}
 	state := "ok"

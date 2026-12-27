@@ -3,6 +3,7 @@ package vcodigo
 import (
 	"strconv"
 
+	"jighub/internal/textos"
 	"jighub/internal/web/ui"
 	"jighub/internal/web/vistas/vbase"
 )
@@ -15,22 +16,22 @@ templ ClaveStopView(vm ClaveStopVM) {
 			<header class="pagina-cab">
 				<div>
 					<h1>{ vm.Title }</h1>
-					<p role="status">{ vm.Stop.Headline() }</p>
+					<p role="status">{ vm.Stop.HeadlineIn(ctx) }</p>
 				</div>
 			</header>
 			if vm.Stop.Running && vm.Stop.Total > 0 {
 				<p class="claves-revision">
-					<progress max={ strconv.FormatInt(vm.Stop.Total, 10) } value={ strconv.FormatInt(vm.Stop.Done, 10) } aria-label="Historia mirada"></progress>
+					<progress max={ strconv.FormatInt(vm.Stop.Total, 10) } value={ strconv.FormatInt(vm.Stop.Done, 10) } aria-label={ textos.CuentasTokensHistoriaMirada.T(ctx) }></progress>
 				</p>
 			}
-			if lines := vm.Stop.Lines(); len(lines) > 0 {
-				<ul class="filas" role="list" aria-label="Claves sin resolver">
+			if lines := vm.Stop.LinesIn(ctx); len(lines) > 0 {
+				<ul class="filas" role="list" aria-label={ textos.CuentasTokensClavesSinResolv.T(ctx) }>
 					for _, line := range lines {
 						<li class="fila"><span class="mono">{ line }</span></li>
 					}
 				</ul>
 				if !vm.Stop.Incoming {
-					<p class="claves-revision"><a href={ templ.SafeURL(vm.Secrets) }>Ver y marcar en Seguridad, Claves</a></p>
+					<p class="claves-revision"><a href={ templ.SafeURL(vm.Secrets) }>{ textos.CuentasTokensVerYMarcar.T(ctx) }</a></p>
 				}
 			}
 			<form class="form form-ancho" method="post" action={ templ.SafeURL(vm.Action) }>
@@ -38,19 +39,19 @@ templ ClaveStopView(vm ClaveStopVM) {
 					<input type="hidden" name={ f.Name } value={ f.Value }/>
 				}
 				if vm.Token {
-					<label for="clave-token">Token del destino (no se guardó: escríbelo otra vez)</label>
+					<label for="clave-token">{ textos.CuentasTokensTokenDestino.T(ctx) }</label>
 					<input id="clave-token" type="password" name="token" autocomplete="off"/>
 				}
 				if vm.Stop.Confirmable() {
 					for _, path := range vm.Stop.Paths() {
 						<input type="hidden" name="secreto" value={ path }/>
 					}
-					<label class="marca-fila"><input type="checkbox" name="confirmo" value="1" required/> <span>Confirmo que se vean con esas claves dentro</span></label>
-					@ui.Button(ui.ButtonProps{Variant: "peligro", Label: "Confirmar y seguir", Type: "submit"})
+					<label class="marca-fila"><input type="checkbox" name="confirmo" value="1" required/> <span>{ textos.CuentasTokensConfirmoClaves.T(ctx) }</span></label>
+					@ui.Button(ui.ButtonProps{Variant: "peligro", Label: textos.CuentasTokensConfirmarSeguir.T(ctx), Type: "submit"})
 				} else {
-					@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Volver a comprobar", Type: "submit"})
+					@ui.Button(ui.ButtonProps{Variant: "secundario", Label: textos.CuentasTokensVolverComprobar.T(ctx), Type: "submit"})
 				}
-				<a href={ templ.SafeURL(vm.Back) }>Cancelar</a>
+				<a href={ templ.SafeURL(vm.Back) }>{ textos.ComunCancelar.T(ctx) }</a>
 			</form>
 		</div>
 	}

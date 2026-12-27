@@ -7,7 +7,6 @@ package accounts
 import (
 	"context"
 	"errors"
-	"fmt"
 	"strings"
 	"time"
 
@@ -16,11 +15,13 @@ import (
 
 	"jighub/internal/audit"
 	"jighub/internal/authz"
+	"jighub/internal/idioma"
 	"jighub/internal/miembros"
 	"jighub/internal/quota"
 	"jighub/internal/rls"
 	"jighub/internal/secret"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 const (
@@ -41,8 +42,8 @@ type LinkSpec struct {
 	AccessUntil *time.Time // solo en los de proyecto: cuándo caduca el acceso que da
 }
 
-// LinkGone responde a todo enlace que no vale, exista o no.
-const LinkGone = "Esa invitación no existe, ya se usó o venció."
+// errLinkGone responde a todo enlace que no vale, exista o no.
+var errLinkGone = errFijo(KindNotFound, textos.OrgCInvitacionNoVale)
 
 // linkHash es lo que se guarda de un enlace. El de un proyecto se resume con otro dominio: una versión anterior de jighub, que
 // no conoce project_id, no lo encuentra y no lo puede tomar por una invitación a la organización.
@@ -72,7 +73,7 @@ type Link struct {
 func FindLink(ctx context.Context, q store.Querier, hashes [][]byte, viewer uuid.UUID) (Link, error) {
 	var l Link
 	var err error
-	gone := notFound(LinkGone)
+	gone := errLinkGone
 	l.Inv, err = q.FindInvitation(ctx, hashes)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return l, gone
@@ -156,16 +157,16 @@ func (s *Service) CreateLink(ctx context.Context, c Caller, o store.Organization
 		return "", inv, err
 	}
 	if !c.Actor.IsHuman() { // quien abra el enlace entra: eso es dar acceso
-		return "", inv, forbidden("Un agente no crea enlaces de invitación, porque dan acceso a quien los abra: los crea una persona. Sí puede verlos y anularlos.")
+		return "", inv, errFijo(KindForbidden, textos.OrgCAgenteNoCreaEnlaces)
 	}
 	if !role.Valid() || role == authz.RoleOwner {
-		return "", inv, atField(invalid("Una invitación da lector, contribuidor o mantenedor; el dueño se nombra después."), badLinkRole)
+		return "", inv, atField(errFijo(KindInvalid, textos.OrgCInvitacionRoles), badLinkRole)
 	}
 	if uses < 1 || uses > MaxLinkUses {
-		return "", inv, atField(invalid("Un enlace admite de 1 a %d usos.", MaxLinkUses), badLinkUses)
+		return "", inv, atField(errCon1(KindInvalid, textos.OrgCEnlaceUsos, MaxLinkUses), badLinkUses)
 	}
 	if ttl < time.Hour || ttl > MaxLinkTTL {
-		return "", inv, atField(invalid("Un enlace vale entre una hora y 30 días."), badLinkHours)
+		return "", inv, atField(errFijo(KindInvalid, textos.OrgCEnlaceDura), badLinkHours)
 	}
 	if err := s.checkAccessDate(until, role); err != nil {
 		return "", inv, err
@@ -175,7 +176,7 @@ func (s *Service) CreateLink(ctx context.Context, c Caller, o store.Organization
 		if only, err := onlyOwnersInvite(rls.WithOrg(ctx, org), s.q, c.Actor, org); err != nil {
 			return "", inv, err
 		} else if only {
-			return "", inv, forbidden("En esta organización solo sus dueños crean enlaces de proyecto, porque dan acceso a gente de fuera. A un miembro dale el rol directamente.")
+			return "", inv, errFijo(KindForbidden, textos.OrgCEnlacesSoloDuenos)
 		}
 	}
 	token := secret.New("jh_inv_", 32)
@@ -189,7 +190,7 @@ func (s *Service) CreateLink(ctx context.Context, c Caller, o store.Organization
 			if cur, err := q.GetProjectByID(ctx, p.ID); err != nil {
 				return err
 			} else if cur.ArchivedAt.Valid {
-				return conflict("El proyecto está archivado: reábrelo antes de invitar.")
+				return errFijo(KindConflict, textos.OrgCArchivadoAntesInvitar)
 			}
 		}
 		if err := s.spendLink(ctx, q, c.Actor.Admin, by, org); err != nil {
@@ -230,8 +231,15 @@ func (s *Service) spendLink(ctx context.Context, q *store.Queries, admin bool, b
 	}
 	if len(pending) >= MaxPendingLinks {
 		free := pending[len(pending)-MaxPendingLinks].Time
-		return &Error{Kind: KindRate, Retry: max(free.Sub(s.now()), time.Minute), Msg: fmt.Sprintf("La organización ya tiene %d enlaces de invitación sin usar. "+
-			"Anula alguno, o espera: podrás crear otro el %s a las %s UTC.", MaxPendingLinks, free.UTC().Format("02/01"), free.UTC().Format("15:04"))}
+		e := errVisto(KindRate, func(ctx context.Context) string {
+			day := free.UTC().Format("02/01")
+			if idioma.Actual(ctx) != idioma.ES {
+				day = free.UTC().Format("Jan 2")
+			}
+			return textos.OrgCEnlacesPendientes.T(ctx, MaxPendingLinks, day, free.UTC().Format("15:04"))
+		})
+		e.Retry = max(free.Sub(s.now()), time.Minute)
+		return e
 	}
 	if admin {
 		return nil
@@ -278,7 +286,7 @@ func (s *Service) revokeLink(ctx context.Context, c Caller, org uuid.UUID, proje
 			return err
 		}
 		if n == 0 {
-			return notFound("Esa invitación ya no está pendiente.")
+			return errFijo(KindNotFound, textos.OrgCInvitacionNoPendiente)
 		}
 		return audit.Write(ctx, q, audit.Event{OrgID: &org, Action: audit.InvitationRevoked, ResourceKind: "invitation", ResourceID: id.String(), IP: c.IP}.By(c.Actor))
 	})
@@ -336,14 +344,16 @@ func (s *Service) AcceptInvitation(ctx context.Context, c Caller, token string) 
 			return err
 		}
 		if u.DisabledAt.Valid || u.DeletedAt.Valid {
-			return invalid("Esa cuenta está desactivada.")
+			return errFijo(KindInvalid, textos.OrgCCuentaDesactivada)
 		}
 		if cur, ok, err := linkHeld(ctx, q, l, u.ID); err != nil {
 			return err
 		} else if ok && l.Project == nil {
-			return conflict("Ya eres de %s (con el rol %s).", l.Org.Name, cur.Label())
+			name := l.Org.Name
+			return errVisto(KindConflict, func(ctx context.Context) string { return textos.OrgCYaEresDe.T(ctx, name, cur.LabelIn(ctx)) })
 		} else if ok && cur.AtLeast(authz.Role(l.Inv.Role)) {
-			return conflict("Ya tienes el rol %s en %s: la invitación no te lo cambia.", cur.Label(), l.Project.Name)
+			name := l.Project.Name
+			return errVisto(KindConflict, func(ctx context.Context) string { return textos.OrgCYaTienesElRol.T(ctx, cur.LabelIn(ctx), name) })
 		}
 		if err := s.meetsPolicy(ctx, q, l.Org, u); err != nil {
 			return err
@@ -388,7 +398,7 @@ func (s *Service) meetsPolicy(ctx context.Context, q *store.Queries, org store.O
 		if ok, err := q.HasStrongAuth(ctx, u.ID); err != nil {
 			return err
 		} else if !ok {
-			return forbidden("Esa organización exige verificación en dos pasos o una passkey: actívala en Ajustes, Seguridad, y vuelve a abrir el enlace.")
+			return errFijo(KindForbidden, textos.OrgCExigeDosPasos)
 		}
 	}
 	if !org.RequireSso {
@@ -402,7 +412,7 @@ func (s *Service) meetsPolicy(ctx context.Context, q *store.Queries, org store.O
 	if ok, err := authz.New(q).HasSSOSession(ctx, authz.ActorOf(u), org.ID); err != nil {
 		return err
 	} else if !ok {
-		return forbidden("Esa organización exige entrar con su inicio de sesión único (SSO): entra por él y vuelve a abrir el enlace.")
+		return errFijo(KindForbidden, textos.OrgCExigeSSO)
 	}
 	return nil
 }
@@ -417,7 +427,7 @@ func linkJoinable(ctx context.Context, q *store.Queries, gate JoinGate, l Link, 
 	}
 	// El bloqueo de la organización manda: el rol de un enlace no lo anula.
 	if _, err := q.GetOrgBlockOf(ctx, store.GetOrgBlockOfParams{OrgID: l.Org.ID, Roots: []uuid.UUID{user.ID}}); err == nil {
-		return forbidden("La organización bloqueó esta cuenta: la invitación no le da acceso.")
+		return errFijo(KindForbidden, textos.OrgCOrgBloqueoCuenta)
 	} else if !errors.Is(err, pgx.ErrNoRows) {
 		return err
 	}
@@ -425,7 +435,7 @@ func linkJoinable(ctx context.Context, q *store.Queries, gate JoinGate, l Link, 
 	if off, err := q.ScimDeactivatedForJoin(ctx, store.ScimDeactivatedForJoinParams{OrgID: l.Org.ID, UserID: user.ID}); err != nil {
 		return err
 	} else if off {
-		return forbidden("El proveedor de identidad de la organización dio de baja esta cuenta: la invitación no la devuelve. Tiene que reactivarla allí.")
+		return errFijo(KindForbidden, textos.OrgCProveedorDioDeBaja)
 	}
 	if gate != nil && l.Project == nil {
 		if err := gate.CheckJoin(ctx, q, l.Org.ID); err != nil {
@@ -449,7 +459,7 @@ func ClaimInvitation(ctx context.Context, q *store.Queries, gate JoinGate, l Lin
 		return err
 	}
 	if n == 0 {
-		return notFound(LinkGone)
+		return errLinkGone
 	}
 	return audit.Write(ctx, q, audit.Event{OrgID: &l.Org.ID, ActorID: user.ID, ActorKind: user.Kind, Action: audit.InvitationClaimed,
 		ResourceKind: "invitation", ResourceID: l.Inv.ID.String(), IP: ip, Detail: map[string]any{"rol": l.Inv.Role}})
@@ -471,14 +481,14 @@ func consumeLink(ctx context.Context, q *store.Queries, gate JoinGate, l Link, u
 	if first, err := q.AddInvitationUse(ctx, store.AddInvitationUseParams{InvitationID: l.Inv.ID, UserID: user.ID, OrgID: l.Org.ID}); err != nil {
 		return nil, err
 	} else if first == 0 {
-		return nil, conflict("Ya entraste con este enlace: pide otro.")
+		return nil, errFijo(KindConflict, textos.OrgCYaEntraste)
 	}
 	n, err := q.UseInvitation(ctx, store.UseInvitationParams{ID: l.Inv.ID, UsedBy: user.ID})
 	if err != nil {
 		return nil, err
 	}
 	if n == 0 {
-		return nil, notFound(LinkGone)
+		return nil, errLinkGone
 	}
 	detail := map[string]any{"rol": l.Inv.Role}
 	if l.Project == nil {

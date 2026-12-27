@@ -8,7 +8,7 @@ import (
 	"jighub/internal/udiff"
 )
 
-// FullName es como se nombra un proyecto fuera de sus propias páginas (avisos, «Para mirar», búsquedas, paleta):
+// FullName es como se nombra un proyecto fuera de sus propias páginas (avisos, «Avisos», búsquedas, paleta):
 // «organización/proyecto», para que dos «app» de dueños distintos no se confundan.
 func FullName(orgSlug, projectSlug string) string { return orgSlug + "/" + projectSlug }
 

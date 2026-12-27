@@ -41,7 +41,7 @@ func init() {
 			"ping", "projects", "log", "show", "diff", "cat", "tree", "blame", "why", "search", "events", "board", "queue",
 			"runs", "tests", "folders", "concerns", "verify_status", "approvals", "approval", "approval_policy", "zone_for",
 			"git_mirror", "git_index", "git_bundle", "markers", "trunks", "derivatives", "project_info", "stats", "cuts",
-			"notices", "usage", "freezes", "push_state", "trunk_blobs",
+			"notices", "usage", "freezes", "push_state", "trunk_blobs", "code_search",
 			// Solo se pide por el socket local: por red jigd la niega y jighub pregunta de otra forma (RunnerDenied).
 			"runner_revoked",
 		}},
@@ -78,7 +78,7 @@ func init() {
 func scopeFor(op, project string) (want string, person bool, err error) {
 	e, ok := opScopes[op]
 	if !ok {
-		return "", false, &Error{Op: op, Code: CodeOutdated, Message: "jighub no sabe qué permiso pide «" + op + "» y no la envía"}
+		return "", false, &Error{Op: op, Code: CodeOutdated, Message: "jighub no sabe qué permiso pide «" + op + "» y no la envía"} // idioma: no (error técnico)
 	}
 	person = e.by != byService
 	switch {
@@ -87,7 +87,7 @@ func scopeFor(op, project string) (want string, person bool, err error) {
 	case e.class == scope.Read:
 		want = scope.All(scope.Read)
 	case !scope.ValidProject(project):
-		return "", false, &Error{Op: op, Code: "InvalidArgument", Message: fmt.Sprintf("«%s» no es un nombre de proyecto que jigd admita", project)}
+		return "", false, &Error{Op: op, Code: "InvalidArgument", Message: fmt.Sprintf("«%s» no es un nombre de proyecto que jigd admita", project)} // idioma: no (error técnico)
 	default:
 		want = scope.Project(project, e.class)
 		if e.own != "" {

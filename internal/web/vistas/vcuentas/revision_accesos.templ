@@ -3,6 +3,7 @@ package vcuentas
 import (
 	"strconv"
 
+	"jighub/internal/textos"
 	"jighub/internal/web/ui"
 	"jighub/internal/web/vistas/vbase"
 )
@@ -10,18 +11,18 @@ import (
 templ AccessReviewView(vm AccessReviewVM) {
 	@ui.Shell(vbase.ShellProps(ctx, vm.Page, "")) {
 		<div class="pagina">
-			@vbase.OrgHeader(vm.OrgVM, "Revisión de accesos", "Cuentas y credenciales que llevan "+strconv.Itoa(vm.Review.Days)+" días o más sin usarse.")
+			@vbase.OrgHeader(vm.OrgVM, textos.CuentasEmpresaRevisionTitulo.T(ctx), textos.CuentasEmpresaRevisionDescripcion.T(ctx, vm.Review.Days))
 			if len(vm.Results) > 0 {
 				<section class="seccion" aria-labelledby="hecho-t">
-					<h2 id="hecho-t">Resultado</h2>
+					<h2 id="hecho-t">{ textos.CuentasEmpresaRevisionResultado.T(ctx) }</h2>
 					<ul>
 						for _, x := range vm.Results {
 							<li>
 								<span class="mono">{ x.Name }</span>
 								if x.Done {
-									retirado.
+									{ textos.CuentasEmpresaRevisionRetirado.T(ctx) }
 								} else {
-									{ x.Detail }
+									{ x.DetailIn(ctx) }
 								}
 							</li>
 						}
@@ -29,38 +30,38 @@ templ AccessReviewView(vm AccessReviewVM) {
 				</section>
 			}
 			<form method="get" action={ templ.SafeURL("/orgs/" + vm.Org.Slug + "/accesos/revision") } class="form form-ancho">
-				@ui.TextInput(ui.FieldProps{ID: "r-dias", Name: "dias", Type: "number", Label: "Días sin uso", Value: strconv.Itoa(vm.Review.Days), Hint: "De 30 a 365."})
+				@ui.TextInput(ui.FieldProps{ID: "r-dias", Name: "dias", Type: "number", Label: textos.CuentasEmpresaRevisionDias.T(ctx), Value: strconv.Itoa(vm.Review.Days), Hint: textos.CuentasEmpresaRevisionDiasRango.T(ctx)})
 				<div class="form-acciones">
-					@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Ver", Type: "submit"})
+					@ui.Button(ui.ButtonProps{Variant: "secundario", Label: textos.ComunVer.T(ctx), Type: "submit"})
 				</div>
 			</form>
-			<p class="mut">La fecha es el último uso que hay anotado: entrar en jighub, usar un token o una aplicación, o hacer algo en esta organización. <a href="/ayuda/revision-de-accesos">Qué cuenta como uso</a>.</p>
+			<p class="mut">{ textos.CuentasEmpresaRevisionFechaNota.T(ctx) } <a href="/ayuda/revision-de-accesos">{ textos.CuentasEmpresaRevisionQueCuenta.T(ctx) }</a>.</p>
 			if len(vm.Review.Accounts)+len(vm.Review.Credentials) == 0 {
-				@ui.EmptyState("No hay nada sin usar", "Todo lo que da acceso se usó o se dio dentro del plazo.", nil)
+				@ui.EmptyState(textos.CuentasEmpresaRevisionNadaSinUsar.T(ctx), textos.CuentasEmpresaRevisionNadaNota.T(ctx), nil)
 			} else {
 				<form method="post" action={ templ.SafeURL("/orgs/" + vm.Org.Slug + "/accesos/revision") }>
 					<input type="hidden" name="dias" value={ strconv.Itoa(vm.Review.Days) }/>
 					<div class="tabla-envoltura">
 						<table class="tabla">
 							<thead>
-								<tr><th scope="col">Retirar</th><th scope="col">Qué</th><th scope="col">Nombre</th><th scope="col">Último uso</th><th scope="col">Dado el</th></tr>
+								<tr><th scope="col">{ textos.CuentasEmpresaRevisionColRetirar.T(ctx) }</th><th scope="col">{ textos.CuentasEmpresaRevisionColQue.T(ctx) }</th><th scope="col">{ textos.ComunNombre.T(ctx) }</th><th scope="col">{ textos.CuentasEmpresaRevisionColUso.T(ctx) }</th><th scope="col">{ textos.CuentasEmpresaRevisionColDado.T(ctx) }</th></tr>
 							</thead>
 							<tbody>
 								for i, it := range vm.Review.Items() {
 									<tr>
 										<td>
 											if it.Blocked == "" {
-												<input type="checkbox" id={ "r-" + strconv.Itoa(i) } name="clave" value={ it.Key } aria-label={ "Retirar " + reviewName(it) }/>
+												<input type="checkbox" id={ "r-" + strconv.Itoa(i) } name="clave" value={ it.Key } aria-label={ textos.CuentasEmpresaRevisionRetirarA.T(ctx, reviewName(it)) }/>
 											}
 										</td>
-										<td>{ reviewWhat(it) }</td>
+										<td>{ reviewWhat(ctx, it) }</td>
 										<td>
 											<span class="mono">{ reviewName(it) }</span>
 											if it.Blocked != "" {
-												<small>{ it.Blocked }</small>
+												<small>{ it.BlockedIn(ctx) }</small>
 											}
 										</td>
-										<td>{ reviewLastUse(it) }</td>
+										<td>{ reviewLastUse(ctx, it) }</td>
 										<td>{ reviewGiven(it) }</td>
 									</tr>
 								}
@@ -68,24 +69,24 @@ templ AccessReviewView(vm AccessReviewVM) {
 						</table>
 					</div>
 					<div class="form-acciones">
-						@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Retirar lo marcado", Type: "submit"})
+						@ui.Button(ui.ButtonProps{Variant: "primario", Label: textos.CuentasEmpresaRevisionRetirarMarcado.T(ctx), Type: "submit"})
 					</div>
 				</form>
 			}
 			<section class="seccion" aria-labelledby="rec-t">
-				<h2 id="rec-t">Recordatorio</h2>
+				<h2 id="rec-t">{ textos.CuentasEmpresaRevisionRecordatorio.T(ctx) }</h2>
 				if vm.Review.Remind {
-					<p>Cada tres meses, si hay algo sin usar, los dueños reciben un aviso.</p>
+					<p>{ textos.CuentasEmpresaRevisionCadaTres.T(ctx) }</p>
 				} else {
-					<p>El recordatorio está apagado.</p>
+					<p>{ textos.CuentasEmpresaRevisionEstaApagado.T(ctx) }</p>
 				}
 				<form method="post" action={ templ.SafeURL("/orgs/" + vm.Org.Slug + "/accesos/recordatorio") }>
 					if vm.Review.Remind {
 						<input type="hidden" name="activo" value="no"/>
-						@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Apagar el recordatorio", Type: "submit"})
+						@ui.Button(ui.ButtonProps{Variant: "secundario", Label: textos.CuentasEmpresaRevisionApagar.T(ctx), Type: "submit"})
 					} else {
 						<input type="hidden" name="activo" value="si"/>
-						@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Encender el recordatorio", Type: "submit"})
+						@ui.Button(ui.ButtonProps{Variant: "secundario", Label: textos.CuentasEmpresaRevisionEncender.T(ctx), Type: "submit"})
 					}
 				</form>
 			</section>
@@ -96,22 +97,22 @@ templ AccessReviewView(vm AccessReviewVM) {
 templ AccessReviewConfirmView(vm AccessReviewVM) {
 	@ui.Shell(vbase.ShellProps(ctx, vm.Page, "")) {
 		<div class="pagina pagina-estrecha">
-			@vbase.OrgHeader(vm.OrgVM, "Confirmar", "Esto es lo que se va a retirar.")
+			@vbase.OrgHeader(vm.OrgVM, textos.ComunConfirmar.T(ctx), textos.CuentasEmpresaRevisionEsto.T(ctx))
 			<form method="post" action={ templ.SafeURL("/orgs/" + vm.Org.Slug + "/accesos/revision") }>
 				<input type="hidden" name="dias" value={ strconv.Itoa(vm.Review.Days) }/>
 				<input type="hidden" name="confirmar" value="si"/>
 				<ul>
 					for _, it := range vm.Selected {
 						<li>
-							{ reviewWhat(it) }: <span class="mono">{ reviewName(it) }</span>
+							{ reviewWhat(ctx, it) }: <span class="mono">{ reviewName(it) }</span>
 							<input type="hidden" name="clave" value={ it.Key }/>
 						</li>
 					}
 				</ul>
-				<p>Las cuentas salen de la organización con sus proyectos, lo de aquí en sus tokens y sus runners. Las credenciales dejan de valer. Volver a dar acceso es cosa de invitar o crear otra vez.</p>
+				<p>{ textos.CuentasEmpresaRevisionEfectos.T(ctx) }</p>
 				<div class="form-acciones">
-					@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Retirar", Type: "submit"})
-					@ui.LinkButton(ui.ButtonProps{Variant: "fantasma", Label: "Cancelar", Href: "/orgs/" + vm.Org.Slug + "/accesos/revision"})
+					@ui.Button(ui.ButtonProps{Variant: "primario", Label: textos.CuentasEmpresaRevisionRetirar.T(ctx), Type: "submit"})
+					@ui.LinkButton(ui.ButtonProps{Variant: "fantasma", Label: textos.ComunCancelar.T(ctx), Href: "/orgs/" + vm.Org.Slug + "/accesos/revision"})
 				</div>
 			</form>
 		</div>

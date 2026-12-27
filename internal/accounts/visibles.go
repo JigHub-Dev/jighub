@@ -3,15 +3,16 @@ package accounts
 import (
 	"context"
 	"errors"
-	"fmt"
 	"slices"
 	"strings"
 	"unicode"
 
 	"golang.org/x/text/unicode/norm"
 
+	"jighub/internal/idioma"
 	"jighub/internal/md"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // Los nombres cortos (cuentas, organizaciones, proyectos y equipos) solo admiten ASCII; los visibles, cualquier alfabeto, y ahí
@@ -95,19 +96,27 @@ func mixed(name string) bool {
 // Imitation dice, para enseñarlo, por qué un nombre puede pasar por otro: lleva caracteres que no se ven, mezcla alfabetos en
 // una palabra o, escrito con otro alfabeto, se lee como un nombre reservado. Vacío si no.
 func Imitation(name string) string {
+	if why, ok := imitation(name); ok {
+		return why.En(idioma.ES)
+	}
+	return ""
+}
+
+// imitation es Imitation con la razón en los dos idiomas.
+func imitation(name string) (idioma.Texto, bool) {
 	if _, hidden := md.CopyableText(name); hidden {
-		return "lleva caracteres que no se ven"
+		return textos.ComunidadGenteNombreInvisibles, true
 	}
 	if mixed(name) {
-		return "mezcla letras de varios alfabetos en una palabra"
+		return textos.ComunidadGenteNombreMezcla, true
 	}
 	// Con y sin los signos que parecen letras: «⍺dmin» los usa de letra y «аpi ×», de adorno.
 	for _, signs := range []bool{false, true} {
 		if reading, _, ok := asciiReading(name, signs); ok && skeletons[Skeleton(reading)] {
-			return "se lee como un nombre reservado"
+			return textos.ComunidadGenteNombreReservado, true
 		}
 	}
-	return ""
+	return idioma.Texto{}, false
 }
 
 // asciiReading es cómo se lee en ASCII un nombre escrito, entero o en parte, con caracteres que se les parecen: cuentan las
@@ -163,7 +172,7 @@ func Dubious(name string) string {
 		return why
 	}
 	if _, foreign, ok := asciiReading(name, false); ok && foreign {
-		return "usa letras de otro alfabeto que parecen latinas"
+		return textos.ComunidadGenteNombreOtroAlfabeto.En(idioma.ES)
 	}
 	return ""
 }
@@ -172,8 +181,10 @@ func Dubious(name string) string {
 // como el nombre de una cuenta u organización que ya existe. own son los nombres de cuenta u organización propios, que sí puede
 // repetir. El rechazo es un *Error; cualquier otro fallo es de la base.
 func CheckVisibleName(ctx context.Context, q store.Querier, name string, own ...string) error {
-	if why := Imitation(name); why != "" {
-		return &Error{Kind: KindInvalid, Reason: HandleReserved, Msg: fmt.Sprintf("El nombre «%s» %s. Elige otro.", name, why)}
+	if why, ok := imitation(name); ok {
+		e := errVisto(KindInvalid, func(ctx context.Context) string { return textos.OrgFNameRejected.T(ctx, name, why.T(ctx)) })
+		e.Reason = HandleReserved
+		return e
 	}
 	reading, foreign, ok := asciiReading(name, false)
 	if !ok || !foreign {
@@ -188,7 +199,9 @@ func CheckVisibleName(ctx context.Context, q store.Querier, name string, own ...
 		return err
 	}
 	if taken {
-		return &Error{Kind: KindConflict, Reason: HandleTaken, Msg: fmt.Sprintf("El nombre «%s» se lee como el de una cuenta u organización que ya existe. Elige otro.", name)}
+		e := errCon1(KindConflict, textos.OrgFNameLookalike, name)
+		e.Reason = HandleTaken
+		return e
 	}
 	return nil
 }

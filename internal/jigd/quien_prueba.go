@@ -9,22 +9,22 @@ import (
 )
 
 // NadiePrueba es lo que se dice, en toda la web, con PruebasNadie.
-const NadiePrueba = "Nadie prueba los cambios de este proyecto todavía."
+const NadiePrueba = "Nadie prueba los cambios de este proyecto todavía." // idioma: no (la web usa textos)
 
 // SinRunner es lo que se dice cuando la verificación está encendida y no hay ningún runner: aquí conectar uno sí lo arregla.
-const SinRunner = "Sin probar, no hay ningún runner conectado."
+const SinRunner = "Sin probar, no hay ningún runner conectado." // idioma: no (la web usa textos)
 
 // QueEsVerde explica el verde a quien llega de nuevo.
-const QueEsVerde = "«Verde» es el último cambio del tronco que pasó las pruebas."
+const QueEsVerde = "«Verde» es el último cambio del tronco que pasó las pruebas." // idioma: no (la web usa textos)
 
 // SinMaquinas sustituye a SinRunner donde desde esta instalación todavía no se puede conectar ninguna máquina.
-const SinMaquinas = "Sin probar: aquí todavía no se pueden conectar máquinas de pruebas. " + QueEsVerde
+const SinMaquinas = "Sin probar: aquí todavía no se pueden conectar máquinas de pruebas. " + QueEsVerde // idioma: no (la web usa textos)
 
 // SinVerificacion es lo que se dice de un cambio cuando el proyecto no tiene la verificación encendida.
-const SinVerificacion = "Sin probar: el proyecto no tiene la verificación encendida en su jig.toml."
+const SinVerificacion = "Sin probar: el proyecto no tiene la verificación encendida en su jig.toml." // idioma: no (la web usa textos)
 
 // ProbaraAlConectar es lo que se dice con PruebasAlConectar. No promete cuándo.
-const ProbaraAlConectar = "Se probará cuando se conecte la máquina que prueba este proyecto."
+const ProbaraAlConectar = "Se probará cuando se conecte la máquina que prueba este proyecto." // idioma: no (la web usa textos)
 
 // Pruebas dice quién va a probar lo que entra en un proyecto. La web solo promete «el servidor la prueba y, si falla, la
 // revierte» con PruebasSolas.
@@ -65,7 +65,7 @@ func QuienPrueba(ctx context.Context, v VerifyStatus, err error, m Maquinas, pro
 		v.CanRun == nil && v.Untested != nil
 	if ahoraNadie {
 		// El registro es de la organización del proyecto y quien mira puede no ser de ella: solo sale un sí o un no.
-		vista, err := m.ProjectHasRecentRunner(rls.Maintenance(ctx, "¿hay una máquina que pruebe este proyecto?"), project)
+		vista, err := m.ProjectHasRecentRunner(rls.Maintenance(ctx, "¿hay una máquina que pruebe este proyecto?"), project) // idioma: no (etiqueta interna de la base)
 		switch {
 		case err != nil:
 			return PruebasNoSeSabe

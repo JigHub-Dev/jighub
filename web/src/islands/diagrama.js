@@ -1,6 +1,8 @@
 // Gestor de los diagramas Mermaid. Cada uno se dibuja en un marco aislado con su propia CSP (internal/web/marco.go), que se
 // crea cuando el diagrama se acerca a la vista. Hasta que el marco devuelve su alto, y si algo falla, se lee el texto del
 // bloque; una vez dibujado, el texto queda en un desplegable.
+import { tx } from '../js/idioma.js'
+
 const MARCO = '/static/marco/diagrama'
 const ESPERA_MS = 30000
 const ALTO_MAXIMO = 6000
@@ -40,7 +42,7 @@ const muestra = (marco, alto) => {
   const desplegable = document.createElement('details')
   desplegable.className = 'diagrama-texto'
   const resumen = document.createElement('summary')
-  resumen.textContent = 'Ver el texto del diagrama'
+  resumen.textContent = tx('Show the diagram source', 'Ver el texto del diagrama')
   desplegable.append(resumen, bloqueDe(figura))
   figura.append(desplegable)
 }
@@ -52,7 +54,7 @@ const falla = (marco) => {
   marco.remove()
   const nota = document.createElement('p')
   nota.className = 'diagrama-fallo'
-  nota.textContent = 'No se pudo dibujar el diagrama. Este es su texto.'
+  nota.textContent = tx('The diagram couldn’t be drawn. Here’s its source.', 'No se pudo dibujar el diagrama. Este es su texto.')
   const desplegable = figura.querySelector('.diagrama-texto')
   const bloque = bloqueDe(figura)
   desplegable?.remove()
@@ -64,7 +66,7 @@ const crea = (figura) => {
   marco.className = 'diagrama-marco'
   marco.setAttribute('sandbox', 'allow-scripts')
   marco.referrerPolicy = 'no-referrer'
-  marco.title = 'Diagrama (mermaid). Su texto está debajo.'
+  marco.title = tx('Diagram (mermaid). Its source is below.', 'Diagrama (mermaid). Su texto está debajo.')
   marco.src = MARCO
   marco.jh = { figura, texto: figura.querySelector('code.language-mermaid').textContent, reloj: setTimeout(() => falla(marco), ESPERA_MS) }
   figura.querySelector('figcaption')?.after(marco)

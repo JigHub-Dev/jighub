@@ -124,3 +124,8 @@ h2 { margin: 0; font: 400 clamp(34px, 4vw, 58px)/1.06 var(--titulo); letter-spac
   .cierre { padding: 112px 16px 0 }
   .pie { padding-inline: 16px }
 }
+
+/* selector de idioma */
+.pie .tema-modo { display: flex; gap: 4px }
+.pie .tema-modo button { min-width: 44px; min-height: 44px; padding: 0 8px; border: 0; border-radius: 4px; background: transparent; color: var(--letra-2); font: inherit; cursor: pointer }
+.pie .tema-modo button[aria-current='true'] { color: var(--letra); text-decoration: underline; text-underline-offset: 4px }

@@ -1,16 +1,15 @@
 package vcuentas
 
 import (
-	"strconv"
-
 	"jighub/internal/authz"
+	"jighub/internal/textos"
 	"jighub/internal/web/ui"
 	"jighub/internal/web/vistas/vbase"
 )
 
 templ customPermChecks(perms []vbase.CustomPermOpt) {
 	<fieldset>
-		<legend>Además puede</legend>
+		<legend>{ textos.CuentasEmpresaRolesAdemas.T(ctx) }</legend>
 		for _, p := range perms {
 			<label class="opcion">
 				<input type="checkbox" name="permiso" value={ p.Action } checked?={ p.Checked }/>
@@ -23,15 +22,14 @@ templ customPermChecks(perms []vbase.CustomPermOpt) {
 templ OrgRolesPage(vm OrgRolesVM) {
 	@ui.Shell(vbase.ShellProps(ctx, vm.Page, "")) {
 		<div class="pagina">
-			@vbase.OrgHeader(vm.OrgVM, "Roles propios", "Un rol de serie más algunos permisos sueltos, para ponerlo en los proyectos.")
+			@vbase.OrgHeader(vm.OrgVM, textos.CuentasEmpresaRolesTitulo.T(ctx), textos.CuentasEmpresaRolesDescripcion.T(ctx))
 			<section class="seccion" aria-labelledby="rp-t">
-				<h2 id="rp-t">Roles de la organización</h2>
+				<h2 id="rp-t">{ textos.CuentasEmpresaRolesDeOrg.T(ctx) }</h2>
 				<p class="mut">
-					Se ponen en cada proyecto, en sus ajustes de acceso, a una persona, un agente o un equipo. Nunca dan lo del dueño
-					ni lo que solo decide una persona, y un agente no pasa de lo que puede quien responde por él.
+					{ textos.CuentasEmpresaRolesNota.T(ctx) }
 				</p>
 				if len(vm.Items) == 0 {
-					<p class="mut">Todavía no hay ninguno.</p>
+					<p class="mut">{ textos.CuentasEmpresaRolesNinguno.T(ctx) }</p>
 				}
 				<ul class="filas" role="list">
 					for _, x := range vm.Items {
@@ -39,23 +37,23 @@ templ OrgRolesPage(vm OrgRolesVM) {
 							<div class="fila-id">
 								<div>
 									<b>{ x.Name }</b>
-									<small>{ x.Summary() }</small>
-									<small>Accesos que lo tienen: { strconv.Itoa(x.Holders) }</small>
+									<small>{ x.Summary(ctx) }</small>
+									<small>{ textos.CuentasEmpresaRolesAccesos.T(ctx, x.Holders) }</small>
 								</div>
 							</div>
 							if vm.CanEdit {
 								<details class="editor">
-									<summary>Cambiar o borrar</summary>
+									<summary>{ textos.CuentasEmpresaRolesCambiar.T(ctx) }</summary>
 									<form class="form form-ancho" method="post" action={ templ.SafeURL("/orgs/" + vm.Org.Slug + "/roles/" + x.ID + "/editar") }>
 										<input type="hidden" name="base" value={ string(x.Base) }/>
-										@ui.TextInput(ui.FieldProps{ID: "rp-nombre-" + x.ID, Name: "nombre", Label: "Nombre", Value: x.Name, Required: true, Autocomplete: "off"})
+										@ui.TextInput(ui.FieldProps{ID: "rp-nombre-" + x.ID, Name: "nombre", Label: textos.ComunNombre.T(ctx), Value: x.Name, Required: true, Autocomplete: "off"})
 										@customPermChecks(x.Perms)
 										<div class="form-acciones">
-											@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Guardar", Type: "submit", Small: true, Attrs: templ.Attributes{"aria-label": "Guardar " + x.Name}})
+											@ui.Button(ui.ButtonProps{Variant: "secundario", Label: textos.ComunGuardar.T(ctx), Type: "submit", Small: true, Attrs: templ.Attributes{"aria-label": textos.CuentasEmpresaRolesGuardar.T(ctx, x.Name)}})
 										</div>
 									</form>
 									<form method="post" action={ templ.SafeURL("/orgs/" + vm.Org.Slug + "/roles/" + x.ID + "/borrar") }>
-										@ui.Button(ui.ButtonProps{Variant: "peligro", Label: "Borrar " + x.Name, Type: "submit", Small: true, Attrs: templ.Attributes{"hx-confirm": "Quien lo tiene queda con el rol de base. ¿Borrarlo?"}})
+										@ui.Button(ui.ButtonProps{Variant: "peligro", Label: textos.CuentasEmpresaBorrarNombre.T(ctx, x.Name), Type: "submit", Small: true, Attrs: templ.Attributes{"hx-confirm": textos.CuentasEmpresaRolesBorrarSeguro.T(ctx)}})
 									</form>
 								</details>
 							}
@@ -65,21 +63,21 @@ templ OrgRolesPage(vm OrgRolesVM) {
 			</section>
 			if vm.CanEdit {
 				<section class="seccion" aria-labelledby="rp-nuevo-t">
-					<h2 id="rp-nuevo-t">Crear un rol</h2>
-					<p class="mut">La base no se puede cambiar después. Con base Contribuidor solo cuenta lo que Contribuidor no tiene ya.</p>
+					<h2 id="rp-nuevo-t">{ textos.CuentasEmpresaRolesCrearTitulo.T(ctx) }</h2>
+					<p class="mut">{ textos.CuentasEmpresaRolesBaseNota.T(ctx) }</p>
 					<form class="form form-ancho" method="post" action={ templ.SafeURL("/orgs/" + vm.Org.Slug + "/roles") }>
-						@ui.TextInput(ui.FieldProps{ID: "rp-nombre", Name: "nombre", Label: "Nombre", Placeholder: "Revisor", Required: true, Autocomplete: "off"})
-						@ui.Field(ui.FieldProps{ID: "rp-base", Label: "Base"}) {
+						@ui.TextInput(ui.FieldProps{ID: "rp-nombre", Name: "nombre", Label: textos.ComunNombre.T(ctx), Placeholder: textos.CuentasEmpresaRolesEjemplo.T(ctx), Required: true, Autocomplete: "off"})
+						@ui.Field(ui.FieldProps{ID: "rp-base", Label: textos.CuentasEmpresaRolesBase.T(ctx)}) {
 							@vbase.RoleSelect("rp-base", "base", authz.RoleReader, []authz.Role{authz.RoleReader, authz.RoleContributor})
 						}
 						@customPermChecks(vm.New)
 						<div class="form-acciones">
-							@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Crear rol", Type: "submit"})
+							@ui.Button(ui.ButtonProps{Variant: "primario", Label: textos.CuentasEmpresaRolesCrear.T(ctx), Type: "submit"})
 						</div>
 					</form>
 				</section>
 			} else {
-				<p class="mut">Los crea y los cambia un dueño de la organización.</p>
+				<p class="mut">{ textos.CuentasEmpresaRolesSoloDueno.T(ctx) }</p>
 			}
 		</div>
 	}
@@ -89,41 +87,41 @@ templ OrgRolesPage(vm OrgRolesVM) {
 templ projCustomRoleForms(vm vbase.ProjectSettingsVM) {
 	if vm.CanAccess && len(vm.CustomRoles) > 0 {
 		<section class="seccion" aria-labelledby="acc-rp-t">
-			<h2 id="acc-rp-t">Poner un rol propio</h2>
+			<h2 id="acc-rp-t">{ textos.CuentasEmpresaRolesPoner.T(ctx) }</h2>
 			<ul class="filas" role="list">
 				for _, r := range vm.CustomRoles {
 					<li class="fila">
 						<div class="fila-id">
 							<div>
 								<b>{ r.Name }</b>
-								<small>{ r.Summary() }</small>
+								<small>{ r.Summary(ctx) }</small>
 							</div>
 						</div>
 					</li>
 				}
 			</ul>
-			<p class="mut">Darle después un rol de serie a la misma cuenta o equipo le quita el propio.</p>
+			<p class="mut">{ textos.CuentasEmpresaRolesDarDespues.T(ctx) }</p>
 			<form class="en-linea" method="post" action={ templ.SafeURL(vm.Ref.Base() + "/ajustes/acceso/rol-propio") } novalidate>
-				@ui.TextInput(ui.FieldProps{ID: "acc-rp-usuario", Name: "usuario", Label: "Usuario", Required: true, Placeholder: "ana o claude-revisor"})
-				@ui.Field(ui.FieldProps{ID: "acc-rp-rol", Label: "Rol propio"}) {
+				@ui.TextInput(ui.FieldProps{ID: "acc-rp-usuario", Name: "usuario", Label: textos.CuentasEmpresaRolesUsuario.T(ctx), Required: true, Placeholder: textos.CuentasEmpresaRolesUsuarioEj.T(ctx)})
+				@ui.Field(ui.FieldProps{ID: "acc-rp-rol", Label: textos.CuentasEmpresaRolesPropio.T(ctx)}) {
 					@customRoleSelect("acc-rp-rol", vm.CustomRoles)
 				}
-				@ui.TextInput(ui.FieldProps{ID: "acc-rp-caduca", Name: "caduca", Type: "date", Label: "Caduca el", Optional: true})
-				@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Poner a la cuenta", Type: "submit"})
+				@ui.TextInput(ui.FieldProps{ID: "acc-rp-caduca", Name: "caduca", Type: "date", Label: textos.CuentasEmpresaPedirCaducaEl.T(ctx), Optional: true})
+				@ui.Button(ui.ButtonProps{Variant: "primario", Label: textos.CuentasEmpresaRolesPonerCuenta.T(ctx), Type: "submit"})
 			</form>
 			if len(vm.Teams) > 0 {
 				<form class="en-linea" method="post" action={ templ.SafeURL(vm.Ref.Base() + "/ajustes/acceso/rol-propio") } novalidate>
-					@ui.Field(ui.FieldProps{ID: "acc-rp-equipo", Label: "Equipo"}) {
+					@ui.Field(ui.FieldProps{ID: "acc-rp-equipo", Label: textos.CuentasEmpresaRolesEquipo.T(ctx)}) {
 						<select class="entrada" id="acc-rp-equipo" name="equipo">
 							for _, t := range vm.Teams {
 								<option value={ t.ID.String() }>{ t.Name }</option>
 							}
 						</select>
 					}
-					@ui.Field(ui.FieldProps{ID: "acc-rp-eq-rol", Label: "Rol propio"}) {
+					@ui.Field(ui.FieldProps{ID: "acc-rp-eq-rol", Label: textos.CuentasEmpresaRolesPropio.T(ctx)}) {
 						@customRoleSelect("acc-rp-eq-rol", vm.CustomRoles)
 					}
-					@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Poner al equipo", Type: "submit"})
+					@ui.Button(ui.ButtonProps{Variant: "primario", Label: textos.CuentasEmpresaRolesPonerEquipo.T(ctx), Type: "submit"})
 				</form>
 			}
 		</section>

@@ -47,7 +47,7 @@ func (s *Service) trash(ctx context.Context, p store.Project, pkg Package, versi
 	err = tx.QueryRow(ctx, `SELECT id, trashed_at IS NOT NULL FROM package_versions
 		WHERE package_id = $1 AND version = $2 AND retracted_at IS NULL FOR UPDATE`, pkg.ID, version).Scan(&d.Version, &already)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return fail(404, "not_found", "No hay una versión vigente %s.", clip(version))
+		return fail(404, "not_found", "No hay una versión vigente %s.", clip(version)) // idioma: no, va al cliente de paquetes
 	}
 	if err != nil || already {
 		return err
@@ -60,7 +60,7 @@ func (s *Service) trash(ctx context.Context, p store.Project, pkg Package, versi
 		return err
 	}
 	// Sin otra que ofrecer, `latest` se queda donde está: quien instala sin número no se queda sin nada.
-	if best, ok := newest(pkg.Format, left); ok {
+	if best, ok := newest(pkg.Format, left); ok && formats[pkg.Format].autoLatest {
 		res, err := tx.Exec(ctx, `UPDATE package_tags SET version_id = $3 WHERE package_id = $1 AND version_id = $2 AND tag = 'latest'`, pkg.ID, d.Version, best)
 		if err != nil {
 			return err
@@ -87,6 +87,28 @@ func (s *Service) trash(ctx context.Context, p store.Project, pkg Package, versi
 		s.OnRetract(ctx, p, pkg, version, by)
 	}
 	return nil
+}
+
+// Trash manda una versión a la papelera y Untrash la saca: lo que hacen `cargo yank` y `yank --undo`. Quién puede lo
+// comprueba quien llama.
+func (s *Service) Trash(ctx context.Context, p store.Project, pkg Package, version, by string) error {
+	defer s.lock(pkg.OrgID, pkg.Format, pkg.Name)()
+	return s.drop(ctx, p, pkg, version, by, false)
+}
+
+// Untrash no hace nada con una versión que no está en la papelera.
+func (s *Service) Untrash(ctx context.Context, p store.Project, pkg Package, version string) error {
+	var entry uuid.UUID
+	err := s.db.QueryRow(ctx, `SELECT t.id FROM trash_entries t JOIN package_versions v ON t.data->>'version_id' = v.id::text
+		WHERE t.project_id = $1 AND t.kind = $2 AND v.package_id = $3 AND v.version = $4`,
+		p.ID, string(papelera.PackageVersion), pkg.ID, version).Scan(&entry)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	return s.Restore(ctx, p, entry)
 }
 
 // trashedEntry es la versión de una entrada de la papelera de ese proyecto, con su paquete.

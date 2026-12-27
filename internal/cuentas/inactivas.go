@@ -60,7 +60,7 @@ func Clasificar(people []Persona, duenas map[uuid.UUID]bool, ahora time.Time, di
 
 // unicasDuenas son las cuentas que son la única dueña activa de una organización que no es su espacio personal.
 func unicasDuenas(ctx context.Context, pool *pgxpool.Pool) (map[uuid.UUID]bool, error) {
-	ctx = rls.Maintenance(ctx, "cuentas que dirigen solas una organización")
+	ctx = rls.Maintenance(ctx, "cuentas que dirigen solas una organización") // idioma: no
 	rows, err := pool.Query(ctx, `SELECT DISTINCT m.user_id FROM org_members m
 		JOIN users u ON u.id = m.user_id AND u.disabled_at IS NULL AND u.kind = 'person'
 		WHERE m.role = 'owner'

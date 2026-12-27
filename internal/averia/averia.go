@@ -36,16 +36,16 @@ func Nota(applied string, r *Retry) string {
 	if applied == "" || r == nil {
 		return ""
 	}
-	s := "Puede que sí se haya aplicado."
+	s := "Puede que sí se haya aplicado." // idioma: no
 	if applied == No {
-		s = "No se aplicó nada."
+		s = "No se aplicó nada." // idioma: no
 	}
 	if !r.Safe {
-		return s + " Antes de repetirlo, comprueba si se hizo: a ciegas puede quedar dos veces."
+		return s + " Antes de repetirlo, comprueba si se hizo: a ciegas puede quedar dos veces." // idioma: no
 	}
-	s += " Es seguro repetirlo"
+	s += " Es seguro repetirlo" // idioma: no
 	if r.IdempotencyKey != "" {
-		s += " con la misma clave de idempotencia (" + r.IdempotencyKey + ")"
+		s += " con la misma clave de idempotencia (" + r.IdempotencyKey + ")" // idioma: no
 	}
 	if r.AfterSeconds > 0 {
 		s += " pasados " + strconv.Itoa(r.AfterSeconds) + " s"
@@ -66,7 +66,7 @@ var nothingDone = map[string]bool{"server_busy": true, "busy": true, "disk_full"
 // noTime son los que no se arreglan solos esperando unos segundos.
 var noTime = map[string]bool{"disk_full": true, "installation_full": true}
 
-const generic = "Es un fallo de jighub, no tuyo. Si vuelve a pasar, avisa a quien administra esta instalación y dale el identificador de la petición."
+const generic = "Es un fallo de jighub, no tuyo. Si vuelve a pasar, avisa a quien administra esta instalación y dale el identificador de la petición." // idioma: no
 
 // maxHeld es lo más que se guarda de una respuesta de fallo.
 const maxHeld = 1 << 20
@@ -193,7 +193,7 @@ func (w *writer) finish() {
 		level = slog.LevelWarn
 	}
 	slog.Log(w.r.Context(), level, "respuesta de fallo nuestro", "método", obs.Method(w.r.Method), "ruta", w.r.URL.Path,
-		"código", w.status, "error_code", code, "aplicado", applied)
+		"código", w.status, "error_code", code, "aplicado", applied) // idioma: no
 	w.ResponseWriter.WriteHeader(w.status)
 	if w.r.Method != http.MethodHead {
 		_, _ = w.ResponseWriter.Write(body)

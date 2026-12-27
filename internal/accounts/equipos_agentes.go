@@ -10,6 +10,7 @@ import (
 	"jighub/internal/audit"
 	"jighub/internal/authz"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // Un agente no gana ni da poder: un equipo da accesos, así que a quién entra lo decide una persona. Un agente pide que se
@@ -24,9 +25,9 @@ const (
 )
 
 var (
-	errAgentNoAdd    = forbidden("Un agente no suma a nadie a un equipo, porque un equipo da accesos: pide que se sume y lo acepta una persona.")
-	errAgentNoAccept = forbidden("Un agente no acepta peticiones de equipo: lo hace una persona.")
-	errAgentNotMine  = forbidden("Un agente solo quita o retira lo que pidió él: lo demás lo hace una persona.")
+	errAgentNoAdd    = errFijo(KindForbidden, textos.OrgCAgenteNoSuma)
+	errAgentNoAccept = errFijo(KindForbidden, textos.OrgCAgenteNoAcepta)
+	errAgentNotMine  = errFijo(KindForbidden, textos.OrgCAgenteSoloLoSuyo)
 )
 
 // TeamAsk es una petición de sumar a alguien recién apuntada por otra cuenta.
@@ -54,7 +55,7 @@ func (s *Service) RequestTeamMember(ctx context.Context, c Caller, org store.Org
 			return err
 		}
 		if _, err := q.GetOrgMemberRole(ctx, store.GetOrgMemberRoleParams{OrgID: org.ID, UserID: u.ID}); errors.Is(err, pgx.ErrNoRows) {
-			return invalid("@%s no es de la organización: súmalo primero como miembro.", u.Handle)
+			return errCon1(KindInvalid, textos.OrgCNoEsDeLaOrgSumalo, u.Handle)
 		} else if err != nil {
 			return err
 		}
@@ -64,7 +65,7 @@ func (s *Service) RequestTeamMember(ctx context.Context, c Caller, org store.Org
 		if in, err := q.IsTeamMember(ctx, store.IsTeamMemberParams{TeamID: teamID, UserID: u.ID}); err != nil {
 			return err
 		} else if in {
-			return conflict("@%s ya está en ese equipo.", u.Handle)
+			return errCon1(KindConflict, textos.OrgCYaEnEseEquipo, u.Handle)
 		}
 		if fed, err := providerFills(ctx, q, org.ID, teamID); err != nil {
 			return err
@@ -72,7 +73,7 @@ func (s *Service) RequestTeamMember(ctx context.Context, c Caller, org store.Org
 			return errTeamFedNoChange
 		}
 		if _, err := q.GetPendingTeamJoinRequest(ctx, store.GetPendingTeamJoinRequestParams{TeamID: teamID, UserID: u.ID}); err == nil {
-			return conflict("Ya hay una petición pendiente para que @%s entre en ese equipo.", u.Handle)
+			return errCon1(KindConflict, textos.OrgCPeticionPendienteDe, u.Handle)
 		} else if !errors.Is(err, pgx.ErrNoRows) {
 			return err
 		}
@@ -82,14 +83,14 @@ func (s *Service) RequestTeamMember(ctx context.Context, c Caller, org store.Org
 			return err
 		}
 		if n.Pending >= MaxTeamAsksPending {
-			return invalid("Tienes %d peticiones de equipo sin contestar, que es el tope: retira alguna o espera la respuesta.", n.Pending)
+			return errCon1(KindInvalid, textos.OrgCTopePeticionesOtros, int64(n.Pending))
 		}
 		if n.Today >= MaxTeamAsksPerDay {
 			oldest, err := q.OldestTeamAskBySince(ctx, store.OldestTeamAskBySinceParams{OrgID: org.ID, RequestedBy: by})
 			if err != nil {
 				return err
 			}
-			return dayLimit(oldest.Time, s.now(), "Llegaste al máximo de %d peticiones para sumar gente a equipos en 24 horas (cuentan las retiradas y las contestadas).", MaxTeamAsksPerDay)
+			return dayLimitVisto(oldest.Time, s.now(), func(ctx context.Context) string { return textos.OrgCMaxPeticionesSumar.T(ctx, MaxTeamAsksPerDay) })
 		}
 		if _, err := q.CreateTeamMemberRequest(ctx, store.CreateTeamMemberRequestParams{OrgID: org.ID, TeamID: teamID, UserID: u.ID, RequestedBy: by}); err != nil {
 			return err

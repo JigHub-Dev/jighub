@@ -34,7 +34,7 @@ func encrypt(plain, uaPublic, auth []byte) ([]byte, error) {
 // encryptWith es encrypt con la sal y el par del emisor dados: la prueba con el vector de la RFC los fija.
 func encryptWith(plain, uaPublic, auth, salt []byte, sender *ecdh.PrivateKey) ([]byte, error) {
 	if len(plain) > maxPayload {
-		return nil, errors.New("push: la carga no cabe en un aviso")
+		return nil, errors.New("push: la carga no cabe en un aviso") // idioma: no
 	}
 	ua, err := ecdh.P256().NewPublicKey(uaPublic)
 	if err != nil {

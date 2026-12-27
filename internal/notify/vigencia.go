@@ -24,7 +24,7 @@ func (m *Mailer) sigueEnPie(ctx context.Context, readers *Reader, user uuid.UUID
 	case KindAccess:
 		dest, _ := strings.CutPrefix(e.subject, "acceso ")
 		kind, rest, _ = strings.Cut(dest, ":")
-	case KindAppRequest, KindVisibility: // el de un tablero es «tablero:organización:número»
+	case KindAppRequest, KindVisibility:
 		kind, rest, _ = strings.Cut(e.subject, ":")
 	default:
 		return true, nil
@@ -41,7 +41,9 @@ func (m *Mailer) sigueEnPie(ctx context.Context, readers *Reader, user uuid.UUID
 		_, err = m.Q.GetOrgMemberRole(ctx, store.GetOrgMemberRoleParams{OrgID: id, UserID: user})
 	case "duenos":
 		_, err = m.Q.GetOwnerOffer(ctx, store.GetOwnerOfferParams{OrgID: id, UserID: user})
-	case "solicitud-app", "tablero":
+	case "tablero": // de antes: ya no hay a dónde llevar, así que no sale por correo
+		return false, nil
+	case "solicitud-app":
 		role, rerr := m.Q.GetOrgMemberRole(ctx, store.GetOrgMemberRoleParams{OrgID: id, UserID: user})
 		if rerr == nil {
 			return role == "owner", nil

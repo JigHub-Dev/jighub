@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"jighub/internal/symbols"
+	"jighub/internal/textos"
 )
 
 // jsPkg es lo que se lee de un package.json.
@@ -86,7 +87,7 @@ func jsOrigin(o *Origin, pkgs []jsPkg, defSrc string, read func(string) string) 
 	named := slices.DeleteFunc(slices.Clone(pkgs), func(p jsPkg) bool { return p.Name == "" })
 	pkg, found := nearest(o.Path, named, func(p jsPkg) string { return p.Path })
 	if !found {
-		return "No hay un package.json con nombre encima de su carpeta: otro proyecto no puede importarlo como paquete."
+		return o.no(textos.CodigoBuscaNoteJsNoPackage)
 	}
 	o.Package, o.Dist = pkg.Name, pkg.Name
 	dir := path.Dir(pkg.Path)
@@ -111,7 +112,7 @@ func jsOrigin(o *Origin, pkgs []jsPkg, defSrc string, read func(string) string) 
 	case regexp.MustCompile(`(\bexport\s*\{|module\.exports\s*=\s*\{)[^}]*\b` + name + `\b`).MatchString(masked):
 	case regexp.MustCompile(`\b(module\.)?exports\.` + name + `\b`).MatchString(masked):
 	default:
-		o.Doubt = append(o.Doubt, "en su archivo no se ve que se exporte")
+		o.Doubt = append(o.Doubt, dice(textos.CodigoBuscaDoubtJsNotExported))
 	}
 
 	// Subrutas: el archivo tal cual, sin /index y sin la carpeta de fuentes.
@@ -327,7 +328,7 @@ func jsUses(o *Origin, pkgs []jsPkg, file, raw string) (File, bool) {
 				return
 			}
 			if len(lines) > 0 && !exact {
-				res.doubt("importa «" + s.spec + "», y no consta que desde ahí se publique este nombre")
+				res.doubt(dice1(textos.CodigoBuscaDoubtImports, s.spec))
 			}
 			res.maybe = append(res.maybe, lines...)
 		}
@@ -363,7 +364,7 @@ func jsUses(o *Origin, pkgs []jsPkg, file, raw string) (File, bool) {
 	}
 	if o.Member {
 		res.maybe = append(res.maybe, members(masked, o.Name, spans)...)
-		res.doubt("es un método: sin analizar tipos no se sabe sobre qué valor se llama")
+		res.doubt(dice(textos.CodigoBuscaDoubtMethodCall))
 	}
 	// La dependencia puede estar en el package.json del archivo o en el de una carpeta de encima (espacios de trabajo).
 	declared := ""
@@ -374,7 +375,7 @@ func jsUses(o *Origin, pkgs []jsPkg, file, raw string) (File, bool) {
 		if v, ok := p.Deps[o.Dist]; ok {
 			declared = p.Path
 			if strings.HasPrefix(v, "npm:") {
-				res.doubt("su package.json apunta ese nombre a otro paquete (npm:)")
+				res.doubt(dice(textos.CodigoBuscaDoubtNpmAlias))
 			}
 		}
 	}

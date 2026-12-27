@@ -21,7 +21,7 @@ import (
 
 // RevokedInJig es el motivo anotado en un runner que se revocó en el servidor de jig. Las listas que lo enseñan como
 // «Revocado» lo buscan por este texto (store/queries/maquinas.sql).
-const RevokedInJig = "revocado en el servidor de jig"
+const RevokedInJig = "revocado en el servidor de jig" // idioma: no, se guarda y se busca por él; interno
 
 // Signer firma el token con el que se pregunta por un runner (tokens.Exchanger.ProbeRunnerToken).
 type Signer func(ctx context.Context, r store.Runner, jkt string) (string, error)
@@ -47,7 +47,7 @@ func (s *Service) Denied(ctx context.Context, r store.Runner) (bool, error) {
 
 // RecordDenied revoca en jighub, con la transacción de q, a un runner que jigd tiene revocado.
 func (s *Service) RecordDenied(ctx context.Context, q *store.Queries, r store.Runner) error {
-	ctx = rls.Maintenance(ctx, "anotar un runner revocado en jig")
+	ctx = rls.Maintenance(ctx, "anotar un runner revocado en jig") // idioma: no, se guarda y se busca por él; interno
 	n, err := q.RevokeRunner(ctx, store.RevokeRunnerParams{ID: r.ID, RevokedReason: RevokedInJig})
 	if err != nil || n == 0 {
 		return err
@@ -87,7 +87,7 @@ func (s *Service) Sync(ctx context.Context, ids []uuid.UUID) {
 	}
 	ctx, cancel := context.WithTimeout(ctx, syncTimeout)
 	defer cancel()
-	all := rls.Maintenance(ctx, "¿jig revocó alguna de estas máquinas?")
+	all := rls.Maintenance(ctx, "¿jig revocó alguna de estas máquinas?") // idioma: no, se guarda y se busca por él; interno
 	for _, id := range ids[:min(len(ids), maxSync)] {
 		r, err := s.q.GetRunner(all, id)
 		if errors.Is(err, pgx.ErrNoRows) {

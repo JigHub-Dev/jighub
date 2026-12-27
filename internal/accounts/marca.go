@@ -3,6 +3,9 @@ package accounts
 import (
 	"strings"
 	"unicode"
+
+	"jighub/internal/idioma"
+	"jighub/internal/textos"
 )
 
 // PlatformImitation dice por qué el nombre de una aplicación puede pasar por jighub o engaña al leerlo: lleva caracteres que
@@ -18,13 +21,13 @@ func PlatformImitation(name string) string {
 		}
 		sk := Skeleton(word)
 		if sk == Skeleton("jig") || sk == Skeleton("jigd") {
-			return "se puede confundir con jighub"
+			return textos.OrgDLooksJighub.En(idioma.ES)
 		}
 		all.WriteString(sk)
 	}
 	// «jig hub» y «j.i.g.h.u.b» se leen igual que «jighub».
 	if strings.Contains(all.String(), Skeleton("jighub")) {
-		return "se puede confundir con jighub"
+		return textos.OrgDLooksJighub.En(idioma.ES)
 	}
 	return ""
 }

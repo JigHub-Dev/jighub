@@ -13,6 +13,7 @@ import (
 
 	"jighub/internal/conv"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 )
 
@@ -89,7 +90,7 @@ func (s *Server) reviewTextDelete(w http.ResponseWriter, r *http.Request, ref vb
 		return
 	}
 	if err != nil {
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer la revisión", "Es un fallo nuestro; mira el registro del servidor.")
+		s.fail(w, r, http.StatusInternalServerError, textos.RevisionAgentesRevisionNoLeimos.T(ctx), textos.RevisionAgentesRevisionMiraRegistro.T(ctx))
 		return
 	}
 	if !s.formOrFail(w, r) {
@@ -151,7 +152,7 @@ func (s *Server) batchSummaryDelete(w http.ResponseWriter, r *http.Request, ref 
 		return
 	}
 	if err != nil {
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer la revisión", "Es un fallo nuestro; mira el registro del servidor.")
+		s.fail(w, r, http.StatusInternalServerError, textos.RevisionAgentesRevisionNoLeimos.T(ctx), textos.RevisionAgentesRevisionMiraRegistro.T(ctx))
 		return
 	}
 	if !s.formOrFail(w, r) {

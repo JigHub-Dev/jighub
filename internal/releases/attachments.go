@@ -23,6 +23,7 @@ import (
 	"jighub/internal/nombres"
 	"jighub/internal/papelera"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/trunks"
 )
 
@@ -52,20 +53,20 @@ func (s *Service) attachmentDir(projectID, relID uuid.UUID) string {
 // CleanAttachmentName deja el nombre de descarga de un adjunto: sin carpetas, sin caracteres de control ni invisibles, hasta 200 caracteres.
 func CleanAttachmentName(raw string) (string, error) {
 	if !utf8.ValidString(raw) {
-		return "", fail("El nombre del archivo no es un texto válido.")
+		return "", failEntregaATexto(textos.EntregaANombreInvalido)
 	}
 	raw = strings.ReplaceAll(raw, `\`, "/")
 	name := strings.TrimSpace(path.Base(raw))
 	if nombres.Hidden(name) {
-		return "", fail("El nombre del archivo lleva caracteres de control o invisibles.")
+		return "", failEntregaATexto(textos.EntregaANombreInvisibles)
 	}
 	switch {
 	case name == "" || name == "." || name == "/" || name == "..":
-		return "", fail("El archivo no tiene nombre.")
+		return "", failEntregaATexto(textos.EntregaASinNombre)
 	case len([]rune(name)) > 200:
-		return "", fail("El nombre del archivo admite hasta 200 caracteres.")
+		return "", failEntregaATexto(textos.EntregaANombreLargo)
 	case strings.HasSuffix(strings.ToLower(name), ".sha256"):
-		return "", fail("Un nombre terminado en .sha256 se reserva para la suma de cada archivo: la suma de lo que subas se calcula sola.")
+		return "", failEntregaATexto(textos.EntregaANombreSha256)
 	}
 	return name, nil
 }
@@ -180,14 +181,14 @@ func (s *Service) putAttachment(ctx context.Context, p store.Project, rel Releas
 	}
 	for _, f := range Formats {
 		if strings.EqualFold(name, AssetName(p.Slug, rel.Tag, f)) {
-			return Attachment{}, fail("«%s» es el nombre de un archivo que jighub genera de esta versión: usa otro.", name)
+			return Attachment{}, failEntregaA(func(ctx context.Context) string { return textos.EntregaANombreGenerado.T(ctx, name) })
 		}
 	}
 	var oldSize int64 // lo que ocupa el que se va a reemplazar
 	replacing := false
 	if old, err := s.q.GetReleaseAttachmentByName(ctx, store.GetReleaseAttachmentByNameParams{ReleaseID: rel.ID, Lower: name}); err == nil {
 		if !replace {
-			return Attachment{}, fail("Ya hay un adjunto llamado «%s»: bórralo antes de subir otro igual.", name)
+			return Attachment{}, failEntregaA(func(ctx context.Context) string { return textos.EntregaAYaHayBorralo.T(ctx, name) })
 		}
 		replacing, oldSize = true, old.Size
 	}
@@ -196,11 +197,11 @@ func (s *Service) putAttachment(ctx context.Context, p store.Project, rel Releas
 		return Attachment{}, err
 	}
 	if use.N >= lim.count && !replacing {
-		return Attachment{}, fail("Una versión admite hasta %d adjuntos. Borra alguno o junta varios en un zip.", lim.count)
+		return Attachment{}, failEntregaA(func(ctx context.Context) string { return textos.EntregaAMaxAdjuntos.T(ctx, lim.count) })
 	}
 	room := lim.total - use.Used + oldSize
 	if room <= 0 {
-		return Attachment{}, fail("Los adjuntos de esta versión ya ocupan el tope de %s. Borra alguno antes de subir más.", HumanBytes(lim.total))
+		return Attachment{}, failEntregaA(func(ctx context.Context) string { return textos.EntregaATopeAdjuntos.T(ctx, HumanBytes(lim.total)) })
 	}
 	limit, perFile := lim.file, true
 	if room < limit {
@@ -235,13 +236,17 @@ func (s *Service) putAttachment(ctx context.Context, p store.Project, rel Releas
 	switch {
 	case n == 0:
 		_ = os.Remove(part)
-		return Attachment{}, fail("«%s» está vacío: comprueba que se generó bien.", name)
+		return Attachment{}, failEntregaA(func(ctx context.Context) string { return textos.EntregaAAdjuntoVacio.T(ctx, name) })
 	case n > limit && perFile:
 		_ = os.Remove(part)
-		return Attachment{}, fail("«%s» pasa el tope de %s por archivo. Divídelo, o publícalo en otro sitio y enlázalo en las notas.", name, HumanBytes(lim.file))
+		return Attachment{}, failEntregaA(func(ctx context.Context) string {
+			return textos.EntregaAAdjuntoGrande.T(ctx, name, HumanBytes(lim.file))
+		})
 	case n > limit:
 		_ = os.Remove(part)
-		return Attachment{}, fail("«%s» no cabe: a esta versión le quedan %s de los %s de adjuntos. Borra alguno o súbelo en otra versión.", name, HumanBytes(room), HumanBytes(lim.total))
+		return Attachment{}, failEntregaA(func(ctx context.Context) string {
+			return textos.EntregaAAdjuntoNoCabe.T(ctx, name, HumanBytes(room), HumanBytes(lim.total))
+		})
 	}
 	sum := hex.EncodeToString(h.Sum(nil))
 	if err := os.Rename(part, final); err != nil {
@@ -297,7 +302,7 @@ func (s *Service) putAttachment(ctx context.Context, p store.Project, rel Releas
 	}
 	if use.N >= lim.count && !replacing {
 		removeFiles()
-		return Attachment{}, fail("Una versión admite hasta %d adjuntos. Borra alguno o junta varios en un zip.", lim.count)
+		return Attachment{}, failEntregaA(func(ctx context.Context) string { return textos.EntregaAMaxAdjuntos.T(ctx, lim.count) })
 	}
 	// Al reemplazar solo se apunta lo que crece. Si quien reemplaza es un agente, el viejo va a la papelera y sigue ocupando.
 	keepOld := replacing && who.Kind == "agent"
@@ -325,9 +330,11 @@ func (s *Service) putAttachment(ctx context.Context, p store.Project, rel Releas
 		var pe *pgconn.PgError
 		switch {
 		case errors.Is(err, pgx.ErrNoRows):
-			return Attachment{}, fail("«%s» no cabe: se llenó el tope de %s de adjuntos de la versión. Borra alguno o súbelo en otra versión.", name, HumanBytes(lim.total))
+			return Attachment{}, failEntregaA(func(ctx context.Context) string {
+				return textos.EntregaAAdjuntoSeLleno.T(ctx, name, HumanBytes(lim.total))
+			})
 		case errors.As(err, &pe) && pe.Code == "23505":
-			return Attachment{}, fail("Ya hay un adjunto llamado «%s».", name)
+			return Attachment{}, failEntregaA(func(ctx context.Context) string { return textos.EntregaAYaHayAdjunto.T(ctx, name) })
 		}
 		return Attachment{}, err
 	}
@@ -355,7 +362,7 @@ func (s *Service) OpenAttachment(ctx context.Context, rel Release, name string) 
 	att := s.attachmentFromRow(row.ID, row.Name, row.Mime, row.Size, row.Sha256, row.UploadedBy, row.UploadedAt.Time, row.Downloads)
 	f, err := os.Open(filepath.Join(s.dir, row.StorageKey))
 	if err != nil {
-		return nil, att, fail("El adjunto no está en el disco de jighub.")
+		return nil, att, failEntregaATexto(textos.EntregaAAdjuntoNoEnDisco)
 	}
 	return f, att, nil
 }

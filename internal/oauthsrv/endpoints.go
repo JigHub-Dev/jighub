@@ -55,7 +55,7 @@ func (s *Service) HandleRevoke(w http.ResponseWriter, r *http.Request) {
 			var runner uuid.UUID
 			if row.Kind == "refresh" {
 				err = s.tx(dctx, func(q *store.Queries) (err error) {
-					runner, err = s.revokeFamily(dctx, q, row.GrantID, "revocada por la aplicación", ip, false)
+					runner, err = s.revokeFamily(dctx, q, row.GrantID, "revocada por la aplicación", ip, false) // idioma: no
 					return err
 				})
 			} else {
@@ -66,9 +66,9 @@ func (s *Service) HandleRevoke(w http.ResponseWriter, r *http.Request) {
 				writeError(w, serverErr())
 				return
 			}
-			s.notifyRunner(ctx, runner, "cerrada desde la máquina")
+			s.notifyRunner(ctx, runner, "cerrada desde la máquina") // idioma: no
 			s.au.Log(ctx, audit.Event{OrgID: app.OwnerOrgID, ActorID: row.UserID, ActorKind: "person", Action: audit.OAuthTokenRevoked, ResourceKind: "oauth_grant",
-				ResourceID: row.GrantID.String(), IP: ip, Detail: map[string]any{"aplicación": app.Name, "cliente": app.ClientID, "clase": row.Kind, "familia": row.Kind == "refresh"}})
+				ResourceID: row.GrantID.String(), IP: ip, Detail: map[string]any{"aplicación": app.Name, "cliente": app.ClientID, "clase": row.Kind, "familia": row.Kind == "refresh"}}) // idioma: no
 		} else if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 			writeError(w, serverErr())
 			return
@@ -96,7 +96,7 @@ func (s *Service) HandleIntrospect(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !app.Confidential {
-		writeError(w, oerr(http.StatusUnauthorized, "invalid_client", "solo una aplicación confidencial puede introspeccionar tokens"))
+		writeError(w, oerr(http.StatusUnauthorized, "invalid_client", "solo una aplicación confidencial puede introspeccionar tokens")) // idioma: no
 		return
 	}
 	inactive := map[string]any{"active": false}
@@ -152,9 +152,9 @@ func (s *Service) HandleRegister(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !s.DynamicRegistrationOpen(r.Context()) {
-		writeError(w, oerr(http.StatusForbidden, "access_denied", "El registro dinámico de clientes está cerrado en esta instalación. "+
-			"Da de alta el cliente a mano, con una cuenta, en "+s.Issuer+"/ajustes/desarrollador/aplicaciones (o en tu organización, pestaña Aplicaciones) "+
-			"y pon ese client_id en la configuración de tu cliente. Quien administra la instalación puede abrir el registro en "+s.Issuer+"/admin."))
+		writeError(w, oerr(http.StatusForbidden, "access_denied", "El registro dinámico de clientes está cerrado en esta instalación. "+ // idioma: no
+			"Da de alta el cliente a mano, con una cuenta, en "+s.Issuer+"/ajustes/desarrollador/aplicaciones (o en Organización → Automatizar → Aplicaciones) "+ // idioma: no
+			"y pon ese client_id en la configuración de tu cliente. Quien administra la instalación puede abrir el registro en "+s.Issuer+"/admin.")) // idioma: no
 		return
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, 16<<10)
@@ -171,12 +171,12 @@ func (s *Service) HandleRegister(w http.ResponseWriter, r *http.Request) {
 	ctx, ip := r.Context(), clientIP(r)
 	meta := func(d string) *Error { return oerr(http.StatusBadRequest, "invalid_client_metadata", d) }
 	if req.AuthMethod != "" && req.AuthMethod != "none" {
-		writeError(w, meta("solo se registran clientes públicos: token_endpoint_auth_method=none"))
+		writeError(w, meta("solo se registran clientes públicos: token_endpoint_auth_method=none")) // idioma: no
 		return
 	}
 	for _, g := range req.GrantTypes {
 		if g != GrantAuthorizationCode && g != GrantRefreshToken {
-			writeError(w, meta("grant_types admitidos: authorization_code y refresh_token"))
+			writeError(w, meta("grant_types admitidos: authorization_code y refresh_token")) // idioma: no
 			return
 		}
 	}
@@ -188,21 +188,21 @@ func (s *Service) HandleRegister(w http.ResponseWriter, r *http.Request) {
 	}
 	name := cleanText(req.ClientName)
 	if n := utf8.RuneCountInString(name); n == 0 || n > 60 || hasControl(name) {
-		writeError(w, meta("client_name es obligatorio (hasta 60 caracteres)"))
+		writeError(w, meta("client_name es obligatorio (hasta 60 caracteres)")) // idioma: no
 		return
 	}
 	if why := accounts.PlatformImitation(name); why != "" {
-		writeError(w, meta("client_name "+why+": elige otro"))
+		writeError(w, meta("client_name "+why+": elige otro")) // idioma: no
 		return
 	}
 	if len(req.RedirectURIs) == 0 || len(req.RedirectURIs) > 10 {
-		writeError(w, oerr(http.StatusBadRequest, "invalid_redirect_uri", "indica entre 1 y 10 redirect_uris"))
+		writeError(w, oerr(http.StatusBadRequest, "invalid_redirect_uri", "indica entre 1 y 10 redirect_uris")) // idioma: no
 		return
 	}
 	var uris []string
 	for _, u := range req.RedirectURIs {
 		if ValidateRedirectURI(u) != nil {
-			writeError(w, oerr(http.StatusBadRequest, "invalid_redirect_uri", "redirect_uri no válida: usa https, http://127.0.0.1 o un esquema propio con forma de dominio, sin comodines"))
+			writeError(w, oerr(http.StatusBadRequest, "invalid_redirect_uri", "redirect_uri no válida: usa https, http://127.0.0.1 o un esquema propio con forma de dominio, sin comodines")) // idioma: no
 			return
 		}
 		uris = append(uris, u)
@@ -233,7 +233,7 @@ func (s *Service) HandleRegister(w http.ResponseWriter, r *http.Request) {
 		if n, err := q.CountRecentDynamicOAuthApps(ctx, tope.OriginKey(ip)); err != nil {
 			return err
 		} else if int(n) >= s.DynamicPerHour {
-			refused = oerr(http.StatusTooManyRequests, "slow_down", fmt.Sprintf("llegaste al máximo de %d registros de clientes por hora desde esta dirección; espera una hora", s.DynamicPerHour))
+			refused = oerr(http.StatusTooManyRequests, "slow_down", fmt.Sprintf("llegaste al máximo de %d registros de clientes por hora desde esta dirección; espera una hora", s.DynamicPerHour)) // idioma: no
 			return nil
 		}
 		if err := q.PruneDynamicOAuthApps(ctx); err != nil {
@@ -242,7 +242,7 @@ func (s *Service) HandleRegister(w http.ResponseWriter, r *http.Request) {
 		if n, err := q.CountDynamicOAuthApps(ctx); err != nil {
 			return err
 		} else if int(n) >= s.DynamicMax {
-			refused = oerr(http.StatusServiceUnavailable, "temporarily_unavailable", "el registro dinámico está lleno; inténtalo más tarde")
+			refused = oerr(http.StatusServiceUnavailable, "temporarily_unavailable", "el registro dinámico está lleno; inténtalo más tarde") // idioma: no
 			return nil
 		}
 		var err error
@@ -382,11 +382,11 @@ var MCPScopes = []authz.Action{authz.ProjectRead, authz.ProjectComment, authz.Pr
 // HandleResourceMetadata es GET /.well-known/oauth-protected-resource[/api/v1|/mcp] (RFC 9728): dice a un cliente qué servidor
 // de autorización usar para ese recurso y con qué alcances.
 func (s *Service) HandleResourceMetadata(w http.ResponseWriter, r *http.Request) {
-	resource, name, actions := s.APIResource(), "API de jighub", authz.TokenGrantable
+	resource, name, actions := s.APIResource(), "API de jighub", authz.TokenGrantable // idioma: no
 	switch strings.TrimRight(strings.TrimPrefix(r.URL.Path, "/.well-known/oauth-protected-resource"), "/") {
 	case "", "/api/v1":
 	case "/mcp":
-		resource, name, actions = s.MCPResource(), "Servidor MCP de jighub", MCPScopes
+		resource, name, actions = s.MCPResource(), "Servidor MCP de jighub", MCPScopes // idioma: no
 	default:
 		http.NotFound(w, r)
 		return

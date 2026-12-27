@@ -1,6 +1,6 @@
 package authz
 
-// OrgExport: descargar los datos de la organización (miembros, equipos, accesos, tableros…). Es de sus dueños; en un token
+// OrgExport: descargar los datos de la organización (miembros, equipos, accesos…). Es de sus dueños; en un token
 // solo va marcado, y un agente además necesita que quien responde por él sea dueño (marcados.go).
 const OrgExport Action = "org.export"
 

@@ -8,12 +8,13 @@ import (
 	"cmp"
 	"context"
 	"encoding/binary"
-	"errors"
 	"math"
 	"slices"
 	"strconv"
 
 	"jighub/internal/ajeno"
+	"jighub/internal/idioma"
+	"jighub/internal/textos"
 )
 
 const (
@@ -26,8 +27,8 @@ const (
 )
 
 var (
-	ErrNotSTL = errors.New("no es un STL: ni binario ni de texto con triángulos")
-	ErrTooBig = errors.New("la pieza pasa del tope para dibujarla")
+	ErrNotSTL = idioma.NuevoError(textos.ProyectoBaseBNoSTL)
+	ErrTooBig = idioma.NuevoError(textos.ProyectoBaseBPiezaGrande)
 )
 
 type vec [3]float64

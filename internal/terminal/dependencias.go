@@ -272,7 +272,7 @@ func (p *peticion) depsRevisar() error {
 			p.di("No se leyó entero: %s", linea(ruta))
 		}
 		if len(x.NoBase) > 0 {
-			p.di("Sin base de fallos para %s: esos paquetes no se revisan.", linea(strings.Join(x.NoBase, ", ")))
+			p.di("Aún no se ha revisado %s: falta su base de fallos.", linea(strings.Join(x.NoBase, ", ")))
 		}
 		if x.Omitted > 0 {
 			p.di("Fuera de los topes: %d.", x.Omitted)
@@ -428,8 +428,13 @@ func (p *peticion) depsEstado() error {
 		if x.Omitted > 0 {
 			p.di("Fallos menos graves fuera del tope de avisos: %d.", x.Omitted)
 		}
+		if len(x.Missing) > 0 {
+			p.di("Aún sin revisar, que no salgan avisos no dice nada: %s", linea(strings.Join(x.Missing, ", ")))
+		}
 		if len(x.Database) == 0 {
-			p.di("No hay base de fallos: que no salgan avisos no dice nada.")
+			if len(x.Missing) == 0 {
+				p.di("No hay base de fallos: que no salgan avisos no dice nada.")
+			}
 			return
 		}
 		ecos := make([]string, 0, len(x.Database))
@@ -439,9 +444,6 @@ func (p *peticion) depsEstado() error {
 		slices.Sort(ecos)
 		for _, eco := range ecos {
 			p.di("Base de %s: %s", linea(eco), fecha(x.Database[eco]))
-		}
-		if len(x.Missing) > 0 {
-			p.di("Sin base de fallos, no se revisan: %s", linea(strings.Join(x.Missing, ", ")))
 		}
 	})
 }

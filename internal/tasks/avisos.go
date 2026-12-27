@@ -14,6 +14,7 @@ import (
 
 	"jighub/internal/authz"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // askerKind es el prefijo con que task_marks guarda quién pidió una tarea que espera aprobación.
@@ -42,7 +43,7 @@ func (s *Runs) unaccepted(ctx context.Context, p store.Project, d Definition, tx
 		if asker == nil {
 			return nil
 		}
-		h.Why = "Nadie que administre ha aceptado «" + d.Name + "» tal como está definida."
+		h.waits(func(ctx context.Context) string { return textos.EntregaANadieAcepto.T(ctx, d.Name) })
 	}
 	s.held(ctx, p, d, tx, h, asker)
 	return nil

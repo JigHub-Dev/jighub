@@ -3,6 +3,7 @@ package vcuentas
 import (
 	"strings"
 
+	"jighub/internal/textos"
 	"jighub/internal/web/ui"
 	"jighub/internal/web/vistas/vbase"
 )
@@ -10,14 +11,14 @@ import (
 templ OrgTokenAccessView(vm OrgTokenAccessVM) {
 	@ui.Shell(vbase.ShellProps(ctx, vm.Page, "")) {
 		<div class="pagina">
-			@vbase.OrgHeader(vm.OrgVM, "Accesos que alcanzan la organización", "Tokens, sesiones y políticas de CI vivos, de personas y de agentes, que llegan a ella.")
+			@vbase.OrgHeader(vm.OrgVM, textos.CuentasEmpresaTokensTitulo.T(ctx), textos.CuentasEmpresaTokensDescripcion.T(ctx))
 			<section class="seccion" aria-labelledby="apr-t">
-				<h2 id="apr-t">Aprobación antes de entrar</h2>
+				<h2 id="apr-t">{ textos.CuentasEmpresaTokensAntes.T(ctx) }</h2>
 				if vm.ApprovalSince.IsZero() {
-					<p>Los accesos entran sin pedir aprobación. Al exigirla, los tokens, autorizaciones de aplicaciones, sesiones de jig y jh y políticas de CI nuevos de miembros, colaboradores y agentes no entran en { vm.Org.Name } hasta que un dueño los apruebe. Los de ahora siguen, y los que emite un dueño no esperan.</p>
+					<p>{ textos.CuentasEmpresaTokensSinExigir.T(ctx, vm.Org.Name) }</p>
 				} else {
 					<p>
-						Los tokens, sesiones y políticas de CI nuevos esperan la aprobación de un dueño. Exigida desde
+						{ textos.CuentasEmpresaTokensExigidaDesde.T(ctx) }
 						@ui.TimeEl(vm.ApprovalSince)
 						.
 					</p>
@@ -26,43 +27,43 @@ templ OrgTokenAccessView(vm OrgTokenAccessVM) {
 					<div class="form-acciones">
 						if vm.ApprovalSince.IsZero() {
 							<input type="hidden" name="exigir" value="si"/>
-							@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Exigir aprobación", Type: "submit", Attrs: templ.Attributes{"hx-confirm": "Los tokens, sesiones y políticas de CI nuevos no entrarán hasta que un dueño los apruebe. ¿Exigirla?"}})
+							@ui.Button(ui.ButtonProps{Variant: "secundario", Label: textos.CuentasEmpresaTokensExigir.T(ctx), Type: "submit", Attrs: templ.Attributes{"hx-confirm": textos.CuentasEmpresaTokensExigirSeguro.T(ctx)}})
 						} else {
 							<input type="hidden" name="exigir" value="no"/>
-							@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Dejar de exigirla", Type: "submit", Attrs: templ.Attributes{"hx-confirm": "Lo que espera aprobación entrará sin ella. ¿Apagarla?"}})
+							@ui.Button(ui.ButtonProps{Variant: "secundario", Label: textos.CuentasEmpresaTokensDejar.T(ctx), Type: "submit", Attrs: templ.Attributes{"hx-confirm": textos.CuentasEmpresaTokensDejarSeguro.T(ctx)}})
 						}
 					</div>
 				}
 			</section>
 			<section class="seccion" aria-labelledby="tope-t">
-				<h2 id="tope-t">Permisos máximos de los agentes</h2>
-				<p class="mut">Vale para todo agente que actúe en { vm.Org.Name }, tenga el rol que tenga. Las personas no cambian.</p>
+				<h2 id="tope-t">{ textos.CuentasEmpresaTokensMaximos.T(ctx) }</h2>
+				<p class="mut">{ textos.CuentasEmpresaTokensMaximosNota.T(ctx, vm.Org.Name) }</p>
 				@ui.Form(ui.FormProps{Action: "/orgs/" + vm.Org.Slug + "/accesos/tokens/tope-agentes"}) {
 					<label class="campo-fila">
-						<span>Llegan como mucho a</span>
+						<span>{ textos.CuentasEmpresaTokensComoMucho.T(ctx) }</span>
 						<select class="entrada" name="tope">
 							for _, o := range agentTops {
-								<option value={ string(o.Role) } selected?={ o.Role == vm.AgentTop }>{ o.Label }</option>
+								<option value={ string(o.Role) } selected?={ o.Role == vm.AgentTop }>{ o.Label.T(ctx) }</option>
 							}
 						</select>
 					</label>
 					<div class="form-acciones">
-						@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Guardar", Type: "submit"})
+						@ui.Button(ui.ButtonProps{Variant: "secundario", Label: textos.ComunGuardar.T(ctx), Type: "submit"})
 					</div>
 				}
 			</section>
 			<form method="get" action={ templ.SafeURL("/orgs/" + vm.Org.Slug + "/accesos/tokens") } class="form form-ancho">
-				@ui.TextInput(ui.FieldProps{ID: "a-cuenta", Name: "cuenta", Label: "Cuenta", Value: vm.Account, Hint: "Vacío: todas."})
+				@ui.TextInput(ui.FieldProps{ID: "a-cuenta", Name: "cuenta", Label: textos.ComunCuenta.T(ctx), Value: vm.Account, Hint: textos.CuentasEmpresaTokensVacioTodas.T(ctx)})
 				<div class="form-acciones">
-					@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Ver", Type: "submit"})
+					@ui.Button(ui.ButtonProps{Variant: "secundario", Label: textos.ComunVer.T(ctx), Type: "submit"})
 				</div>
 			</form>
-			<p class="mut">Quitar el acceso solo corta en { vm.Org.Name } y no se deshace; la cuenta puede crear otro. <a href="/ayuda/tokens">Cómo funciona</a>.</p>
+			<p class="mut">{ textos.CuentasEmpresaTokensQuitarNota.T(ctx, vm.Org.Name) } <a href="/ayuda/tokens">{ textos.CuentasEmpresaTokensComoFunciona.T(ctx) }</a>.</p>
 			if vm.Truncated {
-				@ui.Flash("aviso", "Hay más accesos de los que se muestran: filtra por cuenta.")
+				@ui.Flash("aviso", textos.CuentasEmpresaTokensMasAccesos.T(ctx))
 			}
 			if len(vm.List) == 0 {
-				@ui.EmptyState("No hay accesos", "Ningún token, sesión ni política de CI vivo llega a la organización.", nil)
+				@ui.EmptyState(textos.CuentasEmpresaTokensNinguno.T(ctx), textos.CuentasEmpresaTokensNingunoNota.T(ctx), nil)
 			} else {
 				<ul class="filas" role="list">
 					for _, a := range vm.List {
@@ -71,10 +72,10 @@ templ OrgTokenAccessView(vm OrgTokenAccessVM) {
 								@ui.AvatarCuenta(a.Account, a.Agent)
 								<div>
 									<b>{ a.AccountName }</b>
-									<small><span class="mono">{ "@" + a.Account }</span> · { orgAccessKind(a) }</small>
-									<small>{ orgAccessReach(a) }</small>
+									<small><span class="mono">{ "@" + a.Account }</span> · { orgAccessKind(ctx, a) }</small>
+									<small>{ orgAccessReach(ctx, a) }</small>
 									if a.Pending {
-										<small><b>Espera aprobación: todavía no entra.</b></small>
+										<small><b>{ textos.CuentasEmpresaEsperaAprueba.T(ctx) }</b></small>
 									}
 									if len(a.Permissions) > 0 {
 										<small class="mono">{ strings.Join(a.Permissions, ", ") }</small>
@@ -83,20 +84,20 @@ templ OrgTokenAccessView(vm OrgTokenAccessVM) {
 							</div>
 							<div class="fila-datos">
 								<span>
-									Dado
+									{ textos.CuentasEmpresaTokensDado.T(ctx) }
 									@ui.TimeEl(a.CreatedAt)
 								</span>
 								<span>
 									if a.LastUsedAt == nil {
-										Sin usar
+										{ textos.CuentasEmpresaTokensSinUsar.T(ctx) }
 									} else {
-										Último uso
+										{ textos.CuentasEmpresaTokensUltimoUso.T(ctx) }
 										@ui.TimeEl(*a.LastUsedAt)
 									}
 								</span>
 								if a.ExpiresAt != nil {
 									<span>
-										Vence
+										{ textos.CuentasEmpresaTokensVence.T(ctx) }
 										@ui.TimeEl(*a.ExpiresAt)
 									</span>
 								}
@@ -104,11 +105,11 @@ templ OrgTokenAccessView(vm OrgTokenAccessVM) {
 							<div class="fila-acciones">
 								if a.Pending {
 									@ui.Form(ui.FormProps{Action: "/orgs/" + vm.Org.Slug + "/accesos/tokens/" + a.ID.String() + "/aprobar"}) {
-										@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Aprobar", Type: "submit", Small: true, Attrs: templ.Attributes{"aria-label": "Aprobar " + orgAccessKind(a) + " de @" + a.Account}})
+										@ui.Button(ui.ButtonProps{Variant: "primario", Label: textos.ComunAprobar.T(ctx), Type: "submit", Small: true, Attrs: templ.Attributes{"aria-label": textos.CuentasEmpresaTokensAprobarDe.T(ctx, orgAccessKind(ctx, a), a.Account)}})
 									}
 								}
 								@ui.Form(ui.FormProps{Action: "/orgs/" + vm.Org.Slug + "/accesos/tokens/" + a.ID.String() + "/quitar"}) {
-									@ui.Button(ui.ButtonProps{Variant: "peligro", Label: "Quitar acceso", Type: "submit", Small: true, Attrs: templ.Attributes{"aria-label": "Quitar el acceso a " + orgAccessKind(a) + " de @" + a.Account, "hx-confirm": "@" + a.Account + " no volverá a entrar en " + vm.Org.Name + " con este acceso. No se deshace. ¿Quitar el acceso?"}})
+									@ui.Button(ui.ButtonProps{Variant: "peligro", Label: textos.CuentasEmpresaTokensQuitarBoton.T(ctx), Type: "submit", Small: true, Attrs: templ.Attributes{"aria-label": textos.CuentasEmpresaTokensQuitarDe.T(ctx, orgAccessKind(ctx, a), a.Account), "hx-confirm": textos.CuentasEmpresaTokensQuitarSeguro.T(ctx, a.Account, vm.Org.Name)}})
 								}
 							</div>
 						</li>

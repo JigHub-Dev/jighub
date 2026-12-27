@@ -13,9 +13,11 @@ import (
 	"github.com/google/uuid"
 
 	"jighub/internal/authz"
+	"jighub/internal/idioma"
 	"jighub/internal/notify"
 	"jighub/internal/store"
 	"jighub/internal/tasks"
+	"jighub/internal/textos"
 )
 
 func (s *Server) wireTaskNotices(runs *tasks.Runs) {
@@ -83,6 +85,25 @@ func (s *Server) publishTask(ctx context.Context, ev notify.Event) {
 	}
 }
 
+// taskLang es ctx con el idioma en que escribir un aviso que leen targets: el de todos si coinciden; si no, el de omisión. El
+// aviso se guarda ya escrito y es el mismo para todos.
+func (s *Server) taskLang(ctx context.Context, targets []uuid.UUID) context.Context {
+	var shared idioma.Lengua
+	for _, id := range targets {
+		u, err := s.q.GetUser(ctx, id)
+		if err != nil {
+			continue
+		}
+		l := idioma.Actual(idioma.Con(ctx, u.Language))
+		if shared == "" {
+			shared = l
+		} else if shared != l {
+			return idioma.Con(ctx, "")
+		}
+	}
+	return idioma.Con(ctx, string(shared))
+}
+
 func holdSubject(task string) string { return tasks.HoldSubject(task) }
 
 // taskHeld avisa a quien administra, una vez por definición y por código aprobado: los cambios que sigan entrando mientras
@@ -109,12 +130,13 @@ func (s *Server) taskHeld(ctx context.Context, p store.Project, d tasks.Definiti
 	if asker != nil { // lo acaba de leer en la respuesta
 		targets = slices.DeleteFunc(targets, func(id uuid.UUID) bool { return id == *asker })
 	}
-	body := h.Why
+	in := s.taskLang(ctx, targets)
+	body := h.WhyIn(in)
 	if n := len(h.Changed); n > 0 {
-		body += " Archivos cambiados de lo que vigila: " + strconv.Itoa(n) + "."
+		body += textos.EntregaAArchivosVigilados.T(in, n)
 	}
 	s.publishTask(ctx, notify.Event{Project: p, Kind: notify.KindTaskHold, Subject: holdSubject(d.Name), Key: key, Coalesce: true,
-		Title: "La tarea «" + d.Name + "» espera aprobación", Body: body + " La aprueba quien administra el proyecto, en Tareas.",
+		Title: textos.EntregaATareaEspera.T(in, d.Name), Body: body + textos.EntregaALaApruebaAdmin.T(in),
 		Href: base + "/tareas", Targets: targets})
 }
 
@@ -138,9 +160,10 @@ func (s *Server) taskDecided(ctx context.Context, p store.Project, task string, 
 	if len(targets) == 0 || base == "" {
 		return
 	}
-	title, body := "Aprobada la tarea «"+task+"»", by.Handle+" la aprobó: ya se puede volver a lanzar."
+	in := s.taskLang(ctx, targets)
+	title, body := textos.EntregaATareaAprobada.T(in, task), textos.EntregaAYaSePuede.T(in, by.Handle)
 	if !approved {
-		title, body = "Sin aprobación la tarea «"+task+"»", by.Handle+" retiró la aceptación: no se va a ejecutar."
+		title, body = textos.EntregaATareaSinAprobar.T(in, task), textos.EntregaARetiroAceptacion.T(in, by.Handle)
 	}
 	s.publishTask(ctx, notify.Event{Project: p, Kind: notify.KindTaskHold, Subject: "tarea " + task + " decidida",
 		Key: "tarea-decidida:" + uuid.NewString(), Actor: by.Handle, Title: title, Body: body, Href: base + "/tareas", Targets: targets})
@@ -183,17 +206,17 @@ func (s *Server) taskEnded(ctx context.Context, p store.Project, run store.TaskR
 	if len(targets) == 0 || base == "" {
 		return
 	}
-	on := " sobre @" + strconv.FormatInt(run.Tx, 10)
-	title := "Falló la tarea «" + run.Task + "»" + on
+	in := s.taskLang(ctx, targets)
+	title := textos.EntregaATareaFallo.T(in, run.Task, run.Tx)
 	switch run.State {
 	case tasks.RunExpired:
-		title = "Caducó sin máquina la tarea «" + run.Task + "»" + on
+		title = textos.EntregaATareaCaduco.T(in, run.Task, run.Tx)
 	case tasks.RunLost:
-		title = "Se perdió la máquina de la tarea «" + run.Task + "»" + on
+		title = textos.EntregaATareaPerdida.T(in, run.Task, run.Tx)
 	}
 	body := run.Detail
 	if run.ExitCode != nil && *run.ExitCode != 0 {
-		body = strings.TrimSpace(body + " Salió con " + strconv.Itoa(int(*run.ExitCode)) + ".")
+		body = strings.TrimSpace(body + textos.EntregaASalioCon.T(in, int(*run.ExitCode)))
 	}
 	// Por la mañana, con el aviso basta para saber por dónde empezar (tasks/diagnostico.go). El registro no va.
 	if runs := s.TaskRuns(); runs != nil {
@@ -204,7 +227,7 @@ func (s *Server) taskEnded(ctx context.Context, p store.Project, run store.TaskR
 		}
 	}
 	if auto {
-		body = strings.TrimSpace(body + " Sale sola: no se vuelve a avisar hasta que vaya bien otra vez.")
+		body = strings.TrimSpace(body + textos.EntregaASaleSola.T(in))
 	}
 	s.publishTask(ctx, notify.Event{Project: p, Kind: notify.KindTaskFailed, Tx: uint64(run.Tx), Actor: run.ActorName, Subject: subject,
 		Key: "tarea-fallo:" + run.ID.String(), Title: title, Body: body, Href: base + "/tareas/ejecuciones/" + run.ID.String(), Targets: targets})

@@ -5,6 +5,9 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+
+	"jighub/internal/idioma"
+	"jighub/internal/textos"
 )
 
 // Hallazgo es algo que parece una clave o una contraseña en un texto. No lleva el valor.
@@ -14,20 +17,26 @@ type Hallazgo struct {
 	Hasta int    // la última línea que ocupa: una clave privada, varias
 }
 
-// Nombre es el tipo como lo ve la persona: «Token de GitHub».
-func (h Hallazgo) Nombre() string {
+// Nombre es el tipo en español: «Token de GitHub». Para enseñarlo en el idioma de quien mira, NombreTexto.
+func (h Hallazgo) Nombre() string { return h.NombreTexto().En(idioma.ES) }
+
+// NombreTexto es el tipo como lo ve la persona, en los dos idiomas.
+func (h Hallazgo) NombreTexto() idioma.Texto {
 	if f := Por(h.Tipo); f != nil {
 		return f.Nombre
 	}
-	return "Clave"
+	return textos.CuentasTokensClave
 }
 
-// Parece es el tipo dentro de una frase: «un token de GitHub».
-func (h Hallazgo) Parece() string {
+// Parece es el tipo dentro de una frase, en español: «un token de GitHub».
+func (h Hallazgo) Parece() string { return h.PareceTexto().En(idioma.ES) }
+
+// PareceTexto es Parece en los dos idiomas.
+func (h Hallazgo) PareceTexto() idioma.Texto {
 	if f := Por(h.Tipo); f != nil {
 		return f.Parece
 	}
-	return "una clave"
+	return textos.CuentasTokensUnaClave
 }
 
 // Detectar es todo lo que parece una clave en el contenido de un archivo, en el orden en que aparece. La ruta decide las

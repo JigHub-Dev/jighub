@@ -1,6 +1,7 @@
 package notify
 
 import (
+	"context"
 	"crypto/x509"
 	"testing"
 	"time"
@@ -15,9 +16,9 @@ func DueForTest(r store.ListPendingEmailRow, now time.Time) bool { return due(r,
 func ComposeForTest(m *Mailer, rows []store.ListPendingEmailRow) (subject, body, unsubscribe string) {
 	list := make([]entry, len(rows))
 	for i, r := range rows {
-		list[i] = entryOfRow(m.Cfg.BaseURL, r)
+		list[i] = entryOfRow(context.Background(), m.Cfg.BaseURL, r)
 	}
-	return m.compose(&recipient{user: rows[0].UserID, name: rows[0].DisplayName}, list)
+	return m.compose(context.Background(), &recipient{user: rows[0].UserID, name: rows[0].DisplayName}, list)
 }
 
 // RaicesTLSForTest hace que el envío se fíe del certificado del servidor de pruebas.

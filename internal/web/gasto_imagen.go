@@ -6,6 +6,7 @@ package web
 // GET /{org}/{proj}/gasto.svg · POST /{org}/{proj}/gasto/imagen
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -20,6 +21,7 @@ import (
 	"jighub/internal/audit"
 	"jighub/internal/authz"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vadmin"
 	"jighub/internal/web/vistas/vbase"
 )
@@ -27,9 +29,9 @@ import (
 const badgeGasto = "gasto"
 
 // usageBadgeMarkdown es lo que se pega en el README.
-func usageBadgeMarkdown(baseURL string, ref vbase.ProjectRef) string {
+func usageBadgeMarkdown(ctx context.Context, baseURL string, ref vbase.ProjectRef) string {
 	base := strings.TrimRight(baseURL, "/") + ref.Base()
-	return "[![Tokens gastados por los agentes en " + ref.Project.Name + "](" + base + "/gasto.svg)](" + base + "/gasto)"
+	return "[![" + textos.EnjambreParteImagenAlt.T(ctx, ref.Project.Name) + "](" + base + "/gasto.svg)](" + base + "/gasto)"
 }
 
 // usageBadge sirve la imagen. Apagada, de un proyecto que no se ve en público o que no existe: el mismo 404.
@@ -40,7 +42,7 @@ func (s *Server) usageBadge(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	none := func() {
 		h.Set("Cache-Control", "public, max-age=10")
-		http.Error(w, "No encontrado", http.StatusNotFound)
+		http.Error(w, textos.EnjambreParteNoEncontrado.T(ctx), http.StatusNotFound)
 	}
 	p, ok := s.badgeProject(r)
 	if !ok || !s.canView(ctx, p, nil) {
@@ -60,10 +62,10 @@ func (s *Server) usageBadge(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		s.logErr(r, err)
 		h.Set("Cache-Control", "no-store")
-		http.Error(w, "No disponible", http.StatusServiceUnavailable)
+		http.Error(w, textos.EnjambreParteNoDisponible.T(ctx), http.StatusServiceUnavailable)
 		return
 	}
-	body := RenderBadge(Badge{Kind: badgeGasto, Label: "tokens (" + strconv.Itoa(int(days)) + " días)",
+	body := RenderBadge(Badge{Kind: badgeGasto, Label: textos.EnjambreParteInsigniaDias.T(ctx, int(days)),
 		Value: vadmin.TokenSum(t.InputTokens, t.OutputTokens, t.CacheReadTokens, t.CacheWriteTokens)}, "plano")
 	h.Set("Content-Security-Policy", "default-src 'none'; sandbox")
 	h.Set("Content-Type", "image/svg+xml; charset=utf-8")
@@ -86,7 +88,7 @@ func (s *Server) usageBadgeSave(w http.ResponseWriter, r *http.Request, ref vbas
 	ctx := r.Context()
 	days, err := strconv.Atoi(r.PostFormValue("dias"))
 	if err != nil || days != 0 && !slices.Contains(vadmin.TokenUsagePeriods, days) {
-		http.Error(w, "periodo desconocido", http.StatusBadRequest)
+		http.Error(w, textos.EnjambrePartePeriodoDesconocido.T(ctx), http.StatusBadRequest)
 		return
 	}
 	action := audit.TokenUsageBadgeOn
@@ -98,10 +100,10 @@ func (s *Server) usageBadgeSave(w http.ResponseWriter, r *http.Request, ref vbas
 	}
 	if err != nil {
 		s.logErr(r, err)
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos guardar la imagen", "Falló la base de datos. Vuelve a intentarlo.")
+		s.fail(w, r, http.StatusInternalServerError, textos.EnjambreParteNoGuardamosImagen.T(ctx), textos.EnjambreParteFalloBase.T(ctx))
 		return
 	}
 	s.audit.Log(ctx, audit.Event{OrgID: &ref.Project.OrgID, Action: action, ResourceKind: "project", ResourceID: ref.Project.Slug,
-		Detail: map[string]any{"días": days}, IP: clientIP(r)}.By(authz.ActorOf(u)))
+		Detail: map[string]any{"días": days}, IP: clientIP(r)}.By(authz.ActorOf(u))) // idioma: no (clave del detalle)
 	http.Redirect(w, r, ref.Base()+"/gasto", http.StatusSeeOther)
 }

@@ -15,7 +15,9 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"jighub/internal/db"
+	"jighub/internal/idioma"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 const (
@@ -27,11 +29,11 @@ const (
 )
 
 var (
-	ErrTitle    = errors.New("el título debe tener entre 1 y 60 caracteres")
-	ErrBody     = errors.New("el texto debe tener entre 1 y 4000 caracteres")
-	ErrTaken    = errors.New("ya tienes una respuesta guardada con ese título")
-	ErrLimit    = errors.New("llegaste al máximo de 50 respuestas guardadas: borra alguna para crear otra")
-	ErrNotFound = errors.New("esa respuesta guardada no existe")
+	ErrTitle    = idioma.NuevoError(textos.ProyectoBaseBRespuestaTitulo)
+	ErrBody     = idioma.NuevoError(textos.ProyectoBaseBRespuestaTexto)
+	ErrTaken    = idioma.NuevoError(textos.ProyectoBaseBRespuestaRepetida)
+	ErrLimit    = idioma.NuevoError(textos.ProyectoBaseBRespuestaTope)
+	ErrNotFound = idioma.NuevoError(textos.ProyectoBaseBRespuestaNoExiste)
 )
 
 // Reply es una respuesta guardada.

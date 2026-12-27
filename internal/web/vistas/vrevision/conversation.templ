@@ -1,14 +1,18 @@
 package vrevision
 
 import (
+	"context"
 	"net/url"
 	"strconv"
 	"strings"
+	"jighub/internal/celdas"
 	"jighub/internal/community"
 	"jighub/internal/conv"
+	"jighub/internal/idioma"
 	"jighub/internal/labels"
 	"jighub/internal/md"
 	"jighub/internal/review"
+	"jighub/internal/textos"
 	"jighub/internal/web/ui"
 	"jighub/internal/web/vistas/vbase"
 )
@@ -38,47 +42,47 @@ templ commentView(vm vbase.ChangeVM, c conv.Comment, reply bool) {
 			@RelacionAutor(vm.X.Relaciones.Comment(c.Author.ID, c.CreatedAt))
 			<a class="com-hora" href={ templ.SafeURL("#c-" + idStr(c)) }>@ui.TimeEl(c.CreatedAt)</a>
 			if c.Unseen {
-				@ui.PillIcon("accion", "circle-dot", "Nuevo")
+				@ui.PillIcon("accion", "circle-dot", textos.RevisionCompararConvNuevo.T(ctx))
 			}
 			if !c.Deleted && c.EditedAt != nil && (c.Hidden == nil || vm.X.Conv.Moderator) {
 				if c.CanHistory {
-					<a class="com-editado" href={ templ.SafeURL(commentURL(vm, c, "historial")) } title="Ver las versiones anteriores">editado</a>
+					<a class="com-editado" href={ templ.SafeURL(commentURL(vm, c, "historial")) } title={ textos.RevisionCompararConvVerVersiones.T(ctx) }>{ textos.RevisionCompararConvEditado.T(ctx) }</a>
 				} else {
-					<span class="com-editado">editado @ui.TimeEl(*c.EditedAt)</span>
+					<span class="com-editado">{ textos.RevisionCompararConvEditado.T(ctx) } @ui.TimeEl(*c.EditedAt)</span>
 				}
 			}
 			if !c.Deleted && c.Hidden == nil {
-				@CommentMenu(vm, c, "del comentario de "+ui.NombreVisible(c.Author.Name), "#c-"+idStr(c))
+				@CommentMenu(vm, c, textos.RevisionCompararConvDelComentarioDe.T(ctx, ui.NombreVisible(c.Author.Name)), "#c-"+idStr(c))
 			}
 		</header>
 		if c.Deleted {
 			<p class="com-cuerpo mut">
-				Comentario borrado
+				{ textos.RevisionCompararConvComentarioBorradoCorto.T(ctx) }
 				if c.DeletedBy != "" {
-					{ " " }por { c.DeletedBy }
+					{ " " }{ textos.RevisionCompararConvPor.T(ctx, c.DeletedBy) }
 				}
 				{ " " }
 				@ui.TimeEl(c.DeletedAt)
 				if c.CanHistory {
 					{ " " }
-					<a href={ templ.SafeURL(commentURL(vm, c, "historial")) }>Ver el texto en el historial</a>
+					<a href={ templ.SafeURL(commentURL(vm, c, "historial")) }>{ textos.RevisionCompararConvVerEnHistorial.T(ctx) }</a>
 				}
 				if c.Mine && c.DeletedBy != c.Author.Name && !vm.ProjectArchived() {
 					{ " " }
-					<a href={ templ.SafeURL(commentURL(vm, c, "reportar")) }>Reportar</a>
+					<a href={ templ.SafeURL(commentURL(vm, c, "reportar")) }>{ textos.RevisionCompararConvReportar.T(ctx) }</a>
 				}
 			</p>
 		} else if c.Hidden != nil && !vm.X.Conv.Moderator {
-			<p class="com-cuerpo mut com-oculto-aviso">@ui.Icon("eye-off")<span>Comentario oculto por moderación.</span></p>
+			<p class="com-cuerpo mut com-oculto-aviso">@ui.Icon("eye-off")<span>{ textos.RevisionCompararConvOcultoModeracionPunto.T(ctx) }</span></p>
 			if c.Mine {
-				<p><a href="/moderacion/retiradas">Ver el motivo y apelar</a>
+				<p><a href="/moderacion/retiradas">{ textos.RevisionCompararConvVerMotivoApelar.T(ctx) }</a>
 					if !vm.ProjectArchived() {
-						· <a href={ templ.SafeURL(commentURL(vm, c, "reportar")) }>Reportar</a>
+						· <a href={ templ.SafeURL(commentURL(vm, c, "reportar")) }>{ textos.RevisionCompararConvReportar.T(ctx) }</a>
 					}
 				</p>
 			}
 		} else if c.Hidden != nil {
-			@hiddenForModerator(vm, c, "Comentario oculto por moderación")
+			@hiddenForModerator(vm, c, textos.RevisionCompararConvOcultoModeracion.T(ctx))
 		} else {
 			<div class="com-cuerpo">
 				@ui.Prose(c.HTML)
@@ -90,7 +94,7 @@ templ commentView(vm vbase.ChangeVM, c conv.Comment, reply bool) {
 						@extra
 					}
 					if offerReport(vm, c) {
-						<a class="btn btn-fantasma btn-pequeno" href={ templ.SafeURL(commentURL(vm, c, "reportar")) }>@ui.Icon("flag")<span>Reportar</span></a>
+						<a class="btn btn-fantasma btn-pequeno" href={ templ.SafeURL(commentURL(vm, c, "reportar")) }>@ui.Icon("flag")<span>{ textos.RevisionCompararConvReportar.T(ctx) }</span></a>
 					}
 					if vm.X.Conv.Moderator && c.Author.Kind != "system" {
 						@hideControl(vm, c)
@@ -98,13 +102,13 @@ templ commentView(vm vbase.ChangeVM, c conv.Comment, reply bool) {
 					}
 					if c.CanEdit {
 					<details class="editor">
-						<summary class="btn btn-fantasma btn-pequeno">@ui.Icon("pencil")<span>Editar</span></summary>
+						<summary class="btn btn-fantasma btn-pequeno">@ui.Icon("pencil")<span>{ textos.ComunEditar.T(ctx) }</span></summary>
 						<form class="form-com" method="post" action={ templ.SafeURL(commentURL(vm, c, "editar")) }>
 							<input type="hidden" name="volver" value={ vbase.ReturnTo(vm) }/>
 							<input type="hidden" name="base" value={ strconv.Itoa(c.Rev) }/>
-							<textarea class="entrada" id={ "editar-texto-" + c.ID.String() } name="body" rows="4" required maxlength="40000" data-enviar-con-cmd aria-label="Texto del comentario">{ c.Raw }</textarea>
+							<textarea class="entrada" id={ "editar-texto-" + c.ID.String() } name="body" rows="4" required maxlength="40000" data-enviar-con-cmd aria-label={ textos.RevisionCompararConvTextoComentario.T(ctx) }>{ c.Raw }</textarea>
 							<div class="form-acciones">
-								<button class="btn btn-primario btn-pequeno" type="submit">Guardar</button>
+								<button class="btn btn-primario btn-pequeno" type="submit">{ textos.ComunGuardar.T(ctx) }</button>
 								@PreviewButton(vm.Proj.Base(), true)
 							</div>
 							@PreviewArea()
@@ -114,7 +118,7 @@ templ commentView(vm vbase.ChangeVM, c conv.Comment, reply bool) {
 					if c.CanDelete {
 					<form method="post" action={ templ.SafeURL(commentURL(vm, c, "borrar")) }>
 						<input type="hidden" name="volver" value={ vbase.ReturnTo(vm) }/>
-						<button class="btn btn-fantasma btn-pequeno" type="submit" hx-confirm={ deleteCommentConfirm(c) }>@ui.Icon("trash-2")<span>Borrar</span></button>
+						<button class="btn btn-fantasma btn-pequeno" type="submit" hx-confirm={ deleteCommentConfirm(ctx, c) }>@ui.Icon("trash-2")<span>{ textos.RevisionCompararConvBorrar.T(ctx) }</span></button>
 					</form>
 					}
 				</div>
@@ -126,7 +130,7 @@ templ commentView(vm vbase.ChangeVM, c conv.Comment, reply bool) {
 // previewButton y previewArea son «Vista previa» en un formulario con un cuadro de markdown: el HTML sale del servidor, con
 // las mismas reglas que al publicar.
 templ PreviewButton(base string, small bool) {
-	<button class={ "btn", "btn-fantasma", templ.KV("btn-pequeno", small) } type="button" hx-post={ base + "/vista-previa" } hx-include="closest form" hx-target="next .vista-previa" hx-swap="innerHTML">Vista previa</button>
+	<button class={ "btn", "btn-fantasma", templ.KV("btn-pequeno", small) } type="button" hx-post={ base + "/vista-previa" } hx-include="closest form" hx-target="next .vista-previa" hx-swap="innerHTML">{ textos.RevisionCompararConvVistaPrevia.T(ctx) }</button>
 }
 
 templ PreviewArea() {
@@ -137,19 +141,19 @@ templ PreviewArea() {
 // un issue con la cita.
 templ CommentMenu(vm vbase.ChangeVM, c conv.Comment, label, anchor string) {
 	<details class="menu-mas com-menu">
-		<summary class="boton-icono" aria-label={ "Más acciones " + label }>@ui.Icon("ellipsis")</summary>
+		<summary class="boton-icono" aria-label={ textos.RevisionCompararConvMasAcciones.T(ctx, label) }>@ui.Icon("ellipsis")</summary>
 		<div class="menu-mas-cuerpo">
-			<button type="button" class="btn btn-fantasma btn-pequeno" data-copiar={ vbase.ReturnTo(vm) + anchor }>@ui.Icon("link")<span>Copiar enlace</span></button>
+			<button type="button" class="btn btn-fantasma btn-pequeno" data-copiar={ vbase.ReturnTo(vm) + anchor }>@ui.Icon("link")<span>{ textos.RevisionCompararConvCopiarEnlace.T(ctx) }</span></button>
 			if vm.CanPin && anchor != "#descripcion" && !c.Deleted && !c.Pending && c.Hidden == nil {
 				<form method="post" action={ templ.SafeURL(vm.Base + "/fijado") }>
 					<input type="hidden" name="volver" value={ vbase.ReturnTo(vm) }/>
 					<input type="hidden" name="comentario" value={ idStr(c) }/>
-					<button type="submit" class="btn btn-fantasma btn-pequeno">@ui.Icon("pin")<span>Fijar arriba</span></button>
+					<button type="submit" class="btn btn-fantasma btn-pequeno">@ui.Icon("pin")<span>{ textos.RevisionCompararConvFijarArriba.T(ctx) }</span></button>
 				</form>
 			}
 			if vm.X.CanComment && CitableView(c) {
-				<button type="button" class="btn btn-fantasma btn-pequeno" data-citar={ commentURL(vm, c, "cita") }>@ui.Icon("corner-down-right")<span>Citar en la respuesta</span></button>
-				<a class="btn btn-fantasma btn-pequeno" href={ templ.SafeURL(vm.Proj.Base() + "/issues/nuevo?desde=" + idStr(c)) }>@ui.Icon("circle-dot")<span>Abrir un issue con la cita</span></a>
+				<button type="button" class="btn btn-fantasma btn-pequeno" data-citar={ commentURL(vm, c, "cita") }>@ui.Icon("corner-down-right")<span>{ textos.RevisionCompararConvCitar.T(ctx) }</span></button>
+				<a class="btn btn-fantasma btn-pequeno" href={ templ.SafeURL(vm.Proj.Base() + "/issues/nuevo?desde=" + idStr(c)) }>@ui.Icon("circle-dot")<span>{ textos.RevisionCompararConvAbrirIssueCita.T(ctx) }</span></a>
 			}
 		</div>
 	</details>
@@ -162,28 +166,28 @@ func offerReport(vm vbase.ChangeVM, c conv.Comment) bool {
 
 // deleteCommentConfirm dice lo que pasa de verdad al borrar: un pendiente se elimina; uno publicado deja de verse y su texto
 // queda en el historial para su autor y quien modera (si está oculto, solo quien modera).
-func deleteCommentConfirm(c conv.Comment) string {
+func deleteCommentConfirm(ctx context.Context, c conv.Comment) string {
 	switch {
 	case c.Pending:
-		return "¿Borrar este comentario pendiente? Se elimina y no queda en el historial; nadie más lo ha visto."
+		return textos.RevisionCompararConvBorrarPendiente.T(ctx)
 	case c.Hidden != nil:
-		return "¿Borrar este comentario? Deja de verse. Como está oculto, solo quienes moderan el proyecto pueden leerlo en el historial. Los correos o avisos que ya salieron no se pueden retirar."
+		return textos.RevisionCompararConvBorrarOculto.T(ctx)
 	case c.Mine:
-		return "¿Borrar este comentario? Deja de verse. Tú y quienes moderan el proyecto aún podéis leerlo en el historial. Los correos o avisos que ya salieron no se pueden retirar."
+		return textos.RevisionCompararConvBorrarPropio.T(ctx)
 	}
-	return "¿Borrar este comentario? Deja de verse. Quien lo escribió y quienes moderan el proyecto aún pueden leerlo en el historial. Los correos o avisos que ya salieron no se pueden retirar."
+	return textos.RevisionCompararConvBorrarAjeno.T(ctx)
 }
 
 // hiddenDescription es una descripción oculta: quien modera la lee plegada y puede restaurarla; el resto solo sabe que lo está.
 templ HiddenDescription(vm vbase.ChangeVM, d conv.Comment) {
 	if vm.X.Conv.Moderator {
-		@hiddenForModerator(vm, d, "Descripción oculta por moderación")
+		@hiddenForModerator(vm, d, textos.RevisionCompararConvDescOculta.T(ctx))
 	} else {
-		<p class="mut com-oculto-aviso">@ui.Icon("eye-off")<span>Descripción oculta por moderación.</span></p>
+		<p class="mut com-oculto-aviso">@ui.Icon("eye-off")<span>{ textos.RevisionCompararConvDescOcultaPunto.T(ctx) }</span></p>
 		if d.Mine {
-			<p><a href="/moderacion/retiradas">Ver el motivo y apelar</a>
+			<p><a href="/moderacion/retiradas">{ textos.RevisionCompararConvVerMotivoApelar.T(ctx) }</a>
 				if !vm.ProjectArchived() {
-					· <a href={ templ.SafeURL(commentURL(vm, d, "reportar")) }>Reportar</a>
+					· <a href={ templ.SafeURL(commentURL(vm, d, "reportar")) }>{ textos.RevisionCompararConvReportar.T(ctx) }</a>
 				}
 			</p>
 		}
@@ -200,9 +204,9 @@ templ hiddenForModerator(vm vbase.ChangeVM, c conv.Comment, title string) {
 				if l := conv.ReasonLabel(c.Hidden.Reason); l != "" {
 					{ strings.ToLower(l) + ", " }
 				}
-				{ "por @" + c.Hidden.By }
+				{ textos.RevisionCompararConvPorArroba.T(ctx, c.Hidden.By) }
 			</small>
-			<span class="btn btn-fantasma btn-pequeno">Mostrar</span>
+			<span class="btn btn-fantasma btn-pequeno">{ textos.RevisionCompararConvMostrar.T(ctx) }</span>
 		</summary>
 		<div class="com-cuerpo">
 			@ui.Prose(c.HTML)
@@ -211,11 +215,11 @@ templ hiddenForModerator(vm vbase.ChangeVM, c conv.Comment, title string) {
 	<div class="com-acciones">
 		<form method="post" action={ templ.SafeURL(commentURL(vm, c, "mostrar")) }>
 			<input type="hidden" name="volver" value={ vbase.ReturnTo(vm) }/>
-			<button class="btn btn-fantasma btn-pequeno" type="submit">@ui.Icon("eye")<span>Restaurar</span></button>
+			<button class="btn btn-fantasma btn-pequeno" type="submit">@ui.Icon("eye")<span>{ textos.RevisionCompararConvRestaurar.T(ctx) }</span></button>
 		</form>
 		@DropImagesControl(vm, c)
 		if c.Mine && c.Hidden.By != c.Author.Name {
-			<a href={ templ.SafeURL(commentURL(vm, c, "reportar")) }>Reportar</a>
+			<a href={ templ.SafeURL(commentURL(vm, c, "reportar")) }>{ textos.RevisionCompararConvReportar.T(ctx) }</a>
 		}
 	</div>
 }
@@ -224,12 +228,12 @@ templ hiddenForModerator(vm vbase.ChangeVM, c conv.Comment, title string) {
 templ DropImagesControl(vm vbase.ChangeVM, c conv.Comment) {
 	if vm.X.Conv.Subject.Kind == "issue" && strings.Contains(c.Raw, "-/imagen/") {
 		<details class="editor">
-			<summary class="btn btn-fantasma btn-pequeno">@ui.Icon("trash-2")<span>Quitar imágenes</span></summary>
+			<summary class="btn btn-fantasma btn-pequeno">@ui.Icon("trash-2")<span>{ textos.RevisionCompararConvQuitarImagenes.T(ctx) }</span></summary>
 			<form class="form-com" method="post" action={ templ.SafeURL(commentURL(vm, c, "quitar-imagenes")) }>
 				<input type="hidden" name="volver" value={ vbase.ReturnTo(vm) }/>
-				<p class="mod-nota">Se borran para siempre las imágenes que subió este texto. El texto se queda.</p>
+				<p class="mod-nota">{ textos.RevisionCompararConvImagenesParaSiempre.T(ctx) }</p>
 				<div class="form-acciones">
-					<button class="btn btn-peligro btn-pequeno" type="submit">Quitar las imágenes</button>
+					<button class="btn btn-peligro btn-pequeno" type="submit">{ textos.RevisionCompararConvQuitarLasImagenes.T(ctx) }</button>
 				</div>
 			</form>
 		</details>
@@ -239,27 +243,27 @@ templ DropImagesControl(vm vbase.ChangeVM, c conv.Comment) {
 // hideControl es el formulario para ocultar un comentario, con su motivo.
 templ hideControl(vm vbase.ChangeVM, c conv.Comment) {
 	<details class="editor">
-		<summary class="btn btn-fantasma btn-pequeno">@ui.Icon("eye-off")<span>Ocultar</span></summary>
+		<summary class="btn btn-fantasma btn-pequeno">@ui.Icon("eye-off")<span>{ textos.RevisionCompararConvOcultar.T(ctx) }</span></summary>
 		<form class="form-com" method="post" action={ templ.SafeURL(commentURL(vm, c, "ocultar")) }>
 			<input type="hidden" name="volver" value={ vbase.ReturnTo(vm) }/>
 			<label class="campo">
-				<span class="campo-etiqueta">Motivo</span>
+				<span class="campo-etiqueta">{ textos.ComunMotivo.T(ctx) }</span>
 				<select class="entrada" name="motivo">
 					for _, r := range conv.HideReasons {
 						<option value={ r.Key }>{ r.Label }</option>
 					}
 				</select>
 			</label>
-			<p class="mod-nota">Quien modera sigue viéndolo y puede restaurarlo. Con «Spam» también cuenta contra la reputación de quien lo escribió.</p>
+			<p class="mod-nota">{ textos.RevisionCompararConvModeraSigueViendo.T(ctx) }</p>
 			<div class="form-acciones">
-				<button class="btn btn-primario btn-pequeno" type="submit">Ocultar el comentario</button>
+				<button class="btn btn-primario btn-pequeno" type="submit">{ textos.RevisionCompararConvOcultarComentario.T(ctx) }</button>
 			</div>
 		</form>
 	</details>
 }
 
 templ ThreadView(vm vbase.ChangeVM, t conv.Thread) {
-	<section class={ "hilo", templ.KV("hilo-resuelto", t.Resolved) } aria-label={ "Hilo de " + t.Root.Author.Name }>
+	<section class={ "hilo", templ.KV("hilo-resuelto", t.Resolved) } aria-label={ textos.RevisionCompararConvHiloDe.T(ctx, t.Root.Author.Name) }>
 		if t.Root.Anchor != nil {
 			@lineContext(vm, t)
 		}
@@ -276,13 +280,13 @@ templ ThreadView(vm vbase.ChangeVM, t conv.Thread) {
 		if vm.X.CanComment {
 			<div class="hilo-pie">
 				<details class="editor">
-					<summary class="btn btn-fantasma btn-pequeno">@ui.Icon("corner-down-right")<span>Responder</span></summary>
+					<summary class="btn btn-fantasma btn-pequeno">@ui.Icon("corner-down-right")<span>{ textos.RevisionCompararConvResponder.T(ctx) }</span></summary>
 					<form class="form-com" method="post" action={ templ.SafeURL(vbase.LandURL(vm, "comentarios")) } hx-sync="this:drop" hx-disinherit="hx-sync">
 						<input type="hidden" name="thread" value={ idStr(t.Root) }/>
 						<input type="hidden" name="volver" value={ vbase.ReturnTo(vm) }/>
-						<textarea class="entrada" id={ "hilo-resp-" + idStr(t.Root) } name="body" rows="3" required maxlength="40000" data-enviar-con-cmd aria-label="Tu respuesta" placeholder="Responde en este hilo"></textarea>
+						<textarea class="entrada" id={ "hilo-resp-" + idStr(t.Root) } name="body" rows="3" required maxlength="40000" data-enviar-con-cmd aria-label={ textos.RevisionCompararConvTuRespuesta.T(ctx) } placeholder={ textos.RevisionCompararConvRespondeHilo.T(ctx) }></textarea>
 						<div class="form-acciones">
-							<button class="btn btn-primario btn-pequeno" type="submit">Responder</button>
+							<button class="btn btn-primario btn-pequeno" type="submit">{ textos.RevisionCompararConvResponder.T(ctx) }</button>
 							@vbase.SavedRepliesControl(vbase.ReplyPickerURL(vm.Proj.Base(), vm.Base, vm.X.Conv.Description.Author.Name))
 							@PreviewButton(vm.Proj.Base(), true)
 						</div>
@@ -294,10 +298,10 @@ templ ThreadView(vm vbase.ChangeVM, t conv.Thread) {
 						<input type="hidden" name="volver" value={ vbase.ReturnTo(vm) }/>
 						if t.Resolved {
 							<input type="hidden" name="resuelto" value="0"/>
-							<button class="btn btn-fantasma btn-pequeno" type="submit">@ui.Icon("refresh-cw")<span>Reabrir</span></button>
+							<button class="btn btn-fantasma btn-pequeno" type="submit">@ui.Icon("refresh-cw")<span>{ textos.RevisionCompararConvReabrir.T(ctx) }</span></button>
 						} else {
 							<input type="hidden" name="resuelto" value="1"/>
-							<button class="btn btn-fantasma btn-pequeno" type="submit">@ui.Icon("check")<span>Marcar como resuelto</span></button>
+							<button class="btn btn-fantasma btn-pequeno" type="submit">@ui.Icon("check")<span>{ textos.RevisionCompararConvMarcarResuelto.T(ctx) }</span></button>
 						}
 					</form>
 				}
@@ -310,14 +314,14 @@ templ ThreadView(vm vbase.ChangeVM, t conv.Thread) {
 templ lineContext(vm vbase.ChangeVM, t conv.Thread) {
 	<div class="ctx">
 		<div class="ctx-cab">
-			<a class="mono" href={ templ.SafeURL(ctxHref(vm.Base, t.Root.Anchor)) } title={ ctxTitle(t.Root.Anchor) }>{ t.Root.Anchor.Path }</a>
-			<span class="mut">{ lineSide(t.Root.Anchor) }</span>
+			<a class="mono" href={ templ.SafeURL(ctxHref(vm.Base, t.Root.Anchor)) } title={ ctxTitle(ctx, t.Root.Anchor) }>{ t.Root.Anchor.Path }</a>
+			<span class="mut">{ lineSide(ctx, t.Root.Anchor) }</span>
 			if t.Resolved {
-				@ui.PillIcon("ok", "circle-check", "resuelto")
+				@ui.PillIcon("ok", "circle-check", textos.RevisionCompararConvResueltoPill.T(ctx))
 			}
 		</div>
 		if !t.Root.Anchor.WholeFile() {
-			<pre class="ctx-cod" tabindex="0" role="region" aria-label={ ctxLabel(t.Root.Anchor) }>
+			<pre class="ctx-cod" tabindex="0" role="region" aria-label={ ctxLabel(ctx, t.Root.Anchor) }>
 				for _, l := range t.Root.Anchor.Ctx {
 					<span class={ "ctx-l", ctxClass(l) }><span class="ctx-n">{ ctxNum(l) }</span><span class="ctx-s">{ ctxSign(l) }</span><span class="ctx-t">{ l.Text }</span></span>
 				}
@@ -342,37 +346,48 @@ func ctxHref(base string, a *conv.CommentAnchor) string {
 	return base + "/archivos#" + url.Values{"archivo": {a.Path}, "linea": {linea}}.Encode()
 }
 
-func ctxTitle(a *conv.CommentAnchor) string {
+func ctxTitle(ctx context.Context, a *conv.CommentAnchor) string {
 	if a.WholeFile() {
-		return "Abrir el diff de este archivo"
+		return textos.RevisionCompararConvAbrirDiffArchivo.T(ctx)
 	}
-	return "Abrir el diff en estas líneas"
+	return textos.RevisionCompararConvAbrirDiffLineas.T(ctx)
 }
 
-func lineSide(a *conv.CommentAnchor) string {
-	if a.WholeFile() {
-		return "archivo entero"
+// cellName es a.CellName() en el idioma de ctx.
+func cellName(ctx context.Context, a *conv.CommentAnchor) string {
+	switch {
+	case a.CellName() == "":
+		return ""
+	case celdas.Noun(a.Path) == "fila": // idioma: no (identificador de celdas.Noun)
+		return textos.RevisionCompararConvFila.T(ctx, strconv.Itoa(a.Cell()))
 	}
-	where := "línea " + strconv.Itoa(a.Line)
-	if c := a.CellName(); c != "" {
+	return textos.RevisionCompararConvCelda.T(ctx, strconv.Itoa(a.Cell()))
+}
+
+func lineSide(ctx context.Context, a *conv.CommentAnchor) string {
+	if a.WholeFile() {
+		return textos.RevisionCompararConvArchivoEntero.T(ctx)
+	}
+	where := textos.RevisionCompararConvLinea.T(ctx, strconv.Itoa(a.Line))
+	if c := cellName(ctx, a); c != "" {
 		where = c
 	} else if a.First() < a.Line {
-		where = "líneas " + strconv.Itoa(a.First()) + "–" + strconv.Itoa(a.Line)
+		where = textos.RevisionCompararConvLineas.T(ctx, strconv.Itoa(a.First()), strconv.Itoa(a.Line))
 	}
 	if a.Side == "old" {
-		return where + " antes del cambio"
+		return textos.RevisionCompararConvAntesDelCambio.T(ctx, where)
 	}
 	return where
 }
 
-func ctxLabel(a *conv.CommentAnchor) string {
-	if c := a.CellName(); c != "" {
-		return "Comienzo de la " + c
+func ctxLabel(ctx context.Context, a *conv.CommentAnchor) string {
+	if c := cellName(ctx, a); c != "" {
+		return textos.RevisionCompararConvComienzoDe.T(ctx, c)
 	}
 	if a.First() < a.Line {
-		return "Contexto de las líneas comentadas"
+		return textos.RevisionCompararConvContextoLineas.T(ctx)
 	}
-	return "Contexto de la línea comentada"
+	return textos.RevisionCompararConvContextoLinea.T(ctx)
 }
 
 func ctxClass(l conv.CtxLine) string {
@@ -432,8 +447,8 @@ templ MoreEntries(vm vbase.ChangeVM, m conv.More) {
 	<p class="ev">
 		<span class="ev-i">@ui.Icon("messages-square")</span>
 		<span class="ev-t">
-			Hay entradas sin mostrar.
-			<a href={ templ.SafeURL(entriesHref(vm.Base, m.After)) }>Ver las entradas siguientes</a>
+			{ textos.RevisionCompararConvHayEntradas.T(ctx) }
+			<a href={ templ.SafeURL(entriesHref(vm.Base, m.After)) }>{ textos.RevisionCompararConvVerEntradas.T(ctx) }</a>
 		</span>
 	</p>
 }
@@ -443,7 +458,7 @@ templ moreReplies(vm vbase.ChangeVM, t conv.Thread, g conv.ReplyGap) {
 	<p class="ev">
 		<span class="ev-i">@ui.Icon("corner-down-right")</span>
 		<span class="ev-t">
-			<a href={ templ.SafeURL(moreRepliesHref(vm.Base, t.Root.ID, g.After)) }>Ver más respuestas de este hilo</a>
+			<a href={ templ.SafeURL(moreRepliesHref(vm.Base, t.Root.ID, g.After)) }>{ textos.RevisionCompararConvVerMasRespuestas.T(ctx) }</a>
 		</span>
 	</p>
 }
@@ -458,34 +473,33 @@ templ EventView(vm vbase.ChangeVM, e conv.Event) {
 					@ui.AgenteDe(e.Actor.Name)
 				}
 			}
-			{ eventText(e) }
+			{ eventText(ctx, e) }
 			for _, n := range eventProposals(e) {
 				<a href={ templ.SafeURL(vm.Proj.Base() + "/propuestas/" + n) }>#{ n }</a>
 			}
 			if e.Kind == "proposal_split_from" {
 				if who := eventList(e.Data["changes_requested_by"]); who != "" {
-					<span class="mut">siguen pendientes los cambios que pidió { who }</span>
+					<span class="mut">{ textos.RevisionCompararConvSiguenPendientes.T(ctx, who) }</span>
 				}
 			}
 			if e.Kind == "renamed" && vm.TitlesHref != "" && vbase.Str(e.Data["from"]) != "" {
-				<a href={ templ.SafeURL(vm.TitlesHref) }>Eliminar un título anterior</a>
+				<a href={ templ.SafeURL(vm.TitlesHref) }>{ textos.RevisionCompararConvEliminarTitulo.T(ctx) }</a>
 			}
 			if e.Kind == "labeled" || e.Kind == "unlabeled" {
 				@ui.LabelChip(ui.LabelProps{Name: vbase.Str(e.Data["label"]), Color: vbase.Str(e.Data["color"])})
 			}
 			if e.Kind == "concern" || e.Kind == "reviewed" || e.Kind == "review_submitted" {
 				if b := vbase.Str(e.Data["body"]); b != "" {
-					<span class="mut">«{ b }»</span>
+					<span class="mut">{ textos.RevisionCompararConvCita.T(ctx, b) }</span>
 				} else if e.Data["body_purged"] == true {
-					<span class="mut">(texto eliminado)</span>
+					<span class="mut">{ textos.RevisionCompararConvTextoEliminadoPar.T(ctx) }</span>
 				}
 			}
 			@ui.TimeEl(e.At)
 		</span>
 	</p>
 	if e.Kind == "review_submitted" && vbase.Str(e.Data["body"]) != "" {
-		@reviewPurge(vm, conv.SummaryTarget(vm.Show.Tx, e.ID), vm.Proj.Base()+"/cambio/"+strconv.FormatUint(vm.Show.Tx, 10)+"/resumenes/"+strconv.FormatInt(e.ID, 10)+"/eliminar",
-			"", "Eliminar el resumen", "Pedir que se elimine el resumen")
+		@reviewPurge(vm, conv.SummaryTarget(vm.Show.Tx, e.ID), vm.Proj.Base()+"/cambio/"+strconv.FormatUint(vm.Show.Tx, 10)+"/resumenes/"+strconv.FormatInt(e.ID, 10)+"/eliminar", "", textos.RevisionCompararConvEliminarResumen.T(ctx), textos.RevisionCompararConvPedirResumen.T(ctx))
 	}
 }
 
@@ -583,19 +597,13 @@ func eventIcon(kind string) string {
 }
 
 // comentariosTexto es «1 comentario» o «3 comentarios».
-func ComentariosTexto(n int) string {
-	if n == 1 {
-		return "1 comentario"
-	}
-	return strconv.Itoa(n) + " comentarios"
+func ComentariosTexto(ctx context.Context, n int) string {
+	return textos.RevisionCompararConvComentarios.T(ctx, n)
 }
 
 // pendientesTexto es «1 comentario pendiente» o «3 comentarios pendientes».
-func PendientesTexto(n int) string {
-	if n == 1 {
-		return "1 comentario pendiente"
-	}
-	return strconv.Itoa(n) + " comentarios pendientes"
+func PendientesTexto(ctx context.Context, n int) string {
+	return textos.RevisionCompararConvPendientes.T(ctx, n)
 }
 
 func eventNum(v any) float64 {
@@ -629,152 +637,152 @@ func eventList(v any) string {
 	return strings.Join(out, ", ")
 }
 
-func eventText(e conv.Event) string {
+func eventText(ctx context.Context, e conv.Event) string {
 	switch e.Kind {
 	case "answer_marked":
-		return "marcó la respuesta"
+		return textos.RevisionCompararConvEvMarcoRespuesta.T(ctx)
 	case "answer_unmarked":
-		return "quitó la respuesta marcada"
+		return textos.RevisionCompararConvEvQuitoRespuesta.T(ctx)
 	case "proposal_split":
 		if closed, _ := e.Data["closed"].(bool); closed {
-			return "repartió la propuesta entera en"
+			return textos.RevisionCompararConvEvRepartioEntera.T(ctx)
 		}
-		return "repartió parte de la propuesta en"
+		return textos.RevisionCompararConvEvRepartioParte.T(ctx)
 	case "proposal_split_from":
-		return "creó esta propuesta repartiendo la"
+		return textos.RevisionCompararConvEvCreoRepartiendo.T(ctx)
 	case "proposal_depends_on":
-		return "la hizo depender de #" + strconv.FormatUint(vbase.EventUint(e.Data["on"]), 10) + ": no entra antes"
+		return textos.RevisionCompararConvEvDepende.T(ctx, strconv.FormatUint(vbase.EventUint(e.Data["on"]), 10))
 	case "proposal_depends_off":
-		return "quitó la dependencia de #" + strconv.FormatUint(vbase.EventUint(e.Data["on"]), 10)
+		return textos.RevisionCompararConvEvNoDepende.T(ctx, strconv.FormatUint(vbase.EventUint(e.Data["on"]), 10))
 	case "labeled":
-		return "puso la etiqueta"
+		return textos.RevisionCompararConvEvPusoEtiqueta.T(ctx)
 	case "unlabeled":
-		return "quitó la etiqueta"
+		return textos.RevisionCompararConvEvQuitoEtiqueta.T(ctx)
 	case "described":
 		if b, _ := e.Data["first"].(bool); b {
-			return "escribió la descripción"
+			return textos.RevisionCompararConvEvEscribioDesc.T(ctx)
 		}
-		return "editó la descripción"
+		return textos.RevisionCompararConvEvEditoDesc.T(ctx)
 	case "linked":
 		to := vbase.Str(e.Data["target"])
 		if e.Data["hidden"] == true {
-			to = "algo de un proyecto que no puedes leer"
+			to = textos.RevisionCompararConvEvAlgoIlegible.T(ctx)
 		}
-		return "enlazó este cambio (" + strings.ToLower(RelVerb(vbase.Str(e.Data["rel"]), false)) + " " + to + ")"
+		return textos.RevisionCompararConvEvEnlazo.T(ctx, strings.ToLower(RelVerb(ctx, vbase.Str(e.Data["rel"]), false)), to)
 	case "unlinked":
-		return "quitó un enlace (" + strings.ToLower(RelVerb(vbase.Str(e.Data["rel"]), false)) + ")"
+		return textos.RevisionCompararConvEvQuitoEnlace.T(ctx, strings.ToLower(RelVerb(ctx, vbase.Str(e.Data["rel"]), false)))
 	case "reviewed":
-		return "marcó el cambio como revisado"
+		return textos.RevisionCompararConvEvRevisado.T(ctx)
 	case "review_withdrawn":
-		return "retiró su visto bueno"
+		return textos.RevisionCompararConvEvRetiroVB.T(ctx)
 	case "review_submitted":
-		return "envió una revisión con " + ComentariosTexto(int(eventNum(e.Data["count"])))
+		return textos.RevisionCompararConvEvEnvioRevision.T(ctx, ComentariosTexto(ctx, int(eventNum(e.Data["count"]))))
 	case "concern":
-		return "dejó un reparo:"
+		return textos.RevisionCompararConvEvDejoReparo.T(ctx)
 	case "concern_resolved":
-		return "resolvió un reparo"
+		return textos.RevisionCompararConvEvResolvioReparo.T(ctx)
 	case "milestoned":
-		return "puso en el hito «" + vbase.Str(e.Data["title"]) + "»"
+		return textos.RevisionCompararConvEvPusoHito.T(ctx, vbase.Str(e.Data["title"]))
 	case "demilestoned":
-		return "sacó del hito «" + vbase.Str(e.Data["title"]) + "»"
+		return textos.RevisionCompararConvEvSacoHito.T(ctx, vbase.Str(e.Data["title"]))
 	case "assigned":
-		return "asignó a " + vbase.Str(e.Data["who"])
+		return textos.RevisionCompararConvEvAsigno.T(ctx, vbase.Str(e.Data["who"]))
 	case "unassigned":
-		return "quitó a " + vbase.Str(e.Data["who"])
+		return textos.RevisionCompararConvEvDesasigno.T(ctx, vbase.Str(e.Data["who"]))
 	case "review_requested":
-		return "pidió revisión a " + vbase.Str(e.Data["who"])
+		return textos.RevisionCompararConvEvPidioRevision.T(ctx, vbase.Str(e.Data["who"]))
 	case "review_request_withdrawn":
-		return "retiró la solicitud de revisión a " + vbase.Str(e.Data["who"])
+		return textos.RevisionCompararConvEvRetiroSolicitud.T(ctx, vbase.Str(e.Data["who"]))
 	case "thread_resolved":
-		return "marcó como resuelta la conversación de " + vbase.Str(e.Data["path"])
+		return textos.RevisionCompararConvEvResueltaConv.T(ctx, vbase.Str(e.Data["path"]))
 	case "thread_reopened":
-		return "reabrió la conversación de " + vbase.Str(e.Data["path"])
+		return textos.RevisionCompararConvEvReabrioConv.T(ctx, vbase.Str(e.Data["path"]))
 	case "renamed":
-		from, to := vbase.TitleText(e.Data, "from"), vbase.TitleText(e.Data, "to")
+		from, to := vbase.TitleTextIn(ctx, e.Data, "from"), vbase.TitleTextIn(ctx, e.Data, "to")
 		if from == "" || to == "" { // títulos anteriores que quien mira no puede ver (conv.Load)
-			return "cambió el título"
+			return textos.RevisionCompararConvEvCambioTitulo.T(ctx)
 		}
-		return "cambió el título de " + from + " a " + to
+		return textos.RevisionCompararConvEvCambioTituloDeA.T(ctx, from, to)
 	case "proposal_opened":
-		return "abrió la propuesta"
+		return textos.RevisionCompararConvEvAbrio.T(ctx)
 	case "proposal_updated":
 		if n := vbase.Str(e.Data["note"]); n != "" {
-			return "subió una versión nueva: " + n
+			return textos.RevisionCompararConvEvSubioNota.T(ctx, n)
 		}
-		return "subió una versión nueva"
+		return textos.RevisionCompararConvEvSubio.T(ctx)
 	case "proposal_restack_failed":
-		return "No se pudo poner al día sola con #" + strconv.FormatUint(vbase.EventUint(e.Data["below"]), 10) + ": " + vbase.Str(e.Data["reason"])
+		return textos.RevisionCompararConvEvNoAlDia.T(ctx, strconv.FormatUint(vbase.EventUint(e.Data["below"]), 10), vbase.Str(e.Data["reason"]))
 	case "proposal_drafted":
 		if b, _ := e.Data["created"].(bool); b {
-			return "subió la propuesta como borrador"
+			return textos.RevisionCompararConvEvBorrador.T(ctx)
 		}
-		return "devolvió la propuesta a borrador"
+		return textos.RevisionCompararConvEvVolvioBorrador.T(ctx)
 	case "proposal_ready":
-		return "la marcó lista para revisión"
+		return textos.RevisionCompararConvEvLista.T(ctx)
 	case "proposal_merged":
-		t := "unió la propuesta como @" + strconv.FormatUint(vbase.EventUint(e.Data["tx"]), 10)
+		t := textos.RevisionCompararConvEvUnio.T(ctx, strconv.FormatUint(vbase.EventUint(e.Data["tx"]), 10))
 		a, by := vbase.Str(e.Data["approval"]), vbase.Str(e.Data["approved_by"])
 		if _, held := e.Data["approval"]; held {
-			t += " tras la aprobación"
+			t += " " + textos.RevisionCompararConvEvTrasAprobacion.T(ctx)
 			if a != "" {
 				t += " " + a
 			}
 			if by != "" {
-				t += " de " + by
+				t += " " + textos.RevisionCompararConvEvDeQuien.T(ctx, by)
 			}
 		}
 		if auto, _ := e.Data["auto"].(bool); auto {
-			t += ", sola, al pasar la verificación"
+			t += textos.RevisionCompararConvEvSola.T(ctx)
 		}
 		return t
 	case "proposal_automerge_on":
 		v := strconv.FormatUint(vbase.EventUint(e.Data["version"]), 10)
 		if e.Actor.Name == "" { // quién la pidió es de los miembros
-			return "Quedó pedido unirla cuando pase la verificación de la versión " + v
+			return textos.RevisionCompararConvEvQuedoPedidoUnir.T(ctx, v)
 		}
-		return "pidió unirla cuando pase la verificación de la versión " + v
+		return textos.RevisionCompararConvEvPidioUnir.T(ctx, v)
 	case "proposal_backport_on":
 		if e.Actor.Name == "" { // quién lo pidió es de los miembros
-			return "Quedó pedido llevarla también a " + vbase.Str(e.Data["trunk"])
+			return textos.RevisionCompararConvEvQuedoPedidoLlevar.T(ctx, vbase.Str(e.Data["trunk"]))
 		}
-		return "pidió llevarla también a " + vbase.Str(e.Data["trunk"])
+		return textos.RevisionCompararConvEvPidioLlevar.T(ctx, vbase.Str(e.Data["trunk"]))
 	case "proposal_backport_off":
 		if e.Actor.Name == "" {
-			return "Se quitó lo pedido para " + vbase.Str(e.Data["trunk"])
+			return textos.RevisionCompararConvEvSeQuitoPedido.T(ctx, vbase.Str(e.Data["trunk"]))
 		}
-		return "quitó lo pedido para " + vbase.Str(e.Data["trunk"])
+		return textos.RevisionCompararConvEvQuitoPedido.T(ctx, vbase.Str(e.Data["trunk"]))
 	case "proposal_backport_done":
-		t := "la llevó a " + vbase.Str(e.Data["trunk"])
+		t := textos.RevisionCompararConvEvLlevo.T(ctx, vbase.Str(e.Data["trunk"]))
 		if already, _ := e.Data["already"].(bool); already {
-			t = "vio que " + vbase.Str(e.Data["trunk"]) + " ya la traía"
+			t = textos.RevisionCompararConvEvYaLaTraia.T(ctx, vbase.Str(e.Data["trunk"]))
 		}
 		if n := vbase.EventUint(e.Data["as"]); n > 0 {
-			t += " como @" + strconv.FormatUint(n, 10)
+			t += " " + textos.RevisionCompararConvEvComo.T(ctx, strconv.FormatUint(n, 10))
 		}
 		return t
 	case "proposal_backport_held":
-		return "intentó llevarla a " + vbase.Str(e.Data["trunk"]) + " y una zona protegida la retuvo: entra cuando se apruebe"
+		return textos.RevisionCompararConvEvRetenida.T(ctx, vbase.Str(e.Data["trunk"]))
 	case "proposal_backport_waiting":
-		t := "todavía no la llevó a " + vbase.Str(e.Data["trunk"]) + " y volverá a probar"
+		t := textos.RevisionCompararConvEvEsperando.T(ctx, vbase.Str(e.Data["trunk"]))
 		if why := vbase.Str(e.Data["reason"]); why != "" {
 			t += ": " + why
 		}
 		return t
 	case "proposal_backport_failed":
-		t := "no la llevó a " + vbase.Str(e.Data["trunk"])
+		t := textos.RevisionCompararConvEvNoLlevo.T(ctx, vbase.Str(e.Data["trunk"]))
 		if why := vbase.Str(e.Data["reason"]); why != "" {
 			t += ": " + why
 		}
 		return t
 	case "proposal_automerge_off":
 		why := vbase.Str(e.Data["reason"])
-		if why == "cancelada" {
+		if why == "cancelada" { // idioma: no (valor guardado)
 			if e.Actor.Name == "" {
-				return "Se canceló la unión automática"
+				return textos.RevisionCompararConvEvSeCancelo.T(ctx)
 			}
-			return "canceló la unión automática"
+			return textos.RevisionCompararConvEvCancelo.T(ctx)
 		}
-		t := "desactivó la unión automática"
+		t := textos.RevisionCompararConvEvDesactivo.T(ctx)
 		if why != "" {
 			t += ": " + why
 		}
@@ -783,91 +791,90 @@ func eventText(e conv.Event) string {
 		v := strconv.FormatUint(vbase.EventUint(e.Data["version"]), 10)
 		switch vbase.Str(e.Data["verdict"]) {
 		case "approve":
-			return "dio el visto bueno a la versión " + v
+			return textos.RevisionCompararConvEvAprobo.T(ctx, v)
 		case "request_changes":
-			return "pidió cambios en la versión " + v
+			return textos.RevisionCompararConvEvPidioCambios.T(ctx, v)
 		}
-		return "comentó al revisar la versión " + v
+		return textos.RevisionCompararConvEvComentoRevisando.T(ctx, v)
 	case "proposal_verdict_withdrawn":
-		return "retiró su veredicto"
+		return textos.RevisionCompararConvEvRetiroVeredicto.T(ctx)
 	case "proposal_verdict_dismissed":
-		return "descartó el veredicto de " + vbase.Str(e.Data["who"]) + ": " + vbase.Str(e.Data["reason"])
+		return textos.RevisionCompararConvEvDescartoVeredicto.T(ctx, vbase.Str(e.Data["who"]), vbase.Str(e.Data["reason"]))
 	case "proposal_merge_override":
-		return "la unió con cambios pedidos por " + vbase.Str(e.Data["who"]) + ": " + vbase.Str(e.Data["reason"])
+		return textos.RevisionCompararConvEvUnioConPedidos.T(ctx, vbase.Str(e.Data["who"]), vbase.Str(e.Data["reason"]))
 	case "proposal_merge_pending":
 		if e.Actor.Name == "" { // quién pidió la unión es de los miembros
-			return "Una zona protegida retuvo la unión: entra cuando se apruebe"
+			return textos.RevisionCompararConvEvZonaRetuvo.T(ctx)
 		}
 		if a := vbase.Str(e.Data["approval"]); a != "" {
-			return "intentó unirla y una zona protegida la retuvo (" + a + "): entra cuando se apruebe"
+			return textos.RevisionCompararConvEvIntentoRetenidaAprobacion.T(ctx, a)
 		}
-		return "intentó unirla y una zona protegida la retuvo: entra cuando se apruebe"
+		return textos.RevisionCompararConvEvIntentoRetenida.T(ctx)
 	case "proposal_merge_rejected":
 		a := vbase.Str(e.Data["approval"])
 		if w, _ := e.Data["withdrawn"].(bool); w {
 			if a != "" {
-				a = " (aprobación " + a + ")"
+				a = " " + textos.RevisionCompararConvEvParAprobacion.T(ctx, a)
 			}
-			who := "se"
 			if by := vbase.Str(e.Data["by"]); by != "" {
-				who = "@" + by
+				return textos.RevisionCompararConvEvRetiradaPor.T(ctx, by, a)
 			}
-			return "registró que " + who + " retiró esta versión sin revisarla" + a + ": no entró al tronco. La propuesta sigue abierta y se puede subir otra versión."
+			return textos.RevisionCompararConvEvRetiradaSin.T(ctx, a)
 		}
 		if a != "" {
 			a = " " + a
 		}
-		t := "registró que la aprobación" + a + " se rechazó"
+		t := textos.RevisionCompararConvEvRechazada.T(ctx, a)
 		if by := vbase.Str(e.Data["by"]); by != "" {
 			t += " (" + by + ")"
 		}
 		if r := vbase.Str(e.Data["reason"]); r != "" {
 			t += ": " + r
 		}
-		return t + ". La propuesta sigue abierta."
+		return t + textos.RevisionCompararConvEvSigueAbierta.T(ctx)
 	case "proposal_merge_blocked":
 		a := vbase.Str(e.Data["approval"])
 		if a != "" {
 			a = " " + a
 		}
-		t := "registró que la aprobación" + a + " no pudo entrar al tronco"
+		t := textos.RevisionCompararConvEvNoPudoEntrar.T(ctx, a)
 		if m := vbase.Str(e.Data["message"]); m != "" {
 			t += ": " + m
 		}
-		return t + ". La propuesta sigue abierta."
+		return t + textos.RevisionCompararConvEvSigueAbierta.T(ctx)
 	case "proposal_reopened":
-		return "reabrió la propuesta"
+		return textos.RevisionCompararConvEvReabrio.T(ctx)
 	case "proposal_checks_approved":
-		return "aprobó correr las pruebas previas"
+		return textos.RevisionCompararConvEvAproboPruebas.T(ctx)
 	case "discussion_stale":
-		return "avisó de que la discusión lleva " + strconv.Itoa(int(eventNum(e.Data["idle_days"]))) + " días sin actividad: si nadie escribe en " + strconv.Itoa(int(eventNum(e.Data["close_in_days"]))) + " días, se cierra"
+		return textos.RevisionCompararConvEvDiscusionQuieta.T(ctx, textos.RevisionCompararConvDias.T(ctx, int(eventNum(e.Data["idle_days"]))), textos.RevisionCompararConvDias.T(ctx, int(eventNum(e.Data["close_in_days"]))))
 	case "discussion_stale_closed":
-		return "cerró la discusión como desactualizada por falta de actividad; se puede reabrir"
+		return textos.RevisionCompararConvEvCerroDiscusion.T(ctx)
 	case "proposal_stale":
-		return "avisó de que la propuesta lleva " + strconv.Itoa(int(eventNum(e.Data["idle_days"]))) + " días sin movimiento"
+		return textos.RevisionCompararConvEvPropuestaQuieta.T(ctx, textos.RevisionCompararConvDias.T(ctx, int(eventNum(e.Data["idle_days"]))))
 	case "proposal_purged":
 		if e.Data["entered"] == true {
-			return "borró la copia de los archivos de la propuesta; lo que entró sigue en el historial"
+			return textos.RevisionCompararConvEvPurgoEntrada.T(ctx)
 		}
 		if e.Data["merged"] == true {
-			return "borró los archivos de las versiones anteriores a la que entró"
+			return textos.RevisionCompararConvEvPurgoViejas.T(ctx)
 		}
-		return "borró archivos de la propuesta"
+		return textos.RevisionCompararConvEvPurgo.T(ctx)
 	case "proposal_closed":
 		if vbase.Str(e.Data["reason"]) == "stale" {
-			return "cerró la propuesta por falta de movimiento"
+			return textos.RevisionCompararConvEvCerroQuieta.T(ctx)
 		}
 		if vbase.Str(e.Data["reason"]) == "spam" {
-			return "cerró la propuesta como spam"
+			return textos.RevisionCompararConvEvCerroSpam.T(ctx)
 		}
-		return "cerró la propuesta"
+		return textos.RevisionCompararConvEvCerro.T(ctx)
 	case "locked":
 		if l := conv.ReasonLabel(vbase.Str(e.Data["reason"])); l != "" {
-			return "bloqueó la conversación (" + strings.ToLower(l) + ")"
+			return textos.RevisionCompararConvEvBloqueoPor.T(ctx, strings.ToLower(l))
 		}
-		return "bloqueó la conversación"
+		return textos.RevisionCompararConvEvBloqueo.T(ctx)
 	case "unlocked":
-		return "desbloqueó la conversación"
+		return textos.RevisionCompararConvEvDesbloqueo.T(ctx)
 	}
 	return e.Kind
 }
@@ -877,7 +884,7 @@ templ backlinkView(b conv.Backlink) {
 		<span class="ev-i">@ui.Icon("link")</span>
 		<span class="ev-t">
 			<a class="mono" href={ templ.SafeURL(b.Href) }>{ b.Label }</a>
-			{ " " + backlinkText(b) }
+			{ " " + backlinkText(ctx, b) }
 			if b.Title != "" {
 				<span class="mut">«{ b.Title }»</span>
 			}
@@ -886,11 +893,11 @@ templ backlinkView(b conv.Backlink) {
 	</p>
 }
 
-func backlinkText(b conv.Backlink) string {
+func backlinkText(ctx context.Context, b conv.Backlink) string {
 	if b.FromComment {
-		return "mencionó este cambio en un comentario"
+		return textos.RevisionCompararConvMencionoComentario.T(ctx)
 	}
-	return "menciona este cambio"
+	return textos.RevisionCompararConvMenciona.T(ctx)
 }
 
 // lockBar muestra que el hilo está bloqueado y, a quien modera, cómo bloquearlo o abrirlo.
@@ -900,11 +907,11 @@ templ lockBar(vm vbase.ChangeVM) {
 			<p>
 				@ui.Icon("lock")
 				<span>
-					La conversación está bloqueada
+					{ textos.RevisionCompararConvBloqueada.T(ctx) }
 					if l := conv.ReasonLabel(vm.X.Conv.Lock.Reason); l != "" {
 						{ " (" + strings.ToLower(l) + ")" }
 					}
-					: solo comenta quien mantiene el proyecto.
+					{ textos.RevisionCompararConvSoloMantiene.T(ctx) }
 				</span>
 			</p>
 			if vm.X.Conv.Moderator {
@@ -913,29 +920,29 @@ templ lockBar(vm vbase.ChangeVM) {
 					<input type="hidden" name="tipo" value={ vm.X.Conv.Subject.Kind }/>
 					<input type="hidden" name="clave" value={ vm.X.Conv.Subject.Key }/>
 					<input type="hidden" name="accion" value="desbloquear"/>
-					<button class="btn btn-fantasma btn-pequeno" type="submit">@ui.Icon("lock-open")<span>Desbloquear</span></button>
+					<button class="btn btn-fantasma btn-pequeno" type="submit">@ui.Icon("lock-open")<span>{ textos.RevisionCompararConvDesbloquear.T(ctx) }</span></button>
 				</form>
 			}
 		</div>
 	} else if vm.X.Conv.Moderator {
 		<details class="editor bloqueo-hilo-ctl">
-			<summary class="btn btn-fantasma btn-pequeno">@ui.Icon("lock")<span>Bloquear la conversación</span></summary>
+			<summary class="btn btn-fantasma btn-pequeno">@ui.Icon("lock")<span>{ textos.RevisionCompararConvBloquearConv.T(ctx) }</span></summary>
 			<form class="form-com" method="post" action={ templ.SafeURL(vm.Proj.Base() + "/conversacion/bloqueo") }>
 				<input type="hidden" name="volver" value={ vbase.ReturnTo(vm) }/>
 				<input type="hidden" name="tipo" value={ vm.X.Conv.Subject.Kind }/>
 				<input type="hidden" name="clave" value={ vm.X.Conv.Subject.Key }/>
 				<input type="hidden" name="accion" value="bloquear"/>
 				<label class="campo">
-					<span class="campo-etiqueta">Motivo</span>
+					<span class="campo-etiqueta">{ textos.ComunMotivo.T(ctx) }</span>
 					<select class="entrada" name="motivo">
 						for _, r := range conv.LockReasons {
 							<option value={ r.Key }>{ r.Label }</option>
 						}
 					</select>
 				</label>
-				<p class="mod-nota">Mientras esté bloqueada solo comentan quienes mantienen el proyecto. Lo ya escrito se sigue leyendo.</p>
+				<p class="mod-nota">{ textos.RevisionCompararConvMientrasBloqueada.T(ctx) }</p>
 				<div class="form-acciones">
-					<button class="btn btn-primario btn-pequeno" type="submit">Bloquear</button>
+					<button class="btn btn-primario btn-pequeno" type="submit">{ textos.RevisionCompararConvBloquear.T(ctx) }</button>
 				</div>
 			</form>
 		</details>
@@ -946,24 +953,24 @@ templ Composer(vm vbase.ChangeVM) {
 	@lockBar(vm)
 	if vm.Page.User == nil {
 		<p class="composer-nota">
-			<a href="/entrar">Entra</a> para comentar en este cambio.
+			<a href="/entrar">{ textos.RevisionCompararConvEntraEnlace.T(ctx) }</a> { textos.RevisionCompararConvParaComentar.T(ctx) }
 		</p>
 	} else if vm.X.Conv.Lock != nil && !vm.X.Conv.Moderator {
-		<p class="composer-nota mut">La conversación está bloqueada: no se pueden añadir comentarios.</p>
+		<p class="composer-nota mut">{ textos.RevisionCompararConvBloqueadaNoAnadir.T(ctx) }</p>
 	} else if !vm.X.CanComment {
 		if vm.Proj == nil || !vbase.Blocked(ctx, vm.Proj.Project.ID) {
-			<p class="composer-nota mut">Tu rol en este proyecto no permite comentar.</p>
+			<p class="composer-nota mut">{ textos.RevisionCompararConvRolNo.T(ctx) }</p>
 		}
 	} else {
 		<form class="composer" method="post" action={ templ.SafeURL(vbase.LandURL(vm, "comentarios")) } hx-sync="this:drop" hx-disinherit="hx-sync">
 			<input type="hidden" name="volver" value={ vbase.ReturnTo(vm) }/>
-			<label class="sr" for="nuevo-comentario">Comentario</label>
-			<textarea class="entrada" id="nuevo-comentario" name="body" rows="4" required maxlength="40000" data-enviar-con-cmd placeholder="Comenta este cambio. Markdown; @nombre avisa a alguien, @12 y #7 enlazan."></textarea>
+			<label class="sr" for="nuevo-comentario">{ textos.RevisionCompararConvComentario.T(ctx) }</label>
+			<textarea class="entrada" id="nuevo-comentario" name="body" rows="4" required maxlength="40000" data-enviar-con-cmd placeholder={ textos.RevisionCompararConvPlaceholderComentario.T(ctx) }></textarea>
 			<div class="form-acciones">
-				<button class="btn btn-primario" type="submit">Comentar</button>
+				<button class="btn btn-primario" type="submit">{ textos.ComunComentar.T(ctx) }</button>
 				@vbase.SavedRepliesControl(vbase.ReplyPickerURL(vm.Proj.Base(), vm.Base, vm.X.Conv.Description.Author.Name))
-				<button class="btn btn-fantasma" type="button" hx-post={ vm.Proj.Base() + "/vista-previa" } hx-include="closest form" hx-target="next .vista-previa" hx-swap="innerHTML">Vista previa</button>
-				<span class="mut composer-ayuda"><kbd>⌘</kbd> <kbd>↵</kbd> envía</span>
+				<button class="btn btn-fantasma" type="button" hx-post={ vm.Proj.Base() + "/vista-previa" } hx-include="closest form" hx-target="next .vista-previa" hx-swap="innerHTML">{ textos.RevisionCompararConvVistaPrevia.T(ctx) }</button>
+				<span class="mut composer-ayuda"><kbd>⌘</kbd> <kbd>↵</kbd> { textos.RevisionCompararConvEnvia.T(ctx) }</span>
 			</div>
 			<div class="vista-previa prosa" aria-live="polite" hx-disable></div>
 		</form>
@@ -975,17 +982,17 @@ templ TareasResumen(c conv.Comment) {
 	if c.Tasks.Total > 0 {
 		<span class="tareas-resumen">
 			@ui.Icon("clipboard-check")
-			<span>{ tareasTexto(c.Tasks) }</span>
+			<span>{ tareasTexto(ctx, c.Tasks) }</span>
 			<progress class="tareas-barra" max={ strconv.Itoa(c.Tasks.Total) } value={ strconv.Itoa(c.Tasks.Done) } aria-hidden="true"></progress>
 		</span>
 	}
 }
 
-func tareasTexto(t md.TaskCount) string {
+func tareasTexto(ctx context.Context, t md.TaskCount) string {
 	if t.Total == 1 {
-		return strconv.Itoa(t.Done) + " de 1 tarea"
+		return textos.RevisionCompararConvTareaDe.T(ctx, strconv.Itoa(t.Done))
 	}
-	return strconv.Itoa(t.Done) + " de " + strconv.Itoa(t.Total) + " tareas"
+	return textos.RevisionCompararConvTareasDe.T(ctx, strconv.Itoa(t.Done), strconv.Itoa(t.Total))
 }
 
 // descriptionPanel: sin descripción no hay caja; quien puede escribirla tiene solo el botón, y lo que dijo el agente sube.
@@ -994,7 +1001,7 @@ templ DescriptionPanel(vm vbase.ChangeVM) {
 	if d := vm.X.Conv.Description; d.Hidden != nil {
 		<section class="caja" id="descripcion">
 			<header class="caja-cab">
-				<h2>Descripción</h2>
+				<h2>{ textos.ComunDescripcion.T(ctx) }</h2>
 			</header>
 			<div class="caja-cuerpo">
 				@HiddenDescription(vm, d)
@@ -1017,11 +1024,11 @@ templ DescriptionPanel(vm vbase.ChangeVM) {
 templ descriptionBox(vm vbase.ChangeVM) {
 	<section class="caja" id="descripcion" data-citable>
 		<header class="caja-cab">
-			<h2>Descripción</h2>
+			<h2>{ textos.ComunDescripcion.T(ctx) }</h2>
 			<div class="pagina-acciones">
 				@TareasResumen(vm.X.Conv.Description)
 				@EditedDescription(vm)
-				@CommentMenu(vm, vm.X.Conv.Description, "de la descripción", "#descripcion")
+				@CommentMenu(vm, vm.X.Conv.Description, textos.RevisionCompararConvDeLaDescripcion.T(ctx), "#descripcion")
 			</div>
 		</header>
 		<div class="caja-cuerpo">
@@ -1038,35 +1045,35 @@ templ descriptionBox(vm vbase.ChangeVM) {
 templ EditedDescription(vm vbase.ChangeVM) {
 	if d := vm.X.Conv.Description; d.EditedAt != nil {
 		if d.CanHistory {
-			<a class="com-editado" href={ templ.SafeURL(vm.Proj.Base() + "/comentarios/" + vm.X.Conv.DescID.String() + "/historial") }>editada</a>
+			<a class="com-editado" href={ templ.SafeURL(vm.Proj.Base() + "/comentarios/" + vm.X.Conv.DescID.String() + "/historial") }>{ textos.RevisionCompararConvEditada.T(ctx) }</a>
 		} else {
-			<span class="com-editado">editada @ui.TimeEl(*d.EditedAt)</span>
+			<span class="com-editado">{ textos.RevisionCompararConvEditada.T(ctx) } @ui.TimeEl(*d.EditedAt)</span>
 		}
 	}
 }
 
 templ descriptionEditor(vm vbase.ChangeVM) {
 	<details class="editor desc-editor">
-		<summary class="btn btn-secundario btn-pequeno">@ui.Icon("pencil")<span>{ descButton(vm) }</span></summary>
+		<summary class="btn btn-secundario btn-pequeno">@ui.Icon("pencil")<span>{ descButton(ctx, vm) }</span></summary>
 		<form class="form-com" method="post" action={ templ.SafeURL(vbase.LandURL(vm, "descripcion")) }>
 			<input type="hidden" name="volver" value={ vbase.ReturnTo(vm) }/>
 			<input type="hidden" name="base" value={ strconv.Itoa(vm.X.Conv.Description.Rev) }/>
-			<label class="sr" for="descripcion-texto">Descripción en markdown</label>
-			<textarea class="entrada" id="descripcion-texto" name="body" rows="10" maxlength="40000" data-enviar-con-cmd placeholder="Qué hace este cambio, por qué, cómo probarlo. Markdown.">{ vm.X.Conv.Description.Raw }</textarea>
+			<label class="sr" for="descripcion-texto">{ textos.RevisionCompararConvDescMarkdown.T(ctx) }</label>
+			<textarea class="entrada" id="descripcion-texto" name="body" rows="10" maxlength="40000" data-enviar-con-cmd placeholder={ textos.RevisionCompararConvPlaceholderDesc.T(ctx) }>{ vm.X.Conv.Description.Raw }</textarea>
 			<div class="form-acciones">
-				<button class="btn btn-primario btn-pequeno" type="submit">Guardar descripción</button>
-				<button class="btn btn-fantasma btn-pequeno" type="button" hx-post={ vm.Proj.Base() + "/vista-previa" } hx-include="closest form" hx-target="next .vista-previa" hx-swap="innerHTML">Vista previa</button>
+				<button class="btn btn-primario btn-pequeno" type="submit">{ textos.RevisionCompararConvGuardarDesc.T(ctx) }</button>
+				<button class="btn btn-fantasma btn-pequeno" type="button" hx-post={ vm.Proj.Base() + "/vista-previa" } hx-include="closest form" hx-target="next .vista-previa" hx-swap="innerHTML">{ textos.RevisionCompararConvVistaPrevia.T(ctx) }</button>
 			</div>
 			<div class="vista-previa prosa" aria-live="polite" hx-disable></div>
 		</form>
 	</details>
 }
 
-func descButton(vm vbase.ChangeVM) string {
+func descButton(ctx context.Context, vm vbase.ChangeVM) string {
 	if vm.X.Conv.Description.HTML == "" {
-		return "Escribir la descripción"
+		return textos.RevisionCompararConvEscribirDesc.T(ctx)
 	}
-	return "Editar la descripción"
+	return textos.RevisionCompararConvEditarDesc.T(ctx)
 }
 
 // descReactions son las reacciones al cambio en sí, que cuelgan de su descripción.
@@ -1077,25 +1084,25 @@ templ descReactions(vm vbase.ChangeVM) {
 templ LabelsPanel(vm vbase.ChangeVM) {
 	<section class="caja" id="etiquetas">
 		<header class="caja-cab">
-			<h2>Etiquetas</h2>
+			<h2>{ textos.ComunEtiquetas.T(ctx) }</h2>
 			if vm.User != nil {
-				<a class="btn btn-fantasma btn-pequeno" href={ templ.SafeURL(vm.Proj.Base() + "/etiquetas") }>Administrar</a>
+				<a class="btn btn-fantasma btn-pequeno" href={ templ.SafeURL(vm.Proj.Base() + "/etiquetas") }>{ textos.RevisionCompararConvAdministrar.T(ctx) }</a>
 			}
 		</header>
 		<div class="caja-cuerpo">
 			if len(vm.X.Labels) == 0 {
-				<p class="mut">Sin etiquetas.</p>
+				<p class="mut">{ textos.RevisionCompararConvSinEtiquetas.T(ctx) }</p>
 			} else {
 				<ul class="etq-lista" role="list">
 					for _, l := range vm.X.Labels {
 						<li>
-							<a class="etq-enlace" href={ templ.SafeURL(vm.Proj.Base() + "/tronco?q=" + vbase.Qs("etiqueta:"+vbase.QuoteIf(l.Name))) } title={ "Ver los cambios con «" + l.Name + "»" }>@ui.LabelChip(vbase.LabelProps(l))</a>
+							<a class="etq-enlace" href={ templ.SafeURL(vm.Proj.Base() + "/tronco?q=" + vbase.Qs("etiqueta:"+vbase.QuoteIf(l.Name))) } title={ textos.RevisionCompararConvVerCambiosCon.T(ctx, l.Name) }>@ui.LabelChip(vbase.LabelProps(l))</a>
 							if vm.X.CanWrite {
 								<form method="post" id={ "quitar-etq-" + l.ID.String() } action={ templ.SafeURL(vbase.LandURL(vm, "etiquetas")) }>
 									<input type="hidden" name="volver" value={ vbase.ReturnTo(vm) }/>
 									<input type="hidden" name="accion" value="quitar"/>
 									<input type="hidden" name="etiqueta" value={ l.ID.String() }/>
-									<button class="boton-icono" type="submit" aria-label={ "Quitar la etiqueta " + l.Name }>@ui.Icon("x")</button>
+									<button class="boton-icono" type="submit" aria-label={ textos.RevisionCompararConvQuitarEtiqueta.T(ctx, l.Name) }>@ui.Icon("x")</button>
 								</form>
 							}
 						</li>
@@ -1105,26 +1112,26 @@ templ LabelsPanel(vm vbase.ChangeVM) {
 			if vm.X.CanWrite && len(vm.X.Available) > 0 {
 				<form class="etq-poner" method="post" action={ templ.SafeURL(vbase.LandURL(vm, "etiquetas")) }>
 					<input type="hidden" name="volver" value={ vbase.ReturnTo(vm) }/>
-					<label class="sr" for="etq-sel">Etiqueta a poner</label>
+					<label class="sr" for="etq-sel">{ textos.RevisionCompararConvEtiquetaAPoner.T(ctx) }</label>
 					<select class="entrada" id="etq-sel" name="etiqueta">
 						for _, l := range vm.X.Available {
 							<option value={ l.ID.String() }>{ l.Name }</option>
 						}
 					</select>
-					<button class="btn btn-secundario btn-pequeno" type="submit">Poner</button>
+					<button class="btn btn-secundario btn-pequeno" type="submit">{ textos.RevisionCompararConvPoner.T(ctx) }</button>
 				</form>
 			}
 		</div>
 	</section>
 }
 
-func RelVerb(rel string, incoming bool) string {
-	m := map[string][2]string{"relates": {"Relacionado con", "Relacionado con"}, "fixes": {"Arregla", "Lo arregla"}, "follows": {"Sigue a", "Lo sigue"}}
+func RelVerb(ctx context.Context, rel string, incoming bool) string {
+	m := map[string][2]idioma.Texto{"relates": {textos.RevisionCompararConvRelacionado, textos.RevisionCompararConvRelacionado}, "fixes": {textos.RevisionCompararConvArregla, textos.RevisionCompararConvLoArregla}, "follows": {textos.RevisionCompararConvSigueA, textos.RevisionCompararConvLoSigue}}
 	if v, ok := m[rel]; ok {
 		if incoming {
-			return v[1]
+			return v[1].T(ctx)
 		}
-		return v[0]
+		return v[0].T(ctx)
 	}
 	return rel
 }
@@ -1132,22 +1139,22 @@ func RelVerb(rel string, incoming bool) string {
 // linksPanel junta los enlaces de jig (follows, fixes, relates del land) con los propios de jighub, que se pueden añadir y quitar.
 templ LinksPanel(vm vbase.ChangeVM) {
 	<section class="caja" id="enlaces">
-		<header class="caja-cab"><h2>Enlaces</h2></header>
+		<header class="caja-cab"><h2>{ textos.RevisionCompararConvEnlaces.T(ctx) }</h2></header>
 		<div class="caja-cuerpo">
 			if len(vm.LinksOut)+len(vm.LinksIn)+len(vm.X.Links) == 0 {
-				<p class="mut">Este cambio no está enlazado con otro.</p>
+				<p class="mut">{ textos.RevisionCompararConvNoEnlazado.T(ctx) }</p>
 			} else {
 				<ul class="enlaces enlaces-lista" role="list">
 					for _, l := range vm.LinksOut {
-						<li><span class="enl-txt"><span>{ vbase.LinkVerb(l.Kind, true) }</span> <a class="mono" href={ templ.SafeURL(vm.Proj.Base() + "/cambio/" + strconv.FormatUint(l.Tx, 10)) }>{ vbase.Txs(l.Tx) }</a> <span class="mut">{ l.Motive }</span></span> <span class="enl-origen" title="Enlace de jig, del land del agente">jig</span></li>
+						<li><span class="enl-txt"><span>{ vbase.LinkVerbCtx(ctx, l.Kind, true) }</span> <a class="mono" href={ templ.SafeURL(vm.Proj.Base() + "/cambio/" + strconv.FormatUint(l.Tx, 10)) }>{ vbase.Txs(l.Tx) }</a> <span class="mut">{ l.Motive }</span></span> <span class="enl-origen" title={ textos.RevisionCompararConvEnlaceDeJig.T(ctx) }>jig</span></li>
 					}
 					for _, l := range vm.LinksIn {
-						<li><span class="enl-txt"><span>{ vbase.LinkVerb(l.Kind, false) }</span> <a class="mono" href={ templ.SafeURL(vm.Proj.Base() + "/cambio/" + strconv.FormatUint(l.Tx, 10)) }>{ vbase.Txs(l.Tx) }</a> <span class="mut">{ l.Motive }</span></span> <span class="enl-origen" title="Enlace de jig, del land del agente">jig</span></li>
+						<li><span class="enl-txt"><span>{ vbase.LinkVerbCtx(ctx, l.Kind, false) }</span> <a class="mono" href={ templ.SafeURL(vm.Proj.Base() + "/cambio/" + strconv.FormatUint(l.Tx, 10)) }>{ vbase.Txs(l.Tx) }</a> <span class="mut">{ l.Motive }</span></span> <span class="enl-origen" title={ textos.RevisionCompararConvEnlaceDeJig.T(ctx) }>jig</span></li>
 					}
 					for _, l := range vm.X.Links {
 						<li>
 							<span class="enl-txt">
-								<span>{ RelVerb(l.Rel, l.Incoming) }</span> <a class="mono" href={ templ.SafeURL(l.Href) }>{ l.Label }</a>
+								<span>{ RelVerb(ctx, l.Rel, l.Incoming) }</span> <a class="mono" href={ templ.SafeURL(l.Href) }>{ l.Label }</a>
 								if l.Title != "" {
 									<span class="mut">{ l.Title }</span>
 								}
@@ -1156,7 +1163,7 @@ templ LinksPanel(vm vbase.ChangeVM) {
 								<form method="post" id={ "quitar-enl-" + strconv.FormatInt(l.ID, 10) } action={ templ.SafeURL(vbase.LandURL(vm, "enlaces")) }>
 									<input type="hidden" name="volver" value={ vbase.ReturnTo(vm) }/>
 									<input type="hidden" name="quitar" value={ strconv.FormatInt(l.ID, 10) }/>
-									<button class="boton-icono" type="submit" aria-label={ "Quitar el enlace con " + l.Label }>@ui.Icon("x")</button>
+									<button class="boton-icono" type="submit" aria-label={ textos.RevisionCompararConvQuitarEnlace.T(ctx, l.Label) }>@ui.Icon("x")</button>
 								</form>
 							}
 						</li>
@@ -1166,15 +1173,15 @@ templ LinksPanel(vm vbase.ChangeVM) {
 			if vm.X.CanWrite {
 				<form class="enl-nuevo" method="post" action={ templ.SafeURL(vbase.LandURL(vm, "enlaces")) }>
 					<input type="hidden" name="volver" value={ vbase.ReturnTo(vm) }/>
-					<label class="sr" for="enl-rel">Tipo de enlace</label>
+					<label class="sr" for="enl-rel">{ textos.RevisionCompararConvTipoEnlace.T(ctx) }</label>
 					<select class="entrada" id="enl-rel" name="rel">
-						<option value="relates">Relacionado con</option>
-						<option value="fixes">Arregla</option>
-						<option value="follows">Sigue a</option>
+						<option value="relates">{ textos.RevisionCompararConvRelacionado.T(ctx) }</option>
+						<option value="fixes">{ textos.RevisionCompararConvArregla.T(ctx) }</option>
+						<option value="follows">{ textos.RevisionCompararConvSigueA.T(ctx) }</option>
 					</select>
-					<label class="sr" for="enl-dest">Destino</label>
-					<input class="entrada" id="enl-dest" name="destino" type="text" placeholder="@12, #7 o proyecto@3" autocomplete="off" required/>
-					<button class="btn btn-secundario btn-pequeno" type="submit">Enlazar</button>
+					<label class="sr" for="enl-dest">{ textos.RevisionCompararConvDestino.T(ctx) }</label>
+					<input class="entrada" id="enl-dest" name="destino" type="text" placeholder={ textos.RevisionCompararConvPlaceholderDestino.T(ctx) } autocomplete="off" required/>
+					<button class="btn btn-secundario btn-pequeno" type="submit">{ textos.RevisionCompararConvEnlazar.T(ctx) }</button>
 				</form>
 			}
 		</div>
@@ -1184,31 +1191,31 @@ templ LinksPanel(vm vbase.ChangeVM) {
 templ ReviewPanel(vm vbase.ChangeVM) {
 	<section class="caja" id="revision-resumen">
 		<header class="caja-cab">
-			<h2>Revisión</h2>
-			<a class="btn btn-fantasma btn-pequeno" href={ templ.SafeURL(vm.Base + "/revision") }>Abrir</a>
+			<h2>{ textos.RevisionCompararConvRevision.T(ctx) }</h2>
+			<a class="btn btn-fantasma btn-pequeno" href={ templ.SafeURL(vm.Base + "/revision") }>{ textos.ComunAbrir.T(ctx) }</a>
 		</header>
 		<div class="caja-cuerpo">
 			<p>
 				switch vm.X.RevSummary.State() {
 					case "revisado":
-						@ui.PillIcon("ok", "clipboard-check", vm.X.RevSummary.Label())
+						@ui.PillIcon("ok", "clipboard-check", vm.X.RevSummary.LabelIn(ctx))
 					case "con-reparos":
-						@ui.PillIcon("aviso", "triangle-alert", vm.X.RevSummary.Label())
+						@ui.PillIcon("aviso", "triangle-alert", vm.X.RevSummary.LabelIn(ctx))
 					case "reparos-resueltos":
-						@ui.PillIcon("ok", "circle-check", vm.X.RevSummary.Label())
+						@ui.PillIcon("ok", "circle-check", vm.X.RevSummary.LabelIn(ctx))
 					default:
-						@ui.PillIcon("neutro", "circle-dashed", vm.X.RevSummary.Label())
+						@ui.PillIcon("neutro", "circle-dashed", vm.X.RevSummary.LabelIn(ctx))
 				}
 			</p>
 			@vbase.PendingLine(vm)
-			<p class="mut revision-nota">Se revisa después de unir. Nada de esto frena el tronco.</p>
+			<p class="mut revision-nota">{ textos.RevisionCompararConvSeRevisaDespues.T(ctx) }</p>
 			if vm.X.CanWrite && vm.X.OwnChange {
-				<p class="mut revision-nota">Es en parte tuyo (lo escribiste, pusiste algo en él o lo hizo un agente tuyo): el visto bueno lo da otra persona.</p>
+				<p class="mut revision-nota">{ textos.RevisionCompararConvEsTuyoCorto.T(ctx) }</p>
 			} else if vm.X.CanWrite {
 				<form method="post" action={ templ.SafeURL(vbase.LandURL(vm, "revision")) }>
 					<input type="hidden" name="volver" value={ vbase.ReturnTo(vm) }/>
 					<input type="hidden" name="estado" value="ok"/>
-					<button class="btn btn-secundario btn-pequeno" type="submit">@ui.Icon("clipboard-check")<span>Marcar como revisado</span></button>
+					<button class="btn btn-secundario btn-pequeno" type="submit">@ui.Icon("clipboard-check")<span>{ textos.RevisionCompararConvMarcarRevisado.T(ctx) }</span></button>
 				</form>
 			}
 			@nextUnreviewedLink(vm)
@@ -1219,7 +1226,7 @@ templ ReviewPanel(vm vbase.ChangeVM) {
 // nextUnreviewedLink lleva al siguiente de la cola de revisión, hacia atrás en el tronco.
 templ nextUnreviewedLink(vm vbase.ChangeVM) {
 	if vm.NextUnreviewed > 0 {
-		<p class="revision-nota"><a href={ templ.SafeURL(vbase.TxHref(vm.Proj.Base(), vm.NextUnreviewed) + "/revision") }>Siguiente sin revisar: { vbase.Txs(vm.NextUnreviewed) }</a></p>
+		<p class="revision-nota"><a href={ templ.SafeURL(vbase.TxHref(vm.Proj.Base(), vm.NextUnreviewed) + "/revision") }>{ textos.RevisionCompararConvSiguienteSinRevisar.T(ctx, vbase.Txs(vm.NextUnreviewed)) }</a></p>
 	}
 }
 
@@ -1228,26 +1235,26 @@ templ ReviewTab(vm vbase.ChangeVM) {
 		<div class="cambio-col">
 			<section class="caja" id="revision">
 				<header class="caja-cab">
-					<h2>Revisión posterior</h2>
+					<h2>{ textos.RevisionCompararConvRevisionPosterior.T(ctx) }</h2>
 					<span>
 						switch vm.X.RevSummary.State() {
 							case "revisado":
-								@ui.PillIcon("ok", "clipboard-check", vm.X.RevSummary.Label())
+								@ui.PillIcon("ok", "clipboard-check", vm.X.RevSummary.LabelIn(ctx))
 							case "con-reparos":
-								@ui.PillIcon("aviso", "triangle-alert", vm.X.RevSummary.Label())
+								@ui.PillIcon("aviso", "triangle-alert", vm.X.RevSummary.LabelIn(ctx))
 							case "reparos-resueltos":
-								@ui.PillIcon("ok", "circle-check", vm.X.RevSummary.Label())
+								@ui.PillIcon("ok", "circle-check", vm.X.RevSummary.LabelIn(ctx))
 							default:
-								@ui.PillIcon("neutro", "circle-dashed", vm.X.RevSummary.Label())
+								@ui.PillIcon("neutro", "circle-dashed", vm.X.RevSummary.LabelIn(ctx))
 						}
 					</span>
 				</header>
 				<div class="caja-cuerpo">
 					@vbase.PendingLine(vm)
-					<p class="revision-nota">En jig un cambio entra primero y se revisa después. Revisar deja una nota sobre el <span class="mono">{ vbase.Txs(vm.Show.Tx) }</span>: no lo revierte ni frena lo que viene detrás.</p>
+					<p class="revision-nota">{ textos.RevisionCompararConvEnJigPrimero.T(ctx) } <span class="mono">{ vbase.Txs(vm.Show.Tx) }</span>: { textos.RevisionCompararConvNoRevierte.T(ctx) }</p>
 					@nextUnreviewedLink(vm)
 					if len(vm.X.Review) == 0 {
-						<p class="mut">Todavía nadie lo revisó.</p>
+						<p class="mut">{ textos.RevisionCompararConvNadieReviso.T(ctx) }</p>
 					} else {
 						<ol class="rev-lista" role="list">
 							for i, it := range vm.X.Review {
@@ -1255,8 +1262,8 @@ templ ReviewTab(vm vbase.ChangeVM) {
 									<li class="ev">
 										<span class="ev-i">@ui.Icon("clipboard-check")</span>
 										<span class="ev-t">
-											Hay revisiones sin mostrar.
-											<a href={ templ.SafeURL(reviewsHref(vm.Base, g.After)) }>Ver las siguientes</a>
+											{ textos.RevisionCompararConvHayRevisiones.T(ctx) }
+											<a href={ templ.SafeURL(reviewsHref(vm.Base, g.After)) }>{ textos.RevisionCompararConvVerSiguientes.T(ctx) }</a>
 										</span>
 									</li>
 								}
@@ -1268,49 +1275,49 @@ templ ReviewTab(vm vbase.ChangeVM) {
 			</section>
 			if vm.X.CanWrite {
 				<section class="caja">
-					<header class="caja-cab"><h2>Dejar una revisión</h2></header>
+					<header class="caja-cab"><h2>{ textos.RevisionCompararConvDejarRevision.T(ctx) }</h2></header>
 					<div class="caja-cuerpo">
 						<form class="form-com" method="post" action={ templ.SafeURL(vbase.LandURL(vm, "revision")) }>
 							<input type="hidden" name="volver" value={ vbase.ReturnTo(vm) }/>
 							if vm.X.OwnChange {
-								<p class="mut revision-nota">Es en parte tuyo (lo escribiste, pusiste algo en él o lo hizo un agente tuyo), así que el visto bueno lo da otra persona. Puedes dejar un reparo y marcar archivos como vistos.</p>
+								<p class="mut revision-nota">{ textos.RevisionCompararConvEsTuyoLargo.T(ctx) }</p>
 								<input type="hidden" name="estado" value="concern"/>
 							} else {
 								<fieldset class="rev-estado">
-									<legend class="sr">Resultado</legend>
-									<label class="rev-op"><input type="radio" name="estado" value="ok" checked/> <span>Revisado, sin reparos</span></label>
-									<label class="rev-op"><input type="radio" name="estado" value="concern"/> <span>Con reparos</span></label>
+									<legend class="sr">{ textos.RevisionCompararConvResultado.T(ctx) }</legend>
+									<label class="rev-op"><input type="radio" name="estado" value="ok" checked/> <span>{ textos.RevisionCompararConvRevisadoSinReparos.T(ctx) }</span></label>
+									<label class="rev-op"><input type="radio" name="estado" value="concern"/> <span>{ textos.RevisionCompararConvConReparos.T(ctx) }</span></label>
 								</fieldset>
 							}
-							<label class="sr" for="rev-texto">Qué viste</label>
-							<textarea class="entrada" id="rev-texto" name="body" rows="5" maxlength="40000" data-enviar-con-cmd required?={ vm.X.OwnChange } placeholder="Qué viste y qué esperabas. Obligatorio si hay reparos. Markdown; @12 enlaza otro cambio."></textarea>
+							<label class="sr" for="rev-texto">{ textos.RevisionCompararConvQueViste.T(ctx) }</label>
+							<textarea class="entrada" id="rev-texto" name="body" rows="5" maxlength="40000" data-enviar-con-cmd required?={ vm.X.OwnChange } placeholder={ textos.RevisionCompararConvPlaceholderRevision.T(ctx) }></textarea>
 							<div class="form-acciones">
 								<button class="btn btn-primario" type="submit">
 									if vm.X.OwnChange {
-										Guardar reparo
+										{ textos.RevisionCompararConvGuardarReparo.T(ctx) }
 									} else {
-										Guardar revisión
+										{ textos.RevisionCompararConvGuardarRevision.T(ctx) }
 									}
 								</button>
 								@vbase.SavedRepliesControl(vbase.ReplyPickerURL(vm.Proj.Base(), vm.Base, vm.X.Conv.Description.Author.Name))
 								@PreviewButton(vm.Proj.Base(), false)
 							</div>
 							@PreviewArea()
-							<p class="mut revision-nota">En jig, en la ficha del { vbase.Txs(vm.Show.Tx) }, quedan tu nombre, el resultado y un enlace. El texto se guarda solo aquí.</p>
+							<p class="mut revision-nota">{ textos.RevisionCompararConvEnLaFicha.T(ctx, vbase.Txs(vm.Show.Tx)) }</p>
 						</form>
 					</div>
 				</section>
 			} else if vm.Page.User == nil {
-				<p class="composer-nota"><a href="/entrar">Entra</a> para revisar este cambio.</p>
+				<p class="composer-nota"><a href="/entrar">{ textos.RevisionCompararConvEntraEnlace.T(ctx) }</a> { textos.RevisionCompararConvParaRevisar.T(ctx) }</p>
 			}
 		</div>
 		<div class="cambio-col">
 			@vbase.SolicitudesPanel(vm)
 			<section class="caja">
-				<header class="caja-cab"><h2>Notas en jig</h2></header>
+				<header class="caja-cab"><h2>{ textos.RevisionCompararConvNotasEnJig.T(ctx) }</h2></header>
 				<div class="caja-cuerpo">
 					if len(vm.X.JigNotes) == 0 {
-						<p class="mut">No hay otras notas en jig sobre este cambio.</p>
+						<p class="mut">{ textos.RevisionCompararConvNoOtrasNotas.T(ctx) }</p>
 					} else {
 						<ul class="jig-notas" role="list">
 							for _, n := range vm.X.JigNotes {
@@ -1324,7 +1331,7 @@ templ ReviewTab(vm vbase.ChangeVM) {
 										}
 										@ui.TimeEl(n.At)
 										if n.Resolved {
-											@ui.PillIcon("ok", "circle-check", "cerrada")
+											@ui.PillIcon("ok", "circle-check", textos.RevisionCompararConvCerrada.T(ctx))
 										}
 									</p>
 									<p>{ n.Text }</p>
@@ -1332,9 +1339,9 @@ templ ReviewTab(vm vbase.ChangeVM) {
 							}
 						</ul>
 					}
-					<p class="mut revision-nota">Estas notas se escribieron en jig y se muestran tal cual. Las de las revisiones de aquí solo enlazan a ellas y no se repiten en esta lista.
+					<p class="mut revision-nota">{ textos.RevisionCompararConvNotasTalCual.T(ctx) }
 						if vbase.JigFolders(ctx) {
-							Desde una carpeta de trabajo: <code>{ "jig note " + vbase.Txs(vm.Show.Tx) + " \"texto\" --kind review-concern" }</code>
+							{ textos.RevisionCompararConvDesdeCarpeta.T(ctx) } <code>{ textos.RevisionCompararConvOrdenNota.T(ctx, vbase.Txs(vm.Show.Tx)) }</code>
 						}
 					</p>
 				</div>
@@ -1352,42 +1359,40 @@ templ reviewItem(vm vbase.ChangeVM, it review.Item) {
 				@ui.AgenteDeCuenta(it.Reviewer, it.ReviewerID)
 			}
 			if it.WithdrawnAt != nil {
-				@ui.PillIcon("neutro", "circle-x", "visto bueno retirado")
+				@ui.PillIcon("neutro", "circle-x", textos.RevisionCompararConvVBRetirado.T(ctx))
 			} else if it.State == "ok" {
-				@ui.PillIcon("ok", "clipboard-check", "revisó")
+				@ui.PillIcon("ok", "clipboard-check", textos.RevisionCompararConvReviso.T(ctx))
 			} else if it.Open {
-				@ui.PillIcon("aviso", "triangle-alert", "reparo abierto")
+				@ui.PillIcon("aviso", "triangle-alert", textos.RevisionCompararConvReparoAbierto.T(ctx))
 			} else {
-				@ui.PillIcon("ok", "circle-check", "reparo resuelto")
+				@ui.PillIcon("ok", "circle-check", textos.RevisionCompararConvReparoResuelto.T(ctx))
 			}
 			@ui.TimeEl(it.At)
 		</p>
 		if it.HTML != "" {
 			@ui.Prose(it.HTML)
 		} else if it.BodyPurged {
-			<p class="mut">Texto eliminado.</p>
+			<p class="mut">{ textos.RevisionCompararConvTextoEliminado.T(ctx) }</p>
 		}
-		@reviewPurge(vm, conv.ReviewTarget(it.ID, conv.ReviewBody), vm.Proj.Base()+"/revision/"+it.ID.String()+"/eliminar", conv.ReviewBody,
-			"Eliminar el texto", "Pedir que se elimine el texto")
+		@reviewPurge(vm, conv.ReviewTarget(it.ID, conv.ReviewBody), vm.Proj.Base()+"/revision/"+it.ID.String()+"/eliminar", conv.ReviewBody, textos.RevisionCompararConvEliminarTexto.T(ctx), textos.RevisionCompararConvPedirTexto.T(ctx))
 		if it.ResolvedAt != nil {
-			<p class="mut rev-res">Resuelto por { it.ResolvedBy } <span>@ui.TimeEl(*it.ResolvedAt)</span>
+			<p class="mut rev-res">{ textos.RevisionCompararConvResueltoPor.T(ctx, it.ResolvedBy) } <span>@ui.TimeEl(*it.ResolvedAt)</span>
 				if it.Resolution != "" {
 					: { it.Resolution }
 				} else if it.ResolutionPurged {
-					: texto eliminado
+					: { textos.RevisionCompararConvTextoEliminadoMin.T(ctx) }
 				}
 			</p>
-			@reviewPurge(vm, conv.ReviewTarget(it.ID, conv.ReviewResolution), vm.Proj.Base()+"/revision/"+it.ID.String()+"/eliminar", conv.ReviewResolution,
-				"Eliminar cómo se resolvió", "Pedir que se elimine cómo se resolvió")
+			@reviewPurge(vm, conv.ReviewTarget(it.ID, conv.ReviewResolution), vm.Proj.Base()+"/revision/"+it.ID.String()+"/eliminar", conv.ReviewResolution, textos.RevisionCompararConvEliminarResolucion.T(ctx), textos.RevisionCompararConvPedirResolucion.T(ctx))
 		}
 		if it.Open && vm.X.CanWrite {
 			<details class="editor">
-				<summary class="btn btn-secundario btn-pequeno">@ui.Icon("check")<span>Resolver el reparo</span></summary>
+				<summary class="btn btn-secundario btn-pequeno">@ui.Icon("check")<span>{ textos.RevisionCompararConvResolverReparo.T(ctx) }</span></summary>
 				<form class="form-com" method="post" action={ templ.SafeURL(vm.Proj.Base() + "/revision/" + it.ID.String() + "/resolver") }>
 					<input type="hidden" name="volver" value={ vm.Base + "/revision" }/>
-					<label class="sr" for={ "res-" + it.ID.String() }>Cómo se resolvió</label>
-					<textarea class="entrada" id={ "res-" + it.ID.String() } name="resolucion" rows="2" maxlength="2000" data-enviar-con-cmd placeholder="Cómo se resolvió (opcional). Por ejemplo: arreglado en @42."></textarea>
-					<div class="form-acciones"><button class="btn btn-primario btn-pequeno" type="submit">Resolver</button></div>
+					<label class="sr" for={ "res-" + it.ID.String() }>{ textos.RevisionCompararConvComoSeResolvio.T(ctx) }</label>
+					<textarea class="entrada" id={ "res-" + it.ID.String() } name="resolucion" rows="2" maxlength="2000" data-enviar-con-cmd placeholder={ textos.RevisionCompararConvPlaceholderResolucion.T(ctx) }></textarea>
+					<div class="form-acciones"><button class="btn btn-primario btn-pequeno" type="submit">{ textos.RevisionCompararConvResolver.T(ctx) }</button></div>
 				</form>
 			</details>
 		}
@@ -1399,12 +1404,12 @@ templ HistoryView(vm HistoryVM) {
 		<div class="pagina pagina-estrecha">
 			<header class="pagina-cab">
 				<div>
-					<h1>Historial de ediciones</h1>
+					<h1>{ textos.RevisionCompararConvHistorialEdiciones.T(ctx) }</h1>
 					if vm.Deleted {
 						<p>
-							El comentario de { vm.Author } se borró.
+							{ textos.RevisionCompararConvComentarioDeSeBorro.T(ctx, vm.Author) }
 							if vm.DeletedBy != "" {
-								Lo borró { vm.DeletedBy }
+								{ textos.RevisionCompararConvLoBorro.T(ctx, vm.DeletedBy) }
 								{ " " }
 								@ui.TimeEl(vm.DeletedAt)
 							}
@@ -1412,24 +1417,24 @@ templ HistoryView(vm HistoryVM) {
 					}
 					<p>
 						if !vm.Deleted && vm.Withheld {
-							Se editó
+							{ textos.RevisionCompararConvSeEdito.T(ctx) }
 							@ui.TimeEl(vm.EditedAt)
-							Las versiones anteriores solo las pueden ver quien lo escribió y quienes tienen un rol en el proyecto.
+							{ textos.RevisionCompararConvSoloRol.T(ctx) }
 						} else if vm.Deleted {
 							if vm.Withheld {
-								Su texto solo lo pueden leer quien lo escribió y quienes moderan el proyecto.
+								{ textos.RevisionCompararConvSoloAutorModera.T(ctx) }
 							} else if vm.Hidden {
-								Como estaba oculto por moderación, esto solo lo puede leer quien modera.
+								{ textos.RevisionCompararConvEstabaOculto.T(ctx) }
 							} else {
-								Esto solo lo pueden leer quien lo escribió y quienes moderan el proyecto.
+								{ textos.RevisionCompararConvEstoSoloAutor.T(ctx) }
 							}
 						} else {
 							if vm.Description {
-								Versiones anteriores de la descripción.
+								{ textos.RevisionCompararConvVersionesDesc.T(ctx) }
 							} else {
-								Versiones anteriores del comentario de { vm.Author }.
+								{ textos.RevisionCompararConvVersionesComentario.T(ctx, vm.Author) }
 							}
-							Las más viejas primero; la vigente está en { vm.Where }.
+							{ textos.RevisionCompararConvViejasPrimero.T(ctx, vm.Where) }
 						}
 					</p>
 				</div>
@@ -1441,30 +1446,30 @@ templ HistoryView(vm HistoryVM) {
 				@vbase.KeptNote(vm.Ask)
 			}
 			if vm.Right.Reported {
-				<p class="mut">Tiene un reporte abierto: no se elimina nada hasta que se resuelva.</p>
+				<p class="mut">{ textos.RevisionCompararConvReporteAbierto.T(ctx) }</p>
 			}
 			if vm.ReportHref != "" {
 				<p>
-					<span class="mut">Otra persona ha cambiado, ocultado o borrado este texto tuyo.</span>
-					<a href={ templ.SafeURL(vm.ReportHref) }>Reportar</a>
+					<span class="mut">{ textos.RevisionCompararConvOtraCambio.T(ctx) }</span>
+					<a href={ templ.SafeURL(vm.ReportHref) }>{ textos.RevisionCompararConvReportar.T(ctx) }</a>
 				</p>
 			}
 			if vm.Transferred {
-				<p class="mut">Llegó de otro proyecto. Las versiones de antes del traslado siguen en el historial del original y se eliminan allí.</p>
+				<p class="mut">{ textos.RevisionCompararConvDeOtroProyecto.T(ctx) }</p>
 			}
 			if vm.Purged {
-				@ui.EmptyState("Texto eliminado", "El texto de este comentario y sus versiones se eliminaron.", nil)
+				@ui.EmptyState(textos.RevisionCompararConvVacioEliminado.T(ctx), textos.RevisionCompararConvVacioEliminadoDesc.T(ctx), nil)
 			} else if vm.Withheld && vm.Deleted {
-				@ui.EmptyState("Comentario borrado", "Aquí no se muestra su texto.", nil)
+				@ui.EmptyState(textos.RevisionCompararConvComentarioBorradoCorto.T(ctx), textos.RevisionCompararConvVacioNoTexto.T(ctx), nil)
 			} else if vm.Withheld {
-				@ui.EmptyState("Texto editado", "Aquí no se muestran las versiones anteriores.", nil)
+				@ui.EmptyState(textos.RevisionCompararConvVacioEditado.T(ctx), textos.RevisionCompararConvVacioEditadoDesc.T(ctx), nil)
 			} else if len(vm.Revisions) == 0 && vm.Transferred {
-				@ui.EmptyState("Sin versiones aquí", "No se ha editado desde el traslado.", nil)
+				@ui.EmptyState(textos.RevisionCompararConvVacioTraslado.T(ctx), textos.RevisionCompararConvVacioTrasladoDesc.T(ctx), nil)
 			} else if len(vm.Revisions) == 0 {
-				@ui.EmptyState("Sin versiones anteriores", "Este texto nunca se editó.", nil)
+				@ui.EmptyState(textos.RevisionCompararConvVacioNunca.T(ctx), textos.RevisionCompararConvVacioNuncaDesc.T(ctx), nil)
 			} else {
 				if vm.CanPurge && !vm.Deleted {
-					<p class="mut">El texto vigente no es una versión. Para eliminar algo que todavía está en él, edítalo primero y después elimina la versión anterior.</p>
+					<p class="mut">{ textos.RevisionCompararConvVigenteNoEsVersion.T(ctx) }</p>
 				}
 				if vm.CanPurge && vm.Right.Second {
 					@vbase.SecondNote()
@@ -1473,20 +1478,20 @@ templ HistoryView(vm HistoryVM) {
 					for i, r := range vm.Revisions {
 						<li class="rev">
 							<p class="rev-cab">
-								<b>Versión { strconv.Itoa(i + 1) }</b>
+								<b>{ textos.RevisionCompararConvVersionN.T(ctx, strconv.Itoa(i + 1)) }</b>
 								if r.Action == "delete" {
-									@ui.PillIcon("peligro", "trash-2", "texto al borrarlo")
+									@ui.PillIcon("peligro", "trash-2", textos.RevisionCompararConvTextoAlBorrar.T(ctx))
 								}
 								if r.Action == "delete" {
-									<span class="mut">borrado por { r.By }</span>
+									<span class="mut">{ textos.RevisionCompararConvBorradoPor.T(ctx, r.By) }</span>
 								} else {
-									<span class="mut">reemplazada por { r.By }</span>
+									<span class="mut">{ textos.RevisionCompararConvReemplazadaPor.T(ctx, r.By) }</span>
 								}
 								@ui.TimeEl(r.At)
 							</p>
 							if r.PurgedAt != nil {
 								<p class="mut">
-									Versión eliminada por { r.PurgedBy }
+									{ textos.RevisionCompararConvVersionEliminadaPor.T(ctx, r.PurgedBy) }
 									{ " " }
 									@ui.TimeEl(*r.PurgedAt)
 								</p>
@@ -1499,7 +1504,7 @@ templ HistoryView(vm HistoryVM) {
 											@vbase.PurgeForm(vm.Action+strconv.FormatInt(r.ID, 10)+"/borrar", p.ConfirmLabel(), p.ConfirmLabel())
 										}
 									} else {
-										@vbase.PurgeForm(vm.Action+strconv.FormatInt(r.ID, 10)+"/borrar", vbase.PurgeSummary(vm.Right.Second, "Eliminar esta versión"), vbase.PurgeSummary(vm.Right.Second, "Eliminar la versión"))
+										@vbase.PurgeForm(vm.Action+strconv.FormatInt(r.ID, 10)+"/borrar", vbase.PurgeSummary(vm.Right.Second, textos.RevisionCompararConvEliminarEsta.T(ctx)), vbase.PurgeSummary(vm.Right.Second, textos.RevisionCompararConvEliminarLa.T(ctx)))
 									}
 								}
 							}
@@ -1511,69 +1516,28 @@ templ HistoryView(vm HistoryVM) {
 	}
 }
 
-templ NoticesPageView(vm NoticesVM) {
-	@ui.Shell(vbase.ShellProps(ctx, vm.Page, "")) {
-		<div class="pagina pagina-estrecha">
-			<header class="pagina-cab">
-				<div>
-					<h1>Avisos</h1>
-					<p>Lo que alguien te dice o te pide: menciones, respuestas, solicitudes de revisión y cambios en los issues que te tocan. Las propuestas por unir, las aprobaciones y los incidentes están en <a href="/para-mirar">Para mirar</a>, junto con estos avisos.</p>
-				</div>
-				<div class="pagina-acciones">
-					@ui.LinkButton(ui.ButtonProps{Variant: "fantasma", Label: "Mis suscripciones", Href: "/avisos/suscripciones"})
-					if len(vm.Items) > 0 {
-						<form method="post" action="/avisos/leidos">
-							<button class="btn btn-secundario" type="submit">@ui.Icon("check")<span>Marcar todo como leído</span></button>
-						</form>
-					}
-				</div>
-			</header>
-			if len(vm.Items) == 0 {
-				@ui.EmptyState("Nada que avisar", "Aquí aparece cuando alguien te menciona con @tu-nombre o responde a un comentario tuyo. Lo que tienes que decidir está en Para mirar.", nil)
-			} else {
-				<ul class="avisos" role="list">
-					for _, n := range vm.Items {
-						<li class={ "aviso", templ.KV("aviso-nuevo", n.Unread) }>
-							<a class="aviso-enlace" href={ templ.SafeURL(n.Href) }>
-								<span class="aviso-cab">
-									<b>{ n.From }</b>
-									{ NoticeVerb(n.Kind) }
-									<span>{ n.Subject }</span>
-									<span class="mut">en { n.Project }</span>
-									@ui.TimeEl(n.At)
-								</span>
-								<span class="aviso-texto">{ n.Excerpt }</span>
-							</a>
-						</li>
-					}
-				</ul>
-			}
-		</div>
-	}
-}
-
 templ LabelsPageView(vm vbase.LabelsVM) {
 	@ui.Shell(vbase.ShellProps(ctx, vm.Page, "")) {
 		<div class="pagina">
 			<header class="pagina-cab">
 				<div>
-					<h1>Etiquetas</h1>
-					<p>Clasifican issues, propuestas y cambios. Cada proyecto define las suyas y hereda el juego de { vm.OrgName }; una etiqueta del proyecto con el mismo nombre tapa a la heredada. Se filtran con <code>etiqueta:nombre</code>. De las que se llaman <code>grupo::valor</code> se lleva una por grupo: poner otra quita la anterior.</p>
+					<h1>{ textos.ComunEtiquetas.T(ctx) }</h1>
+					<p>{ textos.RevisionCompararConvEtqIntro.T(ctx, vm.OrgName) } <code>{ textos.RevisionCompararConvEtqFiltro.T(ctx) }</code>{ textos.RevisionCompararConvEtqGrupoA.T(ctx) } <code>{ textos.RevisionCompararConvEtqGrupo.T(ctx) }</code> { textos.RevisionCompararConvEtqGrupoB.T(ctx) }</p>
 					if vm.CanEditOrg {
-						<p><a href={ templ.SafeURL("/orgs/" + vm.Proj.Org.Slug + "/tipos-de-issue") }>Tipos de issue</a></p>
+						<p><a href={ templ.SafeURL("/orgs/" + vm.Proj.Org.Slug + "/tipos-de-issue") }>{ textos.RevisionCompararConvTiposIssue.T(ctx) }</a></p>
 					}
 				</div>
 			</header>
 			if len(vm.Missing) > 0 {
 				<form class="form" method="post" action={ templ.SafeURL(vm.Proj.Base() + "/etiquetas/de-la-organizacion") }>
-					<p>Del juego de { vm.OrgName } aquí faltan: { missingNames(vm.Missing) }.</p>
+					<p>{ textos.RevisionCompararConvEtqFaltan.T(ctx, vm.OrgName, missingNames(vm.Missing)) }</p>
 					<div class="form-acciones">
-						<button class="btn btn-pequeno" type="submit">Añadir las que faltan</button>
+						<button class="btn btn-pequeno" type="submit">{ textos.RevisionCompararConvAnadirFaltan.T(ctx) }</button>
 					</div>
 				</form>
 			}
 			if len(vm.Labels) == 0 {
-				@ui.EmptyState("Sin etiquetas", "Crea la primera abajo.", nil)
+				@ui.EmptyState(textos.RevisionCompararConvVacioSinEtiquetas.T(ctx), textos.RevisionCompararConvCreaPrimera.T(ctx), nil)
 			} else {
 				<ul class="etq-tabla" role="list">
 					for _, l := range vm.Labels {
@@ -1581,27 +1545,27 @@ templ LabelsPageView(vm vbase.LabelsVM) {
 							<div class="etq-fila-vista">
 								@ui.LabelChip(vbase.LabelProps(l))
 								<span class="etq-desc">{ l.Description }</span>
-								<span class="mut etq-uso">{ usoLabel(l) }</span>
+								<span class="mut etq-uso">{ usoLabel(ctx, l) }</span>
 								if l.Inherited {
-									<span class="pill">heredada</span>
+									<span class="pill">{ textos.RevisionCompararConvHeredada.T(ctx) }</span>
 								}
-								<a class="btn btn-fantasma btn-pequeno" href={ templ.SafeURL(vm.Proj.Base() + "/issues?q=" + vbase.Qs("is:open etiqueta:"+vbase.QuoteIf(l.Name))) }>Ver issues</a>
-								<a class="btn btn-fantasma btn-pequeno" href={ templ.SafeURL(vm.Proj.Base() + "/tronco?q=" + vbase.Qs("etiqueta:"+vbase.QuoteIf(l.Name))) }>Ver cambios</a>
-								<a class="btn btn-fantasma btn-pequeno" href={ templ.SafeURL(vm.Proj.Base() + "/discusiones?etiqueta=" + vbase.Qs(l.Name)) }>Ver discusiones</a>
+								<a class="btn btn-fantasma btn-pequeno" href={ templ.SafeURL(vm.Proj.Base() + "/issues?q=" + vbase.Qs("is:open etiqueta:"+vbase.QuoteIf(l.Name))) }>{ textos.RevisionCompararConvVerIssues.T(ctx) }</a>
+								<a class="btn btn-fantasma btn-pequeno" href={ templ.SafeURL(vm.Proj.Base() + "/tronco?q=" + vbase.Qs("etiqueta:"+vbase.QuoteIf(l.Name))) }>{ textos.RevisionCompararConvVerCambios.T(ctx) }</a>
+								<a class="btn btn-fantasma btn-pequeno" href={ templ.SafeURL(vm.Proj.Base() + "/discusiones?etiqueta=" + vbase.Qs(l.Name)) }>{ textos.RevisionCompararConvVerDiscusiones.T(ctx) }</a>
 							</div>
 							if l.Inherited && vm.CanEditOrg && vm.CanEdit || !l.Inherited && vm.CanAdd {
 								<details class="editor etq-edit">
-									<summary class="btn btn-fantasma btn-pequeno">@ui.Icon("pencil")<span>Editar</span></summary>
-									@labelForm(vm, "/etiquetas/"+l.ID.String()+"/editar", l.Name, l.Color, l.Description, "Guardar", false)
+									<summary class="btn btn-fantasma btn-pequeno">@ui.Icon("pencil")<span>{ textos.ComunEditar.T(ctx) }</span></summary>
+									@labelForm(vm, "/etiquetas/"+l.ID.String()+"/editar", l.Name, l.Color, l.Description, textos.ComunGuardar.T(ctx), false)
 									<form method="post" action={ templ.SafeURL(vm.Proj.Base() + "/etiquetas/" + l.ID.String() + "/borrar") }>
-										<button class="btn btn-peligro btn-pequeno" type="submit" hx-confirm={ "¿Borrar «" + l.Name + "»? Se quita de todo lo que la tenía." }>@ui.Icon("trash-2")<span>Borrar</span></button>
+										<button class="btn btn-peligro btn-pequeno" type="submit" hx-confirm={ textos.RevisionCompararConvBorrarEtiqueta.T(ctx, l.Name) }>@ui.Icon("trash-2")<span>{ textos.RevisionCompararConvBorrar.T(ctx) }</span></button>
 									</form>
 									if vm.CanEdit && !l.Inherited && len(vm.Labels) > 1 {
-										<a class="btn btn-fantasma btn-pequeno" href={ templ.SafeURL(vm.Proj.Base() + "/etiquetas/" + l.ID.String() + "/fusionar") }>Fusionar en otra</a>
+										<a class="btn btn-fantasma btn-pequeno" href={ templ.SafeURL(vm.Proj.Base() + "/etiquetas/" + l.ID.String() + "/fusionar") }>{ textos.RevisionCompararConvFusionar.T(ctx) }</a>
 									}
 								</details>
 							} else if vm.CanEdit && l.Inherited {
-								<a class="btn btn-fantasma btn-pequeno" href={ templ.SafeURL(vm.Proj.Base() + "/etiquetas?nombre=" + vbase.Qs(l.Name) + "#nueva") }>Personalizar aquí</a>
+								<a class="btn btn-fantasma btn-pequeno" href={ templ.SafeURL(vm.Proj.Base() + "/etiquetas?nombre=" + vbase.Qs(l.Name) + "#nueva") }>{ textos.RevisionCompararConvPersonalizar.T(ctx) }</a>
 							}
 						</li>
 					}
@@ -1609,13 +1573,13 @@ templ LabelsPageView(vm vbase.LabelsVM) {
 			}
 			if vm.CanAdd {
 				<section class="caja etq-nueva" id="nueva">
-					<header class="caja-cab"><h2>Nueva etiqueta</h2></header>
+					<header class="caja-cab"><h2>{ textos.RevisionCompararConvNuevaEtiqueta.T(ctx) }</h2></header>
 					<div class="caja-cuerpo">
-						@labelForm(vm, "/etiquetas", vm.Prefill.Name, vm.Prefill.Color, vm.Prefill.Description, "Crear etiqueta", true)
+						@labelForm(vm, "/etiquetas", vm.Prefill.Name, vm.Prefill.Color, vm.Prefill.Description, textos.RevisionCompararConvCrearEtiqueta.T(ctx), true)
 					</div>
 				</section>
 			} else {
-				<p class="mut">Solo quien colabora en el proyecto puede crear o cambiar etiquetas.</p>
+				<p class="mut">{ textos.RevisionCompararConvSoloColabora.T(ctx) }</p>
 			}
 		</div>
 	}
@@ -1629,14 +1593,11 @@ func missingNames(set []labels.Input) string {
 	return strings.Join(names, ", ")
 }
 
-func usoLabel(l labels.Label) string {
-	switch l.Uses {
-	case 0:
-		return "sin usar"
-	case 1:
-		return "1 uso"
+func usoLabel(ctx context.Context, l labels.Label) string {
+	if l.Uses == 0 {
+		return textos.RevisionCompararConvSinUsar.T(ctx)
 	}
-	return strconv.Itoa(l.Uses) + " usos"
+	return textos.RevisionCompararConvUsos.T(ctx, int(l.Uses))
 }
 
 templ labelForm(vm vbase.LabelsVM, path, name, color, desc, submit string, canOrg bool) {
@@ -1646,11 +1607,11 @@ templ labelForm(vm vbase.LabelsVM, path, name, color, desc, submit string, canOr
 			<input type="hidden" name="descripcion_antes" value={ desc }/>
 		}
 		<div class="campo">
-			<label for={ "nombre-" + path }>Nombre</label>
+			<label for={ "nombre-" + path }>{ textos.ComunNombre.T(ctx) }</label>
 			<input class="entrada" id={ "nombre-" + path } type="text" name="nombre" value={ name } required maxlength="50" autocomplete="off"/>
 		</div>
 		<fieldset class="campo etq-colores">
-			<legend>Color</legend>
+			<legend>{ textos.RevisionCompararConvColor.T(ctx) }</legend>
 			<div class="etq-muestras">
 				for _, c := range vm.Swatches {
 					<label class="etq-muestra" title={ vbase.NombresSwatch[c] }>
@@ -1661,16 +1622,16 @@ templ labelForm(vm vbase.LabelsVM, path, name, color, desc, submit string, canOr
 				}
 			</div>
 			<div class="campo etq-otro">
-				<label for={ "otro-" + path }>…u otro hexadecimal</label>
-				<input class="entrada" id={ "otro-" + path } type="text" name="color_otro" placeholder="ej. 0f766e" maxlength="7" pattern="#?[0-9a-fA-F]{6}" value={ otherColor(vm.Swatches, color) } autocomplete="off"/>
+				<label for={ "otro-" + path }>{ textos.RevisionCompararConvOtroHex.T(ctx) }</label>
+				<input class="entrada" id={ "otro-" + path } type="text" name="color_otro" placeholder={ textos.RevisionCompararConvEj.T(ctx) } maxlength="7" pattern="#?[0-9a-fA-F]{6}" value={ otherColor(vm.Swatches, color) } autocomplete="off"/>
 			</div>
 		</fieldset>
 		<div class="campo">
-			<label for={ "descripcion-" + path }>Descripción <span class="opcional">(opcional)</span></label>
+			<label for={ "descripcion-" + path }>{ textos.ComunDescripcion.T(ctx) } <span class="opcional">{ textos.RevisionCompararConvOpcional.T(ctx) }</span></label>
 			<input class="entrada" id={ "descripcion-" + path } type="text" name="descripcion" value={ desc } maxlength="200" autocomplete="off"/>
 		</div>
 		if canOrg && vm.CanEditOrg {
-			<label class="etq-org"><input type="checkbox" name="organizacion" value="1" checked?={ vm.PrefillOrg && submit == "Crear etiqueta" }/> <span>Para toda la organización (la heredan los demás proyectos)</span></label>
+			<label class="etq-org"><input type="checkbox" name="organizacion" value="1" checked?={ vm.PrefillOrg && submit == textos.RevisionCompararConvCrearEtiqueta.T(ctx) }/> <span>{ textos.RevisionCompararConvParaOrg.T(ctx) }</span></label>
 		}
 		<div class="form-acciones">
 			<button class="btn btn-primario" type="submit">{ submit }</button>
@@ -1688,14 +1649,14 @@ func otherColor(swatches []string, color string) string {
 }
 
 // liveRegion marca la parte de una página que se actualiza sola. flow es el flujo SSE de ese objeto y page la dirección de la
-// propia página (con su pestaña). La conexión y el refresco los hace la isla vivo-sse, igual que Enjambre y Para mirar: el
+// propia página (con su pestaña). La conexión y el refresco los hace la isla vivo-sse, igual que Enjambre y Avisos: el
 // sondeo oculto vuelve a pedir la página y funde solo #cambio-vivo. vivo.js decide si hay que esperar (la persona está
 // escribiendo) y conserva los borradores. El aviso aparece cuando hubo novedades y se esperó.
 templ LiveRegion(flow, page string) {
 	<div class="vivo-aviso" data-vivo-aviso hidden role="status">
 		@ui.Icon("refresh-cw")
-		<span>Hay novedades. Lo que estás escribiendo se conserva al actualizar.</span>
-		<button type="button" class="btn btn-secundario btn-pequeno" data-vivo-actualizar>Actualizar</button>
+		<span>{ textos.RevisionCompararConvHayNovedades.T(ctx) }</span>
+		<button type="button" class="btn btn-secundario btn-pequeno" data-vivo-actualizar>{ textos.RevisionCompararConvActualizar.T(ctx) }</button>
 	</div>
 	<div hidden aria-hidden="true" data-island="vivo-sse" data-pausa-oculta data-vivo-sse={ flow } data-vivo-pagina hx-get={ page } hx-select="#cambio-vivo" hx-target="#cambio-vivo" hx-trigger="every 30s, vivo" hx-swap="morph:outerHTML transition:false"></div>
 	<div id="cambio-vivo">

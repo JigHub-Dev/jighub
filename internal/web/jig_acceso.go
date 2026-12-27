@@ -33,11 +33,11 @@ func helpFromYourMachine(site, remote string) string {
 	for _, st := range onboarding.RemoteSteps(site, remote, "", "") {
 		commands = append(commands, st.Command)
 	}
-	clone := onboarding.RemoteSteps(site, remote, "/organización/proyecto", "organización.proyecto")[len(commands)].Command
-	return "Se instala `jig` y se entra una vez por máquina:\n\n```sh\n" + strings.Join(commands, "\n") + "\n```\n\n" +
-		"`jig login` te da un código que apruebas en [Conectar una máquina](/dispositivo). Después, cada proyecto se trae una vez:\n\n" +
+	clone := onboarding.RemoteSteps(site, remote, "/organización/proyecto", "organización.proyecto")[len(commands)].Command // idioma: no (va dentro de la ayuda, que está en español)
+	return "Se instala `jig` y se entra una vez por máquina:\n\n```sh\n" + strings.Join(commands, "\n") + "\n```\n\n" +     // idioma: no (va dentro de la ayuda, que está en español)
+		"`jig login` te da un código que apruebas en [Conectar una máquina](/dispositivo). Después, cada proyecto se trae una vez:\n\n" + // idioma: no (va dentro de la ayuda, que está en español)
 		"```sh\n" + clone + "\n```\n\n" +
-		"Sus primeros pasos traen esta orden con el nombre puesto y el ciclo de siempre (`jig start`, `jig sync`, `jig land`, `jig release`)."
+		"Sus primeros pasos traen esta orden con el nombre puesto y el ciclo de siempre (`jig start`, `jig sync`, `jig land`, `jig release`)." // idioma: no (va dentro de la ayuda, que está en español)
 }
 
 // cloudHelp es la documentación de la nube: la misma, con «Conectar jig» cambiada por lo que ahí se puede hacer.

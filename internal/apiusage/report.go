@@ -137,5 +137,5 @@ func ByApp(ctx context.Context, q store.Querier, app uuid.UUID, since time.Time)
 
 // Purge borra lo que ya pasó de MaxDays.
 func Purge(ctx context.Context, q store.Querier, now time.Time) (int64, error) {
-	return q.PurgeApiUsage(rls.Maintenance(ctx, "uso de la API: retención de todos los titulares"), date(Since(now, MaxDays)))
+	return q.PurgeApiUsage(rls.Maintenance(ctx, "uso de la API: retención de todos los titulares"), date(Since(now, MaxDays))) // idioma: no, interno
 }

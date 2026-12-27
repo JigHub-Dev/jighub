@@ -9,7 +9,6 @@ import (
 	"context"
 	"log/slog"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 
@@ -17,6 +16,7 @@ import (
 
 	"jighub/internal/autoria"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // Por dónde se sabe que alguien está ahí.
@@ -44,15 +44,21 @@ type Clash struct {
 }
 
 // Line dice quién es y dónde está: «uno tiene #3 en internal/web».
-func (c Clash) Line() string {
-	how := " lleva cambios sin entrar en "
+func (c Clash) Line() string { return c.LineIn(textos.IssuesEEspanol()) }
+
+// LineIn es Line en el idioma de ctx.
+func (c Clash) LineIn(ctx context.Context) string {
+	agent, where := c.Agent, strings.Join(c.Folders, ", ")
+	if agent == clashNobody {
+		agent = textos.IssuesEOtroAgente.T(ctx)
+	}
 	switch c.Via {
 	case ClashTaken:
-		how = " tiene #" + strconv.Itoa(c.Number) + " en "
+		return textos.IssuesEChoqueTiene.T(ctx, agent, c.Number, where)
 	case ClashIntent:
-		how = " avisó que va a tocar "
+		return textos.IssuesEChoqueAviso.T(ctx, agent, where)
 	}
-	return c.Agent + how + strings.Join(c.Folders, ", ")
+	return textos.IssuesEChoqueSinEntrar.T(ctx, agent, where)
 }
 
 // mine dice si ese alguien es t: su propio trabajo no le estorba.
@@ -70,10 +76,13 @@ func (c Clash) mine(t Taker) bool {
 }
 
 // ClashLine es la lista en una línea.
-func ClashLine(list []Clash) string {
+func ClashLine(list []Clash) string { return ClashLineIn(textos.IssuesEEspanol(), list) }
+
+// ClashLineIn es ClashLine en el idioma de ctx.
+func ClashLineIn(ctx context.Context, list []Clash) string {
 	parts := make([]string, len(list))
 	for k, c := range list {
-		parts[k] = c.Line()
+		parts[k] = c.LineIn(ctx)
 	}
 	return strings.Join(parts, "; ")
 }

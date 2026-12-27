@@ -9,11 +9,20 @@ import (
 
 	"github.com/google/uuid"
 
+	"jighub/internal/idioma"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // ErrFirst es pedir lo que cambió la primera versión: no tiene anterior.
-var ErrFirst = &Error{http.StatusUnprocessableEntity, "Es la primera versión de la página: no hay una anterior con la que compararla."}
+var ErrFirst error = primera{&Error{http.StatusUnprocessableEntity, textos.RevisionCompararWikiPrimeraVersion.En(idioma.ES)}}
+
+// primera es ese *Error (errors.As lo encuentra) con su texto en los dos idiomas, para idioma.Mensaje.
+type primera struct{ e *Error }
+
+func (p primera) Error() string       { return p.e.Msg }
+func (p primera) Unwrap() error       { return p.e }
+func (p primera) Texto() idioma.Texto { return textos.RevisionCompararWikiPrimeraVersion }
 
 // Comparison son dos versiones de una página, con su texto.
 type Comparison struct {

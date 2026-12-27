@@ -3,7 +3,6 @@ package trunks
 import (
 	"context"
 	"errors"
-	"fmt"
 	"path"
 	"regexp"
 	"slices"
@@ -15,6 +14,7 @@ import (
 	"jighub/internal/audit"
 	"jighub/internal/authz"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // Marcadores protegidos (las «protected tags» de GitHub). El proyecto da patrones de nombre y solo quien mantiene crea, mueve o
@@ -41,13 +41,13 @@ func ParsePatterns(in []string) ([]string, error) {
 			if len(shown) > 70 {
 				shown = shown[:70]
 			}
-			return nil, bad(badPatterns, fmt.Sprintf("«%s» no sirve como patrón: empieza con una letra o *, usa minúsculas, números, . _ - y * (hasta 64 caracteres)", string(shown)))
+			return nil, bad(badPatterns, func(ctx context.Context) string { return textos.ProyectoBaseBPatronMalo.T(ctx, string(shown)) })
 		}
 		if !slices.Contains(out, p) {
 			out = append(out, p)
 		}
 		if len(out) > MaxProtected {
-			return nil, bad(badPatterns, fmt.Sprintf("un proyecto admite hasta %d patrones protegidos", MaxProtected))
+			return nil, bad(badPatterns, func(ctx context.Context) string { return textos.ProyectoBaseBMaxPatrones.T(ctx, MaxProtected) })
 		}
 	}
 	slices.Sort(out)
@@ -134,7 +134,9 @@ func (s *Service) GuardName(ctx context.Context, p store.Project, who Actor, nam
 	}
 	audit.New(s.q).Log(ctx, audit.Event{OrgID: &p.OrgID, Action: audit.MarkerRefused, ResourceKind: "project", ResourceID: p.ID.String(),
 		Result: audit.Denied, Detail: map[string]any{"marcador": string(shown), "patron": pattern}}.By(actor))
-	return &Error{Code: "Forbidden", Msg: fmt.Sprintf("El nombre @%s está protegido por el patrón «%s»: solo quien mantiene el proyecto lo crea, lo mueve o lo borra, y cambia las notas y los adjuntos de su versión publicada. Con un token, además tiene que llevar project.settings.", string(shown), pattern)}
+	return fallo("Forbidden", func(ctx context.Context) string {
+		return textos.ProyectoBaseBNombreProtegido.T(ctx, string(shown), pattern)
+	})
 }
 
 // SaveProtected cambia los patrones protegidos. Quién puede hacerlo (`project.settings`) lo comprueba quien llama. Un agente
@@ -162,7 +164,7 @@ func (s *Service) SaveProtected(ctx context.Context, p store.Project, who Actor,
 			for _, old := range before {
 				// Con `*` como único comodín, un patrón que casa con el texto de otro casa con todo lo que ese protegía.
 				if _, covered := ProtectedBy(patterns, old); !covered {
-					return nil, &Error{Code: "Forbidden", Msg: fmt.Sprintf("Un agente puede añadir patrones protegidos o ensancharlos, pero no quitar ni estrechar ninguno, y este cambio deja fuera «%s»: eso lo hace una persona que mantenga el proyecto. Pídeselo o envía la lista sin relajar ninguno. No se cambió nada.", old)}
+					return nil, fallo("Forbidden", func(ctx context.Context) string { return textos.ProyectoBaseBAgenteNoQuita.T(ctx, old) })
 				}
 			}
 		}
@@ -177,5 +179,5 @@ func (s *Service) SaveProtected(ctx context.Context, p store.Project, who Actor,
 			Result: audit.OK, Detail: map[string]any{"antes": before, "ahora": patterns}}.By(actor))
 		return patterns, nil
 	}
-	return nil, &Error{Code: "Conflict", Msg: "La lista cambió mientras la guardabas. Vuelve a leerla e inténtalo otra vez: no se cambió nada."}
+	return nil, fallo("Conflict", textos.ProyectoBaseBListaCambio.T)
 }

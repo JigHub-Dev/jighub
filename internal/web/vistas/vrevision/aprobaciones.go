@@ -1,8 +1,11 @@
 package vrevision
 
 import (
+	"context"
 	"jighub/internal/approvals"
+	"jighub/internal/idioma"
 	"jighub/internal/jigd"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 	"strconv"
 	"strings"
@@ -48,11 +51,12 @@ func (row ApprovalRow) Key() string { return approvals.Subject(row.Trunk, row.ID
 // fillDecision completa lo de una aprobación ya decidida: el estado en palabras, quién decidió, cuándo y con qué motivo.
 func (row *ApprovalRow) FillDecision() {
 	row.Decided = true
-	row.StateTxt = stateTxt(row.State, row.Tx)
+	es := idioma.Con(context.Background(), string(idioma.ES))
+	row.StateTxt = stateTxt(es, row.State, row.Tx)
 	if d := row.Decision; d != nil {
 		row.DecidedBy, row.Reason = vbase.FirstNonEmpty(d.Human, d.By), d.Reason
 		if approvals.Withdrawn(row.Approval) {
-			row.StateTxt, row.Reason = "retirada", ""
+			row.StateTxt, row.Reason = textos.RevisionAgentesAprobEstadoRetirada.T(es), ""
 		}
 		if d.Time > 0 {
 			row.DecidedAt = time.UnixMilli(d.Time)
@@ -60,19 +64,27 @@ func (row *ApprovalRow) FillDecision() {
 	}
 }
 
-func stateTxt(s string, tx *uint64) string {
+// StateLabel es el estado en palabras en el idioma de quien mira; StateTxt es siempre el español.
+func (row ApprovalRow) StateLabel(ctx context.Context) string {
+	if row.Decision != nil && approvals.Withdrawn(row.Approval) {
+		return textos.RevisionAgentesAprobEstadoRetirada.T(ctx)
+	}
+	return stateTxt(ctx, row.State, row.Tx)
+}
+
+func stateTxt(ctx context.Context, s string, tx *uint64) string {
 	switch strings.ToLower(s) {
 	case "approved":
-		return "aprobada, entrando"
+		return textos.RevisionAgentesAprobEstadoEntrando.T(ctx)
 	case "landed":
 		if tx != nil {
-			return "aprobada, entró como @" + strconv.FormatUint(*tx, 10)
+			return textos.RevisionAgentesAprobEstadoEntroComo.T(ctx, "@"+strconv.FormatUint(*tx, 10))
 		}
-		return "aprobada, entró"
+		return textos.RevisionAgentesAprobEstadoEntro.T(ctx)
 	case "rejected":
-		return "rechazada"
+		return textos.RevisionAgentesAprobEstadoRechazada.T(ctx)
 	case "blocked":
-		return "bloqueada"
+		return textos.RevisionAgentesAprobEstadoBloqueada.T(ctx)
 	}
 	return s
 }

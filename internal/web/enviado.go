@@ -11,7 +11,9 @@ import (
 
 	"jighub/internal/authz"
 	"jighub/internal/community"
+	"jighub/internal/idioma"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 )
 
@@ -23,9 +25,10 @@ func init() {
 
 const sentPath = "/enviado"
 
-var sentKindNames = map[string]string{
-	community.SentProposal: "Propuesta", community.SentIssue: "Issue", community.SentDiscussion: "Discusión",
-	community.SentHeld: "En espera", community.SentOffer: "Ofrecimiento", community.SentClaim: "Tarea apartada",
+var sentKindNames = map[string]idioma.Texto{
+	community.SentProposal: textos.ProyectoVariosPropuesta, community.SentIssue: textos.ProyectoVariosIssue,
+	community.SentDiscussion: textos.ProyectoVariosDiscusion, community.SentHeld: textos.ProyectoVariosEnEspera,
+	community.SentOffer: textos.ProyectoVariosOfrecimiento, community.SentClaim: textos.ProyectoVariosTareaApartada,
 }
 
 // sentForeign son los proyectos ajenos con algo de u que u puede leer.
@@ -64,7 +67,7 @@ func (s *Server) sentForeign(ctx context.Context, u store.User) (map[uuid.UUID]v
 func (s *Server) sentPage(w http.ResponseWriter, r *http.Request, u store.User) {
 	ctx := r.Context()
 	fail := func(err error) {
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer lo que mandaste", err.Error())
+		s.fail(w, r, http.StatusInternalServerError, textos.ProyectoVariosNoLeerMandado.T(ctx), err.Error())
 	}
 	refs, ids, err := s.sentForeign(ctx, u)
 	if err != nil {
@@ -76,11 +79,11 @@ func (s *Server) sentPage(w http.ResponseWriter, r *http.Request, u store.User) 
 		fail(err)
 		return
 	}
-	vm := vbase.SentVM{Page: s.liteUser(w, r, &u, "mis-propuestas", "Lo que mandaste a otros", vbase.Crumb{Label: "Lo que mandaste a otros"})}
+	vm := vbase.SentVM{Page: s.liteUser(w, r, &u, "mis-propuestas", textos.ProyectoVariosMandado.T(ctx), vbase.Crumb{Label: textos.ProyectoVariosMandado.T(ctx)})}
 	for _, g := range []struct{ turn, Title, icon string }{
-		{community.SentYours, "Te toca", "circle-dot"},
-		{community.SentTheirs, "Esperan respuesta", "clock"},
-		{community.SentDone, "Terminado en los últimos 30 días", "circle-check"},
+		{community.SentYours, textos.ProyectoVariosTeToca.T(ctx), "circle-dot"},
+		{community.SentTheirs, textos.ProyectoVariosEsperanRespuesta.T(ctx), "clock"},
+		{community.SentDone, textos.ProyectoVariosTerminado30.T(ctx), "circle-check"},
 	} {
 		group := vbase.SentGroupVM{Title: g.Title, Icon: g.icon}
 		for _, it := range list {
@@ -88,7 +91,7 @@ func (s *Server) sentPage(w http.ResponseWriter, r *http.Request, u store.User) 
 				continue
 			}
 			ref := refs[it.Project]
-			row := vbase.SentRowVM{Project: ref.Org.Slug + "/" + ref.Project.Slug, ProjectHref: ref.Base(), Kind: sentKindNames[it.Kind],
+			row := vbase.SentRowVM{Project: ref.Org.Slug + "/" + ref.Project.Slug, ProjectHref: ref.Base(), Kind: sentKindNames[it.Kind].T(ctx),
 				Title: it.Title, Href: ref.Base() + it.Path, By: it.By, Agent: it.By != u.Handle, Item: it}
 			if it.Number > 0 {
 				row.Ref = "#" + vbase.ItoaC(it.Number)

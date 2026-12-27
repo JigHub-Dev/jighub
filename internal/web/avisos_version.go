@@ -12,9 +12,11 @@ import (
 	"strconv"
 	"strings"
 
+	"jighub/internal/idioma"
 	"jighub/internal/releases"
 	"jighub/internal/relwatch"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 	"jighub/internal/web/vistas/vcuentas"
 )
@@ -45,7 +47,7 @@ func (s *Server) relWatchGate(w http.ResponseWriter, r *http.Request, u *store.U
 		return false
 	}
 	if u.Kind == "agent" {
-		s.fail(w, r, http.StatusForbidden, "Los avisos son de personas", "Un agente recibe lo suyo por la API.")
+		s.fail(w, r, http.StatusForbidden, textos.CuentasDatosAvisosDePersonas.T(r.Context()), textos.CuentasDatosAgentePorAPI.T(r.Context()))
 		return false
 	}
 	return true
@@ -60,7 +62,7 @@ func (s *Server) relWatchPage(w http.ResponseWriter, r *http.Request, ref vbase.
 	releasesOn, watched, err := svc.Get(ctx, ref.Project.ID, u.ID)
 	if err != nil {
 		s.logErr(r, err)
-		s.fail(w, r, http.StatusServiceUnavailable, "No pudimos leer tus avisos", "Vuelve a cargar en unos segundos.")
+		s.fail(w, r, http.StatusServiceUnavailable, textos.CuentasDatosNoLeerAvisos.T(ctx), textos.CuentasDatosRecargaSegundos.T(ctx))
 		return
 	}
 	_, now, err := svc.Current(ctx, ref.Project)
@@ -69,7 +71,7 @@ func (s *Server) relWatchPage(w http.ResponseWriter, r *http.Request, ref vbase.
 		return
 	}
 	vm := vcuentas.RelWatchVM{Base: ref.Base() + "/avisos-de-version", Releases: releasesOn,
-		Page: s.lite(w, r, ref, u, "versiones", "Avisarme", vbase.Crumb{Label: "Versiones", Href: ref.Base() + "/versiones"}, vbase.Crumb{Label: "Avisarme"})}
+		Page: s.lite(w, r, ref, u, "versiones", textos.CuentasDatosAvisarme.T(ctx), vbase.Crumb{Label: textos.CuentasDatosVersiones.T(ctx), Href: ref.Base() + "/versiones"}, vbase.Crumb{Label: textos.CuentasDatosAvisarme.T(ctx)})}
 	names := make([]string, 0, len(now))
 	for name := range now {
 		names = append(names, name)
@@ -93,20 +95,19 @@ func (s *Server) relWatchSave(w http.ResponseWriter, r *http.Request, ref vbase.
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, 64<<10)
 	if err := r.ParseForm(); err != nil {
-		s.fail(w, r, http.StatusBadRequest, "No entendimos ese formulario", "Recarga la página e inténtalo otra vez.")
+		s.fail(w, r, http.StatusBadRequest, textos.CuentasDatosNoEntendimosForm.T(r.Context()), textos.CuentasDatosRecargaYReintenta.T(r.Context()))
 		return
 	}
 	picked := r.PostForm["marcador"]
 	if pattern := strings.TrimPrefix(strings.TrimSpace(r.PostForm.Get("patron")), "@"); pattern != "" {
 		if !relwatch.ValidPattern(pattern) {
-			s.fail(w, r, http.StatusUnprocessableEntity, "Ese patrón no vale",
-				"Lleva un «*» y los mismos signos que un nombre de marcador: entorno-* o *-prod. Los nombres no llevan «/».")
+			s.fail(w, r, http.StatusUnprocessableEntity, textos.CuentasDatosPatronNoVale.T(r.Context()), textos.CuentasDatosPatronDetalle.T(r.Context()))
 			return
 		}
 		picked = append(picked, pattern)
 	}
 	if s.relWatchStore(w, r, ref, u, r.PostForm.Get("versiones") != "", picked) {
-		s.avisoSet(w, "ok", "Guardado.")
+		s.avisoSet(w, "ok", textos.CuentasDatosGuardado.T(r.Context()))
 		http.Redirect(w, r, ref.Base()+"/avisos-de-version", http.StatusSeeOther)
 	}
 }
@@ -121,7 +122,7 @@ func (s *Server) relWatchStore(w http.ResponseWriter, r *http.Request, ref vbase
 		var err error
 		if _, watched, err = svc.Get(ctx, ref.Project.ID, u.ID); err != nil {
 			s.logErr(r, err)
-			s.fail(w, r, http.StatusServiceUnavailable, "No se pudo guardar", "Vuelve a intentarlo en unos segundos.")
+			s.fail(w, r, http.StatusServiceUnavailable, textos.CuentasDatosNoSeGuardo.T(ctx), textos.CuentasDatosReintentaSegundos.T(ctx))
 			return false
 		}
 		if all, movable, err = svc.Current(ctx, ref.Project); err != nil {
@@ -133,11 +134,11 @@ func (s *Server) relWatchStore(w http.ResponseWriter, r *http.Request, ref vbase
 	err := svc.Set(ctx, ref.Project.ID, u.ID, versions, want)
 	switch {
 	case errors.Is(err, relwatch.ErrLimit):
-		s.fail(w, r, http.StatusTooManyRequests, "No se puede", err.Error())
+		s.fail(w, r, http.StatusTooManyRequests, textos.CuentasDatosNoSePuede.T(ctx), idioma.Mensaje(ctx, err))
 		return false
 	case err != nil:
 		s.logErr(r, err)
-		s.fail(w, r, http.StatusServiceUnavailable, "No se pudo guardar", "Vuelve a intentarlo en unos segundos.")
+		s.fail(w, r, http.StatusServiceUnavailable, textos.CuentasDatosNoSeGuardo.T(ctx), textos.CuentasDatosReintentaSegundos.T(ctx))
 		return false
 	}
 	if len(names) > 0 {
@@ -155,13 +156,13 @@ func (s *Server) relWatchOne(w http.ResponseWriter, r *http.Request, ref vbase.P
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, 64<<10)
 	if err := r.ParseForm(); err != nil {
-		s.fail(w, r, http.StatusBadRequest, "No entendimos ese formulario", "Recarga la página e inténtalo otra vez.")
+		s.fail(w, r, http.StatusBadRequest, textos.CuentasDatosNoEntendimosForm.T(r.Context()), textos.CuentasDatosRecargaYReintenta.T(r.Context()))
 		return
 	}
 	versions, watched, err := s.relWatches().Get(r.Context(), ref.Project.ID, u.ID)
 	if err != nil {
 		s.logErr(r, err)
-		s.fail(w, r, http.StatusServiceUnavailable, "No se pudo guardar", "Vuelve a intentarlo en unos segundos.")
+		s.fail(w, r, http.StatusServiceUnavailable, textos.CuentasDatosNoSeGuardo.T(r.Context()), textos.CuentasDatosReintentaSegundos.T(r.Context()))
 		return
 	}
 	name, follow := r.PostForm.Get("nombre"), r.PostForm.Get("seguir") == "1"
@@ -173,9 +174,9 @@ func (s *Server) relWatchOne(w http.ResponseWriter, r *http.Request, ref vbase.P
 	if !s.relWatchStore(w, r, ref, u, versions, slices.Sorted(maps.Keys(watched))) {
 		return
 	}
-	said := "Sigues @" + name + ": te avisaremos cuando se mueva o se borre."
+	said := textos.CuentasDatosSiguesMarcador.T(r.Context(), name)
 	if !follow {
-		said = "Dejaste de seguir @" + name + "."
+		said = textos.CuentasDatosDejasteDeSeguirMarc.T(r.Context(), name)
 	}
 	s.avisoSet(w, "ok", said)
 	http.Redirect(w, r, ref.Base()+"/troncos", http.StatusSeeOther)

@@ -11,6 +11,7 @@ import (
 	"jighub/internal/authz"
 	"jighub/internal/proposals"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 	"jighub/internal/web/vistas/vrevision"
 )
@@ -26,12 +27,12 @@ func (s *Server) propGlobal(w http.ResponseWriter, r *http.Request, u store.User
 	_ = s.syncProjects(ctx)
 	visible, err := s.authz.VisibleProjects(ctx, actorOf(&u))
 	if err != nil {
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer tus proyectos", err.Error())
+		s.fail(w, r, http.StatusInternalServerError, textos.RevisionPropuestasNoLeimosProyectos.T(ctx), err.Error())
 		return
 	}
 	orgs, err := s.orgsOf(ctx, visible)
 	if err != nil {
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer tus proyectos", err.Error())
+		s.fail(w, r, http.StatusInternalServerError, textos.RevisionPropuestasNoLeimosProyectos.T(ctx), err.Error())
 		return
 	}
 	refs := map[uuid.UUID]vbase.ProjectRef{}
@@ -59,16 +60,16 @@ func (s *Server) propGlobal(w http.ResponseWriter, r *http.Request, u store.User
 	if vm.Tab == vrevision.PropTabReview {
 		f.ToReview = true
 		if f.Projects, err = s.reviewable(ctx, u, refs, ids); err != nil {
-			s.fail(w, r, http.StatusInternalServerError, "No pudimos leer las propuestas", err.Error())
+			s.fail(w, r, http.StatusInternalServerError, textos.RevisionPropuestasNoLeimosPropuestas.T(ctx), err.Error())
 			return
 		}
 	}
 	if vm.Items, vm.Total, err = s.props.Across(ctx, f); err != nil {
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer las propuestas", err.Error())
+		s.fail(w, r, http.StatusInternalServerError, textos.RevisionPropuestasNoLeimosPropuestas.T(ctx), err.Error())
 		return
 	}
 	if vm.Asked, err = s.props.AskedOf(ctx, u.ID, ids); err != nil {
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer las propuestas", err.Error())
+		s.fail(w, r, http.StatusInternalServerError, textos.RevisionPropuestasNoLeimosPropuestas.T(ctx), err.Error())
 		return
 	}
 	if vm.Auto, err = s.props.AutoMergesAcross(ctx, vm.Items); err != nil {
@@ -83,7 +84,7 @@ func (s *Server) propGlobal(w http.ResponseWriter, r *http.Request, u store.User
 		vm.Refs[it.Proposal.ID] = lists.beside(refs[it.Project].Project, it.Proposal.Title)
 	}
 	vm.Pages = (vm.Total + proposals.PerPage - 1) / proposals.PerPage
-	vm.Page = s.liteUser(w, r, &u, "mis-propuestas", "Propuestas", vbase.Crumb{Label: "Propuestas"})
+	vm.Page = s.liteUser(w, r, &u, "mis-propuestas", textos.RevisionPropuestasPropuestas.T(ctx), vbase.Crumb{Label: textos.RevisionPropuestasPropuestas.T(ctx)})
 	s.render(w, r, http.StatusOK, vrevision.PropGlobalView(vm))
 }
 

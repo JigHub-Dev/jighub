@@ -4,19 +4,20 @@ package escritura
 
 import (
 	"context"
-	"fmt"
 	"net/http"
 	"slices"
 	"strconv"
 	"strings"
 
+	"jighub/internal/idioma"
 	"jighub/internal/reglaclaves"
 	"jighub/internal/secretos"
+	"jighub/internal/textos"
 	"jighub/internal/udiff"
 )
 
 // byName es lo que se dice de un archivo que solo se sospecha por cómo se llama.
-const byName = " (por su nombre)"
+const byName = " (por su nombre)" // idioma: no (se compara; en la web, seenIn)
 
 // looksSecret dice dónde parece haber una clave en un archivo entero, sin su valor; vacío si no lo parece.
 func looksSecret(rule reglaclaves.Rule, p string, content []byte) string {
@@ -64,13 +65,51 @@ func Before(ctx context.Context, jd History, project string, base uint64) func(s
 }
 
 // SecretAt es cómo se dice dónde está una clave escrita dentro de un archivo.
-func SecretAt(p string, line int, kind string) string {
-	return fmt.Sprintf("%s, línea %d (parece %s)", p, line, kind)
+func SecretAt(p string, line int, kind string) string { return SecretAtIn(spanish(), p, line, kind) }
+
+// SecretAtIn es SecretAt en el idioma de ctx.
+func SecretAtIn(ctx context.Context, p string, line int, kind string) string {
+	return textos.RevisionTroncoClaveEnLinea.T(ctx, p, line, kind)
+}
+
+// seenIn es lo hallado (looksSecret, en español) en el idioma de ctx.
+func seenIn(ctx context.Context, where string) string {
+	if idioma.Actual(ctx) == idioma.ES {
+		return where
+	}
+	if p, ok := strings.CutSuffix(where, byName); ok {
+		return p + textos.RevisionTroncoClavePorNombre.T(ctx)
+	}
+	if p, ok := strings.CutSuffix(where, " ("+Unscanned+")"); ok {
+		return p + " (" + UnscannedIn(ctx) + ")"
+	}
+	i := strings.LastIndex(where, ", línea ") // idioma: no (la forma de SecretAt en español)
+	if i < 0 {
+		return where
+	}
+	number, kind, ok := strings.Cut(where[i+len(", línea "):], " (parece ") // idioma: no
+	line, err := strconv.Atoi(number)
+	if !ok || err != nil {
+		return where
+	}
+	return SecretAtIn(ctx, where[:i], line, strings.TrimSuffix(kind, ")"))
 }
 
 // Unconfirmable es el rechazo cuando algo de lo hallado no admite confirmación: con [scan] keys = "block", una clave
 // escrita dentro de un archivo. paths y seenAt van a la par. nil si todo se puede confirmar.
 func Unconfirmable(rule reglaclaves.Rule, paths, seenAt []string) *Refusal {
+	no := UnconfirmableIn(spanish(), rule, paths, seenAt)
+	if no != nil {
+		no.say = func(ctx context.Context) string { return UnconfirmableIn(ctx, rule, paths, seenAt).Msg }
+		for i := range no.Problems {
+			no.whys = append(no.whys, func(ctx context.Context) string { return UnconfirmableIn(ctx, rule, paths, seenAt).Problems[i].Why })
+		}
+	}
+	return no
+}
+
+// UnconfirmableIn es Unconfirmable en el idioma de ctx, para la web.
+func UnconfirmableIn(ctx context.Context, rule reglaclaves.Rule, paths, seenAt []string) *Refusal {
 	if !rule.Strict() {
 		return nil
 	}
@@ -80,20 +119,19 @@ func Unconfirmable(rule reglaclaves.Rule, paths, seenAt []string) *Refusal {
 		if where == paths[i]+byName || where == paths[i]+" ("+Unscanned+")" {
 			continue
 		}
+		where = seenIn(ctx, where)
 		found = append(found, where)
-		problems = append(problems, Problem{paths[i], "Trae una clave escrita dentro: " + where + "."})
+		problems = append(problems, Problem{paths[i], textos.RevisionTroncoClaveDentro.T(ctx, where)})
 	}
 	if len(found) == 0 {
 		return nil
 	}
 	list := strings.Join(found[:min(len(found), secretsNamed)], "; ")
 	if more := len(found) - secretsNamed; more > 0 {
-		list += fmt.Sprintf("; y %d más", more)
+		list += textos.RevisionTroncoClaveYMas.T(ctx, more)
 	}
-	no := refuse(http.StatusUnprocessableEntity, "refused", "%s", fmt.Sprintf("Con [scan] keys = \"block\" en jig.toml no entra una clave "+
-		"escrita dentro de un archivo, tampoco confirmándolo: %s. No se escribió nada: quítala (y, si es de verdad, revócala). Si es "+
-		"una falsa alarma, declárala en jig.toml con [[scan.allow]] (class = \"keys\", path = %q y reason = el porqué), haz "+
-		"entrar ese cambio y repite.", list, problems[0].Path)+rule.Note())
+	no := refuse(http.StatusUnprocessableEntity, "refused", "%s",
+		textos.RevisionTroncoClaveNoEntra.T(ctx, list, problems[0].Path)+rule.Note())
 	no.Problems = problems
 	return no
 }
@@ -107,7 +145,7 @@ func secretsRefusal(rule reglaclaves.Rule, paths, seenAt []string) *Refusal {
 }
 
 func possibleSecret(paths, seenAt []string) *Refusal {
-	no := refuse(http.StatusUnprocessableEntity, "possible_secret", "%s", secretsMessage(seenAt))
+	no := refuseSaid(http.StatusUnprocessableEntity, "possible_secret", func(ctx context.Context) string { return secretsMessage(ctx, seenAt) })
 	no.Paths = paths
 	return no
 }

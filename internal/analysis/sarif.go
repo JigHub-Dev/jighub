@@ -213,7 +213,7 @@ func (p *sarifParser) decode(v any) error {
 
 // ParseSARIF lee un SARIF 2.1.0. strip es el principio de las rutas que sobra.
 func ParseSARIF(r io.Reader, strip string) (out []Tool, err error) {
-	defer ajeno.Red("sarif", func(error) { out, err = nil, badReport("no se pudo analizar el informe") })
+	defer ajeno.Red("sarif", func(error) { out, err = nil, badReport("no se pudo analizar el informe") }) // idioma: no
 	return parseSARIFHere(r, strip)
 }
 
@@ -234,10 +234,10 @@ func parseSARIFHere(r io.Reader, strip string) ([]Tool, error) {
 		return nil, readErr(err)
 	}
 	if version != "2.1.0" {
-		return nil, badReport("solo se lee SARIF 2.1.0 («version»: \"2.1.0\")")
+		return nil, badReport("solo se lee SARIF 2.1.0 («version»: \"2.1.0\")") // idioma: no
 	}
 	if len(p.byName) == 0 {
-		return nil, badReport("el SARIF no trae ningún «run»")
+		return nil, badReport("el SARIF no trae ningún «run»") // idioma: no
 	}
 	out := make([]Tool, 0, len(p.byName))
 	for _, name := range slices.Sorted(maps.Keys(p.byName)) {
@@ -252,7 +252,7 @@ func readErr(err error) error {
 	if errors.Is(err, ErrTooBig) || errors.As(err, &fe) {
 		return err
 	}
-	return badReport("el informe no se pudo leer: ¿está completo y en el formato que dices?")
+	return badReport("el informe no se pudo leer: ¿está completo y en el formato que dices?") // idioma: no
 }
 
 type sarifParser struct {
@@ -271,7 +271,7 @@ func (p *sarifParser) delim(want json.Delim) error {
 		return err
 	}
 	if t != want {
-		return badReport("el SARIF no tiene la forma esperada")
+		return badReport("el SARIF no tiene la forma esperada") // idioma: no
 	}
 	return nil
 }
@@ -287,7 +287,7 @@ func (p *sarifParser) object(field func(key string) error) error {
 		}
 		key, ok := t.(string)
 		if !ok {
-			return badReport("el SARIF no tiene la forma esperada")
+			return badReport("el SARIF no tiene la forma esperada") // idioma: no
 		}
 		if err := field(key); err != nil {
 			return err
@@ -449,11 +449,11 @@ func (p *sarifParser) run() error {
 		return err
 	}
 	if name == "" {
-		return badReport("cada «run» necesita tool.driver.name")
+		return badReport("cada «run» necesita tool.driver.name") // idioma: no
 	}
 	// Sin «results» la herramienta no llegó a mirar: tomarlo por «no hay nada» daría por arreglado lo anterior.
 	if !listed {
-		return badReport("un «run» no trae «results» (una lista vacía si no encontró nada)")
+		return badReport("un «run» no trae «results» (una lista vacía si no encontró nada)") // idioma: no
 	}
 	t := p.byName[name]
 	if t == nil {
@@ -599,7 +599,7 @@ func (p *sarifParser) resolve(tool string, r raw, driver component, extensions [
 	if out.Message == "" {
 		out.Message = block(fill(found.messages[r.messageID], r.args), MaxMessage)
 	}
-	for _, text := range []string{found.short, out.RuleID, "(sin mensaje)"} {
+	for _, text := range []string{found.short, out.RuleID, "(sin mensaje)"} { // idioma: no
 		if out.Message == "" {
 			out.Message = text
 		}

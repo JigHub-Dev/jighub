@@ -266,12 +266,14 @@ type FileDiff struct {
 	Diff    string `json:"diff,omitempty"`
 	Binary  bool   `json:"binary,omitempty"`
 	Note    string `json:"note,omitempty"`
+	// NoteCode es lo que dice Note, para decidir (NoteBinary…); Note es para leer.
+	NoteCode string `json:"note_code,omitempty"`
 	// Similarity es el % en común de un renombre; 0 si no lo es.
 	Similarity int `json:"similarity,omitempty"`
 }
 
-// UnmarshalJSON admite el nombre con que jig manda el origen de un renombre (`from`) y quita la nota «sin diferencias de
-// contenido (solo cambió el permiso…)» de un alta o una baja, que solo la lleva un archivo vacío.
+// UnmarshalJSON admite el nombre con que jig manda el origen de un renombre (`from`) y quita la nota de que el
+// contenido no cambió de un alta o una baja, que solo la lleva un archivo vacío.
 func (f *FileDiff) UnmarshalJSON(b []byte) error {
 	type plain FileDiff
 	aux := struct {
@@ -284,8 +286,11 @@ func (f *FileDiff) UnmarshalJSON(b []byte) error {
 	if f.OldPath == "" {
 		f.OldPath = aux.From
 	}
-	if (f.Op == "add" || f.Op == "delete") && f.Diff == "" && !f.Binary && f.Added+f.Removed == 0 && strings.HasPrefix(f.Note, "sin diferencias") {
-		f.Note = ""
+	if f.NoteCode == "" {
+		f.NoteCode = note313(f.Note)
+	}
+	if (f.Op == "add" || f.Op == "delete") && f.Diff == "" && !f.Binary && f.Added+f.Removed == 0 && f.SameContent() {
+		f.Note, f.NoteCode = "", ""
 	}
 	return nil
 }
@@ -453,13 +458,15 @@ type VerifyStatus struct {
 // Held es un cambio del que el verificador sospecha sin que un segundo ejecutor lo confirme: no lo revierte y decide una
 // persona. No abre incidente. Said es lo que dijo jig; StillRed, que ningún verde llega todavía al cambio.
 type Held struct {
-	Tx       uint64   `json:"tx"`
-	Agent    string   `json:"agent"`
-	Tests    []string `json:"tests"`
-	Said     []string `json:"said"`
-	StillRed bool     `json:"still_red"`
-	Green    *uint64  `json:"green"`
-	TimeMs   int64    `json:"time_ms"`
+	Tx    uint64   `json:"tx"`
+	Agent string   `json:"agent"`
+	Tests []string `json:"tests"`
+	Said  []string `json:"said"`
+	// SaidCode es el motivo de cada línea de Said (Says); null en las que son solo para leer.
+	SaidCode []*string `json:"said_code,omitempty"`
+	StillRed bool      `json:"still_red"`
+	Green    *uint64   `json:"green"`
+	TimeMs   int64     `json:"time_ms"`
 	// Solo si se revirtió y un cambio posterior volvió a traer parte: quién lo revirtió, quién lo trajo y qué rutas (hasta 5).
 	RevertedBy uint64   `json:"reverted_by,omitempty"`
 	BackBy     uint64   `json:"back_by,omitempty"`

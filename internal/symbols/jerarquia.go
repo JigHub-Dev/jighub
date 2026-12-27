@@ -11,8 +11,10 @@ import (
 	"strconv"
 	"strings"
 
+	"jighub/internal/idioma"
 	"jighub/internal/jigd"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 const (
@@ -223,11 +225,31 @@ func countDefs(all []Def, ok func(Def) bool) int {
 }
 
 const (
-	whyIncomplete = "puede haber otra definición con ese nombre sin indexar"
-	whyMany       = "hay varias definiciones con ese nombre"
-	whyNoType     = "no se sabe de qué tipo es el valor"
-	whyInherit    = "solo llega desde su clase o una que la herede"
+	whyIncomplete = "puede haber otra definición con ese nombre sin indexar" // idioma: no: WhyIn lo traduce
+	whyMany       = "hay varias definiciones con ese nombre"                 // idioma: no: WhyIn lo traduce
+	whyNoType     = "no se sabe de qué tipo es el valor"                     // idioma: no: WhyIn lo traduce
+	whyInherit    = "solo llega desde su clase o una que la herede"          // idioma: no: WhyIn lo traduce
 )
+
+// WhyIn dice en el idioma de ctx el porqué de una llamada (CallEntry.Why); otra cosa sale igual.
+func WhyIn(ctx context.Context, why string) string {
+	for _, t := range []idioma.Texto{textos.ProyectoBaseBSinIndexar, textos.ProyectoBaseBVariasDefs, textos.ProyectoBaseBTipoDesconocido,
+		textos.ProyectoBaseBSoloClase, textos.ProyectoBaseBNoImporta, textos.ProyectoBaseBThisJS, textos.ProyectoBaseBSobreAlgo,
+		textos.ProyectoBaseBTipoDeducido, textos.ProyectoBaseBImportConPunto, textos.ProyectoBaseBRaizDudosa, textos.ProyectoBaseBDiCual} {
+		if why == t.En(idioma.ES) {
+			return t.T(ctx)
+		}
+	}
+	if name, ok := strings.CutPrefix(why, "el valor parece de tipo "); ok { // idioma: no: prefijo que se compara
+		return textos.ProyectoBaseBPareceTipo.T(ctx, name)
+	}
+	if rest, ok := strings.CutPrefix(why, "el valor es de tipo "); ok { // idioma: no: prefijo que se compara
+		if name, ok := strings.CutSuffix(rest, " (puede ser una interfaz o embeberlo)"); ok { // idioma: no: sufijo que se compara
+			return textos.ProyectoBaseBEsTipo.T(ctx, name)
+		}
+	}
+	return why
+}
 
 // judge dice si la llamada c del archivo f puede ser a d, y con qué certeza ("" si no puede). all son las definiciones que se
 // pueden llamar con ese nombre y del mismo lenguaje.
@@ -287,7 +309,7 @@ func (j *judger) judge(f *callFile, c call, d Def, all []Def) (certainty, why st
 		}
 		switch lang {
 		case JavaScript, TypeScript, Python:
-			return MatchPossible, "el archivo no importa ese nombre de ahí"
+			return MatchPossible, "el archivo no importa ese nombre de ahí" // idioma: no: WhyIn lo traduce
 		}
 		return one(func(Def) bool { return true })
 	}
@@ -298,7 +320,7 @@ func (j *judger) judge(f *callFile, c call, d Def, all []Def) (certainty, why st
 		}
 		if in := f.enclosingScope(c); in == scope && d.Path == f.path {
 			if lang == JavaScript || lang == TypeScript {
-				return MatchPossible, "en JavaScript `this` depende de cómo se llame"
+				return MatchPossible, "en JavaScript `this` depende de cómo se llame" // idioma: no: WhyIn lo traduce
 			}
 			return MatchSure, ""
 		} else if in != "" && countDefs(all, func(x Def) bool { return x.Path == f.path && lastScope(x.Scope) == in }) > 0 {
@@ -315,7 +337,7 @@ func (j *judger) judge(f *callFile, c call, d Def, all []Def) (certainty, why st
 		if c.qual != "" && c.qual == file && (broughtBy(f.from(), d) < 2 || lang == Rust) {
 			return one(func(x Def) bool { return stem(x.Path) == stem(d.Path) })
 		}
-		return MatchPossible, "se llama sobre algo: puede no ser esta función"
+		return MatchPossible, "se llama sobre algo: puede no ser esta función" // idioma: no: WhyIn lo traduce
 	}
 	if c.qual != "" && c.qual == scope { // `Tipo.metodo()`
 		return one(func(x Def) bool { return lastScope(x.Scope) == scope })
@@ -326,14 +348,14 @@ func (j *judger) judge(f *callFile, c call, d Def, all []Def) (certainty, why st
 			if r.Type == scope {
 				certainty, why = one(func(x Def) bool { return lastScope(x.Scope) == scope })
 				if certainty == MatchSure && !r.sure {
-					return MatchPossible, "el tipo del valor se deduce, no está escrito"
+					return MatchPossible, "el tipo del valor se deduce, no está escrito" // idioma: no: WhyIn lo traduce
 				}
 				return certainty, why
 			}
 			if countDefs(all, func(x Def) bool { return lastScope(x.Scope) == r.Type }) > 0 {
 				return "", ""
 			}
-			return MatchPossible, "el valor parece de tipo " + r.Type
+			return MatchPossible, "el valor parece de tipo " + r.Type // idioma: no: WhyIn lo traduce
 		}
 	}
 	return MatchPossible, whyNoType
@@ -358,7 +380,7 @@ func (j *judger) judgeGo(f *callFile, c call, d Def, all []Def, one func(func(De
 		}
 		if dir != here {
 			if goDirImported(f.calls.goImports["."], dir) {
-				return MatchPossible, "llega por una importación con punto"
+				return MatchPossible, "llega por una importación con punto" // idioma: no: WhyIn lo traduce
 			}
 			return "", ""
 		}
@@ -369,7 +391,7 @@ func (j *judger) judgeGo(f *callFile, c call, d Def, all []Def, one func(func(De
 		case method:
 			return "", ""
 		case dir == ".":
-			return MatchPossible, "no se sabe si esa ruta es la raíz de este proyecto"
+			return MatchPossible, "no se sabe si esa ruta es la raíz de este proyecto" // idioma: no: WhyIn lo traduce
 		case !goDirImported(c.pkg, dir):
 			return "", ""
 		}
@@ -395,7 +417,7 @@ func (j *judger) judgeGo(f *callFile, c call, d Def, all []Def, one func(func(De
 	if r.Type == scope && at(d) {
 		certainty, why := one(mine)
 		if certainty == MatchSure && !r.sure {
-			return MatchPossible, "el tipo del valor se deduce, no está escrito"
+			return MatchPossible, "el tipo del valor se deduce, no está escrito" // idioma: no: WhyIn lo traduce
 		}
 		return certainty, why
 	}
@@ -405,7 +427,7 @@ func (j *judger) judgeGo(f *callFile, c call, d Def, all []Def, one func(func(De
 	if first, _, _ := strings.Cut(r.Pkg, "/"); r.Pkg != "" && !strings.Contains(r.Pkg, "/") && !strings.Contains(first, ".") {
 		return "", "" // un tipo de la biblioteca del lenguaje
 	}
-	return MatchPossible, "el valor es de tipo " + r.Type + " (puede ser una interfaz o embeberlo)"
+	return MatchPossible, "el valor es de tipo " + r.Type + " (puede ser una interfaz o embeberlo)" // idioma: no: WhyIn lo traduce
 }
 
 // Calls devuelve un nivel de la jerarquía. Con error no se pudo leer el índice.
@@ -538,7 +560,7 @@ func (j *judger) callers(ctx context.Context, src CallSource, q CallQuery, out *
 				continue
 			}
 			if out.Target == nil && len(out.Candidates) > 1 {
-				certainty, why = MatchPossible, "hay varias definiciones con ese nombre: di cuál (ruta y línea)"
+				certainty, why = MatchPossible, "hay varias definiciones con ese nombre: di cuál (ruta y línea)" // idioma: no: WhyIn lo traduce
 			}
 			i, seen := at[c.in]
 			if !seen {

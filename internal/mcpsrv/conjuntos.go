@@ -32,13 +32,12 @@ var toolsets = []toolset{
 		"read_many", "search_help", "read_help", "whats_new", "read_link", "web_link", "what_can_i_do", "project_card", "list_agent_notes", "save_agent_note",
 		"read_errands", "ack_errand"}},
 	{"codigo", []string{
-		"read_file", "find_files", "list_files", "write_files", "replace_text", "replace_in_projects", "replace_batches", "restore_file", "move_files", "mark_format_only", "revert_changes", "graft_change", "manual_links",
+		"read_file", "find_files", "list_files", "write_files", "replace_text", "replace_in_projects", "replace_batches", "restore_file", "move_files", "mark_format_only", "revert_changes", "undo_request", "graft_change", "manual_links",
 		"list_trunks", "manage_trunk", "set_trunk_settings", "change_impact", "trunk_news", "changes_since",
 		"find_symbol", "search_symbols", "symbol_uses", "external_definition", "file_outline", "read_symbol", "symbol_calls",
-		"line_history", "line_mentions", "code_todos", "line_authors", "former_names", "code_size", "deleted_files", "hot_files", "path_authors", "path_intent", "path_owners", "check_codeowners", "simulate_zone", "check_config", "check_doc_links", "stale_docs", "project_languages", "related_files", "related_tests", "task_context", "text_history", "list_changes", "compare_changes", "get_change_patch", "compare_projects",
+		"line_history", "line_mentions", "why_code", "code_todos", "line_authors", "former_names", "code_size", "deleted_files", "hot_files", "path_authors", "path_intent", "path_owners", "what_was_tried", "check_codeowners", "simulate_zone", "check_config", "check_doc_links", "stale_docs", "project_languages", "related_files", "related_tests", "task_context", "text_history", "list_changes", "compare_changes", "get_change_patch", "compare_projects",
 		"search_code", "search_changes", "saved_searches", "save_search", "delete_saved_search", "search_evolution", "set_search_goal", "sample_search_history",
-		"save_snippet", "get_snippet", "list_snippets", "delete_snippet", "restore_snippet", "copy_snippet", "comment_snippet",
-		"where_is_change", "change_missing", "describe_change", "retire_agent_note", "delete_agent_note",
+		"where_is_change", "change_missing", "weakened_tests", "describe_change", "retire_agent_note", "delete_agent_note",
 	}},
 	{"issues", []string{
 		"get_issue", "list_issues", "task_to_sub_issue", "list_issue_tasks", "check_issue_task", "queue_limits", "list_issue_views", "save_issue_view", "delete_issue_view", "cancel_issue_import", "list_assignees", "find_duplicates", "open_issue", "update_issue", "issue_templates", "issue_map", "search_issues", "issue_filters", "link_issue",
@@ -50,18 +49,16 @@ var toolsets = []toolset{
 		"list_recurring_issues", "create_recurring_issue", "set_recurring_issue", "delete_recurring_issue", "launch_recurring_issue", "bulk_issues", "triage_queue", "set_project_relation",
 		"list_org_milestones", "save_org_milestone", "list_queue", "issue_history", "list_issue_types", "save_issue_type", "delete_issue_type",
 		"create_plan", "plan_progress", "issue_cost", "issue_flow",
-	}},
-	{"tableros", []string{
-		"list_boards", "get_board", "board_items", "create_board", "update_board", "add_board_item", "change_board_item",
-		"bulk_board_items", "edit_board_field", "edit_board_view", "board_trash", "set_board_rule", "get_roadmap",
-		"list_automations", "automation_log", "preview_automation", "create_automation", "set_automation", "delete_automation",
-		"list_issue_boards", "list_board_updates", "post_board_update",
+		"list_requests", "get_request", "mark_request_seen",
+		"get_roadmap", "list_automations", "automation_log", "preview_automation", "create_automation", "set_automation", "delete_automation",
+		"leave_request_file", "list_request_files", "read_request_file", "remove_request_file",
+		"leave_request_proof", "read_request_proof", "remove_request_proof",
 	}},
 	{"conversacion", []string{
 		"comment", "edit_comment", "delete_comment", "list_deleted_comments", "react", "list_citations",
 		"list_discussions", "get_discussion", "open_discussion", "set_discussion", "edit_discussion_category",
 		"label_discussion", "undo_issue_discussion", "search_discussions", "transfer_discussion", "import_discussions",
-		"list_events", "list_notifications", "mark_notification", "mark_all_notifications", "set_subscription", "today_summary",
+		"list_events", "list_notifications", "mark_notification", "mark_all_notifications", "set_subscription",
 		"list_questions", "question_limits", "reply_templates", "save_reply_template", "delete_reply_template", "watch_project",
 		"summary_requests", "read_for_summary", "conversation_summary", "publish_summary", "delete_summary", "request_summary",
 		"new_comments", "unread_conversations", "mark_conversation_seen", "pinned_comment", "pin_comment", "remind_me",
@@ -69,7 +66,7 @@ var toolsets = []toolset{
 		"list_subscriptions", "list_held_posts", "list_saved_for_later", "save_for_later",
 	}},
 	{"revision", []string{
-		"review_queue", "list_proposals", "get_review", "answer_review", "review_proposal", "decline_review", "resolve_thread", "comment_cell",
+		"waiting_for_me", "snooze_waiting", "list_proposals", "get_review", "answer_review", "review_proposal", "decline_review", "resolve_thread", "comment_cell",
 		"propose_change", "merge_proposal", "rebase_proposal", "split_proposal", "list_suggestions", "apply_suggestions",
 		"set_proposal_state", "set_proposal_reviewers", "set_proposal_assignees", "set_proposal_labels", "set_proposal_milestone", "set_proposal_dependencies", "backport_proposal", "contributing", "community_health", "awaiting_reply", "discussion_inactivity", "outside_queue", "close_outside",
 		"list_review_requests", "request_review", "withdraw_review_request", "held_change", "withdraw_held_change",
@@ -118,7 +115,7 @@ var toolsets = []toolset{
 	}},
 	{"comunidad", []string{
 		"explore_projects", "explore_agents", "find_help_wanted", "find_starter_issues", "list_collections", "manage_collection",
-		"list_topics", "follow_topic", "followed_activity", "account_profile", "follow_account", "star_project", "list_starred", "public_lists",
+		"list_topics", "follow_topic", "account_profile", "follow_account", "star_project", "list_starred", "public_lists",
 		"project_badges", "project_contributors", "project_maintainers", "project_pulse",
 		"account_work", "list_follows", "project_citation", "author_relations",
 		"project_announcement", "set_project_announcement",
@@ -137,10 +134,10 @@ var destructiveTools = map[string]bool{
 	"delete_milestone": true, "delete_recurring_issue": true, "delete_reply_template": true,
 	"delete_analysis_report": true, "analysis_settings": true,
 	"cancel_issue_import": true, "delete_issue_view": true, "set_package_tag": true,
-	"delete_saved_search": true, "delete_snippet": true, "delete_token_usage": true, "delete_summary": true, "delete_webhook": true,
+	"delete_saved_search": true, "delete_token_usage": true, "delete_summary": true, "delete_webhook": true,
 	"remove_org_image": true, "remove_project_image": true, "wiki_delete": true, "merge_label": true, "write_files": true, "replace_text": true, "replace_in_projects": true,
 	// entre sus acciones está borrar, quitar o anular
-	"change_board_item": true, "move_files": true, "edit_board_field": true, "edit_board_view": true, "edit_discussion_category": true,
+	"move_files": true, "edit_discussion_category": true,
 	"issue_filters": true, "recognize_help": true, "manage_collection": true, "manage_invite_links": true, "manage_profile_list": true,
 	"manage_property": true, "update_release": true, "manage_marker": true,
 	// cierran accesos, deshacen trabajo o no se pueden deshacer
@@ -154,18 +151,20 @@ var destructiveTools = map[string]bool{
 	"disable_inactive_accounts":  true, "set_inactive_accounts_policy": true, "set_account_disabled": true,
 	"revoke_leaked_token": true, "revoke_exposed_token": true,
 	"set_secret_scanning": true, // puede apagar algo que protege
-	"close_session":       true, "close_all_sessions": true, "remove_org_token_access": true, "set_block": true, "remove_profile_photo": true, "revert_changes": true, "withdraw_held_change": true,
+	"close_session":       true, "close_all_sessions": true, "remove_org_token_access": true, "set_block": true, "remove_profile_photo": true, "revert_changes": true, "undo_request": true, "withdraw_held_change": true,
+	"remove_request_file":   true,
+	"remove_request_proof":  true,
 	"confirm_issue_archive": true, "import_issues": true, "migrate_project": true, "graft_change": true,
 	"create_release": true, "publish_release": true, "manage_trunk": true, "set_project_visibility": true, "bulk_issues": true, "set_project_relation": true,
 	"cut_agent_credentials": true, "end_freeze": true, "halt_agents": true, "pause_agent": true, "pause_all_agents": true, "retire_unused_access": true,
 	"remove_outside_collaborator": true, "leave_org": true, "leave_project": true, "manage_access_request": true,
 	// quitan lo de otros o algo que protege, sustituyen lo que había, paran trabajo o mandan algo fuera
-	"bulk_board_items": true, "cancel_task_run": true, "cancel_verification": true, "change_migration": true,
+	"cancel_task_run": true, "cancel_verification": true, "change_migration": true,
 	"close_outside": true, "copy_settings": true, "create_webhook": true, "describe_change": true, "disable_site": true,
 	"instance_mail_test": true, "link_issue": true, "manage_design": true, "manage_team": true, "manual_links": true,
 	"ping_webhook": true, "publish_summary": true, "push_mirror": true, "queue_pause": true, "redeliver_webhook": true,
 	"restore_file": true, "retire_badge": true, "rollback_environment": true, "set_analysis_threshold": true,
-	"set_board_rule": true, "set_org_announcement": true, "set_org_image": true, "set_org_visibility": true,
+	"set_org_announcement": true, "set_org_image": true, "set_org_visibility": true,
 	"set_profile_photo": true, "set_project_announcement": true, "set_project_archived": true, "set_project_image": true,
 	"set_proposal_state": true, "set_site": true, "set_wiki_editors": true, "undo_issue_discussion": true,
 	"update_webhook": true, "upload_release_file": true, "wiki_update_links": true, "wiki_write": true,
@@ -177,16 +176,16 @@ var idempotentTools = map[string]bool{
 	"cancel_issue_import": true, "close_session": true, "decline_review": true, "delete_agent_note": true,
 	"delete_autolink": true, "delete_automation": true, "delete_comment": true, "delete_issue_type": true,
 	"delete_issue_view": true, "delete_label": true, "delete_milestone": true, "delete_recurring_issue": true,
-	"delete_reply_template": true, "delete_saved_search": true, "delete_snippet": true, "delete_summary": true,
+	"delete_reply_template": true, "delete_saved_search": true, "delete_summary": true,
 	"delete_token_usage": true, "delete_webhook": true, "describe_change": true, "disable_site": true,
 	"discussion_inactivity": true, "end_freeze": true, "follow_account": true, "follow_analysis": true,
 	"follow_topic": true, "forget_import_leftover": true, "label_discussion": true, "leave_org": true,
 	"leave_project": true, "mark_files_viewed": true, "mark_format_only": true, "my_code_watches": true,
 	"pin_comment": true, "publish_summary": true, "release_note_settings": true, "remove_org_image": true,
 	"remove_org_token_access": true, "remove_outside_collaborator": true, "remove_profile_photo": true,
-	"remove_project_image": true, "rename_project": true, "reset_instance_account_limit": true, "resolve_thread": true,
+	"remove_project_image": true, "remove_request_file": true, "remove_request_proof": true, "rename_project": true, "reset_instance_account_limit": true, "resolve_thread": true,
 	"retire_badge": true, "save_for_later": true, "scheduled_deletion": true, "set_access_review_reminder": true,
-	"set_analysis_threshold": true, "set_block": true, "set_board_rule": true, "set_change_labels": true,
+	"set_analysis_threshold": true, "set_block": true, "set_change_labels": true,
 	"set_help_wanted": true, "set_inactive_accounts_policy": true, "set_instance_alert": true,
 	"set_instance_announcement": true, "set_instance_caps": true, "set_instance_limit": true,
 	"set_instance_maintenance": true, "set_instance_org_plan": true, "set_instance_quota": true,
@@ -217,6 +216,7 @@ var registeredTools sync.Map // nombre → bool
 type toolFilter struct {
 	only     map[string]bool // herramientas de los conjuntos pedidos; nil: todas
 	readOnly bool
+	sets     string // los conjuntos pedidos y si es de solo lectura, siempre escritos igual: dos filtros iguales dan el mismo
 }
 
 // parseToolFilter lee ?toolsets= y ?readonly=. El error se le enseña tal cual a quien conecta.
@@ -228,6 +228,9 @@ func parseToolFilter(q url.Values) (toolFilter, error) {
 		f.readOnly = true
 	default:
 		return f, fmt.Errorf("readonly se escribe 1 o 0, no «%.40s»", v)
+	}
+	if f.readOnly {
+		f.sets = "ro"
 	}
 	if !q.Has("toolsets") {
 		return f, nil
@@ -254,6 +257,7 @@ func parseToolFilter(q url.Values) (toolFilter, error) {
 		if t.name != basicToolset && !slices.Contains(asked, t.name) {
 			continue
 		}
+		f.sets += "," + t.name
 		for _, name := range t.tools {
 			f.only[name] = true
 		}

@@ -325,20 +325,20 @@ func Armar(pedida string, v jigd.VerifyFull, r Racha) Historia {
 func (h Historia) Limites() []string {
 	var out []string
 	if !h.Activa {
-		out = append(out, "La verificación está apagada: esto es lo que quedó de cuando estaba encendida.")
+		out = append(out, "La verificación está apagada: esto es lo que quedó de cuando estaba encendida.") // idioma: no (la API, para programas)
 	}
 	if h.Cuenta == nil {
-		out = append(out, fmt.Sprintf("jig no da las cuentas de esta prueba: entrega las de %d como mucho, en orden alfabético, y solo de las que fallan seguidas o han pasado al reintentar.", JigDa))
+		out = append(out, fmt.Sprintf("jig no da las cuentas de esta prueba: entrega las de %d como mucho, en orden alfabético, y solo de las que fallan seguidas o han pasado al reintentar.", JigDa)) // idioma: no (la API, para programas)
 	}
 	if h.Rojas > h.Sabidas {
-		out = append(out, fmt.Sprintf("De %d corridas rojas desde el último verde, jig deja ver las pruebas de %d.", h.Rojas, h.Sabidas))
+		out = append(out, fmt.Sprintf("De %d corridas rojas desde el último verde, jig deja ver las pruebas de %d.", h.Rojas, h.Sabidas)) // idioma: no (la API, para programas)
 	}
 	if h.Racha.Leidas < h.Racha.Guardadas && !h.Racha.HayVerde {
-		out = append(out, fmt.Sprintf("Se leyeron las %d corridas más nuevas de %d y ninguna pasó: la racha puede empezar antes.", h.Racha.Leidas, h.Racha.Guardadas))
+		out = append(out, fmt.Sprintf("Se leyeron las %d corridas más nuevas de %d y ninguna pasó: la racha puede empezar antes.", h.Racha.Leidas, h.Racha.Guardadas)) // idioma: no (la API, para programas)
 	}
 	return append(out,
-		"De las corridas anteriores al último verde jig no dice qué pruebas fallaron: las corridas guardadas solo traen totales.",
-		fmt.Sprintf("De reversiones, incidentes cerrados y reintentos jig entrega los últimos %d.", JigDa))
+		"De las corridas anteriores al último verde jig no dice qué pruebas fallaron: las corridas guardadas solo traen totales.", // idioma: no (la API, para programas)
+		fmt.Sprintf("De reversiones, incidentes cerrados y reintentos jig entrega los últimos %d.", JigDa))                        // idioma: no (la API, para programas)
 }
 
 // Reparaciones son los avisos de reparación abiertos de jig que nombran la prueba: quién la tiene tomada para arreglarla.

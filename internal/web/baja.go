@@ -13,9 +13,11 @@ import (
 	"jighub/internal/accounts"
 	"jighub/internal/audit"
 	"jighub/internal/auth"
+	"jighub/internal/idioma"
 	"jighub/internal/notify"
 	"jighub/internal/rls"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 	"jighub/internal/web/vistas/vcuentas"
 )
@@ -26,7 +28,7 @@ import (
 const closeAccountPath = "/ajustes/borrar"
 
 func init() {
-	vbase.AuditLabels[audit.AccountDeleted] = "Borró su cuenta"
+	vbase.AuditLabels[audit.AccountDeleted] = textos.CuentasDatosAuditBorroCuenta.En(idioma.ES)
 	cuentasRoutes = append(cuentasRoutes, func(s *Server, g, _ *http.ServeMux) {
 		g.HandleFunc("GET "+closeAccountPath, s.acct(s.whenClosingOpen(s.closeAccountPage)))
 		g.HandleFunc("POST "+closeAccountPath, s.acct(s.whenClosingOpen(s.fresh(s.closeAccountPost))))
@@ -43,20 +45,27 @@ func (s *Server) whenClosingOpen(next func(http.ResponseWriter, *http.Request, s
 		if r.Method != http.MethodGet {
 			status = http.StatusServiceUnavailable
 		}
-		page := s.pageFor(w, r, u, "Borrar la cuenta", "ajustes", vbase.Crumb{Label: "Ajustes", Href: "/ajustes/perfil"}, vbase.Crumb{Label: "Tus datos", Href: myDataPath}, vbase.Crumb{Label: "Borrar la cuenta"})
+		page := s.closingChrome(w, r, u)
 		s.render(w, r, status, vcuentas.ClosingOffPage(page, s.cfg.AbuseContact))
 	}
+}
+
+func (s *Server) closingChrome(w http.ResponseWriter, r *http.Request, u store.User) vbase.Page {
+	ctx := r.Context()
+	title := textos.CuentasDatosBorrarLaCuenta.T(ctx)
+	return s.pageFor(w, r, u, title, "ajustes", vbase.Crumb{Label: textos.ComunAjustes.T(ctx), Href: "/ajustes/perfil"},
+		vbase.Crumb{Label: textos.CuentasDatosTusDatos.T(ctx), Href: myDataPath}, vbase.Crumb{Label: title})
 }
 
 func (s *Server) closeAccountPage(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
 	plan, err := s.accounts.PlanClosing(r.Context(), c, s.org.ID)
 	if err != nil {
 		slog.ErrorContext(r.Context(), "no se pudo preparar el borrado de la cuenta", "usuario", u.Handle, "error", err)
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer tu cuenta", "Es un fallo nuestro; inténtalo de nuevo.")
+		s.fail(w, r, http.StatusInternalServerError, textos.CuentasDatosNoLeerCuenta.T(r.Context()), textos.CuentasDatosFalloNuestro.T(r.Context()))
 		return
 	}
 	noStore(w)
-	vm := vcuentas.ClosingVM{Page: s.pageFor(w, r, u, "Borrar la cuenta", "ajustes", vbase.Crumb{Label: "Ajustes", Href: "/ajustes/perfil"}, vbase.Crumb{Label: "Tus datos", Href: myDataPath}, vbase.Crumb{Label: "Borrar la cuenta"}), Plan: plan, JigIDs: map[uuid.UUID]string{}}
+	vm := vcuentas.ClosingVM{Page: s.closingChrome(w, r, u), Plan: plan, JigIDs: map[uuid.UUID]string{}}
 	for _, pr := range plan.Projects {
 		vm.JigIDs[pr.Project.ID] = s.seenJigID(rls.WithOrg(r.Context(), pr.Project.OrgID), pr.Project)
 	}
@@ -85,7 +94,7 @@ func (s *Server) closeAccountPost(w http.ResponseWriter, r *http.Request, u stor
 			if err != nil {
 				return err
 			}
-			deleted = append(deleted, deletedNotice(p.Name, res, s.recoverHow()...))
+			deleted = append(deleted, deletedNoticeIn(r.Context(), p.Name, res, s.recoverHowIn(r.Context())...))
 			if !res.Backup.Confirmed() {
 				unsure = append(unsure, p.Name)
 			}
@@ -93,9 +102,13 @@ func (s *Server) closeAccountPost(w http.ResponseWriter, r *http.Request, u stor
 		}
 	}
 	if s.accessMail != nil {
-		in.Farewell = &accounts.Farewell{Subject: "se borró tu cuenta", Href: notify.FarewellHref,
-			Body: "La cuenta @" + u.Handle + " se borró el " + time.Now().UTC().Format("02/01/2006 15:04") + " UTC. No hay que hacer nada más.\n\n" +
-				"Si no fuiste tú, escribe a quien administra esta instalación: " + s.origin + "\n"}
+		ctx, now := r.Context(), time.Now().UTC()
+		when := now.Format("02/01/2006 15:04")
+		if idioma.Actual(ctx) != idioma.ES {
+			when = idioma.DiaHora(ctx, now)
+		}
+		in.Farewell = &accounts.Farewell{Subject: textos.CuentasDatosCorreoBorradaAsunto.T(ctx), Href: notify.FarewellHref,
+			Body: textos.CuentasDatosCorreoBorradaCuerpo.T(ctx, u.Handle, when, s.origin)}
 	}
 	done, err := s.accounts.CloseAccount(r.Context(), c, in)
 	if done.Projects > 0 {
@@ -104,16 +117,16 @@ func (s *Server) closeAccountPost(w http.ResponseWriter, r *http.Request, u stor
 	if err != nil {
 		var ae *accounts.Error
 		if errors.As(err, &ae) && done.Projects > 0 {
-			msg := "La cuenta sigue: se borraron algunos proyectos y falló el siguiente. " + ae.Msg
+			msg := textos.CuentasDatosCuentaSigue.T(r.Context(), auth.Mensaje(r.Context(), err))
 			if len(unsure) > 0 { // solo los nombres: el aviso viaja en una cookie
-				msg += " Sin respaldo confirmado: " + strings.Join(unsure, ", ") + "."
+				msg += textos.CuentasDatosSinRespaldo.T(r.Context(), strings.Join(unsure, ", "))
 			}
 			err = &accounts.Error{Kind: ae.Kind, Msg: msg}
 		}
 		s.finish(w, r, closeAccountPath, err, "")
 		return
 	}
-	s.accounts.NotifyRevokedRunners(r.Context(), done.Runners, "cuenta borrada en jighub")
+	s.accounts.NotifyRevokedRunners(r.Context(), done.Runners, "cuenta borrada en jighub") // idioma: no
 	s.auth.SetCookie(w, auth.CookieName, "", -1)
 	noStore(w)
 	s.render(w, r, http.StatusOK, vcuentas.AccountClosedPage(done.Handle, deleted))

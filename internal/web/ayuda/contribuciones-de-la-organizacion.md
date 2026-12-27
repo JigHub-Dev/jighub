@@ -7,7 +7,7 @@ orden: 25
 
 ## Dónde está
 
-En la organización, **Auditoría**, enlace **Contribuciones** (`/orgs/{organización}/contribuciones`). Se elige el periodo (7, 30 o 90 días, o dos fechas) y, si hace falta, un proyecto.
+En la organización, **Entrar y seguridad > Auditoría**, enlace **Contribuciones** (`/orgs/{organización}/contribuciones`). Se elige el periodo (7, 30 o 90 días, o dos fechas) y, si hace falta, un proyecto.
 
 La ven los dueños de la organización y quien lleve la seguridad, igual que la [auditoría](/ayuda/seguridad-de-organizacion).
 

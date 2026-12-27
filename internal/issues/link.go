@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"regexp"
 	"slices"
@@ -17,6 +18,7 @@ import (
 	"jighub/internal/antes"
 	"jighub/internal/autoria"
 	"jighub/internal/conv"
+	"jighub/internal/db"
 	"jighub/internal/jigd"
 	"jighub/internal/md"
 	"jighub/internal/mensaje"
@@ -64,15 +66,19 @@ type Antes struct{ Orgs, Slugs []string }
 
 // formerNames son los Antes de p. Sin un `#` en los textos no hace falta preguntar.
 func (s *Service) formerNames(ctx context.Context, p conv.Project, texts ...string) (Antes, error) {
+	return formerNames(ctx, s.q, p, texts...)
+}
+
+func formerNames(ctx context.Context, q store.Querier, p conv.Project, texts ...string) (Antes, error) {
 	var old Antes
 	if !slices.ContainsFunc(texts, func(t string) bool { return strings.Contains(t, "#") }) {
 		return old, nil
 	}
 	var err error
-	if old.Orgs, err = antes.OrgSlugs(ctx, s.q, p.OrgID, p.OrgSlug); err != nil {
+	if old.Orgs, err = antes.OrgSlugs(ctx, q, p.OrgID, p.OrgSlug); err != nil {
 		return old, err
 	}
-	old.Slugs, err = s.q.ListFormerProjectSlugs(rls.WithOrg(ctx, p.OrgID), store.ListFormerProjectSlugsParams{OrgID: p.OrgID, ProjectID: p.ID})
+	old.Slugs, err = q.ListFormerProjectSlugs(rls.WithOrg(ctx, p.OrgID), store.ListFormerProjectSlugsParams{OrgID: p.OrgID, ProjectID: p.ID})
 	return old, err
 }
 
@@ -186,8 +192,48 @@ func (s *Service) Reconcile(ctx context.Context, proj store.Project, p conv.Proj
 	return s.reopenReverted(ctx, p)
 }
 
-// scan lee los lands que el índice tiene y todavía no se han mirado, y registra sus `#N`.
+// errIlegible: jig no dio a leer un cambio (sus notas, o lo que hace falta para saber si es suyo).
+var errIlegible = errors.New("jig no dejó leer el cambio")
+
+const (
+	rereadPerPass = 3 // apartados que se vuelven a mirar en cada pasada
+	unreadPerPass = 3 // con tantos nuevos sin leer, jig no está para leer: la pasada lo deja
+)
+
+// reread vuelve a mirar, enteros, algunos de los cambios apartados.
+func (s *Service) reread(ctx context.Context, proj store.Project, p conv.Project, when string) error {
+	unread, err := s.q.ListUnreadIssueScan(ctx, p.ID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	} else if err != nil {
+		return err
+	}
+	for _, tx := range unread[:min(len(unread), rereadPerPass)] {
+		r, err := s.q.GetTrunkRecord(ctx, store.GetTrunkRecordParams{ProjectID: p.ID, Tx: tx})
+		if err == nil {
+			err = s.scanLand(ctx, proj, p, r, when)
+		} else if errors.Is(err, pgx.ErrNoRows) {
+			err = nil // ya no está en el índice: no queda qué leer
+		}
+		switch {
+		case errors.Is(err, errIlegible), errors.Is(err, errSinDecidir):
+			err = s.q.DeferIssueScan(ctx, store.DeferIssueScanParams{ProjectID: p.ID, Tx: tx})
+		case err == nil:
+			err = s.q.DoneIssueScan(ctx, store.DoneIssueScanParams{ProjectID: p.ID, Tx: tx})
+		}
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// scan lee los lands que el índice tiene y todavía no se han mirado, y registra sus `#N`. El que jig no da a leer queda apartado
+// (issue_scan_state.unread) y no detiene a los de detrás.
 func (s *Service) scan(ctx context.Context, proj store.Project, p conv.Project, when string) error {
+	if err := s.reread(ctx, proj, p, when); err != nil {
+		return err
+	}
 	idx, err := s.q.TrunkTip(ctx, p.ID)
 	if err != nil {
 		return err
@@ -210,7 +256,8 @@ func (s *Service) scan(ctx context.Context, proj store.Project, p conv.Project, 
 	} else if !errors.Is(err, pgx.ErrNoRows) {
 		return err
 	}
-	for from < idx {
+	unread := 0
+	for from < idx && unread < unreadPerPass {
 		rows, err := s.q.TrunkRange(ctx, store.TrunkRangeParams{ProjectID: p.ID, Tx: from, Tx_2: idx, Limit: 200})
 		if err != nil {
 			return err
@@ -224,12 +271,22 @@ func (s *Service) scan(ctx context.Context, proj store.Project, p conv.Project, 
 			if gap = r.Tx > max(from, indexed)+1; gap {
 				break
 			}
-			if err := s.scanLand(ctx, proj, p, r, when); errors.Is(err, errSinDecidir) {
+			err := s.scanLand(ctx, proj, p, r, when)
+			if errors.Is(err, errSinDecidir) {
 				return s.q.SetIssueScanState(ctx, store.SetIssueScanStateParams{ProjectID: p.ID, ScannedTx: from})
+			} else if errors.Is(err, errIlegible) {
+				slog.Warn("issues: un cambio queda sin leer y se volverá a mirar", "proyecto", p.Slug, "tx", r.Tx, "error", err)
+				if err := s.q.DeferIssueScan(ctx, store.DeferIssueScanParams{ProjectID: p.ID, Tx: r.Tx}); err != nil {
+					return err
+				}
+				unread++
 			} else if err != nil {
 				return err
 			}
 			from = r.Tx
+			if unread == unreadPerPass {
+				break
+			}
 		}
 		if err := s.q.SetIssueScanState(ctx, store.SetIssueScanStateParams{ProjectID: p.ID, ScannedTx: from}); err != nil {
 			return err
@@ -248,9 +305,8 @@ func (s *Service) scanLand(ctx context.Context, proj store.Project, p conv.Proje
 	text := r.Motive
 	if r.HasNotes && s.Notes != nil {
 		notes, err := s.Notes(ctx, proj.JigdProject, uint64(r.Tx))
-		if err != nil { // pueden traer un `fixes`: el escaneo se queda aquí, como con una aprobación sin decidir, y vuelve
-			slog.Warn("issues: no se pudieron leer las notas de un cambio", "proyecto", p.Slug, "tx", r.Tx, "error", err)
-			return errSinDecidir
+		if err != nil { // pueden traer un `fixes`: sin ellas no se lee nada del cambio
+			return fmt.Errorf("%w: notas: %w", errIlegible, err)
 		}
 		text += "\n\n" + notes
 	}
@@ -664,16 +720,34 @@ func (s *Service) Lands(ctx context.Context, p conv.Project, number int) ([]Land
 	if err != nil {
 		return nil, err
 	}
+	// La reversión puede estar revertida: se pregunta una vez por proyecto, todos a la vez.
+	reverted := map[uuid.UUID][]int64{}
+	for _, r := range rows {
+		if r.RevertedBy != 0 {
+			reverted[r.ProjectID] = append(reverted[r.ProjectID], r.Tx)
+		}
+	}
+	now := map[uuid.UUID]map[int64]int64{}
+	var reads []func(context.Context) error
+	for project, txs := range reverted {
+		reads = append(reads, func(ctx context.Context) error {
+			states, err := s.revertStates(ctx, conv.Project{ID: project}, txs)
+			now[project] = map[int64]int64{}
+			for tx, st := range states {
+				now[project][tx] = st.by
+			}
+			return err
+		})
+	}
+	if err := db.Juntas(ctx, reads...); err != nil {
+		return nil, err
+	}
 	out := make([]LandLink, 0, len(rows))
 	for _, r := range rows {
 		l := LandLink{Tx: uint64(r.Tx), Rel: r.Rel, State: r.State, CloseWhen: r.CloseWhen, ProjectID: r.ProjectID, NotClosed: r.NotClosed}
 		revertedBy := r.RevertedBy
-		if revertedBy != 0 { // la reversión puede estar revertida
-			states, err := s.revertStates(ctx, conv.Project{ID: r.ProjectID}, []int64{r.Tx})
-			if err != nil {
-				return nil, err
-			}
-			revertedBy = states[r.Tx].by
+		if revertedBy != 0 {
+			revertedBy = now[r.ProjectID][r.Tx]
 		}
 		if r.ProjectID != p.ID {
 			if !conv.CanRead(ctx, p.ID, r.ProjectID) {

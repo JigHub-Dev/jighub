@@ -36,8 +36,10 @@ import (
 	"jighub/internal/community"
 	"jighub/internal/conv"
 	"jighub/internal/db"
+	"jighub/internal/idioma"
 	"jighub/internal/issues"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/trunks"
 )
 
@@ -130,7 +132,7 @@ func assignGroups(changes []Change, groups []SplitGroup) (parts [][]Change, rest
 	owner := make([]int, len(units)) // 0: de nadie; g+1: del grupo g
 	for g, group := range groups {
 		if len(group.Paths) == 0 {
-			return nil, nil, badField(campoerr.Dato{Field: "groups[].files", Min: 1}, "El grupo %d no dice qué archivos se lleva.", g+1)
+			return nil, nil, campoerr.Con(diTexto1(textos.RevisionPropuestasGrupoSinArchivos, g+1), campoerr.Dato{Field: "groups[].files", Min: 1})
 		}
 		for _, raw := range group.Paths {
 			path, found := norm.NFC.String(raw), false
@@ -139,12 +141,12 @@ func assignGroups(changes []Change, groups []SplitGroup) (parts [][]Change, rest
 					continue
 				}
 				if owner[i] != 0 && owner[i] != g+1 {
-					return nil, nil, fail("«%s» está en los grupos %d y %d: los grupos no se pueden solapar.", units[i].keys[0], owner[i], g+1)
+					return nil, nil, diTexto3(textos.RevisionPropuestasGruposSolapados, units[i].keys[0], owner[i], g+1)
 				}
 				owner[i], found = g+1, true
 			}
 			if !found {
-				return nil, nil, badField(campoerr.Dato{Field: "groups[].files", Expected: "archivos de la propuesta"}, "«%s» (grupo %d) no está entre los archivos de la propuesta.", raw, g+1)
+				return nil, nil, campoerr.Con(diTexto2(textos.RevisionPropuestasNoEsDeLaPropuesta, raw, g+1), campoerr.Dato{Field: "groups[].files", Expected: "archivos de la propuesta"}) // idioma: no (Expected es de la API)
 			}
 		}
 	}
@@ -217,7 +219,7 @@ func (s *Service) Splits(ctx context.Context, p store.Project, pr Proposal) (fro
 
 // splitBody es la descripción de una nueva: la de su grupo y el enlace a la original.
 func splitBody(body string, from int) string {
-	note := fmt.Sprintf("Repartida de #%d.", from)
+	note := fmt.Sprintf("Repartida de #%d.", from) // idioma: no (se guarda en la descripción)
 	if body = strings.TrimSpace(body); body == "" {
 		return note
 	}
@@ -246,7 +248,7 @@ func (s *Service) maySplit(ctx context.Context, p store.Project, u store.User, c
 	act := authz.ProjectPropose
 	if cur.Author.ID != u.ID {
 		if !s.canLand(ctx, p, u) {
-			return fail("Una propuesta la reparte quien puede editarla: quien la propuso o quien puede unir en este proyecto.")
+			return diTexto(textos.RevisionPropuestasQuienReparte)
 		}
 		act = authz.ProjectLand
 	}
@@ -254,7 +256,7 @@ func (s *Service) maySplit(ctx context.Context, p store.Project, u store.User, c
 		return err
 	}
 	if p.ArchivedAt.Valid {
-		return fail("El proyecto está archivado: es de solo lectura. No se cambió nada.")
+		return diTexto(textos.RevisionPropuestasProyectoArchivado)
 	}
 	if err := s.mayStillPropose(ctx, p, u); err != nil {
 		return err
@@ -270,9 +272,9 @@ func (s *Service) Split(ctx context.Context, p store.Project, u store.User, numb
 	var none SplitResult
 	switch {
 	case len(in.Groups) == 0:
-		return none, badField(campoerr.Dato{Field: "groups", Min: 1, Max: MaxSplit}, "Di al menos un grupo de archivos.")
+		return none, campoerr.Con(diTexto(textos.RevisionPropuestasSinGrupos), campoerr.Dato{Field: "groups", Min: 1, Max: MaxSplit})
 	case len(in.Groups) > MaxSplit:
-		return none, badField(campoerr.Dato{Field: "groups", Min: 1, Max: MaxSplit}, "De una vez se reparte en %d grupos como mucho.", MaxSplit)
+		return none, campoerr.Con(diTexto1(textos.RevisionPropuestasDemasiadosGrupos, MaxSplit), campoerr.Dato{Field: "groups", Min: 1, Max: MaxSplit})
 	}
 	ctx, release, err := s.reserveChangeOf(ctx, p, number)
 	if err != nil {
@@ -296,7 +298,7 @@ func (s *Service) Split(ctx context.Context, p store.Project, u store.User, numb
 	// Ni otra versión, ni un veredicto, ni una unión mientras se reparte.
 	ver := s.versionLock(cur.ID)
 	if !ver.LockWithin(2 * time.Second) {
-		return none, fail("La propuesta se está subiendo o uniendo ahora mismo. Espera unos segundos y prueba otra vez.")
+		return none, diTexto(textos.RevisionPropuestasSubiendoOUniendo)
 	}
 	locked := true
 	unlock := func() {
@@ -326,7 +328,7 @@ func (s *Service) Split(ctx context.Context, p store.Project, u store.User, numb
 		return none, err
 	}
 	if len(above) > 0 {
-		return none, fail("#%d tiene propuestas encima (la primera, #%d): repartirla cambiaría sobre qué están hechas. Espera a que entren o ciérralas.", number, above[0].Number)
+		return none, diTexto2(textos.RevisionPropuestasTienePropuestasEncima, number, above[0].Number)
 	}
 	under, err := s.under(ctx, p, cur)
 	if err != nil {
@@ -334,11 +336,11 @@ func (s *Service) Split(ctx context.Context, p store.Project, u store.User, numb
 	}
 	for _, low := range under {
 		if low.State == StateClosed {
-			return none, fail("#%d va encima de #%d, que se cerró sin entrar: quítala de la cadena antes de repartirla.", number, low.Number)
+			return none, diTexto2(textos.RevisionPropuestasEncimaDeCerrada, number, low.Number)
 		}
 	}
 	if in.Chained && len(under)+len(in.Groups) > MaxChain {
-		return none, fail("Una cadena admite hasta %d propuestas: con %d sin entrar debajo, encadenadas caben %d grupos. Haz menos grupos o no las encadenes.",
+		return none, diTexto3(textos.RevisionPropuestasCadenaLlena,
 			MaxChain, len(under), MaxChain-len(under))
 	}
 	if need, err := s.RequiresResolved(ctx, p); err != nil {
@@ -349,7 +351,9 @@ func (s *Service) Split(ctx context.Context, p store.Project, u store.User, numb
 			return none, err
 		}
 		if n > 0 { // las nuevas nacerían sin esos hilos
-			return none, fail("%s Este proyecto pide resolverlas antes de unir: resuélvelas antes de repartir.", unresolvedText(n))
+			return none, decir(func(c context.Context) string {
+				return textos.RevisionPropuestasResuelveAntesDeRepartir.T(c, unresolvedSaid(c, n))
+			})
 		}
 	}
 
@@ -357,7 +361,7 @@ func (s *Service) Split(ctx context.Context, p store.Project, u store.User, numb
 	author := u
 	switch {
 	case row.AuthorID == nil:
-		return none, fail("La cuenta que la propuso ya no existe: no se reparte.")
+		return none, diTexto(textos.RevisionPropuestasNoSeReparteSinCuenta)
 	case *row.AuthorID != u.ID:
 		if author, err = s.authorNow(ctx, p, row); err != nil {
 			return none, err
@@ -374,7 +378,7 @@ func (s *Service) Split(ctx context.Context, p store.Project, u store.User, numb
 	}
 	closing := len(rest) == 0
 	if closing && len(parts) == 1 {
-		return none, fail("Ese grupo se lleva todos los archivos: así no se reparte nada. Haz al menos dos grupos o deja algo en la original.")
+		return none, diTexto(textos.RevisionPropuestasUnGrupoConTodo)
 	}
 
 	original, err := s.MergeText(ctx, p, cur) // lo que ya cumplió «exige issue aceptada»
@@ -386,10 +390,10 @@ func (s *Service) Split(ctx context.Context, p store.Project, u store.User, numb
 	for i, g := range in.Groups {
 		titles[i], bodies[i] = cleanTitle(g.Title), splitBody(g.Body, number)
 		if titles[i] == "" || len([]rune(titles[i])) > MaxTitle {
-			return none, badField(campoerr.Dato{Field: "groups[].title", Min: 1, Max: MaxTitle}, "Grupo %d: el título es obligatorio y admite hasta %d caracteres.", i+1, MaxTitle)
+			return none, campoerr.Con(diTexto2(textos.RevisionPropuestasTituloDeGrupo, i+1, MaxTitle), campoerr.Dato{Field: "groups[].title", Min: 1, Max: MaxTitle})
 		}
 		if len(bodies[i]) > conv.MaxBody {
-			return none, badField(campoerr.Dato{Field: "groups[].body", Expected: "bytes", Max: conv.MaxBody}, "Grupo %d: la descripción admite hasta %d KiB.", i+1, conv.MaxBody>>10)
+			return none, campoerr.Con(diTexto2(textos.RevisionPropuestasDescripcionDeGrupo, i+1, conv.MaxBody>>10), campoerr.Dato{Field: "groups[].body", Expected: "bytes", Max: conv.MaxBody})
 		}
 		if err := conv.CheckText(ctx, bodies[i]); err != nil {
 			return none, err
@@ -397,7 +401,7 @@ func (s *Service) Split(ctx context.Context, p store.Project, u store.User, numb
 		if s.community != nil {
 			if err := s.community.CheckProposalIssue(ctx, p, author, titles[i]+"\n"+bodies[i]+"\n"+original); err != nil {
 				if community.IsUser(err) {
-					return none, fail("%s", err.Error())
+					return none, passOn(err)
 				}
 				return none, err
 			}
@@ -411,7 +415,9 @@ func (s *Service) Split(ctx context.Context, p store.Project, u store.User, numb
 			if !IsUserError(err) {
 				return none, err
 			}
-			return none, fail("El grupo %d no se puede proponer así (si depende de otro, pídelas encadenadas en ese orden). %s", i+1, err.Error())
+			return none, decir(func(c context.Context) string {
+				return textos.RevisionPropuestasGrupoImposible.T(c, i+1, Mensaje(c, err))
+			})
 		}
 	}
 	if !closing {
@@ -419,7 +425,9 @@ func (s *Service) Split(ctx context.Context, p store.Project, u store.User, numb
 			if !IsUserError(err) {
 				return none, err
 			}
-			return none, fail("Lo que se quedaría en #%d no se puede proponer así. %s", number, err.Error())
+			return none, decir(func(c context.Context) string {
+				return textos.RevisionPropuestasRestoImposible.T(c, number, Mensaje(c, err))
+			})
 		}
 	}
 
@@ -503,7 +511,7 @@ func (s *Service) Split(ctx context.Context, p store.Project, u store.User, numb
 		}
 		tx, ok := db.TxFrom(ctx)
 		if !ok {
-			return errors.New("proposals: se reparte dentro de una transacción")
+			return errors.New("proposals: se reparte dentro de una transacción") // idioma: no (interno)
 		}
 		if err := lockDependencies(ctx, tx, p.ID); err != nil { // antes que la fila, como writeDependency
 			return err
@@ -513,7 +521,7 @@ func (s *Service) Split(ctx context.Context, p store.Project, u store.User, numb
 			return err
 		}
 		if now.State != StateOpen || now.PendingApproval != nil || int(now.Rev) != in.Version || now.Draft != cur.Draft {
-			return fail("La propuesta cambió mientras la repartías. No se repartió nada.")
+			return diTexto(textos.RevisionPropuestasCambioAlRepartir)
 		}
 		// El cupo de abiertas, con todas las nuevas a la vez (la original deja de contar si se cierra).
 		root := author.ID
@@ -529,7 +537,7 @@ func (s *Service) Split(ctx context.Context, p store.Project, u store.User, numb
 			after--
 		}
 		if after > open.most {
-			return fail("Quedarían %d propuestas abiertas de @%s en este proyecto y el cupo es %d: haz menos grupos o cierra alguna.", after, author.Handle, open.most)
+			return diTexto3(textos.RevisionPropuestasCupoAlRepartir, after, author.Handle, open.most)
 		}
 		if open.orgMost > 0 {
 			ofOrg, err := orgOpenCount(ctx, q, p, author)
@@ -541,7 +549,7 @@ func (s *Service) Split(ctx context.Context, p store.Project, u store.User, numb
 				total--
 			}
 			if total > open.orgMost {
-				return fail("Quedarían %d propuestas abiertas de @%s entre los proyectos de la organización y su tope es %d: haz menos grupos o cierra alguna.", total, author.Handle, open.orgMost)
+				return diTexto3(textos.RevisionPropuestasCupoDeOrgAlRepartir, total, author.Handle, open.orgMost)
 			}
 		}
 		note := func(n int, kind string, data map[string]any) error {
@@ -564,7 +572,7 @@ func (s *Service) Split(ctx context.Context, p store.Project, u store.User, numb
 			}
 			n, err := issues.NextNumber(ctx, q, p.ID)
 			if errors.Is(err, issues.ErrImporting) {
-				return &Error{Msg: "Se están trayendo los issues de otra instalación a este proyecto: espera a que termine."}
+				return diTexto(textos.RevisionPropuestasTrayendoIssues)
 			} else if err != nil {
 				return err
 			}
@@ -581,7 +589,7 @@ func (s *Service) Split(ctx context.Context, p store.Project, u store.User, numb
 			if err := noteContributors(ctx, q, made.ID, u, contributors); err != nil {
 				return err
 			}
-			if err := s.insertRevision(ctx, q, made, 1, uint64(now.BaseTx), u.Handle, fmt.Sprintf("Repartida de #%d", number), part, pay,
+			if err := s.insertRevision(ctx, q, made, 1, uint64(now.BaseTx), u.Handle, fmt.Sprintf("Repartida de #%d", number), part, pay, // idioma: no (se guarda con la versión)
 				!counted.member, limited || wasLimited, src); err != nil {
 				return err
 			}
@@ -613,7 +621,7 @@ func (s *Service) Split(ctx context.Context, p store.Project, u store.User, numb
 			if _, err := q.CloseProposal(ctx, store.CloseProposalParams{ProjectID: p.ID, Number: int32(number), ClosedBy: &u.Handle, CloseReason: &reason}); err != nil {
 				return err
 			}
-			if err := note(number, "proposal_closed", map[string]any{"reason": reason, "note": "Repartida entera"}); err != nil {
+			if err := note(number, "proposal_closed", map[string]any{"reason": reason, "note": "Repartida entera"}); err != nil { // idioma: no (se guarda en el evento)
 				return err
 			}
 		} else {
@@ -627,7 +635,7 @@ func (s *Service) Split(ctx context.Context, p store.Project, u store.User, numb
 			if err := noteContributors(ctx, q, bumped.ID, u, nil); err != nil {
 				return err
 			}
-			if err := s.insertRevision(ctx, q, bumped, int(bumped.Rev), uint64(now.BaseTx), u.Handle, "Repartida en "+numberList(numbers), rest, pay,
+			if err := s.insertRevision(ctx, q, bumped, int(bumped.Rev), uint64(now.BaseTx), u.Handle, "Repartida en "+numberList(numbers), rest, pay, // idioma: no (se guarda con la versión)
 				!counted.member, limited, revisionSource{}); err != nil {
 				return err
 			}
@@ -672,11 +680,11 @@ func (s *Service) Split(ctx context.Context, p store.Project, u store.User, numb
 		s.notifyOpened(ctx, p, made, parts[i])
 		s.kickTrunk(ctx, p, u, n, true)
 	}
-	s.autoOff(ctx, p, cur.ID, "se repartió", &u.ID)
+	s.autoOff(ctx, p, cur.ID, "se repartió", &u.ID) // idioma: no (se guarda en el evento)
 	s.tellHeirs(ctx, p, u, heirs, numbers)
 	told := s.notifyAuthorOfSplit(ctx, p, row, u, numbers)
 	if closing {
-		s.closeTrunkOf(ctx, p, cur.ID, "", "propuesta repartida")
+		s.closeTrunkOf(ctx, p, cur.ID, "", "propuesta repartida") // idioma: no (se guarda en jig)
 		s.tellFollowers(ctx, p, number, by, FollowClosed, told...)
 	} else {
 		s.tellFollowers(ctx, p, number, by, FollowVersion, told...)
@@ -706,7 +714,7 @@ func (s *Service) notifyAuthorOfSplit(ctx context.Context, p store.Project, row 
 	if row.AuthorID == nil || *row.AuthorID == by.ID {
 		return nil
 	}
-	return s.notifyAuthor(ctx, p, row, &by.ID, "@"+by.Handle, "repartió en "+numberList(into)+" tu propuesta", "reparto")
+	return s.notifyAuthor(ctx, p, row, &by.ID, "@"+by.Handle, textos.RevisionPropuestasRepartioTuPropuesta.T(idioma.Con(ctx, "es"), numberList(into)), "reparto")
 }
 
 // numberList es «#4, #5».

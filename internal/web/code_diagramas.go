@@ -6,9 +6,11 @@ import (
 	"log/slog"
 	"strings"
 
+	"jighub/internal/idioma"
 	"jighub/internal/md"
 	"jighub/internal/ocultos"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 )
 
@@ -43,7 +45,7 @@ func (s *Server) visorDiagram(ctx context.Context, vm *vbase.FileVM, p store.Pro
 		return false
 	}
 	if vm.Info.Size > maxDiagramBytes {
-		return vm.Fall("El archivo pesa %s: es demasiado grande para dibujarlo. Se muestra el código.", vbase.HumanSize(vm.Size))
+		return vm.Fall("%s", textos.CodigoVerDiagramaGrande.T(ctx, idioma.Tamano(ctx, vm.Size)))
 	}
 	data, _, err := s.readMemo(ctx, p, vm.Ref.Tx, rel, vbase.MaxViewBytes, vm.Info.Hash, vm.Info.Size)
 	if err != nil {
@@ -55,11 +57,11 @@ func (s *Server) visorDiagram(ctx context.Context, vm *vbase.FileVM, p store.Pro
 	}
 	out, err := md.RenderReadme(diagramMarkdown(data), md.HTMLOptions{Ctx: ctx})
 	if err != nil {
-		return vm.Fall("No se pudo preparar el diagrama ahora. Se muestra el código.")
+		return vm.Fall("%s", textos.CodigoVerDiagramaFallo.T(ctx))
 	}
 	vm.Kind, vm.BState = vbase.KindMarkdown, vbase.BlameNone
 	vm.Rendered, vm.V.Alt = md.CopyButtons(out), true
-	vm.V.Meta = "Diagrama (mermaid)"
+	vm.V.Meta = textos.CodigoVerDiagrama.T(ctx)
 	vm.Ocultos = ocultos.Find(data)
 	s.fillAuthor(ctx, vm, p)
 	return true

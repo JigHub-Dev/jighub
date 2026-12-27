@@ -15,6 +15,7 @@ import (
 
 	"jighub/internal/authz"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // grant es un rol y hasta cuándo vale (until cero: sin fecha).
@@ -144,7 +145,7 @@ func giveRole(ctx context.Context, q *store.Queries, now time.Time, p store.Proj
 	}
 	next := rule(now, had)
 	if len(next) == 0 {
-		return conflict("La fecha del acceso que se ofrecía ya pasó: pide que te inviten de nuevo.")
+		return errFijo(KindConflict, textos.OrgAErrOfferExpired)
 	}
 	if err := q.SetProjectUserRole(ctx, store.SetProjectUserRoleParams{OrgID: p.OrgID, ProjectID: p.ID, UserID: &user, Role: string(next[0].role), CreatedBy: createdBy}); err != nil {
 		return err

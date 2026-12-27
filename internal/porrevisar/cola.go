@@ -7,7 +7,6 @@ import (
 	"context"
 	"log/slog"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 
@@ -17,12 +16,14 @@ import (
 	"jighub/internal/approvals"
 	"jighub/internal/authz"
 	"jighub/internal/community"
+	"jighub/internal/db"
 	"jighub/internal/jigd"
 	"jighub/internal/notify"
 	"jighub/internal/proposals"
 	"jighub/internal/store"
 	"jighub/internal/tapado"
 	"jighub/internal/tasks"
+	"jighub/internal/textos"
 	"jighub/internal/topesagente"
 )
 
@@ -86,11 +87,17 @@ type Item struct {
 	Unmet int
 	// TestsFailed son las pruebas que fallan según los resultados enviados (pruebas.go).
 	TestsFailed int
+	// About es la propuesta de la que habla una contribución retenida; 0 en lo demás.
+	About int
+	// Lo que solo usa quien junta con Collect. Van por puntero para que una fila se siga pudiendo comparar.
+	Detail *Detail
+	held   *approvals.Held
+	party  *partyCheck
 }
 
 // DeployTitle es cómo se nombra un despliegue en la cola.
-func DeployTitle(tx uint64, environment string) string {
-	return "@" + strconv.FormatUint(tx, 10) + " en " + environment
+func DeployTitle(ctx context.Context, tx uint64, environment string) string {
+	return textos.EsperaTituloDespliegue.T(ctx, tx, environment)
 }
 
 // Queue es la cola ordenada.
@@ -121,7 +128,7 @@ func (s Service) Queue(ctx context.Context, actor authz.Actor, visible []store.P
 	if len(ids) == 0 || actor.IsAnonymous() {
 		return Order(nil, false), nil
 	}
-	items, truncated, incomplete, err := s.gather(ctx, actor, byID, ids, true)
+	items, truncated, incomplete, err := s.gather(ctx, actor, byID, ids, Options{Free: true})
 	if err != nil {
 		return Queue{}, err
 	}
@@ -145,26 +152,48 @@ func active(visible []store.Project) (map[uuid.UUID]store.Project, []uuid.UUID) 
 }
 
 // gather junta las filas de la cola sin ordenar; con withFree, también las que solo «puedes unir».
-func (s Service) gather(ctx context.Context, actor authz.Actor, byID map[uuid.UUID]store.Project, ids []uuid.UUID, withFree bool) ([]Item, bool, bool, error) {
-	var items []Item
-	truncated := false
-
-	asked, err := s.Q.ListMyAskedProposals(ctx, store.ListMyAskedProposalsParams{Me: actor.ID, ProjectIds: ids, MaxRows: maxEach})
+func (s Service) gather(ctx context.Context, actor authz.Actor, byID map[uuid.UUID]store.Project, ids []uuid.UUID, o Options) ([]Item, bool, bool, error) {
+	mine := store.ListMyAskedProposalsParams{Me: actor.ID, ProjectIds: ids, MaxRows: o.rows()}
+	open := store.ListMyReviewedOpenParams{Me: actor.ID, ProjectIds: ids, MaxRows: o.rows()}
+	named := store.ListMyChangeReviewRequestsParams{ProjectIds: ids, Me: actor.ID, Handle: actor.Handle, MaxRows: o.rows()}
+	var (
+		asked                []store.ListMyAskedProposalsRow
+		reviewed             []store.ListMyReviewedOpenRow
+		requests             []store.ReviewRequest
+		free, deploys, held  []Item
+		incomplete, heldOver bool
+	)
+	// Ninguna depende de otra, así que van juntas (db.Juntas) y se suman en el orden de siempre.
+	err := db.Juntas(ctx,
+		func(ctx context.Context) (err error) { asked, err = s.Q.ListMyAskedProposals(ctx, mine); return },
+		func(ctx context.Context) (err error) { reviewed, err = s.Q.ListMyReviewedOpen(ctx, open); return },
+		func(ctx context.Context) (err error) {
+			requests, err = s.Q.ListMyChangeReviewRequests(ctx, named)
+			return
+		},
+		func(ctx context.Context) (err error) {
+			if o.Free {
+				free, err = s.free(ctx, actor, byID, ids, int(o.rows()))
+			}
+			return
+		},
+		func(ctx context.Context) (err error) { deploys, err = s.deploys(ctx, actor, byID, ids, o); return },
+		func(ctx context.Context) (err error) {
+			held, incomplete, heldOver, err = s.approvals(ctx, actor, byID, ids, o)
+			return
+		})
 	if err != nil {
 		return nil, false, false, err
 	}
-	truncated = truncated || len(asked) == maxEach
+
+	var items []Item
+	truncated := len(asked) == int(o.rows()) || len(reviewed) == int(o.rows()) || len(requests) == int(o.rows()) ||
+		len(deploys) == int(o.rows()) || heldOver
 	for _, r := range asked {
 		it := proposalItem(KindAsked, r.Proposal)
 		it.AskedBy, it.Since = r.AskedBy, r.AskedAt.Time
 		items = append(items, it)
 	}
-
-	reviewed, err := s.Q.ListMyReviewedOpen(ctx, store.ListMyReviewedOpenParams{Me: actor.ID, ProjectIds: ids, MaxRows: maxEach})
-	if err != nil {
-		return nil, false, false, err
-	}
-	truncated = truncated || len(reviewed) == maxEach
 	// seen son las que ya miró: no vuelven a salir como «puedes unirla» aunque no haya nada nuevo.
 	seen := map[proposals.ProposalRef]bool{}
 	for _, r := range reviewed {
@@ -180,39 +209,15 @@ func (s Service) gather(ctx context.Context, actor authz.Actor, byID map[uuid.UU
 		it.SeenRev, it.Since = int(r.SeenRev), r.MovedAt.Time
 		items = append(items, it)
 	}
-
-	requests, err := s.Q.ListMyChangeReviewRequests(ctx, store.ListMyChangeReviewRequestsParams{ProjectIds: ids, Me: actor.ID, Handle: actor.Handle, MaxRows: maxEach})
-	if err != nil {
-		return nil, false, false, err
-	}
-	truncated = truncated || len(requests) == maxEach
 	for _, r := range requests {
 		items = append(items, Item{Kind: KindChange, Project: r.ProjectID, Tx: uint64(r.Tx), AskedBy: r.RequestedByName, Note: r.Note, Since: r.CreatedAt.Time})
 	}
-
-	if withFree {
-		free, err := s.free(ctx, actor, byID, ids)
-		if err != nil {
-			return nil, false, false, err
-		}
-		for _, it := range free {
-			if !seen[proposals.ProposalRef{Project: it.Project, Number: it.Number}] {
-				items = append(items, it)
-			}
+	for _, it := range free {
+		if !seen[proposals.ProposalRef{Project: it.Project, Number: it.Number}] {
+			items = append(items, it)
 		}
 	}
-
-	deploys, err := s.deploys(ctx, actor, byID, ids)
-	if err != nil {
-		return nil, false, false, err
-	}
-	truncated = truncated || len(deploys) == maxEach
 	items = append(items, deploys...)
-
-	held, incomplete, err := s.approvals(ctx, actor, byID, ids)
-	if err != nil {
-		return nil, false, false, err
-	}
 	return append(items, held...), truncated, incomplete, nil
 }
 
@@ -222,7 +227,10 @@ func proposalItem(kind string, p store.Proposal) Item {
 }
 
 // free son las abiertas de otras personas en los proyectos donde puede unir, con la misma regla que «Por revisar».
-func (s Service) free(ctx context.Context, actor authz.Actor, byID map[uuid.UUID]store.Project, ids []uuid.UUID) ([]Item, error) {
+func (s Service) free(ctx context.Context, actor authz.Actor, byID map[uuid.UUID]store.Project, ids []uuid.UUID, most int) ([]Item, error) {
+	if s.Props == nil { // una instalación de la API sin propuestas
+		return nil, nil
+	}
 	pending, err := s.Props.AwaitingReview(ctx, ids, actor.ID)
 	if err != nil {
 		return nil, err
@@ -233,7 +241,7 @@ func (s Service) free(ctx context.Context, actor authz.Actor, byID map[uuid.UUID
 			landable = append(landable, id)
 		}
 	}
-	list, _, err := s.Props.Across(ctx, proposals.AcrossFilter{Projects: landable, State: proposals.StateOpen, Me: actor.ID, ToReview: true, Limit: maxEach})
+	list, _, err := s.Props.Across(ctx, proposals.AcrossFilter{Projects: landable, State: proposals.StateOpen, Me: actor.ID, ToReview: true, Limit: most})
 	if err != nil {
 		return nil, err
 	}
@@ -245,55 +253,88 @@ func (s Service) free(ctx context.Context, actor authz.Actor, byID map[uuid.UUID
 }
 
 // approvals son los cambios retenidos por una zona que actor puede decidir: una persona con permiso de aprobar que no sea parte.
-// Si jig no contesta por un proyecto, la cola sale sin ellos y lo dice.
-func (s Service) approvals(ctx context.Context, actor authz.Actor, byID map[uuid.UUID]store.Project, ids []uuid.UUID) ([]Item, bool, error) {
+// Si jig no contesta por un proyecto, la cola sale sin ellos y lo dice. cut, solo con Options.Later: había más proyectos.
+func (s Service) approvals(ctx context.Context, actor authz.Actor, byID map[uuid.UUID]store.Project, ids []uuid.UUID, o Options) (out []Item, incomplete, cut bool, err error) {
 	if s.JD == nil || !actor.IsHuman() {
-		return nil, false, nil
+		return nil, false, false, nil
 	}
 	noisy, err := s.Q.ListProjectsWithEventsOfKind(ctx, store.ListProjectsWithEventsOfKindParams{ProjectIds: ids, Kind: string(notify.KindApproval),
 		Since: pgtype.Timestamptz{Time: time.Now().Add(-approvalWindow), Valid: true}, MaxRows: maxApprovalProjects})
 	if err != nil {
-		return nil, false, err
+		return nil, false, false, err
 	}
-	rule := approvals.Service{Q: s.Q, Authz: s.Authz, JD: s.JD}
-	var out []Item
-	incomplete := false
+	cut = o.Later && len(noisy) == maxApprovalProjects
+	var projects []store.Project
 	for _, id := range noisy {
-		p, ok := byID[id]
-		if !ok || !s.Authz.Can(ctx, actor, authz.ProjectApprove, authz.ProjectRes(p)) {
-			continue
+		if p, ok := byID[id]; ok && s.Authz.Can(ctx, actor, authz.ProjectApprove, authz.ProjectRes(p)) {
+			projects = append(projects, p)
 		}
-		list, err := s.JD.Approvals(ctx, p.JigdProject)
+	}
+	type heldIn struct {
+		list    []approvals.Held
+		partial bool
+	}
+	asked := askAll(projects, func(p store.Project) (heldIn, error) {
+		list, err := s.JD.Approvals(db.Sola(ctx), p.JigdProject)
 		if err != nil {
-			slog.Warn("cola de revisión: aprobaciones", "proyecto", p.Slug, "error", err)
-			incomplete = true
-			continue
+			return heldIn{}, err
 		}
-		held := make([]approvals.Held, 0, len(list))
+		got := heldIn{list: make([]approvals.Held, 0, len(list))}
 		for _, a := range list {
-			held = append(held, approvals.Held{Approval: a})
+			got.list = append(got.list, approvals.Held{Approval: a})
 		}
 		others, err := approvals.Others(ctx, s.JD, p.JigdProject)
 		if err != nil {
 			slog.Warn("cola de revisión: aprobaciones de otros troncos", "proyecto", p.Slug, "error", err)
-			incomplete = true
+			got.partial = true
 		}
-		for _, h := range append(held, others...) {
+		got.list = append(got.list, others...)
+		return got, nil
+	})
+	for _, r := range asked {
+		p := r.p
+		if r.err != nil {
+			slog.Warn("cola de revisión: aprobaciones", "proyecto", p.Slug, "error", r.err)
+			incomplete = true
+			continue
+		}
+		incomplete = incomplete || r.v.partial
+		for _, h := range r.v.list {
 			if !h.Pending() {
-				continue
-			}
-			st, err := rule.Standing(jigd.WithTrunk(ctx, h.Trunk), p, actor, h.Approval)
-			if err != nil || st.Own { // ante la duda, no se ofrece decidirla
 				continue
 			}
 			it := Item{Kind: KindApproval, Project: p.ID, Approval: h.ID, Trunk: h.Trunk, Title: tapado.Texto(h.Motive), Author: h.Agent}
 			if h.CreatedMs > 0 {
 				it.Since = time.UnixMilli(h.CreatedMs)
 			}
+			if o.Later {
+				it.held = &h
+			} else if party, err := s.Party(ctx, actor, p, Item{held: &h}); err != nil || party { // ante la duda, no se ofrece decidirla
+				continue
+			}
 			out = append(out, it)
 		}
 	}
-	return out, incomplete, nil
+	return out, incomplete, cut, nil
+}
+
+// Detail es lo que una fila lleva además para quien la contesta: el issue de una pregunta y lo que se puede contestar de ella, o
+// los @N de los que sospecha un incidente.
+type Detail struct {
+	Issue    int
+	Options  []string
+	Blocked  bool
+	Expires  time.Time
+	Fallback string
+	Suspects []uint64
+}
+
+// More es el Detail de la fila; vacío si no lo lleva.
+func (it Item) More() Detail {
+	if it.Detail == nil {
+		return Detail{}
+	}
+	return *it.Detail
 }
 
 type key struct {

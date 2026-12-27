@@ -10,7 +10,7 @@ Los tres hablan con jighub solo con [`{{terminal}}`](/ayuda/terminal). Cambia `h
 ## Antes de cada agente
 
 1. Crea el agente en [Ajustes, Agentes](/ajustes/agentes).
-2. En los ajustes del proyecto, **Acceso**, dale el rol de su ejemplo.
+2. En el proyecto, **Ajustes > Quién puede > Acceso**, dale el rol de su ejemplo.
 3. En la página del agente, crea su [token](/ayuda/tokens): solo ese proyecto y solo los permisos de su ejemplo.
 4. Pon el token en la variable `JIGHUB_TOKEN` desde tu gestor de secretos y, en la terminal donde vas a abrir el agente, ejecuta:
 

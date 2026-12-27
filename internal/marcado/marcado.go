@@ -13,6 +13,8 @@ import (
 	"strings"
 
 	"jighub/internal/ajeno"
+	"jighub/internal/idioma"
+	"jighub/internal/textos"
 )
 
 // maxSource es el mayor texto que se convierte: lo que sale puede ser decenas de veces mayor.
@@ -22,7 +24,7 @@ const maxSource = 4 << 20
 func convertir(src []byte, f func([]byte) []byte) []byte {
 	out, err := ajeno.Analizar(context.Background(), "marcado", len(src), maxSource, ajeno.Plazo, func() ([]byte, error) { return f(src), nil })
 	if err != nil {
-		return []byte("No se pudo analizar este archivo.\n")
+		return []byte(textos.ProyectoBaseBSinAnalizar.En(idioma.ES) + "\n") // md.EnIdioma lo traduce al pintar
 	}
 	return out
 }

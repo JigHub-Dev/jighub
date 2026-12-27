@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"mime"
 	"mime/multipart"
 	"net/http"
@@ -23,15 +24,18 @@ import (
 	"jighub/internal/accounts"
 	"jighub/internal/audit"
 	"jighub/internal/authz"
+	"jighub/internal/community"
 	"jighub/internal/conv"
 	"jighub/internal/escritura"
 	"jighub/internal/filtro"
+	"jighub/internal/idioma"
 	"jighub/internal/jigd"
 	"jighub/internal/obs"
 	"jighub/internal/proposals"
 	"jighub/internal/quota"
 	"jighub/internal/reglaclaves"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/tope"
 	"jighub/internal/web/vistas/vbase"
 	"jighub/internal/web/vistas/vcodigo"
@@ -61,9 +65,6 @@ const (
 	uploadMinRate    = 64 << 10 // bytes por segundo: por debajo, la subida se corta y su hueco queda libre
 	uploadSweepEvery = 15 * time.Minute
 )
-
-// uploadBigFix es qué hacer con un archivo que pasa del máximo. web/src/islands/subir.js dice lo mismo antes de enviar.
-const uploadBigFix = "Quítalo: si es algo que se descarga, va mejor como adjunto de una versión."
 
 // subidaEstado son los límites de las subidas.
 type subidaEstado struct {
@@ -126,7 +127,7 @@ var (
 	uploadStall = 30 * time.Second // lo más que se espera sin recibir nada
 )
 
-var errUploadSlow = errors.New("la subida llega demasiado despacio")
+var errUploadSlow = idioma.NuevoError(textos.EntregaASubidaDespacio)
 
 // limit es hasta cuándo puede seguir llegando lo que falta.
 func (p *pacedReader) limit() time.Time {
@@ -158,8 +159,8 @@ func paced(w http.ResponseWriter, r io.Reader) io.Reader {
 }
 
 func init() {
-	flashTexts["subida-entro"] = [2]string{"ok", "Los archivos entraron al tronco en un solo cambio."}
-	vbase.AuditLabels["code.upload"] = "Subió archivos desde la web"
+	flashTexts["subida-entro"] = [2]string{"ok", textos.EntregaAEntraronUno.En(idioma.ES)}
+	vbase.AuditText("code.upload", textos.EntregaAAuditSubio)
 }
 
 // ---------- rutas ----------
@@ -236,13 +237,13 @@ func uploadDir(raw string) (string, error) {
 		return "", err
 	}
 	if uploadSkipped(p+"/x") != "" {
-		return "", errors.New("Esa carpeta no se sube desde el navegador.")
+		return "", idioma.NuevoError(textos.EntregaACarpetaNoSeSube)
 	}
 	return p, nil
 }
 
 func (s *Server) uploadPage(ctx context.Context, ref vbase.ProjectRef, u *store.User, dir string) (vcodigo.UploadVM, error) {
-	pg, err := s.projectPage(ctx, ref, u, "codigo", "Subir archivos")
+	pg, err := s.projectPage(ctx, ref, u, "codigo", textos.EntregaASubirArchivos.T(ctx))
 	if err != nil {
 		return vcodigo.UploadVM{}, err
 	}
@@ -254,9 +255,9 @@ func (s *Server) uploadPage(ctx context.Context, ref vbase.ProjectRef, u *store.
 	vm := vcodigo.UploadVM{Page: pg, Action: ref.Base() + "/subir", ReviewURL: ref.Base() + "/subir/revisar", BackHref: l.Tree(dir), Dir: dir,
 		Direct: s.canDirect(ctx, u, ref), Base: tip}
 	if dir != "" {
-		vm.Crumbs = append([]vbase.Crumb{{Label: ref.Project.Name, Href: ref.Base()}}, append(s.pathCrumbs(l, dir, true), vbase.Crumb{Label: "Subir archivos"})...)
+		vm.Crumbs = append([]vbase.Crumb{{Label: ref.Project.Name, Href: ref.Base()}}, append(s.pathCrumbs(l, dir, true), vbase.Crumb{Label: textos.EntregaASubirArchivos.T(ctx)})...)
 	} else {
-		vm.Crumbs = append(vm.Crumbs, vbase.Crumb{Label: "Subir archivos"})
+		vm.Crumbs = append(vm.Crumbs, vbase.Crumb{Label: textos.EntregaASubirArchivos.T(ctx)})
 	}
 	root, err := s.jd.Tree(ctx, ref.Project.JigdProject, tip, "")
 	if err != nil && !jigd.IsNotFound(err) {
@@ -273,7 +274,7 @@ func (s *Server) uploadOpen(w http.ResponseWriter, r *http.Request, ref vbase.Pr
 	}
 	dir, err := uploadDir(r.PathValue("path"))
 	if err != nil {
-		s.fail(w, r, http.StatusNotFound, "Esa carpeta no es válida", err.Error())
+		s.fail(w, r, http.StatusNotFound, textos.EntregaACarpetaNoValida.T(r.Context()), textos.EntregaAMensaje(r.Context(), err))
 		return
 	}
 	vm, err := s.uploadPage(r.Context(), ref, u, dir)
@@ -314,20 +315,20 @@ func (s *Server) uploadReview(w http.ResponseWriter, r *http.Request, ref vbase.
 	ctx := r.Context()
 	fail := func(status int, msg string) { s.writeJSON(w, status, map[string]string{"error": msg}) }
 	if !s.subida.review.allow(u.ID.String()) {
-		fail(http.StatusTooManyRequests, overRate(w, r, s.subida.review, u.ID.String(), "revisiones de una subida")+" Tu selección sigue aquí.")
+		fail(http.StatusTooManyRequests, overRate(w, r, s.subida.review, u.ID.String(), "revisiones de una subida")+textos.EntregaASeleccionSigue.T(ctx)) // idioma: no (el nombre va dentro de la frase del limitador, topes.go)
 		return
 	}
 	who := u.ID.String()
 	if !s.subida.take(s.subida.seeing, who, false, reviewSlots) {
 		w.Header().Set("Retry-After", "5")
-		fail(http.StatusServiceUnavailable, "El servidor está revisando otra lista. Espera unos segundos: tu selección sigue aquí.")
+		fail(http.StatusServiceUnavailable, textos.EntregaARevisandoOtra.T(ctx))
 		return
 	}
 	defer s.subida.free(s.subida.seeing, who)
 	body, _ := ctx.Value(uploadBodyKey{}).(io.Reader)
 	var req uploadReviewRequest
 	if body == nil {
-		fail(http.StatusBadRequest, "No se pudo leer la lista de archivos.")
+		fail(http.StatusBadRequest, textos.EntregaAListaIlegible.T(ctx))
 		return
 	}
 	// Primero llega entera, con ritmo y plazo; después se aparta su memoria.
@@ -336,10 +337,10 @@ func (s *Server) uploadReview(w http.ResponseWriter, r *http.Request, ref vbase.
 		var busy *tope.MemoryError
 		if errors.As(err, &busy) {
 			busy.SetHeader(w.Header())
-			fail(busy.Status(), busy.UserMessage())
+			fail(busy.Status(), busy.UserMessageIn(r.Context()))
 			return
 		}
-		fail(http.StatusBadRequest, "No se pudo leer la lista de archivos.")
+		fail(http.StatusBadRequest, textos.EntregaAListaIlegible.T(ctx))
 		return
 	}
 	defer got.Close()
@@ -348,13 +349,13 @@ func (s *Server) uploadReview(w http.ResponseWriter, r *http.Request, ref vbase.
 		var mem *tope.MemoryError
 		if errors.As(err, &mem) {
 			mem.SetHeader(w.Header())
-			fail(mem.Status(), mem.UserMessage())
+			fail(mem.Status(), mem.UserMessageIn(r.Context()))
 		}
 		return
 	}
 	defer free()
 	if json.NewDecoder(got).Decode(&req) != nil {
-		fail(http.StatusBadRequest, "No se pudo leer la lista de archivos.")
+		fail(http.StatusBadRequest, textos.EntregaAListaIlegible.T(ctx))
 		return
 	}
 	// La lista pudo tardar en llegar: antes de contar qué hay en el tronco se vuelve a mirar quién es y qué puede.
@@ -367,17 +368,17 @@ func (s *Server) uploadReview(w http.ResponseWriter, r *http.Request, ref vbase.
 	limits, err := s.uploadLimits(ctx, direct)
 	if err != nil {
 		s.logErr(r, err)
-		fail(http.StatusServiceUnavailable, jigd.Plain(err))
+		fail(http.StatusServiceUnavailable, jigd.PlainIn(r.Context(), err))
 		return
 	}
 	if len(req.Files) > limits.Files {
-		fail(http.StatusRequestEntityTooLarge, fmt.Sprintf("Son %d archivos y caben %d en una subida. Sube una subcarpeta cada vez.", len(req.Files), limits.Files))
+		fail(http.StatusRequestEntityTooLarge, textos.EntregaASonDemasiados.T(ctx, len(req.Files), limits.Files))
 		return
 	}
 	tip, err := s.editTip(ctx, ref.Project)
 	if err != nil {
 		s.logErr(r, err)
-		fail(http.StatusServiceUnavailable, jigd.Plain(err))
+		fail(http.StatusServiceUnavailable, jigd.PlainIn(r.Context(), err))
 		return
 	}
 	paths := make([]string, len(req.Files))
@@ -408,12 +409,12 @@ func (s *Server) uploadReview(w http.ResponseWriter, r *http.Request, ref vbase.
 			t, err := tree.Target(ctx, p)
 			if err != nil {
 				s.logErr(r, err)
-				fail(http.StatusServiceUnavailable, jigd.Plain(err))
+				fail(http.StatusServiceUnavailable, jigd.PlainIn(r.Context(), err))
 				return
 			}
 			it.Replace, it.Why, it.Secret = t.Replaces, t.Why, rule.AsksName(p)
 			if f.Size > limits.FileBytes {
-				it.Why = fmt.Sprintf("Pesa %s y el máximo por archivo es %s. %s", vbase.HumanSize(f.Size), vbase.HumanSize(limits.FileBytes), uploadBigFix)
+				it.Why = textos.EntregaAPesaMaximo.T(ctx, idioma.Tamano(ctx, f.Size), idioma.Tamano(ctx, limits.FileBytes), textos.EntregaAQuitaloAdjunto.T(ctx))
 			}
 			if direct && it.Why == "" {
 				zonePaths = append(zonePaths, p)
@@ -427,7 +428,7 @@ func (s *Server) uploadReview(w http.ResponseWriter, r *http.Request, ref vbase.
 	if n := zones.Union(); n != nil {
 		reply.Zones = n.Zones
 	}
-	reply.ZoneUnsure = zones.Unsure("lo que vas a subir")
+	reply.ZoneUnsure = zones.Unsure("lo que vas a subir") // idioma: no (va dentro de la frase de zonas_rutas.go)
 	if err := s.uploadRoom(ctx, ref, u, direct, total); err != nil {
 		_, reply.Full = s.uploadSpaceMessage(ctx, r, ref, u, direct, total, err)
 	}
@@ -448,18 +449,18 @@ func (s *Server) uploadSpaceMessage(ctx context.Context, r *http.Request, ref vb
 	var full *quota.Exceeded
 	if !errors.As(err, &full) {
 		s.logErr(r, err)
-		return http.StatusServiceUnavailable, "No se pudo comprobar el espacio. Inténtalo de nuevo en un momento."
+		return http.StatusServiceUnavailable, textos.EntregaAEspacioSinMirar.T(ctx)
 	}
 	if full.Installation { // la llena es la instalación: ni cifras del dueño ni nada que pueda liberar en su cuenta
-		return http.StatusServiceUnavailable, "No se subió nada: " + full.Error() + "."
+		return http.StatusServiceUnavailable, textos.EntregaANadaPorque.T(ctx, textos.EntregaAMensaje(ctx, full))
 	}
 	used, limit := int64(full.Used)<<20, int64(full.Limit)<<20
-	msg := fmt.Sprintf("No cabe: lo que subes ocupa %s y quedan %s libres de %s.", vbase.HumanSize(max(size, 1)), quota.Size(max(limit-used, 0)), quota.Size(limit))
+	msg := textos.EntregaANoCabe.T(ctx, idioma.Tamano(ctx, max(size, 1)), quota.Size(max(limit-used, 0)), quota.Size(limit))
 	if !direct {
-		return http.StatusPaymentRequired, msg + " Una propuesta cuenta en tu espacio, no en el del proyecto: haz sitio en Ajustes → Espacio."
+		return http.StatusPaymentRequired, msg + textos.EntregaAPropuestaTuEspacio.T(ctx)
 	}
 	accounts.QuotaRejected(ctx, s.q, accounts.AsQuotaError(full), audit.Event{ResourceKind: "project", ResourceID: ref.Org.Slug + "/" + ref.Project.Slug, IP: clientIP(r)}.By(authz.ActorOf(u)))
-	if why := s.space.Explain(ctx, ref.Org.ID, u.ID, int64(full.Add)<<20); why != "" {
+	if why := s.space.ExplainIn(ctx, ref.Org.ID, u.ID, int64(full.Add)<<20); why != "" {
 		msg += " " + why
 	}
 	return http.StatusPaymentRequired, msg
@@ -510,7 +511,7 @@ func (f uploadForm) total() (n int64) {
 // readUpload lee el formulario por partes. El contenido va a archivos de dir; nunca entero en memoria. Ante un fallo sigue
 // leyendo los campos (sin guardar más archivos) para devolver el motivo ya escrito. Sin JavaScript no hay campo `ruta`: cada
 // archivo va a la carpeta `carpeta` con su nombre.
-func readUpload(body io.Reader, boundary, dir string, limits vcodigo.UploadLimits, gate func(int64) error, rule reglaclaves.Rule) (uploadForm, *uploadFail) {
+func readUpload(ctx context.Context, body io.Reader, boundary, dir string, limits vcodigo.UploadLimits, gate func(int64) error, rule reglaclaves.Rule) (uploadForm, *uploadFail) {
 	f := uploadForm{Rule: rule, Replace: map[string]bool{}, Secrets: map[string]bool{}}
 	var fail *uploadFail
 	var oversize []vcodigo.UploadProblem
@@ -519,13 +520,13 @@ func readUpload(body io.Reader, boundary, dir string, limits vcodigo.UploadLimit
 	broken := func(err error) *uploadFail {
 		var big *http.MaxBytesError
 		if errors.Is(err, errUploadSlow) || errors.Is(err, os.ErrDeadlineExceeded) {
-			return uploadError(http.StatusRequestTimeout, "La subida llegaba demasiado despacio y se cortó. No se subió nada: inténtalo con una conexión mejor o con menos archivos.")
+			return uploadError(http.StatusRequestTimeout, "%s", textos.EntregaADespacioCortada.T(ctx))
 		}
 		if errors.As(err, &big) {
 			obs.CountBodyTooLarge()
-			return uploadError(http.StatusRequestEntityTooLarge, "La subida pasa de %s. No se subió nada: quita archivos y prueba otra vez.", vbase.HumanSize(limits.Bytes))
+			return uploadError(http.StatusRequestEntityTooLarge, "%s", textos.EntregaAPasaDeTamano.T(ctx, idioma.Tamano(ctx, limits.Bytes)))
 		}
-		return uploadError(http.StatusBadRequest, "La subida se cortó antes de terminar. No se subió nada.")
+		return uploadError(http.StatusBadRequest, "%s", textos.EntregaACortada.T(ctx))
 	}
 	mr := multipart.NewReader(body, boundary)
 	gr := &gatedReader{gate: gate}
@@ -551,36 +552,36 @@ func readUpload(body io.Reader, boundary, dir string, limits vcodigo.UploadLimit
 			switch {
 			case fail != nil:
 			case uploadPathLimit(p) != "":
-				fail = uploadError(http.StatusUnprocessableEntity, "%s No se subió nada.", uploadPathLimit(p))
+				fail = uploadError(http.StatusUnprocessableEntity, "%s", textos.EntregaAYNadaSubido.T(ctx, uploadPathLimit(p)))
 			case kept+len(p) > uploadPathsMax:
-				fail = uploadError(http.StatusRequestEntityTooLarge, "Las rutas de estos archivos juntas son demasiado largas. No se subió nada.")
+				fail = uploadError(http.StatusRequestEntityTooLarge, "%s", textos.EntregaARutasLargas.T(ctx))
 			case len(f.Files)+len(oversize) >= limits.Files:
-				fail = uploadError(http.StatusRequestEntityTooLarge, "Caben %d archivos en una subida. No se subió nada: sube una subcarpeta cada vez.", limits.Files)
+				fail = uploadError(http.StatusRequestEntityTooLarge, "%s", textos.EntregaACaben.T(ctx, limits.Files))
 			default:
 				kept += len(p)
 				gr.r = part
 				sp, err := jigd.Spool(dir, gr, limits.FileBytes)
 				switch {
 				case gr.err != nil:
-					fail = gateFail(gr.err)
+					fail = gateFail(ctx, gr.err)
 				case errors.Is(err, jigd.ErrSpoolTooLarge):
-					oversize = append(oversize, vcodigo.UploadProblem{Path: p, Why: "Pesa más de " + vbase.HumanSize(limits.FileBytes) + ", el máximo por archivo. " + uploadBigFix})
+					oversize = append(oversize, vcodigo.UploadProblem{Path: p, Why: textos.EntregaAPesaMasDe.T(ctx, idioma.Tamano(ctx, limits.FileBytes), textos.EntregaAQuitaloAdjunto.T(ctx))})
 				case err != nil:
 					var pe *os.PathError
 					if errors.As(err, &pe) {
-						fail = uploadError(http.StatusServiceUnavailable, "El servidor no pudo guardar los archivos mientras los subía. No se subió nada.")
+						fail = uploadError(http.StatusServiceUnavailable, "%s", textos.EntregaANoSePudoGuardar.T(ctx))
 					} else {
 						return f, broken(err)
 					}
 				default:
 					if total += sp.Size; total > limits.Bytes {
-						fail = uploadError(http.StatusRequestEntityTooLarge, "Los archivos pasan de %s en total. No se subió nada: súbelos en varias veces.", vbase.HumanSize(limits.Bytes))
+						fail = uploadError(http.StatusRequestEntityTooLarge, "%s", textos.EntregaAPasanEnTotal.T(ctx, idioma.Tamano(ctx, limits.Bytes)))
 						continue
 					}
 					var line int
 					var kind string
 					if rule.AsksContent(p) {
-						line, kind = scanUpload(p, sp.File, sp.Size, rule.Except(p))
+						line, kind = scanUpload(ctx, p, sp.File, sp.Size, rule.Except(p))
 					}
 					f.Files = append(f.Files, uploadFile{Path: p, Content: sp, Secret: rule.AsksName(p) || kind != "", Line: line, Kind: kind})
 				}
@@ -588,14 +589,14 @@ func readUpload(body io.Reader, boundary, dir string, limits vcodigo.UploadLimit
 			continue
 		}
 		if fields++; fields > 3*limits.Files+16 {
-			return f, uploadError(http.StatusBadRequest, "El formulario trae demasiados campos.")
+			return f, uploadError(http.StatusBadRequest, "%s", textos.EntregaADemasiadosCampos.T(ctx))
 		}
 		raw, err := io.ReadAll(io.LimitReader(part, uploadFieldMax+1))
 		if err != nil {
 			return f, broken(err)
 		}
 		if len(raw) > uploadFieldMax {
-			return f, uploadError(http.StatusRequestEntityTooLarge, "Un campo del formulario es demasiado largo.")
+			return f, uploadError(http.StatusRequestEntityTooLarge, "%s", textos.EntregaACampoLargo.T(ctx))
 		}
 		v := string(raw)
 		if name == "reemplaza" || name == "secreto" {
@@ -605,7 +606,7 @@ func readUpload(body io.Reader, boundary, dir string, limits vcodigo.UploadLimit
 		case "carpeta":
 			d, err := uploadDir(v)
 			if err != nil && fail == nil {
-				fail = uploadError(http.StatusUnprocessableEntity, "%s", err.Error())
+				fail = uploadError(http.StatusUnprocessableEntity, "%s", textos.EntregaAMensaje(ctx, err))
 			}
 			f.Dir = d
 		case "motivo":
@@ -626,13 +627,13 @@ func readUpload(body io.Reader, boundary, dir string, limits vcodigo.UploadLimit
 			}
 		case "ruta":
 			if len(v) > vcodigo.MaxEditPath && fail == nil {
-				fail = uploadError(http.StatusUnprocessableEntity, "Hay una ruta demasiado larga. No se subió nada.")
+				fail = uploadError(http.StatusUnprocessableEntity, "%s", textos.EntregaARutaLarga.T(ctx))
 			}
 			ruta = v[:min(len(v), vcodigo.MaxEditPath)]
 		}
 	}
 	if fail == nil && len(oversize) > 0 {
-		fail = &uploadFail{Status: http.StatusUnprocessableEntity, Msg: "Hay archivos que pasan del máximo. No se subió nada.", Problems: oversize}
+		fail = &uploadFail{Status: http.StatusUnprocessableEntity, Msg: textos.EntregaAPasanMaximo.T(ctx), Problems: oversize}
 	}
 	return f, fail
 }
@@ -668,12 +669,12 @@ type gateError struct {
 
 func (e *gateError) Error() string { return e.msg }
 
-func gateFail(err error) *uploadFail {
+func gateFail(ctx context.Context, err error) *uploadFail {
 	var g *gateError
 	if errors.As(err, &g) {
 		return uploadError(g.status, "%s", g.msg)
 	}
-	return uploadError(http.StatusServiceUnavailable, "No se pudo comprobar si cabe la subida. No se subió nada: inténtalo en un momento.")
+	return uploadError(http.StatusServiceUnavailable, "%s", textos.EntregaACabeSinMirar.T(ctx))
 }
 
 // diskBrake frena cada trozo que se va a escribir mientras se lee el cuerpo. La cuota no se vuelve a mirar ahí: el tamaño entero ya
@@ -687,13 +688,13 @@ func diskBrake(int64) error {
 
 // scanUpload busca una clave en el archivo entero que se guardó como p. Sin línea pero con texto, no se pudo revisar: se
 // confirma igual que una clave.
-func scanUpload(p, file string, size int64, except func(string) bool) (line int, kind string) {
+func scanUpload(ctx context.Context, p, file string, size int64, except func(string) bool) (line int, kind string) {
 	if size > escritura.SecretScanMax {
 		return 0, escritura.Unscanned
 	}
 	b, err := os.ReadFile(file)
 	if err != nil {
-		return 0, "el servidor no pudo leerlo para revisarlo"
+		return 0, textos.EntregaANoPudoLeerRevisar.T(ctx)
 	}
 	return secretLine(p, b, except)
 }
@@ -713,7 +714,7 @@ func (s *Server) uploadPost(w http.ResponseWriter, r *http.Request, ref vbase.Pr
 	}
 	mt, params, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
 	if body == nil || err != nil || mt != "multipart/form-data" || params["boundary"] == "" {
-		answer(uploadError(http.StatusUnsupportedMediaType, "El formulario tiene que enviar archivos."))
+		answer(uploadError(http.StatusUnsupportedMediaType, "%s", textos.EntregaAFormArchivos.T(ctx)))
 		return
 	}
 	who := u.ID.String()
@@ -721,11 +722,11 @@ func (s *Server) uploadPost(w http.ResponseWriter, r *http.Request, ref vbase.Pr
 	// lee el cuerpo ya dependen de ello.
 	direct := s.canDirect(ctx, &u, ref) && r.URL.Query().Get("accion") != "proponer"
 	if proposalTooBig(direct, r.ContentLength) { // antes de ocupar un turno: quien solo propone no retiene uno con lo que no cabe
-		answer(uploadError(http.StatusRequestEntityTooLarge, "Una propuesta admite hasta %s en total. Sube menos archivos a la vez.", vbase.HumanSize(int64(proposals.CurrentLimits().Total))))
+		answer(uploadError(http.StatusRequestEntityTooLarge, "%s", textos.EntregaAPropuestaAdmite.T(ctx, idioma.Tamano(ctx, int64(proposals.CurrentLimits().Total)))))
 		return
 	}
 	if !s.subida.save.allow(who) {
-		answer(uploadError(http.StatusTooManyRequests, "%s", overRate(w, r, s.subida.save, who, "subidas")))
+		answer(uploadError(http.StatusTooManyRequests, "%s", overRate(w, r, s.subida.save, who, "subidas"))) // idioma: no (va dentro de la frase del limitador, topes.go)
 		return
 	}
 	big, slots := r.ContentLength < 0 || r.ContentLength > uploadSmall, uploadSmallSlots
@@ -734,7 +735,7 @@ func (s *Server) uploadPost(w http.ResponseWriter, r *http.Request, ref vbase.Pr
 	}
 	if !s.subida.take(s.subida.busy, who, big, slots) {
 		w.Header().Set("Retry-After", "30")
-		answer(uploadError(http.StatusServiceUnavailable, "Ya tienes una subida en marcha, o el servidor está recibiendo otras. Espera un momento y vuelve a intentarlo."))
+		answer(uploadError(http.StatusServiceUnavailable, "%s", textos.EntregaASubidaEnMarcha.T(ctx)))
 		return
 	}
 	defer s.subida.free(s.subida.busy, who)
@@ -742,11 +743,11 @@ func (s *Server) uploadPost(w http.ResponseWriter, r *http.Request, ref vbase.Pr
 	limits, err := s.uploadLimits(ctx, direct)
 	if err != nil {
 		s.logErr(r, err)
-		answer(uploadError(http.StatusServiceUnavailable, "%s", jigd.Plain(err)))
+		answer(uploadError(http.StatusServiceUnavailable, "%s", jigd.PlainIn(r.Context(), err)))
 		return
 	}
 	if err := diskBrake(0); err != nil { // antes de crear siquiera la carpeta temporal
-		answer(gateFail(err))
+		answer(gateFail(ctx, err))
 		return
 	}
 	// El sitio se comprueba antes de leer, contra quien paga. Con escritura directa además se aparta, para que dos subidas a la vez
@@ -771,19 +772,19 @@ func (s *Server) uploadPost(w http.ResponseWriter, r *http.Request, ref vbase.Pr
 	sweepUploads(root)
 	if err := os.MkdirAll(root, 0o700); err != nil {
 		s.logErr(r, err)
-		answer(uploadError(http.StatusServiceUnavailable, "El servidor no puede recibir archivos ahora mismo."))
+		answer(uploadError(http.StatusServiceUnavailable, "%s", textos.EntregaANoPuedeRecibir.T(ctx)))
 		return
 	}
 	dir, err := os.MkdirTemp(root, "s-*")
 	if err != nil {
 		s.logErr(r, err)
-		answer(uploadError(http.StatusServiceUnavailable, "El servidor no puede recibir archivos ahora mismo."))
+		answer(uploadError(http.StatusServiceUnavailable, "%s", textos.EntregaANoPuedeRecibir.T(ctx)))
 		return
 	}
 	defer os.RemoveAll(dir)
 
 	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(uploadReadTime + writeBudget))
-	f, fail := readUpload(body, params["boundary"], dir, limits, diskBrake, reglaclaves.For(ctx, s.jd, ref.Project.JigdProject))
+	f, fail := readUpload(ctx, body, params["boundary"], dir, limits, diskBrake, reglaclaves.For(ctx, s.jd, ref.Project.JigdProject))
 	if fail != nil {
 		answer(fail)
 		return
@@ -801,7 +802,7 @@ func (s *Server) uploadPost(w http.ResponseWriter, r *http.Request, ref vbase.Pr
 		var mem *tope.MemoryError
 		if errors.As(err, &mem) {
 			mem.SetHeader(w.Header())
-			s.uploadFailed(w, r, ref, u, f, uploadError(mem.Status(), "%s", mem.UserMessage()))
+			s.uploadFailed(w, r, ref, u, f, uploadError(mem.Status(), "%s", mem.UserMessageIn(r.Context())))
 		}
 		return
 	}
@@ -821,24 +822,32 @@ func (s *Server) uploadPost(w http.ResponseWriter, r *http.Request, ref vbase.Pr
 func (s *Server) uploadRecheck(ctx context.Context, r *http.Request, ref vbase.ProjectRef, direct bool) (vbase.ProjectRef, store.User, bool, *uploadFail) {
 	u, ok := s.currentUser(r)
 	if !ok {
-		return ref, u, false, uploadError(http.StatusUnauthorized, "Tu sesión se cerró mientras se enviaba. No se guardó nada: entra de nuevo.")
+		return ref, u, false, uploadError(http.StatusUnauthorized, "%s", textos.EntregaASesionCerrada.T(ctx))
 	}
 	p, err := s.q.GetProjectByID(ctx, ref.Project.ID)
 	switch {
 	case err != nil || !s.canView(ctx, p, &u):
-		return ref, u, false, uploadError(http.StatusNotFound, "El proyecto ya no está a tu alcance. No se guardó nada.")
+		return ref, u, false, uploadError(http.StatusNotFound, "%s", textos.EntregaAProyectoFuera.T(ctx))
 	case p.ArchivedAt.Valid:
-		return ref, u, false, uploadError(http.StatusForbidden, "El proyecto se archivó mientras se enviaba y es de solo lectura. No se guardó nada.")
+		return ref, u, false, uploadError(http.StatusForbidden, "%s", textos.EntregaAProyectoArchivado.T(ctx))
 	}
 	ref.Project = p
 	if !s.can(ctx, &u, authz.ProjectPropose, ref) {
-		return ref, u, false, uploadError(http.StatusForbidden, "Ya no tienes permiso para proponer cambios aquí. No se guardó nada.")
+		return ref, u, false, uploadError(http.StatusForbidden, "%s", textos.EntregaASinPermiso.T(ctx))
 	}
-	if blocked, err := s.com.BlockedInProject(ctx, p.ID, u); err != nil || blocked || s.com.CheckOrgBlock(ctx, p, u) != nil {
-		return ref, u, false, uploadError(http.StatusForbidden, "Quien mantiene este proyecto limitó tu participación. No se guardó nada.")
+	blocked, err := s.com.BlockedInProject(ctx, p.ID, u)
+	if err == nil && !blocked {
+		err = s.com.CheckOrgBlock(ctx, p, u)
+	}
+	switch {
+	case err != nil && !community.IsUser(err):
+		slog.Error("subida: no se pudo comprobar la participación", "proyecto", p.ID, "error", err)
+		return ref, u, false, uploadError(http.StatusServiceUnavailable, "%s", textos.ErroresRSubidaSinComprobar.T(ctx))
+	case blocked || err != nil:
+		return ref, u, false, uploadError(http.StatusForbidden, "%s", textos.EntregaAParticipacion.T(ctx))
 	}
 	if direct && !s.canDirect(ctx, &u, ref) {
-		return ref, u, false, uploadError(http.StatusForbidden, "Ya no puedes escribir directo en el tronco. No se guardó nada: vuelve a cargar la página para proponerlo.")
+		return ref, u, false, uploadError(http.StatusForbidden, "%s", textos.EntregaAYaNoDirecto.T(ctx))
 	}
 	return ref, u, direct, nil
 }
@@ -853,17 +862,17 @@ func (s *Server) uploadSave(ctx context.Context, r *http.Request, ref vbase.Proj
 	var none uploadOutcome
 	broken := func(err error) *uploadFail {
 		s.logErr(r, err)
-		return uploadError(http.StatusServiceUnavailable, "%s", jigd.Plain(err))
+		return uploadError(http.StatusServiceUnavailable, "%s", jigd.PlainIn(r.Context(), err))
 	}
 	if len(f.Files) == 0 {
-		return none, uploadError(http.StatusUnprocessableEntity, "Elige al menos un archivo para subir.")
+		return none, uploadError(http.StatusUnprocessableEntity, "%s", textos.EntregaAEligeArchivo.T(ctx))
 	}
 	paths := make([]string, len(f.Files))
 	for i, x := range f.Files {
 		paths[i] = x.Path
 	}
 	if bad := uploadClashes(paths); len(bad) > 0 {
-		return none, &uploadFail{Status: http.StatusUnprocessableEntity, Msg: "Hay rutas que no se pueden subir. No se subió nada.", Problems: bad}
+		return none, &uploadFail{Status: http.StatusUnprocessableEntity, Msg: textos.EntregaARutasNoSuben.T(ctx), Problems: bad}
 	}
 	var keyFiles []vcodigo.UploadProblem
 	for _, p := range paths {
@@ -872,9 +881,9 @@ func (s *Server) uploadSave(ctx context.Context, r *http.Request, ref vbase.Proj
 		}
 	}
 	if len(keyFiles) > 0 {
-		return none, &uploadFail{Status: http.StatusUnprocessableEntity, Msg: "Hay archivos de claves o contraseñas, que jig no deja entrar. No se subió nada: quítalos de la selección y vuelve a subir.", Problems: keyFiles}
+		return none, &uploadFail{Status: http.StatusUnprocessableEntity, Msg: textos.EntregaAClavesNoEntran.T(ctx), Problems: keyFiles}
 	}
-	if msg := checkEditMotive(editForm{Motive: f.Motive, Notes: f.Notes}, !direct); msg != "" {
+	if msg := checkEditMotiveIn(r.Context(), editForm{Motive: f.Motive, Notes: f.Notes}, !direct); msg != "" {
 		return none, uploadError(http.StatusUnprocessableEntity, "%s", msg)
 	}
 	tip, err := s.editTip(ctx, ref.Project)
@@ -886,7 +895,7 @@ func (s *Server) uploadSave(ctx context.Context, r *http.Request, ref vbase.Proj
 		base = tip
 	}
 	if base > tip {
-		return none, uploadError(http.StatusUnprocessableEntity, "El @%d de la revisión no existe: el tronco va en @%d. Vuelve a cargar la página.", base, tip)
+		return none, uploadError(http.StatusUnprocessableEntity, "%s", textos.EntregaARevisionNoExiste.T(ctx, base, tip))
 	}
 	var keyed, keyedAt []string
 	since := f.Rule.Since(escritura.Before(ctx, s.jd, ref.Project.JigdProject, base))
@@ -921,29 +930,29 @@ func (s *Server) uploadSave(ctx context.Context, r *http.Request, ref vbase.Proj
 		case t.Why != "":
 			bad = append(bad, vcodigo.UploadProblem{Path: x.Path, Why: t.Why})
 		case t.Replaces && t.LastTx > base:
-			changed = append(changed, vcodigo.UploadProblem{Path: x.Path, Why: fmt.Sprintf("Cambió en @%d, después de que revisaras la lista.", t.LastTx)})
+			changed = append(changed, vcodigo.UploadProblem{Path: x.Path, Why: textos.EntregaACambioDespues.T(ctx, t.LastTx)})
 		case t.Replaces && (f.Base == 0 || !f.Replace[x.Path]): // una confirmación sin @N no dice qué se vio
 			replace = append(replace, x.Path)
 		}
 		if x.Secret && !f.Secrets[x.Path] {
 			secrets = append(secrets, x.Path)
-			suspect = append(suspect, vcodigo.UploadProblem{Path: x.Path, Why: secretWhy(x)})
+			suspect = append(suspect, vcodigo.UploadProblem{Path: x.Path, Why: secretWhy(ctx, x)})
 		}
 	}
 	switch {
 	case len(bad) > 0:
-		return none, &uploadFail{Status: http.StatusConflict, Msg: "Hay rutas que chocan con lo que ya está en el proyecto. No se subió nada.", Problems: bad}
+		return none, &uploadFail{Status: http.StatusConflict, Msg: textos.EntregaARutasChocan.T(ctx), Problems: bad}
 	case len(changed) > 0:
-		return none, &uploadFail{Status: http.StatusConflict, Msg: "Alguien cambió esos archivos mientras preparabas la subida. No se subió nada: revisa la lista y vuelve a subir.", Problems: changed}
+		return none, &uploadFail{Status: http.StatusConflict, Msg: textos.EntregaAAlguienCambio.T(ctx), Problems: changed}
 	case len(replace) > 0 || len(secrets) > 0:
-		msg := "Confirma lo que se reemplaza antes de subir. No se subió nada."
+		msg := textos.EntregaAConfirmaAntes.T(ctx)
 		if len(secrets) > 0 {
-			msg = "Hay archivos que parecen guardar secretos. No se subió nada: quítalos o confirma que quieres subirlos."
+			msg = textos.EntregaAParecenSecretos.T(ctx)
 		}
 		return none, &uploadFail{Status: http.StatusConflict, Msg: msg, Problems: suspect, NeedReplace: replace, NeedSecret: secrets}
 	}
 	if err := diskBrake(0); err != nil {
-		return none, gateFail(err)
+		return none, gateFail(ctx, err)
 	}
 	if !direct {
 		return s.uploadPropose(ctx, r, ref, u, f, base)
@@ -966,7 +975,7 @@ func (s *Server) uploadSave(ctx context.Context, r *http.Request, ref vbase.Proj
 		}
 	}
 	agent, human := s.webIdentity(ctx, u)
-	task := "Subir " + vbase.Plural(len(files), "archivo", "archivos") + " desde la web"
+	task := "Subir " + vbase.Plural(len(files), "archivo", "archivos") + " desde la web" // idioma: no (la tarea queda guardada en jig)
 	ctx = jigd.WithIdentity(ctx, jigd.Identity{Handle: u.Handle})
 	// `if_unchanged_since`: jig rechaza en vez de unir a ciegas si alguien tocó una de estas rutas desde la revisión.
 	landed, err := s.jd.Land(ctx, jigd.LandInput{Project: ref.Project.JigdProject, Base: base, IfUnchangedSince: base, Files: files,
@@ -982,13 +991,13 @@ func (s *Server) uploadSave(ctx context.Context, r *http.Request, ref vbase.Proj
 	}
 	switch {
 	case landed.NothingToLand:
-		return none, uploadError(http.StatusUnprocessableEntity, "No hay nada que subir: el tronco ya tiene exactamente estos archivos.")
+		return none, uploadError(http.StatusUnprocessableEntity, "%s", textos.EntregaANadaQueSubir.T(ctx))
 	case landed.IsPending():
 		return uploadOutcome{editOutcome: editOutcome{Pending: true, Approval: landed.Approval}}, nil
 	}
 	entered = true
 	s.registrarAutoria(ctx, ref.Project.ID, landed.Tx, u.ID, u.ID)
-	return uploadOutcome{editOutcome: editOutcome{Tx: landed.Tx, SinCheck: landed.CheckSkipped, Warnings: filtro.Warnings(landed.Warnings)}}, nil
+	return uploadOutcome{editOutcome: editOutcome{Tx: landed.Tx, SinCheck: landed.CheckSkipped, Warnings: filtro.WarningsIn(ctx, landed.Warnings)}}, nil
 }
 
 func (s *Server) uploadPropose(ctx context.Context, r *http.Request, ref vbase.ProjectRef, u store.User, f uploadForm, base uint64) (uploadOutcome, *uploadFail) {
@@ -997,7 +1006,7 @@ func (s *Server) uploadPropose(ctx context.Context, r *http.Request, ref vbase.P
 		b, err := x.Content.Bytes()
 		if err != nil {
 			s.logErr(r, err)
-			return uploadOutcome{}, uploadError(http.StatusServiceUnavailable, "El servidor no pudo leer lo que subiste. No se subió nada.")
+			return uploadOutcome{}, uploadError(http.StatusServiceUnavailable, "%s", textos.EntregaANoPudoLeer.T(ctx))
 		}
 		files[i] = proposals.FileInput{Path: x.Path, Content: b}
 	}
@@ -1015,20 +1024,20 @@ func (s *Server) uploadPropose(ctx context.Context, r *http.Request, ref vbase.P
 			return uploadOutcome{}, fail
 		}
 		s.logErr(r, err)
-		return uploadOutcome{}, uploadError(http.StatusServiceUnavailable, "%s", jigd.Plain(err))
+		return uploadOutcome{}, uploadError(http.StatusServiceUnavailable, "%s", jigd.PlainIn(r.Context(), err))
 	}
 	return uploadOutcome{editOutcome: editOutcome{Proposal: pr.Number, Already: pr.AlreadyOpen}}, nil
 }
 
 // secretWhy dice por qué se sospecha de un archivo: el archivo y la línea, nunca el valor.
-func secretWhy(x uploadFile) string {
+func secretWhy(ctx context.Context, x uploadFile) string {
 	if x.Line == 0 && x.Kind != "" {
-		return "Puede traer claves: " + x.Kind + ". Marca que lo quieres subir solo si sabes que no lleva ninguna."
+		return textos.EntregaAPuedeTraerClaves.T(ctx, x.Kind)
 	}
 	if x.Line == 0 {
-		return "Por su nombre, suele guardar secretos."
+		return textos.EntregaAPorSuNombre.T(ctx)
 	}
-	return fmt.Sprintf("Parece traer %s en la línea %d. Si es de verdad, quítala y cámbiala: lo que entra en la historia no se borra.", x.Kind, x.Line)
+	return textos.EntregaAParecenClaves.T(ctx, x.Kind, x.Line)
 }
 
 // uploadRefused traduce un rechazo de jig, archivo por archivo cuando jig dice cuáles.
@@ -1039,16 +1048,12 @@ func (s *Server) uploadRefused(ctx context.Context, r *http.Request, ref vbase.P
 	var je *jigd.Error
 	if !errors.As(err, &je) {
 		s.logErr(r, err)
-		return uploadError(http.StatusBadGateway, "%s", jigd.Plain(err))
+		return uploadError(http.StatusBadGateway, "%s", jigd.PlainIn(r.Context(), err))
 	}
 	var d struct {
-		Reason string `json:"reason"`
-		Files  []struct {
-			Path string `json:"path"`
-			Why  string `json:"why"`
-			Fix  string `json:"fix"`
-		} `json:"files"`
-		Paths   []string `json:"paths"`
+		Reason  string        `json:"reason"`
+		Files   []filtro.File `json:"files"`
+		Paths   []string      `json:"paths"`
 		Changed []struct {
 			Path string `json:"path"`
 			Tx   uint64 `json:"tx"`
@@ -1059,51 +1064,51 @@ func (s *Server) uploadRefused(ctx context.Context, r *http.Request, ref vbase.P
 	out := &uploadFail{Status: http.StatusUnprocessableEntity}
 	switch {
 	case d.Reason == "scan":
-		out.Msg, _ = filtro.Refusal(err)
+		out.Msg, _ = filtro.RefusalIn(ctx, err)
 		for _, x := range filtro.Findings(err) {
-			out.Problems = append(out.Problems, vcodigo.UploadProblem{Path: x.Path, Why: x.Why})
+			out.Problems = append(out.Problems, vcodigo.UploadProblem{Path: x.Path, Why: x.WhyIn(ctx)})
 		}
 	case je.Code == "BlockedPath" && len(d.Paths) > 0:
-		out.Msg = "jig no deja entrar estos archivos. No se subió nada: quítalos y vuelve a subir."
+		out.Msg = textos.EntregaAJigNoDeja.T(ctx)
 		for _, p := range d.Paths {
-			why := "jig lo bloquea por seguridad. Quítalo de la selección."
+			why := textos.EntregaAJigBloquea.T(ctx)
 			if jig := reglaclaves.Full(); jig.Blocks(p) { // lo rechazó jig: se explica con su lista
 				why = jig.Why(p)
 			}
 			out.Problems = append(out.Problems, vcodigo.UploadProblem{Path: p, Why: why})
 		}
 	case d.Reason == "not_source":
-		out.Msg = "jig solo guarda código fuente y rechazó estos archivos. No se subió nada: quítalos y vuelve a subir."
+		out.Msg = textos.EntregaAJigSoloFuente.T(ctx)
 		for _, f := range d.Files {
-			why := filtro.Why(f.Why)
+			why := f.Reason(ctx)
 			if f.Fix != "" {
 				why += ". " + f.Fix
 			}
 			out.Problems = append(out.Problems, vcodigo.UploadProblem{Path: f.Path, Why: strings.TrimSuffix(why, ".") + "."})
 		}
 	case d.Reason == "ignored_path":
-		out.Msg = "El proyecto ignora estos archivos (.gitignore o .jigignore). No se subió nada: quítalos y vuelve a subir."
+		out.Msg = textos.EntregaAIgnoraArchivos.T(ctx)
 		for _, p := range d.Paths {
-			out.Problems = append(out.Problems, vcodigo.UploadProblem{Path: p, Why: "El proyecto lo ignora."})
+			out.Problems = append(out.Problems, vcodigo.UploadProblem{Path: p, Why: textos.EntregaAProyectoIgnora.T(ctx)})
 		}
 		if len(out.Problems) == 0 {
 			out.Msg += " " + je.Message
 		}
 	case d.Reason == "changed_since" || d.Reason == "merge":
-		out.Status, out.Msg = http.StatusConflict, "Alguien cambió esos archivos mientras preparabas la subida. No se subió nada: revisa la lista y vuelve a subir."
+		out.Status, out.Msg = http.StatusConflict, textos.EntregaAAlguienCambio.T(ctx)
 		for _, c := range d.Changed {
-			out.Problems = append(out.Problems, vcodigo.UploadProblem{Path: c.Path, Why: fmt.Sprintf("Cambió en @%d.", c.Tx)})
+			out.Problems = append(out.Problems, vcodigo.UploadProblem{Path: c.Path, Why: textos.EntregaACambioEn.T(ctx, c.Tx)})
 		}
 		for _, c := range d.Conflicts {
-			out.Problems = append(out.Problems, vcodigo.UploadProblem{Path: c.Path, Why: "Cambió en el tronco."})
+			out.Problems = append(out.Problems, vcodigo.UploadProblem{Path: c.Path, Why: textos.EntregaACambioTronco.T(ctx)})
 		}
 	case je.Code == "QuotaExceeded":
 		out.Status = http.StatusPaymentRequired
-		if out.Msg = s.space.Explain(ctx, ref.Org.ID, u.ID, 0); out.Msg == "" {
-			out.Msg, _ = filtro.Refusal(err)
+		if out.Msg = s.space.ExplainIn(ctx, ref.Org.ID, u.ID, 0); out.Msg == "" {
+			out.Msg, _ = filtro.RefusalIn(ctx, err)
 		}
 	default:
-		if msg, ok := filtro.Refusal(err); ok {
+		if msg, ok := filtro.RefusalIn(ctx, err); ok {
 			out.Msg = msg
 			break
 		}
@@ -1112,7 +1117,7 @@ func (s *Server) uploadRefused(ctx context.Context, r *http.Request, ref vbase.P
 			break
 		}
 		s.logErr(r, err)
-		out.Msg = jigd.Plain(err)
+		out.Msg = jigd.PlainIn(r.Context(), err)
 		if je.Code == "Busy" {
 			out.Status = http.StatusServiceUnavailable
 		}
@@ -1176,12 +1181,12 @@ func (s *Server) uploadDone(ctx context.Context, w http.ResponseWriter, r *http.
 	case out.Pending:
 		detail["pending"], detail["approval"] = true, out.Approval
 		href = ref.Base() + "/aprobaciones"
-		s.avisoSet(w, "aviso", "Una zona protegida retuvo la subida: espera una aprobación ("+out.Approval+"). El tronco sigue como estaba.")
+		s.avisoSet(w, "aviso", textos.EntregaAZonaRetuvo.T(ctx, out.Approval))
 	default:
 		detail["tx"] = out.Tx
 		href = vbase.TxHref(ref.Base(), out.Tx)
 		if len(out.Warnings) > 0 {
-			s.avisoSet(w, "aviso", clipFlash("Los archivos entraron al tronco. "+strings.Join(out.Warnings[:min(len(out.Warnings), 3)], " ")))
+			s.avisoSet(w, "aviso", clipFlash(textos.EntregaAEntraron.T(ctx, strings.Join(out.Warnings[:min(len(out.Warnings), 3)], " "))))
 		} else {
 			s.setFlash(w, flashAlEntrar("subida-entro", out.SinCheck))
 		}

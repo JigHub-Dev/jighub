@@ -1,6 +1,7 @@
 package notify_test
 
 import (
+	"context"
 	"strconv"
 	"strings"
 	"testing"
@@ -64,11 +65,11 @@ func TestPocasPreguntasVanSueltas(t *testing.T) {
 
 func TestLaFraseDeUnGrupo(t *testing.T) {
 	for want, got := range map[string]string{
-		"2 agentes preguntan":                 notify.GroupTitle("pregunta", 2, []string{"a", "b"}),
-		"4 preguntas de a":                    notify.GroupTitle("pregunta", 4, []string{"a", "a", "a", "a"}),
-		"4 preguntas de 2 agentes":            notify.GroupTitle("pregunta", 4, []string{"a", "b", "a", "b"}),
-		"5 agentes dicen que están atascados": notify.GroupTitle("agente-atascado", 5, nil),
-		"6 reversiones de lo tuyo":            notify.GroupTitle("reversion", 6, nil),
+		"2 agentes preguntan":                 notify.GroupTitle(context.Background(), "pregunta", 2, []string{"a", "b"}),
+		"4 preguntas de a":                    notify.GroupTitle(context.Background(), "pregunta", 4, []string{"a", "a", "a", "a"}),
+		"4 preguntas de 2 agentes":            notify.GroupTitle(context.Background(), "pregunta", 4, []string{"a", "b", "a", "b"}),
+		"5 agentes dicen que están atascados": notify.GroupTitle(context.Background(), "agente-atascado", 5, nil),
+		"6 reversiones de lo tuyo":            notify.GroupTitle(context.Background(), "reversion", 6, nil),
 	} {
 		if got != want {
 			t.Errorf("%q, quería %q", got, want)
@@ -86,9 +87,29 @@ func TestLoQueNoCabeSeResume(t *testing.T) {
 		rows = append(rows, filaDeAviso("mencion", notify.CatMention, "te mencionaron "+strconv.Itoa(i), ""))
 	}
 	_, body := escribir(rows)
-	for _, want := range []string{"Y 5 más: https://hub.test/para-mirar", "equipo/jig: 5 (te piden algo: 5)"} {
+	for _, want := range []string{"Y 5 más: https://hub.test/avisos", "equipo/jig: 5 (te piden algo: 5)"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("falta %q:\n%s", want, body)
+		}
+	}
+}
+
+// Lo que sobra manda a donde está: preguntas y reportes a Inicio, menciones a Avisos, y mezclado a los dos.
+func TestLoQueNoCabeEnviaADondeEsta(t *testing.T) {
+	resto := func(kinds ...string) string {
+		var rows []store.ListPendingEmailRow
+		for i := range 30 {
+			rows = append(rows, filaDeAviso(kinds[i%len(kinds)], notify.CatMention, "aviso "+strconv.Itoa(i), ""))
+		}
+		_, body := escribir(rows)
+		return body
+	}
+	for want, kinds := range map[string][]string{
+		"Y 5 más: https://hub.test/\n":                           {"reporte"},
+		"Y 5 más: https://hub.test/ · https://hub.test/avisos\n": {"reporte", "mencion"},
+	} {
+		if body := resto(kinds...); !strings.Contains(body, want) {
+			t.Errorf("%v: falta %q:\n%s", kinds, want, body)
 		}
 	}
 }

@@ -2,12 +2,12 @@ package accounts
 
 import (
 	"context"
-	"fmt"
 	"strings"
 	"unicode"
 
 	"jighub/internal/md"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // Nombres que se hacen pasar por jighub, su soporte o su administración. Se compara por palabra, nunca por trozo: «Adminson» o
@@ -58,7 +58,9 @@ func Impersonates(name string) bool {
 }
 
 func impersonationError(name string) error {
-	return &Error{Kind: KindInvalid, Reason: HandleReserved, Msg: fmt.Sprintf("El nombre «%s» parece de jighub, de su soporte o de su administración. Elige otro.", name)}
+	e := errCon1(KindInvalid, textos.OrgHNombreSuplanta, name)
+	e.Reason = HandleReserved
+	return e
 }
 
 // CheckAccountName es CheckVisibleName para el nombre visible nuevo de una persona, un agente o una organización: además no

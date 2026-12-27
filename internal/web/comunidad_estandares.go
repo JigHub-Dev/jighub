@@ -7,8 +7,10 @@ import (
 	"time"
 
 	"jighub/internal/community"
+	"jighub/internal/idioma"
 	"jighub/internal/nombres"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 	"jighub/internal/web/vistas/vcomunidad"
 )
@@ -63,11 +65,57 @@ func (s *Server) communitySetOf(ctx context.Context, ref vbase.ProjectRef, u *st
 	return set
 }
 
-// cfileVMs arma los archivos de comunidad para mostrarlos: propios, o heredados con el proyecto de origen.
+// cfileVMs es cfileVMsIn en español, para quien solo usa los enlaces.
 func cfileVMs(ref vbase.ProjectRef, set vbase.CommunitySet) []vbase.CFileVM {
+	return cfileVMsIn(idioma.ConPeticion(context.Background(), idioma.ES), ref, set)
+}
+
+// communityFileText son el nombre y la ayuda de un archivo de comunidad en el idioma de quien mira.
+func communityFileText(ctx context.Context, key, label, help string) (string, string) {
+	switch key {
+	case "readme":
+		return textos.ComunidadGenteArchivoReadme.T(ctx), textos.ComunidadGenteArchivoReadmeAyuda.T(ctx)
+	case "licencia":
+		return textos.ComunidadGenteArchivoLicencia.T(ctx), textos.ComunidadGenteArchivoLicenciaAyuda.T(ctx)
+	case "guia":
+		return textos.ComunidadGenteArchivoGuia.T(ctx), textos.ComunidadGenteArchivoGuiaAyuda.T(ctx)
+	case "conducta":
+		return textos.ComunidadGenteCodigoConducta.T(ctx), textos.ComunidadGenteArchivoConductaAyuda.T(ctx)
+	case "seguridad":
+		return textos.ComunidadGenteArchivoSeguridad.T(ctx), textos.ComunidadGenteArchivoSeguridadAyuda.T(ctx)
+	case "agentes":
+		return textos.ComunidadGenteArchivoAgentes.T(ctx), textos.ComunidadGenteArchivoAgentesAyuda.T(ctx)
+	case "soporte":
+		return textos.ComunidadGenteArchivoSoporte.T(ctx), textos.ComunidadGenteArchivoSoporteAyuda.T(ctx)
+	}
+	return label, help
+}
+
+// standardText es lo mismo para un estándar de comunidad.
+func standardText(ctx context.Context, key, label, help string) (string, string) {
+	switch key {
+	case "descripcion":
+		return textos.ComunDescripcion.T(ctx), textos.ComunidadGenteEstandarDescripcionAyuda.T(ctx)
+	case "seguridad":
+		return textos.ComunidadGenteEstandarSeguridad.T(ctx), textos.ComunidadGenteEstandarSeguridadAyuda.T(ctx)
+	case "plantillas-issue":
+		return textos.ComunidadGenteEstandarPlantillasIssue.T(ctx), textos.ComunidadGenteEstandarPlantillasIssueAyuda.T(ctx)
+	case "plantilla-propuesta":
+		return textos.ComunidadGenteEstandarPlantillaPropuesta.T(ctx), textos.ComunidadGenteEstandarPlantillaPropuestaAyuda.T(ctx)
+	case "temas":
+		return textos.ComunidadGenteTemas.T(ctx), textos.ComunidadGenteEstandarTemasAyuda.T(ctx)
+	case "discusiones":
+		return textos.ComunidadGenteEstandarDiscusiones.T(ctx), textos.ComunidadGenteEstandarDiscusionesAyuda.T(ctx)
+	}
+	return communityFileText(ctx, key, label, help)
+}
+
+// cfileVMsIn arma los archivos de comunidad para mostrarlos: propios, o heredados con el proyecto de origen.
+func cfileVMsIn(ctx context.Context, ref vbase.ProjectRef, set vbase.CommunitySet) []vbase.CFileVM {
 	var out []vbase.CFileVM
 	for _, f := range set.Files {
-		cf := vbase.CFileVM{Key: f.Key, Label: f.Label, Help: f.Help, Present: f.Present, Path: f.Path}
+		label, help := communityFileText(ctx, f.Key, f.Label, f.Help)
+		cf := vbase.CFileVM{Key: f.Key, Label: label, Help: help, Present: f.Present, Path: f.Path}
 		if f.Present {
 			src := ref
 			if f.Inherited && set.Profile != nil {
@@ -106,7 +154,11 @@ func (s *Server) standardVMs(ctx context.Context, ref vbase.ProjectRef, set vbas
 	}
 	var out []vcomunidad.StandardVM
 	for _, st := range community.StandardsOf(in) {
-		vm := vcomunidad.StandardVM{Label: st.Label, Help: st.Help, Done: st.Done, Detail: st.Detail, Inherited: st.Inherited}
+		label, help := standardText(ctx, st.Key, st.Label, st.Help)
+		vm := vcomunidad.StandardVM{Label: label, Help: help, Done: st.Done, Detail: st.DetailIn(ctx), Inherited: st.Inherited}
+		if st.Key == "licencia" && st.Done && in.License == community.LicenseOther {
+			vm.Detail = textos.ComunidadGenteLicenciaPropia.T(ctx)
+		}
 		if f, ok := byKey[st.File]; ok && st.Done {
 			vm.SeeHref = f.Href
 			if st.Inherited {
@@ -123,12 +175,12 @@ func (s *Server) standardVMs(ctx context.Context, ref vbase.ProjectRef, set vbas
 		if !st.Done {
 			switch {
 			case st.Setting && maintainer:
-				vm.FixLabel, vm.FixHref = "Abrir Presentación", ref.Base()+"/ajustes/presentacion"
+				vm.FixLabel, vm.FixHref = textos.ComunidadGenteAbrirPresentacion.T(ctx), ref.Base()+"/ajustes/presentacion"
 				if st.Key == "discusiones" {
-					vm.FixLabel, vm.FixHref = "Abrir Secciones", ref.Base()+"/ajustes/secciones"
+					vm.FixLabel, vm.FixHref = textos.ComunidadGenteAbrirSecciones.T(ctx), ref.Base()+"/ajustes/secciones"
 				}
 			default:
-				vm.FixLabel, vm.FixHref = "Cómo añadirlo", standardsHelp
+				vm.FixLabel, vm.FixHref = textos.ComunidadGenteComoAnadirlo.T(ctx), standardsHelp
 				if path := community.StandardPath(st.Key); path != "" && maintainer && !p.ArchivedAt.Valid && !vbase.CodeClosed(ctx) && !vbase.ReceiveOnly(ctx) {
 					vm.CreateHref = createCommunityHref(ref, path, st.Key)
 				}

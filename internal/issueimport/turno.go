@@ -13,6 +13,8 @@ import (
 
 	"github.com/google/uuid"
 
+	"jighub/internal/idioma"
+	"jighub/internal/textos"
 	"jighub/internal/tope"
 )
 
@@ -143,8 +145,10 @@ func (l *lease) hold(ctx context.Context) error {
 // busyError es quedarse sin memoria a mitad: para todo como ErrBudget, sin guardar nada a medias.
 type busyError struct{}
 
-func (*busyError) Error() string   { return "el servidor está ocupado con otros trabajos grandes" }
+func (*busyError) Error() string   { return textos.IssuesIImpOcupado.En(idioma.ES) }
 func (*busyError) Unwrap() []error { return []error{ErrBudget, &tope.MemoryError{}} }
+
+func (*busyError) Mensaje(ctx context.Context) string { return textos.IssuesIImpOcupado.T(ctx) }
 
 func (l *lease) drop() {
 	if l == nil {

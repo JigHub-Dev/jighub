@@ -1,7 +1,9 @@
 package ui
 
 import (
+	"jighub/internal/idioma"
 	"jighub/internal/marca"
+	"jighub/internal/textos"
 	"jighub/internal/web/static"
 )
 
@@ -19,12 +21,12 @@ templ Header(p ShellProps) {
 templ visitorHeader(p ShellProps) {
 	<header class="cab">
 		<div class="cab-fila">
-			<a class="marca" href={ templ.SafeURL(RutaInicio) } aria-label="jighub, inicio">
+			<a class="marca" href={ templ.SafeURL(RutaInicio) } aria-label={ textos.BarraMarca.T(ctx) }>
 				@Dibujo(marca.Logo, "logo", 27.6, "")
 			</a>
 			<div class="cab-der">
-				<a class="btn btn-pequeno btn-fantasma" href="/ayuda">Documentación</a>
-				<a class="btn btn-pequeno" href={ templ.SafeURL(RutaEntrar) } hx-boost="false">Entrar</a>
+				<a class="btn btn-pequeno btn-fantasma" href="/ayuda">{ textos.ComunDocumentacion.T(ctx) }</a>
+				<a class="btn btn-pequeno" href={ templ.SafeURL(RutaEntrar) } hx-boost="false">{ textos.ComunEntrar.T(ctx) }</a>
 				@accountMenu(p)
 			</div>
 		</div>
@@ -35,28 +37,28 @@ templ appHeader(p ShellProps) {
 	{{ cur := currentNav(p) }}
 	<header class="cab">
 		<div class="cab-fila">
-			<a class="marca" href={ templ.SafeURL(RutaInicio) } aria-label="jighub, inicio">
+			<a class="marca" href={ templ.SafeURL(RutaInicio) } aria-label={ textos.BarraMarca.T(ctx) }>
 				@Dibujo(marca.Logo, "logo logo-ancho", 27.6, "")
 				@Dibujo(marca.Simbolo, "logo-corto", 24, "")
 			</a>
 			@route(p, cur)
 			<div class="cab-der">
-				<button type="button" class="paleta-boton" data-paleta aria-keyshortcuts="Meta+K Control+K" title="Buscar o saltar ( ⌘K )">
+				<button type="button" class="paleta-boton" data-paleta aria-keyshortcuts="Meta+K Control+K" title={ textos.BarraBuscarTitulo.T(ctx) }>
 					@Icon("search")
-					<span>Buscar o saltar…</span>
+					<span>{ textos.BarraBuscarBoton.T(ctx) }</span>
 					<kbd>⌘K</kbd>
 				</button>
-				<div data-island="paleta" data-perezosa data-proyecto={ paletteProject(p) } data-usuario={ paletteUser(p) } data-buscar={ paletteSearch(p) } data-destinos={ destinations(p) } data-iconos={ static.URL("iconos.svg") }></div>
+				<div data-island="paleta" data-perezosa data-proyecto={ paletteProject(p) } data-usuario={ paletteUser(p) } data-buscar={ paletteSearch(p) } data-destinos={ destinations(ctx, p) } data-iconos={ static.URL("iconos.svg") }></div>
 				if p.User != nil {
-					<a class="cab-mirar" href="/para-mirar" { actual(p.Active == "para-mirar" && p.Project != nil)... }>
-						@Icon("eye")
-						<span class="cab-mirar-t">Para mirar</span>
-						@Counter("parami", Tally(p.Inbox), "pendientes")
+					<a class="cab-mirar" href="/avisos" { actual(p.Active == "avisos" && p.Project != nil)... }>
+						@Icon("bell")
+						<span class="cab-mirar-t">{ textos.BarraAvisos.T(ctx) }</span>
+						@Counter("parami", Tally(p.Inbox), textos.BarraPendientes.T(ctx))
 					</a>
 				} else if !p.SesionSinLeer {
-					<a class="btn btn-pequeno" href={ templ.SafeURL(RutaEntrar) } hx-boost="false">Entrar</a>
+					<a class="btn btn-pequeno" href={ templ.SafeURL(RutaEntrar) } hx-boost="false">{ textos.ComunEntrar.T(ctx) }</a>
 				}
-				<button type="button" class="boton-icono cab-atajos" data-ayuda aria-label="Atajos de teclado" title="Atajos de teclado ( ? )">
+				<button type="button" class="boton-icono cab-atajos" data-ayuda aria-label={ textos.BarraAtajos.T(ctx) } title={ textos.BarraAtajosTitulo.T(ctx) }>
 					@Icon("keyboard")
 				</button>
 				@accountMenu(p)
@@ -66,12 +68,12 @@ templ appHeader(p ShellProps) {
 		if p.Project != nil {
 			for _, s := range p.Project.Sections {
 				if s.Key == cur.section && len(s.Sub) > 0 {
-					<nav class="cab-sub" aria-label={ "Apartados de " + s.Label } data-tira>
+					<nav class="cab-sub" aria-label={ textos.BarraApartados.T(ctx, s.Label.T(ctx)) } data-tira>
 						<ul class="cab-marco">
 							for _, it := range s.Sub {
 								<li>
 									<a class="subtab" href={ templ.SafeURL(it.Href) } { currentAttrs(it.Key == cur.sub, cur.subValue)... }>
-										<span data-t={ it.Label }>{ it.Label }</span>
+										<span data-t={ it.Label.T(ctx) }>{ it.Label.T(ctx) }</span>
 										if it.Key == "pruebas" {
 											@Counter("verde", p.Project.Data["verde"], "")
 										} else if it.Key == "tronco" {
@@ -84,12 +86,12 @@ templ appHeader(p ShellProps) {
 					</nav>
 					for _, it := range s.Sub {
 						if it.Key == cur.sub && len(it.Items) > 0 {
-							<nav class="cab-sub cab-tercer" aria-label={ "Apartados de " + it.Label } data-tira>
+							<nav class="cab-sub cab-tercer" aria-label={ textos.BarraApartados.T(ctx, it.Label.T(ctx)) } data-tira>
 								<ul class="cab-marco">
 									for _, leaf := range it.Items {
 										<li>
 											<a class="subtab" href={ templ.SafeURL(leaf.Href) } { currentAttrs(leaf.Key == cur.leaf, pageOr(cur))... }>
-												<span data-t={ leaf.Label }>{ leaf.Label }</span>
+												<span data-t={ leaf.Label.T(ctx) }>{ leaf.Label.T(ctx) }</span>
 											</a>
 										</li>
 									}
@@ -108,7 +110,7 @@ templ appHeader(p ShellProps) {
 				</span>
 			}
 		} else if p.User != nil {
-			<div hidden hx-get="/para-mirar/contadores" hx-trigger="jighub:vivo from:document" hx-swap="none transition:false"></div>
+			<div hidden hx-get="/avisos/contadores" hx-trigger="jighub:vivo from:document" hx-swap="none transition:false"></div>
 		}
 	</header>
 }
@@ -126,8 +128,9 @@ templ Counter(id, value, says string) {
 }
 
 // CounterSwap es Counter fuera de banda: la respuesta del refresco en vivo.
+// Con «morph» el refresco entero es un solo htmx:afterSettle; con «true» hay uno por cifra y los oyentes de página se repiten.
 templ CounterSwap(id, value, says string) {
-	<span id={ "nc-" + id } class={ "cifra", templ.KV("cifra-verde", id == "verde") } hx-swap-oob="true">
+	<span id={ "nc-" + id } class={ "cifra", templ.KV("cifra-verde", id == "verde") } hx-swap-oob="morph">
 		if value != "" {
 			{ value }
 			if says != "" {
@@ -139,7 +142,7 @@ templ CounterSwap(id, value, says string) {
 
 // route es la ruta de arriba: quién / proyecto (con selector) y lo que las pestañas no dicen.
 templ route(p ShellProps, cur navCurrent) {
-	<nav class="migas" aria-label="Ubicación">
+	<nav class="migas" aria-label={ textos.BarraUbicacion.T(ctx) }>
 		<ol>
 			if p.Project != nil {
 				<li class="miga-org"><a href={ templ.SafeURL("/" + p.Project.OwnerRef) }>{ p.Project.Owner }</a></li>
@@ -170,21 +173,21 @@ templ switcher(p ShellProps, current string) {
 	<details class="menu-mas cab-menu cab-conmutador">
 		if current == "" {
 			<summary class="conm-boton conm-vacio">
-				<span>Elegir proyecto</span>
+				<span>{ textos.BarraElegirProyecto.T(ctx) }</span>
 				@Icon("chevrons-up-down")
 			</summary>
 		} else {
-			<summary class="conm-boton" aria-label={ "Cambiar de proyecto, ahora " + current }>
+			<summary class="conm-boton" aria-label={ textos.BarraCambiarProyecto.T(ctx, current) }>
 				@Icon("chevrons-up-down")
 			</summary>
 		}
 		<div class="menu-mas-cuerpo conm-cuerpo">
-			<label class="sr" for="conm-filtro">Buscar proyecto</label>
-			<input id="conm-filtro" type="search" class="entrada" name="q" placeholder="Buscar proyecto" autocomplete="off" spellcheck="false" hx-get="/proyectos/conmutador" hx-trigger="input changed delay:250ms" hx-target="next .conm-lista" hx-swap="innerHTML" hx-sync="this:replace"/>
+			<label class="sr" for="conm-filtro">{ textos.BarraBuscarProyecto.T(ctx) }</label>
+			<input id="conm-filtro" type="search" class="entrada" name="q" placeholder={ textos.BarraBuscarProyecto.T(ctx) } autocomplete="off" spellcheck="false" hx-get="/proyectos/conmutador" hx-trigger="input changed delay:250ms" hx-target="next .conm-lista" hx-swap="innerHTML" hx-sync="this:replace"/>
 			<div class="conm-lista" hx-get="/proyectos/conmutador" hx-include="#conm-filtro" hx-trigger="toggle from:closest details" hx-target="this" hx-swap="innerHTML" hx-disinherit="hx-include hx-target">
-				<p class="conm-nota">Cargando proyectos…</p>
+				<p class="conm-nota">{ textos.BarraCargandoProyectos.T(ctx) }</p>
 			</div>
-			<p class="conm-titulo">Navegar</p>
+			<p class="conm-titulo">{ textos.BarraNavegar.T(ctx) }</p>
 			for _, it := range p.ofrece(ExploreNav()) {
 				@menuItem(it, "")
 			}
@@ -195,9 +198,9 @@ templ switcher(p ShellProps, current string) {
 templ menuItem(it NavItem, active string) {
 	<a class="cab-op" href={ templ.SafeURL(it.Href) } { actual(it.Key == active)... }>
 		@Icon(it.Icon)
-		<span>{ it.Label }</span>
+		<span>{ it.Label.T(ctx) }</span>
 		if it.Badge != "" {
-			<span class="cifra">{ it.Badge }<span class="sr">{ " pendientes" }</span></span>
+			<span class="cifra">{ it.Badge }<span class="sr">{ " " + textos.BarraPendientes.T(ctx) }</span></span>
 		}
 	</a>
 }
@@ -207,10 +210,10 @@ templ accountMenu(p ShellProps) {
 		<summary
 			class="cab-cuenta-boton"
 			if p.User != nil {
-				aria-label={ accountLabel(p) }
+				aria-label={ accountLabel(ctx, p) }
 				title={ p.User.Name }
 			} else {
-				aria-label="Ayuda y tema"
+				aria-label={ textos.BarraMenuVisitante.T(ctx) }
 			}
 		>
 			if p.User != nil {
@@ -227,7 +230,7 @@ templ accountMenu(p ShellProps) {
 		<div class="menu-mas-cuerpo">
 			if p.User != nil {
 				<p class="conm-titulo">{ p.User.Name }</p>
-				@menuItem(NavItem{Label: "Tu perfil", Icon: "users", Href: "/u/" + p.User.Handle}, "")
+				@menuItem(NavItem{Label: textos.BarraTuPerfil, Icon: "users", Href: "/u/" + p.User.Handle}, "")
 				for _, it := range PersonalNav() {
 					@menuItem(it, p.Active)
 				}
@@ -240,6 +243,7 @@ templ accountMenu(p ShellProps) {
 			}
 			<hr/>
 			@ThemeSwitch()
+			@SelectorIdioma()
 			if p.User != nil {
 				<form method="post" action={ templ.SafeURL(RutaSalir) } hx-boost="false">
 					if p.User.CSRF != "" {
@@ -247,7 +251,7 @@ templ accountMenu(p ShellProps) {
 					}
 					<button type="submit" class="cab-op">
 						@Icon("log-out")
-						<span>Salir</span>
+						<span>{ textos.ComunSalir.T(ctx) }</span>
 					</button>
 				</form>
 			}
@@ -257,25 +261,25 @@ templ accountMenu(p ShellProps) {
 
 templ tabs(p ShellProps, cur navCurrent) {
 	if p.Project != nil {
-		<nav class="cab-tabs" aria-label={ "Secciones de " + p.Project.Name } data-tira>
+		<nav class="cab-tabs" aria-label={ textos.BarraSecciones.T(ctx, p.Project.Name) } data-tira>
 			<div class="cab-marco">
 				<ul>
 					for _, s := range p.Project.Sections {
 						<li>
 							<a class="pestana" href={ templ.SafeURL(s.Href) } { currentAttrs(s.Key == cur.section, cur.secValue)... }>
-								<span data-t={ s.Label }>{ s.Label }</span>
+								<span data-t={ s.Label.T(ctx) }>{ s.Label.T(ctx) }</span>
 								switch s.Key {
 									case "tronco":
-										@Counter("tronco", p.Project.Data["tronco"], "es la punta")
+										@Counter("tronco", p.Project.Data["tronco"], textos.BarraEsLaPunta.T(ctx))
 									case "issues":
-										@Counter("issues", p.Project.Data["issues"], "abiertos")
+										@Counter("issues", p.Project.Data["issues"], textos.BarraAbiertos.T(ctx))
 									case "propuestas":
-										@Counter("propuestas", p.Project.Data["propuestas"], "abiertas")
+										@Counter("propuestas", p.Project.Data["propuestas"], textos.BarraAbiertas.T(ctx))
 									case "enjambre":
-										@Counter("enjambre", p.Project.Data["enjambre"], "agentes trabajando")
+										@Counter("enjambre", p.Project.Data["enjambre"], textos.BarraAgentesTrabajando.T(ctx))
 								}
 								if s.Badge != "" {
-									<span class="cifra cifra-aviso">{ s.Badge }<span class="sr">{ " por moderar" }</span></span>
+									<span class="cifra cifra-aviso">{ s.Badge }<span class="sr">{ " " + textos.BarraPorModerar.T(ctx) }</span></span>
 								}
 							</a>
 						</li>
@@ -284,14 +288,14 @@ templ tabs(p ShellProps, cur navCurrent) {
 				if p.Project.Settings {
 					<ul class="cab-fin">
 						<li>
-							<a class="pestana" href={ templ.SafeURL(p.Project.Base + "/ajustes") } { currentAttrs(cur.section == "ajustes", cur.secValue)... }><span data-t="Ajustes">Ajustes</span></a>
+							<a class="pestana" href={ templ.SafeURL(p.Project.Base + "/ajustes") } { currentAttrs(cur.section == "ajustes", cur.secValue)... }><span data-t={ textos.ComunAjustes.T(ctx) }>{ textos.ComunAjustes.T(ctx) }</span></a>
 						</li>
 					</ul>
 				}
 			</div>
 		</nav>
 	} else {
-		<nav class="cab-tabs" aria-label="Tu espacio" data-tira>
+		<nav class="cab-tabs" aria-label={ textos.BarraTuEspacio.T(ctx) } data-tira>
 			<div class="cab-marco">
 				<ul>
 					if p.User != nil {
@@ -312,6 +316,16 @@ templ tabs(p ShellProps, cur navCurrent) {
 
 templ personalTab(it NavItem, active, value string) {
 	<li>
-		<a class="pestana" href={ templ.SafeURL(it.Href) } { currentAttrs(it.Key == active, value)... }><span data-t={ it.Label }>{ it.Label }</span></a>
+		<a class="pestana" href={ templ.SafeURL(it.Href) } { currentAttrs(it.Key == active, value)... }><span data-t={ it.Label.T(ctx) }>{ it.Label.T(ctx) }</span></a>
 	</li>
+}
+
+// SelectorIdioma deja elegir inglés o español. Es un formulario de carga completa: htmx solo cambia el <body> y el idioma de la
+// página va en <html lang>.
+templ SelectorIdioma() {
+	<form method="post" action="/idioma" hx-boost="false" class="tema-modo" role="group" aria-label={ textos.BarraIdioma.T(ctx) }>
+		for _, l := range lenguas {
+			<button type="submit" name="idioma" value={ string(l.lengua) } lang={ string(l.lengua) } aria-current={ pulsado(idioma.Actual(ctx) == l.lengua) }>{ l.nombre }</button>
+		}
+	</form>
 }

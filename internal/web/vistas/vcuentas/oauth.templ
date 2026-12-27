@@ -1,11 +1,22 @@
 package vcuentas
 
 import (
-	"strconv"
+	"context"
+	"time"
 
+	"jighub/internal/idioma"
+	"jighub/internal/textos"
 	"jighub/internal/web/ui"
 	"jighub/internal/web/vistas/vbase"
 )
+
+// cuentasOauthDia es vbase.Fecha en el idioma de ctx.
+func cuentasOauthDia(ctx context.Context, t time.Time) string {
+	if t.IsZero() {
+		return "—"
+	}
+	return idioma.Dia(ctx, t.Local())
+}
 
 // ---------- Logo de una aplicación ----------
 
@@ -25,21 +36,21 @@ templ ConsentPage(vm ConsentVM) {
 			<header class="consent-cab">
 				@appLogo(vm.App.Name, vm.App.ClientID, len(vm.App.Logo) > 0, true)
 				<div>
-					<h1>Autorizar «{ vm.App.Name }»</h1>
+					<h1>{ textos.CuentasOauthAutorizarTitulo.T(ctx, vm.App.Name) }</h1>
 					if vm.App.Dynamic {
 						<p>
-							@ui.PillIcon("aviso", "triangle-alert", "Sin verificar")
+							@ui.PillIcon("aviso", "triangle-alert", textos.CuentasOauthSinVerificar.T(ctx))
 						</p>
 					} else if vm.Third {
 						<p>
-							@ui.PillIcon("aviso", "triangle-alert", "No es de jighub")
+							@ui.PillIcon("aviso", "triangle-alert", textos.CuentasOauthNoEsDeJighub.T(ctx))
 						</p>
 					}
 					<p>
 						if vm.Owner != "" {
 							{ vm.Owner }.
 						}
-						Quiere actuar con tu cuenta <span class="mono">{ "@" + vm.Handle }</span>.
+						{ textos.CuentasOauthQuiereActuar.T(ctx) } <span class="mono">{ "@" + vm.Handle }</span>.
 					</p>
 					if vm.App.Description != "" {
 						<p class="mut">{ vm.App.Description }</p>
@@ -48,72 +59,72 @@ templ ConsentPage(vm ConsentVM) {
 			</header>
 			@vbase.ReportLink("/oauth/apps/" + vm.App.ClientID)
 			if vm.Limit > 0 {
-				@ui.Flash("info", "La tienes instalada solo para "+vbase.Plural(vm.Limit, "proyecto", "proyectos")+": marques lo que marques aquí, no saldrá de ahí.")
+				@ui.Flash("info", textos.CuentasOauthInstaladaSoloPara.T(ctx, vm.Limit))
 			}
 			if vm.App.Dynamic {
-				@ui.Flash("aviso", "Esta aplicación se registró sola y nadie la verificó. Autorízala solo si acabas de abrirla tú.")
+				@ui.Flash("aviso", textos.CuentasOauthAvisoSeRegistro.T(ctx))
 			} else if vm.Third {
-				@ui.Flash("aviso", "Esta aplicación no es de jighub ni de quien administra esta instalación. Autorízala solo si conoces a quien la hizo.")
+				@ui.Flash("aviso", textos.CuentasOauthAvisoDeTerceros.T(ctx))
 			}
 			<form class="form consent-form" method="post" action="/oauth/authorize" hx-boost="false" novalidate>
 				for k, v := range vm.Hidden {
 					<input type="hidden" name={ k } value={ v }/>
 				}
 				<section class="seccion" aria-labelledby="consent-permisos-t">
-					<h2 id="consent-permisos-t">Lo que podrá hacer</h2>
+					<h2 id="consent-permisos-t">{ textos.CuentasOauthLoQuePodra.T(ctx) }</h2>
 					<ul class="consent-permisos" role="list">
 						for _, sc := range vm.Scopes {
 							<li>
-								<span>{ sc.Label }</span>
+								<span>{ sc.Name(ctx) }</span>
 								if sc.Risk {
-									@ui.PillIcon("aviso", "triangle-alert", "Cambia cosas")
+									@ui.PillIcon("aviso", "triangle-alert", textos.CuentasOauthCambiaCosas.T(ctx))
 								}
 							</li>
 						}
 					</ul>
 					if len(vm.Extras) > 0 {
 						<fieldset class="opciones consent-lista">
-							<legend>Además puedes dejarle (nada viene marcado)</legend>
+							<legend>{ textos.CuentasOauthAdemasPuedes.T(ctx) }</legend>
 							<div class="opciones-lista">
 								for _, sc := range vm.Extras {
 									<label class="opcion">
 										<input type="checkbox" name="extra" value={ sc.Scope } checked?={ vm.Marked[sc.Scope] }/>
 										<span>
-											{ sc.Label }
+											{ sc.Name(ctx) }
 											if sc.Risk {
-												@ui.PillIcon("aviso", "triangle-alert", "Cambia cosas")
+												@ui.PillIcon("aviso", "triangle-alert", textos.CuentasOauthCambiaCosas.T(ctx))
 											}
 										</span>
 									</label>
 								}
 							</div>
 						</fieldset>
-						<p class="campo-ayuda">En las organizaciones que aprueban sus aplicaciones, vale solo lo de la lista de arriba.</p>
+						<p class="campo-ayuda">{ textos.CuentasOauthSoloLaListaDeAntes.T(ctx) }</p>
 					}
-					<p class="mut">Nunca podrá más que tú: si pierdes un permiso en un proyecto, la aplicación lo pierde con él.</p>
+					<p class="mut">{ textos.CuentasOauthNuncaMasQueTu.T(ctx) }</p>
 				</section>
 				<section class="seccion" aria-labelledby="consent-alcance-t">
-					<h2 id="consent-alcance-t">A qué podrá llegar</h2>
+					<h2 id="consent-alcance-t">{ textos.CuentasOauthAQuePodraLlegar.T(ctx) }</h2>
 					<fieldset class="opciones">
-						<legend>Alcance</legend>
+						<legend>{ textos.CuentasOauthAlcance.T(ctx) }</legend>
 						<label class="opcion">
 							<input type="radio" name="alcance" value="todo" checked?={ !vm.Some }/>
-							<span>Todo a lo que tengo acceso<small>Sigue las altas y bajas de tus accesos.</small></span>
+							<span>{ textos.CuentasOauthTodoLoMio.T(ctx) }<small>{ textos.CuentasOauthSigueAltasYBajas.T(ctx) }</small></span>
 						</label>
 						<label class="opcion">
 							<input type="radio" name="alcance" value="algunos" checked?={ vm.Some }/>
-							<span>Solo lo que marque aquí</span>
+							<span>{ textos.CuentasOauthSoloLoMarcado.T(ctx) }</span>
 						</label>
 					</fieldset>
 					if vm.First {
-						<p class="campo-ayuda">«Todo» no viene marcado porque todavía no tienes proyectos: alcanza también los de organizaciones que te den después. Elígelo si es lo que quieres. Si esperabas ver proyectos, pide acceso a quien los administra. { vbase.OtherAccount }</p>
+						<p class="campo-ayuda">{ textos.CuentasOauthTodoSinMarcar.T(ctx) } { vbase.OtherAccountIn(ctx) }</p>
 					}
 					if len(vm.Blocked) > 0 {
-						<p class="campo-ayuda aviso-bloque">En { vbase.JoinList(vm.Blocked) } no tendrá acceso hasta que un dueño la apruebe: esa organización exige aprobar las aplicaciones de terceros.</p>
+						<p class="campo-ayuda aviso-bloque">{ textos.CuentasOauthSinAccesoHasta.T(ctx, vbase.JoinList(vm.Blocked)) }</p>
 					}
 					if len(vm.Orgs) > 0 {
 						<fieldset class="opciones consent-lista">
-							<legend>Organizaciones enteras</legend>
+							<legend>{ textos.CuentasOauthOrgsEnteras.T(ctx) }</legend>
 							<div class="opciones-lista">
 								for _, o := range vm.Orgs {
 									<label class="opcion">
@@ -121,7 +132,7 @@ templ ConsentPage(vm ConsentVM) {
 										<span>
 											{ o.Name }
 											if o.Blocked {
-												<small>Un dueño tiene que aprobar esta aplicación primero.</small>
+												<small>{ textos.CuentasOauthDuenoPrimero.T(ctx) }</small>
 											}
 										</span>
 									</label>
@@ -131,7 +142,7 @@ templ ConsentPage(vm ConsentVM) {
 					}
 					if len(vm.Projects) > 0 {
 						<fieldset class="opciones consent-lista">
-							<legend>Proyectos sueltos</legend>
+							<legend>{ textos.CuentasOauthProyectosSueltos.T(ctx) }</legend>
 							<div class="opciones-lista">
 								for _, p := range vm.Projects {
 									<label class="opcion">
@@ -144,10 +155,10 @@ templ ConsentPage(vm ConsentVM) {
 					}
 				</section>
 				@ssoPendingNote(vm.SSOOrgs, true)
-				<p class="mut">Al autorizar volverás a <span class="mono">{ vm.ReturnTo }</span>. Puedes retirar el acceso cuando quieras en Ajustes → Aplicaciones instaladas.</p>
+				<p class="mut">{ textos.CuentasOauthVolverasA.T(ctx) } <span class="mono">{ vm.ReturnTo }</span>. { textos.CuentasOauthPuedesRetirar.T(ctx) }</p>
 				<div class="form-acciones">
-					@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Autorizar a " + vm.App.Name, Type: "submit", Attrs: templ.Attributes{"name": "decision", "value": "allow"}})
-					@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Cancelar", Type: "submit", Attrs: templ.Attributes{"name": "decision", "value": "deny"}})
+					@ui.Button(ui.ButtonProps{Variant: "primario", Label: textos.CuentasOauthAutorizarA.T(ctx, vm.App.Name), Type: "submit", Attrs: templ.Attributes{"name": "decision", "value": "allow"}})
+					@ui.Button(ui.ButtonProps{Variant: "secundario", Label: textos.ComunCancelar.T(ctx), Type: "submit", Attrs: templ.Attributes{"name": "decision", "value": "deny"}})
 				</div>
 			</form>
 			if len(vm.Blocked) > 0 {
@@ -160,8 +171,8 @@ templ ConsentPage(vm ConsentVM) {
 // Va fuera del formulario de consentimiento: cada solicitud es su propio envío.
 templ consentRequests(vm ConsentVM) {
 	<section class="seccion" aria-labelledby="consent-pedir-t">
-		<h2 id="consent-pedir-t">Pedir aprobación</h2>
-		<p class="mut">Un dueño decide si la aplicación puede tocar lo de su organización. Mientras tanto puedes autorizarla para lo demás.</p>
+		<h2 id="consent-pedir-t">{ textos.CuentasOauthPedirAprobacion.T(ctx) }</h2>
+		<p class="mut">{ textos.CuentasOauthDuenoDecide.T(ctx) }</p>
 		<ul class="filas" role="list">
 			for _, o := range vm.Orgs {
 				if o.Blocked {
@@ -169,14 +180,14 @@ templ consentRequests(vm ConsentVM) {
 						<div class="fila-id"><b>{ o.Name }</b></div>
 						<div class="fila-acciones">
 							if vm.Requested[o.ID] {
-								<span class="mut">Ya la pediste</span>
+								<span class="mut">{ textos.CuentasOauthYaLaPediste.T(ctx) }</span>
 							} else {
 								<form method="post" action="/oauth/authorize/solicitar" hx-boost="false">
 									for k, v := range vm.Hidden {
 										<input type="hidden" name={ k } value={ v }/>
 									}
 									<input type="hidden" name="organizacion" value={ o.ID.String() }/>
-									@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Pedir aprobación", Small: true, Type: "submit", Attrs: templ.Attributes{"aria-label": "Pedir aprobación a " + o.Name}})
+									@ui.Button(ui.ButtonProps{Variant: "secundario", Label: textos.CuentasOauthPedirAprobacion.T(ctx), Small: true, Type: "submit", Attrs: templ.Attributes{"aria-label": textos.CuentasOauthPedirAprobacionA.T(ctx, o.Name)}})
 								</form>
 							}
 						</div>
@@ -194,25 +205,25 @@ templ OauthGrantsPage(vm OAuthGrantsVM) {
 		<div class="pagina">
 			<header class="pagina-cab">
 				<div>
-					<h1>Aplicaciones instaladas</h1>
-					<p>Lo que instalaste y lo que actúa con tu cuenta. Quitar o retirar el acceso corta sus tokens al instante. <a href="/ajustes/tokens/uso">Cuántas peticiones hizo cada una</a>.</p>
+					<h1>{ textos.CuentasOauthInstaladas.T(ctx) }</h1>
+					<p>{ textos.CuentasOauthInstaladasIntro.T(ctx) } <a href="/ajustes/tokens/uso">{ textos.CuentasOauthCuantasPeticiones.T(ctx) }</a>.</p>
 				</div>
 				<div class="pagina-acciones">
-					@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Ver el directorio", Href: "/aplicaciones"})
+					@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: textos.CuentasOauthVerDirectorio.T(ctx), Href: "/aplicaciones"})
 				</div>
 			</header>
 			@vbase.SettingsTabs("aplicaciones")
 			if len(vm.Installed) > 0 {
 				<section class="seccion" aria-labelledby="inst-t">
-					<h2 id="inst-t">Instaladas en tu cuenta</h2>
+					<h2 id="inst-t">{ textos.CuentasOauthEnTuCuenta.T(ctx) }</h2>
 					@installedList(vm.Installed, "/ajustes/aplicaciones/instaladas", false)
 				</section>
 				<div class="seccion">
-					<h2>Con acceso a tu cuenta</h2>
+					<h2>{ textos.CuentasOauthConAccesoATi.T(ctx) }</h2>
 				</div>
 			}
 			if len(vm.Rows) == 0 {
-				@ui.EmptyState("Ninguna aplicación usa tu cuenta", "Cuando autorices una, aparece aquí con lo que puede hacer y hasta dónde llega.", nil)
+				@ui.EmptyState(textos.CuentasOauthNingunaUsa.T(ctx), textos.CuentasOauthCuandoAutorices.T(ctx), nil)
 			} else {
 				<ul class="filas" role="list">
 					for _, g := range vm.Rows {
@@ -222,7 +233,7 @@ templ OauthGrantsPage(vm OAuthGrantsVM) {
 								<div>
 									<b>{ g.Name }</b>
 									if g.Third {
-										@ui.PillIcon("aviso", "triangle-alert", "No es de jighub")
+										@ui.PillIcon("aviso", "triangle-alert", textos.CuentasOauthNoEsDeJighub.T(ctx))
 									}
 									if g.Owner != "" {
 										<small>{ g.Owner }</small>
@@ -232,25 +243,25 @@ templ OauthGrantsPage(vm OAuthGrantsVM) {
 											if i > 0 {
 												{ " · " }
 											}
-											{ sc.Label }
+											{ sc.Name(ctx) }
 										}
 									</small>
 									<small>{ g.Reach }</small>
 								</div>
 							</div>
 							<div class="fila-datos">
-								<span>Autorizada { vbase.Fecha(g.Created) }</span>
+								<span>{ textos.CuentasOauthAutorizadaEl.T(ctx, cuentasOauthDia(ctx, g.Created)) }</span>
 								<span>
 									if g.LastUsed.IsZero() {
-										Sin usar
+										{ textos.CuentasOauthSinUsar.T(ctx) }
 									} else {
-										Usada @ui.TimeEl(g.LastUsed)
+										{ textos.CuentasOauthUsada.T(ctx) } @ui.TimeEl(g.LastUsed)
 									}
 								</span>
 							</div>
 							<div class="fila-acciones">
 								<form method="post" action={ templ.SafeURL("/ajustes/aplicaciones/" + g.ID.String() + "/retirar") }>
-									@ui.Button(ui.ButtonProps{Variant: "fantasma", Label: "Retirar acceso", Small: true, Type: "submit", Attrs: templ.Attributes{"aria-label": "Retirar el acceso de " + g.Name}})
+									@ui.Button(ui.ButtonProps{Variant: "fantasma", Label: textos.CuentasOauthRetirarAcceso.T(ctx), Small: true, Type: "submit", Attrs: templ.Attributes{"aria-label": textos.CuentasOauthRetirarAccesoDe.T(ctx, g.Name)}})
 								</form>
 							</div>
 						</li>
@@ -264,26 +275,25 @@ templ OauthGrantsPage(vm OAuthGrantsVM) {
 // ---------- Formulario de una aplicación (se usa al crear y al editar) ----------
 
 templ appFormFields(id string, f OAuthAppForm, scopes []OAuthScopeOpt, creating bool) {
-	@ui.TextInput(ui.FieldProps{ID: id + "-nombre", Name: "nombre", Label: "Nombre", Value: f.Name, Required: true, Placeholder: "Mi panel de revisión", Hint: "Es lo que verá la gente al autorizarla."})
-	@ui.TextArea(ui.FieldProps{ID: id + "-desc", Name: "descripcion", Label: "Descripción", Value: f.Description, Optional: true, Rows: 2, Hint: "Una o dos frases, hasta 280 caracteres."})
-	@ui.TextInput(ui.FieldProps{ID: id + "-pagina", Name: "pagina", Label: "Página de la aplicación", Type: "url", Value: f.Homepage, Optional: true, Placeholder: "https://…"})
-	@ui.TextArea(ui.FieldProps{ID: id + "-retornos", Name: "retornos", Label: "Direcciones de retorno (redirect URI)", Value: f.Redirects, Required: true, Rows: 3,
-		Hint: "Una por línea y exactas: https://…, http://127.0.0.1/… para apps de escritorio o com.ejemplo.app:/retorno. Sin comodines."})
+	@ui.TextInput(ui.FieldProps{ID: id + "-nombre", Name: "nombre", Label: textos.ComunNombre.T(ctx), Value: f.Name, Required: true, Placeholder: textos.CuentasOauthPanelEjemplo.T(ctx), Hint: textos.CuentasOauthEsLoQueVeran.T(ctx)})
+	@ui.TextArea(ui.FieldProps{ID: id + "-desc", Name: "descripcion", Label: textos.ComunDescripcion.T(ctx), Value: f.Description, Optional: true, Rows: 2, Hint: textos.CuentasOauthUnaODosFrases.T(ctx)})
+	@ui.TextInput(ui.FieldProps{ID: id + "-pagina", Name: "pagina", Label: textos.CuentasOauthPaginaDeLaApp.T(ctx), Type: "url", Value: f.Homepage, Optional: true, Placeholder: "https://…"})
+	@ui.TextArea(ui.FieldProps{ID: id + "-retornos", Name: "retornos", Label: textos.CuentasOauthRetornosURI.T(ctx), Value: f.Redirects, Required: true, Rows: 3, Hint: textos.CuentasOauthRetornosAyuda.T(ctx)})
 	if creating {
 		<fieldset class="opciones">
-			<legend>Tipo</legend>
+			<legend>{ textos.CuentasOauthTipo.T(ctx) }</legend>
 			<label class="opcion">
 				<input type="radio" name="tipo" value="confidencial" checked?={ f.Confidential }/>
-				<span>Confidencial<small>Tiene servidor propio donde guardar un secreto de cliente. Se muestra una sola vez.</small></span>
+				<span>{ textos.CuentasOauthConfidencial.T(ctx) }<small>{ textos.CuentasOauthConfidencialAyuda.T(ctx) }</small></span>
 			</label>
 			<label class="opcion">
 				<input type="radio" name="tipo" value="publica" checked?={ !f.Confidential }/>
-				<span>Pública<small>App de escritorio, móvil o cliente MCP: no puede guardar secretos y se protege con PKCE.</small></span>
+				<span>{ textos.CuentasOauthPublica.T(ctx) }<small>{ textos.CuentasOauthPublicaAyuda.T(ctx) }</small></span>
 			</label>
 		</fieldset>
 	}
 	<fieldset class="opciones">
-		<legend>Permisos que podrá pedir</legend>
+		<legend>{ textos.CuentasOauthPermisosQuePedira.T(ctx) }</legend>
 		for _, p := range scopes {
 			<label class="opcion">
 				<input type="checkbox" name="permiso" value={ p.Scope } checked?={ p.Checked }/>
@@ -303,24 +313,24 @@ templ OauthAppsPage(vm OAuthAppsVM) {
 		<div class="pagina">
 			<header class="pagina-cab">
 				<div>
-					<h1>Desarrollador</h1>
-					<p>Aplicaciones OAuth: programas que piden permiso a otras personas para actuar en jighub. Los tokens que reciben valen como mucho lo que valga la persona que los autoriza.</p>
+					<h1>{ textos.CuentasOauthDesarrollador.T(ctx) }</h1>
+					<p>{ textos.CuentasOauthDesarrolladorIntro.T(ctx) }</p>
 				</div>
 			</header>
 			@vbase.SettingsTabs("desarrollador")
 			if vm.Secret != "" {
-				@vbase.SecretBox(vm.Secret, "Secreto de «"+vm.SecretName+"»", "Copia el secreto ahora: jighub solo guarda su huella y no se vuelve a mostrar.")
+				@vbase.SecretBox(vm.Secret, textos.CuentasOauthSecretoDe.T(ctx, vm.SecretName), textos.CuentasOauthCopiaElSecreto.T(ctx))
 			}
-			@appList(vm.Base, vm.Rows, "Todavía no tienes aplicaciones.")
+			@appList(vm.Base, vm.Rows, textos.CuentasOauthSinApps.T(ctx))
 			<section class="seccion" aria-labelledby="app-nueva-t">
-				<h2 id="app-nueva-t">Crear una aplicación</h2>
+				<h2 id="app-nueva-t">{ textos.CuentasOauthCrearUna.T(ctx) }</h2>
 				if vm.Err != "" {
 					@ui.Flash("peligro", vm.Err)
 				}
 				<form class="form form-ancho" method="post" action={ templ.SafeURL(vm.Base) } hx-boost="false" novalidate>
 					@appFormFields("app", vm.Form, vm.Scopes, true)
 					<div class="form-acciones">
-						@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Crear aplicación", Type: "submit"})
+						@ui.Button(ui.ButtonProps{Variant: "primario", Label: textos.CuentasOauthCrearApp.T(ctx), Type: "submit"})
 					</div>
 				</form>
 			</section>
@@ -330,7 +340,7 @@ templ OauthAppsPage(vm OAuthAppsVM) {
 
 templ appList(base string, rows []OAuthAppRow, empty string) {
 	<section class="seccion" aria-labelledby="apps-t">
-		<h2 id="apps-t">Tus aplicaciones</h2>
+		<h2 id="apps-t">{ textos.CuentasOauthTusApps.T(ctx) }</h2>
 		if len(rows) == 0 {
 			<p class="mut">{ empty }</p>
 		} else {
@@ -346,11 +356,11 @@ templ appList(base string, rows []OAuthAppRow, empty string) {
 						</div>
 						<div class="fila-datos">
 							if a.Confidential {
-								@ui.Pill("info", "Confidencial")
+								@ui.Pill("info", textos.CuentasOauthConfidencial.T(ctx))
 							} else {
-								@ui.Pill("neutro", "Pública")
+								@ui.Pill("neutro", textos.CuentasOauthPublica.T(ctx))
 							}
-							<span>{ vbase.Plural(int(a.Users), "persona", "personas") }</span>
+							<span>{ textos.CuentasOauthPersonas.T(ctx, int(a.Users)) }</span>
 						</div>
 					</li>
 				}
@@ -371,90 +381,92 @@ templ OauthAppPage(vm OAuthAppVM) {
 						<h1>{ vm.App.Name }</h1>
 						<p>
 							if vm.App.Confidential {
-								Aplicación confidencial.
+								{ textos.CuentasOauthEsConfidencial.T(ctx) }
 							} else {
-								Aplicación pública, protegida con PKCE.
+								{ textos.CuentasOauthEsPublica.T(ctx) }
 							}
-							{ vbase.Plural(int(vm.Users), "persona la tiene", "personas la tienen") } autorizada.
+							{ textos.CuentasOauthPersonasLaTienen.T(ctx, int(vm.Users)) }
 						</p>
 					</div>
 				</div>
 				<div class="pagina-acciones">
-					@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Uso de la API", Href: vm.Base + "/" + vm.App.ID.String() + "/uso"})
+					@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: textos.CuentasOauthUsoDeLaAPI.T(ctx), Href: vm.Base + "/" + vm.App.ID.String() + "/uso"})
 					@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: vm.Back, Href: vm.Base, Icon: "arrow-left"})
 				</div>
 			</header>
 			if vm.Secret != "" {
-				@vbase.SecretBox(vm.Secret, "Secreto de «"+vm.SecretName+"»", "Copia el secreto ahora: jighub solo guarda su huella y no se vuelve a mostrar.")
+				@vbase.SecretBox(vm.Secret, textos.CuentasOauthSecretoDe.T(ctx, vm.SecretName), textos.CuentasOauthCopiaElSecreto.T(ctx))
 			}
 			<section class="seccion" aria-labelledby="app-conexion-t">
-				<h2 id="app-conexion-t">Conectar la aplicación</h2>
-				<p class="mut">Flujo de código con PKCE S256 obligatorio. No hay flujo implícito ni de contraseña.</p>
+				<h2 id="app-conexion-t">{ textos.CuentasOauthConectarApp.T(ctx) }</h2>
+				<p class="mut">{ textos.CuentasOauthFlujo.T(ctx) }</p>
 				<dl class="oauth-datos">
-					<dt id="app-cid-t">Identificador de cliente</dt>
+					<dt id="app-cid-t">{ textos.CuentasOauthIDCliente.T(ctx) }</dt>
 					<dd><div class="secreto" role="group" aria-labelledby="app-cid-t"><code>{ vm.App.ClientID }</code></div></dd>
 					if vm.App.Confidential {
-						<dt>Secreto de cliente</dt>
+						<dt>{ textos.CuentasOauthSecretoCliente.T(ctx) }</dt>
 						<dd>
 							<span class="mono">{ vm.App.SecretHint }…</span>
 							<small class="mut">
 								if vm.App.SecretLastUsedAt.Valid {
-									Último uso @ui.TimeEl(vm.App.SecretLastUsedAt.Time) desde la IP { vm.App.SecretLastUsedIp }
+									{ textos.CuentasOauthUltimoUso.T(ctx) }
+									@ui.TimeEl(vm.App.SecretLastUsedAt.Time)
+									{ textos.CuentasOauthDesdeLaIP.T(ctx) } { vm.App.SecretLastUsedIp }
 								} else {
-									Sin uso anotado
+									{ textos.CuentasOauthSinUsoAnotado.T(ctx) }
 								}
 							</small>
 							<form class="oauth-en-linea" method="post" action={ templ.SafeURL(vm.Base + "/" + vm.App.ID.String() + "/secreto") } hx-boost="false">
-								@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Rotar el secreto", Small: true, Type: "submit", Attrs: templ.Attributes{"hx-confirm": "¿Rotar el secreto? El actual sigue valiendo 24 horas para que cambies la aplicación. Si se filtró, rota dos veces."}})
+								@ui.Button(ui.ButtonProps{Variant: "secundario", Label: textos.CuentasOauthRotarSecreto.T(ctx), Small: true, Type: "submit", Attrs: templ.Attributes{"hx-confirm": textos.CuentasOauthConfirmarRotar.T(ctx)}})
 							</form>
 						</dd>
 					}
-					<dt>Autorización</dt>
+					<dt>{ textos.CuentasOauthAutorizacion.T(ctx) }</dt>
 					<dd><code>{ vm.AuthURL }</code></dd>
-					<dt>Token</dt>
+					<dt>{ textos.ComunToken.T(ctx) }</dt>
 					<dd><code>{ vm.TokenURL }</code></dd>
-					<dt>Duración</dt>
-					<dd>Acceso 1 hora; refresco 30 días, de un solo uso (si se reutiliza, se revoca todo).</dd>
+					<dt>{ textos.CuentasOauthDuracion.T(ctx) }</dt>
+					<dd>{ textos.CuentasOauthDuracionTexto.T(ctx) }</dd>
 				</dl>
 			</section>
 			<section class="seccion" aria-labelledby="app-datos-t">
-				<h2 id="app-datos-t">Datos de la aplicación</h2>
+				<h2 id="app-datos-t">{ textos.CuentasOauthDatosDeLaApp.T(ctx) }</h2>
 				if vm.Err != "" {
 					@ui.Flash("peligro", vm.Err)
 				}
 				<form class="form form-ancho" method="post" action={ templ.SafeURL(vm.Base + "/" + vm.App.ID.String()) } hx-boost="false" novalidate>
 					@appFormFields("ed", vm.Form, vm.Scopes, false)
-					<p class="campo-ayuda">Quitar un permiso lo quita también de lo que ya autorizaron las personas.</p>
+					<p class="campo-ayuda">{ textos.CuentasOauthQuitarPermisoNota.T(ctx) }</p>
 					<div class="form-acciones">
-						@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Guardar cambios", Type: "submit"})
+						@ui.Button(ui.ButtonProps{Variant: "primario", Label: textos.CuentasOauthGuardarCambios.T(ctx), Type: "submit"})
 					</div>
 				</form>
 			</section>
 			<section class="seccion" aria-labelledby="app-dir-t">
-				<h2 id="app-dir-t">Directorio</h2>
-				<p class="mut">Presenta la aplicación para que la encuentren: qué hace, para qué pide cada permiso, capturas, ayuda y privacidad.</p>
-				@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Editar la ficha", Href: vm.Base + "/" + vm.App.ID.String() + "/ficha"})
+				<h2 id="app-dir-t">{ textos.CuentasOauthDirectorio.T(ctx) }</h2>
+				<p class="mut">{ textos.CuentasOauthPresentaLaApp.T(ctx) }</p>
+				@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: textos.CuentasOauthEditarFicha.T(ctx), Href: vm.Base + "/" + vm.App.ID.String() + "/ficha"})
 			</section>
 			<section class="seccion" aria-labelledby="app-logo-t">
-				<h2 id="app-logo-t">Logo</h2>
-				<p class="mut">JPG, PNG, WebP o GIF de hasta 64 KB. De un GIF animado se usa el primer fotograma; el WebP animado no se admite. Se ve en la pantalla donde la gente te autoriza.</p>
+				<h2 id="app-logo-t">{ textos.CuentasOauthLogo.T(ctx) }</h2>
+				<p class="mut">{ textos.CuentasOauthLogoAyuda.T(ctx) }</p>
 				<form class="form form-ancho" method="post" enctype="multipart/form-data" action={ templ.SafeURL(vm.Base + "/" + vm.App.ID.String() + "/logo") } hx-boost="false">
-					@ui.Field(ui.FieldProps{ID: "app-logo-archivo", Label: "Imagen"}) {
+					@ui.Field(ui.FieldProps{ID: "app-logo-archivo", Label: textos.CuentasOauthImagen.T(ctx)}) {
 						<input class="entrada" type="file" id="app-logo-archivo" name="logo" accept="image/png,image/jpeg,image/webp,image/gif"/>
 					}
 					<div class="form-acciones">
-						@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Subir logo", Type: "submit"})
+						@ui.Button(ui.ButtonProps{Variant: "secundario", Label: textos.CuentasOauthSubirLogo.T(ctx), Type: "submit"})
 						if len(vm.App.Logo) > 0 {
-							@ui.Button(ui.ButtonProps{Variant: "fantasma", Label: "Quitar logo", Type: "submit", Attrs: templ.Attributes{"name": "quitar", "value": "si"}})
+							@ui.Button(ui.ButtonProps{Variant: "fantasma", Label: textos.CuentasOauthQuitarLogo.T(ctx), Type: "submit", Attrs: templ.Attributes{"name": "quitar", "value": "si"}})
 						}
 					</div>
 				</form>
 			</section>
 			<section class="seccion" aria-labelledby="app-borrar-t">
-				<h2 id="app-borrar-t">Borrar la aplicación</h2>
-				<p class="mut">Se borran también todas las autorizaciones y los tokens que tenga. No se puede deshacer.</p>
+				<h2 id="app-borrar-t">{ textos.CuentasOauthBorrarLaApp.T(ctx) }</h2>
+				<p class="mut">{ textos.CuentasOauthBorrarTexto.T(ctx) }</p>
 				<form method="post" action={ templ.SafeURL(vm.Base + "/" + vm.App.ID.String() + "/borrar") } hx-boost="false">
-					@ui.Button(ui.ButtonProps{Variant: "peligro", Label: "Borrar aplicación", Type: "submit", Attrs: templ.Attributes{"hx-confirm": "¿Borrar «" + vm.App.Name + "»? " + strconv.Itoa(int(vm.Users)) + " " + vbase.Plural(int(vm.Users), "persona perderá", "personas perderán") + " el acceso que le dieron."}})
+					@ui.Button(ui.ButtonProps{Variant: "peligro", Label: textos.CuentasOauthBorrarApp.T(ctx), Type: "submit", Attrs: templ.Attributes{"hx-confirm": textos.CuentasOauthPreguntaBorrar.T(ctx, vm.App.Name) + " " + textos.CuentasOauthPerderanAcceso.T(ctx, int(vm.Users))}})
 				</form>
 			</section>
 		</div>
@@ -465,7 +477,7 @@ templ OauthAppPage(vm OAuthAppVM) {
 
 templ orgAppRequests(vm OrgAppsVM) {
 	<section class="seccion" aria-labelledby="oapp-solicitudes-t">
-		<h2 id="oapp-solicitudes-t">Solicitudes pendientes</h2>
+		<h2 id="oapp-solicitudes-t">{ textos.CuentasOauthPendientes.T(ctx) }</h2>
 		<ul class="filas" role="list">
 			for _, q := range vm.Policy.Requests {
 				<li class="fila">
@@ -474,22 +486,22 @@ templ orgAppRequests(vm OrgAppsVM) {
 							<b>{ q.Name }</b>
 							<small class="mono">{ q.ClientID }</small>
 							if q.Dynamic {
-								@ui.PillIcon("aviso", "triangle-alert", "Sin verificar")
+								@ui.PillIcon("aviso", "triangle-alert", textos.CuentasOauthSinVerificar.T(ctx))
 							} else if !q.Official {
-								@ui.PillIcon("aviso", "triangle-alert", "No es de jighub")
+								@ui.PillIcon("aviso", "triangle-alert", textos.CuentasOauthNoEsDeJighub.T(ctx))
 							}
 						</div>
 					</div>
 					<div class="fila-datos">
-						<span>La pidió { q.Askers } · { vbase.Fecha(q.FirstAt.Time) }</span>
+						<span>{ textos.CuentasOauthLaPidio.T(ctx) } { q.Askers } · { cuentasOauthDia(ctx, q.FirstAt.Time) }</span>
 					</div>
 					<div class="fila-acciones">
 						<form method="post" action={ templ.SafeURL(vm.Base + "/aprobar") } hx-boost="false">
 							<input type="hidden" name="cliente" value={ q.ClientID }/>
-							@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Aprobar", Small: true, Type: "submit", Attrs: templ.Attributes{"hx-confirm": "La aplicación podrá pedir acceso a los miembros. ¿Aprobarla?", "aria-label": "Aprobar " + q.Name}})
+							@ui.Button(ui.ButtonProps{Variant: "secundario", Label: textos.ComunAprobar.T(ctx), Small: true, Type: "submit", Attrs: templ.Attributes{"hx-confirm": textos.CuentasOauthConfirmarAprobar.T(ctx), "aria-label": textos.CuentasOauthAprobarNombre.T(ctx, q.Name)}})
 						</form>
 						<form method="post" action={ templ.SafeURL(vm.Base + "/solicitudes/" + q.AppID.String() + "/descartar") } hx-boost="false">
-							@ui.Button(ui.ButtonProps{Variant: "fantasma", Label: "Descartar", Small: true, Type: "submit", Attrs: templ.Attributes{"aria-label": "Descartar la solicitud de " + q.Name}})
+							@ui.Button(ui.ButtonProps{Variant: "fantasma", Label: textos.CuentasOauthDescartar.T(ctx), Small: true, Type: "submit", Attrs: templ.Attributes{"aria-label": textos.CuentasOauthDescartarSolicitudDe.T(ctx, q.Name)}})
 						</form>
 					</div>
 				</li>
@@ -501,32 +513,32 @@ templ orgAppRequests(vm OrgAppsVM) {
 templ OrgAppsPage(vm OrgAppsVM) {
 	@ui.Shell(vbase.ShellProps(ctx, vm.Page, "")) {
 		<div class="pagina">
-			@vbase.OrgHeader(vm.OrgVM, "Aplicaciones", "Aplicaciones OAuth de la organización y qué aplicaciones de terceros pueden tocar sus datos.")
+			@vbase.OrgHeader(vm.OrgVM, textos.CuentasOauthAplicaciones.T(ctx), textos.CuentasOauthOrgIntro.T(ctx))
 			<section class="seccion" aria-labelledby="oapp-inst-t">
-				<h2 id="oapp-inst-t">Instaladas y en uso</h2>
+				<h2 id="oapp-inst-t">{ textos.CuentasOauthInstaladasEnUso.T(ctx) }</h2>
 				if len(vm.Installed) == 0 {
-					<p class="mut">Ninguna. <a href="/aplicaciones">Ver el directorio</a></p>
+					<p class="mut">{ textos.CuentasOauthNinguna.T(ctx) } <a href="/aplicaciones">{ textos.CuentasOauthVerDirectorio.T(ctx) }</a></p>
 				} else {
 					@installedList(vm.Installed, vm.Base+"/instaladas", true)
 				}
 			</section>
 			<section class="seccion" aria-labelledby="oapp-politica-t">
-				<h2 id="oapp-politica-t">Aplicaciones de terceros</h2>
-				<p class="mut">Una aplicación de terceros pide permiso a cada persona. Con la aprobación activa, solo las que un dueño apruebe aquí pueden tocar lo de esta organización, aunque alguien ya las haya autorizado.</p>
+				<h2 id="oapp-politica-t">{ textos.CuentasOauthDeTerceros.T(ctx) }</h2>
+				<p class="mut">{ textos.CuentasOauthDeTercerosTexto.T(ctx) }</p>
 				<form class="form form-ancho" method="post" action={ templ.SafeURL(vm.Base + "/politica") } hx-boost="false">
 					<fieldset class="opciones">
-						<legend>Si un miembro quiere usar una aplicación</legend>
+						<legend>{ textos.CuentasOauthSiUnMiembro.T(ctx) }</legend>
 						<label class="opcion">
 							<input type="radio" name="exigir" value="no" checked?={ !vm.Policy.RequireApproval }/>
-							<span>Puede hacerlo sin preguntar<small>Cada persona decide a cuáles da acceso.</small></span>
+							<span>{ textos.CuentasOauthSinPreguntar.T(ctx) }<small>{ textos.CuentasOauthCadaUnoDecide.T(ctx) }</small></span>
 						</label>
 						<label class="opcion">
 							<input type="radio" name="exigir" value="si" checked?={ vm.Policy.RequireApproval }/>
-							<span>Debe pedirlo a un dueño<small>Las de la propia organización y las que instaló un dueño no necesitan pedirse.</small></span>
+							<span>{ textos.CuentasOauthDebePedirlo.T(ctx) }<small>{ textos.CuentasOauthNoHacePedirlas.T(ctx) }</small></span>
 						</label>
 					</fieldset>
 					<div class="form-acciones">
-						@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Guardar política", Type: "submit"})
+						@ui.Button(ui.ButtonProps{Variant: "primario", Label: textos.CuentasOauthGuardarPolitica.T(ctx), Type: "submit"})
 					</div>
 				</form>
 			</section>
@@ -534,9 +546,9 @@ templ OrgAppsPage(vm OrgAppsVM) {
 				@orgAppRequests(vm)
 			}
 			<section class="seccion" aria-labelledby="oapp-aprobadas-t">
-				<h2 id="oapp-aprobadas-t">Aplicaciones aprobadas</h2>
+				<h2 id="oapp-aprobadas-t">{ textos.CuentasOauthAprobadas.T(ctx) }</h2>
 				if len(vm.Policy.Approved) == 0 {
-					<p class="mut">Ninguna todavía.</p>
+					<p class="mut">{ textos.CuentasOauthNingunaTodavia.T(ctx) }</p>
 				} else {
 					<ul class="filas" role="list">
 						for _, a := range vm.Policy.Approved {
@@ -548,11 +560,11 @@ templ OrgAppsPage(vm OrgAppsVM) {
 									</div>
 								</div>
 								<div class="fila-datos">
-									<span>Aprobada { vbase.Fecha(a.ApprovedAt.Time) }</span>
+									<span>{ textos.CuentasOauthAprobadaEl.T(ctx, cuentasOauthDia(ctx, a.ApprovedAt.Time)) }</span>
 								</div>
 								<div class="fila-acciones">
 									<form method="post" action={ templ.SafeURL(vm.Base + "/" + a.AppID.String() + "/quitar") }>
-										@ui.Button(ui.ButtonProps{Variant: "fantasma", Label: "Quitar", Small: true, Type: "submit", Attrs: templ.Attributes{"aria-label": "Quitar " + a.AppName + " de la lista aprobada"}})
+										@ui.Button(ui.ButtonProps{Variant: "fantasma", Label: textos.ComunQuitar.T(ctx), Small: true, Type: "submit", Attrs: templ.Attributes{"aria-label": textos.CuentasOauthQuitarDeLaLista.T(ctx, a.AppName)}})
 									</form>
 								</div>
 							</li>
@@ -560,26 +572,25 @@ templ OrgAppsPage(vm OrgAppsVM) {
 					</ul>
 				}
 				<form class="form form-ancho oauth-aprobar" method="post" action={ templ.SafeURL(vm.Base + "/aprobar") } hx-boost="false" novalidate>
-					@ui.TextInput(ui.FieldProps{ID: "oapp-cliente", Name: "cliente", Label: "Aprobar una aplicación", Value: vm.ClientID, Required: true, Placeholder: "jhc_…",
-						Hint: "El identificador de cliente lo ve quien la hizo en su pantalla de la aplicación, y aparece al pedirte aprobarla."})
+					@ui.TextInput(ui.FieldProps{ID: "oapp-cliente", Name: "cliente", Label: textos.CuentasOauthAprobarUna.T(ctx), Value: vm.ClientID, Required: true, Placeholder: "jhc_…", Hint: textos.CuentasOauthAprobarUnaAyuda.T(ctx)})
 					<div class="form-acciones">
-						@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Aprobar aplicación", Type: "submit"})
+						@ui.Button(ui.ButtonProps{Variant: "secundario", Label: textos.CuentasOauthAprobarApp.T(ctx), Type: "submit"})
 					</div>
 				</form>
 			</section>
 			if vm.Secret != "" {
-				@vbase.SecretBox(vm.Secret, "Secreto de «"+vm.SecretName+"»", "Copia el secreto ahora: jighub solo guarda su huella y no se vuelve a mostrar.")
+				@vbase.SecretBox(vm.Secret, textos.CuentasOauthSecretoDe.T(ctx, vm.SecretName), textos.CuentasOauthCopiaElSecreto.T(ctx))
 			}
-			@appList(vm.Base, vm.Rows, "La organización todavía no tiene aplicaciones propias.")
+			@appList(vm.Base, vm.Rows, textos.CuentasOauthOrgSinApps.T(ctx))
 			<section class="seccion" aria-labelledby="oapp-nueva-t">
-				<h2 id="oapp-nueva-t">Crear una aplicación de la organización</h2>
+				<h2 id="oapp-nueva-t">{ textos.CuentasOauthCrearDeLaOrg.T(ctx) }</h2>
 				if vm.Err != "" {
 					@ui.Flash("peligro", vm.Err)
 				}
 				<form class="form form-ancho" method="post" action={ templ.SafeURL(vm.Base) } hx-boost="false" novalidate>
 					@appFormFields("oapp", vm.Form, vm.Scopes, true)
 					<div class="form-acciones">
-						@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Crear aplicación", Type: "submit"})
+						@ui.Button(ui.ButtonProps{Variant: "primario", Label: textos.CuentasOauthCrearApp.T(ctx), Type: "submit"})
 					</div>
 				</form>
 			</section>

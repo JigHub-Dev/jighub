@@ -97,7 +97,7 @@ func TestReviewRequestsAndCodeowners(t *testing.T) {
 		t.Fatal("sin solicitudes no hay «Pendiente de»")
 	}
 
-	// Pedir revisión a una persona: queda pendiente, aviso en «Para mirar» y evento en la línea de tiempo.
+	// Pedir revisión a una persona: queda pendiente, aviso en «Avisos» y evento en la línea de tiempo.
 	if w := e.post(t, base+"/solicitudes", url.Values{"quien": {"bea"}, "nota": {"mira las pruebas"}}, nil); w.Code != http.StatusSeeOther {
 		t.Fatalf("pedir: %d", w.Code)
 	}
@@ -140,7 +140,7 @@ func TestReviewRequestsAndCodeowners(t *testing.T) {
 		t.Fatalf("sin sesión no se pide: %d %s", w.Code, w.Header().Get("Location"))
 	}
 
-	// Un agente con cuenta: su responsable lo ve en «Para mirar» y el agente lo recibe por su nombre.
+	// Un agente con cuenta: su responsable lo ve en «Avisos» y el agente lo recibe por su nombre.
 	e.post(t, base+"/solicitudes", url.Values{"quien": {"robot-x"}}, nil)
 	notices, _ = e.q.ListNoticesForUser(ctx, store.ListNoticesForUserParams{RecipientUserID: &bea.ID, Limit: 10})
 	if len(notices) != 2 || !strings.HasPrefix(notices[0].Excerpt, "Para robot-x") {
@@ -170,17 +170,20 @@ func TestReviewRequestsAndCodeowners(t *testing.T) {
 		t.Fatal("solo bea sigue pendiente")
 	}
 	if n := dbtest.SinLeer(t, e.q, bea.ID); n != 1 {
-		t.Fatalf("al retirar, el aviso del agente sale de «Para mirar» de bea: %d", n)
+		t.Fatalf("al retirar, el aviso del agente sale de «Avisos» de bea: %d", n)
 	}
 	if w := e.post(t, base+"/solicitudes/"+robotReq+"/retirar", url.Values{}, nil); w.Code != http.StatusSeeOther {
 		t.Fatalf("retirar dos veces: %d", w.Code)
 	}
 
-	// Bea ve el cambio en «Para mirar»; al dejar su revisión la solicitud se cierra sola y su aviso queda leído.
+	// Bea ve el cambio en Inicio y no repetido en «Avisos»; al dejar su revisión la solicitud se cierra sola y su aviso queda leído.
 	bb := &env{srv: e.srv, h: e.h, q: e.q, service: e.service, pl: e.pl}
 	bb.sessionFor(t, bea.ID)
-	if pm := body(bb.get(t, "/para-mirar")); !strings.Contains(pm, "Te pidieron revisar") || !strings.Contains(pm, "mira las pruebas") {
-		t.Fatalf("«Para mirar» de bea: %s", pm[:min(len(pm), 400)])
+	if in := body(bb.get(t, "/")); !strings.Contains(in, "te pide revisar @2") {
+		t.Fatalf("Inicio de bea: %s", in[:min(len(in), 400)])
+	}
+	if pm := body(bb.get(t, "/avisos")); strings.Contains(pm, "Te pidieron revisar") {
+		t.Fatal("lo que espera no se repite en «Avisos»")
 	}
 	if w := bb.post(t, base+"/revision", url.Values{"estado": {"ok"}}, nil); w.Code != http.StatusSeeOther {
 		t.Fatalf("revisar: %d", w.Code)

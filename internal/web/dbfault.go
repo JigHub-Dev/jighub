@@ -7,12 +7,15 @@ import (
 	"strings"
 
 	"jighub/internal/db"
+	"jighub/internal/idioma"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vtrabajo"
 )
 
-const (
-	dbFaultHead   = "No pudimos consultar la base de datos"
-	dbFaultDetail = "Es un fallo nuestro, no de la dirección ni de tu cuenta. Vuelve a cargar en unos segundos."
+// El español es lo que contestan la API y SCIM; la web lo enseña en el idioma de quien mira.
+var (
+	dbFaultHead   = textos.IssuesNBaseTitulo.En(idioma.ES)
+	dbFaultDetail = textos.IssuesNBaseDetalle.En(idioma.ES)
 )
 
 // dbGuard impide que un fallo de la base se presente como una respuesta sobre lo pedido: si alguna consulta de la petición
@@ -68,10 +71,11 @@ func (w *dbGuardWriter) WriteHeader(code int) {
 	h.Set("Cache-Control", "no-store")
 	h.Set("Retry-After", "5")
 	h.Del(noticeHeader) // el motivo que se hubiera puesto partía de una consulta que falló
+	head, detail := textos.IssuesNBaseTitulo.T(w.r.Context()), textos.IssuesNBaseDetalle.T(w.r.Context())
 	if htmxWrite(w.r) {
-		setNotice(w.ResponseWriter, w.r, dbFaultHead+". "+unsureNotice)
+		setNotice(w.ResponseWriter, w.r, head+". "+textos.IssuesNAvisoSinSaber.T(w.r.Context()))
 	} else {
-		setNotice(w.ResponseWriter, w.r, dbFaultHead+". "+dbFaultDetail)
+		setNotice(w.ResponseWriter, w.r, head+". "+detail)
 	}
 	var body bytes.Buffer
 	if p := w.r.URL.Path; strings.HasPrefix(p, "/api/") || strings.HasPrefix(p, "/scim/") || oauthMachinePath(p) {
@@ -79,10 +83,10 @@ func (w *dbGuardWriter) WriteHeader(code int) {
 		_ = json.NewEncoder(&body).Encode(map[string]any{"error": map[string]string{"code": "unavailable", "message": dbFaultDetail}})
 	} else {
 		h.Set("Content-Type", "text/html; charset=utf-8")
-		vm := unreadSessionError(w.r, http.StatusServiceUnavailable, dbFaultHead, dbFaultDetail)
+		vm := unreadSessionError(w.r, http.StatusServiceUnavailable, head, detail)
 		if err := vtrabajo.ErrorPage(vm).Render(w.r.Context(), &body); err != nil {
 			body.Reset()
-			body.WriteString(dbFaultHead)
+			body.WriteString(head)
 		}
 	}
 	w.ResponseWriter.WriteHeader(http.StatusServiceUnavailable)

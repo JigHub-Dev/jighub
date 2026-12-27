@@ -1,7 +1,11 @@
 package web
 
-import "jighub/internal/authz"
+import (
+	"jighub/internal/authz"
+	"jighub/internal/idioma"
+	"jighub/internal/textos"
+)
 
 func init() {
-	machinePermLabel[string(authz.ProjectSections)] = "secciones de proyectos"
+	machinePermLabel[string(authz.ProjectSections)] = textos.ProyectoVariosPermSeccionesProyecto.En(idioma.ES)
 }

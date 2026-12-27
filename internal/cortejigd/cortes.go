@@ -98,11 +98,11 @@ func (c *Cortes) porQueNo() error {
 	var refused *jigd.Error
 	switch {
 	case errors.Is(err, jigd.ErrUnavailable):
-		return fmt.Errorf("jigd todavía no contesta: %w", err)
+		return fmt.Errorf("jigd todavía no contesta: %w", err) // idioma: no
 	case errors.As(err, &refused) && refused.Code == jigd.CodeOutdated:
-		return fmt.Errorf("este jigd no entiende token_revoke: actualízalo (principal @304 o posterior)")
+		return fmt.Errorf("este jigd no entiende token_revoke: actualízalo (principal @304 o posterior)") // idioma: no
 	}
-	return fmt.Errorf("jigd no aceptó la comprobación de token_revoke: %w", err)
+	return fmt.Errorf("jigd no aceptó la comprobación de token_revoke: %w", err) // idioma: no
 }
 
 // Corte es lo que se deja sin valor en jigd. Solo con Sub y Antes: todo lo de esa cuenta, en todos los proyectos.
@@ -118,13 +118,13 @@ type Corte struct {
 }
 
 // ErrSinCorteFino: este jigd solo sabe cortar la cuenta entera. No se envía nada; lo emitido caduca solo en 5 minutos.
-var ErrSinCorteFino = errors.New("jigd no sabe cortar solo un proyecto o un token")
+var ErrSinCorteFino = errors.New("jigd no sabe cortar solo un proyecto o un token") // idioma: no
 
 // Revocar es el único sitio de jighub que envía `token_revoke`. Va al momento y sin reintentos: con cola, Encolar. El token de
 // `all:tokens` que firma la llamada vive segundos, no se guarda ni se registra.
 func Revocar(ctx context.Context, jd Jigd, c Corte) error {
 	if c.Sub == "" {
-		return errors.New("jigd: falta a quién cortar")
+		return errors.New("jigd: falta a quién cortar") // idioma: no
 	}
 	args := map[string]any{"sub": c.Sub}
 	falta := ""
@@ -228,7 +228,7 @@ func (c *Cortes) Anotar(ctx context.Context, foto, sub, jti, alcances string, ve
 	if len(proyectos) == 0 && !todos {
 		return nil, nil
 	}
-	ctx = rls.Maintenance(ctx, "cortes de jigd: bloquear y apuntar lo que alcanza lo firmado")
+	ctx = rls.Maintenance(ctx, "cortes de jigd: bloquear y apuntar lo que alcanza lo firmado") // idioma: no
 	espera := 25 * time.Millisecond
 	for n := 1; ; n++ {
 		cerrados, err := c.anotar(ctx, proyectos, todos, foto, sub, jti, vence)
@@ -314,12 +314,12 @@ func (c *Cortes) Limpiar(ctx context.Context) error {
 	if c.DB == nil {
 		return nil
 	}
-	ctx = rls.Maintenance(ctx, "cortes de jigd: borrar lo vencido")
+	ctx = rls.Maintenance(ctx, "cortes de jigd: borrar lo vencido") // idioma: no
 	if _, err := c.DB.Exec(ctx, `DELETE FROM jigd_cortes WHERE creado < now() - make_interval(secs => $1)`, caducidad.Seconds()); err != nil {
-		return fmt.Errorf("tirar los cortes vencidos: %w", err)
+		return fmt.Errorf("tirar los cortes vencidos: %w", err) // idioma: no
 	}
 	if _, err := c.DB.Exec(ctx, `DELETE FROM jigd_emitidos WHERE vence < now() - interval '1 minute'`); err != nil {
-		return fmt.Errorf("tirar lo firmado ya vencido: %w", err)
+		return fmt.Errorf("tirar lo firmado ya vencido: %w", err) // idioma: no
 	}
 	return nil
 }
@@ -335,10 +335,10 @@ func (c *Cortes) pasar(ctx context.Context) (quedan bool, err error) {
 	if c.DB == nil {
 		return false, nil
 	}
-	ctx = rls.Maintenance(ctx, "cortes de jigd: a quién alcanza un cambio de acceso")
+	ctx = rls.Maintenance(ctx, "cortes de jigd: a quién alcanza un cambio de acceso") // idioma: no
 	rows, err := c.DB.Query(ctx, `SELECT id FROM jigd_cortes WHERE hecho IS NULL AND creado >= now() - make_interval(secs => $2) ORDER BY id LIMIT $1`, porPasada, caducidad.Seconds())
 	if err != nil {
-		return false, fmt.Errorf("leer los cortes: %w", err)
+		return false, fmt.Errorf("leer los cortes: %w", err) // idioma: no
 	}
 	ids, err := pgx.CollectRows(rows, pgx.RowTo[int64])
 	if err != nil || len(ids) == 0 {
@@ -350,7 +350,7 @@ func (c *Cortes) pasar(ctx context.Context) (quedan bool, err error) {
 	}
 	rows, err = c.DB.Query(ctx, alcanzados, ids)
 	if err != nil {
-		return quedan, fmt.Errorf("sacar a quién cortar: %w", err)
+		return quedan, fmt.Errorf("sacar a quién cortar: %w", err) // idioma: no
 	}
 	subs, err := pgx.CollectRows(rows, pgx.RowTo[string])
 	if err != nil {

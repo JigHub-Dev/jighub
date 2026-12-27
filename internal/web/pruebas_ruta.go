@@ -9,6 +9,7 @@ import (
 	"jighub/internal/historiaprueba"
 	"jighub/internal/rls"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 	"jighub/internal/web/vistas/vcodigo"
 )
@@ -22,8 +23,8 @@ func (s *Server) pathFailuresPage(w http.ResponseWriter, r *http.Request, ref vb
 	}
 	ctx := r.Context()
 	p := ref.Project
-	pg, err := s.projectPage(ctx, ref, u, "verificacion", "Pruebas rotas por archivo",
-		vbase.Crumb{Label: "Verificación", Href: ref.Base() + "/verificacion"}, vbase.Crumb{Label: "Por archivo"})
+	pg, err := s.projectPage(ctx, ref, u, "verificacion", textos.EntregaFRutaTitulo.T(ctx),
+		vbase.Crumb{Label: textos.EntregaDVerification.T(ctx), Href: ref.Base() + "/verificacion"}, vbase.Crumb{Label: textos.EntregaFRutaPorArchivo.T(ctx)})
 	if err != nil {
 		s.jigdFail(w, r, err)
 		return
@@ -48,7 +49,7 @@ func (s *Server) pathFailuresPage(w http.ResponseWriter, r *http.Request, ref vb
 	if vm.Ready = s.ensurePaths(ctx, p, newest); vm.Ready {
 		if touched, err = historiaprueba.Tocan(rls.WithOrg(ctx, p.OrgID), s.pool, p.ID, ruta, all); err != nil {
 			slog.ErrorContext(ctx, "no se pudo ver qué tocaba la ruta", "proyecto", p.Slug, "error", err)
-			s.fail(w, r, http.StatusInternalServerError, "No pudimos mirar la historia", "Vuelve a cargar en unos segundos.")
+			s.fail(w, r, http.StatusInternalServerError, textos.EntregaFRutaNoHistoria.T(ctx), textos.EntregaFRutaRecarga.T(ctx))
 			return
 		}
 	}

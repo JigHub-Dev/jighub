@@ -8,6 +8,7 @@ import (
 	"jighub/internal/accounts"
 	"jighub/internal/authz"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vcuentas"
 )
 
@@ -30,12 +31,12 @@ func (s *Server) ssoGroupDo(w http.ResponseWriter, r *http.Request, c accounts.C
 }
 
 func (s *Server) ssoGroupAdd(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
-	s.ssoGroupDo(w, r, c, "Regla añadida. Vale para quien se sume desde ahora.", func(org store.Organization) error {
+	s.ssoGroupDo(w, r, c, textos.CuentasEmpresaSSOReglaAnadida.T(r.Context()), func(org store.Organization) error {
 		in := accounts.SSOGroupRuleInput{Group: formVal(r, "grupo"), Role: authz.Role(formVal(r, "rol_grupo"))}
 		if v := formVal(r, "equipo"); v != "" {
 			id, err := uuid.Parse(v)
 			if err != nil {
-				return errString("Ese equipo no existe.")
+				return errString(textos.CuentasEmpresaSSOEquipoNo.T(r.Context()))
 			}
 			in.Team = id
 		}
@@ -49,13 +50,13 @@ func (s *Server) ssoGroupRemove(w http.ResponseWriter, r *http.Request, u store.
 		s.notFound(w, r)
 		return
 	}
-	s.ssoGroupDo(w, r, c, "Regla quitada. Nadie sale de donde ya está.", func(org store.Organization) error {
+	s.ssoGroupDo(w, r, c, textos.CuentasEmpresaSSOReglaQuitada.T(r.Context()), func(org store.Organization) error {
 		return s.accounts.RemoveSSOGroupRule(r.Context(), c, org, id)
 	})
 }
 
 func (s *Server) ssoGroupsAttr(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
-	s.ssoGroupDo(w, r, c, "Guardado. Haz una entrada de prueba para ver qué grupos llegan.", func(org store.Organization) error {
+	s.ssoGroupDo(w, r, c, textos.CuentasEmpresaSSOAtributoOk.T(r.Context()), func(org store.Organization) error {
 		return s.accounts.SetSSOGroupsAttr(r.Context(), c, org, formVal(r, "atributo"))
 	})
 }

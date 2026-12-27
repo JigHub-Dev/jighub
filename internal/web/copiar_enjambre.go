@@ -11,7 +11,9 @@ import (
 	"jighub/internal/accounts"
 	"jighub/internal/authz"
 	"jighub/internal/copiarajustes"
+	"jighub/internal/idioma"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 )
 
@@ -25,14 +27,14 @@ func init() {
 
 // swarmCopyVM arma el formulario. ok=false: ya respondió.
 func (s *Server) swarmCopyVM(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User, from string, kinds []copiarajustes.Kind) (vbase.SwarmCopyVM, accounts.Caller, bool) {
-	base, c, ok := s.settingsBase(w, r, ref, u, "copiar-enjambre", "Copiar ajustes del enjambre")
+	base, c, ok := s.settingsBase(w, r, ref, u, "copiar-enjambre", textos.EnjambreAgentesCopiarTitulo.T(r.Context()))
 	if !ok {
 		return vbase.SwarmCopyVM{}, c, false
 	}
 	sources, err := s.copier().SwarmSources(r.Context(), c, ref.Org, ref.Project)
 	if err != nil {
 		s.logErr(r, err)
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer los proyectos", "No se cambió nada. Vuelve a cargar la página.")
+		s.fail(w, r, http.StatusInternalServerError, textos.EnjambreAgentesCopiarSinProyectos.T(r.Context()), textos.EnjambreAgentesCopiarRecarga.T(r.Context()))
 		return vbase.SwarmCopyVM{}, c, false
 	}
 	vm := vbase.SwarmCopyVM{PS: base}
@@ -53,7 +55,7 @@ func (s *Server) swarmCopyPage(w http.ResponseWriter, r *http.Request, ref vbase
 
 func (s *Server) swarmCopyRun(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u store.User) {
 	if !personHere(r, u) {
-		s.fail(w, r, http.StatusForbidden, "Los ajustes del enjambre los copia una persona", "Ni los agentes ni los tokens los editan.")
+		s.fail(w, r, http.StatusForbidden, textos.EnjambreAgentesCopiarSoloPersona.T(r.Context()), textos.EnjambreAgentesCopiarNiAgentes.T(r.Context()))
 		return
 	}
 	if !s.formOrFail(w, r) {
@@ -74,10 +76,10 @@ func (s *Server) swarmCopyRun(w http.ResponseWriter, r *http.Request, ref vbase.
 	case err == nil:
 		vm.Report = &rep
 	case isUserFacing(err):
-		vm.Problem, status = err.Error(), accounts.HTTPStatus(err)
+		vm.Problem, status = idioma.Mensaje(r.Context(), err), accounts.HTTPStatus(err)
 	default:
 		s.logErr(r, err)
-		vm.Problem, status = "No pudimos leer los ajustes. No se cambió nada: vuelve a intentarlo.", http.StatusInternalServerError
+		vm.Problem, status = textos.EnjambreAgentesCopiarSinAjustes.T(r.Context()), http.StatusInternalServerError
 	}
 	s.render(w, r, status, vbase.SwarmCopyView(vm))
 }

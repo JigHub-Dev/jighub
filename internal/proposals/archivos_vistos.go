@@ -11,6 +11,7 @@ import (
 
 	"jighub/internal/review"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // maxViewedPaths es lo que se marca de una vez.
@@ -33,7 +34,7 @@ func (s *Service) ViewedFiles(ctx context.Context, p store.Project, pr Proposal,
 		rev = pr.Rev
 	}
 	if rev < 1 || rev > pr.Rev {
-		return nil, 0, fail("La propuesta #%d no tiene versión %d.", pr.Number, rev)
+		return nil, 0, diTexto2(textos.RevisionAgentesVistosSinVersion, pr.Number, rev)
 	}
 	all, err := s.Files(ctx, pr, rev)
 	if err != nil {
@@ -59,7 +60,7 @@ func (s *Service) ViewedFiles(ctx context.Context, p store.Project, pr Proposal,
 // que la versión no toca es un error y no marca ninguna.
 func (s *Service) MarkViewed(ctx context.Context, p store.Project, pr Proposal, rev int, user uuid.UUID, paths []string, all, viewed bool) error {
 	if len(paths) > maxViewedPaths {
-		return fail("Se marcan hasta %d archivos de una vez.", maxViewedPaths)
+		return diTexto1(textos.RevisionAgentesVistosDeUnaVez, maxViewedPaths)
 	}
 	files, version, err := s.ViewedFiles(ctx, p, pr, rev, user)
 	if err != nil {
@@ -76,11 +77,11 @@ func (s *Service) MarkViewed(ctx context.Context, p store.Project, pr Proposal, 
 		}
 	}
 	if len(paths) == 0 {
-		return fail("Di qué archivos.")
+		return diTexto(textos.RevisionAgentesVistosCuales)
 	}
 	for _, path := range paths {
 		if viewed && hashes[path] == "" {
-			return fail("«%s» no está en la versión %d de la propuesta.", path, version)
+			return diTexto2(textos.RevisionAgentesVistosNoEsta, path, version)
 		}
 	}
 	return s.inTx(ctx, func(ctx context.Context, q store.Querier) error {

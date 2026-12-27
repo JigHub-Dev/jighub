@@ -9,6 +9,7 @@ import (
 	"jighub/internal/authz"
 	"jighub/internal/checks"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 )
 
@@ -39,5 +40,5 @@ func (s *Server) ciTokenHref(ctx context.Context, ref vbase.ProjectRef, u *store
 		return ""
 	}
 	slug := ref.Org.Slug + "/" + ref.Project.Slug
-	return "/ajustes/tokens?" + url.Values{"nombre": {"CI de " + slug}, "permiso": {string(authz.ProjectRead), string(authz.ProjectChecks)}, "proyecto": {slug}}.Encode()
+	return "/ajustes/tokens?" + url.Values{"nombre": {textos.ProyectoAjustesCheckNombreToken.T(ctx, slug)}, "permiso": {string(authz.ProjectRead), string(authz.ProjectChecks)}, "proyecto": {slug}}.Encode()
 }

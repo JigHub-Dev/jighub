@@ -1,6 +1,6 @@
 package notify
 
-// Lo que se hace con un aviso propio: hecho, pospuesto, despierto, no leído y guardado. La web («Para mirar»), la API, `jh` y
+// Lo que se hace con un aviso propio: hecho, pospuesto, despierto, no leído y guardado. La web («Avisos»), la API, `jh` y
 // /mcp pasan por aquí. Un aviso es una fila de `notifications` (número) o una mención de `conv_notices` (uuid), y todo se
 // escribe con la cuenta de su destinatario: el de otro no cambia.
 

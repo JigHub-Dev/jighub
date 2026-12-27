@@ -33,7 +33,7 @@ func TestSubirUnClonConDuenoNoMandaAEntrar(t *testing.T) {
 		},
 		Jig: func(_ context.Context, _ string, a ...string) ([]byte, error) {
 			if slices.Contains(a, "push") {
-				return []byte(`{"ok":false,"error":{"message":"esta máquina no ha entrado en https://jig.example.com: jig login https://jig.example.com"}}`),
+				return []byte(`{"ok":false,"error":{"code":"Forbidden","details":{"reason":"not_signed_in"},"message":"not signed in to https://jig.example.com: jig login https://jig.example.com"}}`),
 					errors.New("exit 1")
 			}
 			return []byte(`{"ok":true,"result":[]}`), nil

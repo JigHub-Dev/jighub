@@ -1,6 +1,7 @@
 package vtrabajo
 
 import (
+	"jighub/internal/textos"
 	"jighub/internal/web/ui"
 	"jighub/internal/web/vistas/vbase"
 )
@@ -11,9 +12,9 @@ templ discussionTransferBanner(vm vbase.DiscussionVM) {
 		<p class="iss-aviso iss-aviso-espera">
 			@ui.Icon("arrow-right")
 			if t.Hidden {
-				<span>Trasladada desde otro proyecto por { t.By }.</span>
+				<span>{ textos.IssuesDDiscTrasladadaOtroPor.T(ctx, t.By) }</span>
 			} else {
-				<span>Trasladada desde <a class="mono" href={ templ.SafeURL(DiscussionMovedHref(vm.Ref, t.Project, t.Number) + "?original") }>{ itemLabel(t.Project, t.Number) }</a> por { t.By }.</span>
+				<span>{ textos.IssuesDDiscTrasladadaDesde.T(ctx) } <a class="mono" href={ templ.SafeURL(DiscussionMovedHref(vm.Ref, t.Project, t.Number) + "?original") }>{ itemLabel(t.Project, t.Number) }</a> { textos.IssuesDDiscPor.T(ctx) } { t.By }.</span>
 			}
 		</p>
 	}
@@ -21,9 +22,9 @@ templ discussionTransferBanner(vm vbase.DiscussionVM) {
 		<p class="iss-aviso iss-aviso-espera">
 			@ui.Icon("arrow-right")
 			if t.Hidden {
-				<span>Trasladada a otro proyecto por { t.By }.</span>
+				<span>{ textos.IssuesDDiscTrasladadaAOtroPor.T(ctx, t.By) }</span>
 			} else {
-				<span>Trasladada a <a class="mono" href={ templ.SafeURL(DiscussionMovedHref(vm.Ref, t.Project, t.Number)) }>{ itemLabel(t.Project, t.Number) }</a> por { t.By }.</span>
+				<span>{ textos.IssuesDDiscTrasladadaA.T(ctx) } <a class="mono" href={ templ.SafeURL(DiscussionMovedHref(vm.Ref, t.Project, t.Number)) }>{ itemLabel(t.Project, t.Number) }</a> { textos.IssuesDDiscPor.T(ctx) } { t.By }.</span>
 			}
 		</p>
 	}
@@ -33,20 +34,20 @@ templ discussionTransferBanner(vm vbase.DiscussionVM) {
 templ discussionTransferForm(vm vbase.DiscussionVM) {
 	if len(vm.Targets) > 0 {
 		<details class="editor">
-			<summary class="btn btn-fantasma btn-pequeno">@ui.Icon("arrow-right")<span>Trasladar…</span></summary>
+			<summary class="btn btn-fantasma btn-pequeno">@ui.Icon("arrow-right")<span>{ textos.IssuesDDiscTrasladarPide.T(ctx) }</span></summary>
 			<form class="form" method="post" action={ templ.SafeURL(vm.Base + "/trasladar") }>
-				<label for="trasladar-proyecto">Proyecto de destino</label>
+				<label for="trasladar-proyecto">{ textos.IssuesDDiscProyectoDestino.T(ctx) }</label>
 				<select class="entrada" id="trasladar-proyecto" name="proyecto" required>
-					<option value="">Elige…</option>
+					<option value="">{ textos.IssuesDDiscElige.T(ctx) }</option>
 					for _, t := range vm.Targets {
-						<option value={ t.Slug }>{ t.Slug + " (" + visibilityEs(t.Visibility) + ")" }</option>
+						<option value={ t.Slug }>{ t.Slug + " (" + discVisibility(ctx, t.Visibility) + ")" }</option>
 					}
 				</select>
-				<label for="trasladar-categoria">Categoría allí (opcional, su nombre corto)</label>
+				<label for="trasladar-categoria">{ textos.IssuesDDiscCategoriaAlli.T(ctx) }</label>
 				<input class="entrada" id="trasladar-categoria" name="categoria" type="text" maxlength="39"/>
-				<label><input type="checkbox" name="publicar" value="si"/> Si el destino lo lee más gente, acepto que vea todo lo escrito aquí</label>
-				<p class="mut">Pasan las respuestas, reacciones, votos y seguidores. Lo oculto y lo borrado no. No se puede deshacer.</p>
-				<div class="form-acciones"><button class="btn btn-secundario btn-pequeno" type="submit">Trasladar discusión</button></div>
+				<label><input type="checkbox" name="publicar" value="si"/> { textos.IssuesDDiscAceptoPublicar.T(ctx) }</label>
+				<p class="mut">{ textos.IssuesDDiscTrasladoNota.T(ctx) }</p>
+				<div class="form-acciones"><button class="btn btn-secundario btn-pequeno" type="submit">{ textos.IssuesDDiscTrasladar.T(ctx) }</button></div>
 			</form>
 		</details>
 	}

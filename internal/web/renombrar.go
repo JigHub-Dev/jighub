@@ -13,8 +13,10 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"jighub/internal/accounts"
+	"jighub/internal/idioma"
 	"jighub/internal/rls"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 )
 
@@ -38,14 +40,14 @@ func (s *Server) orgRename(w http.ResponseWriter, r *http.Request, u store.User,
 	}
 	preview, err := s.accounts.PreviewOrgRename(r.Context(), c, org)
 	if accounts.KindOf(err) == accounts.KindForbidden {
-		s.fail(w, r, http.StatusForbidden, "El nombre lo cambia un dueño", "Pídeselo a un dueño de "+org.Slug+".")
+		s.fail(w, r, http.StatusForbidden, textos.ProyectoAjustesRenCambiaDueno.T(r.Context()), textos.ProyectoAjustesRenPideDueno.T(r.Context(), org.Slug))
 		return
 	}
 	if err != nil {
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos cargar la página", "Es un fallo nuestro; mira el registro del servidor.")
+		s.fail(w, r, http.StatusInternalServerError, textos.ProyectoAjustesRenNoCargar.T(r.Context()), textos.ProyectoAjustesExtMiraRegistro.T(r.Context()))
 		return
 	}
-	s.render(w, r, http.StatusOK, vbase.OrgRenamePage(vbase.OrgRenameVM{OrgVM: s.orgBase(w, r, u, c, org, role, "nombre", "Nombre"), Preview: preview}))
+	s.render(w, r, http.StatusOK, vbase.OrgRenamePage(vbase.OrgRenameVM{OrgVM: s.orgBase(w, r, u, c, org, role, "nombre", textos.ComunNombre.T(r.Context())), Preview: preview}))
 }
 
 func (s *Server) orgRenamePost(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
@@ -59,7 +61,7 @@ func (s *Server) orgRenamePost(w http.ResponseWriter, r *http.Request, u store.U
 		return
 	}
 	s.cache.drop("")
-	s.finish(w, r, "/orgs/"+out.Slug+"/nombre", nil, "La organización ahora es "+out.Slug+".")
+	s.finish(w, r, "/orgs/"+out.Slug+"/nombre", nil, textos.ProyectoAjustesRenOrgAhora.T(r.Context(), out.Slug))
 }
 
 // ---- cuenta ----
@@ -67,14 +69,14 @@ func (s *Server) orgRenamePost(w http.ResponseWriter, r *http.Request, u store.U
 func (s *Server) accountRename(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
 	preview, err := s.accounts.PreviewAccountRename(r.Context(), c)
 	if accounts.KindOf(err) == accounts.KindForbidden {
-		s.fail(w, r, http.StatusForbidden, "Ese nombre no se cambia", err.Error())
+		s.fail(w, r, http.StatusForbidden, textos.ProyectoAjustesRenNoSeCambia.T(r.Context()), idioma.Mensaje(r.Context(), err))
 		return
 	}
 	if err != nil {
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos cargar la página", "Es un fallo nuestro; mira el registro del servidor.")
+		s.fail(w, r, http.StatusInternalServerError, textos.ProyectoAjustesRenNoCargar.T(r.Context()), textos.ProyectoAjustesExtMiraRegistro.T(r.Context()))
 		return
 	}
-	vm := vbase.AccountRenameVM{Page: s.pageFor(w, r, u, "Nombre de usuario", "ajustes", vbase.Crumb{Label: "Ajustes", Href: "/ajustes/perfil"}, vbase.Crumb{Label: "Nombre de usuario"}),
+	vm := vbase.AccountRenameVM{Page: s.pageFor(w, r, u, textos.ProyectoAjustesRenUsuario.T(r.Context()), "ajustes", vbase.Crumb{Label: textos.ComunAjustes.T(r.Context()), Href: "/ajustes/perfil"}, vbase.Crumb{Label: textos.ProyectoAjustesRenUsuario.T(r.Context())}),
 		Account: u, Preview: preview}
 	s.render(w, r, http.StatusOK, vbase.AccountRenamePage(vm))
 }
@@ -89,23 +91,23 @@ func (s *Server) accountRenamePost(w http.ResponseWriter, r *http.Request, _ sto
 		return
 	}
 	s.cache.drop("")
-	s.finish(w, r, "/ajustes/nombre", nil, "Tu nombre de usuario ahora es @"+out.Handle+".")
+	s.finish(w, r, "/ajustes/nombre", nil, textos.ProyectoAjustesRenUsuarioAhora.T(r.Context(), out.Handle))
 }
 
 // ---- proyecto ----
 
 func (s *Server) projectRename(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
-	base, c, ok := s.settingsBase(w, r, ref, u, "avanzado", "Dirección")
+	base, c, ok := s.settingsBase(w, r, ref, u, "avanzado", textos.ProyectoAjustesRenDireccion.T(r.Context()))
 	if !ok {
 		return
 	}
 	preview, err := s.accounts.PreviewProjectRename(r.Context(), c, ref.Project)
 	if accounts.KindOf(err) == accounts.KindForbidden {
-		s.fail(w, r, http.StatusForbidden, "La dirección la cambia un dueño de la organización", "Pídeselo a un dueño de "+ref.Org.Slug+".")
+		s.fail(w, r, http.StatusForbidden, textos.ProyectoAjustesRenDirDueno.T(r.Context()), textos.ProyectoAjustesRenPideDueno.T(r.Context(), ref.Org.Slug))
 		return
 	}
 	if err != nil {
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos cargar la página", "Es un fallo nuestro; mira el registro del servidor.")
+		s.fail(w, r, http.StatusInternalServerError, textos.ProyectoAjustesRenNoCargar.T(r.Context()), textos.ProyectoAjustesExtMiraRegistro.T(r.Context()))
 		return
 	}
 	s.render(w, r, http.StatusOK, vbase.ProjectRenamePage(vbase.ProjectRenameVM{ProjectSettingsVM: base, Preview: preview}))
@@ -123,7 +125,7 @@ func (s *Server) projectRenamePost(w http.ResponseWriter, r *http.Request, ref v
 	}
 	s.cache.drop("")
 	next := vbase.ProjectRef{Org: ref.Org, Project: p}
-	s.finish(w, r, next.Base(), nil, "El proyecto ahora está en "+ref.Org.Slug+"/"+p.Slug+".")
+	s.finish(w, r, next.Base(), nil, textos.ProyectoAjustesRenProyectoAhora.T(r.Context(), ref.Org.Slug, p.Slug))
 }
 
 // ---- direcciones de antes ----
@@ -188,7 +190,7 @@ func (s *Server) personOrNil(r *http.Request) *store.User {
 func (s *Server) seesRenamed(r *http.Request, org store.Organization, segs []string, at int) bool {
 	viewer := s.personOrNil(r)
 	ctx := rls.WithOrg(r.Context(), org.ID)
-	if at == 0 && len(segs) >= 2 && segs[1] != "" && segs[1] != "tableros" && segs[1] != "tarjeta.png" {
+	if at == 0 && len(segs) >= 2 && segs[1] != "" && segs[1] != "tarjeta.png" {
 		slug, err := url.PathUnescape(segs[1])
 		if err != nil {
 			return false

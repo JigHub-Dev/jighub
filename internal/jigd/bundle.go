@@ -26,11 +26,11 @@ const (
 
 var (
 	// ErrBundleTooLarge dice que la historia pasa del tope que se pidió a GitBundle.
-	ErrBundleTooLarge = errors.New("la historia git pasa del tope")
+	ErrBundleTooLarge = errors.New("la historia git pasa del tope") // idioma: no (registro)
 	// ErrBundle es una respuesta de `git_bundle` que no cuadra (tamaños, hash, trozos).
-	ErrBundle = errors.New("jigd entregó un bundle que no cuadra")
+	ErrBundle = errors.New("jigd entregó un bundle que no cuadra") // idioma: no (registro)
 
-	errBundleChanged = fmt.Errorf("%w: la descarga cambió a la mitad", ErrBundle)
+	errBundleChanged = fmt.Errorf("%w: la descarga cambió a la mitad", ErrBundle) // idioma: no (registro)
 
 	gitSHA     = regexp.MustCompile(`^[0-9a-f]{40}([0-9a-f]{24})?$`)
 	bundleHash = regexp.MustCompile(`^[0-9a-f]{64}$`)
@@ -133,12 +133,12 @@ func (c *Client) gitBundle(ctx context.Context, project string, base uint64, pat
 		}
 		if offset == 0 {
 			if p.Base != base || p.Tip < base {
-				return bad("no es el tramo pedido")
+				return bad("no es el tramo pedido") // idioma: no (registro)
 			}
 			out.Tip, out.Base = p.Tip, base
 			if p.Size == 0 {
 				if p.Tip != base {
-					return bad("vacío sin estar al día")
+					return bad("vacío sin estar al día") // idioma: no (registro)
 				}
 				return out, nil
 			}
@@ -146,11 +146,11 @@ func (c *Client) gitBundle(ctx context.Context, project string, base uint64, pat
 				return GitBundle{}, ErrBundleTooLarge
 			}
 			if p.Size < 0 || p.Ref != bundleRef || p.HeadCommit == nil || !gitSHA.MatchString(*p.HeadCommit) || p.Hash == nil || !bundleHash.MatchString(*p.Hash) {
-				return bad("faltan datos o no tienen la forma esperada")
+				return bad("faltan datos o no tienen la forma esperada") // idioma: no (registro)
 			}
 			if base > 0 {
 				if p.BaseCommit == nil || !gitSHA.MatchString(*p.BaseCommit) {
-					return bad("sin la confirmación de partida")
+					return bad("sin la confirmación de partida") // idioma: no (registro)
 				}
 				out.BaseCommit = *p.BaseCommit
 			}
@@ -161,7 +161,7 @@ func (c *Client) gitBundle(ctx context.Context, project string, base uint64, pat
 		data, err := base64.StdEncoding.DecodeString(p.Content)
 		n := int64(len(data))
 		if err != nil || p.Offset != offset || n == 0 || n > bundleChunk || n > out.Size-offset {
-			return bad("un trozo que no toca")
+			return bad("un trozo que no toca") // idioma: no (registro)
 		}
 		if _, err := f.Write(data); err != nil {
 			return out, err
@@ -172,11 +172,11 @@ func (c *Client) gitBundle(ctx context.Context, project string, base uint64, pat
 			break
 		}
 		if p.EOF {
-			return bad("acaba antes de tiempo")
+			return bad("acaba antes de tiempo") // idioma: no (registro)
 		}
 	}
 	if hex.EncodeToString(h.Sum(nil)) != hash {
-		return bad("el contenido no es el anunciado")
+		return bad("el contenido no es el anunciado") // idioma: no (registro)
 	}
 	return out, nil
 }

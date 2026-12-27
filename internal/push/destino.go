@@ -10,7 +10,7 @@ import (
 )
 
 // ErrDevice es una suscripción que no se admite: otra dirección que la de un servicio de avisos conocido, o claves que no lo son.
-var ErrDevice = errors.New("push: suscripción no admisible")
+var ErrDevice = errors.New("push: suscripción no admisible") // idioma: no
 
 const maxEndpoint = 2048
 

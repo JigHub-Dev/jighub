@@ -1,6 +1,7 @@
 package vcodigo
 
 import (
+	"jighub/internal/textos"
 	"jighub/internal/web/ui"
 	"jighub/internal/web/vistas/vbase"
 )
@@ -10,32 +11,32 @@ templ TextHistoryPage(vm TextHistoryVM) {
 		<div class="pagina">
 			<header class="pagina-cab">
 				<div>
-					<h1>Quién puso o quitó un texto</h1>
+					<h1>{ textos.CodigoVerQuienTexto.T(ctx) }</h1>
 					<p>
-						Los cambios en los que apareció o desapareció, del más nuevo al más viejo, mirando hacia atrás desde
-						<span class="mono">{ vbase.RefSeg(vm.L.Trunk, vm.L.Tx) }</span>. Para lo que hay ahora, usa la búsqueda de código.
+						{ textos.CodigoVerQuienTextoNota.T(ctx) }
+						<span class="mono">{ vbase.RefSeg(vm.L.Trunk, vm.L.Tx) }</span>. { textos.CodigoVerUsaBusqueda.T(ctx) }
 					</p>
 				</div>
 				<div class="pagina-acciones">
-					@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Historia", Href: vm.L.History(vm.Path), Icon: "history"})
+					@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: textos.CodigoVerHistoria.T(ctx), Href: vm.L.History(vm.Path), Icon: "history"})
 				</div>
 			</header>
 			@troncoAviso(vm.Tronco)
-			<form class="filtros" method="get" action={ templ.SafeURL(vm.Action()) } role="search" aria-label="Buscar un texto en la historia">
+			<form class="filtros" method="get" action={ templ.SafeURL(vm.Action()) } role="search" aria-label={ textos.CodigoVerBuscarEnHistoria.T(ctx) }>
 				<div class="filtros-fila">
-					@ui.TextInput(ui.FieldProps{ID: "qp-q", Name: "q", Label: "Texto de una línea", Value: vm.lineValue(), Autocomplete: "off"})
-					@ui.TextInput(ui.FieldProps{ID: "qp-ruta", Name: "ruta", Label: "Carpeta o archivo (opcional)", Value: vm.Path, Autocomplete: "off"})
-					<button class="btn btn-primario" type="submit">Buscar</button>
+					@ui.TextInput(ui.FieldProps{ID: "qp-q", Name: "q", Label: textos.CodigoVerTextoUnaLinea.T(ctx), Value: vm.lineValue(), Autocomplete: "off"})
+					@ui.TextInput(ui.FieldProps{ID: "qp-ruta", Name: "ruta", Label: textos.CodigoVerRutaOpcional.T(ctx), Value: vm.Path, Autocomplete: "off"})
+					<button class="btn btn-primario" type="submit">{ textos.ComunBuscar.T(ctx) }</button>
 				</div>
 				<div class="filtros-fila">
-					@ui.TextInput(ui.FieldProps{ID: "qp-agente", Name: "agente", Label: "Agente (opcional)", Value: vm.Agent, Autocomplete: "off"})
-					<label>Desde <input class="entrada" type="date" name="desde" value={ vm.Since }/></label>
-					<label>Hasta <input class="entrada" type="date" name="hasta" value={ vm.Until }/></label>
+					@ui.TextInput(ui.FieldProps{ID: "qp-agente", Name: "agente", Label: textos.CodigoVerAgenteOpcional.T(ctx), Value: vm.Agent, Autocomplete: "off"})
+					<label>{ textos.CodigoVerDesde.T(ctx) } <input class="entrada" type="date" name="desde" value={ vm.Since }/></label>
+					<label>{ textos.CodigoVerHasta.T(ctx) } <input class="entrada" type="date" name="hasta" value={ vm.Until }/></label>
 				</div>
-				<label class="marca-fila"><input type="checkbox" name="re" value="1" checked?={ vm.Regex }/> <span>Expresión regular</span></label>
+				<label class="marca-fila"><input type="checkbox" name="re" value="1" checked?={ vm.Regex }/> <span>{ textos.CodigoVerRegex.T(ctx) }</span></label>
 				<details open?={ vm.blockValue() != "" }>
-					<summary>Varias líneas seguidas</summary>
-					<label class="sr" for="qp-bloque">Bloque de líneas que buscar</label>
+					<summary>{ textos.CodigoVerVariasLineas.T(ctx) }</summary>
+					<label class="sr" for="qp-bloque">{ textos.CodigoVerBloque.T(ctx) }</label>
 					<textarea class="entrada mono" id="qp-bloque" name="bloque" rows="5" spellcheck="false" autocapitalize="off">{ vm.blockValue() }</textarea>
 				</details>
 			</form>
@@ -43,7 +44,7 @@ templ TextHistoryPage(vm TextHistoryVM) {
 				<p class="hlin-aviso" role="status">{ vm.Ask }</p>
 			}
 			if len(vm.Hits) > 0 {
-				<ol class="hist" aria-label="Cambios que añadieron o quitaron el texto">
+				<ol class="hist" aria-label={ textos.CodigoVerCambiosDelTexto.T(ctx) }>
 					for _, row := range vm.Hits {
 						@textHit(vm, row)
 					}
@@ -52,15 +53,15 @@ templ TextHistoryPage(vm TextHistoryVM) {
 			if vm.Ran {
 				<p class="hlin-aviso" role="status">
 					if len(vm.Hits) == 0 {
-						Ninguno de los cambios mirados añadió o quitó ese texto (se distinguen mayúsculas).
+						{ textos.CodigoVerNingunCambio.T(ctx) }
 					}
-					{ vbase.Plural(vm.Looked, "cambio mirado", "cambios mirados") }. { vm.Note }
+					{ textos.CodigoVerMirados.T(ctx, vm.Looked) }. { vm.Note }
 				</p>
 				if len(vm.Unread) > 0 {
-					<p class="hlin-aviso">Con archivos demasiado grandes para leerlos: { unreadText(vm.Unread, vm.MoreSkip) }. Pueden faltar resultados.</p>
+					<p class="hlin-aviso">{ textos.CodigoVerSinLeerGrandes.T(ctx, unreadText(ctx, vm.Unread, vm.MoreSkip)) }</p>
 				}
 				if vm.Next != "" {
-					@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Mirar los anteriores", Href: vm.Next, Icon: "history"})
+					@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: textos.CodigoVerMirarAnteriores.T(ctx), Href: vm.Next, Icon: "history"})
 				}
 			}
 		</div>
@@ -79,13 +80,13 @@ templ textHit(vm TextHistoryVM, row TextHitRow) {
 					@ui.Agent(row.Record.Agent)
 					@ui.TimeEl(row.Record.Time())
 					if row.Record.Task != "" {
-						<span>tarea: { row.Record.Task }</span>
+						<span>{ textos.CodigoVerTarea.T(ctx, row.Record.Task) }</span>
 					}
 				</p>
 			</div>
 			<div class="hist-der">
 				{{ kind, label := textHitPill(row.Kind()) }}
-				@ui.Pill(kind, label)
+				@ui.Pill(kind, label.T(ctx))
 				@ui.Pill(vbase.PillKind(row.State.Kind), row.State.Label)
 			</div>
 		</div>
@@ -93,11 +94,11 @@ templ textHit(vm TextHistoryVM, row TextHitRow) {
 			<p class="hist-meta">
 				<a class="mono" href={ templ.SafeURL(vm.L.CodeAt(row.Record.Tx).File(f.Path)) }>{ f.Path }</a>
 				if f.OldPath != "" {
-					<span>renombrado desde <code>{ f.OldPath }</code></span>
+					<span>{ textos.CodigoVerRenombradoDesde.T(ctx) } <code>{ f.OldPath }</code></span>
 				}
-				<span>+{ vbase.Plural(f.Added, "vez", "veces") } −{ vbase.Plural(f.Removed, "vez", "veces") }</span>
+				<span>+{ textos.CodigoVerVeces.T(ctx, f.Added) } −{ textos.CodigoVerVeces.T(ctx, f.Removed) }</span>
 			</p>
-			<div class="hlin-diff" tabindex="0" role="region" aria-label={ "Líneas con el texto en " + f.Path + " en " + vbase.At(row.Record.Tx) }>
+			<div class="hlin-diff" tabindex="0" role="region" aria-label={ textos.CodigoVerLineasConTexto.T(ctx, f.Path, vbase.At(row.Record.Tx)) }>
 				for _, l := range f.Lines {
 					<div class={ "hlin-f", lineRowClass(l.Kind) }>
 						<span class="hlin-n">{ textHitLineNumber(l.Kind, l.Old, l.New) }</span>
@@ -107,11 +108,11 @@ templ textHit(vm TextHistoryVM, row TextHitRow) {
 				}
 			</div>
 			if f.MoreLines > 0 {
-				<a class="cita-mas" href={ templ.SafeURL(vm.Proj.TxHref(row.Record.Tx)) }>{ vbase.Plural(f.MoreLines, "línea más", "líneas más") } en el cambio</a>
+				<a class="cita-mas" href={ templ.SafeURL(vm.Proj.TxHref(row.Record.Tx)) }>{ textos.CodigoVerMasEnCambio.T(ctx, f.MoreLines) }</a>
 			}
 		}
 		if row.MoreFiles > 0 {
-			<a class="cita-mas" href={ templ.SafeURL(vm.Proj.TxHref(row.Record.Tx)) }>{ vbase.Plural(row.MoreFiles, "archivo más", "archivos más") } en el cambio</a>
+			<a class="cita-mas" href={ templ.SafeURL(vm.Proj.TxHref(row.Record.Tx)) }>{ textos.CodigoVerArchivosEnCambio.T(ctx, row.MoreFiles) }</a>
 		}
 	</li>
 }

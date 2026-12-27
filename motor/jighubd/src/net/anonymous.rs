@@ -1,5 +1,6 @@
 // Copiado de jig 311, crates/jig-server/src/net/anonymous.rs (Apache-2.0).
 // Cambios: sin el freno de las pruebas de jig (`hold`); una copia rechazada no gasta de ningún cubo.
+// La respuesta se pasa a texto una sola vez (`reply.rs`).
 
 //! Reading without a token (P11, option A of the petition): what a stranger may ask of a project that
 //! an administrator declared public.
@@ -13,11 +14,14 @@
 //! A valid token without the scope of a public project reads it the same way (`serve_outsider`),
 //! charged to the person instead of the address.
 
+// lang:file
+
+use jig_types::msg;
 use std::net::IpAddr;
 use std::sync::Arc;
 
 use bytes::Bytes;
-use hyper::body::{Body as _, Incoming};
+use hyper::body::Incoming;
 use hyper::header::{self, HeaderValue};
 use hyper::{Response, StatusCode};
 use jig_net::serve::Conn;
@@ -25,11 +29,12 @@ use serde_json::{Value, json};
 
 use super::auth::Principal;
 use super::http::{
-    Audit, Body, RETRY_REQUEST_S, Shared, body_of, json_reply, person_of, read_request, refuse,
-    too_busy, unauthenticated,
+    Audit, Body, RETRY_REQUEST_S, Shared, asked_lang, body_of, person_of, read_request, refuse,
+    said_in, too_busy, unauthenticated,
 };
 use super::limit::{Refused, ip_key, reads_budget};
 use super::policy::{self, Refusal};
+use super::reply::{raw_len, written};
 
 /// `POST /v1/<op>` with no credentials.
 pub(super) async fn serve(
@@ -39,6 +44,8 @@ pub(super) async fn serve(
     body: Incoming,
     route_op: String,
 ) -> Response<Body> {
+    // What is refused before the body is read is said as the header asks.
+    let asked = asked_lang(&parts.headers);
     let ip = conn.client_ip(&parts.headers, &sh.cfg.trusted_proxies);
     let from = ip_key(ip);
     let deny = |reason: &str, project: Option<&str>| {
@@ -58,16 +65,24 @@ pub(super) async fn serve(
     };
     // An operation that is not on the list never reads the body.
     if super::scope::anonymous_cost(&route_op, &json!({})).is_none() {
-        return deny("operación que no es anónima", None);
+        let why = msg!(es: "operación que no es anónima", en: "operation that is not anonymous");
+        return said_in(asked, || deny(why.es, None));
     }
     // Turned off for the whole server: the answer of a private project, whatever is asked.
     if !sh.cfg.public_reads {
-        return deny("las lecturas de proyectos públicos están apagadas en este servidor", None);
+        let why = msg!(
+            es: "las lecturas de proyectos públicos están apagadas en este servidor",
+            en: "reads of public projects are turned off on this server"
+        );
+        return said_in(asked, || deny(why.es, None));
     }
     // Accounts are free and so is sending no token: one address holds only so many at once. A request
     // with a valid token never gets here, so a proxied web with its identity is not counted.
     let Some(_mine) = sh.ips.take(ip_key(ip), sh.cfg.limits.per_ip_public) else {
-        let why = "demasiadas peticiones sin cuenta a la vez desde esta dirección";
+        let why = msg!(
+            es: "demasiadas peticiones sin cuenta a la vez desde esta dirección",
+            en: "too many requests without an account at once from this address"
+        );
         let record = Audit {
             who: None,
             anonymous: true,
@@ -76,10 +91,11 @@ pub(super) async fn serve(
             folder: None,
             result: "TooBusy",
             status: 429,
-            reason: Some(why),
+            reason: Some(why.es),
             stream: false,
         };
         sh.audit_from(record, Some(&from));
+        let why = said_in(asked, || why.get());
         return too_busy("ip", why, RETRY_REQUEST_S, Value::Null);
     };
     let places = Some(&sh.anon_in_flight);
@@ -90,16 +106,28 @@ pub(super) async fn serve(
     };
     let mut body = body;
     if let Some(args) = body.get_mut("args") {
-        sh.server.canonical_project_for(args, |p| {
-            sh.server.project(p).is_ok_and(|p| p.is_public())
-        });
+        sh.server
+            .canonical_project_for(args, |p| sh.server.project(p).is_ok_and(|p| p.is_public()));
     }
     let id = body.get("id").cloned().unwrap_or(Value::Null);
     let is_public = |name: &str| sh.server.project(name).is_ok_and(|p| p.is_public());
+    // What is refused here is said in the language asked for; dropped before the await.
+    // "Not authenticated" reads the same whether it was decided before or after the body: what the body
+    // asks for, else what the header asks for (English when neither says).
+    let unknown_lang = jig_types::lang::of_request(&body).unwrap_or(asked);
+    let said_in = jig_types::lang::enter(jig_types::lang::of_request(&body));
     let (prepared, cost) = match policy::prepare_anonymous(&route_op, body, &is_public) {
         Ok(ready) => ready,
         Err(refusal) if refusal.status == 401 => {
-            return deny("proyecto no público, inexistente o argumento privado", None);
+            let _unknown = jig_types::lang::enter(Some(unknown_lang));
+            return deny(
+                msg!(
+                    es: "proyecto no público, inexistente o argumento privado",
+                    en: "project not public, missing, or private argument"
+                )
+                .es,
+                None,
+            );
         }
         Err(refusal) => return refuse(&refusal, id),
     };
@@ -115,7 +143,11 @@ pub(super) async fn serve(
         .limiter
         .take_copying(&sh.cfg.public, ip, copies, cost, sh.now_ms());
     if let Err((wait_s, of_copies)) = spent {
-        let why = if of_copies { "read_budget" } else { "rate_limit" };
+        let why = if of_copies {
+            "read_budget"
+        } else {
+            "rate_limit"
+        };
         let record = Audit {
             who: None,
             anonymous: true,
@@ -124,14 +156,24 @@ pub(super) async fn serve(
             folder: None,
             result: "Busy",
             status: 429,
-            reason: Some("límite de uso de lecturas sin cuenta"),
+            reason: Some(
+                msg!(
+                    es: "límite de uso de lecturas sin cuenta",
+                    en: "usage limit of reads without an account"
+                )
+                .es,
+            ),
             stream: false,
         };
         sh.audit_from(record, Some(&from));
         let refusal = Refusal::new(
             429,
             "Busy",
-            "demasiadas lecturas sin cuenta; espera y reintenta",
+            msg!(
+                es: "demasiadas lecturas sin cuenta; espera y reintenta",
+                en: "too many reads without an account; wait and retry"
+            )
+            .get(),
         )
         .with_details(json!({"reason": why, "retry_after_s": wait_s}));
         let mut response = refuse(&refusal, id);
@@ -140,6 +182,7 @@ pub(super) async fn serve(
         }
         return response;
     }
+    drop(said_in);
     let reply = answer(&sh, &parts, prepared, None, id).await;
     // And by what came back, 1 per 64 KiB, as a member's reads do.
     for key in bulk.iter().flatten() {
@@ -151,13 +194,17 @@ pub(super) async fn serve(
 
 /// What an answer weighs in units: 1 per 64 KiB.
 fn weight_of(reply: &Response<Body>) -> u32 {
-    let weight = reply.body().size_hint().exact().unwrap_or(0) >> 16;
+    let weight = raw_len(reply) >> 16;
     weight.min(u64::from(u32::MAX)) as u32
 }
 
 /// The reason written in the record for a read made with a token that has no scope on the project.
 /// Such a read leaves nothing in the project's diary: an outsider writes nothing there.
-pub(super) const OUTSIDER: &str = "lectura de un proyecto público sin alcance";
+pub(super) const OUTSIDER: &str = msg!(
+    es: "lectura de un proyecto público sin alcance",
+    en: "read of a public project without a scope"
+)
+.es;
 
 /// A request with a valid token that its scopes refused: if the project is public, the token reads it
 /// as a stranger would, with the same list, answers and caps, charged to the person behind it. It
@@ -179,13 +226,20 @@ pub(super) async fn serve_outsider(
         return None;
     }
     let id = body.get("id").cloned().unwrap_or(Value::Null);
+    let lang = jig_types::lang::of_request(&body);
     let is_public = |name: &str| sh.server.project(name).is_ok_and(|p| p.is_public());
     let (prepared, cost) = policy::prepare_anonymous(route_op, body, &is_public).ok()?;
+    // Dropped before the await below: the language is the thread's.
+    let said_in = jig_types::lang::enter(lang);
     let _address = match address {
         Some(ip) => {
             let most = sh.cfg.limits.per_ip_outsider_reads;
             let Some(held) = sh.ips.take(ip_key(ip), most) else {
-                let why = "demasiadas lecturas de proyectos públicos a la vez desde esta dirección";
+                let why = msg!(
+                    es: "demasiadas lecturas de proyectos públicos a la vez desde esta dirección",
+                    en: "too many reads of public projects at once from this address"
+                )
+                .get();
                 sh.audit(Audit {
                     who: Some(who),
                     anonymous: false,
@@ -239,7 +293,11 @@ pub(super) async fn serve_outsider(
         let refusal = Refusal::new(
             429,
             "Busy",
-            "demasiadas lecturas de proyectos públicos sin alcance; espera y reintenta",
+            msg!(
+                es: "demasiadas lecturas de proyectos públicos sin alcance; espera y reintenta",
+                en: "too many reads of public projects without a scope; wait and retry"
+            )
+            .get(),
         )
         .with_details(json!({"reason": "rate_limit", "retry_after_s": wait_s}));
         let mut response = refuse(&refusal, id);
@@ -255,11 +313,8 @@ pub(super) async fn serve_outsider(
             Ok(pass) => Some(pass),
             Err(refused) => {
                 let (reason, why) = match refused {
-                    Refused::Person => (
-                        "identity_requests",
-                        "tienes demasiadas lecturas a la vez",
-                    ),
-                    _ => ("reads", "demasiadas lecturas a la vez"),
+                    Refused::Person => ("identity_requests", msg!(es: "tienes demasiadas lecturas a la vez", en: "you have too many reads at once").get()),
+                    _ => ("reads", msg!(es: "demasiadas lecturas a la vez", en: "too many reads at once").get()),
                 };
                 sh.audit(Audit {
                     who: Some(who),
@@ -276,6 +331,7 @@ pub(super) async fn serve_outsider(
             }
         }
     };
+    drop(said_in);
     let reply = answer(sh, parts, prepared, Some(who), id).await;
     for key in &bulk {
         sh.limiter
@@ -295,13 +351,24 @@ async fn answer(
     let is_public = |name: &str| sh.server.project(name).is_ok_and(|p| p.is_public());
     let server = Arc::clone(&sh.server);
     let request = prepared.request.clone();
+    let lang = jig_types::lang::of_request(&request);
     let shown = sh.cfg.public_reads_include_private;
     let mut response = tokio::task::spawn_blocking(move || {
         jig_server::with_private_paths_shown(shown, || server.handle_value(request))
     })
     .await
     .unwrap_or_else(|_| {
-        Refusal::new(500, "Internal", "error interno al atender la petición").to_response(id)
+        let _lang = jig_types::lang::enter(lang);
+        Refusal::new(
+            500,
+            "Internal",
+            msg!(
+                es: "error interno al atender la petición",
+                en: "internal error while serving the request"
+            )
+            .get(),
+        )
+        .to_response(id)
     });
     policy::finish_anonymous(&prepared, &is_public, &mut response);
     if let Some(error) = response.get_mut("error") {
@@ -326,9 +393,11 @@ async fn answer(
             folder: None,
             result: "Unauthenticated",
             status: 401,
-            reason: Some("ningún proyecto público"),
+            reason: Some(msg!(es: "ningún proyecto público", en: "no public project").es),
             stream: false,
         });
+        // As every other "not authenticated": the body's language, else the header's.
+        let _lang = jig_types::lang::enter(Some(lang.unwrap_or(asked_lang(&parts.headers))));
         return unauthenticated(&sh.auth.algs_hint());
     }
     let code = response
@@ -337,7 +406,7 @@ async fn answer(
         .unwrap_or("Internal")
         .to_string();
     let mut status = if ok { 200 } else { policy::status_of(&code) };
-    let text = response.to_string();
+    let (text, response) = written(&prepared.op, &parts.headers, response).await;
     let too_big = text.len() > sh.cfg.public.max_response_bytes;
     if too_big {
         status = 413;
@@ -358,22 +427,31 @@ async fn answer(
         status,
         reason: match who {
             Some(_) => Some(OUTSIDER),
-            None => too_big.then_some("respuesta más grande que el tope de lecturas sin cuenta"),
+            None => too_big.then_some(
+                msg!(
+                    es: "respuesta más grande que el tope de lecturas sin cuenta",
+                    en: "response over the limit of reads without an account"
+                )
+                .es,
+            ),
         },
         stream: false,
     });
     if too_big {
+        let _lang = jig_types::lang::enter(lang);
         let refusal = Refusal::new(
             413,
             "InvalidArgument",
-            "la respuesta supera el tope de las lecturas sin cuenta; pide un tramo más corto",
+            msg!(
+                es: "la respuesta supera el tope de las lecturas sin cuenta; pide un tramo más corto",
+                en: "the response is over the limit for reads without an account; ask for a shorter range"
+            ).get(),
         )
         .with_details(
             json!({"reason": "response_too_big", "max_bytes": sh.cfg.public.max_response_bytes}),
         );
         return refuse(&refusal, response.get("id").cloned().unwrap_or(Value::Null));
     }
-    let mut reply = json_reply(status, &response);
     // With hidden paths the answer about a fixed `@N` changes when the tip's `jig.toml` does.
     let hides = |name: &str| {
         sh.server
@@ -381,20 +459,11 @@ async fn answer(
             .and_then(|p| p.hidden(&[]))
             .map_or(true, |h| !h.is_empty())
     };
-    if ok && policy::immutable(&prepared) && !prepared.project.as_deref().is_some_and(hides) {
-        let tag = super::jwt::sha256(
-            response
-                .get("result")
-                .map_or(String::new(), Value::to_string)
-                .as_bytes(),
-        );
-        let etag = format!(
-            "\"{}\"",
-            tag.iter()
-                .take(16)
-                .map(|b| format!("{b:02x}"))
-                .collect::<String>()
-        );
+    let fixed =
+        ok && policy::immutable(&prepared) && !prepared.project.as_deref().is_some_and(hides);
+    let etag = fixed.then(|| text.etag());
+    let mut reply = text.into_reply(status, |bytes| body_of(bytes));
+    if let Some(etag) = etag {
         // Nothing of the answer depends on who asks, so a shared cache may keep it; one asked with
         // credentials stays in the caller's own.
         let cache = match who {

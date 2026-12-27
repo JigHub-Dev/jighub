@@ -14,9 +14,11 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"jighub/internal/authz"
+	"jighub/internal/idioma"
 	"jighub/internal/md"
 	"jighub/internal/releases"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 	"jighub/internal/web/vistas/vcodigo"
 )
@@ -74,7 +76,7 @@ func (s *Server) projectBearerFor(need authz.Action, h func(http.ResponseWriter,
 		}
 		if !good {
 			w.Header().Set("WWW-Authenticate", `Bearer realm="jighub", error="invalid_token"`)
-			http.Error(w, "El token no es válido, venció o se revocó.", http.StatusUnauthorized)
+			http.Error(w, "El token no es válido, venció o se revocó.", http.StatusUnauthorized) // idioma: no (lo recibe el lector del canal)
 			return
 		}
 		org, err := s.q.GetOrgBySlug(r.Context(), r.PathValue("org"))
@@ -120,7 +122,7 @@ func (s *Server) relLastDownload(w http.ResponseWriter, r *http.Request, ref vba
 	rel, err := s.rels.Latest(ctx, ref.Project.ID)
 	if err != nil {
 		s.logErr(r, err)
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer las versiones", err.Error())
+		s.fail(w, r, http.StatusInternalServerError, textos.EntregaCVerNoLeimos.T(r.Context()), err.Error())
 		return
 	}
 	if rel == nil {
@@ -131,7 +133,7 @@ func (s *Server) relLastDownload(w http.ResponseWriter, r *http.Request, ref vba
 	stored, err := s.relFileName(ctx, rel.ID, name)
 	if err != nil {
 		s.logErr(r, err)
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer las versiones", err.Error())
+		s.fail(w, r, http.StatusInternalServerError, textos.EntregaCVerNoLeimos.T(r.Context()), err.Error())
 		return
 	}
 	if stored == "" {
@@ -177,7 +179,7 @@ func (s *Server) relLast(w http.ResponseWriter, r *http.Request, ref vbase.Proje
 	rel, err := s.rels.Latest(r.Context(), ref.Project.ID)
 	if err != nil {
 		s.logErr(r, err)
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer las versiones", err.Error())
+		s.fail(w, r, http.StatusInternalServerError, textos.EntregaCVerNoLeimos.T(r.Context()), err.Error())
 		return
 	}
 	if rel == nil {
@@ -240,14 +242,14 @@ func (s *Server) relAtom(w http.ResponseWriter, r *http.Request, ref vbase.Proje
 	rels, err := s.rels.Newest(ctx, ref.Project.ID, atomEntries)
 	if err != nil {
 		s.logErr(r, err)
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer las versiones", err.Error())
+		s.fail(w, r, http.StatusInternalServerError, textos.EntregaCVerNoLeimos.T(r.Context()), err.Error())
 		return
 	}
 	site := strings.TrimRight(s.cfg.BaseURL, "/")
 	base := site + ref.Base()
 	feed := atomFeed{
-		Lang: "es", ID: base + "/versiones", Title: "Versiones de " + ref.Org.Slug + "/" + ref.Project.Slug,
-		Subtitle: "Cada versión publicada: su marcador fijo, sus notas y sus archivos.",
+		Lang: string(idioma.Actual(r.Context())), ID: base + "/versiones", Title: textos.EntregaCVerVersionesDe.T(r.Context(), ref.Org.Slug+"/"+ref.Project.Slug),
+		Subtitle: textos.EntregaCVerCadaPublicada.T(r.Context()),
 		Links:    []atomLink{{Rel: "self", Type: "application/atom+xml", Href: base + "/versiones.atom"}, {Rel: "alternate", Type: "text/html", Href: base + "/versiones"}},
 	}
 	var newest time.Time
@@ -264,7 +266,7 @@ func (s *Server) relAtom(w http.ResponseWriter, r *http.Request, ref vbase.Proje
 	if newest.IsZero() {
 		newest = ref.Project.CreatedAt.Time
 	}
-	w.Header().Set("Vary", "Authorization, Cookie")
+	w.Header().Set("Vary", "Authorization, Cookie, Accept-Language")
 	writeAtom(w, r, feed, newest, ref.Project.Visibility != "public")
 }
 
@@ -274,9 +276,9 @@ func (s *Server) atomEntryOf(ctx context.Context, base string, rel releases.Rele
 	if (err != nil && !errors.Is(err, md.ErrBusy)) || md.Waiting(html) { // un lector no puede volver a pedirlo: solo el resumen
 		html = ""
 	}
-	sum := "Cambio " + rel.Ref() + ": " + vbase.CountLabel(rel.Summary.Total, "cambio", "cambios")
+	sum := textos.EntregaCVerCambioRef.T(ctx, rel.Ref()) + ": " + textos.EntregaFNCambios.T(ctx, rel.Summary.Total)
 	if rel.PrevTag != "" {
-		sum += " desde " + rel.PrevTag
+		sum += " " + textos.EntregaCVerDesde.T(ctx, rel.PrevTag)
 	}
 	e := atomEntry{
 		ID: href, Title: rel.Title, Updated: atomTime(rel.Published), Published: atomTime(rel.Published),
@@ -287,8 +289,8 @@ func (s *Server) atomEntryOf(ctx context.Context, base string, rel releases.Rele
 		e.Category = &atomCat{Term: "preliminar"}
 	}
 	if !rel.Withdrawn.IsZero() { // quien sigue el canal tiene que enterarse: cambia el título y la fecha de la entrada
-		why := "Retirada: " + rel.WithdrawnReason
-		e.Title, e.Updated, e.Category = e.Title+" (retirada)", atomTime(rel.Withdrawn), &atomCat{Term: "retirada"}
+		why := textos.EntregaCVerRetiradaPor.T(ctx, rel.WithdrawnReason)
+		e.Title, e.Updated, e.Category = textos.EntregaCVerMarcaRetirada.T(ctx, e.Title), atomTime(rel.Withdrawn), &atomCat{Term: "retirada"}
 		e.Summary = why + ". " + e.Summary
 		e.Content.Body = "<p><strong>" + template.HTMLEscapeString(why) + "</strong></p>" + e.Content.Body
 	}

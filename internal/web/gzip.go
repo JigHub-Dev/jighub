@@ -176,7 +176,8 @@ func (g *gzipper) Hijack() (net.Conn, *bufio.ReadWriter, error) {
 // compress envuelve a next: comprime con gzip las respuestas de texto de los clientes que lo aceptan.
 func compress(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method == http.MethodHead || !acceptsGzip(r) || strings.HasPrefix(r.URL.Path, "/static/") {
+		// /v2/: docker comprueba el tamaño y el digest de cada manifiesto tal como se subió.
+		if r.Method == http.MethodHead || !acceptsGzip(r) || strings.HasPrefix(r.URL.Path, "/static/") || strings.HasPrefix(r.URL.Path, ociPrefix) {
 			next.ServeHTTP(w, r)
 			return
 		}

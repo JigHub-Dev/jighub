@@ -21,11 +21,13 @@ import (
 	"jighub/internal/conv"
 	"jighub/internal/espacio"
 	"jighub/internal/gallery"
+	"jighub/internal/idioma"
 	"jighub/internal/imaging"
 	"jighub/internal/quota"
 	"jighub/internal/rls"
 	"jighub/internal/secciones"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/tope"
 	"jighub/internal/web/vistas/vbase"
 )
@@ -70,7 +72,7 @@ func (s *Server) issueImage(w http.ResponseWriter, r *http.Request, ref vbase.Pr
 	}
 	if err != nil {
 		s.logErr(r, err)
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer la imagen", "Vuelve a intentarlo en unos segundos.")
+		s.fail(w, r, http.StatusInternalServerError, textos.IssuesNNoLeerImagen.T(r.Context()), textos.IssuesNVuelveSegundos.T(r.Context()))
 		return
 	}
 	h := w.Header()
@@ -102,7 +104,7 @@ func (s *Server) issueFile(w http.ResponseWriter, r *http.Request, ref vbase.Pro
 	}
 	if err != nil {
 		s.logErr(r, err)
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer el archivo", "Vuelve a intentarlo en unos segundos.")
+		s.fail(w, r, http.StatusInternalServerError, textos.IssuesNNoLeerArchivo.T(r.Context()), textos.IssuesNVuelveSegundos.T(r.Context()))
 		return
 	}
 	disposition := mime.FormatMediaType("attachment", map[string]string{"filename": name})
@@ -137,10 +139,10 @@ func (s *Server) issueImageUpload(w http.ResponseWriter, r *http.Request, ref vb
 	if err := r.ParseMultipartForm(64 << 10); err != nil {
 		var big *http.MaxBytesError
 		if errors.As(err, &big) {
-			refuse(http.StatusRequestEntityTooLarge, gallery.ErrTooBig.Error())
+			refuse(http.StatusRequestEntityTooLarge, idioma.Mensaje(ctx, gallery.ErrTooBig))
 			return
 		}
-		refuse(http.StatusBadRequest, "No entendimos el envío. Recarga la página e inténtalo otra vez.")
+		refuse(http.StatusBadRequest, textos.IssuesNNoEntendimosEnvio.T(ctx))
 		return
 	}
 	defer func() {
@@ -150,13 +152,13 @@ func (s *Server) issueImageUpload(w http.ResponseWriter, r *http.Request, ref vb
 	}()
 	f, _, err := r.FormFile("imagen")
 	if err != nil {
-		refuse(http.StatusBadRequest, gallery.ErrEmpty.Error())
+		refuse(http.StatusBadRequest, idioma.Mensaje(ctx, gallery.ErrEmpty))
 		return
 	}
 	defer f.Close()
 	data, err := io.ReadAll(io.LimitReader(f, gallery.MaxUploadBytes+1))
 	if err != nil {
-		refuse(http.StatusBadRequest, gallery.ErrBroken.Error())
+		refuse(http.StatusBadRequest, idioma.Mensaje(ctx, gallery.ErrBroken))
 		return
 	}
 	// Mira las dimensiones antes de decodificar, con el turno y la memoria apartada de las demás imágenes; el resultado no
@@ -167,18 +169,18 @@ func (s *Server) issueImageUpload(w http.ResponseWriter, r *http.Request, ref vb
 		var busy *tope.MemoryError
 		switch {
 		case errors.As(err, &bad):
-			refuse(http.StatusUnprocessableEntity, bad.Error())
+			refuse(http.StatusUnprocessableEntity, idioma.Mensaje(ctx, bad))
 		case errors.As(err, &busy):
-			refuse(http.StatusServiceUnavailable, busy.UserMessage())
+			refuse(http.StatusServiceUnavailable, busy.UserMessageIn(r.Context()))
 		default:
 			s.logErr(r, err)
-			refuse(http.StatusInternalServerError, "No se pudo preparar la imagen.")
+			refuse(http.StatusInternalServerError, textos.IssuesNNoPreparar.T(ctx))
 		}
 		return
 	}
 	// Recibir y preparar pudo tardar.
 	if !s.can(ctx, up, authz.ProjectComment, ref) {
-		refuse(http.StatusForbidden, "No tienes permiso para hacer eso.")
+		refuse(http.StatusForbidden, textos.IssuesNSinPermiso.T(ctx))
 		return
 	}
 	id, err := s.addIssueImage(ctx, convActor(u), ref.Project.ID, u, pic)
@@ -186,17 +188,17 @@ func (s *Server) issueImageUpload(w http.ResponseWriter, r *http.Request, ref vb
 	switch {
 	case errors.Is(err, conv.ErrImageRate):
 		w.Header().Set("Retry-After", "600")
-		refuse(http.StatusTooManyRequests, vbase.Capitalize(err.Error())+".")
+		refuse(http.StatusTooManyRequests, vbase.Capitalize(idioma.Mensaje(ctx, err))+".")
 	case errors.As(err, &full) && full.Installation:
-		refuse(http.StatusPaymentRequired, vbase.Capitalize(full.Error())+".")
+		refuse(http.StatusPaymentRequired, vbase.Capitalize(idioma.Mensaje(ctx, full))+".")
 	case errors.As(err, &full):
-		refuse(http.StatusPaymentRequired, "No queda espacio para la imagen. Libera sitio en Ajustes → Espacio.")
+		refuse(http.StatusPaymentRequired, textos.IssuesNSinEspacio.T(ctx))
 	case err != nil:
 		if s.overLimit(w, r, err) {
 			return
 		}
 		s.logErr(r, err)
-		refuse(http.StatusInternalServerError, "No se pudo guardar la imagen.")
+		refuse(http.StatusInternalServerError, textos.IssuesNNoGuardarImagen.T(ctx))
 	default:
 		s.writeJSON(w, http.StatusOK, map[string]string{"markdown": "![imagen](" + conv.IssueImagePath(id) + ")"})
 	}
@@ -254,9 +256,9 @@ func (s *Server) commentDropImages(w http.ResponseWriter, r *http.Request, ref v
 	if n > 0 {
 		s.audit.Log(ctx, audit.Event{OrgID: &ref.Org.ID, Action: "moderation.comment.images", ResourceKind: "comment", ResourceID: c.ID.String(),
 			Detail: map[string]any{"imagenes": n, "sujeto": c.SubjectKind + ":" + c.SubjectKey}, IP: clientIP(r)}.By(authz.ActorOf(u)))
-		s.avisoSet(w, "ok", "Imágenes quitadas para siempre.")
+		s.avisoSet(w, "ok", textos.IssuesNImagenesQuitadas.T(ctx))
 	} else {
-		s.avisoSet(w, "aviso", "Ese texto ya no tiene imágenes guardadas.")
+		s.avisoSet(w, "aviso", textos.IssuesNSinImagenesGuardadas.T(ctx))
 	}
 	s.done(w, r, ref, "", "c-"+c.ID.String())
 }

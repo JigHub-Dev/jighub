@@ -18,10 +18,12 @@ import (
 
 	"jighub/internal/audit"
 	"jighub/internal/authz"
+	"jighub/internal/idioma"
 	"jighub/internal/politica"
 	"jighub/internal/rls"
 	"jighub/internal/secret"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 const (
@@ -36,7 +38,7 @@ const (
 )
 
 // ErrScimUnauthorized es la respuesta ante un token SCIM desconocido, vencido, revocado o de otra organización. No dice cuál.
-var ErrScimUnauthorized = errors.New("token SCIM no válido")
+var ErrScimUnauthorized = idioma.NuevoError(textos.OrgGScimTokenNoValido)
 
 // ScimPrincipal es quien actúa tras autenticar un token SCIM: la organización del token y nada más.
 type ScimPrincipal struct {
@@ -72,7 +74,7 @@ func (s *Service) CreateScimToken(ctx context.Context, c Caller, org store.Organ
 	}
 	name = strings.TrimSpace(name)
 	if name == "" || len(name) > 80 {
-		return "", store.ScimToken{}, invalid("Ponle un nombre al token (hasta 80 caracteres), por ejemplo el del proveedor de identidad.")
+		return "", store.ScimToken{}, errFijo(KindInvalid, textos.OrgGScimNombreToken)
 	}
 	rules, err := RulesOfOrg(rls.WithOrg(ctx, org.ID), s.q, org.ID)
 	if err != nil {
@@ -93,16 +95,16 @@ func (s *Service) CreateScimToken(ctx context.Context, c Caller, org store.Organ
 		ttl = most
 	}
 	if ttl > most && most < ScimMaxTTL {
-		return "", store.ScimToken{}, invalid("Las reglas de la organización o de la instalación admiten tokens de %d días como mucho.", int(most.Hours()/24))
+		return "", store.ScimToken{}, errCon1(KindInvalid, textos.OrgGScimMaxDias, int(most.Hours()/24))
 	}
 	if ttl < time.Hour || ttl > ScimMaxTTL {
-		return "", store.ScimToken{}, invalid("El vencimiento va de 1 hora a %d días.", int(ScimMaxTTL.Hours()/24))
+		return "", store.ScimToken{}, errCon1(KindInvalid, textos.OrgGScimVence, int(ScimMaxTTL.Hours()/24))
 	}
 	if role == "" {
 		role = authz.RoleContributor
 	}
 	if r, err := scimRole(string(role), false); err != nil || r == "" {
-		return "", store.ScimToken{}, invalid("SCIM suma gente como lector, contribuidor o mantenedor; el dueño se nombra a mano.")
+		return "", store.ScimToken{}, errFijo(KindInvalid, textos.OrgGScimSumaGente)
 	}
 	raw := secret.New(ScimPrefix, scimSecretLen)
 	var tok store.ScimToken
@@ -111,7 +113,7 @@ func (s *Service) CreateScimToken(ctx context.Context, c Caller, org store.Organ
 		if n, err := q.CountActiveScimTokens(ctx, org.ID); err != nil {
 			return err
 		} else if n >= scimMaxActive {
-			return conflict("La organización ya tiene %d tokens SCIM vigentes: revoca alguno antes de crear otro.", scimMaxActive)
+			return errCon1(KindConflict, textos.OrgGScimDemasiados, scimMaxActive)
 		}
 		now := s.now()
 		by := c.Actor.ID
@@ -144,7 +146,7 @@ func (s *Service) RevokeScimToken(ctx context.Context, c Caller, org store.Organ
 			return err
 		}
 		if n == 0 {
-			return notFound("Ese token SCIM ya no existe o ya estaba revocado.")
+			return errFijo(KindNotFound, textos.OrgGScimYaNoExiste)
 		}
 		return audit.Write(ctx, q, audit.Event{OrgID: &org.ID, Action: audit.ScimTokenRevoked, ResourceKind: "scim_token", ResourceID: id.String(), IP: c.IP}.By(c.Actor))
 	})
@@ -232,7 +234,7 @@ func (s *Service) ScimAuthenticate(ctx context.Context, orgSlug, raw, ip string)
 		if known {
 			s.au.Log(ctx, audit.Event{OrgID: &org.ID, ActorKind: audit.ActorScim, Action: audit.ScimTokenRejected, ResourceKind: "scim", Result: audit.Denied, IP: ip})
 		} else {
-			slog.Info("scim: token que no es de la organización", "organización", org.Slug, "ip", ip)
+			slog.Info("scim: token que no es de la organización", "organización", org.Slug, "ip", ip) // idioma: no (registro)
 		}
 		return ScimPrincipal{}, ErrScimUnauthorized
 	}
@@ -281,7 +283,7 @@ func scimRole(v string, allowOwner bool) (authz.Role, error) {
 		if allowOwner {
 			return r, nil
 		}
-		return "", invalid("SCIM no puede dar el rol de dueño: el máximo es mantenedor. El dueño se nombra a mano.")
+		return "", errFijo(KindInvalid, textos.OrgGScimSinDueno)
 	}
-	return "", invalid("El rol «%s» no existe: usa reader, contributor o maintainer.", v)
+	return "", errCon1(KindInvalid, textos.OrgGScimRolNoExiste, v)
 }

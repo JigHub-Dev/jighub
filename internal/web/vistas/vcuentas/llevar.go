@@ -1,10 +1,13 @@
 package vcuentas
 
 import (
+	"context"
+	"net/url"
+
 	"jighub/internal/llevar"
+	"jighub/internal/textos"
 	"jighub/internal/web/ui"
 	"jighub/internal/web/vistas/vbase"
-	"net/url"
 )
 
 // LlevarVM es la página que dice adónde puede ir un cambio y lo lleva.
@@ -32,9 +35,9 @@ func (vm LlevarVM) On(trunk string, tx uint64) string {
 	return ui.TrunkChangeHref(vm.Base, trunk, tx)
 }
 
-func versionLabel(v llevar.Version) string {
+func versionLabel(ctx context.Context, v llevar.Version) string {
 	if v.Draft {
-		return v.Tag + " (en preparación)"
+		return textos.CuentasConectarEnPreparacion.T(ctx, v.Tag)
 	}
 	return v.Tag
 }

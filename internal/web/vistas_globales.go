@@ -9,6 +9,7 @@ import (
 	"jighub/internal/codesearch"
 	"jighub/internal/issues"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 )
 
@@ -65,7 +66,7 @@ func (s *Server) issueViewSave(w http.ResponseWriter, r *http.Request, u store.U
 	}
 	if err != nil {
 		if code = savedViewFlash(err); code == "" {
-			s.fail(w, r, http.StatusInternalServerError, "No pudimos guardar la búsqueda", err.Error())
+			s.fail(w, r, http.StatusInternalServerError, textos.ProyectoVariosNoGuardarBusqueda.T(r.Context()), err.Error())
 			return
 		}
 	}
@@ -84,7 +85,7 @@ func (s *Server) issueViewRemove(w http.ResponseWriter, r *http.Request, u store
 		s.notFound(w, r)
 		return
 	case err != nil:
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos borrar la búsqueda", err.Error())
+		s.fail(w, r, http.StatusInternalServerError, textos.ProyectoVariosNoBorrarBusqueda.T(r.Context()), err.Error())
 		return
 	}
 	s.setFlash(w, "vista-borrada")

@@ -7,7 +7,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"maps"
 	"slices"
 	"strings"
@@ -20,9 +19,11 @@ import (
 	"jighub/internal/accounts"
 	"jighub/internal/audit"
 	"jighub/internal/authz"
+	"jighub/internal/idioma"
 	"jighub/internal/runners"
 	"jighub/internal/secret"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/tokens"
 	"jighub/internal/tope"
 )
@@ -35,17 +36,54 @@ const (
 )
 
 // ErrTooManyGuesses es haber probado demasiados códigos. FindDevice lo devuelve dentro de un guessesSpent.
-var ErrTooManyGuesses = &accounts.Error{Kind: accounts.KindForbidden, Msg: "Demasiados códigos que no existen. Espera 15 minutos antes de volver a probar."}
+var ErrTooManyGuesses = refuse(accounts.KindForbidden, textos.CuentasConectarDemasiadosCodigos)
 
 // guessesSpent es ErrTooManyGuesses diciendo qué tope es y cuándo vuelve a caber: errors.Is encuentra ErrTooManyGuesses y
 // errors.As, el *accounts.Error de tipo KindRate.
-type guessesSpent struct{ e *accounts.Error }
+type guessesSpent struct {
+	e    *accounts.Error
+	text idioma.Con2[int32, string]
+	max  int32
+	wait string
+}
 
 func (g guessesSpent) Error() string   { return g.e.Msg }
 func (g guessesSpent) Unwrap() []error { return []error{g.e, ErrTooManyGuesses} }
 
+// Mensaje es el aviso con sus cifras en el idioma de ctx.
+func (g guessesSpent) Mensaje(ctx context.Context) string { return g.text.T(ctx, g.max, g.wait) }
+
+// refusal es un *accounts.Error que la web enseña en el idioma de quien mira; errors.As sigue encontrando el
+// *accounts.Error y su mensaje sigue en español.
+type refusal struct {
+	e    *accounts.Error
+	text idioma.Texto
+}
+
+func (r *refusal) Error() string       { return r.e.Msg }
+func (r *refusal) Unwrap() error       { return r.e }
+func (r *refusal) Texto() idioma.Texto { return r.text }
+
+func refuse(kind accounts.Kind, text idioma.Texto) error {
+	return &refusal{&accounts.Error{Kind: kind, Msg: text.En(idioma.ES)}, text}
+}
+
+// agentWithoutProjects es el «no» de un agente que no alcanza nada de lo marcado.
+type agentWithoutProjects struct {
+	e      *accounts.Error
+	handle string
+}
+
+func (a agentWithoutProjects) Error() string { return a.e.Msg }
+func (a agentWithoutProjects) Unwrap() error { return a.e }
+
+// Mensaje es el aviso en el idioma de ctx.
+func (a agentWithoutProjects) Mensaje(ctx context.Context) string {
+	return textos.CuentasConectarAgenteSinProyectos.T(ctx, a.handle)
+}
+
 // ErrNoSuchCode es un código que no existe, venció o ya se decidió; no se distingue.
-var ErrNoSuchCode = &accounts.Error{Kind: accounts.KindNotFound, Msg: "Ese código no existe o ya venció. Pide uno nuevo en la máquina."}
+var ErrNoSuchCode = refuse(accounts.KindNotFound, textos.CuentasConectarCodigoNoExiste)
 
 // MachinePermissions son los permisos que se pueden dar a `jig login`, en el orden en que se ofrecen.
 var MachinePermissions = []authz.Action{authz.ProjectRead, authz.ProjectLand}
@@ -55,7 +93,7 @@ var MachinePermissions = []authz.Action{authz.ProjectRead, authz.ProjectLand}
 var TerminalPermissions = []authz.Action{authz.ProjectRead, authz.ProjectComment, authz.ProjectPropose, authz.ProjectLand, authz.ProjectApprove, authz.ProjectCreate, authz.ProjectSettings,
 	authz.ProjectChecks, authz.ProjectRename, authz.ProjectArchive, authz.ProjectExport, authz.ProjectVisibility,
 	authz.ProjectTasksRun, authz.ProjectDeploy, authz.OrgRead, authz.OrgProjectCreate,
-	authz.IssuesExport, authz.IssuesImport, authz.UserNotifications, authz.UserCommunity, authz.UserSnippets,
+	authz.IssuesExport, authz.IssuesImport, authz.UserNotifications, authz.UserCommunity,
 	authz.OrgCollections, authz.UserProfile,
 	authz.OrgInvites, authz.ProjectInvites, authz.OrgProperties, authz.AccountSessions, authz.OrgExport, authz.OrgTeams, authz.OrgAnnounce, authz.UserBlocks,
 	authz.UserNotifySettings}
@@ -98,14 +136,15 @@ func (s *Service) FindDevice(ctx context.Context, c accounts.Caller, raw string)
 	}
 	code, ok := NormalizeUserCode(raw)
 	if !ok {
-		return zero, &accounts.Error{Kind: accounts.KindInvalid, Msg: "El código son 8 letras, como BCDF-GHJK."}
+		return zero, refuse(accounts.KindInvalid, textos.CuentasConectarCodigoOchoLetras)
 	}
 	window := pgtype.Timestamptz{Time: s.now().UTC().Truncate(guessWindow), Valid: true}
 	limits := []struct {
-		key   string
-		max   int32
-		whose string
-	}{{"u:" + c.Actor.ID.String(), guessPerAccount, "con tu cuenta"}, {"ip:" + tope.OriginKey(c.IP), guessPerIP, "desde tu conexión"}}
+		key  string
+		max  int32
+		text idioma.Con2[int32, string]
+	}{{"u:" + c.Actor.ID.String(), guessPerAccount, textos.CuentasConectarDemasiadosConCuenta},
+		{"ip:" + tope.OriginKey(c.IP), guessPerIP, textos.CuentasConectarDemasiadosConexion}}
 	for _, l := range limits {
 		n, err := s.q.CountDeviceAttempt(ctx, store.CountDeviceAttemptParams{Key: l.key, WindowStart: window})
 		if err != nil {
@@ -113,8 +152,9 @@ func (s *Service) FindDevice(ctx context.Context, c accounts.Caller, raw string)
 		}
 		if n > l.max {
 			retry := max(window.Time.Add(guessWindow).Sub(s.now()), time.Second)
-			return zero, guessesSpent{&accounts.Error{Kind: accounts.KindRate, Retry: retry, Msg: fmt.Sprintf(
-				"Demasiados códigos que no existen: el máximo es de %d %s %s. Vuelve a probar dentro de %s.", l.max, tope.Every(guessWindow), l.whose, tope.Wait(retry))}}
+			wait := tope.Wait(retry)
+			msg := l.text.T(idioma.Con(ctx, string(idioma.ES)), l.max, wait)
+			return zero, guessesSpent{e: &accounts.Error{Kind: accounts.KindRate, Retry: retry, Msg: msg}, text: l.text, max: l.max, wait: wait}
 		}
 	}
 	row, err := s.q.GetPendingDeviceCode(ctx, secret.Hash(code))
@@ -183,7 +223,16 @@ type Approved struct {
 	Left     int  // proyectos que no caben en el token de la máquina (tokens.MaxTokenBytes)
 }
 
-func badInput(msg string) error { return &accounts.Error{Kind: accounts.KindInvalid, Msg: msg} }
+func badInput(text idioma.Texto) error { return refuse(accounts.KindInvalid, text) }
+
+// badScope es el error de machineScopes como algo que corregir, sin perder su traducción.
+func badScope(err error) error {
+	var translated interface{ Texto() idioma.Texto }
+	if errors.As(err, &translated) {
+		return badInput(translated.Texto())
+	}
+	return &accounts.Error{Kind: accounts.KindInvalid, Msg: err.Error()}
+}
 
 // ApproveDevice aprueba una petición: crea la sesión de la máquina (y el runner, si lo es) en una transacción con su auditoría.
 // El permiso nunca supera al de quien aprueba.
@@ -201,7 +250,7 @@ func (s *Service) ApproveDevice(ctx context.Context, c accounts.Caller, in Devic
 	var agentOrg *uuid.UUID
 	if req.Runner {
 		if in.AgentID != uuid.Nil {
-			return zero, badInput("Un runner es tuyo, no de un agente.")
+			return zero, badInput(textos.CuentasConectarRunnerEsTuyo)
 		}
 		org, projects, err := s.Runners.Pick(ctx, c.Actor, in.ProjectIDs)
 		if err != nil {
@@ -216,7 +265,7 @@ func (s *Service) ApproveDevice(ctx context.Context, c accounts.Caller, in Devic
 		orgs[org] = true
 	} else if req.Terminal {
 		if in.AgentID != uuid.Nil {
-			return zero, badInput("El programa de terminal entra como tú. Un agente usa su token jh_agt_.")
+			return zero, badInput(textos.CuentasConectarTerminalComoTu)
 		}
 		grant.Scopes = []string{string(authz.UserRead)}
 		for _, p := range TerminalPermissions {
@@ -237,7 +286,7 @@ func (s *Service) ApproveDevice(ctx context.Context, c accounts.Caller, in Devic
 		if in.AgentID != uuid.Nil {
 			agent, err := s.q.GetUser(ctx, in.AgentID)
 			if err != nil || agent.Kind != "agent" || agent.DisabledAt.Valid || !s.az.Can(ctx, c.Actor, authz.AgentManage, authz.AgentRes(agent)) {
-				return zero, &accounts.Error{Kind: accounts.KindForbidden, Msg: "No respondes por ese agente."}
+				return zero, refuse(accounts.KindForbidden, textos.CuentasConectarNoRespondes)
 			}
 			grant.UserID, out.As, agentOrg = agent.ID, agent.Handle, agent.ResponsibleOrgID
 		}
@@ -250,14 +299,15 @@ func (s *Service) ApproveDevice(ctx context.Context, c accounts.Caller, in Devic
 		}
 		account, effective, err := s.machineScopes(ctx, uuid.Nil, grant.UserID, c.Actor.ID, grant.Scopes, grant.ProjectIds, time.Now())
 		if err != nil {
-			return zero, badInput(err.Error())
+			return zero, badScope(err)
 		}
 		if len(effective) == 0 {
 			if in.AgentID != uuid.Nil {
-				return zero, badInput("@" + out.As + " no tiene acceso a ninguno de esos proyectos. Dale un rol en el proyecto (Ajustes → Acceso) y vuelve a aprobar.")
+				msg := textos.CuentasConectarAgenteSinProyectos.T(idioma.Con(ctx, string(idioma.ES)), out.As)
+				return zero, agentWithoutProjects{&accounts.Error{Kind: accounts.KindInvalid, Msg: msg}, out.As}
 			}
 			if !in.All {
-				return zero, badInput("Con esa selección la máquina no podría hacer nada en ningún proyecto.")
+				return zero, badInput(textos.CuentasConectarSeleccionNada)
 			}
 			// «Todos» sin proyectos todavía: se guarda. El token sale sin alcance, que en jig no concede nada, y cada proyecto entra
 			// al renovarlo (jig lo renueva solo cuando le falta un alcance).
@@ -288,7 +338,7 @@ func (s *Service) ApproveDevice(ctx context.Context, c accounts.Caller, in Devic
 			}
 			return err
 		}
-		detail := map[string]any{"máquina": req.Machine, "como": out.As, "permisos": grant.Scopes, "ip_máquina": req.IP, "clave": req.jkt,
+		detail := map[string]any{"máquina": req.Machine, "como": out.As, "permisos": grant.Scopes, "ip_máquina": req.IP, "clave": req.jkt, // idioma: no
 			"todo": !req.Runner && in.All}
 		if req.Runner {
 			r, err := s.Runners.Register(ctx, q, c, runner)
@@ -332,7 +382,7 @@ func (s *Service) pickProjects(ctx context.Context, actor authz.Actor, in Device
 		return nil
 	}
 	if len(in.ProjectIDs) == 0 {
-		return badInput("Marca al menos un proyecto, o elige «Todos».")
+		return badInput(textos.CuentasConectarMarcaUnProyecto)
 	}
 	mine, err := s.az.VisibleProjects(ctx, actor)
 	if err != nil {
@@ -345,7 +395,7 @@ func (s *Service) pickProjects(ctx context.Context, actor authz.Actor, in Device
 	for _, id := range in.ProjectIDs {
 		p, ok := byID[id]
 		if !ok {
-			return &accounts.Error{Kind: accounts.KindForbidden, Msg: "Solo puedes dar acceso a proyectos que tú puedes ver."}
+			return refuse(accounts.KindForbidden, textos.CuentasConectarSoloProyectosQueVes)
 		}
 		if !slices.Contains(grant.ProjectIds, id) {
 			grant.ProjectIds = append(grant.ProjectIds, id)
@@ -373,7 +423,7 @@ func (s *Service) DenyDevice(ctx context.Context, c accounts.Caller, code string
 			return err
 		}
 		return audit.Write(ctx, q, audit.Event{Action: audit.DeviceDenied, ResourceKind: "device", ResourceID: req.id.String(), IP: c.IP,
-			Detail: map[string]any{"máquina": req.Machine, "ip_máquina": req.IP, "clave": req.jkt}}.By(c.Actor))
+			Detail: map[string]any{"máquina": req.Machine, "ip_máquina": req.IP, "clave": req.jkt}}.By(c.Actor)) // idioma: no
 	})
 }
 
@@ -390,7 +440,7 @@ func (s *Service) RevokeMachine(ctx context.Context, c accounts.Caller, id uuid.
 	if err := runners.Person(c); err != nil {
 		return err
 	}
-	missing := &accounts.Error{Kind: accounts.KindNotFound, Msg: "Esa sesión no existe o ya estaba revocada."}
+	missing := refuse(accounts.KindNotFound, textos.CuentasConectarSesionYaRevocada)
 	g, err := s.q.GetOAuthGrant(ctx, id)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return missing
@@ -412,20 +462,20 @@ func (s *Service) RevokeMachine(ctx context.Context, c accounts.Caller, id uuid.
 		}
 	}
 	return s.tx(ctx, func(q *store.Queries) error {
-		if _, err := q.RevokeOAuthGrant(ctx, store.RevokeOAuthGrantParams{ID: id, RevokedBy: &c.Actor.ID, RevokedReason: "revocada en jighub"}); err != nil {
+		if _, err := q.RevokeOAuthGrant(ctx, store.RevokeOAuthGrantParams{ID: id, RevokedBy: &c.Actor.ID, RevokedReason: "revocada en jighub"}); err != nil { // idioma: no
 			return err
 		}
 		if err := q.RevokeOAuthTokensOfGrant(ctx, id); err != nil {
 			return err
 		}
 		return audit.Write(ctx, q, audit.Event{Action: audit.DeviceRevoked, ResourceKind: "device", ResourceID: id.String(), IP: c.IP,
-			Detail: map[string]any{"máquina": strings.TrimSpace(g.Machine)}}.By(c.Actor))
+			Detail: map[string]any{"máquina": strings.TrimSpace(g.Machine)}}.By(c.Actor)) // idioma: no
 	})
 }
 
 // stillApproves comprueba, con las consultas de la transacción de q, que quien aprueba sigue pudiendo lo que aprueba.
 func stillApproves(ctx context.Context, q *store.Queries, actor authz.Actor, runner bool, agentID uuid.UUID, runnerProjects []store.Project, projects []uuid.UUID) error {
-	gone := &accounts.Error{Kind: accounts.KindForbidden, Msg: "Tu acceso cambió mientras aprobabas: vuelve a intentarlo."}
+	gone := refuse(accounts.KindForbidden, textos.CuentasConectarAccesoCambio)
 	if ok, err := accounts.Active(ctx, q, actor.ID); err != nil {
 		return err
 	} else if !ok {

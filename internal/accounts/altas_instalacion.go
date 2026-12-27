@@ -16,6 +16,7 @@ import (
 	"jighub/internal/audit"
 	"jighub/internal/authz"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // Claves de instance_settings. Sin fila, o vacía, manda la configuración.
@@ -104,14 +105,14 @@ func ParseDomains(s string) ([]string, error) {
 	for _, d := range strings.FieldsFunc(s, func(r rune) bool { return r == ',' || r == ';' || r == ' ' || r == '\n' || r == '\r' || r == '\t' }) {
 		d = strings.ToLower(strings.TrimPrefix(d, "@"))
 		if !validDomain(d) {
-			return nil, invalid("«%s» no es un dominio: escribe algo como empresa.com.", d)
+			return nil, errCon1(KindInvalid, textos.OrgAErrNotDomain, d)
 		}
 		if !slices.Contains(out, d) {
 			out = append(out, d)
 		}
 	}
 	if len(out) > MaxSignupDomains {
-		return nil, invalid("Caben %d dominios como mucho en cada lista.", MaxSignupDomains)
+		return nil, errCon1(KindInvalid, textos.OrgAErrTooManyDomains, MaxSignupDomains)
 	}
 	slices.Sort(out)
 	return out, nil
@@ -141,12 +142,12 @@ func CheckSignupRules(in SignupRules, configuredDomains []string) error {
 	switch in.Policy {
 	case "", "invite", "closed":
 	default:
-		return invalid("Desde aquí el registro solo se puede dejar con invitación o cerrado; abrirlo se hace en JIGHUB_SIGNUP.")
+		return errFijo(KindInvalid, textos.OrgAErrSignupOnlyClose)
 	}
 	if len(configuredDomains) > 0 {
 		for _, d := range in.Domains {
 			if !slices.Contains(configuredDomains, d) {
-				return invalid("«%s» no está entre los dominios de JIGHUB_SIGNUP_DOMAINS: desde aquí solo se puede quitar, no añadir.", d)
+				return errCon1(KindInvalid, textos.OrgAErrDomainNotAllowed, d)
 			}
 		}
 	}

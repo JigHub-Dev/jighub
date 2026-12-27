@@ -5,13 +5,8 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
-	"time"
 
-	"github.com/google/uuid"
-
-	"jighub/internal/boards"
 	"jighub/internal/web/vistas/vbase"
-	"jighub/internal/web/vistas/vtrabajo"
 )
 
 func TestCSVTextoNoEsFormula(t *testing.T) {
@@ -49,29 +44,5 @@ func TestCSVCortaYLoDice(t *testing.T) {
 	}
 	if w.Header().Get("X-Jighub-Truncado") != "true" {
 		t.Error("falta la cabecera de cortado")
-	}
-}
-
-func TestCSVDeTableroNumerosYTextos(t *testing.T) {
-	number := boards.Field{ID: uuid.New(), Name: "Puntos", Kind: boards.KindNumber}
-	text := boards.Field{ID: uuid.New(), Name: "Nota", Kind: boards.KindText}
-	date := boards.Field{ID: uuid.New(), Name: "Entrega", Kind: boards.KindDate}
-	it := boards.Item{Title: "=HYPERLINK(\"x\")", Draft: true, Values: map[uuid.UUID]boards.Value{
-		number.ID: {Number: -3},
-		text.ID:   {Text: "@todos"},
-		date.ID:   {Date: time.Date(2027, 1, 31, 0, 0, 0, 0, time.UTC)},
-	}}
-	for _, c := range []struct {
-		col  vtrabajo.ColDef
-		want string
-	}{
-		{vtrabajo.ColDef{Key: boards.ColTitle}, "'=HYPERLINK(\"x\")"},
-		{vtrabajo.ColDef{Key: number.ID.String(), Field: &number}, "-3"},
-		{vtrabajo.ColDef{Key: text.ID.String(), Field: &text}, "'@todos"},
-		{vtrabajo.ColDef{Key: date.ID.String(), Field: &date}, "2027-01-31"},
-	} {
-		if got := boardCSVCell(it, c.col); got != c.want {
-			t.Errorf("%s = %q, quería %q", c.col.Key, got, c.want)
-		}
 	}
 }

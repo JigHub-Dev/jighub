@@ -161,6 +161,7 @@ func (w *refreshAllWorker) Work(ctx context.Context, _ *river.Job[RefreshAllArgs
 type Option func(*options)
 
 type options struct {
+	queuePool  *pgxpool.Pool
 	stopping   context.Context // termina cuando el proceso empieza a apagarse (cortar.go)
 	mailer     *notify.Mailer
 	webhooks   *webhooks.Service
@@ -205,6 +206,9 @@ type options struct {
 // bellPoll es cada cuánto pregunta River por cada cola cuando el timbre (internal/timbre) avisa de todo lo que se puede trabajar:
 // solo es la red por si se pierde un aviso. Sin timbre, cada segundo, lo suyo.
 const bellPoll = time.Minute
+
+// WithQueuePool da a River un pool propio (db.ForQueue) para su tabla; los trabajos siguen con el de New.
+func WithQueuePool(p *pgxpool.Pool) Option { return func(o *options) { o.queuePool = p } }
 
 // WithBell dice que el timbre está en marcha en este proceso.
 func WithBell() Option { return func(o *options) { o.bell = true } }
@@ -284,7 +288,7 @@ func New(pool *pgxpool.Pool, q store.Querier, jd *jigd.Client, opts ...Option) (
 	}
 	registerBusqueda(workers, indexQ, pool, jd)
 	registerRevocation(workers, pool, jd, o.cuts) // revocar_jigd.go
-	periodic = append(periodic, registerDeps(workers, indexQ, pool, jd, o.hub))
+	periodic = append(periodic, registerDeps(workers, indexQ, pool, jd, o.hub, o.osv != nil))
 	if o.issuer != "" {
 		periodic = append(periodic, registerProjectOrgs(workers, gate, q, jd, o.issuer))
 	}
@@ -373,7 +377,11 @@ func New(pool *pgxpool.Pool, q store.Querier, jd *jigd.Client, opts ...Option) (
 	if o.bell {
 		poll = bellPoll
 	}
-	rc, err := river.NewClient(riverpgxv5.New(pool), &river.Config{
+	queuePool := o.queuePool
+	if queuePool == nil {
+		queuePool = pool
+	}
+	rc, err := river.NewClient(riverpgxv5.New(queuePool), &river.Config{
 		FetchPollInterval: poll,
 		// El registro JSON de jighub (con nivel Info): River cuenta ahí cuándo arranca, se detiene o pierde la base.
 		Logger:  slog.New(sinSaltos{slog.Default().With("componente", "river").Handler()}),

@@ -10,6 +10,7 @@ import (
 	"jighub/internal/authz"
 	"jighub/internal/community"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // Topes de abiertos a la vez de toda la organización (community/topes_abiertos.go): un panel de su moderación. Es de personas
@@ -33,7 +34,7 @@ func (s *Server) orgOpenCapsSet(w http.ResponseWriter, r *http.Request, u store.
 		}
 		n, err := strconv.Atoi(text)
 		if err != nil {
-			s.finish(w, r, to, errString("Cada tope es un número; 0 o vacío es sin tope."), "")
+			s.finish(w, r, to, errString(textos.EnjambreParteTopeEsNumero.T(ctx)), "")
 			return
 		}
 		*f.to = n
@@ -43,9 +44,9 @@ func (s *Server) orgOpenCapsSet(w http.ResponseWriter, r *http.Request, u store.
 		s.audit.Log(ctx, audit.Event{OrgID: &org.ID, Action: "moderation.org.open_caps.set", ResourceKind: "organization", ResourceID: org.ID.String(),
 			Detail: map[string]any{"issues": caps.Issues, "propuestas": caps.Proposals, "discusiones": caps.Discussions}, IP: clientIP(r)}.By(authz.ActorOf(u)))
 	}
-	done := "Guardado. La organización no pone topes; siguen los de cada proyecto."
+	done := textos.EnjambreParteSinTopesOrg.T(ctx)
 	if caps.Any() {
-		done = "Guardado. Los topes valen en todos los proyectos para lo que se abra desde ahora; lo ya abierto se queda."
+		done = textos.EnjambreParteTopesValen.T(ctx)
 	}
 	s.finish(w, r, to, comErr(err), done)
 }

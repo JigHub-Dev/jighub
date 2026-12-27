@@ -17,9 +17,11 @@ import (
 	"jighub/internal/accounts"
 	"jighub/internal/audit"
 	"jighub/internal/authz"
+	"jighub/internal/idioma"
 	"jighub/internal/notify"
 	"jighub/internal/rls"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // MaxPending son las peticiones de pase sin decidir que caben en un proyecto, contando solo las que lista Requests.
@@ -56,14 +58,14 @@ WHERE f.project_id = $1 AND f.pending AND w.cancelled_at IS NULL AND w.ends_at >
 // RequestPass pide un pase para la ventana window a nombre de quien llama, una persona que puede meter cambios.
 func (s *Service) RequestPass(ctx context.Context, c accounts.Caller, p store.Project, window uuid.UUID, why string) (PassRequest, error) {
 	if !c.Actor.IsHuman() || !s.az.Can(ctx, c.Actor, authz.ProjectLand, authz.ProjectRes(p)) {
-		return PassRequest{}, refuse(accounts.KindForbidden, "Un pase lo pide una persona que pueda meter cambios en este proyecto; a sus agentes no les vale.")
+		return PassRequest{}, refuseEntregaA(accounts.KindForbidden, textos.EntregaEPaseLoPide)
 	}
 	reason, err := cleanReason(why)
 	if err != nil {
-		return PassRequest{}, refuse(accounts.KindInvalid, "Escribe para qué necesitas el pase (hasta %d caracteres).", MaxReason)
+		return PassRequest{}, refuseEntregaADatos(accounts.KindInvalid, func(ctx context.Context) string { return textos.EntregaEEscribeParaQue.T(ctx, MaxReason) })
 	}
 	if s.PassUseless(ctx) {
-		return PassRequest{}, refuse(accounts.KindConflict, "Aquí un pase no dejaría entrar nada: jig no distingue a las personas por su socket local. Para dejar entrar algo hay que quitar la ventana.")
+		return PassRequest{}, refuseEntregaA(accounts.KindConflict, textos.EntregaEPaseNoServiria)
 	}
 	ctx = rls.WithOrg(ctx, p.OrgID)
 	now := s.Now().UTC()
@@ -76,14 +78,14 @@ func (s *Service) RequestPass(ctx context.Context, c accounts.Caller, p store.Pr
 		err := tx.QueryRow(ctx, `SELECT exempt FROM freeze_windows WHERE id = $1 AND project_id = $2 AND cancelled_at IS NULL AND ends_at > $3`,
 			window, p.ID, now).Scan(&exempt)
 		if errors.Is(err, pgx.ErrNoRows) {
-			return refuse(accounts.KindNotFound, "Esa ventana no existe, ya acabó o la quitaron.")
+			return refuseEntregaA(accounts.KindNotFound, textos.EntregaEVentanaNoExiste)
 		}
 		if err != nil {
 			return err
 		}
 		for _, id := range exempt {
 			if id == c.Actor.ID {
-				return refuse(accounts.KindConflict, "No necesitas pedirlo: estás entre quienes abren su pase, en la página Congelación.")
+				return refuseEntregaA(accounts.KindConflict, textos.EntregaENoNecesitasPedirlo)
 			}
 		}
 		var mine, all int
@@ -93,17 +95,17 @@ WHERE f.project_id = $1 AND f.pending AND w.cancelled_at IS NULL AND w.ends_at >
 			return err
 		}
 		if mine > 0 {
-			return refuse(accounts.KindConflict, "Ya lo pediste: espera a que lo decidan.")
+			return refuseEntregaA(accounts.KindConflict, textos.EntregaEYaLoPediste)
 		}
 		if all >= MaxPending {
-			return refuse(accounts.KindConflict, "Hay %d peticiones de pase sin decidir, que son el máximo.", MaxPending)
+			return refuseEntregaADatos(accounts.KindConflict, func(ctx context.Context) string { return textos.EntregaEDemasiadosPases.T(ctx, MaxPending) })
 		}
 		if err := tx.QueryRow(ctx, `INSERT INTO freeze_passes (project_id, window_id, user_id, reason, created_at, expires_at, pending)
 VALUES ($1, $2, $3, $4, $5, $5, true) RETURNING id`, p.ID, window, c.Actor.ID, reason, now).Scan(&out.ID); err != nil {
 			return err
 		}
 		return audit.Write(ctx, store.New(tx), audit.Event{OrgID: &p.OrgID, Action: audit.FreezePassRequested, ResourceKind: "project",
-			ResourceID: p.ID.String(), IP: c.IP, Detail: map[string]any{"ventana": window.String(), "motivo": reason}}.By(c.Actor))
+			ResourceID: p.ID.String(), IP: c.IP, Detail: map[string]any{"ventana": window.String(), "motivo": reason}}.By(c.Actor)) // idioma: no (auditoría)
 	})
 	if err != nil {
 		return PassRequest{}, err
@@ -118,15 +120,15 @@ func (s *Service) decides(ctx context.Context, actor authz.Actor, p store.Projec
 	return actor.Token == nil && s.manages(ctx, actor, p)
 }
 
-const onlyDeciders = "Un pase pedido lo decide en la web una persona que administra el proyecto."
+var onlyDeciders = textos.EntregaEDecideEnWeb
 
 // ApprovePass abre el pase pedido: desde ahora y durante PassTTL.
 func (s *Service) ApprovePass(ctx context.Context, c accounts.Caller, p store.Project, request uuid.UUID) (Pass, error) {
 	if !s.decides(ctx, c.Actor, p) {
-		return Pass{}, refuse(accounts.KindForbidden, onlyDeciders)
+		return Pass{}, refuseEntregaA(accounts.KindForbidden, onlyDeciders)
 	}
 	if s.PassUseless(ctx) {
-		return Pass{}, refuse(accounts.KindConflict, "Aquí un pase no dejaría entrar nada: para dejar entrar algo hay que quitar la ventana.")
+		return Pass{}, refuseEntregaA(accounts.KindConflict, textos.EntregaEPaseNoServiriaCorto)
 	}
 	ctx = rls.WithOrg(ctx, p.OrgID)
 	now := s.Now().UTC()
@@ -140,27 +142,27 @@ FROM freeze_passes f JOIN freeze_windows w ON w.id = f.window_id JOIN users u ON
 WHERE f.id = $1 AND f.project_id = $2 AND f.pending AND w.cancelled_at IS NULL AND w.ends_at > $3 FOR UPDATE OF f`,
 			request, p.ID, now).Scan(&user, &window, &out.Reason, &out.Handle, &starts, &ends, &fromOrg)
 		if errors.Is(err, pgx.ErrNoRows) {
-			return refuse(accounts.KindNotFound, "Esa petición ya no está: la decidieron o la ventana acabó.")
+			return refuseEntregaA(accounts.KindNotFound, textos.EntregaEPeticionYaNoEsta)
 		}
 		if err != nil {
 			return err
 		}
 		// Un proyecto no abre huecos en lo que puso su organización.
 		if fromOrg && !s.ManagesOrg(ctx, c.Actor, p.OrgID) {
-			return refuse(accounts.KindForbidden, "Esa congelación es de toda la organización: el pase lo aprueba un dueño de la organización.")
+			return refuseEntregaA(accounts.KindForbidden, textos.EntregaEPaseDeOrg)
 		}
 		if user == c.Actor.ID {
-			return refuse(accounts.KindForbidden, "Tu propio pase lo aprueba otra persona.")
+			return refuseEntregaA(accounts.KindForbidden, textos.EntregaETuPropioPase)
 		}
 		u, err := store.New(tx).GetUser(ctx, user)
 		if err != nil {
 			return err
 		}
 		if who := authz.ActorOf(u); who.Disabled || !s.az.Can(ctx, who, authz.ProjectLand, authz.ProjectRes(p)) {
-			return refuse(accounts.KindConflict, "@%s ya no puede meter cambios en este proyecto.", out.Handle)
+			return refuseEntregaADatos(accounts.KindConflict, func(ctx context.Context) string { return textos.EntregaEYaNoPuedeMeter.T(ctx, out.Handle) })
 		}
 		if !(Window{Starts: starts, Ends: ends}).Open(now) {
-			return refuse(accounts.KindConflict, "La ventana todavía no empezó: aprueba el pase cuando vaya a regir.")
+			return refuseEntregaA(accounts.KindConflict, textos.EntregaEVentanaNoEmpezo)
 		}
 		out.Expires = now.Add(PassTTL)
 		if ends.Before(out.Expires) {
@@ -171,15 +173,17 @@ WHERE f.id = $1 AND f.project_id = $2 AND f.pending AND w.cancelled_at IS NULL A
 			return err
 		}
 		return audit.Write(ctx, store.New(tx), audit.Event{OrgID: &p.OrgID, Action: audit.FreezePass, ResourceKind: "project",
-			ResourceID: p.ID.String(), IP: c.IP, Detail: map[string]any{"ventana": window.String(), "motivo": out.Reason, "hasta": out.Expires, "de": out.Handle}}.By(c.Actor))
+			ResourceID: p.ID.String(), IP: c.IP, Detail: map[string]any{"ventana": window.String(), "motivo": out.Reason, "hasta": out.Expires, "de": out.Handle}}.By(c.Actor)) // idioma: no (auditoría)
 	})
 	if err != nil {
 		return Pass{}, err
 	}
 	_, out.Pending = s.push(ctx, p.ID, window)
 	s.passed(ctx, p.ID, PassEvent{ID: request, Window: window, Handle: out.Handle, State: PassApproved, By: c.Actor.Handle, Expires: out.Expires})
-	s.tellProject(ctx, p, []uuid.UUID{user}, notify.KindPassRequest, "pase abierto "+request.String(), "Tienes un pase",
-		"Vale hasta el "+When(out.Expires)+" para lo que hagas con tu cuenta.")
+	s.tellProject(ctx, p, []uuid.UUID{user}, notify.KindPassRequest, "pase abierto "+request.String(), textos.EntregaETienesPase.T,
+		func(ctx context.Context) string {
+			return textos.EntregaEValeHasta.T(ctx, textos.EntregaACuando(ctx, out.Expires))
+		}) // idioma: no (clave del aviso)
 	return out, nil
 }
 
@@ -194,17 +198,17 @@ func (s *Service) RejectPass(ctx context.Context, c accounts.Caller, p store.Pro
 RETURNING user_id, window_id, (SELECT handle FROM users u WHERE u.id = freeze_passes.user_id)`,
 			request, p.ID, admin, c.Actor.ID).Scan(&user, &window, &handle)
 		if errors.Is(err, pgx.ErrNoRows) {
-			return refuse(accounts.KindNotFound, "No hay esa petición, o no te toca decidirla.")
+			return refuseEntregaA(accounts.KindNotFound, textos.EntregaENoTeTocaDecidir)
 		}
 		if err != nil {
 			return err
 		}
 		return audit.Write(ctx, store.New(tx), audit.Event{OrgID: &p.OrgID, Action: audit.FreezePassRejected, ResourceKind: "project",
-			ResourceID: p.ID.String(), IP: c.IP, Detail: map[string]any{"peticion": request.String()}}.By(c.Actor))
+			ResourceID: p.ID.String(), IP: c.IP, Detail: map[string]any{"peticion": request.String()}}.By(c.Actor)) // idioma: no (auditoría)
 	})
 	if err == nil && user != c.Actor.ID {
-		s.tellProject(ctx, p, []uuid.UUID{user}, notify.KindPassRequest, "pase rechazado "+request.String(), "No te dieron el pase",
-			"La congelación sigue para ti. Habla con quien administra el proyecto si no puede esperar.")
+		s.tellProject(ctx, p, []uuid.UUID{user}, notify.KindPassRequest, "pase rechazado "+request.String(), textos.EntregaENoTeDieronPase.T,
+			textos.EntregaESigueParaTi.T) // idioma: no (clave del aviso)
 	}
 	if err == nil {
 		state := PassRejected
@@ -219,7 +223,7 @@ RETURNING user_id, window_id, (SELECT handle FROM users u WHERE u.id = freeze_pa
 func (s *Service) askAdmins(ctx context.Context, p store.Project, r PassRequest) {
 	ids, err := notify.Maintainers(ctx, store.New(s.db()), s.az, p)
 	if err != nil {
-		slog.WarnContext(ctx, "congelación: no se pudo avisar de un pase pedido", "proyecto", p.JigdProject, "error", err)
+		slog.WarnContext(ctx, "congelación: no se pudo avisar de un pase pedido", "proyecto", p.JigdProject, "error", err) // idioma: no (registro)
 		return
 	}
 	var others []uuid.UUID
@@ -228,20 +232,21 @@ func (s *Service) askAdmins(ctx context.Context, p store.Project, r PassRequest)
 			others = append(others, id)
 		}
 	}
-	s.tellProject(ctx, p, others, notify.KindPassRequest, "pase pedido "+r.ID.String(), "@"+r.Handle+" pide un pase para una congelación",
-		"Motivo: "+r.Reason+". Se decide en la página Congelación.")
+	s.tellProject(ctx, p, others, notify.KindPassRequest, "pase pedido "+r.ID.String(), func(ctx context.Context) string { return textos.EntregaEPidePase.T(ctx, r.Handle) }, // idioma: no (clave del aviso)
+		func(ctx context.Context) string { return textos.EntregaEMotivoDecide.T(ctx, r.Reason) })
 }
 
 // tellProject deja un aviso del proyecto en la bandeja de cada cuenta que pueda ver su clase; el nombre del proyecto va detrás
 // del título. Lo que falle se anota y no corta lo que ya se hizo.
-func (s *Service) tellProject(ctx context.Context, p store.Project, users []uuid.UUID, kind notify.Kind, subject, title, body string) {
+func (s *Service) tellProject(ctx context.Context, p store.Project, users []uuid.UUID, kind notify.Kind, subject string, title, body textos.EntregaAFrase) {
 	if err := s.tell(ctx, p, users, kind, subject, title, body, "/congelacion", nil); err != nil {
-		slog.WarnContext(ctx, "congelación: no se pudo dejar un aviso", "proyecto", p.JigdProject, "error", err)
+		slog.WarnContext(ctx, "congelación: no se pudo dejar un aviso", "proyecto", p.JigdProject, "error", err) // idioma: no (registro)
 	}
 }
 
-// tell es tellProject con la página del proyecto adonde lleva (empieza por /) y el @N, si lo hay.
-func (s *Service) tell(ctx context.Context, p store.Project, users []uuid.UUID, kind notify.Kind, subject, title, body, page string, tx *int64) error {
+// tell es tellProject con la página del proyecto adonde lleva (empieza por /) y el @N, si lo hay. Cada aviso se escribe en el idioma
+// de quien lo recibe.
+func (s *Service) tell(ctx context.Context, p store.Project, users []uuid.UUID, kind notify.Kind, subject string, title, body textos.EntregaAFrase, page string, tx *int64) error {
 	if len(users) == 0 {
 		return nil
 	}
@@ -256,7 +261,7 @@ func (s *Service) tell(ctx context.Context, p store.Project, users []uuid.UUID, 
 	if err != nil {
 		return err
 	}
-	title, href, k := title+" en "+name, "/"+name+page, string(kind)
+	href, k := "/"+name+page, string(kind)
 	readers := notify.NewReader(q)
 	for _, user := range users {
 		sees, err := readers.UserSees(ctx, user, k, p.ID)
@@ -266,6 +271,12 @@ func (s *Service) tell(ctx context.Context, p store.Project, users []uuid.UUID, 
 		if !sees {
 			continue
 		}
+		u, err := q.GetUser(ctx, user)
+		if err != nil {
+			return err
+		}
+		theirs := idioma.Con(ctx, u.Language)
+		title, body := textos.EntregaETituloEn.T(theirs, title(theirs), name), body(theirs)
 		_, err = q.BumpRecentNotification(ctx, store.BumpRecentNotificationParams{UserID: user, ProjectID: &p.ID, Kind: k,
 			Subject: subject, Title: title, Body: body, Href: href, Detail: detail})
 		if errors.Is(err, pgx.ErrNoRows) {

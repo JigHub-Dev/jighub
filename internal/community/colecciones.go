@@ -14,6 +14,9 @@ import (
 	"golang.org/x/text/runes"
 	"golang.org/x/text/transform"
 	"golang.org/x/text/unicode/norm"
+
+	"jighub/internal/db"
+	"jighub/internal/textos"
 )
 
 // Límites de una colección.
@@ -96,7 +99,7 @@ func scanCollection(row pgx.Row) (Collection, error) {
 
 // Collections lista todas las colecciones, las que tienen más proyectos que mostrar primero.
 func (s *Service) Collections(ctx context.Context) ([]Collection, error) {
-	rows, err := s.pool.Query(ctx, collectionSelect+` ORDER BY 9 DESC, c.title`)
+	rows, err := db.Joined{Pool: s.pool}.Query(ctx, collectionSelect+` ORDER BY 9 DESC, c.title`)
 	if err != nil {
 		return nil, err
 	}
@@ -168,14 +171,14 @@ func (s *Service) resolveRefs(ctx context.Context, refs []string) ([]uuid.UUID, 
 	for _, ref := range refs {
 		org, proj, ok := strings.Cut(strings.ToLower(strings.TrimSpace(ref)), "/")
 		if !ok || org == "" || proj == "" {
-			return nil, userError("«" + ref + "» no es un proyecto: se escribe organización/proyecto")
+			return nil, userData(func(ctx context.Context) string { return textos.ComunidadDominioColeccionNoEsProyecto.T(ctx, ref) })
 		}
 		var id uuid.UUID
 		err := s.pool.QueryRow(ctx, `
 			SELECT p.id FROM projects p JOIN organizations o ON o.id = p.org_id
 			WHERE o.slug = $1 AND jighub_clave(p.slug) = jighub_clave($2) AND `+publicProject, org, proj).Scan(&id)
 		if errors.Is(err, pgx.ErrNoRows) {
-			return nil, userError("«" + ref + "» no existe o no es un proyecto público")
+			return nil, userData(func(ctx context.Context) string { return textos.ComunidadDominioColeccionNoPublico.T(ctx, ref) })
 		}
 		if err != nil {
 			return nil, err
@@ -186,7 +189,7 @@ func (s *Service) resolveRefs(ctx context.Context, refs []string) ([]uuid.UUID, 
 		}
 	}
 	if len(ids) > MaxCollectionItems {
-		return nil, userError("una colección admite hasta 60 proyectos")
+		return nil, userError{textos.ComunidadDominioColeccionMax}
 	}
 	return ids, nil
 }
@@ -196,10 +199,10 @@ func (s *Service) resolveRefs(ctx context.Context, refs []string) ([]uuid.UUID, 
 func (s *Service) SaveCollection(ctx context.Context, c Collection, refs []string, by uuid.UUID) (Collection, error) {
 	c.Title, c.Description = strings.TrimSpace(c.Title), strings.TrimSpace(c.Description)
 	if c.Title == "" || len([]rune(c.Title)) > MaxCollectionTitle {
-		return c, userError("el título es obligatorio y admite hasta 80 caracteres")
+		return c, userError{textos.ComunidadDominioColeccionTitulo}
 	}
 	if len([]rune(c.Description)) > MaxCollectionDesc {
-		return c, userError("la descripción admite hasta 500 caracteres")
+		return c, userError{textos.ComunidadDominioColeccionDescripcion}
 	}
 	ids, err := s.resolveRefs(ctx, refs)
 	if err != nil {
@@ -211,7 +214,7 @@ func (s *Service) SaveCollection(ctx context.Context, c Collection, refs []strin
 			return c, err
 		}
 		if private {
-			return c, userError("esta organización es privada: no puede tener colecciones públicas")
+			return c, userError{textos.ComunidadDominioColeccionOrgPrivada}
 		}
 	}
 	create := c.ID == uuid.Nil
@@ -221,7 +224,7 @@ func (s *Service) SaveCollection(ctx context.Context, c Collection, refs []strin
 			c.Slug = CollectionSlug(c.Title)
 		}
 		if !ValidCollectionSlug(c.Slug) {
-			return c, userError("la dirección admite de 2 a 60 letras minúsculas sin acentos, números y guiones, y no puede ser «nueva»")
+			return c, userError{textos.ComunidadDominioColeccionDireccion}
 		}
 	}
 	tx, err := s.pool.Begin(ctx)
@@ -241,7 +244,7 @@ func (s *Service) SaveCollection(ctx context.Context, c Collection, refs []strin
 	}
 	var pe *pgconn.PgError
 	if errors.As(err, &pe) && pe.Code == "23505" {
-		return c, userError("esa dirección ya la usa otra colección")
+		return c, userError{textos.ComunidadDominioColeccionDireccionUsada}
 	}
 	if err != nil {
 		return c, err

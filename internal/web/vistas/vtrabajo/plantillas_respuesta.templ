@@ -3,6 +3,7 @@ package vtrabajo
 import (
 	"strconv"
 
+	"jighub/internal/textos"
 	"jighub/internal/web/ui"
 	"jighub/internal/web/vistas/vbase"
 )
@@ -13,19 +14,22 @@ templ ReplyTemplatesPage(vm ReplyTemplatesVM) {
 		<div class="pagina pagina-estrecha">
 			<header class="pagina-cab">
 				<div>
-					<h1>Plantillas de respuesta</h1>
+					<h1>{ textos.IssuesIPlaTitulo.T(ctx) }</h1>
 					if vm.Org {
-						<p>Textos que { vm.Of } ofrece a su gente al comentar en cualquiera de sus proyectos.</p>
+						<p>{ textos.IssuesIPlaOrgOfrece.T(ctx, vm.Of) }</p>
 					} else {
-						<p>Textos que { vm.Of } ofrece a sus miembros al comentar. Salen en «Respuestas guardadas», junto a las de cada quien.</p>
+						<p>{ textos.IssuesIPlaProyectoOfrece.T(ctx, vm.Of) }</p>
 					}
 				</div>
 			</header>
+			if vm.Nav != nil {
+				@vbase.ProjSettingsTabs(*vm.Nav)
+			}
 			<section class="seccion" aria-labelledby="resp-lista-t">
-				<h2 id="resp-lista-t">Plantillas</h2>
-				<p class="mut">Admiten Markdown y las variables <code>{ "{autor}" }</code> (quien abrió la conversación), <code>{ "{yo}" }</code>, <code>{ "{proyecto}" }</code> y <code>{ "{numero}" }</code>.</p>
+				<h2 id="resp-lista-t">{ textos.IssuesIPlaLista.T(ctx) }</h2>
+				<p class="mut">{ textos.IssuesIPlaAdmiten.T(ctx) } <code>{ "{autor}" }</code> { textos.IssuesIPlaQuienAbrio.T(ctx) } <code>{ "{yo}" }</code>, <code>{ "{proyecto}" }</code> { textos.IssuesIRespY.T(ctx) } <code>{ "{numero}" }</code>.</p>
 				if len(vm.Rows) == 0 {
-					<p class="fila-vacia">Todavía no hay ninguna.</p>
+					<p class="fila-vacia">{ textos.IssuesIPlaNinguna.T(ctx) }</p>
 				} else {
 					<ul class="filas resp-filas" role="list">
 						for _, r := range vm.Rows {
@@ -36,19 +40,19 @@ templ ReplyTemplatesPage(vm ReplyTemplatesVM) {
 			</section>
 			if vm.CanManage {
 				<section class="seccion" aria-labelledby="resp-nueva-t">
-					<h2 id="resp-nueva-t">Crear una plantilla</h2>
+					<h2 id="resp-nueva-t">{ textos.IssuesIPlaCrearUna.T(ctx) }</h2>
 					<form class="form form-ancho" method="post" action={ templ.SafeURL(vm.Base) } novalidate>
 						if vm.NewError != "" {
 							@ui.Flash("aviso", vm.NewError)
 						}
-						@ui.Field(ui.FieldProps{ID: "resp-nuevo-titulo", Label: "Título", Required: true, Hint: "Hasta " + strconv.Itoa(vm.MaxTitle) + " caracteres, sin repetir."}) {
+						@ui.Field(ui.FieldProps{ID: "resp-nuevo-titulo", Label: textos.ComunTitulo.T(ctx), Required: true, Hint: textos.IssuesIPlaTituloAyuda.T(ctx, vm.MaxTitle)}) {
 							<input class="entrada" type="text" id="resp-nuevo-titulo" name="titulo" value={ vm.NewTitle } maxlength={ strconv.Itoa(vm.MaxTitle) } required autocomplete="off"/>
 						}
-						@ui.Field(ui.FieldProps{ID: "resp-nuevo-texto", Label: "Texto", Required: true, Hint: "Hasta " + strconv.Itoa(vm.MaxBody) + " caracteres."}) {
+						@ui.Field(ui.FieldProps{ID: "resp-nuevo-texto", Label: textos.IssuesIRespTexto.T(ctx), Required: true, Hint: textos.IssuesIRespTextoAyuda.T(ctx, vm.MaxBody)}) {
 							<textarea class="entrada" id="resp-nuevo-texto" name="texto" rows="5" data-enviar-con-cmd maxlength={ strconv.Itoa(vm.MaxBody) } required>{ vm.NewBody }</textarea>
 						}
 						<div class="form-acciones">
-							@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Crear plantilla", Type: "submit"})
+							@ui.Button(ui.ButtonProps{Variant: "primario", Label: textos.IssuesIPlaCrear.T(ctx), Type: "submit"})
 						</div>
 					</form>
 				</section>
@@ -68,7 +72,7 @@ templ replyTemplateRow(vm ReplyTemplatesVM, r ReplyRow) {
 						<small>{ r.Preview }</small>
 					</span>
 				</span>
-				<span class="fila-datos">{ charsText(r.Chars, vm.MaxBody) } caracteres</span>
+				<span class="fila-datos">{ textos.IssuesIRespCaracteres.T(ctx, charsText(ctx, r.Chars, vm.MaxBody)) }</span>
 			</summary>
 			<div class="resp-editar-cuerpo">
 				if !vm.CanManage {
@@ -78,18 +82,18 @@ templ replyTemplateRow(vm ReplyTemplatesVM, r ReplyRow) {
 						if vm.EditError[r.ID] != "" {
 							@ui.Flash("aviso", vm.EditError[r.ID])
 						}
-						@ui.Field(ui.FieldProps{ID: "resp-t-" + r.ID, Label: "Título", Required: true}) {
+						@ui.Field(ui.FieldProps{ID: "resp-t-" + r.ID, Label: textos.ComunTitulo.T(ctx), Required: true}) {
 							<input class="entrada" type="text" id={ "resp-t-" + r.ID } name="titulo" value={ r.Title } maxlength={ strconv.Itoa(vm.MaxTitle) } required autocomplete="off"/>
 						}
-						@ui.Field(ui.FieldProps{ID: "resp-x-" + r.ID, Label: "Texto", Required: true}) {
+						@ui.Field(ui.FieldProps{ID: "resp-x-" + r.ID, Label: textos.IssuesIRespTexto.T(ctx), Required: true}) {
 							<textarea class="entrada" id={ "resp-x-" + r.ID } name="texto" rows="5" data-enviar-con-cmd maxlength={ strconv.Itoa(vm.MaxBody) } required>{ r.Body }</textarea>
 						}
 						<div class="form-acciones">
-							@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Guardar cambios", Type: "submit", Small: true})
+							@ui.Button(ui.ButtonProps{Variant: "primario", Label: textos.IssuesIRespGuardarCambios.T(ctx), Type: "submit", Small: true})
 						</div>
 					</form>
 					<form method="post" action={ templ.SafeURL(vm.Base + "/" + r.ID + "/borrar") }>
-						@ui.Button(ui.ButtonProps{Variant: "fantasma", Label: "Borrar plantilla", Icon: "trash-2", Type: "submit", Small: true, Attrs: templ.Attributes{"hx-confirm": "¿Borrar la plantilla «" + r.Title + "»? No se puede deshacer."}})
+						@ui.Button(ui.ButtonProps{Variant: "fantasma", Label: textos.IssuesIPlaBorrarBoton.T(ctx), Icon: "trash-2", Type: "submit", Small: true, Attrs: templ.Attributes{"hx-confirm": textos.IssuesIPlaBorrarPregunta.T(ctx, r.Title)}})
 					</form>
 				}
 			</div>

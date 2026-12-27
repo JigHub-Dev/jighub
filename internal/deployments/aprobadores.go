@@ -15,6 +15,7 @@ import (
 
 	"jighub/internal/authz"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // MaxApprovers son las personas, y los equipos, que caben en un entorno.
@@ -46,14 +47,16 @@ func (s *Service) approvers(ctx context.Context, p store.Project, written []stri
 			return nil, nil, err
 		}
 		if err != nil || u.Kind == "agent" || !s.CanView(ctx, authz.ActorOf(u), p) || !s.authz.Can(ctx, authz.ActorOf(u), authz.ProjectApprove, authz.ProjectRes(p)) {
-			return nil, nil, invalid("%s no es una persona que pueda aprobar en este proyecto.", w)
+			return nil, nil, invalidEntregaA(func(ctx context.Context) string { return textos.EntregaANoPuedeAprobar.T(ctx, w) })
 		}
 		if !slices.Contains(users, u.ID) {
 			users = append(users, u.ID)
 		}
 	}
 	if len(users) > MaxApprovers || len(teams) > MaxApprovers {
-		return nil, nil, invalid("Como mucho %d personas y %d equipos por entorno.", MaxApprovers, MaxApprovers)
+		return nil, nil, invalidEntregaA(func(ctx context.Context) string {
+			return textos.EntregaAMaxAprobadores.T(ctx, MaxApprovers, MaxApprovers)
+		})
 	}
 	return users, teams, nil
 }
@@ -86,7 +89,7 @@ func (s *Service) teamNamed(ctx context.Context, p store.Project, written string
 	}
 	team, err := s.q.GetTeamBySlug(ctx, store.GetTeamBySlugParams{OrgID: p.OrgID, Slug: written[i+1:]})
 	if errors.Is(err, pgx.ErrNoRows) || err == nil && !strings.EqualFold(org.Slug, written[:i]) {
-		return uuid.Nil, invalid("No hay ningún equipo «%s» en la organización del proyecto.", written)
+		return uuid.Nil, invalidEntregaA(func(ctx context.Context) string { return textos.EntregaANoHayEquipo.T(ctx, written) })
 	}
 	return team.ID, err
 }

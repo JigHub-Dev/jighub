@@ -14,6 +14,8 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"jighub/internal/campoerr"
+	"jighub/internal/db"
+	"jighub/internal/textos"
 )
 
 // MaxOrgLocation es el largo del lugar.
@@ -29,13 +31,13 @@ type OrgContact struct {
 func CleanOrgContact(location, email string) (OrgContact, error) {
 	c := OrgContact{Location: strings.Join(strings.Fields(location), " "), Email: strings.TrimSpace(email)}
 	if utf8.RuneCountInString(c.Location) > MaxOrgLocation || hasControl(c.Location) {
-		return OrgContact{}, campoerr.Con(userError("el lugar va en una línea de hasta 100 caracteres"), campoerr.Dato{Field: "location", Max: MaxOrgLocation})
+		return OrgContact{}, campoerr.Con(userError{textos.ComunidadDominioOrgLugar}, campoerr.Dato{Field: "location", Max: MaxOrgLocation})
 	}
 	if c.Email != "" {
 		a, err := mail.ParseAddress(c.Email)
 		if err != nil || a.Address != c.Email || len(c.Email) > 254 || hasControl(c.Email) {
-			return OrgContact{}, campoerr.Con(userError("el correo de contacto es una dirección sola, como equipo@ejemplo.org"),
-				campoerr.Dato{Field: "contact_email", Expected: "una dirección sola", Max: 254})
+			return OrgContact{}, campoerr.Con(userError{textos.ComunidadDominioOrgCorreo},
+				campoerr.Dato{Field: "contact_email", Expected: "una dirección sola", Max: 254}) // idioma: no
 		}
 	}
 	return c, nil
@@ -44,7 +46,7 @@ func CleanOrgContact(location, email string) (OrgContact, error) {
 // OrgContact es lo publicado; todo vacío si no hay nada.
 func (s *Service) OrgContact(ctx context.Context, orgID uuid.UUID) (OrgContact, error) {
 	var c OrgContact
-	err := s.pool.QueryRow(ctx, `SELECT location, contact_email FROM org_contacts WHERE org_id = $1`, orgID).Scan(&c.Location, &c.Email)
+	err := db.Joined{Pool: s.pool}.QueryRow(ctx, `SELECT location, contact_email FROM org_contacts WHERE org_id = $1`, orgID).Scan(&c.Location, &c.Email)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return OrgContact{}, nil
 	}

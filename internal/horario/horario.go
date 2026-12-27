@@ -14,7 +14,9 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"jighub/internal/idioma"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // Schedule es un horario. Days usa el bit de cada time.Weekday (el 0 es domingo); From y To son minutos desde las 00:00. Con
@@ -26,9 +28,9 @@ type Schedule struct {
 }
 
 var (
-	ErrZone = errors.New("zona horaria desconocida: usa un nombre como America/Bogota o Europe/Madrid")
-	ErrDays = errors.New("marca al menos un día (para que pueda trabajar siempre, quita el horario)")
-	ErrTime = errors.New("las horas van como 09:00, de 00:00 a 23:59")
+	ErrZone = idioma.NuevoError(textos.EnjambreParteZonaDesconocida)
+	ErrDays = idioma.NuevoError(textos.EnjambreParteMarcaUnDia)
+	ErrTime = idioma.NuevoError(textos.EnjambreParteFormatoHoras)
 )
 
 // Parse valida lo que escribió una persona.
@@ -120,29 +122,39 @@ func (s Schedule) next(t time.Time, loc *time.Location) (time.Time, bool) {
 }
 
 var (
-	dayNames   = [7]string{"domingo", "lunes", "martes", "miércoles", "jueves", "viernes", "sábado"}
-	monthNames = [13]string{"", "enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre"}
+	dayNames   = [7]idioma.Texto{textos.EnjambreParteDiaDomingo, textos.EnjambreParteDiaLunes, textos.EnjambreParteDiaMartes, textos.EnjambreParteDiaMiercoles, textos.EnjambreParteDiaJueves, textos.EnjambreParteDiaViernes, textos.EnjambreParteDiaSabado}
+	monthNames = [13]idioma.Texto{{}, textos.EnjambreParteMesEnero, textos.EnjambreParteMesFebrero, textos.EnjambreParteMesMarzo, textos.EnjambreParteMesAbril, textos.EnjambreParteMesMayo, textos.EnjambreParteMesJunio, textos.EnjambreParteMesJulio, textos.EnjambreParteMesAgosto, textos.EnjambreParteMesSeptiembre, textos.EnjambreParteMesOctubre, textos.EnjambreParteMesNoviembre, textos.EnjambreParteMesDiciembre}
 )
 
-// DayName es el nombre del día en la web.
-func DayName(d time.Weekday) string { return dayNames[d] }
+// enEspanol es el contexto de lo que leen la API, la auditoría y los registros.
+var enEspanol = idioma.Con(context.Background(), "es")
 
-// When escribe un instante en su zona: «lunes 4 de enero a las 09:00 (America/Bogota, UTC-05:00)».
-func When(t time.Time) string {
-	return fmt.Sprintf("%s %d de %s a las %s (%s, UTC%s)", dayNames[t.Weekday()], t.Day(), monthNames[t.Month()], t.Format("15:04"), t.Location(), t.Format("-07:00"))
+// DayName es el nombre del día en la web.
+func DayName(ctx context.Context, d time.Weekday) string { return dayNames[d].T(ctx) }
+
+// When escribe en español un instante en su zona: «lunes 4 de enero a las 09:00 (America/Bogota, UTC-05:00)».
+func When(t time.Time) string { return WhenIn(enEspanol, t) }
+
+// WhenIn es When en el idioma de ctx.
+func WhenIn(ctx context.Context, t time.Time) string {
+	date := textos.EnjambreParteFechaLarga.T(ctx, dayNames[t.Weekday()].T(ctx), t.Day(), monthNames[t.Month()].T(ctx))
+	return textos.EnjambreParteFechaALas.T(ctx, date, t.Format("15:04"), t.Location().String()+", UTC"+t.Format("-07:00"))
 }
 
-// String resume el horario: «lunes, martes de 09:00 a 17:00 (America/Bogota)».
-func (s Schedule) String() string {
+// String resume el horario en español: «lunes, martes de 09:00 a 17:00 (America/Bogota)».
+func (s Schedule) String() string { return s.Text(enEspanol) }
+
+// Text es String en el idioma de ctx.
+func (s Schedule) Text(ctx context.Context) string {
 	var days []string
 	for i := range 7 {
 		if d := time.Weekday((i + 1) % 7); s.Has(d) { // de lunes a domingo
-			days = append(days, dayNames[d])
+			days = append(days, DayName(ctx, d))
 		}
 	}
-	hours := "todo el día"
+	hours := textos.EnjambreParteTodoElDia.T(ctx)
 	if s.From != s.To {
-		hours = "de " + Clock(s.From) + " a " + Clock(s.To)
+		hours = textos.EnjambreParteDeHoraAHora.T(ctx, Clock(s.From), Clock(s.To))
 	}
 	return strings.Join(days, ", ") + " " + hours + " (" + s.Zone + ")"
 }
@@ -150,10 +162,13 @@ func (s Schedule) String() string {
 // Closed dice que ahora está fuera de horario. Until es cuándo vuelve a poder, en la zona del horario.
 type Closed struct{ Until time.Time }
 
-func (c *Closed) Error() string {
-	msg := "Fuera del horario de trabajo de este agente."
+func (c *Closed) Error() string { return c.Message(enEspanol) }
+
+// Message es Error en el idioma de ctx, para la web.
+func (c *Closed) Message(ctx context.Context) string {
+	msg := textos.EnjambreParteFueraDelHorario.T(ctx)
 	if !c.Until.IsZero() {
-		msg += " Vuelve a poder el " + When(c.Until) + "."
+		msg += textos.EnjambreParteVuelveAPoder.T(ctx, WhenIn(ctx, c.Until))
 	}
 	return msg
 }

@@ -9,6 +9,7 @@ import (
 
 	"jighub/internal/conv"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/visitas"
 	"jighub/internal/web/vistas/vbase"
 )
@@ -16,14 +17,24 @@ import (
 // visit apunta la visita, marca en c los comentarios nuevos y devuelve el aviso; nil si no hay nada nuevo. Un fallo no tumba
 // la página.
 func (s *Server) visit(ctx context.Context, u *store.User, sub conv.Subject, c *conv.Conversation) *vbase.UnseenVM {
+	return markUnseen(s.visitNow(ctx, u, sub), c)
+}
+
+// visitNow apunta la visita y trae lo nuevo desde la anterior; vacío sin sesión o si falla.
+func (s *Server) visitNow(ctx context.Context, u *store.User, sub conv.Subject) (got visitas.Unseen) {
 	if u == nil {
-		return nil
+		return got
 	}
 	got, err := visitas.New(s.q).Visit(ctx, sub, u.ID)
 	if err != nil {
 		slog.WarnContext(ctx, "no se pudo apuntar la visita a la conversación", "error", err)
-		return nil
+		return visitas.Unseen{}
 	}
+	return got
+}
+
+// markUnseen marca en la conversación lo que visitNow dice que es nuevo.
+func markUnseen(got visitas.Unseen, c *conv.Conversation) *vbase.UnseenVM {
 	if got.Total == 0 || len(got.Comments) == 0 {
 		return nil
 	}
@@ -61,5 +72,5 @@ func (s *Server) unseenIn(ctx context.Context, ref vbase.ProjectRef, u *store.Us
 // discussionsMarkRead da por vistas todas las discusiones del proyecto de quien lo pide.
 func (s *Server) discussionsMarkRead(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u store.User) {
 	err := visitas.New(s.q).MarkAll(r.Context(), ref.Project.ID, u.ID, "discussion")
-	s.finish(w, r, ref.Base()+"/discusiones", err, "Discusiones marcadas como leídas.")
+	s.finish(w, r, ref.Base()+"/discusiones", err, textos.EnjambreAccesoDiscusionesLeidas.T(r.Context()))
 }

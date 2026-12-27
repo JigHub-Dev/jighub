@@ -20,9 +20,11 @@ import (
 	"jighub/internal/accounts"
 	"jighub/internal/audit"
 	"jighub/internal/authz"
+	"jighub/internal/idioma"
 	"jighub/internal/rls"
 	"jighub/internal/secretos"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/webhooks"
 )
 
@@ -30,11 +32,11 @@ import (
 // instalación). Se reparte un trabajo por ámbito, así que ninguna organización ocupa más de un puesto. Un fallo al barrer o
 // al recortar no detiene el reparto: puede devolver ámbitos y error a la vez.
 func (s *Service) Due(ctx context.Context) ([]*uuid.UUID, error) {
-	ctx = rls.Maintenance(ctx, "auditoría: repartir el envío de todos los destinos")
+	ctx = rls.Maintenance(ctx, "auditoría: repartir el envío de todos los destinos") // idioma: no
 	var errs []error
 	if now := s.Now().Unix(); now-s.swept.Load() >= int64(sweepEvery/time.Second) {
 		if _, err := s.q.SweepAuditStreamQueue(ctx); err != nil {
-			errs = append(errs, fmt.Errorf("barrer la cola: %w", err))
+			errs = append(errs, fmt.Errorf("barrer la cola: %w", err)) // idioma: no
 		} else {
 			s.swept.Store(now)
 		}
@@ -55,7 +57,7 @@ func (s *Service) trim(ctx context.Context) error {
 	var errs []error
 	for _, r := range all {
 		if err := s.trimStream(ctx, r); err != nil {
-			errs = append(errs, fmt.Errorf("recortar la cola del destino %s: %w", r.ID, err))
+			errs = append(errs, fmt.Errorf("recortar la cola del destino %s: %w", r.ID, err)) // idioma: no
 		}
 	}
 	return errors.Join(errs...)
@@ -123,7 +125,7 @@ func (s *Service) postpone(ctx context.Context, id uuid.UUID) {
 	}
 	r, err := s.q.GetAuditStream(ctx, id)
 	if err == nil {
-		err = s.failed(ctx, r, delivery{err: "No se pudo preparar el envío. Se vuelve a intentar."})
+		err = s.failed(ctx, r, delivery{err: textos.ProyectoBaseAAudNoPreparado.En(idioma.ES)})
 	}
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		slog.Warn("auditoría: no se pudo aplazar el destino", "destino", id, "error", err)
@@ -206,7 +208,7 @@ func (s *Service) sendBatch(ctx context.Context, sc Scope, id uuid.UUID) (bool, 
 		return false, err
 	}
 	if !sc.owns(r.OrgID) {
-		return false, fmt.Errorf("auditoría: el destino %s no es de la organización del trabajo", id)
+		return false, fmt.Errorf("auditoría: el destino %s no es de la organización del trabajo", id) // idioma: no
 	}
 	now := s.Now()
 	if !r.Active || r.PausedAt.Valid || (r.NextAttemptAt.Valid && r.NextAttemptAt.Time.After(now)) {
@@ -336,7 +338,7 @@ func (s *Service) failed(ctx context.Context, r store.AuditStream, res delivery)
 	case res.fatal:
 		reason = res.err
 	case now.Sub(since) >= PauseAfter:
-		reason = "Lleva más de 24 horas fallando. Último error: " + res.err
+		reason = textos.ProyectoBaseAAudFallando.En(idioma.ES) + res.err
 	default:
 		return nil
 	}
@@ -347,6 +349,47 @@ func (s *Service) failed(ctx context.Context, r store.AuditStream, res delivery)
 	s.record(ctx, r, ActionPaused, audit.Failed, authz.Actor{}, "")
 	s.tellPaused(ctx, r, reason)
 	return nil
+}
+
+// guardado es el idioma en que se guarda el fallo de un destino.
+var guardado = idioma.Con(context.Background(), string(idioma.ES))
+
+// fallos son los fallos fijos que se guardan de un destino.
+var fallos = []idioma.Texto{textos.ProyectoBaseAAudNoPreparado, textos.ProyectoBaseAAudDirNoAdmitida, textos.ProyectoBaseAAudClaveNoLeida,
+	textos.ProyectoBaseAAudCuboNoValido, textos.ProyectoBaseAAudDirNoValida, textos.ProyectoBaseAAudTokenNoLeido, textos.ProyectoBaseAAudYaNoExiste}
+
+// ParaLeer es un fallo guardado de un destino (LastError, PausedReason) en el idioma de ctx. Se guarda en español; lo que no
+// se reconozca sale como está.
+func ParaLeer(ctx context.Context, fallo string) string {
+	if idioma.Actual(ctx) == idioma.ES {
+		return fallo
+	}
+	if resto, ok := strings.CutPrefix(fallo, textos.ProyectoBaseAAudFallando.En(idioma.ES)); ok {
+		return textos.ProyectoBaseAAudFallando.T(ctx) + ParaLeer(ctx, resto)
+	}
+	for _, t := range fallos {
+		if fallo == t.En(idioma.ES) {
+			return t.T(ctx)
+		}
+	}
+	resto, ok := strings.CutPrefix(fallo, textos.ProyectoBaseAAudRespondio.T(guardado, ""))
+	if !ok {
+		return fallo
+	}
+	estado, cola := resto, ""
+	if i := strings.IndexByte(resto, ' '); i >= 0 {
+		estado, cola = resto[:i], resto[i:]
+	}
+	out := textos.ProyectoBaseAAudRespondio.T(ctx, estado)
+	if cola == textos.ProyectoBaseAAudSinRedirigir.En(idioma.ES) {
+		return out + textos.ProyectoBaseAAudSinRedirigir.T(ctx)
+	}
+	for _, pista := range s3Hints {
+		if codigo, ok := strings.CutSuffix(cola, pista.En(idioma.ES)); ok {
+			return out + codigo + pista.T(ctx)
+		}
+	}
+	return out + cola
 }
 
 // Path es la página de los destinos de un ámbito.
@@ -449,11 +492,11 @@ type delivery struct {
 // deliver hace una petición al destino. Ni la dirección ni la respuesta se guardan o se registran.
 func (s *Service) deliver(ctx context.Context, r store.AuditStream, out outgoing) delivery {
 	if err := webhooks.CheckURL(r.Url, s.allowPrivate); err != nil {
-		return delivery{err: "La dirección ya no se permite en esta instalación.", fatal: true}
+		return delivery{err: textos.ProyectoBaseAAudDirNoAdmitida.En(idioma.ES), fatal: true}
 	}
 	key, err := s.open(r.ID, "secret", r.SecretSealed)
 	if err != nil {
-		return delivery{err: "No se pudo leer la clave guardada: vuelve a escribirla.", fatal: true}
+		return delivery{err: textos.ProyectoBaseAAudClaveNoLeida.En(idioma.ES), fatal: true}
 	}
 	// El detalle lleva nombres y títulos que escribió la gente. Antes de firmar.
 	out.body = []byte(secretos.TaparPropios(string(out.body)))
@@ -461,12 +504,12 @@ func (s *Service) deliver(ctx context.Context, r store.AuditStream, out outgoing
 	if r.Kind == KindS3 {
 		req, err = s3Request(ctx, s3Target{endpoint: r.Url, region: r.Region, bucket: r.Bucket, accessKey: r.AccessKeyID, secretKey: key}, out.key, out.body, out.contentType, s.Now())
 		if err != nil {
-			return delivery{err: "La dirección del cubo no es válida.", fatal: true}
+			return delivery{err: textos.ProyectoBaseAAudCuboNoValido.En(idioma.ES), fatal: true}
 		}
 	} else {
 		req, err = http.NewRequestWithContext(ctx, http.MethodPost, r.Url, bytes.NewReader(out.body))
 		if err != nil {
-			return delivery{err: "La dirección no es válida.", fatal: true}
+			return delivery{err: textos.ProyectoBaseAAudDirNoValida.En(idioma.ES), fatal: true}
 		}
 		req.Header.Set("Content-Type", out.contentType)
 		req.Header.Set("Jighub-Batch-Id", out.batchID)
@@ -474,7 +517,7 @@ func (s *Service) deliver(ctx context.Context, r store.AuditStream, out outgoing
 		if len(r.TokenSealed) > 0 {
 			token, err := s.open(r.ID, "token", r.TokenSealed)
 			if err != nil {
-				return delivery{err: "No se pudo leer el token guardado: vuelve a escribirlo.", fatal: true}
+				return delivery{err: textos.ProyectoBaseAAudTokenNoLeido.En(idioma.ES), fatal: true}
 			}
 			switch r.Format {
 			case FormatSplunk:
@@ -497,14 +540,14 @@ func (s *Service) deliver(ctx context.Context, r store.AuditStream, out outgoing
 	switch {
 	case resp.StatusCode >= 200 && resp.StatusCode < 300:
 	case resp.StatusCode == http.StatusGone:
-		d.err, d.fatal = "El destino respondió 410 (ya no existe).", true
+		d.err, d.fatal = textos.ProyectoBaseAAudYaNoExiste.En(idioma.ES), true
 	case resp.StatusCode >= 300 && resp.StatusCode < 400:
-		d.err = "respondió " + strconv.Itoa(resp.StatusCode) + " (no se siguen redirecciones)"
+		d.err = textos.ProyectoBaseAAudRespondio.T(guardado, strconv.Itoa(resp.StatusCode)) + textos.ProyectoBaseAAudSinRedirigir.En(idioma.ES)
 	default:
-		d.err = "respondió " + strconv.Itoa(resp.StatusCode)
+		d.err = textos.ProyectoBaseAAudRespondio.T(guardado, strconv.Itoa(resp.StatusCode))
 		if r.Kind == KindS3 {
 			if code := s3ErrorCode(body); code != "" {
-				d.err += " (" + code + ")" + s3Hints[code]
+				d.err += " (" + code + ")" + s3Hints[code].En(idioma.ES)
 			}
 		}
 	}
@@ -524,7 +567,7 @@ func (s *Service) Test(ctx context.Context, sc Scope, id uuid.UUID, actor authz.
 	}
 	if hit.Hits > TestsPerMinute {
 		wait := max(hit.WindowStart.Time.Add(time.Minute).Sub(s.Now()), time.Second)
-		return 0, &accounts.Error{Kind: accounts.KindRate, Msg: fmt.Sprintf("son %d pruebas por minuto y destino: espera un momento", TestsPerMinute), Retry: wait}
+		return 0, textos.ProyectoBaseAConTexto(&accounts.Error{Kind: accounts.KindRate, Msg: errDemasiadasPruebas.En(idioma.ES), Retry: wait}, errDemasiadasPruebas)
 	}
 	now := s.Now()
 	trial := uuid.New()
@@ -538,7 +581,7 @@ func (s *Service) Test(ctx context.Context, sc Scope, id uuid.UUID, actor authz.
 	res := s.deliver(ctx, r, outgoing{body: body, contentType: contentType, batchID: "prueba-" + trial.String(), key: r.Prefix + "jighub-prueba/" + trial.String() + ".jsonl"})
 	if res.err != "" {
 		s.record(ctx, r, ActionTested, audit.Failed, actor, ip)
-		return res.status, &accounts.Error{Kind: accounts.KindConflict, Msg: "La prueba no llegó: " + res.err}
+		return res.status, &accounts.Error{Kind: accounts.KindConflict, Msg: textos.ProyectoBaseAAudPrueba.T(ctx) + ParaLeer(ctx, res.err)}
 	}
 	if err := s.q.RetryAuditStreamNow(ctx, id); err != nil {
 		return res.status, err

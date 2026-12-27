@@ -5,7 +5,9 @@ package web
 import (
 	"net/http"
 
+	"jighub/internal/idioma"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 	"jighub/internal/web/vistas/vcomunidad"
 )
@@ -20,22 +22,22 @@ func (s *Server) topicsPage(w http.ResponseWriter, r *http.Request) {
 	}
 	found, err := s.com.TopicDirectory(r.Context(), topicsPageMax)
 	if err != nil {
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer los temas", err.Error())
+		s.fail(w, r, http.StatusInternalServerError, textos.ComunidadGenteTemasNoLeidos.T(r.Context()), idioma.Mensaje(r.Context(), err))
 		return
 	}
 	vm := vcomunidad.TopicsVM{Topics: found, CanFollow: logged, Followed: map[string]bool{}}
 	if logged {
 		followed, err := s.com.FollowedTopics(r.Context(), u.ID)
 		if err != nil {
-			s.fail(w, r, http.StatusInternalServerError, "No pudimos leer los temas", err.Error())
+			s.fail(w, r, http.StatusInternalServerError, textos.ComunidadGenteTemasNoLeidos.T(r.Context()), idioma.Mensaje(r.Context(), err))
 			return
 		}
 		for _, t := range followed {
 			vm.Followed[t] = true
 		}
 	}
-	vm.Page = s.liteUser(w, r, up, "inicio", "Temas", vbase.Crumb{Label: "Temas"})
+	vm.Page = s.liteUser(w, r, up, "inicio", textos.ComunidadGenteTemas.T(r.Context()), vbase.Crumb{Label: textos.ComunidadGenteTemas.T(r.Context())})
 	vm.Page.Visitante = !logged
-	vm.Meta = s.metaSite(up, "Temas en jighub", "Los temas de los proyectos públicos y cuáles se mueven esta semana.", "/temas", false)
+	vm.Meta = s.metaSite(r.Context(), up, textos.ComunidadGenteTemasEnJighub.T(r.Context()), textos.ComunidadGenteTemasMeta.T(r.Context()), "/temas", false)
 	s.render(w, r, http.StatusOK, vcomunidad.TopicsPageView(vm))
 }

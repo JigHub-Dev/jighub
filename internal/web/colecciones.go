@@ -11,7 +11,9 @@ import (
 
 	"jighub/internal/authz"
 	"jighub/internal/community"
+	"jighub/internal/idioma"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/ui"
 	"jighub/internal/web/vistas/vbase"
 	"jighub/internal/web/vistas/vcomunidad"
@@ -38,7 +40,7 @@ func (s *Server) collectionOwners(ctx context.Context, u *store.User) []vcomunid
 	}
 	var out []vcomunidad.OwnerOpt
 	if u.IsInstanceAdmin {
-		out = append(out, vcomunidad.OwnerOpt{Value: "", Label: "La instalación (administración)"})
+		out = append(out, vcomunidad.OwnerOpt{Value: "", Label: textos.ComunidadGenteColeccionInstalacion.T(ctx)})
 	}
 	if ms, err := s.q.ListOrgsForUser(ctx, u.ID); err == nil {
 		for _, m := range ms {
@@ -97,6 +99,21 @@ func (s *Server) visibleCollections(ctx context.Context, u *store.User) []vbase.
 	return out
 }
 
+// collectionsOfOrg son las de visibleCollections cuyo dueño está en owner: se descartan las ajenas antes de mirar su permiso.
+func (s *Server) collectionsOfOrg(ctx context.Context, u *store.User, owner string) []vbase.CollectionVM {
+	cs, err := s.com.Collections(ctx)
+	if err != nil {
+		return nil
+	}
+	var out []vbase.CollectionVM
+	for _, c := range cs {
+		if vm := collectionVM(c); vm.OwnerHref == owner && s.collectionShown(ctx, u, c) {
+			out = append(out, vm)
+		}
+	}
+	return out
+}
+
 func (s *Server) collectionsPage(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	u, logged := s.currentUser(r)
@@ -105,8 +122,8 @@ func (s *Server) collectionsPage(w http.ResponseWriter, r *http.Request) {
 		up = &u
 	}
 	vm := vcomunidad.CollectionsVM{Rows: s.visibleCollections(ctx, up), CanCreate: len(s.collectionOwners(ctx, up)) > 0}
-	vm.Page = s.liteUser(w, r, up, "inicio", "Colecciones", vbase.Crumb{Label: "Colecciones"})
-	vm.Meta = s.metaSite(up, "Colecciones en jighub", "Listas de proyectos públicos de jig elegidas a mano por la administración de la instalación o por una organización.", "/colecciones", len(vm.Rows) == 0)
+	vm.Page = s.liteUser(w, r, up, "inicio", textos.ComunidadGenteColecciones.T(ctx), vbase.Crumb{Label: textos.ComunidadGenteColecciones.T(ctx)})
+	vm.Meta = s.metaSite(ctx, up, textos.ComunidadGenteColeccionesJighub.T(ctx), textos.ComunidadGenteColeccionesMeta.T(ctx), "/colecciones", len(vm.Rows) == 0)
 	s.render(w, r, http.StatusOK, vcomunidad.CollectionsPageView(vm))
 }
 
@@ -127,12 +144,12 @@ func (s *Server) collectionPage(w http.ResponseWriter, r *http.Request) {
 	if can {
 		vm.EditHref = "/colecciones/" + c.Slug + "/editar"
 	}
-	vm.Page = s.liteUser(w, r, up, "inicio", c.Title, vbase.Crumb{Label: "Colecciones", Href: "/colecciones"}, vbase.Crumb{Label: c.Title})
+	vm.Page = s.liteUser(w, r, up, "inicio", c.Title, vbase.Crumb{Label: textos.ComunidadGenteColecciones.T(ctx), Href: "/colecciones"}, vbase.Crumb{Label: c.Title})
 	mdesc := c.Description
 	if mdesc == "" {
-		mdesc = "Colección de " + vbase.CountLabel(c.N, "proyecto público", "proyectos públicos") + " de jig, elegida a mano."
+		mdesc = textos.ComunidadGenteColeccionMeta.T(ctx, textos.ComunidadGenteProyectosPublicos.T(ctx, c.N))
 	}
-	vm.Meta = s.metaSite(up, c.Title+" en jighub", mdesc, "/colecciones/"+c.Slug, c.N == 0)
+	vm.Meta = s.metaSite(ctx, up, textos.ComunidadGenteEnJighub.T(ctx, c.Title), mdesc, "/colecciones/"+c.Slug, c.N == 0)
 	ids, _ := s.com.CollectionProjects(ctx, c.ID)
 	cards, _ := s.com.CardsOf(ctx, ids)
 	pos := map[uuid.UUID]int{}
@@ -140,23 +157,23 @@ func (s *Server) collectionPage(w http.ResponseWriter, r *http.Request) {
 		pos[id] = i
 	}
 	sort.SliceStable(cards, func(i, j int) bool { return pos[cards[i].Project.ID] < pos[cards[j].Project.ID] })
-	vm.Cards = cardVMs(cards)
+	vm.Cards = cardVMsIn(ctx, cards)
 	s.render(w, r, http.StatusOK, vcomunidad.CollectionPageView(vm))
 }
 
 func (s *Server) collectionForm(w http.ResponseWriter, r *http.Request, u store.User, vm vcomunidad.CollectionFormVM, status int) {
-	title := "Nueva colección"
+	title := textos.ComunidadGenteColeccionNueva.T(r.Context())
 	if vm.Edit {
-		title = "Editar " + vm.Title
+		title = textos.ComunidadGenteColeccionEditarX.T(r.Context(), vm.Title)
 	}
-	vm.Page = s.pageFor(w, r, u, title, "inicio", vbase.Crumb{Label: "Colecciones", Href: "/colecciones"}, vbase.Crumb{Label: title})
+	vm.Page = s.pageFor(w, r, u, title, "inicio", vbase.Crumb{Label: textos.ComunidadGenteColecciones.T(r.Context()), Href: "/colecciones"}, vbase.Crumb{Label: title})
 	s.render(w, r, status, vcomunidad.CollectionFormPage(vm))
 }
 
 func (s *Server) collectionNew(w http.ResponseWriter, r *http.Request, u store.User) {
 	owners := s.collectionOwners(r.Context(), &u)
 	if len(owners) == 0 {
-		s.fail(w, r, http.StatusForbidden, "No curas ninguna colección", "Las colecciones las crean la administración de la instalación y los dueños de una organización pública.")
+		s.fail(w, r, http.StatusForbidden, textos.ComunidadGenteColeccionNinguna.T(r.Context()), textos.ComunidadGenteColeccionQuien.T(r.Context()))
 		return
 	}
 	s.collectionForm(w, r, u, vcomunidad.CollectionFormVM{Owners: owners, Where: owners[0].Value, Action: "/colecciones", Back: "/colecciones"}, http.StatusOK)
@@ -189,7 +206,7 @@ func (s *Server) collectionCreate(w http.ResponseWriter, r *http.Request, u stor
 		}
 	}
 	if !allowed {
-		s.fail(w, r, http.StatusForbidden, "No curas colecciones ahí", "Solo la administración de la instalación y los dueños de una organización crean colecciones.")
+		s.fail(w, r, http.StatusForbidden, textos.ComunidadGenteColeccionNoAhi.T(ctx), textos.ComunidadGenteColeccionSoloAdmin.T(ctx))
 		return
 	}
 	if vm.Where != "" {
@@ -205,7 +222,7 @@ func (s *Server) collectionCreate(w http.ResponseWriter, r *http.Request, u stor
 		s.collectionFail(w, r, u, vm, err)
 		return
 	}
-	s.finish(w, r, "/colecciones/"+c.Slug, nil, "Colección creada.")
+	s.finish(w, r, "/colecciones/"+c.Slug, nil, textos.ComunidadGenteColeccionCreada.T(ctx))
 }
 
 // collectionFail vuelve a pintar el formulario con lo escrito y el error junto al campo.
@@ -216,14 +233,14 @@ func (s *Server) collectionFail(w http.ResponseWriter, r *http.Request, u store.
 	}
 	field := "c-titulo"
 	switch msg := err.Error(); {
-	case strings.Contains(msg, "descripción"):
+	case strings.Contains(msg, "descripción"): // idioma: no (se compara con el error en español)
 		field = "c-desc"
-	case strings.Contains(msg, "dirección"):
+	case strings.Contains(msg, "dirección"): // idioma: no (se compara con el error en español)
 		field = "c-dir"
 	case strings.Contains(msg, "proyecto"), strings.Contains(msg, "«"):
 		field = "c-proy"
 	}
-	vm.Errors = []ui.FormError{{FieldID: field, Message: err.Error()}}
+	vm.Errors = []ui.FormError{{FieldID: field, Message: idioma.Mensaje(r.Context(), err)}}
 	s.collectionForm(w, r, u, vm, http.StatusUnprocessableEntity)
 }
 
@@ -234,7 +251,7 @@ func (s *Server) editableCollection(w http.ResponseWriter, r *http.Request, u st
 		return c, false
 	}
 	if !s.canManageCollection(r.Context(), &u, c) {
-		s.fail(w, r, http.StatusForbidden, "Esa colección no es tuya", "La curan la administración de la instalación o los dueños de su organización.")
+		s.fail(w, r, http.StatusForbidden, textos.ComunidadGenteColeccionAjena.T(r.Context()), textos.ComunidadGenteColeccionCuran.T(r.Context()))
 		return c, false
 	}
 	return c, true
@@ -266,7 +283,7 @@ func (s *Server) collectionUpdate(w http.ResponseWriter, r *http.Request, u stor
 		s.collectionFail(w, r, u, vm, err)
 		return
 	}
-	s.finish(w, r, vm.Back, nil, "Colección guardada.")
+	s.finish(w, r, vm.Back, nil, textos.ComunidadGenteColeccionGuardada.T(r.Context()))
 }
 
 func (s *Server) collectionDelete(w http.ResponseWriter, r *http.Request, u store.User) {
@@ -274,5 +291,5 @@ func (s *Server) collectionDelete(w http.ResponseWriter, r *http.Request, u stor
 	if !ok || !s.formOrFail(w, r) {
 		return
 	}
-	s.finish(w, r, "/colecciones", s.com.DeleteCollection(r.Context(), c.ID), "Colección «"+c.Title+"» borrada.")
+	s.finish(w, r, "/colecciones", s.com.DeleteCollection(r.Context(), c.ID), textos.ComunidadGenteColeccionBorrada.T(r.Context(), c.Title))
 }

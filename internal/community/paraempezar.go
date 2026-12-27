@@ -7,6 +7,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"jighub/internal/db"
 	"jighub/internal/issues"
 	"jighub/internal/labels"
 )
@@ -36,6 +37,8 @@ type StarterQuery struct {
 	Viewer   *uuid.UUID // raíz de quien mira (Root), para no mostrarle lo de cuentas que bloqueó; nil sin cuenta
 	Limit    int
 	Offset   int
+	// countOnly: quien llama solo cuenta las tareas por proyecto; no se leen comentarios, etiquetas ni lenguajes de cada una.
+	countOnly bool
 }
 
 // StarterIssue es una issue lista para que alguien nuevo la tome.
@@ -70,18 +73,28 @@ func (s *Service) Starters(ctx context.Context, q StarterQuery) (StarterResult, 
 	if q.Viewer != nil {
 		viewer = *q.Viewer
 	}
-	// `subject_key = (SELECT i.number::text)` y no `= i.number::text`: la conversión no es «leakproof» y con RLS impediría usar el
-	// índice. El EXISTS de la etiqueta lleva `OFFSET 0` para que se mire por cada issue: convertido en join, recorría las issues
-	// del proyecto una vez por etiqueta puesta. El NOT EXISTS de moderación sí se deja unir.
-	rows, err := s.pool.Query(ctx, `
-		SELECT i.project_id, o.slug, p.slug, i.number, i.title, i.created_at,
-		       coalesce(f.languages, '{}'),
+	detail := `'{}'::text[], 0, '{}'::text[], '{}'::text[]`
+	if !q.countOnly {
+		detail = `coalesce(f.languages, '{}'),
 		       (SELECT count(*) FROM conv_comments c WHERE c.project_id = i.project_id AND c.subject_kind = 'issue' AND c.subject_key = (SELECT i.number::text)
 		          AND c.role = 'comment' AND c.thread_id IS NULL AND c.deleted_at IS NULL)::int,
 		       array(SELECT l.name FROM label_applications la JOIN labels l ON l.id = la.label_id
 		             WHERE la.project_id = i.project_id AND la.subject_kind = 'issue' AND la.subject_key = (SELECT i.number::text) ORDER BY lower(l.name), l.id),
 		       array(SELECT l.color FROM label_applications la JOIN labels l ON l.id = la.label_id
-		             WHERE la.project_id = i.project_id AND la.subject_kind = 'issue' AND la.subject_key = (SELECT i.number::text) ORDER BY lower(l.name), l.id)
+		             WHERE la.project_id = i.project_id AND la.subject_kind = 'issue' AND la.subject_key = (SELECT i.number::text) ORDER BY lower(l.name), l.id)`
+	}
+	// `subject_key = (SELECT i.number::text)` y no `= i.number::text`: la conversión no es «leakproof» y con RLS impediría usar el
+	// índice. El EXISTS de la etiqueta lleva `OFFSET 0` para que se mire por cada issue: convertido en join, recorría las issues
+	// del proyecto una vez por etiqueta puesta. El NOT EXISTS de moderación sí se deja unir.
+	// Con proyectos dados (las tarjetas de una página) se entra a las issues por ellos: filtrando solo por p.id, la base
+	// recorría las de toda la instalación.
+	among := `$6::uuid[] IS NULL`
+	if q.Among != nil {
+		among = `i.project_id = ANY($6) AND p.id = ANY($6)`
+	}
+	rows, err := db.Joined{Pool: s.pool}.Query(ctx, `
+		SELECT i.project_id, o.slug, p.slug, i.number, i.title, i.created_at,
+		       `+detail+`
 		FROM issues i
 		JOIN projects p ON p.id = i.project_id
 		JOIN organizations o ON o.id = p.org_id
@@ -89,7 +102,7 @@ func (s *Service) Starters(ctx context.Context, q StarterQuery) (StarterResult, 
 		LEFT JOIN users a ON a.id = i.author_id
 		WHERE i.state = 'open' AND NOT i.locked
 		  AND (p.id = $4 OR ($4::uuid IS NULL AND (p.visibility = 'public' OR p.id = ANY($7)))) AND `+openProject+` AND p.jigd_doubt_ms IS NULL AND p.archived_at IS NULL AND NOT p.issues_off
-		  AND ($6::uuid[] IS NULL OR p.id = ANY($6))
+		  AND `+among+`
 		  AND EXISTS (SELECT 1 FROM label_applications la JOIN labels l ON l.id = la.label_id
 		              WHERE la.project_id = i.project_id AND la.subject_kind = 'issue' AND la.subject_key = (SELECT i.number::text) AND (lower(l.name) = lower($1) OR lower(l.name) = lower($5)) OFFSET 0)
 		  AND NOT EXISTS (SELECT 1 FROM issue_assignees x WHERE x.issue_id = i.id)

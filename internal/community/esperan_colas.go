@@ -14,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // La sugerencia abierta de una página viva y visible, o de una página que aún no existe.
@@ -26,12 +27,12 @@ const awaitingSuggestions = `
 
 // Los reportes de la cola del proyecto, como en su página de moderación: sin los que van contra quien mira ($3).
 const awaitingReports = `
-	SELECT reason, created_at FROM reports
+	SELECT id::text, reason, created_at FROM reports
 	 WHERE project_id = $1 AND state = 'abierto' AND NOT escalated AND created_at < $2 AND target_user_id IS DISTINCT FROM $3::uuid
 	 ORDER BY created_at, id LIMIT $4`
 
 const awaitingSanctionAppeals = `
-	SELECT s.created_by, u.handle::text, a.created_at FROM appeals a JOIN sanctions s ON s.id = a.sanction_id JOIN users u ON u.id = a.user_id
+	SELECT a.id::text, s.created_by, u.handle::text, a.created_at FROM appeals a JOIN sanctions s ON s.id = a.sanction_id JOIN users u ON u.id = a.user_id
 	 WHERE a.project_id = $1 AND a.state = 'abierta' AND a.created_at < $2
 	 ORDER BY a.created_at, a.id LIMIT $3`
 
@@ -75,8 +76,13 @@ func (s *Service) Queues(ctx context.Context, p store.Project, may AwaitingMay) 
 // solo se resuelven las apelaciones de algo oculto o retirado.
 func (s *Service) awaitingQueues(ctx context.Context, p store.Project, before time.Time, may AwaitingMay) ([]Awaiting, error) {
 	var out []Awaiting
-	add := func(kind, title, author, path string, number int32, since time.Time) {
-		out = append(out, Awaiting{Reason: kind, Kind: kind, Number: number, Title: title, Author: author, Since: since, Path: path})
+	add := func(kind, key, title, author, path string, number int32, since time.Time) {
+		out = append(out, Awaiting{Reason: kind, Kind: kind, Key: key, Number: number, Title: title, Author: author, Since: since, Path: path})
+	}
+	// ours es add para los títulos que arma jighub.
+	ours := func(kind, key string, title func(context.Context) string, author, path string, number int32, since time.Time) {
+		add(kind, key, title(enEspanol), author, path, number, since)
+		out[len(out)-1].title = title
 	}
 	// Una de más que las que se enseñan: así quien junta sabe que hay más.
 	const most = awaitingShown + 1
@@ -99,11 +105,14 @@ func (s *Service) awaitingQueues(ctx context.Context, p store.Project, before ti
 			if !since.Before(before) {
 				continue
 			}
-			title := "Se ofrece a ayudar"
-			if o.Area != "" {
-				title += " en " + o.Area
-			}
-			add(AwaitingHelpOffer, title, o.Handle, "/ofrecimientos", 0, since)
+			area := o.Area
+			ours(AwaitingHelpOffer, o.ID.String(), func(ctx context.Context) string {
+				title := textos.ComunidadDominioEsperaOfrece.T(ctx)
+				if area != "" {
+					title += textos.ComunidadDominioEnviadoOfertaArea.T(ctx, area)
+				}
+				return title
+			}, o.Handle, "/ofrecimientos", 0, since)
 		}
 	}
 
@@ -116,7 +125,7 @@ func (s *Service) awaitingQueues(ctx context.Context, p store.Project, before ti
 		var title, author string
 		var at time.Time
 		if _, err := pgx.ForEachRow(rows, []any{&number, &title, &author, &at}, func() error {
-			add(AwaitingSuggestion, title, author, "/wiki/-/sugerencias/"+strconv.Itoa(int(number)), number, at)
+			add(AwaitingSuggestion, strconv.Itoa(int(number)), title, author, "/wiki/-/sugerencias/"+strconv.Itoa(int(number)), number, at)
 			return nil
 		}); err != nil {
 			return nil, err
@@ -134,7 +143,7 @@ func (s *Service) awaitingQueues(ctx context.Context, p store.Project, before ti
 	}
 	for _, t := range appeals {
 		if t.AppealedAt != nil && t.AppealedAt.Before(before) {
-			add(AwaitingAppeal, "Apelación de algo oculto o retirado", "", "/moderacion", 0, *t.AppealedAt)
+			ours(AwaitingAppeal, t.ID.String(), textos.ComunidadDominioEsperaApelaOculto.T, "", "/moderacion", 0, *t.AppealedAt)
 		}
 	}
 	if archived {
@@ -145,10 +154,13 @@ func (s *Service) awaitingQueues(ctx context.Context, p store.Project, before ti
 	if err != nil {
 		return nil, err
 	}
-	var reason string
+	var id, reason string
 	var at time.Time
-	if _, err := pgx.ForEachRow(rows, []any{&reason, &at}, func() error {
-		add(AwaitingReport, "Reporte: "+ReasonLabel(reason), "", "/moderacion", 0, at)
+	if _, err := pgx.ForEachRow(rows, []any{&id, &reason, &at}, func() error {
+		why := reason // la clausura se guarda: no puede leer la variable que la fila siguiente pisa
+		ours(AwaitingReport, id, func(ctx context.Context) string {
+			return textos.ComunidadDominioEsperaReporte.T(ctx, ReasonLabelIn(ctx, why))
+		}, "", "/moderacion", 0, at)
 		return nil
 	}); err != nil {
 		return nil, err
@@ -165,13 +177,13 @@ func (s *Service) awaitingQueues(ctx context.Context, p store.Project, before ti
 	}
 	var by *uuid.UUID
 	var handle string
-	if _, err := pgx.ForEachRow(rows, []any{&by, &handle, &at}, func() error {
+	if _, err := pgx.ForEachRow(rows, []any{&id, &by, &handle, &at}, func() error {
 		mine := slices.Contains(moderators, me)
 		if by != nil && *by == me {
 			mine = !slices.ContainsFunc(moderators, func(id uuid.UUID) bool { return id != me })
 		}
 		if mine {
-			add(AwaitingAppeal, "Apelación de una sanción", handle, "/moderacion", 0, at)
+			ours(AwaitingAppeal, id, textos.ComunidadDominioEsperaApelaSancion.T, handle, "/moderacion", 0, at)
 		}
 		return nil
 	}); err != nil {
@@ -184,11 +196,11 @@ func (s *Service) awaitingQueues(ctx context.Context, p store.Project, before ti
 	}
 	var title string
 	if _, err := pgx.ForEachRow(rows, []any{&title, &handle, &at}, func() error {
-		shown := title
-		if shown == "" {
-			shown = "Primer comentario en espera"
+		if title == "" {
+			ours(AwaitingHeld, "", textos.ComunidadDominioEsperaPrimerComentario.T, handle, "/en-espera", 0, at)
+		} else {
+			add(AwaitingHeld, "", title, handle, "/en-espera", 0, at)
 		}
-		add(AwaitingHeld, shown, handle, "/en-espera", 0, at)
 		return nil
 	}); err != nil {
 		return nil, err

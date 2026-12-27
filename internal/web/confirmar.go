@@ -15,10 +15,12 @@ import (
 	"jighub/internal/audit"
 	"jighub/internal/auth"
 	"jighub/internal/authz"
+	"jighub/internal/idioma"
 	"jighub/internal/obs"
 	"jighub/internal/social"
 	"jighub/internal/sso"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/twofactor"
 	"jighub/internal/web/vistas/vbase"
 )
@@ -59,7 +61,7 @@ func (s *Server) fresh(h acctFn) acctFn {
 func (s *Server) requireConfirmed(w http.ResponseWriter, r *http.Request, u store.User) bool {
 	ok, err := s.auth.Confirmed(r.Context(), u.ID, sessionToken(r))
 	if err != nil {
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos comprobar tu sesión", "Es un fallo nuestro; mira el registro del servidor.")
+		s.fail(w, r, http.StatusInternalServerError, textos.CuentasEntrarSinComprobarTuya.T(r.Context()), textos.CuentasEntrarFalloMiraRegistro.T(r.Context()))
 		return false
 	}
 	if !ok {
@@ -75,7 +77,7 @@ func (s *Server) askConfirm(w http.ResponseWriter, r *http.Request, u store.User
 	back := s.refererPath(r, "/ajustes/seguridad")
 	switch {
 	case wantsJSON(r):
-		s.writeJSON(w, http.StatusForbidden, map[string]string{"error": "Confirma que eres tú antes de seguir.", "redirect": confirmURL(back)})
+		s.writeJSON(w, http.StatusForbidden, map[string]string{"error": textos.CuentasEntrarConfirmaAntes.T(r.Context()), "redirect": confirmURL(back)})
 		return
 	case r.Method != http.MethodPost:
 		http.Redirect(w, r, confirmURL(r.URL.RequestURI()), http.StatusSeeOther)
@@ -84,7 +86,7 @@ func (s *Server) askConfirm(w http.ResponseWriter, r *http.Request, u store.User
 	if !s.formOrFail(w, r) {
 		return
 	}
-	vm := vbase.ConfirmVM{Return: back, Action: r.URL.RequestURI(), Fields: confirmFields(r.PostForm, "")}
+	vm := vbase.ConfirmVM{Return: back, Action: r.URL.RequestURI(), Fields: confirmFields(r.Context(), r.PostForm, "")}
 	s.renderConfirm(w, r, u, http.StatusOK, vm)
 }
 
@@ -98,7 +100,7 @@ func (s *Server) askConfirmThen(w http.ResponseWriter, r *http.Request, to strin
 func (s *Server) confirmedFor(w http.ResponseWriter, r *http.Request, u store.User, back string) bool {
 	ok, err := s.auth.Confirmed(r.Context(), u.ID, sessionToken(r))
 	if err != nil {
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos comprobar tu sesión", "Es un fallo nuestro; mira el registro del servidor.")
+		s.fail(w, r, http.StatusInternalServerError, textos.CuentasEntrarSinComprobarTuya.T(r.Context()), textos.CuentasEntrarFalloMiraRegistro.T(r.Context()))
 		return false
 	}
 	if !ok {
@@ -119,11 +121,11 @@ func (s *Server) refererPath(r *http.Request, fallback string) string {
 }
 
 // confirmSecrets son los campos de los formularios protegidos que llevan un secreto escrito a mano.
-var confirmSecrets = map[string]string{"client_secret": "Secreto del cliente", "token": "Token de acceso",
-	"token_destino": "Token del receptor", "s3_secreto": "Clave secreta del cubo"}
+var confirmSecrets = map[string]idioma.Texto{"client_secret": textos.CuentasEntrarSecretoCliente, "token": textos.CuentasEntrarTokenAcceso,
+	"token_destino": textos.CuentasEntrarTokenReceptor, "s3_secreto": textos.CuentasEntrarClaveCubo}
 
 // confirmFields copia los campos de un formulario. Con prefix, solo los que lo llevan (y se les quita).
-func confirmFields(form url.Values, prefix string) []vbase.ConfirmField {
+func confirmFields(ctx context.Context, form url.Values, prefix string) []vbase.ConfirmField {
 	keys := make([]string, 0, len(form))
 	for k := range form {
 		if strings.HasPrefix(k, prefix) {
@@ -135,8 +137,8 @@ func confirmFields(form url.Values, prefix string) []vbase.ConfirmField {
 	for _, k := range keys {
 		for _, v := range form[k] {
 			f := vbase.ConfirmField{Name: strings.TrimPrefix(k, prefix), Value: v}
-			if label := confirmSecrets[f.Name]; label != "" && v != "" {
-				f.Value, f.Secret = "", label
+			if label, ok := confirmSecrets[f.Name]; ok && v != "" {
+				f.Value, f.Secret = "", label.T(ctx)
 			}
 			out = append(out, f)
 		}
@@ -162,11 +164,11 @@ func (s *Server) rotated(w http.ResponseWriter, r *http.Request, token string) {
 
 func (s *Server) renderConfirm(w http.ResponseWriter, r *http.Request, u store.User, status int, vm vbase.ConfirmVM) {
 	noStore(w)
-	vm.Page = s.pageFor(w, r, u, "Confirma que eres tú", "ajustes", vbase.Crumb{Label: "Ajustes", Href: "/ajustes/perfil"}, vbase.Crumb{Label: "Confirmar"})
+	vm.Page = s.pageFor(w, r, u, textos.CuentasEntrarConfirma.T(r.Context()), "ajustes", vbase.Crumb{Label: textos.ComunAjustes.T(r.Context()), Href: "/ajustes/perfil"}, vbase.Crumb{Label: textos.ComunConfirmar.T(r.Context())})
 	if !vm.Done {
 		var err error
 		if vm.Method, err = s.auth.RequiredProof(r.Context(), u.ID); err != nil {
-			s.fail(w, r, http.StatusInternalServerError, "No pudimos leer tu cuenta", "Es un fallo nuestro; mira el registro del servidor.")
+			s.fail(w, r, http.StatusInternalServerError, textos.CuentasEntrarSinLeerCuenta.T(r.Context()), textos.CuentasEntrarFalloMiraRegistro.T(r.Context()))
 			return
 		}
 		if vm.Method == auth.ProofProvider {
@@ -180,7 +182,7 @@ func (s *Server) confirmView(w http.ResponseWriter, r *http.Request, u store.Use
 	back := local(r.URL.Query().Get("volver"), "/ajustes/seguridad")
 	ok, err := s.auth.Confirmed(r.Context(), u.ID, sessionToken(r))
 	if err != nil {
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos comprobar tu sesión", "Es un fallo nuestro; mira el registro del servidor.")
+		s.fail(w, r, http.StatusInternalServerError, textos.CuentasEntrarSinComprobarTuya.T(r.Context()), textos.CuentasEntrarFalloMiraRegistro.T(r.Context()))
 		return
 	}
 	if ok {
@@ -196,7 +198,7 @@ func (s *Server) confirmCode(w http.ResponseWriter, r *http.Request, u store.Use
 	if !s.formOrFail(w, r) {
 		return
 	}
-	vm := vbase.ConfirmVM{Return: local(r.PostFormValue("volver"), "/ajustes/seguridad"), Action: local(r.PostFormValue("accion"), ""), Fields: append(confirmFields(r.PostForm, vbase.PendingPrefix), confirmFields(r.PostForm, vbase.SecretPrefix)...)}
+	vm := vbase.ConfirmVM{Return: local(r.PostFormValue("volver"), "/ajustes/seguridad"), Action: local(r.PostFormValue("accion"), ""), Fields: append(confirmFields(r.Context(), r.PostForm, vbase.PendingPrefix), confirmFields(r.Context(), r.PostForm, vbase.SecretPrefix)...)}
 	refuse := func(status int, msg string) {
 		vm.Error = msg
 		s.renderConfirm(w, r, u, status, vm)
@@ -204,17 +206,17 @@ func (s *Server) confirmCode(w http.ResponseWriter, r *http.Request, u store.Use
 	ctx := r.Context()
 	required, err := s.auth.RequiredProof(ctx, u.ID)
 	if err != nil {
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer tu cuenta", "Es un fallo nuestro; mira el registro del servidor.")
+		s.fail(w, r, http.StatusInternalServerError, textos.CuentasEntrarSinLeerCuenta.T(r.Context()), textos.CuentasEntrarFalloMiraRegistro.T(r.Context()))
 		return
 	}
 	// Antes de mirar el código: con passkey no se admite, y probarlo gastaría un código de recuperación para nada.
 	if !auth.ProofTOTP.Satisfies(required) {
-		s.auth.ConfirmFailed(ctx, u, auth.ProofTOTP, "método más débil que el de la cuenta", c.IP)
-		refuse(http.StatusForbidden, vbase.Capitalize(auth.ErrWeakerProof.Error())+".")
+		s.auth.ConfirmFailed(ctx, u, auth.ProofTOTP, "método más débil que el de la cuenta", c.IP) // idioma: no
+		refuse(http.StatusForbidden, vbase.Capitalize(auth.Mensaje(ctx, auth.ErrWeakerProof))+".")
 		return
 	}
 	if ip := clientIP(r); !s.codeLimit.allow(ip) {
-		refuse(http.StatusTooManyRequests, overRate(w, r, s.codeLimit, ip, codeTries))
+		refuse(http.StatusTooManyRequests, overRate(w, r, s.codeLimit, ip, codeTries.T(r.Context())))
 		return
 	}
 	if _, err := s.twofactor.Verify(ctx, u, formVal(r, "codigo"), c.IP); err != nil {
@@ -224,12 +226,12 @@ func (s *Server) confirmCode(w http.ResponseWriter, r *http.Request, u store.Use
 			status = limitStatus(w, r, locked, http.StatusTooManyRequests)
 			obs.CountRateLimited(obs.LimiterBloqueo)
 		}
-		if tfErr(err) == err { // un fallo nuestro: no se muestra el detalle
-			refuse(http.StatusInternalServerError, "No pudimos verificar el código. Inténtalo de nuevo.")
+		if tfErr(ctx, err) == err { // un fallo nuestro: no se muestra el detalle
+			refuse(http.StatusInternalServerError, textos.CuentasEntrarSinVerificar.T(ctx))
 			return
 		}
-		s.auth.ConfirmFailed(ctx, u, auth.ProofTOTP, "código no válido", c.IP)
-		refuse(status, vbase.Capitalize(err.Error()))
+		s.auth.ConfirmFailed(ctx, u, auth.ProofTOTP, "código no válido", c.IP) // idioma: no
+		refuse(status, vbase.Capitalize(auth.Mensaje(ctx, err)))
 		return
 	}
 	token, err := s.auth.Confirm(ctx, u, sessionToken(r), auth.ProofTOTP, c.IP)
@@ -240,7 +242,7 @@ func (s *Server) confirmCode(w http.ResponseWriter, r *http.Request, u store.Use
 	s.rotated(w, r, token)
 	// /sso/… acaba en el proveedor: el CSP (form-action) corta esa salida tras un formulario, así que se sigue con un enlace.
 	if vm.Action == "" && !strings.HasPrefix(vm.Return, "/sso/") {
-		s.avisoSet(w, "ok", "Confirmado. Sigue con lo que ibas a hacer.")
+		s.avisoSet(w, "ok", textos.CuentasEntrarConfirmado.T(r.Context()))
 		http.Redirect(w, r, vm.Return, http.StatusSeeOther)
 		return
 	}
@@ -256,9 +258,9 @@ func (s *Server) confirmPasskeyBegin(w http.ResponseWriter, r *http.Request, u s
 	}
 	id, assertion, err := s.auth.BeginConfirmPasskey(r.Context(), u.ID, sessionToken(r))
 	if err != nil {
-		msg := "No pudimos pedir tu passkey."
+		msg := textos.CuentasEntrarSinPedirPasskey.T(r.Context())
 		if errors.Is(err, auth.ErrSinPasskeys) {
-			msg = err.Error()
+			msg = auth.Mensaje(r.Context(), err)
 		}
 		s.writeJSON(w, http.StatusBadRequest, map[string]string{"error": msg})
 		return
@@ -273,13 +275,13 @@ func (s *Server) confirmPasskeyFinish(w http.ResponseWriter, r *http.Request, u 
 	}
 	id, err := s.ceremonyID(r)
 	if err != nil {
-		s.writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		s.writeJSON(w, http.StatusBadRequest, map[string]string{"error": auth.Mensaje(r.Context(), err)})
 		return
 	}
 	token, err := s.auth.FinishConfirmPasskey(r.Context(), id, u, sessionToken(r), c.IP, r)
 	s.auth.SetCookie(w, auth.CeremonyCookie, "", -1)
 	if err != nil {
-		s.ceremonyFail(w, r, http.StatusUnauthorized, err, ceremonyNotDone)
+		s.ceremonyFail(w, r, http.StatusUnauthorized, err, textos.CuentasEntrarPasskeySinTerminar.T(r.Context()))
 		return
 	}
 	s.rotated(w, r, token)
@@ -330,7 +332,7 @@ func (s *Server) confirmProviders(ctx context.Context, user uuid.UUID, back stri
 	for _, id := range ids {
 		label := ""
 		if org, _, ok := s.ssoConnectionOf(ctx, id.Provider); ok {
-			label = "el inicio de sesión único de " + org.Name
+			label = textos.CuentasEntrarSSODe.T(ctx, org.Name)
 		} else if p, ok := s.social.Get(id.Provider); ok {
 			label = p.Label()
 			if id.Login != "" {
@@ -360,7 +362,7 @@ func (s *Server) confirmProvider(w http.ResponseWriter, r *http.Request, u store
 	ctx := r.Context()
 	required, err := s.auth.RequiredProof(ctx, u.ID)
 	if err != nil || !auth.ProofProvider.Satisfies(required) {
-		s.auth.ConfirmFailed(ctx, u, auth.ProofProvider, "método más débil que el de la cuenta", c.IP)
+		s.auth.ConfirmFailed(ctx, u, auth.ProofProvider, "método más débil que el de la cuenta", c.IP) // idioma: no
 		s.finish(w, r, confirmURL(back), auth.ErrWeakerProof, "")
 		return
 	}
@@ -403,7 +405,7 @@ func (s *Server) confirmProvider(w http.ResponseWriter, r *http.Request, u store
 		id, err = s.auth.BeginOAuth(ctx, d)
 	}
 	if err != nil {
-		s.fail(w, r, http.StatusBadGateway, "No pudimos hablar con tu proveedor", "Inténtalo de nuevo en un momento.")
+		s.fail(w, r, http.StatusBadGateway, textos.CuentasEntrarSinProveedor.T(r.Context()), textos.CuentasEntrarEnUnMomento.T(r.Context()))
 		return
 	}
 	s.auth.SetCookie(w, auth.CeremonyCookie, id.String(), 10*time.Minute)
@@ -419,13 +421,13 @@ func (s *Server) providerConfirmed(w http.ResponseWriter, r *http.Request, u sto
 	}
 	switch {
 	case errors.Is(err, auth.ErrProviderConfirm), errors.Is(err, auth.ErrWeakerProof):
-		s.finish(w, r, confirmURL(back), errString(vbase.Capitalize(err.Error())+"."), "")
+		s.finish(w, r, confirmURL(back), errString(vbase.Capitalize(auth.Mensaje(r.Context(), err))+"."), "")
 	case err != nil:
 		s.finish(w, r, confirmURL(back), err, "")
 	case strings.HasPrefix(back, "/sso/"):
 		s.renderConfirm(w, r, u, http.StatusOK, vbase.ConfirmVM{Return: back, Done: true})
 	default:
-		s.avisoSet(w, "ok", "Confirmado. Sigue con lo que ibas a hacer: si habías rellenado un formulario, rellénalo de nuevo.")
+		s.avisoSet(w, "ok", textos.CuentasEntrarConfirmadoOtraVez.T(r.Context()))
 		http.Redirect(w, r, back, http.StatusSeeOther)
 	}
 }
@@ -437,17 +439,17 @@ func (s *Server) socialConfirm(w http.ResponseWriter, r *http.Request, p social.
 	q := r.URL.Query()
 	switch {
 	case !ok || d.LinkUser == nil || u.ID != *d.LinkUser:
-		s.loginFailed(w, r, p.Label(), errString("la confirmación empezó con otra cuenta: entra y vuelve a intentarlo"))
+		s.loginFailed(w, r, p.Label(), errString(textos.CuentasEntrarConfirmaOtra.T(r.Context())))
 		return
 	case d.Provider != p.Name() || d.State == "" || q.Get("state") != d.State || q.Get("error") != "" || q.Get("code") == "":
-		s.auth.ConfirmFailed(r.Context(), u, auth.ProofProvider, "respuesta del proveedor no válida", clientIP(r))
-		s.finish(w, r, confirmURL(back), errString(p.Label()+" no confirmó tu identidad. Inténtalo de nuevo."), "")
+		s.auth.ConfirmFailed(r.Context(), u, auth.ProofProvider, "respuesta del proveedor no válida", clientIP(r)) // idioma: no
+		s.finish(w, r, confirmURL(back), errString(textos.CuentasEntrarNoConfirmo.T(r.Context(), p.Label())), "")
 		return
 	}
 	prof, err := p.Profile(r.Context(), social.RedirectURL(s.cfg.BaseURL, p.Name()), q.Get("code"), social.State{State: d.State, Nonce: d.Nonce, Verifier: d.Verifier})
 	if err != nil {
-		s.auth.ConfirmFailed(r.Context(), u, auth.ProofProvider, "el proveedor no entregó el perfil", clientIP(r))
-		s.finish(w, r, confirmURL(back), errString("No pudimos confirmar tu identidad con "+p.Label()+". Inténtalo de nuevo."), "")
+		s.auth.ConfirmFailed(r.Context(), u, auth.ProofProvider, "el proveedor no entregó el perfil", clientIP(r)) // idioma: no
+		s.finish(w, r, confirmURL(back), errString(textos.CuentasEntrarSinConfirmarCon.T(r.Context(), p.Label())), "")
 		return
 	}
 	s.providerConfirmed(w, r, u, *d.Confirm, prof.Subject, time.Time{})

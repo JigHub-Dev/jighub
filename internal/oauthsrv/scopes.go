@@ -1,12 +1,15 @@
 package oauthsrv
 
 import (
+	"context"
 	"slices"
 	"sort"
 	"strings"
 
 	"jighub/internal/authz"
+	"jighub/internal/idioma"
 	"jighub/internal/scope"
+	"jighub/internal/textos"
 )
 
 // Los alcances de OAuth son los permisos de token de authz (authz.TokenGrantable), con los mismos nombres: `project.read`,
@@ -15,42 +18,54 @@ import (
 // ScopeInfo explica un alcance a la persona que consiente.
 type ScopeInfo struct {
 	Scope string
-	Label string // lo que la aplicación podrá hacer, en una frase
+	Label string // lo que la aplicación podrá hacer, en una frase (en español: es lo que da la API)
 	Risk  bool   // cambia cosas importantes: se destaca en la pantalla de consentimiento
+	Text  idioma.Texto
+}
+
+// Name es Label en el idioma de ctx.
+func (i ScopeInfo) Name(ctx context.Context) string {
+	if i.Text == (idioma.Texto{}) {
+		return i.Label
+	}
+	return i.Text.T(ctx)
 }
 
 var scopeText = map[authz.Action]ScopeInfo{
-	authz.ProjectRead:        {Label: "Leer código, historia, issues y propuestas de tus proyectos"},
-	authz.ProjectComment:     {Label: "Comentar en issues, propuestas y cambios en tu nombre"},
-	authz.ProjectPropose:     {Label: "Abrir propuestas y cambios en tu nombre"},
-	authz.ProjectLand:        {Label: "Entrar cambios al tronco de tus proyectos", Risk: true},
-	authz.ProjectChecks:      {Label: "Reportar estados de CI sobre los cambios"},
-	authz.ProjectDeploy:      {Label: "Apuntar despliegues y moverlos de estado en tu nombre", Risk: true},
-	authz.ProjectApprove:     {Label: "Aprobar cambios en zonas protegidas en tu nombre", Risk: true},
-	authz.ProjectSettings:    {Label: "Cambiar los ajustes de tus proyectos", Risk: true},
-	authz.ProjectVisibility:  {Label: "Publicar proyectos y tableros, cambiar quién los ve y encender sitios", Risk: true},
-	authz.ProjectArchive:     {Label: "Archivar y reabrir proyectos", Risk: true},
-	authz.ProjectRename:      {Label: "Renombrar proyectos", Risk: true},
-	authz.OrgExport:          {Label: "Descargar los datos de tus organizaciones: miembros, equipos, accesos y tableros", Risk: true},
-	authz.OrgAnnounce:        {Label: "Publicar y quitar el aviso de tus organizaciones para sus miembros", Risk: true},
-	authz.OrgTeams:           {Label: "Crear equipos y poner o quitar personas en tus organizaciones (un agente solo pide las altas)", Risk: true},
-	authz.OrgProperties:      {Label: "Definir las propiedades de los proyectos de tus organizaciones", Risk: true},
-	authz.OrgInvites:         {Label: "Invitar con un enlace a tus organizaciones", Risk: true},
-	authz.ProjectInvites:     {Label: "Invitar con un enlace a tus proyectos", Risk: true},
-	authz.OrgCollections:     {Label: "Crear, cambiar y borrar colecciones de tus organizaciones", Risk: true},
-	authz.UserProfile:        {Label: "Cambiar tu perfil público y sus listas", Risk: true},
-	authz.UserBlocks:         {Label: "Ver a quién tienes bloqueado, y bloquear y desbloquear en tu nombre", Risk: true},
-	authz.UserNotifySettings: {Label: "Cambiar qué avisos te llegan por correo y qué agentes silencias", Risk: true},
-	authz.AccountSessions:    {Label: "Ver y cerrar tus sesiones, máquinas, aplicaciones y tokens y los de tus agentes", Risk: true},
-	authz.OrgProjectCreate:   {Label: "Crear proyectos en tus organizaciones", Risk: true},
-	authz.ProjectCreate:      {Label: "Crear proyectos nuevos vacíos en tus organizaciones", Risk: true},
-	authz.OrgRead:            {Label: "Ver tus organizaciones y quiénes son sus miembros"},
-	authz.UserRead:           {Label: "Ver tu perfil"},
-	authz.UserNotifications:  {Label: "Marcar tus avisos como leídos"},
-	authz.UserCommunity:      {Label: "Destacar y observar proyectos en tu nombre"},
-	authz.UserSnippets:       {Label: "Guardar y cambiar tus fragmentos", Risk: true},
-	authz.PackageRead:        {Label: "Instalar los paquetes de tus proyectos"},
-	authz.PackagePublish:     {Label: "Publicar y retirar paquetes en tu nombre", Risk: true},
+	authz.ProjectRead:        {Text: textos.CuentasOauthPermisoLeer},
+	authz.ProjectComment:     {Text: textos.CuentasOauthPermisoComentar},
+	authz.ProjectPropose:     {Text: textos.CuentasOauthPermisoProponer},
+	authz.ProjectLand:        {Text: textos.CuentasOauthPermisoLand, Risk: true},
+	authz.ProjectChecks:      {Text: textos.CuentasOauthPermisoCI},
+	authz.ProjectDeploy:      {Text: textos.CuentasOauthPermisoDespliegues, Risk: true},
+	authz.ProjectApprove:     {Text: textos.CuentasOauthPermisoAprobar, Risk: true},
+	authz.ProjectSettings:    {Text: textos.CuentasOauthPermisoAjustes, Risk: true},
+	authz.ProjectVisibility:  {Text: textos.CuentasOauthPermisoVisibilidad, Risk: true},
+	authz.ProjectArchive:     {Text: textos.CuentasOauthPermisoArchivar, Risk: true},
+	authz.ProjectRename:      {Text: textos.CuentasOauthPermisoRenombrar, Risk: true},
+	authz.OrgExport:          {Text: textos.CuentasOauthPermisoExportarOrg, Risk: true},
+	authz.OrgAnnounce:        {Text: textos.CuentasOauthPermisoAvisoOrg, Risk: true},
+	authz.OrgTeams:           {Text: textos.CuentasOauthPermisoEquipos, Risk: true},
+	authz.OrgProperties:      {Text: textos.CuentasOauthPermisoPropiedades, Risk: true},
+	authz.OrgInvites:         {Text: textos.CuentasOauthPermisoInvitarOrg, Risk: true},
+	authz.ProjectInvites:     {Text: textos.CuentasOauthPermisoInvitarProyecto, Risk: true},
+	authz.OrgCollections:     {Text: textos.CuentasOauthPermisoColecciones, Risk: true},
+	authz.UserProfile:        {Text: textos.CuentasOauthPermisoPerfil, Risk: true},
+	authz.UserBlocks:         {Text: textos.CuentasOauthPermisoBloqueos, Risk: true},
+	authz.UserNotifySettings: {Text: textos.CuentasOauthPermisoAvisosCorreo, Risk: true},
+	authz.AccountSessions:    {Text: textos.CuentasOauthPermisoSesiones, Risk: true},
+	authz.OrgProjectCreate:   {Text: textos.CuentasOauthPermisoCrearEnOrg, Risk: true},
+	authz.ProjectCreate:      {Text: textos.CuentasOauthPermisoCrearVacios, Risk: true},
+	authz.OrgRead:            {Text: textos.CuentasOauthPermisoVerOrgs},
+	authz.UserRead:           {Text: textos.CuentasOauthPermisoVerPerfil},
+	authz.UserNotifications:  {Text: textos.CuentasOauthPermisoLeidos},
+	authz.UserCommunity:      {Text: textos.CuentasOauthPermisoDestacar},
+	authz.PackageRead:        {Text: textos.CuentasOauthPermisoInstalarPaquetes},
+	authz.PackagePublish:     {Text: textos.CuentasOauthPermisoPublicarPaquetes, Risk: true},
+	authz.UserReplies:        {Text: textos.CuentasOauthPermisoRespuestas},
+	authz.ProjectExport:      {Text: textos.CuentasOauthPermisoExportarProyecto},
+	authz.IssuesExport:       {Text: textos.CuentasOauthPermisoExportarIssues},
+	authz.IssuesImport:       {Text: textos.CuentasOauthPermisoImportarIssues},
 }
 
 // dynamicScopes son los únicos alcances que un cliente registrado dinámicamente (RFC 7591, sin dueño) puede pedir: lectura,
@@ -72,7 +87,10 @@ func Describe(scopes []string) []ScopeInfo {
 		if have[string(a)] {
 			i := scopeText[a]
 			i.Scope = string(a)
-			if i.Label == "" {
+			switch {
+			case i.Text != (idioma.Texto{}):
+				i.Label = i.Text.En(idioma.ES)
+			case i.Label == "":
 				i.Label = authz.ActionLabel(a)
 			}
 			out = append(out, i)

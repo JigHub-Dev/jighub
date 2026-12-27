@@ -15,6 +15,8 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"jighub/internal/campoerr"
+	"jighub/internal/db"
+	"jighub/internal/textos"
 )
 
 // Perfil completo (docs/COMUNIDAD-WEB.md, «Perfil completo»): estado de la cuenta, enlaces propios y listas de proyectos destacados.
@@ -43,16 +45,30 @@ const (
 var Availabilities = []string{AvailAvailable, AvailBusy, AvailAway}
 
 // AvailabilityLabel es el texto de la disponibilidad ("" si no hay).
-func AvailabilityLabel(a string) string {
+func AvailabilityLabel(a string) string { return AvailabilityLabelIn(enEspanol, a) }
+
+// AvailabilityLabelIn es AvailabilityLabel en el idioma de ctx.
+func AvailabilityLabelIn(ctx context.Context, a string) string {
 	switch a {
 	case AvailAvailable:
-		return "Disponible"
+		return textos.ComunidadDominioDisponible.T(ctx)
 	case AvailBusy:
-		return "Ocupada"
+		return textos.ComunidadDominioOcupada.T(ctx)
 	case AvailAway:
-		return "Fuera"
+		return textos.ComunidadDominioFuera.T(ctx)
 	}
 	return ""
+}
+
+// siteLabel es el nombre con el que se avisa de un fallo en la web de una organización.
+const siteLabel = "Sitio" // idioma: no
+
+// linkName es el nombre de un enlace como se dice en un aviso.
+func linkName(ctx context.Context, l string) string {
+	if l == siteLabel {
+		return textos.ComunidadDominioSitio.T(ctx)
+	}
+	return l
 }
 
 // Cuándo vence un estado, lo que elige la persona. «hasta-<segundos Unix>» conserva el vencimiento que ya tenía.
@@ -96,14 +112,14 @@ func StatusExpiry(choice string, now time.Time) (time.Time, error) {
 	if day, err := time.Parse(time.DateOnly, choice); err == nil {
 		switch end := day.AddDate(0, 0, 1); {
 		case !end.After(now):
-			return time.Time{}, userError("esa fecha ya pasó")
+			return time.Time{}, userError{textos.ComunidadDominioFechaPasada}
 		case end.After(now.Add(maxExpiry)):
-			return time.Time{}, userError("el estado puede durar hasta un año")
+			return time.Time{}, userError{textos.ComunidadDominioEstadoUnAnio}
 		default:
 			return end, nil
 		}
 	}
-	return time.Time{}, userError("elige cuándo vence el estado: nunca, en 1 hora, hoy, esta semana o una fecha (AAAA-MM-DD)")
+	return time.Time{}, userError{textos.ComunidadDominioEstadoVence}
 }
 
 // KeepExpiry es el valor de la opción «como está» para un estado que vence en t.
@@ -133,14 +149,14 @@ func hasControl(s string) bool {
 func CleanStatus(message, availability string) (Status, error) {
 	m := strings.Join(strings.Fields(message), " ")
 	if utf8.RuneCountInString(m) > MaxStatusMessage {
-		return Status{}, userError("el mensaje de estado admite hasta 80 caracteres")
+		return Status{}, userError{textos.ComunidadDominioEstadoLargo}
 	}
 	if hasControl(m) {
-		return Status{}, userError("el mensaje de estado va en una sola línea de texto")
+		return Status{}, userError{textos.ComunidadDominioEstadoUnaLinea}
 	}
 	a := strings.ToLower(strings.TrimSpace(availability))
 	if a != "" && AvailabilityLabel(a) == "" {
-		return Status{}, campoerr.Con(userError("la disponibilidad es disponible, ocupada o fuera"), campoerr.Dato{Field: "availability", Allowed: Availabilities})
+		return Status{}, campoerr.Con(userError{textos.ComunidadDominioDisponibilidad}, campoerr.Dato{Field: "availability", Allowed: Availabilities})
 	}
 	return Status{Message: m, Availability: a}, nil
 }
@@ -170,7 +186,7 @@ func (s *Service) StatusByHandles(ctx context.Context, handles []string) (map[st
 	if len(handles) == 0 {
 		return out, nil
 	}
-	rows, err := s.pool.Query(ctx, `SELECT u.handle, ps.message, ps.availability, ps.updated_at, ps.expires_at FROM profile_status ps JOIN users u ON u.id = ps.user_id
+	rows, err := s.joined().Query(ctx, `SELECT u.handle, ps.message, ps.availability, ps.updated_at, ps.expires_at FROM profile_status ps JOIN users u ON u.id = ps.user_id
 		WHERE u.handle = ANY($1) AND (ps.message <> '' OR ps.availability <> '') AND `+liveStatus, handles)
 	if err != nil {
 		return nil, err
@@ -194,14 +210,14 @@ func (s *Service) StatusByHandles(ctx context.Context, handles []string) (map[st
 // SetStatus guarda el estado ya validado; uno vacío borra la fila.
 func (s *Service) SetStatus(ctx context.Context, userID uuid.UUID, st Status) error {
 	if st.Empty() {
-		_, err := s.pool.Exec(ctx, `DELETE FROM profile_status WHERE user_id = $1`, userID)
+		_, err := s.joined().Exec(ctx, `DELETE FROM profile_status WHERE user_id = $1`, userID)
 		return err
 	}
 	var until *time.Time
 	if !st.ExpiresAt.IsZero() {
 		until = &st.ExpiresAt
 	}
-	_, err := s.pool.Exec(ctx, `
+	_, err := s.joined().Exec(ctx, `
 		INSERT INTO profile_status (user_id, message, availability, expires_at) VALUES ($1, $2, $3, $4)
 		ON CONFLICT (user_id) DO UPDATE SET message = EXCLUDED.message, availability = EXCLUDED.availability, expires_at = EXCLUDED.expires_at,
 			updated_at = now()`,
@@ -222,15 +238,17 @@ type Link struct {
 func CleanLink(label, raw string) (Link, error) {
 	l := strings.Join(strings.Fields(label), " ")
 	if l == "" || utf8.RuneCountInString(l) > MaxLinkLabel || hasControl(l) {
-		return Link{}, userError("cada enlace lleva una etiqueta de hasta 40 caracteres")
+		return Link{}, userError{textos.ComunidadDominioEnlaceEtiqueta}
 	}
 	u := strings.TrimSpace(raw)
 	if u == "" || len(u) > MaxLinkURL || hasControl(u) || strings.ContainsAny(u, " \\") {
-		return Link{}, userError("la dirección de «" + l + "» no es válida (hasta 300 caracteres, sin espacios)")
+		return Link{}, userData(func(ctx context.Context) string {
+			return textos.ComunidadDominioEnlaceNoValido.T(ctx, linkName(ctx, l))
+		})
 	}
 	p, err := url.Parse(u)
 	if err != nil || !strings.EqualFold(p.Scheme, "https") || p.Opaque != "" || p.User != nil || p.Hostname() == "" || strings.HasPrefix(p.Hostname(), ".") {
-		return Link{}, userError("la dirección de «" + l + "» debe empezar por https:// y apuntar a un sitio")
+		return Link{}, userData(func(ctx context.Context) string { return textos.ComunidadDominioEnlaceHttps.T(ctx, linkName(ctx, l)) })
 	}
 	p.Scheme = "https"
 	return Link{Label: l, URL: p.String()}, nil
@@ -258,7 +276,7 @@ func CleanLinks(labels, urls []string) ([]Link, error) {
 		out = append(out, l)
 	}
 	if len(out) > MaxProfileLinks {
-		return nil, userError("se pueden poner hasta 5 enlaces")
+		return nil, userError{textos.ComunidadDominioMaxEnlaces}
 	}
 	return out, nil
 }
@@ -284,9 +302,9 @@ func (s *Service) LinksOf(ctx context.Context, userID uuid.UUID) ([]Link, error)
 // SetLinks reemplaza los enlaces (ya validados con CleanLinks).
 func (s *Service) SetLinks(ctx context.Context, userID uuid.UUID, links []Link) error {
 	if len(links) > MaxProfileLinks {
-		return userError("se pueden poner hasta 5 enlaces")
+		return userError{textos.ComunidadDominioMaxEnlaces}
 	}
-	tx, err := s.pool.Begin(ctx)
+	tx, err := s.joined().Begin(ctx)
 	if err != nil {
 		return err
 	}
@@ -334,11 +352,11 @@ func ValidListSlug(s string) bool { return ValidCollectionSlug(s) }
 func CleanList(name, desc string) (string, string, error) {
 	n := strings.Join(strings.Fields(name), " ")
 	if n == "" || utf8.RuneCountInString(n) > MaxListName || hasControl(n) {
-		return "", "", userError("la lista lleva un nombre de hasta 60 caracteres")
+		return "", "", userError{textos.ComunidadDominioListaNombre}
 	}
 	d := strings.TrimSpace(strings.ReplaceAll(strings.ReplaceAll(desc, "\r\n", "\n"), "\r", "\n"))
 	if utf8.RuneCountInString(d) > MaxListDesc || strings.ContainsRune(d, 0) {
-		return "", "", userError("la descripción de la lista admite hasta 280 caracteres")
+		return "", "", userError{textos.ComunidadDominioListaDescripcion}
 	}
 	return n, d, nil
 }
@@ -373,7 +391,7 @@ func scanList(r rowScanner) (ProjectList, error) {
 // Primero la más reciente.
 func (s *Service) ListsOf(ctx context.Context, o Owner, includePrivate bool) ([]ProjectList, error) {
 	col, id := listOwner(o)
-	rows, err := s.pool.Query(ctx, `SELECT `+listCols+` FROM project_lists l
+	rows, err := db.Joined{Pool: s.pool}.Query(ctx, `SELECT `+listCols+` FROM project_lists l
 		WHERE l.`+col+` = $1 AND (l.is_public OR $2) ORDER BY l.created_at DESC, l.slug`, id, includePrivate)
 	if err != nil {
 		return nil, err
@@ -423,7 +441,7 @@ func (s *Service) CreateList(ctx context.Context, o Owner, name, desc string, pu
 		return ProjectList{}, err
 	}
 	if have >= MaxProjectLists {
-		return ProjectList{}, userError("cada cuenta u organización puede tener hasta 10 listas")
+		return ProjectList{}, userError{textos.ComunidadDominioListasMax}
 	}
 	base := ListSlug(name)
 	if len(base) > 56 {
@@ -446,7 +464,7 @@ func (s *Service) CreateList(ctx context.Context, o Owner, name, desc string, pu
 		}
 		return l, tx.Commit(ctx)
 	}
-	return ProjectList{}, userError("no encontramos una dirección libre para esa lista; cambia el nombre")
+	return ProjectList{}, userError{textos.ComunidadDominioListaSinDireccion}
 }
 
 // UpdateList cambia nombre, descripción y visibilidad. La dirección no cambia.
@@ -503,14 +521,14 @@ func (s *Service) AddToList(ctx context.Context, l ProjectList, projectID uuid.U
 			return err
 		}
 		if !allowed {
-			return userError("a una lista de la organización solo se añaden sus proyectos públicos")
+			return userError{textos.ComunidadDominioListaOrgPublicos}
 		}
 	} else {
 		if err := s.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM stars WHERE user_id = $1 AND project_id = $2)`, l.UserID, projectID).Scan(&allowed); err != nil {
 			return err
 		}
 		if !allowed {
-			return userError("a una lista solo se añaden proyectos que ya destacaste")
+			return userError{textos.ComunidadDominioListaSoloDestacados}
 		}
 	}
 	tx, err := s.pool.Begin(ctx)
@@ -527,7 +545,7 @@ func (s *Service) AddToList(ctx context.Context, l ProjectList, projectID uuid.U
 		return err
 	}
 	if n >= MaxListItems {
-		return userError("una lista admite hasta 100 proyectos")
+		return userError{textos.ComunidadDominioListaMaxProyectos}
 	}
 	if _, err := tx.Exec(ctx, `INSERT INTO project_list_items (list_id, project_id, position)
 		VALUES ($1, $2, coalesce((SELECT min(position) FROM project_list_items WHERE list_id = $1), 1) - 1) ON CONFLICT DO NOTHING`, l.ID, projectID); err != nil {

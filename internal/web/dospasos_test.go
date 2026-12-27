@@ -132,7 +132,7 @@ func TestEntradaConSegundoFactor(t *testing.T) {
 	expect(t, e.cpost(t, "/entrar/verificar", url.Values{"codigo": {"000000"}}), http.StatusUnauthorized, "Ese código no es correcto")
 	good := totp.Code(secret, totp.Step(time.Now())+1) // el paso del alta ya se gastó
 	w = e.cpost(t, "/entrar/verificar", url.Values{"codigo": {good}})
-	if w.Code != http.StatusSeeOther || w.Header().Get("Location") != "/proyectos" {
+	if w.Code != http.StatusSeeOther || w.Header().Get("Location") != "/" {
 		t.Fatalf("código bueno: %d %s", w.Code, w.Header().Get("Location"))
 	}
 	var session *http.Cookie
@@ -190,7 +190,7 @@ func TestEntradaConSegundoFactor(t *testing.T) {
 	r.AddCookie(e.cookie)
 	rec := httptest.NewRecorder()
 	e.h.ServeHTTP(rec, r)
-	if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/proyectos" {
+	if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/" {
 		t.Fatalf("con la app bloqueada, el código de recuperación entra: %d %s", rec.Code, rec.Header().Get("Location"))
 	}
 }
@@ -229,8 +229,8 @@ func TestPoliticaDeOrganizacionDesdeLaWeb(t *testing.T) {
 	for _, p := range []string{"/equipo/jig/ajustes", "/equipo/jig/tronco", "/orgs/equipo/proyectos", "/orgs/equipo/miembros"} {
 		expect(t, e.get(t, p), http.StatusForbidden, "Esta organización exige verificación en dos pasos", "Activar verificación en dos pasos", "Registrar una passkey")
 	}
-	// Al entrar (/proyectos) y en «Para mirar» se le dice por qué no le llega nada, sin nombrar proyectos.
-	for _, p := range []string{"/proyectos", "/para-mirar"} {
+	// Al entrar (/proyectos) y en Inicio se le dice por qué no le llega nada, sin nombrar proyectos.
+	for _, p := range []string{"/proyectos", "/"} {
 		b := expect(t, e.get(t, p), 200, "no recibes avisos ni correos de sus proyectos", `href="/ajustes/dos-pasos"`)
 		if strings.Contains(b, `href="/equipo/jig`) {
 			t.Fatalf("%s enseña un proyecto a quien no cumple", p)
@@ -254,7 +254,7 @@ func TestPoliticaDeOrganizacionDesdeLaWeb(t *testing.T) {
 		t.Fatal(err)
 	}
 	expect(t, e.get(t, "/equipo/jig/ajustes"), 200)
-	if b := expect(t, e.get(t, "/para-mirar"), 200); strings.Contains(b, "no recibes avisos ni correos") {
+	if b := expect(t, e.get(t, "/"), 200); strings.Contains(b, "no recibes avisos ni correos") {
 		t.Fatal("con un factor ya no se avisa")
 	}
 	if code, _ := e.api(t, "/api/v1/projects/equipo/jig", tok); code != 200 {

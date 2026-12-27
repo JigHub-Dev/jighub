@@ -186,7 +186,7 @@ func (s *session) warnTokenExpiry(t *text, responsible string) {
 	case days > 1:
 		left = strconv.Itoa(days) + " días"
 	}
-	what := "Se renueva en la web, en Ajustes, Tokens."
+	what := "Se renueva en la web, en Ajustes → Máquinas y claves → Tokens."
 	if s.c.pr.Actor.Kind == "agent" {
 		who := "tu responsable"
 		if responsible != "" {

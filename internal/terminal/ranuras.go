@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"jighub/internal/terminalid"
 )
@@ -47,6 +48,20 @@ func (a almacen) leerPropia() (sesion, error) {
 		return sesion{}, fallo(salidaSesion, "La sesión guardada en "+a.dir+" no es la de ese servidor: bórrala y vuelve a entrar.")
 	}
 	return s, err
+}
+
+// plazoSesionLeida es cuánto vale en este proceso una sesión ya leída. Es corto para que una orden que espera mucho vea
+// que entretanto se entró con otra cuenta.
+const plazoSesionLeida = 10 * time.Second
+
+type sesionLeida struct {
+	dir   string
+	s     sesion
+	hasta time.Time
+}
+
+func (p *peticion) recuerda(dir string, s sesion) {
+	p.leida = &sesionLeida{dir: dir, s: s, hasta: p.e.Ahora().Add(plazoSesionLeida)}
 }
 
 type guardada struct {
@@ -111,6 +126,9 @@ func (p *peticion) ranura() (almacen, error) {
 			return almacen{}, errSinSesion
 		case 1:
 			alm = hay[0].alm
+			if hay[0].err == nil {
+				p.recuerda(alm.dir, hay[0].s)
+			}
 		default:
 			var cuales []string
 			for _, g := range hay {

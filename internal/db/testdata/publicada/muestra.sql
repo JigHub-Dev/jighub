@@ -16,10 +16,6 @@ INSERT INTO conv_events (project_id, subject_kind, subject_key, kind, actor_kind
 INSERT INTO conv_notices (project_id, recipient_user_id, kind, subject_kind, subject_key, from_name, org_id)
   VALUES ('10000000-0000-4000-8000-000000000003', '10000000-0000-4000-8000-000000000002', 'mention', 'issue', '1', 'ana',
     '10000000-0000-4000-8000-000000000001');
-INSERT INTO boards (id, org_id, number, title, created_by_name)
-  VALUES ('10000000-0000-4000-8000-000000000005', '10000000-0000-4000-8000-000000000001', 1, 'Tablero', 'ana');
-INSERT INTO board_items (board_id, position, added_by, org_id, project_id, issue_number)
-  VALUES ('10000000-0000-4000-8000-000000000005', 1, 'ana', '10000000-0000-4000-8000-000000000001', '10000000-0000-4000-8000-000000000003', 1);
 INSERT INTO reports (target_kind, target_id, reason) VALUES ('project', '10000000-0000-4000-8000-000000000003', 'spam');
 INSERT INTO oauth_apps (id, client_id, name, confidential, redirect_uris, scopes, owner_user_id)
   VALUES ('10000000-0000-4000-8000-000000000006', 'muestra-app', 'App', false, '{https://example.test/volver}', '{read}',

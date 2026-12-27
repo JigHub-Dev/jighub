@@ -11,9 +11,11 @@ import (
 	"sync/atomic"
 	"time"
 
+	"jighub/internal/idioma"
 	"jighub/internal/jigd"
 	"jighub/internal/obs"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 )
 
@@ -42,7 +44,8 @@ var (
 type ZoneAnswer struct {
 	hits    map[string]*vbase.ZoneNote
 	unknown map[string]bool
-	Why     string // por qué no se pudo saber de alguna; "" si se supo de todas
+	Why     string        // por qué no se pudo saber de alguna; "" si se supo de todas
+	lengua  idioma.Lengua // el de quien preguntó, para Unsure; una respuesta con dudas no se guarda en caché
 }
 
 // Note es la zona de la ruta; nil si no está en ninguna o no se pudo saber (Unknown lo distingue).
@@ -77,16 +80,25 @@ func (a ZoneAnswer) Unsure(what string) string {
 	if len(a.unknown) == 0 {
 		return ""
 	}
-	return unsureZoneText(what, a.Why)
+	return unsureZoneText(idioma.Con(context.Background(), string(a.lengua)), what, a.Why)
 }
 
-func unsureZoneText(what, why string) string {
-	return "No se pudo saber si " + what + " toca una zona protegida (" + why + "). Cuenta con que puede tocarla: lo decide jig " +
-		"al entrar y, si la toca, queda esperando la aprobación de una persona."
+func unsureZoneText(ctx context.Context, what, why string) string {
+	// Lo que se pregunta y por qué no se supo llegan en español desde varias pantallas: los conocidos se traducen aquí.
+	for _, t := range []idioma.Texto{textos.RevisionTroncoEsteCambio, textos.RevisionTroncoLoQueSubes, textos.RevisionTroncoLoQueToca,
+		textos.RevisionTroncoLoQueEntra, textos.RevisionTroncoDemasiadosArchivos} {
+		if what == t.En(idioma.ES) {
+			what = t.T(ctx)
+		}
+		if why == t.En(idioma.ES) {
+			why = t.T(ctx)
+		}
+	}
+	return textos.RevisionTroncoZonaDudosa.T(ctx, what, why)
 }
 
-func unknownZones(paths []string, why string) ZoneAnswer {
-	a := ZoneAnswer{unknown: make(map[string]bool, len(paths)), Why: why}
+func unknownZones(ctx context.Context, paths []string, why idioma.Texto) ZoneAnswer {
+	a := ZoneAnswer{unknown: make(map[string]bool, len(paths)), Why: why.T(ctx), lengua: idioma.Actual(ctx)}
 	for _, p := range paths {
 		a.unknown[p] = true
 	}
@@ -129,7 +141,7 @@ func (s *Server) askZones(ctx context.Context, p store.Project, paths []string, 
 	pol, err := s.zonePolicy(ctx, p)
 	switch {
 	case err != nil:
-		return unknownZones(paths, "no se pudieron leer las zonas del proyecto")
+		return unknownZones(ctx, paths, textos.RevisionTroncoNoLeerZonas)
 	case !pol.Enabled || len(pol.Zones) == 0:
 		return ZoneAnswer{}
 	}
@@ -151,7 +163,7 @@ func (s *Server) askZones(ctx context.Context, p store.Project, paths []string, 
 		case slots <- struct{}{}:
 			defer func() { <-slots }()
 		default:
-			return unknownZones(paths, "hay otras comprobaciones en marcha; vuelve a intentarlo en un minuto")
+			return unknownZones(ctx, paths, textos.RevisionTroncoOtrasEnMarcha)
 		}
 	}
 	ctx, cancel := context.WithTimeout(ctx, budget)
@@ -199,7 +211,7 @@ func (s *Server) askZones(ctx context.Context, p store.Project, paths []string, 
 		}()
 	}
 	wg.Wait()
-	a := ZoneAnswer{hits: map[string]*vbase.ZoneNote{}, unknown: map[string]bool{}}
+	a := ZoneAnswer{hits: map[string]*vbase.ZoneNote{}, unknown: map[string]bool{}, lengua: idioma.Actual(ctx)}
 	for i, pth := range paths {
 		switch {
 		case !known[i]:
@@ -214,9 +226,9 @@ func (s *Server) askZones(ctx context.Context, p store.Project, paths []string, 
 			s.cache.put(setKey, a, 30*time.Second)
 		}
 	case ctx.Err() != nil:
-		a.Why = "se acabó el tiempo"
+		a.Why = textos.RevisionTroncoSinTiempo.T(ctx)
 	default:
-		a.Why = "jig no contestó"
+		a.Why = textos.RevisionTroncoJigNoContesto.T(ctx)
 	}
 	return a
 }

@@ -111,8 +111,6 @@ func TestEscribirConUnaSolaConexion(t *testing.T) {
 
 	e.cookie = ana
 	post("hito", "/equipo/jig/hitos", url.Values{"titulo": {"v1"}, "descripcion": {"lo primero"}, "fecha": {"2027-01-31"}})
-	post("tablero", "/equipo/tableros", url.Values{"titulo": {"Ruta"}, "visibilidad": {"internal"}})
-	post("borrador en el tablero", "/equipo/tableros/1/items", url.Values{"borrador": {"Pensar la migración"}, "texto": {"notas"}})
 	post("discusión a issue", "/equipo/jig/discusiones/1/convertir", url.Values{})
 	check("plan y uso", e.get(t, "/orgs/equipo/facturacion"), http.StatusOK)
 	post("versión", "/equipo/jig/versiones", url.Values{"etiqueta": {"v0.1"}, "cambio": {"1"}, "accion": {"borrador"}})

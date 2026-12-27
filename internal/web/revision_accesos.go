@@ -11,7 +11,9 @@ import (
 
 	"jighub/internal/accounts"
 	"jighub/internal/audit"
+	"jighub/internal/idioma"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 	"jighub/internal/web/vistas/vcuentas"
 )
@@ -22,9 +24,9 @@ func init() {
 		g.HandleFunc("POST /orgs/{org}/accesos/revision", s.acct(s.accessReviewRemove))
 		g.HandleFunc("POST /orgs/{org}/accesos/recordatorio", s.acct(s.accessReviewReminder))
 	})
-	vbase.AuditLabels[audit.AccessReviewApplied] = "Retiró accesos sin usar desde la revisión"
-	vbase.AuditLabels[audit.AccessReminderToggle] = "Cambió el recordatorio de revisión de accesos"
-	machinePermLabel["org.access.review"] = "retirar accesos sin usar"
+	vbase.AuditLabels[audit.AccessReviewApplied] = textos.CuentasEmpresaAuditRevisionRetiro.En(idioma.ES)
+	vbase.AuditLabels[audit.AccessReminderToggle] = textos.CuentasEmpresaAuditRecordatorio.En(idioma.ES)
+	machinePermLabel["org.access.review"] = textos.CuentasEmpresaPermisoRetirarSinUsar.En(idioma.ES)
 }
 
 func (s *Server) reviewTools() accounts.ReviewTools {
@@ -58,11 +60,11 @@ func (s *Server) loadAccessReview(w http.ResponseWriter, r *http.Request, u stor
 	review, err := s.accounts.Review(r.Context(), c, org, n, s.reviewTools())
 	if err != nil {
 		if msg, shown := s.accessPageError(w, r, err); shown {
-			s.fail(w, r, http.StatusBadRequest, "No pudimos armar la revisión", msg)
+			s.fail(w, r, http.StatusBadRequest, textos.CuentasEmpresaRevisionNoArmada.T(r.Context()), msg)
 		}
 		return vcuentas.AccessReviewVM{}, false
 	}
-	return vcuentas.AccessReviewVM{OrgVM: s.orgBase(w, r, u, c, org, role, "accesos", "Revisión de accesos"), Review: review}, true
+	return vcuentas.AccessReviewVM{OrgVM: s.orgBase(w, r, u, c, org, role, "accesos", textos.CuentasEmpresaRevisionTitulo.T(r.Context())), Review: review}, true
 }
 
 func (s *Server) accessReviewPage(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
@@ -87,7 +89,7 @@ func (s *Server) accessReviewRemove(w http.ResponseWriter, r *http.Request, u st
 	keys := r.PostForm["clave"]
 	back := "/orgs/" + vm.Org.Slug + "/accesos/revision?dias=" + strconv.Itoa(vm.Review.Days)
 	if len(keys) == 0 {
-		s.finish(w, r, back, &accounts.Error{Kind: accounts.KindInvalid, Msg: "Elige qué retirar."}, "")
+		s.finish(w, r, back, &accounts.Error{Kind: accounts.KindInvalid, Msg: textos.CuentasEmpresaRevisionElige.T(r.Context())}, "")
 		return
 	}
 	noStore(w)
@@ -102,7 +104,7 @@ func (s *Server) accessReviewRemove(w http.ResponseWriter, r *http.Request, u st
 			}
 		}
 		if len(vm.Selected) == 0 {
-			s.finish(w, r, back, &accounts.Error{Kind: accounts.KindInvalid, Msg: "Nada de lo elegido se puede retirar ya."}, "")
+			s.finish(w, r, back, &accounts.Error{Kind: accounts.KindInvalid, Msg: textos.CuentasEmpresaRevisionYaNada.T(r.Context())}, "")
 			return
 		}
 		s.render(w, r, http.StatusOK, vcuentas.AccessReviewConfirmView(vm))
@@ -128,9 +130,9 @@ func (s *Server) accessReviewReminder(w http.ResponseWriter, r *http.Request, _ 
 		return
 	}
 	on := r.PostFormValue("activo") == "si"
-	msg := "Recordatorio apagado."
+	msg := textos.CuentasEmpresaRevisionApagado.T(r.Context())
 	if on {
-		msg = "Recordatorio encendido."
+		msg = textos.CuentasEmpresaRevisionEncendido.T(r.Context())
 	}
 	s.finish(w, r, "/orgs/"+org.Slug+"/accesos/revision", s.accounts.SetAccessReminder(r.Context(), c, org, on), msg)
 }

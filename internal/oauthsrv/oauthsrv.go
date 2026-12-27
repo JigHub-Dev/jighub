@@ -155,7 +155,7 @@ func oerr(status int, code, desc string) *Error {
 }
 
 func serverErr() *Error {
-	return oerr(http.StatusInternalServerError, "server_error", "no se pudo completar la operación")
+	return oerr(http.StatusInternalServerError, "server_error", "no se pudo completar la operación") // idioma: no
 }
 
 func writeJSON(w http.ResponseWriter, status int, v any) {

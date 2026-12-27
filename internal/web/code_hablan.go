@@ -12,8 +12,10 @@ import (
 
 	"jighub/internal/enlaceslineas"
 	"jighub/internal/highlight"
+	"jighub/internal/idioma"
 	"jighub/internal/rls"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/tope"
 	"jighub/internal/web/vistas/vbase"
 	"jighub/internal/web/vistas/vcodigo"
@@ -24,11 +26,14 @@ import (
 // (internal/enlaceslineas; docs/diseno/CITAS-DE-CODIGO.md, «Desde el archivo»). La vista del archivo lo carga aparte, así no
 // paga por ello quien no lo tiene. Solo títulos y enlaces, con los permisos de leer el proyecto.
 
-var talkPages = map[string][2]string{
-	enlaceslineas.Issue:      {"/issues/", "Issue #"},
-	enlaceslineas.Proposal:   {"/propuestas/", "Propuesta #"},
-	enlaceslineas.Discussion: {"/discusiones/", "Discusión #"},
-	enlaceslineas.Change:     {"/cambio/", "Sin resolver en @"},
+var talkPages = map[string]struct {
+	dir   string
+	label idioma.Texto
+}{
+	enlaceslineas.Issue:      {"/issues/", textos.CodigoVerHablaIssue},
+	enlaceslineas.Proposal:   {"/propuestas/", textos.CodigoVerHablaPropuesta},
+	enlaceslineas.Discussion: {"/discusiones/", textos.CodigoVerHablaDiscusion},
+	enlaceslineas.Change:     {"/cambio/", textos.CodigoVerHablaCambio},
 }
 
 // fileLines son las líneas de un archivo de texto en @tx, contadas como en su vista; false si no se puede seguir en él.
@@ -81,7 +86,7 @@ func (s *Server) codeTalks(w http.ResponseWriter, r *http.Request, ref vbase.Pro
 	})
 	if err != nil {
 		slog.ErrorContext(ctx, "no se pudo mirar quién habla de un archivo", "proyecto", p.Slug, "error", err)
-		http.Error(w, "No se pudo mirar ahora.", http.StatusInternalServerError)
+		http.Error(w, textos.CodigoVerNoSePudoMirar.T(ctx), http.StatusInternalServerError)
 		return
 	}
 	if len(talks) > 0 {
@@ -106,7 +111,7 @@ func (s *Server) codeTalks(w http.ResponseWriter, r *http.Request, ref vbase.Pro
 	vm := vcodigo.TalksVM{More: more}
 	for _, t := range talks {
 		page := talkPages[t.Kind]
-		row := vcodigo.TalkRow{Href: ref.Base() + page[0] + strconv.Itoa(t.Number), Label: page[1] + strconv.Itoa(t.Number) + " " + t.Title,
+		row := vcodigo.TalkRow{Href: ref.Base() + page.dir + strconv.Itoa(t.Number), Label: page.label.T(ctx) + strconv.Itoa(t.Number) + " " + t.Title,
 			Author: t.Author, From: t.NowFrom, To: t.NowTo}
 		if t.Thread != "" {
 			row.Href += "#c-" + t.Thread
@@ -115,19 +120,19 @@ func (s *Server) codeTalks(w http.ResponseWriter, r *http.Request, ref vbase.Pro
 			row.Cited = "@" + strconv.FormatUint(t.Tx, 10)
 		}
 		if t.Path != "" {
-			row.Cited = strings.TrimSpace(row.Cited + " como " + t.Path)
+			row.Cited = strings.TrimSpace(row.Cited + " " + textos.CodigoVerComoRuta.T(ctx, t.Path))
 		}
 		switch {
 		case t.NowFrom > 0:
-			row.Where = vcodigo.LineQuoteVM{From: t.NowFrom, To: t.NowTo}.Span()
+			row.Where = vcodigo.LineQuoteVM{From: t.NowFrom, To: t.NowTo}.SpanIn(ctx)
 			row.Anchor = "#L" + strconv.Itoa(t.NowFrom)
 			if t.NowTo != t.NowFrom {
 				row.Anchor += "-L" + strconv.Itoa(t.NowTo)
 			}
 		case t.Gone:
-			row.Where = "líneas que ya no están así"
+			row.Where = textos.CodigoVerLineasCambiadas.T(ctx)
 		default:
-			row.Where = vcodigo.LineQuoteVM{From: t.From, To: t.To}.Span() + " de entonces"
+			row.Where = textos.CodigoVerDeEntonces.T(ctx, vcodigo.LineQuoteVM{From: t.From, To: t.To}.SpanIn(ctx))
 		}
 		vm.Rows = append(vm.Rows, row)
 	}

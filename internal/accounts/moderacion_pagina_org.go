@@ -9,6 +9,7 @@ import (
 
 	"jighub/internal/audit"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // BlankOrgPage guarda y retira lo que una organización escribe en su página: imagen, nombre visible, descripción, sitio,
@@ -23,7 +24,7 @@ func (s *Service) BlankOrgPage(ctx context.Context, c Caller, slug, reason strin
 	slug = strings.ToLower(strings.Trim(strings.TrimSpace(slug), "/"))
 	org, err := s.q.GetOrgBySlug(all, slug)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return org, notFound("No hay ninguna organización con el nombre «%s».", slug)
+		return org, errCon1(KindNotFound, textos.OrgFNoOrgNamed, slug)
 	}
 	if err != nil {
 		return org, err
@@ -49,7 +50,7 @@ func (s *Service) BlankOrgPage(ctx context.Context, c Caller, slug, reason strin
 		FROM organizations o WHERE o.id = $1`, org.ID, reason, c.Actor.ID)
 	if err != nil {
 		if isUnique(err) {
-			return org, conflict("La página de esa organización ya está retirada.")
+			return org, errFijo(KindConflict, textos.OrgFOrgPageGone)
 		}
 		return org, err
 	}

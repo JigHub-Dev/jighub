@@ -19,6 +19,7 @@ import (
 
 	"jighub/internal/issues"
 	"jighub/internal/netguard"
+	"jighub/internal/textos"
 )
 
 // KindGitea es el origen Gitea o Forgejo.
@@ -30,11 +31,11 @@ const giteaName = "Gitea/Forgejo"
 const giteaPage = 50
 
 var (
-	errGiteaRepo     = newErr(ErrRepoName, "escribe la dirección completa del repositorio, como https://codeberg.org/dueño/repo, o dueño/repo y aparte el servidor")
-	errGiteaServer   = newErr(ErrServer, "escribe el servidor de Gitea o Forgejo como una dirección https, por ejemplo https://codeberg.org o, si está bajo una subruta, https://empresa.com/gitea")
-	errGiteaNotFound = newErr(ErrNotFound, "Gitea/Forgejo no encontró ese repositorio. Si es privado, hace falta un token con permiso de lectura")
-	errGiteaAuth     = newErr(ErrAuth, "Gitea/Forgejo rechazó el token: revisa que sea válido y que pueda leer repositorios, issues, organizaciones y usuarios")
-	errGiteaNoIssues = newErr(ErrNotFound, "ese repositorio tiene los issues desactivados o los lleva en otro sitio")
+	errGiteaRepo     = newErr(ErrRepoName, textos.IssuesIImpGtRepo.T)
+	errGiteaServer   = newErr(ErrServer, textos.IssuesIImpGtServidor.T)
+	errGiteaNotFound = newErr(ErrNotFound, textos.IssuesIImpGtNoEncontrado.T)
+	errGiteaAuth     = newErr(ErrAuth, textos.IssuesIImpGtToken.T)
+	errGiteaNoIssues = newErr(ErrNotFound, textos.IssuesIImpGtSinIssues.T)
 )
 
 // GiteaProject identifica un repositorio (o una cuenta) de una instalación.
@@ -216,7 +217,7 @@ func NewGitea(token string, p GiteaProject) *Gitea {
 		auth:      errGiteaAuth,
 		forbidden: true,
 		underBase: true,
-		anonymous: "el límite de peticiones de ese servidor",
+		anonymous: textos.IssuesIImpLimiteServidor,
 	})}
 	// Una redirección solo se sigue dentro de la instalación que escribió la persona: la misma máquina no basta si va bajo una
 	// subruta, porque al lado puede haber otra cosa que recibiría el token.
@@ -336,7 +337,7 @@ func (g *Gitea) walk(ctx context.Context, address func(url.Values) string, q url
 		}
 		q.Set("page", strconv.Itoa(page+1))
 	}
-	return limitf("una lista de Gitea/Forgejo pasa de %d elementos", max*perPage)
+	return limited(say1(textos.IssuesIImpGtLista, max*perPage))
 }
 
 // Items recorre una lista paginada del repositorio y entrega cada elemento, todavía sin decodificar, a fn.
@@ -363,7 +364,7 @@ func (g *Gitea) Unpaged(ctx context.Context, rest string, fn func(json.RawMessag
 			return nil
 		}
 	}
-	return limitf("los comentarios pasan de %d páginas", g.Max.ThreadPages)
+	return limited(say1(textos.IssuesIImpPaginas, g.Max.ThreadPages))
 }
 
 // ---- issues ----
@@ -535,7 +536,7 @@ func (g *Gitea) Issues(ctx context.Context, includeClosed bool, fn func(Issue) e
 	}
 	most := g.Max.Pages * perPage
 	if last > most/limit {
-		return limitf("una lista de Gitea/Forgejo pasa de %d elementos", most)
+		return limited(say1(textos.IssuesIImpGtLista, most))
 	}
 	seen := map[int]bool{}
 	each := func(raw json.RawMessage) error {
@@ -552,7 +553,7 @@ func (g *Gitea) Issues(ctx context.Context, includeClosed bool, fn func(Issue) e
 	page := last
 	for spent, skips := 0, 0; page >= 1; {
 		if spent >= most {
-			return limitf("una lista de Gitea/Forgejo pasa de %d elementos", most)
+			return limited(say1(textos.IssuesIImpGtLista, most))
 		}
 		q.Set("page", strconv.Itoa(page))
 		h, err := fetch()
@@ -584,6 +585,9 @@ func (g *Gitea) Issues(ctx context.Context, includeClosed bool, fn func(Issue) e
 			if err := each(buf[n]); err != nil {
 				return err
 			}
+		}
+		if err := pageEnd(ctx); err != nil {
+			return err
 		}
 		page--
 	}

@@ -32,24 +32,22 @@ type Invalid struct{ Msg string }
 func (e Invalid) Error() string { return e.Msg }
 
 // ErrLoosens: el cambio afloja algún tope y quien lo pide solo puede endurecer.
-var ErrLoosens = errors.New("aflojar un tope de la instalación solo se hace desde el servidor («jighub admin topes»)")
+var ErrLoosens = errors.New("aflojar un tope de la instalación solo se hace desde el servidor («jighub admin topes»)") // idioma: no, solo API y CLI
 
 // LimitImpact es lo que hoy está por encima de la visibilidad máxima pedida: ponerla lo cierra.
 type LimitImpact struct {
 	Projects int `json:"projects"`
-	Boards   int `json:"boards"`
-	Snippets int `json:"snippets"`
 }
 
 // Closes dice si aplicar el cambio cierra algo que existe.
-func (i LimitImpact) Closes() bool { return i.Projects+i.Boards+i.Snippets > 0 }
+func (i LimitImpact) Closes() bool { return i.Projects > 0 }
 
 // NeedsConfirm: cerrar lo que existe hay que pedirlo aparte, porque quitar el tope después no lo vuelve a abrir.
 type NeedsConfirm struct{ Impact LimitImpact }
 
 func (e NeedsConfirm) Error() string {
-	return fmt.Sprintf("esto cierra %d proyectos, %d tableros y %d fragmentos que hoy se ven más; quitar el tope después no los vuelve a abrir: confírmalo",
-		e.Impact.Projects, e.Impact.Boards, e.Impact.Snippets)
+	return fmt.Sprintf("esto cierra %d proyectos que hoy se ven más; quitar el tope después no los vuelve a abrir: confírmalo", // idioma: no, solo API y CLI
+		e.Impact.Projects)
 }
 
 // Options es quién cambia y hasta dónde puede.
@@ -70,13 +68,13 @@ type Result struct {
 // Check rechaza valores que no existen.
 func (c Change) Check() error {
 	if v := c.MaxVisibility; v != nil && *v != politica.Public && *v != politica.Internal && *v != politica.Private {
-		return Invalid{"La visibilidad máxima es public (sin tope), internal o private."}
+		return Invalid{"La visibilidad máxima es public (sin tope), internal o private."} // idioma: no, solo API y CLI
 	}
 	if d := c.MaxTokenDays; d != nil && (*d < 0 || *d > politica.MaxTokenDays) {
-		return Invalid{"La caducidad máxima va de 1 a " + strconv.Itoa(politica.MaxTokenDays) + " días, o 0 para no poner tope."}
+		return Invalid{"La caducidad máxima va de 1 a " + strconv.Itoa(politica.MaxTokenDays) + " días, o 0 para no poner tope."} // idioma: no, solo API y CLI
 	}
 	if c.MaxVisibility == nil && c.PrivateMode == nil && c.MaxTokenDays == nil {
-		return Invalid{"No se pidió cambiar ningún tope."}
+		return Invalid{"No se pidió cambiar ningún tope."} // idioma: no, solo API y CLI
 	}
 	return nil
 }
@@ -113,7 +111,7 @@ func Set(ctx context.Context, pool *pgxpool.Pool, change Change, opt Options) (R
 	if opt.Now.IsZero() {
 		opt.Now = time.Now()
 	}
-	ctx = rls.Maintenance(ctx, "topes de la instalación: rigen sobre todas las organizaciones")
+	ctx = rls.Maintenance(ctx, "topes de la instalación: rigen sobre todas las organizaciones") // idioma: no
 	tx, err := pool.Begin(ctx)
 	if err != nil {
 		return res, err
@@ -154,7 +152,7 @@ func Set(ctx context.Context, pool *pgxpool.Pool, change Change, opt Options) (R
 	if res.After != res.Before {
 		e := opt.Who
 		e.Action, e.ResourceKind, e.ResourceID = audit.InstanceCaps, "instance", "topes"
-		e.Detail = map[string]any{"antes": res.Before, "después": res.After, "cerrado": res.Closed}
+		e.Detail = map[string]any{"antes": res.Before, "después": res.After, "cerrado": res.Closed} // idioma: no, auditoría
 		if err := audit.Write(ctx, q, e); err != nil {
 			return res, err
 		}
@@ -167,10 +165,7 @@ func measure(ctx context.Context, tx pgx.Tx, most string) (i LimitImpact, err er
 	if most == politica.Public {
 		return i, nil
 	}
-	err = tx.QueryRow(ctx, `SELECT
-		(SELECT count(*) FROM projects WHERE jighub_rango(visibility) > jighub_rango($1)),
-		(SELECT count(*) FROM boards WHERE jighub_rango(visibility) > jighub_rango($1)),
-		(SELECT count(*) FROM snippets WHERE visibility = 'publico')`, most).Scan(&i.Projects, &i.Boards, &i.Snippets)
+	err = tx.QueryRow(ctx, `SELECT count(*) FROM projects WHERE jighub_rango(visibility) > jighub_rango($1)`, most).Scan(&i.Projects)
 	return i, err
 }
 
@@ -236,14 +231,10 @@ func closeAbove(ctx context.Context, tx pgx.Tx, q *store.Queries, most string, w
 		org := p.Org
 		e.OrgID = &org
 		e.Action, e.ResourceKind, e.ResourceID = audit.ProjectVisibility, "project", p.Slug
-		e.Detail = map[string]any{"antes": p.Before, "después": most, "porque": "tope de la instalación"}
+		e.Detail = map[string]any{"antes": p.Before, "después": most, "porque": "tope de la instalación"} // idioma: no, auditoría
 		if err := audit.Write(ctx, q, e); err != nil {
 			return err
 		}
 	}
-	if _, err := tx.Exec(ctx, `UPDATE boards SET visibility = $1 WHERE jighub_rango(visibility) > jighub_rango($1)`, most); err != nil {
-		return err
-	}
-	_, err = tx.Exec(ctx, `UPDATE snippets SET visibility = 'secreto' WHERE visibility = 'publico'`)
-	return err
+	return nil
 }

@@ -56,8 +56,6 @@ WITH rs AS (UPDATE security_reports SET reporter_name = sqlc.arg(nuevo)::text,
                    advisory_credit = CASE WHEN advisory_credit = reporter_name THEN sqlc.arg(nuevo)::text ELSE advisory_credit END
             WHERE reporter_id = sqlc.arg(user_id)::uuid),
      rsm AS (UPDATE security_report_messages SET author_name = sqlc.arg(nuevo)::text WHERE author_id = sqlc.arg(user_id)::uuid),
-     sv AS (UPDATE snippet_versions SET by_name = sqlc.arg(nuevo)::text WHERE by_id = sqlc.arg(user_id)::uuid),
-     sn AS (UPDATE snippets SET created_by_name = sqlc.arg(nuevo)::text WHERE created_by = sqlc.arg(user_id)::uuid),
      ra AS (UPDATE release_attachments SET uploaded_by = sqlc.arg(nuevo)::text WHERE uploaded_by_id = sqlc.arg(user_id)::uuid),
      -- el nombre con que trabajaba, solo donde la misma fila dice que la nota o la pregunta son de esta cuenta y el nombre es
      -- uno que la cuenta tuvo (el que una persona pone a un carril suyo no se toca)

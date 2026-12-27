@@ -15,6 +15,7 @@ import (
 	"jighub/internal/gallery"
 	"jighub/internal/md"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/tope"
 )
 
@@ -27,10 +28,10 @@ type ImportResult struct {
 // ImportSkipped es una página que no entró, y por qué.
 type ImportSkipped struct{ Title, Why string }
 
-var errHave = errors.New("la página ya existe")
+var errHave = errors.New("la página ya existe") // idioma: no (interno, no se enseña)
 
 // ErrImportBusy es pedir traer un archivo cuando ya hay otros entrando.
-var ErrImportBusy = &Error{http.StatusServiceUnavailable, "Hay otras importaciones en marcha. Vuelve a intentarlo en unos segundos."}
+var ErrImportBusy = newError(http.StatusServiceUnavailable, textos.EntregaCWikiOtrasImportaciones)
 
 // zipImports acota los archivos que se traen a la vez: cada uno se tiene entero en memoria.
 var zipImports = tope.New(2, 1, 2*time.Second)

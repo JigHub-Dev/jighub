@@ -40,6 +40,11 @@ SELECT u.* FROM users u
 WHERE u.deleted_at IS NOT NULL
   AND u.id IN (SELECT h.user_id FROM user_handles h WHERE h.handle = lower(sqlc.arg(handle)::text));
 
+-- name: ListDeletedUsersByHandles :many
+-- ListDeletedUsersByHandle para muchos nombres a la vez (ya en minúsculas); written es el nombre pedido.
+SELECT DISTINCT h.handle AS written, sqlc.embed(u) FROM user_handles h JOIN users u ON u.id = h.user_id
+WHERE h.handle = ANY(sqlc.arg(handles)::text[]) AND u.deleted_at IS NOT NULL;
+
 -- name: ListAgentLaunchers :many
 -- Quién dio a un agente una credencial (token, `jig login` o política de CI) viva entre esos dos momentos; sin momentos, alguna
 -- vez. Sale de agent_backings, que no se borra ni se reescribe. Diez minutos de margen: el token hacia jigd vale cinco.

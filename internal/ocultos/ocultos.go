@@ -6,9 +6,13 @@
 package ocultos
 
 import (
+	"context"
 	"fmt"
 	"strings"
 	"unicode/utf8"
+
+	"jighub/internal/idioma"
+	"jighub/internal/textos"
 )
 
 // flagBase abre las banderas de subdivisión (🏴 y letras de etiqueta): ahí las etiquetas son parte del dibujo.
@@ -87,6 +91,12 @@ func Find(data []byte) Found {
 // Code es el nombre de un carácter: «U+202E».
 func Code(r rune) string { return fmt.Sprintf("U+%04X", r) }
 
+// EnIdioma traduce al idioma de ctx el título que MarkHTML pone a cada carácter oculto.
+func EnIdioma(ctx context.Context, html string) string {
+	es := `" title="` + textos.ProyectoBaseBOculto.En(idioma.ES) + " U+"
+	return strings.ReplaceAll(html, es, `" title="`+textos.ProyectoBaseBOculto.T(ctx)+" U+")
+}
+
 // MarkHTML envuelve cada carácter oculto del texto de una línea ya resaltada. El carácter se queda (al copiar sale el original),
 // pero aislado, para que no le dé la vuelta al resto, y el estilo le pone su código delante. Las etiquetas del HTML no se tocan.
 func MarkHTML(line string) string {
@@ -107,7 +117,7 @@ func MarkHTML(line string) string {
 		case s.hidden(r):
 			b.WriteString(line[done:i])
 			code := Code(r)
-			b.WriteString(`<span class="car-oculto" data-u="` + code + `" title="Carácter oculto ` + code + `">`)
+			b.WriteString(`<span class="car-oculto" data-u="` + code + `" title="Carácter oculto ` + code + `">`) // idioma: no: EnIdioma lo traduce al pintar
 			b.WriteString(line[i : i+n])
 			b.WriteString("</span>")
 			done = i + n

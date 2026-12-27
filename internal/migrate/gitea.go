@@ -170,7 +170,7 @@ func (g *Gitea) tagCommits(ctx context.Context) (map[string]string, error) {
 	out := map[string]string{}
 	err := gtEach(ctx, g, "/tags", nil, func(x t) error {
 		if len(out) >= maxTags {
-			return overLimit("el repositorio tiene más de %d tags", maxTags)
+			return overLimit("el repositorio tiene más de %d tags", maxTags) // idioma: no (nota guardada de la migración)
 		}
 		if x.Commit != nil {
 			out[issueimport.Clip(x.Name, 256)] = issueimport.Clip(x.Commit.SHA, 64)
@@ -408,7 +408,7 @@ func (g *Gitea) Conversation(ctx context.Context, number int) ([]Comment, error)
 // ImportIssues trae los issues con internal/issueimport (el mismo trabajo de «Importar issues»), con el mismo cliente.
 func (g *Gitea) ImportIssues(ctx context.Context, env IssueEnv, progress func(IssueProgress)) (IssueProgress, error) {
 	if env.Manager == nil {
-		return IssueProgress{}, &PermanentError{Code: CodeInvalid, Msg: "El gestor de issues no está conectado."}
+		return IssueProgress{}, &PermanentError{Code: CodeInvalid, Msg: "El gestor de issues no está conectado."} // idioma: no (se guarda en la migración)
 	}
 	in, err := g.repository(ctx)
 	if err != nil {

@@ -14,6 +14,7 @@ import (
 	"jighub/internal/jigd"
 	"jighub/internal/revert"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 	"jighub/internal/web/vistas/vcodigo"
 	"jighub/internal/web/vistas/vrevision"
@@ -22,15 +23,12 @@ import (
 // Revertir un cambio desde su página (docs/CODIGO.md, «Revertir un cambio»). La regla está en internal/revert: aquí, quién puede,
 // la página que enseña qué se deshace y la confirmación con el motivo.
 
-// webMassDelete es lo que se le dice a quien envió sin haber visto qué se borra.
-const webMassDelete = "Esta reversión borra muchos archivos y no se escribió nada. Mira cuáles son y confirma otra vez."
-
 // maxRevertDiffs es cuántos archivos enseñan su diff en la página; del resto se dice qué les pasa.
 const maxRevertDiffs = 30
 
 func init() {
-	flashTexts["revertido-ok"] = [2]string{"ok", "La reversión entró al tronco. El cambio revertido sigue en la historia y este lo enlaza."}
-	vbase.AuditLabels["code.revert"] = "Revirtió un cambio"
+	flashAdd("revertido-ok", "ok", textos.RevisionPropuestasAvisoRevertido)
+	vbase.AuditLabels["code.revert"] = "Revirtió un cambio" // idioma: no (AuditLabels se traduce en la auditoría)
 }
 
 func (s *Server) registerRevertir(p *http.ServeMux) {
@@ -39,6 +37,7 @@ func (s *Server) registerRevertir(p *http.ServeMux) {
 	// writer(project.propose) pone el tope del cuerpo y los bloqueos de la comunidad, como al editar; revertGate exige `project.land`.
 	p.HandleFunc("POST "+b, s.project(s.writer(authz.ProjectPropose, s.revertPost)))
 	s.registerRevertirVarios(p)
+	s.registerPedido(p)
 }
 
 // forgetReverted olvida lo guardado al revertir @tx: la punta se movió y sin ello la página del cambio nuevo diría que «todavía no
@@ -66,11 +65,11 @@ func (s *Server) revertGate(w http.ResponseWriter, r *http.Request, ref vbase.Pr
 		s.deny(w, r, ref)
 		return 0, false
 	case ref.Project.ArchivedAt.Valid:
-		s.fail(w, r, http.StatusForbidden, "Este proyecto está archivado", "Un proyecto archivado es de solo lectura. Quien es dueño puede reabrirlo en Ajustes → Avanzado.")
+		s.fail(w, r, http.StatusForbidden, textos.RevisionPropuestasProyectoEstaArchivado.T(r.Context()), textos.RevisionPropuestasArchivadoSoloLectura.T(r.Context()))
 		return 0, false
 	}
 	if t := s.otroTronco(r, ref.Project); t != "" {
-		s.fail(w, r, http.StatusNotFound, "Revertir solo cubre principal", "En el tronco "+t+" se revierte con jig.")
+		s.fail(w, r, http.StatusNotFound, textos.RevisionPropuestasRevertirSoloPrincipal.T(r.Context()), textos.RevisionPropuestasRevertirEnElTronco.T(r.Context(), t))
 		return 0, false
 	}
 	tx, ok := parseTx(r)
@@ -83,7 +82,7 @@ func (s *Server) revertGate(w http.ResponseWriter, r *http.Request, ref vbase.Pr
 // revertFail responde a un fallo que no deja ni pintar la página de la reversión.
 func (s *Server) revertFail(w http.ResponseWriter, r *http.Request, err error) {
 	if e := revert.Explain(err); e != nil && !jigd.IsNotFound(err) {
-		s.fail(w, r, e.Status, "No se puede revertir desde aquí", e.Msg)
+		s.fail(w, r, e.Status, textos.RevisionPropuestasNoSePuedeRevertirDesdeAqui.T(r.Context()), e.MsgIn(r.Context()))
 		return
 	}
 	s.jigdFail(w, r, err)
@@ -93,8 +92,8 @@ func (s *Server) revertFail(w http.ResponseWriter, r *http.Request, err error) {
 func (s *Server) revertVM(ctx context.Context, ref vbase.ProjectRef, u store.User, tx uint64, plan *revert.Plan) (vrevision.RevertirVM, error) {
 	n := "@" + strconv.FormatUint(tx, 10)
 	base := vbase.TxHref(ref.Base(), tx)
-	pg, err := s.projectPage(ctx, ref, &u, "tronco", "Revertir "+n,
-		vbase.Crumb{Label: "Tronco", Href: ref.Base() + "/tronco"}, vbase.Crumb{Label: n, Href: base}, vbase.Crumb{Label: "Revertir"})
+	pg, err := s.projectPage(ctx, ref, &u, "tronco", textos.RevisionPropuestasRevertirNumero.T(ctx, n),
+		vbase.Crumb{Label: textos.ComunTronco.T(ctx), Href: ref.Base() + "/tronco"}, vbase.Crumb{Label: n, Href: base}, vbase.Crumb{Label: textos.RevisionPropuestasRevertir.T(ctx)})
 	if err != nil {
 		return vrevision.RevertirVM{}, err
 	}
@@ -117,14 +116,14 @@ func (s *Server) revertFiles(ctx context.Context, project string, plan revert.Pl
 		from := c.Path
 		switch c.Op {
 		case "add":
-			f.What = "se borra: lo creó este cambio"
+			f.What = textos.RevisionPropuestasSeBorraLoCreo.T(ctx)
 		case "delete":
-			f.What = "vuelve: este cambio lo borró"
+			f.What = textos.RevisionPropuestasVuelveLoBorro.T(ctx)
 		case "rename":
 			from = c.From
-			f.What = "vuelve a llamarse " + c.From
+			f.What = textos.RevisionPropuestasVuelveALlamarse.T(ctx, c.From)
 		default:
-			f.What = "vuelve a como estaba"
+			f.What = textos.RevisionPropuestasVuelveAComoEstaba.T(ctx)
 		}
 		if i >= maxRevertDiffs {
 			out = append(out, f)
@@ -140,13 +139,13 @@ func (s *Server) revertFiles(ctx context.Context, project string, plan revert.Pl
 		}
 		switch {
 		case was.Kind == "symlink" || now.Kind == "symlink":
-			f.Note = "Es un enlace simbólico."
+			f.Note = textos.RevisionPropuestasEnlaceSimbolico.T(ctx)
 		case now.TooBig || was.TooBig || vcodigo.EditableText(now.Content) != "" || vcodigo.EditableText(was.Content) != "":
-			f.Note = "Binario o de más de 1 MiB: vuelve entero a la versión anterior, sin diff."
+			f.Note = textos.RevisionPropuestasBinarioSinDiff.T(ctx)
 		default:
 			f.Lines, f.Added, f.Removed, f.Hidden = diffOf(diffCtx, vbase.ToLF(string(now.Content)), vbase.ToLF(string(was.Content)))
 			if len(f.Lines) == 0 {
-				f.Note = "Sin cambios de texto."
+				f.Note = textos.RevisionPropuestasSinCambiosDeTexto.T(ctx)
 			}
 		}
 		out = append(out, f)
@@ -165,7 +164,7 @@ func (s *Server) revertPreview(w http.ResponseWriter, r *http.Request, ref vbase
 	var own *revert.Error
 	switch {
 	case errors.As(err, &own) && own.Code == revert.CodeNothing:
-		nothing = own.Msg
+		nothing = own.MsgIn(ctx)
 	case err != nil:
 		s.revertFail(w, r, err)
 		return
@@ -176,7 +175,7 @@ func (s *Server) revertPreview(w http.ResponseWriter, r *http.Request, ref vbase
 		}
 		shown = &plan
 		if preview.Nothing {
-			shown, nothing = nil, revert.Nothing(tx).Msg
+			shown, nothing = nil, revert.Nothing(tx).MsgIn(ctx)
 		}
 	}
 	vm, err := s.revertVM(ctx, ref, u, tx, shown)
@@ -198,7 +197,7 @@ func (s *Server) revertPreview(w http.ResponseWriter, r *http.Request, ref vbase
 			return
 		}
 	}
-	vm.ShowClashes(preview.Clashes)
+	vm.ShowClashes(revert.ClashesIn(ctx, preview.Clashes))
 	s.render(w, r, status, vrevision.RevertPage(vm))
 }
 
@@ -208,7 +207,7 @@ func (s *Server) revertOpen(w http.ResponseWriter, r *http.Request, ref vbase.Pr
 		return
 	}
 	if _, view := s.edicion.limiters(); !view.allow(u.ID.String()) {
-		s.fail(w, r, http.StatusTooManyRequests, "Demasiadas vistas previas seguidas", overRate(w, r, view, u.ID.String(), vcodigo.EditViews))
+		s.fail(w, r, http.StatusTooManyRequests, textos.RevisionPropuestasDemasiadasVistasPrevias.T(r.Context()), overRate(w, r, view, u.ID.String(), vcodigo.EditViews))
 		return
 	}
 	s.revertPreview(w, r, ref, *u, tx, http.StatusOK, "", "")
@@ -222,10 +221,10 @@ func (s *Server) revertPost(w http.ResponseWriter, r *http.Request, ref vbase.Pr
 	}
 	reason := strings.TrimSpace(r.PostFormValue("motivo"))
 	if save, _ := s.edicion.limiters(); !save.allow(u.ID.String()) {
-		s.fail(w, r, http.StatusTooManyRequests, "Has hecho muchos cambios seguidos", overRate(w, r, save, u.ID.String(), vcodigo.EditSaves))
+		s.fail(w, r, http.StatusTooManyRequests, textos.RevisionPropuestasMuchosCambiosSeguidos.T(ctx), overRate(w, r, save, u.ID.String(), vcodigo.EditSaves))
 		return
 	}
-	if msg := revert.CheckReason(reason); msg != "" {
+	if msg := revert.CheckReasonIn(ctx, reason); msg != "" {
 		s.revertPreview(w, r, ref, u, tx, http.StatusUnprocessableEntity, reason, msg)
 		return
 	}
@@ -254,7 +253,7 @@ func (s *Server) revertPost(w http.ResponseWriter, r *http.Request, ref vbase.Pr
 		var mass *revert.MassDeleteError
 		switch {
 		case errors.As(err, &mass):
-			s.revertPreview(w, r, ref, u, tx, http.StatusConflict, reason, webMassDelete)
+			s.revertPreview(w, r, ref, u, tx, http.StatusConflict, reason, textos.RevisionPropuestasReversionBorraMucho.T(ctx))
 		case errors.As(err, &clash):
 			vm, verr := s.revertVM(ctx, ref, u, tx, &plan)
 			if verr != nil {
@@ -262,7 +261,7 @@ func (s *Server) revertPost(w http.ResponseWriter, r *http.Request, ref vbase.Pr
 				return
 			}
 			vm.Reason = reason
-			vm.ShowClashes(clash.Clashes)
+			vm.ShowClashes(revert.ClashesIn(ctx, clash.Clashes))
 			s.render(w, r, http.StatusConflict, vrevision.RevertPage(vm))
 		case errors.As(err, &own) && own.Code == revert.CodeNothing:
 			vm, verr := s.revertVM(ctx, ref, u, tx, nil)
@@ -270,7 +269,7 @@ func (s *Server) revertPost(w http.ResponseWriter, r *http.Request, ref vbase.Pr
 				s.jigdFail(w, r, verr)
 				return
 			}
-			vm.Nothing = own.Msg
+			vm.Nothing = own.MsgIn(ctx)
 			s.render(w, r, http.StatusConflict, vrevision.RevertPage(vm))
 		default:
 			e := revert.Explain(err)
@@ -279,7 +278,7 @@ func (s *Server) revertPost(w http.ResponseWriter, r *http.Request, ref vbase.Pr
 				s.jigdFail(w, r, err)
 				return
 			}
-			s.revertPreview(w, r, ref, u, tx, e.Status, reason, e.Msg)
+			s.revertPreview(w, r, ref, u, tx, e.Status, reason, e.MsgIn(ctx))
 		}
 		return
 	}
@@ -296,7 +295,7 @@ func (s *Server) revertPost(w http.ResponseWriter, r *http.Request, ref vbase.Pr
 		http.Redirect(w, r, vbase.TxHref(ref.Base(), out.Tx), http.StatusSeeOther)
 		return
 	}
-	pg, err := s.projectPage(ctx, ref, &u, "tronco", "Reversión retenida", vbase.Crumb{Label: "Reversión retenida"})
+	pg, err := s.projectPage(ctx, ref, &u, "tronco", textos.RevisionPropuestasReversionRetenida.T(ctx), vbase.Crumb{Label: textos.RevisionPropuestasReversionRetenida.T(ctx)})
 	if err != nil {
 		s.jigdFail(w, r, err)
 		return

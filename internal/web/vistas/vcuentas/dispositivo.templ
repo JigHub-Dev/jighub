@@ -3,13 +3,12 @@ package vcuentas
 import (
 	"strconv"
 
+	"jighub/internal/idioma"
 	"jighub/internal/terminalid"
+	"jighub/internal/textos"
 	"jighub/internal/web/ui"
 	"jighub/internal/web/vistas/vbase"
 )
-
-// runnerIsolation es el aviso de que jig no encierra lo que un runner ejecuta.
-const runnerIsolation = "Un runner no aísla nada: ejecuta el código del proyecto con todos los permisos del usuario que lo corre. Úsalo en una máquina dedicada, sin tus claves ni tus archivos."
 
 // ---------- /dispositivo ----------
 
@@ -18,21 +17,21 @@ templ DeviceCodePage(vm DeviceCodeVM) {
 		<div class="pagina pagina-estrecha">
 			<header class="pagina-cab">
 				<div>
-					<h1>Conectar una máquina</h1>
+					<h1>{ textos.CuentasConectarConectarMaquina.T(ctx) }</h1>
 					if vbase.JigUnreachable(ctx) {
-						<p>{ vbase.NoJigAddress(vm.User) } Si ejecutaste <code>{ terminalid.Nombre + " entrar" }</code>, escribe aquí el código que ves en la terminal.</p>
+						<p>{ vbase.NoJigAddress(ctx, vm.User) } { textos.CuentasConectarSiEjecutaste.T(ctx) } <code>{ terminalid.Nombre + " entrar" }</code>, { textos.CuentasConectarEscribeAqui.T(ctx) }</p>
 					} else {
-						<p>Escribe el código que ves en la terminal donde ejecutaste <code>jig login</code>, <code>jig runner login</code> o <code>{ terminalid.Nombre + " entrar" }</code>.</p>
+						<p>{ textos.CuentasConectarEscribeElCodigo.T(ctx) } <code>jig login</code>, <code>jig runner login</code> { textos.CuentasConectarO.T(ctx) } <code>{ terminalid.Nombre + " entrar" }</code>.</p>
 					}
 				</div>
 			</header>
-			@ui.Flash("aviso", "Escribe solo un código que estés viendo en una máquina tuya. Si alguien te lo mandó o te pide que lo escribas, ciérralo: le darías acceso a tus proyectos.")
+			@ui.Flash("aviso", textos.CuentasConectarSoloTuCodigo.T(ctx))
 			@ui.Form(ui.FormProps{Action: vbase.DevicePath, Attrs: templ.Attributes{"hx-boost": "false"}}) {
-				@ui.Field(ui.FieldProps{ID: "codigo-maquina", Label: "Código", Error: vm.Error}) {
+				@ui.Field(ui.FieldProps{ID: "codigo-maquina", Label: textos.ComunCodigo.T(ctx), Error: vm.Error}) {
 					<input class="entrada entrada-dispositivo" id="codigo-maquina" name="user_code" type="text" value={ vm.Code } placeholder="BCDF-GHJK" maxlength="12" autocomplete="off" autocapitalize="characters" spellcheck="false" required autofocus aria-invalid?={ vm.Error != "" }/>
 				}
 				<div class="form-acciones">
-					@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Continuar", Type: "submit"})
+					@ui.Button(ui.ButtonProps{Variant: "primario", Label: textos.ComunContinuar.T(ctx), Type: "submit"})
 				</div>
 			}
 		</div>
@@ -45,18 +44,18 @@ templ DeviceApprovePage(vm DeviceApproveVM) {
 			<header class="pagina-cab">
 				<div>
 					if vm.Req.Runner {
-						<h1>Registrar un runner</h1>
-						<p>Una máquina quiere probar los cambios de proyectos tuyos: leerá su código y decidirá si están en verde.</p>
+						<h1>{ textos.CuentasConectarRegistrarRunner.T(ctx) }</h1>
+						<p>{ textos.CuentasConectarQuiereProbar.T(ctx) }</p>
 					} else {
-						<h1>Conectar una máquina</h1>
-						<p>Una máquina quiere usar jig con tu cuenta o la de un agente tuyo. Si la apruebas, leerá el código y la historia de los proyectos que elijas y, con la casilla de abajo, les meterá cambios.</p>
+						<h1>{ textos.CuentasConectarConectarMaquina.T(ctx) }</h1>
+						<p>{ textos.CuentasConectarQuiereUsarJig.T(ctx) }</p>
 					}
 				</div>
 			</header>
 			if vm.Req.Runner {
-				@ui.Flash("aviso", "Apruébala solo si acabas de ejecutar la orden tú, en una máquina que reconoces. " + runnerIsolation)
+				@ui.Flash("aviso", textos.CuentasConectarApruebalaSoloSi.T(ctx)+" "+textos.CuentasConectarRunnerNoAisla.T(ctx))
 			} else {
-				@ui.Flash("aviso", "Apruébala solo si acabas de ejecutar la orden tú, en una máquina que reconoces.")
+				@ui.Flash("aviso", textos.CuentasConectarApruebalaSoloSi.T(ctx))
 			}
 			if vm.Error != "" {
 				@ui.Flash("peligro", vm.Error)
@@ -65,12 +64,12 @@ templ DeviceApprovePage(vm DeviceApproveVM) {
 			<form class="form maq-form" method="post" action={ templ.SafeURL(vbase.DevicePath + "/aprobar") } hx-boost="false" novalidate>
 				<input type="hidden" name="user_code" value={ vm.Code }/>
 				if vm.Req.Runner {
-					@ui.TextInput(ui.FieldProps{ID: "nombre", Label: "Nombre del runner", Value: vm.Name, Required: true, Hint: "Para reconocerlo en la lista."})
+					@ui.TextInput(ui.FieldProps{ID: "nombre", Label: textos.CuentasConectarNombreRunner.T(ctx), Value: vm.Name, Required: true, Hint: textos.CuentasConectarParaReconocerlo.T(ctx)})
 					<fieldset class="opciones">
-						<legend>Proyectos que puede probar</legend>
-						<p class="mut">Este runner ejecutará en tu máquina lo que entren en los proyectos que marques, lo escribas tú o quien tenga permiso en ellos. No atiende a ningún otro.</p>
+						<legend>{ textos.CuentasConectarProyectosQuePuedeProbar.T(ctx) }</legend>
+						<p class="mut">{ textos.CuentasConectarEjecutaraLoQueEntre.T(ctx) }</p>
 						if len(vm.Projects) == 0 {
-							<p class="mut">No administras ningún proyecto: hace falta ser mantenedor o dueño de uno. { vbase.SignedInAs(vm.Handle) }</p>
+							<p class="mut">{ textos.CuentasConectarNoAdministras.T(ctx) } { textos.CuentasConectarEntrasteComo.T(ctx, vm.Handle) } { textos.CuentasConectarOtraCuenta.T(ctx) }</p>
 						}
 						<div class="opciones-lista">
 							for _, p := range vm.Projects {
@@ -82,19 +81,19 @@ templ DeviceApprovePage(vm DeviceApproveVM) {
 						</div>
 					</fieldset>
 				} else {
-					@ui.Field(ui.FieldProps{ID: "como", Label: "En nombre de", Hint: "Un agente solo puede lo que él tiene y, a la vez, tú."}) {
+					@ui.Field(ui.FieldProps{ID: "como", Label: textos.CuentasConectarEnNombreDe.T(ctx), Hint: textos.CuentasConectarAgenteSoloPuede.T(ctx)}) {
 						<select class="entrada" id="como" name="como" aria-describedby="como-ayuda">
-							<option value="">Yo, { "@" + vm.Handle }</option>
+							<option value="">{ textos.CuentasConectarYo.T(ctx, "@"+vm.Handle) }</option>
 							for _, a := range vm.Agents {
-								<option value={ a.ID.String() } selected?={ vm.Agent == a.ID.String() }>Agente { "@" + a.Handle }</option>
+								<option value={ a.ID.String() } selected?={ vm.Agent == a.ID.String() }>{ textos.ComunAgente.T(ctx) } { "@" + a.Handle }</option>
 							}
 						</select>
 					}
 					<fieldset class="opciones">
-						<legend>En qué proyectos</legend>
+						<legend>{ textos.CuentasConectarEnQueProyectos.T(ctx) }</legend>
 						<label class="opcion">
 							<input type="radio" name="alcance" value="algunos" checked?={ !vm.All }/>
-							<span>Solo los que marque</span>
+							<span>{ textos.CuentasConectarSoloLosQueMarque.T(ctx) }</span>
 						</label>
 						<div class="opciones-lista maq-proyectos">
 							for _, p := range vm.Projects {
@@ -106,35 +105,35 @@ templ DeviceApprovePage(vm DeviceApproveVM) {
 						</div>
 						<label class="opcion">
 							<input type="radio" name="alcance" value="todo" checked?={ vm.All }/>
-							<span>Todos en los que tengas un rol<small>También los que se te den más adelante. Un proyecto donde no tienes un rol, aunque lo veas, no entra: para usarlo, elige «Solo los que marque» y márcalo junto a los tuyos.</small></span>
+							<span>{ textos.CuentasConectarTodosConRol.T(ctx) }<small>{ textos.CuentasConectarTambienLosQueSeTeDen.T(ctx) }</small></span>
 						</label>
 					</fieldset>
 					<fieldset class="opciones">
-						<legend>Qué podrá hacer</legend>
-						<p class="mut">Leer el código y la historia, siempre.</p>
+						<legend>{ textos.CuentasConectarQuePodraHacer.T(ctx) }</legend>
+						<p class="mut">{ textos.CuentasConectarLeerSiempre.T(ctx) }</p>
 						<label class="opcion">
 							<input type="checkbox" name="permiso" value="project.land" checked?={ vm.Land }/>
-							<span>Entrar cambios al tronco<small>El tronco es la historia principal del proyecto. Con esto, lo que hagas en esa máquina entra ahí con <span class="mono">jig land</span>.</small></span>
+							<span>{ textos.CuentasConectarEntrarAlTronco.T(ctx) }<small>{ textos.CuentasConectarTroncoEsLaHistoria.T(ctx) } <span class="mono">jig land</span>.</small></span>
 						</label>
-						<p class="maq-sin-land">Sin esta casilla la máquina solo lee: <span class="mono">jig land</span> fallará y habrá que repetir <span class="mono">jig login</span>.</p>
+						<p class="maq-sin-land">{ textos.CuentasConectarSinCasillaSoloLee.T(ctx) } <span class="mono">jig land</span> { textos.CuentasConectarFallaraYRepetir.T(ctx) } <span class="mono">jig login</span>.</p>
 					</fieldset>
 				}
 				if len(vm.Projects) > 0 {
 					<p class="maq-falta">
 						if vm.Req.Runner {
-							Para aprobar, marca al menos un proyecto.
+							{ textos.CuentasConectarParaAprobarUnoAlMenos.T(ctx) }
 						} else {
-							Para aprobar, marca un proyecto o elige «Todos».
+							{ textos.CuentasConectarParaAprobarOTodos.T(ctx) }
 						}
 					</p>
 				} else if !vm.Req.Runner {
-					<p class="maq-falta">Todavía no tienes proyectos que marcar. «Todos» no viene marcado porque alcanza también los de organizaciones que te den después: elígelo si quieres que la máquina use los que crees o te den.</p>
-					<p class="maq-falta">Si esperabas ver proyectos, pide acceso a quien los administra. { vbase.SignedInAs(vm.Handle) }</p>
+					<p class="maq-falta">{ textos.CuentasConectarSinProyectosQueMarcar.T(ctx) }</p>
+					<p class="maq-falta">{ textos.CuentasConectarPideAcceso.T(ctx) } { textos.CuentasConectarEntrasteComo.T(ctx, vm.Handle) } { textos.CuentasConectarOtraCuenta.T(ctx) }</p>
 				}
 				@ssoPendingNote(vm.SSOOrgs, true)
 				<div class="form-acciones">
-					@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Aprobar", Type: "submit"})
-					@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Rechazar", Type: "submit", Attrs: templ.Attributes{"formaction": vbase.DevicePath + "/rechazar", "formnovalidate": true}})
+					@ui.Button(ui.ButtonProps{Variant: "primario", Label: textos.ComunAprobar.T(ctx), Type: "submit"})
+					@ui.Button(ui.ButtonProps{Variant: "secundario", Label: textos.ComunRechazar.T(ctx), Type: "submit", Attrs: templ.Attributes{"formaction": vbase.DevicePath + "/rechazar", "formnovalidate": true}})
 				</div>
 			</form>
 		</div>
@@ -144,26 +143,26 @@ templ DeviceApprovePage(vm DeviceApproveVM) {
 // deviceWho es lo que se sabe de quien pide entrar.
 templ deviceWho(vm DeviceApproveVM) {
 	<section class="seccion" aria-labelledby="pide-t">
-		<h2 id="pide-t">Quién lo pide</h2>
+		<h2 id="pide-t">{ textos.CuentasConectarQuienLoPide.T(ctx) }</h2>
 		<dl class="oauth-datos maq-datos">
-			<dt>Pide desde la IP</dt>
+			<dt>{ textos.CuentasConectarPideDesdeIP.T(ctx) }</dt>
 			<dd>
 				<span class="mono">{ vm.Req.IP }</span>
 				if vm.Req.IP == vm.MyIP {
-					<span class="mut">la misma que la tuya</span>
+					<span class="mut">{ textos.CuentasConectarLaMismaQueTuya.T(ctx) }</span>
 				} else {
-					<span class="maq-otra">no es la tuya (<span class="mono">{ vm.MyIP }</span>)</span>
+					<span class="maq-otra">{ textos.CuentasConectarNoEsLaTuya.T(ctx) } (<span class="mono">{ vm.MyIP }</span>)</span>
 				}
 			</dd>
-			<dt>Cuándo</dt>
+			<dt>{ textos.CuentasConectarCuando.T(ctx) }</dt>
 			<dd>
 				@ui.TimeEl(vm.Req.Created)
 			</dd>
-			<dt>Huella de su clave</dt>
+			<dt>{ textos.CuentasConectarHuellaClave.T(ctx) }</dt>
 			<dd><code>{ vm.Req.Fingerprint }</code></dd>
-			<dt>Nombre que dice tener</dt>
+			<dt>{ textos.CuentasConectarNombreQueDice.T(ctx) }</dt>
 			<dd>{ orDash(vm.Req.Machine) }</dd>
-			<dt>Sistema que dice tener</dt>
+			<dt>{ textos.CuentasConectarSistemaQueDice.T(ctx) }</dt>
 			<dd>{ orDash(vm.Req.MachineOS) }</dd>
 		</dl>
 	</section>
@@ -175,26 +174,26 @@ templ DeviceDonePage(vm DeviceDoneVM) {
 			<header class="pagina-cab">
 				<div>
 					if vm.Denied {
-						<h1>Petición rechazada</h1>
-						<p>La máquina no tiene acceso. Si no la pediste tú, no hay nada más que hacer: el código ya no sirve.</p>
+						<h1>{ textos.CuentasConectarPeticionRechazada.T(ctx) }</h1>
+						<p>{ textos.CuentasConectarMaquinaSinAcceso.T(ctx) }</p>
 					} else if vm.Runner {
-						<h1>Runner registrado</h1>
-						<p>«{ vm.Name }» recoge su sesión en unos segundos. Vuelve a la terminal.</p>
+						<h1>{ textos.CuentasConectarRunnerRegistrado.T(ctx) }</h1>
+						<p>{ textos.CuentasConectarRecogeSuSesion.T(ctx, vm.Name) }</p>
 					} else if vm.Terminal {
-						<h1>Terminal conectada</h1>
-						<p>Actuará como <span class="mono">{ "@" + vm.As }</span>. Vuelve a la terminal. Para cerrarla, <code>{ terminalid.Nombre + " salir" }</code> o revócala en Máquinas.</p>
+						<h1>{ textos.CuentasConectarTerminalConectada.T(ctx) }</h1>
+						<p>{ textos.CuentasConectarActuaraComo.T(ctx) } <span class="mono">{ "@" + vm.As }</span>. { textos.CuentasConectarVuelveParaCerrarla.T(ctx) } <code>{ terminalid.Nombre + " salir" }</code> { textos.CuentasConectarORevocala.T(ctx) }</p>
 					} else {
-						<h1>Máquina conectada</h1>
-						<p>Actuará como <span class="mono">{ "@" + vm.As }</span>. Recoge su sesión en unos segundos: vuelve a la terminal.</p>
+						<h1>{ textos.CuentasConectarMaquinaConectada.T(ctx) }</h1>
+						<p>{ textos.CuentasConectarActuaraComo.T(ctx) } <span class="mono">{ "@" + vm.As }</span>. { textos.CuentasConectarRecogeYVuelve.T(ctx) }</p>
 						if vm.Empty {
-							<p>Todavía no tienes proyectos. Cuando crees uno o te den acceso, esta máquina lo usará sin repetir <span class="mono">jig login</span>. Si te invitaron a uno, abre el enlace y pulsa Aceptar: crear la cuenta no lo acepta.</p>
-							<p>Si esperabas tener proyectos, comprueba la cuenta: para cambiarla, elige «Salir» en el menú de tu cuenta, entra con la otra y repite la orden en la terminal.</p>
+							<p>{ textos.CuentasConectarCuandoCreesUno.T(ctx) } <span class="mono">jig login</span>. { textos.CuentasConectarSiTeInvitaron.T(ctx) }</p>
+							<p>{ textos.CuentasConectarCompruebaLaCuenta.T(ctx) }</p>
 						}
 						if vm.ReadOnly {
-							<p><strong>Solo puede leer.</strong> La aprobaste sin «Entrar cambios al tronco», así que <span class="mono">jig land</span> fallará. Para cambiarlo, ejecuta otra vez <span class="mono">jig login</span> y deja la casilla marcada.</p>
+							<p><strong>{ textos.CuentasConectarSoloPuedeLeer.T(ctx) }</strong> { textos.CuentasConectarAprobadaSinEntrar.T(ctx) } <span class="mono">jig land</span> { textos.CuentasConectarFallaraEjecutaOtraVez.T(ctx) } <span class="mono">jig login</span> { textos.CuentasConectarDejaLaCasilla.T(ctx) }</p>
 						}
 						if vm.Left > 0 {
-							<p><strong>No caben todos en una sola sesión.</strong> Proyectos que quedan fuera: { strconv.Itoa(vm.Left) }, los que tienes desde hace menos. Para usar uno de ellos, vuelve a entrar desde esa máquina, elige «Solo los que marque» y marca los que vayas a usar.</p>
+							<p><strong>{ textos.CuentasConectarNoCabenTodos.T(ctx) }</strong> { textos.CuentasConectarQuedanFuera.T(ctx, strconv.Itoa(vm.Left)) }</p>
 						}
 					}
 				</div>
@@ -203,7 +202,7 @@ templ DeviceDonePage(vm DeviceDoneVM) {
 				@ssoPendingNote(vm.SSOOrgs, false)
 			}
 			<p>
-				<a href={ templ.SafeURL(vbase.MachinesPath) }>Ver las máquinas conectadas</a>
+				<a href={ templ.SafeURL(vbase.MachinesPath) }>{ textos.CuentasConectarVerMaquinas.T(ctx) }</a>
 			</p>
 		</div>
 	}
@@ -216,21 +215,21 @@ templ MachinesPage(vm MachinesVM) {
 		<div class="pagina">
 			<header class="pagina-cab">
 				<div>
-					<h1>Máquinas conectadas</h1>
-					<p>Máquinas que entran con <code>jig</code> o con <code>{ terminalid.Nombre }</code>, y runners que verifican. Al revocar se deja de renovar su token; el de <code>jig</code> o el de un runner vale como mucho 5 minutos más y el de la terminal deja de valer al momento. Revocar una máquina no para a tus agentes ni revoca sus tokens: se paran en <a href="/ajustes/agentes">Ajustes, Agentes</a>.</p>
+					<h1>{ textos.CuentasConectarMaquinasConectadas.T(ctx) }</h1>
+					<p>{ textos.CuentasConectarMaquinasQueEntran.T(ctx) } <code>jig</code> { textos.CuentasConectarOCon.T(ctx) } <code>{ terminalid.Nombre }</code>, { textos.CuentasConectarRunnersQueVerifican.T(ctx) } <code>jig</code> { textos.CuentasConectarORunnerVale.T(ctx) } <a href="/ajustes/agentes">{ textos.CuentasConectarAjustesAgentes.T(ctx) }</a>.</p>
 				</div>
 				if !vbase.JigUnreachable(ctx) {
-					@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Escribir un código", Icon: "plus", Href: vbase.DevicePath})
+					@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: textos.CuentasConectarEscribirCodigo.T(ctx), Icon: "plus", Href: vbase.DevicePath})
 				}
 			</header>
 			@vbase.SettingsTabs("maquinas")
 			<section class="seccion" aria-labelledby="sesiones-t">
-				<h2 id="sesiones-t">Sesiones de jig y de la terminal</h2>
+				<h2 id="sesiones-t">{ textos.CuentasConectarSesionesJigTerminal.T(ctx) }</h2>
 				if len(vm.Sessions) == 0 {
 					if vbase.JigUnreachable(ctx) {
-						<p class="mut">Ninguna. { vbase.NoJigAddress(vm.User) }</p>
+						<p class="mut">{ textos.CuentasConectarNinguna.T(ctx) } { vbase.NoJigAddress(ctx, vm.User) }</p>
 					} else {
-						<p class="mut">Ninguna. Se crean al aprobar el código de <code>jig login</code>.</p>
+						<p class="mut">{ textos.CuentasConectarSeCreanAlAprobar.T(ctx) } <code>jig login</code>.</p>
 					}
 				} else {
 					<ul class="filas" role="list">
@@ -238,33 +237,33 @@ templ MachinesPage(vm MachinesVM) {
 							<li class="fila">
 								<div class="fila-id">
 									<div>
-										<b>{ machineName(m.Name) }</b>
+										<b>{ machineName(ctx, m.Name) }</b>
 										if m.Terminal {
-											<small>Programa de terminal <span class="mono">{ terminalid.Nombre }</span></small>
+											<small>{ textos.CuentasConectarProgramaDeTerminal.T(ctx) } <span class="mono">{ terminalid.Nombre }</span></small>
 										}
 										<small>
-											Como <span class="mono">{ "@" + m.As }</span>
+											{ textos.CuentasConectarComo.T(ctx) } <span class="mono">{ "@" + m.As }</span>
 										</small>
 										if m.ApprovedBy != "" {
-											<small>Aprobada por <span class="mono">{ "@" + m.ApprovedBy }</span></small>
+											<small>{ textos.CuentasConectarAprobadaPorNombre.T(ctx) } <span class="mono">{ "@" + m.ApprovedBy }</span></small>
 										}
-										<small>{ "Puede " + m.Permissions }</small>
+										<small>{ textos.CuentasConectarPuede.T(ctx, m.Permissions) }</small>
 										<small>{ m.Reach }</small>
 									</div>
 								</div>
 								<div class="fila-datos">
 									<span>
-										{ "Aprobada " }
+										{ textos.CuentasConectarAprobada.T(ctx) + " " }
 										@ui.TimeEl(m.Created)
 									</span>
 									<span>
 										if m.LastUsed.IsZero() {
-											Sin recoger todavía
+											{ textos.CuentasConectarSinRecoger.T(ctx) }
 										} else {
-											{ "Último token " }
+											{ textos.CuentasConectarUltimoToken.T(ctx) + " " }
 											@ui.TimeEl(m.LastUsed)
 											if m.LastIP != "" {
-												{ " desde " }
+												{ " " + textos.CuentasConectarDesdeIP.T(ctx) + " " }
 												<span class="mono">{ m.LastIP }</span>
 											}
 										}
@@ -272,7 +271,7 @@ templ MachinesPage(vm MachinesVM) {
 								</div>
 								<div class="fila-acciones">
 									<form method="post" action={ templ.SafeURL(vbase.MachinesPath + "/sesiones/" + m.ID.String() + "/revocar") }>
-										@ui.Button(ui.ButtonProps{Variant: "fantasma", Label: "Revocar", Small: true, Type: "submit", Attrs: templ.Attributes{"aria-label": "Revocar la sesión de " + machineName(m.Name)}})
+										@ui.Button(ui.ButtonProps{Variant: "fantasma", Label: textos.ComunRevocar.T(ctx), Small: true, Type: "submit", Attrs: templ.Attributes{"aria-label": textos.CuentasConectarRevocarSesionDe.T(ctx, machineName(ctx, m.Name))}})
 									</form>
 								</div>
 							</li>
@@ -281,13 +280,13 @@ templ MachinesPage(vm MachinesVM) {
 				}
 			</section>
 			<section class="seccion" id="runners" aria-labelledby="runners-t">
-				<h2 id="runners-t">Tus runners</h2>
-				@ui.Flash("aviso", runnerIsolation)
+				<h2 id="runners-t">{ textos.CuentasConectarTusRunners.T(ctx) }</h2>
+				@ui.Flash("aviso", textos.CuentasConectarRunnerNoAisla.T(ctx))
 				if len(vm.Runners) == 0 {
 					if vbase.JigUnreachable(ctx) {
-						<p class="mut">Ninguno. { vbase.NoJigAddress(vm.User) }</p>
+						<p class="mut">{ textos.CuentasConectarNinguno.T(ctx) } { vbase.NoJigAddress(ctx, vm.User) }</p>
 					} else {
-						<p class="mut">Ninguno. Se registran al aprobar el código de <code>jig runner login</code>.</p>
+						<p class="mut">{ textos.CuentasConectarSeRegistranAlAprobar.T(ctx) } <code>jig runner login</code>.</p>
 					}
 				} else {
 					@runnerList(vm.Runners, false)
@@ -295,8 +294,8 @@ templ MachinesPage(vm MachinesVM) {
 			</section>
 			if len(vm.Others) > 0 {
 				<section class="seccion" aria-labelledby="otros-t">
-					<h2 id="otros-t">Runners de otras personas</h2>
-					<p class="mut">De organizaciones que diriges.</p>
+					<h2 id="otros-t">{ textos.CuentasConectarRunnersDeOtros.T(ctx) }</h2>
+					<p class="mut">{ textos.CuentasConectarDeOrgsQueDiriges.T(ctx) }</p>
 					@runnerList(vm.Others, true)
 				</section>
 			}
@@ -312,13 +311,13 @@ templ runnerList(rows []RunnerRow, showOwner bool) {
 					<div>
 						if x.Revoked {
 							<b>{ x.Name }</b>
-							<small>Revocado</small>
+							<small>{ textos.CuentasConectarRevocado.T(ctx) }</small>
 						} else {
 							<b><a href={ templ.SafeURL(RunnerURL(x.ID)) }>{ x.Name }</a></b>
 						}
 						<small>{ x.Org }</small>
 						if showOwner {
-							<small>De <span class="mono">{ "@" + x.Owner }</span></small>
+							<small>{ textos.CuentasConectarDe.T(ctx) } <span class="mono">{ "@" + x.Owner }</span></small>
 						}
 						<small>{ x.Projects }</small>
 						if x.Waiting != "" {
@@ -329,9 +328,9 @@ templ runnerList(rows []RunnerRow, showOwner bool) {
 				<div class="fila-datos">
 					<span>
 						if x.LastOn.IsZero() {
-							Todavía no se conectó
+							{ textos.CuentasConectarTodaviaNoSeConecto.T(ctx) }
 						} else {
-							{ "Último token " }
+							{ textos.CuentasConectarUltimoToken.T(ctx) + " " }
 							@ui.TimeEl(x.LastOn)
 						}
 					</span>
@@ -339,7 +338,7 @@ templ runnerList(rows []RunnerRow, showOwner bool) {
 				if !x.Revoked {
 					<div class="fila-acciones">
 						<form method="post" action={ templ.SafeURL(RunnerURL(x.ID) + "/revocar") }>
-							@ui.Button(ui.ButtonProps{Variant: "fantasma", Label: "Revocar", Small: true, Type: "submit", Attrs: templ.Attributes{"aria-label": "Revocar el runner " + x.Name}})
+							@ui.Button(ui.ButtonProps{Variant: "fantasma", Label: textos.ComunRevocar.T(ctx), Small: true, Type: "submit", Attrs: templ.Attributes{"aria-label": textos.CuentasConectarRevocarElRunner.T(ctx, x.Name)}})
 						</form>
 					</div>
 				}
@@ -354,39 +353,39 @@ templ RunnerPage(vm RunnerVM) {
 			<header class="pagina-cab">
 				<div>
 					<h1>{ vm.Runner.Name }</h1>
-					<p>Runner de { vm.Org }, de <span class="mono">{ "@" + vm.Owner }</span>. Al revocar se deja de renovar su token; el que ya tiene puede valer hasta 5 minutos.</p>
+					<p>{ textos.CuentasConectarRunnerDe.T(ctx, vm.Org) } <span class="mono">{ "@" + vm.Owner }</span>. { textos.CuentasConectarAlRevocarRunner.T(ctx) }</p>
 				</div>
 				<form method="post" action={ templ.SafeURL(RunnerURL(vm.Runner.ID) + "/revocar") }>
-					@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Revocar runner", Type: "submit"})
+					@ui.Button(ui.ButtonProps{Variant: "secundario", Label: textos.CuentasConectarRevocarRunner.T(ctx), Type: "submit"})
 				</form>
 			</header>
 			@vbase.SettingsTabs("maquinas")
-			@ui.Flash("aviso", runnerIsolation)
+			@ui.Flash("aviso", textos.CuentasConectarRunnerNoAisla.T(ctx))
 			<section class="seccion" aria-labelledby="datos-t">
-				<h2 id="datos-t">La máquina</h2>
+				<h2 id="datos-t">{ textos.CuentasConectarLaMaquina.T(ctx) }</h2>
 				<dl class="oauth-datos maq-datos">
-					<dt>Último token</dt>
+					<dt>{ textos.CuentasConectarUltimoToken.T(ctx) }</dt>
 					<dd>
 						if !vm.Runner.LastSeenAt.Valid {
-							Todavía no se conectó
+							{ textos.CuentasConectarTodaviaNoSeConecto.T(ctx) }
 						} else {
 							@ui.TimeEl(vm.Runner.LastSeenAt.Time)
-							{ " desde " }
+							{ " " + textos.CuentasConectarDesdeIP.T(ctx) + " " }
 							<span class="mono">{ vm.Runner.LastSeenIp }</span>
 						}
 					</dd>
-					<dt>Huella de su clave</dt>
+					<dt>{ textos.CuentasConectarHuellaClave.T(ctx) }</dt>
 					<dd><code>{ vm.Fingerprint }</code></dd>
-					<dt>Sistema que dice tener</dt>
+					<dt>{ textos.CuentasConectarSistemaQueDice.T(ctx) }</dt>
 					<dd>{ orDash(vm.Runner.MachineOs) }</dd>
-					<dt>Registrado</dt>
-					<dd>{ vbase.Fecha(vm.Runner.CreatedAt.Time) }</dd>
+					<dt>{ textos.CuentasConectarRegistrado.T(ctx) }</dt>
+					<dd>{ idioma.Dia(ctx, vm.Runner.CreatedAt.Time.Local()) }</dd>
 				</dl>
 			</section>
 			<section class="seccion" aria-labelledby="proy-t">
-				<h2 id="proy-t">Proyectos que puede probar</h2>
+				<h2 id="proy-t">{ textos.CuentasConectarProyectosQuePuedeProbar.T(ctx) }</h2>
 				if len(vm.Projects) == 0 {
-					<p class="mut">Ninguno: no recibe trabajo.</p>
+					<p class="mut">{ textos.CuentasConectarNingunoSinTrabajo.T(ctx) }</p>
 				} else {
 					<ul class="filas" role="list">
 						for _, p := range vm.Projects {
@@ -402,7 +401,7 @@ templ RunnerPage(vm RunnerVM) {
 								if p.CanRemove {
 									<div class="fila-acciones">
 										<form method="post" action={ templ.SafeURL(RunnerURL(vm.Runner.ID) + "/proyectos/" + p.ID.String() + "/quitar") }>
-											@ui.Button(ui.ButtonProps{Variant: "fantasma", Label: "Quitar", Small: true, Type: "submit", Attrs: templ.Attributes{"aria-label": "Quitar " + p.Label}})
+											@ui.Button(ui.ButtonProps{Variant: "fantasma", Label: textos.ComunQuitar.T(ctx), Small: true, Type: "submit", Attrs: templ.Attributes{"aria-label": textos.CuentasConectarQuitarNombre.T(ctx, p.Label)}})
 										</form>
 									</div>
 								}
@@ -412,14 +411,14 @@ templ RunnerPage(vm RunnerVM) {
 				}
 				if vm.Mine && len(vm.Addable) > 0 {
 					<form class="en-linea maq-anadir" method="post" action={ templ.SafeURL(RunnerURL(vm.Runner.ID) + "/proyectos") }>
-						@ui.Field(ui.FieldProps{ID: "proyecto", Label: "Añadir un proyecto"}) {
+						@ui.Field(ui.FieldProps{ID: "proyecto", Label: textos.CuentasConectarAnadirProyecto.T(ctx)}) {
 							<select class="entrada" id="proyecto" name="proyecto">
 								for _, p := range vm.Addable {
 									<option value={ p.ID.String() }>{ p.Label }</option>
 								}
 							</select>
 						}
-						@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Asignar", Type: "submit"})
+						@ui.Button(ui.ButtonProps{Variant: "secundario", Label: textos.CuentasConectarAsignar.T(ctx), Type: "submit"})
 					</form>
 				}
 			</section>

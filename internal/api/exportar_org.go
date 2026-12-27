@@ -20,7 +20,7 @@ const orgExportRoute = "/api/v1/orgs/{org}/export"
 func init() {
 	docs["GET "+orgExportRoute] = opDoc{Tag: tOrgs, Summary: "Descargar los datos de la organización", Perm: authz.OrgExport, Download: "application/json",
 		Query: []Param{{Name: "section", In: "query", Type: "string", Desc: "Solo esas secciones, separadas por comas (p. ej. `miembros,equipos`)."}},
-		Desc: "Miembros, equipos, accesos, reglas, propiedades, etiquetas, tableros y la lista de proyectos, sin correos ni secretos. El contenido de " +
+		Desc: "Miembros, equipos, accesos, reglas, propiedades, etiquetas y la lista de proyectos, sin correos ni secretos. El contenido de " +
 			"cada proyecto va en su exportación (`/exports`). Pide ser dueño y el permiso `org.export` marcado en el token."}
 }
 

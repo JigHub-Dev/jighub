@@ -13,6 +13,7 @@ import (
 	"jighub/internal/mensaje"
 	"jighub/internal/notify"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/ui"
 )
 
@@ -41,7 +42,7 @@ func (w *Watcher) revertNotices(ctx context.Context, p store.Project, st *projSt
 		}
 		mine, known := w.serverReverted(read, p, st, revert)
 		if !known {
-			failed = errors.Join(failed, fmt.Errorf("no se pudo leer la reversión %s", revert))
+			failed = errors.Join(failed, fmt.Errorf("no se pudo leer la reversión %s", revert)) // idioma: no, registro
 		}
 		if !mine {
 			continue
@@ -52,7 +53,7 @@ func (w *Watcher) revertNotices(ctx context.Context, p store.Project, st *projSt
 		key := fmt.Sprintf("reversion:%s:%d", p.ID, r.RevertTx)
 		data := map[string]any{"revierte": r.Tx, "recuperar": r.Recover, "responsible": w.responsibleOf(read, p, r.Tx), "repair": st.covered[revert]}
 		if trunk != "" {
-			// events.tx y «Para mirar» son del principal: el mismo número en otro tronco es otro cambio, que ni se enseña como ese
+			// events.tx y «Avisos» son del principal: el mismo número en otro tronco es otro cambio, que ni se enseña como ese
 			// ni tiene página de cambio.
 			tx = 0
 			href = ui.TrunkChangeHref(w.base(p), trunk, r.RevertTx)
@@ -61,7 +62,7 @@ func (w *Watcher) revertNotices(ctx context.Context, p store.Project, st *projSt
 		}
 		_, err := w.Hub.Publish(ctx, notify.Event{
 			Project: p, OrgSlug: w.orgSlug(p), Kind: notify.KindRevert, Tx: tx, Actor: r.Agent, Subject: ref,
-			Title: "El servidor revirtió " + ref + " en " + w.fullName(p), Body: short(w.removedText(read, p, st, revert)+mensaje.Titulo(r.Motive)+"\n"+r.Summary, 400),
+			Title: textos.EntregaDServerReverted.T(ctx, ref, w.fullName(p)), Body: short(w.removedText(read, p, st, revert)+mensaje.Titulo(r.Motive)+"\n"+r.Summary, 400),
 			Href: href, Data: data, Key: key,
 		})
 		failed = errors.Join(failed, err)
@@ -85,7 +86,7 @@ func (w *Watcher) removedText(ctx context.Context, p store.Project, st *projStat
 			return ""
 		}
 		for _, f := range diff.Files {
-			if f.Op == "delete" && f.Note != "carpeta vacía" {
+			if f.Op == "delete" && f.NoteCode != jigd.NoteEmptyDir {
 				n++
 			}
 		}
@@ -98,9 +99,9 @@ func (w *Watcher) removedText(ctx context.Context, p store.Project, st *projStat
 	case 0:
 		return ""
 	case 1:
-		return "La reversión quitó 1 archivo.\n"
+		return textos.EntregaDRevertRemovedOne.T(ctx)
 	}
-	return fmt.Sprintf("La reversión quitó %d archivos.\n", n)
+	return textos.EntregaDRevertRemoved.T(ctx, n)
 }
 
 // serverReverted dice si la reversión la hizo el verificador y no alguien que la pidió; se pregunta una vez, con ctx en su

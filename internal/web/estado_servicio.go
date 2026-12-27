@@ -12,7 +12,9 @@ import (
 	"jighub/internal/audit"
 	"jighub/internal/config"
 	"jighub/internal/estado"
+	"jighub/internal/idioma"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 )
 
@@ -43,10 +45,10 @@ func init() {
 		g.HandleFunc("POST "+vbase.StatusAdminPath+"/incidentes/{id}", s.adminOnly(h.note))
 	})
 	for k, v := range map[string]string{
-		audit.StatusPageChanged:     "Publicó o retiró la página de estado del servicio",
-		audit.StatusIncidentOpened:  "Abrió un incidente del servicio",
-		audit.StatusIncidentUpdated: "Actualizó un incidente del servicio",
-		audit.StatusIncidentClosed:  "Cerró un incidente del servicio",
+		audit.StatusPageChanged:     textos.ComunidadPortalEstadoAuditPagina.En(idioma.ES),
+		audit.StatusIncidentOpened:  textos.ComunidadPortalEstadoAuditAbierto.En(idioma.ES),
+		audit.StatusIncidentUpdated: textos.ComunidadPortalEstadoAuditActualizado.En(idioma.ES),
+		audit.StatusIncidentClosed:  textos.ComunidadPortalEstadoAuditCerrado.En(idioma.ES),
 	} {
 		vbase.AuditLabels[k] = v
 	}
@@ -63,7 +65,7 @@ func (h statusHandlers) public(w http.ResponseWriter, r *http.Request) {
 		h.s.notFound(w, r)
 		return
 	}
-	vm := vbase.ServiceStatusVM{Page: vbase.Page{Title: "Estado del servicio", Visitante: true}, Snap: st, Mail: h.s.statusMail()}
+	vm := vbase.ServiceStatusVM{Page: vbase.Page{Title: textos.ComunidadPortalEstadoTitulo.T(r.Context()), Visitante: true}, Snap: st, Mail: h.s.statusMail()}
 	if u, ok := h.s.currentUser(r); ok {
 		vm.Page.User, vm.Page.Visitante = &u, false
 	}
@@ -83,10 +85,10 @@ func (h statusHandlers) admin(w http.ResponseWriter, r *http.Request, u store.Us
 	}
 	if err != nil {
 		slog.ErrorContext(r.Context(), "administración: estado del servicio", "error", err)
-		h.s.fail(w, r, http.StatusInternalServerError, "No pudimos leer el estado del servicio", "Es un fallo nuestro; mira el registro del servidor.")
+		h.s.fail(w, r, http.StatusInternalServerError, textos.ComunidadPortalEstadoNoLeido.T(r.Context()), textos.ComunidadPortalEstadoRegistro.T(r.Context()))
 		return
 	}
-	vm := vbase.ServiceStatusAdminVM{Page: h.s.adminPage(w, r, u, "Estado del servicio", "Estado"), Public: public, Parts: h.board.Snapshot(r.Context()).Parts, Open: open, Past: past, Followers: followers}
+	vm := vbase.ServiceStatusAdminVM{Page: h.s.adminPage(w, r, u, textos.ComunidadPortalEstadoTitulo.T(r.Context()), textos.ComunEstado.T(r.Context())), Public: public, Parts: h.board.Snapshot(r.Context()).Parts, Open: open, Past: past, Followers: followers}
 	h.s.render(w, r, http.StatusOK, vbase.AdminStatusPage(vm))
 }
 
@@ -100,9 +102,9 @@ func (h statusHandlers) publish(w http.ResponseWriter, r *http.Request, _ store.
 		return
 	}
 	public := r.PostFormValue("publicar") == "1"
-	msg := "La página de estado dejó de estar publicada."
+	msg := textos.ComunidadPortalEstadoDespublicada.T(r.Context())
 	if public {
-		msg = "La página de estado está publicada."
+		msg = textos.ComunidadPortalEstadoPublicada.T(r.Context())
 	}
 	h.done(w, r, h.s.accounts.SetStatusPage(r.Context(), c, public), msg)
 }
@@ -112,7 +114,7 @@ func (h statusHandlers) open(w http.ResponseWriter, r *http.Request, _ store.Use
 		return
 	}
 	err := h.s.accounts.OpenIncident(r.Context(), c, r.PostFormValue("titulo"), r.PostFormValue("parte"), r.PostFormValue("texto"))
-	h.done(w, r, err, "Incidente abierto.")
+	h.done(w, r, err, textos.ComunidadPortalEstadoAbierto.T(r.Context()))
 }
 
 func (h statusHandlers) note(w http.ResponseWriter, r *http.Request, _ store.User, c accounts.Caller) {
@@ -125,9 +127,9 @@ func (h statusHandlers) note(w http.ResponseWriter, r *http.Request, _ store.Use
 		return
 	}
 	closing := r.PostFormValue("accion") == "cerrar"
-	msg := "Actualización publicada."
+	msg := textos.ComunidadPortalEstadoActualizacion.T(r.Context())
 	if closing {
-		msg = "Incidente cerrado."
+		msg = textos.ComunidadPortalEstadoCerrado.T(r.Context())
 	}
 	h.done(w, r, h.s.accounts.NoteIncident(r.Context(), c, id, r.PostFormValue("texto"), closing), msg)
 }

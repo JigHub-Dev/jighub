@@ -35,9 +35,9 @@ const (
 
 var (
 	// ErrFile es un archivo que no se guarda; el texto dice por qué y llega a la máquina.
-	ErrFile = errors.New("archivo rechazado")
+	ErrFile = errors.New("archivo rechazado") // idioma: no (lo recibe la máquina que corre la tarea)
 	// ErrBusy: se están recibiendo demasiados a la vez.
-	ErrBusy = errors.New("se están recibiendo demasiados archivos a la vez")
+	ErrBusy = errors.New("se están recibiendo demasiados archivos a la vez") // idioma: no (lo recibe la máquina que corre la tarea)
 )
 
 type fileError string
@@ -51,7 +51,7 @@ func (fileError) Is(target error) bool {
 func cleanPath(p string) (string, error) {
 	if p == "" || len(p) > maxFilePath || !utf8.ValidString(p) || strings.ContainsRune(p, '\\') || path.IsAbs(p) ||
 		path.Clean(p) != p || p == "." || p == ".." || strings.HasPrefix(p, "../") || nombres.Hidden(p) {
-		return "", fileError("la ruta del archivo no vale")
+		return "", fileError("la ruta del archivo no vale") // idioma: no (lo recibe la máquina que corre la tarea)
 	}
 	return p, nil
 }
@@ -97,7 +97,7 @@ func (s *Runs) takeUpload(org uuid.UUID) (done func(), ok bool) {
 func (s *Runs) PutFile(ctx context.Context, box Box, name string, body io.Reader, size int64) error {
 	run, p := box.Run, box.Project
 	if s.DataDir == "" {
-		return fileError("esta instalación no guarda archivos")
+		return fileError("esta instalación no guarda archivos") // idioma: no (lo recibe la máquina que corre la tarea)
 	}
 	if authz.DiskFull() {
 		return fileError(authz.DiskFullMessage)
@@ -107,7 +107,7 @@ func (s *Runs) PutFile(ctx context.Context, box Box, name string, body io.Reader
 		return err
 	}
 	if size > MaxFileBytes {
-		return fileError("pasa de 25 MiB")
+		return fileError("pasa de 25 MiB") // idioma: no (lo recibe la máquina que corre la tarea)
 	}
 	used, err := s.q.SumOtherTaskFiles(ctx, store.SumOtherTaskFilesParams{RunID: run.ID, Path: name})
 	if err != nil {
@@ -115,7 +115,7 @@ func (s *Runs) PutFile(ctx context.Context, box Box, name string, body io.Reader
 	}
 	room := min(MaxFileBytes, MaxRunBytes-used.Bytes)
 	if used.Files >= MaxFiles || room <= 0 {
-		return fileError("la ejecución ya tiene el máximo de archivos (20) o de espacio (100 MiB)")
+		return fileError("la ejecución ya tiene el máximo de archivos (20) o de espacio (100 MiB)") // idioma: no (lo recibe la máquina que corre la tarea)
 	}
 	done, ok := s.takeUpload(p.OrgID)
 	if !ok {
@@ -130,7 +130,7 @@ func (s *Runs) PutFile(ctx context.Context, box Box, name string, body io.Reader
 		}
 		release, err := s.Space.Reserve(ctx, p.OrgID, need)
 		if err != nil {
-			return fileError("la organización no tiene espacio libre")
+			return fileError("la organización no tiene espacio libre") // idioma: no (lo recibe la máquina que corre la tarea)
 		}
 		defer release()
 	}
@@ -152,7 +152,7 @@ func (s *Runs) PutFile(ctx context.Context, box Box, name string, body io.Reader
 		return err
 	}
 	if n > room {
-		return fileError("pasa del tope (25 MiB por archivo, 100 MiB por ejecución)")
+		return fileError("pasa del tope (25 MiB por archivo, 100 MiB por ejecución)") // idioma: no (lo recibe la máquina que corre la tarea)
 	}
 	masker, err := s.Secrets.Masker(ctx, run)
 	if err != nil {
@@ -163,7 +163,7 @@ func (s *Runs) PutFile(ctx context.Context, box Box, name string, body io.Reader
 		return err
 	}
 	if masker.Contains(data) {
-		return fileError("contiene un secreto y no se guarda")
+		return fileError("contiene un secreto y no se guarda") // idioma: no (lo recibe la máquina que corre la tarea)
 	}
 	if err := tmp.Close(); err != nil {
 		return err
@@ -177,7 +177,7 @@ func (s *Runs) PutFile(ctx context.Context, box Box, name string, body io.Reader
 			return err
 		}
 		if used.Files >= MaxFiles || used.Bytes+n > MaxRunBytes {
-			return fileError("la ejecución ya tiene el máximo de archivos (20) o de espacio (100 MiB)")
+			return fileError("la ejecución ya tiene el máximo de archivos (20) o de espacio (100 MiB)") // idioma: no (lo recibe la máquina que corre la tarea)
 		}
 		row, err := q.PutTaskFile(ctx, store.PutTaskFileParams{RunID: run.ID, Path: name, Size: n, Sha256: hex.EncodeToString(sum.Sum(nil))})
 		if err != nil {
@@ -203,7 +203,7 @@ func (s *Runs) OpenFile(ctx context.Context, p store.Project, run store.TaskRun,
 	}
 	f, err := os.Open(filepath.Join(s.runDir(p.ID, run.ID), row.ID.String()))
 	if errors.Is(err, fs.ErrNotExist) {
-		slog.WarnContext(ctx, "tareas: falta en disco un archivo de una ejecución", "ejecución", run.ID, "archivo", row.ID)
+		slog.WarnContext(ctx, "tareas: falta en disco un archivo de una ejecución", "ejecución", run.ID, "archivo", row.ID) // idioma: no (registro)
 		return nil, row, noRun()
 	}
 	return f, row, err

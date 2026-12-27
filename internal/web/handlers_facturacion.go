@@ -1,15 +1,15 @@
 package web
 
 import (
-	"fmt"
 	"net/http"
 	"strconv"
 	"strings"
 
 	"jighub/internal/accounts"
-	"jighub/internal/billing"
+	"jighub/internal/idioma"
 	"jighub/internal/quota"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 	"jighub/internal/web/vistas/vcuentas"
 )
@@ -36,10 +36,10 @@ func init() {
 }
 
 var billingAuditLabels = map[string]string{
-	"billing.plan.changed": "Cambió de plan", "billing.cancelled": "Canceló la suscripción", "billing.resumed": "Mantuvo la suscripción",
-	"billing.payment_method.set": "Eligió el método de pago de prueba", "billing.invoice.issued": "Se emitió una factura de prueba",
-	"billing.renewed": "Se cerró un periodo de la suscripción", "quota.override.set": "Fijó un límite a mano", "quota.override.cleared": "Quitó un límite fijado a mano",
-	"quota.exceeded": "Cuota del plan agotada",
+	"billing.plan.changed": textos.ComunidadPortalFacturacionAuditPlan.En(idioma.ES), "billing.cancelled": textos.ComunidadPortalFacturacionAuditCancelada.En(idioma.ES), "billing.resumed": textos.ComunidadPortalFacturacionAuditMantenida.En(idioma.ES),
+	"billing.payment_method.set": textos.ComunidadPortalFacturacionAuditMetodo.En(idioma.ES), "billing.invoice.issued": textos.ComunidadPortalFacturacionAuditFactura.En(idioma.ES),
+	"billing.renewed": textos.ComunidadPortalFacturacionAuditPeriodo.En(idioma.ES), "quota.override.set": textos.ComunidadPortalFacturacionAuditLimite.En(idioma.ES), "quota.override.cleared": textos.ComunidadPortalFacturacionAuditLimiteQuitado.En(idioma.ES),
+	"quota.exceeded": textos.ComunidadPortalFacturacionAuditCuota.En(idioma.ES),
 }
 
 func (s *Server) billingBack(org store.Organization) string {
@@ -54,13 +54,13 @@ func (s *Server) billingView(w http.ResponseWriter, r *http.Request, u store.Use
 	ov, err := s.billing.View(r.Context(), c, org)
 	if err != nil {
 		if accounts.KindOf(err) == accounts.KindForbidden {
-			s.fail(w, r, http.StatusForbidden, "El plan lo ven los mantenedores y dueños", "Pide a un dueño de la organización que te dé el rol de mantenedor.")
+			s.fail(w, r, http.StatusForbidden, textos.ComunidadPortalFacturacionLoVen.T(r.Context()), textos.ComunidadPortalFacturacionPideRol.T(r.Context()))
 			return
 		}
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer el plan", err.Error())
+		s.fail(w, r, http.StatusInternalServerError, textos.ComunidadPortalFacturacionNoPlan.T(r.Context()), idioma.Mensaje(r.Context(), err))
 		return
 	}
-	vm := vcuentas.BillingVM{OrgVM: s.orgBase(w, r, u, c, org, role, "facturacion", "Plan y facturación"), Ov: ov, Admin: c.Actor.Admin && ov.Enabled, LimitOf: s.quota.LimitOf}
+	vm := vcuentas.BillingVM{OrgVM: s.orgBase(w, r, u, c, org, role, "facturacion", textos.ComunidadPortalFacturacionTitulo.T(r.Context())), Ov: ov, Admin: c.Actor.Admin && ov.Enabled, LimitOf: s.quota.LimitOf}
 	vm.CanBilling = true
 	vm.Fill()
 	s.render(w, r, http.StatusOK, vcuentas.BillingPage(vm))
@@ -85,27 +85,27 @@ func (s *Server) billingPlan(w http.ResponseWriter, r *http.Request, u store.Use
 		}
 		plan, _ := s.q.GetPlan(r.Context(), key)
 		if inv == nil {
-			return fmt.Sprintf("Empezó la prueba gratis del plan %s (%d días). %s", plan.Name, plan.TrialDays, billing.TestModeNotice), nil
+			return textos.ComunidadPortalFacturacionPrueba.T(r.Context(), plan.Name, int(plan.TrialDays), textos.CuentasDatosModoPrueba.T(r.Context())), nil
 		}
-		return fmt.Sprintf("Ahora estás en el plan %s. Factura %s emitida. %s", plan.Name, inv.Number, billing.TestModeNotice), nil
+		return textos.ComunidadPortalFacturacionCambiado.T(r.Context(), plan.Name, inv.Number, textos.CuentasDatosModoPrueba.T(r.Context())), nil
 	})
 }
 
 func (s *Server) billingCancel(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
 	s.billingDo(w, r, c, func(org store.Organization) (string, error) {
-		return "Suscripción cancelada: el plan sigue hasta el final del periodo y después pasas a Gratis.", s.billing.Cancel(r.Context(), c, org)
+		return textos.ComunidadPortalFacturacionCancelada.T(r.Context()), s.billing.Cancel(r.Context(), c, org)
 	})
 }
 
 func (s *Server) billingResume(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
 	s.billingDo(w, r, c, func(org store.Organization) (string, error) {
-		return "La suscripción sigue: se renovará al final del periodo.", s.billing.Resume(r.Context(), c, org)
+		return textos.ComunidadPortalFacturacionSigue.T(r.Context()), s.billing.Resume(r.Context(), c, org)
 	})
 }
 
 func (s *Server) billingMethod(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
 	s.billingDo(w, r, c, func(org store.Organization) (string, error) {
-		return "Método de pago de prueba guardado.", s.billing.SetPaymentMethod(r.Context(), c, org, formVal(r, "metodo"))
+		return textos.ComunidadPortalFacturacionMetodoGuardado.T(r.Context()), s.billing.SetPaymentMethod(r.Context(), c, org, formVal(r, "metodo"))
 	})
 }
 
@@ -119,11 +119,11 @@ func (s *Server) invoiceOf(w http.ResponseWriter, r *http.Request, c accounts.Ca
 		if k := accounts.KindOf(err); k == accounts.KindNotFound || k == accounts.KindForbidden {
 			s.notFound(w, r)
 		} else {
-			s.fail(w, r, http.StatusInternalServerError, "No pudimos leer la factura", err.Error())
+			s.fail(w, r, http.StatusInternalServerError, textos.ComunidadPortalFacturacionNoFactura.T(r.Context()), idioma.Mensaje(r.Context(), err))
 		}
 		return vcuentas.InvoiceVM{}, false
 	}
-	return newInvoiceVM(org, role, inv, s.billing.Provider().Name()), true
+	return newInvoiceVM(r.Context(), org, role, inv, s.billing.Provider().Name()), true
 }
 
 func (s *Server) billingInvoice(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
@@ -132,8 +132,8 @@ func (s *Server) billingInvoice(w http.ResponseWriter, r *http.Request, u store.
 		return
 	}
 	org := vm.Org
-	vm.Page = s.pageFor(w, r, u, "Factura "+vm.Number+" · "+org.Name, "orgs", vbase.Crumb{Label: "Organizaciones", Href: "/orgs"}, vbase.Crumb{Label: org.Name, Href: "/orgs/" + org.Slug},
-		vbase.Crumb{Label: "Plan y facturación", Href: s.billingBack(org)}, vbase.Crumb{Label: vm.Number})
+	vm.Page = s.pageFor(w, r, u, textos.ComunidadPortalFacturacionFacturaTitulo.T(r.Context(), vm.Number, org.Name), "orgs", vbase.Crumb{Label: textos.ComunOrganizaciones.T(r.Context()), Href: "/orgs"}, vbase.Crumb{Label: org.Name, Href: "/orgs/" + org.Slug},
+		vbase.Crumb{Label: textos.ComunidadPortalFacturacionTitulo.T(r.Context()), Href: s.billingBack(org)}, vbase.Crumb{Label: vm.Number})
 	s.render(w, r, http.StatusOK, vcuentas.InvoicePage(vm))
 }
 
@@ -158,7 +158,7 @@ func (s *Server) adminSetPlan(w http.ResponseWriter, r *http.Request, u store.Us
 		return
 	}
 	plan, err := s.billing.AdminSetPlan(r.Context(), c, org, formVal(r, "plan"))
-	s.finish(w, r, "/admin/organizaciones/"+org.Slug, err, org.Name+" está ahora en el plan "+plan.Name+".")
+	s.finish(w, r, "/admin/organizaciones/"+org.Slug, err, textos.ComunidadPortalFacturacionEnPlan.T(r.Context(), org.Name, plan.Name))
 }
 
 // ---- límites a mano (solo el administrador de la instalación) ----
@@ -174,24 +174,24 @@ func (s *Server) limitsView(w http.ResponseWriter, r *http.Request, u store.User
 	}
 	ov, err := s.billing.View(r.Context(), c, org)
 	if err != nil {
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer el plan", err.Error())
+		s.fail(w, r, http.StatusInternalServerError, textos.ComunidadPortalFacturacionNoPlan.T(r.Context()), idioma.Mensaje(r.Context(), err))
 		return
 	}
 	ovs, err := s.billing.Overrides(r.Context(), c, org)
 	if err != nil {
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer los límites", err.Error())
+		s.fail(w, r, http.StatusInternalServerError, textos.ComunidadPortalFacturacionNoLimites.T(r.Context()), idioma.Mensaje(r.Context(), err))
 		return
 	}
-	vm := vcuentas.LimitsVM{OrgVM: s.orgBase(w, r, u, c, org, role, "facturacion", "Límites a mano"), Plan: ov.Summary.Plan.Name}
+	vm := vcuentas.LimitsVM{OrgVM: s.orgBase(w, r, u, c, org, role, "facturacion", textos.ComunidadPortalFacturacionLimitesMano.T(r.Context())), Plan: ov.Summary.Plan.Name}
 	vm.CanBilling = true
 	manual := map[quota.Resource]store.OrgQuotaOverride{}
 	for _, o := range ovs {
 		manual[quota.Resource(o.Resource)] = o
 	}
 	for _, ln := range ov.Summary.Lines {
-		row := vcuentas.QuotaLimitRow{Key: string(ln.Resource), Label: vcuentas.Capital(ln.Resource.Label()), Unit: ln.Resource.Unit(), Effective: vcuentas.LimitText(ln.Limit, ln.Resource)}
+		row := vcuentas.QuotaLimitRow{Key: string(ln.Resource), Label: vcuentas.Capital(ln.Resource.LabelIn(r.Context())), Unit: ln.Resource.UnitIn(r.Context()), Effective: vcuentas.LimitTextIn(r.Context(), ln.Limit, ln.Resource)}
 		if pl := s.quota.LimitOf(ov.Summary.Plan, ln.Resource); true {
-			row.PlanText = vcuentas.LimitText(pl, ln.Resource)
+			row.PlanText = vcuentas.LimitTextIn(r.Context(), pl, ln.Resource)
 		}
 		if o, set := manual[ln.Resource]; set {
 			row.Manual, row.Note = true, o.Note
@@ -219,13 +219,13 @@ func (s *Server) limitsSet(w http.ResponseWriter, r *http.Request, u store.User,
 	if r.PostFormValue("ilimitado") == "" {
 		n, err := strconv.Atoi(strings.TrimSpace(r.PostFormValue("valor")))
 		if err != nil || n < 0 {
-			s.finish(w, r, back, &accounts.Error{Kind: accounts.KindInvalid, Msg: "Escribe un número entero de 0 en adelante, o marca «Ilimitado»."}, "")
+			s.finish(w, r, back, &accounts.Error{Kind: accounts.KindInvalid, Msg: textos.ComunidadPortalFacturacionNumero.T(r.Context())}, "")
 			return
 		}
 		value = &n
 	}
 	err := s.billing.SetOverride(r.Context(), c, org, quota.Resource(formVal(r, "recurso")), value, formVal(r, "nota"))
-	s.finish(w, r, back, err, "Límite fijado a mano.")
+	s.finish(w, r, back, err, textos.ComunidadPortalFacturacionFijado.T(r.Context()))
 }
 
 func (s *Server) limitsClear(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
@@ -238,5 +238,5 @@ func (s *Server) limitsClear(w http.ResponseWriter, r *http.Request, u store.Use
 		return
 	}
 	err := s.billing.ClearOverride(r.Context(), c, org, quota.Resource(formVal(r, "recurso")))
-	s.finish(w, r, s.billingBack(org)+"/limites", err, "Volvió a valer el límite del plan.")
+	s.finish(w, r, s.billingBack(org)+"/limites", err, textos.ComunidadPortalFacturacionVuelve.T(r.Context()))
 }

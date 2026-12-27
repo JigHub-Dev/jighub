@@ -13,6 +13,7 @@ import (
 	"jighub/internal/conv"
 	"jighub/internal/rls"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // holdProposal deja en la cola, si toca, la propuesta que pide in, ya comprobada: devuelve entonces un *conv.HeldError (o
@@ -65,7 +66,7 @@ func (s *Service) ApproveHeld(ctx context.Context, p store.Project, h conv.Held,
 	if x := hp.Source; x != nil {
 		src, err := s.q.GetProjectByID(rls.WithOrg(ctx, x.Org), x.Project)
 		if err != nil {
-			return Proposal{}, fail("El derivado del que salía esta propuesta ya no está: solo puedes rechazarla.")
+			return Proposal{}, diTexto(textos.RevisionPropuestasDerivadoYaNoEsta)
 		}
 		in.Source = &SourceInput{Project: src, Trunk: x.Trunk, From: x.From, To: x.To, Consent: x.Consent}
 	}

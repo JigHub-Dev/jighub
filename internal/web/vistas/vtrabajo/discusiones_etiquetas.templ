@@ -1,6 +1,7 @@
 package vtrabajo
 
 import (
+	"jighub/internal/textos"
 	"jighub/internal/web/ui"
 	"jighub/internal/web/vistas/vbase"
 )
@@ -14,15 +15,15 @@ templ discussionLabels(vm vbase.DiscussionVM) {
 	if len(vm.Labels) > 0 || vm.CanLabel {
 		<div class="disc-etqs" id="etiquetas">
 			if len(vm.Labels) > 0 {
-				<ul class="etqs" role="list" aria-label="Etiquetas">
+				<ul class="etqs" role="list" aria-label={ textos.ComunEtiquetas.T(ctx) }>
 					for _, l := range vm.Labels {
-						<li><a class="etq-enlace" href={ templ.SafeURL(discLabelHref(vm.Ref, l.Name)) } title={ "Ver las discusiones con «" + l.Name + "»" }>@ui.LabelChip(vbase.LabelProps(l))</a></li>
+						<li><a class="etq-enlace" href={ templ.SafeURL(discLabelHref(vm.Ref, l.Name)) } title={ textos.IssuesDDiscVerConEtiqueta.T(ctx, l.Name) }>@ui.LabelChip(vbase.LabelProps(l))</a></li>
 					}
 				</ul>
 			}
 			if vm.CanLabel {
 				<details class="editor">
-					<summary class="btn btn-fantasma btn-pequeno">@ui.Icon("tag")<span>Cambiar etiquetas</span></summary>
+					<summary class="btn btn-fantasma btn-pequeno">@ui.Icon("tag")<span>{ textos.IssuesDDiscCambiarEtqs.T(ctx) }</span></summary>
 					<div class="disc-etqs-panel">
 						if len(vm.Labels) > 0 {
 							<ul class="etq-lista" role="list">
@@ -32,7 +33,7 @@ templ discussionLabels(vm vbase.DiscussionVM) {
 										<form method="post" action={ templ.SafeURL(vm.Base + "/etiquetas") }>
 											<input type="hidden" name="accion" value="quitar"/>
 											<input type="hidden" name="etiqueta" value={ l.ID.String() }/>
-											<button class="boton-icono" type="submit" aria-label={ "Quitar la etiqueta " + l.Name }>@ui.Icon("x")</button>
+											<button class="boton-icono" type="submit" aria-label={ textos.IssuesDDiscQuitarEtiqueta.T(ctx, l.Name) }>@ui.Icon("x")</button>
 										</form>
 									</li>
 								}
@@ -40,18 +41,18 @@ templ discussionLabels(vm vbase.DiscussionVM) {
 						}
 						if len(vm.Available) > 0 {
 							<form class="etq-poner" method="post" action={ templ.SafeURL(vm.Base + "/etiquetas") }>
-								<label class="sr" for="disc-etq">Etiqueta a poner</label>
+								<label class="sr" for="disc-etq">{ textos.IssuesDDiscEtiquetaPoner.T(ctx) }</label>
 								<select class="entrada" id="disc-etq" name="etiqueta">
 									for _, l := range vm.Available {
 										<option value={ l.ID.String() }>{ l.Name }</option>
 									}
 								</select>
-								<button class="btn btn-secundario btn-pequeno" type="submit">Poner</button>
+								<button class="btn btn-secundario btn-pequeno" type="submit">{ textos.IssuesDDiscPoner.T(ctx) }</button>
 							</form>
 						} else if len(vm.Labels) == 0 {
-							<p class="mut">El proyecto no tiene etiquetas.</p>
+							<p class="mut">{ textos.IssuesDDiscSinEtiquetas.T(ctx) }</p>
 						}
-						<p><a href={ templ.SafeURL(vm.Ref.Base() + "/etiquetas") }>Administrar las etiquetas</a></p>
+						<p><a href={ templ.SafeURL(vm.Ref.Base() + "/etiquetas") }>{ textos.IssuesDDiscAdminEtiquetas.T(ctx) }</a></p>
 					</div>
 				</details>
 			}
@@ -62,9 +63,9 @@ templ discussionLabels(vm vbase.DiscussionVM) {
 // discussionRowLabels son las etiquetas de una discusión en la lista: cada una filtra por ella.
 templ discussionRowLabels(vm DiscussionsVM, d DiscRow) {
 	if len(d.Labels) > 0 {
-		<ul class="etqs disc-etqs-fila" role="list" aria-label="Etiquetas">
+		<ul class="etqs disc-etqs-fila" role="list" aria-label={ textos.ComunEtiquetas.T(ctx) }>
 			for _, l := range d.Labels {
-				<li><a class="etq-enlace" href={ templ.SafeURL(discHref(vm.withLabel(l.Name), vm.Active, vm.State, vm.Sort)) } title={ "Ver las discusiones con «" + l.Name + "»" }>@ui.LabelChip(vbase.LabelProps(l))</a></li>
+				<li><a class="etq-enlace" href={ templ.SafeURL(discHref(vm.withLabel(l.Name), vm.Active, vm.State, vm.Sort)) } title={ textos.IssuesDDiscVerConEtiqueta.T(ctx, l.Name) }>@ui.LabelChip(vbase.LabelProps(l))</a></li>
 			}
 		</ul>
 	}
@@ -73,14 +74,14 @@ templ discussionRowLabels(vm DiscussionsVM, d DiscRow) {
 // discussionLabelFilter es el menú «Etiqueta» de la lista y, con una elegida, cómo quitarla.
 templ discussionLabelFilter(vm DiscussionsVM) {
 	if vm.Label != "" {
-		<a class="disc-cat disc-etq-activa" aria-current="true" href={ templ.SafeURL(discHref(vm.withLabel(""), vm.Active, vm.State, vm.Sort)) } aria-label={ "Quitar el filtro por la etiqueta " + vm.Label }>
-			<span>{ "Etiqueta: " + vm.Label }</span>
+		<a class="disc-cat disc-etq-activa" aria-current="true" href={ templ.SafeURL(discHref(vm.withLabel(""), vm.Active, vm.State, vm.Sort)) } aria-label={ textos.IssuesDDiscQuitarFiltroEtq.T(ctx, vm.Label) }>
+			<span>{ textos.IssuesDDiscEtiquetaCon.T(ctx, vm.Label) }</span>
 			@ui.Icon("x")
 		</a>
 	}
 	if len(vm.AllLabels) > 0 {
 		<details class="iss-menu">
-			<summary class="disc-cat">@ui.Icon("tag")<span>Etiqueta</span></summary>
+			<summary class="disc-cat">@ui.Icon("tag")<span>{ textos.IssuesDDiscEtiqueta.T(ctx) }</span></summary>
 			<div class="iss-menu-panel iss-menu-chico">
 				<ul role="list">
 					for _, l := range vm.AllLabels {

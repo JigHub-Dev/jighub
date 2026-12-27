@@ -109,7 +109,7 @@ func TestSePaginaConCursor(t *testing.T) {
 }
 
 func TestBinarioCorta(t *testing.T) {
-	src := falso{map[uint64]jigd.FileDiff{1: born(2), 2: {Path: "a", Op: "modify", Note: "archivo binario"}, 3: mod("@@ -1 +1 @@\n-a\n+b\n")}}
+	src := falso{map[uint64]jigd.FileDiff{1: born(2), 2: {Path: "a", Op: "modify", Note: "x", NoteCode: jigd.NoteBinary}, 3: mod("@@ -1 +1 @@\n-a\n+b\n")}}
 	r := walk(t, src, 3, 1, 1)
 	if r.Stop != histlineas.StopUnreadable || r.StopTx != 2 || len(r.Steps) != 1 {
 		t.Errorf("%s @%d %v", r.Stop, r.StopTx, txs(r))
@@ -117,7 +117,7 @@ func TestBinarioCorta(t *testing.T) {
 }
 
 func TestSoloElPermisoSeSalta(t *testing.T) {
-	src := falso{map[uint64]jigd.FileDiff{1: born(1), 2: {Path: "a", Op: "modify", Note: "sin diferencias de contenido (solo cambió el permiso de ejecución)"}}}
+	src := falso{map[uint64]jigd.FileDiff{1: born(1), 2: {Path: "a", Op: "modify", Note: "x", NoteCode: jigd.NoteModeOnly}}}
 	if r := walk(t, src, 2, 1, 1); !slices.Equal(txs(r), []uint64{1}) || r.Stop != histlineas.StopBorn {
 		t.Errorf("%v %s", txs(r), r.Stop)
 	}

@@ -26,7 +26,7 @@ func (s *Server) wireRestacks() {
 
 // RunRestack es el trabajo de la cola (jobs.Restacker).
 func (s *Server) RunRestack(ctx context.Context, a jobs.RestackArgs, last bool) error {
-	p, err := s.q.GetProjectByID(rls.Maintenance(ctx, "cadenas al día: el proyecto de la propuesta"), a.ProjectID)
+	p, err := s.q.GetProjectByID(rls.Maintenance(ctx, "cadenas al día: el proyecto de la propuesta"), a.ProjectID) // idioma: no (registro)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil
 	}

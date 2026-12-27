@@ -2,7 +2,7 @@ package vcodigo
 
 import (
 	"strconv"
-	"jighub/internal/web/vistas/vbase"
+	"jighub/internal/textos"
 )
 
 // lineQuote es el trozo de archivo que se pinta bajo un enlace a líneas (code_lineas.go). No usa las clases de la vista de
@@ -11,9 +11,9 @@ templ LineQuote(vm LineQuoteVM) {
 	<figure class="cita-codigo">
 		<figcaption class="cita-cab">
 			<a href={ templ.SafeURL(vm.Href) }>{ vm.Name } · { vm.Path }</a>
-			<span>{ vm.Span() } en { vm.Ref }</span>
+			<span>{ textos.CodigoVerTramoEnRef.T(ctx, vm.SpanIn(ctx), vm.Ref) }</span>
 		</figcaption>
-		<div class="cita-cuerpo" tabindex="0" role="region" aria-label={ vm.Path + ", " + vm.Span() }>
+		<div class="cita-cuerpo" tabindex="0" role="region" aria-label={ vm.Path + ", " + vm.SpanIn(ctx) }>
 			for _, row := range vm.Rows {
 				<div class="cita-f"><span class="cita-n">{ strconv.Itoa(row.N) }</span><span class="l">
 					@templ.Raw(row.HTML)
@@ -21,7 +21,7 @@ templ LineQuote(vm LineQuoteVM) {
 			}
 		</div>
 		if vm.More > 0 {
-			<a class="cita-mas" href={ templ.SafeURL(vm.Href) }>{ vbase.Plural(vm.More, "línea más", "líneas más") } en el archivo</a>
+			<a class="cita-mas" href={ templ.SafeURL(vm.Href) }>{ textos.CodigoVerMasEnArchivo.T(ctx, vm.More) }</a>
 		}
 	</figure>
 }

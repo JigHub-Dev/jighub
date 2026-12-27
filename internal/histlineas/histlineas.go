@@ -6,7 +6,6 @@ package histlineas
 
 import (
 	"context"
-	"errors"
 	"slices"
 	"strconv"
 	"strings"
@@ -15,7 +14,9 @@ import (
 	"unicode/utf8"
 
 	"jighub/internal/claves"
+	"jighub/internal/idioma"
 	"jighub/internal/jigd"
+	"jighub/internal/textos"
 	"jighub/internal/tope"
 )
 
@@ -110,24 +111,27 @@ type Result struct {
 	Next   *Point
 }
 
-// Why es la frase de Stop.
-func (r Result) Why() string {
+// Why es la frase de Stop en español; la web usa WhyCtx.
+func (r Result) Why() string { return r.WhyCtx(idioma.Con(context.Background(), string(idioma.ES))) }
+
+// WhyCtx es la frase de Stop en el idioma de ctx.
+func (r Result) WhyCtx(ctx context.Context) string {
 	switch r.Stop {
 	case StopBorn:
-		return "Aquí se escribieron estas líneas: antes no estaban."
+		return textos.CodigoVerTramoNacio.T(ctx)
 	case StopStart:
-		return "No hay cambios anteriores de este archivo."
+		return textos.CodigoVerTramoPrincipio.T(ctx)
 	case StopMore:
-		return "Quedan cambios anteriores por mirar."
+		return textos.CodigoVerTramoQuedan.T(ctx)
 	case StopUnreadable:
-		return "El diff de @" + strconv.FormatUint(r.StopTx, 10) + " no se puede leer (binario, enlace o demasiado grande): no se puede seguir más atrás."
+		return textos.CodigoVerTramoIlegible.T(ctx, r.StopTx)
 	case StopWide:
-		return "En @" + strconv.FormatUint(r.StopTx, 10) + " el tramo pasa a ser de más de " + strconv.Itoa(MaxLines) + " líneas: no se sigue más atrás. Elige menos líneas."
+		return textos.CodigoVerTramoAncho.T(ctx, r.StopTx, MaxLines)
 	}
 	return ""
 }
 
-var errSpan = errors.New("el tramo se escribe como 10 o 10-30")
+var errSpan = idioma.NuevoError(textos.CodigoVerTramoMalEscrito)
 
 // ParseSpan lee `12` o `12-30`, en cualquier orden. No mira MaxLines: lo hace quien sabe cuántas líneas tiene el archivo.
 func ParseSpan(s string) (from, to int, err error) {
@@ -201,7 +205,7 @@ func Walk(ctx context.Context, src Source, project string, at Point) (Result, er
 				case f.Op == "rename" && f.OldPath != "" && f.Added == 0 && f.Removed == 0 && f.Note == "" && !f.Binary:
 					// Solo cambió de nombre: el tramo es el mismo, con la ruta de antes.
 					path, upTo, renamed = f.OldPath, rec.Tx-1, true
-				case strings.HasPrefix(f.Note, "sin diferencias"): // solo cambió el permiso de ejecución
+				case f.SameContent(): // solo cambió el permiso de ejecución
 					continue
 				default:
 					return stop(StopUnreadable, rec.Tx)

@@ -88,7 +88,7 @@ LEFT JOIN conv_comments c ON c.id = r.comment_id
 WHERE r.target_project_id = $1 AND r.target_kind = $2 AND r.target_key = $3 AND (c.id IS NULL OR (c.deleted_at IS NULL AND c.pending_by IS NULL))
   AND NOT EXISTS (SELECT 1 FROM conv_moderation h WHERE h.comment_id = r.comment_id AND h.kind = 'hidden')
   AND NOT (r.source_kind = 'discussion' AND EXISTS (SELECT 1 FROM discussions d WHERE d.project_id = r.project_id AND d.number::text = r.source_key AND d.hidden))
-  AND jighub_asunto_abierto(r.project_id, r.source_kind) -- lo de una sección apagada no cita
+  AND NOT ((p.issues_off AND r.source_kind = 'issue') OR (p.wiki_off AND r.source_kind = 'wiki') OR (NOT p.discussions_on AND r.source_kind = 'discussion')) -- lo de una sección apagada no cita
 ORDER BY r.created_at, r.id;
 
 -- name: ListRefSourceProjects :many
@@ -125,7 +125,9 @@ SELECT n.id, n.recipient_user_id, n.recipient_agent, n.project_id, n.kind, n.sub
        n.created_at, n.read_at, n.snoozed_until, n.saved_at, n.request_id, n.mail_pending,
        p.slug AS project_slug, p.name AS project_name, o.slug AS org_slug
 FROM conv_notices n JOIN projects p ON p.id = n.project_id JOIN organizations o ON o.id = p.org_id
-WHERE n.recipient_user_id = $1 AND jighub_asunto_abierto(n.project_id, n.subject_kind)
+WHERE n.recipient_user_id = $1
+  -- La condición de jighub_asunto_abierto sobre el proyecto ya unido: llamada, correría una vez por aviso.
+  AND NOT ((p.issues_off AND n.subject_kind = 'issue') OR (p.wiki_off AND n.subject_kind = 'wiki') OR (NOT p.discussions_on AND n.subject_kind = 'discussion'))
 ORDER BY (n.read_at IS NULL) DESC, n.created_at DESC LIMIT $2;
 
 -- name: MarkNoticesRead :exec

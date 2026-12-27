@@ -7,17 +7,19 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"jighub/internal/conv"
+	"jighub/internal/idioma"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // Por qué quien abrió un issue no puede reabrirlo o reescribirlo (D36).
 var (
-	ErrNotAuthor    = errors.New("solo quien abrió el issue o quien mantiene el proyecto puede cambiarlo")
-	ErrAuthorEdit   = errors.New("el issue está bloqueado: puedes borrar tus comentarios, pero no editarlos")
-	ErrAuthorLocked = errors.New("el issue está bloqueado: solo quien mantiene el proyecto puede reabrirlo o cambiar su título y descripción")
-	ErrAuthorClosed = errors.New("el issue lo cerró otra persona: solo quien mantiene el proyecto puede reabrirlo o cambiar su título y descripción")
-	ErrAuthorReason = errors.New("para reabrir un issue que cerró un cambio, escribe en un comentario qué sigue fallando")
-	ErrAuthorMoved  = errors.New("el issue se transfirió a otro proyecto: aquí solo lo cambia quien mantiene el proyecto")
+	ErrNotAuthor    = idioma.NuevoError(textos.IssuesEAutorSolo)
+	ErrAuthorEdit   = idioma.NuevoError(textos.IssuesEAutorEditar)
+	ErrAuthorLocked = idioma.NuevoError(textos.IssuesEAutorBloqueado)
+	ErrAuthorClosed = idioma.NuevoError(textos.IssuesEAutorCerrado)
+	ErrAuthorReason = idioma.NuevoError(textos.IssuesEAutorMotivo)
+	ErrAuthorMoved  = idioma.NuevoError(textos.IssuesEAutorMovido)
 )
 
 // Rights dice si se puede reescribir un issue (título y descripción), reabrirlo y editar en él los comentarios propios: nil es

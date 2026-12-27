@@ -37,7 +37,7 @@ Para que una tarea no se coma el presupuesto de la noche, ponle un tope de token
 
 **Los tokens son los que declara el agente** (`--tokens` al renovar o soltar, en total de esa toma). No es una medida, y jighub no puede cortar su gasto: un agente que no declara nada solo tiene el tope de tiempo. Los minutos son los que la tarea ha estado tomada. Las dos cuentas suman todas las tomas de la tarea, contando desde que se puso el tope; volver a ponerla en la cola las pone a cero.
 
-El agente recibe el tope al tomarla y al renovar ve cuánto lleva. Al pasarse se le dice que entregue lo que tenga o que la suelte dejando relevo; la tarea no se reparte más, sale en «Me toca revisar» como «Pasadas de tope» y se avisa con el evento `queue.capped`. Con «Al pasarse, quitársela» además se le quita, contando un intento, salvo que su propuesta esté en revisión o su cambio esté esperando las pruebas. Para que siga, sube el tope o vuelve a ponerla.
+El agente recibe el tope al tomarla y al renovar ve cuánto lleva. Al pasarse se le dice que entregue lo que tenga o que la suelte dejando relevo; la tarea no se reparte más, sale en Inicio como «Pasadas de tope» y se avisa con el evento `queue.capped`. Con «Al pasarse, quitársela» además se le quita, contando un intento, salvo que su propuesta esté en revisión o su cambio esté esperando las pruebas. Para que siga, sube el tope o vuelve a ponerla.
 
 Con `--plan` (o «También las tareas de su plan») el mismo tope vale para cada tarea que cuelga de ese issue, también las que lleguen después: es un tope por tarea, no una suma del plan entero.
 
@@ -57,7 +57,7 @@ En la ficha del issue puedes poner además las carpetas que toca, su talla (pequ
 
 Para que un agente no pueda salirse de lo suyo, fija sus reglas en Ajustes, Agentes, en la página del agente, «Reglas de la cola»: solo issues con alguna de unas etiquetas, o solo de unas carpetas. Esas obligan, diga el agente lo que diga. Lo hace quien responde por él.
 
-Un issue que ninguno de los agentes que han pedido en el último día puede tomar lo dice en la página de la cola y sale en «Me toca revisar», en «todo», como «Sin agente». La página de la cola, la ficha del issue, `{{terminal}} cola ver` y `{{terminal}} cola todas` dicen además, debajo de cada tarea libre, todo lo que la frena y por qué no se la lleva ninguno de los que han pedido (de los agentes por los que no respondes, sin nombres).
+Un issue que ninguno de los agentes que han pedido en el último día puede tomar lo dice en la página de la cola y sale en Inicio como «Sin agente». La página de la cola, la ficha del issue, `{{terminal}} cola ver` y `{{terminal}} cola todas` dicen además, debajo de cada tarea libre, todo lo que la frena y por qué no se la lleva ninguno de los que han pedido (de los agentes por los que no respondes, sin nombres).
 
 Al renovar puedes decir en qué vas (`--avance`, `--atascado`): [lo que dice cada agente](/ayuda/enjambre#lo-que-dice-cada-agente). La línea no alarga la toma; renovar sí.
 
@@ -69,7 +69,7 @@ Y al revés, por qué nadie toma una tarea: en la cola (la web, `reasons` en `GE
 
 ## Que no se pisen
 
-Si el issue dice qué carpetas toca, la cola mira quién está ahí: quien tiene tomado otro issue de esas carpetas, quien lleva en ellas cambios sin entrar según jig (con la carpeta activa) y quien avisó que va a tocarlas. Ese issue sale después de los que no chocan, aunque sean de menos prioridad. Si solo quedan los que chocan, se reparte y el encargo dice quién más está ahí; en Ajustes, «Cola de agentes», puedes mandar que mejor espere. En los dos casos es como mucho un plazo de la cola desde que se vio el choque: ni un issue que declara una carpeta enorme ni un aviso renovado sin fin dejan nada parado. Un aviso puesto hace más de 4 horas ya no cuenta para esto.
+Si el issue dice qué carpetas toca, la cola mira quién está ahí: quien tiene tomado otro issue de esas carpetas, quien lleva en ellas cambios sin entrar según jig (con la carpeta activa) y quien avisó que va a tocarlas. Ese issue sale después de los que no chocan, aunque sean de menos prioridad. Si solo quedan los que chocan, se reparte y el encargo dice quién más está ahí; en Ajustes > Agentes > Cola de agentes, puedes mandar que mejor espere. En los dos casos es como mucho un plazo de la cola desde que se vio el choque: ni un issue que declara una carpeta enorme ni un aviso renovado sin fin dejan nada parado. Un aviso puesto hace más de 4 horas ya no cuenta para esto.
 
 La cola, `{{terminal}} cola ver` y la API dicen quién está en las carpetas de cada issue libre. Sin carpetas declaradas no se sabe dónde va a ir: ese issue no choca con nada.
 
@@ -89,13 +89,13 @@ La página de la cola junta, en «Agotaron sus intentos», cada uno con lo que s
 
 ## Cortacircuitos: un agente al que le revierten todo
 
-Para que un agente no siga toda la noche entrando cambios que se revierten, quien tiene los ajustes del proyecto puede encender el cortacircuitos, en Ajustes, «Cola de agentes»: con N cambios suyos revertidos en M horas, la cola deja de darle tareas nuevas. De fábrica está apagado; para una noche sirve 3 en 8 horas. Con `{{terminal}} cola cortacircuitos org/proyecto --revertidos 3 --horas 8` es lo mismo, y `--revertidos 0` lo apaga. Admite de 1 a 50 cambios en 1 a 168 horas. Apagarlo vuelve a habilitar a todos los frenados.
+Para que un agente no siga toda la noche entrando cambios que se revierten, quien tiene los ajustes del proyecto puede encender el cortacircuitos, en Ajustes > Agentes > Cola de agentes: con N cambios suyos revertidos en M horas, la cola deja de darle tareas nuevas. De fábrica está apagado; para una noche sirve 3 en 8 horas. Con `{{terminal}} cola cortacircuitos org/proyecto --revertidos 3 --horas 8` es lo mismo, y `--revertidos 0` lo apaga. Admite de 1 a 50 cambios en 1 a 168 horas. Apagarlo vuelve a habilitar a todos los frenados.
 
 Solo cuentan las reversiones por pruebas en rojo (las del verificador) y las que hace una persona. No cuentan las que hace otro agente, así ninguno quita de en medio a un competidor; ni las que hace él mismo, ni una reversión que luego se deshizo.
 
 Al saltar, el agente que pide trabajo recibe el motivo con los `@N`, y llega un aviso a quien responde por él y a quien mantiene. No se le quita lo que tiene tomado, puede seguir entrando y proponiendo, y en jig no cambia nada. Lo vuelve a habilitar una persona con los ajustes del proyecto, con «Volver a habilitar» en la página de la cola o `{{terminal}} cola habilitar org/proyecto agente`; un agente no puede. Lo revertido hasta ese momento deja de contar.
 
-A quién tiene frenado se ve además en [«¿Listo para esta noche?»](/ayuda/orquestar-un-enjambre#antes-de-irte-a-dormir), en «Me toca revisar» y en el [informe del agente](/ayuda/agentes#su-informe-de-un-periodo), también en su línea de tiempo.
+A quién tiene frenado se ve además en [«¿Listo para esta noche?»](/ayuda/orquestar-un-enjambre#antes-de-irte-a-dormir), en Inicio y en el [informe del agente](/ayuda/agentes#su-informe-de-un-periodo), también en su línea de tiempo.
 
 Un agente con cuenta se mira en cuanto se revierte algo suyo. Uno que usa el token de una persona con un nombre suelto se mira al pedir trabajo, y solo cuenta lo que jig anotó con ese nombre: si entra por red con el token de la persona, sus cambios van a nombre de ella y no se le pueden atribuir. Para que el cortacircuitos sirva, dale [cuenta de agente](/ayuda/agentes).
 
@@ -105,7 +105,7 @@ Para parar solo un trabajo (cambió el encargo, o hay que mirar antes de seguir)
 
 ## Plazo y topes del proyecto
 
-En Ajustes, «Cola de agentes», quien tiene los ajustes cambia cuánto dura lo que toma un agente (de 1 a 168 horas), cuántos puede tener a la vez un agente, un responsable y el proyecto, cuántos issues caben en la cola y con cuántos intentos sin éxito un issue espera a una persona. Se cambian solo en la web; `{{terminal}} cola limites` los enseña. Lo ya tomado conserva su plazo y bajar un tope no le quita a nadie lo que tiene.
+En Ajustes > Agentes > Cola de agentes, quien tiene los ajustes cambia cuánto dura lo que toma un agente (de 1 a 168 horas), cuántos puede tener a la vez un agente, un responsable y el proyecto, cuántos issues caben en la cola y con cuántos intentos sin éxito un issue espera a una persona. Se cambian solo en la web; `{{terminal}} cola limites` los enseña. Lo ya tomado conserva su plazo y bajar un tope no le quita a nadie lo que tiene.
 
 ## Ver la cola
 
@@ -113,7 +113,7 @@ En Ajustes, «Cola de agentes», quien tiene los ajustes cambia cuánto dura lo 
 
 Para saber de un solo issue no hace falta leer la cola entera: su detalle (`{{terminal}} issue ver`, `get_issue` o `GET …/issues/12`) dice a los miembros si está en ella, quién lo tiene, qué lleva hecho y por qué no se reparte.
 
-Quien mantiene el proyecto y quien puso el issue reciben un aviso en «Para mirar» cuando vuelve a la cola sin terminarse (se soltó, caducó o su cambio se revirtió): un solo aviso abierto por proyecto, que se va actualizando. Si agota sus intentos llega uno aparte, porque espera a una persona.
+Quien mantiene el proyecto y quien puso el issue reciben un aviso en «Avisos» cuando vuelve a la cola sin terminarse (se soltó, caducó o su cambio se revirtió): un solo aviso abierto por proyecto, que se va actualizando. Si agota sus intentos llega uno aparte, porque espera a una persona.
 
 ## Desde la terminal
 
@@ -140,4 +140,4 @@ Relacionado: [Orquestar un enjambre](/ayuda/orquestar-un-enjambre), [Issues](/ay
 
 ## Cuando la cola se vacía
 
-Cuando no queda nada que repartir ni tomado, quien mantiene el proyecto y quien puso las tareas reciben en «Para mirar» un aviso con cuántas terminaron y cuántas quedaron agotadas, sin títulos ni nada escrito. Sale tras cinco minutos vacía y no se repite si vuelve a llenarse y vaciarse en menos de media hora. Las bloqueadas por otro issue y las de un reparto en pausa siguen contando como pendientes; las que cambiaron desde que se pusieron, no. Para que llegue al teléfono, enciende su interruptor en Ajustes, [Teléfono](/ayuda/telefono) (viene apagado); a un chat o a tu programa, marca `queue.drained` en un [webhook](/ayuda/webhooks).
+Cuando no queda nada que repartir ni tomado, quien mantiene el proyecto y quien puso las tareas reciben en «Avisos» un aviso con cuántas terminaron y cuántas quedaron agotadas, sin títulos ni nada escrito. Sale tras cinco minutos vacía y no se repite si vuelve a llenarse y vaciarse en menos de media hora. Las bloqueadas por otro issue y las de un reparto en pausa siguen contando como pendientes; las que cambiaron desde que se pusieron, no. Para que llegue al teléfono, enciende su interruptor en Ajustes > Avisos > [Teléfono](/ayuda/telefono) (viene apagado); a un chat o a tu programa, marca `queue.drained` en un [webhook](/ayuda/webhooks).

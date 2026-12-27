@@ -206,7 +206,7 @@ func (p *peticion) correrClon(origen, destino string) error {
 			a := &avanceJig{w: p.err}
 			defer a.latir("bajando")()
 			cmd := exec.CommandContext(ctx, bin, args...)
-			cmd.Dir, cmd.Stderr = dir, a
+			cmd.Dir, cmd.Env, cmd.Stderr = dir, entornoJig(), a
 			return cmd.Output()
 		}
 	}

@@ -240,7 +240,7 @@ func TestSSEOtherProjectsDoNotLeak(t *testing.T) {
 
 func TestInboxSSEJoinsOwnProjectsAndNeedsLogin(t *testing.T) {
 	e := newSSEEnv(t)
-	f := e.abre(t, "/para-mirar/eventos", nil)
+	f := e.abre(t, "/avisos/eventos", nil)
 	if ct := f.resp.Header.Get("Content-Type"); ct != "text/event-stream; charset=utf-8" {
 		t.Fatalf("Content-Type: %q", ct)
 	}
@@ -254,7 +254,7 @@ func TestInboxSSEJoinsOwnProjectsAndNeedsLogin(t *testing.T) {
 	}
 
 	e.cookie = nil
-	w := e.get(t, "/para-mirar/eventos")
+	w := e.get(t, "/avisos/eventos")
 	if w.Code != http.StatusSeeOther {
 		t.Errorf("sin sesión se manda a entrar: %d", w.Code)
 	}
@@ -287,7 +287,7 @@ func TestInboxSSEListensToOwnProjectsNotToPublicOnes(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	f := e.abre(t, "/para-mirar/eventos", nil)
+	f := e.abre(t, "/avisos/eventos", nil)
 	f.hasta(t, "retry: 3000", time.Second)
 	e.bus.Send(live.Signal{Project: publico.ID, Kind: "estado", Tx: 1})
 	e.bus.Send(live.Signal{Project: silenciado.ID, Kind: "estado", Tx: 2})
@@ -306,7 +306,7 @@ func TestInboxSSESeesMentionFromForeignProject(t *testing.T) {
 	ctx := context.Background()
 	ana := mustUser(t, e.env, "ana")
 	publico := e.ajeno(t, "publico")
-	f := e.abre(t, "/para-mirar/eventos", nil)
+	f := e.abre(t, "/avisos/eventos", nil)
 	f.hasta(t, "retry: 3000", time.Second)
 	if err := e.q.InsertNotice(ctx, store.InsertNoticeParams{RecipientUserID: &ana.ID, ProjectID: publico.ID, Kind: "mention", SubjectKind: "issue", SubjectKey: "1", FromName: "beto", Excerpt: "@ana mira"}); err != nil {
 		t.Fatal(err)
@@ -320,12 +320,12 @@ func TestLivePagesCarrySSEMarkersAndKeepOnlyTheBackupPoll(t *testing.T) {
 		{"/equipo/jig/enjambre", "/equipo/jig/enjambre/vivo"},
 		{"/equipo/jig/verificacion", "/equipo/jig/verificacion/vivo"},
 		{"/equipo/jig/aprobaciones", "/equipo/jig/aprobaciones/vivo"},
-		{"/para-mirar", "/para-mirar/vivo"},
+		{"/avisos", "/avisos/vivo"},
 	} {
 		b := body(e.get(t, c.path))
 		want := `data-vivo-sse="/equipo/jig/eventos"`
-		if c.path == "/para-mirar" {
-			want = `data-vivo-sse="/para-mirar/eventos"`
+		if c.path == "/avisos" {
+			want = `data-vivo-sse="/avisos/eventos"`
 		}
 		for _, w := range []string{want, `data-island="vivo-sse"`, `hx-get="` + c.poll, `hx-trigger="every 30s, vivo"`} {
 			if !strings.Contains(b, w) {
@@ -335,7 +335,7 @@ func TestLivePagesCarrySSEMarkersAndKeepOnlyTheBackupPoll(t *testing.T) {
 		if strings.Contains(b, "every 4s") || strings.Contains(b, "every 15s") {
 			t.Errorf("%s: no debe quedar el sondeo rápido", c.path)
 		}
-		if c.path != "/para-mirar" && (!strings.Contains(b, "data-vivo-estado") || !strings.Contains(b, "Reconectando")) {
+		if c.path != "/avisos" && (!strings.Contains(b, "data-vivo-estado") || !strings.Contains(b, "Reconectando")) {
 			t.Errorf("%s: la franja debe llevar el estado «En vivo» / «Reconectando…»", c.path)
 		}
 	}
@@ -355,7 +355,7 @@ func TestInboxSSEHidesApprovalsFromFollower(t *testing.T) {
 	if err := e.q.SetSubscription(context.Background(), store.SetSubscriptionParams{UserID: ana.ID, ProjectID: seguido.ID, Level: "todo"}); err != nil {
 		t.Fatal(err)
 	}
-	f := e.abre(t, "/para-mirar/eventos", nil)
+	f := e.abre(t, "/avisos/eventos", nil)
 	f.hasta(t, "retry: 3000", time.Second)
 	e.bus.Send(live.Signal{Project: seguido.ID, Kind: string(notify.KindApproval), Tx: 7})
 	if l, ok := f.silencio(150 * time.Millisecond); !ok {
@@ -364,5 +364,12 @@ func TestInboxSSEHidesApprovalsFromFollower(t *testing.T) {
 	e.bus.Send(live.Signal{Project: seguido.ID, Kind: "estado", Tx: 8})
 	if got := f.hasta(t, `"tx":8`, time.Second); strings.Contains(got, "aprobacion") {
 		t.Errorf("la aprobación llegó tarde:\n%s", got)
+	}
+	// Las demás clases de solo miembros tampoco: decisiones y atascos.
+	for _, kind := range []notify.Kind{notify.KindDecision, notify.KindStall, notify.KindStallOver} {
+		e.bus.Send(live.Signal{Project: seguido.ID, Kind: string(kind), Tx: 9})
+		if l, ok := f.silencio(150 * time.Millisecond); !ok {
+			t.Errorf("%s llegó a quien solo sigue: %q", kind, l)
+		}
 	}
 }

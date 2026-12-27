@@ -16,9 +16,11 @@ import (
 	"jighub/internal/accounts"
 	"jighub/internal/audit"
 	"jighub/internal/authz"
+	"jighub/internal/idioma"
 	"jighub/internal/notify"
 	"jighub/internal/rls"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 	"jighub/internal/web/vistas/vcuentas"
 )
@@ -31,9 +33,9 @@ func init() {
 		g.HandleFunc("POST /orgs/{org}/peticiones-de-traspaso/{id}", s.acct(s.transferIncomingPost))
 	})
 	for k, v := range map[string]string{
-		audit.ProjectTransferRequested: "Pidió traspasar un proyecto",
-		audit.ProjectTransferCancelled: "Anuló la petición de traspaso de un proyecto",
-		audit.ProjectTransferRejected:  "Rechazó recibir un proyecto",
+		audit.ProjectTransferRequested: textos.CuentasEmpresaPeticionAuditPidio.En(idioma.ES),
+		audit.ProjectTransferCancelled: textos.CuentasEmpresaPeticionAuditAnulo.En(idioma.ES),
+		audit.ProjectTransferRejected:  textos.CuentasEmpresaPeticionAuditRechazo.En(idioma.ES),
 	} {
 		vbase.AuditLabels[k] = v
 	}
@@ -44,7 +46,7 @@ func transferDest(id uuid.UUID) string { return "traspaso:" + id.String() }
 
 // incomingTransfers son las peticiones que la persona puede contestar.
 func (s *Server) incomingTransfers(ctx context.Context, user uuid.UUID) ([]store.ListIncomingTransferRequestsRow, error) {
-	return s.q.ListIncomingTransferRequests(rls.Maintenance(ctx, "traspaso: las peticiones que puede contestar quien mira, de todas las organizaciones"), user)
+	return s.q.ListIncomingTransferRequests(rls.Maintenance(ctx, "traspaso: las peticiones que puede contestar quien mira, de todas las organizaciones"), user) // idioma: no
 }
 
 // evTransferAsked avisa a las dueñas del destino. Si la organización tiene bloqueada a quien pide, a nadie; el bloqueo entre
@@ -53,22 +55,24 @@ func (s *Server) evTransferAsked(ctx context.Context, by store.User, ref vbase.P
 	if _, err := s.q.GetOrgBlockOf(rls.WithOrg(ctx, dest.ID), store.GetOrgBlockOfParams{OrgID: dest.ID, Roots: []uuid.UUID{by.ID}}); err == nil {
 		return
 	}
-	owners, err := s.q.ListTransferNotified(rls.Maintenance(ctx, "traspaso: las dueñas del destino, para avisarlas"), []uuid.UUID{dest.ID})
+	owners, err := s.q.ListTransferNotified(rls.Maintenance(ctx, "traspaso: las dueñas del destino, para avisarlas"), []uuid.UUID{dest.ID}) // idioma: no
 	if err != nil {
 		slog.WarnContext(ctx, "traspaso: no se pudo avisar de la petición", "error", err)
 		return
 	}
+	// El aviso se guarda en la base: se escribe en español y se traducirá al pintarlo.
+	stored := idioma.Con(ctx, string(idioma.ES))
 	for _, handle := range owners {
 		s.evAccess(ctx, by, handle, ref.Org.ID, transferDest(id), notify.Event{
-			Title: "Te piden recibir un proyecto en @" + dest.Slug, Href: vcuentas.TransferRequestURL(dest.Slug, id), Mail: notify.CatInvite,
-			Body: "@" + by.Handle + " quiere pasar " + ref.Org.Slug + "/" + ref.Project.Slug + " a @" + dest.Slug + ". Se acepta o se rechaza; vence en 7 días."})
+			Title: textos.CuentasEmpresaPeticionTePiden.T(stored, dest.Slug), Href: vcuentas.TransferRequestURL(dest.Slug, id), Mail: notify.CatInvite,
+			Body: textos.CuentasEmpresaPeticionQuierePasar.T(stored, by.Handle, ref.Org.Slug+"/"+ref.Project.Slug, dest.Slug)})
 	}
 }
 
 // closeTransferNotice quita de pendientes el aviso de una petición que ya se contestó o se anuló.
 func (s *Server) closeTransferNotice(ctx context.Context, dest, id uuid.UUID) {
-	err := s.q.ResolveTransferRequestNotices(rls.Maintenance(ctx, "traspaso: cerrar el aviso de una petición ya atendida"), store.ResolveTransferRequestNoticesParams{
-		OrgID: dest, Kind: string(notify.KindAccess), Subject: "acceso " + transferDest(id),
+	err := s.q.ResolveTransferRequestNotices(rls.Maintenance(ctx, "traspaso: cerrar el aviso de una petición ya atendida"), store.ResolveTransferRequestNoticesParams{ // idioma: no
+		OrgID: dest, Kind: string(notify.KindAccess), Subject: "acceso " + transferDest(id), // idioma: no
 	})
 	if err != nil {
 		slog.WarnContext(ctx, "traspaso: no se pudo cerrar el aviso de la petición", "error", err)
@@ -82,7 +86,7 @@ func (s *Server) transferAsk(w http.ResponseWriter, r *http.Request, ref vbase.P
 	}
 	back := ref.Base() + "/ajustes/traspasar"
 	req, dest, err := s.accounts.RequestTransfer(r.Context(), c, ref.Project, formVal(r, "destino"), formVal(r, "confirmar"), allowedSecrets(r)...)
-	if s.claveStop(w, r, ref, u, err, "Pedir el traspaso", back) {
+	if s.claveStop(w, r, ref, u, err, textos.CuentasEmpresaPeticionPedir.T(r.Context()), back) {
 		return
 	}
 	if err != nil {
@@ -90,7 +94,7 @@ func (s *Server) transferAsk(w http.ResponseWriter, r *http.Request, ref vbase.P
 		return
 	}
 	s.evTransferAsked(r.Context(), *u, ref, dest, req.ID)
-	s.finish(w, r, back, nil, "Petición enviada a @"+dest.Slug+". Vence en 7 días.")
+	s.finish(w, r, back, nil, textos.CuentasEmpresaPeticionEnviada.T(r.Context(), dest.Slug))
 }
 
 func (s *Server) transferAskCancel(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
@@ -107,12 +111,12 @@ func (s *Server) transferAskCancel(w http.ResponseWriter, r *http.Request, ref v
 	if err == nil {
 		s.closeTransferNotice(r.Context(), row.DestOrgID, id)
 	}
-	s.finish(w, r, ref.Base()+"/ajustes/traspasar", err, "Petición anulada.")
+	s.finish(w, r, ref.Base()+"/ajustes/traspasar", err, textos.CuentasEmpresaPeticionAnulada.T(r.Context()))
 }
 
 // transferGone responde igual a una petición que no está, a una ajena y a una organización que no existe.
 func (s *Server) transferGone(w http.ResponseWriter, r *http.Request) {
-	s.finish(w, r, "/orgs", &accounts.Error{Kind: accounts.KindNotFound, Msg: accounts.TransferRequestGone}, "")
+	s.finish(w, r, "/orgs", accounts.TransferGone(), "")
 }
 
 func (s *Server) transferIncomingPage(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
@@ -133,12 +137,12 @@ func (s *Server) transferIncomingPage(w http.ResponseWriter, r *http.Request, u 
 	}
 	if err != nil {
 		slog.ErrorContext(r.Context(), "traspaso: no se pudo leer la petición", "error", err)
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos cargar la petición", "Es un fallo nuestro; mira el registro del servidor.")
+		s.fail(w, r, http.StatusInternalServerError, textos.CuentasEmpresaPeticionNoCargada.T(r.Context()), textos.CuentasEmpresaTraspasoFalloLog.T(r.Context()))
 		return
 	}
 	noStore(w)
 	s.render(w, r, http.StatusOK, vcuentas.IncomingTransferPage(vcuentas.IncomingTransferVM{
-		Page: s.pageFor(w, r, u, "Petición de traspaso", "orgs", vbase.Crumb{Label: "Organizaciones", Href: "/orgs"}, vbase.Crumb{Label: "Petición de traspaso"}), T: t}))
+		Page: s.pageFor(w, r, u, textos.CuentasEmpresaPeticionTitulo.T(r.Context()), "orgs", vbase.Crumb{Label: textos.ComunOrganizaciones.T(r.Context()), Href: "/orgs"}, vbase.Crumb{Label: textos.CuentasEmpresaPeticionTitulo.T(r.Context())}), T: t}))
 }
 
 func (s *Server) transferIncomingPost(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
@@ -161,12 +165,13 @@ func (s *Server) transferIncomingPost(w http.ResponseWriter, r *http.Request, u 
 		t, err := s.accounts.RejectTransfer(r.Context(), c, org, id)
 		if err == nil {
 			s.closeTransferNotice(r.Context(), org.ID, id)
+			stored := idioma.Con(r.Context(), string(idioma.ES)) // se guarda en la base
 			s.evAccess(r.Context(), u, t.RequestedBy, org.ID, "traspaso-rechazado:"+id.String(), notify.Event{
-				Title: "Rechazaron el traspaso de " + t.Origin + "/" + t.Slug, Href: "/" + t.Origin + "/" + t.Slug,
-				Body: "@" + u.Handle + " no aceptó que pase a @" + org.Slug + ". El proyecto sigue como estaba."})
+				Title: textos.CuentasEmpresaPeticionRechazaron.T(stored, t.Origin+"/"+t.Slug), Href: "/" + t.Origin + "/" + t.Slug,
+				Body: textos.CuentasEmpresaPeticionNoAcepto.T(stored, u.Handle, org.Slug)})
 			back = "/orgs"
 		}
-		s.finish(w, r, back, err, "Petición rechazada. El proyecto sigue donde estaba.")
+		s.finish(w, r, back, err, textos.CuentasEmpresaPeticionRechazada.T(r.Context()))
 		return
 	}
 	if !s.requireConfirmed(w, r, u) {
@@ -188,9 +193,9 @@ func (s *Server) transferIncomingPost(w http.ResponseWriter, r *http.Request, u 
 	}
 	s.closeTransferNotice(r.Context(), org.ID, id)
 	s.cache.drop("")
-	msg := "«" + p.Slug + "» ahora es de " + org.Slug + "."
+	msg := textos.CuentasEmpresaTraspasoAhoraEs.T(r.Context(), p.Slug, org.Slug)
 	if t.Visibility == authz.VisInternal {
-		msg += " Era interno y quedó privado."
+		msg += " " + textos.CuentasEmpresaTraspasoEraInterno.T(r.Context())
 	}
 	s.avisoSet(w, "ok", msg)
 	http.Redirect(w, r, vbase.ProjectRef{Org: org, Project: p}.Base(), http.StatusSeeOther)

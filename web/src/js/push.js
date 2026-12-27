@@ -1,6 +1,8 @@
 // Web Push en el navegador (docs/diseno/telefono.md): lo que comparten Ajustes → Teléfono (telefono.js) y el reatado de
 // app.js (reata.js). El service worker no se empaqueta y repite lo mínimo: internal/web/pwa/sw.js.
 
+import { tx } from './idioma.js'
+
 export const DUENO = 'jighub:push:cuenta' // localStorage: la cuenta que activó los avisos en este navegador
 export const REATADO = 'jighub:push:reatado' // sessionStorage: ya se reató en esta pestaña
 export const VISTO = 'jighub:push:en-lista' // sessionStorage: la huella de este dispositivo cuando salió en la lista
@@ -22,7 +24,7 @@ export function nombre(nav) {
     : [['Android', /Android/], ['Mac', /Macintosh/], ['Windows', /Windows/], ['ChromeOS', /CrOS/], ['Linux', /Linux/]].find(([, r]) => r.test(ua))?.[0]
   // El orden importa: casi todos dicen también «Chrome» y «Safari».
   const navegador = [['Edge', /Edg(e|A|iOS)?\//], ['Opera', /OPR\//], ['Samsung Internet', /SamsungBrowser/], ['Firefox', /Firefox|FxiOS/], ['Chrome', /Chrome|CriOS/], ['Safari', /Safari/]].find(([, r]) => r.test(ua))?.[0]
-  return [sistema, navegador].filter(Boolean).join(' · ') || 'Navegador'
+  return [sistema, navegador].filter(Boolean).join(' · ') || tx('Browser', 'Navegador')
 }
 
 export const cuerpo = (sus, nav, tz) => ({
@@ -65,19 +67,19 @@ export async function huella(endpoint, subtle = crypto.subtle) {
 // estado dice qué contar en Ajustes → Teléfono y si se ofrece el botón.
 export function estado({ compatible, ios, instalado, permiso, enLista }) {
   if (!compatible) {
-    if (ios && !instalado) return { boton: false, texto: 'En iPhone y iPad los avisos solo llegan con jighub instalado: en Safari, toca Compartir, luego «Añadir a pantalla de inicio», y abre jighub desde ese icono.' }
-    if (ios) return { boton: false, texto: 'Este dispositivo no puede recibir avisos: hace falta iOS o iPadOS 16.4 o posterior.' }
-    return { boton: false, texto: 'Este navegador no puede recibir avisos.' }
+    if (ios && !instalado) return { boton: false, texto: tx('On iPhone and iPad notifications only arrive with jighub installed: in Safari, tap Share, then “Add to Home Screen”, and open jighub from that icon.', 'En iPhone y iPad los avisos solo llegan con jighub instalado: en Safari, toca Compartir, luego «Añadir a pantalla de inicio», y abre jighub desde ese icono.') }
+    if (ios) return { boton: false, texto: tx('This device cannot receive notifications: it needs iOS or iPadOS 16.4 or later.', 'Este dispositivo no puede recibir avisos: hace falta iOS o iPadOS 16.4 o posterior.') }
+    return { boton: false, texto: tx('This browser cannot receive notifications.', 'Este navegador no puede recibir avisos.') }
   }
-  if (permiso === 'denied') return { boton: false, texto: 'Los avisos de jighub están bloqueados aquí. Permítelos en los ajustes del navegador o del teléfono y vuelve a esta página.' }
-  if (permiso === 'granted' && enLista) return { boton: false, texto: 'Este dispositivo recibe avisos.' }
-  return { boton: true, texto: 'Este dispositivo no recibe avisos.' }
+  if (permiso === 'denied') return { boton: false, texto: tx('jighub notifications are blocked here. Allow them in the browser or phone settings and come back to this page.', 'Los avisos de jighub están bloqueados aquí. Permítelos en los ajustes del navegador o del teléfono y vuelve a esta página.') }
+  if (permiso === 'granted' && enLista) return { boton: false, texto: tx('This device receives notifications.', 'Este dispositivo recibe avisos.') }
+  return { boton: true, texto: tx('This device does not receive notifications.', 'Este dispositivo no recibe avisos.') }
 }
 
 export const porQueNo = (status) =>
   ({
-    0: 'No hubo respuesta del servidor. Revisa tu conexión y reintenta.',
-    400: 'jighub no admite el servicio de avisos de este navegador.',
-    404: 'Los avisos están apagados en esta instalación.',
-    409: 'Ya tienes 10 dispositivos con avisos. Quita uno para activar este.',
-  })[status] || 'No se pudo activar. Recarga la página y reintenta.'
+    0: tx('The server did not respond. Check your connection and try again.', 'No hubo respuesta del servidor. Revisa tu conexión y reintenta.'),
+    400: tx('jighub does not support this browser’s notification service.', 'jighub no admite el servicio de avisos de este navegador.'),
+    404: tx('Notifications are turned off on this installation.', 'Los avisos están apagados en esta instalación.'),
+    409: tx('You already have 10 devices with notifications. Remove one to turn on this one.', 'Ya tienes 10 dispositivos con avisos. Quita uno para activar este.'),
+  })[status] || tx('Could not turn it on. Reload the page and try again.', 'No se pudo activar. Recarga la página y reintenta.')

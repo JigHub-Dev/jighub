@@ -12,6 +12,7 @@ import (
 
 	"jighub/internal/store"
 	"jighub/internal/symbols"
+	"jighub/internal/textos"
 )
 
 const famPHP = "php"
@@ -100,7 +101,7 @@ func phpPackages(manifests []manifest) []phpPackage {
 func phpOrigin(o *Origin, manifests []manifest, defSrc string) string {
 	words := sigWords(o.sig)
 	if slices.Contains(words, "private") {
-		return "Es privado: nada fuera de su clase puede usarlo."
+		return o.no(textos.CodigoBuscaNotePhpPrivate)
 	}
 	_, masked := maskedSource(o.Path, defSrc)
 	ns, types := "", o.scope
@@ -111,7 +112,7 @@ func phpOrigin(o *Origin, manifests []manifest, defSrc string) string {
 		}
 	}
 	if ns == "" {
-		return "No está en un espacio de nombres: no se sabe cómo lo cargaría otro proyecto."
+		return o.no(textos.CodigoBuscaNotePhpNoNamespace)
 	}
 	o.scope, o.Package, o.Member = types, ns, types != ""
 	o.word = ns[strings.LastIndexByte(ns, '\\')+1:]
@@ -124,7 +125,7 @@ func phpOrigin(o *Origin, manifests []manifest, defSrc string) string {
 	if p, ok := nearest(o.Path, named, func(p phpPackage) string { return p.path }); ok {
 		o.Dist = p.name
 	} else {
-		o.Doubt = append(o.Doubt, "no hay un composer.json con nombre encima: no se sabe qué paquete lo publica")
+		o.Doubt = append(o.Doubt, dice(textos.CodigoBuscaDoubtPhpNoComposer))
 	}
 	return ""
 }
@@ -257,13 +258,13 @@ func phpFileUses(o *Origin, pkgs []phpPackage, file, raw string) (File, bool) {
 			seesHolder = true
 		}
 		if len(lines) > 0 {
-			res.doubt("está en el mismo espacio de nombres y lo usa sin `use`")
+			res.doubt(dice(textos.CodigoBuscaDoubtPhpSameNamespace))
 			res.maybe = append(res.maybe, lines...)
 		}
 	}
 	if holder != "" && seesHolder && len(res.sure) == 0 {
 		if lines := phpMembers(masked, o.Name, spans); len(lines) > 0 {
-			res.doubt("es un miembro: sin analizar tipos no se sabe sobre qué valor se usa")
+			res.doubt(dice(textos.CodigoBuscaDoubtMember))
 			res.maybe = append(res.maybe, lines...)
 		}
 	}

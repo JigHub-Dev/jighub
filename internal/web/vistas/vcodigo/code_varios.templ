@@ -3,6 +3,7 @@ package vcodigo
 import (
 	"strconv"
 
+	"jighub/internal/textos"
 	"jighub/internal/web/ui"
 	"jighub/internal/web/vistas/vbase"
 )
@@ -14,86 +15,86 @@ templ VariosPage(vm VariosVM) {
 		<div class="pagina pagina-edicion" hx-boost="false">
 			<header class="pagina-cab">
 				<div>
-					<h1>Cambiar varios archivos</h1>
+					<h1>{ textos.CodigoVerVariosTitulo.T(ctx) }</h1>
 					<p>
 						if vm.Direct {
-							Todo entra al tronco como un solo cambio, o no entra nada.
+							{ textos.CodigoVerVariosDirecto.T(ctx) }
 						} else {
-							Aquí no entras directo al tronco: todo va en una sola propuesta.
+							{ textos.CodigoVerVariosPropuesta.T(ctx) }
 						}
-						Lo que aún no guardaste se queda en este navegador hasta 7 días y se borra al cerrar sesión.
+						{ textos.CodigoVerVariosBorrador.T(ctx) }
 					</p>
 				</div>
 			</header>
 			<noscript>
-				<p class="prop-alerta">Esta página necesita JavaScript. Sin él, edita los archivos de uno en uno.</p>
+				<p class="prop-alerta">{ textos.CodigoVerVariosSinJS.T(ctx) }</p>
 			</noscript>
 			<div class="va-zona" data-varios data-proyecto={ vm.RefBase } data-usuario={ vm.Handle } data-punta={ strconv.FormatUint(vm.Tip, 10) } data-abrir={ vm.Open } hidden>
 				<form class="va-zona" data-anadir>
 					<div class="campo ed-ruta">
-						<label for="va-ruta">Ruta del archivo</label>
+						<label for="va-ruta">{ textos.CodigoVerRutaArchivo.T(ctx) }</label>
 						<input class="entrada mono" id="va-ruta" type="text" name="ruta" required maxlength="1024" autocomplete="off" autocapitalize="off" spellcheck="false"/>
 					</div>
 					<div class="va-acciones">
 						<button class="btn" type="submit" value="editar">
 							@ui.Icon("pencil")
-							<span>Editar</span>
+							<span>{ textos.ComunEditar.T(ctx) }</span>
 						</button>
 						<button class="btn" type="submit" value="crear">
 							@ui.Icon("file-plus")
-							<span>Crear</span>
+							<span>{ textos.ComunCrear.T(ctx) }</span>
 						</button>
 						<button class="btn" type="submit" value="borrar">
 							@ui.Icon("trash-2")
-							<span>Eliminar</span>
+							<span>{ textos.ComunEliminar.T(ctx) }</span>
 						</button>
 					</div>
 				</form>
 				<p class="prop-alerta" role="alert" data-aviso hidden></p>
-				<ul class="va-lista" data-lista aria-label="Archivos de este cambio"></ul>
+				<ul class="va-lista" data-lista aria-label={ textos.CodigoVerArchivosCambio.T(ctx) }></ul>
 				<div class="va-zona" data-editor hidden>
 					<div class="campo ed-ruta">
-						<label for="va-destino">Se guarda en</label>
+						<label for="va-destino">{ textos.CodigoVerSeGuardaEn.T(ctx) }</label>
 						<input class="entrada mono" id="va-destino" type="text" maxlength="1024" autocomplete="off" autocapitalize="off" spellcheck="false" aria-describedby="va-destino-ayuda"/>
-						<p id="va-destino-ayuda" class="campo-ayuda">Cambiar la ruta renombra o mueve el archivo en el mismo cambio.</p>
+						<p id="va-destino-ayuda" class="campo-ayuda">{ textos.CodigoVerCambiarRuta.T(ctx) }</p>
 					</div>
 					<div class="campo">
-						<label for="va-texto">Contenido</label>
+						<label for="va-texto">{ textos.CodigoVerContenido.T(ctx) }</label>
 						<textarea class="entrada ed-texto" id="va-texto" spellcheck="false" autocapitalize="off" aria-describedby="va-teclas"></textarea>
-						<p id="va-teclas" class="campo-ayuda">Tab sangra. Esc y después Tab sale del cuadro.</p>
+						<p id="va-teclas" class="campo-ayuda">{ textos.CodigoVerTabAyuda.T(ctx) }</p>
 					</div>
 				</div>
 				<div class="va-zona" data-choques></div>
 				<div class="va-zona" data-cambios></div>
 				<form class="va-zona" data-guardar>
 					<fieldset class="ed-guardar">
-						<legend>Guardar el cambio</legend>
+						<legend>{ textos.CodigoVerGuardarCambio.T(ctx) }</legend>
 						<div class="campo">
 							<label for="va-motivo">
 								if vm.Direct {
-									Motivo del cambio
+									{ textos.CodigoVerMotivoCambio.T(ctx) }
 								} else {
-									Título de la propuesta
+									{ textos.CodigoVerTituloPropuesta.T(ctx) }
 								}
 							</label>
-							<input class="entrada" id="va-motivo" type="text" name="motivo" required maxlength="200" autocomplete="off" placeholder="Qué cambia y por qué, en una frase"/>
+							<input class="entrada" id="va-motivo" type="text" name="motivo" required maxlength="200" autocomplete="off" placeholder={ textos.CodigoVerMotivoEjemplo.T(ctx) }/>
 						</div>
 						<div class="campo">
-							<label for="va-notas">Notas <span class="opcional">(opcional, markdown)</span></label>
+							<label for="va-notas">{ textos.CodigoVerNotas.T(ctx) } <span class="opcional">{ textos.CodigoVerNotasOpcional.T(ctx) }</span></label>
 							<textarea class="entrada" id="va-notas" name="notas" rows="3" maxlength="20000"></textarea>
 						</div>
 						<div class="form-acciones">
 							<button class="btn btn-primario" type="submit">
 								if vm.Direct {
-									Guardar en el tronco
+									{ textos.CodigoVerGuardarTronco.T(ctx) }
 								} else {
-									Proponer el cambio
+									{ textos.CodigoVerProponer.T(ctx) }
 								}
 							</button>
 							if vm.Direct {
-								<button class="btn" type="button" data-proponer>Proponer para revisión</button>
+								<button class="btn" type="button" data-proponer>{ textos.CodigoVerProponerRevision.T(ctx) }</button>
 							}
-							<button class="btn" type="button" data-ver>Ver cambios</button>
+							<button class="btn" type="button" data-ver>{ textos.CodigoVerVerCambios.T(ctx) }</button>
 						</div>
 						<p class="campo-ayuda" role="status" data-estado></p>
 					</fieldset>

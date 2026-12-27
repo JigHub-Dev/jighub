@@ -9,12 +9,12 @@ import (
 	"context"
 	"errors"
 	"io"
-	"strconv"
 	"strings"
 
 	"github.com/google/uuid"
 
 	"jighub/internal/conv"
+	"jighub/internal/textos"
 )
 
 const (
@@ -91,6 +91,11 @@ const attachedHeading = "**Adjuntos en el origen**\n"
 // bringPictures copia las imágenes y los adjuntos de los textos importados del issue number. Ningún fallo tumba la
 // importación: lo que no se trae se cuenta y queda como enlace al origen.
 func (m *Manager) bringPictures(ctx context.Context, x *run, prov Provider, p conv.Project, number, origin int) {
+	m.bringTexts(ctx, x, prov, origin, func() ([]ImportedText, error) { return m.Pictures.ImportedTexts(ctx, p, number) }, p)
+}
+
+// bringTexts es bringPictures con los textos que da load.
+func (m *Manager) bringTexts(ctx context.Context, x *run, prov Provider, origin int, load func() ([]ImportedText, error), p conv.Project) {
 	src, ok := prov.(uploader)
 	if !ok || m.Pictures == nil || x.snap().ByID == uuid.Nil {
 		return
@@ -98,7 +103,7 @@ func (m *Manager) bringPictures(ctx context.Context, x *run, prov Provider, p co
 	if of, ok := prov.(issuePictures); ok {
 		of.picturesOf(origin)
 	}
-	texts, err := m.Pictures.ImportedTexts(ctx, p, number)
+	texts, err := load()
 	if err != nil {
 		x.pics.left++
 		return
@@ -164,14 +169,19 @@ func (x *run) keepLeft(left []Left) {
 // pictureOmissions dice en el resumen lo que no se copió.
 func (x *run) pictureOmissions() {
 	s := x.pics
-	why := ""
-	if s.noRoom {
-		why = " No queda espacio: libera sitio en Ajustes → Espacio."
+	noRoom := s.noRoom
+	why := func(ctx context.Context) string {
+		if noRoom {
+			return textos.IssuesIImpSinEspacio.T(ctx)
+		}
+		return ""
 	}
 	if s.left > 0 {
-		x.omit("Imágenes que no se copiaron y siguen apuntando al origen: " + strconv.Itoa(s.left) + "." + why)
+		n := s.left
+		x.omitSaid(func(ctx context.Context) string { return textos.IssuesIImpImagenesNo.T(ctx, n, why(ctx)) })
 	}
 	if s.filesLeft > 0 {
-		x.omit("Archivos adjuntos que no se copiaron y siguen apuntando al origen: " + strconv.Itoa(s.filesLeft) + "." + why)
+		n := s.filesLeft
+		x.omitSaid(func(ctx context.Context) string { return textos.IssuesIImpArchivosNo.T(ctx, n, why(ctx)) })
 	}
 }

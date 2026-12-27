@@ -8,8 +8,10 @@ import (
 	"jighub/internal/apiusage"
 	"jighub/internal/audit"
 	"jighub/internal/backoff"
+	"jighub/internal/idioma"
 	"jighub/internal/obs"
 	"jighub/internal/retencion"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 )
 
@@ -43,26 +45,26 @@ func (s *Server) Maintain(ctx context.Context) {
 		}
 		if err := s.auth.Purge(ctx); err != nil {
 			ok = false
-			fallo("mantenimiento: no se pudieron borrar las sesiones y ceremonias vencidas", err)
+			fallo("mantenimiento: no se pudieron borrar las sesiones y ceremonias vencidas", err) // idioma: no
 		}
 		if _, err := s.q.PurgeDPoPProofs(ctx); err != nil {
 			ok = false
-			fallo("no se pudieron purgar las pruebas DPoP vencidas", err)
+			fallo("no se pudieron purgar las pruebas DPoP vencidas", err) // idioma: no
 		}
 		if _, err := apiusage.Purge(ctx, s.q, time.Now()); err != nil {
 			ok = false
-			fallo("mantenimiento: no se pudieron borrar las cifras de uso viejas", err)
+			fallo("mantenimiento: no se pudieron borrar las cifras de uso viejas", err) // idioma: no
 		}
 		if err := s.oauth.PruneDevices(ctx); err != nil {
-			fallo("mantenimiento: códigos de dispositivo", err)
+			fallo("mantenimiento: códigos de dispositivo", err) // idioma: no
 		}
 		if err := s.oauth.PruneUnusedClients(ctx); err != nil {
 			ok = false
-			fallo("no se pudieron borrar los clientes OAuth sin uso", err)
+			fallo("no se pudieron borrar los clientes OAuth sin uso", err) // idioma: no
 		}
 		if rotated, err := s.keys.RotateIfOld(ctx); err != nil {
 			ok = false
-			fallo("no se pudo rotar la clave de firma", err)
+			fallo("no se pudo rotar la clave de firma", err) // idioma: no
 		} else if rotated {
 			slog.Info("clave de firma de tokens rotada")
 			s.audit.Log(ctx, audit.Event{Action: audit.SigningKeyRotated, ResourceKind: "signing_key", ActorKind: "system"})
@@ -70,47 +72,47 @@ func (s *Server) Maintain(ctx context.Context) {
 		s.syncVisibility(ctx)
 		if n, err := s.checks.Sweep(ctx); err != nil {
 			ok = false
-			fallo("mantenimiento: no se pudo recortar el historial de checks", err)
+			fallo("mantenimiento: no se pudo recortar el historial de checks", err) // idioma: no
 		} else if n > 0 {
 			slog.Info("historial de checks recortado", "filas", n)
 		}
 		if _, err := s.followDigests(ctx, time.Now()); err != nil {
 			ok = false
-			fallo("no se pudo dejar el resumen semanal de seguidos", err)
+			fallo("no se pudo dejar el resumen semanal de seguidos", err) // idioma: no
 		}
 		if _, err := s.dailyDigests(ctx, time.Now()); err != nil {
 			ok = false
-			fallo("no se pudo dejar el resumen del día", err)
+			fallo("no se pudo dejar el resumen del día", err) // idioma: no
 		}
 		if n, err := s.conv.ResumeFollowNotices(ctx); err != nil {
 			ok = false
-			fallo("no se pudieron terminar los avisos a quienes siguen", err)
+			fallo("no se pudieron terminar los avisos a quienes siguen", err) // idioma: no
 		} else if n > 0 {
 			slog.Info("avisos a quienes siguen terminados", "comentarios", n)
 		}
 		if n, err := s.billing.RenewDue(ctx); err != nil {
 			ok = false
-			fallo("no se pudieron renovar las suscripciones", err)
+			fallo("no se pudieron renovar las suscripciones", err) // idioma: no
 		} else if n > 0 {
 			slog.Info("suscripciones renovadas", "organizaciones", n)
 		}
 		if _, err := s.billing.RevokeUnpaid(ctx); err != nil {
 			ok = false
-			fallo("no se pudieron retirar los planes de pago sin cobro", err)
+			fallo("no se pudieron retirar los planes de pago sin cobro", err) // idioma: no
 		}
 		if err := audit.EnsurePartitions(ctx, s.q, time.Now()); err != nil {
 			ok = false
-			fallo("no se pudieron crear las particiones de auditoría", err)
+			fallo("no se pudieron crear las particiones de auditoría", err) // idioma: no
 		}
 		if months, err := retencion.PurgarAuditoria(ctx, s.pool, time.Now()); err != nil {
 			ok = false
-			fallo("no se pudo borrar la auditoría vencida", err)
+			fallo("no se pudo borrar la auditoría vencida", err) // idioma: no
 		} else if len(months) > 0 {
 			slog.Info("auditoría vencida borrada", "meses", months)
 		}
 		if n, err := retencion.PurgarAntiguosMiembros(ctx, s.pool, time.Now()); err != nil {
 			ok = false
-			fallo("no se pudieron borrar los antiguos miembros vencidos", err)
+			fallo("no se pudieron borrar los antiguos miembros vencidos", err) // idioma: no
 		} else if n > 0 {
 			slog.Info("antiguos miembros vencidos borrados", "filas", n)
 		}
@@ -163,4 +165,6 @@ const (
 	maintainRetryMax = 10 * time.Minute
 )
 
-func init() { vbase.AuditLabels[audit.RetentionChanged] = "Cambió cuánto se guardan los registros" }
+func init() {
+	vbase.AuditLabels[audit.RetentionChanged] = textos.ProyectoVariosAudRetencion.En(idioma.ES)
+}

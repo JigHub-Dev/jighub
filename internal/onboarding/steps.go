@@ -1,9 +1,11 @@
 package onboarding
 
 import (
+	"context"
 	"strings"
 
 	"jighub/internal/terminalid"
+	"jighub/internal/textos"
 )
 
 // Step es un paso de «Primeros pasos»: un comando que se copia tal cual.
@@ -11,6 +13,55 @@ type Step struct {
 	Title   string
 	Command string // vacío si el paso solo se explica
 	Note    string
+	// Said traduce el paso para la web; nil lo deja como está. Title, Command y Note van en español, que es lo que leen la
+	// API, jh y la ayuda.
+	Said *StepSaid
+}
+
+// StepSaid es un paso en el idioma de quien mira. Note y Command son nil cuando no cambian.
+type StepSaid struct{ Title, Note, Command textos.EntregaAFrase }
+
+// SaidStep arma un paso con su título y su explicación en los dos idiomas; note puede ser nil.
+func SaidStep(command string, title, note textos.EntregaAFrase) Step {
+	st := Step{Title: title.ES(), Command: command, Said: &StepSaid{Title: title, Note: note}}
+	if note != nil {
+		st.Note = note.ES()
+	}
+	return st
+}
+
+// sayCommand es SaidStep para una orden que también lleva palabras.
+func sayCommand(title, note, command textos.EntregaAFrase) Step {
+	st := SaidStep(command.ES(), title, note)
+	st.Said.Command = command
+	return st
+}
+
+// TitleIn es el título en el idioma de ctx.
+func (s Step) TitleIn(ctx context.Context) string {
+	if s.Said == nil {
+		return s.Title
+	}
+	return s.Said.Title(ctx)
+}
+
+// NoteIn es la explicación en el idioma de ctx. Lo que alguien le haya añadido detrás se conserva.
+func (s Step) NoteIn(ctx context.Context) string {
+	if s.Said == nil || s.Said.Note == nil {
+		return s.Note
+	}
+	if more, ok := strings.CutPrefix(s.Note, s.Said.Note.ES()); ok {
+		return s.Said.Note(ctx) + more
+	}
+	return s.Note
+}
+
+// CommandIn es la orden en el idioma de ctx; la que alguien cambió después sale como está.
+func (s Step) CommandIn(ctx context.Context) string {
+	if s.Said == nil || s.Said.Command == nil || s.Command != s.Said.Command.ES() {
+		return s.Command
+	}
+	return s.Said.Command(ctx)
 }
 
 // Guide son los primeros pasos de un proyecto: cómo trabajar con jig, cómo usar el puente con git (plegado en «¿Vienes de Git?») y, si el proyecto no tiene `jig.toml`,
@@ -33,32 +84,27 @@ type Config struct {
 func FirstSteps(jigdProject string, lang Lang, hasJigToml bool) Guide {
 	g := Guide{
 		Work: []Step{
-			{Title: "Prepara tu terminal", Command: "export PATH=~/.jig/bin:$PATH JIG_AGENT=tu-nombre",
-				Note: "JIG_AGENT es quien firma tus cambios. Un agente de IA pone el suyo; una persona, su usuario."},
-			{Title: "Pide una carpeta para la tarea y entra en ella", Command: "cd \"$(jig start \"describe la tarea\" --project " + jigdProject + " | head -1)\"",
-				Note: "jig start crea tu carpeta y su primera línea es la ruta. Trabaja solo ahí. jig instala en ella, fuera del tronco, el kit para agentes (AGENTS.md, reglas y hooks de Claude Code)."},
-			{Title: "Mira qué llevas", Command: "jig status", Note: "Dentro de tu carpeta. «jig diff» muestra el borrador."},
-			{Title: "Entra el cambio al tronco", Command: "jig land \"por qué lo haces\"",
-				Note: "jig corre el check del proyecto, lo une con lo de los demás y lo entra como @N. Si el proyecto tiene quien lo pruebe, las pruebas largas corren después de entrar: «unir primero, probar después»."},
-			{Title: "Libera la carpeta al terminar", Command: "jig release"},
-			{Title: "Deja el kit para todos tus proyectos", Command: "jig agent-kit install --global",
-				Note: "Una vez por máquina. Instala en ~/.claude las instrucciones de jig para Claude Code."},
+			sayCommand(textos.EntregaFPasoTerminal.T, textos.EntregaFNotaTerminal.T, textos.EntregaFOrdenTerminal.T),
+			sayCommand(textos.EntregaFPasoCarpeta.T, textos.EntregaFNotaEmpezar.T,
+				func(ctx context.Context) string { return textos.EntregaFOrdenEmpezar.T(ctx, jigdProject) }),
+			SaidStep("jig status", textos.EntregaFPasoMira.T, textos.EntregaFNotaMira.T),
+			sayCommand(textos.EntregaFPasoLand.T, textos.EntregaFNotaLand.T, textos.EntregaFOrdenLand.T),
+			SaidStep("jig release", textos.EntregaFPasoLiberar.T, nil),
+			SaidStep("jig agent-kit install --global", textos.EntregaFPasoKit.T, textos.EntregaFNotaKit.T),
 		},
 		Git: []Step{
-			{Title: "Instala el puente (una vez por máquina)", Command: "ln -s ~/.jig/bin/jig /usr/local/bin/git-remote-jig",
-				Note: "git-remote-jig es el mismo binario jig con otro nombre; git lo busca en el PATH cuando la dirección empieza por jig::."},
-			{Title: "Clona con git", Command: "git clone jig::" + jigdProject,
-				Note: "Solo existe la rama main. El servidor mantiene un espejo git con una confirmación por cada @N."},
-			{Title: "Empuja con git", Command: "git push origin main",
-				Note: "Cada confirmación entra como su propio land, con su check. Si el tronco avanzó, git fetch y git rebase origin/main primero."},
+			SaidStep("ln -s ~/.jig/bin/jig /usr/local/bin/git-remote-jig", textos.EntregaFPasoPuente.T, textos.EntregaFNotaPuente.T),
+			SaidStep("git clone jig::"+jigdProject, textos.EntregaFPasoClonaGit.T, textos.EntregaFNotaClonaGit.T),
+			SaidStep("git push origin main", textos.EntregaFPasoEmpujaGit.T, textos.EntregaFNotaEmpujaGit.T),
 		},
 	}
 	if !hasJigToml {
 		c := &Config{Lang: lang, Content: JigToml(lang)}
 		c.Steps = []Step{
-			{Title: "Pide una carpeta", Command: "jig start \"jig.toml inicial\" --project " + jigdProject},
-			{Title: "Crea jig.toml en la raíz de tu carpeta con el contenido de arriba", Note: "Ajusta check y test a tu proyecto. Sin check, jig land no prueba nada antes de entrar."},
-			{Title: "Entra el cambio", Command: "jig land \"jig.toml inicial\""},
+			sayCommand(textos.EntregaFPasoUnaCarpeta.T, nil,
+				func(ctx context.Context) string { return textos.EntregaFOrdenTomlEmpezar.T(ctx, jigdProject) }),
+			SaidStep("", textos.EntregaFPasoCreaToml.T, textos.EntregaFNotaCreaToml.T),
+			sayCommand(textos.EntregaFPasoEntraCambio.T, nil, textos.EntregaFOrdenTomlLand.T),
 		}
 		g.Config = c
 	}
@@ -79,15 +125,15 @@ func JHUpload(org, slug, visibility string) string {
 func GitNetSteps(site, remote, org, slug, visibility string) []Step {
 	site, jh := strings.TrimRight(site, "/"), terminalid.Nombre
 	return []Step{
-		{Title: "Instala " + jh + " (una vez por máquina)", Command: "curl -fsSL " + site + "/jh/install.sh | sh",
-			Note: "Si después «" + jh + "» no se encuentra, el instalador dejó escrita la línea que falta."},
-		{Title: "Entra con " + jh, Command: jh + " entrar " + site,
-			Note: "Al aprobar, marca este proyecto o «Todos los que puedes ver»."},
-		{Title: "Entra con jig", Command: "jig login " + ShellWord(remote),
-			Note: "Necesita jig en tu PATH; " + jh + " lo usa para subir y bajar. Deja marcado «Entrar cambios al tronco»."},
-		{Title: "Sube tus confirmaciones", Command: JHUpload(org, slug, visibility),
-			Note: "Dentro de la carpeta de tu repositorio. Sube la rama en la que estás y, al repetirla, solo lo nuevo. Vale para el repositorio que subiste aquí, o para el primero que subas a un proyecto vacío."},
-		{Title: "Baja lo que entró en jighub", Command: jh + " bajar . --git --dueno " + ShellWord(org) + " --nombre " + ShellWord(slug),
-			Note: "Pone lo nuevo encima de tu rama. Si los dos lados avanzaron, primero baja y después sube."},
+		SaidStep("curl -fsSL "+site+"/jh/install.sh | sh",
+			func(ctx context.Context) string { return textos.EntregaFPasoInstalaUnaVez.T(ctx, jh) },
+			func(ctx context.Context) string { return textos.EntregaFNotaNoEncuentra.T(ctx, jh) }),
+		SaidStep(jh+" entrar "+site,
+			func(ctx context.Context) string { return textos.EntregaFPasoEntraCon.T(ctx, jh) },
+			textos.EntregaFNotaAprobar.T),
+		SaidStep("jig login "+ShellWord(remote), textos.EntregaFPasoEntraJig.T,
+			func(ctx context.Context) string { return textos.EntregaFNotaJigPath.T(ctx, jh) }),
+		SaidStep(JHUpload(org, slug, visibility), textos.EntregaFPasoSubeConfirmaciones.T, textos.EntregaFNotaSubeConfirmaciones.T),
+		SaidStep(jh+" bajar . --git --dueno "+ShellWord(org)+" --nombre "+ShellWord(slug), textos.EntregaFPasoBaja.T, textos.EntregaFNotaBaja.T),
 	}
 }

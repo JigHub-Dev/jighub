@@ -10,6 +10,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"jighub/internal/conv"
+	"jighub/internal/db"
 	"jighub/internal/nombres"
 	"jighub/internal/store"
 )
@@ -25,8 +26,12 @@ type Candidate struct {
 // Candidates lista a quien se puede asignar: miembros de la organización, agentes con responsable de la organización y
 // agentes que ya entraron cambios en el proyecto.
 func (s *Service) Candidates(ctx context.Context, p conv.Project) ([]Candidate, error) {
-	us, err := s.q.AssignableUsers(ctx, p.OrgID)
-	if err != nil {
+	var us []store.AssignableUsersRow
+	var names []string
+	if err := db.Juntas(ctx,
+		func(ctx context.Context) (err error) { us, err = s.q.AssignableUsers(ctx, p.OrgID); return err },
+		func(ctx context.Context) (err error) { names, err = s.q.KnownAgentNames(ctx, p.ID); return err },
+	); err != nil {
 		return nil, err
 	}
 	seen := map[string]bool{}
@@ -38,10 +43,6 @@ func (s *Service) Candidates(ctx context.Context, p conv.Project) ([]Candidate, 
 		}
 		out = append(out, Candidate{Name: u.Handle, DisplayName: u.DisplayName, Kind: k, Account: true})
 		seen[strings.ToLower(u.Handle)] = true
-	}
-	names, err := s.q.KnownAgentNames(ctx, p.ID)
-	if err != nil {
-		return nil, err
 	}
 	for _, n := range names {
 		// jig y jigd firman las importaciones y las reversiones del servidor: no son agentes a los que asignar trabajo.
@@ -206,9 +207,6 @@ func (s *Service) assign(ctx context.Context, p conv.Project, i Issue, actor con
 	sub := Subject(p, number)
 	if err := s.conv.RecordEvent(ctx, sub, actor, "assigned", map[string]any{"who": a.Name, "kind": a.Kind}); err != nil {
 		return err
-	}
-	if s.OnAssigned != nil && i.Open() {
-		s.OnAssigned(ctx, p.ID, number)
 	}
 	if a.UserID != nil {
 		if err := s.conv.AutoSubscribe(ctx, sub, *a.UserID, conv.ReasonAssigned); err != nil {

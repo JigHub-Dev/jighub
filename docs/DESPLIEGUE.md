@@ -19,6 +19,7 @@ Qué está **probado** y qué **no** va marcado en cada sección; al final hay u
 |---|---|---|
 | Avisos al teléfono | `JIGHUB_PUSH=true` | `push: true` |
 | Expresiones regulares en la búsqueda | `JIGHUB_REGEX=true` | `regex: true` |
+| Buscador de código del motor | `JIGHUB_CODE_SEARCH=compare` o `engine` | `codeSearch: compare` o `engine` |
 | Pedir un respaldo desde la web | sí, en un minuto | sí con `backup.enabled`, en 5 minutos |
 | Copia externa (`OFFSITE_*`) y latido del respaldo (`BACKUP_HEARTBEAT_URL`) | en `.env` | en `backup.extraSecret` |
 | Restauración de prueba semanal | sí (`BACKUP_ENSAYO_DIAS`) | sí con `backup.enabled` y un usuario con `CREATEDB` |
@@ -280,7 +281,7 @@ docker compose exec jighub /usr/local/bin/jighub admin crear-dueno ana "Ana Pér
 
 Esto cierra `/registro` (si no, se queda con la instalación quien llegue primero). Imprime un enlace de un solo uso que vence en 15
 minutos y solo abre con el proxy ya puesto. Para sacar otro: `… jighub admin enlace ana`. Ábrelo y registra tu passkey en
-**Ajustes → Seguridad**. El dueño queda como `owner` de la organización de la instalación (`JIGHUB_ORG_SLUG`).
+**Ajustes → Entrar y seguridad → Seguridad**. El dueño queda como `owner` de la organización de la instalación (`JIGHUB_ORG_SLUG`).
 
 Antes, `crear-dueno` no lo dejaba en la organización: mandaba como administrador de la instalación pero no salía en la lista de
 miembros ni recibía lo que va a las dueñas. En una instalación así, una vez:
@@ -318,7 +319,7 @@ jighub.empresa.com {
 	}
 	@operaciones {
 		method POST
-		path /v1/trunk_tree /v1/trunk_records /v1/trunk_blobs /v1/blob_missing /v1/blob_put /v1/land /v1/log /v1/show /v1/diff /v1/cat /v1/tree /v1/blame /v1/why /v1/ping /v1/history_base /v1/push_state /v1/runner_claim /v1/runner_heartbeat /v1/job_tree /v1/blob_get /v1/runner_result
+		path /v1/trunk_tree /v1/trunk_records /v1/trunk_blobs /v1/blob_missing /v1/blob_put /v1/land /v1/log /v1/show /v1/diff /v1/cat /v1/tree /v1/blame /v1/why /v1/ping /v1/history_base /v1/push_state /v1/runner_claim /v1/runner_heartbeat /v1/job_tree /v1/blob_get /v1/runner_result /v1/verify_status /v1/runs /v1/verify_now
 	}
 	handle @abierto {
 		reverse_proxy 127.0.0.1:7080 {
@@ -431,6 +432,9 @@ jighub.empresa.com {
 
 - `lb_try_duration` hace que Caddy retenga hasta 30 s las peticiones mientras `jighub` o `jigd` se recrean al actualizar, y
   solo repite lo que es seguro repetir (una escritura, únicamente si no llegó a conectar). Sin eso, cada actualización da 502.
+- `jig verify` funciona por la red con `verify_status` y `runs` (los lee quien tiene un rol en el proyecto) y `verify_now` (la pide
+  quien lo mantiene). Entregar un resultado, `runner_result`, es solo de un runner registrado. Cancelar una verificación se hace en
+  jighub; descartar un resultado o aceptar reglas nuevas, en la máquina del servidor.
 - **No publiques `jigd` entero.** Las demás rutas administran, crean o borran proyectos, o gastan disco fuera de cuota. El mismo
   Caddyfile está en [`deploy/Caddyfile.ejemplo`](../deploy/Caddyfile.ejemplo).
 - Con `new: true`, `git_bundle_apply`, `history_apply` y `push_apply` crearían un proyecto (`history_missing`, `history_put` e
@@ -461,7 +465,7 @@ curl -fsS https://jighub.empresa.com/v1/auth-info
 
 ### Paso 6. Tu equipo
 
-- **Personas:** en la organización, **Miembros → Invitar por enlace**.
+- **Personas:** en **Organización → Quién puede → Miembros → Invitar por enlace**.
 - **Máquinas con agentes:** necesitan la CLI `jig` instalada. Después `jig login https://jighub.empresa.com` y
   `jig clone https://jighub.empresa.com/<organización>/<proyecto>` (sin ensayar con esta instalación).
 - `jigd` solo aloja: las pruebas de los proyectos corren en tus propios runners.
@@ -508,7 +512,7 @@ falta nada de fuera. Con `JIGHUB_BASE_URL=https://192.168.1.10` **no hay passkey
   como dirección de retorno, y el SSO se configura desde dentro, así que no sirve para estrenar.
 - Con un certificado de tu propia autoridad, repártela a los navegadores y a `jig login --ca`.
 - El dueño: `jighub admin crear-dueno <usuario>` y abrir el enlace. `/registro` no sirve.
-- Activa la verificación en dos pasos (Ajustes → Seguridad): es lo que protege el enlace y la confirmación de los cambios
+- Activa la verificación en dos pasos (Ajustes → Entrar y seguridad → Seguridad): es lo que protege el enlace y la confirmación de los cambios
   sensibles sin passkeys.
 
 Los sitios web de los proyectos piden su propio nombre de dominio.
@@ -662,8 +666,9 @@ Compose, las que `docker-compose.yml` no nombra se añaden con el override de la
 | `JIGHUB_DISK_FULL_FILE` | archivo cuya existencia frena toda escritura menos entrar, borrar y administrar (lo pone y lo quita quien vigile el disco). Vacío: sin freno. |
 | `JIGHUB_DIFF_COLOR` | `1` colorea la sintaxis en la vista de cambios (apagado por defecto). |
 | `JIGHUB_REGEX` | `1` admite expresiones regulares en la búsqueda de código y en «quién puso o quitó» (apagado por defecto). Encenderlo después de medir la memoria con los límites de la instalación. |
+| `JIGHUB_CODE_SEARCH` | Quién contesta las búsquedas de código. `postgres` (por defecto). `compare`: contesta PostgreSQL y aparte se pregunta al buscador del motor; solo se cuentan las diferencias (`jighub_code_search_compare_total` y `jighub_code_search_compare_duration_seconds` en `/metrics`), sin guardar lo buscado, rutas ni proyectos. `engine`: contesta el motor y, si no puede, PostgreSQL. Con un motor sin buscador se sigue como con `postgres`. |
 | `JIGHUB_TRAFFIC` | `on` (por defecto) u `off`. Cuenta las visitas a las páginas de cada proyecto (14 días, «Tráfico»): solo cifras, sin IP, navegador, cookies ni cuenta. `off`: no se anota nada. |
-| `JIGHUB_PUSH` | `on` activa los avisos en el teléfono (Ajustes → Teléfono; apagado por defecto). Salen cifrados por el servicio de avisos del navegador (Google, Mozilla, Apple o Microsoft), así que el servidor necesita salida https a ellos. La clave VAPID sale de `JIGHUB_SECRET_KEY` la primera vez y queda guardada cifrada: cambiar esa clave no obliga a activar otra vez los dispositivos (`docs/ROTAR-CLAVES.md`). No lo enciendas en la misma subida que lo trae: mientras se sustituye, la versión anterior atiende la cola y no conoce el envío. |
+| `JIGHUB_PUSH` | `on` activa los avisos en el teléfono (Ajustes → Avisos → Teléfono; apagado por defecto). Salen cifrados por el servicio de avisos del navegador (Google, Mozilla, Apple o Microsoft), así que el servidor necesita salida https a ellos. La clave VAPID sale de `JIGHUB_SECRET_KEY` la primera vez y queda guardada cifrada: cambiar esa clave no obliga a activar otra vez los dispositivos (`docs/ROTAR-CLAVES.md`). No lo enciendas en la misma subida que lo trae: mientras se sustituye, la versión anterior atiende la cola y no conoce el envío. |
 | `JIGHUB_FOTO_SUBIDA` | `1` deja subir foto de perfil (apagado por defecto: salen las iniciales). |
 | `JIGHUB_ISSUE_IMAGES` | `1` deja pegar, arrastrar o elegir imágenes en la descripción y los comentarios de issues (apagado por defecto). Se guardan en la base de datos y cuentan en el espacio de quien las sube. |
 | `JIGHUB_METRICS_TOKEN` | Si existe, `/metrics` exige `Authorization: Bearer`. |
@@ -671,7 +676,7 @@ Compose, las que `docker-compose.yml` no nombra se añaden con el override de la
 | `BACKUP_PATH` | `backups` (volumen) o una ruta absoluta del anfitrión, mejor en otro disco. |
 | `OFFSITE_*` | Copia externa de cada respaldo a un S3 (R2, B2…). |
 | `JIGHUB_LOG_FORMAT` | `json` en la imagen; `text` en desarrollo. |
-| `JIGHUB_DB_MAX_CONNS` | Tope de conexiones del pool a PostgreSQL (24 por omisión; la base admite 100 en total: suma réplicas y herramientas). La cola y los bucles de fondo se recuperan solos si la base se cae. |
+| `JIGHUB_DB_MAX_CONNS` | Tope de conexiones del pool a PostgreSQL (24 por omisión, más hasta 4 de la cola; la base admite 100 en total: suma réplicas y herramientas). La cola y los bucles de fondo se recuperan solos si la base se cae. |
 
 `.env` y los secretos nunca entran a jig ni a Git (`.gitignore`). El único archivo de variables versionado es `.env.example`.
 
@@ -814,7 +819,7 @@ Sin Prometheus, jighub escribe a quien administra la instalación (hasta tres di
 - el último intento de respaldo, la última restauración de prueba o la última copia fuera de la máquina no terminó bien;
 - el respaldo dice que se le acaba el sitio;
 - el disco de `JIGHUB_DATA` está al 80 % (con `JIGHUB_STORAGE_TOTAL_MB` avisa en su lugar el reparto del espacio, una vez y con
-  aviso en «Para mirar», junto con el tope de la instalación y el máximo de proyectos);
+  aviso en «Avisos», junto con el tope de la instalación y el máximo de proyectos);
 - queda menos del 5 % de la memoria del servidor durante 10 minutos (solo Linux);
 - al certificado de `JIGHUB_BASE_URL`, al de jigd (`JIGHUB_JIGD_PUBLIC_URL`, si es https) o al comodín de los sitios le quedan
   menos de 14 días, venció o no es de ese nombre;
@@ -971,6 +976,10 @@ La instalación se administra en `/admin`, con `jighub admin` en el servidor, co
   marca su volumen desde el 80 % (`JIGD_DISK_FULL_FILE`; `off` lo apaga; en Helm, `jigdDiskFullFile`).
 - **Topes de lo que se sube directo a jig** (con jig 309 o más). `JIGD_HISTORY_PENDING_MB` (2048): lo que una cuenta puede tener
   a medio subir entre todos sus proyectos. `JIGD_STAGING_SLACK_MB` (512).
+- **Índice de código en el motor** (solo jighubd; apagado). `JIGHUBD_CODE_SEARCH=true` (en Helm, `jigdCodeSearch: true`):
+  jighubd indexa el tronco principal de cada proyecto en `code-index/`, dentro de su hogar, y contesta `code_search` a quien
+  puede leer el proyecto. Cualquier valor que no sea `true`, `false` o vacío impide arrancar; jigd la ignora. Quién contesta
+  las búsquedas de la web lo decide aparte `JIGHUB_CODE_SEARCH`.
 
 ### git en un usuario aislado
 

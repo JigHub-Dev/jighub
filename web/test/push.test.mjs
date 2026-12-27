@@ -55,6 +55,7 @@ test('una suscripción de otra clave se cambia; la de la misma se reutiliza', as
 })
 
 test('en iPhone sin instalar se explica cómo; con permiso negado no hay botón', () => {
+  globalThis.document = { documentElement: { lang: 'es' } } // los textos se comprueban en español
   const sin = estado({ compatible: false, ios: true, instalado: false })
   assert.equal(sin.boton, false)
   assert.match(sin.texto, /pantalla de inicio/)
@@ -63,6 +64,7 @@ test('en iPhone sin instalar se explica cómo; con permiso negado no hay botón'
   assert.equal(estado({ compatible: true, permiso: 'granted', enLista: true }).boton, false)
   assert.equal(estado({ compatible: true, permiso: 'granted', enLista: false }).boton, true)
   assert.equal(estado({ compatible: true, permiso: 'default', enLista: false }).boton, true)
+  delete globalThis.document
 })
 
 const almacen = (inicial = {}) => {

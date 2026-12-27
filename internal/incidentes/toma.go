@@ -15,6 +15,7 @@ import (
 
 	"jighub/internal/jigd"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 const (
@@ -34,13 +35,15 @@ type Tomado struct {
 	Visto          time.Time
 }
 
-func (t *Tomado) Error() string {
+func (t *Tomado) Error() string { return t.Mensaje(textos.EntregaAES()) }
+
+// Mensaje es Error en el idioma de ctx.
+func (t *Tomado) Mensaje(ctx context.Context) string {
 	quien := "@" + t.Handle
 	if t.Agente != "" && !strings.EqualFold(t.Agente, t.Handle) {
-		quien += " (agente " + t.Agente + ")"
+		quien = textos.EntregaEIncidenteAgente.T(ctx, quien, t.Agente)
 	}
-	return "Ese incidente ya lo tiene " + quien + ". Se puede relevar si no da señales hasta las " +
-		t.Visto.Add(Plazo).UTC().Format("15:04") + " UTC."
+	return textos.EntregaEIncidenteTomado.T(ctx, quien, t.Visto.Add(Plazo).UTC().Format("15:04"))
 }
 
 // Tomar deja a la cuenta como dueña del incidente, renueva su toma o releva a quien lleva Plazo sin señales; relevado es a

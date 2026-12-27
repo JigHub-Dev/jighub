@@ -40,7 +40,7 @@ func (s *Server) searchDefs(ctx context.Context, p store.Project, tx uint64, pat
 			continue
 		}
 		line := strconv.Itoa(d.Line)
-		if out = append(out, vcodigo.DefHit{Kind: symKindLabel(d.Kind), At: d.Path + ":" + line, Href: l.PermaFile(d.Path) + "#L" + line}); len(out) == textDefs {
+		if out = append(out, vcodigo.DefHit{Kind: symKindLabelIn(ctx, d.Kind), At: d.Path + ":" + line, Href: l.PermaFile(d.Path) + "#L" + line}); len(out) == textDefs {
 			break
 		}
 	}
@@ -53,7 +53,7 @@ func symbolFilterHref(base string, q url.Values) string {
 	raw := strings.TrimSpace(q.Get("q"))
 	key, name, found := strings.Cut(raw, ":")
 	switch strings.ToLower(key) {
-	case "símbolo", "simbolo", "symbol":
+	case "símbolo", "simbolo", "symbol": // idioma: no
 	default:
 		return ""
 	}

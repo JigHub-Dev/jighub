@@ -25,7 +25,7 @@ func TestConexionesSinJIT(t *testing.T) {
 		}
 		return v
 	}
-	for name, open := range map[string]func(context.Context, string) (*pgxpool.Pool, error){"single": Connect, "cloud": ConnectCloud} {
+	for name, open := range map[string]func(context.Context, string, ...Option) (*pgxpool.Pool, error){"single": Connect, "cloud": ConnectCloud} {
 		t.Run(name, func(t *testing.T) {
 			pool, err := open(ctx, url)
 			if err != nil {

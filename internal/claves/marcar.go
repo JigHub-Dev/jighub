@@ -4,14 +4,16 @@ import (
 	"slices"
 	"strings"
 
+	"jighub/internal/idioma"
 	"jighub/internal/secretos"
 	"jighub/internal/tapado"
+	"jighub/internal/textos"
 )
 
 // El texto que sale de jighub (internal/tapado) se marca con los mismos formatos (internal/secretos).
 func init() { tapado.Registrar(Marcar) }
 
-const marca = "[clave tapada: "
+const marca = "[clave tapada: " // idioma: no: lo tapado no sabe quién lo leerá
 
 // Marcar cambia en un texto cada clave por «[clave tapada: tipo]», sin dejar nada del valor. Vale para varias líneas y, como en
 // Redact, no hay excepciones por ruta. También tapa la que un recorte dejó a medias al final de una línea acabada en «…».
@@ -26,7 +28,7 @@ func Marcar(text string) string {
 			tramos = append(tramos, tramo{at, end, i})
 			return true
 		}) {
-			return marca + "demasiadas en este texto]"
+			return marca + "demasiadas en este texto]" // idioma: no: lo tapado no sabe quién lo leerá
 		}
 	}
 	desde := 0
@@ -53,9 +55,9 @@ func Marcar(text string) string {
 				regla = n
 			}
 		}
-		tipo := "clave recortada"
+		tipo := textos.CuentasTokensClaveRecortada.En(idioma.ES) // lo tapado no sabe quién lo leerá
 		if regla >= 0 {
-			tipo = secretos.Formatos[regla].Nombre
+			tipo = secretos.Formatos[regla].Nombre.En(idioma.ES)
 		}
 		out.WriteString(text[done:at])
 		out.WriteString(marca + tipo + "]")

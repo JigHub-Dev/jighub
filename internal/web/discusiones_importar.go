@@ -12,6 +12,7 @@ import (
 	"jighub/internal/authz"
 	"jighub/internal/migrate"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 	"jighub/internal/web/vistas/vtrabajo"
 )
@@ -29,11 +30,11 @@ func (s *Server) discussionImportMay(w http.ResponseWriter, r *http.Request, ref
 		return false
 	}
 	if !s.canModerate(r.Context(), u, ref) {
-		s.fail(w, r, http.StatusForbidden, "Traer discusiones es de quien mantiene el proyecto", "Los agentes usan «jh discusion importar».")
+		s.fail(w, r, http.StatusForbidden, textos.IssuesDDiscTraerEsDeQuien.T(r.Context()), textos.IssuesDDiscAgentesUsan.T(r.Context()))
 		return false
 	}
 	if !ref.Project.DiscussionsOn {
-		s.fail(w, r, http.StatusNotFound, "Este proyecto no tiene discusiones", "Se encienden en Ajustes, Secciones.")
+		s.fail(w, r, http.StatusNotFound, textos.IssuesDDiscSinSeccion.T(r.Context()), textos.IssuesDDiscSeEncienden.T(r.Context()))
 		return false
 	}
 	return true
@@ -41,7 +42,7 @@ func (s *Server) discussionImportMay(w http.ResponseWriter, r *http.Request, ref
 
 func (s *Server) discussionImportPage(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User, status int, vm vtrabajo.DiscussionImportVM) {
 	vm.Base = ref.Base() + "/discusiones"
-	vm.Page = s.lite(w, r, ref, u, "discusiones", "Traer discusiones", vbase.Crumb{Label: "Discusiones", Href: vm.Base}, vbase.Crumb{Label: "Traer"})
+	vm.Page = s.lite(w, r, ref, u, "discusiones", textos.IssuesDDiscTraer.T(r.Context()), vbase.Crumb{Label: textos.IssuesDDiscTitulo.T(r.Context()), Href: vm.Base}, vbase.Crumb{Label: textos.IssuesDDiscImportar.T(r.Context())})
 	s.render(w, r, status, vtrabajo.DiscussionImportView(vm))
 }
 
@@ -63,10 +64,10 @@ func (s *Server) discussionImportUpload(w http.ResponseWriter, r *http.Request, 
 	}
 	defer done()
 	if err := r.ParseMultipartForm(64 << 10); err != nil {
-		msg := "No entendimos ese formulario. Recarga la página e inténtalo otra vez."
+		msg := textos.IssuesDDiscFormMalEntero.T(r.Context())
 		var big *http.MaxBytesError
 		if errors.As(err, &big) {
-			msg = "El zip pasa de 16 MiB. Sube solo la carpeta «discusiones», o en varias partes: lo que ya esté no se duplica."
+			msg = textos.IssuesDDiscZipGrande.T(r.Context())
 		}
 		s.discussionImportPage(w, r, ref, u, http.StatusBadRequest, vtrabajo.DiscussionImportVM{Problem: msg})
 		return
@@ -74,7 +75,7 @@ func (s *Server) discussionImportUpload(w http.ResponseWriter, r *http.Request, 
 	defer func() { _ = r.MultipartForm.RemoveAll() }()
 	f, head, err := r.FormFile("zip")
 	if err != nil {
-		s.discussionImportPage(w, r, ref, u, http.StatusUnprocessableEntity, vtrabajo.DiscussionImportVM{Problem: "Elige el archivo zip."})
+		s.discussionImportPage(w, r, ref, u, http.StatusUnprocessableEntity, vtrabajo.DiscussionImportVM{Problem: textos.IssuesDDiscEligeZip.T(r.Context())})
 		return
 	}
 	defer f.Close()
@@ -84,12 +85,12 @@ func (s *Server) discussionImportUpload(w http.ResponseWriter, r *http.Request, 
 			Detail: map[string]any{"discusiones": res.Created, "comentarios": res.Comments}}.By(authz.ActorOf(*u)))
 	}
 	if err != nil {
-		status, msg, ok := wikiProblem(w, err)
+		status, msg, ok := wikiProblem(r.Context(), w, err)
 		if !ok {
 			s.logErr(r, err)
 		}
 		if res.Created > 0 {
-			msg += " Antes del fallo entraron algunas: repetir no las duplica."
+			msg += textos.IssuesDDiscEntraronAlgunas.T(r.Context())
 		}
 		s.discussionImportPage(w, r, ref, u, status, vtrabajo.DiscussionImportVM{Problem: msg})
 		return

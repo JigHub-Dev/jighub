@@ -150,7 +150,7 @@ func inverse(a, b jigd.Diff) bool {
 			return nil, false
 		}
 		for _, f := range d.Files {
-			if f.Note == "carpeta vacía" {
+			if f.NoteCode == jigd.NoteEmptyDir {
 				continue
 			}
 			if f.Binary || (f.Diff == "" && f.Added+f.Removed > 0) || (f.Diff == "" && f.Note != "") {

@@ -92,6 +92,12 @@ SELECT
                WHERE p.org_id = ANY (sqlc.arg(org_ids)::uuid[]) AND g.state = 'ready'), 0)
    + COALESCE((SELECT sum(x.size) FROM package_files x JOIN package_versions v ON v.id = x.version_id JOIN packages k ON k.id = v.package_id
                JOIN projects p ON p.id = k.project_id WHERE p.org_id = ANY (sqlc.arg(org_ids)::uuid[])), 0)
+   -- Las capas de contenedores, una vez por repositorio (el UNION quita las repetidas).
+   + COALESCE((SELECT sum(z.size) FROM (
+                   SELECT p.org_id, b.name, b.digest, b.size FROM package_blobs b JOIN projects p ON p.id = b.project_id
+                   WHERE p.org_id = ANY (sqlc.arg(org_ids)::uuid[])
+                   UNION SELECT w.org_id, w.name, w.digest, w.size FROM package_pending_blobs w
+                   WHERE w.org_id = ANY (sqlc.arg(org_ids)::uuid[])) z), 0)
    -- Adjuntos que quitaron los agentes: siguen en el disco mientras estén en la papelera.
    + COALESCE((SELECT sum((t.data->>'bytes')::bigint) FROM trash_entries t JOIN projects p ON p.id = t.project_id
                WHERE p.org_id = ANY (sqlc.arg(org_ids)::uuid[]) AND t.kind IN ('release_attachment', 'release_draft')), 0))::bigint AS releases,
@@ -134,7 +140,10 @@ SELECT
    + COALESCE((SELECT sum(octet_length(r.notes_md)) FROM releases r JOIN projects p ON p.id = r.project_id
                WHERE p.org_id = ANY (sqlc.arg(org_ids)::uuid[])), 0)
    + COALESCE((SELECT sum(octet_length(k.readme) + COALESCE((SELECT sum(octet_length(v.manifest::text)) FROM package_versions v WHERE v.package_id = k.id), 0))
-               FROM packages k JOIN projects p ON p.id = k.project_id WHERE p.org_id = ANY (sqlc.arg(org_ids)::uuid[])), 0))::bigint AS texts,
+               FROM packages k JOIN projects p ON p.id = k.project_id WHERE p.org_id = ANY (sqlc.arg(org_ids)::uuid[])), 0)
+   -- Lo dejado en pedidos, con las versiones que se guardan.
+   + COALESCE((SELECT sum(octet_length(v.data)) FROM request_file_versions v JOIN projects p ON p.id = v.project_id
+               WHERE p.org_id = ANY (sqlc.arg(org_ids)::uuid[])), 0))::bigint AS texts,
     -- Las tareas en runners: archivos, registro y salida.
     (COALESCE((SELECT sum(f.size) FROM task_run_files f JOIN task_runs r ON r.id = f.run_id JOIN projects p ON p.id = r.project_id
                WHERE p.org_id = ANY (sqlc.arg(org_ids)::uuid[])), 0)
@@ -166,6 +175,9 @@ SELECT
     (COALESCE((SELECT sum(a.size) FROM release_attachments a), 0)
    + COALESCE((SELECT sum(g.size) FROM release_assets g WHERE g.state = 'ready'), 0)
    + COALESCE((SELECT sum(x.size) FROM package_files x), 0)
+   + COALESCE((SELECT sum(z.size) FROM (
+                   SELECT p.org_id, b.name, b.digest, b.size FROM package_blobs b JOIN projects p ON p.id = b.project_id
+                   UNION SELECT w.org_id, w.name, w.digest, w.size FROM package_pending_blobs w) z), 0)
    + COALESCE((SELECT sum((t.data->>'bytes')::bigint) FROM trash_entries t WHERE t.kind IN ('release_attachment', 'release_draft')), 0)
    + COALESCE((SELECT sum(octet_length(k.readme)) FROM packages k), 0)
    + COALESCE((SELECT sum(octet_length(v.manifest::text)) FROM package_versions v), 0)
@@ -175,6 +187,7 @@ SELECT
    + COALESCE((SELECT sum(octet_length(v.data)) FROM project_covers v), 0)
    + COALESCE((SELECT sum(octet_length(i.data)) FROM wiki_images i), 0)
    + COALESCE((SELECT sum(octet_length(i.data)) FROM issue_images i), 0)
+   + COALESCE((SELECT sum(octet_length(v.data)) FROM request_file_versions v), 0)
    + COALESCE((SELECT sum(octet_length(o.logo)) FROM oauth_apps o), 0)
    + COALESCE((SELECT sum(octet_length(x.data)) FROM app_screenshots x), 0)
    + COALESCE((SELECT sum(octet_length(f.large) + octet_length(f.small)) FROM avatars f), 0)
@@ -191,9 +204,6 @@ SELECT
    + COALESCE((SELECT sum(f.size) FROM task_run_files f), 0)
    + COALESCE((SELECT sum(octet_length(l.data)) FROM task_run_log l), 0)
    + COALESCE((SELECT sum(octet_length(r.output)) FROM task_runs r), 0)
-   -- Los fragmentos: lo que SnippetStoredBytes (fragmentos.sql) suma a cada persona.
-   + COALESCE((SELECT sum(v.bytes) FROM snippet_versions v), 0)
-   + COALESCE((SELECT sum(octet_length(c.body)) FROM snippet_comments c), 0)
    + COALESCE((SELECT sum(b.bytes) FROM deleted_backups b WHERE b.expires_ms > sqlc.arg(now_ms)::bigint), 0))::bigint AS files,
     COALESCE((SELECT sum(held.bytes) FROM held), 0)::bigint AS project_bytes,
     COALESCE((SELECT sum(held.bytes) FROM held WHERE held.mine), 0)::bigint AS mine_bytes,
@@ -221,8 +231,13 @@ ORDER BY sum(f.size) DESC, r.tag;
 -- name: ListPackageStorage :many
 -- Lo que ocupa cada paquete: los archivos de sus versiones vigentes (README y metadatos van en los textos).
 SELECT k.id, k.format, k.name, k.project_id, count(*)::int AS files, sum(x.size)::bigint AS bytes
-FROM package_files x
-JOIN package_versions v ON v.id = x.version_id JOIN packages k ON k.id = v.package_id JOIN projects p ON p.id = k.project_id
+FROM (
+    SELECT v.package_id, f.size FROM package_files f JOIN package_versions v ON v.id = f.version_id
+    UNION ALL
+    SELECT o.id AS package_id, b.size FROM package_blobs b
+    JOIN packages o ON o.project_id = b.project_id AND o.name = b.name AND o.format = 'oci'
+) x
+JOIN packages k ON k.id = x.package_id JOIN projects p ON p.id = k.project_id
 WHERE p.org_id = ANY (sqlc.arg(org_ids)::uuid[])
 GROUP BY k.id
 ORDER BY sum(x.size) DESC, k.name;
@@ -253,6 +268,7 @@ SELECT
                WHERE t.project_id = sqlc.arg(project_id) AND t.kind IN ('release_attachment', 'release_draft')), 0))::bigint AS releases,
     (COALESCE((SELECT sum(x.size) FROM package_files x JOIN package_versions v ON v.id = x.version_id JOIN packages k ON k.id = v.package_id
                WHERE k.project_id = sqlc.arg(project_id)), 0)
+   + COALESCE((SELECT sum(b.size) FROM package_blobs b WHERE b.project_id = sqlc.arg(project_id)), 0)
    + COALESCE((SELECT sum(octet_length(k.readme) + COALESCE((SELECT sum(octet_length(v.manifest::text)) FROM package_versions v WHERE v.package_id = k.id), 0))
                FROM packages k WHERE k.project_id = sqlc.arg(project_id)), 0))::bigint AS packages,
     COALESCE((SELECT sum(f.size) FROM task_run_files f JOIN task_runs t ON t.id = f.run_id WHERE t.project_id = sqlc.arg(project_id)), 0)::bigint AS run_files,
@@ -268,7 +284,8 @@ SELECT
    + COALESCE((SELECT sum(a.bytes) FROM analysis_report a WHERE a.project_id = sqlc.arg(project_id)), 0)
    + COALESCE((SELECT sum(a.bytes) FROM analysis_proposal_report a WHERE a.project_id = sqlc.arg(project_id)), 0)
    + COALESCE((SELECT sum(a.bytes) FROM test_report a WHERE a.project_id = sqlc.arg(project_id)), 0))::bigint AS checks,
-    COALESCE((SELECT t.bytes FROM project_text t WHERE t.project_id = sqlc.arg(project_id)), 0)::bigint AS texts;
+    (COALESCE((SELECT t.bytes FROM project_text t WHERE t.project_id = sqlc.arg(project_id)), 0)
+   + COALESCE((SELECT sum(octet_length(v.data)) FROM request_file_versions v WHERE v.project_id = sqlc.arg(project_id)), 0))::bigint AS texts;
 
 -- name: GetStorageAlert :one
 SELECT * FROM storage_alerts WHERE owner_kind = $1 AND owner_id = $2;

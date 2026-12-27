@@ -20,12 +20,23 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"jighub/internal/idioma"
+	"jighub/internal/textos"
 )
 
 const key = "mantenimiento"
 
 // DefaultMessage es lo que se dice si no se escribe otra cosa.
-const DefaultMessage = "La instalación está en mantenimiento: por ahora solo se puede leer."
+var DefaultMessage = textos.ProyectoBaseBMantenimiento.En(idioma.ES)
+
+// visible es el aviso en el idioma de ctx: el de serie se traduce; el que escribió quien administra sale tal cual.
+func visible(ctx context.Context, message string) string {
+	if message == DefaultMessage {
+		return textos.ProyectoBaseBMantenimiento.T(ctx)
+	}
+	return message
+}
 
 // maxMessage recorta el aviso: cabe en una línea de error.
 const maxMessage = 300
@@ -83,6 +94,9 @@ func (s State) Banner() string {
 	}
 	return ""
 }
+
+// BannerIn es Banner en el idioma de ctx.
+func (s State) BannerIn(ctx context.Context) string { return visible(ctx, s.Banner()) }
 
 // ReadState lee el interruptor.
 func ReadState(ctx context.Context, pool *pgxpool.Pool) (s State, err error) {
@@ -186,7 +200,13 @@ func (g *Gate) Wrap(next http.Handler) http.Handler {
 		}
 		h.Set("Content-Type", "text/plain; charset=utf-8")
 		w.WriteHeader(http.StatusServiceUnavailable)
-		_, _ = io.WriteString(w, message+"\n")
+		// Aquí aún no se ha fijado el idioma de la petición: se mira lo que pide el navegador.
+		var cookie string
+		if c, err := r.Cookie(idioma.Cookie); err == nil {
+			cookie = c.Value
+		}
+		ctx := idioma.ConPeticion(r.Context(), idioma.DelNavegador(cookie, r.Header.Get("Accept-Language")))
+		_, _ = io.WriteString(w, visible(ctx, message)+"\n")
 	})
 }
 
@@ -197,7 +217,7 @@ const ErrorCode = "maintenance"
 const retryAfter = 120
 
 // apiNextStep sigue al aviso en la API (jh, SDK, MCP): qué pasó con lo pedido y quién lo quita.
-const apiNextStep = "No se escribió nada y leer sigue funcionando; lo quita quien administra la instalación: vuelve a intentarlo después."
+const apiNextStep = "No se escribió nada y leer sigue funcionando; lo quita quien administra la instalación: vuelve a intentarlo después." // idioma: no: API
 
 type apiRefusal struct {
 	Code    string     `json:"code"`

@@ -99,7 +99,7 @@ func (p *Provider) Authorize(t testing.TB, authURL string) string {
 	}
 	q := u.Query()
 	if got := u.Scheme + "://" + u.Host + u.Path; got != p.Issuer()+"/authorize" {
-		t.Fatalf("la dirección de autorización apunta a %s", got)
+		t.Fatalf("la dirección de autorización apunta a %s", got) // idioma: no
 	}
 	switch {
 	case q.Get("response_type") != "code":
@@ -107,9 +107,9 @@ func (p *Provider) Authorize(t testing.TB, authURL string) string {
 	case q.Get("client_id") != p.ClientID:
 		t.Fatalf("client_id=%q", q.Get("client_id"))
 	case q.Get("code_challenge_method") != "S256" || q.Get("code_challenge") == "":
-		t.Fatalf("sin PKCE S256: %v", q)
+		t.Fatalf("sin PKCE S256: %v", q) // idioma: no
 	case q.Get("state") == "" || q.Get("nonce") == "":
-		t.Fatalf("faltan state o nonce: %v", q)
+		t.Fatalf("faltan state o nonce: %v", q) // idioma: no
 	case q.Get("redirect_uri") == "":
 		t.Fatal("falta redirect_uri")
 	}
@@ -155,7 +155,7 @@ func (p *Provider) token(w http.ResponseWriter, r *http.Request) {
 		fail("cliente")
 		return
 	case !found:
-		fail("código desconocido o ya usado")
+		fail("código desconocido o ya usado") // idioma: no
 		return
 	case base64.RawURLEncoding.EncodeToString(sum[:]) != g.challenge:
 		fail("PKCE")

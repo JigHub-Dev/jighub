@@ -7,7 +7,9 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"jighub/internal/idioma"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // ReleaseKind es el sujeto de una versión publicada; su clave es la etiqueta, que ya no se mueve ni se reutiliza. Solo sirve
@@ -15,7 +17,7 @@ import (
 const ReleaseKind = "release"
 
 // ErrReleaseText es lo que responde un camino genérico de edición ante la descripción de una versión.
-var ErrReleaseText = errors.New("una versión no tiene texto de conversación: sus notas se editan en la ficha")
+var ErrReleaseText = idioma.NuevoError(textos.IssuesDConvNotasVersion)
 
 func releaseKind() Kind {
 	published := func(ctx context.Context, q store.Querier, projectID uuid.UUID, key string) (store.Release, error) {

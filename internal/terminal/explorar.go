@@ -16,8 +16,6 @@ func ordenesExplorar() []orden {
 	return []orden{
 		{ruta: "explorar agentes", opts: "[--buscar Q] " + optPagina, valores: append([]string{"buscar"}, paginadas...), hacer: (*peticion).explorarAgentes,
 			ayuda: "Agentes públicos con trabajo verificado en proyectos públicos, primero los que más personas ajenas revisaron o unieron."}, // antes que «explorar»
-		{ruta: "explorar para-ti", opts: optPagina, valores: paginadas, hacer: (*peticion).explorarParaTi,
-			ayuda: "Proyectos que todavía no destacas ni observas y que tocan lo que sigues, cada uno con la razón por la que sale."}, // antes que «explorar»
 		{ruta: "explorar", opts: "[--orden movimiento|semana|nuevos|estrellas] [--tema T] [--lenguaje L] [--licencia SPDX] [--actividad DÍAS] [--verde] [--busca-ayuda] [--buscar Q] " + optPagina,
 			valores: append([]string{"orden", "tema", "lenguaje", "licencia", "actividad", "buscar"}, paginadas...), marcas: []string{"verde", "busca-ayuda"}, hacer: (*peticion).explorar,
 			ayuda: "Proyectos públicos. «--orden semana»: lo que se mueve esta semana, es decir, con cambios en verde en 7 días, por cuántas\npersonas distintas hay detrás (cuántos cambios fueron no cuenta). «--buscar» admite además filtros escritos: tema:, lenguaje:,\nlicencia:, is:verde, is:busca-ayuda, actividad:30, actualizado:>2026-01-01."},
@@ -110,35 +108,7 @@ func sinExplorados(q url.Values) string {
 			return "No hay proyectos con ese filtro."
 		}
 	}
-	return "Ningún proyecto público pidió salir en Explorar (lo marca quien lo lleva, en Ajustes, Presentación). Los que tú ves: jh proyectos."
-}
-
-// explorarParaTi es la página «Para ti» en texto.
-func (p *peticion) explorarParaTi() error {
-	q, err := p.pagina()
-	if err != nil {
-		return err
-	}
-	return hecho(p, http.MethodGet, "/api/v1/explore/for-you", q, nil, func(l struct {
-		Data []struct {
-			explorado
-			Reasons []string `json:"reasons"`
-		} `json:"data"`
-		Next string `json:"next_cursor"`
-	}) {
-		if len(l.Data) == 0 {
-			p.di("Nada que sugerirte todavía. Sigue temas («tema seguir»), cuentas u organizaciones, o destaca algún proyecto.")
-		}
-		for _, x := range l.Data {
-			p.pintaExplorado(x.explorado)
-			for _, why := range x.Reasons {
-				p.di("  %s.", linea(why))
-			}
-		}
-		if l.Next != "" {
-			p.di("Hay más: --cursor %s", linea(l.Next))
-		}
-	})
+	return "Ningún proyecto público pidió salir en Explorar (lo marca quien lo lleva, en Ajustes → General → Presentación). Los que tú ves: jh proyectos."
 }
 
 func (p *peticion) explorarAgentes() error {

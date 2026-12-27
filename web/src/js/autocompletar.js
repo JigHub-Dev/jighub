@@ -2,6 +2,7 @@
 // texto; sin JavaScript la caja es un textarea corriente. El foco no sale de la caja: la lista se recorre con las flechas
 // (aria-activedescendant), Intro o Tab insertan y Escape la cierra. Qué se sugiere lo decide el servidor (internal/web/autocompletar.go).
 
+import { tx, txn } from './idioma.js'
 // Cajas cuyo texto avisa y enlaza: comentarios, descripciones, revisiones y las del diff.
 const CAMPOS = 'textarea[name="body"], textarea#p-desc, textarea#d-texto, textarea#lote-resumen, [data-island="diff"] textarea'
 const SUJETOS = { issues: 'issue', propuestas: 'proposal', discusiones: 'discussion', cambio: 'land' }
@@ -132,7 +133,7 @@ function arranca() {
     lista.id = 'autocompletar-lista'
     lista.className = 'autocompletar'
     lista.setAttribute('role', 'listbox')
-    lista.setAttribute('aria-label', token.signo === '@' ? 'Personas, equipos y agentes' : 'Issues y propuestas')
+    lista.setAttribute('aria-label', token.signo === '@' ? tx('People, teams and agents', 'Personas, equipos y agentes') : tx('Issues and proposals', 'Issues y propuestas'))
     nuevas.forEach((s, i) => {
       const o = document.createElement('div')
       o.id = `autocompletar-${i}`
@@ -155,7 +156,9 @@ function arranca() {
     t.setAttribute('aria-controls', lista.id)
     coloca()
     marca(token.q ? 0 : -1) // con la marca sola, Intro y Tab siguen haciendo lo de siempre
-    anuncia(`${nuevas.length === 1 ? 'Una sugerencia' : `${nuevas.length} sugerencias`}. Flechas para elegir, Intro para insertar.`)
+    anuncia(
+      txn(nuevas.length, ['One suggestion. Arrows to choose, Enter to insert.', '%s suggestions. Arrows to choose, Enter to insert.'], ['Una sugerencia. Flechas para elegir, Intro para insertar.', '%s sugerencias. Flechas para elegir, Intro para insertar.']),
+    )
   }
 
   const pide = async (t, ctx, tk) => {

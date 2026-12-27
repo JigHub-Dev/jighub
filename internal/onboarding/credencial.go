@@ -12,7 +12,9 @@ import (
 	"strings"
 	"time"
 
+	"jighub/internal/idioma"
 	"jighub/internal/netguard"
+	"jighub/internal/textos"
 )
 
 // credentialHelper es el ayudante, en sh porque corre también dentro del git aislado. No lleva secretos (va en la línea de
@@ -40,12 +42,12 @@ func (t *transport) moved(ctx context.Context, out, service string) *Failure {
 	if t.token == "" || !redirected.MatchString(out) {
 		return nil
 	}
-	say := "El repositorio se movió: el servidor redirige a otra dirección. Con un token, jighub no sigue redirecciones: mira en el origen cuál es su dirección y vuelve a configurarlo con ella."
+	say := textos.EntregaBRepoMovido.En(idioma.ES) // se guarda; textos.EntregaBEnvioGuardado lo traduce
 	switch addr, isRepo := t.newAddress(ctx, service); {
 	case isRepo:
-		say = "El repositorio se movió: el servidor redirige a «" + addr + "». Con un token, jighub no sigue redirecciones. Comprueba que esa dirección es la tuya y vuelve a configurarlo con ella."
+		say = textos.EntregaBRepoMovidoA.T(textos.EntregaAES(), addr)
 	case addr != "":
-		say = "El servidor de git redirige a «" + addr + "», que no parece la dirección de un repositorio. Con un token, jighub no sigue redirecciones: revisa la dirección y el token."
+		say = textos.EntregaBServidorRedirige.T(textos.EntregaAES(), addr)
 	}
 	return &Failure{Code: CodeMoved, Permanent: true, Msg: say}
 }

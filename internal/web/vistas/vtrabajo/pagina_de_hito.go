@@ -1,9 +1,11 @@
 package vtrabajo
 
 import (
+	"context"
 	"github.com/google/uuid"
+	"jighub/internal/idioma"
 	"jighub/internal/issues"
-	"jighub/internal/web/ui"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 	"strconv"
 	"strings"
@@ -28,27 +30,27 @@ type MilestoneDetailVM struct {
 func MilestoneHref(base string, id uuid.UUID) string { return base + "/hitos/" + id.String() }
 
 // milestoneDueText dice el vencimiento en palabras; vacío sin fecha.
-func milestoneDueText(m issues.Milestone, now time.Time) string {
+func milestoneDueText(ctx context.Context, m issues.Milestone, now time.Time) string {
 	if m.Due == nil {
 		return ""
 	}
 	y, mo, d := now.Date()
 	days := int((m.Due.Unix() - time.Date(y, mo, d, 0, 0, 0, 0, m.Due.Location()).Unix()) / 86400)
-	when := "vence el "
+	when := textos.IssuesTExpiresOn
 	if days < 0 {
-		when = "venció el "
+		when = textos.IssuesTWasDue
 	}
-	out := when + ui.Fecha(*m.Due)
+	out := when.T(ctx, idioma.Dia(ctx, *m.Due))
 	if m.State != "open" {
 		return out
 	}
 	switch {
 	case days == 0:
-		return out + " (hoy)"
+		return out + " " + textos.IssuesTDueToday.T(ctx)
 	case days > 0:
-		return out + " (" + vbase.Plural(days, "día más", "días más") + ")"
+		return out + " " + textos.IssuesTDaysLeft.T(ctx, days)
 	}
-	return out + " (hace " + vbase.Plural(-days, "día", "días") + ")"
+	return out + " " + textos.IssuesTDaysAgo.T(ctx, -days)
 }
 
 // Medidas de la gráfica: el SVG se estira al ancho de la página.
@@ -73,11 +75,22 @@ func milestoneLine(pts []issues.MilestonePoint, closed bool) string {
 	return strings.TrimSpace(b.String())
 }
 
-func milestoneChartSummary(pts []issues.MilestonePoint) string {
+// milestonePoints es lo hecho en puntos: «12 de 20 puntos · 2 abiertas sin estimar». Vacío si no hay nada que decir.
+func milestonePoints(ctx context.Context, m issues.Milestone) string {
+	if !m.Estimates || m.PointsTotal == 0 && (m.Unestimated == 0 || m.Total() == 0) {
+		return ""
+	}
+	t := textos.IssuesTPointsProgress.T(ctx, m.PointsDone, m.PointsTotal)
+	if m.Unestimated > 0 {
+		t += " · " + textos.IssuesTOpenUnestimated.T(ctx, m.Unestimated)
+	}
+	return t
+}
+
+func milestoneChartSummary(ctx context.Context, pts []issues.MilestonePoint) string {
 	if len(pts) == 0 {
 		return ""
 	}
 	last := pts[len(pts)-1]
-	return "Del " + ui.Fecha(pts[0].Day) + " al " + ui.Fecha(last.Day) + ": " +
-		strconv.Itoa(last.Closed) + " cerradas de " + strconv.Itoa(last.Total) + "."
+	return textos.IssuesTChartSummary.T(ctx, textos.IssuesTFromTo.T(ctx, idioma.Dia(ctx, pts[0].Day), idioma.Dia(ctx, last.Day)), last.Closed, last.Total)
 }

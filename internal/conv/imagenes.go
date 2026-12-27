@@ -14,8 +14,10 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"jighub/internal/idioma"
 	"jighub/internal/purgados"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 const (
@@ -35,7 +37,8 @@ const (
 
 type tooManyImages struct{}
 
-func (tooManyImages) Error() string { return "el texto lleva demasiadas imágenes: como mucho 10" }
+func (tooManyImages) Error() string       { return textos.IssuesDConvMuchasImagenes.En(idioma.ES) }
+func (tooManyImages) Texto() idioma.Texto { return textos.IssuesDConvMuchasImagenes }
 
 // Is deja que quien ya trata un texto demasiado largo trate esto igual.
 func (tooManyImages) Is(target error) bool { return target == ErrTooLong }
@@ -44,7 +47,7 @@ var (
 	// ErrImages: más de MaxImagesPerComment.
 	ErrImages error = tooManyImages{}
 	// ErrImageRate: ya subió MaxImagesPerHour en la última hora.
-	ErrImageRate = errors.New("ya subiste " + strconv.Itoa(MaxImagesPerHour) + " imágenes en la última hora, que es el tope: espera unos 10 minutos")
+	ErrImageRate = idioma.NuevoError(counted(textos.IssuesDConvRitmoImagenes, MaxImagesPerHour))
 )
 
 var imageRef = regexp.MustCompile(`-/imagen/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})`)

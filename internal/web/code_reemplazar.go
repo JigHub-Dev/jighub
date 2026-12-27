@@ -16,9 +16,11 @@ import (
 	"jighub/internal/authz"
 	"jighub/internal/codesearch"
 	"jighub/internal/escritura"
+	"jighub/internal/idioma"
 	"jighub/internal/quota"
 	"jighub/internal/reemplazo"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/tope"
 	"jighub/internal/web/vistas/vbase"
 	"jighub/internal/web/vistas/vcodigo"
@@ -36,7 +38,7 @@ func (s *Server) registerReplace(p *http.ServeMux) {
 }
 
 func (s *Server) replacePage(ctx context.Context, ref vbase.ProjectRef, u *store.User, f vcodigo.ReplaceForm) (vcodigo.ReplaceVM, error) {
-	pg, err := s.projectPage(ctx, ref, u, "codigo", "Buscar y reemplazar", vbase.Crumb{Label: "Buscar y reemplazar"})
+	pg, err := s.projectPage(ctx, ref, u, "codigo", textos.CodigoEditarBuscarReemplazar.T(ctx), vbase.Crumb{Label: textos.CodigoEditarBuscarReemplazar.T(ctx)})
 	if err != nil {
 		return vcodigo.ReplaceVM{}, err
 	}
@@ -58,18 +60,18 @@ func (s *Server) replaceFill(w http.ResponseWriter, r *http.Request, ref vbase.P
 	var mem *tope.MemoryError
 	switch {
 	case errors.As(err, &bad):
-		vm.Alert = bad.Msg
+		vm.Alert = bad.Mensaje(ctx)
 		return plan, lim, http.StatusUnprocessableEntity, true
 	case errors.As(err, &mem):
 		mem.SetHeader(w.Header())
-		vm.Alert = mem.UserMessage()
+		vm.Alert = mem.UserMessageIn(r.Context())
 		return plan, lim, mem.Status(), true
 	case errors.Is(err, codesearch.ErrQuota):
 		tope.SetRetryAfter(w.Header(), tope.RetryIn(err))
-		vm.Alert = codesearch.QuotaHint(err)
+		vm.Alert = codesearch.QuotaHintFor(r.Context(), err)
 		return plan, lim, http.StatusTooManyRequests, true
 	case errors.Is(err, codesearch.ErrBusy), errors.Is(err, codesearch.ErrListBusy), errors.Is(err, codesearch.ErrListTooBig):
-		vm.Alert = "No se pudo mirar ahora: " + err.Error() + "."
+		vm.Alert = textos.CodigoEditarNoPudoMirar.T(ctx, idioma.Mensaje(ctx, err))
 		return plan, lim, http.StatusServiceUnavailable, true
 	case err != nil:
 		s.jigdFail(w, r, err)
@@ -77,7 +79,7 @@ func (s *Server) replaceFill(w http.ResponseWriter, r *http.Request, ref vbase.P
 	}
 	vm.Previewed, vm.Tx, vm.Matches, vm.Binary, vm.Skipped, vm.More, vm.Incomplete = true, plan.Tx, plan.Matches, plan.Binary, plan.Skipped, plan.MoreSkipped, plan.Incomplete
 	if vm.Motive == "" {
-		vm.Motive = o.Motive()
+		vm.Motive = o.MotiveEn(ctx)
 	}
 	paths := make([]string, 0, len(plan.Files))
 	for _, f := range plan.Files {
@@ -133,7 +135,7 @@ func (s *Server) replacePost(w http.ResponseWriter, r *http.Request, ref vbase.P
 	motive := vm.Motive
 	seen, err := strconv.ParseUint(r.PostFormValue("visto"), 10, 63)
 	if err != nil || seen == 0 {
-		s.fail(w, r, http.StatusBadRequest, "Vuelve a mirar los cambios", "Falta la vista previa que se confirma. No se escribió nada.")
+		s.fail(w, r, http.StatusBadRequest, textos.CodigoEditarMiraOtraVez.T(ctx), textos.CodigoEditarFaltaPrevia.T(ctx))
 		return
 	}
 	plan, lim, status, ok := s.replaceFill(w, r, ref, &vm, seen) // lo que se confirma se calcula sobre lo que se vio
@@ -155,13 +157,13 @@ func (s *Server) replacePost(w http.ResponseWriter, r *http.Request, ref vbase.P
 		s.render(w, r, status, vcodigo.ReplaceView(vm))
 		return
 	case vm.Incomplete != "":
-		again(http.StatusUnprocessableEntity, "No se escribió nada: la lista no está completa.")
+		again(http.StatusUnprocessableEntity, textos.CodigoEditarListaIncompleta.T(ctx))
 		return
 	case len(chosen) == 0:
-		again(http.StatusUnprocessableEntity, "Marca al menos un archivo. No se escribió nada.")
+		again(http.StatusUnprocessableEntity, textos.CodigoEditarMarcaUno.T(ctx))
 		return
 	}
-	if msg := checkEditMotive(editForm{Motive: motive}, !vm.Direct); msg != "" {
+	if msg := checkEditMotiveIn(ctx, editForm{Motive: motive}, !vm.Direct); msg != "" {
 		again(http.StatusUnprocessableEntity, msg)
 		return
 	}
@@ -172,7 +174,7 @@ func (s *Server) replacePost(w http.ResponseWriter, r *http.Request, ref vbase.P
 		plan.Matches += f.Matches
 	}
 	if len(plan.Files) != len(chosen) {
-		again(http.StatusConflict, "Vuelve a mirar los cambios y confirma otra vez. No se escribió nada.")
+		again(http.StatusConflict, textos.CodigoEditarConfirmaOtraVez.T(ctx))
 		return
 	}
 	if save, _ := s.edicion.limiters(); !save.allow(u.ID.String()) { // el mismo tope que los demás guardados de la web
@@ -180,7 +182,7 @@ func (s *Server) replacePost(w http.ResponseWriter, r *http.Request, ref vbase.P
 		return
 	}
 	req := escritura.Request{Base: plan.Tx, Motive: motive, Notes: vm.Notes, Changes: plan.Changes(),
-		Task: "Buscar y reemplazar desde la web", Origin: fmt.Sprintf("Buscar y reemplazar desde la web de jighub: %s, calculado sobre @%d.", vbase.Plural(plan.Matches, "coincidencia", "coincidencias"), plan.Tx)}
+		Task: "Buscar y reemplazar desde la web", Origin: fmt.Sprintf("Buscar y reemplazar desde la web de jighub: %s, calculado sobre @%d.", vbase.Plural(plan.Matches, "coincidencia", "coincidencias"), plan.Tx)} // idioma: no
 	req.AllowSecrets, req.Replace = vm.Allowed, vm.Replace // una a una: una ruta que no se confirmó no entra
 	res, err := s.saveRequest(ctx, ref, u, req, lim, vm.Direct)
 	if err != nil {
@@ -188,15 +190,15 @@ func (s *Server) replacePost(w http.ResponseWriter, r *http.Request, ref vbase.P
 		var full *quota.Exceeded
 		switch {
 		case errors.As(err, &no):
-			vm.Problems = no.Problems
-			msg := no.Msg
+			vm.Problems = no.ProblemsIn(r.Context())
+			msg := no.MsgIn(r.Context())
 			if no.Code == "likely_clobber" {
 				vm.Clobber = no.Paths
-				msg = "No se escribió nada: en algunos archivos se quita casi todo lo que había. Márcalos abajo si quieres reemplazarlos."
+				msg = textos.CodigoEditarQuitaCasiTodo.T(ctx)
 			}
 			again(no.Status, msg)
 		case errors.As(err, &full):
-			again(http.StatusRequestEntityTooLarge, "No se escribió nada: "+full.Error()+".")
+			again(http.StatusRequestEntityTooLarge, textos.CodigoEditarNadaEscrito.T(ctx, idioma.Mensaje(ctx, full)))
 		default:
 			if status, msg, ok := s.writeProblem(w, r, ref, u, err); ok {
 				again(status, msg)

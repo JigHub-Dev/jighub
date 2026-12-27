@@ -8,7 +8,6 @@ package accounts
 import (
 	"context"
 	"errors"
-	"fmt"
 	"time"
 
 	"github.com/google/uuid"
@@ -19,6 +18,7 @@ import (
 	"jighub/internal/miembros"
 	"jighub/internal/quota"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // Los frenos para que invitar no sirva de correo basura.
@@ -33,7 +33,7 @@ const (
 const directoryTTL = 100 * 365 * 24 * time.Hour
 
 // InviteGone es la respuesta a contestar o retirar una invitación que no está, exista o no lo que nombra la petición.
-const InviteGone = "Esa invitación ya no está pendiente."
+const InviteGone = "Esa invitación ya no está pendiente." // idioma: no
 
 // mustAccept dice si meter a u en la organización tiene que aceptarlo alguien. Un agente lo acepta quien responde por él, salvo
 // que sea quien lo pide, alguien que ya es de la organización o la propia organización.
@@ -48,7 +48,7 @@ func (s *Service) mustAccept(ctx context.Context, q *store.Queries, c Caller, or
 		if *u.ResponsibleOrgID == org {
 			return false, nil
 		}
-		return false, invalid("@%s responde ante otra organización: no se puede sumar a esta.", u.Handle)
+		return false, errCon1(KindInvalid, textos.OrgDAgentOtherOrg, u.Handle)
 	}
 	if u.ResponsibleUserID == nil || *u.ResponsibleUserID == c.Actor.ID {
 		return false, nil
@@ -92,8 +92,9 @@ func (s *Service) spendInvite(ctx context.Context, q *store.Queries, by uuid.UUI
 		// Vuelve a caber cuando salgan de la ventana las que sobran.
 		retry := sent[len(sent)-MaxInvitesPerDay].Time.Add(dailyWindow)
 		in, at := waitFor(retry, now)
-		return &Error{Kind: KindRate, Retry: retry.Sub(now), Msg: fmt.Sprintf("Llegaste al máximo de %d invitaciones en 24 horas, sumando todas tus organizaciones. "+
-			"Puedes volver a invitar dentro de %s (a las %s UTC).", MaxInvitesPerDay, in, at)}
+		e := errVisto(KindRate, func(ctx context.Context) string { return textos.OrgDInvitesPerDay.T(ctx, MaxInvitesPerDay, in, at) })
+		e.Retry = retry.Sub(now)
+		return e
 	}
 	return q.RecordInviteSent(ctx, store.RecordInviteSentParams{UserID: by, SentAt: ts(s.now())})
 }
@@ -124,7 +125,7 @@ func (s *Service) invite(ctx context.Context, q *store.Queries, in newInvite) (i
 	switch {
 	case err == nil:
 		if !in.directory {
-			return inv, false, conflict("@%s ya tiene una invitación pendiente: retírala para mandar otra.", in.user.Handle)
+			return inv, false, errCon1(KindConflict, textos.OrgDInvitePending, in.user.Handle)
 		}
 		return inv, false, q.AdoptInviteForDirectory(ctx, store.AdoptInviteForDirectoryParams{ID: inv.ID, Role: string(in.role), InvitedBy: in.by, ExpiresAt: ts(s.now().Add(directoryTTL))})
 	case !errors.Is(err, pgx.ErrNoRows):
@@ -136,7 +137,7 @@ func (s *Service) invite(ctx context.Context, q *store.Queries, in newInvite) (i
 		if off, err := scimOff(ctx, q, in.org, in.user); err != nil {
 			return inv, false, err
 		} else if off {
-			return inv, false, forbidden("El proveedor de identidad de la organización dio de baja a @" + in.user.Handle + ": hay que reactivarla allí.")
+			return inv, false, errCon1(KindForbidden, textos.OrgDIdPRemoved, in.user.Handle)
 		}
 	}
 	// Tras un rechazo hay una pausa, venga de donde venga. Al directorio no se le contesta con error: lo repetiría sin fin.
@@ -147,13 +148,13 @@ func (s *Service) invite(ctx context.Context, q *store.Queries, in newInvite) (i
 		if in.directory {
 			return inv, false, nil
 		}
-		return inv, false, conflict("@%s rechazó una invitación hace poco: no se puede repetir todavía.", in.user.Handle)
+		return inv, false, errCon1(KindConflict, textos.OrgDInviteRejected, in.user.Handle)
 	}
 	if !in.directory {
 		if n, err := q.CountPendingMemberInvites(ctx, in.org); err != nil {
 			return inv, false, err
 		} else if n >= MaxPendingInvites {
-			return inv, false, conflict("Hay %d invitaciones pendientes: retira alguna antes de mandar más.", n)
+			return inv, false, errCon1(KindConflict, textos.OrgDTooManyInvites, int(n))
 		}
 		if !in.unlimited && in.by != nil {
 			if err := s.spendInvite(ctx, q, *in.by); err != nil {
@@ -228,7 +229,7 @@ func (s *Service) revokeInvite(ctx context.Context, c Caller, org uuid.UUID, pro
 	err := s.locked(ctx, org, s.allowed(c, act, res, org, kind, name), nil, func(ctx context.Context, q *store.Queries) error {
 		inv, err := q.GetMemberInvite(ctx, store.GetMemberInviteParams{ID: id, OrgID: org})
 		if errors.Is(err, pgx.ErrNoRows) || err == nil && !sameProject(inv.ProjectID, project) {
-			return notFound(InviteGone)
+			return errFijo(KindNotFound, textos.OrgDInviteGone)
 		}
 		if err != nil {
 			return err
@@ -236,7 +237,7 @@ func (s *Service) revokeInvite(ctx context.Context, c Caller, org uuid.UUID, pro
 		if n, err := q.WithdrawMemberInvite(ctx, id); err != nil {
 			return err
 		} else if n == 0 {
-			return notFound(InviteGone)
+			return errFijo(KindNotFound, textos.OrgDInviteGone)
 		}
 		if project == nil { // retirada, no la esperan los equipos en que la puso el proveedor
 			if err := q.DeletePendingTeamsOfUser(ctx, store.DeletePendingTeamsOfUserParams{OrgID: org, UserID: inv.UserID}); err != nil {
@@ -272,7 +273,7 @@ func (s *Service) AnswerInvite(ctx context.Context, c Caller, org store.Organiza
 		// Para saber cuál es la invitada se lee antes, y con el cerrojo tomado se vuelve a leer.
 		first, err := q.GetMemberInvite(ctx, store.GetMemberInviteParams{ID: id, OrgID: org.ID})
 		if errors.Is(err, pgx.ErrNoRows) {
-			return notFound(InviteGone)
+			return errFijo(KindNotFound, textos.OrgDInviteGone)
 		}
 		if err != nil {
 			return err
@@ -283,11 +284,11 @@ func (s *Service) AnswerInvite(ctx context.Context, c Caller, org store.Organiza
 		if ok, err := Active(ctx, q, c.Actor.ID); err != nil {
 			return err
 		} else if !ok {
-			return invalid("Esa cuenta está desactivada.")
+			return errFijo(KindInvalid, textos.OrgAErrDeactivated)
 		}
 		inv, err = q.GetMemberInvite(ctx, store.GetMemberInviteParams{ID: id, OrgID: org.ID})
 		if errors.Is(err, pgx.ErrNoRows) {
-			return notFound(InviteGone)
+			return errFijo(KindNotFound, textos.OrgDInviteGone)
 		}
 		if err != nil {
 			return err
@@ -297,7 +298,7 @@ func (s *Service) AnswerInvite(ctx context.Context, c Caller, org store.Organiza
 			return err
 		}
 		if u.ID != c.Actor.ID && !(u.Kind == "agent" && u.ResponsibleUserID != nil && *u.ResponsibleUserID == c.Actor.ID) {
-			return notFound(InviteGone) // la de otra persona: como si no existiera
+			return errFijo(KindNotFound, textos.OrgDInviteGone) // la de otra persona: como si no existiera
 		}
 		if !inv.FromDirectory && inv.InvitedBy != nil {
 			blocked, err := q.HasBlockedInviter(ctx, store.HasBlockedInviterParams{Blocker: c.Actor.ID, Inviter: *inv.InvitedBy})
@@ -305,7 +306,7 @@ func (s *Service) AnswerInvite(ctx context.Context, c Caller, org store.Organiza
 				return err
 			}
 			if blocked {
-				return notFound(InviteGone)
+				return errFijo(KindNotFound, textos.OrgDInviteGone)
 			}
 		}
 		detail := map[string]any{"usuario": u.Handle, "rol": inv.Role}
@@ -317,21 +318,23 @@ func (s *Service) AnswerInvite(ctx context.Context, c Caller, org store.Organiza
 				Detail: detail}.By(c.Actor))
 		}
 		if u.DisabledAt.Valid || u.DeletedAt.Valid {
-			return invalid("Esa cuenta está desactivada.")
+			return errFijo(KindInvalid, textos.OrgAErrDeactivated)
 		}
 		if inv.Role != string(seen) {
-			return conflict("El rol que se ofrece cambió a %s. Revísalo y vuelve a aceptar.", authz.Role(inv.Role).Label())
+			return errVisto(KindConflict, func(ctx context.Context) string {
+				return textos.OrgDOfferedRole.T(ctx, authz.Role(inv.Role).LabelIn(ctx))
+			})
 		}
 		if off, err := scimOff(ctx, q, org.ID, u); err != nil {
 			return err
 		} else if off {
-			return forbidden("El proveedor de identidad de la organización dio de baja esta cuenta: la invitación no la devuelve. Tiene que reactivarla allí.")
+			return errFijo(KindForbidden, textos.OrgDIdPRemovedThis)
 		}
 		var p store.Project
 		if inv.ProjectID != nil {
 			p, err = q.GetProjectByID(ctx, *inv.ProjectID)
 			if errors.Is(err, pgx.ErrNoRows) || err == nil && p.OrgID != org.ID {
-				return notFound(InviteGone)
+				return errFijo(KindNotFound, textos.OrgDInviteGone)
 			}
 			if err != nil {
 				return err
@@ -340,15 +343,15 @@ func (s *Service) AnswerInvite(ctx context.Context, c Caller, org store.Organiza
 		if ok, err := s.stillMayInvite(ctx, q, inv, p); err != nil {
 			return err
 		} else if !ok && inv.BySso {
-			return conflict("El inicio de sesión único de la organización ya no está activo: pide que te inviten.")
+			return errFijo(KindConflict, textos.OrgDSSOOff)
 		} else if !ok {
-			return conflict("Quien te invitó ya no puede hacerlo: pide que te inviten de nuevo.")
+			return errFijo(KindConflict, textos.OrgDInviterCannot)
 		}
 		// Se cierra antes de sumar: al entrar, la base anula las pendientes a la organización.
 		if n, err := q.CloseMemberInvite(ctx, store.CloseMemberInviteParams{ID: id, Outcome: "accepted"}); err != nil {
 			return err
 		} else if n == 0 {
-			return notFound(InviteGone)
+			return errFijo(KindNotFound, textos.OrgDInviteGone)
 		}
 		detail["aceptado"] = true
 		if err := RefuseVetoed(ctx, q, org.ID, u.ID); err != nil {
@@ -370,7 +373,7 @@ func (s *Service) AnswerInvite(ctx context.Context, c Caller, org store.Organiza
 			}
 		} else {
 			if _, err := q.GetOrgMemberRole(ctx, store.GetOrgMemberRoleParams{OrgID: org.ID, UserID: u.ID}); err == nil {
-				return conflict("Ya eres de %s.", org.Name)
+				return errCon1(KindConflict, textos.OrgDAlreadyIn, org.Name)
 			} else if !errors.Is(err, pgx.ErrNoRows) {
 				return err
 			}

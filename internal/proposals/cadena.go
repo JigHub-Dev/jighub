@@ -10,7 +10,6 @@ import (
 	"cmp"
 	"context"
 	"errors"
-	"fmt"
 	"log/slog"
 	"slices"
 
@@ -18,7 +17,9 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"jighub/internal/authz"
+	"jighub/internal/idioma"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/trunks"
 )
 
@@ -61,7 +62,7 @@ func (s *Service) underAt(ctx context.Context, p store.Project, pr Proposal, sin
 	for n, rev := pr.Below, pr.BelowRev; n != 0; {
 		low, err := s.Get(ctx, p, n)
 		if errors.Is(err, ErrNotFound) {
-			return nil, fail("La propuesta de abajo (#%d) ya no existe.", n)
+			return nil, diTexto1(textos.RevisionAgentesCadenaNoExiste, n)
 		}
 		if err != nil {
 			return nil, err
@@ -90,7 +91,7 @@ func (s *Service) overlay(ctx context.Context, p store.Project, under []Proposal
 			return ctx, err
 		}
 		if len(m.clashes()) > 0 {
-			return ctx, fail("Lo de #%d ya no entra limpio en @%d: hay que ponerla al día antes de seguir con las de encima.", low.Number, tx)
+			return ctx, diTexto2(textos.RevisionAgentesCadenaYaNoEntra, low.Number, tx)
 		}
 		for _, it := range m.items {
 			switch it.action {
@@ -138,9 +139,9 @@ func (s *Service) overBase(ctx context.Context, p store.Project, pr Proposal, tx
 // mismo proyecto (los números son suyos) y del mismo tronco. Una que no se puede leer se contesta como una que no existe.
 func (s *Service) onto(ctx context.Context, p store.Project, u store.User, in Input) ([]Proposal, error) {
 	if in.Source != nil {
-		return nil, fail("Una propuesta que viene de otro proyecto no se abre sobre otra: espera a que entre.")
+		return nil, diTexto(textos.RevisionAgentesCadenaDeOtroProyecto)
 	}
-	unreadable := fail("No hay ninguna propuesta #%d en este proyecto.", in.On)
+	unreadable := diTexto1(textos.RevisionAgentesCadenaNoHay, in.On)
 	if s.access != nil && !s.access.Can(ctx, authz.ActorIn(ctx, u), authz.ProjectRead, authz.ProjectRes(p)) {
 		return nil, unreadable
 	}
@@ -153,18 +154,18 @@ func (s *Service) onto(ctx context.Context, p store.Project, u store.User, in In
 	}
 	switch {
 	case low.State == StateMerged:
-		return nil, fail("#%d ya entró: propón sobre el tronco.", low.Number)
+		return nil, diTexto1(textos.RevisionAgentesCadenaYaEntro, low.Number)
 	case low.State != StateOpen:
-		return nil, fail("#%d está cerrada: no se propone encima de ella.", low.Number)
+		return nil, diTexto1(textos.RevisionAgentesCadenaCerrada, low.Number)
 	case low.Trunk != trunks.Principal:
-		return nil, fail("#%d es de otro tronco.", low.Number)
+		return nil, diTexto1(textos.RevisionAgentesCadenaOtroTronco, low.Number)
 	}
 	under, err := s.under(ctx, p, low)
 	if err != nil {
 		return nil, err
 	}
 	if len(under)+2 > MaxChain {
-		return nil, fail("Una cadena admite hasta %d propuestas: espera a que entre alguna de abajo.", MaxChain)
+		return nil, diTexto1(textos.RevisionAgentesCadenaLlenaYa, MaxChain)
 	}
 	return append(under, low), nil
 }
@@ -187,13 +188,17 @@ func (s *Service) inOrder(ctx context.Context, pr Proposal) error {
 			return err // ante la duda, no se une
 		}
 		if n != 0 {
-			return fail("#%d va encima de #%d, que entró y se revirtió: así no puede entrar. Vuelve a meter lo de #%d o quita #%d de la cadena.", pr.Number, n, n, pr.Number)
+			return decir(func(c context.Context) string {
+				return textos.RevisionAgentesCadenaDebajoRevertida.T(c, pr.Number, n) + textos.RevisionAgentesCadenaDebajoRevertidaQue.T(c, n, pr.Number)
+			})
 		}
 		return nil
 	case StateClosed:
-		return fail("#%d va encima de #%d, que se cerró sin entrar: así no puede entrar. Reabre #%d o quita #%d de la cadena.", pr.Number, pr.Below, pr.Below, pr.Number)
+		return decir(func(c context.Context) string {
+			return textos.RevisionAgentesCadenaDebajoCerrada.T(c, pr.Number, pr.Below) + textos.RevisionAgentesCadenaDebajoCerradaQue.T(c, pr.Below, pr.Number)
+		})
 	}
-	return fail("#%d va encima de #%d: primero tiene que entrar #%d.", pr.Number, pr.Below, pr.Below)
+	return diTexto3(textos.RevisionAgentesCadenaPrimero, pr.Number, pr.Below, pr.Below)
 }
 
 // revertedBelow es la primera de las que pr tiene debajo, bajando, que entró y hoy está revertida (0: ninguna). Es la misma
@@ -252,6 +257,15 @@ type Chain struct {
 	// Updating: se quedó atrás y se está poniendo al día sola. Failed: por qué no se pudo.
 	Updating bool
 	Failed   string
+	say      func(context.Context) string // Status en otro idioma
+}
+
+// StatusIn es Status en el idioma de ctx. Status va en español, que es lo que lee la API.
+func (c Chain) StatusIn(ctx context.Context) string {
+	if c.say == nil || idioma.Actual(ctx) == idioma.ES {
+		return c.Status
+	}
+	return c.say(ctx)
 }
 
 func linkOf(pr Proposal) Link {
@@ -304,9 +318,13 @@ func (s *Service) Chain(ctx context.Context, p store.Project, pr Proposal) (Chai
 		}
 	}
 	c.Waiting = low.State != StateMerged || c.Reverted != 0
-	c.Status = belowStatus(pr, low)
-	if c.Reverted != 0 {
-		c.Status = fmt.Sprintf("#%d entró y se revirtió: esta no puede entrar mientras vaya encima.", c.Reverted)
+	c.say = belowStatus(pr, low)
+	if reverted := c.Reverted; reverted != 0 {
+		c.say = func(ctx context.Context) string { return textos.RevisionAgentesCadenaEstadoRevertida.T(ctx, reverted) }
+	}
+	es := idioma.Con(ctx, "es")
+	if c.say != nil {
+		c.Status = c.say(es)
 	}
 	c.Stale = low.State == StateOpen && low.Rev != pr.BelowRev
 	c.Orphan = low.State == StateClosed || c.Reverted != 0
@@ -315,36 +333,55 @@ func (s *Service) Chain(ctx context.Context, p store.Project, pr Proposal) (Chai
 		c.Updating = c.Failed == ""
 	}
 	if c.Waiting {
-		why, err := s.stuckBelow(ctx, p, lows)
+		why, err := s.stuckBelow(es, p, lows)
 		if err != nil {
 			return c, err
 		}
 		if why != "" {
 			c.Status += " " + why
+			if idioma.Actual(ctx) != idioma.ES {
+				if why, err = s.stuckBelow(ctx, p, lows); err != nil {
+					return c, err
+				}
+				head := c.say
+				c.say = func(ctx context.Context) string {
+					if head == nil {
+						return why
+					}
+					return head(ctx) + " " + why
+				}
+			}
 		}
 	}
 	return c, nil
 }
 
-// belowStatus dice qué le pasa a la abierta pr con la de justo debajo.
-func belowStatus(pr, low Proposal) string {
-	head := ""
+// belowStatus dice qué le pasa a la abierta pr con la de justo debajo; nil si nada.
+func belowStatus(pr, low Proposal) func(context.Context) string {
+	var head func(context.Context) string
 	switch {
 	case low.State == StateClosed:
-		return fmt.Sprintf("#%d se cerró sin entrar: esta no puede entrar mientras vaya encima.", low.Number)
+		return func(ctx context.Context) string { return textos.RevisionAgentesCadenaEstadoCerrada.T(ctx, low.Number) }
 	case low.State == StateMerged && !behind(pr, low):
-		return ""
+		return nil
 	case low.State == StateMerged:
-		head = fmt.Sprintf("#%d ya entró como @%d", low.Number, low.MergedTx)
+		head = func(ctx context.Context) string {
+			return textos.RevisionAgentesCadenaEstadoEntro.T(ctx, low.Number, low.MergedTx)
+		}
 	case behind(pr, low):
-		head = fmt.Sprintf("#%d cambió (va por la versión %d)", low.Number, low.Rev)
+		head = func(ctx context.Context) string {
+			return textos.RevisionAgentesCadenaEstadoCambio.T(ctx, low.Number, low.Rev)
+		}
 	default:
-		return fmt.Sprintf("Va encima de #%d: entra después de ella.", low.Number)
+		return func(ctx context.Context) string { return textos.RevisionAgentesCadenaEstadoEncima.T(ctx, low.Number) }
 	}
-	if why := restackFailed(pr, low); why != "" {
-		return head + ". No se pudo poner esta al día sola: " + why
+	why := restackFailed(pr, low)
+	return func(ctx context.Context) string {
+		if why != "" {
+			return textos.RevisionAgentesCadenaNoSePusoAlDia.T(ctx, head(ctx), why)
+		}
+		return textos.RevisionAgentesCadenaPoniendose.T(ctx, head(ctx))
 	}
-	return head + ": poniéndose al día."
 }
 
 // sameResult dice si changes dejan los mismos archivos con el mismo contenido que la versión rev de pr: entonces las de encima
@@ -371,7 +408,7 @@ func (s *Service) sameResult(ctx context.Context, pr Proposal, rev int, changes 
 // authorNow es la cuenta de quien propuso, si hoy sigue pudiendo proponer aquí.
 func (s *Service) authorNow(ctx context.Context, p store.Project, row store.Proposal) (store.User, error) {
 	if row.AuthorID == nil {
-		return store.User{}, fail("La cuenta que la propuso ya no existe.")
+		return store.User{}, diTexto(textos.RevisionAgentesCadenaSinCuenta)
 	}
 	u, err := s.q.GetUser(ctx, *row.AuthorID)
 	if err != nil {
@@ -383,11 +420,11 @@ func (s *Service) authorNow(ctx context.Context, p store.Project, row store.Prop
 	}
 	switch {
 	case u.DisabledAt.Valid:
-		return u, fail("La cuenta que la propuso está desactivada.")
+		return u, diTexto(textos.RevisionAgentesCadenaCuentaDesactivada)
 	case now.ArchivedAt.Valid:
-		return u, fail("El proyecto está archivado.")
+		return u, diTexto(textos.RevisionAgentesCadenaArchivado)
 	case s.access != nil && !s.access.Can(ctx, authz.ActorOf(u), authz.ProjectPropose, authz.ProjectRes(now)):
-		return u, fail("@%s ya no puede proponer en este proyecto.", u.Handle)
+		return u, diTexto1(textos.RevisionAgentesCadenaYaNoPropone, u.Handle)
 	}
 	if err := s.mayStillPropose(ctx, now, u); err != nil {
 		return u, err
@@ -419,7 +456,7 @@ func (s *Service) Unstack(ctx context.Context, p store.Project, u store.User, nu
 			return Proposal{}, err
 		}
 		if pr.Author.Kind != "agent" {
-			return Proposal{}, forbid("#%d la propuso una persona: quitarla de la cadena le toca a una persona. Pídeselo. No se cambió nada.", number)
+			return Proposal{}, forbidSaid(func(c context.Context) string { return textos.RevisionAgentesCadenaQuitaPersona.T(c, number) })
 		}
 	}
 	return s.rebase(ctx, p, u, number, version, rebaseOpts{unstack: true})

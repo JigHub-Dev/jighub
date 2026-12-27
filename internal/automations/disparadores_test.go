@@ -7,7 +7,6 @@ import (
 
 	"jighub/internal/authz"
 	"jighub/internal/automations"
-	"jighub/internal/boards"
 	"jighub/internal/issues"
 	"jighub/internal/labels"
 	"jighub/internal/store"
@@ -68,44 +67,6 @@ func TestUnaReglaNoDisparaOtra(t *testing.T) {
 	if !e.tags(t, m, "eco") || len(e.assignees(t, m)) != 1 {
 		t.Fatal("la etiqueta puesta a mano no disparó")
 	}
-}
-
-// Ni las reglas propias del tablero: lo que asigna una regla no aplica «al asignar».
-func TestUnaReglaNoDisparaLasDelTablero(t *testing.T) {
-	e := setup(t)
-	ctx := context.Background()
-	b, err := e.boards.Create(ctx, e.org.ID, e.actor, boards.BoardInput{Title: "Trabajo"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	n := e.issue(t, "uno")
-	item, err := e.boards.AddIssue(ctx, b, e.p.ID, n, e.actor)
-	if err != nil {
-		t.Fatal(err)
-	}
-	fields, err := e.boards.Fields(ctx, b)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, f := range fields {
-		if f.Kind != boards.KindSelect || len(f.Options) == 0 {
-			continue
-		}
-		if err := e.q.UpsertBoardRule(ctx, store.UpsertBoardRuleParams{BoardID: b.ID, Trigger: boards.TriggerAssigned, FieldID: f.ID,
-			OptionID: f.Options[len(f.Options)-1].ID}); err != nil {
-			t.Fatal(err)
-		}
-		e.create(t, automations.Input{Trigger: "labeled", Action: "assign", Label: "fallo", Assignee: "ana"})
-		e.label(t, n)
-		if got := e.run(t); got != 1 {
-			t.Fatalf("acciones: %d", got)
-		}
-		if k := e.count(t, `SELECT count(*) FROM board_values WHERE item_id = $1 AND field_id = $2 AND updated_by = 'automatización'`, item, f.ID); k != 0 {
-			t.Fatal("la regla del tablero se aplicó a lo que hizo una regla")
-		}
-		return
-	}
-	t.Fatal("el tablero nace con el campo Estado")
 }
 
 func TestEtiquetarPidePermisoYAlPerderloSeApagaYAvisa(t *testing.T) {

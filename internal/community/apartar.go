@@ -20,11 +20,13 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"jighub/internal/authz"
+	"jighub/internal/idioma"
 	"jighub/internal/issues"
 	"jighub/internal/labels"
 	"jighub/internal/notify"
 	"jighub/internal/rls"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // Los de fábrica y los mayores que se admiten. ClaimsEverywhere cuenta las de una persona y sus agentes en toda la instalación.
@@ -47,7 +49,7 @@ const (
 )
 
 // ErrNoClaim: no hay nada apartado que soltar o quitar.
-var ErrNoClaim = userError("no tienes apartada esa tarea: caducó, se soltó o la lleva otra persona")
+var ErrNoClaim = userError{textos.ComunidadDominioSinTareaApartada}
 
 // ClaimSettings es lo que un proyecto permite apartar.
 type ClaimSettings struct {
@@ -122,13 +124,15 @@ func (s *Service) ClaimSettingsOf(ctx context.Context, projectID uuid.UUID) (Cla
 // de contar y de verse.
 func (s *Service) SetClaimSettings(ctx context.Context, p store.Project, by store.User, in ClaimSettings) error {
 	if by.Kind == "agent" {
-		return userError("apartar tareas lo encienden y apagan personas")
+		return userError{textos.ComunidadDominioApartarPersonas}
 	}
 	if in.Days < 1 || in.Days > ClaimDaysMax {
-		return userError(fmt.Sprintf("los días van de 1 a %d", ClaimDaysMax))
+		return userData(func(ctx context.Context) string { return textos.ComunidadDominioApartarDias.T(ctx, ClaimDaysMax) })
 	}
 	if in.PerPerson < 1 || in.PerPerson > ClaimPerPersonMax {
-		return userError(fmt.Sprintf("las tareas a la vez van de 1 a %d", ClaimPerPersonMax))
+		return userData(func(ctx context.Context) string {
+			return textos.ComunidadDominioApartarALaVez.T(ctx, ClaimPerPersonMax)
+		})
 	}
 	_, err := s.pool.Exec(ctx, `INSERT INTO project_interaction (project_id, claims_enabled, claims_days, claims_max, updated_by)
 		VALUES ($1, $2, $3, $4, $5)
@@ -233,7 +237,7 @@ func (s *Service) ProjectClaims(ctx context.Context, p store.Project) ([]TaskCla
 // ClaimsBy son las de u y sus agentes en toda la instalación; si u es un agente, las de quien responde por él. Quien llama deja
 // fuera los proyectos que la credencial no lee.
 func (s *Service) ClaimsBy(ctx context.Context, u store.User) ([]TaskClaim, error) {
-	ctx = rls.Maintenance(ctx, "apartar: las tareas de una persona están en proyectos de varias organizaciones")
+	ctx = rls.Maintenance(ctx, "apartar: las tareas de una persona están en proyectos de varias organizaciones") // idioma: no
 	return s.claimsWhere(ctx, s.pool, `c.owner_id = $1`, claimOwner(u))
 }
 
@@ -273,17 +277,17 @@ func (s *Service) VeilClaims(ctx context.Context, actor authz.Actor, viewer *sto
 // límites de interacción no le tocan.
 func (s *Service) claimRules(ctx context.Context, p store.Project, u store.User, member bool, cfg ClaimSettings) error {
 	if !cfg.Enabled {
-		return gateErr(CodeClaimsOff, "Este proyecto no deja apartar tareas.")
+		return gateErr(CodeClaimsOff, textos.ComunidadDominioApartarApagado)
 	}
 	if p.Visibility != "public" || p.ArchivedAt.Valid || p.QuarantinedAt.Valid || p.IssuesOff {
-		return gateErr(CodeNotClaimable, "Solo se apartan tareas de proyectos públicos y abiertos.")
+		return gateErr(CodeNotClaimable, textos.ComunidadDominioApartarPublicos)
 	}
 	if u.DisabledAt.Valid {
-		return gateErr(CodeNotClaimable, "Tu cuenta está desactivada.")
+		return gateErr(CodeNotClaimable, textos.ComunidadDominioCuentaDesactivada)
 	}
 	if u.Kind == "agent" {
 		if u.ResponsibleUserID == nil && u.ResponsibleOrgID == nil {
-			return gateErr(CodeNotClaimable, "Tu cuenta de agente no tiene quien responda por ella: no puede apartar tareas.")
+			return gateErr(CodeNotClaimable, textos.ComunidadDominioApartarAgenteSinResponsable)
 		}
 		if u.ResponsibleUserID != nil {
 			resp, err := s.q.GetUser(ctx, *u.ResponsibleUserID)
@@ -291,7 +295,7 @@ func (s *Service) claimRules(ctx context.Context, p store.Project, u store.User,
 				return err
 			}
 			if resp.DisabledAt.Valid {
-				return gateErr(CodeNotClaimable, "La persona que responde por tu cuenta está desactivada.")
+				return gateErr(CodeNotClaimable, textos.ComunidadDominioResponsableDesactivado)
 			}
 		}
 	}
@@ -300,7 +304,7 @@ func (s *Service) claimRules(ctx context.Context, p store.Project, u store.User,
 		return err
 	}
 	if blocked {
-		return gateErr(CodeBlockedInProject, "Quien mantiene este proyecto limitó tu participación: puedes leerlo, no participar.")
+		return gateErr(CodeBlockedInProject, textos.ComunidadDominioParticipacionLimitada)
 	}
 	// Apartar es para proponer un cambio y contarlo en el issue: hace falta poder las dos cosas.
 	if err := s.GateAs(ctx, p, u, ActComment, member); err != nil {
@@ -342,21 +346,28 @@ func (s *Service) claimIssue(ctx context.Context, db claimDB, p store.Project, o
 		return uuid.Nil, err
 	}
 	rows.Close()
-	no := func(msg string) (uuid.UUID, error) { return uuid.Nil, gateErr(CodeNotClaimable, msg) }
+	no := func(msg idioma.Texto) (uuid.UUID, error) { return uuid.Nil, gateErr(CodeNotClaimable, msg) }
+	noData := func(say func(context.Context) string) (uuid.UUID, error) {
+		return uuid.Nil, gateData(CodeNotClaimable, say)
+	}
 	ready := slices.Contains(names, strings.ToLower(labels.AgentReady))
 	switch {
 	case state != "open":
-		return no("El issue está cerrado.")
+		return no(textos.ComunidadDominioIssueCerrado)
 	case locked || hidden:
-		return no("Ese issue no se puede apartar: su conversación está bloqueada o su texto oculto.")
+		return no(textos.ComunidadDominioIssueBloqueadoOOculto)
 	case assigned:
-		return no("Ya tiene responsable.")
+		return no(textos.ComunidadDominioIssueConResponsable)
 	case queued:
-		return no("Está en la cola de agentes del proyecto.")
+		return no(textos.ComunidadDominioIssueEnCola)
 	case u.Kind == "agent" && !ready:
-		return no("Un agente solo aparta las marcadas «" + labels.AgentReady + "».")
+		return noData(func(ctx context.Context) string {
+			return textos.ComunidadDominioSoloAgentesMarcadas.T(ctx, labels.AgentReady)
+		})
 	case !ready && !slices.Contains(names, strings.ToLower(labels.FirstChange)):
-		return no("Solo se apartan las marcadas «" + labels.FirstChange + "» o «" + labels.AgentReady + "».")
+		return noData(func(ctx context.Context) string {
+			return textos.ComunidadDominioSoloMarcadas.T(ctx, labels.FirstChange, labels.AgentReady)
+		})
 	}
 	if author != nil {
 		a, err := s.q.GetUser(ctx, *author)
@@ -369,7 +380,7 @@ func (s *Service) claimIssue(ctx context.Context, db claimDB, p store.Project, o
 				return uuid.Nil, err
 			}
 			if blocked {
-				return no("No puedes apartar esta tarea.")
+				return no(textos.ComunidadDominioNoApartarTarea)
 			}
 		}
 	}
@@ -378,7 +389,7 @@ func (s *Service) claimIssue(ctx context.Context, db claimDB, p store.Project, o
 		return uuid.Nil, err
 	}
 	if others {
-		return no("Ya hay una propuesta abierta que dice cerrarla.")
+		return no(textos.ComunidadDominioYaHayPropuesta)
 	}
 	return id, nil
 }
@@ -394,7 +405,7 @@ func (s *Service) claimRoom(ctx context.Context, db claimDB, p store.Project, u 
 		if cur[0].OwnerID == owner {
 			return &cur[0], nil
 		}
-		return nil, gateErr(CodeClaimed, "Esa tarea ya la lleva otra persona.")
+		return nil, gateErr(CodeClaimed, textos.ComunidadDominioTareaDeOtra)
 	}
 	rows, err := db.Query(ctx, `SELECT c.owner_id, c.removed_at IS NOT NULL, `+claimSeen+` + make_interval(days => s.claims_days) <= now()
 		FROM issue_claims c JOIN issues i ON i.id = c.issue_id JOIN project_interaction s ON s.project_id = c.project_id
@@ -410,10 +421,10 @@ func (s *Service) claimRoom(ctx context.Context, db claimDB, p store.Project, u 
 			return nil, err
 		}
 		if had == owner && removed {
-			return nil, gateErr(CodeClaimRemoved, "Quien mantiene el proyecto te la quitó: pregúntale en el issue.")
+			return nil, gateErr(CodeClaimRemoved, textos.ComunidadDominioTareaQuitada)
 		}
 		if had == owner && expired {
-			return nil, gateErr(CodeClaimExpired, "La tenías apartada y caducó sin avance: cuenta en un comentario lo que llevas y vuelve a ser tuya, o déjala para otra persona.")
+			return nil, gateErr(CodeClaimExpired, textos.ComunidadDominioTareaCaducada)
 		}
 	}
 	rows.Close()
@@ -431,10 +442,11 @@ func (s *Service) claimRoom(ctx context.Context, db claimDB, p store.Project, u 
 		}
 	}
 	if here >= cfg.PerPerson {
-		return nil, gateErr(CodeClaimLimit, fmt.Sprintf("El tope de este proyecto es %d a la vez por persona, con sus agentes: entrega o suelta una.", cfg.PerPerson))
+		return nil, gateData(CodeClaimLimit, func(ctx context.Context) string { return textos.ComunidadDominioTopeDelProyecto.T(ctx, cfg.PerPerson) })
 	}
 	if len(mine) >= ClaimsEverywhere {
-		return nil, gateErr(CodeClaimLimit, fmt.Sprintf("Ya hay %d tareas apartadas a tu nombre o al de tus agentes: entrega o suelta alguna.", len(mine)))
+		n := len(mine)
+		return nil, gateData(CodeClaimLimit, func(ctx context.Context) string { return textos.ComunidadDominioTopeEnTotal.T(ctx, n) })
 	}
 	return nil, nil
 }
@@ -452,7 +464,7 @@ func (s *Service) CanClaim(ctx context.Context, p store.Project, orgSlug string,
 	if err != nil {
 		return err
 	}
-	all := rls.Maintenance(ctx, "apartar: el tope cuenta las tareas de una persona en todos los proyectos")
+	all := rls.Maintenance(ctx, "apartar: el tope cuenta las tareas de una persona en todos los proyectos") // idioma: no
 	_, err = s.claimRoom(all, s.pool, p, u, id, cfg)
 	return err
 }
@@ -467,7 +479,7 @@ func (s *Service) ClaimTask(ctx context.Context, p store.Project, orgSlug string
 	if err := s.claimRules(ctx, p, u, member, cfg); err != nil {
 		return claim, false, err
 	}
-	all := rls.Maintenance(ctx, "apartar: el tope cuenta las tareas de una persona en todos los proyectos")
+	all := rls.Maintenance(ctx, "apartar: el tope cuenta las tareas de una persona en todos los proyectos") // idioma: no
 	tx, err := s.pool.Begin(all)
 	if err != nil {
 		return claim, false, err
@@ -499,7 +511,7 @@ func (s *Service) ClaimTask(ctx context.Context, p store.Project, orgSlug string
 		return claim, false, err
 	}
 	if len(list) == 0 {
-		return claim, false, gateErr(CodeNotClaimable, "Ese issue no se puede apartar ahora.")
+		return claim, false, gateErr(CodeNotClaimable, textos.ComunidadDominioIssueNoApartableAhora)
 	}
 	if err := tx.Commit(all); err != nil {
 		return claim, false, err
@@ -525,12 +537,12 @@ func (s *Service) ReleaseClaim(ctx context.Context, p store.Project, u store.Use
 // mientras nadie más lo haga.
 func (s *Service) RemoveClaim(ctx context.Context, p store.Project, by store.User, number int) error {
 	if by.Kind == "agent" {
-		return userError("quitar la tarea apartada de otra cuenta es de personas")
+		return userError{textos.ComunidadDominioQuitarTareaPersonas}
 	}
 	tag, err := s.pool.Exec(ctx, `UPDATE issue_claims c SET removed_at = now() FROM issues i
 		WHERE i.id = c.issue_id AND c.project_id = $1 AND i.number = $2 AND c.removed_at IS NULL`, p.ID, number)
 	if err == nil && tag.RowsAffected() == 0 {
-		return userError("nadie tiene apartada esa tarea")
+		return userError{textos.ComunidadDominioNadieTareaApartada}
 	}
 	return err
 }
@@ -544,7 +556,6 @@ func (s *Service) claimNotice(ctx context.Context, p store.Project, c TaskClaim)
 		return err
 	}
 	full := c.OrgSlug + "/" + c.ProjectSlug
-	title := fmt.Sprintf("%s: @%s apartó la tarea #%d", full, c.Handle, c.Number)
 	href := fmt.Sprintf("/%s/issues/%d", full, c.Number)
 	raw, err := json.Marshal(map[string]any{"por": c.Handle})
 	if err != nil {
@@ -561,6 +572,11 @@ func (s *Service) claimNotice(ctx context.Context, p store.Project, c TaskClaim)
 		if level == string(notify.LevelSilent) {
 			continue
 		}
+		lang := ctx // el aviso va en el idioma de quien lo recibe
+		if to, err := s.q.GetUser(ctx, m); err == nil {
+			lang = idioma.Con(ctx, to.Language)
+		}
+		title := textos.ComunidadDominioAvisoApartada.T(lang, full, c.Handle, c.Number)
 		tag, err := s.pool.Exec(ctx, `UPDATE notifications SET count = count + 1, title = $3, href = $4, detail = $5, updated_at = now(),
 				state = CASE WHEN state = 'vista' THEN 'nueva' ELSE state END, emailed_at = NULL
 			WHERE id = (SELECT n.id FROM notifications n WHERE n.user_id = $1 AND n.project_id = $2 AND n.kind = '`+string(notify.KindClaim)+`'

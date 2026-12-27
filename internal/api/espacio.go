@@ -21,7 +21,7 @@ type ProjectSizes interface {
 }
 
 type spacePartJSON struct {
-	// Key es code, uploads, releases, packages, run_files, run_logs, proposals, issue_images, covers_wiki, checks o texts.
+	// Key es code, git_copy, uploads, releases, packages, run_files, run_logs, proposals, issue_images, covers_wiki, checks o texts.
 	Key   string `json:"key"`
 	Name  string `json:"name"`
 	Note  string `json:"note"`

@@ -27,7 +27,7 @@ const (
 	failedEntryLines  = 3
 
 	entryPasskey = "passkey"
-	entrySSO     = "inicio de sesión único"
+	entrySSO     = "inicio de sesión único" // idioma: no
 
 	failedEntryWait = 10 * time.Second
 )
@@ -49,23 +49,23 @@ func failedEntryReason(why error) string {
 		err  error
 		text string
 	}{
-		{ErrPasskey, "la passkey no pasó la comprobación"},
-		{ErrAccountDisabled, "la cuenta está desactivada"},
-		{ErrSSOAsk, "la cuenta no es miembro de la organización"},
-		{ErrSSODeactivated, "el directorio de la organización dio de baja la cuenta"},
-		{accounts.ErrOrgVetoed, "la organización vetó la cuenta"},
-		{ErrSSOOwnPasskey, "la cuenta tiene passkey y se entra con ella"},
-		{ErrSSODomain, "el dominio del correo que dio el proveedor no se admite"},
-		{ErrSSONoEmail, "el proveedor no dio un correo verificado"},
-		{ErrSSOEmailUnverif, "el proveedor no dio un correo verificado"},
-		{ErrSSOInactive, "la conexión no está activa"},
-		{ErrSAMLReplay, "se volvió a presentar una respuesta del proveedor ya usada"},
+		{ErrPasskey, "la passkey no pasó la comprobación"},                            // idioma: no
+		{ErrAccountDisabled, "la cuenta está desactivada"},                            // idioma: no
+		{ErrSSOAsk, "la cuenta no es miembro de la organización"},                     // idioma: no
+		{ErrSSODeactivated, "el directorio de la organización dio de baja la cuenta"}, // idioma: no
+		{accounts.ErrOrgVetoed, "la organización vetó la cuenta"},                     // idioma: no
+		{ErrSSOOwnPasskey, "la cuenta tiene passkey y se entra con ella"},             // idioma: no
+		{ErrSSODomain, "el dominio del correo que dio el proveedor no se admite"},     // idioma: no
+		{ErrSSONoEmail, "el proveedor no dio un correo verificado"},                   // idioma: no
+		{ErrSSOEmailUnverif, "el proveedor no dio un correo verificado"},              // idioma: no
+		{ErrSSOInactive, "la conexión no está activa"},                                // idioma: no
+		{ErrSAMLReplay, "se volvió a presentar una respuesta del proveedor ya usada"}, // idioma: no
 	} {
 		if errors.Is(why, c.err) {
 			return c.text
 		}
 	}
-	return "la entrada no se completó"
+	return "la entrada no se completó" // idioma: no
 }
 
 // noteFailedPasskey anota que falló una entrada con una passkey de la cuenta user.
@@ -127,7 +127,7 @@ func (s *Service) writeFailedEntry(ctx context.Context, user uuid.UUID, method, 
 	}
 	detail := map[string]any{"con": method, "motivo": reason}
 	if hit.Hits == failedEntryLines {
-		detail["aviso"] = "no se anotan más intentos así durante una hora"
+		detail["aviso"] = "no se anotan más intentos así durante una hora" // idioma: no
 	}
 	// Sin actor: no se sabe quién fue. Sin organización: es de la persona.
 	return audit.Write(ctx, s.q, audit.Event{ActorKind: "system", Action: audit.AccountLoginFailed, ResourceKind: "user", ResourceID: u.Handle,

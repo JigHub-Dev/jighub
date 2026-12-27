@@ -26,6 +26,7 @@ import (
 	"jighub/internal/audit"
 	"jighub/internal/authz"
 	"jighub/internal/autoria"
+	"jighub/internal/idioma"
 	"jighub/internal/issues"
 	"jighub/internal/parte"
 	"jighub/internal/proposals"
@@ -33,6 +34,7 @@ import (
 	"jighub/internal/rls"
 	"jighub/internal/secciones"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vadmin"
 	"jighub/internal/web/vistas/vbase"
 	"jighub/internal/web/vistas/vrevision"
@@ -43,7 +45,7 @@ func init() {
 		g.HandleFunc("GET /agentes/{handle}/contener", s.acct(s.containView))
 		g.HandleFunc("POST /agentes/{handle}/contener", s.acct(s.containRun))
 	})
-	vbase.AuditLabels[audit.AgentContained] = "Contuvo a un agente"
+	vbase.AuditLabels[audit.AgentContained] = textos.OrgBAuditContuvo.En(idioma.ES)
 }
 
 const (
@@ -79,7 +81,7 @@ func (s *Server) containHref(r *http.Request, u store.User, vm vbase.AgentReport
 
 // containReason es lo que queda escrito en lo que se suelta o se retira.
 func containReason(agent, motive string) string {
-	t := "Contención de @" + agent
+	t := "Contención de @" + agent // idioma: no (se guarda)
 	if motive = strings.Join(strings.Fields(motive), " "); motive != "" {
 		t += ": " + motive
 	}
@@ -121,7 +123,7 @@ func (s *Server) containLoad(w http.ResponseWriter, r *http.Request, u store.Use
 	now := time.Now()
 	per, err := parte.Parse(vm.Form.Since, vm.Form.Hours, time.Time{}, now)
 	if err != nil {
-		vm.Form.Error = "El periodo no vale: la fecha tiene que ser pasada y las horas, de 1 a 720; no los dos a la vez. Se enseñan las últimas 24 horas."
+		vm.Form.Error = textos.OrgBPeriodoNoVale.T(ctx)
 		vm.Form.Since, vm.Form.Hours = "", ""
 		if per, err = parte.Parse("", "", time.Time{}, now); err != nil {
 			s.containBroken(w, r, err)
@@ -173,9 +175,12 @@ func (s *Server) containLoad(w http.ResponseWriter, r *http.Request, u store.Use
 
 func (s *Server) containBroken(w http.ResponseWriter, r *http.Request, err error) {
 	slog.ErrorContext(r.Context(), "contener a un agente", "error", err)
-	s.fail(w, r, http.StatusInternalServerError, "No pudimos abrir esta pantalla",
-		"Falló la lectura. Vuelve a cargar en unos segundos. Si no puedes esperar, para al agente desde Ajustes, Agentes.")
+	s.fail(w, r, http.StatusInternalServerError, textos.OrgBNoAbrirPantalla.T(r.Context()),
+		textos.OrgBFalloLecturaContener.T(r.Context()))
 }
+
+// inSpanish es el contexto de lo que se guarda: la auditoría va en español.
+func inSpanish() context.Context { return idioma.Con(context.Background(), string(idioma.ES)) }
 
 // containAccount es lo de la cuenta: pararla. Va primero para que no tome nada mientras se suelta lo demás.
 func (s *Server) containAccount(ctx context.Context, c accounts.Caller, agent store.User, motive string) (vadmin.ContainGroup, error) {
@@ -187,19 +192,20 @@ func (s *Server) containAccount(ctx context.Context, c accounts.Caller, agent st
 		}
 		href = "/orgs/" + url.PathEscape(org.Slug) + "/agentes/" + url.PathEscape(agent.Handle)
 	}
-	halt := vadmin.ContainStep{Href: href, What: "Parar a @" + agent.Handle + ": podrá leer y preguntar, pero no tomar de la cola, entrar cambios, proponer ni lanzar tareas"}
+	es := inSpanish()
+	halt := vadmin.ContainStep{Href: href, What: textos.OrgBParar.T(ctx, agent.Handle), Record: textos.OrgBLaCuenta.T(es) + ": " + textos.OrgBParar.T(es, agent.Handle)}
 	if agent.HaltedAt.Valid {
-		halt.What, halt.Done = "@"+agent.Handle+" ya está parado desde el "+vbase.FechaHora(agent.HaltedAt.Time), true
+		halt.What, halt.Done = textos.OrgBYaParadoDesde.T(ctx, agent.Handle, idioma.DiaHora(ctx, agent.HaltedAt.Time.Local())), true
 	} else {
 		halt.Run = func(ctx context.Context) (string, error) {
 			already, err := s.accounts.HaltAgent(ctx, c, agent, containReason(agent.Handle, motive))
 			if already {
-				return "Ya estaba parado.", err
+				return textos.OrgBYaParado.T(ctx), err
 			}
 			return "", err
 		}
 	}
-	return vadmin.ContainGroup{Title: "La cuenta", Steps: []vadmin.ContainStep{halt}}, nil
+	return vadmin.ContainGroup{Title: textos.OrgBLaCuenta.T(ctx), Steps: []vadmin.ContainStep{halt}}, nil
 }
 
 // containProject son los pasos de un proyecto. ctx lleva su organización.
@@ -210,12 +216,14 @@ func (s *Server) containProject(ctx context.Context, u store.User, c accounts.Ca
 	member := s.isMember(ctx, project, &u)
 	land := s.can(ctx, &u, authz.ProjectLand, ref)
 	why := containReason(agent.Handle, motive)
+	es := inSpanish()
+	record := func(what func(context.Context) string) string { return p.Name + ": " + what(es) }
 
 	// add apunta un paso que pide permiso; sin él, con su porqué.
 	add := func(step vadmin.ContainStep, may bool, no string, run func(context.Context) (string, error)) {
 		switch {
 		case project.ArchivedAt.Valid:
-			step.Why = "El proyecto está archivado: es de solo lectura."
+			step.Why = textos.OrgBProyectoArchivado.T(ctx)
 		case !may:
 			step.Why = no
 		default:
@@ -233,13 +241,14 @@ func (s *Server) containProject(ctx context.Context, u store.User, c accounts.Ca
 		for _, h := range rows {
 			number := int(h.Number)
 			n := strconv.Itoa(number)
-			add(vadmin.ContainStep{What: "Soltar la tarea #" + n + " " + parte.Line(h.Title) + ": vuelve a la cola sin gastar un intento", Href: ref.Base() + "/issues/" + n},
-				land || answers, "La suelta quien puede entrar cambios en el proyecto o responde por el agente.",
+			what := func(c context.Context) string { return textos.OrgBSoltarTarea.T(c, n, parte.Line(h.Title)) }
+			add(vadmin.ContainStep{What: what(ctx), Record: record(what), Href: ref.Base() + "/issues/" + n},
+				land || answers, textos.OrgBSueltaQuien.T(ctx),
 				func(ctx context.Context) (string, error) {
 					by := issues.Releaser{User: u.ID, Force: land, Person: true}
 					err := s.issues.Release(ctx, convProject(ref), number, convActor(u), by, why)
 					if errors.Is(err, issues.ErrNotHolder) || errors.Is(err, issues.ErrNotQueued) {
-						return "Ya no la tenía.", nil
+						return textos.OrgBYaNoLaTenia.T(ctx), nil
 					}
 					return "", err
 				})
@@ -255,40 +264,43 @@ func (s *Server) containProject(ctx context.Context, u store.User, c accounts.Ca
 				}
 				return g, err
 			}
-			step := vadmin.ContainStep{What: "Cancelar la ejecución de «" + x.Task + "»", Href: ref.Base() + "/tareas/ejecuciones/" + x.ID.String()}
+			what := func(c context.Context) string { return textos.OrgBCancelarEjecucion.T(c, x.Task) }
+			step := vadmin.ContainStep{What: what(ctx), Record: record(what), Href: ref.Base() + "/tareas/ejecuciones/" + x.ID.String()}
 			if run.CancelAt.Valid {
-				step.Note, step.Done = "Ya se había pedido cancelarla.", true
+				step.Note, step.Done = textos.OrgBCancelYaPedida.T(ctx), true
 				g.Steps = append(g.Steps, step)
 				continue
 			}
 			id := x.ID
-			add(step, runs.MayCancel(ctx, project, actor, run), "La cancela quien la lanzó o quien administra el proyecto.",
+			add(step, runs.MayCancel(ctx, project, actor, run), textos.OrgBCancelaQuien.T(ctx),
 				func(ctx context.Context) (string, error) {
-					return "Si ya estaba corriendo, se corta cuando la máquina lo confirme.", runs.Cancel(ctx, project, actor, c.IP, id)
+					return textos.OrgBCortaMaquina.T(ctx), runs.Cancel(ctx, project, actor, c.IP, id)
 				})
 		}
 	}
 
 	for _, x := range p.Notes {
-		step := vadmin.ContainStep{What: "Retirar su nota «" + x.Text + "»", Href: ref.Base() + "/notas-agentes"}
+		what := func(c context.Context) string { return textos.OrgBRetirarNota.T(c, x.Text) }
+		step := vadmin.ContainStep{What: what(ctx), Record: record(what), Href: ref.Base() + "/notas-agentes"}
 		if x.Pinned {
-			step.Why = "La fijó una persona: si tampoco vale, retírala en Notas para agentes."
+			step.Why = textos.OrgBNotaFijada.T(ctx)
 			g.Steps = append(g.Steps, step)
 			continue
 		}
 		id := x.ID
-		add(step, member && land, "Retirar notas pide poder entrar cambios en el proyecto.", func(ctx context.Context) (string, error) {
+		add(step, member && land, textos.OrgBRetirarPide.T(ctx), func(ctx context.Context) (string, error) {
 			err := s.issues.RetireSwarmNote(ctx, convProject(ref), id, issues.SwarmHand{User: u.ID}, why)
 			if errors.Is(err, issues.ErrSwarmNoteRetired) || errors.Is(err, issues.ErrNoSwarmNote) {
-				return "Ya no se entregaba.", nil
+				return textos.OrgBYaNoSeEntregaba.T(ctx), nil
 			}
 			return "", err
 		})
 	}
 
 	for _, x := range p.Intents {
-		add(vadmin.ContainStep{What: "Quitar su aviso de que va a tocar " + x.Path}, x.User == u.ID || member && land,
-			"Quitar avisos de otra cuenta pide poder entrar cambios en el proyecto. Vence el "+parte.Stamp(x.ExpiresAt)+".",
+		what := func(c context.Context) string { return textos.OrgBQuitarAvisoTocar.T(c, x.Path) }
+		add(vadmin.ContainStep{What: what(ctx), Record: record(what)}, x.User == u.ID || member && land,
+			textos.OrgBQuitarAvisoPide.T(ctx, parte.Stamp(x.ExpiresAt)),
 			func(ctx context.Context) (string, error) {
 				return "", autoria.WithdrawIntent(ctx, s.pool, project.ID, x.User, x.Agent, x.Path)
 			})
@@ -305,15 +317,16 @@ func (s *Server) containProject(ctx context.Context, u store.User, c accounts.Ca
 			return g, err
 		}
 		n := strconv.Itoa(number)
-		step := vadmin.ContainStep{What: "Pasar a borrador la propuesta #" + n + " " + parte.Line(pr.Title) + " para revisarla", Href: ref.Base() + "/propuestas/" + n}
+		what := func(c context.Context) string { return textos.OrgBPasarBorrador.T(c, n, parte.Line(pr.Title)) }
+		step := vadmin.ContainStep{What: what(ctx), Record: record(what), Href: ref.Base() + "/propuestas/" + n}
 		if pr.Draft {
-			step.Note, step.Done = "Ya está en borrador.", true
+			step.Note, step.Done = textos.OrgBYaBorrador.T(ctx), true
 			g.Steps = append(g.Steps, step)
 			continue
 		}
-		may, no := s.canEditProp(ctx, ref, u, pr), "La pasa a borrador quien puede entrar cambios en el proyecto."
+		may, no := s.canEditProp(ctx, ref, u, pr), textos.OrgBBorradorQuien.T(ctx)
 		if may && pr.PendingApproval != "" {
-			may, no = false, "Espera la aprobación de una zona protegida: decídela en Aprobaciones."
+			may, no = false, textos.OrgBEsperaZona.T(ctx)
 		}
 		add(step, may, no, func(ctx context.Context) (string, error) {
 			return "", s.props.MarkDraft(ctx, project, u, number)
@@ -322,12 +335,12 @@ func (s *Server) containProject(ctx context.Context, u store.User, c accounts.Ca
 
 	// Lo que no se toca, dicho.
 	for _, x := range p.Held {
-		g.Steps = append(g.Steps, vadmin.ContainStep{What: "Cambio retenido " + x.Ref + " " + x.Title + " (" + x.State + ")", Href: ref.Base() + "/enjambre",
-			Why: "No se toca: aprobarlo o rechazarlo lo decide una persona."})
+		g.Steps = append(g.Steps, vadmin.ContainStep{What: textos.OrgBCambioRetenido.T(ctx, x.Ref, x.Title, x.State), Href: ref.Base() + "/enjambre",
+			Why: textos.OrgBNoSeToca.T(ctx)})
 	}
 	for _, x := range p.Folders {
-		g.Steps = append(g.Steps, vadmin.ContainStep{What: "Carpeta " + x.Name + " ocupada, con " + vbase.Plural(x.Drafts, "archivo sin entrar", "archivos sin entrar"),
-			Why: "jighub no libera carpetas. En esa carpeta, en la máquina donde trabaja: jig release. Si se niega porque queda trabajo sin entrar: jig land para conservarlo o jig release --discard para descartarlo."})
+		g.Steps = append(g.Steps, vadmin.ContainStep{What: textos.OrgBCarpetaOcupada.T(ctx, x.Name, textos.OrgBArchivosSinEntrar.T(ctx, x.Drafts)),
+			Why: textos.OrgBNoLiberaCarpetas.T(ctx)})
 	}
 	return g, nil
 }
@@ -358,7 +371,7 @@ func (s *Server) containLanded(r *http.Request, vm *vadmin.ContainVM, u store.Us
 }
 
 func (s *Server) containRender(w http.ResponseWriter, r *http.Request, u store.User, vm vadmin.ContainVM, status int) {
-	vm.Page = s.pageFor(w, r, u, "Contener a "+vm.Agent, "", vbase.Crumb{Label: "Agente " + vm.Agent}, vbase.Crumb{Label: "Informe", Href: vm.Report}, vbase.Crumb{Label: "Contener"})
+	vm.Page = s.pageFor(w, r, u, textos.OrgBContenerA.T(r.Context(), vm.Agent), "", vbase.Crumb{Label: textos.OrgBAgenteMiga.T(r.Context(), vm.Agent)}, vbase.Crumb{Label: textos.OrgBInforme.T(r.Context()), Href: vm.Report}, vbase.Crumb{Label: textos.OrgBContener.T(r.Context())})
 	w.Header().Set("Cache-Control", "no-store")
 	s.render(w, r, status, vadmin.ContainPage(vm))
 }
@@ -381,9 +394,9 @@ func (s *Server) containRun(w http.ResponseWriter, r *http.Request, u store.User
 	}
 	switch {
 	case utf8.RuneCountInString(motive) > containReasonMax:
-		vm.Alert = "El motivo admite hasta " + strconv.Itoa(containReasonMax) + " caracteres. No se hizo nada."
+		vm.Alert = textos.OrgBMotivoLargo.T(r.Context(), strconv.Itoa(containReasonMax))
 	case r.PostFormValue("confirmar") != "si":
-		vm.Alert = "Marca la confirmación. No se hizo nada."
+		vm.Alert = textos.OrgBMarcaConfirmacion.T(r.Context())
 	}
 	if vm.Alert != "" {
 		s.containRender(w, r, u, vm, http.StatusUnprocessableEntity)
@@ -406,7 +419,7 @@ func (s *Server) containRun(w http.ResponseWriter, r *http.Request, u store.User
 			run := step.Run
 			step.Run = nil
 			if !stopped {
-				step.Why = "No se intentó: primero hay que poder pararlo."
+				step.Why = textos.OrgBPrimeroParar.T(r.Context())
 				vm.NotDoneN++
 				continue
 			}
@@ -423,7 +436,7 @@ func (s *Server) containRun(w http.ResponseWriter, r *http.Request, u store.User
 				touched = append(touched, id)
 			}
 			if len(did) < containAuditMax {
-				did = append(did, vm.Groups[i].Title+": "+step.What)
+				did = append(did, step.Record)
 			}
 		}
 	}
@@ -439,8 +452,8 @@ func (s *Server) containRun(w http.ResponseWriter, r *http.Request, u store.User
 // containWhy es el porqué de un paso que falló, para la pantalla.
 func (s *Server) containWhy(r *http.Request, err error) string {
 	if proposals.IsUserError(err) || isUserFacing(err) {
-		return err.Error()
+		return idioma.Mensaje(r.Context(), err)
 	}
 	s.logErr(r, err)
-	return "Falló y no sabemos si se hizo. Míralo antes de repetir."
+	return textos.OrgBFalloNoSabemos.T(r.Context())
 }

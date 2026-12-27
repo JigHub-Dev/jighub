@@ -16,16 +16,17 @@ import (
 
 	"jighub/internal/jigd"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/tope"
 	"jighub/internal/udiff"
 )
 
 // MixedNote es lo que se dice de un archivo cuya comparación trae también lo que cambió el tronco.
-const MixedNote = "El tronco cambió este archivo entre las dos versiones: aquí se mezclan esos cambios con los de quien propone."
+const MixedNote = "El tronco cambió este archivo entre las dos versiones: aquí se mezclan esos cambios con los de quien propone." // idioma: no (la web usa textos.RevisionUnionDesdeMezclado)
 
 const (
-	onlyModeNote = "Solo cambió el permiso de ejecución."
-	unreadNote   = "No se pudo leer del tronco cómo estaba este archivo. Vuelve a cargar; si sigue igual, mira la propuesta entera."
+	onlyModeNote = "Solo cambió el permiso de ejecución."                                                                            // idioma: no (se traduce con NoteIn)
+	unreadNote   = "No se pudo leer del tronco cómo estaba este archivo. Vuelve a cargar; si sigue igual, mira la propuesta entera." // idioma: no (se traduce con MissingIn)
 )
 
 // Reviewed es lo que se sabe de la revisión de una cuenta en una propuesta.
@@ -75,6 +76,15 @@ type Comparison struct {
 	From, To int
 	Files    []ComparedFile // solo los que no quedan igual en las dos
 	Why      string         // por qué no se puede comparar: entonces no hay archivos
+	why      saying
+}
+
+// WhyIn es Why en el idioma de ctx.
+func (c Comparison) WhyIn(ctx context.Context) string {
+	if c.why == nil {
+		return c.Why
+	}
+	return c.why(ctx)
 }
 
 // ComparedFile es un archivo de la comparación. Missing, de Change, dice por qué no hay diff.
@@ -82,6 +92,15 @@ type ComparedFile struct {
 	Change
 	Mixed bool // ver MixedNote
 	Note  string
+	note  saying
+}
+
+// NoteIn es Note en el idioma de ctx.
+func (f ComparedFile) NoteIn(ctx context.Context) string {
+	if f.note == nil {
+		return f.Note
+	}
+	return f.note(ctx)
 }
 
 // verSide es una ruta tal como la deja una versión.
@@ -158,7 +177,7 @@ func (s *Service) Compare(ctx context.Context, p store.Project, pr Proposal, fro
 func (s *Service) compare(ctx context.Context, p store.Project, pr Proposal, from int, only string, keep func(a, b verSide)) (Comparison, error) {
 	out := Comparison{From: from, To: pr.Rev}
 	if from < 1 || from >= pr.Rev {
-		return out, fail("La versión %d no es anterior a la actual de la propuesta #%d.", from, pr.Number)
+		return out, diTexto2(textos.RevisionUnionDesdeNoAnterior, from, pr.Number)
 	}
 	load := func(rev int) (uint64, []store.ProposalChange, error) {
 		r, err := s.q.GetProposalRevision(ctx, store.GetProposalRevisionParams{ProposalID: pr.ID, Rev: int32(rev)})
@@ -179,11 +198,12 @@ func (s *Service) compare(ctx context.Context, p store.Project, pr Proposal, fro
 	purged := func(c store.ProposalChange) bool { return c.PurgedBytes != nil }
 	switch {
 	case len(oldRows) == 0: // liberar.go borra las filas de las versiones anteriores
-		out.Why = "La copia de la versión " + strconv.Itoa(from) + " se borró para liberar espacio: no se puede comparar con la actual."
+		out.why = says1(textos.RevisionUnionDesdeVersionBorrada, from)
 	case slices.ContainsFunc(oldRows, purged), slices.ContainsFunc(curRows, purged):
-		out.Why = "La copia de los archivos se borró para liberar espacio: no se puede comparar."
+		out.why = textos.RevisionUnionDesdeCopiaBorrada.T
 	}
-	if out.Why != "" {
+	if out.why != nil {
+		out.Why = out.why.es()
 		return out, nil
 	}
 	old, cur := sidesOf(oldRows), sidesOf(curRows)
@@ -226,7 +246,9 @@ func (s *Service) compare(ctx context.Context, p store.Project, pr Proposal, fro
 		}
 	}
 	unread := func(path string) {
-		add(ComparedFile{Change: Change{Path: path, Op: "modify", Missing: unreadNote}})
+		f := ComparedFile{Change: Change{Path: path, Op: "modify"}}
+		f.lacks(textos.RevisionUnionDesdeNoSeLeyo.T)
+		add(f)
 	}
 
 	// Primero los renombres que solo hace la actual: van en una fila, como se guardaron.
@@ -307,14 +329,14 @@ func (s *Service) compare(ctx context.Context, p store.Project, pr Proposal, fro
 		case !b.exists:
 			f.Op, f.Executable = "delete", a.exec
 		case a.hash == b.hash:
-			f.Note = onlyModeNote
+			f.Note, f.note = onlyModeNote, textos.RevisionUnionDesdeSoloPermiso.T
 		}
 		if keep != nil {
 			keep(a, b)
 		} else if !f.Binary && a.hash != b.hash {
 			d := udiff.Make(diffCtx, string(a.content), string(b.content))
 			if d.Busy {
-				return out, fail("Hay demasiadas comparaciones de texto a la vez: vuelve a cargar en unos segundos.")
+				return out, diTexto(textos.RevisionUnionDesdeDemasiadas)
 			}
 			f.Diff, f.Added, f.Removed = d.Text, d.Added, d.Removed
 			if d.Skipped {

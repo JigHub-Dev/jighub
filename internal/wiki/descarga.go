@@ -10,11 +10,11 @@ import (
 	"context"
 	"errors"
 	"io"
-	"strconv"
 	"strings"
 	"time"
 
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // ZipMark es el comentario del zip que baja jighub: al traerlo, sus enlaces no se reescriben.
@@ -100,7 +100,7 @@ func (a *Archive) Write(ctx context.Context, w io.Writer) error {
 		}
 	}
 	if left > 0 {
-		if err := add("FALTAN-IMAGENES.txt", "", zip.Deflate, time.Now(), []byte("Entre todo pasan de 100 MiB. Imágenes y archivos que no van: "+strconv.Itoa(left)+".\n")); err != nil {
+		if err := add("FALTAN-IMAGENES.txt", "", zip.Deflate, time.Now(), []byte(textos.EntregaBFaltanImagenes.T(ctx, left))); err != nil {
 			return err
 		}
 	}

@@ -32,7 +32,7 @@ func (c *Client) StreamContent(ctx context.Context, project string, tx uint64, p
 			return offset, nil
 		}
 		if len(b) == 0 {
-			return offset, fmt.Errorf("%s: jigd no entregó más bytes antes del final", path)
+			return offset, fmt.Errorf("%s: jigd no entregó más bytes antes del final", path) // idioma: no (fallo técnico, va a registros)
 		}
 	}
 }
@@ -46,7 +46,7 @@ func (c *Client) OpenContent(ctx context.Context, project string, tx uint64, pat
 		return nil, ch.CatInfo, err
 	}
 	if ch.Size > maxServe {
-		return nil, ch.CatInfo, fmt.Errorf("%s pesa más de %d bytes", path, maxServe)
+		return nil, ch.CatInfo, fmt.Errorf("%s pesa más de %d bytes", path, maxServe) // idioma: no (fallo técnico, va a registros)
 	}
 	if tx == 0 {
 		tx = ch.Tx // los trozos siguientes, del mismo árbol aunque la punta avance
@@ -75,7 +75,7 @@ func (r *chunked) Read(p []byte) (int, error) {
 			return 0, err
 		}
 		if len(b) == 0 {
-			return 0, fmt.Errorf("%s: jigd no entregó más bytes antes del final", r.path)
+			return 0, fmt.Errorf("%s: jigd no entregó más bytes antes del final", r.path) // idioma: no (fallo técnico, va a registros)
 		}
 		r.at, r.buf = r.off, b
 	}
@@ -92,7 +92,7 @@ func (r *chunked) Seek(offset int64, whence int) (int64, error) {
 		offset += r.size
 	}
 	if offset < 0 {
-		return 0, errors.New("posición negativa")
+		return 0, errors.New("posición negativa") // idioma: no (fallo técnico, va a registros)
 	}
 	r.off = offset
 	return offset, nil

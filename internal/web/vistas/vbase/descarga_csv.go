@@ -1,7 +1,9 @@
 package vbase
 
 import (
-	"fmt"
+	"context"
+
+	"jighub/internal/textos"
 )
 
 const (
@@ -10,6 +12,6 @@ const (
 )
 
 // csvCutNotice es lo que dice la pantalla cuando el archivo no cabe entero.
-func CsvCutNotice(total int) string {
-	return fmt.Sprintf("El CSV trae las primeras %d filas de %d; estrecha el filtro para bajar el resto.", CsvRowCap, total)
+func CsvCutNotice(ctx context.Context, total int) string {
+	return textos.EntregaBCsvTraera.T(ctx, CsvRowCap, total)
 }

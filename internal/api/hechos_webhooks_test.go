@@ -13,7 +13,6 @@ import (
 	"jighub/internal/authz"
 	"jighub/internal/conv"
 	"jighub/internal/hechos"
-	"jighub/internal/store"
 	"jighub/internal/webhooks"
 )
 
@@ -88,17 +87,5 @@ func TestElWebhookRecibeLaVisibilidadQueCambiaUnAgente(t *testing.T) {
 	if e.Actor != m.bot.Handle || e.Data["agent"] != m.bot.Handle || e.Data["responsible"] != m.ana.Handle ||
 		e.Data["from"] != "private" || e.Data["to"] != "public" || e.Project == nil || e.Project.Slug != "cerrado" {
 		t.Fatalf("%+v", e)
-	}
-}
-
-// Un tablero publicado lleva su número y la dirección de la organización, aunque quien llama solo traiga parte del proyecto.
-func TestElWebhookRecibeElTableroPublicado(t *testing.T) {
-	f := setup(t)
-	r := hooked(t, f, f.withTools(t))
-	hechos.Anotar(context.Background(), f.q, store.Project{ID: f.priv.ID, OrgID: f.org.ID}, hechos.BoardPublished,
-		authz.ActorOf(f.ana), map[string]any{"number": 3})
-	got := r.of(webhooks.BoardPublished)
-	if len(got) != 1 || got[0].Data["url"] != "https://hub.example.com/acme/tableros/3" || got[0].Actor != f.ana.Handle {
-		t.Fatalf("%v", r.raw)
 	}
 }

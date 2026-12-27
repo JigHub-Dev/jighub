@@ -12,7 +12,9 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"jighub/internal/idioma"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // Cupo diario de correo (JIGHUB_MAIL_DAILY_LIMIT): el proveedor admite pocos envíos al día, así que jighub se frena solo. Se cuenta
@@ -49,9 +51,9 @@ const avisoAl = 80
 var (
 	// ErrDailyLimit es un correo que hoy no cabe en el cupo. Quien tenga cola lo deja pendiente; quien envíe algo que caduca se lo
 	// dice a la persona.
-	ErrDailyLimit = errors.New("notify: el cupo diario de correo no admite este envío")
+	ErrDailyLimit = errors.New("notify: el cupo diario de correo no admite este envío") // idioma: no
 	// ErrMailOff es que no hay con qué enviar.
-	ErrMailOff = errors.New("notify: el correo está apagado")
+	ErrMailOff = errors.New("notify: el correo está apagado") // idioma: no
 )
 
 // Deliver es la forma de enviar un correo: cuenta contra el cupo del día según su clase. No encola ni reintenta.
@@ -102,7 +104,7 @@ func (m *Mailer) reserve(ctx context.Context, class Class) (func(), error) {
 				}
 			}, nil
 		case !errors.Is(err, pgx.ErrNoRows):
-			return nil, fmt.Errorf("notify: cupo de correo: %w", err)
+			return nil, fmt.Errorf("notify: cupo de correo: %w", err) // idioma: no
 		}
 	}
 	m.warnAdmins(ctx, day)
@@ -120,11 +122,9 @@ func (m *Mailer) warnAdmins(ctx context.Context, day pgtype.Date) {
 		slog.Warn("correo: no se pudo avisar a la administración", "error", err)
 		return
 	}
-	body := fmt.Sprintf("El correo de hoy (UTC) está cerca del tope de %d envíos (JIGHUB_MAIL_DAILY_LIMIT), o ya lo ha alcanzado "+
-		"para alguna clase.\n\nSe aplazan primero los avisos (desde los %d envíos del día; JIGHUB_MAIL_RESERVE guarda %d para altas, "+
-		"recuperación y seguridad), luego las invitaciones (%d %%) y los avisos de seguridad (%d %%); las altas se paran con estos "+
-		"y lo último es para que quien ya tiene cuenta recupere el acceso. Un aviso aplazado sale cuando vuelva a haber cupo y, pasados tres días, queda solo en la web.\n",
-		m.Cfg.DailyLimit, m.ceiling(ClassActivity), m.Cfg.Reserve, share[ClassInvite], share[ClassSecurity])
+	lang := idioma.Con(ctx, "") // a la administración, en el idioma de la instalación y no en el de quien disparó el aviso
+	body := textos.EnjambreAgentesCupoCuerpo.T(lang, m.Cfg.DailyLimit, m.ceiling(ClassActivity), m.Cfg.Reserve) + " " +
+		textos.EnjambreAgentesCupoCuerpoResto.T(lang, share[ClassInvite], share[ClassSecurity])
 	host := m.Cfg.BaseURL
 	if u, err := url.Parse(host); err == nil && u.Host != "" {
 		host = u.Host
@@ -133,7 +133,7 @@ func (m *Mailer) warnAdmins(ctx context.Context, day pgtype.Date) {
 		if gone, err := m.Q.IsMailSuppressed(ctx, strings.ToLower(a)); err == nil && gone {
 			continue
 		}
-		if err := m.Deliver(ctx, ClassCode, a, "jighub: el cupo de correo de hoy se está acabando en "+host, body); err != nil {
+		if err := m.Deliver(ctx, ClassCode, a, textos.EnjambreAgentesCupoAsunto.T(lang, host), body); err != nil {
 			slog.Warn("correo: no se pudo avisar a la administración", "error", err)
 		}
 	}

@@ -28,7 +28,9 @@ services:
       POSTGRES_DB: jighub
     # Memoria acotada para caber en mem_limit: shared_buffers + work_mem × consultas en curso + pg_dump de los respaldos. Con 256MB de
     # shared_buffers y 1g de tope PostgreSQL se cayó con exit code 2 bajo carga (probable OOM; docs/OBSERVABILIDAD.md, «Resiliencia»).
-    command: ["postgres", "-c", "shared_buffers=128MB", "-c", "max_connections=100", "-c", "work_mem=4MB", "-c", "maintenance_work_mem=64MB", "-c", "effective_cache_size=512MB", "-c", "log_min_duration_statement=1000", "-c", "log_timezone=UTC"]
+    # WAL: comprimido con lz4 (la imagen oficial lo trae; con otra sin él, PostgreSQL no arranca y lo dice) y un punto de control
+    # cada 15 min: al indexar tras cada cambio se escribe la mitad.
+    command: ["postgres", "-c", "shared_buffers=128MB", "-c", "max_connections=100", "-c", "work_mem=4MB", "-c", "maintenance_work_mem=64MB", "-c", "effective_cache_size=512MB", "-c", "log_min_duration_statement=1000", "-c", "log_timezone=UTC", "-c", "wal_compression=lz4", "-c", "checkpoint_timeout=15min"]
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
@@ -94,6 +96,7 @@ services:
       JIGD_DISK_FULL_FILE: ${JIGD_DISK_FULL_FILE:-}   # freno de disco de jigd y topes de subidas a medias (deploy/.env.example)
       JIGD_HISTORY_PENDING_MB: ${JIGD_HISTORY_PENDING_MB:-}
       JIGD_STAGING_SLACK_MB: ${JIGD_STAGING_SLACK_MB:-}
+      JIGHUBD_CODE_SEARCH: ${JIGHUBD_CODE_SEARCH:-}
       JIGD_VOLVER_A_JIGD: ${JIGD_VOLVER_A_JIGD:-}   # solo para volver de jighubd a jigd: el código que dice jigd al negarse
     volumes:
       - jigd-data:/data
@@ -138,12 +141,11 @@ services:
       JIGHUB_BACKUP_STATUS_DIR: /backup-status   # la hora del último respaldo (jighub_backup_last_success_timestamp_seconds)
       JIGHUB_BACKUP_REQUEST_FILE: /data/pedir-respaldo   # «Pedir un respaldo» en /admin/respaldos: lo recoge el contenedor backup
       JIGHUB_OWNER_STORAGE_MB: ${JIGHUB_OWNER_STORAGE_MB:-}
+      JIGHUB_PROJECT_QUOTA_MB: ${JIGHUB_PROJECT_QUOTA_MB:-}
       JIGHUB_MERGED_FREE_MB: ${JIGHUB_MERGED_FREE_MB:-}
       JIGHUB_STORAGE_TOTAL_MB: ${JIGHUB_STORAGE_TOTAL_MB:-}
       JIGHUB_PROJECTS_PER_DAY: ${JIGHUB_PROJECTS_PER_DAY:-}
-      JIGHUB_SNIPPETS_PER_HOUR: ${JIGHUB_SNIPPETS_PER_HOUR:-}
       JIGHUB_ANALYSIS_UPLOADS_PER_HOUR: ${JIGHUB_ANALYSIS_UPLOADS_PER_HOUR:-}
-      JIGHUB_SNIPPETS_PER_PERSON: ${JIGHUB_SNIPPETS_PER_PERSON:-}
       JIGHUB_ANON_REPORTS_PER_HOUR: ${JIGHUB_ANON_REPORTS_PER_HOUR:-}
       JIGHUB_AGENTS_PER_DAY: ${JIGHUB_AGENTS_PER_DAY:-}
       JIGHUB_LABELS_PER_HOUR: ${JIGHUB_LABELS_PER_HOUR:-}
@@ -200,6 +202,7 @@ services:
       JIGHUB_BILLING: ${JIGHUB_BILLING:-}
       JIGHUB_DIFF_COLOR: ${JIGHUB_DIFF_COLOR:-}
       JIGHUB_REGEX: ${JIGHUB_REGEX:-}
+      JIGHUB_CODE_SEARCH: ${JIGHUB_CODE_SEARCH:-}
       JIGHUB_PUSH: ${JIGHUB_PUSH:-} # on activa los avisos en el teléfono (Web Push)
       JIGHUB_JH: ${JIGHUB_JH:-false}
       JIGHUB_CODE_JOBS: ${JIGHUB_CODE_JOBS:-}

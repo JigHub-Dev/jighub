@@ -17,13 +17,14 @@ import (
 	"jighub/internal/politica"
 	"jighub/internal/rls"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // MaxRuleTokenDays es el tope de días más largo que se puede fijar: la vida máxima de un token.
 const MaxRuleTokenDays = 90
 
 // errAboveRule lo dice la base (jighub_regla_de_visibilidad): la regla vive allí.
-var errAboveRule = campoerr.Con(invalid("La organización no admite esa visibilidad en sus proyectos (Organización, Reglas)."), campoerr.Dato{Field: "visibility", Expected: "una que admita la organización"})
+var errAboveRule = campoerr.Con(errFijo(KindInvalid, textos.OrgFRuleVisibility), campoerr.Dato{Field: "visibility", Expected: "una que admita la organización"}) // idioma: no, error.details de la API
 
 func visibilityRank(v string) int {
 	switch v {
@@ -75,7 +76,7 @@ func CheckVisibilityRule(ctx context.Context, q store.Querier, org uuid.UUID, vi
 
 // ReviewRequired dice si alguna fila de jighub sobre ese proyecto de jig exige revisión.
 func ReviewRequired(ctx context.Context, q store.Querier, jigdProject string) (bool, error) {
-	held, err := q.ListJigProjectsRequiringReview(rls.Maintenance(ctx, "revisión exigida: alguna fila de ese proyecto de jig la pide"), []string{jigdProject})
+	held, err := q.ListJigProjectsRequiringReview(rls.Maintenance(ctx, "revisión exigida: alguna fila de ese proyecto de jig la pide"), []string{jigdProject}) // idioma: no, interno
 	return len(held) > 0, err
 }
 
@@ -101,7 +102,7 @@ func ruleDays(days int) (*int32, error) {
 		return nil, nil
 	}
 	if days < 1 || days > MaxRuleTokenDays {
-		return nil, invalid("La caducidad máxima va de 1 a %d días, o vacía para no poner tope.", MaxRuleTokenDays)
+		return nil, errCon1(KindInvalid, textos.OrgFRuleDaysRange, MaxRuleTokenDays)
 	}
 	n := int32(days)
 	return &n, nil
@@ -110,7 +111,7 @@ func ruleDays(days int) (*int32, error) {
 // personOnly: una regla la cambia una persona con su sesión, nunca un token.
 func personOnly(c Caller) error {
 	if c.Actor.Token != nil || !c.Actor.IsHuman() {
-		return forbidden("Las reglas se cambian con tu sesión en la web, no con un token.")
+		return errFijo(KindForbidden, textos.OrgFRuleSession)
 	}
 	return nil
 }
@@ -120,7 +121,7 @@ func orgRuleDetail(r store.OrgRule) map[string]any {
 	if r.MaxTokenDays != nil {
 		days = int(*r.MaxTokenDays)
 	}
-	return map[string]any{"visibilidad_máxima": r.MaxVisibility, "revisión": r.RequireReview, "días_de_token": days}
+	return map[string]any{"visibilidad_máxima": r.MaxVisibility, "revisión": r.RequireReview, "días_de_token": days} // idioma: no, auditoría
 }
 
 func projectRuleDetail(r store.ProjectRule) map[string]any {
@@ -128,7 +129,7 @@ func projectRuleDetail(r store.ProjectRule) map[string]any {
 	if r.MaxTokenDays != nil {
 		days = int(*r.MaxTokenDays)
 	}
-	return map[string]any{"revisión": r.RequireReview, "días_de_token": days}
+	return map[string]any{"revisión": r.RequireReview, "días_de_token": days} // idioma: no, auditoría
 }
 
 // SetOrgRules fija las reglas. Solo dueños. No cambia ningún proyecto ni credencial que ya exista.
@@ -148,7 +149,7 @@ func (s *Service) SetOrgRules(ctx context.Context, c Caller, org store.Organizat
 		return err
 	}
 	if f := in.Review; f != nil && (f.MinApprovals < 0 || f.MinApprovals > MaxOrgApprovals) {
-		return &Error{Kind: KindInvalid, Msg: "Los vistos buenos de la organización van de 0 (no pedir) a 6."}
+		return errFijo(KindInvalid, textos.OrgFRuleApprovals)
 	}
 	can := s.allowed(c, authz.OrgSettings, res, org.ID, "org", org.Slug)
 	return s.locked(ctx, org.ID, can, []uuid.UUID{c.Actor.ID}, func(ctx context.Context, q *store.Queries) error {
@@ -164,7 +165,7 @@ func (s *Service) SetOrgRules(ctx context.Context, c Caller, org store.Organizat
 		if err != nil {
 			return err
 		}
-		detail := map[string]any{"antes": orgRuleDetail(before), "después": orgRuleDetail(after), "envío_externo_prohibido": in.ForbidPushMirror}
+		detail := map[string]any{"antes": orgRuleDetail(before), "después": orgRuleDetail(after), "envío_externo_prohibido": in.ForbidPushMirror} // idioma: no, auditoría
 		if in.Review != nil {
 			was, err := s.ReviewFloor(ctx, org.ID)
 			if err != nil {
@@ -173,9 +174,9 @@ func (s *Service) SetOrgRules(ctx context.Context, c Caller, org store.Organizat
 			if err := s.saveReviewFloor(ctx, org.ID, *in.Review); err != nil {
 				return err
 			}
-			detail["vistos_buenos"] = map[string]any{"antes": was.MinApprovals, "después": in.Review.MinApprovals,
-				"caducan_antes": was.DismissOnPush, "caducan_después": in.Review.DismissOnPush,
-				"resueltas_antes": was.RequireResolved, "resueltas_después": in.Review.RequireResolved}
+			detail["vistos_buenos"] = map[string]any{"antes": was.MinApprovals, "después": in.Review.MinApprovals, // idioma: no, auditoría
+				"caducan_antes": was.DismissOnPush, "caducan_después": in.Review.DismissOnPush, // idioma: no, auditoría
+				"resueltas_antes": was.RequireResolved, "resueltas_después": in.Review.RequireResolved} // idioma: no, auditoría
 		}
 		if err := q.SetOrgForbidPushMirror(ctx, store.SetOrgForbidPushMirrorParams{ID: org.ID, ForbidPushMirror: in.ForbidPushMirror}); err != nil {
 			return err
@@ -213,7 +214,7 @@ func (s *Service) SetProjectRules(ctx context.Context, c Caller, p store.Project
 			return err
 		}
 		if days != nil && org.MaxTokenDays != nil && *days > *org.MaxTokenDays {
-			return invalid("La organización ya pide tokens de %d días como mucho: el proyecto solo puede pedir menos.", *org.MaxTokenDays)
+			return errCon1(KindInvalid, textos.OrgFRuleOrgDays, *org.MaxTokenDays)
 		}
 		before, err := RulesOfProject(ctx, q, p.ID)
 		if err != nil {
@@ -229,16 +230,16 @@ func (s *Service) SetProjectRules(ctx context.Context, c Caller, p store.Project
 			return err
 		}
 		return audit.Write(ctx, q, audit.Event{OrgID: &p.OrgID, Action: audit.ProjectRulesChanged, ResourceKind: "project", ResourceID: p.Slug, IP: c.IP,
-			Detail: map[string]any{"antes": projectRuleDetail(before), "después": projectRuleDetail(after)}}.By(c.Actor))
+			Detail: map[string]any{"antes": projectRuleDetail(before), "después": projectRuleDetail(after)}}.By(c.Actor)) // idioma: no, claves de auditoría
 	})
 }
 
 // CutResult es lo que hizo «Revocar»: lo que se revocó del todo. Lo demás que no cumplía dejó de servir en la organización.
 type CutResult struct{ Tokens, Grants, Scim int }
 
-const cutReason = "no cumplía la caducidad máxima de la organización"
+const cutReason = "no cumplía la caducidad máxima de la organización" // idioma: no, auditoría
 
-var errNoTokenRule = invalid("No hay tope de días puesto: no hay nada que revocar.")
+var errNoTokenRule = errFijo(KindInvalid, textos.OrgFRuleNoDays)
 
 // CutOrgTokens revoca las credenciales que no cumplen el tope de días. Solo dueños. Lo que solo sirve en la organización se
 // revoca del todo; lo que también sirve fuera deja de servir aquí y sigue igual en lo demás.
@@ -299,7 +300,7 @@ func (s *Service) CutOrgTokens(ctx context.Context, c Caller, org store.Organiza
 		}
 		res = CutResult{Tokens: len(tokens), Grants: len(grants), Scim: len(scim)}
 		return audit.Write(ctx, q, audit.Event{OrgID: &org.ID, Action: audit.OrgTokensCut, ResourceKind: "org", ResourceID: org.Slug, IP: c.IP,
-			Detail: map[string]any{"días_de_token": *rules.MaxTokenDays, "tokens_revocados": res.Tokens, "permisos_revocados": res.Grants, "scim_revocados": res.Scim}}.By(c.Actor))
+			Detail: map[string]any{"días_de_token": *rules.MaxTokenDays, "tokens_revocados": res.Tokens, "permisos_revocados": res.Grants, "scim_revocados": res.Scim}}.By(c.Actor)) // idioma: no, auditoría
 	})
 	return res, err
 }
@@ -327,7 +328,7 @@ func (s *Service) CutProjectTokens(ctx context.Context, c Caller, p store.Projec
 			return err
 		}
 		return audit.Write(ctx, q, audit.Event{OrgID: &p.OrgID, Action: audit.ProjectTokensCut, ResourceKind: "project", ResourceID: p.Slug, IP: c.IP,
-			Detail: map[string]any{"días_de_token": *rules.MaxTokenDays}}.By(c.Actor))
+			Detail: map[string]any{"días_de_token": *rules.MaxTokenDays}}.By(c.Actor)) // idioma: no, auditoría
 	})
 }
 
@@ -429,7 +430,7 @@ func (s *Service) OrgRuleReport(ctx context.Context, c Caller, org store.Organiz
 }
 
 // errAboveInstance: el tope de toda la instalación (internal/politica), que la organización no puede saltarse.
-var errAboveInstance = campoerr.Con(invalid("Esta instalación no admite proyectos, tableros ni fragmentos con esa visibilidad."), campoerr.Dato{Field: "visibility", Expected: "una que admita la instalación"})
+var errAboveInstance = campoerr.Con(errFijo(KindInvalid, textos.OrgFRuleInstance), campoerr.Dato{Field: "visibility", Expected: "una que admita la instalación"}) // idioma: no, error.details de la API
 
 // CheckInstanceVisibility rechaza una visibilidad por encima del tope de la instalación. La base lo aplica igual (deja el valor
 // en el tope); esto es para decirlo antes.

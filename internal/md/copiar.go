@@ -39,7 +39,7 @@ func CopyButtons(doc string) string {
 			return block
 		}
 		return `<div class="bloque-copiable">` + block + `<button type="button" class="btn btn-pequeno" data-copiar="` + html.EscapeString(text) +
-			`" data-copiado="Código copiado" aria-label="Copiar este bloque">Copiar</button></div>`
+			`" data-copiado="Código copiado" aria-label="Copiar este bloque">Copiar</button></div>` // idioma: no: se traduce al pintar (EnIdioma)
 	})
 }
 
@@ -63,7 +63,7 @@ func stacked(text string) bool {
 }
 
 // HiddenGap es lo que Flatten deja donde había un hueco que saca de la vista lo que sigue.
-const HiddenGap = "\n[hueco en blanco recortado]\n"
+const HiddenGap = "\n[hueco en blanco recortado]\n" // idioma: no: texto para agentes (encargo y MCP)
 
 // Flatten es la regla de hollow y stacked para un texto que se entrega sin botón propio que quitar (el encargo, /mcp): el
 // hueco queda en una nota y las marcas apiladas de más se quitan. changed dice si tocó algo; si no, devuelve s.

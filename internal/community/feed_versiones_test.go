@@ -9,7 +9,7 @@ import (
 	"jighub/internal/community"
 )
 
-func TestFeedReleasesFromWhatIsFollowedOrWatched(t *testing.T) {
+func TestFeedReleasesFromWhatIsFollowed(t *testing.T) {
 	e := newEnv(t)
 	release := func(tag string, tx int64, by uuid.UUID, ago time.Duration, state string, withdrawn bool) {
 		t.Helper()
@@ -29,10 +29,7 @@ func TestFeedReleasesFromWhatIsFollowedOrWatched(t *testing.T) {
 	in := community.FeedInput{Viewer: e.beto.ID, Visible: []uuid.UUID{e.proj.ID}, Limit: 20}
 	tags := func(in community.FeedInput) []string {
 		t.Helper()
-		items, _, err := e.svc.Feed(e.ctx, in)
-		if err != nil {
-			t.Fatal(err)
-		}
+		items := mustFeed(t, e, in)
 		var out []string
 		for _, it := range items {
 			if it.Kind == community.ItemRelease {
@@ -53,21 +50,13 @@ func TestFeedReleasesFromWhatIsFollowedOrWatched(t *testing.T) {
 			}
 		}
 	}
-	want("sin seguir ni observar", in)
-	in.Watched = []uuid.UUID{e.proj.ID}
-	want("observado: publicadas y no retiradas, la más nueva primero", in, "v2", "v1")
-	in.Watched, in.OrgIDs, in.OrgProjects = nil, []uuid.UUID{e.org.ID}, []uuid.UUID{e.proj.ID}
-	want("organización seguida", in, "v2", "v1")
+	want("sin seguir nada", in)
+	in.OrgIDs, in.OrgProjects = []uuid.UUID{e.org.ID}, []uuid.UUID{e.proj.ID}
+	want("organización seguida: publicadas y no retiradas, la más nueva primero", in, "v2", "v1")
 	in.OrgIDs, in.OrgProjects = nil, nil
-	ana := acct(e.ana)
-	ana.UserIDs = []uuid.UUID{e.ana.ID}
-	in.Accounts = []community.FeedAccount{ana}
+	in.Accounts = []community.FeedAccount{acct(e.ana)}
 	want("cuenta seguida: solo lo que ella creó", in, "v1")
-	in.Accounts, in.Watched, in.Kind = nil, []uuid.UUID{e.proj.ID}, community.AuthorAgent
-	want("solo agentes", in, "v2")
-	in.Kind, in.Only = "", community.ItemWork
-	want("otra clase", in)
-	in.Only, in.NoReleases = "", true
+	in.NoReleases = true
 	want("quien las pone aparte", in)
 	in.NoReleases, in.Visible = false, nil
 	want("sin verlo no sale", in)

@@ -102,7 +102,7 @@ func aviso(state string, escalated bool) map[string]any {
 	return n
 }
 
-// Un aviso de reparación es un solo elemento de «Para mirar»: sustituye a la reversión, cambia de texto sin volver a avisar,
+// Un aviso de reparación es un solo elemento de «Avisos»: sustituye a la reversión, cambia de texto sin volver a avisar,
 // vuelve a avisar al escalar y se cierra cuando jig deja de darlo por abierto.
 func TestRepairNoticeIsOneInboxItem(t *testing.T) {
 	pool := dbtest.Pool(t)

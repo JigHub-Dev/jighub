@@ -24,7 +24,7 @@ const (
 var (
 	reOrdenJig = regexp.MustCompile(`(?m)(?:^|[;&|(]|\bdo[ \t]|\bthen[ \t]|\w=\S*[ \t])[ \t]*(?:[^\s;&|"']*/)?jig[ \t]+(start|land|release)\b`)
 	reTareaJig = regexp.MustCompile(`jig[ \t]+start[ \t]+(?:--project[ \t]+(\S+)[ \t]+)?("(?:[^"\\]|\\.)*"|'[^']*'|[^\s;&|]+)(?:[ \t]+--project[ \t]+(\S+))?`)
-	reEntroJig = regexp.MustCompile(`(?m)^Entró @([0-9]{1,10}) \(`)
+	reEntroJig = regexp.MustCompile(`(?m)^(?:Entró|Landed) @([0-9]{1,10}) \(`)
 )
 
 type bloqueClaude struct {

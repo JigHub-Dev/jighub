@@ -8,12 +8,13 @@ import (
 	"jighub/internal/accounts"
 	"jighub/internal/audit"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 )
 
 func init() {
-	vbase.AuditLabels[audit.AgentPaused] = "Puso en pausa a un agente"
-	vbase.AuditLabels[audit.AgentUnpaused] = "Quitó la pausa a un agente"
+	vbase.AuditLabels[audit.AgentPaused] = "Puso en pausa a un agente"    // idioma: no (etiqueta de auditoría, en vbase)
+	vbase.AuditLabels[audit.AgentUnpaused] = "Quitó la pausa a un agente" // idioma: no (etiqueta de auditoría, en vbase)
 	cuentasRoutes = append(cuentasRoutes, func(s *Server, g, _ *http.ServeMux) {
 		for _, base := range []string{"/ajustes/agentes/{handle}", "/orgs/{org}/agentes/{handle}"} {
 			g.HandleFunc("POST "+base+"/pausa", s.acct(s.agentPause))
@@ -27,8 +28,8 @@ func (s *Server) agentPause(w http.ResponseWriter, r *http.Request, u store.User
 		return
 	}
 	if formVal(r, "estado") == "quitar" {
-		s.finish(w, r, base, s.accounts.UnpauseAgent(r.Context(), c, a), "Pausa quitada: sus credenciales vuelven a valer.")
+		s.finish(w, r, base, s.accounts.UnpauseAgent(r.Context(), c, a), textos.RevisionAgentesPausaQuitada.T(r.Context()))
 		return
 	}
-	s.finish(w, r, base, s.accounts.PauseAgent(r.Context(), c, a, formVal(r, "motivo")), "Agente en pausa: desde ahora no puede nada.")
+	s.finish(w, r, base, s.accounts.PauseAgent(r.Context(), c, a, formVal(r, "motivo")), textos.RevisionAgentesPausaPuesta.T(r.Context()))
 }

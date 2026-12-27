@@ -2,14 +2,15 @@ package approvals
 
 import (
 	"context"
-	"errors"
 	"log/slog"
 	"strings"
 
 	"jighub/internal/audit"
 	"jighub/internal/authz"
+	"jighub/internal/idioma"
 	"jighub/internal/jigd"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // jig mete en el tronco lo retenido en el mismo momento en que se aprueba, así que lo que haya cambiado desde que se pidió (cambios
@@ -30,17 +31,20 @@ type Recheck struct {
 }
 
 // ErrBusy: lo retenido es de una propuesta que ahora mismo se está subiendo o uniendo; no se decidió nada.
-var ErrBusy = errors.New("la propuesta se está subiendo o uniendo ahora mismo: espera unos segundos y vuelve a aprobar. No se decidió nada")
+var ErrBusy = idioma.NuevoError(textos.RevisionPropuestasOcupadaAlAprobar)
 
 // StaleError: al aprobarlo ya no se cumplía lo que hacía falta para entrar, así que se rechazó en jig y no entró.
 type StaleError struct{ Why string }
 
-func (e *StaleError) Error() string {
-	return "no entró al tronco: " + strings.TrimSuffix(e.Why, ".") + ". La propuesta sigue abierta y se puede volver a unir"
+func (e *StaleError) Error() string { return e.Mensaje(idioma.Con(context.Background(), "es")) }
+
+// Mensaje es Error en el idioma de ctx.
+func (e *StaleError) Mensaje(ctx context.Context) string {
+	return textos.RevisionPropuestasNoEntroAlTronco.T(ctx, strings.TrimSuffix(e.Why, "."))
 }
 
 // refusedPrefix encabeza el motivo con el que jig guarda lo rechazado al volver a mirarlo.
-const refusedPrefix = "jighub no lo dejó entrar al aprobarlo: "
+const refusedPrefix = "jighub no lo dejó entrar al aprobarlo: " // idioma: no (se guarda en jig y se reconoce al leerlo)
 
 // maxReason es el largo del motivo de un rechazo (el mismo que se le pide a una persona).
 const maxReason = 1000
@@ -64,7 +68,7 @@ func (s *Service) refuse(ctx context.Context, actor authz.Actor, p store.Project
 		result = audit.Failed
 	}
 	audit.New(s.Q).Log(ctx, audit.Event{OrgID: &p.OrgID, Action: "approval.reject", ResourceKind: "approval", ResourceID: p.Slug + "/" + Subject(jigd.TrunkOf(ctx), a.ID), Result: result, IP: ip,
-		Detail: onTrunk(ctx, map[string]any{"proyecto": p.Slug, "agente": a.Agent, "zonas": a.Zones(), "al_aprobar": "ya no se cumplía lo que hacía falta para entrar"})}.By(actor))
+		Detail: onTrunk(ctx, map[string]any{"proyecto": p.Slug, "agente": a.Agent, "zonas": a.Zones(), "al_aprobar": "ya no se cumplía lo que hacía falta para entrar"})}.By(actor)) // idioma: no (va al registro de auditoría)
 	if err != nil {
 		slog.ErrorContext(ctx, "no se pudo rechazar en jig lo que ya no puede entrar", "proyecto", p.ID, "aprobación", a.ID, "error", err)
 		return err

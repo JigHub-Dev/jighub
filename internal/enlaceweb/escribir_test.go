@@ -24,7 +24,6 @@ func TestDireccionEsLaInversaDeLeer(t *testing.T) {
 		{Clase: Ejecucion, Proyecto: "o/p", ID: "ab-12"},
 		{Clase: Version, Proyecto: "o/p", ID: "v1.2.0"},
 		{Clase: Busqueda, Proyecto: "o/p", Consulta: "func abrir & más"},
-		{Clase: Fragmento, ID: "AbCd"},
 	} {
 		dir, ok := Direccion(s, e)
 		if !ok {

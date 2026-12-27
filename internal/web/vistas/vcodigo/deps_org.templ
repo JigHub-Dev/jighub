@@ -2,7 +2,9 @@ package vcodigo
 
 import (
 	"strconv"
+	"strings"
 
+	"jighub/internal/textos"
 	"jighub/internal/web/ui"
 	"jighub/internal/web/vistas/vbase"
 )
@@ -13,43 +15,46 @@ templ OrgDepsView(vm OrgDepsVM) {
 		<div class="pagina pagina-ancha">
 			<header class="pagina-cab">
 				<div>
-					<h1>Avisos de dependencias de { vm.Name }</h1>
-					<p>Los fallos conocidos sin atender en los proyectos en los que puedes entrar cambios. <a href="/ayuda/dependencias">Qué se lee y qué no</a></p>
+					<h1>{ textos.OrgCAvisosDepDe.T(ctx, vm.Name) }</h1>
+					<p>{ textos.OrgCDepExplica.T(ctx) } <a href="/ayuda/dependencias">{ textos.OrgCDepQueSeLee.T(ctx) }</a></p>
 				</div>
 				<div class="pagina-acciones">
-					@ui.LinkButton(ui.ButtonProps{Variant: "fantasma", Label: "Mapa entre proyectos", Icon: "package", Href: "/orgs/" + vm.Slug + "/dependencias/mapa"})
-					@ui.LinkButton(ui.ButtonProps{Variant: "fantasma", Label: "Estado de seguridad", Icon: "shield-check", Href: "/orgs/" + vm.Slug + "/seguridad-de-proyectos"})
-					@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Dónde se usa un paquete", Icon: "package", Href: "/orgs/" + vm.Slug + "/dependencias/uso"})
+					@ui.LinkButton(ui.ButtonProps{Variant: "fantasma", Label: textos.OrgCDepMapa.T(ctx), Icon: "package", Href: "/orgs/" + vm.Slug + "/dependencias/mapa"})
+					@ui.LinkButton(ui.ButtonProps{Variant: "fantasma", Label: textos.OrgCEstadoSeguridad.T(ctx), Icon: "shield-check", Href: "/orgs/" + vm.Slug + "/seguridad-de-proyectos"})
+					@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: textos.OrgCDondeSeUsaPaquete.T(ctx), Icon: "package", Href: "/orgs/" + vm.Slug + "/dependencias/uso"})
 				</div>
 			</header>
+			if len(vm.Unchecked) > 0 {
+				@ui.Flash("aviso", textos.OrgCSinRevisar.T(ctx, strings.Join(vm.Unchecked, "; ")))
+			}
 			if vm.Allowed == 0 {
-				@ui.EmptyState("No hay avisos que puedas ver", "Los avisos de fallos los ve quien puede entrar cambios en el proyecto.", nil)
+				@ui.EmptyState(textos.OrgCSinAvisosVisibles.T(ctx), textos.OrgCAvisosLosVe.T(ctx), nil)
 			} else if len(vm.Projects) == 0 {
-				@ui.EmptyState("Ningún aviso abierto", "No hay fallos conocidos sin atender en lo que está calculado.", nil)
+				@ui.EmptyState(textos.OrgCNingunAvisoAbierto.T(ctx), textos.OrgCNoHayFallos.T(ctx), nil)
 			} else {
 				<section class="seccion" aria-labelledby="org-deps-proyectos">
-					<h2 id="org-deps-proyectos">Por proyecto</h2>
-					<div class="tabla-envoltura" tabindex="0" role="region" aria-label="Avisos por proyecto">
+					<h2 id="org-deps-proyectos">{ textos.OrgCPorProyecto.T(ctx) }</h2>
+					<div class="tabla-envoltura" tabindex="0" role="region" aria-label={ textos.OrgCAvisosPorProyecto.T(ctx) }>
 						<table class="tabla tabla-apilable">
 							<thead>
 								<tr>
-									<th scope="col">Proyecto</th>
-									<th scope="col">Críticos</th>
-									<th scope="col">Altos</th>
-									<th scope="col">Medios</th>
-									<th scope="col">Bajos</th>
-									<th scope="col">Sin clasificar</th>
+									<th scope="col">{ textos.ComunProyecto.T(ctx) }</th>
+									<th scope="col">{ textos.OrgCDepCriticos.T(ctx) }</th>
+									<th scope="col">{ textos.OrgCDepAltos.T(ctx) }</th>
+									<th scope="col">{ textos.OrgCDepMedios.T(ctx) }</th>
+									<th scope="col">{ textos.OrgCDepBajos.T(ctx) }</th>
+									<th scope="col">{ textos.OrgCDepSinClasificar.T(ctx) }</th>
 								</tr>
 							</thead>
 							<tbody>
 								for _, p := range vm.Projects {
 									<tr>
 										<th scope="row"><a href={ templ.SafeURL(p.Href) }>{ p.Name }</a></th>
-										<td class="num col-media" data-label="Críticos">{ strconv.Itoa(p.Count.Critical) }</td>
-										<td class="num col-media" data-label="Altos">{ strconv.Itoa(p.Count.High) }</td>
-										<td class="num col-media" data-label="Medios">{ strconv.Itoa(p.Count.Medium) }</td>
-										<td class="num col-media" data-label="Bajos">{ strconv.Itoa(p.Count.Low) }</td>
-										<td class="num col-media" data-label="Sin clasificar">{ strconv.Itoa(p.Count.Unknown) }</td>
+										<td class="num col-media" data-label={ textos.OrgCDepCriticos.T(ctx) }>{ strconv.Itoa(p.Count.Critical) }</td>
+										<td class="num col-media" data-label={ textos.OrgCDepAltos.T(ctx) }>{ strconv.Itoa(p.Count.High) }</td>
+										<td class="num col-media" data-label={ textos.OrgCDepMedios.T(ctx) }>{ strconv.Itoa(p.Count.Medium) }</td>
+										<td class="num col-media" data-label={ textos.OrgCDepBajos.T(ctx) }>{ strconv.Itoa(p.Count.Low) }</td>
+										<td class="num col-media" data-label={ textos.OrgCDepSinClasificar.T(ctx) }>{ strconv.Itoa(p.Count.Unknown) }</td>
 									</tr>
 								}
 							</tbody>
@@ -57,27 +62,27 @@ templ OrgDepsView(vm OrgDepsVM) {
 					</div>
 				</section>
 				<section class="seccion" aria-labelledby="org-deps-avisos">
-					<h2 id="org-deps-avisos">Avisos</h2>
-					<nav class="pagina-acciones" aria-label="Filtrar por gravedad">
+					<h2 id="org-deps-avisos">{ textos.OrgCAvisos.T(ctx) }</h2>
+					<nav class="pagina-acciones" aria-label={ textos.OrgCFiltrarGravedad.T(ctx) }>
 						for _, f := range orgDepsFilters {
 							<a class="btn btn-fantasma btn-pequeno" href={ templ.SafeURL("/orgs/" + vm.Slug + "/dependencias" + f.Query) } if vm.Severity == f.Value {
 								aria-current="true"
-							}>{ f.Label }</a>
+							}>{ f.Label.T(ctx) }</a>
 						}
 					</nav>
 					if len(vm.Alerts) == 0 {
-						<p class="mut">Ninguno de esa gravedad.</p>
+						<p class="mut">{ textos.OrgCNingunoGravedad.T(ctx) }</p>
 					} else {
-						<div class="tabla-envoltura" tabindex="0" role="region" aria-label="Avisos abiertos">
+						<div class="tabla-envoltura" tabindex="0" role="region" aria-label={ textos.OrgCAvisosAbiertos.T(ctx) }>
 							<table class="tabla tabla-apilable">
 								<thead>
 									<tr>
-										<th scope="col">Gravedad</th>
-										<th scope="col">Proyecto</th>
-										<th scope="col">Paquete</th>
-										<th scope="col">Fallo</th>
-										<th scope="col">Arreglado en</th>
-										<th scope="col">Desde</th>
+										<th scope="col">{ textos.OrgCGravedad.T(ctx) }</th>
+										<th scope="col">{ textos.ComunProyecto.T(ctx) }</th>
+										<th scope="col">{ textos.OrgCPaquete.T(ctx) }</th>
+										<th scope="col">{ textos.OrgCFallo.T(ctx) }</th>
+										<th scope="col">{ textos.OrgCArregladoEn.T(ctx) }</th>
+										<th scope="col">{ textos.OrgCDesde.T(ctx) }</th>
 									</tr>
 								</thead>
 								<tbody>
@@ -85,24 +90,24 @@ templ OrgDepsView(vm OrgDepsVM) {
 										<tr>
 											<td>
 												{{ kind, label := depsSeverity(a.Severity) }}
-												@ui.Pill(kind, label)
+												@ui.Pill(kind, label.T(ctx))
 											</td>
-											<td data-label="Proyecto"><a href={ templ.SafeURL(a.Href) }>{ a.In }</a></td>
+											<td data-label={ textos.ComunProyecto.T(ctx) }><a href={ templ.SafeURL(a.Href) }>{ a.In }</a></td>
 											<th scope="row" class="mono">{ a.Name } { a.Version }</th>
-											<td data-label="Fallo">
+											<td data-label={ textos.OrgCFallo.T(ctx) }>
 												<span class="mono">{ a.VulnID }</span>
 												if a.Summary != "" {
 													<div class="mut">{ a.Summary }</div>
 												}
 											</td>
-											<td class="mono" data-label="Arreglado en">
+											<td class="mono" data-label={ textos.OrgCArregladoEn.T(ctx) }>
 												if a.FixedIn != "" {
 													{ a.FixedIn }
 												} else {
-													<span class="mut">sin arreglo</span>
+													<span class="mut">{ textos.OrgCSinArreglo.T(ctx) }</span>
 												}
 											</td>
-											<td class="mono" data-label="Desde">{ "@" + depsTx(a.SinceTx) }</td>
+											<td class="mono" data-label={ textos.OrgCDesde.T(ctx) }>{ "@" + depsTx(a.SinceTx) }</td>
 										</tr>
 									}
 								</tbody>
@@ -110,12 +115,12 @@ templ OrgDepsView(vm OrgDepsVM) {
 						</div>
 					}
 					if vm.More {
-						<p class="mut">Se muestran los { strconv.Itoa(OrgDepsShown) } más graves. El resto, filtrando por gravedad o por la API.</p>
+						<p class="mut">{ textos.OrgCMasGraves.T(ctx, strconv.Itoa(OrgDepsShown)) }</p>
 					}
 				</section>
 			}
 			if vm.Omitted {
-				<p class="mut">Hay más proyectos de los que caben aquí.</p>
+				<p class="mut">{ textos.OrgCMasProyectos.T(ctx) }</p>
 			}
 		</div>
 	}

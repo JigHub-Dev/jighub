@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"log/slog"
 	"slices"
 	"strings"
@@ -15,9 +14,11 @@ import (
 
 	"jighub/internal/authz"
 	"jighub/internal/autoria"
+	"jighub/internal/idioma"
 	"jighub/internal/jigd"
 	"jighub/internal/notify"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // Topes de una tanda: lo que no quepa queda apuntado y sigue en la siguiente.
@@ -40,7 +41,7 @@ const (
 )
 
 // errFull corta la tanda: ya hay MaxOpen hallazgos sin marcar y avanzar perdería el siguiente.
-var errFull = errors.New("claves: no caben más hallazgos abiertos")
+var errFull = errors.New("claves: no caben más hallazgos abiertos") // idioma: no (no se enseña)
 
 // Publisher reparte avisos (notify.Hub).
 type Publisher interface {
@@ -353,7 +354,7 @@ func (r *step) version(ctx context.Context, tx int64, after *string) (done bool,
 	}
 	// jig no dio la lista entera: lo que falta no se miró. Se apunta al terminar el @N, una sola vez.
 	if len(changes) < show.Files {
-		r.unchecked(at + " (lista de archivos recortada)")
+		r.unchecked(at + " (lista de archivos recortada)") // idioma: no (se guarda)
 	}
 	return true, nil
 }
@@ -550,25 +551,23 @@ func (s *Service) announce(ctx context.Context, p store.Project, found []store.L
 		logFail(ctx, p, "mantenedores", err)
 		return
 	}
+	// El aviso se guarda una vez y vale para todos: va en el idioma que compartan.
+	shared := s.langOf(ctx, keepers)
 	for i, f := range found {
 		if i == stepNotices {
 			rest := len(found) - stepNotices
 			s.publish(ctx, p, notify.Event{Project: p, Kind: notify.KindLeak, Targets: keepers, Mail: notify.CatReview,
 				Subject: "claves:" + f.ID.String(), Key: "claves-resumen:" + f.ID.String(), Href: href,
-				Title: fmt.Sprintf("Hay %d claves filtradas más en %s", rest, name),
-				Body:  "Míralas en Seguridad, Claves: cambia cada una donde se use y márcala."})
+				Title: textos.RevisionTroncoClavesMas.T(shared, rest, name),
+				Body:  textos.RevisionTroncoClavesMasNota.T(shared)})
 			return
 		}
 		targets := slices.Clone(keepers)
 		key := "clave:" + f.ID.String()
-		title := fmt.Sprintf("Clave filtrada en %s, línea %d (%s): %s", f.Path, f.Line, jigd.Ref(f.Trunk, uint64(f.Tx)), Label(f.Rule))
-		body := Advice(f.Rule) + " Borrarla del código no basta: queda en la historia. Cuando la cambies, márcala en Claves."
-		if f.Tx == 0 {
-			key += ":retenida"
-			title = fmt.Sprintf("Se retuvo un cambio con una clave en %s, línea %d: %s", f.Path, f.Line, Label(f.Rule))
-			body = "No entró. Si es una falsa alarma, márcala en Claves y que vuelvan a intentarlo."
-		} else {
-			writers, err := s.writers(ctx, p, f)
+		var writers []uuid.UUID
+		if f.Tx != 0 {
+			var err error
+			writers, err = s.writers(ctx, p, f)
 			if err != nil {
 				logFail(ctx, p, "autor", err)
 			}
@@ -578,6 +577,17 @@ func (s *Service) announce(ctx context.Context, p store.Project, found []store.L
 				}
 			}
 		}
+		lang := shared
+		if len(writers) > 0 {
+			lang = s.langOf(ctx, targets)
+		}
+		title := textos.RevisionTroncoClaveFiltrada.T(lang, f.Path, int(f.Line), jigd.Ref(f.Trunk, uint64(f.Tx))) + ": " + Label(f.Rule)
+		body := Advice(f.Rule) + " " + textos.RevisionTroncoClaveNoBasta.T(lang)
+		if f.Tx == 0 {
+			key += ":retenida"
+			title = textos.RevisionTroncoClaveRetenida.T(lang, f.Path, int(f.Line)) + ": " + Label(f.Rule)
+			body = textos.RevisionTroncoClaveNoEntro.T(lang)
+		}
 		tx := uint64(f.Tx)
 		if f.Trunk != "" {
 			tx = 0 // el @N de un aviso es de `principal`
@@ -585,6 +595,19 @@ func (s *Service) announce(ctx context.Context, p store.Project, found []store.L
 		s.publish(ctx, p, notify.Event{Project: p, Kind: notify.KindLeak, Tx: tx, Targets: targets, Mail: notify.CatReview,
 			Subject: "clave:" + f.ID.String(), Key: key, Title: title, Body: body, Href: href + "#c-" + f.ID.String()})
 	}
+}
+
+// langOf es ctx en el idioma que comparten users; si no comparten ninguno, en el de la instalación.
+func (s *Service) langOf(ctx context.Context, users []uuid.UUID) context.Context {
+	lang := ""
+	for i, id := range users {
+		u, err := s.Q.GetUser(ctx, id)
+		if err != nil || i > 0 && u.Language != lang {
+			return idioma.Con(ctx, "")
+		}
+		lang = u.Language
+	}
+	return idioma.Con(ctx, lang)
 }
 
 func (s *Service) publish(ctx context.Context, p store.Project, ev notify.Event) {

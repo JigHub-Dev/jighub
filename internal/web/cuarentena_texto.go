@@ -4,8 +4,8 @@ package web
 // copia de su texto se vacía y lo que había se guarda en quarantine_stash, de donde vuelve si la línea deja de estar pendiente.
 // Así ninguna lectura (páginas, API, avisos, correos, webhooks, búsqueda, feeds, exportaciones) tiene que filtrar nada. Con él
 // se apartan sus traslados y los textos que lo citan. Lo que no se sabe dónde acabó (una página de la wiki, un cambio sugerido
-// que pudo aplicarse al código, una cita dentro de una revisión) sigue cerrando el proyecto. Las copias de los fragmentos en
-// avisos y eventos se apartan igual, y lo que enseña el perfil de una cuenta apartada.
+// que pudo aplicarse al código, una cita dentro de una revisión) sigue cerrando el proyecto. Lo que enseña el perfil de una
+// cuenta apartada se aparta igual.
 //
 // Cada pasada devuelve primero todo lo guardado y vuelve a apartar lo pendiente, en la misma transacción: repetirlo no hace
 // nada y no hay un momento en que se lea.
@@ -39,14 +39,6 @@ var commentCells = []stashCell{
 	{"webhook_deliveries", "response_excerpt", "uuid", "text", `''`, `event_type = 'comment.created' AND payload->'data'->>'comment_id' = $1::text AND response_excerpt <> ''`},
 }
 
-// Los avisos de un fragmento llevan su título y un extracto del comentario.
-var snippetCells = []stashCell{
-	{"events", "body", "bigint", "text", `''`, `subject = 'fragmento ' || $1::text AND body <> ''`},
-	{"events", "title", "bigint", "text", `'(fragmento apartado)'`, `subject = 'fragmento ' || $1::text AND title <> '(fragmento apartado)'`},
-	{"notifications", "body", "bigint", "text", `''`, `subject = 'fragmento ' || $1::text AND body <> ''`},
-	{"notifications", "title", "bigint", "text", `'(fragmento apartado)'`, `subject = 'fragmento ' || $1::text AND title <> '(fragmento apartado)'`},
-}
-
 // Lo que el perfil de una cuenta apartada enseña. Con profile_hidden y sin agent_public no sale en listas, búsqueda ni mapa del
 // sitio; la ficha da 404 (community.CanSeeProfile).
 var accountCells = []stashCell{
@@ -70,7 +62,7 @@ func (c stashCell) Key() string {
 	return "id"
 }
 
-// stashPiece vacía las copias de una pieza y guarda lo que había. project y comment son nil en un fragmento.
+// stashPiece vacía las copias de una pieza y guarda lo que había. project y comment son nil si la pieza no los tiene.
 func stashPiece(ctx context.Context, tx pgx.Tx, cells []stashCell, line, piece string, project, comment any) error {
 	for _, c := range cells {
 		if _, err := tx.Exec(ctx, `WITH v AS (SELECT `+c.Key()+` AS k, `+c.col+`::text AS original FROM `+c.table+` WHERE `+c.where+` FOR UPDATE),
@@ -101,11 +93,11 @@ func restoreStash(ctx context.Context, tx pgx.Tx, filter string, args ...any) er
 	if err != nil {
 		return err
 	}
-	cells := slices.Concat(commentCells, snippetCells, accountCells, reviewCells, []stashCell{reviewEventCell}, titleCells, enteredCells)
+	cells := slices.Concat(commentCells, accountCells, reviewCells, []stashCell{reviewEventCell}, titleCells, enteredCells)
 	for _, v := range all {
 		i := slices.IndexFunc(cells, func(c stashCell) bool { return c.table == v.Tbl && c.col == v.Col })
 		if i < 0 {
-			return errors.New("cuarentena: no se sabe devolver " + v.Tbl + "." + v.Col)
+			return errors.New("cuarentena: no se sabe devolver " + v.Tbl + "." + v.Col) // idioma: no (fallo interno)
 		}
 		c := cells[i]
 		alive := true

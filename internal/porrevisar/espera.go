@@ -9,6 +9,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"slices"
 	"strconv"
 	"time"
 
@@ -18,6 +19,7 @@ import (
 
 	"jighub/internal/authz"
 	"jighub/internal/claves"
+	"jighub/internal/db"
 	"jighub/internal/enclaro"
 	"jighub/internal/issues"
 	"jighub/internal/jigd"
@@ -26,6 +28,7 @@ import (
 	"jighub/internal/secciones"
 	"jighub/internal/store"
 	"jighub/internal/tasks"
+	"jighub/internal/textos"
 )
 
 // Los motivos que solo salen en Waiting.
@@ -58,32 +61,22 @@ type waiting struct {
 	actor                 authz.Actor
 	byID                  map[uuid.UUID]store.Project
 	ids                   []uuid.UUID
+	o                     Options
 	items                 []Item
 	truncated, incomplete bool
+	skipped               int
 	cache                 map[mayKey]bool
 }
 
 // Waiting es todo lo que espera por actor entre los proyectos `visible`, que quien llama ya comprobó que puede leer.
 func (s Service) Waiting(ctx context.Context, actor authz.Actor, visible []store.Project) (Queue, error) {
-	byID, ids := active(visible)
-	if len(ids) == 0 || actor.IsAnonymous() {
-		return byAge(nil, false), nil
-	}
-	items, truncated, incomplete, err := s.gather(ctx, actor, byID, ids, false)
+	got, err := s.Collect(ctx, actor, visible, Options{})
 	if err != nil {
 		return Queue{}, err
 	}
-	w := &waiting{Service: s, ctx: ctx, actor: actor, byID: byID, ids: ids, items: items, truncated: truncated, incomplete: incomplete,
-		cache: map[mayKey]bool{}}
-	if actor.IsHuman() {
-		for _, source := range []func() error{w.questions, w.proceeded, w.heldPosts, w.heldReverts, w.scripts, w.budgets, w.halts, w.agents, w.tries, w.unmatched, w.capped, w.saysStuck, w.queues} {
-			if err := source(); err != nil {
-				return Queue{}, err
-			}
-		}
-	}
-	out := byAge(w.items, w.truncated)
-	out.Incomplete = w.incomplete
+	byID, _ := active(visible)
+	out := byAge(got.Items, got.Truncated)
+	out.Incomplete = got.Incomplete
 	s.signals(ctx, actor, byID, &out)
 	return out, nil
 }
@@ -142,14 +135,19 @@ func (w *waiting) questions() error {
 		return nil
 	}
 	rows, err := w.Q.QuestionsWaitingAcross(w.ctx, store.QuestionsWaitingAcrossParams{UserID: w.actor.ID, Projects: member, Manages: manages,
-		Now: now, MaxRows: maxEach})
+		Now: now, MaxRows: w.o.rows()})
 	if err != nil {
 		return err
 	}
-	w.truncated = w.truncated || len(rows) == maxEach
+	w.truncated = w.truncated || len(rows) == int(w.o.rows())
 	for _, r := range rows {
+		options := make([]string, len(r.Options))
+		for i, o := range r.Options {
+			options[i] = claves.Redact(o)
+		}
 		w.add(Item{Kind: KindQuestion, Project: r.ProjectID, ID: r.ID.String(), Title: r.Question, Author: r.Agent, Since: r.CreatedAt.Time,
-			Path: "/preguntas#p-" + r.ID.String()})
+			Path: "/preguntas#p-" + r.ID.String(), Detail: &Detail{Issue: int(r.Number), Options: options, Blocked: r.Blocked,
+				Expires: r.ExpiresAt.Time, Fallback: claves.Redact(r.Fallback)}})
 	}
 	return nil
 }
@@ -182,14 +180,14 @@ func (w *waiting) proceeded() error {
 		return nil
 	}
 	rows, err := w.Q.QuestionsProceededAcross(w.ctx, store.QuestionsProceededAcrossParams{UserID: w.actor.ID, Projects: member,
-		Manages: manages, Since: since, MaxRows: maxEach})
+		Manages: manages, Since: since, MaxRows: w.o.rows()})
 	if err != nil {
 		return err
 	}
-	w.truncated = w.truncated || len(rows) == maxEach
+	w.truncated = w.truncated || len(rows) == int(w.o.rows())
 	for _, r := range rows {
-		w.add(Item{Kind: KindProceeded, Project: r.ProjectID, ID: r.ID.String(), Title: r.Question + " · Siguió con: " + r.Fallback,
-			Author: r.Agent, Since: r.ClosedAt.Time, Path: "/preguntas#p-" + r.ID.String()})
+		w.add(Item{Kind: KindProceeded, Project: r.ProjectID, ID: r.ID.String(), Title: textos.EsperaTituloSiguio.T(w.ctx, r.Question, r.Fallback),
+			Author: r.Agent, Since: r.ClosedAt.Time, Path: "/preguntas#p-" + r.ID.String(), Detail: &Detail{Issue: int(r.Number)}})
 	}
 	return nil
 }
@@ -207,10 +205,14 @@ func (w *waiting) heldPosts() error {
 		}
 		title := r.Title
 		if title == "" {
-			title = "Primer comentario de @" + r.Author + " en espera"
+			title = textos.EsperaTituloPrimero.T(w.ctx, r.Author)
 		}
-		w.add(Item{Kind: KindHeld, Project: r.ProjectID, ID: r.ID.String(), Title: title, Author: r.Author, Since: r.CreatedAt.Time,
-			Path: "/en-espera"})
+		it := Item{Kind: KindHeld, Project: r.ProjectID, ID: r.ID.String(), Title: title, Author: r.Author, Since: r.CreatedAt.Time,
+			Path: "/en-espera"}
+		if r.SubjectKind == "proposal" {
+			it.About, _ = strconv.Atoi(r.SubjectKey)
+		}
+		w.add(it)
 	}
 	return nil
 }
@@ -224,20 +226,22 @@ func (w *waiting) heldReverts() error {
 	if err != nil {
 		return err
 	}
-	for _, p := range projects {
-		if !w.may(p.ID, authz.ProjectLand) {
+	projects = slices.DeleteFunc(projects, func(p store.Project) bool { return !w.may(p.ID, authz.ProjectLand) })
+	var open []openIncident
+	for _, a := range askAll(projects, func(p store.Project) (jigd.VerifyFull, error) { return w.JD.VerifyFull(db.Sola(w.ctx), p.JigdProject) }) {
+		p, v := a.p, a.v
+		if a.err != nil {
+			w.failed("la verificación", p, a.err)
 			continue
 		}
-		v, err := w.JD.VerifyFull(w.ctx, p.JigdProject)
-		if err != nil {
-			w.failed("la verificación", p, err)
-			continue
+		if w.o.Incidents && v.Incident != nil {
+			open = append(open, openIncident{p.ID, v.Incident})
 		}
 		for _, h := range v.Held {
 			n := "@" + strconv.FormatUint(h.Tx, 10)
-			it := Item{Kind: KindHeld, Project: p.ID, ID: n, Title: n + " sin revertir: decide si se deshace", Author: h.Agent, Path: "/verificacion"}
-			if back := enclaro.Volvio(h.RevertedBy, h.BackBy, h.BackPaths, func(s string) string { s, _ = issues.VisibleLine(s); return s }); back != "" {
-				it.Title = n + " " + back + ": decide qué hacer"
+			it := Item{Kind: KindHeld, Project: p.ID, ID: n, Title: textos.EsperaTituloSinRevertir.T(w.ctx, n), Author: h.Agent, Path: "/verificacion"}
+			if back := enclaro.VolvioIn(w.ctx, h.RevertedBy, h.BackBy, h.BackPaths, func(s string) string { s, _ = issues.VisibleLine(s); return s }); back != "" {
+				it.Title = textos.EsperaTituloVolvio.T(w.ctx, n, back)
 			}
 			if h.TimeMs > 0 {
 				it.Since = time.UnixMilli(h.TimeMs)
@@ -245,7 +249,7 @@ func (w *waiting) heldReverts() error {
 			w.add(it)
 		}
 	}
-	return nil
+	return w.incidents(open)
 }
 
 // scripts son las tareas que no corren hasta que alguien que administra las apruebe.
@@ -257,13 +261,13 @@ func (w *waiting) scripts() error {
 	if err != nil {
 		return err
 	}
-	for _, p := range projects {
-		if !w.may(p.ID, authz.ProjectSettings) {
-			continue
-		}
-		defs, err := tasks.Load(w.ctx, w.Tasks.Jig, p.JigdProject, 0)
-		if err != nil {
-			w.failed("las tareas", p, err)
+	projects = slices.DeleteFunc(projects, func(p store.Project) bool { return !w.may(p.ID, authz.ProjectSettings) })
+	for _, a := range askAll(projects, func(p store.Project) (tasks.Defs, error) {
+		return tasks.Load(db.Sola(w.ctx), w.Tasks.Jig, p.JigdProject, 0)
+	}) {
+		p, defs := a.p, a.v
+		if a.err != nil {
+			w.failed("las tareas", p, a.err)
 			continue
 		}
 		events, err := w.Q.ListLastEventsBySubject(w.ctx, store.ListLastEventsBySubjectParams{ProjectID: p.ID, Kind: string(notify.KindTaskHold)})
@@ -301,12 +305,12 @@ func (w *waiting) budgets() error {
 		if !w.may(r.ProjectID, authz.ProjectSettings) {
 			continue
 		}
-		who := "El proyecto"
+		who := textos.EsperaElProyecto.T(w.ctx)
 		if r.Handle != "" {
 			who = "@" + r.Handle
 		}
 		w.add(Item{Kind: KindBrake, Project: r.ProjectID, ID: r.ID.String(), Author: r.Handle, Since: r.StoppedAt.Time, Path: "/gasto",
-			Title: who + " está frenado: llegó a su presupuesto de " + presupuesto.Count(r.Tokens) + " tokens " + presupuesto.PeriodName(r.Period)})
+			Title: textos.EsperaTituloPresupuesto.T(w.ctx, who, presupuesto.Count(r.Tokens), presupuesto.PeriodNameIn(w.ctx, r.Period))})
 	}
 	return nil
 }
@@ -321,13 +325,17 @@ func (w *waiting) halts() error {
 		if !w.may(r.ProjectID, authz.ProjectSettings) {
 			continue
 		}
-		title := "El enjambre está parado"
+		title := textos.EsperaTituloParada.T(w.ctx)
 		if r.Reason != "" {
 			title += ": " + r.Reason
 		}
 		w.add(Item{Kind: KindBrake, Project: r.ProjectID, ID: "parada", Title: title, Since: r.HaltedAt.Time, Path: "/enjambre"})
 	}
-	// Los agentes a los que la cola no da tareas por reversiones: quien puede habilitarlos.
+	return nil
+}
+
+// cut son los agentes a los que la cola no da tareas por reversiones: los ve quien puede habilitarlos.
+func (w *waiting) cut() error {
 	cut, err := w.Q.BreakerStopsIn(w.ctx, w.ids)
 	if err != nil {
 		return err
@@ -337,9 +345,13 @@ func (w *waiting) halts() error {
 			continue
 		}
 		w.add(Item{Kind: KindBrake, Project: r.ProjectID, ID: "cortacircuitos " + r.Agent, Author: r.Agent, Since: r.StoppedAt.Time, Path: "/issues/cola",
-			Title: "La cola no le da tareas a " + r.Agent + ": le revirtieron demasiados cambios"})
+			Title: textos.EsperaTituloCortacircuitos.T(w.ctx, r.Agent)})
 	}
-	// Y los repartos pausados: olvidado, los agentes se quedan sin trabajo.
+	return nil
+}
+
+// paused son los repartos pausados: olvidado, los agentes se quedan sin trabajo.
+func (w *waiting) paused() error {
 	paused, err := w.Q.QueuePausedIn(w.ctx, w.ids)
 	if err != nil {
 		return err
@@ -348,7 +360,7 @@ func (w *waiting) halts() error {
 		if !w.may(r.ProjectID, authz.ProjectLand) {
 			continue
 		}
-		title := "El reparto de la cola está pausado"
+		title := textos.EsperaTituloReparto.T(w.ctx)
 		if r.PauseReason != "" {
 			title += ": " + r.PauseReason
 		}
@@ -383,6 +395,10 @@ func (w *waiting) agents() error {
 		}
 		list = append(list, ofOrg...)
 	}
+	capped, err := w.withFileLimit(list)
+	if err != nil {
+		return err
+	}
 	for _, a := range list {
 		if a.DisabledAt.Valid || a.DeletedAt.Valid || w.actor.Token == nil && !w.Authz.Can(w.ctx, w.actor, authz.AgentManage, authz.AgentRes(a)) {
 			continue
@@ -391,12 +407,12 @@ func (w *waiting) agents() error {
 			w.add(Item{Kind: KindBrake, ID: id + " " + a.Handle, Title: title, Author: a.Handle, Since: since, Path: "/ajustes/agentes/" + a.Handle})
 		}
 		if a.PausedAt.Valid {
-			brake("pausa", "@"+a.Handle+" está en pausa", a.PausedAt.Time)
+			brake("pausa", textos.EsperaTituloPausa.T(w.ctx, a.Handle), a.PausedAt.Time)
 		}
 		if a.HaltedAt.Valid {
-			brake("parado", "@"+a.Handle+" está parado", a.HaltedAt.Time)
+			brake("parado", textos.EsperaTituloParado.T(w.ctx, a.Handle), a.HaltedAt.Time)
 		}
-		if w.Limits == nil {
+		if w.Limits == nil || !capped[a.ID] {
 			continue
 		}
 		st, err := w.Limits.State(w.ctx, a.ID, a.Handle, w.Limits.Clock())
@@ -404,21 +420,41 @@ func (w *waiting) agents() error {
 			return err
 		}
 		if st.Big != nil { // el tope por hora se quita solo; el de un cambio grande espera a una persona
-			brake("tope", st.Motivo(), time.Time{})
+			brake("tope", st.MotivoPara(w.ctx), time.Time{})
 		}
 	}
 	return nil
+}
+
+// withFileLimit son los agentes de list con tope de archivos, preguntados de una vez.
+func (w *waiting) withFileLimit(list []store.User) (map[uuid.UUID]bool, error) {
+	if w.Limits == nil || len(list) == 0 {
+		return nil, nil
+	}
+	ids := make([]uuid.UUID, len(list))
+	for i, a := range list {
+		ids[i] = a.ID
+	}
+	with, err := w.Q.AgentsWithFileLimit(w.ctx, ids)
+	if err != nil {
+		return nil, err
+	}
+	out := map[uuid.UUID]bool{}
+	for _, id := range with {
+		out[id] = true
+	}
+	return out, nil
 }
 
 // saysStuck son los agentes por los que actor responde que dicen estar atascados (docs/diseno/AVANCE-DE-AGENTES.md): una fila
 // por agente mientras dure, no por cada vez que lo repite. Es su palabra: el título lo lleva entre comillas.
 func (w *waiting) saysStuck() error {
 	rows, err := w.Q.ProgressStuckAcross(w.ctx, store.ProgressStuckAcrossParams{Projects: w.ids,
-		Now: pgtype.Timestamptz{Time: time.Now(), Valid: true}, MaxRows: maxEach})
+		Now: pgtype.Timestamptz{Time: time.Now(), Valid: true}, MaxRows: w.o.rows()})
 	if err != nil {
 		return err
 	}
-	w.truncated = w.truncated || len(rows) == maxEach
+	w.truncated = w.truncated || len(rows) == int(w.o.rows())
 	mine := map[uuid.UUID]bool{}
 	for _, r := range rows {
 		p, ok := w.byID[r.ProjectID]
@@ -435,7 +471,7 @@ func (w *waiting) saysStuck() error {
 		if !responds {
 			continue
 		}
-		title := "@" + r.Agent + " dice que está atascado"
+		title := textos.EsperaTituloAtascado.T(w.ctx, r.Agent)
 		if r.Line != "" {
 			title += ": «" + r.Line + "»"
 		}
@@ -501,24 +537,55 @@ func (w *waiting) capped() error {
 
 // unmatched son los issues de las colas que nadie puede tomar: los ve quien las ordena, que es quien puede cambiar lo que piden.
 func (w *waiting) unmatched() error {
-	queued, err := w.Q.QueueProjectsIn(w.ctx, w.ids)
+	queued, err := w.queuedProjects()
 	if err != nil {
 		return err
 	}
-	for _, id := range queued {
+	asked := slices.DeleteFunc(queued, func(id uuid.UUID) bool {
 		p, ok := w.byID[id]
-		if !ok || secciones.Off(p, secciones.Issues) || !w.may(id, authz.ProjectLand) {
-			continue
+		return !ok || secciones.Off(p, secciones.Issues) || !w.may(id, authz.ProjectLand)
+	})
+	// Cada cola son varias consultas seguidas: las de todos los proyectos van juntas.
+	found := make([][]issues.QueueItem, len(asked))
+	reads := make([]func(context.Context) error, len(asked))
+	now := time.Now()
+	for i, id := range asked {
+		reads[i] = func(ctx context.Context) (err error) {
+			found[i], err = issues.QueueUnmatched(ctx, w.Q, issues.QueueAccessFrom(w.Q, w.Authz), id, now)
+			return
 		}
-		items, err := issues.QueueUnmatched(w.ctx, w.Q, issues.QueueAccessFrom(w.Q, w.Authz), id, time.Now())
-		if err != nil {
-			return err
-		}
-		for _, i := range items {
+	}
+	if err := db.Juntas(w.ctx, reads...); err != nil {
+		return err
+	}
+	for k, id := range asked {
+		for _, i := range found[k] {
 			n := strconv.Itoa(i.Number)
 			w.add(Item{Kind: KindNoAgent, Project: id, Number: i.Number, ID: "sin agente " + n, Title: i.Title, Since: i.AddedAt,
 				Path: "/issues/" + n})
 		}
 	}
 	return nil
+}
+
+// queuedProjects son los proyectos donde mirar si hay algo que nadie toma: todos los que tienen cola o, con Options.Projects,
+// los que llevan más con algo libre.
+func (w *waiting) queuedProjects() ([]uuid.UUID, error) {
+	if w.o.Projects == 0 {
+		return w.Q.QueueProjectsIn(w.ctx, w.ids)
+	}
+	ids, err := w.Q.QueueWaitingProjects(w.ctx, store.QueueWaitingProjectsParams{ProjectIds: w.ids,
+		Before: pgtype.Timestamptz{Time: time.Now().Add(-issues.QueueAskGrace), Valid: true}})
+	if err != nil {
+		return nil, err
+	}
+	ids = slices.DeleteFunc(ids, func(id uuid.UUID) bool {
+		p, ok := w.byID[id]
+		return !ok || secciones.Off(p, secciones.Issues) || !w.may(id, authz.ProjectLand)
+	})
+	if len(ids) > w.o.Projects {
+		w.skipped += len(ids) - w.o.Projects
+		ids = ids[:w.o.Projects]
+	}
+	return ids, nil
 }

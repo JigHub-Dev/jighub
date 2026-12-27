@@ -104,14 +104,14 @@ func LoadWeek(ctx context.Context, q store.Querier, user uuid.UUID, a Access, s 
 	}
 	proposals, err := q.WeeklyProposalReviews(ctx, store.WeeklyProposalReviewsParams{UserID: user, Projects: ids, MaxRows: ListMax})
 	if err != nil {
-		return out, fmt.Errorf("resumen semanal: propuestas por revisar: %w", err)
+		return out, fmt.Errorf("resumen semanal: propuestas por revisar: %w", err) // idioma: no
 	}
 	for _, p := range proposals {
 		review(p.ProjectID, int64(p.Number), false, p.CreatedAt.Time)
 	}
 	lands, err := q.WeeklyLandReviews(ctx, store.WeeklyLandReviewsParams{UserID: user, Projects: ids, MaxRows: ListMax})
 	if err != nil {
-		return out, fmt.Errorf("resumen semanal: cambios por revisar: %w", err)
+		return out, fmt.Errorf("resumen semanal: cambios por revisar: %w", err) // idioma: no
 	}
 	for _, r := range lands {
 		review(r.ProjectID, r.Tx, true, r.CreatedAt.Time)

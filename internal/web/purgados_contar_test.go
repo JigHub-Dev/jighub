@@ -91,11 +91,7 @@ func TestConContarArrancarNoBorraNada(t *testing.T) {
 	for _, text := range []string{"zzcomentarioanotado", "zzcomentarioqueda"} {
 		expect(t, w.cpost(t, issuesDeJig+"/1/comentarios", url.Values{"body": {text}}), http.StatusSeeOther)
 	}
-	for _, name := range []string{"zzfragmentoanotado", "zzfragmentoqueda"} {
-		expect(t, w.cpost(t, "/fragmentos", url.Values{"descripcion": {name}, "visibilidad": {"secreto"}, "nombre": {"a.txt"}, "contenido": {name}}), http.StatusSeeOther)
-	}
 	comment := uuid.MustParse(w.text(t, `SELECT id::text FROM conv_comments WHERE body = 'zzcomentarioanotado'`))
-	snippet := uuid.MustParse(w.text(t, `SELECT id::text FROM snippets WHERE description = 'zzfragmentoanotado'`))
 
 	// Lo que deja una restauración: la lista, que va fuera, dice que esto se eliminó; la base lo tiene y purged_log no.
 	list := ""
@@ -103,7 +99,6 @@ func TestConContarArrancarNoBorraNada(t *testing.T) {
 		purgados.NewRow(purgados.Comment, w.project.ID, comment),
 		purgados.NewRow(purgados.Image, w.project.ID, uuid.MustParse(img)),
 		{At: time.Now().UTC().Truncate(time.Second), Kind: purgados.IssueTitle, Project: w.project.ID, Number: 2, From: time.Unix(0, 0), To: purgados.StillCurrent()},
-		purgados.NewRow(purgados.Snippet, uuid.Nil, snippet),
 	} {
 		list += e.Line() + "\n"
 	}
@@ -130,6 +125,9 @@ func TestConContarArrancarNoBorraNada(t *testing.T) {
 	freeze := fmt.Sprintf(`trabajo jigd_quarantine cortes {"project_id": "%s"}`, w.project.ID)
 	send := `trabajo jigd_revoke cortes {}`
 
+	found := func() int {
+		return w.count(t, `SELECT count(*) FROM issue_search WHERE doc LIKE '%zzcomentarioanotado%'`)
+	}
 	before := snapshot(t, w, dir, last)
 	for range 2 { // dos arranques
 		if err := w.srv.ReapplyPurged(ctx); err != nil {
@@ -137,9 +135,12 @@ func TestConContarArrancarNoBorraNada(t *testing.T) {
 		}
 	}
 	// Apartar un comentario mueve su texto y sus copias a quarantine_stash: ninguna fila se va, y al soltar la línea todo es
-	// igual que antes.
+	// igual que antes. El texto de búsqueda lo sigue: apartado no se encuentra.
+	if n := found(); n != 0 {
+		t.Errorf("el comentario apartado se sigue encontrando: %d", n)
+	}
 	moved := map[string]bool{}
-	for _, name := range []string{"conv_comments", "conv_revisions", "conv_notices", "notifications", "events", "webhook_deliveries"} {
+	for _, name := range []string{"conv_comments", "conv_revisions", "conv_notices", "notifications", "events", "webhook_deliveries", "issue_search"} {
 		moved["tabla "+name] = true
 	}
 	rowsOf := func(v string) string { n, _, _ := strings.Cut(v, " "); return n }
@@ -168,12 +169,12 @@ func TestConContarArrancarNoBorraNada(t *testing.T) {
 		t.Errorf("órdenes para jig con el proyecto apartado:\n%s\nse esperaba:\n%s", got, want)
 	}
 	notice := w.text(t, `SELECT value FROM instance_settings WHERE key = 'purga.sin_aplicar'`)
-	for _, want := range []string{"comentario: 1", "imagen: 1", "titulo-issue: 1", "fragmento: 1"} {
+	for _, want := range []string{"comentario: 1", "imagen: 1", "titulo-issue: 1"} {
 		if !strings.Contains(notice, want) {
 			t.Errorf("el aviso no cuenta %q: %q", want, notice)
 		}
 	}
-	for _, secret := range []string{comment.String(), img, snippet.String(), "zz"} {
+	for _, secret := range []string{comment.String(), img, "zz"} {
 		if strings.Contains(notice, secret) {
 			t.Errorf("el aviso lleva %q: %q", secret, notice)
 		}
@@ -182,7 +183,7 @@ func TestConContarArrancarNoBorraNada(t *testing.T) {
 		t.Errorf("correos a la administración tras dos arranques: %d, se esperaba 1", n)
 	}
 
-	for table, want := range map[string]int{"projects": 1, "issue_images": 1, "snippets": 1, "users": 0} {
+	for table, want := range map[string]int{"projects": 1, "issue_images": 1, "users": 0} {
 		if n := w.count(t, `SELECT count(*) FROM `+table+` WHERE quarantined_at IS NOT NULL`); n != want {
 			t.Errorf("en cuarentena en %s: %d, se esperaba %d", table, n, want)
 		}
@@ -198,6 +199,9 @@ func TestConContarArrancarNoBorraNada(t *testing.T) {
 		}
 	}
 	writeList("")
+	if n := found(); n != 1 {
+		t.Errorf("al soltar, el comentario se encuentra %d veces, se esperaba 1", n)
+	}
 	released := snapshot(t, w, dir, last)
 	for what, was := range before {
 		if !strings.HasPrefix(what, "archivo ") && released[what] != was {
@@ -222,9 +226,7 @@ func TestConContarArrancarNoBorraNada(t *testing.T) {
 		"el otro comentario":      {`SELECT count(*) FROM conv_comments WHERE body = 'zzcomentarioqueda' AND deleted_at IS NULL`, 1},
 		"el título anotado":       {`SELECT count(*) FROM issues WHERE title = 'zzanotado'`, 0},
 		"el otro título":          {`SELECT count(*) FROM issues WHERE title = 'zztituloqueda'`, 1},
-		"el fragmento anotado":    {`SELECT count(*) FROM snippets WHERE description = 'zzfragmentoanotado'`, 0},
-		"el otro fragmento":       {`SELECT count(*) FROM snippets WHERE description = 'zzfragmentoqueda'`, 1},
-		"las líneas ya aplicadas": {`SELECT count(*) FROM purged_log`, 4},
+		"las líneas ya aplicadas": {`SELECT count(*) FROM purged_log`, 3},
 		"el aviso, que se retira": {`SELECT count(*) FROM instance_settings WHERE key = 'purga.sin_aplicar' AND value <> ''`, 0},
 		"las imágenes que quedan": {`SELECT count(*) FROM issue_images`, 1},
 	} {
@@ -232,7 +234,7 @@ func TestConContarArrancarNoBorraNada(t *testing.T) {
 			t.Errorf("%s: %d, se esperaba %d", what, n, c.want)
 		}
 	}
-	for _, table := range []string{"projects", "issue_images", "snippets"} {
+	for _, table := range []string{"projects", "issue_images"} {
 		if n := w.count(t, `SELECT count(*) FROM `+table+` WHERE quarantined_at IS NOT NULL`); n != 0 {
 			t.Errorf("%s sigue en cuarentena después de eliminar", table)
 		}

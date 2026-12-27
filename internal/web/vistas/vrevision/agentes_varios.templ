@@ -1,6 +1,7 @@
 package vrevision
 
 import (
+	"jighub/internal/textos"
 	"jighub/internal/web/ui"
 	"jighub/internal/web/vistas/vbase"
 )
@@ -12,11 +13,11 @@ templ AgentsBulkPage(vm AgentsBulkVM) {
 		<div class="pagina">
 			<header class="pagina-cab">
 				<div>
-					<h1>Configurar varios agentes</h1>
-					<p>Marca los agentes y elige una cosa. Cada uno se cambia como en su página, con su línea en la auditoría.</p>
+					<h1>{ textos.RevisionAgentesVariosTitulo.T(ctx) }</h1>
+					<p>{ textos.RevisionAgentesVariosExplica.T(ctx) }</p>
 				</div>
 				<div class="pagina-acciones">
-					<a href={ templ.SafeURL(vm.List) }>Volver a la lista</a>
+					<a href={ templ.SafeURL(vm.List) }>{ textos.RevisionAgentesVariosVolverLista.T(ctx) }</a>
 				</div>
 			</header>
 			if vm.Error != "" {
@@ -24,14 +25,14 @@ templ AgentsBulkPage(vm AgentsBulkVM) {
 			}
 			if vm.Secrets != "" {
 				<section class="seccion" aria-labelledby="varios-tokens" data-secreto>
-					@ui.Flash("aviso", "Copia los tokens ahora: no se vuelven a mostrar. Los viejos valen un día más.")
-					<h2 id="varios-tokens">{ vbase.Plural(vm.SecretsCount, "token nuevo", "tokens nuevos") }</h2>
-					<label for="varios-secretos" class="mut">Una línea por token: agente, nombre del token y secreto, separados por tabuladores.</label>
+					@ui.Flash("aviso", textos.RevisionAgentesVariosCopiaTokens.T(ctx))
+					<h2 id="varios-tokens">{ textos.RevisionAgentesVariosTokensNuevos.T(ctx, vm.SecretsCount) }</h2>
+					<label for="varios-secretos" class="mut">{ textos.RevisionAgentesVariosUnaLinea.T(ctx) }</label>
 					<textarea class="entrada mono" id="varios-secretos" rows="8" readonly spellcheck="false" autocomplete="off">{ vm.Secrets }</textarea>
 					<p>
-						<button type="button" class="btn btn-pequeno" data-copiar={ vm.Secrets } data-copiado="Copiado">
+						<button type="button" class="btn btn-pequeno" data-copiar={ vm.Secrets } data-copiado={ textos.ComunCopiado.T(ctx) }>
 							@ui.Icon("copy")
-							Copiar todos
+							{ textos.RevisionAgentesCopiarTodos.T(ctx) }
 						</button>
 					</p>
 				</section>
@@ -40,13 +41,13 @@ templ AgentsBulkPage(vm AgentsBulkVM) {
 				<section class="seccion" aria-labelledby="varios-hecho">
 					<h2 id="varios-hecho">
 						if vm.Preview {
-							Lo que cambiaría
+							{ textos.RevisionAgentesVariosCambiaria.T(ctx) }
 						} else {
-							Lo que se hizo
+							{ textos.RevisionAgentesLoQueSeHizo.T(ctx) }
 						}
 					</h2>
 					if vm.Preview {
-						<p class="mut">Todavía no se ha cambiado nada. Para aplicarlo, «Aplicar la copia» más abajo.</p>
+						<p class="mut">{ textos.RevisionAgentesVariosNadaCambiado.T(ctx) }</p>
 					}
 					<ul class="filas" role="list">
 						for _, row := range vm.Done {
@@ -65,7 +66,7 @@ templ AgentsBulkPage(vm AgentsBulkVM) {
 				</section>
 			}
 			if len(vm.Agents) == 0 {
-				@ui.EmptyState("Todavía no hay agentes que configurar", "Crea los primeros desde la lista de agentes.", nil)
+				@ui.EmptyState(textos.RevisionAgentesVariosVacio.T(ctx), textos.RevisionAgentesVariosVacioExplica.T(ctx), nil)
 			} else {
 				@agentsBulkFormView(vm)
 			}
@@ -76,10 +77,10 @@ templ AgentsBulkPage(vm AgentsBulkVM) {
 templ agentsBulkFormView(vm AgentsBulkVM) {
 	<form class="form form-ancho" method="post" action={ templ.SafeURL(vm.Base) } hx-boost="false" novalidate>
 		<fieldset class="opciones">
-			<legend>Agentes</legend>
+			<legend>{ textos.ComunAgentes.T(ctx) }</legend>
 			<label class="opcion">
 				<input type="checkbox" name="todos" value="1" checked?={ vm.Form.All }/>
-				<span>Todos ({ vbase.ItoaN(len(vm.Agents)) })</span>
+				<span>{ textos.RevisionAgentesVariosTodos.T(ctx, vbase.ItoaN(len(vm.Agents))) }</span>
 			</label>
 			<div class="opciones-lista">
 				for _, a := range vm.Agents {
@@ -96,37 +97,37 @@ templ agentsBulkFormView(vm AgentsBulkVM) {
 			</div>
 		</fieldset>
 		<section class="seccion" aria-labelledby="copiar-t">
-			<h2 id="copiar-t">Copiar lo de un agente</h2>
-			@ui.Field(ui.FieldProps{ID: "v-modelo", Label: "Copiar de", Hint: "Configúralo primero en su página."}) {
+			<h2 id="copiar-t">{ textos.RevisionAgentesVariosCopiarLo.T(ctx) }</h2>
+			@ui.Field(ui.FieldProps{ID: "v-modelo", Label: textos.RevisionAgentesVariosCopiarDe.T(ctx), Hint: textos.RevisionAgentesVariosConfiguraPrimero.T(ctx)}) {
 				<select class="entrada" id="v-modelo" name="modelo">
 					for _, a := range vm.Agents {
 						<option value={ a.Handle } selected?={ a.Handle == vm.Form.Model }>{ "@" + a.Handle }</option>
 					}
 				</select>
 			}
-			<label class="marca-fila"><input type="checkbox" name="copiar_topes" value="1" checked?={ vm.Form.Limits }/> <span>Topes</span></label>
-			<label class="marca-fila"><input type="checkbox" name="copiar_horario" value="1" checked?={ vm.Form.Hours }/> <span>Horario</span></label>
-			<label class="marca-fila"><input type="checkbox" name="copiar_troncos" value="1" checked?={ vm.Form.Trunks }/> <span>Troncos donde puede entrar</span></label>
-			<label class="marca-fila"><input type="checkbox" name="copiar_cola" value="1" checked?={ vm.Form.Queue }/> <span>Qué puede tomar de la cola (etiquetas y carpetas)</span></label>
-			<p class="mut">Lo que el modelo no tiene se quita en los demás.</p>
+			<label class="marca-fila"><input type="checkbox" name="copiar_topes" value="1" checked?={ vm.Form.Limits }/> <span>{ textos.RevisionAgentesVariosTopes.T(ctx) }</span></label>
+			<label class="marca-fila"><input type="checkbox" name="copiar_horario" value="1" checked?={ vm.Form.Hours }/> <span>{ textos.RevisionAgentesHorario.T(ctx) }</span></label>
+			<label class="marca-fila"><input type="checkbox" name="copiar_troncos" value="1" checked?={ vm.Form.Trunks }/> <span>{ textos.RevisionAgentesTroncosDonde.T(ctx) }</span></label>
+			<label class="marca-fila"><input type="checkbox" name="copiar_cola" value="1" checked?={ vm.Form.Queue }/> <span>{ textos.RevisionAgentesVariosQueTomar.T(ctx) }</span></label>
+			<p class="mut">{ textos.RevisionAgentesVariosSeQuita.T(ctx) }</p>
 			<div class="form-acciones">
-				@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Ver qué cambiaría", Type: "submit", Attrs: templ.Attributes{"name": "accion", "value": BulkPreview}})
+				@ui.Button(ui.ButtonProps{Variant: "secundario", Label: textos.RevisionAgentesVariosVer.T(ctx), Type: "submit", Attrs: templ.Attributes{"name": "accion", "value": BulkPreview}})
 				if vm.Preview {
-					@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Aplicar la copia", Type: "submit", Attrs: templ.Attributes{"name": "accion", "value": BulkCopy}})
+					@ui.Button(ui.ButtonProps{Variant: "primario", Label: textos.RevisionAgentesVariosAplicar.T(ctx), Type: "submit", Attrs: templ.Attributes{"name": "accion", "value": BulkCopy}})
 				}
 			</div>
 		</section>
 		<section class="seccion" aria-labelledby="acceso-t">
-			<h2 id="acceso-t">Darles un proyecto</h2>
-			@ui.Field(ui.FieldProps{ID: "v-proyecto", Label: "Proyecto"}) {
+			<h2 id="acceso-t">{ textos.RevisionAgentesVariosDarles.T(ctx) }</h2>
+			@ui.Field(ui.FieldProps{ID: "v-proyecto", Label: textos.ComunProyecto.T(ctx)}) {
 				<select class="entrada" id="v-proyecto" name="proyecto">
-					<option value="">Elige un proyecto</option>
+					<option value="">{ textos.RevisionAgentesVariosEligeProyecto.T(ctx) }</option>
 					for _, p := range vm.Projects {
 						<option value={ p.ID.String() } selected?={ p.ID.String() == vm.Form.Project }>{ p.Label }</option>
 					}
 				</select>
 			}
-			@ui.Field(ui.FieldProps{ID: "v-rol", Label: "Rol", Hint: "Sustituye al rol directo que tuvieran en ese proyecto."}) {
+			@ui.Field(ui.FieldProps{ID: "v-rol", Label: textos.RevisionAgentesVariosRol.T(ctx), Hint: textos.RevisionAgentesVariosSustituye.T(ctx)}) {
 				<select class="entrada entrada-corta" id="v-rol" name="rol">
 					for _, r := range vm.Roles {
 						<option value={ string(r) } selected?={ r == vm.Form.Role }>{ r.Label() }</option>
@@ -134,29 +135,29 @@ templ agentsBulkFormView(vm AgentsBulkVM) {
 				</select>
 			}
 			<div class="form-acciones">
-				@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Dar el proyecto", Type: "submit", Attrs: templ.Attributes{"name": "accion", "value": BulkAccess}})
+				@ui.Button(ui.ButtonProps{Variant: "secundario", Label: textos.RevisionAgentesVariosDar.T(ctx), Type: "submit", Attrs: templ.Attributes{"name": "accion", "value": BulkAccess}})
 			</div>
 		</section>
 		<section class="seccion" aria-labelledby="rotar-t">
-			<h2 id="rotar-t">Renovar sus tokens</h2>
-			@ui.Field(ui.FieldProps{ID: "v-vencen", Label: "Cuáles", Hint: "El token nuevo tiene lo mismo que el viejo y el viejo vale un día más."}) {
+			<h2 id="rotar-t">{ textos.RevisionAgentesVariosRenovarTitulo.T(ctx) }</h2>
+			@ui.Field(ui.FieldProps{ID: "v-vencen", Label: textos.RevisionAgentesVariosCuales.T(ctx), Hint: textos.RevisionAgentesVariosRenovarPista.T(ctx)}) {
 				<select class="entrada" id="v-vencen" name="vencen">
-					<option value="7" selected?={ vm.Form.ExpiresDays == 7 }>Los que vencen en 7 días</option>
-					<option value="14" selected?={ vm.Form.ExpiresDays == 14 }>Los que vencen en 14 días</option>
-					<option value="30" selected?={ vm.Form.ExpiresDays == 30 }>Los que vencen en 30 días</option>
-					<option value="0" selected?={ vm.Form.ExpiresDays == 0 }>Todos los vigentes</option>
+					<option value="7" selected?={ vm.Form.ExpiresDays == 7 }>{ textos.RevisionAgentesVariosVencenEn.T(ctx, 7) }</option>
+					<option value="14" selected?={ vm.Form.ExpiresDays == 14 }>{ textos.RevisionAgentesVariosVencenEn.T(ctx, 14) }</option>
+					<option value="30" selected?={ vm.Form.ExpiresDays == 30 }>{ textos.RevisionAgentesVariosVencenEn.T(ctx, 30) }</option>
+					<option value="0" selected?={ vm.Form.ExpiresDays == 0 }>{ textos.RevisionAgentesVariosTodosVigentes.T(ctx) }</option>
 				</select>
 			}
 			<div class="form-acciones">
-				@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Renovar tokens", Type: "submit", Attrs: templ.Attributes{"name": "accion", "value": BulkRotate}})
+				@ui.Button(ui.ButtonProps{Variant: "secundario", Label: textos.RevisionAgentesVariosRenovar.T(ctx), Type: "submit", Attrs: templ.Attributes{"name": "accion", "value": BulkRotate}})
 			</div>
 		</section>
 		<section class="seccion" aria-labelledby="cortar-v-t">
-			<h2 id="cortar-v-t">Cortar sus credenciales</h2>
-			<p class="mut">Revoca ya sus tokens, sesiones, permisos de jig, runners y políticas de CI. Los agentes siguen activos.</p>
-			<label class="marca-fila"><input type="checkbox" name="confirmo" value="1"/> <span>Sé que no se puede deshacer</span></label>
+			<h2 id="cortar-v-t">{ textos.RevisionAgentesVariosCortarTitulo.T(ctx) }</h2>
+			<p class="mut">{ textos.RevisionAgentesVariosCortarExplica.T(ctx) }</p>
+			<label class="marca-fila"><input type="checkbox" name="confirmo" value="1"/> <span>{ textos.RevisionAgentesVariosSeQueNo.T(ctx) }</span></label>
 			<div class="form-acciones">
-				@ui.Button(ui.ButtonProps{Variant: "peligro", Label: "Cortar credenciales", Type: "submit", Attrs: templ.Attributes{"name": "accion", "value": BulkCut}})
+				@ui.Button(ui.ButtonProps{Variant: "peligro", Label: textos.RevisionAgentesVariosCortar.T(ctx), Type: "submit", Attrs: templ.Attributes{"name": "accion", "value": BulkCut}})
 			</div>
 		</section>
 	</form>

@@ -9,11 +9,13 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"jighub/internal/conv"
+	"jighub/internal/idioma"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // ErrNotConverted: no hay conversión en discusión que deshacer en este issue.
-var ErrNotConverted = errors.New("este issue no está convertido en una discusión")
+var ErrNotConverted = idioma.NuevoError(textos.IssuesENoConvertido)
 
 // UndoDiscussion deshace la conversión del issue en discusión. No borra nada: la discusión conserva sus comentarios y sus
 // enlaces, y el issue los suyos. reopened: se reabrió porque lo había cerrado la conversión; uno que ya estaba cerrado

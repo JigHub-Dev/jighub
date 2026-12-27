@@ -10,7 +10,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"log/slog"
 	"strings"
 	"time"
@@ -20,8 +19,10 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"jighub/internal/authz"
+	"jighub/internal/idioma"
 	"jighub/internal/rls"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // DailyReport es el tipo de la entrega del parte diario. No está en Types: no se pide como evento, se enciende con su hora.
@@ -41,10 +42,10 @@ type Daily struct {
 
 // Lo que se dice al no poder encenderlo.
 var (
-	ErrDailyScope  = errors.New("el parte diario es de los webhooks de un proyecto en formato de chat (slack, discord, teams o telegram)")
-	ErrDailyHour   = errors.New("la hora del parte diario va de 0 a 23")
-	ErrDailyZone   = errors.New("la zona horaria va como «America/Bogota», «Europe/Madrid» o «UTC»")
-	ErrDailyDenied = errors.New("el parte diario lo enciende una persona que puede cambiar este webhook y es miembro del proyecto; un agente, no")
+	ErrDailyScope  = idioma.NuevoError(textos.EnjambreAgentesDiarioAlcance)
+	ErrDailyHour   = idioma.NuevoError(textos.EnjambreAgentesDiarioHora)
+	ErrDailyZone   = idioma.NuevoError(textos.EnjambreAgentesDiarioZona)
+	ErrDailyDenied = idioma.NuevoError(textos.EnjambreAgentesDiarioDenegado)
 )
 
 // DailyFigures son las cifras de un parte: solo números.
@@ -262,20 +263,20 @@ func (s *Service) daily(ctx context.Context, w store.Webhook, now time.Time) (bo
 }
 
 // summarizeDaily es el mensaje del parte: las cifras y, si hay algo pendiente, dónde verlo.
-func summarizeDaily(s *Summary, where string, d map[string]any) {
-	s.Title = "Parte diario de " + where
+func summarizeDaily(ctx context.Context, s *Summary, where string, d map[string]any) {
+	s.Title = textos.EnjambreAgentesDiarioTitulo.T(ctx, where)
 	still, _ := d["red_open"].(bool)
 	red := str(d, "red")
 	if still {
-		red += " (sigue en rojo)"
+		red = textos.EnjambreAgentesDiarioSigue.T(ctx, red)
 		s.Severity = "warn"
 	}
-	s.Detail = fmt.Sprintf("Entrados: %s · Revertidos: %s · Tronco en rojo: %s · Atascos: %s · Esperan a una persona: %s",
-		str(d, "landed"), str(d, "reverted"), red, str(d, "stuck"), str(d, "waiting"))
+	rest := textos.EnjambreAgentesDiarioResto.T(ctx, red, str(d, "stuck"), str(d, "waiting"))
+	s.Detail = textos.EnjambreAgentesDiarioCifras.T(ctx, str(d, "landed"), str(d, "reverted"), rest)
 	if url := str(d, "swarm_url"); url != "" && (str(d, "stuck") != "0" || str(d, "waiting") != "0") {
-		s.Detail += "\nLo atascado y lo que espera: " + url
+		s.Detail += "\n" + textos.EnjambreAgentesDiarioDonde.T(ctx, url)
 	}
 	if partial, _ := d["partial"].(bool); partial {
-		s.Detail += "\nNo se pudo leer todo: las cifras pueden quedarse cortas."
+		s.Detail += "\n" + textos.EnjambreAgentesDiarioParcial.T(ctx)
 	}
 }

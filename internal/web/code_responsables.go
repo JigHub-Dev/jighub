@@ -6,13 +6,13 @@ package web
 import (
 	"context"
 	"log/slog"
-	"slices"
 	"strconv"
 	"strings"
 
 	"jighub/internal/codeowners"
 	"jighub/internal/duenos"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 )
 
@@ -34,7 +34,7 @@ func (s *Server) fileOwners(ctx context.Context, org store.Organization, p store
 	for _, g := range s.currentOwners(ctx, org, groups) {
 		names = append(names, "@"+g.Owner)
 	}
-	return &vbase.FileOwners{Names: strings.Join(names, ", "), Rule: "CODEOWNERS, línea " + strconv.Itoa(rule.Line) + ": " + rule.Pattern}
+	return &vbase.FileOwners{Names: strings.Join(names, ", "), Rule: textos.CodigoEditarReglaDe.T(ctx, rule.Line, rule.Pattern)}
 }
 
 // maxIdleRules son las reglas que no deciden nada que se listan en el aviso.
@@ -48,7 +48,7 @@ func (s *Server) idleRules(ctx context.Context, p store.Project, tx uint64, f *c
 	}
 	snap, done, err := s.textSnapshot(ctx, p, tx)
 	if err != nil {
-		slog.WarnContext(ctx, "codeowners: no se pudo leer la lista de archivos", "proyecto", p.Slug, "error", err)
+		slog.WarnContext(ctx, "codeowners: no se pudo leer la lista de archivos", "proyecto", p.Slug, "error", err) // idioma: no
 		return nil
 	}
 	defer done()
@@ -62,13 +62,13 @@ func (s *Server) idleRules(ctx context.Context, p store.Project, tx uint64, f *c
 	}
 	var out []string
 	for _, r := range coverage.Dead {
-		out = append(out, "línea "+strconv.Itoa(r.Line)+": «"+r.Pattern+"» no alcanza ningún archivo: corrige la ruta o borra la línea")
+		out = append(out, textos.CodigoEditarReglaNada.T(ctx, r.Line, r.Pattern))
 	}
 	for _, x := range coverage.Shadowed {
-		out = append(out, "línea "+strconv.Itoa(x.Rule.Line)+": «"+x.Rule.Pattern+"» nunca decide, la tapa la línea "+strconv.Itoa(x.By)+": ponla debajo")
+		out = append(out, textos.CodigoEditarReglaTapa.T(ctx, x.Rule.Line, x.Rule.Pattern, x.By))
 	}
 	if len(out) > maxIdleRules {
-		out = append(out[:maxIdleRules], "y "+strconv.Itoa(len(out)-maxIdleRules)+" reglas más así: jh codeowners las da todas")
+		out = append(out[:maxIdleRules], textos.CodigoEditarReglasMas.T(ctx, len(out)-maxIdleRules))
 	}
 	return out
 }
@@ -79,7 +79,7 @@ func (s *Server) ownersIssues(ctx context.Context, org store.Organization, p sto
 	if f == nil {
 		return nil
 	}
-	out := slices.Clone(f.Warnings)
+	out := f.WarningsIn(ctx)
 	out = append(out, s.idleRules(ctx, p, tx, f)...)
 	unknown, err := duenos.Unknowns(ctx, s.q, org, f)
 	if err != nil {
@@ -90,7 +90,7 @@ func (s *Server) ownersIssues(ctx context.Context, org store.Organization, p sto
 		for i, n := range u.Lines {
 			lines[i] = strconv.Itoa(n)
 		}
-		out = append(out, "@"+u.Owner+" no es ninguna cuenta ni equipo (línea "+strings.Join(lines, ", ")+")")
+		out = append(out, textos.CodigoEditarSinCuenta.T(ctx, u.Owner, strings.Join(lines, ", ")))
 	}
 	return out
 }

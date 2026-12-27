@@ -130,7 +130,7 @@ func (s *Service) Notice(ctx context.Context, p store.Project) error {
 		if _, err := s.Hub.Publish(ctx, notify.Event{Project: p, Kind: notify.KindDependency, Subject: subject, Tx: tx, Targets: targets,
 			Title: title, Body: body, Href: "/" + org.Slug + "/" + p.Slug + "/dependencias", Coalesce: true,
 			Key: "dependencias:" + p.ID.String() + ":" + hex.EncodeToString(sum[:8])}); err != nil {
-			return fmt.Errorf("aviso de dependencias de %s: %w", p.Slug, err)
+			return fmt.Errorf("aviso de dependencias de %s: %w", p.Slug, err) // idioma: no
 		}
 	}
 	return s.Q.MarkDepsNotified(ctx, store.MarkDepsNotifiedParams{ProjectID: p.ID, Ids: ids})
@@ -138,9 +138,9 @@ func (s *Service) Notice(ctx context.Context, p store.Project) error {
 
 // noticeText resume lo grave abierto: cuántos y los primeros paquetes.
 func noticeText(open []store.ListDepsAlertsRow) (title, body string) {
-	title = fmt.Sprintf("%d fallos graves en dependencias", len(open))
+	title = fmt.Sprintf("%d fallos graves en dependencias", len(open)) // idioma: no
 	if len(open) == 1 {
-		title = "Un fallo grave en una dependencia"
+		title = "Un fallo grave en una dependencia" // idioma: no
 	}
 	var names []string
 	for _, r := range open {
@@ -151,7 +151,7 @@ func noticeText(open []store.ListDepsAlertsRow) (title, body string) {
 	}
 	body = strings.Join(names[:min(len(names), 3)], ", ")
 	if len(names) > 3 {
-		body += fmt.Sprintf(" y %d más", len(names)-3)
+		body += fmt.Sprintf(" y %d más", len(names)-3) // idioma: no
 	}
 	return title, body
 }

@@ -4,6 +4,8 @@ import assert from 'node:assert/strict'
 import { MAX_CELDAS, escribeCuaderno, leeCuaderno, mueve, nombreDe, nuevaCelda, partes } from '../src/islands/cuaderno.js'
 import { claseVista } from '../src/islands/edicion.js'
 
+globalThis.document = { documentElement: { lang: 'es' } } // lo que se comprueba son los textos en español
+
 // Escrito como lo deja Jupyter, con cosas que JSON.parse + JSON.stringify cambiarían: 1.0, un entero enorme y claves numéricas.
 const NB = `{
  "cells": [

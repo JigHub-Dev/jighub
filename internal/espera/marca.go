@@ -38,13 +38,13 @@ type Version struct {
 func Publicacion(v Version) (Resultado, string) {
 	switch {
 	case !v.WithdrawnAt.IsZero():
-		return Resultado{Imposible: "la versión se retiró."}, MotivoRetirada
+		return Resultado{Imposible: "la versión se retiró."}, MotivoRetirada // idioma: no
 	case v.State == "draft" && v.PublishError != "":
-		return Resultado{Imposible: "la publicación programada no salió: hay que arreglarlo y programarla o publicarla otra vez.", Ajeno: v.PublishError}, MotivoNoSalio
+		return Resultado{Imposible: "la publicación programada no salió: hay que arreglarlo y programarla o publicarla otra vez.", Ajeno: v.PublishError}, MotivoNoSalio // idioma: no
 	case v.State == "draft" && !v.PublishAt.IsZero():
-		return Resultado{Falta: "que se publique (programada para " + v.PublishAt.UTC().Format(time.RFC3339) + ")"}, MotivoPendiente
+		return Resultado{Falta: "que se publique (programada para " + v.PublishAt.UTC().Format(time.RFC3339) + ")"}, MotivoPendiente // idioma: no
 	case v.State == "draft":
-		return Resultado{Imposible: "la versión es un borrador: sus archivos se preparan al publicarla."}, MotivoSinHora
+		return Resultado{Imposible: "la versión es un borrador: sus archivos se preparan al publicarla."}, MotivoSinHora // idioma: no
 	}
 	pendientes, fallidos, porque := 0, 0, ""
 	for _, a := range v.Assets {
@@ -61,11 +61,11 @@ func Publicacion(v Version) (Resultado, string) {
 	}
 	switch {
 	case pendientes > 0:
-		return Resultado{Falta: fmt.Sprintf("que se preparen los archivos (quedan %d)", pendientes), Ajeno: porque}, MotivoPendiente
+		return Resultado{Falta: fmt.Sprintf("que se preparen los archivos (quedan %d)", pendientes), Ajeno: porque}, MotivoPendiente // idioma: no
 	case fallidos > 0:
-		return Resultado{Imposible: fmt.Sprintf("%d archivos de la versión fallaron; hay que volver a pedirlos.", fallidos), Ajeno: porque}, MotivoArchivosMal
+		return Resultado{Imposible: fmt.Sprintf("%d archivos de la versión fallaron; hay que volver a pedirlos.", fallidos), Ajeno: porque}, MotivoArchivosMal // idioma: no
 	}
-	return Resultado{Hecho: "los archivos de la versión están listos."}, MotivoPublicada
+	return Resultado{Hecho: "los archivos de la versión están listos."}, MotivoPublicada // idioma: no
 }
 
 // HastaPublicar es cuánto conviene dejar antes de volver a mirar un borrador programado: lo que falta, entre minimo y diez
@@ -93,13 +93,13 @@ type Marcador struct {
 func Movido(m Marcador, desde uint64) (Resultado, string) {
 	switch {
 	case m.Tx != desde:
-		r := Resultado{Hecho: fmt.Sprintf("el marcador pasó de @%d a @%d.", desde, m.Tx)}
+		r := Resultado{Hecho: fmt.Sprintf("el marcador pasó de @%d a @%d.", desde, m.Tx)} // idioma: no
 		if len(m.Events) > 0 && m.Events[0].Tx == m.Tx {
 			r.Ajeno = m.Events[0].Reason
 		}
 		return r, MotivoMovido
 	case m.Kind == "fixed":
-		return Resultado{Imposible: fmt.Sprintf("es un marcador fijo: se queda en @%d.", m.Tx)}, MotivoMarcadorFijo
+		return Resultado{Imposible: fmt.Sprintf("es un marcador fijo: se queda en @%d.", m.Tx)}, MotivoMarcadorFijo // idioma: no
 	}
-	return Resultado{Falta: fmt.Sprintf("que el marcador se mueva de @%d", m.Tx)}, MotivoPendiente
+	return Resultado{Falta: fmt.Sprintf("que el marcador se mueva de @%d", m.Tx)}, MotivoPendiente // idioma: no
 }

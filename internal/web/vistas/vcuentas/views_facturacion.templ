@@ -1,23 +1,30 @@
 package vcuentas
 
 import (
-	"fmt"
+	"context"
 	"strconv"
 
 	"jighub/internal/billing"
+	"jighub/internal/idioma"
+	"jighub/internal/quota"
+	"jighub/internal/textos"
 	"jighub/internal/web/ui"
 	"jighub/internal/web/vistas/vbase"
 )
 
 templ BillingPage(vm BillingVM) {
+	@billingPage(vm.En(ctx))
+}
+
+templ billingPage(vm BillingVM) {
 	@ui.Shell(vbase.ShellProps(ctx, vm.Page, "")) {
 		<div class="pagina">
-			@vbase.OrgHeader(vm.OrgVM, "Plan y facturación", "El plan de la organización, lo que usa frente a cada límite y sus facturas.")
+			@vbase.OrgHeader(vm.OrgVM, textos.CuentasDatosPlanFacturacion.T(ctx), textos.CuentasDatosPlanExplica.T(ctx))
 			if vm.Ov.SelfService {
-				@ui.Flash("info", billing.TestModeNotice+" Los cobros, las facturas y las tarjetas son de prueba: nada sale de jighub.")
+				@ui.Flash("info", textos.CuentasDatosModoPrueba.T(ctx)+" "+textos.CuentasDatosDePrueba.T(ctx))
 			}
 			<section class="seccion" aria-labelledby="plan-t">
-				<h2 id="plan-t">Plan actual</h2>
+				<h2 id="plan-t">{ textos.CuentasDatosPlanActual.T(ctx) }</h2>
 				<div class="plan-actual">
 					<div>
 						<p class="plan-nombre">
@@ -32,28 +39,28 @@ templ BillingPage(vm BillingVM) {
 						<div class="fila-acciones">
 							if vm.CanCancel {
 								<form method="post" action={ templ.SafeURL(billingPath(vm.Ov.Org.Slug, "cancelar")) } hx-boost="false">
-									@ui.Button(ui.ButtonProps{Variant: "fantasma", Label: "Cancelar la suscripción", Small: true, Type: "submit", Attrs: templ.Attributes{"hx-confirm": "¿Cancelar la suscripción? Sigues con el plan hasta el final del periodo y después pasas a Gratis. " + billing.TestModeNotice}})
+									@ui.Button(ui.ButtonProps{Variant: "fantasma", Label: textos.CuentasDatosCancelarSub.T(ctx), Small: true, Type: "submit", Attrs: templ.Attributes{"hx-confirm": textos.CuentasDatosCancelarSubPreg.T(ctx) + " " + textos.CuentasDatosModoPrueba.T(ctx)}})
 								</form>
 							}
 							if vm.CanResume {
 								<form method="post" action={ templ.SafeURL(billingPath(vm.Ov.Org.Slug, "reanudar")) }>
-									@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Mantener la suscripción", Small: true, Type: "submit"})
+									@ui.Button(ui.ButtonProps{Variant: "secundario", Label: textos.CuentasDatosMantenerSub.T(ctx), Small: true, Type: "submit"})
 								</form>
 							}
 							if vm.Admin {
-								@ui.LinkButton(ui.ButtonProps{Variant: "fantasma", Label: "Cambiar el plan (administrador)", Small: true, Href: "/admin/organizaciones/" + vm.Ov.Org.Slug})
-								@ui.LinkButton(ui.ButtonProps{Variant: "fantasma", Label: "Límites a mano (administrador)", Small: true, Href: billingPath(vm.Ov.Org.Slug, "limites")})
+								@ui.LinkButton(ui.ButtonProps{Variant: "fantasma", Label: textos.CuentasDatosCambiarPlanAdmin.T(ctx), Small: true, Href: "/admin/organizaciones/" + vm.Ov.Org.Slug})
+								@ui.LinkButton(ui.ButtonProps{Variant: "fantasma", Label: textos.CuentasDatosLimitesAdmin.T(ctx), Small: true, Href: billingPath(vm.Ov.Org.Slug, "limites")})
 							}
 						</div>
 					}
 				</div>
 			</section>
 			<section class="seccion" aria-labelledby="uso-t">
-				<h2 id="uso-t">Uso</h2>
+				<h2 id="uso-t">{ textos.CuentasDatosUso.T(ctx) }</h2>
 				if !vm.Ov.Summary.Enforced {
-					<p class="mut">Esta instalación es de una sola empresa: se muestra lo que usa, pero nada se limita.</p>
+					<p class="mut">{ textos.CuentasDatosNadaSeLimita.T(ctx) }</p>
 				} else if vm.AnyOverQuota {
-					<p class="mut">Algo ya pasa el límite del plan (por ejemplo tras bajar de plan). No se borra nada, pero no podrás crear más de eso hasta volver a caber o tener un plan mayor.</p>
+					<p class="mut">{ textos.CuentasDatosPasaLimite.T(ctx) }</p>
 				}
 				<ul class="filas uso" role="list">
 					for _, r := range vm.Usage {
@@ -76,14 +83,14 @@ templ BillingPage(vm BillingVM) {
 			</section>
 			if vm.Ov.Enabled {
 				<section class="seccion" aria-labelledby="planes-t">
-					<h2 id="planes-t">Planes</h2>
-					<p class="mut">Un plan con límites más bajos que lo que ya usas no borra nada: queda «sobre la cuota» y se bloquea crear más.</p>
+					<h2 id="planes-t">{ textos.CuentasDatosPlanes.T(ctx) }</h2>
+					<p class="mut">{ textos.CuentasDatosLimitesMasBajos.T(ctx) }</p>
 					if vm.CanEdit() && vm.NeedsMethod {
-						@ui.Flash("aviso", "Elige un método de pago de prueba (más abajo) para poder cambiar de plan.")
+						@ui.Flash("aviso", textos.CuentasDatosEligeMetodo.T(ctx))
 					}
-					<div class="planes-marco" role="region" aria-label="Comparativa de planes" tabindex="0">
+					<div class="planes-marco" role="region" aria-label={ textos.CuentasDatosComparativa.T(ctx) } tabindex="0">
 						<table class="planes-tabla">
-							<caption class="sr">Comparativa de planes</caption>
+							<caption class="sr">{ textos.CuentasDatosComparativa.T(ctx) }</caption>
 							<thead>
 								<tr>
 									<td></td>
@@ -97,7 +104,7 @@ templ BillingPage(vm BillingVM) {
 												<small class="plan-prueba">{ p.Trial }</small>
 											}
 											if p.Current {
-												@ui.Pill("accion", "Tu plan")
+												@ui.Pill("accion", textos.CuentasDatosTuPlan.T(ctx))
 											}
 										</th>
 									}
@@ -142,30 +149,30 @@ templ BillingPage(vm BillingVM) {
 			}
 			if vm.Ov.SelfService {
 				<section class="seccion" aria-labelledby="pago-t">
-					<h2 id="pago-t">Método de pago de prueba</h2>
-					<p class="mut">Es solo una tarjeta de prueba: jighub nunca pide ni guarda un número de tarjeta. Ahora: <b>{ vm.MethodLabel }</b>.</p>
+					<h2 id="pago-t">{ textos.CuentasDatosMetodoPrueba.T(ctx) }</h2>
+					<p class="mut">{ textos.CuentasDatosSoloTarjeta.T(ctx) } <b>{ vm.MethodLabel }</b>.</p>
 					if vm.CanEdit() {
 						<form class="en-linea" method="post" action={ templ.SafeURL(billingPath(vm.Ov.Org.Slug, "metodo")) } hx-boost="false">
-							@ui.Field(ui.FieldProps{ID: "metodo", Label: "Método"}) {
+							@ui.Field(ui.FieldProps{ID: "metodo", Label: textos.CuentasDatosMetodo.T(ctx)}) {
 								<select class="entrada" id="metodo" name="metodo">
 									for _, m := range vm.Methods {
-										<option value={ m.Key } selected?={ m.Key == vm.Method }>{ m.Label }</option>
+										<option value={ m.Key } selected?={ m.Key == vm.Method }>{ m.LabelIn(ctx) }</option>
 									}
 								</select>
 							}
-							@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Guardar método", Type: "submit"})
+							@ui.Button(ui.ButtonProps{Variant: "secundario", Label: textos.CuentasDatosGuardarMetodo.T(ctx), Type: "submit"})
 						</form>
 					}
 				</section>
 			}
 			if vm.Ov.SelfService || len(vm.InvoiceRows) > 0 {
 				<section class="seccion" aria-labelledby="fact-t">
-					<h2 id="fact-t">Facturas</h2>
+					<h2 id="fact-t">{ textos.CuentasDatosFacturas.T(ctx) }</h2>
 					if !vm.Ov.SelfService {
-						<p class="mut">Son de prueba: no representan ningún cobro.</p>
+						<p class="mut">{ textos.CuentasDatosSonDePrueba.T(ctx) }</p>
 					}
 					if len(vm.InvoiceRows) == 0 {
-						@ui.EmptyState("Todavía no hay facturas", "Aparecen al pasar a un plan de pago. Las de este modo son de prueba y no representan ningún cobro.", nil)
+						@ui.EmptyState(textos.CuentasDatosSinFacturas.T(ctx), textos.CuentasDatosSinFacturasDet.T(ctx), nil)
 					} else {
 						<ul class="filas" role="list">
 							for _, in := range vm.InvoiceRows {
@@ -181,8 +188,8 @@ templ BillingPage(vm BillingVM) {
 										@ui.Pill(in.Kind, in.Status)
 									</div>
 									<div class="fila-acciones">
-										@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Ver", Small: true, Href: in.Href})
-										@ui.LinkButton(ui.ButtonProps{Variant: "fantasma", Label: "Descargar", Small: true, Href: in.Download, Attrs: templ.Attributes{"download": true, "hx-boost": "false"}})
+										@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: textos.ComunVer.T(ctx), Small: true, Href: in.Href})
+										@ui.LinkButton(ui.ButtonProps{Variant: "fantasma", Label: textos.ComunDescargar.T(ctx), Small: true, Href: in.Download, Attrs: templ.Attributes{"download": true, "hx-boost": "false"}})
 									</div>
 								</li>
 							}
@@ -209,15 +216,15 @@ templ InvoicePage(vm InvoiceVM) {
 		<div class="pagina factura-pagina">
 			<header class="pagina-cab sin-imprimir">
 				<div>
-					<h1>Factura { vm.Number }</h1>
+					<h1>{ textos.CuentasDatosFacturaN.T(ctx, vm.Number) }</h1>
 					<p>{ vm.Org.Name } · { vm.Period }</p>
 				</div>
 				<div class="pagina-acciones">
-					@ui.LinkButton(ui.ButtonProps{Variant: "fantasma", Label: "Volver a Plan y facturación", Small: true, Href: vm.Back})
-					@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Descargar", Small: true, Href: vm.Download, Attrs: templ.Attributes{"download": true, "hx-boost": "false"}})
+					@ui.LinkButton(ui.ButtonProps{Variant: "fantasma", Label: textos.CuentasDatosVolverPlan.T(ctx), Small: true, Href: vm.Back})
+					@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: textos.ComunDescargar.T(ctx), Small: true, Href: vm.Download, Attrs: templ.Attributes{"download": true, "hx-boost": "false"}})
 				</div>
 			</header>
-			<p class="mut sin-imprimir">Para imprimirla usa «Imprimir» del navegador (Ctrl+P o ⌘P): solo sale la factura.</p>
+			<p class="mut sin-imprimir">{ textos.CuentasDatosParaImprimir.T(ctx) }</p>
 			@invoiceBody(vm)
 		</div>
 	}
@@ -225,29 +232,33 @@ templ InvoicePage(vm InvoiceVM) {
 
 templ invoiceBody(vm InvoiceVM) {
 	<article class="factura" aria-labelledby="fac-t">
-		<p class="factura-sello">{ vm.Notice } Este documento no es una factura fiscal ni representa un cobro.</p>
-		<h2 id="fac-t">Factura { vm.Number }</h2>
+		<p class="factura-sello">{ facturaAviso(ctx, vm.Notice) } { textos.CuentasDatosNoEsFiscal.T(ctx) }</p>
+		<h2 id="fac-t">{ textos.CuentasDatosFacturaN.T(ctx, vm.Number) }</h2>
 		<dl class="factura-datos">
-			<div><dt>Emite</dt><dd>jighub (proveedor { vm.Provider })</dd></div>
-			<div><dt>Para</dt><dd>{ vm.Org.Name }</dd></div>
-			<div><dt>Periodo</dt><dd>{ vm.Period }</dd></div>
-			<div><dt>Emitida</dt><dd>{ vm.Issued }</dd></div>
-			<div><dt>Estado</dt><dd>{ vm.Status }
-				if vm.Paid != "" {
-					<span> el { vm.Paid }</span>
-				}
-			</dd></div>
-			<div><dt>Referencia</dt><dd class="mono">{ vm.Ref }</dd></div>
+			<div><dt>{ textos.CuentasDatosEmite.T(ctx) }</dt><dd>{ textos.CuentasDatosProveedor.T(ctx, vm.Provider) }</dd></div>
+			<div><dt>{ textos.CuentasDatosPara.T(ctx) }</dt><dd>{ vm.Org.Name }</dd></div>
+			<div><dt>{ textos.CuentasDatosPeriodo.T(ctx) }</dt><dd>{ vm.Period }</dd></div>
+			<div><dt>{ textos.CuentasDatosEmitida.T(ctx) }</dt><dd>{ vm.Issued }</dd></div>
+			<div>
+				<dt>{ textos.ComunEstado.T(ctx) }</dt>
+				<dd>
+					{ facturaEstado(ctx, vm.Kind) }
+					if vm.Paid != "" {
+						<span>{ " " + textos.CuentasDatosElDia.T(ctx, vm.Paid) }</span>
+					}
+				</dd>
+			</div>
+			<div><dt>{ textos.CuentasDatosReferencia.T(ctx) }</dt><dd class="mono">{ vm.Ref }</dd></div>
 		</dl>
 		<table class="factura-lineas">
-			<caption class="sr">Detalle de la factura</caption>
-			<thead><tr><th scope="col">Concepto</th><th scope="col" class="num">Importe</th></tr></thead>
+			<caption class="sr">{ textos.CuentasDatosDetalleFactura.T(ctx) }</caption>
+			<thead><tr><th scope="col">{ textos.CuentasDatosConcepto.T(ctx) }</th><th scope="col" class="num">{ textos.CuentasDatosImporte.T(ctx) }</th></tr></thead>
 			<tbody>
 				for _, l := range vm.Lines {
 					<tr><td>{ l.Description }</td><td class="num">{ l.Amount }</td></tr>
 				}
 			</tbody>
-			<tfoot><tr><th scope="row">Total</th><td class="num">{ vm.Amount }</td></tr></tfoot>
+			<tfoot><tr><th scope="row">{ textos.CuentasDatosTotal.T(ctx) }</th><td class="num">{ vm.Amount }</td></tr></tfoot>
 		</table>
 	</article>
 }
@@ -255,11 +266,11 @@ templ invoiceBody(vm InvoiceVM) {
 // invoiceDocument es la factura como archivo suelto para descargar: lleva su propio estilo y no depende de jighub.
 templ InvoiceDocument(vm InvoiceVM) {
 	<!DOCTYPE html>
-	<html lang="es">
+	<html lang={ string(idioma.Actual(ctx)) }>
 		<head>
 			<meta charset="utf-8"/>
 			<meta name="viewport" content="width=device-width, initial-scale=1"/>
-			<title>{ fmt.Sprintf("Factura %s · %s", vm.Number, vm.Org.Name) }</title>
+			<title>{ textos.CuentasDatosFacturaN.T(ctx, vm.Number) + " · " + vm.Org.Name }</title>
 			<style>
 				:root { color-scheme: light; font-family: system-ui, sans-serif; color: #1c1e24; background: #fff }
 				body { max-width: 720px; margin: 32px auto; padding: 0 20px; line-height: 1.5 }
@@ -285,39 +296,40 @@ templ InvoiceDocument(vm InvoiceVM) {
 templ LimitsPage(vm LimitsVM) {
 	@ui.Shell(vbase.ShellProps(ctx, vm.Page, "")) {
 		<div class="pagina">
-			@vbase.OrgHeader(vm.OrgVM, "Límites a mano", "Solo el administrador de la instalación ve esta pantalla. Un límite fijado aquí manda sobre el del plan "+vm.Plan+".")
-			<p class="sin-imprimir"><a href={ templ.SafeURL("/orgs/" + vm.Org.Slug + "/facturacion") }>Volver a Plan y facturación</a></p>
+			@vbase.OrgHeader(vm.OrgVM, textos.CuentasDatosLimitesAMano.T(ctx), textos.CuentasDatosSoloAdminInst.T(ctx, vm.Plan))
+			<p class="sin-imprimir"><a href={ templ.SafeURL("/orgs/" + vm.Org.Slug + "/facturacion") }>{ textos.CuentasDatosVolverPlan.T(ctx) }</a></p>
 			<ul class="filas" role="list">
 				for _, r := range vm.Rows {
 					<li class="fila limite-fila">
 						<div class="fila-id">
 							<div>
-								<b>{ r.Label }</b>
-								<small>Plan: { r.PlanText } · Vale ahora: { r.Effective }
+								<b>{ resourceText(ctx, quota.Resource(r.Key)) }</b>
+								<small>
+									{ textos.CuentasDatosPlanValeAhora.T(ctx, r.PlanText, r.Effective) }
 									if r.Manual {
-										<span> (fijado a mano)</span>
+										<span>{ " " + textos.CuentasDatosFijadoAMano.T(ctx) }</span>
 									}
 								</small>
 							</div>
 						</div>
 						<form class="en-linea limite-form" method="post" action={ templ.SafeURL(billingPath(vm.Org.Slug, "limites")) } hx-boost="false">
 							<input type="hidden" name="recurso" value={ r.Key }/>
-							@ui.Field(ui.FieldProps{ID: "v-" + r.Key, Label: "Límite" + unitSuffix(r.Unit)}) {
+							@ui.Field(ui.FieldProps{ID: "v-" + r.Key, Label: textos.CuentasDatosLimite.T(ctx) + unitSuffix(unitText(ctx, r.Unit))}) {
 								<input class="entrada entrada-corta" id={ "v-" + r.Key } name="valor" type="number" min="0" step="1" inputmode="numeric" value={ r.Value }/>
 							}
 							<label class="opcion" for={ "i-" + r.Key }>
 								<input type="checkbox" id={ "i-" + r.Key } name="ilimitado" value="1" checked?={ r.Unlimited }/>
-								<span>Ilimitado</span>
+								<span>{ textos.CuentasDatosIlimitado.T(ctx) }</span>
 							</label>
-							@ui.Field(ui.FieldProps{ID: "n-" + r.Key, Label: "Nota", Optional: true}) {
+							@ui.Field(ui.FieldProps{ID: "n-" + r.Key, Label: textos.CuentasDatosNota.T(ctx), Optional: true}) {
 								<input class="entrada" id={ "n-" + r.Key } name="nota" type="text" maxlength="200" value={ r.Note }/>
 							}
-							@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Fijar límite", Small: true, Type: "submit"})
+							@ui.Button(ui.ButtonProps{Variant: "secundario", Label: textos.CuentasDatosFijarLimite.T(ctx), Small: true, Type: "submit"})
 						</form>
 						if r.Manual {
 							<form method="post" action={ templ.SafeURL(billingPath(vm.Org.Slug, "limites/quitar")) } hx-boost="false">
 								<input type="hidden" name="recurso" value={ r.Key }/>
-								@ui.Button(ui.ButtonProps{Variant: "fantasma", Label: "Volver al plan", Small: true, Type: "submit", Attrs: templ.Attributes{"hx-confirm": "Los límites vuelven a ser los del plan. ¿Continuar?"}})
+								@ui.Button(ui.ButtonProps{Variant: "fantasma", Label: textos.CuentasDatosVolverAlPlan.T(ctx), Small: true, Type: "submit", Attrs: templ.Attributes{"hx-confirm": textos.CuentasDatosVuelvenLosDePlan.T(ctx)}})
 							</form>
 						}
 					</li>
@@ -332,4 +344,20 @@ func unitSuffix(u string) string {
 		return ""
 	}
 	return " (" + u + ")"
+}
+
+// facturaEstado es el estado de una factura según su color (InvoiceVM.Kind).
+func facturaEstado(ctx context.Context, kind string) string {
+	if kind == "peligro" {
+		return textos.CuentasDatosRechazada.T(ctx)
+	}
+	return textos.CuentasDatosPagada.T(ctx)
+}
+
+// facturaAviso es billing.TestModeNotice en el idioma de ctx.
+func facturaAviso(ctx context.Context, notice string) string {
+	if notice == billing.TestModeNotice {
+		return textos.CuentasDatosModoPrueba.T(ctx)
+	}
+	return notice
 }

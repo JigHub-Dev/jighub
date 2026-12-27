@@ -13,7 +13,7 @@ import (
 const pagePatience = 2 * time.Second
 
 // errIndexBehind dice que la puesta al día sigue en marcha y la página se pinta con lo que hay.
-var errIndexBehind = errors.New("el índice sigue poniéndose al día")
+var errIndexBehind = errors.New("el índice sigue poniéndose al día") // idioma: no
 
 // catchUps son las puestas al día que alguna página está esperando, una por clave. El trabajo va aparte de la petición: quien
 // deja de esperar no lo corta. La paciencia se cuenta desde que empezó, así que una página que la pide cinco veces (o la

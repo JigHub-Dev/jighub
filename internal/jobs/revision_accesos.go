@@ -2,18 +2,20 @@ package jobs
 
 import (
 	"context"
-	"fmt"
 	"log/slog"
 	"net/url"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/riverqueue/river"
 
 	"jighub/internal/accounts"
 	"jighub/internal/authz"
+	"jighub/internal/idioma"
 	"jighub/internal/notify"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // AccessReviewRemindersArgs recuerda a los dueños la revisión de accesos (internal/accounts/revision_accesos.go); lo dispara
@@ -34,7 +36,7 @@ type accessReviewRemindersWorker struct {
 
 func (w *accessReviewRemindersWorker) Work(ctx context.Context, _ *river.Job[AccessReviewRemindersArgs]) error {
 	q := store.New(w.pool)
-	n, err := RemindAccessReviews(ctx, accounts.New(w.pool, authz.New(q)), w.hub, time.Now())
+	n, err := RemindAccessReviews(ctx, q, accounts.New(w.pool, authz.New(q)), w.hub, time.Now())
 	if n > 0 {
 		slog.Info("recordatorios de revisión de accesos", "cuántos", n)
 	}
@@ -42,21 +44,22 @@ func (w *accessReviewRemindersWorker) Work(ctx context.Context, _ *river.Job[Acc
 }
 
 // RemindAccessReviews manda a los dueños los recordatorios que tocan y dice cuántos.
-func RemindAccessReviews(ctx context.Context, svc *accounts.Service, hub *notify.Hub, now time.Time) (int, error) {
+func RemindAccessReviews(ctx context.Context, q store.Querier, svc *accounts.Service, hub *notify.Hub, now time.Time) (int, error) {
 	due, err := svc.DueAccessReminders(ctx)
 	if err != nil {
 		return 0, err
 	}
 	n := 0
 	for _, r := range due {
+		// El aviso se guarda una vez y vale para todos los dueños: va en el idioma que compartan.
+		lang := sharedLanguage(ctx, q, r.Owners)
 		if _, err := hub.Publish(ctx, notify.Event{Kind: notify.KindAccess, Targets: r.Owners,
 			// Con este asunto no sale el correo a quien ya no está en la organización (notify.sigueEnPie).
 			Subject: "acceso organizacion:" + r.Org.ID.String(),
-			Title:   "Revisa los accesos de " + r.Org.Name,
-			Body: fmt.Sprintf("Llevan más de %d días sin usarse: cuentas %d, credenciales %d. Puedes retirarlos o apagar este recordatorio.",
-				accounts.ReviewDays, r.Accounts, r.Credentials),
-			Href: "/orgs/" + url.PathEscape(r.Org.Slug) + "/accesos/revision",
-			Key:  "revision-accesos:" + r.Org.ID.String() + ":" + now.UTC().Format("2006-01-02")}); err != nil {
+			Title:   textos.RevisionTroncoAccesosTitulo.T(lang, r.Org.Name),
+			Body:    textos.RevisionTroncoAccesosCuerpo.T(lang, accounts.ReviewDays, r.Accounts, r.Credentials),
+			Href:    "/orgs/" + url.PathEscape(r.Org.Slug) + "/accesos/revision",
+			Key:     "revision-accesos:" + r.Org.ID.String() + ":" + now.UTC().Format("2006-01-02")}); err != nil {
 			return n, err
 		}
 		if err := svc.AccessReminded(ctx, r.Org.ID); err != nil {
@@ -65,6 +68,19 @@ func RemindAccessReviews(ctx context.Context, svc *accounts.Service, hub *notify
 		n++
 	}
 	return n, nil
+}
+
+// sharedLanguage es ctx en el idioma que comparten users; si no comparten ninguno, en el de la instalación.
+func sharedLanguage(ctx context.Context, q store.Querier, users []uuid.UUID) context.Context {
+	language := ""
+	for i, id := range users {
+		u, err := q.GetUser(ctx, id)
+		if err != nil || i > 0 && u.Language != language {
+			return idioma.Con(ctx, "")
+		}
+		language = u.Language
+	}
+	return idioma.Con(ctx, language)
 }
 
 func registerAccessReviewReminders(workers *river.Workers, h *notify.Hub, pool *pgxpool.Pool) *river.PeriodicJob {

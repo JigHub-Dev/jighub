@@ -1,9 +1,12 @@
 package vadmin
 
 import (
-	"jighub/internal/salud"
-	"jighub/internal/web/vistas/vbase"
+	"context"
 	"strings"
+
+	"jighub/internal/salud"
+	"jighub/internal/textos"
+	"jighub/internal/web/vistas/vbase"
 )
 
 // AdminAlertsVM es la página de avisos de la instalación.
@@ -16,24 +19,24 @@ type AdminAlertsVM struct {
 }
 
 // alertSummary dice en una línea cómo avisa una comprobación.
-func alertSummary(a salud.Aviso) string {
+func alertSummary(ctx context.Context, a salud.Aviso) string {
 	var by []string
 	if a.Correo {
-		to := "quien administra"
+		to := textos.OrgAWhoAdmins.T(ctx)
 		if len(a.Para) > 0 {
 			to = strings.Join(a.Para, ", ")
 		}
-		by = append(by, "correo a "+to)
+		by = append(by, textos.OrgAMailTo.T(ctx, to))
 	}
 	if a.Webhook {
-		by = append(by, "webhook")
+		by = append(by, textos.OrgAWebhook.T(ctx))
 	}
-	out := "no avisa"
+	out := textos.OrgANoAlert.T(ctx)
 	if len(by) > 0 {
-		out = strings.Join(by, " y ")
+		out = strings.Join(by, textos.OrgAAnd.T(ctx))
 	}
 	if a.Hasta != nil {
-		out += ", silenciada hasta el " + a.Hasta.Format("2006-01-02 15:04") + " UTC"
+		out += textos.OrgAAlertMuted.T(ctx, a.Hasta.Format("2006-01-02 15:04"))
 	}
 	return out
 }

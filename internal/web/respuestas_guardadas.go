@@ -1,6 +1,7 @@
 package web
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"strconv"
@@ -12,9 +13,11 @@ import (
 
 	"jighub/internal/accounts"
 	"jighub/internal/authz"
+	"jighub/internal/idioma"
 	"jighub/internal/replies"
 	"jighub/internal/rls"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 	"jighub/internal/web/vistas/vtrabajo"
 )
@@ -46,22 +49,22 @@ func (s *Server) canReplies(r *http.Request, u store.User) bool {
 	return s.authz.Can(r.Context(), authz.ActorOf(u), authz.UserReplies, authz.UserRes(u.ID))
 }
 
-func replyMessage(err error) string {
+func replyMessage(ctx context.Context, err error) string {
 	switch {
 	case errors.Is(err, replies.ErrTitle), errors.Is(err, replies.ErrBody), errors.Is(err, replies.ErrTaken), errors.Is(err, replies.ErrLimit), errors.Is(err, replies.ErrNotFound):
-		return err.Error()
+		return idioma.Mensaje(ctx, err)
 	}
 	return ""
 }
 
 func (s *Server) repliesVM(w http.ResponseWriter, r *http.Request, u store.User) (vtrabajo.RepliesVM, bool) {
 	vm := vtrabajo.RepliesVM{
-		Page: s.pageFor(w, r, u, "Respuestas guardadas", "ajustes", vbase.Crumb{Label: "Ajustes", Href: "/ajustes/perfil"}, vbase.Crumb{Label: "Respuestas"}),
+		Page: s.pageFor(w, r, u, textos.IssuesIRespTitulo.T(r.Context()), "ajustes", vbase.Crumb{Label: textos.IssuesIRespAjustes.T(r.Context()), Href: "/ajustes/perfil"}, vbase.Crumb{Label: textos.IssuesIRespMiga.T(r.Context())}),
 		Max:  replies.MaxPerUser, MaxTitle: replies.MaxTitle, MaxBody: replies.MaxBody,
 	}
 	list, err := replies.New(s.q, s.pool).List(r.Context(), u.ID)
 	if err != nil {
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer tus respuestas guardadas", err.Error())
+		s.fail(w, r, http.StatusInternalServerError, textos.IssuesIRespNoLeer.T(r.Context()), idioma.Mensaje(r.Context(), err))
 		return vm, false
 	}
 	for _, x := range list {
@@ -96,13 +99,13 @@ func (s *Server) replyCreate(w http.ResponseWriter, r *http.Request, u store.Use
 	title, body := r.PostFormValue("titulo"), r.PostFormValue("texto")
 	_, err := replies.New(s.q, s.pool).Create(r.Context(), u.ID, title, body)
 	if err == nil {
-		s.avisoSet(w, "ok", "Respuesta guardada.")
+		s.avisoSet(w, "ok", textos.IssuesIRespGuardada.T(r.Context()))
 		http.Redirect(w, r, "/ajustes/respuestas", http.StatusSeeOther)
 		return
 	}
-	msg := replyMessage(err)
+	msg := replyMessage(r.Context(), err)
 	if msg == "" {
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos guardar la respuesta", err.Error())
+		s.fail(w, r, http.StatusInternalServerError, textos.IssuesIRespNoGuardar.T(r.Context()), idioma.Mensaje(r.Context(), err))
 		return
 	}
 	vm, ok := s.repliesVM(w, r, u)
@@ -132,17 +135,17 @@ func (s *Server) replyEdit(w http.ResponseWriter, r *http.Request, u store.User,
 	_, err = replies.New(s.q, s.pool).Update(r.Context(), u.ID, id, title, body)
 	switch {
 	case err == nil:
-		s.avisoSet(w, "ok", "Respuesta guardada.")
+		s.avisoSet(w, "ok", textos.IssuesIRespGuardada.T(r.Context()))
 		http.Redirect(w, r, "/ajustes/respuestas", http.StatusSeeOther)
 	case errors.Is(err, replies.ErrNotFound):
-		s.avisoSet(w, "aviso", "Esa respuesta ya no existe.")
+		s.avisoSet(w, "aviso", textos.IssuesIRespNoExiste.T(r.Context()))
 		http.Redirect(w, r, "/ajustes/respuestas", http.StatusSeeOther)
-	case replyMessage(err) != "":
+	case replyMessage(r.Context(), err) != "":
 		vm, ok := s.repliesVM(w, r, u)
 		if !ok {
 			return
 		}
-		vm.EditError = map[string]string{id.String(): replyMessage(err)}
+		vm.EditError = map[string]string{id.String(): replyMessage(r.Context(), err)}
 		for i := range vm.Rows { // lo escrito se queda en el formulario de esa fila
 			if vm.Rows[i].ID == id.String() {
 				vm.Rows[i].Title, vm.Rows[i].Body = title, body
@@ -151,7 +154,7 @@ func (s *Server) replyEdit(w http.ResponseWriter, r *http.Request, u store.User,
 		noStore(w)
 		s.render(w, r, http.StatusUnprocessableEntity, vtrabajo.RepliesPage(vm))
 	default:
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos guardar la respuesta", err.Error())
+		s.fail(w, r, http.StatusInternalServerError, textos.IssuesIRespNoGuardar.T(r.Context()), idioma.Mensaje(r.Context(), err))
 	}
 }
 
@@ -167,11 +170,11 @@ func (s *Server) replyDelete(w http.ResponseWriter, r *http.Request, u store.Use
 	}
 	switch err = replies.New(s.q, s.pool).Delete(r.Context(), u.ID, id); {
 	case err == nil:
-		s.avisoSet(w, "ok", "Respuesta borrada.")
+		s.avisoSet(w, "ok", textos.IssuesIRespBorrada.T(r.Context()))
 	case errors.Is(err, replies.ErrNotFound):
-		s.avisoSet(w, "aviso", "Esa respuesta ya no existe.")
+		s.avisoSet(w, "aviso", textos.IssuesIRespNoExiste.T(r.Context()))
 	default:
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos borrar la respuesta", err.Error())
+		s.fail(w, r, http.StatusInternalServerError, textos.IssuesIRespNoBorrar.T(r.Context()), idioma.Mensaje(r.Context(), err))
 		return
 	}
 	http.Redirect(w, r, "/ajustes/respuestas", http.StatusSeeOther)
@@ -187,7 +190,7 @@ func (s *Server) repliesPicker(w http.ResponseWriter, r *http.Request, u store.U
 	}
 	list, err := replies.New(s.q, s.pool).List(r.Context(), u.ID)
 	if err != nil {
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer tus respuestas guardadas", err.Error())
+		s.fail(w, r, http.StatusInternalServerError, textos.IssuesIRespNoLeer.T(r.Context()), idioma.Mensaje(r.Context(), err))
 		return
 	}
 	q := r.URL.Query()
@@ -198,7 +201,7 @@ func (s *Server) repliesPicker(w http.ResponseWriter, r *http.Request, u store.U
 	vm := vtrabajo.RepliesPickerVM{}
 	shared, err := s.pickerShared(r, u, q.Get("en"), &vars, &vm)
 	if err != nil {
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer las plantillas del proyecto", err.Error())
+		s.fail(w, r, http.StatusInternalServerError, textos.IssuesIRespNoLeerPlantillas.T(r.Context()), idioma.Mensaje(r.Context(), err))
 		return
 	}
 	for _, x := range list {
@@ -215,7 +218,7 @@ func (s *Server) repliesPicker(w http.ResponseWriter, r *http.Request, u store.U
 	}
 	noStore(w)
 	if wantsJSON(r) {
-		s.writeJSON(w, http.StatusOK, pickerJSON(vm))
+		s.writeJSON(w, http.StatusOK, pickerJSON(r.Context(), vm))
 		return
 	}
 	s.render(w, r, http.StatusOK, vtrabajo.RepliesPickerList(vm))
@@ -269,12 +272,12 @@ type pickerReplyJSON struct {
 	Group string `json:"group"`
 }
 
-func pickerJSON(vm vtrabajo.RepliesPickerVM) map[string][]pickerReplyJSON {
+func pickerJSON(ctx context.Context, vm vtrabajo.RepliesPickerVM) map[string][]pickerReplyJSON {
 	out := []pickerReplyJSON{}
 	for _, g := range []struct {
 		name string
 		rows []vtrabajo.ReplyRow
-	}{{"Tuyas", vm.Rows}, {"Del proyecto", vm.Project}, {"De la organización", vm.Org}} {
+	}{{textos.IssuesIRespTuyas.T(ctx), vm.Rows}, {textos.IssuesIRespDelProyecto.T(ctx), vm.Project}, {textos.IssuesIRespDeLaOrg.T(ctx), vm.Org}} {
 		for _, x := range g.rows {
 			out = append(out, pickerReplyJSON{Title: x.Title, Text: x.Body, Group: g.name})
 		}

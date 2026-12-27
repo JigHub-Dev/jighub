@@ -32,6 +32,7 @@ type jigMemoria struct {
 	quotaErr error
 	gone     map[string]bool // proyectos que jig ya no tiene
 	uploads  map[string]int64
+	mirrors  map[string]int64 // la copia para `git clone`: jig la cuenta contra el tope
 }
 
 func (j *jigMemoria) Usage(_ context.Context, p string) (jigd.ProjectUsage, error) {
@@ -43,7 +44,8 @@ func (j *jigMemoria) Usage(_ context.Context, p string) (jigd.ProjectUsage, erro
 	if j.gone[p] {
 		return jigd.ProjectUsage{}, &jigd.Error{Op: "usage", Code: "NotFound", Message: p}
 	}
-	u := jigd.ProjectUsage{Project: p, Bytes: j.bytes[p], Changes: j.changes[p], UploadBytes: j.uploads[p]}
+	u := jigd.ProjectUsage{Project: p, Bytes: j.bytes[p], Changes: j.changes[p], UploadBytes: j.uploads[p],
+		MirrorBytes: j.mirrors[p], UsedBytes: j.bytes[p] + j.uploads[p] + j.mirrors[p]}
 	if q := j.quota[p]; q > 0 {
 		u.QuotaBytes = &q
 	}
@@ -67,7 +69,7 @@ func (j *jigMemoria) SetProjectQuota(_ context.Context, p string, bytes int64) e
 func (j *jigMemoria) land(p string, n int64) bool {
 	j.mu.Lock()
 	defer j.mu.Unlock()
-	if q := j.quota[p]; q > 0 && n > 0 && j.bytes[p]+j.uploads[p]+n > q {
+	if q := j.quota[p]; q > 0 && n > 0 && j.bytes[p]+j.uploads[p]+j.mirrors[p]+n > q {
 		return false
 	}
 	j.bytes[p] += n
@@ -438,7 +440,7 @@ func TestReparto(t *testing.T) {
 	}
 }
 
-// Un aviso al 80 % y otro al 95 %, en «Para mirar» y por correo; no se repiten y vuelven a armarse al bajar.
+// Un aviso al 80 % y otro al 95 %, en «Avisos» y por correo; no se repiten y vuelven a armarse al bajar.
 func TestAvisos(t *testing.T) {
 	e := newEnv(t, 100)
 	ana := e.person("ana")

@@ -15,7 +15,9 @@ import (
 	"github.com/google/uuid"
 
 	"jighub/internal/authz"
+	"jighub/internal/idioma"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/usos"
 )
 
@@ -26,21 +28,23 @@ const (
 	usesWall     = 20 * time.Second
 )
 
-// usedBy es el texto de quién usa lo seguido y el detalle del aviso. Un fallo no quita el aviso: sale sin la lista y lo dice.
+// usedBy es el texto de quién usa lo seguido, en el idioma de quien lo recibe, y el detalle del aviso. Un fallo no quita el
+// aviso: sale sin la lista y lo dice.
 func (s *CodeService) usedBy(ctx context.Context, user uuid.UUID, p store.Project, w codeWatch, got passed) (string, []byte) {
-	const unknown = "No pude mirar quién la usa: búscalo desde la definición."
 	none := []byte("{}")
 	u, err := s.q.GetUser(ctx, user)
 	if err != nil {
-		return unknown, none
+		return textos.OrgBUsosNoPude.T(idioma.Con(ctx, "")), none
 	}
+	say := idioma.Con(ctx, u.Language)
+	unknown := textos.OrgBUsosNoPude.T(say)
 	// Donde está ahora; si se perdió en esta pasada, como era antes.
 	in := usos.Query{Project: p, Name: w.Symbol, Path: got.at.Path, Line: got.at.From}
 	switch {
 	case got.lostHere:
 		in.Path, in.Line, in.Tx = w.Path, w.From, uint64(w.Tx)
 	case w.Lost:
-		return "Ya no puedo localizarla, así que no miro quién la usa.", none
+		return textos.OrgBUsosPerdida.T(say), none
 	}
 	bounded, cancel := context.WithTimeout(authz.WithoutOrigin(authz.WithSession(ctx, nil)), usesWall)
 	defer cancel()
@@ -76,23 +80,28 @@ func (s *CodeService) usedBy(ctx context.Context, user uuid.UUID, p store.Projec
 		}
 		list := strings.Join(files, ", ")
 		if rest := len(used.Files) - len(files) + used.More; rest > 0 {
-			list += " y " + strconv.Itoa(rest) + " más"
+			list += textos.OrgBUsosYMas.T(say, strconv.Itoa(rest))
 		}
 		named, ids = append(named, used.Org+"/"+used.Slug+" ("+list+")"), append(ids, other.ID)
 	}
-	return usesText(named, more), usesDetail(ids)
+	return usesTextIn(say, named, more), usesDetail(ids)
 }
 
+// usesText es usesTextIn en español.
 func usesText(named []string, more bool) string {
+	return usesTextIn(idioma.Con(context.Background(), string(idioma.ES)), named, more)
+}
+
+func usesTextIn(ctx context.Context, named []string, more bool) string {
 	switch {
 	case len(named) == 0 && more:
-		return "No encontré usos en los primeros proyectos que puedes leer; no los miré todos."
+		return textos.OrgBUsosNoMireTodos.T(ctx)
 	case len(named) == 0:
-		return "No vi que la usen otros proyectos que puedas leer."
+		return textos.OrgBUsosNinguno.T(ctx)
 	}
-	out := "La usan, entre los proyectos que puedes leer: " + strings.Join(named, "; ") + "."
+	out := textos.OrgBUsosLaUsan.T(ctx, strings.Join(named, "; "))
 	if more {
-		out += " Puede haber más."
+		out += " " + textos.OrgBUsosPuedeMas.T(ctx)
 	}
 	return out
 }

@@ -14,6 +14,7 @@ import (
 	"jighub/internal/authz"
 	"jighub/internal/rls"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // RemindEvery es cada cuánto se recuerda un pedido sin decidir.
@@ -30,7 +31,7 @@ func (s *Service) Tick(ctx context.Context) error {
 
 // Pending mira los pedidos sin decidir.
 func (s *Service) Pending(ctx context.Context) error {
-	all := rls.Maintenance(ctx, "caducar y recordar los pedidos de despliegue sin decidir, de cualquier organización")
+	all := rls.Maintenance(ctx, "caducar y recordar los pedidos de despliegue sin decidir, de cualquier organización") // idioma: no (rls)
 	rows, err := s.q.ListRequestedDeployments(all)
 	if err != nil {
 		return err
@@ -63,7 +64,7 @@ func (s *Service) pending(ctx context.Context, r store.Deployment) error {
 	}
 	now := s.now()
 	if env.ExpireHours > 0 && !r.CreatedAt.Time.Add(time.Duration(env.ExpireHours)*time.Hour).After(now) {
-		note := fmt.Sprintf("Caducó: nadie decidió en %d horas.", env.ExpireHours)
+		note := textos.EntregaCNotaCaduco.T(textos.EntregaAES(), env.ExpireHours)
 		d, err := s.move(ctx, p, system, env, store.AdvanceDeploymentParams{State: StateCancelled, OutcomeNote: note, ProjectID: p.ID, ID: r.ID,
 			FromStates: []string{StateRequested}}, DecisionExpire, note, nil)
 		var e *Error

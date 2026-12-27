@@ -120,7 +120,7 @@ func read(ctx context.Context, jd *jigd.Client, p store.Project, tip int64) (sum
 	}
 	top, err := list("")
 	if err != nil {
-		return "", "", fmt.Errorf("listando la raíz: %w", err)
+		return "", "", fmt.Errorf("listando la raíz: %w", err) // idioma: no
 	}
 	root := map[string]string{}
 	for file := range top {
@@ -162,7 +162,7 @@ func read(ctx context.Context, jd *jigd.Client, p store.Project, tip int64) (sum
 		}
 		size, ok := files[path.Base(file)]
 		if !ok || size > MaxImageBytes {
-			return nil, errors.New("no sirve de portada")
+			return nil, errors.New("no sirve de portada") // idioma: no
 		}
 		b, _, err := jd.ReadFile(ctx, p.JigdProject, uint64(tip), file, MaxImageBytes)
 		if err != nil && !jigd.IsNotFound(err) && !jigd.IsUnsupportedFile(err) {

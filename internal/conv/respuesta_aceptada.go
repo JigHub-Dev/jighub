@@ -1,6 +1,6 @@
 package conv
 
-// Aviso a quien escribió la respuesta que se acaba de marcar como aceptada en una pregunta. Va a «Para mirar», al correo (con
+// Aviso a quien escribió la respuesta que se acaba de marcar como aceptada en una pregunta. Va a «Avisos», al correo (con
 // las respuestas) y al teléfono no. Es un aviso por respuesta: quitar la marca y volver a ponerla no avisa otra vez.
 
 import (

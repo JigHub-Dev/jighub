@@ -8,6 +8,7 @@ import (
 	"jighub/internal/accounts"
 	"jighub/internal/onboarding"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 )
 
@@ -16,7 +17,7 @@ func init() {
 		g.HandleFunc("GET /orgs/{org}/margen-de-borrado", s.acct(s.deletionGracePage))
 		g.HandleFunc("POST /orgs/{org}/margen-de-borrado", s.acct(s.deletionGracePost))
 	})
-	vbase.AuditLabels[onboarding.ActDeletionGrace] = "Cambió el margen obligatorio al borrar proyectos"
+	vbase.AuditText(onboarding.ActDeletionGrace, textos.OrgDAuditGrace)
 }
 
 func (s *Server) deletionGracePage(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
@@ -25,15 +26,15 @@ func (s *Server) deletionGracePage(w http.ResponseWriter, r *http.Request, u sto
 		return
 	}
 	if !s.onb.MaySetGrace(r.Context(), c, org) {
-		s.fail(w, r, http.StatusForbidden, "Esto lo cambia un dueño", "Pídeselo a un dueño de "+org.Slug+".")
+		s.fail(w, r, http.StatusForbidden, textos.OrgDOwnerChanges.T(r.Context()), textos.OrgDAskOwner.T(r.Context(), org.Slug))
 		return
 	}
 	on, err := s.onb.RequiresGrace(r.Context(), org)
 	if err != nil {
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos cargar la página", "Es un fallo nuestro; mira el registro del servidor.")
+		s.fail(w, r, http.StatusInternalServerError, textos.OrgDCantLoadPage.T(r.Context()), textos.OrgAOurFault.T(r.Context()))
 		return
 	}
-	s.render(w, r, http.StatusOK, vbase.DeletionGraceView(vbase.DeletionGraceVM{OrgVM: s.orgBase(w, r, u, c, org, role, "nombre", "Margen al borrar"), On: on}))
+	s.render(w, r, http.StatusOK, vbase.DeletionGraceView(vbase.DeletionGraceVM{OrgVM: s.orgBase(w, r, u, c, org, role, "margen", textos.OrgDGraceTitle.T(r.Context())), On: on}))
 }
 
 func (s *Server) deletionGracePost(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
@@ -42,9 +43,9 @@ func (s *Server) deletionGracePost(w http.ResponseWriter, r *http.Request, u sto
 		return
 	}
 	on := formVal(r, "margen") == "si"
-	msg := "Los proyectos se pueden borrar en el momento."
+	msg := textos.OrgDProjectsImmediate.T(r.Context())
 	if on {
-		msg = "Desde ahora los proyectos solo se borran con margen."
+		msg = textos.OrgDProjectsGraceOnly.T(r.Context())
 	}
 	s.finish(w, r, "/orgs/"+org.Slug+"/margen-de-borrado", s.onb.SetRequiresGrace(r.Context(), c, org, on), msg)
 }

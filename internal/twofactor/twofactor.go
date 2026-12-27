@@ -30,9 +30,11 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"jighub/internal/audit"
+	"jighub/internal/idioma"
 	"jighub/internal/secret"
 	"jighub/internal/secretbox"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/tope"
 	"jighub/internal/totp"
 )
@@ -58,10 +60,10 @@ const (
 
 // Errores con mensaje para la persona.
 var (
-	ErrInvalidCode    = errors.New("ese código no es correcto: revisa que sea el actual de tu app o uno de recuperación sin usar")
-	ErrNotEnabled     = errors.New("la verificación en dos pasos no está activada en esta cuenta")
-	ErrAlreadyEnabled = errors.New("la verificación en dos pasos ya está activada: desactívala antes de configurarla de nuevo")
-	ErrNoEnrollment   = errors.New("no hay un alta en curso: empieza de nuevo")
+	ErrInvalidCode    = idioma.NuevoError(textos.ProyectoBaseBCodigoMalo)
+	ErrNotEnabled     = idioma.NuevoError(textos.ProyectoBaseBSinDosPasos)
+	ErrAlreadyEnabled = idioma.NuevoError(textos.ProyectoBaseBDosPasosYa)
+	ErrNoEnrollment   = idioma.NuevoError(textos.ProyectoBaseBSinAlta)
 )
 
 // LockedError dice que hasta Until no se admiten más códigos de la clase de Method.
@@ -72,15 +74,18 @@ type LockedError struct {
 	Method Method
 }
 
-func (e *LockedError) Error() string {
+func (e *LockedError) Error() string { return e.Mensaje(textos.ProyectoBaseBEnEspanol) }
+
+// Mensaje es el bloqueo en el idioma de ctx.
+func (e *LockedError) Mensaje(ctx context.Context) string {
 	wait := tope.Wait(e.In)
 	switch e.Method {
 	case MethodTOTP:
-		return fmt.Sprintf("demasiados códigos de la app incorrectos: podrás volver a usarla en %s. Tus códigos de recuperación, y tu passkey si tienes una, siguen sirviendo", wait)
+		return textos.ProyectoBaseBBloqueoApp.T(ctx, wait)
 	case MethodRecovery:
-		return fmt.Sprintf("demasiados códigos de recuperación incorrectos desde tu conexión: vuelve a probar en %s. El código de tu app, si no está bloqueado, y tu passkey si tienes una, siguen sirviendo", wait)
+		return textos.ProyectoBaseBBloqueoRecuperar.T(ctx, wait)
 	}
-	return fmt.Sprintf("demasiados códigos incorrectos: vuelve a probar en %s", wait)
+	return textos.ProyectoBaseBBloqueo.T(ctx, wait)
 }
 
 // RetryIn es cuánto falta para que se levante el bloqueo (tope.RetryIn).
@@ -93,8 +98,11 @@ func (s *Service) locked(until time.Time, m Method) *LockedError {
 // PolicyError dice que quitar el factor dejaría a la persona fuera de organizaciones que exigen uno.
 type PolicyError struct{ Orgs []string }
 
-func (e *PolicyError) Error() string {
-	return "no puedes quitar tu único segundo factor: " + strings.Join(e.Orgs, ", ") + " exige verificación en dos pasos o una passkey. Registra una passkey antes"
+func (e *PolicyError) Error() string { return e.Mensaje(textos.ProyectoBaseBEnEspanol) }
+
+// Mensaje es la negativa en el idioma de ctx.
+func (e *PolicyError) Mensaje(ctx context.Context) string {
+	return textos.ProyectoBaseBUnicoFactor.T(ctx, strings.Join(e.Orgs, ", "))
 }
 
 // Service son las operaciones de segundo factor.
@@ -187,7 +195,7 @@ func (s *Service) Pending(ctx context.Context, user store.User) (Enrollment, boo
 	}
 	secretBytes, err := secretbox.Open(s.master, aad(user.ID), row.SecretSealed)
 	if err != nil {
-		return Enrollment{}, false, fmt.Errorf("no pude abrir el secreto TOTP (¿cambió la clave maestra?): %w", err)
+		return Enrollment{}, false, fmt.Errorf("no pude abrir el secreto TOTP (¿cambió la clave maestra?): %w", err) // idioma: no: registro
 	}
 	return s.enrollment(user, secretBytes), true, nil
 }
@@ -287,7 +295,7 @@ func (s *Service) Verify(ctx context.Context, user store.User, code, ip string) 
 	}
 	step, ok := totp.Verify(secretBytes, norm, s.now())
 	if !ok {
-		return "", s.fail(ctx, user, ip, "código", at.own.Time, MethodTOTP)
+		return "", s.fail(ctx, user, ip, "código", at.own.Time, MethodTOTP) // idioma: no: detalle de auditoría
 	}
 	n, err := s.q.AdvanceTOTPStep(ctx, store.AdvanceTOTPStepParams{UserID: user.ID, LastStep: step, At: at.at, OwnLock: at.own})
 	if err != nil {
@@ -299,7 +307,7 @@ func (s *Service) Verify(ctx context.Context, user store.User, code, ip string) 
 	if err := s.lockedByOther(ctx, s.q, user.ID, at); err != nil {
 		return "", err
 	}
-	return "", s.fail(ctx, user, ip, "código ya usado", at.own.Time, MethodTOTP) // el mismo código no vale dos veces
+	return "", s.fail(ctx, user, ip, "código ya usado", at.own.Time, MethodTOTP) // el mismo código no vale dos veces; idioma: no: detalle de auditoría
 }
 
 // verifyRecovery gasta un código de recuperación. No mira el bloqueo del código de la app. Lo que no tiene forma de ningún
@@ -325,7 +333,7 @@ func (s *Service) verifyRecovery(ctx context.Context, user store.User, code, ip 
 				Detail: map[string]any{"quedan": left}})
 			return MethodRecovery, nil
 		}
-		why = "código de recuperación"
+		why = "código de recuperación" // idioma: no: detalle de auditoría
 	}
 	if !last { // solo el fallo que llena el freno lo anuncia
 		until = time.Time{}
@@ -450,7 +458,7 @@ func (s *Service) auditLock(ctx context.Context, user store.User, ip string, unt
 			}
 		}
 		return audit.Write(ctx, q, audit.Event{ActorID: user.ID, ActorKind: user.Kind, Action: action, ResourceKind: "user", ResourceID: user.Handle, IP: ip,
-			Detail: map[string]any{"hasta": until.UTC().Format(time.RFC3339), "método": string(m)}})
+			Detail: map[string]any{"hasta": until.UTC().Format(time.RFC3339), "método": string(m)}}) // idioma: no: detalle de auditoría
 	})
 	if err != nil {
 		slog.ErrorContext(ctx, "dos pasos: no se pudo anotar el bloqueo", "error", err)
@@ -536,7 +544,7 @@ func (s *Service) Reset(ctx context.Context, user store.User) error {
 			return err
 		}
 		return audit.Write(ctx, q, audit.Event{ActorKind: "person", Action: audit.TOTPDisabled, ResourceKind: "user", ResourceID: user.Handle,
-			Detail: map[string]any{"por": "administración del servidor"}})
+			Detail: map[string]any{"por": "administración del servidor"}}) // idioma: no: detalle de auditoría
 	})
 }
 

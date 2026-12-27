@@ -139,7 +139,7 @@ func (s *Server) jigProjects(context.Context) ([]string, error) {
 	if names := s.jigNames.Load(); names != nil {
 		return *names, nil
 	}
-	return nil, errors.New("todavía no se sabe qué proyectos tiene jig")
+	return nil, errors.New("todavía no se sabe qué proyectos tiene jig") // idioma: no
 }
 
 // retryCloses reintenta en segundos los cierres pendientes hasta que ctx termina.
@@ -231,7 +231,7 @@ func (s *Server) syncVisibility(ctx context.Context) {
 		}
 		slog.Warn("visibilidad: jig difería de jighub y se corrigió", "proyecto", p.JigdProject, "jig_público", got, "ahora", now)
 		s.audit.Log(ctx, audit.Event{OrgID: &p.OrgID, ActorKind: "system", Action: audit.VisibilitySynced, ResourceKind: "project", ResourceID: p.Slug,
-			Detail: map[string]any{"jig_público_antes": got, "jig_público_ahora": now}})
+			Detail: map[string]any{"jig_público_antes": got, "jig_público_ahora": now}}) // idioma: no
 	}
 }
 

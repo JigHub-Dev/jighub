@@ -13,9 +13,11 @@ import (
 	"jighub/internal/audit"
 	"jighub/internal/authz"
 	"jighub/internal/community"
+	"jighub/internal/idioma"
 	"jighub/internal/issues"
 	"jighub/internal/labels"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 )
 
@@ -70,7 +72,7 @@ func (s *Server) claimBox(ctx context.Context, ref vbase.ProjectRef, u *store.Us
 	case err == nil:
 		vm.CanClaim = true
 	case community.IsUser(err):
-		vm.Why = err.Error()
+		vm.Why = idioma.Mensaje(ctx, err)
 	default:
 		return nil
 	}
@@ -93,7 +95,7 @@ func (s *Server) claimTake(w http.ResponseWriter, r *http.Request, ref vbase.Pro
 	if err == nil && created {
 		s.claimAudit(r, ref, u, "issue.claim.take", n)
 	}
-	s.finish(w, r, vbase.IssueBase(ref, n), comErr(err), "Apartada. Cuenta en un comentario cómo vas para que no caduque.")
+	s.finish(w, r, vbase.IssueBase(ref, n), comErr(err), textos.ProyectoVariosApartada.T(r.Context()))
 }
 
 func (s *Server) claimRelease(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u store.User) {
@@ -106,7 +108,7 @@ func (s *Server) claimRelease(w http.ResponseWriter, r *http.Request, ref vbase.
 	if err == nil {
 		s.claimAudit(r, ref, u, "issue.claim.release", n)
 	}
-	s.finish(w, r, vbase.IssueBase(ref, n), comErr(err), "Soltada: ya la puede tomar otra persona.")
+	s.finish(w, r, vbase.IssueBase(ref, n), comErr(err), textos.ProyectoVariosSoltada.T(r.Context()))
 }
 
 func (s *Server) claimRemove(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
@@ -122,7 +124,7 @@ func (s *Server) claimRemove(w http.ResponseWriter, r *http.Request, ref vbase.P
 	if err == nil {
 		s.claimAudit(r, ref, *u, "issue.claim.remove", n)
 	}
-	s.finish(w, r, vbase.IssueBase(ref, n), comErr(err), "Quitada: ya la puede tomar otra persona.")
+	s.finish(w, r, vbase.IssueBase(ref, n), comErr(err), textos.ProyectoVariosQuitada.T(r.Context()))
 }
 
 func (s *Server) claimSettingsSet(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
@@ -142,7 +144,7 @@ func (s *Server) claimSettingsSet(w http.ResponseWriter, r *http.Request, ref vb
 		}
 		n, err := strconv.Atoi(text)
 		if err != nil {
-			s.finish(w, r, to, errString("Los días y el tope son números."), "")
+			s.finish(w, r, to, errString(textos.ProyectoVariosDiasTope.T(ctx)), "")
 			return
 		}
 		*f.to = n
@@ -152,9 +154,9 @@ func (s *Server) claimSettingsSet(w http.ResponseWriter, r *http.Request, ref vb
 		s.audit.Log(ctx, audit.Event{OrgID: &ref.Org.ID, Action: "issue.claim.settings", ResourceKind: "project", ResourceID: ref.Project.ID.String(),
 			Detail: map[string]any{"activo": in.Enabled, "dias": in.Days, "tope": in.PerPerson}, IP: clientIP(r)}.By(authz.ActorOf(*u)))
 	}
-	done := "Guardado. No se pueden apartar tareas."
+	done := textos.ProyectoVariosNoSeApartan.T(ctx)
 	if in.Enabled {
-		done = "Guardado. Se pueden apartar las tareas para empezar."
+		done = textos.ProyectoVariosSeApartanInicio.T(ctx)
 	}
 	s.finish(w, r, to, comErr(err), done)
 }

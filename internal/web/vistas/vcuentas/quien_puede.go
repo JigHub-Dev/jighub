@@ -1,8 +1,12 @@
 package vcuentas
 
 import (
+	"context"
+
 	"jighub/internal/accounts"
 	"jighub/internal/authz"
+	"jighub/internal/idioma"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 )
 
@@ -44,11 +48,11 @@ func (vm AccessReportVM) file(format string) string {
 }
 
 // accessRole es el rol de hoy escrito.
-func accessRole(role string) string {
+func accessRole(ctx context.Context, role string) string {
 	if role == "" {
-		return "Hoy nada"
+		return textos.CuentasEmpresaQuienHoyNada.T(ctx)
 	}
-	return authz.Role(role).Label()
+	return roleName(ctx, authz.Role(role))
 }
 
 func accessWhere(x accounts.AccessRow) string {
@@ -58,14 +62,14 @@ func accessWhere(x accounts.AccessRow) string {
 	return x.Org + "/" + x.Project
 }
 
-func accessUsed(c accounts.AccessCredential) string {
+func accessUsed(ctx context.Context, c accounts.AccessCredential) string {
 	if c.LastUsed == nil {
-		return "Sin uso anotado"
+		return textos.CuentasEmpresaSinUsoAnotado.T(ctx)
 	}
 	return c.LastUsed.UTC().Format(accounts.AccessDateLayout)
 }
 
-var credentialLabels = map[string]string{
-	accounts.CredentialToken: "Token de agente", accounts.CredentialSession: "Sesión de agente", accounts.CredentialCI: "Política de CI",
-	accounts.CredentialApp: "Aplicación instalada", accounts.CredentialRunner: "Runner", accounts.CredentialSCIM: "Token de SCIM",
+var credentialLabels = map[string]idioma.Texto{
+	accounts.CredentialToken: textos.CuentasEmpresaCredToken, accounts.CredentialSession: textos.CuentasEmpresaCredSesion, accounts.CredentialCI: textos.CuentasEmpresaCredCI,
+	accounts.CredentialApp: textos.CuentasEmpresaCredApp, accounts.CredentialRunner: textos.CuentasEmpresaCredRunner, accounts.CredentialSCIM: textos.CuentasEmpresaCredSCIM,
 }

@@ -2,46 +2,51 @@ package notify
 
 // Avisos de secretos de jighub a la vista (internal/tokens/filtrado.go).
 
-import "strings"
+import (
+	"context"
+	"strings"
+
+	"jighub/internal/textos"
+)
 
 // credencialDe nombra una credencial según la clase que anota la auditoría (tokens.Cred*) y dice dónde se crea otra.
-func credencialDe(detail map[string]any) (what, href string) {
+func credencialDe(ctx context.Context, detail map[string]any) (what, href string) {
 	text := func(k string) string { s, _ := detail[k].(string); return s }
 	switch text("clase") {
 	case "autorizacion":
-		what, href = "la autorización", "/ajustes/sesiones"
+		what, href = textos.EnjambreAgentesCredAutorizacion.T(ctx), "/ajustes/sesiones"
 	case "scim":
-		what, href = "el token de SCIM", "/para-mirar"
+		what, href = textos.EnjambreAgentesCredScim.T(ctx), "/avisos"
 	case "secreto_de_aplicacion":
-		what, href = "el secreto de la aplicación", "/ajustes/aplicaciones"
+		what, href = textos.EnjambreAgentesCredSecretoApp.T(ctx), "/ajustes/aplicaciones"
 	case "enlace":
-		what, href = "un enlace de invitación", "/para-mirar"
+		what, href = textos.EnjambreAgentesCredEnlace.T(ctx), "/avisos"
 	default:
-		what, href = "el token", "/ajustes/tokens"
+		what, href = textos.EnjambreAgentesCredToken.T(ctx), "/ajustes/tokens"
 	}
 	if name := strings.TrimSpace(text("nombre")); name != "" && text("clase") != "enlace" {
-		what += " «" + name + "»"
+		what = textos.EnjambreAgentesCredNombre.T(ctx, what, name)
 	}
 	if holder := text("titular"); holder != "" {
-		what += " de @" + holder
+		what = textos.EnjambreAgentesCredTitular.T(ctx, what, holder)
 	}
 	return what, href
 }
 
-func exposedText(detail map[string]any) (title, body, href string) {
-	what, _ := credencialDe(detail)
-	body = what + " sigue valiendo y su secreto está escrito en jighub"
+func exposedText(ctx context.Context, detail map[string]any) (title, body, href string) {
+	what, _ := credencialDe(ctx, detail)
+	body = textos.EnjambreAgentesSecretoVale.T(ctx, what)
 	if where, _ := detail["donde"].(string); where != "" {
-		body += ": en " + where
+		body = textos.EnjambreAgentesSecretoDonde.T(ctx, body, where)
 	}
-	return "Un secreto tuyo está a la vista", strings.ToUpper(body[:1]) + body[1:] + ". Anúlalo, crea otro y quítalo de donde se publicó.", "/ajustes/hallados"
+	return textos.EnjambreAgentesSecretoALaVista.T(ctx), strings.ToUpper(body[:1]) + body[1:] + ". " + textos.EnjambreAgentesSecretoAnula.T(ctx), "/ajustes/hallados"
 }
 
-func heldRevokedText(ip string, detail map[string]any) (title, body, href string) {
-	what, href := credencialDe(detail)
-	body = "Alguien presentó " + what + " y quedó sin valer. Para presentarlo hay que tener el secreto entero, así que se había visto."
+func heldRevokedText(ctx context.Context, ip string, detail map[string]any) (title, body, href string) {
+	what, href := credencialDe(ctx, detail)
+	body = textos.EnjambreAgentesSecretoPresentado.T(ctx, what)
 	if ip != "" {
-		body += " Se presentó desde " + ip + "."
+		body += " " + textos.EnjambreAgentesSecretoDesde.T(ctx, ip)
 	}
-	return "Se anuló un secreto tuyo que estaba a la vista", body + " Crea uno nuevo si aún lo necesitas y quítalo de donde se publicó.", href
+	return textos.EnjambreAgentesSecretoAnulado.T(ctx), body + " " + textos.EnjambreAgentesSecretoNuevo.T(ctx), href
 }

@@ -10,9 +10,11 @@ import (
 	"github.com/google/uuid"
 
 	"jighub/internal/conv"
+	"jighub/internal/idioma"
 	"jighub/internal/issues"
 	"jighub/internal/jigd"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 	"jighub/internal/web/vistas/vtrabajo"
 )
@@ -32,23 +34,25 @@ const issuesGlobalMaxPage = 100_000
 
 // globalTab es una pestaña de /issues: una búsqueda con nombre.
 type globalTab struct {
-	Key, Label, Q string
-	Login         bool // solo para quien tiene cuenta (usa `yo`)
+	Key   string
+	Label idioma.Texto
+	Q     string
+	Login bool // solo para quien tiene cuenta (usa `yo`)
 }
 
 var globalTabs = []globalTab{
-	{Key: "asignados", Label: "Asignados a mí", Q: "is:open asignado:yo", Login: true},
-	{Key: "abiertos", Label: "Abiertos por mí", Q: "is:open autor:yo", Login: true},
-	{Key: "mencionados", Label: "Mencionados", Q: "is:open menciona:yo", Login: true},
-	{Key: "todos", Label: "Todos", Q: "is:open"},
+	{Key: "asignados", Label: textos.IssuesNTabAsignados, Q: "is:open asignado:yo", Login: true},
+	{Key: "abiertos", Label: textos.IssuesNTabAbiertos, Q: "is:open autor:yo", Login: true},
+	{Key: "mencionados", Label: textos.IssuesNTabMencionados, Q: "is:open menciona:yo", Login: true},
+	{Key: "todos", Label: textos.IssuesNTabTodos, Q: "is:open"},
 }
 
 // globalTabList son las pestañas de quien mira, todavía sin número.
-func globalTabList(u *store.User) []vbase.GlobalTabVM {
+func globalTabList(ctx context.Context, u *store.User) []vbase.GlobalTabVM {
 	out := make([]vbase.GlobalTabVM, 0, len(globalTabs))
 	for _, t := range globalTabs {
 		if !t.Login || u != nil {
-			out = append(out, vbase.GlobalTabVM{Key: t.Key, Label: t.Label, Href: vbase.IssuesHref("/issues", t.Q)})
+			out = append(out, vbase.GlobalTabVM{Key: t.Key, Label: t.Label.T(ctx), Href: vbase.IssuesHref("/issues", t.Q)})
 		}
 	}
 	return out
@@ -80,12 +84,12 @@ func (s *Server) issuesGlobal(w http.ResponseWriter, r *http.Request) {
 	_ = s.syncProjects(ctx)
 	visible, err := s.authz.VisibleProjects(ctx, actorOf(u))
 	if err != nil {
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer tus proyectos", err.Error())
+		s.fail(w, r, http.StatusInternalServerError, textos.IssuesNNoLeerProyectos.T(r.Context()), err.Error())
 		return
 	}
 	orgs, err := s.orgsOf(ctx, visible)
 	if err != nil {
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer tus proyectos", err.Error())
+		s.fail(w, r, http.StatusInternalServerError, textos.IssuesNNoLeerProyectos.T(r.Context()), err.Error())
 		return
 	}
 	refs := map[uuid.UUID]vbase.ProjectRef{}
@@ -117,18 +121,18 @@ func (s *Server) issuesGlobal(w http.ResponseWriter, r *http.Request) {
 		s.issuesGlobalCounts(w, r, u, cps, q)
 		return
 	}
-	vm := vbase.IssueGlobalVM{Projects: refs, Active: tabKey(q), Tabs: globalTabList(u)}
+	vm := vbase.IssueGlobalVM{Projects: refs, Active: tabKey(q), Tabs: globalTabList(ctx, u)}
 	vm.IssueListVM = vbase.IssueListVM{Page: s.liteUser(w, r, u, "mis-issues", "Issues", vbase.Crumb{Label: "Issues"}), Q: q, QText: q.String(), Base: "/issues"}
 	vm.NoProject = len(cps) == 0
 	if q.TooBig {
-		vm.Page.Flash, vm.Page.FlashKind = issues.ErrFilterTerms.Error(), "error"
+		vm.Page.Flash, vm.Page.FlashKind = idioma.Mensaje(ctx, issues.ErrFilterTerms), "error"
 	}
 	switch {
 	case q.UsesMe() && u == nil:
 		vm.NeedLogin = true
 	case !vm.NoProject:
 		if vm.Res, vm.More, err = s.issuesGlobalBatch(ctx, cps, q.Resolve(me)); err != nil {
-			s.fail(w, r, http.StatusInternalServerError, "No pudimos leer los issues", err.Error())
+			s.fail(w, r, http.StatusInternalServerError, textos.IssuesNNoLeerIssues.T(r.Context()), err.Error())
 			return
 		}
 		vm.AnyIssue = true
@@ -149,7 +153,7 @@ func (s *Server) issuesGlobal(w http.ResponseWriter, r *http.Request) {
 			vm.Refs[i.ID] = lists.beside(ref.Project, i.Title)
 		}
 	}
-	if kind, text := s.takeFlash(w, r); text != "" && !q.TooBig {
+	if kind, text := s.takeIssueFlash(w, r); text != "" && !q.TooBig {
 		vm.Page.Flash, vm.Page.FlashKind = text, kind
 	}
 	s.render(w, r, http.StatusOK, vtrabajo.IssueGlobalView(vm))
@@ -183,14 +187,14 @@ func (s *Server) issuesGlobalCounts(w http.ResponseWriter, r *http.Request, u *s
 	if u != nil {
 		me = u.Handle
 	}
-	vm := vbase.IssueGlobalVM{Active: tabKey(q), Tabs: globalTabList(u)}
+	vm := vbase.IssueGlobalVM{Active: tabKey(q), Tabs: globalTabList(ctx, u)}
 	vm.IssueListVM = vbase.IssueListVM{Q: q, QText: q.String(), Base: "/issues"}
 	counted := len(cps) > 0 && !(q.UsesMe() && u == nil)
 	if counted {
 		var err error
 		if vm.Res.Open, vm.Res.Closed, err = s.issues.Counts(ctx, cps, q.Resolve(me)); err != nil {
 			s.logErr(r, err)
-			http.Error(w, "No pudimos contar los issues", http.StatusInternalServerError)
+			http.Error(w, textos.IssuesNNoContarIssues.T(r.Context()), http.StatusInternalServerError)
 			return
 		}
 	}

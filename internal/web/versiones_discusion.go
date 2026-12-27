@@ -3,7 +3,7 @@ package web
 import (
 	"context"
 	"errors"
-	"log/slog"
+	"jighub/internal/auth"
 	"net/http"
 	"strconv"
 
@@ -12,8 +12,10 @@ import (
 	"jighub/internal/authz"
 	"jighub/internal/community"
 	"jighub/internal/conv"
+	"jighub/internal/idioma"
 	"jighub/internal/releases"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 	"jighub/internal/web/vistas/vcodigo"
 )
@@ -88,19 +90,22 @@ func (s *Server) relReact(w http.ResponseWriter, r *http.Request, ref vbase.Proj
 // mantiene el proyecto (canAnnounce). Devuelve su número.
 func (s *Server) openReleaseDiscussion(ctx context.Context, ref vbase.ProjectRef, u store.User, rel releases.Release) (int, error) {
 	if rel.Draft {
-		return 0, errString("Un borrador no tiene discusión: publica la versión primero.")
+		return 0, comTextErr{errString(textos.EntregaEBorradorSinDiscusion.En(idioma.ES)), textos.EntregaEBorradorSinDiscusion}
+	}
+	sub := conv.Subject{Project: convProject(ref), Kind: "discussion"}
+	opening, err := conv.ReadOpening(ctx, community.ReleaseDiscussionText)
+	if err != nil {
+		return 0, err
 	}
 	d, err := s.com.OpenReleaseDiscussion(ctx, community.NewDiscussion{Project: ref.Project, Author: u, Title: community.ReleaseDiscussionTitle(rel.Title, rel.Tag),
-		IsMaintainer: s.canModerate(ctx, &u, ref), BodyBytes: len(community.ReleaseDiscussionText), Release: rel.ID})
+		IsMaintainer: s.canModerate(ctx, &u, ref), BodyBytes: len(community.ReleaseDiscussionText), Release: rel.ID,
+		// El texto entra con la discusión, y quien la abre la sigue.
+		InTx: func(ctx context.Context, q *store.Queries, d store.Discussion) error {
+			sub.Key = strconv.Itoa(int(d.Number))
+			return s.conv.OpenIn(ctx, q, sub, convActor(u), opening)
+		}})
 	if err != nil {
 		return 0, comErr(err)
-	}
-	// Quien la abre la sigue.
-	if err := s.conv.AutoSubscribe(ctx, discussionSubject(ref, d.Number), u.ID, conv.ReasonAuthor); err != nil {
-		slog.WarnContext(ctx, "quien abrió la discusión no quedó siguiéndola", "número", d.Number, "error", err)
-	}
-	if err := s.conv.SetDescription(conv.Charged(ctx), discussionSubject(ref, d.Number), convActor(u), community.ReleaseDiscussionText); err != nil {
-		slog.ErrorContext(ctx, "la discusión de la versión se abrió sin texto", "número", d.Number, "error", err)
 	}
 	s.conv.Announce(ctx, discussionSubject(ref, d.Number), convActor(u), conv.OccurredDiscussionOpened)
 	return int(d.Number), nil
@@ -113,13 +118,13 @@ func (s *Server) announceOnPublish(w http.ResponseWriter, r *http.Request, ref v
 		return
 	}
 	if _, err := s.openReleaseDiscussion(r.Context(), ref, u, rel); err != nil {
-		why := "es un fallo nuestro"
+		why := textos.EntregaEEsFalloNuestro.T(r.Context())
 		if isUserFacing(err) {
-			why = err.Error()
+			why = auth.Mensaje(r.Context(), err)
 		} else {
 			s.logErr(r, err)
 		}
-		s.avisoSet(w, "aviso", "La versión se publicó, pero la discusión no se abrió: "+why+". Puedes abrirla desde aquí.")
+		s.avisoSet(w, "aviso", textos.EntregaEDiscusionNoSeAbrio.T(r.Context(), why))
 	}
 }
 
@@ -131,7 +136,7 @@ func (s *Server) relDiscuss(w http.ResponseWriter, r *http.Request, ref vbase.Pr
 		return
 	}
 	if !s.canModerate(ctx, &u, ref) {
-		s.fail(w, r, http.StatusForbidden, "La discusión de una versión la abre quien mantiene el proyecto", "Los agentes no la abren.")
+		s.fail(w, r, http.StatusForbidden, textos.EntregaEDiscusionLaAbre.T(ctx), textos.EntregaEAgentesNo.T(ctx))
 		return
 	}
 	n, err := s.openReleaseDiscussion(ctx, ref, u, rel)
@@ -139,7 +144,7 @@ func (s *Server) relDiscuss(w http.ResponseWriter, r *http.Request, ref vbase.Pr
 		s.finish(w, r, ref.Base()+"/versiones/"+rel.Tag, err, "")
 		return
 	}
-	s.avisoSet(w, "ok", "Discusión abierta en los anuncios. Puedes completar su texto.")
+	s.avisoSet(w, "ok", textos.EntregaEDiscusionAbierta.T(ctx))
 	http.Redirect(w, r, ref.Base()+"/discusiones/"+strconv.Itoa(n), http.StatusSeeOther)
 }
 

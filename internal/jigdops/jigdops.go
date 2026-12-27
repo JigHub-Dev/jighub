@@ -22,6 +22,8 @@ func init() {
 		// Solo del servidor: red, tokens, cuotas y runners.
 		{"project_access", "project_group", "project_quota", "usage", "trunk_tree", "trunk_records", "trunk_blobs", "push_state", "push_unlink",
 			"runner_list", "runner_allow", "runner_revoke", "runner_revoked", "token_revoke", "runner_claim", "runner_heartbeat", "job_tree", "blob_get", "runner_result"},
+		// El buscador de código de jighubd; sin él se busca en PostgreSQL.
+		{"code_search"},
 		// Tareas en runners: pedidas a jig, que todavía no las tiene.
 		{"task_list", "job_submit", "job_status", "job_cancel"},
 	} {

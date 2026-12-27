@@ -7,12 +7,12 @@ package issueimport
 import (
 	"context"
 	"errors"
-	"fmt"
 	"slices"
 	"strings"
 
 	"jighub/internal/conv"
 	"jighub/internal/issues"
+	"jighub/internal/textos"
 )
 
 const csvMaxRefs = 20 // referencias de una fila en cada sentido
@@ -48,7 +48,7 @@ func csvRefKey(v string) string { return strings.ToLower(strings.TrimPrefix(clea
 
 func csvSplitRefs(r *csvRow, cell string) (out []string) {
 	if len(cell) > csvMaxLabelCell {
-		r.note(fmt.Sprintf("una celda de relaciones pasa de %d bytes: entra sin ellas", csvMaxLabelCell))
+		r.note(say1(textos.IssuesICsvCeldaRel, csvMaxLabelCell))
 		return nil
 	}
 	for _, v := range strings.FieldsFunc(cell, func(c rune) bool { return c == ',' || c == ';' || c == '|' || c == '\n' || c == '\r' }) {
@@ -74,7 +74,7 @@ func (f *CSVFile) refsOf(row *csvRow, m CSVMapping, cell func(int) string) csvRe
 			refs = append(refs, csvSplitRefs(row, cell(col))...)
 		}
 		if len(refs) > csvMaxRefs {
-			row.note(fmt.Sprintf("tiene más de %d relaciones: las demás no se ponen", csvMaxRefs))
+			row.note(say1(textos.IssuesICsvMasRel, csvMaxRefs))
 			refs = refs[:csvMaxRefs]
 		}
 		return refs
@@ -134,7 +134,7 @@ func (t *csvTable) linkRows(refs []csvRefs) {
 			continue
 		}
 		lost := func(v string) {
-			r.note("«" + Clip(v, 40) + "» no es otra fila del archivo (o la llevan varias): entra sin esa relación")
+			r.note(say1(textos.IssuesICsvNoEsFila, Clip(v, 40)))
 		}
 		// Padre hay uno: vale la primera referencia que se encuentre.
 		if len(refs[n].parent) > 0 {
@@ -196,7 +196,10 @@ func (m *Manager) relate(ctx context.Context, x *run, p conv.Project, r *csvRow,
 		case err == nil:
 		case errors.Is(err, issues.ErrRelation), errors.Is(err, issues.ErrNotFound): // el issue ya no está
 		default:
-			x.omit(fmt.Sprintf("Fila %d: la relación con la fila %d no se puso: %s", r.num, l.other(r.num), oneLine(Reason(err))))
+			row, other, why := r.num, l.other(r.num), reasonSay(err)
+			x.omitSaid(func(ctx context.Context) string {
+				return textos.IssuesICsvRelNoPuesta.T(ctx, row, other, oneLine(why(ctx)))
+			})
 		}
 	}
 }

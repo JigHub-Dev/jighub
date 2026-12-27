@@ -15,6 +15,7 @@ import (
 	"jighub/internal/authz"
 	"jighub/internal/rls"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // MemberPrivilegesInput es lo que se fija. El valor cero es sin restricciones.
@@ -30,9 +31,9 @@ type MemberPrivilegesInput struct {
 }
 
 func memberPrivilegesDetail(p store.OrgMemberPrivilege) map[string]any {
-	return map[string]any{"solo_dueños_crean_proyectos": p.OwnersCreateProjects, "solo_dueños_crean_equipos": p.OwnersCreateTeams,
-		"visibilidad_máxima_de_los_miembros": p.MaxVisibility, "permiso_base": p.BaseRole,
-		"solo_dueños_invitan_fuera": p.OwnersInviteOutside}
+	return map[string]any{"solo_dueños_crean_proyectos": p.OwnersCreateProjects, "solo_dueños_crean_equipos": p.OwnersCreateTeams, // idioma: no (auditoría)
+		"visibilidad_máxima_de_los_miembros": p.MaxVisibility, "permiso_base": p.BaseRole, // idioma: no (auditoría)
+		"solo_dueños_invitan_fuera": p.OwnersInviteOutside} // idioma: no (auditoría)
 }
 
 // SetMemberPrivileges fija los privilegios. Solo una persona dueña, con su sesión. No cambia nada de lo que ya existe.
@@ -47,12 +48,12 @@ func (s *Service) SetMemberPrivileges(ctx context.Context, c Caller, org store.O
 	switch in.MaxVisibility {
 	case "", authz.VisInternal, authz.VisPrivate:
 	default:
-		return invalid("El tope de visibilidad de los miembros es internal, private o ninguno.")
+		return errFijo(KindInvalid, textos.OrgGTopeVisibilidad)
 	}
 	switch authz.Role(in.BaseRole) {
 	case authz.RoleNone, authz.RoleReader, authz.RoleContributor:
 	default:
-		return invalid("El permiso base es reader, contributor o ninguno.")
+		return errFijo(KindInvalid, textos.OrgGPermisoBase)
 	}
 	can := s.allowed(c, authz.OrgSettings, res, org.ID, "org", org.Slug)
 	return s.locked(ctx, org.ID, can, []uuid.UUID{c.Actor.ID}, func(ctx context.Context, q *store.Queries) error {
@@ -70,7 +71,7 @@ func (s *Service) SetMemberPrivileges(ctx context.Context, c Caller, org store.O
 			return err
 		}
 		return audit.Write(ctx, q, audit.Event{OrgID: &org.ID, Action: audit.OrgMemberPrivilegesChanged, ResourceKind: "org", ResourceID: org.Slug, IP: c.IP,
-			Detail: map[string]any{"antes": memberPrivilegesDetail(before), "después": memberPrivilegesDetail(after)}}.By(c.Actor))
+			Detail: map[string]any{"antes": memberPrivilegesDetail(before), "después": memberPrivilegesDetail(after)}}.By(c.Actor)) // idioma: no (auditoría)
 	})
 }
 
@@ -95,9 +96,9 @@ func CheckMemberVisibility(ctx context.Context, q store.Querier, actor authz.Act
 		return err
 	}
 	if top == authz.VisInternal {
-		return forbidden("En esta organización solo sus dueños publican proyectos. Puedes dejarlo interno o privado.")
+		return errFijo(KindForbidden, textos.OrgGSoloDuenosPublican)
 	}
-	return forbidden("En esta organización solo sus dueños abren proyectos. Puedes dejarlo privado.")
+	return errFijo(KindForbidden, textos.OrgGSoloDuenosAbren)
 }
 
 // ClampMemberVisibility rebaja la visibilidad propuesta hasta el tope de quien actúa. Para lo que nadie pidió expresamente.
@@ -110,7 +111,7 @@ func ClampMemberVisibility(ctx context.Context, q store.Querier, actor authz.Act
 }
 
 // errOutsideOwnersOnly es la negativa de «solo los dueños invitan a gente de fuera».
-var errOutsideOwnersOnly = forbidden("En esta organización solo sus dueños dan acceso a gente de fuera. Pídeselo a uno.")
+var errOutsideOwnersOnly = errFijo(KindForbidden, textos.OrgGSoloDuenosInvitan)
 
 // onlyOwnersInvite dice si la política está puesta y by no cuenta como dueño.
 func onlyOwnersInvite(ctx context.Context, q store.Querier, by authz.Actor, org uuid.UUID) (bool, error) {
@@ -179,5 +180,5 @@ func (s *Service) mayCreateTeam(ctx context.Context, c Caller, org store.Organiz
 	if err != nil || owner {
 		return err
 	}
-	return forbidden("En esta organización solo sus dueños crean equipos.")
+	return errFijo(KindForbidden, textos.OrgGSoloDuenosEquipos)
 }

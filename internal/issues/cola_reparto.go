@@ -13,7 +13,9 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"jighub/internal/conv"
+	"jighub/internal/idioma"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // A quién le toca cada issue de la cola (docs/diseno/COLA-DE-AGENTES.md): talla, nivel y carpetas. Lo que declara un agente al
@@ -30,14 +32,16 @@ const (
 	QueueAskWindow = 24 * time.Hour
 	// queueAskGrace es cuánto espera lo recién puesto antes de decir que ninguno de los que piden puede tomarlo.
 	queueAskGrace = time.Hour
+	// QueueAskGrace es ese margen para quien busca dónde puede haber algo así antes de mirar proyecto a proyecto.
+	QueueAskGrace = queueAskGrace
 )
 
 var (
-	ErrQueueSize    = errors.New("talla desconocida: pequeña, mediana o grande")
-	ErrQueueLevel   = errors.New("nivel desconocido: bajo, medio o alto")
-	ErrQueueFolder  = errors.New("una carpeta es una ruta dentro del proyecto, como docs o internal/web: hasta 200 caracteres y sin «..»")
-	ErrQueueFolders = errors.New("demasiadas carpetas: hasta 10 por issue, 30 al pedir y 20 en las reglas de un agente")
-	ErrQueueLabels  = errors.New("en las reglas caben hasta 20 etiquetas, de hasta 50 caracteres cada una")
+	ErrQueueSize    = idioma.NuevoError(textos.IssuesETalla)
+	ErrQueueLevel   = idioma.NuevoError(textos.IssuesENivel)
+	ErrQueueFolder  = idioma.NuevoError(textos.IssuesECarpeta)
+	ErrQueueFolders = idioma.NuevoError(textos.IssuesECarpetas)
+	ErrQueueLabels  = idioma.NuevoError(textos.IssuesEReglasEtiquetas)
 
 	// La posición es el número que se guarda; la primera, sin decir.
 	queueSizes  = []string{"", "pequeña", "mediana", "grande"}
@@ -126,15 +130,18 @@ type QueueRules struct{ Labels, Folders []string }
 func (r QueueRules) Set() bool { return len(r.Labels) > 0 || len(r.Folders) > 0 }
 
 // Text es la regla en una frase; "" sin reglas.
-func (r QueueRules) Text() string {
+func (r QueueRules) Text() string { return r.TextIn(textos.IssuesEEspanol()) }
+
+// TextIn es Text en el idioma de ctx.
+func (r QueueRules) TextIn(ctx context.Context) string {
 	var parts []string
 	if len(r.Labels) > 0 {
-		parts = append(parts, "con alguna de estas etiquetas: "+strings.Join(r.Labels, ", "))
+		parts = append(parts, textos.IssuesEReglaEtiquetas.T(ctx, strings.Join(r.Labels, ", ")))
 	}
 	if len(r.Folders) > 0 {
-		parts = append(parts, "solo de estas carpetas: "+strings.Join(r.Folders, ", "))
+		parts = append(parts, textos.IssuesEReglaCarpetas.T(ctx, strings.Join(r.Folders, ", ")))
 	}
-	return strings.Join(parts, "; y ")
+	return strings.Join(parts, textos.IssuesEReglaY.T(ctx))
 }
 
 // ParseQueueRules lee las reglas escritas en sus dos campos.
@@ -260,7 +267,11 @@ func askersOf(ctx context.Context, q store.Querier, project uuid.UUID, now time.
 	return out, nil
 }
 
-const unmatchedNobody = "ningún agente ha pedido tarea en 24 horas"
+// Lo que se pone en Unmatched; UnmatchedIn lo dice en otro idioma.
+const (
+	unmatchedNobody  = "ningún agente ha pedido tarea en 24 horas"
+	unmatchedNoneCan = "ninguno de los agentes que han pedido en 24 horas puede tomarlo"
+)
 
 // askerOff dice si a quien pidió ya no se le reparte, por lo mismo que mira internal/porque: su agente está desactivado o la
 // cuenta con la que pidió no puede trabajar en el proyecto.
@@ -322,7 +333,7 @@ func markUnmatched(ctx context.Context, q store.Querier, access AccessCheck, pro
 				return err
 			}
 			if !takes {
-				i.Unmatched = "ninguno de los agentes que han pedido en 24 horas puede tomarlo"
+				i.Unmatched = unmatchedNoneCan
 			}
 		}
 	}

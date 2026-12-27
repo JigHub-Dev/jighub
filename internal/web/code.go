@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"html"
 	"io"
 	"log/slog"
 	"net/http"
@@ -21,6 +22,7 @@ import (
 	"jighub/internal/blame"
 	"jighub/internal/highlight"
 	"jighub/internal/histlineas"
+	"jighub/internal/idioma"
 	"jighub/internal/index"
 	"jighub/internal/jigd"
 	"jighub/internal/marcado"
@@ -28,6 +30,7 @@ import (
 	"jighub/internal/ocultos"
 	"jighub/internal/store"
 	"jighub/internal/symbols"
+	"jighub/internal/textos"
 	"jighub/internal/tope"
 	"jighub/internal/web/vistas/vbase"
 	"jighub/internal/web/vistas/vcodigo"
@@ -57,7 +60,7 @@ func (s *Server) resolveRef(w http.ResponseWriter, r *http.Request, st vbase.Sta
 		return vbase.RefInfo{Tx: st.Tip, Tip: st.Tip, AtTip: true}, true
 	}
 	if tx > st.Tip {
-		s.fail(w, r, http.StatusNotFound, "Ese @"+strconv.FormatUint(tx, 10)+" todavía no existe", "El tronco va en @"+strconv.FormatUint(st.Tip, 10)+". Mira la punta o elige un @N entre 1 y @"+strconv.FormatUint(st.Tip, 10)+".")
+		s.fail(w, r, http.StatusNotFound, textos.CodigoVerPuntoFuturo.T(r.Context(), tx), textos.CodigoVerTroncoVaElige.T(r.Context(), st.Tip, st.Tip))
 		return vbase.RefInfo{}, false
 	}
 	return vbase.RefInfo{Tx: tx, Tip: st.Tip}, true
@@ -124,7 +127,7 @@ func (s *Server) codeList(w http.ResponseWriter, r *http.Request, ref vbase.Proj
 		s.notFound(w, r)
 		return
 	}
-	pg, err := s.projectPage(ctx, ref, u, "codigo", "Código")
+	pg, err := s.projectPage(ctx, ref, u, "codigo", textos.ComunCodigo.T(ctx))
 	if err != nil {
 		s.jigdFail(w, r, err)
 		return
@@ -171,7 +174,7 @@ func (s *Server) codeList(w http.ResponseWriter, r *http.Request, ref vbase.Proj
 	vm.Copias = copiasDe(s.cfg.BaseURL, strings.TrimPrefix(ref.Base(), "/"), l, rel, true)
 	vm.Clone = s.cloneWithoutAccount(ctx, ref)
 	vm.Create = s.editAccess(ctx, ref, u, rf, rel, "", true)
-	vm.Title = "Código · " + p.Name
+	vm.Title = textos.CodigoVerCodigoDe.T(ctx, p.Name)
 	if rel != "" {
 		vm.Title = path.Base(rel) + " · " + p.Name
 		vm.Parent = path.Dir(rel)
@@ -190,7 +193,7 @@ func (s *Server) codeList(w http.ResponseWriter, r *http.Request, ref vbase.Proj
 	shown, err := s.folderSlice(ctx, p, rf.Tx, rel, head, from, to)
 	if errors.Is(err, errCarpetaIncompleta) {
 		slog.WarnContext(ctx, "carpeta incompleta", "proyecto", p.Slug, "error", err)
-		s.fail(w, r, http.StatusServiceUnavailable, "La lectura de la carpeta quedó incompleta", "jig no siguió dando la lista. Vuelve a intentarlo en unos minutos.")
+		s.fail(w, r, http.StatusServiceUnavailable, textos.CodigoVerCarpetaIncompleta.T(ctx), textos.CodigoVerCarpetaReintenta.T(ctx))
 		return
 	}
 	if err != nil {
@@ -246,9 +249,21 @@ func (s *Server) codeList(w http.ResponseWriter, r *http.Request, ref vbase.Proj
 		vm.Title = p.Name
 		vm.Front = &vbase.HomeVM{Page: vm.Page, Social: social, Home: s.homeExtra(ctx, ref, u, *pg.Status), Acerca: s.acercaFor(ctx, ref, rf, root),
 			Write: s.editAccess(ctx, ref, u, rf, "", "", true).CreateHref, Image: s.ownImageSrc(ctx, ref), Talk: s.homeTalk(r, ref)}
+		row, newHref, err := s.docsRow(ctx, ref, u, rf.Tx, root, "", "")
+		if err != nil {
+			s.jigdFail(w, r, err)
+			return
+		}
+		if vm.Front.Row = row; row == nil {
+			vm.Front.NewPageHref = newHref
+		}
 	}
 	if ref.Trunk == "" { // otro tronco no se indexa en buscadores: sin metadatos es noindex
-		vm.Meta = s.metaCode(ref, u, rel, rf.Tx, social, r)
+		cover := ""
+		if vm.Front != nil {
+			cover = vm.Front.Image
+		}
+		vm.Meta = s.metaCode(ref, u, rel, rf.Tx, social, cover, r)
 	}
 	s.render(w, r, http.StatusOK, vcodigo.CodePage(vm))
 }
@@ -267,7 +282,7 @@ func readmeName(entries []vcodigo.Entry) string {
 // readme renderiza un markdown del proyecto con sus enlaces relativos resueltos en el mismo @N; un README de otro formato de
 // texto sale tal cual (code_readme_texto.go).
 func (s *Server) readme(ctx context.Context, p store.Project, tx uint64, file, dir string, l vbase.CodeLinks) string {
-	key := fmt.Sprintf("md:%s:%s:%d:%s", highlight.ClassPrefix, s.ambito(ctx, p), tx, file) + visitorKey(ctx)
+	key := fmt.Sprintf("md:%s:%s:%d:%s", highlight.ClassPrefix, s.ambito(ctx, p), tx, file) + visitorKey(ctx) + ":" + string(idioma.Actual(ctx)) // el texto lleva avisos en su idioma
 	v, err := memoPainted(ctx, s.cache, key, func() (readmeOut, error) {
 		b, _, err := s.jd.ReadFile(ctx, p.JigdProject, tx, file, 512<<10)
 		if err != nil {
@@ -275,14 +290,14 @@ func (s *Server) readme(ctx context.Context, p store.Project, tx uint64, file, d
 		}
 		asMarkup := vbase.IsMarkup(file) && utf8.Valid(b) && len(b) < 512<<10
 		if plainReadme(file) && !asMarkup {
-			out, ok := readmeText(b, len(b) >= 512<<10)
+			out, ok := readmeTextIn(ctx, b, len(b) >= 512<<10)
 			if !ok {
-				return readmeOut{}, errors.New("no es texto")
+				return readmeOut{}, errors.New("no es texto") // idioma: no
 			}
 			return readmeOut{HTML: out}, nil
 		}
 		if !utf8.Valid(b) {
-			return readmeOut{}, errors.New("no es texto")
+			return readmeOut{}, errors.New("no es texto") // idioma: no
 		}
 		if asMarkup {
 			b = marcado.Converter(file)(b)
@@ -368,7 +383,7 @@ func (s *Server) codeFile(w http.ResponseWriter, r *http.Request, ref vbase.Proj
 		s.notFound(w, r)
 		return
 	}
-	pg, err := s.projectPage(ctx, ref, u, "codigo", "Código")
+	pg, err := s.projectPage(ctx, ref, u, "codigo", textos.ComunCodigo.T(ctx))
 	if err != nil {
 		s.jigdFail(w, r, err)
 		return
@@ -392,7 +407,7 @@ func (s *Server) codeFile(w http.ResponseWriter, r *http.Request, ref vbase.Proj
 		http.Redirect(w, r, l.Tree(rel), http.StatusSeeOther)
 		return
 	}
-	vm := vbase.FileVM{Page: pg, Ref: rf, L: l, Path: rel, Name: path.Base(rel), Info: info, Size: info.Size, Perma: l.PermaFile(rel)}
+	vm := vbase.FileVM{Habla: ctx, Page: pg, Ref: rf, L: l, Path: rel, Name: path.Base(rel), Info: info, Size: info.Size, Perma: l.PermaFile(rel)}
 	vm.Copias = copiasDe(s.cfg.BaseURL, strings.TrimPrefix(ref.Base(), "/"), l, rel, false)
 	vm.Parent = path.Dir(rel)
 	if vm.Parent == "." {
@@ -422,6 +437,21 @@ func (s *Server) codeFile(w http.ResponseWriter, r *http.Request, ref vbase.Proj
 		ctx = held
 	}
 	s.fillFile(ctx, &vm, p, rel)
+	if vm.Llanas != nil {
+		q := r.URL.Query()
+		q.Del("parcial")
+		k, _ := strconv.Atoi(q.Get("tramo"))
+		q.Del("tramo")
+		vm.TramoQuery = q.Encode()
+		// Un tramo es lo mismo que la página, con su permiso y su tapado, sin nada de lo que la rodea.
+		if k >= 1 && k <= vm.Tramos() && r.Header.Get("HX-Request") == "true" {
+			vm.Analysis = s.fileAnalysis(ctx, ref, u, rf.Tx, rel, info.Hash, vm.First+len(vm.Lines))
+			s.render(w, r, http.StatusOK, vcodigo.FileTramo(vm, k))
+			return
+		}
+	}
+	// ?porque=1 llega con el panel de fuentes abierto (un enlace compartido, o /porque/ pedido sin htmx).
+	vm.PorqueAbierto = r.URL.Query().Has("porque")
 	if vm.Kind == vbase.KindText && s.pool != nil {
 		vm.Talks = ref.Base() + "/hablan/" + vbase.RefSeg(ref.Trunk, rf.Tx) + "/" + vbase.EscPath(rel)
 	}
@@ -530,6 +560,9 @@ func (s *Server) fillFile(ctx context.Context, vm *vbase.FileVM, p store.Project
 	vm.Lines = ocultos.MarkLines(vm.Lines)
 	vm.Cols = maxCols(data)
 	vm.Chunks = (len(vm.Lines) + vbase.ChunkLines - 1) / vbase.ChunkLines
+	if vm.Kind == vbase.KindText && len(vm.Lines) > vbase.LargoDesde {
+		vm.Llanas = plainLines(data, len(vm.Lines))
+	}
 	if vm.Kind == vbase.KindText && (vbase.IsMarkdown(rel) || vbase.IsMarkup(rel)) && !vm.Source {
 		l := vm.L
 		key := fmt.Sprintf("mdfile:%s:%s:%s", highlight.ClassPrefix, s.ambito(ctx, p), info.Hash+":"+strconv.FormatUint(vm.Ref.Tx, 10)+":"+rel) + visitorKey(ctx)
@@ -568,7 +601,7 @@ func (s *Server) fillFile(ctx context.Context, vm *vbase.FileVM, p store.Project
 	}
 	if vm.Kind == vbase.KindHuge {
 		vm.BState = vbase.BlameNone
-		vm.BNote = "El archivo es muy grande para calcular la autoría por línea."
+		vm.BNote = textos.CodigoVerAutoriaGrande.T(ctx)
 		return
 	}
 	if vm.Encoding != "" { // las líneas de la autoría se cuentan sobre los bytes originales
@@ -576,6 +609,18 @@ func (s *Server) fillFile(ctx context.Context, vm *vbase.FileVM, p store.Project
 		return
 	}
 	s.fillBlame(ctx, vm, p, rel, data)
+}
+
+// plainLines son las n líneas de data sin color, con las mismas marcas de lo que no se ve. nil si no cuadran con las pintadas.
+func plainLines(data []byte, n int) []string {
+	lines := strings.Split(highlight.Normalize(data), "\n")
+	if len(lines) != n {
+		return nil
+	}
+	for i, l := range lines {
+		lines[i] = html.EscapeString(l)
+	}
+	return ocultos.MarkLines(lines)
 }
 
 // maxViewLines es cuántas líneas pinta la vista de archivo.
@@ -675,7 +720,7 @@ func (s *Server) fillBlame(ctx context.Context, vm *vbase.FileVM, p store.Projec
 		return
 	}
 	if vm.Version == 0 {
-		vm.BNote = "El índice de rutas todavía no llega a este @N; la autoría aparece en unos segundos."
+		vm.BNote = textos.CodigoVerAutoriaSinIndice.T(ctx)
 		vm.WaitingV()
 		return
 	}
@@ -684,19 +729,19 @@ func (s *Server) fillBlame(ctx context.Context, vm *vbase.FileVM, p store.Projec
 		return
 	}
 	if vm.NLines > blame.MaxLines {
-		vm.BState, vm.BNote = vbase.BlameNone, "El archivo tiene más de "+strconv.Itoa(blame.MaxLines)+" líneas: no se calcula la autoría por línea."
+		vm.BState, vm.BNote = vbase.BlameNone, textos.CodigoVerAutoriaLineas.T(ctx, blame.MaxLines)
 		return
 	}
 	svc := &blame.Service{Q: s.q, JD: s.jd}
 	res, ok, err := svc.Cached(ctx, p, rel, vm.Version)
 	if err != nil {
-		vm.BState, vm.BNote = vbase.BlameFailed, "No pudimos leer la autoría guardada."
+		vm.BState, vm.BNote = vbase.BlameFailed, textos.CodigoVerAutoriaNoLeida.T(ctx)
 		return
 	}
 	if !ok {
 		if s.jobs != nil {
 			if err := s.enqueueBlame(ctx, p, rel, vm.Version); err != nil {
-				vm.BState, vm.BNote = vbase.BlameFailed, "No pudimos encolar el cálculo de la autoría."
+				vm.BState, vm.BNote = vbase.BlameFailed, textos.CodigoVerAutoriaNoEncolada.T(ctx)
 				return
 			}
 			wait := blameWait
@@ -715,7 +760,7 @@ func (s *Server) fillBlame(ctx context.Context, vm *vbase.FileVM, p store.Projec
 		} else {
 			r, err := s.computeBlame(ctx, svc, p, rel, vm.Version)
 			if err != nil {
-				vm.BState, vm.BNote = blameFailure(err)
+				vm.BState, vm.BNote = blameFailureIn(ctx, err)
 				return
 			}
 			res, ok = r, true
@@ -727,7 +772,7 @@ func (s *Server) fillBlame(ctx context.Context, vm *vbase.FileVM, p store.Projec
 	}
 	if len(res.LineTx) != len(vm.Lines) {
 		// el archivo cambió de forma que la caché ya no describe: se descarta y se vuelve a calcular
-		vm.BState, vm.BNote = vbase.BlameFailed, "La autoría guardada no coincide con el archivo; se recalcula."
+		vm.BState, vm.BNote = vbase.BlameFailed, textos.CodigoVerAutoriaDistinta.T(ctx)
 		return
 	}
 	var skipped []uint64
@@ -741,11 +786,16 @@ func (s *Server) fillBlame(ctx context.Context, vm *vbase.FileVM, p store.Projec
 	attachBlame(vm, s, ctx, p, res, skipped, moved)
 }
 
+// blameFailure es blameFailureIn en español; quien tiene la petición usa blameFailureIn.
 func blameFailure(err error) (vbase.BlameState, string) {
+	return blameFailureIn(idioma.Con(context.Background(), string(idioma.ES)), err)
+}
+
+func blameFailureIn(ctx context.Context, err error) (vbase.BlameState, string) {
 	if errors.Is(err, blame.ErrNotComputable) {
-		return vbase.BlameNone, "Este archivo no admite autoría por línea."
+		return vbase.BlameNone, textos.CodigoVerAutoriaNoAdmite.T(ctx)
 	}
-	return vbase.BlameFailed, "No pudimos calcular quién escribió cada línea. " + jigd.Plain(err)
+	return vbase.BlameFailed, textos.CodigoVerAutoriaFallo.T(ctx, jigd.Plain(err))
 }
 
 // computeBlame calcula la autoría en la misma petición cuando no hay cola (pruebas, instalaciones sin River); una sola vez
@@ -775,7 +825,7 @@ func attachBlame(vm *vbase.FileVM, s *Server, ctx context.Context, p store.Proje
 	}
 	recs, err := s.records(ctx, p, txs)
 	if err != nil {
-		vm.BState, vm.BNote = vbase.BlameFailed, "No pudimos leer los cambios que escribieron el archivo."
+		vm.BState, vm.BNote = vbase.BlameFailed, textos.CodigoVerAutoriaSinCambios.T(ctx)
 		return
 	}
 	lines := make([]vbase.BlameLine, len(res.LineTx))
@@ -811,7 +861,7 @@ func (s *Server) codeRaw(w http.ResponseWriter, r *http.Request, ref vbase.Proje
 		return
 	}
 	if !hasRef {
-		pg, err := s.projectPage(ctx, ref, u, "codigo", "Código")
+		pg, err := s.projectPage(ctx, ref, u, "codigo", textos.ComunCodigo.T(ctx))
 		if err != nil {
 			s.jigdFail(w, r, err)
 			return

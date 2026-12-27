@@ -14,12 +14,12 @@ Una organización fija un mínimo para todos sus proyectos. Un proyecto puede pe
 | Visibilidad máxima: interno o privado | Organización | Ningún proyecto nace ni pasa a algo más abierto, venga de la web, la API o un derivado. |
 | Revisión exigida | Organización o proyecto | Al tronco principal solo entra una propuesta que une una persona que no puso nada en ella. |
 | Caducidad máxima de tokens, de 1 a 90 días | Organización o proyecto | Un token más largo no sirve ahí. El más corto de los dos topes es el que rige. |
-| Segundo paso obligatorio | Organización, en Seguridad | Sin passkey ni verificación en dos pasos no se abren sus proyectos. Vale para miembros y colaboradores externos. |
+| Segundo paso obligatorio | Organización > Entrar y seguridad > Seguridad | Sin passkey ni verificación en dos pasos no se abren sus proyectos. Vale para miembros y colaboradores externos. |
 | Sin envío a repositorios externos | Organización | Ningún proyecto envía su código a un git de fuera ([envío a git](/ayuda/espejo-saliente)); los envíos que haya se paran. |
 | Vistos buenos mínimos para unir, y que caigan al entrar una versión nueva | Organización o proyecto | Ninguna propuesta se une con menos. Un proyecto puede pedir más. |
 | Conversaciones resueltas | Organización o proyecto | Una propuesta con hilos abiertos en el diff no se une. |
 
-Las cambian los dueños desde la web, confirmando que son ellos: en la organización, pestaña **Reglas**; en un proyecto, **Ajustes, Reglas**. Cada cambio queda en la auditoría. La [API](/ayuda/api) las deja leer, no cambiar. En un proyecto, los vistos buenos y las conversaciones resueltas se piden aparte, en la lista de Propuestas, «Antes de unir» (ver [Revisar una propuesta](/ayuda/cambios)).
+Las cambian los dueños desde la web, confirmando que son ellos: en la organización, **Cambios > Reglas**; en un proyecto, **Ajustes > Cambios > Reglas**. Cada cambio queda en la auditoría. La [API](/ayuda/api) las deja leer, no cambiar. En un proyecto, los vistos buenos y las conversaciones resueltas se piden aparte, en la lista de Propuestas, «Antes de unir» (ver [Revisar una propuesta](/ayuda/cambios)).
 
 ## Con revisión exigida
 
@@ -37,7 +37,7 @@ Los permisos hacia jig que ya estaban emitidos duran como mucho 5 minutos.
 
 ## Lo que ya no cumple
 
-Activar una regla no cierra, borra ni revoca nada por sí sola. La pestaña **Reglas** de la organización lista lo que no cumple:
+Activar una regla no cierra, borra ni revoca nada por sí sola. La página **Cambios > Reglas** de la organización lista lo que no cumple:
 
 - **Proyectos más abiertos que el tope:** siguen así hasta que un dueño los cierre. Una vez cerrados no se vuelven a abrir.
 - **Tokens personales y de agentes más largos:** los emitidos antes de la regla valen hasta su fecha.
@@ -46,22 +46,22 @@ Activar una regla no cierra, borra ni revoca nada por sí sola. La pestaña **Re
 
 ## Revocar lo que no cumple
 
-La pestaña **Reglas** dice cuántas credenciales no cumplen y siguen sirviendo. **Revocar las que no cumplen** no se puede deshacer:
+La página **Cambios > Reglas** dice cuántas credenciales no cumplen y siguen sirviendo. **Revocar las que no cumplen** no se puede deshacer:
 
 - Los tokens de los agentes de la organización y lo que solo sirve en ella se revocan del todo. Si cae un token SCIM, la sincronización se para hasta que pongas otro.
 - Las que también sirven fuera dejan de servir aquí y siguen igual en lo demás.
 
-En **Ajustes, Reglas** de un proyecto, el mismo botón solo corta en ese proyecto. Acortar el tope más adelante no devuelve el plazo a nada: lo emitido con la regla puesta que pase el tope nuevo deja de servir en el acto.
+En **Ajustes > Cambios > Reglas** de un proyecto, el mismo botón solo corta en ese proyecto. Acortar el tope más adelante no devuelve el plazo a nada: lo emitido con la regla puesta que pase el tope nuevo deja de servir en el acto.
 
 Las reglas solo pesan sobre los proyectos de la organización: un token que además sirve en otra sigue sirviendo allí.
 
 ## Privilegios de los miembros
 
-En la misma pestaña, los dueños quitan a quien no lo es lo que no quieren que haga. Valen también para sus agentes y sus tokens. Sin tocar nada, todo sigue como siempre.
+En la misma página, los dueños quitan a quien no lo es lo que no quieren que haga. Valen también para sus agentes y sus tokens. Sin tocar nada, todo sigue como siempre.
 
 | Privilegio | Qué cambia |
 |---|---|
-| Solo los dueños crean proyectos | Ni crear, ni derivar, ni traer un repositorio, ni usar una plantilla, ni recibir un traspaso. Los mantenedores siguen editando tableros. El agente de una organización tampoco crea. |
+| Solo los dueños crean proyectos | Ni crear, ni derivar, ni traer un repositorio, ni usar una plantilla, ni recibir un traspaso. El agente de una organización tampoco crea. |
 | Solo los dueños crean equipos | Los equipos que ya hay se siguen gestionando igual. |
 | Solo los dueños dan acceso a gente de fuera | A quien no es de la organización solo le da un proyecto un dueño: ni el rol directo, ni una petición de acceso aprobada, ni una invitación o un enlace pendiente de otra persona. A los que ya estaban solo se les puede bajar el rol o quitar. El agente de un miembro cuenta como de dentro. |
 | Hasta interno, o solo privado | Quien no es dueño de la organización no crea ni abre un proyecto por encima de eso, aunque sea dueño del proyecto. Cerrarlo se puede siempre. |

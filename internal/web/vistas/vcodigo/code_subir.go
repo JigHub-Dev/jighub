@@ -1,7 +1,10 @@
 package vcodigo
 
 import (
-	"fmt"
+	"context"
+
+	"jighub/internal/idioma"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 )
 
@@ -12,12 +15,15 @@ type UploadLimits struct {
 	FileBytes int64 `json:"file_bytes"`
 }
 
-// Phrase dice los topes antes de subir.
-func (l UploadLimits) Phrase() string {
+// Phrase dice los topes antes de subir, en español.
+func (l UploadLimits) Phrase() string { return l.PhraseIn(textos.EntregaAES()) }
+
+// PhraseIn es Phrase en el idioma de ctx.
+func (l UploadLimits) PhraseIn(ctx context.Context) string {
 	if l.FileBytes >= l.Bytes {
-		return fmt.Sprintf("Hasta %d archivos y %s en total.", l.Files, vbase.HumanSize(l.Bytes))
+		return textos.EntregaAHastaTotal.T(ctx, l.Files, idioma.Tamano(ctx, l.Bytes))
 	}
-	return fmt.Sprintf("Hasta %d archivos y %s en total; cada archivo, hasta %s.", l.Files, vbase.HumanSize(l.Bytes), vbase.HumanSize(l.FileBytes))
+	return textos.EntregaAHastaCadaUno.T(ctx, l.Files, idioma.Tamano(ctx, l.Bytes), idioma.Tamano(ctx, l.FileBytes))
 }
 
 // UploadVM es la página de subir.
@@ -40,23 +46,23 @@ type UploadVM struct {
 }
 
 // Heading es el encabezado de la página.
-func (vm UploadVM) Heading() string {
+func (vm UploadVM) Heading(ctx context.Context) string {
 	if vm.Dir != "" {
-		return "Subir archivos a " + vm.Dir + "/"
+		return textos.EntregaASubirArchivosA.T(ctx, vm.Dir)
 	}
-	return "Subir archivos"
+	return textos.EntregaASubirArchivos.T(ctx)
 }
 
-func (vm UploadVM) SaveLabel() string {
+func (vm UploadVM) SaveLabel(ctx context.Context) string {
 	if vm.Direct {
-		return "Subir al tronco"
+		return textos.EntregaASubirAlTronco.T(ctx)
 	}
-	return "Proponer la subida"
+	return textos.EntregaAProponerSubida.T(ctx)
 }
 
-func (vm UploadVM) MotiveLabel() string {
+func (vm UploadVM) MotiveLabel(ctx context.Context) string {
 	if vm.Direct {
-		return "Motivo del cambio"
+		return textos.EntregaAMotivoCambio.T(ctx)
 	}
-	return "Título de la propuesta"
+	return textos.EntregaATituloPropuesta.T(ctx)
 }

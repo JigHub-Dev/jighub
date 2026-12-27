@@ -10,6 +10,7 @@ import (
 	"jighub/internal/audit"
 	"jighub/internal/authz"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 	"jighub/internal/wiki"
 )
@@ -18,8 +19,8 @@ import (
 // el proyecto y quedan en la auditoría.
 
 func init() {
-	vbase.AuditLabels["moderation.wiki_image.hide"] = "Ocultó una imagen de la wiki"
-	vbase.AuditLabels["moderation.wiki_image.show"] = "Restauró una imagen de la wiki"
+	issuesImportarAudit("moderation.wiki_image.hide", textos.IssuesDWikiAudOculta)
+	issuesImportarAudit("moderation.wiki_image.show", textos.IssuesDWikiAudMostrada)
 	cuentasRoutes = append(cuentasRoutes, func(s *Server, _, p *http.ServeMux) {
 		p.HandleFunc("POST /{org}/{proj}/wiki/-/imagen/{id}/ocultar", s.project(s.writer(authz.ProjectSettings, s.wikiImageHide)))
 		p.HandleFunc("POST /{org}/{proj}/wiki/-/imagen/{id}/mostrar", s.project(s.writer(authz.ProjectSettings, s.wikiImageShow)))
@@ -48,10 +49,10 @@ func (s *Server) wikiImageModerate(w http.ResponseWriter, r *http.Request, ref v
 	if !s.formOrFail(w, r) {
 		return
 	}
-	action, done := "moderation.wiki_image.show", "Imagen restaurada: se ve otra vez."
+	action, done := "moderation.wiki_image.show", textos.IssuesDWikiImagenRestaurada.T(ctx)
 	changed := true
 	if hide {
-		action, done = "moderation.wiki_image.hide", "Imagen oculta. No se ha borrado y puedes restaurarla."
+		action, done = "moderation.wiki_image.hide", textos.IssuesDWikiImagenOculta.T(ctx)
 		changed, err = s.wiki.HideImage(ctx, ref.Project, wikiWho(&u), id)
 	} else {
 		err = s.wiki.ShowImage(ctx, ref.Project, wikiWho(&u), id)
@@ -59,7 +60,7 @@ func (s *Server) wikiImageModerate(w http.ResponseWriter, r *http.Request, ref v
 	to := wikiBase(ref) + "/-/imagenes"
 	var we *wiki.Error
 	if errors.As(err, &we) {
-		s.finish(w, r, to, errString(we.Msg), "")
+		s.finish(w, r, to, errString(we.Mensaje(ctx)), "")
 		return
 	}
 	if err != nil {
@@ -76,7 +77,7 @@ func (s *Server) wikiImageModerate(w http.ResponseWriter, r *http.Request, ref v
 func (s *Server) hideReportedImage(ctx context.Context, rep store.Report, by store.User, record hideRecord) (string, error) {
 	id, err := uuid.Parse(rep.TargetID)
 	if err != nil || rep.ProjectID == nil {
-		return "", errString("No encontramos esa imagen.")
+		return "", errString(textos.IssuesDWikiImagenNoHay.T(ctx))
 	}
 	p, err := s.q.GetProjectByID(ctx, *rep.ProjectID)
 	if err != nil {
@@ -85,7 +86,7 @@ func (s *Server) hideReportedImage(ctx context.Context, rep store.Report, by sto
 	changed, err := s.wiki.HideImage(ctx, p, wikiWho(&by), id)
 	var we *wiki.Error
 	if errors.As(err, &we) {
-		return "", errString("No puedes ocultar esa imagen.")
+		return "", errString(textos.IssuesDWikiImagenNoPuedes.T(ctx))
 	}
 	if err != nil {
 		return "", err
@@ -93,5 +94,5 @@ func (s *Server) hideReportedImage(ctx context.Context, rep store.Report, by sto
 	if changed {
 		record("moderation.wiki_image.hide", "wiki-image", id.String(), map[string]any{"motivo": rep.Reason})
 	}
-	return " La imagen de la wiki quedó oculta." + sentStays, nil
+	return textos.IssuesDWikiImagenQuedo.T(ctx) + sentStays, nil
 }

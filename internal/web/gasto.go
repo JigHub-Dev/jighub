@@ -15,6 +15,7 @@ import (
 	"jighub/internal/authz"
 	"jighub/internal/estadisticas"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vadmin"
 	"jighub/internal/web/vistas/vbase"
 )
@@ -27,7 +28,7 @@ func tokenUsageRange(now time.Time, days int) (since, until pgtype.Date) {
 
 func (s *Server) tokenUsagePageShow(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	ctx := r.Context()
-	pg, err := s.dbPage(ctx, ref, u, "estadisticas", "Gasto de tokens", vbase.Crumb{Label: "Gasto de tokens"})
+	pg, err := s.dbPage(ctx, ref, u, "estadisticas", textos.OrgCGastoDeTokens.T(ctx), vbase.Crumb{Label: textos.OrgCGastoDeTokens.T(ctx)})
 	if err != nil {
 		s.jigdFail(w, r, err)
 		return
@@ -44,13 +45,13 @@ func (s *Server) tokenUsagePageShow(w http.ResponseWriter, r *http.Request, ref 
 	since, until := tokenUsageRange(now, vm.Days)
 	if r.URL.Query().Get("format") == "csv" {
 		if !vm.Member {
-			s.fail(w, r, http.StatusForbidden, "Solo para miembros", "El gasto cruzado con los cambios lo descargan los miembros del proyecto.")
+			s.fail(w, r, http.StatusForbidden, textos.OrgCSoloMiembros.T(ctx), textos.OrgCGastoDescargan.T(ctx))
 			return
 		}
 		y, err := estadisticas.CargarRinde(ctx, s.q, ref.Project.ID, since, until)
 		if err != nil {
 			s.logErr(r, err)
-			s.fail(w, r, http.StatusInternalServerError, "No pudimos leer el gasto", "Falló la lectura de la base de datos. Vuelve a cargar en unos segundos.")
+			s.fail(w, r, http.StatusInternalServerError, textos.OrgCNoLeimosGasto.T(ctx), textos.OrgCFalloBase.T(ctx))
 			return
 		}
 		estadisticas.ServirRindeCSV(w, ref.Org.Slug+"-"+ref.Project.Slug+"-"+strconv.Itoa(vm.Days)+"d", y, now)
@@ -66,11 +67,11 @@ func (s *Server) tokenUsagePageShow(w http.ResponseWriter, r *http.Request, ref 
 	}
 	if err != nil {
 		s.logErr(r, err)
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer el gasto", "Falló la lectura de la base de datos. Vuelve a cargar en unos segundos.")
+		s.fail(w, r, http.StatusInternalServerError, textos.OrgCNoLeimosGasto.T(ctx), textos.OrgCFalloBase.T(ctx))
 		return
 	}
 	if u != nil && s.can(ctx, u, authz.ProjectVisibility, ref) {
-		vm.CanImage, vm.Public, vm.Markdown = true, s.canView(ctx, ref.Project, nil), usageBadgeMarkdown(s.cfg.BaseURL, ref)
+		vm.CanImage, vm.Public, vm.Markdown = true, s.canView(ctx, ref.Project, nil), usageBadgeMarkdown(ctx, s.cfg.BaseURL, ref)
 		if days, err := s.q.GetUsageBadge(ctx, ref.Project.ID); err == nil {
 			vm.ImageDays = int(days)
 		}

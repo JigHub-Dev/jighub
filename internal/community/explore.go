@@ -10,6 +10,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"jighub/internal/db"
 	"jighub/internal/issues"
 	"jighub/internal/store"
 )
@@ -396,7 +397,7 @@ func (s *Service) CardsOf(ctx context.Context, ids []uuid.UUID) ([]Card, error) 
 	}
 	win := time.Now().AddDate(0, 0, -WindowDays)
 	// Lo cerrado a todos no tiene portada, venga de donde venga la lista de ids.
-	rows, err := s.pool.Query(ctx, cardSelect+` WHERE p.id = ANY($3) AND `+openProject, win, win.UnixMilli(), ids)
+	rows, err := db.Joined{Pool: s.pool}.Query(ctx, cardSelect+` WHERE p.id = ANY($3) AND `+openProject, win, win.UnixMilli(), ids)
 	if err != nil {
 		return nil, err
 	}
@@ -414,6 +415,20 @@ func (s *Service) CardsOf(ctx context.Context, ids []uuid.UUID) ([]Card, error) 
 		c.Health, c.Activity, c.Rank = Rank(*c)
 	}
 	return cards, nil
+}
+
+// TrunkFigures cuenta los cambios de esos troncos y dice cuándo entró el último; cero si no hay ninguno.
+func (s *Service) TrunkFigures(ctx context.Context, projects []uuid.UUID) (changes int, last time.Time, err error) {
+	var at *time.Time
+	err = s.pool.QueryRow(ctx, `SELECT
+		(SELECT coalesce(sum(changes), 0)::bigint FROM trunk_counts WHERE project_id = ANY($1) AND kind = 'total'),
+		(SELECT max(u.landed_at) FROM unnest($1::uuid[]) p(id)
+			CROSS JOIN LATERAL (SELECT landed_at FROM trunk_index WHERE project_id = p.id ORDER BY landed_at DESC LIMIT 1) u)`,
+		projects).Scan(&changes, &at)
+	if at != nil {
+		last = *at
+	}
+	return changes, last, err
 }
 
 // ActiveAgents cuenta los agentes distintos con lands en las últimas 24 h en esos proyectos (uno que trabaja en varios cuenta una vez).
@@ -529,7 +544,7 @@ func (s *Service) SearchPeople(ctx context.Context, text string, limit int, hide
 	if text == "" {
 		return nil, nil
 	}
-	rows, err := s.pool.Query(ctx, `
+	rows, err := db.Joined{Pool: s.pool}.Query(ctx, `
 		SELECT u.id, u.handle, u.display_name, u.kind, u.bio
 		FROM users u LEFT JOIN users r ON r.id = u.responsible_user_id LEFT JOIN organizations o ON o.id = u.responsible_org_id
 		WHERE u.disabled_at IS NULL AND u.quarantined_at IS NULL AND r.quarantined_at IS NULL
@@ -566,7 +581,7 @@ func (s *Service) SearchOrgs(ctx context.Context, text string, limit int) ([]Org
 	if text == "" {
 		return nil, nil
 	}
-	rows, err := s.pool.Query(ctx, `
+	rows, err := db.Joined{Pool: s.pool}.Query(ctx, `
 		SELECT o.id, o.slug, o.name, o.description FROM organizations o
 		WHERE (o.slug ILIKE '%' || $1 || '%' OR o.name ILIKE '%' || $1 || '%')
 		  AND NOT o.private

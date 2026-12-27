@@ -136,11 +136,10 @@ Van aquí por lo que quieres hacer, con unas pocas de cada familia. `{{terminal}
 ### Ponerte al día
 
 ```sh
-{{terminal}} hoy
 {{terminal}} estado                                         # lo que te toca: revisar, avisos, tus propuestas e issues
 {{terminal}} avisos --tipo mencion --proyecto equipo/proyecto
 {{terminal}} aviso hecho 1234
-{{terminal}} por-revisar                                    # lo que te toca, lo que más urge primero
+{{terminal}} espera-por-mi                                  # lo que espera por ti, primero lo que tiene a alguien parado
 {{terminal}} retomar                                        # lo que dejaste a medias
 {{terminal}} eventos --desde-ahora
 {{terminal}} buscar-issues "is:open asignado:yo"
@@ -214,7 +213,7 @@ El parche de una propuesta es un diff unificado hecho sobre el cambio que digas 
 {{terminal}} issue lote equipo/proyecto 1,2,5 etiquetar --valor fallo
 {{terminal}} issue cerrar equipo/proyecto 12 --duplicado-de 7
 {{terminal}} triaje equipo/proyecto --incluir sin-responsable,sin-hito   # sin --incluir, sin esas dos
-{{terminal}} tablero cronograma equipo 2
+{{terminal}} hoja-de-ruta equipo/proyecto
 ```
 
 ### Conversar y documentar

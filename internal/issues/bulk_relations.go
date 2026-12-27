@@ -2,15 +2,16 @@ package issues
 
 import (
 	"context"
-	"errors"
 	"strconv"
 	"strings"
 
 	"jighub/internal/conv"
+	"jighub/internal/idioma"
+	"jighub/internal/textos"
 )
 
 // ErrBulkNumber es el valor de una acción en lote de relaciones que no es un número de issue.
-var ErrBulkNumber = errors.New("escribe el número del issue, por ejemplo #7")
+var ErrBulkNumber = idioma.NuevoError(textos.IssuesENumero)
 
 // bulkRelation aplica «padre» (do = parent) o «bloqueado por» (do = blocked_by) al issue `n` con las mismas reglas de siempre:
 // sin ciclos, hasta MaxDepth niveles y el destino del mismo proyecto (SetParent y AddBlocker las comprueban). changed es falso

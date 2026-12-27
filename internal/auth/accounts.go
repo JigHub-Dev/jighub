@@ -19,18 +19,25 @@ import (
 	"jighub/internal/audit"
 	"jighub/internal/db"
 	"jighub/internal/fecha"
+	"jighub/internal/idioma"
 	"jighub/internal/notify"
 	"jighub/internal/social"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // Errores con mensaje para la persona.
 var (
-	ErrSignupClosed      = errors.New("esta instalación no admite cuentas nuevas sin invitación: pídele una a quien administra tu organización; si ya tienes cuenta aquí, entra con la passkey o la cuenta con la que la creaste")
-	ErrIdentityTaken     = errors.New("esa cuenta de GitHub o Google ya está vinculada a otra cuenta de jighub")
-	ErrAccountDisabled   = errors.New("esa cuenta está desactivada: pide que la reactiven a quien administra esta instalación o tu organización, o entra con otra cuenta")
-	ErrLastSignInMethod  = errors.New("no puedes quitar tu única forma de entrar: añade otra primero")
-	ErrHandleUnavailable = errors.New("ese nombre ya está en uso o está reservado")
+	ErrSignupClosed      = idioma.NuevoError(textos.CuentasEntrarSinAltas)
+	ErrIdentityTaken     = idioma.NuevoError(textos.CuentasEntrarIdentidadTomada)
+	ErrAccountDisabled   = idioma.NuevoError(textos.CuentasEntrarCuentaDesactivada)
+	ErrLastSignInMethod  = idioma.NuevoError(textos.CuentasEntrarUltimaForma)
+	ErrHandleUnavailable = idioma.NuevoError(textos.CuentasEntrarNombreOcupado)
+
+	errAuthorizationUsed = idioma.NuevoError(textos.CuentasEntrarAutorizacionUsada)
+	errNoIdentity        = idioma.NuevoError(textos.CuentasEntrarSinIdentidad)
+	errNoPasskey         = idioma.NuevoError(textos.CuentasEntrarPasskeyNoExiste)
+	errNoMethod          = idioma.NuevoError(textos.CuentasEntrarFormaNoExiste)
 )
 
 // Política de altas (JIGHUB_SIGNUP).
@@ -89,7 +96,7 @@ func (s *Service) TakeOAuth(ctx context.Context, id uuid.UUID) (OAuthData, error
 	var d OAuthData
 	row, err := s.q.TakeCeremony(ctx, store.TakeCeremonyParams{ID: id, Kind: "oauth"})
 	if err != nil {
-		return d, errors.New("la autorización venció o ya se usó: empieza de nuevo")
+		return d, errAuthorizationUsed
 	}
 	return d, json.Unmarshal(row.Data, &d)
 }
@@ -133,7 +140,7 @@ func (s *Service) LoginWithProfile(ctx context.Context, p social.Profile, d OAut
 
 func (s *Service) loginWithProfile(ctx context.Context, p social.Profile, d OAuthData, o SocialOptions) (SocialOutcome, error) {
 	if p.Subject == "" {
-		return SocialOutcome{}, errors.New("el proveedor no devolvió una identidad")
+		return SocialOutcome{}, errNoIdentity
 	}
 	if d.LinkUser != nil {
 		return s.link(ctx, p, *d.LinkUser, o)
@@ -331,7 +338,7 @@ func (s *Service) signUp(ctx context.Context, p social.Profile, d OAuthData, o S
 			}
 		}
 		if err := audit.Write(ctx, q, audit.Event{ActorID: u.ID, ActorKind: "person", Action: audit.SignUp, ResourceKind: "user", ResourceID: u.Handle, IP: o.IP,
-			Detail: map[string]any{"proveedor": p.Provider, "primero": first, "invitación": link.Inv.ID != uuid.Nil}}); err != nil {
+			Detail: map[string]any{"proveedor": p.Provider, "primero": first, "invitación": link.Inv.ID != uuid.Nil}}); err != nil { // idioma: no
 			return err
 		}
 		out = SocialOutcome{User: u, Created: true}
@@ -422,7 +429,7 @@ type invitadoData struct {
 // deadLink es el fallo de un alta cuyo enlace dejó de valer; los demás errores pasan como están.
 func deadLink(err error) error {
 	if accounts.KindOf(err) == accounts.KindNotFound {
-		return &accounts.Error{Kind: accounts.KindInvalid, Msg: "esa invitación no existe, ya se usó o venció"}
+		return cuentaFija(accounts.Error{Kind: accounts.KindInvalid}, textos.CuentasEntrarInvitacionNoVale)
 	}
 	return err
 }
@@ -472,7 +479,7 @@ func (s *Service) BeginInvitedRegistration(ctx context.Context, token, handle, d
 func (s *Service) FinishInvitedRegistration(ctx context.Context, ceremony uuid.UUID, r *http.Request, c Client, onCreate func(context.Context, *store.Queries, store.User, bool) error) (store.User, string, error) {
 	row, err := s.q.TakeCeremony(ctx, store.TakeCeremonyParams{ID: ceremony, Kind: "registro-invitado"})
 	if err != nil {
-		return store.User{}, "", &accounts.Error{Kind: accounts.KindInvalid, Msg: "la ceremonia venció o no existe: empieza de nuevo"}
+		return store.User{}, "", cuentaFija(accounts.Error{Kind: accounts.KindInvalid}, textos.CuentasEntrarCeremoniaVencida)
 	}
 	var d invitadoData
 	if err := json.Unmarshal(row.Data, &d); err != nil {
@@ -535,7 +542,7 @@ func (s *Service) FinishInvitedRegistration(ctx context.Context, ceremony uuid.U
 			}
 		}
 		return audit.Write(ctx, q, audit.Event{ActorID: user.ID, ActorKind: "person", Action: audit.SignUp, ResourceKind: "user", ResourceID: user.Handle, IP: c.IP,
-			Detail: map[string]any{"proveedor": "passkey", "invitación": true}})
+			Detail: map[string]any{"proveedor": "passkey", "invitación": true}}) // idioma: no
 	})
 	if err != nil {
 		if isUniqueViolation(err) {
@@ -573,7 +580,7 @@ func (s *Service) BeginAddPasskey(ctx context.Context, user uuid.UUID) (uuid.UUI
 func (s *Service) FinishAddPasskey(ctx context.Context, ceremony, expectUser uuid.UUID, name, ip string, r *http.Request) error {
 	row, err := s.q.TakeCeremony(ctx, store.TakeCeremonyParams{ID: ceremony, Kind: "agregar-passkey"})
 	if err != nil || row.UserID == nil || *row.UserID != expectUser {
-		return &accounts.Error{Kind: accounts.KindInvalid, Msg: "la ceremonia venció o no es tuya: empieza de nuevo"}
+		return cuentaFija(accounts.Error{Kind: accounts.KindInvalid}, textos.CuentasEntrarCeremoniaAjena)
 	}
 	var session webauthn.SessionData
 	if err := json.Unmarshal(row.Data, &session); err != nil {
@@ -589,7 +596,7 @@ func (s *Service) FinishAddPasskey(ctx context.Context, ceremony, expectUser uui
 	}
 	credJSON, _ := json.Marshal(cred)
 	if name = strings.TrimSpace(name); name == "" || len(name) > 60 {
-		name = "Passkey del " + fecha.Dia(s.now())
+		name = "Passkey del " + fecha.Dia(s.now()) // idioma: no
 	}
 	return s.inTx(ctx, func(q *store.Queries) error {
 		if err := q.AddCredential(ctx, store.AddCredentialParams{CredentialID: cred.ID, UserID: expectUser, Name: name, Credential: credJSON}); err != nil {
@@ -622,7 +629,7 @@ func removePasskey(ctx context.Context, q *store.Queries, user uuid.UUID, creden
 		return err
 	}
 	if n == 0 {
-		return errors.New("esa passkey no existe")
+		return errNoPasskey
 	}
 	if err := q.DeleteRecoveryEmailCodesOfUser(ctx, user); err != nil {
 		return err
@@ -653,7 +660,7 @@ func (s *Service) RemoveIdentity(ctx context.Context, user, identity uuid.UUID, 
 			return err
 		}
 		if n == 0 {
-			return errors.New("esa forma de entrar no existe")
+			return errNoMethod
 		}
 		return audit.Write(ctx, q, audit.Event{ActorID: user, Action: audit.IdentityUnlinked, ResourceKind: "identity", ResourceID: identity.String(), IP: ip,
 			Detail: map[string]any{"proveedor": provider}})
@@ -662,7 +669,7 @@ func (s *Service) RemoveIdentity(ctx context.Context, user, identity uuid.UUID, 
 
 // ErrLastStrongFactor se devuelve al quitar la última passkey de quien no tiene TOTP y es miembro o colaborador externo
 // de una organización que exige verificación en dos pasos: se quedaría sin poder abrir sus proyectos.
-var ErrLastStrongFactor = errors.New("no puedes quitar tu última passkey: una organización tuya exige verificación en dos pasos o una passkey. Activa antes la verificación en dos pasos")
+var ErrLastStrongFactor = idioma.NuevoError(textos.CuentasEntrarUltimaPasskey)
 
 // guardLastFactor impide quitar la única passkey cuando la cuenta se quedaría sin passkey ni TOTP dentro de una
 // organización con la política «exigir 2FA o passkey».

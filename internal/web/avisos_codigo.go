@@ -11,8 +11,11 @@ import (
 
 	"github.com/google/uuid"
 
+	"context"
+	"jighub/internal/idioma"
 	"jighub/internal/pathwatch"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 )
 
@@ -27,14 +30,14 @@ func (s *Server) codeWatches() *pathwatch.CodeService {
 }
 
 // codeWhat dice qué se sigue: la función, o las líneas donde van.
-func codeWhat(c pathwatch.Code) string {
+func codeWhat(ctx context.Context, c pathwatch.Code) string {
 	switch {
 	case c.Symbol != "":
 		return c.Symbol
 	case c.From == c.To:
-		return "línea " + strconv.Itoa(c.From)
+		return textos.EnjambreAgentesRutaLinea.T(ctx, c.From)
 	}
-	return "líneas " + strconv.Itoa(c.From) + "-" + strconv.Itoa(c.To)
+	return textos.EnjambreAgentesRutaLineas.T(ctx, c.From, c.To)
 }
 
 func (s *Server) codeWatchSave(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
@@ -43,7 +46,7 @@ func (s *Server) codeWatchSave(w http.ResponseWriter, r *http.Request, ref vbase
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, 16<<10)
 	if err := r.ParseForm(); err != nil {
-		s.fail(w, r, http.StatusBadRequest, "No entendimos ese formulario", "Recarga la página e inténtalo otra vez.")
+		s.fail(w, r, http.StatusBadRequest, textos.EnjambreAgentesRutaFormulario.T(r.Context()), textos.EnjambreAgentesRutaOtraVez.T(r.Context()))
 		return
 	}
 	ctx := r.Context()
@@ -64,7 +67,7 @@ func (s *Server) codeWatchSave(w http.ResponseWriter, r *http.Request, ref vbase
 			in.From, errA = strconv.Atoi(strings.TrimSpace(a))
 			in.To, errB = strconv.Atoi(strings.TrimSpace(b))
 			if errA != nil || errB != nil {
-				s.fail(w, r, http.StatusUnprocessableEntity, "No se puede", pathwatch.ErrSpec.Error())
+				s.fail(w, r, http.StatusUnprocessableEntity, textos.EnjambreAgentesRutaNoSePuede.T(r.Context()), idioma.Mensaje(r.Context(), pathwatch.ErrSpec))
 				return
 			}
 		}
@@ -78,19 +81,19 @@ func (s *Server) codeWatchSave(w http.ResponseWriter, r *http.Request, ref vbase
 	switch {
 	case errors.Is(err, pathwatch.ErrSpec), errors.Is(err, pathwatch.ErrNotThere), errors.Is(err, pathwatch.ErrAmbiguous),
 		errors.Is(err, pathwatch.ErrAnalyze), errors.Is(err, pathwatch.ErrUsers), errors.Is(err, pathwatch.ErrPath):
-		s.fail(w, r, http.StatusUnprocessableEntity, "No se puede", err.Error())
+		s.fail(w, r, http.StatusUnprocessableEntity, textos.EnjambreAgentesRutaNoSePuede.T(r.Context()), idioma.Mensaje(r.Context(), err))
 		return
 	case errors.Is(err, pathwatch.ErrNoCode):
-		s.fail(w, r, http.StatusForbidden, "No se puede", err.Error())
+		s.fail(w, r, http.StatusForbidden, textos.EnjambreAgentesRutaNoSePuede.T(r.Context()), idioma.Mensaje(r.Context(), err))
 		return
 	case errors.Is(err, pathwatch.ErrCodeLimit):
-		s.fail(w, r, http.StatusTooManyRequests, "No se puede", err.Error())
+		s.fail(w, r, http.StatusTooManyRequests, textos.EnjambreAgentesRutaNoSePuede.T(r.Context()), idioma.Mensaje(r.Context(), err))
 		return
 	case err != nil:
 		s.logErr(r, err)
-		s.fail(w, r, http.StatusServiceUnavailable, "No se pudo guardar", "Vuelve a intentarlo en unos segundos.")
+		s.fail(w, r, http.StatusServiceUnavailable, textos.EnjambreAgentesRutaNoGuardo.T(r.Context()), textos.EnjambreAgentesRutaReintenta.T(r.Context()))
 		return
 	}
-	s.avisoSet(w, "ok", "Guardado.")
+	s.avisoSet(w, "ok", textos.EnjambreAgentesRutaGuardado.T(r.Context()))
 	http.Redirect(w, r, ref.Base()+"/avisos-de-ruta", http.StatusSeeOther)
 }

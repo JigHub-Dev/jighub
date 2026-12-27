@@ -258,7 +258,7 @@ func TestJigLoginDesdeOtraMaquina(t *testing.T) {
 		t.Fatalf("recoger: %d %v", got, out)
 	}
 	c := jwtClaims(t, out)
-	if c["sub"] != "ana" || c["aud"] != "jigd" || c["iss"] != origin || c["scope"] != "project:jig:land project:jig:read" ||
+	if c["sub"] != "ana" || c["aud"] != "jigd" || c["iss"] != origin || c["scope"] != "project:jig:land project:jig:read project:jig:verify_now" ||
 		c["cnf"].(map[string]any)["jkt"] != m.thumbprint() || c["exp"].(float64)-c["iat"].(float64) != 300 {
 		t.Fatalf("reclamaciones: %v", c)
 	}

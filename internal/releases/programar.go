@@ -14,7 +14,9 @@ import (
 
 	"jighub/internal/campoerr"
 	"jighub/internal/conv"
+	"jighub/internal/idioma"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/trunks"
 )
 
@@ -47,11 +49,13 @@ func (s *Service) Schedule(ctx context.Context, p store.Project, who trunks.Acto
 	}
 	switch {
 	case !rel.Draft:
-		return Release{}, fail("«%s» ya está publicada.", tag)
+		return Release{}, failEntregaA(func(ctx context.Context) string { return textos.EntregaEYaPublicada.T(ctx, tag) })
 	case !at.After(now):
-		return Release{}, bad(campoerr.Dato{Field: "publish_at", Expected: "una hora futura en UTC"}, "Esa hora ya pasó: pon una futura (las horas son UTC).")
+		return Release{}, textos.EntregaAConTexto(bad(campoerr.Dato{Field: "publish_at", Expected: "una hora futura en UTC"}, // idioma: no (detalle de la API)
+			"%s", textos.EntregaEHoraPasada.En(idioma.ES)), textos.EntregaEHoraPasada)
 	case at.Sub(now) > MaxScheduleAhead:
-		return Release{}, bad(campoerr.Dato{Field: "publish_at", Expected: "como mucho a un año"}, "Se programa como mucho con un año de antelación.")
+		return Release{}, textos.EntregaAConTexto(bad(campoerr.Dato{Field: "publish_at", Expected: "como mucho a un año"}, // idioma: no (detalle de la API)
+			"%s", textos.EntregaEUnAnoMaximo.En(idioma.ES)), textos.EntregaEUnAnoMaximo)
 	}
 	// Un nombre protegido lo programa quien podría publicarlo.
 	if err := s.guardName(ctx, p, who, rel.Tag); err != nil {
@@ -78,9 +82,9 @@ func (s *Service) Unschedule(ctx context.Context, p store.Project, who trunks.Ac
 	}
 	switch {
 	case !rel.Draft:
-		return Release{}, fail("«%s» ya está publicada.", tag)
+		return Release{}, failEntregaA(func(ctx context.Context) string { return textos.EntregaEYaPublicada.T(ctx, tag) })
 	case rel.PublishAt.IsZero() && rel.PublishError == "":
-		return Release{}, fail("«%s» no tiene una publicación programada.", tag)
+		return Release{}, failEntregaA(func(ctx context.Context) string { return textos.EntregaESinProgramar.T(ctx, tag) })
 	}
 	if err := s.guardName(ctx, p, who, rel.Tag); err != nil {
 		return Release{}, err

@@ -17,9 +17,12 @@ import (
 
 	"jighub/internal/claves"
 	"jighub/internal/conv"
+	"jighub/internal/db"
+	"jighub/internal/idioma"
 	"jighub/internal/notify"
 	"jighub/internal/purgados"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/tope"
 )
 
@@ -75,11 +78,11 @@ var (
 	ErrQuestionOptions = errors.New("las opciones son de 2 a 4, distintas y de hasta 120 caracteres, o ninguna")
 	ErrQuestionPath    = errors.New("la ruta es demasiado larga (hasta 300 caracteres)")
 	ErrQuestionLimit   = errors.New("hay demasiadas preguntas sin responder: espera una respuesta o retira alguna")
-	ErrNoQuestion      = errors.New("no existe esa pregunta")
-	ErrQuestionClosed  = errors.New("esa pregunta ya no espera respuesta")
-	ErrNotAnswerer     = errors.New("responde quien responde por el agente o quien gestiona issues, y siempre una persona")
+	ErrNoQuestion      = idioma.NuevoError(textos.IssuesEPreguntaNoExiste)
+	ErrQuestionClosed  = idioma.NuevoError(textos.IssuesEPreguntaCerrada)
+	ErrNotAnswerer     = idioma.NuevoError(textos.IssuesEQuienResponde)
 	ErrNotAsker        = errors.New("solo la retira quien la hizo")
-	ErrAnswerText      = errors.New("elige una opción o escribe la respuesta: hasta 2000 caracteres")
+	ErrAnswerText      = idioma.NuevoError(textos.IssuesERespuesta)
 	ErrQuestionElse    = errors.New("lo que harás si nadie contesta va en hasta 500 caracteres")
 	ErrQuestionWait    = errors.New("el plazo propio es de 5 minutos o más y va con lo que harás si nadie contesta")
 )
@@ -205,6 +208,7 @@ func lockQuestions(ctx context.Context, q *store.Queries, p conv.Project) error 
 
 // expireQuestions caduca lo que pasó su plazo, antes de cada lectura o escritura (y en la pasada de avisos).
 func (s *Service) expireQuestions(ctx context.Context, p conv.Project) error {
+	ctx = db.Mantenimiento(ctx)
 	pid := p.ID
 	return s.q.QuestionsExpire(ctx, store.QuestionsExpireParams{ProjectID: &pid, Now: queueTime(s.Now())})
 }

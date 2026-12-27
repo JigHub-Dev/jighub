@@ -421,7 +421,7 @@ func jigClip(s string, max int) string {
 
 // withoutTitle es head, un principio de un motivo que empieza por title, sin el título o el trozo que quede de él.
 func withoutTitle(head, title string) string {
-	return "(título eliminado)" + head[min(len(head), len(title)):]
+	return "(título eliminado)" + head[min(len(head), len(title)):] // idioma: no (se guarda en la base)
 }
 
 // scrubReversions quita title de lo que dejaron las reversiones del @tx, que entró con motive. Donde el motivo va entero ya lo
@@ -537,7 +537,7 @@ func (s *Service) ReapplyTitle(ctx context.Context, p store.Project, e purgados.
 // propuesta no queda abierta.
 func (s *Service) ReapplyContent(ctx context.Context, e purgados.Entry) error {
 	return s.inTx(ctx, func(ctx context.Context, q store.Querier) error {
-		if err := q.ReapplyCloseEmptied(ctx, store.ReapplyCloseEmptiedParams{ClosedBy: "restauración", RevisionID: e.ID}); err != nil {
+		if err := q.ReapplyCloseEmptied(ctx, store.ReapplyCloseEmptiedParams{ClosedBy: "restauración", RevisionID: e.ID}); err != nil { // idioma: no (se guarda en la base)
 			return err
 		}
 		if err := q.ReapplyCloseEmptiedTrunk(ctx, e.ID); err != nil {

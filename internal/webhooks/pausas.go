@@ -9,9 +9,11 @@ import (
 	"log/slog"
 
 	"jighub/internal/authz"
+	"jighub/internal/idioma"
 	"jighub/internal/notify"
 	"jighub/internal/rls"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // Motivos de `data.reason` de webhook.paused.
@@ -22,8 +24,8 @@ const (
 )
 
 const (
-	pausedGoneMsg    = "El destino respondió 410 (ya no existe)."
-	pausedAddressMsg = "La dirección no es válida con la política de esta instalación."
+	pausedGoneMsg    = "El destino respondió 410 (ya no existe)."                       // idioma: no (se guarda y lo lee la API)
+	pausedAddressMsg = "La dirección no es válida con la política de esta instalación." // idioma: no (se guarda y lo lee la API)
 )
 
 func pauseCode(reason string) string {
@@ -68,8 +70,18 @@ func (s *Service) inboxPaused(ctx context.Context, w store.Webhook, reason strin
 		slog.Warn("webhooks: no se pudo saber a quién avisar de la pausa", "webhook", w.ID, "error", err)
 	}
 	for _, user := range to {
+		lang, body := ctx, reason // el aviso va en el idioma de quien lo recibe
+		if u, err := s.q.GetUser(ctx, user); err == nil {
+			lang = idioma.Con(ctx, u.Language)
+		}
+		switch reason {
+		case pausedGoneMsg:
+			body = textos.EnjambreParteDestinoYaNoExiste.T(lang)
+		case pausedAddressMsg:
+			body = textos.EnjambreParteDireccionNoValida.T(lang)
+		}
 		if _, err := s.q.InsertNotification(ctx, store.InsertNotificationParams{UserID: user, ProjectID: w.ProjectID, Kind: "webhook-pausado", Urgency: "inmediata",
-			Subject: "webhook:" + w.ID.String(), Title: "Se pausó el webhook «" + w.Name + "»", Body: reason, Href: href, Detail: []byte("{}")}); err != nil {
+			Subject: "webhook:" + w.ID.String(), Title: textos.EnjambreParteWebhookPausado.T(lang, w.Name), Body: body, Href: href, Detail: []byte("{}")}); err != nil {
 			slog.Warn("webhooks: no se pudo avisar de la pausa", "webhook", w.ID, "error", err)
 		}
 	}

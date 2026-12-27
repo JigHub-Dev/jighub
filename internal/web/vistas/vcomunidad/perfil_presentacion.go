@@ -29,7 +29,7 @@ type ProfileEditVM struct {
 	Links       [community.MaxProfileLinks]vbase.LinkSlot
 
 	About       *vbase.OrgAboutVM      // solo en organizaciones: descripción y enlaces (org_pagina.go)
-	Visibility  *vbase.OrgVisibilityVM // solo en organizaciones (organizaciones_privadas.go)
+	OrgNav      *vbase.OrgVM           // solo en organizaciones: las secciones de sus ajustes
 	Discussions *vbase.OrgDiscChoiceVM // solo en organizaciones, para sus dueños (org_discusiones.go)
 	Image       *vbase.OrgImageVM      // solo en organizaciones (org_imagen.go)
 	Notice      *vbase.OrgNoticeVM     // solo en organizaciones, para sus dueños (aviso_org.go)

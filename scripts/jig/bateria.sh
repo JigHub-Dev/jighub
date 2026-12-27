@@ -19,14 +19,11 @@ if [[ ${1:-} == --pg || ${1:-} == --motor ]]; then
   # Su propio PostgreSQL, aparte del de quien prueba a mano (54329): lo que uno escribe a disco frena al otro.
   export JIGHUB_PG_PUERTO=54330 JIGHUB_PG_CARPETA=$JIGHUB_PRUEBAS/pg-bateria
   . scripts/jig/pg-memoria.sh bateria 54330
-  # En disco, las copias de una batería entera se acumulan (más de 40 GB) y llenan la máquina: sin sitio de sobra, cada una
-  # se borra al terminar su prueba.
-  (($(df -Pk "$HOME" | awk 'NR == 2 { print int($4 / 1048576) }') >= 100)) || export JIGHUB_PRUEBAS_BORRAR=1
   . scripts/jig/pg.sh
 fi
 
-# Bases nuevas en cada corrida. Nadie más usa este PostgreSQL: tirarlo entero no hace esperar, y borrar una a una los
-# cientos de copias que deja una corrida, minutos. Al terminar se tira también, para devolver el disco y la memoria.
+# Bases nuevas en cada corrida. Nadie más usa este PostgreSQL: tirarlo entero no hace esperar, y borrar una a una las
+# copias que deja una corrida, sí. Al terminar se tira también, para devolver el disco y la memoria.
 tirar_pg() {
   pg_ctl -D "$PG" -m immediate -w stop >/dev/null 2>&1
   # Son cientos de miles de archivos: se apartan y se borran por detrás.

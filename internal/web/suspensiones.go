@@ -3,19 +3,20 @@ package web
 import (
 	"context"
 	"net/http"
-	"strconv"
 
 	"jighub/internal/accounts"
 	"jighub/internal/audit"
+	"jighub/internal/idioma"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 )
 
 // Suspender cuentas desde /moderacion (internal/accounts/suspension.go).
 
 func init() {
-	vbase.AuditLabels[audit.UserSuspended] = "Suspendió una cuenta"
-	vbase.AuditLabels[audit.UserUnsuspended] = "Levantó una suspensión"
+	vbase.AuditText(audit.UserSuspended, textos.OrgHSuspAudito)
+	vbase.AuditText(audit.UserUnsuspended, textos.OrgHSuspAuditoLevanto)
 	cuentasRoutes = append(cuentasRoutes, func(s *Server, g, _ *http.ServeMux) {
 		g.HandleFunc("POST /moderacion/suspender", s.adminOnly(s.suspendPost))
 		g.HandleFunc("POST /moderacion/suspensiones/{handle}/levantar", s.adminOnly(s.unsuspendPost))
@@ -39,14 +40,15 @@ func (s *Server) suspendPost(w http.ResponseWriter, r *http.Request, _ store.Use
 		return
 	}
 	u, err := s.accounts.Suspend(r.Context(), c, formVal(r, "cuenta"), formVal(r, "motivo"))
-	ok := "Cuenta @" + u.Handle + " suspendida: sin sesiones ni tokens, con sus agentes y aplicaciones cortados y sus proyectos en privado."
+	ctx := r.Context()
+	ok := textos.OrgHSuspHecha.T(ctx, u.Handle)
 	if err == nil && s.accounts.AnyClosePending(r.Context()) {
-		ok = "Cuenta @" + u.Handle + " suspendida. " + closingInJig
+		ok = textos.OrgHSuspHechaCerrando.T(ctx, u.Handle, textos.CuentasDatosCerrandoEnJig.T(ctx))
 	}
 	if err == nil && formVal(r, "ocultar_textos") != "" {
 		var n int
 		n, err = s.accounts.HideWritings(r.Context(), c, u.Handle)
-		ok += " Textos ocultados en proyectos ajenos: " + strconv.Itoa(n) + "."
+		ok += textos.OrgHSuspOcultados.T(ctx, idioma.Numero(ctx, n))
 	}
 	s.finish(w, r, "/moderacion", err, ok)
 }
@@ -56,5 +58,5 @@ func (s *Server) unsuspendPost(w http.ResponseWriter, r *http.Request, _ store.U
 		return
 	}
 	u, err := s.accounts.Unsuspend(r.Context(), c, r.PathValue("handle"))
-	s.finish(w, r, "/moderacion", err, "Suspensión de @"+u.Handle+" levantada. Sus proyectos vuelven a verse como antes; tendrá que crear tokens nuevos, y quien usaba sus aplicaciones, volver a autorizarlas.")
+	s.finish(w, r, "/moderacion", err, textos.OrgHSuspLevantada.T(r.Context(), u.Handle))
 }

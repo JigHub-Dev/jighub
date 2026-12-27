@@ -1,53 +1,64 @@
 package vtrabajo
 
 import (
+	"context"
+
+	"jighub/internal/textos"
 	"jighub/internal/web/ui"
 	"jighub/internal/web/vistas/vbase"
 )
 
+// propRequiredHint es la ayuda bajo el campo de una propiedad obligatoria en los ajustes de un proyecto.
+func propRequiredHint(ctx context.Context, required bool) string {
+	if required {
+		return textos.IssuesTRequiredHint.T(ctx)
+	}
+	return ""
+}
+
 templ OrgPropertiesPage(vm OrgPropertiesVM) {
 	@ui.Shell(vbase.ShellProps(ctx, vm.Page, "")) {
 		<div class="pagina">
-			@vbase.OrgHeader(vm.OrgVM, "Propiedades", "Datos propios para clasificar los proyectos y filtrar su lista. Solo los ve quien es de la organización.")
+			@vbase.OrgHeader(vm.OrgVM, textos.IssuesTPropsTitle.T(ctx), textos.IssuesTPropsIntro.T(ctx))
 			<section class="seccion" aria-labelledby="prop-t">
-				<h2 id="prop-t">Propiedades</h2>
+				<h2 id="prop-t">{ textos.IssuesTPropsTitle.T(ctx) }</h2>
 				if len(vm.Props) == 0 {
-					<p class="mut">Todavía no hay ninguna. Por ejemplo, «equipo» como texto o «criticidad» como lista.</p>
+					<p class="mut">{ textos.IssuesTNoProps.T(ctx) }</p>
 				}
 				for _, p := range vm.Props {
 					<form class="form form-ancho" method="post" action={ templ.SafeURL("/orgs/" + vm.Org.Slug + "/propiedades/" + p.ID + "/editar") }>
-						@ui.TextInput(ui.FieldProps{ID: "nombre-" + p.ID, Name: "nombre", Label: "Nombre", Value: p.Name, Required: true})
+						@ui.TextInput(ui.FieldProps{ID: "nombre-" + p.ID, Name: "nombre", Label: textos.ComunNombre.T(ctx), Value: p.Name, Required: true})
 						if p.List {
-							@ui.TextArea(ui.FieldProps{ID: "valores-" + p.ID, Name: "valores", Label: "Valores, uno por línea", Value: p.OptionsText, Rows: 4, Hint: "Un valor que quites se borra de los proyectos que lo tenían."})
+							@ui.TextArea(ui.FieldProps{ID: "valores-" + p.ID, Name: "valores", Label: textos.IssuesTValuesPerLine.T(ctx), Value: p.OptionsText, Rows: 4, Hint: textos.IssuesTValuesHint.T(ctx)})
 						} else {
-							<p class="campo-ayuda">De texto libre.</p>
+							<p class="campo-ayuda">{ textos.IssuesTFreeText.T(ctx) }</p>
 						}
-						@ui.TextInput(ui.FieldProps{ID: "omision-" + p.ID, Name: "omision", Label: "Valor por omisión", Value: p.Default, Optional: true, Hint: "Con él nacen los proyectos nuevos. No cambia los que ya hay."})
-						<label class="marca-fila"><input type="checkbox" name="obligatoria" checked?={ p.Required }/> <span>Obligatoria: no se puede dejar vacía al editar un proyecto</span></label>
+						@ui.TextInput(ui.FieldProps{ID: "omision-" + p.ID, Name: "omision", Label: textos.IssuesTDefaultValue.T(ctx), Value: p.Default, Optional: true, Hint: textos.IssuesTDefaultHint.T(ctx)})
+						<label class="marca-fila"><input type="checkbox" name="obligatoria" checked?={ p.Required }/> <span>{ textos.IssuesTRequiredProp.T(ctx) }</span></label>
 						<div class="form-acciones">
-							@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Guardar", Type: "submit", Small: true})
+							@ui.Button(ui.ButtonProps{Variant: "secundario", Label: textos.ComunGuardar.T(ctx), Type: "submit", Small: true})
 						</div>
 					</form>
 					<form method="post" action={ templ.SafeURL("/orgs/" + vm.Org.Slug + "/propiedades/" + p.ID + "/borrar") }>
-						@ui.Button(ui.ButtonProps{Variant: "fantasma", Label: "Borrar " + p.Name, Type: "submit", Small: true, Attrs: templ.Attributes{"hx-confirm": "Se borra la propiedad y su valor en todos los proyectos. ¿Borrarla?"}})
+						@ui.Button(ui.ButtonProps{Variant: "fantasma", Label: textos.IssuesTDeleteX.T(ctx, p.Name), Type: "submit", Small: true, Attrs: templ.Attributes{"hx-confirm": textos.IssuesTConfirmDeleteProp.T(ctx)}})
 					</form>
 				}
 			</section>
 			<section class="seccion" aria-labelledby="nueva-t">
-				<h2 id="nueva-t">Nueva propiedad</h2>
+				<h2 id="nueva-t">{ textos.IssuesTNewProp.T(ctx) }</h2>
 				<form class="form form-ancho" method="post" action={ templ.SafeURL("/orgs/" + vm.Org.Slug + "/propiedades") }>
-					@ui.TextInput(ui.FieldProps{ID: "nombre", Label: "Nombre", Required: true})
-					@ui.Field(ui.FieldProps{ID: "clase", Label: "Clase"}) {
+					@ui.TextInput(ui.FieldProps{ID: "nombre", Label: textos.ComunNombre.T(ctx), Required: true})
+					@ui.Field(ui.FieldProps{ID: "clase", Label: textos.IssuesTColKind.T(ctx)}) {
 						<select class="entrada entrada-corta" id="clase" name="clase">
-							<option value="text">Texto</option>
-							<option value="list">Lista de valores</option>
+							<option value="text">{ textos.IssuesTKindText.T(ctx) }</option>
+							<option value="list">{ textos.IssuesTValueList.T(ctx) }</option>
 						</select>
 					}
-					@ui.TextArea(ui.FieldProps{ID: "valores", Label: "Valores de la lista, uno por línea", Optional: true, Rows: 4, Hint: "Solo para las de lista."})
-					@ui.TextInput(ui.FieldProps{ID: "omision", Label: "Valor por omisión", Optional: true, Hint: "Con él nacen los proyectos nuevos. En una lista, uno de sus valores."})
-					<label class="marca-fila"><input type="checkbox" name="obligatoria"/> <span>Obligatoria: no se puede dejar vacía al editar un proyecto</span></label>
+					@ui.TextArea(ui.FieldProps{ID: "valores", Label: textos.IssuesTListValuesPerLine.T(ctx), Optional: true, Rows: 4, Hint: textos.IssuesTListOnly.T(ctx)})
+					@ui.TextInput(ui.FieldProps{ID: "omision", Label: textos.IssuesTDefaultValue.T(ctx), Optional: true, Hint: textos.IssuesTDefaultHintList.T(ctx)})
+					<label class="marca-fila"><input type="checkbox" name="obligatoria"/> <span>{ textos.IssuesTRequiredProp.T(ctx) }</span></label>
 					<div class="form-acciones">
-						@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Crear propiedad", Type: "submit"})
+						@ui.Button(ui.ButtonProps{Variant: "primario", Label: textos.IssuesTCreateProp.T(ctx), Type: "submit"})
 					</div>
 				</form>
 			</section>
@@ -60,33 +71,33 @@ templ ProjPropertiesPage(vm ProjectPropertiesVM) {
 		<div class="pagina">
 			<header class="pagina-cab">
 				<div>
-					<h1>Ajustes de { vm.Ref.Project.Name }</h1>
-					<p>Propiedades de este proyecto en { vm.Ref.Org.Name }. Solo las ve quien es de la organización.</p>
+					<h1>{ textos.IssuesTSettingsTitle.T(ctx, vm.Ref.Project.Name) }</h1>
+					<p>{ textos.IssuesTProjectPropsIntro.T(ctx, vm.Ref.Org.Name) }</p>
 				</div>
 			</header>
 			@vbase.ProjSettingsTabs(vm.ProjectSettingsVM)
 			<section class="seccion" aria-labelledby="valores-t">
-				<h2 id="valores-t">Propiedades</h2>
+				<h2 id="valores-t">{ textos.IssuesTPropsTitle.T(ctx) }</h2>
 				if len(vm.Props) == 0 {
-					<p class="mut">La organización no ha definido ninguna. Las crea quien es dueño, en la pestaña Propiedades de la organización.</p>
+					<p class="mut">{ textos.IssuesTNoOrgProps.T(ctx) }</p>
 				} else {
 					<form class="form form-ancho" method="post" action={ templ.SafeURL(vm.Ref.Base() + "/ajustes/propiedades") }>
 						for _, p := range vm.Props {
 							if p.List {
-								@ui.Field(ui.FieldProps{ID: vbase.PropertyParam + p.ID, Label: p.Name, Hint: requiredHint(p.Required)}) {
+								@ui.Field(ui.FieldProps{ID: vbase.PropertyParam + p.ID, Label: p.Name, Hint: propRequiredHint(ctx, p.Required)}) {
 									<select class="entrada entrada-corta" id={ vbase.PropertyParam + p.ID } name={ vbase.PropertyParam + p.ID } disabled?={ !vm.CanChange } required?={ p.Required }>
-										<option value="">Sin valor</option>
+										<option value="">{ textos.IssuesTNoValue.T(ctx) }</option>
 										for _, o := range p.Options {
 											<option value={ o } selected?={ o == p.Value }>{ o }</option>
 										}
 									</select>
 								}
 							} else {
-								@ui.TextInput(ui.FieldProps{ID: vbase.PropertyParam + p.ID, Label: p.Name, Value: p.Value, Required: p.Required, Optional: !p.Required, Hint: requiredHint(p.Required), Disabled: !vm.CanChange})
+								@ui.TextInput(ui.FieldProps{ID: vbase.PropertyParam + p.ID, Label: p.Name, Value: p.Value, Required: p.Required, Optional: !p.Required, Hint: propRequiredHint(ctx, p.Required), Disabled: !vm.CanChange})
 							}
 						}
 						<div class="form-acciones">
-							@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Guardar", Type: "submit", Disabled: !vm.CanChange})
+							@ui.Button(ui.ButtonProps{Variant: "primario", Label: textos.ComunGuardar.T(ctx), Type: "submit", Disabled: !vm.CanChange})
 						</div>
 					</form>
 				}

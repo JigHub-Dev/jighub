@@ -16,8 +16,10 @@ import (
 
 	"jighub/internal/audit"
 	"jighub/internal/authz"
+	"jighub/internal/idioma"
 	"jighub/internal/secreports"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/ui"
 	"jighub/internal/web/vistas/vbase"
 	"jighub/internal/web/vistas/vcodigo"
@@ -36,8 +38,8 @@ func init() {
 		p.HandleFunc("POST "+base+"/{id}/retirar", s.project(s.writer(authz.ProjectSettings, s.secReportWithdraw)))
 		p.HandleFunc("POST "+base+"/{id}/borrar", s.project(s.writer(authz.ProjectSettings, s.secReportDelete)))
 	})
-	vbase.AuditLabels[audit.SecurityReportState] = "Cambió el estado de un reporte de seguridad"
-	vbase.AuditLabels[audit.SecurityReportDeleted] = "Borró un reporte de seguridad"
+	vbase.AuditLabels[audit.SecurityReportState] = textos.CodigoAnalisisAuditRepEstado.En(idioma.ES)
+	vbase.AuditLabels[audit.SecurityReportDeleted] = textos.CodigoAnalisisAuditRepBorrado.En(idioma.ES)
 }
 
 func (s *Server) secReports() *secreports.Service {
@@ -57,7 +59,7 @@ func (s *Server) secWho(ctx context.Context, ref vbase.ProjectRef, u *store.User
 
 func (s *Server) secReportPage(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User, title string, crumbs ...vbase.Crumb) vbase.Page {
 	w.Header().Set("Cache-Control", "no-store") // lleva fallos sin arreglar: que no quede guardado
-	all := append([]vbase.Crumb{{Label: "Reportes de seguridad", Href: secReportsBase(ref)}}, crumbs...)
+	all := append([]vbase.Crumb{{Label: textos.CodigoAnalisisReportesSeg.T(r.Context()), Href: secReportsBase(ref)}}, crumbs...)
 	return s.lite(w, r, ref, u, "reportes-de-seguridad", title, all...)
 }
 
@@ -68,14 +70,14 @@ func (s *Server) secReportFail(w http.ResponseWriter, r *http.Request, err error
 	case errors.Is(err, secreports.ErrNotFound):
 		s.notFound(w, r)
 	case errors.Is(err, secreports.ErrState):
-		s.fail(w, r, http.StatusConflict, "No se puede", err.Error())
+		s.fail(w, r, http.StatusConflict, textos.CodigoAnalisisNoSePuede.T(r.Context()), idioma.Mensaje(r.Context(), err))
 	case errors.As(err, &invalid):
-		s.fail(w, r, http.StatusUnprocessableEntity, "No se puede", invalid.Error())
+		s.fail(w, r, http.StatusUnprocessableEntity, textos.CodigoAnalisisNoSePuede.T(r.Context()), idioma.Mensaje(r.Context(), invalid))
 	case errors.As(err, &limit):
-		s.fail(w, r, limitStatus(w, r, err, http.StatusTooManyRequests), "No se puede", limit.Error())
+		s.fail(w, r, limitStatus(w, r, err, http.StatusTooManyRequests), textos.CodigoAnalisisNoSePuede.T(r.Context()), idioma.Mensaje(r.Context(), err))
 	default:
 		s.logErr(r, err)
-		s.fail(w, r, http.StatusServiceUnavailable, "No se puede", "Falló la base de datos. Vuelve a intentarlo en unos segundos.")
+		s.fail(w, r, http.StatusServiceUnavailable, textos.CodigoAnalisisNoSePuede.T(r.Context()), textos.CodigoAnalisisFalloBase.T(r.Context()))
 	}
 }
 
@@ -87,14 +89,14 @@ func (s *Server) secReportList(w http.ResponseWriter, r *http.Request, ref vbase
 		return
 	}
 	s.render(w, r, http.StatusOK, vcodigo.SecListView(vcodigo.SecListVM{
-		Page: s.secReportPage(w, r, ref, u, "Reportes de seguridad"), Base: secReportsBase(ref),
+		Page: s.secReportPage(w, r, ref, u, textos.CodigoAnalisisReportesSeg.T(r.Context())), Base: secReportsBase(ref),
 		Rows: rows, Maintainer: who.Maintainer, CanReport: u != nil && u.Kind != "agent",
 	}))
 }
 
 func (s *Server) secReportForm(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User, status int, in secreports.Input, problem string) {
 	s.render(w, r, status, vcodigo.SecNewView(vcodigo.SecNewVM{
-		Page: s.secReportPage(w, r, ref, u, "Reportar un fallo", vbase.Crumb{Label: "Reportar un fallo"}), Base: secReportsBase(ref), In: in, Error: problem,
+		Page: s.secReportPage(w, r, ref, u, textos.CodigoAnalisisReportarFallo.T(r.Context()), vbase.Crumb{Label: textos.CodigoAnalisisReportarFallo.T(r.Context())}), Base: secReportsBase(ref), In: in, Error: problem,
 	}))
 }
 
@@ -104,7 +106,7 @@ func (s *Server) secReportNew(w http.ResponseWriter, r *http.Request, ref vbase.
 		return
 	}
 	if u.Kind == "agent" {
-		s.fail(w, r, http.StatusForbidden, "Los agentes no reportan fallos", "Pide a la persona que responde por ti que envíe el reporte.")
+		s.fail(w, r, http.StatusForbidden, textos.CodigoAnalisisAgentesNo.T(r.Context()), textos.CodigoAnalisisPideResponsable.T(r.Context()))
 		return
 	}
 	s.secReportForm(w, r, ref, u, http.StatusOK, secreports.Input{}, "")
@@ -112,7 +114,7 @@ func (s *Server) secReportNew(w http.ResponseWriter, r *http.Request, ref vbase.
 
 func (s *Server) secReportCreate(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u store.User) {
 	if u.Kind == "agent" {
-		s.fail(w, r, http.StatusForbidden, "Los agentes no reportan fallos", "Pide a la persona que responde por ti que envíe el reporte.")
+		s.fail(w, r, http.StatusForbidden, textos.CodigoAnalisisAgentesNo.T(r.Context()), textos.CodigoAnalisisPideResponsable.T(r.Context()))
 		return
 	}
 	in := secreports.Input{Title: formVal(r, "titulo"), Body: formVal(r, "texto"), Affected: formVal(r, "afectadas"), Credit: formVal(r, "nombrar") != ""}
@@ -121,17 +123,17 @@ func (s *Server) secReportCreate(w http.ResponseWriter, r *http.Request, ref vba
 	var limit secreports.Limit
 	switch {
 	case errors.As(err, &invalid):
-		s.secReportForm(w, r, ref, &u, http.StatusUnprocessableEntity, in, invalid.Error())
+		s.secReportForm(w, r, ref, &u, http.StatusUnprocessableEntity, in, idioma.Mensaje(r.Context(), invalid))
 		return
 	case errors.As(err, &limit):
-		s.secReportForm(w, r, ref, &u, limitStatus(w, r, err, http.StatusTooManyRequests), in, limit.Error())
+		s.secReportForm(w, r, ref, &u, limitStatus(w, r, err, http.StatusTooManyRequests), in, idioma.Mensaje(r.Context(), err))
 		return
 	case err != nil:
 		s.secReportFail(w, r, err)
 		return
 	}
 	s.secNotify(r, ref, id, u.ID, s.secMaintainers(r, ref), secreports.NoticeNew)
-	s.avisoSet(w, "ok", "Reporte enviado. Solo lo ven tú y quien mantiene el proyecto.")
+	s.avisoSet(w, "ok", textos.CodigoAnalisisRepEnviado.T(r.Context()))
 	http.Redirect(w, r, secReportsBase(ref)+"/"+id.String(), http.StatusSeeOther)
 }
 
@@ -191,7 +193,7 @@ func (s *Server) secReportReply(w http.ResponseWriter, r *http.Request, ref vbas
 	} else {
 		s.secNotify(r, ref, id, u.ID, secreports.Reporter(report), secreports.NoticeReply)
 	}
-	s.secBack(w, r, ref, id, "Mensaje enviado.")
+	s.secBack(w, r, ref, id, textos.CodigoAnalisisMensajeEnviado.T(r.Context()))
 }
 
 func (s *Server) secReportState(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u store.User) {
@@ -212,7 +214,7 @@ func (s *Server) secReportState(w http.ResponseWriter, r *http.Request, ref vbas
 			slog.Error("no se pudo anotar el spam de un reporte de seguridad", "reporte", id, "error", err)
 		}
 	}
-	s.secBack(w, r, ref, id, "Estado cambiado.")
+	s.secBack(w, r, ref, id, textos.CodigoAnalisisEstadoCambiado.T(r.Context()))
 }
 
 func (s *Server) secReportPublish(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u store.User) {
@@ -235,7 +237,7 @@ func (s *Server) secReportPublish(w http.ResponseWriter, r *http.Request, ref vb
 	}
 	s.secAudit(r, ref, u, audit.SecurityReportState, id, report.State)
 	s.secNotify(r, ref, id, u.ID, secreports.Reporter(report), secreports.NoticePublish)
-	s.secBack(w, r, ref, id, "Aviso publicado.")
+	s.secBack(w, r, ref, id, textos.CodigoAnalisisAvisoPublicadoOk.T(r.Context()))
 }
 
 func (s *Server) secReportWithdraw(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u store.User) {
@@ -249,7 +251,7 @@ func (s *Server) secReportWithdraw(w http.ResponseWriter, r *http.Request, ref v
 		return
 	}
 	s.secAudit(r, ref, u, audit.SecurityReportState, id, report.State)
-	s.secBack(w, r, ref, id, "Aviso retirado.")
+	s.secBack(w, r, ref, id, textos.CodigoAnalisisAvisoRetirado.T(r.Context()))
 }
 
 func (s *Server) secReportDelete(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u store.User) {
@@ -258,7 +260,7 @@ func (s *Server) secReportDelete(w http.ResponseWriter, r *http.Request, ref vba
 		return
 	}
 	if formVal(r, "confirmar") == "" {
-		s.fail(w, r, http.StatusUnprocessableEntity, "No se borró", "Marca la casilla que confirma el borrado.")
+		s.fail(w, r, http.StatusUnprocessableEntity, textos.CodigoAnalisisNoSeBorro.T(r.Context()), textos.CodigoAnalisisMarcaCasilla.T(r.Context()))
 		return
 	}
 	if err := s.secReports().Delete(r.Context(), ref.Project.ID, id, s.secWho(r.Context(), ref, &u)); err != nil {
@@ -266,7 +268,7 @@ func (s *Server) secReportDelete(w http.ResponseWriter, r *http.Request, ref vba
 		return
 	}
 	s.secAudit(r, ref, u, audit.SecurityReportDeleted, id, "")
-	s.avisoSet(w, "ok", "Reporte borrado.")
+	s.avisoSet(w, "ok", textos.CodigoAnalisisRepBorrado.T(r.Context()))
 	http.Redirect(w, r, secReportsBase(ref), http.StatusSeeOther)
 }
 

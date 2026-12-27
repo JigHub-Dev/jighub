@@ -1,8 +1,11 @@
 package vbase
 
 import (
+	"context"
 	"jighub/internal/community"
+	"jighub/internal/idioma"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"strconv"
 	"time"
 )
@@ -32,39 +35,35 @@ func (vm OrgPeriodVM) Query() string {
 	return ""
 }
 
-func orgPeriodSpan(p community.OrgPeriod) string {
-	return "Del " + p.From.Format(time.DateOnly) + " al " + p.To.Add(-time.Second).Format(time.DateOnly) + " (UTC), en los proyectos que puedes ver."
+func orgPeriodSpan(ctx context.Context, p community.OrgPeriod) string {
+	return textos.EnjambreAccesoPeriodoTramo.T(ctx, p.From.Format(time.DateOnly), p.To.Add(-time.Second).Format(time.DateOnly))
 }
 
 // orgPeriodTotals dice los totales en una frase.
-func orgPeriodTotals(c community.OrgPeriodCounts) string {
-	return "Entraron " + strconv.Itoa(c.Landed) + " cambios: " + strconv.Itoa(c.Verified) + " en verde, " + strconv.Itoa(c.Pending) +
-		" sin probar todavía y " + strconv.Itoa(c.Reverted) + " revertidos."
+func orgPeriodTotals(ctx context.Context, c community.OrgPeriodCounts) string {
+	return textos.EnjambreAccesoEntraron.T(ctx, c.Landed) +
+		textos.EnjambreAccesoTotales.T(ctx, idioma.Numero(ctx, c.Verified), idioma.Numero(ctx, c.Pending), idioma.Numero(ctx, c.Reverted))
 }
 
 // orgPeriodLine son las cifras de un proyecto; lo que está a cero no se dice.
-func orgPeriodLine(c community.OrgPeriodCounts) string {
+func orgPeriodLine(ctx context.Context, c community.OrgPeriodCounts) string {
 	out := ""
-	add := func(n int, one, many string) {
+	add := func(n int, forma idioma.Plural) {
 		if n == 0 {
 			return
 		}
 		if out != "" {
 			out += " · "
 		}
-		if n == 1 {
-			out += "1 " + one
-			return
-		}
-		out += strconv.Itoa(n) + " " + many
+		out += forma.T(ctx, n)
 	}
-	add(c.Verified, "cambio en verde", "cambios en verde")
-	add(c.Pending, "sin probar", "sin probar")
-	add(c.Reverted, "revertido", "revertidos")
-	add(c.IssuesOpened, "issue abierto", "issues abiertos")
-	add(c.IssuesClosed, "issue cerrado", "issues cerrados")
-	add(c.DiscussionsOpened, "discusión abierta", "discusiones abiertas")
-	add(c.DiscussionsClosed, "discusión cerrada", "discusiones cerradas")
-	add(c.Releases, "versión", "versiones")
+	add(c.Verified, textos.EnjambreAccesoLineaVerdes)
+	add(c.Pending, textos.EnjambreAccesoLineaSinProbar)
+	add(c.Reverted, textos.EnjambreAccesoLineaRevertidos)
+	add(c.IssuesOpened, textos.EnjambreAccesoLineaIssuesAbiertos)
+	add(c.IssuesClosed, textos.EnjambreAccesoLineaIssuesCerrados)
+	add(c.DiscussionsOpened, textos.EnjambreAccesoLineaDiscusionesAbiertas)
+	add(c.DiscussionsClosed, textos.EnjambreAccesoLineaDiscusionesCerradas)
+	add(c.Releases, textos.EnjambreAccesoLineaVersiones)
 	return out
 }

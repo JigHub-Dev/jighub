@@ -43,11 +43,11 @@ func (w *Watcher) heldNotices(ctx context.Context, p store.Project, st *projStat
 			Project: p, OrgSlug: w.orgSlug(p), Tx: h.Tx, Actor: h.Agent, Subject: heldSubject(h),
 			Title: heldTitle(h, n, w.fullName(p)), Body: short(body, 280), Href: w.base(p) + "/verificacion",
 		}, human); err != nil {
-			failed = errors.Join(failed, fmt.Errorf("aviso de %s sin revertir: %w", n, err))
+			failed = errors.Join(failed, fmt.Errorf("aviso de %s sin revertir: %w", n, err)) // idioma: no: registro
 		}
 	}
 	if err := w.Hub.ResolveHeldExcept(ctx, p, keep); err != nil {
-		failed = errors.Join(failed, fmt.Errorf("avisos de reversiones retenidas sin cerrar: %w", err))
+		failed = errors.Join(failed, fmt.Errorf("avisos de reversiones retenidas sin cerrar: %w", err)) // idioma: no: registro
 	}
 	if failed == nil {
 		st.held = &sig

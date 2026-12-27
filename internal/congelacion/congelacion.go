@@ -29,8 +29,10 @@ import (
 	"jighub/internal/authz"
 	"jighub/internal/db"
 	"jighub/internal/fecha"
+	"jighub/internal/idioma"
 	"jighub/internal/rls"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/tokens"
 	"jighub/internal/trunks"
 )
@@ -111,12 +113,15 @@ func (w Window) Open(t time.Time) bool {
 	return !t.Add(tokens.AccessTTL).Before(w.Starts) && t.Before(w.Ends)
 }
 
-// Scope es a qué se aplica, para una frase.
-func (w Window) Scope() string {
+// Scope es a qué se aplica, para una frase, en español.
+func (w Window) Scope() string { return w.ScopeIn(textos.EntregaAES()) }
+
+// ScopeIn es lo mismo en el idioma de ctx.
+func (w Window) ScopeIn(ctx context.Context) string {
 	if w.Trunk == "" {
-		return "todo el proyecto"
+		return textos.EntregaATodoProyectoMin.T(ctx)
 	}
-	return "el tronco «" + w.Trunk + "»"
+	return textos.EntregaAElTroncoMin.T(ctx, w.Trunk)
 }
 
 // When escribe una fecha de una ventana: siempre en UTC y diciéndolo.
@@ -167,23 +172,26 @@ type match struct {
 // stops dice si la ventana frena a actor: solo la pasa una persona con un pase abierto.
 func (m match) stops(actor authz.Actor) bool { return m.pass == nil || !actor.IsHuman() }
 
-func (m match) message(actor authz.Actor, now time.Time) string {
-	what := "El proyecto"
-	if m.Trunk != "" {
-		what = "El tronco «" + m.Trunk + "»"
+func (m match) message(actor authz.Actor, now time.Time) textos.EntregaAFrase {
+	offer := !m.noPass && actor.IsHuman() && slices.Contains(m.Exempt, actor.ID)
+	return func(ctx context.Context) string {
+		what := textos.EntregaAElProyectoMay.T(ctx)
+		if m.Trunk != "" {
+			what = textos.EntregaAElTroncoMay.T(ctx, m.Trunk)
+		}
+		when := textos.EntregaACongeladoHasta.T(ctx, textos.EntregaACuando(ctx, m.Ends))
+		if m.Starts.After(now) { // la puerta de entrada cuenta la que empieza antes de que caduque un token
+			when = textos.EntregaASeCongela.T(ctx, textos.EntregaACuando(ctx, m.Starts), textos.EntregaACuando(ctx, m.Ends))
+		}
+		msg := textos.EntregaAFrenoMotivo.T(ctx, what, when, strings.TrimRight(m.Reason, ". "))
+		if m.proposals {
+			msg += textos.EntregaAPropuestasSiguen.T(ctx)
+		}
+		if offer {
+			msg += textos.EntregaAPuedesSaltartela.T(ctx)
+		}
+		return msg
 	}
-	when := " está congelado hasta el " + When(m.Ends)
-	if m.Starts.After(now) { // la puerta de entrada cuenta la que empieza antes de que caduque un token
-		when = " se congela el " + When(m.Starts) + " y sigue así hasta el " + When(m.Ends)
-	}
-	msg := fmt.Sprintf("%s%s. Motivo: %s.", what, when, strings.TrimRight(m.Reason, ". "))
-	if m.proposals {
-		msg += proposalsNote
-	}
-	if !m.noPass && actor.IsHuman() && slices.Contains(m.Exempt, actor.ID) {
-		msg += " Puedes saltártela: abre un pase, con tu motivo, en la página Congelación del proyecto."
-	}
-	return msg
 }
 
 const matchCols = `SELECT w.id, w.project_id, p.org_id, w.trunk, w.starts_at, w.ends_at, w.reason, w.exempt,
@@ -193,7 +201,7 @@ WHERE w.cancelled_at IS NULL AND w.ends_at > $2 AND w.starts_at <= $3 AND (w.tru
 
 // matches son las ventanas de un proyecto que afectan a trunk ("" mira solo las de todo el proyecto) entre now y until.
 func (s *Service) matches(ctx context.Context, where string, project any, trunk string, actor authz.Actor, now, until time.Time) ([]match, error) {
-	ctx = rls.Maintenance(ctx, "saber si una ventana de congelación frena una entrada")
+	ctx = rls.Maintenance(ctx, "saber si una ventana de congelación frena una entrada") // idioma: no (registro)
 	rows, err := s.db().Query(ctx, matchCols+where+` ORDER BY w.ends_at DESC`, actor.ID, now, until, trunk, project)
 	if err != nil {
 		return nil, err
@@ -233,7 +241,7 @@ func (s *Service) Frozen(ctx context.Context, jigdProject, trunk, op string) (st
 			if op != "" {
 				s.note(ctx, m, actor, audit.FreezeBlocked, audit.Denied, trunk, op)
 			}
-			return m.message(actor, now) + " No cambió nada.", nil
+			return m.message(actor, now).ES() + textos.EntregaANoCambioNada.En(idioma.ES), nil // en español: lo leen la API y el MCP
 		}
 	}
 	if op != "" {
@@ -256,7 +264,7 @@ func (s *Service) Freno() tokens.Freno {
 		for _, m := range found {
 			if m.stops(actor) {
 				m.noPass, m.proposals = s.PassUseless(ctx), s.ProposalsOpen(ctx)
-				return &tokens.Veto{Motivo: m.message(actor, ahora), Hasta: m.Ends, DejaPropuestas: m.proposals}, nil
+				return &tokens.Veto{Motivo: m.message(actor, ahora).ES(), Hasta: m.Ends, DejaPropuestas: m.proposals}, nil
 			}
 		}
 		return nil, nil
@@ -361,20 +369,27 @@ func refuse(kind accounts.Kind, format string, a ...any) error {
 	return &accounts.Error{Kind: kind, Msg: fmt.Sprintf(format, a...)}
 }
 
+// refuseEntregaA es refuse con la frase en los dos idiomas.
+func refuseEntregaA(kind accounts.Kind, t idioma.Texto) error {
+	return textos.EntregaAConTexto(&accounts.Error{Kind: kind, Msg: t.En(idioma.ES)}, t)
+}
+
+func refuseEntregaADatos(kind accounts.Kind, f textos.EntregaAFrase) error {
+	return textos.EntregaAConFrase(&accounts.Error{Kind: kind, Msg: f.ES()}, f)
+}
+
 // manages dice si actor pone y quita ventanas: una persona que ajusta el proyecto.
 func (s *Service) manages(ctx context.Context, actor authz.Actor, p store.Project) bool {
 	return actor.IsHuman() && s.az.Can(ctx, actor, authz.ProjectSettings, authz.ProjectRes(p))
 }
 
-const onlyManagers = "Las ventanas de congelación las pone y las quita una persona que administra el proyecto."
-
 func cleanReason(in string) (string, error) {
 	r := strings.TrimSpace(in)
 	if r == "" {
-		return "", refuse(accounts.KindInvalid, "Escribe el motivo: es lo que verá quien se encuentre la puerta cerrada.")
+		return "", refuseEntregaA(accounts.KindInvalid, textos.EntregaAEscribeMotivo)
 	}
 	if utf8.RuneCountInString(r) > MaxReason {
-		return "", refuse(accounts.KindInvalid, "El motivo admite hasta %d caracteres.", MaxReason)
+		return "", refuseEntregaADatos(accounts.KindInvalid, func(ctx context.Context) string { return textos.EntregaAMotivoLargo.T(ctx, MaxReason) })
 	}
 	return r, nil
 }
@@ -385,17 +400,17 @@ func (s *Service) trunk(ctx context.Context, p store.Project, in string) (string
 		return name, nil
 	}
 	if trunks.ValidTrunkName(name) != nil || strings.HasPrefix(name, "propuesta/") {
-		return "", refuse(accounts.KindInvalid, "Ese tronco no se puede congelar. Los troncos de las propuestas no se congelan: congela adonde se unen.")
+		return "", refuseEntregaA(accounts.KindInvalid, textos.EntregaATroncoPropuesta)
 	}
 	if s.TrunkNames == nil {
 		return name, nil
 	}
 	names, err := s.TrunkNames(ctx, p.JigdProject)
 	if err != nil {
-		return "", refuse(accounts.KindConflict, "No pudimos leer los troncos del proyecto en jig. No se guardó nada; vuelve a intentarlo.")
+		return "", refuseEntregaA(accounts.KindConflict, textos.EntregaANoLeerTroncos)
 	}
 	if !slices.Contains(names, name) {
-		return "", refuse(accounts.KindInvalid, "El proyecto no tiene un tronco abierto que se llame así.")
+		return "", refuseEntregaA(accounts.KindInvalid, textos.EntregaASinTroncoAbierto)
 	}
 	return name, nil
 }
@@ -410,7 +425,7 @@ func (s *Service) exempt(ctx context.Context, p store.Project, in []string) ([]u
 			continue
 		}
 		if len(handles) == MaxExempt {
-			return nil, nil, refuse(accounts.KindInvalid, "Una ventana admite hasta %d personas que puedan saltársela.", MaxExempt)
+			return nil, nil, refuseEntregaADatos(accounts.KindInvalid, func(ctx context.Context) string { return textos.EntregaAMaxExcepciones.T(ctx, MaxExempt) })
 		}
 		u, err := q.GetUserByHandleLower(ctx, h)
 		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
@@ -422,7 +437,7 @@ func (s *Service) exempt(ctx context.Context, p store.Project, in []string) ([]u
 			if len(shown) > 40 {
 				shown = shown[:40]
 			}
-			return nil, nil, refuse(accounts.KindInvalid, "@%s no puede quedar como excepción: tiene que ser una persona que pueda meter cambios en este proyecto.", string(shown))
+			return nil, nil, refuseEntregaADatos(accounts.KindInvalid, func(ctx context.Context) string { return textos.EntregaANoExcepcion.T(ctx, string(shown)) })
 		}
 		ids, handles = append(ids, u.ID), append(handles, h)
 	}
@@ -438,15 +453,19 @@ func (s *Service) span(in Input) (now, starts, ends time.Time, err error) {
 	}
 	switch {
 	case in.Ends.IsZero():
-		err = refuse(accounts.KindInvalid, "Di hasta cuándo dura.")
+		err = refuseEntregaA(accounts.KindInvalid, textos.EntregaADiHastaCuando)
 	case !ends.After(starts):
-		err = refuse(accounts.KindInvalid, "El final tiene que ser posterior al principio y a la hora de ahora (%s).", When(now))
+		err = refuseEntregaADatos(accounts.KindInvalid, func(ctx context.Context) string {
+			return textos.EntregaAFinalPosterior.T(ctx, textos.EntregaACuando(ctx, now))
+		})
 	case ends.Sub(starts) > MaxDuration:
-		err = refuse(accounts.KindInvalid, "Una ventana dura como mucho %d días.", int(MaxDuration.Hours()/24))
+		err = refuseEntregaADatos(accounts.KindInvalid, func(ctx context.Context) string { return textos.EntregaAMaxDias.T(ctx, int(MaxDuration.Hours()/24)) })
 	case in.Weekly && ends.Sub(starts) > MaxWeekly:
-		err = refuse(accounts.KindInvalid, "Una ventana que se repite cada semana dura como mucho %d días.", int(MaxWeekly.Hours()/24))
+		err = refuseEntregaADatos(accounts.KindInvalid, func(ctx context.Context) string {
+			return textos.EntregaAMaxDiasSemanal.T(ctx, int(MaxWeekly.Hours()/24))
+		})
 	case starts.Sub(now) > MaxAhead:
-		err = refuse(accounts.KindInvalid, "Una ventana se pone con un año de antelación como mucho.")
+		err = refuseEntregaA(accounts.KindInvalid, textos.EntregaAUnAnoAntes)
 	}
 	return now, starts, ends, err
 }
@@ -454,10 +473,10 @@ func (s *Service) span(in Input) (now, starts, ends time.Time, err error) {
 // Create pone una ventana.
 func (s *Service) Create(ctx context.Context, c accounts.Caller, p store.Project, in Input) (Window, error) {
 	if !s.manages(ctx, c.Actor, p) {
-		return Window{}, refuse(accounts.KindForbidden, onlyManagers)
+		return Window{}, refuseEntregaA(accounts.KindForbidden, textos.EntregaASoloAdmin)
 	}
 	if p.ArchivedAt.Valid {
-		return Window{}, refuse(accounts.KindConflict, "El proyecto está archivado: ya no entra nada.")
+		return Window{}, refuseEntregaA(accounts.KindConflict, textos.EntregaAArchivadoNoEntra)
 	}
 	reason, err := cleanReason(in.Reason)
 	if err != nil {
@@ -486,7 +505,7 @@ AND org_freeze IS NULL`, p.ID, now).Scan(&live); err != nil {
 			return err
 		}
 		if live >= MaxLive {
-			return refuse(accounts.KindConflict, "El proyecto ya tiene %d ventanas sin acabar, que son el máximo. Quita alguna.", MaxLive)
+			return refuseEntregaADatos(accounts.KindConflict, func(ctx context.Context) string { return textos.EntregaAMaxVentanas.T(ctx, MaxLive) })
 		}
 		if err := tx.QueryRow(ctx, `INSERT INTO freeze_windows (project_id, trunk, starts_at, ends_at, reason, exempt, created_by, repeat_weekly)
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id`, p.ID, w.Trunk, w.Starts, w.Ends, w.Reason, w.Exempt, c.Actor.ID, w.Weekly).Scan(&w.ID); err != nil {
@@ -513,7 +532,7 @@ func (s *Service) changed(ctx context.Context, projectID uuid.UUID, w Window, by
 // End quita una ventana antes de que acabe, esté rigiendo o por venir.
 func (s *Service) End(ctx context.Context, c accounts.Caller, p store.Project, id uuid.UUID) error {
 	if !s.manages(ctx, c.Actor, p) {
-		return refuse(accounts.KindForbidden, onlyManagers)
+		return refuseEntregaA(accounts.KindForbidden, textos.EntregaASoloAdmin)
 	}
 	now := s.Now().UTC()
 	gone := Window{ID: id}
@@ -525,13 +544,13 @@ func (s *Service) End(ctx context.Context, c accounts.Caller, p store.Project, i
 			return err
 		}
 		if fromOrg {
-			return refuse(accounts.KindForbidden, "Esta ventana la puso la organización: un dueño la quita entera, en la congelación de la organización.")
+			return refuseEntregaA(accounts.KindForbidden, textos.EntregaAVentanaDeOrg)
 		}
 		err = tx.QueryRow(ctx, `UPDATE freeze_windows SET cancelled_at = $3, cancelled_by = $4, jig_removing = true
 WHERE id = $1 AND project_id = $2 AND cancelled_at IS NULL AND ends_at > $3 RETURNING trunk, reason, starts_at, ends_at`,
 			id, p.ID, now, c.Actor.ID).Scan(&gone.Trunk, &gone.Reason, &gone.Starts, &gone.Ends)
 		if errors.Is(err, pgx.ErrNoRows) {
-			return refuse(accounts.KindNotFound, "Esa ventana no existe, ya acabó o ya la quitaron.")
+			return refuseEntregaA(accounts.KindNotFound, textos.EntregaAVentanaNoExisteYa)
 		}
 		if err != nil {
 			return err
@@ -550,10 +569,10 @@ WHERE id = $1 AND project_id = $2 AND cancelled_at IS NULL AND ends_at > $3 RETU
 func (s *Service) OpenPass(ctx context.Context, c accounts.Caller, p store.Project, id uuid.UUID, why string) (Pass, error) {
 	reason, err := cleanReason(why)
 	if err != nil {
-		return Pass{}, refuse(accounts.KindInvalid, "Escribe por qué te saltas la congelación (hasta %d caracteres): queda apuntado.", MaxReason)
+		return Pass{}, refuseEntregaADatos(accounts.KindInvalid, func(ctx context.Context) string { return textos.EntregaAPorQueTeSaltas.T(ctx, MaxReason) })
 	}
 	if s.PassUseless(ctx) {
-		return Pass{}, refuse(accounts.KindConflict, "Esta instalación habla con jig por su socket local, donde jig no distingue a las personas: un pase no dejaría entrar nada. Para dejar entrar algo hay que quitar la ventana.")
+		return Pass{}, refuseEntregaA(accounts.KindConflict, textos.EntregaASocketLocalPase)
 	}
 	now := s.Now().UTC()
 	out := Pass{Handle: c.Actor.Handle, Reason: reason, Created: now}
@@ -564,17 +583,17 @@ func (s *Service) OpenPass(ctx context.Context, c accounts.Caller, p store.Proje
 		err := tx.QueryRow(ctx, `SELECT starts_at, ends_at, exempt FROM freeze_windows
 WHERE id = $1 AND project_id = $2 AND cancelled_at IS NULL AND ends_at > $3 FOR SHARE`, id, p.ID, now).Scan(&starts, &ends, &exempt)
 		if errors.Is(err, pgx.ErrNoRows) {
-			return refuse(accounts.KindNotFound, "Esa ventana no existe, ya acabó o la quitaron.")
+			return refuseEntregaA(accounts.KindNotFound, textos.EntregaAVentanaNoExiste)
 		}
 		if err != nil {
 			return err
 		}
 		if c.Actor.Token != nil || !c.Actor.IsHuman() || !slices.Contains(exempt, c.Actor.ID) ||
 			!s.az.Can(ctx, c.Actor, authz.ProjectLand, authz.ProjectRes(p)) {
-			return refuse(accounts.KindForbidden, "No estás entre las personas que pueden saltarse esta ventana.")
+			return refuseEntregaA(accounts.KindForbidden, textos.EntregaANoEstasEntre)
 		}
 		if !(Window{Starts: starts, Ends: ends}).Open(now) {
-			return refuse(accounts.KindConflict, "La ventana todavía no empezó: el pase se abre cuando vaya a regir.")
+			return refuseEntregaA(accounts.KindConflict, textos.EntregaAVentanaNoEmpezo)
 		}
 		out.Expires = now.Add(PassTTL)
 		if ends.Before(out.Expires) {

@@ -3,6 +3,7 @@ package vrevision
 import (
 	"strconv"
 
+	"jighub/internal/textos"
 	"jighub/internal/web/ui"
 	"jighub/internal/web/vistas/vbase"
 )
@@ -14,8 +15,8 @@ templ PropSplitView(vm PropSplitVM) {
 		<div class="pagina pagina-angosta">
 			<header class="pagina-cab">
 				<div>
-					<h1>{ "Repartir " + vbase.PropN(vm.Number) + " en varias" }</h1>
-					<p>Cada grupo sale como una propuesta nueva. Lo que no pongas en ninguno se queda en { vbase.PropN(vm.Number) }; si no queda nada, se cierra. Salen todas o ninguna.</p>
+					<h1>{ textos.RevisionPropuestasRepartirTitulo.T(ctx, vbase.PropN(vm.Number)) }</h1>
+					<p>{ textos.RevisionPropuestasRepartirIntro.T(ctx, vbase.PropN(vm.Number)) }</p>
 				</div>
 			</header>
 			if vm.Alert != "" {
@@ -27,23 +28,23 @@ templ PropSplitView(vm PropSplitVM) {
 					<div class="campo">
 						<label class="mono" for={ "rep-a" + strconv.Itoa(i) }>{ f.Path }</label>
 						<select class="entrada" id={ "rep-a" + strconv.Itoa(i) } name={ SplitFileField + f.Path }>
-							<option value="0">{ "Se queda en " + vbase.PropN(vm.Number) }</option>
+							<option value="0">{ textos.RevisionPropuestasSeQuedaEn.T(ctx, vbase.PropN(vm.Number)) }</option>
 							for g := range vm.Titles {
-								<option value={ strconv.Itoa(g + 1) } selected?={ f.Group == g+1 }>{ "Grupo " + strconv.Itoa(g+1) }</option>
+								<option value={ strconv.Itoa(g + 1) } selected?={ f.Group == g+1 }>{ textos.RevisionPropuestasGrupoN.T(ctx, strconv.Itoa(g+1)) }</option>
 							}
 						</select>
 					</div>
 				}
 				for g, title := range vm.Titles {
 					<div class="campo">
-						<label for={ "rep-t" + strconv.Itoa(g+1) }>{ "Título del grupo " + strconv.Itoa(g+1) } <span class="opcional">(si le das archivos)</span></label>
+						<label for={ "rep-t" + strconv.Itoa(g+1) }>{ textos.RevisionPropuestasTituloDelGrupo.T(ctx, strconv.Itoa(g+1)) } <span class="opcional">{ textos.RevisionPropuestasSiLeDasArchivos.T(ctx) }</span></label>
 						<input class="entrada" id={ "rep-t" + strconv.Itoa(g+1) } type="text" name={ SplitTitleField + strconv.Itoa(g+1) } value={ title } maxlength="200" autocomplete="off"/>
 					</div>
 				}
-				<label class="prop-borrar prop-borrador-caja"><input type="checkbox" name="encadenar" value="1" checked?={ vm.Chained }/> <span>Encadenarlas: cada grupo va encima del anterior, en ese orden.</span></label>
+				<label class="prop-borrar prop-borrador-caja"><input type="checkbox" name="encadenar" value="1" checked?={ vm.Chained }/> <span>{ textos.RevisionPropuestasEncadenarlas.T(ctx) }</span></label>
 				<div class="form-acciones">
-					<button class="btn btn-primario" type="submit">Repartir</button>
-					<a class="btn btn-fantasma" href={ templ.SafeURL(vm.Base) }>Cancelar</a>
+					<button class="btn btn-primario" type="submit">{ textos.RevisionPropuestasRepartir.T(ctx) }</button>
+					<a class="btn btn-fantasma" href={ templ.SafeURL(vm.Base) }>{ textos.ComunCancelar.T(ctx) }</a>
 				</div>
 			</form>
 		</div>

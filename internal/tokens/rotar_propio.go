@@ -18,9 +18,10 @@ import (
 	"jighub/internal/rls"
 	"jighub/internal/secret"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
-const notOwnToken = "Solo un token personal o de agente cambia su propio secreto: las sesiones y las aplicaciones se renuevan solas."
+var notOwnToken = textos.CuentasTokensNoPropio
 
 // RotateOwn cambia el secreto del token con el que se hace la petición y devuelve el nuevo, que solo se ve aquí.
 func (s *Service) RotateOwn(ctx context.Context, c accounts.Caller) (string, store.ApiToken, error) {
@@ -36,7 +37,7 @@ func (s *Service) RotateOwn(ctx context.Context, c accounts.Caller) (string, sto
 		return "", none, err
 	}
 	// La credencial es de la cuenta y puede alcanzar varias organizaciones; todo lo que se toca va atado al id de este token.
-	ctx = rls.Maintenance(ctx, "token que cambia su propio secreto")
+	ctx = rls.Maintenance(ctx, "token que cambia su propio secreto") // idioma: no: motivo para los registros
 	owner, err := s.q.GetUser(ctx, old.UserID)
 	if err != nil {
 		return "", none, err
@@ -66,7 +67,7 @@ func (s *Service) RotateOwn(ctx context.Context, c accounts.Caller) (string, sto
 	if err := accounts.LockAccess(ctx, q, orgs, old.ProjectIds, owner.ID); err != nil {
 		return "", none, err
 	}
-	gone := &accounts.Error{Kind: accounts.KindInvalid, Msg: "Ese token ya venció o se revocó: pide uno nuevo a quien responde por él."}
+	gone := refuse(accounts.KindInvalid, textos.CuentasTokensPideNuevo)
 	by := c.Actor.ID
 	// Revocar primero toma la fila: de dos peticiones a la vez con el mismo token, solo una saca el nuevo.
 	n, err := q.RevokeToken(ctx, store.RevokeTokenParams{ID: old.ID, UserID: owner.ID, RevokedBy: &by})
@@ -88,7 +89,7 @@ func (s *Service) RotateOwn(ctx context.Context, c accounts.Caller) (string, sto
 		return "", none, err
 	}
 	if err := audit.Write(ctx, q, audit.Event{OrgID: owner.ResponsibleOrgID, Action: audit.TokenRotated, ResourceKind: "token", ResourceID: tok.ID.String(), IP: c.IP,
-		Detail: map[string]any{"titular": owner.Handle, "nombre": tok.Name, "por": "el propio token"}}.By(c.Actor)); err != nil {
+		Detail: map[string]any{"titular": owner.Handle, "nombre": tok.Name, "por": "el propio token"}}.By(c.Actor)); err != nil { // idioma: no: se guarda en la auditoría
 		return "", none, err
 	}
 	if err := tx.Commit(ctx); err != nil {

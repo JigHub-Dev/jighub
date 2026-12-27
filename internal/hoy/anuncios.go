@@ -25,7 +25,7 @@ func (l *loader) announcements(ctx context.Context, user uuid.UUID, ids []uuid.U
 	rows, err := l.q.TodayAnnouncements(ctx, store.TodayAnnouncementsParams{UserID: user, Projects: ids,
 		Since: pgtype.Timestamptz{Time: out.Since, Valid: true}, MaxRows: ListMax + 1})
 	if err != nil {
-		return fmt.Errorf("resumen del día: anuncios: %w", err)
+		return fmt.Errorf("resumen del día: anuncios: %w", err) // idioma: no
 	}
 	out.MoreAnnouncements = len(rows) > ListMax
 	for _, x := range rows[:min(len(rows), ListMax)] {

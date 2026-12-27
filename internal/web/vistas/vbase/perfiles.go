@@ -92,7 +92,6 @@ type PublicProfileVM struct {
 	HasDesign      bool   // tiene un diseño propio publicado (diseno.go)
 	Joined         string // «diciembre de 2026»
 	EditHref       string // dónde se edita; vacío si quien mira no puede
-	Fragments      int    // fragmentos públicos
 	Cal            *CalendarVM
 	ProjectCards   []CardVM
 	StarsCount     int

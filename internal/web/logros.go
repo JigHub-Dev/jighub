@@ -8,6 +8,7 @@ import (
 
 	"jighub/internal/community"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 	"jighub/internal/web/vistas/vcomunidad"
 )
@@ -39,14 +40,14 @@ func (s *Server) ownProjectIDs(ctx context.Context, who store.User, visible []st
 }
 
 // logrosOf calcula las insignias de una cuenta sobre lo que quien mira puede ver.
-func (s *Server) logrosOf(ctx context.Context, who store.User, fam []store.User, visible []store.Project, ids []uuid.UUID) []vbase.LogroVM {
-	bs, err := s.com.Badges(ctx, community.BadgeScope{Who: who, Family: fam, Visible: ids, Own: s.ownProjectIDs(ctx, who, visible), AsPerson: who.Kind != "agent"})
+func (s *Server) logrosOf(ctx context.Context, who store.User, fam []store.User, visible []store.Project, ids []uuid.UUID, stats *community.PersonStats) []vbase.LogroVM {
+	bs, err := s.com.Badges(ctx, community.BadgeScope{Who: who, Family: fam, Visible: ids, Own: s.ownProjectIDs(ctx, who, visible), AsPerson: who.Kind != "agent", Stats: stats})
 	if err != nil {
 		return nil
 	}
 	out := make([]vbase.LogroVM, len(bs))
 	for i, b := range bs {
-		out[i] = vbase.LogroVM{Key: b.Key, Name: b.Name, Detail: b.Detail, Rule: b.Rule, Since: b.Since}
+		out[i] = vbase.LogroVM{Key: b.Key, Name: b.NameIn(ctx), Detail: b.DetailIn(ctx), Rule: b.RuleIn(ctx), Since: b.Since}
 	}
 	return out
 }
@@ -57,6 +58,6 @@ func (s *Server) logrosAyuda(w http.ResponseWriter, r *http.Request) {
 	if logged {
 		up = &viewer
 	}
-	vm := vcomunidad.LogrosAyudaVM{Page: s.liteUser(w, r, up, "", "Qué significa cada insignia", vbase.Crumb{Label: "Insignias"}), Rules: community.BadgeRules()}
+	vm := vcomunidad.LogrosAyudaVM{Page: s.liteUser(w, r, up, "", textos.ComunidadGenteInsigniaQueSignifica.T(r.Context()), vbase.Crumb{Label: textos.ComunidadGenteInsigniasTitulo.T(r.Context())}), Rules: community.BadgeRules()}
 	s.render(w, r, http.StatusOK, vcomunidad.LogrosAyudaPage(vm))
 }

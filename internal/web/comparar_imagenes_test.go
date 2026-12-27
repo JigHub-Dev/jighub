@@ -2,6 +2,7 @@ package web
 
 import (
 	"bytes"
+	"context"
 	"encoding/binary"
 	"hash/crc32"
 	"image"
@@ -45,7 +46,7 @@ func TestImagenQueSeCargaYLaQueNo(t *testing.T) {
 		{"pesa demasiado", "a.png", pngDe(t, 1, 1), vbase.MaxImageBytes + 1, false, 0, "pasa del tope"},
 		{"demasiados píxeles", "a.png", enorme, 100, false, 50000, "demasiado grande"},
 	} {
-		side := describeImage(c.path, c.head, jigd.CatInfo{Size: c.size})
+		side := describeImage(context.Background(), c.path, c.head, jigd.CatInfo{Size: c.size})
 		if side.shown != c.shown || side.Width != c.w || !strings.Contains(side.Note, c.note) || (c.shown && side.Note != "") {
 			t.Errorf("%s: shown=%v w=%d note=%q", c.name, side.shown, side.Width, side.Note)
 		}

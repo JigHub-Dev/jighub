@@ -31,13 +31,13 @@ type Server struct {
 func NewServerFromEnv() (*Server, error) {
 	root := os.Getenv("JIGHUB_GIT_ROOT")
 	if root == "" || !filepath.IsAbs(root) {
-		return nil, errors.New("falta JIGHUB_GIT_ROOT (ruta absoluta de la carpeta de las importaciones)")
+		return nil, errors.New("falta JIGHUB_GIT_ROOT (ruta absoluta de la carpeta de las importaciones)") // idioma: no, servicio aislado
 	}
 	s := &Server{Root: filepath.Clean(root), confine: confine}
 	if v := os.Getenv("JIGHUB_GIT_MAX_MB"); v != "" {
 		n, err := strconv.ParseInt(v, 10, 64)
 		if err != nil || n < 0 {
-			return nil, fmt.Errorf("JIGHUB_GIT_MAX_MB: %q no es un número", v)
+			return nil, fmt.Errorf("JIGHUB_GIT_MAX_MB: %q no es un número", v) // idioma: no, servicio aislado
 		}
 		s.MaxBytes = n << 20
 	}
@@ -71,7 +71,7 @@ func (s *Server) Serve(ctx context.Context, conn io.ReadWriter) error {
 	}
 	var req request
 	if kind != frameRequest {
-		return errors.New("petición inesperada")
+		return errors.New("petición inesperada") // idioma: no, servicio aislado
 	}
 	if err := json.Unmarshal(body, &req); err != nil {
 		return err
@@ -106,11 +106,11 @@ func (s *Server) Serve(ctx context.Context, conn io.ReadWriter) error {
 func (s *Server) jobDir(req *request) (string, error) {
 	repo := req.Repo
 	if !filepath.IsAbs(repo) || filepath.Clean(repo) != repo || !strings.HasSuffix(repo, ".git") {
-		return "", fmt.Errorf("ruta de repositorio no válida: %q", repo)
+		return "", fmt.Errorf("ruta de repositorio no válida: %q", repo) // idioma: no, servicio aislado
 	}
 	rel, err := filepath.Rel(s.Root, repo)
 	if err != nil || !filepath.IsLocal(rel) || len(strings.Split(rel, string(filepath.Separator))) < 2 {
-		return "", fmt.Errorf("%q no es la carpeta de un trabajo dentro de %q", repo, s.Root)
+		return "", fmt.Errorf("%q no es la carpeta de un trabajo dentro de %q", repo, s.Root) // idioma: no, servicio aislado
 	}
 	root, err := filepath.EvalSymlinks(s.Root)
 	if err != nil {
@@ -127,7 +127,7 @@ func (s *Server) jobDir(req *request) (string, error) {
 		return "", err
 	}
 	if resolved != filepath.Join(root, rel) {
-		return "", fmt.Errorf("%q no puede pasar por un enlace simbólico", repo)
+		return "", fmt.Errorf("%q no puede pasar por un enlace simbólico", repo) // idioma: no, servicio aislado
 	}
 	return resolved, nil
 }
@@ -221,9 +221,9 @@ func (s *Server) run(ctx context.Context, req *request, stdout, stderr io.Writer
 	var exit *exec.ExitError
 	switch {
 	case tooBig:
-		res = fail(fmt.Errorf("el repositorio pasa el tope de %d MB", s.MaxBytes>>20))
+		res = fail(fmt.Errorf("el repositorio pasa el tope de %d MB", s.MaxBytes>>20)) // idioma: no, servicio aislado
 	case errors.As(err, &exit) && exit.ExitCode() < 0 && ctx.Err() == nil: // lo mató una señal que no mandamos
-		res = fail(errors.New("git se detuvo por pasar un límite del servidor (memoria, tamaño de archivo o tiempo)"))
+		res = fail(errors.New("git se detuvo por pasar un límite del servidor (memoria, tamaño de archivo o tiempo)")) // idioma: no, servicio aislado
 	case errors.As(err, &exit):
 		res.Code = exit.ExitCode()
 	case err != nil:

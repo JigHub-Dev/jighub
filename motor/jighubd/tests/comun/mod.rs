@@ -9,7 +9,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use jighubd::{Ajustes, Server, abrir, servir_red};
+use jighubd::{Ajustes, Buscador, Server, abrir, servir_red};
 use ring::signature::{Ed25519KeyPair, KeyPair};
 use serde_json::{Value, json};
 use tempfile::TempDir;
@@ -99,7 +99,17 @@ impl Casa {
     }
 
     pub fn servir(&self, server: &Arc<Server>) -> SocketAddr {
-        let (_, red) = servir_red(server, self.home.path(), None).unwrap().unwrap();
+        self.servir_con(server, None)
+    }
+
+    pub fn servir_con(
+        &self,
+        server: &Arc<Server>,
+        buscador: Option<Arc<dyn Buscador>>,
+    ) -> SocketAddr {
+        let (_, red) = servir_red(server, self.home.path(), None, buscador)
+            .unwrap()
+            .unwrap();
         red.unwrap()
     }
 

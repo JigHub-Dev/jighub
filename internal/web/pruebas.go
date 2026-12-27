@@ -18,6 +18,23 @@ func (s *Server) loadCoverage(ctx context.Context, p store.Project, tx uint64) (
 	})
 }
 
+// changeRunLog es el final del registro de la corrida que juzgó a tx, como en `…/verification/why?change=N`; nil si no hay o
+// jig ya no lo guarda. Quién lo ve (solo miembros) lo decide quien llama.
+func (s *Server) changeRunLog(r *http.Request, p store.Project, tx uint64) *jigd.RunLog {
+	ctx := r.Context()
+	cov, err := s.loadCoverage(ctx, p, tx)
+	if err == nil && cov.FailedIn != nil {
+		var l *jigd.RunLog
+		if l, err = s.jd.RunLog(ctx, p.JigdProject, cov.FailedIn.RunID, jigd.RunLogShown); err == nil {
+			return l
+		}
+	}
+	if err != nil {
+		s.logErr(r, err)
+	}
+	return nil
+}
+
 func (s *Server) changeTests(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	s.changePage(w, r, ref, u, "pruebas")
 }

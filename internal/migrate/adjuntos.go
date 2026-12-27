@@ -39,7 +39,7 @@ func listFiles[T any](data []byte, file func(T) ReleaseFile) (list []ReleaseFile
 		return nil, 0, err
 	}
 	if t != json.Delim('[') {
-		return nil, 0, errors.New("se esperaba una lista")
+		return nil, 0, errors.New("se esperaba una lista") // idioma: no (nota guardada de la migración)
 	}
 	for dec.More() {
 		if len(list) >= releases.MaxAttachmentCount {
@@ -60,7 +60,7 @@ func listFiles[T any](data []byte, file func(T) ReleaseFile) (list []ReleaseFile
 }
 
 // errCut es un archivo que no mide lo que el origen declara: cortado o distinto. No se guarda.
-var errCut = errors.New("llegó incompleto o no mide lo que declara el origen")
+var errCut = errors.New("llegó incompleto o no mide lo que declara el origen") // idioma: no (nota guardada de la migración)
 
 // exact lee justo left bytes: si el origen manda más o menos, o la lectura falla, devuelve errCut y lo recuerda. Con open no
 // hay tamaño declarado y solo cuenta que la lectura falle.
@@ -129,7 +129,7 @@ func (a *files) bring(ctx context.Context, into releases.Release, from Release) 
 		}
 	}
 	if from.FilesOver > 0 {
-		named = append(named, fmt.Sprintf("una versión admite hasta %d adjuntos", releases.MaxAttachmentCount))
+		named = append(named, fmt.Sprintf("una versión admite hasta %d adjuntos", releases.MaxAttachmentCount)) // idioma: no (nota guardada de la migración)
 	}
 	seen := map[string]bool{}
 	for _, f := range from.Files {
@@ -140,7 +140,7 @@ func (a *files) bring(ctx context.Context, into releases.Release, from Release) 
 		}
 		key := strings.ToLower(name)
 		if seen[key] {
-			skip(name, "hay otro con el mismo nombre en esta versión")
+			skip(name, "hay otro con el mismo nombre en esta versión") // idioma: no (nota guardada de la migración)
 			continue
 		}
 		seen[key] = true
@@ -152,19 +152,19 @@ func (a *files) bring(ctx context.Context, into releases.Release, from Release) 
 		case f.Why != "":
 			skip(name, f.Why)
 		case f.External:
-			skip(name, "en el origen es un enlace a otro sitio, no un archivo")
+			skip(name, "en el origen es un enlace a otro sitio, no un archivo") // idioma: no (nota guardada de la migración)
 		case f.Size <= 0 && !f.NoSize:
-			skip(name, "el origen dice que está vacío")
+			skip(name, "el origen dice que está vacío") // idioma: no (nota guardada de la migración)
 		case f.Size > releases.MaxAttachmentSize:
-			skip(name, "pasa el tope de "+releases.HumanBytes(releases.MaxAttachmentSize)+" por archivo")
+			skip(name, "pasa el tope de "+releases.HumanBytes(releases.MaxAttachmentSize)+" por archivo") // idioma: no (nota guardada de la migración)
 		case a.full != nil:
-			skip(name, "ya no queda espacio")
+			skip(name, "ya no queda espacio") // idioma: no (nota guardada de la migración)
 		case a.asked >= maxFiles:
-			skip(name, fmt.Sprintf("una migración pide como mucho %d adjuntos", maxFiles))
+			skip(name, fmt.Sprintf("una migración pide como mucho %d adjuntos", maxFiles)) // idioma: no (nota guardada de la migración)
 		case a.bytes+f.Size > maxFileBytes:
-			skip(name, "una migración trae como mucho "+releases.HumanBytes(maxFileBytes)+" de adjuntos")
+			skip(name, "una migración trae como mucho "+releases.HumanBytes(maxFileBytes)+" de adjuntos") // idioma: no (nota guardada de la migración)
 		case time.Since(a.start) > filesTime:
-			skip(name, "se acabó el tiempo de este intento; repite la migración hacia este proyecto para traer lo que falta")
+			skip(name, "se acabó el tiempo de este intento; repite la migración hacia este proyecto para traer lo que falta") // idioma: no (nota guardada de la migración)
 		default:
 			size, why, err := a.one(ctx, into, f, name)
 			if err != nil {
@@ -182,9 +182,9 @@ func (a *files) bring(ctx context.Context, into releases.Release, from Release) 
 		return nil
 	}
 	a.left += left
-	msg := fmt.Sprintf("%d %s sin traer. %s", left, pluralWord(left, "adjunto quedó", "adjuntos quedaron"), strings.Join(named, "; "))
+	msg := fmt.Sprintf("%d %s sin traer. %s", left, pluralWord(left, "adjunto quedó", "adjuntos quedaron"), strings.Join(named, "; ")) // idioma: no (nota guardada de la migración)
 	// La referencia lleva algo más que la etiqueta: las notas son una por referencia y la de la versión no se pisa.
-	a.r.addNote(ctx, PieceReleases, from.Tag+" · adjuntos", msg, "", from.URL)
+	a.r.addNote(ctx, PieceReleases, from.Tag+" · adjuntos", msg, "", from.URL) // idioma: no (nota guardada de la migración)
 	return nil
 }
 
@@ -229,7 +229,7 @@ func (a *files) one(ctx context.Context, into releases.Release, f ReleaseFile, n
 	case errors.Is(err, issueimport.ErrAttachment), releases.IsUserError(err):
 		return 0, oneLine(err.Error()), nil
 	case errors.Is(err, releases.ErrNotFound):
-		return 0, "la versión ya no está", nil
+		return 0, "la versión ya no está", nil // idioma: no (nota guardada de la migración)
 	}
 	return 0, "", err
 }
@@ -238,13 +238,13 @@ func (a *files) one(ctx context.Context, into releases.Release, f ReleaseFile, n
 func (a *files) detail() string {
 	var parts []string
 	if a.brought > 0 {
-		parts = append(parts, fmt.Sprintf("%d %s", a.brought, pluralWord(a.brought, "adjunto", "adjuntos")))
+		parts = append(parts, fmt.Sprintf("%d %s", a.brought, pluralWord(a.brought, "adjunto", "adjuntos"))) // idioma: no (nota guardada de la migración)
 	}
 	if a.left > 0 {
-		parts = append(parts, fmt.Sprintf("%d %s sin traer (mira las notas)", a.left, pluralWord(a.left, "adjunto", "adjuntos")))
+		parts = append(parts, fmt.Sprintf("%d %s sin traer (mira las notas)", a.left, pluralWord(a.left, "adjunto", "adjuntos"))) // idioma: no (nota guardada de la migración)
 	}
 	if a.full != nil {
-		parts = append(parts, "no queda espacio para más")
+		parts = append(parts, "no queda espacio para más") // idioma: no (nota guardada de la migración)
 	}
 	return strings.Join(parts, ", ")
 }

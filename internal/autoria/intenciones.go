@@ -12,6 +12,9 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+
+	"jighub/internal/idioma"
+	"jighub/internal/textos"
 )
 
 const (
@@ -29,7 +32,7 @@ const (
 )
 
 // ErrIntentLimit: no caben más avisos vivos.
-var ErrIntentLimit = errors.New("hay demasiados avisos vivos (20 por cuenta y 200 por proyecto): retira alguno o espera a que venzan")
+var ErrIntentLimit = idioma.NuevoError(textos.RevisionUnionDemasiadosAviso)
 
 // Intent es un aviso vivo. Account es el nombre de la cuenta que lo puso: no siempre es el del agente.
 type Intent struct {

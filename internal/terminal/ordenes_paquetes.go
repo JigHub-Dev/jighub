@@ -78,6 +78,13 @@ func (p *peticion) paqueteComo() error {
 		CICommand       string `json:"ci_command"`
 		CINote          string `json:"ci_note"`
 		Limits          string `json:"limits"`
+		Formats         []struct {
+			Format     string `json:"format"`
+			ConfigName string `json:"config_name"`
+			Config     string `json:"config"`
+			Publish    string `json:"publish"`
+			Install    string `json:"install"`
+		} `json:"formats"`
 	}) {
 		if x.CanPublish {
 			p.di("Publicar pide el permiso %s: este token lo tiene. Va en la variable JIGHUB_TOKEN.", linea(x.Permission))
@@ -93,6 +100,12 @@ func (p *peticion) paqueteComo() error {
 		trozo("npm, publicar e instalar", x.NPMPublish+"\n"+x.NPMInstall)
 		trozo("Archivo suelto, publicar (NOMBRE, VERSION y ARCHIVO son los tuyos)", x.GenericPublish)
 		trozo("Archivo suelto, bajar", x.GenericDownload)
+		for _, f := range x.Formats {
+			if f.Config != "" {
+				trozo(linea(f.Format)+", en "+linea(f.ConfigName), f.Config)
+			}
+			trozo(linea(f.Format)+", publicar e instalar", f.Publish+"\n"+f.Install)
+		}
 		trozo("Desde CI, sin guardar ningún token", x.CICommand)
 		p.di("%s", linea(x.CINote))
 		p.di("Topes: %s", linea(x.Limits))
@@ -149,8 +162,10 @@ func (p *peticion) paqueteVer() error {
 			Trashed   *time.Time `json:"trashed_at"`
 		} `json:"versions"`
 		Install *struct {
-			NPMRC   string `json:"npmrc"`
-			Command string `json:"command"`
+			NPMRC      string `json:"npmrc"`
+			ConfigName string `json:"config_name"`
+			Config     string `json:"config"`
+			Command    string `json:"command"`
 		} `json:"install"`
 	}) {
 		conservar := "conserva todas las versiones"
@@ -180,6 +195,10 @@ func (p *peticion) paqueteVer() error {
 			if i.NPMRC != "" {
 				p.di("En .npmrc:")
 				p.di("%s", strings.TrimSuffix(bloque(i.NPMRC), "\n"))
+			}
+			if i.Config != "" {
+				p.di("En %s:", linea(i.ConfigName))
+				p.di("%s", strings.TrimSuffix(bloque(i.Config), "\n"))
 			}
 			p.di("Para instalar:")
 			p.di("%s", strings.TrimSuffix(bloque(i.Command), "\n"))

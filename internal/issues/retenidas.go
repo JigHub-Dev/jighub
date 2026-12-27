@@ -11,8 +11,8 @@ import (
 	"jighub/internal/conv"
 )
 
-// holdIssue deja en la cola el issue que abre quien nunca ha participado. Uno que sale de otra cosa (una discusión, un borrador
-// de tablero) no se puede dejar esperando: al aprobarlo ya no sabría de dónde venía.
+// holdIssue deja en la cola el issue que abre quien nunca ha participado. Uno que sale de otra cosa (una discusión)
+// no se puede dejar esperando: al aprobarlo ya no sabría de dónde venía.
 func (s *Service) holdIssue(ctx context.Context, p conv.Project, actor conv.Actor, title, body string, in CreateInput) error {
 	if in.Lock != nil || in.InTx != nil {
 		return conv.ErrHeldConversion

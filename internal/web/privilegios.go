@@ -8,11 +8,12 @@ import (
 	"jighub/internal/accounts"
 	"jighub/internal/audit"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 )
 
 func init() {
-	vbase.AuditLabels[audit.OrgMemberPrivilegesChanged] = "Cambió los privilegios de los miembros"
+	vbase.AuditText(string(audit.OrgMemberPrivilegesChanged), textos.OrgGCambioPrivilegios)
 }
 
 func (s *Server) memberPrivilegesSave(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
@@ -24,5 +25,5 @@ func (s *Server) memberPrivilegesSave(w http.ResponseWriter, r *http.Request, u 
 		OwnersCreateProjects: formVal(r, "solo_duenos_proyectos") == "si", OwnersCreateTeams: formVal(r, "solo_duenos_equipos") == "si",
 		MaxVisibility: formVal(r, "tope_miembros"), BaseRole: formVal(r, "permiso_base"),
 		OwnersInviteOutside: formVal(r, "solo_duenos_invitan_fuera") == "si"})
-	s.finish(w, r, "/orgs/"+org.Slug+"/reglas", err, "Privilegios guardados. Nada de lo que ya existía cambió.")
+	s.finish(w, r, "/orgs/"+org.Slug+"/reglas", err, textos.OrgGPrivilegiosGuardados.T(r.Context()))
 }

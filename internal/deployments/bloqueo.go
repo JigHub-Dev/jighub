@@ -13,7 +13,9 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"jighub/internal/audit"
+	"jighub/internal/idioma"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // Lock bloquea el entorno diciendo por qué. Sobre uno ya bloqueado, da conflicto: no se pisa el motivo de otro.
@@ -27,10 +29,10 @@ func (s *Service) Lock(ctx context.Context, p store.Project, who Who, name, reas
 	}
 	reason = strings.TrimSpace(reason)
 	if reason == "" {
-		return Environment{}, atField(invalid("Escribe por qué se bloquea."), badReason)
+		return Environment{}, atField(textos.EntregaAConTexto(invalid("%s", textos.EntregaAPorQueBloquea.En(idioma.ES)), textos.EntregaAPorQueBloquea), badReason)
 	}
 	if utf8.RuneCountInString(reason) > MaxText {
-		return Environment{}, atField(invalid("El motivo admite %d caracteres como mucho.", MaxText), badReason)
+		return Environment{}, atField(invalidEntregaA(func(ctx context.Context) string { return textos.EntregaAMotivoMax.T(ctx, MaxText) }), badReason)
 	}
 	actor := who.Actor.ID
 	n, err := s.q.LockEnvironment(ctx, store.LockEnvironmentParams{LockedByID: &actor, Reason: reason, ProjectID: p.ID, ID: env.ID})
@@ -38,7 +40,7 @@ func (s *Service) Lock(ctx context.Context, p store.Project, who Who, name, reas
 		return Environment{}, err
 	}
 	if n == 0 {
-		return Environment{}, conflict("%s ya está bloqueado.", env.Name)
+		return Environment{}, conflictEntregaA(func(ctx context.Context) string { return textos.EntregaAYaBloqueado.T(ctx, env.Name) })
 	}
 	s.record(ctx, p, who, audit.EnvironmentLocked, env.ID, map[string]any{"name": env.Name, "motivo": reason})
 	if s.OnLock != nil {
@@ -54,10 +56,11 @@ func (s *Service) Unlock(ctx context.Context, p store.Project, who Who, name str
 		return Environment{}, err
 	}
 	if !env.Locked() {
-		return Environment{}, conflict("%s no está bloqueado.", env.Name)
+		return Environment{}, conflictEntregaA(func(ctx context.Context) string { return textos.EntregaANoBloqueado.T(ctx, env.Name) })
 	}
 	if !s.MayUnlock(ctx, p, who, env) {
-		return Environment{}, forbidden("El bloqueo lo quita quien lo puso, o una persona en la web que pueda desplegar en " + env.Name + " o ajustar el proyecto.")
+		no := func(ctx context.Context) string { return textos.EntregaAQuienDesbloquea.T(ctx, env.Name) }
+		return Environment{}, textos.EntregaAConFrase(forbidden(textos.EntregaAFrase(no).ES()), no)
 	}
 	if _, err := s.q.UnlockEnvironment(ctx, store.UnlockEnvironmentParams{ProjectID: p.ID, ID: env.ID}); err != nil {
 		return Environment{}, err

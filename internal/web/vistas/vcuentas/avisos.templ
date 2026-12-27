@@ -1,6 +1,8 @@
 package vcuentas
 
 import (
+	"fmt"
+	"jighub/internal/textos"
 	"jighub/internal/web/ui"
 	"jighub/internal/web/vistas/vbase"
 )
@@ -10,106 +12,146 @@ templ AvisosPage(vm AvisosVM) {
 		<div class="pagina pagina-estrecha">
 			<header class="pagina-cab">
 				<div>
-					<h1>Avisos</h1>
-					<p>Te avisamos solo de lo que necesita a una persona. Los lands de los agentes no llegan uno por uno: se juntan en un resumen por tarea, y solo si lo pides.</p>
-					<p>Lo que sigues o silenciaste, uno por uno, está en <a href="/avisos/suscripciones">Mis suscripciones</a>. Las rutas, funciones y líneas, en <a href="/avisos/vigilados">Lo que sigues en el código</a>.</p>
+					<h1>{ textos.CuentasDatosAvisos.T(ctx) }</h1>
+					<p>{ textos.CuentasDatosAvisamosSolo.T(ctx) }</p>
+					<p>{ textos.CuentasDatosSigoEstaEn.T(ctx) } <a href="/avisos/suscripciones">{ textos.CuentasDatosMisSuscripciones.T(ctx) }</a>{ textos.CuentasDatosRutasEn.T(ctx) } <a href="/avisos/vigilados">{ textos.CuentasDatosLoQueSigues.T(ctx) }</a>.</p>
 				</div>
 			</header>
 			@vbase.SettingsTabs("avisos")
 			for _, a := range vm.Rejected {
 				<section class="seccion">
-					<h2>No podemos escribir a esta dirección</h2>
-					<p>El servidor de correo rechaza <b>{ a }</b>. Solo se le envían los códigos de acceso; el resto de avisos queda en «Para mirar». Pon otra dirección. Si esta ya funciona, pide un código en <a href="/recuperar">Recuperar el acceso</a>: cuando el servidor lo acepte, vuelven los avisos.</p>
+					<h2>{ textos.CuentasDatosNoPodemosEscribir.T(ctx) }</h2>
+					<p>{ textos.CuentasDatosServidorRechaza.T(ctx) } <b>{ a }</b>{ textos.CuentasDatosSoloCodigos.T(ctx) } <a href="/recuperar">{ textos.CuentasDatosRecuperarAcceso.T(ctx) }</a>{ textos.CuentasDatosCuandoAcepte.T(ctx) }</p>
 				</section>
 			}
 			if vm.Pending != "" {
 				<section class="seccion" aria-labelledby="correo-pendiente-t">
-					<h2 id="correo-pendiente-t">Dirección sin confirmar</h2>
-					<p>Enviamos un enlace a <b>{ vm.Pending }</b>. Hasta que lo abras, la dirección no cambia.</p>
+					<h2 id="correo-pendiente-t">{ textos.CuentasDatosSinConfirmar.T(ctx) }</h2>
+					<p>{ textos.CuentasDatosEnviamosEnlace.T(ctx) } <b>{ vm.Pending }</b>{ textos.CuentasDatosHastaQueAbras.T(ctx) }</p>
 					<form method="post" action="/ajustes/avisos/cancelar-correo">
-						@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Cancelar el cambio", Type: "submit", Small: true})
+						@ui.Button(ui.ButtonProps{Variant: "secundario", Label: textos.CuentasDatosCancelarCambio.T(ctx), Type: "submit", Small: true})
 					</form>
 				</section>
 			}
 			<form method="post" action="/ajustes/avisos" class="ajustes-avisos">
 				<fieldset>
-					<legend>Correo</legend>
+					<legend>{ textos.CuentasDatosCorreo.T(ctx) }</legend>
 					if !vm.MailOn {
 						<p class="mut">
-							Este servidor no tiene el correo configurado: los avisos solo llegan a «Para mirar», y aquí no se puede confirmar una dirección nueva, solo quitarla o poner la verificada de tu cuenta.
+							{ textos.CuentasDatosSinCorreo.T(ctx) }
 							if vm.InstanceAdmin {
-								Se enciende con <span class="mono">JIGHUB_SMTP_ADDR</span> y <span class="mono">JIGHUB_SMTP_FROM</span>. Como administras la instalación, puedes cambiar direcciones en <a href="/admin/cuentas">Administración, Cuentas</a>.
+								{ textos.CuentasDatosSeEnciendeCon.T(ctx) } <span class="mono">JIGHUB_SMTP_ADDR</span> { textos.CuentasDatosY.T(ctx) } <span class="mono">JIGHUB_SMTP_FROM</span>{ textos.CuentasDatosComoAdministras.T(ctx) } <a href="/admin/cuentas">{ textos.CuentasDatosAdminCuentas.T(ctx) }</a>.
 							} else {
-								Quien administra la instalación puede cambiarla por ti.
+								{ textos.CuentasDatosAdminPuede.T(ctx) }
 							}
 						</p>
 					}
-					@ui.TextInput(ui.FieldProps{ID: "email", Name: "email", Label: "Dirección", Value: vm.Email, Autocomplete: "email", Optional: true, Hint: "Una dirección nueva no rige hasta que la confirmes desde ella, y la anterior recibe un aviso. Vacía, los avisos van a la dirección verificada de tu cuenta."})
-					<p class="mut">Un acceso nuevo, una passkey o un token nuevos y otros avisos de seguridad se envían siempre, a la dirección verificada de tu cuenta.</p>
-					if vm.MailOn {
-						<p class="mut">El resumen por correo de lo de tus agentes y tus proyectos (nunca, cada día o cada semana) se elige en <a href="/hoy#correo">Hoy</a>.</p>
-					}
+					@ui.TextInput(ui.FieldProps{ID: "email", Name: "email", Label: textos.CuentasDatosDireccion.T(ctx), Value: vm.Email, Autocomplete: "email", Optional: true, Hint: textos.CuentasDatosDireccionPista.T(ctx)})
+					<p class="mut">{ textos.CuentasDatosSeguridadSiempre.T(ctx) }</p>
 				</fieldset>
 				<fieldset>
-					<legend>Lo que va dirigido a ti</legend>
-					<p class="mut">Llega a tu correo, juntando en uno lo que ocurre seguido. Cada correo trae un enlace para apagarlo sin iniciar sesión.</p>
+					<legend>{ textos.CuentasDatosDirigidoATi.T(ctx) }</legend>
+					<p class="mut">{ textos.CuentasDatosLlegaATuCorreo.T(ctx) }</p>
 					for _, k := range vm.Personal {
 						<label class="marca-fila"><input type="checkbox" name={ "correo_" + k.Kind } checked?={ k.On }/> <span>{ k.Label }</span></label>
 					}
 				</fieldset>
 				<fieldset>
-					<legend>Operación de tus proyectos</legend>
-					<label class="marca-fila"><input type="checkbox" name="inmediato" checked?={ vm.Immediate }/> <span>Avisar enseguida por correo</span></label>
+					<legend>{ textos.CuentasDatosOperacion.T(ctx) }</legend>
+					<label class="marca-fila"><input type="checkbox" name="inmediato" checked?={ vm.Immediate }/> <span>{ textos.CuentasDatosAvisarEnseguida.T(ctx) }</span></label>
 					<label class="campo-fila">
-						<span>Resumen de lands por tarea</span>
+						<span>{ textos.CuentasDatosResumenLands.T(ctx) }</span>
 						<select name="resumen">
-							<option value="nunca" selected?={ vm.Digest == "nunca" }>Nunca</option>
-							<option value="hora" selected?={ vm.Digest == "hora" }>Cada hora</option>
-							<option value="dia" selected?={ vm.Digest == "dia" }>Cada día</option>
+							<option value="nunca" selected?={ vm.Digest == "nunca" }>{ textos.CuentasDatosNunca.T(ctx) }</option>
+							<option value="hora" selected?={ vm.Digest == "hora" }>{ textos.CuentasDatosCadaHora.T(ctx) }</option>
+							<option value="dia" selected?={ vm.Digest == "dia" }>{ textos.CuentasDatosCadaDia.T(ctx) }</option>
 						</select>
 					</label>
-					<p class="mut">Con «Avisar enseguida», cada tipo marcado llega también por correo. Desmarcado, ese tipo solo aparece en Para mirar. Los topes y el presupuesto llegan por correo aunque no avises enseguida, mientras estén marcados su casilla y «Me responden».</p>
+					<p class="mut">{ textos.CuentasDatosExplicaInmediato.T(ctx) }</p>
 					for _, k := range vm.MailKinds {
 						<label class="marca-fila"><input type="checkbox" name={ "correo_" + k.Kind } checked?={ k.On }/> <span>{ k.Label }</span></label>
 					}
 				</fieldset>
 				<fieldset>
-					<legend>Cola de agentes</legend>
-					<label class="marca-fila"><input type="checkbox" name="cola_nueva" checked?={ vm.QueueNew }/> <span>Avisarme cuando haya trabajo nuevo</span></label>
-					<p class="mut">De los proyectos donde respondes por algún agente. Un solo aviso por proyecto en Para mirar y en los resúmenes, por muchos issues que entren.</p>
+					<legend>{ textos.CuentasDatosColaAgentes.T(ctx) }</legend>
+					<label class="marca-fila"><input type="checkbox" name="cola_nueva" checked?={ vm.QueueNew }/> <span>{ textos.CuentasDatosHayaTrabajo.T(ctx) }</span></label>
+					<p class="mut">{ textos.CuentasDatosColaExplica.T(ctx) }</p>
 				</fieldset>
 				<fieldset>
-					<legend>Lo que usan tus proyectos</legend>
-					<label class="marca-fila"><input type="checkbox" name="afectados" checked?={ vm.Affected }/> <span>Avisarme si una propuesta de otro proyecto cambia algo que usa uno que mantengo</span></label>
-					<p class="mut">Un aviso por propuesta y proyecto, en Para mirar y en los resúmenes. También se calla con «Silencio» en el proyecto.</p>
+					<legend>{ textos.CuentasDatosLoQueUsan.T(ctx) }</legend>
+					<label class="marca-fila"><input type="checkbox" name="afectados" checked?={ vm.Affected }/> <span>{ textos.CuentasDatosAvisarAfectados.T(ctx) }</span></label>
+					<p class="mut">{ textos.CuentasDatosAfectadosExplica.T(ctx) }</p>
 				</fieldset>
 				<fieldset>
-					<legend>Proyectos</legend>
-					<p class="mut">«Excepciones» es lo normal. «Todo» añade el resumen por tarea de lo que hacen los agentes. «Silencio» deja solo las menciones.</p>
+					<legend>{ textos.ComunProyectos.T(ctx) }</legend>
+					<p class="mut">{ textos.CuentasDatosNivelExplica.T(ctx) }</p>
 					for _, p := range vm.Projects {
 						<label class="campo-fila">
 							<span>{ p.Name }</span>
 							<select name={ "nivel_" + p.ID }>
-								<option value="excepciones" selected?={ p.Level == "excepciones" }>Excepciones</option>
-								<option value="todo" selected?={ p.Level == "todo" }>Todo, con resumen</option>
-								<option value="silencio" selected?={ p.Level == "silencio" }>Silencio</option>
+								<option value="excepciones" selected?={ p.Level == "excepciones" }>{ textos.CuentasDatosExcepciones.T(ctx) }</option>
+								<option value="todo" selected?={ p.Level == "todo" }>{ textos.CuentasDatosTodoConResumen.T(ctx) }</option>
+								<option value="silencio" selected?={ p.Level == "silencio" }>{ textos.CuentasDatosSilencio.T(ctx) }</option>
 							</select>
 						</label>
 					}
 				</fieldset>
 				<fieldset>
-					<legend>Agentes silenciados</legend>
+					<legend>{ textos.CuentasDatosSilenciados.T(ctx) }</legend>
 					for _, a := range vm.Muted {
-						<label class="marca-fila"><input type="checkbox" name="desilenciar" value={ a }/> <span>Dejar de silenciar a <b>{ a }</b></span></label>
+						<label class="marca-fila"><input type="checkbox" name="desilenciar" value={ a }/> <span>{ textos.CuentasDatosDejarSilenciar.T(ctx) } <b>{ a }</b></span></label>
 					}
-					@ui.TextInput(ui.FieldProps{ID: "silenciar", Name: "silenciar", Label: "Silenciar a un agente o a su responsable", Optional: true, Hint: "El nombre tal como sale en el tronco, o el de la persona para callar a todos sus agentes. No afecta a menciones ni aprobaciones."})
+					@ui.TextInput(ui.FieldProps{ID: "silenciar", Name: "silenciar", Label: textos.CuentasDatosSilenciarA.T(ctx), Optional: true, Hint: textos.CuentasDatosSilenciarPista.T(ctx)})
 				</fieldset>
 				<div class="form-acciones">
-					@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Guardar", Type: "submit"})
+					@ui.Button(ui.ButtonProps{Variant: "primario", Label: textos.ComunGuardar.T(ctx), Type: "submit"})
 				</div>
 			</form>
+			if vm.MailOn {
+				@resumenCorreo(vm)
+			}
 		</div>
 	}
+}
+
+// resumenCorreo es el formulario del correo del resumen, aparte del de los avisos.
+templ resumenCorreo(vm AvisosVM) {
+	<section class="seccion" id="correo" aria-labelledby="correo-resumen-t">
+		<h2 id="correo-resumen-t">{ textos.ResumenCorreoTitulo.T(ctx) }</h2>
+		<p class="mut">{ textos.ResumenCorreoExplica.T(ctx) }</p>
+		<form method="post" action="/ajustes/avisos/resumen" class="ajustes-avisos">
+			<label class="campo-fila">
+				<span>{ textos.ResumenCorreoFrecuencia.T(ctx) }</span>
+				<select name="frecuencia">
+					<option value="nunca" selected?={ vm.Every == "nunca" }>{ textos.CuentasDatosNunca.T(ctx) }</option>
+					<option value="dia" selected?={ vm.Every == "dia" }>{ textos.CuentasDatosCadaDia.T(ctx) }</option>
+					<option value="semana" selected?={ vm.Every == "semana" }>{ textos.ResumenCorreoSemanal.T(ctx) }</option>
+				</select>
+			</label>
+			<label class="campo-fila">
+				<span>{ textos.ResumenCorreoDesde.T(ctx) }</span>
+				<select name="hora">
+					for h := range 24 {
+						<option value={ vbase.ItoaC(h) } selected?={ vm.Hour == h }>{ fmt.Sprintf("%02d:00", h) }</option>
+					}
+				</select>
+			</label>
+			<label class="campo-fila">
+				<span>{ textos.ResumenCorreoZona.T(ctx) }</span>
+				<input type="text" name="zona" value={ vm.Zone } maxlength="64" placeholder="America/Bogota"/>
+			</label>
+			if len(vm.Choices) > 0 {
+				<fieldset>
+					<legend>{ textos.ResumenCorreoProyectos.T(ctx) }</legend>
+					<input type="hidden" name="con_proyectos" value="1"/>
+					for _, c := range vm.Choices {
+						<label class="marca-fila"><input type="checkbox" name="proyecto" value={ c.ID } checked?={ c.On }/> <span>{ c.Name }</span></label>
+					}
+				</fieldset>
+			}
+			@ui.Button(ui.ButtonProps{Variant: "secundario", Label: textos.ComunGuardar.T(ctx), Type: "submit", Small: true})
+		</form>
+	</section>
 }
 
 templ EmailConfirmPage(vm EmailConfirmVM) {
@@ -117,15 +159,15 @@ templ EmailConfirmPage(vm EmailConfirmVM) {
 		<div class="pagina pagina-estrecha">
 			<header class="pagina-cab">
 				<div>
-					<h1>Confirmar dirección</h1>
-					<p>Los avisos de tu cuenta pasarán a <b>{ vm.Email }</b>. La dirección anterior recibe un aviso del cambio.</p>
+					<h1>{ textos.CuentasDatosConfirmarDireccion.T(ctx) }</h1>
+					<p>{ textos.CuentasDatosPasaranA.T(ctx) } <b>{ vm.Email }</b>{ textos.CuentasDatosAnteriorRecibe.T(ctx) }</p>
 				</div>
 			</header>
 			<form method="post" action="/ajustes/avisos/confirmar">
 				<input type="hidden" name="t" value={ vm.Token }/>
 				<div class="form-acciones">
-					@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Usar esta dirección", Type: "submit"})
-					@ui.LinkButton(ui.ButtonProps{Variant: "fantasma", Label: "Ahora no", Href: "/ajustes/avisos"})
+					@ui.Button(ui.ButtonProps{Variant: "primario", Label: textos.CuentasDatosUsarDireccion.T(ctx), Type: "submit"})
+					@ui.LinkButton(ui.ButtonProps{Variant: "fantasma", Label: textos.CuentasDatosAhoraNo.T(ctx), Href: "/ajustes/avisos"})
 				</div>
 			</form>
 		</div>

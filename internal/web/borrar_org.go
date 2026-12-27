@@ -8,7 +8,9 @@ import (
 
 	"jighub/internal/accounts"
 	"jighub/internal/audit"
+	"jighub/internal/idioma"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 	"jighub/internal/web/vistas/vcuentas"
 )
@@ -18,7 +20,7 @@ func init() {
 		g.HandleFunc("GET /orgs/{org}/borrar", s.acct(s.orgDeletion))
 		g.HandleFunc("POST /orgs/{org}/borrar", s.acct(s.fresh(s.orgDeletePost)))
 	})
-	vbase.AuditLabels[audit.OrgDeleted] = "Borró la organización"
+	vbase.AuditLabels[audit.OrgDeleted] = textos.CuentasEmpresaAuditOrgBorrada.En(idioma.ES)
 }
 
 func (s *Server) orgDeletion(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
@@ -28,14 +30,14 @@ func (s *Server) orgDeletion(w http.ResponseWriter, r *http.Request, u store.Use
 	}
 	left, err := s.accounts.OrgDeletionPreview(r.Context(), c, org)
 	if accounts.KindOf(err) == accounts.KindForbidden {
-		s.fail(w, r, http.StatusForbidden, "Una organización la borra un dueño", "Pídeselo a un dueño de "+org.Slug+".")
+		s.fail(w, r, http.StatusForbidden, textos.CuentasEmpresaBorrarSoloDueno.T(r.Context()), textos.CuentasEmpresaBorrarPideselo.T(r.Context(), org.Slug))
 		return
 	}
 	if err != nil {
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos cargar la página", "Es un fallo nuestro; mira el registro del servidor.")
+		s.fail(w, r, http.StatusInternalServerError, textos.CuentasEmpresaNoCargada.T(r.Context()), textos.CuentasEmpresaFalloNuestro.T(r.Context()))
 		return
 	}
-	s.render(w, r, http.StatusOK, vcuentas.OrgDeletionPage(vcuentas.OrgDeletionVM{OrgVM: s.orgBase(w, r, u, c, org, role, "nombre", "Borrar"), Left: left}))
+	s.render(w, r, http.StatusOK, vcuentas.OrgDeletionPage(vcuentas.OrgDeletionVM{OrgVM: s.orgBase(w, r, u, c, org, role, "borrar", textos.CuentasEmpresaBorrar.T(r.Context())), Left: left}))
 }
 
 func (s *Server) orgDeletePost(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
@@ -48,5 +50,5 @@ func (s *Server) orgDeletePost(w http.ResponseWriter, r *http.Request, u store.U
 		return
 	}
 	s.cache.drop("")
-	s.finish(w, r, "/orgs", nil, "Organización "+org.Slug+" borrada.")
+	s.finish(w, r, "/orgs", nil, textos.CuentasEmpresaBorrada.T(r.Context(), org.Slug))
 }

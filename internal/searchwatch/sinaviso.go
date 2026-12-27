@@ -8,7 +8,6 @@ import (
 	"errors"
 	"log/slog"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 
@@ -18,6 +17,7 @@ import (
 	"jighub/internal/authz"
 	"jighub/internal/codesearch"
 	"jighub/internal/rls"
+	"jighub/internal/textos"
 )
 
 const (
@@ -26,22 +26,21 @@ const (
 )
 
 // CrowdedNote es la frase que se enseña con los proyectos de una búsqueda en los que no cabe; "" sin ninguno.
-func CrowdedNote(projects []string) string {
+func CrowdedNote(ctx context.Context, projects []string) string {
 	if len(projects) == 0 {
 		return ""
 	}
 	shown := projects
 	rest := ""
 	if len(shown) > crowdedShown {
-		shown, rest = shown[:crowdedShown], " y "+strconv.Itoa(len(projects)-crowdedShown)+" más"
+		shown, rest = shown[:crowdedShown], textos.EnjambreAccesoBusquedaYMas.T(ctx, len(projects)-crowdedShown)
 	}
-	return "No avisa de " + strings.Join(shown, ", ") + rest + ": hay " + strconv.Itoa(maxLines) +
-		" líneas o más que coinciden. Afina la búsqueda (quítala y guarda otra más concreta)."
+	return textos.EnjambreAccesoBusquedaNoAvisa.T(ctx, strings.Join(shown, ", ")+rest, maxLines)
 }
 
 // Crowded son, por búsqueda de user, los proyectos («organización/nombre») en los que no cabe y que actor puede leer ahora.
 func (s *Service) Crowded(ctx context.Context, actor authz.Actor, user uuid.UUID) (map[uuid.UUID][]string, error) {
-	all := rls.Maintenance(ctx, "búsquedas guardadas: las de una persona miran varias organizaciones; se filtra por cuenta y por lo que puede leer")
+	all := rls.Maintenance(ctx, "búsquedas guardadas: las de una persona miran varias organizaciones; se filtra por cuenta y por lo que puede leer") // idioma: no
 	rows, err := s.pool.Query(all, `SELECT st.search_id, st.project_id FROM code_search_state st
 		JOIN code_searches cs ON cs.id = st.search_id WHERE cs.user_id = $1 AND st.cut`, user)
 	if err != nil {
@@ -101,7 +100,7 @@ func (s *Service) FirstPass(ctx context.Context, user, id uuid.UUID) {
 	if s.jd == nil {
 		return
 	}
-	ctx, cancel := context.WithTimeout(rls.Maintenance(ctx, "búsquedas guardadas: el primer pase mira los proyectos que la cuenta lee"), firstPassWall+lookLimit)
+	ctx, cancel := context.WithTimeout(rls.Maintenance(ctx, "búsquedas guardadas: el primer pase mira los proyectos que la cuenta lee"), firstPassWall+lookLimit) // idioma: no
 	defer cancel()
 	var d due
 	err := s.pool.QueryRow(ctx, `SELECT id, user_id, query, regex, match_case, whole_word, cursor, goal FROM code_searches

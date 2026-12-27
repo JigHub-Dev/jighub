@@ -12,6 +12,7 @@ import (
 
 	"jighub/internal/jigd"
 	"jighub/internal/proposals"
+	"jighub/internal/textos"
 )
 
 // History es lo que se lee de jig para saber qué cambió una carpeta entre dos @N (jigd.Client).
@@ -71,11 +72,16 @@ func PlanFolderFrom(ctx context.Context, jd Crossed, project, dir, from string, 
 	return planFolder(ctx, jd, project, FolderPlan{Dir: dir, At: at, Tip: tip, From: from}, seen, lim, func() (jigd.Diff, error) {
 		d, err := jd.StatHead(ctx, project, from+atTx(at)+".."+jigd.Principal+atTx(tip), dir, lim.Files+1)
 		if err == nil && d.Matching > lim.Files {
-			return d, refuse(http.StatusUnprocessableEntity, "too_many_files",
-				"Entre %s y la punta difieren %d archivos de «%s» y un cambio admite hasta %d. No se escribió nada: trae una subcarpeta cada vez.", Point(from, at), d.Matching, dir, lim.Files)
+			return d, refuseSaid(http.StatusUnprocessableEntity, "too_many_files",
+				juntas(says3(textos.RevisionAgentesCarpetaDifieren, Point(from, at), d.Matching, dir), says1(textos.RevisionAgentesCarpetaDifierenTope, lim.Files)))
 		}
 		return d, err
 	})
+}
+
+// juntas son dos frases seguidas.
+func juntas(a, b saying) saying {
+	return func(ctx context.Context) string { return a(ctx) + b(ctx) }
 }
 
 func atTx(n uint64) string { return "@" + strconv.FormatUint(n, 10) }
@@ -99,11 +105,11 @@ func planFolder(ctx context.Context, jd History, project string, plan FolderPlan
 	thenCtx := jigd.WithTrunk(ctx, plan.From)
 	switch {
 	case dir == "":
-		return plan, refuse(http.StatusUnprocessableEntity, "invalid", "Di qué carpeta: el proyecto entero no se restaura de una vez.")
+		return plan, refuseSaid(http.StatusUnprocessableEntity, "invalid", says(textos.RevisionAgentesCarpetaCual))
 	case at == 0 || plan.From == "" && at > tip:
-		return plan, refuse(http.StatusNotFound, "not_found", "Ese cambio todavía no existe: el tronco va en %s.", atTx(tip))
+		return plan, refuseSaid(http.StatusNotFound, "not_found", says1(textos.RevisionAgentesCarpetaSinCambio, atTx(tip)))
 	case seen > tip:
-		return plan, refuse(http.StatusUnprocessableEntity, "invalid_base", "El %s que miraste no existe: el tronco va en %s.", atTx(seen), atTx(tip))
+		return plan, refuseSaid(http.StatusUnprocessableEntity, "invalid_base", says2(textos.RevisionAgentesCarpetaBaseMala, atTx(seen), atTx(tip)))
 	}
 	then, now := NewTree(jd, project, at), NewTree(jd, project, tip)
 	old, ok, err := then.Entry(thenCtx, dir)
@@ -111,16 +117,16 @@ func planFolder(ctx context.Context, jd History, project string, plan FolderPlan
 	case err != nil:
 		return plan, err
 	case !ok:
-		return plan, refuse(http.StatusNotFound, "not_found", "La carpeta «%s» no existe en %s.", dir, point)
+		return plan, refuseSaid(http.StatusNotFound, "not_found", says2(textos.RevisionAgentesCarpetaNoExiste, dir, point))
 	case old.Kind != "dir":
-		return plan, refuse(http.StatusUnprocessableEntity, "invalid", "En %s «%s» no era una carpeta.", point, dir)
+		return plan, refuseSaid(http.StatusUnprocessableEntity, "invalid", says2(textos.RevisionAgentesCarpetaNoEra, point, dir))
 	}
 	cur, ok, err := now.Entry(ctx, dir)
 	switch {
 	case err != nil:
 		return plan, err
 	case ok && cur.Kind != "dir":
-		return plan, refuse(http.StatusUnprocessableEntity, "invalid", "Ahora «%s» no es una carpeta: no se reemplaza.", dir)
+		return plan, refuseSaid(http.StatusUnprocessableEntity, "invalid", says1(textos.RevisionAgentesCarpetaYaNoEs, dir))
 	}
 	if seen > 0 && seen < tip {
 		d, err := jd.DiffRange(ctx, project, seen, tip, dir, true)
@@ -130,7 +136,7 @@ func planFolder(ctx context.Context, jd History, project string, plan FolderPlan
 		if len(d.Files) > 0 {
 			clashes := make([]proposals.Clash, 0, min(len(d.Files), 50))
 			for _, f := range d.Files[:min(len(d.Files), 50)] {
-				clashes = append(clashes, proposals.Clash{Path: f.Path, Why: "cambió después de " + atTx(seen)})
+				clashes = append(clashes, proposals.Clash{Path: f.Path, Why: "cambió después de " + atTx(seen)}) // idioma: no (Clash.WhyIn lo traduce al pintarlo)
 			}
 			return plan, conflict(tip, clashes)
 		}
@@ -142,15 +148,19 @@ func planFolder(ctx context.Context, jd History, project string, plan FolderPlan
 	plan.Steps = folderSteps(dir, diff.Files)
 	// Los topes, antes de mirar archivo por archivo.
 	if len(plan.Steps) > lim.Files {
-		return plan, refuse(http.StatusUnprocessableEntity, "too_many_files",
-			"Desde %s cambiaron %d archivos de «%s» y un cambio admite hasta %d. No se escribió nada: restaura una subcarpeta cada vez.", point, len(plan.Steps), dir, lim.Files)
+		return plan, refuseSaid(http.StatusUnprocessableEntity, "too_many_files",
+			juntas(says3(textos.RevisionAgentesCarpetaCambiaron, point, len(plan.Steps), dir), says1(textos.RevisionAgentesCarpetaCambiaronTope, lim.Files)))
 	}
 	var bad []Problem
+	var whys []saying
+	add := func(path string, why saying) {
+		bad, whys = append(bad, Problem{path, why(spanish())}), append(whys, why)
+	}
 	var total int64
 	kept := plan.Steps[:0]
 	for _, st := range plan.Steps {
 		if protected(st.Path) {
-			bad = append(bad, Problem{st.Path, "jig.toml no se restaura con su carpeta: cámbialo en el editor de la web o con jig."})
+			add(st.Path, says(textos.RevisionAgentesCarpetaJigToml))
 			continue
 		}
 		e, inNow, err := now.Entry(ctx, st.Path)
@@ -158,7 +168,7 @@ func planFolder(ctx context.Context, jd History, project string, plan FolderPlan
 			return plan, err
 		}
 		if inNow && e.Kind == "symlink" {
-			bad = append(bad, Problem{st.Path, "Hoy es un enlace simbólico: no se escribe encima ni se borra desde aquí."})
+			add(st.Path, says(textos.RevisionAgentesCarpetaEnlaceHoy))
 			continue
 		}
 		if st.Action == FolderDelete {
@@ -176,7 +186,7 @@ func planFolder(ctx context.Context, jd History, project string, plan FolderPlan
 			continue
 		}
 		if was.Kind == "symlink" {
-			bad = append(bad, Problem{st.Path, "En " + point + " era un enlace simbólico: no se puede volver a crear desde aquí."})
+			add(st.Path, says1(textos.RevisionAgentesCarpetaEnlaceAntes, point))
 			continue
 		}
 		t, err := now.Target(ctx, st.Path)
@@ -184,11 +194,11 @@ func planFolder(ctx context.Context, jd History, project string, plan FolderPlan
 			return plan, err
 		}
 		if t.Why != "" && t.SameButCase == "" {
-			bad = append(bad, Problem{st.Path, t.Why})
+			add(st.Path, t.WhyIn)
 			continue
 		}
 		if was.Size > lim.FileBytes {
-			bad = append(bad, Problem{st.Path, "Pesa " + strconv.FormatInt(was.Size, 10) + " bytes y cada archivo admite hasta " + strconv.FormatInt(lim.FileBytes, 10) + "."})
+			add(st.Path, says2(textos.RevisionAgentesCarpetaPesa, was.Size, lim.FileBytes))
 			continue
 		}
 		mode, _ := strconv.ParseUint(strings.TrimSpace(was.Mode), 8, 32)
@@ -199,14 +209,14 @@ func planFolder(ctx context.Context, jd History, project string, plan FolderPlan
 	plan.Steps = kept
 	switch {
 	case len(bad) > 0:
-		no := refuse(http.StatusUnprocessableEntity, "invalid_paths", "La carpeta no se puede restaurar entera. No se escribió nada.")
-		no.Problems, no.Tip = bad, tip
+		no := refuseSaid(http.StatusUnprocessableEntity, "invalid_paths", says(textos.RevisionAgentesCarpetaNoEntera))
+		no.Problems, no.whys, no.Tip = bad, whys, tip
 		return plan, no
 	case total > lim.Bytes:
-		return plan, refuse(http.StatusRequestEntityTooLarge, "too_large",
-			"Un cambio admite hasta %d bytes de contenido y restaurar «%s» lleva %d. No se escribió nada: restaura una subcarpeta cada vez.", lim.Bytes, dir, total)
+		return plan, refuseSaid(http.StatusRequestEntityTooLarge, "too_large",
+			says3(textos.RevisionAgentesCarpetaPesada, lim.Bytes, dir, total))
 	case len(plan.Steps) == 0:
-		return plan, refuse(http.StatusConflict, "nothing_to_restore", "La carpeta «%s» ya está como en %s: no hay nada que restaurar.", dir, point)
+		return plan, refuseSaid(http.StatusConflict, "nothing_to_restore", says2(textos.RevisionAgentesCarpetaYaIgual, dir, point))
 	}
 	return plan, nil
 }

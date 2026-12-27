@@ -18,8 +18,10 @@ import (
 	"jighub/internal/campoerr"
 	"jighub/internal/community"
 	"jighub/internal/conv"
+	"jighub/internal/idioma"
 	"jighub/internal/notify"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/tokens"
 )
 
@@ -59,6 +61,28 @@ type Verdict struct {
 	// Counts dice si hoy vale para la unión (un visto bueno que suma o un «pido cambios» que bloquea); Why, por qué no.
 	Counts bool
 	Why    string
+	why    idioma.Texto // Why en los dos idiomas
+}
+
+// WhyIn es Why en el idioma de ctx; "" si Why está vacío.
+func (v Verdict) WhyIn(ctx context.Context) string {
+	if v.Why == "" || v.why == (idioma.Texto{}) {
+		return v.Why
+	}
+	return v.why.T(ctx)
+}
+
+// sayWhy pone el porqué, en los dos idiomas; el texto cero es que no hay ninguno.
+func (v *Verdict) sayWhy(why idioma.Texto) { v.Why, v.why = why.En(idioma.ES), why }
+
+// changesAskedOn es la versión más nueva sobre la que hay cambios pedidos que aún frenan.
+func (st ReviewState) changesAskedOn() (version int) {
+	for _, v := range st.Standing {
+		if v.Counts && v.Verdict == VerdictChanges {
+			version = max(version, v.Version)
+		}
+	}
+	return version
 }
 
 // ReviewSettings son los ajustes de revisión del proyecto.
@@ -125,33 +149,41 @@ func (r ReviewState) Outdated(rev int) bool {
 // Missing dice por qué los veredictos no dejan unir; "" si dejan. auto es la unión «cuando pase», que un «pido cambios» frena
 // aunque el proyecto no exija visto bueno.
 func (r ReviewState) Missing(auto bool) string {
-	if why := r.vetoed(auto); why != "" {
+	return r.MissingIn(idioma.Con(context.Background(), "es"), auto)
+}
+
+// MissingIn es Missing en el idioma de ctx.
+func (r ReviewState) MissingIn(ctx context.Context, auto bool) string {
+	if why := r.vetoed(ctx, auto); why != "" {
 		return why
 	}
-	return r.unapproved()
+	return r.unapproved(ctx)
 }
 
 // AwaitsApproval dice que lo único que falta son vistos buenos: la unión pedida los espera.
-func (r ReviewState) AwaitsApproval() bool { return r.vetoed(true) == "" && r.unapproved() != "" }
+func (r ReviewState) AwaitsApproval() bool {
+	es := context.Background()
+	return r.vetoed(es, true) == "" && r.unapproved(es) != ""
+}
 
 // vetoed es la parte de Missing que son los cambios pedidos.
-func (r ReviewState) vetoed(auto bool) string {
+func (r ReviewState) vetoed(ctx context.Context, auto bool) string {
 	if len(r.Blocking) > 0 && (r.Required || auto) {
 		who := make([]string, len(r.Blocking))
 		for i, h := range r.Blocking {
 			who[i] = "@" + h
 		}
-		return "Hay cambios pedidos por " + strings.Join(who, ", ") + ": la unión espera a que vuelvan a opinar, los retiren o se los descarten."
+		return textos.RevisionTroncoCambiosPedidosEsperan.T(ctx, strings.Join(who, ", "))
 	}
 	return ""
 }
 
 // unapproved es la parte de Missing que es el visto bueno exigido.
-func (r ReviewState) unapproved() string {
+func (r ReviewState) unapproved(ctx context.Context) string {
 	if need := r.Need(); need > 1 && r.Approvals < need {
-		return fmt.Sprintf("Faltan vistos buenos: hay %d de %d. Cuentan los de personas que puedan escribir en el proyecto y no hayan puesto nada en la propuesta.", r.Approvals, need)
+		return textos.RevisionTroncoFaltanVistos.T(ctx, r.Approvals, need)
 	} else if r.Approvals < need {
-		return "Falta el visto bueno de alguien que pueda escribir en el proyecto y no haya puesto nada en la propuesta."
+		return textos.RevisionTroncoFaltaVisto.T(ctx)
 	}
 	return ""
 }
@@ -170,10 +202,10 @@ func (s *Service) ProjectReviewSettings(ctx context.Context, p store.Project) (R
 }
 
 // ErrAgentRelaxReview: un agente intentó apagar un ajuste de revisión (SaveReviewSettings).
-var ErrAgentRelaxReview = errors.New("un agente puede encender los ajustes de revisión, pero no apagarlos: «pedir visto bueno para unir» y «el visto bueno cae al entrar una versión nueva» los apaga, y el número de vistos buenos lo baja, una persona que mantenga el proyecto. Pídeselo o envía el cambio sin relajar ninguno. No se cambió nada")
+var ErrAgentRelaxReview = idioma.NuevoError(textos.RevisionTroncoAgenteNoRelajaRevision)
 
 // ErrAgentOwnersRule: un agente intentó encender o apagar «pedir revisión a los responsables» (SaveReviewSettings).
-var ErrAgentOwnersRule = errors.New("«pedir revisión a los responsables» lo enciende o lo apaga una persona que mantenga el proyecto: un agente puede leerlo. No se cambió nada")
+var ErrAgentOwnersRule = idioma.NuevoError(textos.RevisionTroncoAgenteNoTocaResponsables)
 
 // SaveReviewSettings guarda los ajustes de revisión. Un agente solo puede endurecerlos (ErrAgentRelaxReview): apagarlos sería
 // quitarse de en medio la revisión. La regla vale para todas las rutas.
@@ -182,10 +214,10 @@ func (s *Service) SaveReviewSettings(ctx context.Context, p store.Project, u sto
 		return err
 	}
 	if p.ArchivedAt.Valid {
-		return fail("El proyecto está archivado: es de solo lectura. No se cambió nada.")
+		return diTexto(textos.RevisionTroncoArchivadoSinCambios)
 	}
 	if in.MinApprovals < 0 || in.MinApprovals > MaxMinApprovals {
-		return badField(campoerr.Dato{Field: "review_min", Min: 1, Max: MaxMinApprovals}, "Se pueden pedir de 1 a %d vistos buenos. No se cambió nada.", MaxMinApprovals)
+		return campoerr.Con(diTexto1(textos.RevisionTroncoVistosRango, MaxMinApprovals), campoerr.Dato{Field: "review_min", Min: 1, Max: MaxMinApprovals})
 	}
 	agent := actorFor(ctx, u).Kind == "agent"
 	return s.inTx(ctx, func(tx context.Context, q store.Querier) error {
@@ -259,66 +291,68 @@ func (s *Service) ReviewRelation(ctx context.Context, p store.Project, reviewer 
 }
 
 // weigh dice si v vale hoy para la unión y, si no, por qué.
-func (s *Service) weigh(ctx context.Context, p store.Project, pr Proposal, set ReviewSettings, v store.ListLatestProposalVerdictsRow) (bool, string, error) {
+func (s *Service) weigh(ctx context.Context, p store.Project, pr Proposal, set ReviewSettings, v store.ListLatestProposalVerdictsRow) (bool, idioma.Texto, error) {
+	var none idioma.Texto
 	if v.Verdict == VerdictApprove && set.DismissOnPush && int(v.Rev) < pr.Rev {
-		return false, "es de una versión anterior", nil
+		return false, textos.RevisionTroncoVistoVersionAnterior, nil
 	}
 	why, err := s.counts(ctx, p, v)
-	if err != nil || why != "" {
+	if err != nil || why != none {
 		return false, why, err
 	}
 	if v.Verdict == VerdictApprove {
 		if v.Kind == "agent" { // se ve, pero no vale por el de una persona (como en los @N)
-			return false, "lo dio un agente, y aquí cuenta el de una persona", nil
+			return false, textos.RevisionTroncoVistoDeAgente, nil
 		}
 		u, err := s.q.GetUser(ctx, v.ReviewerID)
 		if err != nil {
-			return false, "", err
+			return false, none, err
 		}
 		_, related, err := s.ReviewRelation(ctx, p, u, pr)
 		if err != nil {
-			return false, "", err
+			return false, none, err
 		}
 		if related {
-			return false, "puso algo en la propuesta", nil
+			return false, textos.RevisionTroncoVistoPusoAlgo, nil
 		}
 	}
-	return true, "", nil
+	return true, none, nil
 }
 
 // counts dice por qué quien dio v no pesa hoy en la unión; "" si pesa. No depende de la propuesta.
-func (s *Service) counts(ctx context.Context, p store.Project, v store.ListLatestProposalVerdictsRow) (string, error) {
+func (s *Service) counts(ctx context.Context, p store.Project, v store.ListLatestProposalVerdictsRow) (idioma.Texto, error) {
+	var none idioma.Texto
 	u, actor, why, err := s.reviewer(ctx, v)
-	if err != nil || why != "" {
+	if err != nil || why != none {
 		return why, err
 	}
 	if s.community != nil {
 		blocked, err := s.community.BlockedInProject(ctx, p.ID, u)
 		if err != nil {
-			return "", err
+			return none, err
 		}
 		if blocked {
-			return "está bloqueada en el proyecto", nil
+			return textos.RevisionTroncoVistoBloqueadoProyecto, nil
 		}
 		if err := s.community.CheckOrgBlock(ctx, p, u); community.IsUser(err) {
-			return "está bloqueada en la organización", nil
+			return textos.RevisionTroncoVistoBloqueadoOrg, nil
 		} else if err != nil {
-			return "", err
+			return none, err
 		}
 	}
-	const cannot = "no puede unir en este proyecto"
+	cannot := textos.RevisionTroncoVistoNoPuedeUnir
 	if s.access == nil {
 		return cannot, nil
 	}
 	// Sin la sesión ni el origen de la petición en curso, que son de quien une o mira, no de quien opinó.
 	d, err := s.access.Decide(authz.WithoutSession(authz.WithoutOrigin(ctx)), actor, authz.ProjectLand, authz.ProjectRes(p))
 	if err != nil {
-		return "", err
+		return none, err
 	}
 	if !d.Allowed {
 		return cannot, nil
 	}
-	return "", nil
+	return none, nil
 }
 
 // markRelatedVerdicts apunta, tras una versión nueva, qué vistos buenos vigentes son ya de quien puso algo en la propuesta.
@@ -359,19 +393,20 @@ func (s *Service) markRelatedVerdicts(ctx context.Context, p store.Project, numb
 }
 
 // reviewer lee quién opinó y con qué alcance se mira hoy su veredicto. why dice que ya no vale.
-func (s *Service) reviewer(ctx context.Context, v store.ListLatestProposalVerdictsRow) (store.User, authz.Actor, string, error) {
+func (s *Service) reviewer(ctx context.Context, v store.ListLatestProposalVerdictsRow) (store.User, authz.Actor, idioma.Texto, error) {
+	var none idioma.Texto
 	u, err := s.q.GetUser(ctx, v.ReviewerID)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return u, authz.Actor{}, "la cuenta ya no existe", nil
+		return u, authz.Actor{}, textos.RevisionTroncoVistoSinCuenta, nil
 	}
 	if err != nil {
-		return u, authz.Actor{}, "", err
+		return u, authz.Actor{}, none, err
 	}
 	if u.DisabledAt.Valid {
-		return u, authz.Actor{}, "su cuenta está desactivada", nil
+		return u, authz.Actor{}, textos.RevisionTroncoVistoCuentaDesactivada, nil
 	}
 	if v.Limited {
-		return u, authz.Actor{}, "se dio con una credencial que no puede unir", nil
+		return u, authz.Actor{}, textos.RevisionTroncoVistoCredencialLimitada, nil
 	}
 	actor := authz.ActorOf(u)
 	if v.TokenID != nil {
@@ -379,14 +414,14 @@ func (s *Service) reviewer(ctx context.Context, v store.ListLatestProposalVerdic
 		switch {
 		case errors.Is(err, pgx.ErrNoRows): // una aplicación conectada o de CI: su alcance se miró al opinar (Limited)
 		case err != nil:
-			return u, actor, "", err
+			return u, actor, none, err
 		case tok.UserID != u.ID || tok.RevokedAt.Valid:
-			return u, actor, "el token con el que se dio está revocado", nil
+			return u, actor, textos.RevisionTroncoVistoTokenRevocado, nil
 		default:
 			actor = actor.WithToken(tokens.ScopeOf(tok))
 		}
 	}
-	return u, actor, "", nil
+	return u, actor, none, nil
 }
 
 func verdictOf(v store.ListLatestProposalVerdictsRow) Verdict {
@@ -415,9 +450,11 @@ func (s *Service) ReviewState(ctx context.Context, p store.Project, pr Proposal)
 		}
 		v := verdictOf(r)
 		if pr.State == StateOpen {
-			if v.Counts, v.Why, err = s.weigh(ctx, p, pr, set, r); err != nil {
+			var why idioma.Texto
+			if v.Counts, why, err = s.weigh(ctx, p, pr, set, r); err != nil {
 				return st, err
 			}
+			v.sayWhy(why)
 		}
 		switch {
 		case v.Counts && v.Verdict == VerdictApprove:
@@ -481,7 +518,7 @@ func (s *Service) ReviewMarks(ctx context.Context, p store.Project, list []Propo
 			if err != nil {
 				return nil, err
 			}
-			can = why == ""
+			can = why == (idioma.Texto{})
 			lands[key] = can
 		}
 		if can && r.Verdict == VerdictApprove {
@@ -513,27 +550,27 @@ func (s *Service) reviewGate(ctx context.Context, p store.Project, merger store.
 	if err != nil {
 		return nil, err // ante la duda, no se une
 	}
-	if why := st.Missing(auto); why != "" {
-		return nil, fail("%s", why)
+	if st.Missing(auto) != "" {
+		return nil, decir(func(ctx context.Context) string { return st.MissingIn(ctx, auto) })
 	}
 	return overridable(ctx, merger, st)
 }
 
-const reviewBusy = "La propuesta se está subiendo o uniendo ahora mismo. Espera unos segundos y prueba otra vez. No se guardó nada."
+func reviewBusy() error { return diTexto(textos.RevisionTroncoRevisionOcupada) }
 
 // SubmitVerdict guarda el veredicto de u sobre la versión que revisó.
 func (s *Service) SubmitVerdict(ctx context.Context, p store.Project, u store.User, number int, in VerdictInput) (Verdict, error) {
 	body := strings.TrimSpace(in.Body)
 	switch {
 	case in.Verdict != VerdictApprove && in.Verdict != VerdictChanges && in.Verdict != VerdictComment:
-		return Verdict{}, badField(campoerr.Dato{Field: "verdict", Allowed: []string{VerdictApprove, VerdictChanges, VerdictComment}},
-			"Elige visto bueno (approve), pedir cambios (request_changes) o solo comentar (comment).")
+		return Verdict{}, campoerr.Con(diTexto(textos.RevisionTroncoVeredictoElige),
+			campoerr.Dato{Field: "verdict", Allowed: []string{VerdictApprove, VerdictChanges, VerdictComment}})
 	case in.Version < 1:
-		return Verdict{}, fail("Falta la versión que revisaste.")
+		return Verdict{}, diTexto(textos.RevisionTroncoVeredictoFaltaVersion)
 	case len(body) > conv.MaxBody:
 		return Verdict{}, conv.ErrTooLong
 	case len(in.Comments) > conv.MaxReview:
-		return Verdict{}, badField(campoerr.Dato{Field: "comments", Max: conv.MaxReview}, "De una vez caben %d comentarios por línea como mucho. No se guardó nada.", conv.MaxReview)
+		return Verdict{}, campoerr.Con(diTexto1(textos.RevisionTroncoVeredictoDemasiadosComentarios, conv.MaxReview), campoerr.Dato{Field: "comments", Max: conv.MaxReview})
 	}
 	if _, err := s.Get(ctx, p, number); err != nil {
 		return Verdict{}, err
@@ -542,7 +579,7 @@ func (s *Service) SubmitVerdict(ctx context.Context, p store.Project, u store.Us
 		return Verdict{}, err
 	}
 	if p.ArchivedAt.Valid {
-		return Verdict{}, fail("El proyecto está archivado: es de solo lectura. No se guardó nada.")
+		return Verdict{}, diTexto(textos.RevisionTroncoArchivadoSinGuardar)
 	}
 	if s.community != nil {
 		blocked, err := s.community.BlockedInProject(ctx, p.ID, u)
@@ -550,7 +587,7 @@ func (s *Service) SubmitVerdict(ctx context.Context, p store.Project, u store.Us
 			return Verdict{}, err
 		}
 		if blocked {
-			return Verdict{}, fail("No puedes opinar en este proyecto. No se guardó nada.")
+			return Verdict{}, diTexto(textos.RevisionTroncoVeredictoNoPuedesOpinar)
 		}
 		if err := s.community.Gate(ctx, p, u, community.ActComment); err != nil {
 			return Verdict{}, err
@@ -563,14 +600,14 @@ func (s *Service) SubmitVerdict(ctx context.Context, p store.Project, u store.Us
 	// Con el cerrojo de versión: ni otra versión entra mientras se guarda ni una unión pasa por al lado.
 	ver := s.versionLock(pr.ID)
 	if !ver.LockWithin(2 * time.Second) {
-		return Verdict{}, fail(reviewBusy)
+		return Verdict{}, reviewBusy()
 	}
 	defer ver.Unlock()
 	if pr, err = s.Get(ctx, p, number); err != nil {
 		return Verdict{}, err
 	}
 	if pr.State != StateOpen {
-		return Verdict{}, fail("La propuesta ya no está abierta. No se guardó nada.")
+		return Verdict{}, diTexto(textos.RevisionTroncoNoAbiertaSinGuardar)
 	}
 	if pr.Rev != in.Version {
 		return Verdict{}, s.versionChanged(ctx, pr, in.Version)
@@ -580,10 +617,10 @@ func (s *Service) SubmitVerdict(ctx context.Context, p store.Project, u store.Us
 		return Verdict{}, err
 	}
 	if own && in.Verdict != VerdictComment {
-		return Verdict{}, fail("Es tu propuesta, o la de un agente tuyo: puedes comentarla, no dar el visto bueno ni pedir cambios.")
+		return Verdict{}, diTexto(textos.RevisionTroncoVeredictoPropio)
 	}
 	if related && in.Verdict == VerdictApprove {
-		return Verdict{}, fail("No puedes dar el visto bueno: tú, tu responsable o un agente vuestro pusisteis algo en esta propuesta. Puedes pedir cambios o comentar; si antes pediste cambios y ya están, retíralos («Retirar» en la web, «propuesta revisar --retirar» en jh).")
+		return Verdict{}, diTexto(textos.RevisionTroncoVeredictoImplicado)
 	}
 	sub := Subject(s.cp(ctx, p), number)
 	if err := s.conv.Writable(ctx, sub); err != nil {
@@ -597,9 +634,9 @@ func (s *Service) SubmitVerdict(ctx context.Context, p store.Project, u store.Us
 	pending += len(in.Comments)
 	switch {
 	case body == "" && pending == 0 && in.Verdict == VerdictChanges:
-		return Verdict{}, fail("Escribe qué hay que cambiar.")
+		return Verdict{}, diTexto(textos.RevisionTroncoVeredictoEscribeCambios)
 	case body == "" && pending == 0 && in.Verdict == VerdictComment:
-		return Verdict{}, fail("Escribe el comentario.")
+		return Verdict{}, diTexto(textos.RevisionTroncoVeredictoEscribeComentario)
 	}
 	arg := store.InsertProposalVerdictParams{ProjectID: p.ID, ProposalID: pr.ID, ReviewerID: u.ID, Rev: int32(pr.Rev), Verdict: in.Verdict}
 	actor := in.Actor
@@ -636,7 +673,9 @@ func (s *Service) SubmitVerdict(ctx context.Context, p store.Project, u store.Us
 					break
 				}
 				v := verdictOf(r)
-				v.Counts, v.Why, err = s.weigh(ctx, p, pr, ReviewSettings{}, r)
+				var why idioma.Texto
+				v.Counts, why, err = s.weigh(ctx, p, pr, ReviewSettings{}, r)
+				v.sayWhy(why)
 				return v, err
 			}
 		}
@@ -700,14 +739,17 @@ func (s *Service) SubmitVerdict(ctx context.Context, p store.Project, u store.Us
 		if err != nil {
 			return v, err
 		}
-		if v.Counts, v.Why, err = s.weigh(ctx, p, pr, set, seen); err != nil {
+		var why idioma.Texto
+		if v.Counts, why, err = s.weigh(ctx, p, pr, set, seen); err != nil {
 			return v, err
 		}
+		v.sayWhy(why)
 	}
 	if v.Counts && v.Verdict == VerdictChanges { // quien puede unir pide cambios: no se une sola
-		s.autoOff(ctx, p, pr.ID, "@"+u.Handle+" pide cambios", &u.ID)
+		s.autoOff(ctx, p, pr.ID, "@"+u.Handle+" pide cambios", &u.ID) // idioma: no (queda anotado en la historia de la propuesta)
 	}
 	s.tellVerdict(ctx, p, pr, u, v, summary)
+	s.closeAsk(ctx, p, int32(number), u.ID)
 	s.changed(p, number)
 	if v.Verdict == VerdictApprove { // puede ser lo último que esperaba la unión pedida
 		s.kickAutoMerge(ctx, p, number)
@@ -717,13 +759,14 @@ func (s *Service) SubmitVerdict(ctx context.Context, p store.Project, u store.Us
 
 // betterCredential dice si old no pesa en la unión y el mismo veredicto, dado con la credencial de now, sí.
 func (s *Service) betterCredential(ctx context.Context, p store.Project, old store.ListLatestProposalVerdictsRow, now store.InsertProposalVerdictParams) (bool, error) {
+	var none idioma.Texto
 	why, err := s.counts(ctx, p, old)
-	if err != nil || why == "" {
+	if err != nil || why == none {
 		return false, err
 	}
 	old.TokenID, old.Limited = now.TokenID, now.Limited
 	why, err = s.counts(ctx, p, old)
-	return why == "", err
+	return why == none, err
 }
 
 // standingVerdict es el veredicto vigente de reviewer en pr; false si no tiene.
@@ -749,18 +792,18 @@ func (s *Service) closeVerdict(ctx context.Context, p store.Project, number int,
 		return pr, none, err
 	}
 	if p.ArchivedAt.Valid {
-		return pr, none, fail("El proyecto está archivado: es de solo lectura. No se cambió nada.")
+		return pr, none, diTexto(textos.RevisionTroncoArchivadoSinCambios)
 	}
 	ver := s.versionLock(pr.ID)
 	if !ver.LockWithin(2 * time.Second) {
-		return pr, none, fail(reviewBusy)
+		return pr, none, reviewBusy()
 	}
 	defer ver.Unlock()
 	if pr, err = s.Get(ctx, p, number); err != nil {
 		return pr, none, err
 	}
 	if pr.State != StateOpen {
-		return pr, none, fail("La propuesta ya no está abierta. No se cambió nada.")
+		return pr, none, diTexto(textos.RevisionTroncoNoAbiertaSinCambios)
 	}
 	v, err := pick(ctx, pr)
 	if err != nil {
@@ -778,7 +821,7 @@ func (s *Service) closeVerdict(ctx context.Context, p store.Project, number int,
 			return err
 		}
 		if n == 0 {
-			return fail("Ese veredicto ya no está vigente.")
+			return diTexto(textos.RevisionTroncoVeredictoNoVigente)
 		}
 		return audit.Write(tx, q, ev)
 	})
@@ -793,7 +836,7 @@ func (s *Service) WithdrawVerdict(ctx context.Context, p store.Project, u store.
 	_, v, err := s.closeVerdict(ctx, p, number, u, "", func(ctx context.Context, pr Proposal) (store.ListLatestProposalVerdictsRow, error) {
 		v, ok, err := s.standingVerdict(ctx, p, pr, u.ID)
 		if err == nil && !ok {
-			err = fail("No tienes un veredicto vigente en esta propuesta.")
+			err = diTexto(textos.RevisionTroncoVeredictoSinVigente)
 		}
 		return v, err
 	}, audit.Event{Action: audit.ProposalVerdictWithdrawn})
@@ -810,11 +853,11 @@ func (s *Service) DismissVerdict(ctx context.Context, p store.Project, u store.U
 	reason = strings.Join(strings.Fields(reason), " ")
 	switch {
 	case u.Kind == "agent":
-		return fail("Un veredicto lo descarta una persona, no un agente.")
+		return diTexto(textos.RevisionTroncoDescartarSoloPersona)
 	case reason == "":
-		return fail("Escribe por qué lo descartas.")
+		return diTexto(textos.RevisionTroncoDescartarPorQue)
 	case utf8.RuneCountInString(reason) > MaxDismissReason:
-		return badField(campoerr.Dato{Field: "reason", Max: MaxDismissReason}, "El motivo va en %d caracteres como mucho.", MaxDismissReason)
+		return campoerr.Con(diTexto1(textos.RevisionTroncoDescartarMotivoLargo, MaxDismissReason), campoerr.Dato{Field: "reason", Max: MaxDismissReason})
 	}
 	if err := s.still(ctx, u.ID, authz.ProjectSettings, authz.ProjectRes(p)); err != nil {
 		return err
@@ -829,11 +872,11 @@ func (s *Service) DismissVerdict(ctx context.Context, p store.Project, u store.U
 			return none, err
 		}
 		if row.ReviewerID == u.ID {
-			return none, fail("Ese veredicto es tuyo: retíralo.")
+			return none, diTexto(textos.RevisionTroncoDescartarPropio)
 		}
 		v, ok, err := s.standingVerdict(ctx, p, pr, row.ReviewerID)
 		if err == nil && (!ok || v.ID != id) {
-			err = fail("Ese veredicto ya no está vigente.")
+			err = diTexto(textos.RevisionTroncoVeredictoNoVigente)
 		}
 		return v, err
 	}, audit.Event{Action: audit.ProposalVerdictDismissed})
@@ -879,13 +922,13 @@ func (s *Service) tellVerdictAuthor(ctx context.Context, p store.Project, pr Pro
 	if !ok || t == by.ID || row.AuthorID != nil && *row.AuthorID == by.ID || s.muted(ctx, p, pr.Number, t) {
 		return nil
 	}
-	what := "dio el visto bueno a tu propuesta"
+	title := textos.RevisionTroncoAvisoVistoBueno
 	if v.Verdict == VerdictChanges {
-		what = "pide cambios en tu propuesta"
+		title = textos.RevisionTroncoAvisoPideCambios
 	}
 	ev := notify.Event{
 		Project: p, Kind: notify.KindProposal, Targets: []uuid.UUID{t}, Actor: by.Handle, Subject: subjectOf(row.Number),
-		Title: fmt.Sprintf("@%s %s #%d %s", by.Handle, what, row.Number, row.Title), Href: s.Href(ctx, p, int(row.Number)),
+		Title: title.T(s.languageOf(ctx, t), by.Handle, row.Number, row.Title), Href: s.Href(ctx, p, int(row.Number)),
 		Key: fmt.Sprintf("propuesta:%s:%d:veredicto:%s", p.ID, row.Number, v.ID), Data: map[string]any{"number": row.Number},
 		Except: []uuid.UUID{by.ID}, Mail: notify.CatReview,
 	}
@@ -918,9 +961,10 @@ func (s *Service) tellDismissed(ctx context.Context, p store.Project, number int
 	if err != nil {
 		return
 	}
+	to := s.answersFor(ctx, v.ReviewerID)
 	s.publish(ctx, &by.ID, notify.Event{
-		Project: p, Kind: notify.KindProposal, Targets: []uuid.UUID{s.answersFor(ctx, v.ReviewerID)}, Actor: by.Handle,
-		Subject: subjectOf(row.Number), Title: fmt.Sprintf("@%s descartó tu veredicto en #%d %s", by.Handle, row.Number, row.Title),
+		Project: p, Kind: notify.KindProposal, Targets: []uuid.UUID{to}, Actor: by.Handle,
+		Subject: subjectOf(row.Number), Title: textos.RevisionTroncoAvisoVeredictoDescartado.T(s.languageOf(ctx, to), by.Handle, row.Number, row.Title),
 		Href: s.Href(ctx, p, number), Key: fmt.Sprintf("propuesta:%s:%d:veredicto-descartado:%s", p.ID, row.Number, v.ID),
 		Data: map[string]any{"number": row.Number}, Except: []uuid.UUID{by.ID}, Mail: notify.CatReview,
 	})

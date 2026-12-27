@@ -39,22 +39,11 @@ var Scoped = []string{
 	"automation_rules",
 	"automation_runs",
 	"blame_cache",
-	"board_fields",
-	"board_items",
-	"board_iterations",
-	"board_numbers",
-	"board_options",
-	"board_rules",
-	"board_status_updates",
-	"board_user_views",
-	"board_values",
-	"board_view_defaults",
-	"board_views",
-	"boards",
 	"change_authorship",
 	"change_check_history",
 	"change_checks",
 	"change_marks",
+	"change_seen",
 	"code_file",
 	"code_index_state",
 	"code_search_counts",
@@ -144,6 +133,7 @@ var Scoped = []string{
 	"stall_alerts",
 	"stall_watch",
 	"issue_scan_state",
+	"issue_search",
 	"issue_transfers",
 	"issue_types",
 	"issue_types_seeded",
@@ -207,8 +197,12 @@ var Scoped = []string{
 	"org_token_policy_since",
 	"org_usage_days",
 	"org_usage_months",
+	"package_blobs",
 	"package_files",
+	"package_fixed_tags",
+	"package_manifest_uses",
 	"package_numbers",
+	"package_pending_blobs",
 	"package_tags",
 	"package_versions",
 	"packages",
@@ -223,6 +217,7 @@ var Scoped = []string{
 	"project_badge",
 	"project_badge_key",
 	"project_blocks",
+	"project_card_data",
 	"project_conduct",
 	"project_covers",
 	"project_deletions",
@@ -279,6 +274,11 @@ var Scoped = []string{
 	"release_attachments",
 	"release_downloads",
 	"release_fixes_pending",
+	"request_file_versions",
+	"request_files",
+	"request_proofs",
+	"request_undo_steps",
+	"request_undos",
 	"release_note_settings",
 	"release_notices_pending",
 	"release_watches",
@@ -299,9 +299,6 @@ var Scoped = []string{
 	"security_report_messages",
 	"security_reports",
 	"shared_replies",
-	"snippet_comments",
-	"snippet_versions",
-	"snippets",
 	"source_commits",
 	"sponsor_profiles",
 	"sponsor_tiers",
@@ -449,6 +446,7 @@ var Global = []string{
 	"topic_follows",
 	"topic_info",
 	"user_blocks",
+	"waiting_snoozes",
 	"user_handles",
 	"user_issue_views",
 	"user_totp",
@@ -471,10 +469,10 @@ func VerifyRole(ctx context.Context, db Querier) error {
 	var user string
 	var super, bypass bool
 	if err := db.QueryRow(ctx, `SELECT current_user::text, rolsuper, rolbypassrls FROM pg_roles WHERE rolname = current_user`).Scan(&user, &super, &bypass); err != nil {
-		return fmt.Errorf("rls: leyendo el rol de la base: %w", err)
+		return fmt.Errorf("rls: leyendo el rol de la base: %w", err) // idioma: no: arranque, para quien opera
 	}
 	if super || bypass {
-		return fmt.Errorf("rls: el rol %q es superusuario o tiene BYPASSRLS: se salta el aislamiento por organización. En modo cloud usa un rol sin esos atributos", user)
+		return fmt.Errorf("rls: el rol %q es superusuario o tiene BYPASSRLS: se salta el aislamiento por organización. En modo cloud usa un rol sin esos atributos", user) // idioma: no: arranque, para quien opera
 	}
 	return nil
 }
@@ -485,16 +483,16 @@ func VerifyActive(ctx context.Context, db Querier) error {
 	const q = `SELECT coalesce(jighub_rls_ok(gen_random_uuid()), false)`
 	var seen bool
 	if err := db.QueryRow(WithOrgs(ctx), q).Scan(&seen); err != nil {
-		return fmt.Errorf("rls: comprobando la política: %w", err)
+		return fmt.Errorf("rls: comprobando la política: %w", err) // idioma: no: arranque, para quien opera
 	}
 	if seen {
-		return fmt.Errorf("rls: una conexión sin organización ve filas ajenas: la seguridad por filas no está encendida en el pool")
+		return fmt.Errorf("rls: una conexión sin organización ve filas ajenas: la seguridad por filas no está encendida en el pool") // idioma: no: arranque, para quien opera
 	}
-	if err := db.QueryRow(Maintenance(ctx, "comprobación de arranque"), q).Scan(&seen); err != nil {
-		return fmt.Errorf("rls: comprobando la política: %w", err)
+	if err := db.QueryRow(Maintenance(ctx, "comprobación de arranque"), q).Scan(&seen); err != nil { // idioma: no: arranque, para quien opera
+		return fmt.Errorf("rls: comprobando la política: %w", err) // idioma: no: arranque, para quien opera
 	}
 	if !seen {
-		return fmt.Errorf("rls: el contexto de mantenimiento no ve las filas: las renovaciones, la administración y las tareas de fondo no funcionarían")
+		return fmt.Errorf("rls: el contexto de mantenimiento no ve las filas: las renovaciones, la administración y las tareas de fondo no funcionarían") // idioma: no: arranque, para quien opera
 	}
 	return nil
 }
@@ -514,7 +512,7 @@ func VerifySchema(ctx context.Context, db Querier, adelantada bool) error {
 		WHERE n.nspname = current_schema() AND c.relkind IN ('r', 'p') AND NOT c.relispartition
 		ORDER BY 1`)
 	if err != nil {
-		return fmt.Errorf("rls: leyendo el catálogo: %w", err)
+		return fmt.Errorf("rls: leyendo el catálogo: %w", err) // idioma: no: arranque, para quien opera
 	}
 	defer rows.Close()
 	scoped, global := set(Scoped), set(Global)
@@ -531,18 +529,18 @@ func VerifySchema(ctx context.Context, db Querier, adelantada bool) error {
 		case isInfra(name):
 		case scoped[name]:
 			if !hasOrg || !enabled || !forced || !policy {
-				bad = append(bad, fmt.Sprintf("%s: es de organización pero le falta %s", name, missing(hasOrg, enabled, forced, policy)))
+				bad = append(bad, fmt.Sprintf("%s: es de organización pero le falta %s", name, missing(hasOrg, enabled, forced, policy))) // idioma: no: arranque, para quien opera
 			}
 		case global[name]:
 			if enabled || hasOrg {
-				bad = append(bad, name+": está en Global pero tiene org_id o RLS (¿debería estar en Scoped?)")
+				bad = append(bad, name+": está en Global pero tiene org_id o RLS (¿debería estar en Scoped?)") // idioma: no: arranque, para quien opera
 			}
 		case adelantada:
 			if hasOrg && (!enabled || !forced || !policy) {
-				bad = append(bad, fmt.Sprintf("%s: tabla de una versión posterior con org_id a la que le falta %s", name, missing(hasOrg, enabled, forced, policy)))
+				bad = append(bad, fmt.Sprintf("%s: tabla de una versión posterior con org_id a la que le falta %s", name, missing(hasOrg, enabled, forced, policy))) // idioma: no: arranque, para quien opera
 			}
 		default:
-			bad = append(bad, name+": sin clasificar (añádela a rls.Scoped con jighub_rls_aplicar, o a rls.Global con su porqué en docs/diseno/RLS-INVENTARIO.md)")
+			bad = append(bad, name+": sin clasificar (añádela a rls.Scoped con jighub_rls_aplicar, o a rls.Global con su porqué en docs/diseno/RLS-INVENTARIO.md)") // idioma: no: arranque, para quien opera
 		}
 	}
 	if err := rows.Err(); err != nil {
@@ -550,12 +548,12 @@ func VerifySchema(ctx context.Context, db Querier, adelantada bool) error {
 	}
 	for _, t := range append(append([]string{}, Scoped...), Global...) {
 		if !seen[t] {
-			bad = append(bad, t+": está en el inventario pero no existe en la base")
+			bad = append(bad, t+": está en el inventario pero no existe en la base") // idioma: no: arranque, para quien opera
 		}
 	}
 	if len(bad) > 0 {
 		sort.Strings(bad)
-		return fmt.Errorf("rls: inventario de tablas con fallos:\n  %s", strings.Join(bad, "\n  "))
+		return fmt.Errorf("rls: inventario de tablas con fallos:\n  %s", strings.Join(bad, "\n  ")) // idioma: no: arranque, para quien opera
 	}
 	return nil
 }
@@ -563,7 +561,7 @@ func VerifySchema(ctx context.Context, db Querier, adelantada bool) error {
 func missing(hasOrg, enabled, forced, policy bool) string {
 	var m []string
 	if !hasOrg {
-		m = append(m, "la columna org_id")
+		m = append(m, "la columna org_id") // idioma: no: arranque, para quien opera
 	}
 	if !enabled {
 		m = append(m, "ENABLE ROW LEVEL SECURITY")
@@ -572,7 +570,7 @@ func missing(hasOrg, enabled, forced, policy bool) string {
 		m = append(m, "FORCE ROW LEVEL SECURITY")
 	}
 	if !policy {
-		m = append(m, "la política")
+		m = append(m, "la política") // idioma: no: arranque, para quien opera
 	}
 	return strings.Join(m, ", ")
 }

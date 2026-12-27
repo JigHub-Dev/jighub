@@ -13,14 +13,16 @@ import (
 
 	"jighub/internal/audit"
 	"jighub/internal/authz"
+	"jighub/internal/idioma"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/ui"
 	"jighub/internal/web/vistas/vbase"
 )
 
 func init() {
-	vbase.AuditLabels[audit.ProjectAnnouncementSet] = "Publicó el anuncio del proyecto"
-	vbase.AuditLabels[audit.ProjectAnnouncementRemoved] = "Quitó el anuncio del proyecto"
+	vbase.AuditLabels[audit.ProjectAnnouncementSet] = textos.ComunidadPortalAuditAnuncioPuesto.En(idioma.ES)
+	vbase.AuditLabels[audit.ProjectAnnouncementRemoved] = textos.ComunidadPortalAuditAnuncioQuitado.En(idioma.ES)
 	cuentasRoutes = append(cuentasRoutes, func(s *Server, _, p *http.ServeMux) {
 		p.HandleFunc("POST /{org}/{proj}/ajustes/presentacion/aviso", s.project(s.projectNoticeSave))
 		p.HandleFunc("POST /{org}/{proj}/ajustes/presentacion/aviso/quitar", s.project(s.projectNoticeRemove))
@@ -65,7 +67,7 @@ func (s *Server) projectNoticeGate(w http.ResponseWriter, r *http.Request, ref v
 		return c.Actor, false
 	}
 	if !s.authz.Can(r.Context(), c.Actor, authz.ProjectSettings, authz.ProjectRes(ref.Project)) {
-		s.fail(w, r, http.StatusForbidden, "El anuncio es de quien mantiene el proyecto", "Pídele el rol de mantenedor a quien es dueño del proyecto.")
+		s.fail(w, r, http.StatusForbidden, textos.ComunidadPortalAnuncioSoloMantenedor.T(r.Context()), textos.ComunidadPortalAnuncioPideRol.T(r.Context()))
 		return c.Actor, false
 	}
 	return c.Actor, true
@@ -92,7 +94,7 @@ func (s *Server) projectNoticeSave(w http.ResponseWriter, r *http.Request, ref v
 	}
 	s.audit.Log(context.WithoutCancel(r.Context()), audit.Event{OrgID: &ref.Org.ID, Action: audit.ProjectAnnouncementSet, ResourceKind: "project", ResourceID: ref.Project.ID.String(),
 		IP: clientIP(r), Detail: map[string]any{"anuncio": n.Text, "hasta": n.Ends.UTC().Format(time.RFC3339)}}.By(actor))
-	s.finish(w, r, to, nil, "Anuncio publicado.")
+	s.finish(w, r, to, nil, textos.ComunidadPortalAnuncioPublicado.T(r.Context()))
 }
 
 func (s *Server) projectNoticeRemove(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
@@ -110,5 +112,5 @@ func (s *Server) projectNoticeRemove(w http.ResponseWriter, r *http.Request, ref
 		s.audit.Log(context.WithoutCancel(r.Context()), audit.Event{OrgID: &ref.Org.ID, Action: audit.ProjectAnnouncementRemoved, ResourceKind: "project", ResourceID: ref.Project.ID.String(),
 			IP: clientIP(r)}.By(actor))
 	}
-	s.finish(w, r, to, nil, "Anuncio quitado.")
+	s.finish(w, r, to, nil, textos.ComunidadPortalAnuncioQuitado.T(r.Context()))
 }

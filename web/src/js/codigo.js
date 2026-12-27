@@ -3,8 +3,8 @@
 // botones de copiar son de shell.js. Se carga solo en las pantallas con código (MODULOS en shell.js).
 // Todo se engancha al documento (delegación), así sobrevive a los intercambios de htmx.
 import { abreHoja, cierraHoja } from './hoja-autoria.js'
+import { tx } from './idioma.js'
 import { alterna, pliegaTodo, prepara, recuerda, revela } from './plegado.js'
-import './cabecera-fija.js'
 import { montaEditorconfig } from '../islands/editorconfig.js'
 import { destinoCodigo } from './a-codigo.js'
 
@@ -39,7 +39,7 @@ const marcaHabla = (rango) => {
   const aviso = $('.habla-sel')
   if (!aviso) return
   aviso.hidden = !toca
-  aviso.textContent = toca ? `${toca} sobre las líneas elegidas` : ''
+  aviso.textContent = toca ? tx(`${toca} on the selected lines`, `${toca} sobre las líneas elegidas`) : ''
 }
 const acciones = (rango) => {
   marcaHabla(rango)
@@ -111,15 +111,15 @@ const irLinea = (form) => {
   const m = /^\s*#?L?(\d+)\s*(?:[-:]\s*L?(\d+))?\s*$/i.exec(campo.value)
   if (!m || !+m[1]) {
     campo.setAttribute('aria-invalid', 'true')
-    $('[data-ir-linea-error]', form).textContent = 'Escribe un número de línea, o dos separados por un guion.'
+    $('[data-ir-linea-error]', form).textContent = tx('Type a line or a range, like 10-30.', 'Escribe una línea o un rango, como 10-30.')
     campo.focus()
     return
   }
-  const ultima = +$$('.codigo .f > .n').at(-1).dataset.n
+  const ultima = +$$('.codigo [data-n]').at(-1).dataset.n
   const pedidas = [+m[1], +(m[2] || m[1])].sort((x, y) => x - y)
   const [a, b] = pedidas.map((n) => Math.min(Math.max(n, 1), ultima))
   form.closest('dialog').close()
-  if (pedidas[1] > ultima) toast(`Aquí se ven ${ultima} líneas`, 'error')
+  if (pedidas[1] > ultima) toast(tx(`${ultima} lines shown here`, `Aquí se ven ${ultima} líneas`), 'error')
   ancla = a
   revela(a, b)
   pon(a, b)
@@ -191,7 +191,7 @@ document.addEventListener('click', (e) => {
   const pliegue = t.closest && t.closest('.f > .pliegue')
   if (pliegue) return alterna(pliegue)
   if (t.closest && t.closest('[data-plegar-todo]')) {
-    toast(pliegaTodo() ? 'Bloques plegados' : 'Bloques desplegados', 'ok')
+    toast(pliegaTodo() ? tx('Blocks folded', 'Bloques plegados') : tx('Blocks unfolded', 'Bloques desplegados'), 'ok')
     return
   }
   const n = t.closest && t.closest('.f > .n')
@@ -216,8 +216,8 @@ document.addEventListener('click', (e) => {
     return
   }
   if (t.closest && t.closest('[data-copiar-lineas]')) {
-    const texto = $$('.f.sel > .l').map((l) => l.textContent).join('\n')
-    navigator.clipboard?.writeText(texto).then(() => toast('Líneas copiadas', 'ok'), () => toast('No se pudo copiar', 'error'))
+    const texto = $$('.f.sel>.l,.sel.llana').map((l) => l.textContent).join('\n')
+    navigator.clipboard?.writeText(texto).then(() => toast(tx('Lines copied', 'Líneas copiadas'), 'ok'), () => toast(tx('Couldn’t copy', 'No se pudo copiar'), 'error'))
     return
   }
   const au = t.closest && t.closest('[data-autoria-conmutar]')
@@ -258,7 +258,7 @@ document.addEventListener('keydown', (e) => {
   if (!autoria) return
   e.preventDefault()
   autoria.click()
-  toast(guardada() === '0' ? 'Autoría oculta' : 'Autoría visible', 'ok')
+  toast(guardada() === '0' ? tx('Authorship hidden', 'Autoría oculta') : tx('Authorship visible', 'Autoría visible'), 'ok')
 })
 
 // y: fija la dirección a la permanente (con @N) sin recargar, como en GitHub
@@ -269,7 +269,7 @@ document.addEventListener('keydown', (e) => {
     const base = v ? v.dataset.perma : ''
     if (base) {
       history.replaceState(null, '', base + (location.hash || ''))
-      toast('Dirección fijada al @N de esta vista', 'ok')
+      toast(tx('Address pinned to @N', 'Dirección fijada al @N'), 'ok')
     }
   }
 })

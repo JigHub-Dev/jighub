@@ -1,36 +1,38 @@
 package vtrabajo
 
 import (
+	"context"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 	"strconv"
 	"strings"
 )
 
 // bulkTargetLabel avisa en la propia opción de que lo que se mueva allí se verá en público.
-func bulkTargetLabel(t vbase.TransferTarget) string {
+func bulkTargetLabel(ctx context.Context, t vbase.TransferTarget) string {
 	if t.Visibility == "public" {
-		return t.Slug + " (público)"
+		return textos.IssuesNOpcionPublica.T(ctx, t.Slug)
 	}
 	return t.Slug
 }
 
 // bulkSummary es el título del resultado: cuántos se aplicaron y cuántos se rechazaron.
-func bulkSummary(r *vbase.BulkReportVM) string {
+func bulkSummary(ctx context.Context, r *vbase.BulkReportVM) string {
 	parts := []string{}
 	if n := len(r.Applied); n > 0 {
-		parts = append(parts, vbase.Plural(n, "issue aplicado", "issues aplicados"))
+		parts = append(parts, textos.IssuesNNAplicados.T(ctx, n))
 	}
 	if n := len(r.Same); n > 0 {
-		parts = append(parts, vbase.Plural(n, "ya estaba así", "ya estaban así"))
+		parts = append(parts, textos.IssuesNNYaEstaban.T(ctx, n))
 	}
 	if n := len(r.Rejected); n > 0 {
-		parts = append(parts, vbase.Plural(n, "rechazado", "rechazados"))
+		parts = append(parts, textos.IssuesNNRechazados.T(ctx, n))
 	}
 	return r.Action + ": " + strings.Join(parts, ", ")
 }
 
 // issueNumbers escribe «#3, #4 y #9».
-func issueNumbers(ns []int) string {
+func issueNumbers(ctx context.Context, ns []int) string {
 	parts := make([]string, len(ns))
 	for i, n := range ns {
 		parts[i] = "#" + strconv.Itoa(n)
@@ -41,5 +43,5 @@ func issueNumbers(ns []int) string {
 	case 1:
 		return parts[0]
 	}
-	return strings.Join(parts[:len(parts)-1], ", ") + " y " + parts[len(parts)-1]
+	return strings.Join(parts[:len(parts)-1], ", ") + textos.IssuesNY.T(ctx) + parts[len(parts)-1]
 }

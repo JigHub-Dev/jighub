@@ -1,6 +1,7 @@
 package vadmin
 
 import (
+	"jighub/internal/textos"
 	"jighub/internal/web/ui"
 	"jighub/internal/web/vistas/vbase"
 )
@@ -8,34 +9,34 @@ import (
 templ AdminStoragePage(vm AdminStorageVM) {
 	@ui.Shell(vbase.ShellProps(ctx, vm.Page, "")) {
 		<div class="pagina admin">
-			@vbase.AdminHeader("cuentas", "Espacio de @"+vm.Handle, "Código, historial y adjuntos de su espacio y de sus organizaciones gratis, contra un solo tope.")
+			@vbase.AdminHeader("cuentas", textos.OrgAStorageOf.T(ctx, vm.Handle), textos.OrgAStorageDesc.T(ctx))
 			if vm.Unlimited {
-				<p>Ocupa { vm.Used }. Esta instalación no tiene tope de espacio.</p>
+				<p>{ textos.OrgAUsesNoLimit.T(ctx, vm.Used) }</p>
 			} else if vm.Confirm != "" {
 				<p><b>{ vm.Confirm }</b></p>
 				<form method="post" action={ templ.SafeURL("/admin/cuentas/" + vm.Handle + "/espacio") }>
 					<input type="hidden" name="gb" value={ vm.ConfirmGB }/>
 					<input type="hidden" name="confirmar" value="si"/>
-					@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Confirmar el cambio", Type: "submit"})
-					@ui.LinkButton(ui.ButtonProps{Variant: "fantasma", Label: "Cancelar", Href: "/admin/cuentas/" + vm.Handle + "/espacio"})
+					@ui.Button(ui.ButtonProps{Variant: "primario", Label: textos.OrgAConfirmChange.T(ctx), Type: "submit"})
+					@ui.LinkButton(ui.ButtonProps{Variant: "fantasma", Label: textos.ComunCancelar.T(ctx), Href: "/admin/cuentas/" + vm.Handle + "/espacio"})
 				</form>
 			} else {
 				<p>
-					Ocupa { vm.Used } de { vm.Limit }.
+					{ textos.OrgAUses.T(ctx, vm.Used, vm.Limit) }
 					if vm.Granted {
-						El tope de la instalación es { vm.Base }; el suyo lo puso la administración.
+						{ textos.OrgATheirLimit.T(ctx, vm.Base) }
 					} else {
-						Es el tope de la instalación.
+						{ textos.OrgAInstallLimit.T(ctx) }
 					}
 				</p>
 				<form method="post" action={ templ.SafeURL("/admin/cuentas/" + vm.Handle + "/espacio") }>
-					@ui.TextInput(ui.FieldProps{ID: "gb", Type: "number", Label: "Tope nuevo, en GB", Value: vm.Value, Error: vm.Error, Required: true, Hint: "Mayor que " + vm.Base + "."})
-					@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Revisar el cambio", Type: "submit"})
+					@ui.TextInput(ui.FieldProps{ID: "gb", Type: "number", Label: textos.OrgANewLimitGB.T(ctx), Value: vm.Value, Error: vm.Error, Required: true, Hint: textos.OrgAGreaterThan.T(ctx, vm.Base)})
+					@ui.Button(ui.ButtonProps{Variant: "primario", Label: textos.OrgAReviewChange.T(ctx), Type: "submit"})
 				</form>
 				if vm.Granted {
 					<form method="post" action={ templ.SafeURL("/admin/cuentas/" + vm.Handle + "/espacio") }>
 						<input type="hidden" name="gb" value="0"/>
-						@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Volver al tope de la instalación", Type: "submit"})
+						@ui.Button(ui.ButtonProps{Variant: "secundario", Label: textos.OrgABackToInstall.T(ctx), Type: "submit"})
 					</form>
 				}
 			}

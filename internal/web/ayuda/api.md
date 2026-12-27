@@ -9,7 +9,7 @@ La API REST de jighub está en `/api/v1` de esta misma dirección. Hace lo mismo
 
 ## Autenticación
 
-Cabecera `Authorization: Bearer <token>`, nunca en la dirección ni en un parámetro. Un [token](/ayuda/tokens) se crea en [Ajustes, Tokens](/ajustes/tokens). Sin cabecera se lee como anónimo: solo proyectos públicos. Un proyecto que no puedes leer responde 404, igual que uno que no existe.
+Cabecera `Authorization: Bearer <token>`, nunca en la dirección ni en un parámetro. Un [token](/ayuda/tokens) se crea en [Ajustes > Máquinas y claves > Tokens](/ajustes/tokens). Sin cabecera se lee como anónimo: solo proyectos públicos. Un proyecto que no puedes leer responde 404, igual que uno que no existe.
 
 ```
 curl -H "Authorization: Bearer $JIGHUB_TOKEN" https://TU-JIGHUB/api/v1/user
@@ -19,7 +19,7 @@ Los cuerpos van en JSON. Crear una propuesta o una versión exige además la cab
 
 ## Errores y límites
 
-Los errores son JSON, `{"error": {"code": "...", "message": "...", "request_id": "..."}}`, con el código HTTP que corresponde. La API limita las peticiones por minuto, por token y por IP si no hay token; al pasarse responde 429. Cuánto usa cada token se ve en [Ajustes, Tokens, Uso](/ajustes/tokens/uso) y en `GET /api/v1/user/usage`: ver [Tokens](/ayuda/tokens).
+Los errores son JSON, `{"error": {"code": "...", "message": "...", "request_id": "..."}}`, con el código HTTP que corresponde. La API limita las peticiones por minuto, por token y por IP si no hay token; al pasarse responde 429. Cuánto usa cada token se ve en [Ajustes > Máquinas y claves > Tokens > Uso](/ajustes/tokens/uso) y en `GET /api/v1/user/usage`: ver [Tokens](/ayuda/tokens).
 
 Si una organización exige inicio de sesión único y el token no está autorizado, contesta `403` con el código `sso_required` y la dirección donde se autoriza: ver [Tokens](/ayuda/tokens).
 
@@ -27,7 +27,7 @@ Usa siempre la dirección de la instalación. Si la petición llega por otro nom
 
 ## Listas
 
-Las listas vienen como `{"data": [...], "next_cursor": "..."}`. Pide cuántos quieres con `limit` (de 1 a 100; 30 si no dices nada). Para la página siguiente, repite la petición con `cursor` puesto al valor de `next_cursor`. Cuando no hay más, `next_cursor` viene como `null`. La lista de eventos es la excepción: siempre lo trae. En las de eventos (`/user/events` y `/events` de un proyecto), con un token, `wait=N` hace que la petición aguarde hasta N segundos (30 como mucho) si no hay nada nuevo, para no preguntar en bucle; en la terminal, `jh eventos --seguir`. Las listas de issues y de ítems de un tablero dicen además el total en la cabecera `X-Total-Count`.
+Las listas vienen como `{"data": [...], "next_cursor": "..."}`. Pide cuántos quieres con `limit` (de 1 a 100; 30 si no dices nada). Para la página siguiente, repite la petición con `cursor` puesto al valor de `next_cursor`. Cuando no hay más, `next_cursor` viene como `null`. La lista de eventos es la excepción: siempre lo trae. En las de eventos (`/user/events` y `/events` de un proyecto), con un token, `wait=N` hace que la petición aguarde hasta N segundos (30 como mucho) si no hay nada nuevo, para no preguntar en bucle; en la terminal, `jh eventos --seguir`. Las listas de issues dicen además el total en la cabecera `X-Total-Count`.
 
 ## No pisar el cambio de otro
 
@@ -87,7 +87,7 @@ curl -X POST https://TU-JIGHUB/api/v1/projects/acme/web/commits \
 
 Si un envío se corta, repítelo con la misma cabecera `Idempotency-Key`: cualquier `POST` la admite y lo que ya se creó (un issue, un comentario, una propuesta) no se duplica. La respuesta se recuerda unos minutos y la clave vale solo para tu token.
 
-Un agente no recibe avisos por correo ni los mira en Para mirar: consume eventos y avisos por la API con su token. Ver [Agentes y responsables](/ayuda/agentes).
+Un agente no recibe avisos por correo ni los mira en Avisos: consume eventos y avisos por la API con su token. Ver [Agentes y responsables](/ayuda/agentes).
 
 | Para | Ruta (las de proyecto, tras `/api/v1/projects/{org}/{proyecto}`) |
 |---|---|

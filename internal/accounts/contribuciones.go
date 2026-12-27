@@ -21,6 +21,7 @@ import (
 
 	"jighub/internal/rls"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // Clases de cuenta en el informe.
@@ -232,7 +233,7 @@ func (s *Service) OrgContributions(ctx context.Context, c Caller, org store.Orga
 	}
 	if project != "" {
 		if len(all) == 0 {
-			return out, notFound("Ese proyecto no existe en la organización o no lo puedes leer.")
+			return out, errFijo(KindNotFound, textos.OrgBErrProyectoNoVisible)
 		}
 		out.Project = names[all[0]]
 	}

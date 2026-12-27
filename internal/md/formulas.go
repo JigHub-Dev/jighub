@@ -262,7 +262,7 @@ func renderMath(w util.BufWriter, _ []byte, node ast.Node, entering bool) (ast.W
 	case st.off || st.cut:
 		_, _ = w.Write(util.EscapeHTML([]byte(n.source())))
 	default:
-		_, _ = w.WriteString(`<span class="formula-fallo" title="No se pudo dibujar esta fórmula">` + string(util.EscapeHTML([]byte(n.source()))) + `</span>`)
+		_, _ = w.WriteString(`<span class="formula-fallo" title="No se pudo dibujar esta fórmula">` + string(util.EscapeHTML([]byte(n.source()))) + `</span>`) // idioma: no: se traduce al pintar (EnIdioma)
 	}
 	return ast.WalkContinue, nil
 }

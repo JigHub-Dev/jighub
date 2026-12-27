@@ -3,7 +3,6 @@ package proposals
 import (
 	"context"
 	"errors"
-	"fmt"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -11,7 +10,9 @@ import (
 	"jighub/internal/approvals"
 	"jighub/internal/authz"
 	"jighub/internal/community"
+	"jighub/internal/idioma"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // Cerrar y reabrir (DECISIONES, 2026-12-22), como en GitHub. Quien puede unir reabre cualquier propuesta cerrada. Quien la
@@ -41,7 +42,8 @@ func (s *Service) still(ctx context.Context, user uuid.UUID, act authz.Action, r
 	}
 	err := s.access.Recheck(ctx, &user, act, r)
 	if errors.Is(err, authz.ErrRevoked) {
-		return fail("%s No se cambió nada.", err.Error())
+		cause := err
+		return decir(func(c context.Context) string { return textos.RevisionPropuestasNoSeCambioNada.T(c, Mensaje(c, cause)) })
 	}
 	return err
 }
@@ -70,68 +72,77 @@ func (s *Service) ActsForAuthor(ctx context.Context, account uuid.UUID, pr Propo
 type Reopening struct {
 	Allowed bool
 	Why     string
+	why     func(context.Context) string // Why en el idioma de quien lo lee (WhyIn)
+}
+
+// WhyIn es Why en el idioma de ctx.
+func (r Reopening) WhyIn(ctx context.Context) string {
+	if r.why == nil || idioma.Actual(ctx) == idioma.ES {
+		return r.Why
+	}
+	return r.why(ctx)
 }
 
 // Reopening aplica la regla de reapertura. Es la única: la web decide con ella qué enseña y Reopen la vuelve a aplicar.
 func (s *Service) Reopening(ctx context.Context, p store.Project, actor authz.Actor, pr Proposal) (Reopening, error) {
-	no := func(why string) (Reopening, error) { return Reopening{Why: why}, nil }
+	no := func(why *Error) (Reopening, error) { return Reopening{Why: why.Msg, why: why.Dicho}, nil }
 	if pr.State != StateClosed {
-		return no("Solo se reabre una propuesta cerrada.")
+		return no(diTexto(textos.RevisionPropuestasSoloCerradas))
 	}
 	if err := s.TakesNew(ctx, p); err != nil {
-		return no(err.Error())
+		return no(passOn(err))
 	}
 	if s.access == nil {
-		return Reopening{}, errors.New("proposals: faltan los permisos (SetAccess)")
+		return Reopening{}, errors.New("proposals: faltan los permisos (SetAccess)") // idioma: no (interno)
 	}
 	// Al borrarse la cuenta se borró lo que traía: reabrirla uniría otra cosa.
 	if who, err := s.q.GetUser(ctx, pr.Author.ID); err == nil && who.DeletedAt.Valid {
-		return no("La cuenta que la propuso se borró, y con ella lo que traía: no se puede reabrir.")
+		return no(diTexto(textos.RevisionPropuestasCuentaBorrada))
 	} else if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return Reopening{}, err
 	}
 	if rev, err := s.q.GetProposalRevision(ctx, store.GetProposalRevisionParams{ProposalID: pr.ID, Rev: int32(pr.Rev)}); err != nil {
 		return Reopening{}, err
 	} else if rev.Files == 0 {
-		return no("Quien la subió borró su contenido para liberar espacio: no se reabre. Hay que proponerlo de nuevo.")
+		return no(diTexto(textos.RevisionPropuestasContenidoBorrado))
 	}
 	res := authz.ProjectRes(p)
 	if pr.CloseReason == ReasonSpam && (actor.Kind == "agent" || !s.access.Can(ctx, actor, authz.ProjectSettings, res)) {
-		return no("Se cerró como spam: solo la reabre una persona que mantiene el proyecto. Si no lo era, dilo en un comentario.")
+		return no(diTexto(textos.RevisionPropuestasCerradaComoSpam))
 	}
 	if s.access.Can(ctx, actor, authz.ProjectLand, res) {
 		return Reopening{Allowed: true}, nil
 	}
 	if !s.ActsForAuthor(ctx, actor.ID, pr) {
-		return no("Solo la reabre quien la propuso o quien puede unir en este proyecto.")
+		return no(diTexto(textos.RevisionPropuestasSoloAutoraOQuienUne))
 	}
 	if lock, err := s.conv.LockOf(ctx, Subject(s.cp(ctx, p), pr.Number)); err != nil {
 		return Reopening{}, err
 	} else if lock != nil {
-		return no(lockedMessage)
+		return no(&Error{Msg: ErrModerated.Error(), Dicho: textos.RevisionPropuestasConversacionBloqueada.T})
 	}
 	if pr.CloseReason != ReasonAuthor && pr.CloseReason != ReasonStale {
-		return no("La cerró quien puede unir en este proyecto, y solo la reabre alguien con ese permiso. Si crees que debe seguir, dilo en un comentario.")
+		return no(diTexto(textos.RevisionPropuestasLaCerroQuienUne))
 	}
 	mayPropose := func(a authz.Actor) bool {
 		return s.access.Can(ctx, a, authz.ProjectRead, res) && s.access.Can(ctx, a, authz.ProjectPropose, res)
 	}
 	if !mayPropose(actor) {
-		return no("No puedes reabrirla: ya no tienes acceso para proponer en este proyecto.")
+		return no(diTexto(textos.RevisionPropuestasYaNoPuedesProponer))
 	}
 	author, err := s.q.GetUser(ctx, pr.Author.ID)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return no("La cuenta que la propuso ya no existe.")
+		return no(diTexto(textos.RevisionPropuestasCuentaNoExiste))
 	}
 	if err != nil {
 		return Reopening{}, err
 	}
 	if author.ID != actor.ID && !mayPropose(authz.ActorOf(author)) {
-		return no(fmt.Sprintf("No se puede reabrir: @%s ya no tiene acceso para proponer en este proyecto.", author.Handle))
+		return no(diTexto1(textos.RevisionPropuestasAutoraSinAcceso, author.Handle))
 	}
 	if err := s.checkPolicy(ctx, p, author); err != nil {
 		if IsUserError(err) {
-			return no(err.Error())
+			return no(passOn(err))
 		}
 		return Reopening{}, err
 	}
@@ -144,7 +155,7 @@ func (s *Service) Reopening(ctx context.Context, p store.Project, actor authz.Ac
 		}
 		if err := s.community.CheckProposalIssue(ctx, p, author, pr.Title+"\n"+body); err != nil {
 			if community.IsUser(err) {
-				return no(err.Error())
+				return no(passOn(err))
 			}
 			return Reopening{}, err
 		}
@@ -169,7 +180,7 @@ func (s *Service) Reopen(ctx context.Context, p store.Project, actor authz.Actor
 		return err
 	}
 	if !r.Allowed {
-		return fail("%s", r.Why)
+		return &Error{Msg: r.Why, Dicho: r.why}
 	}
 	u, err := s.q.GetUser(ctx, actor.ID)
 	if err != nil {
@@ -201,7 +212,7 @@ func (s *Service) Reopen(ctx context.Context, p store.Project, actor authz.Actor
 		}
 		_, err := q.ReopenProposal(ctx, store.ReopenProposalParams{ProjectID: p.ID, Number: int32(number)})
 		if errors.Is(err, pgx.ErrNoRows) {
-			return fail("Solo se reabre una propuesta cerrada.")
+			return diTexto(textos.RevisionPropuestasSoloCerradas)
 		}
 		return err
 	})

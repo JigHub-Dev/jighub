@@ -11,6 +11,7 @@ import (
 
 	"jighub/internal/conv"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 )
 
@@ -39,9 +40,9 @@ func (s *Server) discussionFollowTopic(w http.ResponseWriter, r *http.Request, r
 		s.notFound(w, r)
 		return
 	}
-	msg := "Te avisaremos de las discusiones nuevas de «" + name + "»."
+	msg := textos.IssuesDDiscFlashSigueCat.T(r.Context(), name)
 	if !on {
-		msg = "Ya no sigues la categoría «" + name + "»."
+		msg = textos.IssuesDDiscFlashDejaCat.T(r.Context(), name)
 	}
 	s.finish(w, r, followBack(r, ref, "categoria", slug), err, msg)
 }
@@ -50,7 +51,7 @@ func (s *Server) discussionFollowLabel(w http.ResponseWriter, r *http.Request, r
 	ctx := r.Context()
 	to := followBack(r, ref, "etiqueta", name)
 	if !on {
-		s.finish(w, r, to, s.conv.UnfollowLabel(ctx, ref.Project.ID, u.ID, name), "Ya no sigues la etiqueta «"+name+"».")
+		s.finish(w, r, to, s.conv.UnfollowLabel(ctx, ref.Project.ID, u.ID, name), textos.IssuesDDiscFlashDejaEtq.T(ctx, name))
 		return
 	}
 	all, err := s.labels.Effective(ctx, convProject(ref))
@@ -60,7 +61,7 @@ func (s *Server) discussionFollowLabel(w http.ResponseWriter, r *http.Request, r
 	}
 	for _, l := range all {
 		if strings.EqualFold(l.Name, name) {
-			s.finish(w, r, to, s.conv.FollowLabel(ctx, ref.Project.ID, l.ID, u.ID), "Te avisaremos de las discusiones que lleven «"+l.Name+"».")
+			s.finish(w, r, to, s.conv.FollowLabel(ctx, ref.Project.ID, l.ID, u.ID), textos.IssuesDDiscFlashSigueEtq.T(ctx, l.Name))
 			return
 		}
 	}

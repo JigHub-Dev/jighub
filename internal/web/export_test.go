@@ -38,7 +38,7 @@ func ShortenUploadsForTest(wait time.Duration, shared int) (restore func()) {
 // cuántos se miraron.
 func (s *Server) UnreachableRoutesForTest() (unreachable []string, total int) {
 	wildcard := regexp.MustCompile(`\{[^}]*\}`)
-	for name, mux := range map[string]*http.ServeMux{"global": s.global, "proyectos": s.projects, "tableros": s.boards.mux} {
+	for name, mux := range map[string]*http.ServeMux{"global": s.global, "proyectos": s.projects} {
 		for _, pattern := range muxPatterns(mux) {
 			total++
 			method, path, ok := strings.Cut(pattern, " ")
@@ -86,10 +86,7 @@ func (s *Server) HasPageForTest(path string) bool {
 	return false
 }
 
-// BoardRoutesForTest son los patrones registrados bajo /{org}/tableros.
-func (s *Server) BoardRoutesForTest() []string { return append([]string{}, s.boards.routes...) }
-
-// APIRoutesForTest son los patrones de la API, tableros incluidos.
+// APIRoutesForTest son los patrones de la API.
 func (s *Server) APIRoutesForTest() []string { return s.api.Routes() }
 
 // AttachingForTest dice cuántas subidas de adjuntos tienen sitio ahora.
@@ -137,7 +134,7 @@ func (s *Server) AdvanceCacheForTest(d time.Duration) { s.cache.ahead.Add(int64(
 // SetPlanWaitForTest acorta lo que «Plan y facturación» espera a jig.
 func (s *Server) SetPlanWaitForTest(d time.Duration) { s.space.PlanWait = d }
 
-// SetInboxBeatForTest acorta el latido del flujo de «Para mirar».
+// SetInboxBeatForTest acorta el latido del flujo de «Avisos».
 func (s *Server) SetInboxBeatForTest(d time.Duration) { s.vivo.inboxBeat = d }
 
 // LiveRecheckForTest es cada cuánto vuelve a mirar el permiso un flujo abierto.

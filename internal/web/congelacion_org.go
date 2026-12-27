@@ -5,7 +5,6 @@ package web
 
 import (
 	"net/http"
-	"strconv"
 	"strings"
 	"unicode"
 
@@ -14,6 +13,7 @@ import (
 	"jighub/internal/accounts"
 	"jighub/internal/congelacion"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vcodigo"
 )
 
@@ -30,22 +30,19 @@ func (s *Server) orgFreezeShow(w http.ResponseWriter, r *http.Request, u store.U
 	windows, err := s.freeze.ListOrg(ctx, org.ID)
 	if err != nil {
 		s.logErr(r, err)
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer las congelaciones", "No se cambió nada. Vuelve a cargar la página.")
+		s.fail(w, r, http.StatusInternalServerError, textos.EntregaANoLeerCongelaciones.T(ctx), textos.EntregaANoSeCambioRecarga.T(ctx))
 		return
 	}
 	role, _ := s.authz.OrgRole(ctx, c.Actor, org.ID)
-	vm := vcodigo.OrgFreezeVM{OrgVM: s.orgBase(w, r, u, c, org, role, "reglas", "Congelación"), Form: form, Error: problem}
+	vm := vcodigo.OrgFreezeVM{OrgVM: s.orgBase(w, r, u, c, org, role, "congelacion", textos.EntregaACongelacion.T(ctx)), Form: form, Error: problem}
 	now := s.freeze.Now()
 	for _, x := range windows {
-		scope := "Cada proyecto entero"
+		scope := textos.EntregaACadaProyecto.T(ctx)
 		if x.Trunk != "" {
-			scope = "El tronco principal de cada proyecto"
+			scope = textos.EntregaATroncoPrincipalCada.T(ctx)
 		}
-		n := strconv.Itoa(x.Projects) + " proyectos"
-		if x.Projects == 1 {
-			n = "1 proyecto"
-		}
-		row := vcodigo.OrgFreezeRow{ID: x.ID.String(), Scope: scope, From: congelacion.When(x.Starts), Until: congelacion.When(x.Ends),
+		n := textos.EntregaAProyectos.T(ctx, x.Projects)
+		row := vcodigo.OrgFreezeRow{ID: x.ID.String(), Scope: scope, From: textos.EntregaACuando(ctx, x.Starts), Until: textos.EntregaACuando(ctx, x.Ends),
 			Reason: x.Reason, By: x.CreatedBy, Projects: n, Active: x.Active(now), Weekly: x.Weekly}
 		if len(x.ExemptHandles) > 0 {
 			row.Exempt = "@" + strings.Join(x.ExemptHandles, ", @")
@@ -72,7 +69,7 @@ func (s *Server) orgFreezeAdd(w http.ResponseWriter, r *http.Request, u store.Us
 	from, good := freezeTime(f.From)
 	until, good2 := freezeTime(f.Until)
 	if !good || !good2 {
-		s.orgFreezeShow(w, r, u, c, org, statusRejected, f, "Escribe las fechas como día y hora, en UTC.")
+		s.orgFreezeShow(w, r, u, c, org, statusRejected, f, textos.EntregaAEscribeFechas.T(r.Context()))
 		return
 	}
 	who := strings.FieldsFunc(f.Exempt, func(x rune) bool { return x == ',' || x == ';' || unicode.IsSpace(x) })
@@ -80,13 +77,13 @@ func (s *Server) orgFreezeAdd(w http.ResponseWriter, r *http.Request, u store.Us
 	if err != nil {
 		if accounts.KindOf(err) == 0 {
 			s.logErr(r, err)
-			s.orgFreezeShow(w, r, u, c, org, http.StatusInternalServerError, f, "No se pudo guardar la congelación. No cambió nada.")
+			s.orgFreezeShow(w, r, u, c, org, http.StatusInternalServerError, f, textos.EntregaANoGuardoCongelacion.T(r.Context()))
 			return
 		}
-		s.orgFreezeShow(w, r, u, c, org, statusRejected, f, err.Error())
+		s.orgFreezeShow(w, r, u, c, org, statusRejected, f, textos.EntregaAMensaje(r.Context(), err))
 		return
 	}
-	s.finish(w, r, "/orgs/"+org.Slug+"/congelacion", nil, "Congelación puesta hasta el "+congelacion.When(win.Ends)+".")
+	s.finish(w, r, "/orgs/"+org.Slug+"/congelacion", nil, textos.EntregaACongelacionPuesta.T(r.Context(), textos.EntregaACuando(r.Context(), win.Ends)))
 }
 
 func (s *Server) orgFreezeEnd(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
@@ -100,5 +97,5 @@ func (s *Server) orgFreezeEnd(w http.ResponseWriter, r *http.Request, u store.Us
 		return
 	}
 	err = s.freeze.EndOrg(r.Context(), c, org, id)
-	s.finish(w, r, "/orgs/"+org.Slug+"/congelacion", err, "Congelación quitada de todos los proyectos.")
+	s.finish(w, r, "/orgs/"+org.Slug+"/congelacion", textos.EntregaAVisto(r.Context(), err), textos.EntregaACongelacionQuitada.T(r.Context()))
 }

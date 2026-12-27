@@ -18,9 +18,11 @@ import (
 	"jighub/internal/analysis"
 	"jighub/internal/authz"
 	"jighub/internal/community"
+	"jighub/internal/idioma"
 	"jighub/internal/jigd"
 	"jighub/internal/store"
 	"jighub/internal/tasks"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 )
 
@@ -54,28 +56,33 @@ type Badge struct {
 	Value string // «verde @142»
 }
 
-// BadgeFor elige el estado de la insignia con lo mismo que lee la franja de estado.
+// BadgeFor es badgeForIn en español.
 func BadgeFor(st vbase.Status) Badge {
-	b := Badge{Label: "tronco"}
+	return badgeForIn(idioma.ConPeticion(context.Background(), idioma.ES), st)
+}
+
+// badgeForIn elige el estado de la insignia con lo mismo que lee la franja de estado.
+func badgeForIn(ctx context.Context, st vbase.Status) Badge {
+	b := Badge{Label: textos.ComunidadGenteInsTronco.T(ctx)}
 	switch {
 	case st.Incident:
-		b.Kind, b.Value = badgeIncidente, "incidente"
+		b.Kind, b.Value = badgeIncidente, textos.ComunidadGenteInsIncidente.T(ctx)
 	case !st.VerifyOn:
-		b.Kind, b.Value = badgeSinVerifica, "sin verificador"
+		b.Kind, b.Value = badgeSinVerifica, textos.ComunidadGenteInsSinVerificador.T(ctx)
 	case st.Green > 0 && st.Unverified == 0:
-		b.Kind, b.Value = badgeVerde, "verde @"+strconv.FormatUint(st.Green, 10)
+		b.Kind, b.Value = badgeVerde, textos.ComunidadGenteInsVerde.T(ctx, strconv.FormatUint(st.Green, 10))
 	case st.Declared > 0 && st.Unverified == 0:
-		b.Kind, b.Value = badgeSinVerifica, "declarado"
+		b.Kind, b.Value = badgeSinVerifica, textos.ComunidadGenteInsDeclarado.T(ctx)
 	default:
 		n := st.Unverified
 		if n == 0 { // sin @verde y sin contador: todo el tronco está por probar
 			n = int(st.Tip)
 		}
-		b.Kind, b.Value = badgeSinProbar, "sin probar ("+strconv.Itoa(n)+")"
+		b.Kind, b.Value = badgeSinProbar, textos.ComunidadGenteInsSinProbarN.T(ctx, strconv.Itoa(n))
 		if st.SinRunner() { // sin número: no hay cola que vaya a bajar
-			b.Value = "sin probar, sin runner"
+			b.Value = textos.ComunidadGenteInsSinRunner.T(ctx)
 			if st.SinConexion {
-				b.Value = "sin probar"
+				b.Value = textos.ComunidadGenteInsSinProbar.T(ctx)
 			}
 		}
 	}
@@ -184,7 +191,7 @@ func (s *Server) badgeVM(ctx context.Context, ref vbase.ProjectRef, visLabel str
 	vm := vbase.BadgeVM{Public: s.canView(ctx, ref.Project, nil), Visib: visLabel}
 	vm.Manual = s.manualBadges(ctx, ref, vm.Public)
 	base := s.abs(ref.Base())
-	for i, sh := range community.ReadmeShields(base, ref.Project.Name, !ref.Project.IssuesOff) {
+	for i, sh := range community.ReadmeShieldsIn(ctx, base, ref.Project.Name, !ref.Project.IssuesOff) {
 		preview := ref.Base() + strings.TrimPrefix(sh.Image, base)
 		if i == 0 { // la del estado
 			vm.Markdown, vm.Preview = sh.Markdown, preview
@@ -219,7 +226,7 @@ func (s *Server) badgeAccess(w http.ResponseWriter, r *http.Request) (store.Proj
 		estilo = "plano"
 	case "plano-cuadrado":
 	default:
-		http.Error(w, "estilo desconocido: usa plano o plano-cuadrado", http.StatusBadRequest)
+		http.Error(w, textos.ComunidadGenteInsEstiloDesconocido.T(ctx), http.StatusBadRequest)
 		return p, "", false
 	}
 	return p, estilo, true
@@ -229,7 +236,7 @@ func (s *Server) badgeAccess(w http.ResponseWriter, r *http.Request) (store.Proj
 // uno que no existe y una tarea que no existe son indistinguibles.
 func badgeNotFound(w http.ResponseWriter) {
 	w.Header().Set("Cache-Control", "public, max-age=10") // corto: al hacer público el proyecto, la imagen aparece enseguida
-	http.Error(w, "No encontrado", http.StatusNotFound)
+	http.Error(w, "No encontrado", http.StatusNotFound)   // idioma: no (sin petición: la llaman también otras insignias)
 }
 
 // statusBadge sirve la insignia del estado del tronco.
@@ -252,7 +259,7 @@ func (s *Server) statusBadge(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	// «tronco» está reservado para cuando un proyecto tenga varios troncos: hoy solo hay uno y se ignora.
 	st, err := s.loadStatus(ctx, p)
-	b := Badge{Kind: badgeSinDatos, Label: "tronco", Value: "sin datos"}
+	b := Badge{Kind: badgeSinDatos, Label: textos.ComunidadGenteInsTronco.T(ctx), Value: textos.ComunidadGenteInsSinDatos.T(ctx)}
 	status := http.StatusOK
 	if err != nil {
 		if !errors.Is(err, jigd.ErrUnavailable) {
@@ -260,11 +267,11 @@ func (s *Server) statusBadge(w http.ResponseWriter, r *http.Request) {
 		}
 		status = http.StatusServiceUnavailable
 	} else {
-		b = BadgeFor(st)
+		b = badgeForIn(ctx, st)
 		// ?agentes=1 suma cuántos agentes trabajan, en el valor y, como sale del mismo texto, también en el título accesible.
 		if !published && r.URL.Query().Get("agentes") == "1" {
 			if n, err := s.com.ActiveAgents(ctx, []uuid.UUID{p.ID}); err == nil && n > 0 { // solo la cuenta: la tarjeta entera cuesta diez veces más
-				b.Value += " · " + vbase.NumPlural(n, "agente trabajando", "agentes trabajando")
+				b.Value += " · " + textos.ComunidadGenteInsAgentes.T(ctx, int(n))
 			}
 		}
 	}
@@ -292,36 +299,36 @@ func (s *Server) taskBadge(w http.ResponseWriter, r *http.Request) {
 	}
 	if err != nil { // no se sabe si existe: sin su nombre
 		s.logErr(r, err)
-		writeBadge(w, r, RenderBadge(Badge{Kind: badgeSinDatos, Label: "tarea", Value: "sin datos"}, estilo), http.StatusServiceUnavailable)
+		writeBadge(w, r, RenderBadge(Badge{Kind: badgeSinDatos, Label: textos.ComunidadGenteInsTarea.T(ctx), Value: textos.ComunidadGenteInsSinDatos.T(ctx)}, estilo), http.StatusServiceUnavailable)
 		return
 	}
 	if _, declared := defs.Find(name); !declared {
 		badgeNotFound(w)
 		return
 	}
-	b, status := Badge{Kind: badgeSinDatos, Label: name, Value: "sin ejecuciones"}, http.StatusOK
+	b, status := Badge{Kind: badgeSinDatos, Label: name, Value: textos.ComunidadGenteInsSinEjecuciones.T(ctx)}, http.StatusOK
 	last, err := s.q.LastFinishedTaskRun(ctx, store.LastFinishedTaskRunParams{ProjectID: p.ID, Task: name})
 	switch {
 	case err == nil:
-		b.Kind, b.Value = taskBadgeValue(last.State)
+		b.Kind, b.Value = taskBadgeValue(ctx, last.State)
 	case !errors.Is(err, pgx.ErrNoRows):
 		s.logErr(r, err)
-		b.Value, status = "sin datos", http.StatusServiceUnavailable
+		b.Value, status = textos.ComunidadGenteInsSinDatos.T(ctx), http.StatusServiceUnavailable
 	}
 	writeBadge(w, r, RenderBadge(b, estilo), status)
 }
 
 // taskBadgeValue es la clase y el texto de un resultado.
-func taskBadgeValue(state string) (kind, value string) {
+func taskBadgeValue(ctx context.Context, state string) (kind, value string) {
 	switch state {
 	case tasks.RunOK:
-		return badgeVerde, "bien"
+		return badgeVerde, textos.ComunidadGenteInsBien.T(ctx)
 	case tasks.RunExpired:
-		return badgeIncidente, "caducó"
+		return badgeIncidente, textos.ComunidadGenteInsCaduco.T(ctx)
 	case tasks.RunLost:
-		return badgeIncidente, "se perdió"
+		return badgeIncidente, textos.ComunidadGenteInsSePerdio.T(ctx)
 	}
-	return badgeIncidente, "falló"
+	return badgeIncidente, textos.ComunidadGenteInsFallo.T(ctx)
 }
 
 // Cómo se guarda una insignia: la de un proyecto público, con revalidación; la que se vio con clave o permiso, en ningún sitio.

@@ -30,7 +30,7 @@ func TestInboxProposalNoticeLinksAndPreviews(t *testing.T) {
 		Title: "@beto propone: Una guía nueva", Body: "1 archivo, +3 −0", Href: "/propuestas/7", Detail: []byte(`{"number":7}`)}); err != nil {
 		t.Fatal(err)
 	}
-	b := body(e.get(t, "/para-mirar"))
+	b := body(e.get(t, "/avisos"))
 	for _, want := range []string{`href="/equipo/jig/propuestas/7"`, "Propuesta", "#7 Una guía nueva", "1 archivo, +3 −0"} {
 		if !strings.Contains(b, want) {
 			t.Errorf("para mirar: falta %q", want)

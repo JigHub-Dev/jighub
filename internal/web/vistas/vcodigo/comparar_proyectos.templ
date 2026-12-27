@@ -1,6 +1,7 @@
 package vcodigo
 
 import (
+	"jighub/internal/textos"
 	"jighub/internal/web/ui"
 	"jighub/internal/web/vistas/vbase"
 )
@@ -10,31 +11,31 @@ templ CompareProjectsPage(vm CompareProjectsVM) {
 		<div class="pagina">
 			<header class="pagina-cab cambio-cab">
 				<div>
-					<h1>Comparar con otro proyecto</h1>
+					<h1>{ textos.RevisionCompararCompararConOtro.T(ctx) }</h1>
 					if vm.Ready {
 						<p class="cambio-meta">
 							<span>
-								<span class="mono">{ vm.Ref.Org.Slug }/{ vm.Ref.Project.Slug }</span> en <span class="mono">{ vbase.RefSeg(vm.Trunk, vm.Tx) }</span>, contra
-								<a class="mono" href={ templ.SafeURL(vm.WithHref) }>{ vm.With }</a> en <span class="mono">{ vbase.RefSeg(vm.WithTrunk, vm.WithTx) }</span>
+								<span class="mono">{ vm.Ref.Org.Slug }/{ vm.Ref.Project.Slug }</span> { textos.RevisionCompararCompararEn.T(ctx) } <span class="mono">{ vbase.RefSeg(vm.Trunk, vm.Tx) }</span>, { textos.RevisionCompararCompararContraMin.T(ctx) }
+								<a class="mono" href={ templ.SafeURL(vm.WithHref) }>{ vm.With }</a> { textos.RevisionCompararCompararEn.T(ctx) } <span class="mono">{ vbase.RefSeg(vm.WithTrunk, vm.WithTx) }</span>
 							</span>
-							<span>{ vbase.Plural(vm.Added, "añadido", "añadidos") }, { vbase.Plural(vm.Removed, "quitado", "quitados") }, { vbase.Plural(vm.Modified, "cambiado", "cambiados") }
+							<span>{ textos.RevisionCompararCompararAnadidos.T(ctx, vm.Added) }, { textos.RevisionCompararCompararQuitados.T(ctx, vm.Removed) }, { textos.RevisionCompararCompararCambiados.T(ctx, vm.Modified) }
 								if vm.Renamed > 0 {
-									, { vbase.Plural(vm.Renamed, "movido", "movidos") } sin cambios
+									, { textos.RevisionCompararCompararMovidos.T(ctx, vm.Renamed) }
 								}
 								if vm.Edited > 0 {
-									, { vbase.Plural(vm.Edited, "movido y cambiado", "movidos y cambiados") }
+									, { textos.RevisionCompararCompararMovidosCambiados.T(ctx, vm.Edited) }
 								}
 							</span>
 						</p>
 					} else {
-						<p>Qué archivos de este proyecto son distintos de los de otro que puedas leer: añadidos, quitados y cambiados.</p>
+						<p>{ textos.RevisionCompararCompararQueArchivos.T(ctx) }</p>
 					}
 				</div>
 				if vm.Ready {
 					<div class="pagina-acciones">
-						@ui.LinkButton(ui.ButtonProps{Variant: "fantasma", Label: "Ver del otro lado", Href: vm.SwapHref, Icon: "git-compare", Small: true})
+						@ui.LinkButton(ui.ButtonProps{Variant: "fantasma", Label: textos.RevisionCompararCompararOtroLado.T(ctx), Href: vm.SwapHref, Icon: "git-compare", Small: true})
 						if vm.ProposeHref != "" {
-							@ui.LinkButton(ui.ButtonProps{Variant: "primario", Label: "Proponer estos cambios", Href: vm.ProposeHref, Icon: "git-fork", Small: true})
+							@ui.LinkButton(ui.ButtonProps{Variant: "primario", Label: textos.RevisionCompararCompararProponer.T(ctx), Href: vm.ProposeHref, Icon: "git-fork", Small: true})
 						}
 					</div>
 				}
@@ -44,27 +45,27 @@ templ CompareProjectsPage(vm CompareProjectsVM) {
 			}
 			<form class="comparar-ficha" action={ templ.SafeURL(vm.Ref.Base() + "/comparar-con") } method="get">
 				@ui.Icon("git-compare")
-				<label for="cp-con">Contra</label>
-				<input id="cp-con" class="entrada" name="con" value={ vm.With } placeholder="organización/proyecto" size="28" list="cp-otros" autocomplete="off" spellcheck="false" required/>
+				<label for="cp-con">{ textos.RevisionCompararCompararContra.T(ctx) }</label>
+				<input id="cp-con" class="entrada" name="con" value={ vm.With } placeholder={ textos.RevisionCompararCompararOrgProyecto.T(ctx) } size="28" list="cp-otros" autocomplete="off" spellcheck="false" required/>
 				@histSugerencias("cp-otros", vm.Others)
-				<label for="cp-con-tronco">tronco</label>
+				<label for="cp-con-tronco">{ textos.RevisionCompararCompararTronco.T(ctx) }</label>
 				<input id="cp-con-tronco" class="entrada ref-campo" name="con_tronco" value={ vm.WithTrunk } placeholder="principal" size="10" list="cp-con-troncos" autocomplete="off" spellcheck="false"/>
 				@histSugerencias("cp-con-troncos", vm.WithTrunks)
-				<label for="cp-con-en">en</label>
-				<input id="cp-con-en" class="entrada ref-campo" name="con_en" value={ vm.WithAt } placeholder="punta" size="6" autocomplete="off" spellcheck="false"/>
-				<label for="cp-tronco">y este, tronco</label>
+				<label for="cp-con-en">{ textos.RevisionCompararCompararEn.T(ctx) }</label>
+				<input id="cp-con-en" class="entrada ref-campo" name="con_en" value={ vm.WithAt } placeholder={ textos.RevisionCompararCompararPunta.T(ctx) } size="6" autocomplete="off" spellcheck="false"/>
+				<label for="cp-tronco">{ textos.RevisionCompararCompararYEste.T(ctx) }</label>
 				<input id="cp-tronco" class="entrada ref-campo" name="tronco" value={ vm.Trunk } placeholder="principal" size="10" list="cp-troncos" autocomplete="off" spellcheck="false"/>
 				@histSugerencias("cp-troncos", vm.Trunks)
-				<label for="cp-en">en</label>
-				<input id="cp-en" class="entrada ref-campo" name="en" value={ vm.At } placeholder="punta" size="6" autocomplete="off" spellcheck="false"/>
-				<button type="submit" class="btn btn-pequeno">Comparar</button>
+				<label for="cp-en">{ textos.RevisionCompararCompararEn.T(ctx) }</label>
+				<input id="cp-en" class="entrada ref-campo" name="en" value={ vm.At } placeholder={ textos.RevisionCompararCompararPunta.T(ctx) } size="6" autocomplete="off" spellcheck="false"/>
+				<button type="submit" class="btn btn-pequeno">{ textos.RevisionCompararCompararBoton.T(ctx) }</button>
 			</form>
 			for _, why := range vm.Truncated {
 				@ui.Flash("aviso", why)
 			}
 			if vm.Ready {
 				if vm.Added+vm.Removed+vm.Modified+vm.Renamed+vm.Edited == 0 && len(vm.Truncated) == 0 {
-					@ui.EmptyState("Los mismos archivos", "No hay ningún archivo distinto entre los dos.", nil)
+					@ui.EmptyState(textos.RevisionCompararCompararMismos.T(ctx), textos.RevisionCompararCompararNingunoDistinto.T(ctx), nil)
 				} else {
 					<div class="diff-marco">
 						@ui.DiffIsland(ui.DiffIslandProps{Src: vm.Src, Tx: int(vm.Tx), View: vm.View})

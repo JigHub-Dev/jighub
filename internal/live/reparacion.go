@@ -20,7 +20,7 @@ import (
 // repairRetry es cada cuánto se vuelve a preguntar a un jigd que todavía no tiene avisos de reparación.
 const repairRetry = 10 * time.Minute
 
-// repairEvents lleva los avisos de reparación de jig a «Para mirar»: uno por aviso, que se avisa al nacer y otra vez al escalar;
+// repairEvents lleva los avisos de reparación de jig a «Avisos»: uno por aviso, que se avisa al nacer y otra vez al escalar;
 // quién lo tiene y sus plazos se reescriben en el mismo aviso, sin volver a molestar. Deja en st.covered las reversiones que ya
 // tienen aviso de reparación.
 func (w *Watcher) repairEvents(ctx context.Context, p store.Project, st *projState) error {
@@ -43,7 +43,7 @@ func (w *Watcher) repairEvents(ctx context.Context, p store.Project, st *projSta
 	open, covered := map[string]bool{}, map[trunkTx]bool{}
 	for _, n := range list {
 		open[n.ID] = true
-		// El @N del aviso (events.tx, «Para mirar») es del principal: el mismo número en otro tronco es otro cambio, que ni se
+		// El @N del aviso (events.tx, «Avisos») es del principal: el mismo número en otro tronco es otro cambio, que ni se
 		// enseña como ese ni cubre o cierra su reversión, solo las de su tronco.
 		trunk, tx := noticeTrunk(n.ID), n.Tx
 		// De lo que alguien revirtió a mano no se dice que rompió el tronco: puede que no rompiera nada.

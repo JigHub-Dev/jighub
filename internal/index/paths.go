@@ -46,7 +46,7 @@ func RefreshPaths(ctx context.Context, q store.Querier, jd *jigd.Client, project
 	read := func() (store.TrunkIndexState, error) {
 		state, err := q.GetIndexState(ctx, project.ID)
 		if err != nil {
-			err = fmt.Errorf("índice de rutas de %s: el índice del tronco aún no existe: %w", project.Slug, err)
+			err = fmt.Errorf("índice de rutas de %s: el índice del tronco aún no existe: %w", project.Slug, err) // idioma: no: registro o mensaje para quien opera
 		}
 		return state, err
 	}
@@ -78,11 +78,11 @@ func RefreshPaths(ctx context.Context, q store.Querier, jd *jigd.Client, project
 		}
 		show, err := jd.Show(ctx, project.JigdProject, tx)
 		if err != nil {
-			return done, upTo, fmt.Errorf("índice de rutas de %s: @%d: %w", project.Slug, tx, err)
+			return done, upTo, fmt.Errorf("índice de rutas de %s: @%d: %w", project.Slug, tx, err) // idioma: no: registro o mensaje para quien opera
 		}
 		rows, err := allChanges(ctx, jd, project.JigdProject, tx, show) // antes de borrar: con jig por medio tarda
 		if err != nil {
-			return done, upTo, fmt.Errorf("índice de rutas de %s: @%d: %w", project.Slug, tx, err)
+			return done, upTo, fmt.Errorf("índice de rutas de %s: @%d: %w", project.Slug, tx, err) // idioma: no: registro o mensaje para quien opera
 		}
 		if err := q.DeletePathTouchesAt(ctx, store.DeletePathTouchesAtParams{ProjectID: project.ID, Tx: int64(tx)}); err != nil {
 			return done, upTo, err
@@ -96,7 +96,7 @@ func RefreshPaths(ctx context.Context, q store.Querier, jd *jigd.Client, project
 				if SetAside(ctx, q, project, tx, err) {
 					break
 				}
-				return done, upTo, fmt.Errorf("índice de rutas de %s: guardando @%d: %w", project.Slug, tx, err)
+				return done, upTo, fmt.Errorf("índice de rutas de %s: guardando @%d: %w", project.Slug, tx, err) // idioma: no: registro o mensaje para quien opera
 			}
 		}
 		if err := q.SetTouchTip(ctx, store.SetTouchTipParams{ProjectID: project.ID, TouchTip: int64(tx)}); err != nil {

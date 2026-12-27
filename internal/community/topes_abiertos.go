@@ -7,7 +7,6 @@ package community
 import (
 	"context"
 	"errors"
-	"fmt"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -15,6 +14,7 @@ import (
 	"jighub/internal/conv"
 	"jighub/internal/db"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // MaxOpenCap es el tope más alto que se puede poner.
@@ -42,11 +42,11 @@ func (s *Service) OpenCapsOf(ctx context.Context, projectID uuid.UUID) (OpenCaps
 // SetOpenCaps guarda los topes. Quien llama ya comprobó que es una persona que mantiene el proyecto.
 func (s *Service) SetOpenCaps(ctx context.Context, p store.Project, by store.User, in OpenCaps) error {
 	if by.Kind == "agent" {
-		return userError("los límites los ponen personas")
+		return userError{textos.ComunidadDominioLimitesPonen}
 	}
 	for _, n := range []int{in.Issues, in.Proposals, in.Discussions} {
 		if n < 0 || n > MaxOpenCap {
-			return userError(fmt.Sprintf("cada tope va de 0 (sin tope) a %d", MaxOpenCap))
+			return userData(func(ctx context.Context) string { return textos.ComunidadDominioTopeFuera.T(ctx, MaxOpenCap) })
 		}
 	}
 	return s.q.SetProjectOpenCaps(ctx, store.SetProjectOpenCapsParams{ProjectID: p.ID, OpenIssuesMax: int32(in.Issues),
@@ -105,11 +105,11 @@ func (s *Service) OrgOpenCapsOf(ctx context.Context, orgID uuid.UUID) (OpenCaps,
 // SetOrgOpenCaps guarda los de la organización. Quien llama ya comprobó que es una persona que la dirige.
 func (s *Service) SetOrgOpenCaps(ctx context.Context, orgID uuid.UUID, by store.User, in OpenCaps) error {
 	if by.Kind == "agent" {
-		return userError("los límites los ponen personas")
+		return userError{textos.ComunidadDominioLimitesPonen}
 	}
 	for _, n := range []int{in.Issues, in.Proposals, in.Discussions} {
 		if n < 0 || n > MaxOpenCap {
-			return userError(fmt.Sprintf("cada tope va de 0 (sin tope) a %d", MaxOpenCap))
+			return userData(func(ctx context.Context) string { return textos.ComunidadDominioTopeFuera.T(ctx, MaxOpenCap) })
 		}
 	}
 	return s.q.SetOrgOpenCaps(ctx, store.SetOrgOpenCapsParams{OrgID: orgID, OpenIssuesMax: int32(in.Issues),
@@ -181,7 +181,7 @@ func (s *Service) inOrder(ctx context.Context, key string, fn func(ctx context.C
 	return s.inTx(ctx, func(ctx context.Context, _ *store.Queries) error {
 		tx, ok := db.TxFrom(ctx)
 		if !ok {
-			return errors.New("topes: falta la transacción")
+			return errors.New("topes: falta la transacción") // idioma: no
 		}
 		if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", key); err != nil {
 			return err

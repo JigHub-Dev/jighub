@@ -8,6 +8,7 @@ import (
 
 	"jighub/internal/proposals"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 )
 
@@ -28,7 +29,7 @@ func (s *Server) propDepend(add bool) func(http.ResponseWriter, *http.Request, v
 		}
 		on, err := strconv.Atoi(strings.TrimPrefix(strings.TrimSpace(r.FormValue("de")), "#"))
 		if err != nil || on < 1 {
-			s.propPage(w, r, ref, &u, pr, "resumen", "Di el número de la propuesta de la que depende.", statusRejected)
+			s.propPage(w, r, ref, &u, pr, "resumen", textos.RevisionPropuestasDiElNumero.T(r.Context()), statusRejected)
 			return
 		}
 		code := "prop-depende"
@@ -48,16 +49,16 @@ func (s *Server) propDepend(add bool) func(http.ResponseWriter, *http.Request, v
 }
 
 // dependencyWhy es por qué «Unir» sale apagado.
-func dependencyWhy(unmet []proposals.Dependency) string {
+func dependencyWhy(ctx context.Context, unmet []proposals.Dependency) string {
 	names := make([]string, len(unmet))
 	for i, d := range unmet {
 		switch d.State {
 		case proposals.StateClosed:
-			return "Depende de #" + strconv.Itoa(d.Number) + ", que se cerró sin entrar: reábrela o quita la dependencia."
+			return textos.RevisionPropuestasDependeCerrada.T(ctx, strconv.Itoa(d.Number))
 		case proposals.StateReverted:
-			return "Depende de #" + strconv.Itoa(d.Number) + ", que entró y se revirtió: vuelve a meter lo suyo o quita la dependencia."
+			return textos.RevisionPropuestasDependeRevertida.T(ctx, strconv.Itoa(d.Number))
 		}
 		names[i] = "#" + strconv.Itoa(d.Number)
 	}
-	return "Depende de " + strings.Join(names, ", ") + ": primero tiene que entrar."
+	return textos.RevisionPropuestasPrimeroTieneQueEntrar.T(ctx, strings.Join(names, ", "))
 }

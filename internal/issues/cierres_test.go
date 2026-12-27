@@ -95,10 +95,11 @@ type motorFijo struct {
 	approvals map[string]jigd.Approval
 	diffs     map[uint64]jigd.Diff // la lista entera, cuando `show` la recorta
 	diffErr   error
+	showErr   map[uint64]error
 }
 
 func (m *motorFijo) Show(_ context.Context, _ string, tx uint64) (jigd.Show, error) {
-	return m.shows[tx], nil
+	return m.shows[tx], m.showErr[tx]
 }
 
 func (m *motorFijo) DiffStat(_ context.Context, _ string, tx uint64) (jigd.Diff, error) {
@@ -276,7 +277,8 @@ func TestMarkChecksEveryPath(t *testing.T) {
 	}
 	m.diffErr = errors.New("jig no contesta")
 	land(3, a, renamed)
-	if err := reconcile(3); err == nil || !open() {
+	// El cambio que jig no da a leer queda apartado sin decidir nada, y la pasada siguiente lo vuelve a mirar.
+	if err := reconcile(3); err != nil || !open() {
 		t.Fatalf("sin la lista no se decide: %v", err)
 	}
 	m.diffErr = nil

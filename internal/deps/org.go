@@ -100,7 +100,35 @@ func (s *Service) OrgCounts(ctx context.Context, projects []uuid.UUID) ([]OrgCou
 	return out, rows.Err()
 }
 
-// Computed dice de qué proyectos se leyeron ya las dependencias: sin eso, cero avisos no quiere decir nada.
+// Unchecked dice, por proyecto, los ecosistemas que usa y todavía no se cruzaron con su base de fallos (no se ha
+// descargado, o el proyecto no se ha recalculado desde que llegó). Cero avisos de ellos no quiere decir nada.
+func (s *Service) Unchecked(ctx context.Context, projects []uuid.UUID) (map[uuid.UUID][]string, error) {
+	out := map[uuid.UUID][]string{}
+	if len(projects) == 0 {
+		return out, nil
+	}
+	rows, err := s.Pool.Query(ctx, `SELECT DISTINCT f.project_id, f.ecosystem
+		FROM deps_file f LEFT JOIN deps_state d ON d.project_id = f.project_id
+		WHERE f.project_id = ANY($1::uuid[]) AND f.packages > 0 AND f.ecosystem <> ''
+		  AND (strpos(';' || coalesce(d.osv_sync, ''), ';' || f.ecosystem || '=') = 0
+		    OR NOT EXISTS (SELECT 1 FROM osv_sync o WHERE o.ecosystem = f.ecosystem))
+		ORDER BY 1, 2`, projects)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id uuid.UUID
+		var eco string
+		if err := rows.Scan(&id, &eco); err != nil {
+			return nil, err
+		}
+		out[id] = append(out[id], eco)
+	}
+	return out, rows.Err()
+}
+
+// Computed dice de qué proyectos se leyeron y revisaron ya las dependencias: sin eso, cero avisos no quiere decir nada.
 func (s *Service) Computed(ctx context.Context, projects []uuid.UUID) (map[uuid.UUID]bool, error) {
 	out := map[uuid.UUID]bool{}
 	if len(projects) == 0 {
@@ -118,5 +146,15 @@ func (s *Service) Computed(ctx context.Context, projects []uuid.UUID) (map[uuid.
 		}
 		out[id] = true
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	pending, err := s.Unchecked(ctx, projects)
+	if err != nil {
+		return nil, err
+	}
+	for id := range pending {
+		delete(out, id)
+	}
+	return out, nil
 }

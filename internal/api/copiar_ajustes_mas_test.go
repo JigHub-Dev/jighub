@@ -9,7 +9,6 @@ import (
 	"jighub/internal/api"
 	"jighub/internal/authz"
 	"jighub/internal/automations"
-	"jighub/internal/boards"
 	"jighub/internal/community"
 	"jighub/internal/conv"
 	"jighub/internal/issues"
@@ -33,7 +32,7 @@ func TestCopiarAjustesCategoriasHitosRevisionYAutomatizaciones(t *testing.T) {
 	cs.Register(prop.Kind())
 	prop.SetAccess(az)
 	com := community.New(f.pool, f.q)
-	auto := automations.New(f.pool, f.q, az, iss, l, boards.New(f.pool, f.q, iss, l), cs)
+	auto := automations.New(f.pool, f.q, az, iss, l, cs)
 	f.a.SetIssues(api.IssueTools{Issues: iss, Conv: cs, Labels: l})
 	f.a.SetProposals(api.ProposalTools{Props: prop})
 	f.a.SetCommunity(api.CommunityTools{Com: com, Pool: f.pool})

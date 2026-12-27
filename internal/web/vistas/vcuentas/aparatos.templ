@@ -1,25 +1,28 @@
 package vcuentas
 
-import "jighub/internal/web/ui"
+import (
+	"jighub/internal/textos"
+	"jighub/internal/web/ui"
+)
 
 // devicesSection lista, por cuenta, las máquinas, aplicaciones y tokens (y, de un agente, también sus navegadores).
 templ devicesSection(groups []DeviceGroup) {
 	<section class="seccion" aria-labelledby="aparatos-t">
 		<div class="sesiones-cab">
 			<div>
-				<h2 id="aparatos-t">Máquinas, aplicaciones y tokens</h2>
-				<p class="mut">Lo demás que puede actuar sin volver a entrar, tuyo y de tus agentes. Los ejecutores están en <a href="/ajustes/maquinas#runners">Máquinas</a>. Mira también tus <a href="/ajustes/hallados">secretos a la vista</a>.</p>
+				<h2 id="aparatos-t">{ textos.CuentasConectarAparatosTitulo.T(ctx) }</h2>
+				<p class="mut">{ textos.CuentasConectarAparatosIntro.T(ctx) } <a href="/ajustes/maquinas#runners">{ textos.CuentasConectarMaquinas.T(ctx) }</a>. { textos.CuentasConectarMiraTambien.T(ctx) } <a href="/ajustes/hallados">{ textos.CuentasConectarSecretosVista.T(ctx) }</a>.</p>
 			</div>
 		</div>
 		if len(groups) == 0 {
-			<p class="mut sesiones-nota">No hay nada más abierto.</p>
+			<p class="mut sesiones-nota">{ textos.CuentasConectarNadaMasAbierto.T(ctx) }</p>
 		}
 		for _, g := range groups {
 			if !g.Own {
-				<h3>Agente { "@" + g.Handle }</h3>
+				<h3>{ textos.ComunAgente.T(ctx) } { "@" + g.Handle }</h3>
 				<form method="post" action="/ajustes/sesiones/aparatos/cerrar-cuenta">
 					<input type="hidden" name="cuenta" value={ g.Handle }/>
-					@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Cerrar todo lo de @" + g.Handle, Small: true, Type: "submit"})
+					@ui.Button(ui.ButtonProps{Variant: "secundario", Label: textos.CuentasConectarCerrarTodoDe.T(ctx, g.Handle), Small: true, Type: "submit"})
 				</form>
 			}
 			<ul class="filas sesiones" role="list">
@@ -28,29 +31,32 @@ templ devicesSection(groups []DeviceGroup) {
 						<div class="fila-id">
 							@ui.Icon("monitor")
 							<div>
-								<b>{ x.Name }</b>
-								<small>{ deviceDetail(x) }</small>
+								<b>{ deviceName(ctx, x) }</b>
+								<small>{ deviceDetail(ctx, x) }</small>
 								<small>
-									Desde @ui.TimeEl(x.Created)
+									{ textos.CuentasConectarDesde.T(ctx) }
+									@ui.TimeEl(x.Created)
 									if x.LastUsed.IsZero() {
-										· sin usar
+										· { textos.CuentasConectarSinUsar.T(ctx) }
 									} else {
-										· último uso @ui.TimeEl(x.LastUsed)
+										· { textos.CuentasConectarUltimoUso.T(ctx) }
+										@ui.TimeEl(x.LastUsed)
 									}
 									if !x.Expires.IsZero() {
-										· vence @ui.TimeEl(x.Expires)
+										· { textos.CuentasConectarVence.T(ctx) }
+										@ui.TimeEl(x.Expires)
 									}
 								</small>
 							</div>
 						</div>
 						<div class="fila-datos">
 							if x.Current {
-								@ui.PillIcon("accion", "", "Esta sesión")
+								@ui.PillIcon("accion", "", textos.CuentasConectarEstaSesion.T(ctx))
 							}
 						</div>
 						<div class="fila-acciones">
 							<form method="post" action={ templ.SafeURL(deviceItemPath(x)) }>
-								@ui.Button(ui.ButtonProps{Variant: "fantasma", Label: "Cerrar", Small: true, Type: "submit", Attrs: templ.Attributes{"aria-label": "Cerrar " + x.Name + " de @" + x.Handle}})
+								@ui.Button(ui.ButtonProps{Variant: "fantasma", Label: textos.ComunCerrar.T(ctx), Small: true, Type: "submit", Attrs: templ.Attributes{"aria-label": textos.CuentasConectarCerrarDe.T(ctx, deviceName(ctx, x), x.Handle)}})
 							</form>
 						</div>
 					</li>

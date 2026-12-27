@@ -42,12 +42,12 @@ func TestImagenDelProyectoEnCabeceraYTarjeta(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// photo es de 16 a 9 y negra: entra entera, con una franja del fondo a cada lado.
+	// photo es de 16 a 9 y negra: entra entera, y lo que sobra a los lados toma el color de su borde.
 	if r, _, _, _ := img.At(600, 315).RGBA(); r > 0x2000 {
 		t.Errorf("el centro no es la imagen subida: %x", r)
 	}
-	if r, _, _, _ := img.At(5, 315).RGBA(); r < 0xE000 {
-		t.Errorf("el borde no es el fondo: %x", r)
+	if r, _, _, _ := img.At(5, 315).RGBA(); r > 0x2000 {
+		t.Errorf("el lado no toma el color del borde de la imagen: %x", r)
 	}
 	q := httptest.NewRequest(http.MethodGet, "http://localhost:8080"+card, nil)
 	q.Header.Set("If-None-Match", etag)

@@ -34,22 +34,15 @@ func TestFechaLimite(t *testing.T) {
 }
 
 func TestBusquedaPorFechaLimite(t *testing.T) {
-	today := time.Date(2026, 12, 23, 0, 0, 0, 0, time.UTC)
-	type caso struct {
-		due  string
-		open bool
-		want bool
-	}
 	for _, c := range []struct {
 		query, escrita string
-		casos          []caso
 	}{
-		{"vence:2026-12-31", "vence:2026-12-31", []caso{{"2026-12-31", true, true}, {"2026-12-30", true, false}, {"", true, false}}},
-		{"vence:<2027-01-01", "vence:<=2026-12-31", []caso{{"2026-12-31", true, true}, {"2027-01-01", true, false}}},
-		{"due:2026-12-01..2026-12-31", "vence:2026-12-01..2026-12-31", []caso{{"2026-12-01", false, true}, {"2026-11-30", true, false}}},
-		{"vence:*", "vence:*", []caso{{"2026-12-31", true, true}, {"", true, false}}},
-		{"sin:vencimiento", "sin:vencimiento", []caso{{"", true, true}, {"2026-12-31", true, false}}},
-		{"is:vencido", "is:vencido", []caso{{"2026-12-22", true, true}, {"2026-12-22", false, false}, {"2026-12-23", true, false}, {"", true, false}}},
+		{"vence:2026-12-31", "vence:2026-12-31"},
+		{"vence:<2027-01-01", "vence:<=2026-12-31"},
+		{"due:2026-12-01..2026-12-31", "vence:2026-12-01..2026-12-31"},
+		{"vence:*", "vence:*"},
+		{"sin:vencimiento", "sin:vencimiento"},
+		{"is:vencido", "is:vencido"},
 	} {
 		q := ParseQuery(c.query)
 		if q.Text != "" || !q.UsesDue() {
@@ -57,11 +50,6 @@ func TestBusquedaPorFechaLimite(t *testing.T) {
 		}
 		if got := q.String(); got != c.escrita {
 			t.Errorf("%q se escribe %q", c.query, got)
-		}
-		for _, k := range c.casos {
-			if got := q.MatchDue(k.due, k.open, today); got != k.want {
-				t.Errorf("%q con %q abierto=%v: %v", c.query, k.due, k.open, got)
-			}
 		}
 	}
 	if q := ParseQuery("vence:pronto"); q.Text != "vence:pronto" || q.UsesDue() {

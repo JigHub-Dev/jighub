@@ -27,10 +27,10 @@ type Jig interface {
 }
 
 // ErrCount: no se pudo saber cuántos cambios lleva el agente.
-var ErrCount = errors.New("no se pudo contar lo que lleva el agente")
+var ErrCount = errors.New("no se pudo contar lo que lleva el agente") // idioma: no (lo lee el agente)
 
 // MsgNoCount es lo que lee un agente con tope cuando no se puede contar.
-const MsgNoCount = "No se pudo contar cuántos cambios lleva este agente, que tiene un tope, así que por ahora no entra ninguno suyo. Vuelve a intentarlo en unos minutos."
+const MsgNoCount = "No se pudo contar cuántos cambios lleva este agente, que tiene un tope, así que por ahora no entra ninguno suyo. Vuelve a intentarlo en unos minutos." // idioma: no (lo lee el agente)
 
 // pendingMax es lo más que se lee de jig de un proyecto atrasado. Si no alcanza para llegar al principio de lo que se cuenta,
 // no se sabe la cuenta.
@@ -99,7 +99,7 @@ func (s *Service) unindexed(ctx context.Context, handle string, since, ahora tim
 		}
 		if n := len(res.Records); n >= pendingMax {
 			if last := res.Records[n-1]; last.Tx > indexed+1 && last.Time().After(since) {
-				return nil, fmt.Errorf("%s: el índice va demasiado atrasado", p.JigdProject)
+				return nil, fmt.Errorf("%s: el índice va demasiado atrasado", p.JigdProject) // idioma: no (va al registro)
 			}
 		}
 	}
@@ -195,7 +195,7 @@ func (s *Service) Hold(ctx context.Context, agent uuid.UUID, handle, jigdProject
 	case st.Stopped():
 		return nil, st.Motivo(), nil
 	case st.PerHour > 0 && st.LastHour+s.flyingAdd(agent, 0) >= st.PerHour:
-		return nil, fmt.Sprintf("Este agente tiene un tope de %d cambios por hora y, con el que está entrando ahora, no cabe otro. No entró nada: repite cuando termine.", st.PerHour), nil
+		return nil, fmt.Sprintf("Este agente tiene un tope de %d cambios por hora y, con el que está entrando ahora, no cabe otro. No entró nada: repite cuando termine.", st.PerHour), nil // idioma: no (lo lee el agente)
 	}
 	s.flyingAdd(agent, 1)
 	return func() {

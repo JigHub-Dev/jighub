@@ -17,7 +17,7 @@ type reminderInput struct {
 }
 
 func registerReminders(srv *mcp.Server, s *session) {
-	add(srv, "remind_me", "Recordármelo", "Pone, mira o quita un recordatorio de un issue, propuesta o discusión para la persona (o la responsable del agente): aparece en «Para mirar» a esa hora.", false, s.remindMe)
+	add(srv, "remind_me", "Recordármelo", "Pone, mira o quita un recordatorio de un issue, propuesta o discusión para la persona (o la responsable del agente): aparece en «Avisos» a esa hora.", false, s.remindMe)
 }
 
 func (s *session) remindMe(ctx context.Context, in reminderInput) (string, error) {

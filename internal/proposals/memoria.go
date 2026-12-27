@@ -91,12 +91,12 @@ func ReserveFiles(ctx context.Context, n int) (context.Context, func(), error) {
 func MemoryWeights(pool, apiBody, webBody int64) []tope.Weight {
 	total := pool / 3 * 4
 	return []tope.Weight{
-		{Name: "proponer, subir versión y parche", Min: weigh(0), Max: weigh(CurrentLimits().Total)},
-		{Name: "ver una propuesta", Min: viewWeight(0), Max: viewWeight(maxStored())},
-		{Name: "unir, poner al día, sugerencia y tronco corto", Min: changeWeight(0), Max: changeWeight(maxStored())},
-		{Name: "sugerencias sobre un cambio", Min: weigh(unknownInput), Max: weigh(MaxSuggestions * unknownInput)},
-		{Name: "leer el cuerpo por la API", Min: bodyWeight(0, apiBody, total), Max: bodyWeight(-1, apiBody, total)},
-		{Name: "leer el formulario de la web", Min: bodyWeight(0, webBody, total), Max: bodyWeight(-1, webBody, total)},
+		{Name: "proponer, subir versión y parche", Min: weigh(0), Max: weigh(CurrentLimits().Total)},                    // idioma: no (nombre interno)
+		{Name: "ver una propuesta", Min: viewWeight(0), Max: viewWeight(maxStored())},                                   // idioma: no (nombre interno)
+		{Name: "unir, poner al día, sugerencia y tronco corto", Min: changeWeight(0), Max: changeWeight(maxStored())},   // idioma: no (nombre interno)
+		{Name: "sugerencias sobre un cambio", Min: weigh(unknownInput), Max: weigh(MaxSuggestions * unknownInput)},      // idioma: no (nombre interno)
+		{Name: "leer el cuerpo por la API", Min: bodyWeight(0, apiBody, total), Max: bodyWeight(-1, apiBody, total)},    // idioma: no (nombre interno)
+		{Name: "leer el formulario de la web", Min: bodyWeight(0, webBody, total), Max: bodyWeight(-1, webBody, total)}, // idioma: no (nombre interno)
 	}
 }
 

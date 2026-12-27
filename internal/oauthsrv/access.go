@@ -82,7 +82,7 @@ func (s *Service) reachOf(ctx context.Context, g grantFacts) (authz.TokenScope, 
 	}
 	// En mantenimiento: MCP autentica sin organización en el contexto y reutiliza a quien actúa en sus llamadas internas; si
 	// aquí no se ven las organizaciones que piden aprobación, dejarían de exigirla.
-	denied, err := s.q.OAuthDeniedOrgsForApp(rls.Maintenance(ctx, "token de aplicación: organizaciones que no la aprobaron"), g.App)
+	denied, err := s.q.OAuthDeniedOrgsForApp(rls.Maintenance(ctx, "token de aplicación: organizaciones que no la aprobaron"), g.App) // idioma: no
 	if err != nil {
 		return none, nil, err
 	}
@@ -112,7 +112,7 @@ func (s *Service) reachOf(ctx context.Context, g grantFacts) (authz.TokenScope, 
 // retirada o de alguien suspendido) o no le queda ninguno de esos permisos. Mismas reglas que Authenticate. El ID del alcance es
 // el de la autorización: con él cuentan los recortes de una organización y la autorización por SSO.
 func (s *Service) LiveScope(ctx context.Context, account, grant uuid.UUID, asked []string) (authz.TokenScope, bool, error) {
-	row, err := s.q.GetOAuthLiveGrant(rls.Maintenance(ctx, "unir cuando pase: la autorización con la que se pidió"),
+	row, err := s.q.GetOAuthLiveGrant(rls.Maintenance(ctx, "unir cuando pase: la autorización con la que se pidió"), // idioma: no
 		store.GetOAuthLiveGrantParams{ID: grant, UserID: account})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return authz.TokenScope{}, false, nil

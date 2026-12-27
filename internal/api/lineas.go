@@ -127,7 +127,7 @@ func (a *API) lineHistory(w http.ResponseWriter, r *http.Request, c caller) {
 		return
 	}
 	to = min(to, lines)
-	res, err := histlineas.Walk(r.Context(), a.t.JD, p.JigdProject, histlineas.Point{Tx: info.Tx, Path: path, From: from, To: to})
+	res, err := histlineas.Walk(r.Context(), histlineas.SavedWalk(r.Context(), a.d.Q, a.t.JD, p), p.JigdProject, histlineas.Point{Tx: info.Tx, Path: path, From: from, To: to})
 	if err != nil {
 		if errors.Is(err, r.Context().Err()) {
 			fail(w, http.StatusServiceUnavailable, "unavailable", "Se acabó el tiempo; reintenta con menos líneas.")

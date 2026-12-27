@@ -22,9 +22,11 @@ import (
 	"jighub/internal/authz"
 	"jighub/internal/conv"
 	"jighub/internal/gallery"
+	"jighub/internal/idioma"
 	"jighub/internal/md"
 	"jighub/internal/quota"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/tope"
 	"jighub/internal/web/vistas/vbase"
 	"jighub/internal/web/vistas/vtrabajo"
@@ -32,10 +34,10 @@ import (
 )
 
 func init() {
-	vbase.AuditLabels[audit.WikiPageDelete] = "Borró una página de la wiki"
-	vbase.AuditLabels[audit.WikiPageRestore] = "Restauró una página borrada de la wiki"
-	vbase.AuditLabels[audit.WikiImageDelete] = "Borró una imagen de la wiki"
-	vbase.AuditLabels[audit.WikiSettings] = "Cambió los ajustes de la wiki"
+	issuesImportarAudit(audit.WikiPageDelete, textos.IssuesDWikiAudPagina)
+	issuesImportarAudit(audit.WikiPageRestore, textos.IssuesDWikiAudRestaurada)
+	issuesImportarAudit(audit.WikiImageDelete, textos.IssuesDWikiAudImagen)
+	issuesImportarAudit(audit.WikiSettings, textos.IssuesDWikiAudAjustes)
 }
 
 // wikiBodyLimit deja pasar una página de 256 KiB codificada en un formulario (hasta tres bytes por byte), con su título.
@@ -95,25 +97,25 @@ func wikiWho(u *store.User) wiki.Who {
 func wikiBase(ref vbase.ProjectRef) string { return ref.Base() + "/wiki" }
 
 // wikiProblem traduce un rechazo al código y el texto que se enseñan; ok false: fue un fallo nuestro.
-func wikiProblem(w http.ResponseWriter, err error) (status int, msg string, ok bool) {
+func wikiProblem(ctx context.Context, w http.ResponseWriter, err error) (status int, msg string, ok bool) {
 	var we *wiki.Error
 	var ae *accounts.Error
 	var full *quota.Exceeded
 	switch {
 	case errors.As(err, &we):
-		return we.Status, we.Msg, true
+		return we.Status, we.Mensaje(ctx), true
 	case errors.As(err, &ae):
 		tope.SetRetryAfter(w.Header(), ae.Retry)
-		return accounts.HTTPStatus(err), ae.Msg, true
+		return accounts.HTTPStatus(err), idioma.Mensaje(ctx, ae), true
 	case errors.As(err, &full):
-		return http.StatusPaymentRequired, full.Error(), true
+		return http.StatusPaymentRequired, idioma.Mensaje(ctx, full), true
 	case errors.Is(err, md.ErrUnreadable):
-		return http.StatusUnprocessableEntity, md.ErrUnreadable.Error(), true
+		return http.StatusUnprocessableEntity, idioma.Mensaje(ctx, md.ErrUnreadable), true
 	case errors.Is(err, md.ErrUnavailable):
 		w.Header().Set("Retry-After", "5")
-		return http.StatusServiceUnavailable, md.ErrUnavailable.Error(), true
+		return http.StatusServiceUnavailable, idioma.Mensaje(ctx, md.ErrUnavailable), true
 	}
-	return http.StatusServiceUnavailable, "Falló la base de datos. Vuelve a intentarlo en unos segundos.", false
+	return http.StatusServiceUnavailable, textos.IssuesDWikiBaseFallo.T(ctx), false
 }
 
 func (s *Server) wikiFail(w http.ResponseWriter, r *http.Request, err error) {
@@ -125,11 +127,11 @@ func (s *Server) wikiFail(w http.ResponseWriter, r *http.Request, err error) {
 		s.toLogin(w, r)
 		return
 	}
-	status, msg, ok := wikiProblem(w, err)
+	status, msg, ok := wikiProblem(r.Context(), w, err)
 	if !ok {
 		s.logErr(r, err)
 	}
-	s.fail(w, r, status, "No se puede", msg)
+	s.fail(w, r, status, textos.IssuesDWikiNoSePuede.T(r.Context()), msg)
 }
 
 // wikiRender pinta el texto de una página; create hace que un enlace a la que falta lleve a escribirla.
@@ -145,7 +147,7 @@ func (s *Server) wikiRender(ctx context.Context, ref vbase.ProjectRef, who wiki.
 func (s *Server) wikiPaint(ctx context.Context, ref vbase.ProjectRef, slugs []string, body, prefix string, create bool) string {
 	res := s.conv.NewResolver(ctx, convProject(ref), body)
 	// Si no se pudo formatear, md devuelve el texto tal cual con su aviso: se enseña eso.
-	html, _ := md.RenderRichWith([]byte(body), res, md.RichOptions{Ctx: ctx, IDPrefix: prefix, Wiki: &md.WikiLinks{Base: wikiBase(ref), Slugs: slugs, New: create}})
+	html, _ := md.RenderRichWith([]byte(body), res, md.RichOptions{Ctx: ctx, IDPrefix: prefix, Wiki: &md.WikiLinks{Base: wikiBase(ref), Slugs: slugs, New: create, Missing: textos.IssuesDWikiNoExiste.T(ctx)}})
 	return html
 }
 
@@ -181,7 +183,7 @@ func (s *Server) wikiIndex(w http.ResponseWriter, r *http.Request, ref vbase.Pro
 		return
 	}
 	if u != nil && vm.Access.Why != nil {
-		vm.Why = vm.Access.Why.Error()
+		vm.Why = idioma.Mensaje(ctx, vm.Access.Why)
 	}
 	if u != nil {
 		if vm.SuggestionsOn, err = s.wiki.SuggestionsOn(ctx, ref.Project.ID); err == nil {
@@ -202,6 +204,7 @@ func (s *Server) wikiIndex(w http.ResponseWriter, r *http.Request, ref vbase.Pro
 
 func (s *Server) wikiShow(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	ctx, who, slug := r.Context(), wikiWho(u), r.PathValue("slug")
+	panelOnly := wantsPanel(w, r)
 	access, err := s.wiki.Access(ctx, ref.Project, who)
 	if err != nil {
 		s.wikiFail(w, r, err)
@@ -211,7 +214,7 @@ func (s *Server) wikiShow(w http.ResponseWriter, r *http.Request, ref vbase.Proj
 	switch {
 	case errors.Is(err, wiki.ErrNotFound) && access.Edit && md.WikiSlug(slug) == slug && slug != "":
 		vm := vtrabajo.WikiMissingVM{Base: wikiBase(ref), NewHref: wikiBase(ref) + "/nueva?titulo=" + url.QueryEscape(strings.ReplaceAll(slug, "-", " "))}
-		vm.Page = s.wikiPage(w, r, ref, u, "Página sin escribir", vbase.Crumb{Label: slug})
+		vm.Page = s.wikiPage(w, r, ref, u, textos.IssuesDWikiSinEscribir.T(ctx), vbase.Crumb{Label: slug})
 		s.render(w, r, http.StatusNotFound, vtrabajo.WikiMissingView(vm))
 		return
 	case err != nil:
@@ -232,9 +235,27 @@ func (s *Server) wikiShow(w http.ResponseWriter, r *http.Request, ref vbase.Proj
 	vm.Menu = s.wikiExtraOf(ctx, ref, who, slugs, slug, "wiki-menu-", wikiMenuSlugs)
 	vm.Footer = s.wikiExtraOf(ctx, ref, who, slugs, slug, "wiki-pie-", wikiFooterSlugs)
 	vm.Suggest = !doc.Hidden && s.wikiMaySuggest(ctx, ref, u, access)
-	vm.Page = s.wikiPage(w, r, ref, u, doc.Title, vbase.Crumb{Label: doc.Title})
-	vm.Page.Meta = s.metaWiki(ref, u, doc) // al compartir el enlace (seo_compartir.go)
-	s.render(w, r, http.StatusOK, vtrabajo.WikiShowView(vm))
+	href, title := wikiBase(ref)+"/"+doc.Slug, doc.Title+" · "+ref.Project.Name
+	if panelOnly {
+		vm.Page = vbase.Page{User: u, Proj: &ref}
+		s.render(w, r, http.StatusOK, vtrabajo.WikiPanel(vm, href, title))
+		return
+	}
+	// La página se lee en la portada, en el sitio del README (portada_docs.go).
+	pg, rf, root, readme, err := s.frontOf(ctx, ref, u)
+	if err != nil {
+		s.jigdFail(w, r, err)
+		return
+	}
+	pg.Active, pg.Title, pg.Meta = "wiki", title, s.metaWiki(ref, u, doc) // al compartir el enlace (seo_compartir.go)
+	pg.FlashKind, pg.Flash = s.avisoTake(w, r)
+	vm.Page = pg
+	row, newHref, err := s.docsRow(ctx, ref, u, rf.Tx, root, readme, href)
+	if err != nil {
+		s.jigdFail(w, r, err)
+		return
+	}
+	s.renderDocPage(w, r, ref, u, pg, rf, root, readme, row, newHref, vtrabajo.WikiPanel(vm, href, title))
 }
 
 func (s *Server) wikiByNumber(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
@@ -245,7 +266,7 @@ func (s *Server) wikiByNumber(w http.ResponseWriter, r *http.Request, ref vbase.
 	}
 	slug, err := s.wiki.SlugOf(r.Context(), ref.Project, wikiWho(u), int32(n))
 	if errors.Is(err, wiki.ErrNotFound) {
-		s.avisoSet(w, "info", "Esa página de la wiki se borró.")
+		s.avisoSet(w, "info", textos.IssuesDWikiSeBorro.T(r.Context()))
 		http.Redirect(w, r, wikiBase(ref), http.StatusSeeOther)
 		return
 	}
@@ -261,10 +282,11 @@ func (s *Server) wikiByNumber(w http.ResponseWriter, r *http.Request, ref vbase.
 func (s *Server) wikiEditPage(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User, status int, vm vtrabajo.WikiEditVM) {
 	vm.Base = wikiBase(ref)
 	vm.Action = vm.Base
-	title, crumbs := "Página nueva", []vbase.Crumb{{Label: "Página nueva"}}
+	title := textos.IssuesDWikiPaginaNueva.T(r.Context())
+	crumbs := []vbase.Crumb{{Label: title}}
 	if vm.Slug != "" {
 		vm.Action = vm.Base + "/" + vm.Slug
-		title, crumbs = "Editar "+vm.Title, []vbase.Crumb{{Label: vm.Title, Href: vm.Action}, {Label: "Editar"}}
+		title, crumbs = textos.IssuesDWikiEditarX.T(r.Context(), vm.Title), []vbase.Crumb{{Label: vm.Title, Href: vm.Action}, {Label: textos.ComunEditar.T(r.Context())}}
 	}
 	vm.Page = s.wikiPage(w, r, ref, u, title, crumbs...)
 	s.render(w, r, status, vtrabajo.WikiEditView(vm))
@@ -324,10 +346,10 @@ func (s *Server) wikiForm(w http.ResponseWriter, r *http.Request) bool {
 	if err := r.ParseForm(); err != nil {
 		var big *http.MaxBytesError
 		if errors.As(err, &big) {
-			s.fail(w, r, http.StatusRequestEntityTooLarge, "Es demasiado grande para enviarlo", "Vuelve atrás y divide la página en varias.")
+			s.fail(w, r, http.StatusRequestEntityTooLarge, textos.IssuesDWikiGrandisima.T(r.Context()), textos.IssuesDWikiDivide.T(r.Context()))
 			return false
 		}
-		s.fail(w, r, http.StatusBadRequest, "No entendimos ese formulario", "Recarga la página e inténtalo otra vez.")
+		s.fail(w, r, http.StatusBadRequest, textos.IssuesDDiscFormMal.T(r.Context()), textos.IssuesDDiscRecarga.T(r.Context()))
 		return false
 	}
 	return true
@@ -364,7 +386,7 @@ func (s *Server) wikiPreview(w http.ResponseWriter, r *http.Request, ref vbase.P
 		return
 	}
 	if len(vm.Body) > wiki.MaxBody || !utf8.ValidString(vm.Body) {
-		vm.Problem = wiki.ErrTooLong.Msg
+		vm.Problem = wiki.ErrTooLong.Mensaje(ctx)
 		s.wikiEditPage(w, r, ref, u, http.StatusUnprocessableEntity, vm)
 		return
 	}
@@ -377,7 +399,7 @@ func (s *Server) wikiPreview(w http.ResponseWriter, r *http.Request, ref vbase.P
 
 // wikiRefused devuelve el formulario con lo escrito y el porqué.
 func (s *Server) wikiRefused(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User, err error, vm vtrabajo.WikiEditVM) {
-	status, msg, ok := wikiProblem(w, err)
+	status, msg, ok := wikiProblem(r.Context(), w, err)
 	if !ok {
 		s.logErr(r, err)
 	}
@@ -394,8 +416,6 @@ func (s *Server) wikiSigned(r *http.Request) (wiki.Who, bool) {
 	return wikiWho(&now), true
 }
 
-const wikiSessionGone = "Tu sesión se cerró. No se guardó nada: entra en otra pestaña y vuelve a enviar este formulario."
-
 func (s *Server) wikiCreate(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	if !s.wikiForm(w, r) {
 		return
@@ -408,7 +428,7 @@ func (s *Server) wikiCreate(w http.ResponseWriter, r *http.Request, ref vbase.Pr
 	}
 	who, ok := s.wikiSigned(r)
 	if !ok {
-		vm.Problem = wikiSessionGone
+		vm.Problem = textos.IssuesDWikiSesionCerrada.T(r.Context())
 		s.wikiEditPage(w, r, ref, u, http.StatusUnauthorized, vm)
 		return
 	}
@@ -421,7 +441,7 @@ func (s *Server) wikiCreate(w http.ResponseWriter, r *http.Request, ref vbase.Pr
 		s.wikiRefused(w, r, ref, u, err, vm)
 		return
 	}
-	s.avisoSet(w, "ok", "Página creada.")
+	s.avisoSet(w, "ok", textos.IssuesDWikiCreada.T(r.Context()))
 	http.Redirect(w, r, wikiBase(ref)+"/"+slug, http.StatusSeeOther)
 }
 
@@ -442,7 +462,7 @@ func (s *Server) wikiSave(w http.ResponseWriter, r *http.Request, ref vbase.Proj
 	}
 	who, ok := s.wikiSigned(r)
 	if !ok {
-		vm.Problem = wikiSessionGone
+		vm.Problem = textos.IssuesDWikiSesionCerrada.T(r.Context())
 		s.wikiEditPage(w, r, ref, u, http.StatusUnauthorized, vm)
 		return
 	}
@@ -463,9 +483,9 @@ func (s *Server) wikiSave(w http.ResponseWriter, r *http.Request, ref vbase.Proj
 		s.wikiRefused(w, r, ref, u, err, vm)
 		return
 	}
-	msg := "Página guardada."
+	msg := textos.IssuesDWikiGuardada.T(ctx)
 	if to != slug {
-		msg = "Página guardada con dirección nueva; la anterior sigue llevando aquí. En «Qué enlaza aquí» puedes actualizar los enlaces de otras páginas."
+		msg = textos.IssuesDWikiGuardadaNueva.T(ctx)
 	}
 	s.avisoSet(w, "ok", msg)
 	http.Redirect(w, r, wikiBase(ref)+"/"+to, http.StatusSeeOther)
@@ -486,7 +506,7 @@ func (s *Server) wikiConflict(w http.ResponseWriter, r *http.Request, ref vbase.
 	}
 	if errors.Is(err, wiki.ErrNotFound) {
 		vm.Slug, vm.PageID, vm.Rev = "", uuid.Nil, 0 // se borró u ocultó: el formulario queda para crearla de nuevo, con lo escrito
-		vm.Problem = "La página se borró u ocultó mientras la editabas. No se guardó nada; tu texto sigue aquí."
+		vm.Problem = textos.IssuesDWikiBorradaMientras.T(ctx)
 		s.wikiEditPage(w, r, ref, u, http.StatusConflict, vm)
 		return
 	}
@@ -494,9 +514,9 @@ func (s *Server) wikiConflict(w http.ResponseWriter, r *http.Request, ref vbase.
 		s.wikiRefused(w, r, ref, u, err, vm)
 		return
 	}
-	_, msg, _ := wikiProblem(w, cause)
+	_, msg, _ := wikiProblem(ctx, w, cause)
 	if doc.Slug != vm.Slug {
-		msg = "Otra persona cambió el nombre de esta página mientras la editabas. No se guardó nada."
+		msg = textos.IssuesDWikiRenombrada.T(ctx)
 	}
 	vm.Slug, vm.Problem, vm.Theirs = doc.Slug, msg, &doc
 	// Sin esto, «guardar encima» devolvería el nombre viejo y desharía el que puso la otra persona sin decirlo.
@@ -522,7 +542,7 @@ func (s *Server) wikiDelete(w http.ResponseWriter, r *http.Request, ref vbase.Pr
 		return
 	}
 	if r.PostFormValue("confirmo") != "si" {
-		s.avisoSet(w, "aviso", "Marca la casilla para borrar la página.")
+		s.avisoSet(w, "aviso", textos.IssuesDWikiMarcaBorrar.T(r.Context()))
 		http.Redirect(w, r, wikiBase(ref)+"/"+slug+"/editar", http.StatusSeeOther)
 		return
 	}
@@ -535,7 +555,7 @@ func (s *Server) wikiDelete(w http.ResponseWriter, r *http.Request, ref vbase.Pr
 		s.wikiFail(w, r, err)
 		return
 	}
-	s.avisoSet(w, "ok", "Página borrada. Se puede restaurar desde «Borradas», en la wiki.")
+	s.avisoSet(w, "ok", textos.IssuesDWikiBorrada.T(r.Context()))
 	http.Redirect(w, r, wikiBase(ref), http.StatusSeeOther)
 }
 
@@ -555,7 +575,7 @@ func (s *Server) wikiHistory(w http.ResponseWriter, r *http.Request, ref vbase.P
 		return
 	}
 	vm := vtrabajo.WikiHistoryVM{Base: wikiBase(ref), Doc: doc, Versions: versions, Next: next, Access: access, LoggedIn: u != nil}
-	vm.Page = s.wikiPage(w, r, ref, u, "Historia de "+doc.Title, vbase.Crumb{Label: doc.Title, Href: vm.Base + "/" + doc.Slug}, vbase.Crumb{Label: "Historia"})
+	vm.Page = s.wikiPage(w, r, ref, u, textos.IssuesDWikiHistoriaDe.T(ctx, doc.Title), vbase.Crumb{Label: doc.Title, Href: vm.Base + "/" + doc.Slug}, vbase.Crumb{Label: textos.IssuesDWikiHistoria.T(ctx)})
 	s.render(w, r, http.StatusOK, vtrabajo.WikiHistoryView(vm))
 }
 
@@ -583,8 +603,8 @@ func (s *Server) wikiVersion(w http.ResponseWriter, r *http.Request, ref vbase.P
 			return
 		}
 	}
-	vm.Page = s.wikiPage(w, r, ref, u, "Versión de "+doc.Title, vbase.Crumb{Label: doc.Title, Href: vm.Base + "/" + doc.Slug},
-		vbase.Crumb{Label: "Historia", Href: vm.Base + "/" + doc.Slug + "/historia"}, vbase.Crumb{Label: "Versión"})
+	vm.Page = s.wikiPage(w, r, ref, u, textos.IssuesDWikiVersionDe.T(ctx, doc.Title), vbase.Crumb{Label: doc.Title, Href: vm.Base + "/" + doc.Slug},
+		vbase.Crumb{Label: textos.IssuesDWikiHistoria.T(ctx), Href: vm.Base + "/" + doc.Slug + "/historia"}, vbase.Crumb{Label: textos.IssuesDWikiVersion.T(ctx)})
 	s.render(w, r, http.StatusOK, vtrabajo.WikiVersionView(vm))
 }
 
@@ -618,8 +638,8 @@ func (s *Server) wikiCompare(w http.ResponseWriter, r *http.Request, ref vbase.P
 	if !vm.Missing {
 		vm.Lines, vm.Added, vm.Removed, _ = diffOf(ctx, c.From.Body, c.To.Body)
 	}
-	vm.Page = s.wikiPage(w, r, ref, u, "Comparar versiones de "+doc.Title, vbase.Crumb{Label: doc.Title, Href: vm.Base + "/" + doc.Slug},
-		vbase.Crumb{Label: "Historia", Href: vm.Base + "/" + doc.Slug + "/historia"}, vbase.Crumb{Label: "Comparar"})
+	vm.Page = s.wikiPage(w, r, ref, u, textos.IssuesDWikiCompararDe.T(ctx, doc.Title), vbase.Crumb{Label: doc.Title, Href: vm.Base + "/" + doc.Slug},
+		vbase.Crumb{Label: textos.IssuesDWikiHistoria.T(ctx), Href: vm.Base + "/" + doc.Slug + "/historia"}, vbase.Crumb{Label: textos.IssuesDWikiComparar.T(ctx)})
 	s.render(w, r, http.StatusOK, vtrabajo.WikiCompareView(vm))
 }
 
@@ -641,7 +661,7 @@ func (s *Server) wikiRestore(w http.ResponseWriter, r *http.Request, ref vbase.P
 		s.wikiFail(w, r, err)
 		return
 	}
-	s.avisoSet(w, "ok", "Se guardó una versión nueva con ese texto.")
+	s.avisoSet(w, "ok", textos.IssuesDWikiVersionNueva.T(r.Context()))
 	http.Redirect(w, r, wikiBase(ref)+"/"+slug, http.StatusSeeOther)
 }
 
@@ -660,7 +680,7 @@ func (s *Server) wikiSettings(w http.ResponseWriter, r *http.Request, ref vbase.
 		s.wikiFail(w, r, err)
 		return
 	}
-	s.avisoSet(w, "ok", "Guardado.")
+	s.avisoSet(w, "ok", textos.IssuesDWikiGuardado.T(r.Context()))
 	http.Redirect(w, r, wikiBase(ref), http.StatusSeeOther)
 }
 
@@ -688,7 +708,7 @@ func (s *Server) wikiImages(w http.ResponseWriter, r *http.Request, ref vbase.Pr
 		vm.Images = append(vm.Images, vtrabajo.WikiImageRow{Image: i, Src: vm.Base + "/" + wiki.ImagePath(i.ID),
 			Snippet: i.Markdown(), Delete: !ref.Project.ArchivedAt.Valid && (mine && access.Edit || access.Moderator), Hide: s.canModerate(ctx, u, ref), Report: !mine})
 	}
-	vm.Page = s.wikiPage(w, r, ref, u, "Imágenes de la wiki", vbase.Crumb{Label: "Imágenes"})
+	vm.Page = s.wikiPage(w, r, ref, u, textos.IssuesDWikiImagenesWiki.T(ctx), vbase.Crumb{Label: textos.IssuesDWikiImagenes.T(ctx)})
 	s.render(w, r, http.StatusOK, vtrabajo.WikiImagesView(vm))
 }
 
@@ -716,22 +736,22 @@ func (s *Server) wikiImageUpload(w http.ResponseWriter, r *http.Request, ref vba
 	if err := r.ParseMultipartForm(64 << 10); err != nil {
 		var big *http.MaxBytesError
 		if errors.As(err, &big) {
-			refuse(gallery.ErrTooBig.Error())
+			refuse(idioma.Mensaje(ctx, gallery.ErrTooBig))
 			return
 		}
-		refuse("No entendimos ese formulario. Recarga la página e inténtalo otra vez.")
+		refuse(textos.IssuesDDiscFormMalEntero.T(ctx))
 		return
 	}
 	defer func() { _ = r.MultipartForm.RemoveAll() }()
 	f, head, err := r.FormFile("imagen")
 	if err != nil {
-		refuse(gallery.ErrEmpty.Error())
+		refuse(idioma.Mensaje(ctx, gallery.ErrEmpty))
 		return
 	}
 	defer f.Close()
 	data, err := io.ReadAll(io.LimitReader(f, gallery.MaxUploadBytes+1))
 	if err != nil {
-		refuse(gallery.ErrBroken.Error())
+		refuse(idioma.Mensaje(ctx, gallery.ErrBroken))
 		return
 	}
 	pic, err := gallery.PreparePicture(ctx, data)
@@ -749,14 +769,14 @@ func (s *Server) wikiImageUpload(w http.ResponseWriter, r *http.Request, ref vba
 		name = name[:i]
 	}
 	if _, err := s.wiki.AddImage(ctx, ref.Project, who, name, pic); err != nil {
-		status, msg, ok := wikiProblem(w, err)
+		status, msg, ok := wikiProblem(r.Context(), w, err)
 		if !ok {
 			s.logErr(r, err)
 		}
-		s.fail(w, r, status, "No se guardó la imagen", msg)
+		s.fail(w, r, status, textos.IssuesDWikiImagenNo.T(ctx), msg)
 		return
 	}
-	s.finish(w, r, to, nil, "Imagen subida. Copia su línea en la página donde la quieras.")
+	s.finish(w, r, to, nil, textos.IssuesDWikiImagenSubida.T(ctx))
 }
 
 func (s *Server) wikiImage(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {

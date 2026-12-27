@@ -12,6 +12,7 @@ import (
 	"jighub/internal/codesearch"
 	"jighub/internal/store"
 	"jighub/internal/symbols"
+	"jighub/internal/textos"
 	"jighub/internal/tope"
 	"jighub/internal/usos"
 	"jighub/internal/web/ui"
@@ -31,9 +32,9 @@ func (s *Server) globalSymbols(w http.ResponseWriter, r *http.Request, u store.U
 		vm.Kind = k
 	}
 	for _, k := range symbols.Kinds {
-		vm.Kinds = append(vm.Kinds, vcodigo.SymKindOption{Value: k, Label: symKindLabel(k), Selected: k == vm.Kind})
+		vm.Kinds = append(vm.Kinds, vcodigo.SymKindOption{Value: k, Label: symKindLabelIn(ctx, k), Selected: k == vm.Kind})
 	}
-	vm.Page = s.liteUser(w, r, &u, "inicio", "Buscar definiciones", vbase.Crumb{Label: "Buscar", Href: "/buscar"}, vbase.Crumb{Label: "Definiciones"})
+	vm.Page = s.liteUser(w, r, &u, "inicio", textos.CodigoBuscaFindDefs.T(ctx), vbase.Crumb{Label: textos.CodigoBuscaSearch.T(ctx), Href: "/buscar"}, vbase.Crumb{Label: textos.CodigoBuscaDefinitions.T(ctx)})
 	if vm.Q == "" {
 		s.render(w, r, http.StatusOK, vcodigo.GlobalSymbolsPage(vm))
 		return
@@ -47,17 +48,17 @@ func (s *Server) globalSymbols(w http.ResponseWriter, r *http.Request, u store.U
 	tope.Heavy.Yield(ctx, searchPageMemory)
 	switch {
 	case errors.Is(err, usos.ErrSymbolText):
-		vm.Err = "Escribe de 2 a 100 letras del nombre."
+		vm.Err = textos.CodigoBuscaTypeLetters.T(ctx)
 	case errors.Is(err, codesearch.ErrBusy):
-		vm.Err = "Hay demasiadas búsquedas a la vez. Espera unos segundos y vuelve a intentarlo."
+		vm.Err = textos.CodigoBuscaBusyHead.T(ctx) + " " + textos.CodigoBuscaWaitRetry.T(ctx)
 	case errors.Is(err, codesearch.ErrQuota):
-		vm.Err = "Has gastado mucho tiempo de búsqueda. Espera un minuto."
+		vm.Err = textos.CodigoBuscaSpentHead.T(ctx) + " " + textos.CodigoBuscaWaitMinute.T(ctx)
 	case err != nil:
 		s.jigdFail(w, r, err)
 		return
 	default:
 		s.indexPendingSymbols(ctx, res.Index)
-		vm = globalSymbolsResult(vm, res, after)
+		vm = globalSymbolsResult(ctx, vm, res, after)
 	}
 	s.render(w, r, http.StatusOK, vcodigo.GlobalSymbolsPage(vm))
 }
@@ -69,36 +70,34 @@ func (s *Server) indexPendingSymbols(ctx context.Context, pending []usos.Pending
 }
 
 // globalSymbolsResult pasa lo hallado a lo que se pinta.
-func globalSymbolsResult(vm vcodigo.GlobalSymbolsVM, res usos.SymbolsFound, after string) vcodigo.GlobalSymbolsVM {
+func globalSymbolsResult(ctx context.Context, vm vcodigo.GlobalSymbolsVM, res usos.SymbolsFound, after string) vcodigo.GlobalSymbolsVM {
 	vm.Done = true
 	for _, h := range res.Hits {
 		base := "/" + url.PathEscape(h.Org) + "/" + url.PathEscape(h.Slug)
 		vm.Found = append(vm.Found, vcodigo.GlobalSymbolRow{Project: ui.FullName(h.Org, h.Slug), ProjectHref: base,
 			Href: vbase.CodeLinks{Base: base, Tx: h.Tx}.PermaFile(h.Def.Path) + "#L" + strconv.Itoa(h.Def.Line),
-			Path: h.Def.Path, Line: h.Def.Line, Kind: h.Def.Kind, KindLabel: symKindLabel(h.Def.Kind), Name: h.Def.Name,
+			Path: h.Def.Path, Line: h.Def.Line, Kind: h.Def.Kind, KindLabel: symKindLabelIn(ctx, h.Def.Kind), Name: h.Def.Name,
 			Scope: h.Def.Scope, Sig: h.Def.Sig})
 	}
 	for _, x := range res.Unsearched {
 		vm.Skipped = append(vm.Skipped, vbase.GlobalCodeSkipVM{Name: ui.FullName(x.Org, x.Slug),
-			SearchURL: "/" + url.PathEscape(x.Org) + "/" + url.PathEscape(x.Slug) + "/simbolos?q=" + url.QueryEscape(vm.Q), Why: x.Why})
+			SearchURL: "/" + url.PathEscape(x.Org) + "/" + url.PathEscape(x.Slug) + "/simbolos?q=" + url.QueryEscape(vm.Q), Why: x.WhyIn(ctx)})
 	}
 	// «No está» solo se afirma si se miró todo.
 	complete := res.Next == "" && res.Stopped == "" && len(res.Unsearched) == 0
 	switch {
-	case len(vm.Found) == 1:
-		vm.Headline = "1 definición."
-	case len(vm.Found) > 1:
-		vm.Headline = strconv.Itoa(len(vm.Found)) + " definiciones."
+	case len(vm.Found) > 0:
+		vm.Headline = textos.CodigoBuscaNDefinitions.T(ctx, len(vm.Found))
 	case complete:
-		vm.Headline = "Ninguna definición coincide."
+		vm.Headline = textos.CodigoBuscaNoDefinitionMatches.T(ctx)
 	default:
-		vm.Headline = "Nada en lo que se miró; no se miró todo."
+		vm.Headline = textos.CodigoBuscaNothingChecked.T(ctx)
 	}
 	if res.More {
-		vm.Notes = append(vm.Notes, "Algún proyecto tenía más: búscalas dentro de él.")
+		vm.Notes = append(vm.Notes, textos.CodigoBuscaSomeHadMore.T(ctx))
 	}
 	if res.Stopped != "" {
-		vm.Notes = append(vm.Notes, "No se llegó a todos los proyectos de esta tanda.")
+		vm.Notes = append(vm.Notes, textos.CodigoBuscaNotAllBatch.T(ctx))
 	}
 	base := url.Values{"q": {vm.Q}}
 	if vm.Prefix {

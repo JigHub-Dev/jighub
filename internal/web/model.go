@@ -52,10 +52,16 @@ func (s *Server) loadStatus(ctx context.Context, p store.Project) (vbase.Status,
 					st.Held++
 				}
 				if h.StillRed {
-					if st.Red == nil {
-						st.Red = map[uint64]bool{}
+					st.MarkRed(h.Tx)
+				}
+			}
+			// Con la reversión automática apagada, o si el culpable no se puede deshacer, jig no retiene ni revierte nada: abre un
+			// incidente. Sus sospechosos están en rojo, como en la API, salvo los que el verde ya cubre.
+			if in := jigd.ParseIncident(v.Incident); in != nil {
+				for _, tx := range in.Suspects {
+					if tx > st.Green {
+						st.MarkRed(tx)
 					}
-					st.Red[h.Tx] = true
 				}
 			}
 			st.VerifyMode = v.Mode
@@ -153,7 +159,7 @@ func (s *Server) loadTrunkOnly(ctx context.Context, p store.Project, st vbase.St
 		rec := indexRecord(r.Tx, r.Kind, r.OfTx, r.DeclaredAt)
 		row := vbase.TrunkRow{
 			Tx: rec.Tx, Agent: r.Agent, Motive: r.Motive, Task: r.Task, Files: int(r.Files), At: r.LandedAt.Time,
-			State: st.StateOf(rec), IsTip: rec.Tx == st.Tip, IsGreen: rec.Tx == st.Green,
+			State: st.StateOfCtx(ctx, rec), IsTip: rec.Tx == st.Tip, IsGreen: rec.Tx == st.Green,
 		}
 		if r.Model != nil {
 			row.Model = *r.Model
@@ -202,7 +208,7 @@ func (s *Server) loadChange(ctx context.Context, p store.Project, st vbase.Statu
 		delete(st.Reverts, tx)
 		st.Restored = map[uint64]bool{tx: true}
 	}
-	c := vbase.Change{Show: show, State: st.StateOf(show.Record), Files: files, Tip: st.Tip, LinksOut: show.LinkSet.Out, LinksIn: show.LinkSet.In}
+	c := vbase.Change{Show: show, State: st.StateOfCtx(ctx, show.Record), Files: files, Tip: st.Tip, LinksOut: show.LinkSet.Out, LinksIn: show.LinkSet.In}
 	c.LinksOut, c.LinksIn = slices.Clone(c.LinksOut), slices.Clone(c.LinksIn) // lo de jig está en la caché
 	c.LinksIn = sinLoteRepetido(c.LinksOut, c.LinksIn)
 	link := func(l *jigd.Link) *string { return &l.Motive }

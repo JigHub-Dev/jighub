@@ -1,11 +1,13 @@
 package vrevision
 
 import (
+	"context"
+	"jighub/internal/idioma"
 	"jighub/internal/panorama"
 	"jighub/internal/presupuesto"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
-	"strconv"
 	"strings"
 )
 
@@ -17,14 +19,11 @@ type OrgSwarmVM struct {
 }
 
 // orgSwarmCount dice «1 cosa» o «N cosas»; nada si es cero.
-func orgSwarmCount(n int, one, many string) string {
-	switch n {
-	case 0:
+func orgSwarmCount(ctx context.Context, n int, p idioma.Plural) string {
+	if n == 0 {
 		return ""
-	case 1:
-		return "1 " + one
 	}
-	return strconv.Itoa(n) + " " + many
+	return p.T(ctx, n)
 }
 
 func orgSwarmJoin(parts ...string) string {
@@ -37,21 +36,21 @@ func orgSwarmJoin(parts ...string) string {
 	return strings.Join(out, " · ")
 }
 
-func orgSwarmSummary(r panorama.Report) string {
-	out := "No hay proyectos tuyos en esta organización."
+func orgSwarmSummary(ctx context.Context, r panorama.Report) string {
+	out := textos.RevisionUnionOrgSinProyectos.T(ctx)
 	if n := len(r.Projects); n > 0 {
 		need := r.Attention()
 		switch {
 		case need == 0:
-			out = "Nada pide atención en " + orgSwarmCount(n, "proyecto", "proyectos") + "."
+			out = textos.RevisionUnionOrgNada.T(ctx, n)
 		case need == 1:
-			out = "1 de " + strconv.Itoa(n) + " proyectos pide atención; va arriba."
+			out = textos.RevisionUnionOrgUnoPide.T(ctx, idioma.Numero(ctx, n))
 		default:
-			out = strconv.Itoa(need) + " de " + strconv.Itoa(n) + " proyectos piden atención; van arriba."
+			out = textos.RevisionUnionOrgVariosPiden.T(ctx, idioma.Numero(ctx, need), idioma.Numero(ctx, n))
 		}
 	}
 	if r.Others > 0 {
-		out += " De " + orgSwarmCount(r.Others, "proyecto que ves y no es tuyo", "proyectos que ves y no son tuyos") + " no sale nada: el enjambre es de sus miembros."
+		out += " " + textos.RevisionUnionOrgAjenos.T(ctx, r.Others)
 	}
 	return out
 }
@@ -67,77 +66,78 @@ func orgSwarmTrunkKind(p panorama.Project) string {
 	return "neutro"
 }
 
-func orgSwarmTrunkText(p panorama.Project) string {
+func orgSwarmTrunkText(ctx context.Context, p panorama.Project) string {
 	switch p.Trunk {
 	case panorama.Red:
-		return "Tronco en rojo"
+		return textos.RevisionUnionTroncoRojo.T(ctx)
 	case panorama.Green:
-		return "Verde"
+		return textos.RevisionUnionTroncoVerde.T(ctx)
 	case panorama.Unverified:
-		return "Sin verificar"
+		return textos.RevisionUnionSinVerificar.T(ctx)
 	}
-	return "Sin datos recientes"
+	return textos.RevisionUnionSinDatosRec.T(ctx)
 }
 
 // orgSwarmOwner dice quién tiene el incidente abierto.
-func orgSwarmOwner(p panorama.Project) string {
+func orgSwarmOwner(ctx context.Context, p panorama.Project) string {
 	switch {
 	case p.Owner == "":
-		return "Incidente sin nadie que lo lleve"
+		return textos.RevisionUnionIncidenteSolo.T(ctx)
 	case p.OwnerQuiet:
-		return "Incidente de " + p.Owner + ", sin señales: se puede relevar"
+		return textos.RevisionUnionIncidenteCallado.T(ctx, p.Owner)
 	}
-	return "Incidente en manos de " + p.Owner
+	return textos.RevisionUnionIncidenteDe.T(ctx, p.Owner)
 }
 
 // orgSwarmWaiting es lo que espera a una persona; vacío si nada.
-func orgSwarmWaiting(p panorama.Project) string {
-	questions := orgSwarmCount(p.Questions, "pregunta", "preguntas")
+func orgSwarmWaiting(ctx context.Context, p panorama.Project) string {
+	questions := orgSwarmCount(ctx, p.Questions, textos.RevisionUnionPreguntas)
 	if p.Blocked > 0 {
-		questions += " (" + orgSwarmCount(p.Blocked, "con el agente parado", "con agentes parados") + ")"
+		questions += " (" + orgSwarmCount(ctx, p.Blocked, textos.RevisionUnionConAgenteParado) + ")"
 	}
 	out := orgSwarmJoin(questions,
-		orgSwarmCount(p.Approvals, "aprobación", "aprobaciones"),
-		orgSwarmCount(p.Held, "cambio en rojo retenido", "cambios en rojo retenidos"),
-		orgSwarmCount(p.Deployments, "despliegue por aprobar", "despliegues por aprobar"),
-		orgSwarmCount(p.Budgets, "presupuesto agotado", "presupuestos agotados"),
-		orgSwarmCount(p.Scripts, "tarea por aprobar", "tareas por aprobar"),
-		orgSwarmCount(p.Posts, "aportación retenida", "aportaciones retenidas"),
-		orgSwarmCount(p.Exhausted, "tarea de la cola sin intentos", "tareas de la cola sin intentos"),
-		orgSwarmCount(p.Changed, "tarea de la cola por volver a poner", "tareas de la cola por volver a poner"))
+		orgSwarmCount(ctx, p.Approvals, textos.RevisionUnionAprobacionesN),
+		orgSwarmCount(ctx, p.Held, textos.RevisionUnionRetenidos),
+		orgSwarmCount(ctx, p.Deployments, textos.RevisionUnionDespliegues),
+		orgSwarmCount(ctx, p.Budgets, textos.RevisionUnionPresupuestosN),
+		orgSwarmCount(ctx, p.Scripts, textos.RevisionUnionTareasAprobar),
+		orgSwarmCount(ctx, p.Posts, textos.RevisionUnionAportaciones),
+		orgSwarmCount(ctx, p.Exhausted, textos.RevisionUnionColaSinIntentos),
+		orgSwarmCount(ctx, p.Changed, textos.RevisionUnionColaReponer))
 	if out == "" {
 		return ""
 	}
-	return "Espera a una persona: " + out
+	return textos.RevisionUnionEsperaPersona.T(ctx, out)
 }
 
 // orgSwarmWorking es lo que está en marcha: agentes, atascos, cola y gasto declarado.
-func orgSwarmWorking(p panorama.Project) string {
+func orgSwarmWorking(ctx context.Context, p panorama.Project) string {
 	var said, halted, queue, paused, spend string
 	if p.SaysStuck > 0 {
-		said = "dicen estar atascados: " + strings.Join(p.StuckAgents, ", ")
+		said = textos.RevisionUnionDicenAtascados.T(ctx, strings.Join(p.StuckAgents, ", "))
 		if p.SaysStuck > len(p.StuckAgents) {
-			said += " y " + strconv.Itoa(p.SaysStuck-len(p.StuckAgents)) + " más"
+			said = textos.RevisionUnionYMas.T(ctx, said, idioma.Numero(ctx, p.SaysStuck-len(p.StuckAgents)))
 		}
 	}
 	if p.Halted {
-		halted = "enjambre parado"
+		halted = textos.RevisionUnionEnjambreParado.T(ctx)
 	}
 	if p.Taken+p.Free > 0 {
-		queue = "cola: " + vbase.Plural(p.Taken, "tomada", "tomadas") + ", " + strconv.Itoa(p.Free) + " esperando"
+		queue = textos.RevisionUnionColaEstado.T(ctx, textos.RevisionUnionTomadas.T(ctx, p.Taken), idioma.Numero(ctx, p.Free))
 	}
 	if p.Paused {
-		paused = "reparto pausado"
+		paused = textos.RevisionUnionRepartoPausado.T(ctx)
 	}
 	if p.TokensWeek > 0 {
-		spend = "gasto declarado: " + presupuesto.Count(p.TokensToday) + " tokens hoy, " + presupuesto.Count(p.TokensWeek) + " en 7 días"
+		spend = textos.RevisionUnionGastoOrg.T(ctx, textos.RevisionUnionCifra(ctx, p.TokensToday, presupuesto.Count(p.TokensToday)),
+			textos.RevisionUnionCifra(ctx, p.TokensWeek, presupuesto.Count(p.TokensWeek)))
 	}
 	out := orgSwarmJoin(halted,
-		orgSwarmCount(p.Agents, "agente trabajando", "agentes trabajando"),
-		orgSwarmCount(p.Idle, "parado o sin latido", "parados o sin latido"),
+		orgSwarmCount(ctx, p.Agents, textos.RevisionUnionAgentesTrab),
+		orgSwarmCount(ctx, p.Idle, textos.RevisionUnionSinLatido),
 		said, queue, paused, spend)
 	if out == "" {
-		return "Sin actividad"
+		return textos.RevisionUnionSinActividad.T(ctx)
 	}
 	return out
 }

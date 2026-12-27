@@ -2,6 +2,7 @@ package vrevision
 
 import (
 	"jighub/internal/issues"
+	"jighub/internal/textos"
 	"jighub/internal/web/ui"
 	"jighub/internal/web/vistas/vbase"
 )
@@ -21,18 +22,17 @@ templ QueueLimitsView(vm QueueLimitsVM) {
 		<div class="pagina">
 			<header class="pagina-cab">
 				<div>
-					<h1>Ajustes de { vm.PS.Ref.Project.Name }</h1>
-					<p>Tu rol aquí: { vm.PS.MyRole.Label() }.</p>
+					<h1>{ textos.RevisionCompararColaAjustesDe.T(ctx, vm.PS.Ref.Project.Name) }</h1>
+					<p>{ textos.RevisionCompararColaTuRol.T(ctx, vm.PS.MyRole.Label()) }</p>
 				</div>
 			</header>
 			@vbase.ProjSettingsTabs(vm.PS)
 			<section class="seccion" aria-labelledby="co-t">
-				<h2 id="co-t">Cola de agentes</h2>
+				<h2 id="co-t">{ textos.RevisionCompararColaDeAgentes.T(ctx) }</h2>
 				<p class="mut">
-					Cuánto dura lo que un agente toma de la <a href={ templ.SafeURL(vm.PS.Ref.Base() + "/issues/cola") }>cola</a> y cuánto cabe.
-					Lo ya tomado conserva su plazo hasta que se renueve, y bajar un tope no le quita a nadie lo que tiene.
+					{ textos.RevisionCompararColaAjustesAntes.T(ctx) } <a href={ templ.SafeURL(vm.PS.Ref.Base() + "/issues/cola") }>{ textos.RevisionCompararColaAjustesEnlace.T(ctx) }</a> { textos.RevisionCompararColaAjustesDespues.T(ctx) }
 				</p>
-				<p><a href={ templ.SafeURL(vm.PS.Ref.Base() + "/ajustes/copiar-enjambre") }>Copiar los ajustes del enjambre de otro proyecto</a></p>
+				<p><a href={ templ.SafeURL(vm.PS.Ref.Base() + "/ajustes/copiar-enjambre") }>{ textos.RevisionCompararColaCopiarAjustes.T(ctx) }</a></p>
 				if vm.Alert != "" {
 					<p class="prop-alerta" role="alert">@ui.Icon("triangle-alert")<span>{ vm.Alert }</span></p>
 				}
@@ -41,45 +41,43 @@ templ QueueLimitsView(vm QueueLimitsVM) {
 						<div class="campo">
 							<label for={ "co-" + f.Name }>{ f.Label }</label>
 							<input class="entrada" id={ "co-" + f.Name } type="number" name={ f.Name } min="1" max={ vbase.Nstr(f.Max) } step="1" value={ f.Value } aria-describedby={ "co-" + f.Name + "-ayuda" }/>
-							<p class="campo-ayuda" id={ "co-" + f.Name + "-ayuda" }>De 1 a { vbase.Nstr(f.Max) }. De fábrica, { vbase.Nstr(f.Default) }.</p>
+							<p class="campo-ayuda" id={ "co-" + f.Name + "-ayuda" }>{ textos.RevisionCompararColaRango.T(ctx, vbase.Nstr(f.Max), vbase.Nstr(f.Default)) }</p>
 						</div>
 					}
 					<div class="campo">
-						<label for="co-choque">Cuando solo queda lo que comparte carpetas con alguien</label>
+						<label for="co-choque">{ textos.RevisionCompararColaCuandoSoloComparte.T(ctx) }</label>
 						<select class="entrada" id="co-choque" name="choque" aria-describedby="co-choque-ayuda">
-							<option value="avisar" selected?={ !vm.WaitOnClash }>Repartirlo diciendo quién está</option>
-							<option value="esperar" selected?={ vm.WaitOnClash }>Esperar a que se libere</option>
+							<option value="avisar" selected?={ !vm.WaitOnClash }>{ textos.RevisionCompararColaRepartirDiciendo.T(ctx) }</option>
+							<option value="esperar" selected?={ vm.WaitOnClash }>{ textos.RevisionCompararColaEsperarLibre.T(ctx) }</option>
 						</select>
-						<p class="campo-ayuda" id="co-choque-ayuda">Cuenta lo tomado de la cola, los cambios sin entrar que diga jig y los avisos de intención. Mientras haya otra cosa, esa sale antes. Por esto nada espera más que el plazo.</p>
+						<p class="campo-ayuda" id="co-choque-ayuda">{ textos.RevisionCompararColaChoqueExplica.T(ctx) }</p>
 					</div>
 					<div class="form-acciones">
-						@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Guardar", Type: "submit"})
+						@ui.Button(ui.ButtonProps{Variant: "primario", Label: textos.ComunGuardar.T(ctx), Type: "submit"})
 					</div>
 				</form>
 			</section>
 			<section class="seccion" aria-labelledby="cc-t">
-				<h2 id="cc-t">Cortacircuitos</h2>
+				<h2 id="cc-t">{ textos.RevisionCompararColaCortacircuitos.T(ctx) }</h2>
 				<p class="mut">
-					Si a un agente le revierten varios cambios en poco tiempo, por pruebas en rojo o a mano de una persona, la cola deja de
-					darle tareas nuevas y avisa a quien responde por él y a quien mantiene. No se le quita lo que tiene. Lo vuelve a habilitar
-					una persona desde la página de la cola.
+					{ textos.RevisionCompararColaCortaExplica.T(ctx) }
 					if !vm.Breaker.On() {
-						<b>Está apagado.</b>
+						<b>{ textos.RevisionCompararColaApagado.T(ctx) }</b>
 					}
 				</p>
 				<form class="form form-ancho" method="post" action={ templ.SafeURL(vm.PS.Ref.Base() + "/ajustes/cola/cortacircuitos") } hx-boost="false" novalidate>
 					<div class="campo">
-						<label for="cc-revertidos">Cambios revertidos que lo hacen saltar</label>
+						<label for="cc-revertidos">{ textos.RevisionCompararColaRevertidosSaltar.T(ctx) }</label>
 						<input class="entrada" id="cc-revertidos" type="number" name="revertidos" min="0" max="50" step="1" value={ breakerValue(vm.Breaker.Reverts) } aria-describedby="cc-revertidos-ayuda"/>
-						<p class="campo-ayuda" id="cc-revertidos-ayuda">De 1 a 50; vacío o 0 lo apaga y vuelve a habilitar a todos. Sugerido: { vbase.Nstr(issues.BreakerSuggestedReverts) }.</p>
+						<p class="campo-ayuda" id="cc-revertidos-ayuda">{ textos.RevisionCompararColaRevertidosAyuda.T(ctx, vbase.Nstr(issues.BreakerSuggestedReverts)) }</p>
 					</div>
 					<div class="campo">
-						<label for="cc-horas">En cuántas horas</label>
+						<label for="cc-horas">{ textos.RevisionCompararColaEnCuantasHoras.T(ctx) }</label>
 						<input class="entrada" id="cc-horas" type="number" name="horas" min="1" max="168" step="1" value={ breakerValue(vm.Breaker.Hours) } aria-describedby="cc-horas-ayuda"/>
-						<p class="campo-ayuda" id="cc-horas-ayuda">De 1 a 168. Sugerido: { vbase.Nstr(issues.BreakerSuggestedHours) }, lo que dura una noche.</p>
+						<p class="campo-ayuda" id="cc-horas-ayuda">{ textos.RevisionCompararColaHorasAyuda.T(ctx, vbase.Nstr(issues.BreakerSuggestedHours)) }</p>
 					</div>
 					<div class="form-acciones">
-						@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Guardar el cortacircuitos", Type: "submit"})
+						@ui.Button(ui.ButtonProps{Variant: "secundario", Label: textos.RevisionCompararColaGuardarCorta.T(ctx), Type: "submit"})
 					</div>
 				</form>
 			</section>

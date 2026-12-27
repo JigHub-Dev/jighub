@@ -4,14 +4,15 @@ package conv
 // línea, anclados a la línea donde empieza la celda; el número de la celda viaja en su contexto, sin cambiar el esquema.
 
 import (
-	"errors"
 	"strconv"
 
 	"jighub/internal/celdas"
+	"jighub/internal/idioma"
+	"jighub/internal/textos"
 )
 
 // ErrBadCell es pedir un comentario sobre una celda o una fila que no se puede anclar.
-var ErrBadCell = errors.New("esa celda o fila no está en esa versión de un archivo de este cambio (se dan path, side y cell, sin line ni start)")
+var ErrBadCell = idioma.NuevoError(textos.IssuesDConvCelda)
 
 // CellAnchor ancla un comentario a la celda o la fila n de data, que es la versión del lado side de path.
 func CellAnchor(tx uint64, path, side string, data []byte, n int) (*Anchor, error) {

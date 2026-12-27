@@ -8,13 +8,14 @@ import (
 	"context"
 	"errors"
 	"slices"
-	"strconv"
 	"strings"
 	"unicode"
 
 	"jighub/internal/histlineas"
+	"jighub/internal/idioma"
 	"jighub/internal/jigd"
 	"jighub/internal/symbols"
+	"jighub/internal/textos"
 )
 
 // Source es lo que se le pregunta a jig para seguir código.
@@ -33,11 +34,11 @@ const (
 )
 
 var (
-	ErrSpec      = errors.New("di qué función o qué líneas: un nombre, o un tramo como 10-30 (hasta 1000 líneas)")
-	ErrNotThere  = errors.New("no encuentro eso en ese archivo: revisa la ruta, el nombre o las líneas")
-	ErrAmbiguous = errors.New("hay varias definiciones con ese nombre: escríbelo como Tipo.nombre o di también la línea")
-	ErrAnalyze   = errors.New("no puedo analizar las funciones de ese archivo: sigue unas líneas")
-	ErrUsers     = errors.New("decir quién lo usa solo vale para una función o un tipo, no para unas líneas")
+	ErrSpec      = idioma.NuevoError(textos.EnjambreAgentesRutaDeque)
+	ErrNotThere  = idioma.NuevoError(textos.EnjambreAgentesRutaNoEsta)
+	ErrAmbiguous = idioma.NuevoError(textos.EnjambreAgentesRutaAmbigua)
+	ErrAnalyze   = idioma.NuevoError(textos.EnjambreAgentesRutaSinAnalisis)
+	ErrUsers     = idioma.NuevoError(textos.EnjambreAgentesRutaUsos)
 )
 
 // CodeSpec es lo que alguien pide seguir: una función o un tipo (Symbol, «nombre» o «Tipo.nombre») o unas líneas. Con Symbol,
@@ -381,8 +382,13 @@ func stepLines(ctx context.Context, src Source, project string, tx uint64, at ma
 	return mark{Path: path, From: nfrom, To: nto}, fateChanged, nil
 }
 
-// What nombra lo seguido: «Tipo.nombre» o las líneas.
+// What nombra lo seguido: «Tipo.nombre» o las líneas, en español.
 func what(symbol, scope string, from, to int) string {
+	return whatIn(idioma.Con(context.Background(), "es"), symbol, scope, from, to)
+}
+
+// whatIn es what en el idioma de ctx.
+func whatIn(ctx context.Context, symbol, scope string, from, to int) string {
 	if symbol != "" {
 		if scope != "" {
 			symbol = scope + "." + symbol
@@ -390,7 +396,7 @@ func what(symbol, scope string, from, to int) string {
 		return "«" + symbol + "»"
 	}
 	if from == to {
-		return "la línea " + strconv.Itoa(from)
+		return textos.EnjambreAgentesRutaLaLinea.T(ctx, from)
 	}
-	return "las líneas " + strconv.Itoa(from) + "-" + strconv.Itoa(to)
+	return textos.EnjambreAgentesRutaLasLineas.T(ctx, from, to)
 }

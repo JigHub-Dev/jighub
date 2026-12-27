@@ -19,7 +19,7 @@ import (
 func (s *Server) forkHooks() community.ForkHooks {
 	return community.ForkHooks{
 		Explain: func(ctx context.Context, org, viewer uuid.UUID, need int64) string {
-			return s.space.Explain(ctx, org, viewer, need)
+			return s.space.ExplainIn(ctx, org, viewer, need)
 		},
 		Confirm: func(ctx context.Context, jigdProject string) { s.accounts.ConfirmClosed(ctx, jigdProject) },
 	}
@@ -36,12 +36,12 @@ func (s *Server) wireForks() {
 			var full *quota.Exceeded
 			if !errors.As(err, &full) {
 				slog.ErrorContext(ctx, "traer: no se pudo comprobar el espacio", "error", err)
-				return nil, proposals.Refuse("No se pudo comprobar el espacio. Inténtalo de nuevo en un momento.")
+				return nil, proposals.Refuse("No se pudo comprobar el espacio. Inténtalo de nuevo en un momento.") // idioma: no (API)
 			}
-			msg := "No entró: " + full.Error() + "."
+			msg := "No entró: " + full.Error() // idioma: no (API)
 			if !full.Installation {
-				if why := s.space.Explain(ctx, org, by.ID, int64(full.Add)<<20); why != "" {
-					msg += " " + why
+				if why := s.space.ExplainIn(ctx, org, by.ID, int64(full.Add)<<20); why != "" {
+					msg = "No entró: " + why // idioma: no (API); ya dice qué ocupa: no se repite
 				}
 			}
 			return nil, proposals.Refuse(msg)

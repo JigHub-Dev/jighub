@@ -17,6 +17,7 @@ import (
 	"jighub/internal/notify"
 	"jighub/internal/panorama"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 	"jighub/internal/web/vistas/vrevision"
 )
@@ -37,11 +38,11 @@ func (s *Server) orgSwarmPage(w http.ResponseWriter, r *http.Request, u store.Us
 	rep, err := panorama.Load(ctx, s.pool, s.authz, swarmReportActor(r, u), org, time.Now())
 	if err != nil {
 		slog.ErrorContext(ctx, "enjambre de la organización", "organizacion", org.ID, "error", err)
-		s.fail(w, r, http.StatusServiceUnavailable, "No pudimos armar el enjambre", "Falló la lectura de la base de datos. Vuelve a cargar en unos segundos.")
+		s.fail(w, r, http.StatusServiceUnavailable, textos.RevisionUnionNoArmamos.T(ctx), textos.RevisionUnionFalloLectura.T(ctx))
 		return
 	}
 	vm := vrevision.OrgSwarmVM{Org: org, R: rep,
-		Page: s.pageFor(w, r, u, "Enjambre de "+org.Name, "", vbase.Crumb{Label: org.Name, Href: "/" + org.Slug}, vbase.Crumb{Label: "Enjambre"})}
+		Page: s.pageFor(w, r, u, textos.RevisionUnionEnjambreDe.T(ctx, org.Name), "", vbase.Crumb{Label: org.Name, Href: "/" + org.Slug}, vbase.Crumb{Label: textos.BarraEnjambre.T(ctx)})}
 	w.Header().Set("Cache-Control", "no-store")
 	s.render(w, r, http.StatusOK, vrevision.OrgSwarmView(vm))
 }

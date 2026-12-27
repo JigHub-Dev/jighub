@@ -1,8 +1,11 @@
 package vcomunidad
 
 import (
+	"context"
 	"regexp"
 	"strings"
+
+	"jighub/internal/textos"
 )
 
 // helpPart es el trozo de una página que va desde un encabezado hasta el siguiente. El primero, sin ancla ni nivel, es la
@@ -126,9 +129,9 @@ func (h HelpHit) Href() string {
 }
 
 // Where dice en qué grupo está un resultado y, si lleva a un apartado, a cuál.
-func (h HelpHit) Where() string {
+func (h HelpHit) Where(ctx context.Context) string {
 	if h.Section == "" {
-		return h.Page.Group
+		return helpGroupName(ctx, h.Page.Group)
 	}
-	return h.Page.Group + " · apartado «" + h.Section + "»"
+	return helpGroupName(ctx, h.Page.Group) + textos.ComunidadPortalAyudaApartado.T(ctx, h.Section)
 }

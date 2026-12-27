@@ -1,11 +1,12 @@
 package vadmin
 
 import (
+	"context"
+	"jighub/internal/textos"
 	"jighub/internal/trafico"
 	"jighub/internal/web/vistas/vbase"
 	"net/url"
 	"slices"
-	"strconv"
 	"strings"
 )
 
@@ -28,11 +29,9 @@ func (vm TrafficVM) pageHref(name string) string {
 	return (&url.URL{Path: vm.Proj.Base() + strings.TrimSuffix(name, "/")}).EscapedPath()
 }
 
-func pageLabel(name string) string {
+func pageLabel(ctx context.Context, name string) string {
 	if name == "/" {
-		return "/ (portada)"
+		return textos.OrgHTraficoPortada.T(ctx)
 	}
 	return name
 }
-
-func trafficNumber(n int64) string { return strconv.FormatInt(n, 10) }

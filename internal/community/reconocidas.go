@@ -17,8 +17,10 @@ import (
 
 	"jighub/internal/authz"
 	"jighub/internal/campoerr"
+	"jighub/internal/idioma"
 	"jighub/internal/notify"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // Las clases de ayuda que se anotan a mano.
@@ -43,28 +45,40 @@ var CreditKinds = []string{CreditAnswering, CreditReviewing, CreditDocumenting, 
 
 var (
 	// ErrNoCreditAccount: no hay una cuenta con ese nombre que quien pide pueda ver.
-	ErrNoCreditAccount = userError("no hay una cuenta con ese nombre")
+	ErrNoCreditAccount = userError{textos.ComunidadDominioSinCuentaNombre}
 	// ErrNoCredit: no hay nada anotado sobre lo que actuar.
-	ErrNoCredit = userError("no hay nada anotado con eso")
+	ErrNoCredit = userError{textos.ComunidadDominioSinAnotacion}
 	// ErrCreditNotYours: quitar lo de otra persona es de quien mantiene; volver a ponerse, solo de la propia cuenta.
-	ErrCreditNotYours = userError("eso solo lo hace la propia cuenta o quien mantiene el proyecto")
+	ErrCreditNotYours = userError{textos.ComunidadDominioSoloCuentaOMantenedor}
 	// ErrCreditDeclined: la cuenta se quitó.
-	ErrCreditDeclined = userError("esa cuenta se quitó de los reconocimientos de este proyecto: solo ella puede volver a ponerse")
+	ErrCreditDeclined = userError{textos.ComunidadDominioCuentaSeQuito}
 )
 
+var creditNames = map[string]idioma.Texto{
+	CreditAnswering: textos.ComunidadDominioAyudaResponder, CreditReviewing: textos.ComunidadDominioAyudaRevisar,
+	CreditDocumenting: textos.ComunidadDominioAyudaDocumentar, CreditTesting: textos.ComunidadDominioAyudaProbar,
+	CreditTranslating: textos.ComunidadDominioAyudaTraducir, CreditDesigning: textos.ComunidadDominioAyudaDisenar,
+}
+
 // CreditName es la clase dicha a una persona.
-func CreditName(kind string) string {
-	if kind == CreditDesigning {
-		return "diseñar"
+func CreditName(kind string) string { return CreditNameIn(enEspanol, kind) }
+
+// CreditNameIn es CreditName en el idioma de ctx.
+func CreditNameIn(ctx context.Context, kind string) string {
+	if t, ok := creditNames[kind]; ok {
+		return t.T(ctx)
 	}
 	return kind
 }
 
 // CreditNames junta las clases con comas.
-func CreditNames(kinds []string) string {
+func CreditNames(kinds []string) string { return CreditNamesIn(enEspanol, kinds) }
+
+// CreditNamesIn es CreditNames en el idioma de ctx.
+func CreditNamesIn(ctx context.Context, kinds []string) string {
 	out := make([]string, len(kinds))
 	for i, k := range kinds {
-		out[i] = CreditName(k)
+		out[i] = CreditNameIn(ctx, k)
 	}
 	return strings.Join(out, ", ")
 }
@@ -72,7 +86,7 @@ func CreditNames(kinds []string) string {
 // CreditKind lee una clase escrita por una persona.
 func CreditKind(raw string) (string, bool) {
 	k := strings.ToLower(strings.TrimSpace(raw))
-	if k == "diseñar" {
+	if k == "diseñar" { // idioma: no
 		k = CreditDesigning
 	}
 	return k, slices.Contains(CreditKinds, k)
@@ -108,7 +122,7 @@ func (s *Service) AddCredit(ctx context.Context, actor authz.Actor, p store.Proj
 	var none store.User
 	kind, ok := CreditKind(kind)
 	if !ok {
-		return none, campoerr.Con(userError("la ayuda es responder, revisar, documentar, probar, traducir o disenar"), campoerr.Dato{Field: "kind", Allowed: CreditKinds})
+		return none, campoerr.Con(userError{textos.ComunidadDominioTiposAyuda}, campoerr.Dato{Field: "kind", Allowed: CreditKinds})
 	}
 	who, err := s.creditAccount(ctx, handle)
 	if err != nil {
@@ -129,7 +143,7 @@ func (s *Service) AddCredit(ctx context.Context, actor authz.Actor, p store.Proj
 		return none, err
 	}
 	if blocked {
-		return none, userError("no puedes anotar a esa cuenta en este proyecto")
+		return none, userError{textos.ComunidadDominioNoAnotarCuenta}
 	}
 	var declined bool
 	var total int
@@ -141,7 +155,7 @@ func (s *Service) AddCredit(ctx context.Context, actor authz.Actor, p store.Proj
 	case declined:
 		return none, ErrCreditDeclined
 	case total >= MaxCredits:
-		return none, userError("el proyecto ya tiene demasiadas ayudas anotadas: quita alguna")
+		return none, userError{textos.ComunidadDominioDemasiadasAyudas}
 	}
 	tag, err := s.pool.Exec(ctx, `INSERT INTO help_credits (project_id, user_id, kind, recorded_by) VALUES ($1, $2, $3, $4) ON CONFLICT DO NOTHING`,
 		p.ID, who.ID, kind, actor.ID)
@@ -149,7 +163,7 @@ func (s *Service) AddCredit(ctx context.Context, actor authz.Actor, p store.Proj
 		return none, err
 	}
 	if tag.RowsAffected() == 0 {
-		return none, userError("eso ya estaba anotado")
+		return none, userError{textos.ComunidadDominioYaAnotado}
 	}
 	s.tellCredited(ctx, actor, p, who, kind)
 	return who, nil
@@ -290,8 +304,12 @@ func (s *Service) tellCredited(ctx context.Context, actor authz.Actor, p store.P
 		name := org.Slug + "/" + p.Slug
 		pid := p.ID
 		subject, href := "reconocimiento @"+who.Handle, "/"+name+"/comunidad/gente"
-		title := name + ": anotaron la ayuda de @" + who.Handle + " (" + CreditName(kind) + ")"
-		body := "Sale en «Quién contribuye» y en el perfil. En esa página puedes quitarte."
+		lang := ctx // el aviso va en el idioma de quien lo recibe
+		if u, err := s.q.GetUser(ctx, to); err == nil {
+			lang = idioma.Con(ctx, u.Language)
+		}
+		title := textos.ComunidadDominioAvisoReconocimiento.T(lang, name, who.Handle, CreditNameIn(lang, kind))
+		body := textos.ComunidadDominioAvisoReconocimientoCuerpo.T(lang)
 		_, err = s.q.BumpRecentNotification(ctx, store.BumpRecentNotificationParams{UserID: to, ProjectID: &pid, Kind: string(notify.KindCredit),
 			Subject: subject, Title: title, Body: body, Href: href, Detail: []byte("{}")})
 		if errors.Is(err, pgx.ErrNoRows) {

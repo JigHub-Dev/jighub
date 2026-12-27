@@ -14,8 +14,10 @@ import (
 
 	"jighub/internal/authz"
 	"jighub/internal/automations"
+	"jighub/internal/idioma"
 	"jighub/internal/issues"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 )
 
@@ -95,14 +97,14 @@ func (s *Server) recurringFill(ctx context.Context, vm *vbase.RecurringVM, actor
 }
 
 func (s *Server) recurringRender(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User, status int, form vbase.RecurringForm, problem string) {
-	base, c, ok := s.settingsBase(w, r, ref, u, "automatizaciones", "Issues que se repiten")
+	base, c, ok := s.settingsBase(w, r, ref, u, "repetidos", textos.IssuesIRepTitulo.T(r.Context()))
 	if !ok {
 		return
 	}
 	vm := vbase.RecurringVM{PS: base, Base: ref.Base() + "/ajustes/issues-repetidos", Form: form, Error: problem}
 	if err := s.recurringFill(r.Context(), &vm, c.Actor, ref); err != nil {
 		s.logErr(r, err)
-		s.fail(w, r, http.StatusInternalServerError, "No se pudieron leer los issues que se repiten", "Es un fallo nuestro; inténtalo de nuevo.")
+		s.fail(w, r, http.StatusInternalServerError, textos.IssuesIRepNoLeer.T(r.Context()), textos.IssuesIFalloNuestro.T(r.Context()))
 		return
 	}
 	s.render(w, r, status, vbase.RecurringSettingsPage(vm))
@@ -118,17 +120,17 @@ func (s *Server) recurringCreate(w http.ResponseWriter, r *http.Request, ref vba
 		return
 	}
 	if err := r.ParseForm(); err != nil {
-		s.fail(w, r, http.StatusBadRequest, "No entendimos ese formulario", "Recarga la página e inténtalo otra vez.")
+		s.fail(w, r, http.StatusBadRequest, textos.IssuesIRepFormulario.T(r.Context()), textos.IssuesIRepRecarga.T(r.Context()))
 		return
 	}
 	f := recurringPosted(r.PostForm)
 	_, err := s.automations.CreateRecurring(automations.WithIP(r.Context(), c.IP), c.Actor, convProject(ref), f.Input())
 	// Lo que no vale vuelve con lo escrito: un texto largo no se pierde por un día mal puesto.
 	if err != nil && automations.UserError(err) {
-		s.recurringRender(w, r, ref, &u, http.StatusUnprocessableEntity, f, vbase.Capitalize(err.Error())+".")
+		s.recurringRender(w, r, ref, &u, http.StatusUnprocessableEntity, f, vbase.Capitalize(idioma.Mensaje(r.Context(), err))+".")
 		return
 	}
-	s.finish(w, r, ref.Base()+"/ajustes/issues-repetidos", automationErr(err), "Guardado: jighub creará el issue en la próxima fecha.")
+	s.finish(w, r, ref.Base()+"/ajustes/issues-repetidos", automationErr(err), textos.IssuesIRepGuardado.T(r.Context()))
 }
 
 func recurringPosted(v url.Values) vbase.RecurringForm {
@@ -169,17 +171,17 @@ func (s *Server) recurringEdit(w http.ResponseWriter, r *http.Request, ref vbase
 	}
 	// Como al crear: el texto de una repetición no cabe en el tope de los formularios de botones.
 	if err := r.ParseForm(); err != nil {
-		s.fail(w, r, http.StatusBadRequest, "No entendimos ese formulario", "Recarga la página e inténtalo otra vez.")
+		s.fail(w, r, http.StatusBadRequest, textos.IssuesIRepFormulario.T(r.Context()), textos.IssuesIRepRecarga.T(r.Context()))
 		return
 	}
 	f := recurringPosted(r.PostForm)
 	f.ID = id.String()
 	_, err = s.automations.EditRecurring(automations.WithIP(r.Context(), c.IP), c.Actor, convProject(ref), id, f.Apply)
 	if err != nil && automations.UserError(err) {
-		s.recurringRender(w, r, ref, &u, http.StatusUnprocessableEntity, f, vbase.Capitalize(err.Error())+".")
+		s.recurringRender(w, r, ref, &u, http.StatusUnprocessableEntity, f, vbase.Capitalize(idioma.Mensaje(r.Context(), err))+".")
 		return
 	}
-	s.finish(w, r, ref.Base()+"/ajustes/issues-repetidos", automationErr(err), "Cambiado. Queda a tu nombre.")
+	s.finish(w, r, ref.Base()+"/ajustes/issues-repetidos", automationErr(err), textos.IssuesIRepCambiado.T(r.Context()))
 }
 
 func (s *Server) recurringAction(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u store.User) {
@@ -198,24 +200,24 @@ func (s *Server) recurringAction(w http.ResponseWriter, r *http.Request, ref vba
 	switch r.PathValue("accion") {
 	case "pausar":
 		if changed, err = s.automations.SetRecurringEnabled(ctx, c.Actor, cp, id, false); changed {
-			msg = "Pausado."
+			msg = textos.IssuesIRepYaPausado.T(r.Context())
 		} else {
-			msg = "Ya estaba apagado."
+			msg = textos.IssuesIRepYaApagado.T(r.Context())
 		}
 	case "encender":
 		if changed, err = s.automations.SetRecurringEnabled(ctx, c.Actor, cp, id, true); changed {
-			msg = "Encendido a tu nombre."
+			msg = textos.IssuesIRepEncendido.T(r.Context())
 		} else {
-			msg = "Ya estaba encendido: no ha cambiado nada."
+			msg = textos.IssuesIRepYaEncendido.T(r.Context())
 		}
 	case "saltar":
-		msg = "Desde ahora no abre otro mientras el anterior siga abierto."
+		msg = textos.IssuesIRepDesdeSaltar.T(r.Context())
 		_, err = s.automations.SetRecurringSkipIfOpen(ctx, c.Actor, cp, id, true)
 	case "abrir-siempre":
-		msg = "Desde ahora abre uno en cada fecha."
+		msg = textos.IssuesIRepDesdeSiempre.T(r.Context())
 		_, err = s.automations.SetRecurringSkipIfOpen(ctx, c.Actor, cp, id, false)
 	case "borrar":
-		err, msg = s.automations.DeleteRecurring(ctx, c.Actor, cp, id), "Borrado. Los issues que creó se quedan."
+		err, msg = s.automations.DeleteRecurring(ctx, c.Actor, cp, id), textos.IssuesIRepBorrado.T(r.Context())
 	default:
 		s.notFound(w, r)
 		return

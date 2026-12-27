@@ -1,6 +1,7 @@
 // Encabezado fijo: al desplazarse por un archivo, la primera fila de la caja enseña la línea que abre la función o el tipo de lo
 // que se está leyendo. Dónde empiezan viene del servidor (data-ambitos, de los símbolos ya indexados); dónde acaban sale del
-// sangrado, como al plegar. Va encima del código, sin moverlo. codigo.js lo importa; al cargarlo en node no toca el documento.
+// sangrado, como al plegar. Va encima del código, sin moverlo. shell.js lo descarga donde hay símbolos; al cargarlo en node no toca el documento.
+import { tx } from './idioma.js'
 import { lee, sangrias, SIGUE } from './plegado.js'
 
 const CAJA = '.codigo[data-ambitos]'
@@ -47,7 +48,7 @@ const datos = (caja) => {
   let d = hechas.get(caja)
   if (d) return d
   const filas = [...caja.querySelectorAll('.f')]
-  const leidas = filas.map((f) => lee(f.querySelector(':scope > .l')))
+  const leidas = filas.map((f) => lee(f.querySelector(':scope>.l') || f))
   const niveles = sangrias(leidas)
   const textos = leidas.map((l) => l.texto)
   const primera = +filas[0]?.id.slice(1)
@@ -76,7 +77,7 @@ const crea = (caja) => {
   cab.className = 'cab-fija'
   const b = document.createElement('button')
   b.type = 'button'
-  b.title = 'Ir al inicio'
+  b.title = tx('Go to the start', 'Ir al inicio')
   b.append(document.createElement('b'), document.createElement('span'))
   cab.append(b)
   caja.prepend(cab)
@@ -84,7 +85,7 @@ const crea = (caja) => {
 }
 
 const pinta = (caja) => {
-  let cab = caja.querySelector(':scope > .cab-fija')
+  let cab = caja.querySelector(':scope>.cab-fija')
   const borde = caja.getBoundingClientRect()
   const d = datos(caja)
   const vista = caja.scrollTop > 0 ? primeraVisible(caja, borde.top + ALTO + 1) : null
@@ -95,8 +96,8 @@ const pinta = (caja) => {
   }
   cab ||= crea(caja)
   cab.hidden = false
-  const fila = d.filas[i]
-  const l = fila.querySelector(':scope > .l')
+  const fila = document.getElementById('L' + (d.primera + i)) // un tramo recién pintado trae filas nuevas
+  const l = fila.querySelector(':scope>.l') || fila
   const [boton] = cab.children
   const [numero, texto] = boton.children
   const n = fila.id.slice(1)
@@ -111,10 +112,11 @@ const pinta = (caja) => {
       s.append(...a.childNodes)
       a.replaceWith(s)
     }
-    boton.setAttribute('aria-label', `Dentro de ${l.textContent.trim()}, línea ${n}. Ir a su inicio`)
+    const dentro = l.textContent.trim()
+    boton.setAttribute('aria-label', tx(`Inside ${dentro}, line ${n}. Go to its start`, `Dentro de ${dentro}, línea ${n}. Ir a su inicio`))
   }
   // El número y el texto, en las mismas columnas que las filas (con o sin autoría).
-  numero.style.width = `${vista.querySelector(':scope > .n').getBoundingClientRect().right - borde.left}px`
+  numero.style.width = `${caja.querySelector('.f>.n').getBoundingClientRect().right - borde.left}px`
   texto.style.padding = `0 16px 0 ${getComputedStyle(l).paddingLeft}`
   texto.scrollLeft = caja.scrollLeft
 }
@@ -135,6 +137,9 @@ if (typeof document !== 'undefined') {
     },
     { capture: true, passive: true },
   )
+  // Llega después de la página: quien abrió con #L ya está desplazado.
+  const ya = document.querySelector(CAJA)
+  if (ya) pinta(ya)
   document.addEventListener('click', (e) => {
     const cab = e.target.closest?.('.cab-fija')
     if (!cab) return
@@ -142,6 +147,6 @@ if (typeof document !== 'undefined') {
     const fila = document.getElementById('L' + cab.dataset.linea)
     if (!fila) return
     caja.scrollTop += fila.getBoundingClientRect().top - caja.getBoundingClientRect().top - ALTO
-    fila.querySelector(':scope > .n')?.focus({ preventScroll: true })
+    fila.querySelector(':scope>.n')?.focus({ preventScroll: true })
   })
 }

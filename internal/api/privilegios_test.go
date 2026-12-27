@@ -30,13 +30,6 @@ func TestAPIPrivilegiosDeLosMiembros(t *testing.T) {
 	if code, got, _, _ := f.get("/api/v1/orgs/acme/what-can-i-do", raw); code != 200 || !strings.Contains(fmt.Sprint(got), "org_policy") {
 		t.Errorf("qué puedo: %d %v", code, got)
 	}
-	// Crear proyectos le sale negado, pero los tableros los cambia con el mismo permiso: tiene que decirlo.
-	if _, got, _, _ := f.get("/api/v1/orgs/acme/what-can-i-do", raw); !strings.Contains(fmt.Sprint(got), "Cambiar los tableros de la organización") {
-		t.Errorf("tableros: %v", got)
-	}
-	if _, got, _, _ := f.get("/api/v1/orgs/acme/what-can-i-do", f.token(t, f.beto, f.beto, authz.OrgRead)); strings.Contains(fmt.Sprint(got), "Cambiar los tableros") {
-		t.Errorf("sin el permiso en el token: %v", got)
-	}
 	if err := f.q.UpsertOrgMember(ctx, store.UpsertOrgMemberParams{OrgID: f.org.ID, UserID: f.bot.ID, Role: "contributor"}); err != nil {
 		t.Fatal(err)
 	}

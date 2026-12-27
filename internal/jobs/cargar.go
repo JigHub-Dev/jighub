@@ -8,6 +8,9 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/riverqueue/river"
 	"github.com/riverqueue/river/rivertype"
+
+	"jighub/internal/idioma"
+	"jighub/internal/textos"
 )
 
 // Las importaciones del archivo de issues (internal/issueload) van en la cola de las exportaciones y comparten sus turnos.
@@ -65,7 +68,7 @@ func (w *loadIssuesWorker) Work(ctx context.Context, job *river.Job[LoadIssuesAr
 	err := w.l.Run(ctx, job.Args.ImportID)
 	if err != nil && job.Attempt >= job.MaxAttempts {
 		// El plazo pudo vencer: anotar el fallo no depende de él.
-		w.l.Fail(context.WithoutCancel(ctx), job.Args.ImportID, "No se pudo importar el archivo y no entró nada. Súbelo otra vez; si se repite, avisa a quien administra la instalación.")
+		w.l.Fail(context.WithoutCancel(ctx), job.Args.ImportID, textos.ProyectoBaseBCargaFallo.T(textos.ProyectoBaseBEnEspanol))
 	}
 	return err
 }
@@ -94,4 +97,15 @@ func WithIssueLoads(l IssueLoader) Option { return func(o *options) { o.loads = 
 func EnqueueIssueLoad(ctx context.Context, rc *river.Client[pgx.Tx], id uuid.UUID, phase string) error {
 	_, err := rc.Insert(ctx, LoadIssuesArgs{ImportID: id, Phase: phase}, nil)
 	return err
+}
+
+// Dicho dice en el idioma de ctx un motivo que un trabajo dejó guardado; otra cosa sale igual.
+func Dicho(ctx context.Context, stored string) string {
+	for _, t := range []idioma.Texto{textos.ProyectoBaseBCargaFallo, textos.ProyectoBaseBCopiaSinMotivo, textos.ProyectoBaseBCopiaOcupado,
+		textos.ProyectoBaseBTrabajoFallo, textos.ProyectoBaseBSinEntrega} {
+		if stored == t.En(idioma.ES) {
+			return t.T(ctx)
+		}
+	}
+	return stored
 }

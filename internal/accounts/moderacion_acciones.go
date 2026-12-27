@@ -17,6 +17,7 @@ import (
 	"jighub/internal/authz"
 	"jighub/internal/rls"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // Acciones de la cola de moderación de la instalación: ocultar un proyecto o retirar sus textos (moderacion_textos_proyecto.go), vaciar los datos públicos de un perfil, y retirar
@@ -24,7 +25,7 @@ import (
 // nada: lo que había queda en moderation_actions, con quién y por qué, y deshacer lo devuelve. Mientras la acción siga vigente,
 // el proyecto no se puede volver a abrir (setVisibility) y el perfil no se vuelve a llenar (disparadores de la base).
 
-var errModerationHidden = conflict("Quien administra la instalación ocultó este proyecto. Escríbele para pedir que lo revise.")
+var errModerationHidden error = errFijo(KindConflict, textos.OrgDModHidden)
 
 // ModerationAction es una acción vigente.
 type ModerationAction struct {
@@ -41,7 +42,7 @@ type moderationSaved struct {
 }
 
 func moderationCtx(ctx context.Context) context.Context {
-	return rls.Maintenance(ctx, "moderación de la instalación: actúa sobre proyectos y cuentas de cualquier organización, por id")
+	return rls.Maintenance(ctx, "moderación de la instalación: actúa sobre proyectos y cuentas de cualquier organización, por id") // idioma: no
 }
 
 func (s *Service) moderationReason(ctx context.Context, c Caller, reason string) (string, error) {
@@ -49,7 +50,7 @@ func (s *Service) moderationReason(ctx context.Context, c Caller, reason string)
 		return "", err
 	}
 	if reason = strings.TrimSpace(reason); reason == "" || utf8.RuneCountInString(reason) > maxSuspensionReason {
-		return "", invalid("Escribe el motivo, hasta %d caracteres.", maxSuspensionReason)
+		return "", errCon1(KindInvalid, textos.OrgDModReason, maxSuspensionReason)
 	}
 	return reason, nil
 }
@@ -88,7 +89,7 @@ func (s *Service) HideProject(ctx context.Context, c Caller, p store.Project, re
 			return err
 		}
 		if p.Visibility == authz.VisPrivate {
-			return conflict("Ese proyecto ya está oculto.")
+			return errFijo(KindConflict, textos.OrgDAlreadyHidden)
 		}
 		// Quedó apuntado pero no se llegó a cerrar (jig sin responder): se termina ahora, con lo guardado la primera vez.
 	}
@@ -113,7 +114,7 @@ func (s *Service) BlankProfile(ctx context.Context, c Caller, handle, reason str
 		return u, err
 	}
 	if u.IsInstanceAdmin {
-		return u, invalid("No se vacía el perfil de quien administra la instalación.")
+		return u, errFijo(KindInvalid, textos.OrgDNoBlankAdmin)
 	}
 	all := moderationCtx(ctx)
 	tx, err := s.pool.Begin(all)
@@ -138,7 +139,7 @@ func (s *Service) BlankProfile(ctx context.Context, c Caller, handle, reason str
 		FROM users u WHERE u.id = $1`, u.ID, reason, c.Actor.ID)
 	if err != nil {
 		if isUnique(err) {
-			return u, conflict("Ese perfil ya está vaciado.")
+			return u, errFijo(KindConflict, textos.OrgDAlreadyBlank)
 		}
 		return u, err
 	}
@@ -173,7 +174,7 @@ func (s *Service) BlankOrgDesign(ctx context.Context, c Caller, slug, reason str
 	slug = strings.ToLower(strings.Trim(strings.TrimSpace(slug), "/"))
 	org, err := s.q.GetOrgBySlug(all, slug)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return org, notFound("No hay ninguna organización con el nombre «%s».", slug)
+		return org, errCon1(KindNotFound, textos.OrgDNoOrgNamed, slug)
 	}
 	if err != nil {
 		return org, err
@@ -191,7 +192,7 @@ func (s *Service) BlankOrgDesign(ctx context.Context, c Caller, slug, reason str
 		FROM organizations o WHERE o.id = $1`, org.ID, reason, c.Actor.ID)
 	if err != nil {
 		if isUnique(err) {
-			return org, conflict("El diseño de esa organización ya está retirado.")
+			return org, errFijo(KindConflict, textos.OrgDDesignRemoved)
 		}
 		return org, err
 	}
@@ -227,7 +228,7 @@ func (s *Service) UndoModeration(ctx context.Context, c Caller, id uuid.UUID) er
 	err = tx.QueryRow(all, `UPDATE moderation_actions SET undone_at = now(), undone_by = $2 WHERE id = $1 AND undone_at IS NULL
 		RETURNING project_id, user_id, organization_id, saved`, id, c.Actor.ID).Scan(&project, &user, &organization, &raw)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return conflict("Esa acción ya estaba deshecha.")
+		return errFijo(KindConflict, textos.OrgDAlreadyUndone)
 	}
 	if err != nil {
 		return err
@@ -319,7 +320,7 @@ func (s *Service) UndoModeration(ctx context.Context, c Caller, id uuid.UUID) er
 		}
 		if _, err := s.restore(ctx, c, p, was); err != nil {
 			if i == 0 {
-				return invalid("Se quitó la ocultación, pero el proyecto sigue en privado: %v", err)
+				return errVisto(KindInvalid, func(ctx context.Context) string { return textos.OrgDStillPrivate.T(ctx, Mensaje(ctx, err)) })
 			}
 			slog.Warn("moderación: una copia sigue en privado", "proyecto", p.ID, "error", err)
 		}

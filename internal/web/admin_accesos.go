@@ -5,6 +5,7 @@ package web
 // cuentas» (internal/cuentas).
 
 import (
+	"context"
 	"log/slog"
 	"net/http"
 	"net/url"
@@ -16,6 +17,7 @@ import (
 	"jighub/internal/audit"
 	"jighub/internal/cuentas"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vadmin"
 	"jighub/internal/web/vistas/vbase"
 )
@@ -27,32 +29,32 @@ func init() {
 }
 
 // signInWays dice con qué puede entrar una cuenta.
-func signInWays(c cuentas.Cuenta) string {
+func signInWays(ctx context.Context, c cuentas.Cuenta) string {
 	var out []string
 	if c.Passkeys > 0 {
-		out = append(out, vbase.Plural(int(c.Passkeys), "passkey", "passkeys"))
+		out = append(out, textos.OrgANPasskeys.T(ctx, int(c.Passkeys)))
 	}
 	if c.Totp {
-		out = append(out, "código de verificación")
+		out = append(out, textos.OrgACode.T(ctx))
 	}
 	if c.Entradas > 0 {
-		out = append(out, vbase.Plural(int(c.Entradas), "identidad externa", "identidades externas"))
+		out = append(out, textos.OrgANIdentity.T(ctx, int(c.Entradas)))
 	}
 	if len(out) == 0 {
 		if c.Tipo == "agent" {
-			return "solo tokens"
+			return textos.OrgATokensOnly.T(ctx)
 		}
-		return "sin passkey, código ni identidad externa"
+		return textos.OrgANoSignInWay.T(ctx)
 	}
 	return strings.Join(out, ", ")
 }
 
-func accessRow(c cuentas.Cuenta) vadmin.AdminAccessRow {
-	seen := "sin actividad anotada"
+func accessRow(ctx context.Context, c cuentas.Cuenta) vadmin.AdminAccessRow {
+	seen := textos.OrgANoActivity.T(ctx)
 	if c.Actividad != nil {
-		seen = "última actividad " + c.Actividad.UTC().Format(time.DateOnly)
+		seen = textos.OrgALastActivity.T(ctx, c.Actividad.UTC().Format(time.DateOnly))
 	}
-	return vadmin.AdminAccessRow{Handle: c.Usuario, Way: signInWays(c), Seen: seen, Agent: c.Tipo == "agent", Admin: c.Administra,
+	return vadmin.AdminAccessRow{Handle: c.Usuario, Way: signInWays(ctx, c), Seen: seen, Agent: c.Tipo == "agent", Admin: c.Administra,
 		Disabled: c.Desactivada, NoSecondStep: c.Tipo != "agent" && !c.Totp && c.Passkeys == 0,
 		Sessions: int(c.Sesiones), Tokens: int(c.Keys)}
 }
@@ -83,7 +85,7 @@ func (s *Server) adminAccess(w http.ResponseWriter, r *http.Request, u store.Use
 	if f.SinSegundoPaso {
 		q.Set("sin-segundo-paso", "1")
 	}
-	vm := vadmin.AdminAccessVM{Page: s.adminPage(w, r, u, "Accesos", "Accesos"), Total: len(list), Admins: f.Administran, No2FA: f.SinSegundoPaso}
+	vm := vadmin.AdminAccessVM{Page: s.adminPage(w, r, u, textos.OrgASignIns.T(r.Context()), textos.OrgASignIns.T(r.Context())), Total: len(list), Admins: f.Administran, No2FA: f.SinSegundoPaso}
 	if f.SinActividad > 0 {
 		vm.Days = strconv.Itoa(f.SinActividad)
 		q.Set("sin-actividad", vm.Days)
@@ -103,7 +105,7 @@ func (s *Server) adminAccess(w http.ResponseWriter, r *http.Request, u store.Use
 	from := page * accounts.AdminPageSize
 	to := min(from+accounts.AdminPageSize, len(list))
 	for _, x := range list[from:to] {
-		vm.Rows = append(vm.Rows, accessRow(x))
+		vm.Rows = append(vm.Rows, accessRow(r.Context(), x))
 	}
 	if page > 0 {
 		vm.Prev = at(page - 1)

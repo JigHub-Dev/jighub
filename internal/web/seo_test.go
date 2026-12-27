@@ -64,16 +64,16 @@ func TestSEOMetadatosPublicosYNoindexPrivado(t *testing.T) {
 	// Público: metadatos completos sin sesión.
 	setVis(t, e, jig, "public")
 	b = expect(t, anon.get(t, "/equipo/jig/"), 200,
-		`<meta name="description" content="Control de versiones para agentes.`,
+		`<meta name="description" content="Control de versiones para agentes">`,
 		`<link rel="canonical" href="http://localhost:8080/equipo/jig/">`,
 		`<meta property="og:title" content="equipo/jig">`,
 		`<meta property="og:type" content="website">`,
 		`<meta property="og:url" content="http://localhost:8080/equipo/jig/">`,
-		`<meta property="og:image" content="http://localhost:8080/equipo/jig/tarjeta.png">`,
+		`<meta property="og:image" content="http://localhost:8080/equipo/jig/tarjeta.png?v=`,
 		`<meta property="og:site_name" content="jighub">`,
 		`<meta property="og:locale" content="es">`,
 		`<meta name="twitter:card" content="summary_large_image">`,
-		`<meta name="twitter:image" content="http://localhost:8080/equipo/jig/tarjeta.png">`)
+		`<meta name="twitter:image" content="http://localhost:8080/equipo/jig/tarjeta.png?v=`)
 	if strings.Contains(b, "noindex") {
 		t.Errorf("un proyecto público se indexa")
 	}
@@ -95,7 +95,7 @@ func TestSEOMetadatosPublicosYNoindexPrivado(t *testing.T) {
 	}
 	// El inicio y errores.
 	expect(t, anon.get(t, "/ayuda/descubrir"), 200, `rel="canonical" href="http://localhost:8080/ayuda/descubrir"`, `og:type" content="website"`)
-	expect(t, anon.get(t, "/"), 200, `rel="canonical" href="http://localhost:8080/"`, `og:image" content="http://localhost:8080/tarjeta.png"`)
+	expect(t, anon.get(t, "/"), 200, `rel="canonical" href="http://localhost:8080/"`, `og:image" content="http://localhost:8080/tarjeta.png?v=`)
 	expect(t, anon.get(t, "/?q=jig"), 200, `content="noindex"`)
 	expect(t, anon.get(t, "/?orden=nuevos"), 200, `href="http://localhost:8080/?orden=nuevos"`)
 	expect(t, anon.get(t, "/?tema=agentes"), 200, `rel="canonical" href="http://localhost:8080/?tema=agentes"`)
@@ -136,7 +136,7 @@ func TestSEOPerfilesYDiscusiones(t *testing.T) {
 	if b := body(anon.get(t, "/u/ana")); strings.Contains(b, "noindex") {
 		t.Errorf("con antigüedad el perfil se indexa")
 	}
-	expect(t, anon.get(t, "/u/ana"), 200, `og:type" content="profile"`, `og:image" content="http://localhost:8080/u/ana/tarjeta.png"`, `rel="canonical" href="http://localhost:8080/u/ana"`)
+	expect(t, anon.get(t, "/u/ana"), 200, `og:type" content="profile"`, `og:image" content="http://localhost:8080/u/ana/tarjeta.png?v=`, `rel="canonical" href="http://localhost:8080/u/ana"`)
 	if b := body(anon.get(t, "/u/ana?pestana=seguidores")); !strings.Contains(b, "noindex") {
 		t.Errorf("las pestañas de un perfil no se indexan")
 	}

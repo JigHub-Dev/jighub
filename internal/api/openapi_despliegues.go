@@ -2,7 +2,7 @@ package api
 
 import "jighub/internal/authz"
 
-// Documentación OpenAPI de las rutas de entornos y despliegues (despliegues.go), en su propio archivo como la de los tableros.
+// Documentación OpenAPI de las rutas de entornos y despliegues (despliegues.go), en su propio archivo.
 
 const tDeployments = "Entornos y despliegues"
 

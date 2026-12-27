@@ -1,9 +1,12 @@
 package vbase
 
 import (
+	"context"
+
 	"jighub/internal/community"
 	"jighub/internal/diseno"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // OrgDesignDocVM es lo que los bloques enseñan de una organización: lo que ve alguien sin cuenta.
@@ -52,17 +55,13 @@ func (vm DesignVM) Examples() []diseno.Example {
 	return nil
 }
 
-func (vm DesignVM) prompt() string {
+func (vm DesignVM) prompt(ctx context.Context) string {
 	if vm.Org == "" {
-		return designPrompt(vm.Handle)
+		return designPrompt(ctx, vm.Handle)
 	}
-	s := "Diseña la página de mi organización en jighub (" + vm.Org + "). Devuélveme dos archivos: perfil.html (solo el contenido del body) y perfil.css.\n" +
-		"Reglas: sin JavaScript, sin formularios, sin @import ni @font-face. Las tipografías disponibles son Geist, Geist Mono y Bricolage Grotesque.\n" +
-		"Coloca los bloques de jighub con estas etiquetas, cada una una sola vez y con su cierre:"
+	s := textos.ComunidadPortalDisenoPedirOrg.T(ctx, vm.Org)
 	for _, b := range diseno.OrgBlocks {
 		s += " <jh-" + b + "></jh-" + b + ">"
 	}
-	return s + ".\nLos bloques usan las clases jh-readme, jh-fijados, jh-proyectos-todos, jh-proyectos, jh-proyecto, jh-miembros, jh-datos, jh-seguidores, jh-lista-limpia y jh-tenue, " +
-		"y las variables --jh-fondo, --jh-texto, --jh-texto-2, --jh-linea, --jh-panel, --jh-acento, --jh-fuente, --jh-radio, --jh-borde y --jh-hueco. " +
-		"Tiene que verse bien en un móvil y leerse bien (contraste 4,5:1).\nAntes de escribir, pregúntame qué queremos transmitir."
+	return s + textos.ComunidadPortalDisenoPedirOrgClases.T(ctx)
 }

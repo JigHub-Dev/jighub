@@ -10,16 +10,18 @@
 package netguard
 
 import (
-	"errors"
 	"net"
 	"net/http"
 	"strings"
 	"syscall"
 	"time"
+
+	"jighub/internal/idioma"
+	"jighub/internal/textos"
 )
 
 // ErrBlocked es el error de una conexión que la política no permite.
-var ErrBlocked = errors.New("la dirección es de una red interna")
+var ErrBlocked = idioma.NuevoError(textos.ProyectoBaseBRedInterna)
 
 var reserved = cidrs("0.0.0.0/8", "100.64.0.0/10", "192.0.0.0/24", "198.18.0.0/15", "240.0.0.0/4")
 

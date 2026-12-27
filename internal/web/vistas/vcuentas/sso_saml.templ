@@ -1,6 +1,7 @@
 package vcuentas
 
 import (
+	"jighub/internal/textos"
 	"jighub/internal/web/ui"
 	"jighub/internal/web/vistas/vbase"
 )
@@ -12,9 +13,9 @@ import (
 
 templ ssoProtocolChoice(vm SSOSettingsVM) {
 	<section class="seccion" aria-labelledby="sso-proto-t">
-		<h2 id="sso-proto-t">Protocolo de la conexión</h2>
-		<p class="mut">Cada organización tiene una conexión. Elige el protocolo que habla tu proveedor: OpenID Connect si te lo ofrece (es más sencillo de configurar), SAML 2.0 si tu empresa lo exige.</p>
-		<nav class="tabs tabs-sub" aria-label="Protocolo">
+		<h2 id="sso-proto-t">{ textos.CuentasEmpresaSAMLProtocoloTitulo.T(ctx) }</h2>
+		<p class="mut">{ textos.CuentasEmpresaSAMLProtocoloNota.T(ctx) }</p>
+		<nav class="tabs tabs-sub" aria-label={ textos.CuentasEmpresaSAMLProtocolo.T(ctx) }>
 			<a class="tab" href={ templ.SafeURL(ssoBaseOf(vm) + "?protocolo=oidc") } { ssoTabAttrs(vm.Protocol == "oidc")... }>OpenID Connect</a>
 			<a class="tab" href={ templ.SafeURL(ssoBaseOf(vm) + "?protocolo=saml") } { ssoTabAttrs(vm.Protocol == "saml")... }>SAML 2.0</a>
 		</nav>
@@ -25,9 +26,9 @@ templ ssoProtocolChoice(vm SSOSettingsVM) {
 
 templ ssoPolicyFields(vm SSOSettingsVM, p ssoPolicy) {
 	<fieldset class="opciones">
-		<legend>Dominios admitidos</legend>
+		<legend>{ textos.CuentasEmpresaSAMLDominios.T(ctx) }</legend>
 		if len(vm.State.Verified) == 0 {
-			<p class="mut">Verifica un dominio arriba para poder admitirlo.</p>
+			<p class="mut">{ textos.CuentasEmpresaSAMLVerificaArriba.T(ctx) }</p>
 		}
 		for _, d := range vm.State.Verified {
 			<label class="opcion">
@@ -36,15 +37,15 @@ templ ssoPolicyFields(vm SSOSettingsVM, p ssoPolicy) {
 			</label>
 		}
 	</fieldset>
-	@ui.Field(ui.FieldProps{ID: "sso-rol", Label: "Rol del alta automática", Hint: "Quien entre por primera vez se suma con este rol. El alta automática nunca crea dueños; quien ya es miembro conserva su rol."}) {
+	@ui.Field(ui.FieldProps{ID: "sso-rol", Label: textos.CuentasEmpresaSAMLRolAlta.T(ctx), Hint: textos.CuentasEmpresaSAMLRolAltaNota.T(ctx)}) {
 		@vbase.RoleSelect("sso-rol", "rol", p.Role, vm.Roles)
 	}
 	<label class="opcion">
 		<input type="checkbox" name="alta" value="si" checked?={ p.JIT }/>
-		<span>Dar de alta la cuenta y la pertenencia al primer acceso<small>Si lo apagas, solo entran quienes ya son miembros y vincularon su cuenta.</small></span>
+		<span>{ textos.CuentasEmpresaSAMLAlta.T(ctx) }<small>{ textos.CuentasEmpresaSAMLAltaNota.T(ctx) }</small></span>
 	</label>
-	@ui.TextInput(ui.FieldProps{ID: "sso-amr", Name: "amr", Label: "Segundo factor que acepta el proveedor", Value: p.AMR, Placeholder: p.AMRExample, Optional: true, Hint: p.AMRHint})
-	@ui.TextInput(ui.FieldProps{ID: "sso-horas", Name: "horas", Label: "Horas que vale una sesión reciente", Type: "number", Value: vbase.ItoaN(p.Hours), Hint: "Con «Exigir» encendido, pasado este tiempo hay que volver a entrar por el proveedor. De 1 a 720."})
+	@ui.TextInput(ui.FieldProps{ID: "sso-amr", Name: "amr", Label: textos.CuentasEmpresaSAMLSegundoFactor.T(ctx), Value: p.AMR, Placeholder: p.AMRExample, Optional: true, Hint: p.AMRHint})
+	@ui.TextInput(ui.FieldProps{ID: "sso-horas", Name: "horas", Label: textos.CuentasEmpresaSAMLHoras.T(ctx), Type: "number", Value: vbase.ItoaN(p.Hours), Hint: textos.CuentasEmpresaSAMLHorasNota.T(ctx)})
 }
 
 // ---------- conexión SAML ----------
@@ -52,37 +53,37 @@ templ ssoPolicyFields(vm SSOSettingsVM, p ssoPolicy) {
 templ samlConnection(vm SSOSettingsVM) {
 	<section class="seccion" aria-labelledby="sso-con-t">
 		<h2 id="sso-con-t">
-			Conexión SAML
+			{ textos.CuentasEmpresaSAMLConexion.T(ctx) }
 			if vm.State.Connection == nil {
-				@ui.Pill("neutro", "Sin configurar")
+				@ui.Pill("neutro", textos.CuentasEmpresaSSOSinConfigurar.T(ctx))
 			} else if vm.State.Connection.State == "active" {
-				@ui.Pill("ok", "Activa")
+				@ui.Pill("ok", textos.CuentasEmpresaSSOActiva.T(ctx))
 			} else {
-				@ui.Pill("aviso", "Borrador")
+				@ui.Pill("aviso", textos.ComunBorrador.T(ctx))
 			}
 		</h2>
-		<p class="mut">En tu proveedor (Okta, Entra ID, Keycloak, ADFS…) crea una aplicación SAML 2.0 y registra en ella estas direcciones (o sus metadatos, que las traen). El correo debe llegar como atributo o como NameID de tipo correo.</p>
+		<p class="mut">{ textos.CuentasEmpresaSAMLInicio.T(ctx) }</p>
 		<dl class="sso-hechos">
 			<div>
-				<dt>Identificador del SP (Audience / Entity ID)</dt>
+				<dt>{ textos.CuentasEmpresaSAMLIdSP.T(ctx) }</dt>
 				<dd>
-					@vbase.SsoAddress(vm.SAML.SPEntityID, "el identificador del SP", "Identificador del SP copiado")
+					@vbase.SsoAddress(vm.SAML.SPEntityID, textos.CuentasEmpresaSAMLIdSPQue.T(ctx), textos.CuentasEmpresaSAMLIdSPCopiado.T(ctx))
 				</dd>
 			</div>
 			<div>
 				<dt>ACS (Reply URL / Single sign-on URL)</dt>
 				<dd>
-					@vbase.SsoAddress(vm.SAML.ACS, "el ACS", "ACS copiado")
+					@vbase.SsoAddress(vm.SAML.ACS, textos.CuentasEmpresaSAMLElACS.T(ctx), textos.CuentasEmpresaSAMLACSCopiado.T(ctx))
 				</dd>
 			</div>
 			<div>
-				<dt>Metadatos del SP</dt>
+				<dt>{ textos.CuentasEmpresaSAMLMetadatosSP.T(ctx) }</dt>
 				<dd>
 					if vm.State.Connection != nil {
-						@vbase.SsoAddress(vm.SAML.Metadata, "la dirección de los metadatos", "Dirección de los metadatos copiada")
-						<a href={ templ.SafeURL(vm.SAML.Metadata + "?descargar=1") } hx-boost="false" download>Descargar el XML</a>
+						@vbase.SsoAddress(vm.SAML.Metadata, textos.CuentasEmpresaSAMLMetaQue.T(ctx), textos.CuentasEmpresaSAMLMetaCopiada.T(ctx))
+						<a href={ templ.SafeURL(vm.SAML.Metadata + "?descargar=1") } hx-boost="false" download>{ textos.CuentasEmpresaSAMLDescargarXML.T(ctx) }</a>
 					} else {
-						Disponibles al guardar la conexión.
+						{ textos.CuentasEmpresaSAMLAlGuardar.T(ctx) }
 					}
 				</dd>
 			</div>
@@ -91,45 +92,45 @@ templ samlConnection(vm SSOSettingsVM) {
 			@ui.Flash("peligro", vm.FormErr)
 		}
 		<form class="form form-ancho" method="post" action={ templ.SafeURL(samlBaseOf(vm)) } novalidate>
-			@ui.TextInput(ui.FieldProps{ID: "sso-nombre", Name: "nombre", Label: "Nombre", Value: vm.SAML.Form.Name, Placeholder: "Okta de Acme", Optional: true, Hint: "Es el que ven las personas al entrar."})
+			@ui.TextInput(ui.FieldProps{ID: "sso-nombre", Name: "nombre", Label: textos.ComunNombre.T(ctx), Value: vm.SAML.Form.Name, Placeholder: textos.CuentasEmpresaSSONombreEjemplo.T(ctx), Optional: true, Hint: textos.CuentasEmpresaSSONombreNota.T(ctx)})
 			<fieldset class="opciones">
-				<legend>Datos del proveedor</legend>
-				@ui.Field(ui.FieldProps{ID: "sso-meta-xml", Label: "Metadatos del proveedor (XML)", Optional: true, Hint: "Pega el XML que descargas de tu proveedor. Si lo pegas, tiene prioridad sobre lo de abajo."}) {
+				<legend>{ textos.CuentasEmpresaSAMLDatos.T(ctx) }</legend>
+				@ui.Field(ui.FieldProps{ID: "sso-meta-xml", Label: textos.CuentasEmpresaSAMLMetaXML.T(ctx), Optional: true, Hint: textos.CuentasEmpresaSAMLMetaXMLNota.T(ctx)}) {
 					<textarea class="entrada mono" id="sso-meta-xml" name="metadatos_xml" rows="5" spellcheck="false" aria-describedby="sso-meta-xml-ayuda">{ vm.SAML.MetaInput }</textarea>
 				}
-				@ui.TextInput(ui.FieldProps{ID: "sso-meta-url", Name: "metadatos_url", Label: "o la dirección de sus metadatos", Type: "url", Value: vm.SAML.MetaURL, Placeholder: "https://acme.okta.com/app/…/sso/saml/metadata", Optional: true, Hint: samlMetaURLHint(vm.SAML.Form)})
+				@ui.TextInput(ui.FieldProps{ID: "sso-meta-url", Name: "metadatos_url", Label: textos.CuentasEmpresaSAMLOLaDireccion.T(ctx), Type: "url", Value: vm.SAML.MetaURL, Placeholder: "https://acme.okta.com/app/…/sso/saml/metadata", Optional: true, Hint: samlMetaURLHint(ctx, vm.SAML.Form)})
 				<div class="form-acciones">
-					@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Leer los datos del proveedor", Type: "submit", Attrs: templ.Attributes{"formaction": samlBaseOf(vm) + "/leer"}})
+					@ui.Button(ui.ButtonProps{Variant: "secundario", Label: textos.CuentasEmpresaSAMLLeer.T(ctx), Type: "submit", Attrs: templ.Attributes{"formaction": samlBaseOf(vm) + "/leer"}})
 				</div>
 				if vm.SAML.Form.EntityLocked {
 					<input type="hidden" name="entity_id" value={ vm.SAML.Form.EntityID }/>
-					@ui.Field(ui.FieldProps{ID: "sso-entity-fijo", Label: "Proveedor (entityID)", Hint: "No se cambia en una conexión que ya existe: para otro proveedor, borra esta y crea otra."}) {
+					@ui.Field(ui.FieldProps{ID: "sso-entity-fijo", Label: textos.CuentasEmpresaSAMLEntityID.T(ctx), Hint: textos.CuentasEmpresaSSOIssuerFijo.T(ctx)}) {
 						<input class="entrada mono" type="text" id="sso-entity-fijo" value={ vm.SAML.Form.EntityID } readonly aria-describedby="sso-entity-fijo-ayuda"/>
 					}
 				} else {
-					@ui.TextInput(ui.FieldProps{ID: "sso-entity", Name: "entity_id", Label: "Proveedor (entityID)", Value: vm.SAML.Form.EntityID, Placeholder: "http://www.okta.com/exk1abc…", Optional: true, Hint: "Se rellena al leer los metadatos; escríbelo a mano si no los tienes."})
+					@ui.TextInput(ui.FieldProps{ID: "sso-entity", Name: "entity_id", Label: textos.CuentasEmpresaSAMLEntityID.T(ctx), Value: vm.SAML.Form.EntityID, Placeholder: "http://www.okta.com/exk1abc…", Optional: true, Hint: textos.CuentasEmpresaSAMLEntityNota.T(ctx)})
 				}
-				@ui.TextInput(ui.FieldProps{ID: "sso-sso-url", Name: "sso_url", Label: "Dirección de inicio de sesión (SSO URL)", Type: "url", Value: vm.SAML.Form.SSOURL, Placeholder: "https://acme.okta.com/app/…/sso/saml", Optional: true, Hint: "Debe ser https y admitir el enlace HTTP-Redirect."})
-				@ui.Field(ui.FieldProps{ID: "sso-certs", Label: "Certificados de firma del proveedor (PEM)", Optional: true, Hint: "Con ellos se comprueba la firma de cada respuesta. Puedes pegar varios si tu proveedor está rotando el suyo."}) {
+				@ui.TextInput(ui.FieldProps{ID: "sso-sso-url", Name: "sso_url", Label: textos.CuentasEmpresaSAMLSSOURL.T(ctx), Type: "url", Value: vm.SAML.Form.SSOURL, Placeholder: "https://acme.okta.com/app/…/sso/saml", Optional: true, Hint: textos.CuentasEmpresaSAMLSSOURLNota.T(ctx)})
+				@ui.Field(ui.FieldProps{ID: "sso-certs", Label: textos.CuentasEmpresaSAMLCertsFirma.T(ctx), Optional: true, Hint: textos.CuentasEmpresaSAMLCertsNota.T(ctx)}) {
 					<textarea class="entrada mono" id="sso-certs" name="certificados" rows="6" spellcheck="false" aria-describedby="sso-certs-ayuda">{ vm.SAML.Form.Certs }</textarea>
 				}
 			</fieldset>
 			<fieldset class="opciones">
-				<legend>Atributos</legend>
-				@ui.TextInput(ui.FieldProps{ID: "sso-attr-correo", Name: "attr_correo", Label: "Atributo del correo", Value: vm.SAML.Form.AttrEmail, Placeholder: "email", Optional: true, Hint: "Vacío: se buscan los nombres habituales (email, mail, emailaddress de Entra) y, si no, el NameID si es un correo. El correo tiene que estar en un dominio verificado."})
-				@ui.TextInput(ui.FieldProps{ID: "sso-attr-nombre", Name: "attr_nombre", Label: "Atributo del nombre", Value: vm.SAML.Form.AttrName, Placeholder: "displayName", Optional: true, Hint: "Vacío: se buscan displayName, name o nombre y apellido por separado."})
+				<legend>{ textos.CuentasEmpresaSAMLAtributos.T(ctx) }</legend>
+				@ui.TextInput(ui.FieldProps{ID: "sso-attr-correo", Name: "attr_correo", Label: textos.CuentasEmpresaSAMLAttrCorreo.T(ctx), Value: vm.SAML.Form.AttrEmail, Placeholder: "email", Optional: true, Hint: textos.CuentasEmpresaSAMLAttrCorreoNota.T(ctx)})
+				@ui.TextInput(ui.FieldProps{ID: "sso-attr-nombre", Name: "attr_nombre", Label: textos.CuentasEmpresaSAMLAttrNombre.T(ctx), Value: vm.SAML.Form.AttrName, Placeholder: "displayName", Optional: true, Hint: textos.CuentasEmpresaSAMLAttrNombreNota.T(ctx)})
 			</fieldset>
-			@ssoPolicyFields(vm, ssoPolicySAML(vm.SAML.Form))
+			@ssoPolicyFields(vm, ssoPolicySAML(ctx, vm.SAML.Form))
 			<label class="opcion">
 				<input type="checkbox" name="firmar" value="si" checked?={ vm.SAML.Form.SignRequests }/>
-				<span>Firmar las peticiones que jighub manda al proveedor<small>Algunos proveedores lo piden. Carga el certificado del SP (arriba, en los metadatos) en el proveedor antes de encenderlo.</small></span>
+				<span>{ textos.CuentasEmpresaSAMLFirmar.T(ctx) }<small>{ textos.CuentasEmpresaSAMLFirmarNota.T(ctx) }</small></span>
 			</label>
 			<label class="opcion">
 				<input type="checkbox" name="iniciada" value="si" checked?={ vm.SAML.Form.IdPInitiated }/>
-				<span>Admitir entradas que empiezan en el proveedor (IdP-initiated)<small>Apagado es lo seguro: toda respuesta tiene que contestar a una petición de jighub. Enciéndelo solo si tu gente entra desde el panel de aplicaciones del proveedor; esas respuestas no se pueden ligar a una petición.</small></span>
+				<span>{ textos.CuentasEmpresaSAMLIniciada.T(ctx) }<small>{ textos.CuentasEmpresaSAMLIniciadaNota.T(ctx) }</small></span>
 			</label>
 			<div class="form-acciones">
-				@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Guardar conexión", Type: "submit"})
+				@ui.Button(ui.ButtonProps{Variant: "primario", Label: textos.CuentasEmpresaSSOGuardarCon.T(ctx), Type: "submit"})
 			</div>
 		</form>
 		if vm.ProbeErr != "" {
@@ -138,34 +139,34 @@ templ samlConnection(vm SSOSettingsVM) {
 		if vm.SAML.Probe != nil {
 			@samlProbeResult(*vm.SAML.Probe)
 		} else if len(vm.SAML.IDPCerts) > 0 {
-			<h3>Certificados del proveedor guardados</h3>
+			<h3>{ textos.CuentasEmpresaSAMLCertsGuardados.T(ctx) }</h3>
 			@samlIDPCerts(vm.SAML.IDPCerts)
 		}
 	</section>
 }
 
 templ samlProbeResult(p SamlProbeView) {
-	@ui.Flash("ok", "Esto es lo que entendimos. Revisa los datos y guarda la conexión.")
+	@ui.Flash("ok", textos.CuentasEmpresaSAMLEntendimos.T(ctx))
 	<dl class="sso-hechos">
 		<div>
 			<dt>entityID</dt>
 			<dd class="mono">{ p.EntityID }</dd>
 		</div>
 		<div>
-			<dt>Inicio de sesión</dt>
+			<dt>{ textos.CuentasEmpresaSAMLInicioSesion.T(ctx) }</dt>
 			<dd class="mono">{ p.SSOURL }</dd>
 		</div>
 		<div>
-			<dt>Certificados</dt>
-			<dd>{ vbase.ItoaN(len(p.Certs)) } de firma</dd>
+			<dt>{ textos.CuentasEmpresaSAMLCertificados.T(ctx) }</dt>
+			<dd>{ textos.CuentasEmpresaSAMLDeFirma.T(ctx, len(p.Certs)) }</dd>
 		</div>
 		<div>
-			<dt>Pide peticiones firmadas</dt>
+			<dt>{ textos.CuentasEmpresaSAMLPideFirmadas.T(ctx) }</dt>
 			<dd>
 				if p.WantsSigned {
-					Sí: enciende «Firmar las peticiones» al guardar.
+					{ textos.CuentasEmpresaSAMLSiFirmar.T(ctx) }
 				} else {
-					No
+					{ textos.CuentasEmpresaSAMLNo.T(ctx) }
 				}
 			</dd>
 		</div>
@@ -184,7 +185,7 @@ templ samlIDPCerts(certs []SamlCertRow) {
 					</div>
 				</div>
 				<div class="fila-datos">
-					@ui.Pill(c.Kind, c.When)
+					@ui.Pill(c.Kind, CertWhen(ctx, c.Cert))
 				</div>
 			</li>
 		}
@@ -195,22 +196,22 @@ templ samlIDPCerts(certs []SamlCertRow) {
 
 templ samlSPCert(vm SSOSettingsVM) {
 	<section class="seccion" aria-labelledby="sso-spcert-t">
-		<h2 id="sso-spcert-t">Certificado del SP</h2>
-		<p class="mut">jighub genera un par de claves por conexión (la privada se guarda cifrada). El certificado firma las peticiones si lo pediste y recibe las aserciones cifradas; está en los metadatos del SP. Para cambiarlo: prepara uno nuevo (ya aparece en los metadatos), ponlo en tu proveedor como certificado de cifrado y, cuando lo tenga, actívalo.</p>
+		<h2 id="sso-spcert-t">{ textos.CuentasEmpresaSAMLCertSP.T(ctx) }</h2>
+		<p class="mut">{ textos.CuentasEmpresaSAMLCertSPNota.T(ctx) }</p>
 		if vm.SAML.Form.SignRequests {
-			<p class="mut">Tienes encendido «Firmar las peticiones»: nada más activar, cambia en tu proveedor el certificado con el que comprueba la firma. Hasta que lo hagas rechaza las entradas.</p>
+			<p class="mut">{ textos.CuentasEmpresaSAMLFirmaEncendida.T(ctx) }</p>
 		}
 		<ul class="filas" role="list">
 			if vm.SAML.SPCert != nil {
 				<li class="fila">
 					<div class="fila-id">
 						<div>
-							<b>Actual</b>
+							<b>{ textos.CuentasEmpresaSAMLActual.T(ctx) }</b>
 							<small class="mono">{ vm.SAML.SPCert.Fingerprint }</small>
 						</div>
 					</div>
 					<div class="fila-datos">
-						@ui.Pill(CertPillKind(vm.SAML.SPCert), CertWhen(vm.SAML.SPCert))
+						@ui.Pill(CertPillKind(vm.SAML.SPCert), CertWhen(ctx, vm.SAML.SPCert))
 					</div>
 				</li>
 			}
@@ -218,19 +219,19 @@ templ samlSPCert(vm SSOSettingsVM) {
 				<li class="fila">
 					<div class="fila-id">
 						<div>
-							<b>Nuevo, sin activar</b>
+							<b>{ textos.CuentasEmpresaSAMLNuevo.T(ctx) }</b>
 							<small class="mono">{ vm.SAML.NextCert.Fingerprint }</small>
 						</div>
 					</div>
 					<div class="fila-datos">
-						@ui.Pill("info", CertWhen(vm.SAML.NextCert))
+						@ui.Pill("info", CertWhen(ctx, vm.SAML.NextCert))
 					</div>
 					<div class="fila-acciones">
 						@ui.Form(ui.FormProps{Action: samlBaseOf(vm) + "/certificado/activar"}) {
-							@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Activar", Type: "submit", Small: true, Attrs: templ.Attributes{"hx-confirm": "El certificado actual se descarta y deja de abrir lo que el proveedor cifre con él. Haz después una entrada de prueba. ¿Activar el nuevo?"}})
+							@ui.Button(ui.ButtonProps{Variant: "primario", Label: textos.ComunActivar.T(ctx), Type: "submit", Small: true, Attrs: templ.Attributes{"hx-confirm": textos.CuentasEmpresaSAMLActivarSeguro.T(ctx)}})
 						}
 						@ui.Form(ui.FormProps{Action: samlBaseOf(vm) + "/certificado/descartar"}) {
-							@ui.Button(ui.ButtonProps{Variant: "fantasma", Label: "Descartar", Type: "submit", Small: true})
+							@ui.Button(ui.ButtonProps{Variant: "fantasma", Label: textos.CuentasEmpresaSAMLDescartar.T(ctx), Type: "submit", Small: true})
 						}
 					</div>
 				</li>
@@ -239,7 +240,7 @@ templ samlSPCert(vm SSOSettingsVM) {
 		if vm.SAML.NextCert == nil {
 			@ui.Form(ui.FormProps{Action: samlBaseOf(vm) + "/certificado/preparar"}) {
 				<div class="form-acciones">
-					@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Preparar un certificado nuevo", Icon: "refresh-cw", Type: "submit"})
+					@ui.Button(ui.ButtonProps{Variant: "secundario", Label: textos.CuentasEmpresaSAMLPreparar.T(ctx), Icon: "refresh-cw", Type: "submit"})
 				</div>
 			}
 		}
@@ -252,14 +253,14 @@ templ samlSPCert(vm SSOSettingsVM) {
 // petición es de este mismo sitio y es la que se verifica (ver sso_saml.go).
 templ SamlBouncePage(vm SAMLBounceVM) {
 	@vbase.AuthLayout(vm.Title) {
-		<h1>Terminando de entrar</h1>
+		<h1>{ textos.CuentasEmpresaSAMLTerminando.T(ctx) }</h1>
 		<form id="saml-reenvio" method="post" action={ templ.SafeURL(vm.Action) } hx-boost="false">
 			<input type="hidden" name="SAMLResponse" value={ vm.Response }/>
 			<input type="hidden" name="RelayState" value={ vm.RelayState }/>
 			<noscript>
-				<p class="mut">Tu navegador no ejecuta scripts: pulsa el botón para terminar de entrar.</p>
+				<p class="mut">{ textos.CuentasEmpresaSAMLSinScripts.T(ctx) }</p>
 			</noscript>
-			@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Continuar", Icon: "log-in", Type: "submit"})
+			@ui.Button(ui.ButtonProps{Variant: "primario", Label: textos.ComunContinuar.T(ctx), Icon: "log-in", Type: "submit"})
 		</form>
 		<script nonce={ templ.GetNonce(ctx) }>
 			document.getElementById('saml-reenvio').submit()

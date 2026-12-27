@@ -1,0 +1,109 @@
+package vbase
+
+import (
+	"jighub/internal/textos"
+	"jighub/internal/web/ui"
+)
+
+// DocsRowView es la fila de documentos encima del README. Son enlaces: sin JavaScript cada uno abre su página.
+templ DocsRowView(row DocsRow) {
+	<nav class="docs-fila" aria-label={ textos.CodigoVerDocumentos.T(ctx) }>
+		<div class="tabs docs-tabs">
+			for _, t := range row.Tabs {
+				@docTab(t, "tab")
+			}
+		</div>
+		if len(row.More) > 0 || row.AllHref != "" {
+			<details class="menu-mas docs-mas">
+				<summary class="btn btn-pequeno btn-fantasma">{ textos.CodigoVerMasDocumentos.T(ctx) }</summary>
+				<div class="menu-mas-cuerpo">
+					for _, t := range row.More {
+						@docTab(t, "")
+					}
+					if row.AllHref != "" {
+						<a class="docs-todas" href={ templ.SafeURL(row.AllHref) }>{ textos.CodigoVerTodasLasPaginas.T(ctx) }</a>
+					}
+				</div>
+			</details>
+		}
+		if row.NewHref != "" {
+			<a class="btn btn-pequeno btn-fantasma docs-nueva" href={ templ.SafeURL(row.NewHref) }>
+				@ui.Icon("plus")
+				<span>{ textos.CodigoVerNuevaPagina.T(ctx) }</span>
+			</a>
+		}
+	</nav>
+}
+
+// docsGuion carga el guion que cambia de documento sin recargar: va solo donde hay un documento a la vista. En la portada de
+// código (sin README) la fila son enlaces y no hace falta.
+templ docsGuion() {
+	<span data-island="documentos" hidden></span>
+}
+
+templ docTab(t DocTab, class string) {
+	<a
+		class={ class, "docs-tab" }
+		href={ templ.SafeURL(t.Href) }
+		title={ t.Label }
+		if t.Current {
+			aria-current="page"
+		}
+	>{ t.Label }</a>
+}
+
+// DocsPanel es el documento elegido: se pinta en la página y es también lo que se pide al pulsar otra pestaña.
+templ DocsPanel(vm DocPanel) {
+	<div class="docs-panel" data-titulo={ vm.Title } data-ruta={ vm.Path }>
+		<div class="docs-acciones">
+			if len(vm.Index) > 0 {
+				<details class="menu-mas inicio-indice">
+					<summary class="btn btn-pequeno btn-fantasma">
+						@ui.Icon("list")
+						<span>{ textos.CodigoVerIndice.T(ctx) }</span>
+					</summary>
+					<div class="menu-mas-cuerpo">
+						for _, h := range vm.Index {
+							<a href={ templ.SafeURL("#" + h.ID) } hx-boost="false">{ h.Text }</a>
+						}
+					</div>
+				</details>
+			}
+			if vm.HistoryHref != "" {
+				<a class="btn btn-pequeno btn-fantasma" href={ templ.SafeURL(vm.HistoryHref) }>
+					@ui.Icon("history")
+					<span>{ textos.CodigoVerHistoria.T(ctx) }</span>
+				</a>
+			}
+			if vm.EditHref != "" {
+				<a class="btn btn-pequeno btn-fantasma inicio-editar" href={ templ.SafeURL(vm.EditHref) }>
+					@ui.Icon("pencil")
+					<span>{ textos.ComunEditar.T(ctx) }</span>
+				</a>
+			}
+		</div>
+		<article class={ "inicio-readme", templ.KV("docs-largo", len(vm.Body) > 100<<10) } aria-label={ vm.Label }>
+			if vm.Body != "" {
+				@ui.Readme(vm.Body)
+			} else {
+				<p>{ textos.ProyectoVariosNoReadme.T(ctx) } <a href={ templ.SafeURL(vm.FileHref) }>{ textos.ProyectoVariosAbrirElArchivo.T(ctx) }</a></p>
+			}
+		</article>
+	</div>
+}
+
+// DocsPageView es un documento en un proyecto sin README, donde no hay Inicio.
+templ DocsPageView(page Page, row *DocsRow, panel templ.Component) {
+	@ui.Shell(ShellProps(ctx, page, "")) {
+		<div class="pagina pagina-inicio">
+			if page.Proj != nil {
+				<h1 class="sr">{ page.Proj.Project.Name }</h1>
+			}
+			if row != nil {
+				@DocsRowView(*row)
+				@docsGuion()
+			}
+			@panel
+		</div>
+	}
+}

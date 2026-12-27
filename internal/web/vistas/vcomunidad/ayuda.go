@@ -1,16 +1,28 @@
 package vcomunidad
 
 import (
+	"context"
+	"jighub/internal/idioma"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
+	"slices"
 	"sort"
-	"strconv"
 	"strings"
 	"unicode"
 	"unicode/utf8"
 )
 
 // helpGroups son los grupos del índice, en su orden.
-var HelpGroups = []string{"Empezar", "Conceptos de jig en la web", "Cuentas y permisos", "Comunidad"}
+var HelpGroups = []string{"Empezar", "Conceptos de jig en la web", "Cuentas y permisos", "Comunidad"} // idioma: no (así los nombra la cabecera de cada página)
+
+// helpGroupName es el nombre de un grupo del índice en el idioma de ctx.
+func helpGroupName(ctx context.Context, group string) string {
+	names := []idioma.Texto{textos.ComunidadPortalAyudaGrupoEmpezar, textos.ComunidadPortalAyudaGrupoConceptos, textos.ComunidadPortalAyudaGrupoCuentas, textos.ComunidadPortalAyudaGrupoComunidad}
+	if i := slices.Index(HelpGroups, group); i >= 0 {
+		return names[i].T(ctx)
+	}
+	return group
+}
 
 // HelpHeading es un apartado (h2) de una página, para «En esta página».
 type HelpHeading struct{ ID, Text string }
@@ -238,14 +250,14 @@ type HelpPageVM struct {
 }
 
 // helpHitsLabel es el título de la lista de resultados.
-func helpHitsLabel(n int, q string) string {
+func helpHitsLabel(ctx context.Context, n int, q string) string {
 	switch n {
 	case 0:
-		return "Sin resultados para «" + q + "»"
+		return textos.ComunidadPortalAyudaSinResultados.T(ctx, q)
 	case 1:
-		return "1 resultado para «" + q + "»"
+		return textos.ComunidadPortalAyudaUnResultado.T(ctx, q)
 	}
-	return strconv.Itoa(n) + " resultados para «" + q + "»"
+	return textos.ComunidadPortalAyudaResultados.T(ctx, idioma.Numero(ctx, n), q)
 }
 
 // helpAnchor es un id de ancla para el título de un grupo.

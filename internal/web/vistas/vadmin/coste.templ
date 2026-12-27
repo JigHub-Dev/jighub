@@ -3,6 +3,7 @@ package vadmin
 import (
 	"strconv"
 
+	"jighub/internal/textos"
 	"jighub/internal/web/ui"
 	"jighub/internal/web/vistas/vbase"
 )
@@ -11,42 +12,42 @@ import (
 templ IssueCostPanel(vm vbase.IssueVM) {
 	if vm.Cost != nil && !vm.Cost.Total.Empty() {
 		<section class="caja" id="coste">
-			<header class="caja-cab"><h2>Cuánto costó</h2></header>
+			<header class="caja-cab"><h2>{ textos.OrgCCuantoCosto.T(ctx) }</h2></header>
 			<div class="caja-cuerpo">
 				if len(vm.Cost.Tasks) > 0 {
-					<p class="mut">Este issue y sus { vbase.Plural(len(vm.Cost.Tasks), "sub-issue", "sub-issues") }. Cada cambio cuenta una vez.</p>
+					<p class="mut">{ textos.OrgCIssueYSubissues.T(ctx, len(vm.Cost.Tasks)) }</p>
 				}
 				<dl class="vivo-datos">
 					<div>
-						<dt>Tokens declarados</dt>
-						<dd>{ vbase.TokenCount(vm.Cost.Total.Tokens) }</dd>
+						<dt>{ textos.OrgCTokensDeclarados.T(ctx) }</dt>
+						<dd>{ tokenCountIn(ctx, vbase.TokenCount(vm.Cost.Total.Tokens)) }</dd>
 					</div>
 					<div>
-						<dt>Cambios entrados</dt>
+						<dt>{ textos.OrgCCambiosEntrados.T(ctx) }</dt>
 						<dd>
 							{ strconv.Itoa(vm.Cost.Total.Changes) }
 							if vm.Cost.Total.Reverted > 0 {
-								<small>{ vbase.Plural(vm.Cost.Total.Reverted, "revertido", "revertidos") }</small>
+								<small>{ textos.OrgCNRevertidosCorto.T(ctx, vm.Cost.Total.Reverted) }</small>
 							}
 						</dd>
 					</div>
 					<div>
-						<dt>Veces tomado de la cola</dt>
+						<dt>{ textos.OrgCVecesTomado.T(ctx) }</dt>
 						<dd>
 							{ strconv.Itoa(vm.Cost.Total.Takes) }
 							if vm.Cost.Total.Takes > 0 {
-								<small>{ costTakesText(vm.Cost.Total) }</small>
+								<small>{ costTakesText(ctx, vm.Cost.Total) }</small>
 							}
 						</dd>
 					</div>
 					<div>
-						<dt>De la cola a entrar</dt>
-						<dd>{ costTimeText(vm.Cost.Total) }</dd>
+						<dt>{ textos.OrgCDeLaColaAEntrar.T(ctx) }</dt>
+						<dd>{ costTimeText(ctx, vm.Cost.Total) }</dd>
 					</div>
 				</dl>
 				if len(vm.Cost.Total.Agents) > 0 {
 					<p>
-						Lo tomaron
+						{ textos.OrgCLoTomaron.T(ctx) }
 						for _, a := range vm.Cost.Total.Agents {
 							@ui.Agent(a)
 						}
@@ -57,31 +58,31 @@ templ IssueCostPanel(vm vbase.IssueVM) {
 						<table class="tabla">
 							<thead>
 								<tr>
-									<th scope="col">Issue</th>
-									<th scope="col">Tokens</th>
-									<th scope="col">Cambios</th>
-									<th scope="col">Revertidos</th>
-									<th scope="col">Tomas</th>
-									<th scope="col">De la cola a entrar</th>
+									<th scope="col">{ textos.OrgCIssue.T(ctx) }</th>
+									<th scope="col">{ textos.OrgCTokens.T(ctx) }</th>
+									<th scope="col">{ textos.ComunCambios.T(ctx) }</th>
+									<th scope="col">{ textos.OrgCRevertidos.T(ctx) }</th>
+									<th scope="col">{ textos.OrgCTomas.T(ctx) }</th>
+									<th scope="col">{ textos.OrgCDeLaColaAEntrar.T(ctx) }</th>
 								</tr>
 							</thead>
 							<tbody>
 								<tr>
-									<th scope="row">Este</th>
-									<td class="num">{ vbase.TokenCount(vm.Cost.Issue.Tokens) }</td>
+									<th scope="row">{ textos.OrgCEste.T(ctx) }</th>
+									<td class="num">{ tokenCountIn(ctx, vbase.TokenCount(vm.Cost.Issue.Tokens)) }</td>
 									<td class="num">{ strconv.Itoa(vm.Cost.Issue.Changes) }</td>
 									<td class="num">{ strconv.Itoa(vm.Cost.Issue.Reverted) }</td>
 									<td class="num">{ strconv.Itoa(vm.Cost.Issue.Takes) }</td>
-									<td class="num">{ costTimeText(vm.Cost.Issue) }</td>
+									<td class="num">{ costTimeText(ctx, vm.Cost.Issue) }</td>
 								</tr>
 								for _, t := range vm.Cost.Tasks {
 									<tr>
 										<th scope="row"><a href={ templ.SafeURL(vbase.IssueBase(*vm.Proj, t.Number)) }>{ "#" + vbase.Nstr(t.Number) }</a> { t.Title }</th>
-										<td class="num">{ vbase.TokenCount(t.Tokens) }</td>
+										<td class="num">{ tokenCountIn(ctx, vbase.TokenCount(t.Tokens)) }</td>
 										<td class="num">{ strconv.Itoa(t.Changes) }</td>
 										<td class="num">{ strconv.Itoa(t.Reverted) }</td>
 										<td class="num">{ strconv.Itoa(t.Takes) }</td>
-										<td class="num">{ costTimeText(t) }</td>
+										<td class="num">{ costTimeText(ctx, t) }</td>
 									</tr>
 								}
 							</tbody>
@@ -89,7 +90,7 @@ templ IssueCostPanel(vm vbase.IssueVM) {
 					</div>
 				}
 				<ul class="mut">
-					for _, u := range vm.Cost.Unknown() {
+					for _, u := range vm.Cost.UnknownIn(ctx) {
 						<li>{ u }</li>
 					}
 				</ul>
@@ -101,29 +102,29 @@ templ IssueCostPanel(vm vbase.IssueVM) {
 // statsCostPanel son los issues más caros del periodo, en las estadísticas. Solo se pinta para miembros.
 templ statsCostPanel(vm vbase.StatsVM) {
 	if vm.Costs != nil {
-		@ui.Panel(ui.PanelProps{Title: "Issues más caros"}) {
+		@ui.Panel(ui.PanelProps{Title: textos.OrgCIssuesMasCaros.T(ctx)}) {
 			if len(vm.Costs.Rows) == 0 {
-				<p class="mut">Ningún gasto declarado en estos { strconv.Itoa(vm.Dias) } días cae en un issue. Hace falta enviarlo con el { "@N" } de un cambio que arregle el issue o salga de él.</p>
+				<p class="mut">{ textos.OrgCNingunGastoIssue.T(ctx, strconv.Itoa(vm.Dias)) }</p>
 			} else {
-				<p class="panel-nota">Por tokens declarados en estos { strconv.Itoa(vm.Dias) } días con el { "@N" } de sus cambios. Un cambio de varios issues cuenta entero en cada uno.</p>
+				<p class="panel-nota">{ textos.OrgCPorTokens.T(ctx, strconv.Itoa(vm.Dias)) }</p>
 				<div class="tabla-envoltura">
 					<table class="tabla">
 						<thead>
 							<tr>
-								<th scope="col">Issue</th>
-								<th scope="col">Tokens</th>
-								<th scope="col">Cambios</th>
-								<th scope="col">Revertidos</th>
-								<th scope="col">Compartidos</th>
-								<th scope="col">Intentos sin éxito</th>
-								<th scope="col">Relevos</th>
+								<th scope="col">{ textos.OrgCIssue.T(ctx) }</th>
+								<th scope="col">{ textos.OrgCTokens.T(ctx) }</th>
+								<th scope="col">{ textos.ComunCambios.T(ctx) }</th>
+								<th scope="col">{ textos.OrgCRevertidos.T(ctx) }</th>
+								<th scope="col">{ textos.OrgCCompartidos.T(ctx) }</th>
+								<th scope="col">{ textos.OrgCIntentosSinExito.T(ctx) }</th>
+								<th scope="col">{ textos.OrgCRelevos.T(ctx) }</th>
 							</tr>
 						</thead>
 						<tbody>
 							for _, x := range vm.Costs.Rows {
 								<tr>
 									<th scope="row"><a href={ templ.SafeURL(vbase.IssueBase(*vm.Proj, x.Number) + "#coste") }>{ "#" + vbase.Nstr(x.Number) }</a> { x.Title }</th>
-									<td class="num">{ vbase.TokenCount(x.Tokens) }</td>
+									<td class="num">{ tokenCountIn(ctx, vbase.TokenCount(x.Tokens)) }</td>
 									<td class="num">{ strconv.Itoa(x.Changes) }</td>
 									<td class="num">{ strconv.Itoa(x.Reverted) }</td>
 									<td class="num">{ strconv.Itoa(x.Shared) }</td>
@@ -136,10 +137,10 @@ templ statsCostPanel(vm vbase.StatsVM) {
 				</div>
 			}
 			if vm.Costs.Declared > 0 {
-				<p class="panel-nota">De { vbase.TokenCount(vm.Costs.Declared) } tokens declarados, { vbase.TokenCount(vm.Costs.Unattributed()) } no se pueden atribuir a ningún issue: no tienen { "@N" } o el cambio no enlaza ninguno.</p>
+				<p class="panel-nota">{ textos.OrgCSinAtribuir.T(ctx, tokenCountIn(ctx, vbase.TokenCount(vm.Costs.Declared)), tokenCountIn(ctx, vbase.TokenCount(vm.Costs.Unattributed()))) }</p>
 			}
 			if vm.Costs.Truncated {
-				<p class="panel-nota">Hay más gasto del que se lee de una vez: las cifras se quedan cortas.</p>
+				<p class="panel-nota">{ textos.OrgCGastoCorto.T(ctx) }</p>
 			}
 		}
 	}

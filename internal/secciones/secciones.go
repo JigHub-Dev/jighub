@@ -4,9 +4,11 @@
 package secciones
 
 import (
+	"context"
 	"strings"
 
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // Section es una sección que se puede apagar.
@@ -74,8 +76,11 @@ func Locked(p store.Project, ss []Section, method, pattern string) (Section, boo
 }
 
 // ReadOnlyText es el aviso de una escritura en una sección en solo lectura.
-func (s Section) ReadOnlyText() string {
-	return "La sección " + s.Name() + " de este proyecto está en solo lectura: se lee, no se escribe. Lo cambia quien administra el proyecto, en Ajustes → Secciones."
+func (s Section) ReadOnlyText() string { return s.ReadOnlyTextIn(textos.ProyectoBaseBEnEspanol) }
+
+// ReadOnlyTextIn es ReadOnlyText en el idioma de ctx.
+func (s Section) ReadOnlyTextIn(ctx context.Context) string {
+	return textos.ProyectoBaseBSeccionSoloLectura.T(ctx, s.NameIn(ctx))
 }
 
 // FirstOff es la primera apagada de las que se piden.
@@ -89,14 +94,17 @@ func FirstOff(p store.Project, ss []Section) (Section, bool) {
 }
 
 // Name es cómo se llama la sección en pantalla.
-func (s Section) Name() string {
+func (s Section) Name() string { return s.NameIn(textos.ProyectoBaseBEnEspanol) }
+
+// NameIn es Name en el idioma de ctx.
+func (s Section) NameIn(ctx context.Context) string {
 	switch s {
 	case Issues:
-		return "Issues"
+		return textos.ProyectoBaseBSeccionIssues.T(ctx)
 	case Wiki:
-		return "Wiki"
+		return textos.ProyectoBaseBSeccionWiki.T(ctx)
 	case Discussions:
-		return "Discusiones"
+		return textos.ProyectoBaseBSeccionDiscusiones.T(ctx)
 	}
 	return string(s)
 }
@@ -110,7 +118,7 @@ var webRoots = map[string]Section{
 
 var apiRoots = map[string]Section{
 	"issues": Issues, "milestones": Issues, "issue-filters": Issues, "issue-templates": Issues,
-	"issue-exports": Issues, "issue-imports": Issues, "issue-source-imports": Issues, "issue-types": Issues, "issue-images": Issues, "queue": Issues, "questions": Issues,
+	"issue-exports": Issues, "issue-imports": Issues, "issue-source-imports": Issues, "issue-types": Issues, "issue-images": Issues, "queue": Issues, "questions": Issues, "requests": Issues,
 	"wiki":        Wiki,
 	"discussions": Discussions, "discussion-categories": Discussions, "discussion-labels": Discussions,
 }

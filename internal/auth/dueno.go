@@ -73,17 +73,17 @@ func (s *Service) RepairOwner(ctx context.Context, handle, orgSlug string) (user
 		user, err = s.q.GetUserByHandle(ctx, handle)
 	}
 	if errors.Is(err, pgx.ErrNoRows) {
-		return store.User{}, "", false, errors.New("no existe esa cuenta")
+		return store.User{}, "", false, errors.New("no existe esa cuenta") // idioma: no
 	}
 	if err != nil {
 		return store.User{}, "", false, err
 	}
 	if user.Kind != "person" || user.DisabledAt.Valid || !user.IsInstanceAdmin {
-		return store.User{}, "", false, fmt.Errorf("@%s no es una persona activa que administre la instalación", user.Handle)
+		return store.User{}, "", false, fmt.Errorf("@%s no es una persona activa que administre la instalación", user.Handle) // idioma: no
 	}
 	org, err := s.q.GetOrgBySlug(ctx, orgSlug)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return store.User{}, "", false, fmt.Errorf("no existe la organización «%s»: corre la orden con la misma configuración que el servidor (JIGHUB_ORG_SLUG)", orgSlug)
+		return store.User{}, "", false, fmt.Errorf("no existe la organización «%s»: corre la orden con la misma configuración que el servidor (JIGHUB_ORG_SLUG)", orgSlug) // idioma: no
 	}
 	if err != nil {
 		return store.User{}, "", false, err
@@ -106,7 +106,7 @@ func (s *Service) RepairOwner(ctx context.Context, handle, orgSlug string) (user
 		if n, err := qtx.CountOrgOwners(ctx, org.ID); err != nil {
 			return store.User{}, "", false, err
 		} else if n > 0 {
-			return store.User{}, "", false, fmt.Errorf("«%s» ya tiene dueña y no se añade otra sin pedirlo: si @%s también debe serlo, corre «jighub admin reparar-dueno %s»", orgSlug, user.Handle, user.Handle)
+			return store.User{}, "", false, fmt.Errorf("«%s» ya tiene dueña y no se añade otra sin pedirlo: si @%s también debe serlo, corre «jighub admin reparar-dueno %s»", orgSlug, user.Handle, user.Handle) // idioma: no
 		}
 	}
 	role = string(authz.RoleOwner)

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"maps"
 	"math"
 	"net/http"
@@ -18,18 +19,22 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"jighub/internal/authz"
+	"jighub/internal/config"
 	"jighub/internal/conv"
+	"jighub/internal/db"
+	"jighub/internal/esperapormi"
 	"jighub/internal/jigd"
 	"jighub/internal/notify"
 	"jighub/internal/proposals"
 	"jighub/internal/rls"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/ui"
 	"jighub/internal/web/vistas/vbase"
 	"jighub/internal/web/vistas/vrevision"
 )
 
-// withBadge pone en el contexto cuántas cosas nuevas esperan a la persona, para el contador de «Para mirar» de la cabecera.
+// withBadge pone en el contexto cuántos avisos nuevos tiene la persona, para el contador de «Avisos» de la cabecera.
 func (s *Server) withBadge(r *http.Request) *http.Request {
 	u, ok := s.currentUser(r)
 	if !ok || authz.Narrowed(r.Context(), u.ID) { // cuenta lo de todas las organizaciones: no es de una sesión de una sola
@@ -37,7 +42,11 @@ func (s *Server) withBadge(r *http.Request) *http.Request {
 	}
 	// La cabecera es la misma en todas las páginas: cuenta lo de la propia persona en todas sus organizaciones, también en
 	// una ruta que solo ve una (modo cloud). Las dos consultas filtran por su id; el resto de la petición no cambia de alcance.
-	own := rls.Maintenance(r.Context(), "contadores de la cabecera: lo que espera a la propia persona, de todas sus organizaciones")
+	// Sin nube no hay seguridad por filas y se ve igual con el contexto de la petición, que además tiene ya leídos sus permisos.
+	own := r.Context()
+	if s.cfg.Mode == config.ModeCloud {
+		own = rls.Maintenance(own, "contadores de la cabecera: lo que espera a la propia persona, de todas sus organizaciones")
+	}
 	total, ok := s.pendingCount(own, u)
 	if !ok {
 		return r
@@ -56,10 +65,12 @@ const (
 	badgeSample = 500             // lo que se mira de cada fuente antes de tener que leerlo todo
 )
 
-// pendingCount es cuánto espera a la persona, hasta badgeCap. Lo de proyectos que ya no lee no se suma: la lista no lo enseña.
+// pendingCount es cuántos avisos nuevos tiene la persona, hasta badgeCap. Lo de proyectos que ya no lee y lo que sale en «lo
+// que espera por mí» no se suma: «Avisos» no lo enseña.
 func (s *Server) pendingCount(ctx context.Context, u store.User) (int, bool) {
 	readers, me := notify.NewReader(s.q), actorOf(&u)
 	var total int64
+	mayWait := false
 	// Primero una muestra; solo si se quedó corta y lo que se lee de ella no llega al tope, se lee todo.
 	for _, sample := range []int32{badgeSample, math.MaxInt32} {
 		rows, err := s.q.PendingForBadge(ctx, store.PendingForBadgeParams{UserID: u.ID, Tope: sample})
@@ -74,19 +85,88 @@ func (s *Server) pendingCount(ctx context.Context, u store.User) (int, bool) {
 				inbox += row.Total
 			}
 		}
-		total = 0
+		total, mayWait = 0, false
+		var of []uuid.UUID
 		for _, row := range rows {
-			if row.ProjectID == nil || readers.Shows(ctx, me, row.Kind, row.ProjectID, nil) {
-				if total += row.Total; total >= badgeCap {
-					return badgeCap, true
-				}
+			if row.ProjectID != nil {
+				of = append(of, *row.ProjectID)
 			}
 		}
-		if inbox < int64(sample) && notices < int64(sample) {
+		readers.Load(ctx, me, of)
+		for _, row := range rows {
+			if row.ProjectID == nil || readers.Shows(ctx, me, row.Kind, row.ProjectID, nil) {
+				total += row.Total
+				mayWait = mayWait || esperapormi.Coverable(row.Kind)
+			}
+		}
+		if total >= badgeCap || inbox < int64(sample) && notices < int64(sample) {
 			break
 		}
 	}
-	return int(total), true
+	if mayWait {
+		total -= s.pendingWaiting(ctx, u)
+	}
+	return int(max(0, min(total, badgeCap))), true
+}
+
+// pendingWaiting es cuántos de los avisos nuevos ya salen en «lo que espera por mí».
+func (s *Server) pendingWaiting(ctx context.Context, u store.User) (n int64) {
+	waits := s.alreadyWaiting(ctx, u)
+	rows, err := s.q.ListInbox(ctx, store.ListInboxParams{UserID: u.ID, MaxFilas: badgeSample})
+	if err != nil {
+		return 0
+	}
+	for _, x := range rows {
+		snoozed, _ := snoozeOf(x.SnoozedUntil, false)
+		if x.State == "nueva" && !x.SavedAt.Valid && !snoozed && waits(waitingNotice(x)) {
+			n++
+		}
+	}
+	notices, err := s.q.ListNoticesForUser(ctx, store.ListNoticesForUserParams{RecipientUserID: &u.ID, Limit: badgeSample})
+	if err != nil {
+		return n
+	}
+	for _, x := range notices {
+		snoozed, _ := snoozeOf(x.SnoozedUntil, false)
+		if !x.ReadAt.Valid && !x.SavedAt.Valid && !snoozed && waits(s.waitingMention(x)) {
+			n++
+		}
+	}
+	return n
+}
+
+// alreadyWaiting dice qué avisos ya salen en «lo que espera por mí»: «Avisos» no los repite ni los cuenta. La cuenta se pide
+// solo si algún aviso puede salir allí; si no se puede leer salen todos: mejor repetido que perdido.
+func (s *Server) alreadyWaiting(ctx context.Context, u store.User) func(esperapormi.Notice) bool {
+	var sum *esperapormi.Summary
+	return func(n esperapormi.Notice) bool {
+		if !esperapormi.Coverable(n.Kind) {
+			return false
+		}
+		if sum == nil {
+			sum = &esperapormi.Summary{}
+			shown, _ := s.inicioRefs(ctx, &u)
+			if got, err := s.waitingDesk().Summary(ctx, actorOf(&u), shown); err != nil {
+				slog.WarnContext(ctx, "avisos: no se pudo leer lo que espera; salen todos", "error", err)
+			} else {
+				sum = &got
+			}
+		}
+		return sum.Covers(n)
+	}
+}
+
+func waitingNotice(n store.ListInboxRow) esperapormi.Notice {
+	of := uuid.Nil
+	if n.ProjectID != nil {
+		of = *n.ProjectID
+	}
+	return esperapormi.Notice{Kind: n.Kind, Project: of, Subject: n.Subject, Href: n.Href}
+}
+
+func (s *Server) waitingMention(n store.ListNoticesForUserRow) esperapormi.Notice {
+	href := s.noticeHref("/"+n.OrgSlug+"/"+n.ProjectSlug, n.SubjectKind, n.SubjectKey, n.CommentID)
+	return esperapormi.Notice{Kind: n.Kind, Project: n.ProjectID, Href: href}
 }
 
 // previewSinRunner lo anota en la vista previa: se mira una vez por página, solo para el aviso elegido. tx 0: aún no entró.
@@ -97,9 +177,9 @@ func (s *Server) previewSinRunner(ctx context.Context, u store.User, p store.Pro
 	}
 	if st.SinConexion {
 		if tx != 0 {
-			texto = jigd.SinMaquinas
+			texto = textos.EntregaESinMaquinas.T(ctx)
 		} else {
-			texto = "Aquí todavía no se pueden conectar máquinas de pruebas: si se une, queda sin probar. " + jigd.QueEsVerde
+			texto = textos.EntregaESinMaquinasSiSeUne.T(ctx)
 		}
 	}
 	pv.SinPruebas = texto
@@ -125,7 +205,7 @@ func (s *Server) projectAt(ctx context.Context, href string) (store.Project, err
 	return s.q.GetProject(ctx, store.GetProjectParams{OrgID: org.ID, Slug: slug})
 }
 
-// noticeHref lleva a la mención: la página de su asunto (cambio, issue, propuesta, discusión) y el comentario, como en /avisos.
+// noticeHref lleva a la mención: la página de su asunto (cambio, issue, propuesta, discusión) y el comentario, como en la lista.
 func (s *Server) noticeHref(base, subjectKind, key string, comment *uuid.UUID) string {
 	k, ok := s.conv.KindOf(subjectKind)
 	if !ok {
@@ -141,14 +221,34 @@ func (s *Server) noticeHref(base, subjectKind, key string, comment *uuid.UUID) s
 // loadInbox junta los avisos de jighub (aprobaciones, incidentes, reversiones, reparos y resúmenes) y las menciones de la
 // conversación en una sola lista, de la más nueva a la más vieja.
 func (s *Server) loadInbox(ctx context.Context, u store.User, withDone bool) (items, digests []vrevision.InboxItem, err error) {
-	rows, err := s.inboxRows(ctx, u.ID, withDone)
-	if err != nil {
+	var rows []store.ListInboxRow
+	var notices []store.ListNoticesForUserRow
+	if err := db.Juntas(ctx, // las dos en una sola ida
+		func(ctx context.Context) (err error) { rows, err = s.inboxRows(ctx, u.ID, withDone); return },
+		func(ctx context.Context) (err error) {
+			notices, err = s.q.ListNoticesForUser(ctx, store.ListNoticesForUserParams{RecipientUserID: &u.ID, Limit: 100})
+			return
+		},
+	); err != nil {
 		return nil, nil, err
 	}
 	readers, me := notify.NewReader(s.q), actorOf(&u)
+	var of []uuid.UUID
+	for _, n := range rows {
+		of = append(of, notify.Named(n.Kind, n.ProjectID, n.Detail)...)
+	}
+	for _, n := range notices {
+		of = append(of, n.ProjectID)
+	}
+	readers.Load(ctx, me, of)
+	waits := s.alreadyWaiting(ctx, u)
 	for _, n := range rows {
 		if !readers.Shows(ctx, me, n.Kind, n.ProjectID, n.Detail) {
 			continue // perdió el acceso después: ni título ni extracto
+		}
+		// Lo que te pide algo sale en «lo que espera por mí» y no se repite aquí; lo hecho y lo guardado salen igual.
+		if n.State != "hecha" && !n.SavedAt.Valid && waits(waitingNotice(n)) {
+			continue
 		}
 		it := inboxNotification(n)
 		if it.Digest {
@@ -158,14 +258,13 @@ func (s *Server) loadInbox(ctx context.Context, u store.User, withDone bool) (it
 		}
 	}
 	s.inboxTitles(ctx, items, digests)
-	notices, err := s.q.ListNoticesForUser(ctx, store.ListNoticesForUserParams{RecipientUserID: &u.ID, Limit: 100})
-	if err != nil {
-		return nil, nil, err
-	}
-	ref := s.noticeRefs(ctx, u)
+	ref := s.noticeRefs(ctx, u, notices)
 	for _, n := range notices {
 		unread := !n.ReadAt.Valid
 		if !unread && !withDone || !readers.Shows(ctx, me, n.Kind, &n.ProjectID, nil) {
+			continue
+		}
+		if unread && !n.SavedAt.Valid && waits(s.waitingMention(n)) {
 			continue
 		}
 		items = append(items, s.inboxNotice(n, ref))
@@ -249,8 +348,9 @@ func sortInbox(items []vrevision.InboxItem) {
 
 // noticeRefs da cómo nombrar el asunto de un aviso, con su tipo: «el cambio @3», «el issue #7», «la propuesta #2» y «la
 // discusión «Título»» (o «la discusión #1» si el título no se puede dar: oculta, o quien lee ya no ve el proyecto).
-func (s *Server) noticeRefs(ctx context.Context, u store.User) func(project uuid.UUID, kind, key string) string {
-	var visible map[uuid.UUID]bool
+// `notices` son los avisos que se van a nombrar: los títulos de sus discusiones se leen juntos.
+func (s *Server) noticeRefs(ctx context.Context, u store.User, notices []store.ListNoticesForUserRow) func(project uuid.UUID, kind, key string) string {
+	var titles map[string]string
 	return func(project uuid.UUID, kind, key string) string {
 		k, ok := s.conv.KindOf(kind)
 		if !ok {
@@ -258,22 +358,45 @@ func (s *Server) noticeRefs(ctx context.Context, u store.User) func(project uuid
 		}
 		art := article(kind)
 		if kind == "discussion" {
-			if visible == nil {
-				visible = map[uuid.UUID]bool{}
-				ps, _ := s.visibleProjects(ctx, &u)
-				for _, p := range ps {
-					visible[p.ID] = true
-				}
+			if titles == nil {
+				titles = s.discussionTitles(ctx, u, notices)
 			}
-			if visible[project] {
-				if t := k.Title(ctx, s.q, project, key); t != "" {
-					return art + k.Label + " «" + t + "»"
-				}
+			if t := titles[project.String()+" "+key]; t != "" {
+				return art + k.Label + " «" + t + "»"
 			}
 			return art + k.Ref(key)
 		}
 		return art + k.Label + " " + k.Ref(key)
 	}
+}
+
+// discussionTitles son los títulos que se pueden pintar de las discusiones de esos avisos, por proyecto y número: solo de
+// proyectos que la persona sigue viendo, y las ocultas no.
+func (s *Server) discussionTitles(ctx context.Context, u store.User, notices []store.ListNoticesForUserRow) map[string]string {
+	out := map[string]string{}
+	visible := map[uuid.UUID]bool{}
+	ps, _ := s.visibleProjects(ctx, &u)
+	for _, p := range ps {
+		visible[p.ID] = true
+	}
+	var about store.DiscussionTitlesParams
+	for _, n := range notices {
+		number, err := strconv.ParseInt(n.SubjectKey, 10, 32)
+		if err == nil && n.SubjectKind == "discussion" && visible[n.ProjectID] {
+			about.Projects, about.Numbers = append(about.Projects, n.ProjectID), append(about.Numbers, int32(number))
+		}
+	}
+	if len(about.Projects) == 0 {
+		return out
+	}
+	rows, err := s.q.DiscussionTitles(ctx, about)
+	if err != nil {
+		return out
+	}
+	for _, d := range rows {
+		out[d.ProjectID.String()+" "+strconv.Itoa(int(d.Number))] = d.Title
+	}
+	return out
 }
 
 // article es el artículo del asunto de una conversación: «el issue», «la propuesta».
@@ -302,11 +425,6 @@ func (s *Server) inbox(w http.ResponseWriter, r *http.Request, u store.User) {
 	if !ok {
 		return
 	}
-	vm.Welcome = s.welcomeNotice(r, u)
-	vm.StrongAuth = s.strongAuthPending(r.Context(), u)
-	if invited, err := s.myInvites(r.Context(), u.ID); err == nil {
-		vm.Invited = len(invited)
-	}
 	if kind, text := s.takeFlash(w, r); text != "" {
 		vm.Flash, vm.FlashKind = text, kind
 	}
@@ -327,7 +445,7 @@ func (s *Server) inboxVM(w http.ResponseWriter, r *http.Request, u store.User) (
 	showDone := q.Get("hechas") == "1"
 	all, digests, err := s.loadInbox(ctx, u, showDone)
 	if err != nil {
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer tus avisos", err.Error())
+		s.fail(w, r, http.StatusInternalServerError, textos.RevisionCompararConvNoAvisos.T(ctx), err.Error())
 		return vrevision.InboxVM{}, false
 	}
 	saved, err := s.loadSaved(ctx, u)
@@ -348,14 +466,10 @@ func (s *Server) inboxVM(w http.ResponseWriter, r *http.Request, u store.User) (
 	if !names[proyecto] {
 		proyecto = ""
 	}
-	vm := vrevision.InboxVM{Page: vbase.Page{Title: "Para mirar", User: &u, Active: "para-mirar", Crumbs: []vbase.Crumb{{Label: "Para mirar"}}}, Digests: digests,
-		Tipo: tipo, Proyecto: proyecto, Presets: snoozePresets(ui.Ahora())}
-	s.inboxFilters(&vm, all, saved, names)
-	if tipo == "" {
-		if vm.Waiting, err = s.inboxWaiting(ctx, u, proyecto); err != nil {
-			s.logErr(r, err) // la bandeja sale igual, sin ese apartado
-		}
-	}
+	title := textos.BarraAvisos.T(ctx)
+	vm := vrevision.InboxVM{Page: vbase.Page{Title: title, User: &u, Active: "avisos", Crumbs: []vbase.Crumb{{Label: title}}}, Digests: digests,
+		Tipo: tipo, Proyecto: proyecto, Presets: snoozePresets(ctx, ui.Ahora())}
+	s.inboxFilters(ctx, &vm, all, saved, names)
 	listed := all
 	if tipo == vrevision.InboxSaved {
 		var of []vrevision.InboxItem
@@ -384,7 +498,7 @@ func (s *Server) inboxVM(w http.ResponseWriter, r *http.Request, u store.User) (
 		}
 	}
 	if tipo == "" {
-		vm.Items = foldRepeated(vm.Items, q.Get("n"))
+		vm.Items = foldRepeated(r.Context(), vm.Items, q.Get("n"))
 	}
 	vm.Empty = len(vm.Items) == 0 && len(vm.Snoozed) == 0 && len(saved) == 0 && tipo == "" && proyecto == ""
 	sel := q.Get("n")
@@ -401,6 +515,13 @@ func (s *Server) inboxVM(w http.ResponseWriter, r *http.Request, u store.User) (
 	if vm.Selected == nil && sel != "-" && len(vm.Items) > 0 {
 		vm.Selected = &vm.Items[0]
 	}
+	ver, _ := strconv.Atoi(q.Get("ver"))
+	vm.Shown = max(ver, vrevision.InboxStep)
+	for i := vm.Shown; i < len(vm.Items); i++ {
+		if vm.Selected == &vm.Items[i] { // el elegido se pinta aunque esté más abajo
+			vm.Shown = i + 1
+		}
+	}
 	if vm.Selected != nil {
 		vm.NParam = vm.Selected.Key
 		if !vm.Selected.Snoozed && sel == vm.Selected.Key && clickedInside(r) {
@@ -408,7 +529,6 @@ func (s *Server) inboxVM(w http.ResponseWriter, r *http.Request, u store.User) (
 		}
 		vm.Preview = s.inboxPreview(ctx, u, vm.Selected)
 		s.inboxRefs(ctx, &vm)
-		vm.Question = s.inboxQuestion(ctx, u, vm.Selected, vrevision.InboxQuery(vm.Tipo, vm.Proyecto, ""))
 	}
 	return vm, true
 }
@@ -430,7 +550,7 @@ func inboxMatch(it vrevision.InboxItem, tipo, proyecto string) bool {
 // inboxFilters arma las pestañas por tipo y el menú de proyectos con sus contadores. Cuenta lo que espera (ni hecho ni pospuesto);
 // los contadores de tipo respetan el proyecto elegido y los de proyecto respetan el tipo elegido. «Guardados» cuenta todo lo
 // guardado, que viene aparte en saved.
-func (s *Server) inboxFilters(vm *vrevision.InboxVM, all, saved []vrevision.InboxItem, names map[string]bool) {
+func (s *Server) inboxFilters(ctx context.Context, vm *vrevision.InboxVM, all, saved []vrevision.InboxItem, names map[string]bool) {
 	byType := map[string]int{}
 	byProject := map[string]int{}
 	total, kept, totalProj := 0, 0, 0
@@ -465,16 +585,16 @@ func (s *Server) inboxFilters(vm *vrevision.InboxVM, all, saved []vrevision.Inbo
 			vm.TabNow = label
 		}
 	}
-	tab("", "Todo", total)
+	tab("", textos.AvisosTodo.T(ctx), total)
 	for _, t := range vrevision.InboxTypes {
 		tab(t.Key, t.Label, byType[t.Key])
 	}
-	tab(vrevision.InboxSaved, "Guardados", kept)
+	tab(vrevision.InboxSaved, textos.AvisosGuardados.T(ctx), kept)
 	if len(names) < 2 {
 		return
 	}
 	sorted := slices.SortedFunc(maps.Keys(names), func(a, b string) int { return strings.Compare(strings.ToLower(a), strings.ToLower(b)) })
-	vm.Projects = append(vm.Projects, vrevision.InboxProject{Name: "Todos los proyectos", Count: totalProj, Href: vrevision.InboxQuery(vm.Tipo, "", ""), Current: vm.Proyecto == ""})
+	vm.Projects = append(vm.Projects, vrevision.InboxProject{Name: textos.AvisosTodosProyectos.T(ctx), Count: totalProj, Href: vrevision.InboxQuery(vm.Tipo, "", ""), Current: vm.Proyecto == ""})
 	for _, name := range sorted {
 		if byProject[name] == 0 && vm.Proyecto != name {
 			continue
@@ -493,12 +613,12 @@ func snoozeOf(t pgtype.Timestamptz, done bool) (bool, time.Time) {
 
 // snoozePresets son las opciones de «Posponer»: en una hora, mañana a las 9 y el lunes de la semana próxima a las 9
 // (en la zona horaria del servidor, como el resto de las horas de la web).
-func snoozePresets(now time.Time) []vrevision.SnoozePreset {
+func snoozePresets(ctx context.Context, now time.Time) []vrevision.SnoozePreset {
 	preset := func(key, label string) vrevision.SnoozePreset {
 		at, _ := notify.SnoozeAt(key, now)
 		return vrevision.SnoozePreset{Key: key, Label: label, At: at}
 	}
-	list := []vrevision.SnoozePreset{preset(notify.SnoozeHour, "En 1 hora"), preset(notify.SnoozeTomorrow, "Mañana"), preset(notify.SnoozeWeek, "Semana próxima")}
+	list := []vrevision.SnoozePreset{preset(notify.SnoozeHour, textos.AvisosEnUnaHora.T(ctx)), preset(notify.SnoozeTomorrow, textos.AvisosManana.T(ctx)), preset(notify.SnoozeWeek, textos.AvisosSemanaProxima.T(ctx))}
 	monday := list[2].At
 	list[0].Hint, list[1].Hint = list[0].At.Format("15:04"), list[1].At.Format("15:04")
 	list[2].Hint = vrevision.SnoozeDias[monday.Weekday()] + " " + strconv.Itoa(monday.Day()) + " " + vrevision.SnoozeMeses[monday.Month()-1] + ", 09:00"
@@ -515,6 +635,10 @@ func (s *Server) markSeen(r *http.Request, u store.User, it *vrevision.InboxItem
 		return
 	}
 	if id, err := strconv.ParseInt(it.Key[1:], 10, 64); err == nil {
+		if db.Despues(r.Context()) {
+			it.New = false
+			return
+		}
 		_ = s.q.MarkNotificationSeen(r.Context(), store.MarkNotificationSeenParams{ID: id, UserID: u.ID})
 		it.New = false
 	}
@@ -716,7 +840,7 @@ func (s *Server) inboxAllDone(w http.ResponseWriter, r *http.Request, u store.Us
 	tipo, proyecto := r.PostFormValue("tipo"), r.PostFormValue("proyecto")
 	all, _, err := s.loadInbox(r.Context(), u, false)
 	if err != nil {
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer tus avisos", err.Error())
+		s.fail(w, r, http.StatusInternalServerError, textos.RevisionCompararConvNoAvisos.T(r.Context()), err.Error())
 		return
 	}
 	var keys []notify.Key

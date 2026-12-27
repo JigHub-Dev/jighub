@@ -6,6 +6,7 @@ import (
 
 	"jighub/internal/issues"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/ui"
 	"jighub/internal/web/vistas/vbase"
 	"jighub/internal/web/vistas/vtrabajo"
@@ -32,13 +33,13 @@ func (s *Server) issueFormPreview(w http.ResponseWriter, r *http.Request, ref vb
 	var pending []ui.FormError
 	var html string
 	if ok && t.Form {
-		body, errs := t.Draft(postedAnswers(t, r.PostForm))
-		pending = vtrabajo.FormErrors(vtrabajo.IssueNewVM{Chosen: &t, Errors: errs})
+		body, errs := t.DraftIn(ctx, postedAnswers(t, r.PostForm))
+		pending = vtrabajo.FormErrors(ctx, vtrabajo.IssueNewVM{Chosen: &t, Errors: errs})
 		if body != "" {
 			html = s.conv.RenderMarkdown(ctx, convProject(ref), body)
 		}
 	} else {
-		pending = []ui.FormError{{Message: "Esta plantilla ya no tiene formulario. Copia lo escrito y vuelve a elegirla."}}
+		pending = []ui.FormError{{Message: textos.IssuesNSinFormulario.T(ctx)}}
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	s.render(w, r, http.StatusOK, vtrabajo.IssueFormPreviewView(pending, html))

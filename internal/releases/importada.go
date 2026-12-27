@@ -30,11 +30,11 @@ type Origin struct {
 func (s *Service) PublishImported(ctx context.Context, p store.Project, cp conv.Project, who trunks.Actor, tag string, o Origin) (Release, error) {
 	o.Withdrawn = strings.Join(strings.Fields(o.Withdrawn), " ")
 	if utf8.RuneCountInString(o.Withdrawn) > MaxWithdrawReason {
-		return Release{}, bad(campoerr.Dato{Field: "withdrawn_reason", Max: MaxWithdrawReason}, "El motivo tiene como mucho %d caracteres.", MaxWithdrawReason)
+		return Release{}, bad(campoerr.Dato{Field: "withdrawn_reason", Max: MaxWithdrawReason}, "El motivo tiene como mucho %d caracteres.", MaxWithdrawReason) // idioma: no (solo lo llama la API)
 	}
 	now := time.Now()
 	if o.CreatedAt.After(now) || o.PublishedAt.After(now) {
-		return Release{}, bad(campoerr.Dato{Field: "published_at", Expected: "una fecha pasada"}, "Las fechas de una versión que ya existía son pasadas.")
+		return Release{}, bad(campoerr.Dato{Field: "published_at", Expected: "una fecha pasada"}, "Las fechas de una versión que ya existía son pasadas.") // idioma: no (solo lo llama la API)
 	}
 	defer s.lockTag(p.ID, tag)()
 	rel, err := s.Get(ctx, p.ID, tag)
@@ -42,7 +42,7 @@ func (s *Service) PublishImported(ctx context.Context, p store.Project, cp conv.
 		return Release{}, err
 	}
 	if !rel.Draft {
-		return Release{}, fail("«%s» ya está publicada.", tag)
+		return Release{}, fail("«%s» ya está publicada.", tag) // idioma: no (solo lo llama la API)
 	}
 	return s.publish(ctx, p, cp, who, rel, &o)
 }

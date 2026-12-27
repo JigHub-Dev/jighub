@@ -1,6 +1,9 @@
 package vbase
 
-import "strings"
+import (
+	"jighub/internal/textos"
+	"strings"
+)
 
 // apiView es la descripción de una API: cada operación se despliega sin JavaScript. Todo el texto va escapado.
 templ apiView(vm FileVM) {
@@ -16,14 +19,14 @@ templ apiView(vm FileVM) {
 				<p class="api-texto">{ d.Description }</p>
 			}
 			if len(d.Servers) > 0 {
-				<p class="mut">Servidores: { strings.Join(d.Servers, " · ") }</p>
+				<p class="mut">{ textos.CodigoVerServidores.T(ctx, strings.Join(d.Servers, " · ")) }</p>
 			}
 			if d.Cut {
-				<p class="mut">No sale todo: la descripción es demasiado grande. El resto está en Código.</p>
+				<p class="mut">{ textos.CodigoVerAPICortadaCodigo.T(ctx) }</p>
 			}
 			for _, g := range d.Groups {
-				<section aria-label={ g.Name }>
-					<h2>{ g.Name }</h2>
+				<section aria-label={ g.Label(ctx) }>
+					<h2>{ g.Label(ctx) }</h2>
 					for _, op := range g.Ops {
 						<details class="api-op">
 							<summary>
@@ -32,7 +35,7 @@ templ apiView(vm FileVM) {
 								<span class="mut">
 									{ op.Summary }
 									if op.Deprecated {
-										(obsoleta)
+										{ textos.CodigoVerObsoletaCorta.T(ctx) }
 									}
 								</span>
 							</summary>
@@ -40,15 +43,15 @@ templ apiView(vm FileVM) {
 								<p class="api-texto">{ op.Description }</p>
 							}
 							if len(op.Params) > 0 {
-								@apiFields("Parámetro", op.Params)
+								@apiFields(textos.CodigoVerParametro.T(ctx), op.Params)
 							}
 							if op.Body != "" {
-								<p>Cuerpo de la petición: <code>{ op.Body }</code></p>
+								<p>{ textos.CodigoVerCuerpoPeticion.T(ctx) } <code>{ op.Body }</code></p>
 							}
 							if len(op.Responses) > 0 {
 								<div class="api-tabla">
 									<table>
-										<tr><th scope="col">Respuesta</th><th scope="col">Tipo</th><th scope="col">Qué es</th></tr>
+										<tr><th scope="col">{ textos.CodigoVerRespuesta.T(ctx) }</th><th scope="col">{ textos.CodigoVerTipo.T(ctx) }</th><th scope="col">{ textos.CodigoVerQueEs.T(ctx) }</th></tr>
 										for _, res := range op.Responses {
 											<tr><td><code>{ res.Code }</code></td><td><code>{ res.Type }</code></td><td>{ res.Description }</td></tr>
 										}
@@ -60,8 +63,8 @@ templ apiView(vm FileVM) {
 				</section>
 			}
 			if len(d.Schemas) > 0 {
-				<section aria-label="Esquemas">
-					<h2>Esquemas</h2>
+				<section aria-label={ textos.CodigoVerEsquemas.T(ctx) }>
+					<h2>{ textos.CodigoVerEsquemas.T(ctx) }</h2>
 					for _, s := range d.Schemas {
 						<details class="api-op">
 							<summary>
@@ -72,7 +75,7 @@ templ apiView(vm FileVM) {
 								<p class="api-texto">{ s.Description }</p>
 							}
 							if len(s.Fields) > 0 {
-								@apiFields("Campo", s.Fields)
+								@apiFields(textos.CodigoVerCampo.T(ctx), s.Fields)
 							}
 						</details>
 					}
@@ -85,16 +88,16 @@ templ apiView(vm FileVM) {
 templ apiFields(label string, fields []openapiField) {
 	<div class="api-tabla">
 		<table>
-			<tr><th scope="col">{ label }</th><th scope="col">Tipo</th><th scope="col">Qué es</th></tr>
+			<tr><th scope="col">{ label }</th><th scope="col">{ textos.CodigoVerTipo.T(ctx) }</th><th scope="col">{ textos.CodigoVerQueEs.T(ctx) }</th></tr>
 			for _, f := range fields {
 				<tr>
 					<td>
 						<code>{ f.Name }</code>
 						if f.In != "" {
-							<span class="mut">en { f.In }</span>
+							<span class="mut">{ textos.CodigoVerEnParam.T(ctx, f.In) }</span>
 						}
 						if f.Required {
-							<span class="mut">obligatorio</span>
+							<span class="mut">{ textos.CodigoVerObligatorio.T(ctx) }</span>
 						}
 					</td>
 					<td><code>{ f.Type }</code></td>

@@ -14,6 +14,7 @@ import (
 	"jighub/internal/audit"
 	"jighub/internal/authz"
 	"jighub/internal/campoerr"
+	"jighub/internal/idioma"
 	"jighub/internal/store"
 	"jighub/internal/webhooks"
 )
@@ -100,7 +101,7 @@ type webhookTypeJSON struct {
 func (a *API) webhookTypes(w http.ResponseWriter, r *http.Request, c caller) {
 	out := make([]webhookTypeJSON, 0, len(webhooks.Types))
 	for _, t := range webhooks.Types {
-		out = append(out, webhookTypeJSON{Name: t.Name, Label: t.Label, Exception: t.Exception, Data: t.Data})
+		out = append(out, webhookTypeJSON{Name: t.Name, Label: t.Label.En(idioma.ES), Exception: t.Exception, Data: t.Data})
 	}
 	ok(w, webhookTypesOut{Data: out})
 }

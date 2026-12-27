@@ -94,7 +94,7 @@ func (w *Watcher) landsAfter(ctx context.Context, project, since string, seen ui
 		}
 		// Dar lo leído por entero perdería lands: con error, lo ya visto no se mueve y se reintenta.
 		if q.Before > 0 && *next >= q.Before {
-			return nil, fmt.Errorf("la historia del tronco quedó incompleta: no avanza de página (@%d)", *next)
+			return nil, fmt.Errorf("la historia del tronco quedó incompleta: no avanza de página (@%d)", *next) // idioma: no (registro)
 		}
 		q.Before = *next
 		if err := jigd.Turn(ctx); err != nil {

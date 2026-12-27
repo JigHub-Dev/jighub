@@ -17,6 +17,7 @@ import (
 	"jighub/internal/deps/lockfile"
 	"jighub/internal/store"
 	"jighub/internal/symbols"
+	"jighub/internal/textos"
 )
 
 const famDotnet = "dotnet"
@@ -112,15 +113,15 @@ func dotnetOrigin(o *Origin, manifests []manifest, defSrc string) string {
 	public := slices.Contains(words, "public")
 	switch {
 	case slices.Contains(words, "private") && !slices.Contains(words, "protected"):
-		return "Es privado: nada fuera de su tipo puede usarlo."
+		return o.no(textos.CodigoBuscaNoteCsPrivate)
 	case slices.Contains(words, "internal") && !slices.Contains(words, "protected"):
-		return "Es `internal`: solo se ve dentro de su ensamblado."
+		return o.no(textos.CodigoBuscaNoteCsInternal)
 	case !public && types == "" && jvmType(o.Kind):
-		return "No es `public`: sin decirlo, un tipo de C# es `internal`."
+		return o.no(textos.CodigoBuscaNoteCsImplicit)
 	case ns == "":
-		return "No está en un espacio de nombres: no se sabe cómo lo importaría otro proyecto."
+		return o.no(textos.CodigoBuscaNoteCsNoNamespace)
 	case !public:
-		o.Doubt = append(o.Doubt, "no consta que sea `public`")
+		o.Doubt = append(o.Doubt, dice(textos.CodigoBuscaDoubtNotPublic))
 	}
 	o.scope, o.Package, o.Member = types, ns, types != ""
 	o.word = ns[strings.LastIndexByte(ns, '.')+1:]
@@ -136,7 +137,7 @@ func dotnetOrigin(o *Origin, manifests []manifest, defSrc string) string {
 		o.Dist, _ = csProject(context.Background(), m)
 	}
 	if o.Dist == "" {
-		o.Doubt = append(o.Doubt, "no hay un .csproj encima que diga con qué nombre se publica")
+		o.Doubt = append(o.Doubt, dice(textos.CodigoBuscaDoubtNoCsproj))
 	}
 	return ""
 }
@@ -239,7 +240,7 @@ func dotnetAnalyzer(ctx context.Context, s Search, o *Origin, p store.Project, m
 	return func(file, src string) (File, bool) {
 		f, ok := dotnetUses(o, decls, file, src)
 		if ok && len(own) > 0 {
-			f.Certainty, f.Why = Maybe, append(f.Why, "este proyecto define su propio «"+top+"»")
+			f.perhaps(dice1(textos.CodigoBuscaDoubtOwnNamespace, top))
 		}
 		return f, ok
 	}, nil
@@ -323,7 +324,7 @@ func dotnetUses(o *Origin, decls []csDecl, file, raw string) (File, bool) {
 		if others == 0 {
 			res.sure = append(res.sure, lines...)
 		} else {
-			res.doubt("importa también otros espacios de nombres: el nombre puede ser de otro")
+			res.doubt(dice(textos.CodigoBuscaDoubtManyNamespaces))
 			res.maybe = append(res.maybe, lines...)
 		}
 	default:
@@ -332,13 +333,13 @@ func dotnetUses(o *Origin, decls []csDecl, file, raw string) (File, bool) {
 		})
 		if lines := visible(); inside && len(lines) > 0 && len(res.sure) == 0 {
 			seesHolder = true
-			res.doubt("está dentro de su espacio de nombres y lo usa sin `using`")
+			res.doubt(dice(textos.CodigoBuscaDoubtInNamespace))
 			res.maybe = append(res.maybe, lines...)
 		}
 	}
 	if member && seesHolder && len(res.sure) == 0 {
 		if lines := members(masked, o.Name, spans); len(lines) > 0 {
-			res.doubt("es un miembro: sin analizar tipos no se sabe sobre qué valor se usa")
+			res.doubt(dice(textos.CodigoBuscaDoubtMember))
 			res.maybe = append(res.maybe, lines...)
 		}
 	}

@@ -12,13 +12,14 @@ import (
 
 	"jighub/internal/audit"
 	"jighub/internal/authz"
-	"jighub/internal/boards"
 	"jighub/internal/conv"
+	"jighub/internal/idioma"
 	"jighub/internal/issues"
 	"jighub/internal/labels"
 	"jighub/internal/notify"
 	"jighub/internal/rls"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 type candidate struct {
@@ -73,10 +74,6 @@ WHERE fl.issue_project_id = $1 AND fl.rel = 'fixes' AND fl.state NOT IN ('revert
 		}
 	case ActionAssign:
 		sql += ` AND NOT EXISTS (SELECT 1 FROM issue_assignees a WHERE a.issue_id = i.id AND lower(a.name) = lower(` + arg(r.Assignee) + `::text))`
-	case ActionMove:
-		sql += ` AND NOT EXISTS (SELECT 1 FROM board_items bi JOIN board_values v ON v.item_id = bi.id AND v.field_id = ` + arg(r.FieldID) + `
-    WHERE bi.board_id = ` + arg(r.BoardID) + ` AND bi.project_id = i.project_id AND bi.issue_number = i.number AND bi.archived_at IS NULL
-      AND v.option_id = ` + arg(r.OptionID) + `)`
 	case ActionUnassign: // lo que alguien tiene tomado de la cola lo vigila su plazo, no esta regla
 		sql += ` AND EXISTS (SELECT 1 FROM issue_assignees a WHERE a.issue_id = i.id AND a.kind = 'agent')
     AND NOT EXISTS (SELECT 1 FROM issue_queue iq WHERE iq.issue_id = i.id AND iq.holder <> '')`
@@ -84,9 +81,6 @@ WHERE fl.issue_project_id = $1 AND fl.rel = 'fixes' AND fl.state NOT IN ('revert
 		sql += ` AND i.due_on IS NULL`
 	case ActionQueue: // lo que ya está en la cola no se toca: volver a ponerlo borraría sus intentos
 		sql += ` AND NOT EXISTS (SELECT 1 FROM issue_queue iq WHERE iq.issue_id = i.id)`
-	case ActionArchive:
-		sql += ` AND EXISTS (SELECT 1 FROM board_items bi WHERE bi.board_id = ` + arg(r.BoardID) + ` AND bi.project_id = i.project_id
-    AND bi.issue_number = i.number AND bi.archived_at IS NULL)`
 	}
 	sql += ` AND NOT EXISTS (SELECT 1 FROM automation_runs x WHERE x.rule_id = ` + arg(r.ID) + ` AND x.issue_number = i.number AND x.event_key = ` + key + `)`
 	sql = "SELECT i.number, i.title, " + at + ", " + key + sql + " ORDER BY " + at + ", i.number LIMIT " + arg(limit)
@@ -109,7 +103,7 @@ WHERE fl.issue_project_id = $1 AND fl.rel = 'fixes' AND fl.state NOT IN ('revert
 // RunDue hace una pasada: las reglas que toca mirar (como mucho rulesPerPass), cada una con el contexto de su organización.
 // Devuelve cuántas acciones hizo, contando los issues que se repiten. El fallo de una regla se anota y no para las demás.
 func (s *Service) RunDue(ctx context.Context) (int, error) {
-	all := rls.Maintenance(ctx, "automatizaciones: qué reglas toca mirar y qué registro vence")
+	all := rls.Maintenance(ctx, "automatizaciones: qué reglas toca mirar y qué registro vence") // idioma: no
 	now := s.now()
 	if _, err := s.pool.Exec(all, `DELETE FROM automation_runs WHERE id IN (SELECT id FROM automation_runs WHERE at < $1 LIMIT 1000)`,
 		now.Add(-runsKept)); err != nil {
@@ -148,7 +142,7 @@ func (s *Service) runRule(ctx context.Context, id uuid.UUID) (int, error) {
 	if err != nil || tag.RowsAffected() == 0 {
 		return 0, err
 	}
-	r, err := scanRule(s.pool.QueryRow(ctx, ruleSelect+` WHERE r.id = $1`, id))
+	r, err := scanRule(s.pool.QueryRow(ctx, ruleSelect+` AND r.id = $1`, id))
 	if err != nil {
 		return 0, err
 	}
@@ -161,7 +155,7 @@ func (s *Service) runRule(ctx context.Context, id uuid.UUID) (int, error) {
 		return 0, err
 	}
 	cp := conv.Project{ID: p.ID, OrgID: org.ID, OrgSlug: org.Slug, Slug: p.Slug}
-	board, reason, err := s.check(ctx, r, p)
+	reason, err := s.check(ctx, r, p)
 	if err != nil {
 		return 0, err
 	}
@@ -213,8 +207,7 @@ VALUES ($1, $2, $3, $4, 'pending', $5, $6) ON CONFLICT ON CONSTRAINT automation_
 		} else if err != nil {
 			return done, err
 		}
-		// Lo que hace una regla no dispara las reglas del tablero.
-		acted := s.act(boards.WithoutRules(ctx), r, board, cp, c.number)
+		acted := s.act(ctx, r, cp, c.number)
 		// Lo que pasó con lo reclamado se anota aunque la pasada se esté cortando: si no, quedaría «sin terminar» para siempre.
 		keep, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 		var stop bool
@@ -222,7 +215,7 @@ VALUES ($1, $2, $3, $4, 'pending', $5, $6) ON CONFLICT ON CONSTRAINT automation_
 		case acted == nil:
 			_, err = s.pool.Exec(keep, `UPDATE automation_runs SET result = 'done' WHERE id = $1`, run)
 			done++
-		case errors.Is(acted, issues.ErrNotFound) || errors.Is(acted, issues.ErrState) || errors.Is(acted, boards.ErrIssue):
+		case errors.Is(acted, issues.ErrNotFound) || errors.Is(acted, issues.ErrState):
 			err = s.failRun(keep, run, "issue")
 		case errors.Is(acted, errLabeler):
 			err = s.failRun(keep, run, ReasonLabeler)
@@ -252,32 +245,31 @@ VALUES ($1, $2, $3, $4, 'pending', $5, $6) ON CONFLICT ON CONSTRAINT automation_
 	return done, err
 }
 
-// check vuelve a comprobar los permisos y lo que la regla señala. Devuelve el tablero si la acción lo usa, y el código por
-// el que hay que apagarla si ya no puede actuar. Un fallo de la base no la apaga.
-func (s *Service) check(ctx context.Context, r Rule, p store.Project) (boards.Board, string, error) {
-	var b boards.Board
+// check vuelve a comprobar los permisos y lo que la regla señala. Devuelve el código por el que hay que apagarla si ya no
+// puede actuar. Un fallo de la base no la apaga.
+func (s *Service) check(ctx context.Context, r Rule, p store.Project) (string, error) {
 	if r.CreatedBy == nil {
-		return b, ReasonOwner, nil
+		return ReasonOwner, nil
 	}
 	u, err := s.q.GetUser(ctx, *r.CreatedBy)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return b, ReasonOwner, nil
+		return ReasonOwner, nil
 	} else if err != nil {
-		return b, "", err
+		return "", err
 	}
 	// Tres comprobaciones y tienen que valer todas: la cuenta hoy, el token como se guardó y el token como está hoy.
 	owner := authz.ActorOf(u)
 	if ok, err := s.reaches(ctx, u, p.OrgID); err != nil {
-		return b, "", err
+		return "", err
 	} else if !ok {
-		return b, ReasonOwner, nil
+		return ReasonOwner, nil
 	}
 	withToken, alive, err := s.limited(ctx, owner, r.limit)
 	if err != nil {
-		return b, "", err
+		return "", err
 	}
 	if !alive {
-		return b, ReasonToken, nil
+		return ReasonToken, nil
 	}
 	for i, actor := range append([]authz.Actor{owner}, withToken...) {
 		err := s.may(ctx, actor, p)
@@ -286,38 +278,27 @@ func (s *Service) check(ctx context.Context, r Rule, p store.Project) (boards.Bo
 		}
 		if errors.Is(err, ErrForbidden) {
 			if i == 0 {
-				return b, ReasonOwner, nil
+				return ReasonOwner, nil
 			}
-			return b, ReasonToken, nil
+			return ReasonToken, nil
 		} else if err != nil {
-			return b, "", err
+			return "", err
 		}
 	}
 	if r.Trigger == TriggerLabeled && r.LabelID == nil {
-		return b, ReasonLabel, nil
+		return ReasonLabel, nil
 	}
 	switch r.Action {
 	case ActionLabel:
 		if r.AddLabelID == nil {
-			return b, ReasonLabel, nil
+			return ReasonLabel, nil
 		}
 	case ActionAssign:
 		if r.Assignee == "" {
-			return b, ReasonAssignee, nil
-		}
-	case ActionMove, ActionArchive:
-		if r.BoardID == nil || r.Action == ActionMove && (r.FieldID == nil || r.OptionID == nil) {
-			return b, ReasonBoard, nil
-		}
-		// Se busca en la organización del proyecto: un tablero de otra no sale.
-		b, err = s.boards.Get(ctx, p.OrgID, r.Board)
-		if errors.Is(err, boards.ErrNotFound) || err == nil && (b.ID != *r.BoardID || b.Closed()) {
-			return b, ReasonBoard, nil
-		} else if err != nil {
-			return b, "", err
+			return ReasonAssignee, nil
 		}
 	}
-	return b, "", nil
+	return "", nil
 }
 
 // permanent es el código de apagado de un fallo que no se arregla reintentando.
@@ -327,13 +308,11 @@ func permanent(err error) string {
 		return ReasonAssignee
 	case errors.Is(err, labels.ErrNotFound): // una heredada que el proyecto tapó con otra suya
 		return ReasonLabel
-	case errors.Is(err, boards.ErrClosed), errors.Is(err, boards.ErrNotFound), errors.Is(err, boards.ErrField), errors.Is(err, boards.ErrOption):
-		return ReasonBoard
 	}
 	return ""
 }
 
-func (s *Service) act(ctx context.Context, r Rule, b boards.Board, cp conv.Project, number int) error {
+func (s *Service) act(ctx context.Context, r Rule, cp conv.Project, number int) error {
 	switch r.Action {
 	case ActionQueue:
 		return s.enqueue(ctx, r, cp, number)
@@ -346,10 +325,6 @@ func (s *Service) act(ctx context.Context, r Rule, b boards.Board, cp conv.Proje
 		return err
 	case ActionAssign:
 		return s.issues.Assign(ctx, cp, number, bot, r.Assignee)
-	case ActionMove:
-		return s.boards.PutInColumn(ctx, b, cp.ID, number, *r.FieldID, *r.OptionID, bot)
-	case ActionArchive:
-		return s.boards.Archive(ctx, b, cp.ID, number)
 	}
 	return s.notify(ctx, r, cp, number)
 }
@@ -407,7 +382,9 @@ func (s *Service) disable(ctx context.Context, r Rule, p store.Project, cp conv.
 	full := cp.OrgSlug + "/" + cp.Slug
 	off, err := s.turnOff(ctx, p, offNotice{
 		kind: notify.KindRuleOff, subject: "regla " + r.ID.String(), href: "/" + full + "/ajustes/automatizaciones",
-		title: "Se apagó una automatización en " + full + ": la de cuando " + r.When() + ".",
+		titleIn: func(ctx context.Context) string {
+			return textos.EnjambreAgentesReglaApagadaAviso.T(ctx, full, r.WhenIn(ctx))
+		},
 	}, `UPDATE automation_rules SET enabled = false, disabled_reason = $2 WHERE id = $1 AND enabled`, r.ID, code)
 	if err != nil || !off {
 		return err
@@ -423,6 +400,8 @@ func (s *Service) disable(ctx context.Context, r Rule, p store.Project, cp conv.
 type offNotice struct {
 	kind                 notify.Kind
 	subject, title, href string
+	// titleIn, si está, escribe title en el idioma de cada persona avisada.
+	titleIn func(context.Context) string
 }
 
 // turnOff corre el UPDATE que apaga y, si encontró algo encendido, avisa a quien mantiene el proyecto y puede verlo. Todo en una
@@ -453,12 +432,22 @@ func (s *Service) turnOff(ctx context.Context, p store.Project, n offNotice, upd
 		off = true
 		q := store.New(tx)
 		for _, user := range tell {
+			title := n.title
+			if n.titleIn != nil {
+				lang := ""
+				if u, err := q.GetUser(ctx, user); err == nil {
+					lang = u.Language
+				} else if !errors.Is(err, pgx.ErrNoRows) {
+					return err
+				}
+				title = n.titleIn(idioma.Con(ctx, lang))
+			}
 			_, err := q.BumpRecentNotification(ctx, store.BumpRecentNotificationParams{
-				UserID: user, ProjectID: &p.ID, Kind: kind, Subject: n.subject, Title: n.title, Href: n.href, Detail: []byte("{}"),
+				UserID: user, ProjectID: &p.ID, Kind: kind, Subject: n.subject, Title: title, Href: n.href, Detail: []byte("{}"),
 			})
 			if errors.Is(err, pgx.ErrNoRows) {
 				_, err = q.InsertNotification(ctx, store.InsertNotificationParams{
-					UserID: user, ProjectID: &p.ID, Kind: kind, Urgency: string(notify.Immediate), Subject: n.subject, Title: n.title, Href: n.href, Detail: []byte("{}"),
+					UserID: user, ProjectID: &p.ID, Kind: kind, Urgency: string(notify.Immediate), Subject: n.subject, Title: title, Href: n.href, Detail: []byte("{}"),
 				})
 			}
 			if err != nil {

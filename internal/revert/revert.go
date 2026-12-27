@@ -18,10 +18,12 @@ import (
 
 	"jighub/internal/authz"
 	"jighub/internal/autoria"
+	"jighub/internal/idioma"
 	"jighub/internal/jigd"
 	"jighub/internal/motivo"
 	"jighub/internal/proposals"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // MaxReason es lo que admite el motivo que escribe la persona, en caracteres.
@@ -32,6 +34,8 @@ type Error struct {
 	Status int
 	Code   string // código de la API
 	Msg    string
+	// said es Msg en el idioma de quien lo lee (MsgIn); nil si no hay traducción.
+	said func(context.Context) string
 	// person: jig lo negó porque hace falta una persona; ask es a quién pedírselo («» si no se sabe).
 	person bool
 	ask    string
@@ -43,12 +47,34 @@ func failf(status int, code, format string, a ...any) *Error {
 	return &Error{Status: status, Code: code, Msg: fmt.Sprintf(format, a...)}
 }
 
+// says es failf de un texto que la web dice en el idioma de quien mira; Msg queda en español, que es lo que lee la API.
+func says(status int, code string, say func(context.Context) string) *Error {
+	return &Error{Status: status, Code: code, Msg: say(idioma.Con(context.Background(), "es")), said: say}
+}
+
+// MsgIn es Msg en el idioma de ctx.
+func (e *Error) MsgIn(ctx context.Context) string {
+	if e.said == nil || idioma.Actual(ctx) == idioma.ES {
+		return e.Msg
+	}
+	return e.said(ctx)
+}
+
+// Mensaje es lo que la web le enseña a una persona de un fallo al revertir, en el idioma de ctx.
+func Mensaje(ctx context.Context, err error) string {
+	var own *Error
+	if errors.As(err, &own) {
+		return own.MsgIn(ctx)
+	}
+	return proposals.Mensaje(ctx, err)
+}
+
 // CodeNothing es el código de «no hay nada que revertir».
 const CodeNothing = "nothing_to_revert"
 
 // Nothing es el error de «ya está deshecho».
 func Nothing(tx uint64) *Error {
-	return failf(http.StatusConflict, CodeNothing, "No hay nada que revertir: el tronco ya no tiene lo que puso @%d.", tx)
+	return says(http.StatusConflict, CodeNothing, func(ctx context.Context) string { return textos.RevisionPropuestasNadaQueRevertir.T(ctx, tx) })
 }
 
 // humanRequired dice que jig negó la operación porque el token no lleva una persona autenticada.
@@ -66,16 +92,16 @@ func humanRequired(err error) bool {
 
 // askPerson es lo que se le dice a un agente que quiere revertir txs: quién puede hacerlo y con qué pedírselo.
 func askPerson(ask, project, trunk string, txs []uint64) *Error {
-	who := "la persona que responde por ti"
+	who := "la persona que responde por ti" // idioma: no (solo API y jh)
 	if ask != "" {
-		who = "@" + ask + ", que responde por ti,"
+		who = "@" + ask + ", que responde por ti," // idioma: no (solo API y jh)
 	}
 	what, order := FormatSelection(txs), ""
 	if trunk != "" {
-		what, order = what+" del tronco "+trunk, " --tronco "+trunk
+		what, order = what+" del tronco "+trunk, " --tronco "+trunk // idioma: no (solo API y jh)
 	}
 	e := failf(http.StatusForbidden, "forbidden",
-		"Revertir lo hace una persona y este token es de un agente: no se revirtió nada. Pídele a %s que revierta %s en el proyecto %s (en la web o con `jh revertir`%s).",
+		"Revertir lo hace una persona y este token es de un agente: no se revirtió nada. Pídele a %s que revierta %s en el proyecto %s (en la web o con `jh revertir`%s).", // idioma: no (solo API y jh)
 		who, what, project, order)
 	e.person, e.ask = true, ask
 	return e
@@ -92,11 +118,23 @@ func (e *ClashError) Error() string {
 	for i, c := range e.Clashes {
 		paths[i] = c.Path
 	}
-	return fmt.Sprintf("@%d no se puede revertir solo sobre @%d: choca en %s. No se guardó nada. %s", e.Tx, e.Tip, strings.Join(paths, ", "), NextStep)
+	return fmt.Sprintf("@%d no se puede revertir solo sobre @%d: choca en %s. No se guardó nada. %s", e.Tx, e.Tip, strings.Join(paths, ", "), NextStep) // idioma: no (API; la web usa MessageIn)
+}
+
+// MessageIn es Error en el idioma de ctx, para la web.
+func (e *ClashError) MessageIn(ctx context.Context) string {
+	if idioma.Actual(ctx) == idioma.ES {
+		return e.Error()
+	}
+	paths := make([]string, len(e.Clashes))
+	for i, c := range e.Clashes {
+		paths[i] = c.Path
+	}
+	return textos.RevisionPropuestasRevertChoca.T(ctx, e.Tx, e.Tip, strings.Join(paths, ", ")) + " " + textos.RevisionPropuestasRevertSiguientePaso.T(ctx)
 }
 
 // NextStep es lo que se puede hacer cuando la reversión choca.
-const NextStep = "Revierte antes los cambios posteriores que tocaron esos archivos, del más nuevo al más viejo, o corrige los archivos a mano sobre la punta."
+const NextStep = "Revierte antes los cambios posteriores que tocaron esos archivos, del más nuevo al más viejo, o corrige los archivos a mano sobre la punta." // idioma: no (API; la web usa el texto del catálogo)
 
 // Change es un archivo que tocó el @N que se revierte.
 type Change struct {
@@ -141,12 +179,20 @@ type MassDeleteError struct {
 }
 
 func (e *MassDeleteError) Error() string {
-	files := "archivos"
+	files := "archivos" // idioma: no (API y jh; la web usa MessageIn)
 	if e.Deleted == 1 {
-		files = "archivo"
+		files = "archivo" // idioma: no (API y jh)
 	}
-	return fmt.Sprintf("Revertir %s borra %d %s y jig lo frena por grande: no se guardó nada. Si es a propósito, repite con allow_mass_delete: true (en `jh`, --borrado-masivo).",
+	return fmt.Sprintf("Revertir %s borra %d %s y jig lo frena por grande: no se guardó nada. Si es a propósito, repite con allow_mass_delete: true (en `jh`, --borrado-masivo).", // idioma: no (API y jh)
 		FormatSelection(e.Txs), e.Deleted, files)
+}
+
+// MessageIn es Error en el idioma de ctx, para la web.
+func (e *MassDeleteError) MessageIn(ctx context.Context) string {
+	if idioma.Actual(ctx) == idioma.ES {
+		return e.Error()
+	}
+	return textos.RevisionPropuestasBorradoMasivo.T(ctx, FormatSelection(e.Txs), textos.RevisionPropuestasArchivosBorrados.T(ctx, e.Deleted))
 }
 
 // Preview es lo que haría la reversión sin escribir nada.
@@ -188,7 +234,7 @@ func (s Service) Prepare(ctx context.Context, project string, tx uint64) (Plan, 
 		return Plan{}, err
 	}
 	if show.Parent == 0 || show.Kind.Type == "import" || show.Kind.Type == "origin" {
-		return Plan{}, failf(http.StatusUnprocessableEntity, "no_parent", "@%d es el primer cambio del proyecto: no hay un estado anterior al que volver.", tx)
+		return Plan{}, says(http.StatusUnprocessableEntity, "no_parent", func(ctx context.Context) string { return textos.RevisionPropuestasPrimerCambio.T(ctx, tx) })
 	}
 	diff, err := s.JD.DiffStat(ctx, project, tx)
 	if err != nil {
@@ -196,7 +242,7 @@ func (s Service) Prepare(ctx context.Context, project string, tx uint64) (Plan, 
 	}
 	plan := Plan{Tx: tx, Parent: show.Parent, Motive: show.Motive}
 	for _, f := range diff.Files {
-		if f.Note != "carpeta vacía" {
+		if f.NoteCode != jigd.NoteEmptyDir {
 			plan.Changes = append(plan.Changes, Change{Path: f.Path, From: f.OldPath, Op: f.Op})
 		}
 	}
@@ -205,13 +251,18 @@ func (s Service) Prepare(ctx context.Context, project string, tx uint64) (Plan, 
 
 // CheckReason valida el motivo que escribe la persona; vacío si vale.
 func CheckReason(reason string) string {
+	return CheckReasonIn(idioma.Con(context.Background(), "es"), reason)
+}
+
+// CheckReasonIn es CheckReason en el idioma de ctx.
+func CheckReasonIn(ctx context.Context, reason string) string {
 	switch {
 	case strings.TrimSpace(reason) == "":
-		return "Escribe por qué se revierte: es el «por qué» que jig guarda con el cambio."
+		return textos.RevisionPropuestasEscribePorQue.T(ctx)
 	case strings.ContainsAny(reason, "\n\r"):
-		return "El motivo es una sola línea."
+		return textos.RevisionPropuestasMotivoUnaLinea.T(ctx)
 	case len([]rune(reason)) > MaxReason:
-		return fmt.Sprintf("El motivo admite hasta %d caracteres.", MaxReason)
+		return textos.RevisionPropuestasMotivoLargo.T(ctx, MaxReason)
 	}
 	return ""
 }
@@ -232,7 +283,7 @@ func (s Service) input(ctx context.Context, project string, plan Plan, u store.U
 		Project: project, Trunk: s.Trunk, Tx: plan.Tx, Motive: reason,
 		Task:  "Revertir " + ref,
 		Agent: u.Handle, Human: human,
-		Notes: fmt.Sprintf("Lo pidió %s desde jighub: revierte %s.", u.Handle, ref), // sin su motivo: puede llevar un título
+		Notes: fmt.Sprintf("Lo pidió %s desde jighub: revierte %s.", u.Handle, ref), // sin su motivo: puede llevar un título // idioma: no (se guarda en jig)
 	}
 }
 
@@ -320,7 +371,7 @@ func (s Service) Rehearse(ctx context.Context, project string, plan Plan, u stor
 		}
 	}
 	if !r.Clean && len(out.Clashes) == 0 {
-		return out, errors.New("jigd dice que la reversión choca y no dice en qué archivos")
+		return out, errors.New("jigd dice que la reversión choca y no dice en qué archivos") // idioma: no (interno)
 	}
 	return out, nil
 }
@@ -360,20 +411,33 @@ func (s Service) Apply(ctx context.Context, p store.Project, plan Plan, u store.
 	return Outcome{Tx: done.Tx}, nil
 }
 
+// ClashesIn son los choques con Why en el idioma de ctx, para la web; in no se toca.
+func ClashesIn(ctx context.Context, in []proposals.Clash) []proposals.Clash {
+	out := slices.Clone(in)
+	for i := range out {
+		for _, why := range []idioma.Texto{textos.RevisionPropuestasChoqueMismo, textos.RevisionPropuestasChoqueBorradoOMovido, textos.RevisionPropuestasChoqueModificado, textos.RevisionPropuestasChoqueRutaOcupada} {
+			if out[i].Why == why.En(idioma.ES) {
+				out[i].Why = why.T(ctx)
+			}
+		}
+	}
+	return out
+}
+
 // clashes traduce los choques de jig. «base» es lo que dejó @N, «mine» lo que había antes y «theirs» la punta.
 func clashes(in []jigd.Conflict) []proposals.Clash {
 	var out []proposals.Clash
 	for _, c := range in {
-		why := "un cambio posterior tocó lo mismo y jig no puede combinarlo con la reversión"
+		why := textos.RevisionPropuestasChoqueMismo
 		switch {
 		case c.TheirsHash == "":
-			why = "un cambio posterior lo borró o lo movió"
+			why = textos.RevisionPropuestasChoqueBorradoOMovido
 		case c.MineHash == "":
-			why = "revertir lo borra, porque lo creó este cambio, y un cambio posterior lo modificó"
+			why = textos.RevisionPropuestasChoqueModificado
 		case c.BaseHash == "":
-			why = "este cambio lo borró y uno posterior creó otro archivo en la misma ruta"
+			why = textos.RevisionPropuestasChoqueRutaOcupada
 		}
-		out = append(out, proposals.Clash{Path: c.Path, Why: why, Txs: c.Txs})
+		out = append(out, proposals.Clash{Path: c.Path, Why: why.En(idioma.ES), Txs: c.Txs})
 	}
 	return out
 }
@@ -386,11 +450,11 @@ func Explain(err error) *Error {
 	}
 	var clash *ClashError
 	if errors.As(err, &clash) {
-		return failf(http.StatusConflict, "conflict", "%s", clash.Error())
+		return says(http.StatusConflict, "conflict", clash.MessageIn)
 	}
 	var mass *MassDeleteError
 	if errors.As(err, &mass) {
-		return failf(http.StatusConflict, "mass_delete", "%s", mass.Error())
+		return says(http.StatusConflict, "mass_delete", mass.MessageIn)
 	}
 	var review *jigd.ReviewError
 	if errors.As(err, &review) {
@@ -409,19 +473,23 @@ func Explain(err error) *Error {
 	}
 	switch je.Code {
 	case "Closed":
-		return failf(http.StatusConflict, "conflict", "Ese tronco está cerrado y no admite cambios, ni se reabre. El arreglo va a principal y, si hace falta, se lleva desde allí a un tronco de versión abierto.")
+		return says(http.StatusConflict, "conflict", textos.RevisionPropuestasTroncoCerrado.T)
 	case jigd.CodeOutdated:
 		return failf(http.StatusConflict, "outdated", "%s", motivo.Limpio(je.Message))
 	case "Conflict":
-		return failf(http.StatusConflict, "conflict", "El tronco cambió mientras se revertía y jig no pudo unirlo. No se guardó nada: vuelve a intentarlo.")
+		return says(http.StatusConflict, "conflict", textos.RevisionPropuestasTroncoCambioAlRevertir.T)
 	case "CheckFailed":
-		return failf(http.StatusUnprocessableEntity, "check_failed", "jig no entró la reversión: el comando de comprobación del proyecto falló. Arregla a mano sobre la punta lo que dice (o revierte antes lo que depende de ese cambio) y súbelo como un cambio normal o una propuesta. %s", je.Message)
+		return says(http.StatusUnprocessableEntity, "check_failed", func(ctx context.Context) string { return textos.RevisionPropuestasFalloComprobacion.T(ctx, je.Message) })
 	case "Forbidden":
-		return failf(http.StatusForbidden, "forbidden", "jig no deja entrar este cambio: %s", motivo.Limpio(je.Message))
+		return says(http.StatusForbidden, "forbidden", func(ctx context.Context) string {
+			return textos.RevisionPropuestasNoDejaEntrar.T(ctx, motivo.Limpio(je.Message))
+		})
 	case "Busy":
-		return failf(http.StatusServiceUnavailable, "busy", "jig está ocupado con otros cambios. Espera unos segundos e inténtalo otra vez.")
+		return says(http.StatusServiceUnavailable, "busy", textos.RevisionPropuestasJigOcupado.T)
 	case "InvalidArgument", "BlockedPath", "CaseCollision":
-		return failf(http.StatusUnprocessableEntity, "invalid", "jig rechazó la reversión: %s", motivo.Limpio(je.Message))
+		return says(http.StatusUnprocessableEntity, "invalid", func(ctx context.Context) string {
+			return textos.RevisionPropuestasJigRechazo.T(ctx, motivo.Limpio(je.Message))
+		})
 	}
 	return nil
 }

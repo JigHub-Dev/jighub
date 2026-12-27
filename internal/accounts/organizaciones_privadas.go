@@ -9,15 +9,15 @@ import (
 	"jighub/internal/audit"
 	"jighub/internal/authz"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // Cada organización es pública o privada (docs/DECISIONES.md, 2026-12-21). De una privada no cuelga nada público: ni proyectos,
-// ni tableros, ni patrocinio, ni colecciones, ni agentes con perfil.
+// ni patrocinio, ni colecciones, ni agentes con perfil.
 
 // PublicThings es lo que impide hacer privada una organización.
 type PublicThings struct {
 	Projects    []store.Project
-	Boards      []store.ListPublicBoardsOfOrgRow
 	Sponsor     bool // página de patrocinio activa
 	Collections []store.ListCollectionsOfOrgRow
 	Agents      []store.User
@@ -25,7 +25,7 @@ type PublicThings struct {
 
 // Empty dice si no queda nada por resolver.
 func (p PublicThings) Empty() bool {
-	return len(p.Projects) == 0 && len(p.Boards) == 0 && !p.Sponsor && len(p.Collections) == 0 && len(p.Agents) == 0
+	return len(p.Projects) == 0 && !p.Sponsor && len(p.Collections) == 0 && len(p.Agents) == 0
 }
 
 // SetOrgPrivate hace privada la organización, o pública. Si va a ser privada y todavía tiene algo público no cambia nada y devuelve
@@ -70,9 +70,6 @@ func publicThings(ctx context.Context, q *store.Queries, org store.Organization)
 	if left.Projects, err = q.ListPublicProjectsOfOrg(ctx, org.ID); err != nil {
 		return left, err
 	}
-	if left.Boards, err = q.ListPublicBoardsOfOrg(ctx, org.ID); err != nil {
-		return left, err
-	}
 	page, err := q.GetSponsorProfileOfOrg(ctx, &org.ID)
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return left, err
@@ -89,7 +86,7 @@ func publicThings(ctx context.Context, q *store.Queries, org store.Organization)
 // proyectos, también los de internal/onboarding.
 func CheckOrgAllows(org store.Organization, visibility string) error {
 	if org.Private && visibility == authz.VisPublic {
-		return invalid("%s es una organización privada: no puede tener proyectos públicos. Sus dueños pueden hacerla pública desde su presentación.", org.Name)
+		return errCon1(KindInvalid, textos.OrgEOrgPrivadaSinPublicos, org.Name)
 	}
 	return nil
 }

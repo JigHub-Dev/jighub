@@ -378,6 +378,12 @@ func decodeBody(w http.ResponseWriter, r *http.Request, v any) bool {
 	return readBody(w, r, v, bodyRules{max: 1 << 20})
 }
 
+// created contesta 201 con lo creado.
+func created(w http.ResponseWriter, v any) {
+	w.WriteHeader(http.StatusCreated)
+	_ = json.NewEncoder(w).Encode(v)
+}
+
 func (a *API) relCreate(w http.ResponseWriter, r *http.Request, c caller) {
 	org, p, cp, good := a.projectFor(w, r, c)
 	if !good || !a.needLand(w, r, c, p, "project", p.ID.String()) {

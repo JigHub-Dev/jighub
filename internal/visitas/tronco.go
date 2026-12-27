@@ -32,7 +32,7 @@ type Trunk struct {
 // VisitTrunk apunta que user está viendo el tronco y devuelve lo nuevo. Como en las conversaciones, «la última visita» no se
 // mueve hasta pasada media hora sin volver: recargar enseña lo mismo. handle es su nombre: lo que entró él no es novedad.
 func (s *Service) VisitTrunk(ctx context.Context, project, user uuid.UUID, handle string) (Trunk, error) {
-	since, err := s.q.TouchConvVisit(ctx, store.TouchConvVisitParams{UserID: user, ProjectID: project, SubjectKind: trunkSubject, SubjectKey: ""})
+	since, err := s.toca(ctx, store.TouchConvVisitParams{UserID: user, ProjectID: project, SubjectKind: trunkSubject, SubjectKey: ""})
 	if err != nil {
 		return Trunk{}, err
 	}

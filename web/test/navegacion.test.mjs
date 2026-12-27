@@ -9,7 +9,10 @@ const sondeo = (proyecto, montada) =>
 
 test('el sondeo de otra página no se conserva al fundir: pediría para siempre lo del proyecto anterior', () => {
   assert.equal(conservaIsla(sondeo('jighub', true), sondeo('acuario')), false)
-  assert.equal(conservaIsla(sondeo('jighub', true), sondeo('jighub')), true)
+})
+
+test('lo que se refresca por SSE se repinta aunque sea la misma isla con la misma URL: si no, la franja pide y tira la respuesta', () => {
+  assert.equal(conservaIsla(sondeo('jighub', true), sondeo('jighub')), false)
 })
 
 test('una isla montada se conserva solo si la nueva es la misma isla con la misma fuente', () => {

@@ -3,7 +3,6 @@ package web
 import (
 	"context"
 	"errors"
-	"log/slog"
 	"net/http"
 	"strconv"
 	"strings"
@@ -20,29 +19,30 @@ import (
 	"jighub/internal/community"
 	"jighub/internal/conv"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/ui"
 	"jighub/internal/web/vistas/vadmin"
 	"jighub/internal/web/vistas/vbase"
 )
 
 func init() {
-	vbase.AuditLabels["moderation.comment.hide"] = "Ocultó un comentario o una descripción"
-	vbase.AuditLabels["moderation.comment.show"] = "Restauró un comentario o una descripción"
-	vbase.AuditLabels["moderation.comment.images"] = "Quitó las imágenes de un comentario o una descripción"
-	vbase.AuditLabels["moderation.comment.delete"] = "Borró un comentario de otra persona"
-	vbase.AuditLabels["moderation.discussion.hide"] = "Ocultó una discusión"
-	vbase.AuditLabels["moderation.discussion.show"] = "Restauró una discusión"
-	vbase.AuditLabels["moderation.thread.lock"] = "Bloqueó una conversación"
-	vbase.AuditLabels["moderation.thread.unlock"] = "Desbloqueó una conversación"
-	vbase.AuditLabels["moderation.takedown.appeal"] = "Apeló algo oculto o retirado"
-	vbase.AuditLabels["moderation.takedown.keep"] = "Mantuvo algo oculto o retirado tras una apelación"
-	vbase.AuditLabels["moderation.takedown.restore"] = "Restauró algo oculto o retirado tras una apelación"
-	vbase.AuditLabels["discussion.answer"] = "Marcó o quitó la respuesta de una discusión"
-	vbase.AuditLabels["discussion.pin"] = "Fijó una discusión"
-	vbase.AuditLabels["discussion.unpin"] = "Desfijó una discusión"
-	vbase.AuditLabels["moderation.thread.close"] = "Cerró una discusión de otra persona"
-	vbase.AuditLabels["moderation.thread.reopen"] = "Reabrió una discusión de otra persona"
-	vbase.AuditLabels["moderation.unblock"] = "Desbloqueó una cuenta"
+	vbase.AuditText("moderation.comment.hide", textos.OrgDAuditCommentHide)
+	vbase.AuditText("moderation.comment.show", textos.OrgDAuditCommentShow)
+	vbase.AuditText("moderation.comment.images", textos.OrgDAuditCommentImages)
+	vbase.AuditText("moderation.comment.delete", textos.OrgDAuditCommentDelete)
+	vbase.AuditText("moderation.discussion.hide", textos.OrgDAuditDiscHide)
+	vbase.AuditText("moderation.discussion.show", textos.OrgDAuditDiscShow)
+	vbase.AuditText("moderation.thread.lock", textos.OrgDAuditThreadLock)
+	vbase.AuditText("moderation.thread.unlock", textos.OrgDAuditThreadUnlock)
+	vbase.AuditText("moderation.takedown.appeal", textos.OrgDAuditAppeal)
+	vbase.AuditText("moderation.takedown.keep", textos.OrgDAuditAppealKeep)
+	vbase.AuditText("moderation.takedown.restore", textos.OrgDAuditAppealRestore)
+	vbase.AuditText("discussion.answer", textos.OrgDAuditDiscAnswer)
+	vbase.AuditText("discussion.pin", textos.OrgDAuditDiscPin)
+	vbase.AuditText("discussion.unpin", textos.OrgDAuditDiscUnpin)
+	vbase.AuditText("moderation.thread.close", textos.OrgDAuditThreadClose)
+	vbase.AuditText("moderation.thread.reopen", textos.OrgDAuditThreadReopen)
+	vbase.AuditText("moderation.unblock", textos.OrgDAuditUnblock)
 }
 
 func (s *Server) registerModeracion(g, p *http.ServeMux) {
@@ -70,7 +70,7 @@ func (s *Server) reportForm(w http.ResponseWriter, r *http.Request, pg vbase.Pag
 }
 
 func (s *Server) reportDone(w http.ResponseWriter, r *http.Request, back string, err error) {
-	s.finish(w, r, back, comErr(err), "Gracias: lo recibe "+"quien modera. No sabrá quién lo reportó, salvo que haga falta para atenderlo. Cuando se revise te avisamos en jighub.")
+	s.finish(w, r, back, comErr(err), textos.OrgDReportThanks.T(r.Context()))
 }
 
 func (s *Server) readReport(w http.ResponseWriter, r *http.Request) (reason, detail string, ok bool) {
@@ -93,8 +93,10 @@ func (s *Server) reportUserForm(w http.ResponseWriter, r *http.Request, u store.
 		s.notFound(w, r)
 		return
 	}
-	pg := s.liteUser(w, r, &u, "", "Reportar", vbase.Crumb{Label: who.Handle, Href: "/u/" + who.Handle}, vbase.Crumb{Label: "Reportar"})
-	s.reportForm(w, r, pg, "la cuenta @"+who.Handle, "/u/"+who.Handle+"/reportar", "/u/"+who.Handle, "Lo recibe quien administra la instalación.")
+	ctx := r.Context()
+	report := textos.OrgDReport.T(ctx)
+	pg := s.liteUser(w, r, &u, "", report, vbase.Crumb{Label: who.Handle, Href: "/u/" + who.Handle}, vbase.Crumb{Label: report})
+	s.reportForm(w, r, pg, textos.OrgDTheAccount.T(ctx, who.Handle), "/u/"+who.Handle+"/reportar", "/u/"+who.Handle, textos.OrgDToInstance.T(ctx))
 }
 
 func (s *Server) reportUserPost(w http.ResponseWriter, r *http.Request, u store.User) {
@@ -106,7 +108,7 @@ func (s *Server) reportUserPost(w http.ResponseWriter, r *http.Request, u store.
 	}
 	reason, detail, ok := s.readReport(w, r)
 	if !ok {
-		s.fail(w, r, http.StatusBadRequest, "No entendimos ese formulario", "Recarga la página e inténtalo otra vez.")
+		s.fail(w, r, http.StatusBadRequest, textos.OrgDBadForm.T(r.Context()), textos.OrgDReloadRetry.T(r.Context()))
 		return
 	}
 	_, err = s.com.Report(ctx, community.ReportInput{Reporter: u, Kind: "user", TargetID: who.ID.String(), Label: "@" + who.Handle, Href: "/u/" + who.Handle, TargetUser: &who.ID, Reason: reason, Detail: detail})
@@ -118,8 +120,10 @@ func (s *Server) reportProjectForm(w http.ResponseWriter, r *http.Request, ref v
 		s.toLogin(w, r)
 		return
 	}
-	pg := s.lite(w, r, ref, u, "comunidad", "Reportar", vbase.Crumb{Label: "Comunidad", Href: ref.Base() + "/comunidad"}, vbase.Crumb{Label: "Reportar"})
-	s.reportForm(w, r, pg, "el proyecto "+ref.Project.Name, ref.Base()+"/reportar", ref.Base()+"/comunidad", "Lo recibe quien administra la instalación.")
+	ctx := r.Context()
+	report := textos.OrgDReport.T(ctx)
+	pg := s.lite(w, r, ref, u, "comunidad", report, vbase.Crumb{Label: textos.OrgDCommunity.T(ctx), Href: ref.Base() + "/comunidad"}, vbase.Crumb{Label: report})
+	s.reportForm(w, r, pg, textos.OrgDTheProject.T(ctx, ref.Project.Name), ref.Base()+"/reportar", ref.Base()+"/comunidad", textos.OrgDToInstance.T(ctx))
 }
 
 func (s *Server) reportProjectPost(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
@@ -129,7 +133,7 @@ func (s *Server) reportProjectPost(w http.ResponseWriter, r *http.Request, ref v
 	}
 	reason, detail, ok := s.readReport(w, r)
 	if !ok {
-		s.fail(w, r, http.StatusBadRequest, "No entendimos ese formulario", "Recarga la página e inténtalo otra vez.")
+		s.fail(w, r, http.StatusBadRequest, textos.OrgDBadForm.T(r.Context()), textos.OrgDReloadRetry.T(r.Context()))
 		return
 	}
 	_, err := s.com.Report(r.Context(), community.ReportInput{Reporter: *u, Kind: "project", TargetID: ref.Project.ID.String(), Label: ui.FullName(ref.Org.Slug, ref.Project.Slug), Href: ref.Base(), TargetUser: ref.Project.CreatedBy, Reason: reason, Detail: detail})
@@ -148,15 +152,28 @@ func (s *Server) commentTarget(r *http.Request, ref vbase.ProjectRef) (c store.C
 	}
 	if k, found := s.conv.KindOf(c.SubjectKind); found {
 		href = ref.Base() + k.Path(c.SubjectKey) + "#c-" + c.ID.String()
-		label = "un comentario en " + k.Ref(c.SubjectKey)
+		es := textos.EntregaAES() // la etiqueta se guarda con el reporte
+		label = textos.OrgDCommentOn.T(es, k.Ref(c.SubjectKey))
 		if c.Role == "description" {
-			label = "la descripción de " + k.Ref(c.SubjectKey)
+			label = textos.OrgDDescriptionOf.T(es, k.Ref(c.SubjectKey))
 		}
 		if c.SubjectKind == conv.WikiKind {
 			label = k.Ref(c.SubjectKey)
 		}
 	}
 	return c, href, label, true
+}
+
+// commentWhat es la etiqueta de commentTarget en el idioma de quien reporta.
+func (s *Server) commentWhat(ctx context.Context, c store.ConvComment, label string) string {
+	k, found := s.conv.KindOf(c.SubjectKind)
+	switch {
+	case !found || c.SubjectKind == conv.WikiKind:
+		return label
+	case c.Role == "description":
+		return textos.OrgDDescriptionOf.T(ctx, k.Ref(c.SubjectKey))
+	}
+	return textos.OrgDCommentOn.T(ctx, k.Ref(c.SubjectKey))
 }
 
 func (s *Server) reportCommentForm(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
@@ -169,8 +186,9 @@ func (s *Server) reportCommentForm(w http.ResponseWriter, r *http.Request, ref v
 		s.notFound(w, r)
 		return
 	}
-	pg := s.lite(w, r, ref, u, "comunidad", "Reportar", vbase.Crumb{Label: "Reportar"})
-	s.reportForm(w, r, pg, label, ref.Base()+"/comentarios/"+r.PathValue("id")+"/reportar", href, s.reportGoesTo(r.Context(), ref, s.commentAuthor(r.Context(), c)))
+	report := textos.OrgDReport.T(r.Context())
+	pg := s.lite(w, r, ref, u, "comunidad", report, vbase.Crumb{Label: report})
+	s.reportForm(w, r, pg, s.commentWhat(r.Context(), c, label), ref.Base()+"/comentarios/"+r.PathValue("id")+"/reportar", href, s.reportGoesTo(r.Context(), ref, s.commentAuthor(r.Context(), c)))
 }
 
 func (s *Server) reportCommentPost(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
@@ -185,14 +203,14 @@ func (s *Server) reportCommentPost(w http.ResponseWriter, r *http.Request, ref v
 	}
 	reason, detail, ok := s.readReport(w, r)
 	if !ok {
-		s.fail(w, r, http.StatusBadRequest, "No entendimos ese formulario", "Recarga la página e inténtalo otra vez.")
+		s.fail(w, r, http.StatusBadRequest, textos.OrgDBadForm.T(r.Context()), textos.OrgDReloadRetry.T(r.Context()))
 		return
 	}
 	author := s.commentAuthor(r.Context(), c)
 	// Quien escribió el texto reporta lo que otra persona hizo con él: el reporte no va contra su propia cuenta.
 	mine, err := s.reportOwnHref(r.Context(), ref, c, u.ID)
 	if err != nil {
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos guardar el reporte", "Es un fallo nuestro; inténtalo de nuevo.")
+		s.fail(w, r, http.StatusInternalServerError, textos.OrgDReportNotSaved.T(r.Context()), textos.OrgDOurFaultRetry.T(r.Context()))
 		return
 	}
 	if mine != "" {
@@ -215,32 +233,32 @@ func (s *Server) commentAuthor(ctx context.Context, c store.ConvComment) *uuid.U
 // reportGoesTo dice a quién llega el reporte de algo de target en este proyecto.
 func (s *Server) reportGoesTo(ctx context.Context, ref vbase.ProjectRef, target *uuid.UUID) string {
 	if up, err := s.com.Escalates(ctx, ref.Project.ID, target); err == nil && up {
-		return "Lo recibe quien administra la instalación."
+		return textos.OrgDToInstance.T(ctx)
 	}
-	return "Lo recibe quien mantiene este proyecto."
+	return textos.OrgDToMaintainers.T(ctx)
 }
 
 // ---------- colas ----------
 
-func resolveOptions(kind string, instance bool) []vbase.ResolveOpt {
+func resolveOptions(ctx context.Context, kind string, instance bool) []vbase.ResolveOpt {
 	var o []vbase.ResolveOpt
-	if kind == "discussion" || kind == "comment" || kind == "snippet" || kind == "snippet-comment" || kind == "wiki-image" || kind == "help-offer" {
-		o = append(o, vbase.ResolveOpt{Key: community.ResHidden, Label: "Ocultar el contenido"})
+	if kind == "discussion" || kind == "comment" || kind == "wiki-image" || kind == "help-offer" {
+		o = append(o, vbase.ResolveOpt{Key: community.ResHidden, Label: textos.OrgDResHide.T(ctx)})
 	}
 	if instance {
-		o = append(o, vbase.ResolveOpt{Key: community.ResWarned, Label: "Avisar a la cuenta"}, vbase.ResolveOpt{Key: community.ResBlock, Label: "Sancionar (reputación al mínimo)"})
+		o = append(o, vbase.ResolveOpt{Key: community.ResWarned, Label: textos.OrgDResWarn.T(ctx)}, vbase.ResolveOpt{Key: community.ResBlock, Label: textos.OrgDResSanction.T(ctx)})
 	} else {
-		o = append(o, vbase.ResolveOpt{Key: community.ResWarned, Label: "Aviso: queda en su historial"}, vbase.ResolveOpt{Key: community.ResLimit, Label: "Límite: sin participar durante el plazo"}, vbase.ResolveOpt{Key: community.ResBlock, Label: "Bloqueo: sin participar hasta que se quite"})
+		o = append(o, vbase.ResolveOpt{Key: community.ResWarned, Label: textos.OrgDResNotice.T(ctx)}, vbase.ResolveOpt{Key: community.ResLimit, Label: textos.OrgDResLimit.T(ctx)}, vbase.ResolveOpt{Key: community.ResBlock, Label: textos.OrgDResBlock.T(ctx)})
 	}
-	return append(o, vbase.ResolveOpt{Key: community.ResNone, Label: "Descartar: no hay nada que hacer"})
+	return append(o, vbase.ResolveOpt{Key: community.ResNone, Label: textos.OrgDResDismiss.T(ctx)})
 }
 
-func (s *Server) reportRows(rows []moderationRow, instance bool) (open, closed []vbase.ReportRow) {
+func (s *Server) reportRows(ctx context.Context, rows []moderationRow, instance bool) (open, closed []vbase.ReportRow) {
 	for _, r := range rows {
 		rr := vbase.ReportRow{
 			ID: r.ID.String(), Reason: community.ReasonLabel(r.Reason), ReasonKey: r.Reason, Kind: r.TargetKind, Label: r.TargetLabel, Href: r.TargetHref,
 			Detail: r.Detail, Reporter: r.Reporter, Target: r.Target, Project: r.Project, State: r.State, Resolution: r.Resolution, Note: r.Note, At: r.At,
-			Open: r.State == "abierto", Options: resolveOptions(r.TargetKind, instance),
+			Open: r.State == "abierto", Options: resolveOptions(ctx, r.TargetKind, instance),
 		}
 		if rr.Open {
 			open = append(open, rr)
@@ -262,14 +280,14 @@ type moderationRow struct {
 func (s *Server) projectModeration(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	ctx := r.Context()
 	if !s.canModerate(ctx, u, ref) {
-		s.fail(w, r, http.StatusForbidden, "La moderación es de quien mantiene el proyecto", "Pídele el rol de mantenedor a quien es dueño del proyecto.")
+		s.fail(w, r, http.StatusForbidden, textos.OrgDModIsMaint.T(ctx), textos.OrgDAskMaint.T(ctx))
 		return
 	}
 	vm := vbase.ModerationVM{Scope: "proyecto", Ref: &ref, Action: ref.Base() + "/moderacion", CanBlock: true}
-	vm.Page = s.lite(w, r, ref, u, "comunidad", "Moderación", vbase.Crumb{Label: "Comunidad", Href: ref.Base() + "/comunidad"}, vbase.Crumb{Label: "Moderación"})
+	vm.Page = s.lite(w, r, ref, u, "comunidad", textos.OrgDModeration.T(ctx), vbase.Crumb{Label: textos.OrgDCommunity.T(ctx), Href: ref.Base() + "/comunidad"}, vbase.Crumb{Label: textos.OrgDModeration.T(ctx)})
 	rows, err := s.q.ListReportsOfProject(ctx, store.ListReportsOfProjectParams{ProjectID: &ref.Project.ID, OnlyOpen: false, Limit: 100})
 	if err != nil {
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer la cola", err.Error())
+		s.fail(w, r, http.StatusInternalServerError, textos.OrgDQueueNoRead.T(ctx), err.Error())
 		return
 	}
 	mrows := make([]moderationRow, 0, len(rows))
@@ -280,10 +298,10 @@ func (s *Server) projectModeration(w http.ResponseWriter, r *http.Request, ref v
 		mrows = append(mrows, moderationRow{ID: x.ID, Reason: x.Reason, TargetKind: x.TargetKind, TargetLabel: x.TargetLabel, TargetHref: x.TargetHref, Detail: x.Detail,
 			Reporter: x.ReporterHandle, Target: x.TargetHandle, State: x.State, Resolution: x.Resolution, Note: x.ResolutionNote, At: x.CreatedAt.Time})
 	}
-	vm.Open, vm.Closed = s.reportRows(mrows, false)
+	vm.Open, vm.Closed = s.reportRows(ctx, mrows, false)
 	vm.Appeals = s.appealRows(ctx, *u, &ref.Project.ID)
 	if vm.Adv, err = s.loadAdv(ctx, ref, u); err != nil {
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer la moderación del proyecto", err.Error())
+		s.fail(w, r, http.StatusInternalServerError, textos.OrgDModNoRead.T(ctx), err.Error())
 		return
 	}
 	blocks, _ := s.q.ListProjectBlocks(ctx, ref.Project.ID)
@@ -304,19 +322,19 @@ func (s *Server) canModerate(ctx context.Context, u *store.User, ref vbase.Proje
 
 func (s *Server) instanceModeration(w http.ResponseWriter, r *http.Request, u store.User) {
 	if !u.IsInstanceAdmin {
-		s.fail(w, r, http.StatusForbidden, "La cola de la instalación es de quien la administra", "Los reportes de un proyecto los atiende quien lo mantiene, en su pestaña Comunidad.")
+		s.fail(w, r, http.StatusForbidden, textos.OrgDInstQueue.T(r.Context()), textos.OrgDInstQueueWho.T(r.Context()))
 		return
 	}
 	ctx := r.Context()
 	vm := vbase.ModerationVM{Scope: "instalacion", Action: "/moderacion"}
-	vm.Page = s.liteUser(w, r, &u, "", "Moderación", vbase.Crumb{Label: "Moderación"})
+	vm.Page = s.liteUser(w, r, &u, "", textos.OrgDModeration.T(ctx), vbase.Crumb{Label: textos.OrgDModeration.T(ctx)})
 	var since pgtype.Timestamptz
 	if vm.Recent = r.URL.Query().Get("desde") == "24h"; vm.Recent {
 		since = pgtype.Timestamptz{Time: time.Now().Add(-24 * time.Hour), Valid: true}
 	}
 	rows, err := s.q.ListReportsOfInstance(ctx, store.ListReportsOfInstanceParams{OnlyOpen: false, Limit: 100, Since: since})
 	if err != nil {
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer la cola", err.Error())
+		s.fail(w, r, http.StatusInternalServerError, textos.OrgDQueueNoRead.T(ctx), err.Error())
 		return
 	}
 	mrows := make([]moderationRow, len(rows))
@@ -331,7 +349,7 @@ func (s *Server) instanceModeration(w http.ResponseWriter, r *http.Request, u st
 			mrows[i].Reporter = ""
 		}
 	}
-	vm.Open, vm.Closed = s.reportRows(mrows, true)
+	vm.Open, vm.Closed = s.reportRows(ctx, mrows, true)
 	vm.Appeals = s.appealRows(ctx, u, nil)
 	vm.Suspend = r.URL.Query().Get("suspender")
 	vm.OcultarProyecto, vm.VaciarPerfil = r.URL.Query().Get("ocultar"), r.URL.Query().Get("vaciar")
@@ -340,11 +358,11 @@ func (s *Server) instanceModeration(w http.ResponseWriter, r *http.Request, u st
 	vm.RetirarTextos = r.URL.Query().Get("textos")
 	vm.RetirarLista = r.URL.Query().Get("lista")
 	if vm.Acciones, err = s.accounts.ModerationActions(ctx, accounts.Caller{Actor: authz.ActorOf(u), IP: clientIP(r)}); err != nil {
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer las acciones de moderación", err.Error())
+		s.fail(w, r, http.StatusInternalServerError, textos.OrgDActionsNo.T(ctx), err.Error())
 		return
 	}
 	if vm.Suspensions, err = s.suspensionRows(ctx); err != nil {
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer las suspensiones", err.Error())
+		s.fail(w, r, http.StatusInternalServerError, textos.OrgDSuspensionNo.T(ctx), err.Error())
 		return
 	}
 	if n, err := s.q.CountOpenAppealsOfInstance(ctx); err == nil {
@@ -359,7 +377,7 @@ func (s *Server) projectResolve(w http.ResponseWriter, r *http.Request, ref vbas
 	ctx := r.Context()
 	to := ref.Base() + "/moderacion"
 	if !s.canModerate(ctx, u, ref) {
-		s.fail(w, r, http.StatusForbidden, "La moderación es de quien mantiene el proyecto", "")
+		s.fail(w, r, http.StatusForbidden, textos.OrgDModIsMaint.T(ctx), "")
 		return
 	}
 	id, err := uuid.Parse(r.PathValue("id"))
@@ -374,7 +392,7 @@ func (s *Server) projectResolve(w http.ResponseWriter, r *http.Request, ref vbas
 func (s *Server) instanceResolve(w http.ResponseWriter, r *http.Request, u store.User) {
 	ctx := r.Context()
 	if !u.IsInstanceAdmin {
-		s.fail(w, r, http.StatusForbidden, "La cola de la instalación es de quien la administra", "")
+		s.fail(w, r, http.StatusForbidden, textos.OrgDInstQueue.T(ctx), "")
 		return
 	}
 	id, err := uuid.Parse(r.PathValue("id"))
@@ -423,13 +441,8 @@ func (s *Server) resolve(w http.ResponseWriter, r *http.Request, rep store.Repor
 		s.finish(w, r, to, comErr(err), "")
 		return
 	}
-	if strings.HasPrefix(rep.TargetKind, "snippet") { // lo borrado mientras estaba reportado ya se puede eliminar
-		if err := s.frags().Sweep(ctx); err != nil {
-			slog.ErrorContext(ctx, "fragmentos: no se pudo eliminar lo borrado", "error", err)
-		}
-	}
 	s.audit.Log(ctx, audit.Event{OrgID: org, Action: "moderation.resolve", ResourceKind: rep.TargetKind, ResourceID: rep.TargetID, Detail: map[string]any{"report": rep.ID.String(), "resolution": resolution}, IP: clientIP(r)}.By(authz.ActorOf(by)))
-	s.finish(w, r, to, nil, "Reporte cerrado."+left)
+	s.finish(w, r, to, nil, textos.OrgDReportClosed.T(ctx)+left)
 }
 
 // hideContent oculta lo reportado donde se lea o falla, y con un fallo el reporte sigue abierto. left dice a quien modera
@@ -444,40 +457,38 @@ func (s *Server) hideContent(ctx context.Context, rep store.Report, by store.Use
 		return s.hideReportedImage(ctx, rep, by, record)
 	case "help-offer":
 		return s.hideReportedHelpOffer(ctx, rep, by, record)
-	case "snippet", "snippet-comment":
-		return "", s.hideFragment(ctx, rep.TargetKind, rep.TargetID, by.ID, reason, record)
 	case "discussion":
 		if rep.ProjectID == nil {
-			return "", errString("Esa discusión no tiene proyecto: no se puede ocultar.")
+			return "", errString(textos.OrgDDiscNoProject.T(ctx))
 		}
 		n, err := strconv.Atoi(rep.TargetID[strings.LastIndexByte(rep.TargetID, ':')+1:])
 		if err != nil {
-			return "", errString("No encontramos esa discusión.")
+			return "", errString(textos.OrgDDiscNotFound.T(ctx))
 		}
 		d, err := s.q.GetDiscussion(ctx, store.GetDiscussionParams{ProjectID: *rep.ProjectID, Number: int32(n)})
 		if err != nil {
-			return "", errString("Esa discusión ya no existe: no hay nada que ocultar. Descarta el reporte.")
+			return "", errString(textos.OrgDDiscGone.T(ctx))
 		}
 		issue, titleStays, err := s.hideDiscussion(ctx, d, by, reason, record)
 		if err != nil {
 			return "", err
 		}
 		if issue == "" {
-			return sentStays, nil
+			return textos.OrgDSentStays.T(ctx), nil
 		}
 		if titleStays != "" {
-			return "", errString("Ocultamos la discusión y la descripción del issue " + issue + ", que copia su texto. " + titleStays + ", y un título no se puede ocultar: el reporte sigue abierto. Cambia ese título y vuelve a ocultar, o elige otra resolución.")
+			return "", errString(textos.OrgDDiscTitleStays.T(ctx, issue, titleStays))
 		}
-		return " También quedó oculta la descripción del issue " + issue + ", que copiaba el texto." + sentStays, nil
+		return textos.OrgDAlsoHidIssue.T(ctx, issue) + textos.OrgDSentStays.T(ctx), nil
 	case "comment":
 		id, err := uuid.Parse(rep.TargetID)
 		if err != nil {
-			return "", errString("No encontramos ese comentario.")
+			return "", errString(textos.OrgDCommentNotFound.T(ctx))
 		}
 		// La reputación ya la mueve la resolución del reporte.
 		c, changed, err := s.conv.HideComment(ctx, id, conv.User(by.ID, by.Handle), reason)
 		if errors.Is(err, conv.ErrNotFound) {
-			return "", errString("Ese texto ya no existe o es un borrador sin enviar: no hay nada que ocultar. Descarta el reporte.")
+			return "", errString(textos.OrgDTextGone.T(ctx))
 		}
 		if err != nil {
 			return "", err
@@ -486,7 +497,7 @@ func (s *Server) hideContent(ctx context.Context, rep store.Report, by store.Use
 			record("moderation.comment.hide", "comment", c.ID.String(), map[string]any{"motivo": reason, "sujeto": c.SubjectKind + ":" + c.SubjectKey})
 		}
 		if c.Role != "description" {
-			return sentStays, nil
+			return textos.OrgDSentStays.T(ctx), nil
 		}
 		// La descripción de una discusión pudo copiarse al issue nacido de ella.
 		if c.SubjectKind == "discussion" {
@@ -502,7 +513,7 @@ func (s *Server) hideContent(ctx context.Context, rep store.Report, by store.Use
 				if err := s.hideIssueCopy(ctx, d, by, reason, record); err != nil {
 					return "", err
 				}
-				return " La descripción quedó oculta, también la del issue #" + strconv.Itoa(int(*d.ConvertedIssue)) + ", que la copiaba. Los títulos siguen a la vista." + sentStays, nil
+				return textos.OrgDDescAndIssue.T(ctx, strconv.Itoa(int(*d.ConvertedIssue))) + textos.OrgDSentStays.T(ctx), nil
 			}
 		}
 		if c.SubjectKind == "issue" { // la de un issue convertido pudo copiarse a su discusión
@@ -511,18 +522,18 @@ func (s *Server) hideContent(ctx context.Context, rep store.Report, by store.Use
 				return "", err
 			}
 			if n != 0 {
-				return " La descripción quedó oculta, también la de la discusión #" + strconv.Itoa(int(n)) + ", que la copiaba. Los títulos siguen a la vista." + sentStays, nil
+				return textos.OrgDDescAndDisc.T(ctx, strconv.Itoa(int(n))) + textos.OrgDSentStays.T(ctx), nil
 			}
 		}
 		if c.SubjectKind == "land" {
-			return " La descripción quedó oculta. El motivo y las notas del cambio son de jig y siguen a la vista." + sentStays, nil
+			return textos.OrgDDescLand.T(ctx) + textos.OrgDSentStays.T(ctx), nil
 		}
 		if c.SubjectKind == conv.WikiKind {
-			return " La página de la wiki quedó oculta." + sentStays, nil
+			return textos.OrgDWikiHidden.T(ctx) + textos.OrgDSentStays.T(ctx), nil
 		}
-		return " La descripción quedó oculta; el título sigue a la vista." + sentStays, nil
+		return textos.OrgDDescHidden.T(ctx) + textos.OrgDSentStays.T(ctx), nil
 	}
-	return "", errString("Solo se puede ocultar una discusión, un comentario, una descripción o una imagen de la wiki.")
+	return "", errString(textos.OrgDOnlyHideThese.T(ctx))
 }
 
 // hideDiscussion oculta una discusión y la copia de su texto, la descripción del issue en que se convirtió. Es el único
@@ -557,13 +568,13 @@ func (s *Server) hideDiscussion(ctx context.Context, d store.Discussion, by stor
 		return issue, "", err
 	}
 	if moved { // no se nombra el proyecto de destino: quien modera aquí puede no leerlo
-		return issue, "El issue se trasladó y donde está ahora lleva el mismo título", nil
+		return issue, textos.OrgDIssueMovedTitle.T(ctx), nil
 	}
-	return issue, "El issue lleva además el mismo título", nil
+	return issue, textos.OrgDIssueSameTitle.T(ctx), nil
 }
 
 // sentStays es lo que ningún ocultamiento alcanza.
-const sentStays = " Los correos y webhooks que ya salieron no se pueden retirar."
+const sentStays = " Los correos y webhooks que ya salieron no se pueden retirar." // idioma: no
 
 // hideRecord anota en la auditoría un ocultamiento.
 type hideRecord func(action, kind, id string, detail map[string]any)
@@ -645,7 +656,7 @@ func (s *Server) projectBlockPost(w http.ResponseWriter, r *http.Request, ref vb
 	}
 	target, err := s.userByHandle(ctx, strings.TrimPrefix(formVal(r, "cuenta"), "@"))
 	if err != nil {
-		s.finish(w, r, to, errString("No existe una cuenta con ese nombre."), "")
+		s.finish(w, r, to, errString(textos.OrgDNoSuchAccount.T(ctx)), "")
 		return
 	}
 	level := formVal(r, "nivel")
@@ -658,7 +669,20 @@ func (s *Server) projectBlockPost(w http.ResponseWriter, r *http.Request, ref vb
 		return
 	}
 	s.audit.Log(ctx, audit.Event{OrgID: &ref.Org.ID, Action: "moderation.sanction", ResourceKind: "user", ResourceID: target.ID.String(), Detail: map[string]any{"nivel": sn.Level, "sancion": sn.ID.String()}, IP: clientIP(r)}.By(authz.ActorOf(*u)))
-	s.finish(w, r, to, nil, "Aplicaste «"+strings.ToLower(community.StepLabel(sn.Level))+"» a "+target.Handle+" y a todo lo que responde por ella en este proyecto. Ella lee tu nota y puede apelar.")
+	s.finish(w, r, to, nil, textos.OrgDSanctionApplied.T(ctx, stepName(ctx, sn.Level), target.Handle))
+}
+
+// stepName es community.StepLabel en minúsculas y en el idioma de ctx.
+func stepName(ctx context.Context, level string) string {
+	switch level {
+	case community.StepWarn:
+		return textos.OrgDStepWarn.T(ctx)
+	case community.StepLimit:
+		return textos.OrgDStepLimit.T(ctx)
+	case community.StepBlock:
+		return textos.OrgDStepBlock.T(ctx)
+	}
+	return level
 }
 
 func (s *Server) projectUnblockPost(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
@@ -675,9 +699,9 @@ func (s *Server) projectUnblockPost(w http.ResponseWriter, r *http.Request, ref 
 	if changed {
 		s.audit.Log(ctx, audit.Event{OrgID: &ref.Org.ID, Action: "moderation.unblock", ResourceKind: "user", ResourceID: id.String(), IP: clientIP(r)}.By(authz.ActorOf(*u)))
 	}
-	msg := "Desbloqueada en este proyecto."
+	msg := textos.OrgDUnblocked.T(ctx)
 	if !changed {
-		msg = "No había ningún bloqueo que quitar en este proyecto."
+		msg = textos.OrgDNothingToUnblock.T(ctx)
 	}
 	s.finish(w, r, ref.Base()+"/moderacion", err, msg)
 }

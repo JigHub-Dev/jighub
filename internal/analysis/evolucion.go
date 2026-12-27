@@ -5,8 +5,13 @@ package analysis
 
 import (
 	"cmp"
+	"context"
 	"fmt"
 	"slices"
+	"strings"
+
+	"jighub/internal/idioma"
+	"jighub/internal/textos"
 )
 
 // Trend son los últimos informes de una clase, herramienta y categoría.
@@ -57,7 +62,7 @@ func trendValue(r Report) string {
 	case r.Kind != KindCoverage:
 		return fmt.Sprint(r.Results)
 	case r.LinesTotal <= 0:
-		return "sin líneas"
+		return textos.CodigoAnalisisSinLineas.En(idioma.ES)
 	}
 	return percent(tenths(r.LinesCovered, r.LinesTotal))
 }
@@ -71,11 +76,11 @@ func trendChange(before, after Report) (string, int) {
 		d := tenths(after.LinesCovered, after.LinesTotal) - tenths(before.LinesCovered, before.LinesTotal)
 		switch {
 		case d > 0:
-			return fmt.Sprintf("+%d,%d puntos", d/10, d%10), 1
+			return fmt.Sprintf("+%d,%d puntos", d/10, d%10), 1 // idioma: no
 		case d < 0:
-			return fmt.Sprintf("-%d,%d puntos", -d/10, -d%10), -1
+			return fmt.Sprintf("-%d,%d puntos", -d/10, -d%10), -1 // idioma: no
 		}
-		return "igual", 0
+		return textos.CodigoAnalisisIgual.En(idioma.ES), 0
 	}
 	switch d := after.Results - before.Results; {
 	case d > 0:
@@ -83,5 +88,28 @@ func trendChange(before, after Report) (string, int) {
 	case d < 0:
 		return fmt.Sprintf("%d", d), 1
 	}
-	return "igual", 0
+	return textos.CodigoAnalisisIgual.En(idioma.ES), 0
+}
+
+// ValueText y ChangeText son Value y Change en el idioma de ctx.
+func (p TrendPoint) ValueText(ctx context.Context) string { return trendText(ctx, p.Value) }
+
+func (p TrendPoint) ChangeText(ctx context.Context) string { return trendText(ctx, p.Change) }
+
+func trendText(ctx context.Context, s string) string {
+	if idioma.Actual(ctx) == idioma.ES {
+		return s
+	}
+	for _, fixed := range []idioma.Texto{textos.CodigoAnalisisSinLineas, textos.CodigoAnalisisIgual} {
+		if s == fixed.En(idioma.ES) {
+			return fixed.T(ctx)
+		}
+	}
+	if n, ok := strings.CutSuffix(s, " puntos"); ok {
+		return textos.CodigoAnalisisPuntos.T(ctx, strings.Replace(n, ",", ".", 1))
+	}
+	if n, ok := strings.CutSuffix(s, " %"); ok {
+		return textos.CodigoAnalisisPorciento.T(ctx, strings.Replace(n, ",", ".", 1))
+	}
+	return s
 }

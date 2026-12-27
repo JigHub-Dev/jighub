@@ -5,6 +5,8 @@
 //! Comparte con el `jigd` de una persona el hogar, el socket, `jigd.toml` y los argumentos: cambiar de uno a otro
 //! es cambiar el binario.
 
+pub mod buscador;
+mod enganche;
 mod net;
 
 use std::net::SocketAddr;
@@ -15,6 +17,7 @@ use std::time::Duration;
 use jig_server::{DEFAULT_MAX_CONNECTIONS, DEFAULT_READ_TIMEOUT, EngineConfig, ServerPolicy};
 use jig_types::JigError;
 
+pub use enganche::Buscador;
 pub use jig_server::Server;
 
 /// La marca que el guion de instalación busca dentro del binario antes de ponerlo en servicio.
@@ -80,16 +83,22 @@ pub fn abrir(a: &Ajustes) -> Result<Arc<Server>, JigError> {
 pub type Oyentes = (Option<SocketAddr>, Option<SocketAddr>);
 
 /// Sirve la red si `jigd.toml` tiene `[net]`; `None` si no. Una configuración mala es un error: mejor no arrancar
-/// que servir sin la red que alguien cree encendida, o con otra.
+/// que servir sin la red que alguien cree encendida, o con otra. `buscador` atiende `code_search`; sin él, es una operación
+/// que no existe.
 pub fn servir_red(
     server: &Arc<Server>,
     home: &Path,
     net_config: Option<&Path>,
+    buscador: Option<Arc<dyn Buscador>>,
 ) -> Result<Option<Oyentes>, JigError> {
-    match net::load_net_config(home, net_config)? {
-        Some(cfg) => net::start(server, home, cfg).map(Some),
-        None => Ok(None),
+    let Some(cfg) = net::load_net_config(home, net_config)? else {
+        return Ok(None);
+    };
+    let oyentes = net::start(server, home, cfg, buscador.clone())?;
+    if let Some(buscador) = buscador {
+        enganche::avisar(server, buscador)?;
     }
+    Ok(Some(oyentes))
 }
 
 // Lo que el código de red pide por los nombres que tenía dentro de `jig-server`: así su copia queda casi igual y
@@ -125,14 +134,18 @@ mod server {
 
 mod writer {
     pub(crate) use jig_server::with_token;
-    use jig_types::{ErrorCode, JigError};
+    use jig_types::{ErrorCode, JigError, msg};
     use serde_json::json;
 
     /// La negativa a una escritura cuyo token ya no vale, antes de atenderla. Copia de `jig-server` (allí es privada).
     pub(crate) fn lapsed(reason: &str) -> JigError {
         JigError::new(
             ErrorCode::Unauthenticated,
-            "el token dejó de valer antes de aplicar el cambio: renuévalo y repite la misma petición",
+            msg!(
+                es: "el token dejó de valer antes de aplicar el cambio: renuévalo y repite la misma petición",
+                en: "the token stopped being valid before the change was applied: renew it and repeat the same request"
+            )
+            .get(),
         )
         .with_details(json!({"reason": reason}))
     }

@@ -15,6 +15,8 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"jighub/internal/textos"
 )
 
 // Grupos de lo que sobra.
@@ -62,17 +64,17 @@ func conjunto(ctx context.Context, pool *pgxpool.Pool, consulta string) (map[str
 }
 
 func sobraEnJig(ctx context.Context, pool *pgxpool.Pool, jig Jig) Grupo {
-	g := Grupo{Key: SobraEnJig, Name: "Proyectos en jig que jighub no conoce", Problems: []Problema{},
-		Remedy: "no se borra nada solo: si son de otro uso del mismo jigd, déjalos; si son restos, quítalos en el servidor"}
+	g := Grupo{Key: SobraEnJig, Name: textos.ProyectoBaseBIntegSobraJig.T(textos.ProyectoBaseBEnEspanol), Problems: []Problema{},
+		Remedy: textos.ProyectoBaseBIntegRemedioSobraJig.T(textos.ProyectoBaseBEnEspanol)}
 	// Primero jig: lo que se cree después ya tiene su reserva en la base antes de llegar a jig.
 	hay, err := jig.Projects(ctx)
 	if err != nil {
-		fallo(ctx, &g, err, "jigd no contesta")
+		fallo(ctx, &g, err, textos.ProyectoBaseBIntegSinJigd.T(textos.ProyectoBaseBEnEspanol))
 		return g
 	}
 	conocidos, err := conjunto(ctx, pool, nombresEnUso)
 	if err != nil {
-		fallo(ctx, &g, err, "no se pudieron leer los proyectos")
+		fallo(ctx, &g, err, textos.ProyectoBaseBIntegSinProyectos.T(textos.ProyectoBaseBEnEspanol))
 		return g
 	}
 	for _, n := range hay {
@@ -146,17 +148,17 @@ func duenoDe(clave string) uuid.UUID {
 
 // sobraEnDisco: el identificador de cada problema es el del proyecto en cuya carpeta está el archivo.
 func sobraEnDisco(ctx context.Context, pool *pgxpool.Pool, dir string) Grupo {
-	g := Grupo{Key: SobraEnDisco, Name: "Archivos en disco que la base no nombra", Problems: []Problema{},
-		Remedy: "no se borra nada solo: comprueba que no sean de otra cosa antes de quitarlos de la carpeta de datos"}
+	g := Grupo{Key: SobraEnDisco, Name: textos.ProyectoBaseBIntegSobraDisco.T(textos.ProyectoBaseBEnEspanol), Problems: []Problema{},
+		Remedy: textos.ProyectoBaseBIntegRemedioSobraDisco.T(textos.ProyectoBaseBEnEspanol)}
 	viejos, err := archivosViejos(ctx, dir, time.Now().Add(-edadSobrante))
 	if err != nil {
-		fallo(ctx, &g, err, "no se pudo recorrer la carpeta de datos")
+		fallo(ctx, &g, err, textos.ProyectoBaseBIntegSinCarpeta.T(textos.ProyectoBaseBEnEspanol))
 		return g
 	}
 	// Las filas se leen después de recorrer: lo subido entretanto ya las tiene.
 	enUso, err := conjunto(ctx, pool, clavesEnUso)
 	if err != nil {
-		fallo(ctx, &g, err, "no se pudo leer la lista")
+		fallo(ctx, &g, err, textos.ProyectoBaseBIntegSinLista.T(textos.ProyectoBaseBEnEspanol))
 		return g
 	}
 	nombradas := make(map[string]bool, len(enUso))

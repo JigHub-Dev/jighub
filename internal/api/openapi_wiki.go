@@ -2,7 +2,7 @@ package api
 
 import "jighub/internal/authz"
 
-// Documentación OpenAPI de las rutas de la wiki (wiki.go), en su propio archivo como la de los tableros.
+// Documentación OpenAPI de las rutas de la wiki (wiki.go), en su propio archivo.
 
 const tWiki = "Wiki"
 

@@ -1,15 +1,18 @@
 package vtrabajo
 
 import (
+	"context"
+
+	"jighub/internal/textos"
 	"jighub/internal/web/ui"
 	"jighub/internal/web/vistas/vbase"
 )
 
-func orgAllDiscTabs(vm OrgAllDiscVM) []ui.TabItem {
+func orgAllDiscTabs(ctx context.Context, vm OrgAllDiscVM) []ui.TabItem {
 	mk := func(key, label string) ui.TabItem {
 		return ui.TabItem{Key: key, Label: label, Href: OrgAllDiscHref(vm, key, 1)}
 	}
-	return []ui.TabItem{mk("", "Todas"), mk("anuncios", "Anuncios"), mk("sin-responder", "Sin responder")}
+	return []ui.TabItem{mk("", textos.IssuesDDiscTodas.T(ctx)), mk("anuncios", textos.IssuesDDiscAnuncios.T(ctx)), mk("sin-responder", textos.IssuesDDiscSinResponder.T(ctx))}
 }
 
 templ OrgAllDiscussionsPage(vm OrgAllDiscVM) {
@@ -17,19 +20,19 @@ templ OrgAllDiscussionsPage(vm OrgAllDiscVM) {
 		<div class="pagina">
 			<header class="pagina-cab">
 				<div>
-					<h1>Discusiones de { vm.Org.Name }</h1>
-					<p>Las de todos sus proyectos que puedes leer, de la actividad más reciente a la más antigua.</p>
+					<h1>{ textos.IssuesDDiscDe.T(ctx, vm.Org.Name) }</h1>
+					<p>{ textos.IssuesDDiscOrgIntro.T(ctx) }</p>
 					@vbase.ScreenHelp("discusiones-organizacion")
 				</div>
 			</header>
-			@ui.Tabs(orgAllDiscTabs(vm), vm.View)
-			<form class="filtros" method="get" action={ templ.SafeURL(vm.Base) } role="search" aria-label="Buscar en las discusiones">
+			@ui.Tabs(orgAllDiscTabs(ctx, vm), vm.View)
+			<form class="filtros" method="get" action={ templ.SafeURL(vm.Base) } role="search" aria-label={ textos.IssuesDDiscBuscarEn.T(ctx) }>
 				<div class="filtros-fila">
-					@ui.TextInput(ui.FieldProps{ID: "od-buscar", Name: "q", Type: "search", Label: "Buscar", Value: vm.Text, Placeholder: "texto, is:sin-responder, autor:ana…"})
+					@ui.TextInput(ui.FieldProps{ID: "od-buscar", Name: "q", Type: "search", Label: textos.ComunBuscar.T(ctx), Value: vm.Text, Placeholder: textos.IssuesDDiscBuscaTexto.T(ctx)})
 					if vm.View != "" {
 						<input type="hidden" name="ver" value={ vm.View }/>
 					}
-					@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Buscar", Icon: "search", Type: "submit"})
+					@ui.Button(ui.ButtonProps{Variant: "secundario", Label: textos.ComunBuscar.T(ctx), Icon: "search", Type: "submit"})
 				</div>
 				@vbase.DiscussionFilterHelp()
 			</form>
@@ -37,12 +40,12 @@ templ OrgAllDiscussionsPage(vm OrgAllDiscVM) {
 			if vm.Problem != "" {
 				<p role="alert">{ vm.Problem }</p>
 			} else if len(vm.Rows) == 0 {
-				@ui.EmptyState("No hay discusiones que mostrar", orgAllDiscEmpty(vm), nil)
+				@ui.EmptyState(textos.IssuesDDiscNadaQueMostrar.T(ctx), orgAllDiscEmpty(ctx, vm), nil)
 			} else {
 				if vm.Total > 0 {
-					<p class="mut">{ vbase.ItoaC(vm.Total) } { vbase.Palabra(vm.Total, "discusión", "discusiones") }.</p>
+					<p class="mut">{ vbase.ItoaC(vm.Total) } { textos.IssuesDDiscPalabra.T(ctx, vm.Total) }.</p>
 				}
-				<ul class="filas" role="list" aria-label="Discusiones">
+				<ul class="filas" role="list" aria-label={ textos.IssuesDDiscTitulo.T(ctx) }>
 					for _, d := range vm.Rows {
 						<li class="fila">
 							<div class="fila-id">
@@ -53,12 +56,12 @@ templ OrgAllDiscussionsPage(vm OrgAllDiscVM) {
 										<span>{ d.Category }</span>
 										<span>{ d.Author }</span>
 										if d.Closed {
-											@ui.Pill("neutro", "Cerrada")
+											@ui.Pill("neutro", textos.IssuesDDiscCerrada.T(ctx))
 										}
 										if d.Answered != nil && *d.Answered {
-											@ui.PillIcon("ok", "check", "Respondida")
+											@ui.PillIcon("ok", "check", textos.IssuesDDiscRespondida.T(ctx))
 										} else if d.Answered != nil {
-											@ui.Pill("neutro", "Sin responder")
+											@ui.Pill("neutro", textos.IssuesDDiscSinResponder.T(ctx))
 										}
 										@ui.TimeEl(d.At)
 									</small>
@@ -72,12 +75,12 @@ templ OrgAllDiscussionsPage(vm OrgAllDiscVM) {
 				</ul>
 			}
 			if vm.Prev != "" || vm.Next != "" {
-				<nav class="mas-viejos" aria-label="Páginas">
+				<nav class="mas-viejos" aria-label={ textos.IssuesDDiscPaginas.T(ctx) }>
 					if vm.Prev != "" {
-						@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Más recientes", Href: vm.Prev, Icon: "arrow-left"})
+						@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: textos.IssuesDDiscMasRecientes.T(ctx), Href: vm.Prev, Icon: "arrow-left"})
 					}
 					if vm.Next != "" {
-						@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Más antiguas", Href: vm.Next, Icon: "arrow-right"})
+						@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: textos.IssuesDDiscMasAntiguas.T(ctx), Href: vm.Next, Icon: "arrow-right"})
 					}
 				</nav>
 			}
@@ -85,14 +88,14 @@ templ OrgAllDiscussionsPage(vm OrgAllDiscVM) {
 	}
 }
 
-func orgAllDiscEmpty(vm OrgAllDiscVM) string {
+func orgAllDiscEmpty(ctx context.Context, vm OrgAllDiscVM) string {
 	switch {
 	case vm.Text != "":
-		return "Ninguna coincide con lo que escribiste."
+		return textos.IssuesDDiscNadaCoincide.T(ctx)
 	case vm.View == "anuncios":
-		return "Ningún proyecto que puedas leer tiene anuncios."
+		return textos.IssuesDDiscSinAnuncios.T(ctx)
 	case vm.View == "sin-responder":
-		return "No hay preguntas abiertas esperando respuesta."
+		return textos.IssuesDDiscSinPendientes.T(ctx)
 	}
-	return "Los proyectos que puedes leer todavía no tienen discusiones."
+	return textos.IssuesDDiscSinEnProyectos.T(ctx)
 }

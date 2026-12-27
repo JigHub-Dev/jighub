@@ -105,8 +105,9 @@ func touch(ctx context.Context, db DB, project uuid.UUID, hashes []string, tip b
 	return err
 }
 
-// Con RLS PostgreSQL no puede usar el índice de trigramas (LIKE e ILIKE no son «leakproof») y mira el contenido de todos los
-// archivos; en un árbol grande se reparte en varias consultas a la vez, cada una en su conexión y bajo la misma política.
+// Con RLS PostgreSQL no puede usar un índice de trigramas (LIKE e ILIKE no son «leakproof»), así que ahí no existe
+// (20261251000008) y se mira el contenido de todos los archivos; en un árbol grande se reparte en varias consultas a la vez,
+// cada una en su conexión y bajo la misma política. Con un superusuario el índice se queda y PostgreSQL lo usa.
 const (
 	candidateParts    = 4    // consultas a la vez, como mucho
 	candidatePartSize = 1000 // archivos por consulta a partir de los que merece otra

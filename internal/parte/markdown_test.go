@@ -1,10 +1,12 @@
 package parte_test
 
 import (
+	"context"
 	"strings"
 	"testing"
 	"time"
 
+	"jighub/internal/idioma"
 	"jighub/internal/parte"
 	"jighub/internal/vistazo"
 )
@@ -19,7 +21,7 @@ func TestMarkdownTextoAjeno(t *testing.T) {
 		Projects: []parte.Project{{Name: "acme/x", Path: "/acme/x", Lands: 3,
 			Landed: []parte.Change{{Tx: 7, Agent: "claude-ana", Motive: "`````` [pincha](https://mal.example)\n<img src=x>"}}}},
 	}
-	md := rep.Markdown("Mientras no mirabas", "https://hub.example.com", now)
+	md := rep.Markdown(idioma.Con(context.Background(), "es"), "Mientras no mirabas", "https://hub.example.com", now)
 	if strings.ContainsRune(md, '\u202e') {
 		t.Error("quedó un carácter que no se ve")
 	}

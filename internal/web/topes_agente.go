@@ -3,7 +3,6 @@ package web
 import (
 	"context"
 	"errors"
-	"fmt"
 	"net/http"
 	"strconv"
 	"strings"
@@ -15,11 +14,13 @@ import (
 	"jighub/internal/audit"
 	"jighub/internal/authz"
 	"jighub/internal/horario"
+	"jighub/internal/idioma"
 	"jighub/internal/jigd"
 	"jighub/internal/live"
 	"jighub/internal/notify"
 	"jighub/internal/rls"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/topesagente"
 	"jighub/internal/web/vistas/vbase"
 	"jighub/internal/webhooks"
@@ -35,8 +36,8 @@ func init() {
 			g.HandleFunc("POST "+base+"/topes/reanudar", s.acct(s.agentLimitsResume))
 		}
 	})
-	vbase.AuditLabels[audit.AgentLimitsSet] = "Cambió los topes de un agente"
-	vbase.AuditLabels[audit.AgentResumed] = "Reanudó a un agente parado"
+	vbase.AuditText(audit.AgentLimitsSet, textos.OrgEAudCambioTopes)
+	vbase.AuditText(audit.AgentResumed, textos.OrgEAudReanudoParado)
 }
 
 // wireAgentLimits arma el servicio, lo pone en la puerta de entrada y en lo que jighub hace entrar, y conecta la API. Va
@@ -121,7 +122,7 @@ func (s *Server) entryAllowed(ctx context.Context, jigdProject, trunk string, fi
 	if !ok || actor.IsAnonymous() || trunk != "" && trunk != "principal" {
 		return nil
 	}
-	projects, err := s.q.ListProjectsByJigdName(rls.Maintenance(ctx, "puerta de entrada: de qué proyecto es"), jigdProject)
+	projects, err := s.q.ListProjectsByJigdName(rls.Maintenance(ctx, "puerta de entrada: de qué proyecto es"), jigdProject) // idioma: no
 	if err != nil {
 		return err
 	}
@@ -147,9 +148,14 @@ func (s *Server) entryAllowed(ctx context.Context, jigdProject, trunk string, fi
 	if st.MaxFiles == 0 || files <= st.MaxFiles {
 		return nil
 	}
-	why := fmt.Sprintf("Este cambio toca %d archivos y el tope de este agente es de %d por cambio. No entró nada: pártelo en cambios más pequeños.", files, st.MaxFiles)
-	if agent, err := s.q.GetUser(ctx, actor.ID); err == nil { // como mucho un aviso por hora de reloj
-		s.agentLimits.Tell(ctx, agent, agent.Handle+" intentó un cambio mayor que su tope", why, "rechazo:"+now.UTC().Format("2006010215"))
+	why := textos.OrgECambioMayorQueTope.T(idioma.Con(ctx, string(idioma.ES)), files, st.MaxFiles) // lo recibe jig
+	if agent, err := s.q.GetUser(ctx, actor.ID); err == nil {                                      // como mucho un aviso por hora de reloj
+		var to []uuid.UUID
+		if agent.ResponsibleUserID != nil {
+			to = append(to, *agent.ResponsibleUserID)
+		}
+		lc := s.taskLang(ctx, to)
+		s.agentLimits.Tell(ctx, agent, textos.OrgEIntentoCambioMayor.T(lc, agent.Handle), textos.OrgECambioMayorQueTope.T(lc, files, st.MaxFiles), "rechazo:"+now.UTC().Format("2006010215"))
 	}
 	return &jigd.ClosedGate{Motivo: why}
 }
@@ -185,12 +191,12 @@ func (s *Server) agentLimitsSave(w http.ResponseWriter, r *http.Request, u store
 		err = s.agentLimits.Save(r.Context(), a.ID, u.ID, topesagente.Limits{PerHour: perHour, MaxFiles: maxFiles})
 	}
 	if errors.Is(err, topesagente.ErrRange) {
-		s.finish(w, r, base, errString(vbase.Capitalize(topesagente.ErrRange.Error())+"."), "")
+		s.finish(w, r, base, errString(vbase.Capitalize(topesagente.RangeText(r.Context()))+"."), "")
 		return
 	}
-	msg := "Topes guardados."
+	msg := textos.OrgETopesGuardados.T(r.Context())
 	if perHour == 0 && maxFiles == 0 {
-		msg = "Este agente ya no tiene topes."
+		msg = textos.OrgESinTopesAgente.T(r.Context())
 	}
 	if err == nil {
 		s.audit.Log(r.Context(), audit.Event{OrgID: a.ResponsibleOrgID, Action: audit.AgentLimitsSet, ResourceKind: "agent", ResourceID: a.Handle, IP: c.IP,
@@ -209,5 +215,5 @@ func (s *Server) agentLimitsResume(w http.ResponseWriter, r *http.Request, u sto
 		s.audit.Log(r.Context(), audit.Event{OrgID: a.ResponsibleOrgID, Action: audit.AgentResumed, ResourceKind: "agent", ResourceID: a.Handle, IP: c.IP}.By(c.Actor))
 		s.bridge.AgentStateChanged(r.Context(), webhooks.AgentState{Agent: &a.ID, Resumed: true, Reason: webhooks.ResumeLimit, By: c.Actor.ID})
 	}
-	s.finish(w, r, base, err, "Agente reanudado. Con su próximo token vuelve a poder entrar cambios.")
+	s.finish(w, r, base, err, textos.OrgEAgenteReanudado.T(r.Context()))
 }

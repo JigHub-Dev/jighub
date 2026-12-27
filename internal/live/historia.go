@@ -60,18 +60,18 @@ func (w *Watcher) historyEvent(ctx context.Context, p store.Project, st *projSta
 		if from != st.brought {
 			entered = "de " + entered + " a @" + strconv.FormatUint(st.brought, 10)
 		}
-		title := "Se subió historia de git a "
+		title := "Se subió historia de git a " // idioma: no (aviso guardado)
 		if declared {
-			title = "Se subió historia a "
+			title = "Se subió historia a " // idioma: no (aviso guardado)
 		}
 		if _, err := w.Hub.Publish(ctx, notify.Event{
 			Project: p, OrgSlug: w.orgSlug(p), Kind: notify.KindHistory, Tx: st.brought,
 			Title: title + w.fullName(p),
-			Body:  "Entró " + entered + ". Es historia traída: no cierra issues, no avisa a quien menciona y no suma actividad a nadie.",
+			Body:  "Entró " + entered + ". Es historia traída: no cierra issues, no avisa a quien menciona y no suma actividad a nadie.", // idioma: no (aviso guardado)
 			Href:  w.base(p), Data: map[string]any{"from": from, "to": st.brought},
 			Key: fmt.Sprintf("historia:%s:%d", p.ID, from),
 		}); err != nil {
-			return fmt.Errorf("aviso de historia subida: %w", err)
+			return fmt.Errorf("aviso de historia subida: %w", err) // idioma: no (error interno)
 		}
 	}
 	st.brought = 0

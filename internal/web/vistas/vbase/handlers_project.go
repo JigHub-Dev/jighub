@@ -102,10 +102,15 @@ type ChangeVM struct {
 	Cov    *jigd.Coverage // pestaña Pruebas: cómo lo cubrió el verificador (P4.5)
 	// Missing es lo que suele entrar con estos archivos y no entró (code_history.go); solo principal y con sesión.
 	Missing []MissingVM
+	// Debiles son las pruebas que este cambio debilita (debiles.go) y PruebasNuevas, las que añade.
+	Debiles       []Debil
+	PruebasNuevas int
 	// Listed es la parte de Files que pinta el resumen (touchedListed como mucho); la lista entera está en la pestaña Archivos.
 	Listed []jigd.Change
 	// Autoria es de qué cuentas es el cambio (autoria.go).
 	Autoria AutoriaCambio
+	// RequestHref lleva al pedido del que es este cambio (pedido.go); vacío si no es de ninguno que quien mira pueda ver.
+	RequestHref string
 	// Gasto son los tokens que alguien anotó para este @N, con quién los envió (gasto.go). Vacío para quien no es miembro.
 	Gasto []store.TokenUsageOfChangeRow
 	// SinCheck es por qué entró sin comprobación previa (sin_check.go); vacío si no consta.
@@ -118,6 +123,8 @@ type ChangeVM struct {
 	Analysis *ChangeAnalysis
 	// Tests son las pruebas enviadas sobre este @N (resultados_pruebas.go); nil si no hay o no se pueden ver.
 	Tests *TestsVM
+	// RunLog es el final del registro de la corrida que falló, si el cambio está en rojo o revertido; nil para quien no es miembro.
+	RunLog *jigd.RunLog
 	// DiffAnalysis es de dónde saca la pestaña «Archivos» las líneas marcadas (analisis_diff.go); vacío: no hay.
 	DiffAnalysis string
 	// DiffMine es de dónde saca esa pestaña qué archivos son de quien mira (mios.go); vacío sin sesión.

@@ -1,6 +1,7 @@
 package accounts
 
-// Cuánto lleva una cuenta de los topes de este paquete («jh topes»). Cada línea sale de la misma consulta y de la misma función
+// Cuánto lleva una cuenta de los topes de este paquete («jh topes»). Los nombres salen por la API y jh: van en español.
+// Cada línea sale de la misma consulta y de la misma función
 // de tope que decide en el alta o en la escritura, y ninguna gasta nada. Quién puede preguntar por quién lo decide quien llama.
 
 import (
@@ -55,9 +56,9 @@ func (s *Service) Usage(ctx context.Context, c Caller) ([]tope.Consumo, error) {
 		return nil, err
 	}
 	return []tope.Consumo{
-		tope.Counted("agents_active", "Agentes propios activos", int64(active), int64(n), "No se libera solo: desactiva uno que no uses."),
-		tope.Windowed("agent_creations", "Altas de agentes en 24 horas", daily, stampTimes(created), dailyWindow, now),
-		tope.Windowed("invitations_sent", "Invitaciones mandadas en 24 horas", invites, stampTimes(sent), dailyWindow, now),
+		tope.Counted("agents_active", "Agentes propios activos", int64(active), int64(n), "No se libera solo: desactiva uno que no uses."), // idioma: no
+		tope.Windowed("agent_creations", "Altas de agentes en 24 horas", daily, stampTimes(created), dailyWindow, now),                     // idioma: no
+		tope.Windowed("invitations_sent", "Invitaciones mandadas en 24 horas", invites, stampTimes(sent), dailyWindow, now),                // idioma: no
 	}, nil
 }
 
@@ -67,8 +68,8 @@ func (s *Service) PendingInvitesUsage(ctx context.Context, org uuid.UUID) (tope.
 	if err != nil {
 		return tope.Consumo{}, err
 	}
-	return tope.Counted("invitations_pending", "Invitaciones sin contestar", MaxPendingInvites, int64(n),
-		"Se libera al aceptarse, rechazarse, retirarse o vencer."), nil
+	return tope.Counted("invitations_pending", "Invitaciones sin contestar", MaxPendingInvites, int64(n), // idioma: no
+		"Se libera al aceptarse, rechazarse, retirarse o vencer."), nil // idioma: no
 }
 
 // Usage son los proyectos que by ha creado, importado o derivado en 24 horas. false: no tiene ese tope.
@@ -97,7 +98,7 @@ func (l *DailyLimit) of(ctx context.Context, subject uuid.UUID) (tope.Consumo, e
 	if err != nil {
 		return tope.Consumo{}, err
 	}
-	return tope.Windowed("projects_created", "Proyectos creados, importados o derivados en 24 horas", l.PerDay, stampTimes(times), dailyWindow, now), nil
+	return tope.Windowed("projects_created", "Proyectos creados, importados o derivados en 24 horas", l.PerDay, stampTimes(times), dailyWindow, now), nil // idioma: no
 }
 
 // textKinds son los tipos de escritura con tope propio, con el nombre que llevan fuera.
@@ -153,15 +154,15 @@ func (l *TextLimit) usage(ctx context.Context, q store.Querier, account uuid.UUI
 			}
 		}
 		if perHour > 0 {
-			out = append(out, tope.Windowed(k.key+"_hour", firstUpper(what)+" por hora", perHour, times, time.Hour, now))
+			out = append(out, tope.Windowed(k.key+"_hour", firstUpper(what)+" por hora", perHour, times, time.Hour, now)) // idioma: no
 		}
 		if perDay > 0 {
-			out = append(out, tope.Windowed(k.key+"_day", firstUpper(what)+" en 24 horas", perDay, times, dailyWindow, now))
+			out = append(out, tope.Windowed(k.key+"_day", firstUpper(what)+" en 24 horas", perDay, times, dailyWindow, now)) // idioma: no
 		}
 	}
 	if bytesCap > 0 {
-		c := tope.Consumo{Key: "text_bytes_day", Label: "Texto escrito en 24 horas", Limit: int64(bytesCap), Unit: "bytes", Window: dailyWindow}
-		for _, r := range rows { // del más viejo al más nuevo
+		c := tope.Consumo{Key: "text_bytes_day", Label: "Texto escrito en 24 horas", Limit: int64(bytesCap), Unit: "bytes", Window: dailyWindow} // idioma: no
+		for _, r := range rows {                                                                                                                 // del más viejo al más nuevo
 			c.Used += int64(r.Bytes)
 		}
 		if len(rows) > 0 {
@@ -192,8 +193,8 @@ func firstUpper(s string) string {
 func (l *TextLimit) OpenUsage(ctx context.Context, q store.Querier, project, by uuid.UUID) ([]tope.Consumo, error) {
 	var out []tope.Consumo
 	for _, k := range []struct{ kind, key, label string }{
-		{conv.WriteIssue, "open_issues", "Issues abiertos a la vez"},
-		{conv.WriteDiscussion, "open_discussions", "Discusiones abiertas a la vez"},
+		{conv.WriteIssue, "open_issues", "Issues abiertos a la vez"},                // idioma: no
+		{conv.WriteDiscussion, "open_discussions", "Discusiones abiertas a la vez"}, // idioma: no
 	} {
 		most, err := l.openCaps(ctx, q, project, by, k.kind)
 		if err != nil {
@@ -204,14 +205,14 @@ func (l *TextLimit) OpenUsage(ctx context.Context, q store.Querier, project, by 
 			if err != nil {
 				return nil, err
 			}
-			out = append(out, tope.Counted(k.key, k.label+" en este proyecto", int64(most.project), n, "Se libera al cerrarse alguno."))
+			out = append(out, tope.Counted(k.key, k.label+" en este proyecto", int64(most.project), n, "Se libera al cerrarse alguno.")) // idioma: no
 		}
 		if most.org > 0 {
 			n, err := orgOpenCount(ctx, q, most.orgID, most.account, k.kind)
 			if err != nil {
 				return nil, err
 			}
-			out = append(out, tope.Counted(k.key+"_org", k.label+" en toda la organización", int64(most.org), n, "Se libera al cerrarse alguno."))
+			out = append(out, tope.Counted(k.key+"_org", k.label+" en toda la organización", int64(most.org), n, "Se libera al cerrarse alguno.")) // idioma: no
 		}
 	}
 	return out, nil

@@ -16,6 +16,7 @@ import (
 	"jighub/internal/campoerr"
 	"jighub/internal/rls"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // OrgData es el archivo: cada clave es una sección.
@@ -35,7 +36,7 @@ var OrgExportSections = func() []string {
 
 // sqlHandle nombra una cuenta sin decir nada de la que se borró o está apartada.
 func sqlHandle(alias string) string {
-	return "CASE WHEN " + alias + ".deleted_at IS NULL AND " + alias + ".quarantined_at IS NULL THEN " + alias + ".handle ELSE '(cuenta no disponible)' END"
+	return "CASE WHEN " + alias + ".deleted_at IS NULL AND " + alias + ".quarantined_at IS NULL THEN " + alias + ".handle ELSE '(cuenta no disponible)' END" // idioma: no, archivo de datos
 }
 
 // sqlLiveProject deja fuera el proyecto apartado por una restauración.
@@ -149,34 +150,6 @@ var orgSections = []struct{ key, sql string }{
 		updated_at AS desde FROM org_open_caps WHERE org_id = $1`},
 	{"bloqueados", `SELECT ` + sqlHandle("u") + ` AS usuario, b.reason AS motivo, b.created_at AS desde
 		FROM org_blocks b JOIN users u ON u.id = b.user_id WHERE b.org_id = $1 ORDER BY b.created_at`},
-	{"tableros", `SELECT b.number AS numero, b.title AS titulo, b.description AS descripcion, b.visibility AS visibilidad, b.created_at AS creado,
-		b.closed_at AS cerrado,
-		(SELECT coalesce(json_agg(json_build_object('nombre', f.name, 'clase', f.kind,
-				'opciones', (SELECT coalesce(json_agg(json_build_object('nombre', o.name, 'color', o.color, 'descripcion', o.description, 'limite', o.item_limit) ORDER BY o.position), '[]'::json)
-					FROM board_options o WHERE o.field_id = f.id),
-				'iteraciones', (SELECT coalesce(json_agg(json_build_object('titulo', it.title, 'empieza', it.start_on, 'dias', it.days) ORDER BY it.position), '[]'::json)
-					FROM board_iterations it WHERE it.field_id = f.id)) ORDER BY f.position), '[]'::json)
-			FROM board_fields f WHERE f.board_id = b.id) AS campos,
-		(SELECT coalesce(json_agg(json_build_object('nombre', v.name, 'forma', v.layout, 'ajustes', v.config) ORDER BY v.position), '[]'::json)
-			FROM board_views v WHERE v.board_id = b.id) AS vistas,
-		(SELECT coalesce(json_agg(json_build_object('cuando', r.trigger, 'campo', f.name, 'valor', o.name)), '[]'::json)
-			FROM board_rules r JOIN board_fields f ON f.id = r.field_id JOIN board_options o ON o.id = r.option_id WHERE r.board_id = b.id) AS reglas
-		FROM boards b WHERE b.org_id = $1 ORDER BY b.number`},
-	// De un issue va solo su referencia: su texto está en la exportación del proyecto. Los borradores del tablero, enteros.
-	{"tarjetas_de_tableros", `SELECT b.number AS tablero, p.slug AS proyecto, i.issue_number AS issue,
-		CASE WHEN i.project_id IS NULL THEN i.title ELSE '' END AS titulo, CASE WHEN i.project_id IS NULL THEN i.body ELSE '' END AS texto,
-		i.added_by AS puesta_por, i.added_at AS puesta, i.archived_at AS archivada,
-		(SELECT coalesce(json_object_agg(f.name, coalesce(o.name, it.title, v.text_value, v.number_value::text, v.date_value::text)), '{}'::json)
-			FROM board_values v JOIN board_fields f ON f.id = v.field_id
-			LEFT JOIN board_options o ON o.id = v.option_id LEFT JOIN board_iterations it ON it.id = v.iteration_id
-			WHERE v.item_id = i.id) AS valores
-		FROM board_items i JOIN boards b ON b.id = i.board_id LEFT JOIN projects p ON p.id = i.project_id
-		WHERE b.org_id = $1 AND (i.project_id IS NULL OR (p.org_id = b.org_id AND ` + sqlLiveProject("p") + `))
-		ORDER BY b.number, i.position`},
-	{"informes_de_tableros", `SELECT b.number AS tablero, s.status AS estado, s.body AS texto, s.starts_on AS empieza, s.target_on AS prevista,
-		u.handle AS publicado_por, s.created_at AS publicado
-		FROM board_status_updates s JOIN boards b ON b.id = s.board_id JOIN users u ON u.id = s.author_id
-		WHERE b.org_id = $1 ORDER BY b.number, s.created_at`},
 }
 
 // ExportOrg junta los datos de la organización. Es de sus dueños (authz.OrgExport). base es la dirección de la instalación.
@@ -187,7 +160,9 @@ func (s *Service) ExportOrg(ctx context.Context, c Caller, org store.Organizatio
 	}
 	for _, k := range only {
 		if !slices.Contains(OrgExportSections, k) {
-			return nil, atField(invalid("No hay una sección «%s». Las que hay: %s.", k, strings.Join(OrgExportSections, ", ")),
+			return nil, atField(errVisto(KindInvalid, func(ctx context.Context) string {
+				return textos.OrgCSeccionNoExiste.T(ctx, k, strings.Join(OrgExportSections, ", "))
+			}),
 				campoerr.Dato{Field: "section", Allowed: OrgExportSections})
 		}
 	}
@@ -201,11 +176,11 @@ func (s *Service) ExportOrg(ctx context.Context, c Caller, org store.Organizatio
 		var raw []byte
 		sql := fmt.Sprintf("SELECT coalesce(json_agg(x), '[]'::json) FROM (SELECT * FROM (%s) y LIMIT %d) x", sec.sql, orgExportCap+1)
 		if err := s.pool.QueryRow(in, sql, org.ID).Scan(&raw); err != nil {
-			return nil, fmt.Errorf("sección %s: %w", sec.key, err)
+			return nil, fmt.Errorf("sección %s: %w", sec.key, err) // idioma: no, registro
 		}
 		var rows []json.RawMessage
 		if err := json.Unmarshal(raw, &rows); err != nil {
-			return nil, fmt.Errorf("sección %s: %w", sec.key, err)
+			return nil, fmt.Errorf("sección %s: %w", sec.key, err) // idioma: no, registro
 		}
 		if len(rows) > orgExportCap {
 			rows, cut = rows[:orgExportCap], append(cut, sec.key)
@@ -215,9 +190,9 @@ func (s *Service) ExportOrg(ctx context.Context, c Caller, org store.Organizatio
 	root := strings.TrimRight(base, "/") + "/" + org.Slug
 	out["direccion"] = root
 	out["recortado"] = cut
-	out["que_no_va"] = "Correos, contraseñas, tokens, llaves, secretos, las direcciones completas de los webhooks, la facturación y la auditoría " +
-		"(se descarga aparte). El código, los issues, las propuestas, la wiki, las discusiones y las versiones van en la exportación de cada " +
-		"proyecto: " + root + "/<proyecto>/ajustes/exportar o `jh proyecto exportar " + org.Slug + "/<proyecto>`."
+	out["que_no_va"] = "Correos, contraseñas, tokens, llaves, secretos, las direcciones completas de los webhooks, la facturación y la auditoría " + // idioma: no, archivo de datos
+		"(se descarga aparte). El código, los issues, las propuestas, la wiki, las discusiones y las versiones van en la exportación de cada " + // idioma: no, archivo de datos
+		"proyecto: " + root + "/<proyecto>/ajustes/exportar o `jh proyecto exportar " + org.Slug + "/<proyecto>`." // idioma: no, archivo de datos
 	err := s.txIn(ctx, &org.ID, func(ctx context.Context, q *store.Queries) error {
 		return audit.Write(ctx, q, audit.Event{OrgID: &org.ID, Action: audit.OrgExported, ResourceKind: "org", ResourceID: org.Slug, IP: c.IP,
 			Detail: map[string]any{"secciones": len(out) - 3}}.By(c.Actor))

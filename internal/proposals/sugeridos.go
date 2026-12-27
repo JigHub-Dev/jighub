@@ -26,7 +26,7 @@ const ownersLimit = 256 << 10
 const (
 	OwnerIsAuthor  = "autor"
 	OwnerAsked     = "pedida"
-	OwnerReviewed  = "revisó"
+	OwnerReviewed  = "revisó" // idioma: no (código de estado)
 	OwnerNoAccount = "sin-cuenta"
 )
 
@@ -59,7 +59,7 @@ func (s *Service) SuggestedOwners(ctx context.Context, p store.Project, pr Propo
 	}
 	out.HasFile = true
 	if info.Size > ownersLimit || int64(len(b)) < info.Size {
-		out.Unread = "pesa demasiado o llegó incompleto"
+		out.Unread = "pesa demasiado o llegó incompleto" // idioma: no (solo la API y MCP)
 		return out, nil
 	}
 	file := codeowners.Parse(string(b))

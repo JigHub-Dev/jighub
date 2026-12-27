@@ -7,7 +7,6 @@ package accounts
 import (
 	"context"
 	"errors"
-	"fmt"
 	"slices"
 	"strings"
 	"time"
@@ -20,6 +19,7 @@ import (
 	"jighub/internal/claves"
 	"jighub/internal/rls"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // Los frenos para que pedir un traspaso no sirva para molestar. Hay además una sola petición pendiente por proyecto.
@@ -32,10 +32,13 @@ const (
 )
 
 // TransferRequestGone es la respuesta a contestar o anular una petición que no está, exista o no lo que nombra.
-const TransferRequestGone = "Esa petición de traspaso ya no está pendiente."
+const TransferRequestGone = "Esa petición de traspaso ya no está pendiente." // idioma: no (lo comparan las pruebas; TransferGone lo traduce)
+
+// TransferGone es ese «no», en el idioma de quien lo ve.
+func TransferGone() error { return errFijo(KindNotFound, textos.OrgGTraspasoYaNo) }
 
 // transferNoDest es lo mismo para quien no existe y para lo que no se puede ver: no sirve para averiguar nombres.
-const transferNoDest = "No hay ninguna persona ni organización con ese nombre a la que puedas pedírselo."
+var transferNoDest = textos.OrgGTraspasoSinDestino
 
 // permanentBlockers son los motivos de TransferBlocker que no se arreglan esperando: con ellos ni se pide.
 var permanentBlockers = []string{"compartido", "moderacion", "derivados", "paquetes"}
@@ -79,7 +82,7 @@ func personOf(ctx context.Context, q *store.Queries, org uuid.UUID) (uuid.UUID, 
 // askable es a quién se le puede pedir: el espacio de una persona activa, o una organización que c puede ver. person es la
 // del espacio personal.
 func (s *Service) askable(ctx context.Context, c Caller, slug string) (to store.Organization, person uuid.UUID, err error) {
-	gone := notFound(transferNoDest)
+	gone := errFijo(KindNotFound, transferNoDest)
 	to, err = s.q.GetOrgBySlug(ctx, slug)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return to, person, gone
@@ -122,15 +125,15 @@ func (s *Service) RequestTransfer(ctx context.Context, c Caller, p store.Project
 		return out, to, err
 	}
 	if to.ID == p.OrgID {
-		return out, to, invalid("El proyecto ya es de «%s».", to.Slug)
+		return out, to, errCon1(KindInvalid, textos.OrgGYaEsDe, to.Slug)
 	}
 	if ok, err := s.CanReceive(ctx, c, to.ID); err != nil {
 		return out, to, err
 	} else if ok {
-		return out, to, invalid("En «%s» puedes crear proyectos: traspásalo directamente, eligiéndolo en la lista.", to.Slug)
+		return out, to, errCon1(KindInvalid, textos.OrgGTraspasaDirecto, to.Slug)
 	}
 	if strings.TrimSpace(typed) != p.Slug {
-		return out, to, invalid("Para pedir el traspaso, escribe el nombre del proyecto exactamente: «%s».", p.Slug)
+		return out, to, errCon1(KindInvalid, textos.OrgGEscribeExacto, p.Slug)
 	}
 	if err := transferable(p); err != nil {
 		return out, to, err
@@ -139,7 +142,7 @@ func (s *Service) RequestTransfer(ctx context.Context, c Caller, p store.Project
 		if mine, err := s.q.HasBlockedInviter(ctx, store.HasBlockedInviterParams{Blocker: c.Actor.ID, Inviter: person}); err != nil {
 			return out, to, err
 		} else if mine {
-			return out, to, conflict("Tienes bloqueada a esa cuenta: desbloquéala antes de pedírselo.")
+			return out, to, errFijo(KindConflict, textos.OrgGCuentaBloqueada)
 		}
 	}
 	// Las claves de la historia las confirma quien pide: quien acepta todavía no puede ver el proyecto.
@@ -151,7 +154,7 @@ func (s *Service) RequestTransfer(ctx context.Context, c Caller, p store.Project
 	if err != nil {
 		return out, to, err
 	}
-	all := rls.Maintenance(ctx, "traspaso: pedirlo toca dos organizaciones; cada consulta filtra por sus ids")
+	all := rls.Maintenance(ctx, "traspaso: pedirlo toca dos organizaciones; cada consulta filtra por sus ids") // idioma: no (etiqueta interna de la base)
 	err = s.txIn(all, nil, func(in context.Context, q *store.Queries) error {
 		if err := LockAccess(in, q, []uuid.UUID{p.OrgID, to.ID}, nil, c.Actor.ID); err != nil {
 			return err
@@ -166,7 +169,7 @@ func (s *Service) RequestTransfer(ctx context.Context, c Caller, p store.Project
 		}
 		cur, err := q.LockProjectForTransfer(in, p.ID)
 		if errors.Is(err, pgx.ErrNoRows) || err == nil && (cur.OrgID != p.OrgID || cur.Slug != p.Slug) {
-			return conflict("El proyecto cambió mientras lo confirmabas. Vuelve a abrir la página.")
+			return errFijo(KindConflict, textos.OrgGCambioMientras)
 		}
 		if err != nil {
 			return err
@@ -181,14 +184,14 @@ func (s *Service) RequestTransfer(ctx context.Context, c Caller, p store.Project
 			return err
 		}
 		if slices.Contains(permanentBlockers, why) {
-			return conflict("%s", transferBlockers[why])
+			return errFijo(KindConflict, transferBlockers[why])
 		}
 		if err := q.ExpireTransferRequests(in, cur.ID); err != nil {
 			return err
 		}
 		pending, err := q.GetProjectTransferRequest(in, store.GetProjectTransferRequestParams{ProjectID: cur.ID, OrgID: cur.OrgID})
 		if err == nil {
-			return conflict("Ya hay una petición sin contestar a @%s: anúlala antes de mandar otra.", pending.DestSlug)
+			return errCon1(KindConflict, textos.OrgGYaHayPeticionA, pending.DestSlug)
 		} else if !errors.Is(err, pgx.ErrNoRows) {
 			return err
 		}
@@ -212,7 +215,7 @@ func (s *Service) RequestTransfer(ctx context.Context, c Caller, p store.Project
 	case errors.Is(err, errStale):
 		return out, to, s.denied(ctx, c, &p.OrgID, authz.ProjectDelete, "project", p.Slug)
 	case isUnique(err):
-		return out, to, conflict("Ya hay una petición de traspaso sin contestar para este proyecto.")
+		return out, to, errFijo(KindConflict, textos.OrgGYaHayTraspaso)
 	}
 	return out, to, err
 }
@@ -225,7 +228,7 @@ func (s *Service) transferBrakes(ctx context.Context, q *store.Queries, by, orig
 		Since: ts(now.Add(-TransferRejectedPause))}); err != nil {
 		return err
 	} else if no {
-		return conflict("Allí rechazaron una petición hace poco: no se puede repetir todavía.")
+		return errFijo(KindConflict, textos.OrgGRechazadaHacePoco)
 	}
 	sent, err := q.ListTransferRequestsSent(ctx, store.ListTransferRequestsSentParams{UserID: by, Since: ts(now.Add(-dailyWindow))})
 	if err != nil {
@@ -238,25 +241,27 @@ func (s *Service) transferBrakes(ctx context.Context, q *store.Queries, by, orig
 		}
 	}
 	// Vuelve a caber cuando salgan de la ventana las que sobran.
-	wait := func(oldest time.Time, what string) error {
+	wait := func(oldest time.Time, what func(context.Context) string) error {
 		retry := oldest.Add(dailyWindow)
 		in, at := waitFor(retry, now)
-		return &Error{Kind: KindRate, Retry: retry.Sub(now), Msg: fmt.Sprintf("%s Puedes volver a pedirlo dentro de %s (a las %s UTC).", what, in, at)}
+		e := errVisto(KindRate, func(ctx context.Context) string { return what(ctx) + " " + textos.OrgGPedirDeNuevo.T(ctx, in, at) })
+		e.Retry = retry.Sub(now)
+		return e
 	}
 	switch {
 	case len(sent) >= MaxTransferRequestsPerDay:
 		return wait(sent[len(sent)-MaxTransferRequestsPerDay].CreatedAt.Time,
-			fmt.Sprintf("Llegaste al máximo de %d peticiones de traspaso en 24 horas.", MaxTransferRequestsPerDay))
+			func(ctx context.Context) string { return textos.OrgGMaxTraspasos.T(ctx, MaxTransferRequestsPerDay) })
 	case len(here) >= MaxTransferRequestsPerDest:
 		return wait(here[len(here)-MaxTransferRequestsPerDest],
-			fmt.Sprintf("Ya se lo pediste %d veces en 24 horas.", MaxTransferRequestsPerDest))
+			func(ctx context.Context) string { return textos.OrgGYaSeLoPediste.T(ctx, MaxTransferRequestsPerDest) })
 	}
 	n, err := q.CountPendingTransferRequests(ctx, dest)
 	if err != nil {
 		return err
 	}
 	if n >= MaxPendingTransferRequests {
-		return conflict("Ese destino tiene demasiadas peticiones sin contestar. Vuelve a intentarlo más adelante.")
+		return errFijo(KindConflict, textos.OrgGDestinoLleno)
 	}
 	return nil
 }
@@ -270,7 +275,7 @@ func (s *Service) CancelTransferRequest(ctx context.Context, c Caller, p store.P
 	err := s.locked(ctx, p.OrgID, s.allowed(c, authz.ProjectDelete, authz.ProjectRes(p), p.OrgID, "project", p.Slug), nil, func(ctx context.Context, q *store.Queries) error {
 		r, err := q.GetProjectTransferRequest(ctx, store.GetProjectTransferRequestParams{ProjectID: p.ID, OrgID: p.OrgID})
 		if errors.Is(err, pgx.ErrNoRows) || err == nil && r.ID != id {
-			return notFound(TransferRequestGone)
+			return TransferGone()
 		}
 		if err != nil {
 			return err
@@ -278,7 +283,7 @@ func (s *Service) CancelTransferRequest(ctx context.Context, c Caller, p store.P
 		if n, err := q.CloseTransferRequest(ctx, store.CloseTransferRequestParams{ID: id, Outcome: "cancelled"}); err != nil {
 			return err
 		} else if n == 0 {
-			return notFound(TransferRequestGone)
+			return TransferGone()
 		}
 		out = r
 		return audit.Write(ctx, q, audit.Event{OrgID: &p.OrgID, Action: audit.ProjectTransferCancelled, ResourceKind: "project", ResourceID: p.Slug, IP: c.IP,
@@ -316,7 +321,7 @@ func receives(ctx context.Context, q *store.Queries, c Caller, dest, requester u
 // ctx va en mantenimiento.
 func loadIncoming(ctx context.Context, q *store.Queries, c Caller, dest store.Organization, id uuid.UUID) (IncomingTransfer, error) {
 	var out IncomingTransfer
-	gone := notFound(TransferRequestGone)
+	gone := TransferGone()
 	r, err := q.GetTransferRequest(ctx, store.GetTransferRequestParams{ID: id, DestOrgID: dest.ID})
 	if errors.Is(err, pgx.ErrNoRows) || err == nil && (r.ProjectID == nil || r.RequestedBy == nil) {
 		return out, gone
@@ -364,7 +369,7 @@ func loadIncoming(ctx context.Context, q *store.Queries, c Caller, dest store.Or
 
 // ReadIncomingTransfer es la petición con lo que se pierde, para decidir.
 func (s *Service) ReadIncomingTransfer(ctx context.Context, c Caller, dest store.Organization, id uuid.UUID) (IncomingTransfer, error) {
-	ctx = rls.Maintenance(ctx, "traspaso: quien recibe lee una petición de otra organización; cada consulta filtra por sus ids")
+	ctx = rls.Maintenance(ctx, "traspaso: quien recibe lee una petición de otra organización; cada consulta filtra por sus ids") // idioma: no (etiqueta interna de la base)
 	out, err := loadIncoming(ctx, s.q, c, dest, id)
 	if err != nil {
 		return out, err
@@ -396,10 +401,10 @@ func (s *Service) AcceptTransfer(ctx context.Context, c Caller, dest store.Organ
 			return store.Project{}, req, err
 		}
 		if stop.Running || stop.Failed {
-			return store.Project{}, req, conflict("Todavía se está mirando si la historia del proyecto lleva claves. Vuelve a aceptar en unos minutos.")
+			return store.Project{}, req, errFijo(KindConflict, textos.OrgGMirandoClaves)
 		}
 		if !stop.KnownAt(req.Expires.Add(-TransferRequestTTL)) {
-			return store.Project{}, req, conflict("El proyecto tiene claves sin resolver que no estaban cuando se pidió el traspaso: @%s tiene que resolverlas o volver a pedirlo.", req.RequestedBy)
+			return store.Project{}, req, errCon1(KindConflict, textos.OrgGClavesSinResolver, req.RequestedBy)
 		}
 	}
 	out, err := s.moveProject(ctx, c, req.project, dest, move{
@@ -415,25 +420,25 @@ func (s *Service) AcceptTransfer(ctx context.Context, c Caller, dest store.Organ
 			// Quien lo pidió, como cuenta: ni la red ni la sesión de quien acepta son las suyas.
 			other := authz.WithoutOrigin(authz.WithoutSession(in))
 			if !az.Can(other, authz.ActorOf(cur.requester), authz.ProjectDelete, authz.ProjectRes(cur.project)) {
-				return conflict("@%s ya no puede traspasar este proyecto: la petición no vale.", cur.RequestedBy)
+				return errCon1(KindConflict, textos.OrgGYaNoPuedeTraspasar, cur.RequestedBy)
 			}
 			return nil
 		},
 		last: func(in context.Context, q *store.Queries, cur store.Project) error {
 			if cur.Visibility != seen.Visibility {
-				return conflict("La visibilidad del proyecto cambió. Revísalo y vuelve a aceptar.")
+				return errFijo(KindConflict, textos.OrgGVisibilidadCambio)
 			}
 			kept, err := q.ListTransferKeptAccess(in, store.ListTransferKeptAccessParams{ProjectID: cur.ID, Origin: cur.OrgID})
 			if err != nil {
 				return err
 			}
 			if len(kept) != seen.Kept {
-				return conflict("Cambió quién conserva el acceso. Revísalo y vuelve a aceptar.")
+				return errFijo(KindConflict, textos.OrgGCambioQuienConserva)
 			}
 			if n, err := q.CloseTransferRequest(in, store.CloseTransferRequestParams{ID: id, Outcome: "accepted"}); err != nil {
 				return err
 			} else if n == 0 {
-				return notFound(TransferRequestGone)
+				return TransferGone()
 			}
 			return nil
 		},
@@ -448,7 +453,7 @@ func (s *Service) AcceptTransfer(ctx context.Context, c Caller, dest store.Organ
 // RejectTransfer rechaza la petición: el proyecto no se toca.
 func (s *Service) RejectTransfer(ctx context.Context, c Caller, dest store.Organization, id uuid.UUID) (IncomingTransfer, error) {
 	var out IncomingTransfer
-	all := rls.Maintenance(ctx, "traspaso: rechazarlo toca dos organizaciones; cada consulta filtra por sus ids")
+	all := rls.Maintenance(ctx, "traspaso: rechazarlo toca dos organizaciones; cada consulta filtra por sus ids") // idioma: no (etiqueta interna de la base)
 	err := s.txIn(all, nil, func(in context.Context, q *store.Queries) error {
 		first, err := loadIncoming(in, q, c, dest, id)
 		if err != nil {
@@ -460,7 +465,7 @@ func (s *Service) RejectTransfer(ctx context.Context, c Caller, dest store.Organ
 		if ok, err := Active(in, q, c.Actor.ID); err != nil {
 			return err
 		} else if !ok {
-			return invalid("Esa cuenta está desactivada.")
+			return errFijo(KindInvalid, textos.OrgGCuentaDesactivada)
 		}
 		if out, err = loadIncoming(in, q, c, dest, id); err != nil {
 			return err
@@ -468,7 +473,7 @@ func (s *Service) RejectTransfer(ctx context.Context, c Caller, dest store.Organ
 		if n, err := q.CloseTransferRequest(in, store.CloseTransferRequestParams{ID: id, Outcome: "rejected"}); err != nil {
 			return err
 		} else if n == 0 {
-			return notFound(TransferRequestGone)
+			return TransferGone()
 		}
 		detail := map[string]any{"de": out.Origin + "/" + out.Slug, "a": dest.Slug}
 		for _, org := range []uuid.UUID{out.project.OrgID, dest.ID} {

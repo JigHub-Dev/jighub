@@ -12,6 +12,7 @@ import (
 	"jighub/internal/codesearch"
 	"jighub/internal/deps"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 	"jighub/internal/web/vistas/vcodigo"
 )
@@ -29,7 +30,7 @@ func (s *Server) depsDependentsPage(w http.ResponseWriter, r *http.Request, ref 
 	ctx := r.Context()
 	fail := func(err error) {
 		slog.ErrorContext(ctx, "dependientes", "proyecto", ref.Project.Slug, "error", err)
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos mirar quién depende", "Vuelve a intentarlo en un momento.")
+		s.fail(w, r, http.StatusInternalServerError, textos.CodigoAnalisisNoQuienDepende.T(r.Context()), textos.CodigoAnalisisEnUnMomento.T(r.Context()))
 	}
 	vm := vcodigo.DepsDependentsVM{Base: ref.Base()}
 	if s.jd != nil {
@@ -63,7 +64,7 @@ func (s *Server) depsDependentsPage(w http.ResponseWriter, r *http.Request, ref 
 			vm.Dependents = append(vm.Dependents, vcodigo.DepsDependent{Dependent: d, Of: names[d.Project]})
 		}
 	}
-	pg, err := s.dbPage(ctx, ref, u, "dependencias", "Quién depende de este proyecto", vbase.Crumb{Label: "Dependencias", Href: ref.Base() + "/dependencias"}, vbase.Crumb{Label: "Dependientes"})
+	pg, err := s.dbPage(ctx, ref, u, "dependencias", textos.CodigoAnalisisQuienDepProy.T(ctx), vbase.Crumb{Label: textos.CodigoAnalisisDependencias.T(ctx), Href: ref.Base() + "/dependencias"}, vbase.Crumb{Label: textos.CodigoAnalisisDependientes.T(ctx)})
 	if err != nil {
 		s.jigdFail(w, r, err)
 		return

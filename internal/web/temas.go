@@ -10,7 +10,9 @@ import (
 	"time"
 
 	"jighub/internal/community"
+	"jighub/internal/idioma"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // topicAtom es el feed de un tema: sus proyectos públicos, sin cuenta.
@@ -26,13 +28,13 @@ func (s *Server) topicAtom(w http.ResponseWriter, r *http.Request) {
 	found, err := s.com.NewInTopic(r.Context(), topic, atomEntries)
 	if err != nil {
 		s.logErr(r, err)
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer los proyectos", err.Error())
+		s.fail(w, r, http.StatusInternalServerError, textos.ComunidadGenteGaleriaFallo.T(r.Context()), idioma.Mensaje(r.Context(), err))
 		return
 	}
 	site := strings.TrimRight(s.cfg.BaseURL, "/")
 	page := site + "/?" + url.Values{"tema": {topic}}.Encode()
 	feed := atomFeed{
-		Lang: "es", ID: page, Title: "Proyectos de " + topic, Subtitle: "Los proyectos públicos con este tema, del más nuevo al más viejo.",
+		Lang: string(idioma.Actual(r.Context())), ID: page, Title: textos.ComunidadGenteProyectosDeTema.T(r.Context(), topic), Subtitle: textos.ComunidadGenteTemaSubtitulo.T(r.Context()),
 		Links: []atomLink{{Rel: "self", Type: "application/atom+xml", Href: site + "/temas.atom?" + url.Values{"tema": {topic}}.Encode()}, {Rel: "alternate", Type: "text/html", Href: page}},
 	}
 	var newest time.Time
@@ -55,7 +57,7 @@ func (s *Server) followTopicPost(w http.ResponseWriter, r *http.Request, u store
 	}
 	topic := community.CleanFilter(r.PostFormValue("tema"))
 	if topic == "" {
-		s.fail(w, r, http.StatusBadRequest, "Falta el tema", "Elige un tema en el inicio.")
+		s.fail(w, r, http.StatusBadRequest, textos.ComunidadGenteFaltaTema.T(r.Context()), textos.ComunidadGenteEligeTema.T(r.Context()))
 		return
 	}
 	to := local(r.PostFormValue("volver"), "/?"+url.Values{"tema": {topic}}.Encode())
@@ -65,8 +67,8 @@ func (s *Server) followTopicPost(w http.ResponseWriter, r *http.Request, u store
 	}
 	err := s.com.FollowTopic(r.Context(), u.ID, topic)
 	if errors.Is(err, community.ErrTooManyTopics) {
-		s.fail(w, r, http.StatusConflict, "Demasiados temas", err.Error())
+		s.fail(w, r, http.StatusConflict, textos.ComunidadGenteDemasiadosTemas.T(r.Context()), idioma.Mensaje(r.Context(), err))
 		return
 	}
-	s.finish(w, r, to, comErr(err), "Sigues "+topic+": sus proyectos públicos nuevos aparecen en Actividad.")
+	s.finish(w, r, to, comErr(err), textos.ComunidadGenteSiguesTema.T(r.Context(), topic))
 }

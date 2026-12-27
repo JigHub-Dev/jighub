@@ -133,7 +133,7 @@ func (c *Client) Trunks(ctx context.Context, project string) (TrunksResult, erro
 			out.Trunks[i].GraftedChanges = out.PrincipalGrafts
 		} else if t.PendingGraft == nil {
 			if _, said := rows.Trunks[i]["pending_graft"]; !said {
-				return TrunksResult{}, outdatedErr("trunks", "`trunks` no dice lo que le falta por injertar a cada tronco")
+				return TrunksResult{}, outdatedErr("trunks", "`trunks` no dice lo que le falta por injertar a cada tronco") // idioma: no (interno; Plain dice otra cosa)
 			}
 			out.Trunks[i].PendingUnknown = true
 		}

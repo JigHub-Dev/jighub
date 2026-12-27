@@ -18,6 +18,8 @@ import (
 	"golang.org/x/text/unicode/norm"
 
 	"jighub/internal/blame"
+	"jighub/internal/idioma"
+	"jighub/internal/textos"
 	"jighub/internal/tope"
 )
 
@@ -200,7 +202,7 @@ func Make(ctx context.Context, oldText, newText string) Result {
 			sb.WriteString(text)
 			sb.WriteByte('\n')
 			if noEOL {
-				sb.WriteString("\\ No newline at end of file\n")
+				sb.WriteString("\\ No newline at end of file\n") // idioma: no (formato del parche)
 			}
 			switch h.kind {
 			case '+':
@@ -247,12 +249,57 @@ type hunk struct {
 	noEOLN bool
 }
 
+// fallo es un error de este paquete: Error() va en español, que es lo que leen la API y el registro, y Mensaje lo dice en el
+// idioma de quien mira.
+type fallo struct {
+	es    string
+	causa error
+	dicho func(context.Context) string
+}
+
+func (f *fallo) Error() string { return f.es }
+
+func (f *fallo) Unwrap() error { return f.causa }
+
+func decir(causa error, dicho func(context.Context) string) error {
+	return &fallo{es: dicho(idioma.Con(context.Background(), "es")), causa: causa, dicho: dicho}
+}
+
+func di(causa error, t idioma.Texto) error { return decir(causa, t.T) }
+
+func di1[A any](causa error, t idioma.Con1[A], a A) error {
+	return decir(causa, func(ctx context.Context) string { return t.T(ctx, a) })
+}
+
+func di2[A, B any](causa error, t idioma.Con2[A, B], a A, b B) error {
+	return decir(causa, func(ctx context.Context) string { return t.T(ctx, a, b) })
+}
+
+// Mensaje es lo que la web enseña de err en el idioma de ctx. En español es err.Error().
+func Mensaje(ctx context.Context, err error) string {
+	if idioma.Actual(ctx) == idioma.ES {
+		return err.Error()
+	}
+	var f *fallo
+	if errors.As(err, &f) {
+		return f.dicho(ctx)
+	}
+	return idioma.Mensaje(ctx, err)
+}
+
 // ErrNoApply dice que un tramo no encaja en el texto base.
-var ErrNoApply = errors.New("el parche no encaja")
+var ErrNoApply = errors.New("el parche no encaja") // idioma: no (se dice envuelto, con ParcheNoEncajaCaro o ParcheTramoNoCoincide)
 
 // Apply aplica los tramos de un diff unificado de un solo archivo sobre base. Cada tramo se busca en su sitio o, si el texto se
 // movió, en el desplazamiento más cercano (hasta 200 líneas) donde coincida todo su contexto; si no hay ninguno, devuelve ErrNoApply.
-func Apply(base, patch string) (string, error) {
+func Apply(base, patch string) (string, error) { return apply(base, patch, false) }
+
+// ApplyAnchored es Apply para un diff hecho con Make que se pone sobre una versión más nueva del archivo. Un tramo sin contexto
+// delante o detrás tocaba el principio o el final, y ahí tiene que seguir encajando: si otro añadió en la misma punta, choca
+// (como en `jig sync`) en vez de elegir el orden. No vale para parches ajenos, que pueden venir sin contexto en medio.
+func ApplyAnchored(base, patch string) (string, error) { return apply(base, patch, true) }
+
+func apply(base, patch string, anchored bool) (string, error) {
 	hunks, err := parseHunks(patch)
 	if err != nil {
 		return "", err
@@ -275,11 +322,20 @@ func Apply(base, patch string) (string, error) {
 		}
 		want += shift
 		at := find(src, oldSide, want, pos, &work)
+		if anchored && len(h.body) > 0 {
+			if h.body[len(h.body)-1][0] != ' ' {
+				end := len(src) - len(oldSide)
+				at = find(src, oldSide, end, max(end, pos), &work)
+			}
+			if at > 0 && h.body[0][0] != ' ' && h.oStart <= 1 {
+				at = -1
+			}
+		}
 		if work < 0 {
-			return "", fmt.Errorf("%w: buscar dónde encaja cuesta demasiado", ErrNoApply)
+			return "", di(ErrNoApply, textos.RevisionTroncoParcheNoEncajaCaro)
 		}
 		if at < 0 {
-			return "", fmt.Errorf("%w: el tramo %d (@@ -%d) no coincide con el archivo actual", ErrNoApply, hi+1, h.oStart)
+			return "", di2(ErrNoApply, textos.RevisionTroncoParcheTramoNoCoincide, hi+1, h.oStart)
 		}
 		out = append(out, src[pos:at]...)
 		for _, l := range h.body {
@@ -358,12 +414,12 @@ func parseHunks(patch string) ([]hunk, error) {
 		if strings.HasPrefix(t, "@@") {
 			f := strings.Fields(t)
 			if len(f) < 3 || !strings.HasPrefix(f[1], "-") {
-				return nil, fmt.Errorf("cabecera de tramo ilegible: %q", t)
+				return nil, di1(nil, textos.RevisionTroncoParcheCabeceraIlegible, t)
 			}
 			o, _, _ := strings.Cut(strings.TrimPrefix(f[1], "-"), ",")
 			n, err := strconv.Atoi(o)
 			if err != nil {
-				return nil, fmt.Errorf("cabecera de tramo ilegible: %q", t)
+				return nil, di1(nil, textos.RevisionTroncoParcheCabeceraIlegible, t)
 			}
 			hs = append(hs, hunk{oStart: n})
 			cur = &hs[len(hs)-1]
@@ -390,11 +446,11 @@ func parseHunks(patch string) ([]hunk, error) {
 				}
 			}
 		default:
-			return nil, fmt.Errorf("línea de parche inesperada: %q", t)
+			return nil, di1(nil, textos.RevisionTroncoParcheLineaInesperada, t)
 		}
 	}
 	if len(hs) == 0 {
-		return nil, errors.New("el parche no tiene ningún tramo (@@)")
+		return nil, di(nil, textos.RevisionTroncoParcheSinTramos)
 	}
 	return hs, nil
 }
@@ -451,7 +507,7 @@ func ParsePatch(patch string) ([]FilePatch, error) {
 			cur.Op = "modify"
 		}
 		if cur.Path == "" {
-			return errors.New("un archivo del parche no dice su ruta")
+			return di(nil, textos.RevisionTroncoParcheSinRuta)
 		}
 		if err := ValidPath(cur.Path); err != nil {
 			return err
@@ -462,7 +518,7 @@ func ParsePatch(patch string) ([]FilePatch, error) {
 			}
 		}
 		if cur.Hunks == "" && !cur.Binary && cur.Op != "rename" && cur.Op != "delete" && cur.Mode == "" && cur.Op != "add" {
-			return fmt.Errorf("%s: el parche no trae tramos", cur.Path)
+			return di1(nil, textos.RevisionTroncoParcheArchivoSinTramos, cur.Path)
 		}
 		out = append(out, *cur)
 		cur, body, oldHdr, newHdr = nil, nil, "", ""
@@ -528,7 +584,7 @@ func ParsePatch(patch string) ([]FilePatch, error) {
 			cur.Binary = true
 		case strings.HasPrefix(t, "@@"):
 			if cur == nil {
-				return nil, errors.New("el parche empieza con un tramo sin archivo (falta «--- ruta»)")
+				return nil, di(nil, textos.RevisionTroncoParcheTramoSinArchivo)
 			}
 			inHunk = true
 			oldLeft, newLeft = hunkLens(t)
@@ -552,7 +608,7 @@ func ParsePatch(patch string) ([]FilePatch, error) {
 		return nil, err
 	}
 	if len(out) == 0 {
-		return nil, errors.New("no encontré ningún archivo en el parche (esperaba un diff unificado, como el de `git diff`)")
+		return nil, di(nil, textos.RevisionTroncoParcheSinArchivos)
 	}
 	return out, nil
 }
@@ -596,7 +652,7 @@ func HiddenRune(r rune) bool { return unicode.IsControl(r) || unicode.Is(unicode
 
 // ErrHiddenRune es una ruta con caracteres de control o de formato (Unicode Cc y Cf: U+200B, U+202E…): no se ven o cambian
 // el orden en que se lee el nombre, y dos rutas distintas parecerían la misma.
-var ErrHiddenRune = errors.New("la ruta lleva caracteres de control o invisibles")
+var ErrHiddenRune = errors.New("la ruta lleva caracteres de control o invisibles") // idioma: no (se dice envuelto, con RutaInvisible)
 
 // MaxPath es el largo máximo de una ruta: se guarda en la base con cada versión que la toca.
 const MaxPath = 1024
@@ -606,22 +662,22 @@ const MaxPath = 1024
 func ValidPath(p string) error {
 	switch {
 	case p == "":
-		return errors.New("ruta vacía")
+		return di(nil, textos.RevisionTroncoRutaVacia)
 	case len(p) > MaxPath: // sin repetirla en el mensaje
-		return fmt.Errorf("ruta demasiado larga: admite hasta %d bytes", MaxPath)
+		return di1(nil, textos.RevisionTroncoRutaDemasiadoLarga, MaxPath)
 	case strings.HasPrefix(p, "/") || strings.Contains(p, "\\") || strings.ContainsRune(p, 0):
-		return fmt.Errorf("ruta no permitida: %q", p)
+		return di1(nil, textos.RevisionTroncoRutaNoPermitida, p)
 	case strings.ContainsFunc(p, HiddenRune):
-		return fmt.Errorf("%w: %q", ErrHiddenRune, p)
+		return di1(ErrHiddenRune, textos.RevisionTroncoRutaInvisible, p)
 	}
 	for _, part := range strings.Split(p, "/") {
 		if part == "" || part == "." || part == ".." {
-			return fmt.Errorf("ruta no permitida: %q", p)
+			return di1(nil, textos.RevisionTroncoRutaNoPermitida, p)
 		}
 	}
 	for _, part := range strings.Split(p, "/") {
 		if n := CanonicalName(part); n == ".jig" || n == ".git" {
-			return fmt.Errorf("ruta reservada: %q", p)
+			return di1(nil, textos.RevisionTroncoRutaReservada, p)
 		}
 	}
 	return nil

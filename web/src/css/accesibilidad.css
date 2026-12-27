@@ -10,7 +10,7 @@
 @media (forced-colors: active) {
   /* Estado actual, pulsado o seleccionado: contorno del color de resalte, salvo si el control tiene el foco (ya lleva el suyo). */
   :is(
-    .pestana[aria-current], .subtab[aria-current], .cab-mirar[aria-current], .cab-op[aria-current], .tema-modo button[aria-pressed='true'], .boton-icono[aria-pressed='true'], .boton-icono[aria-expanded='true'],
+    .pestana[aria-current], .subtab[aria-current], .cab-mirar[aria-current], .cab-op[aria-current], .tema-modo button[aria-pressed='true'], .tema-modo button[aria-current='true'], .boton-icono[aria-pressed='true'], .boton-icono[aria-expanded='true'],
     .conmutador a[aria-current='page'], .rango a[aria-current='true'], .ayuda-nav li a[aria-current='true'],
     .tema[aria-current='true'], .disc-cat[aria-current='true'], .chip-filtro[aria-current='true'], .sin-agentes[aria-pressed='true'], .bandeja-fila[aria-current='true'], .filtro[aria-current='true'],
     .menu-mas-cuerpo a[aria-current='true'], .vista-pie [aria-pressed='true'], .reac[aria-pressed='true'], .iss-menu-panel a[aria-current='true'],

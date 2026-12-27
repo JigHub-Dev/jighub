@@ -66,3 +66,19 @@ exit 3
 		t.Fatalf("%v", err)
 	}
 }
+
+// El motivo que jig solo dice por los errores llega a jh sin el token ni la carpeta de jig.
+func TestJigConAvanceElMotivoNoEnsenaElTokenNiLaCarpeta(t *testing.T) {
+	p, _, _ := jigLento(t, `
+echo "sesión eyJhbGciOiJFZERTQSJ9.eyJzdWIiOiJ4In0.firma no vale en $JIG_HOME" >&2
+exit 1
+`)
+	t.Setenv("JIG_HOME", "/tmp/hogar-de-jig-de-prueba")
+	_, err := p.jigConAvance("subiendo la historia", "--server", "https://jig.example.com", "git", "upload", ".", "--project", "x")
+	if err == nil {
+		t.Fatal("jig falló y jh no lo dice")
+	}
+	if m := err.Error(); strings.Contains(m, "eyJhbGci") || strings.Contains(m, "hogar-de-jig") || !strings.Contains(m, "[oculto]") {
+		t.Errorf("motivo sin tapar o perdido: %q", m)
+	}
+}

@@ -259,7 +259,11 @@ type mudanzaContenido struct {
 	issues, paginas          int
 	propuestas, conversacion int
 	versiones                int
+	tableros                 bool // de una exportación anterior: se ignoran
 }
+
+// mudanzaSinTableros son las secciones del JSON de una exportación anterior con tableros de planificación.
+var mudanzaSinTableros = []string{"tableros", "tarjetas_de_tableros"}
 
 func mudanzaMirar(z *zip.Reader) mudanzaContenido {
 	var c mudanzaContenido
@@ -269,6 +273,8 @@ func mudanzaMirar(z *zip.Reader) mudanzaContenido {
 			c.historia, c.codigo = true, true
 		case strings.HasPrefix(f.Name, "codigo/"):
 			c.codigo = true
+		case strings.HasPrefix(f.Name, "tableros/"):
+			c.tableros = true
 		}
 	}
 	var indice struct {
@@ -853,7 +859,11 @@ func (m *mudanza) restos(crudo []byte) {
 		if slices.Contains(mudanzaHechas, nombre) || nombre == "recortado" || json.Unmarshal(secciones[nombre], &filas) != nil || len(filas) == 0 {
 			continue
 		}
-		m.aMano("Sin montar, está en el JSON: %s (%d).", strings.ReplaceAll(nombre, "_", " "), len(filas))
+		que := "Sin montar, está en el JSON"
+		if slices.Contains(mudanzaSinTableros, nombre) {
+			que = "Se ignora, porque jighub ya no tiene tableros de planificación"
+		}
+		m.aMano("%s: %s (%d).", que, strings.ReplaceAll(nombre, "_", " "), len(filas))
 	}
 	var recortado struct {
 		Recortado []string `json:"recortado"`
@@ -901,6 +911,9 @@ func (m *mudanza) mirar(zips map[string]string) (conCodigo bool) {
 		}
 		if conAjustes {
 			m.planear("%s: de sus ajustes, la revisión de propuestas, los troncos y las referencias, sin aflojar nada de lo que haya.", ref)
+		}
+		if c.tableros {
+			m.aMano("%s: se ignora la carpeta tableros/ de su zip: jighub ya no tiene tableros de planificación.", ref)
 		}
 		if len(sinMontar) > 0 {
 			m.aMano("%s: en su ajustes.json y sin montar: %s.", ref, strings.Join(sinMontar, ", "))

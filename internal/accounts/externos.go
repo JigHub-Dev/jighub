@@ -16,6 +16,7 @@ import (
 	"jighub/internal/audit"
 	"jighub/internal/authz"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // OutsidePageSize es cuántas cuentas salen por página.
@@ -114,7 +115,7 @@ func (s *Service) OutsideAccount(ctx context.Context, c Caller, org store.Organi
 }
 
 func outsideAccount(ctx context.Context, q *store.Queries, org, uid uuid.UUID) (store.User, error) {
-	gone := notFound("Esa cuenta no es colaboradora externa de la organización.")
+	gone := errFijo(KindNotFound, textos.OrgCNoEsExterna)
 	u, err := q.GetUser(ctx, uid)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return u, gone
@@ -123,7 +124,7 @@ func outsideAccount(ctx context.Context, q *store.Queries, org, uid uuid.UUID) (
 		return u, err
 	}
 	if _, err := q.GetOrgMemberRole(ctx, store.GetOrgMemberRoleParams{OrgID: org, UserID: uid}); err == nil {
-		return u, conflict("@%s es de la organización: su acceso se gestiona en Miembros.", u.Handle)
+		return u, errCon1(KindConflict, textos.OrgCEsDeLaOrgMiembros, u.Handle)
 	} else if !errors.Is(err, pgx.ErrNoRows) {
 		return u, err
 	}
@@ -147,7 +148,7 @@ func (s *Service) RemoveOutsideRole(ctx context.Context, c Caller, org store.Org
 		}
 		pid, err := q.GetOutsideRole(ctx, store.GetOutsideRoleParams{ID: roleID, OrgID: org.ID, UserID: uid})
 		if errors.Is(err, pgx.ErrNoRows) {
-			return notFound("Ese acceso ya no existe.")
+			return errFijo(KindNotFound, textos.OrgCAccesoYaNoExiste)
 		}
 		if err != nil {
 			return err
@@ -172,7 +173,7 @@ func (s *Service) removeOutside(ctx context.Context, c Caller, org store.Organiz
 	if err := s.must(ctx, c, act, authz.OrgRes(org.ID), &org.ID, "org", org.Slug); err != nil {
 		return err
 	}
-	const reason = "se le quitó el acceso como colaborador externo"
+	const reason = "se le quitó el acceso como colaborador externo" // idioma: no, queda guardado con lo revocado
 	var cut CutDone
 	can := s.allowed(c, act, authz.OrgRes(org.ID), org.ID, "org", org.Slug)
 	err := s.locked(ctx, org.ID, can, nil, func(ctx context.Context, q *store.Queries) error {

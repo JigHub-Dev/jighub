@@ -17,10 +17,13 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"jighub/internal/deps/osv"
+	"jighub/internal/idioma"
 	"jighub/internal/index"
 	"jighub/internal/jobs"
 	"jighub/internal/notify"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // Estado de una comprobación.
@@ -41,6 +44,50 @@ type Senal struct {
 	Remedio string `json:"remedy,omitempty"`
 	// Silenciada: hasta entonces no avisa (preferencias.go).
 	Silenciada *time.Time `json:"muted_until,omitempty"`
+	// Detalle y Remedio van en español (API, órdenes y webhook); la web y el correo los escriben en el idioma de quien lee.
+	detalle, remedio *frase
+}
+
+// frase es un texto, con sus datos, que se escribe en el idioma de quien lo lee.
+type frase func(context.Context) string
+
+func enEspanol() context.Context { return idioma.Con(context.Background(), string(idioma.ES)) }
+
+func fija(t idioma.Texto) frase { return t.T }
+
+func con[A any](t idioma.Con1[A], a A) frase {
+	return func(ctx context.Context) string { return t.T(ctx, a) }
+}
+
+func (s *Senal) dice(f frase) { s.Detalle, s.detalle = f(enEspanol()), &f }
+
+func (s *Senal) arregla(f frase) { s.Remedio, s.remedio = f(enEspanol()), &f }
+
+// NombreIn es Nombre en el idioma de ctx.
+func (s Senal) NombreIn(ctx context.Context) string {
+	if s.Clave == FrenoDeJig {
+		return textos.OrgGSaludFrenoDisco.T(ctx)
+	}
+	if name := NombreIn(ctx, s.Clave); name != s.Clave {
+		return name
+	}
+	return s.Nombre
+}
+
+// DetalleIn es Detalle en el idioma de ctx.
+func (s Senal) DetalleIn(ctx context.Context) string {
+	if s.detalle == nil {
+		return s.Detalle
+	}
+	return (*s.detalle)(ctx)
+}
+
+// RemedioIn es Remedio en el idioma de ctx.
+func (s Senal) RemedioIn(ctx context.Context) string {
+	if s.remedio == nil {
+		return s.Remedio
+	}
+	return (*s.remedio)(ctx)
 }
 
 // Claves de las comprobaciones. Cada una tiene su fila «alerta:<clave>» en instance_settings: el valor dice si sigue abierta y
@@ -59,6 +106,7 @@ const (
 	CertificadoJigd   = "certificado_jigd"
 	CertificadoSitios = "certificado_sitios"
 	Trabajos          = "trabajos"
+	Vulnerabilidades  = "vulnerabilidades"
 	Indice            = "indice"
 	RespaldoSitio     = "respaldo_sitio"
 	FrenoDeJig        = "freno_de_jig" // solo se enseña: no está en las que avisan
@@ -135,6 +183,8 @@ type Vigia struct {
 	DiscoAjeno  bool
 	Memoria     func() (int, error)                          // % disponible
 	Certificado func(ctx context.Context) (time.Time, error) // vencimiento del certificado de BaseURL; nil: no hay https
+	// OSVFallos son los ecosistemas de avisos que no se pudieron poner al día; nil: las descargas están apagadas.
+	OSVFallos func(ctx context.Context) ([]osv.Failure, error)
 	// Otros son los demás certificados que hay que renovar (el de los sitios, el de jigd).
 	Otros        []OtroCertificado
 	CorreoFallos func() (int, time.Time) // envíos seguidos fallidos y desde cuándo; nil: sin correo
@@ -155,6 +205,7 @@ type Vigia struct {
 	open      map[string]bool        // los avisos abiertos al empezar esta vuelta; nil: no se sabe
 	baseTo    []string               // los elegidos para el aviso de la base, resueltos mientras respondía
 	dbAlerted time.Time              // la base caída no se puede anotar en la base
+	idiomas   map[string]string      // el idioma de cada correo que administra; el que no está, el de fábrica
 }
 
 func (v *Vigia) now() time.Time {
@@ -165,16 +216,19 @@ func (v *Vigia) now() time.Time {
 }
 
 // Canales dice por dónde llegan los avisos. Vacío: nadie los recibe.
-func (v *Vigia) Canales() []string {
+func (v *Vigia) Canales() []string { return v.CanalesIn(enEspanol()) }
+
+// CanalesIn es Canales en el idioma de ctx.
+func (v *Vigia) CanalesIn(ctx context.Context) []string {
 	var out []string
 	if v.Mail != nil {
-		out = append(out, "correo a quien administra")
+		out = append(out, textos.OrgGSaludCanalCorreo.T(ctx))
 	}
 	if v.Webhook != nil {
 		out = append(out, "webhook")
 	}
 	if v.Vigilante {
-		out = append(out, "vigilante del servidor")
+		out = append(out, textos.OrgGSaludCanalVigilante.T(ctx))
 	}
 	return out
 }
@@ -183,7 +237,7 @@ type hallazgo struct {
 	Senal
 	grace         time.Duration // cuánto tiene que seguir mal antes de avisar
 	again         time.Duration // cuánto tras el último aviso puede volver a avisar si reaparece; 0: un día
-	subject, body string
+	subject, body frase         // body nil: el detalle
 	noMail        bool
 	noWebhook     bool
 	soloPanel     bool        // se enseña y no se avisa
@@ -204,12 +258,12 @@ func (h hallazgo) segun(p Preferencia, now time.Time) hallazgo {
 func (v *Vigia) Mirar(ctx context.Context) []Senal {
 	found, err := v.find(ctx, v.now(), false)
 	if err != nil {
-		slog.WarnContext(ctx, "salud: no se pudo mirar todo", "error", err)
+		slog.WarnContext(ctx, "salud: no se pudo mirar todo", "error", err) // idioma: no (error interno y registro)
 	}
 	var prefs map[string]Preferencia
 	if len(found) > 1 { // con la base en pie
 		if prefs, err = LeerPreferencias(ctx, v.Pool); err != nil {
-			slog.WarnContext(ctx, "salud: no se pudieron leer los avisos elegidos", "error", err)
+			slog.WarnContext(ctx, "salud: no se pudieron leer los avisos elegidos", "error", err) // idioma: no (error interno y registro)
 		}
 	}
 	now := v.now()
@@ -235,40 +289,55 @@ func (v *Vigia) find(ctx context.Context, now time.Time, record bool) ([]hallazg
 	defer cancel()
 	if err := v.Pool.Ping(probe); err != nil {
 		// Sin base no se puede mirar lo demás que la usa ni anotar avisos.
-		add(hallazgo{Senal: Senal{Clave: Base, Nombre: "Base de datos", Estado: Mal, Detalle: "PostgreSQL no responde.",
-			Remedio: "Mira que PostgreSQL esté en marcha y que tenga disco y memoria."}, grace: shortGrace, subject: "la base de datos no responde"})
+		h := hallazgo{Senal: Senal{Clave: Base, Nombre: "Base de datos", Estado: Mal}, grace: shortGrace, subject: fija(textos.OrgGSaludBaseAsunto)} // idioma: no (NombreIn lo traduce)
+		h.dice(fija(textos.OrgGSaludBaseMal))
+		h.arregla(fija(textos.OrgGSaludBaseRemedio))
+		add(h)
 		return found, nil
 	}
-	add(hallazgo{Senal: Senal{Clave: Base, Nombre: "Base de datos", Estado: Bien, Detalle: "Responde."}})
+	up := hallazgo{Senal: Senal{Clave: Base, Nombre: "Base de datos", Estado: Bien}} // idioma: no (NombreIn lo traduce)
+	up.dice(fija(textos.OrgGSaludResponde))
+	add(up)
 
 	if v.Jigd != nil {
-		h := hallazgo{Senal: Senal{Clave: Jigd, Nombre: "jigd", Estado: Bien, Detalle: "Responde."}, grace: shortGrace, again: againOutage, subject: "jigd no responde"}
+		h := hallazgo{Senal: Senal{Clave: Jigd, Nombre: "jigd", Estado: Bien}, grace: shortGrace, again: againOutage, subject: fija(textos.OrgGSaludJigdAsunto)} // idioma: no (NombreIn lo traduce)
+		h.dice(fija(textos.OrgGSaludResponde))
 		if err := v.Jigd(probe); err != nil {
-			h.Estado, h.Detalle = Mal, "No responde: no se puede ver, crear ni importar código."
-			h.Remedio = "Mira que jigd esté en marcha y su registro."
+			h.Estado = Mal
+			h.dice(fija(textos.OrgGSaludJigdMal))
+			h.arregla(fija(textos.OrgGSaludJigdRemedio))
 		}
 		add(h)
 	}
 
 	if h, err := v.queue(ctx, now); err != nil {
 		failed = append(failed, err)
-		add(unknown(Cola, "Cola de trabajos"))
+		add(unknown(Cola, "Cola de trabajos")) // idioma: no (NombreIn lo traduce)
 	} else {
 		add(h)
 	}
 
 	if al, err := v.discarded(ctx, now); err != nil {
 		failed = append(failed, err)
-		add(unknown(Trabajos, "Trabajos descartados"))
+		add(unknown(Trabajos, "Trabajos descartados")) // idioma: no (NombreIn lo traduce)
 	} else {
 		add(al)
 	}
 
 	if al, err := v.setAside(ctx, now); err != nil {
 		failed = append(failed, err)
-		add(unknown(Indice, "Índice del código"))
+		add(unknown(Indice, "Índice del código")) // idioma: no (NombreIn lo traduce)
 	} else {
 		add(al)
+	}
+
+	if v.OSVFallos != nil {
+		if broken, err := v.OSVFallos(ctx); err != nil {
+			failed = append(failed, err)
+			add(unknown(Vulnerabilidades, "Base de vulnerabilidades")) // idioma: no (NombreIn lo traduce)
+		} else {
+			add(vulnerabilities(broken))
+		}
 	}
 
 	var b Respaldo
@@ -276,14 +345,15 @@ func (v *Vigia) find(ctx context.Context, now time.Time, record bool) ([]hallazg
 		b = v.Respaldos(now)
 	}
 	if !b.Known {
-		add(hallazgo{Senal: Senal{Clave: RespaldoAtrasado, Nombre: "Respaldo", Estado: SinDato,
-			Detalle: "jighub no sabe si hay respaldos: no tiene dónde leer la marca del último.",
-			Remedio: "Define JIGHUB_BACKUP_STATUS_DIR."}})
+		h := hallazgo{Senal: Senal{Clave: RespaldoAtrasado, Nombre: "Respaldo", Estado: SinDato}} // idioma: no (NombreIn lo traduce)
+		h.dice(fija(textos.OrgGSaludSinRespaldos))
+		h.arregla(fija(textos.OrgGSaludDefine))
+		add(h)
 	} else {
 		late, err := v.backupLate(ctx, now, b, record)
 		if err != nil {
 			failed = append(failed, err)
-			add(unknown(RespaldoAtrasado, "Respaldo"))
+			add(unknown(RespaldoAtrasado, "Respaldo")) // idioma: no (NombreIn lo traduce)
 		} else {
 			add(late)
 		}
@@ -293,35 +363,38 @@ func (v *Vigia) find(ctx context.Context, now time.Time, record bool) ([]hallazg
 
 	if v.Disco != nil {
 		if pct, err := v.Disco(); err != nil {
-			failed = append(failed, fmt.Errorf("medir el disco: %w", err))
-			add(unknown(Disco, "Disco"))
+			failed = append(failed, fmt.Errorf("medir el disco: %w", err)) // idioma: no (error interno y registro)
+			add(unknown(Disco, "Disco"))                                   // idioma: no (NombreIn lo traduce)
 		} else {
-			h := hallazgo{Senal: Senal{Clave: Disco, Nombre: "Disco", Estado: Bien, Detalle: fmt.Sprintf("Ocupado al %d %%.", pct)},
-				subject: fmt.Sprintf("el disco está al %d %%", pct), noMail: v.DiscoAjeno}
+			h := hallazgo{Senal: Senal{Clave: Disco, Nombre: "Disco", Estado: Bien}, // idioma: no (NombreIn lo traduce)
+				subject: con(textos.OrgGSaludDiscoAsunto, pct), noMail: v.DiscoAjeno}
+			h.dice(con(textos.OrgGSaludDiscoOcupado, pct))
 			if pct >= diskFullAt {
 				h.Estado = Mal
-				h.Remedio = "Amplía el disco o libera espacio antes de que se llene."
-				h.body = fmt.Sprintf("El disco donde jighub guarda sus datos está al %d %%.", pct)
+				h.arregla(fija(textos.OrgGSaludDiscoRemedio))
+				h.body = con(textos.OrgGSaludDiscoCuerpo, pct)
 			}
 			add(h)
 		}
 	}
 
 	if v.JigSinFreno != nil && v.JigSinFreno() {
-		add(hallazgo{Senal: Senal{Clave: FrenoDeJig, Nombre: "Freno de disco de jig", Estado: Mal,
-			Detalle: "jigd.toml no trae disk_full_file: con el disco lleno jig sigue aceptando subidas directas.",
-			Remedio: "Actualiza con un paquete con jig 309 o más: el instalador lo añade."}, soloPanel: true})
+		h := hallazgo{Senal: Senal{Clave: FrenoDeJig, Nombre: textos.OrgGSaludFrenoDisco.T(enEspanol()), Estado: Mal}, soloPanel: true}
+		h.dice(fija(textos.OrgGSaludFrenoDetalle))
+		h.arregla(fija(textos.OrgGSaludFrenoRemedio))
+		add(h)
 	}
 
 	if v.Memoria != nil {
 		if free, err := v.Memoria(); err != nil {
-			add(unknown(Memoria, "Memoria"))
+			add(unknown(Memoria, "Memoria")) // idioma: no (NombreIn lo traduce)
 		} else {
-			h := hallazgo{Senal: Senal{Clave: Memoria, Nombre: "Memoria", Estado: Bien, Detalle: fmt.Sprintf("Queda libre el %d %% de la memoria del servidor.", free)},
-				grace: longGrace, subject: "queda poca memoria"}
+			h := hallazgo{Senal: Senal{Clave: Memoria, Nombre: "Memoria", Estado: Bien}, // idioma: no (NombreIn lo traduce)
+				grace: longGrace, subject: fija(textos.OrgGSaludMemoriaAsunto)}
+			h.dice(con(textos.OrgGSaludMemoriaLibre, free))
 			if free < memoryLowAt {
 				h.Estado = Mal
-				h.Remedio = "Mira qué proceso la ocupa; si es normal, amplía la memoria del servidor."
+				h.arregla(fija(textos.OrgGSaludMemoriaRemedio))
 			}
 			add(h)
 		}
@@ -333,12 +406,14 @@ func (v *Vigia) find(ctx context.Context, now time.Time, record bool) ([]hallazg
 
 	if v.CorreoFallos != nil {
 		n, since := v.CorreoFallos()
-		h := hallazgo{Senal: Senal{Clave: Correo, Nombre: "Correo saliente", Estado: Bien, Detalle: "Sin fallos seguidos."},
-			grace: longGrace, subject: "el correo no está saliendo"}
+		h := hallazgo{Senal: Senal{Clave: Correo, Nombre: "Correo saliente", Estado: Bien}, // idioma: no (NombreIn lo traduce)
+			grace: longGrace, subject: fija(textos.OrgGSaludCorreoAsunto)}
+		h.dice(fija(textos.OrgGSaludCorreoBien))
 		if n >= mailFailures {
 			h.Estado = Mal
-			h.Detalle = fmt.Sprintf("Los últimos %d envíos han fallado, desde el %s UTC.", n, since.UTC().Format("2006-01-02 15:04"))
-			h.Remedio = "Mira el registro de jighub y prueba con «jighub admin comprobar --correo tu@dirección»."
+			from := since.UTC().Format("2006-01-02 15:04")
+			h.dice(func(ctx context.Context) string { return textos.OrgGSaludCorreoMal.T(ctx, n, from) })
+			h.arregla(fija(textos.OrgGSaludCorreoRemedio))
 		}
 		add(h)
 	}
@@ -346,17 +421,22 @@ func (v *Vigia) find(ctx context.Context, now time.Time, record bool) ([]hallazg
 }
 
 func unknown(key, name string) hallazgo {
-	return hallazgo{Senal: Senal{Clave: key, Nombre: name, Estado: SinDato, Detalle: "No se pudo comprobar; el motivo está en el registro."}}
+	h := hallazgo{Senal: Senal{Clave: key, Nombre: name, Estado: SinDato}}
+	h.dice(fija(textos.OrgGSaludSinComprobar))
+	return h
 }
 
 // queue mira que la cola esté arrancada, que no haya trabajos esperando demasiado y que las pasadas periódicas de los agentes
 // terminen (jobs.PlazoPeriodico). Las entregas de webhooks se atascan por culpa de quien las recibe.
 func (v *Vigia) queue(ctx context.Context, now time.Time) (hallazgo, error) {
-	h := hallazgo{Senal: Senal{Clave: Cola, Nombre: "Cola de trabajos", Estado: Bien, Detalle: "Trabajando."},
-		grace: shortGrace, again: againOutage, subject: "la cola de trabajos no avanza"}
-	const remedy = "Mira el registro de jighub y «jighub admin colas»."
+	h := hallazgo{Senal: Senal{Clave: Cola, Nombre: "Cola de trabajos", Estado: Bien}, // idioma: no (NombreIn lo traduce)
+		grace: shortGrace, again: againOutage, subject: fija(textos.OrgGSaludColaAsunto)}
+	h.dice(fija(textos.OrgGSaludColaBien))
+	remedy := fija(textos.OrgGSaludColaRemedio)
 	if v.ColaViva != nil && !v.ColaViva() {
-		h.Estado, h.Detalle, h.Remedio = Mal, "La cola está parada: no salen correos ni se hacen los trabajos de fondo.", remedy
+		h.Estado = Mal
+		h.dice(fija(textos.OrgGSaludColaParada))
+		h.arregla(remedy)
 		return h, nil
 	}
 	var n int64
@@ -365,8 +445,11 @@ func (v *Vigia) queue(ctx context.Context, now time.Time) (hallazgo, error) {
 		return h, err
 	}
 	if n > 0 {
-		h.Estado, h.Remedio = Mal, remedy
-		h.Detalle = fmt.Sprintf("Trabajos esperando más de %d minutos: %d.", int(queueStuck.Minutes()), n)
+		h.Estado = Mal
+		h.arregla(remedy)
+		h.dice(func(ctx context.Context) string {
+			return textos.OrgGSaludColaEsperando.T(ctx, int(queueStuck.Minutes()), n)
+		})
 		return h, nil
 	}
 	stopped, err := v.stoppedPeriodic(ctx, now)
@@ -374,8 +457,9 @@ func (v *Vigia) queue(ctx context.Context, now time.Time) (hallazgo, error) {
 		return h, err
 	}
 	if len(stopped) > 0 {
-		h.Estado, h.Remedio = Mal, remedy
-		h.Detalle = "Trabajos periódicos que no terminan una pasada: " + strings.Join(stopped, ", ") + "."
+		h.Estado = Mal
+		h.arregla(remedy)
+		h.dice(con(textos.OrgGSaludColaPeriodicos, strings.Join(stopped, ", ")))
 	}
 	return h, nil
 }
@@ -399,35 +483,46 @@ func (v *Vigia) stoppedPeriodic(ctx context.Context, now time.Time) ([]string, e
 }
 
 func certificate(ctx context.Context, now time.Time, c OtroCertificado) hallazgo {
-	h := hallazgo{Senal: Senal{Clave: c.Clave, Nombre: c.Nombre}, grace: longGrace,
-		subject: "el " + strings.ToLower(c.Nombre[:1]) + c.Nombre[1:] + " está por vencer o no vale"}
-	const remedy = "Mira por qué no se renueva."
+	h := hallazgo{Senal: Senal{Clave: c.Clave, Nombre: c.Nombre}, grace: longGrace}
+	named := h.Senal
+	h.subject = func(ctx context.Context) string {
+		return textos.OrgGSaludCertAsunto.T(ctx, minuscula(named.NombreIn(ctx)))
+	}
+	remedy := fija(textos.OrgGSaludCertRemedio)
 	until, err := c.Vence(ctx)
 	switch {
 	case errors.Is(err, ErrCertificado):
-		h.Estado, h.Detalle, h.Remedio = Mal, "El certificado que se sirve no es de ese nombre.", remedy
+		h.Estado = Mal
+		h.dice(fija(textos.OrgGSaludCertOtroNombre))
+		h.arregla(remedy)
 	case err != nil:
-		h.Estado, h.Detalle = SinDato, "No se llega a esa dirección desde el propio servidor."
+		h.Estado = SinDato
+		h.dice(fija(textos.OrgGSaludCertNoLlega))
 	case until.Before(now):
-		h.Estado, h.Detalle, h.Remedio = Mal, "El certificado venció el "+until.UTC().Format("2006-01-02")+".", remedy
+		h.Estado = Mal
+		h.dice(con(textos.OrgGSaludCertVencio, until.UTC().Format("2006-01-02")))
+		h.arregla(remedy)
 	case until.Sub(now) < certWarn:
-		h.Estado, h.Remedio = Mal, remedy
-		h.Detalle = fmt.Sprintf("Al certificado le quedan %d días.", int(until.Sub(now).Hours()/24))
+		h.Estado = Mal
+		h.arregla(remedy)
+		h.dice(con(textos.OrgGSaludCertQuedan, int(until.Sub(now).Hours()/24)))
 	default:
-		h.Estado, h.Detalle = Bien, "Vale hasta el "+until.UTC().Format("2006-01-02")+"."
+		h.Estado = Bien
+		h.dice(con(textos.OrgGSaludCertVale, until.UTC().Format("2006-01-02")))
 	}
 	return h
 }
 
 func (v *Vigia) backupLate(ctx context.Context, now time.Time, b Respaldo, record bool) (hallazgo, error) {
-	al := hallazgo{Senal: Senal{Clave: RespaldoAtrasado, Nombre: "Respaldo", Estado: Bien}, subject: "el respaldo está atrasado"}
-	const remedy = "Mira Administración, Respaldos, y el registro del respaldo."
+	al := hallazgo{Senal: Senal{Clave: RespaldoAtrasado, Nombre: "Respaldo", Estado: Bien}, subject: fija(textos.OrgGSaludRespaldoAsunto)} // idioma: no (NombreIn lo traduce)
+	remedy := fija(textos.OrgGSaludRespaldoRemedio)
 	if !b.Last.IsZero() {
 		when := b.Last.UTC().Format("2006-01-02 15:04")
-		al.Detalle = "El último completo es del " + when + " UTC."
+		al.dice(con(textos.OrgGSaludRespaldoUltimo, when))
 		if b.Late {
-			al.Estado, al.Remedio = Mal, remedy
-			al.body = "El último respaldo completo es del " + when + " UTC."
+			al.Estado = Mal
+			al.arregla(remedy)
+			al.body = con(textos.OrgGSaludRespaldoUltimoCuerpo, when)
 		}
 		if record {
 			if _, err := v.Pool.Exec(ctx, `DELETE FROM instance_settings WHERE key = $1`, backupNever); err != nil {
@@ -436,7 +531,9 @@ func (v *Vigia) backupLate(ctx context.Context, now time.Time, b Respaldo, recor
 		}
 		return al, nil
 	}
-	al.Estado, al.Detalle, al.Remedio = Mal, "No consta ningún respaldo completo.", remedy
+	al.Estado = Mal
+	al.dice(fija(textos.OrgGSaludRespaldoNinguno))
+	al.arregla(remedy)
 	if !record {
 		return al, nil
 	}
@@ -459,56 +556,106 @@ func (v *Vigia) backupLate(ctx context.Context, now time.Time, b Respaldo, recor
 }
 
 func backupFailed(b Respaldo) hallazgo {
-	var what []string
+	var what []frase
 	if b.Failed {
-		what = append(what, "El último intento de respaldo no terminó bien.")
+		what = append(what, fija(textos.OrgGSaludIntentoMal))
 	}
 	if b.RestoreFailed {
-		what = append(what, "La última restauración de prueba falló.")
+		what = append(what, fija(textos.OrgGSaludRestauracionMal))
 	}
 	if b.OffsiteFailed {
-		what = append(what, "La última copia fuera de esta máquina falló: esa copia solo está aquí.")
+		what = append(what, fija(textos.OrgGSaludCopiaFueraMal))
 	}
-	h := hallazgo{Senal: Senal{Clave: RespaldoFallido, Nombre: "Último respaldo y restauración", Estado: Bien, Detalle: "Sin fallos."},
-		subject: "el respaldo ha fallado"}
+	h := hallazgo{Senal: Senal{Clave: RespaldoFallido, Nombre: "Último respaldo y restauración", Estado: Bien}, // idioma: no (NombreIn lo traduce)
+		subject: fija(textos.OrgGSaludFallidoAsunto)}
+	h.dice(fija(textos.OrgGSaludSinFallos))
 	if len(what) > 0 {
-		h.Estado, h.Detalle, h.Remedio = Mal, strings.Join(what, " "), "El motivo está en el registro del respaldo."
+		h.Estado = Mal
+		h.dice(func(ctx context.Context) string {
+			said := make([]string, len(what))
+			for i, w := range what {
+				said[i] = w(ctx)
+			}
+			return strings.Join(said, " ")
+		})
+		h.arregla(fija(textos.OrgGSaludFallidoRemedio))
 	}
 	return h
 }
 
 // backupRoom avisa antes de que un respaldo deje de caber.
 func backupRoom(b Respaldo) hallazgo {
-	h := hallazgo{Senal: Senal{Clave: RespaldoSitio, Nombre: "Sitio para respaldos", Estado: Bien, Detalle: "Hay sitio."},
-		subject: "se acaba el sitio para los respaldos"}
+	h := hallazgo{Senal: Senal{Clave: RespaldoSitio, Nombre: "Sitio para respaldos", Estado: Bien}, // idioma: no (NombreIn lo traduce)
+		subject: fija(textos.OrgGSaludSitioAsunto)}
+	h.dice(fija(textos.OrgGSaludHaySitio))
 	if b.Room != "" {
-		h.Estado, h.Detalle, h.Remedio = Mal, "El respaldo dice: "+b.Room+".", "Amplía el disco de los respaldos o guarda menos copias (BACKUP_KEEP)."
+		h.Estado = Mal
+		h.dice(con(textos.OrgGSaludSitioDice, b.Room))
+		h.arregla(fija(textos.OrgGSaludSitioRemedio))
 	}
 	return h
 }
 
 // setAside cuenta los cambios que el índice apartó en el último día (index.SetAside). El proyecto y el @N están en el registro.
 func (v *Vigia) setAside(ctx context.Context, now time.Time) (hallazgo, error) {
-	al := hallazgo{Senal: Senal{Clave: Indice, Nombre: "Índice del código", Estado: Bien, Detalle: "Ningún cambio apartado en las últimas 24 horas."},
-		subject: "hay cambios que no se pudieron indexar"}
+	al := hallazgo{Senal: Senal{Clave: Indice, Nombre: "Índice del código", Estado: Bien}, // idioma: no (NombreIn lo traduce)
+		subject: fija(textos.OrgGSaludIndiceAsunto)}
+	al.dice(fija(textos.OrgGSaludIndiceBien))
 	var n int64
 	if err := v.Pool.QueryRow(ctx, `SELECT count(*) FROM instance_settings WHERE starts_with(key, $1) AND updated_at > $2`,
 		index.PrefijoApartado, now.Add(-24*time.Hour)).Scan(&n); err != nil {
 		return al, err
 	}
 	if n > 0 {
-		al.Estado, al.Remedio = Mal, "Busca «cambio apartado» en el registro de jighub: dice el proyecto y el @N."
-		al.Detalle = fmt.Sprintf("Cambios que no se pudieron indexar en las últimas 24 horas: %d.", n)
-		al.body = al.Detalle + " El resto del índice sigue al día."
+		al.Estado = Mal
+		al.arregla(fija(textos.OrgGSaludIndiceRemedio))
+		al.dice(con(textos.OrgGSaludIndiceMal, n))
+		al.body = func(ctx context.Context) string {
+			return textos.OrgGSaludIndiceResto.T(ctx, textos.OrgGSaludIndiceMal.T(ctx, n))
+		}
 	}
 	return al, nil
+}
+
+// osvGrace deja pasar el reintento de la hora siguiente antes de escribir a nadie: el panel lo dice desde el primer fallo.
+const osvGrace = 2 * time.Hour
+
+// vulnerabilities dice qué ecosistemas de la base de OSV no se pudieron actualizar y por qué, juntando los del mismo motivo.
+func vulnerabilities(broken []osv.Failure) hallazgo {
+	h := hallazgo{Senal: Senal{Clave: Vulnerabilidades, Nombre: "Base de vulnerabilidades", Estado: Bien}, // idioma: no (NombreIn lo traduce)
+		grace: osvGrace, subject: fija(textos.OrgGSaludVulnsAsunto)}
+	h.dice(fija(textos.OrgGSaludVulnsBien))
+	if len(broken) == 0 {
+		return h
+	}
+	var causes []string
+	names := map[string][]string{}
+	var last time.Time
+	for _, f := range broken {
+		if _, ok := names[f.Error]; !ok {
+			causes = append(causes, f.Error)
+		}
+		names[f.Error] = append(names[f.Error], f.Ecosystem)
+		if f.At.After(last) {
+			last = f.At
+		}
+	}
+	for i, cause := range causes {
+		causes[i] = strings.Join(names[cause], ", ") + ": " + cause
+	}
+	when, what := last.UTC().Format("2006-01-02 15:04"), strings.Join(causes, "; ")
+	h.Estado = Mal
+	h.dice(func(ctx context.Context) string { return textos.OrgGSaludVulnsMal.T(ctx, when, what) })
+	h.arregla(fija(textos.OrgGSaludVulnsRemedio))
+	return h
 }
 
 // discarded cuenta por tipo lo descartado en el último día. Las entregas de webhooks fallan por culpa de quien las recibe. No
 // lleva argumentos ni errores: pueden nombrar a personas.
 func (v *Vigia) discarded(ctx context.Context, now time.Time) (hallazgo, error) {
-	al := hallazgo{Senal: Senal{Clave: Trabajos, Nombre: "Trabajos descartados", Estado: Bien, Detalle: "Ninguno en las últimas 24 horas."},
-		subject: "hay trabajos de fondo descartados"}
+	al := hallazgo{Senal: Senal{Clave: Trabajos, Nombre: "Trabajos descartados", Estado: Bien}, // idioma: no (NombreIn lo traduce)
+		subject: fija(textos.OrgGSaludDescartadosAsunto)}
+	al.dice(fija(textos.OrgGSaludDescartadosBien))
 	rows, err := v.Pool.Query(ctx, `SELECT kind, count(*) FROM river_job WHERE state = 'discarded' AND queue <> $1 AND finalized_at > $2
 		GROUP BY kind ORDER BY kind`, jobs.QueueWebhooks, now.Add(-24*time.Hour))
 	if err != nil {
@@ -525,9 +672,10 @@ func (v *Vigia) discarded(ctx context.Context, now time.Time) (hallazgo, error) 
 		return al, err
 	}
 	if total > 0 {
-		al.Estado, al.Remedio = Mal, "Míralos y reinténtalos con «jighub admin colas»."
-		al.Detalle = fmt.Sprintf("Agotaron sus intentos en las últimas 24 horas: %d.", total)
-		al.body = "Trabajos que agotaron sus intentos en las últimas 24 horas:\n\n" + strings.TrimRight(lines.String(), "\n")
+		al.Estado = Mal
+		al.arregla(fija(textos.OrgGSaludDescartadosRemedio))
+		al.dice(con(textos.OrgGSaludDescartadosMal, total))
+		al.body = con(textos.OrgGSaludDescartadosCuerpo, strings.TrimRight(lines.String(), "\n"))
 	}
 	return al, nil
 }
@@ -543,7 +691,7 @@ func (v *Vigia) Revisar(ctx context.Context) error {
 	// Con la base caída no late: el vigilante de fuera también tiene que enterarse.
 	if v.Latido != nil && len(found) > 0 && !(found[0].Clave == Base && found[0].Estado == Mal) {
 		if err := v.Latido(ctx); err != nil {
-			failed = append(failed, fmt.Errorf("latido: %w", err))
+			failed = append(failed, fmt.Errorf("latido: %w", err)) // idioma: no (error interno y registro)
 		}
 	}
 	if v.since == nil {
@@ -552,12 +700,17 @@ func (v *Vigia) Revisar(ctx context.Context) error {
 	v.open = nil
 	if len(found) > 1 { // con la base en pie
 		if prefs, err := LeerPreferencias(ctx, v.Pool); err != nil {
-			failed = append(failed, fmt.Errorf("leer los avisos elegidos: %w", err))
+			failed = append(failed, fmt.Errorf("leer los avisos elegidos: %w", err)) // idioma: no (error interno y registro)
 		} else {
 			v.prefs = prefs
 		}
+		if idiomas, err := v.idiomasDeAdmins(ctx); err == nil {
+			v.idiomas = idiomas
+		} else {
+			slog.WarnContext(ctx, "salud: no se pudo leer el idioma de quien administra", "error", err) // idioma: no (registro)
+		}
 		if v.open, err = v.openAlerts(ctx); err != nil {
-			failed = append(failed, fmt.Errorf("leer los avisos abiertos: %w", err))
+			failed = append(failed, fmt.Errorf("leer los avisos abiertos: %w", err)) // idioma: no (error interno y registro)
 		}
 	}
 	for _, h := range found {
@@ -588,26 +741,26 @@ func (v *Vigia) Revisar(ctx context.Context) error {
 				failed = append(failed, v.tellDatabase(ctx, now, h, to))
 			case !v.dbAlerted.IsZero():
 				v.dbAlerted = time.Time{}
-				_, err := v.send(ctx, h, to, v.recoveredSubject(h), v.recoveredBody(h))
+				_, err := v.send(ctx, h, to, v.recovered(h))
 				failed = append(failed, err)
 			}
 			continue
 		}
 		if err := v.tell(ctx, now, h, open); err != nil {
-			failed = append(failed, fmt.Errorf("%s: %w", h.Clave, err))
+			failed = append(failed, fmt.Errorf("%s: %w", h.Clave, err)) // idioma: no (error interno y registro)
 		}
 	}
 	if v.Mail != nil && (len(found) > 1) { // con la base en pie
 		// Si una lectura falla se conserva la lista anterior, que es la que se usará con la base caída.
 		if admins, err := v.Q.ListInstanceAdminMails(ctx); err != nil {
-			failed = append(failed, fmt.Errorf("leer quién administra: %w", err))
+			failed = append(failed, fmt.Errorf("leer quién administra: %w", err)) // idioma: no (error interno y registro)
 		} else {
 			v.admins = admins
 		}
 		if ids := v.prefs[Base].Para; len(ids) == 0 {
 			v.baseTo = nil
 		} else if mails, err := correosDe(ctx, v.Pool, ids); err != nil {
-			failed = append(failed, fmt.Errorf("leer a quién avisar de la base: %w", err))
+			failed = append(failed, fmt.Errorf("leer a quién avisar de la base: %w", err)) // idioma: no (error interno y registro)
 		} else {
 			v.baseTo = mails
 		}
@@ -623,25 +776,47 @@ func (v *Vigia) host() string {
 	return v.BaseURL
 }
 
-func (v *Vigia) recoveredSubject(h hallazgo) string {
-	return "jighub: " + strings.ToLower(h.Nombre[:1]) + h.Nombre[1:] + " vuelve a estar bien en " + v.host()
+// correo es el asunto y el cuerpo de un aviso en el idioma de ctx.
+type correo func(ctx context.Context) (subject, body string)
+
+func minuscula(s string) string { return strings.ToLower(s[:1]) + s[1:] }
+
+// idiomasDeAdmins es el idioma que eligió cada persona que administra, por su correo.
+func (v *Vigia) idiomasDeAdmins(ctx context.Context) (map[string]string, error) {
+	rows, err := v.Pool.Query(ctx, `SELECT COALESCE(NULLIF(u.email, ''), p.email, '')::text, u.language FROM users u
+		LEFT JOIN notification_prefs p ON p.user_id = u.id WHERE u.is_instance_admin AND u.disabled_at IS NULL`)
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]string{}
+	var mail, lang string
+	_, err = pgx.ForEachRow(rows, []any{&mail, &lang}, func() error {
+		out[strings.ToLower(mail)] = lang
+		return nil
+	})
+	return out, err
 }
 
-func (v *Vigia) recoveredBody(h hallazgo) string {
-	return h.Detalle + "\n\nCómo va la instalación: " + v.BaseURL + "/admin\n"
+func (v *Vigia) recovered(h hallazgo) correo {
+	return func(ctx context.Context) (string, string) {
+		subject := textos.OrgGSaludVuelveAsunto.T(ctx, minuscula(h.NombreIn(ctx)), v.host())
+		return subject, h.DetalleIn(ctx) + "\n\n" + textos.OrgGSaludComoVa.T(ctx, v.BaseURL+"/admin") + "\n"
+	}
 }
 
 // message arma el asunto y el cuerpo de un aviso.
-func (v *Vigia) message(h hallazgo) (subject, body string) {
-	body = h.body
-	if body == "" {
-		body = h.Detalle
+func (v *Vigia) message(h hallazgo) correo {
+	return func(ctx context.Context) (string, string) {
+		body := h.DetalleIn(ctx)
+		if h.body != nil {
+			body = h.body(ctx)
+		}
+		if h.Remedio != "" {
+			body += "\n\n" + h.RemedioIn(ctx)
+		}
+		body += "\n\n" + textos.OrgGSaludComoVa.T(ctx, v.BaseURL+"/admin") + "\n" + textos.OrgGSaludSeRepite.T(ctx) + "\n"
+		return textos.OrgGSaludAsunto.T(ctx, h.subject(ctx), v.host()), body
 	}
-	if h.Remedio != "" {
-		body += "\n\n" + h.Remedio
-	}
-	body += "\n\nCómo va la instalación: " + v.BaseURL + "/admin\nMientras siga igual, este aviso se repite una vez por semana.\n"
-	return "jighub: " + h.subject + " en " + v.host(), body
 }
 
 // tellDatabase avisa de que la base no responde. Sin ella no hay dónde anotar el turno ni el cupo del correo: se recuerda en
@@ -650,8 +825,7 @@ func (v *Vigia) tellDatabase(ctx context.Context, now time.Time, h hallazgo, to 
 	if !v.dbAlerted.IsZero() && now.Sub(v.dbAlerted) < 24*time.Hour {
 		return nil
 	}
-	subject, body := v.message(h)
-	sent, err := v.send(ctx, h, to, subject, body)
+	sent, err := v.send(ctx, h, to, v.message(h))
 	if sent {
 		v.dbAlerted = now
 		return nil
@@ -660,10 +834,11 @@ func (v *Vigia) tellDatabase(ctx context.Context, now time.Time, h hallazgo, to 
 }
 
 // send manda por los canales que haya. sent: salió por alguno. err: algo falló y tiene sentido repetirlo.
-func (v *Vigia) send(ctx context.Context, h hallazgo, admins []string, subject, body string) (sent bool, failed error) {
+func (v *Vigia) send(ctx context.Context, h hallazgo, admins []string, say correo) (sent bool, failed error) {
 	if v.Webhook != nil && !h.noWebhook {
+		subject, body := say(enEspanol()) // lo recibe un programa
 		if err := v.Webhook(ctx, h.Clave, subject, body); err != nil {
-			failed = fmt.Errorf("webhook de avisos: %w", err)
+			failed = fmt.Errorf("webhook de avisos: %w", err) // idioma: no (error interno y registro)
 		} else {
 			sent = true
 		}
@@ -671,10 +846,17 @@ func (v *Vigia) send(ctx context.Context, h hallazgo, admins []string, subject, 
 	if v.Mail == nil || h.noMail {
 		return sent, failed
 	}
-	deliver := func(to string) error { return v.Mail.Deliver(ctx, notify.ClassSecurity, to, subject, body) }
+	written := func(to string) (string, string) { return say(idioma.Con(ctx, v.idiomas[strings.ToLower(to)])) }
+	deliver := func(to string) error {
+		subject, body := written(to)
+		return v.Mail.Deliver(ctx, notify.ClassSecurity, to, subject, body)
+	}
 	// Con la base caída no hay cupo ni supresiones que consultar.
 	if direct, ok := v.Mail.(carteroDirecto); ok && h.Clave == Base && h.Estado == Mal {
-		deliver = func(to string) error { return direct.DeliverWithoutDatabase(to, subject, body) }
+		deliver = func(to string) error {
+			subject, body := written(to)
+			return direct.DeliverWithoutDatabase(to, subject, body)
+		}
 	}
 	for _, to := range admins {
 		switch err := deliver(to); {
@@ -740,8 +922,7 @@ func (v *Vigia) tell(ctx context.Context, now time.Time, h hallazgo, open bool) 
 	if err != nil || tag.RowsAffected() == 0 {
 		return err
 	}
-	subject, body := v.message(h)
-	sent, failed := v.send(ctx, h, admins, subject, body)
+	sent, failed := v.send(ctx, h, admins, v.message(h))
 	if sent || failed == nil {
 		return nil
 	}
@@ -776,7 +957,7 @@ func (v *Vigia) tellRecovered(ctx context.Context, h hallazgo, key string) error
 	if err != nil {
 		return err
 	}
-	sent, failed := v.send(ctx, h, admins, v.recoveredSubject(h), v.recoveredBody(h))
+	sent, failed := v.send(ctx, h, admins, v.recovered(h))
 	if sent || failed == nil {
 		return nil
 	}
@@ -805,7 +986,7 @@ func (v *Vigia) Run(ctx context.Context, lider func() bool) {
 		}
 		turn, cancel := context.WithTimeout(ctx, checkEvery)
 		if err := v.Revisar(turn); err != nil && ctx.Err() == nil {
-			slog.WarnContext(ctx, "avisos a la administración: no se pudieron revisar", "error", err)
+			slog.WarnContext(ctx, "avisos a la administración: no se pudieron revisar", "error", err) // idioma: no (error interno y registro)
 		}
 		cancel()
 	}

@@ -18,9 +18,11 @@ import (
 	"jighub/internal/audit"
 	"jighub/internal/authz"
 	"jighub/internal/codeowners"
+	"jighub/internal/idioma"
 	"jighub/internal/jigd"
 	"jighub/internal/review"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 )
 
@@ -38,20 +40,21 @@ func (s *Server) codeownersOf(ctx context.Context, p store.Project, tx uint64) *
 			return nil, err
 		case info.Size > vbase.CodeownersLimit || len(b) > vbase.CodeownersLimit:
 			line := 1 + bytes.Count(b[:min(len(b), vbase.CodeownersLimit)], []byte("\n"))
-			return codeowners.Unread(line, "pesa más de "+strconv.Itoa(vbase.CodeownersLimit>>10)+" KB"), nil
+			return codeowners.Unread(line, textos.OrgGCodeownersPesa.T(textos.EntregaAES(), vbase.CodeownersLimit>>10)), nil
 		case int64(len(b)) < info.Size:
-			return codeowners.Unread(0, "llegó incompleto"), nil
+			return codeowners.Unread(0, textos.OrgGCodeownersIncompleto.T(textos.EntregaAES())), nil
 		}
 		return codeowners.Parse(string(b)), nil
 	})
 	if err != nil {
-		return codeowners.Unread(0, "no se pudo leer ahora") // memo no guarda el error: la siguiente visita lo vuelve a intentar
+		return codeowners.Unread(0, textos.OrgGCodeownersNoLeido.T(textos.EntregaAES())) // memo no guarda el error: la siguiente visita lo vuelve a intentar
 	}
 	return f
 }
 
-// loadSolicitudes arma las solicitudes y los revisores sugeridos de un cambio para quien mira.
-func (s *Server) loadSolicitudes(ctx context.Context, ref vbase.ProjectRef, u *store.User, c vbase.Change, reviewers []string) (vbase.SolicitudesVM, error) {
+// loadSolicitudes arma las solicitudes y los revisores sugeridos de un cambio para quien mira. Lo de jig y las zonas se pide
+// con solo, el contexto que no se junta con otras lecturas.
+func (s *Server) loadSolicitudes(ctx, solo context.Context, ref vbase.ProjectRef, reviews *review.Service, u *store.User, c vbase.Change, reviewers []string) (vbase.SolicitudesVM, error) {
 	var vm vbase.SolicitudesVM
 	cp := convProject(ref)
 	reqs, err := s.reviews.Requests(ctx, cp, c.Show.Tx)
@@ -74,7 +77,7 @@ func (s *Server) loadSolicitudes(ctx context.Context, ref vbase.ProjectRef, u *s
 		return vm, err
 	}
 	me := strings.ToLower(u.Handle)
-	party, err := s.reviews.Parties(ctx, cp, c.Show.Tx, people)
+	party, err := reviews.Parties(ctx, cp, c.Show.Tx, people)
 	if errors.Is(err, review.ErrNoLand) { // todavía sin indexar: pedirla tampoco se puede
 		party = nil
 	} else if err != nil {
@@ -113,10 +116,10 @@ func (s *Server) loadSolicitudes(ctx context.Context, ref vbase.ProjectRef, u *s
 	for _, f := range c.Files {
 		paths = append(paths, f.Path)
 	}
-	zones := s.askZones(ctx, ref.Project, paths, zoneAskTime)
+	zones := s.askZones(solo, ref.Project, paths, zoneAskTime)
 	vm.ZonesUnknown, vm.ZonesWhy = zones.Missing(), zones.Why
 	if rest := c.Show.Files - len(c.Files); rest > 0 { // si jig recorta la lista, el resto tampoco se miró
-		vm.ZonesUnknown, vm.ZonesWhy = vm.ZonesUnknown+rest, "jig no dio la lista entera"
+		vm.ZonesUnknown, vm.ZonesWhy = vm.ZonesUnknown+rest, textos.OrgGJigNoDioLista.T(textos.EntregaAES())
 	}
 	ownerPathOf := func(p string) vbase.OwnerPath {
 		o := vbase.OwnerPath{Path: p, Unknown: zones.Unknown(p)}
@@ -127,7 +130,7 @@ func (s *Server) loadSolicitudes(ctx context.Context, ref vbase.ProjectRef, u *s
 	}
 	// El cambio que agranda el archivo lo dice en su propia página, aunque después se haya arreglado en la punta.
 	if slices.Contains(paths, "CODEOWNERS") {
-		if after := s.codeownersOf(ctx, ref.Project, c.Show.Tx); after != nil && after.Cut {
+		if after := s.codeownersOf(solo, ref.Project, c.Show.Tx); after != nil && after.Cut {
 			vm.LeftCut = after
 		}
 	}
@@ -136,13 +139,13 @@ func (s *Server) loadSolicitudes(ctx context.Context, ref vbase.ProjectRef, u *s
 			vm.Zoned = append(vm.Zoned, o)
 		}
 	}
-	co := s.codeownersOf(ctx, ref.Project, c.Tip)
+	co := s.codeownersOf(solo, ref.Project, c.Tip)
 	if co == nil {
 		return vm, nil
 	}
 	vm.HasFile = true
 	if co.Cut {
-		vm.CutWhy, vm.CutLine = co.CutWhy, co.CutLine
+		vm.CutWhy, vm.CutLine = co.CutWhyIn(ctx), co.CutLine
 		return vm, nil
 	}
 	groups, unowned, partial := co.Suggest(paths)
@@ -164,7 +167,7 @@ func (s *Server) loadSolicitudes(ctx context.Context, ref vbase.ProjectRef, u *s
 		case pending[key]:
 			o.Status = "pendiente"
 		case reviewed[key]:
-			o.Status = "revisó"
+			o.Status = "revisó" // idioma: no (código de estado)
 		case party[key]:
 			o.Status = "parte"
 		case !isKnown:
@@ -198,12 +201,12 @@ func (s *Server) currentNames(ctx context.Context, org store.Organization, names
 	}
 	users, err := antes.Users(ctx, s.q, people)
 	if err != nil {
-		slog.WarnContext(ctx, "codeowners: no se pudieron leer los nombres de las cuentas", "error", err)
+		slog.WarnContext(ctx, "codeowners: no se pudieron leer los nombres de las cuentas", "error", err) // idioma: no (registro)
 	}
 	var mine []string
 	if teams {
 		if mine, err = antes.OrgSlugs(ctx, s.q, org.ID, org.Slug); err != nil {
-			slog.WarnContext(ctx, "codeowners: no se pudieron leer los nombres de la organización", "error", err)
+			slog.WarnContext(ctx, "codeowners: no se pudieron leer los nombres de la organización", "error", err) // idioma: no (registro)
 		}
 	}
 	for i, name := range names {
@@ -297,7 +300,7 @@ func (s *Server) withdrawReviewRequest(w http.ResponseWriter, r *http.Request, r
 	}
 	if err := s.reviews.Withdraw(r.Context(), convProject(ref), id, convActor(u)); err != nil {
 		if errors.Is(err, review.ErrNotYourRequest) {
-			s.fail(w, r, http.StatusForbidden, "No se retiró la solicitud", firstUpper(err.Error())+".")
+			s.fail(w, r, http.StatusForbidden, textos.OrgGNoSeRetiro.T(r.Context()), firstUpper(idioma.Mensaje(r.Context(), err))+".")
 			return
 		}
 		s.done(w, r, ref, flashFor(err), "solicitudes")
@@ -306,4 +309,4 @@ func (s *Server) withdrawReviewRequest(w http.ResponseWriter, r *http.Request, r
 	s.done(w, r, ref, "retirada", "solicitudes")
 }
 
-func init() { vbase.AuditLabels[audit.ReviewTeamRequested] = "Pidió revisión a un equipo" }
+func init() { vbase.AuditText(string(audit.ReviewTeamRequested), textos.OrgGPidioRevisionEquipo) }

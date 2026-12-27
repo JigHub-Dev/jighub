@@ -121,7 +121,7 @@ func titularDeOrigenes(ctx context.Context, q store.Querier, wanted map[tituloDe
 			for _, k := range keys {
 				p.ProjectIds, p.Numbers, p.Tokens = append(p.ProjectIds, o.id), append(p.Numbers, k.number), append(p.Tokens, k.token)
 			}
-			all := rls.Maintenance(ctx, "autoría: el título en un original público de lo que un derivado copió de él")
+			all := rls.Maintenance(ctx, "autoría: el título en un original público de lo que un derivado copió de él") // idioma: no (solo va al registro)
 			rows, err := q.ListProposalTitles(all, p)
 			if err != nil {
 				return

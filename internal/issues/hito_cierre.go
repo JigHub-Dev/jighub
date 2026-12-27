@@ -3,21 +3,22 @@ package issues
 import (
 	"context"
 	"errors"
-	"strconv"
 	"strings"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
 	"jighub/internal/conv"
+	"jighub/internal/idioma"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // Cerrar un hito pasando sus issues abiertas a otro, o dejándolas sin hito (docs/diseno/HITOS.md).
 
 var (
-	ErrMilestoneMoveTo  = errors.New("las abiertas pasan a otro hito abierto del proyecto, o se quedan sin hito")
-	ErrMilestoneMoveMax = errors.New("este hito tiene demasiadas issues abiertas para pasarlas de una vez (como mucho " + strconv.Itoa(MaxMilestoneOrder) + "): muévelas en tandas desde la lista de issues")
+	ErrMilestoneMoveTo  = idioma.NuevoError(textos.IssuesTErrMilestoneMoveTo)
+	ErrMilestoneMoveMax = idioma.NuevoError(textos.IssuesTErrMilestoneMoveMax(MaxMilestoneOrder))
 )
 
 // MoveTarget resuelve el destino escrito por una persona o un agente: «none» (sin hito), el id o el título de un hito.

@@ -6,7 +6,6 @@ package hechos
 import (
 	"context"
 	"errors"
-	"fmt"
 	"log/slog"
 	"strings"
 	"time"
@@ -15,22 +14,24 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"jighub/internal/authz"
+	"jighub/internal/idioma"
 	"jighub/internal/notify"
 	"jighub/internal/rls"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // AvisarVisibilidad avisa de que p dejó de tener la visibilidad from (vacía si nació así) y tiene la suya de ahora.
 func AvisarVisibilidad(ctx context.Context, q store.Querier, p store.Project, by authz.Actor, from string) {
-	why := ""
+	var why idioma.Texto
 	if by.IsAnonymous() {
-		why = "Cambió porque su original dejó de ser público."
+		why = textos.EnjambreAgentesOriginalYaNo
 	}
-	avisarProyecto(ctx, q, p, by, "visibilidad", "ajustes", why, func(name string) string {
+	avisarProyecto(ctx, q, p, by, "visibilidad", "ajustes", why, func(ctx context.Context, name string) string {
 		if from == "" {
-			return name + " nació " + VisibilityName(p.Visibility)
+			return textos.EnjambreAgentesNacio.T(ctx, name, visibility(ctx, p.Visibility))
 		}
-		return fmt.Sprintf("%s pasó de %s a %s", name, VisibilityName(from), VisibilityName(p.Visibility))
+		return textos.EnjambreAgentesPasoDe.T(ctx, name, visibility(ctx, from), visibility(ctx, p.Visibility))
 	})
 }
 
@@ -40,45 +41,12 @@ func AvisarSitio(ctx context.Context, q store.Querier, p store.Project, by authz
 	if p.Visibility != authz.VisPublic {
 		return
 	}
-	avisarProyecto(ctx, q, p, by, "sitio", "ajustes/sitio", "", func(name string) string {
+	avisarProyecto(ctx, q, p, by, "sitio", "ajustes/sitio", idioma.Texto{}, func(ctx context.Context, name string) string {
 		if on {
-			return "El sitio web de " + name + " quedó público"
+			return textos.EnjambreAgentesSitioPublico.T(ctx, name)
 		}
-		return "El sitio web de " + name + " dejó de publicarse"
+		return textos.EnjambreAgentesSitioFuera.T(ctx, name)
 	})
-}
-
-// AvisarTablero avisa a las dueñas de la organización de que cambió quién ve un tablero. El aviso no lleva su título.
-func AvisarTablero(ctx context.Context, q store.Querier, orgID uuid.UUID, number int, by authz.Actor, from, to string) {
-	ctx, cancel := limpio(ctx, orgID)
-	defer cancel()
-	org, err := q.OrgByID(ctx, orgID)
-	if err != nil {
-		slog.WarnContext(ctx, "avisos: no se pudo avisar del tablero", "error", err)
-		return
-	}
-	members, err := q.ListOrgMemberIDs(ctx, orgID)
-	if err != nil {
-		slog.WarnContext(ctx, "avisos: no se pudo avisar del tablero", "error", err)
-		return
-	}
-	title := fmt.Sprintf("El tablero #%d de %s pasó de %s a %s", number, org.Slug, VisibilityName(from), VisibilityName(to))
-	if from == "" {
-		title = fmt.Sprintf("Se creó el tablero #%d de %s como %s", number, org.Slug, VisibilityName(to))
-	}
-	n := notice{subject: fmt.Sprintf("tablero:%s:%d", orgID, number), title: title, body: autor(ctx, q, by), href: fmt.Sprintf("/%s/tableros/%d", org.Slug, number)}
-	for _, m := range members {
-		if m.Role != "owner" || by.Token == nil && m.UserID == by.ID {
-			continue
-		}
-		u, err := q.GetUser(ctx, m.UserID)
-		if err != nil || u.Kind == "agent" || u.DisabledAt.Valid {
-			continue
-		}
-		if err := n.put(ctx, q, m.UserID, nil); err != nil {
-			slog.WarnContext(ctx, "avisos: no se pudo avisar del tablero", "error", err)
-		}
-	}
 }
 
 // limpio suelta la petición y la sesión de quien la hace: los permisos que se preguntan son los de otras personas.
@@ -87,23 +55,50 @@ func limpio(ctx context.Context, org uuid.UUID) (context.Context, context.Cancel
 	return context.WithTimeout(rls.WithOrg(ctx, org), 30*time.Second)
 }
 
-// autor dice quién lo hizo y, si fue un agente, quién responde por él.
-func autor(ctx context.Context, q store.Querier, by authz.Actor) string {
+// author es quién lo hizo y, si fue un agente, quién responde por él.
+type author struct {
+	known               bool
+	handle, responsible string
+}
+
+func autor(ctx context.Context, q store.Querier, by authz.Actor) author {
 	if by.IsAnonymous() {
-		return ""
+		return author{}
 	}
-	out := "Lo hizo @" + by.Handle
+	out := author{known: true, handle: by.Handle}
 	if id := Responsible(ctx, q, by); id != nil {
 		if u, err := q.GetUser(ctx, *id); err == nil {
-			out += " (responde @" + u.Handle + ")"
+			out.responsible = u.Handle
 		}
 	}
-	return out + "."
+	return out
+}
+
+func (a author) text(ctx context.Context) string {
+	switch {
+	case !a.known:
+		return ""
+	case a.responsible == "":
+		return textos.EnjambreAgentesHizo.T(ctx, a.handle)
+	}
+	return textos.EnjambreAgentesHizoResponde.T(ctx, a.handle, a.responsible)
+}
+
+func visibility(ctx context.Context, v string) string {
+	switch v {
+	case authz.VisPrivate:
+		return textos.EnjambreAgentesPrivado.T(ctx)
+	case authz.VisInternal:
+		return textos.EnjambreAgentesInterno.T(ctx)
+	case authz.VisPublic:
+		return textos.EnjambreAgentesPublico.T(ctx)
+	}
+	return v
 }
 
 // avisarProyecto escribe el aviso a quienes administran p y lo pueden leer, salvo quien lo tiene en silencio. No se avisa a
 // quien lo hizo en la web; con un token sí, que pudo ser un agente suyo.
-func avisarProyecto(ctx context.Context, q store.Querier, p store.Project, by authz.Actor, subject, page, why string, title func(name string) string) {
+func avisarProyecto(ctx context.Context, q store.Querier, p store.Project, by authz.Actor, subject, page string, why idioma.Texto, title func(ctx context.Context, name string) string) {
 	ctx, cancel := limpio(ctx, p.OrgID)
 	defer cancel()
 	warn := func(err error) {
@@ -126,7 +121,10 @@ func avisarProyecto(ctx context.Context, q store.Querier, p store.Project, by au
 		return
 	}
 	name := org.Slug + "/" + full.Slug
-	n := notice{subject: subject, title: title(name), body: strings.TrimSpace(why + " " + autor(ctx, q, by)), href: "/" + name + "/" + page}
+	who := autor(ctx, q, by)
+	n := notice{subject: subject, href: "/" + name + "/" + page, write: func(ctx context.Context) (string, string) {
+		return title(ctx, name), strings.TrimSpace(why.T(ctx) + " " + who.text(ctx))
+	}}
 	readers := notify.NewReader(q)
 	for _, id := range ids {
 		if by.Token == nil && id == by.ID {
@@ -146,26 +144,35 @@ func avisarProyecto(ctx context.Context, q store.Querier, p store.Project, by au
 			}
 			continue
 		}
-		if err := n.put(ctx, q, id, &full.ID); err != nil {
+		u, err := q.GetUser(ctx, id)
+		if err != nil {
+			warn(err)
+			continue
+		}
+		if err := n.put(ctx, q, id, u.Language, &full.ID); err != nil {
 			warn(err)
 		}
 	}
 }
 
-// notice es lo que dice un aviso.
-type notice struct{ subject, title, body, href string }
+// notice es un aviso: write escribe su título y su texto en el idioma de ctx.
+type notice struct {
+	subject, href string
+	write         func(ctx context.Context) (title, body string)
+}
 
 // put lo deja en la bandeja de una persona, sumado al del mismo asunto de la última hora si lo hay.
-func (n notice) put(ctx context.Context, q store.Querier, user uuid.UUID, project *uuid.UUID) error {
+func (n notice) put(ctx context.Context, q store.Querier, user uuid.UUID, language string, project *uuid.UUID) error {
 	kind := string(notify.KindVisibility)
+	title, body := n.write(idioma.Con(ctx, language))
 	if project != nil {
 		_, err := q.BumpRecentNotification(ctx, store.BumpRecentNotificationParams{UserID: user, ProjectID: project, Kind: kind,
-			Subject: n.subject, Title: n.title, Body: n.body, Href: n.href, Detail: []byte("{}")})
+			Subject: n.subject, Title: title, Body: body, Href: n.href, Detail: []byte("{}")})
 		if !errors.Is(err, pgx.ErrNoRows) {
 			return err
 		}
 	}
 	_, err := q.InsertNotification(ctx, store.InsertNotificationParams{UserID: user, ProjectID: project, Kind: kind,
-		Urgency: string(notify.Immediate), Subject: n.subject, Title: n.title, Body: n.body, Href: n.href, Detail: []byte("{}")})
+		Urgency: string(notify.Immediate), Subject: n.subject, Title: title, Body: body, Href: n.href, Detail: []byte("{}")})
 	return err
 }

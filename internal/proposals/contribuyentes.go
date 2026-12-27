@@ -16,6 +16,7 @@ import (
 	"jighub/internal/jigd"
 	"jighub/internal/rls"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/tokens"
 )
 
@@ -85,7 +86,7 @@ func (s *Service) sourceAuthors(ctx context.Context, src SourceInput) ([]string,
 		}
 		to = oldest - 1
 	}
-	return nil, fail("Ese rango tiene demasiados cambios para saber quién escribió cada uno: tráelo por partes.")
+	return nil, diTexto(textos.RevisionCompararPropRangoGrande)
 }
 
 // noteContributors anota en la propuesta a quien sube la versión, a quien responde por su token (quien lanzó un agente) y a

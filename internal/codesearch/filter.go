@@ -2,7 +2,6 @@ package codesearch
 
 import (
 	"context"
-	"errors"
 	"path"
 	"regexp"
 	"slices"
@@ -12,6 +11,9 @@ import (
 	"time"
 
 	"github.com/alecthomas/chroma/v2/lexers"
+
+	"jighub/internal/idioma"
+	"jighub/internal/textos"
 )
 
 // Filters son los filtros de una consulta de texto:
@@ -75,7 +77,7 @@ const (
 )
 
 // ErrSlowFilter dice que filtrar las rutas del árbol pasó del plazo.
-var ErrSlowFilter = errors.New("los filtros costaban demasiado")
+var ErrSlowFilter = idioma.NuevoError(textos.CodigoBuscaSlowFilter)
 
 // Any dice si hay algún filtro puesto.
 func (f Filters) Any() bool { return f.count() > 0 || f.Agent != "" }

@@ -3,9 +3,11 @@ package revert
 import (
 	"context"
 	"net/http"
+	"strconv"
 	"strings"
 
 	"jighub/internal/jigd"
+	"jighub/internal/textos"
 )
 
 // VersionTrunk comprueba el tronco donde se pide revertir y lo devuelve como lo quiere Service.Trunk: "" es principal. Fuera de
@@ -26,10 +28,12 @@ func VersionTrunk(ctx context.Context, jd *jigd.Client, project, name string) (s
 				continue
 			}
 			if t.IsClosed() {
-				return "", failf(http.StatusConflict, "conflict", "El tronco %s está cerrado y no admite cambios, ni se reabre. El arreglo va a principal y, si hace falta, se lleva desde allí a un tronco de versión abierto.", name)
+				return "", says(http.StatusConflict, "conflict", func(ctx context.Context) string { return textos.RevisionTroncoRevertirTroncoCerrado.T(ctx, name) })
 			}
 			return name, nil
 		}
 	}
-	return "", failf(http.StatusNotFound, "not_found", "No hay un tronco de versión abierto llamado %q donde revertir.", name)
+	return "", says(http.StatusNotFound, "not_found", func(ctx context.Context) string {
+		return textos.RevisionTroncoRevertirSinTroncoDeVersion.T(ctx, strconv.Quote(name))
+	})
 }

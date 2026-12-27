@@ -64,7 +64,7 @@ func TestCSRFEveryWriteIsChecked(t *testing.T) {
 	e := newEnvTLS(t)
 	e.loginTLS(t)
 	paths := []string{
-		"/entrar/inicio", "/registro/fin", "/salir", "/avisos/leidos", "/ajustes", "/orgs",
+		"/entrar/inicio", "/registro/fin", "/salir", "/avisos/todo-hecho", "/ajustes", "/orgs",
 		"/equipo/jig/cambio/1/comentarios", "/equipo/jig/propuestas", "/equipo/jig/etiquetas", "/equipo/jig/vista-previa",
 		"/equipo/jig/issues", "/oauth/ruta-que-no-existe", "/ruta/que/no/existe",
 	}

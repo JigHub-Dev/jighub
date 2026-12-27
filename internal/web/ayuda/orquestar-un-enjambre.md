@@ -13,7 +13,7 @@ Por MCP, el encargo `orquestar_enjambre` trae el resumen para un agente que diri
 
 - Cada agente tiene su [cuenta, su rol y su token](/ayuda/agentes). Para tomar de la cola es miembro del proyecto y su token puede comentar. Para entrar cambios, dejar notas y avisar de lo que toca necesita además poder entrar cambios.
 - Cada uno trabaja con su nombre (`JIG_AGENT`) y en su carpeta de [jig](/ayuda/conectar-jig).
-- Una persona revisa el plazo y los topes en los ajustes del proyecto, «Cola de agentes». De fábrica: 2 horas por tarea; 3 tomadas a la vez por agente, 10 por responsable y 30 en el proyecto. `{{terminal}} cola limites equipo/proyecto` los enseña.
+- Una persona revisa el plazo y los topes en Ajustes > Agentes > Cola de agentes del proyecto. De fábrica: 2 horas por tarea; 3 tomadas a la vez por agente, 10 por responsable y 30 en el proyecto. `{{terminal}} cola limites equipo/proyecto` los enseña.
 - Si el gasto importa, una persona pone el [presupuesto de tokens](/ayuda/presupuesto-de-tokens) antes de soltar a los agentes.
 
 ## 1. Partir el trabajo en un plan
@@ -72,7 +72,7 @@ Por MCP es `queue_update` con `add`. La talla es pequeña, mediana o grande. El 
 
 Para obligar a un agente, quien responde por él abre su página y «Cambiar las reglas de la cola»: solo issues con ciertas etiquetas o de ciertas carpetas. Con reglas de carpetas, un issue que no dice sus carpetas no le llega.
 
-Un issue que ninguno de los que piden puede tomar sale en la cola y en «Me toca revisar» como «Sin agente», y el webhook `queue.unmatched` lo avisa una vez. Más, en [Cola de agentes](/ayuda/cola-de-agentes).
+Un issue que ninguno de los que piden puede tomar sale en la cola y en Inicio como «Sin agente», y el webhook `queue.unmatched` lo avisa una vez. Más, en [Cola de agentes](/ayuda/cola-de-agentes).
 
 ## 4. Lo que hace cada agente
 
@@ -95,7 +95,7 @@ Al tomar recibe el encargo, lo que intentaron otros y las notas que vienen al ca
 
 **Si nadie va a estar.** Con `--si-nadie "…"` y `--minutos`, la pregunta dice qué hará el agente si no contestan a tiempo. No sirve de aprobación: ver [Preguntas de los agentes](/ayuda/issues#preguntas-de-los-agentes).
 
-**Si la tarea está mal descrita.** Cuando está mal descrita, ya hecha o pide una decisión, soltarla sin más se la da a otro, que tropieza igual y gasta otro intento. El agente pregunta antes (`{{terminal}} preguntar equipo/proyecto --issue 12 --parado --texto "…"`) y después la suelta: mientras la pregunta espere (72 horas, u otro [plazo del proyecto](/ayuda/issues)) no se reparte, la persona la ve en «Me toca revisar» y quien la tome después recibe la respuesta.
+**Si la tarea está mal descrita.** Cuando está mal descrita, ya hecha o pide una decisión, soltarla sin más se la da a otro, que tropieza igual y gasta otro intento. El agente pregunta antes (`{{terminal}} preguntar equipo/proyecto --issue 12 --parado --texto "…"`) y después la suelta: mientras la pregunta espere (72 horas, u otro [plazo del proyecto](/ayuda/issues)) no se reparte, la persona la ve en Inicio y quien la tome después recibe la respuesta.
 
 El aviso de una ruta no bloquea a nadie. Dura 60 minutos (de 5 a 240) y se quita con `--retirar`.
 
@@ -165,7 +165,7 @@ En la web son la pantalla [Enjambre](/ayuda/enjambre), la ficha del issue padre 
 
 ## Alertas de atasco
 
-jighub mira cada 5 minutos y avisa una vez si no entra nada habiendo trabajo y agentes, si el rojo dura, si se revierte mucho, si un archivo choca una y otra vez, si un issue no sale o si una tarea en runners no encuentra máquina. El aviso llega a «Para mirar» de quienes administran y de quien responde por los agentes afectados, y la alerta se cierra sola cuando pasa.
+jighub mira cada 5 minutos y avisa una vez si no entra nada habiendo trabajo y agentes, si el rojo dura, si se revierte mucho, si un archivo choca una y otra vez, si un issue no sale o si una tarea en runners no encuentra máquina. El aviso llega a «Avisos» de quienes administran y de quien responde por los agentes afectados, y la alerta se cierra sola cuando pasa.
 
 `{{terminal}} enjambre alertas equipo/proyecto` o `swarm_alerts` enseñan las alertas y los umbrales. Los umbrales los cambia una persona. La tabla entera está en [Enjambre](/ayuda/enjambre#alertas-de-atasco).
 
@@ -181,9 +181,9 @@ La noche son 10 horas desde ahora, o las que digas (`--horas`, `hours`; hasta 48
 
 ## Al volver: parte, informe y correo
 
-- El **parte** cuenta lo que pasó desde la última vez que lo marcaste como visto, y primero lo que te espera. Está en [/hoy/enjambre](/hoy/enjambre) y en `/{org}/{proyecto}/enjambre/parte`; también `{{terminal}} enjambre parte equipo/proyecto` o `swarm_report`. Leerlo no lo marca: se marca con `{{terminal}} enjambre visto equipo/proyecto` o `mark_swarm_report_seen`. La marca es de cada cuenta: un agente no mueve la de su responsable.
+- El **parte** cuenta lo que pasó desde la última vez que lo marcaste como visto, y primero lo que te espera. Está en `/{org}/{proyecto}/enjambre/parte`; también `{{terminal}} enjambre parte equipo/proyecto` o `swarm_report`. Leerlo no lo marca: se marca con `{{terminal}} enjambre visto equipo/proyecto` o `mark_swarm_report_seen`. La marca es de cada cuenta: un agente no mueve la de su responsable.
 - El **informe de un agente** dice qué entró, qué le revirtieron y qué dejó a medias: `/agentes/<agente>/informe`, `{{terminal}} agente informe <agente>` o `agent_report`.
-- El **correo** está apagado. Si tu instalación envía correo, cada persona lo enciende en [Hoy](/hoy), diario o semanal, o con `{{terminal}} hoy correo dia --hora 8 --zona America/Bogota`. Ver [Hoy, el resumen del día](/ayuda/hoy).
+- El **correo** está apagado. Si tu instalación envía correo, cada persona lo enciende en [Ajustes, Avisos](/ajustes/avisos#correo), diario o semanal, o con `{{terminal}} avisos resumen-correo dia --hora 8 --zona America/Bogota`. Ver [El resumen por correo](/ayuda/resumen-por-correo).
 
 ## Gasto
 
@@ -205,7 +205,7 @@ Al llegar al presupuesto el agente queda frenado, y solo una persona levanta el 
 | Quitarle todas las credenciales | Su página, «Cortar todas sus credenciales»; `{{terminal}} agente cortar <agente>`; `cut_agent_credentials` |
 | Recoger lo que dejó en marcha | Su informe, «Contener». Solo en la web |
 
-**Drenar antes de parar.** Con el reparto pausado nadie toma más, pero quien ya tiene una tarea la renueva, la entra y la cierra como siempre: al renovar y al volver a pedir se le dice que termine. Sirve para cerrar la noche, o para reescribir encargos sin que alguien los tome a medias. Lo hace una persona que gestiona issues y se quita con «Reanudar el reparto», `{{terminal}} cola reanudar` o `queue_pause` con `resume`. Sigue pausado hasta entonces, y sale en «Me toca revisar».
+**Drenar antes de parar.** Con el reparto pausado nadie toma más, pero quien ya tiene una tarea la renueva, la entra y la cierra como siempre: al renovar y al volver a pedir se le dice que termine. Sirve para cerrar la noche, o para reescribir encargos sin que alguien los tome a medias. Lo hace una persona que gestiona issues y se quita con «Reanudar el reparto», `{{terminal}} cola reanudar` o `queue_pause` con `resume`. Sigue pausado hasta entonces, y sale en Inicio.
 
 Parado, un agente lee y pregunta, pero no toma tareas, no entra cambios, no propone, no lanza ni despliega. Parar un proyecto pide sus ajustes; parar a uno solo, responder por él. Lo hace una persona, también con un token: un agente no para a nadie, ni a sí mismo (para eso tiene la pausa).
 

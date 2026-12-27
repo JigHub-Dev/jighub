@@ -62,7 +62,7 @@ func (s *Service) SyncPublicProjects(ctx context.Context) {
 		return
 	}
 	ctx = authz.AsSystem(ctx)
-	projects, err := s.q.ListAllProjects(rls.Maintenance(ctx, "visibilidad: decir a jig qué proyectos son públicos"))
+	projects, err := s.q.ListAllProjects(rls.Maintenance(ctx, "visibilidad: decir a jig qué proyectos son públicos")) // idioma: no, interno
 	if err != nil {
 		slog.ErrorContext(ctx, "visibilidad: no se pudieron leer los proyectos", "error", err)
 		return

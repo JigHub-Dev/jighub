@@ -4,6 +4,7 @@ package web
 // ajustes de acceso de un proyecto, ponerlos. Lo decide internal/accounts.
 
 import (
+	"context"
 	"net/http"
 	"slices"
 	"strings"
@@ -15,6 +16,7 @@ import (
 	"jighub/internal/authz"
 	"jighub/internal/notify"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/ui"
 	"jighub/internal/web/vistas/vbase"
 	"jighub/internal/web/vistas/vcuentas"
@@ -29,36 +31,36 @@ func init() {
 		g.HandleFunc("POST "+b+"/{id}/borrar", s.acct(s.orgCustomRoleDelete))
 		p.HandleFunc("POST /{org}/{proj}/ajustes/acceso/rol-propio", s.project(s.projAccessCustomRole))
 	})
-	vbase.AuditLabels[audit.OrgRoleCreated] = "Creó un rol propio"
-	vbase.AuditLabels[audit.OrgRoleUpdated] = "Cambió un rol propio"
-	vbase.AuditLabels[audit.OrgRoleDeleted] = "Borró un rol propio"
+	vbase.AuditText(audit.OrgRoleCreated, textos.OrgEAudCreoRol)
+	vbase.AuditText(audit.OrgRoleUpdated, textos.OrgEAudCambioRol)
+	vbase.AuditText(audit.OrgRoleDeleted, textos.OrgEAudBorroRol)
 }
 
 // customPermLabel es lo que suma cada permiso, para una persona.
-func customPermLabel(a authz.Action) string {
+func customPermLabel(ctx context.Context, a authz.Action) string {
 	if a == authz.ProjectWiki {
-		return "Escribir en la wiki"
+		return textos.OrgEEscribirWiki.T(ctx)
 	}
-	return authz.ActionLabel(a)
+	return authz.ActionLabelIn(ctx, a)
 }
 
 // customPerms son las casillas que se ofrecen con esa base (sin base, todas), marcadas las de on.
-func customPerms(base authz.Role, on []string) []vbase.CustomPermOpt {
+func customPerms(ctx context.Context, base authz.Role, on []string) []vbase.CustomPermOpt {
 	var out []vbase.CustomPermOpt
 	for _, a := range authz.CustomGrantable {
 		if base != authz.RoleNone && !authz.AddsTo(base, a) {
 			continue
 		}
-		out = append(out, vbase.CustomPermOpt{Action: string(a), Label: customPermLabel(a), Checked: slices.Contains(on, string(a))})
+		out = append(out, vbase.CustomPermOpt{Action: string(a), Label: customPermLabel(ctx, a), Checked: slices.Contains(on, string(a))})
 	}
 	return out
 }
 
-func customRoleRows(rows []store.ListCustomRolesRow) []vbase.CustomRoleRow {
+func customRoleRows(ctx context.Context, rows []store.ListCustomRolesRow) []vbase.CustomRoleRow {
 	var out []vbase.CustomRoleRow
 	for _, r := range rows {
 		base := authz.Role(r.BaseRole)
-		out = append(out, vbase.CustomRoleRow{ID: r.ID.String(), Name: r.Name, Base: base, Perms: customPerms(base, r.Permissions), Holders: int(r.Holders)})
+		out = append(out, vbase.CustomRoleRow{ID: r.ID.String(), Name: r.Name, Base: base, Perms: customPerms(ctx, base, r.Permissions), Holders: int(r.Holders)})
 	}
 	return out
 }
@@ -79,10 +81,10 @@ func (s *Server) orgCustomRoles(w http.ResponseWriter, r *http.Request, u store.
 	rows, err := s.accounts.ListCustomRoles(r.Context(), c, org)
 	if err != nil {
 		s.logErr(r, err)
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer los roles", "No se cambió nada. Vuelve a cargar la página.")
+		s.fail(w, r, http.StatusInternalServerError, textos.OrgESinRoles.T(r.Context()), textos.OrgENoCambioNada.T(r.Context()))
 		return
 	}
-	vm := vcuentas.OrgRolesVM{OrgVM: s.orgBase(w, r, u, c, org, role, "roles", "Roles propios"), Items: customRoleRows(rows), New: customPerms(authz.RoleNone, nil),
+	vm := vcuentas.OrgRolesVM{OrgVM: s.orgBase(w, r, u, c, org, role, "roles", textos.OrgERolesPropios.T(r.Context())), Items: customRoleRows(r.Context(), rows), New: customPerms(r.Context(), authz.RoleNone, nil),
 		CanEdit: s.authz.Can(r.Context(), c.Actor, authz.OrgRoles, authz.OrgRes(org.ID))}
 	s.render(w, r, http.StatusOK, vcuentas.OrgRolesPage(vm))
 }
@@ -102,7 +104,7 @@ func (s *Server) orgCustomRoleAdd(w http.ResponseWriter, r *http.Request, _ stor
 		return
 	}
 	_, err := s.accounts.CreateCustomRole(r.Context(), c, org, customRoleForm(r))
-	s.finish(w, r, "/orgs/"+org.Slug+"/roles", err, "Rol creado. Se pone desde los ajustes de acceso de cada proyecto.")
+	s.finish(w, r, "/orgs/"+org.Slug+"/roles", err, textos.OrgERolCreado.T(r.Context()))
 }
 
 func (s *Server) orgCustomRoleEdit(w http.ResponseWriter, r *http.Request, _ store.User, c accounts.Caller) {
@@ -116,7 +118,7 @@ func (s *Server) orgCustomRoleEdit(w http.ResponseWriter, r *http.Request, _ sto
 		return
 	}
 	_, err = s.accounts.UpdateCustomRole(r.Context(), c, org, id, customRoleForm(r))
-	s.finish(w, r, "/orgs/"+org.Slug+"/roles", err, "Rol guardado.")
+	s.finish(w, r, "/orgs/"+org.Slug+"/roles", err, textos.OrgERolGuardado.T(r.Context()))
 }
 
 func (s *Server) orgCustomRoleDelete(w http.ResponseWriter, r *http.Request, _ store.User, c accounts.Caller) {
@@ -129,7 +131,7 @@ func (s *Server) orgCustomRoleDelete(w http.ResponseWriter, r *http.Request, _ s
 		s.notFound(w, r)
 		return
 	}
-	s.finish(w, r, "/orgs/"+org.Slug+"/roles", s.accounts.DeleteCustomRole(r.Context(), c, org, id), "Rol borrado. Quien lo tenía queda con la base.")
+	s.finish(w, r, "/orgs/"+org.Slug+"/roles", s.accounts.DeleteCustomRole(r.Context(), c, org, id), textos.OrgERolBorrado.T(r.Context()))
 }
 
 // projCustomRoles añade a la pantalla de acceso los roles propios de la organización y cuál tiene cada acceso.
@@ -150,7 +152,7 @@ func (s *Server) projCustomRoles(r *http.Request, ref vbase.ProjectRef, vm *vbas
 		return nil
 	}
 	rows, err := s.q.ListCustomRoles(ctx, ref.Org.ID)
-	vm.CustomRoles = customRoleRows(rows)
+	vm.CustomRoles = customRoleRows(ctx, rows)
 	return err
 }
 
@@ -163,16 +165,16 @@ func (s *Server) projAccessCustomRole(w http.ResponseWriter, r *http.Request, re
 	bad := func(msg string) { s.finish(w, r, to, &accounts.Error{Kind: accounts.KindInvalid, Msg: msg}, "") }
 	id, err := uuid.Parse(formVal(r, "rol_propio"))
 	if err != nil {
-		bad("Elige un rol propio.")
+		bad(textos.OrgEEligeRol.T(r.Context()))
 		return
 	}
 	if v := formVal(r, "equipo"); v != "" {
 		team, err := uuid.Parse(v)
 		if err != nil {
-			bad("Elige un equipo.")
+			bad(textos.OrgEEligeEquipo.T(r.Context()))
 			return
 		}
-		s.finish(w, r, to, s.accounts.AssignCustomRoleToTeam(r.Context(), c, ref.Project, team, id), "Acceso guardado.")
+		s.finish(w, r, to, s.accounts.AssignCustomRoleToTeam(r.Context(), c, ref.Project, team, id), textos.OrgEAccesoGuardado.T(r.Context()))
 		return
 	}
 	handle := strings.TrimPrefix(formVal(r, "usuario"), "@")
@@ -182,11 +184,17 @@ func (s *Server) projAccessCustomRole(w http.ResponseWriter, r *http.Request, re
 		return
 	}
 	err = s.accounts.AssignCustomRoleToUser(r.Context(), c, ref.Project, handle, id, until)
-	msg := "Acceso guardado."
+	msg := textos.OrgEAccesoGuardado.T(r.Context())
 	if err == nil {
+		target, tErr := s.q.GetUserByHandle(r.Context(), handle)
+		var to []uuid.UUID
+		if tErr == nil {
+			to = append(to, target.ID)
+		}
+		lc := s.taskLang(r.Context(), to)
 		s.evAccess(r.Context(), *u, handle, ref.Org.ID, "proyecto:"+ref.Project.ID.String(), notify.Event{Href: ref.Base(),
-			Title: "Te dieron acceso a " + ui.FullName(ref.Org.Slug, ref.Project.Slug), Body: "@" + u.Handle + " te puso un rol propio."})
-		if target, tErr := s.q.GetUserByHandle(r.Context(), handle); tErr == nil {
+			Title: textos.OrgETeDieronAcceso.T(lc, ui.FullName(ref.Org.Slug, ref.Project.Slug)), Body: textos.OrgETePusoRol.T(lc, u.Handle)})
+		if tErr == nil {
 			msg += s.tokensInherit(r.Context(), &ref.Project.ID, target.ID)
 		}
 	}

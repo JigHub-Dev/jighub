@@ -36,7 +36,6 @@ const (
 	Ejecuciones  Clase = "ejecuciones"
 	Verificacion Clase = "verificacion"
 	Prueba       Clase = "prueba"
-	Fragmento    Clase = "fragmento"
 	Busqueda     Clase = "busqueda"
 	Version      Clase = "version"
 	Versiones    Clase = "versiones"
@@ -78,9 +77,9 @@ type Enlace struct {
 
 var (
 	// ErrOtroServidor es un enlace de otra instalación (o que no es una dirección completa).
-	ErrOtroServidor = errors.New("no es un enlace de esta instalación")
+	ErrOtroServidor = errors.New("no es un enlace de esta instalación") // idioma: no
 	// ErrNoSeLee es una página de esta instalación que no se sabe leer fuera del navegador.
-	ErrNoSeLee = errors.New("esa página no se lee fuera del navegador")
+	ErrNoSeLee = errors.New("esa página no se lee fuera del navegador") // idioma: no
 )
 
 var (
@@ -149,21 +148,13 @@ func limpio(s string) bool {
 	return utf8.ValidString(s) && !strings.ContainsFunc(s, unicode.IsControl)
 }
 
-// global entiende lo que no es de un proyecto: los fragmentos y las búsquedas y bandejas de todos.
+// global entiende lo que no es de un proyecto: las búsquedas y bandejas de todos.
 func global(e *Enlace, t []string, q url.Values) bool {
 	busca := func(en string) bool {
 		e.Clase, e.Vista, e.Consulta = Busqueda, en, strings.TrimSpace(q.Get("q"))
 		return true
 	}
 	switch {
-	case t[0] == "fragmentos" && len(t) >= 2 && reID.MatchString(t[1]):
-		e.Clase, e.ID = Fragmento, t[1]
-		if len(t) == 4 && t[2] == "archivo" {
-			e.Ruta = t[3]
-		} else if len(t) != 2 {
-			return false
-		}
-		return true
 	case len(t) == 1 && t[0] == "issues":
 		return busca(EnIssues)
 	case len(t) == 1 && t[0] == "propuestas":

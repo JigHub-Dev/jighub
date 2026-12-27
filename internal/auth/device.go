@@ -1,8 +1,12 @@
 package auth
 
 import (
+	"context"
 	"net/netip"
 	"strings"
+
+	"jighub/internal/idioma"
+	"jighub/internal/textos"
 )
 
 // Device es lo que se puede decir de un cliente a partir de su user agent: familia de navegador y sistema operativo. No pretende
@@ -25,6 +29,23 @@ func (d Device) Label() string {
 		return b
 	}
 	return b + " en " + d.OS
+}
+
+// DeviceLabelIn es una etiqueta guardada (Device.Label, en español) en el idioma de ctx.
+func DeviceLabelIn(ctx context.Context, stored string) string {
+	if idioma.Actual(ctx) == idioma.ES {
+		return stored
+	}
+	browser, system, onSystem := strings.Cut(stored, " en ")
+	for _, x := range []idioma.Texto{textos.CuentasEntrarNavegadorDesconocido, textos.CuentasEntrarClienteGo, textos.CuentasEntrarVistaWeb} {
+		if rest, ok := strings.CutPrefix(browser, x.En(idioma.ES)); ok {
+			browser = x.T(ctx) + rest
+		}
+	}
+	if !onSystem {
+		return browser
+	}
+	return textos.CuentasEntrarNavegadorEn.T(ctx, browser, system)
 }
 
 // Family es la parte estable del dispositivo (sin versión): sirve para la huella, que no debe cambiar con cada actualización.

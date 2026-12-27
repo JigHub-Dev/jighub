@@ -1,0 +1,36 @@
+/* Inicio: listas de una línea sobre las cajas de siempre. */
+.inicio > * + *, #inicio-arriba > * + * { margin-top: var(--e5) }
+.inicio .pagina-cab, #inicio-arriba .pagina-cab { margin-bottom: 0 }
+.inicio-lista { list-style: none; margin: 0; padding: 0 }
+.inicio-fila, .inicio-cosa { display: flex; flex-wrap: wrap; align-items: center; gap: var(--e2) var(--e3); padding: var(--e3) var(--e4) }
+.inicio-fila { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: start }
+@media (max-width: 600px) { .inicio-fila > span { grid-column: 2 } }
+.inicio-lista > li + li, .inicio-pedido + .inicio-pedido, .inicio-antiguos { border-top: 1px solid var(--borde) }
+.inicio-fila a, .inicio-cosa-cuerpo a, .inicio-cosa > a { color: var(--texto); text-decoration: none }
+.inicio-fila a:hover, .inicio-cosa-cuerpo a:hover { text-decoration: underline; text-underline-offset: 3px }
+.inicio-mal .inicio-fila > svg { color: var(--peligro-texto) }
+.inicio-cosa { justify-content: space-between }
+.inicio-cosa-cuerpo { flex: 1 1 360px; min-width: 0 }
+.inicio-cosa-acc { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: flex-start; gap: var(--e2) }
+.inicio-cosa-acc > form { display: flex; gap: var(--e2) }
+.inicio-cosa-acc .entrada { min-width: 0 }
+.inicio-otra > summary { list-style: none; cursor: pointer }
+.inicio-otra > summary::-webkit-details-marker { display: none }
+.inicio-otra[open] { flex-basis: 100% }
+.inicio-otra[open] > summary { width: max-content; margin-left: auto }
+.inicio-otra form { display: flex; justify-content: flex-end; gap: var(--e2); margin-top: var(--e2) }
+.inicio-espera { overflow: visible }
+.inicio .menu-posponer .menu-mas-cuerpo { top: calc(100% + 4px); bottom: auto; right: 0; left: auto; min-width: 14rem }
+.inicio-meta { display: flex; flex-wrap: wrap; align-items: center; gap: var(--e2); font-size: var(--t-pequeno); color: var(--texto-3) }
+.inicio-nota { padding: var(--e2) var(--e4); font-size: var(--t-pequeno); color: var(--texto-3) }
+.inicio-nota a, .inicio-pie a { color: var(--accion-texto) }
+.inicio-pedido > summary, .inicio-antiguos > summary { display: flex; flex-wrap: wrap; align-items: center; gap: var(--e2) var(--e3); padding: var(--e3) var(--e4); cursor: pointer; list-style: none }
+.inicio-pedido > summary::-webkit-details-marker { display: none }
+.inicio-pedido > summary > svg { flex: none; color: var(--texto-3); transition: transform .12s }
+.inicio-pedido[open] > summary > svg { transform: rotate(90deg) }
+.inicio-titulo { flex: 1 1 240px; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+@media (max-width: 600px) { .inicio-titulo { white-space: normal } }
+.inicio-antiguos > summary { color: var(--texto-3); font-size: var(--t-pequeno) }
+.inicio-dentro { border-top: 1px solid var(--borde) }
+.inicio-pie { display: flex; flex-wrap: wrap; gap: var(--e4); font-size: var(--t-pequeno) }
+.inicio-ordenes { display: grid; gap: var(--e2); justify-items: center }

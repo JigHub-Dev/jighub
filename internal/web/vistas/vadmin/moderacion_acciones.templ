@@ -1,25 +1,49 @@
 package vadmin
 
 import (
+	"context"
+	"strings"
+
+	"jighub/internal/textos"
 	"jighub/internal/web/ui"
 	"jighub/internal/web/vistas/vbase"
 )
 
+// actionLabel traduce el comienzo de la etiqueta que arma accounts.ModerationActions; una dirección queda igual.
+func actionLabel(ctx context.Context, label string) string {
+	if rest, ok := strings.CutPrefix(label, "lista de "); ok { // idioma: no
+		return textos.OrgDLabelList.T(ctx, rest)
+	}
+	if rest, ok := strings.CutPrefix(label, "colección "); ok { // idioma: no
+		return textos.OrgDLabelColl.T(ctx, rest)
+	}
+	if rest, ok := strings.CutPrefix(label, "textos de "); ok { // idioma: no
+		return textos.OrgDLabelTexts.T(ctx, rest)
+	}
+	if rest, ok := strings.CutPrefix(label, "página de "); ok { // idioma: no
+		return textos.OrgDLabelPage.T(ctx, rest)
+	}
+	if rest, ok := strings.CutPrefix(label, "diseño de "); ok { // idioma: no
+		return textos.OrgDLabelDesign.T(ctx, rest)
+	}
+	return label
+}
+
 templ moderationActionsSection(vm vbase.ModerationVM) {
 	<section class="seccion" id="acciones" aria-labelledby="ac-t">
-		<h2 id="ac-t">Ocultos y vaciados <span class="mut">{ vbase.ItoaC(len(vm.Acciones)) }</span></h2>
-		<p class="mut">No se elimina nada: deshacer devuelve lo que había.</p>
+		<h2 id="ac-t">{ textos.OrgDHiddenAndCleared.T(ctx) } <span class="mut">{ vbase.ItoaC(len(vm.Acciones)) }</span></h2>
+		<p class="mut">{ textos.OrgDNothingDeleted.T(ctx) }</p>
 		if len(vm.Acciones) > 0 {
 			<ul class="filas" role="list">
 				for _, a := range vm.Acciones {
 					<li class="fila">
 						<div class="fila-id">
 							<div>
-								<b><a href={ templ.SafeURL(a.Href) }>{ a.Label }</a></b>
+								<b><a href={ templ.SafeURL(a.Href) }>{ actionLabel(ctx, a.Label) }</a></b>
 								<small class="datos-linea">
 									<span>{ ClipStr(a.Reason, 120) }</span>
 									if a.By != "" {
-										<span>{ "por @" + a.By }</span>
+										<span>{ textos.OrgDByAccount.T(ctx, a.By) }</span>
 									}
 									@ui.TimeEl(a.At)
 								</small>
@@ -27,7 +51,7 @@ templ moderationActionsSection(vm vbase.ModerationVM) {
 						</div>
 						<div class="fila-acciones">
 							<form method="post" action={ templ.SafeURL("/moderacion/acciones/" + a.ID.String() + "/deshacer") }>
-								@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Deshacer", Small: true, Type: "submit", Attrs: templ.Attributes{"hx-confirm": "Lo que se retiró vuelve a verse. ¿Deshacerlo?"}})
+								@ui.Button(ui.ButtonProps{Variant: "secundario", Label: textos.OrgDUndo.T(ctx), Small: true, Type: "submit", Attrs: templ.Attributes{"hx-confirm": textos.OrgDUndoConfirm.T(ctx)}})
 							</form>
 						</div>
 					</li>
@@ -37,78 +61,78 @@ templ moderationActionsSection(vm vbase.ModerationVM) {
 		<details class="editor" open?={ vm.OcultarProyecto != "" }>
 			<summary class="btn btn-fantasma btn-pequeno">
 				@ui.Icon("eye-off")
-				<span>Ocultar un proyecto</span>
+				<span>{ textos.OrgDHideAProject.T(ctx) }</span>
 			</summary>
 			<form class="mod-form" method="post" action="/moderacion/ocultar-proyecto">
-				@ui.TextInput(ui.FieldProps{ID: "oc-proyecto", Name: "proyecto", Label: "Proyecto", Value: vm.OcultarProyecto, Placeholder: "organización/proyecto", Required: true})
-				@ui.TextArea(ui.FieldProps{ID: "oc-motivo", Name: "motivo", Label: "Motivo", Rows: 3, Required: true, Hint: "Queda en la auditoría junto a tu nombre. La persona afectada lee este motivo."})
+				@ui.TextInput(ui.FieldProps{ID: "oc-proyecto", Name: "proyecto", Label: textos.ComunProyecto.T(ctx), Value: vm.OcultarProyecto, Placeholder: textos.OrgDOrgSlashProj.T(ctx), Required: true})
+				@ui.TextArea(ui.FieldProps{ID: "oc-motivo", Name: "motivo", Label: textos.ComunMotivo.T(ctx), Rows: 3, Required: true, Hint: textos.OrgDReasonAuditHint.T(ctx)})
 				<div class="form-acciones">
-					@ui.Button(ui.ButtonProps{Variant: "peligro", Label: "Ocultar el proyecto", Type: "submit"})
+					@ui.Button(ui.ButtonProps{Variant: "peligro", Label: textos.OrgDHideProject.T(ctx), Type: "submit"})
 				</div>
 			</form>
 		</details>
 		<details class="editor" open?={ vm.RetirarTextos != "" }>
 			<summary class="btn btn-fantasma btn-pequeno">
 				@ui.Icon("eye-off")
-				<span>Retirar la descripción y los temas de un proyecto</span>
+				<span>{ textos.OrgDRemoveProjText.T(ctx) }</span>
 			</summary>
 			<form class="mod-form" method="post" action="/moderacion/retirar-textos-proyecto">
-				@ui.TextInput(ui.FieldProps{ID: "rt-proyecto", Name: "proyecto", Label: "Proyecto", Value: vm.RetirarTextos, Placeholder: "organización/proyecto", Required: true})
-				@ui.TextArea(ui.FieldProps{ID: "rt-motivo", Name: "motivo", Label: "Motivo", Rows: 3, Required: true, Hint: "Quita la descripción, los temas y el sitio; el proyecto sigue a la vista. No se pueden poner otros hasta que lo deshagas. La persona afectada lee este motivo."})
+				@ui.TextInput(ui.FieldProps{ID: "rt-proyecto", Name: "proyecto", Label: textos.ComunProyecto.T(ctx), Value: vm.RetirarTextos, Placeholder: textos.OrgDOrgSlashProj.T(ctx), Required: true})
+				@ui.TextArea(ui.FieldProps{ID: "rt-motivo", Name: "motivo", Label: textos.ComunMotivo.T(ctx), Rows: 3, Required: true, Hint: textos.OrgDRemoveProjTextHint.T(ctx)})
 				<div class="form-acciones">
-					@ui.Button(ui.ButtonProps{Variant: "peligro", Label: "Retirar los textos", Type: "submit"})
+					@ui.Button(ui.ButtonProps{Variant: "peligro", Label: textos.OrgDRemoveTexts.T(ctx), Type: "submit"})
 				</div>
 			</form>
 		</details>
 		<details class="editor" open?={ vm.RetirarLista != "" }>
 			<summary class="btn btn-fantasma btn-pequeno">
 				@ui.Icon("eye-off")
-				<span>Retirar el nombre de una lista o colección</span>
+				<span>{ textos.OrgDRemoveListName.T(ctx) }</span>
 			</summary>
 			<form class="mod-form" method="post" action="/moderacion/retirar-lista">
-				@ui.TextInput(ui.FieldProps{ID: "rl-direccion", Name: "direccion", Label: "Dirección", Value: vm.RetirarLista, Placeholder: "/u/cuenta/listas/nombre o /colecciones/nombre", Required: true})
-				@ui.TextArea(ui.FieldProps{ID: "rl-motivo", Name: "motivo", Label: "Motivo", Rows: 3, Required: true, Hint: "Quita el nombre y la descripción, y cambia la dirección; los proyectos que reúne se quedan. La persona afectada lee este motivo."})
+				@ui.TextInput(ui.FieldProps{ID: "rl-direccion", Name: "direccion", Label: textos.OrgDAddress.T(ctx), Value: vm.RetirarLista, Placeholder: textos.OrgDListPathHint.T(ctx), Required: true})
+				@ui.TextArea(ui.FieldProps{ID: "rl-motivo", Name: "motivo", Label: textos.ComunMotivo.T(ctx), Rows: 3, Required: true, Hint: textos.OrgDRemoveListHint.T(ctx)})
 				<div class="form-acciones">
-					@ui.Button(ui.ButtonProps{Variant: "peligro", Label: "Retirar los textos", Type: "submit"})
+					@ui.Button(ui.ButtonProps{Variant: "peligro", Label: textos.OrgDRemoveTexts.T(ctx), Type: "submit"})
 				</div>
 			</form>
 		</details>
 		<details class="editor" open?={ vm.VaciarPerfil != "" }>
 			<summary class="btn btn-fantasma btn-pequeno">
 				@ui.Icon("eye-off")
-				<span>Vaciar un perfil</span>
+				<span>{ textos.OrgDClearAProfile.T(ctx) }</span>
 			</summary>
 			<form class="mod-form" method="post" action="/moderacion/vaciar-perfil">
-				@ui.TextInput(ui.FieldProps{ID: "va-cuenta", Name: "cuenta", Label: "Cuenta", Value: vm.VaciarPerfil, Placeholder: "nombre de usuario", Required: true})
-				@ui.TextArea(ui.FieldProps{ID: "va-motivo", Name: "motivo", Label: "Motivo", Rows: 3, Required: true, Hint: "Quita nombre visible, presentación, enlaces, foto, estado y diseño del perfil. La persona afectada lee este motivo."})
+				@ui.TextInput(ui.FieldProps{ID: "va-cuenta", Name: "cuenta", Label: textos.ComunCuenta.T(ctx), Value: vm.VaciarPerfil, Placeholder: textos.OrgDUsernameHint.T(ctx), Required: true})
+				@ui.TextArea(ui.FieldProps{ID: "va-motivo", Name: "motivo", Label: textos.ComunMotivo.T(ctx), Rows: 3, Required: true, Hint: textos.OrgDClearProfileHint.T(ctx)})
 				<div class="form-acciones">
-					@ui.Button(ui.ButtonProps{Variant: "peligro", Label: "Vaciar el perfil", Type: "submit"})
+					@ui.Button(ui.ButtonProps{Variant: "peligro", Label: textos.OrgDClearProfile.T(ctx), Type: "submit"})
 				</div>
 			</form>
 		</details>
 		<details class="editor" open?={ vm.VaciarDisenoOrg != "" }>
 			<summary class="btn btn-fantasma btn-pequeno">
 				@ui.Icon("eye-off")
-				<span>Retirar el diseño de una organización</span>
+				<span>{ textos.OrgDRemoveOrgDesign.T(ctx) }</span>
 			</summary>
 			<form class="mod-form" method="post" action="/moderacion/vaciar-diseno">
-				@ui.TextInput(ui.FieldProps{ID: "vd-org", Name: "organizacion", Label: "Organización", Value: vm.VaciarDisenoOrg, Placeholder: "nombre de la organización", Required: true})
-				@ui.TextArea(ui.FieldProps{ID: "vd-motivo", Name: "motivo", Label: "Motivo", Rows: 3, Required: true, Hint: "La página vuelve al diseño normal y sus dueños no pueden publicar otro hasta que lo deshagas. La persona afectada lee este motivo."})
+				@ui.TextInput(ui.FieldProps{ID: "vd-org", Name: "organizacion", Label: textos.ComunOrganizacion.T(ctx), Value: vm.VaciarDisenoOrg, Placeholder: textos.OrgDOrgNameHint.T(ctx), Required: true})
+				@ui.TextArea(ui.FieldProps{ID: "vd-motivo", Name: "motivo", Label: textos.ComunMotivo.T(ctx), Rows: 3, Required: true, Hint: textos.OrgDRemoveDesignHint.T(ctx)})
 				<div class="form-acciones">
-					@ui.Button(ui.ButtonProps{Variant: "peligro", Label: "Retirar el diseño", Type: "submit"})
+					@ui.Button(ui.ButtonProps{Variant: "peligro", Label: textos.OrgDRemoveDesign.T(ctx), Type: "submit"})
 				</div>
 			</form>
 		</details>
 		<details class="editor" open?={ vm.VaciarPaginaOrg != "" }>
 			<summary class="btn btn-fantasma btn-pequeno">
 				@ui.Icon("eye-off")
-				<span>Retirar la imagen y los textos de una organización</span>
+				<span>{ textos.OrgDRemoveOrgPage.T(ctx) }</span>
 			</summary>
 			<form class="mod-form" method="post" action="/moderacion/vaciar-pagina-org">
-				@ui.TextInput(ui.FieldProps{ID: "vp-org", Name: "organizacion", Label: "Organización", Value: vm.VaciarPaginaOrg, Placeholder: "nombre de la organización", Required: true})
-				@ui.TextArea(ui.FieldProps{ID: "vp-motivo", Name: "motivo", Label: "Motivo", Rows: 3, Required: true, Hint: "Quita la imagen, el nombre visible, la descripción, el sitio, los enlaces, las presentaciones, el contacto y el aviso a sus miembros; el nombre corto se queda. Sus dueños no pueden poner otros hasta que lo deshagas. La persona afectada lee este motivo."})
+				@ui.TextInput(ui.FieldProps{ID: "vp-org", Name: "organizacion", Label: textos.ComunOrganizacion.T(ctx), Value: vm.VaciarPaginaOrg, Placeholder: textos.OrgDOrgNameHint.T(ctx), Required: true})
+				@ui.TextArea(ui.FieldProps{ID: "vp-motivo", Name: "motivo", Label: textos.ComunMotivo.T(ctx), Rows: 3, Required: true, Hint: textos.OrgDRemoveOrgPageHint.T(ctx)})
 				<div class="form-acciones">
-					@ui.Button(ui.ButtonProps{Variant: "peligro", Label: "Retirar imagen y textos", Type: "submit"})
+					@ui.Button(ui.ButtonProps{Variant: "peligro", Label: textos.OrgDRemoveImageTexts.T(ctx), Type: "submit"})
 				</div>
 			</form>
 		</details>

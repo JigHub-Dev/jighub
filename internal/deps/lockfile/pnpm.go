@@ -85,10 +85,10 @@ func parsePnpm(ctx context.Context, b *builder, data []byte) error {
 		return err
 	}
 	if version == "" {
-		return errors.New("falta lockfileVersion")
+		return errors.New("falta lockfileVersion") // idioma: no
 	}
 	if v, err := strconv.ParseFloat(version, 64); err != nil || v < 6 {
-		return fmt.Errorf("lockfileVersion %.20q no soportada", version)
+		return fmt.Errorf("lockfileVersion %.20q no soportada", version) // idioma: no
 	}
 
 	ids := make(map[string]int, len(entries))

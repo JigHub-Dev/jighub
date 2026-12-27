@@ -18,6 +18,7 @@ import (
 	"jighub/internal/releases"
 	"jighub/internal/rls"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/tope"
 	"jighub/internal/web/vistas/vbase"
 )
@@ -85,7 +86,7 @@ func (s *Server) depsSBOM(w http.ResponseWriter, r *http.Request, ref vbase.Proj
 		var mem *tope.MemoryError
 		if errors.As(err, &mem) {
 			mem.SetHeader(w.Header())
-			s.fail(w, r, mem.Status(), "No pudimos armar el SBOM", mem.UserMessage())
+			s.fail(w, r, mem.Status(), textos.CodigoAnalisisNoArmarSBOM.T(r.Context()), mem.UserMessageIn(r.Context()))
 		}
 		return
 	}
@@ -93,7 +94,7 @@ func (s *Server) depsSBOM(w http.ResponseWriter, r *http.Request, ref vbase.Proj
 	ctx := rls.WithOrg(held, ref.Project.OrgID)
 	snap, err := s.deps.Snapshot(ctx, s.jd, ref.Project, trunk, tx)
 	if errors.Is(err, deps.ErrNoChange) {
-		s.fail(w, r, http.StatusNotFound, "Ese @N no está", "No está en el índice del proyecto. Comprueba el número.")
+		s.fail(w, r, http.StatusNotFound, textos.CodigoAnalisisNoEstaN.T(r.Context()), textos.CodigoAnalisisNoEnIndice.T(r.Context()))
 		return
 	}
 	var out bytes.Buffer
@@ -109,7 +110,7 @@ func (s *Server) depsSBOM(w http.ResponseWriter, r *http.Request, ref vbase.Proj
 
 func (s *Server) depsSBOMFail(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, err error) {
 	slog.ErrorContext(r.Context(), "dependencias: no se pudo armar el SBOM", "proyecto", ref.Project.Slug, "error", err)
-	s.fail(w, r, http.StatusInternalServerError, "No pudimos armar el SBOM", "No se pudieron leer las dependencias. Vuelve a intentarlo en unos segundos.")
+	s.fail(w, r, http.StatusInternalServerError, textos.CodigoAnalisisNoArmarSBOM.T(r.Context()), textos.CodigoAnalisisNoLeidasDeNuevo.T(r.Context()))
 }
 
 func depsSendSBOM(w http.ResponseWriter, file string, data []byte) {

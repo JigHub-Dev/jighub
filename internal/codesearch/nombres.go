@@ -10,6 +10,9 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"jighub/internal/idioma"
+	"jighub/internal/textos"
 )
 
 // MaxNamed es lo más que devuelve una búsqueda por nombre.
@@ -30,7 +33,7 @@ type NameQuery struct {
 func ParseNames(raw string) (NameQuery, error) {
 	var q NameQuery
 	if len(raw) > MaxPattern {
-		return q, &QueryError{Reason: "La consulta es demasiado larga."}
+		return q, NuevoQueryError(textos.CodigoBuscaQueryLong.T, idioma.Texto{})
 	}
 	rest, filt := ParseQuery(raw)
 	q.Filters = filt
@@ -45,13 +48,13 @@ func ParseNames(raw string) (NameQuery, error) {
 	}
 	switch {
 	case filt.TooBig || wild > maxWildcards || len(q.Words) > maxFilters:
-		return q, &QueryError{Reason: "Son demasiadas palabras, filtros o comodines.", Hint: "Usa como mucho diez, y ocho * o ?."}
+		return q, NuevoQueryError(textos.CodigoBuscaTooManyWords.T, textos.CodigoBuscaWordLimits)
 	case filt.ByContent() > 0:
-		return q, &QueryError{Reason: "contiene: no vale al buscar archivos.", Hint: "Busca ese texto en la búsqueda de código."}
+		return q, NuevoQueryError(textos.CodigoBuscaNoContains.T, textos.CodigoBuscaUseCodeSearch)
 	case filt.ByAuthor():
-		return q, &QueryError{Reason: "agente: no vale al buscar archivos.", Hint: "Quién tocó un archivo sale en la búsqueda de texto y en su historia."}
+		return q, NuevoQueryError(textos.CodigoBuscaNoAgent.T, textos.CodigoBuscaWhoTouched)
 	case len(q.Words) == 0 && !filt.Any():
-		return q, &QueryError{Reason: "Falta el nombre que buscar.", Hint: "Por ejemplo server, *_test.go o config lenguaje:go."}
+		return q, NuevoQueryError(textos.CodigoBuscaNoName.T, textos.CodigoBuscaNameExample)
 	}
 	if _, unknown := resolveLangs(slices.Concat(filt.Langs, filt.NotLangs)); len(unknown) > 0 {
 		return q, &UnknownLangError{Langs: unknown}

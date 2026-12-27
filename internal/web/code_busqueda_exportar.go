@@ -12,13 +12,14 @@ import (
 	"jighub/internal/claves"
 	"jighub/internal/codesearch"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/tope"
 	"jighub/internal/web/vistas/vbase"
 )
 
 var searchCSVLimiter = newWindowLimiter(vbase.CsvPerMinute, time.Minute)
 
-var searchCSVHeader = []string{"archivo", "linea", "texto", "direccion"}
+var searchCSVHeader = []string{"archivo", "linea", "texto", "direccion"} // idioma: no (columnas del CSV, las leen programas)
 
 // searchCSVRows son las filas de res y cuántas líneas coincidentes hay en total (las que no caben no se arman).
 func searchCSVRows(res []codesearch.FileResult, l vbase.CodeLinks, baseURL string) (rows [][]string, total int, capped bool) {
@@ -52,7 +53,7 @@ func (s *Server) searchCSV(w http.ResponseWriter, r *http.Request, ref vbase.Pro
 		return
 	}
 	ctx := r.Context()
-	pg, err := s.projectPage(ctx, ref, u, "buscar", "Buscar", vbase.Crumb{Label: "Buscar"})
+	pg, err := s.projectPage(ctx, ref, u, "buscar", textos.ComunBuscar.T(ctx), vbase.Crumb{Label: textos.ComunBuscar.T(ctx)})
 	if err != nil {
 		s.jigdFail(w, r, err)
 		return
@@ -65,13 +66,13 @@ func (s *Server) searchCSV(w http.ResponseWriter, r *http.Request, ref vbase.Pro
 	}
 	switch {
 	case vm.Spent != nil:
-		s.fail(w, r, http.StatusTooManyRequests, "Demasiadas búsquedas seguidas", "Espera un momento y vuelve a descargarlo.")
+		s.fail(w, r, http.StatusTooManyRequests, textos.EntregaADemasiadasBusquedas.T(ctx), textos.EntregaAEsperaDescarga.T(ctx))
 		return
 	case vm.State == "indexando":
-		s.fail(w, r, http.StatusConflict, "El índice se está armando", "Vuelve a la búsqueda y descárgalo cuando aparezcan los resultados.")
+		s.fail(w, r, http.StatusConflict, textos.EntregaAIndiceArmandose.T(ctx), textos.EntregaAVuelveDescarga.T(ctx))
 		return
 	case vm.State != "resultados" && vm.State != "sin" && vm.State != "parcial":
-		s.fail(w, r, http.StatusBadRequest, "No hay nada que descargar", "Haz primero una búsqueda con resultados.")
+		s.fail(w, r, http.StatusBadRequest, textos.EntregaANadaDescargar.T(ctx), textos.EntregaAHazBusqueda.T(ctx))
 		return
 	}
 	rows, total, capped := searchCSVRows(vm.All, vbase.CodeLinks{Base: vm.Base, Trunk: vm.Trunk, Tx: vm.Tx}, s.cfg.BaseURL)
@@ -82,10 +83,10 @@ func (s *Server) searchCSV(w http.ResponseWriter, r *http.Request, ref vbase.Pro
 		d.write(row)
 	}
 	if partial || cut {
-		d.note("Incompleto: la búsqueda se cortó antes de mirarlo todo. Acótala con ruta: y vuelve a descargarlo.")
+		d.note(textos.EntregaACSVIncompleto.T(ctx))
 	}
 	if capped {
-		d.note("De algún archivo van solo las primeras coincidencias.")
+		d.note(textos.EntregaACSVPrimeras.T(ctx))
 	}
 	d.finish(r)
 }

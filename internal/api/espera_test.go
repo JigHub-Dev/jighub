@@ -17,7 +17,7 @@ func TestLoQueEsperaSoloAQuienPuedeResolverlo(t *testing.T) {
 	m := withAccounts(t)
 	ctx := context.Background()
 	a := api.New(api.Deps{Q: m.q, Authz: authz.New(m.q), Tokens: m.tok, BaseURL: "https://hub.example.com", Accounts: m.acc})
-	a.SetProposals(api.ProposalTools{Props: proposals.New(m.pool, m.q, &apiJig{}, conv.New(m.pool, m.q), nil)}) // /user/review-queue
+	a.SetProposals(api.ProposalTools{Props: proposals.New(m.pool, m.q, &apiJig{}, conv.New(m.pool, m.q), nil)}) // /user/waiting
 	m.h = a
 	if err := m.acc.HaltProject(ctx, m.caller(m.olga), m.priv, "acme/cerrado", "en bucle"); err != nil {
 		t.Fatal(err)
@@ -34,7 +34,7 @@ func TestLoQueEsperaSoloAQuienPuedeResolverlo(t *testing.T) {
 
 	brakes := func(token string) []string {
 		t.Helper()
-		code, obj, _ := m.send("GET", "/api/v1/user/review-queue?scope=all&only=freno", token, "")
+		code, obj, _ := m.send("GET", "/api/v1/user/waiting?kind=freno", token, "")
 		if code != http.StatusOK {
 			t.Fatalf("lista: %d %v", code, obj)
 		}
@@ -56,10 +56,7 @@ func TestLoQueEsperaSoloAQuienPuedeResolverlo(t *testing.T) {
 			t.Errorf("%s ve %v", name, got)
 		}
 	}
-	if code, obj, _ := m.send("GET", "/api/v1/user/review-queue?only=freno", olga, ""); code != http.StatusUnprocessableEntity {
-		t.Errorf("sin scope=all no hay frenos: %d %v", code, obj)
-	}
-	if code, _, _ := m.send("GET", "/api/v1/user/review-queue?scope=all", "", ""); code != http.StatusUnauthorized {
+	if code, _, _ := m.send("GET", "/api/v1/user/waiting", "", ""); code != http.StatusUnauthorized {
 		t.Errorf("sin token: %d", code)
 	}
 }

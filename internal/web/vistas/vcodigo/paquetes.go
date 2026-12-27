@@ -14,8 +14,8 @@ type PkgRow struct {
 // PkgListVM es la lista de paquetes de un proyecto.
 type PkgListVM struct {
 	vbase.Page
-	Org, Project, Registry, Generic string
-	Items                           []PkgRow
+	Org, Project, Help string // Help: cómo publicar en cada formato
+	Items              []PkgRow
 	// OrgList: la lista de la organización le contesta a quien mira (orgPackages da 404 a quien no es de ella y no ve ninguno).
 	OrgList bool
 }
@@ -37,5 +37,5 @@ type PkgVM struct {
 	Keep                          int
 	Downloads                     int64
 	CanRetract, CanSettings       bool
-	Setup, Install                string
+	SetupTitle, Setup, Install    string
 }

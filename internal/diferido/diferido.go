@@ -26,7 +26,7 @@ const (
 )
 
 // ErrNoLimit es un token que no es personal ni de una aplicación: no habría cómo saber si sigue vivo.
-var ErrNoLimit = errors.New("este token no puede dejar nada actuando más tarde: usa uno personal o de agente")
+var ErrNoLimit = errors.New("este token no puede dejar nada actuando más tarde: usa uno personal o de agente") // idioma: no
 
 // Limit es el alcance guardado. Kind vacío: se hizo con una sesión y no hay más límite que el de la cuenta.
 type Limit struct {
@@ -50,7 +50,7 @@ func Of(ctx context.Context, db store.DBTX, user uuid.UUID, t *authz.TokenScope)
 	}
 	slices.Sort(l.Perms)
 	l.Projects, l.Orgs = limitIDs(t.ProjectIDs), limitIDs(t.OrgIDs)
-	all := rls.Maintenance(ctx, "lo diferido: con qué token se guarda")
+	all := rls.Maintenance(ctx, "lo diferido: con qué token se guarda") // idioma: no
 	var ref uuid.UUID
 	err := db.QueryRow(all, `SELECT id FROM api_tokens WHERE id = $1 AND user_id = $2`, t.ID, user).Scan(&ref)
 	l.Kind = Personal
@@ -97,7 +97,7 @@ func Actors(ctx context.Context, db store.DBTX, now time.Time, owner authz.Actor
 	if l.Ref == nil {
 		return nil, false, nil
 	}
-	all := rls.Maintenance(ctx, "lo diferido: su token sigue vivo")
+	all := rls.Maintenance(ctx, "lo diferido: su token sigue vivo") // idioma: no
 	var live authz.TokenScope
 	switch l.Kind {
 	case Personal:

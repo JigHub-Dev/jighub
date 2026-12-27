@@ -1,12 +1,15 @@
 package vcuentas
 
 import (
-	"fmt"
+	"context"
 	"jighub/internal/authz"
 	"jighub/internal/billing"
+	"jighub/internal/idioma"
 	"jighub/internal/quota"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
+	"time"
 	"unicode"
 )
 
@@ -84,93 +87,148 @@ func Capital(s string) string {
 	return string(r)
 }
 
-func LimitText(l *int, r quota.Resource) string {
+// datosEnEspanol es el idioma de lo que arman Fill y LimitText; la pantalla lo rehace en el de quien mira.
+var datosEnEspanol = idioma.Con(context.Background(), string(idioma.ES))
+
+func LimitText(l *int, r quota.Resource) string { return LimitTextIn(datosEnEspanol, l, r) }
+
+// LimitTextIn es LimitText en el idioma de ctx.
+func LimitTextIn(ctx context.Context, l *int, r quota.Resource) string {
 	if l == nil {
-		return "Ilimitado"
+		return textos.CuentasDatosIlimitado.T(ctx)
 	}
 	if u := r.Unit(); u != "" {
-		return vbase.Miles(*l) + " " + u
+		return datosMiles(ctx, *l) + " " + unitText(ctx, u)
 	}
-	return vbase.Miles(*l)
+	return datosMiles(ctx, *l)
 }
 
-func subStatusLabel(st string) (string, string) {
+// datosMiles separa los millares: en español como vbase.Miles.
+func datosMiles(ctx context.Context, n int) string {
+	if idioma.Actual(ctx) == idioma.ES {
+		return vbase.Miles(n)
+	}
+	return idioma.Numero(ctx, n)
+}
+
+// unitText es una unidad de quota en el idioma de ctx.
+func unitText(ctx context.Context, u string) string {
+	if u == quota.AuditDays.Unit() {
+		return textos.CuentasDatosDias.T(ctx)
+	}
+	return u
+}
+
+// resourceText es quota.Resource.Label, con mayúscula, en el idioma de ctx.
+func resourceText(ctx context.Context, r quota.Resource) string {
+	switch r {
+	case quota.Members:
+		return textos.CuentasDatosRecMiembros.T(ctx)
+	case quota.Projects:
+		return textos.CuentasDatosRecProyectos.T(ctx)
+	case quota.Agents:
+		return textos.CuentasDatosRecAgentes.T(ctx)
+	case quota.TokensPerUser:
+		return textos.CuentasDatosRecTokensPersona.T(ctx)
+	case quota.StorageMB:
+		return textos.CuentasDatosRecAlmacenamiento.T(ctx)
+	case quota.AuditDays:
+		return textos.CuentasDatosRecRetencion.T(ctx)
+	case quota.RunsPerMonth:
+		return textos.CuentasDatosRecEjecuciones.T(ctx)
+	}
+	return Capital(r.Label())
+}
+
+// datosDia es billing.Day en el idioma de ctx.
+func datosDia(ctx context.Context, t time.Time) string { return idioma.Dia(ctx, t.UTC()) }
+
+func subStatusLabel(ctx context.Context, st string) (string, string) {
 	switch st {
 	case "activa":
-		return "Activa", "ok"
+		return textos.CuentasDatosSubActiva.T(ctx), "ok"
 	case "prueba":
-		return "En prueba", "info"
+		return textos.CuentasDatosSubPrueba.T(ctx), "info"
 	case "cancelada":
-		return "Cancelada", "aviso"
+		return textos.CuentasDatosSubCancelada.T(ctx), "aviso"
 	case "impagada":
-		return "Impagada", "peligro"
+		return textos.CuentasDatosSubImpagada.T(ctx), "peligro"
 	}
 	return st, ""
 }
 
-func (vm *BillingVM) Fill() {
+func (vm *BillingVM) Fill() { vm.fill(datosEnEspanol) }
+
+// En es la pantalla con sus textos en el idioma de ctx.
+func (vm BillingVM) En(ctx context.Context) BillingVM {
+	vm.Usage, vm.Plans, vm.LimitRows, vm.InvoiceRows, vm.AnyOverQuota = nil, nil, nil, nil, false
+	vm.fill(ctx)
+	return vm
+}
+
+func (vm *BillingVM) fill(ctx context.Context) {
 	sum := vm.Ov.Summary
 	sub, plan := sum.Sub, sum.Plan
-	vm.StatusText, vm.StatusKind = subStatusLabel(sub.Status)
+	vm.StatusText, vm.StatusKind = subStatusLabel(ctx, sub.Status)
 	vm.Methods = vm.Ov.Methods
 	vm.Method = sub.PaymentMethod
-	vm.MethodLabel = "Ninguno todavía"
+	vm.MethodLabel = textos.CuentasDatosNingunMetodo.T(ctx)
 	for _, m := range vm.Methods {
 		if m.Key == sub.PaymentMethod {
-			vm.MethodLabel = m.Label
+			vm.MethodLabel = m.LabelIn(ctx)
 		}
 	}
 	paid := plan.MonthlyCents > 0
 	end := ""
 	if sub.CurrentPeriodEnd.Valid {
-		end = billing.Day(sub.CurrentPeriodEnd.Time)
+		end = datosDia(ctx, sub.CurrentPeriodEnd.Time)
 	}
-	price := billing.Money(plan.MonthlyCents, plan.Currency)
+	price := billing.MoneyIn(ctx, plan.MonthlyCents, plan.Currency)
 	switch {
 	case !vm.Ov.Enabled:
-		vm.PeriodText = "Esta instalación es de una sola empresa: no hay planes, límites ni facturas."
+		vm.PeriodText = textos.CuentasDatosUnaEmpresa.T(ctx)
 	case !vm.Ov.SelfService:
-		vm.PeriodText = "El plan lo asigna quien administra la instalación. Aquí no se contrata ni se paga nada."
+		vm.PeriodText = textos.CuentasDatosPlanAsignado.T(ctx)
 	case sub.Status == "impagada":
-		vm.PeriodText = "El último cobro de prueba se rechazó. Elige un método de pago que sirva y la factura se salda."
+		vm.PeriodText = textos.CuentasDatosCobroRechazado.T(ctx)
 	case sub.CancelAtPeriodEnd && end != "":
-		vm.PeriodText = "Cancelada: el plan sigue hasta el " + end + " y después pasas a Gratis."
+		vm.PeriodText = textos.CuentasDatosSigueHasta.T(ctx, end)
 	case sub.Status == "prueba" && end != "":
-		vm.PeriodText = "La prueba termina el " + end + "; después se factura " + price + " al mes."
+		vm.PeriodText = textos.CuentasDatosPruebaTermina.T(ctx, end, price)
 	case paid && end != "":
-		vm.PeriodText = "Se renueva el " + end + " por " + price + "."
+		vm.PeriodText = textos.CuentasDatosSeRenueva.T(ctx, end, price)
 	case sub.Status == "cancelada":
-		vm.PeriodText = "La suscripción de pago terminó y la organización volvió a Gratis."
+		vm.PeriodText = textos.CuentasDatosVolvioGratis.T(ctx)
 	default:
-		vm.PeriodText = "Sin cobros."
+		vm.PeriodText = textos.CuentasDatosSinCobros.T(ctx)
 	}
 	vm.Unpaid = sub.Status == "impagada"
 	vm.CanEditBilling(paid, sub)
 
 	for _, ln := range sum.Lines {
-		row := UsageRow{Label: Capital(ln.Resource.Label()), Used: ln.Used, LimitText: LimitText(ln.Limit, ln.Resource), State: "ok"}
+		row := UsageRow{Label: resourceText(ctx, ln.Resource), Used: ln.Used, LimitText: LimitTextIn(ctx, ln.Limit, ln.Resource), State: "ok"}
 		if ln.Resource == quota.TokensPerUser {
-			row.Label = "Tokens vigentes (la cuenta con más)"
+			row.Label = textos.CuentasDatosTokensVigentes.T(ctx)
 		}
 		if ln.Resource == quota.Members {
-			row.Label = "Miembros e invitaciones pendientes"
+			row.Label = textos.CuentasDatosMiembrosInvitaciones.T(ctx)
 		}
 		unit := ""
 		if ln.Resource == quota.StorageMB {
-			row.Label, unit = "Espacio (código, historial y adjuntos del dueño)", " MB"
+			row.Label, unit = textos.CuentasDatosEspacio.T(ctx), " MB"
 		}
 		switch {
 		case ln.Resource == quota.AuditDays:
-			row.Label = "Historia de auditoría"
-			row.UsedText = vbase.Plural(ln.Used, "día guardado", "días guardados")
+			row.Label = textos.CuentasDatosHistoriaAuditoria.T(ctx)
+			row.UsedText = textos.CuentasDatosDiasGuardados.T(ctx, ln.Used)
 			if sum.Enforced && ln.Limit != nil {
-				row.Note = "Se consultan los últimos " + vbase.Plural(*ln.Limit, "día", "días") + "; lo anterior no se borra"
+				row.Note = textos.CuentasDatosSeConsultan.T(ctx, *ln.Limit)
 			}
 		case ln.Limit == nil:
-			row.UsedText = vbase.Miles(ln.Used) + unit + " · sin límite"
+			row.UsedText = textos.CuentasDatosSinLimite.T(ctx, datosMiles(ctx, ln.Used)+unit)
 		default:
 			row.Bar, row.Max = true, *ln.Limit
-			row.UsedText = vbase.Miles(ln.Used) + " de " + vbase.Miles(*ln.Limit) + unit
+			row.UsedText = textos.CuentasDatosDeTantos.T(ctx, datosMiles(ctx, ln.Used), datosMiles(ctx, *ln.Limit)+unit)
 			if *ln.Limit > 0 {
 				row.Pct = min(100, ln.Used*100 / *ln.Limit)
 			} else if ln.Used > 0 {
@@ -178,10 +236,10 @@ func (vm *BillingVM) Fill() {
 			}
 			switch {
 			case ln.Over:
-				row.State, row.Note = "sobre", "Sobre la cuota: no se puede crear más"
+				row.State, row.Note = "sobre", textos.CuentasDatosSobreCuota.T(ctx)
 				vm.AnyOverQuota = true
 			case ln.Used >= *ln.Limit:
-				row.State, row.Note = "sobre", "Cupo agotado"
+				row.State, row.Note = "sobre", textos.CuentasDatosCupoAgotado.T(ctx)
 			case row.Pct >= 80:
 				row.State = "cerca"
 			}
@@ -190,7 +248,7 @@ func (vm *BillingVM) Fill() {
 			if row.Note != "" {
 				row.Note += " · "
 			}
-			row.Note += "Límite fijado por el administrador"
+			row.Note += textos.CuentasDatosFijadoAdmin.T(ctx)
 		}
 		vm.Usage = append(vm.Usage, row)
 	}
@@ -201,25 +259,25 @@ func (vm *BillingVM) Fill() {
 		switch {
 		case !vm.Ov.SelfService: // sin cobros no hay precio ni prueba que enseñar
 		case p.MonthlyCents == 0:
-			pr.Price = "Sin costo"
+			pr.Price = textos.CuentasDatosSinCosto.T(ctx)
 		default:
-			pr.Price = billing.Money(p.MonthlyCents, p.Currency) + " al mes"
+			pr.Price = textos.CuentasDatosAlMes.T(ctx, billing.MoneyIn(ctx, p.MonthlyCents, p.Currency))
 		}
 		if vm.Ov.SelfService && p.TrialDays > 0 && !sub.TrialUsed && !paid {
-			pr.Trial = fmt.Sprintf("%d días de prueba gratis", p.TrialDays)
+			pr.Trial = textos.CuentasDatosDiasGratis.T(ctx, int(p.TrialDays))
 		}
 		if vm.CanEdit() && !pr.Current {
 			switch {
 			case p.MonthlyCents == 0 && paid && sub.CancelAtPeriodEnd:
-				pr.Action, pr.PendingText = "pendiente", "Pasas a Gratis el "+end
+				pr.Action, pr.PendingText = "pendiente", textos.CuentasDatosPasasGratis.T(ctx, end)
 			case p.MonthlyCents == 0 && paid:
-				pr.Action, pr.ActionLabel = "gratis", "Pasar a "+p.Name+" al final del periodo"
-				pr.Confirm = fmt.Sprintf("¿Pasar al plan %s el %s? Hasta entonces sigues con el plan %s. %s", p.Name, end, plan.Name, billing.TestModeNotice)
+				pr.Action, pr.ActionLabel = "gratis", textos.CuentasDatosPasarA.T(ctx, p.Name)
+				pr.Confirm = textos.CuentasDatosPasarPregunta.T(ctx, p.Name, end, plan.Name) + " " + textos.CuentasDatosModoPrueba.T(ctx)
 			case p.MonthlyCents > 0:
-				pr.Action, pr.ActionLabel = "cambiar", "Cambiar a este plan"
-				pr.Confirm = fmt.Sprintf("¿Cambiar al plan %s por %s al mes? %s", p.Name, billing.Money(p.MonthlyCents, p.Currency), billing.TestModeNotice)
+				pr.Action, pr.ActionLabel = "cambiar", textos.CuentasDatosCambiarAEste.T(ctx)
+				pr.Confirm = textos.CuentasDatosCambiarPreg.T(ctx, p.Name, billing.MoneyIn(ctx, p.MonthlyCents, p.Currency)) + " " + textos.CuentasDatosModoPrueba.T(ctx)
 				if pr.Trial != "" {
-					pr.Confirm = fmt.Sprintf("¿Empezar la prueba gratis del plan %s (%d días)? %s", p.Name, p.TrialDays, billing.TestModeNotice)
+					pr.Confirm = textos.CuentasDatosPruebaPreg.T(ctx, p.Name, int(p.TrialDays)) + " " + textos.CuentasDatosModoPrueba.T(ctx)
 				}
 			}
 		}
@@ -227,23 +285,23 @@ func (vm *BillingVM) Fill() {
 	}
 
 	for _, r := range quota.All {
-		row := LimitMatrixRow{Label: Capital(r.Label())}
+		row := LimitMatrixRow{Label: resourceText(ctx, r)}
 		for _, p := range vm.Ov.Plans {
-			row.Values = append(row.Values, LimitText(vm.LimitOf(p, r), r))
+			row.Values = append(row.Values, LimitTextIn(ctx, vm.LimitOf(p, r), r))
 		}
 		vm.LimitRows = append(vm.LimitRows, row)
 	}
 
 	for _, in := range vm.Ov.Invoices {
 		kind := "ok"
-		label := "Pagada"
+		label := textos.CuentasDatosPagada.T(ctx)
 		if in.Status == "fallida" {
-			kind, label = "peligro", "Rechazada"
+			kind, label = "peligro", textos.CuentasDatosRechazada.T(ctx)
 		}
 		base := "/orgs/" + vm.Org.Slug + "/facturacion/facturas/" + in.Number
 		vm.InvoiceRows = append(vm.InvoiceRows, InvoiceRow{
-			Number: in.Number, Period: billing.Day(in.PeriodStart.Time) + " al " + billing.Day(in.PeriodEnd.Time),
-			Amount: billing.Money(in.AmountCents, in.Currency), Status: label, Kind: kind, Href: base, Download: base + "/descarga",
+			Number: in.Number, Period: textos.CuentasDatosDelAl.T(ctx, datosDia(ctx, in.PeriodStart.Time), datosDia(ctx, in.PeriodEnd.Time)),
+			Amount: billing.MoneyIn(ctx, in.AmountCents, in.Currency), Status: label, Kind: kind, Href: base, Download: base + "/descarga",
 		})
 	}
 }

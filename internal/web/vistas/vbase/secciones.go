@@ -1,6 +1,7 @@
 package vbase
 
 import (
+	"context"
 	"jighub/internal/secciones"
 	"jighub/internal/store"
 	"jighub/internal/web/ui"
@@ -12,12 +13,12 @@ func IssuesOn(p Page) bool { return p.Proj == nil || !p.Proj.Project.IssuesOff }
 func DiscussionsOn(p Page) bool { return p.Proj != nil && p.Proj.Project.DiscussionsOn }
 
 // readOnlyNotice es el aviso fijo de una pantalla de una sección en solo lectura; vacío si no lo está.
-func readOnlyNotice(p store.Project, active string) string {
+func readOnlyNotice(ctx context.Context, p store.Project, active string) string {
 	sec := secciones.Section(active)
 	if !secciones.ReadOnly(p, sec) {
 		return ""
 	}
-	return sec.ReadOnlyText()
+	return sec.ReadOnlyTextIn(ctx)
 }
 
 // settingsTabsFor quita de las pestañas de ajustes las de secciones apagadas.

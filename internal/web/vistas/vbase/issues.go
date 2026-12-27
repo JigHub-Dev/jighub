@@ -86,7 +86,6 @@ type IssueVM struct {
 	Tree           issues.Tree         // los sub-issues de todos los niveles
 	Plan           issues.PlanProgress // en qué van los hijos directos de este proyecto
 	Cost           *issues.Cost        // cuánto costó; solo para miembros (coste.go)
-	Boards         []IssueBoardLink    // tableros donde está y que quien mira puede leer
 	Sub            issues.Subscription // si quien mira sigue el issue o lo silenció (solo con cuenta)
 	ToDisc         IssueToDiscVM       // convertirlo en discusión, o en cuál se convirtió (convertir_discusion.go)
 	// Transfer es de dónde vino y a dónde fue el issue si se transfirió; Targets, los proyectos a los que quien tiene triaje puede

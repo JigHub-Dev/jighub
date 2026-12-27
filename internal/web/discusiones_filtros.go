@@ -10,7 +10,9 @@ import (
 	"strings"
 
 	"jighub/internal/codesearch"
+	"jighub/internal/idioma"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 	"jighub/internal/web/vistas/vtrabajo"
 )
@@ -19,7 +21,7 @@ import (
 // pudo buscar, por qué: con un filtro que no se entiende no se busca, porque saldría de más.
 func (s *Server) filteredDiscussions(ctx context.Context, ref vbase.ProjectRef, u *store.User, filter codesearch.DiscussionFilter, parseErr error, chips codesearch.DiscussionParams, page int) ([]store.ListDiscussionsRow, int, string) {
 	if parseErr != nil {
-		return nil, 0, parseErr.Error()
+		return nil, 0, idioma.Mensaje(ctx, parseErr)
 	}
 	me := ""
 	if u != nil {
@@ -28,21 +30,21 @@ func (s *Server) filteredDiscussions(ctx context.Context, ref vbase.ProjectRef, 
 		filter.Viewer = &viewer
 	}
 	if err := filter.Resolve(ctx, s.q, me); err != nil {
-		return nil, 0, err.Error()
+		return nil, 0, idioma.Mensaje(ctx, err)
 	}
 	filter.Apply(chips)
 	page = min(page, codesearch.MaxTicketDepth/discPageSize)
 	rows, total, err := codesearch.ProjectDiscussions(ctx, s.pool, ref.Project.ID, filter, (page-1)*discPageSize, discPageSize)
 	switch {
 	case errors.Is(err, codesearch.ErrBusy):
-		return nil, 0, "Hay demasiadas búsquedas a la vez. Vuelve a intentarlo en unos segundos."
+		return nil, 0, textos.IssuesDDiscOcupado.T(ctx)
 	case errors.Is(err, codesearch.ErrQuota):
-		return nil, 0, "Gastaste tu tiempo de búsqueda de este minuto. " + codesearch.QuotaHint(err)
+		return nil, 0, textos.IssuesDDiscSinTiempo.T(ctx) + " " + codesearch.QuotaHint(err)
 	case errors.Is(err, codesearch.ErrTicketsSlow):
-		return nil, 0, "La búsqueda tardó demasiado. Escribe un texto más concreto."
+		return nil, 0, textos.IssuesDDiscLenta.T(ctx)
 	case err != nil:
 		slog.ErrorContext(ctx, "discusiones del proyecto: no se pudo buscar con filtros", "error", err)
-		return nil, 0, "No pudimos leer las discusiones."
+		return nil, 0, textos.IssuesDDiscNoLeidas.T(ctx)
 	}
 	return rows, max(total, 0), ""
 }

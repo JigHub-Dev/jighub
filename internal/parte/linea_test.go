@@ -1,9 +1,12 @@
 package parte
 
 import (
+	"context"
 	"strings"
 	"testing"
 	"time"
+
+	"jighub/internal/idioma"
 )
 
 // Los ratos sin señales: desde el principio del periodo, entre señales y hasta el final; cada uno dice qué frenaba entonces.
@@ -18,7 +21,7 @@ func TestSilencios(t *testing.T) {
 	b.lasting(Moment{At: at(3, 0), Until: at(4, 0), Kind: MomentFreeze, Project: "acme/web", Text: "congelación"}, "proyecto congelado")
 	b.stop(at(7, 0), "acme/web", "lo frenó el presupuesto de tokens", "")
 
-	out, omitted := b.finish(true)
+	out, omitted := b.finish(idioma.Con(context.Background(), "es"), true)
 	var quiet []string
 	for _, m := range out {
 		if m.Kind == MomentSilence {
@@ -39,10 +42,10 @@ func TestSilencios(t *testing.T) {
 		}
 	}
 	// Sin ningún proyecto mirado no hay con qué decir que hubo silencio.
-	if out, _ := (&tlBuild{per: b.per}).finish(false); len(out) != 0 {
+	if out, _ := (&tlBuild{per: b.per}).finish(idioma.Con(context.Background(), "es"), false); len(out) != 0 {
 		t.Errorf("sin proyectos: %v", out)
 	}
-	if got := tlDur(26 * time.Hour); got != "1 d 2 h" {
+	if got := tlDur(idioma.Con(context.Background(), "es"), 26*time.Hour); got != "1 d 2 h" {
 		t.Errorf("tlDur: %s", got)
 	}
 }

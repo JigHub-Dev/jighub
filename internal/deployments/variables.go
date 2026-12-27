@@ -12,7 +12,9 @@ import (
 	"unicode/utf8"
 
 	"jighub/internal/claves"
+	"jighub/internal/idioma"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 const (
@@ -32,11 +34,11 @@ func ParseVariables(text string) (map[string]string, error) {
 		name, value, ok := strings.Cut(line, "=")
 		if !ok {
 			// La línea no se repite en el aviso: podría ser una clave pegada.
-			return nil, invalid("La línea %d de las variables no es «NOMBRE=valor».", i+1)
+			return nil, invalidEntregaA(func(ctx context.Context) string { return textos.EntregaDVarLine.T(ctx, i+1) })
 		}
 		name = strings.TrimSpace(name)
 		if _, dup := out[name]; dup {
-			return nil, invalid("La línea %d repite una variable.", i+1)
+			return nil, invalidEntregaA(func(ctx context.Context) string { return textos.EntregaDVarRepeat.T(ctx, i+1) })
 		}
 		out[name] = value
 	}
@@ -65,18 +67,18 @@ func FormatVariables(v map[string]string) string {
 // encodeVariables comprueba las variables y las deja como se guardan.
 func encodeVariables(v map[string]string) ([]byte, error) {
 	if len(v) > MaxVariables {
-		return nil, invalid("Un entorno admite %d variables como mucho.", MaxVariables)
+		return nil, invalidEntregaA(func(ctx context.Context) string { return textos.EntregaDVarMax.T(ctx, MaxVariables) })
 	}
 	for _, name := range VariableNames(v) {
 		value := v[name]
 		if !variableName.MatchString(name) {
-			return nil, invalid("Los nombres de variable llevan letras, números y «_», sin empezar por número (hasta 64).")
+			return nil, textos.EntregaAConTexto(invalid("%s", textos.EntregaDVarName.En(idioma.ES)), textos.EntregaDVarName)
 		}
 		if utf8.RuneCountInString(value) > MaxVariableValue || strings.ContainsAny(value, "\r\n\x00") {
-			return nil, invalid("El valor de %s admite una línea de %d caracteres.", name, MaxVariableValue)
+			return nil, invalidEntregaA(func(ctx context.Context) string { return textos.EntregaDVarValue.T(ctx, name, MaxVariableValue) })
 		}
 		if len(claves.Scan("entorno.env", []byte(name+"="+value+"\n"))) > 0 {
-			return nil, invalid("%s parece una clave o una contraseña, y las variables las lee todo el que ve el proyecto. Los secretos déjalos donde corre el guion.", name)
+			return nil, invalidEntregaA(func(ctx context.Context) string { return textos.EntregaDVarSecret.T(ctx, name) })
 		}
 	}
 	if v == nil {

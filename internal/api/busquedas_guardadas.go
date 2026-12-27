@@ -12,6 +12,7 @@ package api
 // Con un token limitado a unos proyectos solo existen las que se ciñen a ellos (searchwatch/acotado.go).
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"log/slog"
@@ -25,6 +26,7 @@ import (
 	"jighub/internal/authz"
 	"jighub/internal/campoerr"
 	"jighub/internal/codesearch"
+	"jighub/internal/idioma"
 	"jighub/internal/searchwatch"
 )
 
@@ -83,7 +85,7 @@ func (a *API) crowdedSearches(r *http.Request, c caller) map[uuid.UUID][]string 
 
 func (v savedSearchJSON) crowded(projects []string) savedSearchJSON {
 	v.TooMany = projects
-	if note := searchwatch.CrowdedNote(projects); note != "" {
+	if note := searchwatch.CrowdedNote(idioma.Con(context.Background(), "es"), projects); note != "" {
 		v.Warning = note
 	}
 	return v

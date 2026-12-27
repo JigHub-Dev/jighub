@@ -1,13 +1,13 @@
 ---
 titulo: Paquetes
-resumen: Publicar e instalar paquetes npm y archivos desde un proyecto.
+resumen: Publicar e instalar paquetes npm, Cargo, PyPI, contenedores y archivos desde un proyecto.
 grupo: Conceptos de jig en la web
 orden: 17
 ---
 
-Un proyecto publica **paquetes** y otros los instalan. Hay dos formatos: npm y archivos sueltos. El nombre lleva la organización (`@organización/nombre`) y cada versión dice de qué proyecto y de qué `@N` salió.
+Un proyecto publica **paquetes** y otros los instalan. Hay cinco formatos: npm, Cargo (Rust), PyPI (Python), contenedores y archivos sueltos, y todos se usan con la herramienta de siempre. El nombre es único en la organización y cada versión dice de qué proyecto y de qué `@N` salió.
 
-Los de un proyecto están en **Tronco, Paquetes**. Los de toda la organización, en su pestaña **Paquetes**.
+Los de un proyecto están en **Tronco, Paquetes**. Los de toda la organización, en sus **General > Paquetes**.
 
 ## Las órdenes de tu instalación
 
@@ -15,7 +15,7 @@ Los de un proyecto están en **Tronco, Paquetes**. Los de toda la organización,
 
 ## El token
 
-Crea un token en tus ajustes, en Tokens. Para instalar basta **Instalar paquetes**; para publicar hace falta **Publicar y retirar paquetes**. Un token que solo lee nunca publica, y el de land tampoco. Guárdalo en la variable `JIGHUB_TOKEN`, no en un archivo del proyecto.
+Crea un token en Ajustes > Máquinas y claves > Tokens. Para instalar basta **Instalar paquetes**; para publicar hace falta **Publicar y retirar paquetes**. Un token que solo lee nunca publica, y el de land tampoco. Guárdalo en la variable `JIGHUB_TOKEN`, no en un archivo del proyecto.
 
 ## Publicar desde CI
 
@@ -51,6 +51,27 @@ En `package.json`:
 
 Después, `npm publish`, `npm install @organizacion/mi-paquete` y `npm dist-tag`. Sin `"jighub"`, vale un `repository` que apunte al proyecto, o que el paquete se llame como él. Con `"tx": 12` dentro de `"jighub"` dices de qué cambio sale; si no, se anota la punta del momento de publicar.
 
+## Rust (Cargo)
+
+En `.cargo/config.toml` (para un proyecto privado, la dirección acaba en `/privado/`):
+
+```
+[registries.organizacion]
+index = "sparse+https://tu-jighub/registry/cargo/organizacion/privado/"
+credential-provider = "cargo:token"
+```
+
+El token va en `CARGO_REGISTRIES_ORGANIZACION_TOKEN`. Después, `cargo publish --registry organizacion`, `cargo add mi-crate --registry organizacion` y `cargo yank`. El crate es del proyecto que diga `repository` en `Cargo.toml`, o del que se llame como él.
+
+## Python (PyPI)
+
+```
+UV_PUBLISH_TOKEN="$JIGHUB_TOKEN" uv publish --publish-url 'https://tu-jighub/registry/pypi/organizacion/' dist/*
+pip install --index-url "https://__token__:${JIGHUB_TOKEN}@tu-jighub/registry/pypi/organizacion/simple/" mi-paquete
+```
+
+También vale `twine upload`, con `__token__` de usuario. De un proyecto público se instala sin token. Usa `--index-url`, no `--extra-index-url`: con dos índices, `pip` puede coger de pypi.org un paquete con el mismo nombre. El paquete es del proyecto que diga `[project.urls] jighub`, o del que se llame como él.
+
 ## Archivos
 
 ```
@@ -61,6 +82,19 @@ curl -f -X PUT -H "Authorization: Bearer $JIGHUB_TOKEN" --data-binary @app.tar.g
 Cada versión lleva un archivo. Con la cabecera `X-Checksum-Sha256` jighub comprueba que llegó entero.
 
 Para llevarte los de un proyecto: `jh paquete bajar organizacion/proyecto --en carpeta` baja el archivo de cada versión vigente, comprueba su SHA-256 y los deja en `formato/nombre/versión/`. Repetirla solo baja lo que falta. Con `--paquete nombre`, solo ese; con `--version 1.2.0` (o una etiqueta, como `latest`), solo esa.
+
+## Contenedores
+
+Se usa `docker` sin instalar nada más. La imagen se llama `tu-jighub/organizacion/nombre:etiqueta`, con un solo nombre detrás de la organización:
+
+```
+echo "$JIGHUB_TOKEN" | docker login tu-jighub -u token --password-stdin
+docker build --label jighub.project=mi-proyecto -t tu-jighub/organizacion/nombre:1.0.0 .
+docker push tu-jighub/organizacion/nombre:1.0.0
+docker pull tu-jighub/organizacion/nombre:1.0.0
+```
+
+La primera subida tiene que decir de qué proyecto es: con la etiqueta `jighub.project` o llamando a la imagen como el proyecto. Una etiqueta con número de versión (`1.0.0`, `v2.1.0-rc1`) no pasa nunca a otra imagen; las demás (`latest`, `1`, `1.2`) sí se mueven. Cada capa se guarda y se cuenta una vez por imagen. Una capa ocupa como mucho 2 GiB, y entre todas las versiones de una imagen, también 2 GiB de capas distintas.
 
 ## Versiones
 

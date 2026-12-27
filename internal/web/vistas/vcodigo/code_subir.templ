@@ -3,6 +3,7 @@ package vcodigo
 import (
 	"strconv"
 
+	"jighub/internal/textos"
 	"jighub/internal/web/ui"
 	"jighub/internal/web/vistas/vbase"
 )
@@ -15,12 +16,12 @@ templ UploadPageView(vm UploadVM) {
 		<div class="pagina pagina-edicion pagina-angosta pagina-subir" hx-boost="false">
 			<header class="pagina-cab">
 				<div>
-					<h1>{ vm.Heading() }</h1>
+					<h1>{ vm.Heading(ctx) }</h1>
 					<p>
 						if vm.Direct {
-							Todo entra al tronco como un solo cambio, con el motivo que escribas.
+							{ textos.EntregaATodoUnCambio.T(ctx) }
 						} else {
-							Aquí no entras directo al tronco: con esto se crea una propuesta, que un miembro del proyecto tiene que unir.
+							{ textos.EntregaASoloPropones.T(ctx) }
 						}
 					</p>
 				</div>
@@ -35,51 +36,51 @@ templ UploadPageView(vm UploadVM) {
 					</div>
 				}
 				if len(vm.Problems) > 0 {
-					<ul class="sub-problemas" aria-label="Archivos que no se pudieron subir">
+					<ul class="sub-problemas" aria-label={ textos.EntregaANoSubidos.T(ctx) }>
 						for _, p := range vm.Problems {
 							<li><span class="mono">{ p.Path }</span> <span>{ p.Why }</span></li>
 						}
 					</ul>
 				}
-				@uploadConfirm("secreto", "Parecen guardar secretos (claves, contraseñas o tokens). Marca los que de verdad quieres subir.", vm.NeedSecret)
-				@uploadConfirm("reemplaza", "Ya existen en el proyecto. Marca los que quieres reemplazar.", vm.NeedReplace)
+				@uploadConfirm("secreto", textos.EntregaAConfirmaSecretos.T(ctx), vm.NeedSecret)
+				@uploadConfirm("reemplaza", textos.EntregaAConfirmaReemplazo.T(ctx), vm.NeedReplace)
 				<div class="sub-zona" data-zona>
 					<div class="sub-nativo" data-nativo>
-						<label class="campo-etiqueta" for="sub-archivos">Archivos</label>
+						<label class="campo-etiqueta" for="sub-archivos">{ textos.ComunArchivos.T(ctx) }</label>
 						<input class="entrada" id="sub-archivos" type="file" name="archivo" multiple aria-describedby="sub-topes"/>
 					</div>
 					<div class="sub-elegir" data-elegir hidden>
 						<p class="sub-soltar">
 							@ui.Icon("upload")
-							<span>Arrastra aquí archivos o carpetas</span>
+							<span>{ textos.EntregaAArrastra.T(ctx) }</span>
 						</p>
 						<div class="sub-botones">
-							<button type="button" class="btn" data-elegir-archivos aria-describedby="sub-topes">Elegir archivos</button>
-							<button type="button" class="btn" data-elegir-carpeta aria-describedby="sub-topes">Elegir carpeta</button>
+							<button type="button" class="btn" data-elegir-archivos aria-describedby="sub-topes">{ textos.EntregaAElegirArchivos.T(ctx) }</button>
+							<button type="button" class="btn" data-elegir-carpeta aria-describedby="sub-topes">{ textos.EntregaAElegirCarpeta.T(ctx) }</button>
 						</div>
 						<input type="file" multiple data-entrada-carpeta webkitdirectory hidden/>
 					</div>
 					<p id="sub-topes" class="campo-ayuda">
-						{ vm.Limits.Phrase() } No se suben <span class="mono">node_modules</span>, <span class="mono">target</span>, <span class="mono">dist</span> ni <span class="mono">.venv</span> (se vuelven a generar), <span class="mono">.git</span> ni <span class="mono">.jig</span> (datos internos), ni <span class="mono">jig.toml</span> (decide qué órdenes ejecuta el servidor).
+						{ vm.Limits.PhraseIn(ctx) }{ textos.EntregaANoSeSuben.T(ctx) }<span class="mono">node_modules</span>, <span class="mono">target</span>, <span class="mono">dist</span>{ textos.EntregaANiMin.T(ctx) }<span class="mono">.venv</span>{ textos.EntregaASeGeneran.T(ctx) }<span class="mono">.git</span>{ textos.EntregaANiMin.T(ctx) }<span class="mono">.jig</span>{ textos.EntregaADatosInternos.T(ctx) }<span class="mono">jig.toml</span>{ textos.EntregaADecideOrdenes.T(ctx) }
 					</p>
-					<noscript><p class="campo-ayuda">Sin JavaScript se suben archivos sueltos a esta carpeta. Para subir carpetas, activa JavaScript.</p></noscript>
+					<noscript><p class="campo-ayuda">{ textos.EntregaASinJS.T(ctx) }</p></noscript>
 				</div>
 				<p class="sub-resumen" data-resumen role="status" aria-live="polite"></p>
 				<div class="sub-lista" data-lista hidden></div>
 				<fieldset class="ed-guardar">
-					<legend>{ vm.SaveLabel() }</legend>
+					<legend>{ vm.SaveLabel(ctx) }</legend>
 					<div class="campo">
-						<label class="campo-etiqueta" for="sub-motivo">{ vm.MotiveLabel() }</label>
+						<label class="campo-etiqueta" for="sub-motivo">{ vm.MotiveLabel(ctx) }</label>
 						<input class="entrada" id="sub-motivo" type="text" name="motivo" value={ vm.Motive } required maxlength="200" autocomplete="off" aria-describedby="sub-motivo-ayuda"/>
 						<p id="sub-motivo-ayuda" class="campo-ayuda">
-							Una frase que diga por qué entra esto.
+							{ textos.EntregaAUnaFrase.T(ctx) }
 							if vm.Direct {
-								Queda en la historia del proyecto para siempre, igual que las notas: no se puede editar ni borrar.
+								{ textos.EntregaAParaSiempre.T(ctx) }
 							}
 						</p>
 					</div>
 					<div class="campo">
-						<label class="campo-etiqueta" for="sub-notas">Notas (opcional)</label>
+						<label class="campo-etiqueta" for="sub-notas">{ textos.EntregaANotasOpcional.T(ctx) }</label>
 						<textarea class="entrada" id="sub-notas" name="notas" rows="3" maxlength="20000">{ vm.Notes }</textarea>
 					</div>
 					<div class="sub-progreso" data-progreso hidden>
@@ -87,12 +88,12 @@ templ UploadPageView(vm UploadVM) {
 						<p id="sub-progreso-texto" role="status" aria-live="polite" data-progreso-texto></p>
 					</div>
 					<div class="form-acciones">
-						<button class="btn btn-primario" type="submit" data-subir-boton>{ vm.SaveLabel() }</button>
+						<button class="btn btn-primario" type="submit" data-subir-boton>{ vm.SaveLabel(ctx) }</button>
 						if vm.Direct {
-							<button class="btn" type="submit" formaction={ templ.SafeURL(vm.Action + "?accion=proponer") } data-subir-proponer>Proponer para revisión</button>
+							<button class="btn" type="submit" formaction={ templ.SafeURL(vm.Action + "?accion=proponer") } data-subir-proponer>{ textos.EntregaAProponerRevision.T(ctx) }</button>
 						}
-						<button class="btn" type="button" data-cancelar hidden>Cancelar el envío</button>
-						<a class="btn btn-fantasma" href={ templ.SafeURL(vm.BackHref) }>Volver al código</a>
+						<button class="btn" type="button" data-cancelar hidden>{ textos.EntregaACancelarEnvio.T(ctx) }</button>
+						<a class="btn btn-fantasma" href={ templ.SafeURL(vm.BackHref) }>{ textos.EntregaAVolverCodigo.T(ctx) }</a>
 					</div>
 				</fieldset>
 				<span data-island="subir" hidden></span>
@@ -112,7 +113,7 @@ templ uploadConfirm(name, text string, paths []string) {
 					<span class="mono">{ p }</span>
 				</label>
 			}
-			<p class="campo-ayuda">Después vuelve a elegir los archivos y envía otra vez.</p>
+			<p class="campo-ayuda">{ textos.EntregaAElegirOtraVez.T(ctx) }</p>
 		</fieldset>
 	}
 }

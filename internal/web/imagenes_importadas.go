@@ -5,6 +5,7 @@ package web
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"strconv"
 
@@ -19,6 +20,9 @@ import (
 
 type importedPictures struct{ s *Server }
 
+// Lee y guarda los textos por tandas.
+var _ issueimport.BulkTexts = importedPictures{}
+
 // ImportedTexts implementa issueimport.PictureStore.
 func (i importedPictures) ImportedTexts(ctx context.Context, p conv.Project, number int) ([]issueimport.ImportedText, error) {
 	rows, err := i.s.q.ListImportedIssueTexts(ctx, store.ListImportedIssueTextsParams{ProjectID: p.ID, SubjectKey: strconv.Itoa(number)})
@@ -27,6 +31,45 @@ func (i importedPictures) ImportedTexts(ctx context.Context, p conv.Project, num
 		out[n] = issueimport.ImportedText{ID: r.ID, Body: r.Body}
 	}
 	return out, err
+}
+
+// ImportedTextsOf es ImportedTexts de varios issues a la vez.
+func (i importedPictures) ImportedTextsOf(ctx context.Context, p conv.Project, numbers []int) (map[int][]issueimport.ImportedText, error) {
+	keys := make([]string, len(numbers))
+	for k, n := range numbers {
+		keys[k] = strconv.Itoa(n)
+	}
+	rows, err := i.s.q.ListImportedTextsOfIssues(ctx, store.ListImportedTextsOfIssuesParams{ProjectID: p.ID, Keys: keys})
+	if err != nil {
+		return nil, err
+	}
+	out := map[int][]issueimport.ImportedText{}
+	for _, r := range rows {
+		n, err := strconv.Atoi(r.SubjectKey)
+		if err != nil {
+			return nil, err
+		}
+		out[n] = append(out[n], issueimport.ImportedText{ID: r.ID, Body: r.Body})
+	}
+	return out, nil
+}
+
+// SetImportedTexts es SetImportedText de varios a la vez; el que cambió mientras tanto se queda como está.
+func (i importedPictures) SetImportedTexts(ctx context.Context, changes []issueimport.TextChange) error {
+	type row struct {
+		ID   uuid.UUID `json:"id"`
+		Old  string    `json:"old_body"`
+		Body string    `json:"body"`
+	}
+	list := make([]row, len(changes))
+	for k, c := range changes {
+		list[k] = row{c.ID, c.Old, c.Body}
+	}
+	rows, err := json.Marshal(list)
+	if err != nil {
+		return err
+	}
+	return i.s.q.SetImportedTexts(ctx, rows)
 }
 
 // AddPicture implementa issueimport.PictureStore.
@@ -83,7 +126,7 @@ func (i importedPictures) charge(ctx context.Context, uploader uuid.UUID, size i
 func (i importedPictures) SetImportedText(ctx context.Context, comment uuid.UUID, old, body string) error {
 	n, err := i.s.q.SetImportedText(ctx, store.SetImportedTextParams{ID: comment, OldBody: old, Body: body})
 	if err == nil && n == 0 {
-		return errors.New("el texto cambió mientras se copiaban sus imágenes")
+		return errors.New("el texto cambió mientras se copiaban sus imágenes") // idioma: no
 	}
 	return err
 }

@@ -14,30 +14,32 @@ import (
 	"jighub/internal/audit"
 	"jighub/internal/authz"
 	"jighub/internal/db"
+	"jighub/internal/idioma"
 	"jighub/internal/miembros"
 	"jighub/internal/rls"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // orgDeletionBlockers traduce los motivos de orgBlocker a lo que impide borrar.
-var orgDeletionBlockers = map[string]string{
-	"instalacion": "Es la organización de esta instalación: no se borra.",
-	"personal":    "Es un espacio personal: se va al borrar la cuenta.",
-	"paquetes":    "Tiene paquetes publicados: bórralos antes.",
-	"moderacion":  "La administración la tiene cerrada: no se borra hasta que se levante.",
-	"importando":  "Hay una importación o una migración sin terminar. Espera a que acabe o cancélala.",
+var orgDeletionBlockers = map[string]idioma.Texto{
+	"instalacion": textos.OrgBBorrarOrgInstalacion,
+	"personal":    textos.OrgBBorrarOrgPersonal,
+	"paquetes":    textos.OrgBBorrarOrgPaquetes,
+	"moderacion":  textos.OrgBBorrarOrgModeracion,
+	"importando":  textos.OrgBBorrarOrgImportando,
 }
 
 func (s *Service) mayDeleteOrg(ctx context.Context, c Caller, org store.Organization) error {
 	if c.Actor.Token != nil || !c.Actor.IsHuman() {
-		return forbidden("Una organización la borra una persona con su sesión en la web, no un token ni un agente.")
+		return errFijo(KindForbidden, textos.OrgBErrBorraPersona)
 	}
 	return s.must(ctx, c, authz.OrgSettings, authz.OrgRes(org.ID), &org.ID, "org", org.Slug)
 }
 
 // orgLeftovers es todo lo que hoy impide borrar org.
-func (s *Service) orgLeftovers(ctx context.Context, tx pgx.Tx, q *store.Queries, org store.Organization) ([]string, error) {
-	var out []string
+func (s *Service) orgLeftovers(ctx context.Context, tx pgx.Tx, q *store.Queries, org store.Organization) ([]idioma.Texto, error) {
+	var out []idioma.Texto
 	why, err := s.orgBlocker(ctx, q, org, false)
 	if err != nil {
 		return nil, err
@@ -59,26 +61,26 @@ func (s *Service) orgLeftovers(ctx context.Context, tx pgx.Tx, q *store.Queries,
 		return nil, err
 	}
 	if projects > 0 {
-		out = append(out, "Todavía tiene proyectos: bórralos o traspásalos antes.")
+		out = append(out, textos.OrgBBorrarOrgProyectos)
 	}
 	paid, err := q.BajaPlanDePago(ctx, org.ID)
 	if err != nil {
 		return nil, err
 	}
 	if paid {
-		out = append(out, "Tiene un plan de pago activo: cancélalo antes.")
+		out = append(out, textos.OrgBBorrarOrgPago)
 	}
 	if invoices {
-		out = append(out, "Tiene facturas, que hay que conservar: escribe a quien administra la instalación.")
+		out = append(out, textos.OrgBBorrarOrgFacturas)
 	}
 	if agents {
-		out = append(out, "Tiene agentes propios activos: desactívalos antes.")
+		out = append(out, textos.OrgBBorrarOrgAgentes)
 	}
 	if sponsored {
-		out = append(out, "Tiene un perfil de patrocinio: ciérralo antes.")
+		out = append(out, textos.OrgBBorrarOrgPatrocinio)
 	}
 	if apps {
-		out = append(out, "Tiene aplicaciones registradas: bórralas antes.")
+		out = append(out, textos.OrgBBorrarOrgApps)
 	}
 	if moderated && why != "moderacion" {
 		out = append(out, orgDeletionBlockers["moderacion"])
@@ -112,8 +114,10 @@ func (s *Service) OrgDeletionPreview(ctx context.Context, c Caller, org store.Or
 	}
 	var out []string
 	err := s.orgTx(ctx, org.ID, func(in context.Context, tx pgx.Tx, q *store.Queries) error {
-		var err error
-		out, err = s.orgLeftovers(in, tx, q, org)
+		left, err := s.orgLeftovers(in, tx, q, org)
+		for _, t := range left {
+			out = append(out, t.T(ctx))
+		}
 		return err
 	})
 	return out, err
@@ -126,7 +130,7 @@ func (s *Service) DeleteOrg(ctx context.Context, c Caller, org store.Organizatio
 		return err
 	}
 	if strings.TrimSpace(typed) != org.Slug {
-		return invalid("Para borrarla, escribe su nombre corto exactamente: «%s».", org.Slug)
+		return errCon1(KindInvalid, textos.OrgBErrEscribeNombre, org.Slug)
 	}
 	err := s.orgTx(ctx, org.ID, func(in context.Context, tx pgx.Tx, q *store.Queries) error {
 		if err := LockAccess(in, q, []uuid.UUID{org.ID}, nil, c.Actor.ID); err != nil {
@@ -146,14 +150,20 @@ func (s *Service) DeleteOrg(ctx context.Context, c Caller, org store.Organizatio
 			return err
 		}
 		if cur.Slug != org.Slug {
-			return conflict("La organización cambió mientras lo confirmabas. Vuelve a abrir la página.")
+			return errFijo(KindConflict, textos.OrgBErrOrgCambio)
 		}
 		left, err := s.orgLeftovers(in, tx, q, cur)
 		if err != nil {
 			return err
 		}
 		if len(left) > 0 {
-			return conflict("%s", strings.Join(left, " "))
+			return errVisto(KindConflict, func(ctx context.Context) string {
+				why := make([]string, len(left))
+				for i, t := range left {
+					why[i] = t.T(ctx)
+				}
+				return strings.Join(why, " ")
+			})
 		}
 		// Sus agentes, ya desactivados, pasan a quien borra (tienen que tener responsable) sin ningún token vivo.
 		if _, err := tx.Exec(in, `UPDATE api_tokens SET revoked_at = now(), revoked_by = $2

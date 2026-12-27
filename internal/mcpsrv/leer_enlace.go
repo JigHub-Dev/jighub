@@ -151,9 +151,6 @@ func (s *session) readTarget(ctx context.Context, e enlaceweb.Enlace, raw textIn
 	case enlaceweb.Prueba:
 		out, err := s.testHistory(ctx, testHistoryInput{Project: p, Test: e.ID, textInput: raw})
 		return run("test_history", out, err)
-	case enlaceweb.Fragmento:
-		out, err := s.getSnippet(ctx, getSnippetIn{Snippet: e.ID, textInput: raw})
-		return run("get_snippet", out, err)
 	case enlaceweb.Version:
 		tag := e.ID
 		if tag == "ultima" {
@@ -181,8 +178,8 @@ func (s *session) readTarget(ctx context.Context, e enlaceweb.Enlace, raw textIn
 		out, err := s.incidents(ctx, incidentsInput{Project: p, ID: id, textInput: raw})
 		return run("incidents", out, err)
 	case enlaceweb.Pendientes:
-		out, err := s.reviewQueue(ctx, reviewQueueInput{textInput: raw})
-		return run("review_queue", out, err)
+		out, err := s.waitingForMe(ctx, waitingInput{textInput: raw})
+		return run("waiting_for_me", out, err)
 	case enlaceweb.Busqueda:
 		return s.readSearchLink(ctx, e, raw)
 	}

@@ -40,9 +40,8 @@ type watchProjectInput struct {
 }
 
 func registerFollowing(srv *mcp.Server, s *session) {
-	registerFollowList(srv, s)       // seguidores.go
-	registerFollowedActivity(srv, s) // actividad_propia.go
-	registerAccountWork(srv, s)      // trabajo_de_cuenta.go
+	registerFollowList(srv, s)  // seguidores.go
+	registerAccountWork(srv, s) // trabajo_de_cuenta.go
 	add(srv, "account_profile", "Perfil público", "Perfil público de una persona o agente: responsable, trabajo en el tronco, enlaces, organizaciones; con activity, su último año. De una organización, org_page.", true, s.accountProfile)
 	add(srv, "follow_account", "Seguir una cuenta", "Sigue (con unfollow, deja de seguir) a una persona, un agente o, con org, una organización. Pide user.community.", false, s.followAccount)
 	add(srv, "public_lists", "Listas y destacados de otros", "Las listas públicas y lo destacado de una persona o un agente, o con org las listas de una organización.", true, s.publicLists) // listas_ajenas.go

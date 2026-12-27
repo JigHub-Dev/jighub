@@ -5,7 +5,6 @@ package web
 
 import (
 	"errors"
-	"fmt"
 	"net/http"
 
 	"github.com/google/uuid"
@@ -13,6 +12,7 @@ import (
 	"jighub/internal/authz"
 	"jighub/internal/automations"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 )
 
@@ -36,10 +36,10 @@ func (s *Server) scheduledPage(w http.ResponseWriter, r *http.Request, ref vbase
 	}
 	if err != nil {
 		s.logErr(r, err)
-		s.fail(w, r, http.StatusInternalServerError, "No se pudo leer el trabajo programado", "Es un fallo nuestro; inténtalo de nuevo.")
+		s.fail(w, r, http.StatusInternalServerError, textos.EnjambreParteNoLeimosProgramado.T(ctx), textos.EnjambreParteFalloNuestro.T(ctx))
 		return
 	}
-	pg, err := s.issuePage0(ctx, ref, u, "Trabajo programado", vbase.Crumb{Label: "Trabajo programado"})
+	pg, err := s.issuePage0(ctx, ref, u, textos.EnjambreParteTrabajoProgramado.T(ctx), vbase.Crumb{Label: textos.EnjambreParteTrabajoProgramado.T(ctx)})
 	if err != nil {
 		s.jigdFail(w, r, err)
 		return
@@ -60,5 +60,5 @@ func (s *Server) scheduledLaunch(w http.ResponseWriter, r *http.Request, ref vba
 		return
 	}
 	n, err := s.automations.LaunchRecurring(automations.WithIP(r.Context(), c.IP), c.Actor, convProject(ref), id)
-	s.finish(w, r, ref.Base()+"/programado", automationErr(err), fmt.Sprintf("Creado el #%d.", n))
+	s.finish(w, r, ref.Base()+"/programado", automationErrIn(r.Context(), err), textos.EnjambreParteCreado.T(r.Context(), n))
 }

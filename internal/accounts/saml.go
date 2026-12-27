@@ -13,9 +13,11 @@ import (
 
 	"jighub/internal/audit"
 	"jighub/internal/authz"
+	"jighub/internal/idioma"
 	"jighub/internal/secretbox"
 	"jighub/internal/sso"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // SSO SAML 2.0 por organización: conexión, metadatos del proveedor, claves del SP y su rotación. Comparte con OIDC la fila de
@@ -73,7 +75,7 @@ func (s *Service) SAMLConfig(conn store.SsoConnection, ref string) (sso.SAMLConf
 		return sso.SAMLConfig{}, err
 	}
 	if conn.Protocol != "saml" {
-		return sso.SAMLConfig{}, errors.New("la conexión no es SAML")
+		return sso.SAMLConfig{}, idioma.NuevoError(textos.OrgFSamlNotSaml)
 	}
 	cfg := sso.SAMLConfig{IDPEntityID: conn.Issuer, SSOURL: conn.SamlSsoUrl, IDPCerts: conn.SamlIdpCerts, SPEntityID: sso.SPEntityID(d.BaseURL, ref),
 		ACSURL: sso.SPACS(d.BaseURL, ref), SignRequests: conn.SamlSignRequests, AttrEmail: conn.SamlAttrEmail, AttrName: conn.SamlAttrName,
@@ -81,7 +83,7 @@ func (s *Service) SAMLConfig(conn store.SsoConnection, ref string) (sso.SAMLConf
 	open := func(sealed []byte, cert string) (*sso.SPKey, error) {
 		der, err := secretbox.Open(d.MasterKey, samlAAD(conn.ID), sealed)
 		if err != nil {
-			return nil, errors.New("no pude abrir la clave del SP de la conexión: ¿cambió la clave maestra de la instalación? Prepara y activa un certificado nuevo en Seguridad")
+			return nil, idioma.NuevoError(textos.OrgFSamlKey)
 		}
 		k, err := sso.ParseSPKey(der, cert)
 		if err != nil {
@@ -105,7 +107,13 @@ func (s *Service) currentMetadata(md sso.IDPMetadata) error {
 	if md.ValidUntil.IsZero() || md.ValidUntil.After(s.now()) {
 		return nil
 	}
-	return invalid("Esos metadatos caducaron el %s (validUntil): pide a tu proveedor unos vigentes.", md.ValidUntil.UTC().Format("02/01/2006"))
+	return errVisto(KindInvalid, func(ctx context.Context) string {
+		day := md.ValidUntil.UTC().Format("02/01/2006")
+		if idioma.Actual(ctx) != idioma.ES {
+			day = idioma.Dia(ctx, md.ValidUntil.UTC())
+		}
+		return textos.OrgFSamlExpired.T(ctx, day)
+	})
 }
 
 // resolveIDP lee los datos del proveedor (red incluida). No toca la base: se llama antes de abrir la transacción.
@@ -142,13 +150,13 @@ func (s *Service) resolveIDP(ctx context.Context, d *SSODeps, in SAMLInput) (idp
 	}
 	switch {
 	case out.EntityID == "":
-		return out, invalid("Escribe el identificador del proveedor (entityID) o pega sus metadatos.")
+		return out, errFijo(KindInvalid, textos.OrgFSamlNeedEntity)
 	case len(out.EntityID) > 1024:
-		return out, invalid("El identificador del proveedor (entityID) es demasiado largo.")
+		return out, errFijo(KindInvalid, textos.OrgFSamlEntityLong)
 	case out.SSOURL == "":
-		return out, invalid("Escribe la dirección de inicio de sesión del proveedor o pega sus metadatos.")
+		return out, errFijo(KindInvalid, textos.OrgFSamlNeedURL)
 	case len(out.Certs) == 0:
-		return out, invalid("Pega al menos un certificado de firma del proveedor (o sus metadatos).")
+		return out, errFijo(KindInvalid, textos.OrgFSamlNeedCert)
 	}
 	if err := d.Client.CheckSSOURL(out.SSOURL); err != nil {
 		return out, invalid("%s", capitalize(err.Error())+".")
@@ -204,23 +212,23 @@ func (s *Service) SaveSAMLConnection(ctx context.Context, c Caller, org store.Or
 	}
 	in.Name = strings.TrimSpace(in.Name)
 	if in.Name == "" {
-		in.Name = "Inicio de sesión único"
+		in.Name = "Inicio de sesión único" // idioma: no, se guarda en la base
 	}
 	if len(in.Name) > 60 {
-		return store.SsoConnection{}, invalid("El nombre de la conexión admite hasta 60 caracteres.")
+		return store.SsoConnection{}, errFijo(KindInvalid, textos.OrgFSamlNameLong)
 	}
 	in.AttrEmail, in.AttrName = strings.TrimSpace(in.AttrEmail), strings.TrimSpace(in.AttrName)
 	if len(in.AttrEmail) > 256 || len(in.AttrName) > 256 {
-		return store.SsoConnection{}, invalid("El nombre de un atributo admite hasta 256 caracteres.")
+		return store.SsoConnection{}, errFijo(KindInvalid, textos.OrgFSamlAttrLong)
 	}
 	if !in.DefaultRole.Valid() || in.DefaultRole == authz.RoleOwner {
-		return store.SsoConnection{}, invalid("El rol del alta automática puede ser lector, contribuidor o mantenedor; un dueño lo nombra otro dueño.")
+		return store.SsoConnection{}, errFijo(KindInvalid, textos.OrgFSamlRole)
 	}
 	if in.SessionHours == 0 {
 		in.SessionHours = 168
 	}
 	if in.SessionHours < 1 || in.SessionHours > 720 {
-		return store.SsoConnection{}, invalid("Una sesión SSO reciente dura entre 1 y 720 horas.")
+		return store.SsoConnection{}, errFijo(KindInvalid, textos.OrgFSamlHours)
 	}
 	amr, err := ParseAMR(in.AcceptedAMR)
 	if err != nil {
@@ -245,7 +253,7 @@ func (s *Service) SaveSAMLConnection(ctx context.Context, c Caller, org store.Or
 				return invalid("%s", capitalize(err.Error())+".")
 			}
 			if !contains(verified, dom) {
-				return invalid("El dominio %s no está verificado: verifícalo antes de admitirlo.", dom)
+				return errCon1(KindInvalid, textos.OrgFSamlDomain, dom)
 			}
 			if !contains(domains, dom) {
 				domains = append(domains, dom)
@@ -287,13 +295,13 @@ func (s *Service) SaveSAMLConnection(ctx context.Context, c Caller, org store.Or
 			return err
 		}
 		if cur.Protocol != "saml" {
-			return invalid("Esta organización ya tiene una conexión OIDC: bórrala para crear una SAML.")
+			return errFijo(KindInvalid, textos.OrgFSamlHasOIDC)
 		}
 		if idp.EntityID != cur.Issuer {
-			return invalid("El proveedor (entityID) no se cambia en una conexión: bórrala y crea otra. Las personas ya vinculadas tendrán que vincularse de nuevo.")
+			return errFijo(KindInvalid, textos.OrgFSamlIssuerFixed)
 		}
 		if cur.State == "active" && len(domains) == 0 {
-			return invalid("Una conexión activa necesita al menos un dominio admitido.")
+			return errFijo(KindInvalid, textos.OrgFSamlNeedDomain)
 		}
 		tested := cur.TestedAt
 		changed := idp.SSOURL != cur.SamlSsoUrl || !slices.Equal(certs, cur.SamlIdpCerts) || in.AttrEmail != cur.SamlAttrEmail || in.AttrName != cur.SamlAttrName ||
@@ -320,7 +328,7 @@ func (s *Service) SaveSAMLConnection(ctx context.Context, c Caller, org store.Or
 				"huellas": fingerprints(idp.Certs), "firma_peticiones": in.SignRequests, "iniciada_por_el_proveedor": in.IdPInitiated}}.By(c.Actor))
 	})
 	if isUnique(err) {
-		return store.SsoConnection{}, conflict("Esta organización ya tiene una conexión SSO.")
+		return store.SsoConnection{}, errFijo(KindConflict, textos.OrgFSamlHasSSO)
 	}
 	return conn, err
 }
@@ -339,7 +347,7 @@ func fingerprints(cs []sso.IDPCert) []string {
 func (s *Service) samlConn(ctx context.Context, c Caller, org store.Organization, fn func(q *store.Queries, conn store.SsoConnection) error) error {
 	return s.ssoState(ctx, c, org, func(q *store.Queries, conn store.SsoConnection, _ store.Organization) error {
 		if conn.Protocol != "saml" {
-			return invalid("La conexión de esta organización no es SAML.")
+			return errFijo(KindInvalid, textos.OrgFSamlOrgNotSaml)
 		}
 		return fn(q, conn)
 	})
@@ -354,7 +362,7 @@ func (s *Service) PrepareSAMLKey(ctx context.Context, c Caller, org store.Organi
 	}
 	return s.samlConn(ctx, c, org, func(q *store.Queries, conn store.SsoConnection) error {
 		if conn.SamlSpNextCert != "" {
-			return invalid("Ya hay un certificado nuevo preparado: actívalo o descártalo antes de preparar otro.")
+			return errFijo(KindInvalid, textos.OrgFSamlCertPending)
 		}
 		k, err := sso.GenerateSPKey(org.SsoRef, time.Now())
 		if err != nil {
@@ -380,14 +388,14 @@ func (s *Service) PrepareSAMLKey(ctx context.Context, c Caller, org store.Organi
 func (s *Service) ActivateSAMLKey(ctx context.Context, c Caller, org store.Organization) error {
 	return s.samlConn(ctx, c, org, func(q *store.Queries, conn store.SsoConnection) error {
 		if conn.SamlSpNextCert == "" {
-			return invalid("No hay un certificado nuevo preparado.")
+			return errFijo(KindInvalid, textos.OrgFSamlNoCert)
 		}
 		n, err := q.PromoteSAMLNextKey(ctx, conn.ID)
 		if err != nil {
 			return err
 		}
 		if n == 0 {
-			return invalid("No hay un certificado nuevo preparado.")
+			return errFijo(KindInvalid, textos.OrgFSamlNoCert)
 		}
 		return audit.Write(ctx, q, audit.Event{OrgID: &org.ID, Action: audit.SSOSAMLKeyActivated, ResourceKind: "sso_connection", ResourceID: conn.ID.String(), IP: c.IP,
 			Detail: map[string]any{"huella_nueva": sso.Fingerprint(conn.SamlSpNextCert), "huella_anterior": sso.Fingerprint(conn.SamlSpCert)}}.By(c.Actor))

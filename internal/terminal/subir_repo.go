@@ -370,7 +370,11 @@ func (p *peticion) jigNeutro(args ...string) (json.RawMessage, error) {
 }
 
 // errorDeJig es un «no» de jig con su código y su motivo, para decirlo en claro.
-type errorDeJig struct{ msg, codigo, motivo, ruta string }
+type errorDeJig struct {
+	msg, codigo, motivo, ruta string
+	causa                     string          // de un «access»: la sesión no vale o no llega a eso
+	punta                     []rutaDeLaPunta // de un «tip_blocked»; nil si jig no la da
+}
 
 func (e *errorDeJig) Error() string { return e.msg }
 
@@ -397,10 +401,11 @@ func (p *peticion) jigEn(dir string, args ...string) (json.RawMessage, error) {
 		return r.Result, nil
 	}
 	var ensayo struct {
-		TipBlocked bool `json:"tip_blocked"`
+		TipBlocked bool            `json:"tip_blocked"`
+		Punta      []rutaDeLaPunta `json:"tip_review"`
 	}
 	if r.Error.Message == "" && json.Unmarshal(r.Result, &ensayo) == nil && ensayo.TipBlocked { // no trae mensaje: solo el informe
-		return nil, &errorDeJig{"la punta tiene algo que no puede salir (tip_blocked)", "tip_blocked", "tip_blocked", ""}
+		return nil, &errorDeJig{msg: "la punta tiene algo que no puede salir (tip_blocked)", codigo: jigPuntaTapada, motivo: jigPuntaTapada, punta: ensayo.Punta}
 	}
 	msg := r.Error.Message
 	var sale *exec.ExitError
@@ -416,9 +421,13 @@ func (p *peticion) jigEn(dir string, args ...string) (json.RawMessage, error) {
 	var detalles struct {
 		Reason string `json:"reason"`
 		Path   string `json:"path"`
+		Cause  string `json:"cause"`
 	}
 	_ = json.Unmarshal(r.Error.Details, &detalles) // sin detalles no hay motivo
-	return nil, &errorDeJig{linea(msg), r.Error.Code, detalles.Reason, detalles.Path}
+	if detalles.Reason == "" {
+		detalles.Reason = motivo313(msg)
+	}
+	return nil, &errorDeJig{msg: linea(msg), codigo: r.Error.Code, motivo: detalles.Reason, ruta: detalles.Path, causa: detalles.Cause}
 }
 
 // enlaceEnLaHistoria avisa de que un enlace que jig no admite está en una confirmación: borrarlo en otra nueva no basta.
@@ -541,18 +550,9 @@ func (p *peticion) destinoDe(r repoLocal, t topesSubida) (org, nombre string, re
 	return org, nombre, rec, nil
 }
 
-// sinAlcanceTodavia: con sesión de jig y ningún proyecto en el que tener rol (la cuenta recién hecha), jigd puede decir que al
-// token le falta all:read. No es que falte entrar.
-func sinAlcanceTodavia(err error) bool {
-	return err != nil && strings.Contains(err.Error(), "no tiene el alcance all:read")
-}
-
 // proyectoSonda es por el que se pregunta a jig si tiene sesión cuando aún no hay proyecto: la lista no se publica por el
 // proxy y leer la punta de uno sí. Que no exista, o que la sesión no llegue a él, ya dice que la sesión vale.
 const proyectoSonda = "jh-sesion"
-
-// reSinProyecto es lo que jig dice de un proyecto que no está (jigd) o al que la sesión no llega (el cliente de jig).
-var reSinProyecto = regexp.MustCompile(`no existe el proyecto |el proyecto \S+ no existe`)
 
 // jigAlcanza pregunta a jig por la punta de ese proyecto. false sin error: hay sesión y el proyecto no está a su alcance.
 func (p *peticion) jigAlcanza(remoto, proyecto string) (bool, error) {
@@ -560,7 +560,7 @@ func (p *peticion) jigAlcanza(remoto, proyecto string) (bool, error) {
 	switch {
 	case err == nil:
 		return true, nil
-	case sinAlcanceTodavia(err) || reSinProyecto.MatchString(err.Error()):
+	case sinProyecto(err):
 		return false, nil
 	}
 	return false, err

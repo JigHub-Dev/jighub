@@ -1,16 +1,17 @@
 package vcodigo
 
 import (
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 )
 
 templ licenciaResumen(vm *vbase.LicenciaResumenVM) {
-	<section class="caja lic-resumen" aria-label="Resumen de la licencia">
-		<p><strong>{ vm.Nombre }</strong> <span class="mut">Resumen orientativo, no es asesoría legal: manda el texto.</span></p>
+	<section class="caja lic-resumen" aria-label={ textos.CodigoVerResumenLicencia.T(ctx) }>
+		<p><strong>{ vm.Nombre }</strong> <span class="mut">{ textos.CodigoVerOrientativo.T(ctx) }</span></p>
 		<div class="lic-columnas">
-			@licenciaLista("Permite", vm.Resumen.Permite)
-			@licenciaLista("Pide", vm.Resumen.Pide)
-			@licenciaLista("No da", vm.Resumen.NoDa)
+			@licenciaLista(textos.CodigoVerPermite.T(ctx), vm.Resumen.Permite)
+			@licenciaLista(textos.CodigoVerPide.T(ctx), vm.Resumen.Pide)
+			@licenciaLista(textos.CodigoVerNoDa.T(ctx), vm.Resumen.NoDa)
 		</div>
 	</section>
 }
@@ -19,7 +20,7 @@ templ licenciaLista(titulo string, puntos []string) {
 	<div>
 		<h2>{ titulo }</h2>
 		if len(puntos) == 0 {
-			<p class="mut">Nada</p>
+			<p class="mut">{ textos.CodigoVerNada.T(ctx) }</p>
 		} else {
 			<ul>
 				for _, p := range puntos {

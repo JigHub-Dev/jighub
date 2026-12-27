@@ -11,6 +11,7 @@ import (
 	"jighub/internal/jigd"
 	"jighub/internal/store"
 	"jighub/internal/tapado"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 	"jighub/internal/web/vistas/vrevision"
 )
@@ -200,7 +201,7 @@ func waitTxt(d time.Duration) string {
 func (s *Server) approvalsHistory(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	ctx := r.Context()
 	base := ref.Base() + "/aprobaciones"
-	pg, err := s.projectPage(ctx, ref, u, "aprobaciones", "Historial de aprobaciones", vbase.Crumb{Label: "Aprobaciones", Href: base}, vbase.Crumb{Label: "Historial"})
+	pg, err := s.projectPage(ctx, ref, u, "aprobaciones", textos.RevisionAgentesAprobHistorialTitulo.T(ctx), vbase.Crumb{Label: textos.BarraAprobaciones.T(ctx), Href: base}, vbase.Crumb{Label: textos.RevisionAgentesAprobHistorial.T(ctx)})
 	if err != nil {
 		s.jigdFail(w, r, err)
 		return

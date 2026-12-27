@@ -108,3 +108,10 @@
   .perfil-acciones .menu-mas { position: static }
   .perfil-acciones .menu-mas-cuerpo { left: 0; right: auto; max-width: 100% }
 }
+
+/* Buscador de los destacados. */
+.destacados-filtros { display: flex; flex-wrap: wrap; align-items: flex-end; gap: var(--e3) var(--e5); margin: var(--e4) 0 var(--e5) }
+.destacados-filtros .campo-fila { flex-direction: column; align-items: flex-start; justify-content: flex-start; gap: var(--e1) }
+.destacados-filtros .campo-fila > span { font-size: var(--t-micro); color: var(--texto-3) }
+.destacados-filtros .campo-fila select { max-width: 18rem }
+.destacados-quitar { align-self: center; font-size: var(--t-pequeno); color: var(--accion-texto) }

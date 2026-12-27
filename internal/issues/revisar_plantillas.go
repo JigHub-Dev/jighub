@@ -1,9 +1,11 @@
 package issues
 
 import (
-	"fmt"
+	"context"
 	"sort"
 	"strings"
+
+	"jighub/internal/textos"
 )
 
 // CheckTemplates es lo que de `.jighub/ISSUE_TEMPLATE/` no se va a usar y por qué, con los mismos topes y el mismo orden que
@@ -12,14 +14,14 @@ import (
 func CheckTemplates(paths []string, read func(path string) ([]byte, bool)) []Warning {
 	base := func(p string) string { return p[strings.LastIndex(p, "/")+1:] }
 	var out []Warning
-	warn := func(path, problem string) { out = append(out, Warning{Source: path, Problems: []string{problem}}) }
+	warn := func(path string, problem textos.IssuesEFrase) { out = append(out, warning(path, problem)) }
 	var used []string
 	for _, p := range paths {
 		switch {
 		case isTemplateFile(base(p)):
 			used = append(used, p)
 		case !strings.HasPrefix(base(p), "."):
-			warn(p, "solo se leen archivos .md, .yml y .yaml: cámbiale la extensión o sácalo de la carpeta")
+			warn(p, textos.IssuesEExtension.T)
 		}
 	}
 	sort.Slice(used, func(i, j int) bool {
@@ -31,14 +33,16 @@ func CheckTemplates(paths []string, read func(path string) ([]byte, bool)) []War
 	build := newCatalogBuilder()
 	total := 0
 	for i, p := range used {
-		left := fmt.Sprintf("se leen como mucho %d archivos y %d KiB, por nombre: desde este no se ofrece ninguno", maxTemplateFiles, maxTemplateBytes>>10)
+		left := textos.IssuesEFrase(func(ctx context.Context) string {
+			return textos.IssuesETopeDesde.T(ctx, maxTemplateFiles, maxTemplateBytes>>10)
+		})
 		if i == maxTemplateFiles {
 			warn(p, left)
 			break
 		}
 		b, ok := read(p)
 		if !ok {
-			warn(p, fmt.Sprintf("no se pudo leer: tiene que ser texto de %d KiB como mucho", maxTemplateFile>>10))
+			warn(p, func(ctx context.Context) string { return textos.IssuesENoSeLeyo.T(ctx, maxTemplateFile>>10) })
 			continue
 		}
 		if total += len(b); total > maxTemplateBytes {

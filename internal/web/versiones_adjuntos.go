@@ -3,14 +3,12 @@ package web
 import (
 	"context"
 	"errors"
-	"fmt"
 	"io"
 	"mime"
 	"mime/multipart"
 	"net/http"
 	"os"
 	"path"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -22,11 +20,13 @@ import (
 	"jighub/internal/authz"
 	"jighub/internal/config"
 	"jighub/internal/espacio"
+	"jighub/internal/idioma"
 	"jighub/internal/nombres"
 	"jighub/internal/obs"
 	"jighub/internal/quota"
 	"jighub/internal/releases"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/tope"
 	"jighub/internal/web/vistas/vbase"
 )
@@ -69,7 +69,7 @@ const (
 	multipartBuffer  = 4 << 10 // lo que multipart lee por delante con cada archivo
 )
 
-var errFormExtra = errors.New("el formulario trae demasiado además de los archivos")
+var errFormExtra = errors.New("el formulario trae demasiado además de los archivos") // idioma: no, interno
 
 // extraBudget cuenta lo que se lee fuera del contenido de un archivo y corta al pasar de left.
 type extraBudget struct {
@@ -104,7 +104,7 @@ func (s *Server) relAttach(w http.ResponseWriter, r *http.Request, ref vbase.Pro
 	body, _ := ctx.Value(uploadBodyKey{}).(io.Reader)
 	mt, params, perr := mime.ParseMediaType(r.Header.Get("Content-Type"))
 	if body == nil || perr != nil || mt != "multipart/form-data" || params["boundary"] == "" {
-		s.relRender(w, r, ref, &u, "El formulario debe enviar un archivo.", http.StatusBadRequest)
+		s.relRender(w, r, ref, &u, textos.EntregaDAttachSendFile.T(r.Context()), http.StatusBadRequest)
 		return
 	}
 	body = paced(w, body) // como las demás subidas: ritmo mínimo y plazo que se renueva
@@ -117,8 +117,7 @@ func (s *Server) relAttach(w http.ResponseWriter, r *http.Request, ref vbase.Pro
 	if !ok {
 		_, _ = io.Copy(io.Discard, body)
 		r = r.WithContext(context.WithoutCancel(ctx))
-		busy := fmt.Sprintf("Hay otras subidas de adjuntos en marcha: a la vez se admiten %d por cuenta, %d por dirección u organización y %d en toda la instalación. "+
-			"Espera a que termine alguna y vuelve a intentarlo.", maxAttachUploads, maxAttachShared, maxAttachAll)
+		busy := textos.EntregaDAttachBusy.T(r.Context(), maxAttachUploads, maxAttachShared, maxAttachAll)
 		rateReply(w, r, attachRetry, busy)
 		s.relRender(w, r, ref, &u, busy, http.StatusTooManyRequests)
 		return
@@ -169,7 +168,7 @@ func (s *Server) relAttach(w http.ResponseWriter, r *http.Request, ref vbase.Pro
 	ctx = context.WithoutCancel(ctx)
 	r = r.WithContext(ctx)
 	if failure == nil && saved == 0 {
-		s.relRender(w, r, ref, &u, "Elige al menos un archivo para subir.", http.StatusUnprocessableEntity)
+		s.relRender(w, r, ref, &u, textos.EntregaDAttachPick.T(r.Context()), http.StatusUnprocessableEntity)
 		return
 	}
 	if failure != nil {
@@ -181,40 +180,40 @@ func (s *Server) relAttach(w http.ResponseWriter, r *http.Request, ref vbase.Pro
 		switch {
 		case errors.As(failure, &refused):
 			// Sin la página de la versión: quien perdió el permiso puede haber perdido también la vista.
-			msg = attachNamed(current, refused.msg)
+			msg = attachNamed(r.Context(), current, refused.msg)
 			if saved > 0 {
-				msg += " Los " + strconv.Itoa(saved) + " anteriores sí quedaron guardados."
+				msg += textos.EntregaDAttachEarlierSaved.T(r.Context(), saved)
 			}
-			s.fail(w, r, refused.status, "No se guardó el adjunto", msg)
+			s.fail(w, r, refused.status, textos.EntregaDAttachNotSaved.T(r.Context()), msg)
 			return
 		case releases.IsForbidden(failure):
 			status = http.StatusForbidden
 		case releases.IsUserError(failure):
 		case errors.Is(failure, errFormExtra):
-			status, msg = http.StatusRequestEntityTooLarge, "El formulario trae demasiadas cosas además de los archivos. Envía solo los archivos."
+			status, msg = http.StatusRequestEntityTooLarge, textos.EntregaDAttachTooMuch.T(r.Context())
 		case errors.Is(failure, authz.ErrDiskFull):
 			status = http.StatusServiceUnavailable
 		case errors.Is(failure, espacio.ErrUnmeasured):
 			s.logErr(r, failure)
-			status, msg = http.StatusServiceUnavailable, "No se pudo comprobar el espacio porque jig no responde. Inténtalo de nuevo en un momento."
+			status, msg = http.StatusServiceUnavailable, textos.EntregaDAttachNoJig.T(r.Context())
 		case attachTooSlow(failure):
-			status, msg = http.StatusRequestTimeout, "La subida llegaba demasiado despacio y se cortó. Prueba con una conexión mejor o sube los archivos de uno en uno."
+			status, msg = http.StatusRequestTimeout, textos.EntregaDAttachSlow.T(r.Context())
 		case errors.As(failure, &full):
 			status = http.StatusPaymentRequired
 			accounts.QuotaRejected(ctx, s.q, accounts.AsQuotaError(full), audit.Event{ResourceKind: "project", ResourceID: ref.Org.Slug + "/" + ref.Project.Slug, IP: clientIP(r)}.By(authz.ActorOf(u)))
-			if why := s.space.Explain(ctx, ref.Org.ID, u.ID, int64(full.Add)<<20); why != "" {
+			if why := s.space.ExplainIn(ctx, ref.Org.ID, u.ID, int64(full.Add)<<20); why != "" {
 				msg = why
 			}
 		case errors.As(failure, &tooBig):
 			obs.CountBodyTooLarge()
-			status, msg = http.StatusRequestEntityTooLarge, "La subida pasa el tope de "+vbase.HumanSize(tooBig.Limit)+". Sube menos archivos cada vez."
+			status, msg = http.StatusRequestEntityTooLarge, textos.EntregaDAttachOverLimit.T(r.Context(), idioma.Tamano(r.Context(), tooBig.Limit))
 		default:
 			s.logErr(r, failure)
-			status, msg = http.StatusInternalServerError, "La subida se cortó antes de terminar. Inténtalo de nuevo."
+			status, msg = http.StatusInternalServerError, textos.EntregaDAttachCut.T(r.Context())
 		}
-		msg = attachNamed(current, msg)
+		msg = attachNamed(r.Context(), current, msg)
 		if saved > 0 {
-			msg += " Los " + strconv.Itoa(saved) + " anteriores sí quedaron guardados."
+			msg += textos.EntregaDAttachEarlierSaved.T(r.Context(), saved)
 		}
 		s.relRender(w, r, ref, &u, msg, status)
 		return
@@ -226,7 +225,7 @@ func (s *Server) relAttach(w http.ResponseWriter, r *http.Request, ref vbase.Pro
 // attachTooSlow dice si lo que falló fue el envío. Un jig que no contesta a tiempo también es un plazo vencido, y no es eso.
 // attachNamed dice qué archivo se quedó sin guardar, si el motivo no lo nombra ya. También cuando lo rechazado es el nombre:
 // entonces sin carpetas ni caracteres que no se ven, y acortado.
-func attachNamed(name, msg string) string {
+func attachNamed(ctx context.Context, name, msg string) string {
 	clean, err := releases.CleanAttachmentName(name)
 	if err != nil {
 		clean = path.Base(strings.ReplaceAll(strings.ToValidUTF8(name, ""), `\`, "/"))
@@ -243,7 +242,7 @@ func attachNamed(name, msg string) string {
 	if clean == "" || clean == "." || clean == "/" || clean == ".." || strings.Contains(msg, "«"+clean+"»") {
 		return msg
 	}
-	return "No se guardó «" + clean + "». " + msg
+	return textos.EntregaDAttachNamedNotSaved.T(ctx, clean, msg)
 }
 
 func attachTooSlow(err error) bool {
@@ -264,18 +263,18 @@ func (s *Server) attachRecheck(r *http.Request, ref vbase.ProjectRef) error {
 	ctx := r.Context()
 	u, ok := s.currentUser(r)
 	if !ok {
-		return &attachRefused{http.StatusUnauthorized, "Tu sesión se cerró mientras subías. Entra de nuevo y vuelve a subirlo."}
+		return &attachRefused{http.StatusUnauthorized, textos.EntregaDAttachSessionClosed.T(r.Context())}
 	}
 	p, err := s.q.GetProjectByID(ctx, ref.Project.ID)
 	switch {
 	case err != nil || !s.canView(ctx, p, &u):
-		return &attachRefused{http.StatusNotFound, "El proyecto ya no está a tu alcance."}
+		return &attachRefused{http.StatusNotFound, textos.EntregaDAttachNoProject.T(r.Context())}
 	case p.ArchivedAt.Valid:
-		return &attachRefused{http.StatusForbidden, "El proyecto se archivó mientras subías y es de solo lectura."}
+		return &attachRefused{http.StatusForbidden, textos.EntregaDAttachArchived.T(r.Context())}
 	}
 	ref.Project = p
 	if !s.can(ctx, &u, authz.ProjectLand, ref) {
-		return &attachRefused{http.StatusForbidden, "Ya no tienes permiso para guardar adjuntos aquí."}
+		return &attachRefused{http.StatusForbidden, textos.EntregaDAttachNoPermission.T(r.Context())}
 	}
 	return nil
 }
@@ -314,7 +313,7 @@ func (s *Server) relAttachDelete(w http.ResponseWriter, r *http.Request, ref vba
 			return
 		}
 		s.logErr(r, err)
-		s.relRender(w, r, ref, &u, ownFault(ctx, "No se pudo borrar el adjunto. Es un fallo nuestro; inténtalo otra vez.", err), http.StatusInternalServerError)
+		s.relRender(w, r, ref, &u, ownFault(ctx, textos.EntregaDAttachDeleteFailed.T(ctx), err), http.StatusInternalServerError)
 		return
 	}
 	s.setFlash(w, "adjunto-borrado")
@@ -338,11 +337,11 @@ func (s *Server) attachmentDownload(w http.ResponseWriter, r *http.Request, p st
 			s.notFound(w, r)
 			return
 		}
-		status, why := http.StatusServiceUnavailable, "Vuelve a intentarlo en un momento."
+		status, why := http.StatusServiceUnavailable, textos.EntregaDAttachRetry.T(r.Context())
 		if releases.IsUserError(err) {
 			status, why = http.StatusConflict, err.Error()
 		}
-		s.fail(w, r, status, "Ese adjunto no está disponible", why)
+		s.fail(w, r, status, textos.EntregaDAttachUnavailable.T(r.Context()), why)
 		return
 	}
 	defer f.Close()
@@ -385,7 +384,7 @@ type attachSlots struct {
 
 // take aparta un sitio; free lo devuelve y da igual llamarlo dos veces. org vacío: sin tope por organización.
 func (s *attachSlots) take(user, org uuid.UUID, ip string) (free func(), ok bool) {
-	account, origin, owner := "cuenta "+user.String(), "dirección "+tope.OriginKey(ip), "organización "+org.String()
+	account, origin, owner := "cuenta "+user.String(), "dirección "+tope.OriginKey(ip), "organización "+org.String() // idioma: no, interno
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	keys := []string{account, origin}

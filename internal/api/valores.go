@@ -9,7 +9,6 @@ import (
 	"slices"
 	"strings"
 
-	"jighub/internal/boards"
 	"jighub/internal/campoerr"
 	"jighub/internal/oauthsrv"
 )
@@ -39,19 +38,6 @@ func knownChoice(w http.ResponseWriter, status int, code, field, value string, a
 // namedKeys son las claves de m que se pueden escribir, en orden.
 func namedKeys(m map[string]string) []string {
 	return slices.DeleteFunc(slices.Sorted(maps.Keys(m)), func(k string) bool { return k == "" })
-}
-
-// boardChartKeys son los valores de `by` en las gráficas: las dimensiones fijas y los campos por nombre.
-func boardChartKeys(d *boards.Data) []string {
-	var keys []string
-	for _, dim := range d.Dimensions() {
-		if f, ok := fieldFrom(d, dim.Key); ok {
-			keys = append(keys, f.Name)
-		} else {
-			keys = append(keys, dim.Key)
-		}
-	}
-	return keys
 }
 
 // appCategoryKeys son las categorías del directorio de aplicaciones.

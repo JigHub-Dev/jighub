@@ -1,6 +1,7 @@
 package notify_test
 
 import (
+	"context"
 	"strings"
 	"testing"
 
@@ -15,7 +16,7 @@ func TestTextoDelResumenDelDia(t *testing.T) {
 		lines[i] = notify.DayLine{Agent: "a" + string(rune('a'+i)), Changes: 1, Projects: []string{"equipo/jig"}}
 	}
 	lines[0].Reverted = 1
-	title, body := notify.DayText(notify.DayCounts{Changes: 10, Reverted: 1, Questions: 2}, lines)
+	title, body := notify.DayText(context.Background(), notify.DayCounts{Changes: 10, Reverted: 1, Questions: 2}, lines)
 	if title != "Hoy: 10 cambios de tus agentes, 1 revertido, 2 preguntas sin responder" {
 		t.Errorf("título: %q", title)
 	}
@@ -25,7 +26,7 @@ func TestTextoDelResumenDelDia(t *testing.T) {
 }
 
 func TestElResumenDelDiaNombraLoQueSiguioSinRespuesta(t *testing.T) {
-	title, body := notify.DayText(notify.DayCounts{Proceeded: 1, Unanswered: []string{"equipo/jig · robot: ¿cuál? · siguió con: SQLite"}}, nil)
+	title, body := notify.DayText(context.Background(), notify.DayCounts{Proceeded: 1, Unanswered: []string{"equipo/jig · robot: ¿cuál? · siguió con: SQLite"}}, nil)
 	if title != "Hoy: 1 pregunta que siguió sin respuesta" {
 		t.Errorf("título: %q", title)
 	}
@@ -44,7 +45,7 @@ func TestElResumenDelDiaSaleAlMomentoYSoloASuPersona(t *testing.T) {
 
 // Lo que espera respuesta de quien mantiene sale en una sola línea del semanal.
 func TestElSemanalDiceLoQueEsperaRespuesta(t *testing.T) {
-	_, body := notify.DayText(notify.DayCounts{Week: true, Awaiting: []string{"equipo/jig 2", "equipo/app 1"}}, nil)
+	_, body := notify.DayText(context.Background(), notify.DayCounts{Week: true, Awaiting: []string{"equipo/jig 2", "equipo/app 1"}}, nil)
 	if !strings.Contains(body, "Esperan tu respuesta desde hace más de una semana: equipo/jig 2, equipo/app 1.") {
 		t.Fatalf("cuerpo: %q", body)
 	}

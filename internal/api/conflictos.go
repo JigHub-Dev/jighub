@@ -12,10 +12,8 @@ import (
 
 	"jighub/internal/analysis"
 	"jighub/internal/approvals"
-	"jighub/internal/boards"
 	"jighub/internal/community"
 	"jighub/internal/conv"
-	"jighub/internal/fragmentos"
 	"jighub/internal/issues"
 	"jighub/internal/labels"
 	"jighub/internal/papelera"
@@ -31,12 +29,8 @@ var conflictSteps = []struct {
 }{
 	{analysis.ErrState, "No hace falta cambiarlo: si esperabas otra cosa, vuelve a leerlo."},
 	{approvals.ErrDecided, "Vuelve a pedir las aprobaciones para ver cómo quedó: no se decide dos veces."},
-	{boards.ErrAlready, "No hace falta añadirlo otra vez: léelo en los ítems del tablero."},
-	{boards.ErrFieldTaken, "Usa otro nombre o cambia el campo que ya está."},
-	{boards.ErrOptionTaken, "Usa otro nombre o cambia la opción que ya está."},
 	{community.ErrReleaseDiscussed, "Léela desde la versión, que la enlaza."},
 	{conv.ErrHeldDecided, "Por la API, vuelve a pedir la cola."},
-	{fragmentos.ErrStale, "Por la API, léelo otra vez y repite sobre lo de ahora."},
 	{issues.ErrBlockCycle, "Quita antes la dependencia contraria."},
 	{issues.ErrConverted, "Sigue en la discusión: el issue enlaza a ella."},
 	{issues.ErrCrossArchived, "Desarchiva ese proyecto o relaciona otro."},

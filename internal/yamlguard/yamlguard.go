@@ -2,18 +2,19 @@
 package yamlguard
 
 import (
-	"errors"
 	"fmt"
 
 	"gopkg.in/yaml.v3"
 
 	"jighub/internal/ajeno"
+	"jighub/internal/idioma"
+	"jighub/internal/textos"
 )
 
 // maxRepeated son las claves repetidas que se cuentan antes de dejarlo.
 const maxRepeated = 10
 
-var errTooManyKeys = errors.New("yaml: un diccionario tiene demasiadas claves")
+var errTooManyKeys = idioma.NuevoError(textos.ProyectoBaseBYamlClaves)
 
 // Parse devuelve el árbol del primer documento de data, si ningún diccionario trae claves repetidas ni más de maxKeys.
 // Al decodificar, yaml.v3 compara cada clave con todas las demás y apunta un error por cada pareja repetida: 64 KiB de

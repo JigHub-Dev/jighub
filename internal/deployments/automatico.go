@@ -22,14 +22,14 @@ const (
 )
 
 var autoNotes = map[string]string{
-	AutoVerified: "Pedido solo: @%d ya está verificado.",
-	AutoRelease:  "Pedido solo: @%d es una versión publicada.",
-	AutoPrevious: "Pedido solo: @%d acabó bien en el entorno anterior.",
+	AutoVerified: "Pedido solo: @%d ya está verificado.",                // idioma: no (nota guardada y registro)
+	AutoRelease:  "Pedido solo: @%d es una versión publicada.",          // idioma: no (nota guardada y registro)
+	AutoPrevious: "Pedido solo: @%d acabó bien en el entorno anterior.", // idioma: no (nota guardada y registro)
 }
 
 // AutoRequests pide lo que toque en los entornos que piden solos.
 func (s *Service) AutoRequests(ctx context.Context) error {
-	all := rls.Maintenance(ctx, "pedir solos los despliegues de los entornos que lo tienen puesto, de cualquier organización")
+	all := rls.Maintenance(ctx, "pedir solos los despliegues de los entornos que lo tienen puesto, de cualquier organización") // idioma: no (nota guardada y registro)
 	rows, err := s.q.ListAutoEnvironments(all)
 	if err != nil {
 		return err

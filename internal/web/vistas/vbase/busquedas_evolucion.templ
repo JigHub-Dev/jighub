@@ -4,6 +4,7 @@ import (
 	"strconv"
 	"strings"
 
+	"jighub/internal/textos"
 	"jighub/internal/web/ui"
 )
 
@@ -12,24 +13,24 @@ templ SavedSearchEvolutionView(vm EvolutionVM) {
 		<div class="pagina">
 			<header class="pagina-cab">
 				<div>
-					<h1>Evolución de <span class="mono">{ vm.Title }</span></h1>
+					<h1>{ textos.CodigoBuscaEvolutionOf.T(ctx) } <span class="mono">{ vm.Title }</span></h1>
 					<p>{ vm.Summary }</p>
 				</div>
-				<a class="btn btn-pequeno" href={ templ.SafeURL("/ajustes/busquedas/" + vm.ID + "/evolucion.csv") } download>Descargar CSV</a>
+				<a class="btn btn-pequeno" href={ templ.SafeURL("/ajustes/busquedas/" + vm.ID + "/evolucion.csv") } download>{ textos.CodigoBuscaDownloadCSV.T(ctx) }</a>
 			</header>
 			<form method="post" action={ templ.SafeURL("/ajustes/busquedas/" + vm.ID + "/meta") }>
-				<label for="meta">Meta (líneas; vacío para no tener)</label>
+				<label for="meta">{ textos.CodigoBuscaGoalLabel.T(ctx) }</label>
 				<input id="meta" name="meta" type="number" min="0" max="1000000" value={ vm.Goal }/>
-				<button class="btn btn-pequeno" type="submit">Guardar meta</button>
-				<p class="mut">Con meta, por ejemplo 0, te avisamos cuando las coincidencias de un proyecto suben.</p>
+				<button class="btn btn-pequeno" type="submit">{ textos.CodigoBuscaSaveGoal.T(ctx) }</button>
+				<p class="mut">{ textos.CodigoBuscaGoalHelp.T(ctx) }</p>
 			</form>
 			if vm.Sampling > 0 {
-				<p class="mut">Contando cambios anteriores: faltan { strconv.Itoa(vm.Sampling) }. Recarga en unos minutos.</p>
+				<p class="mut">{ textos.CodigoBuscaCounting.T(ctx, vm.Sampling) }</p>
 			} else if vm.Sampleable {
 				<form method="post" action={ templ.SafeURL("/ajustes/busquedas/" + vm.ID + "/muestra") }>
-					<label for="desde">Contar cambios anteriores desde el número (vacío: los últimos 200)</label>
+					<label for="desde">{ textos.CodigoBuscaCountFrom.T(ctx) }</label>
 					<input id="desde" name="desde" inputmode="numeric"/>
-					<button class="btn btn-pequeno" type="submit">Contar</button>
+					<button class="btn btn-pequeno" type="submit">{ textos.CodigoBuscaCount.T(ctx) }</button>
 				</form>
 			}
 			for _, x := range vm.Series {
@@ -38,13 +39,13 @@ templ SavedSearchEvolutionView(vm EvolutionVM) {
 					<p>{ x.Now }</p>
 					@templ.Raw(x.SVG)
 					<table>
-						<caption class="mut">Cambios en los que la cifra se anotó, del más nuevo al más viejo.</caption>
+						<caption class="mut">{ textos.CodigoBuscaCountCaption.T(ctx) }</caption>
 						<thead>
 							<tr>
-								<th scope="col">Cambio</th>
-								<th scope="col">Anotado</th>
-								<th scope="col">Líneas</th>
-								<th scope="col">Archivos</th>
+								<th scope="col">{ textos.ComunCambio.T(ctx) }</th>
+								<th scope="col">{ textos.CodigoBuscaRecorded.T(ctx) }</th>
+								<th scope="col">{ textos.CodigoBuscaLinesHead.T(ctx) }</th>
+								<th scope="col">{ textos.ComunArchivos.T(ctx) }</th>
 							</tr>
 						</thead>
 						<tbody>
@@ -64,15 +65,15 @@ templ SavedSearchEvolutionView(vm EvolutionVM) {
 						</tbody>
 					</table>
 					if x.Older > 0 {
-						<p class="mut">Hay { strconv.Itoa(x.Older) } anteriores en el CSV.</p>
+						<p class="mut">{ textos.CodigoBuscaOlderInCSV.T(ctx, x.Older) }</p>
 					}
 				</section>
 			}
 			if vm.More > 0 {
-				<p class="mut">Hay { strconv.Itoa(vm.More) } proyectos más con coincidencias: van en el CSV.</p>
+				<p class="mut">{ textos.CodigoBuscaMoreInCSV.T(ctx, vm.More) }</p>
 			}
 			if len(vm.Zero) > 0 {
-				<p class="mut">Sin coincidencias: { strings.Join(vm.Zero, ", ") }.</p>
+				<p class="mut">{ textos.CodigoBuscaNoMatchesIn.T(ctx, strings.Join(vm.Zero, ", ")) }</p>
 			}
 		</div>
 	}

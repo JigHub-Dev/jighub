@@ -11,7 +11,6 @@ package sso
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -24,8 +23,10 @@ import (
 	"github.com/coreos/go-oidc/v3/oidc"
 	"golang.org/x/oauth2"
 
+	"jighub/internal/idioma"
 	"jighub/internal/netguard"
 	"jighub/internal/social"
+	"jighub/internal/textos"
 )
 
 // Config es lo que hace falta para hablar con el proveedor de una conexión.
@@ -124,25 +125,25 @@ func (c *Client) ctx(ctx context.Context) context.Context {
 // CheckIssuer valida la dirección del proveedor antes de guardarla o de llamarla.
 func (c *Client) CheckIssuer(raw string) error {
 	if len(raw) > 2048 {
-		return errors.New("la dirección del proveedor es demasiado larga")
+		return idioma.NuevoError(textos.EnjambreParteOidcLarga)
 	}
 	u, err := url.Parse(raw)
 	if err != nil || u.Host == "" || u.User != nil {
-		return errors.New("la dirección del proveedor no es válida")
+		return idioma.NuevoError(textos.EnjambreParteOidcNoValida)
 	}
 	if u.RawQuery != "" || u.Fragment != "" {
-		return errors.New("la dirección del proveedor (issuer) no lleva parámetros ni fragmento")
+		return idioma.NuevoError(textos.EnjambreParteOidcSinParametros)
 	}
 	if u.Scheme != "https" && !(c.allowPrivate && u.Scheme == "http") {
-		return errors.New("la dirección del proveedor debe empezar por https://")
+		return idioma.NuevoError(textos.EnjambreParteOidcHttps)
 	}
 	if !c.allowPrivate {
 		h := strings.ToLower(u.Hostname())
 		if ip := net.ParseIP(h); ip != nil && netguard.Internal(ip) {
-			return errors.New("esa dirección es de una red privada; esta instalación solo admite proveedores públicos")
+			return idioma.NuevoError(textos.EnjambreParteOidcPrivada)
 		}
 		if netguard.LocalName(h) {
-			return errors.New("esa dirección es local; esta instalación solo admite proveedores públicos")
+			return idioma.NuevoError(textos.EnjambreParteOidcLocal)
 		}
 	}
 	return nil
@@ -163,7 +164,7 @@ func (c *Client) provider(ctx context.Context, issuer string, fresh bool) (*oidc
 	c.mu.Unlock()
 	op, err := oidc.NewProvider(c.ctx(ctx), issuer)
 	if err != nil {
-		return nil, fmt.Errorf("no pude descubrir la configuración del proveedor en %s: %w", issuer, err)
+		return nil, fmt.Errorf("%s: %w", textos.EnjambreParteOidcNoDescubri.T(ctx, issuer), err)
 	}
 	c.mu.Lock()
 	if len(c.cache) > 256 {
@@ -201,7 +202,7 @@ func (c *Client) Probe(ctx context.Context, issuer string) (Discovery, error) {
 		}
 	}
 	if ep.AuthURL == "" || ep.TokenURL == "" || d.JWKSURL == "" {
-		return d, errors.New("el proveedor no publica sus direcciones de autorización, de token o de claves")
+		return d, idioma.NuevoError(textos.EnjambreParteOidcSinDirecciones)
 	}
 	return d, nil
 }
@@ -225,8 +226,8 @@ func (c *Client) AuthURL(ctx context.Context, cfg Config, redirect string, st so
 
 // Errores que la persona puede leer.
 var (
-	ErrNoIDToken = errors.New("el proveedor no devolvió el id_token")
-	ErrNonce     = errors.New("el id_token no corresponde a esta petición (nonce)")
+	ErrNoIDToken = idioma.NuevoError(textos.EnjambreParteOidcSinIDToken)
+	ErrNonce     = idioma.NuevoError(textos.EnjambreParteOidcNonce)
 )
 
 // Exchange cambia el código por tokens y verifica el id_token: firma con las claves del proveedor, emisor (iss), audiencia
@@ -239,7 +240,7 @@ func (c *Client) Exchange(ctx context.Context, cfg Config, redirect, code string
 	ctx = c.ctx(ctx)
 	tok, err := c.conf(op, cfg, redirect).Exchange(ctx, code, oauth2.VerifierOption(st.Verifier))
 	if err != nil {
-		return Claims{}, fmt.Errorf("el proveedor no aceptó el código: %w", err)
+		return Claims{}, fmt.Errorf("el proveedor no aceptó el código: %w", err) // idioma: no (va al registro)
 	}
 	raw, _ := tok.Extra("id_token").(string)
 	if raw == "" {
@@ -251,7 +252,7 @@ func (c *Client) Exchange(ctx context.Context, cfg Config, redirect, code string
 func (c *Client) verify(ctx context.Context, op *oidc.Provider, cfg Config, raw, nonce string) (Claims, error) {
 	idt, err := op.Verifier(&oidc.Config{ClientID: cfg.ClientID, SupportedSigningAlgs: signingAlgs}).Verify(ctx, raw)
 	if err != nil {
-		return Claims{}, fmt.Errorf("el id_token no es válido: %w", err)
+		return Claims{}, fmt.Errorf("el id_token no es válido: %w", err) // idioma: no (va al registro)
 	}
 	if nonce == "" || idt.Nonce != nonce {
 		return Claims{}, ErrNonce
@@ -267,14 +268,14 @@ func (c *Client) verify(ctx context.Context, op *oidc.Provider, cfg Config, raw,
 		AuthTime          int64           `json:"auth_time"`
 	}
 	if err := idt.Claims(&cl); err != nil {
-		return Claims{}, fmt.Errorf("no pude leer los datos del id_token: %w", err)
+		return Claims{}, fmt.Errorf("no pude leer los datos del id_token: %w", err) // idioma: no (va al registro)
 	}
 	var all map[string]json.RawMessage
 	if err := idt.Claims(&all); err != nil {
-		return Claims{}, fmt.Errorf("no pude leer los datos del id_token: %w", err)
+		return Claims{}, fmt.Errorf("no pude leer los datos del id_token: %w", err) // idioma: no (va al registro)
 	}
 	if len(idt.Audience) > 1 && cl.AZP != cfg.ClientID { // OIDC Core 3.1.3.7: con varias audiencias, azp es el cliente
-		return Claims{}, errors.New("el id_token tiene varias audiencias y no es para esta aplicación (azp)")
+		return Claims{}, idioma.NuevoError(textos.EnjambreParteOidcAzp)
 	}
 	out := Claims{Issuer: idt.Issuer, Subject: idt.Subject, Email: strings.ToLower(strings.TrimSpace(cl.Email)), Name: strings.TrimSpace(cl.Name),
 		PreferredUsername: cl.PreferredUsername, Picture: cl.Picture, AMR: cl.AMR, EmailVerified: parseBool(cl.EmailVerified),

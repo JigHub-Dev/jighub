@@ -22,10 +22,10 @@ func GitPatch(files []jigd.FileDiff) []byte {
 		}
 		// jig manda como U+FFFD los bytes que no son UTF-8: aplicar ese texto cambiaría las letras sin avisar.
 		if strings.ContainsRune(f.Diff, utf8.RuneError) {
-			f.Diff, f.Note = "", "no está en UTF-8"
+			f.Diff, f.Note = "", "no está en UTF-8" // idioma: no (va dentro del parche)
 		}
 		if f.Diff == "" && f.Note != "" {
-			fmt.Fprintf(&b, "# jighub: sin el contenido de %s (%s)\n", strings.ReplaceAll(f.Path, "\n", " "), strings.ReplaceAll(f.Note, "\n", " "))
+			fmt.Fprintf(&b, "# jighub: sin el contenido de %s (%s)\n", strings.ReplaceAll(f.Path, "\n", " "), strings.ReplaceAll(f.Note, "\n", " ")) // idioma: no (va dentro del parche)
 		}
 		from, to := gitSide("a/", old), gitSide("b/", f.Path)
 		whole := strings.HasPrefix(f.Diff, "diff ") // ya trae su cabecera

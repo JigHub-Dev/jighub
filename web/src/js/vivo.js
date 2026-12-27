@@ -10,6 +10,7 @@
 //  - Tras cada refresco de una conversación avisa a las islas con el evento `jighub:vivo` en window (el diff vuelve a pedir
 //    sus hilos).
 import { avisaBaseVieja } from './base_vieja.js'
+import { tx } from './idioma.js'
 
 const $ = (s, r = document) => r.querySelector(s)
 const region = () => document.getElementById('cambio-vivo')
@@ -48,7 +49,7 @@ const cambiado = () => !!region()?.querySelector('[data-cambio]')
 const aviso = (ver) => {
   const a = $('[data-vivo-aviso]')
   // Mostrar un role=status que ya tenía su texto a menudo no se anuncia.
-  if (a && a.hidden && ver) window.jighub?.anuncia('Hay novedades. Botón Actualizar arriba.')
+  if (a && a.hidden && ver) window.jighub?.anuncia(tx('There are updates. Update button above.', 'Hay novedades. Botón Actualizar arriba.'))
   if (a) a.hidden = !ver
 }
 

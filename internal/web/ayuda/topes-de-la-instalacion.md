@@ -8,10 +8,9 @@ orden: 22
 Quien administra la instalación puede poner topes que rigen sobre todas las organizaciones. Ninguna puede saltárselos con sus
 reglas ni con sus ajustes.
 
-- **Visibilidad máxima** (`internal` o `private`): nada es más visible que eso. Al ponerla, los proyectos, tableros y
-  fragmentos que se veían más se cierran; quitar el tope después no los vuelve a abrir. Los fragmentos públicos pasan a
-  secretos, y sin sesión no se lee ninguno ni con su dirección. Las páginas de las personas y de las organizaciones piden
-  sesión.
+- **Visibilidad máxima** (`internal` o `private`): nada es más visible que eso. Al ponerla, los proyectos
+  que se veían más se cierran; quitar el tope después no los vuelve a abrir. Las páginas de las personas y de las
+  organizaciones piden sesión.
 - **Modo privado**: sin sesión ni token no se ve nada: ni la web, ni la API, ni los feeds, ni los sitios, ni los paquetes (un
   sitio se abre entrando en jighub, que da un pase a su dirección; hace falta HTTPS); y en jig ningún proyecto queda público. Entrar, registrarse con invitación y las comprobaciones de salud siguen. Las páginas de la
   organización siguen diciendo que es pública, pero nadie las ve sin cuenta. Al quitarlo, lo que era público vuelve a serlo.

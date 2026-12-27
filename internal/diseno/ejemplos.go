@@ -13,9 +13,9 @@ type Example struct {
 // Examples son los tres ejemplos, muy distintos entre sí.
 func Examples() []Example {
 	out := []Example{
-		{ID: "revista", Name: "Revista", Detail: "Un titular enorme, serifa y columnas, como una portada."},
-		{ID: "anuario", Name: "Anuario", Detail: "El año entero arriba, a todo lo ancho, y el trabajo como un índice numerado."},
-		{ID: "cartel", Name: "Cartel", Detail: "Bloques de color planos y letra muy grande."},
+		{ID: "revista", Name: "Revista", Detail: "Un titular enorme, serifa y columnas, como una portada."},                      // idioma: no
+		{ID: "anuario", Name: "Anuario", Detail: "El año entero arriba, a todo lo ancho, y el trabajo como un índice numerado."}, // idioma: no
+		{ID: "cartel", Name: "Cartel", Detail: "Bloques de color planos y letra muy grande."},                                    // idioma: no
 	}
 	for i := range out {
 		h, _ := exampleFiles.ReadFile("ejemplos/" + out[i].ID + ".html")

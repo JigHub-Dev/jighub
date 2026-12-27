@@ -73,7 +73,7 @@ func (h *Hub) save(ctx context.Context, params store.InsertHubEventParams, f Fan
 	}
 	f.EventID = row.ID
 	if err := h.queue.EnqueueFanout(ctx, tx, f); err != nil {
-		return row, false, nested, fmt.Errorf("notify: encolar el reparto: %w", err)
+		return row, false, nested, fmt.Errorf("notify: encolar el reparto: %w", err) // idioma: no (va al registro)
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return row, false, nested, err
@@ -95,7 +95,7 @@ func (h *Hub) RunFanout(ctx context.Context, f Fanout) error {
 		ev.Tx = uint64(*row.Tx)
 	}
 	if err := json.Unmarshal(row.Data, &ev.Data); err != nil {
-		return fmt.Errorf("notify: datos ilegibles del evento %d: %w", row.ID, err)
+		return fmt.Errorf("notify: datos ilegibles del evento %d: %w", row.ID, err) // idioma: no (va al registro)
 	}
 	if row.ProjectID != nil {
 		ev.Project, err = h.q.GetProjectByID(ctx, *row.ProjectID)
@@ -126,7 +126,7 @@ func (h *Hub) fanout(ctx context.Context, ev Event, row store.Event) error {
 	}
 	if ev.Kind == KindRevert {
 		if err := h.countReverted(ctx, ev); err != nil {
-			failed = append(failed, fmt.Errorf("resúmenes: %w", err))
+			failed = append(failed, fmt.Errorf("resúmenes: %w", err)) // idioma: no (va al registro)
 		}
 	}
 	if err := h.toSink(ctx, row); err != nil {

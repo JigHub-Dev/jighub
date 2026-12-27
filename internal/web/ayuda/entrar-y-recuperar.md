@@ -9,11 +9,11 @@ orden: 19
 
 En jighub no hay contraseña. Entras con una **passkey**: la guarda tu navegador o tu gestor de contraseñas, y para usarla te pide tu huella, tu cara o un PIN. Según la instalación, también puedes entrar con GitHub, con Google o con el [inicio de sesión único](/ayuda/inicio-de-sesion-unico) de tu organización.
 
-En [Ajustes, Seguridad](/ajustes/seguridad) añades y quitas passkeys, y vinculas GitHub o Google donde estén disponibles. Conviene tener dos passkeys en sitios distintos, por ejemplo tu ordenador y tu teléfono o una llave de seguridad.
+En [Ajustes > Entrar y seguridad > Seguridad](/ajustes/seguridad) añades y quitas passkeys, y vinculas GitHub o Google donde estén disponibles. Conviene tener dos passkeys en sitios distintos, por ejemplo tu ordenador y tu teléfono o una llave de seguridad.
 
 ## Verificación en dos pasos
 
-Se activa en [Ajustes, Dos pasos](/ajustes/dos-pasos) y necesita una app de autenticación en el teléfono. jighub te pide el código de la app al entrar con GitHub, Google o un enlace de recuperación. Con una passkey no lo pide, porque la passkey ya cuenta como dos factores.
+Se activa en [Ajustes > Entrar y seguridad > Dos pasos](/ajustes/dos-pasos) y necesita una app de autenticación en el teléfono. jighub te pide el código de la app al entrar con GitHub, Google o un enlace de recuperación. Con una passkey no lo pide, porque la passkey ya cuenta como dos factores.
 
 1. Pulsa **Activar verificación en dos pasos**.
 2. Escanea el código QR, o escribe la clave en tu app.
@@ -39,7 +39,7 @@ Recuperar la cuenta cierra tus otras sesiones. No borra las passkeys anteriores:
 
 ## Si alguien pudo entrar en tu cuenta
 
-En [Ajustes, Seguridad](/ajustes/seguridad), **Asegurar la cuenta** cierra las demás sesiones y, si la eliges, quita una passkey. Para cambiar tu única passkey, añade antes la nueva. La casilla **Revocar también tokens, máquinas y aplicaciones** viene marcada: deja sin efecto tus tokens y los de tus agentes, las sesiones de `jig login` y de la terminal, los ejecutores que registraste y las aplicaciones que autorizaste. La CI, los scripts y las máquinas que los usen dejan de funcionar hasta que crees tokens nuevos o vuelvas a conectarlas. No toca lo de otras personas ni los tokens de los agentes de una organización.
+En [Ajustes > Entrar y seguridad > Seguridad](/ajustes/seguridad), **Asegurar la cuenta** cierra las demás sesiones y, si la eliges, quita una passkey. Para cambiar tu única passkey, añade antes la nueva. La casilla **Revocar también tokens, máquinas y aplicaciones** viene marcada: deja sin efecto tus tokens y los de tus agentes, las sesiones de `jig login` y de la terminal, los ejecutores que registraste y las aplicaciones que autorizaste. La CI, los scripts y las máquinas que los usen dejan de funcionar hasta que crees tokens nuevos o vuelvas a conectarlas. No toca lo de otras personas ni los tokens de los agentes de una organización.
 
 La misma casilla sale en [Sesiones](/ajustes/sesiones) al cerrar todas las demás. Salir de una sesión no desconecta `jig login`.
 
@@ -49,7 +49,7 @@ Casi nada lo pide. Solo lo que cambia cómo entras a tu cuenta (passkeys, verifi
 
 ## Tus datos y borrar la cuenta
 
-En [Ajustes, Tus datos](/ajustes/datos) descargas un archivo con lo que jighub guarda de ti. Incluye las preguntas que hicieron tus agentes y lo que contestaste a las de otros; no lo que otra persona respondió a las tuyas.
+En [Ajustes > Cuenta y datos > Tus datos](/ajustes/datos) descargas un archivo con lo que jighub guarda de ti. Incluye las preguntas que hicieron tus agentes y lo que contestaste a las de otros; no lo que otra persona respondió a las tuyas.
 
 **Borrar tu propia cuenta todavía no está disponible.**
 

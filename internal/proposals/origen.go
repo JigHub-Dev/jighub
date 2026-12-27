@@ -13,14 +13,15 @@ import (
 	"jighub/internal/jigd"
 	"jighub/internal/rls"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/trunks"
 )
 
 var (
 	// ErrNoSource: un derivado que no existe, que no se puede leer o que no es tuyo se contesta igual.
-	ErrNoSource = &Error{Msg: "Ese proyecto no es un derivado tuyo de este."}
+	ErrNoSource = diTexto(textos.RevisionUnionOrigenNoEsTuyo)
 	// ErrConfirmPrivate: falta confirmar que se enseñan archivos de un derivado que no es público.
-	ErrConfirmPrivate = &Error{Msg: "Tu derivado no es público: quien pueda leer las propuestas de este proyecto verá los archivos que propongas, como quedarían, y nada más del derivado. Si es lo que quieres, envíalo confirmándolo (`confirm_private`)."}
+	ErrConfirmPrivate = diTexto(textos.RevisionUnionOrigenConfirma)
 )
 
 // Exposes dice si proponer en p lo de src puede enseñar a quien lea la propuesta algo que en src no puede ver.
@@ -57,7 +58,7 @@ func (s *Service) maySource(ctx context.Context, p store.Project, u store.User, 
 		return ErrNoSource
 	}
 	if !s.access.Can(ctx, who, authz.ProjectPropose, authz.ProjectRes(p)) {
-		return fail("Tu cuenta o tu token no pueden proponer en este proyecto.")
+		return diTexto(textos.RevisionUnionOrigenNoPuedes)
 	}
 	return nil
 }
@@ -92,7 +93,7 @@ func (s *Service) ResolveSource(ctx context.Context, p store.Project, u store.Us
 		trunk = ""
 	}
 	if trunk != "" && trunks.ValidTrunkName(trunk) != nil {
-		return nil, fail("Ese tronco no es válido.")
+		return nil, diTexto(textos.RevisionUnionTroncoInvalido)
 	}
 	src := &SourceInput{Project: ask.Project, Trunk: trunk, Consent: ask.Consent}
 	switch {
@@ -112,14 +113,14 @@ func (s *Service) ResolveSource(ctx context.Context, p store.Project, u store.Us
 	lr, err := s.jig.Log(jigd.WithTrunk(ctx, trunk), ask.Project.JigdProject, 0, 0, 1)
 	switch {
 	case jigd.IsNotFound(err) && trunk != "":
-		return nil, fail("Ese derivado no tiene el tronco %s.", trunk)
+		return nil, diTexto1(textos.RevisionUnionOrigenSinTronco, trunk)
 	case err != nil:
 		slog.ErrorContext(ctx, "propuestas: no se pudo leer la punta de un derivado", "proyecto", ask.Project.Slug, "error", err)
-		return nil, fail("No se pudo leer el derivado ahora. Espera un momento y vuelve a enviarlo.")
+		return nil, diTexto(textos.RevisionUnionOrigenNoSeLee)
 	}
 	src.To = lr.Tip
 	if ask.From == nil && src.To <= src.From {
-		return nil, fail("No hay nada que proponer: tu derivado no tiene cambios después de @%d. Entra tu cambio en él y vuelve a proponer.", src.From)
+		return nil, diTexto1(textos.RevisionUnionOrigenNada, src.From)
 	}
 	return src, nil
 }
@@ -130,7 +131,7 @@ func (s *Service) FindDerived(ctx context.Context, path string) (store.Project, 
 	if !ok || org == "" || slug == "" {
 		return store.Project{}, false
 	}
-	ctx = rls.Maintenance(ctx, "propuestas: el derivado que se nombra, sea de la organización que sea")
+	ctx = rls.Maintenance(ctx, "propuestas: el derivado que se nombra, sea de la organización que sea") // idioma: no (motivo de RLS)
 	o, err := s.q.GetOrgBySlug(ctx, org)
 	if err != nil {
 		return store.Project{}, false
@@ -158,7 +159,7 @@ type SourceOption struct {
 
 // Sources son los derivados con los que u puede proponer ahora. Si el único que había no vale por su rango o su tronco, dice por qué.
 func (s *Service) Sources(ctx context.Context, u store.User, in SourceQuery) ([]SourceOption, error) {
-	all := rls.Maintenance(ctx, "propuestas: los derivados desde los que puede proponer una cuenta")
+	all := rls.Maintenance(ctx, "propuestas: los derivados desde los que puede proponer una cuenta") // idioma: no (motivo de RLS)
 	var found []store.Project
 	switch {
 	case in.Derived != "":
@@ -172,7 +173,7 @@ func (s *Service) Sources(ctx context.Context, u store.User, in SourceQuery) ([]
 		}
 		found = rows
 	default:
-		return nil, fail("Di el derivado o su proyecto de jig.")
+		return nil, diTexto(textos.RevisionUnionOrigenDi)
 	}
 	out := []SourceOption{}
 	var why error

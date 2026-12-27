@@ -87,6 +87,10 @@ func TestPantallaDeDependencias(t *testing.T) {
 		t.Fatal(err)
 	}
 	dated := page(list)
+	// La base acaba de llegar y aún no se recalculó con ella: no se puede dar a entender que no hay fallos.
+	if !strings.Contains(dated, "No hay base de fallos para Go y las descargas están apagadas") || strings.Contains(dated, "Ningún fallo conocido sin atender") {
+		t.Error("sin recalcular, la página da a entender que no hay fallos")
+	}
 	for _, want := range []string{"@1, <time", "base de <time"} {
 		if !strings.Contains(dated, want) {
 			t.Errorf("falta %q", want)

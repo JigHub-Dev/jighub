@@ -2,6 +2,8 @@
 // sangrado; lo que sigue dentro de un comentario o de una cadena abiertos antes no cuenta como sangrado. El estado vive en las filas: data-fin (última línea del bloque) en la que lo abre y .f-plegada si está cerrado.
 // codigo.js lo conecta a los eventos; al importarlo no toca el documento (las pruebas lo cargan en node).
 
+import { tx, txn } from './idioma.js'
+
 // sangria son las columnas de sangrado de una línea, o -1 si está en blanco.
 export const sangria = (texto, tab = 4) => {
   let n = 0
@@ -82,7 +84,7 @@ const CAJA = '#vista-codigo[data-perma] .codigo, #vista-codigo.vista-json .codig
 const caja = () => document.querySelector(CAJA)
 const filas = (c) => [...c.querySelectorAll('.f')]
 // En el JSON formateado las filas no llevan id: el número está en su margen.
-const linea = (f) => (f.id ? +f.id.slice(1) : +f.querySelector(':scope > .n').dataset.n)
+const linea = (f) => (f.id ? +f.id.slice(1) : +f.querySelector(':scope>.n').dataset.n)
 // Donde el navegador sabe buscar dentro de lo escondido (hidden="until-found"), «Buscar en la página» abre el bloque.
 const BUSCABLE = typeof document !== 'undefined' && 'onbeforematch' in document.documentElement
 
@@ -116,7 +118,7 @@ const autoriaALaVista = (c) => {
       fuente = null
       dicho = false
     }
-    const bl = f.querySelector(':scope > .bl')
+    const bl = f.querySelector(':scope>.bl')
     if (!bl) continue
     const tiene = !!bl.querySelector('.bl-n')
     if (tiene) fuente ||= bl
@@ -136,7 +138,7 @@ const pintaTodo = (c) => {
   if (!b) return
   b.hidden = !c || !c.querySelector('.pliegue')
   const texto = b.querySelector('span')
-  if (texto && !b.hidden) texto.textContent = c.querySelector('.f-plegada') ? 'Desplegar todo' : 'Plegar todo'
+  if (texto && !b.hidden) texto.textContent = c.querySelector('.f-plegada') ? tx('Expand all', 'Desplegar todo') : tx('Collapse all', 'Plegar todo')
 }
 
 // aplica esconde lo que cae dentro de un bloque cerrado. Un trozo con líneas escondidas deja de omitirse fuera de la vista: su
@@ -152,11 +154,11 @@ const aplica = (c) => {
     }
     if (!f.dataset.fin) continue
     const cerrado = f.classList.contains('f-plegada')
-    f.querySelector(':scope > .pliegue')?.setAttribute('aria-expanded', String(!cerrado))
+    f.querySelector(':scope>.pliegue')?.setAttribute('aria-expanded', String(!cerrado))
     if (cerrado) hasta = Math.max(hasta, +f.dataset.fin)
   }
   for (const t of c.querySelectorAll('.trozo')) {
-    const n = t.querySelectorAll(':scope > .f-oculta').length
+    const n = t.querySelectorAll(':scope>.f-oculta').length
     t.classList.toggle('trozo-plegado', n > 0)
     // Con el trozo entero escondido del todo, el navegador no podría encontrar lo de dentro.
     t.hidden = !BUSCABLE && n > 0 && n === t.children.length
@@ -176,7 +178,7 @@ export const recuerda = () => {
 const monta = (c) => {
   for (const b of c.querySelectorAll('.pliegue')) b.remove()
   const f = filas(c)
-  const fin = bloques(sangrias(f.map((x) => lee(x.querySelector(':scope > .l')))))
+  const fin = bloques(sangrias(f.map((x) => lee(x.querySelector(':scope>.l') || x))))
   c.dataset.plegable = String(fin.size)
   const cerradas = guardado.perma === c.closest('#vista-codigo').dataset.perma ? new Set(guardado.lineas) : new Set()
   for (const [i, j] of fin) {
@@ -188,11 +190,12 @@ const monta = (c) => {
     const b = document.createElement('button')
     b.type = 'button'
     b.className = 'pliegue'
-    b.title = 'Plegar o desplegar el bloque'
+    b.title = tx('Collapse or expand the block', 'Plegar o desplegar el bloque')
     // El nombre no cambia: el estado lo dice aria-expanded.
-    b.setAttribute('aria-label', `Bloque de la línea ${n}, ${dentro === 1 ? '1 línea' : dentro + ' líneas'}`)
+    const nombre = txn(dentro, [`Block at line ${n}, %s line`, `Block at line ${n}, %s lines`], [`Bloque de la línea ${n}, %s línea`, `Bloque de la línea ${n}, %s líneas`])
+    b.setAttribute('aria-label', nombre)
     b.setAttribute('aria-expanded', 'true')
-    fila.querySelector(':scope > .l').before(b)
+    fila.insertBefore(b, fila.querySelector(':scope>.l')) // en una fila en texto plano queda al final y no se ve
   }
   aplica(c)
 }
@@ -200,8 +203,12 @@ const monta = (c) => {
 // prepara pone los botones si la vista aún no los tiene; se puede llamar tras cada cambio de la página.
 export const prepara = () => {
   const c = caja()
-  if (c && (c.dataset.plegable === undefined || (c.dataset.plegable !== '0' && !c.querySelector('.pliegue')))) monta(c)
-  else pintaTodo(c)
+  if (c && (c.dataset.plegable === undefined || (c.dataset.plegable !== '0' && !c.querySelector('.pliegue')))) {
+    // En un archivo largo (filas en texto plano) calcular los bloques espera a que la página esté pintada.
+    if (!c.querySelector('.llana')) return monta(c)
+    c.dataset.plegable = '0'
+    requestAnimationFrame(() => setTimeout(() => c.isConnected && monta(c)))
+  } else pintaTodo(c)
 }
 
 // revela abre los bloques que esconden alguna línea entre a y b.
@@ -236,6 +243,8 @@ export const pliegaTodo = () => {
 
 // Lo encontrado con «Buscar en la página» dentro de un bloque cerrado lo abre.
 if (typeof document !== 'undefined') {
+  // Un tramo recién pintado (tramos.js) con bloques cerrados.
+  document.addEventListener('jh:tramo', (e) => e.detail && aplica(caja()))
   document.addEventListener('beforematch', (e) => {
     const f = e.target.closest?.('.f')
     if (f) revela(linea(f))

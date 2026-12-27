@@ -23,7 +23,9 @@ import (
 	"jighub/internal/audit"
 	"jighub/internal/authz"
 	"jighub/internal/checks"
+	"jighub/internal/idioma"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // Los checks que escribe jighub a partir de los informes.
@@ -41,31 +43,49 @@ type Settings struct {
 }
 
 // ErrSettings es pedir un umbral que no existe.
-var ErrSettings = errors.New("la gravedad es critical, high, medium, low o vacío, y la cobertura mínima va de 0 a 100")
+var ErrSettings = idioma.NuevoError(textos.CodigoAnalisisAjustesMalos)
 
 // gateRank es el puesto (0, lo más grave) hasta el que falla cada umbral. Un resultado sin gravedad de seguridad ocupa el de
 // su nivel: error como alta, warning como media y note como baja (sarif.go).
 var gateRank = map[string]int16{"critical": 0, "high": 1, "medium": 2, "low": 3}
 
 // AgentError es la negativa a un agente que relajaría lo que el proyecto pide a sus informes.
-type AgentError struct{ Msg string }
+type AgentError struct {
+	Msg string
+	say func(context.Context) string // la misma negativa en el idioma de quien mira; nil, solo Msg
+}
 
 func (e *AgentError) Error() string { return e.Msg }
 
+// In es la negativa en el idioma de ctx.
+func (e *AgentError) In(ctx context.Context) string {
+	if e.say == nil {
+		return e.Msg
+	}
+	return e.say(ctx)
+}
+
+// spanish es el contexto de lo que se escribe siempre en español: la API, los registros y lo que se guarda.
+func spanish() context.Context { return idioma.Con(context.Background(), string(idioma.ES)) }
+
+func agentError(say func(context.Context) string) *AgentError {
+	return &AgentError{Msg: say(spanish()), say: say}
+}
+
 // relaxed dice qué relaja next frente a old; vacío si no relaja nada.
-func relaxed(old, next Settings) string {
+func relaxed(ctx context.Context, old, next Settings) string {
 	var out []string
 	if old.GateSeverity != "" && (next.GateSeverity == "" || gateRank[next.GateSeverity] < gateRank[old.GateSeverity]) {
-		out = append(out, "el umbral de gravedad («"+old.GateSeverity+"»)")
+		out = append(out, textos.CodigoAnalisisRelajaGravedad.T(ctx, old.GateSeverity))
 	}
 	if next.GateCoverage < old.GateCoverage {
-		out = append(out, "la cobertura mínima ("+strconv.Itoa(old.GateCoverage)+")")
+		out = append(out, textos.CodigoAnalisisRelajaCob.T(ctx, strconv.Itoa(old.GateCoverage)))
 	}
 	if old.GateAll && !next.GateAll {
-		out = append(out, "contar todo lo abierto")
+		out = append(out, textos.CodigoAnalisisRelajaTodo.T(ctx))
 	}
 	if old.Notify && !next.Notify {
-		out = append(out, "el aviso de resultados graves")
+		out = append(out, textos.CodigoAnalisisRelajaAviso.T(ctx))
 	}
 	return strings.Join(out, ", ")
 }
@@ -100,8 +120,8 @@ func (s *Service) SaveSettings(ctx context.Context, p store.Project, in Settings
 			if err != nil {
 				return err
 			}
-			if what := relaxed(old, in); what != "" {
-				return &AgentError{Msg: "Un agente puede endurecer lo que el proyecto pide a sus informes, pero nunca relajarlo, y este cambio relaja " + what + ": eso lo hace una persona que mantenga el proyecto. Pídeselo o envía los ajustes sin relajar ninguno. No se cambió nada."}
+			if relaxed(ctx, old, in) != "" {
+				return agentError(func(c context.Context) string { return textos.CodigoAnalisisRelaja.T(c, relaxed(c, old, in)) })
 			}
 		}
 		return q.UpsertAnalysisSettings(ctx, store.UpsertAnalysisSettingsParams{ProjectID: p.ID, GateSeverity: in.GateSeverity,
@@ -136,14 +156,14 @@ type verdict struct{ name, state, summary string }
 
 // Los resúmenes no dicen cuántos resultados hay ni cuáles: el check lo ve quien lee el proyecto y los resultados, no.
 const (
-	resultsPass    = "Pasa el umbral de análisis del proyecto."
-	resultsFail    = "No pasa el umbral de análisis del proyecto. Los resultados los ve quien puede entrar cambios."
-	resultsPartial = "El informe no cupo entero: no se puede dar por bueno."
-	coveragePass   = "La cobertura llega al mínimo del proyecto."
-	coverageFail   = "La cobertura no llega al mínimo del proyecto."
-	coverageEmpty  = "El informe de cobertura no trae líneas de archivos del proyecto."
-	gateOff        = "El proyecto ya no pide este umbral."
-	gateNoReports  = "No queda ningún informe en este cambio."
+	resultsPass    = "Pasa el umbral de análisis del proyecto."                                                      // idioma: no
+	resultsFail    = "No pasa el umbral de análisis del proyecto. Los resultados los ve quien puede entrar cambios." // idioma: no
+	resultsPartial = "El informe no cupo entero: no se puede dar por bueno."                                         // idioma: no
+	coveragePass   = "La cobertura llega al mínimo del proyecto."                                                    // idioma: no
+	coverageFail   = "La cobertura no llega al mínimo del proyecto."                                                 // idioma: no
+	coverageEmpty  = "El informe de cobertura no trae líneas de archivos del proyecto."                              // idioma: no
+	gateOff        = "El proyecto ya no pide este umbral."                                                           // idioma: no
+	gateNoReports  = "No queda ningún informe en este cambio."                                                       // idioma: no
 )
 
 // judgeResults: failing son los resultados abiertos (y nuevos, si solo se cuenta lo nuevo) del umbral o peores; partial, que algún informe dejó resultados fuera.

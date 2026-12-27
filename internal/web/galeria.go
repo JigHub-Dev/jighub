@@ -1,6 +1,7 @@
 package web
 
 import (
+	"context"
 	"net/http"
 	"net/url"
 	"slices"
@@ -11,9 +12,12 @@ import (
 
 	"jighub/internal/community"
 	"jighub/internal/config"
+	"jighub/internal/db"
 	"jighub/internal/gallery"
+	"jighub/internal/idioma"
 	"jighub/internal/issues"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 	"jighub/internal/web/vistas/vcomunidad"
 )
@@ -37,7 +41,7 @@ func (s *Server) galleryScope(r *http.Request, u *store.User) []uuid.UUID {
 	return ids
 }
 
-// home es `/`: descubrir proyectos.
+// home es `/`: con sesión, Inicio; buscando, por tema u orden, y sin sesión, descubrir proyectos.
 func (s *Server) home(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	u, logged := s.currentUser(r)
@@ -54,8 +58,12 @@ func (s *Server) home(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	if q := r.URL.Query(); logged && !q.Has("orden") && !q.Has("tema") && !q.Has("q") && !q.Has("pagina") {
+		s.needUser(s.resumeReturn(s.inicioPage))(w, r)
+		return
+	}
 	fail := func(err error) {
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer los proyectos", err.Error())
+		s.fail(w, r, http.StatusInternalServerError, textos.ComunidadGenteGaleriaFallo.T(ctx), idioma.Mensaje(ctx, err))
 	}
 	only := s.galleryScope(r, up)
 	var err error
@@ -95,11 +103,55 @@ func (s *Server) home(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	gq.NoArchived = vm.Text == "" && vm.Topic == "" // el inicio; buscar y los temas sí los enseñan
-	if vm.Cards, vm.Total, err = s.com.Gallery(ctx, gq); err != nil {
+	// Las lecturas van juntas (db.Juntas): las de una misma función son seguidas.
+	var followed []string
+	var invited []vbase.NamedInvite
+	var saved vbase.SavedSearchesVM
+	read := []func(context.Context) error{
+		func(ctx context.Context) (err error) {
+			if vm.Cards, vm.Total, err = s.com.Gallery(ctx, gq); err == nil {
+				s.markHelpWantedGallery(ctx, up, vm.Cards)
+			}
+			return err
+		},
+		func(ctx context.Context) error {
+			saved = s.savedViewsBar(r.WithContext(ctx), up, issues.ViewProjects, vm.Text)
+			return nil
+		},
+	}
+	if logged {
+		read = append(read, func(ctx context.Context) (err error) { invited, err = s.myInvites(ctx, u.ID); return err })
+	}
+	switch {
+	case vm.Text == "":
+		read = append(read, func(ctx context.Context) (err error) {
+			vm.Topics, err = s.com.GalleryTopics(ctx, only, galleryTopics)
+			return err
+		})
+		if vm.Topic != "" && up != nil {
+			read = append(read, func(ctx context.Context) (err error) { followed, err = s.com.FollowedTopics(ctx, up.ID); return err })
+		}
+	case !filtered: // un filtro es de proyectos: personas y organizaciones no lo cumplen
+		read = append(read,
+			func(ctx context.Context) error {
+				people, _ := s.com.SearchPeople(ctx, vm.Text, gallerySearch, false)
+				for _, p := range people {
+					vm.People = append(vm.People, personRef(p.Handle, p.DisplayName, p.Kind))
+				}
+				return nil
+			},
+			func(ctx context.Context) error {
+				orgs, _ := s.com.SearchOrgs(ctx, vm.Text, gallerySearch)
+				for _, o := range orgs {
+					vm.Orgs = append(vm.Orgs, vbase.PersonRef{Handle: o.Slug, DisplayName: o.Name, Kind: "org", Href: "/" + o.Slug})
+				}
+				return nil
+			})
+	}
+	if err = db.Juntas(ctx, read...); err != nil {
 		fail(err)
 		return
 	}
-	s.markHelpWantedGallery(ctx, up, vm.Cards)
 	vm.Covers = make([]string, len(vm.Cards))
 	for i, c := range vm.Cards {
 		vm.Covers[i] = gallery.ImageSrc("/"+c.Org+"/"+c.Slug, c.CoverVersion, c.Image, s.img.URL)
@@ -109,33 +161,15 @@ func (s *Server) home(w http.ResponseWriter, r *http.Request) {
 		s.toLogin(w, r)
 		return
 	}
-	if vm.Text == "" {
-		if vm.Topics, err = s.com.GalleryTopics(ctx, only, galleryTopics); err != nil {
-			fail(err)
-			return
-		}
-		if vm.Topic != "" && up != nil {
-			followed, err := s.com.FollowedTopics(ctx, up.ID)
-			if err != nil {
-				fail(err)
-				return
-			}
+	if vm.Text == "" && vm.Topic != "" {
+		if up != nil {
 			vm.FollowsTopic = slices.Contains(followed, vm.Topic)
 			// Lo escrito en la dirección puede no valer como tema: entonces no se ofrece seguirlo.
 			ts, err := community.NormalizeTopics(vm.Topic)
 			vm.CanFollowTopic = vm.FollowsTopic || err == nil && len(ts) == 1
 		}
-		if vm.Topic != "" && !slices.Contains(vm.Topics, vm.Topic) {
+		if !slices.Contains(vm.Topics, vm.Topic) {
 			vm.Topics = append(vm.Topics, vm.Topic)
-		}
-	} else if !filtered { // un filtro es de proyectos: personas y organizaciones no lo cumplen
-		people, _ := s.com.SearchPeople(ctx, vm.Text, gallerySearch, false)
-		for _, p := range people {
-			vm.People = append(vm.People, personRef(p.Handle, p.DisplayName, p.Kind))
-		}
-		orgs, _ := s.com.SearchOrgs(ctx, vm.Text, gallerySearch)
-		for _, o := range orgs {
-			vm.Orgs = append(vm.Orgs, vbase.PersonRef{Handle: o.Slug, DisplayName: o.Name, Kind: "org", Href: "/" + o.Slug})
 		}
 	}
 	link := func(p int) string {
@@ -143,8 +177,8 @@ func (s *Server) home(w http.ResponseWriter, r *http.Request) {
 			return "/?" + url.Values{"q": {vm.Text}, "pagina": {strconv.Itoa(p)}}.Encode()
 		}
 		href := vcomunidad.GalleryHref(vm.Topic, vm.Sort, p)
-		if href == "/" && !logged && s.cfg.Mode == config.ModeCloud {
-			return vbase.GalleryAll // «/» es la portada: la primera página de la galería es otra dirección
+		if href == "/" && (logged || s.cfg.Mode == config.ModeCloud) {
+			return vbase.GalleryAll // «/» es Inicio o la portada: la primera página de la galería es otra dirección
 		}
 		return href
 	}
@@ -157,21 +191,14 @@ func (s *Server) home(w http.ResponseWriter, r *http.Request) {
 	if page*galleryPageSize < vm.Total {
 		vm.Next = link(page + 1)
 	}
-	if logged {
-		invited, err := s.myInvites(ctx, u.ID)
-		if err != nil {
-			fail(err)
-			return
-		}
-		vm.Invited = len(invited)
-	}
+	vm.Invited = len(invited)
 	vm.All = vcomunidad.GalleryHref("", vm.Sort, 1)
-	if !logged && s.cfg.Mode == config.ModeCloud && vm.All == "/" {
-		vm.All = vbase.GalleryAll // «/» es la portada
+	if (logged || s.cfg.Mode == config.ModeCloud) && vm.All == "/" {
+		vm.All = vbase.GalleryAll // «/» es Inicio o la portada
 	}
-	vm.Page = s.liteUser(w, r, up, "inicio", "Inicio")
+	vm.Page = s.liteUser(w, r, up, "proyectos", textos.ComunProyectos.T(ctx))
 	vm.Page.Visitante = !logged
-	vm.Saved = s.savedViewsBar(r, up, issues.ViewProjects, vm.Text)
+	vm.Saved = saved
 	if vm.Saved.Kind != "" {
 		if kind, text := s.takeFlash(w, r); text != "" {
 			vm.Page.Flash, vm.Page.FlashKind = text, kind
@@ -185,7 +212,7 @@ func (s *Server) home(w http.ResponseWriter, r *http.Request) {
 	case canon == "/" && r.URL.RawQuery != "" && !logged && s.cfg.Mode == config.ModeCloud:
 		canon = vbase.GalleryAll
 	}
-	vm.Meta = s.metaSite(up, "Proyectos en jighub", "Descubre proyectos alojados en jighub, por nombre o por tema.", canon, vm.Text != "")
+	vm.Meta = s.metaSite(ctx, up, textos.ComunidadGenteProyectosEnJighub.T(ctx), textos.ComunidadGenteGaleriaMeta.T(ctx), canon, vm.Text != "")
 	if vm.Topic != "" && vm.Text == "" {
 		vm.Meta = s.metaTopic(up, vm.Topic, vm.Total, canon)
 	}

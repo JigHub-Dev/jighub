@@ -1,8 +1,7 @@
 package vcuentas
 
 import (
-	"strconv"
-
+	"jighub/internal/textos"
 	"jighub/internal/web/ui"
 	"jighub/internal/web/vistas/vbase"
 )
@@ -12,58 +11,55 @@ templ DeletionView(vm DeletionVM) {
 		<div class="pagina imp-pagina">
 			<header class="pagina-cab">
 				<div>
-					<h1>Borrado programado</h1>
-					<p>El proyecto queda archivado (solo lectura) y se borra pasados { strconv.Itoa(vm.Days) } días. Hasta entonces se puede cancelar y sigue todo.</p>
+					<h1>{ textos.CuentasDatosBorradoProgramado.T(ctx) }</h1>
+					<p>{ textos.CuentasDatosQuedaArchivado.T(ctx, vm.Days) }</p>
 				</div>
 			</header>
 			@vbase.ProjSettingsTabs(vm.ProjectSettingsVM)
 			if vm.Pending != nil {
 				<section class="seccion" aria-labelledby="bp-t">
-					<h2 id="bp-t">Se borra el { vbase.FechaHora(vm.Pending.DeleteAt) }</h2>
+					<h2 id="bp-t">{ textos.CuentasDatosSeBorraEl.T(ctx, datosFechaHora(ctx, vm.Pending.DeleteAt)) }</h2>
 					<p>
-						Lo pidió { "@" + vm.Pending.By } el { vbase.FechaHora(vm.Pending.RequestedAt) }. Al borrarse se pierde lo mismo que al borrar en el momento, y no se
-						puede deshacer.
+						{ textos.CuentasDatosLoPidio.T(ctx, "@"+vm.Pending.By, datosFechaHora(ctx, vm.Pending.RequestedAt)) }
 					</p>
 					if vm.CanCancel {
 						<p>
-							Si quieres llevártelo antes, <a href={ templ.SafeURL(vm.Ref.Base() + "/ajustes/exportar") }>exporta el proyecto</a> y descarga el archivo: al borrarse se van también
-							sus exportaciones.
+							{ textos.CuentasDatosLlevarteloAntes.T(ctx) } <a href={ templ.SafeURL(vm.Ref.Base() + "/ajustes/exportar") }>{ textos.CuentasDatosExportaProyecto.T(ctx) }</a> { textos.CuentasDatosSeVanTambien.T(ctx) }
 						</p>
 					}
 					if vm.Pending.Error != "" {
-						<p>Último intento: { vm.Pending.Error }</p>
+						<p>{ textos.CuentasDatosUltimoIntento.T(ctx, vm.Pending.Error) }</p>
 					}
 					if vm.CanCancel {
 						<p>
 							if vm.Pending.WasArchived {
-								Al cancelar, el proyecto sigue archivado, como estaba.
+								{ textos.CuentasDatosSigueArchivado.T(ctx) }
 							} else {
-								Al cancelar, el proyecto vuelve a admitir cambios. También lo cancela reabrirlo o traspasarlo.
+								{ textos.CuentasDatosVuelveAAdmitir.T(ctx) }
 							}
 						</p>
 						@ui.Form(ui.FormProps{Action: vm.Ref.Base() + "/ajustes/borrado-programado"}) {
 							<input type="hidden" name="accion" value="cancelar"/>
-							<div class="form-acciones">@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Cancelar el borrado", Type: "submit"})</div>
+							<div class="form-acciones">@ui.Button(ui.ButtonProps{Variant: "primario", Label: textos.CuentasDatosCancelarBorrado.T(ctx), Type: "submit"})</div>
 						}
 					}
 				</section>
 			} else if vm.CanSchedule {
 				<section class="seccion" aria-labelledby="bp-p">
-					<h2 id="bp-p">Programar el borrado</h2>
+					<h2 id="bp-p">{ textos.CuentasDatosProgramarBorrado.T(ctx) }</h2>
 					<p>
-						Si quieres llevártelo, <a href={ templ.SafeURL(vm.Ref.Base() + "/ajustes/exportar") }>exporta el proyecto</a> y descarga el archivo antes de que se borre.
-						Archivado también se puede exportar.
+						{ textos.CuentasDatosSiLlevartelo.T(ctx) } <a href={ templ.SafeURL(vm.Ref.Base() + "/ajustes/exportar") }>{ textos.CuentasDatosExportaProyecto.T(ctx) }</a> { textos.CuentasDatosAntesDeQueSeBorre.T(ctx) }
 					</p>
 					@ui.Form(ui.FormProps{Action: vm.Ref.Base() + "/ajustes/borrado-programado"}) {
 						<input type="hidden" name="jig_id" value={ vm.JigID }/>
-						@ui.Field(ui.FieldProps{ID: "bp-conf", Label: "Escribe " + vm.Ref.Project.Slug + " para confirmar"}) {
+						@ui.Field(ui.FieldProps{ID: "bp-conf", Label: textos.CuentasDatosEscribeConfirmar.T(ctx, vm.Ref.Project.Slug)}) {
 							<input class="entrada mono" id="bp-conf" name="confirmar" type="text" autocomplete="off" autocapitalize="none" spellcheck="false" required/>
 						}
-						<div class="form-acciones">@ui.Button(ui.ButtonProps{Variant: "peligro", Label: "Programar el borrado", Icon: "trash-2", Type: "submit"})</div>
+						<div class="form-acciones">@ui.Button(ui.ButtonProps{Variant: "peligro", Label: textos.CuentasDatosProgramarBorrado.T(ctx), Icon: "trash-2", Type: "submit"})</div>
 					}
 				</section>
 			} else {
-				<p class="mut">No hay ningún borrado programado. Solo un dueño de la organización lo programa, y tiene que ser una persona.</p>
+				<p class="mut">{ textos.CuentasDatosSinProgramar.T(ctx) }</p>
 			}
 		</div>
 	}

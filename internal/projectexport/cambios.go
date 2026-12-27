@@ -10,7 +10,9 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"jighub/internal/idioma"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // ChangesDir es la carpeta del zip con lo de los cambios.
@@ -67,13 +69,14 @@ func (w *writing) changes(ctx context.Context) error {
 
 	var counts changeCounts
 	for _, part := range []struct {
-		file, query, what string
-		max               int
-		n                 *int
+		file, query string
+		what        idioma.Texto
+		max         int
+		n           *int
 	}{
-		{"registro.jsonl", changeLogQuery, "cambios en el registro (van los más nuevos)", changeLogCap, &counts.Logged},
-		{"revisiones.jsonl", changeReviewsQuery, "revisiones de cambios", changeRowsCap, &counts.Reviews},
-		{"peticiones.jsonl", changeRequestsQuery, "peticiones de revisión", changeRowsCap, &counts.Requests},
+		{"registro.jsonl", changeLogQuery, textos.EntregaACambiosRegistro, changeLogCap, &counts.Logged},
+		{"revisiones.jsonl", changeReviewsQuery, textos.EntregaARevisionesCambios, changeRowsCap, &counts.Reviews},
+		{"peticiones.jsonl", changeRequestsQuery, textos.EntregaAPeticionesRevision, changeRowsCap, &counts.Requests},
 	} {
 		n, cut, err := w.changeRows(ctx, tx, ChangesDir+"/"+part.file, part.query, part.max)
 		if err != nil {
@@ -81,7 +84,7 @@ func (w *writing) changes(ctx context.Context) error {
 		}
 		*part.n = n
 		if cut {
-			w.note("Solo van %d %s.", part.max, part.what)
+			w.noteT(func(ctx context.Context) string { return textos.EntregaASoloN.T(ctx, part.max, part.what.T(ctx)) })
 		}
 	}
 
@@ -95,7 +98,7 @@ func (w *writing) changes(ctx context.Context) error {
 	}
 	if len(keys) > changeThreadCap {
 		keys = keys[:changeThreadCap]
-		w.note("Solo van los comentarios de %d cambios.", changeThreadCap)
+		w.noteT(func(ctx context.Context) string { return textos.EntregaASoloComentarios.T(ctx, changeThreadCap) })
 	}
 	q := store.New(tx)
 	var hidden int32
@@ -108,7 +111,7 @@ func (w *writing) changes(ctx context.Context) error {
 	}
 	counts.Commented = len(keys)
 	if hidden > 0 {
-		w.note("Comentarios sobre cambios ocultos por moderación, que van sin texto: %d.", hidden)
+		w.noteT(func(ctx context.Context) string { return textos.EntregaACambiosOcultos.T(ctx, int(hidden)) })
 	}
 	if counts != (changeCounts{}) {
 		w.idx.Changes = &counts

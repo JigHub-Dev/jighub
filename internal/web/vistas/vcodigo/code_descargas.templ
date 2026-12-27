@@ -4,6 +4,7 @@ import (
 	"net/url"
 	"strconv"
 
+	"jighub/internal/textos"
 	"jighub/internal/web/ui"
 	"jighub/internal/web/vistas/vbase"
 )
@@ -37,41 +38,41 @@ func sumRef(rf vbase.RefInfo) vbase.RefInfo {
 // descargaMenu es el menú «Descargar» de la portada y de cada carpeta. Son enlaces normales: funciona sin JavaScript.
 templ descargaMenu(base, trunk string, rf vbase.RefInfo, rel string) {
 	<details class="menu-mas menu-descarga">
-		<summary class="btn btn-primario" aria-label={ "Descargar " + vbase.At(rf.Tx) }>
+		<summary class="btn btn-primario" aria-label={ textos.EntregaADescargarAria.T(ctx, vbase.At(rf.Tx)) }>
 			@ui.Icon("download")
-			<span>Descargar</span>
+			<span>{ textos.ComunDescargar.T(ctx) }</span>
 			@ui.Icon("chevron-down")
 		</summary>
 		<div class="menu-mas-cuerpo">
 			<p class="menu-descarga-t">
 				if rel == "" {
-					Todo el proyecto en <span class="mono">{ vbase.At(rf.Tx) }</span>
+					{ textos.EntregaATodoElProyectoEn.T(ctx) }<span class="mono">{ vbase.At(rf.Tx) }</span>
 				} else {
-					La carpeta <span class="mono">{ rel }/</span> en <span class="mono">{ vbase.At(rf.Tx) }</span>
+					{ textos.EntregaALaCarpeta.T(ctx) }<span class="mono">{ rel }/</span>{ textos.EntregaAEnMedio.T(ctx) }<span class="mono">{ vbase.At(rf.Tx) }</span>
 				}
 			</p>
 			<a class="opcion-menu" href={ templ.SafeURL(descargaHref(base, trunk, rf, rel, "zip")) } download hx-boost="false">
 				<span class="opcion-menu-t">.zip</span>
-				<small>Se abre en Windows, macOS y Linux sin instalar nada.</small>
+				<small>{ textos.EntregaAZipNota.T(ctx) }</small>
 			</a>
 			<a class="opcion-menu" href={ templ.SafeURL(descargaHref(base, trunk, rf, rel, "tar.gz")) } download hx-boost="false">
 				<span class="opcion-menu-t">.tar.gz</span>
-				<small>Se extrae con <span class="mono">tar xzf</span> en la terminal.</small>
+				<small>{ textos.EntregaATarAntes.T(ctx) }<span class="mono">{ "tar xzf" }</span>{ textos.EntregaATarDespues.T(ctx) }</small>
 			</a>
 			<p class="menu-descarga-n">
-				Suma SHA-256:
-				<a href={ templ.SafeURL(descargaHref(base, trunk, sumRef(rf), rel, "zip.sha256")) } hx-boost="false" data-sin-impulso>del .zip</a>
+				{ textos.EntregaASumaSHA.T(ctx) }
+				<a href={ templ.SafeURL(descargaHref(base, trunk, sumRef(rf), rel, "zip.sha256")) } hx-boost="false" data-sin-impulso>{ textos.EntregaADelZip.T(ctx) }</a>
 				·
-				<a href={ templ.SafeURL(descargaHref(base, trunk, sumRef(rf), rel, "tar.gz.sha256")) } hx-boost="false" data-sin-impulso>del .tar.gz</a>
+				<a href={ templ.SafeURL(descargaHref(base, trunk, sumRef(rf), rel, "tar.gz.sha256")) } hx-boost="false" data-sin-impulso>{ textos.EntregaADelTar.T(ctx) }</a>
 			</p>
 			if rel == "" && trunk == "" {
 				<a class="opcion-menu" href={ templ.SafeURL(base + "/primeros-pasos") }>
-					<span class="opcion-menu-t">Trabajar en tu máquina</span>
-					<small>Si vas a cambiar algo: trae el proyecto con jig o con git.</small>
+					<span class="opcion-menu-t">{ textos.EntregaAEnTuMaquina.T(ctx) }</span>
+					<small>{ textos.EntregaASiVasACambiar.T(ctx) }</small>
 				</a>
 			}
 			if rf.AtTip {
-				<p class="menu-descarga-n">Baja la punta de ahora. El nombre del archivo lleva su { "@N" }.</p>
+				<p class="menu-descarga-n">{ textos.EntregaAPuntaDeAhora.T(ctx) }</p>
 			}
 		</div>
 	</details>

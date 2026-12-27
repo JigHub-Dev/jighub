@@ -1,7 +1,7 @@
 // Package politica son los topes de toda la instalación, por encima de las reglas de cada organización y sin que ninguna pueda
 // saltárselos:
 //
-//   - visibilidad máxima: ningún proyecto, tablero ni fragmento es más visible que el tope (la base lo aplica, migración
+//   - visibilidad máxima: ningún proyecto es más visible que el tope (la base lo aplica, migración
 //     20261233100000, y la aplicación lo dice antes con un error claro);
 //   - modo privado: sin sesión ni token no se ve nada (la puerta de internal/web y authz para quien es anónimo; en jig no queda
 //     ningún proyecto público, store.ListJigdProjectVisibility);

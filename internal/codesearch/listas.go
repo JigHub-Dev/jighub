@@ -14,14 +14,16 @@ import (
 
 	"github.com/google/uuid"
 
+	"jighub/internal/idioma"
+	"jighub/internal/textos"
 	"jighub/internal/tope"
 )
 
 // ErrListTooBig dice que la lista de archivos de un proyecto no cabe: ni se lee entera ni se puede buscar en él.
-var ErrListTooBig = errors.New("la lista de archivos del proyecto no cabe en la memoria de este servidor")
+var ErrListTooBig = idioma.NuevoError(textos.CodigoBuscaListTooBig)
 
 // ErrListBusy dice que ahora mismo se están leyendo demasiadas listas grandes.
-var ErrListBusy = errors.New("no hay memoria libre para otra lista de archivos grande: espera unos segundos")
+var ErrListBusy = idioma.NuevoError(textos.CodigoBuscaListBusy)
 
 const (
 	// minList es lo que puede pesar una lista aunque lo guardado sea menos. Cabe en lo que aparta una búsqueda (MemoryPerSearch).
@@ -223,7 +225,7 @@ func Read(ctx context.Context, jd TreeReader, owner uuid.UUID, scope, project st
 				}
 			}
 		}
-		f := &reading{done: make(chan struct{}), err: errors.New("la lectura de la lista no terminó"), users: 1}
+		f := &reading{done: make(chan struct{}), err: errors.New("la lectura de la lista no terminó"), users: 1} // idioma: no
 		lists.flights[fk] = f
 		memory := lists.memory
 		lists.Unlock()

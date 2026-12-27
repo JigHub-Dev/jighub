@@ -7,6 +7,7 @@ import (
 
 	"jighub/internal/md"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 )
 
@@ -29,9 +30,11 @@ func (s *Server) wikiRelink(w http.ResponseWriter, r *http.Request, ref vbase.Pr
 		s.wikiFail(w, r, err)
 		return
 	}
-	kind, msg := "ok", "Enlaces actualizados en "+vbase.Plural(len(done.Updated), "página", "páginas")+"."
+	ctx := r.Context()
+	kind, msg := "ok", textos.IssuesDWikiActualizados.T(ctx, len(done.Updated))
 	if len(done.Skipped) > 0 {
-		kind, msg = "aviso", msg+" Sin cambiar: "+vbase.Plural(len(done.Skipped), "página", "páginas")+" («"+done.Skipped[0].Title+"»: "+done.Skipped[0].Why+")"
+		kind, msg = "aviso", msg+textos.IssuesDWikiSinCambiar.T(ctx, len(done.Skipped))+
+			textos.IssuesDWikiPorque.T(ctx, done.Skipped[0].Title, done.Skipped[0].WhyIn(ctx))
 	}
 	s.avisoSet(w, kind, msg)
 	http.Redirect(w, r, wikiBase(ref)+"/"+done.Page.Slug+"/enlazan", http.StatusSeeOther)

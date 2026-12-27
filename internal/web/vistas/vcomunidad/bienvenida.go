@@ -1,8 +1,10 @@
 package vcomunidad
 
 import (
+	"context"
+	"jighub/internal/idioma"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
-	"strconv"
 	"strings"
 )
 
@@ -36,14 +38,14 @@ type WelcomeVM struct {
 	Nueva bool
 }
 
-// WelcomeNotice es el aviso de primeros pasos de Para mirar, para una cuenta nueva y sin actividad.
+// WelcomeNotice es el aviso de primeros pasos de Inicio, para una cuenta nueva y sin actividad.
 type WelcomeNotice struct {
 	Total int
 	Done  int
 }
 
-func progressText(done, total int) string {
-	return strconv.Itoa(done) + " de " + strconv.Itoa(total)
+func progressText(ctx context.Context, done, total int) string {
+	return textos.ComunidadPortalBienvenidaAvance.T(ctx, idioma.Numero(ctx, done), idioma.Numero(ctx, total))
 }
 
 // slugOf da un id de ancla a partir de un título corto sin tildes.

@@ -23,11 +23,11 @@ func (s *Server) probe(out io.Writer) result {
 		}
 		_, _ = fmt.Fprintf(out, "%s  %s\n", mark, what)
 	}
-	_, _ = fmt.Fprintf(out, "usuario del servicio de git: uid %d\n", os.Getuid())
+	_, _ = fmt.Fprintf(out, "usuario del servicio de git: uid %d\n", os.Getuid()) // idioma: no, salida para quien opera el servidor
 
 	mine, err := os.MkdirTemp(filepath.Join(s.Root, "importaciones"), "prueba-")
 	if err != nil {
-		return result{Code: 1, Error: "git aislado: no puede crear su carpeta de trabajo: " + err.Error()}
+		return result{Code: 1, Error: "git aislado: no puede crear su carpeta de trabajo: " + err.Error()} // idioma: no, salida para quien opera el servidor
 	}
 	defer os.RemoveAll(mine)
 	other, err := os.MkdirTemp(filepath.Join(s.Root, "importaciones"), "ajena-")
@@ -58,10 +58,10 @@ func (s *Server) probe(out io.Writer) result {
 		_ = f.Close()
 		return false
 	}
-	line(unreadable("/etc/jighub/jighub.env"), "el usuario de git no lee /etc/jighub/jighub.env")
-	line(unreadable("/var/lib/jighub"), "el usuario de git no entra en los datos de jighub (/var/lib/jighub)")
-	line(unreadable("/var/lib/jigd"), "el usuario de git no entra en los datos de jigd (/var/lib/jigd)")
-	line(unreadable("/var/lib/postgresql"), "el usuario de git no entra en los archivos de PostgreSQL")
+	line(unreadable("/etc/jighub/jighub.env"), "el usuario de git no lee /etc/jighub/jighub.env")              // idioma: no, salida para quien opera el servidor
+	line(unreadable("/var/lib/jighub"), "el usuario de git no entra en los datos de jighub (/var/lib/jighub)") // idioma: no, salida para quien opera el servidor
+	line(unreadable("/var/lib/jigd"), "el usuario de git no entra en los datos de jigd (/var/lib/jigd)")       // idioma: no, salida para quien opera el servidor
+	line(unreadable("/var/lib/postgresql"), "el usuario de git no entra en los archivos de PostgreSQL")        // idioma: no, salida para quien opera el servidor
 
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
@@ -73,20 +73,20 @@ func (s *Server) probe(out io.Writer) result {
 		_ = c.Close()
 		return false
 	}
-	line(closed("tcp", "127.0.0.1:5432") && closed("tcp", "[::1]:5432"), "el usuario de git no llega a PostgreSQL por red")
-	line(closed("unix", "/run/postgresql/.s.PGSQL.5432"), "el usuario de git no llega a PostgreSQL por su socket")
+	line(closed("tcp", "127.0.0.1:5432") && closed("tcp", "[::1]:5432"), "el usuario de git no llega a PostgreSQL por red") // idioma: no, salida para quien opera el servidor
+	line(closed("unix", "/run/postgresql/.s.PGSQL.5432"), "el usuario de git no llega a PostgreSQL por su socket")          // idioma: no, salida para quien opera el servidor
 	for _, port := range []string{"7080", "8081", "8082", "8480", "443", "22"} {
-		line(closed("tcp", "127.0.0.1:"+port), "el usuario de git no llega al puerto local "+port)
+		line(closed("tcp", "127.0.0.1:"+port), "el usuario de git no llega al puerto local "+port) // idioma: no, salida para quien opera el servidor
 	}
-	line(closed("tcp", "169.254.169.254:80"), "el usuario de git no llega a los metadatos de la nube")
-	line(closed("tcp", "10.0.0.1:80") && closed("tcp", "192.168.0.1:80"), "el usuario de git no llega a la red privada")
+	line(closed("tcp", "169.254.169.254:80"), "el usuario de git no llega a los metadatos de la nube")                   // idioma: no, salida para quien opera el servidor
+	line(closed("tcp", "10.0.0.1:80") && closed("tcp", "192.168.0.1:80"), "el usuario de git no llega a la red privada") // idioma: no, salida para quien opera el servidor
 
 	if err := s.confine([]string{mine, tmp}); err != nil {
 		return result{Code: 1, Error: "git aislado: " + err.Error()}
 	}
-	line(os.WriteFile(filepath.Join(mine, "propio"), []byte("x"), 0o664) == nil, "git escribe en la carpeta de su trabajo")
-	line(unreadable(secret), "git no lee la carpeta de otro proyecto")
-	line(os.WriteFile(secret, []byte("y"), 0o664) != nil, "git no escribe en la carpeta de otro proyecto")
+	line(os.WriteFile(filepath.Join(mine, "propio"), []byte("x"), 0o664) == nil, "git escribe en la carpeta de su trabajo") // idioma: no, salida para quien opera el servidor
+	line(unreadable(secret), "git no lee la carpeta de otro proyecto")                                                      // idioma: no, salida para quien opera el servidor
+	line(os.WriteFile(secret, []byte("y"), 0o664) != nil, "git no escribe en la carpeta de otro proyecto")                  // idioma: no, salida para quien opera el servidor
 	if failed > 0 {
 		return result{Code: 1, Error: fmt.Sprintf("git aislado: %d comprobaciones fallaron", failed)}
 	}

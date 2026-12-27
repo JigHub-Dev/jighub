@@ -7,12 +7,13 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"slices"
 	"strings"
 
 	"jighub/internal/ajeno"
+	"jighub/internal/idioma"
+	"jighub/internal/textos"
 	"jighub/internal/yamlguard"
 )
 
@@ -33,7 +34,7 @@ const (
 )
 
 // ErrNotAPI dice que el archivo no es una descripción OpenAPI que se pueda leer.
-var ErrNotAPI = errors.New("no es una descripción OpenAPI")
+var ErrNotAPI = idioma.NuevoError(textos.ProyectoBaseBNoOpenAPI)
 
 // Doc es lo que se enseña.
 type Doc struct {
@@ -52,6 +53,14 @@ type Doc struct {
 type Group struct {
 	Name string
 	Ops  []Op
+}
+
+// Label es Name en el idioma de ctx: el grupo de las operaciones sin etiqueta se traduce.
+func (g Group) Label(ctx context.Context) string {
+	if g.Name == textos.ProyectoBaseBSinEtiqueta.En(idioma.ES) {
+		return textos.ProyectoBaseBSinEtiqueta.T(ctx)
+	}
+	return g.Name
 }
 
 // Op es una operación.
@@ -405,7 +414,7 @@ func parseHere(data []byte) (*Doc, error) {
 	for _, name := range rest {
 		title := name
 		if title == "" {
-			title = "Sin etiqueta"
+			title = textos.ProyectoBaseBSinEtiqueta.T(textos.ProyectoBaseBEnEspanol)
 		}
 		d.Groups = append(d.Groups, Group{title, groups[name]})
 	}

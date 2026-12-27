@@ -14,6 +14,7 @@ import (
 	"jighub/internal/lenguajes"
 	"jighub/internal/revisarconfig"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 )
 
@@ -81,9 +82,9 @@ func (s *Server) configProblems(ctx context.Context, p store.Project, tx, tip ui
 	var out []string
 	for _, x := range report.Problems {
 		if x.Line > 0 {
-			out = append(out, "línea "+strconv.Itoa(x.Line)+": "+x.Message)
+			out = append(out, textos.CodigoVerLineaProblema.T(ctx, x.Line, x.MessageIn(ctx)))
 		} else {
-			out = append(out, x.Message)
+			out = append(out, x.MessageIn(ctx))
 		}
 	}
 	return out

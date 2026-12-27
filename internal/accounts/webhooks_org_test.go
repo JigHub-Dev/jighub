@@ -8,6 +8,7 @@ import (
 
 	"jighub/internal/audit"
 	"jighub/internal/authz"
+	"jighub/internal/idioma"
 	"jighub/internal/notify"
 )
 
@@ -51,7 +52,7 @@ func TestWebhooksDeQuienDejaDeSerDuena(t *testing.T) {
 		if err := json.Unmarshal([]byte(raw), &detail); err != nil {
 			t.Fatal(err)
 		}
-		title, body, href := notify.SecurityText(audit.OrgWebhookReview, to, "", detail)
+		title, body, href := notify.SecurityText(idioma.Con(ctx, "es"), audit.OrgWebhookReview, to, "", detail)
 		if title == "" || href != "/orgs/acme/webhooks" || !strings.Contains(body, "ejemplo.com (json)") || !strings.Contains(body, "otro.ejemplo.com (json)") {
 			t.Errorf("aviso: %q %q %q", title, body, href)
 		}

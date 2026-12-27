@@ -7,6 +7,7 @@ import (
 
 	"jighub/internal/md"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 )
 
@@ -33,9 +34,9 @@ func (s *Server) wikiPin(w http.ResponseWriter, r *http.Request, ref vbase.Proje
 		s.wikiFail(w, r, err)
 		return
 	}
-	msg := "Página fijada arriba del índice."
+	msg := textos.IssuesDWikiFijada.T(r.Context())
 	if !pinned {
-		msg = "Página suelta: vuelve a su sitio en el índice."
+		msg = textos.IssuesDWikiSuelta.T(r.Context())
 	}
 	s.avisoSet(w, "ok", msg)
 	http.Redirect(w, r, wikiBase(ref), http.StatusSeeOther)

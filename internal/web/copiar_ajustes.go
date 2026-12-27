@@ -11,8 +11,10 @@ import (
 	"jighub/internal/accounts"
 	"jighub/internal/audit"
 	"jighub/internal/copiarajustes"
+	"jighub/internal/idioma"
 	"jighub/internal/secciones"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 )
 
@@ -22,7 +24,7 @@ func init() {
 		g.HandleFunc("GET "+b, s.acct(s.copySettingsForm))
 		g.HandleFunc("POST "+b, s.acct(s.copySettingsRun))
 	})
-	vbase.AuditLabels[audit.ProjectSettingsCopied] = "Copió ajustes de otro proyecto"
+	vbase.AuditLabels[audit.ProjectSettingsCopied] = textos.ProyectoAjustesAuditCopiados.En(idioma.ES)
 }
 
 func (s *Server) copier() *copiarajustes.Service {
@@ -42,10 +44,10 @@ func (s *Server) copySettingsVM(w http.ResponseWriter, r *http.Request, u store.
 	sources, targets, err := s.copier().Projects(r.Context(), c, org)
 	if err != nil {
 		s.logErr(r, err)
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer los proyectos", "No se cambió nada. Vuelve a cargar la página.")
+		s.fail(w, r, http.StatusInternalServerError, textos.ProyectoAjustesCopNoProyectos.T(r.Context()), textos.ProyectoAjustesRegRecarga.T(r.Context()))
 		return vbase.CopySettingsVM{}, org, false
 	}
-	vm := vbase.CopySettingsVM{OrgVM: s.orgBase(w, r, u, c, org, role, "proyectos", "Copiar ajustes"), Max: copiarajustes.MaxProjects}
+	vm := vbase.CopySettingsVM{OrgVM: s.orgBase(w, r, u, c, org, role, "proyectos", textos.ProyectoAjustesCopTitulo.T(r.Context())), Max: copiarajustes.MaxProjects}
 	for _, p := range sources {
 		vm.Sources = append(vm.Sources, vbase.CopyChoice{Value: p.Slug, Label: p.Name + " (" + p.Slug + ")", Checked: p.Slug == req.Source})
 	}
@@ -53,13 +55,13 @@ func (s *Server) copySettingsVM(w http.ResponseWriter, r *http.Request, u store.
 		vm.Targets = append(vm.Targets, vbase.CopyChoice{Value: p.Slug, Label: p.Name + " (" + p.Slug + ")", Checked: slices.Contains(req.Targets, p.Slug)})
 	}
 	for _, k := range copiarajustes.Kinds {
-		vm.Kinds = append(vm.Kinds, vbase.CopyChoice{Value: string(k), Label: k.Name(), Checked: slices.Contains(req.Kinds, k)})
+		vm.Kinds = append(vm.Kinds, vbase.CopyChoice{Value: string(k), Label: vbase.CopyKindName(r.Context(), k), Checked: slices.Contains(req.Kinds, k)})
 	}
 	return vm, org, true
 }
 
 func (s *Server) copySettingsForm(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
-	vm, _, ok := s.copySettingsVM(w, r, u, c, copiarajustes.Request{Source: r.URL.Query().Get("origen")})
+	vm, _, ok := s.copySettingsVM(w, r, u, c, copiarajustes.Request{Source: r.URL.Query().Get("origen"), Traducir: true})
 	if !ok {
 		return
 	}
@@ -70,7 +72,7 @@ func (s *Server) copySettingsRun(w http.ResponseWriter, r *http.Request, u store
 	if !s.formOrFail(w, r) {
 		return
 	}
-	req := copiarajustes.Request{Source: r.PostFormValue("origen"), Targets: r.PostForm["destino"]}
+	req := copiarajustes.Request{Source: r.PostFormValue("origen"), Targets: r.PostForm["destino"], Traducir: true}
 	for _, k := range r.PostForm["que"] {
 		req.Kinds = append(req.Kinds, copiarajustes.Kind(k))
 	}
@@ -91,10 +93,10 @@ func (s *Server) copySettingsRun(w http.ResponseWriter, r *http.Request, u store
 	case err == nil:
 		vm.Report = &rep
 	case isUserFacing(err):
-		vm.Problem, status = err.Error(), accounts.HTTPStatus(err)
+		vm.Problem, status = idioma.Mensaje(r.Context(), err), accounts.HTTPStatus(err)
 	default:
 		s.logErr(r, err)
-		vm.Problem, status = "No pudimos leer los ajustes. No se cambió nada: vuelve a intentarlo.", http.StatusInternalServerError
+		vm.Problem, status = textos.ProyectoAjustesCopNoLeidos.T(r.Context()), http.StatusInternalServerError
 	}
 	s.render(w, r, status, vbase.CopySettingsPage(vm))
 }

@@ -10,6 +10,7 @@ import (
 	"net/http"
 
 	"jighub/internal/celdas"
+	"jighub/internal/idioma"
 	"jighub/internal/jigd"
 	"jighub/internal/proposals"
 	"jighub/internal/store"
@@ -148,7 +149,7 @@ func (a *API) propCells(w http.ResponseWriter, r *http.Request, c caller, pr pro
 		return
 	}
 	r = hold(w, r, ctx, 0, release)
-	sides, found, err := a.prop.Props.FileSides(r.Context(), p, pr, file, int(celdas.Limit(file)))
+	sides, found, err := a.prop.Props.FileSides(idioma.Con(r.Context(), "es"), p, pr, file, int(celdas.Limit(file)))
 	switch {
 	case errors.Is(err, context.Canceled):
 		return

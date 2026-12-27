@@ -13,6 +13,7 @@ import (
 
 	"jighub/internal/migrate"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // SweepOrphansArgs repone lo que quedó esperando sin trabajo que lo mueva: entregas de webhooks «pendientes» y migraciones
@@ -86,7 +87,7 @@ func (w *sweepOrphansWorker) Work(ctx context.Context, _ *river.Job[SweepOrphans
 
 func (w *sweepOrphansWorker) sweep(ctx context.Context, age time.Duration, insert func(context.Context, river.JobArgs) error) error {
 	q := store.New(w.pool)
-	const gaveUp = "El trabajo falló y no pudo cerrarse. Reanúdala."
+	gaveUp := textos.ProyectoBaseBTrabajoFallo.T(textos.ProyectoBaseBEnEspanol)
 	// Las imágenes de issues que se subieron y nadie publicó (docs/diseno/IMAGENES-EN-ISSUES.md).
 	if n, err := q.SweepIssueImages(ctx); err != nil {
 		return err
@@ -106,7 +107,7 @@ func (w *sweepOrphansWorker) sweep(ctx context.Context, age time.Duration, inser
 				return derr
 			}
 			if o.discarded || time.Since(d.CreatedAt.Time) > deliveryTooOld {
-				err = q.FailDelivery(ctx, store.FailDeliveryParams{ID: o.id, Error: "no se pudo intentar la entrega"})
+				err = q.FailDelivery(ctx, store.FailDeliveryParams{ID: o.id, Error: textos.ProyectoBaseBSinEntrega.T(textos.ProyectoBaseBEnEspanol)})
 			} else {
 				err = insert(ctx, DeliverWebhookArgs{DeliveryID: o.id})
 			}

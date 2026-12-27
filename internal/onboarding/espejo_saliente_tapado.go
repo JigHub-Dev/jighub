@@ -30,7 +30,7 @@ type gitCommit struct{ sha, header, msg string }
 // posterior a lo ya enviado, que no se mira.
 func (s *Service) maskPush(ctx context.Context, dir string, tr *transport, u *url.URL, token string, m store.ProjectPushMirror, limit int64, onlyNew bool, head string) (string, error) {
 	failed := func(err error) error {
-		return &Failure{Code: CodeGit, Msg: oculto("No se pudo preparar la historia que se iba a enviar. Se vuelve a probar solo.", err)}
+		return &Failure{Code: CodeGit, Msg: oculto("No se pudo preparar la historia que se iba a enviar. Se vuelve a probar solo.", err)} // idioma: no, se guarda; lo traduce textos.EntregaBEnvioGuardado
 	}
 	revs := []string{sendRef}
 	if onlyNew {
@@ -87,7 +87,7 @@ func readCommits(ctx context.Context, dir string, revs ...string) ([]gitCommit, 
 		size, ok := strings.CutPrefix(line, id+" commit ")
 		n, err := strconv.Atoi(size)
 		if !ok || err != nil || n < 0 || n >= len(rest) {
-			return nil, fmt.Errorf("git cat-file: respuesta inesperada para %s", id)
+			return nil, fmt.Errorf("git cat-file: respuesta inesperada para %s", id) // idioma: no, error interno
 		}
 		c := gitCommit{sha: id, header: rest[:n]}
 		if i := strings.Index(c.header, "\n\n"); i >= 0 {
@@ -131,7 +131,7 @@ func maskCommits(ctx context.Context, dir, head string, commits []gitCommit, sen
 			return "", err
 		}
 		if !slices.Equal(strings.Fields(got), ids) {
-			return "", fmt.Errorf("git hash-object no escribió las confirmaciones esperadas")
+			return "", fmt.Errorf("git hash-object no escribió las confirmaciones esperadas") // idioma: no, error interno
 		}
 	}
 	if id, ok := moved[head]; ok {

@@ -8,7 +8,6 @@ package issues
 import (
 	"context"
 	"errors"
-	"fmt"
 	"slices"
 	"strings"
 	"time"
@@ -17,17 +16,18 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"jighub/internal/conv"
+	"jighub/internal/idioma"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 const (
 	QueueCapMaxTokens  = 1_000_000_000_000_000
 	QueueCapMaxMinutes = 43200 // 30 días
-	queueCapWaiting    = "pasó su tope: espera a que una persona lo suba o vuelva a ponerlo"
 )
 
 // ErrQueueCap es un tope o unos tokens fuera de rango.
-var ErrQueueCap = errors.New("el tope va en tokens declarados (hasta 10^15) y en minutos (hasta 43200); 0 quita ese tope")
+var ErrQueueCap = idioma.NuevoError(textos.IssuesETopeTarea)
 
 // QueueCap es el tope de una tarea y lo que lleva, sumando todas las tomas desde que se puso.
 type QueueCap struct {
@@ -51,13 +51,16 @@ func (c QueueCap) Over() bool {
 func (c QueueCap) Minutes() int { return int(c.Elapsed / time.Minute) }
 
 // Text es lo que lleva contra su tope; "" sin tope.
-func (c QueueCap) Text() string {
+func (c QueueCap) Text() string { return c.TextIn(textos.IssuesEEspanol()) }
+
+// TextIn es Text en el idioma de ctx.
+func (c QueueCap) TextIn(ctx context.Context) string {
 	var parts []string
 	if c.MaxTokens > 0 {
-		parts = append(parts, fmt.Sprintf("tokens declarados %d de %d", c.Tokens, c.MaxTokens))
+		parts = append(parts, textos.IssuesETopeTokens.T(ctx, c.Tokens, c.MaxTokens))
 	}
 	if c.MaxMinutes > 0 {
-		parts = append(parts, fmt.Sprintf("%d de %d minutos", c.Minutes(), c.MaxMinutes))
+		parts = append(parts, textos.IssuesETopeMinutos.T(ctx, c.Minutes(), c.MaxMinutes))
 	}
 	return strings.Join(parts, "; ")
 }

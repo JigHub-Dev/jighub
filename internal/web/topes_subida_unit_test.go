@@ -1,8 +1,11 @@
 package web
 
 import (
+	"context"
 	"strings"
 	"testing"
+
+	"jighub/internal/idioma"
 )
 
 func TestTopesDeSubidaDichos(t *testing.T) {
@@ -13,7 +16,7 @@ func TestTopesDeSubidaDichos(t *testing.T) {
 		{configTopes(128, 15000), "Un proyecto admite hasta 15 000 archivos. Al subir a un proyecto vacío, los archivos de más de 10 MB no entran: se quedan fuera y la orden los nombra."},
 		{uploadTopes{SubidaMB: 64, ArchivoMB: 7}, "Al subir a un proyecto vacío, los archivos de más de 7 MB no entran: se quedan fuera y la orden los nombra."},
 	} {
-		if got := uploadCaps(c.t); got != c.want {
+		if got := uploadCaps(idioma.Con(context.Background(), "es"), c.t); got != c.want {
 			t.Errorf("%+v: %q, se esperaba %q", c.t, got, c.want)
 		}
 	}
@@ -23,7 +26,7 @@ func TestTopesDeSubidaDichos(t *testing.T) {
 func TestRechazosDeSubidaConSusArreglos(t *testing.T) {
 	texto := func(t uploadTopes) string {
 		var b strings.Builder
-		for _, x := range uploadTroubles(t) {
+		for _, x := range uploadTroubles(idioma.Con(context.Background(), "es"), t) {
 			b.WriteString(x.Que + " | " + x.Dice + " | " + x.Arreglo + " | " + x.Orden + "\n")
 		}
 		return b.String()

@@ -1,20 +1,23 @@
 package vbase
 
-import "jighub/internal/web/ui"
+import (
+	"jighub/internal/web/ui"
+	"jighub/internal/textos"
+)
 
 templ ExposedPage(vm ExposedVM) {
 	@ui.Shell(ShellProps(ctx, vm.Page, "")) {
 		<div class="pagina">
 			<header class="pagina-cab">
 				<div>
-					<h1>Secretos a la vista</h1>
-					<p>Credenciales que todavía valen y cuyo secreto está escrito en jighub. Anúlalas, crea otras y quita el secreto de donde se publicó.</p>
+					<h1>{ textos.ProyectoVariosSecretosALaVista.T(ctx) }</h1>
+					<p>{ textos.ProyectoVariosSecretosExplica.T(ctx) }</p>
 				</div>
 			</header>
 			@SettingsTabs("tokens")
-			<section class="seccion" aria-label="Secretos a la vista">
+			<section class="seccion" aria-label={ textos.ProyectoVariosSecretosALaVista.T(ctx) }>
 				if len(vm.Items) == 0 {
-					<p class="mut sesiones-nota">No hay ningún secreto tuyo a la vista.</p>
+					<p class="mut sesiones-nota">{ textos.ProyectoVariosNingunSecreto.T(ctx) }</p>
 				} else {
 					<ul class="filas sesiones" role="list">
 						for _, x := range vm.Items {
@@ -22,15 +25,15 @@ templ ExposedPage(vm ExposedVM) {
 								<div class="fila-id">
 									@ui.Icon("key-round")
 									<div>
-										<b>{ exposedTitle(x) }</b>
-										<small>Visto en { x.Where }</small>
-										<small>Desde @ui.TimeEl(x.Found)</small>
+										<b>{ exposedTitle(ctx, x) }</b>
+										<small>{ textos.ProyectoVariosVistoEn.T(ctx, x.Where) }</small>
+										<small>{ textos.ProyectoVariosDesde.T(ctx) } @ui.TimeEl(x.Found)</small>
 									</div>
 								</div>
 								<div class="fila-datos"></div>
 								<div class="fila-acciones">
 									<form method="post" action={ templ.SafeURL(ExposedPath + "/" + x.ID.String() + "/anular") }>
-										@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Anular", Small: true, Type: "submit", Attrs: templ.Attributes{"aria-label": "Anular " + exposedTitle(x)}})
+										@ui.Button(ui.ButtonProps{Variant: "secundario", Label: textos.ProyectoVariosAnular.T(ctx), Small: true, Type: "submit", Attrs: templ.Attributes{"aria-label": textos.ProyectoVariosAnularEste.T(ctx, exposedTitle(ctx, x))}})
 									</form>
 								</div>
 							</li>
@@ -38,7 +41,7 @@ templ ExposedPage(vm ExposedVM) {
 					</ul>
 				}
 				if vm.Truncated {
-					<p class="mut sesiones-nota">Hay más de los que se ven aquí: al anular estos salen los demás.</p>
+					<p class="mut sesiones-nota">{ textos.ProyectoVariosHayMasSecretos.T(ctx) }</p>
 				}
 			</section>
 		</div>

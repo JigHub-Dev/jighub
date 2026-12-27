@@ -19,7 +19,6 @@ import (
 	"jighub/internal/authz"
 	"jighub/internal/automations"
 	"jighub/internal/autoria"
-	"jighub/internal/boards"
 	"jighub/internal/checks"
 	"jighub/internal/codesearch"
 	"jighub/internal/community"
@@ -208,7 +207,7 @@ func (a *API) denialOf(c caller, act authz.Action) (string, denial) {
 func (a *API) membersOnly(w http.ResponseWriter, c caller, msg string) {
 	how := "Pide un rol a quien administra el proyecto."
 	if c.actor.Kind == "agent" {
-		how = "Pídele a quien responde por ti que te dé un rol en el proyecto (en la web: Ajustes del proyecto → Acceso, con tu usuario «" + c.actor.Handle + "»)."
+		how = "Pídele a quien responde por ti que te dé un rol en el proyecto (en la web: Ajustes del proyecto → Quién puede → Acceso, con tu usuario «" + c.actor.Handle + "»)."
 	}
 	fail(w, http.StatusForbidden, "forbidden", msg+" "+how)
 }
@@ -465,7 +464,6 @@ var fixedCaps = []struct {
 	{automations.ErrTooMany, "automation_rules", automations.MaxRules, "Borra alguna regla."},
 	{automations.ErrTooManyRecurring, "recurring_issues", automations.MaxRecurring, "Borra alguno."},
 	{autoria.ErrIntentLimit, "intents", autoria.MaxIntentsPerAccount, "Caben también 200 por proyecto: retira alguno o espera a que venzan."},
-	{boards.ErrMyViewLimit, "my_board_views", boards.MaxMyViews, "Por tablero (y 200 en la organización): borra alguna."},
 	{checks.ErrLimit, "checks_per_change", checks.MaxPerTx, "Reporta con uno de los nombres que ya tiene."},
 	{community.ErrTooManyTopics, "followed_topics", community.TopicFollowsMax, "Deja de seguir alguno."},
 	{issues.ErrCrossLimit, "cross_project_relations", issues.MaxCrossLinks, "Quita alguna relación."},

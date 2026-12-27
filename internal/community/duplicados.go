@@ -37,8 +37,8 @@ var dupAccents = strings.NewReplacer("á", "a", "é", "e", "í", "i", "ó", "o",
 
 var dupStop = func() map[string]bool {
 	out := map[string]bool{}
-	for _, w := range strings.Fields("el la los las un una unos unas de del al en y o que con por para sin sobre se no si es son al como cuando donde pero mas muy hay ya su sus lo le " +
-		"the an and or of to in on for with without is are be it not no when how why does do can could should from this that at as by") {
+	for _, w := range strings.Fields("el la los las un una unos unas de del al en y o que con por para sin sobre se no si es son al como cuando donde pero mas muy hay ya su sus lo le " + // idioma: no
+		"the an and or of to in on for with without is are be it not no when how why does do can could should from this that at as by") { // idioma: no
 		out[w] = true
 	}
 	return out

@@ -73,7 +73,7 @@ func (w *flushMailWorker) Work(ctx context.Context, _ *river.Job[FlushMailArgs])
 			err = nil // se acabó la tanda, no el trabajo
 		}
 		if err == nil && failed > 0 {
-			err = fmt.Errorf("%d correos no salieron; el último: %w", failed, last)
+			err = fmt.Errorf("%d correos no salieron; el último: %w", failed, last) // idioma: no
 		}
 		return err
 	})

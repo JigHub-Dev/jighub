@@ -1,5 +1,5 @@
 // Package projectexport prepara en segundo plano un zip con todo lo de un proyecto (código y su historia, issues, propuestas,
-// versiones, wiki, discusiones y tableros) y lo entrega a quien lo pidió (docs/diseno/exportar-proyecto.md).
+// versiones, wiki y discusiones) y lo entrega a quien lo pidió (docs/diseno/exportar-proyecto.md).
 //
 // Reglas: solo el dueño del proyecto, una persona; en el archivo no entran secretos, correos, miembros, avisos de seguridad,
 // texto oculto por moderación ni borradores ajenos; el permiso se mira al pedirlo, al prepararlo, antes de darlo por listo y en
@@ -26,11 +26,12 @@ import (
 
 	"jighub/internal/audit"
 	"jighub/internal/authz"
-	"jighub/internal/boards"
 	"jighub/internal/espacio"
+	"jighub/internal/idioma"
 	"jighub/internal/issueexport"
 	"jighub/internal/releases"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/wiki"
 )
 
@@ -39,16 +40,16 @@ const TTL = 24 * time.Hour
 
 // Cuelga de la carpeta de exportaciones de los issues, que el respaldo no lleva (deploy/backup/backup.sh) y cuyo barrido no
 // entra en subcarpetas.
-var dirParts = []string{"exportaciones", "proyecto"}
+var dirParts = []string{"exportaciones", "proyecto"} // idioma: no (nombres de carpeta)
 
 // Los rechazos que se le enseñan a quien pide o descarga.
 var (
-	ErrNotAllowed = errors.New("Exportar el proyecto entero solo puede hacerlo su dueño.")
-	ErrBusy       = errors.New("Ya hay una exportación de este proyecto en preparación. Espera a que termine.")
-	ErrNotFound   = errors.New("No hay ninguna exportación tuya con ese identificador.")
-	ErrNotReady   = errors.New("Ese archivo no está disponible: no terminó, falló o caducó. Pide otra exportación.")
-	ErrLostAccess = errors.New("El archivo nombra un proyecto que ya no puedes leer. Pide otra exportación.")
-	errTooBig     = errors.New("El archivo del proyecto pasa del tamaño máximo y no se puede preparar.")
+	ErrNotAllowed = idioma.NuevoError(textos.EntregaEExportSoloDueno)
+	ErrBusy       = idioma.NuevoError(textos.EntregaEExportEnMarcha)
+	ErrNotFound   = idioma.NuevoError(textos.EntregaEExportNoHay)
+	ErrNotReady   = idioma.NuevoError(textos.EntregaEExportNoDisponible)
+	ErrLostAccess = idioma.NuevoError(textos.EntregaEExportPerdioAcceso)
+	errTooBig     = errors.New("El archivo del proyecto pasa del tamaño máximo y no se puede preparar.") // idioma: no (se guarda; al pintarlo, textos.EntregaEGuardado)
 )
 
 // Limits son los topes del archivo. Lo que no cabe se queda fuera y el índice lo dice.
@@ -62,19 +63,20 @@ type Limits struct {
 	WikiImagesBytes  int64
 	// DiscussionFilesBytes es lo que suman las imágenes y archivos que enlazan las discusiones.
 	DiscussionFilesBytes int64
+	LeftFilesBytes       int64 // lo dejado en pedidos, todo junto
 	WikiVersions         int   // versiones de la historia de la wiki, entre todas las páginas
 	WikiHistoryBytes     int64 // el texto de todas ellas
 	HistoryBytes         int64 // el bundle con la historia del código: entero o nada
 	Discussions          int
-	Boards               int // tableros de los que salen tarjetas
 }
 
 // DefaultLimits son los de producción.
 var DefaultLimits = Limits{
 	ArchiveBytes: 2 << 30, Proposals: 5000, DiffBytes: 64 << 20, Releases: 1000,
 	AttachmentBytes: 100 << 20, AttachmentsBytes: 512 << 20, WikiImagesBytes: 100 << 20, DiscussionFilesBytes: 100 << 20,
-	WikiVersions: 5000, WikiHistoryBytes: 64 << 20,
-	HistoryBytes: 1 << 30, Discussions: 5000, Boards: 100,
+	LeftFilesBytes: 256 << 20,
+	WikiVersions:   5000, WikiHistoryBytes: 64 << 20,
+	HistoryBytes: 1 << 30, Discussions: 5000,
 }
 
 // Service pide, prepara, entrega y barre las exportaciones de proyecto.
@@ -87,7 +89,6 @@ type Service struct {
 	Wiki     *wiki.Service
 	Releases *releases.Service
 	Issues   *issueexport.Service
-	Boards   *boards.Service
 	// Code escribe los archivos de la punta; la pone la web, que tiene el recorrido de la descarga.
 	Code CodeSource
 	// History trae la historia del código; la pone la web, como Code.
@@ -118,7 +119,7 @@ func (s *Service) max() Limits {
 	return s.Max
 }
 
-func (s *Service) dir() string { return filepath.Join(append([]string{s.Dir}, dirParts...)...) }
+func (s *Service) dir() string { return filepath.Join(append([]string{s.Dir}, dirParts...)...) } // idioma: no (nombres de carpeta)
 
 func (s *Service) path(id uuid.UUID) string { return filepath.Join(s.dir(), id.String()+".zip") }
 
@@ -159,7 +160,7 @@ func (s *Service) Request(ctx context.Context, p store.Project, u store.User, hi
 	if authz.DiskFull() {
 		return none, authz.ErrDiskFull
 	}
-	if err := s.Space.CheckRoom(ctx, p.OrgID, 1); err != nil {
+	if err := s.Space.CheckDownload(ctx, p.OrgID, 1); err != nil {
 		return none, err
 	}
 	row, err := s.Q.InsertProjectExport(ctx, store.InsertProjectExportParams{ProjectID: p.ID, RequestedBy: u.ID,
@@ -172,7 +173,7 @@ func (s *Service) Request(ctx context.Context, p store.Project, u store.User, hi
 		return none, err
 	}
 	if err := s.Enqueue(ctx, row.ID); err != nil {
-		s.Fail(ctx, row.ID, "No se pudo encolar. Pide otra.")
+		s.Fail(ctx, row.ID, "No se pudo encolar. Pide otra.") // idioma: no (se guarda; al pintarlo, textos.EntregaEGuardado)
 		return none, err
 	}
 	s.log(ctx, p, authz.ActorIn(ctx, u), audit.ProjectExportRequested, audit.OK, ip, map[string]any{"export": row.ID.String(), "history": history})
@@ -182,7 +183,7 @@ func (s *Service) Request(ctx context.Context, p store.Project, u store.User, hi
 // Fail deja la exportación como fallida con why, que se le enseña a quien la pidió.
 func (s *Service) Fail(ctx context.Context, id uuid.UUID, why string) {
 	if _, err := s.Q.FailProjectExport(ctx, store.FailProjectExportParams{ID: id, Error: why}); err != nil {
-		slog.Error("exportar proyecto: no se pudo anotar el fallo", "exportación", id, "error", err)
+		slog.Error("exportar proyecto: no se pudo anotar el fallo", "exportación", id, "error", err) // idioma: no (registro)
 	}
 }
 
@@ -197,7 +198,7 @@ func (s *Service) Run(ctx context.Context, id uuid.UUID) error {
 	}
 	p, err := s.Q.GetProjectByID(ctx, row.ProjectID)
 	if errors.Is(err, pgx.ErrNoRows) {
-		s.Fail(ctx, id, "El proyecto ya no existe.")
+		s.Fail(ctx, id, "El proyecto ya no existe.") // idioma: no (se guarda; al pintarlo, textos.EntregaEGuardado)
 		return nil
 	}
 	if err != nil {
@@ -209,7 +210,7 @@ func (s *Service) Run(ctx context.Context, id uuid.UUID) error {
 	}
 	// deny anota el fallo definitivo y lo audita.
 	deny := func(why string) error {
-		s.Fail(ctx, id, why)
+		s.Fail(ctx, id, why) // idioma: no (se guarda; al pintarlo, textos.EntregaEGuardado)
 		s.log(ctx, p, authz.ActorOf(u), audit.ProjectExportFailed, audit.Denied, "", map[string]any{"export": id.String(), "reason": why})
 		return nil
 	}
@@ -227,7 +228,7 @@ func (s *Service) Run(ctx context.Context, id uuid.UUID) error {
 		return err
 	}
 	if authz.DiskFull() {
-		return deny(authz.ErrDiskFull.Error())
+		return deny(authz.ErrDiskFull.Error()) // idioma: no (se guarda; al pintarlo, textos.EntregaEGuardado)
 	}
 
 	if err := os.MkdirAll(s.dir(), 0o700); err != nil {
@@ -243,7 +244,7 @@ func (s *Service) Run(ctx context.Context, id uuid.UUID) error {
 	}()
 	res, err := s.build(ctx, tmp, id, p, u, row.WithHistory)
 	if errors.Is(err, errTooBig) {
-		return deny(errTooBig.Error())
+		return deny(errTooBig.Error()) // idioma: no (se guarda; al pintarlo, textos.EntregaEGuardado)
 	}
 	if err != nil {
 		return err
@@ -260,8 +261,8 @@ func (s *Service) Run(ctx context.Context, id uuid.UUID) error {
 		return err
 	}
 	if s.Space.Enforced() {
-		if err := s.Space.HoldFor(ctx, p.OrgID, id, size, TTL); err != nil {
-			return deny("No cabe en el espacio de la organización: " + err.Error())
+		if err := s.Space.HoldDownload(ctx, p.OrgID, id, size, TTL); err != nil {
+			return deny("No cabe en el espacio de la organización: " + err.Error()) // idioma: no (se guarda; al pintarlo, textos.EntregaEGuardado)
 		}
 	}
 	if err := os.Rename(tmp.Name(), s.path(id)); err != nil {
@@ -281,7 +282,7 @@ func (s *Service) Run(ctx context.Context, id uuid.UUID) error {
 	}
 	older, err := s.Q.ExpireOlderProjectExports(ctx, store.ExpireOlderProjectExportsParams{ProjectID: p.ID, RequestedBy: u.ID, ID: id})
 	if err != nil {
-		slog.Warn("exportar proyecto: no se caducaron las anteriores", "proyecto", p.Slug, "error", err)
+		slog.Warn("exportar proyecto: no se caducaron las anteriores", "proyecto", p.Slug, "error", err) // idioma: no (registro)
 	}
 	for _, o := range older {
 		s.remove(ctx, o)
@@ -293,12 +294,12 @@ func (s *Service) Run(ctx context.Context, id uuid.UUID) error {
 // remove borra el archivo de una exportación y suelta su sitio.
 func (s *Service) remove(ctx context.Context, id uuid.UUID) {
 	if err := os.Remove(s.path(id)); err != nil && !errors.Is(err, fs.ErrNotExist) {
-		slog.Error("exportar proyecto: no se pudo borrar el archivo", "exportación", id, "error", err)
+		slog.Error("exportar proyecto: no se pudo borrar el archivo", "exportación", id, "error", err) // idioma: no (registro)
 		return
 	}
 	if s.Space.Enforced() {
 		if err := s.Space.Unhold(ctx, id); err != nil {
-			slog.Warn("exportar proyecto: no se soltó el espacio apartado", "exportación", id, "error", err)
+			slog.Warn("exportar proyecto: no se soltó el espacio apartado", "exportación", id, "error", err) // idioma: no (registro)
 		}
 	}
 }
@@ -348,7 +349,7 @@ func (s *Service) Sweep(ctx context.Context) error {
 	if _, err := s.Q.ExpireOverdueProjectExports(ctx); err != nil {
 		return err
 	}
-	if _, err := s.Q.FailStuckProjectExports(ctx, "No se terminó de preparar. Pide otra."); err != nil {
+	if _, err := s.Q.FailStuckProjectExports(ctx, "No se terminó de preparar. Pide otra."); err != nil { // idioma: no (se guarda; al pintarlo, textos.EntregaEGuardado)
 		return err
 	}
 	if _, err := s.Q.ForgetOldProjectExports(ctx); err != nil {
@@ -389,7 +390,7 @@ func (s *Service) Sweep(ctx context.Context) error {
 		case ".part":
 			if state != "running" {
 				if err := os.Remove(filepath.Join(s.dir(), name)); err != nil && !errors.Is(err, fs.ErrNotExist) {
-					return fmt.Errorf("borrar %s: %w", name, err)
+					return fmt.Errorf("borrar %s: %w", name, err) // idioma: no (error interno)
 				}
 			}
 		}

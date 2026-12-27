@@ -13,8 +13,10 @@ import (
 
 	"jighub/internal/audit"
 	"jighub/internal/authz"
+	"jighub/internal/idioma"
 	"jighub/internal/jigd"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/trunks"
 	"jighub/internal/web/ui"
 	"jighub/internal/web/vistas/vbase"
@@ -22,17 +24,13 @@ import (
 )
 
 func init() {
-	for k, v := range map[string][2]string{
-		"tronco-creado":         {"ok", "Tronco creado."},
-		"tronco-cerrado":        {"ok", "Tronco cerrado: queda como historia, de solo lectura."},
-		"tronco-ajustes":        {"ok", "Ajustes de troncos guardados."},
-		"marcador-creado":       {"ok", "Marcador creado."},
-		"marcador-movido":       {"ok", "Marcador movido."},
-		"marcador-borrado":      {"ok", "Marcador borrado. Su nombre no se vuelve a usar."},
-		"marcadores-protegidos": {"ok", "Marcadores protegidos guardados."},
-	} {
-		flashTexts[k] = v
-	}
+	flashAdd("tronco-creado", "ok", textos.RevisionTroncoAvisoTroncoCreado)
+	flashAdd("tronco-cerrado", "ok", textos.RevisionTroncoAvisoTroncoCerrado)
+	flashAdd("tronco-ajustes", "ok", textos.RevisionTroncoAvisoTroncoAjustes)
+	flashAdd("marcador-creado", "ok", textos.RevisionTroncoAvisoMarcadorCreado)
+	flashAdd("marcador-movido", "ok", textos.RevisionTroncoAvisoMarcadorMovido)
+	flashAdd("marcador-borrado", "ok", textos.RevisionTroncoAvisoMarcadorBorrado)
+	flashAdd("marcadores-protegidos", "ok", textos.RevisionTroncoAvisoMarcadoresProtegidos)
 }
 
 func (s *Server) registerTroncos(p *http.ServeMux) {
@@ -111,7 +109,7 @@ func (s *Server) trunksPage(w http.ResponseWriter, r *http.Request, ref vbase.Pr
 // trunksRender pinta la página de troncos; sel es el tronco cuyos marcadores se enseñan ("" es `principal`).
 func (s *Server) trunksRender(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User, sel, alert string, status int, fill func(*vcodigo.TrunksVM)) {
 	ctx := r.Context()
-	pg, err := s.projectPage(ctx, ref, u, "troncos", "Troncos y marcadores", vbase.Crumb{Label: "Troncos"})
+	pg, err := s.projectPage(ctx, ref, u, "troncos", textos.RevisionTroncoTitulo.T(ctx), vbase.Crumb{Label: textos.BarraTroncos.T(ctx)})
 	if err != nil {
 		s.jigdFail(w, r, err)
 		return
@@ -134,12 +132,12 @@ func (s *Server) trunksRender(w http.ResponseWriter, r *http.Request, ref vbase.
 	}
 	ms, err := s.trunks.Markers(jigd.WithTrunk(ctx, vm.Sel), ref.Project, mps)
 	if err != nil {
-		s.fail(w, r, http.StatusBadGateway, "No pudimos leer los marcadores", err.Error())
+		s.fail(w, r, http.StatusBadGateway, textos.RevisionTroncoNoLeerMarcadores.T(ctx), err.Error())
 		return
 	}
 	patterns, err := s.trunks.Protected(ctx, ref.Project.ID)
 	if err != nil {
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer los ajustes", err.Error())
+		s.fail(w, r, http.StatusInternalServerError, textos.RevisionTroncoNoLeerAjustes.T(ctx), err.Error())
 		return
 	}
 	if u != nil && u.Kind != "agent" && vm.Sel == trunks.Principal && s.pool != nil {
@@ -174,8 +172,8 @@ func (s *Server) trunksRender(w http.ResponseWriter, r *http.Request, ref vbase.
 }
 
 // txRangeText dice qué @N admite un formulario de marcador.
-func txRangeText(tip uint64) string {
-	return "El @N tiene que ser un cambio de este tronco: de @1 a @" + strconv.FormatUint(tip, 10) + "."
+func txRangeText(ctx context.Context, tip uint64) string {
+	return textos.RevisionTroncoRangoN.T(ctx, tip)
 }
 
 func (s *Server) txFromForm(v string, tip uint64) (uint64, bool) {
@@ -201,10 +199,10 @@ func trunkActor(u store.User) trunks.Actor {
 func (s *Server) trunkFail(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User, sel string, err error, fill func(*vcodigo.TrunksVM)) {
 	if !trunks.IsUserError(err) {
 		s.logErr(r, err)
-		s.trunksRender(w, r, ref, u, sel, "jig no pudo hacerlo. "+jigd.Plain(err), http.StatusBadGateway, fill)
+		s.trunksRender(w, r, ref, u, sel, textos.RevisionTroncoJigNoPudo.T(r.Context(), jigd.PlainIn(r.Context(), err)), http.StatusBadGateway, fill)
 		return
 	}
-	s.trunksRender(w, r, ref, u, sel, err.Error(), http.StatusUnprocessableEntity, fill)
+	s.trunksRender(w, r, ref, u, sel, idioma.Mensaje(r.Context(), err), http.StatusUnprocessableEntity, fill)
 }
 
 func (s *Server) trunkCreate(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u store.User) {
@@ -212,7 +210,7 @@ func (s *Server) trunkCreate(w http.ResponseWriter, r *http.Request, ref vbase.P
 	fill := func(v *vcodigo.TrunksVM) { v.FName, v.FPurpose, v.FOrigin, v.FKeep = name, purpose, from, keep }
 	origin, err := trunks.ParseOrigin(from)
 	if err != nil {
-		s.trunksRender(w, r, ref, &u, "", err.Error(), http.StatusUnprocessableEntity, fill)
+		s.trunksRender(w, r, ref, &u, "", idioma.Mensaje(r.Context(), err), http.StatusUnprocessableEntity, fill)
 		return
 	}
 	if err := s.trunks.Create(r.Context(), ref.Project, trunkActor(u), trunks.CreateInput{Name: name, Purpose: purpose, Origin: origin, Keep: keep}); err != nil {
@@ -243,10 +241,10 @@ func (s *Server) trunkSettings(w http.ResponseWriter, r *http.Request, ref vbase
 	st := trunks.Settings{PerOwner: per, PrincipalPurpose: strings.TrimSpace(r.FormValue("proposito"))}
 	if err := s.trunks.SaveSettings(r.Context(), ref.Project.ID, st); err != nil {
 		if !trunks.IsUserError(err) {
-			s.fail(w, r, http.StatusInternalServerError, "No se guardaron los ajustes", err.Error())
+			s.fail(w, r, http.StatusInternalServerError, textos.RevisionTroncoNoSeGuardaronAjustes.T(r.Context()), err.Error())
 			return
 		}
-		s.trunksRender(w, r, ref, &u, "", err.Error(), http.StatusUnprocessableEntity, nil)
+		s.trunksRender(w, r, ref, &u, "", idioma.Mensaje(r.Context(), err), http.StatusUnprocessableEntity, nil)
 		return
 	}
 	s.audit.Log(r.Context(), audit.TrunkSettings(ref.Project.OrgID, ref.Project.ID, clientIP(r), st.PerOwner).By(authz.ActorOf(u)))
@@ -260,10 +258,10 @@ func (s *Server) protectedSave(w http.ResponseWriter, r *http.Request, ref vbase
 	list := strings.FieldsFunc(written, func(c rune) bool { return c == ',' || unicode.IsSpace(c) })
 	if _, err := s.trunks.SaveProtected(r.Context(), ref.Project, trunkActor(u), list); err != nil {
 		if !trunks.IsUserError(err) {
-			s.fail(w, r, http.StatusInternalServerError, "No se guardaron los ajustes", err.Error())
+			s.fail(w, r, http.StatusInternalServerError, textos.RevisionTroncoNoSeGuardaronAjustes.T(r.Context()), err.Error())
 			return
 		}
-		s.trunksRender(w, r, ref, &u, "", err.Error(), http.StatusUnprocessableEntity, func(v *vcodigo.TrunksVM) { v.Protected = written })
+		s.trunksRender(w, r, ref, &u, "", idioma.Mensaje(r.Context(), err), http.StatusUnprocessableEntity, func(v *vcodigo.TrunksVM) { v.Protected = written })
 		return
 	}
 	s.setFlash(w, "marcadores-protegidos")
@@ -283,7 +281,7 @@ func (s *Server) markerTrunk(ctx context.Context, ref vbase.ProjectRef, r *http.
 	}
 	t, ok := res.Find(sel)
 	if !ok {
-		return sel, 0, &jigd.Error{Op: "trunks", Code: "NotFound", Message: "el tronco " + sel + " no existe"}
+		return sel, 0, &jigd.Error{Op: "trunks", Code: "NotFound", Message: textos.RevisionTroncoNoExisteEse.T(ctx, sel)}
 	}
 	return sel, t.Tip, nil
 }
@@ -301,7 +299,7 @@ func (s *Server) markerCreate(w http.ResponseWriter, r *http.Request, ref vbase.
 	}
 	tx, ok := s.txFromForm(r.FormValue("cambio"), tip)
 	if !ok {
-		s.trunksRender(w, r, ref, &u, sel, txRangeText(tip), http.StatusUnprocessableEntity, fill)
+		s.trunksRender(w, r, ref, &u, sel, txRangeText(ctx, tip), http.StatusUnprocessableEntity, fill)
 		return
 	}
 	if err := s.trunks.CreateMarker(jigd.WithTrunk(ctx, sel), ref.Project, trunkActor(u), name, kind, tx, reason); err != nil {
@@ -337,7 +335,7 @@ func (s *Server) markerMove(w http.ResponseWriter, r *http.Request, ref vbase.Pr
 	}
 	tx, ok := s.txFromForm(r.FormValue("cambio"), tip)
 	if !ok {
-		s.trunksRender(w, r, ref, &u, sel, txRangeText(tip), http.StatusUnprocessableEntity, nil)
+		s.trunksRender(w, r, ref, &u, sel, txRangeText(ctx, tip), http.StatusUnprocessableEntity, nil)
 		return
 	}
 	if err := s.trunks.MoveMarker(jigd.WithTrunk(ctx, sel), ref.Project, trunkActor(u), strings.TrimSpace(r.FormValue("nombre")), tx, strings.TrimSpace(r.FormValue("motivo"))); err != nil {

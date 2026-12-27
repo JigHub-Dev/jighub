@@ -11,8 +11,10 @@ import (
 
 	"jighub/internal/accounts"
 	"jighub/internal/audit"
+	"jighub/internal/idioma"
 	"jighub/internal/jobs"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 )
 
@@ -26,7 +28,7 @@ func init() {
 		g.HandleFunc("GET "+jobsPath, s.adminOnly(s.adminJobsView))
 		g.HandleFunc("POST "+jobsPath+"/reintentar", s.adminOnly(s.adminJobsRetry))
 	})
-	vbase.AuditLabels[audit.JobsRetried] = "Reintentó trabajos de fondo"
+	vbase.AuditLabels[audit.JobsRetried] = textos.ProyectoVariosAudReintento.En(idioma.ES)
 }
 
 // SetJobsControl conecta las colas: las usan /admin y la API.
@@ -58,15 +60,15 @@ func (s *Server) adminJobsView(w http.ResponseWriter, r *http.Request, _ store.U
 	}
 	plainText(w)
 	if len(queues) == 0 {
-		fmt.Fprintln(w, "No hay trabajos pendientes ni descartados.")
+		fmt.Fprintln(w, textos.ProyectoVariosNoHayTrabajos.T(r.Context()))
 	}
 	for _, q := range queues {
-		fmt.Fprintf(w, "cola %s, %s: %d, desde %s UTC\n", q.Queue, q.State, q.Jobs, q.Oldest.UTC().Format(time.DateTime))
+		fmt.Fprintln(w, textos.ProyectoVariosColaEstado.T(r.Context(), q.Queue, q.State, q.Jobs)+textos.ProyectoVariosDesdeUTC.T(r.Context(), q.Oldest.UTC().Format(time.DateTime)))
 	}
 	if len(discarded) > 0 {
-		fmt.Fprintf(w, "\nÚltimos descartados (hasta %d):\n", discardedListed)
+		fmt.Fprintf(w, "\n%s\n", textos.ProyectoVariosUltimosDescartados.T(r.Context(), discardedListed))
 		for _, d := range discarded {
-			fmt.Fprintf(w, "%d  %s, %d intentos, %s UTC\n", d.ID, d.Kind, d.Attempts, d.Finalized.UTC().Format(time.DateTime))
+			fmt.Fprintf(w, "%d  %s, %s, %s UTC\n", d.ID, d.Kind, textos.ProyectoVariosIntentos.T(r.Context(), d.Attempts), d.Finalized.UTC().Format(time.DateTime))
 		}
 	}
 }
@@ -88,8 +90,8 @@ func (s *Server) adminJobsRetry(w http.ResponseWriter, r *http.Request, _ store.
 		slog.WarnContext(r.Context(), "reintentar trabajos: no se pudo anotar", "error", err)
 	}
 	plainText(w)
-	fmt.Fprintf(w, "Trabajos puestos otra vez en la cola: %d\n", retried)
+	fmt.Fprintln(w, textos.ProyectoVariosPuestosEnCola.T(r.Context(), retried))
 	if failed > 0 {
-		fmt.Fprintf(w, "No se pudieron reintentar: %d\n", failed)
+		fmt.Fprintln(w, textos.ProyectoVariosNoReintentados.T(r.Context(), failed))
 	}
 }

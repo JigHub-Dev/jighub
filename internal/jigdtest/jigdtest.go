@@ -48,7 +48,7 @@ func Binary(t testing.TB) string {
 	home, _ := os.UserHomeDir()
 	b := filepath.Join(home, ".jig", "bin", "jigd")
 	if _, err := os.Stat(b); err != nil {
-		t.Skip("sin binario jigd (JIGHUB_E2E_JIGD o ~/.jig/bin/jigd)")
+		t.Skip("sin binario jigd (JIGHUB_E2E_JIGD o ~/.jig/bin/jigd)") // idioma: no: ayuda de las pruebas
 	}
 	return b
 }
@@ -61,7 +61,7 @@ func CLI(t testing.TB) string {
 	}
 	p := filepath.Join(filepath.Dir(Binary(t)), "jig")
 	if _, err := os.Stat(p); err != nil {
-		t.Skip("sin la CLI jig (JIGHUB_E2E_JIG o `jig` junto a jigd)")
+		t.Skip("sin la CLI jig (JIGHUB_E2E_JIG o `jig` junto a jigd)") // idioma: no: ayuda de las pruebas
 	}
 	return p
 }
@@ -151,7 +151,7 @@ func Start(t testing.TB, opts ...Option) *Server {
 		<-exited
 		logf.Close()
 		if t.Failed() {
-			t.Logf("registro de jigd:\n%s", s.Log())
+			t.Logf("registro de jigd:\n%s", s.Log()) // idioma: no: ayuda de las pruebas
 		}
 	})
 
@@ -160,11 +160,11 @@ func Start(t testing.TB, opts ...Option) *Server {
 		if _, err := s.Request("ping", nil); err == nil {
 			return s
 		} else if time.Now().After(deadline) {
-			t.Fatalf("jigd no contesta: %v\n%s", err, s.Log())
+			t.Fatalf("jigd no contesta: %v\n%s", err, s.Log()) // idioma: no: ayuda de las pruebas
 		}
 		select {
 		case <-exited:
-			t.Fatalf("jigd se cerró al arrancar:\n%s", s.Log())
+			t.Fatalf("jigd se cerró al arrancar:\n%s", s.Log()) // idioma: no: ayuda de las pruebas
 		case <-time.After(50 * time.Millisecond):
 		}
 	}
@@ -199,7 +199,7 @@ func (s *Server) Log() string {
 // son del servidor de jighub no salen.
 func (s *Server) Request(op string, args map[string]any) (json.RawMessage, error) {
 	if !jigdops.Allowed(op) {
-		return nil, fmt.Errorf("jigdtest: «%s» no es una operación del servidor de jighub", op)
+		return nil, fmt.Errorf("jigdtest: «%s» no es una operación del servidor de jighub", op) // idioma: no: ayuda de las pruebas
 	}
 	if args == nil {
 		args = map[string]any{}
@@ -281,7 +281,7 @@ const maxInline = 4<<20 - 64<<10
 func (s *Server) createFromGit(name string, files map[string]string) {
 	s.t.Helper()
 	if _, err := exec.LookPath("git"); err != nil {
-		s.t.Skip("sin git")
+		s.t.Skip("sin git") // idioma: no: ayuda de las pruebas
 	}
 	dir := filepath.Join(s.Home, "origen-"+name)
 	Write(s.t, dir, files)
@@ -298,7 +298,7 @@ func (s *Server) createFromGit(name string, files map[string]string) {
 	}
 	raw := s.Call("git_import", map[string]any{"project": name, "repo": dir, "history": false})
 	if s.decode(raw, &imported); imported.ExcludedCount != 0 {
-		s.t.Fatalf("jig dejó archivos fuera: %s", raw)
+		s.t.Fatalf("jig dejó archivos fuera: %s", raw) // idioma: no: ayuda de las pruebas
 	}
 }
 
@@ -349,7 +349,7 @@ func (s *Server) Land(project, trunk, motive string, files map[string]string) ui
 	raw := s.Call("land", args)
 	s.decode(raw, &landed)
 	if !landed.Landed {
-		s.t.Fatalf("land de %q no entró: %s", motive, raw)
+		s.t.Fatalf("land de %q no entró: %s", motive, raw) // idioma: no: ayuda de las pruebas
 	}
 	return landed.Tx
 }

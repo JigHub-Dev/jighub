@@ -3,7 +3,9 @@ package vrevision
 import (
 	"strconv"
 
+	"jighub/internal/idioma"
 	"jighub/internal/proposals"
+	"jighub/internal/textos"
 	"jighub/internal/web/ui"
 	"jighub/internal/web/vistas/vbase"
 )
@@ -13,33 +15,33 @@ templ PropGlobalView(vm PropGlobalVM) {
 		<div class="pagina">
 			<header class="pagina-cab">
 				<div>
-					<h1>Propuestas</h1>
-					<p>De todos tus proyectos: las que puedes revisar y unir, y las que propusiste tú o tus agentes.</p>
-					<p><a href="/por-revisar">Me toca revisar: todo lo que espera por ti, por orden</a></p>
-					<p><a href="/enviado">Lo que mandaste a otros: en qué quedó y qué te toca</a></p>
+					<h1>{ textos.RevisionPropuestasPropuestas.T(ctx) }</h1>
+					<p>{ textos.RevisionPropuestasGlobalIntro.T(ctx) }</p>
+					<p><a href="/">{ textos.RevisionPropuestasEnInicio.T(ctx) }</a></p>
+					<p><a href="/enviado">{ textos.RevisionPropuestasLoQueMandaste.T(ctx) }</a></p>
 				</div>
 			</header>
 			@ui.Tabs([]ui.TabItem{
-				{Key: PropTabReview, Label: "Por revisar", Href: propGlobalHref(PropTabReview, proposals.StateOpen, 1)},
-				{Key: PropTabMine, Label: "Mías", Href: propGlobalHref(PropTabMine, proposals.StateOpen, 1)},
-				{Key: PropTabAll, Label: "Todas", Href: propGlobalHref(PropTabAll, proposals.StateOpen, 1)},
+				{Key: PropTabReview, Label: textos.RevisionPropuestasPorRevisar.T(ctx), Href: propGlobalHref(PropTabReview, proposals.StateOpen, 1)},
+				{Key: PropTabMine, Label: textos.RevisionPropuestasMias.T(ctx), Href: propGlobalHref(PropTabMine, proposals.StateOpen, 1)},
+				{Key: PropTabAll, Label: textos.RevisionPropuestasTodas.T(ctx), Href: propGlobalHref(PropTabAll, proposals.StateOpen, 1)},
 			}, vm.Tab)
 			<div class="iss-lista">
 				if vm.Tab != PropTabReview {
 					<div class="iss-cab">
 						<span class="iss-estados">
-							<a href={ templ.SafeURL(propGlobalHref(vm.Tab, proposals.StateOpen, 1)) } aria-current={ vbase.BoolStr(vm.State == proposals.StateOpen) }>Abiertas</a>
-							<a href={ templ.SafeURL(propGlobalHref(vm.Tab, proposals.StateMerged, 1)) } aria-current={ vbase.BoolStr(vm.State == proposals.StateMerged) }>Unidas</a>
-							<a href={ templ.SafeURL(propGlobalHref(vm.Tab, proposals.StateClosed, 1)) } aria-current={ vbase.BoolStr(vm.State == proposals.StateClosed) }>Cerradas</a>
+							<a href={ templ.SafeURL(propGlobalHref(vm.Tab, proposals.StateOpen, 1)) } aria-current={ vbase.BoolStr(vm.State == proposals.StateOpen) }>{ textos.RevisionPropuestasAbiertas.T(ctx) }</a>
+							<a href={ templ.SafeURL(propGlobalHref(vm.Tab, proposals.StateMerged, 1)) } aria-current={ vbase.BoolStr(vm.State == proposals.StateMerged) }>{ textos.RevisionPropuestasUnidas.T(ctx) }</a>
+							<a href={ templ.SafeURL(propGlobalHref(vm.Tab, proposals.StateClosed, 1)) } aria-current={ vbase.BoolStr(vm.State == proposals.StateClosed) }>{ textos.RevisionPropuestasCerradasPestana.T(ctx) }</a>
 						</span>
 					</div>
 				}
 				if len(vm.Items) == 0 {
 					<div class="iss-vacio">
 						if vm.Tab == PropTabReview {
-							@ui.EmptyState("Nada por revisar", "Aquí salen las propuestas abiertas de otras personas en los proyectos donde puedes unir.", nil)
+							@ui.EmptyState(textos.RevisionPropuestasNadaPorRevisar.T(ctx), textos.RevisionPropuestasNadaPorRevisarDetalle.T(ctx), nil)
 						} else {
-							@ui.EmptyState("No hay propuestas aquí", "Prueba con otro estado o con otra pestaña.", nil)
+							@ui.EmptyState(textos.RevisionPropuestasNoHayAqui.T(ctx), textos.RevisionPropuestasOtroEstado.T(ctx), nil)
 						}
 					</div>
 				} else {
@@ -49,13 +51,13 @@ templ PropGlobalView(vm PropGlobalVM) {
 						}
 					</ul>
 					if vm.Pages > 1 {
-						<nav class="iss-paginas" aria-label="Páginas">
+						<nav class="iss-paginas" aria-label={ textos.RevisionPropuestasPaginas.T(ctx) }>
 							if vm.N > 1 {
-								<a href={ templ.SafeURL(propGlobalHref(vm.Tab, vm.State, vm.N-1)) }>Anteriores</a>
+								<a href={ templ.SafeURL(propGlobalHref(vm.Tab, vm.State, vm.N-1)) }>{ textos.RevisionPropuestasAnteriores.T(ctx) }</a>
 							}
-							<span>{ "Página " + strconv.Itoa(vm.N) + " de " + strconv.Itoa(vm.Pages) }</span>
+							<span>{ textos.RevisionPropuestasPaginaDe.T(ctx, strconv.Itoa(vm.N), strconv.Itoa(vm.Pages)) }</span>
 							if vm.N < vm.Pages {
-								<a href={ templ.SafeURL(propGlobalHref(vm.Tab, vm.State, vm.N+1)) }>Siguientes</a>
+								<a href={ templ.SafeURL(propGlobalHref(vm.Tab, vm.State, vm.N+1)) }>{ textos.RevisionPropuestasSiguientes.T(ctx) }</a>
 							}
 						</nav>
 					}
@@ -74,13 +76,13 @@ templ propGlobalRow(ref vbase.ProjectRef, p proposals.Proposal, asked, auto bool
 			<p class="prop-titulo">
 				<a href={ templ.SafeURL(ref.Base() + "/propuestas/" + strconv.Itoa(p.Number)) }>{ p.Title }</a>
 				if p.Draft && p.State == proposals.StateOpen {
-					<span class="pill">Borrador</span>
+					<span class="pill">{ textos.ComunBorrador.T(ctx) }</span>
 				}
 				if asked {
-					<span class="pill">Te pidieron revisarla</span>
+					<span class="pill">{ textos.RevisionPropuestasTePidieron.T(ctx) }</span>
 				}
 				if auto {
-					<span class="pill pill-info" title="Se une sola cuando pase la verificación">@ui.Icon("clock")<span>Unir cuando pase</span></span>
+					<span class="pill pill-info" title={ textos.RevisionPropuestasSeUneSolaAlPasar.T(ctx) }>@ui.Icon("clock")<span>{ textos.RevisionPropuestasUnirCuandoPase.T(ctx) }</span></span>
 				}
 				@propMark(vbase.PropRow{Href: ref.Base() + "/propuestas/" + strconv.Itoa(p.Number), Mark: mark})
 			</p>
@@ -91,7 +93,7 @@ templ propGlobalRow(ref vbase.ProjectRef, p proposals.Proposal, asked, auto bool
 					@titleRefs
 				}
 				<span>
-					por
+					{ textos.RevisionPropuestasPor.T(ctx) }
 					if p.Author.Kind == "agent" {
 						@ui.Cuenta(p.Author.Handle, true)
 					} else {
@@ -99,7 +101,7 @@ templ propGlobalRow(ref vbase.ProjectRef, p proposals.Proposal, asked, auto bool
 					}
 				</span>
 				@ui.TimeEl(p.UpdatedAt)
-				<span>{ propFiles(p.Files) } <span class="prop-mas">+{ vbase.CifraEs(p.Added) }</span> <span class="prop-menos">−{ vbase.CifraEs(p.Removed) }</span></span>
+				<span>{ propFiles(ctx, p.Files) } <span class="prop-mas">+{ idioma.Numero(ctx, p.Added) }</span> <span class="prop-menos">−{ idioma.Numero(ctx, p.Removed) }</span></span>
 			</p>
 		</div>
 	</li>

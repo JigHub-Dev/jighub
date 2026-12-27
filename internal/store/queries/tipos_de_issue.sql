@@ -8,6 +8,9 @@ FROM issue_types t WHERE t.org_id = $1 ORDER BY lower(t.name);
 -- name: IssueTypesForOrgs :many
 SELECT * FROM issue_types WHERE org_id = ANY(sqlc.arg(org_ids)::uuid[]);
 
+-- name: IssueTypesSeeded :one
+SELECT EXISTS(SELECT 1 FROM issue_types_seeded WHERE org_id = sqlc.arg(org_id));
+
 -- Los tipos de fábrica, la primera vez: la marca y los tipos entran juntos.
 -- name: SeedIssueTypes :exec
 WITH nueva AS (

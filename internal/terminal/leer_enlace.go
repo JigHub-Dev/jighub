@@ -143,9 +143,6 @@ func lecturaDe(e enlaceweb.Enlace) (lectura, error) {
 		l.valor("tronco", e.Tronco)
 	case enlaceweb.Prueba:
 		con("verificacion prueba", e.Proyecto, e.ID)
-	case enlaceweb.Fragmento:
-		con("fragmento ver", e.ID)
-		l.valor("archivo", e.Ruta)
 	case enlaceweb.Version:
 		con("version ver", e.Proyecto, e.ID)
 	case enlaceweb.Versiones:
@@ -194,7 +191,7 @@ func lecturaDe(e enlaceweb.Enlace) (lectura, error) {
 	return l, nil
 }
 
-var noSeLeeEnlace = uso("Esa página de la web no se lee desde la terminal. Sí: un proyecto, un archivo o carpeta, un cambio, una comparación, una propuesta, un issue,\nuna discusión, una página de la wiki, una ejecución, la verificación, una versión, un hito, un fragmento o una búsqueda.")
+var noSeLeeEnlace = uso("Esa página de la web no se lee desde la terminal. Sí: un proyecto, un archivo o carpeta, un cambio, una comparación, una propuesta, un issue,\nuna discusión, una página de la wiki, una ejecución, la verificación, una versión, un hito o una búsqueda.")
 
 func (p *peticion) leerEnlace() error {
 	if p.valores["simbolo"] != "" {

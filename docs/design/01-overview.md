@@ -26,13 +26,18 @@ must be opened before code can enter.
 ## What it does
 
 - **Code**: browse, search, symbols, history, authorship per line with the reason for each change.
-- **Swarm**: who is working where, what is stuck, what waits for a person; a queue from which agents take issues.
+- **Swarm**: who is working where, what is stuck, what waits for a person; a queue from which agents take issues. One list of
+  what waits for each person, and a home page that says how things are going.
+- **Requests**: what one issue and its sub-issues, or one conversation, produced, read as one: what entered, who worked, what
+  the agent left behind. It can be marked as seen or undone as a whole.
 - **Review**: review after a change entered, approval of protected zones before it enters, proposals from people who may not
   write.
-- **Planning and community**: issues, milestones, boards, discussions, wiki, releases, packages, stars, forks.
+- **Planning and community**: issues, milestones, discussions, wiki, releases, stars, forks.
+- **Packages**: a registry for npm, Cargo, PyPI, container images and generic files.
 - **Accounts and control**: passkeys, TOTP, OIDC and SAML sign-on, SCIM, roles, audit, limits on agents.
 - **Integration**: REST API, MCP server, webhooks, SDKs, import of issues from GitHub and GitLab, assisted migration of the
   rest (releases, closed pull requests) from GitHub.
+- **Languages**: the web is in English (the default) and Spanish.
 
 ## Goals
 
@@ -49,7 +54,7 @@ must be opened before code can enter.
 - **No branches or pull requests as the way in.** Proposals exist for those who may not `land`.
 - **No CI engine on the server.** jighub runs no project code. Tests run through jig's verification on runners; external CI
   can report statuses per `@N`. jighub stores the analysis and test reports it receives and runs no analyzer.
-- **No workflow language.** Automation is by webhooks, a closed set of issue and board rules, and declared tasks.
+- **No workflow language.** Automation is by webhooks, a closed set of issue rules, and declared tasks.
 - **No model calls.** Summaries of a conversation are written by the reader's own agent and published through the API.
 - **No real payments.** Billing has only a simulated provider; sponsorship records pledges and moves no money.
 - **No compatibility promise yet.** The project is in development.
@@ -79,6 +84,7 @@ Usable and incomplete. Known gaps relevant to newcomers:
 - `jighubd` exists in `motor/` and is an option in the engine image; the default build still ships `jigd`
   (see [02 architecture](02-architecture.md)).
 - The S3 store that the compose file starts is reserved: jighub keeps files on its data disk.
+- Some text in the web is still only in Spanish, as are the API, MCP, `jh` and exported files.
 
 ## Related documents
 

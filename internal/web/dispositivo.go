@@ -13,9 +13,11 @@ import (
 	"jighub/internal/accounts"
 	"jighub/internal/audit"
 	"jighub/internal/authz"
+	"jighub/internal/idioma"
 	"jighub/internal/oauthsrv"
 	"jighub/internal/runners"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/tokens"
 	"jighub/internal/web/ui"
 	"jighub/internal/web/vistas/vbase"
@@ -63,7 +65,7 @@ func init() {
 
 func (s *Server) devicePage(w http.ResponseWriter, r *http.Request, u store.User, title string) vbase.Page {
 	noStore(w)
-	return s.pageFor(w, r, u, title, "ajustes", vbase.Crumb{Label: "Ajustes", Href: "/ajustes/perfil"}, vbase.Crumb{Label: "Máquinas", Href: vbase.MachinesPath}, vbase.Crumb{Label: "Conectar"})
+	return s.pageFor(w, r, u, title, "ajustes", vbase.Crumb{Label: textos.ComunAjustes.T(r.Context()), Href: "/ajustes/perfil"}, vbase.Crumb{Label: textos.CuentasConectarMaquinas.T(r.Context()), Href: vbase.MachinesPath}, vbase.Crumb{Label: textos.CuentasConectarConectar.T(r.Context())})
 }
 
 // deviceRestart vuelve a la caja del código sin aprobar ni rechazar nada.
@@ -74,13 +76,13 @@ func (s *Server) deviceRestart(w http.ResponseWriter, r *http.Request, _ store.U
 
 // deviceForm solo enseña la caja del código: nada de lo que venga en la dirección se rellena ni se busca.
 func (s *Server) deviceForm(w http.ResponseWriter, r *http.Request, u store.User, _ accounts.Caller) {
-	s.render(w, r, http.StatusOK, vcuentas.DeviceCodePage(vcuentas.DeviceCodeVM{Page: s.devicePage(w, r, u, "Conectar una máquina")}))
+	s.render(w, r, http.StatusOK, vcuentas.DeviceCodePage(vcuentas.DeviceCodeVM{Page: s.devicePage(w, r, u, textos.CuentasConectarConectarMaquina.T(r.Context()))}))
 }
 
 // deviceFail vuelve a la caja del código con el motivo.
 func (s *Server) deviceFail(w http.ResponseWriter, r *http.Request, u store.User, code string, err error) {
 	if accounts.KindOf(err) == 0 {
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos atender la petición", "Es un fallo nuestro; mira el registro del servidor.")
+		s.fail(w, r, http.StatusInternalServerError, textos.CuentasConectarNoPudimosAtender.T(r.Context()), textos.CuentasConectarFalloNuestro.T(r.Context()))
 		return
 	}
 	status := http.StatusBadRequest
@@ -90,7 +92,7 @@ func (s *Server) deviceFail(w http.ResponseWriter, r *http.Request, u store.User
 	case errors.Is(err, oauthsrv.ErrNoSuchCode):
 		status = http.StatusNotFound
 	}
-	s.render(w, r, limitStatus(w, r, err, status), vcuentas.DeviceCodePage(vcuentas.DeviceCodeVM{Page: s.devicePage(w, r, u, "Conectar una máquina"), Code: code, Error: err.Error()}))
+	s.render(w, r, limitStatus(w, r, err, status), vcuentas.DeviceCodePage(vcuentas.DeviceCodeVM{Page: s.devicePage(w, r, u, textos.CuentasConectarConectarMaquina.T(r.Context())), Code: code, Error: deviceMessage(r.Context(), err)}))
 }
 
 func (s *Server) deviceLookup(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
@@ -110,11 +112,11 @@ func (s *Server) deviceLookup(w http.ResponseWriter, r *http.Request, u store.Us
 func (s *Server) deviceAsk(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller, req oauthsrv.DeviceRequest, code, msg string, status int) {
 	ctx := r.Context()
 	code, _ = oauthsrv.NormalizeUserCode(code)
-	title := "Conectar una máquina"
+	title := textos.CuentasConectarConectarMaquina.T(ctx)
 	if req.Runner {
-		title = "Registrar un runner"
+		title = textos.CuentasConectarRegistrarRunner.T(ctx)
 	} else if req.Terminal {
-		title = "Conectar el programa de terminal"
+		title = textos.CuentasConectarConectarTerminal.T(ctx)
 	}
 	vm := vcuentas.DeviceApproveVM{Page: s.devicePage(w, r, u, title), Code: oauthsrv.FormatUserCode(code), Req: req, MyIP: c.IP, Handle: u.Handle, Error: msg,
 		Agent: formVal(r, "como"), All: formVal(r, "alcance") == "todo", Name: formVal(r, "nombre")}
@@ -158,7 +160,7 @@ func (s *Server) deviceAsk(w http.ResponseWriter, r *http.Request, u store.User,
 		vm.Projects, err = s.projectOptions(r, projects, r.PostForm["proyecto"])
 	}
 	if err != nil {
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer tus proyectos", "Es un fallo nuestro; mira el registro del servidor.")
+		s.fail(w, r, http.StatusInternalServerError, textos.CuentasConectarNoPudimosProyectos.T(ctx), textos.CuentasConectarFalloNuestro.T(ctx))
 		return
 	}
 	// Con uno solo no hay nada que elegir: la primera vez sale marcado, si tienes rol en él. Con varios no se marca ninguno. A un
@@ -229,9 +231,9 @@ func (s *Server) deviceMarked(next acctFn) acctFn {
 			s.deviceFail(w, r, u, code, err)
 			return
 		}
-		msg := "No se aprobó: falta marcar un proyecto o elegir «Todos»."
+		msg := textos.CuentasConectarNoAprobo.T(r.Context())
 		if req.Runner {
-			msg = "No se registró: falta marcar al menos un proyecto."
+			msg = textos.CuentasConectarNoRegistro.T(r.Context())
 		}
 		s.deviceAsk(w, r, u, c, req, code, msg, http.StatusOK)
 	}
@@ -246,7 +248,8 @@ func (s *Server) deviceApprove(w http.ResponseWriter, r *http.Request, u store.U
 	if raw := formVal(r, "como"); raw != "" {
 		id, err := uuid.Parse(raw)
 		if err != nil {
-			s.deviceFail(w, r, u, "", &accounts.Error{Kind: accounts.KindInvalid, Msg: "Elige en nombre de quién actúa la máquina."})
+			// El mensaje ya va en el idioma de quien mira: deviceFail lo enseña tal cual.
+			s.deviceFail(w, r, u, "", &accounts.Error{Kind: accounts.KindInvalid, Msg: textos.CuentasConectarEligeComo.T(r.Context())})
 			return
 		}
 		in.AgentID = id
@@ -256,7 +259,7 @@ func (s *Server) deviceApprove(w http.ResponseWriter, r *http.Request, u store.U
 		if accounts.KindOf(err) != 0 && !errors.Is(err, oauthsrv.ErrNoSuchCode) && !errors.Is(err, oauthsrv.ErrTooManyGuesses) {
 			// algo de lo marcado: la petición sigue viva, así que se vuelve a la misma pantalla
 			if req, ferr := s.oauth.FindDevice(r.Context(), c, in.Code); ferr == nil {
-				s.deviceAsk(w, r, u, c, req, in.Code, err.Error(), http.StatusBadRequest)
+				s.deviceAsk(w, r, u, c, req, in.Code, deviceMessage(r.Context(), err), http.StatusBadRequest)
 				return
 			}
 		}
@@ -270,7 +273,7 @@ func (s *Server) deviceApprove(w http.ResponseWriter, r *http.Request, u store.U
 	} else if agent, err := s.q.GetUser(r.Context(), in.AgentID); err == nil && agent.ResponsibleOrgID == nil {
 		pending = s.ssoPending(r.Context(), u.ID)
 	}
-	s.render(w, r, http.StatusOK, vcuentas.DeviceDonePage(vcuentas.DeviceDoneVM{Page: s.devicePage(w, r, u, "Máquina aprobada"), Runner: done.Runner, Terminal: done.Terminal, Name: done.Name, As: done.As, Left: done.Left,
+	s.render(w, r, http.StatusOK, vcuentas.DeviceDonePage(vcuentas.DeviceDoneVM{Page: s.devicePage(w, r, u, textos.CuentasConectarMaquinaAprobada.T(r.Context())), Runner: done.Runner, Terminal: done.Terminal, Name: done.Name, As: done.As, Left: done.Left,
 		ReadOnly: !done.Runner && !slices.Contains(in.Scopes, string(authz.ProjectLand)), Empty: !done.Runner && len(done.Scopes) == 0, SSOOrgs: pending}))
 }
 
@@ -282,32 +285,41 @@ func (s *Server) deviceDeny(w http.ResponseWriter, r *http.Request, u store.User
 		s.deviceFail(w, r, u, "", err)
 		return
 	}
-	s.render(w, r, http.StatusOK, vcuentas.DeviceDonePage(vcuentas.DeviceDoneVM{Page: s.devicePage(w, r, u, "Petición rechazada"), Denied: true}))
+	s.render(w, r, http.StatusOK, vcuentas.DeviceDonePage(vcuentas.DeviceDoneVM{Page: s.devicePage(w, r, u, textos.CuentasConectarPeticionRechazada.T(r.Context())), Denied: true}))
 }
 
 // ---------- Ajustes → Máquinas ----------
 
-var machinePermLabel = map[string]string{
-	string(authz.ProjectRead): "leer", string(authz.ProjectComment): "comentar", string(authz.ProjectPropose): "proponer",
-	string(authz.ProjectLand): "entrar cambios", string(authz.ProjectApprove): "aprobar zonas",
-	string(authz.ProjectVisibility): "publicar y cambiar quién ve", string(authz.ProjectSettings): "ajustar",
-	string(authz.ProjectChecks): "reportar CI", string(authz.ProjectRename): "renombrar", string(authz.ProjectArchive): "archivar",
-	string(authz.ProjectExport): "exportar", string(authz.ProjectTasksRun): "lanzar tareas",
-	string(authz.ProjectDeploy): "despliegues", string(authz.OrgRead): "ver la organización",
-	string(authz.OrgProjectCreate): "crear proyectos y tableros", string(authz.IssuesExport): "exportar issues",
-	string(authz.IssuesImport): "importar issues", string(authz.UserNotifications): "avisos", string(authz.UserCommunity): "destacar y seguir",
-	string(authz.OrgCollections): "colecciones", string(authz.UserProfile): "perfil",
-	string(authz.OrgExport):   "descargar la organización",
-	string(authz.OrgAnnounce): "avisos de organización",
-	string(authz.OrgTeams):    "equipos", string(authz.OrgProperties): "definir propiedades", string(authz.OrgInvites): "invitar a organizaciones", string(authz.ProjectInvites): "invitar a proyectos",
-	string(authz.UserSnippets): "fragmentos", string(authz.AccountSessions): "sesiones",
-	string(authz.UserBlocks): "bloqueos", string(authz.UserNotifySettings): "ajustes de avisos",
-	string(authz.OrgAudit): "leer la auditoría", string(authz.OrgSecurityRead): "estado de seguridad",
+// machinePermLabel son las etiquetas de los permisos en español; otros archivos suman las suyas. La pantalla las lee en su
+// idioma de textos.CuentasConectarPermisos.
+var machinePermLabel = func() map[string]string {
+	labels := map[string]string{}
+	for permission, text := range textos.CuentasConectarPermisos {
+		labels[permission] = text.En(idioma.ES)
+	}
+	return labels
+}()
+
+// machinePerm es la etiqueta de un permiso en el idioma de ctx; vacía si no tiene.
+func machinePerm(ctx context.Context, permission string) string {
+	if text, ok := textos.CuentasConectarPermisos[permission]; ok {
+		return text.T(ctx)
+	}
+	return machinePermLabel[permission]
+}
+
+// deviceMessage es lo que hay que enseñar de un «no» del flujo de dispositivo, con sus cifras si las lleva.
+func deviceMessage(ctx context.Context, err error) string {
+	var withData interface{ Mensaje(context.Context) string }
+	if errors.As(err, &withData) {
+		return withData.Mensaje(ctx)
+	}
+	return idioma.Mensaje(ctx, err)
 }
 
 func (s *Server) machinesView(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
 	ctx := r.Context()
-	vm := vcuentas.MachinesVM{Page: s.pageFor(w, r, u, "Máquinas conectadas", "ajustes", vbase.Crumb{Label: "Ajustes"}, vbase.Crumb{Label: "Máquinas"})}
+	vm := vcuentas.MachinesVM{Page: s.pageFor(w, r, u, textos.CuentasConectarMaquinasConectadas.T(ctx), "ajustes", vbase.Crumb{Label: textos.ComunAjustes.T(ctx)}, vbase.Crumb{Label: textos.CuentasConectarMaquinas.T(ctx)})}
 	err := func() error {
 		grants, err := s.oauth.MachinesOf(ctx, c)
 		if err != nil {
@@ -323,14 +335,14 @@ func (s *Server) machinesView(w http.ResponseWriter, r *http.Request, u store.Us
 			}
 			var perms []string
 			for _, p := range g.Scopes {
-				if label := machinePermLabel[p]; label != "" {
+				if label := machinePerm(ctx, p); label != "" {
 					perms = append(perms, label)
 				}
 			}
 			row.Permissions = vbase.JoinList(perms)
-			row.Reach = "Todos los proyectos en los que tiene un rol"
+			row.Reach = textos.CuentasConectarProyectosConRol.T(ctx)
 			if row.Terminal {
-				row.Reach = "Todos los proyectos que puede ver"
+				row.Reach = textos.CuentasConectarProyectosQueVe.T(ctx)
 			}
 			if len(g.ProjectIds) > 0 {
 				names, err := s.q.GetProjectNamesByID(ctx, g.ProjectIds)
@@ -343,7 +355,7 @@ func (s *Server) machinesView(w http.ResponseWriter, r *http.Request, u store.Us
 				}
 				row.Reach = vbase.JoinList(l)
 				if len(l) == 0 {
-					row.Reach = "Sus proyectos ya no existen"
+					row.Reach = textos.CuentasConectarProyectosYaNoExisten.T(ctx)
 				}
 			}
 			vm.Sessions = append(vm.Sessions, row)
@@ -376,7 +388,7 @@ func (s *Server) machinesView(w http.ResponseWriter, r *http.Request, u store.Us
 		return nil
 	}()
 	if err != nil {
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer tus máquinas", "Es un fallo nuestro; mira el registro del servidor.")
+		s.fail(w, r, http.StatusInternalServerError, textos.CuentasConectarNoPudimosMaquinas.T(ctx), textos.CuentasConectarFalloNuestro.T(ctx))
 		return
 	}
 	s.render(w, r, http.StatusOK, vcuentas.MachinesPage(vm))
@@ -421,10 +433,10 @@ func (s *Server) runnerProjectList(r *http.Request, org, id uuid.UUID) (projects
 		}
 	}
 	if len(l) == 0 {
-		return "Sin proyectos: no recibe trabajo", "", nil
+		return textos.CuentasConectarRunnerSinProyectos.T(r.Context()), "", nil
 	}
 	if len(held) > 0 {
-		waiting = "No recibe trabajo de " + vbase.JoinList(held) + ". Abre el runner para ver por qué."
+		waiting = textos.CuentasConectarRunnerNoRecibeDe.T(r.Context(), vbase.JoinList(held))
 	}
 	return vbase.JoinList(l), waiting, nil
 }
@@ -432,13 +444,21 @@ func (s *Server) runnerProjectList(r *http.Request, org, id uuid.UUID) (projects
 // runnerWaits dice por qué un runner de la organización org no recibe el trabajo de p, o "" si no hay motivo. group es lo que
 // jig tiene que saber de p para dárselo (tokens.JigGroup); el repaso de la cola apunta en p.JigOrg lo que ya le dijo.
 func runnerWaits(p store.Project, org uuid.UUID, group string) string {
-	switch {
-	case p.OrgID != org:
-		return "No recibe su trabajo: el proyecto ahora es de otra organización que el runner."
-	case p.JigOrg == nil || *p.JigOrg != group:
-		return "Todavía no recibe su trabajo: falta confirmar que el proyecto y el runner son del mismo dueño. Suele tardar un minuto; si sigue así, avisa a quien administra la instalación."
+	if text, waits := runnerWaitText(p, org, group); waits {
+		return text.En(idioma.ES)
 	}
 	return ""
+}
+
+// runnerWaitText es el motivo de runnerWaits en los dos idiomas.
+func runnerWaitText(p store.Project, org uuid.UUID, group string) (idioma.Texto, bool) {
+	switch {
+	case p.OrgID != org:
+		return textos.CuentasConectarRunnerOtraOrg, true
+	case p.JigOrg == nil || *p.JigOrg != group:
+		return textos.CuentasConectarRunnerFaltaConfirmar, true
+	}
+	return idioma.Texto{}, false
 }
 
 // runnerWaiting aplica runnerWaits a los proyectos asignados a un runner, por proyecto. Con un jig que todavía no distingue
@@ -458,8 +478,8 @@ func (s *Server) runnerWaiting(ctx context.Context, org uuid.UUID, ps []store.Li
 		if err != nil {
 			return nil, err
 		}
-		if w := runnerWaits(p, org, group); w != "" {
-			why[p.ID] = w
+		if text, waits := runnerWaitText(p, org, group); waits {
+			why[p.ID] = text.T(ctx)
 		}
 	}
 	if len(why) > 0 {
@@ -476,7 +496,7 @@ func (s *Server) machineRevoke(w http.ResponseWriter, r *http.Request, _ store.U
 		s.notFound(w, r)
 		return
 	}
-	s.finish(w, r, vbase.MachinesPath, s.oauth.RevokeMachine(r.Context(), c, id), "Sesión revocada. El token que la máquina ya tenga vale como mucho 5 minutos.")
+	s.finish(w, r, vbase.MachinesPath, s.oauth.RevokeMachine(r.Context(), c, id), textos.CuentasConectarSesionRevocada.T(r.Context()))
 }
 
 // runnerVisible lee un runner vivo que la persona puede ver: el suyo o el de una organización que dirige.
@@ -492,7 +512,7 @@ func (s *Server) runnerVisible(w http.ResponseWriter, r *http.Request, c account
 		s.notFound(w, r)
 		return x, false
 	case err != nil:
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer el runner", "Es un fallo nuestro; mira el registro del servidor.")
+		s.fail(w, r, http.StatusInternalServerError, textos.CuentasConectarNoPudimosRunner.T(r.Context()), textos.CuentasConectarFalloNuestro.T(r.Context()))
 		return x, false
 	case x.RevokedAt.Valid || x.OwnerUserID != c.Actor.ID && !s.authz.Can(r.Context(), c.Actor, authz.OrgSettings, authz.OrgRes(x.OrgID)):
 		s.notFound(w, r)
@@ -512,7 +532,7 @@ func (s *Server) runnerView(w http.ResponseWriter, r *http.Request, u store.User
 		return
 	}
 	vm := vcuentas.RunnerVM{Runner: x, Mine: x.OwnerUserID == u.ID, Fingerprint: oauthsrv.Fingerprint(x.Jkt),
-		Page: s.pageFor(w, r, u, x.Name, "ajustes", vbase.Crumb{Label: "Ajustes"}, vbase.Crumb{Label: "Máquinas", Href: vbase.MachinesPath}, vbase.Crumb{Label: x.Name})}
+		Page: s.pageFor(w, r, u, x.Name, "ajustes", vbase.Crumb{Label: textos.ComunAjustes.T(ctx)}, vbase.Crumb{Label: textos.CuentasConectarMaquinas.T(ctx), Href: vbase.MachinesPath}, vbase.Crumb{Label: x.Name})}
 	err := func() error {
 		org, err := s.q.GetOrg(ctx, x.OrgID)
 		if err != nil {
@@ -552,7 +572,7 @@ func (s *Server) runnerView(w http.ResponseWriter, r *http.Request, u store.User
 		return err
 	}()
 	if err != nil {
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer el runner", "Es un fallo nuestro; mira el registro del servidor.")
+		s.fail(w, r, http.StatusInternalServerError, textos.CuentasConectarNoPudimosRunner.T(r.Context()), textos.CuentasConectarFalloNuestro.T(r.Context()))
 		return
 	}
 	s.render(w, r, http.StatusOK, vcuentas.RunnerPage(vm))
@@ -568,10 +588,10 @@ func (s *Server) runnerAssign(w http.ResponseWriter, r *http.Request, _ store.Us
 	}
 	project, err := uuid.Parse(formVal(r, "proyecto"))
 	if err != nil {
-		s.finish(w, r, vcuentas.RunnerURL(id), errString("Elige un proyecto."), "")
+		s.finish(w, r, vcuentas.RunnerURL(id), errString(textos.CuentasConectarEligeProyecto.T(r.Context())), "")
 		return
 	}
-	s.finish(w, r, vcuentas.RunnerURL(id), s.runners.Assign(r.Context(), c, id, project), "Proyecto asignado. Lo recibe con su próximo token, en 5 minutos como mucho.")
+	s.finish(w, r, vcuentas.RunnerURL(id), s.runners.Assign(r.Context(), c, id, project), textos.CuentasConectarProyectoAsignado.T(r.Context()))
 }
 
 func (s *Server) runnerUnassign(w http.ResponseWriter, r *http.Request, _ store.User, c accounts.Caller) {
@@ -581,7 +601,7 @@ func (s *Server) runnerUnassign(w http.ResponseWriter, r *http.Request, _ store.
 		s.notFound(w, r)
 		return
 	}
-	s.finish(w, r, vcuentas.RunnerURL(id), s.runners.Unassign(r.Context(), c, id, project), "Proyecto quitado. El token que ya tiene vale como mucho 5 minutos.")
+	s.finish(w, r, vcuentas.RunnerURL(id), s.runners.Unassign(r.Context(), c, id, project), textos.CuentasConectarProyectoQuitado.T(r.Context()))
 }
 
 func (s *Server) runnerRevoke(w http.ResponseWriter, r *http.Request, _ store.User, c accounts.Caller) {
@@ -591,14 +611,15 @@ func (s *Server) runnerRevoke(w http.ResponseWriter, r *http.Request, _ store.Us
 		return
 	}
 	_, notice, err := s.runners.Revoke(r.Context(), c, id)
-	msg := "Runner revocado: no se le renueva el token."
+	ctx := r.Context()
+	msg := textos.CuentasConectarRunnerRevocado.T(ctx)
 	switch notice {
 	case runners.NoticeSent:
-		msg += " jigd ya no le acepta resultados."
+		msg += " " + textos.CuentasConectarJigdNoAcepta.T(ctx)
 	case runners.NoticeUnsupported:
-		msg += " jigd no lo corta al momento: puede seguir pidiendo y entregando trabajo hasta que caduque su token, como mucho 5 minutos."
+		msg += " " + textos.CuentasConectarJigdNoCorta.T(ctx)
 	case runners.NoticeFailed:
-		msg += " No se pudo avisar a jigd: puede seguir pidiendo y entregando trabajo hasta que caduque su token, como mucho 5 minutos."
+		msg += " " + textos.CuentasConectarJigdSinAviso.T(ctx)
 	}
 	s.finish(w, r, vbase.MachinesPath, err, msg)
 }

@@ -8,6 +8,7 @@ import (
 
 	"jighub/internal/obs"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/tope"
 	"jighub/internal/web/vistas/vbase"
 )
@@ -34,7 +35,7 @@ func (s *Server) wikiDownload(lim *windowLimiter) func(http.ResponseWriter, *htt
 		if ok, retry := lim.allow(key); !ok {
 			obs.CountRateLimited(obs.LimiterCSV)
 			tope.SetRetryAfter(w.Header(), retry)
-			s.fail(w, r, http.StatusTooManyRequests, "Demasiadas descargas seguidas", "Espera un momento y vuelve a intentarlo.")
+			s.fail(w, r, http.StatusTooManyRequests, textos.EntregaBDemasiadasBajas.T(ctx), textos.EntregaFEsperaMomento.T(ctx))
 			return
 		}
 		archive, err := s.wiki.Archive(ctx, ref.Project, who)

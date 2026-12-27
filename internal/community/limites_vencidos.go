@@ -16,7 +16,7 @@ func (s *Service) AnnounceExpiredLimits(ctx context.Context, limit int32) (int, 
 	if s.OnLimit == nil {
 		return 0, nil
 	}
-	all := rls.Maintenance(ctx, "avisar de los límites de interacción vencidos de todas las organizaciones")
+	all := rls.Maintenance(ctx, "avisar de los límites de interacción vencidos de todas las organizaciones") // idioma: no
 	rows, err := s.q.ClaimExpiredInteractionLimits(all, limit)
 	if err != nil {
 		return 0, err
@@ -47,7 +47,7 @@ func (s *Service) AnnounceExpiredOrgLimits(ctx context.Context, limit int32) (in
 	if s.OnOrgLimit == nil {
 		return 0, nil
 	}
-	all := rls.Maintenance(ctx, "avisar de los límites de interacción de organización vencidos")
+	all := rls.Maintenance(ctx, "avisar de los límites de interacción de organización vencidos") // idioma: no
 	rows, err := s.q.ClaimExpiredOrgInteractionLimits(all, limit)
 	if err != nil {
 		return 0, err

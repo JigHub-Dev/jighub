@@ -9,7 +9,6 @@ package trunks
 import (
 	"context"
 	"errors"
-	"fmt"
 	"regexp"
 	"sort"
 	"strconv"
@@ -21,8 +20,10 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"jighub/internal/campoerr"
+	"jighub/internal/idioma"
 	"jighub/internal/jigd"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // Principal es el nombre del tronco que todo proyecto tiene.
@@ -80,7 +81,23 @@ type Settings struct {
 }
 
 // DefaultPrincipalPurpose es lo que se enseña de `principal` si el proyecto no escribió su propósito.
-const DefaultPrincipalPurpose = "Lo que entra con land y lo que se une de las propuestas."
+const DefaultPrincipalPurpose = "Lo que entra con land y lo que se une de las propuestas." // idioma: no: PurposeIn lo traduce
+
+// PurposeIn es t.Purpose en el idioma de ctx: el que jighub pone a `principal` si el proyecto no escribió el suyo se traduce.
+func (t Trunk) PurposeIn(ctx context.Context) string {
+	if t.Principal && t.Purpose == DefaultPrincipalPurpose {
+		return textos.ProyectoBaseBPropositoPrincipal.T(ctx)
+	}
+	return t.Purpose
+}
+
+// OwnerIn es t.OwnerName en el idioma de ctx: el dueño de `principal` es el proyecto.
+func (t Trunk) OwnerIn(ctx context.Context) string {
+	if t.OwnerKind == "system" {
+		return textos.ProyectoBaseBElProyecto.T(ctx)
+	}
+	return t.OwnerName
+}
 
 // DefaultSettings son los valores cuando el proyecto no ha cambiado nada.
 func DefaultSettings() Settings {
@@ -102,10 +119,10 @@ func (s *Service) Settings(ctx context.Context, projectID uuid.UUID) (Settings, 
 // SaveSettings guarda el cupo por responsable y el propósito de `principal`.
 func (s *Service) SaveSettings(ctx context.Context, projectID uuid.UUID, st Settings) error {
 	if st.PerOwner < 1 || st.PerOwner > 64 {
-		return bad(badPerOwner, "el cupo por responsable va de 1 a 64")
+		return bad(badPerOwner, textos.ProyectoBaseBCupoRango.T)
 	}
 	if len([]rune(st.PrincipalPurpose)) > 300 {
-		return bad(badPrincipal, "el propósito admite hasta 300 caracteres")
+		return bad(badPrincipal, textos.ProyectoBaseBPropositoLargo.T)
 	}
 	_, err := s.q.UpsertTrunkSettings(ctx, store.UpsertTrunkSettingsParams{
 		ProjectID: projectID, PerOwner: int32(st.PerOwner), PrincipalPurpose: st.PrincipalPurpose,
@@ -226,7 +243,7 @@ func (s *Service) List(ctx context.Context, p store.Project, pr PrincipalState) 
 	out := []Trunk{{
 		Name: Principal, Principal: true, Purpose: orDefault(st.PrincipalPurpose, DefaultPrincipalPurpose),
 		State: "open", Tip: pr.Tip, Green: pr.Green, GreenFull: pr.GreenFull, Incident: pr.Incident, Keep: true,
-		OwnerName: "el proyecto", OwnerKind: "system", LastLandAt: pr.TipAt, BusyFolders: pr.Folders,
+		OwnerName: textos.ProyectoBaseBElProyecto.En(idioma.ES), OwnerKind: "system", LastLandAt: pr.TipAt, BusyFolders: pr.Folders,
 	}}
 	for _, t := range res.Trunks {
 		if t.Name == Principal {
@@ -394,11 +411,11 @@ var allDigits = regexp.MustCompile(`^[0-9]+$`)
 func ValidTrunkName(n string) error {
 	switch {
 	case !nameRE.MatchString(n):
-		return errors.New("el nombre del tronco usa minúsculas, números y . _ / - (hasta 64 caracteres) y empieza con letra o número")
+		return fraseError{textos.ProyectoBaseBNombreTronco.T}
 	case allDigits.MatchString(n):
-		return errors.New("el nombre del tronco no puede ser solo números: se confundiría con un @N")
+		return fraseError{textos.ProyectoBaseBTroncoNumeros.T}
 	case n == Principal:
-		return errors.New("«principal» es el tronco que ya existe")
+		return fraseError{textos.ProyectoBaseBPrincipalYaExiste.T}
 	}
 	return nil
 }
@@ -415,9 +432,9 @@ func ParseOrigin(v string) (string, error) {
 	case allDigits.MatchString(v):
 		return Principal + "@" + v, nil
 	case !originRE.MatchString(v):
-		return "", campoerr.Con(errors.New("«nace en» es un @N, o tronco@N (también tronco@verde): por ejemplo @50 o v1@12"), badOrigin)
+		return "", campoerr.Con(fraseError{textos.ProyectoBaseBNaceEn.T}, badOrigin)
 	case strings.HasSuffix(v, "@0"):
-		return "", campoerr.Con(errors.New("el cambio de donde nace el tronco empieza en @1"), badOrigin)
+		return "", campoerr.Con(fraseError{textos.ProyectoBaseBNaceDesdeUno.T}, badOrigin)
 	case strings.HasPrefix(v, "@"):
 		return Principal + v, nil
 	}
@@ -436,10 +453,10 @@ type CreateInput struct {
 func (s *Service) Create(ctx context.Context, p store.Project, who Actor, in CreateInput) error {
 	ctx = signedBy(ctx, who)
 	if err := ValidTrunkName(in.Name); err != nil {
-		return bad(badName, err.Error())
+		return bad(badName, dicho(err))
 	}
 	if n := len([]rune(in.Purpose)); n < 3 || n > 300 {
-		return bad(badPurpose, "cada tronco tiene un propósito (entre 3 y 300 caracteres): los troncos son pocos y con razón de ser")
+		return bad(badPurpose, textos.ProyectoBaseBPropositoTronco.T)
 	}
 	if who.ResponsibleID != nil { // un enjambre que pide varios a la vez no pasa el cupo
 		m := &porResponsable[int(who.ResponsibleID[15])%len(porResponsable)]
@@ -461,7 +478,9 @@ func (s *Service) Create(ctx context.Context, p store.Project, who Actor, in Cre
 		}
 	}
 	if res.Max > 0 && res.Open >= res.Max {
-		return &Error{Msg: trunkLimitText(res.Open, res.Max, ""), Code: "TrunkLimit", Resource: "open_trunks", Limit: res.Max, Used: res.Open}
+		e := trunkLimit(res.Open, res.Max, "")
+		e.Resource, e.Limit, e.Used = "open_trunks", res.Max, res.Open
+		return e
 	}
 	if who.ResponsibleID != nil {
 		st, err := s.Settings(ctx, p.ID)
@@ -479,7 +498,9 @@ func (s *Service) Create(ctx context.Context, p store.Project, who Actor, in Cre
 			}
 		}
 		if n >= st.PerOwner {
-			return &Error{Msg: fmt.Sprintf("ya tienes %d troncos abiertos (el cupo por responsable es %d): cierra uno antes", n, st.PerOwner), Code: "TrunkLimit", Resource: "open_trunks_per_owner", Limit: st.PerOwner, Used: n}
+			e := fallo("TrunkLimit", func(ctx context.Context) string { return textos.ProyectoBaseBCupoLleno.T(ctx, n, st.PerOwner) })
+			e.Resource, e.Limit, e.Used = "open_trunks_per_owner", st.PerOwner, n
+			return e
 		}
 	}
 	// Desde aquí jig puede crear el tronco aunque se corte la petición, y su dueño tiene que constar: sin él no cuenta en el cupo.
@@ -488,7 +509,7 @@ func (s *Service) Create(ctx context.Context, p store.Project, who Actor, in Cre
 	if err := s.jig.TrunkCreate(ctx, p.JigdProject, jigd.TrunkCreateInput{Name: in.Name, Purpose: in.Purpose, Origin: in.Origin, Keep: in.Keep, By: who.Name}); err != nil {
 		var je *jigd.Error
 		if in.Origin != "" && errors.As(err, &je) && je.Code == "NotFound" { // «recarga la página» no arregla un origen mal escrito
-			return campoerr.Con(&Error{Code: je.Code, Msg: fmt.Sprintf("No existe %s, de donde querías que naciera el tronco. Revisa «Nace en» y prueba otra vez.", in.Origin)}, badOrigin)
+			return campoerr.Con(fallo(je.Code, func(ctx context.Context) string { return textos.ProyectoBaseBNoExisteOrigen.T(ctx, in.Origin) }), badOrigin)
 		}
 		return taken(trunkError(err, res.Open, res.Max), badNameTaken)
 	}
@@ -513,14 +534,14 @@ func (s *Service) ownTrunk(ctx context.Context, p store.Project, who Actor, name
 func (s *Service) Close(ctx context.Context, p store.Project, who Actor, name, reason, graftedTo string) error {
 	ctx = signedBy(ctx, who)
 	if name == Principal {
-		return bad(badCloseName, "«principal» no se cierra")
+		return bad(badCloseName, textos.ProyectoBaseBPrincipalNoCierra.T)
 	}
 	if strings.TrimSpace(name) == "" {
-		return bad(badCloseName, "falta el tronco que se cierra")
+		return bad(badCloseName, textos.ProyectoBaseBFaltaTronco.T)
 	}
 	reason = strings.TrimSpace(reason)
 	if len([]rune(reason)) > 200 {
-		return bad(badCloseReason, "el motivo admite hasta 200 caracteres")
+		return bad(badCloseReason, textos.ProyectoBaseBMotivoCierre.T)
 	}
 	if err := s.jig.TrunkClose(ctx, p.JigdProject, jigd.TrunkCloseInput{Name: name, GraftedTo: graftedTo, Reason: reason, By: who.Name}); err != nil {
 		return trunkError(err, 0, 0)
@@ -529,11 +550,14 @@ func (s *Service) Close(ctx context.Context, p store.Project, who Actor, name, r
 	return nil
 }
 
-func trunkLimitText(open, max int, jigMsg string) string {
-	if jigMsg != "" {
-		return jigMsg + " Cierra un tronco que ya no se use para abrir otro."
-	}
-	return fmt.Sprintf("el proyecto ya tiene %d troncos abiertos (el máximo es %d): cierra uno antes de crear otro", open, max)
+// trunkLimit es el rechazo por el tope de troncos abiertos; jigMsg, lo que dijo jig, si fue él.
+func trunkLimit(open, max int, jigMsg string) *Error {
+	return fallo("TrunkLimit", func(ctx context.Context) string {
+		if jigMsg != "" {
+			return jigMsg + textos.ProyectoBaseBCierraUno.T(ctx)
+		}
+		return textos.ProyectoBaseBMaxTroncos.T(ctx, open, max)
+	})
 }
 
 // trunkError traslada los fallos de jig sobre troncos a un *Error con texto para la persona; el resto pasa tal cual.
@@ -544,15 +568,15 @@ func trunkError(err error, open, max int) error {
 	}
 	switch je.Code {
 	case "TrunkLimit":
-		e := &Error{Msg: trunkLimitText(open, max, je.Message), Code: je.Code}
+		e := trunkLimit(open, max, je.Message)
 		if max > 0 {
 			e.Resource, e.Limit, e.Used = "open_trunks", max, open
 		}
 		return e
 	case "Closed":
-		return &Error{Msg: "El tronco está cerrado: solo se puede leer. Un tronco cerrado no se reabre; crea otro desde su punta.", Code: je.Code}
+		return fallo(je.Code, textos.ProyectoBaseBTroncoCerrado.T)
 	case "Conflict":
-		return &Error{Msg: "Ya hay un tronco con ese nombre (aunque esté cerrado): elige otro.", Code: je.Code}
+		return fallo(je.Code, textos.ProyectoBaseBTroncoRepetido.T)
 	case "NotFound":
 		return &Error{Msg: jigd.Plain(err), Code: je.Code}
 	case "InvalidArgument", "Forbidden":

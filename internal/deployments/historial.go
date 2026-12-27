@@ -86,7 +86,7 @@ func WriteDecisionsCSV(w io.Writer, list []Decision) error {
 	for _, d := range list {
 		agent := "no"
 		if d.Agent {
-			agent = "sí"
+			agent = "sí" // idioma: no (CSV que se descarga)
 		}
 		line := []string{d.At.UTC().Format(time.RFC3339), d.Environment, strconv.FormatUint(d.Tx, 10), DecisionName(d.Kind), d.By, d.Token, d.Note,
 			d.RequestedBy, agent, d.RequestedAt.UTC().Format(time.RFC3339), d.Deployment.String()}

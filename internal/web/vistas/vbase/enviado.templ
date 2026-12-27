@@ -1,20 +1,23 @@
 package vbase
 
-import "jighub/internal/web/ui"
+import (
+	"jighub/internal/web/ui"
+	"jighub/internal/textos"
+)
 
 templ SentView(vm SentVM) {
 	@ui.Shell(ShellProps(ctx, vm.Page, "")) {
 		<div class="pagina">
 			<header class="pagina-cab">
 				<div>
-					<h1>Lo que mandaste a otros</h1>
-					<p>Tus propuestas, issues, discusiones, ofrecimientos y tareas apartadas (y los de tus agentes) en proyectos donde no eres miembro.</p>
-					<p><a href="/para-empezar">Buscar dónde ayudar</a></p>
+					<h1>{ textos.ProyectoVariosMandado.T(ctx) }</h1>
+					<p>{ textos.ProyectoVariosMandadoExplica.T(ctx) }</p>
+					<p><a href="/para-empezar">{ textos.ProyectoVariosBuscarDondeAyudar.T(ctx) }</a></p>
 				</div>
 			</header>
 			if len(vm.Groups) == 0 {
 				<div class="iss-vacio">
-					@ui.EmptyState("Todavía nada", "Cuando propongas un cambio o abras un issue en un proyecto ajeno, aquí verás en qué quedó.", nil)
+					@ui.EmptyState(textos.ProyectoVariosTodaviaNada.T(ctx), textos.ProyectoVariosTodaviaNadaExplica.T(ctx), nil)
 				</div>
 			}
 			for _, g := range vm.Groups {
@@ -39,7 +42,7 @@ templ SentView(vm SentVM) {
 										}
 										if row.Agent {
 											<span>
-												por
+												{ textos.ProyectoVariosPor.T(ctx) }
 												@ui.Cuenta(row.By, true)
 											</span>
 										}

@@ -14,6 +14,7 @@ import (
 	"jighub/internal/audit"
 	"jighub/internal/authz"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // MaxOrgAccess es cuántos accesos salen de una vez; con más, se filtra por cuenta.
@@ -54,7 +55,7 @@ func mayReviewAccess(ctx context.Context, az *authz.Authorizer, actor authz.Acto
 	if az.Can(ctx, actor, authz.OrgAccessReview, authz.OrgRes(org)) {
 		return nil
 	}
-	return &accounts.Error{Kind: accounts.KindForbidden, Msg: "Solo quien es dueño de la organización ve y retira los accesos que la alcanzan (con un token, con org.access.review marcado)."}
+	return refuse(accounts.KindForbidden, textos.CuentasTokensAccesosSoloDuenos)
 }
 
 func orgAccess(actor uuid.UUID, r store.ListOrgReachingAccessRow) OrgAccess {
@@ -98,9 +99,9 @@ func (s *Service) OrgReaching(ctx context.Context, c accounts.Caller, org store.
 // contesta igual que lo que no existe.
 func (s *Service) CutOrgAccess(ctx context.Context, c accounts.Caller, org store.Organization, id uuid.UUID) error {
 	if !c.Actor.IsHuman() {
-		return &accounts.Error{Kind: accounts.KindForbidden, Msg: "Quitar un acceso lo hace una persona."}
+		return refuse(accounts.KindForbidden, textos.CuentasTokensQuitaPersona)
 	}
-	gone := &accounts.Error{Kind: accounts.KindNotFound, Msg: "Ese acceso no está en la lista: venció, se revocó o no llega a esta organización."}
+	gone := refuse(accounts.KindNotFound, textos.CuentasTokensAccesoNoEsta)
 	if id == uuid.Nil {
 		return gone
 	}

@@ -10,6 +10,8 @@ Related: [06-flows](06-flows.md) (request chain, live updates), [09-security](09
 |---|---|
 | HTTP handlers and routes | `internal/web/` |
 | Screens (templ and view models) | `internal/web/vistas/`, one package per area |
+| Interface texts, English and Spanish | `internal/textos/` |
+| Choice of language, numbers and dates | `internal/idioma/` |
 | Shared layout and components | `internal/web/ui/`, for example `internal/web/ui/shell.templ` |
 | CSS, scripts, islands, fonts | `web/src/` |
 | Front-end build | `web/build.mjs` |
@@ -18,7 +20,33 @@ Related: [06-flows](06-flows.md) (request chain, live updates), [09-security](09
 
 Areas under `vistas`: `vadmin`, `vapi`, `vbase` (shared types), `vcodigo`, `vcomunidad`, `vcuentas`, `vrevision`, `vtrabajo`.
 
-The interface text is in Spanish (`lang="es"`). Code identifiers and comments are mostly Spanish too, mixed with English.
+Code identifiers and comments are mostly Spanish, mixed with English.
+
+## Language
+
+The interface is in English and Spanish. What decides, in order: the choice saved in the account, the one made in this browser
+(a cookie), the browser's `Accept-Language`, and otherwise English. The selector posts to `/idioma`, and `<html lang>` carries
+the result.
+
+- Texts are Go values in `internal/textos`, one file per area, each declared with both languages. A missing one does not
+  compile.
+- Scripts and islands write both where they are used, with `tx` and `txn` from `web/src/js/idioma.js`.
+- Domain errors shown to people carry both texts (`idioma.NuevoError`); show them with `idioma.Mensaje`.
+- Numbers, dates and sizes are formatted by `internal/idioma`.
+- What people write is not translated. The API, MCP, `jh` and exported files are in Spanish.
+
+The conversion is not finished: some text is still only in Spanish. `python3 scripts/idiomas/faltan.py` counts it by area.
+
+## Main pages
+
+- **Home** (`/`, signed in). Whether things are going well and how much waits for you; what went wrong since you last marked it
+  seen; what waits for you, answered or snoozed in its row; your open proposals; and one line per recent request. A visitor gets
+  the gallery, or the landing page in `cloud` mode. Signed in, the gallery is reached with its query parameters (`/?orden=…`).
+- **Notifications** (`/avisos`). What happened and asks nothing of you.
+- **Request** (`/{org}/{proj}/pedido/{n}` for an issue, `/pedido-auto/{n}` for a conversation). What entered, who worked and
+  what the agent left, with marking it as seen and undoing it: dry run, confirmation and progress.
+- **Project home**. A row of documents (README, `docs/`, wiki pages) above the text. Each has its own address;
+  `web/src/js/documentos.js` fetches only the panel.
 
 ## Rendering
 
@@ -74,6 +102,7 @@ Enforced by code or tests:
 | Templates live under `internal/web/vistas/`, not directly in `internal/web` | `TestLasPlantillasVivenEnVistas` |
 | No inline styles; inline scripts only with the request nonce (`templ.GetNonce(ctx)`) | The content security policy, `contentPolicy` in `internal/web/server.go` |
 | `.prosa` containers carry `hx-disable` | `TestUserContentContainersDisableHTMX` |
+| Interface text exists in English and Spanish | `TestTodoEstaEnLosDosIdiomas`, `TestElJSLlevaLosDosIdiomas` in `internal/textos` |
 | One `h1`, landmarks, skip link, accessible names, unique ids, valid ARIA | `TestAccesibilidadDePaginas`, for the pages in its list |
 | Every route lands in the router that will receive it | `TestTodaRutaLlegaASuMux` |
 | Help articles only name routes that exist | `TestLaAyudaSoloNombraRutasQueExisten` |
@@ -86,7 +115,8 @@ By convention:
 
 ## Adding a screen
 
-1. **View.** In the right `vistas` package, write a view model and a templ component. Wrap it in the shared layout.
+1. **View.** In the right `vistas` package, write a view model and a templ component. Wrap it in the shared layout. Its texts
+   go in `internal/textos`.
 2. **Handler.** A method on `Server` in `internal/web/`.
 3. **Wrapper.** Pick the one that fits:
 
@@ -101,7 +131,8 @@ By convention:
 4. **Route.** Register it in `routes()` or in a `register...` function. Account and organization areas can append to `cuentasRoutes` from an `init`.
 5. **Router.** Project paths go to the project router. A new first path segment that is not an organization goes in `reserved`, and, for `cloud` mode, in `rlsMaint`, `rlsNone` or `rlsPinned` (`internal/web/rls.go`). Without that it sees no data ([04-data-model](04-data-model.md)).
 6. **Island, if needed.** Add the module in `web/src/islands/`, its entry in `web/build.mjs`, its page in `PAGINAS`, and the `data-island` element.
-7. **Audit.** A new audited action needs a label in `AuditLabels` (`internal/web/vistas/vbase/auditoria.go`).
+7. **Audit.** A new audited action needs a name in both languages: an entry in `auditTexts` or a call to `AuditText`
+   (`internal/web/vistas/vbase/auditoria.go`).
 8. **Tests.** Add the page to `paginasA11y` in `internal/web/a11y_test.go`.
 9. **Other doors.** If agents should be able to do the same, add it to the API ([08-interfaces](08-interfaces.md)).
 

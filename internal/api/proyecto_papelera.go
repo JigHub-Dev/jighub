@@ -3,6 +3,7 @@ package api
 import (
 	"errors"
 	"net/http"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -18,6 +19,24 @@ import (
 // La papelera de un proyecto: etiquetas, hitos, filtros, reglas, repeticiones, plantillas y categorías que quitó un agente.
 // (GET /trash es otra cosa: el texto de conversación eliminado, DECISIONES D25.) Cada tipo se ve y se restaura con el mismo
 // permiso que pide borrarlo; eliminar para siempre, además, es de personas.
+
+type removedJSON struct {
+	ID        string    `json:"id"`
+	Kind      string    `json:"kind"`
+	Name      string    `json:"name"`
+	RemovedBy string    `json:"removed_by"`
+	RemovedAt time.Time `json:"removed_at"`
+}
+
+type removedOut struct {
+	Data []removedJSON `json:"data"`
+	// Truncated: se llegó al tope (las 500 más recientes) y puede haber anteriores.
+	Truncated bool `json:"truncated,omitempty"`
+}
+
+func toRemoved(e papelera.Entry) removedJSON {
+	return removedJSON{ID: e.ID.String(), Kind: string(e.Kind), Name: e.Name, RemovedBy: e.By, RemovedAt: e.At}
+}
 
 // removedPerm es lo que pide cada tipo y la acción de auditoría con que se anota su vuelta.
 var removedPerm = map[papelera.Kind]struct {

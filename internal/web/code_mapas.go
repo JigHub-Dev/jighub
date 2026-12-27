@@ -5,7 +5,9 @@ import (
 	"errors"
 
 	"jighub/internal/geojson"
+	"jighub/internal/idioma"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 	"jighub/internal/web/vistas/vcodigo"
 )
@@ -18,7 +20,7 @@ func (s *Server) visorGeo(ctx context.Context, vm *vbase.FileVM, p store.Project
 		return false
 	}
 	if vm.Info.Size > geojson.MaxBytes {
-		return vm.Fall("El archivo pesa %s: es demasiado grande para dibujarlo (el tope es %s). Se muestran las primeras líneas del código.", vbase.HumanSize(vm.Size), vbase.HumanSize(geojson.MaxBytes))
+		return vm.Fall("%s", textos.CodigoVerGeoGrande.T(ctx, idioma.Tamano(ctx, vm.Size), idioma.Tamano(ctx, geojson.MaxBytes)))
 	}
 	key := "mapa:" + s.llave(ctx, p) + ":" + vm.Info.Hash
 	m, err := memo(s.cache, key, forever, func() (*geojson.Map, error) {
@@ -30,14 +32,14 @@ func (s *Server) visorGeo(ctx context.Context, vm *vbase.FileVM, p store.Project
 	})
 	if err != nil {
 		if errors.Is(err, geojson.ErrNotGeoJSON) || errors.Is(err, geojson.ErrSyntax) || errors.Is(err, geojson.ErrTooBig) {
-			return vm.Fall("No se puede dibujar: %s Se muestra el código.", vcodigo.CapitalizeEnd(err.Error()))
+			return vm.Fall("%s", textos.CodigoVerNoSeDibuja.T(ctx, vcodigo.CapitalizeEnd(idioma.Mensaje(ctx, err))))
 		}
-		return vm.Fall("%s Se muestra el código.", jsonProblem(err))
+		return vm.Fall("%s", textos.CodigoVerProblemaYCodigo.T(ctx, jsonProblem(ctx, err)))
 	}
 	vm.Kind, vm.BState = vbase.KindGeo, vbase.BlameNone
 	vm.V.Alt = true
 	vm.V.Geo = m
-	vm.V.Meta = vbase.PluralMiles(m.Total, "elemento", "elementos") + " · " + vbase.HumanSize(vm.Size)
+	vm.V.Meta = vbase.PluralIn(ctx, m.Total, textos.CodigoVerElemento, textos.CodigoVerElementos) + " · " + idioma.Tamano(ctx, vm.Size)
 	s.fillAuthor(ctx, vm, p)
 	return true
 }

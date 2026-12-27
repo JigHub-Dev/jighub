@@ -130,5 +130,5 @@ func (r *runner) presentation(ctx context.Context) {
 		slog.Warn("migrar: no se pudo poner la presentación del proyecto", "migración", r.m.ID, "error", err)
 		return
 	}
-	r.s.note(ctx, r.m.ID, "Se puso la descripción, la web o los temas del repositorio de origen.")
+	r.s.note(ctx, r.m.ID, "Se puso la descripción, la web o los temas del repositorio de origen.") // idioma: no (nota guardada de la migración)
 }

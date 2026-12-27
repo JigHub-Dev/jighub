@@ -1,0 +1,26 @@
+package vcodigo
+
+import (
+	"strconv"
+
+	"jighub/internal/textos"
+	"jighub/internal/web/ui"
+	"jighub/internal/web/vistas/vbase"
+)
+
+// RunLogPanel es el final del registro de la corrida que falló, en un cambio en rojo o revertido. Solo llega a los miembros
+// (vm.RunLog va nil para los demás). Lo imprimió el código probado: va escapado y sin secuencias de control (LogHTML).
+templ RunLogPanel(vm vbase.ChangeVM) {
+	if l := vm.RunLog; l != nil {
+		@ui.Panel(ui.PanelProps{Title: textos.EntregaERegistroCorrida.T(ctx)}) {
+			<p class="caja-nota">
+				{ textos.EntregaEUltimoDeLaCorrida.T(ctx, strconv.FormatUint(l.RunID, 10), vbase.Txs(l.Tip)) } <span>@ui.TimeEl(l.FinishedAt)</span>.
+				if l.Truncated {
+					{ textos.EntregaEFaltaPrincipio.T(ctx) }
+				}
+				{ textos.EntregaESoloMiembros.T(ctx) }
+			</p>
+			<pre class="registro registro-cambio" tabindex="0" role="region" aria-label={ textos.EntregaERegistroCorrida.T(ctx) } hx-disable><code>@templ.Raw(LogHTMLIn(ctx, l.Text))</code></pre>
+		}
+	}
+}

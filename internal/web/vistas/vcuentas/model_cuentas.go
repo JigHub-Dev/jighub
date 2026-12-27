@@ -1,10 +1,13 @@
 package vcuentas
 
 import (
+	"context"
 	"github.com/google/uuid"
 	"jighub/internal/auth"
 	"jighub/internal/authz"
+	"jighub/internal/idioma"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 	"jighub/internal/web/vistas/vcomunidad"
 	"time"
@@ -96,12 +99,27 @@ type InvitePage struct {
 	Email, Error     string
 }
 
-func visExplain(v, org string) string {
+func visExplain(ctx context.Context, v, org string) string {
 	switch v {
 	case authz.VisPublic:
-		return "Cualquiera lo lee; los miembros de " + org + " tienen además su rol de la organización."
+		return textos.CuentasEntrarVisPublico.T(ctx, org)
 	case authz.VisInternal:
-		return "Toda la organización lo lee y su rol en ella vale aquí como base."
+		return textos.CuentasEntrarVisInterno.T(ctx)
 	}
-	return "Solo lo ven quienes aparecen abajo y los dueños de " + org + "."
+	return textos.CuentasEntrarVisPrivado.T(ctx, org)
+}
+
+// cuentasEntrarDia y cuentasEntrarDiaHora escriben la fecha en hora local y en el idioma de ctx; sin fecha, una raya.
+func cuentasEntrarDia(ctx context.Context, t time.Time) string {
+	if t.IsZero() {
+		return "—"
+	}
+	return idioma.Dia(ctx, t.Local())
+}
+
+func cuentasEntrarDiaHora(ctx context.Context, t time.Time) string {
+	if t.IsZero() {
+		return "—"
+	}
+	return idioma.DiaHora(ctx, t.Local())
 }

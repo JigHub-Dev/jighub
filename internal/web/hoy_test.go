@@ -7,53 +7,34 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jackc/pgx/v5/pgtype"
-
 	"jighub/internal/notify"
 	"jighub/internal/store"
 )
 
-// «Hoy» cuenta lo de la persona y sus agentes en 24 horas, lo revertido, y nada de lo que no puede ver.
-func TestHoyCuentaLoTuyoYSoloLoQuePuedesVer(t *testing.T) {
+// El correo del resumen nace apagado, se enciende en los ajustes de avisos, sale una vez al día y el aviso de la web lleva a Inicio.
+func TestResumenDelDiaPorCorreo(t *testing.T) {
 	e := newEnv(t)
 	ctx := context.Background()
 	e.login(t)
 	ana := mustUser(t, e, "ana")
 	org, _ := e.q.GetOrgBySlug(ctx, "equipo")
 	p, _ := e.q.GetProject(ctx, store.GetProjectParams{OrgID: org.ID, Slug: "jig"})
-	robot, err := e.q.CreateAgent(ctx, store.CreateAgentParams{Handle: "robot", DisplayName: "robot", ResponsibleUserID: &ana.ID})
-	if err != nil {
+	if _, err := e.q.CreateAgent(ctx, store.CreateAgentParams{Handle: "robot", DisplayName: "robot", ResponsibleUserID: &ana.ID}); err != nil {
 		t.Fatal(err)
 	}
-	beto, err := e.q.CreateUser(ctx, store.CreateUserParams{Handle: "beto", DisplayName: "Beto"})
-	if err != nil {
-		t.Fatal(err)
+	// Sin correo saliente los ajustes no lo ofrecen.
+	if b := expect(t, e.get(t, "/ajustes/avisos"), 200); strings.Contains(b, `name="frecuencia"`) {
+		t.Error("sin correo no se ofrece")
 	}
-	// Sin correo saliente la página no ofrece nada.
-	expect(t, e.get(t, "/hoy"), 200, "Nada que contar", "Este servidor no envía correo")
 	e.srv.SetMail(true)
-	expect(t, e.get(t, "/hoy"), 200, `name="frecuencia"`)
-	expect(t, e.get(t, "/ajustes/avisos"), 200, `href="/hoy#correo"`)
-
-	landAt(t, e, p, 10, "robot", "ana", "migrar", 48*time.Hour) // fuera de la ventana, pero se revierte hoy
+	expect(t, e.get(t, "/ajustes/avisos"), 200, `name="frecuencia"`)
 	landAt(t, e, p, 11, "robot", "ana", "migrar", 2*time.Hour)
-	landAt(t, e, p, 12, "beto", "", "ajeno", time.Hour)
-	of := int64(10)
-	if err := e.q.UpsertTrunkRecord(ctx, store.UpsertTrunkRecordParams{ProjectID: p.ID, Tx: 13, Parent: 12, Kind: "revert", OfTx: &of, Agent: "jigd", Motive: "revierte", Folder: "f",
-		LandedAt: pgtype.Timestamptz{Time: time.Now().Add(-time.Minute), Valid: true}}); err != nil {
-		t.Fatal(err)
-	}
-	b := expect(t, e.get(t, "/hoy"), 200, "Lo que entró: 1 cambio", "Revertido", "@10 revertido en @13", "equipo/jig")
-	if strings.Contains(b, "/u/beto") {
-		t.Errorf("lo de otra persona no es tuyo: %.900s", b)
-	}
 
-	// El correo está apagado: la pasada no deja nada hasta que se enciende.
 	noon := time.Date(time.Now().UTC().Year(), time.Now().UTC().Month(), time.Now().UTC().Day(), 13, 0, 0, 0, time.UTC)
 	if n, err := e.srv.DayDigestsForTest(ctx, noon); err != nil || n != 0 {
 		t.Fatalf("apagado: %d %v", n, err)
 	}
-	expect(t, e.cpost(t, "/hoy/correo", url.Values{"frecuencia": {"dia"}}), 303)
+	expect(t, e.cpost(t, "/ajustes/avisos/resumen", url.Values{"frecuencia": {"dia"}}), 303)
 	if n, err := e.srv.DayDigestsForTest(ctx, noon.Add(-6*time.Hour)); err != nil || n != 0 {
 		t.Fatalf("antes de las 12 UTC: %d %v", n, err)
 	}
@@ -66,16 +47,7 @@ func TestHoyCuentaLoTuyoYSoloLoQuePuedesVer(t *testing.T) {
 	if n, _ := e.q.CountOpenNotifications(ctx, ana.ID); n != 0 {
 		t.Errorf("el resumen del día no engorda el contador: %d", n)
 	}
-	expect(t, e.get(t, "/para-mirar"), 200, "Hoy: ", "Ver Hoy")
-
-	// beto no es de la organización: ni los cambios ni los avisos de un proyecto privado.
-	e.sessionFor(t, beto.ID)
-	b = expect(t, e.get(t, "/hoy"), 200, "Nada que contar")
-	// La cabecera de todas las páginas lleva <meta name="robots">, que no es el agente.
-	if sin := strings.ReplaceAll(b, `name="robots"`, ""); strings.Contains(sin, "equipo/jig") || strings.Contains(sin, "robot") {
-		t.Errorf("privado para beto: %.900s", b)
-	}
-	_ = robot
+	expect(t, e.get(t, "/avisos"), 200, "Hoy: ")
 }
 
 // El semanal cuenta siete días, sale una vez por semana desde el lunes, no sale sin nada que contar ni con lo que la persona
@@ -106,7 +78,7 @@ func TestHoyCadaSemana(t *testing.T) {
 		}
 	}
 
-	expect(t, e.cpost(t, "/hoy/correo", url.Values{"frecuencia": {"semana"}}), 303)
+	expect(t, e.cpost(t, "/ajustes/avisos/resumen", url.Values{"frecuencia": {"semana"}}), 303)
 	run(now.AddDate(0, 0, -14), 0)                              // nada que contar todavía
 	landAt(t, e, p, 11, "robot", "ana", "migrar", 48*time.Hour) // fuera de 24 horas, dentro de la semana
 	run(now.Add(-6*time.Hour), 0)                               // antes de las 12 UTC
@@ -254,8 +226,7 @@ func TestHoyQuitaLoQueYaNoSeLee(t *testing.T) {
 	}
 }
 
-// Lo que un agente hizo porque nadie contestó sale en «Hoy» y en su correo hasta que alguien lo mira, y el correo sale por eso
-// solo. El aviso de la web no lleva el texto del agente.
+// Lo que un agente hizo porque nadie contestó sale en el correo del resumen, que sale por eso solo. El aviso de la web no lleva el texto del agente.
 func TestHoyListaLoQueSiguioSinRespuesta(t *testing.T) {
 	e := newEnv(t)
 	ctx := context.Background()
@@ -270,9 +241,7 @@ func TestHoyListaLoQueSiguioSinRespuesta(t *testing.T) {
 	e.sql(t, `INSERT INTO agent_questions (project_id, agent, asker, owner, question, fallback, state, expires_at, closed_at)
 		SELECT p.id, 'robot', a.id, a.id, '¿qué base uso?', 'seguir con SQLite', 'expired', now() - interval '1 hour', now() - interval '1 hour'
 		FROM projects p JOIN organizations o ON o.id = p.org_id, users a WHERE o.slug = 'equipo' AND p.slug = 'jig' AND a.handle = 'ana'`)
-	expect(t, e.get(t, "/hoy"), 200, "Siguieron sin respuesta", "¿qué base uso?", "Siguió con: seguir con SQLite")
-
-	expect(t, e.cpost(t, "/hoy/correo", url.Values{"frecuencia": {"dia"}}), 303)
+	expect(t, e.cpost(t, "/ajustes/avisos/resumen", url.Values{"frecuencia": {"dia"}}), 303)
 	at := time.Now().UTC().Truncate(24 * time.Hour).Add(13 * time.Hour)
 	if at.Before(time.Now()) {
 		at = time.Now().UTC()
@@ -291,11 +260,7 @@ func TestHoyListaLoQueSiguioSinRespuesta(t *testing.T) {
 			t.Errorf("falta %q: %s", want, sent)
 		}
 	}
-	if b := expect(t, e.get(t, "/para-mirar"), 200, "Hoy: "); strings.Contains(b, "siguió con: seguir con SQLite") {
+	if b := expect(t, e.get(t, "/avisos"), 200, "Hoy: "); strings.Contains(b, "siguió con: seguir con SQLite") {
 		t.Errorf("el aviso de la web no lleva el texto: %.900s", b)
 	}
-
-	// Mirada, deja de salir.
-	e.sql(t, `UPDATE agent_questions SET reviewed_at = now()`)
-	expect(t, e.get(t, "/hoy"), 200, "Nada que contar")
 }

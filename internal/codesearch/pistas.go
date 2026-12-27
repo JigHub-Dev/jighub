@@ -19,11 +19,11 @@ const (
 
 var foreignFilters = [...]struct{ foreign, valid string }{
 	HintCode: {"repo repository repositorio user owner in extension ext fork sort author autor label etiqueta state is type size branch rama file symbol simbolo",
-		"org:, proyecto:organización/nombre, ruta:, archivo:, lenguaje:, agente: y contiene: (con - delante, lo contrario)"},
+		"org:, proyecto:organización/nombre, ruta:, archivo:, lenguaje:, agente: y contiene: (con - delante, lo contrario)"}, // idioma: no
 	HintChanges: {"repo repository repositorio user owner in author autor sort is state file branch rama message motivo extension lenguaje",
-		"org:, proyecto:organización/nombre, ruta:, agente:, persona:, tarea:, tipo:, desde:, hasta: y antes:@N (con proyecto:)"},
+		"org:, proyecto:organización/nombre, ruta:, agente:, persona:, tarea:, tipo:, desde:, hasta: y antes:@N (con proyecto:)"}, // idioma: no
 	HintTickets: {"repo repository repositorio user owner in state branch head base review reviewed-by team language path file",
-		"is:issue, is:propuesta, is:open, is:closed, is:unida, autor:, asignado:, etiqueta:, tipo:, org:, proyecto:organización/nombre, desde:, hasta: y orden:"},
+		"is:issue, is:propuesta, is:open, is:closed, is:unida, autor:, asignado:, etiqueta:, tipo:, org:, proyecto:organización/nombre, desde:, hasta: y orden:"}, // idioma: no
 }
 
 // ForeignFilterHint dice qué partes de la consulta parecen filtros que esa búsqueda no tiene, y cuáles valen; vacío si ninguna.
@@ -44,5 +44,5 @@ func ForeignFilterHint(kind HintKind, query string) string {
 	if len(found) == 0 {
 		return ""
 	}
-	return "Aquí no hay filtro " + strings.Join(found, " ni ") + " (se buscó como texto). Valen " + f.valid + "."
+	return "Aquí no hay filtro " + strings.Join(found, " ni ") + " (se buscó como texto). Valen " + f.valid + "." // idioma: no
 }

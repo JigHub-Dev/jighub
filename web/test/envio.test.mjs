@@ -3,6 +3,8 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { PREFIJO, clave, explica, olvidaTodo, repetidos, sinPedirlo } from '../src/js/envio.js'
 
+globalThis.document = { documentElement: { lang: 'es' } } // lo que se comprueba son los textos en español
+
 test('el motivo del servidor manda, y se dice que lo escrito sigue ahí', () => {
   const aviso = encodeURIComponent('La <b>conversación</b> está bloqueada.')
   assert.equal(explica({ estado: 400, aviso, escritura: true, escrito: true }), 'La <b>conversación</b> está bloqueada. Lo que escribiste sigue aquí.')

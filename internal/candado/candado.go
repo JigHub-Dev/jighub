@@ -38,7 +38,7 @@ type Cerrojo struct {
 }
 
 // ErrLleno dice que el proceso ya tiene todos los cerrojos de esa clase que puede tener a la vez.
-var ErrLleno = errors.New("candado: demasiados cerrojos a la vez en este proceso")
+var ErrLleno = errors.New("candado: demasiados cerrojos a la vez en este proceso") // idioma: no
 
 type clase int
 

@@ -1,9 +1,11 @@
 package vcodigo
 
 import (
+	"context"
+
 	"jighub/internal/index"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
-	"strconv"
 )
 
 // WeightVM es la página del peso de una carpeta.
@@ -31,13 +33,13 @@ func (vm WeightVM) entryPath(name string) string {
 }
 
 // share es el tanto por ciento de la carpeta que ocupa n.
-func (vm WeightVM) share(n int64) string {
+func (vm WeightVM) share(ctx context.Context, n int64) string {
 	if vm.W.Bytes <= 0 {
 		return ""
 	}
 	pct := n * 100 / vm.W.Bytes
 	if pct == 0 {
-		return "menos del 1 %"
+		return textos.CodigoVerMenosDe1.T(ctx)
 	}
-	return strconv.FormatInt(pct, 10) + " %"
+	return textos.CodigoVerPorCiento.T(ctx, pct)
 }

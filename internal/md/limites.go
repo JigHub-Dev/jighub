@@ -23,6 +23,7 @@ import (
 	"fmt"
 	"html"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -34,6 +35,8 @@ import (
 	"github.com/yuin/goldmark/text"
 	"github.com/yuin/goldmark/util"
 
+	"jighub/internal/idioma"
+	"jighub/internal/textos"
 	"jighub/internal/tope"
 )
 
@@ -298,31 +301,31 @@ func TooCostly(src []byte) bool { return tooCostly(src) }
 // ---------- texto plano ----------
 
 // PlainNotice es lo que se dice de un documento que no se pinta.
-const PlainNotice = "Este texto es demasiado grande o costoso de pintar: se muestra sin formato."
+const PlainNotice = "Este texto es demasiado grande o costoso de pintar: se muestra sin formato." // idioma: no: se traduce al pintar (EnIdioma)
 
-const busyNotice = "El servidor está ocupado y no pudo pintar este texto: recarga en unos segundos."
+const busyNotice = "El servidor está ocupado y no pudo pintar este texto: recarga en unos segundos." // idioma: no: se traduce al pintar (EnIdioma)
 
 // ErrBusy acompaña al texto plano cuando no hubo hueco para pintar: no se debe guardar en una caché.
-var ErrBusy = errors.New("no hay hueco para pintar")
+var ErrBusy = errors.New("no hay hueco para pintar") // idioma: no: registro y caché
 
 // ErrNoColor acompaña a un README pintado entero salvo algo (el color de un bloque, por falta de hueco, o su HTML escrito a
 // mano): lo que llega sirve, pero no se debe guardar (es un ErrBusy).
-var ErrNoColor = fmt.Errorf("código sin colorear: %w", ErrBusy)
+var ErrNoColor = fmt.Errorf("código sin colorear: %w", ErrBusy) // idioma: no: registro y caché
 
 // errNoHTML es el ErrNoColor de un README que salió sin su HTML escrito a mano.
-var errNoHTML = fmt.Errorf("sin el HTML del documento: %w", ErrNoColor)
+var errNoHTML = fmt.Errorf("sin el HTML del documento: %w", ErrNoColor) // idioma: no: registro y caché
 
 // errLate es el ErrNoColor de un texto con fórmulas que no dio tiempo a dibujar (texTimeout, maxTexTime): otra vez pueden salir.
-var errLate = fmt.Errorf("fórmulas sin dibujar: %w", ErrNoColor)
+var errLate = fmt.Errorf("fórmulas sin dibujar: %w", ErrNoColor) // idioma: no: registro y caché
 
 // errUndrawn es el ErrNoColor de un texto cuyas fórmulas no le caben a la visita sin sesión que lo pide.
-var errUndrawn = fmt.Errorf("fórmulas sin dibujar para una visita: %w", ErrNoColor)
+var errUndrawn = fmt.Errorf("fórmulas sin dibujar para una visita: %w", ErrNoColor) // idioma: no: registro y caché
 
 // undrawnNotice va delante de un texto así.
-const undrawnNotice = "<p><small>Las fórmulas no se dibujaron y se muestran como texto.</small></p>\n"
+const undrawnNotice = "<p><small>Las fórmulas no se dibujaron y se muestran como texto.</small></p>\n" // idioma: no: se traduce al pintar (EnIdioma)
 
 // errSlow es el ErrNoColor de un texto con código que no dio tiempo a colorear.
-var errSlow = fmt.Errorf("código sin colorear por tiempo: %w", ErrNoColor)
+var errSlow = fmt.Errorf("código sin colorear por tiempo: %w", ErrNoColor) // idioma: no: registro y caché
 
 // missed es lo que a lo pintado de doc le faltó por el momento; nil si nada. Las fórmulas sin dibujar para una visita van
 // junto con lo demás que falte: eso decide cuánto se guarda la página.
@@ -366,10 +369,10 @@ func plain(src []byte, notice, full string) string {
 	}
 	if len(src) > maxPlain {
 		src = src[:maxPlain]
-		notice += " Solo se ve el principio."
+		notice += " Solo se ve el principio." // idioma: no: se traduce al pintar (EnIdioma)
 	}
 	if full != "" {
-		notice += ` <a href="` + html.EscapeString(full) + `">Ver el archivo completo</a>`
+		notice += ` <a href="` + html.EscapeString(full) + `">Ver el archivo completo</a>` // idioma: no: se traduce al pintar (EnIdioma)
 	}
 	return open + notice + `</p>` + preText(src)
 }
@@ -421,4 +424,54 @@ func ConvertForReading(m goldmark.Markdown, src []byte) (out string, ok bool) {
 		return "", false
 	}
 	return out, true
+}
+
+// ---------- idioma ----------
+
+// Lo que md pone en una página sale en español, porque se pinta una vez y se guarda para todos: EnIdioma lo traduce al
+// servirlo. Cada fragmento lleva su marcado, para no tocar lo que escribió una persona.
+var inEnglish = sync.OnceValue(func() *strings.Replacer {
+	en := idioma.Con(context.Background(), string(idioma.EN))
+	var pairs []string
+	add := func(t idioma.Texto, before, after string) {
+		pairs = append(pairs, before+t.En(idioma.ES)+after, before+t.T(en)+after)
+	}
+	add(textos.ProyectoBaseBCarOculto, `<span class="car-oculto" title="`, `">`)
+	add(textos.ProyectoBaseBCodigoCopiado, `" data-copiado="`, "")
+	copyES := ` aria-label="` + textos.ProyectoBaseBCopiarBloque.En(idioma.ES) + `">` + textos.ComunCopiar.En(idioma.ES) + `</button></div>`
+	copyEN := ` aria-label="` + textos.ProyectoBaseBCopiarBloque.T(en) + `">` + textos.ComunCopiar.T(en) + `</button></div>`
+	pairs = append(pairs, copyES, copyEN)
+	add(textos.ProyectoBaseBFormulaFallo, `<span class="formula-fallo" title="`, `">`)
+	for icon, t := range map[string]idioma.Texto{"info": textos.ProyectoBaseBAlertaNota, "lightbulb": textos.ProyectoBaseBAlertaConsejo,
+		"message-square-warning": textos.ProyectoBaseBAlertaImportante, "triangle-alert": textos.ProyectoBaseBAlertaAviso,
+		"octagon-alert": textos.ProyectoBaseBAlertaPrecaucion} {
+		add(t, `#`+icon+`"></use></svg><span>`, `</span></p>`)
+	}
+	for _, t := range textos.ProyectoBaseBEmoji {
+		add(t, `<span class="emoji" role="img" aria-label="`, `">`)
+	}
+	add(textos.ProyectoBaseBDetalles, `<details class="desplegable"><summary>`, `</summary>`)
+	add(textos.ProyectoBaseBVerOriginal, `<details><summary>`, `</summary>`)
+	for _, t := range []idioma.Texto{textos.ProyectoBaseBTextoGrande, textos.ProyectoBaseBTextoOcupado, textos.ProyectoBaseBTextoHondo,
+		textos.ProyectoBaseBSinFormato} {
+		add(t, "<p>", "")
+	}
+	add(textos.ProyectoBaseBTextoOcupado, waitingMark, "")
+	add(textos.ProyectoBaseBSoloPrincipio, " ", "</p>")
+	add(textos.ProyectoBaseBSoloPrincipio, " ", ` <a href="`)
+	add(textos.ProyectoBaseBVerArchivo, `">`, `</a></p>`)
+	add(textos.ProyectoBaseBSinFormulas, "<p><small>", "</small></p>")
+	add(textos.ProyectoBaseBIrNota, `title="`, " ")
+	add(textos.ProyectoBaseBVolverTexto, `title="`, `"`)
+	add(textos.ProyectoBaseBVolverTexto, `<span class="sr">`, `</span>`)
+	add(textos.ProyectoBaseBSinAnalizar, "<p>", "</p>")
+	return strings.NewReplacer(pairs...)
+})
+
+// EnIdioma traduce al idioma de ctx lo que md puso en page: avisos, títulos y rótulos. Lo de la persona no cambia.
+func EnIdioma(ctx context.Context, page string) string {
+	if idioma.Actual(ctx) == idioma.ES {
+		return page
+	}
+	return inEnglish().Replace(page)
 }

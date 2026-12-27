@@ -1,11 +1,14 @@
 package vbase
 
 import (
+	"context"
+	"strconv"
+	"time"
+
 	"jighub/internal/accounts"
 	"jighub/internal/authz"
 	"jighub/internal/store"
-	"strconv"
-	"time"
+	"jighub/internal/textos"
 )
 
 // OrgRulesVM es la pestaña Reglas de la organización.
@@ -36,17 +39,28 @@ func ruleDaysValue(days *int32) string {
 	return strconv.Itoa(int(*days))
 }
 
-func visibilityCapText(v string) string {
+func visibilityCapText(ctx context.Context, v string) string {
 	switch v {
 	case authz.VisInternal:
-		return "Ningún proyecto puede ser público."
+		return textos.ProyectoAjustesRegNingunoPublico.T(ctx)
 	case authz.VisPrivate:
-		return "Todos los proyectos son privados."
+		return textos.ProyectoAjustesRegTodosPrivados.T(ctx)
 	}
 	return ""
 }
 
 func projectsHref(org, slug, rest string) string { return "/" + org + "/" + slug + rest }
+
+// visibilityText es el nombre de una visibilidad en el idioma de quien mira.
+func visibilityText(ctx context.Context, v string) string {
+	switch v {
+	case authz.VisPublic:
+		return textos.ComunPublico.T(ctx)
+	case authz.VisInternal:
+		return textos.ProyectoAjustesRegInterno.T(ctx)
+	}
+	return textos.ComunPrivado.T(ctx)
+}
 
 // grantEnded dice si el permiso ya dejó de servir en la organización.
 func grantEnded(at time.Time) bool { return !at.After(time.Now()) }

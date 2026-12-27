@@ -10,6 +10,7 @@ import (
 
 	"jighub/internal/jigd"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/tope"
 )
 
@@ -69,7 +70,7 @@ func (s *Service) CompareFileSides(ctx context.Context, p store.Project, pr Prop
 	}
 	out.OldPath = path
 	if len(a.content) > limit || len(b.content) > limit {
-		out.Why = "El archivo es demasiado grande para compararlo por celdas."
+		out.Why = textos.RevisionAgentesCeldasGrande.T(ctx)
 		return out, f.Mixed, true, nil
 	}
 	whole := func(v verSide) []byte {
@@ -113,10 +114,10 @@ func (s *Service) FileSides(ctx context.Context, p store.Project, pr Proposal, p
 	}
 	switch {
 	case row.PurgedBytes != nil:
-		out.Why = "La copia de los archivos se borró para liberar espacio: no se puede comparar por celdas."
+		out.Why = textos.RevisionAgentesCeldasBorrada.T(ctx)
 		return out, true, nil
 	case len(row.NewContent) > limit:
-		out.Why = "El archivo es demasiado grande para compararlo por celdas."
+		out.Why = textos.RevisionAgentesCeldasGrande.T(ctx)
 		return out, true, nil
 	}
 	if row.Op != "delete" {
@@ -128,7 +129,7 @@ func (s *Service) FileSides(ctx context.Context, p store.Project, pr Proposal, p
 	if row.Op == "add" {
 		return out, true, nil
 	}
-	const unread = "No se pudo leer del tronco la versión de la que partió la propuesta."
+	unread := textos.RevisionAgentesCeldasSinLeer.T(ctx)
 	// Para jig, 0 es la punta. Un proyecto en duda o desenlazado puede tener hoy en ese nombre el código de otro.
 	if r.BaseTx <= 0 || p.JigdDoubtMs != nil || p.JigdUnlinkedName != nil {
 		out.Why = unread
@@ -149,7 +150,7 @@ func (s *Service) FileSides(ctx context.Context, p store.Project, pr Proposal, p
 	case !there || hashOf(b) != row.BaseHash:
 		out.Why = unread
 	case len(b) > limit:
-		out.Why = "El archivo es demasiado grande para compararlo por celdas."
+		out.Why = textos.RevisionAgentesCeldasGrande.T(ctx)
 	default:
 		out.Before = b
 		if out.Before == nil {

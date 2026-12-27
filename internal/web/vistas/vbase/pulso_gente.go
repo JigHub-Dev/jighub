@@ -1,7 +1,9 @@
 package vbase
 
 import (
+	"context"
 	"jighub/internal/community"
+	"jighub/internal/textos"
 	"strconv"
 )
 
@@ -19,20 +21,20 @@ type PeopleVM struct {
 
 var peopleRanges = []int{30, 90, 365, 0}
 
-func peopleRangeLabel(days int) string {
+func peopleRangeLabel(ctx context.Context, days int) string {
 	switch days {
 	case 0:
-		return "Desde siempre"
+		return textos.ComunidadGenteDesdeSiempre.T(ctx)
 	case 365:
-		return "Un año"
+		return textos.ComunidadGenteUnAno.T(ctx)
 	}
-	return strconv.Itoa(days) + " días"
+	return textos.ComunidadGenteDias.T(ctx, days)
 }
 
 // unnamedText dice cuántas cuentas ayudaron sin publicar su perfil.
-func unnamedText(n int) string {
+func unnamedText(ctx context.Context, n int) string {
 	if n == 1 {
-		return "Además ayudó una cuenta que no publica su perfil."
+		return textos.ComunidadGenteSinPerfilUna.T(ctx)
 	}
-	return "Además ayudaron " + strconv.Itoa(n) + " cuentas que no publican su perfil."
+	return textos.ComunidadGenteSinPerfilVarias.T(ctx, strconv.Itoa(n))
 }

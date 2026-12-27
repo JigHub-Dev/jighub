@@ -12,6 +12,7 @@ import (
 
 	"jighub/internal/parte"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 )
 
@@ -29,7 +30,7 @@ func (s *Server) agentReportLoad(w http.ResponseWriter, r *http.Request, u store
 	now := time.Now()
 	per, err := parte.Parse(vm.Form.Since, vm.Form.Hours, time.Time{}, now)
 	if err != nil {
-		vm.Form.Error = "El periodo no vale: la fecha tiene que ser pasada y las horas, de 1 a 720; no los dos a la vez. Se enseñan las últimas 24 horas."
+		vm.Form.Error = textos.EnjambrePartePeriodoNoVale24.T(r.Context())
 		per, err = parte.Parse("", "", time.Time{}, now)
 	}
 	if err == nil {
@@ -53,13 +54,13 @@ func (s *Server) agentReportView(w http.ResponseWriter, r *http.Request, u store
 	}
 	vm.Contain = s.containHref(r, u, vm)
 	vm.Revert = s.agentRevertHref(r, u, vm)
-	vm.Page = s.pageFor(w, r, u, "Informe de "+vm.R.Agent, "", vbase.Crumb{Label: "Agente " + vm.R.Agent}, vbase.Crumb{Label: "Informe"})
+	vm.Page = s.pageFor(w, r, u, textos.EnjambreParteInformeDe.T(r.Context(), vm.R.Agent), "", vbase.Crumb{Label: textos.EnjambreParteCrumbAgente.T(r.Context(), vm.R.Agent)}, vbase.Crumb{Label: textos.EnjambreParteInforme.T(r.Context())})
 	w.Header().Set("Cache-Control", "no-store")
 	s.render(w, r, http.StatusOK, vbase.AgentReportPage(vm))
 }
 
 func (s *Server) agentReportDownload(w http.ResponseWriter, r *http.Request, u store.User) {
 	if vm, good := s.agentReportLoad(w, r, u); good {
-		s.swarmReportSend(w, parte.FileName(vm.R.Agent, vm.R.Period), vm.R.Markdown(strings.TrimRight(s.cfg.BaseURL, "/"), time.Now()))
+		s.swarmReportSend(w, parte.FileName(vm.R.Agent, vm.R.Period), vm.R.Markdown(r.Context(), strings.TrimRight(s.cfg.BaseURL, "/"), time.Now()))
 	}
 }

@@ -16,6 +16,8 @@ import (
 	"image/png"
 	"time"
 
+	"jighub/internal/idioma"
+	"jighub/internal/textos"
 	"jighub/internal/tope"
 )
 
@@ -41,18 +43,41 @@ func (e Error) Error() string { return string(e) }
 // UserMessage es lo que se le dice a la persona.
 func (e Error) UserMessage() string { return string(e) }
 
+// traducciones son los rechazos de este paquete en los dos idiomas.
+var traducciones = map[Error]idioma.Texto{
+	ErrAnimated: textos.ProyectoBaseBImagenAnimada,
+	ErrHeavy:    textos.ProyectoBaseBImagenPesada,
+	ErrCostly:   textos.ProyectoBaseBImagenCostosa,
+	ErrBusy:     textos.ProyectoBaseBImagenOcupado,
+	ErrFormat:   textos.ProyectoBaseBImagenFormato,
+	ErrBroken:   textos.ProyectoBaseBImagenRota,
+	ErrPixels:   textos.ProyectoBaseBImagenPixeles,
+	ErrDepth:    textos.ProyectoBaseBImagenProfundidad,
+	ErrCMYK:     textos.ProyectoBaseBImagenCMYK,
+	ErrSampling: textos.ProyectoBaseBImagenMuestreo,
+	ErrScans:    textos.ProyectoBaseBImagenPasadas,
+}
+
+// Mensaje es el rechazo en el idioma de ctx.
+func (e Error) Mensaje(ctx context.Context) string {
+	if t, ok := traducciones[e]; ok {
+		return t.T(ctx)
+	}
+	return string(e)
+}
+
 const (
-	ErrAnimated = Error("Ese WebP es animado. Guárdalo como imagen fija y vuelve a subirlo.")
-	ErrHeavy    = Error("Como WebP o GIF la imagen tiene demasiados píxeles: como mucho 12 megapíxeles, y 8 si es un WebP sin pérdida o con transparencia. Redúcela o guárdala como JPG.")
-	ErrCostly   = Error("No pudimos leer la imagen: cuesta demasiado decodificarla. Redúcela o guárdala como JPG o PNG.")
-	ErrBusy     = Error("Hay otras imágenes en proceso. Espera unos segundos y prueba otra vez.")
-	ErrFormat   = Error("Usa JPG o PNG.")
-	ErrBroken   = Error("No pudimos leer la imagen: el archivo está dañado.")
-	ErrPixels   = Error("La imagen tiene demasiados píxeles. Redúcela y vuelve a subirla.")
-	ErrDepth    = Error("La imagen usa 16 bits por canal. Guárdala en 8 bits y vuelve a subirla.")
-	ErrCMYK     = Error("La imagen está en CMYK (colores de imprenta). Guárdala en RGB y vuelve a subirla.")
-	ErrSampling = Error("Ese JPEG usa un muestreo de color poco común. Vuelve a guardarlo como JPEG normal y súbelo otra vez.")
-	ErrScans    = Error("Ese JPEG progresivo tiene demasiadas pasadas. Vuelve a guardarlo como JPEG normal y súbelo otra vez.")
+	ErrAnimated = Error("Ese WebP es animado. Guárdalo como imagen fija y vuelve a subirlo.")                                                                                              // idioma: no: el inglés está en textos (traducciones)
+	ErrHeavy    = Error("Como WebP o GIF la imagen tiene demasiados píxeles: como mucho 12 megapíxeles, y 8 si es un WebP sin pérdida o con transparencia. Redúcela o guárdala como JPG.") // idioma: no: el inglés está en textos (traducciones)
+	ErrCostly   = Error("No pudimos leer la imagen: cuesta demasiado decodificarla. Redúcela o guárdala como JPG o PNG.")                                                                  // idioma: no: el inglés está en textos (traducciones)
+	ErrBusy     = Error("Hay otras imágenes en proceso. Espera unos segundos y prueba otra vez.")                                                                                          // idioma: no: el inglés está en textos (traducciones)
+	ErrFormat   = Error("Usa JPG o PNG.")                                                                                                                                                  // idioma: no: el inglés está en textos (traducciones)
+	ErrBroken   = Error("No pudimos leer la imagen: el archivo está dañado.")                                                                                                              // idioma: no: el inglés está en textos (traducciones)
+	ErrPixels   = Error("La imagen tiene demasiados píxeles. Redúcela y vuelve a subirla.")                                                                                                // idioma: no: el inglés está en textos (traducciones)
+	ErrDepth    = Error("La imagen usa 16 bits por canal. Guárdala en 8 bits y vuelve a subirla.")                                                                                         // idioma: no: el inglés está en textos (traducciones)
+	ErrCMYK     = Error("La imagen está en CMYK (colores de imprenta). Guárdala en RGB y vuelve a subirla.")                                                                               // idioma: no: el inglés está en textos (traducciones)
+	ErrSampling = Error("Ese JPEG usa un muestreo de color poco común. Vuelve a guardarlo como JPEG normal y súbelo otra vez.")                                                            // idioma: no: el inglés está en textos (traducciones)
+	ErrScans    = Error("Ese JPEG progresivo tiene demasiadas pasadas. Vuelve a guardarlo como JPEG normal y súbelo otra vez.")                                                            // idioma: no: el inglés está en textos (traducciones)
 )
 
 // Format es un formato admitido; se reconoce por el contenido, nunca por el nombre.

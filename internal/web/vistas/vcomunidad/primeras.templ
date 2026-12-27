@@ -1,6 +1,8 @@
 package vcomunidad
 
 import (
+	"jighub/internal/idioma"
+	"jighub/internal/textos"
 	"jighub/internal/web/ui"
 	"jighub/internal/web/vistas/vbase"
 )
@@ -12,25 +14,25 @@ templ FirstPostsPage(vm FirstPostsVM) {
 		<div class="pagina">
 			<header class="pagina-cab">
 				<div>
-					<h1>En espera</h1>
+					<h1>{ textos.ComunidadPortalEsperaTitulo.T(ctx) }</h1>
 					<p>
 						if vm.Moderator {
-							Issues, discusiones, propuestas y comentarios de quien nunca había participado en el proyecto. Nadie más los ve, no cuentan ni avisan hasta que los apruebes. Al aprobar se publican firmados por quien los escribió. Rechazar no los borra.
+							{ textos.ComunidadPortalEsperaIntroMod.T(ctx) }
 						} else {
-							Lo que escribiste antes de tu primera contribución aprobada. Solo lo veis tú y quien mantiene el proyecto, hasta que lo aprueben.
+							{ textos.ComunidadPortalEsperaIntroAutor.T(ctx) }
 						}
 					</p>
 				</div>
 				if vm.Moderator {
 					<div class="pagina-acciones">
-						@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Moderación", Icon: "gavel", Href: vm.Base + "/moderacion"})
+						@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: textos.ComunidadPortalEsperaModeracion.T(ctx), Icon: "gavel", Href: vm.Base + "/moderacion"})
 					</div>
 				}
 			</header>
 			<section class="seccion" aria-labelledby="es-t">
-				<h2 id="es-t">Esperando <span class="mut">{ vbase.ItoaC(len(vm.Waiting)) }</span></h2>
+				<h2 id="es-t">{ textos.ComunidadPortalEsperaEsperando.T(ctx) } <span class="mut">{ idioma.Numero(ctx, len(vm.Waiting)) }</span></h2>
 				if len(vm.Waiting) == 0 {
-					<p class="mut">No hay nada en espera.</p>
+					<p class="mut">{ textos.ComunidadPortalEsperaVacio.T(ctx) }</p>
 				} else {
 					<ul class="filas" role="list">
 						for _, h := range vm.Waiting {
@@ -41,7 +43,7 @@ templ FirstPostsPage(vm FirstPostsVM) {
 			</section>
 			if len(vm.Done) > 0 {
 				<section class="seccion" aria-labelledby="de-t">
-					<h2 id="de-t">Decididos</h2>
+					<h2 id="de-t">{ textos.ComunidadPortalEsperaDecididos.T(ctx) }</h2>
 					<ul class="filas" role="list">
 						for _, h := range vm.Done {
 							@heldItem(vm, h)
@@ -60,21 +62,21 @@ templ heldItem(vm FirstPostsVM, h HeldRow) {
 				<div class="reporte-cab">
 					switch h.State {
 						case "approved":
-							@ui.PillIcon("ok", "check", "Publicado")
+							@ui.PillIcon("ok", "check", textos.ComunidadPortalEsperaEstadoPublicado.T(ctx))
 						case "rejected":
-							@ui.PillIcon("neutro", "x", "Rechazado")
+							@ui.PillIcon("neutro", "x", textos.ComunidadPortalEsperaEstadoRechazado.T(ctx))
 						default:
-							@ui.PillIcon("aviso", "clock", "En espera")
+							@ui.PillIcon("aviso", "clock", textos.ComunidadPortalEsperaTitulo.T(ctx))
 					}
 					<b>{ "@" + h.Author + " · " + h.Where }</b>
 				</div>
 				<small class="datos-linea">
-					<span>escrito @ui.TimeEl(h.At)</span>
+					<span>{ textos.ComunidadPortalEsperaEscrito.T(ctx) } @ui.TimeEl(h.At)</span>
 					if h.DecidedBy != "" {
-						<span>{ "decidido por @" + h.DecidedBy }</span>
+						<span>{ textos.ComunidadPortalEsperaDecididoPor.T(ctx, h.DecidedBy) }</span>
 					}
 					if h.Subject != "" {
-						<a href={ templ.SafeURL(h.Subject) }>Ver dónde</a>
+						<a href={ templ.SafeURL(h.Subject) }>{ textos.ComunidadPortalEsperaVerDonde.T(ctx) }</a>
 					}
 				</small>
 				if h.Title != "" {
@@ -85,31 +87,31 @@ templ heldItem(vm FirstPostsVM, h HeldRow) {
 				}
 				for _, c := range h.Changes {
 					<details>
-						<summary>{ heldChangeLabel(c) }</summary>
+						<summary>{ heldChangeLabel(ctx, c) }</summary>
 						if c.Diff != "" {
 							<pre><code>{ c.Diff }</code></pre>
 						} else if c.Binary {
-							<p class="mut">Archivo binario: se ve al publicarlo.</p>
+							<p class="mut">{ textos.ComunidadPortalEsperaBinario.T(ctx) }</p>
 						}
 					</details>
 				}
 				if h.Note != "" {
-					<p class="mut">{ "Motivo: " + h.Note }</p>
+					<p class="mut">{ textos.ComunidadPortalEsperaMotivo.T(ctx, h.Note) }</p>
 				}
 			</div>
 		</div>
 		if vm.Moderator && h.State != "approved" {
 			<div class="fila-acciones">
 				<form method="post" action={ templ.SafeURL(vm.Base + "/en-espera/" + h.ID + "/aprobar") }>
-					@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Aprobar y publicar", Small: true, Type: "submit"})
+					@ui.Button(ui.ButtonProps{Variant: "primario", Label: textos.ComunidadPortalEsperaAprobar.T(ctx), Small: true, Type: "submit"})
 				</form>
 				if h.State == "pending" {
 					<form class="reporte-resolver" method="post" action={ templ.SafeURL(vm.Base + "/en-espera/" + h.ID + "/rechazar") }>
 						<label class="campo">
-							<span class="campo-etiqueta">Motivo (lo lee quien lo escribió)</span>
+							<span class="campo-etiqueta">{ textos.ComunidadPortalEsperaMotivoCampo.T(ctx) }</span>
 							<input class="entrada" type="text" name="nota" maxlength="300"/>
 						</label>
-						@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Rechazar", Small: true, Type: "submit"})
+						@ui.Button(ui.ButtonProps{Variant: "secundario", Label: textos.ComunRechazar.T(ctx), Small: true, Type: "submit"})
 					</form>
 				}
 			</div>
@@ -120,25 +122,25 @@ templ heldItem(vm FirstPostsVM, h HeldRow) {
 // heldPanel es la opción dentro de la moderación del proyecto.
 templ HeldPanel(a *vbase.AdvVM) {
 	<section class="seccion" aria-labelledby="pc-t">
-		<h2 id="pc-t">Primera contribución</h2>
-		<p class="mut">Con esto puesto, el issue, la discusión, la propuesta o el comentario de quien nunca ha participado en el proyecto espera a que una persona que lo mantiene lo apruebe. Quien tiene un rol no espera. Está apagado mientras no lo enciendas.</p>
+		<h2 id="pc-t">{ textos.ComunidadPortalEsperaPrimera.T(ctx) }</h2>
+		<p class="mut">{ textos.ComunidadPortalEsperaPanelProyecto.T(ctx) }</p>
 		<p>
 			if a.HoldOrg {
-				<b>Puesto por la organización.</b> Aquí no se puede quitar.
+				<b>{ textos.ComunidadPortalEsperaPorOrg.T(ctx) }</b> { textos.ComunidadPortalEsperaNoSeQuita.T(ctx) }
 			} else if a.HoldOn {
-				<b>Puesto.</b>
+				<b>{ textos.ComunidadPortalEsperaPuesto.T(ctx) }</b>
 			} else {
-				<b>Apagado.</b>
+				<b>{ textos.ComunidadPortalEsperaApagado.T(ctx) }</b>
 			}
-			<a href={ templ.SafeURL(a.HeldHref) }>{ vbase.ItoaC(a.HeldWaiting) + " esperando" }</a>
+			<a href={ templ.SafeURL(a.HeldHref) }>{ textos.ComunidadPortalEsperaCuantos.T(ctx, idioma.Numero(ctx, a.HeldWaiting)) }</a>
 		</p>
 		<form method="post" action={ templ.SafeURL(a.Action + "/primera-contribucion") }>
 			if a.HoldOn {
 				<input type="hidden" name="estado" value="apagar"/>
-				@ui.Button(ui.ButtonProps{Variant: "secundario", Label: heldOffLabel(a.HoldOrg), Small: true, Type: "submit"})
+				@ui.Button(ui.ButtonProps{Variant: "secundario", Label: heldOffLabel(ctx, a.HoldOrg), Small: true, Type: "submit"})
 			} else {
 				<input type="hidden" name="estado" value="encender"/>
-				@ui.Button(ui.ButtonProps{Variant: "secundario", Label: heldOnLabel(a.HoldOrg), Small: true, Type: "submit"})
+				@ui.Button(ui.ButtonProps{Variant: "secundario", Label: heldOnLabel(ctx, a.HoldOrg), Small: true, Type: "submit"})
 			}
 		</form>
 	</section>
@@ -147,22 +149,22 @@ templ HeldPanel(a *vbase.AdvVM) {
 // orgHeldPanel es la opción para todos los proyectos, dentro de la moderación de la organización.
 templ OrgHeldPanel(vm vbase.OrgModerationVM) {
 	<section class="seccion" aria-labelledby="opc-t">
-		<h2 id="opc-t">Primera contribución</h2>
-		<p class="mut">Con esto puesto, en todos los proyectos de { vm.Org.Name } lo que escribe quien nunca ha participado en ese proyecto espera a que una persona que lo mantiene lo apruebe. Un proyecto puede ponerlo por su cuenta, pero no quitar lo que se pone aquí.</p>
+		<h2 id="opc-t">{ textos.ComunidadPortalEsperaPrimera.T(ctx) }</h2>
+		<p class="mut">{ textos.ComunidadPortalEsperaPanelOrg.T(ctx, vm.Org.Name) }</p>
 		<p>
 			if vm.HoldOn {
-				<b>Puesto.</b>
+				<b>{ textos.ComunidadPortalEsperaPuesto.T(ctx) }</b>
 			} else {
-				<b>Apagado.</b>
+				<b>{ textos.ComunidadPortalEsperaApagado.T(ctx) }</b>
 			}
 		</p>
 		<form method="post" action={ templ.SafeURL("/orgs/" + vm.Org.Slug + "/moderacion/primera-contribucion") }>
 			if vm.HoldOn {
 				<input type="hidden" name="estado" value="apagar"/>
-				@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Dejar de retener", Small: true, Type: "submit"})
+				@ui.Button(ui.ButtonProps{Variant: "secundario", Label: textos.ComunidadPortalEsperaDejarRetener.T(ctx), Small: true, Type: "submit"})
 			} else {
 				<input type="hidden" name="estado" value="encender"/>
-				@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Retener primeras contribuciones", Small: true, Type: "submit"})
+				@ui.Button(ui.ButtonProps{Variant: "secundario", Label: textos.ComunidadPortalEsperaRetener.T(ctx), Small: true, Type: "submit"})
 			}
 		</form>
 	</section>

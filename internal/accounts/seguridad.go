@@ -6,6 +6,7 @@ import (
 	"jighub/internal/audit"
 	"jighub/internal/authz"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // MemberFactor es el estado de segundo factor de una persona de la organización.
@@ -39,7 +40,7 @@ func (s *Service) StrongAuthReport(ctx context.Context, c Caller, org store.Orga
 	}
 	cur, err := s.q.GetOrgBySlug(ctx, org.Slug)
 	if err != nil {
-		return StrongAuthReport{}, notFound("Esa organización no existe.")
+		return StrongAuthReport{}, errFijo(KindNotFound, textos.OrgGOrgNoExiste)
 	}
 	rows, err := s.q.ListOrgMembersFactors(ctx, org.ID)
 	if err != nil {
@@ -92,7 +93,7 @@ func (s *Service) SetStrongAuth(ctx context.Context, c Caller, org store.Organiz
 	return s.tx(ctx, &org.ID, func(q *store.Queries) error {
 		cur, err := q.GetOrgBySlug(ctx, org.Slug)
 		if err != nil {
-			return notFound("Esa organización no existe.")
+			return errFijo(KindNotFound, textos.OrgGOrgNoExiste)
 		}
 		if cur.RequireStrongAuth == on {
 			return nil
@@ -107,7 +108,7 @@ func (s *Service) SetStrongAuth(ctx context.Context, c Caller, org store.Organiz
 				return err
 			}
 			if passkeys == 0 && !totp {
-				return invalid("Para exigirla tienes que cumplirla tú primero: activa la verificación en dos pasos o registra una passkey en Ajustes → Seguridad.")
+				return errFijo(KindInvalid, textos.OrgGExigirlaTuPrimero)
 			}
 		}
 		if err := q.SetOrgStrongAuth(ctx, store.SetOrgStrongAuthParams{ID: org.ID, RequireStrongAuth: on}); err != nil {

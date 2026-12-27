@@ -14,6 +14,7 @@ func (p *peticion) guardarNotas(destino, notas string) error {
 		err = cerr
 	}
 	if err != nil {
+		_ = os.Remove(destino) // lo creó esta orden: a medias estorbaría al repetirla
 		return fallo(salidaOtro, "No se pudo escribir "+linea(destino)+".")
 	}
 	p.di("Notas guardadas en %s.", linea(destino))

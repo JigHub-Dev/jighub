@@ -168,10 +168,6 @@
 .tab-tarjeta a { color: var(--texto); text-decoration: none; font-weight: 600; font-size: var(--t-cuerpo); line-height: 1.35; overflow-wrap: anywhere }
 .tab-tarjeta a:hover { color: var(--accion-texto); text-decoration: underline; text-underline-offset: 3px }
 .tab-tarjeta:focus-visible { outline: 2px solid var(--foco); outline-offset: 2px }
-.tab-tarjeta[data-marca] { position: relative }
-.tab-tarjeta[data-marca]::after { content: ''; position: absolute; left: 0; right: 0; height: 3px; border-radius: var(--r-pildora); background: var(--accion); pointer-events: none }
-.tab-tarjeta[data-marca='antes']::after { top: -6px }
-.tab-tarjeta[data-marca='despues']::after { bottom: -6px }
 
 /* Pantallas estrechas: una columna cada vez (deslizando o con las pestañas), sin desplazamientos anidados. */
 @media (max-width: 48rem) {

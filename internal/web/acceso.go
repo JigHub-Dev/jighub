@@ -15,7 +15,7 @@ import (
 // adoptOrigins registra en jighub el origen de los proyectos que jig dice que son copias y todavía no lo tienen.
 func (s *Server) adoptOrigins(ctx context.Context, list jigd.ProjectList) {
 	// El original puede ser de otra organización que la de la petición que dispara la sincronización.
-	ctx = rls.Maintenance(ctx, "derivados: adoptar las copias hechas fuera de jighub")
+	ctx = rls.Maintenance(ctx, "derivados: adoptar las copias hechas fuera de jighub") // idioma: no
 	for name, o := range list.Origins {
 		if o.Project == "" {
 			continue

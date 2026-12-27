@@ -3,6 +3,8 @@ package vcodigo
 import (
 	"strconv"
 
+	"jighub/internal/idioma"
+	"jighub/internal/textos"
 	"jighub/internal/web/ui"
 	"jighub/internal/web/vistas/vbase"
 )
@@ -15,11 +17,11 @@ templ ReplaceOrgView(vm ReplaceOrgVM) {
 		<div class="pagina pagina-edicion" hx-boost="false">
 			<header class="pagina-cab">
 				<div>
-					<h1>Reemplazar en varios proyectos</h1>
+					<h1>{ textos.OrgBReemplazarVarios.T(ctx) }</h1>
 					<p>
-						Un texto o un patrón, en hasta 20 proyectos en los que puedes escribir. Cada uno recibe su propuesta; nada entra directo al tronco.
-						<a href="/ayuda/reemplazar">Cómo funciona</a>
-						<a href={ templ.SafeURL(vm.ListHref) }>Lotes anteriores</a>
+						{ textos.OrgBReemplazarIntro.T(ctx) }
+						<a href="/ayuda/reemplazar">{ textos.OrgBComoFunciona.T(ctx) }</a>
+						<a href={ templ.SafeURL(vm.ListHref) }>{ textos.OrgBLotesAnteriores.T(ctx) }</a>
 					</p>
 				</div>
 			</header>
@@ -28,44 +30,44 @@ templ ReplaceOrgView(vm ReplaceOrgVM) {
 			}
 			<form class="ed-form" method="get" action={ templ.SafeURL(vm.Action) }>
 				<div class="campo">
-					<label for="rp-buscar">Buscar</label>
+					<label for="rp-buscar">{ textos.OrgBBuscar.T(ctx) }</label>
 					<input class="entrada mono" id="rp-buscar" type="text" name="buscar" value={ vm.Form.Find } required maxlength="300" autocomplete="off" spellcheck="false"/>
 				</div>
 				<div class="campo">
-					<label for="rp-modo">Cómo se lee lo buscado</label>
+					<label for="rp-modo">{ textos.OrgBComoSeLee.T(ctx) }</label>
 					<select class="entrada" id="rp-modo" name="modo">
-						<option value="" selected?={ vm.Form.Mode == "" }>Texto tal cual</option>
-						<option value="wildcard" selected?={ vm.Form.Mode == "wildcard" }>Con comodines: * es cualquier texto de la línea</option>
+						<option value="" selected?={ vm.Form.Mode == "" }>{ textos.OrgBTextoTalCual.T(ctx) }</option>
+						<option value="wildcard" selected?={ vm.Form.Mode == "wildcard" }>{ textos.OrgBConComodines.T(ctx) }</option>
 						if vm.Form.RegexOn() {
-							<option value="regex" selected?={ vm.Form.Mode == "regex" }>Expresión regular (RE2)</option>
+							<option value="regex" selected?={ vm.Form.Mode == "regex" }>{ textos.OrgBRegex.T(ctx) }</option>
 						}
 					</select>
 				</div>
 				<div class="campo">
-					<label for="rp-nuevo">Reemplazar con <span class="opcional">(vacío: lo quita)</span></label>
+					<label for="rp-nuevo">{ textos.OrgBReemplazarCon.T(ctx) } <span class="opcional">{ textos.OrgBVacioQuita.T(ctx) }</span></label>
 					<input class="entrada mono" id="rp-nuevo" type="text" name="nuevo" value={ vm.Form.With } maxlength="4000" autocomplete="off" spellcheck="false"/>
 				</div>
 				<div class="campo">
-					<label for="rp-rutas">Solo en <span class="opcional">(opcional: src/**, *.go, docs/)</span></label>
+					<label for="rp-rutas">{ textos.OrgBSoloEn.T(ctx) } <span class="opcional">{ textos.OrgBOpcionalEjemplo.T(ctx) }</span></label>
 					<input class="entrada mono" id="rp-rutas" type="text" name="rutas" value={ vm.Form.Paths } autocomplete="off" spellcheck="false"/>
 				</div>
 				<div class="campo">
-					<label for="rp-excluir">Sin mirar <span class="opcional">(opcional)</span></label>
+					<label for="rp-excluir">{ textos.OrgBSinMirar.T(ctx) } <span class="opcional">{ textos.OrgBOpcional.T(ctx) }</span></label>
 					<input class="entrada mono" id="rp-excluir" type="text" name="excluir" value={ vm.Form.Exclude } autocomplete="off" spellcheck="false"/>
 				</div>
-				<label><input type="checkbox" name="sin_mayusculas" value="1" checked?={ vm.Form.IgnoreCase }/> No distinguir mayúsculas</label>
-				<label><input type="checkbox" name="palabra" value="1" checked?={ vm.Form.Word }/> Solo palabras enteras</label>
+				<label><input type="checkbox" name="sin_mayusculas" value="1" checked?={ vm.Form.IgnoreCase }/> { textos.OrgBNoMayusculas.T(ctx) }</label>
+				<label><input type="checkbox" name="palabra" value="1" checked?={ vm.Form.Word }/> { textos.OrgBPalabrasEnteras.T(ctx) }</label>
 				<fieldset class="ed-guardar">
-					<legend>Proyectos</legend>
+					<legend>{ textos.OrgBProyectos.T(ctx) }</legend>
 					if len(vm.Projects) == 0 {
-						<p class="ed-vacio">No puedes escribir en ningún proyecto de esta organización.</p>
+						<p class="ed-vacio">{ textos.OrgBNoEscribesNinguno.T(ctx) }</p>
 					}
 					for _, p := range vm.Projects {
 						<label><input type="checkbox" name="p" value={ p.Slug } checked?={ p.Chosen }/> <span class="mono">{ p.Slug }</span> { p.Name }</label>
 					}
 				</fieldset>
 				<div class="form-acciones">
-					<button class="btn btn-primario" type="submit">Ver qué cambiaría</button>
+					<button class="btn btn-primario" type="submit">{ textos.OrgBVerQueCambiaria.T(ctx) }</button>
 				</div>
 			</form>
 			if vm.Previewed {
@@ -82,7 +84,7 @@ templ ReplaceOrgView(vm ReplaceOrgVM) {
 						<input type="hidden" name="palabra" value="1"/>
 					}
 					<input type="hidden" name="clave" value={ vm.Key }/>
-					<ul class="ges-lista" role="list" aria-label="Lo que cambiaría en cada proyecto" tabindex="0">
+					<ul class="ges-lista" role="list" aria-label={ textos.OrgBLoQueCambiaria.T(ctx) } tabindex="0">
 						for _, p := range vm.Projects {
 							if p.Looked {
 								<li>
@@ -95,8 +97,8 @@ templ ReplaceOrgView(vm ReplaceOrgVM) {
 										<span class="mono">{ p.Slug }</span>
 									}
 									if p.Tx > 0 {
-										{ vbase.Plural(p.Matches, "coincidencia", "coincidencias") } en { vbase.Plural(p.Files, "archivo", "archivos") }, sobre { vbase.At(p.Tx) }.
-										<a href={ templ.SafeURL(p.Href) }>Ver el diff</a>
+										{ textos.OrgBEnSobre.T(ctx, textos.OrgBCoincidencias.T(ctx, p.Matches), textos.OrgBArchivos.T(ctx, p.Files), vbase.At(p.Tx)) }
+										<a href={ templ.SafeURL(p.Href) }>{ textos.OrgBVerDiff.T(ctx) }</a>
 									}
 									{ p.Detail }
 									{ p.Note }
@@ -106,13 +108,13 @@ templ ReplaceOrgView(vm ReplaceOrgVM) {
 					</ul>
 					if vm.Ready() > 0 {
 						<fieldset class="ed-guardar">
-							<legend>Abrir las propuestas de los proyectos marcados</legend>
+							<legend>{ textos.OrgBAbrirPropuestas.T(ctx) }</legend>
 							<div class="campo">
-								<label for="ed-motivo">Título de las propuestas</label>
+								<label for="ed-motivo">{ textos.OrgBTituloPropuestas.T(ctx) }</label>
 								<input class="entrada" id="ed-motivo" type="text" name="motivo" value={ vm.Motive } required maxlength="200" autocomplete="off"/>
 							</div>
 							<div class="form-acciones">
-								<button class="btn btn-primario" type="submit">Proponer en cada proyecto</button>
+								<button class="btn btn-primario" type="submit">{ textos.OrgBProponerCada.T(ctx) }</button>
 							</div>
 						</fieldset>
 					}
@@ -129,15 +131,15 @@ templ ReplaceBatchesView(vm ReplaceBatchesVM) {
 				<div>
 					<h1>{ vm.Title }</h1>
 					<p>
-						<a href={ templ.SafeURL(vm.NewHref) }>Reemplazar en varios proyectos</a>
+						<a href={ templ.SafeURL(vm.NewHref) }>{ textos.OrgBReemplazarVarios.T(ctx) }</a>
 						if len(vm.Items) > 0 {
-							<a href={ templ.SafeURL(vm.ListHref) }>Todos los lotes</a>
+							<a href={ templ.SafeURL(vm.ListHref) }>{ textos.OrgBTodosLotes.T(ctx) }</a>
 						}
 					</p>
 				</div>
 			</header>
 			if len(vm.Items) > 0 {
-				<ul class="ges-lista" role="list" aria-label="Proyectos del lote" tabindex="0">
+				<ul class="ges-lista" role="list" aria-label={ textos.OrgBProyectosLote.T(ctx) } tabindex="0">
 					for _, x := range vm.Items {
 						<li>
 							<a class="mono" href={ templ.SafeURL(x.Href) }>{ x.Project }</a>
@@ -150,11 +152,11 @@ templ ReplaceBatchesView(vm ReplaceBatchesVM) {
 					}
 				</ul>
 			} else if len(vm.Batches) == 0 {
-				<p class="ed-vacio">Todavía no hay lotes que puedas ver.</p>
+				<p class="ed-vacio">{ textos.OrgBNoHayLotes.T(ctx) }</p>
 			} else {
-				<ul class="ges-lista" role="list" aria-label="Lotes" tabindex="0">
+				<ul class="ges-lista" role="list" aria-label={ textos.OrgBLotes.T(ctx) } tabindex="0">
 					for _, b := range vm.Batches {
-						<li><a href={ templ.SafeURL(b.Href) }>{ b.Title }</a> { vbase.FechaHora(b.Created) } · { b.Summary }</li>
+						<li><a href={ templ.SafeURL(b.Href) }>{ b.Title }</a> { idioma.DiaHora(ctx, b.Created.Local()) } · { b.Summary }</li>
 					}
 				</ul>
 			}

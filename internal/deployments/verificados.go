@@ -5,6 +5,7 @@ import (
 	"math"
 
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // Qué @N está verificado. El verde de jig es del tronco, no de cada cambio: todo @N hasta el último verde entró antes de una
@@ -33,21 +34,23 @@ func (s *Service) checkVerified(ctx context.Context, p store.Project, env string
 	if s.Verified != nil {
 		var err error
 		if green, err = s.Verified(ctx, p); err != nil {
-			return conflict("No se pudo saber qué está verificado (el servidor de jig no responde). Vuelve a intentarlo.")
+			return conflictB(textos.EntregaFNoSeSabeVerificado)
 		}
 	}
 	if green == 0 {
-		return atField(invalid("%s solo admite @N ya verificados y todavía no hay ninguno.", env), badTx)
+		return atField(invalidEntregaA(func(ctx context.Context) string { return textos.EntregaFVerificadosNinguno.T(ctx, env) }), badTx)
 	}
 	if tx > green {
-		return atField(invalid("%s solo admite @N ya verificados: el último es @%d.", env, green), badTx)
+		return atField(invalidEntregaA(func(ctx context.Context) string { return textos.EntregaFVerificadosUltimo.T(ctx, env, green) }), badTx)
 	}
 	change, revert, err := s.Broken(ctx, p, tx)
 	if err != nil {
 		return err
 	}
 	if change != 0 {
-		return atField(invalid("@%d todavía incluye @%d, que el verificador revirtió en @%d. Despliega @%d o uno posterior que ya esté verificado.", tx, change, revert, revert), badTx)
+		return atField(invalidEntregaA(func(ctx context.Context) string {
+			return textos.EntregaFIncluyeRevertido.T(ctx, tx, change, revert) + textos.EntregaFDespliegaPosterior.T(ctx, revert)
+		}), badTx)
 	}
 	return nil
 }

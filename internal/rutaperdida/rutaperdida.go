@@ -17,6 +17,7 @@ import (
 	"jighub/internal/autoria"
 	"jighub/internal/jigd"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 const (
@@ -191,27 +192,30 @@ func similar(ctx context.Context, src Source, project uuid.UUID, ruta string, tx
 
 // Explain es lo que se sabe, en una o dos frases; vacío si nada. Las rutas salen entre comillas y con lo que no se ve escapado:
 // las escribe quien sube el código y las puede leer un agente.
-func (f Found) Explain() string {
+func (f Found) Explain() string { return f.ExplainIn(textos.ProyectoBaseBEnEspanol) }
+
+// ExplainIn es Explain en el idioma de ctx.
+func (f Found) ExplainIn(ctx context.Context) string {
 	at := func(n uint64) string { return "@" + strconv.FormatUint(n, 10) }
 	var out []string
 	switch {
 	case f.MovedTo != "" && f.Folder:
-		out = append(out, "La carpeta se movió en "+at(f.RemovedIn)+": ahora es "+strconv.Quote(f.MovedTo)+".")
+		out = append(out, textos.ProyectoBaseBCarpetaMovida.T(ctx, at(f.RemovedIn), strconv.Quote(f.MovedTo)))
 	case f.MovedTo != "":
-		out = append(out, at(f.RemovedIn)+" lo movió: ahora está en "+strconv.Quote(f.MovedTo)+".")
+		out = append(out, textos.ProyectoBaseBRutaMovida.T(ctx, at(f.RemovedIn), strconv.Quote(f.MovedTo)))
 	case f.RemovedIn > 0 && f.Folder:
-		out = append(out, at(f.RemovedIn)+" quitó lo último que había en esa carpeta; como estaba se ve en "+at(f.RemovedIn-1)+".")
+		out = append(out, textos.ProyectoBaseBCarpetaQuitada.T(ctx, at(f.RemovedIn), at(f.RemovedIn-1)))
 	case f.RemovedIn > 0:
-		out = append(out, at(f.RemovedIn)+" lo borró; la última versión está en "+at(f.RemovedIn-1)+".")
+		out = append(out, textos.ProyectoBaseBRutaBorrada.T(ctx, at(f.RemovedIn), at(f.RemovedIn-1)))
 	case f.AddedIn > 0:
-		out = append(out, "Se creó después, en "+at(f.AddedIn)+".")
+		out = append(out, textos.ProyectoBaseBRutaCreada.T(ctx, at(f.AddedIn)))
 	}
 	if len(f.Similar) > 0 {
 		names := make([]string, len(f.Similar))
 		for i, p := range f.Similar {
 			names[i] = strconv.Quote(p)
 		}
-		out = append(out, "Con un nombre parecido: "+strings.Join(names, ", ")+".")
+		out = append(out, textos.ProyectoBaseBRutaParecida.T(ctx, strings.Join(names, ", ")))
 	}
 	return strings.Join(out, " ")
 }

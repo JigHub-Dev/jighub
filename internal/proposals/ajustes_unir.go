@@ -11,14 +11,16 @@ import (
 
 	"jighub/internal/audit"
 	"jighub/internal/authz"
+	"jighub/internal/idioma"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // ErrAgentResolvedRule: un agente intentó dejar de exigir las conversaciones resueltas.
-var ErrAgentResolvedRule = errors.New("un agente puede encender «exigir conversaciones resueltas», pero no apagarlo: eso lo hace una persona que mantenga el proyecto. No se cambió nada")
+var ErrAgentResolvedRule = idioma.NuevoError(textos.RevisionAgentesAjusteAgenteResueltas)
 
 // ErrAgentStaleRule: un agente intentó cambiar el cierre de las propuestas sin movimiento.
-var ErrAgentStaleRule = errors.New("el cierre de las propuestas sin movimiento lo cambia una persona que mantenga el proyecto: un agente puede leerlo. No se cambió nada")
+var ErrAgentStaleRule = idioma.NuevoError(textos.RevisionAgentesAjusteAgenteSinMovimiento)
 
 // mayChangeSettings es lo que se pide a quien cambia un ajuste de propuestas.
 func (s *Service) mayChangeSettings(ctx context.Context, p store.Project, u store.User) error {
@@ -26,7 +28,7 @@ func (s *Service) mayChangeSettings(ctx context.Context, p store.Project, u stor
 		return err
 	}
 	if p.ArchivedAt.Valid {
-		return fail("El proyecto está archivado: es de solo lectura. No se cambió nada.")
+		return diTexto(textos.RevisionAgentesAjusteArchivado)
 	}
 	return nil
 }
@@ -58,7 +60,7 @@ func (s *Service) ChangeRequireResolved(ctx context.Context, p store.Project, u 
 		}
 		rules := func(v bool) map[string]any { return map[string]any{"conversaciones_resueltas": v} }
 		return audit.Write(tx, q, audit.Event{OrgID: &p.OrgID, Action: audit.ProjectRulesChanged, ResourceKind: "project", ResourceID: p.Slug, IP: audit.IPFrom(ctx),
-			Detail: map[string]any{"antes": rules(cur.RequireResolved), "después": rules(on)}}.By(actor))
+			Detail: map[string]any{"antes": rules(cur.RequireResolved), "después": rules(on)}}.By(actor)) // idioma: no (clave guardada en la auditoría)
 	})
 }
 
@@ -83,6 +85,6 @@ func (s *Service) ChangeStaleSettings(ctx context.Context, p store.Project, u st
 			return err
 		}
 		return audit.Write(tx, q, audit.Event{OrgID: &p.OrgID, Action: audit.ProjectRulesChanged, ResourceKind: "project", ResourceID: p.Slug, IP: audit.IPFrom(ctx),
-			Detail: map[string]any{"antes": rules(before), "después": rules(st)}}.By(actor))
+			Detail: map[string]any{"antes": rules(before), "después": rules(st)}}.By(actor)) // idioma: no (clave guardada en la auditoría)
 	})
 }

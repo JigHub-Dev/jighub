@@ -19,7 +19,9 @@ import (
 	"jighub/internal/accounts"
 	"jighub/internal/audit"
 	"jighub/internal/authz"
+	"jighub/internal/idioma"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/tokens"
 	"jighub/internal/topesagente"
 	"jighub/internal/web/vistas/vbase"
@@ -42,7 +44,7 @@ var agentNameRange = regexp.MustCompile(`^(.*[^0-9])?([0-9]{1,4})\.\.([0-9]{1,4}
 
 // parseAgentNames lee los nombres: uno por línea, o separados por espacios o comas. «revisor-01..40» son cuarenta, con los
 // ceros del primer número. Los repetidos cuentan una vez.
-func parseAgentNames(text string) ([]string, error) {
+func parseAgentNames(ctx context.Context, text string) ([]string, error) {
 	var out []string
 	seen := map[string]bool{}
 	add := func(name string) error {
@@ -50,10 +52,10 @@ func parseAgentNames(text string) ([]string, error) {
 			return nil
 		}
 		if len(out) >= maxBatchAgents {
-			return errors.New("son como mucho " + strconv.Itoa(maxBatchAgents) + " agentes por envío")
+			return errors.New(textos.RevisionAgentesLoteMax.T(ctx, maxBatchAgents))
 		}
 		if err := accounts.CheckAgentHandle(name); err != nil {
-			return errString("«" + name + "»: " + err.Error())
+			return errString(textos.RevisionAgentesLoteNombre.T(ctx, name, idioma.Mensaje(ctx, err)))
 		}
 		seen[name], out = true, append(out, name)
 		return nil
@@ -70,7 +72,7 @@ func parseAgentNames(text string) ([]string, error) {
 		from, _ := strconv.Atoi(m[2])
 		to, _ := strconv.Atoi(m[3])
 		if to < from || to-from >= maxBatchAgents {
-			return nil, errString("«" + f + "»: el rango va de menor a mayor y son como mucho " + strconv.Itoa(maxBatchAgents))
+			return nil, errString(textos.RevisionAgentesLoteRango.T(ctx, f, maxBatchAgents))
 		}
 		for n := from; n <= to; n++ {
 			digits := strconv.Itoa(n)
@@ -83,7 +85,7 @@ func parseAgentNames(text string) ([]string, error) {
 		}
 	}
 	if len(out) == 0 {
-		return nil, errors.New("escribe al menos un nombre de agente")
+		return nil, errors.New(textos.RevisionAgentesLoteSinNombres.T(ctx))
 	}
 	return out, nil
 }
@@ -107,7 +109,7 @@ func (s *Server) agentBatchVM(w http.ResponseWriter, r *http.Request, u store.Us
 	} else {
 		orgs, err := s.q.ListOrgsForUser(ctx, u.ID)
 		if err != nil {
-			s.fail(w, r, http.StatusInternalServerError, "No pudimos leer tus organizaciones", err.Error())
+			s.fail(w, r, http.StatusInternalServerError, textos.RevisionAgentesNoLeimosTusOrgs.T(ctx), err.Error())
 			return vm, false
 		}
 		for _, o := range orgs {
@@ -118,7 +120,7 @@ func (s *Server) agentBatchVM(w http.ResponseWriter, r *http.Request, u store.Us
 	}
 	vm.Perms = permOpts(map[string]bool{string(authz.ProjectRead): true, string(authz.ProjectPropose): true}, false)
 	vm.Projects, _ = s.projectOpts(r, u)
-	vm.Page = s.pageFor(w, r, u, "Crear varios agentes", "ajustes", vbase.Crumb{Label: "Agentes", Href: vm.List}, vbase.Crumb{Label: "Crear varios"})
+	vm.Page = s.pageFor(w, r, u, textos.RevisionAgentesLoteTitulo.T(ctx), "ajustes", vbase.Crumb{Label: textos.ComunAgentes.T(ctx), Href: vm.List}, vbase.Crumb{Label: textos.RevisionAgentesLoteCrumb.T(ctx)})
 	return vm, true
 }
 
@@ -136,15 +138,15 @@ func (s *Server) batchProjects(w http.ResponseWriter, r *http.Request, u store.U
 	for _, raw := range ids {
 		id, err := uuid.Parse(raw)
 		if err != nil {
-			return nil, "Uno de los proyectos elegidos no existe.", true
+			return nil, textos.RevisionAgentesLoteProyectoNoExiste.T(ctx), true
 		}
 		p, err := s.q.GetProjectByID(ctx, id)
 		if err != nil || !s.canView(ctx, p, &u) || p.JigdDoubtMs != nil {
-			return nil, "Uno de los proyectos elegidos no existe o no se puede tocar ahora.", true
+			return nil, textos.RevisionAgentesLoteProyectoIntocable.T(ctx), true
 		}
 		org, err := s.q.GetOrg(ctx, p.OrgID)
 		if err != nil {
-			return nil, "No pudimos leer la organización de un proyecto.", true
+			return nil, textos.RevisionAgentesLoteOrgDeProyecto.T(ctx), true
 		}
 		if s.strongAuthWall(w, r, org, c.Actor) {
 			return nil, "", false
@@ -155,11 +157,11 @@ func (s *Server) batchProjects(w http.ResponseWriter, r *http.Request, u store.U
 }
 
 // batchProblem es lo que se dice de un paso que falló.
-func batchProblem(err error) string {
+func batchProblem(ctx context.Context, err error) string {
 	if isUserFacing(err) {
-		return err.Error()
+		return idioma.Mensaje(ctx, err)
 	}
-	return "Falló algo nuestro: comprueba si se hizo antes de repetirlo."
+	return textos.RevisionAgentesLoteFalloNuestro.T(ctx)
 }
 
 // giveProject da a un agente un rol en un proyecto, como Ajustes → Acceso del proyecto.
@@ -173,7 +175,7 @@ func (s *Server) giveProject(ctx context.Context, c accounts.Caller, by store.Us
 	}
 	if n, invited := s.pendingNotice(ctx, by, org, &p, agent.Handle); invited {
 		s.evAccess(ctx, by, n.To, org.ID, n.Dest, n.Event)
-		return "En " + p.Name + " queda una invitación: " + invitedMessage(n.Invitee), nil
+		return textos.RevisionAgentesLoteInvitacion.T(ctx, p.Name, invitedMessage(n.Invitee)), nil
 	}
 	return "", nil
 }
@@ -207,7 +209,7 @@ func (s *Server) agentBatchRun(w http.ResponseWriter, r *http.Request, u store.U
 	}
 
 	// Todo lo que se puede saber antes de crear se mira antes: un envío que no vale no deja nada a medias.
-	names, err := parseAgentNames(f.Names)
+	names, err := parseAgentNames(ctx, f.Names)
 	if err != nil {
 		refuse(vbase.Capitalize(err.Error()) + ".")
 		return
@@ -215,19 +217,19 @@ func (s *Server) agentBatchRun(w http.ResponseWriter, r *http.Request, u store.U
 	perHour, errHour := limitField(r, "por_hora")
 	maxFiles, errFiles := limitField(r, "archivos")
 	if errors.Join(errHour, errFiles) != nil || perHour > topesagente.MaxPerHour || maxFiles > topesagente.MaxFiles {
-		refuse(vbase.Capitalize(topesagente.ErrRange.Error()) + ".")
+		refuse(vbase.Capitalize(idioma.Mensaje(ctx, topesagente.ErrRange)) + ".")
 		return
 	}
 	org := vm.Org
 	if org == nil && f.Resp != "yo" {
 		i := slices.IndexFunc(vm.Orgs, func(o store.Organization) bool { return o.Slug == f.Resp })
 		if i < 0 {
-			refuse("No puedes crear agentes en esa organización.")
+			refuse(textos.RevisionAgentesLoteNoPuedesEnOrg.T(ctx))
 			return
 		}
 		full, err := s.q.GetOrg(ctx, vm.Orgs[i].ID)
 		if err != nil {
-			s.fail(w, r, http.StatusInternalServerError, "No pudimos leer la organización", err.Error())
+			s.fail(w, r, http.StatusInternalServerError, textos.RevisionAgentesNoLeimosLaOrg.T(ctx), err.Error())
 			return
 		}
 		if s.strongAuthWall(w, r, full, c.Actor) {
@@ -236,7 +238,7 @@ func (s *Server) agentBatchRun(w http.ResponseWriter, r *http.Request, u store.U
 		org = &full
 	}
 	if len(r.PostForm["proyecto"]) > 0 && (!f.ProjectRole.Valid() || f.ProjectRole == authz.RoleOwner) {
-		refuse("Elige el rol en los proyectos.")
+		refuse(textos.RevisionAgentesLoteEligeRol.T(ctx))
 		return
 	}
 	projects, why, ok := s.batchProjects(w, r, u, c, r.PostForm["proyecto"])
@@ -258,12 +260,12 @@ func (s *Server) agentBatchRun(w http.ResponseWriter, r *http.Request, u store.U
 				token.ProjectIDs = append(token.ProjectIDs, p.ID)
 			}
 			if len(token.ProjectIDs) == 0 {
-				refuse("Marca al menos un proyecto, o elige que el token valga en todos los que tenga cada agente.")
+				refuse(textos.RevisionAgentesLoteMarcaProyecto.T(ctx))
 				return
 			}
 		}
 		if err := tokens.CheckRequest(token); err != nil {
-			refuse(batchProblem(err))
+			refuse(batchProblem(ctx, err))
 			return
 		}
 	}
@@ -273,7 +275,7 @@ func (s *Server) agentBatchRun(w http.ResponseWriter, r *http.Request, u store.U
 	for _, name := range names {
 		row := vrevision.AgentBatchRow{Handle: name}
 		if stopped != "" {
-			row.Problems = []string{"No se intentó: " + stopped}
+			row.Problems = []string{textos.RevisionAgentesLoteNoSeIntento.T(ctx, stopped)}
 			vm.Done = append(vm.Done, row)
 			continue
 		}
@@ -283,10 +285,10 @@ func (s *Server) agentBatchRun(w http.ResponseWriter, r *http.Request, u store.U
 		}
 		a, err := s.accounts.CreateAgent(ctx, c, in)
 		if err != nil {
-			row.Problems = []string{batchProblem(err)}
+			row.Problems = []string{batchProblem(ctx, err)}
 			// Un cupo o un tope del día fallaría igual con los que quedan.
 			if k := accounts.KindOf(err); k == accounts.KindQuota || k == accounts.KindRate {
-				stopped = batchProblem(err)
+				stopped = batchProblem(ctx, err)
 			}
 			vm.Done = append(vm.Done, row)
 			continue
@@ -298,14 +300,14 @@ func (s *Server) agentBatchRun(w http.ResponseWriter, r *http.Request, u store.U
 		for _, p := range projects {
 			note, err := s.giveProject(ctx, c, u, p, a, f.ProjectRole)
 			if err != nil {
-				row.Problems = append(row.Problems, "Sin acceso a "+p.Name+": "+batchProblem(err))
+				row.Problems = append(row.Problems, textos.RevisionAgentesLoteSinAcceso.T(ctx, p.Name, batchProblem(ctx, err)))
 			} else if note != "" {
 				row.Problems = append(row.Problems, note)
 			}
 		}
 		if perHour > 0 || maxFiles > 0 {
 			if err := s.saveAgentLimits(ctx, c, a, topesagente.Limits{PerHour: perHour, MaxFiles: maxFiles}); err != nil {
-				row.Problems = append(row.Problems, "Sin topes: "+batchProblem(err))
+				row.Problems = append(row.Problems, textos.RevisionAgentesLoteSinTopes.T(ctx, batchProblem(ctx, err)))
 			}
 		}
 		if f.Token {
@@ -313,7 +315,7 @@ func (s *Server) agentBatchRun(w http.ResponseWriter, r *http.Request, u store.U
 			one.Owner = a
 			raw, _, err := s.tokens.Create(ctx, c, one)
 			if err != nil {
-				row.Problems = append(row.Problems, "Sin token: "+batchProblem(err))
+				row.Problems = append(row.Problems, textos.RevisionAgentesLoteSinToken.T(ctx, batchProblem(ctx, err)))
 			} else {
 				row.Secret = raw
 				lines = append(lines, a.Handle+"\t"+raw)
@@ -329,7 +331,7 @@ func (s *Server) agentBatchRun(w http.ResponseWriter, r *http.Request, u store.U
 // saveAgentLimits pone los topes de un agente que c gestiona y lo apunta, como la página del agente.
 func (s *Server) saveAgentLimits(ctx context.Context, c accounts.Caller, a store.User, l topesagente.Limits) error {
 	if !s.authz.Can(ctx, c.Actor, authz.AgentManage, authz.AgentRes(a)) {
-		return &accounts.Error{Kind: accounts.KindForbidden, Msg: "No gestionas este agente."}
+		return &accounts.Error{Kind: accounts.KindForbidden, Msg: textos.RevisionAgentesLoteNoGestionas.T(ctx)}
 	}
 	if err := s.agentLimits.Save(ctx, a.ID, c.Actor.ID, l); err != nil {
 		return err

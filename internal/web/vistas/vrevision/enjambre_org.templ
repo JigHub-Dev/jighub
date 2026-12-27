@@ -3,6 +3,7 @@ package vrevision
 import (
 	"strconv"
 
+	"jighub/internal/textos"
 	"jighub/internal/panorama"
 	"jighub/internal/web/ui"
 	"jighub/internal/web/vistas/vbase"
@@ -13,9 +14,9 @@ templ OrgSwarmView(vm OrgSwarmVM) {
 		<div class="pagina">
 			<header class="pagina-cab">
 				<div>
-					<h1>{ "Enjambre de " + vm.Org.Name }</h1>
-					<p>{ orgSwarmSummary(vm.R) }</p>
-					<p><a href="/ayuda/enjambre-de-la-organizacion">Qué muestra esta pantalla</a></p>
+					<h1>{ textos.RevisionUnionEnjambreDe.T(ctx, vm.Org.Name) }</h1>
+					<p>{ orgSwarmSummary(ctx, vm.R) }</p>
+					<p><a href="/ayuda/enjambre-de-la-organizacion">{ textos.RevisionUnionQueMuestra.T(ctx) }</a></p>
 				</div>
 			</header>
 			if len(vm.R.Projects) > 0 {
@@ -36,19 +37,19 @@ templ orgSwarmRow(p panorama.Project) {
 				<b><a href={ templ.SafeURL("/" + p.Path() + "/enjambre") }>{ p.Slug }</a></b>
 				if p.Trunk == panorama.Red {
 					if p.Incident != 0 {
-						<small><a href={ templ.SafeURL("/" + p.Path() + "/incidentes/" + strconv.FormatInt(p.Incident, 10)) }>{ orgSwarmOwner(p) }</a></small>
+						<small><a href={ templ.SafeURL("/" + p.Path() + "/incidentes/" + strconv.FormatInt(p.Incident, 10)) }>{ orgSwarmOwner(ctx, p) }</a></small>
 					} else {
-						<small>{ orgSwarmOwner(p) }</small>
+						<small>{ orgSwarmOwner(ctx, p) }</small>
 					}
 				}
-				if orgSwarmWaiting(p) != "" {
-					<small>{ orgSwarmWaiting(p) }</small>
+				if orgSwarmWaiting(ctx, p) != "" {
+					<small>{ orgSwarmWaiting(ctx, p) }</small>
 				}
-				<small>{ orgSwarmWorking(p) }</small>
+				<small>{ orgSwarmWorking(ctx, p) }</small>
 			</div>
 		</div>
 		<div class="fila-datos">
-			@ui.Pill(orgSwarmTrunkKind(p), orgSwarmTrunkText(p))
+			@ui.Pill(orgSwarmTrunkKind(p), orgSwarmTrunkText(ctx, p))
 		</div>
 	</li>
 }

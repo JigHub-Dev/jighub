@@ -51,10 +51,10 @@ func NewDPoPVerifier(replay ReplayStore) *DPoPVerifier {
 }
 
 // ErrDPoP es un fallo de una prueba DPoP.
-var ErrDPoP = errors.New("prueba DPoP no válida")
+var ErrDPoP = errors.New("prueba DPoP no válida") // idioma: no: lo lee la API
 
 // ErrDPoPHtu es el ErrDPoP de una prueba firmada para otra dirección: quien responde puede decir cuál es la suya.
-var ErrDPoPHtu = fmt.Errorf("%w: htu no coincide", ErrDPoP)
+var ErrDPoPHtu = fmt.Errorf("%w: htu no coincide", ErrDPoP) // idioma: no: lo lee la API
 
 func dpopErr(format string, a ...any) error {
 	return fmt.Errorf("%w: %s", ErrDPoP, fmt.Sprintf(format, a...))
@@ -78,7 +78,7 @@ func (v *DPoPVerifier) VerifyKey(ctx context.Context, proof, method, htu string)
 		return "", none, dpopErr("typ debe ser %s", TypDPoP)
 	}
 	if p.hdr.JWK == nil {
-		return "", none, dpopErr("falta la clave pública en la cabecera")
+		return "", none, dpopErr("falta la clave pública en la cabecera") // idioma: no: lo lee la API
 	}
 	pub, alg, err := p.hdr.JWK.publicKey()
 	if err != nil {
@@ -90,7 +90,7 @@ func (v *DPoPVerifier) VerifyKey(ctx context.Context, proof, method, htu string)
 	}
 	if hb, e := b64.DecodeString(strings.SplitN(proof, ".", 2)[0]); e == nil && json.Unmarshal(hb, &raw) == nil {
 		if _, has := raw.JWK["d"]; has {
-			return "", none, dpopErr("el JWK lleva una clave privada")
+			return "", none, dpopErr("el JWK lleva una clave privada") // idioma: no: lo lee la API
 		}
 	}
 	if err := p.verify(pub, alg); err != nil {
@@ -104,14 +104,14 @@ func (v *DPoPVerifier) VerifyKey(ctx context.Context, proof, method, htu string)
 		return "", none, dpopErr("falta jti")
 	}
 	if !strings.EqualFold(c.Htm, method) {
-		return "", none, dpopErr("htm no coincide")
+		return "", none, dpopErr("htm no coincide") // idioma: no: lo lee la API
 	}
 	if c.Htu != htu {
 		return "", none, ErrDPoPHtu
 	}
 	now := v.now()
 	if d := now.Sub(time.Unix(c.Iat, 0)); d > dpopWindow || d < -dpopWindow {
-		return "", none, dpopErr("iat fuera de la ventana")
+		return "", none, dpopErr("iat fuera de la ventana") // idioma: no: lo lee la API
 	}
 	jkt, err := p.hdr.JWK.Thumbprint()
 	if err != nil {
@@ -120,7 +120,7 @@ func (v *DPoPVerifier) VerifyKey(ctx context.Context, proof, method, htu string)
 	key := sha256.Sum256([]byte(jkt + "|" + c.Jti))
 	fresh, err := v.replay.Use(ctx, key[:], now.Add(2*dpopWindow))
 	if err != nil {
-		return "", none, fmt.Errorf("anti-replay de DPoP: %w", err)
+		return "", none, fmt.Errorf("anti-replay de DPoP: %w", err) // idioma: no: lo lee la API
 	}
 	if !fresh {
 		return "", none, dpopErr("prueba repetida")

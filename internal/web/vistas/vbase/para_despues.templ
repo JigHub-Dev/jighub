@@ -1,6 +1,10 @@
 package vbase
 
-import "jighub/internal/web/ui"
+import (
+	"jighub/internal/web/ui"
+
+	"jighub/internal/textos"
+)
 
 // savedLaterButton guarda o quita una discusión (field «discusion») o una página de la wiki (field «pagina»).
 templ SavedLaterButton(projectBase, field, value string, saved bool) {
@@ -9,13 +13,13 @@ templ SavedLaterButton(projectBase, field, value string, saved bool) {
 		if saved {
 			<button class="btn btn-secundario btn-pequeno" type="submit" name="accion" value="quitar" aria-pressed="true">
 				@ui.Icon("bookmark")
-				<span>Quitar de «Para después»</span>
+				<span>{ textos.EnjambreParteQuitarDeDespues.T(ctx) }</span>
 			</button>
-			<a href="/avisos/para-despues">Ver la lista</a>
+			<a href="/avisos/para-despues">{ textos.EnjambreParteVerLista.T(ctx) }</a>
 		} else {
 			<button class="btn btn-fantasma btn-pequeno" type="submit" name="accion" value="guardar">
 				@ui.Icon("bookmark")
-				<span>Guardar para después</span>
+				<span>{ textos.EnjambreParteGuardarDespues.T(ctx) }</span>
 			</button>
 		}
 	</form>
@@ -26,25 +30,25 @@ templ SavedLaterView(vm SavedLaterVM) {
 		<div class="pagina pagina-estrecha">
 			<header class="pagina-cab">
 				<div>
-					<h1>Para después</h1>
-					<p>Las discusiones y páginas de la wiki que guardaste, lo último primero. Solo las ves tú. <a href="/ayuda/para-mirar#para-despues">Cómo funciona</a>.</p>
+					<h1>{ textos.EnjambreParteParaDespues.T(ctx) }</h1>
+					<p>{ textos.EnjambreParteDespuesIntro.T(ctx) } <a href="/ayuda/avisos#para-despues">{ textos.EnjambreParteComoFunciona.T(ctx) }</a>.</p>
 				</div>
 			</header>
 			if len(vm.Rows) == 0 {
-				<p class="mut">No tienes nada guardado. En una discusión o en una página de la wiki, usa «Guardar para después».</p>
+				<p class="mut">{ textos.EnjambreParteDespuesVacio.T(ctx) }</p>
 			} else {
 				<ul>
 					for _, row := range vm.Rows {
 						<li class="seccion">
 							<a href={ templ.SafeURL(row.Href) }>{ row.Title }</a>
 							<p class="mut">
-								<span>{ row.What } en { row.Project }, guardada </span>
+								<span>{ textos.EnjambreParteGuardadaEn.T(ctx, row.What, row.Project) } </span>
 								@ui.TimeEl(row.At)
 							</p>
 							<form method="post" action={ templ.SafeURL(row.Action) }>
 								<input type="hidden" name={ row.Field } value={ row.Value }/>
 								<input type="hidden" name="volver" value="lista"/>
-								<button class="btn btn-fantasma btn-pequeno" type="submit" name="accion" value="quitar" aria-label={ "Quitar " + row.Title }>Quitar</button>
+								<button class="btn btn-fantasma btn-pequeno" type="submit" name="accion" value="quitar" aria-label={ textos.EnjambreParteQuitarX.T(ctx, row.Title) }>{ textos.ComunQuitar.T(ctx) }</button>
 							</form>
 						</li>
 					}

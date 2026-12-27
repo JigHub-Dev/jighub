@@ -8,8 +8,10 @@ import (
 	"context"
 
 	"jighub/internal/claves"
+	"jighub/internal/idioma"
 	"jighub/internal/jigd"
 	"jighub/internal/tapado"
+	"jighub/internal/textos"
 )
 
 // ValidID dice si id tiene la forma de una aprobación de jig («A12»).
@@ -20,6 +22,16 @@ type HeldFile struct {
 	jigd.FileDiff      // Diff va con las claves tapadas; vacío si Note dice por qué
 	Uncounted     bool // jig no contó líneas: no se enseña «+N −N»
 	Withheld      bool // tiene demasiadas cadenas que parecen claves: no se enseña nada
+}
+
+// NoteIn es Note en el idioma de ctx, para lo que pone heldFile; Note va en español (API, MCP y `jh`).
+func (f HeldFile) NoteIn(ctx context.Context) string {
+	for _, t := range []idioma.Texto{textos.RevisionCompararRetenidoClaves, textos.RevisionCompararRetenidoBinario, textos.RevisionCompararRetenidoSoloRuta} {
+		if f.Note == t.En(idioma.ES) {
+			return t.T(ctx)
+		}
+	}
+	return f.Note
 }
 
 // Content es lo retenido por una zona.
@@ -64,12 +76,12 @@ func heldFile(f jigd.FileDiff) HeldFile {
 			out.Diff = text
 		} else {
 			out.Diff, out.Withheld = "", true
-			out.Note = "Tiene demasiadas cadenas que parecen claves: no se enseña nada de este archivo."
+			out.Note = textos.RevisionCompararRetenidoClaves.En(idioma.ES)
 		}
 	case f.Binary && f.Note == "":
-		out.Note = "Archivo binario: no hay líneas que enseñar."
+		out.Note = textos.RevisionCompararRetenidoBinario.En(idioma.ES)
 	case moved:
-		out.Note = "Solo cambió de ruta: el contenido es el mismo."
+		out.Note = textos.RevisionCompararRetenidoSoloRuta.En(idioma.ES)
 	}
 	return out
 }

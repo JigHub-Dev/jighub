@@ -1,34 +1,38 @@
 package vbase
 
-import "jighub/internal/web/ui"
+import (
+	"jighub/internal/web/ui"
+	"jighub/internal/idioma"
+	"jighub/internal/textos"
+)
 
 // orgDesignBlock es un bloque <jh-…> de la página de una organización, pintado con lo que ve alguien sin cuenta.
 templ OrgDesignBlock(name string, vm OrgDesignDocVM) {
 	switch name {
 		case "readme":
 			if vm.Intro.HTML != "" {
-				<section class="jh-readme" aria-label="Presentación">
+				<section class="jh-readme" aria-label={ textos.ComunidadPortalDisenoPresentacion.T(ctx) }>
 					@templ.Raw(vm.Intro.HTML)
 				</section>
 			}
 		case "fijados":
 			if len(vm.Intro.Pins) > 0 {
 				<section class="jh-fijados">
-					<h2>Fijados</h2>
+					<h2>{ textos.ComunidadPortalDisenoFijados.T(ctx) }</h2>
 					@designCards(vm.Intro.Pins)
 				</section>
 			}
 		case "proyectos":
 			if len(vm.Projects) > 0 {
 				<section class="jh-proyectos-todos">
-					<h2>Proyectos</h2>
+					<h2>{ textos.ComunProyectos.T(ctx) }</h2>
 					@designCards(vm.Projects)
 				</section>
 			}
 		case "miembros":
 			if len(vm.Members) > 0 {
 				<section class="jh-miembros">
-					<h2>Miembros</h2>
+					<h2>{ textos.ComunidadPortalDisenoMiembros.T(ctx) }</h2>
 					@designPeople(vm.Members)
 				</section>
 			}
@@ -54,7 +58,7 @@ templ OrgDesignBlock(name string, vm OrgDesignDocVM) {
 			</section>
 		case "seguidores":
 			if vm.Followers > 0 {
-				<p class="jh-seguidores"><b>{ ItoaC(vm.Followers) }</b> { Palabra(vm.Followers, "seguidor", "seguidores") }</p>
+				<p class="jh-seguidores"><b>{ idioma.Numero(ctx, vm.Followers) }</b> { textos.ComunidadPortalDisenoSeguidor.T(ctx, vm.Followers) }</p>
 			}
 	}
 }
@@ -62,7 +66,7 @@ templ OrgDesignBlock(name string, vm OrgDesignDocVM) {
 // designedOrgPage es la página de una organización que publicó un diseño: lo de jighub arriba, fuera de su alcance, y lo suyo
 // en el marco. La lista de proyectos de jighub sigue debajo cuando quien mira ve más de los que el diseño puede enseñar.
 templ DesignedOrgPage(vm OrgProfileVM) {
-	@ui.Shell(WithFeed(ShellProps(ctx, vm.Page, ""), vm.FeedHref, "Actividad pública de "+vm.Org.Name)) {
+	@ui.Shell(WithFeed(ShellProps(ctx, vm.Page, ""), vm.FeedHref, textos.ComunidadPortalDisenoActividadPublica.T(ctx, vm.Org.Name))) {
 		<div class="pagina pagina-perfil pagina-diseno">
 			<header class="diseno-barra">
 				@OrgFace(vm.Org.Name, vm.Image)
@@ -71,30 +75,30 @@ templ DesignedOrgPage(vm OrgProfileVM) {
 					@NameMark(vm.Org.Name)
 					<p class="perfil-usuario">
 						<span class="mono">{ vm.Org.Slug }</span>
-						@ui.PillIcon("neutro", "users", "Organización")
+						@ui.PillIcon("neutro", "users", textos.ComunOrganizacion.T(ctx))
 						if vm.Org.Private {
-							@ui.PillIcon("neutro", "lock", "Privada")
+							@ui.PillIcon("neutro", "lock", textos.ComunidadPortalDisenoPrivada.T(ctx))
 						}
 					</p>
-					<p class="perfil-red"><span><b>{ ItoaC(vm.Followers) }</b> { Palabra(vm.Followers, "seguidor", "seguidores") }</span></p>
+					<p class="perfil-red"><span><b>{ idioma.Numero(ctx, vm.Followers) }</b> { textos.ComunidadPortalDisenoSeguidor.T(ctx, vm.Followers) }</span></p>
 				</div>
 				@OrgActions(vm, false)
 			</header>
 			// Se queda arriba al desplazar, fuera del marco: la vuelta a la página normal y la denuncia.
 			<div class="diseno-salida">
-				<p>Lo de abajo lo diseñaron los dueños de <span class="mono">{ vm.Org.Slug }</span>, no jighub.</p>
+				<p>{ textos.ComunidadPortalDisenoLoDisenaronAntes.T(ctx) } <span class="mono">{ vm.Org.Slug }</span>{ textos.ComunidadPortalDisenoNoJighub.T(ctx) }</p>
 				<div>
-					@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Ver página normal", Href: "/" + vm.Org.Slug + "?normal=1", Small: true})
+					@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: textos.ComunidadPortalDisenoVerPaginaNormal.T(ctx), Href: "/" + vm.Org.Slug + "?normal=1", Small: true})
 					if !vm.IsMember {
-						@ui.LinkButton(ui.ButtonProps{Variant: "fantasma", Label: "Denunciar", Href: ReportHref("/" + vm.Org.Slug), Small: true})
+						@ui.LinkButton(ui.ButtonProps{Variant: "fantasma", Label: textos.ComunidadPortalDisenoDenunciar.T(ctx), Href: ReportHref("/" + vm.Org.Slug), Small: true})
 					}
 				</div>
 			</div>
-			<iframe class="diseno-marco" sandbox={ DesignSandbox } src={ "/orgs/" + vm.Org.Slug + "/diseno-doc" } title={ "Página de " + vm.Org.Name + ", con su diseño" } referrerpolicy="no-referrer"></iframe>
+			<iframe class="diseno-marco" sandbox={ DesignSandbox } src={ "/orgs/" + vm.Org.Slug + "/diseno-doc" } title={ textos.ComunidadPortalDisenoMarcoOrg.T(ctx, vm.Org.Name) } referrerpolicy="no-referrer"></iframe>
 			if vm.MoreProjects {
 				<section class="seccion" aria-labelledby="op-t">
-					<h2 id="op-t">Proyectos</h2>
-					@ProjectCards(vm.Projects, "Esta organización no tiene proyectos que puedas ver.")
+					<h2 id="op-t">{ textos.ComunProyectos.T(ctx) }</h2>
+					@ProjectCards(vm.Projects, textos.ComunidadPortalDisenoOrgSinProyectos.T(ctx))
 				</section>
 			}
 			@ScreenHelp("organizacion")

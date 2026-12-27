@@ -21,8 +21,10 @@ import (
 	"jighub/internal/authz"
 	"jighub/internal/codesearch"
 	"jighub/internal/hojacsv"
+	"jighub/internal/idioma"
 	"jighub/internal/jigd"
 	"jighub/internal/rls"
+	"jighub/internal/textos"
 	"jighub/internal/tope"
 )
 
@@ -42,17 +44,17 @@ const (
 
 var (
 	// ErrGoal es una meta fuera de rango.
-	ErrGoal = errors.New("la meta es un número de líneas entre 0 y " + strconv.Itoa(MaxGoal))
+	ErrGoal = errors.New(textos.CodigoBuscaGoalRange.T(idioma.Con(context.Background(), string(idioma.ES)), MaxGoal))
 	// ErrSampleScope es pedir la muestra de una búsqueda que no nombra un proyecto.
-	ErrSampleScope = errors.New("la muestra hacia atrás solo vale en una búsqueda ceñida a un proyecto (proyecto:organización/nombre)")
+	ErrSampleScope = idioma.NuevoError(textos.CodigoBuscaSampleScope)
 	// ErrSampling es pedir otra muestra con una pendiente.
-	ErrSampling = errors.New("ya hay una muestra hacia atrás en curso: espera a que termine")
+	ErrSampling = idioma.NuevoError(textos.CodigoBuscaSampling)
 	// ErrSampleFrom es un desde que no deja nada que contar.
-	ErrSampleFrom = errors.New("no hay cambios anteriores que contar desde ahí: di un @N menor que el último mirado")
+	ErrSampleFrom = idioma.NuevoError(textos.CodigoBuscaSampleFrom)
 	// ErrSampleOff es pedir la muestra de una búsqueda apagada.
-	ErrSampleOff = errors.New("esta búsqueda está apagada: guárdala otra vez antes de pedir la muestra")
+	ErrSampleOff = idioma.NuevoError(textos.CodigoBuscaSampleOff)
 	// ErrSampleRegex es pedir la muestra de una expresión regular con ellas apagadas.
-	ErrSampleRegex = errors.New("la instalación tiene apagadas las expresiones regulares: esta búsqueda no se mira")
+	ErrSampleRegex = idioma.NuevoError(textos.CodigoBuscaSampleRegex)
 )
 
 // Count es el recuento de un proyecto en un @N.
@@ -107,7 +109,7 @@ func (e Evolution) Met() bool {
 // Summary es la frase con la cifra de ahora y la meta.
 func (e Evolution) Summary() string {
 	if len(e.Series) == 0 {
-		return "No hay recuentos que puedas ver: se anotan al mirar cada proyecto, en unos minutos."
+		return textos.CodigoBuscaNoCounts.En(idioma.ES)
 	}
 	lines, files, partial := e.Now()
 	with := 0
@@ -116,15 +118,44 @@ func (e Evolution) Summary() string {
 			with++
 		}
 	}
-	out := plural(lines, "línea", "líneas") + " en " + plural(files, "archivo", "archivos") + " de " +
-		plural(with, "proyecto", "proyectos") + " (mirados: " + strconv.Itoa(len(e.Series)) + ")"
+	out := plural(lines, "línea", "líneas") + " en " + plural(files, "archivo", "archivos") + " de " + // idioma: no
+		plural(with, "proyecto", "proyectos") + " (mirados: " + strconv.Itoa(len(e.Series)) + ")" // idioma: no
 	if partial {
-		out = "al menos " + out
+		out = "al menos " + out // idioma: no
 	}
 	if e.Goal != nil {
-		out += ". Meta: " + strconv.Itoa(*e.Goal) + " líneas"
+		out += ". Meta: " + strconv.Itoa(*e.Goal) + " líneas" // idioma: no
 		if e.Met() {
-			out += ", cumplida"
+			out += ", cumplida" // idioma: no
+		}
+	}
+	return out + "."
+}
+
+// SummaryIn es Summary en el idioma de ctx, para la web.
+func (e Evolution) SummaryIn(ctx context.Context) string {
+	if idioma.Actual(ctx) == idioma.ES {
+		return e.Summary()
+	}
+	if len(e.Series) == 0 {
+		return textos.CodigoBuscaNoCounts.T(ctx)
+	}
+	lines, files, partial := e.Now()
+	with := 0
+	for _, s := range e.Series {
+		if s.Last().Lines > 0 {
+			with++
+		}
+	}
+	out := textos.CodigoBuscaSummary.T(ctx, textos.CodigoBuscaLines.T(ctx, lines), textos.CodigoBuscaFiles.T(ctx, files),
+		textos.CodigoBuscaProjects.T(ctx, with)) + textos.CodigoBuscaChecked.T(ctx, len(e.Series))
+	if partial {
+		out = textos.CodigoBuscaAtLeast.T(ctx, out)
+	}
+	if e.Goal != nil {
+		out += textos.CodigoBuscaGoal.T(ctx, textos.CodigoBuscaLines.T(ctx, *e.Goal))
+		if e.Met() {
+			out += textos.CodigoBuscaGoalMet.T(ctx)
 		}
 	}
 	return out + "."
@@ -181,7 +212,7 @@ func (s *Service) Evolution(ctx context.Context, actor authz.Actor, user, id uui
 	if authz.CodeRestricted() && !authz.MayReachJigd(ctx, actor) {
 		return e, nil
 	}
-	all := rls.Maintenance(ctx, "búsquedas guardadas: la evolución de una persona mira varias organizaciones; se filtra por cuenta y por lo que puede leer")
+	all := rls.Maintenance(ctx, "búsquedas guardadas: la evolución de una persona mira varias organizaciones; se filtra por cuenta y por lo que puede leer") // idioma: no
 	type row struct {
 		Project uuid.UUID
 		Tx      int64

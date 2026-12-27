@@ -44,7 +44,7 @@ func (w *Watcher) seenOf(ctx context.Context, p store.Project, st *projState) (*
 	}
 	raw, err := w.Q.GetSeenTrunks(ctx, p.ID)
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-		return nil, fmt.Errorf("lo avisado de los troncos: %w", err)
+		return nil, fmt.Errorf("lo avisado de los troncos: %w", err) // idioma: no (va al registro)
 	}
 	s := &seenTrunks{}
 	if len(raw) > 0 && json.Unmarshal(raw, s) != nil {
@@ -75,7 +75,7 @@ func (w *Watcher) saveSeenTrunks(ctx context.Context, p store.Project, st *projS
 		err = w.Q.SaveSeenTrunks(ctx, store.SaveSeenTrunksParams{ProjectID: p.ID, Seen: raw})
 	}
 	if err != nil {
-		return fmt.Errorf("guardar lo avisado de los troncos: %w", err)
+		return fmt.Errorf("guardar lo avisado de los troncos: %w", err) // idioma: no (va al registro)
 	}
 	s.dirty = false
 	return nil

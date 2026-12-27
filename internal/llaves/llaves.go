@@ -54,14 +54,14 @@ func Cargar(ctx context.Context, db DB, master []byte, name string, derive func(
 		}
 		// Dos procesos a la vez: gana el primero y los dos leen lo mismo.
 		if _, err := db.Exec(ctx, `INSERT INTO installation_keys (name, sealed) VALUES ($1, $2) ON CONFLICT (name) DO NOTHING`, name, box); err != nil {
-			return nil, fmt.Errorf("llaves: no se pudo guardar %s: %w", name, err)
+			return nil, fmt.Errorf("llaves: no se pudo guardar %s: %w", name, err) // idioma: no: registro o mensaje para quien opera
 		}
 		sealed, err = leer(ctx, db, name)
 		if err != nil {
-			return nil, fmt.Errorf("llaves: no se pudo leer %s: %w", name, err)
+			return nil, fmt.Errorf("llaves: no se pudo leer %s: %w", name, err) // idioma: no: registro o mensaje para quien opera
 		}
 	} else if err != nil {
-		return nil, fmt.Errorf("llaves: no se pudo leer %s: %w", name, err)
+		return nil, fmt.Errorf("llaves: no se pudo leer %s: %w", name, err) // idioma: no: registro o mensaje para quien opera
 	}
 	value, err := secretbox.Open(master, aad(name), sealed)
 	if err != nil {

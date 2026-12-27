@@ -12,9 +12,19 @@ import (
 )
 
 type packageInstallJSON struct {
-	Version string `json:"version"`
-	NPMRC   string `json:"npmrc,omitempty"` // líneas de .npmrc (solo npm)
-	Command string `json:"command"`
+	Version    string `json:"version"`
+	NPMRC      string `json:"npmrc,omitempty"`       // líneas de .npmrc (solo npm)
+	ConfigName string `json:"config_name,omitempty"` // dónde va `config`
+	Config     string `json:"config,omitempty"`      // lo que la herramienta necesita antes de instalar
+	Command    string `json:"command"`
+}
+
+type packageFormatJSON struct {
+	Format     string `json:"format"`
+	ConfigName string `json:"config_name,omitempty"`
+	Config     string `json:"config,omitempty"`
+	Publish    string `json:"publish"`
+	Install    string `json:"install"`
 }
 
 type packageSetupJSON struct {
@@ -31,6 +41,8 @@ type packageSetupJSON struct {
 	CICommand       string `json:"ci_command"`
 	CINote          string `json:"ci_note"`
 	Limits          string `json:"limits"`
+	// Cargo, PyPI y contenedores.
+	Formats []packageFormatJSON `json:"formats"`
 }
 
 func (a *API) pkgSetup(w http.ResponseWriter, r *http.Request, c caller) {
@@ -60,6 +72,13 @@ func (a *API) pkgSetup(w http.ResponseWriter, r *http.Request, c caller) {
 		CINote: "$OIDC es el token del trabajo de tu CI, como en el ejemplo de la política de identidad de CI. Hace falta una política con «Publicar y retirar paquetes» para este proyecto (" +
 			base + "/orgs/" + org.Slug + "/identidad-ci). El token que sale dura minutos y solo sirve para paquetes.",
 		Limits: packages.Limits(),
+	}
+	out.Formats = []packageFormatJSON{}
+	place := packages.Place{Base: base, Org: org.Slug, Project: p.Slug, Private: true}
+	for _, f := range packages.Formats() {
+		if h := packages.HelpFor(f, place); f != packages.NPM && f != packages.Generic && h.Publish != "" {
+			out.Formats = append(out.Formats, packageFormatJSON{Format: f, ConfigName: h.ConfigName, Config: h.Config, Publish: h.Publish, Install: h.Install})
+		}
 	}
 	if err := a.pkg.MayPublish(r.Context(), c.actor, p); err != nil {
 		status, _, msg := packages.Classify(err)
@@ -96,14 +115,14 @@ func (a *API) pkgInstall(org store.Organization, p store.Project, pkg packages.P
 	if chosen == nil {
 		return nil
 	}
-	private := p.Visibility != authz.VisPublic
 	out := &packageInstallJSON{Version: chosen.Version}
+	place := packages.Place{Base: a.d.BaseURL, Org: org.Slug, Project: p.Slug, Private: p.Visibility != authz.VisPublic}
+	name, config, command := packages.Usage(place, pkg, *chosen)
+	out.Command = command
 	if pkg.Format == packages.NPM {
-		out.NPMRC = packages.NPMRC(a.d.BaseURL, org.Slug, private)
-		out.Command = "npm install @" + org.Slug + "/" + pkg.Name + "@" + chosen.Version
-		return out
+		out.NPMRC = config
+	} else {
+		out.ConfigName, out.Config = name, config
 	}
-	out.Command = packages.DownloadCommand(packages.GenericURL(a.d.BaseURL, org.Slug, p.Slug, pkg.Name, chosen.Version, chosen.File.Name),
-		chosen.File.Name, chosen.File.SHA256, private)
 	return out
 }

@@ -206,3 +206,16 @@ WHERE d.project_id = sqlc.arg(project_id)::uuid AND d.created_at <= sqlc.arg(unt
   AND (sqlc.narg(agent)::uuid IS NULL OR d.requested_by_id = sqlc.narg(agent)::uuid)
 ORDER BY d.created_at DESC, d.id DESC
 LIMIT sqlc.arg(max_rows)::int;
+
+-- name: ReportWrongProjects :many
+-- Cuáles de estos proyectos tienen en el periodo algo que leer: reversiones, intentos de la cola sin salir o despliegues. Con
+-- las mismas condiciones que ReportReverts, ReportQueueAttempts y ReportDeployments, para no preguntar proyecto por proyecto
+-- por lo que casi nunca hay.
+SELECT p.id::uuid AS project_id,
+    EXISTS (SELECT 1 FROM trunk_index r WHERE r.project_id = p.id AND r.kind = 'revert'
+        AND r.landed_at >= sqlc.arg(since)::timestamptz AND r.landed_at <= sqlc.arg(until)::timestamptz)::boolean AS reverted,
+    EXISTS (SELECT 1 FROM issue_queue_attempts a WHERE a.project_id = p.id
+        AND a.ended_at >= sqlc.arg(since)::timestamptz AND a.ended_at <= sqlc.arg(until)::timestamptz)::boolean AS failed,
+    EXISTS (SELECT 1 FROM deployments d WHERE d.project_id = p.id AND d.created_at <= sqlc.arg(until)::timestamptz
+        AND (d.created_at >= sqlc.arg(since)::timestamptz OR d.finished_at >= sqlc.arg(since)::timestamptz))::boolean AS deployed
+FROM unnest(sqlc.arg(project_ids)::uuid[]) AS p (id);

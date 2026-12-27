@@ -13,6 +13,7 @@ import (
 	"jighub/internal/authz"
 	"jighub/internal/rls"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 )
 
@@ -146,8 +147,8 @@ func (s *Server) needsLogin(ctx context.Context, org store.Organization, actor a
 
 // accessLost es adonde va la pestaña que se quedó sin permiso. No nombra el proyecto: la puede abrir cualquiera.
 func (s *Server) accessLost(w http.ResponseWriter, r *http.Request) {
-	vm := s.errorVM(r, http.StatusForbidden, "Ya no tienes acceso a este proyecto",
-		"Cambió el permiso o se cerró tu sesión, así que quitamos la página. Si no lo esperabas, habla con quien administra el proyecto.", "")
+	vm := s.errorVM(r, http.StatusForbidden, textos.ProyectoVariosYaSinAcceso.T(r.Context()),
+		textos.ProyectoVariosYaSinAccesoExplica.T(r.Context()), "")
 	if vm.User != nil {
 		vm.Detail += " " + vbase.SignedInAs(vm.User.Handle)
 	}

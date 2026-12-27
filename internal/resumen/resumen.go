@@ -17,17 +17,19 @@ import (
 
 	"jighub/internal/authz"
 	"jighub/internal/conv"
+	"jighub/internal/idioma"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // MaxBody es el largo máximo del texto, en caracteres.
 const MaxBody = 8000
 
 var (
-	ErrBody     = errors.New("el resumen debe tener entre 1 y 8000 caracteres")
-	ErrReadAt   = errors.New("falta «read_at»: es el que dio la primera página de la conversación al leerla")
-	ErrOutrun   = errors.New("desde que leíste la conversación se borró u ocultó algo: vuelve a leerla y rehaz el resumen")
-	ErrNotFound = errors.New("esta conversación no tiene resumen")
+	ErrBody     = idioma.NuevoError(textos.EnjambreParteResumenLargo)
+	ErrReadAt   = idioma.NuevoError(textos.EnjambreParteResumenReadAt)
+	ErrOutrun   = idioma.NuevoError(textos.EnjambreParteResumenAdelantado)
+	ErrNotFound = idioma.NuevoError(textos.EnjambreParteResumenNoHay)
 )
 
 // Summary es el resumen de una conversación.

@@ -1,7 +1,7 @@
 package labels
 
 // Los nombres que una etiqueta absorbió al fusionar (label_merges): lo que nombra la vieja y no se reescribe (webhooks de la
-// organización, vistas de tableros, plantillas de issue) la sigue encontrando en la de destino.
+// organización, plantillas de issue) la sigue encontrando en la de destino.
 
 import (
 	"context"
@@ -9,6 +9,8 @@ import (
 	"strings"
 
 	"github.com/google/uuid"
+
+	"jighub/internal/db"
 )
 
 // maxFormer son los nombres viejos que se leen de cada etiqueta, los más recientes primero.
@@ -25,7 +27,7 @@ func (s *Service) former(ctx context.Context, project uuid.UUID, ids []uuid.UUID
 	if s.conv == nil || s.conv.Pool() == nil || len(ids) == 0 {
 		return nil, nil
 	}
-	rows, err := s.conv.Pool().Query(ctx, `SELECT label_id, old_name FROM (
+	rows, err := db.Joined{Pool: s.conv.Pool()}.Query(ctx, `SELECT label_id, old_name FROM (
 SELECT m.label_id, m.old_name, row_number() OVER (PARTITION BY m.label_id ORDER BY m.merged_at DESC) AS n FROM label_merges m
 WHERE m.project_id = $1 AND m.label_id = ANY($2)
 AND NOT EXISTS (SELECT 1 FROM labels l WHERE l.project_id = m.project_id AND lower(l.name) = lower(m.old_name))

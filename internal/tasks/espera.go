@@ -3,7 +3,6 @@ package tasks
 import (
 	"context"
 	"errors"
-	"fmt"
 	"log/slog"
 	"slices"
 	"strings"
@@ -16,6 +15,7 @@ import (
 	"jighub/internal/jigd"
 	"jighub/internal/runners"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // Por qué una ejecución en espera no arranca (docs/diseno/TAREAS-EN-RUNNERS.md, «Por qué no arranca»). Mira lo mismo que el
@@ -49,10 +49,19 @@ type Wait struct {
 	Needs, Labels, Missing []string
 	Ahead                  uuid.UUID // la ejecución que va delante; cero: ninguna
 	ExpiresAt              time.Time // cuándo caduca si nadie la toma
+	say                    textos.EntregaAFrase
+}
+
+// ReasonIn es Reason en el idioma de ctx (Reason va en español: la API).
+func (w Wait) ReasonIn(ctx context.Context) string {
+	if w.say == nil {
+		return w.Reason
+	}
+	return w.say(ctx)
 }
 
 // NoMachine es lo que se dice cuando nada corre solo porque el proyecto no tiene máquina.
-const NoMachine = "El proyecto no tiene ninguna máquina registrada: lo que corre solo no se lanza. Quien lo administra registra una con «jig runner login» y la arranca con «jig runner --tasks» (hoy, también --tasks-unconfined)."
+const NoMachine = "El proyecto no tiene ninguna máquina registrada: lo que corre solo no se lanza. Quien lo administra registra una con «jig runner login» y la arranca con «jig runner --tasks» (hoy, también --tasks-unconfined)." // idioma: no (NoMachines da la traducción)
 
 // NoMachines es NoMachine si eso es lo que pasa, y "" si no: el reloj solo mira los proyectos con alguna máquina registrada
 // (ListTaskProjects) y, sin ninguna, no llega a crear una ejecución que diga por qué espera. Las máquinas son cosa de los
@@ -68,7 +77,7 @@ func (s *Runs) NoMachines(ctx context.Context, p store.Project, defs []Definitio
 	if info, err := s.Jig.ProjectInfo(ctx, p.JigdProject); err == nil && info.Origin != nil {
 		return "", nil
 	}
-	return NoMachine, nil
+	return textos.EntregaETareaSinMaquina.T(ctx), nil
 }
 
 type runnerLister interface {
@@ -81,17 +90,17 @@ func (s *Runs) Why(ctx context.Context, p store.Project, run store.TaskRun) (Wai
 		return Wait{}, nil
 	}
 	w := Wait{ExpiresAt: run.CreatedAt.Time.Add(maxWait).UTC()}
-	say := func(code, format string, args ...any) (Wait, error) {
-		w.Code, w.Reason = code, fmt.Sprintf(format, args...)
+	say := func(code string, why textos.EntregaAFrase) (Wait, error) {
+		w.Code, w.Reason, w.say = code, why.ES(), why
 		return w, nil
 	}
 	switch {
 	case run.CancelAt.Valid:
-		return say(WaitCanceling, "Se pidió cancelarla: sale de la cola en cuanto jig lo confirme.")
+		return say(WaitCanceling, textos.EntregaEPidioCancelar.T)
 	case p.ArchivedAt.Valid:
-		return say(WaitProject, "El proyecto está archivado.")
+		return say(WaitProject, textos.EntregaEProyectoArchivado.T)
 	case p.JigdDoubtMs != nil || p.JigdUnlinkedName != nil:
-		return say(WaitProject, "El proyecto no está enlazado con jig ahora mismo: hasta que se aclare no sale nada.")
+		return say(WaitProject, textos.EntregaEProyectoSinEnlace.T)
 	}
 	if !run.DispatchedAt.Valid {
 		unmet, err := s.Unmet(ctx, p.ID, run.Needs, uint64(run.Tx))
@@ -104,7 +113,9 @@ func (s *Runs) Why(ctx context.Context, p store.Project, run store.TaskRun) (Wai
 				w.Needs = append(w.Needs, n.Task)
 				names = append(names, "«"+n.Task+"»")
 			}
-			return say(WaitNeeds, "Espera que salga bien en @%d: %s.", run.Tx, strings.Join(names, ", "))
+			return say(WaitNeeds, func(ctx context.Context) string {
+				return textos.EntregaEEsperaQueSalga.T(ctx, run.Tx, strings.Join(names, ", "))
+			})
 		}
 		if run.ConcurrencyGroup != "" {
 			ahead, err := s.q.GetTaskTurn(ctx, store.GetTaskTurnParams{ProjectID: p.ID, ConcurrencyGroup: run.ConcurrencyGroup,
@@ -112,7 +123,9 @@ func (s *Runs) Why(ctx context.Context, p store.Project, run store.TaskRun) (Wai
 			switch {
 			case err == nil:
 				w.Ahead = ahead.ID
-				return say(WaitTurn, "Espera su turno en el grupo «%s»: va delante una ejecución de «%s» sobre @%d.", run.ConcurrencyGroup, ahead.Task, ahead.Tx)
+				return say(WaitTurn, func(ctx context.Context) string {
+					return textos.EntregaEEsperaTurno.T(ctx, run.ConcurrencyGroup, ahead.Task, ahead.Tx)
+				})
 			case !errors.Is(err, pgx.ErrNoRows):
 				return w, err
 			}
@@ -125,27 +138,29 @@ func (s *Runs) Why(ctx context.Context, p store.Project, run store.TaskRun) (Wai
 			for _, o := range others {
 				if o.ID != run.ID && o.State == RunRunning {
 					w.Ahead = o.ID
-					return say(WaitTurn, "Espera a que termine la ejecución automática de «%s» que está en marcha, sobre @%d.", o.Task, o.Tx)
+					return say(WaitTurn, func(ctx context.Context) string {
+						return textos.EntregaEEsperaAutomatica.T(ctx, o.Task, o.Tx)
+					})
 				}
 			}
 		}
 	}
 	if run.JobID == "" {
-		return say(WaitSending, "Todavía no está en la cola de jig: sale en cuanto pueda (si la cola está llena se vuelve a intentar).")
+		return say(WaitSending, textos.EntregaETodaviaNoEnCola.T)
 	}
 	return s.whyNoMachine(ctx, p, run, w)
 }
 
 // whyNoMachine explica una que ya está en la cola de jig: qué máquina falta.
 func (s *Runs) whyNoMachine(ctx context.Context, p store.Project, run store.TaskRun, w Wait) (Wait, error) {
-	say := func(code, format string, args ...any) (Wait, error) {
-		w.Code, w.Reason = code, fmt.Sprintf(format, args...)
+	say := func(code string, why textos.EntregaAFrase) (Wait, error) {
+		w.Code, w.Reason, w.say = code, why.ES(), why
 		return w, nil
 	}
 	w.Labels = []string{tasksTag}
 	// Sin poder leer la definición de su @N se miran solo las etiquetas que pone jighub.
 	if d, err := s.definitionOf(ctx, p, run); err != nil {
-		slog.WarnContext(ctx, "tareas: no se pudo leer la definición de la que espera", "ejecución", run.ID, "error", err)
+		slog.WarnContext(ctx, "tareas: no se pudo leer la definición de la que espera", "ejecución", run.ID, "error", err) // idioma: no (registro)
 	} else if d != nil {
 		w.Labels = append(w.Labels, d.RunsOn...)
 	}
@@ -160,7 +175,7 @@ func (s *Runs) whyNoMachine(ctx context.Context, p store.Project, run store.Task
 	if jd, ok := s.Jig.(runnerLister); ok {
 		list, err := jd.RunnerList(authz.AsSystem(ctx), p.JigdProject)
 		if err != nil {
-			slog.WarnContext(ctx, "tareas: jig no dijo qué máquinas hay", "proyecto", p.Slug, "error", err)
+			slog.WarnContext(ctx, "tareas: jig no dijo qué máquinas hay", "proyecto", p.Slug, "error", err) // idioma: no (registro)
 		}
 		live, answered = list, err == nil
 	}
@@ -180,13 +195,15 @@ func (s *Runs) whyNoMachine(ctx context.Context, p store.Project, run store.Task
 			online = append(online, m)
 		}
 	}
-	start := "se arranca con jig runner " + startFlags(run)
+	start := func(ctx context.Context) string { return textos.EntregaESeArrancaCon.T(ctx, startFlags(ctx, run)) }
 	switch {
 	case len(can) == 0 && len(fleet.Others) == 0:
 		if len(fleet.Machines) > 0 {
-			return say(WaitMachines, "Ninguna máquina del proyecto puede correrlo ahora: quien las registró ya no lo administra. Caduca a las 24 horas.")
+			return say(WaitMachines, textos.EntregaENadieConPermiso.T)
 		}
-		return say(WaitMachines, "El proyecto no tiene ninguna máquina: quien lo administra registra una y %s. Caduca a las 24 horas.", start)
+		return say(WaitMachines, func(ctx context.Context) string {
+			return textos.EntregaESinNingunaMaquina.T(ctx, start(ctx))
+		})
 	case len(online) == 0:
 		var last *runners.Machine
 		for k := range can {
@@ -195,12 +212,15 @@ func (s *Runs) whyNoMachine(ctx context.Context, p store.Project, run store.Task
 			}
 		}
 		if last == nil || last.LastSeen.IsZero() {
-			return say(WaitOffline, "Ninguna máquina del proyecto está conectada ni ha dado señales todavía: %s. Caduca a las 24 horas.", start)
+			return say(WaitOffline, func(ctx context.Context) string {
+				return textos.EntregaESinSenales.T(ctx, start(ctx))
+			})
 		}
-		return say(WaitOffline, "Ninguna máquina del proyecto está conectada. La última señal fue de «%s», el %s UTC. Caduca a las 24 horas.",
-			last.Name, last.LastSeen.Format("2006-01-02 15:04"))
+		return say(WaitOffline, func(ctx context.Context) string {
+			return textos.EntregaEUltimaSenal.T(ctx, last.Name, last.LastSeen.Format("2006-01-02 15:04"))
+		})
 	case !fleet.Live:
-		return say(WaitUnknown, "Hay máquinas con señales recientes, pero jig no dijo sus etiquetas ni si están ocupadas. Caduca a las 24 horas.")
+		return say(WaitUnknown, textos.EntregaESinEtiquetas.T)
 	}
 	var fit []runners.Machine
 	for _, m := range online {
@@ -223,12 +243,15 @@ func (s *Runs) whyNoMachine(ctx context.Context, p store.Project, run store.Task
 				}
 			}
 		}
-		hint := ""
-		if slices.Contains(w.Missing, tasksTag) {
-			hint = " Una máquina toma tareas si " + start + "."
-		}
-		return say(WaitLabels, "Ninguna máquina conectada anuncia todo lo que pide (%s). Falta: %s.%s Caduca a las 24 horas.",
-			strings.Join(w.Labels, ", "), strings.Join(w.Missing, ", "), hint)
+		takes := slices.Contains(w.Missing, tasksTag)
+		labels, missing := strings.Join(w.Labels, ", "), strings.Join(w.Missing, ", ")
+		return say(WaitLabels, func(ctx context.Context) string {
+			hint := ""
+			if takes {
+				hint = textos.EntregaEMaquinaTomaTareas.T(ctx, start(ctx))
+			}
+			return textos.EntregaENadieAnuncia.T(ctx, labels, missing, hint)
+		})
 	}
 	busy := 0
 	for _, m := range fit {
@@ -236,21 +259,21 @@ func (s *Runs) whyNoMachine(ctx context.Context, p store.Project, run store.Task
 		case m.Busy:
 			busy++
 		case m.Cooldown.IsZero():
-			return say(WaitSoon, "Hay una máquina libre que puede tomarla: sale en unos segundos. jig da antes las pruebas de los cambios.")
+			return say(WaitSoon, textos.EntregaEHayUnaLibre.T)
 		}
 	}
 	if busy > 0 {
-		return say(WaitBusy, "Las máquinas conectadas que pueden correrla están ocupadas. Caduca a las 24 horas.")
+		return say(WaitBusy, textos.EntregaEMaquinasOcupadas.T)
 	}
-	return say(WaitCooldown, "jig no da trabajo un rato a las máquinas que pueden correrla: se pasaron de tiempo en el anterior. Caduca a las 24 horas.")
+	return say(WaitCooldown, textos.EntregaEMaquinasCastigadas.T)
 }
 
 // startFlags son las opciones de `jig runner` que la ejecución pide.
-func startFlags(run store.TaskRun) string {
+func startFlags(ctx context.Context, run store.TaskRun) string {
 	if len(run.SecretNames) > 0 {
-		return "--tasks --secrets (hoy, también --tasks-unconfined) y quien administra la autoriza para secretos"
+		return textos.EntregaEOpcionesSecretos.T(ctx)
 	}
-	return "--tasks (hoy, también --tasks-unconfined)"
+	return textos.EntregaEOpcionesTareas.T(ctx)
 }
 
 // without son las de want que no están en have.

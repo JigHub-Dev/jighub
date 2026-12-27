@@ -74,7 +74,7 @@ func (s *Service) AskingForHelp(ctx context.Context, q AskingQuery) ([]AskingPro
 		return out, total, nil
 	}
 	rows.Close()
-	res, err := s.Starters(ctx, StarterQuery{Label: labels.FirstChange, AlsoLabel: labels.AgentReady, Among: ids, Readable: q.Readable, Viewer: q.Viewer})
+	res, err := s.Starters(ctx, StarterQuery{Label: labels.FirstChange, AlsoLabel: labels.AgentReady, Among: ids, Readable: q.Readable, Viewer: q.Viewer, countOnly: true})
 	if err != nil {
 		return nil, 0, err
 	}

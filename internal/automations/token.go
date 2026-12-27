@@ -34,7 +34,7 @@ func (s *Service) limited(ctx context.Context, owner authz.Actor, l tokenLimit) 
 }
 
 // canDo pide lo que haría falta para hacer a mano lo que hace la regla. Mandar en las reglas (project.settings) no basta: un
-// token que no puede asignar o editar tableros tampoco puede pedir a una regla que lo haga.
+// token que no puede asignar o etiquetar tampoco puede pedir a una regla que lo haga.
 func (s *Service) canDo(ctx context.Context, actor authz.Actor, p store.Project, action string) error {
 	type need struct {
 		act authz.Action
@@ -49,12 +49,9 @@ func (s *Service) canDo(ctx context.Context, actor authz.Actor, p store.Project,
 		needs = append(needs, need{authz.ProjectLand, authz.ProjectRes(p)})
 	case ActionAssign, ActionLabel, ActionDue, ActionUnassign:
 		needs = append(needs, need{authz.ProjectLand, authz.ProjectRes(p)}) // asignar y etiquetar es ordenar el trabajo, como en la API
-	case ActionMove, ActionArchive:
-		needs = append(needs, need{authz.OrgProjectCreate, authz.OrgRes(p.OrgID)}) // editar tableros (boards.Access)
 	}
 	for _, n := range needs {
-		// Aquí org.project.create solo se pide para editar tableros, no para crear proyectos.
-		d, err := s.authz.Decide(authz.ForBoards(ctx), actor, n.act, n.res)
+		d, err := s.authz.Decide(ctx, actor, n.act, n.res)
 		if err != nil {
 			return err
 		}

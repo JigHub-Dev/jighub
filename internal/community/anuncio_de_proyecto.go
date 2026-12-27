@@ -15,6 +15,8 @@ import (
 
 	"jighub/internal/aviso"
 	"jighub/internal/campoerr"
+	"jighub/internal/idioma"
+	"jighub/internal/textos"
 )
 
 // Días que dura el anuncio si no se dice otra cosa, y como mucho.
@@ -51,13 +53,14 @@ func (s *Service) SetProjectNotice(ctx context.Context, projectID uuid.UUID, tex
 		days = ProjectNoticeDays
 	}
 	if days < 1 || days > MaxProjectNoticeDays {
-		return ProjectNotice{}, campoerr.Con(userError("el anuncio dura entre 1 y 30 días"), campoerr.Dato{Field: "days", Min: 1, Max: MaxProjectNoticeDays})
+		return ProjectNotice{}, campoerr.Con(userError{textos.ComunidadDominioAnuncioDura}, campoerr.Dato{Field: "days", Min: 1, Max: MaxProjectNoticeDays})
 	}
 	now := time.Now()
 	out := ProjectNotice{Starts: now, Ends: now.AddDate(0, 0, days)}
 	var err error
 	if out.Text, err = aviso.Check(text, out.Starts, out.Ends, now); err != nil {
-		return ProjectNotice{}, campoerr.Con(userError(strings.TrimSuffix(err.Error(), ".")), campoerr.Dato{Field: "text", Expected: "el texto del anuncio"})
+		bad := err
+		return ProjectNotice{}, campoerr.Con(userData(func(ctx context.Context) string { return strings.TrimSuffix(idioma.Mensaje(ctx, bad), ".") }), campoerr.Dato{Field: "text", Expected: "el texto del anuncio"}) // idioma: no
 	}
 	err = s.pool.QueryRow(ctx, `INSERT INTO project_announcements (project_id, body, starts_at, ends_at)
 SELECT $1::uuid, $2::text, $3::timestamptz, $4::timestamptz
@@ -65,7 +68,7 @@ SELECT $1::uuid, $2::text, $3::timestamptz, $4::timestamptz
 ON CONFLICT (project_id) DO UPDATE SET id = excluded.id, body = excluded.body, starts_at = excluded.starts_at, ends_at = excluded.ends_at
 RETURNING id`, projectID, out.Text, out.Starts, out.Ends).Scan(&out.ID)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return ProjectNotice{}, userError("quien administra la instalación retiró los textos de este proyecto: no se puede publicar un anuncio")
+		return ProjectNotice{}, userError{textos.ComunidadDominioAnuncioRetirados}
 	}
 	if err != nil {
 		return ProjectNotice{}, err

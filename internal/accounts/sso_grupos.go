@@ -11,6 +11,7 @@ import (
 	"jighub/internal/audit"
 	"jighub/internal/authz"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // Reglas de grupos del SSO: qué rol y qué equipos recibe quien se suma según los grupos que manda el proveedor. Solo
@@ -103,7 +104,7 @@ func AddSSOTeams(ctx context.Context, q *store.Queries, org uuid.UUID, u store.U
 			return err
 		}
 		if err := audit.Write(ctx, q, audit.Event{ActorID: u.ID, ActorKind: u.Kind, Action: audit.TeamJoined, ResourceKind: "user", ResourceID: u.Handle, IP: ip,
-			Detail: map[string]any{"organización": o.Slug, "equipo": t.Slug}}); err != nil {
+			Detail: map[string]any{"organización": o.Slug, "equipo": t.Slug}}); err != nil { // idioma: no, auditoría
 			return err
 		}
 	}
@@ -144,7 +145,7 @@ func (s *Service) ssoEditConnection(ctx context.Context, c Caller, org store.Org
 	return s.tx(ctx, &org.ID, func(q *store.Queries) error {
 		conn, err := q.GetSSOConnectionOfOrg(ctx, org.ID)
 		if errors.Is(err, pgx.ErrNoRows) {
-			return notFound("Primero guarda la conexión de inicio de sesión único.")
+			return errFijo(KindNotFound, textos.OrgHGruposPrimeroConexion)
 		} else if err != nil {
 			return err
 		}
@@ -165,22 +166,22 @@ func ssoRuleAudit(ctx context.Context, q *store.Queries, c Caller, conn store.Ss
 func (s *Service) AddSSOGroupRule(ctx context.Context, c Caller, org store.Organization, in SSOGroupRuleInput) error {
 	in.Group = strings.TrimSpace(in.Group)
 	if in.Group == "" || len(in.Group) > 256 {
-		return invalid("Escribe el grupo tal como lo manda el proveedor (hasta 256 caracteres).")
+		return errFijo(KindInvalid, textos.OrgHGruposEscribeGrupo)
 	}
 	if in.Role != "" && ssoRoleRank(string(in.Role)) == 0 {
-		return invalid("Un grupo puede dar el rol de lector, contribuidor o mantenedor; un dueño lo nombra otro dueño.")
+		return errFijo(KindInvalid, textos.OrgHGruposRol)
 	}
 	if in.Role == "" && in.Team == uuid.Nil {
-		return invalid("Elige qué da el grupo: un rol, un equipo o las dos cosas.")
+		return errFijo(KindInvalid, textos.OrgHGruposQueDa)
 	}
 	err := s.ssoEditConnection(ctx, c, org, func(q *store.Queries, conn store.SsoConnection) error {
 		if n, err := q.CountSSOGroupRules(ctx, org.ID); err != nil {
 			return err
 		} else if n >= ssoMaxGroupRules {
-			return conflict("La organización ya tiene %d reglas de grupos.", ssoMaxGroupRules)
+			return errCon1(KindConflict, textos.OrgHGruposMaximo, ssoMaxGroupRules)
 		}
 		p := store.CreateSSOGroupRuleParams{OrgID: org.ID, ConnectionID: conn.ID, GroupValue: in.Group, CreatedBy: &c.Actor.ID}
-		detail := map[string]any{"regla_de_grupo": "añadida", "grupo": in.Group}
+		detail := map[string]any{"regla_de_grupo": "añadida", "grupo": in.Group} // idioma: no, auditoría
 		if in.Role != "" {
 			role := string(in.Role)
 			p.Role, detail["rol"] = &role, role
@@ -201,7 +202,7 @@ func (s *Service) AddSSOGroupRule(ctx context.Context, c Caller, org store.Organ
 		return ssoRuleAudit(ctx, q, c, conn, detail)
 	})
 	if isUnique(err) {
-		return conflict("Ese grupo ya tiene una regla con ese equipo: quítala antes de cambiarla.")
+		return errFijo(KindConflict, textos.OrgHGruposRepetida)
 	}
 	return err
 }
@@ -211,7 +212,7 @@ func (s *Service) RemoveSSOGroupRule(ctx context.Context, c Caller, org store.Or
 	return s.ssoEditConnection(ctx, c, org, func(q *store.Queries, conn store.SsoConnection) error {
 		group, err := q.DeleteSSOGroupRule(ctx, store.DeleteSSOGroupRuleParams{ID: id, OrgID: org.ID})
 		if errors.Is(err, pgx.ErrNoRows) {
-			return notFound("Esa regla ya no existe.")
+			return errFijo(KindNotFound, textos.OrgHGruposReglaNoExiste)
 		} else if err != nil {
 			return err
 		}
@@ -223,7 +224,7 @@ func (s *Service) RemoveSSOGroupRule(ctx context.Context, c Caller, org store.Or
 func (s *Service) SetSSOGroupsAttr(ctx context.Context, c Caller, org store.Organization, name string) error {
 	name = strings.TrimSpace(name)
 	if len(name) > 256 {
-		return invalid("El nombre del atributo de los grupos admite hasta 256 caracteres.")
+		return errFijo(KindInvalid, textos.OrgHGruposAtributo)
 	}
 	return s.ssoEditConnection(ctx, c, org, func(q *store.Queries, conn store.SsoConnection) error {
 		if err := q.SetSSOGroupsAttr(ctx, store.SetSSOGroupsAttrParams{ID: conn.ID, GroupsAttr: name}); err != nil {
@@ -236,7 +237,7 @@ func (s *Service) SetSSOGroupsAttr(ctx context.Context, c Caller, org store.Orga
 // SSOTestGrant dice, para la entrada de prueba, qué grupos llegaron y qué recibiría alguien nuevo con ellos.
 func (s *Service) SSOTestGrant(ctx context.Context, conn store.SsoConnection, groups []string) (string, error) {
 	if len(groups) == 0 {
-		return "No llegó ningún grupo.", nil
+		return textos.OrgHGruposNinguno.T(ctx), nil
 	}
 	var role string
 	var teams []SSOTeam
@@ -251,17 +252,17 @@ func (s *Service) SSOTestGrant(ctx context.Context, conn store.SsoConnection, gr
 	if len(shown) > 8 {
 		shown = shown[:8]
 	}
-	msg := "Grupos recibidos: " + strings.Join(shown, ", ")
+	msg := textos.OrgHGruposRecibidos.T(ctx, strings.Join(shown, ", "))
 	if more := len(groups) - len(shown); more > 0 {
-		msg += " y más"
+		msg += textos.OrgHGruposYMas.T(ctx)
 	}
-	msg += ". Alguien nuevo con ellos entraría como " + strings.ToLower(authz.Role(role).Label())
+	msg += textos.OrgHGruposEntraria.T(ctx, strings.ToLower(authz.Role(role).LabelIn(ctx)))
 	if len(teams) > 0 {
 		names := make([]string, len(teams))
 		for i, t := range teams {
 			names[i] = t.Slug
 		}
-		msg += ", en los equipos " + strings.Join(names, ", ")
+		msg += textos.OrgHGruposEnEquipos.T(ctx, strings.Join(names, ", "))
 	}
 	return msg + ".", nil
 }

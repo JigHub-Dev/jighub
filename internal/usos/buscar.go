@@ -18,10 +18,12 @@ import (
 	"jighub/internal/ajeno"
 	"jighub/internal/authz"
 	"jighub/internal/codesearch"
+	"jighub/internal/idioma"
 	"jighub/internal/jigd"
 	"jighub/internal/rls"
 	"jighub/internal/store"
 	"jighub/internal/symbols"
+	"jighub/internal/textos"
 )
 
 const (
@@ -70,12 +72,15 @@ type Query struct {
 }
 
 // ErrNoDefinition dice que no hay tal definición en la punta del proyecto.
-var ErrNoDefinition = errors.New("no hay una definición con ese nombre ahí")
+var ErrNoDefinition = idioma.NuevoError(textos.CodigoBuscaNoDefinition)
 
 // AmbiguousError es un nombre definido en varios archivos sin decir cuál.
 type AmbiguousError struct{ Defs []symbols.Def }
 
-func (e *AmbiguousError) Error() string { return "el nombre se define en varios archivos" }
+func (e *AmbiguousError) Error() string { return textos.CodigoBuscaAmbiguous.En(idioma.ES) }
+
+// Texto es el mensaje en los dos idiomas (idioma.Mensaje).
+func (e *AmbiguousError) Texto() idioma.Texto { return textos.CodigoBuscaAmbiguous }
 
 // Project son los usos hallados en otro proyecto.
 type Project struct {
@@ -89,7 +94,17 @@ type Project struct {
 }
 
 // Skipped es un proyecto de la tanda que no se miró, y por qué.
-type Skipped struct{ Org, Slug, Why string }
+type Skipped struct {
+	Org, Slug, Why string // Why, en español; la web pide WhyIn
+	en             string
+}
+
+// WhyIn es Why en el idioma de ctx.
+func (s Skipped) WhyIn(ctx context.Context) string { return enIdioma(ctx, s.Why, s.en) }
+
+func skipped(org, slug string, why razon) Skipped {
+	return Skipped{Org: org, Slug: slug, Why: why.es, en: why.en}
+}
 
 // Pending es un proyecto al que le falta índice: quien llama lo deja a la cola.
 type Pending struct {
@@ -109,7 +124,8 @@ type Result struct {
 	Modules []string // desde dónde consta que se publica
 	Member  bool
 	// Note, si no está vacía, es por qué no se puede usar desde fuera o no se analiza: entonces no se buscó.
-	Note       string
+	Note       string // en español; la web pide NoteIn
+	noteEN     string
 	Projects   []Project
 	Unsearched []Skipped
 	Searched   int
@@ -118,18 +134,23 @@ type Result struct {
 	Index      []Pending
 }
 
+// NoteIn es Note en el idioma de ctx.
+func (r Result) NoteIn(ctx context.Context) string { return enIdioma(ctx, r.Note, r.noteEN) }
+
+func (r *Result) note(why razon) { r.Note, r.noteEN = why.es, why.en }
+
 // origin es lo sabido del símbolo y los manifiestos con los que se analiza.
 func (s Search) origin(ctx context.Context, in Query) (*Origin, Result, error) {
 	p := in.Project
 	res := Result{Name: in.Name, Path: in.Path, Line: in.Line}
 	ctx = rls.WithOrg(ctx, p.OrgID)
 	if p.JigdDoubtMs != nil || p.JigdUnlinkedName != nil {
-		res.Note = "El proyecto no está enlazado con jig."
+		res.note(dice(textos.CodigoBuscaProjectNotLinked))
 		return nil, res, nil
 	}
 	st, err := s.Q.GetIndexState(ctx, p.ID)
 	if errors.Is(err, pgx.ErrNoRows) || err == nil && st.TouchTip == 0 {
-		res.Note = "El proyecto todavía no está indexado."
+		res.note(dice(textos.CodigoBuscaProjectNotIndexed))
 		return nil, res, nil
 	}
 	if err != nil {
@@ -196,7 +217,7 @@ func (s Search) origin(ctx context.Context, in Query) (*Origin, Result, error) {
 	o := &Origin{Name: in.Name, Kind: def.Kind, Path: in.Path, Line: def.Line, Family: familyOf(in.Path), Member: def.Scope != "", scope: def.Scope, sig: def.Sig, home: p}
 	res.Member = o.Member
 	if o.Family == "" {
-		res.Note = "De momento se analizan " + Analyzed + ". Para lo demás, busca el nombre en el código de todos los proyectos."
+		res.note(razon{textos.CodigoBuscaOnlyAnalyzedFind.T(ctxES, Analyzed), textos.CodigoBuscaOnlyAnalyzedFind.T(ctxEN, textos.CodigoBuscaAnalyzed.En(idioma.EN))})
 		return nil, res, nil
 	}
 	read := func(path string) string { return s.read(ctx, p, res.Tx, path) }
@@ -218,8 +239,9 @@ func (s Search) origin(ctx context.Context, in Query) (*Origin, Result, error) {
 	default:
 		res.Note = families[o.Family].origin(o, manifests, src)
 	}
+	res.noteEN = o.noteEN
 	if p.OriginProjectID != nil {
-		o.Doubt = append(o.Doubt, "este proyecto es un derivado: quien importa ese paquete puede estar usando el original")
+		o.Doubt = append(o.Doubt, dice(textos.CodigoBuscaDoubtDerived))
 	}
 	res.Package, res.Modules, res.Member = o.Package, o.Exact, o.Member
 	return o, res, nil
@@ -385,14 +407,14 @@ func (s Search) Find(ctx context.Context, actor authz.Actor, in Query) (Result, 
 			if examined > 0 {
 				return stop(StopTime)
 			}
-			why = "tardaba demasiado"
+			why = dice(textos.CodigoBuscaTookTooLong)
 		case err != nil:
 			slog.Warn("usos entre proyectos: no se pudo mirar", "proyecto", t.Name(), "error", err)
-			why = "no se pudo leer"
+			why = dice(textos.CodigoBuscaUnreadable)
 		}
 		last, examined = t.Name(), examined+1
-		if why != "" {
-			res.Unsearched = append(res.Unsearched, Skipped{Org: t.Org, Slug: t.Project.Slug, Why: why})
+		if why.es != "" {
+			res.Unsearched = append(res.Unsearched, skipped(t.Org, t.Project.Slug, why))
 			continue
 		}
 		res.Searched++
@@ -403,9 +425,9 @@ func (s Search) Find(ctx context.Context, actor authz.Actor, in Query) (Result, 
 		case len(hit.Files) > 0:
 			res.Projects = append(res.Projects, hit)
 		case hit.Partial:
-			res.Unsearched = append(res.Unsearched, Skipped{Org: t.Org, Slug: t.Project.Slug, Why: "no se miraron todos sus archivos"})
+			res.Unsearched = append(res.Unsearched, skipped(t.Org, t.Project.Slug, dice(textos.CodigoBuscaNotAllFiles)))
 		case hit.Pending > 0:
-			res.Unsearched = append(res.Unsearched, Skipped{Org: t.Org, Slug: t.Project.Slug, Why: "le faltan archivos por indexar"})
+			res.Unsearched = append(res.Unsearched, skipped(t.Org, t.Project.Slug, dice(textos.CodigoBuscaMissingFiles)))
 		}
 	}
 	if more {
@@ -415,26 +437,26 @@ func (s Search) Find(ctx context.Context, actor authz.Actor, in Query) (Result, 
 }
 
 // project mira un proyecto ya autorizado. why dice por qué no se miró.
-func (s Search) project(ctx context.Context, o *Origin, t codesearch.Target, reads *int) (Project, string, error) {
+func (s Search) project(ctx context.Context, o *Origin, t codesearch.Target, reads *int) (Project, razon, error) {
 	p := t.Project
 	out := Project{Org: t.Org, Slug: p.Slug}
 	if p.JigdDoubtMs != nil || p.JigdUnlinkedName != nil {
-		return out, "no está enlazado con jig", nil
+		return out, dice(textos.CodigoBuscaNotLinked), nil
 	}
 	ctx = rls.WithOrg(ctx, p.OrgID)
 	st, err := s.Q.GetIndexState(ctx, p.ID)
 	if errors.Is(err, pgx.ErrNoRows) || err == nil && st.TouchTip == 0 {
-		return out, "todavía no está indexado", nil
+		return out, dice(textos.CodigoBuscaNotIndexed), nil
 	}
 	if err != nil {
-		return out, "", err
+		return out, razon{}, err
 	}
 	out.Tx = uint64(st.TouchTip)
 	if err := s.DB.QueryRow(ctx, `SELECT count(*)::int FROM path_current c
 		WHERE c.project_id = $1 AND c.live AND lower(substring(c.path from '\.[^./]+$')) = ANY($2::text[])
 		  AND NOT EXISTS (SELECT 1 FROM symbol_file f WHERE f.project_id = c.project_id AND f.path = c.path AND f.tx = c.tx)`,
 		p.ID, familyExts(o.Family)).Scan(&out.Pending); err != nil {
-		return out, "", err
+		return out, razon{}, err
 	}
 	// Los que además nombran el paquete van primero: con un nombre corriente son los que importan.
 	hint := o.hint()
@@ -454,17 +476,17 @@ func (s Search) project(ctx context.Context, o *Origin, t codesearch.Target, rea
 	mayAlias := o.Family == famJS
 	cands, err := candidates(mayAlias)
 	if err != nil {
-		return out, "", err
+		return out, razon{}, err
 	}
 	// Por un alias, lo exportado por omisión se importa sin nombrar nada: se miran los tsconfig de quien depende del paquete.
 	byDefault := mayAlias && o.isDefault && key != ""
 	if len(cands) == 0 {
 		if !byDefault {
-			return out, "", nil
+			return out, razon{}, nil
 		}
 		manifests, _, err := s.manifests(ctx, p, o.Family)
 		if err != nil || !dependsJS(manifests, []string{o.Package}) {
-			return out, "", err
+			return out, razon{}, err
 		}
 	}
 	// Los tsconfig solo se leen si algún archivo nombra el símbolo.
@@ -472,17 +494,17 @@ func (s Search) project(ctx context.Context, o *Origin, t codesearch.Target, rea
 	if mayAlias {
 		var partial bool
 		if aliases, partial, err = s.projectAliases(ctx, p, []string{o.Package}, reads); err != nil {
-			return out, "", err
+			return out, razon{}, err
 		}
 		out.Partial = out.Partial || partial
 		if aliases == nil {
 			if cands, err = candidates(false); err != nil || len(cands) == 0 {
-				return out, "", err
+				return out, razon{}, err
 			}
 		} else if byDefault {
 			more, err := s.aliasedFiles(ctx, p, aliases, []string{o.Package})
 			if err != nil {
-				return out, "", err
+				return out, razon{}, err
 			}
 			cands = withFirst(more, cands)
 		}
@@ -492,12 +514,12 @@ func (s Search) project(ctx context.Context, o *Origin, t codesearch.Target, rea
 	}
 	manifests, partial, err := s.manifests(ctx, p, o.Family)
 	if err != nil {
-		return out, "", err
+		return out, razon{}, err
 	}
 	out.Partial = out.Partial || partial
 	analyze, err := s.analyzer(ctx, o, p, manifests)
 	if err != nil || analyze == nil {
-		return out, "", err
+		return out, razon{}, err
 	}
 	analyze = aliases.uses(analyze)
 	for _, c := range cands {
@@ -517,7 +539,7 @@ func (s Search) project(ctx context.Context, o *Origin, t codesearch.Target, rea
 		}
 	}
 	trimFiles(&out)
-	return out, "", nil
+	return out, razon{}, nil
 }
 
 // trimFiles deja los seguros primero y como mucho maxFiles.

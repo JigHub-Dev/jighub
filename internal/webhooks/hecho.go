@@ -13,7 +13,7 @@ import (
 	"jighub/internal/store"
 )
 
-// Fact implementa hechos.Salida: publicar, archivar, renombrar, derivar, el sitio y los tableros, desde donde se hagan (web,
+// Fact implementa hechos.Salida: publicar, archivar, renombrar, derivar, y el sitio, desde donde se hagan (web,
 // API, MCP o `jh`). La actividad la apunta internal/hechos; aquí solo salen las entregas. p puede traer solo parte.
 func (b Bridge) Fact(ctx context.Context, p store.Project, kind, actor string, data map[string]any) {
 	ctx, cancel := detached(ctx)
@@ -44,9 +44,6 @@ func (b Bridge) Fact(ctx context.Context, p store.Project, kind, actor string, d
 			data["url"] = b.S.ProjectURL(org, full, fmt.Sprintf("/troncos?tronco=%s#incidente-%v", url.QueryEscape(trunk), data["id"]))
 		}
 	}
-	if kind == BoardPublished || kind == BoardUnpublished {
-		data["url"] = fmt.Sprintf("%s/%s/tableros/%v", b.S.baseURL, org.Slug, data["number"])
-	}
 	b.S.Emit(ctx, Event{Org: org, Project: full, Type: kind, Actor: actor, Data: data})
 }
 
@@ -55,7 +52,7 @@ func (b Bridge) published(ctx context.Context, made store.Project, actor string,
 	if made.OriginProjectID == nil || *made.OriginProjectID == made.ID {
 		return
 	}
-	org, origin, ok := b.project(rls.Maintenance(ctx, "derivados: el original de una copia que se publica"), *made.OriginProjectID)
+	org, origin, ok := b.project(rls.Maintenance(ctx, "derivados: el original de una copia que se publica"), *made.OriginProjectID) // idioma: no (va al registro)
 	if !ok {
 		return
 	}

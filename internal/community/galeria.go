@@ -10,6 +10,8 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+
+	"jighub/internal/db"
 )
 
 // GalleryQuery pide una página de la galería.
@@ -72,7 +74,7 @@ func (s *Service) Gallery(ctx context.Context, q GalleryQuery) ([]GalleryCard, i
 		order = `(SELECT count(DISTINCT lower(t.agent)) FROM trunk_index t WHERE t.project_id = p.id AND t.kind = 'land'
 			AND t.landed_at > now() - interval '24 hours') DESC, coalesce(g.score, 0) DESC, p.id`
 	}
-	rows, err := s.pool.Query(ctx, `
+	rows, err := db.Joined{Pool: s.pool}.Query(ctx, `
 		WITH pagina AS (
 			SELECT p.id, row_number() OVER (ORDER BY `+order+`) AS puesto, count(*) OVER () AS total
 			FROM projects p
@@ -159,7 +161,7 @@ func (s *Service) galleryWeek(ctx context.Context, q GalleryQuery) ([]GalleryCar
 
 // GalleryTopics son los temas de más organizaciones distintas entre los proyectos que la galería puede mostrar.
 func (s *Service) GalleryTopics(ctx context.Context, only []uuid.UUID, limit int) ([]string, error) {
-	rows, err := s.pool.Query(ctx, `SELECT t FROM projects p, unnest(p.topics) AS t WHERE `+galleryScope+`
+	rows, err := db.Joined{Pool: s.pool}.Query(ctx, `SELECT t FROM projects p, unnest(p.topics) AS t WHERE `+galleryScope+`
 		GROUP BY t ORDER BY count(DISTINCT p.org_id) DESC, count(*) DESC, t LIMIT $2`, only, limit)
 	if err != nil {
 		return nil, err

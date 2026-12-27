@@ -17,8 +17,8 @@ import (
 )
 
 const (
-	revokedDetail = "Se revocó la máquina que la corría. Vuelve a la cola en otra ejecución."
-	requeueDetail = "Sustituye a la que corría una máquina revocada."
+	revokedDetail = "Se revocó la máquina que la corría. Vuelve a la cola en otra ejecución." // idioma: no, se guarda en la base
+	requeueDetail = "Sustituye a la que corría una máquina revocada."                         // idioma: no, se guarda en la base
 )
 
 // takenAway dice si la máquina que tiene (o tenía) el trabajo está revocada. Con el trabajo todavía suyo basta lo anotado; con
@@ -85,7 +85,7 @@ func (s *Runs) requeue(ctx context.Context, p store.Project, run store.TaskRun, 
 		org := p.OrgID
 		return audit.Write(ctx, q, audit.Event{OrgID: &org, ActorKind: "system", Action: audit.TaskRunCanceled, ResourceKind: "task_run",
 			ResourceID: run.ID.String(), Detail: map[string]any{"project": p.Slug, "task": run.Task, "tx": run.Tx,
-				"motivo": "máquina revocada", "nueva": next.ID.String()}})
+				"motivo": "máquina revocada", "nueva": next.ID.String()}}) // idioma: no, se guarda en la base
 	})
 	if err != nil || next.ID == uuid.Nil {
 		return err

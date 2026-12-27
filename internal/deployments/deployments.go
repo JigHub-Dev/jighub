@@ -28,8 +28,10 @@ import (
 	"jighub/internal/autoria"
 	"jighub/internal/db"
 	"jighub/internal/horario"
+	"jighub/internal/idioma"
 	"jighub/internal/mensaje"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/tope"
 )
 
@@ -115,7 +117,21 @@ func conflict(format string, a ...any) error {
 }
 func notFound(msg string) error { return &Error{Kind: KindNotFound, Code: "not_found", Msg: msg} }
 
-var errArchived = &Error{Kind: KindConflict, Code: "archived", Msg: "El proyecto está archivado: es de solo lectura."}
+var errArchived = textos.EntregaAConTexto(&Error{Kind: KindConflict, Code: "archived", Msg: textos.EntregaBArchivado.En(idioma.ES)}, textos.EntregaBArchivado)
+
+// invalidB, forbiddenB, conflictB y notFoundB son invalid, forbidden, conflict y notFound con la frase en los dos idiomas; Msg
+// sigue en español.
+func invalidB(t idioma.Texto) error {
+	return textos.EntregaAConTexto(invalid("%s", t.En(idioma.ES)), t)
+}
+func forbiddenB(t idioma.Texto) error { return textos.EntregaAConTexto(forbidden(t.En(idioma.ES)), t) }
+func conflictB(t idioma.Texto) error {
+	return textos.EntregaAConTexto(conflict("%s", t.En(idioma.ES)), t)
+}
+func notFoundB(t idioma.Texto) error { return textos.EntregaAConTexto(notFound(t.En(idioma.ES)), t) }
+func forbiddenEntregaB(f textos.EntregaAFrase) error {
+	return textos.EntregaAConFrase(forbidden(f.ES()), f)
+}
 
 // Who es quien actúa: su actor de autorización (con el alcance del token, si vino con uno), el nombre del token y la IP.
 type Who struct {
@@ -278,10 +294,12 @@ func (s *Service) canDeploy(ctx context.Context, p store.Project, env Environmen
 		return errArchived
 	}
 	if !s.CanView(ctx, who.Actor, p) || !s.authz.Can(ctx, who.Actor, authz.ProjectDeploy, authz.ProjectRes(p)) {
-		return forbidden("No tienes permiso para desplegar en este proyecto.")
+		return forbiddenB(textos.EntregaBNoPuedesDesplegar)
 	}
 	if !who.Actor.Token.ReachesEnvironment(env.Name) {
-		return forbidden("Este token solo despliega en " + strings.Join(who.Actor.Token.DeployEnvironments, ", ") + ": en " + env.Name + " no.")
+		return forbiddenEntregaB(func(ctx context.Context) string {
+			return textos.EntregaBTokenSoloEn.T(ctx, strings.Join(who.Actor.Token.DeployEnvironments, ", "), env.Name)
+		})
 	}
 	if !env.PeopleOnly {
 		return nil
@@ -298,7 +316,7 @@ func (s *Service) canDeploy(ctx context.Context, p store.Project, env Environmen
 			return nil
 		}
 	}
-	return forbidden("En " + env.Name + " solo despliegan las personas elegidas.")
+	return forbiddenEntregaB(func(ctx context.Context) string { return textos.EntregaBSoloElegidas.T(ctx, env.Name) })
 }
 
 // Deploys dice en cuáles de esos entornos puede desplegar actor (para no ofrecer botones que van a fallar).
@@ -371,7 +389,7 @@ func (s *Service) Environments(ctx context.Context, p store.Project) ([]Environm
 func (s *Service) Environment(ctx context.Context, p store.Project, name string) (Environment, error) {
 	r, err := s.q.GetEnvironment(ctx, store.GetEnvironmentParams{ProjectID: p.ID, Name: strings.ToLower(strings.TrimSpace(name))})
 	if errors.Is(err, pgx.ErrNoRows) {
-		return Environment{}, notFound("No hay ningún entorno con ese nombre.")
+		return Environment{}, notFoundB(textos.EntregaBNoHayEntorno)
 	} else if err != nil {
 		return Environment{}, err
 	}
@@ -414,13 +432,13 @@ type EnvironmentInput struct {
 }
 
 // checkURL admite vacío o una dirección http(s) sin credenciales: jighub no guarda secretos de despliegue.
-func checkURL(raw, what string) error {
+func checkURL(raw string, what idioma.Texto) error {
 	if raw == "" {
 		return nil
 	}
 	u, err := url.Parse(raw)
 	if err != nil || utf8.RuneCountInString(raw) > MaxText || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" || u.User != nil || strings.ContainsAny(raw, " \t\r\n") {
-		return invalid("%s tiene que ser una dirección http o https, sin usuario ni contraseña y de %d caracteres como mucho.", what, MaxText)
+		return invalidEntregaA(func(ctx context.Context) string { return textos.EntregaBDireccionMala.T(ctx, what.T(ctx), MaxText) })
 	}
 	return nil
 }
@@ -449,17 +467,17 @@ func (s *Service) deployers(ctx context.Context, p store.Project, written []stri
 		}
 		// El mismo texto si no existe y si no puede: no se averigua quién tiene cuenta.
 		if err != nil || u.Kind == "agent" || !s.CanView(ctx, authz.ActorOf(u), p) || !s.authz.Can(ctx, authz.ActorOf(u), authz.ProjectDeploy, authz.ProjectRes(p)) {
-			return nil, nil, invalid("%s no es una persona que pueda desplegar en este proyecto.", h)
+			return nil, nil, invalidEntregaA(func(ctx context.Context) string { return textos.EntregaBNoPuedeDesplegar.T(ctx, h) })
 		}
 		if !slices.Contains(users, u.ID) {
 			users = append(users, u.ID)
 		}
 	}
 	if len(users)+len(teams) == 0 {
-		return nil, nil, invalid("Elige al menos una persona o un equipo, o deja que despliegue quien puede entrar cambios.")
+		return nil, nil, invalidB(textos.EntregaBEligeQuien)
 	}
 	if len(users) > MaxDeployers || len(teams) > MaxDeployers {
-		return nil, nil, invalid("Como mucho %d personas y %d equipos por entorno.", MaxDeployers, MaxDeployers)
+		return nil, nil, invalidEntregaA(func(ctx context.Context) string { return textos.EntregaBMaxElegidos.T(ctx, MaxDeployers, MaxDeployers) })
 	}
 	return users, teams, nil
 }
@@ -511,46 +529,48 @@ func (s *Service) SaveEnvironment(ctx context.Context, p store.Project, who Who,
 		return Environment{}, false, errArchived
 	}
 	if !s.CanConfigure(ctx, who.Actor, p) {
-		return Environment{}, false, forbidden("Configurar entornos pide permiso para ajustar el proyecto.")
+		return Environment{}, false, forbiddenB(textos.EntregaBConfigurarPide)
 	}
 	in.Name, in.URL = strings.ToLower(strings.TrimSpace(in.Name)), strings.TrimSpace(in.URL)
 	if !nameRe.MatchString(in.Name) {
-		return Environment{}, false, invalid("El nombre lleva de 1 a 40 letras minúsculas sin acentos, números o guiones, y no empieza ni acaba en guion.")
+		return Environment{}, false, invalidB(textos.EntregaBNombreEntorno)
 	}
-	if err := checkURL(in.URL, "La dirección del entorno"); err != nil {
+	if err := checkURL(in.URL, textos.EntregaBDireccionEntorno); err != nil {
 		return Environment{}, false, err
 	}
 	if in.Position < 0 || in.Position > 999 {
-		return Environment{}, false, invalid("El orden va de 0 a 999.")
+		return Environment{}, false, invalidB(textos.EntregaBOrden)
 	}
 	if in.WaitMinutes < 0 || in.WaitMinutes > MaxWaitMinutes {
-		return Environment{}, false, invalid("La espera va de 0 a %d minutos (30 días).", MaxWaitMinutes)
+		return Environment{}, false, invalidEntregaA(func(ctx context.Context) string { return textos.EntregaBEspera.T(ctx, MaxWaitMinutes) })
 	}
 	if in.PreviousMinutes < 0 || in.PreviousMinutes > MaxWaitMinutes {
-		return Environment{}, false, invalid("El tiempo mínimo en el entorno anterior va de 0 a %d minutos (30 días).", MaxWaitMinutes)
+		return Environment{}, false, invalidEntregaA(func(ctx context.Context) string { return textos.EntregaBTiempoAnterior.T(ctx, MaxWaitMinutes) })
 	}
 	if in.PreviousMinutes > 0 { // para llevar allí un tiempo, tiene que estar allí
 		in.RequiresPrevious = true
 	}
 	in.ApprovalsRequired = max(in.ApprovalsRequired, 1)
 	if in.ApprovalsRequired > MaxApprovals {
-		return Environment{}, false, invalid("Un entorno pide como mucho %d vistos buenos.", MaxApprovals)
+		return Environment{}, false, invalidEntregaA(func(ctx context.Context) string { return textos.EntregaBMaxVistos.T(ctx, MaxApprovals) })
 	}
 	if in.ExpireHours < 0 || in.ExpireHours > MaxExpireHours {
-		return Environment{}, false, invalid("La caducidad va de 0 (nunca) a %d horas (90 días).", MaxExpireHours)
+		return Environment{}, false, invalidEntregaA(func(ctx context.Context) string { return textos.EntregaBCaducidad.T(ctx, MaxExpireHours) })
 	}
 	var window horario.Schedule // sin días, vacía
 	if len(in.WindowDays) > 0 {
 		var err error
 		if window, err = horario.Parse(in.WindowZone, in.WindowDays, in.WindowFrom, in.WindowTo); err != nil {
-			return Environment{}, false, invalid("Ventana de despliegue: %s.", err)
+			return Environment{}, false, invalidEntregaA(func(ctx context.Context) string {
+				return textos.EntregaBVentanaMala.T(ctx, textos.EntregaAMensaje(ctx, err))
+			})
 		}
 	}
 	if in.AutoRequest != AutoNone && autoNotes[in.AutoRequest] == "" {
-		return Environment{}, false, atField(invalid("Lo que un entorno pide solo sale de «verde», «version» o «anterior»."), badAuto)
+		return Environment{}, false, atField(invalidB(textos.EntregaBAutoMalo), badAuto)
 	}
 	if in.RunTimeoutMinutes < 0 || in.RunTimeoutMinutes > MaxRunMinutes {
-		return Environment{}, false, invalid("El límite en curso va de 0 (sin límite) a %d minutos (7 días).", MaxRunMinutes)
+		return Environment{}, false, invalidEntregaA(func(ctx context.Context) string { return textos.EntregaBLimiteEnCurso.T(ctx, MaxRunMinutes) })
 	}
 	variables, err := encodeVariables(in.Variables)
 	if err != nil {
@@ -581,7 +601,8 @@ func (s *Service) SaveEnvironment(ctx context.Context, p store.Project, who Who,
 				return err
 			}
 			if n >= MaxEnvironments {
-				return &Error{Kind: KindConflict, Code: "limit", Msg: fmt.Sprintf("Un proyecto tiene como mucho %d entornos.", MaxEnvironments)}
+				f := textos.EntregaAFrase(func(ctx context.Context) string { return textos.EntregaBMaxEntornos.T(ctx, MaxEnvironments) })
+				return textos.EntregaAConFrase(&Error{Kind: KindConflict, Code: "limit", Msg: f.ES()}, f)
 			}
 			created = true
 			row, err = q.InsertEnvironment(ctx, store.InsertEnvironmentParams{AuthorsExcluded: in.AuthorsExcluded, AutoRollback: in.AutoRollback, PreviousMinutes: int32(in.PreviousMinutes), DeployerTeamIds: deployTeams, RunTimeoutMinutes: int32(in.RunTimeoutMinutes), Variables: variables, PublicBadge: in.PublicBadge, AutoRequest: in.AutoRequest, ApproverIds: approverIDs, ApproverTeamIds: approverTeams, RequiresPrevious: in.RequiresPrevious, ReleasedOnly: in.ReleasedOnly, ApprovalsRequired: int32(in.ApprovalsRequired), ExpireHours: int32(in.ExpireHours), OneAtATime: in.OneAtATime,
@@ -632,7 +653,7 @@ func (s *Service) RemoveEnvironment(ctx context.Context, p store.Project, who Wh
 		return errArchived
 	}
 	if !s.CanConfigure(ctx, who.Actor, p) {
-		return forbidden("Configurar entornos pide permiso para ajustar el proyecto.")
+		return forbiddenB(textos.EntregaBConfigurarPide)
 	}
 	env, err := s.Environment(ctx, p, name)
 	if err != nil {
@@ -648,13 +669,13 @@ func (s *Service) RemoveEnvironment(ctx context.Context, p store.Project, who Wh
 			return err
 		}
 		if n == 0 {
-			return notFound("Ese entorno ya no está.")
+			return notFoundB(textos.EntregaBEntornoYaNo)
 		}
 		if cancelled, err = q.CancelEnvironmentDeployments(ctx, store.CancelEnvironmentDeploymentsParams{ProjectID: p.ID, EnvironmentID: env.ID}); err != nil {
 			return err
 		}
 		for _, d := range cancelled {
-			if err := insertEvent(ctx, q, d, who, "", "El entorno se quitó."); err != nil {
+			if err := insertEvent(ctx, q, d, who, "", "El entorno se quitó."); err != nil { // idioma: no (se guarda con el despliegue)
 				return err
 			}
 		}
@@ -709,7 +730,7 @@ func (s *Service) envsByID(ctx context.Context, p store.Project) (map[uuid.UUID]
 func (s *Service) Get(ctx context.Context, p store.Project, id uuid.UUID) (Deployment, error) {
 	r, err := s.q.GetDeployment(ctx, store.GetDeploymentParams{ProjectID: p.ID, ID: id})
 	if errors.Is(err, pgx.ErrNoRows) {
-		return Deployment{}, notFound("No hay ningún despliegue con ese identificador.")
+		return Deployment{}, notFoundB(textos.EntregaBNoHayDespliegue)
 	} else if err != nil {
 		return Deployment{}, err
 	}
@@ -743,7 +764,7 @@ func (s *Service) History(ctx context.Context, p store.Project, env *uuid.UUID, 
 	if before != nil {
 		last, err := s.q.GetDeployment(ctx, store.GetDeploymentParams{ProjectID: p.ID, ID: *before})
 		if errors.Is(err, pgx.ErrNoRows) {
-			return nil, nil, invalid("Ese punto del historial no existe.")
+			return nil, nil, invalidB(textos.EntregaBNoHayPunto)
 		} else if err != nil {
 			return nil, nil, err
 		}
@@ -851,17 +872,17 @@ func (s *Service) Request(ctx context.Context, p store.Project, who Who, in Requ
 // solo lo que el entorno tiene configurado).
 func (s *Service) request(ctx context.Context, p store.Project, env Environment, who Who, in Request) (Deployment, error) {
 	in.LogURL, in.Note = strings.TrimSpace(in.LogURL), strings.TrimSpace(in.Note)
-	if err := checkURL(in.LogURL, "El enlace al registro"); err != nil {
+	if err := checkURL(in.LogURL, textos.EntregaBEnlaceRegistro); err != nil {
 		return Deployment{}, atField(err, badLogURL)
 	}
 	if utf8.RuneCountInString(in.Note) > MaxText {
-		return Deployment{}, atField(invalid("La nota admite %d caracteres como mucho.", MaxText), badNote)
+		return Deployment{}, atField(invalidEntregaA(func(ctx context.Context) string { return textos.EntregaBNotaMax.T(ctx, MaxText) }), badNote)
 	}
 	if in.Tx == 0 || in.Tx > 1<<62 {
-		return Deployment{}, atField(invalid("Indica el @N del tronco que se despliega."), badTx)
+		return Deployment{}, atField(invalidB(textos.EntregaBIndicaTx), badTx)
 	}
 	if _, err := s.q.GetTrunkRecord(ctx, store.GetTrunkRecordParams{ProjectID: p.ID, Tx: int64(in.Tx)}); errors.Is(err, pgx.ErrNoRows) {
-		return Deployment{}, atField(invalid("@%d no está en el tronco principal.", in.Tx), badTx)
+		return Deployment{}, atField(invalidEntregaA(func(ctx context.Context) string { return textos.EntregaANoEnPrincipal.T(ctx, in.Tx) }), badTx)
 	} else if err != nil {
 		return Deployment{}, err
 	}
@@ -893,13 +914,13 @@ func (s *Service) request(ctx context.Context, p store.Project, env Environment,
 		// Se vuelve a leer con el cerrojo: quitarlo o protegerlo a la vez no se cuela.
 		cur, err := q.GetEnvironment(ctx, store.GetEnvironmentParams{ProjectID: p.ID, Name: env.Name})
 		if errors.Is(err, pgx.ErrNoRows) {
-			return notFound("Ese entorno ya no está.")
+			return notFoundB(textos.EntregaBEntornoYaNo)
 		} else if err != nil {
 			return err
 		}
 		if cur.ID != env.ID || cur.NeedsApproval != env.NeedsApproval || cur.PeopleOnly != env.PeopleOnly || cur.VerifiedOnly != env.VerifiedOnly || int(cur.WaitMinutes) != env.WaitMinutes ||
 			cur.RequiresPrevious != env.RequiresPrevious || cur.ReleasedOnly != env.ReleasedOnly {
-			return conflict("El entorno cambió mientras se apuntaba; vuelve a intentarlo.")
+			return conflictB(textos.EntregaBEntornoCambio)
 		}
 		n, err := q.CountDeploymentsSince(ctx, store.CountDeploymentsSinceParams{ProjectID: p.ID, Since: pgtype.Timestamptz{Time: s.now().Add(-24 * time.Hour), Valid: true}})
 		if err != nil {
@@ -911,7 +932,8 @@ func (s *Service) request(ctx context.Context, p store.Project, env Environment,
 				return err
 			}
 			wait := max(oldest.Time.Add(24*time.Hour).Sub(s.now()), time.Second)
-			return &Error{Kind: KindRate, Code: "rate_limited", Retry: wait, Msg: fmt.Sprintf("Se llegó al tope de %d despliegues en 24 horas en este proyecto. Vuelve a intentarlo dentro de %s.", MaxPerDay, tope.Wait(wait))}
+			f := textos.EntregaAFrase(func(ctx context.Context) string { return textos.EntregaBTopeDia.T(ctx, MaxPerDay, tope.Wait(wait)) })
+			return textos.EntregaAConFrase(&Error{Kind: KindRate, Code: "rate_limited", Retry: wait, Msg: f.ES()}, f)
 		}
 		if in.Rollback {
 			open, err := q.ListOpenDeployments(ctx, p.ID)
@@ -920,7 +942,7 @@ func (s *Service) request(ctx context.Context, p store.Project, env Environment,
 			}
 			for _, d := range open {
 				if d.EnvironmentID == env.ID && d.Tx == int64(in.Tx) {
-					return conflict("Ya hay un pedido abierto de @%d para %s.", in.Tx, env.Name)
+					return conflictEntregaA(func(ctx context.Context) string { return textos.EntregaBYaHayPedido.T(ctx, in.Tx, env.Name) })
 				}
 			}
 		}
@@ -938,7 +960,7 @@ func (s *Service) request(ctx context.Context, p store.Project, env Environment,
 			}
 		}
 		if cur.OneAtATime && !in.byEnvironment {
-			note := fmt.Sprintf("Lo sustituyó un pedido de @%d.", in.Tx)
+			note := fmt.Sprintf("Lo sustituyó un pedido de @%d.", in.Tx) // idioma: no (se guarda con el despliegue)
 			if superseded, err = q.SupersedeDeployments(ctx, store.SupersedeDeploymentsParams{Note: note, ProjectID: p.ID, EnvironmentID: env.ID, Tx: int64(in.Tx)}); err != nil {
 				return err
 			}
@@ -996,28 +1018,28 @@ func (s *Service) Rollback(ctx context.Context, p store.Project, who Who, name s
 	}
 	cur, ok := current[env.ID]
 	if !ok {
-		return Deployment{}, conflict("Todavía no hay ningún despliegue correcto en %s.", env.Name)
+		return Deployment{}, conflictEntregaA(func(ctx context.Context) string { return textos.EntregaBSinCorrecto.T(ctx, env.Name) })
 	}
 	prev, err := s.q.PreviousGoodDeployment(ctx, store.PreviousGoodDeploymentParams{ProjectID: p.ID, EnvironmentID: env.ID, Below: cur.Tx})
 	if errors.Is(err, pgx.ErrNoRows) {
-		return Deployment{}, conflict("No hay un @N anterior a @%d que haya estado en %s.", cur.Tx, env.Name)
+		return Deployment{}, conflictEntregaA(func(ctx context.Context) string { return textos.EntregaBSinAnterior.T(ctx, cur.Tx, env.Name) })
 	} else if err != nil {
 		return Deployment{}, err
 	}
-	return s.Request(ctx, p, who, Request{Environment: env.Name, Tx: uint64(prev.Tx), Rollback: true, Note: fmt.Sprintf("Volver de @%d a @%d.", cur.Tx, prev.Tx)})
+	return s.Request(ctx, p, who, Request{Environment: env.Name, Tx: uint64(prev.Tx), Rollback: true, Note: fmt.Sprintf("Volver de @%d a @%d.", cur.Tx, prev.Tx)}) // idioma: no (se guarda con el despliegue)
 }
 
 // SetState mueve un despliegue: en_curso, correcto, fallido o cancelado. Lo que da o niega el visto bueno va por Decide.
 func (s *Service) SetState(ctx context.Context, p store.Project, who Who, id uuid.UUID, to, note, logURL string) (Deployment, error) {
 	from, ok := advance[to]
 	if !ok {
-		return Deployment{}, atField(invalid("El estado puede ser en_curso, correcto, fallido o cancelado."), badState)
+		return Deployment{}, atField(invalidB(textos.EntregaBEstadoMalo), badState)
 	}
 	note, logURL = strings.TrimSpace(note), strings.TrimSpace(logURL)
 	if utf8.RuneCountInString(note) > MaxText {
-		return Deployment{}, atField(invalid("La nota admite %d caracteres como mucho.", MaxText), badNote)
+		return Deployment{}, atField(invalidEntregaA(func(ctx context.Context) string { return textos.EntregaBNotaMax.T(ctx, MaxText) }), badNote)
 	}
-	if err := checkURL(logURL, "El enlace al registro"); err != nil {
+	if err := checkURL(logURL, textos.EntregaBEnlaceRegistro); err != nil {
 		return Deployment{}, atField(err, badLogURL)
 	}
 	d, err := s.Get(ctx, p, id)
@@ -1035,14 +1057,14 @@ func (s *Service) SetState(ctx context.Context, p store.Project, who Who, id uui
 	}
 	if to != StateCancelled {
 		if env.Removed {
-			return Deployment{}, conflict("Ese entorno ya no está.")
+			return Deployment{}, conflictB(textos.EntregaBEntornoYaNo)
 		}
 		if d.State == StateRequested {
-			return Deployment{}, conflict("Este despliegue espera visto bueno.")
+			return Deployment{}, conflictB(textos.EntregaBEsperaVisto)
 		}
 		// Un entorno que ahora pide visto bueno no deja empezar lo que se autorizó sin él. Lo ya empezado se cierra.
 		if env.NeedsApproval && d.State == StateAuthorized && d.DecidedAt.IsZero() {
-			return Deployment{}, conflict("%s pide ahora visto bueno y este pedido no lo tiene: cancélalo y vuelve a pedirlo.", env.Name)
+			return Deployment{}, conflictEntregaA(func(ctx context.Context) string { return textos.EntregaBAhoraPideVisto.T(ctx, env.Name) })
 		}
 	}
 	// Lo autorizado no empieza mientras le toque esperar.
@@ -1052,7 +1074,7 @@ func (s *Service) SetState(ctx context.Context, p store.Project, who Who, id uui
 			return Deployment{}, err
 		}
 		if h != nil {
-			return Deployment{}, &Error{Kind: KindConflict, Code: "waiting", Msg: h.Reason}
+			return Deployment{}, textos.EntregaAConFrase(&Error{Kind: KindConflict, Code: "waiting", Msg: h.Reason}, h.ReasonIn)
 		}
 	}
 	// Entre pedirlo y ejecutarlo se pudo poner algo más nuevo: se vuelve a mirar al empezar.
@@ -1068,7 +1090,8 @@ func (s *Service) SetState(ctx context.Context, p store.Project, who Who, id uui
 					return err
 				}
 				if tx := running(open, env.ID, d.ID); tx != 0 {
-					return &Error{Kind: KindConflict, Code: "waiting", Msg: busyText(env.Name, tx) + " Espera a que termine."}
+					f := textos.EntregaAFrase(func(ctx context.Context) string { return textos.EntregaBEnCursoEspera.T(ctx, env.Name, tx) })
+					return textos.EntregaAConFrase(&Error{Kind: KindConflict, Code: "waiting", Msg: f.ES()}, f)
 				}
 			}
 			if withSession(who) {
@@ -1111,7 +1134,7 @@ func (s *Service) move(ctx context.Context, p store.Project, who Who, env Enviro
 		}
 		row, err = q.AdvanceDeployment(ctx, arg)
 		if errors.Is(err, pgx.ErrNoRows) {
-			return conflict("El despliegue ya no está en un estado desde el que se pueda pasar a %s.", arg.State)
+			return conflictEntregaA(func(ctx context.Context) string { return textos.EntregaBYaNoPasa.T(ctx, arg.State) })
 		} else if err != nil {
 			return err
 		}
@@ -1125,7 +1148,7 @@ func (s *Service) move(ctx context.Context, p store.Project, who Who, env Enviro
 
 // ErrApproveOnWeb: dar o negar el visto bueno es un acto de una persona en la web. Ningún token, tampoco el personal: un
 // agente que lo use aprobaría en nombre de quien no pidió nada.
-var ErrApproveOnWeb = &Error{Kind: KindForbidden, Code: "approve_on_web", Msg: "El visto bueno se da y se niega en la web de jighub, con la sesión de una persona: con un token no, tampoco con el personal. Con un token se pide el despliegue y se mira cómo va."}
+var ErrApproveOnWeb = textos.EntregaAConTexto(&Error{Kind: KindForbidden, Code: "approve_on_web", Msg: textos.EntregaBVistoEnWeb.En(idioma.ES)}, textos.EntregaBVistoEnWeb)
 
 // MayApprove dice si who puede dar o negar el visto bueno a ese despliegue: una persona con su sesión web y permiso de
 // aprobar que no lo pidió ni responde del agente que lo pidió. En lo que jighub pide solo, y donde el entorno lo ponga, tampoco
@@ -1138,18 +1161,18 @@ func (s *Service) MayApprove(ctx context.Context, p store.Project, who Who, d De
 		return errArchived
 	}
 	if !who.Actor.IsHuman() {
-		return forbidden("El visto bueno lo da una persona, no un agente.")
+		return forbiddenB(textos.EntregaBVistoPersona)
 	}
 	if !s.CanView(ctx, who.Actor, p) || !s.authz.Can(ctx, who.Actor, authz.ProjectApprove, authz.ProjectRes(p)) {
-		return forbidden("No tienes permiso para aprobar en este proyecto.")
+		return forbiddenB(textos.EntregaBNoPuedesAprobar)
 	}
-	own := &Error{Kind: KindForbidden, Code: "own_change", Msg: "No puedes dar el visto bueno a lo que pediste tú o un agente del que respondes."}
+	own := textos.EntregaAConTexto(&Error{Kind: KindForbidden, Code: "own_change", Msg: textos.EntregaBVistoPropio.En(idioma.ES)}, textos.EntregaBVistoPropio)
 	if slices.Contains(d.responsible, who.Actor.ID) || (d.RequestedByID != nil && *d.RequestedByID == who.Actor.ID) {
 		return own
 	}
 	// Solo mientras espera vistos buenos: ya decidido, el no es que no está pendiente.
 	if d.State == StateRequested && slices.Contains(d.approvedBy, who.Actor.ID) {
-		return &Error{Kind: KindForbidden, Code: "already_approved", Msg: "Ya diste tu visto bueno: falta el de otra persona."}
+		return textos.EntregaAConTexto(&Error{Kind: KindForbidden, Code: "already_approved", Msg: textos.EntregaBYaDisteVisto.En(idioma.ES)}, textos.EntregaBYaDisteVisto)
 	}
 	// Quién responde del agente puede haber cambiado desde que se pidió.
 	if d.Agent && d.RequestedByID != nil {
@@ -1172,7 +1195,8 @@ func (s *Service) MayApprove(ctx context.Context, p store.Project, who Who, d De
 			return err
 		}
 		if !ok {
-			return &Error{Kind: KindForbidden, Code: "not_an_approver", Msg: "En " + env.Name + " dan el visto bueno solo las personas y equipos elegidos."}
+			f := textos.EntregaAFrase(func(ctx context.Context) string { return textos.EntregaBSoloAprueban.T(ctx, env.Name) })
+			return textos.EntregaAConFrase(&Error{Kind: KindForbidden, Code: "not_an_approver", Msg: f.ES()}, f)
 		}
 	}
 	// Si nadie lo pidió, la parte la tienen quienes escribieron lo que entra; si lo pidió una persona, solo donde el entorno lo pone.
@@ -1182,7 +1206,7 @@ func (s *Service) MayApprove(ctx context.Context, p store.Project, who Who, d De
 			return err // ante la duda, no se decide
 		}
 		if wrote {
-			return &Error{Kind: KindForbidden, Code: "own_change", Msg: "No puedes dar el visto bueno: en lo que entra hay cambios tuyos o de un agente del que respondes."}
+			return textos.EntregaAConTexto(&Error{Kind: KindForbidden, Code: "own_change", Msg: textos.EntregaBCambiosTuyos.En(idioma.ES)}, textos.EntregaBCambiosTuyos)
 		}
 	}
 	return nil
@@ -1193,7 +1217,7 @@ func (s *Service) MayApprove(ctx context.Context, p store.Project, who Who, d De
 func (s *Service) Decide(ctx context.Context, p store.Project, who Who, id uuid.UUID, approve bool, note string, seen uint64) (Deployment, error) {
 	note = strings.TrimSpace(note)
 	if utf8.RuneCountInString(note) > MaxText {
-		return Deployment{}, atField(invalid("La nota admite %d caracteres como mucho.", MaxText), badNote)
+		return Deployment{}, atField(invalidEntregaA(func(ctx context.Context) string { return textos.EntregaBNotaMax.T(ctx, MaxText) }), badNote)
 	}
 	d, err := s.Get(ctx, p, id)
 	if err != nil {
@@ -1238,20 +1262,20 @@ func (s *Service) Decide(ctx context.Context, p store.Project, who Who, id uuid.
 		}
 		row, err = q.AddDeploymentApproval(ctx, store.AddDeploymentApprovalParams{UserID: who.Actor.ID, ProjectID: p.ID, ID: id})
 		if errors.Is(err, pgx.ErrNoRows) {
-			return conflict("El pedido ya no espera tu visto bueno.")
+			return conflictB(textos.EntregaBPedidoYaNoTuyo)
 		} else if err != nil {
 			return err
 		}
 		said := note
 		if required > 1 {
-			said = strings.TrimSpace(fmt.Sprintf("Visto bueno %d de %d. %s", len(row.ApprovedByIds), required, note))
+			said = strings.TrimSpace(fmt.Sprintf("Visto bueno %d de %d. %s", len(row.ApprovedByIds), required, note)) // idioma: no (se guarda con el despliegue)
 		}
 		if len(row.ApprovedByIds) >= required {
 			decider := who.Actor.ID
 			row, err = q.AdvanceDeployment(ctx, store.AdvanceDeploymentParams{State: StateAuthorized, DecidedByID: &decider, DecidedBy: who.Actor.Handle,
 				ReplacesTx: replaces, ProjectID: p.ID, ID: id, FromStates: []string{StateRequested}})
 			if errors.Is(err, pgx.ErrNoRows) {
-				return conflict("El pedido ya no espera visto bueno.")
+				return conflictB(textos.EntregaBPedidoYaNo)
 			} else if err != nil {
 				return err
 			}

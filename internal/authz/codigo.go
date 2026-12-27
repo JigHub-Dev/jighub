@@ -10,7 +10,9 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"jighub/internal/idioma"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // JIGHUB_PROJECT_CREATION decide quién puede hacer llegar código, corridas y cualquier otra acción a jigd. Con `all` (por
@@ -18,7 +20,7 @@ import (
 // hace falta mientras jigd ejecute comandos de un `jig.toml` ajeno.
 
 // CodeClosed es lo que se le dice a quien todavía no puede.
-const CodeClosed = "crear proyectos y escribir en ellos se abrirá pronto"
+var CodeClosed = textos.OrgBCodigoCerrado.En(idioma.ES)
 
 // codeActions son las acciones de Can que acaban en jigd (o entregan un permiso para escribir o ejecutar en él). `comment` no
 // está: comentar vive en jighub; su alcance `note` hacia jigd lo quita el firmado del token (internal/tokens).
@@ -92,7 +94,7 @@ func reachJigd(ctx context.Context, from Accounts, actor Actor) (bool, error) {
 		return false, nil
 	}
 	if err != nil {
-		return false, fmt.Errorf("authz: comprobar quién puede escribir en jig: %w", err)
+		return false, fmt.Errorf("authz: comprobar quién puede escribir en jig: %w", err) // idioma: no
 	}
 	return u.Kind != "agent" && u.IsInstanceAdmin && !u.DisabledAt.Valid, nil
 }

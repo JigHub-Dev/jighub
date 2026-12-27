@@ -17,6 +17,7 @@ import (
 	"jighub/internal/audit"
 	"jighub/internal/cuentas"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // SettingInactiveDays es la clave de instance_settings con los días tras los que se desactiva sola una cuenta; sin ella, o 0,
@@ -32,7 +33,9 @@ const MinInactiveDays = 30
 // CheckInactiveDays dice por qué esos días no valen.
 func CheckInactiveDays(days int) error {
 	if days < MinInactiveDays || days > cuentas.MaxDias {
-		return invalid("Los días sin actividad van de %d a %d.", MinInactiveDays, cuentas.MaxDias)
+		return errVisto(KindInvalid, func(ctx context.Context) string {
+			return textos.OrgDInactiveRange.T(ctx, MinInactiveDays, cuentas.MaxDias)
+		})
 	}
 	return nil
 }

@@ -10,7 +10,9 @@ import (
 	"net/url"
 	"strings"
 
+	"jighub/internal/idioma"
 	"jighub/internal/sites"
+	"jighub/internal/textos"
 )
 
 // sondas son las rutas que se piden por una dirección interna: las de salud (por IP o por el nombre del servicio), las
@@ -69,6 +71,7 @@ func Guardia(publica, sitios string, siguiente http.Handler) http.Handler {
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("Cache-Control", "no-store")
 		w.WriteHeader(http.StatusMisdirectedRequest)
-		_, _ = io.WriteString(w, "421: este servidor atiende en "+publica+"\n")
+		ctx := idioma.ConPeticion(r.Context(), idioma.DelNavegador("", r.Header.Get("Accept-Language")))
+		_, _ = io.WriteString(w, textos.ProyectoBaseAAnfitrion.T(ctx, publica)+"\n")
 	})
 }

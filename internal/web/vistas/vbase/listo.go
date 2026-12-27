@@ -1,8 +1,10 @@
 package vbase
 
 import (
+	"context"
+
 	"jighub/internal/listo"
-	"strconv"
+	"jighub/internal/textos"
 )
 
 // SwarmReadyVM es el dato de la pantalla.
@@ -16,7 +18,7 @@ type SwarmReadyVM struct {
 // readyHours son los plazos que ofrece la pantalla.
 var readyHours = []int{8, listo.DefaultHours, 14, 24}
 
-func readyHoursLabel(n int) string { return strconv.Itoa(n) + " horas" }
+func readyHoursLabel(ctx context.Context, n int) string { return textos.OrgDReadyHours.T(ctx, n) }
 
 // readyOf separa lo de un peso, en su orden.
 func readyOf(r listo.Report, level listo.Level) []listo.Item {

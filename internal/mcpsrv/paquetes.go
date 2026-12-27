@@ -19,7 +19,7 @@ type packagesRef struct {
 
 type packageRef struct {
 	Project string `json:"project" jsonschema:"org/proyecto"`
-	Format  string `json:"format" jsonschema:"npm o generic"`
+	Format  string `json:"format" jsonschema:"npm, cargo, pypi, oci o generic"`
 	Name    string `json:"name" jsonschema:"nombre del paquete, sin la organización"`
 	Offset  int    `json:"offset,omitempty" jsonschema:"desde qué versión seguir, si la respuesta anterior dijo que hay más"`
 	textInput
@@ -87,6 +87,13 @@ func (s *session) packageSetup(ctx context.Context, base string, in packagesRef)
 		CICommand       string `json:"ci_command"`
 		CINote          string `json:"ci_note"`
 		Limits          string `json:"limits"`
+		Formats         []struct {
+			Format     string `json:"format"`
+			ConfigName string `json:"config_name"`
+			Config     string `json:"config"`
+			Publish    string `json:"publish"`
+			Install    string `json:"install"`
+		} `json:"formats"`
 	}
 	if err := s.get(ctx, base+"/packages/setup", &x); err != nil {
 		return "", err
@@ -106,6 +113,12 @@ func (s *session) packageSetup(ctx context.Context, base string, in packagesRef)
 	block("npm, publicar e instalar", x.NPMPublish+"\n"+x.NPMInstall)
 	block("Archivo suelto, publicar (NOMBRE, VERSION y ARCHIVO son los tuyos)", x.GenericPublish)
 	block("Archivo suelto, bajar", x.GenericDownload)
+	for _, f := range x.Formats {
+		if f.Config != "" {
+			block(f.Format+", en "+f.ConfigName, f.Config)
+		}
+		block(f.Format+", publicar e instalar", f.Publish+"\n"+f.Install)
+	}
 	block("Desde CI, sin guardar ningún token", x.CICommand)
 	t.line("%s", x.CINote)
 	t.line("Topes: %s", x.Limits)
@@ -122,7 +135,7 @@ func (s *session) getPackage(ctx context.Context, in packageRef) (string, error)
 		name = short
 	}
 	if name == "" || in.Format == "" || strings.Contains(name+in.Format, "..") {
-		return "", errors.New("di el formato (npm o generic) y el nombre del paquete")
+		return "", errors.New("di el formato (npm, cargo, pypi, oci o generic) y el nombre del paquete")
 	}
 	var p struct {
 		pkgSummary
@@ -137,8 +150,10 @@ func (s *session) getPackage(ctx context.Context, in packageRef) (string, error)
 			DownloadURL string   `json:"download_url"`
 		} `json:"versions"`
 		Install *struct {
-			NPMRC   string `json:"npmrc"`
-			Command string `json:"command"`
+			NPMRC      string `json:"npmrc"`
+			ConfigName string `json:"config_name"`
+			Config     string `json:"config"`
+			Command    string `json:"command"`
 		} `json:"install"`
 	}
 	if err := s.get(ctx, base+"/packages/"+url.PathEscape(in.Format)+"/"+url.PathEscape(name), &p); err != nil {
@@ -167,6 +182,10 @@ func (s *session) getPackage(ctx context.Context, in packageRef) (string, error)
 		if i.NPMRC != "" {
 			t.line("En .npmrc:")
 			t.indented(i.NPMRC, 500)
+		}
+		if i.Config != "" {
+			t.line("En %s:", i.ConfigName)
+			t.indented(i.Config, 500)
 		}
 		t.line("Para instalar (otra versión: cambia el número):")
 		t.indented(i.Command, 1500)

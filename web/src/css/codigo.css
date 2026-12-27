@@ -171,6 +171,7 @@
 .cuerpo-aviso p + p { margin-top: var(--e1) }
 .imagen-marco { display: grid; place-items: center; padding: var(--e6); background: repeating-conic-gradient(var(--sup-panel-2) 0 25%, var(--sup-panel) 0 50%) 0 0 / 20px 20px }
 .imagen-marco img { max-width: 100%; max-height: 70vh; height: auto; object-fit: contain }
+.registro-cambio { max-height: 24rem; margin: var(--e2) 0 0; padding: var(--e3); overflow: auto; border: 1px solid var(--borde); border-radius: var(--r-control); background: var(--sup-panel-2); font: 400 var(--t-codigo)/1.5 var(--f-codigo) }
 .registro .reg-l:target { background: var(--aviso-fondo) }
 .registro .reg-n { display: inline-block; width: 5ch; margin-right: 2ch; text-align: right; color: var(--texto-3); text-decoration: none; user-select: none }
 .registro .reg-n::before { content: attr(data-n) }
@@ -209,6 +210,15 @@
 .f { display: flex; height: 24px }
 .codigo .f { tab-size: inherit }
 .f > .l { flex: 1 0 auto; padding: 0 var(--e4); white-space: pre; min-width: 0 }
+/* Línea de un archivo largo aún sin pintar: un solo elemento, con el número puesto desde data-n. */
+.f.llana { white-space: pre; padding-right: var(--e4) }
+.f.llana > .pliegue { display: none }
+.f.llana::before {
+  content: attr(data-n); position: sticky; left: 0; z-index: 2; flex: none; box-sizing: border-box; width: 56px; margin-right: var(--e4); padding: 0 var(--e3) 0 var(--e2);
+  text-align: right; user-select: none; background: var(--sup-panel-2); border-right: 1px solid var(--borde); color: var(--texto-3); font-variant-numeric: tabular-nums;
+}
+.vista-codigo[data-autoria='lista'] .f.llana::before { left: var(--ancho-autoria); margin-left: var(--ancho-autoria) }
+html[data-autoria-vista='oculta'] .vista-codigo[data-autoria='lista'] .f.llana::before { left: 0; margin-left: 0 }
 /* Marcas de análisis en el número: subrayado si hay resultados; fondo y trazo para la cobertura (no solo el color). */
 .f.an-cubierta > .n { background: var(--ok-fondo); color: var(--ok-texto) }
 .f.an-sin-cubrir > .n { background: var(--peligro-fondo); color: var(--peligro-texto); box-shadow: inset -3px 0 0 var(--peligro-texto) }
@@ -233,6 +243,7 @@
 .f.f-oculta[hidden='until-found'] { display: flex; height: 0; overflow: hidden }
 .trozo.trozo-plegado { content-visibility: visible }
 .codigo[data-plegable]:not([data-plegable='0']) .f > .l { padding-left: 24px }
+.codigo[data-plegable]:not([data-plegable='0']) .f.llana::before { margin-right: 24px }
 .f > .pliegue { position: sticky; left: 56px; z-index: 2; flex: none; width: 24px; height: 24px; margin-right: -24px; padding: 0; border: 0; background: var(--sup-panel); color: var(--texto-2); cursor: pointer }
 .vista-codigo[data-autoria='lista'] .f > .pliegue { left: calc(56px + var(--ancho-autoria)) }
 .f:target > .pliegue, .f.sel > .pliegue { background: var(--accion-suave) }
@@ -278,6 +289,7 @@ html[data-autoria-vista='oculta'] .vista-codigo[data-autoria='lista'] .f > .plie
   .autoria-pista { display: flex }
   .bl { display: none }
   .vista-codigo[data-autoria='lista'] .f > .n { left: 0 }
+  .vista-codigo[data-autoria='lista'] .f.llana::before { left: 0; margin-left: 0 }
   .vista-codigo[data-autoria='lista'] .f > .pliegue { left: 56px }
   [data-autoria-conmutar] { display: none }
 }
@@ -287,6 +299,7 @@ html[data-autoria-vista='oculta'] .vista-codigo[data-autoria='lista'] .f > .plie
   .autoria-pista { display: flex }
   .bl { display: none }
   .vista-codigo[data-autoria='lista'] .f > .n { left: 0 }
+  .vista-codigo[data-autoria='lista'] .f.llana::before { left: 0; margin-left: 0 }
   .vista-codigo[data-autoria='lista'] .f > .pliegue { left: 56px }
   [data-autoria-conmutar] { display: none }
 }

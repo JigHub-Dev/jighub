@@ -3,12 +3,14 @@
 package onboarding
 
 import (
+	"context"
 	"fmt"
 	"strings"
 
 	"jighub/internal/accounts"
 	"jighub/internal/nombres"
 	"jighub/internal/scope"
+	"jighub/internal/textos"
 )
 
 // MaxNameLen es el largo máximo del nombre corto de un proyecto (lo fija la base de jighub; jig admite hasta 128).
@@ -31,17 +33,17 @@ func ValidateName(raw string) (string, error) {
 	name := strings.TrimSpace(raw)
 	switch {
 	case name == "":
-		return "", invalid("Falta el nombre del proyecto.")
+		return "", invalidB(textos.EntregaCFaltaElNombre)
 	case strings.Contains(name, ":"):
-		return "", invalid("El nombre no puede llevar «:»: jig lo usa para separar el proyecto en los permisos.")
+		return "", invalidB(textos.EntregaCNombreConDosPuntos)
 	case strings.HasPrefix(name, "."):
-		return "", invalid("El nombre no puede empezar por punto.")
+		return "", invalidB(textos.EntregaCNombreConPunto)
 	case len(name) > MaxNameLen:
-		return "", invalid("El nombre admite hasta %d caracteres.", MaxNameLen)
+		return "", invalidEntregaB(func(ctx context.Context) string { return textos.EntregaCNombreLargo.T(ctx, MaxNameLen) })
 	case !scope.ValidProject(name) || !nombres.ValidProject(name):
-		return "", invalid("El nombre usa letras sin acentos, números, punto, guion y guion bajo, y empieza por letra o número.")
+		return "", invalidB(textos.EntregaCNombreCaracteres)
 	case nombres.ReservedProject(name):
-		return "", invalid("«%s» está reservado: jighub ya usa esa dirección. Elige otro.", name)
+		return "", invalidEntregaB(func(ctx context.Context) string { return textos.EntregaCNombreReservado.T(ctx, name) })
 	}
 	return name, nil
 }

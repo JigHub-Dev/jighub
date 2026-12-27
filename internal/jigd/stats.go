@@ -108,6 +108,17 @@ func (c Cut) OnlyIn(project string) bool {
 	return len(c.Projects) == 1 && c.Projects[project] == c.Count
 }
 
+// Nameless dice si a nadie con nombre le ha pasado: son las lecturas sin agente, como las de jighub al buscar un archivo que
+// el proyecto puede no tener (CODEOWNERS, .editorconfig), y no dejan a ningún agente atascado.
+func (c Cut) Nameless() bool {
+	for _, a := range c.Agents {
+		if a.Agent != "?" && a.Agent != "" {
+			return false
+		}
+	}
+	return len(c.Agents) > 0
+}
+
 // CutsRefused dice si jig se negó a entregar o cambiar los tropiezos con ese permiso (desde `@194` los pide con alcance global).
 func CutsRefused(err error) bool {
 	var je *Error

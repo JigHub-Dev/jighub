@@ -37,22 +37,23 @@ type Kind string
 
 // Lo que se puede eliminar para siempre, y lo que identifica a cada cosa detrás del proyecto.
 const (
-	Comment       Kind = "comentario"       // comentario
-	Version       Kind = "version"          // comentario, desde, hasta[, bytes de la copia]: un texto que tuvo
-	IssueTitle    Kind = "titulo-issue"     // número, desde, hasta: un título que tuvo
-	ProposalTitle Kind = "titulo-propuesta" // número, desde, hasta
-	Review        Kind = "revision"         // revisión, campo (body o resolution)
-	Summary       Kind = "resumen"          // @tx, fecha de la entrada de la línea de tiempo
-	Content       Kind = "contenido"        // versión de una propuesta: sus archivos
-	Entered       Kind = "entrada"          // versión que entró: la copia de su contenido
-	// Fragmentos sueltos: son de una persona y van sin proyecto (uuid.Nil).
-	Snippet        Kind = "fragmento"            // fragmento: entero
-	SnippetVersion Kind = "version-fragmento"    // fragmento, número de versión
-	SnippetComment Kind = "comentario-fragmento" // comentario
-	Image          Kind = "imagen"               // imagen de un issue (la quitó quien modera o se fue con la baja) o de la wiki
-	Run            Kind = "ejecucion"            // ejecución de una tarea, con su registro y sus archivos
-	Report         Kind = "reporte-seguridad"    // reporte de seguridad, con su conversación
-	Question       Kind = "pregunta"             // pregunta de un agente, con su respuesta y sus avisos
+	Comment       Kind = "comentario"        // comentario
+	Version       Kind = "version"           // comentario, desde, hasta[, bytes de la copia]: un texto que tuvo
+	IssueTitle    Kind = "titulo-issue"      // número, desde, hasta: un título que tuvo
+	ProposalTitle Kind = "titulo-propuesta"  // número, desde, hasta
+	Review        Kind = "revision"          // revisión, campo (body o resolution)
+	Summary       Kind = "resumen"           // @tx, fecha de la entrada de la línea de tiempo
+	Content       Kind = "contenido"         // versión de una propuesta: sus archivos
+	Entered       Kind = "entrada"           // versión que entró: la copia de su contenido
+	Image         Kind = "imagen"            // imagen de un issue (la quitó quien modera o se fue con la baja) o de la wiki
+	Run           Kind = "ejecucion"         // ejecución de una tarea, con su registro y sus archivos
+	Report        Kind = "reporte-seguridad" // reporte de seguridad, con su conversación
+	Question      Kind = "pregunta"          // pregunta de un agente, con su respuesta y sus avisos
+	// Retirados: son de cuando había fragmentos sueltos (sin proyecto, uuid.Nil). Ya no queda nada que eliminar, pero la lista
+	// y la base siguen teniendo esas líneas y se tienen que entender.
+	RetiredSnippet        Kind = "fragmento"            // fragmento
+	RetiredSnippetVersion Kind = "version-fragmento"    // fragmento, número de versión
+	RetiredSnippetComment Kind = "comentario-fragmento" // comentario
 	// Proyectos borrados del todo: Project es el de jighub. Nunca el nombre ni quién lo borró.
 	ProjectGone Kind = "proyecto"         // [identificador del de jig, si se sabía]
 	ProjectKept Kind = "proyecto-salvado" // hasta qué borrado se deshace (aaaammddhhmmss), usuario de quien restauraba
@@ -84,11 +85,6 @@ func now() time.Time { return time.Now().UTC().Truncate(time.Second) }
 // NewRow es eliminar lo que dice kind (Comment, Content, Entered, Image, Run, Report o Question) de la fila id.
 func NewRow(kind Kind, project, id uuid.UUID) Entry {
 	return Entry{At: now(), Kind: kind, Project: project, ID: id}
-}
-
-// NewSnippetVersion es eliminar la versión rev de un fragmento.
-func NewSnippetVersion(snippet uuid.UUID, rev int) Entry {
-	return Entry{At: now(), Kind: SnippetVersion, ID: snippet, Number: int64(rev)}
 }
 
 // NewVersion es eliminar el texto que el comentario tuvo entre from y to.
@@ -131,9 +127,9 @@ func NewProjectGone(project uuid.UUID, id string) Entry {
 func (e Entry) Line() string {
 	id := e.Project.String()
 	switch e.Kind {
-	case Comment, Content, Entered, Snippet, SnippetComment, Image, Run, Report, Question, Account:
+	case Comment, Content, Entered, RetiredSnippet, RetiredSnippetComment, Image, Run, Report, Question, Account:
 		id += ":" + e.ID.String()
-	case SnippetVersion:
+	case RetiredSnippetVersion:
 		id += ":" + e.ID.String() + ":" + strconv.FormatInt(e.Number, 10)
 	case Version:
 		id += ":" + e.ID.String() + ":" + micro(e.From) + ":" + micro(e.To)
@@ -200,15 +196,15 @@ func entryOf(at, kind, id string) (Entry, error) {
 	f := fields{parts: strings.Split(id, ":")}
 	e := Entry{At: t, Kind: Kind(kind), Project: f.uuid()}
 	switch e.Kind {
-	case Comment, Content, Entered, Snippet, SnippetComment, Image, Run, Report, Question, Account:
+	case Comment, Content, Entered, RetiredSnippet, RetiredSnippetComment, Image, Run, Report, Question, Account:
 		e.ID = f.uuid()
-	case SnippetVersion:
+	case RetiredSnippetVersion:
 		e.ID, e.Number = f.uuid(), f.num()
 	case Version:
 		e.ID, e.From, e.To = f.uuid(), f.time(), f.time()
 		if len(f.parts) > 0 {
 			if e.Copy = f.num(); e.Copy <= 0 {
-				f.err = errors.Join(f.err, errors.New("tamaño de la copia no válido"))
+				f.err = errors.Join(f.err, errors.New("tamaño de la copia no válido")) // idioma: no, para quien opera el servidor
 			}
 		}
 	case IssueTitle, ProposalTitle:
@@ -216,7 +212,7 @@ func entryOf(at, kind, id string) (Entry, error) {
 	case Review:
 		e.ID, e.Field = f.uuid(), f.next()
 		if e.Field != "body" && e.Field != "resolution" { // si no, fallaría al aplicarla y «purgados-rehacer» no la apartaría
-			f.err = errors.Join(f.err, fmt.Errorf("una revisión no tiene el texto «%s»", e.Field))
+			f.err = errors.Join(f.err, fmt.Errorf("una revisión no tiene el texto «%s»", e.Field)) // idioma: no, para quien opera el servidor
 		}
 	case Summary:
 		e.Number, e.From = f.num(), f.time()
@@ -227,7 +223,7 @@ func entryOf(at, kind, id string) (Entry, error) {
 	case ProjectKept:
 		e.From, e.By = f.stamp(), f.next()
 	default:
-		return e, fmt.Errorf("tipo «%s» desconocido (¿la escribió una versión más nueva de jighub?)", kind)
+		return e, fmt.Errorf("tipo «%s» desconocido (¿la escribió una versión más nueva de jighub?)", kind) // idioma: no, para quien opera el servidor
 	}
 	if f.err == nil && len(f.parts) != 0 {
 		f.err = errors.New("sobran datos")
@@ -274,13 +270,13 @@ func Parse(text string) (entries []Entry, halves int, err error) {
 			case half(s):
 				halves++
 			default:
-				fail(fmt.Errorf("línea %d: no se entiende", n+1))
+				fail(fmt.Errorf("línea %d: no se entiende", n+1)) // idioma: no, para quien opera el servidor
 			}
 		}
 		for _, m := range record.FindAllStringSubmatchIndex(line, -1) {
 			gap(m[0])
 			if e, bad := entryOf(line[m[2]:m[3]], line[m[4]:m[5]], line[m[6]:m[7]]); bad != nil {
-				fail(fmt.Errorf("línea %d: %w", n+1, bad))
+				fail(fmt.Errorf("línea %d: %w", n+1, bad)) // idioma: no, para quien opera el servidor
 			} else {
 				entries = append(entries, e)
 			}
@@ -369,13 +365,13 @@ func (l *List) Record(ctx context.Context, q store.Querier, entries ...Entry) er
 		}
 	}
 	if err := l.add(lines); err != nil {
-		return fmt.Errorf("lista de lo eliminado %s: %w", l.path, err)
+		return fmt.Errorf("lista de lo eliminado %s: %w", l.path, err) // idioma: no, para quien opera el servidor
 	}
 	return nil
 }
 
 // ErrLost: la base dice que se eliminaron cosas que la lista no tiene.
-var ErrLost = errors.New("la lista de lo eliminado está perdida o incompleta")
+var ErrLost = errors.New("la lista de lo eliminado está perdida o incompleta") // idioma: no, para quien opera el servidor
 
 // Pending es lo que la lista tiene y esta base no: hay que volver a eliminarlo antes de abrir. Con la lista perdida, cortada o
 // ilegible devuelve un error.
@@ -404,7 +400,7 @@ func (l *List) Pending(ctx context.Context, q store.Querier) (pending []Entry, h
 		}
 	}
 	if missing > 0 {
-		return nil, halves, fmt.Errorf("%w: faltan en %s %d líneas que esta base tiene. Repón el archivo (el respaldo guarda una copia) o rehazlo desde la base con «jighub admin purgados-rehacer»", ErrLost, l.path, missing)
+		return nil, halves, fmt.Errorf("%w: faltan en %s %d líneas que esta base tiene. Repón el archivo (el respaldo guarda una copia) o rehazlo desde la base con «jighub admin purgados-rehacer»", ErrLost, l.path, missing) // idioma: no, para quien opera el servidor
 	}
 	for _, e := range entries {
 		if line := e.Line(); !applied[line] {
@@ -421,7 +417,7 @@ func (l *List) Pending(ctx context.Context, q store.Querier) (pending []Entry, h
 // dijeran esas líneas y la base no tenga hay que mirarlo a mano.
 func (l *List) Rebuild(ctx context.Context, q store.Querier) (added int, aside string, err error) {
 	if l == nil {
-		return 0, "", errors.New("no hay carpeta de datos (JIGHUB_DATA_DIR)")
+		return 0, "", errors.New("no hay carpeta de datos (JIGHUB_DATA_DIR)") // idioma: no, para quien opera el servidor
 	}
 	done, err := q.ListPurgedLines(ctx)
 	if err != nil {

@@ -57,6 +57,7 @@ func (p *peticion) tokenRotar() error {
 		return fallo(salidaServidor, "El servidor no dio un token nuevo. Comprueba con «"+terminalid.Nombre+" quien» si el de antes sigue valiendo.")
 	}
 	s.Token = r.Token
+	p.leida = nil
 	if err := alm.guardar(s); err != nil {
 		// Es la única copia: si no se enseña, se pierde.
 		if p.json() { // en JSON también: es la única copia

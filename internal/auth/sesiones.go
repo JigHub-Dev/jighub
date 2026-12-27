@@ -12,15 +12,17 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"jighub/internal/audit"
+	"jighub/internal/idioma"
 	"jighub/internal/rls"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // Sesiones activas y aviso de acceso nuevo (docs/CUENTAS-Y-PERMISOS.md, «Sesiones y accesos nuevos»).
 
 // ErrSessionNotFound se devuelve al revocar una sesión que no existe o que es de otra persona. Las dos cosas se confunden a
 // propósito: no se revela que el identificador existe.
-var ErrSessionNotFound = errors.New("esa sesión no existe o ya se cerró")
+var ErrSessionNotFound = idioma.NuevoError(textos.CuentasEntrarSesionNoExiste)
 
 // Client es lo que se sabe de quien abre una sesión: su user agent y su IP. Lo da el servidor web desde la petición.
 type Client struct {
@@ -79,7 +81,7 @@ func (s *Service) openSession(ctx context.Context, user uuid.UUID, c Client, sso
 	// porque el segundo paso (/entrar/verificar) no va fijado a ninguna organización; sin poder leerla no hay sesión.
 	var only *uuid.UUID
 	if sso != uuid.Nil {
-		conn, err := s.q.GetSSOConnection(rls.Maintenance(ctx, "sesión SSO: de qué organización es la conexión"), sso)
+		conn, err := s.q.GetSSOConnection(rls.Maintenance(ctx, "sesión SSO: de qué organización es la conexión"), sso) // idioma: no
 		if err != nil {
 			return "", err
 		}

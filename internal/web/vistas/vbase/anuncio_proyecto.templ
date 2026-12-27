@@ -1,29 +1,30 @@
 package vbase
 
 import (
-	fechas "jighub/internal/fecha"
+	"jighub/internal/idioma"
+	"jighub/internal/textos"
 	"jighub/internal/web/ui"
 )
 
 // projectNoticeSection va en Ajustes → Presentación del proyecto (anuncio_proyecto.go).
 templ ProjectNoticeSection(vm PresentationVM) {
 	<section class="seccion" aria-labelledby="avp-t">
-		<h2 id="avp-t">Anuncio</h2>
-		<p class="mut">Un texto corto arriba de las páginas del proyecto, hasta la fecha que digas. Lo ve quien puede ver el proyecto, y cada uno puede cerrarlo.</p>
+		<h2 id="avp-t">{ textos.ComunidadPortalAnuncioTitulo.T(ctx) }</h2>
+		<p class="mut">{ textos.ComunidadPortalAnuncioIntro.T(ctx) }</p>
 		if vm.Notice.Text != "" {
 			<dl class="datos">
-				<div><dt>El de ahora</dt><dd>{ vm.Notice.Text }</dd></div>
-				<div><dt>Hasta</dt><dd>{ fechas.DiaHora(vm.Notice.Until.UTC()) } UTC</dd></div>
+				<div><dt>{ textos.ComunidadPortalAnuncioActual.T(ctx) }</dt><dd>{ vm.Notice.Text }</dd></div>
+				<div><dt>{ textos.ComunidadPortalHasta.T(ctx) }</dt><dd>{ idioma.DiaHora(ctx, vm.Notice.Until.UTC()) } UTC</dd></div>
 			</dl>
 			<form class="form-acciones" method="post" action={ templ.SafeURL(vm.Ref.Base() + "/ajustes/presentacion/aviso/quitar") }>
-				@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Quitar el anuncio", Type: "submit"})
+				@ui.Button(ui.ButtonProps{Variant: "secundario", Label: textos.ComunidadPortalAnuncioQuitar.T(ctx), Type: "submit"})
 			</form>
 		}
 		<form class="form form-ancho" method="post" action={ templ.SafeURL(vm.Ref.Base() + "/ajustes/presentacion/aviso") }>
-			@ui.TextArea(ui.FieldProps{ID: "anuncio-texto", Name: "texto", Label: "Anuncio", Rows: 2, Required: true, Hint: "Texto sin formato, en una línea, de 300 caracteres como mucho. Sustituye al que haya."})
-			@ui.TextInput(ui.FieldProps{ID: "anuncio-dias", Name: "dias", Label: "Días que se enseña", Type: "number", Optional: true, Hint: "De 1 a 30. Vacío: 7."})
+			@ui.TextArea(ui.FieldProps{ID: "anuncio-texto", Name: "texto", Label: textos.ComunidadPortalAnuncioTitulo.T(ctx), Rows: 2, Required: true, Hint: textos.ComunidadPortalAnuncioAyuda.T(ctx)})
+			@ui.TextInput(ui.FieldProps{ID: "anuncio-dias", Name: "dias", Label: textos.ComunidadPortalAnuncioDias.T(ctx), Type: "number", Optional: true, Hint: textos.ComunidadPortalAnuncioDiasAyuda.T(ctx)})
 			<div class="form-acciones">
-				@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Publicar el anuncio", Type: "submit"})
+				@ui.Button(ui.ButtonProps{Variant: "secundario", Label: textos.ComunidadPortalAnuncioPublicar.T(ctx), Type: "submit"})
 			</div>
 		</form>
 	</section>

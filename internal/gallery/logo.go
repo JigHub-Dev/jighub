@@ -7,7 +7,9 @@ import (
 	"image"
 	"image/png"
 
+	"jighub/internal/idioma"
 	"jighub/internal/imaging"
+	"jighub/internal/textos"
 )
 
 const (
@@ -20,10 +22,10 @@ const (
 )
 
 // Fallos de PrepareLogo, además de los de imaging.
-const (
-	ErrLogoTooBig = UploadError("El logo pesa más de 64 KB: usa una imagen más pequeña.")
-	ErrLogoFormat = UploadError("Usa JPG, PNG, WebP o GIF para el logo.")
-	ErrLogoPixels = UploadError("El logo es demasiado grande (más de 4 megapíxeles o de 4096 píxeles de lado). Redúcelo y vuelve a subirlo.")
+var (
+	ErrLogoTooBig = UploadError(textos.ProyectoBaseAImgLogoPesa.En(idioma.ES))
+	ErrLogoFormat = UploadError(textos.ProyectoBaseAImgLogoFormato.En(idioma.ES))
+	ErrLogoPixels = UploadError(textos.ProyectoBaseAImgLogoPixeles.En(idioma.ES))
 )
 
 // PrepareLogo comprueba por su contenido el logo subido y lo recodifica a un PNG de 256 píxeles de lado como mucho: se sirve

@@ -10,6 +10,7 @@ import (
 
 	"jighub/internal/db"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // Niveles internos de reputación (decisión 8 de COMUNIDAD §11: internos, mueven cupos y prioridades; en público solo hechos).
@@ -20,14 +21,17 @@ const (
 )
 
 // LevelLabel es el nombre que ve quien modera.
-func LevelLabel(l string) string {
+func LevelLabel(l string) string { return LevelLabelIn(enEspanol, l) }
+
+// LevelLabelIn es LevelLabel en el idioma de ctx.
+func LevelLabelIn(ctx context.Context, l string) string {
 	switch l {
 	case LevelTrusted:
-		return "De confianza"
+		return textos.ComunidadDominioNivelConfianza.T(ctx)
 	case LevelKnown:
-		return "Conocido"
+		return textos.ComunidadDominioNivelConocido.T(ctx)
 	}
-	return "Nuevo"
+	return textos.ComunidadDominioNivelNuevo.T(ctx)
 }
 
 // Reglas de la puntuación. Se sube con lands que siguen en el tronco y propuestas unidas; se baja con reversiones atribuidas,

@@ -1,9 +1,13 @@
 package vbase
 
+import (
+	"jighub/internal/textos"
+)
+
 // Las dos frases que dicen qué implica cada una, las mismas al crear y al cambiar.
-const (
-	OrgPrivateHint = "Solo la ven sus miembros. No puede tener nada público (proyectos, tableros, patrocinio ni colecciones) y sus agentes solo actúan dentro de ella."
-	OrgPublicHint  = "Cualquiera ve su página, también sin cuenta. Puede tener proyectos y tableros públicos y patrocinio, y sus agentes pueden participar fuera."
+var (
+	OrgPrivateHint = textos.OrgEPistaPrivada
+	OrgPublicHint  = textos.OrgEPistaPublica
 )
 
 // OrgVisibilityVM es el control de la página de presentación.

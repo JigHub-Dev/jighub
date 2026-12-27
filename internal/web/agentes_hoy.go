@@ -67,7 +67,7 @@ func (s *Server) agentsDay(r *http.Request, u store.User, rows []vbase.AgentRow)
 			d.LastProject = s.projectFullName(ctx, p, orgs)
 		}
 		if st, err := s.agentLimits.State(ctx, id, row.User.Handle, s.agentLimits.Clock()); err == nil && st.Stopped() {
-			d.Stops = append(d.Stops, st.Motivo())
+			d.Stops = append(d.Stops, st.MotivoPara(ctx))
 		}
 		if closed, err := horario.Check(ctx, s.q, id, now); err == nil && closed != nil {
 			d.OffHours = true

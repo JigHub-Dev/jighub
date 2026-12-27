@@ -11,6 +11,7 @@ import (
 	"jighub/internal/authz"
 	"jighub/internal/proposals"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 	"jighub/internal/web/vistas/vrevision"
 )
@@ -46,8 +47,8 @@ func (s *Server) propSplitPage(w http.ResponseWriter, r *http.Request, ref vbase
 	ctx := r.Context()
 	number := "#" + strconv.Itoa(pr.Number)
 	base := ref.Base() + "/propuestas/" + strconv.Itoa(pr.Number)
-	pg, err := s.projectPage(ctx, ref, u, "propuestas", "Repartir "+number, vbase.Crumb{Label: "Propuestas", Href: ref.Base() + "/propuestas"},
-		vbase.Crumb{Label: number, Href: base}, vbase.Crumb{Label: "Repartir"})
+	pg, err := s.projectPage(ctx, ref, u, "propuestas", textos.RevisionPropuestasRepartirNumero.T(ctx, number), vbase.Crumb{Label: textos.RevisionPropuestasPropuestas.T(ctx), Href: ref.Base() + "/propuestas"},
+		vbase.Crumb{Label: number, Href: base}, vbase.Crumb{Label: textos.RevisionPropuestasRepartir.T(ctx)})
 	if err != nil {
 		s.jigdFail(w, r, err)
 		return
@@ -98,14 +99,14 @@ func (s *Server) propSplit(w http.ResponseWriter, r *http.Request, ref vbase.Pro
 		return
 	}
 	if err := r.ParseForm(); err != nil {
-		s.fail(w, r, http.StatusBadRequest, "Formulario no admitido", "No se pudo leer el formulario.")
+		s.fail(w, r, http.StatusBadRequest, textos.RevisionPropuestasFormularioNoAdmitido.T(r.Context()), textos.RevisionPropuestasNoSePudoLeerElFormulario.T(r.Context()))
 		return
 	}
 	version, _ := strconv.Atoi(r.PostFormValue("version"))
 	in := proposals.SplitInput{Version: version, Chained: r.PostFormValue("encadenar") != "", Groups: splitGroups(r)}
 	if _, err := s.props.Split(r.Context(), ref.Project, u, pr.Number, in); err != nil {
 		if proposals.IsUserError(err) {
-			s.propSplitPage(w, r, ref, &u, pr, err.Error(), limitStatus(w, r, err, statusRejected))
+			s.propSplitPage(w, r, ref, &u, pr, proposals.Mensaje(r.Context(), err), limitStatus(w, r, err, statusRejected))
 			return
 		}
 		s.logErr(r, err)

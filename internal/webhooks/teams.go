@@ -73,7 +73,7 @@ func teamsCard(severity, title, detail, link, footer string, own bool) []byte {
 	switch {
 	case link == "":
 	case own && len(link) <= teamsMaxLink:
-		actions = append(actions, map[string]any{"type": "Action.OpenUrl", "title": "Abrir en jighub", "url": link})
+		actions = append(actions, map[string]any{"type": "Action.OpenUrl", "title": "Abrir en jighub", "url": link}) // idioma: no
 	default: // fuera de jighub (la CI): se ve adónde lleva; si no cabe entera, no se puede pulsar
 		var more map[string]any
 		if len(link) <= teamsMaxLink {

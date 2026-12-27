@@ -12,6 +12,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"net/http"
 	"slices"
 	"strconv"
@@ -645,11 +646,15 @@ func (a *API) ownListCreate(w http.ResponseWriter, r *http.Request, c caller) {
 		a.failList(w, err)
 		return
 	}
-	a.auditOwnList(r, c, audit.ProfileListCreated, l)
 	if err := a.applyList(r.Context(), com, l, add, nil); err != nil {
+		// La lista es de esta petición: a medias no se queda, y repetirla no crea otra.
+		if derr := com.DeleteList(context.WithoutCancel(r.Context()), l); derr != nil {
+			slog.Warn("api: una lista quedó creada sin sus proyectos", "lista", l.ID, "error", derr)
+		}
 		a.failList(w, err)
 		return
 	}
+	a.auditOwnList(r, c, audit.ProfileListCreated, l)
 	a.ownListOut(w, r, c, com, u, l.Slug, http.StatusCreated)
 }
 

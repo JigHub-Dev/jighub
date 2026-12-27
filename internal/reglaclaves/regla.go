@@ -13,15 +13,16 @@ package reglaclaves
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"path"
 	"regexp"
 	"slices"
 	"strings"
 
+	"jighub/internal/idioma"
 	"jighub/internal/jigd"
 	"jighub/internal/rutaglob"
 	"jighub/internal/secretos"
+	"jighub/internal/textos"
 	"jighub/internal/udiff"
 )
 
@@ -121,16 +122,28 @@ func (r Rule) Listed(p string) bool {
 // Written dice si la regla es la escrita en `[scan]` de jig.toml.
 func (r Rule) Written() bool { return r.noHold }
 
-// Why explica el rechazo de Blocks y qué hacer.
-func (r Rule) Why(p string) string {
+// Why explica el rechazo de Blocks y qué hacer, en español: lo que lee la API. Para la web, WhyIn.
+func (r Rule) Why(p string) string { return r.WhyIn(enEspanol, p) }
+
+var enEspanol = idioma.Con(context.Background(), string(idioma.ES))
+
+// WhyIn es Why en el idioma de ctx.
+func (r Rule) WhyIn(ctx context.Context, p string) string {
 	if r.Listed(p) {
-		return "La regla [scan] out de jig.toml no deja entrar esta ruta. Quítalo o cambia la regla."
+		return textos.CuentasTokensReglaOut.T(ctx)
 	}
 	if r.noHold { // lo frena lo escrito en jig.toml, y ahí mismo se declara la excepción
 		class := classOf(p)
-		return fmt.Sprintf("La regla [scan] %s = \"block\" de jig.toml no deja entrar este archivo, tampoco confirmándolo. Quítalo o, si debe versionarse, haz entrar antes en jig.toml un [[scan.allow]] con class = %q, path = %q y reason = el porqué.", class, class, p)
+		return textos.CuentasTokensReglaBlock.T(ctx, class, class, p)
 	}
-	return udiff.BlockedWhy(p)
+	if idioma.Actual(ctx) == idioma.ES {
+		return udiff.BlockedWhy(p)
+	}
+	class, what := classOf(p), textos.CuentasTokensReglaClavesFuera
+	if class == "env" {
+		what = textos.CuentasTokensReglaClavesEnv
+	}
+	return textos.CuentasTokensReglaClaves.T(ctx) + what.T(ctx) + textos.CuentasTokensReglaVersionar.T(ctx, class, p)
 }
 
 // AsksName dice si el nombre del archivo es de los que suelen guardar secretos y por eso hay que confirmarlo.
@@ -188,11 +201,14 @@ func (r Rule) Except(p string) func(value string) bool {
 	}
 }
 
-// Note avisa de las excepciones que no se aplicaron; vacío si no hay.
-func (r Rule) Note() string {
+// Note avisa de las excepciones que no se aplicaron, en español; vacío si no hay. Para la web, NoteIn.
+func (r Rule) Note() string { return r.NoteIn(enEspanol) }
+
+// NoteIn es Note en el idioma de ctx.
+func (r Rule) NoteIn(ctx context.Context) string {
 	var out strings.Builder
 	for _, n := range r.unread {
-		fmt.Fprintf(&out, " Ojo: el value de [[scan.allow]] n.º %d no se puede leer y esa excepción no se aplicó.", n)
+		out.WriteString(textos.CuentasTokensExcepcionMal.T(ctx, n))
 	}
 	return out.String()
 }

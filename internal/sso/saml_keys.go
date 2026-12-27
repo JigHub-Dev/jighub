@@ -1,6 +1,7 @@
 package sso
 
 import (
+	"context"
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/sha256"
@@ -9,11 +10,12 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/pem"
-	"errors"
-	"fmt"
 	"math/big"
 	"strings"
 	"time"
+
+	"jighub/internal/idioma"
+	"jighub/internal/textos"
 )
 
 // Claves y certificados de SAML: el par del SP (jighub frente al proveedor) y los certificados con los que firma el proveedor.
@@ -66,22 +68,22 @@ func (k SPKey) PrivateDER() ([]byte, error) { return x509.MarshalPKCS8PrivateKey
 func ParseSPKey(privDER []byte, certB64 string) (SPKey, error) {
 	k, err := x509.ParsePKCS8PrivateKey(privDER)
 	if err != nil {
-		return SPKey{}, errors.New("la clave del SP no se puede leer")
+		return SPKey{}, idioma.NuevoError(textos.EnjambreAccesoSpClaveIlegible)
 	}
 	rk, ok := k.(*rsa.PrivateKey)
 	if !ok {
-		return SPKey{}, errors.New("la clave del SP no es RSA")
+		return SPKey{}, idioma.NuevoError(textos.EnjambreAccesoSpClaveNoRSA)
 	}
 	der, err := base64.StdEncoding.DecodeString(certB64)
 	if err != nil {
-		return SPKey{}, errors.New("el certificado del SP no se puede leer")
+		return SPKey{}, idioma.NuevoError(textos.EnjambreAccesoSpCertIlegible)
 	}
 	cert, err := x509.ParseCertificate(der)
 	if err != nil {
-		return SPKey{}, errors.New("el certificado del SP no se puede leer")
+		return SPKey{}, idioma.NuevoError(textos.EnjambreAccesoSpCertIlegible)
 	}
 	if pub, ok := cert.PublicKey.(*rsa.PublicKey); !ok || pub.N.Cmp(rk.N) != 0 {
-		return SPKey{}, errors.New("el certificado del SP no corresponde a su clave")
+		return SPKey{}, idioma.NuevoError(textos.EnjambreAccesoSpCertAjeno)
 	}
 	return SPKey{Key: rk, CertDER: der, Expires: cert.NotAfter}, nil
 }
@@ -137,20 +139,22 @@ func ParseCert(b64 string) (IDPCert, *x509.Certificate, error) {
 	}, b64)
 	der, err := base64.StdEncoding.DecodeString(clean)
 	if err != nil {
-		return IDPCert{}, nil, errors.New("un certificado no está en base64")
+		return IDPCert{}, nil, idioma.NuevoError(textos.EnjambreAccesoCertNoBase64)
 	}
 	c, err := x509.ParseCertificate(der)
 	if err != nil {
-		return IDPCert{}, nil, errors.New("un certificado no es un X.509 válido")
+		return IDPCert{}, nil, idioma.NuevoError(textos.EnjambreAccesoCertNoX509)
 	}
 	switch pub := c.PublicKey.(type) {
 	case *rsa.PublicKey:
 		if pub.N.BitLen() < minRSABits {
-			return IDPCert{}, nil, fmt.Errorf("un certificado del proveedor tiene una clave RSA de %d bits: se pide al menos %d", pub.N.BitLen(), minRSABits)
+			return IDPCert{}, nil, &errDato{say: func(ctx context.Context) string {
+				return textos.EnjambreAccesoCertRSACorta.T(ctx, pub.N.BitLen(), minRSABits)
+			}}
 		}
 	default:
 		if c.PublicKeyAlgorithm != x509.ECDSA {
-			return IDPCert{}, nil, errors.New("un certificado del proveedor no es RSA ni ECDSA")
+			return IDPCert{}, nil, idioma.NuevoError(textos.EnjambreAccesoCertNiRSA)
 		}
 	}
 	norm := base64.StdEncoding.EncodeToString(der)
@@ -164,7 +168,7 @@ func ParseCerts(text string) ([]IDPCert, error) {
 		return nil, nil
 	}
 	if len(text) > 64<<10 {
-		return nil, errors.New("el texto de los certificados es demasiado largo")
+		return nil, idioma.NuevoError(textos.EnjambreAccesoCertTextoLargo)
 	}
 	var b64s []string
 	if strings.Contains(text, "-----BEGIN") {
@@ -176,12 +180,12 @@ func ParseCerts(text string) ([]IDPCert, error) {
 				break
 			}
 			if blk.Type != "CERTIFICATE" {
-				return nil, errors.New("el bloque PEM no es un certificado (BEGIN CERTIFICATE)")
+				return nil, idioma.NuevoError(textos.EnjambreAccesoCertNoPEM)
 			}
 			b64s = append(b64s, base64.StdEncoding.EncodeToString(blk.Bytes))
 		}
 		if len(b64s) == 0 {
-			return nil, errors.New("no pude leer el certificado en PEM")
+			return nil, idioma.NuevoError(textos.EnjambreAccesoCertPEMIlegible)
 		}
 	} else {
 		for _, part := range strings.Split(strings.ReplaceAll(text, "\r\n", "\n"), "\n\n") {
@@ -195,7 +199,7 @@ func ParseCerts(text string) ([]IDPCert, error) {
 
 func parseCertList(b64s []string) ([]IDPCert, error) {
 	if len(b64s) > maxIDPCerts {
-		return nil, fmt.Errorf("son demasiados certificados (el máximo es %d)", maxIDPCerts)
+		return nil, &errDato{say: func(ctx context.Context) string { return textos.EnjambreAccesoCertDemasiados.T(ctx, maxIDPCerts) }}
 	}
 	out := make([]IDPCert, 0, len(b64s))
 	seen := map[string]bool{}

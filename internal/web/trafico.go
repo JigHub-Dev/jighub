@@ -9,6 +9,7 @@ import (
 	"jighub/internal/authz"
 	"jighub/internal/rls"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/trafico"
 	"jighub/internal/web/vistas/vadmin"
 	"jighub/internal/web/vistas/vbase"
@@ -69,13 +70,20 @@ func (s *Server) countVisit(w http.ResponseWriter, r *http.Request, ref vbase.Pr
 		if vw.code != http.StatusOK || !isPage(vw.Header()) {
 			return
 		}
-		s.traffic.Add(trafico.Visit{
+		v := trafico.Visit{
 			Project:  ref.Project.ID,
 			Page:     trafico.Page(r.URL.Path, base),
 			Referrer: trafico.Referrer(r.Referer(), s.cfg.BaseURL, s.cfg.SitesDomain, r.Host),
 			IP:       clientIP(r),
 			Agent:    r.UserAgent(),
-		})
+		}
+		if esPrecarga(r) { // aún no se ha visto: cuenta cuando el navegador la use
+			if clave := s.visitas.guarda(v); clave != "" {
+				vw.Header().Set(cabVisita, clave)
+			}
+			return
+		}
+		s.traffic.Add(v)
 	}
 }
 
@@ -84,14 +92,14 @@ func (s *Server) FlushTraffic(ctx context.Context) {
 	if s.traffic == nil {
 		return
 	}
-	if err := s.traffic.Flush(rls.Maintenance(ctx, "volcar las cifras de tráfico de todos los proyectos"), s.q); err != nil {
+	if err := s.traffic.Flush(rls.Maintenance(ctx, "volcar las cifras de tráfico de todos los proyectos"), s.q); err != nil { // idioma: no, motivo interno
 		slog.Warn("tráfico: no se pudo volcar todo", "error", err)
 	}
 }
 
 // PurgeTraffic borra las cifras de más de 14 días.
 func (s *Server) PurgeTraffic(ctx context.Context) {
-	if err := trafico.Purge(rls.Maintenance(ctx, "borrar las cifras de tráfico viejas"), s.q, time.Now()); err != nil {
+	if err := trafico.Purge(rls.Maintenance(ctx, "borrar las cifras de tráfico viejas"), s.q, time.Now()); err != nil { // idioma: no, motivo interno
 		slog.Warn("tráfico: no se pudo borrar lo viejo", "error", err)
 	}
 }
@@ -129,7 +137,7 @@ func (s *Server) projectTraffic(w http.ResponseWriter, r *http.Request, ref vbas
 		s.notFound(w, r)
 		return
 	}
-	pg, err := s.dbPage(ctx, ref, u, "trafico", "Tráfico", vbase.Crumb{Label: "Tráfico"})
+	pg, err := s.dbPage(ctx, ref, u, "trafico", textos.BarraTrafico.T(ctx), vbase.Crumb{Label: textos.BarraTrafico.T(ctx)})
 	if err != nil {
 		s.jigdFail(w, r, err)
 		return
@@ -137,7 +145,7 @@ func (s *Server) projectTraffic(w http.ResponseWriter, r *http.Request, ref vbas
 	rep, err := trafico.Load(ctx, s.q, ref.Project.ID, time.Now())
 	if err != nil {
 		slog.Error("tráfico: no se pudo leer", "proyecto", ref.Project.ID, "error", err)
-		s.fail(w, r, http.StatusServiceUnavailable, "No pudimos abrir el tráfico", "Falló la lectura de la base de datos. Vuelve a cargar en unos segundos.")
+		s.fail(w, r, http.StatusServiceUnavailable, textos.OrgHTraficoNoAbre.T(ctx), textos.OrgHTraficoFalloBase.T(ctx))
 		return
 	}
 	s.render(w, r, http.StatusOK, vadmin.TrafficPage(vadmin.TrafficVM{Page: pg, Report: rep, Off: s.traffic == nil}))

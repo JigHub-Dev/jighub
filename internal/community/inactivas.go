@@ -21,6 +21,7 @@ import (
 	"jighub/internal/conv"
 	"jighub/internal/rls"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // Los topes de los plazos. DefaultInactiveCloseDays es el margen tras el aviso cuando no se dice otro.
@@ -71,10 +72,10 @@ func (s *Service) SaveInactivity(ctx context.Context, projectID uuid.UUID, st In
 		st.CloseDays = DefaultInactiveCloseDays
 	}
 	if st.Days < MinInactiveDays || st.Days > MaxInactiveDays {
-		return st, campoerr.Con(userError("el aviso por falta de actividad va de 7 a 365 días (0 lo apaga)"), campoerr.Dato{Field: "days", Min: MinInactiveDays, Max: MaxInactiveDays})
+		return st, campoerr.Con(userError{textos.ComunidadDominioInactividadAviso}, campoerr.Dato{Field: "days", Min: MinInactiveDays, Max: MaxInactiveDays})
 	}
 	if st.CloseDays < 1 || st.CloseDays > MaxInactiveDays {
-		return st, campoerr.Con(userError("el cierre tras el aviso va de 1 a 365 días"), campoerr.Dato{Field: "close_days", Min: 1, Max: MaxInactiveDays})
+		return st, campoerr.Con(userError{textos.ComunidadDominioInactividadCierre}, campoerr.Dato{Field: "close_days", Min: 1, Max: MaxInactiveDays})
 	}
 	_, err := s.pool.Exec(ctx, `INSERT INTO discussion_stale_settings (project_id, days, close_days) VALUES ($1, $2, $3)
 ON CONFLICT (project_id) DO UPDATE SET days = $2, close_days = $3, updated_at = now()

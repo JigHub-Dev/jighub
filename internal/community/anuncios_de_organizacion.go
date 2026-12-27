@@ -23,7 +23,7 @@ func (s *Service) SetOrgAnnouncements(ctx context.Context, follower, orgID uuid.
 // OrgAnnouncements dice si la persona pidió el aviso de los anuncios de la organización.
 func (s *Service) OrgAnnouncements(ctx context.Context, follower, orgID uuid.UUID) (bool, error) {
 	var on bool
-	err := s.pool.QueryRow(ctx, `SELECT announcements FROM follows WHERE follower_id = $1 AND followee_org_id = $2`, follower, orgID).Scan(&on)
+	err := db.Joined{Pool: s.pool}.QueryRow(ctx, `SELECT announcements FROM follows WHERE follower_id = $1 AND followee_org_id = $2`, follower, orgID).Scan(&on)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return false, nil
 	}

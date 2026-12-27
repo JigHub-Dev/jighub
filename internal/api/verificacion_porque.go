@@ -10,7 +10,6 @@ import (
 	"net/http"
 	"slices"
 	"strconv"
-	"strings"
 	"time"
 	"unicode/utf8"
 
@@ -23,10 +22,10 @@ import (
 
 const (
 	// whyLogMax es cuánto del final del registro se entrega (jig guarda hasta 64 KiB).
-	whyLogMax      = 8 << 10
-	whyLogFull     = 64 << 10 // con ?log=full: todo lo que jig guarda
-	whyNoteMax     = 2000     // caracteres de cada nota
-	whyNotesMax    = 10       // las últimas
+	whyLogMax      = jigd.RunLogShown
+	whyLogFull     = jigd.RunLogKept // con ?log=full: todo lo que jig guarda
+	whyNoteMax     = 2000            // caracteres de cada nota
+	whyNotesMax    = 10              // las últimas
 	whyTestsMax    = 50
 	whySuspectsMax = 20
 	whyChecksTxMax = 5 // sospechosos cuyas comprobaciones se miran, además de la punta
@@ -120,17 +119,6 @@ func init() {
 		Query: []Param{{Name: "change", In: "query", Type: "string", Desc: "Un `@N` de principal (12 o @12)."},
 			{Name: "log", In: "query", Type: "string", Enum: []string{"full"}, Desc: "`full`: el registro entero que jig guarda, no solo su final."},
 			{Name: "run", In: "query", Type: "string", Desc: "El `run_id` de una corrida anterior (`…/verification/runs`): en `log` va su registro, sin lo del incidente. 404 si pasó o jig ya no la guarda. No se junta con `change`."}}}
-}
-
-// logTail deja el final de un registro, entero por líneas y en UTF-8 válido; cut dice si falta el principio.
-func logTail(s string, limit int) (tail string, cut bool) {
-	if len(s) > limit {
-		s, cut = s[len(s)-limit:], true
-		if i := strings.IndexByte(s, '\n'); i >= 0 && i < len(s)-1 {
-			s = s[i+1:]
-		}
-	}
-	return strings.ToValidUTF8(s, "\uFFFD"), cut
 }
 
 func firstRunes(s string, limit int) string {
@@ -343,9 +331,9 @@ func (a *API) whyLog(ctx context.Context, p store.Project, green uint64, limit i
 		if run.OK || run.Tip <= green || run.Output == nil || *run.Output == "" {
 			continue
 		}
-		text, cut := logTail(*run.Output, limit)
+		text, cut := jigd.LogTail(*run.Output, limit)
 		return &whyLogJSON{RunID: run.RunID, Tip: run.Tip, FinishedAt: time.UnixMilli(run.FinishedMs).UTC(), Text: text,
-			Truncated: cut || len(*run.Output) >= 64<<10}, nil
+			Truncated: cut || len(*run.Output) >= whyLogFull}, nil
 	}
 	return nil, nil
 }

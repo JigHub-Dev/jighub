@@ -8,7 +8,6 @@ package tasks
 import (
 	"context"
 	"errors"
-	"fmt"
 	"path"
 	"slices"
 	"strings"
@@ -16,8 +15,10 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"jighub/internal/authz"
+	"jighub/internal/idioma"
 	"jighub/internal/jigd"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 const (
@@ -29,10 +30,22 @@ const (
 
 // Hold es por qué una tarea espera la aprobación de una persona. Cero: no espera.
 type Hold struct {
-	Why     string   `json:"reason"`
-	Since   uint64   `json:"approved_tx,omitempty"` // 0: nunca se aprobó
-	Changed []string `json:"changed,omitempty"`     // de lo vigilado, desde Since; como mucho 50
-	Watches []string `json:"watches,omitempty"`     // vacío: todo el árbol
+	Why     string               `json:"reason"`
+	Since   uint64               `json:"approved_tx,omitempty"` // 0: nunca se aprobó
+	Changed []string             `json:"changed,omitempty"`     // de lo vigilado, desde Since; como mucho 50
+	Watches []string             `json:"watches,omitempty"`     // vacío: todo el árbol
+	why     textos.EntregaAFrase // Why en los dos idiomas; Why va en español
+}
+
+// waits apunta por qué espera.
+func (h *Hold) waits(f textos.EntregaAFrase) { h.Why, h.why = f.ES(), f }
+
+// WhyIn es Why en el idioma de ctx.
+func (h Hold) WhyIn(ctx context.Context) string {
+	if h.why == nil {
+		return h.Why
+	}
+	return h.why(ctx)
 }
 
 // HoldSubject es el asunto del aviso de que una tarea espera aprobación.
@@ -41,16 +54,25 @@ func HoldSubject(task string) string { return "tarea " + task + " espera" }
 // Waiting dice si la tarea espera aprobación.
 func (h Hold) Waiting() bool { return h.Why != "" }
 
-// Text es la frase entera: por qué, qué cambió y quién la aprueba.
-func (h Hold) Text() string {
+// Text es la frase entera: por qué, qué cambió y quién la aprueba, en español.
+func (h Hold) Text() string { return h.TextIn(textos.EntregaAES()) }
+
+// TextIn es Text en el idioma de ctx.
+func (h Hold) TextIn(ctx context.Context) string {
 	if !h.Waiting() {
 		return ""
 	}
-	out := h.Why
+	out := h.WhyIn(ctx)
 	if len(h.Changed) > 0 {
-		out += " Cambió: " + strings.Join(h.Changed, ", ") + "."
+		changed := slices.Clone(h.Changed)
+		for i, c := range changed {
+			if c == textos.EntregaAArchivosOcultos.En(idioma.ES) {
+				changed[i] = textos.EntregaAArchivosOcultos.T(ctx)
+			}
+		}
+		out += textos.EntregaATareaCambioDe.T(ctx, strings.Join(changed, ", "))
 	}
-	return out + " La aprueba una persona que administra el proyecto, en la web, en Tareas."
+	return out + textos.EntregaALaApruebaEnWeb.T(ctx)
 }
 
 // cleanWatch deja una ruta de `paths` en su forma única; falso si no vale.
@@ -99,7 +121,7 @@ func (s *Runs) changedBetween(ctx context.Context, p store.Project, paths []stri
 		}
 	}
 	if diff.Hidden > 0 { // lo que no se enseña no se puede dar por igual
-		out = append(out, "(archivos que el diff no enseña)")
+		out = append(out, textos.EntregaAArchivosOcultos.En(idioma.ES))
 	}
 	return out, nil
 }
@@ -113,7 +135,7 @@ func (s *Runs) Clearance(ctx context.Context, p store.Project, d Definition, tx 
 	h := Hold{Watches: d.Paths}
 	row, err := s.q.GetTaskAccept(ctx, store.GetTaskAcceptParams{ProjectID: p.ID, Task: d.Name})
 	if errors.Is(err, pgx.ErrNoRows) {
-		h.Why = "Nadie que administre ha aprobado todavía «" + d.Name + "»."
+		h.waits(func(ctx context.Context) string { return textos.EntregaANadieAprobo.T(ctx, d.Name) })
 		return h, nil
 	}
 	if err != nil {
@@ -126,9 +148,9 @@ func (s *Runs) Clearance(ctx context.Context, p store.Project, d Definition, tx 
 	}
 	switch {
 	case row.Fingerprint != d.Fingerprint():
-		h.Why = fmt.Sprintf("La definición de «%s» no es la aprobada en @%d.", d.Name, since)
+		h.waits(func(ctx context.Context) string { return textos.EntregaADefinicionNo.T(ctx, d.Name, since) })
 	case len(changed) > 0:
-		h.Why = fmt.Sprintf("El código de «%s» en @%d no es el aprobado en @%d.", d.Name, tx, since)
+		h.waits(func(ctx context.Context) string { return textos.EntregaACodigoNo.T(ctx, d.Name, tx, since) })
 	default:
 		return Hold{}, nil
 	}
@@ -254,9 +276,14 @@ func (s *Runs) retreatApproved(ctx context.Context, p store.Project, env string,
 	return s.q.RetreatApproved(ctx, store.RetreatApprovedParams{ProjectID: p.ID, Environment: env, Tx: int64(tx), Replaces: int64(floor)})
 }
 
-func retreatText(env string, tx, floor uint64) string {
-	return fmt.Sprintf("@%d es anterior a lo puesto en %s (@%d): retiraría los cambios @%d..@%d. Necesita el visto bueno de una persona: "+
-		"apunta un despliegue de @%d en %s y, cuando lo aprueben en la web, vuelve a lanzarla.", tx, env, floor, tx+1, floor, tx, env)
+func retreatText(env string, tx, floor uint64) string { return retreatFrase(env, tx, floor).ES() }
+
+// retreatFrase es retreatText en los dos idiomas.
+func retreatFrase(env string, tx, floor uint64) textos.EntregaAFrase {
+	return func(ctx context.Context) string {
+		return textos.EntregaAAnteriorAPuesto.T(ctx, tx, env, floor) + textos.EntregaARetiraria.T(ctx, tx+1, floor) +
+			textos.EntregaAApuntaDespliegue.T(ctx, tx, env)
+	}
 }
 
 // retreating dice por qué una ejecución que despliega algo anterior a lo puesto no puede correr; vacío: puede.

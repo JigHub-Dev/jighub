@@ -1,9 +1,8 @@
 package vcodigo
 
 import (
-	"strconv"
-
 	"jighub/internal/mensaje"
+	"jighub/internal/textos"
 	"jighub/internal/web/ui"
 	"jighub/internal/web/vistas/vbase"
 )
@@ -13,10 +12,9 @@ templ MarksPage(vm MarksVM) {
 		<div class="pagina pagina-busqueda">
 			<header class="pagina-cab">
 				<div>
-					<h1>TODO y FIXME</h1>
+					<h1>{ textos.CodigoEditarTodoFixme.T(ctx) }</h1>
 					<p>
-						Lo que el código de { vm.Proj.Project.Name } deja apuntado en <span class="mono">{ vm.point(vm.Tx) }</span>, y quién lo
-						escribió.
+						{ textos.CodigoEditarLoQueApunta.T(ctx, vm.Proj.Project.Name) } <span class="mono">{ vm.point(vm.Tx) }</span>{ textos.CodigoEditarQuienEscribio.T(ctx) }
 					</p>
 				</div>
 			</header>
@@ -24,41 +22,41 @@ templ MarksPage(vm MarksVM) {
 				if vm.Trunk != "" {
 					<input type="hidden" name="tronco" value={ vm.Trunk }/>
 				}
-				<label for="ph-ruta">Carpeta o archivo</label>
+				<label for="ph-ruta">{ textos.CodigoEditarCarpetaArchivo.T(ctx) }</label>
 				<input id="ph-ruta" class="entrada" name="ruta" value={ vm.Dir } autocomplete="off" spellcheck="false"/>
-				<label for="ph-marca">Marca</label>
+				<label for="ph-marca">{ textos.CodigoEditarMarca.T(ctx) }</label>
 				<select id="ph-marca" class="entrada" name="marca">
-					<option value="" selected?={ vm.Tag == "" }>Las dos</option>
+					<option value="" selected?={ vm.Tag == "" }>{ textos.CodigoEditarLasDos.T(ctx) }</option>
 					<option value="TODO" selected?={ vm.Tag == "TODO" }>TODO</option>
 					<option value="FIXME" selected?={ vm.Tag == "FIXME" }>FIXME</option>
 				</select>
-				<button type="submit" class="btn btn-pequeno">Ver</button>
+				<button type="submit" class="btn btn-pequeno">{ textos.ComunVer.T(ctx) }</button>
 			</form>
 			switch  {
 				case vm.Problem != "":
 					@ui.Flash("aviso", vm.Problem)
 				case vm.Indexing:
 					<div hx-get={ vm.PollURL } hx-trigger="load delay:1500ms" hx-target="closest .pagina" hx-select=".pagina" hx-swap="outerHTML" hx-push-url="false" aria-busy="true">
-						<p class="mut" role="status">Preparando el índice de este cambio. La lista sale sola al terminar.</p>
+						<p class="mut" role="status">{ textos.CodigoEditarIndice.T(ctx) }</p>
 					</div>
 				case vm.Total == 0:
 					if vm.Partial {
-						@ui.EmptyState("Nada en lo que se miró", "No dio tiempo a mirar todos los archivos. Acota por carpeta.", nil)
+						@ui.EmptyState(textos.CodigoEditarNadaMirado.T(ctx), textos.CodigoEditarNoDioTiempo.T(ctx), nil)
 					} else {
-						@ui.EmptyState("No hay nada apuntado", "Ningún archivo de texto de aquí lleva TODO ni FIXME.", nil)
+						@ui.EmptyState(textos.CodigoEditarNadaApuntado.T(ctx), textos.CodigoEditarNingunTodo.T(ctx), nil)
 					}
 				default:
 					<p class="mut">
 						if vm.More {
-							Las primeras { vbase.Plural(vm.Total, "línea", "líneas") }: hay más, acota por carpeta.
+							{ textos.CodigoEditarPrimeras.T(ctx, textos.CodigoEditarLineas.T(ctx, vm.Total)) }
 						} else {
-							{ vbase.Plural(vm.Total, "línea", "líneas") }.
+							{ textos.CodigoEditarLineas.T(ctx, vm.Total) }.
 						}
 						if vm.Partial {
-							No se miraron todos los archivos.
+							{ textos.CodigoEditarNoTodos.T(ctx) }
 						}
 						if vm.Unsigned {
-							De algunas no se pudo saber quién las escribió.
+							{ textos.CodigoEditarSinFirma.T(ctx) }
 						}
 					</p>
 					for _, f := range vm.Files {
@@ -72,13 +70,13 @@ templ MarksPage(vm MarksVM) {
 						</section>
 					}
 					if vm.Pages > 1 {
-						<nav class="hlin-form" aria-label="Páginas">
+						<nav class="hlin-form" aria-label={ textos.CodigoEditarPaginas.T(ctx) }>
 							if vm.PrevURL != "" {
-								<a class="btn btn-pequeno" href={ templ.SafeURL(vm.PrevURL) }>Anteriores</a>
+								<a class="btn btn-pequeno" href={ templ.SafeURL(vm.PrevURL) }>{ textos.CodigoEditarAnteriores.T(ctx) }</a>
 							}
-							<span class="mut">Página { strconv.Itoa(vm.Pg) } de { strconv.Itoa(vm.Pages) }</span>
+							<span class="mut">{ textos.CodigoEditarPaginaDe.T(ctx, vm.Pg, vm.Pages) }</span>
 							if vm.NextURL != "" {
-								<a class="btn btn-pequeno" href={ templ.SafeURL(vm.NextURL) }>Siguientes</a>
+								<a class="btn btn-pequeno" href={ templ.SafeURL(vm.NextURL) }>{ textos.CodigoEditarSiguientes.T(ctx) }</a>
 							}
 						</nav>
 					}
@@ -89,7 +87,7 @@ templ MarksPage(vm MarksVM) {
 
 templ markRow(vm MarksVM, row MarkRow) {
 	<li>
-		<a class="mono ph-linea" href={ templ.SafeURL(row.Href) }>línea { strconv.Itoa(row.Line) }</a>
+		<a class="mono ph-linea" href={ templ.SafeURL(row.Href) }>{ textos.CodigoEditarLineaN.T(ctx, row.Line) }</a>
 		<code class="ph-texto">{ row.Text }</code>
 		<span class="mut">
 			if row.Tx > 0 {
@@ -104,7 +102,7 @@ templ markRow(vm MarksVM, row MarkRow) {
 			}
 		</span>
 		if row.OpenIssue != "" {
-			<a class="btn btn-pequeno btn-fantasma" href={ templ.SafeURL(row.OpenIssue) } hx-boost="false">Abrir issue</a>
+			<a class="btn btn-pequeno btn-fantasma" href={ templ.SafeURL(row.OpenIssue) } hx-boost="false">{ textos.CodigoEditarAbrirIssue.T(ctx) }</a>
 		}
 	</li>
 }

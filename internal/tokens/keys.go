@@ -132,7 +132,7 @@ func (k *Keyring) Active(ctx context.Context) (string, ed25519.PrivateKey, error
 	k.refreshIfStale(ctx)
 	lk, ok := k.signer()
 	if !ok {
-		return "", nil, errors.New("no hay clave de firma activa")
+		return "", nil, errors.New("no hay clave de firma activa") // idioma: no: lo leen la API o los registros
 	}
 	return lk.kid, lk.priv, nil
 }

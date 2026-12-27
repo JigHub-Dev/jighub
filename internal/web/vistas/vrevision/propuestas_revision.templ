@@ -5,6 +5,7 @@ import (
 
 	"jighub/internal/issues"
 	"jighub/internal/proposals"
+	"jighub/internal/textos"
 	"jighub/internal/web/ui"
 	"jighub/internal/web/vistas/vbase"
 	"jighub/internal/web/vistas/vcomunidad"
@@ -14,10 +15,10 @@ import (
 templ propAssigneesPanel(vm vbase.PropVM) {
 	if vm.CanAssign || len(vm.Assignees) > 0 {
 		<section class="caja" id="asignados">
-			<header class="caja-cab"><h2>Asignados</h2></header>
+			<header class="caja-cab"><h2>{ textos.RevisionPropuestasAsignados.T(ctx) }</h2></header>
 			<div class="caja-cuerpo">
 				if len(vm.Assignees) == 0 {
-					<p class="mut">Sin asignar. Puede ser una persona o un agente.</p>
+					<p class="mut">{ textos.RevisionPropuestasSinAsignar.T(ctx) }</p>
 				} else {
 					<ul class="iss-asig" role="list">
 						for _, a := range vm.Assignees {
@@ -28,7 +29,7 @@ templ propAssigneesPanel(vm vbase.PropVM) {
 									<form method="post" action={ templ.SafeURL(vm.Base() + "/asignados") }>
 										<input type="hidden" name="volver" value={ vm.Base() }/>
 										<input type="hidden" name="quitar" value={ a.Name }/>
-										<button class="boton-icono" type="submit" aria-label={ "Quitar a " + a.Name }>@ui.Icon("x")</button>
+										<button class="boton-icono" type="submit" aria-label={ textos.RevisionPropuestasQuitarA.T(ctx, a.Name) }>@ui.Icon("x")</button>
 									</form>
 								}
 							</li>
@@ -38,16 +39,16 @@ templ propAssigneesPanel(vm vbase.PropVM) {
 				if vm.CanAssign && len(vm.People) > 0 {
 					<form class="etq-poner" method="post" action={ templ.SafeURL(vm.Base() + "/asignados") }>
 						<input type="hidden" name="volver" value={ vm.Base() }/>
-						<label class="sr" for="asig-sel">Asignar a</label>
+						<label class="sr" for="asig-sel">{ textos.RevisionPropuestasAsignarA.T(ctx) }</label>
 						<select class="entrada" id="asig-sel" name="asignado">
-							<optgroup label="Personas">
+							<optgroup label={ textos.RevisionPropuestasPersonas.T(ctx) }>
 								for _, p := range vm.People {
 									if p.Kind == "person" && !vbase.AssignedTo(issues.Issue{Assignees: vm.Assignees}, p.Name) {
 										<option value={ p.Name }>{ vbase.NombreConEstado(vm.Estados, p.Name) }</option>
 									}
 								}
 							</optgroup>
-							<optgroup label="Agentes">
+							<optgroup label={ textos.RevisionPropuestasAgentes.T(ctx) }>
 								for _, p := range vm.People {
 									if p.Kind == "agent" && !vbase.AssignedTo(issues.Issue{Assignees: vm.Assignees}, p.Name) {
 										<option value={ p.Name }>{ vbase.NombreConEstado(vm.Estados, p.Name) }</option>
@@ -55,15 +56,15 @@ templ propAssigneesPanel(vm vbase.PropVM) {
 								}
 							</optgroup>
 						</select>
-						<button class="btn btn-secundario btn-pequeno" type="submit">Asignar</button>
+						<button class="btn btn-secundario btn-pequeno" type="submit">{ textos.RevisionPropuestasAsignar.T(ctx) }</button>
 					</form>
 				}
 				if vm.CanAssign {
 					<form class="etq-poner" method="post" action={ templ.SafeURL(vm.Base() + "/asignados") }>
 						<input type="hidden" name="volver" value={ vm.Base() }/>
-						<label class="sr" for="asig-agente">Nombre de un agente nuevo</label>
-						<input class="entrada" id="asig-agente" name="agente" type="text" required maxlength="64" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="Agente nuevo: claude-1"/>
-						<button class="btn btn-secundario btn-pequeno" type="submit">Asignar agente</button>
+						<label class="sr" for="asig-agente">{ textos.RevisionPropuestasNombreAgenteNuevo.T(ctx) }</label>
+						<input class="entrada" id="asig-agente" name="agente" type="text" required maxlength="64" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder={ textos.RevisionPropuestasAgenteNuevoEjemplo.T(ctx) }/>
+						<button class="btn btn-secundario btn-pequeno" type="submit">{ textos.RevisionPropuestasAsignarAgente.T(ctx) }</button>
 					</form>
 				}
 			</div>
@@ -75,10 +76,10 @@ templ propAssigneesPanel(vm vbase.PropVM) {
 templ propReviewersPanel(vm vbase.PropVM) {
 	if vm.CanAsk || len(vm.Reviewers) > 0 {
 		<section class="caja" id="revisores">
-			<header class="caja-cab"><h2>Revisión pedida</h2></header>
+			<header class="caja-cab"><h2>{ textos.RevisionPropuestasRevisionPedida.T(ctx) }</h2></header>
 			<div class="caja-cuerpo">
 				if len(vm.Reviewers) == 0 {
-					<p class="mut solic-vacia">A nadie se le pidió revisarla.</p>
+					<p class="mut solic-vacia">{ textos.RevisionPropuestasANadie.T(ctx) }</p>
 				} else {
 					<ul class="solic-lista" role="list">
 						for _, r := range vm.Reviewers {
@@ -88,9 +89,9 @@ templ propReviewersPanel(vm vbase.PropVM) {
 									@vcomunidad.EstadoJunto(vbase.EstadoDe(vm.Estados, r.Handle))
 									<span class="mut">
 										if r.Answered {
-											respondió
+											{ textos.RevisionPropuestasRespondio.T(ctx) }
 										} else {
-											pendiente desde
+											{ textos.RevisionPropuestasPendienteDesde.T(ctx) }
 											@ui.TimeEl(r.At)
 										}
 									</span>
@@ -99,7 +100,7 @@ templ propReviewersPanel(vm vbase.PropVM) {
 									<form method="post" action={ templ.SafeURL(vm.Base() + "/revisores/quitar") }>
 										<input type="hidden" name="quien" value={ r.Handle }/>
 										<input type="hidden" name="volver" value={ vm.Base() }/>
-										<button class="btn btn-fantasma btn-pequeno" type="submit">@ui.Icon("x")<span>Quitar<span class="sr"> la petición a { r.Handle }</span></span></button>
+										<button class="btn btn-fantasma btn-pequeno" type="submit">@ui.Icon("x")<span>{ textos.ComunQuitar.T(ctx) }<span class="sr">{ " " + textos.RevisionPropuestasLaPeticionA.T(ctx, r.Handle) }</span></span></button>
 									</form>
 								}
 							</li>
@@ -107,7 +108,7 @@ templ propReviewersPanel(vm vbase.PropVM) {
 					</ul>
 				}
 				if len(vm.Owners) > 0 {
-					<p class="mut">Según CODEOWNERS:</p>
+					<p class="mut">{ textos.RevisionPropuestasSegunCodeowners.T(ctx) }</p>
 					<ul class="solic-lista" role="list">
 						for _, o := range vm.Owners {
 							<li>
@@ -119,26 +120,26 @@ templ propReviewersPanel(vm vbase.PropVM) {
 								<form method="post" action={ templ.SafeURL(vm.Base() + "/revisores") }>
 									<input type="hidden" name="quien" value={ o.Owner }/>
 									<input type="hidden" name="volver" value={ vm.Base() }/>
-									<button class="btn btn-fantasma btn-pequeno" type="submit">@ui.Icon("eye")<span>Pedir<span class="sr"> revisión a { o.Owner }</span></span></button>
+									<button class="btn btn-fantasma btn-pequeno" type="submit">@ui.Icon("eye")<span>{ textos.RevisionPropuestasPedir.T(ctx) }<span class="sr">{ " " + textos.RevisionPropuestasRevisionA.T(ctx, o.Owner) }</span></span></button>
 								</form>
 							</li>
 						}
 					</ul>
 				}
 				if len(vm.Authors) > 0 {
-					<p class="mut">Según quién escribió lo que cambia:</p>
+					<p class="mut">{ textos.RevisionPropuestasSegunQuienEscribio.T(ctx) }</p>
 					<ul class="solic-lista" role="list">
 						for _, a := range vm.Authors {
 							<li>
 								<div class="solic-fila">
 									@ui.Cuenta(a.User, a.Kind == "agent")
 									@vcomunidad.EstadoJunto(vbase.EstadoDe(vm.Estados, a.User))
-									<span class="mut">{ a.Why() }</span>
+									<span class="mut">{ a.WhyIn(ctx) }</span>
 								</div>
 								<form method="post" action={ templ.SafeURL(vm.Base() + "/revisores") }>
 									<input type="hidden" name="quien" value={ a.User }/>
 									<input type="hidden" name="volver" value={ vm.Base() }/>
-									<button class="btn btn-fantasma btn-pequeno" type="submit">@ui.Icon("eye")<span>Pedir<span class="sr"> revisión a { a.User }</span></span></button>
+									<button class="btn btn-fantasma btn-pequeno" type="submit">@ui.Icon("eye")<span>{ textos.RevisionPropuestasPedir.T(ctx) }<span class="sr">{ " " + textos.RevisionPropuestasRevisionA.T(ctx, a.User) }</span></span></button>
 								</form>
 							</li>
 						}
@@ -147,10 +148,10 @@ templ propReviewersPanel(vm vbase.PropVM) {
 				if vm.CanAsk && vm.P.State == proposals.StateOpen {
 					<form class="solic-nueva" method="post" action={ templ.SafeURL(vm.Base() + "/revisores") }>
 						<input type="hidden" name="volver" value={ vm.Base() }/>
-						<label class="sr" for="rev-quien">Usuario o equipo a quien pedírsela</label>
-						<input class="entrada" id="rev-quien" name="quien" type="text" required maxlength="100" autocomplete="off" placeholder="Usuario u organización/equipo"/>
-						<label class="solic-uno"><input type="checkbox" name="uno" value="1"/> Si es un equipo, solo a una persona</label>
-						<button class="btn btn-secundario btn-pequeno" type="submit">@ui.Icon("eye")<span>Pedir revisión</span></button>
+						<label class="sr" for="rev-quien">{ textos.RevisionPropuestasUsuarioOEquipo.T(ctx) }</label>
+						<input class="entrada" id="rev-quien" name="quien" type="text" required maxlength="100" autocomplete="off" placeholder={ textos.RevisionPropuestasUsuarioUOrg.T(ctx) }/>
+						<label class="solic-uno"><input type="checkbox" name="uno" value="1"/> { textos.RevisionPropuestasSoloAUnaPersona.T(ctx) }</label>
+						<button class="btn btn-secundario btn-pequeno" type="submit">@ui.Icon("eye")<span>{ textos.RevisionPropuestasPedirRevision.T(ctx) }</span></button>
 					</form>
 				}
 			</div>

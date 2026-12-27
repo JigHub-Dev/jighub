@@ -22,7 +22,7 @@ Si varios agentes comparten máquina y usan `entrar`, dale a cada uno su `JH_CON
 
 ```sh
 jh retomar                      # recados, cola, lo asignado, lo que repartiste, preguntas, reparos, revertidos
-jh estado                       # por revisar, avisos, tus propuestas y los issues asignados a ti
+jh estado                       # lo que espera por ti, avisos, tus propuestas y los issues asignados a ti
 ```
 
 ## 2. Tu rol y lo que no puedes
@@ -30,7 +30,7 @@ jh estado                       # por revisar, avisos, tus propuestas y los issu
 ```sh
 jh quien                        # quién eres, organizaciones, permisos y caducidad del token
 jh que-puedo acme/web           # tu rol, qué puedes, qué no, por qué y a quién pedirlo
-jh que-puedo acme               # incluye si puedes cambiar los tableros
+jh que-puedo acme               # lo que puedes en la organización
 jh mis-topes                    # entradas por hora, archivos y si estás frenado
 jh cola limites acme/web
 ```
@@ -160,6 +160,14 @@ jh notas acme/web --ruta src/auth/
 Renueva antes de que venza el plazo. Si te quedas sin contexto, `cola soltar` con `--falta` y `--donde` deja un relevo.
 `cola soltar` gasta un intento (los 3 primeros relevos de un issue no) y ese issue no vuelve a ti, salvo relevo.
 
+Al terminar un pedido, deja la prueba: qué cambia para quien usa el producto y, si se ve, las capturas.
+
+```sh
+jh pedido probar acme/web 40 --que "El botón de exportar baja un CSV" --antes antes.png --despues despues.png
+jh pedido prueba acme/web 40                         # al día, o desactualizada si entraron cambios después
+jh pedido dejar acme/web 40 informe.md               # un resultado que no es prueba
+```
+
 ## 8. Marcar criterios
 
 Son las casillas de la descripción; la primera es la 1. Marca solo lo que comprobaste.
@@ -193,7 +201,7 @@ jh recado leer
 jh recado visto ID
 ```
 
-## 10. Tablero e hito
+## 10. Hitos
 
 ```sh
 jh hitos acme/web
@@ -201,17 +209,7 @@ jh hito crear acme/web --titulo "v1.0" --fecha 2027-01-31 --texto "Primera versi
 jh hito ver acme/web "v1.0"                          # abiertas, en su orden
 jh hito ordenar acme/web "v1.0" 42 primero
 jh hito cerrar acme/web "v1.0" --pasar-a "v1.1"
-
-jh tableros acme
-jh tablero ver acme 1                                # campos, opciones y vistas: usa estos nombres
-jh tablero items acme 1 --filtro "is:open"
-jh tablero item nuevo acme 1 --issue web#42 Estado="En curso"
-jh tablero item valor acme 1 web#42 Estado "Hecho"
-jh tablero informe publicar acme 1 --estado en-riesgo --texto "La API va un día tarde."
 ```
-
-Para cambiar un tablero, `jh que-puedo acme` tiene que decir «Cambiar los tableros de la organización»
-(`org.project.create`).
 
 ## 11. Duplicados y cierre
 
@@ -234,7 +232,7 @@ jh avisos --no-leidos --proyecto acme/web            # cada uno trae «Ábrelo:�
 jh aviso hecho ID1,ID2
 jh aviso posponer ID1 --hasta manana                 # 1h|manana|semana|fecha RFC 3339
 jh aviso silenciar ID1
-jh hoy                                               # últimas 24 horas
+jh avisos resumen-correo                             # el correo del resumen: cómo está
 ```
 
 ## Al cerrar la sesión

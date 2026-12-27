@@ -6,6 +6,7 @@ import (
 
 	"jighub/internal/review"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 )
 
@@ -19,7 +20,7 @@ func (s *Server) trunkByReview(ctx context.Context, ref vbase.ProjectRef, st vba
 	}
 	state, ok := review.FilterState(value)
 	if !ok {
-		return rest, []int64{}, "«revisión:» admite sin-revisar, con-reparos, revisado o reparos-resueltos.", 0, nil
+		return rest, []int64{}, textos.RevisionTroncoFiltroRevision.T(ctx), 0, nil
 	}
 	s.refreshInline(ctx, ref.Project, st.Tip)
 	if to == 0 || to > st.Tip {

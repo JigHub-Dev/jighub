@@ -5,6 +5,7 @@ import (
 
 	"jighub/internal/conv"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // Brings es lo que trae `to` desde `from`; sin `from`, desde la versión publicada anterior de su línea (nil si es la primera).
@@ -23,7 +24,9 @@ func (s *Service) Brings(ctx context.Context, p store.Project, cp conv.Project, 
 	sp, ok := spanFrom(l, from)
 	if !ok {
 		if asked {
-			return Summary{}, nil, fail("«%s» (%s) no es anterior a «%s» (%s): no hay cambios que contar de una a otra.", from.Tag, from.Ref(), to.Tag, to.Ref())
+			return Summary{}, nil, failEntregaA(func(ctx context.Context) string {
+				return textos.EntregaBNoEsAnterior.T(ctx, textos.EntregaBVersionRef{Tag: from.Tag, Ref: from.Ref()}, textos.EntregaBVersionRef{Tag: to.Tag, Ref: to.Ref()})
+			})
 		}
 		from = nil
 		sp, _ = spanFrom(l, nil)

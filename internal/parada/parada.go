@@ -27,27 +27,27 @@ type Stopped struct{ Reason string }
 func (s *Stopped) Error() string { return s.Reason }
 
 func maintenance(ctx context.Context) context.Context {
-	return rls.Maintenance(ctx, "parar el enjambre: se comprueba aunque quien pide no vea la organización")
+	return rls.Maintenance(ctx, "parar el enjambre: se comprueba aunque quien pide no vea la organización") // idioma: no (va al registro)
 }
 
-const can = " Puedes leer y preguntar; no tomar de la cola, entrar cambios, proponer ni lanzar."
+const can = " Puedes leer y preguntar; no tomar de la cola, entrar cambios, proponer ni lanzar." // idioma: no (lo lee el agente por la API)
 
 func because(reason string) string {
 	reason = claves.Redact(reason)
 	if reason == "" {
 		return ""
 	}
-	return " Motivo: " + reason + "."
+	return " Motivo: " + reason + "." // idioma: no (lo lee el agente por la API)
 }
 
 // ProjectReason es la frase que lee un agente en un proyecto parado.
 func ProjectReason(reason string) string {
-	return "El enjambre de este proyecto está parado." + because(reason) + can + " Lo reanuda una persona en la web, en la pantalla Enjambre."
+	return "El enjambre de este proyecto está parado." + because(reason) + can + " Lo reanuda una persona en la web, en la pantalla Enjambre." // idioma: no (lo lee el agente por la API)
 }
 
 // AgentReason es la frase que lee un agente al que paró quien responde por él.
 func AgentReason(reason string) string {
-	return "Quien responde por este agente lo ha parado." + because(reason) + can + " Lo reanuda una persona en la web, en la página del agente."
+	return "Quien responde por este agente lo ha parado." + because(reason) + can + " Lo reanuda una persona en la web, en la página del agente." // idioma: no (lo lee el agente por la API)
 }
 
 // Project devuelve *Stopped si el proyecto está parado.

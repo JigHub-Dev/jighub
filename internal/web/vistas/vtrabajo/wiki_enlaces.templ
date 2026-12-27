@@ -1,8 +1,7 @@
 package vtrabajo
 
 import (
-	"strconv"
-
+	"jighub/internal/textos"
 	"jighub/internal/web/ui"
 	"jighub/internal/web/vistas/vbase"
 )
@@ -12,19 +11,19 @@ templ WikiLinksView(vm WikiLinksVM) {
 		<div class="pagina pagina-estrecha">
 			<header class="pagina-cab">
 				<div>
-					<h1>Enlaces rotos</h1>
-					<p>Lo que en la wiki no lleva a ninguna parte. Los enlaces a otras webs no se comprueban.</p>
+					<h1>{ textos.IssuesDWikiRotos.T(ctx) }</h1>
+					<p>{ textos.IssuesDWikiRotosNota.T(ctx) }</p>
 					@vbase.ScreenHelp("wiki-enlaces-rotos")
 				</div>
 				<div class="pagina-acciones">
-					@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Volver a la wiki", Href: vm.Base, Icon: "arrow-left"})
+					@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: textos.IssuesDWikiVolverWiki.T(ctx), Href: vm.Base, Icon: "arrow-left"})
 				</div>
 			</header>
 			if vm.Report.Checked < vm.Report.Total {
-				@ui.Flash("aviso", "La wiki es grande: se revisaron "+strconv.Itoa(vm.Report.Checked)+" de "+strconv.Itoa(vm.Report.Total)+" páginas.")
+				@ui.Flash("aviso", textos.IssuesDWikiGrande.T(ctx, vm.Report.Checked, vm.Report.Total))
 			}
 			if len(vm.Report.Broken) == 0 {
-				<p class="mut">No hay enlaces rotos en las páginas revisadas.</p>
+				<p class="mut">{ textos.IssuesDWikiSinRotos.T(ctx) }</p>
 			} else {
 				<ul class="filas" role="list">
 					for _, b := range vm.Report.Broken {
@@ -35,19 +34,19 @@ templ WikiLinksView(vm WikiLinksVM) {
 									<div class="fila-datos">
 										<span>
 											if b.Image {
-												Imagen que falta en
+												{ textos.IssuesDWikiImagenFalta.T(ctx) }
 											} else if b.Section {
-												Sección que no existe, en
+												{ textos.IssuesDWikiSeccionFalta.T(ctx) }
 											} else {
-												En
+												{ textos.IssuesDWikiEn.T(ctx) }
 											}
 											<a href={ templ.SafeURL(WikiPageHref(vm.Base, b.Slug)) }>{ b.Title }</a>
 										</span>
 										if b.Suggestion != "" {
-											<span>Quizá es <a href={ templ.SafeURL(WikiPageHref(vm.Base, b.Suggestion)) }>{ b.Suggestion }</a></span>
+											<span>{ textos.IssuesDWikiQuiza.T(ctx) } <a href={ templ.SafeURL(WikiPageHref(vm.Base, b.Suggestion)) }>{ b.Suggestion }</a></span>
 										}
 										if vm.Edit {
-											<a href={ templ.SafeURL(WikiPageHref(vm.Base, b.Slug) + "/editar") }>Editar<span class="sr">{ " " + b.Title }</span></a>
+											<a href={ templ.SafeURL(WikiPageHref(vm.Base, b.Slug) + "/editar") }>{ textos.ComunEditar.T(ctx) }<span class="sr">{ " " + b.Title }</span></a>
 										}
 									</div>
 								</div>
@@ -56,7 +55,7 @@ templ WikiLinksView(vm WikiLinksVM) {
 					}
 				</ul>
 				if vm.Report.More {
-					<p class="mut">Hay más. Arregla estos y vuelve a mirar.</p>
+					<p class="mut">{ textos.IssuesDWikiHayMas.T(ctx) }</p>
 				}
 			}
 		</div>

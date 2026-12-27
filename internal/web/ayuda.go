@@ -14,11 +14,13 @@ import (
 	"sync"
 
 	"jighub/docs"
+	"jighub/internal/idioma"
 	"jighub/internal/marca"
 	"jighub/internal/md"
 	"jighub/internal/migrate"
 	"jighub/internal/store"
 	"jighub/internal/terminalid"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 	"jighub/internal/web/vistas/vcomunidad"
 )
@@ -45,8 +47,8 @@ var externalHelp = []struct {
 	order                       int
 	body                        string
 }{
-	{"de-github-a-jighub", "De GitHub a jighub", "Qué cambia respecto a GitHub y cómo pasar tu código y tu equipo.", "Empezar", 9, docs.GuiaGitHub},
-	{"llevar-un-proyecto-con-jh", "Llevar un proyecto solo con jh", "Para un agente: entrar, triar, repartir, tomar de la cola, dejar estado, pedir ayuda y cerrar.", "Empezar", 42, docs.GuiaAgenteJH},
+	{"de-github-a-jighub", "De GitHub a jighub", "Qué cambia respecto a GitHub y cómo pasar tu código y tu equipo.", "Empezar", 9, docs.GuiaGitHub},                                                     // idioma: no
+	{"llevar-un-proyecto-con-jh", "Llevar un proyecto solo con jh", "Para un agente: entrar, triar, repartir, tomar de la cola, dejar estado, pedir ayuda y cerrar.", "Empezar", 42, docs.GuiaAgenteJH}, // idioma: no
 }
 
 var (
@@ -100,7 +102,7 @@ func LoadHelp() (*vcomunidad.Help, error) {
 			return nil, fmt.Errorf("docs (%s): %w", x.Slug, err)
 		}
 		if _, dup := h.BySlug[p.Slug]; dup {
-			return nil, fmt.Errorf("docs (%s): ya hay una página de ayuda con esa dirección", x.Slug)
+			return nil, fmt.Errorf("docs (%s): ya hay una página de ayuda con esa dirección", x.Slug) // idioma: no
 		}
 		h.BySlug[p.Slug] = p
 		h.Pages = append(h.Pages, p)
@@ -136,11 +138,11 @@ func unwrap(body string) string {
 func parseHelp(slug, raw string) (*vcomunidad.HelpPage, error) {
 	raw = strings.ReplaceAll(raw, "\r\n", "\n")
 	if !strings.HasPrefix(raw, "---\n") {
-		return nil, fmt.Errorf("falta la cabecera «---» al principio")
+		return nil, fmt.Errorf("falta la cabecera «---» al principio") // idioma: no
 	}
 	end := strings.Index(raw[4:], "\n---\n")
 	if end < 0 {
-		return nil, fmt.Errorf("la cabecera no se cierra con «---»")
+		return nil, fmt.Errorf("la cabecera no se cierra con «---»") // idioma: no
 	}
 	head, body := raw[4:4+end], raw[4+end+5:]
 	p := &vcomunidad.HelpPage{Slug: slug}
@@ -148,7 +150,7 @@ func parseHelp(slug, raw string) (*vcomunidad.HelpPage, error) {
 	for _, line := range strings.Split(head, "\n") {
 		k, v, ok := strings.Cut(line, ":")
 		if !ok {
-			return nil, fmt.Errorf("línea de cabecera sin «:»: %q", line)
+			return nil, fmt.Errorf("línea de cabecera sin «:»: %q", line) // idioma: no
 		}
 		v = strings.Clone(strings.TrimSpace(v)) // una copia: un trozo retendría el archivo entero
 		switch strings.TrimSpace(k) {
@@ -161,7 +163,7 @@ func parseHelp(slug, raw string) (*vcomunidad.HelpPage, error) {
 		case "orden":
 			n, err := strconv.Atoi(v)
 			if err != nil {
-				return nil, fmt.Errorf("orden no es un número: %q", v)
+				return nil, fmt.Errorf("orden no es un número: %q", v) // idioma: no
 			}
 			p.Order = n
 		case "solo":
@@ -176,11 +178,11 @@ func parseHelp(slug, raw string) (*vcomunidad.HelpPage, error) {
 			render = renderHelpReadme
 			p.Readme = []byte(body)
 		default:
-			return nil, fmt.Errorf("clave de cabecera desconocida: %q", k)
+			return nil, fmt.Errorf("clave de cabecera desconocida: %q", k) // idioma: no
 		}
 	}
 	if p.Title == "" || p.Summary == "" {
-		return nil, fmt.Errorf("faltan titulo o resumen")
+		return nil, fmt.Errorf("faltan titulo o resumen") // idioma: no
 	}
 	known := false
 	for _, g := range vcomunidad.HelpGroups {
@@ -221,10 +223,17 @@ func renderHelpReadme(src []byte) (string, error) {
 // las páginas pintadas como un README (readme) solo llevan botón los que md marca con «codigo-md», como en cualquier README.
 var reShellBlock = regexp.MustCompile(`(?s)<pre( class="codigo-md")? tabindex="0"><code class="language-(?:sh|bash|shell|console)">(.*?)</code></pre>`)
 
+// copyTail es el final del botón de copiar un bloque, en el idioma de ctx. Las páginas se pintan una vez, en español.
+func copyTail(ctx context.Context) string {
+	return `" data-copiado="` + html.EscapeString(textos.ComunidadPortalAyudaCopiados.T(ctx)) + `" aria-label="` +
+		html.EscapeString(textos.ComunidadPortalAyudaCopiarBloque.T(ctx)) + `">` + html.EscapeString(textos.ComunCopiar.T(ctx)) + `</button></div>`
+}
+
 // copyButtons pone un botón «Copiar» a cada bloque de comandos de la ayuda, con el mismo mecanismo (data-copiar) que usan «Primeros pasos» y el
 // resto del sitio: lo copia el script de la página, sin JavaScript en línea. Un texto que empezara por «/» se tomaría por una ruta del sitio, así
 // que ese bloque se deja sin botón.
 func copyButtons(htmlIn string, readme bool) string {
+	tail := copyTail(idioma.Con(context.Background(), string(idioma.ES)))
 	return reShellBlock.ReplaceAllStringFunc(htmlIn, func(block string) string {
 		m := reShellBlock.FindStringSubmatch(block)
 		inner := m[2]
@@ -233,8 +242,7 @@ func copyButtons(htmlIn string, readme bool) string {
 		if readme && m[1] == "" || text == "" || strings.HasPrefix(text, "/") {
 			return block
 		}
-		return `<div class="bloque-copiable">` + block + `<button type="button" class="btn btn-pequeno" data-copiar="` + html.EscapeString(text) +
-			`" data-copiado="Comandos copiados" aria-label="Copiar los comandos de este bloque">Copiar</button></div>`
+		return `<div class="bloque-copiable">` + block + `<button type="button" class="btn btn-pequeno" data-copiar="` + html.EscapeString(text) + tail
 	})
 }
 
@@ -246,11 +254,11 @@ func (s *Server) helpIndex(w http.ResponseWriter, r *http.Request, h *vcomunidad
 	if len([]rune(vm.Query)) > 80 {
 		vm.Query = string([]rune(vm.Query)[:80])
 	}
-	vm.Page = s.liteUser(w, r, userPtr(u, logged), "ayuda", "Documentación", vbase.Crumb{Label: "Documentación"})
+	vm.Page = s.liteUser(w, r, userPtr(u, logged), "ayuda", textos.ComunDocumentacion.T(r.Context()), vbase.Crumb{Label: textos.ComunDocumentacion.T(r.Context())})
 	if vm.Query != "" {
 		vm.Hits = h.Search(vm.Query)
 	} else {
-		vm.Meta = s.metaSite(userPtr(u, logged), "Documentación de jighub", "Cómo funciona jighub: empezar, los conceptos de jig en la web, cuentas y permisos, y la comunidad.", "/ayuda", false)
+		vm.Meta = s.metaSite(r.Context(), userPtr(u, logged), textos.ComunidadPortalAyudaDocDeJighub.T(r.Context()), textos.ComunidadPortalAyudaDocDescripcion.T(r.Context()), "/ayuda", false)
 	}
 	s.render(w, r, http.StatusOK, vcomunidad.HelpIndexPage(vm))
 }
@@ -281,11 +289,16 @@ func (s *Server) helpShow(w http.ResponseWriter, r *http.Request, h *vcomunidad.
 		s.markNewsRead(r, u)
 	}
 	vm := vcomunidad.HelpPageVM{P: p, Help: h}
-	vm.Page = s.liteUser(w, r, userPtr(u, logged), "ayuda", p.Title, vbase.Crumb{Label: "Documentación", Href: "/ayuda"}, vbase.Crumb{Label: p.Title})
+	vm.Page = s.liteUser(w, r, userPtr(u, logged), "ayuda", p.Title, vbase.Crumb{Label: textos.ComunDocumentacion.T(r.Context()), Href: "/ayuda"}, vbase.Crumb{Label: p.Title})
 	vm.Prev, vm.Next = h.Neighbours(p)
 	vm.Related = h.Related(p)
 	vm.P, vm.Waiting = withHTML(r.Context(), p)
-	vm.Meta = s.metaSite(userPtr(u, logged), p.Title+" · Documentación de jighub", p.Summary, "/ayuda/"+p.Slug, false)
+	if idioma.Actual(r.Context()) != idioma.ES {
+		q := *vm.P
+		q.HTML = strings.ReplaceAll(q.HTML, copyTail(idioma.Con(r.Context(), string(idioma.ES))), copyTail(r.Context()))
+		vm.P = &q
+	}
+	vm.Meta = s.metaSite(r.Context(), userPtr(u, logged), textos.ComunidadPortalAyudaTituloPagina.T(r.Context(), p.Title), p.Summary, "/ayuda/"+p.Slug, false)
 	s.render(w, r, http.StatusOK, vcomunidad.HelpPageView(vm))
 }
 
@@ -324,7 +337,7 @@ func (s *Server) registerAyuda(g *http.ServeMux) {
 	if !s.jigFolders() {
 		cloud, err := cloudHelp(h, s.cfg.BaseURL, s.cfg.JigdRemoteURL())
 		if err == nil {
-			cloud, err = withGuide(cloud, only, s.cfg.BaseURL, s.cfg.JigdRemoteURL(), uploadCaps(configTopes(s.cfg.LandMaxMB, s.cfg.MaxFiles)), helpStart(s.cfg))
+			cloud, err = withGuide(cloud, only, s.cfg.BaseURL, s.cfg.JigdRemoteURL(), uploadCaps(idioma.Con(context.Background(), "es"), configTopes(s.cfg.LandMaxMB, s.cfg.MaxFiles)), helpStart(s.cfg))
 		}
 		if err != nil {
 			panic("ayuda: " + err.Error())
@@ -343,7 +356,7 @@ func (s *Server) registerAyuda(g *http.ServeMux) {
 	adapt := func(migrateOpen bool) func() *vcomunidad.Help {
 		return sync.OnceValue(func() *vcomunidad.Help {
 			st := helpState{Cloud: !s.jigFolders(), Remote: s.cfg.JigdRemoteURL() != "", migrateOpen: migrateOpen, photo: s.cfg.PhotoUpload,
-				Upload: helpUpload(s.cfg.BaseURL, s.cfg.JigdRemoteURL()), UploadGit: helpGitUpload(s.cfg.JigdRemoteURL()), caps: uploadCaps(configTopes(s.cfg.LandMaxMB, s.cfg.MaxFiles))}
+				Upload: helpUpload(s.cfg.BaseURL, s.cfg.JigdRemoteURL()), UploadGit: helpGitUpload(s.cfg.JigdRemoteURL()), caps: uploadCaps(idioma.Con(context.Background(), "es"), configTopes(s.cfg.LandMaxMB, s.cfg.MaxFiles))}
 			out, err := installHelp(h, st, helpFromYourMachine(s.cfg.BaseURL, s.cfg.JigdRemoteURL()))
 			if err != nil {
 				slog.Error("ayuda: no se pudo adaptar a la instalación", "error", err)

@@ -22,6 +22,7 @@ func (s *Service) thankHelpers(ctx context.Context, p store.Project, prev *Relea
 	if prev != nil {
 		since = prev.Published
 	}
+	// idioma: no (notas generadas: contenido de la versión, se guarda)
 	rows, err := s.Pool.Query(ctx, `SELECT u.handle, array_agg(h.kind ORDER BY array_position(ARRAY['responder', 'revisar', 'documentar', 'probar', 'traducir', 'disenar'], h.kind))
 		FROM help_credits h JOIN users u ON u.id = h.user_id JOIN projects p ON p.id = h.project_id
 		WHERE h.project_id = $1 AND h.declined_at IS NULL AND h.created_at > $2 AND u.disabled_at IS NULL AND u.quarantined_at IS NULL
@@ -31,23 +32,23 @@ func (s *Service) thankHelpers(ctx context.Context, p store.Project, prev *Relea
 		  AND NOT EXISTS (SELECT 1 FROM org_blocks b WHERE b.org_id = p.org_id AND b.user_id IN (u.id, u.responsible_user_id))
 		GROUP BY u.handle ORDER BY u.handle LIMIT $3`, p.ID, since, maxNoteAuthors)
 	if err != nil {
-		slog.WarnContext(ctx, "versiones: ayudas reconocidas", "proyecto", p.ID, "error", err)
+		slog.WarnContext(ctx, "versiones: ayudas reconocidas", "proyecto", p.ID, "error", err) // idioma: no (registro)
 		return md
 	}
 	thanked, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (string, error) {
 		var handle string
 		var kinds []string
 		err := row.Scan(&handle, &kinds)
-		return noteText(handle) + " (" + strings.ReplaceAll(strings.Join(kinds, ", "), "disenar", "diseñar") + ")", err
+		return noteText(handle) + " (" + strings.ReplaceAll(strings.Join(kinds, ", "), "disenar", "diseñar") + ")", err // idioma: no (notas generadas: contenido de la versión, se guarda)
 	})
 	if err != nil {
-		slog.WarnContext(ctx, "versiones: ayudas reconocidas", "proyecto", p.ID, "error", err)
+		slog.WarnContext(ctx, "versiones: ayudas reconocidas", "proyecto", p.ID, "error", err) // idioma: no (registro)
 		return md
 	}
 	if len(thanked) == 0 {
 		return md
 	}
-	line := "\nGracias por ayudar sin escribir código: " + strings.Join(thanked, ", ") + "\n"
+	line := "\nGracias por ayudar sin escribir código: " + strings.Join(thanked, ", ") + "\n" // idioma: no (notas generadas: contenido de la versión, se guarda)
 	if len(md)+len(line) > MaxNoteBytes {
 		return md
 	}

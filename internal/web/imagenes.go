@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"jighub/internal/avatar"
+	"jighub/internal/idioma"
 	"jighub/internal/imaging"
 	"jighub/internal/tope"
 )
@@ -61,6 +62,10 @@ func imageError(err error) error {
 	}
 	for _, own := range []error{avatar.ErrSize, avatar.ErrType, avatar.ErrPixels, avatar.ErrBroken} {
 		if errors.Is(err, own) {
+			var con interface{ Texto() idioma.Texto }
+			if errors.As(own, &con) {
+				return comTextErr{errString(own.Error()), con.Texto()}
+			}
 			return errString(own.Error())
 		}
 	}

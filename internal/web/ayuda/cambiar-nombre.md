@@ -9,9 +9,9 @@ Puedes cambiar tres nombres. Solo cambia la dirección: permisos, historia, issu
 
 | Qué | Dónde | Quién |
 |---|---|---|
-| Nombre corto de una organización | La organización, pestaña **Nombre** | Un dueño |
-| Tu nombre de usuario | **Ajustes, Perfil, Cambiar el nombre de usuario** | Tú |
-| Dirección de un proyecto | **Ajustes del proyecto, Avanzado, Dirección** | Un dueño de la organización |
+| Nombre corto de una organización | La organización, **Plan y borrado > Nombre** | Un dueño |
+| Tu nombre de usuario | **Ajustes > Cuenta y datos > Cambiar usuario** | Tú |
+| Dirección de un proyecto | **Ajustes del proyecto > Espacio y borrado > Archivar, traspasar o borrar, Dirección** | Un dueño de la organización |
 
 Hace falta tu sesión en la web (ni un token ni un agente) y escribir el nombre de ahora. Cada cosa se puede cambiar **3 veces cada 30 días**.
 

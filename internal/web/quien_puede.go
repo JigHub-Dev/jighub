@@ -10,8 +10,11 @@ import (
 
 	"jighub/internal/accounts"
 	"jighub/internal/audit"
+	"jighub/internal/auth"
 	"jighub/internal/authz"
+	"jighub/internal/idioma"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 	"jighub/internal/web/vistas/vcuentas"
 )
@@ -25,7 +28,7 @@ func init() {
 		g.HandleFunc("GET /ajustes/accesos", s.acct(s.ownAccessPage))
 		g.HandleFunc("GET /ajustes/accesos/{formato}", s.acct(s.ownAccessPage))
 	})
-	vbase.AuditLabels[audit.AccessReportExported] = "Descargó el informe de quién puede qué"
+	vbase.AuditLabels[audit.AccessReportExported] = textos.CuentasEmpresaAuditInforme.En(idioma.ES)
 }
 
 func accessFilter(r *http.Request) accounts.ReportFilter {
@@ -37,12 +40,12 @@ func accessFilter(r *http.Request) accounts.ReportFilter {
 func (s *Server) accessPageError(w http.ResponseWriter, r *http.Request, err error) (string, bool) {
 	switch accounts.KindOf(err) {
 	case accounts.KindNotFound, accounts.KindInvalid:
-		return err.Error(), true
+		return auth.Mensaje(r.Context(), err), true
 	case accounts.KindForbidden:
-		s.fail(w, r, http.StatusForbidden, "Solo para dueños", "Quién puede qué lo ve quien administra la organización o el proyecto. Lo tuyo está en Ajustes → Mis accesos.")
+		s.fail(w, r, http.StatusForbidden, textos.CuentasEmpresaQuienSoloDuenos.T(r.Context()), textos.CuentasEmpresaQuienSoloDuenosNota.T(r.Context()))
 	default:
 		slog.ErrorContext(r.Context(), "no se pudo armar el informe de accesos", "error", err)
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos armar el informe", "Es un fallo nuestro; mira el registro del servidor.")
+		s.fail(w, r, http.StatusInternalServerError, textos.CuentasEmpresaQuienNoArmado.T(r.Context()), textos.CuentasEmpresaQuienFalloNuestro.T(r.Context()))
 	}
 	return "", false
 }
@@ -93,7 +96,7 @@ func (s *Server) orgAccessPage(w http.ResponseWriter, r *http.Request, u store.U
 	if !ok {
 		return
 	}
-	vm := vcuentas.OrgAccessVM{OrgVM: s.orgBase(w, r, u, c, org, role, "accesos", "Quién puede qué"),
+	vm := vcuentas.OrgAccessVM{OrgVM: s.orgBase(w, r, u, c, org, role, "accesos", textos.CuentasEmpresaQuienTitulo.T(r.Context())),
 		AccessReportVM: vcuentas.AccessReportVM{Report: rep, Base: "/orgs/" + org.Slug + "/accesos", Query: r.URL.RawQuery, Error: msg}}
 	noStore(w)
 	s.render(w, r, http.StatusOK, vcuentas.OrgAccessPageView(vm))
@@ -116,14 +119,14 @@ func (s *Server) orgAccessFile(w http.ResponseWriter, r *http.Request, _ store.U
 }
 
 func (s *Server) projectAccessReportPage(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
-	base, c, ok := s.settingsBase(w, r, ref, u, "acceso", "Quién puede qué")
+	base, c, ok := s.settingsBase(w, r, ref, u, "quien-puede", textos.CuentasEmpresaQuienTitulo.T(r.Context()))
 	if !ok {
 		return
 	}
 	rep, err := s.accounts.ProjectAccessReport(r.Context(), c, ref.Org, ref.Project)
 	if err != nil {
 		if msg, shown := s.accessPageError(w, r, err); shown {
-			s.fail(w, r, http.StatusBadRequest, "No pudimos armar el informe", msg)
+			s.fail(w, r, http.StatusBadRequest, textos.CuentasEmpresaQuienNoArmado.T(r.Context()), msg)
 		}
 		return
 	}
@@ -166,7 +169,7 @@ func (s *Server) ownAccessPage(w http.ResponseWriter, r *http.Request, u store.U
 		s.accessFile(w, r, rep, "accesos-"+target.Handle)
 		return
 	}
-	vm := vcuentas.OwnAccessVM{Page: s.pageFor(w, r, u, "Mis accesos", "ajustes", vbase.Crumb{Label: "Ajustes"}, vbase.Crumb{Label: "Mis accesos"}),
+	vm := vcuentas.OwnAccessVM{Page: s.pageFor(w, r, u, textos.CuentasEmpresaQuienMisAccesos.T(ctx), "ajustes", vbase.Crumb{Label: textos.ComunAjustes.T(ctx)}, vbase.Crumb{Label: textos.CuentasEmpresaQuienMisAccesos.T(ctx)}),
 		AccessReportVM: vcuentas.AccessReportVM{Report: rep, Base: "/ajustes/accesos", Query: r.URL.RawQuery}, Agent: handle}
 	agents, err := s.q.ListAgentsOfUser(ctx, &u.ID)
 	if err != nil {
@@ -180,6 +183,6 @@ func (s *Server) ownAccessPage(w http.ResponseWriter, r *http.Request, u store.U
 }
 
 func init() {
-	machinePermLabel[string(authz.OrgAccessReport)] = "ver accesos de organizaciones"
-	machinePermLabel[string(authz.ProjectAccessReport)] = "ver accesos de proyectos"
+	machinePermLabel[string(authz.OrgAccessReport)] = textos.CuentasEmpresaPermisoVerOrg.En(idioma.ES)
+	machinePermLabel[string(authz.ProjectAccessReport)] = textos.CuentasEmpresaPermisoVerProyecto.En(idioma.ES)
 }

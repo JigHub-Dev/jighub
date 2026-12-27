@@ -25,8 +25,6 @@ type AuditVM struct {
 // AuditForm son los valores del formulario de filtros tal como se muestran.
 type AuditForm struct{ Text, Action, Result, From, To, Actor, Kind, ID string }
 
-var auditResults = []vbase.AuditOption{{Value: "", Label: "Cualquiera"}, {Value: "ok", Label: "Correcto"}, {Value: "denegado", Label: "Denegado"}, {Value: "error", Label: "Con error"}}
-
 // query devuelve los filtros puestos como parámetros de URL, en orden fijo (sin la fecha inicial por defecto).
 func (a AuditForm) Query(defaultFrom string) url.Values {
 	v := url.Values{}

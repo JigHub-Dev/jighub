@@ -14,6 +14,7 @@ import (
 	"jighub/internal/rls"
 	"jighub/internal/store"
 	"jighub/internal/symbols"
+	"jighub/internal/textos"
 	"jighub/internal/tope"
 	"jighub/internal/usos"
 	"jighub/internal/web/ui"
@@ -78,7 +79,7 @@ func (s *Server) symbolDefinitionOut(w http.ResponseWriter, r *http.Request, u s
 	name := q.Get("nombre")
 	orgSlug, slug, _ := strings.Cut(q.Get("proyecto"), "/")
 	if !symbols.ValidName(name) {
-		s.fail(w, r, http.StatusBadRequest, "Ese nombre no es un identificador", "Los símbolos son nombres de programa: letras, dígitos y guion bajo.")
+		s.fail(w, r, http.StatusBadRequest, textos.CodigoBuscaNotIdentifier.T(ctx), textos.CodigoBuscaSymbolsAre.T(ctx))
 		return
 	}
 	org, err := s.q.GetOrgBySlug(ctx, orgSlug)
@@ -103,7 +104,7 @@ func (s *Server) symbolDefinitionOut(w http.ResponseWriter, r *http.Request, u s
 	if raw := strings.TrimSpace(q.Get("en")); raw != "" {
 		n, ok := parseJump(raw)
 		if !ok {
-			s.fail(w, r, http.StatusBadRequest, "Eso no es un @N", "Escribe el número de un cambio, por ejemplo @35.")
+			s.fail(w, r, http.StatusBadRequest, textos.CodigoBuscaNotAnN.T(ctx), textos.CodigoBuscaTypeChange.T(ctx))
 			return
 		}
 		tx = n
@@ -113,18 +114,18 @@ func (s *Server) symbolDefinitionOut(w http.ResponseWriter, r *http.Request, u s
 	ref := vbase.ProjectRef{Org: org, Project: p}
 	vm := vcodigo.SymDefOutVM{Partial: q.Get("parcial") == "1", Name: name, Project: ui.FullName(org.Slug, p.Slug), Base: ref.Base(),
 		TextURL: "/buscar/codigo?" + url.Values{"q": {name}, "pal": {"1"}}.Encode()}
-	vm.Page = s.liteUser(w, r, &u, "inicio", "Definición de "+name, vbase.Crumb{Label: vm.Project, Href: ref.Base()}, vbase.Crumb{Label: "Definición de " + name})
+	vm.Page = s.liteUser(w, r, &u, "inicio", textos.CodigoBuscaDefinitionOf.T(ctx, name), vbase.Crumb{Label: vm.Project, Href: ref.Base()}, vbase.Crumb{Label: textos.CodigoBuscaDefinitionOf.T(ctx, name)})
 	res, err := usos.Search{Authz: s.authz, Q: s.q, DB: s.pool, JD: s.jd}.Definitions(ctx, actorOf(&u),
 		usos.DefQuery{Project: p, Name: name, Path: file, Line: line, Tx: tx, Range: codesearch.Range{After: after}})
 	codesearch.Leave(ctx) // ya no busca: quien lea despacio la página no retiene el hueco
 	tope.Heavy.Yield(ctx, searchPageMemory)
 	switch {
 	case errors.Is(err, usos.ErrNoFile):
-		vm.Err = "Ese archivo no existe en este @N."
+		vm.Err = textos.CodigoBuscaNoSuchFile.T(ctx)
 	case errors.Is(err, codesearch.ErrBusy):
-		vm.Err = "Hay demasiadas búsquedas a la vez. Espera unos segundos y vuelve a intentarlo."
+		vm.Err = textos.CodigoBuscaBusyHead.T(ctx) + " " + textos.CodigoBuscaWaitRetry.T(ctx)
 	case errors.Is(err, codesearch.ErrQuota):
-		vm.Err = "Has gastado mucho tiempo de búsqueda. Espera un minuto."
+		vm.Err = textos.CodigoBuscaSpentHead.T(ctx) + " " + textos.CodigoBuscaWaitMinute.T(ctx)
 	case err != nil:
 		s.jigdFail(w, r, err)
 		return
@@ -149,7 +150,7 @@ func (s *Server) symDefOutResult(ctx context.Context, ref vbase.ProjectRef, vm v
 		vm.From += ":" + strconv.Itoa(res.Line)
 		vm.FromHref += "#L" + strconv.Itoa(res.Line)
 	}
-	vm.Note = res.Note
+	vm.Note = res.NoteIn(ctx)
 	if vm.Note != "" {
 		return vm
 	}
@@ -157,8 +158,8 @@ func (s *Server) symDefOutResult(ctx context.Context, ref vbase.ProjectRef, vm v
 		base := "/" + url.PathEscape(d.Org) + "/" + url.PathEscape(d.Slug)
 		l := vbase.CodeLinks{Base: base, Tx: d.Tx}
 		row := vcodigo.SymDefOutRow{Project: ui.FullName(d.Org, d.Slug), Href: l.PermaFile(d.Def.Path) + "#L" + strconv.Itoa(d.Def.Line),
-			Path: d.Def.Path, Line: d.Def.Line, Kind: d.Def.Kind, KindLabel: symKindLabel(d.Def.Kind), Scope: d.Def.Scope, Sig: d.Def.Sig,
-			Package: d.Package, Sure: d.Certainty == usos.Sure, Why: strings.Join(d.Why, "; "),
+			Path: d.Def.Path, Line: d.Def.Line, Kind: d.Def.Kind, KindLabel: symKindLabelIn(ctx, d.Def.Kind), Scope: d.Def.Scope, Sig: d.Def.Sig,
+			Package: d.Package, Sure: d.Certainty == usos.Sure, Why: strings.Join(d.Reasons(ctx), "; "),
 			UsesURL:  "/buscar/usos?" + url.Values{"proyecto": {d.Org + "/" + d.Slug}, "nombre": {d.Def.Name}, "ruta": {d.Def.Path}, "linea": {strconv.Itoa(d.Def.Line)}}.Encode(),
 			LocalURL: base + "/simbolos?q=" + url.QueryEscape(d.Def.Name)}
 		for _, x := range d.Imports {
@@ -173,22 +174,22 @@ func (s *Server) symDefOutResult(ctx context.Context, ref vbase.ProjectRef, vm v
 	}
 	for _, x := range res.Unsearched {
 		vm.Unsearched = append(vm.Unsearched, vbase.GlobalCodeSkipVM{Name: ui.FullName(x.Org, x.Slug),
-			SearchURL: "/" + url.PathEscape(x.Org) + "/" + url.PathEscape(x.Slug) + "/simbolos?q=" + url.QueryEscape(vm.Name), Why: x.Why})
+			SearchURL: "/" + url.PathEscape(x.Org) + "/" + url.PathEscape(x.Slug) + "/simbolos?q=" + url.QueryEscape(vm.Name), Why: x.WhyIn(ctx)})
 	}
 	// «Ninguno» solo se afirma si se miró todo.
 	switch {
 	case len(res.Found) > 0:
-		vm.Headline = vbase.Plural(len(res.Found), "definición", "definiciones") + " que este archivo importa"
+		vm.Headline = textos.CodigoBuscaDefsImported.T(ctx, len(res.Found))
 	case res.Next == "" && res.Stopped == "" && len(res.Unsearched) == 0:
-		vm.Headline = "Ningún otro proyecto a tu alcance define lo que este archivo importa con ese nombre (" + vbase.Plural(res.Searched, "proyecto mirado", "proyectos mirados") + ")"
+		vm.Headline = textos.CodigoBuscaNoneDefines.T(ctx, textos.CodigoBuscaProjectsChecked.T(ctx, res.Searched))
 	default:
-		vm.Headline = "No se encontró en lo que se miró (" + vbase.Plural(res.Searched, "proyecto", "proyectos") + ")"
+		vm.Headline = textos.CodigoBuscaNotFoundChecked.T(ctx, textos.CodigoBuscaProjects.T(ctx, res.Searched))
 	}
 	switch res.Stopped {
 	case usos.StopTime:
-		vm.Stopped = "Se acabó el tiempo de esta búsqueda antes de llegar a todos los proyectos."
+		vm.Stopped = textos.CodigoBuscaStopTime.T(ctx)
 	case usos.StopFiles:
-		vm.Stopped = "Se llegó al máximo de esta búsqueda antes de mirar todos los proyectos."
+		vm.Stopped = textos.CodigoBuscaStopFiles.T(ctx)
 	}
 	line := ""
 	if res.Line > 0 {

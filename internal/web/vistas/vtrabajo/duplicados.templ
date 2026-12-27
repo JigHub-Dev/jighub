@@ -1,6 +1,10 @@
 package vtrabajo
 
-import "strconv"
+import (
+	"strconv"
+
+	"jighub/internal/textos"
+)
 
 // duplicatesSlot es el hueco bajo el título: se llena al dejar de escribir.
 templ duplicatesSlot(url, input string) {
@@ -10,15 +14,15 @@ templ duplicatesSlot(url, input string) {
 templ DuplicatesList(vm DuplicatesVM) {
 	if len(vm.Items) > 0 {
 		<div class="campo-ayuda">
-			<p>Ya hay títulos parecidos. Mira si es lo mismo antes de abrir otro:</p>
+			<p>{ textos.IssuesNTitulosParecidos.T(ctx) }</p>
 			<ul>
 				for _, c := range vm.Items {
 					<li>
 						<a href={ templ.SafeURL(vm.Base + strconv.Itoa(c.Number)) } target="_blank" rel="noopener">{ "#" + strconv.Itoa(c.Number) + " " + c.Title }</a>
 						if !c.Open {
-							<span class="mut">(cerrado)</span>
+							<span class="mut">{ textos.IssuesNCerradoEntre.T(ctx) }</span>
 						}
-						<span class="sr">(se abre en otra pestaña)</span>
+						<span class="sr">{ textos.IssuesNOtraPestana.T(ctx) }</span>
 					</li>
 				}
 			</ul>

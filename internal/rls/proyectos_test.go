@@ -133,7 +133,7 @@ type proyectos struct {
 	tablas  []string
 	columna map[string]string
 	lista   map[string]bool
-	padre   map[string]hija // board_items y proposal_auto_merges copian org_id de otro padre
+	padre   map[string]hija // proposal_auto_merges copia org_id de otro padre
 }
 
 func (p proyectos) valor(table, project string) string {
@@ -261,6 +261,10 @@ func TestLaMigracionDiceLosProyectosCruzados(t *testing.T) {
 		}
 	}
 	if _, err := p.admin.Exec(ctx, "DELETE FROM goose_db_version WHERE version_id = 20261231887300"); err != nil {
+		t.Fatal(err)
+	}
+	// La migración que se repite nombra board_items, que una posterior quita: mientras corre hace falta una tabla en su lugar.
+	if _, err := p.admin.Exec(ctx, "CREATE TABLE board_items (org_id uuid, project_id uuid)"); err != nil {
 		t.Fatal(err)
 	}
 	var log bytes.Buffer

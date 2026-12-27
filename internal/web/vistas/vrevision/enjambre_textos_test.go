@@ -13,7 +13,7 @@ import (
 
 // Una sola tarea va en singular, y entre «Preguntó» y la hora hay un espacio.
 func TestTextosDelEnjambre(t *testing.T) {
-	if got := orgSwarmWorking(panorama.Project{Taken: 1}); !strings.Contains(got, "cola: 1 tomada, 0 esperando") {
+	if got := orgSwarmWorking(context.Background(), panorama.Project{Taken: 1}); !strings.Contains(got, "cola: 1 tomada, 0 esperando") {
 		t.Errorf("cola: %q", got)
 	}
 	var b strings.Builder

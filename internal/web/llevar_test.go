@@ -133,7 +133,8 @@ func (j *edToy) troncoOp(op string, args map[string]any) (any, *jigd.Error) {
 		return map[string]any{"landed": false, "nothing_to_land": true, "already_in_trunk": true}, nil
 	case j.hold:
 		motive, _ := args["motive"].(string)
-		v1.pending = []any{map[string]any{"id": "A1", "state": "pending", "motive": motive + " (injerto de @" + strconv.Itoa(n) + ")", "agent": args["agent"]}}
+		v1.pending = []any{map[string]any{"id": "A1", "state": "pending", "motive": motive, "agent": args["agent"],
+			"provenance_v": 1, "grafted_from": map[string]any{"trunk": "principal", "from": n, "to": n, "squash": false, "exact": true}, "reverts": nil}}
 		return map[string]any{"landed": false, "pending": true, "approval": "A1"}, nil
 	}
 	v1.tip++
@@ -262,15 +263,16 @@ func TestLlevarUnCambioQueEsperaAprobacion(t *testing.T) {
 }
 
 // heldInV1 deja esperando en v1 un injerto que llevó otro agente.
-func heldInV1(toy *edToy, motive string) *edTroncos {
+func heldInV1(toy *edToy, from int) *edTroncos {
 	v1 := toy.conV1()
-	v1.pending = []any{map[string]any{"id": "A1", "state": "pending", "agent": "robot", "motive": motive}}
+	v1.pending = []any{map[string]any{"id": "A1", "state": "pending", "agent": "robot", "motive": "arreglo",
+		"provenance_v": 1, "grafted_from": map[string]any{"trunk": "principal", "from": from, "to": from}, "reverts": nil}}
 	return v1
 }
 
 func TestDecidirUnaAprobacionDeOtroTronco(t *testing.T) {
 	e, toy := newEdEnv(t)
-	v1 := heldInV1(toy, "arreglo (injerto de @2)") // @2 lo escribió luis
+	v1 := heldInV1(toy, 2) // @2 lo escribió luis
 
 	expect(t, e.get(t, "/equipo/jig/aprobaciones"), 200, `name="destino" value="v1"`, "/aprobaciones/A1/aprobar")
 	expect(t, e.get(t, "/equipo/jig/aprobaciones/A1/cambios?destino=v1"), 200, "a.go", "retenido")
@@ -283,9 +285,27 @@ func TestDecidirUnaAprobacionDeOtroTronco(t *testing.T) {
 	}
 }
 
+// Sin origen conocido, lo decide otra persona sabiendo que no consta, y nunca quien lo mandó.
+func TestDecidirLoQueNoConstaDeDondeViene(t *testing.T) {
+	for _, c := range []struct {
+		agent  string
+		decide bool
+	}{{"robot", true}, {"ana", false}} {
+		e, toy := newEdEnv(t)
+		v1 := toy.conV1()
+		v1.pending = []any{map[string]any{"id": "A1", "state": "pending", "agent": c.agent, "motive": "arreglo", "provenance_v": 1, "provenance_unknown": true}}
+
+		expect(t, e.get(t, "/equipo/jig/aprobaciones"), 200, "no consta de dónde viene")
+		e.postForm(t, "/equipo/jig/aprobaciones/A1/aprobar", url.Values{"destino": {"v1"}})
+		if got := len(v1.decided) == 1; got != c.decide {
+			t.Errorf("mandado por %s: aprobado %v, quería %v", c.agent, got, c.decide)
+		}
+	}
+}
+
 func TestNoDecideElInjertoDeLoSuyo(t *testing.T) {
 	e, toy := newEdEnv(t)
-	v1 := heldInV1(toy, "arreglo (injerto de @1)") // @1 lo escribió ana
+	v1 := heldInV1(toy, 1) // @1 lo escribió ana
 
 	expect(t, e.get(t, "/equipo/jig/aprobaciones"), 200, "es en parte tuyo")
 	e.postForm(t, "/equipo/jig/aprobaciones/A1/aprobar", url.Values{"destino": {"v1"}})

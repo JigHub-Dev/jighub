@@ -13,9 +13,11 @@ import (
 	"jighub/internal/api"
 	"jighub/internal/audit"
 	"jighub/internal/authz"
+	"jighub/internal/idioma"
 	"jighub/internal/issueimport"
 	"jighub/internal/rls"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/tope"
 	"jighub/internal/web/vistas/vbase"
 	"jighub/internal/web/vistas/vtrabajo"
@@ -109,7 +111,7 @@ func (s *Server) issueImportForm(w http.ResponseWriter, r *http.Request, ref vba
 	if !s.importGate(w, r, ref, u) {
 		return
 	}
-	pg, err := s.issuePage0(r.Context(), ref, u, "Importar issues", vbase.Crumb{Label: "Importar"})
+	pg, err := s.issuePage0(r.Context(), ref, u, textos.IssuesIImpUiTitulo.T(r.Context()), vbase.Crumb{Label: textos.IssuesIImpUiBoton.T(r.Context())})
 	if err != nil {
 		s.jigdFail(w, r, err)
 		return
@@ -139,7 +141,7 @@ func (s *Server) issueImportStart(w http.ResponseWriter, r *http.Request, ref vb
 	if s.mig != nil { // con una migración viva no arranca; el turno se retiene hasta que la importación queda anotada
 		release, err := s.mig.Claim(r.Context(), u.ID)
 		if accounts.KindOf(err) != 0 {
-			s.finish(w, r, ref.Base()+"/issues/importar?origen="+kind, errString(err.Error()), "")
+			s.finish(w, r, ref.Base()+"/issues/importar?origen="+kind, errString(idioma.Mensaje(r.Context(), err)), "")
 			return
 		} else if err != nil {
 			s.jigdFail(w, r, err)
@@ -160,17 +162,17 @@ func (s *Server) issueImportStart(w http.ResponseWriter, r *http.Request, ref vb
 	}
 	switch {
 	case errors.Is(err, issueimport.ErrBusy):
-		s.avisoSet(w, "aviso", err.Error())
+		s.avisoSet(w, "aviso", idioma.Mensaje(r.Context(), err))
 		http.Redirect(w, r, ref.Base()+"/issues/importar/run/"+run.ID, http.StatusSeeOther)
 		return
 	case err != nil:
 		var rl *issueimport.RateLimitError
 		if errors.As(err, &rl) || errors.Is(err, issueimport.ErrRepoName) || errors.Is(err, issueimport.ErrServer) || errors.Is(err, issueimport.ErrOrigin) ||
 			errors.Is(err, issueimport.ErrNotFound) || errors.Is(err, issueimport.ErrAuth) || errors.Is(err, issueimport.ErrTooMany) || errors.Is(err, issueimport.ErrPerson) || errors.Is(err, issueimport.ErrLimit) {
-			s.finish(w, r, back, errString(err.Error()), "")
+			s.finish(w, r, back, errString(idioma.Mensaje(r.Context(), err)), "")
 			return
 		}
-		s.finish(w, r, back, errString(messageFor(r.Context(), err, "No pude importar. Comprueba el origen, el repositorio y el token, y vuelve a intentarlo.")), "")
+		s.finish(w, r, back, errString(messageFor(r.Context(), err, textos.IssuesIImpUiNoPude.T(r.Context()))), "")
 		return
 	}
 	s.audit.Log(r.Context(), audit.Event{
@@ -189,10 +191,10 @@ func (s *Server) importCheck(uid, project uuid.UUID) func(context.Context) error
 			return err
 		}
 		if p.IssuesOff {
-			return issueimport.Stop("Los issues de este proyecto se apagaron. Lo importado hasta aquí se queda.")
+			return issueimport.StopIn(textos.IssuesIImpUiApagados)
 		}
 		if p.ArchivedAt.Valid {
-			return issueimport.Stop("El proyecto se archivó. Lo importado hasta aquí se queda.")
+			return issueimport.StopIn(textos.IssuesIImpUiArchivado)
 		}
 		return s.authz.Recheck(ctx, &uid, authz.ProjectSettings, authz.ProjectRes(p))
 	}
@@ -228,7 +230,7 @@ func (s *Server) issueImportRun(w http.ResponseWriter, r *http.Request, ref vbas
 	if !ok {
 		return
 	}
-	pg, err := s.issuePage0(r.Context(), ref, u, "Importación desde "+run.Name, vbase.Crumb{Label: "Importar", Href: ref.Base() + "/issues/importar"}, vbase.Crumb{Label: run.Repo})
+	pg, err := s.issuePage0(r.Context(), ref, u, textos.IssuesIImpUiDesdeTitulo.T(r.Context(), run.Name), vbase.Crumb{Label: textos.IssuesIImpUiBoton.T(r.Context()), Href: ref.Base() + "/issues/importar"}, vbase.Crumb{Label: run.Repo})
 	if err != nil {
 		s.jigdFail(w, r, err)
 		return

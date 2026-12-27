@@ -157,7 +157,7 @@ func (a *API) retryOutput(ctx context.Context, p store.Project, run uint64, x *i
 	}
 	for _, r := range runs.Runs {
 		if r.RunID == run && r.Output != nil && *r.Output != "" {
-			text, cut := logTail(issues.CleanOutput(*r.Output), retryOutputMax)
+			text, cut := jigd.LogTail(issues.CleanOutput(*r.Output), retryOutputMax)
 			x.Output, x.Cut = text, cut || len(*r.Output) >= 64<<10
 			return
 		}

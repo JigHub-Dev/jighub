@@ -10,6 +10,7 @@ import (
 
 	"jighub/internal/authz"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // TeamProject es un proyecto cuyo acceso administra quien pregunta, con lo que el equipo tiene dado directamente en él.
@@ -68,15 +69,15 @@ func (s *Service) BulkTeamProjects(ctx context.Context, c Caller, org store.Orga
 	var res BulkResult
 	switch {
 	case !c.Actor.IsHuman() || c.Actor.Token != nil:
-		return res, forbidden("El acceso a los proyectos lo decide una persona, en la web.")
+		return res, errFijo(KindForbidden, textos.OrgCAccesoLoDecidePersona)
 	case role == authz.RoleOwner:
-		return res, invalid("En bloque no se da el rol de dueño: hazlo en el acceso de cada proyecto.")
+		return res, errFijo(KindInvalid, textos.OrgCBloqueSinDueno)
 	case role != "" && !role.Valid():
-		return res, atField(invalid("Elige un rol: reader, contributor o maintainer."), badLinkRole)
+		return res, atField(errFijo(KindInvalid, textos.OrgCEligeRol), badLinkRole)
 	case len(projects) == 0:
-		return res, invalid("No hay ningún proyecto marcado.")
+		return res, errFijo(KindInvalid, textos.OrgCSinProyectoMarcado)
 	case len(projects) > MaxBulkMembers:
-		return res, invalid("De una vez van como mucho %d proyectos.", MaxBulkMembers)
+		return res, errCon1(KindInvalid, textos.OrgCProyectosDeUnaVez, MaxBulkMembers)
 	}
 	managed, err := s.ManagedTeamProjects(ctx, c, org, teamID)
 	if err != nil {
@@ -94,9 +95,9 @@ func (s *Service) BulkTeamProjects(ctx context.Context, c Caller, org store.Orga
 		found = true
 		switch {
 		case role == "" && x.Role == "":
-			res.skip(x.Project.Slug, "el equipo no tenía acceso dado ahí")
+			res.skip(x.Project.Slug, textos.OrgCSinAccesoDado.T(ctx))
 		case role != "" && x.Role == role:
-			res.skip(x.Project.Slug, "ya tenía ese rol")
+			res.skip(x.Project.Slug, textos.OrgCYaTeniaRol.T(ctx))
 		case role == "":
 			err = res.one(x.Project.ID, x.Project.Slug, func() error { return s.RemoveProjectRole(ctx, c, x.Project, x.grant) })
 		default:
@@ -107,7 +108,7 @@ func (s *Service) BulkTeamProjects(ctx context.Context, c Caller, org store.Orga
 		}
 	}
 	if !found {
-		return res, forbidden("No administras el acceso de ninguno de esos proyectos.")
+		return res, errFijo(KindForbidden, textos.OrgCNoAdministrasNinguno)
 	}
 	return res, nil
 }

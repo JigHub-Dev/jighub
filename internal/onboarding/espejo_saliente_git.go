@@ -68,19 +68,19 @@ func (s *Service) sendPush(ctx context.Context, m store.ProjectPushMirror, p sto
 	pol := s.pushPolicy()
 	u, err := pol.CheckGit(ctx, m.Url)
 	if err != nil {
-		return out, &Failure{Code: CodeNotFound, Permanent: true, Msg: "La dirección del destino ya no es válida: " + motivo.De(err, "revísala.")}
+		return out, &Failure{Code: CodeNotFound, Permanent: true, Msg: "La dirección del destino ya no es válida: " + motivo.De(err, "revísala.")} // idioma: no (se guarda; al pintarlo, textos.EntregaBEnvioGuardado y EntregaEGuardado)
 	}
 	token := ""
 	if len(m.TokenSealed) > 0 {
 		if token, err = s.open(m.ID, m.TokenSealed); err != nil {
-			return out, &Failure{Code: PauseToken, Permanent: true, Msg: "No se pudo abrir el token guardado: pega uno nuevo y reintenta."}
+			return out, &Failure{Code: PauseToken, Permanent: true, Msg: "No se pudo abrir el token guardado: pega uno nuevo y reintenta."} // idioma: no (se guarda; al pintarlo, textos.EntregaBEnvioGuardado y EntregaEGuardado)
 		}
 	}
 	var sshEnv []string
 	if u.Scheme == "ssh" {
 		k, err := s.Q.GetDeployKey(ctx, p.ID)
 		if errors.Is(err, pgx.ErrNoRows) {
-			return out, &Failure{Code: PauseToken, Permanent: true, Msg: "Este proyecto no tiene llave: apaga el envío y configúralo de nuevo."}
+			return out, &Failure{Code: PauseToken, Permanent: true, Msg: "Este proyecto no tiene llave: apaga el envío y configúralo de nuevo."} // idioma: no (se guarda; al pintarlo, textos.EntregaBEnvioGuardado y EntregaEGuardado)
 		}
 		if err != nil {
 			return out, err
@@ -94,7 +94,7 @@ func (s *Service) sendPush(ctx context.Context, m store.ProjectPushMirror, p sto
 	}
 	tr, err := newTransport(u, token, sshEnv, pol.AllowHTTP, pol.AllowPrivate)
 	if err != nil {
-		return out, &Failure{Code: CodeGit, Msg: oculto("No se pudo preparar la conexión con el destino.", err)}
+		return out, &Failure{Code: CodeGit, Msg: oculto("No se pudo preparar la conexión con el destino.", err)} // idioma: no (se guarda; al pintarlo, textos.EntregaBEnvioGuardado y EntregaEGuardado)
 	}
 	defer tr.close()
 	dir := filepath.Join(s.WorkDir, "importaciones", pushDirPrefix+uuid.NewString()+".git")
@@ -131,19 +131,25 @@ func (s *Service) preparePush(ctx context.Context, dir string, tr *transport, u 
 	var out pushCopy
 	limit := s.pushLimit()
 	var base uint64
-	if m.LastTx > 0 && commitRe.MatchString(m.LastHead) {
+	// look mira si la rama del destino sigue en lo último enviado: entonces basta con lo posterior.
+	look := func() error {
+		base = 0
+		if m.LastTx == 0 || !commitRe.MatchString(m.LastHead) {
+			return nil
+		}
 		if err := newPushRepo(ctx, dir); err != nil {
-			return out, err
+			return err
 		}
 		has, err := s.destinationHead(ctx, dir, tr, u, token, m.Branch, limit, false)
-		if err != nil {
-			return out, err
-		}
-		if has == m.LastHead {
+		if err == nil && has == m.LastHead {
 			base = uint64(m.LastTx)
 		}
+		return err
 	}
-	for { // como mucho dos vueltas: de «lo nuevo» a «todo», nunca al revés
+	if err := look(); err != nil {
+		return out, err
+	}
+	for { // como mucho tres vueltas: «lo nuevo», «lo nuevo con los archivos del destino» y «todo», nunca al revés
 		if base == 0 { // sin la confirmación ajena que se haya traído para mirar
 			if err := newPushRepo(ctx, dir); err != nil {
 				return out, err
@@ -167,13 +173,26 @@ func (s *Service) preparePush(ctx context.Context, dir string, tr *transport, u 
 		case b.Size == 0: // tronco sin cambios
 			return out, nil
 		}
-		if err := unbundle(ctx, dir, file, b.Head); err != nil {
+		var lazy int64 // tope de la carpeta mientras git puede pedir archivos al destino; la historia entera no pide nada
+		if base > 0 {
+			lazy = 2 * limit
+		}
+		if err := unbundle(ctx, dir, tr, file, b.Head, lazy); err != nil {
+			why := redact(err.Error(), token)
+			if base > 0 && !tr.withFiles { // el destino no dio los archivos que faltaban: se le mira otra vez, con ellos
+				slog.Warn("envío: no se pudo abrir lo nuevo; se mira el destino con sus archivos", "envío", m.ID, "error", why) // idioma: no (registro)
+				tr.withFiles = true
+				if err := look(); err != nil {
+					return out, err
+				}
+				continue
+			}
 			if base > 0 { // lo nuevo no basta por sí solo: se pide todo
-				slog.Warn("envío: no se pudo abrir lo nuevo; se pide la historia entera", "envío", m.ID, "error", err)
+				slog.Warn("envío: no se pudo abrir lo nuevo; se pide la historia entera", "envío", m.ID, "error", why) // idioma: no (registro)
 				base = 0
 				continue
 			}
-			return out, &Failure{Code: CodeGit, Msg: oculto("No se pudo preparar la historia que se iba a enviar. Se vuelve a probar solo.", err)}
+			return out, &Failure{Code: CodeGit, Msg: oculto("No se pudo preparar la historia que se iba a enviar. Se vuelve a probar solo.", err)} // idioma: no (se guarda; al pintarlo, textos.EntregaBEnvioGuardado y EntregaEGuardado)
 		}
 		// Las claves de los mensajes salen tapadas (espejo_saliente_tapado.go).
 		head, err := s.maskPush(ctx, dir, tr, u, token, m, limit, base > 0, b.Head)
@@ -197,19 +216,23 @@ func newPushRepo(ctx context.Context, dir string) error {
 		}
 	}
 	if _, err := gitRun(ctx, dir, nil, "", "init", "--bare", "-q"); err != nil {
-		return &Failure{Code: CodeGit, Msg: oculto("No se pudo preparar el envío en el servidor.", err)}
+		return &Failure{Code: CodeGit, Msg: oculto("No se pudo preparar el envío en el servidor.", err)} // idioma: no (se guarda; al pintarlo, textos.EntregaBEnvioGuardado y EntregaEGuardado)
 	}
 	return nil
 }
 
 // destinationHead dice en qué confirmación está la rama del destino y la deja en dir, con su historia solo si whole. Vacío: no
-// existe la rama.
+// existe la rama. Sin whole no baja los archivos: git pide al abrir lo nuevo solo los que necesite (ver unbundle). Un destino
+// que no sabe filtrar los manda todos.
 func (s *Service) destinationHead(ctx context.Context, dir string, tr *transport, u *url.URL, token, branch string, limit int64, whole bool) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, pushTimeout)
 	defer cancel()
 	args := append(slices.Clone(tr.args), "fetch", "--no-tags", "--quiet")
 	if !whole {
 		args = append(args, "--depth=1")
+		if !tr.withFiles {
+			args = append(args, "--filter=blob:none")
+		}
 	}
 	args = append(args, "--", Remote(u), "+refs/heads/"+branch+":"+destRef)
 	cmd := gitsandbox.Command(ctx, dir, args...)
@@ -221,17 +244,17 @@ func (s *Service) destinationHead(ctx context.Context, dir string, tr *transport
 	err := cmd.Run()
 	close(done)
 	if g.tooBig.Load() || dirSize(dir) > limit {
-		return "", &Failure{Code: CodeTooBig, Permanent: true, Msg: "La rama del destino pesa más de lo que admite esta instalación: no se envió nada."}
+		return "", &Failure{Code: CodeTooBig, Permanent: true, Msg: "La rama del destino pesa más de lo que admite esta instalación: no se envió nada."} // idioma: no (se guarda; al pintarlo, textos.EntregaBEnvioGuardado y EntregaEGuardado)
 	}
 	if err != nil {
 		text := redact(out.String(), token)
 		switch {
 		case tr.blocked():
 			return "", blockedFailure()
-		case strings.Contains(strings.ToLower(text), "couldn't find remote ref"):
+		case strings.Contains(strings.ToLower(text), "couldn't find remote ref"): // idioma: no (lo que dice git)
 			return "", nil
 		case g.stalled.Load() || ctx.Err() != nil:
-			return "", &Failure{Code: CodeNetwork, Msg: "El destino tardó demasiado en contestar. Se vuelve a probar solo."}
+			return "", &Failure{Code: CodeNetwork, Msg: "El destino tardó demasiado en contestar. Se vuelve a probar solo."} // idioma: no (se guarda; al pintarlo, textos.EntregaBEnvioGuardado y EntregaEGuardado)
 		}
 		if f := tr.moved(ctx, text, "git-upload-pack"); f != nil {
 			return "", f
@@ -240,17 +263,26 @@ func (s *Service) destinationHead(ctx context.Context, dir string, tr *transport
 	}
 	head, err := gitRun(ctx, dir, nil, "", "rev-parse", "--verify", destRef)
 	if err != nil {
-		return "", &Failure{Code: CodeGit, Msg: oculto("No se pudo leer la rama del destino.", err)}
+		return "", &Failure{Code: CodeGit, Msg: oculto("No se pudo leer la rama del destino.", err)} // idioma: no (se guarda; al pintarlo, textos.EntregaBEnvioGuardado y EntregaEGuardado)
 	}
 	return strings.TrimSpace(head), nil
 }
 
-// unbundle mete en dir la historia del archivo y comprueba que acaba en head. El archivo se borra.
-func unbundle(ctx context.Context, dir, file, head string) error {
+// unbundle mete en dir la historia del archivo y comprueba que acaba en head. El archivo se borra. Lo nuevo puede venir como
+// diferencias contra archivos que solo tiene el destino: git se los pide, así que corre con la conexión y la credencial del envío.
+func unbundle(ctx context.Context, dir string, tr *transport, file, head string, limit int64) error {
 	defer os.Remove(file)
 	ctx, cancel := context.WithTimeout(ctx, pushTimeout)
 	defer cancel()
-	if _, err := gitRun(ctx, dir, nil, "", "-c", "protocol.file.allow=always", "fetch", "--no-tags", "--quiet", "--", file, "+refs/heads/main:"+sendRef); err != nil {
+	args := append(slices.Clone(tr.args), "-c", "protocol.file.allow=always", "fetch", "--no-tags", "--quiet", "--", file, "+refs/heads/main:"+sendRef)
+	done := make(chan struct{})
+	g := watch(dir, limit, 0, done, cancel) // lo que manda el destino no tiene por qué ser lo que dice
+	_, err := gitRun(ctx, dir, tr.env, "", args...)
+	close(done)
+	if g.tooBig.Load() {
+		return errors.New("la carpeta del envío pasa del tope") // idioma: no (error interno)
+	}
+	if err != nil {
 		return err
 	}
 	got, err := gitRun(ctx, dir, nil, "", "rev-parse", "--verify", sendRef)
@@ -258,7 +290,7 @@ func unbundle(ctx context.Context, dir, file, head string) error {
 		return err
 	}
 	if strings.TrimSpace(got) != head {
-		return fmt.Errorf("el bundle no acaba en la confirmación anunciada")
+		return fmt.Errorf("el bundle no acaba en la confirmación anunciada") // idioma: no (error interno)
 	}
 	return nil
 }
@@ -274,11 +306,11 @@ func bundleFailure(err error, limit int64) error {
 	}
 	switch {
 	case errors.Is(err, jigd.ErrBundleTooLarge):
-		return &Failure{Code: CodeTooBig, Permanent: true, Msg: fmt.Sprintf("La historia del proyecto pasa de %d MB, lo más que envía esta instalación: no se envió nada.", limit>>20)}
+		return &Failure{Code: CodeTooBig, Permanent: true, Msg: fmt.Sprintf("La historia del proyecto pasa de %d MB, lo más que envía esta instalación: no se envió nada.", limit>>20)} // idioma: no (se guarda; al pintarlo, textos.EntregaBEnvioGuardado y EntregaEGuardado)
 	case d.Reason == "private_paths":
-		return &Failure{Code: PushPrivate, Permanent: true, Msg: oculto(pushPrivateMsg, err)}
+		return &Failure{Code: PushPrivate, Permanent: true, Msg: oculto(pushPrivateMsg, err)} // idioma: no (se guarda; al pintarlo, textos.EntregaBEnvioGuardado y EntregaEGuardado)
 	case d.Reason == "private_content":
-		return &Failure{Code: PushContent, Permanent: true, Msg: oculto(pushContentMsg, err)}
+		return &Failure{Code: PushContent, Permanent: true, Msg: oculto(pushContentMsg, err)} // idioma: no (se guarda; al pintarlo, textos.EntregaBEnvioGuardado y EntregaEGuardado)
 	}
 	return pushJigd(err)
 }
@@ -301,7 +333,7 @@ func (s *Service) pushGit(ctx context.Context, tr *transport, u *url.URL, repo, 
 		return blockedFailure()
 	}
 	if ctx.Err() != nil {
-		return &Failure{Code: CodeNetwork, Msg: "El envío tardó demasiado y se detuvo. Se vuelve a probar solo."}
+		return &Failure{Code: CodeNetwork, Msg: "El envío tardó demasiado y se detuvo. Se vuelve a probar solo."} // idioma: no (se guarda; al pintarlo, textos.EntregaBEnvioGuardado y EntregaEGuardado)
 	}
 	if f := tr.moved(ctx, out.String(), "git-receive-pack"); f != nil {
 		return f

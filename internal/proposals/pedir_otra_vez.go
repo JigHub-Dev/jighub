@@ -7,6 +7,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // Volver a pedir revisión: a quien pidió cambios, o perdió su visto bueno, antes de la versión de ahora. El veredicto no se
@@ -21,7 +22,7 @@ func (r ReviewState) AskAgain(v Verdict, rev int) bool {
 // que les llega ahora el aviso: quien ya la tenía pendiente no se repite. Quién puede pedirlo lo decide quien llama.
 func (s *Service) AskReviewAgain(ctx context.Context, p store.Project, pr Proposal, asker store.User, can func(store.User) bool) (asked []string, err error) {
 	if pr.State != StateOpen {
-		return nil, fail("La propuesta #%d no está abierta.", pr.Number)
+		return nil, diTexto1(textos.RevisionUnionPedirNoAbierta, pr.Number)
 	}
 	st, err := s.ReviewState(ctx, p, pr)
 	if err != nil {

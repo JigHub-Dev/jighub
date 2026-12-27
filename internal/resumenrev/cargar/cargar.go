@@ -27,9 +27,9 @@ const (
 
 // Por qué no se miró por dentro un archivo (not_analyzed).
 const (
-	whyMany   = "el cambio pasa de lo que se mira por dentro (60 archivos, 8 MB)"
-	whyBig    = "pesa demasiado"
-	whyUnread = "no se pudo leer"
+	whyMany   = "el cambio pasa de lo que se mira por dentro (60 archivos, 8 MB)" // idioma: no
+	whyBig    = "pesa demasiado"                                                  // idioma: no
+	whyUnread = "no se pudo leer"                                                 // idioma: no
 )
 
 // JD es lo que se pide a jig; lo cumple *jigd.Client.
@@ -170,7 +170,7 @@ func readOwners(ctx context.Context, jd JD, project string, from, to uint64) (fi
 	case jigd.IsNotFound(err):
 		return nil, "", nil
 	case errors.As(err, &big) || jigd.IsUnsupportedFile(err) || err == nil && int64(len(b)) < info.Size:
-		return nil, "CODEOWNERS pesa demasiado o no se puede leer", nil
+		return nil, "CODEOWNERS pesa demasiado o no se puede leer", nil // idioma: no
 	case err != nil:
 		return nil, "", err
 	}
@@ -184,9 +184,9 @@ func readOwners(ctx context.Context, jd JD, project string, from, to uint64) (fi
 // askZones pregunta qué zonas de hoy retienen cada ruta. unknown dice que no se supo de alguna: nunca se calla como «no hay».
 func askZones(ctx context.Context, jd JD, project string, files []resumenrev.File, principal bool) (zones map[string][]string, unknown string) {
 	if !principal {
-		return nil, "las zonas que se saben preguntar son las de principal"
+		return nil, "las zonas que se saben preguntar son las de principal" // idioma: no
 	}
-	const failed = "no se pudieron leer las zonas del proyecto"
+	const failed = "no se pudieron leer las zonas del proyecto" // idioma: no
 	pol, err := jd.ApprovalPolicy(ctx, project)
 	if err != nil {
 		slog.WarnContext(ctx, "resumen de revisión: política de aprobación", "error", err)
@@ -205,7 +205,7 @@ func askZones(ctx context.Context, jd JD, project string, files []resumenrev.Fil
 				continue
 			}
 			if len(asked) >= maxZones {
-				return zones, "solo se preguntó la zona de las primeras 100 rutas"
+				return zones, "solo se preguntó la zona de las primeras 100 rutas" // idioma: no
 			}
 			asked[p] = true
 			z, err := jd.ZoneFor(ctx, project, p)
@@ -268,7 +268,7 @@ func Proposal(ctx context.Context, jd JD, props *proposals.Service, p store.Proj
 				f.New, has = after[c.Path]
 			}
 			if !had || !has {
-				f.Old, f.New, f.Unread = nil, nil, whyUnread+" o pasa de los topes (60 archivos, 8 MB, 1 MB cada uno)"
+				f.Old, f.New, f.Unread = nil, nil, whyUnread+" o pasa de los topes (60 archivos, 8 MB, 1 MB cada uno)" // idioma: no
 			}
 		}
 		files[i] = f
@@ -289,7 +289,7 @@ func overProposal(ctx context.Context, jd JD, p store.Project, base uint64, file
 	var zones map[string][]string
 	// En duda o desenlazado, hoy puede haber en ese nombre el código de otro proyecto.
 	if base == 0 || p.JigdDoubtMs != nil || p.JigdUnlinkedName != nil {
-		unread, unknown = "no hay base de la que leer CODEOWNERS", "no se pudieron leer las zonas del proyecto"
+		unread, unknown = "no hay base de la que leer CODEOWNERS", "no se pudieron leer las zonas del proyecto" // idioma: no
 	} else {
 		var err error
 		if owners, unread, err = readOwners(ctx, jd, p.JigdProject, base, base); err != nil {

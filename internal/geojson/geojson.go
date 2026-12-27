@@ -15,6 +15,8 @@ import (
 	"strings"
 
 	"jighub/internal/ajeno"
+	"jighub/internal/idioma"
+	"jighub/internal/textos"
 )
 
 const (
@@ -35,9 +37,9 @@ const (
 )
 
 var (
-	ErrNotGeoJSON = errors.New("no es un GeoJSON: falta un «type» de Feature, FeatureCollection o geometría")
-	ErrSyntax     = errors.New("el JSON no es válido")
-	ErrTooBig     = errors.New("el archivo pasa del tope para dibujarlo")
+	ErrNotGeoJSON = idioma.NuevoError(textos.ProyectoBaseAGeoNoEs)
+	ErrSyntax     = idioma.NuevoError(textos.ProyectoBaseAGeoJSON)
+	ErrTooBig     = idioma.NuevoError(textos.ProyectoBaseAGeoGrande)
 )
 
 // Prop es una propiedad de un elemento, siempre como texto.
@@ -492,18 +494,30 @@ func (r *reader) project() {
 func kind(points, lines, polygons int) string {
 	switch {
 	case points > 0 && lines == 0 && polygons == 0:
-		return pick(points, "Punto", "Puntos")
+		return pick(points, textos.ProyectoBaseAGeoPunto, textos.ProyectoBaseAGeoPuntos)
 	case lines > 0 && points == 0 && polygons == 0:
-		return pick(lines, "Línea", "Líneas")
+		return pick(lines, textos.ProyectoBaseAGeoLinea, textos.ProyectoBaseAGeoLineas)
 	case polygons > 0 && points == 0 && lines == 0:
-		return pick(polygons, "Polígono", "Polígonos")
+		return pick(polygons, textos.ProyectoBaseAGeoPoligono, textos.ProyectoBaseAGeoPoligonos)
 	}
-	return "Varias geometrías"
+	return textos.ProyectoBaseAGeoVarias.En(idioma.ES)
 }
 
-func pick(n int, one, many string) string {
+// pick es la forma que toca a n, en español: Element.Kind se guarda así y KindIn lo traduce al pintar.
+func pick(n int, one, many idioma.Texto) string {
 	if n == 1 {
-		return one
+		return one.En(idioma.ES)
 	}
-	return many
+	return many.En(idioma.ES)
+}
+
+// KindIn es la clase de un elemento (Element.Kind) en el idioma de ctx.
+func KindIn(ctx context.Context, kind string) string {
+	for _, t := range []idioma.Texto{textos.ProyectoBaseAGeoPunto, textos.ProyectoBaseAGeoPuntos, textos.ProyectoBaseAGeoLinea,
+		textos.ProyectoBaseAGeoLineas, textos.ProyectoBaseAGeoPoligono, textos.ProyectoBaseAGeoPoligonos, textos.ProyectoBaseAGeoVarias} {
+		if kind == t.En(idioma.ES) {
+			return t.T(ctx)
+		}
+	}
+	return kind
 }

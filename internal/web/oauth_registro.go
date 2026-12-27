@@ -5,7 +5,9 @@ import (
 	"net/http"
 
 	"jighub/internal/accounts"
+	"jighub/internal/idioma"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 )
 
@@ -30,13 +32,13 @@ func (s *Server) adminOAuthRegistration(w http.ResponseWriter, r *http.Request, 
 		return
 	}
 	if s.cfg.OAuthDynamic != nil {
-		s.finish(w, r, "/admin", errString("El registro lo fija JIGHUB_OAUTH_DYNAMIC_REGISTRATION: quita la variable para decidirlo aquí."), "")
+		s.finish(w, r, "/admin", textos.EntregaFFijo(errString(textos.EntregaFOauthFijado.En(idioma.ES)), textos.EntregaFOauthFijado), "")
 		return
 	}
 	open := r.PostFormValue("abrir") == "1"
-	msg := "Registro de aplicaciones cerrado."
+	msg := textos.EntregaFOauthCerrado.T(r.Context())
 	if open {
-		msg = "Registro de aplicaciones abierto."
+		msg = textos.EntregaFOauthAbierto.T(r.Context())
 	}
 	s.finish(w, r, "/admin", s.accounts.SetOAuthRegistration(r.Context(), c, open), msg)
 }

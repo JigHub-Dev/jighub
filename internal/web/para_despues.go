@@ -15,8 +15,10 @@ import (
 
 	"jighub/internal/authz"
 	"jighub/internal/conv"
+	"jighub/internal/idioma"
 	"jighub/internal/secciones"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/ui"
 	"jighub/internal/web/vistas/vbase"
 )
@@ -52,13 +54,13 @@ func (s *Server) savedLaterDo(w http.ResponseWriter, r *http.Request, ref vbase.
 		return
 	}
 	if errors.Is(err, conv.ErrSavedLaterFull) {
-		s.avisoSet(w, "aviso", vbase.Capitalize(err.Error())+".")
+		s.avisoSet(w, "aviso", vbase.Capitalize(idioma.Mensaje(r.Context(), err))+".")
 		http.Redirect(w, r, to, http.StatusSeeOther)
 		return
 	}
-	msg := "Guardada para después."
+	msg := textos.EnjambreParteGuardadaDespues.T(r.Context())
 	if !on {
-		msg = "Quitada de «Para después»."
+		msg = textos.EnjambreParteQuitadaDespues.T(r.Context())
 	}
 	s.finish(w, r, to, err, msg)
 }
@@ -79,11 +81,11 @@ func (s *Server) savedLaterPage(w http.ResponseWriter, r *http.Request, u store.
 	ctx := r.Context()
 	rows, err := s.savedLaterRows(ctx, u)
 	if err != nil {
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer lo que guardaste", err.Error())
+		s.fail(w, r, http.StatusInternalServerError, textos.EnjambreParteNoLeimosGuardado.T(ctx), err.Error())
 		return
 	}
 	vm := vbase.SavedLaterVM{Rows: rows}
-	vm.Page = s.liteUser(w, r, &u, "avisos", "Para después", vbase.Crumb{Label: "Avisos", Href: "/avisos"}, vbase.Crumb{Label: "Para después"})
+	vm.Page = s.liteUser(w, r, &u, "avisos", textos.EnjambreParteParaDespues.T(ctx), vbase.Crumb{Label: textos.BarraAvisos.T(ctx), Href: "/avisos"}, vbase.Crumb{Label: textos.EnjambreParteParaDespues.T(ctx)})
 	s.render(w, r, http.StatusOK, vbase.SavedLaterView(vm))
 }
 
@@ -122,7 +124,7 @@ func (s *Server) savedLaterRows(ctx context.Context, u store.User) ([]vbase.Save
 			row.What, row.Href, row.Field, row.Value = "Wiki", ref.Base()+"/wiki/"+x.Slug, "pagina", x.Slug
 		} else {
 			n := strconv.Itoa(int(x.Number))
-			row.What, row.Href, row.Field, row.Value = "Discusión #"+n, ref.Base()+"/discusiones/"+n, "discusion", n
+			row.What, row.Href, row.Field, row.Value = textos.EnjambreParteDiscusionN.T(ctx, n), ref.Base()+"/discusiones/"+n, "discusion", n
 		}
 		out = append(out, row)
 	}

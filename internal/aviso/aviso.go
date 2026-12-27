@@ -5,7 +5,6 @@ package aviso
 import (
 	"context"
 	"errors"
-	"fmt"
 	"log/slog"
 	"sync"
 	"time"
@@ -17,6 +16,8 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"jighub/internal/estado"
+	"jighub/internal/idioma"
+	"jighub/internal/textos"
 )
 
 // MaxText es lo más largo que puede ser el texto, en caracteres.
@@ -33,20 +34,28 @@ type Announcement struct {
 // ActiveAt dice si en ese momento se enseña.
 func (a Announcement) ActiveAt(t time.Time) bool { return !t.Before(a.Starts) && t.Before(a.Ends) }
 
+var (
+	errEmpty    = idioma.NuevoError(textos.EnjambreAgentesAvisoVacio)
+	errLong     = idioma.NuevoError(textos.EnjambreAgentesAvisoLargo(MaxText))
+	errNoEnd    = idioma.NuevoError(textos.EnjambreAgentesAvisoSinFinal)
+	errEndOrder = idioma.NuevoError(textos.EnjambreAgentesAvisoFinal)
+	errPast     = idioma.NuevoError(textos.EnjambreAgentesAvisoPasado)
+)
+
 // Check limpia el texto (plano y en una línea, como los incidentes) y dice por qué no se puede publicar.
 func Check(text string, starts, ends, now time.Time) (string, error) {
 	text = estado.CleanTitle(text)
 	switch {
 	case text == "":
-		return "", errors.New("Escribe el aviso.")
+		return "", errEmpty
 	case utf8.RuneCountInString(text) > MaxText:
-		return "", fmt.Errorf("El aviso pasa de %d caracteres.", MaxText)
+		return "", errLong
 	case ends.IsZero():
-		return "", errors.New("Di cuándo termina.")
+		return "", errNoEnd
 	case !ends.After(starts):
-		return "", errors.New("El final tiene que ser después del inicio.")
+		return "", errEndOrder
 	case !ends.After(now):
-		return "", errors.New("Ese final ya pasó.")
+		return "", errPast
 	}
 	return text, nil
 }

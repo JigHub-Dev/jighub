@@ -12,6 +12,7 @@ import (
 	"jighub/internal/authz"
 	"jighub/internal/issues"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 )
 
@@ -36,7 +37,7 @@ func (s *Server) errandsPage(w http.ResponseWriter, r *http.Request, ref vbase.P
 		s.notFound(w, r)
 		return
 	}
-	pg, err := s.dbPage(ctx, ref, u, "enjambre", "Recados a agentes", vbase.Crumb{Label: "Enjambre", Href: ref.Base() + "/enjambre"}, vbase.Crumb{Label: "Recados"})
+	pg, err := s.dbPage(ctx, ref, u, "enjambre", textos.EnjambreParteRecadosTitulo.T(ctx), vbase.Crumb{Label: textos.BarraEnjambre.T(ctx), Href: ref.Base() + "/enjambre"}, vbase.Crumb{Label: textos.EnjambreParteRecadosMiga.T(ctx)})
 	if err != nil {
 		s.jigdFail(w, r, err)
 		return
@@ -46,7 +47,7 @@ func (s *Server) errandsPage(w http.ResponseWriter, r *http.Request, ref vbase.P
 	}
 	list, err := s.issues.ErrandsSeenBy(ctx, s.authz, actorOf(u), ref.Project, convProject(ref))
 	if err != nil {
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer los recados", err.Error())
+		s.fail(w, r, http.StatusInternalServerError, textos.EnjambreParteNoLeimosRecados.T(ctx), err.Error())
 		return
 	}
 	vm := vbase.ErrandsVM{Page: pg, Base: ref.Base(), Agent: r.URL.Query().Get("agente"), CanSend: s.errandWebPerson(ctx, ref, u)}
@@ -77,31 +78,16 @@ func (s *Server) errandDone(w http.ResponseWriter, r *http.Request, ref vbase.Pr
 	case errors.Is(err, issues.ErrNoErrand):
 		code = "recado-no"
 	case err != nil:
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos guardar el recado", err.Error())
+		s.fail(w, r, http.StatusInternalServerError, textos.EnjambreParteNoGuardamosRecado.T(r.Context()), err.Error())
 		return
 	}
-	s.errandReturn(w, r, ref, code)
-}
-
-// errandReturn vuelve a donde estaba el formulario. «Me toca revisar» no cuelga del proyecto y lleva su propio aviso.
-func (s *Server) errandReturn(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, code string) {
-	to := r.FormValue("volver")
-	if to != "/por-revisar" && !strings.HasPrefix(to, "/por-revisar?") || strings.ContainsAny(to, "\r\n") {
-		s.done(w, r, ref, code, "")
-		return
-	}
-	f := flashTexts[code]
-	if code == "recado-mandado" {
-		f[1] = "Recado mandado. En «Recados a agentes» del proyecto verás cuándo le llega y cuándo lo acusa."
-	}
-	s.avisoSet(w, f[0], f[1])
-	http.Redirect(w, r, to, http.StatusSeeOther)
+	s.done(w, r, ref, code, "")
 }
 
 func (s *Server) errandCreate(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u store.User) {
 	ctx := r.Context()
 	if !s.errandWebPerson(ctx, ref, &u) {
-		s.errandReturn(w, r, ref, "nopuedes")
+		s.done(w, r, ref, "nopuedes", "")
 		return
 	}
 	number := func(k string) int {
@@ -151,16 +137,16 @@ func (s *Server) routesErrands(p *http.ServeMux) {
 
 func init() {
 	for k, v := range map[string][2]string{
-		"recado-mandado":   {"ok", "Recado mandado. Aquí verás cuándo le llega y cuándo lo acusa."},
-		"recado-retirado":  {"ok", "Recado retirado: si no le había llegado, ya no le llega."},
-		"recado-texto":     {"aviso", "Escribe el recado, de hasta 500 caracteres."},
-		"recado-horas":     {"aviso", "Un recado dura de 1 a 168 horas."},
-		"recado-a-quien":   {"aviso", "Di a quién: el nombre con que trabaja el agente o el número del issue que tiene tomado, una de las dos cosas."},
-		"recado-nadie":     {"aviso", "Nadie tiene tomado ese issue ahora."},
-		"recado-varios":    {"aviso", "Varias personas trabajan con ese nombre: mándalo al issue que tiene tomado."},
-		"recado-no-puedes": {"peligro", "Solo puede mandarle un recado quien responde por ese agente o quien gestiona el proyecto."},
-		"recado-tope":      {"aviso", "Hay demasiados recados sin leer: espera a que los lea o retira alguno."},
-		"recado-no":        {"aviso", "Ese recado ya no está."},
+		"recado-mandado":   {"ok", "Recado mandado. Aquí verás cuándo le llega y cuándo lo acusa."},                                                    // idioma: no (pendiente: flashTexts, ver textos.EnjambreParteFlash*)
+		"recado-retirado":  {"ok", "Recado retirado: si no le había llegado, ya no le llega."},                                                         // idioma: no (pendiente: flashTexts, ver textos.EnjambreParteFlash*)
+		"recado-texto":     {"aviso", "Escribe el recado, de hasta 500 caracteres."},                                                                   // idioma: no (pendiente: flashTexts, ver textos.EnjambreParteFlash*)
+		"recado-horas":     {"aviso", "Un recado dura de 1 a 168 horas."},                                                                              // idioma: no (pendiente: flashTexts, ver textos.EnjambreParteFlash*)
+		"recado-a-quien":   {"aviso", "Di a quién: el nombre con que trabaja el agente o el número del issue que tiene tomado, una de las dos cosas."}, // idioma: no (pendiente: flashTexts, ver textos.EnjambreParteFlash*)
+		"recado-nadie":     {"aviso", "Nadie tiene tomado ese issue ahora."},                                                                           // idioma: no (pendiente: flashTexts, ver textos.EnjambreParteFlash*)
+		"recado-varios":    {"aviso", "Varias personas trabajan con ese nombre: mándalo al issue que tiene tomado."},                                   // idioma: no (pendiente: flashTexts, ver textos.EnjambreParteFlash*)
+		"recado-no-puedes": {"peligro", "Solo puede mandarle un recado quien responde por ese agente o quien gestiona el proyecto."},                   // idioma: no (pendiente: flashTexts, ver textos.EnjambreParteFlash*)
+		"recado-tope":      {"aviso", "Hay demasiados recados sin leer: espera a que los lea o retira alguno."},                                        // idioma: no (pendiente: flashTexts, ver textos.EnjambreParteFlash*)
+		"recado-no":        {"aviso", "Ese recado ya no está."},                                                                                        // idioma: no (pendiente: flashTexts, ver textos.EnjambreParteFlash*)
 	} {
 		flashTexts[k] = v
 	}

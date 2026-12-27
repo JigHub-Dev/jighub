@@ -49,12 +49,6 @@ UPDATE conv_notices SET excerpt = '' WHERE project_id = $1 AND subject_kind = 'i
 -- name: InsertIssueTransfer :exec
 INSERT INTO issue_transfers (from_project_id, from_number, to_project_id, to_number, transferred_by) VALUES ($1, $2, $3, $4, $5);
 
--- Las tarjetas de tablero pasan al issue nuevo con su posición y sus valores (cuelgan del ítem). En la misma transacción en que
--- nace el nuevo, así que ningún tablero puede tenerlo ya. El estado visto no cambia: el nuevo nace con el del original.
--- name: MoveBoardItemsToIssue :exec
-UPDATE board_items SET project_id = sqlc.arg(to_project)::uuid, issue_number = sqlc.arg(to_number)::integer
-WHERE project_id = sqlc.arg(from_project)::uuid AND issue_number = sqlc.arg(from_number)::integer;
-
 -- name: GetIssueTransferFrom :one
 SELECT t.*, p.slug AS to_project_slug FROM issue_transfers t JOIN projects p ON p.id = t.to_project_id
 WHERE t.from_project_id = $1 AND t.from_number = $2;

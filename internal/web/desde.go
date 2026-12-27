@@ -12,6 +12,7 @@ import (
 
 	"jighub/internal/proposals"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 )
 
@@ -62,9 +63,9 @@ func (s *Server) propDesdeVM(r *http.Request, ref vbase.ProjectRef, u *store.Use
 	vm.Compara = &vbase.PropCompara{From: from, BaseFrom: old.BaseTx, BaseTo: cur.BaseTx}
 	switch {
 	case old.Files == 0: // liberar.go vacía las versiones anteriores
-		vm.Compara.Why = "La copia de la versión " + strconv.Itoa(from) + " se borró para liberar espacio: no se puede comparar con la actual."
+		vm.Compara.Why = textos.ProyectoVariosVersionBorrada.T(ctx, from)
 	case vm.Purged():
-		vm.Compara.Why = "La copia de los archivos se borró para liberar espacio: no se puede comparar."
+		vm.Compara.Why = textos.ProyectoVariosCopiaBorrada.T(ctx)
 	case old.BaseTx == cur.BaseTx:
 		vm.Compara.Same = s.props.SameFiles(ctx, vm.P, from, vm.P.Rev)
 	}
@@ -74,12 +75,12 @@ func (s *Server) propDesdeVM(r *http.Request, ref vbase.ProjectRef, u *store.Use
 // comentarios ni «visto»: una comparación no es haber visto la versión.
 func (s *Server) propCompareJSON(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User, pr proposals.Proposal) {
 	if u == nil {
-		s.writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "Entra para comparar versiones."})
+		s.writeJSON(w, http.StatusUnauthorized, map[string]string{"error": textos.ProyectoVariosEntraComparar.T(r.Context())})
 		return
 	}
 	from, err := strconv.Atoi(r.URL.Query().Get("desde"))
 	if err != nil || from < 1 || from >= pr.Rev {
-		s.writeJSON(w, http.StatusNotFound, map[string]string{"error": "Esa versión no es anterior a la actual."})
+		s.writeJSON(w, http.StatusNotFound, map[string]string{"error": textos.ProyectoVariosNoEsAnterior.T(r.Context())})
 		return
 	}
 	if r.URL.Query().Get("celdas") != "" { // por celdas (comparar_celdas.go)
@@ -99,7 +100,7 @@ func (s *Server) propCompareJSON(w http.ResponseWriter, r *http.Request, ref vba
 		s.writeJSON(w, http.StatusConflict, map[string]string{"error": err.Error()})
 		return
 	case err != nil:
-		s.writeJSON(w, http.StatusInternalServerError, map[string]string{"error": ownFault(ctx, "No pudimos comparar las versiones.", err)})
+		s.writeJSON(w, http.StatusInternalServerError, map[string]string{"error": ownFault(ctx, textos.ProyectoVariosNoComparar.T(ctx), err)})
 		return
 	case cmp.Why != "":
 		s.writeJSON(w, http.StatusConflict, map[string]string{"error": cmp.Why})
@@ -125,9 +126,9 @@ func (s *Server) propCompareJSON(w http.ResponseWriter, r *http.Request, ref vba
 		Removed int          `json:"removed"`
 		Label   label        `json:"label"`
 		Version int          `json:"version"`
-	}{Files: []islandFile{}, Version: pr.Rev, Label: label{Kind: "proposal", Motive: pr.Title, Rango: "propuesta #" + strconv.Itoa(pr.Number) + " · versión " + strconv.Itoa(from) + " a " + strconv.Itoa(pr.Rev)}}
+	}{Files: []islandFile{}, Version: pr.Rev, Label: label{Kind: "proposal", Motive: pr.Title, Rango: textos.ProyectoVariosRangoVersiones.T(ctx, pr.Number, from, pr.Rev)}}
 	for _, c := range cmp.Files {
-		f := propIslandFile(c.Change)
+		f := propIslandFile(ctx, c.Change)
 		if c.Missing == "" {
 			f.Cells = cellsKind(c.Path) // se pide con ?desde= y celdas=1
 		}

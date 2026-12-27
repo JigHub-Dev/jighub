@@ -2,13 +2,14 @@ package issues
 
 import (
 	"context"
-	"errors"
 	"slices"
 
 	"github.com/google/uuid"
 
 	"jighub/internal/conv"
+	"jighub/internal/idioma"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // El árbol de sub-issues de un issue, con todos sus niveles, y el orden de los hijos de cada padre. Puede seguir en otros
@@ -19,11 +20,12 @@ import (
 const MaxTreeNodes = 500
 
 // ErrOrder se devuelve al ordenar nombrando un issue que no es sub-issue directo, o nombrándolo dos veces.
-var ErrOrder = errors.New("el orden solo nombra sub-issues de este issue, cada uno una vez")
+var ErrOrder = idioma.NuevoError(textos.IssuesEOrden)
 
 // Node es un sub-issue dentro del árbol. Total y Closed cuentan lo que cuelga de él a cualquier nivel.
 type Node struct {
 	Ref
+	ID            uuid.UUID
 	Project       string    // slug de su proyecto; vacío si es el del issue del árbol
 	ProjectID     uuid.UUID // su proyecto
 	ParentProject string    // slug del proyecto de su padre; vacío si es el del issue del árbol
@@ -133,6 +135,12 @@ func (s *Service) Tree(ctx context.Context, p conv.Project, number int) (Tree, e
 	if err != nil {
 		return Tree{}, err
 	}
+	return s.TreeOf(ctx, p, i)
+}
+
+// TreeOf es Tree para quien ya leyó el issue.
+func (s *Service) TreeOf(ctx context.Context, p conv.Project, i Issue) (Tree, error) {
+	number := i.Number
 	type at struct {
 		project string
 		number  int
@@ -173,7 +181,7 @@ func (s *Service) Tree(ctx context.Context, p conv.Project, number int) (Tree, e
 			par := seen[r.ParentID]
 			seen[r.ID] = at{slug, int(r.Number)}
 			level = append(level, r.ID)
-			nodes = append(nodes, Node{Ref: ref(r.Number, r.Title, r.State, r.CloseReason), Project: slug, ProjectID: r.ProjectID,
+			nodes = append(nodes, Node{Ref: ref(r.Number, r.Title, r.State, r.CloseReason), ID: r.ID, Project: slug, ProjectID: r.ProjectID,
 				ParentProject: par.project, Parent: par.number, Depth: depth})
 		}
 	}

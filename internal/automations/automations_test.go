@@ -7,32 +7,32 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"jighub/internal/authz"
 	"jighub/internal/automations"
-	"jighub/internal/boards"
 	"jighub/internal/conv"
 	"jighub/internal/dbtest"
 	"jighub/internal/issues"
 	"jighub/internal/labels"
+	"jighub/internal/papelera"
 	"jighub/internal/store"
 )
 
 type env struct {
-	pool   *pgxpool.Pool
-	q      *store.Queries
-	iss    *issues.Service
-	lab    *labels.Service
-	boards *boards.Service
-	svc    *automations.Service
-	org    store.Organization
-	p      store.Project
-	cp     conv.Project
-	ana    store.User // mantiene la organización
-	beto   store.User // sin rol
-	actor  conv.Actor
-	bug    labels.Label
+	pool  *pgxpool.Pool
+	q     *store.Queries
+	iss   *issues.Service
+	lab   *labels.Service
+	svc   *automations.Service
+	org   store.Organization
+	p     store.Project
+	cp    conv.Project
+	ana   store.User // mantiene la organización
+	beto  store.User // sin rol
+	actor conv.Actor
+	bug   labels.Label
 }
 
 func setup(t *testing.T) env {
@@ -61,11 +61,9 @@ func setup(t *testing.T) env {
 	c.Member = func(_ context.Context, user, _ uuid.UUID) bool { return user == ana.ID }
 	lab := labels.New(q, c)
 	iss := issues.New(pool, q, c, lab)
-	bds := boards.New(pool, q, iss, lab)
-	bds.Hook()
 	bug, err := lab.Create(ctx, cp, false, labels.Input{Name: "fallo", Color: "d73a4a"})
 	must(err)
-	return env{pool: pool, q: q, iss: iss, lab: lab, boards: bds, svc: automations.New(pool, q, authz.New(q), iss, lab, bds, c),
+	return env{pool: pool, q: q, iss: iss, lab: lab, svc: automations.New(pool, q, authz.New(q), iss, lab, c),
 		org: org, p: p, cp: cp, ana: ana, beto: beto, actor: conv.User(ana.ID, "ana"), bug: bug}
 }
 
@@ -238,42 +236,56 @@ func TestTopePorHoraDejaEsperando(t *testing.T) {
 	}
 }
 
-func TestMoverYArchivarEnElTablero(t *testing.T) {
+// Una regla que movía o archivaba en un tablero sigue guardada, pero no se enseña, no actúa, no se enciende ni ocupa sitio.
+func TestUnaReglaDeUnaAccionRetiradaNoExiste(t *testing.T) {
 	e := setup(t)
 	ctx := context.Background()
-	b, err := e.boards.Create(ctx, e.org.ID, e.actor, boards.BoardInput{Title: "Camino"})
-	if err != nil {
+	var id uuid.UUID
+	if err := e.pool.QueryRow(ctx, `INSERT INTO automation_rules (project_id, trigger, action, enabled, disabled_reason, created_by)
+VALUES ($1, 'closed', 'archive', false, 'retirada', $2) RETURNING id`, e.p.ID, e.ana.ID).Scan(&id); err != nil {
 		t.Fatal(err)
 	}
-	f, err := e.boards.AddField(ctx, b, boards.FieldInput{Name: "Carril", Kind: boards.KindSelect, Options: []boards.OptionInput{{Name: "Urgente"}}})
-	if err != nil {
-		t.Fatal(err)
+	ana := authz.ActorOf(e.ana)
+	if list, err := e.svc.List(ctx, ana, e.cp); err != nil || len(list) != 0 {
+		t.Fatalf("se enseña: %v, %v", list, err)
 	}
-	e.create(t, automations.Input{Trigger: "labeled", Action: "move", Label: "fallo", Board: b.Number, Field: "Carril", Option: "Urgente"})
-	e.create(t, automations.Input{Trigger: "closed", Action: "archive", Board: b.Number})
-	n := e.issue(t, "roto")
-	e.label(t, n)
-	if got := e.run(t); got != 1 {
-		t.Fatalf("mover: %d", got)
+	if _, err := e.svc.SetEnabled(ctx, ana, e.cp, id, true); !errors.Is(err, automations.ErrNotFound) {
+		t.Fatalf("se deja encender: %v", err)
 	}
-	if k := e.count(t, `SELECT count(*) FROM board_values v JOIN board_items i ON i.id = v.item_id WHERE v.field_id = $1 AND i.issue_number = $2`, f.ID, n); k != 1 {
-		t.Fatalf("sin columna")
+	for range automations.MaxRules {
+		e.create(t, automations.Input{Trigger: "stale", Action: "notify", Days: 7})
 	}
-	if err := e.iss.Close(ctx, e.cp, n, e.actor, issues.Resolved, 0); err != nil {
-		t.Fatal(err)
+	if _, err := e.svc.Create(ctx, ana, e.cp, automations.Input{Trigger: "closed", Action: "archive"}); !errors.Is(err, automations.ErrPair) {
+		t.Fatalf("se deja crear: %v", err)
 	}
-	if got := e.run(t); got != 1 {
-		t.Fatalf("archivar: %d", got)
-	}
-	everyone := func(uuid.UUID) bool { return true }
-	list, err := e.boards.Archived(ctx, b, everyone)
-	if err != nil || len(list) != 1 {
-		t.Fatalf("archivados: %v, %v", list, err)
-	}
-	if err := e.iss.Reopen(ctx, e.cp, n, e.actor); err != nil {
-		t.Fatal(err)
-	}
-	if list, _ := e.boards.Archived(ctx, b, everyone); len(list) != 0 {
-		t.Fatalf("reabrir no lo devolvió")
+}
+
+// Lo guardado en la papelera con las columnas de antes todavía vuelve; una regla de una acción retirada, no.
+func TestRestaurarUnaReglaGuardadaConLasColumnasDeAntes(t *testing.T) {
+	e := setup(t)
+	ctx := context.Background()
+	scope := papelera.Scope{Org: e.org.ID, Project: e.p.ID}
+	for _, c := range []struct {
+		trigger, action string
+		want            error
+	}{{"closed", "label", nil}, {"closed", "archive", papelera.ErrGone}} {
+		r := e.create(t, automations.Input{Trigger: "stale", Action: "notify", Days: 7})
+		what := papelera.What{Kind: papelera.AutomationRule, ID: r.ID, Org: e.org.ID, Project: e.p.ID, Always: true}
+		if err := papelera.Delete(ctx, e.pool, authz.ActorOf(e.ana), what, func(ctx context.Context, tx pgx.Tx) error {
+			_, err := tx.Exec(ctx, `DELETE FROM automation_rules WHERE id = $1`, r.ID)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		var entry uuid.UUID
+		if err := e.pool.QueryRow(ctx, `UPDATE trash_entries SET data = jsonb_set(data, '{rows,automation_rules,0}',
+data->'rows'->'automation_rules'->0 || jsonb_build_object('board_id', NULL, 'field_id', NULL, 'option_id', NULL,
+'trigger', $1::text, 'action', $2::text, 'stale_days', NULL))
+WHERE data->'rows'->'automation_rules'->0->>'id' = $3 RETURNING id`, c.trigger, c.action, r.ID.String()).Scan(&entry); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := papelera.Restore(ctx, e.pool, scope, entry); !errors.Is(err, c.want) {
+			t.Fatalf("%s: %v, se esperaba %v", c.action, err, c.want)
+		}
 	}
 }

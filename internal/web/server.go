@@ -55,7 +55,9 @@ import (
 	"jighub/internal/deployments"
 	"jighub/internal/deps"
 	"jighub/internal/espacio"
+	"jighub/internal/esperapormi"
 	"jighub/internal/estadisticas"
+	"jighub/internal/idioma"
 	"jighub/internal/imgproxy"
 	"jighub/internal/index"
 	"jighub/internal/informeuso"
@@ -98,6 +100,7 @@ import (
 	"jighub/internal/tapado"
 	"jighub/internal/tapado/desdefuera"
 	"jighub/internal/tasks"
+	"jighub/internal/textos"
 	"jighub/internal/timbre"
 	"jighub/internal/tokens"
 	"jighub/internal/tope"
@@ -149,19 +152,20 @@ type Server struct {
 	runners  *runners.Service     // registro de runners de jig (dispositivo.go)
 	// agentLimits son los topes por agente (topes_agente.go).
 	agentLimits *topesagente.Service
-	budgets     *presupuesto.Service
-	audit       *audit.Recorder
-	api         *api.API
-	social      *social.Registry
-	boards      boardsState // Tableros de planificación (tableros.go)
-	jd          *jigd.Client
-	cortes      *cortejigd.Cortes // cortes.go
-	timbre      *timbre.Timbre    // nil: sin avisos de la base, se pregunta (SetTimbre)
-	cache       *cache
-	catching    catchUps               // puestas al día del índice que las páginas esperan (indice_espera.go)
-	cifras      estadisticas.Guardadas // estadísticas calculadas, un minuto (estadisticas.go)
-	org         store.Organization
-	limit       *limiter
+	// waitingCounts guarda medio minuto la cuenta de lo que espera por cada cuenta (espera_posponer.go).
+	waitingCounts *esperapormi.Cache
+	budgets       *presupuesto.Service
+	audit         *audit.Recorder
+	api           *api.API
+	social        *social.Registry
+	jd            *jigd.Client
+	cortes        *cortejigd.Cortes // cortes.go
+	timbre        *timbre.Timbre    // nil: sin avisos de la base, se pregunta (SetTimbre)
+	cache         *cache
+	catching      catchUps               // puestas al día del índice que las páginas esperan (indice_espera.go)
+	cifras        estadisticas.Guardadas // estadísticas calculadas, un minuto (estadisticas.go)
+	org           store.Organization
+	limit         *limiter
 	// mentionLimit frena las sugerencias de `@` y `#`, por cuenta (autocompletar.go).
 	mentionLimit *limiter
 	streams      liveState
@@ -170,6 +174,7 @@ type Server struct {
 	jigNames     atomic.Pointer[[]string] // los proyectos de jig según la última comparación buena
 	apagado      apagado                  // drenado al apagarse (apagado.go)
 	traffic      *trafico.Counter         // visitas sin volcar (trafico.go); nil: JIGHUB_TRAFFIC=off
+	visitas      visitasPorContar         // las de páginas precargadas que aún no se han visto (precarga.go)
 	conv         *conv.Service
 	wiki         *wiki.Service
 	unsubKey     []byte // firma los enlaces de baja del correo (avisos_baja.go)
@@ -235,7 +240,7 @@ type Server struct {
 	proxyWarned sync.Once // el aviso de un proxy sin declarar sale una vez (ip_cliente.go)
 
 	envio       *auditstream.Service // envío continuo de la auditoría (auditoria_envio.go)
-	automations *automations.Service // automatizaciones de issues y tableros (automatizaciones.go)
+	automations *automations.Service // automatizaciones de issues (automatizaciones.go)
 }
 
 // Space es el tope de espacio por dueño; la cola reparte y avisa con él.
@@ -266,7 +271,7 @@ func New(ctx context.Context, cfg config.Config, pool *pgxpool.Pool, jd *jigd.Cl
 		slog.Warn("JIGHUB_CLIENT_IP_HEADER no tiene efecto sin JIGHUB_TRUSTED_PROXIES: declara la dirección de tu proxy")
 	case cfg.Secure(): // con https delante suele haber un proxy
 		slog.Warn("JIGHUB_TRUSTED_PROXIES está vacía y la dirección pública es https: si hay un proxy delante, decláralo; " +
-			"sin eso todos los que entran por él comparten los frenos por dirección")
+			"sin eso todos los que entran por él comparten los frenos por dirección") // idioma: no
 	}
 	authz.WatchDiskFile(cfg.DiskFullFile)
 	if cfg.ProjectCreation == "admin" {
@@ -362,7 +367,8 @@ func New(ctx context.Context, cfg config.Config, pool *pgxpool.Pool, jd *jigd.Cl
 	u, _ := url.Parse(cfg.BaseURL)
 	s := &Server{
 		gate: mantenimiento.NewGate(pool), announcements: aviso.NewBoard(pool, cfg.Mode == config.ModeCloud),
-		cfg: cfg, pool: pool, q: tapado.Lecturas(base), fuera: desdefuera.De(az, base), auth: a, authz: az, accounts: acc, space: space, tokens: tk, keys: keys, exch: exch, oauth: oa, runners: rn, audit: audit.New(q), api: api.New(api.Deps{Q: tapado.Lecturas(base), Authz: az, Tokens: tk, BaseURL: cfg.BaseURL, Version: Version, Accounts: acc, Apps: oa, Sessions: aparatos.New(pool, az), Activity: bitacora.New(pool, az), Runners: rn, DB: pool, SecretKey: master}), jd: jd, cortes: &cortejigd.Cortes{DB: pool}, cache: newCache(512), org: org,
+		waitingCounts: esperapormi.NewCache(),
+		cfg:           cfg, pool: pool, q: tapado.Lecturas(base), fuera: desdefuera.De(az, base), auth: a, authz: az, accounts: acc, space: space, tokens: tk, keys: keys, exch: exch, oauth: oa, runners: rn, audit: audit.New(q), api: api.New(api.Deps{Q: tapado.Lecturas(base), Authz: az, Tokens: tk, BaseURL: cfg.BaseURL, Version: Version, Accounts: acc, Apps: oa, Sessions: aparatos.New(pool, az), Activity: bitacora.New(pool, az), Runners: rn, DB: pool, SecretKey: master}), jd: jd, cortes: &cortejigd.Cortes{DB: pool}, cache: newCache(512), org: org,
 		mentionLimit: newLimiter(mentionPerMinute, time.Minute),
 		limit:        newLimiter(30, time.Minute).named(obs.LimiterCeremonias), origin: u.Scheme + "://" + u.Host,
 		img: img, designKey: designKey, designKeyOld: designKeyOld, sites: newSiteHost(cfg.SitesDomain, master), twofactor: twofactor.New(pool, master), codeLimit: newLimiter(10, 5*time.Minute).named(obs.LimiterCodigos),
@@ -494,7 +500,8 @@ func New(ctx context.Context, cfg config.Config, pool *pgxpool.Pool, jd *jigd.Cl
 	s.hookReleases()
 	s.wirePaquetes()
 	s.wireIssues()
-	s.wireBudgets() // tras wirePropuestas y wireIssues: frena en los dos
+	s.wireAutomations() // tras wireIssues
+	s.wireBudgets()     // tras wirePropuestas y wireIssues: frena en los dos
 	s.deps = &deps.Service{Q: q, Pool: pool, Authz: az}
 	s.analysis = &analysis.Service{Q: q, Pool: pool, Room: s.space.Fits, Checks: s.checks, OnAlert: s.bridge.AnalysisAlert, OnRegression: s.bridge.AnalysisRegression} // tras wireChecks y wireWebhooks
 	s.taskSecrets = tasks.NewSecrets(pool, q, az, master)
@@ -506,7 +513,6 @@ func New(ctx context.Context, cfg config.Config, pool *pgxpool.Pool, jd *jigd.Cl
 		s.api.SetFixedReads(func(p store.Project) cargar.CrossJD { return s.fijas(p) })
 	}
 	s.api.SetTools(api.Tools{JigAgent: s.cortes.Puede, JD: jd, UploadMaxMB: cfg.LandMaxMB, UploadMaxFiles: cfg.MaxFiles, Conv: s.conv, Labels: s.labels, Reviews: s.reviews, Webhooks: s.hooks, Deps: s.deps, Analysis: s.analysis, AnalysisPerHour: cfg.AnalysisUploadsPerHour, AuditStreams: s.envio, OnApproval: s.approvalDecided, OnRevert: s.forgetReverted, OnIncidentClaim: s.incidentClaimed, OnVerifyCancel: s.forgetVerify, MentionText: s.MentionText, Space: s.space, OnCommit: s.forgetReverted, OnGraft: s.forgetCarried, IndexSymbols: s.enqueueSymbols, IndexText: s.enqueueMissingText, IndexTextAt: s.enqueueTextAt, SearchDB: pool, TaskRuns: s.TaskRuns(), Sizes: s.space})
-	s.api.SetFragments(s.frags(), s.fragmentCommented)
 	s.api.SetPackages(s.apiPaquetes())
 	s.api.SetIssueFiles(s.issueFileTools())
 	s.api.SetIssueSources(s.issueSourceTools()) // issues_importar.go
@@ -534,7 +540,7 @@ func New(ctx context.Context, cfg config.Config, pool *pgxpool.Pool, jd *jigd.Cl
 
 // Handler devuelve el manejador raíz con sus capas de seguridad y registro.
 func (s *Server) Handler() http.Handler {
-	return obs.WithRequestIDMiddleware(s.clientAddr(s.logging(recordar(s.sitesFirst(compress(htmxOnlyPages(keepTyped(s.security(averia.Wrap(s.recoverer(serveJH(jhDir(), s.cfg.BaseURL, s.dbGuard(s.gate.Wrap(s.withSession(s.guard(s.badTextGate(s.plainNotice(s.privateDoor(s.ssoScoped(s.scope(s.withActor(s.sameOrigin(s.diskGate(s.uploadGate(s.withPhotos(s.withClosing(http.HandlerFunc(s.dispatch))))))))))))))))))))))))))))
+	return obs.WithRequestIDMiddleware(s.clientAddr(s.logging(earlyData(recordar(s.precarga(s.sitesFirst(compress(htmxOnlyPages(keepTyped(s.security(averia.Wrap(s.recoverer(serveJH(jhDir(), s.cfg.BaseURL, s.dbGuard(s.gate.Wrap(s.withSession(s.guard(s.badTextGate(s.juntarEntrada(s.plainNotice(s.privateDoor(s.ssoScoped(s.scope(s.withActor(s.sameOrigin(s.diskGate(s.uploadGate(s.withPhotos(s.withClosing(http.HandlerFunc(s.dispatch)))))))))))))))))))))))))))))))
 }
 
 // recordar hace que cada lectura pregunte una sola vez por su sesión y sus permisos (db.Once). Lo que escribe no recuerda:
@@ -550,30 +556,25 @@ func recordar(next http.Handler) http.Handler {
 
 // reserved son los primeros segmentos de ruta que no son una organización.
 var reserved = map[string]bool{
-	"tableros":  true, // /tableros lleva a los tableros de planificación de tu organización (tableros.go)
-	"actividad": true,
 	"hoy":       true, // el resumen del día (hoy.go)
-	"preguntas": true, // las de los agentes en todos tus proyectos (preguntas_todas.go)
+	"preguntas": true, // sin página propia: lo que esperan los agentes está en Inicio; el nombre sigue reservado
 	"insignias": true,
 	"":          true, "static": true, "assets": true, "entrar": true, "registro": true, "recuperar": true, "salir": true,
-	"salud": true, "listo": true, "metrics": true, "proyectos": true, "para-mirar": true, "avisos": true, "ajustes": true, "api": true, "favicon.ico": true, "robots.txt": true, "sitemap.xml": true, "temas.atom": true, "sitemap": true, "tarjeta.png": true,
-	"orgs": true, "oauth": true, "dispositivo": true, ".well-known": true, "invitacion": true, "mcp": true,
+	"salud": true, "precarga": true, "listo": true, "metrics": true, "proyectos": true, "para-mirar": true, "avisos": true, "ajustes": true, "api": true, "favicon.ico": true, "robots.txt": true, "sitemap.xml": true, "temas.atom": true, "sitemap": true, "tarjeta.png": true,
+	"orgs": true, "oauth": true, "dispositivo": true, "idioma": true, ".well-known": true, "invitacion": true, "mcp": true,
 	"avatar": true, "temas": true, "scim": true, "nuevo": true, "importar": true, "importaciones": true, "colecciones": true, "para-empezar": true, "enviado": true, "agentes": true, "buscar": true, "u": true, "moderacion": true, "admin": true, "issues": true, "propuestas": true, "por-revisar": true,
 	"migrar": true, "migraciones": true, "traer": true, "img": true, "enlace": true, "sso": true, "hooks": true, "paleta": true,
 	"jh": true, "descargas": true, // jh.go
-	"v1":       true,                                                           // con jigd abierto, el proxy manda /v1/ a jigd
-	"registry": true,                                                           // registros de paquetes (paquetes_registro.go)
-	"push":     true, "pwa": true, "sw.js": true, "manifest.webmanifest": true, // el teléfono (telefono.go)
+	"v1":       true,             // con jigd abierto, el proxy manda /v1/ a jigd
+	"registry": true, "v2": true, // registros de paquetes (paquetes_registro.go); /v2/ es donde docker lo busca
+	"push": true, "pwa": true, "sw.js": true, "manifest.webmanifest": true, // el teléfono (telefono.go)
 }
 
 // muxFor es el mux que atiende una petición: una ruta registrada en otro no la recibe nunca.
 func (s *Server) muxFor(r *http.Request) *http.ServeMux {
 	seg := strings.SplitN(strings.TrimPrefix(r.URL.Path, "/"), "/", 2)[0]
-	switch {
-	case reserved[seg]:
+	if reserved[seg] {
 		return s.global
-	case s.boards.owns(r): // /{org}/tableros...: los tableros de planificación tienen su propio mux (tableros.go)
-		return s.boards.mux
 	}
 	return s.projects
 }
@@ -593,8 +594,6 @@ func (s *Server) dispatch(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		s.braked(s.global, w, r)
-	case s.boards.mux:
-		s.serveBoards(w, r)
 	default:
 		s.braked(s.projects, w, r)
 	}
@@ -619,6 +618,7 @@ func (s *Server) routes() {
 	g.Handle("GET /static/", http.StripPrefix("/static/", s.staticHandler()))
 	g.HandleFunc("GET "+diagramFramePath, s.diagramFrame) // marco.go
 	g.HandleFunc("GET /{$}", s.home)
+	g.HandleFunc("POST /{$}", s.needUser(s.inicioSeen))
 	g.HandleFunc("GET /salud", s.health)
 	g.Handle("GET "+imgproxy.Path, s.img)
 	g.HandleFunc("GET /listo", s.ready)
@@ -632,6 +632,8 @@ func (s *Server) routes() {
 	g.HandleFunc("GET "+recoverPath, s.recover)
 	g.HandleFunc("POST "+recoverPath, s.recoverLink)
 	g.HandleFunc("POST /salir", s.logout)
+	g.HandleFunc("POST /idioma", s.elegirIdioma) // idioma.go
+	g.HandleFunc("POST /precarga/usada", s.precargaUsada)
 	g.Handle("/api/", s.oauth.WithResourceMetadata(s.liveAPI(s.api)))
 	g.HandleFunc("GET /api/{$}", s.apiDocs)
 	g.Handle("/mcp", s.usage.Count(apiusage.RouteMCP, s.mcpHandler()))
@@ -642,18 +644,17 @@ func (s *Server) routes() {
 	g.HandleFunc("GET /proyectos", s.needUser(s.resumeReturn(s.projectList)))
 	g.HandleFunc("GET /proyectos/conmutador", s.projectSwitcher)
 	g.HandleFunc("GET /proyectos/sin-acceso", s.accessLost)
-	g.HandleFunc("GET /para-mirar/contadores", s.needUser(s.inboxCounter))
+	g.HandleFunc("GET /avisos/contadores", s.needUser(s.inboxCounter))
 	g.HandleFunc("GET /issues", s.issuesGlobal)
 	g.HandleFunc("POST /issues/vistas", s.needUser(s.issueViewSave)) // vistas_globales.go
 	g.HandleFunc("POST /issues/vistas/{id}/borrar", s.needUser(s.issueViewRemove))
 	g.HandleFunc("GET /propuestas", s.needUser(s.propGlobal))
-	g.HandleFunc("GET /por-revisar", s.needUser(s.porRevisar)) // por_revisar.go
+	g.HandleFunc("POST /por-revisar/posponer", s.needUser(s.postponeWaiting)) // espera_posponer.go
+	g.HandleFunc("POST /por-revisar/despertar", s.needUser(s.wakeWaiting))
 	g.HandleFunc("GET /paleta", s.paletteJSON)
 	s.routesVivoGlobal(g)
 	s.routesWebhooksOrg(g)
 	s.routesIssueTypes(g)
-	g.HandleFunc("GET /avisos", s.needUser(s.noticesPage))
-	g.HandleFunc("POST /avisos/leidos", s.needUser(s.noticesRead))
 	g.HandleFunc("GET "+mySubsPath, s.needUser(s.mySubsPage)) // suscripciones.go
 	g.HandleFunc("POST "+mySubsPath, s.needUser(s.mySubsDo))
 	g.HandleFunc("GET "+myWatchesPath, s.needUser(s.myWatchesPage)) // suscripciones_proyectos.go
@@ -664,10 +665,12 @@ func (s *Server) routes() {
 	p := http.NewServeMux()
 	p.HandleFunc("POST /{org}/{proj}/por-revisar/quitarme", s.project(s.writer(authz.ProjectComment, s.porRevisarQuitarme)))
 	p.HandleFunc("GET /{org}/{proj}/{$}", s.project(s.homePage))
+	p.HandleFunc("GET /{org}/{proj}/docs/{path...}", s.project(s.docPage)) // portada_docs.go
 	p.HandleFunc("GET /{org}/{proj}/arbol/{path...}", s.project(s.codeDir))
 	p.HandleFunc("GET /{org}/{proj}/archivo/{path...}", s.visitorTurn(s.project(s.codeFile)))
 	p.HandleFunc("GET /{org}/{proj}/lineas/{path...}", s.project(s.codeLineQuote))
-	p.HandleFunc("GET /{org}/{proj}/hablan/{path...}", s.visitorTurn(s.project(s.codeTalks))) // code_hablan.go
+	p.HandleFunc("GET /{org}/{proj}/hablan/{path...}", s.visitorTurn(s.project(s.codeTalks)))  // code_hablan.go
+	p.HandleFunc("GET /{org}/{proj}/porque/{path...}", s.visitorTurn(s.project(s.codePorque))) // porque.go
 	p.HandleFunc("GET /{org}/{proj}/arbol-lateral/{path...}", s.project(s.arbolLateral))
 	p.HandleFunc("GET /{org}/{proj}/crudo/{path...}", s.project(s.codeRaw))
 	p.HandleFunc("GET /{org}/{proj}/descargar/{file}", s.projectBearer(s.codeDownload)) // aparta su memoria dentro, tras tomar puesto
@@ -806,6 +809,7 @@ func (s *Server) security(next http.Handler) http.Handler {
 		}
 		ctx = withSelfService(ctx, s.selfServiceHelp())
 		ctx = context.WithValue(ctx, vbase.KeyCerrado, s.pideCuenta)
+		ctx = idiomaDePeticion(ctx, h, r)
 		if c, err := r.Cookie("jighub_tema"); err == nil && (c.Value == "claro" || c.Value == "oscuro") {
 			ctx = context.WithValue(ctx, vbase.KeyTema, c.Value)
 			ctx = ui.ConTema(ctx, c.Value)
@@ -819,7 +823,7 @@ func (s *Server) security(next http.Handler) http.Handler {
 func (s *Server) withActor(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		p := r.URL.Path
-		cookie := !strings.HasPrefix(p, "/api/") && p != "/mcp" && !strings.HasPrefix(p, "/scim/") && !oauthMachinePath(p) && !strings.HasPrefix(p, registryPrefix)
+		cookie := !strings.HasPrefix(p, "/api/") && p != "/mcp" && !strings.HasPrefix(p, "/scim/") && !oauthMachinePath(p) && !registryPath(p)
 		seen := r.WithContext(context.WithoutCancel(r.Context()))
 		next.ServeHTTP(w, r.WithContext(authz.WithActor(tapado.ConFuera(tope.WithOrigin(r.Context(), clientIP(r)), s.fuera), func() authz.Actor {
 			if cookie {
@@ -848,7 +852,7 @@ func (s *Server) sameOrigin(next http.Handler) http.Handler {
 				break
 			}
 			// Los registros de paquetes solo miran el token; la cookie ahí no vale.
-			if strings.HasPrefix(r.URL.Path, registryPrefix) {
+			if registryPath(r.URL.Path) {
 				break
 			}
 			// El buzón de las tareas lo llama la máquina que las ejecuta, sin cookie: la autentican su token y la prueba DPoP.
@@ -868,12 +872,12 @@ func (s *Server) sameOrigin(next http.Handler) http.Handler {
 			if o == "" {
 				if sfs := r.Header.Get("Sec-Fetch-Site"); sfs != "same-origin" && sfs != "none" {
 					setNotice(w, r, originNotice)
-					http.Error(w, "origen no permitido", http.StatusForbidden)
+					http.Error(w, textos.ProyectoVariosOrigenNoPermitido.T(r.Context()), http.StatusForbidden)
 					return
 				}
 			} else if o != s.origin {
 				setNotice(w, r, originNotice)
-				http.Error(w, "origen no permitido", http.StatusForbidden)
+				http.Error(w, textos.ProyectoVariosOrigenNoPermitido.T(r.Context()), http.StatusForbidden)
 				return
 			}
 		}
@@ -939,7 +943,7 @@ func (s *Server) recoverer(next http.Handler) http.Handler {
 					panic(v)
 				}
 				slog.ErrorContext(r.Context(), "pánico en una ruta", "ruta", r.URL.Path, "error", v, "pila", string(debug.Stack()))
-				s.fail(w, r, http.StatusInternalServerError, "Algo se rompió de nuestro lado", "Pánico en la ruta. La pila está en el registro del servidor, con el mismo identificador.")
+				s.fail(w, r, http.StatusInternalServerError, textos.ProyectoVariosAlgoSeRompio.T(r.Context()), textos.ProyectoVariosPanicoRuta.T(r.Context()))
 			}
 		}()
 		next.ServeHTTP(w, r)
@@ -1027,7 +1031,10 @@ func (s *Server) currentUser(r *http.Request) (store.User, bool) {
 		return store.User{}, false
 	}
 	tope.Proven(r.Context(), tope.ByCookie, u.ID.String())
-	s.auth.Touch(r.Context(), c.Value, clientIP(r)) // «activa hace…» de Ajustes → Sesiones; escribe como mucho una vez por minuto
+	idioma.DeLaCuenta(r.Context(), u.Language)
+	if !esPrecarga(r) {
+		s.auth.Touch(r.Context(), c.Value, clientIP(r)) // «activa hace…» de Ajustes → Sesiones; escribe como mucho una vez por minuto
+	}
 	return u, true
 }
 
@@ -1093,6 +1100,7 @@ func (s *Server) project(h func(http.ResponseWriter, *http.Request, vbase.Projec
 		if logged {
 			up = &u
 		}
+		s.juntarProyecto(r, org, up) // lo de las dos comprobaciones que siguen, en una ida (entrada.go)
 		// Política «exigir 2FA o passkey» de la organización (dospasos.go). Va antes de buscar el proyecto: a un miembro frenado
 		// le responde igual exista o no.
 		if s.strongAuthWall(w, r, org, actorOf(up)) {
@@ -1101,7 +1109,7 @@ func (s *Server) project(h func(http.ResponseWriter, *http.Request, vbase.Projec
 		p, err := s.q.GetProject(r.Context(), store.GetProjectParams{OrgID: org.ID, Slug: r.PathValue("proj")})
 		if err != nil && !errors.Is(err, pgx.ErrNoRows) { // un fallo de la base no es «esa página no existe»
 			slog.Error("no se pudo leer el proyecto", "ruta", r.URL.Path, "error", err)
-			s.fail(w, r, http.StatusServiceUnavailable, "No pudimos abrir el proyecto", "Falló la lectura de la base de datos. Vuelve a cargar en unos segundos.")
+			s.fail(w, r, http.StatusServiceUnavailable, textos.ProyectoVariosNoAbrirProyecto.T(r.Context()), textos.ProyectoVariosFalloBaseRecarga.T(r.Context()))
 			return
 		}
 		if errors.Is(err, pgx.ErrNoRows) && s.movedProject(w, r, org, actorOf(up)) {
@@ -1123,7 +1131,7 @@ func (s *Server) project(h func(http.ResponseWriter, *http.Request, vbase.Projec
 		}
 		// En solo lectura se ve todo y se frena lo que escribe.
 		if sec, locked := secciones.Locked(p, secciones.Web(r.Pattern), r.Method, r.Pattern); locked {
-			s.fail(w, r, http.StatusForbidden, "Solo lectura", sec.ReadOnlyText())
+			s.fail(w, r, http.StatusForbidden, textos.ProyectoVariosSoloLectura.T(r.Context()), sec.ReadOnlyTextIn(r.Context()))
 			return
 		}
 		if p.JigdDoubtMs != nil && r.URL.Path != "/"+r.PathValue("org")+"/"+r.PathValue("proj")+"/enlace" { // en duda (solo llegan sus dueños): primero se decide
@@ -1131,7 +1139,7 @@ func (s *Server) project(h func(http.ResponseWriter, *http.Request, vbase.Projec
 				http.Redirect(w, r, vbase.ProjectRef{Org: org, Project: p}.Base()+"/enlace", http.StatusSeeOther)
 				return
 			}
-			s.fail(w, r, http.StatusConflict, "Falta decidir qué proyecto es", "En jig se volvió a crear con el mismo nombre. Di primero si es el mismo o es otro.")
+			s.fail(w, r, http.StatusConflict, textos.ProyectoVariosDecidirProyecto.T(r.Context()), textos.ProyectoVariosRecreadoEnJig.T(r.Context()))
 			return
 		}
 		if p.JigdDoubtMs != nil {
@@ -1139,7 +1147,7 @@ func (s *Server) project(h func(http.ResponseWriter, *http.Request, vbase.Projec
 			return
 		}
 		if p.ArchivedAt.Valid && archivedRefuses(r) {
-			s.fail(w, r, http.StatusForbidden, "Este proyecto está archivado", "Un proyecto archivado es de solo lectura. Quien es dueño puede reabrirlo en Ajustes → Avanzado.")
+			s.fail(w, r, http.StatusForbidden, textos.ProyectoVariosArchivado.T(r.Context()), textos.ProyectoVariosArchivadoExplica.T(r.Context()))
 			return
 		}
 		if p.JigdUnlinkedName == nil && s.jd.ReceiveOnly(r.Context(), p.JigdProject) { // enlazado por jig push (solo_recibe.go)
@@ -1227,7 +1235,7 @@ func (s *Server) syncProjects(ctx context.Context) error {
 		// Lo que se está creando, derivando o importando lo registra quien lo pidió, en su organización. Se lee antes que los
 		// proyectos: el alta suelta la reserva o cierra la importación en la transacción que inserta la fila, así que lo que ya no
 		// salga aquí está abajo. En el orden contrario, un alta entre las dos lecturas no saldría en ninguna.
-		all := rls.Maintenance(ctx, "sincronizar con jigd: no duplicar lo de ninguna organización, hecho o a medias")
+		all := rls.Maintenance(ctx, "sincronizar con jigd: no duplicar lo de ninguna organización, hecho o a medias") // idioma: no
 		reserved, err := s.q.ListReservedJigdNames(all)
 		if err != nil {
 			return struct{}{}, err
@@ -1309,15 +1317,24 @@ func (s *Server) refresh(ctx context.Context, p store.Project) error {
 
 // --- respuestas ---
 
+type ctxFragment struct{}
+
+// fragment pinta un trozo de página que se refresca solo: sin lo que cuesta la cabecera, que no va en él.
+func (s *Server) fragment(w http.ResponseWriter, r *http.Request, status int, c templ.Component) {
+	s.render(w, r.WithContext(context.WithValue(r.Context(), ctxFragment{}, true)), status, c)
+}
+
 func (s *Server) render(w http.ResponseWriter, r *http.Request, status int, c templ.Component) {
 	r = afterTimeout(r) // una página a medias por el plazo se pinta igual (freno_codigo.go)
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	if w.Header().Get("Cache-Control") == "" { // las respuestas con secretos ya pusieron no-store
 		w.Header().Set("Cache-Control", "private, no-cache")
 	}
-	r = s.withBadge(r)
-	r = s.withLoginAlerts(r)
-	r = r.WithContext(context.WithValue(r.Context(), vbase.CtxNotice{}, s.gate.State(r.Context()).Banner()))
+	if r.Context().Value(ctxFragment{}) == nil { // el contador y los accesos nuevos van en la cabecera, que un trozo no lleva
+		r = s.withBadge(r)
+		r = s.withLoginAlerts(r)
+	}
+	r = r.WithContext(context.WithValue(r.Context(), vbase.CtxNotice{}, s.gate.State(r.Context()).BannerIn(r.Context())))
 	r = r.WithContext(ui.WithSignInNotice(r.Context(), s.signInNotice)) // aviso_entrada.go
 	r = s.withAnnouncement(r)
 	r = s.withOrgNotice(r)
@@ -1345,16 +1362,16 @@ func (s *Server) notFound(w http.ResponseWriter, r *http.Request) {
 	if s.networkWall(w, r) || s.noticeToLogin(w, r) {
 		return
 	}
-	const detail = "La dirección no existe o no tienes acceso. "
-	vm := s.errorVM(r, http.StatusNotFound, vbase.NotFoundHead, detail+"Revisa que esté bien escrita.", "")
+	detail := textos.ProyectoVariosNoExisteONoAcceso.T(r.Context())
+	vm := s.errorVM(r, http.StatusNotFound, textos.ProyectoVariosNoEncontramosPagina.T(r.Context()), detail+textos.ProyectoVariosRevisaDireccion.T(r.Context()), "")
 	if vm.User == nil && htmxWrite(r) { // en un proyecto privado, sin sesión el envío acaba aquí
 		s.toLogin(w, r)
 		return
 	}
 	if vm.User != nil { // la misma frase para lo ajeno y lo inexistente: solo habla de la cuenta de quien mira
-		vm.Detail = "La dirección no existe o tu cuenta @" + vm.User.Handle + " no tiene acceso. Revisa que esté bien escrita. Si esperabas verla, pide acceso a quien la administra. " + vbase.OtherAccount
+		vm.Detail = textos.ProyectoVariosCuentaSinAcceso.T(r.Context(), vm.User.Handle) + vbase.OtherAccount
 	} else {
-		vm.Detail = detail + "Entra para verlo: si tienes acceso, te llevamos a esta misma página."
+		vm.Detail = detail + textos.ProyectoVariosEntraParaVerlo.T(r.Context())
 		if r.Method == http.MethodGet || r.Method == http.MethodHead {
 			vm.Back = r.URL.RequestURI()
 		}
@@ -1385,28 +1402,28 @@ func (s *Server) jigdFail(w http.ResponseWriter, r *http.Request, err error) {
 		slog.InfoContext(r.Context(), "quien pidió se fue antes de la respuesta", "ruta", r.URL.Path, "error", err)
 		w.WriteHeader(statusClientGone)
 	case sobrecarga.TimedOut(r.Context()): // s.fail dice que fue el plazo
-		s.fail(w, r, http.StatusServiceUnavailable, "Tardó demasiado", sobrecarga.Code.TimeoutMessage())
+		s.fail(w, r, http.StatusServiceUnavailable, textos.ProyectoVariosTardoDemasiado.T(r.Context()), sobrecarga.Code.TimeoutMessageIn(r.Context()))
 	case errors.As(err, &mem): // no es de jig: no hubo sitio en la memoria para este trabajo (tope.Heavy)
 		mem.SetHeader(w.Header())
-		s.fail(w, r, mem.Status(), "No se hizo", mem.UserMessage())
+		s.fail(w, r, mem.Status(), textos.ProyectoVariosNoSeHizo.T(r.Context()), mem.UserMessageIn(r.Context()))
 	case jigd.IsNotFound(err):
 		slog.Warn("jig no encontró el dato", "ruta", r.URL.Path, "error", err)
-		s.fail(w, r, http.StatusNotFound, "No encontramos eso en el proyecto", "Puede que se haya borrado o que el enlace esté mal escrito.")
+		s.fail(w, r, http.StatusNotFound, textos.ProyectoVariosNoEncontramosEso.T(r.Context()), textos.ProyectoVariosBorradoOMalEscrito.T(r.Context()))
 	case jigd.MaybeDone(err): // una escritura sin respuesta: no se afirma que no se hizo
 		slog.ErrorContext(r.Context(), "jigd no contestó a una escritura", "error", err)
-		s.fail(w, r, http.StatusServiceUnavailable, "No sabemos si se hizo", jigd.Plain(err))
+		s.fail(w, r, http.StatusServiceUnavailable, textos.ProyectoVariosNoSabemosSiSeHizo.T(r.Context()), jigd.PlainIn(r.Context(), err))
 	case errors.Is(err, jigd.ErrUnavailable):
 		slog.ErrorContext(r.Context(), "jigd no responde", "error", err)
-		detail := "jighub no puede leer el proyecto en este momento. Si sigue así unos minutos, avisa a quien administra esta instalación."
+		detail := textos.ProyectoVariosNoLeerAhora.T(r.Context())
 		reads := r.Method == http.MethodGet || r.Method == http.MethodHead
 		if reads {
-			detail = "jighub no puede leer el proyecto en este momento. La página se vuelve a cargar sola; si sigue así unos minutos, avisa a quien administra esta instalación."
+			detail = textos.ProyectoVariosNoLeerAhoraRecarga.T(r.Context())
 		}
 		var operator string
 		if s.jigFolders() {
-			operator = "Comprueba que jigd esté corriendo (pgrep -fl jigd) y que JIGHUB_JIGD_SOCKET apunte a su socket. " + err.Error()
+			operator = textos.ProyectoVariosCompruebaJigd.T(r.Context(), err.Error())
 		}
-		vm := s.errorVM(r, http.StatusServiceUnavailable, "El proyecto no responde ahora", detail, operator)
+		vm := s.errorVM(r, http.StatusServiceUnavailable, textos.ProyectoVariosNoResponde.T(r.Context()), detail, operator)
 		vm.Retry = reads
 		s.renderError(w, r, vm)
 	case errors.Is(err, pgx.ErrNoRows):
@@ -1416,12 +1433,12 @@ func (s *Server) jigdFail(w http.ResponseWriter, r *http.Request, err error) {
 		if after > 0 {
 			w.Header().Set("Retry-After", strconv.Itoa(int(after.Seconds())))
 		}
-		s.fail(w, r, http.StatusServiceUnavailable, "Hay demasiada gente pidiendo a la vez", jigd.Plain(err))
+		s.fail(w, r, http.StatusServiceUnavailable, textos.ProyectoVariosDemasiadaGente.T(r.Context()), jigd.PlainIn(r.Context(), err))
 	case refusedStatus(err) != 0: // jig contestó que no a lo que se pidió: se dice qué pasó, no es un fallo nuestro
-		s.fail(w, r, refusedStatus(err), "No se hizo", jigd.Plain(err))
+		s.fail(w, r, refusedStatus(err), textos.ProyectoVariosNoSeHizo.T(r.Context()), jigd.PlainIn(r.Context(), err))
 	default:
 		slog.Error("error al leer de jigd", "ruta", r.URL.Path, "error", err)
-		s.fail(w, r, http.StatusBadGateway, "No pudimos leer el proyecto", err.Error())
+		s.fail(w, r, http.StatusBadGateway, textos.ProyectoVariosNoPudimosLeerProy.T(r.Context()), err.Error())
 	}
 }
 
@@ -1438,19 +1455,19 @@ func (s *Server) health(w http.ResponseWriter, r *http.Request) {
 	}
 	code := http.StatusOK
 	if err := s.pool.Ping(ctx); err != nil {
-		out["db"] = "caída"
+		out["db"] = "caída" // idioma: no
 		code = http.StatusServiceUnavailable
 	} else {
 		out["db"] = "ok"
 	}
 	if err := s.jd.Call(ctx, "ping", nil, nil); err != nil {
-		out["jigd"] = "caído"
+		out["jigd"] = "caído" // idioma: no
 		code = http.StatusServiceUnavailable
 	} else {
 		out["jigd"] = "ok"
 	}
 	if s.queueUp != nil { // solo informa: el supervisor se encarga de reiniciar la cola, no hace falta que el contenedor se reinicie por ella
-		out["cola"] = map[bool]string{true: "ok", false: "caída"}[s.queueUp()]
+		out["cola"] = map[bool]string{true: "ok", false: "caída"}[s.queueUp()] // idioma: no
 	}
 	s.writeJSON(w, code, out)
 }

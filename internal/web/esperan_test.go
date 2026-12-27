@@ -75,10 +75,10 @@ func TestEsperanRespuestaJuntaLasColas(t *testing.T) {
 	expect(t, m.owner.get(t, "/equipo/jig/esperan"), 200, "Se ofrece a ayudar en pruebas", "/equipo/jig/ofrecimientos",
 		"zzretenido titulo", "/equipo/jig/en-espera", "Reporte: Spam o ruido", "/equipo/jig/moderacion",
 		"zzpagina sugerida", "/equipo/jig/wiki/-/sugerencias/1")
-	// Lo mismo, en «Todo lo que espera de ti».
-	expect(t, m.owner.get(t, "/por-revisar?de=todo"), 200, "Se ofrece a ayudar en pruebas", "zzretenido titulo", "Reporte: Spam o ruido",
-		"zzpagina sugerida", "Ofrecimientos de ayuda", "Sugerencias a la wiki")
-	if b := body(m.other.get(t, "/por-revisar?de=todo")); strings.Contains(b, "Reporte: Spam o ruido") || strings.Contains(b, "zzpagina sugerida") {
+	// Lo mismo, en Inicio.
+	expect(t, m.owner.get(t, "/?todas=1"), 200, "Se ofrece a ayudar en pruebas", "zzretenido titulo", "Reporte: Spam o ruido",
+		"zzpagina sugerida")
+	if b := body(m.other.get(t, "/?todas=1")); strings.Contains(b, "Reporte: Spam o ruido") || strings.Contains(b, "zzpagina sugerida") {
 		t.Error("quien no mantiene ve las colas")
 	}
 	for name, who := range map[string]*env{"beto": m.other, "agente": m.agent} {

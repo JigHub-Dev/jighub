@@ -34,7 +34,7 @@ func (s *Server) stuckResponders(ctx context.Context, cp conv.Project, account u
 	case u.ResponsibleOrgID != nil:
 		var rows []store.ListOrgMemberIDsRow
 		// El agente puede ser de otra organización que la del proyecto.
-		err := db.Seeing(ctx, *u.ResponsibleOrgID, "avisos: quién responde por un agente de otra organización", func(ctx context.Context) (err error) {
+		err := db.Seeing(ctx, *u.ResponsibleOrgID, "avisos: quién responde por un agente de otra organización", func(ctx context.Context) (err error) { // idioma: no
 			rows, err = s.q.ListOrgMemberIDs(ctx, *u.ResponsibleOrgID)
 			return err
 		})

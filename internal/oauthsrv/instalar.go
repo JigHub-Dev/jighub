@@ -18,6 +18,7 @@ import (
 	"jighub/internal/notify"
 	"jighub/internal/rls"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // InstallInput es lo que se eligió al instalar.
@@ -33,7 +34,7 @@ const maxInstallProjects = 200
 
 func (s *Service) person(c accounts.Caller) error {
 	if c.Actor.IsAnonymous() || !c.Actor.IsHuman() || c.Actor.Token != nil || c.Actor.Disabled {
-		return &accounts.Error{Kind: accounts.KindForbidden, Msg: "Solo una persona con sesión instala o quita aplicaciones."}
+		return refuse(accounts.KindForbidden, textos.CuentasOauthSoloPersonaInstala)
 	}
 	return nil
 }
@@ -53,7 +54,7 @@ func (s *Service) Install(ctx context.Context, c accounts.Caller, in InstallInpu
 		return err
 	}
 	if in.Revision != card.Revision {
-		return bad("La aplicación cambió desde que abriste esta pantalla. Mira otra vez lo que podrá hacer y vuelve a instalarla.")
+		return bad(textos.CuentasOauthCambioDesdeQueAbriste)
 	}
 	app, err := s.q.GetOAuthApp(ctx, card.AppID)
 	if err != nil {
@@ -62,10 +63,10 @@ func (s *Service) Install(ctx context.Context, c accounts.Caller, in InstallInpu
 	var projects []uuid.UUID // nil: todos
 	if !in.All {
 		if len(in.Projects) == 0 {
-			return bad("Elige al menos un proyecto, o marca «Todos».")
+			return bad(textos.CuentasOauthEligeProyecto)
 		}
 		if len(in.Projects) > maxInstallProjects {
-			return bad("Son demasiados proyectos sueltos: marca «Todos».")
+			return bad(textos.CuentasOauthDemasiadosSueltos)
 		}
 		seen := map[uuid.UUID]bool{}
 		for _, id := range in.Projects {
@@ -75,7 +76,7 @@ func (s *Service) Install(ctx context.Context, c accounts.Caller, in InstallInpu
 			seen[id] = true
 			p, err := s.q.GetProjectByID(ctx, id)
 			if err != nil || !s.az.Can(ctx, c.Actor, authz.ProjectRead, authz.ProjectRes(p)) || in.Org != uuid.Nil && p.OrgID != in.Org {
-				return bad("Uno de los proyectos elegidos no existe, no es de la organización o no tienes acceso a él.")
+				return bad(textos.CuentasOauthProyectoNoInstalable)
 			}
 			if in.Org == uuid.Nil {
 				blocked, err := s.orgBlocks(ctx, p.OrgID, app)
@@ -83,13 +84,13 @@ func (s *Service) Install(ctx context.Context, c accounts.Caller, in InstallInpu
 					return err
 				}
 				if blocked {
-					return bad("Uno de los proyectos es de una organización donde una dueña tiene que aprobar esta aplicación. Pídelo desde la ficha, en «Pedir aprobación».")
+					return bad(textos.CuentasOauthProyectoDeOrgQueExige)
 				}
 			}
 			projects = append(projects, id)
 		}
 	}
-	detail := map[string]any{"aplicación": app.Name, "cliente": app.ClientID, "alcances": card.Scopes, "proyectos": len(projects), "todos": in.All}
+	detail := map[string]any{"aplicación": app.Name, "cliente": app.ClientID, "alcances": card.Scopes, "proyectos": len(projects), "todos": in.All} // idioma: no
 	return s.txDir(ctx, func(ctx context.Context, q *store.Queries) error {
 		j := s.raw()
 		ev := audit.Event{Action: audit.AppInstalled, ResourceKind: "oauth_app", ResourceID: app.ID.String(), IP: c.IP, Detail: detail}
@@ -152,14 +153,14 @@ func (s *Service) Uninstall(ctx context.Context, c accounts.Caller, appID uuid.U
 			return err
 		}
 		if del.RowsAffected() == 0 && grants.RowsAffected() == 0 {
-			return &accounts.Error{Kind: accounts.KindNotFound, Msg: "Esa aplicación ya no está instalada."}
+			return refuse(accounts.KindNotFound, textos.CuentasOauthYaNoInstalada)
 		}
 		if _, err := j.Exec(ctx, `UPDATE oauth_tokens SET revoked_at = now()
 			WHERE grant_id IN (SELECT id FROM oauth_grants WHERE app_id = $1 AND user_id = $2) AND revoked_at IS NULL`, appID, c.Actor.ID); err != nil {
 			return err
 		}
 		return audit.Write(ctx, q, audit.Event{Action: audit.AppUninstalled, ResourceKind: "oauth_app", ResourceID: appID.String(), IP: c.IP,
-			Detail: map[string]any{"aplicación": app.Name, "cliente": app.ClientID}}.By(c.Actor))
+			Detail: map[string]any{"aplicación": app.Name, "cliente": app.ClientID}}.By(c.Actor)) // idioma: no
 	})
 }
 
@@ -185,7 +186,7 @@ func (s *Service) UninstallOrg(ctx context.Context, c accounts.Caller, org, appI
 			return err
 		}
 		return audit.Write(ctx, q, audit.Event{OrgID: &org, Action: audit.AppUninstalled, ResourceKind: "oauth_app", ResourceID: appID.String(), IP: c.IP,
-			Detail: map[string]any{"aplicación": app.Name, "cliente": app.ClientID}}.By(c.Actor))
+			Detail: map[string]any{"aplicación": app.Name, "cliente": app.ClientID}}.By(c.Actor)) // idioma: no
 	})
 }
 
@@ -200,7 +201,7 @@ func (s *Service) removedFromOrg(ctx context.Context, org, app uuid.UUID) (bool,
 // instalación en su cuenta (nil: sin techo); caps, el techo en cada organización que la instaló; removed, las que la
 // quitaron. Lee en mantenimiento: un techo que no se ve no puede dejar de valer.
 func (s *Service) ceilings(ctx context.Context, app, user uuid.UUID) (only map[uuid.UUID]bool, caps map[uuid.UUID]authz.Ceiling, removed []uuid.UUID, err error) {
-	ctx = rls.Maintenance(ctx, "aplicaciones instaladas: los techos de todas las organizaciones sobre una aplicación")
+	ctx = rls.Maintenance(ctx, "aplicaciones instaladas: los techos de todas las organizaciones sobre una aplicación") // idioma: no
 	rows, err := s.raw().Query(ctx, `SELECT org_id, scopes, project_ids, removed_at IS NOT NULL FROM app_installations
 		WHERE app_id = $1 AND (user_id = $2 OR org_id IS NOT NULL)`, app, user)
 	if err != nil {
@@ -294,7 +295,7 @@ type Installed struct {
 // MyInstalls son las aplicaciones instaladas en la cuenta de quien pide.
 func (s *Service) MyInstalls(ctx context.Context, c accounts.Caller) ([]Installed, error) {
 	if c.Actor.IsAnonymous() || !c.Actor.IsHuman() {
-		return nil, &accounts.Error{Kind: accounts.KindForbidden, Msg: "Las aplicaciones instaladas son de una persona."}
+		return nil, refuse(accounts.KindForbidden, textos.CuentasOauthSonDeUnaPersona)
 	}
 	rows, err := s.raw().Query(ctx, `SELECT a.id, a.client_id, a.name, a.logo IS NOT NULL, i.scopes, i.project_ids,
 			(SELECT max(g.last_used_at) FROM oauth_grants g WHERE g.app_id = a.id AND g.user_id = $1),

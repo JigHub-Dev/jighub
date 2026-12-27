@@ -36,7 +36,6 @@ func buildAPI() *api.API {
 	a.SetPackages(api.PackageTools{})
 	a.SetChecks(api.CheckTools{})
 	a.SetSecrets(nil)
-	a.SetBoards(api.BoardTools{})
 	a.SetAutomations(api.AutomationTools{})
 	a.SetCommunity(api.CommunityTools{})
 	a.SetWiki(api.WikiTools{})

@@ -11,14 +11,15 @@ import (
 
 	"jighub/internal/blame"
 	"jighub/internal/jigd"
+	"jighub/internal/textos"
 )
 
 // FormatMotive es el motivo con el que entra la lista.
 func FormatMotive(tx uint64, on bool) string {
 	if on {
-		return "Marcar " + atTx(tx) + " como cambio de solo formato"
+		return "Marcar " + atTx(tx) + " como cambio de solo formato" // idioma: no (motivo que se guarda en jig)
 	}
-	return "Quitar " + atTx(tx) + " de los cambios de solo formato"
+	return "Quitar " + atTx(tx) + " de los cambios de solo formato" // idioma: no (motivo que se guarda en jig)
 }
 
 // listedTx es el @N de una línea de la lista (0 si no tiene), como lo lee blame.ParseIgnore.
@@ -61,7 +62,7 @@ func markList(data []byte, tx uint64, on bool) ([]byte, bool) {
 // FormatList es el cambio a la lista, escrito sobre @tip, que apunta (o quita) @tx. Lo que no se puede es un *Refusal.
 func FormatList(ctx context.Context, jd History, project string, tip, tx uint64, on bool) (Change, error) {
 	if tx == 0 || tx > tip {
-		return Change{}, refuse(http.StatusNotFound, "not_found", "Ese cambio no existe: el tronco va en %s.", atTx(tip))
+		return Change{}, refuseSaid(http.StatusNotFound, "not_found", says1(textos.RevisionUnionFormatoNoExiste, atTx(tip)))
 	}
 	data, _, err := jd.ReadFile(ctx, project, tip, blame.IgnoreFile, blame.MaxIgnoreBytes)
 	switch {
@@ -73,11 +74,11 @@ func FormatList(ctx context.Context, jd History, project string, tip, tx uint64,
 	next, changed := markList(data, tx, on)
 	switch {
 	case !changed && on:
-		return Change{}, refuse(http.StatusConflict, "already_listed", "%s ya está en la lista de solo formato.", atTx(tx))
+		return Change{}, refuseSaid(http.StatusConflict, "already_listed", says1(textos.RevisionUnionFormatoYaEsta, atTx(tx)))
 	case !changed:
-		return Change{}, refuse(http.StatusConflict, "not_listed", "%s no está en la lista de solo formato.", atTx(tx))
+		return Change{}, refuseSaid(http.StatusConflict, "not_listed", says1(textos.RevisionUnionFormatoNoEsta, atTx(tx)))
 	case len(next) > blame.MaxIgnoreBytes:
-		return Change{}, refuse(http.StatusUnprocessableEntity, "too_large", "La lista %s ya no admite más: quita líneas viejas.", blame.IgnoreFile)
+		return Change{}, refuseSaid(http.StatusUnprocessableEntity, "too_large", says1(textos.RevisionUnionFormatoLlena, blame.IgnoreFile))
 	}
 	return Change{Path: blame.IgnoreFile, Content: next}, nil
 }

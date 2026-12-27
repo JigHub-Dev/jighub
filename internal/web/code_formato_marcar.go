@@ -11,17 +11,19 @@ import (
 	"jighub/internal/authz"
 	"jighub/internal/blame"
 	"jighub/internal/escritura"
+	"jighub/internal/idioma"
 	"jighub/internal/jigd"
 	"jighub/internal/proposals"
 	"jighub/internal/quota"
 	"jighub/internal/reglaclaves"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 	"jighub/internal/web/vistas/vcodigo"
 )
 
 func init() {
-	vbase.AuditLabels["code.format_only"] = "Cambió la lista de solo formato"
+	vbase.AuditLabels["code.format_only"] = textos.CodigoEditarAudSoloFormato.En(idioma.ES)
 }
 
 func (s *Server) registerFormatoMarcar(p *http.ServeMux) {
@@ -66,8 +68,8 @@ func (s *Server) formatView(w http.ResponseWriter, r *http.Request, ref vbase.Pr
 		return
 	}
 	base := vbase.TxHref(ref.Base(), tx)
-	pg, err := s.projectPage(ctx, ref, &u, "tronco", "Solo formato "+vbase.At(tx),
-		vbase.Crumb{Label: "Tronco", Href: ref.Base() + "/tronco"}, vbase.Crumb{Label: vbase.At(tx), Href: base}, vbase.Crumb{Label: "Solo formato"})
+	pg, err := s.projectPage(ctx, ref, &u, "tronco", textos.CodigoEditarSoloFormatoEn.T(ctx, vbase.At(tx)),
+		vbase.Crumb{Label: textos.ComunTronco.T(ctx), Href: ref.Base() + "/tronco"}, vbase.Crumb{Label: vbase.At(tx), Href: base}, vbase.Crumb{Label: textos.CodigoEditarSoloFormato.T(ctx)})
 	if err != nil {
 		s.jigdFail(w, r, err)
 		return
@@ -108,7 +110,7 @@ func (s *Server) formatPost(w http.ResponseWriter, r *http.Request, ref vbase.Pr
 	var no *escritura.Refusal
 	switch {
 	case errors.As(err, &no):
-		again(no.Status, no.Msg)
+		again(no.Status, no.MsgIn(ctx))
 		return
 	case err != nil:
 		s.jigdFail(w, r, err)
@@ -120,15 +122,15 @@ func (s *Server) formatPost(w http.ResponseWriter, r *http.Request, ref vbase.Pr
 		return
 	}
 	req := escritura.Request{Base: tip, Motive: escritura.FormatMotive(vm.Tx, on), Changes: []escritura.Change{change},
-		Task: "Lista de cambios de solo formato", Origin: "Marcado desde la web de jighub."}
+		Task: "Lista de cambios de solo formato", Origin: "Marcado desde la web de jighub."} // idioma: no
 	res, err := s.saveRequest(ctx, ref, u, req, lim, vm.Direct)
 	if err != nil {
 		var full *quota.Exceeded
 		switch {
 		case errors.As(err, &no):
-			again(no.Status, no.Msg)
+			again(no.Status, no.MsgIn(ctx))
 		case errors.As(err, &full):
-			again(http.StatusRequestEntityTooLarge, "No se escribió nada: "+full.Error()+".")
+			again(http.StatusRequestEntityTooLarge, textos.CodigoEditarNadaEscrito.T(ctx, idioma.Mensaje(ctx, full)))
 		default:
 			if status, msg, ok := s.writeProblem(w, r, ref, u, err); ok {
 				again(status, msg)

@@ -12,6 +12,7 @@ import (
 
 	"jighub/internal/community"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 )
 
@@ -31,14 +32,14 @@ func (s *Server) orgPeriodPage(w http.ResponseWriter, r *http.Request) {
 	from, to, err := community.PeriodWindow(q.Get("dias"), vm.Since, vm.Until, time.Now())
 	switch {
 	case errors.Is(err, community.ErrPeriod):
-		vm.Problem = "Elige entre 1 y 366 días, o dos fechas con como mucho 366 días entre ellas."
+		vm.Problem = textos.EnjambreAccesoPeriodoMalo.T(ctx)
 	case vm.Since == "" && vm.Until == "":
 		vm.Days = 7
 		if n, err := strconv.Atoi(q.Get("dias")); err == nil {
 			vm.Days = n
 		}
 	}
-	vm.Page = s.liteUser(w, r, up, "", "Resumen de "+org.Name, vbase.Crumb{Label: org.Name, Href: "/" + org.Slug}, vbase.Crumb{Label: "Resumen del periodo"})
+	vm.Page = s.liteUser(w, r, up, "", textos.EnjambreAccesoResumenDe.T(ctx, org.Name), vbase.Crumb{Label: org.Name, Href: "/" + org.Slug}, vbase.Crumb{Label: textos.EnjambreAccesoResumenPeriodo.T(ctx)})
 	if vm.Problem != "" {
 		s.render(w, r, http.StatusBadRequest, vbase.OrgPeriodView(vm))
 		return
@@ -46,7 +47,7 @@ func (s *Server) orgPeriodPage(w http.ResponseWriter, r *http.Request) {
 	all, err := s.authz.VisibleProjects(ctx, actorOf(up))
 	if err != nil { // sin la lista, las cifras saldrían a cero como si fueran las de verdad
 		slog.ErrorContext(ctx, "resumen de la organización", "organizacion", org.ID, "error", err)
-		s.fail(w, r, http.StatusServiceUnavailable, "No pudimos armar el resumen", "Falló la lectura de la base de datos. Vuelve a cargar en unos segundos.")
+		s.fail(w, r, http.StatusServiceUnavailable, textos.EnjambreAccesoResumenNoSeArmo.T(ctx), textos.EnjambreAccesoFalloBase.T(ctx))
 		return
 	}
 	var mine []store.Project
@@ -57,7 +58,7 @@ func (s *Server) orgPeriodPage(w http.ResponseWriter, r *http.Request) {
 	}
 	if vm.Data, err = s.com.OrgPeriodSummary(ctx, org.Slug, mine, from, to); err != nil {
 		slog.ErrorContext(ctx, "resumen de la organización", "organizacion", org.ID, "error", err)
-		s.fail(w, r, http.StatusServiceUnavailable, "No pudimos armar el resumen", "Falló la lectura de la base de datos. Vuelve a cargar en unos segundos.")
+		s.fail(w, r, http.StatusServiceUnavailable, textos.EnjambreAccesoResumenNoSeArmo.T(ctx), textos.EnjambreAccesoFalloBase.T(ctx))
 		return
 	}
 	if serveResponseDownload(w, r, q.Get("formato"), org.Slug, vm.Data.Responses) {

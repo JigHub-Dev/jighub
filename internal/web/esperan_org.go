@@ -11,6 +11,7 @@ import (
 	"jighub/internal/community"
 	"jighub/internal/secciones"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 )
 
@@ -47,14 +48,14 @@ func (s *Server) orgAwaitingPage(w http.ResponseWriter, r *http.Request, u store
 		if !secciones.Off(p, secciones.Wiki) {
 			maintains, err := s.wiki.Maintains(ctx, p, wikiWho(&u))
 			if err != nil {
-				s.fail(w, r, http.StatusInternalServerError, "No pudimos leer lo que espera respuesta", "Vuelve a cargar en unos segundos.")
+				s.fail(w, r, http.StatusInternalServerError, textos.EnjambreAgentesEsperaSinLeer.T(ctx), textos.EnjambreAgentesEsperaRecarga.T(ctx))
 				return
 			}
 			may.Wiki = maintains
 		}
 		list, cut, err := s.com.AwaitingReply(ctx, viewer, p, days, may)
 		if err != nil {
-			s.fail(w, r, http.StatusInternalServerError, "No pudimos leer lo que espera respuesta", "Vuelve a cargar en unos segundos.")
+			s.fail(w, r, http.StatusInternalServerError, textos.EnjambreAgentesEsperaSinLeer.T(ctx), textos.EnjambreAgentesEsperaRecarga.T(ctx))
 			return
 		}
 		more = more || cut
@@ -64,9 +65,9 @@ func (s *Server) orgAwaitingPage(w http.ResponseWriter, r *http.Request, u store
 	}
 	all, more = community.MergeAwaiting(all, more)
 	vm := vbase.OrgAwaitingVM{Org: org, Days: days, More: more,
-		Page: s.pageFor(w, r, u, "Esperan respuesta en "+org.Name, "", vbase.Crumb{Label: org.Name, Href: "/" + org.Slug}, vbase.Crumb{Label: "Esperan respuesta"})}
+		Page: s.pageFor(w, r, u, textos.EnjambreAgentesEsperanEn.T(ctx, org.Name), "", vbase.Crumb{Label: org.Name, Href: "/" + org.Slug}, vbase.Crumb{Label: textos.EnjambreAgentesEsperan.T(ctx)})}
 	for _, x := range all {
-		vm.Rows = append(vm.Rows, vbase.AwaitingReplyRow{Awaiting: x.Awaiting, Href: "/" + x.Project + x.Path, Meta: awaitingMeta(x.Awaiting)})
+		vm.Rows = append(vm.Rows, vbase.AwaitingReplyRow{Awaiting: x.Awaiting, Href: "/" + x.Project + x.Path, Meta: awaitingMeta(ctx, x.Awaiting)})
 		vm.Of = append(vm.Of, x.Project)
 	}
 	w.Header().Set("Cache-Control", "no-store")

@@ -21,7 +21,7 @@ func TestCadaEnlaceSeLeeConUnaOrden(t *testing.T) {
 		"/o/p/discusiones", "/o/p/discusiones/5", "/o/p/wiki", "/o/p/wiki/inicio", "/o/p/wiki/inicio/historia", "/o/p/tareas",
 		"/o/p/tareas/ejecuciones", "/o/p/tareas/ejecuciones/ab-12", "/o/p/tareas/ejecuciones/ab-12/registro", "/o/p/verificacion",
 		"/o/p/verificacion/prueba?nombre=x", "/o/p/buscar?q=x", "/o/p/versiones", "/o/p/versiones/v1", "/o/p/hitos", "/o/p/hitos/ab-12",
-		"/o/p/despliegues/ab-12", "/o/p/incidentes", "/o/p/incidentes/7", "/o/p/incidentes/7/informe", "/fragmentos/AbCdEfGhIjKlMnOpQrStUv",
+		"/o/p/despliegues/ab-12", "/o/p/incidentes", "/o/p/incidentes/7", "/o/p/incidentes/7/informe",
 		"/issues?q=x", "/propuestas", "/buscar/codigo?q=x&re=1", "/buscar/cambios?q=x", "/buscar?tipo=wiki&q=clave", "/buscar?tipo=discusiones&q=x",
 	} {
 		e, err := enlaceweb.Leer(s, s+ruta)

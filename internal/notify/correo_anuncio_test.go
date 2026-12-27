@@ -5,7 +5,7 @@ import (
 	"testing"
 )
 
-// Un anuncio y una respuesta aceptada salen por correo, como prometen la ayuda de discusiones y «Para mirar».
+// Un anuncio y una respuesta aceptada salen por correo, como prometen la ayuda de discusiones y «Avisos».
 func TestElAnuncioYLaRespuestaAceptadaSalenPorCorreo(t *testing.T) {
 	ctx, q, _, p, users := setup(t)
 	ana := users[1]

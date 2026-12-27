@@ -36,7 +36,7 @@ test('una página, un 204 o una respuesta vacía sin tipo se tratan como siempre
 })
 
 test('una escritura fallida no se convierte en otra cosa; una que acabó redirigida se abre', () => {
-  let d = llega({ tipo: 'text/plain', estado: 422, verbo: 'post', ruta: '/o/tableros/1/valor' })
+  let d = llega({ tipo: 'text/plain', estado: 422, verbo: 'post', ruta: '/o/p/issues/1/mover' })
   assert.deepEqual([d.shouldSwap, d.isError, abierto], [false, true, undefined])
   d = llega({ tipo: 'text/plain', verbo: 'post', ruta: '/o/p/formulario' })
   assert.deepEqual([d.shouldSwap, d.isError, abierto], [false, true, undefined])

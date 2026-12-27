@@ -3,12 +3,12 @@ package accounts
 import (
 	"context"
 	"errors"
-	"fmt"
 	"regexp"
 	"strconv"
 	"strings"
 
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // Nombres que suenan a la plataforma o a quien la administra: ni personas, ni organizaciones, ni agentes nuevos.
@@ -49,7 +49,9 @@ func skeletonSet(lists ...[]string) map[string]bool {
 }
 
 func reservedLookalike(name string) error {
-	return &Error{Kind: KindInvalid, Reason: HandleReserved, Msg: fmt.Sprintf("«%s» está reservado o se parece demasiado a un nombre reservado. Elige otro.", name)}
+	e := errCon1(KindInvalid, textos.OrgGNombreReservado, name)
+	e.Reason = HandleReserved
+	return e
 }
 
 // CheckAgentHandle comprueba el nombre de un agente nuevo: válido y que no suene a la plataforma.
@@ -88,7 +90,9 @@ func CheckNewHandle(ctx context.Context, q store.Querier, name string) error {
 		return err
 	}
 	if taken {
-		return &Error{Kind: KindConflict, Reason: HandleTaken, Msg: fmt.Sprintf("«%s» ya está en uso o se parece demasiado a un nombre que ya existe. Elige otro.", name)}
+		e := errCon1(KindConflict, textos.OrgGNombreEnUso, name)
+		e.Reason = HandleTaken
+		return e
 	}
 	return nil
 }

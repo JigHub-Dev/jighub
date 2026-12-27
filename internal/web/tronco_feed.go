@@ -7,7 +7,9 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"jighub/internal/idioma"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 )
 
@@ -21,7 +23,7 @@ const verifiedFeedPages = 5
 
 func (s *Server) trunkAtom(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	ctx := r.Context()
-	pg, err := s.projectPage(ctx, ref, u, "tronco", "Tronco")
+	pg, err := s.projectPage(ctx, ref, u, "tronco", textos.ComunTronco.T(ctx))
 	if err != nil {
 		s.jigdFail(w, r, err)
 		return
@@ -36,7 +38,7 @@ func (s *Server) trunkAtom(w http.ResponseWriter, r *http.Request, ref vbase.Pro
 	if rel != "" {
 		if only, err = s.pathTxs(ctx, ref.Project, rel, pg.Status.Tip); err != nil {
 			s.logErr(r, err)
-			s.fail(w, r, http.StatusInternalServerError, "No pudimos leer el índice de rutas", err.Error())
+			s.fail(w, r, http.StatusInternalServerError, textos.RevisionTroncoNoLeerIndiceRutas.T(ctx), err.Error())
 			return
 		}
 	}
@@ -56,7 +58,7 @@ func (s *Server) trunkAtom(w http.ResponseWriter, r *http.Request, ref vbase.Pro
 		page, err := s.loadTrunkOnly(ctx, ref.Project, *pg.Status, to, agent, only)
 		if err != nil {
 			s.logErr(r, err)
-			s.fail(w, r, http.StatusInternalServerError, "No pudimos leer el índice del tronco", err.Error())
+			s.fail(w, r, http.StatusInternalServerError, textos.RevisionTroncoNoLeerIndice.T(ctx), err.Error())
 			return
 		}
 		for _, row := range page.Rows {
@@ -73,26 +75,26 @@ func (s *Server) trunkAtom(w http.ResponseWriter, r *http.Request, ref vbase.Pro
 	rows := tp.Rows[:min(len(tp.Rows), atomEntries)]
 
 	base := strings.TrimRight(s.cfg.BaseURL, "/") + ref.Base()
-	self, alt, title := base+"/tronco.atom", base+"/tronco", "Cambios de "+ref.Org.Slug+"/"+ref.Project.Slug
+	self, alt, title := base+"/tronco.atom", base+"/tronco", textos.RevisionTroncoFeedTitulo.T(ctx, ref.Org.Slug+"/"+ref.Project.Slug)
 	q := url.Values{}
-	subtitle := "Cada @N que entra al tronco, con su motivo."
+	subtitle := textos.RevisionTroncoFeedSubtitulo.T(ctx)
 	if verified {
 		q.Set("verificado", "1")
-		title = "Actividad verificada de " + ref.Org.Slug + "/" + ref.Project.Slug
-		subtitle = "Cada @N que ya cubre @verde y sigue en pie, con su motivo."
+		title = textos.RevisionTroncoFeedVerificado.T(ctx, ref.Org.Slug+"/"+ref.Project.Slug)
+		subtitle = textos.RevisionTroncoFeedVerificadoSubtitulo.T(ctx)
 	}
 	if agent != "" {
 		q.Set("agente", agent)
-		alt, title = alt+"?agente="+url.QueryEscape(agent), title+" por "+agent
+		alt, title = alt+"?agente="+url.QueryEscape(agent), textos.RevisionTroncoFeedPor.T(ctx, title, agent)
 	}
 	if rel != "" {
 		q.Set("ruta", rel)
-		alt, title = base+"/historia/"+vbase.EscPath(rel), title+" en "+rel
+		alt, title = base+"/historia/"+vbase.EscPath(rel), textos.RevisionTroncoFeedEn.T(ctx, title, rel)
 	}
 	if len(q) > 0 {
 		self += "?" + q.Encode()
 	}
-	feed := atomFeed{Lang: "es", ID: self, Title: title, Subtitle: subtitle,
+	feed := atomFeed{Lang: string(idioma.Actual(ctx)), ID: self, Title: title, Subtitle: subtitle,
 		Links: []atomLink{{Rel: "self", Type: "application/atom+xml", Href: self}, {Rel: "alternate", Type: "text/html", Href: alt}}}
 	// La fecha del feed es la del cambio más nuevo: las filas vienen por @N, no por fecha.
 	newest := ref.Project.CreatedAt.Time
@@ -103,15 +105,15 @@ func (s *Server) trunkAtom(w http.ResponseWriter, r *http.Request, ref vbase.Pro
 		tx := "@" + strconv.FormatUint(row.Tx, 10)
 		href := base + "/cambio/" + strconv.FormatUint(row.Tx, 10)
 		head, _, _ := strings.Cut(row.Motive, "\n")
-		sum := vbase.CountLabel(row.Files, "archivo", "archivos")
+		sum := textos.RevisionTroncoNArchivos.T(ctx, row.Files)
 		if row.Task != "" {
-			sum += ". Tarea: " + row.Task
+			sum += ". " + textos.ComunTarea.T(ctx) + ": " + row.Task
 		}
 		feed.Entries = append(feed.Entries, atomEntry{
 			ID: href, Title: tx + " " + head, Updated: atomTime(row.At), Published: atomTime(row.At), Author: atomName{Name: row.Agent},
 			Link: atomLink{Rel: "alternate", Type: "text/html", Href: href}, Summary: sum, Content: atomText{Type: "text", Body: row.Motive},
 		})
 	}
-	w.Header().Set("Vary", "Authorization, Cookie")
+	w.Header().Set("Vary", "Authorization, Cookie, Accept-Language")
 	writeAtom(w, r, feed, newest, ref.Project.Visibility != "public")
 }

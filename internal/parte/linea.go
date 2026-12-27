@@ -22,6 +22,7 @@ import (
 	"jighub/internal/rls"
 	"jighub/internal/secciones"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // Las clases de renglón. Son los valores que da la API.
@@ -137,11 +138,11 @@ func (t *tlBuild) lasting(m Moment, brake string) {
 }
 
 // tlDur escribe cuánto es un rato.
-func tlDur(d time.Duration) string {
+func tlDur(ctx context.Context, d time.Duration) string {
 	m := int(d.Round(time.Minute) / time.Minute)
 	switch {
 	case m < 1:
-		return "menos de 1 min"
+		return textos.EnjambreParteMenosDeUnMin.T(ctx)
 	case m < 60:
 		return strconv.Itoa(m) + " min"
 	case m < 24*60:
@@ -159,17 +160,17 @@ func tlDur(d time.Duration) string {
 }
 
 // tlRange dice «de 02:10 a 05:40 UTC», con las fechas si no son del mismo día.
-func tlRange(from, to time.Time) string {
+func tlRange(ctx context.Context, from, to time.Time) string {
 	from, to = from.UTC(), to.UTC()
 	layout := "15:04"
 	if from.Format(time.DateOnly) != to.Format(time.DateOnly) {
 		layout = "2006-01-02 15:04"
 	}
-	return "de " + from.Format(layout) + " a " + to.Format(layout) + " UTC"
+	return textos.EnjambreParteDeA.T(ctx, from.Format(layout), to.Format(layout))
 }
 
 // tlSilence es el renglón de un rato sin señales, con lo que lo frenaba entonces.
-func (t *tlBuild) tlSilence(from, to time.Time) Moment {
+func (t *tlBuild) tlSilence(ctx context.Context, from, to time.Time) Moment {
 	var why []string
 	for _, x := range t.spans {
 		var touches bool
@@ -182,25 +183,25 @@ func (t *tlBuild) tlSilence(from, to time.Time) Moment {
 			why = append(why, x.what)
 		}
 	}
-	text := "sin señales " + tlRange(from, to) + " (" + tlDur(to.Sub(from)) + ")"
+	text := textos.EnjambreParteSinSenales.T(ctx, tlRange(ctx, from, to), tlDur(ctx, to.Sub(from)))
 	if len(why) == 0 {
-		text += ". No se ve ningún freno en ese rato."
+		text += textos.EnjambreParteSinFreno.T(ctx)
 	} else {
-		text += ". En ese rato: " + strings.Join(why, "; ") + "."
+		text += textos.EnjambreParteEnEseRato.T(ctx, strings.Join(why, "; "))
 	}
 	return Moment{At: from, Until: to, Kind: MomentSilence, Text: text}
 }
 
 // finish añade los huecos, ordena de lo más viejo a lo más nuevo y recorta. looked dice si se miró algún proyecto: sin
 // ninguno no hay con qué decir que hubo silencio.
-func (t *tlBuild) finish(looked bool) ([]Moment, int) {
+func (t *tlBuild) finish(ctx context.Context, looked bool) ([]Moment, int) {
 	if looked {
 		slices.SortFunc(t.signals, func(a, b time.Time) int { return a.Compare(b) })
 		prev := t.per.Since.UTC()
 		var gaps []Moment
 		for _, at := range append(t.signals, t.per.Until.UTC()) {
 			if at.Sub(prev) >= tlQuiet {
-				gaps = append(gaps, t.tlSilence(prev, at))
+				gaps = append(gaps, t.tlSilence(ctx, prev, at))
 			}
 			if at.After(prev) {
 				prev = at
@@ -222,7 +223,7 @@ func (s Sources) tlAccount(ctx context.Context, t *tlBuild, agent store.User) er
 		since = agent.CreatedAt.Time
 	}
 	// La auditoría se aísla por organización y esto es de la cuenta: quién lo ve ya se comprobó.
-	rows, err := s.Q.TimelineAgentAudit(rls.Maintenance(ctx, "línea de tiempo de un agente: sus paradas y pausas"), store.TimelineAgentAuditParams{
+	rows, err := s.Q.TimelineAgentAudit(rls.Maintenance(ctx, "línea de tiempo de un agente: sus paradas y pausas"), store.TimelineAgentAuditParams{ // idioma: no
 		Handle: agent.Handle, Actions: []string{audit.AgentHalted, audit.AgentUnhalted, audit.AgentPaused, audit.AgentUnpaused, audit.AgentResumed},
 		Since: stamp(since), Until: stamp(t.per.Until), MaxRows: tlRows})
 	if err != nil {
@@ -243,7 +244,7 @@ func (s Sources) tlAccount(ctx context.Context, t *tlBuild, agent store.User) er
 			text += ": " + Line(o.reason)
 		}
 		if !to.IsZero() {
-			text += " (" + tlDur(to.Sub(o.from)) + ")"
+			text += " (" + tlDur(ctx, to.Sub(o.from)) + ")"
 		}
 		t.lasting(Moment{At: o.from, Until: to, Kind: MomentBrake, Text: text}, what)
 		*o = open{}
@@ -259,15 +260,15 @@ func (s Sources) tlAccount(ctx context.Context, t *tlBuild, agent store.User) er
 		case audit.AgentHalted:
 			start(&halt, at, x.Reason)
 		case audit.AgentUnhalted:
-			put(&halt, at, "parado por una persona")
-			t.add(Moment{At: at, Kind: MomentResumed, Text: "se le quitó la parada"})
+			put(&halt, at, textos.EnjambreParteParadoPorPersona.T(ctx))
+			t.add(Moment{At: at, Kind: MomentResumed, Text: textos.EnjambreParteQuitoParada.T(ctx)})
 		case audit.AgentPaused:
 			start(&pause, at, x.Reason)
 		case audit.AgentUnpaused:
-			put(&pause, at, "en pausa")
-			t.add(Moment{At: at, Kind: MomentResumed, Text: "se le quitó la pausa"})
+			put(&pause, at, textos.EnjambreParteEnPausa.T(ctx))
+			t.add(Moment{At: at, Kind: MomentResumed, Text: textos.EnjambreParteQuitoPausa.T(ctx)})
 		case audit.AgentResumed:
-			t.add(Moment{At: at, Kind: MomentResumed, Text: "una persona le quitó el freno de un tope"})
+			t.add(Moment{At: at, Kind: MomentResumed, Text: textos.EnjambreParteQuitoTope.T(ctx)})
 		}
 	}
 	// Lo que sigue puesto, aunque la auditoría ya no llegue hasta cuando se puso.
@@ -277,8 +278,8 @@ func (s Sources) tlAccount(ctx context.Context, t *tlBuild, agent store.User) er
 	if agent.PausedAt.Valid {
 		start(&pause, agent.PausedAt.Time, agent.PauseReason)
 	}
-	put(&halt, time.Time{}, "parado por una persona")
-	put(&pause, time.Time{}, "en pausa")
+	put(&halt, time.Time{}, textos.EnjambreParteParadoPorPersona.T(ctx))
+	put(&pause, time.Time{}, textos.EnjambreParteEnPausa.T(ctx))
 	return s.tlSchedule(ctx, t, agent)
 }
 
@@ -286,7 +287,7 @@ func (s Sources) tlAccount(ctx context.Context, t *tlBuild, agent store.User) er
 func (s Sources) tlSchedule(ctx context.Context, t *tlBuild, agent store.User) error {
 	row, err := s.Q.TimelineHours(ctx, agent.ID)
 	if errors.Is(err, pgx.ErrNoRows) {
-		t.notes = append(t.notes, "Ahora no tiene horario puesto: si tuvo uno que se quitó, solo se sabe por las veces que lo frenó.")
+		t.notes = append(t.notes, textos.EnjambreParteSinHorario.T(ctx))
 		return nil
 	}
 	if err != nil {
@@ -296,12 +297,12 @@ func (s Sources) tlSchedule(ctx context.Context, t *tlBuild, agent store.User) e
 	from := t.per.Since
 	if set := row.UpdatedAt.Time; set.After(from) {
 		from = set
-		t.notes = append(t.notes, "El horario cambió el "+Stamp(set)+": antes de eso no se sabe cuál tenía.")
+		t.notes = append(t.notes, textos.EnjambreParteHorarioCambio.T(ctx, Stamp(set)))
 	}
 	for from.Before(t.per.Until) {
 		starts, stops, err := sch.Within(from, t.per.Until)
 		if err != nil {
-			t.notes = append(t.notes, "No se pudo leer su horario.")
+			t.notes = append(t.notes, textos.EnjambreParteHorarioIlegible.T(ctx))
 			return nil
 		}
 		closedTo := starts
@@ -310,7 +311,7 @@ func (s Sources) tlSchedule(ctx context.Context, t *tlBuild, agent store.User) e
 		}
 		if closedTo.Sub(from) >= time.Minute {
 			t.lasting(Moment{At: from, Until: closedTo, Kind: MomentOffHours,
-				Text: "fuera de su horario " + tlRange(from, closedTo) + " (se calcula con el horario puesto)"}, "fuera de su horario")
+				Text: textos.EnjambreParteFueraHorarioRato.T(ctx, tlRange(ctx, from, closedTo))}, textos.EnjambreParteFueraHorario.T(ctx))
 		}
 		if starts.IsZero() || stops.IsZero() {
 			return nil
@@ -332,24 +333,24 @@ type tlData struct {
 }
 
 // tlEnd dice en palabras cómo acabó una toma de la cola.
-func tlEnd(how, issue string) string {
+func tlEnd(ctx context.Context, how, issue string) string {
 	switch how {
 	case "terminada":
-		return "terminó " + issue
+		return textos.EnjambreParteTermino.T(ctx, issue)
 	case "soltado", "released":
-		return "soltó " + issue
+		return textos.EnjambreParteSolto.T(ctx, issue)
 	case "retirado", "taken_back":
-		return "una persona le quitó " + issue
+		return textos.EnjambreParteLeQuitaron.T(ctx, issue)
 	case "caducado", "expired":
-		return "se le acabó el plazo de " + issue
+		return textos.EnjambrePartePlazoAcabado.T(ctx, issue)
 	case "revertido", "reverted":
-		return issue + " volvió a la cola: su cambio se revirtió"
+		return textos.EnjambreParteVolvioRevertido.T(ctx, issue)
 	case "relayed":
-		return "dejó " + issue + " a medias para que otro siga"
+		return textos.EnjambreParteDejoAMedias.T(ctx, issue)
 	case "removed":
-		return issue + " salió de la cola sin cerrarse"
+		return textos.EnjambreParteSalioSinCerrar.T(ctx, issue)
 	case "capped":
-		return issue + " llegó a su tope de tokens o de tiempo"
+		return textos.EnjambreParteLlegoATope.T(ctx, issue)
 	}
 	return issue + ": " + how
 }
@@ -366,7 +367,7 @@ func (s Sources) tlProject(ctx context.Context, t *tlBuild, actor authz.Actor, a
 		return err
 	}
 	for _, c := range lands {
-		t.add(Moment{At: c.LandedAt.Time, Kind: MomentLanded, Project: name, Text: "entró " + change(int64(c.Tx)) + ": " + Line(mensaje.Titulo(c.Motive)),
+		t.add(Moment{At: c.LandedAt.Time, Kind: MomentLanded, Project: name, Text: textos.EnjambreParteEntro.T(ctx, change(int64(c.Tx)), Line(mensaje.Titulo(c.Motive))),
 			Path: base + "/cambio/" + strconv.FormatInt(int64(c.Tx), 10)})
 		t.signal(c.LandedAt.Time)
 	}
@@ -376,7 +377,7 @@ func (s Sources) tlProject(ctx context.Context, t *tlBuild, actor authz.Actor, a
 	}
 	for _, x := range reverts {
 		t.add(Moment{At: x.LandedAt.Time, Kind: MomentReverted, Project: name,
-			Text: "le revirtieron " + change(int64(x.OfTx)) + " con " + change(int64(x.Tx)) + ": " + Line(x.Why),
+			Text: textos.EnjambreParteLeRevirtieronCon.T(ctx, change(int64(x.OfTx)), change(int64(x.Tx)), Line(x.Why)),
 			Path: base + "/cambio/" + strconv.FormatInt(int64(x.Tx), 10)})
 	}
 	if !member {
@@ -408,16 +409,16 @@ func (s Sources) tlProject(ctx context.Context, t *tlBuild, actor authz.Actor, a
 			titles[n] = Line(x.Title)
 			if x.TakenAt.Valid && !seen(taken, n, x.TakenAt.Time) {
 				taken[n] = append(taken[n], x.TakenAt.Time)
-				t.add(Moment{At: x.TakenAt.Time, Kind: MomentTaken, Project: name, Text: "tomó de la cola " + issue(n), Path: issuePath(n)})
+				t.add(Moment{At: x.TakenAt.Time, Kind: MomentTaken, Project: name, Text: textos.EnjambreParteTomoDeCola.T(ctx, issue(n)), Path: issuePath(n)})
 				t.signal(x.TakenAt.Time)
 			}
 			if !x.EndedAt.Valid {
 				continue
 			}
 			ended[n] = append(ended[n], x.EndedAt.Time)
-			text := tlEnd(x.How, issue(n))
+			text := tlEnd(ctx, x.How, issue(n))
 			if x.TakenAt.Valid {
-				text += " (la tuvo " + tlDur(x.EndedAt.Time.Sub(x.TakenAt.Time)) + ")"
+				text += textos.EnjambreParteLaTuvo.T(ctx, tlDur(ctx, x.EndedAt.Time.Sub(x.TakenAt.Time)))
 			}
 			if x.Why != "" {
 				text += ": " + Line(x.Why)
@@ -441,14 +442,14 @@ func (s Sources) tlProject(ctx context.Context, t *tlBuild, actor authz.Actor, a
 		if haltedFrom.IsZero() {
 			return
 		}
-		text := "enjambre del proyecto parado por una persona"
+		text := textos.EnjambreParteEnjambreParadoPorPersona.T(ctx)
 		if reason != "" {
 			text += ": " + Line(reason)
 		}
 		if !to.IsZero() {
-			text += " (" + tlDur(to.Sub(haltedFrom)) + ")"
+			text += " (" + tlDur(ctx, to.Sub(haltedFrom)) + ")"
 		}
-		t.lasting(Moment{At: haltedFrom, Until: to, Kind: MomentBrake, Project: name, Text: text, Path: base + "/enjambre"}, "enjambre del proyecto parado")
+		t.lasting(Moment{At: haltedFrom, Until: to, Kind: MomentBrake, Project: name, Text: text, Path: base + "/enjambre"}, textos.EnjambreParteEnjambreProyectoParado.T(ctx))
 		haltedFrom = time.Time{}
 	}
 	for _, e := range slices.Backward(events) {
@@ -461,7 +462,7 @@ func (s Sources) tlProject(ctx context.Context, t *tlBuild, actor authz.Actor, a
 		switch e.Kind {
 		case "queue.taken":
 			if queue && !seen(taken, d.Number, at) {
-				t.add(Moment{At: at, Kind: MomentTaken, Project: name, Text: "tomó de la cola " + issue(d.Number), Path: issuePath(d.Number)})
+				t.add(Moment{At: at, Kind: MomentTaken, Project: name, Text: textos.EnjambreParteTomoDeCola.T(ctx, issue(d.Number)), Path: issuePath(d.Number)})
 				t.signal(at)
 			}
 		case "queue.released", "queue.relayed", "queue.failed", "queue.removed", "queue.capped":
@@ -472,7 +473,7 @@ func (s Sources) tlProject(ctx context.Context, t *tlBuild, actor authz.Actor, a
 			if e.Kind != "queue.released" && e.Kind != "queue.failed" {
 				how = strings.TrimPrefix(e.Kind, "queue.")
 			}
-			t.add(Moment{At: at, Kind: MomentQueueEnd, Project: name, Text: tlEnd(how, issue(d.Number)), Path: issuePath(d.Number)})
+			t.add(Moment{At: at, Kind: MomentQueueEnd, Project: name, Text: tlEnd(ctx, how, issue(d.Number)), Path: issuePath(d.Number)})
 			if how == "released" || how == "relayed" {
 				t.signal(at)
 			}
@@ -483,23 +484,23 @@ func (s Sources) tlProject(ctx context.Context, t *tlBuild, actor authz.Actor, a
 					haltedFrom = at
 				}
 			case tlBudget:
-				what := "lo frenó el presupuesto de tokens"
+				what := textos.EnjambreParteFrenoPresupuesto.T(ctx)
 				if everyone {
-					what = "se agotó el presupuesto de tokens del proyecto"
+					what = textos.EnjambrePartePresupuestoAgotado.T(ctx)
 				}
 				t.stop(at, name, what, base+"/gasto")
 			case tlReverts:
-				t.stop(at, name, "la cola dejó de darle tareas: le revirtieron demasiados cambios", base+"/issues/cola")
+				t.stop(at, name, textos.EnjambreParteColaDejoDeDar.T(ctx), base+"/issues/cola")
 			case tlPerHour, tlMaxFiles, tlOffHours:
 				if !manage {
 					continue
 				}
-				what := "intentó seguir fuera de su horario"
+				what := textos.EnjambreParteSeguirFueraHorario.T(ctx)
 				switch d.Reason {
 				case tlPerHour:
-					what = "lo paró el tope de cambios por hora"
+					what = textos.EnjambreParteTopePorHora.T(ctx)
 				case tlMaxFiles:
-					what = "lo paró el tope de archivos por cambio"
+					what = textos.EnjambreParteTopeArchivos.T(ctx)
 					if d.Tx != 0 {
 						what += " (" + change(int64(d.Tx)) + ")"
 					}
@@ -511,15 +512,15 @@ func (s Sources) tlProject(ctx context.Context, t *tlBuild, actor authz.Actor, a
 			switch {
 			case d.Reason == tlHalted && everyone:
 				halted(at, "")
-				t.add(Moment{At: at, Kind: MomentResumed, Project: name, Text: "se reanudó el enjambre del proyecto"})
+				t.add(Moment{At: at, Kind: MomentResumed, Project: name, Text: textos.EnjambreParteEnjambreReanudado.T(ctx)})
 			case d.Reason == tlBudget:
-				t.add(Moment{At: at, Kind: MomentResumed, Project: name, Text: "se levantó el freno del presupuesto de tokens", Path: base + "/gasto"})
+				t.add(Moment{At: at, Kind: MomentResumed, Project: name, Text: textos.EnjambrePartePresupuestoLevantado.T(ctx), Path: base + "/gasto"})
 			}
 		case "agent.stuck":
-			t.add(Moment{At: at, Kind: MomentStuck, Project: name, Text: "dijo que estaba atascado", Path: base + "/enjambre"})
+			t.add(Moment{At: at, Kind: MomentStuck, Project: name, Text: textos.EnjambreParteDijoAtascado.T(ctx), Path: base + "/enjambre"})
 			t.signal(at)
 			if t.inside(at) {
-				t.spans = append(t.spans, tlSpan{from: at, to: at, point: true, what: "había dicho que estaba atascado (" + name + ")"})
+				t.spans = append(t.spans, tlSpan{from: at, to: at, point: true, what: textos.EnjambreParteHabiaDichoAtascado.T(ctx, name)})
 			}
 		}
 	}
@@ -528,7 +529,7 @@ func (s Sources) tlProject(ctx context.Context, t *tlBuild, actor authz.Actor, a
 	case errors.Is(err, pgx.ErrNoRows):
 		// No está parado. Si queda un principio sin reanudación anotada, no se sabe hasta cuándo duró.
 		if !haltedFrom.IsZero() {
-			t.stop(haltedFrom, name, "se paró el enjambre del proyecto (no quedó anotado cuándo se reanudó)", base+"/enjambre")
+			t.stop(haltedFrom, name, textos.EnjambreParteParadoSinReanudar.T(ctx), base+"/enjambre")
 		}
 	case err != nil:
 		return err
@@ -544,25 +545,25 @@ func (s Sources) tlProject(ctx context.Context, t *tlBuild, actor authz.Actor, a
 		return err
 	}
 	for _, w := range freezes {
-		scope, brake := "de todo el proyecto", "proyecto congelado"
+		scope, brake := textos.EnjambreParteTodoElProyecto.T(ctx), textos.EnjambreParteProyectoCongelado.T(ctx)
 		if w.Trunk != "" {
-			scope = "del tronco «" + Line(w.Trunk) + "»"
+			scope = textos.EnjambreParteDelTronco.T(ctx, Line(w.Trunk))
 			brake = ""
 			if w.Trunk == "principal" {
-				brake = "tronco principal congelado"
+				brake = textos.EnjambrePartePrincipalCongelado.T(ctx)
 			}
 		}
 		t.lasting(Moment{At: w.StartsAt.Time, Until: w.StopsAt.Time, Kind: MomentFreeze, Project: name,
-			Text: "congelación " + scope + " " + tlRange(w.StartsAt.Time, w.StopsAt.Time) + ": " + Line(w.Reason)}, brake)
+			Text: textos.EnjambreParteCongelacion.T(ctx, scope, tlRange(ctx, w.StartsAt.Time, w.StopsAt.Time), Line(w.Reason))}, brake)
 	}
 	if manage {
-		blocked, err := s.Q.TimelineFreezeBlocked(rls.Maintenance(ctx, "línea de tiempo de un agente: congelaciones que lo frenaron"), store.TimelineFreezeBlockedParams{Agent: agent.ID, Action: audit.FreezeBlocked,
+		blocked, err := s.Q.TimelineFreezeBlocked(rls.Maintenance(ctx, "línea de tiempo de un agente: congelaciones que lo frenaron"), store.TimelineFreezeBlockedParams{Agent: agent.ID, Action: audit.FreezeBlocked, // idioma: no
 			Project: p.ID.String(), Since: since, Until: until, MaxRows: tlRows})
 		if err != nil {
 			return err
 		}
 		for _, at := range blocked {
-			t.stop(at.Time, name, "una congelación le frenó una entrada", "")
+			t.stop(at.Time, name, textos.EnjambreParteCongelacionFreno.T(ctx), "")
 			t.signal(at.Time)
 		}
 	}
@@ -573,27 +574,27 @@ func (s Sources) tlProject(ctx context.Context, t *tlBuild, actor authz.Actor, a
 	}
 	clock := time.Now()
 	for _, q := range questions {
-		text := "preguntó: " + Line(q.Question)
+		text := textos.EnjambrePartePregunto.T(ctx, Line(q.Question))
 		if q.Blocked {
-			text += " · se paró a esperar"
+			text += textos.EnjambreParteSeParoAEsperar.T(ctx)
 		}
 		var closed time.Time
 		switch {
 		case q.State == "answered" && q.ClosedAt.Valid:
 			closed = q.ClosedAt.Time
-			text += " · contestada a las " + tlDur(closed.Sub(q.CreatedAt.Time)) + " de preguntar"
+			text += textos.EnjambreParteContestada.T(ctx, tlDur(ctx, closed.Sub(q.CreatedAt.Time)))
 		case q.State == "withdrawn" && q.ClosedAt.Valid:
 			closed = q.ClosedAt.Time
-			text += " · retirada a las " + tlDur(closed.Sub(q.CreatedAt.Time)) + " de preguntar"
+			text += textos.EnjambreParteRetirada.T(ctx, tlDur(ctx, closed.Sub(q.CreatedAt.Time)))
 		case q.State == "expired" || !q.ExpiresAt.Time.After(clock):
 			closed = q.ExpiresAt.Time
-			text += " · venció sin respuesta tras " + tlDur(closed.Sub(q.CreatedAt.Time))
+			text += textos.EnjambreParteVencioTras.T(ctx, tlDur(ctx, closed.Sub(q.CreatedAt.Time)))
 		default:
-			text += " · sin respuesta todavía (lleva " + tlDur(clock.Sub(q.CreatedAt.Time)) + ")"
+			text += textos.EnjambreParteTodaviaSinRespuesta.T(ctx, tlDur(ctx, clock.Sub(q.CreatedAt.Time)))
 		}
 		brake := ""
 		if q.Blocked {
-			brake = "esperaba la respuesta a una pregunta"
+			brake = textos.EnjambreParteEsperaba.T(ctx)
 		}
 		t.lasting(Moment{At: q.CreatedAt.Time, Until: closed, Kind: MomentQuestion, Project: name, Text: text, Path: base + "/preguntas"}, brake)
 		t.signal(q.CreatedAt.Time)
@@ -610,15 +611,15 @@ func (s Sources) tlProject(ctx context.Context, t *tlBuild, actor authz.Actor, a
 		if !own && !manages && (x.Author == nil || *x.Author != actor.ID) {
 			continue
 		}
-		text := Line(x.AuthorName) + " le mandó un recado: " + Line(x.Body)
+		text := textos.EnjambreParteLeMandoRecado.T(ctx, Line(x.AuthorName), Line(x.Body))
 		switch {
 		case x.ReadAt.Valid:
-			text += " · acusó recibo a las " + tlDur(x.ReadAt.Time.Sub(x.CreatedAt.Time))
+			text += textos.EnjambreParteAcusoRecibo.T(ctx, tlDur(ctx, x.ReadAt.Time.Sub(x.CreatedAt.Time)))
 			t.signal(x.ReadAt.Time)
 		case x.DeliveredAt.Valid:
-			text += " · entregado el " + Stamp(x.DeliveredAt.Time) + ", sin acuse"
+			text += textos.EnjambreParteEntregadoSinAcuse.T(ctx, Stamp(x.DeliveredAt.Time))
 		default:
-			text += " · no le había llegado"
+			text += textos.EnjambreParteNoHabiaLlegado.T(ctx)
 		}
 		t.add(Moment{At: x.CreatedAt.Time, Kind: MomentErrand, Project: name, Text: text, Path: base + "/enjambre/recados"})
 	}
@@ -632,7 +633,7 @@ func (s Sources) tlProject(ctx context.Context, t *tlBuild, actor authz.Actor, a
 			continue
 		}
 		t.add(Moment{At: t.per.Until, Kind: MomentStuck, Project: name, Path: base + "/enjambre",
-			Text: "sigue diciendo que está atascado desde el " + Stamp(x.StuckSince.Time) + ": " + Line(x.Line)})
+			Text: textos.EnjambreParteSigueAtascado.T(ctx, Stamp(x.StuckSince.Time), Line(x.Line))})
 	}
 
 	signals, err := s.Q.TimelineSignals(ctx, store.TimelineSignalsParams{ProjectID: p.ID, Agent: agent.ID, Since: since, Until: until, MaxRows: tlRows})
@@ -646,20 +647,20 @@ func (s Sources) tlProject(ctx context.Context, t *tlBuild, actor authz.Actor, a
 }
 
 // tlNotes son las cosas que la línea no puede saber, o que quien lee no ve.
-func tlNotes(t *tlBuild, manage, outsider bool, omitted int) []string {
+func tlNotes(ctx context.Context, t *tlBuild, manage, outsider bool, omitted int) []string {
 	out := []string{
-		"«Sin señales» es que jighub no guardó nada suyo en 30 minutos o más, no que no trabajara: editar y compilar en su carpeta, consultar y renovar una toma de la cola no quedan anotados.",
-		"De un presupuesto o un tope se sabe cuándo lo paró, no siempre cuándo volvió a poder. De un atasco, cuándo lo dijo, no cuándo se le pasó.",
-		"Del gasto de tokens y de la línea de avance solo se guarda la hora de lo último.",
+		textos.EnjambreParteNotaSinSenales.T(ctx),
+		textos.EnjambreParteNotaTopes.T(ctx),
+		textos.EnjambreParteNotaUltimo.T(ctx),
 	}
 	if !manage {
-		out = append(out, "Sus paradas, pausas, topes y horario solo los ven él y quien responde por él o lo gestiona: aquí no salen.")
+		out = append(out, textos.EnjambreParteNotaFrenosOcultos.T(ctx))
 	}
 	if outsider {
-		out = append(out, "En los proyectos de los que no eres miembro solo salen los cambios: la cola, las preguntas, los recados y los frenos del proyecto son de los miembros.")
+		out = append(out, textos.EnjambreParteNotaNoMiembro.T(ctx))
 	}
 	if omitted > 0 {
-		out = append(out, "Los huecos no cuentan los proyectos que quedaron sin mirar.")
+		out = append(out, textos.EnjambreParteNotaOmitidos.T(ctx))
 	}
 	return append(out, t.notes...)
 }

@@ -17,12 +17,14 @@ import (
 	"jighub/internal/audit"
 	"jighub/internal/authz"
 	"jighub/internal/db"
+	"jighub/internal/idioma"
 	"jighub/internal/jigd"
 	"jighub/internal/nombres"
 	"jighub/internal/quota"
 	"jighub/internal/reservas"
 	"jighub/internal/rls"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // Un derivado es siempre una copia real de jig (`project_copy`, P6): `fork_state` = listo y `fork_via` = copia. Las columnas
@@ -43,13 +45,13 @@ func ValidateDerive(in DeriveInput) error {
 	return nil
 }
 
-var errStaysInOrg = userError("un proyecto que no es público solo se deriva dentro de su organización")
+var errStaysInOrg = userError{textos.ComunidadDominioForkDentroOrg}
 
-var errJigTaken = userError("ese nombre no está disponible: elige otro para el derivado")
+var errJigTaken = userError{textos.ComunidadDominioForkNombreNoDisponible}
 
 func validateShape(in DeriveInput) error {
 	if !nombres.ValidProject(in.slug()) || nombres.ReservedProject(in.slug()) {
-		return userError("el nombre del proyecto usa letras minúsculas, números, punto, guion y guion bajo (hasta 61 caracteres)")
+		return userError{textos.ComunidadDominioForkNombreForma}
 	}
 	if in.Origin.OriginProjectID != nil && in.Origin.ID == *in.Origin.OriginProjectID {
 		return ErrBadInput
@@ -118,7 +120,7 @@ func (s *Service) Fork(ctx context.Context, jc Copier, in DeriveInput, noNotes b
 		}
 	}
 	if authz.DiskFull() {
-		return none, userError(authz.DiskFullMessage)
+		return none, userData(func(ctx context.Context) string { return idioma.Mensaje(ctx, authz.ErrDiskFull) })
 	}
 	// Lo que no es público no sale de su organización. Lo impone la base; aquí se contesta antes de pedirle la copia a jig.
 	if in.Origin.Visibility != authz.VisPublic && in.Origin.OrgID != in.Target.ID {
@@ -126,7 +128,8 @@ func (s *Service) Fork(ctx context.Context, jc Copier, in DeriveInput, noNotes b
 	}
 	res, err := reservas.TakeFree(ctx, s.pool, s.Quota, reservas.Request{Org: in.Target.ID, Slug: in.slug(), JigdProject: in.jigName(), By: in.By, Origin: &in.Origin.ID}, in.JigdProjects)
 	if errors.Is(err, reservas.ErrCooling) {
-		return none, userError(err.Error())
+		cooling := err
+		return none, userData(func(ctx context.Context) string { return idioma.Mensaje(ctx, cooling) })
 	}
 	if errors.Is(err, reservas.ErrTaken) {
 		return none, errJigTaken
@@ -164,7 +167,7 @@ func (s *Service) Fork(ctx context.Context, jc Copier, in DeriveInput, noNotes b
 		}
 		if (in.OriginTx > 0 && in.OriginTx != found.CutTx) || found.Notes == noNotes {
 			reservas.Abandon(work, s.pool, res)
-			return none, userError("un intento anterior dejó en jig una copia con otro corte o con otras notas: repite con el mismo corte y la misma opción de notas, o elige otro nombre")
+			return none, userError{textos.ComunidadDominioForkIntentoAnterior}
 		}
 		origin = found
 	} else {
@@ -228,7 +231,7 @@ func (s *Service) Derive(ctx context.Context, in DeriveInput) (store.Project, er
 	if in.By != uuid.Nil {
 		by = &in.By
 	}
-	taken := userError("ese nombre no está disponible en esa organización: elige otro")
+	taken := userError{textos.ComunidadDominioForkNombreEnOrg}
 	var out store.Project
 	err := s.inTx(ctx, func(ctx context.Context, q *store.Queries) error {
 		// El cerrojo de acceso antes que nada: a quien pidió el derivado pueden estar sacándolo del destino.
@@ -283,8 +286,8 @@ func (s *Service) AdoptOrigin(ctx context.Context, derived, origin store.Project
 	var pg *pgconn.PgError
 	if !errors.As(err, &pg) || pg.ConstraintName != "jighub_copia_fuera" {
 		if err == nil { // la base la baja si su original es menos visible
-			s.auditLowered(ctx, derived, "es copia de un proyecto menos visible")
-			s.avisarDerivado(ctx, origin, derived, authz.Anonymous()) // se copió fuera de jighub: no se sabe quién
+			s.auditLowered(ctx, derived, "es copia de un proyecto menos visible") // idioma: no
+			s.avisarDerivado(ctx, origin, derived, authz.Anonymous())             // se copió fuera de jighub: no se sabe quién
 		}
 		return err
 	}
@@ -293,7 +296,7 @@ func (s *Service) AdoptOrigin(ctx context.Context, derived, origin store.Project
 	if err != nil || n == 0 {
 		return err
 	}
-	s.auditLowered(ctx, derived, "es copia de un proyecto que no es público de otra organización")
+	s.auditLowered(ctx, derived, "es copia de un proyecto que no es público de otra organización") // idioma: no
 	return ErrSealed
 }
 
@@ -313,12 +316,12 @@ func (s *Service) auditLowered(ctx context.Context, derived store.Project, why s
 		return
 	}
 	audit.New(s.q).Log(ctx, audit.Event{OrgID: &derived.OrgID, ActorKind: "system", Action: audit.ProjectVisibility, ResourceKind: "project", ResourceID: derived.Slug,
-		Detail: map[string]any{"antes": derived.Visibility, "después": now.Visibility, "porque": why}})
+		Detail: map[string]any{"antes": derived.Visibility, "después": now.Visibility, "porque": why}}) // idioma: no
 }
 
 // ErrSealed dice que AdoptOrigin encontró una copia de algo no público en otra organización y la acaba de dejar privada: quien
 // llama la quita también de lo público en jig.
-var ErrSealed = errors.New("copia de algo que no es público en otra organización: queda privada")
+var ErrSealed = idioma.NuevoError(textos.ComunidadDominioCopiaSellada)
 
 // Origin lee el proyecto de origen de un derivado, esté en la organización que esté (nil si no es un derivado o el origen ya
 // no existe). Solo devuelve la fila: quien llama decide con los permisos de la organización del origen si la enseña. Lo que no
@@ -333,7 +336,7 @@ func (s *Service) Origin(ctx context.Context, p store.Project) (*store.Project, 
 // ProjectAcross lee un proyecto de cualquier organización por su identificador: el origen de un derivado o la fuente de una
 // propuesta entre proyectos, que la petición (fijada a otra organización) no vería. No autoriza nada.
 func (s *Service) ProjectAcross(ctx context.Context, id uuid.UUID) (*store.Project, *store.Organization, error) {
-	ctx = rls.Maintenance(ctx, "derivados: la fila de un proyecto enlazado con otro, por su identificador")
+	ctx = rls.Maintenance(ctx, "derivados: la fila de un proyecto enlazado con otro, por su identificador") // idioma: no
 	o, err := s.q.GetProjectByID(ctx, id)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil, nil
@@ -377,7 +380,7 @@ func (s *Service) ForksOfMember(ctx context.Context, p, viewer uuid.UUID) ([]sto
 }
 
 func (s *Service) listForks(ctx context.Context, arg store.ListForksAcrossOrgsParams) ([]store.ListForksAcrossOrgsRow, error) {
-	ctx = rls.Maintenance(ctx, "derivados: los de otras organizaciones que son públicos o de la cuenta")
+	ctx = rls.Maintenance(ctx, "derivados: los de otras organizaciones que son públicos o de la cuenta") // idioma: no
 	return s.q.ListForksAcrossOrgs(ctx, arg)
 }
 

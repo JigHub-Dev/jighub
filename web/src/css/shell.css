@@ -84,7 +84,7 @@
   transition: background-color var(--dur-media) var(--ease), color var(--dur-media) var(--ease);
 }
 .tema-modo button:hover { color: var(--texto) }
-.tema-modo button[aria-pressed='true'] { background: var(--sup-panel); color: var(--texto); box-shadow: 0 0 0 1px var(--borde) }
+.tema-modo button[aria-pressed='true'], .tema-modo button[aria-current='true'] { background: var(--sup-panel); color: var(--texto); box-shadow: 0 0 0 1px var(--borde) }
 /* ---------- ruta ---------- */
 .migas { min-width: 0 }
 .migas ol { display: flex; align-items: center; list-style: none; margin: 0; padding: 0; white-space: nowrap }

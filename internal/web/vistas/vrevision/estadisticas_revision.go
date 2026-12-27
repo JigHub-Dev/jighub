@@ -1,7 +1,9 @@
 package vrevision
 
 import (
+	"context"
 	"jighub/internal/estadisticas"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 	"strconv"
 	"time"
@@ -13,30 +15,30 @@ func revisionFilas(r estadisticas.Revision) []estadisticas.GrupoRevision {
 }
 
 // esperaTexto es la mediana y el percentil 90 de una espera con de cuántos sale.
-func esperaTexto(e estadisticas.Espera) string {
+func esperaTexto(ctx context.Context, e estadisticas.Espera) string {
 	if e.N == 0 {
-		return "sin datos"
+		return textos.RevisionUnionEstSinDatos.T(ctx)
 	}
 	return vbase.FmtDur(e.Mediana.Milliseconds()) + ", p90 " + vbase.FmtDur(e.P90.Milliseconds()) + " (" + strconv.Itoa(e.N) + ")"
 }
 
 // turnoTexto dice a quién se espera y desde hace cuánto.
-func turnoTexto(t estadisticas.Turno, ahora time.Time) string {
+func turnoTexto(ctx context.Context, t estadisticas.Turno, ahora time.Time) string {
 	var s string
 	switch t.Papel {
 	case estadisticas.EsperaZona:
-		s = "Aprobación de una zona protegida"
+		s = textos.RevisionUnionEstZona.T(ctx)
 	case estadisticas.EsperaAutor:
-		s = "Cambios de " + t.Cuenta
+		s = textos.RevisionUnionEstCambiosDe.T(ctx, t.Cuenta)
 	case estadisticas.EsperaRevisor:
-		s = "Revisión de " + t.Cuenta
+		s = textos.RevisionUnionEstRevisionDe.T(ctx, t.Cuenta)
 	case estadisticas.EsperaUnir:
-		s = "Que alguien la una"
+		s = textos.RevisionUnionEstQueUna.T(ctx)
 	default:
-		s = "Que alguien la revise"
+		s = textos.RevisionUnionEstQueRevise.T(ctx)
 	}
 	if t.Cuenta != "" && t.Clase == estadisticas.DeAgente {
-		s += " (agente)"
+		s += textos.RevisionUnionEstEsAgente.T(ctx)
 	}
-	return s + ", hace " + vbase.FmtDur(ahora.Sub(t.Desde).Milliseconds())
+	return textos.RevisionUnionEstHace.T(ctx, s, vbase.FmtDur(ahora.Sub(t.Desde).Milliseconds()))
 }

@@ -17,10 +17,11 @@ import (
 
 	"jighub/internal/audit"
 	"jighub/internal/authz"
-	"jighub/internal/fecha"
 	"jighub/internal/horario"
+	"jighub/internal/idioma"
 	"jighub/internal/rls"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // MaxWaitMinutes es la espera programada más larga: 30 días.
@@ -28,14 +29,37 @@ const MaxWaitMinutes = 30 * 24 * 60
 
 // Hold es por qué un despliegue todavía no puede empezar. Until es cuándo se espera que pueda; cero si no se sabe.
 type Hold struct {
-	Reason string
+	Reason string // en español: la API; la web usa ReasonIn
 	Until  time.Time
+	say    textos.EntregaAFrase
+}
+
+// ReasonIn es Reason en el idioma de ctx.
+func (h *Hold) ReasonIn(ctx context.Context) string {
+	if h.say == nil {
+		return h.Reason
+	}
+	return h.say(ctx)
+}
+
+// holdOf arma la espera: no puede empezar por why; until, si no es cero, es cuándo podrá.
+func holdOf(why []textos.EntregaAFrase, until time.Time) *Hold {
+	say := func(ctx context.Context) string {
+		said := make([]string, len(why))
+		for i, w := range why {
+			said[i] = w(ctx)
+		}
+		out := textos.EntregaENoPuedeEmpezar.T(ctx, strings.Join(said, "; "))
+		if !until.IsZero() {
+			out += textos.EntregaEPodra.T(ctx, textos.EntregaACuando(ctx, until))
+		}
+		return out
+	}
+	return &Hold{Reason: say(textos.EntregaAES()), Until: until, say: say}
 }
 
 // ErrSkipOnWeb: saltar la espera es una decisión de una persona, como el visto bueno.
-var ErrSkipOnWeb = &Error{Kind: KindForbidden, Code: "approve_on_web", Msg: "La espera la salta una persona en la web de jighub, con su sesión: con un token no, tampoco con el personal."}
-
-func utc(t time.Time) string { return fecha.DiaHora(t.UTC()) + " UTC" }
+var ErrSkipOnWeb = textos.EntregaAConTexto(&Error{Kind: KindForbidden, Code: "approve_on_web", Msg: textos.EntregaESaltarEnWeb.En(idioma.ES)}, textos.EntregaESaltarEnWeb)
 
 // waits dice si a ese despliegue se le puede aplicar una espera: la vuelta atrás y lo cerrado no esperan. Lo que una persona
 // saltó solo espera ya a que se desbloquee el entorno.
@@ -51,26 +75,30 @@ func (s *Service) Holding(ctx context.Context, p store.Project, env Environment,
 	}
 	now := s.now()
 	from := now
-	var why []string
+	var why []textos.EntregaAFrase
 	if env.Locked() {
-		why = append(why, env.Name+" está bloqueado ("+strings.TrimRight(env.LockReason, ". ")+")")
+		why = append(why, func(ctx context.Context) string {
+			return textos.EntregaEEstaBloqueado.T(ctx, env.Name, strings.TrimRight(env.LockReason, ". "))
+		})
 	}
 	if d.SkippedBy != "" { // una persona saltó las esperas: queda el bloqueo, que no se salta
 		if len(why) == 0 {
 			return nil, nil
 		}
-		return &Hold{Reason: "Todavía no puede empezar: " + why[0] + "."}, nil
+		return holdOf(why[:1], time.Time{}), nil
 	}
 	if d.NotBefore.After(now) {
 		from = d.NotBefore
-		why = append(why, "hay una espera programada hasta el "+utc(d.NotBefore))
+		why = append(why, func(ctx context.Context) string {
+			return textos.EntregaEEsperaProgramada.T(ctx, textos.EntregaACuando(ctx, d.NotBefore))
+		})
 	}
 	gone := false // sin fecha: el entorno anterior volvió atrás
-	soaking, ready, err := s.soak(ctx, p, env, d.Tx, now)
+	soaking, ready, err := s.soakFrase(ctx, p, env, d.Tx, now)
 	if err != nil {
 		return nil, err
 	}
-	if soaking != "" {
+	if soaking != nil {
 		why = append(why, soaking)
 		gone = ready.IsZero()
 		if ready.After(from) {
@@ -83,7 +111,9 @@ func (s *Service) Holding(ctx context.Context, p store.Project, env Environment,
 			return nil, err
 		}
 		if reason != "" {
-			why = append(why, "el proyecto está congelado hasta el "+utc(end)+" ("+strings.TrimRight(reason, ". ")+")")
+			why = append(why, func(ctx context.Context) string {
+				return textos.EntregaECongeladoHasta.T(ctx, textos.EntregaACuando(ctx, end), strings.TrimRight(reason, ". "))
+			})
 			if end.After(from) {
 				from = end
 			}
@@ -97,7 +127,7 @@ func (s *Service) Holding(ctx context.Context, p store.Project, env Environment,
 			return nil, err
 		}
 		if closed != nil {
-			why = append(why, "fuera de la ventana de despliegue ("+env.Window.String()+")")
+			why = append(why, func(ctx context.Context) string { return textos.EntregaEFueraDeVentana.T(ctx, env.Window.String()) })
 			until = closed.Until
 		}
 	}
@@ -109,18 +139,17 @@ func (s *Service) Holding(ctx context.Context, p store.Project, env Environment,
 		}
 		if tx := running(open, env.ID, d.ID); tx != 0 {
 			busy = true
-			why = append(why, fmt.Sprintf("hay otro despliegue en curso, el de @%d", tx))
+			why = append(why, func(ctx context.Context) string { return textos.EntregaEOtroEnCurso.T(ctx, tx) })
 		}
 	}
 	if len(why) == 0 {
 		return nil, nil
 	}
-	h := &Hold{Reason: "Todavía no puede empezar: " + strings.Join(why, "; ") + "."}
+	var can time.Time
 	if until.After(now) && !busy && !gone && !env.Locked() { // cuándo acaba lo que está en curso o el bloqueo no se sabe
-		h.Until = until.UTC()
-		h.Reason += " Podrá el " + utc(until) + "."
+		can = until.UTC()
 	}
-	return h, nil
+	return holdOf(why, can), nil
 }
 
 // running es el @N de otro despliegue en curso en ese entorno; 0 si no hay.
@@ -134,7 +163,7 @@ func running(open []store.Deployment, env, but uuid.UUID) int64 {
 }
 
 func busyText(env string, tx int64) string {
-	return fmt.Sprintf("Hay otro despliegue en curso en %s, el de @%d.", env, tx)
+	return fmt.Sprintf("Hay otro despliegue en curso en %s, el de @%d.", env, tx) // idioma: no (sin uso)
 }
 
 // HoldOf es Holding para quien solo tiene el despliegue (la API, la web).
@@ -165,7 +194,7 @@ func (s *Service) hold(ctx context.Context, p store.Project, env Environment, d 
 		d.Waiting = true
 	}
 	if err != nil {
-		slog.WarnContext(ctx, "despliegues: no se pudo apuntar la espera", "despliegue", d.ID, "error", err)
+		slog.WarnContext(ctx, "despliegues: no se pudo apuntar la espera", "despliegue", d.ID, "error", err) // idioma: no (registro)
 	}
 	return d
 }
@@ -180,11 +209,11 @@ func (s *Service) Skip(ctx context.Context, p store.Project, who Who, id uuid.UU
 	case p.ArchivedAt.Valid:
 		return Deployment{}, errArchived
 	case !s.CanConfigure(ctx, who.Actor, p):
-		return Deployment{}, forbidden("Saltar la espera pide permiso para ajustar el proyecto.")
+		return Deployment{}, forbiddenB(textos.EntregaESaltarPidePermiso)
 	case reason == "":
-		return Deployment{}, invalid("Escribe por qué no puede esperar.")
+		return Deployment{}, invalidB(textos.EntregaEPorQueNoPuedeEsperar)
 	case utf8.RuneCountInString(reason) > MaxText:
-		return Deployment{}, invalid("El motivo admite %d caracteres como mucho.", MaxText)
+		return Deployment{}, textos.EntregaAConFrase(invalid("%s", textos.EntregaEMotivoMax.T(textos.EntregaAES(), MaxText)), func(ctx context.Context) string { return textos.EntregaEMotivoMax.T(ctx, MaxText) })
 	}
 	d, err := s.Get(ctx, p, id)
 	if err != nil {
@@ -196,28 +225,28 @@ func (s *Service) Skip(ctx context.Context, p store.Project, who Who, id uuid.UU
 	}
 	env := envs[d.envID]
 	if env.Removed {
-		return Deployment{}, conflict("Ese entorno ya no está.")
+		return Deployment{}, conflictB(textos.EntregaEEntornoYaNo)
 	}
 	if env.Locked() {
-		return Deployment{}, conflict("%s está bloqueado y el bloqueo no se salta: hay que quitarlo.", env.Name)
+		return Deployment{}, textos.EntregaAConFrase(conflict("%s", textos.EntregaEBloqueoNoSeSalta.T(textos.EntregaAES(), env.Name)), func(ctx context.Context) string { return textos.EntregaEBloqueoNoSeSalta.T(ctx, env.Name) })
 	}
 	h, err := s.Holding(ctx, p, env, d)
 	if err != nil {
 		return Deployment{}, err
 	}
 	if h == nil {
-		return Deployment{}, conflict("Este despliegue no está esperando.")
+		return Deployment{}, conflictB(textos.EntregaENoEstaEsperando)
 	}
 	var row store.Deployment
 	err = s.inTx(ctx, func(q *store.Queries) error {
 		var err error
 		row, err = q.SkipDeploymentWait(ctx, store.SkipDeploymentWaitParams{SkippedBy: who.Actor.Handle, ProjectID: p.ID, ID: id})
 		if errors.Is(err, pgx.ErrNoRows) {
-			return conflict("Este despliegue ya no está esperando.")
+			return conflictB(textos.EntregaEYaNoEspera)
 		} else if err != nil {
 			return err
 		}
-		return insertEvent(ctx, q, row, who, DecisionSkip, "Saltó la espera: "+reason)
+		return insertEvent(ctx, q, row, who, DecisionSkip, "Saltó la espera: "+reason) // idioma: no (se guarda en el historial del despliegue)
 	})
 	if err != nil {
 		return Deployment{}, err
@@ -233,7 +262,7 @@ func (s *Service) Skip(ctx context.Context, p store.Project, who Who, id uuid.UU
 
 // Release suelta los despliegues que esperaban y ya pueden empezar, y avisa una vez de cada uno. La llama una tarea periódica.
 func (s *Service) Release(ctx context.Context) error {
-	all := rls.Maintenance(ctx, "soltar los despliegues cuya espera terminó, de cualquier organización")
+	all := rls.Maintenance(ctx, "soltar los despliegues cuya espera terminó, de cualquier organización") // idioma: no (etiqueta interna de la base)
 	rows, err := s.q.ListHeldDeployments(all)
 	if err != nil {
 		return err
@@ -241,7 +270,7 @@ func (s *Service) Release(ctx context.Context) error {
 	var failed []error
 	for _, r := range rows {
 		if err := s.release(all, r); err != nil {
-			failed = append(failed, fmt.Errorf("despliegue %s: %w", r.ID, err))
+			failed = append(failed, fmt.Errorf("despliegue %s: %w", r.ID, err)) // idioma: no (error interno)
 		}
 	}
 	return errors.Join(failed...)

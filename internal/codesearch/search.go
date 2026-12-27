@@ -2,7 +2,6 @@ package codesearch
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -12,7 +11,9 @@ import (
 
 	"github.com/google/uuid"
 
+	"jighub/internal/idioma"
 	"jighub/internal/obs"
+	"jighub/internal/textos"
 	"jighub/internal/tope"
 )
 
@@ -28,7 +29,7 @@ const (
 )
 
 // ErrQuota dice que quien busca ya gastó su tiempo de búsqueda de este rato.
-var ErrQuota = errors.New("has gastado mucho tiempo de búsqueda: espera un minuto")
+var ErrQuota = idioma.NuevoError(textos.CodigoBuscaQuota)
 
 type spending struct {
 	from time.Time
@@ -44,7 +45,7 @@ var spent = struct {
 type overTime struct{ retry time.Duration }
 
 func (e overTime) Error() string {
-	return fmt.Sprintf("has gastado mucho tiempo de búsqueda: caben %s %s; espera %s", tope.Wait(budgetTime), tope.Every(budgetWindow), tope.Wait(e.retry))
+	return fmt.Sprintf("has gastado mucho tiempo de búsqueda: caben %s %s; espera %s", tope.Wait(budgetTime), tope.Every(budgetWindow), tope.Wait(e.retry)) // idioma: no
 }
 func (e overTime) Unwrap() error          { return ErrQuota }
 func (e overTime) RetryIn() time.Duration { return e.retry }
@@ -54,7 +55,12 @@ func Budget() (most, window time.Duration) { return budgetTime, budgetWindow }
 
 // QuotaHint dice cuánto tiempo de búsqueda cabe y, según err, cuánto falta para volver a buscar.
 func QuotaHint(err error) string {
-	return fmt.Sprintf("Cada persona puede gastar %s de búsqueda %s. Vuelve a intentarlo dentro de %s.", tope.Wait(budgetTime), tope.Every(budgetWindow), tope.Wait(tope.RetryIn(err)))
+	return fmt.Sprintf("Cada persona puede gastar %s de búsqueda %s. Vuelve a intentarlo dentro de %s.", tope.Wait(budgetTime), tope.Every(budgetWindow), tope.Wait(tope.RetryIn(err))) // idioma: no
+}
+
+// QuotaHintFor es QuotaHint en el idioma de ctx, para la web.
+func QuotaHintFor(ctx context.Context, err error) string {
+	return textos.CodigoBuscaQuotaHint.T(ctx, tope.Wait(budgetTime), tope.Wait(tope.RetryIn(err)))
 }
 
 // budgetWait es cuánto le falta a who para poder volver a buscar; 0 si aún le cabe.
@@ -91,7 +97,7 @@ func charge(who uuid.UUID, from, to time.Time) {
 }
 
 // ErrBusy dice que no quedó hueco para buscar.
-var ErrBusy = errors.New("hay demasiadas búsquedas a la vez: espera unos segundos y vuelve a intentarlo")
+var ErrBusy = idioma.NuevoError(textos.CodigoBuscaBusy)
 
 // Memoria de la búsqueda. Cada una aparta MemoryPerSearch del reparto de los trabajos pesados (tope.Heavy; lo hace la web antes de
 // leer nada) y no corren más de las que caben en MemoryAll ni en lo más que el reparto da a las peticiones (tope.Heavy.Max).
@@ -134,6 +140,8 @@ type Request struct {
 	Limit time.Duration
 	// Has y HasNot son los contiene: y -contiene: de la consulta (Filters).
 	Has, HasNot []string
+	// Second permite contestar o comparar con el segundo motor (segundo.go); nil, solo PostgreSQL.
+	Second *Second
 }
 
 // FileResult es un archivo con coincidencias.
@@ -322,7 +330,36 @@ func Search(ctx context.Context, db DB, req Request) (Result, error) {
 	if req.Limit > 0 {
 		limit = min(limit, req.Limit)
 	}
-	deadline := start.Add(limit)
+	maxMatches := req.MaxMatches
+	if maxMatches <= 0 {
+		maxMatches = DefaultMaxMatches
+	}
+	mode := secondMode.Load()
+	if mode == secondAnswers && req.expressible() {
+		// La mitad del plazo como mucho: si no contesta, a PostgreSQL le queda la otra.
+		if res, ok := answer(ctx, req, maxMatches, min(limit/2, engineWait)); ok {
+			res.Elapsed = time.Since(start)
+			return res, nil
+		}
+		if err := ctx.Err(); err != nil {
+			return Result{}, err
+		}
+		limit -= time.Since(start)
+	}
+	var searchable map[string]bool // solo al comparar
+	if mode == secondCompare && req.Second != nil {
+		searchable = map[string]bool{}
+	}
+	res, err := searchIndex(ctx, db, req, maxMatches, time.Now().Add(limit), searchable)
+	res.Elapsed = time.Since(start)
+	if err == nil && searchable != nil {
+		compare(req, res, searchable)
+	}
+	return res, err
+}
+
+// searchIndex es la búsqueda en PostgreSQL y RE2. Con searchable apunta las huellas cuyo texto está en el índice.
+func searchIndex(ctx context.Context, db DB, req Request, maxMatches int, deadline time.Time, searchable map[string]bool) (Result, error) {
 	work := new(atomic.Int64)
 	if h, ok := ctx.Value(heldKey{}).(*held); ok {
 		work = &h.work
@@ -340,10 +377,6 @@ func Search(ctx context.Context, db DB, req Request) (Result, error) {
 	}
 	holds := contentFilter(req.Has, req.HasNot)
 	res := Result{Considered: len(req.Files)}
-	maxMatches := req.MaxMatches
-	if maxMatches <= 0 {
-		maxMatches = DefaultMaxMatches
-	}
 	// Lo que se prepara para preseleccionar pesa según cuántos archivos son, así que va por tramos de filesChunk.
 	for rest := req.Files; len(rest) > 0 && !res.Cut; {
 		if len(rest) < len(req.Files) {
@@ -378,6 +411,13 @@ func Search(ctx context.Context, db DB, req Request) (Result, error) {
 		after, err := indexed(ctx, db, req.Project, hashes)
 		if err != nil {
 			return res, err
+		}
+		if searchable != nil {
+			for h, skip := range after {
+				if skip == "" {
+					searchable[h] = true
+				}
+			}
 		}
 		isCand := make(map[string]bool, len(cands))
 		for _, h := range cands {
@@ -479,7 +519,6 @@ func Search(ctx context.Context, db DB, req Request) (Result, error) {
 			}
 		}
 	}
-	res.Elapsed = time.Since(start)
 	return res, nil
 }
 

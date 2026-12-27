@@ -16,7 +16,9 @@ import (
 
 	"jighub/internal/codesearch"
 	"jighub/internal/histlineas"
+	"jighub/internal/idioma"
 	"jighub/internal/jigd"
+	"jighub/internal/textos"
 	"jighub/internal/tope"
 )
 
@@ -46,7 +48,7 @@ const (
 var Gate = tope.New(4, 1, 5*time.Second)
 
 // ErrText es un texto que no se busca.
-var ErrText = errors.New("escribe de 3 caracteres a 200 bytes en una línea, o un bloque de hasta 40 líneas y 2000 bytes")
+var ErrText = errors.New("escribe de 3 caracteres a 200 bytes en una línea, o un bloque de hasta 40 líneas y 2000 bytes") // idioma: no: API (la web escribe el suyo)
 
 // Check dice si text se puede buscar. Se busca tal cual, con sus espacios; con saltos de línea, como un bloque (bloque.go).
 func Check(text string) error {
@@ -60,10 +62,10 @@ func Check(text string) error {
 }
 
 // ErrEmptyMatch es una expresión que coincide con nada: contaría en todas las líneas.
-var ErrEmptyMatch = errors.New("la expresión no puede coincidir con el texto vacío")
+var ErrEmptyMatch = errors.New("la expresión no puede coincidir con el texto vacío") // idioma: no: API (la web escribe el suyo)
 
 // ErrRegexLines es una expresión regular escrita en varias líneas: se busca línea a línea.
-var ErrRegexLines = errors.New("la expresión regular se busca línea a línea: escríbela en una sola")
+var ErrRegexLines = errors.New("la expresión regular se busca línea a línea: escríbela en una sola") // idioma: no: API (la web escribe el suyo)
 
 // Regex compila text como expresión regular RE2, con los topes y el turno de la búsqueda de código. Distingue mayúsculas. El
 // error es *codesearch.SyntaxError, ErrEmptyMatch o el de no haber hueco.
@@ -209,11 +211,14 @@ type Result struct {
 }
 
 // Why es la frase de Stop.
-func (r Result) Why() string {
+func (r Result) Why() string { return r.WhyText().En(idioma.ES) }
+
+// WhyText es Why en los dos idiomas.
+func (r Result) WhyText() idioma.Texto {
 	if r.Stop == StopMore {
-		return "Quedan cambios anteriores por mirar."
+		return textos.ProyectoBaseBQuedanCambios
 	}
-	return "Se miró hasta el primer cambio."
+	return textos.ProyectoBaseBHastaElPrimero
 }
 
 // Walk busca q en la historia. El tronco lo pone ctx (jigd.WithTrunk).
@@ -297,7 +302,7 @@ func Walk(ctx context.Context, src Source, project string, q Query) (Result, err
 			next = page.Records[n-1].Tx
 		}
 		if next == 0 || next > upTo {
-			return res, fmt.Errorf("histtexto: la historia quedó incompleta: jig no avanza de página (@%d)", next)
+			return res, fmt.Errorf("histtexto: la historia quedó incompleta: jig no avanza de página (@%d)", next) // idioma: no: registro y comparación con jig
 		}
 		if next == 1 {
 			return res, nil
@@ -335,7 +340,7 @@ func look(ctx context.Context, src Source, project string, rec jigd.Record, path
 			}
 			if f.Diff == "" {
 				// Sin texto y con líneas o con una nota que no sea de «no cambió nada»: era demasiado grande.
-				if !strings.HasPrefix(f.Note, "sin diferencias") && (f.Note != "" || f.Added+f.Removed > 0) {
+				if !f.SameContent() && (f.Note != "" || f.Added+f.Removed > 0) {
 					unread = true
 				}
 				continue

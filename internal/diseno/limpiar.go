@@ -21,7 +21,9 @@ import (
 	"golang.org/x/net/html/atom"
 	"golang.org/x/net/idna"
 
+	"jighub/internal/idioma"
 	"jighub/internal/pintor"
+	"jighub/internal/textos"
 )
 
 const (
@@ -33,7 +35,7 @@ const (
 	maxNotes  = 20
 )
 
-var ErrTooBig = errors.New("El diseño es demasiado grande: como mucho 256 KB entre HTML y CSS, 6000 elementos y 64 niveles.")
+var ErrTooBig = idioma.NuevoError(textos.ComunidadDominioDisenoGrande)
 
 // Blocks son los bloques de jighub que se colocan con <jh-NOMBRE>. Cada uno sale una sola vez.
 var Blocks = []string{"readme", "fijados", "calendario", "actividad", "agentes", "organizaciones", "datos", "foto", "seguidores", "insignias"}
@@ -64,6 +66,45 @@ type Page struct {
 	Removed   []string
 }
 
+// enEspanol es el contexto con el que se escribe en español lo que no depende de quien mira.
+var enEspanol = idioma.Con(context.Background(), string(idioma.ES))
+
+// fixedNotes son los avisos sin datos; dataNotes, los que nombran algo. Lo que lleva dato va antes cuanto más largo es su
+// molde, para que «Atributo x: no se admite» no se lea como «x: no se admite».
+var (
+	fixedNotes = []idioma.Texto{textos.ComunidadDominioDisenoImagen, textos.ComunidadDominioDisenoImagenesMas, textos.ComunidadDominioDisenoURLEscape, textos.ComunidadDominioDisenoImageSet, textos.ComunidadDominioDisenoImport, textos.ComunidadDominioDisenoFuentes, textos.ComunidadDominioDisenoStyle, textos.ComunidadDominioDisenoEnlace}
+	dataNotes  = []idioma.Con1[string]{textos.ComunidadDominioDisenoNoBloque, textos.ComunidadDominioDisenoBloqueRepetido, textos.ComunidadDominioDisenoAtributo, textos.ComunidadDominioDisenoConservaDentro, textos.ComunidadDominioDisenoNoAdmite}
+)
+
+// RemovedIn es Removed en el idioma de ctx. Removed va en español porque la página se limpia en otro proceso.
+func (p Page) RemovedIn(ctx context.Context) []string {
+	if idioma.Actual(ctx) == idioma.ES || p.Removed == nil {
+		return p.Removed
+	}
+	out := make([]string, len(p.Removed))
+	for i, s := range p.Removed {
+		out[i] = noteIn(ctx, s)
+	}
+	return out
+}
+
+func noteIn(ctx context.Context, s string) string {
+	for _, t := range fixedNotes {
+		if t.En(idioma.ES) == s {
+			return t.T(ctx)
+		}
+	}
+	for _, t := range dataNotes {
+		before, after, _ := strings.Cut(t.T(enEspanol, "\x00"), "\x00")
+		if data, ok := strings.CutPrefix(s, before); ok {
+			if data, ok = strings.CutSuffix(data, after); ok {
+				return t.T(ctx, data)
+			}
+		}
+	}
+	return s
+}
+
 // Marker es el hueco de un bloque. Los comentarios de la persona se quitan, así que no puede escribirlo.
 func Marker(block string) string { return "<!--jh:" + block + "-->" }
 
@@ -79,7 +120,7 @@ func split(src []byte) (htmlSrc []byte, css string, err error) {
 	head, rest, _ := bytes.Cut(src, []byte{'\n'})
 	n, err := strconv.Atoi(string(head))
 	if err != nil || n < 0 || n > len(rest) {
-		return nil, "", errors.New("diseño mal formado")
+		return nil, "", errors.New("diseño mal formado") // idioma: no
 	}
 	return rest[:n], string(rest[n:]), nil
 }
@@ -103,7 +144,7 @@ func Clean(ctx context.Context, htmlSrc, css string, r Rules) (Page, error) {
 }
 
 // allowed son los elementos que se quedan.
-var allowed = set("a abbr address article aside b bdi bdo blockquote br caption center cite code col colgroup dd del details dfn div dl dt " +
+var allowed = set("a abbr address article aside b bdi bdo blockquote br caption center cite code col colgroup dd del details dfn div dl dt " + // idioma: no
 	"em figcaption figure footer h1 h2 h3 h4 h5 h6 header hr i img ins kbd li main mark nav ol p pre q rp rt ruby s samp section small " +
 	"span strong sub summary sup table tbody td tfoot th thead time tr u ul var wbr")
 
@@ -134,13 +175,13 @@ func (c *cleaner) note(s string) {
 func (c *cleaner) image(raw string) (string, bool) {
 	u, err := url.Parse(raw)
 	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" {
-		c.note("Una imagen: solo direcciones http o https")
+		c.note(textos.ComunidadDominioDisenoImagen.En(idioma.ES))
 		return "", false
 	}
 	i := slices.Index(c.page.Images, raw)
 	if i < 0 {
 		if len(c.page.Images) >= maxImages {
-			c.note("Imágenes de más: como mucho 20")
+			c.note(textos.ComunidadDominioDisenoImagenesMas.En(idioma.ES))
 			return "", false
 		}
 		i, c.page.Images = len(c.page.Images), append(c.page.Images, raw)
@@ -161,13 +202,13 @@ var (
 func (c *cleaner) unloadable(css string) {
 	for _, m := range cssAnyURL.FindAllString(css, -1) {
 		if strings.Contains(m, `\`) {
-			c.note(`url() con «\»: no se carga (escribe la dirección sin escapes)`)
+			c.note(textos.ComunidadDominioDisenoURLEscape.En(idioma.ES))
 			break
 		}
 	}
 	for _, m := range cssImageSet.FindAllStringSubmatch(css, -1) {
 		if strings.ContainsAny(cssWrapped.ReplaceAllString(m[1], ""), `"'`) {
-			c.note(`image-set() con la dirección entre comillas: no se carga (ponla dentro de url("…"))`)
+			c.note(textos.ComunidadDominioDisenoImageSet.En(idioma.ES))
 			break
 		}
 	}
@@ -186,10 +227,10 @@ func (c *cleaner) urls(css string) string {
 func (c *cleaner) css(css string) string {
 	low := strings.ToLower(css)
 	if strings.Contains(low, "@import") {
-		c.note("@import: no se carga nada de fuera")
+		c.note(textos.ComunidadDominioDisenoImport.En(idioma.ES))
 	}
 	if strings.Contains(low, "@font-face") {
-		c.note("@font-face: solo están las tipografías de jighub (Geist, Geist Mono y Bricolage Grotesque)")
+		c.note(textos.ComunidadDominioDisenoFuentes.En(idioma.ES))
 	}
 	c.unloadable(css)
 	// Que nada cierre el <style> donde va.
@@ -237,9 +278,9 @@ func (c *cleaner) walk(dst, n *html.Node, depth int) error {
 	if name, ok := strings.CutPrefix(n.Data, "jh-"); ok {
 		switch {
 		case !slices.Contains(c.rules.blocks(), name):
-			c.note("<jh-" + name + ">: no es un bloque de jighub")
+			c.note(textos.ComunidadDominioDisenoNoBloque.T(enEspanol, "<jh-"+name+">"))
 		case slices.Contains(c.page.Blocks, name):
-			c.note("<jh-" + name + ">: cada bloque sale una sola vez")
+			c.note(textos.ComunidadDominioDisenoBloqueRepetido.T(enEspanol, "<jh-"+name+">"))
 		default:
 			c.page.Blocks = append(c.page.Blocks, name)
 			dst.AppendChild(&html.Node{Type: html.CommentNode, Data: "jh:" + name})
@@ -248,11 +289,11 @@ func (c *cleaner) walk(dst, n *html.Node, depth int) error {
 		return c.children(dst, n, depth)
 	}
 	if n.Namespace != "" || dropped[n.Data] {
-		c.note("<" + n.Data + ">: no se admite")
+		c.note(textos.ComunidadDominioDisenoNoAdmite.T(enEspanol, "<"+n.Data+">"))
 		return nil
 	}
 	if !allowed[n.Data] {
-		c.note("<" + n.Data + ">: no se admite (se conserva lo de dentro)")
+		c.note(textos.ComunidadDominioDisenoConservaDentro.T(enEspanol, "<"+n.Data+">"))
 		return c.children(dst, n, depth)
 	}
 	el := &html.Node{Type: html.ElementNode, Data: n.Data, DataAtom: n.DataAtom}
@@ -283,7 +324,7 @@ func (c *cleaner) attr(el *html.Node, tag string, a html.Attribute) {
 	case a.Key == "style":
 		// Un !important en el atributo ganaría a las reglas de jighub (menos movimiento); con «\» se puede escribir a escondidas.
 		if strings.ContainsAny(a.Val, `!\`) {
-			c.note(`style con «!» o «\»: no se admite en el atributo (ponlo en el CSS)`)
+			c.note(textos.ComunidadDominioDisenoStyle.En(idioma.ES))
 			return
 		}
 		keep("style", c.urls(a.Val))
@@ -294,7 +335,7 @@ func (c *cleaner) attr(el *html.Node, tag string, a html.Attribute) {
 	case a.Key == "href" && tag == "a":
 		href, away, ok := c.rules.Link(a.Val)
 		if !ok {
-			c.note("Un enlace: solo a perfiles, proyectos o direcciones http y https")
+			c.note(textos.ComunidadDominioDisenoEnlace.En(idioma.ES))
 			return
 		}
 		keep("href", href)
@@ -303,7 +344,7 @@ func (c *cleaner) attr(el *html.Node, tag string, a html.Attribute) {
 			keep("rel", "noopener noreferrer nofollow ugc")
 		}
 	default:
-		c.note("Atributo " + a.Key + ": no se admite")
+		c.note(textos.ComunidadDominioDisenoAtributo.T(enEspanol, a.Key))
 	}
 }
 

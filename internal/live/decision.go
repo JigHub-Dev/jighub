@@ -134,7 +134,7 @@ func (w *Watcher) recentDecisions(ctx context.Context, p store.Project, list []a
 		}
 		announced, err := w.Q.HubEventExists(ctx, pendingKey(p, a))
 		if err != nil {
-			failed = errors.Join(failed, fmt.Errorf("aviso de decisión: %w", err))
+			failed = errors.Join(failed, fmt.Errorf("aviso de decisión: %w", err)) // idioma: no: registro
 		}
 		if !announced {
 			continue
@@ -144,7 +144,7 @@ func (w *Watcher) recentDecisions(ctx context.Context, p store.Project, list []a
 			continue
 		}
 		if err := w.decisionEvent(ctx, p, a); err != nil {
-			failed = errors.Join(failed, fmt.Errorf("aviso de decisión: %w", err))
+			failed = errors.Join(failed, fmt.Errorf("aviso de decisión: %w", err)) // idioma: no: registro
 			cur[subject] = false
 		}
 	}

@@ -17,10 +17,12 @@ import (
 	"jighub/internal/authz"
 	"jighub/internal/espacio"
 	"jighub/internal/gallery"
+	"jighub/internal/idioma"
 	"jighub/internal/md"
 	"jighub/internal/quota"
 	"jighub/internal/secret"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/tope"
 )
 
@@ -40,10 +42,62 @@ type AppInput struct {
 	Confidential bool // solo al crear: una aplicación con servidor propio guarda un secreto; una de escritorio o móvil, no
 }
 
-func bad(msg string) error { return &accounts.Error{Kind: accounts.KindInvalid, Msg: msg} }
+// Los «no» de este archivo son un *accounts.Error con el mensaje en español, que la web enseña con Mensaje.
+func bad(text idioma.Texto) error { return refuse(accounts.KindInvalid, text) }
 
-func notFound() error {
-	return &accounts.Error{Kind: accounts.KindNotFound, Msg: "Esa aplicación no existe."}
+func notFound() error { return refuse(accounts.KindNotFound, textos.CuentasOauthNoExiste) }
+
+// oauthSpanish es el contexto con el que Error() escribe lo que lleva datos: siempre en español.
+var oauthSpanish = idioma.Con(context.Background(), string(idioma.ES))
+
+// detailed es el «no» que lleva datos: say lo escribe en el idioma de ctx.
+type detailed struct {
+	e   *accounts.Error
+	say func(context.Context) string
+}
+
+func (d detailed) Error() string                      { return d.e.Msg }
+func (d detailed) Unwrap() error                      { return d.e }
+func (d detailed) Mensaje(ctx context.Context) string { return d.say(ctx) }
+
+func badWith(say func(context.Context) string) error {
+	return detailed{&accounts.Error{Kind: accounts.KindInvalid, Msg: say(oauthSpanish)}, say}
+}
+
+// badCause es el «no» que escribe otro paquete (es): se traduce cuando su error sabe hacerlo.
+func badCause(es string, cause error) error {
+	return badWith(func(ctx context.Context) string {
+		if idioma.Actual(ctx) != idioma.ES {
+			var withData interface{ Mensaje(context.Context) string }
+			if errors.As(cause, &withData) {
+				return withData.Mensaje(ctx)
+			}
+			var translated interface{ Texto() idioma.Texto }
+			if errors.As(cause, &translated) {
+				return translated.Texto().T(ctx)
+			}
+		}
+		return es
+	})
+}
+
+// Mensaje es idioma.Mensaje más los «no» que llevan datos: con él enseña la web los errores de este paquete.
+func Mensaje(ctx context.Context, err error) string {
+	var withData interface{ Mensaje(context.Context) string }
+	if errors.As(err, &withData) {
+		return withData.Mensaje(ctx)
+	}
+	return idioma.Mensaje(ctx, err)
+}
+
+// imitationReason traduce el porqué de accounts.PlatformImitation, que llega en español.
+func imitationReason(ctx context.Context, why string) string {
+	for _, t := range []idioma.Texto{textos.CuentasOauthImitaOculto, textos.CuentasOauthImitaMezcla, textos.CuentasOauthImitaReservado, textos.CuentasOauthImitaJighub} {
+		if t.En(idioma.ES) == why {
+			return t.T(ctx)
+		}
+	}
+	return why
 }
 
 // authorizeOwner comprueba que quien pide puede gestionar las aplicaciones de ese dueño. Un token nunca crea ni cambia
@@ -65,8 +119,8 @@ func (s *Service) authorizeOwner(ctx context.Context, c accounts.Caller, o Owner
 		org = &o.OrgID
 	}
 	s.au.Log(ctx, audit.Event{OrgID: org, Action: audit.AccessDenied, ResourceKind: "oauth_app", Result: audit.Denied, IP: c.IP,
-		Detail: map[string]any{"acción": "oauth.app.manage"}}.By(c.Actor))
-	return &accounts.Error{Kind: accounts.KindForbidden, Msg: "No puedes gestionar las aplicaciones de ese dueño."}
+		Detail: map[string]any{"acción": "oauth.app.manage"}}.By(c.Actor)) // idioma: no
+	return refuse(accounts.KindForbidden, textos.CuentasOauthNoGestionas)
 }
 
 func ownerOf(a store.OauthApp) Owner {
@@ -120,25 +174,28 @@ func hasControl(s string) bool {
 func validate(in AppInput, dynamic, official bool) (AppInput, error) {
 	in.Name, in.Description, in.HomepageURL = cleanText(in.Name), strings.TrimSpace(in.Description), strings.TrimSpace(in.HomepageURL)
 	if n := utf8.RuneCountInString(in.Name); n == 0 || n > 60 || hasControl(in.Name) {
-		return in, bad("Ponle un nombre a la aplicación (hasta 60 caracteres): es lo que verá la gente al autorizarla.")
+		return in, bad(textos.CuentasOauthPonNombre)
 	}
 	// Las aplicaciones de quien administra la instalación sí pueden llevar la marca.
 	if why := accounts.PlatformImitation(in.Name); why != "" && !official {
-		return in, bad("El nombre «" + in.Name + "» " + why + ". Elige otro.")
+		name := in.Name
+		return in, badWith(func(ctx context.Context) string {
+			return textos.CuentasOauthNombreImita.T(ctx, name, imitationReason(ctx, why))
+		})
 	}
 	if _, hidden := md.CopyableText(in.Description); hidden && !official {
-		return in, bad("La descripción lleva caracteres que no se ven o que cambian el orden del texto. Bórrala y escríbela de nuevo.")
+		return in, bad(textos.CuentasOauthDescripcionRara)
 	}
 	if utf8.RuneCountInString(in.Description) > 280 || strings.ContainsAny(in.Description, "\x00\r") {
-		return in, bad("La descripción admite hasta 280 caracteres.")
+		return in, bad(textos.CuentasOauthDescripcionLarga)
 	}
 	if in.HomepageURL != "" {
 		if err := validWebURL(in.HomepageURL); err != nil {
-			return in, bad("La página de la aplicación debe ser una dirección https.")
+			return in, bad(textos.CuentasOauthPaginaHTTPS)
 		}
 	}
 	if len(in.RedirectURIs) == 0 || len(in.RedirectURIs) > 10 {
-		return in, bad("Indica entre 1 y 10 direcciones de retorno (redirect URI).")
+		return in, bad(textos.CuentasOauthRetornosDeUnoADiez)
 	}
 	seen := map[string]bool{}
 	var uris []string
@@ -154,11 +211,11 @@ func validate(in AppInput, dynamic, official bool) (AppInput, error) {
 		uris = append(uris, u)
 	}
 	if len(uris) == 0 {
-		return in, bad("Indica al menos una dirección de retorno (redirect URI).")
+		return in, bad(textos.CuentasOauthRetornoMinimo)
 	}
 	in.RedirectURIs = uris
 	if len(in.Scopes) == 0 {
-		return in, bad("Elige al menos un permiso que la aplicación podrá pedir.")
+		return in, bad(textos.CuentasOauthEligePermiso)
 	}
 	allowed := actionStrings(authz.TokenGrantable)
 	if dynamic {
@@ -168,7 +225,7 @@ func validate(in AppInput, dynamic, official bool) (AppInput, error) {
 	var scopes []string
 	for _, sc := range in.Scopes {
 		if !contains(allowed, sc) {
-			return in, bad("El permiso «" + sc + "» no puede pedirlo esta aplicación.")
+			return in, badWith(func(ctx context.Context) string { return textos.CuentasOauthPermisoNoPedible.T(ctx, sc) })
 		}
 		if !seen[sc] {
 			seen[sc] = true
@@ -181,16 +238,16 @@ func validate(in AppInput, dynamic, official bool) (AppInput, error) {
 
 func validWebURL(raw string) error {
 	if len(raw) > 200 {
-		return errors.New("larga")
+		return errors.New("larga") // idioma: no
 	}
 	u, err := url.Parse(raw)
 	if err != nil || u.Host == "" || u.User != nil || u.Fragment != "" || hasControl(raw) {
-		return errors.New("no válida")
+		return errors.New("no válida") // idioma: no
 	}
 	if u.Scheme == "https" || (u.Scheme == "http" && isLoopbackHost(u.Hostname())) {
 		return nil
 	}
-	return errors.New("esquema")
+	return errors.New("esquema") // idioma: no
 }
 
 func isLoopbackHost(h string) bool {
@@ -207,7 +264,7 @@ var deniedSchemes = map[string]bool{"http": true, "https": true, "javascript": t
 // ValidateRedirectURI acepta direcciones https, http solo hacia el propio equipo (127.0.0.1, [::1], localhost: apps de escritorio, RFC 8252)
 // y esquemas propios con la forma de un dominio al revés (`com.ejemplo.app:/retorno`). Nunca comodines ni fragmentos.
 func ValidateRedirectURI(raw string) error {
-	badURI := bad("La dirección de retorno «" + shortURI(raw) + "» no es válida: usa https, http://127.0.0.1 para apps de escritorio o un esquema propio como com.ejemplo.app:/retorno, sin comodines ni #fragmento.")
+	badURI := badWith(func(ctx context.Context) string { return textos.CuentasOauthRetornoInvalido.T(ctx, shortURI(raw)) })
 	if len(raw) > 300 || hasControl(raw) || strings.ContainsAny(raw, "*") {
 		return badURI
 	}
@@ -307,13 +364,13 @@ func (s *Service) CreateApp(ctx context.Context, c accounts.Caller, owner Owner,
 			return err
 		}
 		if n >= maxAppsOwner {
-			return bad("Ya tienes 20 aplicaciones: borra alguna que no uses antes de crear otra.")
+			return bad(textos.CuentasOauthDemasiadasApps)
 		}
 		if app, err = q.CreateOAuthApp(ctx, p); err != nil {
 			return err
 		}
 		return audit.Write(ctx, q, audit.Event{OrgID: orgPtr(owner), Action: audit.OAuthAppCreated, ResourceKind: "oauth_app", ResourceID: app.ID.String(), IP: c.IP,
-			Detail: map[string]any{"nombre": app.Name, "cliente": app.ClientID, "confidencial": app.Confidential, "alcances": app.Scopes}}.By(c.Actor))
+			Detail: map[string]any{"nombre": app.Name, "cliente": app.ClientID, "confidencial": app.Confidential, "alcances": app.Scopes}}.By(c.Actor)) // idioma: no
 	})
 	if err != nil {
 		return store.OauthApp{}, "", err
@@ -339,7 +396,7 @@ func (s *Service) UpdateApp(ctx context.Context, c accounts.Caller, id uuid.UUID
 			return err
 		}
 		return audit.Write(ctx, q, audit.Event{OrgID: app.OwnerOrgID, Action: audit.OAuthAppUpdated, ResourceKind: "oauth_app", ResourceID: app.ID.String(), IP: c.IP,
-			Detail: map[string]any{"nombre": app.Name, "cliente": app.ClientID, "alcances": app.Scopes, "retornos": len(app.RedirectUris)}}.By(c.Actor))
+			Detail: map[string]any{"nombre": app.Name, "cliente": app.ClientID, "alcances": app.Scopes, "retornos": len(app.RedirectUris)}}.By(c.Actor)) // idioma: no
 	})
 	return app, err
 }
@@ -351,7 +408,7 @@ func (s *Service) RotateSecret(ctx context.Context, c accounts.Caller, id uuid.U
 		return app, "", err
 	}
 	if !app.Confidential {
-		return app, "", bad("Esta aplicación es pública y no tiene secreto de cliente: se protege con PKCE.")
+		return app, "", bad(textos.CuentasOauthPublicaSinSecreto)
 	}
 	raw := secret.New(PrefixSecret, secretLen)
 	err = s.tx(ctx, func(q *store.Queries) error {
@@ -359,7 +416,7 @@ func (s *Service) RotateSecret(ctx context.Context, c accounts.Caller, id uuid.U
 			return err
 		}
 		return audit.Write(ctx, q, audit.Event{OrgID: app.OwnerOrgID, Action: audit.OAuthAppSecretRotated, ResourceKind: "oauth_app", ResourceID: app.ID.String(), IP: c.IP,
-			Detail: map[string]any{"nombre": app.Name, "cliente": app.ClientID}}.By(c.Actor))
+			Detail: map[string]any{"nombre": app.Name, "cliente": app.ClientID}}.By(c.Actor)) // idioma: no
 	})
 	if err != nil {
 		return app, "", err
@@ -380,7 +437,7 @@ func (s *Service) DeleteApp(ctx context.Context, c accounts.Caller, id uuid.UUID
 			return err
 		}
 		return audit.Write(ctx, q, audit.Event{OrgID: app.OwnerOrgID, Action: audit.OAuthAppDeleted, ResourceKind: "oauth_app", ResourceID: app.ID.String(), IP: c.IP,
-			Detail: map[string]any{"nombre": app.Name, "cliente": app.ClientID, "personas": users}}.By(c.Actor))
+			Detail: map[string]any{"nombre": app.Name, "cliente": app.ClientID, "personas": users}}.By(c.Actor)) // idioma: no
 	})
 }
 
@@ -393,16 +450,16 @@ func (s *Service) SetLogo(ctx context.Context, c accounts.Caller, id uuid.UUID, 
 	typ := ""
 	if len(data) > 0 {
 		if authz.DiskFull() {
-			return bad(authz.DiskFullMessage)
+			return badCause(authz.DiskFullMessage, authz.ErrDiskFull)
 		}
 		out, err := gallery.PrepareLogo(ctx, data) // se sirve público: se guarda recodificado, sin lo que trajera dentro
 		var upload gallery.UploadError
 		var busy *tope.MemoryError
 		switch {
 		case errors.As(err, &upload):
-			return bad(upload.Error())
+			return badCause(upload.Error(), upload)
 		case errors.As(err, &busy):
-			return bad(busy.UserMessage())
+			return badCause(busy.UserMessage(), busy)
 		case err != nil:
 			return err
 		}
@@ -415,9 +472,9 @@ func (s *Service) SetLogo(ctx context.Context, c accounts.Caller, id uuid.UUID, 
 			return err
 		}
 		return audit.Write(ctx, q, audit.Event{OrgID: app.OwnerOrgID, Action: audit.OAuthAppUpdated, ResourceKind: "oauth_app", ResourceID: app.ID.String(), IP: c.IP,
-			Detail: map[string]any{"nombre": app.Name, "cliente": app.ClientID, "logo": typ != ""}}.By(c.Actor))
+			Detail: map[string]any{"nombre": app.Name, "cliente": app.ClientID, "logo": typ != ""}}.By(c.Actor)) // idioma: no
 	}
-	return s.keepBytes(ctx, app, int64(len(data)-len(app.Logo)), "el logo", write)
+	return s.keepBytes(ctx, app, int64(len(data)-len(app.Logo)), textos.CuentasOauthSinEspacioLogo, write)
 }
 
 // Space es el tope de espacio por dueño (*espacio.Service).
@@ -427,8 +484,8 @@ type Space interface {
 	Balance(ctx context.Context, o espacio.Owner, add int64, then func(context.Context, store.Querier) error) (espacio.State, error)
 }
 
-// keepBytes guarda una imagen de la aplicación (what la nombra); si crece, solo cuando al dueño le cabe.
-func (s *Service) keepBytes(ctx context.Context, app store.OauthApp, add int64, what string, write func(ctx context.Context, q store.Querier) error) error {
+// keepBytes guarda una imagen de la aplicación; si crece, solo cuando al dueño le cabe (noRoom es el «no» si no cabe).
+func (s *Service) keepBytes(ctx context.Context, app store.OauthApp, add int64, noRoom idioma.Texto, write func(ctx context.Context, q store.Querier) error) error {
 	if s.Space == nil || !s.Space.Enforced() || add <= 0 {
 		return s.txDir(ctx, func(ctx context.Context, q *store.Queries) error { return write(ctx, q) })
 	}
@@ -442,17 +499,17 @@ func (s *Service) keepBytes(ctx context.Context, app store.OauthApp, add int64, 
 			return err
 		}
 	default:
-		return bad("Esta aplicación no tiene dueño que pueda guardar imágenes.")
+		return bad(textos.CuentasOauthSinDueno)
 	}
 	_, err := s.Space.Balance(ctx, owner, add, write)
 	var full *quota.Exceeded
 	switch {
 	case errors.As(err, &full) && full.Installation:
-		return bad("No se guardó el logo: " + full.Error() + ".")
+		return badWith(func(ctx context.Context) string { return textos.CuentasOauthLogoNoGuardado.T(ctx, Mensaje(ctx, full)) })
 	case errors.As(err, &full):
-		return bad("No queda espacio para " + what + ": borra adjuntos de versiones o el contenido de propuestas cerradas en Ajustes → Espacio. La copia de un proyecto borrado sigue contando hasta que caduca.")
+		return bad(noRoom)
 	case errors.Is(err, espacio.ErrUnmeasured):
-		return bad(espacio.ErrUnmeasured.Error())
+		return badCause(espacio.ErrUnmeasured.Error(), espacio.ErrUnmeasured)
 	}
 	return err
 }
@@ -512,7 +569,7 @@ func (s *Service) Logo(ctx context.Context, clientID string) ([]byte, string, bo
 		return nil, "", false
 	}
 	if err := s.q.CleanOAuthAppLogo(ctx, store.CleanOAuthAppLogoParams{ID: app.ID, Clean: out, LogoType: gallery.LogoMIME, Old: app.Logo}); err != nil {
-		slog.WarnContext(ctx, "oauth: el logo recodificado no se pudo guardar", "aplicación", app.ID, "error", err)
+		slog.WarnContext(ctx, "oauth: el logo recodificado no se pudo guardar", "aplicación", app.ID, "error", err) // idioma: no
 	}
 	return out, gallery.LogoMIME, true
 }

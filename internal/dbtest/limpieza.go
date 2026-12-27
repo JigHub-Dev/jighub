@@ -15,7 +15,7 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-// Las dos formas de nombre que genera este paquete (Pool y plantillaActual). Nada que no case entero se toca.
+// Las formas de nombre que genera este paquete (Pool, plantillaActual y la formaLibre de reuso.go). Nada que no case entero se toca.
 var (
 	formaCopia     = regexp.MustCompile(`^[a-z_][a-z0-9_]*_t_([0-9a-z]{6})_[0-9a-f]{8}$`)
 	formaPlantilla = regexp.MustCompile(`^jighub_plantilla_[0-9a-f]{16}$`)
@@ -58,6 +58,12 @@ func sobrantes(bases []baseHallada, ahora time.Time, actual string) (quitar, por
 	for _, b := range bases {
 		if formaPlantilla.MatchString(b.Nombre) {
 			plantillas = append(plantillas, b)
+			continue
+		}
+		if formaLibre.MatchString(b.Nombre) { // libre y sin uso reciente: sus migraciones ya no se prueban, o sobra
+			if e, ok := leerEstado(b.Nota); !b.EnUso && (!ok || ahora.Sub(time.Unix(e.Usada, 0)) > edadMinima) {
+				copias = append(copias, b.Nombre)
+			}
 			continue
 		}
 		m := formaCopia.FindStringSubmatch(b.Nombre)

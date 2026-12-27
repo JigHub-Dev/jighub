@@ -1,6 +1,10 @@
 package ui
 
-import "jighub/internal/web/static"
+import (
+	"jighub/internal/idioma"
+	"jighub/internal/textos"
+	"jighub/internal/web/static"
+)
 
 // Shell es el documento completo: <html>, cabecera, contenido y diálogos.
 //
@@ -10,7 +14,7 @@ import "jighub/internal/web/static"
 // El script en línea de <head> aplica el tema antes de pintar; lleva el nonce de templ.GetNonce(ctx) (CSP).
 templ Shell(p ShellProps) {
 	<!DOCTYPE html>
-	<html lang="es" { htmlAttrs(p.Tema)... }>
+	<html lang={ string(idioma.Actual(ctx)) } { htmlAttrs(p.Tema)... }>
 		<head>
 			<meta charset="utf-8"/>
 			<meta name="viewport" content="width=device-width, initial-scale=1"/>
@@ -38,7 +42,7 @@ templ Shell(p ShellProps) {
 			<script defer src={ static.URL("app.js") }></script>
 		</head>
 		<body hx-boost="true" hx-ext="morph" hx-swap="morph:innerHTML transition:true">
-			<a class="salto" href="#contenido">Saltar al contenido</a>
+			<a class="salto" href="#contenido">{ textos.BarraSaltar.T(ctx) }</a>
 			<div class="app">
 				@Header(p)
 				<main
@@ -104,7 +108,7 @@ templ metaTags(m *Meta) {
 		<meta name="description" content={ m.Description }/>
 		<link rel="canonical" href={ m.URL }/>
 		<meta property="og:site_name" content="jighub"/>
-		<meta property="og:locale" content="es"/>
+		<meta property="og:locale" content={ string(idioma.Actual(ctx)) }/>
 		<meta property="og:type" content={ m.Type }/>
 		<meta property="og:title" content={ m.Title }/>
 		<meta property="og:description" content={ m.Description }/>
@@ -122,49 +126,49 @@ templ metaTags(m *Meta) {
 
 // ThemeSwitch es el conmutador sistema, claro, oscuro. Lo gestiona shell.js (data-tema-set).
 templ ThemeSwitch() {
-	<div class="tema-modo" role="group" aria-label="Tema de color">
-		<button type="button" data-tema-set="sistema" aria-pressed="false" aria-label="Tema del sistema" title="Seguir al sistema">@Icon("monitor")</button>
-		<button type="button" data-tema-set="claro" aria-pressed="false" aria-label="Tema claro" title="Claro">@Icon("sun")</button>
-		<button type="button" data-tema-set="oscuro" aria-pressed="false" aria-label="Tema oscuro" title="Oscuro">@Icon("moon")</button>
+	<div class="tema-modo" role="group" aria-label={ textos.BarraTemaColor.T(ctx) }>
+		<button type="button" data-tema-set="sistema" aria-pressed="false" aria-label={ textos.BarraTemaSistema.T(ctx) } title={ textos.BarraSeguirSistema.T(ctx) }>@Icon("monitor")</button>
+		<button type="button" data-tema-set="claro" aria-pressed="false" aria-label={ textos.BarraTemaClaro.T(ctx) } title={ textos.BarraClaro.T(ctx) }>@Icon("sun")</button>
+		<button type="button" data-tema-set="oscuro" aria-pressed="false" aria-label={ textos.BarraTemaOscuro.T(ctx) } title={ textos.BarraOscuro.T(ctx) }>@Icon("moon")</button>
 	</div>
 }
 
 templ ayuda() {
 	<dialog id="ayuda" class="dialogo" aria-labelledby="ayuda-t">
 		<div class="dialogo-cab">
-			<h2 id="ayuda-t">Atajos de teclado</h2>
-			<button type="button" class="boton-icono" data-cerrar-dialogo aria-label="Cerrar">@Icon("x")</button>
+			<h2 id="ayuda-t">{ textos.BarraAtajos.T(ctx) }</h2>
+			<button type="button" class="boton-icono" data-cerrar-dialogo aria-label={ textos.ComunCerrar.T(ctx) }>@Icon("x")</button>
 		</div>
 		<dl class="atajos">
-			<div><dt><kbd>?</kbd></dt><dd>Mostrar esta ayuda</dd></div>
-			<div><dt><kbd>t</kbd></dt><dd>En un proyecto: ir a un archivo por su nombre</dd></div>
-			<div><dt><kbd>l</kbd> <kbd>e</kbd></dt><dd>En un archivo: ir a una línea, editarlo</dd></div>
-			<div><dt><kbd>b</kbd> <kbd>y</kbd></dt><dd>En un archivo: mostrar u ocultar la autoría, fijar la dirección a este { "@N" }</dd></div>
-			<div><dt><kbd>⌘</kbd> <kbd>B</kbd> <kbd>I</kbd> <kbd>E</kbd> <kbd>K</kbd></dt><dd>En un cuadro de texto: negrita, cursiva, código, enlace (con <kbd>Ctrl</kbd> fuera del Mac)</dd></div>
-			<div><dt><kbd>r</kbd></dt><dd>En una conversación: citar lo seleccionado en tu respuesta</dd></div>
-			<div><dt><kbd>j</kbd> <kbd>k</kbd></dt><dd>En un diff: archivo siguiente o anterior</dd></div>
-			<div><dt><kbd>J</kbd> <kbd>K</kbd></dt><dd>En un diff: archivo sin ver siguiente o anterior</dd></div>
-			<div><dt><kbd>/</kbd></dt><dd>En un diff: buscar en el archivo</dd></div>
-			<div><dt><kbd>d</kbd></dt><dd>En un diff: unificado o dos columnas</dd></div>
-			<div><dt><kbd>j</kbd> <kbd>k</kbd> <kbd>e</kbd></dt><dd>En Para mirar: aviso siguiente, anterior, marcar como hecho</dd></div>
-			<div><dt><kbd>s</kbd> <kbd>g</kbd> <kbd>u</kbd></dt><dd>En Para mirar: posponer, guardar, marcar como no leído</dd></div>
-			<div><dt><kbd>↑</kbd> <kbd>↓</kbd></dt><dd>En un diff: moverse por las líneas (sale quién escribió cada una y por qué)</dd></div>
-			<div><dt><kbd>c</kbd> <kbd>↵</kbd></dt><dd>En un diff: comentar la línea o las líneas elegidas</dd></div>
-			<div><dt><kbd>⇧</kbd> <kbd>↑</kbd> <kbd>↓</kbd></dt><dd>En un diff: elegir varias líneas seguidas (con el ratón, arrastra por los números o usa <kbd>⇧</kbd> y clic)</dd></div>
-			<div><dt><kbd>←</kbd> <kbd>→</kbd></dt><dd>En un diff en dos columnas: cambiar de columna (con <kbd>⇧</kbd>, ver el resto de las líneas largas)</dd></div>
-			<div><dt><kbd>j</kbd> <kbd>k</kbd> <kbd>x</kbd> <kbd>↵</kbd></dt><dd>En la lista de issues: siguiente, anterior, marcar, abrir (también <kbd>o</kbd>)</dd></div>
-			<div><dt><kbd>c</kbd> <kbd>/</kbd> <kbd>e</kbd></dt><dd>En la lista de issues: nuevo issue, buscar, cerrar los marcados</dd></div>
-			<div><dt><kbd>l</kbd> <kbd>a</kbd> <kbd>m</kbd></dt><dd>En la lista de issues: etiqueta, asignado o hito para los marcados; sin marcados, filtrar</dd></div>
-			<div><dt><kbd>c</kbd> <kbd>l</kbd> <kbd>a</kbd> <kbd>m</kbd></dt><dd>En un issue: comentar, ir a sus etiquetas, asignados o hito</dd></div>
-			<div><dt><kbd>n</kbd> <kbd>u</kbd> <kbd>/</kbd></dt><dd>En un issue: abrir otro, volver a la lista, buscar</dd></div>
-			<div><dt><kbd>Esc</kbd></dt><dd>Cerrar esta ayuda o un menú</dd></div>
+			<div><dt><kbd>?</kbd></dt><dd>{ textos.BarraAyudaMostrar.T(ctx) }</dd></div>
+			<div><dt><kbd>t</kbd></dt><dd>{ textos.BarraAyudaArchivo.T(ctx) }</dd></div>
+			<div><dt><kbd>l</kbd> <kbd>e</kbd></dt><dd>{ textos.BarraAyudaLinea.T(ctx) }</dd></div>
+			<div><dt><kbd>b</kbd> <kbd>y</kbd></dt><dd>{ textos.BarraAyudaAutoria.T(ctx) }</dd></div>
+			<div><dt><kbd>⌘</kbd> <kbd>B</kbd> <kbd>I</kbd> <kbd>E</kbd> <kbd>K</kbd></dt><dd>{ textos.BarraAyudaTexto.T(ctx) } <kbd>Ctrl</kbd> { textos.BarraAyudaTextoFin.T(ctx) }</dd></div>
+			<div><dt><kbd>r</kbd></dt><dd>{ textos.BarraAyudaCitar.T(ctx) }</dd></div>
+			<div><dt><kbd>j</kbd> <kbd>k</kbd></dt><dd>{ textos.BarraAyudaDiffArchivo.T(ctx) }</dd></div>
+			<div><dt><kbd>J</kbd> <kbd>K</kbd></dt><dd>{ textos.BarraAyudaDiffSinVer.T(ctx) }</dd></div>
+			<div><dt><kbd>/</kbd></dt><dd>{ textos.BarraAyudaDiffBuscar.T(ctx) }</dd></div>
+			<div><dt><kbd>d</kbd></dt><dd>{ textos.BarraAyudaDiffColumnas.T(ctx) }</dd></div>
+			<div><dt><kbd>j</kbd> <kbd>k</kbd> <kbd>e</kbd></dt><dd>{ textos.BarraAyudaMirar.T(ctx) }</dd></div>
+			<div><dt><kbd>s</kbd> <kbd>g</kbd> <kbd>u</kbd></dt><dd>{ textos.BarraAyudaPosponer.T(ctx) }</dd></div>
+			<div><dt><kbd>↑</kbd> <kbd>↓</kbd></dt><dd>{ textos.BarraAyudaDiffLineas.T(ctx) }</dd></div>
+			<div><dt><kbd>c</kbd> <kbd>↵</kbd></dt><dd>{ textos.BarraAyudaDiffComentar.T(ctx) }</dd></div>
+			<div><dt><kbd>⇧</kbd> <kbd>↑</kbd> <kbd>↓</kbd></dt><dd>{ textos.BarraAyudaDiffElegir.T(ctx) } <kbd>⇧</kbd> { textos.BarraAyudaDiffElegirFin.T(ctx) }</dd></div>
+			<div><dt><kbd>←</kbd> <kbd>→</kbd></dt><dd>{ textos.BarraAyudaDiffCambiar.T(ctx) } <kbd>⇧</kbd>{ textos.BarraAyudaDiffCambiarFin.T(ctx) }</dd></div>
+			<div><dt><kbd>j</kbd> <kbd>k</kbd> <kbd>x</kbd> <kbd>↵</kbd></dt><dd>{ textos.BarraAyudaIssues.T(ctx) } <kbd>o</kbd>)</dd></div>
+			<div><dt><kbd>c</kbd> <kbd>/</kbd> <kbd>e</kbd></dt><dd>{ textos.BarraAyudaIssuesNuevo.T(ctx) }</dd></div>
+			<div><dt><kbd>l</kbd> <kbd>a</kbd> <kbd>m</kbd></dt><dd>{ textos.BarraAyudaIssuesFiltrar.T(ctx) }</dd></div>
+			<div><dt><kbd>c</kbd> <kbd>l</kbd> <kbd>a</kbd> <kbd>m</kbd></dt><dd>{ textos.BarraAyudaIssue.T(ctx) }</dd></div>
+			<div><dt><kbd>n</kbd> <kbd>u</kbd> <kbd>/</kbd></dt><dd>{ textos.BarraAyudaIssueOtro.T(ctx) }</dd></div>
+			<div><dt><kbd>Esc</kbd></dt><dd>{ textos.BarraAyudaCerrar.T(ctx) }</dd></div>
 		</dl>
 		<div class="atajos-opcion">
 			<label>
 				<input type="checkbox" data-atajos-toggle checked/>
-				<span>Atajos de una sola tecla</span>
+				<span>{ textos.BarraAtajosUnaTecla.T(ctx) }</span>
 			</label>
-			<p class="mut">Apágalos si chocan con tu lector de pantalla o con la entrada por voz. Los atajos con ⌘ o Ctrl siguen activos.</p>
+			<p class="mut">{ textos.BarraAtajosApagar.T(ctx) }</p>
 		</div>
 	</dialog>
 }

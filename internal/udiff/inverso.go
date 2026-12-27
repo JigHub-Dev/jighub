@@ -4,18 +4,19 @@ package udiff
 // pide, se le da la vuelta si es para deshacer y el parche que sale se aplica como cualquier otro.
 
 import (
-	"errors"
 	"strconv"
 	"strings"
 
+	"jighub/internal/idioma"
 	"jighub/internal/jigd"
+	"jighub/internal/textos"
 )
 
 // ErrNoHunk es pedir el tramo de una línea que ese cambio no tocó.
-var ErrNoHunk = errors.New("esa línea no está en ningún tramo del cambio")
+var ErrNoHunk = idioma.NuevoError(textos.RevisionUnionSinTramo)
 
 // ErrNoText es pedir el parche de algo que no llega con su texto entero (binario o demasiado grande).
-var ErrNoText = errors.New("de ese archivo no llega el texto entero: no se puede armar su parche")
+var ErrNoText = idioma.NuevoError(textos.RevisionUnionSinTextoEntero)
 
 // bodyHunks son las líneas del diff de un archivo desde su primer tramo, sin cabeceras.
 func bodyHunks(diff string) []string {

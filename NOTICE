@@ -14,4 +14,4 @@ Material de terceros incluido en el árbol, con su propia licencia:
 
 El front compilado incluye además Preact, htmx, idiomorph, Mermaid y Temml, cada uno con su licencia. Las
 dependencias de Go están declaradas en go.mod. Quien distribuya binarios o imágenes debe acompañarlos de los avisos
-de esas dependencias.
+de esas dependencias. Los del buscador de código de `jighubd` están en motor/buscador/AVISOS.md.

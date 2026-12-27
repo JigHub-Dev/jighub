@@ -31,7 +31,7 @@ func (r *runner) addNote(ctx context.Context, piece, ref, message, body, link st
 	err := r.s.Q.AddMigrationNote(ctx, store.AddMigrationNoteParams{MigrationID: r.m.ID, Piece: piece, Ref: ref, Message: motivo.Limpio(message), Body: clip(body, 100000), Url: link})
 	if err != nil {
 		slog.Warn("migrar: no se pudo anotar", "migración", r.m.ID, "referencia", ref, "error", err)
-		r.s.note(ctx, r.m.ID, "No se pudo anotar «%s».", ref)
+		r.s.note(ctx, r.m.ID, "No se pudo anotar «%s».", ref) // idioma: no (se guarda; al pintarlo, textos.EntregaEGuardado)
 	}
 }
 
@@ -58,7 +58,7 @@ func (r *runner) label() string {
 	case "bitbucket":
 		return "Bitbucket"
 	case ProviderFile:
-		return "otro sitio" // se lee «en otro sitio», «de otro sitio»
+		return "otro sitio" // se lee «en otro sitio», «de otro sitio» // idioma: no (se guarda; al pintarlo, textos.EntregaEGuardado)
 	}
 	return r.m.Provider
 }
@@ -123,7 +123,7 @@ func (r *runner) labelIDs(ctx context.Context, in []Label) (ids []uuid.UUID, cre
 func (r *runner) labelsPiece(ctx context.Context, pr *progress) error {
 	return r.prov.Labels(ctx, func(l Label) error {
 		if pr.total >= issueimport.DefaultLimits.Labels {
-			return overLimit("solo se traen %d etiquetas", pr.total)
+			return overLimit("solo se traen %d etiquetas", pr.total) // idioma: no (se guarda; al pintarlo, textos.EntregaEGuardado)
 		}
 		l.Name, l.Color, l.Description = issueimport.Clip(l.Name, 200), issueimport.Clip(l.Color, 10), issueimport.Clip(l.Description, 1000)
 		pr.total++
@@ -135,7 +135,7 @@ func (r *runner) labelsPiece(ctx context.Context, pr *progress) error {
 			pr.existing++
 		case errors.Is(err, labels.ErrName), errors.Is(err, labels.ErrColor), errors.Is(err, labels.ErrDesc):
 			pr.failed++
-			r.addNote(ctx, PieceLabels, l.Name, "jighub no admite esa etiqueta: "+err.Error(), "", "")
+			r.addNote(ctx, PieceLabels, l.Name, "jighub no admite esa etiqueta: "+err.Error(), "", "") // idioma: no (se guarda; al pintarlo, textos.EntregaEGuardado)
 		default:
 			return err
 		}
@@ -148,7 +148,7 @@ func (r *runner) labelsPiece(ctx context.Context, pr *progress) error {
 func (r *runner) milestonesPiece(ctx context.Context, pr *progress) error {
 	return r.prov.Milestones(ctx, func(m Milestone) error {
 		if pr.total >= issueimport.DefaultLimits.Milestones {
-			return overLimit("solo se traen %d hitos", pr.total)
+			return overLimit("solo se traen %d hitos", pr.total) // idioma: no (se guarda; al pintarlo, textos.EntregaEGuardado)
 		}
 		m.Title, m.Description = issueimport.Clip(m.Title, 500), issueimport.Clip(m.Description, maxBodyText)
 		pr.total++
@@ -170,13 +170,13 @@ func (r *runner) milestonesPiece(ctx context.Context, pr *progress) error {
 func (r *runner) issuesPiece(ctx context.Context, pr *progress) error {
 	ii, ok := r.prov.(IssueImporter)
 	if !ok {
-		return &failure{code: "issues", permanent: true, msg: "Este origen todavía no sabe traer issues."}
+		return &failure{code: "issues", permanent: true, msg: "Este origen todavía no sabe traer issues."} // idioma: no (se guarda; al pintarlo, textos.EntregaEGuardado)
 	}
 	apply := func(x IssueProgress) {
 		pr.total, pr.created, pr.existing, pr.failed = x.Total, x.Created, x.Unchanged+x.Updated, x.Failed
 		pr.detail = ""
 		if x.Skipped > 0 {
-			pr.detail = fmt.Sprintf("%d de la lista eran pull requests: se traen en su paso", x.Skipped)
+			pr.detail = fmt.Sprintf("%d de la lista eran pull requests: se traen en su paso", x.Skipped) // idioma: no (se guarda; al pintarlo, textos.EntregaEGuardado)
 			if x.SkippedNote != "" {
 				pr.detail = x.SkippedNote
 			}
@@ -190,7 +190,7 @@ func (r *runner) issuesPiece(ctx context.Context, pr *progress) error {
 	res, err := ii.ImportIssues(ctx, env, apply)
 	pr.total, pr.created, pr.existing, pr.failed = res.Total, res.Created, res.Unchanged+res.Updated, res.Failed
 	if res.Skipped > 0 { // el aviso de progreso solo sale cada segundo: una importación corta lo dejaría sin decir
-		pr.detail = fmt.Sprintf("%d de la lista eran pull requests: se traen en su paso", res.Skipped)
+		pr.detail = fmt.Sprintf("%d de la lista eran pull requests: se traen en su paso", res.Skipped) // idioma: no (se guarda; al pintarlo, textos.EntregaEGuardado)
 		if res.SkippedNote != "" {
 			pr.detail = res.SkippedNote
 		}
@@ -199,33 +199,33 @@ func (r *runner) issuesPiece(ctx context.Context, pr *progress) error {
 		if pr.detail != "" {
 			pr.detail += "; "
 		}
-		pr.detail += "Sin token, GitLab no da los comentarios"
+		pr.detail += "Sin token, GitLab no da los comentarios" // idioma: no (se guarda; al pintarlo, textos.EntregaEGuardado)
 	}
 	if res.Relations > 0 {
 		if pr.detail != "" {
 			pr.detail += "; "
 		}
-		pr.detail += fmt.Sprintf("%d %s entre issues", res.Relations, pluralWord(res.Relations, "relación", "relaciones"))
+		pr.detail += fmt.Sprintf("%d %s entre issues", res.Relations, pluralWord(res.Relations, "relación", "relaciones")) // idioma: no (se guarda; al pintarlo, textos.EntregaEGuardado)
 	}
 	if res.Pictures > 0 {
 		if pr.detail != "" {
 			pr.detail += "; "
 		}
-		pr.detail += fmt.Sprintf("%d %s", res.Pictures, pluralWord(res.Pictures, "imagen copiada", "imágenes copiadas"))
+		pr.detail += fmt.Sprintf("%d %s", res.Pictures, pluralWord(res.Pictures, "imagen copiada", "imágenes copiadas")) // idioma: no (se guarda; al pintarlo, textos.EntregaEGuardado)
 	}
 	if res.Files > 0 {
 		if pr.detail != "" {
 			pr.detail += "; "
 		}
-		pr.detail += fmt.Sprintf("%d %s", res.Files, pluralWord(res.Files, "archivo copiado", "archivos copiados"))
+		pr.detail += fmt.Sprintf("%d %s", res.Files, pluralWord(res.Files, "archivo copiado", "archivos copiados")) // idioma: no (se guarda; al pintarlo, textos.EntregaEGuardado)
 	}
 	r.noteLeft(ctx, PieceIssues, res.Left)
 	for _, e := range res.Errors {
 		ref, msg, _ := strings.Cut(e, ": ")
-		r.addNote(ctx, PieceIssues, ref, "No se pudo traer: "+msg, "", "")
+		r.addNote(ctx, PieceIssues, ref, "No se pudo traer: "+msg, "", "") // idioma: no (se guarda; al pintarlo, textos.EntregaEGuardado)
 	}
 	for _, e := range res.Omitted {
-		r.addNote(ctx, PieceIssues, "", "Quedó fuera: "+e, "", "")
+		r.addNote(ctx, PieceIssues, "", "Quedó fuera: "+e, "", "") // idioma: no (se guarda; al pintarlo, textos.EntregaEGuardado)
 	}
 	return err
 }
@@ -257,7 +257,7 @@ func (r *runner) index(ctx context.Context) (*CommitIndex, error) {
 		return r.ix, nil
 	}
 	if r.s.Mirror == nil {
-		return nil, &failure{code: "sin-espejo", permanent: true, msg: "jighub no tiene conexión con jigd para ubicar los commits."}
+		return nil, &failure{code: "sin-espejo", permanent: true, msg: "jighub no tiene conexión con jigd para ubicar los commits."} // idioma: no (se guarda; al pintarlo, textos.EntregaEGuardado)
 	}
 	ix, err := BuildIndex(ctx, r.s.Mirror, r.proj.JigdProject)
 	if err != nil {
@@ -295,19 +295,19 @@ func (r *runner) releaseNotes(rel Release, tag string) (string, error) {
 		return "", err // sin neutralizar no se guarda
 	}
 	body = strings.TrimSpace(body)
-	foot := "Importada de " + r.label()
+	foot := "Importada de " + r.label() // idioma: no (contenido importado que se guarda en el proyecto)
 	if rel.URL != "" {
-		foot = "Importada de [" + r.m.Source + " " + escMD(rel.Tag) + "](" + rel.URL + ")"
+		foot = "Importada de [" + r.m.Source + " " + escMD(rel.Tag) + "](" + rel.URL + ")" // idioma: no (contenido importado que se guarda en el proyecto)
 	}
 	if rel.Author != "" {
-		foot += ", publicada por " + escMD(rel.Author)
+		foot += ", publicada por " + escMD(rel.Author) // idioma: no (contenido importado que se guarda en el proyecto)
 	}
 	if d := fmtDay(when(rel)); d != "" {
-		foot += " el " + d
+		foot += " el " + d // idioma: no (contenido importado que se guarda en el proyecto)
 	}
 	foot += "."
 	if tag != rel.Tag {
-		foot += " La etiqueta era `" + rel.Tag + "`; jig pide minúsculas, así que quedó `" + tag + "`."
+		foot += " La etiqueta era `" + rel.Tag + "`; jig pide minúsculas, así que quedó `" + tag + "`." // idioma: no (contenido importado que se guarda en el proyecto)
 	}
 	if body == "" {
 		return "*" + foot + "*", nil
@@ -335,7 +335,7 @@ func (r *runner) releasesPiece(ctx context.Context, pr *progress) error {
 			pr.unlinked++
 			if n := len(rel.Files) + rel.FilesOver; n > 0 && att.fetch != nil {
 				att.left += n
-				why += fmt.Sprintf(" Sus adjuntos (%d) no se trajeron.", n)
+				why += fmt.Sprintf(" Sus adjuntos (%d) no se trajeron.", n) // idioma: no (se guarda; al pintarlo, textos.EntregaEGuardado)
 			}
 			notes, err := r.releaseNotes(rel, tag)
 			if err != nil {
@@ -346,9 +346,9 @@ func (r *runner) releasesPiece(ctx context.Context, pr *progress) error {
 		}
 		switch {
 		case rel.Draft:
-			return unlink("Es un borrador en " + r.label() + ": no tiene versión publicada que migrar. Sus notas quedan aquí.")
+			return unlink("Es un borrador en " + r.label() + ": no tiene versión publicada que migrar. Sus notas quedan aquí.") // idioma: no (se guarda; al pintarlo, textos.EntregaEGuardado)
 		case tag == "":
-			return unlink("El nombre de la etiqueta no sirve como marcador de jig.")
+			return unlink("El nombre de la etiqueta no sirve como marcador de jig.") // idioma: no (se guarda; al pintarlo, textos.EntregaEGuardado)
 		}
 		if have, err := r.s.Releases.Get(ctx, r.proj.ID, tag); err == nil {
 			pr.existing++
@@ -372,15 +372,15 @@ func (r *runner) releasesPiece(ctx context.Context, pr *progress) error {
 		at := ix.Find(rel.CommitSHA)
 		switch {
 		case rel.CommitSHA == "":
-			return unlink(r.label() + " no dijo a qué commit apunta la etiqueta «" + rel.Tag + "»: la versión queda sin marcador.")
+			return unlink(r.label() + " no dijo a qué commit apunta la etiqueta «" + rel.Tag + "»: la versión queda sin marcador.") // idioma: no (se guarda; al pintarlo, textos.EntregaEGuardado)
 		case at.Tx == 0:
-			why := "La etiqueta apunta al commit " + short(rel.CommitSHA) + ", que no aparece en el tronco de jig"
+			why := "La etiqueta apunta al commit " + short(rel.CommitSHA) + ", que no aparece en el tronco de jig" // idioma: no (se guarda; al pintarlo, textos.EntregaEGuardado)
 			if ix.Missing > 0 {
-				why += fmt.Sprintf(" (el espejo git de jig no había exportado %d cambios)", ix.Missing)
+				why += fmt.Sprintf(" (el espejo git de jig no había exportado %d cambios)", ix.Missing) // idioma: no (se guarda; al pintarlo, textos.EntregaEGuardado)
 			}
-			return unlink(why + ": la versión queda sin marcador.")
+			return unlink(why + ": la versión queda sin marcador.") // idioma: no (se guarda; al pintarlo, textos.EntregaEGuardado)
 		case !at.Exact: // un marcador en la fusión diría que la versión tiene lo que además había en el tronco
-			return unlink(fmt.Sprintf("La etiqueta apunta al commit %s, de una rama que llegó al tronco de jig en @%d. El contenido de @%d no es el de la etiqueta: la versión queda sin marcador.",
+			return unlink(fmt.Sprintf("La etiqueta apunta al commit %s, de una rama que llegó al tronco de jig en @%d. El contenido de @%d no es el de la etiqueta: la versión queda sin marcador.", // idioma: no (se guarda; al pintarlo, textos.EntregaEGuardado)
 				short(rel.CommitSHA), at.Tx, at.Tx))
 		}
 		title := strings.TrimSpace(rel.Title)
@@ -463,16 +463,16 @@ func (r *runner) person(login string) string {
 }
 
 // noReviewText es el cuerpo de una aprobación o petición de cambios que no escribió nada.
-const noReviewText = "Sin comentario."
+const noReviewText = "Sin comentario." // idioma: no (contenido importado que se guarda en el proyecto)
 
 func verdictText(v string) string {
 	switch v {
 	case "approved":
-		return "aprobó"
+		return "aprobó" // idioma: no (contenido importado que se guarda en el proyecto)
 	case "changes_requested":
-		return "pidió cambios"
+		return "pidió cambios" // idioma: no (contenido importado que se guarda en el proyecto)
 	}
-	return "comentó"
+	return "comentó" // idioma: no (contenido importado que se guarda en el proyecto)
 }
 
 // commentBody arma un comentario importado: una línea de procedencia con enlace al original y el texto con sus referencias neutralizadas.
@@ -484,19 +484,19 @@ func (r *runner) commentBody(c Comment) (string, error) {
 	var head string
 	switch c.Kind {
 	case CommentReview:
-		head = "*Reseña de " + who + ": " + verdictText(c.Verdict)
+		head = "*Reseña de " + who + ": " + verdictText(c.Verdict) // idioma: no (contenido importado que se guarda en el proyecto)
 	case CommentLine:
 		where := c.Path
 		if c.Line > 0 {
 			where += fmt.Sprintf(":%d", c.Line)
 		}
-		head = "*Comentario de " + who + " sobre `" + strings.ReplaceAll(where, "`", "'") + "`"
+		head = "*Comentario de " + who + " sobre `" + strings.ReplaceAll(where, "`", "'") + "`" // idioma: no (contenido importado que se guarda en el proyecto)
 	default:
-		head = "*Comentario de " + who
+		head = "*Comentario de " + who // idioma: no (contenido importado que se guarda en el proyecto)
 	}
-	head += " en " + r.label()
+	head += " en " + r.label() // idioma: no (contenido importado que se guarda en el proyecto)
 	if c.URL != "" {
-		head += " · [ver el original](" + c.URL + ")"
+		head += " · [ver el original](" + c.URL + ")" // idioma: no (contenido importado que se guarda en el proyecto)
 	}
 	head += "*"
 	body, err := md.Neutralize(context.Background(), strings.ReplaceAll(c.Body, "\r\n", "\n"))
@@ -519,7 +519,7 @@ func (r *runner) commentBodies(comments []Comment) ([]string, error) {
 	return out, nil
 }
 
-const refsNote = " Los `#N` y `@usuario` del texto original son de %s: aquí no enlazan a nada."
+const refsNote = " Los `#N` y `@usuario` del texto original son de %s: aquí no enlazan a nada." // idioma: no (contenido importado que se guarda en el proyecto)
 
 // pullBody arma la descripción: el título en negrita, el texto con sus referencias neutralizadas y una nota al pie con el origen.
 func (r *runner) pullBody(pr PullRequest, extra string) (string, error) {
@@ -531,22 +531,22 @@ func (r *runner) pullBody(pr PullRequest, extra string) (string, error) {
 	var foot strings.Builder
 	link := r.m.Source + pr.Display()
 	if pr.URL != "" {
-		foot.WriteString("Importado de [" + escMD(link) + "](" + pr.URL + ")")
+		foot.WriteString("Importado de [" + escMD(link) + "](" + pr.URL + ")") // idioma: no (contenido importado que se guarda en el proyecto)
 	} else {
-		foot.WriteString("Importado de " + escMD(link))
+		foot.WriteString("Importado de " + escMD(link)) // idioma: no (contenido importado que se guarda en el proyecto)
 	}
 	if pr.Author != "" {
-		foot.WriteString(", abierto por " + escMD(pr.Author))
+		foot.WriteString(", abierto por " + escMD(pr.Author)) // idioma: no (contenido importado que se guarda en el proyecto)
 	}
-	foot.WriteString(" en " + r.label() + " el " + fmtDay(pr.CreatedAt))
+	foot.WriteString(" en " + r.label() + " el " + fmtDay(pr.CreatedAt)) // idioma: no (contenido importado que se guarda en el proyecto)
 	switch {
 	case pr.Merged:
-		foot.WriteString(", unido el " + fmtDay(pr.MergedAt))
+		foot.WriteString(", unido el " + fmtDay(pr.MergedAt)) // idioma: no (contenido importado que se guarda en el proyecto)
 	case !pr.ClosedAt.IsZero():
-		foot.WriteString(", cerrado sin unir el " + fmtDay(pr.ClosedAt))
+		foot.WriteString(", cerrado sin unir el " + fmtDay(pr.ClosedAt)) // idioma: no (contenido importado que se guarda en el proyecto)
 	}
 	if pr.HeadRef != "" && pr.BaseRef != "" {
-		foot.WriteString(" (rama `" + strings.ReplaceAll(pr.HeadRef, "`", "'") + "` hacia `" + strings.ReplaceAll(pr.BaseRef, "`", "'") + "`)")
+		foot.WriteString(" (rama `" + strings.ReplaceAll(pr.HeadRef, "`", "'") + "` hacia `" + strings.ReplaceAll(pr.BaseRef, "`", "'") + "`)") // idioma: no (contenido importado que se guarda en el proyecto)
 	}
 	foot.WriteString(".")
 	if body != orig {
@@ -569,7 +569,7 @@ func (r *runner) pullsPiece(ctx context.Context, pr *progress) error {
 	}
 	return r.prov.PullRequests(ctx, func(p PullRequest) error {
 		if pr.created+pr.unlinked+pr.failed >= maxPulls {
-			return overLimit("una migración trae como mucho %d %s (vuelve a migrar para seguir)", maxPulls, PullWord(r.m.Provider))
+			return overLimit("una migración trae como mucho %d %s (vuelve a migrar para seguir)", maxPulls, PullWord(r.m.Provider)) // idioma: no (se guarda; al pintarlo, textos.EntregaEGuardado)
 		}
 		p.Title, p.Body, p.Author = issueimport.Clip(p.Title, 1000), issueimport.Clip(p.Body, maxBodyText), issueimport.Clip(p.Author, 100)
 		pr.total++
@@ -591,7 +591,7 @@ func (r *runner) pullsPiece(ctx context.Context, pr *progress) error {
 				return err
 			}
 			pr.failed++
-			r.addNote(ctx, PiecePulls, p.Display(), "No se pudo traer: "+oneLine(issueimport.Reason(err)), "", p.URL)
+			r.addNote(ctx, PiecePulls, p.Display(), "No se pudo traer: "+oneLine(issueimport.Reason(err)), "", p.URL) // idioma: no (se guarda; al pintarlo, textos.EntregaEGuardado)
 			return pr.tick(ctx)
 		}
 		switch {
@@ -622,7 +622,7 @@ func (r *runner) importMerged(ctx context.Context, p PullRequest, at Place) (pul
 	source, tx := r.m.Source, at.Tx
 	through := ""
 	if !at.Exact {
-		through = fmt.Sprintf("Su commit de fusión %s está en una rama que llegó al tronco en @%d.", short(p.MergeSHA), tx)
+		through = fmt.Sprintf("Su commit de fusión %s está en una rama que llegó al tronco en @%d.", short(p.MergeSHA), tx) // idioma: no (contenido importado que se guarda en el proyecto)
 	}
 	st, err := r.s.Q.GetPullImport(ctx, store.GetPullImportParams{ProjectID: r.proj.ID, Source: source, SourceNumber: int32(p.Number)})
 	known := err == nil
@@ -721,7 +721,7 @@ func (r *runner) importMerged(ctx context.Context, p PullRequest, at Place) (pul
 func (r *runner) conversationOf(ctx context.Context, p PullRequest) ([]Comment, error) {
 	comments, err := r.prov.Conversation(ctx, p.Number)
 	if errors.Is(err, issueimport.ErrLimit) && !errors.Is(err, issueimport.ErrBudget) { // con el tope global no se guarda a medias
-		r.addNote(ctx, PiecePulls, p.Display(), "Quedó fuera: "+oneLine(err.Error()), "", p.URL)
+		r.addNote(ctx, PiecePulls, p.Display(), "Quedó fuera: "+oneLine(err.Error()), "", p.URL) // idioma: no (se guarda; al pintarlo, textos.EntregaEGuardado)
 		return comments, nil
 	}
 	return comments, err
@@ -744,12 +744,12 @@ func (r *runner) importAsIssue(ctx context.Context, p PullRequest) (pullResult, 
 		return pullResult{}, err
 	}
 	why := ""
-	extra := capital(PullWord(r.m.Provider)) + " cerrado sin unir."
+	extra := capital(PullWord(r.m.Provider)) + " cerrado sin unir." // idioma: no (contenido importado que se guarda en el proyecto)
 	reason := issues.NotPlanned
 	if p.Merged {
 		reason = issues.Resolved
-		why = "Se unió en " + r.label() + ", pero su commit de fusión " + short(p.MergeSHA) + " no aparece en el tronco de jig: queda como issue cerrado."
-		extra = capital(PullWord(r.m.Provider)) + " unido en " + r.label() + ", sin @N al que colgarlo."
+		why = "Se unió en " + r.label() + ", pero su commit de fusión " + short(p.MergeSHA) + " no aparece en el tronco de jig: queda como issue cerrado." // idioma: no (se guarda; al pintarlo, textos.EntregaEGuardado)
+		extra = capital(PullWord(r.m.Provider)) + " unido en " + r.label() + ", sin @N al que colgarlo."                                                   // idioma: no (contenido importado que se guarda en el proyecto)
 	}
 	body, err := r.pullBody(p, extra)
 	if err != nil {
@@ -768,7 +768,7 @@ func (r *runner) importAsIssue(ctx context.Context, p PullRequest) (pullResult, 
 	for _, l := range p.Labels {
 		in.Labels = append(in.Labels, issues.ImportLabel{Name: l.Name, Color: l.Color, Description: l.Description})
 	}
-	in.Labels = append(in.Labels, issues.ImportLabel{Name: PullWord(r.m.Provider), Color: "6b7280", Description: "Venía de un " + PullWord(r.m.Provider) + " del origen"})
+	in.Labels = append(in.Labels, issues.ImportLabel{Name: PullWord(r.m.Provider), Color: "6b7280", Description: "Venía de un " + PullWord(r.m.Provider) + " del origen"}) // idioma: no (contenido importado que se guarda en el proyecto)
 	for i, c := range comments {
 		in.Comments = append(in.Comments, issues.ImportComment{SourceID: c.ID + kindOffset(c.Kind), Author: r.person(c.Author), Body: texts[i], CreatedAt: c.CreatedAt})
 	}

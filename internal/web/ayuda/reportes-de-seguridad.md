@@ -10,7 +10,7 @@ Si encuentras un fallo de seguridad en un proyecto, no lo cuentes en un issue: c
 ## Quién lo ve
 
 - Quien lo envía y quien mantiene el proyecto. Nadie más, tampoco quien contribuye.
-- Los avisos de «Para mirar» y el correo dicen que hay algo en ese proyecto, sin título ni texto.
+- Los avisos de «Avisos» y el correo dicen que hay algo en ese proyecto, sin título ni texto.
 - No sale en la actividad, en los webhooks ni en la API de eventos.
 
 ## Reportar

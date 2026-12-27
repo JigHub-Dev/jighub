@@ -12,9 +12,11 @@ import (
 	"time"
 
 	"jighub/internal/authz"
+	"jighub/internal/idioma"
 	"jighub/internal/jigd"
 	"jighub/internal/rls"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // globalNamed es cuántos archivos se dan por proyecto; con proyecto: salen hasta MaxNamed.
@@ -41,7 +43,7 @@ type FilesAcross struct {
 // proyecto:. Quien llama ya entró con Enter y apartó la memoria de una búsqueda.
 func FilesEverywhere(ctx context.Context, az *authz.Authorizer, q store.Querier, jd TreeReader, actor authz.Actor, raw, after string) (FilesAcross, error) {
 	if len(raw) > 2*MaxPattern {
-		return FilesAcross{}, &QueryError{Reason: "La consulta es demasiado larga."}
+		return FilesAcross{}, NuevoQueryError(textos.CodigoBuscaQueryLong.T, idioma.Texto{})
 	}
 	rest, rng := SplitRange(strings.TrimSpace(raw))
 	if len(after) <= maxAfter {
@@ -86,14 +88,14 @@ func FilesEverywhere(ctx context.Context, az *authz.Authorizer, q store.Querier,
 				res.Stopped, res.Next = StopTime, last
 				return res, nil
 			}
-			why = "tardaba demasiado: búscalo en su propia página"
+			why = textos.CodigoBuscaSlowOwnPage
 		case err != nil:
 			slog.Warn("búsqueda de archivos entre proyectos: no se pudo leer", "proyecto", t.Name(), "error", err)
-			why = "no se pudo leer"
+			why = textos.CodigoBuscaUnreadable
 		}
 		last = t.Name()
-		if why != "" {
-			res.Unsearched = append(res.Unsearched, Unsearched{Target: t, Why: why})
+		if why != (idioma.Texto{}) {
+			res.Unsearched = append(res.Unsearched, unsearched(t, why))
 			continue
 		}
 		res.Searched++
@@ -108,32 +110,32 @@ func FilesEverywhere(ctx context.Context, az *authz.Authorizer, q store.Querier,
 }
 
 // namesOne busca en un proyecto ya autorizado, en su punta. why dice por qué no se miró.
-func namesOne(ctx context.Context, jd TreeReader, t Target, nq NameQuery, limit int) (*ProjectFiles, string, error) {
+func namesOne(ctx context.Context, jd TreeReader, t Target, nq NameQuery, limit int) (*ProjectFiles, idioma.Texto, error) {
 	p := t.Project
 	if p.JigdDoubtMs != nil || p.JigdUnlinkedName != nil { // su nombre de jig puede ser hoy otro proyecto
-		return nil, "no está enlazado con jig", nil
+		return nil, textos.CodigoBuscaNotLinked, nil
 	}
 	pctx := rls.WithOrg(ctx, p.OrgID)
 	root, err := jd.Tree(pctx, p.JigdProject, 0, "")
 	if err != nil {
-		return nil, "", err
+		return nil, idioma.Texto{}, err
 	}
 	if root.Tx == 0 {
-		return &ProjectFiles{Target: t}, "", nil
+		return &ProjectFiles{Target: t}, idioma.Texto{}, nil
 	}
 	snap, release, err := Read(pctx, jd, p.ID, jigd.ProjectKey(p.ID, p.JigdProject, p.JigdCreatedMs), p.JigdProject, root.Tx)
 	switch {
 	case errors.Is(err, ErrListTooBig):
-		return nil, "su lista de archivos no cabe en la memoria de este servidor", nil
+		return nil, textos.CodigoBuscaListNoFit, nil
 	case errors.Is(err, ErrListBusy):
-		return nil, "el servidor está ocupado con otra lista de archivos grande", nil
+		return nil, textos.CodigoBuscaServerBusy, nil
 	case err != nil:
-		return nil, "", err
+		return nil, idioma.Texto{}, err
 	}
 	defer release()
 	hits, total, err := Named(pctx, snap.Files, nq, limit)
 	if err != nil {
-		return nil, "", err
+		return nil, idioma.Texto{}, err
 	}
-	return &ProjectFiles{Target: t, Tx: snap.Tx, Files: hits, Total: total}, "", nil
+	return &ProjectFiles{Target: t, Tx: snap.Tx, Files: hits, Total: total}, idioma.Texto{}, nil
 }

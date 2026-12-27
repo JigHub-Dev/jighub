@@ -8,11 +8,12 @@ import (
 	_ "image/jpeg" // para medir las imágenes de las salidas
 	_ "image/png"
 	"slices"
-	"strconv"
 	"strings"
 
+	"jighub/internal/idioma"
 	"jighub/internal/imaging"
 	"jighub/internal/notebook"
+	"jighub/internal/textos"
 )
 
 // Topes de la comparación de cuadernos. Los de lectura (celdas, salidas, texto, imágenes) son los de internal/notebook.
@@ -83,29 +84,45 @@ type nbBudget struct {
 	long                         bool // alguna celda se comparó o se mandó solo en parte
 }
 
+type porWeb struct{}
+
+var es = idioma.Con(context.Background(), "es")
+
+// ForWeb marca que la comparación es para la web: sus avisos salen en el idioma de ctx. Sin la marca salen en español, que es
+// lo que leen la API, MCP y jh.
+func ForWeb(ctx context.Context) context.Context { return context.WithValue(ctx, porWeb{}, true) }
+
+// say es el contexto con el que se escriben los avisos.
+func say(ctx context.Context) context.Context {
+	if ctx.Value(porWeb{}) != nil {
+		return ctx
+	}
+	return es
+}
+
 // Notebooks compara dos .ipynb. nil es «no existe».
 func Notebooks(ctx context.Context, before, after []byte) Result {
 	res := Result{Kind: "cuaderno"}
-	read := func(data []byte, side string) (*notebook.Notebook, bool) {
+	read := func(data []byte, unread idioma.Con1[string], tooBig idioma.Con1[int]) (*notebook.Notebook, bool) {
 		if data == nil {
 			return &notebook.Notebook{}, true
 		}
 		nb, err := notebook.Parse(data)
 		if err != nil {
-			res.Why = "La versión " + side + " no se puede leer como cuaderno: " + err.Error() + "."
+			res.Why = unread.T(say(ctx), notebook.Message(say(ctx), err))
 			return nil, false
 		}
 		if nb.Total > len(nb.Cells) {
-			res.Why = "La versión " + side + " tiene más de " + strconv.Itoa(notebook.MaxCells) + " celdas: es demasiado grande para compararla por celdas."
+			res.Why = tooBig.T(say(ctx), notebook.MaxCells)
 			return nil, false
 		}
 		return nb, true
 	}
-	old, ok := read(before, "de antes")
+	old, ok := read(before, textos.CodigoEditarAntesNoCuad, textos.CodigoEditarAntesGrande)
 	if !ok {
 		return res
 	}
-	cur, ok := read(after, "de ahora")
+	cur, ok := read(after, textos.CodigoEditarAhoraNoCuad, textos.CodigoEditarAhoraGrande)
 	if !ok {
 		return res
 	}
@@ -156,7 +173,7 @@ func compareNotebooks(ctx context.Context, res *Result, old, cur *notebook.Noteb
 		return 0
 	})
 	if err != nil {
-		res.Why = "Comparar estas celdas cuesta demasiado."
+		res.Why = textos.CodigoEditarCeldasCaras.T(say(ctx))
 		return
 	}
 	document := res.Kind == "documento"
@@ -205,10 +222,10 @@ func compareNotebooks(ctx context.Context, res *Result, old, cur *notebook.Noteb
 		}
 		flush()
 		if s.i >= 0 && x.Type == "markdown" {
-			cell.SrcBefore, cell.AttBefore = paintable(res, x)
+			cell.SrcBefore, cell.AttBefore = paintable(ctx, res, x)
 		}
 		if s.j >= 0 && y.Type == "markdown" {
-			cell.SrcAfter, cell.AttAfter = paintable(res, y)
+			cell.SrcAfter, cell.AttAfter = paintable(ctx, res, y)
 		}
 		switch {
 		case s.i < 0:
@@ -221,32 +238,32 @@ func compareNotebooks(ctx context.Context, res *Result, old, cur *notebook.Noteb
 			cell.Lines = budget.head(y.Source) // solo cambiaron las salidas: el principio dice qué celda es
 		}
 		if cell.Outputs {
-			cell.Before, cell.After = budget.outputs(x, y)
+			cell.Before, cell.After = budget.outputs(ctx, x, y)
 		}
 		out.Cells = append(out.Cells, cell)
 	}
 	if !budget.cut {
 		flush()
 	}
-	whole, part, parts := "El cuaderno", "celdas", "De las celdas muy largas"
+	tooLong, onlyStart := textos.CodigoEditarCuadernoCortado, textos.CodigoEditarCeldasLargas
 	if document {
-		whole, part, parts = "El documento", "bloques", "De los bloques muy largos"
+		tooLong, onlyStart = textos.CodigoEditarDocCortado, textos.CodigoEditarBloquesLargos
 	}
 	if budget.cut {
-		addNote(res, whole+" es demasiado grande para verlo entero: la comparación se corta antes del final. Hay "+strconv.Itoa(total)+" "+part+" con cambios; el resto está en Líneas.")
+		addNote(res, tooLong.T(say(ctx), total))
 	}
 	if budget.long {
-		addNote(res, parts+" solo se ve el principio.")
+		addNote(res, onlyStart.T(say(ctx)))
 	}
 	if hidden {
-		addNote(res, "Las salidas en HTML u otros formatos y las imágenes omitidas no se comparan.")
+		addNote(res, textos.CodigoEditarNoComparaHTML.T(say(ctx)))
 	}
 	switch {
 	case total > 0:
 	case document:
-		addNote(res, "No cambió ningún bloque: lo distinto son líneas en blanco o el formato. Míralo en Líneas.")
+		addNote(res, textos.CodigoEditarNingunBloque.T(say(ctx)))
 	default:
-		addNote(res, "No cambió el texto de ninguna celda ni ninguna salida. Lo distinto son números de ejecución, metadatos o formato: míralo en Líneas.")
+		addNote(res, textos.CodigoEditarNingunaCelda.T(say(ctx)))
 	}
 }
 
@@ -265,13 +282,13 @@ func hasHidden(nb *notebook.Notebook) bool {
 }
 
 // paintable da lo que la web necesita para pintar una celda de texto: su fuente y las imágenes pegadas que se pueden medir.
-func paintable(res *Result, c notebook.Cell) (string, map[string]string) {
+func paintable(ctx context.Context, res *Result, c notebook.Cell) (string, map[string]string) {
 	if len(c.Source) > maxMarkdownSrc {
-		note := "Las celdas de texto muy largas no se pintan: se ven sus líneas."
+		note := textos.CodigoEditarTextoSinPintar
 		if res.Kind == "documento" {
-			note = "Los bloques muy largos no se pintan: se ven sus líneas."
+			note = textos.CodigoEditarBloqSinPintar
 		}
-		addNote(res, note)
+		addNote(res, note.T(say(ctx)))
 		return "", nil
 	}
 	var att map[string]string
@@ -408,7 +425,7 @@ func (b *nbBudget) diffLines(ctx context.Context, before, after string) []Line {
 }
 
 // outputs prepara las salidas de los dos lados. Dos textos que ocupan el mismo sitio se recortan dejando a la vista dónde difieren.
-func (b *nbBudget) outputs(x, y notebook.Cell) (before, after []Out) {
+func (b *nbBudget) outputs(ctx context.Context, x, y notebook.Cell) (before, after []Out) {
 	text := func(o notebook.Output) string {
 		if o.Kind == notebook.OutError {
 			return o.Name + ": " + o.Value + "\n" + o.Text
@@ -441,23 +458,23 @@ func (b *nbBudget) outputs(x, y notebook.Cell) (before, after []Out) {
 				}
 				out = append(out, Out{Kind: kind, Text: t})
 				if cut || o.Truncated {
-					out = append(out, Out{Kind: "nota", Text: "Salida recortada."})
+					out = append(out, Out{Kind: "nota", Text: textos.CodigoEditarSalidaCortada.T(say(ctx))})
 				}
 			case notebook.OutImage:
 				switch {
 				case o.Mime == "image/svg+xml":
-					out = append(out, Out{Kind: "nota", Text: "Gráfico SVG: se ve al abrir el cuaderno."})
+					out = append(out, Out{Kind: "nota", Text: textos.CodigoEditarSVG.T(say(ctx))})
 				case !drawable(o.B64):
-					out = append(out, Out{Kind: "nota", Text: "Imagen omitida: no se pudo medir o es demasiado grande en píxeles."})
+					out = append(out, Out{Kind: "nota", Text: textos.CodigoEditarImagenSinMedir.T(say(ctx))})
 				case b.images+len(o.B64) > maxImagesSent:
 					b.cut = true
-					out = append(out, Out{Kind: "nota", Text: "Imagen omitida: la comparación ya lleva demasiadas."})
+					out = append(out, Out{Kind: "nota", Text: textos.CodigoEditarDemasiadasImg.T(say(ctx))})
 				default:
 					b.images += len(o.B64)
 					out = append(out, Out{Kind: "imagen", Src: o.DataURI()})
 				}
 			default:
-				out = append(out, Out{Kind: "nota", Text: o.Note})
+				out = append(out, Out{Kind: "nota", Text: notebook.NoteIn(say(ctx), o.Note)})
 			}
 		}
 		return out

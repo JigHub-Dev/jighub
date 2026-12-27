@@ -4,6 +4,7 @@ import (
 	"strconv"
 
 	"jighub/internal/proposals"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 )
 
@@ -16,33 +17,33 @@ func propChainHref(vm vbase.PropVM, number int) string {
 templ propChainLink(vm vbase.PropVM, l proposals.Link) {
 	<a href={ templ.SafeURL(propChainHref(vm, l.Number)) } title={ l.Title }>{ vbase.PropN(l.Number) }</a>
 	if l.State == proposals.StateMerged {
-		{ " (entró)" }
+		{ textos.RevisionPropuestasCadenaEntro.T(ctx) }
 	} else if l.State == proposals.StateClosed {
-		{ " (cerrada)" }
+		{ textos.RevisionPropuestasCadenaCerrada.T(ctx) }
 	} else if l.State == proposals.StateDraft {
-		{ " (borrador)" }
+		{ textos.RevisionPropuestasCadenaBorrador.T(ctx) }
 	}
 }
 
 templ propChain(vm vbase.PropVM) {
 	if len(vm.Cadena.Below) > 0 || len(vm.Cadena.Above) > 0 {
 		<p class="mut">
-			Cadena, de abajo arriba:
+			{ textos.RevisionPropuestasCadenaDeAbajoArriba.T(ctx) }
 			for _, l := range vm.Cadena.Below {
 				@propChainLink(vm, l)
 				{ " → " }
 			}
-			<strong>esta</strong>
+			<strong>{ textos.RevisionPropuestasEsta.T(ctx) }</strong>
 			for _, l := range vm.Cadena.Above {
 				{ " → " }
 				@propChainLink(vm, l)
 			}
 		</p>
 		if vm.Cadena.Status != "" {
-			<p class="mut" role="status">{ vm.Cadena.Status }</p>
+			<p class="mut" role="status">{ vm.Cadena.StatusIn(ctx) }</p>
 		}
 	}
 	if vm.SignedIn && vm.P.State == proposals.StateOpen && !vbase.ReceiveOnly(ctx) {
-		<p><a href={ templ.SafeURL(vm.CV.Proj.Base() + "/propuestas/nueva?sobre=" + strconv.Itoa(vm.P.Number)) }>Proponer encima de esta</a></p>
+		<p><a href={ templ.SafeURL(vm.CV.Proj.Base() + "/propuestas/nueva?sobre=" + strconv.Itoa(vm.P.Number)) }>{ textos.RevisionPropuestasProponerEncima.T(ctx) }</a></p>
 	}
 }

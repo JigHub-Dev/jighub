@@ -12,6 +12,7 @@ import (
 	"jighub/internal/auth"
 	"jighub/internal/authz"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 	"jighub/internal/web/vistas/vcuentas"
 )
@@ -40,9 +41,9 @@ func (s *Server) sessionLimitSave(w http.ResponseWriter, r *http.Request, u stor
 		}
 		hours = n
 	}
-	msg := "Ya no hay límite de duración de la sesión."
+	msg := textos.CuentasEntrarSinLimiteSesion.T(r.Context())
 	if hours > 0 {
-		msg = "Desde ahora, para abrir lo de la organización hay que haber confirmado quién eres en las últimas " + strconv.Itoa(hours) + " horas."
+		msg = textos.CuentasEntrarLimiteSesion.T(r.Context(), hours)
 	}
 	s.finish(w, r, "/orgs/"+org.Slug+"/seguridad", s.accounts.SetSessionMaxHours(r.Context(), c, org, hours), msg)
 }
@@ -53,9 +54,9 @@ func (s *Server) mailDomainSave(w http.ResponseWriter, r *http.Request, u store.
 		return
 	}
 	on := formVal(r, "exigir") == "si"
-	msg := "Los avisos ya salen a cualquier dirección."
+	msg := textos.CuentasEntrarAvisosACualquiera.T(r.Context())
 	if on {
-		msg = "Desde ahora los avisos por correo de la organización solo salen a tus dominios verificados."
+		msg = textos.CuentasEntrarAvisosSoloDominios.T(r.Context())
 	}
 	s.finish(w, r, "/orgs/"+org.Slug+"/seguridad", s.accounts.SetMailVerifiedDomainsOnly(r.Context(), c, org, on), msg)
 }
@@ -78,7 +79,7 @@ func (s *Server) sessionAgeWall(w http.ResponseWriter, r *http.Request, org stor
 	if err != nil {
 		return s.failClosed(w, r, err)
 	}
-	vm := vcuentas.SessionAgeWallVM{Page: vbase.Page{Title: "Confirma que eres tú", User: &u, Crumbs: []vbase.Crumb{{Label: org.Name}}}, Org: org,
+	vm := vcuentas.SessionAgeWallVM{Page: vbase.Page{Title: textos.CuentasEntrarConfirma.T(r.Context()), User: &u, Crumbs: []vbase.Crumb{{Label: org.Name}}}, Org: org,
 		CanTurnOff: s.authz.Can(r.Context(), actor, authz.OrgSecurity, authz.OrgRes(org.ID))}
 	if required != auth.ProofNone {
 		back := r.URL.RequestURI()
@@ -88,7 +89,7 @@ func (s *Server) sessionAgeWall(w http.ResponseWriter, r *http.Request, org stor
 		vm.Confirm = confirmURL(back)
 	}
 	noStore(w)
-	setNotice(w, r, "Esta organización pide que confirmes quién eres. Hazlo en otra pestaña y vuelve a enviar.")
+	setNotice(w, r, textos.CuentasEntrarOrgPideConfirmar.T(r.Context()))
 	s.render(w, r, http.StatusForbidden, vcuentas.SessionAgeWallPage(vm))
 	return true
 }

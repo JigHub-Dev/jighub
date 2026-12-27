@@ -1,6 +1,8 @@
 package vtrabajo
 
 import (
+	"jighub/internal/idioma"
+	"jighub/internal/textos"
 	"jighub/internal/web/ui"
 	"jighub/internal/web/vistas/vbase"
 )
@@ -10,40 +12,40 @@ templ IssueExportView(vm IssueExportVM) {
 		<div class="pagina imp-pagina">
 			<header class="pagina-cab">
 				<div>
-					<h1>Exportar issues</h1>
-					<p>Prepara un archivo con los issues de este proyecto para importarlos en otra instalación de jighub. Se conserva 24 horas y solo lo puedes descargar tú.</p>
+					<h1>{ textos.IssuesIExpTitulo.T(ctx) }</h1>
+					<p>{ textos.IssuesIExpExplica.T(ctx) }</p>
 				</div>
 			</header>
 			@ui.Form(ui.FormProps{Action: vm.Base + "/exportar"}) {
 				if vbase.IssueImagesOn(ctx) {
-					<label class="marca-fila"><input type="checkbox" name="sin_imagenes" value="1"/> <span>Sin imágenes: un archivo más pequeño, que también lee una instalación que no las conozca</span></label>
+					<label class="marca-fila"><input type="checkbox" name="sin_imagenes" value="1"/> <span>{ textos.IssuesIExpSinImagenes.T(ctx) }</span></label>
 				}
 				<div class="form-acciones">
-					@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Preparar el archivo", Type: "submit"})
-					@ui.LinkButton(ui.ButtonProps{Variant: "fantasma", Label: "Volver a los issues", Href: vm.Base})
+					@ui.Button(ui.ButtonProps{Variant: "primario", Label: textos.IssuesIExpPreparar.T(ctx), Type: "submit"})
+					@ui.LinkButton(ui.ButtonProps{Variant: "fantasma", Label: textos.IssuesIExpVolver.T(ctx), Href: vm.Base})
 				</div>
 			}
 			@IssueExportList(vm)
 			<section class="imp-nota" aria-labelledby="exp-que">
-				<h2 id="exp-que">Qué va en el archivo</h2>
+				<h2 id="exp-que">{ textos.IssuesIExpQueVa.T(ctx) }</h2>
 				<ul>
-					<li>Los issues con sus números, textos, estados, etiquetas, hitos, tipo (por nombre), asignados, relaciones, comentarios, reacciones y línea de tiempo.</li>
-					<li>De cada autor, solo el nombre. No van correos, direcciones IP ni tokens.</li>
-					<li>Lo oculto por moderación, marcado como oculto.</li>
+					<li>{ textos.IssuesIExpVaIssues.T(ctx) }</li>
+					<li>{ textos.IssuesIExpVaAutores.T(ctx) }</li>
+					<li>{ textos.IssuesIExpVaOcultos.T(ctx) }</li>
 					if vbase.IssueImagesOn(ctx) {
-						<li>Las imágenes pegadas en esos textos. La instalación de destino necesita saber leerlas: una anterior rechaza el archivo.</li>
+						<li>{ textos.IssuesIExpVaImagenes.T(ctx) }</li>
 					}
 				</ul>
-				<h2>Qué no</h2>
+				<h2>{ textos.IssuesIExpQueNo.T(ctx) }</h2>
 				<ul>
-					<li>Lo borrado, los borradores sin enviar ni las versiones anteriores de los textos.</li>
-					<li>Las propuestas, las discusiones, los tableros, los adjuntos y las suscripciones.</li>
+					<li>{ textos.IssuesIExpNoBorrado.T(ctx) }</li>
+					<li>{ textos.IssuesIExpNoOtros.T(ctx) }</li>
 					if !vbase.IssueImagesOn(ctx) {
-						<li>Las imágenes pegadas en los issues: en esta instalación están apagadas.</li>
+						<li>{ textos.IssuesIExpNoImagenes.T(ctx) }</li>
 					}
-					<li>Las referencias a proyectos que no puedes leer.</li>
+					<li>{ textos.IssuesIExpNoReferencias.T(ctx) }</li>
 				</ul>
-				<p>Si alguien borra, oculta o elimina texto de un issue, el archivo ya preparado caduca y hay que pedirlo otra vez.</p>
+				<p>{ textos.IssuesIExpCaduca.T(ctx) }</p>
 			</section>
 		</div>
 	}
@@ -51,31 +53,31 @@ templ IssueExportView(vm IssueExportVM) {
 
 // issueExportList es el bloque que htmx vuelve a pedir mientras algo se prepara.
 templ IssueExportList(vm IssueExportVM) {
-	<section id="exp-lista" class="imp" aria-live="polite" aria-label="Archivos pedidos" { exportPoll(vm)... }>
+	<section id="exp-lista" class="imp" aria-live="polite" aria-label={ textos.IssuesIExpPedidos.T(ctx) } { exportPoll(vm)... }>
 		for _, x := range vm.Runs {
 			<div class="imp-estado">
 				switch x.State {
 					case "queued":
-						@ui.PillIcon("aviso", "clock", "En cola")
+						@ui.PillIcon("aviso", "clock", textos.IssuesIExpEnCola.T(ctx))
 					case "running":
-						@ui.PillIcon("accion", "loader", "Preparando")
+						@ui.PillIcon("accion", "loader", textos.IssuesIExpPreparando.T(ctx))
 					case "ready":
-						@ui.PillIcon("ok", "circle-check", "Listo")
+						@ui.PillIcon("ok", "circle-check", textos.IssuesIExpListo.T(ctx))
 					case "failed":
-						@ui.PillIcon("peligro", "circle-x", "No se preparó")
+						@ui.PillIcon("peligro", "circle-x", textos.IssuesIExpFallo.T(ctx))
 					default:
-						@ui.PillIcon("neutro", "clock", "Caducado")
+						@ui.PillIcon("neutro", "clock", textos.IssuesIExpCaducado.T(ctx))
 				}
 				<p class="imp-cuenta">
-					{ "Pedido " }
+					{ textos.IssuesIExpPedido.T(ctx) + " " }
 					@ui.TimeEl(x.Asked)
 					if x.State == "ready" {
-						{ ". " + vbase.Plural(x.Issues, "issue", "issues") + ", " + vbase.Plural(x.Comments, "comentario", "comentarios") + ", " + vbase.HumanSize(x.Bytes) + ". Caduca: " + vbase.FechaHora(x.Expires) + "." }
+						{ ". " + textos.IssuesIExpIssues.T(ctx, x.Issues) + ", " + textos.IssuesIExpComentarios.T(ctx, x.Comments) + ", " + idioma.Tamano(ctx, x.Bytes) + ". " + textos.IssuesIExpCaducaEl.T(ctx, idioma.DiaHora(ctx, x.Expires.Local())) }
 						if x.Images > 0 {
-							{ " " + vbase.Plural(x.Images, "imagen", "imágenes") + "." }
+							{ " " + textos.IssuesIExpImagenes.T(ctx, x.Images) }
 						}
 						if x.ImagesLeft > 0 {
-							{ " " + vbase.Plural(x.ImagesLeft, "imagen o archivo queda fuera", "imágenes o archivos quedan fuera") + "." }
+							{ " " + textos.IssuesIExpFuera.T(ctx, x.ImagesLeft) }
 						}
 					}
 					if x.State == "failed" {
@@ -83,7 +85,7 @@ templ IssueExportList(vm IssueExportVM) {
 					}
 				</p>
 				if x.State == "ready" {
-					<a class="btn" href={ templ.SafeURL(vm.Base + "/exportar/run/" + x.ID) } download hx-boost="false">Descargar</a>
+					<a class="btn" href={ templ.SafeURL(vm.Base + "/exportar/run/" + x.ID) } download hx-boost="false">{ textos.ComunDescargar.T(ctx) }</a>
 				}
 			</div>
 		}

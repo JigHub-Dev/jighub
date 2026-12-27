@@ -16,6 +16,7 @@ import (
 	"jighub/internal/deps/lockfile"
 	"jighub/internal/proposals"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 	"jighub/internal/web/vistas/vcodigo"
 )
@@ -45,7 +46,7 @@ func (s *Server) depsReviewPage(w http.ResponseWriter, r *http.Request, ref vbas
 			s.notFound(w, r)
 			return
 		}
-		vm.What, vm.BackHref = "la propuesta #"+strconv.FormatUint(n, 10), ref.Base()+"/propuestas/"+strconv.FormatUint(n, 10)
+		vm.What, vm.BackHref = textos.RevisionCompararDepsLaPropuesta.T(ctx, strconv.FormatUint(n, 10)), ref.Base()+"/propuestas/"+strconv.FormatUint(n, 10)
 		vm.URL = vcodigo.DepsReviewURL(ref.Base(), "propuesta", n)
 		pr, err := s.props.Get(ctx, ref.Project, int(n))
 		if errors.Is(err, proposals.ErrNotFound) {
@@ -74,7 +75,7 @@ func (s *Server) depsReviewPage(w http.ResponseWriter, r *http.Request, ref vbas
 				s.notFound(w, r)
 				return
 			}
-			vm.What = "el tramo " + vbase.Txs(since) + ".." + vbase.Txs(n)
+			vm.What = textos.RevisionCompararDepsTramo.T(ctx, vbase.Txs(since), vbase.Txs(n))
 			vm.URL += "&desde=" + strconv.FormatUint(since, 10)
 		}
 		if s.jd == nil {
@@ -83,7 +84,7 @@ func (s *Server) depsReviewPage(w http.ResponseWriter, r *http.Request, ref vbas
 		}
 		sides, omitted, err = s.deps.ChangeSides(ctx, s.jd, ref.Project, since, n)
 		if errors.Is(err, deps.ErrNoChange) {
-			vm.Err = "Ese @N no está en el índice del proyecto."
+			vm.Err = textos.RevisionCompararDepsNoEnIndice.T(ctx)
 		} else if err != nil {
 			s.jigdFail(w, r, err)
 			return
@@ -91,7 +92,7 @@ func (s *Server) depsReviewPage(w http.ResponseWriter, r *http.Request, ref vbas
 	}
 	if vm.Review, err = s.deps.Review(ctx, sides, vm.Faults); err != nil {
 		slog.ErrorContext(ctx, "revisión de dependencias", "proyecto", ref.Project.Slug, "error", err)
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos comparar las dependencias", "Vuelve a intentarlo en un momento.")
+		s.fail(w, r, http.StatusInternalServerError, textos.RevisionCompararDepsNoComparar.T(ctx), textos.RevisionCompararDepsReintenta.T(ctx))
 		return
 	}
 	vm.Review.Omitted += omitted
@@ -100,7 +101,7 @@ func (s *Server) depsReviewPage(w http.ResponseWriter, r *http.Request, ref vbas
 		s.render(w, r, http.StatusOK, vcodigo.DepsReviewBody(vm))
 		return
 	}
-	pg, err := s.dbPage(ctx, ref, u, "dependencias", "Dependencias de "+vm.What, vbase.Crumb{Label: "Dependencias", Href: ref.Base() + "/dependencias"}, vbase.Crumb{Label: vm.What, Href: vm.BackHref})
+	pg, err := s.dbPage(ctx, ref, u, "dependencias", textos.RevisionCompararDepsDe.T(ctx, vm.What), vbase.Crumb{Label: textos.RevisionCompararDepsDependencias.T(ctx), Href: ref.Base() + "/dependencias"}, vbase.Crumb{Label: vm.What, Href: vm.BackHref})
 	if err != nil {
 		s.jigdFail(w, r, err)
 		return

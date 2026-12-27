@@ -60,7 +60,8 @@ SELECT n.id, n.user_id, n.project_id, n.event_id, n.kind, n.urgency, n.group_key
        n.href, n.tx, n.count, n.detail, n.state, n.created_at, n.updated_at, n.seen_at, n.done_at, n.emailed_at, n.snoozed_until, n.saved_at, p.slug AS project_slug, p.name AS project_name, o.slug AS org_slug FROM notifications n
 LEFT JOIN projects p ON p.id = n.project_id
 LEFT JOIN organizations o ON o.id = p.org_id
-WHERE n.user_id = $1 AND n.saved_at IS NOT NULL AND jighub_enlace_abierto(n.project_id, n.href);
+WHERE n.user_id = $1 AND n.saved_at IS NOT NULL AND NOT COALESCE((p.issues_off AND n.href ~ '^/[^/]+/[^/]+/(issues|hitos|preguntas|filtros)([/?#]|$)')
+       OR (p.wiki_off AND n.href ~ '^/[^/]+/[^/]+/wiki([/?#]|$)') OR (NOT p.discussions_on AND n.href ~ '^/[^/]+/[^/]+/discusiones([/?#]|$)'), false);
 
 -- name: ListSavedNotices :many
 SELECT n.id, n.recipient_user_id, n.recipient_agent, n.project_id, n.kind, n.subject_kind, n.subject_key, n.comment_id, n.from_name,
@@ -71,7 +72,7 @@ SELECT n.id, n.recipient_user_id, n.recipient_agent, n.project_id, n.kind, n.sub
        n.created_at, n.read_at, n.snoozed_until, n.saved_at, n.request_id, n.mail_pending,
        p.slug AS project_slug, p.name AS project_name, o.slug AS org_slug
 FROM conv_notices n JOIN projects p ON p.id = n.project_id JOIN organizations o ON o.id = p.org_id
-WHERE n.recipient_user_id = $1 AND n.saved_at IS NOT NULL AND jighub_asunto_abierto(n.project_id, n.subject_kind);
+WHERE n.recipient_user_id = $1 AND n.saved_at IS NOT NULL AND NOT ((p.issues_off AND n.subject_kind = 'issue') OR (p.wiki_off AND n.subject_kind = 'wiki') OR (NOT p.discussions_on AND n.subject_kind = 'discussion'));
 
 -- name: HeldRevertNoticeExists :one
 -- ¿Ya se le avisó de esta reversión retenida? Cuenta también lo que dio por hecho.
@@ -82,3 +83,12 @@ SELECT EXISTS (SELECT 1 FROM notifications WHERE user_id = $1 AND project_id = $
 UPDATE notifications SET state = 'hecha', done_at = now()
 WHERE project_id = sqlc.arg(project_id) AND kind = sqlc.arg(kind) AND state <> 'hecha' AND starts_with(subject, 'retenida ')
   AND NOT (subject = ANY(sqlc.arg(subjects)::text[]));
+
+-- name: DiscussionTitles :many
+-- Los títulos que se pueden pintar de las discusiones que nombran unos avisos, pedidas por pares proyecto y número.
+SELECT d.project_id, d.number, d.title
+FROM discussions d
+JOIN (SELECT unnest(sqlc.arg(projects)::uuid[]) AS project_id, unnest(sqlc.arg(numbers)::int[]) AS number) asked
+    ON asked.project_id = d.project_id AND asked.number = d.number
+WHERE NOT d.hidden
+GROUP BY d.project_id, d.number, d.title;

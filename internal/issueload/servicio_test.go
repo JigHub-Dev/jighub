@@ -199,18 +199,24 @@ func TestLoImportadoNoEsDeNadieDeAqui(t *testing.T) {
 		t.Fatalf("la fila: %+v", row)
 	}
 	for sql, want := range map[string]int{
-		"SELECT count(*) FROM issues WHERE number IN (3, 5)":                                                                              2,
+		"SELECT count(*) FROM issues WHERE number IN (3, 5)": 2,
+		// Lo que entró por archivo se puede buscar: una fila por título y otra por comentario a la vista.
+		"SELECT count(*) FROM issue_search WHERE comment_id IS NULL":               2,
+		"SELECT LEAST(count(*), 1) FROM issue_search WHERE comment_id IS NOT NULL": 1,
+		`SELECT (SELECT count(*) FROM conv_comments c WHERE c.subject_kind = 'issue' AND c.deleted_at IS NULL AND c.pending_by IS NULL AND c.body <> ''
+			AND NOT EXISTS (SELECT 1 FROM conv_moderation h WHERE h.comment_id = c.id AND h.kind = 'hidden'))
+			- (SELECT count(*) FROM issue_search WHERE comment_id IS NOT NULL)`: 0,
 		"SELECT count(*) FROM issues WHERE author_id IS NOT NULL OR author_kind <> 'system' OR author_name NOT LIKE 'importado:%'":        0,
 		"SELECT count(*) FROM conv_comments WHERE author_id IS NOT NULL OR author_kind <> 'system' OR author_name NOT LIKE 'importado:%'": 0,
 		"SELECT count(*) FROM issues WHERE closed_by NOT LIKE 'importado:%'":                                                              0,
 		"SELECT count(*) FROM conv_events WHERE actor_name NOT LIKE 'importado:%' OR data ->> 'who' NOT LIKE 'importado:%'":               0,
 		"SELECT count(*) FROM conv_events WHERE data ? 'user_id'":                                                                         0,
-		"SELECT count(*) FROM issue_assignees":                                                                                            0,
-		"SELECT count(*) FROM conv_subscriptions":                                                                                         0,
-		"SELECT count(*) FROM conv_notices":                                                                                               0,
-		"SELECT count(*) FROM notifications":                                                                                              0,
-		"SELECT count(*) FROM webhook_deliveries":                                                                                         0,
-		"SELECT count(*) FROM issue_land_links":                                                                                           0,
+		"SELECT count(*) FROM issue_assignees":    0,
+		"SELECT count(*) FROM conv_subscriptions": 0,
+		"SELECT count(*) FROM conv_notices":       0,
+		"SELECT count(*) FROM notifications":      0,
+		"SELECT count(*) FROM webhook_deliveries": 0,
+		"SELECT count(*) FROM issue_land_links":   0,
 		// Lo que apuntaba a gente o a cosas que aquí no son lo mismo queda escapado; lo que sí, se queda.
 		`SELECT count(*) FROM conv_comments WHERE body LIKE '%\\@leo%' AND body LIKE '%ver #5%' AND body LIKE '%\\#99%' AND body LIKE '%otro\\#1%'`: 1,
 		"SELECT count(*) FROM project_numbers WHERE last_number = 8":                                                                                1,

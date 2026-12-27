@@ -1,0 +1,28 @@
+/* Ajustes: buscador, secciones y las páginas de la sección actual. Mismas pestañas, en dos niveles. */
+.aj-nav { display: grid; gap: var(--e3); margin-bottom: var(--e6) }
+.aj-nav + .seccion { margin-top: 0 }
+.aj-buscar { display: flex; gap: var(--e2); max-width: 28rem }
+.aj-buscar .entrada { flex: 1; min-width: 0 }
+.aj-nav .tabs { flex-wrap: wrap; overflow: visible }
+.aj-nav .tab[aria-current='true'] { color: var(--texto) }
+.aj-nav .tab[aria-current='true']::after { opacity: 1 }
+.aj-paginas { margin-top: calc(-1 * var(--e2)); border-bottom: 0; padding: 0 var(--e3) }
+.aj-mas { display: flex; flex-wrap: wrap; align-items: center }
+.aj-mas > summary { cursor: pointer; list-style: none }
+.aj-mas > summary::-webkit-details-marker { display: none }
+.aj-mas > summary::after { content: '▾'; margin-left: var(--e1); color: var(--texto-3); position: static; opacity: 1; background: none; height: auto }
+.aj-mas[open] > summary::after { content: '▴' }
+.aj-mas > div { display: flex; flex-wrap: wrap }
+.aj-mas[open] { flex-basis: 100% }
+.aj-nav .aj-peligro { margin-left: auto; color: var(--peligro-texto) }
+@media (max-width: 40rem) {
+  .aj-nav .tabs { padding: 0 }
+  .aj-nav .tab { height: 44px; padding: 0 var(--e2) }
+  .aj-nav .aj-peligro { margin-left: 0 }
+}
+.aj-nav ~ [id]:target, .aj-nav ~ * [id]:target { scroll-margin-top: var(--e8); outline: 2px solid var(--foco); outline-offset: 4px }
+.aj-nota { margin-top: var(--e4) }
+.aj-resultados { list-style: none; border-top: 1px solid var(--borde) }
+.aj-resultados a { display: flex; flex-wrap: wrap; justify-content: space-between; gap: var(--e1) var(--e4); padding: var(--e3); border-bottom: 1px solid var(--borde); color: var(--texto); text-decoration: none }
+.aj-resultados a:hover { background: var(--sup-hover) }
+.aj-resultados small { color: var(--texto-3) }

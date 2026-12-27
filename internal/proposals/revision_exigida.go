@@ -3,6 +3,7 @@ package proposals
 import (
 	"context"
 	"errors"
+	"slices"
 
 	"github.com/google/uuid"
 
@@ -11,16 +12,17 @@ import (
 	"jighub/internal/jigd"
 	"jighub/internal/rls"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // Revisión exigida (reglas de organización, docs/diseno/reglas-de-organizacion.md): la propuesta la une una persona que no puso
 // nada en ella. Lo demás que entraría a principal lo corta internal/jigd (revision.go).
 
 // ReviewOwn es la negativa a quien intenta unir lo suyo en un proyecto que exige revisión.
-const ReviewOwn = "Este proyecto exige revisión: una propuesta la une una persona que no puso nada en ella (no la escribió ni editó, ni lo hizo un agente suyo). No se unió: pídeselo a otra persona con permiso de escritura."
+const ReviewOwn = "Este proyecto exige revisión: una propuesta la une una persona que no puso nada en ella (no la escribió ni editó, ni lo hizo un agente suyo). No se unió: pídeselo a otra persona con permiso de escritura." // idioma: no (se dice con RevisionExigidaPropia)
 
 func (s *Service) reviewRequired(ctx context.Context, p store.Project) (bool, error) {
-	held, err := s.q.ListJigProjectsRequiringReview(rls.Maintenance(ctx, "revisión exigida: alguna fila de ese proyecto de jig la pide"), []string{p.JigdProject})
+	held, err := s.q.ListJigProjectsRequiringReview(rls.Maintenance(ctx, "revisión exigida: alguna fila de ese proyecto de jig la pide"), []string{p.JigdProject}) // idioma: no (motivo de mantenimiento, para el registro)
 	return len(held) > 0, err
 }
 
@@ -42,17 +44,22 @@ const maxReviewScan = 500
 func (s *Service) vetoedToReview(ctx context.Context, projects []uuid.UUID, me uuid.UUID) ([]uuid.UUID, error) {
 	held := map[uuid.UUID]store.Project{}
 	var ids []uuid.UUID
-	for _, id := range projects {
-		p, err := s.q.GetProjectByID(ctx, id)
-		if err != nil {
-			return nil, err
-		}
-		need, err := s.reviewRequired(ctx, p)
-		if err != nil {
-			return nil, err
-		}
-		if need {
-			held[id], ids = p, append(ids, id)
+	all, err := s.q.ListProjectsByID(ctx, projects)
+	if err != nil {
+		return nil, err
+	}
+	names := make([]string, len(all))
+	for i, p := range all {
+		names[i] = p.JigdProject
+	}
+	// Una sola consulta para todos: la misma que reviewRequired hace para uno.
+	required, err := s.q.ListJigProjectsRequiringReview(rls.Maintenance(ctx, "revisión exigida: alguna fila de ese proyecto de jig la pide"), names)
+	if err != nil {
+		return nil, err
+	}
+	for _, p := range all {
+		if slices.Contains(required, p.JigdProject) {
+			held[p.ID], ids = p, append(ids, p.ID)
 		}
 	}
 	out := []uuid.UUID{} // nunca nil: la consulta compara contra la lista
@@ -87,7 +94,7 @@ func (s *Service) underReview(ctx context.Context, p store.Project, merger store
 		return ctx, err
 	}
 	if merger.Kind == "agent" {
-		return ctx, fail("Este proyecto exige revisión: la propuesta la une una persona, no un agente. No se unió.")
+		return ctx, diTexto(textos.RevisionTroncoRevisionExigidaAgente)
 	}
 	own, err := approvals.ActsForAuthor(ctx, s.q, merger.ID, pr.Author.ID)
 	if err == nil && !own {
@@ -97,7 +104,7 @@ func (s *Service) underReview(ctx context.Context, p store.Project, merger store
 		return ctx, err // ante la duda, no se une
 	}
 	if own {
-		return ctx, fail(ReviewOwn)
+		return ctx, diTexto(textos.RevisionTroncoRevisionExigidaPropia)
 	}
 	return jigd.Reviewed(ctx), nil
 }

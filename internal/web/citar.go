@@ -6,7 +6,9 @@ import (
 	"net/http"
 
 	"jighub/internal/community"
+	"jighub/internal/idioma"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 )
 
@@ -14,7 +16,7 @@ func (s *Server) citePage(w http.ResponseWriter, r *http.Request, ref vbase.Proj
 	ctx := r.Context()
 	root, err := s.com.RootFiles(ctx, ref.Project.ID)
 	if err != nil {
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer los archivos del proyecto", err.Error())
+		s.fail(w, r, http.StatusInternalServerError, textos.RevisionAgentesCitarNoLeimos.T(ctx), err.Error())
 		return
 	}
 	file, found := root[community.CitationFile]
@@ -22,7 +24,7 @@ func (s *Server) citePage(w http.ResponseWriter, r *http.Request, ref vbase.Proj
 		s.notFound(w, r)
 		return
 	}
-	pg, err := s.projectPage(ctx, ref, u, "comunidad", "Cómo citar", vbase.Crumb{Label: "Cómo citar"})
+	pg, err := s.projectPage(ctx, ref, u, "comunidad", textos.RevisionAgentesCitarTitulo.T(ctx), vbase.Crumb{Label: textos.RevisionAgentesCitarTitulo.T(ctx)})
 	if err != nil {
 		s.jigdFail(w, r, err)
 		return
@@ -34,7 +36,7 @@ func (s *Server) citePage(w http.ResponseWriter, r *http.Request, ref vbase.Proj
 	}
 	vm := vbase.CitationVM{Page: pg, Ref: ref, Path: file}
 	if c, err := community.ParseCitation(data); err != nil {
-		vm.Error = err.Error()
+		vm.Error = idioma.Mensaje(ctx, err)
 	} else {
 		vm.Text, vm.BibTeX = c.Text(), c.BibTeX()
 	}

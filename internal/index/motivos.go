@@ -43,7 +43,7 @@ func CleanMotive(ctx context.Context, q store.Querier, project uuid.UUID, motive
 	from, to := start+m[4], start+m[5]
 	title := motive[from:to]
 	switch title {
-	case "Unir", "Copia de prueba", purgados.TitlePlaceholder: // los de ahora no llevan título
+	case "Unir", "Copia de prueba", purgados.TitlePlaceholder: // los de ahora no llevan título; idioma: no: dato que se compara
 		return motive, nil
 	}
 	n := motive[start+m[8] : start+m[9]]

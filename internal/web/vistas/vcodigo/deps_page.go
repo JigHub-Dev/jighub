@@ -1,12 +1,16 @@
 package vcodigo
 
 import (
-	"jighub/internal/deps"
-	"jighub/internal/web/vistas/vbase"
+	"context"
 	"net/url"
 	"strconv"
 	"strings"
 	"time"
+
+	"jighub/internal/deps"
+	"jighub/internal/idioma"
+	"jighub/internal/textos"
+	"jighub/internal/web/vistas/vbase"
 )
 
 const (
@@ -90,7 +94,7 @@ func (vm DepsVM) BaseDate() time.Time {
 	return out
 }
 
-func depsSeverity(s string) (kind, label string) {
+func depsSeverity(s string) (kind string, label idioma.Texto) {
 	label = deps.SeverityName(s)
 	switch s {
 	case "critical", "high":
@@ -111,37 +115,51 @@ func depsTx(tx uint64) string { return strconv.FormatUint(tx, 10) }
 func depsHead[T any](list []T, n int) []T { return list[:min(n, len(list))] }
 
 // depsTags dice solo lo que el formato aclara: nada de «indirecta» ni «de producción» por omisión.
-func depsTags(direct, dev *bool) string {
+func depsTags(ctx context.Context, direct, dev *bool) string {
 	var tags []string
 	switch {
 	case deps.Yes(direct):
-		tags = append(tags, "directa")
+		tags = append(tags, textos.CodigoAnalisisDirecta.T(ctx))
 	case deps.No(direct):
-		tags = append(tags, "indirecta")
+		tags = append(tags, textos.CodigoAnalisisIndirecta.T(ctx))
 	}
 	if deps.Yes(dev) {
-		tags = append(tags, "desarrollo")
+		tags = append(tags, textos.CodigoAnalisisDesarrollo.T(ctx))
 	}
 	return strings.Join(tags, ", ")
 }
 
+// depsFileError es el porqué guardado de un archivo, en el idioma de ctx: se guarda en español (internal/deps). El detalle
+// que da el analizador queda como está.
+func depsFileError(ctx context.Context, stored string) string {
+	for _, t := range []idioma.Texto{textos.CodigoAnalisisArchivoGrande, textos.CodigoAnalisisArchivoEnlace} {
+		if stored == t.En(idioma.ES) {
+			return t.T(ctx)
+		}
+	}
+	if rest, ok := strings.CutPrefix(stored, textos.CodigoAnalisisNoSeLeyo.En(idioma.ES)); ok {
+		return textos.CodigoAnalisisNoSeLeyo.T(ctx) + rest
+	}
+	return stored
+}
+
 // depsNote es lo que hay que saber de un archivo: por qué no se leyó o qué no dice.
-func depsNote(f deps.LockFile) string {
+func depsNote(ctx context.Context, f deps.LockFile) string {
 	if f.Error != "" {
 		if f.Packages > 0 {
-			return f.Error + " Se muestra la última lectura buena."
+			return depsFileError(ctx, f.Error) + " " + textos.CodigoAnalisisUltimaBuena.T(ctx)
 		}
-		return f.Error
+		return depsFileError(ctx, f.Error)
 	}
 	var notes []string
 	if f.Truncated {
-		notes = append(notes, "Recortado por los topes: faltan paquetes o relaciones.")
+		notes = append(notes, textos.CodigoAnalisisRecortado.T(ctx))
 	}
 	if !f.KnowsDirect {
-		notes = append(notes, "No dice cuáles son directas.")
+		notes = append(notes, textos.CodigoAnalisisNoDiceDirectas.T(ctx))
 	}
 	if !f.KnowsDev {
-		notes = append(notes, "No marca las de desarrollo.")
+		notes = append(notes, textos.CodigoAnalisisNoMarcaDev.T(ctx))
 	}
 	return strings.Join(notes, " ")
 }

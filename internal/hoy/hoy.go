@@ -31,7 +31,7 @@ const (
 type Access struct {
 	Projects []store.Project                            // los visibles ahora
 	Member   func(store.Project) bool                   // las preguntas son de los miembros
-	Shows    func(kind string, project *uuid.UUID) bool // los avisos de «Para mirar»
+	Shows    func(kind string, project *uuid.UUID) bool // los avisos de «Avisos»
 	Window   time.Duration                              // cuánto hacia atrás; cero: Window (24 horas)
 	// Queue es la cola de «Me toca revisar» de la persona (internal/porrevisar); nil: no se cuenta.
 	Queue func(context.Context) (porrevisar.Queue, error)
@@ -216,7 +216,7 @@ func (l *loader) work(ctx context.Context, user uuid.UUID, ids []uuid.UUID, out 
 	}
 	changes, err := l.q.TodayChanges(ctx, store.TodayChangesParams{UserID: user, Projects: ids, Since: since, Tope: TopeCambios})
 	if err != nil {
-		return fmt.Errorf("resumen del día: cambios: %w", err)
+		return fmt.Errorf("resumen del día: cambios: %w", err) // idioma: no (va al registro)
 	}
 	for _, c := range changes {
 		if !c.Mine {
@@ -229,7 +229,7 @@ func (l *loader) work(ctx context.Context, user uuid.UUID, ids []uuid.UUID, out 
 	}
 	reverts, err := l.q.TodayReverts(ctx, store.TodayRevertsParams{UserID: user, Projects: ids, Since: since, Tope: TopeReverts})
 	if err != nil {
-		return fmt.Errorf("resumen del día: reversiones: %w", err)
+		return fmt.Errorf("resumen del día: reversiones: %w", err) // idioma: no (va al registro)
 	}
 	for _, r := range reverts {
 		if project := l.name(ctx, r.ProjectID); project != "" {
@@ -250,7 +250,7 @@ func (l *loader) work(ctx context.Context, user uuid.UUID, ids []uuid.UUID, out 
 func (l *loader) waiting(ctx context.Context, user uuid.UUID, ids []uuid.UUID, a Access, out *Summary) error {
 	questions, err := l.q.TodayQuestions(ctx, store.TodayQuestionsParams{UserID: user, Projects: ids, Now: pgtype.Timestamptz{Time: out.Until, Valid: true}, MaxRows: ListMax + 1})
 	if err != nil {
-		return fmt.Errorf("resumen del día: preguntas: %w", err)
+		return fmt.Errorf("resumen del día: preguntas: %w", err) // idioma: no (va al registro)
 	}
 	out.MoreQuestions = len(questions) > ListMax
 	member := map[uuid.UUID]bool{}
@@ -270,7 +270,7 @@ func (l *loader) waiting(ctx context.Context, user uuid.UUID, ids []uuid.UUID, a
 	}
 	proposals, err := l.q.TodayProposals(ctx, store.TodayProposalsParams{UserID: user, Projects: ids, MaxRows: ListMax + 1})
 	if err != nil {
-		return fmt.Errorf("resumen del día: propuestas: %w", err)
+		return fmt.Errorf("resumen del día: propuestas: %w", err) // idioma: no (va al registro)
 	}
 	out.MoreProposals = len(proposals) > ListMax
 	for _, x := range proposals[:min(len(proposals), ListMax)] {
@@ -287,7 +287,7 @@ func (l *loader) proceeded(ctx context.Context, user uuid.UUID, ids []uuid.UUID,
 	since := pgtype.Timestamptz{Time: out.Until.Add(-issues.ProceededShown), Valid: true}
 	busy, err := l.q.QuestionProjectsProceeded(ctx, store.QuestionProjectsProceededParams{Projects: ids, Since: since})
 	if err != nil {
-		return fmt.Errorf("resumen del día: sin respuesta: %w", err)
+		return fmt.Errorf("resumen del día: sin respuesta: %w", err) // idioma: no (va al registro)
 	}
 	var member []uuid.UUID
 	for _, id := range busy {
@@ -298,11 +298,11 @@ func (l *loader) proceeded(ctx context.Context, user uuid.UUID, ids []uuid.UUID,
 	if len(member) == 0 {
 		return nil
 	}
-	// Sin «manages»: las de otros en proyectos donde gestionas issues están en «Para mirar», no en tu resumen.
+	// Sin «manages»: las de otros en proyectos donde gestionas issues están en «Avisos», no en tu resumen.
 	rows, err := l.q.QuestionsProceededAcross(ctx, store.QuestionsProceededAcrossParams{UserID: user, Projects: member,
 		Manages: []uuid.UUID{}, Since: since, MaxRows: ListMax + 1})
 	if err != nil {
-		return fmt.Errorf("resumen del día: sin respuesta: %w", err)
+		return fmt.Errorf("resumen del día: sin respuesta: %w", err) // idioma: no (va al registro)
 	}
 	out.MoreProceeded = len(rows) > ListMax
 	for _, x := range rows[:min(len(rows), ListMax)] {
@@ -321,7 +321,7 @@ func (l *loader) review(ctx context.Context, a Access, out *Summary) error {
 	}
 	q, err := a.Queue(ctx)
 	if err != nil {
-		return fmt.Errorf("resumen del día: cola de revisión: %w", err)
+		return fmt.Errorf("resumen del día: cola de revisión: %w", err) // idioma: no (va al registro)
 	}
 	for _, it := range q.Items {
 		if it.Kind == porrevisar.KindFree {
@@ -339,11 +339,11 @@ func (l *loader) review(ctx context.Context, a Access, out *Summary) error {
 	return nil
 }
 
-// pending cuenta lo que «Para mirar» tiene sin ver, por tipo. Las preguntas ya salen aparte.
+// pending cuenta lo que «Avisos» tiene sin ver, por tipo. Las preguntas ya salen aparte.
 func (l *loader) pending(ctx context.Context, user uuid.UUID, a Access, out *Summary) error {
 	rows, err := l.q.PendingForBadge(ctx, store.PendingForBadgeParams{UserID: user, Tope: pendingSample})
 	if err != nil {
-		return fmt.Errorf("resumen del día: avisos: %w", err)
+		return fmt.Errorf("resumen del día: avisos: %w", err) // idioma: no (va al registro)
 	}
 	byKind := map[string]int{}
 	for _, r := range rows {

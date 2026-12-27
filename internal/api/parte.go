@@ -5,6 +5,7 @@ package api
 // `jh enjambre parte` leen de aquí.
 
 import (
+	"context"
 	"log/slog"
 	"mime"
 	"net/http"
@@ -16,6 +17,7 @@ import (
 	"github.com/google/uuid"
 
 	"jighub/internal/authz"
+	"jighub/internal/idioma"
 	"jighub/internal/parte"
 	"jighub/internal/prevision"
 )
@@ -120,7 +122,7 @@ func reportDeploys(project string, items []parte.Deploy) []reportDeployJSON {
 	for _, d := range items {
 		out = append(out, reportDeployJSON{ID: d.ID.String(), Environment: d.Environment, Change: d.Tx, State: d.State, Rollback: d.Rollback,
 			RequestedBy: d.By, DecidedBy: d.DecidedBy, At: d.At.UTC(), FinishedAt: optionalTime(d.Finished),
-			URL: project + "/entornos/" + url.PathEscape(d.Environment), Summary: d.Sentence()})
+			URL: project + "/entornos/" + url.PathEscape(d.Environment), Summary: d.Sentence(idioma.Con(context.Background(), "es"))})
 	}
 	return out
 }
@@ -244,7 +246,7 @@ func (a *API) allReport(w http.ResponseWriter, r *http.Request, c caller) (parte
 	if !good {
 		return parte.Report{}, false
 	}
-	rep, err := a.reportSources().All(r.Context(), c.actor, per)
+	rep, err := a.reportSources().All(idioma.Con(r.Context(), "es"), c.actor, per)
 	if err != nil {
 		reportFailed(w, r, err)
 		return rep, false
@@ -263,7 +265,7 @@ func (a *API) projectReport(w http.ResponseWriter, r *http.Request, c caller) (p
 	if !good {
 		return parte.Report{}, false
 	}
-	rep, member, err := a.reportSources().One(r.Context(), c.actor, p, per)
+	rep, member, err := a.reportSources().One(idioma.Con(r.Context(), "es"), c.actor, p, per)
 	if err != nil {
 		reportFailed(w, r, err)
 		return rep, false
@@ -290,14 +292,14 @@ func (a *API) swarmReport(w http.ResponseWriter, r *http.Request, c caller) {
 
 func (a *API) swarmReportAllMarkdown(w http.ResponseWriter, r *http.Request, c caller) {
 	if rep, good := a.allReport(w, r, c); good {
-		a.sendMarkdown(w, parte.FileName("todos", rep.Period), rep.Markdown("Mientras no mirabas", strings.TrimRight(a.d.BaseURL, "/"), time.Now()))
+		a.sendMarkdown(w, parte.FileName("todos", rep.Period), rep.Markdown(idioma.Con(r.Context(), "es"), "Mientras no mirabas", strings.TrimRight(a.d.BaseURL, "/"), time.Now()))
 	}
 }
 
 func (a *API) swarmReportMarkdown(w http.ResponseWriter, r *http.Request, c caller) {
 	if rep, good := a.projectReport(w, r, c); good {
 		slug := r.PathValue("project")
-		a.sendMarkdown(w, parte.FileName(slug, rep.Period), rep.Markdown("Mientras no mirabas: "+r.PathValue("org")+"/"+slug, strings.TrimRight(a.d.BaseURL, "/"), time.Now()))
+		a.sendMarkdown(w, parte.FileName(slug, rep.Period), rep.Markdown(idioma.Con(r.Context(), "es"), "Mientras no mirabas: "+r.PathValue("org")+"/"+slug, strings.TrimRight(a.d.BaseURL, "/"), time.Now()))
 	}
 }
 
@@ -354,7 +356,7 @@ func (a *API) reportItems(items []parte.Pending) []reportItemJSON {
 	base := strings.TrimRight(a.d.BaseURL, "/")
 	out := make([]reportItemJSON, 0, len(items))
 	for _, i := range items {
-		j := reportItemJSON{Project: i.Project, Kind: string(i.Kind), Label: parte.Label(i.Kind), ID: i.ID, Agent: i.Agent, Title: i.Title, Since: optionalTime(i.Since)}
+		j := reportItemJSON{Project: i.Project, Kind: string(i.Kind), Label: parte.Label(idioma.Con(context.Background(), "es"), i.Kind), ID: i.ID, Agent: i.Agent, Title: i.Title, Since: optionalTime(i.Since)}
 		if i.Path != "" {
 			j.URL = base + i.Path
 		}
@@ -373,7 +375,7 @@ func (a *API) reportJSON(rep parte.Report) swarmReportJSON {
 			Landed: []reportChangeJSON{}, Reverted: []reportRevertJSON{}, Clashes: []reportClashJSON{}, Expired: []reportQuestionJSON{},
 			QueueDone: []reportTaskJSON{}, QueueFailed: []reportAttemptJSON{}, Spend: []reportSpendJSON{},
 			Red:          reportReds(p.Red),
-			Verification: reportRuns(p.Verify, p.Verify.VerifySentence()), TasksRan: reportRuns(p.Tasks, p.Tasks.TaskSentence()),
+			Verification: reportRuns(p.Verify, p.Verify.VerifySentence(idioma.Con(context.Background(), "es"))), TasksRan: reportRuns(p.Tasks, p.Tasks.TaskSentence(idioma.Con(context.Background(), "es"))),
 			Deployments: reportDeploys(url, p.Deploys), Forecast: p.Forecast}
 		change := func(tx uint64) string { return url + "/cambio/" + strconv.FormatUint(tx, 10) }
 		issue := func(n int) string { return url + "/issues/" + strconv.Itoa(n) }

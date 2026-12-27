@@ -36,7 +36,7 @@ func TestAjustesEspacio(t *testing.T) {
 	if w.Code == http.StatusSeeOther {
 		w = e.follow(t, w, w.Header().Get("Location"))
 	}
-	if body := w.Body.String(); !strings.Contains(body, "No queda espacio") || !strings.Contains(body, "Ajustes → Espacio") {
+	if body := w.Body.String(); !strings.Contains(body, "No queda espacio") || !strings.Contains(body, "Ajustes → Tu trabajo → Espacio") {
 		t.Fatalf("el rechazo no dice dónde liberar: %d", w.Code)
 	}
 }

@@ -4,8 +4,9 @@ import (
 	"strconv"
 
 	"jighub/internal/accounts"
-	"jighub/internal/authz"
+	"jighub/internal/idioma"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/ui"
 )
 
@@ -14,40 +15,40 @@ import (
 templ OrgRulesPage(vm OrgRulesVM) {
 	@ui.Shell(ShellProps(ctx, vm.Page, "")) {
 		<div class="pagina">
-			@OrgHeader(vm.OrgVM, "Reglas", "Lo mínimo que piden todos los proyectos de la organización. Un proyecto puede pedir más, nunca menos.")
+			@OrgHeader(vm.OrgVM, textos.ProyectoAjustesRegTitulo.T(ctx), textos.ProyectoAjustesRegIntroOrg.T(ctx))
 			<section class="seccion" aria-labelledby="reglas-t">
-				<h2 id="reglas-t">Mínimos para todos los proyectos</h2>
+				<h2 id="reglas-t">{ textos.ProyectoAjustesRegMinimos.T(ctx) }</h2>
 				<form class="form form-ancho" method="post" action={ templ.SafeURL("/orgs/" + vm.Org.Slug + "/reglas") }>
 					<fieldset class="opciones">
-						<legend>Visibilidad máxima</legend>
-						@ruleRadio("public", "Sin tope", "Cada proyecto elige.", vm.Rules.MaxVisibility)
-						@ruleRadio("internal", "Interno", "Ningún proyecto puede ser público.", vm.Rules.MaxVisibility)
-						@ruleRadio("private", "Privado", "Todos los proyectos nuevos son privados y ninguno se abre.", vm.Rules.MaxVisibility)
+						<legend>{ textos.ProyectoAjustesRegVisibilidad.T(ctx) }</legend>
+						@ruleRadio("public", textos.ProyectoAjustesRegSinTope.T(ctx), textos.ProyectoAjustesRegCadaElige.T(ctx), vm.Rules.MaxVisibility)
+						@ruleRadio("internal", textos.ProyectoAjustesRegInterno.T(ctx), textos.ProyectoAjustesRegNingunoPublico.T(ctx), vm.Rules.MaxVisibility)
+						@ruleRadio("private", textos.ComunPrivado.T(ctx), textos.ProyectoAjustesRegPrivadoAyuda.T(ctx), vm.Rules.MaxVisibility)
 					</fieldset>
 					if vm.Org.Private {
-						<p class="campo-ayuda">La organización es privada: ya no admite proyectos públicos, elijas lo que elijas aquí.</p>
+						<p class="campo-ayuda">{ textos.ProyectoAjustesRegOrgPrivada.T(ctx) }</p>
 					}
 					<fieldset class="opciones">
-						<legend>Revisión</legend>
+						<legend>{ textos.ProyectoAjustesRegRevision.T(ctx) }</legend>
 						<label class="opcion">
 							<input type="checkbox" name="revision" value="si" checked?={ vm.Rules.RequireReview }/>
-							<span>Exigir que otra persona una cada cambio<small>Al tronco solo entra una propuesta que une alguien que no puso nada en ella. Se cierra la entrada directa desde la web, con jig land, desde CI y al traer del original. Revertir un cambio sigue entrando.</small></span>
+							<span>{ textos.ProyectoAjustesRegExigirOtra.T(ctx) }<small>{ textos.ProyectoAjustesRegExigirOtraAyuda.T(ctx) }</small></span>
 						</label>
 						<label class="opcion">
 							<input type="checkbox" name="caducar_org" value="si" checked?={ vm.Floor.DismissOnPush }/>
-							<span>El visto bueno cae al entrar una versión nueva<small>En todos los proyectos; un proyecto no lo apaga.</small></span>
+							<span>{ textos.ProyectoAjustesRegCae.T(ctx) }<small>{ textos.ProyectoAjustesRegCaeAyuda.T(ctx) }</small></span>
 						</label>
 						<label class="opcion">
 							<input type="checkbox" name="resueltas_org" value="si" checked?={ vm.Floor.RequireResolved }/>
-							<span>Exigir conversaciones resueltas<small>Ninguna propuesta se une con hilos del diff abiertos, en ningún proyecto.</small></span>
+							<span>{ textos.ProyectoAjustesRegResueltas.T(ctx) }<small>{ textos.ProyectoAjustesRegResueltasAyuda.T(ctx) }</small></span>
 						</label>
 					</fieldset>
-					@ui.Field(ui.FieldProps{ID: "vistos_org", Label: "Vistos buenos para unir una propuesta", Hint: "Lo mínimo en todos los proyectos; cada uno puede pedir más."}) {
+					@ui.Field(ui.FieldProps{ID: "vistos_org", Label: textos.ProyectoAjustesRegVistos.T(ctx), Hint: textos.ProyectoAjustesRegVistosAyuda.T(ctx)}) {
 						<select class="entrada entrada-corta" id="vistos_org" name="vistos_org" aria-describedby="vistos_org-ayuda">
 							for n := range accounts.MaxOrgApprovals + 1 {
 								<option value={ strconv.Itoa(n) } selected?={ n == vm.Floor.MinApprovals }>
 									if n == 0 {
-										No pedirlos
+										{ textos.ProyectoAjustesRegNoPedirlos.T(ctx) }
 									} else {
 										{ strconv.Itoa(n) }
 									}
@@ -57,38 +58,38 @@ templ OrgRulesPage(vm OrgRulesVM) {
 					}
 					if !vm.Rules.RequireReview && len(vm.Report.Stopped(false)) > 0 {
 						<div role="note">
-							<p class="campo-ayuda">Si la enciendes, se detiene esto:</p>
+							<p class="campo-ayuda">{ textos.ProyectoAjustesRegSiEnciendes.T(ctx) }</p>
 							@stoppedList(vm.Org.Slug, vm.Report.Stopped(false))
 						</div>
 					}
 					<fieldset class="opciones">
-						<legend>Código fuera de la instalación</legend>
+						<legend>{ textos.ProyectoAjustesRegFuera.T(ctx) }</legend>
 						<label class="opcion">
 							<input type="checkbox" name="sin_envio" value="si" checked?={ vm.Org.ForbidPushMirror }/>
-							<span>Prohibir el envío a repositorios externos<small>Ningún proyecto puede enviar su tronco a GitHub, GitLab u otro servidor de git. Los envíos que ya haya se paran.</small></span>
+							<span>{ textos.ProyectoAjustesRegProhibirEnvio.T(ctx) }<small>{ textos.ProyectoAjustesRegProhibirAyuda.T(ctx) }</small></span>
 						</label>
 					</fieldset>
-					@ui.Field(ui.FieldProps{ID: "dias", Label: "Caducidad máxima de tokens, en días", Optional: true, Hint: "De 1 a 90. Vacío, sin tope. Los tokens ya emitidos valen hasta su fecha; los permisos de aplicaciones y máquinas dejan de servir aquí cuando pasan esos días."}) {
+					@ui.Field(ui.FieldProps{ID: "dias", Label: textos.ProyectoAjustesRegDiasLabel.T(ctx), Optional: true, Hint: textos.ProyectoAjustesRegDiasAyuda.T(ctx)}) {
 						<input class="entrada" id="dias" name="dias" type="number" inputmode="numeric" min="1" max="90" value={ ruleDaysValue(vm.Rules.MaxTokenDays) } aria-describedby="dias-ayuda"/>
 					}
 					<div class="form-acciones">
-						@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Guardar las reglas", Type: "submit"})
+						@ui.Button(ui.ButtonProps{Variant: "primario", Label: textos.ProyectoAjustesRegGuardar.T(ctx), Type: "submit"})
 					</div>
 				</form>
 			</section>
 			<section class="seccion" aria-labelledby="paso-t">
-				<h2 id="paso-t">Segundo paso obligatorio
+				<h2 id="paso-t">{ textos.ProyectoAjustesRegPaso.T(ctx) }
 					if vm.StrongAuth {
-						@ui.Pill("ok", "Encendido")
+						@ui.Pill("ok", textos.ProyectoAjustesEncendido.T(ctx))
 					} else {
-						@ui.Pill("neutro", "Apagado")
+						@ui.Pill("neutro", textos.ProyectoAjustesApagado.T(ctx))
 					}
 				</h2>
-				<p class="mut">Passkey o verificación en dos pasos para abrir cualquier proyecto. Vale para toda la organización y se cambia en <a href={ templ.SafeURL("/orgs/" + vm.Org.Slug + "/seguridad") }>Seguridad</a>.</p>
+				<p class="mut">{ textos.ProyectoAjustesRegPasoAyuda.T(ctx) } <a href={ templ.SafeURL("/orgs/" + vm.Org.Slug + "/seguridad") }>{ textos.ProyectoAjustesSeguridad.T(ctx) }</a>.</p>
 			</section>
 			<section class="seccion" aria-labelledby="congelar-t">
-				<h2 id="congelar-t">Congelación de toda la organización</h2>
-				<p class="mut">Fechas en que ningún proyecto admite cambios. <a href={ templ.SafeURL("/orgs/" + vm.Org.Slug + "/congelacion") }>Ver y poner</a></p>
+				<h2 id="congelar-t">{ textos.ProyectoAjustesRegCongelacion.T(ctx) }</h2>
+				<p class="mut">{ textos.ProyectoAjustesRegCongelacionAyuda.T(ctx) } <a href={ templ.SafeURL("/orgs/" + vm.Org.Slug + "/congelacion") }>{ textos.ProyectoAjustesRegVerPoner.T(ctx) }</a></p>
 			</section>
 			@memberPrivilegesSection(vm)
 			@ruleReport(vm)
@@ -106,27 +107,27 @@ templ ruleRadio(value, label, hint, current string) {
 // ruleReport es lo que hoy no cumple, con cómo se corrige cada cosa. Nada de esto se cambia solo.
 templ ruleReport(vm OrgRulesVM) {
 	<section class="seccion" aria-labelledby="incumple-t">
-		<h2 id="incumple-t">Lo que hoy no cumple</h2>
+		<h2 id="incumple-t">{ textos.ProyectoAjustesRegNoCumple.T(ctx) }</h2>
 		if vm.Report.Empty() {
-			<p class="mut">Todo cumple las reglas de la organización.</p>
+			<p class="mut">{ textos.ProyectoAjustesRegTodoCumple.T(ctx) }</p>
 		} else {
-			<p class="mut">Activar una regla no cambia nada de lo que ya existe. Lo de abajo se resuelve a mano; se muestran hasta 100 de cada tipo.</p>
+			<p class="mut">{ textos.ProyectoAjustesRegActivarAyuda.T(ctx) }</p>
 		}
 		if n := vm.Report.Pending(); n > 0 {
-			<p>{ Plural(n, "credencial no cumple la caducidad y sigue sirviendo aquí", "credenciales no cumplen la caducidad y siguen sirviendo aquí") }.</p>
-			<p class="mut">Al revocarlas se revocan del todo los tokens de los agentes de la organización y lo que solo sirve en ella. Lo demás deja de servir aquí y sigue igual fuera. Si revocas un token SCIM, la sincronización se para hasta que pongas otro.</p>
-			@revokeForm("/orgs/"+vm.Org.Slug+"/reglas/revocar", "Revocar las que no cumplen", "No se puede deshacer. ¿Revocar las credenciales que no cumplen?")
+			<p>{ textos.ProyectoAjustesRegCredenciales.T(ctx, n) }</p>
+			<p class="mut">{ textos.ProyectoAjustesRegAlRevocar.T(ctx) }</p>
+			@revokeForm("/orgs/"+vm.Org.Slug+"/reglas/revocar", textos.ProyectoAjustesRegRevocarNoCumplen.T(ctx), textos.ProyectoAjustesRegRevocarPregunta.T(ctx))
 		}
 	</section>
 	if len(vm.Report.Projects) > 0 {
-		@ruleGroup("g-proyectos", "Proyectos más abiertos que el tope") {
-			<p class="mut">Siguen abiertos hasta que un dueño los cierre en Ajustes, General. Cerrados, no se vuelven a abrir.</p>
+		@ruleGroup("g-proyectos", textos.ProyectoAjustesRegMasAbiertos.T(ctx)) {
+			<p class="mut">{ textos.ProyectoAjustesRegSiguenAbiertos.T(ctx) }</p>
 			<ul class="filas" role="list">
 				for _, p := range vm.Report.Projects {
 					<li class="fila">
-						<div class="fila-id"><a href={ templ.SafeURL(projectsHref(vm.Org.Slug, p.Slug, "/ajustes")) }>{ p.Name }</a></div>
+						<div class="fila-id"><a href={ templ.SafeURL(projectsHref(vm.Org.Slug, p.Slug, "/ajustes/acceso")) }>{ p.Name }</a></div>
 						<div class="fila-datos">
-							@ui.Pill(VisPill(p.Visibility), authz.VisibilityLabel(p.Visibility))
+							@ui.Pill(VisPill(p.Visibility), visibilityText(ctx, p.Visibility))
 						</div>
 					</li>
 				}
@@ -134,28 +135,28 @@ templ ruleReport(vm OrgRulesVM) {
 		}
 	}
 	if len(vm.Report.Stopped(true)) > 0 {
-		@ruleGroup("g-detenidos", "Detenido por la revisión exigida") {
-			<p class="mut">Lo que llega de fuera no entra solo al tronco. En cada proyecto, pon el cambio con una propuesta o quita la regla.</p>
+		@ruleGroup("g-detenidos", textos.ProyectoAjustesRegDetenido.T(ctx)) {
+			<p class="mut">{ textos.ProyectoAjustesRegDetenidoAyuda.T(ctx) }</p>
 			@stoppedList(vm.Org.Slug, vm.Report.Stopped(true))
 		}
 	}
 	if len(vm.Report.Tokens) > 0 {
-		@ruleGroup("g-tokens", "Tokens más largos que el tope") {
-			<p class="mut">Quien responde por cada uno crea otro más corto en sus ajustes, Tokens.</p>
+		@ruleGroup("g-tokens", textos.ProyectoAjustesRegTokensLargos.T(ctx)) {
+			<p class="mut">{ textos.ProyectoAjustesRegTokensLargosAyuda.T(ctx) }</p>
 			<ul class="filas" role="list">
 				for _, t := range vm.Report.Tokens {
 					<li class="fila">
 						<div class="fila-id">
 							<div>
 								<b class="mono">{ "@" + t.Handle }</b>
-								<small><span class="mono">{ t.Prefix }</span> · emitido el { Fecha(t.CreatedAt.Time) }, vence el { Fecha(t.ExpiresAt.Time) }</small>
+								<small><span class="mono">{ t.Prefix }</span> { textos.ProyectoAjustesRegEmitido.T(ctx, idioma.Dia(ctx, t.CreatedAt.Time.Local()), idioma.Dia(ctx, t.ExpiresAt.Time.Local())) }</small>
 							</div>
 						</div>
 						<div class="fila-datos">
 							if t.Blocked {
-								@ui.Pill("aviso", "No sirve aquí")
+								@ui.Pill("aviso", textos.ProyectoAjustesRegNoSirve.T(ctx))
 							} else {
-								@ui.Pill("neutro", "Vale hasta su fecha")
+								@ui.Pill("neutro", textos.ProyectoAjustesRegValeFecha.T(ctx))
 							}
 						</div>
 					</li>
@@ -164,22 +165,22 @@ templ ruleReport(vm OrgRulesVM) {
 		}
 	}
 	if len(vm.Report.Grants) > 0 {
-		@ruleGroup("g-permisos", "Aplicaciones y máquinas conectadas") {
-			<p class="mut">Se renuevan solas. Desde la fecha indicada no sirven en la organización; iniciar la sesión otra vez empieza el plazo de nuevo.</p>
+		@ruleGroup("g-permisos", textos.ProyectoAjustesRegApps.T(ctx)) {
+			<p class="mut">{ textos.ProyectoAjustesRegAppsAyuda.T(ctx) }</p>
 			<ul class="filas" role="list">
 				for _, g := range vm.Report.Grants {
 					<li class="fila">
 						<div class="fila-id">
 							<div>
 								<b>{ g.App }</b>
-								<small><span class="mono">{ "@" + g.Handle }</span> · aprobada el { Fecha(g.CreatedAt.Time) }</small>
+								<small><span class="mono">{ "@" + g.Handle }</span> { textos.ProyectoAjustesRegAprobada.T(ctx, idioma.Dia(ctx, g.CreatedAt.Time.Local())) }</small>
 							</div>
 						</div>
 						<div class="fila-datos">
 							if grantEnded(g.EndsAt.Time) {
-								@ui.Pill("aviso", "Ya no sirve aquí")
+								@ui.Pill("aviso", textos.ProyectoAjustesRegYaNoSirve.T(ctx))
 							} else {
-								<span>Sirve hasta el { Fecha(g.EndsAt.Time) }</span>
+								<span>{ textos.ProyectoAjustesRegSirveHasta.T(ctx, idioma.Dia(ctx, g.EndsAt.Time.Local())) }</span>
 							}
 						</div>
 					</li>
@@ -188,15 +189,15 @@ templ ruleReport(vm OrgRulesVM) {
 		}
 	}
 	if len(vm.Report.Scim) > 0 {
-		@ruleGroup("g-scim", "Tokens SCIM más largos que el tope") {
-			<p class="mut">Siguen valiendo hasta su fecha o hasta que los revoques. Crea otros más cortos en <a href={ templ.SafeURL("/orgs/" + vm.Org.Slug + "/seguridad/scim") }>Seguridad, SCIM</a>.</p>
+		@ruleGroup("g-scim", textos.ProyectoAjustesRegScim.T(ctx)) {
+			<p class="mut">{ textos.ProyectoAjustesRegScimAyuda.T(ctx) } <a href={ templ.SafeURL("/orgs/" + vm.Org.Slug + "/seguridad/scim") }>{ textos.ProyectoAjustesRegSeguridadScim.T(ctx) }</a>.</p>
 			<ul class="filas" role="list">
 				for _, t := range vm.Report.Scim {
 					<li class="fila">
 						<div class="fila-id">
 							<div>
 								<b>{ t.Name }</b>
-								<small>vence el { Fecha(t.ExpiresAt.Time) }</small>
+								<small>{ textos.ProyectoAjustesRegVenceEl.T(ctx, idioma.Dia(ctx, t.ExpiresAt.Time.Local())) }</small>
 							</div>
 						</div>
 					</li>
@@ -205,8 +206,8 @@ templ ruleReport(vm OrgRulesVM) {
 		}
 	}
 	if vm.Report.NoStrongAuth > 0 {
-		@ruleGroup("g-paso", "Personas sin segundo paso") {
-			<p class="mut">{ ItoaN(vm.Report.NoStrongAuth) } { PluralPersonas(vm.Report.NoStrongAuth) } sin passkey ni verificación en dos pasos, y así no se abren los proyectos. La lista está en <a href={ templ.SafeURL("/orgs/" + vm.Org.Slug + "/seguridad") }>Seguridad</a>.</p>
+		@ruleGroup("g-paso", textos.ProyectoAjustesRegSinPaso.T(ctx)) {
+			<p class="mut">{ textos.ProyectoAjustesRegSinPasoCuantas.T(ctx, vm.Report.NoStrongAuth) } { textos.ProyectoAjustesRegListaEn.T(ctx) } <a href={ templ.SafeURL("/orgs/" + vm.Org.Slug + "/seguridad") }>{ textos.ProyectoAjustesSeguridad.T(ctx) }</a>.</p>
 		}
 	}
 }
@@ -218,7 +219,7 @@ templ stoppedList(org string, rows []store.ListStoppedByReviewRow) {
 			<li class="fila">
 				<div class="fila-id"><a href={ templ.SafeURL(projectsHref(org, p.Slug, "")) }>{ p.Name }</a></div>
 				<div class="fila-datos">
-					<a href={ templ.SafeURL(projectsHref(org, p.Slug, "/traer")) }>Traer del original</a>
+					<a href={ templ.SafeURL(projectsHref(org, p.Slug, "/traer")) }>{ textos.ProyectoAjustesRegTraer.T(ctx) }</a>
 				</div>
 			</li>
 		}
@@ -247,67 +248,67 @@ templ ProjRulesPage(vm ProjectRulesVM) {
 		<div class="pagina">
 			<header class="pagina-cab">
 				<div>
-					<h1>Reglas de { vm.Ref.Project.Name }</h1>
-					<p>Lo que este proyecto pide antes de aceptar un cambio o un token. Puede pedir más que la organización, nunca menos.</p>
+					<h1>{ textos.ProyectoAjustesRegDe.T(ctx, vm.Ref.Project.Name) }</h1>
+					<p>{ textos.ProyectoAjustesRegIntroProyecto.T(ctx) }</p>
 				</div>
 			</header>
 			@ProjSettingsTabs(vm.ProjectSettingsVM)
 			<section class="seccion" aria-labelledby="org-t">
-				<h2 id="org-t">Lo que pide la organización</h2>
-				if visibilityCapText(vm.OrgRules.MaxVisibility) == "" && !vm.OrgRules.RequireReview && vm.OrgRules.MaxTokenDays == nil {
-					<p class="mut">{ vm.Ref.Org.Name } no pide ningún mínimo de visibilidad, revisión ni caducidad.</p>
+				<h2 id="org-t">{ textos.ProyectoAjustesRegPideOrg.T(ctx) }</h2>
+				if visibilityCapText(ctx, vm.OrgRules.MaxVisibility) == "" && !vm.OrgRules.RequireReview && vm.OrgRules.MaxTokenDays == nil {
+					<p class="mut">{ textos.ProyectoAjustesRegNoPide.T(ctx, vm.Ref.Org.Name) }</p>
 				} else {
 					<ul class="filas" role="list">
-						if visibilityCapText(vm.OrgRules.MaxVisibility) != "" {
-							<li class="fila">{ visibilityCapText(vm.OrgRules.MaxVisibility) }</li>
+						if visibilityCapText(ctx, vm.OrgRules.MaxVisibility) != "" {
+							<li class="fila">{ visibilityCapText(ctx, vm.OrgRules.MaxVisibility) }</li>
 						}
 						if vm.OrgRules.RequireReview {
-							<li class="fila">Cada cambio lo une una persona que no puso nada en él.</li>
+							<li class="fila">{ textos.ProyectoAjustesRegCadaCambio.T(ctx) }</li>
 						}
 						if vm.OrgRules.MaxTokenDays != nil {
-							<li class="fila">Tokens de { ruleDaysValue(vm.OrgRules.MaxTokenDays) } días como mucho.</li>
+							<li class="fila">{ textos.ProyectoAjustesRegTokensDe.T(ctx, ruleDaysValue(vm.OrgRules.MaxTokenDays)) }</li>
 						}
 					</ul>
 				}
 			</section>
 			<section class="seccion" aria-labelledby="propio-t">
-				<h2 id="propio-t">Lo que añade este proyecto</h2>
+				<h2 id="propio-t">{ textos.ProyectoAjustesRegAnade.T(ctx) }</h2>
 				<form class="form form-ancho" method="post" action={ templ.SafeURL(vm.Ref.Base() + "/ajustes/reglas") }>
 					<fieldset class="opciones" disabled?={ !vm.CanAccess || vm.OrgRules.RequireReview }>
-						<legend>Revisión</legend>
+						<legend>{ textos.ProyectoAjustesRegRevision.T(ctx) }</legend>
 						<label class="opcion">
 							<input type="checkbox" name="revision" value="si" checked?={ vm.Own.RequireReview || vm.OrgRules.RequireReview }/>
 							<span>
-								Exigir que otra persona una cada cambio
+								{ textos.ProyectoAjustesRegExigirOtra.T(ctx) }
 								<small>
 									if vm.OrgRules.RequireReview {
-										Ya lo exige la organización: aquí no se puede quitar.
+										{ textos.ProyectoAjustesRegYaLoExige.T(ctx) }
 									} else {
-										Se cierra la entrada directa al tronco, también con jig land, desde CI y al traer del original.
+										{ textos.ProyectoAjustesRegSeCierra.T(ctx) }
 									}
 								</small>
 							</span>
 						</label>
 					</fieldset>
 					if vm.Derived {
-						<p class="campo-ayuda">Con revisión exigida no se puede <a href={ templ.SafeURL(vm.Ref.Base() + "/traer") }>traer del original</a> de una vez.</p>
+						<p class="campo-ayuda">{ textos.ProyectoAjustesRegConRevision.T(ctx) } <a href={ templ.SafeURL(vm.Ref.Base() + "/traer") }>{ textos.ProyectoAjustesRegTraerDe.T(ctx) }</a> { textos.ProyectoAjustesRegDeUnaVez.T(ctx) }</p>
 					}
-					@ui.Field(ui.FieldProps{ID: "dias", Label: "Caducidad máxima de tokens, en días", Optional: true, Hint: "Los tokens más largos emitidos desde ahora no sirven en este proyecto. Vacío, sin tope propio."}) {
+					@ui.Field(ui.FieldProps{ID: "dias", Label: textos.ProyectoAjustesRegDiasLabel.T(ctx), Optional: true, Hint: textos.ProyectoAjustesRegDiasProyectoAyuda.T(ctx)}) {
 						<input class="entrada" id="dias" name="dias" type="number" inputmode="numeric" min="1" max="90" value={ ruleDaysValue(vm.Own.MaxTokenDays) } disabled?={ !vm.CanAccess } aria-describedby="dias-ayuda"/>
 					}
 					if vm.CanAccess {
 						<div class="form-acciones">
-							@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Guardar las reglas del proyecto", Type: "submit"})
+							@ui.Button(ui.ButtonProps{Variant: "primario", Label: textos.ProyectoAjustesRegGuardarProyecto.T(ctx), Type: "submit"})
 						</div>
 					} else {
-						<p class="mut">Solo los dueños del proyecto cambian sus reglas.</p>
+						<p class="mut">{ textos.ProyectoAjustesRegSoloDuenos.T(ctx) }</p>
 					}
 				</form>
 			</section>
 			if vm.CanAccess && vm.Pending > 0 {
-				@ruleGroup("g-anteriores", "Tokens anteriores al tope") {
-					<p class="mut">{ Plural(vm.Pending, "credencial emitida antes del tope sigue", "credenciales emitidas antes del tope siguen") } sirviendo en este proyecto. Al cortarlas dejan de servir aquí; en lo demás siguen igual.</p>
-					@revokeForm(vm.Ref.Base()+"/ajustes/reglas/revocar", "Revocarlas en este proyecto", "No se puede deshacer. ¿Cortar en este proyecto las credenciales que no cumplen?")
+				@ruleGroup("g-anteriores", textos.ProyectoAjustesRegAnteriores.T(ctx)) {
+					<p class="mut">{ textos.ProyectoAjustesRegAnterioresCuantas.T(ctx, vm.Pending) }</p>
+					@revokeForm(vm.Ref.Base()+"/ajustes/reglas/revocar", textos.ProyectoAjustesRegRevocarAqui.T(ctx), textos.ProyectoAjustesRegCortarPregunta.T(ctx))
 				}
 			}
 		</div>

@@ -15,7 +15,9 @@ import (
 
 	"jighub/internal/claves"
 	"jighub/internal/conv"
+	"jighub/internal/idioma"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // Notas del enjambre (docs/diseno/NOTAS-DEL-ENJAMBRE.md): algo corto que un agente o una persona deja para quien venga
@@ -37,14 +39,16 @@ const (
 )
 
 var (
-	ErrSwarmNoteText     = errors.New("escribe la nota: una o dos frases, hasta 400 caracteres")
-	ErrSwarmNotePath     = errors.New("la ruta es la de un archivo o carpeta del proyecto: relativa, sin «..» y de hasta 300 caracteres")
-	ErrSwarmNoteDays     = errors.New("una nota dura de 1 a 180 días")
-	ErrSwarmNoteWhy      = errors.New("el motivo va en una línea de hasta 200 caracteres")
-	ErrSwarmNoteLimit    = fmt.Errorf("hay demasiadas notas vigentes (caben %d en el proyecto y %d por responsable): borra o retira las que ya no sirvan", SwarmNotesPerProject, SwarmNotesPerOwner)
-	ErrNoSwarmNote       = errors.New("no existe esa nota")
-	ErrSwarmNoteNotYours = errors.New("un agente solo borra o retira sus notas, y no las que una persona fijó")
-	ErrSwarmNoteRetired  = errors.New("esa nota ya estaba retirada")
+	ErrSwarmNoteText  = idioma.NuevoError(textos.IssuesENotaTexto)
+	ErrSwarmNotePath  = idioma.NuevoError(textos.IssuesENotaRuta)
+	ErrSwarmNoteDays  = idioma.NuevoError(textos.IssuesENotaDias)
+	ErrSwarmNoteWhy   = idioma.NuevoError(textos.IssuesENotaMotivo)
+	ErrSwarmNoteLimit = idioma.NuevoError(textos.IssuesEFijo(func(ctx context.Context) string {
+		return textos.IssuesENotaTope.T(ctx, SwarmNotesPerProject, SwarmNotesPerOwner)
+	}))
+	ErrNoSwarmNote       = idioma.NuevoError(textos.IssuesENotaNoExiste)
+	ErrSwarmNoteNotYours = idioma.NuevoError(textos.IssuesENotaAjena)
+	ErrSwarmNoteRetired  = idioma.NuevoError(textos.IssuesENotaRetirada)
 )
 
 // Estados de una nota.

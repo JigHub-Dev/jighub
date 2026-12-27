@@ -9,7 +9,7 @@ Una organización puede definir propiedades propias, darles valor en cada proyec
 
 ## Definirlas
 
-Las definen los dueños en la pestaña **Propiedades** de la organización. Cada una es:
+Las definen los dueños en la organización, **General > Avanzado > Propiedades**. Cada una es:
 
 - **De texto:** se escribe cualquier valor de una línea, como el nombre del equipo.
 - **De lista:** se elige entre los valores que pusiste, como `alta`, `media` y `baja`.
@@ -27,7 +27,7 @@ La clase no se cambia después. Quitar un valor de una lista o borrar una propie
 
 ## Ponerlas y filtrar
 
-Quien administra un proyecto y es de la organización les da valor en **Ajustes, Propiedades** del proyecto. Un proyecto archivado no se cambia.
+Quien administra un proyecto y es de la organización les da valor en **Ajustes > Quién puede > Avanzado > Propiedades** del proyecto. Un proyecto archivado no se cambia.
 
 En la lista de proyectos de la organización se puede filtrar por una o varias, también por las que no tienen valor («Sin
 valor»). Cada cambio queda en la auditoría.

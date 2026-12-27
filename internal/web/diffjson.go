@@ -50,10 +50,10 @@ func diffJSON(w io.Writer, d jigd.Diff, text ...func(jigd.FileDiff) string) erro
 		if len(text) > 0 { // después del hash: la función de cada tramo no cambia lo que ya se marcó como visto
 			file.Diff = text[0](f)
 		}
-		if f.Note == "archivo binario" {
+		if f.NoteCode == jigd.NoteBinary {
 			file.Binary = true
 		}
-		if f.Note == "diff omitido por tamaño" || f.Note == "archivo demasiado grande para mostrar su diff" {
+		if f.NoteCode == jigd.NoteTooLarge {
 			file.Truncated = true
 		}
 		file.Pending = f.Diff == "" && !file.Binary && !file.Truncated && f.Added+f.Removed > 0

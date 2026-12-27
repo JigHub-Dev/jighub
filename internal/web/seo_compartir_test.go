@@ -18,7 +18,7 @@ func TestCompartirIssueYVersion(t *testing.T) {
 	}
 	anon := &env{h: e.h, q: e.q}
 	b := expect(t, anon.get(t, "/equipo/jig/issues/1"), 200, `og:title" content="#1 Falla &#34;al&#34; &lt;arrancar&gt; · equipo/jig"`,
-		`name="description" content="No arranca en frío."`, `og:image" content="http://localhost:8080/equipo/jig/tarjeta.png"`, `content="noindex"`)
+		`name="description" content="No arranca en frío."`, `og:image" content="http://localhost:8080/equipo/jig/tarjeta.png?v=`, `content="noindex"`)
 	if strings.Contains(b, `content="borra esto`) {
 		t.Error("un comentario de plantilla no sale en la tarjeta")
 	}

@@ -15,12 +15,14 @@ import (
 
 	"jighub/internal/autoria"
 	"jighub/internal/codesearch"
+	"jighub/internal/idioma"
 	"jighub/internal/jigd"
 	"jighub/internal/jobs"
 	"jighub/internal/mensaje"
 	"jighub/internal/obs"
 	"jighub/internal/rls"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/tope"
 	"jighub/internal/web/vistas/vbase"
 	"jighub/internal/web/vistas/vcodigo"
@@ -234,7 +236,7 @@ func (s *Server) searchTextPage(w http.ResponseWriter, r *http.Request, ref vbas
 		return
 	}
 	ctx := r.Context()
-	pg, err := s.projectPage(ctx, ref, u, "buscar", "Buscar", vbase.Crumb{Label: "Buscar"})
+	pg, err := s.projectPage(ctx, ref, u, "buscar", textos.CodigoBuscaSearch.T(ctx), vbase.Crumb{Label: textos.CodigoBuscaSearch.T(ctx)})
 	if err != nil {
 		s.jigdFail(w, r, err)
 		return
@@ -271,9 +273,9 @@ func (s *Server) buildTextVM(ctx context.Context, r *http.Request, ref vbase.Pro
 			ctx = jigd.WithTrunk(ctx, name)
 		}
 	}
-	vm.Title = "Buscar texto · " + p.Name
+	vm.Title = textos.CodigoBuscaSearchTitle.T(ctx) + " · " + p.Name
 	if raw != "" {
-		vm.Title = raw + " · Buscar · " + p.Name
+		vm.Title = raw + " · " + textos.CodigoBuscaSearch.T(ctx) + " · " + p.Name
 	}
 	// El contexto de la petición, sin el tronco: el modelo es del servidor.
 	if s.semanticReady(r.Context(), p) {
@@ -284,7 +286,7 @@ func (s *Server) buildTextVM(ctx context.Context, r *http.Request, ref vbase.Pro
 	} else {
 		vm.AskedMeaning = q.Get("sin_significado") == "1"
 	}
-	vm.Examples = textExamples(vm)
+	vm.Examples = textExamples(ctx, vm)
 	fail := func(reason, hint string) (vcodigo.TextVM, error) {
 		vm.State, vm.ErrReason, vm.ErrHint = "error", reason, hint
 		return vm, nil
@@ -303,7 +305,7 @@ func (s *Server) buildTextVM(ctx context.Context, r *http.Request, ref vbase.Pro
 		return vm, nil
 	}
 	if len(raw) > 2*codesearch.MaxPattern {
-		return fail("La consulta es demasiado larga.", "Acórtala a menos de "+strconv.Itoa(codesearch.MaxPattern)+" caracteres de patrón.")
+		return fail(textos.CodigoBuscaTooLong.T(ctx), textos.CodigoBuscaShorten.T(ctx, codesearch.MaxPattern))
 	}
 	if asked := troncosPedidos(r, vm.En); vm.Trunk == "" && len(asked) > 0 {
 		if trunkNameRE.MatchString(asked[0]) {
@@ -311,13 +313,13 @@ func (s *Server) buildTextVM(ctx context.Context, r *http.Request, ref vbase.Pro
 				return vm, err
 			}
 		}
-		return fail("No hay un tronco llamado «"+asked[0]+"».", "Revisa el nombre o quita el tronco de la dirección para buscar en principal.")
+		return fail(textos.CodigoBuscaNoTrunk.T(ctx, asked[0]), textos.CodigoBuscaNoTrunkHint.T(ctx))
 	}
 	// qué @N
 	if vm.Trunk != "" && vm.En != "" {
 		trunk, n, latest, ok := parseTxRef(vm.En, vm.Trunk)
 		if !ok || trunk != vm.Trunk {
-			return fail("«"+vm.En+"» no es un @N de ese tronco.", "En otro tronco se busca por número: escribe @12 o deja el campo vacío para buscar en la punta.")
+			return fail(textos.CodigoBuscaNotTxOfTrunk.T(ctx, vm.En), textos.CodigoBuscaOtherTrunkByNumber.T(ctx))
 		}
 		vm.En = ""
 		if !latest {
@@ -328,7 +330,7 @@ func (s *Server) buildTextVM(ctx context.Context, r *http.Request, ref vbase.Pro
 		n, ok := parseJump(vm.En)
 		if !ok { // o un marcador: «verde» busca en lo último verificado
 			bad := func() (vcodigo.TextVM, error) {
-				return fail("«"+vm.En+"» no es un @N ni un marcador.", "Escribe un número del tronco (@35), el nombre de un marcador (verde) o deja el campo vacío para buscar en la punta.")
+				return fail(textos.CodigoBuscaNotTxNorMarker.T(ctx, vm.En), textos.CodigoBuscaTxOrMarker.T(ctx))
 			}
 			name, isName := parseMarkerRef(vm.En)
 			if !isName {
@@ -348,30 +350,34 @@ func (s *Server) buildTextVM(ctx context.Context, r *http.Request, ref vbase.Pro
 			}
 		}
 		if n > vm.Tip {
-			return fail("@"+strconv.FormatUint(n, 10)+" todavía no existe.", "El tronco va en @"+strconv.FormatUint(vm.Tip, 10)+".")
+			return fail(textos.CodigoBuscaNotYet.T(ctx, n), textos.CodigoBuscaTrunkAt.T(ctx, vm.Tip))
 		}
 		vm.Tx = n
 	}
 	if filt.TooBig {
-		return fail("Son demasiados filtros o comodines.", "Usa como mucho diez filtros, y ocho * o ? en cada ruta.")
+		return fail(textos.CodigoBuscaTooManyFilters.T(ctx), textos.CodigoBuscaFilterLimits.T(ctx))
 	}
 	if strings.TrimSpace(pat) == "" {
-		return fail("Falta el texto que buscar.", "Los filtros solos no buscan nada: añade una palabra o una expresión, por ejemplo func ruta:*.go.")
+		return fail(textos.CodigoBuscaNoText.T(ctx), textos.CodigoBuscaOnlyFiltersHint.T(ctx))
 	}
 	refused := func(err error) (vcodigo.TextVM, error) {
 		switch {
 		case errors.Is(err, codesearch.ErrBusy):
-			return fail("Hay demasiadas búsquedas a la vez.", "Espera unos segundos y vuelve a intentarlo.")
+			return fail(textos.CodigoBuscaBusyHead.T(ctx), textos.CodigoBuscaWaitRetry.T(ctx))
 		case errors.Is(err, codesearch.ErrQuota):
 			vm.Spent = err
-			return fail("Has gastado mucho tiempo de búsqueda.", codesearch.QuotaHint(err))
+			return fail(textos.CodigoBuscaSpentHead.T(ctx), codesearch.QuotaHintFor(ctx, err))
 		case errors.Is(err, codesearch.ErrSlowFilter):
-			return fail("Los filtros costaban demasiado.", "Usa menos filtros o menos comodines.")
+			return fail(textos.CodigoBuscaSlowFilterHead.T(ctx), textos.CodigoBuscaFewerFilters.T(ctx))
 		}
 		var unk *codesearch.UnknownLangError
 		if errors.As(err, &unk) {
 			vm.Unknown = unk.Langs
-			return fail("No conozco el lenguaje «"+strings.Join(unk.Langs, "», «")+"».", "Usa su nombre en inglés o la extensión: lenguaje:go, lenguaje:python, lenguaje:ts.")
+			sep := "», «"
+			if idioma.Actual(ctx) == idioma.EN {
+				sep = "”, “"
+			}
+			return fail(textos.CodigoBuscaUnknownLangHead.T(ctx, strings.Join(unk.Langs, sep)), textos.CodigoBuscaUnknownLangHint.T(ctx))
 		}
 		return vm, err
 	}
@@ -380,7 +386,7 @@ func (s *Server) buildTextVM(ctx context.Context, r *http.Request, ref vbase.Pro
 	if err != nil {
 		var se *codesearch.SyntaxError
 		if errors.As(err, &se) {
-			return fail(se.Reason, se.Hint)
+			return fail(se.Explica(ctx))
 		}
 		return refused(err)
 	}
@@ -392,9 +398,9 @@ func (s *Server) buildTextVM(ctx context.Context, r *http.Request, ref vbase.Pro
 	snap, done, err := s.textSnapshot(ctx, p, vm.Tx)
 	switch {
 	case errors.Is(err, codesearch.ErrListTooBig):
-		return fail("Este proyecto tiene demasiados archivos para buscar texto en él.", "La lista de sus archivos no cabe en la memoria de este servidor. Puedes recorrer sus carpetas, o descargarlo y buscar en tu equipo.")
+		return fail(textos.CodigoBuscaTooBigHead.T(ctx), textos.CodigoBuscaTooBigHint.T(ctx))
 	case errors.Is(err, codesearch.ErrListBusy):
-		return fail("El servidor está ocupado con otros proyectos grandes.", "Espera unos segundos y vuelve a intentarlo.")
+		return fail(textos.CodigoBuscaBusyBigHead.T(ctx), textos.CodigoBuscaWaitRetry.T(ctx))
 	case err != nil:
 		return vm, err
 	}
@@ -456,7 +462,7 @@ func (s *Server) buildTextVM(ctx context.Context, r *http.Request, ref vbase.Pro
 	res, cached := peek[codesearch.Result](s.cache, key)
 	if !cached {
 		res, err = codesearch.Search(ctx, s.pool, codesearch.Request{Project: p.ID, Files: files, Matcher: m, Context: textContext,
-			Has: filt.Has, HasNot: filt.HasNot})
+			Has: filt.Has, HasNot: filt.HasNot, Second: codesearch.SecondFor(s.jd, p.JigdProject, vm.Tx, vm.Trunk, filt)})
 		if err != nil {
 			return refused(err)
 		}
@@ -504,7 +510,7 @@ func (s *Server) buildTextVM(ctx context.Context, r *http.Request, ref vbase.Pro
 		dir, name := path.Split(fr.Path)
 		row := vcodigo.TextFileVM{Path: fr.Path, Dir: dir, Name: name, Href: l.PermaFile(fr.Path), Perma: l.PermaFile(fr.Path), Matches: fr.Found.Matches, Capped: fr.Found.Capped, Trimmed: fr.Found.Trimmed, Blocks: fr.Found.Blocks}
 		if rec, ok := pageRecs[int64(fr.LastTx)]; ok {
-			row.Last = &vbase.LastChange{Tx: fr.LastTx, Agent: rec.Agent, Motive: mensaje.Titulo(rec.Motive), At: rec.LandedAt.Time}
+			row.Last = &vbase.LastChange{Tx: fr.LastTx, Agent: rec.Agent, Motive: mensaje.EnIdioma(ctx, mensaje.Titulo(rec.Motive)), At: rec.LandedAt.Time}
 			row.LastHref = vbase.TxHref(vm.Base, fr.LastTx)
 		}
 		if len(res.Files) > 1 {
@@ -570,27 +576,31 @@ func filesOf(rs []codesearch.FileResult) []codesearch.File {
 }
 
 // textExamples son búsquedas de ejemplo para la página vacía.
-func textExamples(vm vcodigo.TextVM) []vcodigo.TextExample {
+func textExamples(ctx context.Context, vm vcodigo.TextVM) []vcodigo.TextExample {
 	mk := func(label, note, q string, regex, cs, word bool) vcodigo.TextExample {
 		c := vcodigo.TextVM{Base: vm.Base, Trunk: vm.Trunk, Regex: regex, Case: cs, Word: word}
 		return vcodigo.TextExample{Label: label, Note: note, Href: c.TextURL(q, 1)}
 	}
+	noTests, goOnly := "error ruta:*.go -ruta:_test", "fmt.Errorf lenguaje:go" // idioma: no
+	if idioma.Actual(ctx) == idioma.EN {
+		noTests, goOnly = "error path:*.go -path:_test", "fmt.Errorf lang:go" // idioma: no
+	}
 	return []vcodigo.TextExample{
-		mk("func main", "texto literal", "func main", false, false, false),
-		mk(`"TODO"`, "frase exacta, distinguiendo mayúsculas", `"TODO"`, false, true, true),
-		mk(`func \w+Handler\(`, "expresión regular", `func \w+Handler\(`, true, true, false),
-		mk("error ruta:*.go -ruta:_test", "solo archivos .go, sin pruebas", "error ruta:*.go -ruta:_test", false, false, false),
-		mk("fmt.Errorf lenguaje:go", "por lenguaje", "fmt.Errorf lenguaje:go", false, true, false),
+		mk("func main", textos.CodigoBuscaExLiteral.T(ctx), "func main", false, false, false),
+		mk(`"TODO"`, textos.CodigoBuscaExPhrase.T(ctx), `"TODO"`, false, true, true),
+		mk(`func \w+Handler\(`, textos.CodigoBuscaExRegex.T(ctx), `func \w+Handler\(`, true, true, false),
+		mk(noTests, textos.CodigoBuscaExNoTests.T(ctx), noTests, false, false, false),
+		mk(goOnly, textos.CodigoBuscaExLang.T(ctx), goOnly, false, true, false),
 	}
 }
 
 // textPaletteItem es la opción «Buscar texto exacto…» de la paleta.
-func textPaletteItem(base, raw string) PaletteItem {
+func textPaletteItem(ctx context.Context, base, raw string) PaletteItem {
 	h := base + "/buscar?modo=texto"
-	sub := "Texto literal o expresión regular en el código"
+	sub := textos.BarraPaletaTextoLiteral.T(ctx)
 	if raw != "" {
 		h += "&q=" + vcodigo.EscQuery(raw)
-		sub = "«" + raw + "» en el contenido de los archivos"
+		sub = textos.BarraPaletaEnElContenido.T(ctx, raw)
 	}
-	return PaletteItem{T: "Buscar texto exacto…", S: sub, H: h, I: "search"}
+	return PaletteItem{T: textos.BarraPaletaTextoExacto.T(ctx), S: sub, H: h, I: "search"}
 }

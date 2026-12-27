@@ -10,18 +10,18 @@ import (
 // emojis es la tabla corta y fija de `:nombre:` que se reconoce (los más comunes de GitHub), con el nombre que lee un
 // lector de pantalla.
 var emojis = map[string][2]string{
-	"tada": {"🎉", "celebración"}, "rocket": {"🚀", "cohete"}, "sparkles": {"✨", "destellos"}, "fire": {"🔥", "fuego"},
-	"bug": {"🐛", "bicho"}, "white_check_mark": {"✅", "hecho"}, "heavy_check_mark": {"✔️", "marca de verificación"},
-	"x": {"❌", "error"}, "warning": {"⚠️", "aviso"}, "eyes": {"👀", "ojos"}, "+1": {"👍", "me gusta"}, "thumbsup": {"👍", "me gusta"},
-	"-1": {"👎", "no me gusta"}, "thumbsdown": {"👎", "no me gusta"}, "heart": {"❤️", "corazón"}, "memo": {"📝", "nota"},
-	"bulb": {"💡", "idea"}, "construction": {"🚧", "en obras"}, "lock": {"🔒", "candado"}, "zap": {"⚡", "rayo"},
-	"boom": {"💥", "explosión"}, "hammer": {"🔨", "martillo"}, "wrench": {"🔧", "llave"}, "package": {"📦", "paquete"},
-	"books": {"📚", "libros"}, "question": {"❓", "pregunta"}, "point_right": {"👉", "señalando"}, "pray": {"🙏", "gracias"},
-	"clap": {"👏", "aplauso"}, "thinking": {"🤔", "pensando"}, "smile": {"😄", "sonrisa"}, "wink": {"😉", "guiño"},
-	"sweat_smile": {"😅", "alivio"}, "cry": {"😢", "llanto"}, "100": {"💯", "cien"}, "rotating_light": {"🚨", "alarma"},
-	"recycle": {"♻️", "reciclar"}, "wastebasket": {"🗑️", "papelera"}, "mag": {"🔍", "lupa"}, "link": {"🔗", "enlace"},
-	"star": {"⭐", "estrella"}, "muscle": {"💪", "fuerza"}, "handshake": {"🤝", "acuerdo"}, "broom": {"🧹", "escoba"},
-	"robot": {"🤖", "robot"}, "art": {"🎨", "paleta"}, "snail": {"🐌", "caracol"}, "turtle": {"🐢", "tortuga"},
+	"tada": {"🎉", "celebración"}, "rocket": {"🚀", "cohete"}, "sparkles": {"✨", "destellos"}, "fire": {"🔥", "fuego"}, // idioma: no: se traduce al pintar (EnIdioma)
+	"bug": {"🐛", "bicho"}, "white_check_mark": {"✅", "hecho"}, "heavy_check_mark": {"✔️", "marca de verificación"}, // idioma: no: se traduce al pintar (EnIdioma)
+	"x": {"❌", "error"}, "warning": {"⚠️", "aviso"}, "eyes": {"👀", "ojos"}, "+1": {"👍", "me gusta"}, "thumbsup": {"👍", "me gusta"}, // idioma: no: se traduce al pintar (EnIdioma)
+	"-1": {"👎", "no me gusta"}, "thumbsdown": {"👎", "no me gusta"}, "heart": {"❤️", "corazón"}, "memo": {"📝", "nota"}, // idioma: no: se traduce al pintar (EnIdioma)
+	"bulb": {"💡", "idea"}, "construction": {"🚧", "en obras"}, "lock": {"🔒", "candado"}, "zap": {"⚡", "rayo"}, // idioma: no: se traduce al pintar (EnIdioma)
+	"boom": {"💥", "explosión"}, "hammer": {"🔨", "martillo"}, "wrench": {"🔧", "llave"}, "package": {"📦", "paquete"}, // idioma: no: se traduce al pintar (EnIdioma)
+	"books": {"📚", "libros"}, "question": {"❓", "pregunta"}, "point_right": {"👉", "señalando"}, "pray": {"🙏", "gracias"}, // idioma: no: se traduce al pintar (EnIdioma)
+	"clap": {"👏", "aplauso"}, "thinking": {"🤔", "pensando"}, "smile": {"😄", "sonrisa"}, "wink": {"😉", "guiño"}, // idioma: no: se traduce al pintar (EnIdioma)
+	"sweat_smile": {"😅", "alivio"}, "cry": {"😢", "llanto"}, "100": {"💯", "cien"}, "rotating_light": {"🚨", "alarma"}, // idioma: no: se traduce al pintar (EnIdioma)
+	"recycle": {"♻️", "reciclar"}, "wastebasket": {"🗑️", "papelera"}, "mag": {"🔍", "lupa"}, "link": {"🔗", "enlace"}, // idioma: no: se traduce al pintar (EnIdioma)
+	"star": {"⭐", "estrella"}, "muscle": {"💪", "fuerza"}, "handshake": {"🤝", "acuerdo"}, "broom": {"🧹", "escoba"}, // idioma: no: se traduce al pintar (EnIdioma)
+	"robot": {"🤖", "robot"}, "art": {"🎨", "paleta"}, "snail": {"🐌", "caracol"}, "turtle": {"🐢", "tortuga"}, // idioma: no: se traduce al pintar (EnIdioma)
 }
 
 var kindEmoji = ast.NewNodeKind("JighubEmoji")

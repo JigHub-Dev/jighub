@@ -7,7 +7,6 @@ package onboarding
 import (
 	"context"
 	"errors"
-	"fmt"
 	"log/slog"
 	"strings"
 	"time"
@@ -19,9 +18,11 @@ import (
 	"jighub/internal/audit"
 	"jighub/internal/authz"
 	"jighub/internal/hechos"
+	"jighub/internal/idioma"
 	"jighub/internal/jigd"
 	"jighub/internal/rls"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 const (
@@ -100,7 +101,7 @@ func (s *Service) PendingDeletions(ctx context.Context, org uuid.UUID) (map[uuid
 
 // mailOwners deja en la cola de correo un aviso a los dueños de org sobre su proyecto slug. path va detrás de la dirección del
 // proyecto; vacío, el enlace es el de la organización (el proyecto ya no está).
-func mailOwners(ctx context.Context, tx pgx.Tx, org uuid.UUID, slug, what, body, path string) error {
+func mailOwners(ctx context.Context, tx pgx.Tx, org uuid.UUID, slug string, what idioma.Texto, body textos.EntregaAFrase, path string) error {
 	var owner string
 	if err := tx.QueryRow(ctx, "SELECT slug FROM organizations WHERE id = $1", org).Scan(&owner); err != nil {
 		return err
@@ -109,27 +110,43 @@ func mailOwners(ctx context.Context, tx pgx.Tx, org uuid.UUID, slug, what, body,
 	if path == "" {
 		href = "/" + owner
 	}
-	_, err := tx.Exec(ctx, `INSERT INTO security_mails (user_id, address, subject, body, href)
-		SELECT w.id, w.address, $2, $3, $4 FROM (
-			SELECT u.id, COALESCE(NULLIF(u.email, ''), (SELECT e.email FROM account_emails e WHERE e.user_id = u.id ORDER BY e.verified_at DESC LIMIT 1),
+	rows, err := tx.Query(ctx, `SELECT w.id, w.address, w.language FROM (
+			SELECT u.id, u.language, COALESCE(NULLIF(u.email, ''), (SELECT e.email FROM account_emails e WHERE e.user_id = u.id ORDER BY e.verified_at DESC LIMIT 1),
 				NULLIF(pr.email, ''), '') AS address
 			FROM org_members m JOIN users u ON u.id = m.user_id LEFT JOIN notification_prefs pr ON pr.user_id = u.id
 			WHERE m.org_id = $1 AND m.role = 'owner' AND u.kind = 'person' AND u.disabled_at IS NULL) w
-		WHERE w.address <> ''`, org, "jighub: "+name+" "+what, name+": "+body, href)
-	return err
+		WHERE w.address <> ''`, org)
+	if err != nil {
+		return err
+	}
+	type ownerMail struct {
+		ID                uuid.UUID
+		Address, Language string
+	}
+	owners, err := pgx.CollectRows(rows, pgx.RowToStructByPos[ownerMail])
+	if err != nil {
+		return err
+	}
+	for _, o := range owners {
+		in := idioma.Con(ctx, o.Language) // cada dueño lo lee en su idioma
+		if _, err := tx.Exec(ctx, "INSERT INTO security_mails (user_id, address, subject, body, href) VALUES ($1, $2, $3, $4, $5)",
+			o.ID, o.Address, "jighub: "+name+" "+what.T(in), name+": "+body(in), href); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // deletionDone es lo que se cuenta a los dueños cuando el plazo venció y el proyecto se borró.
-func deletionDone(res jigd.Deleted) string {
-	msg := "Venció el plazo y el proyecto se borró."
+func deletionDone(ctx context.Context, res jigd.Deleted) string {
+	msg := textos.EntregaABorradoHecho.T(ctx)
 	switch {
 	case res.Backup.Confirmed() && res.Backup.ExpiresMs > 0:
-		msg += " Hay un respaldo hasta el " + time.UnixMilli(res.Backup.ExpiresMs).UTC().Format("2006-01-02") +
-			" (puede quitarse antes si falta espacio); recuperarlo es cosa de quien administra el servidor."
+		msg += textos.EntregaABorradoRespaldo.T(ctx, time.UnixMilli(res.Backup.ExpiresMs).UTC().Format("2006-01-02"))
 	case res.BackupSkipped != "":
-		msg += " No quedó respaldo: no se puede recuperar."
+		msg += textos.EntregaABorradoSinRespaldo.T(ctx)
 	default:
-		msg += " Si lo necesitas, pregunta enseguida a quien administra el servidor si quedó respaldo."
+		msg += textos.EntregaABorradoPregunta.T(ctx)
 	}
 	return msg
 }
@@ -141,10 +158,11 @@ func (s *Service) ScheduleDelete(ctx context.Context, c accounts.Caller, p store
 		return none, s.denied(ctx, c, p, authz.ProjectDelete)
 	}
 	if strings.TrimSpace(typed) != p.Slug {
-		return none, invalid("Para programar el borrado, escribe el nombre del proyecto exactamente: «%s».", p.Slug)
+		return none, textos.EntregaAConFrase(invalid("%s", textos.EntregaAEscribeNombre.T(textos.EntregaAES(), p.Slug)),
+			func(ctx context.Context) string { return textos.EntregaAEscribeNombre.T(ctx, p.Slug) })
 	}
 	if seen == "" || p.JigdProjectID != nil && *p.JigdProjectID != seen {
-		return none, conflict("No se programó nada: la confirmación no dice qué proyecto viste. Vuelve a abrir esta página y confirma otra vez.")
+		return none, textos.EntregaAConTexto(conflict("%s", textos.EntregaASinConfirmacion.En(idioma.ES)), textos.EntregaASinConfirmacion)
 	}
 	var at time.Time
 	var archived *store.Project
@@ -158,7 +176,8 @@ func (s *Service) ScheduleDelete(ctx context.Context, c accounts.Caller, p store
 			VALUES ($1, $2, $3, $4, now() + make_interval(secs => $5)) ON CONFLICT (project_id) DO NOTHING RETURNING delete_at`,
 			p.ID, c.Actor.ID, seen, was, DeletionGrace.Seconds()).Scan(&at)
 		if errors.Is(err, pgx.ErrNoRows) {
-			return conflict("«%s» ya tiene un borrado programado.", p.Slug)
+			return textos.EntregaAConFrase(conflict("%s", textos.EntregaAYaProgramado.T(textos.EntregaAES(), p.Slug)),
+				func(ctx context.Context) string { return textos.EntregaAYaProgramado.T(ctx, p.Slug) })
 		}
 		if err != nil {
 			return err
@@ -171,9 +190,10 @@ func (s *Service) ScheduleDelete(ctx context.Context, c accounts.Caller, p store
 			}
 			archived = &out
 		}
-		body := fmt.Sprintf("@%s programó el borrado del proyecto. Queda archivado y se borra el %s (UTC). Si no debe borrarse, cancélalo aquí antes:",
-			c.Actor.Handle, at.UTC().Format("2006-01-02 15:04"))
-		if err := mailOwners(in, tx, org, p.Slug, "se va a borrar", body, "/ajustes/borrado-programado"); err != nil {
+		body := func(ctx context.Context) string {
+			return textos.EntregaACorreoProgramado.T(ctx, c.Actor.Handle, at.UTC().Format("2006-01-02 15:04"))
+		}
+		if err := mailOwners(in, tx, org, p.Slug, textos.EntregaASeVaABorrar, body, "/ajustes/borrado-programado"); err != nil {
 			return err
 		}
 		return audit.Write(in, q, audit.Event{OrgID: &org, Action: ActDeletionScheduled, ResourceKind: "project", ResourceID: p.Slug, IP: c.IP,
@@ -199,7 +219,8 @@ func (s *Service) CancelDelete(ctx context.Context, c accounts.Caller, p store.P
 		var was bool
 		err := tx.QueryRow(in, "DELETE FROM project_deletions WHERE project_id = $1 RETURNING was_archived", p.ID).Scan(&was)
 		if errors.Is(err, pgx.ErrNoRows) {
-			return conflict("«%s» no tiene ningún borrado programado.", p.Slug)
+			return textos.EntregaAConFrase(conflict("%s", textos.EntregaANoProgramado.T(textos.EntregaAES(), p.Slug)),
+				func(ctx context.Context) string { return textos.EntregaANoProgramado.T(ctx, p.Slug) })
 		}
 		if err != nil {
 			return err
@@ -234,7 +255,7 @@ type dueDeletion struct {
 // RunDueDeletions cumple los borrados vencidos y devuelve cuántos proyectos borró. Una fila que el trabajo no había visto en
 // horas no se cumple: se aplaza DeletionGrace, para que un respaldo restaurado no borre lo que ya se había cancelado.
 func (s *Service) RunDueDeletions(ctx context.Context) (int, error) {
-	all := rls.Maintenance(ctx, "borrados programados de cualquier organización")
+	all := rls.Maintenance(ctx, "borrados programados de cualquier organización") // idioma: no (registro o guardado)
 	stale, err := s.Pool.Exec(all, `UPDATE project_deletions SET delete_at = now() + make_interval(secs => $1),
 			error = 'Se aplazó: el servidor estuvo parado o se restauró un respaldo.'
 		WHERE delete_at <= now() AND seen_at < now() - make_interval(secs => $2)`, DeletionGrace.Seconds(), deletionStale.Seconds())
@@ -270,7 +291,7 @@ func (s *Service) RunDueDeletions(ctx context.Context) (int, error) {
 		ok, err := s.runDeletion(all, d)
 		if err != nil {
 			// En la página solo sale lo que ya estaba escrito para una persona; el detalle va al registro.
-			shown, said := "No se pudo borrar; se volverá a intentar.", (*accounts.Error)(nil)
+			shown, said := "No se pudo borrar; se volverá a intentar.", (*accounts.Error)(nil) // idioma: no (registro o guardado)
 			if errors.As(err, &said) {
 				shown = said.Msg
 			}
@@ -303,16 +324,18 @@ func (s *Service) runDeletion(ctx context.Context, d dueDeletion) (bool, error) 
 		return false, why
 	}
 	if why != nil || !p.ArchivedAt.Valid {
-		reason := "el proyecto está reabierto"
+		reason := textos.EntregaAReabierto.En(idioma.ES)
+		said := textos.EntregaAFrase(textos.EntregaAReabierto.T)
 		if why != nil {
 			reason = why.Error()
+			said = func(ctx context.Context) string { return textos.EntregaAMensaje(ctx, why) }
 		}
 		err := s.inOrg(ctx, p.OrgID, func(in context.Context, tx pgx.Tx, q *store.Queries) error {
 			if _, err := tx.Exec(in, "DELETE FROM project_deletions WHERE project_id = $1", p.ID); err != nil {
 				return err
 			}
-			if err := mailOwners(in, tx, p.OrgID, p.Slug, "no se borró", "Venció el plazo del borrado programado y no se borró: "+reason+
-				". La programación quedó anulada.", "/ajustes/borrado-programado"); err != nil {
+			body := func(ctx context.Context) string { return textos.EntregaAVencioSinBorrar.T(ctx, said(ctx)) }
+			if err := mailOwners(in, tx, p.OrgID, p.Slug, textos.EntregaANoSeBorro, body, "/ajustes/borrado-programado"); err != nil {
 				return err
 			}
 			return audit.Write(in, q, audit.Event{OrgID: &p.OrgID, ActorKind: "system", OnBehalfOf: &d.by, Action: ActDeletionCancelled,
@@ -330,7 +353,7 @@ func (s *Service) runDeletion(ctx context.Context, d dueDeletion) (bool, error) 
 	}
 	// Ya está borrado: que el aviso no salga no lo deshace ni hace repetirlo.
 	if err := s.inOrg(ctx, p.OrgID, func(in context.Context, tx pgx.Tx, _ *store.Queries) error {
-		return mailOwners(in, tx, p.OrgID, p.Slug, "se borró", deletionDone(res), "")
+		return mailOwners(in, tx, p.OrgID, p.Slug, textos.EntregaASeBorro, func(ctx context.Context) string { return deletionDone(ctx, res) }, "")
 	}); err != nil {
 		slog.Warn("borrado programado: cumplido, sin poder avisar a los dueños", "proyecto", p.ID, "error", err)
 	}

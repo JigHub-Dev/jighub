@@ -3,7 +3,6 @@ package webhooks
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"net/url"
 	"regexp"
 	"strings"
@@ -12,8 +11,10 @@ import (
 
 	"github.com/google/uuid"
 
+	"jighub/internal/idioma"
 	"jighub/internal/secretbox"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // Avisos a Telegram por la Bot API (`sendMessage`). La persona no da una dirección: da el token del bot y el chat. El token va
@@ -36,10 +37,10 @@ const (
 
 // Errores de un webhook de Telegram. Ninguno repite lo que se escribió.
 var (
-	ErrTelegramToken = errors.New("falta el token del bot o no es válido: pégalo entero como lo da @BotFather (número, dos puntos y la clave)")
-	ErrTelegramChat  = errors.New("falta el chat o no es válido: un número (el de un grupo empieza por -) o el @nombre de un canal")
-	ErrTelegramURL   = errors.New("un webhook de Telegram no lleva dirección: deja ese campo vacío y da el token del bot y el chat")
-	ErrURLIsTelegram = errors.New("para avisar a Telegram elige el formato telegram y da el token del bot y el chat, no una dirección")
+	ErrTelegramToken = idioma.NuevoError(textos.EnjambreAccesoTelegramToken)
+	ErrTelegramChat  = idioma.NuevoError(textos.EnjambreAccesoTelegramChat)
+	ErrTelegramURL   = idioma.NuevoError(textos.EnjambreAccesoTelegramDireccion)
+	ErrURLIsTelegram = idioma.NuevoError(textos.EnjambreAccesoTelegramEsDireccion)
 )
 
 var (

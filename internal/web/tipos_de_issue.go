@@ -9,8 +9,10 @@ import (
 	"jighub/internal/accounts"
 	"jighub/internal/audit"
 	"jighub/internal/authz"
+	"jighub/internal/idioma"
 	"jighub/internal/issues"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 	"jighub/internal/web/vistas/vtrabajo"
 )
@@ -44,10 +46,10 @@ func (s *Server) orgTypes(w http.ResponseWriter, r *http.Request, u store.User, 
 	list, err := s.issues.Types(r.Context(), org.ID)
 	if err != nil {
 		s.logErr(r, err)
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer los tipos de issue", "Vuelve a intentarlo.")
+		s.fail(w, r, http.StatusInternalServerError, textos.IssuesNNoLeerTipos.T(r.Context()), textos.IssuesNVuelveIntentar.T(r.Context()))
 		return
 	}
-	s.render(w, r, http.StatusOK, vtrabajo.OrgTypesPage(vtrabajo.OrgTypesVM{OrgVM: s.orgBase(w, r, u, c, org, role, "tipos", "Tipos de issue"), IssueTypes: list}))
+	s.render(w, r, http.StatusOK, vtrabajo.OrgTypesPage(vtrabajo.OrgTypesVM{OrgVM: s.orgBase(w, r, u, c, org, role, "tipos", textos.IssuesNTiposIssue.T(r.Context())), IssueTypes: list}))
 }
 
 func (s *Server) typeAudit(r *http.Request, c accounts.Caller, org store.Organization, action, id string) {
@@ -59,7 +61,7 @@ func (s *Server) typeDone(w http.ResponseWriter, r *http.Request, org store.Orga
 	to := "/orgs/" + org.Slug + "/tipos-de-issue"
 	for _, e := range []error{issues.ErrTypeName, issues.ErrTypeReserved, issues.ErrTypeColor, issues.ErrTypeTaken, issues.ErrTypeLimit, issues.ErrType} {
 		if errors.Is(err, e) {
-			s.avisoSet(w, "aviso", vbase.Capitalize(e.Error())+".")
+			s.avisoSet(w, "aviso", vbase.Capitalize(idioma.Mensaje(r.Context(), e))+".")
 			http.Redirect(w, r, to, http.StatusSeeOther)
 			return
 		}
@@ -76,7 +78,7 @@ func (s *Server) orgTypeCreate(w http.ResponseWriter, r *http.Request, _ store.U
 	if err == nil {
 		s.typeAudit(r, c, org, audit.IssueTypeCreated, t.ID.String())
 	}
-	s.typeDone(w, r, org, err, "Tipo creado.")
+	s.typeDone(w, r, org, err, textos.IssuesNTipoCreado.T(r.Context()))
 }
 
 func (s *Server) orgTypeEdit(w http.ResponseWriter, r *http.Request, _ store.User, c accounts.Caller) {
@@ -93,7 +95,7 @@ func (s *Server) orgTypeEdit(w http.ResponseWriter, r *http.Request, _ store.Use
 	if err == nil {
 		s.typeAudit(r, c, org, audit.IssueTypeUpdated, id.String())
 	}
-	s.typeDone(w, r, org, err, "Tipo guardado.")
+	s.typeDone(w, r, org, err, textos.IssuesNTipoGuardado.T(r.Context()))
 }
 
 func (s *Server) orgTypeDelete(w http.ResponseWriter, r *http.Request, _ store.User, c accounts.Caller) {
@@ -110,5 +112,5 @@ func (s *Server) orgTypeDelete(w http.ResponseWriter, r *http.Request, _ store.U
 	if err == nil {
 		s.typeAudit(r, c, org, audit.IssueTypeDeleted, id.String())
 	}
-	s.typeDone(w, r, org, err, "Tipo borrado. Sus issues quedaron sin tipo.")
+	s.typeDone(w, r, org, err, textos.IssuesNTipoBorrado.T(r.Context()))
 }

@@ -32,16 +32,18 @@ func (a *API) readable(h handler) handler {
 		var mu sync.Mutex
 		known := map[uuid.UUID]bool{}
 		f := func(ctx context.Context, id uuid.UUID) bool {
-			mu.Lock()
-			defer mu.Unlock()
-			if v, found := known[id]; found {
-				return v
+			mu.Lock() // nunca mientras se consulta: con db.Juntas la otra lectura se quedaría esperando
+			good, found := known[id]
+			mu.Unlock()
+			if found {
+				return good
 			}
-			good := false
 			if p, err := a.d.Q.ProjectByID(ctx, id); err == nil {
 				good = a.d.Authz.Can(ctx, c.actor, authz.ProjectRead, authz.ProjectRes(p))
 			}
+			mu.Lock()
 			known[id] = good
+			mu.Unlock()
 			return good
 		}
 		member := func(ctx context.Context, id uuid.UUID) bool { // `cola:` en las búsquedas: la cola es de los miembros

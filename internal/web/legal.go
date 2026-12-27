@@ -78,7 +78,7 @@ func (s *Server) newAccount(r *http.Request, u store.User, via string) {
 			slog.ErrorContext(r.Context(), "no se pudo registrar la aceptación de las condiciones", "usuario", u.Handle, "error", err)
 		}
 	}
-	ctx := rls.Maintenance(r.Context(), "espacio personal de una cuenta nueva")
+	ctx := rls.Maintenance(r.Context(), "espacio personal de una cuenta nueva") // idioma: no
 	if err := s.accounts.CreatePersonalSpace(ctx, u, clientIP(r)); err != nil {
 		slog.ErrorContext(r.Context(), "no se pudo crear el espacio personal", "usuario", u.Handle, "error", err)
 	}

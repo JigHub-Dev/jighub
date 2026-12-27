@@ -2,6 +2,7 @@ package vrevision
 
 import (
 	"strings"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 )
 
@@ -10,7 +11,7 @@ import (
 templ propOverlaps(vm vbase.PropVM) {
 	if len(vm.Overlaps) > 0 {
 		<p class="mut">
-			También tocan estos archivos:
+			{ textos.RevisionPropuestasTambienTocan.T(ctx) }
 			for i, o := range vm.Overlaps {
 				if i > 0 {
 					{ ", " }

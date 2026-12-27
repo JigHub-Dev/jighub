@@ -34,7 +34,6 @@ type exploreInput struct {
 	Language   string `json:"language,omitempty"`
 	LikeOf     string `json:"similar_to,omitempty" jsonschema:"org/proyecto: los parecidos a ese (ignora los otros filtros)"`
 	Collection string `json:"collection,omitempty" jsonschema:"dirección de una colección (ver list_collections): sus proyectos (ignora los otros filtros)"`
-	ForYou     bool   `json:"for_you,omitempty" jsonschema:"sugeridos por lo que sigues y destacas, con la razón de cada uno (ignora los otros filtros; pide user.community)"`
 	cursorInput
 	textInput
 }
@@ -124,8 +123,7 @@ func (s *session) exploreProjects(ctx context.Context, in exploreInput) (string,
 			People   int  `json:"people"`
 			Reviewed bool `json:"reviewed"`
 		} `json:"week"`
-		HelpWanted int      `json:"help_wanted"`
-		Reasons    []string `json:"reasons"`
+		HelpWanted int `json:"help_wanted"`
 	}]
 	if in.License != "" {
 		q.Set("licencia", in.License)
@@ -147,9 +145,6 @@ func (s *session) exploreProjects(ctx context.Context, in exploreInput) (string,
 		}
 		from = withCursor(base+"/similar", in.Cursor)
 	}
-	if in.ForYou {
-		from, in.Collection = withCursor("/api/v1/explore/for-you?limit=20", in.Cursor), ""
-	}
 	if in.Collection != "" {
 		var col struct {
 			Items json.RawMessage `json:"items"`
@@ -168,8 +163,8 @@ func (s *session) exploreProjects(ctx context.Context, in exploreInput) (string,
 	t := newText(ctx, in.textInput)
 	if len(list.Data) == 0 {
 		why := "No hay proyectos con ese filtro."
-		if !in.ForYou && in.Collection == "" && in.LikeOf == "" && unfiltered(q) {
-			why = "Ningún proyecto público pidió salir en Explorar (lo marca quien lo lleva, en Ajustes, Presentación). Los que ves tú: my_work."
+		if in.Collection == "" && in.LikeOf == "" && unfiltered(q) {
+			why = "Ningún proyecto público pidió salir en Explorar (lo marca quien lo lleva, en Ajustes → General → Presentación). Los que ves tú: my_work."
 		}
 		t.line("%s", why)
 		return t.finish(), nil
@@ -186,9 +181,6 @@ func (s *session) exploreProjects(ctx context.Context, in exploreInput) (string,
 		}
 		if p.HelpWanted > 0 {
 			why += fmt.Sprintf(" Busca ayuda (tareas libres: %d).", p.HelpWanted)
-		}
-		for _, reason := range p.Reasons {
-			why += " " + t.inline(reason, 200) + "."
 		}
 		t.line("- %s/%s (%d estrellas)%s %s [%s]", p.Org, p.Project, p.Stars, why, t.inline(p.Description, 100), t.inline(strings.Join(p.Topics, ", "), 120))
 	}

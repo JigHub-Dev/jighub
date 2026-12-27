@@ -1,8 +1,10 @@
 package vcodigo
 
 import (
+	"context"
 	"jighub/internal/historiaprueba"
 	"jighub/internal/jigd"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 	"net/url"
 )
@@ -23,14 +25,14 @@ func TestHref(base, name string) string {
 }
 
 // testStatus dice en una etiqueta y una frase cómo está la prueba.
-func testStatus(status string) (kind, label, detail string) {
+func testStatus(ctx context.Context, status string) (kind, label, detail string) {
 	switch status {
 	case historiaprueba.Falla:
-		return "peligro", "falla ahora", "Hay algo abierto que la nombra, o la corrida más nueva la vio fallar."
+		return "peligro", textos.EntregaDTestFailsNow.T(ctx), textos.EntregaDTestFailsNowDetail.T(ctx)
 	case historiaprueba.EnRacha:
-		return "aviso", "falló desde el último verde", "La corrida más nueva no la nombra."
+		return "aviso", textos.EntregaDTestInStreak.T(ctx), textos.EntregaDTestInStreakDetail.T(ctx)
 	case historiaprueba.SinRojo:
-		return "neutro", "nada rojo la nombra", "jig la recuerda de antes."
+		return "neutro", textos.EntregaDTestNotRed.T(ctx), textos.EntregaDTestNotRedDetail.T(ctx)
 	}
-	return "neutro", "sin datos", "Nada de lo que jig guarda la nombra. No quiere decir que no haya fallado nunca."
+	return "neutro", textos.EntregaDTestNoData.T(ctx), textos.EntregaDTestNoDataDetail.T(ctx)
 }

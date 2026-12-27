@@ -21,11 +21,11 @@ var bajaSeQuita = strings.Fields(`
 account_emails.user_id analysis_follow.user_id agent_errands.account agent_errands.author agent_grants.user_id agent_hours.agent_id agent_limits.agent_id agent_progress.account agent_queue_rules.agent_id agent_token_usage.account_id
 agent_transfers.agent_id agent_transfers.from_user agent_transfers.to_user
 agent_trunks.agent_id api_tokens.user_id api_usage.user_id app_installations.user_id auth_ceremonies.user_id
-avatars.user_id board_user_views.user_id board_view_defaults.user_id client_versions.user_id code_searches.user_id code_watches.user_id
+avatars.user_id client_versions.user_id code_searches.user_id code_watches.user_id
 conv_comments.pending_by
 conv_notices.recipient_user_id conv_reactions.user_id conv_subscriptions.user_id device_codes.decided_by
 discussion_follows.user_id discussion_poll_picks.user_id discussion_poll_votes.user_id discussion_votes.user_id email_authorship_optouts.user_id email_confirmations.user_id
-environment_deployers.user_id file_views.user_id follows.followee_user_id follows.follower_id
+change_seen.user_id environment_deployers.user_id file_views.user_id follows.followee_user_id follows.follower_id
 former_security_addresses.user_id freeze_passes.user_id held_contributions.author_id help_credits.user_id help_offers.root_id help_offers.user_id identities.user_id incident_owners.user_id incident_queue_auto.user_id
 issue_assignees.user_id issue_claims.user_id issue_filter_alerts.user_id issue_filters.owner_id issue_images.uploader_id
 issue_import_people.user_id issue_queue.holder_user issue_queue_askers.assignee_id issue_queue_askers.user_id jig_name_links.user_id known_devices.user_id login_alerts.user_id
@@ -36,25 +36,27 @@ profile_designs.user_id profile_links.user_id profile_pins.owner_user_id profile
 project_access_requests.user_id project_roles.user_id project_subscriptions.user_id proposal_assignees.user_id proposal_auto_merges.requested_by proposal_backports.requested_by
 proposal_file_views.user_id proposal_review_requests.user_id push_devices.user_id recovery_codes.user_id release_notices_pending.user_id release_watches.user_id
 reputation.user_id reputation_marks.user_id saved_later.user_id saved_replies.user_id scim_resources.user_id scim_team_pending.user_id
-second_factor_challenges.user_id sessions.user_id snippets.owner_id sponsor_profiles.user_id sponsorships.sponsor_id
+second_factor_challenges.user_id sessions.user_id sponsor_profiles.user_id sponsorships.sponsor_id
 stars.user_id storage_grants.user_id takedowns.author_id takedowns.user_id team_members.user_id team_mention_sends.account token_budgets.account_id topic_follows.user_id
-trust_policies.agent_id user_blocks.blocker_id user_issue_views.user_id user_totp.user_id webauthn_credentials.user_id
+trust_policies.agent_id user_blocks.blocker_id user_issue_views.user_id user_totp.user_id waiting_snoozes.user_id
+webauthn_credentials.user_id
 webhooks.daily_by`)
 
 // Por qué se conserva cada una.
 var bajaSeQueda = map[string]string{
 	"lo que escribió o hizo, firmado por la cuenta ya sin datos": `
 help_credits.recorded_by help_offers.replied_by
-board_status_updates.author_id
 change_authorship.author_id change_authorship.merger_id change_checks.reported_by_id change_marks.merger_id
 conv_comments.author_id conv_events.charged_to conv_revisions.by_id deployment_events.actor_id
 deployments.decided_by_id deployments.requested_by_id discussions.author_id incident_notes.author_id
 instance_announcement.author_id issue_queue_attempts.written_by issue_queue_done.holder_user issues.author_id land_reviews.reviewer_id org_member_invites.invited_by
 package_versions.published_by_id proposal_review_requests.requested_by proposal_verdicts.reviewer_id
-proposals.author_id release_attachments.uploaded_by_id review_requests.requested_by_id
+proposals.author_id release_attachments.uploaded_by_id request_file_versions.by_id request_files.created_by request_files.owner_id
+request_proofs.created_by request_proofs.owner_id
+request_undos.created_by review_requests.requested_by_id
 review_requests.requested_user_id security_report_messages.author_id security_reports.reporter_id
-service_incident_updates.author_id service_incidents.opened_by snippet_comments.author_id snippet_versions.by_id swarm_notes.author
-snippets.created_by snippets.forked_owner task_runs.actor_id wiki_images.uploaded_by wiki_pages.solo_author_id
+service_incident_updates.author_id service_incidents.opened_by swarm_notes.author
+task_runs.actor_id wiki_images.uploaded_by wiki_pages.solo_author_id
 wiki_revisions.author_id wiki_suggestions.author_id`,
 	"moderación y bloqueos: siguen valiendo y pasan a otra cuenta con el mismo correo": `
 account_suspensions.suspended_by account_suspensions.user_id analysis_dismissal.dismissed_by app_listings.reviewed_by
@@ -64,7 +66,7 @@ land_reviews.body_purged_by_id land_reviews.resolution_purged_by_id leaked_secre
 moderation_actions.undone_by org_interaction_limits.created_by org_interaction_limits.lifted_by org_blocks.created_by org_blocks.user_id project_blocks.created_by project_blocks.user_id
 project_sites.blocked_by proposal_verdicts.closed_by purge_requests.cancelled_by purge_requests.confirmed_by
 purge_requests.requested_by reports.reporter_id reports.resolved_by reports.target_user_id sanctions.created_by
-sanctions.lifted_by sanctions.user_id snippets.hidden_by user_blocks.blocked_id`,
+sanctions.lifted_by sanctions.user_id user_blocks.blocked_id`,
 	"constancia que se conserva: sin IP, anulada, revocada, vencida o cancelada": `
 account_imports.requested_by agent_questions.answered_by agent_questions.asker agent_questions.reviewed_by api_token_org_cuts.cut_by
 queue_breaker_stops.agent_user queue_breaker_stops.responsible
@@ -81,7 +83,7 @@ webhooks.created_by wiki_suggestions.decided_by`,
 project_help_wanted.marked_by
 oauth_grant_org_approvals.approved_by trust_policy_org_approvals.approved_by environments.locked_by_id freeze_passes.approved_by
 agent_grants.set_by agent_hours.updated_by agent_limits.set_by agent_queue_rules.updated_by agent_trunks.updated_by analysis_proposal_report.uploaded_by analysis_report.uploaded_by test_report.uploaded_by
-app_installations.installed_by audit_streams.created_by automation_rules.created_by boards.created_by
+app_installations.installed_by audit_streams.created_by automation_rules.created_by
 collections.created_by first_contribution_holds.enabled_by org_first_contribution_holds.enabled_by org_open_caps.updated_by freeze_windows.cancelled_by freeze_windows.created_by instance_settings.updated_by
 issue_filters.created_by issue_import_people.proposed_by issue_queue.added_by issue_queue_done.added_by issue_queue_closed.added_by issue_queue_attempts.erased_by jig_name_links.created_by
 oauth_apps.created_by oauth_org_apps.approved_by oauth_org_settings.updated_by org_agent_ceiling.updated_by org_autolinks.created_by
@@ -91,7 +93,7 @@ org_member_privileges.updated_by org_new_project_settings.updated_by org_quota_o
 project_conduct.updated_by project_covers.uploaded_by project_halts.halted_by project_interaction.updated_by project_redirects.transferred_by
 project_roles.created_by project_roles.expires_set_by project_rules.updated_by project_sites.enabled_by
 project_templates.marked_by projects.archived_by projects.created_by recurring_issues.created_by
-issue_plan_pauses.paused_by renamed_names.renamed_by reputation_marks.created_by runner_projects.added_by snippets.trashed_by
+issue_plan_pauses.paused_by renamed_names.renamed_by reputation_marks.created_by runner_projects.added_by
 sso_connections.created_by stall_alert_settings.updated_by queue_breakers.updated_by queue_breaker_stops.lifted_by storage_grants.set_by swarm_notes.obsolete_by swarm_notes.pinned_by
 task_accepts.accepted_by task_retention.updated_by task_secret_runners.added_by
 task_secrets.updated_by token_budgets.set_by topic_info.updated_by trust_policies.created_by`,
@@ -206,6 +208,10 @@ func TestBorrarLaCuentaAnulaLoPendiente(t *testing.T) {
 	window := id(`INSERT INTO freeze_windows (project_id, starts_at, ends_at, reason) VALUES ($1, now(), now() + interval '1 day', 'corte') RETURNING id`, jig)
 	e.sql(t, `INSERT INTO freeze_passes (project_id, window_id, user_id, reason, expires_at) VALUES ($1, $2, $3, 'urgente', now() + interval '1 day')`, jig, window, pia.ID)
 
+	// Lo que dejó para después, y lo de mara.
+	e.sql(t, `INSERT INTO waiting_snoozes (user_id, thing, until) VALUES ($1, 'issue:equipo/jig:31', now() + interval '1 day'),
+		($2, 'issue:equipo/jig:99', now() + interval '1 day')`, pia.ID, mara.ID)
+
 	// Cuentas de ritmo, tope de su agente y seguimientos.
 	e.sql(t, `INSERT INTO member_invites_sent (user_id) VALUES ($1)`, pia.ID)
 	e.sql(t, `INSERT INTO team_mention_sends (account, created_at) VALUES ($1, now())`, pia.ID)
@@ -280,6 +286,11 @@ func TestBorrarLaCuentaAnulaLoPendiente(t *testing.T) {
 			VALUES ($1, 'miembros', 'ruido', $2, now() + interval '1 day')`, org, mara.ID)
 	}
 
+	// La prueba de un pedido que escribió su agente y la de mara.
+	e.sql(t, `INSERT INTO request_proofs (project_id, issue_number, rev, what, shots, created_by, owner_id, created_by_name, agent)
+		VALUES ($1, 31, 1, 'prueba de pia-bot', '[{"caption":"pie de pia-bot"}]', $2, $3, 'pia-bot', true),
+		       ($1, 31, 2, 'prueba ajena', '[]', $4, $4, 'mara', false)`, jig, bot, pia.ID, mara.ID)
+
 	// La descarga, antes de borrar.
 	c := accounts.Caller{Actor: authz.ActorOf(pia)}
 	data, err := svc.Export(ctx, c, "http://localhost:8080")
@@ -288,7 +299,7 @@ func TestBorrarLaCuentaAnulaLoPendiente(t *testing.T) {
 	}
 	for _, key := range []string{"paginas_de_wiki", "imagenes_de_wiki", "reacciones", "votos", "invitaciones_recibidas", "enlaces_de_invitacion_que_usaste",
 		"asignaciones", "temas_que_sigues", "politicas_de_ci", "cuentas_que_trajiste", "tokens", "reportes_de_seguridad",
-		"gasto_de_tokens", "intentos_de_la_cola", "notas_para_agentes", "recados_a_agentes", "en_que_van_tus_agentes", "tareas_que_pediste", "borrados_de_proyectos_que_programaste", "tareas_de_la_cola_terminadas"} {
+		"gasto_de_tokens", "intentos_de_la_cola", "notas_para_agentes", "recados_a_agentes", "en_que_van_tus_agentes", "tareas_que_pediste", "borrados_de_proyectos_que_programaste", "tareas_de_la_cola_terminadas", "pruebas_de_pedidos", "pospuesto_en_lo_que_espera_por_ti"} {
 		raw, err := json.Marshal(data[key])
 		if err != nil {
 			t.Fatal(err)
@@ -301,12 +312,12 @@ func TestBorrarLaCuentaAnulaLoPendiente(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, other := range []string{"modelo-ajeno", "nota ajena", "aviso de mara", "mara-terminado", "recado de mara", "avance ajeno"} {
+	for _, other := range []string{"modelo-ajeno", "nota ajena", "aviso de mara", "mara-terminado", "recado de mara", "avance ajeno", "prueba ajena", "equipo/jig:99"} {
 		if strings.Contains(string(all), other) {
 			t.Errorf("la descarga trae %q, que es de otra persona", other)
 		}
 	}
-	for _, want := range []string{`"cargos":["security"]`, `"anulado_en":["equipo"]`, `"anulada_en":["equipo"]`, "compiladores", "pia-fuera", "modelo-de-pia", "probé otra cosa"} {
+	for _, want := range []string{`"cargos":["security"]`, `"anulado_en":["equipo"]`, `"anulada_en":["equipo"]`, "compiladores", "pia-fuera", "modelo-de-pia", "probé otra cosa", "prueba de pia-bot", "pie de pia-bot"} {
 		if !strings.Contains(string(all), want) {
 			t.Errorf("la descarga no trae %s", want)
 		}
@@ -331,6 +342,7 @@ func TestBorrarLaCuentaAnulaLoPendiente(t *testing.T) {
 		what, query string
 		want        int
 	}{
+		{"lo que mara dejó para después se queda", `SELECT count(*) FROM waiting_snoozes`, 1},
 		{"la reacción de mara se queda", `SELECT count(*) FROM conv_reactions`, 1},
 		{"el turno en la cola se suelta", `SELECT count(*) FROM issue_queue WHERE holder = '' AND expires_at IS NULL AND release_reason = 'cuenta borrada'`, 1},
 		{"la pregunta se retira", `SELECT count(*) FROM agent_questions WHERE state = 'withdrawn'`, 1},
@@ -356,6 +368,8 @@ func TestBorrarLaCuentaAnulaLoPendiente(t *testing.T) {
 		{"la pregunta se queda sin el nombre del agente", `SELECT count(*) FROM agent_questions WHERE agent LIKE 'cuenta-borrada-%'`, 1},
 		{"la nota para agentes se queda sin el nombre de la cuenta", `SELECT count(*) FROM swarm_notes WHERE body = 'aviso de pia-bot' AND agent LIKE 'cuenta-borrada-%' AND author_name = agent`, 1},
 		{"la tarea pedida ya no avisa a nadie", `SELECT count(*) FROM task_marks WHERE kind LIKE 'pide:%'`, 0},
+		{"la prueba de su agente se queda sin el nombre", `SELECT count(*) FROM request_proofs WHERE what = 'prueba de pia-bot' AND created_by_name LIKE 'cuenta-borrada-%'`, 1},
+		{"la prueba de mara no se toca", `SELECT count(*) FROM request_proofs WHERE what = 'prueba ajena' AND created_by_name = 'mara'`, 1},
 		{"lo de mara no se toca", `SELECT count(*) FROM conv_comments WHERE body = 'de mara' AND author_name = 'mara'`, 1},
 	} {
 		if n := e.cuenta(t, check.query); n != check.want {

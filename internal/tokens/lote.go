@@ -4,14 +4,17 @@ package tokens
 // todos sus tokens van a fallar por lo mismo. Create vuelve a comprobarlo todo; esto no autoriza nada.
 
 import (
+	"context"
 	"strings"
 	"time"
+
+	"jighub/internal/textos"
 )
 
 // CheckRequest mira lo que del pedido no depende de quién sea el titular: nombre, permisos, entornos y plazo.
 func CheckRequest(in CreateInput) error {
 	if name := strings.TrimSpace(in.Name); name == "" || len(name) > 80 {
-		return bad("Ponle un nombre al token (hasta 80 caracteres) para reconocerlo después.")
+		return bad(textos.CuentasTokensPonNombre)
 	}
 	perms, err := normalizePerms(in.Permissions)
 	if err != nil {
@@ -21,7 +24,9 @@ func CheckRequest(in CreateInput) error {
 		return err
 	}
 	if in.TTL != 0 && (in.TTL < time.Hour || in.TTL > MaxTTL) {
-		return bad("El vencimiento va de 1 hora a %d días.", int(MaxTTL.Hours()/24))
+		return badWith(func(ctx context.Context) string {
+			return textos.CuentasTokensVencimiento.T(ctx, int(MaxTTL.Hours()/24))
+		})
 	}
 	return nil
 }

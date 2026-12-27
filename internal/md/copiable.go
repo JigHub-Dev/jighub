@@ -73,7 +73,7 @@ func writeMarked(b *strings.Builder, s string, from, to int, marks *int) {
 		case hide && *marks > 0:
 			*marks--
 			// La marca no se selecciona (readme.css): tampoco va en una copia a mano.
-			fmt.Fprintf(b, `<span class="car-oculto" title="Carácter que no se ve: no se copia">U+%04X</span>`, r)
+			fmt.Fprintf(b, `<span class="car-oculto" title="Carácter que no se ve: no se copia">U+%04X</span>`, r) // idioma: no: se traduce al pintar (EnIdioma)
 		case hide:
 			b.WriteRune(utf8.RuneError)
 		default:

@@ -84,7 +84,7 @@ func parseUpTo(p parser.Parser, src []byte, pc parser.Context) (doc ast.Node, cu
 }
 
 // depthNotice va donde se corta: lo de encima sí tiene formato (un README, un comentario, una nota).
-const depthNotice = "Desde aquí hay demasiados bloques unos dentro de otros (listas, citas o desplegables): el resto se muestra sin formato."
+const depthNotice = "Desde aquí hay demasiados bloques unos dentro de otros (listas, citas o desplegables): el resto se muestra sin formato." // idioma: no: se traduce al pintar (EnIdioma)
 
 // unpaintedMark abre lo que no entró en el árbol: el resto sin formato y «Ver el texto original», que es el markdown crudo, con
 // lo que la página no enseña en otro texto (comentarios HTML, destinos de enlaces, texto alternativo). Lo ve quien lee la página,
@@ -111,7 +111,7 @@ func restAsText(src []byte, shown int, full string) string {
 	}
 	out := unpaintedMark + ">" + plain(src[shown:], depthNotice, full)
 	if full == "" {
-		out += "<details><summary>Ver el texto original</summary>" + preText(src) + "</details>"
+		out += "<details><summary>Ver el texto original</summary>" + preText(src) + "</details>" // idioma: no: se traduce al pintar (EnIdioma)
 	}
 	return out + "</div>"
 }

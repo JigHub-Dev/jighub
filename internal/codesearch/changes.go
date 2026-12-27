@@ -19,9 +19,11 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"jighub/internal/authz"
+	"jighub/internal/idioma"
 	"jighub/internal/rls"
 	"jighub/internal/store"
 	"jighub/internal/tapado"
+	"jighub/internal/textos"
 )
 
 // Topes de la búsqueda de cambios entre proyectos; son variables para las pruebas.
@@ -82,7 +84,7 @@ var changeKeys = map[string]string{
 func ParseChanges(raw string) (ChangeFilter, error) {
 	var f ChangeFilter
 	if len(raw) > maxChangeQuery {
-		return f, &QueryError{Reason: "La consulta es demasiado larga.", Hint: "Como mucho 300 caracteres."}
+		return f, NuevoQueryError(textos.CodigoBuscaQueryLong.T, textos.CodigoBuscaMax300)
 	}
 	terms := 0
 	for rest := strings.TrimLeft(raw, " \t"); rest != ""; rest = strings.TrimLeft(rest, " \t") {
@@ -96,16 +98,16 @@ func ParseChanges(raw string) (ChangeFilter, error) {
 		if found && val != "" {
 			switch strings.ToLower(key) {
 			case "etiqueta", "label":
-				return f, &QueryError{Reason: "etiqueta: solo vale en el Tronco de un proyecto."}
+				return f, NuevoQueryError(textos.CodigoBuscaLabelTrunk.T, idioma.Texto{})
 			case "ruta", "path":
-				return f, &QueryError{Reason: "ruta: no vale aquí.", Hint: "En el Tronco de un proyecto usa el campo «Ruta»."}
+				return f, NuevoQueryError(textos.CodigoBuscaPathNotHere.T, textos.CodigoBuscaPathField)
 			}
 		}
 		key = changeKeys[strings.ToLower(key)]
 		val = strings.TrimSpace(strings.Trim(val, `"`))
 		if found && key != "" && val != "" {
 			if neg && key != "agente" && key != "persona" {
-				return f, &QueryError{Reason: "-" + key + ": no se puede excluir.", Hint: "Solo se excluyen palabras, agente: y persona:."}
+				return f, NuevoQueryError(func(ctx context.Context) string { return textos.CodigoBuscaNoExclude.T(ctx, key) }, textos.CodigoBuscaOnlyExclude)
 			}
 			switch key {
 			case "agente":
@@ -127,12 +129,12 @@ func ParseChanges(raw string) (ChangeFilter, error) {
 				f.Tasks = append(f.Tasks, foldChange(val))
 			case "tipo":
 				if f.Kind = changeKinds[foldChange(val)]; f.Kind == "" {
-					return f, &QueryError{Reason: "No conozco el tipo «" + val + "».", Hint: "Usa tipo:cambio, tipo:reversión o tipo:importación."}
+					return f, NuevoQueryError(func(ctx context.Context) string { return textos.CodigoBuscaBadType.T(ctx, val) }, textos.CodigoBuscaTypes)
 				}
 			case "desde", "hasta":
 				day, err := time.Parse(time.DateOnly, val)
 				if err != nil || day.Year() < 1970 || day.Year() > 9999 {
-					return f, &QueryError{Reason: key + ": quiere una fecha como 2026-12-31."}
+					return f, NuevoQueryError(func(ctx context.Context) string { return textos.CodigoBuscaWantsDate.T(ctx, key) }, idioma.Texto{})
 				}
 				if key == "desde" {
 					f.Since = day
@@ -142,7 +144,7 @@ func ParseChanges(raw string) (ChangeFilter, error) {
 			case "antes":
 				n, err := strconv.ParseInt(strings.TrimPrefix(val, "@"), 10, 64)
 				if err != nil || n < 1 {
-					return f, &QueryError{Reason: "antes: quiere un cambio, como antes:@120."}
+					return f, NuevoQueryError(textos.CodigoBuscaWantsChange.T, idioma.Texto{})
 				}
 				f.Before = n
 			}
@@ -160,7 +162,7 @@ func ParseChanges(raw string) (ChangeFilter, error) {
 		}
 	}
 	if terms > maxChangeTerms {
-		return f, &QueryError{Reason: "Son demasiados términos.", Hint: "Como mucho diez palabras y filtros."}
+		return f, NuevoQueryError(textos.CodigoBuscaTooManyTerms.T, textos.CodigoBuscaTenTerms)
 	}
 	return f, nil
 }
@@ -181,7 +183,7 @@ type Change struct {
 // Lo subido con jig se guarda como `import`: se busca por lo que es, y su aviso de motivo sin publicar no cuenta como texto.
 const (
 	searchedKind   = `CASE WHEN declared_at IS NULL THEN kind WHEN of_tx IS NULL THEN 'land' ELSE 'revert' END`
-	searchedMotive = `CASE WHEN declared_at IS NOT NULL AND motive = 'motivo no publicado' THEN '' ELSE motive END`
+	searchedMotive = `CASE WHEN declared_at IS NOT NULL AND motive = 'motivo no publicado' THEN '' ELSE motive END` // idioma: no
 )
 
 // proposedBy son los @N unidos desde una propuesta de alguien de la lista que le sigue: agente: y -agente: cuentan a quien
@@ -285,7 +287,7 @@ type ChangesAcross struct {
 func ChangesEverywhere(ctx context.Context, az *authz.Authorizer, q store.Querier, db DB, actor authz.Actor, raw, after string) (ChangesAcross, error) {
 	raw = strings.TrimSpace(raw)
 	if len(raw) > 2*maxChangeQuery {
-		return ChangesAcross{}, &QueryError{Reason: "La consulta es demasiado larga."}
+		return ChangesAcross{}, NuevoQueryError(textos.CodigoBuscaQueryLong.T, idioma.Texto{})
 	}
 	rest, rng := SplitRange(raw)
 	if len(after) <= maxAfter {
@@ -301,9 +303,9 @@ func ChangesEverywhere(ctx context.Context, az *authz.Authorizer, q store.Querie
 	case err != nil:
 		return ChangesAcross{}, err
 	case !f.Active():
-		return ChangesAcross{}, &QueryError{Reason: "Falta qué buscar.", Hint: "Escribe una palabra del motivo, o un filtro como agente: o desde:."}
+		return ChangesAcross{}, NuevoQueryError(textos.CodigoBuscaNothingToFind.T, textos.CodigoBuscaMotiveHint)
 	case f.Before > 0 && rng.Project == "":
-		return ChangesAcross{}, &QueryError{Reason: "antes: solo vale con proyecto:.", Hint: "Cada proyecto tiene sus propios @N."}
+		return ChangesAcross{}, NuevoQueryError(textos.CodigoBuscaBeforeProject.T, textos.CodigoBuscaOwnChanges)
 	}
 	done, err := turn(ctx)
 	if err != nil {
@@ -338,18 +340,19 @@ func ChangesEverywhere(ctx context.Context, az *authz.Authorizer, q store.Querie
 				res.Stopped, res.Next, res.Elapsed = StopTime, last, time.Since(start)
 				return res, nil
 			}
-			why = "tardaba demasiado: búscalo en su Tronco"
+			why = textos.CodigoBuscaSlowTrunk
 		case err != nil:
 			slog.Warn("búsqueda de cambios: no se pudo leer", "proyecto", t.Name(), "error", err)
-			why = "no se pudo leer"
+			why = textos.CodigoBuscaUnreadable
 		}
 		last = t.Name()
-		if why != "" {
-			res.Unsearched = append(res.Unsearched, Unsearched{Target: t, Why: why})
+		if why != (idioma.Texto{}) {
+			res.Unsearched = append(res.Unsearched, unsearched(t, why))
 			continue
 		}
 		if hits.pathsUpTo > 0 {
-			res.Unsearched = append(res.Unsearched, Unsearched{Target: t, Why: "lo posterior a @" + strconv.FormatInt(hits.pathsUpTo, 10) + " aún no tiene sus rutas leídas"})
+			upTo := strconv.FormatInt(hits.pathsUpTo, 10)
+			res.Unsearched = append(res.Unsearched, Unsearched{Target: t, Why: textos.CodigoBuscaPathsBehind.T(ctxES, upTo), en: textos.CodigoBuscaPathsBehind.T(ctxEN, upTo)})
 		}
 		res.Searched++
 		res.Matches += len(hits.Changes)
@@ -365,24 +368,24 @@ func ChangesEverywhere(ctx context.Context, az *authz.Authorizer, q store.Querie
 }
 
 // changesIn busca en un proyecto ya autorizado. why dice por qué no se miró.
-func changesIn(ctx context.Context, db DB, t Target, f ChangeFilter, limit int) (ProjectChangeHits, string, error) {
+func changesIn(ctx context.Context, db DB, t Target, f ChangeFilter, limit int) (ProjectChangeHits, idioma.Texto, error) {
 	h := ProjectChangeHits{Target: t}
 	p := t.Project
 	if p.JigdDoubtMs != nil || p.JigdUnlinkedName != nil { // su nombre de jig puede ser hoy otro proyecto
-		return h, "no está enlazado con jig", nil
+		return h, textos.CodigoBuscaNotLinked, nil
 	}
 	ctx = rls.WithOrg(ctx, p.OrgID)
 	var tip, touch int64
 	err := db.QueryRow(ctx, `SELECT indexed_tip, touch_tip FROM trunk_index_state WHERE project_id = $1`, p.ID).Scan(&tip, &touch)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return h, "su historia todavía no se ha leído", nil
+		return h, textos.CodigoBuscaNoHistory, nil
 	}
 	if err != nil {
-		return h, "", err
+		return h, idioma.Texto{}, err
 	}
 	if f.Under != "" && touch < tip { // más allá, «no tocó esa ruta» sería mentira
 		if touch == 0 {
-			return h, "sus rutas todavía no se han leído", nil
+			return h, textos.CodigoBuscaNoPaths, nil
 		}
 		tip, h.pathsUpTo = touch, touch
 	}
@@ -393,7 +396,7 @@ func changesIn(ctx context.Context, db DB, t Target, f ChangeFilter, limit int) 
 	low := max(high-1-ChangeWindow, 0)
 	found, err := ProjectChanges(ctx, db, p.ID, f, low, high, nil, limit+1)
 	if err != nil {
-		return h, "", err
+		return h, idioma.Texto{}, err
 	}
 	switch {
 	case len(found) > limit:
@@ -403,7 +406,7 @@ func changesIn(ctx context.Context, db DB, t Target, f ChangeFilter, limit int) 
 		h.Older = low + 1
 	}
 	h.Changes = found
-	return h, "", nil
+	return h, idioma.Texto{}, nil
 }
 
 // splitPath aparta ruta: de la consulta entre proyectos: un archivo o una carpeta, sin comodines.
@@ -421,9 +424,9 @@ func splitPath(raw string) (rest, under string, err error) {
 		val = strings.TrimSuffix(strings.TrimSuffix(val, "/**"), "/*")
 		switch {
 		case under != "":
-			return "", "", &QueryError{Reason: "Solo vale una ruta:.", Hint: "Busca cada carpeta por separado."}
+			return "", "", NuevoQueryError(textos.CodigoBuscaOnePath.T, textos.CodigoBuscaEachFolder)
 		case val == "" || strings.ContainsAny(val, "*?"):
-			return "", "", &QueryError{Reason: "ruta: aquí es un archivo o una carpeta, sin comodines.", Hint: "Por ejemplo ruta:internal/auth."}
+			return "", "", NuevoQueryError(textos.CodigoBuscaPathPlain.T, textos.CodigoBuscaPathExample)
 		}
 		under = val
 	}

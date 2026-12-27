@@ -6,7 +6,6 @@ package quota
 import (
 	"context"
 	"errors"
-	"fmt"
 	"math"
 	"strconv"
 	"strings"
@@ -19,6 +18,7 @@ import (
 
 	"jighub/internal/audit"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // MaxNote es lo que puede ocupar la nota de una excepción.
@@ -29,17 +29,32 @@ const ProviderAdmin = "admin"
 
 var (
 	// ErrSingleCompany: la instalación es de una sola empresa; no hay planes ni límites que fijar.
-	ErrSingleCompany = errors.New("esta instalación es de una sola empresa (JIGHUB_MODE=single): nada se limita, así que no hay planes ni límites que fijar")
+	ErrSingleCompany = errors.New("esta instalación es de una sola empresa (JIGHUB_MODE=single): nada se limita, así que no hay planes ni límites que fijar") // idioma: no: billing pone su texto
 	// ErrNotSet: se pidió quitar una excepción que no estaba.
-	ErrNotSet = errors.New("ese límite no estaba fijado a mano")
+	ErrNotSet = errors.New("ese límite no estaba fijado a mano") // idioma: no: billing pone su texto
 	// ErrNoPlan: la clave no es de ningún plan.
-	ErrNoPlan = errors.New("ese plan no existe")
+	ErrNoPlan = errors.New("ese plan no existe") // idioma: no: billing pone su texto
 )
 
-// BadValue es un dato que no vale; el mensaje se enseña tal cual.
-type BadValue struct{ Msg string }
+// BadValue es un dato que no vale; el mensaje se enseña tal cual. Msg va en español; Mensaje, en el idioma de quien mira.
+type BadValue struct {
+	Msg  string
+	dice func(context.Context) string
+}
 
 func (e BadValue) Error() string { return e.Msg }
+
+// Mensaje es Msg en el idioma de ctx.
+func (e BadValue) Mensaje(ctx context.Context) string {
+	if e.dice == nil {
+		return e.Msg
+	}
+	return e.dice(ctx)
+}
+
+func badValue(dice func(context.Context) string) BadValue {
+	return BadValue{Msg: dice(textos.ProyectoBaseBEnEspanol), dice: dice}
+}
 
 // ResourceKeys son las claves que admiten las órdenes, en el orden en que se muestran.
 func ResourceKeys() string {
@@ -57,7 +72,7 @@ func ParseLimit(v string) (*int, error) {
 	}
 	n, err := strconv.Atoi(v)
 	if err != nil || n < 0 {
-		return nil, BadValue{"El límite es un número de 0 en adelante, o «ilimitado»."}
+		return nil, badValue(textos.ProyectoBaseBLimiteNumero.T)
 	}
 	return &n, nil
 }
@@ -65,13 +80,13 @@ func ParseLimit(v string) (*int, error) {
 // checkLimit dice si la excepción se puede guardar.
 func checkLimit(r Resource, value *int, note string) error {
 	if !r.Valid() {
-		return BadValue{"Ese recurso no existe. Los que hay: " + ResourceKeys() + "."}
+		return badValue(func(ctx context.Context) string { return textos.ProyectoBaseBRecursoNoExiste.T(ctx, ResourceKeys()) })
 	}
 	if value != nil && (*value < 0 || *value > math.MaxInt32) {
-		return BadValue{fmt.Sprintf("El límite va de 0 a %d; para no limitar, «ilimitado».", math.MaxInt32)}
+		return badValue(func(ctx context.Context) string { return textos.ProyectoBaseBLimiteRango.T(ctx, math.MaxInt32) })
 	}
 	if utf8.RuneCountInString(note) > MaxNote {
-		return BadValue{fmt.Sprintf("La nota admite %d caracteres como mucho.", MaxNote)}
+		return badValue(func(ctx context.Context) string { return textos.ProyectoBaseBNotaLarga.T(ctx, MaxNote) })
 	}
 	return nil
 }
@@ -83,7 +98,7 @@ func SetLimit(ctx context.Context, q store.Querier, org store.Organization, r Re
 		return err
 	}
 	var v *int32
-	shown := "ilimitado"
+	shown := "ilimitado" // idioma: no: detalle de auditoría
 	if value != nil {
 		n := int32(*value)
 		v, shown = &n, strconv.Itoa(*value)
@@ -92,7 +107,7 @@ func SetLimit(ctx context.Context, q store.Querier, org store.Organization, r Re
 		return err
 	}
 	ev.OrgID, ev.Action, ev.ResourceKind, ev.ResourceID = &org.ID, audit.QuotaOverrideSet, "org", org.Slug
-	ev.Detail = map[string]any{"recurso": string(r), "límite": shown, "nota": note}
+	ev.Detail = map[string]any{"recurso": string(r), "límite": shown, "nota": note} // idioma: no: detalle de auditoría
 	return audit.Write(ctx, q, ev)
 }
 
@@ -133,7 +148,7 @@ func (s *Service) SetPlan(ctx context.Context, q store.Querier, org store.Organi
 		return plan, err
 	}
 	ev.OrgID, ev.Action, ev.ResourceKind, ev.ResourceID = &org.ID, audit.BillingPlanChanged, "org", org.Slug
-	ev.Detail = map[string]any{"de": sub.PlanKey, "a": plan.Key, "por": "administración"}
+	ev.Detail = map[string]any{"de": sub.PlanKey, "a": plan.Key, "por": "administración"} // idioma: no: detalle de auditoría
 	return plan, audit.Write(ctx, q, ev)
 }
 

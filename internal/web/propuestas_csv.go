@@ -12,14 +12,15 @@ import (
 
 	"jighub/internal/proposals"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 )
 
 const proposalCSVChunk = 100
 
-var proposalCSVHeader = []string{"numero", "titulo", "estado", "borrador", "autor", "autor_es_agente", "version", "tronco",
+var proposalCSVHeader = []string{"numero", "titulo", "estado", "borrador", "autor", "autor_es_agente", "version", "tronco", // idioma: no (cabecera de datos)
 	"archivos", "lineas_de_mas", "lineas_de_menos", "creada_utc", "actualizada_utc", "unida_como", "unida_por", "unida_utc",
-	"cerrada_por", "cerrada_utc", "motivo_de_cierre", "direccion"}
+	"cerrada_por", "cerrada_utc", "motivo_de_cierre", "direccion"} // idioma: no (cabecera de datos)
 
 func init() {
 	cuentasRoutes = append(cuentasRoutes, func(s *Server, _, p *http.ServeMux) {
@@ -27,12 +28,12 @@ func init() {
 	})
 }
 
-var proposalStateEs = map[string]string{proposals.StateOpen: "abierta", proposals.StateMerged: "unida", proposals.StateClosed: "cerrada"}
+var proposalStateEs = map[string]string{proposals.StateOpen: "abierta", proposals.StateMerged: "unida", proposals.StateClosed: "cerrada"} // idioma: no (valor de datos)
 
 func (s *Server) proposalCSVRow(ref vbase.ProjectRef, x proposals.Proposal) []string {
 	yes := func(b bool) string {
 		if b {
-			return "sí"
+			return "sí" // idioma: no (valor de datos)
 		}
 		return ""
 	}
@@ -69,7 +70,7 @@ func (s *Server) proposalCSV(lim *windowLimiter) func(http.ResponseWriter, *http
 		// La primera tanda se lee antes de mandar nada: si falla, se puede decir con una página de error.
 		res, err := s.props.Search(ctx, ref.Project, q)
 		if err != nil {
-			s.fail(w, r, http.StatusInternalServerError, "No pudimos leer las propuestas", "Es un fallo nuestro; inténtalo de nuevo.")
+			s.fail(w, r, http.StatusInternalServerError, textos.RevisionPropuestasNoLeimosPropuestas.T(ctx), textos.RevisionPropuestasFalloNuestro.T(ctx))
 			return
 		}
 		out := startCSV(w, "propuestas-"+ref.Org.Slug+"-"+ref.Project.Slug, proposalCSVHeader, res.Total)

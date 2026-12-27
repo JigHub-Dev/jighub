@@ -13,7 +13,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"sort"
 	"strings"
 	"time"
@@ -24,8 +23,10 @@ import (
 	"jighub/internal/audit"
 	"jighub/internal/authz"
 	"jighub/internal/citrust"
+	"jighub/internal/idioma"
 	"jighub/internal/sso"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // CITarget es dónde vale una política: un proyecto o toda la organización (Project nil).
@@ -97,33 +98,33 @@ func (s *Service) CreateCITrust(ctx context.Context, c Caller, t CITarget, in CI
 	}
 	in.Name = strings.TrimSpace(in.Name)
 	if in.Name == "" || len(in.Name) > 80 {
-		return store.TrustPolicy{}, invalid("Ponle un nombre a la política (hasta 80 caracteres), por ejemplo «Despliegue desde main».")
+		return store.TrustPolicy{}, errFijo(KindInvalid, textos.OrgBErrCINombre)
 	}
 	issuer := strings.TrimSpace(in.IssuerURL)
 	if k, ok := citrust.KnownByKey(in.IssuerKey); ok {
 		issuer = k.URL
 	} else if in.IssuerKey != citrust.KindCustom {
-		return store.TrustPolicy{}, invalid("Elige el emisor del token de CI.")
+		return store.TrustPolicy{}, errFijo(KindInvalid, textos.OrgBErrCIEmisor)
 	}
 	if err := d.Client.CheckIssuer(issuer); err != nil {
-		return store.TrustPolicy{}, invalid("%s", capitalize(err.Error())+".")
+		return store.TrustPolicy{}, ciRefusal(err)
 	}
 	in.Audience = strings.TrimSpace(in.Audience)
 	if err := citrust.CheckAudience(in.Audience); err != nil {
-		return store.TrustPolicy{}, invalid("%s", capitalize(err.Error())+".")
+		return store.TrustPolicy{}, ciRefusal(err)
 	}
 	kind := citrust.KindOf(issuer)
 	cond, err := citrust.Parse(kind, in.Subject, in.Extra)
 	if err != nil {
-		return store.TrustPolicy{}, invalid("%s", capitalize(err.Error())+".")
+		return store.TrustPolicy{}, ciRefusal(err)
 	}
 	perms, err := citrust.NormalizePermissions(in.Permissions)
 	if err != nil {
-		return store.TrustPolicy{}, invalid("%s", capitalize(err.Error())+".")
+		return store.TrustPolicy{}, ciRefusal(err)
 	}
 	ttl, err := citrust.ClampTTL(in.TTLSeconds)
 	if err != nil {
-		return store.TrustPolicy{}, invalid("%s", capitalize(err.Error())+".")
+		return store.TrustPolicy{}, ciRefusal(err)
 	}
 	agent, err := s.ciAgent(ctx, c, t, in.AgentHandle)
 	if err != nil {
@@ -131,7 +132,7 @@ func (s *Service) CreateCITrust(ctx context.Context, c Caller, t CITarget, in CI
 	}
 	if kind == citrust.KindCustom { // un emisor propio se comprueba una vez; GitHub y GitLab se conocen
 		if err := d.Client.CheckWorkloadIssuer(ctx, issuer); err != nil {
-			return store.TrustPolicy{}, invalid("No pude leer las claves de ese emisor (%s). Revisa la dirección: debe publicar /.well-known/openid-configuration.", err.Error())
+			return store.TrustPolicy{}, errCon1(KindInvalid, textos.OrgBErrCIClaves, err.Error())
 		}
 	}
 	rawCond, err := json.Marshal(cond)
@@ -148,7 +149,7 @@ func (s *Service) CreateCITrust(ctx context.Context, c Caller, t CITarget, in CI
 			return err
 		}
 		if n >= citrust.MaxPolicies {
-			return invalid("La organización ya tiene %d políticas de CI, que es el máximo. Borra las que no uses.", citrust.MaxPolicies)
+			return errCon1(KindInvalid, textos.OrgBErrCIMaximo, citrust.MaxPolicies)
 		}
 		by := c.Actor.ID
 		var pid *uuid.UUID
@@ -163,7 +164,7 @@ func (s *Service) CreateCITrust(ctx context.Context, c Caller, t CITarget, in CI
 			Detail: ciDetail(t, pol, agent.Handle, cond)}.By(c.Actor))
 	})
 	if isUnique(err) {
-		return store.TrustPolicy{}, conflict("Ya hay una política llamada «%s» en esta organización.", in.Name)
+		return store.TrustPolicy{}, errCon1(KindConflict, textos.OrgBErrCIRepetida, in.Name)
 	}
 	if err == nil {
 		MailPendingApproval(ctx, s.q, pol.ID)
@@ -185,38 +186,38 @@ func ciDetail(t CITarget, p store.TrustPolicy, agent string, cond citrust.Condit
 func (s *Service) ciAgent(ctx context.Context, c Caller, t CITarget, handle string) (store.User, error) {
 	handle = strings.ToLower(strings.TrimSpace(handle))
 	if handle == "" {
-		return store.User{}, invalid("Elige el agente de jighub en el que se convierte el trabajo de CI.")
+		return store.User{}, errFijo(KindInvalid, textos.OrgBErrCIAgente)
 	}
 	agent, err := s.q.GetUserByHandle(ctx, handle)
 	if err != nil || agent.Kind != "agent" || !s.az.Can(ctx, c.Actor, authz.AgentManage, authz.AgentRes(agent)) {
 		// Mismo mensaje para «no existe», «no es un agente» y «no es tuyo»: no se descubre qué agentes hay.
-		return store.User{}, invalid("No encuentro ese agente entre los que puedes manejar. Créalo antes en Ajustes → Agentes (o en la organización).")
+		return store.User{}, errFijo(KindInvalid, textos.OrgBErrCINoAgente)
 	}
 	if agent.DisabledAt.Valid {
-		return store.User{}, invalid("Ese agente está desactivado.")
+		return store.User{}, errFijo(KindInvalid, textos.OrgBErrCIAgenteDesactivado)
 	}
 	switch {
 	case agent.ResponsibleUserID != nil:
 		resp, err := s.q.GetUser(ctx, *agent.ResponsibleUserID)
 		if err != nil || resp.DisabledAt.Valid {
-			return store.User{}, invalid("El responsable de ese agente está desactivado: un agente de CI necesita una persona responsable activa.")
+			return store.User{}, errFijo(KindInvalid, textos.OrgBErrCIResponsableDesactivado)
 		}
 	case agent.ResponsibleOrgID != nil:
 		if *agent.ResponsibleOrgID != t.Org.ID {
-			return store.User{}, invalid("Ese agente es responsabilidad de otra organización.")
+			return store.User{}, errFijo(KindInvalid, textos.OrgBErrCIOtraOrg)
 		}
 	default:
-		return store.User{}, invalid("Ese agente no tiene responsable: un agente de CI siempre responde ante una persona o una organización.")
+		return store.User{}, errFijo(KindInvalid, textos.OrgBErrCISinResponsable)
 	}
 	ag := authz.ActorOf(agent)
 	if t.Project != nil {
 		if !s.az.Can(ctx, ag, authz.ProjectRead, authz.ProjectRes(*t.Project)) {
-			return store.User{}, invalid("Ese agente todavía no tiene acceso a este proyecto: dale un rol en Ajustes → Acceso y vuelve.")
+			return store.User{}, errFijo(KindInvalid, textos.OrgBErrCISinAcceso)
 		}
 	} else if role, err := s.az.OrgRole(ctx, ag, t.Org.ID); err != nil {
 		return store.User{}, err
 	} else if role == authz.RoleNone {
-		return store.User{}, invalid("Ese agente no es de la organización: añádelo primero.")
+		return store.User{}, errFijo(KindInvalid, textos.OrgBErrCINoEsDeLaOrg)
 	}
 	return agent, nil
 }
@@ -291,7 +292,7 @@ func trustPolicyOf(r store.ListTrustPoliciesOfProjectRow) store.TrustPolicy {
 func (s *Service) ciOwn(ctx context.Context, q *store.Queries, t CITarget, id uuid.UUID) (store.TrustPolicy, error) {
 	p, err := q.GetTrustPolicy(ctx, store.GetTrustPolicyParams{ID: id, OrgID: t.Org.ID})
 	if errors.Is(err, pgx.ErrNoRows) || (err == nil && t.Project != nil && (p.ProjectID == nil || *p.ProjectID != t.Project.ID)) {
-		return p, notFound("Esa política no existe.")
+		return p, errFijo(KindNotFound, textos.OrgBErrCINoPolitica)
 	}
 	return p, err
 }
@@ -324,7 +325,7 @@ func (s *Service) SetCITrustEnabled(ctx context.Context, c Caller, t CITarget, i
 				return err
 			}
 			if p.CreatedBy == nil || !p.ExpiresAt.Time.After(s.now()) {
-				return invalid("Esa política está caducada o sin confirmar: reactivarla no la hace valer. Confírmala primero.")
+				return errFijo(KindInvalid, textos.OrgBErrCICaducada)
 			}
 		}
 		if _, err := q.SetTrustPolicyEnabled(ctx, store.SetTrustPolicyEnabledParams{ID: p.ID, OrgID: t.Org.ID, Enabled: enabled}); err != nil {
@@ -467,7 +468,7 @@ type CIClaim struct {
 // CITestResult es lo que la prueba cuenta del token de muestra. El token no se guarda ni se vuelve a mostrar.
 type CITestResult struct {
 	Issuer     string
-	Signature  string // verificada | sin verificar (con el motivo)
+	Signature  string // verificada | sin verificar (con el motivo), en el idioma de quien prueba
 	SignedOK   bool
 	Expired    bool
 	ExpiresAt  time.Time
@@ -493,7 +494,7 @@ func (s *Service) CITest(ctx context.Context, c Caller, t CITarget, raw string) 
 	raw = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(raw), "Bearer "))
 	iss, ok := sso.PeekIssuer(raw)
 	if !ok {
-		return res, invalid("Eso no parece un token de CI (un JWT con tres partes separadas por puntos).")
+		return res, errFijo(KindInvalid, textos.OrgBErrCINoToken)
 	}
 	res.Issuer = iss
 	pols, err := s.CIPolicies(ctx, c, t)
@@ -508,13 +509,13 @@ func (s *Service) CITest(ctx context.Context, c Caller, t CITarget, raw string) 
 	}
 	res.NoPolicies = len(same) == 0
 	claims, _ := sso.PeekClaims(raw)
-	res.Signature = "sin verificar: ninguna política de este destino es de ese emisor"
+	res.Signature = textos.OrgBCISinVerificarSinPolitica.T(ctx)
 	if !res.NoPolicies { // solo se llama a emisores que una persona dio de alta
 		tok, err := d.Client.VerifyWorkload(ctx, iss, raw, sso.WorkloadCheck{SkipTime: true})
 		if err != nil {
-			res.Signature = "sin verificar: " + ciReason(err)
+			res.Signature = textos.OrgBCISinVerificar.T(ctx, ciReason(ctx, err))
 		} else {
-			res.Signature, res.SignedOK, claims = "verificada con las claves del emisor", true, tok.Claims
+			res.Signature, res.SignedOK, claims = textos.OrgBCIVerificada.T(ctx), true, tok.Claims
 		}
 	}
 	if aud, ok := claims["aud"]; ok {
@@ -546,18 +547,18 @@ func (s *Service) CITest(ctx context.Context, c Caller, t CITarget, raw string) 
 		}
 		if !contains(res.Audience, p.Audience) {
 			v.Match = false
-			v.Reasons = append(v.Reasons, fmt.Sprintf("la audiencia (aud) del token no incluye «%s»", p.Audience))
+			v.Reasons = append(v.Reasons, textos.OrgBCIAudiencia.T(ctx, p.Audience))
 		}
 		for _, name := range p.Conditions.Failing(claims) {
 			v.Match = false
-			v.Reasons = append(v.Reasons, fmt.Sprintf("el claim «%s» no cumple ningún patrón de la política", name))
+			v.Reasons = append(v.Reasons, textos.OrgBCIClaim.T(ctx, name))
 		}
 		if !res.SignedOK {
 			v.Match = false
-			v.Reasons = append(v.Reasons, "la firma no se pudo verificar")
+			v.Reasons = append(v.Reasons, textos.OrgBCIFirma.T(ctx))
 		}
 		if res.Expired {
-			v.Reasons = append(v.Reasons, "el token de muestra ya venció (la prueba lo acepta; el intercambio real no)")
+			v.Reasons = append(v.Reasons, textos.OrgBCIVencido.T(ctx))
 		}
 		if v.Match && !v.Paused {
 			res.Matches++
@@ -569,9 +570,14 @@ func (s *Service) CITest(ctx context.Context, c Caller, t CITarget, raw string) 
 	return res, nil
 }
 
+// ciRefusal es el «no» de citrust o del emisor, con mayúscula y punto.
+func ciRefusal(err error) error {
+	return errVisto(KindInvalid, func(ctx context.Context) string { return capitalize(idioma.Mensaje(ctx, err)) + "." })
+}
+
 // ciReason resume un error de verificación sin detalles que no ayuden a quien prueba.
-func ciReason(err error) string {
-	msg := err.Error()
+func ciReason(ctx context.Context, err error) string {
+	msg := idioma.Mensaje(ctx, err)
 	if len(msg) > 160 {
 		msg = msg[:160] + "…"
 	}

@@ -1,7 +1,8 @@
 package conv
 
 import (
-	"errors"
+	"jighub/internal/idioma"
+	"jighub/internal/textos"
 
 	"github.com/google/uuid"
 
@@ -9,7 +10,7 @@ import (
 )
 
 // ErrNoText: quien mira no puede leer el texto de ese comentario.
-var ErrNoText = errors.New("no puedes leer el texto de este comentario")
+var ErrNoText = idioma.NuevoError(textos.IssuesDConvSinTexto)
 
 // ReadsText es la única regla de quién lee el texto de un comentario (las versiones anteriores piden además ReadsVersions):
 //   - pendiente de una revisión sin enviar: solo su autor;

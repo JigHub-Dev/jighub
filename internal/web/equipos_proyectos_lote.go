@@ -10,6 +10,7 @@ import (
 	"jighub/internal/accounts"
 	"jighub/internal/authz"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 func init() {
@@ -32,13 +33,13 @@ func (s *Server) orgTeamProjects(w http.ResponseWriter, r *http.Request, _ store
 	}
 	// Sin elegir no se hace nada: un rol vacío no puede querer decir «quitar».
 	choice := formVal(r, "rol")
-	role, done := authz.Role(choice), "Proyectos con ese rol"
+	role, done := authz.Role(choice), textos.OrgCProyectosConRol.T(r.Context())
 	switch choice {
 	case "":
-		s.finish(w, r, back, &accounts.Error{Kind: accounts.KindInvalid, Msg: "Elige qué hacer con los proyectos marcados."}, "")
+		s.finish(w, r, back, errString(textos.OrgCEligeQueHacer.T(r.Context())), "")
 		return
 	case "quitar":
-		role, done = "", "Proyectos sin ese acceso"
+		role, done = "", textos.OrgCProyectosSinAcceso.T(r.Context())
 	}
 	res, err := s.accounts.BulkTeamProjects(r.Context(), c, org, t.ID, ids, role)
 	if err != nil {
@@ -59,7 +60,7 @@ func (s *Server) orgTeamProjects(w http.ResponseWriter, r *http.Request, _ store
 		fed, _ := s.q.ListProviderFedTeams(r.Context(), t.ID)
 		for _, f := range fed {
 			if f.ID != t.ID {
-				msg += " Ojo: lo heredan también quienes el proveedor de identidad ponga en " + f.Name + "."
+				msg += " " + textos.OrgCTambienLoHeredan.T(r.Context(), f.Name)
 			}
 		}
 	}

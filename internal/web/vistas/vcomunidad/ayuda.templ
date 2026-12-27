@@ -1,6 +1,7 @@
 package vcomunidad
 
 import (
+	"jighub/internal/textos"
 	"jighub/internal/web/ui"
 	"jighub/internal/web/vistas/vbase"
 )
@@ -10,32 +11,32 @@ templ HelpIndexPage(vm HelpIndexVM) {
 		<div class="pagina ayuda">
 			<header class="pagina-cab">
 				<div>
-					<h1>Documentación</h1>
-					<p>Cómo funcionan jig y jighub, con enlaces a las pantallas reales. La leen igual quienes llegan sin cuenta y quienes ya entraron.</p>
+					<h1>{ textos.ComunDocumentacion.T(ctx) }</h1>
+					<p>{ textos.ComunidadPortalAyudaIntro.T(ctx) }</p>
 				</div>
 				if vm.LoggedIn {
 					<div class="pagina-acciones">
-						@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Primeros pasos de tu cuenta", Href: "/bienvenida", Icon: "check", Small: true})
+						@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: textos.ComunidadPortalPrimerosPasosCuenta.T(ctx), Href: "/bienvenida", Icon: "check", Small: true})
 					</div>
 				}
 			</header>
 			<form class="explorar-barra" method="get" action="/ayuda" role="search">
 				<div class="explorar-busca">
-					<input class="entrada" type="search" name="q" value={ vm.Query } placeholder="Buscar en la documentación: tronco, verde, tokens, agentes" aria-label="Buscar en la documentación"/>
-					@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Buscar", Icon: "search", Type: "submit"})
+					<input class="entrada" type="search" name="q" value={ vm.Query } placeholder={ textos.ComunidadPortalAyudaBuscarEjemplo.T(ctx) } aria-label={ textos.ComunidadPortalAyudaBuscar.T(ctx) }/>
+					@ui.Button(ui.ButtonProps{Variant: "secundario", Label: textos.ComunBuscar.T(ctx), Icon: "search", Type: "submit"})
 				</div>
 			</form>
 			if vm.Query != "" {
 				<section aria-labelledby="ayuda-res">
-					<h2 id="ayuda-res" class="ayuda-res-t">{ helpHitsLabel(len(vm.Hits), vm.Query) }</h2>
+					<h2 id="ayuda-res" class="ayuda-res-t">{ helpHitsLabel(ctx, len(vm.Hits), vm.Query) }</h2>
 					if len(vm.Hits) == 0 {
-						@ui.EmptyState("Nada con «"+vm.Query+"»", "Prueba con otra palabra o recorre el índice completo.", ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Ver el índice", Href: "/ayuda"}))
+						@ui.EmptyState(textos.ComunidadPortalAyudaNadaCon.T(ctx, vm.Query), textos.ComunidadPortalAyudaNadaPrueba.T(ctx), ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: textos.ComunidadPortalAyudaVerIndice.T(ctx), Href: "/ayuda"}))
 					} else {
 						<ol class="ayuda-hits" role="list">
 							for _, h := range vm.Hits {
 								<li>
 									<h3><a href={ templ.SafeURL(h.Href()) }>{ h.Page.Title }</a></h3>
-									<p class="mut">{ h.Where() }</p>
+									<p class="mut">{ h.Where(ctx) }</p>
 									<p>{ h.Snippet.Before }<mark>{ h.Snippet.Match }</mark>{ h.Snippet.After }</p>
 								</li>
 							}
@@ -46,7 +47,7 @@ templ HelpIndexPage(vm HelpIndexVM) {
 				<div class="ayuda-indice">
 					for _, sec := range vm.Sections {
 						<section aria-labelledby={ "g-" + helpAnchor(sec.Title) }>
-							<h2 id={ "g-" + helpAnchor(sec.Title) }>{ sec.Title }</h2>
+							<h2 id={ "g-" + helpAnchor(sec.Title) }>{ helpGroupName(ctx, sec.Title) }</h2>
 							<ul class="ayuda-lista" role="list">
 								for _, p := range sec.Pages {
 									<li>
@@ -67,9 +68,9 @@ templ HelpPageView(vm HelpPageVM) {
 	@ui.Shell(vbase.ShellProps(ctx, vm.Page, "")) {
 		<div class="pagina pagina-ancha ayuda">
 			<div class="ayuda-cols">
-				<aside class="ayuda-nav" aria-label="Temas de la documentación">
+				<aside class="ayuda-nav" aria-label={ textos.ComunidadPortalAyudaTemasDoc.T(ctx) }>
 					<details class="ayuda-nav-det">
-						<summary>Temas</summary>
+						<summary>{ textos.ComunidadPortalAyudaTemas.T(ctx) }</summary>
 						@helpNav(vm.Help, vm.P.Slug)
 					</details>
 					<div class="ayuda-nav-fija">
@@ -82,8 +83,8 @@ templ HelpPageView(vm HelpPageVM) {
 						<p class="ayuda-resumen">{ vm.P.Summary }</p>
 					</header>
 					if len(vm.P.Headings) >= 3 {
-						<nav class="ayuda-toc" aria-label="En esta página">
-							<p class="mut">En esta página</p>
+						<nav class="ayuda-toc" aria-label={ textos.ComunidadPortalAyudaEnPagina.T(ctx) }>
+							<p class="mut">{ textos.ComunidadPortalAyudaEnPagina.T(ctx) }</p>
 							<ul role="list">
 								for _, h := range vm.P.Headings {
 									<li><a href={ templ.SafeURL("#" + h.ID) }>{ h.Text }</a></li>
@@ -96,7 +97,7 @@ templ HelpPageView(vm HelpPageVM) {
 					}
 					if len(vm.Related) > 0 {
 						<nav class="ayuda-rel" aria-labelledby="ayuda-relacionados">
-							<h2 id="ayuda-relacionados">Artículos relacionados</h2>
+							<h2 id="ayuda-relacionados">{ textos.ComunidadPortalAyudaRelacionados.T(ctx) }</h2>
 							<ul class="ayuda-lista" role="list">
 								for _, p := range vm.Related {
 									<li>
@@ -107,16 +108,16 @@ templ HelpPageView(vm HelpPageVM) {
 							</ul>
 						</nav>
 					}
-					<nav class="ayuda-vecinas" aria-label="Siguiente y anterior">
+					<nav class="ayuda-vecinas" aria-label={ textos.ComunidadPortalAyudaVecinas.T(ctx) }>
 						if vm.Prev != nil {
 							<a class="ayuda-ant" href={ templ.SafeURL("/ayuda/" + vm.Prev.Slug) } rel="prev">
-								<span class="mut">Anterior</span>
+								<span class="mut">{ textos.ComunAnterior.T(ctx) }</span>
 								<span>{ vm.Prev.Title }</span>
 							</a>
 						}
 						if vm.Next != nil {
 							<a class="ayuda-sig" href={ templ.SafeURL("/ayuda/" + vm.Next.Slug) } rel="next">
-								<span class="mut">Siguiente</span>
+								<span class="mut">{ textos.ComunSiguiente.T(ctx) }</span>
 								<span>{ vm.Next.Title }</span>
 							</a>
 						}
@@ -129,7 +130,7 @@ templ HelpPageView(vm HelpPageVM) {
 
 templ helpNav(h *Help, current string) {
 	for _, sec := range h.Sections {
-		<p class="ayuda-nav-g">{ sec.Title }</p>
+		<p class="ayuda-nav-g">{ helpGroupName(ctx, sec.Title) }</p>
 		<ul role="list">
 			for _, p := range sec.Pages {
 				<li><a href={ templ.SafeURL("/ayuda/" + p.Slug) } aria-current={ vbase.BoolStr(p.Slug == current) }>{ p.Title }</a></li>

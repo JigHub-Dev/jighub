@@ -76,7 +76,7 @@ func (w *deliverWebhookWorker) Timeout(*river.Job[DeliverWebhookArgs]) time.Dura
 
 type retryError struct{ msg string }
 
-func (e *retryError) Error() string { return "la entrega falló: " + e.msg }
+func (e *retryError) Error() string { return "la entrega falló: " + e.msg } // idioma: no, error de la cola: registro
 
 // PurgeWebhooksArgs borra el historial de entregas viejo; corre cada hora.
 type PurgeWebhooksArgs struct{}

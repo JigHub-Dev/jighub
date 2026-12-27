@@ -163,6 +163,6 @@ func (s *Server) alreadyIn(w http.ResponseWriter, r *http.Request) bool {
 	}
 	noStore(w)
 	s.auth.SetCookie(w, auth.CeremonyCookie, "", -1)
-	http.Redirect(w, r, "/proyectos", http.StatusSeeOther)
+	http.Redirect(w, r, "/", http.StatusSeeOther)
 	return true
 }

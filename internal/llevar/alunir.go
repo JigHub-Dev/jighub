@@ -18,9 +18,11 @@ import (
 	"jighub/internal/approvals"
 	"jighub/internal/audit"
 	"jighub/internal/authz"
+	"jighub/internal/idioma"
 	"jighub/internal/jigd"
 	"jighub/internal/proposals"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/trunks"
 )
 
@@ -159,7 +161,7 @@ func trunkNames(in []string) []string {
 func (s Backports) proposal(ctx context.Context, p store.Project, number int) (proposals.Proposal, error) {
 	pr, err := s.Props.Get(ctx, p, number)
 	if errors.Is(err, proposals.ErrNotFound) {
-		return pr, failf(http.StatusNotFound, "not_found", "No existe esa propuesta.")
+		return pr, fallo(http.StatusNotFound, "not_found", textos.ProyectoBaseBLlevarSinPropuesta.T)
 	}
 	return pr, err
 }
@@ -175,10 +177,10 @@ func (s Backports) asking(ctx context.Context, p store.Project, actor authz.Acto
 		return cred, u, err
 	}
 	if lost != "" {
-		return cred, u, failf(http.StatusForbidden, "forbidden", "No se puede: %s.", lost)
+		return cred, u, fallo(http.StatusForbidden, "forbidden", func(ctx context.Context) string { return textos.ProyectoBaseBLlevarNoSePuede.T(ctx, lost) })
 	}
 	if p.ArchivedAt.Valid {
-		return cred, u, failf(http.StatusForbidden, "forbidden", "El proyecto está archivado: es de solo lectura.")
+		return cred, u, fallo(http.StatusForbidden, "forbidden", textos.ProyectoBaseBLlevarArchivado.T)
 	}
 	return cred, u, nil
 }
@@ -191,16 +193,18 @@ func (s Backports) Request(ctx context.Context, p store.Project, number int, act
 	}
 	switch {
 	case pr.State == proposals.StateClosed:
-		return failf(http.StatusConflict, "conflict", "La propuesta #%d se cerró sin unir: no hay nada que llevar.", number)
+		return fallo(http.StatusConflict, "conflict", func(ctx context.Context) string { return textos.ProyectoBaseBLlevarSinUnir.T(ctx, number) })
 	case pr.Trunk != trunks.Principal:
-		return failf(http.StatusUnprocessableEntity, "invalid", "Solo se llevan a otros troncos las propuestas a principal.")
+		return fallo(http.StatusUnprocessableEntity, "invalid", textos.ProyectoBaseBLlevarSoloPrincipal.T)
 	}
 	names = trunkNames(names)
 	if len(names) == 0 {
-		return failf(http.StatusUnprocessableEntity, "invalid", "Di a qué troncos hay que llevarla.")
+		return fallo(http.StatusUnprocessableEntity, "invalid", textos.ProyectoBaseBLlevarDiTroncos.T)
 	}
 	if len(names) > MaxBackportTrunks {
-		return failf(http.StatusUnprocessableEntity, "invalid", "Como mucho %d troncos de una vez.", MaxBackportTrunks)
+		return fallo(http.StatusUnprocessableEntity, "invalid", func(ctx context.Context) string {
+			return textos.ProyectoBaseBLlevarMaxTroncos.T(ctx, MaxBackportTrunks)
+		})
 	}
 	cred, u, err := s.asking(ctx, p, actor, session)
 	if err != nil {
@@ -252,7 +256,7 @@ func (s Backports) Cancel(ctx context.Context, p store.Project, number int, acto
 		return err
 	}
 	if n == 0 {
-		return failf(http.StatusNotFound, "not_found", "No hay nada pedido para %q que se pueda quitar.", trunk)
+		return fallo(http.StatusNotFound, "not_found", func(ctx context.Context) string { return textos.ProyectoBaseBLlevarNadaPedido.T(ctx, trunk) })
 	}
 	s.Props.Note(ctx, p, number, &u, "proposal_backport_off", map[string]any{"trunk": trunk})
 	return nil
@@ -299,13 +303,13 @@ func (s Backports) carry(ctx context.Context, p store.Project, pr proposals.Prop
 	case lost != "":
 		return s.failed(ctx, p, pr, r, lost)
 	case p.ArchivedAt.Valid:
-		return s.failed(ctx, p, pr, r, "el proyecto está archivado")
+		return s.failed(ctx, p, pr, r, textos.ProyectoBaseBLlevarProyectoArchivado.En(idioma.ES))
 	}
 	actor, ok := authz.ActorFrom(act)
 	if !ok {
 		actor = authz.ActorOf(u)
 	}
-	done, err := s.Apply(act, actor, p, pr.MergedTx, r.Trunk, u, fmt.Sprintf("Al unirse la propuesta #%d", pr.Number),
+	done, err := s.Apply(act, actor, p, pr.MergedTx, r.Trunk, u, fmt.Sprintf("Al unirse la propuesta #%d", pr.Number), // idioma: no: va a la historia de jig
 		fmt.Sprintf("al-unir:%s:%d", pr.ID, r.CreatedAt.Time.UnixNano()))
 	if err != nil {
 		var clash *ClashError
@@ -319,14 +323,14 @@ func (s Backports) carry(ctx context.Context, p store.Project, pr proposals.Prop
 		case e == nil && !last, e != nil && e.Status == http.StatusServiceUnavailable && !last:
 			return err
 		case e == nil:
-			return s.delay(ctx, p, pr, r, "jig no contestó o falló.")
+			return s.delay(ctx, p, pr, r, textos.ProyectoBaseBLlevarSinContestar.En(idioma.ES))
 		case e.Status == http.StatusServiceUnavailable:
 			return s.delay(ctx, p, pr, r, e.Msg)
 		case e.Code == "nothing_to_graft":
 			_, err := s.record(ctx, pr, r, BackportDone, 0, e.Msg, "")
 			return err
 		case e.Code == "not_found":
-			return s.failed(ctx, p, pr, r, "el tronco está cerrado o ya no existe")
+			return s.failed(ctx, p, pr, r, textos.ProyectoBaseBLlevarTroncoCerrado.En(idioma.ES))
 		}
 		return s.failed(ctx, p, pr, r, e.Msg)
 	}
@@ -387,7 +391,7 @@ func (s Backports) sayFailed(ctx context.Context, p store.Project, pr proposals.
 // delay deja esperando lo que la puerta del destino frenó. Solo lo cuenta la primera vez y cuando cambia el motivo.
 func (s Backports) delay(ctx context.Context, p store.Project, pr proposals.Proposal, r store.ListProposalBackportsRow, reason string) error {
 	if r.Tries+1 >= maxBackportTries {
-		return s.failed(ctx, p, pr, r, reason+" Se probó durante días y seguía igual: pídelo otra vez cuando se pueda.")
+		return s.failed(ctx, p, pr, r, reason+textos.ProyectoBaseBLlevarDiasProbando.En(idioma.ES))
 	}
 	n, err := s.Q.DelayProposalBackport(context.WithoutCancel(ctx), store.DelayProposalBackportParams{Reason: reason,
 		ProposalID: pr.ID, Trunk: r.Trunk, CreatedAt: r.CreatedAt})
@@ -413,21 +417,21 @@ func (s Backports) heldFate(ctx context.Context, p store.Project, r store.ListPr
 	case a.State == "landed" && a.Tx != nil:
 		return BackportDone, *a.Tx, "", nil
 	case a.State == "rejected" && approvals.Withdrawn(a):
-		return BackportFailed, 0, "la aprobación de la zona se retiró sin revisarla", nil
+		return BackportFailed, 0, textos.ProyectoBaseBLlevarRetirada.En(idioma.ES), nil
 	case a.State == "rejected":
-		reason = "se rechazó la aprobación de la zona"
+		reason = textos.ProyectoBaseBLlevarRechazada.En(idioma.ES)
 		if a.Decision != nil && a.Decision.Reason != "" {
 			reason += ": " + a.Decision.Reason
 		}
 		return BackportFailed, 0, reason, nil
 	case a.State == "blocked":
-		reason = "se aprobó y no pudo entrar en el tronco"
+		reason = textos.ProyectoBaseBLlevarBloqueada.En(idioma.ES)
 		if m := a.ReportMessage(); m != "" {
 			reason += ": " + m
 		}
 		return BackportFailed, 0, reason, nil
 	case a.State != "approved" && a.State != "landed" && !open:
-		return BackportFailed, 0, "el tronco se cerró sin que se aprobara", nil
+		return BackportFailed, 0, textos.ProyectoBaseBLlevarSinAprobar.En(idioma.ES), nil
 	}
 	return "", 0, "", nil
 }
@@ -481,11 +485,10 @@ func clashReason(c *ClashError) string {
 	var paths []string
 	for _, x := range c.Clashes {
 		if len(paths) == max {
-			paths = append(paths, fmt.Sprintf("y %d más", len(c.Clashes)-max))
+			paths = append(paths, textos.ProyectoBaseBLlevarYMas.T(textos.ProyectoBaseBEnEspanol, len(c.Clashes)-max))
 			break
 		}
 		paths = append(paths, x.Path)
 	}
-	return fmt.Sprintf("choca con lo que tiene ese tronco en %s. No entró nada; llévalo desde una máquina con jig: jig graft principal@%d.",
-		strings.Join(paths, ", "), c.Tx)
+	return textos.ProyectoBaseBLlevarChoqueArchivos.T(textos.ProyectoBaseBEnEspanol, strings.Join(paths, ", "), c.Tx)
 }

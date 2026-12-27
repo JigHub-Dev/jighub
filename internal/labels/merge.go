@@ -17,15 +17,17 @@ import (
 	"jighub/internal/audit"
 	"jighub/internal/authz"
 	"jighub/internal/conv"
+	"jighub/internal/idioma"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // Errores de la fusión que la web y la API muestran tal cual.
 var (
-	ErrMergeSame      = errors.New("elige como destino una etiqueta distinta de la que fusionas")
-	ErrMergeInherited = errors.New("las etiquetas de la organización las comparten todos sus proyectos: solo se fusionan las del proyecto")
-	ErrMergeConfirm   = errors.New("el recuento de usos no es el que confirmaste: revisa la fusión otra vez")
-	ErrMergePeople    = errors.New("fusionar etiquetas no se deshace y lo hace una persona: pídeselo a quien responde por ti, o borra la que sobra, que se puede recuperar")
+	ErrMergeSame      = idioma.NuevoError(textos.IssuesEEtqFusionMisma)
+	ErrMergeInherited = idioma.NuevoError(textos.IssuesEEtqFusionHeredada)
+	ErrMergeConfirm   = idioma.NuevoError(textos.IssuesEEtqFusionRecuento)
+	ErrMergePeople    = idioma.NuevoError(textos.IssuesEEtqFusionPersona)
 )
 
 // maxSearch es el largo que admite la búsqueda de un filtro guardado (CHECK de issue_filters).
@@ -243,7 +245,7 @@ WHERE a.label_id = $1 AND a.project_id = $3 GROUP BY a.subject_kind`, m.From.ID,
 	if err != nil {
 		return err
 	}
-	return tx.QueryRow(ctx, `SELECT count(*) FROM automation_rules WHERE project_id = $1 AND (label_id = $2 OR add_label_id = $2)`, p.ID, m.From.ID).Scan(&m.Rules)
+	return tx.QueryRow(ctx, `SELECT count(*) FROM automation_rules WHERE project_id = $1 AND (label_id = $2 OR add_label_id = $2) AND action NOT IN ('move', 'archive')`, p.ID, m.From.ID).Scan(&m.Rules)
 }
 
 // rewriteRefs cuenta (y con write cambia) lo del proyecto que nombra la de origen: webhooks y filtros guardados. Devuelve los

@@ -10,21 +10,22 @@ import (
 	"errors"
 	"log/slog"
 	"slices"
-	"strconv"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
 	"jighub/internal/authz"
 	"jighub/internal/codesearch"
+	"jighub/internal/idioma"
 	"jighub/internal/jigd"
 	"jighub/internal/rls"
 	"jighub/internal/store"
 	"jighub/internal/symbols"
+	"jighub/internal/textos"
 )
 
 // ErrNoFile dice que el archivo desde el que se pregunta no está en ese @N.
-var ErrNoFile = errors.New("ese archivo no existe en este @N")
+var ErrNoFile = idioma.NuevoError(textos.CodigoBuscaNoFile)
 
 const (
 	maxDefsPerProject = 8  // definiciones con el nombre que se comprueban de cada proyecto
@@ -53,13 +54,17 @@ type Definition struct {
 	Package string      // lo que hay que importar
 
 	Certainty string
-	Why       []string // por qué es «posible» y no «seguro»
-	Imports   []Line   // las importaciones del archivo que pregunta
-	Declared  string   // el manifiesto suyo que declara la dependencia
+	Why       []string // por qué es «posible» y no «seguro»; en español, la web pide Reasons
+	whyEN     []string
+	Imports   []Line // las importaciones del archivo que pregunta
+	Declared  string // el manifiesto suyo que declara la dependencia
 	Change    *symbols.Change
 
 	project store.Project
 }
+
+// Reasons es Why en el idioma de ctx.
+func (d Definition) Reasons(ctx context.Context) []string { return enIdiomas(ctx, d.Why, d.whyEN) }
 
 // Definitions es lo hallado. Todas sus cifras son de proyectos que quien pregunta puede leer.
 type Definitions struct {
@@ -69,6 +74,7 @@ type Definitions struct {
 	Tx   uint64
 	// Note, si no está vacía, es por qué no se buscó.
 	Note       string
+	noteEN     string
 	Found      []Definition
 	Unsearched []Skipped
 	Searched   int
@@ -76,6 +82,11 @@ type Definitions struct {
 	Stopped    string
 	Index      []Pending
 }
+
+// NoteIn es Note en el idioma de ctx.
+func (d Definitions) NoteIn(ctx context.Context) string { return enIdioma(ctx, d.Note, d.noteEN) }
+
+func (d *Definitions) note(why razon) { d.Note, d.noteEN = why.es, why.en }
 
 // defLookup es lo que se sabe de quien pregunta antes de mirar fuera.
 type defLookup struct {
@@ -107,16 +118,16 @@ func (s Search) Definitions(ctx context.Context, actor authz.Actor, in DefQuery)
 	q := defLookup{family: familyOf(in.Path), path: in.Path, line: in.Line, project: p}
 	switch {
 	case q.family == "":
-		res.Note = "De momento se analizan " + Analyzed + "."
+		res.note(razon{textos.CodigoBuscaOnlyAnalyzed.T(ctxES, Analyzed), textos.CodigoBuscaOnlyAnalyzed.T(ctxEN, textos.CodigoBuscaAnalyzed.En(idioma.EN))})
 		return res, nil
 	case p.JigdDoubtMs != nil || p.JigdUnlinkedName != nil:
-		res.Note = "El proyecto no está enlazado con jig."
+		res.note(dice(textos.CodigoBuscaProjectNotLinked))
 		return res, nil
 	}
 	own := rls.WithOrg(wall, p.OrgID)
 	st, err := s.Q.GetIndexState(own, p.ID)
 	if errors.Is(err, pgx.ErrNoRows) || err == nil && st.TouchTip == 0 {
-		res.Note = "El proyecto todavía no está indexado."
+		res.note(dice(textos.CodigoBuscaProjectNotIndexed))
 		return res, nil
 	}
 	if err != nil {
@@ -126,7 +137,7 @@ func (s Search) Definitions(ctx context.Context, actor authz.Actor, in DefQuery)
 	case res.Tx == 0:
 		res.Tx = tip
 	case res.Tx > tip:
-		res.Note = "El índice todavía no llega a ese @N: vuelve a preguntar en unos segundos."
+		res.note(dice(textos.CodigoBuscaIndexBehind))
 		return res, nil
 	}
 	lt, err := s.Q.LatestTouch(own, store.LatestTouchParams{ProjectID: p.ID, Path: in.Path, Tx: int64(res.Tx)})
@@ -137,7 +148,7 @@ func (s Search) Definitions(ctx context.Context, actor authz.Actor, in DefQuery)
 		return res, err
 	}
 	if lt.Size > symbols.MaxBytes {
-		res.Note = "Ese archivo es demasiado grande para analizarlo."
+		res.note(dice(textos.CodigoBuscaFileTooBig))
 		return res, nil
 	}
 	data, _, err := s.JD.ReadFile(own, p.JigdProject, uint64(lt.Tx), in.Path, symbols.MaxBytes)
@@ -149,7 +160,7 @@ func (s Search) Definitions(ctx context.Context, actor authz.Actor, in DefQuery)
 		q.raw = unalias(in.Path, q.raw, s.tsAliases(own, p, in.Path))
 	}
 	if !mayImport(q.family, q.raw) {
-		res.Note = "Ese archivo no importa nada: el nombre no puede venir de otro proyecto."
+		res.note(dice(textos.CodigoBuscaImportsNothing))
 		return res, nil
 	}
 	q.names, q.bindLines = brought(q.family, q.raw, in.Name)
@@ -195,17 +206,17 @@ func (s Search) Definitions(ctx context.Context, actor authz.Actor, in DefQuery)
 				stop(StopTime)
 				full = true
 			}
-			hit.why = "tardaba demasiado"
+			hit.why = dice(textos.CodigoBuscaTookTooLong)
 		case err != nil:
 			slog.Warn("definición en otro proyecto: no se pudo mirar", "proyecto", t.Name(), "error", err)
-			hit.why = "no se pudo leer"
+			hit.why = dice(textos.CodigoBuscaUnreadable)
 		}
 		if full {
 			break
 		}
 		last, examined = t.Name(), examined+1
-		if hit.why != "" {
-			res.Unsearched = append(res.Unsearched, Skipped{Org: t.Org, Slug: t.Project.Slug, Why: hit.why})
+		if hit.why.es != "" {
+			res.Unsearched = append(res.Unsearched, skipped(t.Org, t.Project.Slug, hit.why))
 			continue
 		}
 		res.Searched++
@@ -215,10 +226,10 @@ func (s Search) Definitions(ctx context.Context, actor authz.Actor, in DefQuery)
 		}
 		switch {
 		case hit.partial:
-			res.Unsearched = append(res.Unsearched, Skipped{Org: t.Org, Slug: t.Project.Slug, Why: "no se miraron todas sus definiciones"})
+			res.Unsearched = append(res.Unsearched, skipped(t.Org, t.Project.Slug, dice(textos.CodigoBuscaNotAllDefs)))
 		case hit.pending > 0:
 			res.Index = append(res.Index, Pending{ID: t.Project.ID, Tx: hit.tx})
-			res.Unsearched = append(res.Unsearched, Skipped{Org: t.Org, Slug: t.Project.Slug, Why: "le faltan archivos por indexar"})
+			res.Unsearched = append(res.Unsearched, skipped(t.Org, t.Project.Slug, dice(textos.CodigoBuscaMissingFiles)))
 		}
 	}
 	if more && !full {
@@ -256,7 +267,8 @@ func ranked(list []Definition) []Definition {
 	for i := range list {
 		if n := len(publishers[list[i].Package]); list[i].Certainty == Sure && n > 1 {
 			list[i].Certainty = Maybe
-			list[i].Why = []string{strconv.Itoa(n) + " proyectos publican «" + list[i].Package + "»: no se sabe cuál se compila"}
+			list[i].Why = []string{textos.CodigoBuscaPublishers.T(ctxES, n, list[i].Package)}
+			list[i].whyEN = []string{textos.CodigoBuscaPublishers.T(ctxEN, n, list[i].Package)}
 		}
 	}
 	slices.SortStableFunc(list, func(a, b Definition) int {
@@ -280,7 +292,7 @@ type defHit struct {
 	tx      uint64
 	pending int
 	partial bool
-	why     string // por qué no se miró
+	why     razon // por qué no se miró
 }
 
 // defines mira un proyecto ya autorizado: sus definiciones con esos nombres y, de cada una, si el archivo que pregunta la importa.
@@ -288,13 +300,13 @@ func (s Search) defines(ctx context.Context, t codesearch.Target, q defLookup, r
 	var out defHit
 	p := t.Project
 	if p.JigdDoubtMs != nil || p.JigdUnlinkedName != nil {
-		out.why = "no está enlazado con jig"
+		out.why = dice(textos.CodigoBuscaNotLinked)
 		return out, nil
 	}
 	ctx = rls.WithOrg(ctx, p.OrgID)
 	st, err := s.Q.GetIndexState(ctx, p.ID)
 	if errors.Is(err, pgx.ErrNoRows) || err == nil && st.TouchTip == 0 {
-		out.why = "todavía no está indexado"
+		out.why = dice(textos.CodigoBuscaNotIndexed)
 		return out, nil
 	}
 	if err != nil {
@@ -350,7 +362,7 @@ func (s Search) defines(ctx context.Context, t codesearch.Target, q defLookup, r
 			continue
 		}
 		out.found = append(out.found, Definition{Org: t.Org, Slug: p.Slug, OrgID: p.OrgID, ID: p.ID, Tx: out.tx, Def: d, Package: o.Package,
-			Certainty: f.Certainty, Why: f.Why, Imports: f.Imports, Declared: f.Declared, project: p})
+			Certainty: f.Certainty, Why: f.Why, whyEN: f.whyEN, Imports: f.Imports, Declared: f.Declared, project: p})
 	}
 	return out, nil
 }

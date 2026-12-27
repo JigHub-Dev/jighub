@@ -4,6 +4,7 @@ import (
 	"slices"
 
 	"jighub/internal/terminalid"
+	"jighub/internal/textos"
 	"jighub/internal/web/ui"
 	"jighub/internal/web/vistas/vbase"
 )
@@ -16,25 +17,25 @@ templ DeviceTerminalPage(vm DeviceApproveVM) {
 		<div class="pagina pagina-estrecha">
 			<header class="pagina-cab">
 				<div>
-					<h1>Conectar el programa de terminal</h1>
-					<p>El programa <span class="mono">{ terminalid.Nombre }</span> quiere usar jighub como tú, { "@" + vm.Handle }, desde otra máquina: verá los issues, las propuestas, el código y tus avisos de los proyectos que elijas.</p>
+					<h1>{ textos.CuentasConectarConectarTerminal.T(ctx) }</h1>
+					<p>{ textos.CuentasConectarElPrograma.T(ctx) } <span class="mono">{ terminalid.Nombre }</span> { textos.CuentasConectarQuiereUsarJighub.T(ctx, "@"+vm.Handle) }</p>
 				</div>
 			</header>
-			@ui.Flash("aviso", "Apruébalo solo si acabas de ejecutar la orden tú, en una máquina que reconoces.")
+			@ui.Flash("aviso", textos.CuentasConectarApruebaloSoloSi.T(ctx))
 			if vm.Error != "" {
 				@ui.Flash("peligro", vm.Error)
 			}
 			if vm.First {
-				@ui.Flash("info", "Todavía no tienes proyectos, así que no viene nada marcado. Para subir con «" + terminalid.Nombre + " subir .» un repositorio que ya tienes, marca «Todos los que puedes ver» y «Crear proyectos nuevos vacíos». «Todos» alcanza también los de organizaciones que te den después. Si esperabas ver proyectos, pide acceso a quien los administra. " + vbase.OtherAccount)
+				@ui.Flash("info", textos.CuentasConectarPrimeraVez.T(ctx, terminalid.Nombre)+" "+textos.CuentasConectarOtraCuenta.T(ctx))
 			}
 			@deviceWho(vm)
 			<form class="form maq-form" method="post" action={ templ.SafeURL(vbase.DevicePath + "/aprobar") } hx-boost="false" novalidate>
 				<input type="hidden" name="user_code" value={ vm.Code }/>
 				<fieldset class="opciones">
-					<legend>En qué proyectos</legend>
+					<legend>{ textos.CuentasConectarEnQueProyectos.T(ctx) }</legend>
 					<label class="opcion">
 						<input type="radio" name="alcance" value="algunos" checked?={ !vm.All }/>
-						<span>Solo los que marque</span>
+						<span>{ textos.CuentasConectarSoloLosQueMarque.T(ctx) }</span>
 					</label>
 					<div class="opciones-lista maq-proyectos">
 						for _, p := range vm.Projects {
@@ -46,224 +47,220 @@ templ DeviceTerminalPage(vm DeviceApproveVM) {
 					</div>
 					<label class="opcion">
 						<input type="radio" name="alcance" value="todo" checked?={ vm.All }/>
-						<span>Todos los que puedes ver<small>También los que veas más adelante.</small></span>
+						<span>{ textos.CuentasConectarTodosLosQueVes.T(ctx) }<small>{ textos.CuentasConectarTambienLosQueVeas.T(ctx) }</small></span>
 					</label>
 				</fieldset>
 				<fieldset class="opciones">
-					<legend>Qué podrá hacer</legend>
-					<p class="mut">Leer, siempre. Nunca puede más que tú.</p>
+					<legend>{ textos.CuentasConectarQuePodraHacer.T(ctx) }</legend>
+					<p class="mut">{ textos.CuentasConectarLeerNuncaMas.T(ctx) }</p>
 					if vm.MarkedAll {
-						@ui.Flash("aviso", "Quedó marcado todo, también publicar: podrá hacer público lo privado. Revisa la lista antes de aprobar.")
+						@ui.Flash("aviso", textos.CuentasConectarMarcadoTodo.T(ctx))
 					}
 					<label class="opcion">
 						<input type="checkbox" name="permiso" value="project.comment" checked?={ slices.Contains(vm.Marked, "project.comment") }/>
-						<span>Comentar y abrir issues</span>
+						<span>{ textos.CuentasConectarPermisoComentar.T(ctx) }</span>
 					</label>
 					<label class="opcion">
 						<input type="checkbox" name="permiso" value="project.propose" checked?={ slices.Contains(vm.Marked, "project.propose") }/>
-						<span>Abrir propuestas y subir versiones</span>
+						<span>{ textos.CuentasConectarPermisoProponer.T(ctx) }</span>
 					</label>
 					<label class="opcion">
 						<input type="checkbox" name="permiso" value="project.land" checked?={ slices.Contains(vm.Marked, "project.land") }/>
-						<span>Entrar al tronco<small>Unir propuestas, dejar revisiones y publicar versiones.</small></span>
+						<span>{ textos.CuentasConectarPermisoEntrar.T(ctx) }<small>{ textos.CuentasConectarPermisoEntrarDetalle.T(ctx) }</small></span>
 					</label>
 					<label class="opcion">
 						<input type="checkbox" name="permiso" value="project.trunks" checked?={ slices.Contains(vm.Marked, "project.trunks") }/>
-						<span>Crear, cerrar y ajustar troncos<small>Además del permiso de entrar cambios o de ajustes, y solo donde tú podrías.</small></span>
+						<span>{ textos.CuentasConectarPermisoTroncos.T(ctx) }<small>{ textos.CuentasConectarPermisoTroncosDetalle.T(ctx) }</small></span>
 					</label>
 					<label class="opcion">
 						<input type="checkbox" name="permiso" value="project.approve" checked?={ slices.Contains(vm.Marked, "project.approve") }/>
-						<span>Aprobar zonas protegidas<small>Aprobar o rechazar lo que espera tu visto bueno.</small></span>
+						<span>{ textos.CuentasConectarPermisoAprobar.T(ctx) }<small>{ textos.CuentasConectarPermisoAprobarDetalle.T(ctx) }</small></span>
 					</label>
 					<label class="opcion">
 						<input type="checkbox" name="permiso" value="project.create" checked?={ slices.Contains(vm.Marked, "project.create") }/>
-						<span>Crear proyectos nuevos vacíos<small>Solo con «Todos los que puedes ver».</small></span>
+						<span>{ textos.CuentasConectarPermisoCrearProyectos.T(ctx) }<small>{ textos.CuentasConectarPermisoCrearProyectosDetalle.T(ctx) }</small></span>
 					</label>
 					<label class="opcion">
 						<input type="checkbox" name="permiso" value="project.settings" checked?={ slices.Contains(vm.Marked, "project.settings") }/>
-						<span>Ajustar el proyecto<small>Webhooks, automatizaciones, etiquetas, versiones y sitio web.</small></span>
+						<span>{ textos.CuentasConectarPermisoAjustarProyecto.T(ctx) }<small>{ textos.CuentasConectarPermisoAjustarProyectoDetalle.T(ctx) }</small></span>
 					</label>
 					<label class="opcion">
 						<input type="checkbox" name="permiso" value="project.checks" checked?={ slices.Contains(vm.Marked, "project.checks") }/>
-						<span>Reportar estados de CI<small>Decir si cada cambio pasó tus pruebas.</small></span>
+						<span>{ textos.CuentasConectarPermisoReportarCI.T(ctx) }<small>{ textos.CuentasConectarPermisoReportarCIDetalle.T(ctx) }</small></span>
 					</label>
 					<label class="opcion">
 						<input type="checkbox" name="permiso" value="project.rename" checked?={ slices.Contains(vm.Marked, "project.rename") }/>
-						<span>Renombrar proyectos<small>La dirección de antes sigue llevando al proyecto.</small></span>
+						<span>{ textos.CuentasConectarPermisoRenombrar.T(ctx) }<small>{ textos.CuentasConectarPermisoRenombrarDetalle.T(ctx) }</small></span>
 					</label>
 					<label class="opcion">
 						<input type="checkbox" name="permiso" value="project.archive" checked?={ slices.Contains(vm.Marked, "project.archive") }/>
-						<span>Archivar y reabrir proyectos<small>Archivado queda de solo lectura en jighub.</small></span>
+						<span>{ textos.CuentasConectarPermisoArchivar.T(ctx) }<small>{ textos.CuentasConectarPermisoArchivarDetalle.T(ctx) }</small></span>
 					</label>
 					<label class="opcion">
 						<input type="checkbox" name="permiso" value="project.export" checked?={ slices.Contains(vm.Marked, "project.export") }/>
-						<span>Exportar proyectos enteros<small>Descarga todo en un archivo, también lo privado.</small></span>
+						<span>{ textos.CuentasConectarPermisoExportar.T(ctx) }<small>{ textos.CuentasConectarPermisoExportarDetalle.T(ctx) }</small></span>
 					</label>
 					<label class="opcion">
 						<input type="checkbox" name="permiso" value="project.image" checked?={ slices.Contains(vm.Marked, "project.image") }/>
-						<span>Poner o quitar la imagen de proyectos<small>Solo donde tú podrías.</small></span>
+						<span>{ textos.CuentasConectarPermisoImagen.T(ctx) }<small>{ textos.CuentasConectarPermisoImagenDetalle.T(ctx) }</small></span>
 					</label>
 					<label class="opcion">
 						<input type="checkbox" name="permiso" value="project.sections" checked?={ slices.Contains(vm.Marked, "project.sections") }/>
-						<span>Encender y apagar las secciones de proyectos<small>Solo donde tú podrías.</small></span>
+						<span>{ textos.CuentasConectarPermisoSecciones.T(ctx) }<small>{ textos.CuentasConectarPermisoImagenDetalle.T(ctx) }</small></span>
 					</label>
 					<label class="opcion">
 						<input type="checkbox" name="permiso" value="instance.manage" checked?={ slices.Contains(vm.Marked, "instance.manage") }/>
-						<span>Administrar la instalación<small>Solo sirve si la administras tú: cuentas, topes, avisos, respaldos y lo demás de la instalación.</small></span>
+						<span>{ textos.CuentasConectarPermisoInstalacion.T(ctx) }<small>{ textos.CuentasConectarPermisoInstalacionDetalle.T(ctx) }</small></span>
 					</label>
 					<label class="opcion">
 						<input type="checkbox" name="permiso" value="org.visibility" checked?={ slices.Contains(vm.Marked, "org.visibility") }/>
-						<span>Hacer pública o privada la organización<small>Solo si eres dueño de la organización.</small></span>
+						<span>{ textos.CuentasConectarPermisoVisibilidadOrg.T(ctx) }<small>{ textos.CuentasConectarPermisoVisibilidadOrgDetalle.T(ctx) }</small></span>
 					</label>
 					<label class="opcion">
 						<input type="checkbox" name="permiso" value="org.issue_types" checked?={ slices.Contains(vm.Marked, "org.issue_types") }/>
-						<span>Definir los tipos de issue<small>Solo si eres dueño de la organización.</small></span>
+						<span>{ textos.CuentasConectarPermisoTiposIssue.T(ctx) }<small>{ textos.CuentasConectarPermisoVisibilidadOrgDetalle.T(ctx) }</small></span>
 					</label>
 					<label class="opcion">
 						<input type="checkbox" name="permiso" value="org.defaults" checked?={ slices.Contains(vm.Marked, "org.defaults") }/>
-						<span>Cambiar lo que tus organizaciones ponen a sus proyectos<small>Solo si eres dueño: ajustes de los nuevos, referencias, discusiones y primeras contribuciones.</small></span>
+						<span>{ textos.CuentasConectarPermisoPorOmisionOrg.T(ctx) }<small>{ textos.CuentasConectarPermisoPorOmisionOrgDetalle.T(ctx) }</small></span>
 					</label>
 					<label class="opcion">
 						<input type="checkbox" name="permiso" value="org.profile" checked?={ slices.Contains(vm.Marked, "org.profile") }/>
-						<span>Cambiar la página de tus organizaciones<small>Solo si eres dueño: nombre visible, imagen, descripción, enlaces y presentación.</small></span>
+						<span>{ textos.CuentasConectarPermisoPaginaOrg.T(ctx) }<small>{ textos.CuentasConectarPermisoPaginaOrgDetalle.T(ctx) }</small></span>
 					</label>
 					<label class="opcion">
 						<input type="checkbox" name="permiso" value="org.create" checked?={ slices.Contains(vm.Marked, "org.create") }/>
-						<span>Crear organizaciones a tu nombre<small>Quedas como dueño. Solo donde la instalación lo deje.</small></span>
+						<span>{ textos.CuentasConectarPermisoCrearOrg.T(ctx) }<small>{ textos.CuentasConectarPermisoCrearOrgDetalle.T(ctx) }</small></span>
 					</label>
 					<label class="opcion">
 						<input type="checkbox" name="permiso" value="org.freeze" checked?={ slices.Contains(vm.Marked, "org.freeze") }/>
-						<span>Congelar todos los proyectos de la organización<small>Solo si eres dueño: poner y quitar congelaciones. Un agente no puede.</small></span>
+						<span>{ textos.CuentasConectarPermisoCongelar.T(ctx) }<small>{ textos.CuentasConectarPermisoCongelarDetalle.T(ctx) }</small></span>
 					</label>
 					<label class="opcion">
 						<input type="checkbox" name="permiso" value="org.outside.remove" checked?={ slices.Contains(vm.Marked, "org.outside.remove") }/>
-						<span>Quitar el acceso a colaboradores externos<small>Donde eres dueño. No da acceso a nadie.</small></span>
+						<span>{ textos.CuentasConectarPermisoQuitarExternos.T(ctx) }<small>{ textos.CuentasConectarPermisoQuitarExternosDetalle.T(ctx) }</small></span>
 					</label>
 					<label class="opcion">
 						<input type="checkbox" name="permiso" value="project.leave" checked?={ slices.Contains(vm.Marked, "project.leave") }/>
-						<span>Sacarte de un proyecto<small>Solo el acceso que tengas a tu nombre.</small></span>
+						<span>{ textos.CuentasConectarPermisoSalirProyecto.T(ctx) }<small>{ textos.CuentasConectarPermisoSalirProyectoDetalle.T(ctx) }</small></span>
 					</label>
 					<label class="opcion">
 						<input type="checkbox" name="permiso" value="org.leave" checked?={ slices.Contains(vm.Marked, "org.leave") }/>
-						<span>Sacarte de una organización<small>Solo donde no eres dueño. Para volver hace falta otra invitación.</small></span>
+						<span>{ textos.CuentasConectarPermisoSalirOrg.T(ctx) }<small>{ textos.CuentasConectarPermisoSalirOrgDetalle.T(ctx) }</small></span>
 					</label>
 					<label class="opcion">
 						<input type="checkbox" name="permiso" value="org.webhooks" checked?={ slices.Contains(vm.Marked, "org.webhooks") }/>
-						<span>Manejar los webhooks de tus organizaciones<small>Solo si eres dueño. Reciben lo de todos los proyectos.</small></span>
+						<span>{ textos.CuentasConectarPermisoWebhooks.T(ctx) }<small>{ textos.CuentasConectarPermisoWebhooksDetalle.T(ctx) }</small></span>
 					</label>
 					<label class="opcion">
 						<input type="checkbox" name="permiso" value="project.deploy" checked?={ slices.Contains(vm.Marked, "project.deploy") }/>
-						<span>Apuntar despliegues</span>
+						<span>{ textos.CuentasConectarPermisoDespliegues.T(ctx) }</span>
 					</label>
 					<label class="opcion">
 						<input type="checkbox" name="permiso" value="project.tasks.run" checked?={ slices.Contains(vm.Marked, "project.tasks.run") }/>
-						<span>Lanzar, repetir y cancelar tareas<small>Ejecutan comandos en tus runners.</small></span>
+						<span>{ textos.CuentasConectarPermisoTareas.T(ctx) }<small>{ textos.CuentasConectarPermisoTareasDetalle.T(ctx) }</small></span>
 					</label>
 					<label class="opcion">
 						<input type="checkbox" name="permiso" value="org.export" checked?={ slices.Contains(vm.Marked, "org.export") }/>
-						<span>Descargar los datos de tus organizaciones<small>Miembros, equipos, accesos y tableros. Donde eres dueño.</small></span>
+						<span>{ textos.CuentasConectarPermisoExportarOrg.T(ctx) }<small>{ textos.CuentasConectarPermisoExportarOrgDetalle.T(ctx) }</small></span>
 					</label>
 					<label class="opcion">
 						<input type="checkbox" name="permiso" value="org.properties" checked?={ slices.Contains(vm.Marked, "org.properties") }/>
-						<span>Definir las propiedades de los proyectos</span>
+						<span>{ textos.CuentasConectarPermisoPropiedades.T(ctx) }</span>
 					</label>
 					<label class="opcion">
 						<input type="checkbox" name="permiso" value="org.teams" checked?={ slices.Contains(vm.Marked, "org.teams") }/>
-						<span>Gestionar los equipos de tus organizaciones<small>Crearlos y poner o quitar personas.</small></span>
+						<span>{ textos.CuentasConectarPermisoEquipos.T(ctx) }<small>{ textos.CuentasConectarPermisoEquiposDetalle.T(ctx) }</small></span>
 					</label>
 					<label class="opcion">
 						<input type="checkbox" name="permiso" value="org.announce" checked?={ slices.Contains(vm.Marked, "org.announce") }/>
-						<span>Publicar el aviso de tus organizaciones<small>Lo ven sus miembros. Donde eres dueño.</small></span>
+						<span>{ textos.CuentasConectarPermisoAvisoOrg.T(ctx) }<small>{ textos.CuentasConectarPermisoAvisoOrgDetalle.T(ctx) }</small></span>
 					</label>
 					<label class="opcion">
 						<input type="checkbox" name="permiso" value="org.invites" checked?={ slices.Contains(vm.Marked, "org.invites") }/>
-						<span>Invitar con un enlace a tus organizaciones<small>Donde eres dueño.</small></span>
+						<span>{ textos.CuentasConectarPermisoInvitarOrg.T(ctx) }<small>{ textos.CuentasConectarPermisoInvitarOrgDetalle.T(ctx) }</small></span>
 					</label>
 					<label class="opcion">
 						<input type="checkbox" name="permiso" value="project.invites" checked?={ slices.Contains(vm.Marked, "project.invites") }/>
-						<span>Invitar con un enlace a tus proyectos<small>Donde eres dueño.</small></span>
+						<span>{ textos.CuentasConectarPermisoInvitarProyecto.T(ctx) }<small>{ textos.CuentasConectarPermisoInvitarOrgDetalle.T(ctx) }</small></span>
 					</label>
 					<label class="opcion">
 						<input type="checkbox" name="permiso" value="org.audit.read" checked?={ slices.Contains(vm.Marked, "org.audit.read") }/>
-						<span>Leer y exportar la auditoría de tus organizaciones<small>Donde eres dueño.</small></span>
+						<span>{ textos.CuentasConectarPermisoAuditoria.T(ctx) }<small>{ textos.CuentasConectarPermisoInvitarOrgDetalle.T(ctx) }</small></span>
 					</label>
 					<label class="opcion">
 						<input type="checkbox" name="permiso" value="org.access.review" checked?={ slices.Contains(vm.Marked, "org.access.review") }/>
-						<span>Retirar accesos sin usar de tus organizaciones<small>Donde eres dueño. No da acceso a nadie ni toca a otros dueños.</small></span>
+						<span>{ textos.CuentasConectarPermisoRetirarAccesos.T(ctx) }<small>{ textos.CuentasConectarPermisoRetirarAccesosDetalle.T(ctx) }</small></span>
 					</label>
 					<label class="opcion">
 						<input type="checkbox" name="permiso" value="org.security.read" checked?={ slices.Contains(vm.Marked, "org.security.read") }/>
-						<span>Ver el estado de seguridad de tus organizaciones<small>Donde eres dueño. Quién no tiene dos pasos y qué accesos son amplios.</small></span>
+						<span>{ textos.CuentasConectarPermisoSeguridad.T(ctx) }<small>{ textos.CuentasConectarPermisoSeguridadDetalle.T(ctx) }</small></span>
 					</label>
 					<label class="opcion">
 						<input type="checkbox" name="permiso" value="org.access.read" checked?={ slices.Contains(vm.Marked, "org.access.read") }/>
-						<span>Ver quién puede qué en tus organizaciones<small>Donde eres dueño.</small></span>
+						<span>{ textos.CuentasConectarPermisoQuienPuedeOrg.T(ctx) }<small>{ textos.CuentasConectarPermisoInvitarOrgDetalle.T(ctx) }</small></span>
 					</label>
 					<label class="opcion">
 						<input type="checkbox" name="permiso" value="project.access.read" checked?={ slices.Contains(vm.Marked, "project.access.read") }/>
-						<span>Ver quién puede qué en tus proyectos<small>Donde eres dueño.</small></span>
+						<span>{ textos.CuentasConectarPermisoQuienPuedeProyecto.T(ctx) }<small>{ textos.CuentasConectarPermisoInvitarOrgDetalle.T(ctx) }</small></span>
 					</label>
 					<label class="opcion">
 						<input type="checkbox" name="permiso" value="org.collections" checked?={ slices.Contains(vm.Marked, "org.collections") }/>
-						<span>Crear, cambiar y borrar colecciones<small>Donde eres dueño.</small></span>
+						<span>{ textos.CuentasConectarPermisoColecciones.T(ctx) }<small>{ textos.CuentasConectarPermisoInvitarOrgDetalle.T(ctx) }</small></span>
 					</label>
 					<label class="opcion">
 						<input type="checkbox" name="permiso" value="user.profile" checked?={ slices.Contains(vm.Marked, "user.profile") }/>
-						<span>Cambiar tu perfil público y sus listas<small>No toca correo, contraseña ni entradas.</small></span>
+						<span>{ textos.CuentasConectarPermisoPerfil.T(ctx) }<small>{ textos.CuentasConectarPermisoPerfilDetalle.T(ctx) }</small></span>
 					</label>
 					<label class="opcion">
 						<input type="checkbox" name="permiso" value="user.blocks" checked?={ slices.Contains(vm.Marked, "user.blocks") }/>
-						<span>Ver y cambiar a quién tienes bloqueado</span>
+						<span>{ textos.CuentasConectarPermisoBloqueos.T(ctx) }</span>
 					</label>
 					<label class="opcion">
 						<input type="checkbox" name="permiso" value="user.notification_settings" checked?={ slices.Contains(vm.Marked, "user.notification_settings") }/>
-						<span>Cambiar qué avisos te llegan por correo<small>No toca tu dirección ni los avisos de seguridad.</small></span>
+						<span>{ textos.CuentasConectarPermisoAvisosCorreo.T(ctx) }<small>{ textos.CuentasConectarPermisoAvisosCorreoDetalle.T(ctx) }</small></span>
 					</label>
 					<label class="opcion">
 						<input type="checkbox" name="permiso" value="account.sessions" checked?={ slices.Contains(vm.Marked, "account.sessions") }/>
-						<span>Ver y cerrar tus sesiones y tokens<small>Los tuyos y los de tus agentes. No enseña su valor.</small></span>
+						<span>{ textos.CuentasConectarPermisoSesiones.T(ctx) }<small>{ textos.CuentasConectarPermisoSesionesDetalle.T(ctx) }</small></span>
 					</label>
 					<label class="opcion">
 						<input type="checkbox" name="permiso" value="org.read" checked?={ slices.Contains(vm.Marked, "org.read") }/>
-						<span>Ver la organización, sus miembros y equipos</span>
+						<span>{ textos.CuentasConectarPermisoVerOrg.T(ctx) }</span>
 					</label>
 					<label class="opcion">
 						<input type="checkbox" name="permiso" value="org.project.create" checked?={ slices.Contains(vm.Marked, "org.project.create") }/>
-						<span>Crear proyectos y editar tableros<small>Solo con «Todos los que puedes ver».</small></span>
+						<span>{ textos.CuentasConectarPermisoCrearProyectosOrg.T(ctx) }<small>{ textos.CuentasConectarPermisoCrearProyectosDetalle.T(ctx) }</small></span>
 					</label>
 					<label class="opcion">
 						<input type="checkbox" name="permiso" value="issues.export" checked?={ slices.Contains(vm.Marked, "issues.export") }/>
-						<span>Exportar issues a un archivo</span>
+						<span>{ textos.CuentasConectarPermisoExportarIssues.T(ctx) }</span>
 					</label>
 					<label class="opcion">
 						<input type="checkbox" name="permiso" value="issues.import" checked?={ slices.Contains(vm.Marked, "issues.import") }/>
-						<span>Importar issues desde un archivo</span>
+						<span>{ textos.CuentasConectarPermisoImportarIssues.T(ctx) }</span>
 					</label>
 					<label class="opcion">
 						<input type="checkbox" name="permiso" value="user.notifications" checked?={ slices.Contains(vm.Marked, "user.notifications") }/>
-						<span>Marcar tus avisos</span>
+						<span>{ textos.CuentasConectarPermisoMarcarAvisos.T(ctx) }</span>
 					</label>
 					<label class="opcion">
 						<input type="checkbox" name="permiso" value="user.community" checked?={ slices.Contains(vm.Marked, "user.community") }/>
-						<span>Destacar, observar y seguir</span>
-					</label>
-					<label class="opcion">
-						<input type="checkbox" name="permiso" value="user.snippets" checked?={ slices.Contains(vm.Marked, "user.snippets") }/>
-						<span>Guardar y comentar fragmentos</span>
+						<span>{ textos.CuentasConectarPermisoDestacar.T(ctx) }</span>
 					</label>
 					<label class="opcion">
 						<input type="checkbox" name="permiso" value="project.visibility" checked?={ slices.Contains(vm.Marked, "project.visibility") }/>
-						<span><strong>Publicar proyectos y cambiar quién los ve</strong><small>Puede hacer público lo privado: cualquiera lo leerá, sin cuenta. También enciende sitios web y hace públicos tableros. Solo donde tú podrías.</small></span>
+						<span><strong>{ textos.CuentasConectarPermisoPublicar.T(ctx) }</strong><small>{ textos.CuentasConectarPermisoPublicarDetalle.T(ctx) }</small></span>
 					</label>
 				</fieldset>
 				if len(vm.Projects) > 0 {
-					<p class="maq-falta">Para aprobar, marca un proyecto o elige «Todos».</p>
+					<p class="maq-falta">{ textos.CuentasConectarParaAprobarOTodos.T(ctx) }</p>
 				}
 				@ssoPendingNote(vm.SSOOrgs, true)
 				<div class="form-acciones">
-					@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Aprobar", Type: "submit"})
-					@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Marcar todo lo que puede hacer un agente", Type: "submit", Attrs: templ.Attributes{"name": "marcar", "value": "todo", "formaction": vbase.DevicePath, "formnovalidate": true}})
-					@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Rechazar", Type: "submit", Attrs: templ.Attributes{"formaction": vbase.DevicePath + "/rechazar", "formnovalidate": true}})
+					@ui.Button(ui.ButtonProps{Variant: "primario", Label: textos.ComunAprobar.T(ctx), Type: "submit"})
+					@ui.Button(ui.ButtonProps{Variant: "secundario", Label: textos.CuentasConectarMarcarTodo.T(ctx), Type: "submit", Attrs: templ.Attributes{"name": "marcar", "value": "todo", "formaction": vbase.DevicePath, "formnovalidate": true}})
+					@ui.Button(ui.ButtonProps{Variant: "secundario", Label: textos.ComunRechazar.T(ctx), Type: "submit", Attrs: templ.Attributes{"formaction": vbase.DevicePath + "/rechazar", "formnovalidate": true}})
 				</div>
 			</form>
 		</div>

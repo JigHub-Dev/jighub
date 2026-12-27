@@ -96,7 +96,7 @@ func TestGaleriaPermisosEnEmpresa(t *testing.T) {
 
 	// Con cuenta de «equipo»: ve lo suyo, nunca lo privado de la otra organización.
 	e.login(t)
-	b := expect(t, e.get(t, "/"), 200, `href="/equipo/jig/"`, `href="/equipo/secreto/"`, "Frase reservada de equipo")
+	b := expect(t, e.get(t, "/?orden=movimiento"), 200, `href="/equipo/jig/"`, `href="/equipo/secreto/"`, "Frase reservada de equipo")
 	nada(t, "/ con sesión", b, "boveda", "Frase reservada de otra", "cerrado", "jighub aloja proyectos de jig")
 	nada(t, "/?q= con sesión", body(e.get(t, "/?q=reservada+de+otra")), "/otra/boveda")
 }
@@ -111,8 +111,8 @@ func TestGaleriaEnNubeSoloPublicos(t *testing.T) {
 		t.Fatal(err)
 	}
 	e.h = cloud.Handler()
-	// Incluso el dueño ve en el inicio solo lo público: sus proyectos están en «Proyectos».
-	b := expect(t, e.get(t, "/"), 200, `href="/equipo/jig/"`, `href="/otra/abierto/"`)
+	// Incluso el dueño ve en la galería solo lo público: sus proyectos están en «Proyectos».
+	b := expect(t, e.get(t, "/?orden=movimiento"), 200, `href="/equipo/jig/"`, `href="/otra/abierto/"`)
 	nada(t, "/ en la nube", b, "/equipo/secreto", "Frase reservada", "boveda")
 }
 

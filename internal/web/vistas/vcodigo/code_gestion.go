@@ -1,13 +1,17 @@
 package vcodigo
 
 import (
+	"context"
 	"crypto/sha256"
-	"jighub/internal/jigd"
-	"jighub/internal/store"
-	"jighub/internal/web/vistas/vbase"
 	"path"
 	"strings"
 	"time"
+
+	"jighub/internal/idioma"
+	"jighub/internal/jigd"
+	"jighub/internal/store"
+	"jighub/internal/textos"
+	"jighub/internal/web/vistas/vbase"
 )
 
 // Los topes de cada caso son los de la subida (uploadLimits, que sale de lo que anuncia jigd). Aquí solo hasta dónde se recorre una
@@ -59,7 +63,7 @@ type GestionMass struct {
 	Lost, Total int
 }
 
-func (m *GestionMass) Error() string { return "jig frenó un borrado masivo" }
+func (m *GestionMass) Error() string { return "jig frenó un borrado masivo" } // idioma: no
 
 // GestionVM es la página de renombrar, mover o eliminar.
 type GestionVM struct {
@@ -100,19 +104,19 @@ type GestionVM struct {
 type GestionPaso struct{ From, To string }
 
 // ArrowWord es lo que se lee en la vista previa entre la ruta de antes y la nueva.
-func (vm GestionVM) ArrowWord() string {
+func (vm GestionVM) ArrowWord(ctx context.Context) string {
 	if vm.Copy {
-		return "se copia en"
+		return textos.CodigoEditarSeCopiaEn.T(ctx)
 	}
-	return "pasa a"
+	return textos.CodigoEditarPasaA.T(ctx)
 }
 
 // Mode es el permiso como se dice en pantalla.
-func (GestionVM) Mode(exec bool) string {
+func (GestionVM) Mode(ctx context.Context, exec bool) string {
 	if exec {
-		return "ejecutable (100755)"
+		return textos.CodigoEditarModoEjecutable.T(ctx)
 	}
-	return "no ejecutable (100644)"
+	return textos.CodigoEditarModoNoEjec.T(ctx)
 }
 
 func (vm GestionVM) Action() string {
@@ -128,108 +132,114 @@ func (vm GestionVM) Action() string {
 	return vm.RefBase + "/eliminar"
 }
 
-func (vm GestionVM) Heading() string {
+func (vm GestionVM) Heading(ctx context.Context) string {
 	name := path.Base(vm.Form.Orig)
 	if vm.Dir {
-		name = "la carpeta " + name
+		name = textos.CodigoEditarLaCarpeta.T(ctx, name)
 	}
 	if vm.Chmod {
-		return "Permiso de ejecución de " + name
+		return textos.CodigoEditarPermisoDe.T(ctx, name)
 	}
 	if vm.Copy {
-		return "Duplicar " + name
+		return textos.CodigoEditarDuplicarQue.T(ctx, name)
 	}
 	if vm.Move {
-		return "Renombrar o mover " + name
+		return textos.CodigoEditarMoverQue.T(ctx, name)
 	}
-	return "Eliminar " + name
+	return textos.CodigoEditarEliminarQue.T(ctx, name)
 }
 
-func (vm GestionVM) Intro() string {
+func (vm GestionVM) Intro(ctx context.Context) string {
 	switch {
 	case vm.Direct && vm.Chmod:
-		return "Entra al tronco como un cambio nuevo a nombre de tu cuenta. El contenido no cambia, solo el permiso."
+		return textos.CodigoEditarIntroPermiso.T(ctx)
 	case vm.Direct && vm.Copy:
-		return "La copia entra al tronco como un cambio nuevo a nombre de tu cuenta. El original no se toca."
+		return textos.CodigoEditarIntroCopia.T(ctx)
 	case vm.Direct && vm.Move:
-		return "Entra al tronco como un cambio nuevo a nombre de tu cuenta. El contenido no cambia, solo la ruta."
+		return textos.CodigoEditarIntroMover.T(ctx)
 	case vm.Direct:
-		return "Entra al tronco como un cambio nuevo. Lo eliminado sigue en la historia: puedes verlo en un @N anterior."
+		return textos.CodigoEditarIntroEliminar.T(ctx)
 	}
-	return "Aquí no entras directo al tronco: se crea una propuesta que un miembro del proyecto tiene que unir."
+	return textos.CodigoEditarIntroPropuesta.T(ctx)
 }
 
-func (vm GestionVM) Button() string {
+func (vm GestionVM) Button(ctx context.Context) string {
 	switch {
 	case vm.Chmod && !vm.Direct:
-		return "Proponer el cambio"
+		return textos.CodigoEditarProponerCambio.T(ctx)
 	case vm.Chmod && vm.Exec:
-		return "Quitar el permiso"
+		return textos.CodigoEditarQuitarPermiso.T(ctx)
 	case vm.Chmod:
-		return "Hacer ejecutable"
+		return textos.CodigoEditarHacerEjec.T(ctx)
 	case !vm.Direct && vm.Copy:
-		return "Proponer la copia"
+		return textos.CodigoEditarProponerCopia.T(ctx)
 	case vm.Copy:
-		return "Duplicar"
+		return textos.CodigoEditarDuplicar.T(ctx)
 	case !vm.Direct && vm.Move:
-		return "Proponer el cambio"
+		return textos.CodigoEditarProponerCambio.T(ctx)
 	case !vm.Direct:
-		return "Proponer eliminarlo"
+		return textos.CodigoEditarProponerElim.T(ctx)
 	case vm.Move:
-		return "Renombrar o mover"
+		return textos.CodigoEditarRenombrarMover.T(ctx)
 	case vm.Dir:
-		return "Eliminar la carpeta"
+		return textos.CodigoEditarElimLaCarpeta.T(ctx)
 	}
-	return "Eliminar el archivo"
+	return textos.CodigoEditarElimElArchivo.T(ctx)
 }
 
-func (vm GestionVM) MotiveLabel() string {
+func (vm GestionVM) MotiveLabel(ctx context.Context) string {
 	if vm.Direct {
-		return "Motivo del cambio"
+		return textos.CodigoEditarMotivoCambio.T(ctx)
 	}
-	return "Título de la propuesta"
+	return textos.CodigoEditarTituloPropuesta.T(ctx)
 }
 
 // Affected es el titular de la lista: cuántos archivos toca.
-func (vm GestionVM) Affected() string {
-	return "Toca " + vbase.Plural(vm.Count, "archivo", "archivos") + " (" + vbase.HumanSize(vm.Size) + ")"
+func (vm GestionVM) Affected(ctx context.Context) string {
+	return textos.CodigoEditarTocaN.T(ctx, textos.CodigoEditarArchivos.T(ctx, vm.Count), idioma.Tamano(ctx, vm.Size))
 }
 
-func gestionVerb(rel, dest string) string {
-	if ParentDir(rel) == ParentDir(dest) {
-		return "Renombrar"
-	}
-	return "Mover"
-}
-
-// gestionWhat es la frase de la operación: la tarea que queda en jig.
+// gestionWhat es la frase de la operación: la tarea que queda en jig, en español.
 func GestionWhat(rel, dest string, dir bool) string {
+	return GestionWhatIn(idioma.Con(context.Background(), "es"), rel, dest, dir)
+}
+
+// GestionWhatIn es GestionWhat en el idioma de ctx, para las páginas.
+func GestionWhatIn(ctx context.Context, rel, dest string, dir bool) string {
 	name := rel
 	if dir {
-		name = "la carpeta " + rel
+		name = textos.CodigoEditarLaCarpeta.T(ctx, rel)
 	}
 	if dest == "" {
-		return "Eliminar " + name
+		return textos.CodigoEditarEliminarQue.T(ctx, name)
 	}
-	return gestionVerb(rel, dest) + " " + name + " a " + dest
+	if ParentDir(rel) == ParentDir(dest) {
+		return textos.CodigoEditarRenombrarA.T(ctx, name, dest)
+	}
+	return textos.CodigoEditarMoverA.T(ctx, name, dest)
 }
 
-// what es la frase de la operación del formulario: la tarea que queda en jig.
+// what es la frase de la operación del formulario: la tarea que queda en jig, en español.
 func (f GestionForm) What(dest string, dir bool) string {
+	return f.WhatIn(idioma.Con(context.Background(), "es"), dest, dir)
+}
+
+// WhatIn es What en el idioma de ctx, para las páginas.
+func (f GestionForm) WhatIn(ctx context.Context, dest string, dir bool) string {
 	switch {
 	case f.Chmod && f.Exec:
-		return "Hacer ejecutable " + f.Orig
+		return textos.CodigoEditarHacerEjecQue.T(ctx, f.Orig)
 	case f.Chmod:
-		return "Quitar el permiso de ejecución a " + f.Orig
+		return textos.CodigoEditarQuitarPermisoA.T(ctx, f.Orig)
 	}
 	if !f.Copy {
-		return GestionWhat(f.Orig, dest, dir)
+		return GestionWhatIn(ctx, f.Orig, dest, dir)
 	}
 	name := f.Orig
 	if dir {
-		name = "la carpeta " + name
+		name = textos.CodigoEditarLaCarpeta.T(ctx, name)
 	}
-	return "Duplicar " + name + " en " + dest
+	return textos.CodigoEditarDuplicarEn.T(ctx, name, dest)
 }
 
 // written es la ruta y el permiso con que queda un archivo que se escribe: en la ruta nueva o, al cambiar el permiso, en la suya.

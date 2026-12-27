@@ -23,7 +23,7 @@ func (s *Service) CloseOrdinarySSO(ctx context.Context) error {
 	if !s.EnterpriseAdminOnly {
 		return nil
 	}
-	ctx = rls.Maintenance(ctx, "empresas: cerrar lo entrado por SSO que no puso la administración")
+	ctx = rls.Maintenance(ctx, "empresas: cerrar lo entrado por SSO que no puso la administración") // idioma: no
 	n, err := s.q.DeleteSessionsOfClosedSSO(ctx)
 	if err != nil {
 		return err

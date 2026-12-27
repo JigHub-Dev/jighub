@@ -9,6 +9,7 @@ import (
 
 	"jighub/internal/estadisticas"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // El panel «Revisión» de Estadísticas y su CSV: solo para miembros y solo de principal.
@@ -22,7 +23,7 @@ func (s *Server) revisionDe(r *http.Request, p store.Project, dias int) (estadis
 
 func (s *Server) revisionCSV(w http.ResponseWriter, r *http.Request, p store.Project, dias int, miembro bool) {
 	if !miembro {
-		s.fail(w, r, http.StatusForbidden, "Solo para miembros", "Las métricas de revisión son de los miembros del proyecto.")
+		s.fail(w, r, http.StatusForbidden, textos.RevisionUnionEstSoloMiembros.T(r.Context()), textos.RevisionUnionEstSonDeMiembros.T(r.Context()))
 		return
 	}
 	rv, err := s.revisionDe(r, p, dias)

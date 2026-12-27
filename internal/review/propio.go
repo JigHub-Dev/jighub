@@ -13,13 +13,15 @@ import (
 	"jighub/internal/authz"
 	"jighub/internal/autoria"
 	"jighub/internal/conv"
+	"jighub/internal/idioma"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // Errores de la norma «el visto bueno lo da otra persona».
 var (
-	ErrOwnChange     = errors.New("este cambio es en parte tuyo (lo escribiste, pusiste algo en él o lo hizo un agente tuyo o que lanzaste con tu token): el visto bueno lo da otra persona. Sí puedes dejar un reparo y marcar archivos como vistos")
-	ErrPartyReviewer = errors.New("esa persona o agente tiene parte en este cambio y no puede darle el visto bueno: pídele la revisión a otra")
+	ErrOwnChange     = idioma.NuevoError(textos.ProyectoBaseBCambioPropio)
+	ErrPartyReviewer = idioma.NuevoError(textos.ProyectoBaseBRevisorConParte)
 )
 
 // OwnChange dice si el @N es de actor, con la norma de las aprobaciones (approvals.OwnLanded). Si actor es un agente, también lo es
@@ -41,7 +43,10 @@ func (s *Service) OwnChange(ctx context.Context, p conv.Project, tx uint64, acto
 // les pide revisión. Usa lo que la lista ya trae y pregunta de una vez quién lanzó a los agentes y a qué cuenta está vinculado
 // cada carril: las lecturas no crecen con las personas de la organización ni con los nombres que han trabajado en el proyecto.
 func (s *Service) Parties(ctx context.Context, p conv.Project, tx uint64, people []Person) (map[string]bool, error) {
-	q := newMemoQ(s.q)
+	q, ok := s.q.(*memoQ)
+	if !ok {
+		q = newMemoQ(s.q)
+	}
 	landed, err := landedOf(ctx, q, p, tx)
 	if err != nil {
 		return nil, err
@@ -62,7 +67,16 @@ func (s *Service) Parties(ctx context.Context, p conv.Project, tx uint64, people
 			launchers[r.AgentID] = append(launchers[r.AgentID], authz.Actor{ID: r.ID, Handle: r.Handle})
 		}
 	}
-	if err := q.recordarVinculos(ctx, p.OrgID, people); err != nil {
+	names := []string{landed.Agent, landed.Human}
+	for _, c := range people {
+		if c.UserID == nil {
+			names = append(names, c.Name)
+		}
+	}
+	if err := q.recordarVinculos(ctx, p.OrgID, names); err != nil {
+		return nil, err
+	}
+	if err := q.recordarCuentas(ctx, names); err != nil {
 		return nil, err
 	}
 	now := time.Now() // el mismo para todos: con uno por carril, las credenciales del agente vinculado se volverían a pedir

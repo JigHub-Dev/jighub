@@ -26,7 +26,7 @@ type TopicInfo struct {
 
 // TopicDirectory son los temas: primero los que se mueven en más organizaciones, luego los de más organizaciones.
 func (s *Service) TopicDirectory(ctx context.Context, limit int) ([]TopicInfo, error) {
-	ctx = rls.Maintenance(ctx, "directorio de temas: solo proyectos públicos")
+	ctx = rls.Maintenance(ctx, "directorio de temas: solo proyectos públicos") // idioma: no
 	rows, err := s.pool.Query(ctx, `SELECT p.id, p.org_id, p.topics FROM projects p
 		WHERE `+publicProject+` AND cardinality(p.topics) > 0`)
 	if err != nil {

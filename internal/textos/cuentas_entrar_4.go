@@ -1,0 +1,82 @@
+package textos
+
+import "jighub/internal/idioma"
+
+// Ajustes → Sesiones.
+var (
+	CuentasEntrarCuantosTokens    = idioma.NuevoPlural("%s token", "%s tokens", "%s token", "%s tokens")
+	CuentasEntrarCuantasMaquinas  = idioma.NuevoPlural("%s connected machine", "%s connected machines", "%s máquina conectada", "%s máquinas conectadas")
+	CuentasEntrarCuantosEjecutor  = idioma.NuevoPlural("%s runner", "%s runners", "%s ejecutor", "%s ejecutores")
+	CuentasEntrarCuantasApps      = idioma.NuevoPlural("%s authorized application", "%s authorized applications", "%s aplicación autorizada", "%s aplicaciones autorizadas")
+	CuentasEntrarY                = t("and", "y")
+	CuentasEntrarDispositivos     = idioma.NuevoPlural("Your account was signed in to from a device we didn’t recognize. If it wasn’t you, close it and change your sign-in methods under Security.", "%s sign-ins from devices we didn’t recognize. If any of them wasn’t you, close it and change your sign-in methods under Security.", "Se entró a tu cuenta desde un dispositivo que no conocíamos. Si no fuiste tú, ciérralo y cambia tus formas de entrar en Seguridad.", "%s accesos desde dispositivos que no conocíamos. Si alguno no fue tuyo, ciérralo y cambia tus formas de entrar en Seguridad.")
+	CuentasEntrarUltimoUsoIP      = idioma.Nuevo1[string]("Last used from IP %s", "Último uso desde la IP %s")
+	CuentasEntrarIP               = idioma.Nuevo1[string]("IP %s", "IP %s")
+	CuentasEntrarIPs              = idioma.Nuevo2[string, string]("Signed in from IP %s · last used from %s", "Entró desde la IP %s · último uso desde %s")
+	CuentasEntrarRevocarTambien   = t("Also revoke tokens, machines and applications", "Revocar también tokens, máquinas y aplicaciones")
+	CuentasEntrarAhoraMismo       = idioma.Nuevo1[string]("Right now: %s, counting your agents’. CI, scripts and agents that use those tokens will stop working, and on each machine you’ll have to sign in again with", "Ahora mismo: %s, contando los de tus agentes. La CI, los scripts y los agentes que usen esos tokens dejarán de funcionar, y en cada máquina habrá que volver a entrar con")
+	CuentasEntrarNoSeRecuperan    = t("They can’t be recovered: you create or connect them again. Other people’s things and the tokens of an organization’s agents aren’t touched.", "No se recuperan: se crean o se conectan de nuevo. Lo de otras personas y los tokens de los agentes de una organización no se tocan.")
+	CuentasEntrarSesionesIntro    = t("The browsers, machines, applications and tokens that can act with your account or your agents’. Close anything you don’t recognize. Closing sessions here doesn’t stop your agents: they and the tokens you don’t close or revoke stay active. Stop them in", "Los navegadores, máquinas, aplicaciones y tokens que pueden actuar con tu cuenta o la de tus agentes. Cierra lo que no reconozcas. Cerrar sesiones aquí no para a tus agentes: ellos y los tokens que no cierres o revoques siguen activos. Páralos en")
+	CuentasEntrarAjustesAgentes   = t("Settings, Agents", "Ajustes, Agentes")
+	CuentasEntrarLosDeOrg         = t("(an organization’s agents, in Organization → Agents).", "(los de una organización, en Organización → Agentes).")
+	CuentasEntrarSesionesActivas  = t("Active sessions", "Sesiones activas")
+	CuentasEntrarVencenSesiones   = t("Each session expires after 30 days. When you close one, whoever was using it has to sign in again.", "Cada sesión vence a los 30 días. Al cerrar una, quien la usaba tiene que volver a entrar.")
+	CuentasEntrarCerrarDemas      = t("Close all other sessions", "Cerrar todas las demás")
+	CuentasEntrarRevocarMaquinas  = t("Revoke tokens and machines", "Revocar tokens y máquinas")
+	CuentasEntrarAbierta          = t("Opened", "Abierta")
+	CuentasEntrarActiva           = t("· active", "· activa")
+	CuentasEntrarEstaSesion       = t("This session", "Esta sesión")
+	CuentasEntrarDispositivoNuevo = t("New device", "Dispositivo nuevo")
+	CuentasEntrarCerrarSesionDe   = idioma.Nuevo1[string]("Close the session on %s", "Cerrar la sesión de %s")
+	CuentasEntrarSinOtras         = t("You have no other open sessions.", "No tienes otras sesiones abiertas.")
+)
+
+// Ajustes → Registro de seguridad.
+var (
+	CuentasEntrarRegistroQue      = t("What has happened with your account: sign-ins, sign-in methods, tokens, applications, sessions, organizations and what others changed in it. Nobody can edit it.", "Lo que ha pasado con tu cuenta: entradas, formas de entrar, tokens, aplicaciones, sesiones, organizaciones y lo que otros cambiaron en ella. Nadie puede editarlo.")
+	CuentasEntrarRegistroFallidos = t("A failed attempt shows up here when it’s known to be for your account: with one of your passkeys, or with your already linked GitHub, Google or single sign-on account, at most three per hour from each. The others don’t show up here: not seeing any doesn’t mean there haven’t been any.", "Un intento fallido sale aquí cuando se sabe que era de tu cuenta: con una passkey tuya, o con tu cuenta de GitHub, Google o del inicio de sesión único ya vinculada, como mucho tres por hora de cada una. Los demás no salen aquí: que no veas ninguno no quiere decir que no los haya habido.")
+	CuentasEntrarFiltrarRegistro  = t("Filter the log", "Filtrar el registro")
+	CuentasEntrarTipo             = t("Type", "Tipo")
+	CuentasEntrarDesdeCampo       = t("From", "Desde")
+	CuentasEntrarHastaCampo       = t("To", "Hasta")
+	CuentasEntrarFiltrar          = t("Filter", "Filtrar")
+	CuentasEntrarQuitarFiltros    = t("Clear filters", "Quitar filtros")
+	CuentasEntrarDescargarCSV     = t("Download CSV", "Descargar CSV")
+	CuentasEntrarNadaFiltros      = t("Nothing matches those filters", "Nada con esos filtros")
+	CuentasEntrarPruebaOtro       = t("Try another type or a wider date range.", "Prueba con otro tipo o con un rango de fechas más amplio.")
+	CuentasEntrarSinActividad     = t("No activity in the last 30 days", "Sin actividad en estos 30 días")
+	CuentasEntrarEligeDesde       = t("To see earlier activity, pick a date in “From”.", "Para ver lo anterior, elige una fecha en «Desde».")
+	CuentasEntrarMasAntiguos      = t("Older", "Más antiguos")
+)
+
+// La duración máxima de la sesión y el correo por dominio de una organización.
+var (
+	CuentasEntrarSoloDejaAbrir       = idioma.Nuevo2[string, string]("%s only lets you open its things with a session where you’ve proved who you are in the last %s hours. Your session stays open and nothing else in jighub changes.", "%s solo deja abrir lo suyo con una sesión en la que hayas demostrado quién eres en las últimas %s horas. Tu sesión sigue abierta y lo demás de jighub no cambia.")
+	CuentasEntrarConfirmarSeguir     = t("Confirm and continue", "Confirmar y seguir")
+	CuentasEntrarCierraYVuelve       = t("Sign out and sign in again.", "Cierra la sesión y vuelve a entrar.")
+	CuentasEntrarNoDependen          = t("Your tokens and agents don’t depend on this session.", "Tus tokens y agentes no dependen de esta sesión.")
+	CuentasEntrarDuenoPuede          = t("You’re an owner of the organization: you can also", "Eres dueño de la organización: también puedes")
+	CuentasEntrarCambiarPolitica     = t("change the policy", "cambiar la política")
+	CuentasEntrarDuracionMaxima      = t("Maximum session length", "Duración máxima de la sesión")
+	CuentasEntrarEncendida           = t("On", "Encendida")
+	CuentasEntrarApagada             = t("Off", "Apagada")
+	CuentasEntrarDuracionExplica     = t("Once this many hours have passed since someone signed in or confirmed who they are, they have to confirm it again to open the organization’s things. It doesn’t close their session or touch anything outside the organization. Tokens, jig and terminal sessions and agents don’t change: their lifetime is limited under Organization → Changes → Rules.", "Pasadas estas horas desde que alguien entró o confirmó quién es, tiene que confirmarlo otra vez para abrir lo de la organización. No cierra su sesión ni toca lo que no es de la organización. Los tokens, las sesiones de jig y de la terminal y los agentes no cambian: su vida se limita en Reglas.")
+	CuentasEntrarHoras               = t("Hours", "Horas")
+	CuentasEntrarDe2a720             = t("From 2 to 720. Empty means no limit.", "De 2 a 720. Vacío, sin límite.")
+	CuentasEntrarGuardarDuracion     = t("Save length", "Guardar la duración")
+	CuentasEntrarCorreoSoloDominios  = t("Email notifications only to your domains", "Avisos por correo solo a tus dominios")
+	CuentasEntrarCorreoExplica       = t("The organization’s notifications are only emailed to addresses on its verified domains; the rest stay on the web. Each account’s security notices and invitations still arrive.", "Los avisos de la organización solo salen por correo a direcciones de sus dominios verificados; los demás se quedan en la web. Los avisos de seguridad de cada cuenta y las invitaciones llegan igual.")
+	CuentasEntrarSinDominios         = t("There’s no verified domain.", "No hay ningún dominio verificado.")
+	CuentasEntrarVerificaUno         = t("Verify one in single sign-on", "Verifica uno en el inicio de sesión único")
+	CuentasEntrarApagarRegla         = t("Turn off the rule", "Apagar la regla")
+	CuentasEntrarApagarReglaConfirma = t("Notifications will be able to go to any address. Turn off the rule?", "Los avisos podrán salir a cualquier dirección. ¿Apagar la regla?")
+	CuentasEntrarSoloEstosDominios   = t("Send only to these domains", "Enviar solo a estos dominios")
+)
+
+// Dos pasos en la pantalla de la organización y la visibilidad de un proyecto.
+var (
+	CuentasEntrarAgentesFuera = idioma.NuevoPlural("%s agent of those people is also locked out.", "%s agents of those people are also locked out.", "%s agente de esas personas también queda fuera.", "%s agentes de esas personas también quedan fuera.")
+	CuentasEntrarVisPublico   = idioma.Nuevo1[string]("Anyone can read it; members of %s also have their organization role.", "Cualquiera lo lee; los miembros de %s tienen además su rol de la organización.")
+	CuentasEntrarVisInterno   = t("The whole organization can read it, and their role there counts here as a base.", "Toda la organización lo lee y su rol en ella vale aquí como base.")
+	CuentasEntrarVisPrivado   = idioma.Nuevo1[string]("Only the people listed below and the owners of %s can see it.", "Solo lo ven quienes aparecen abajo y los dueños de %s.")
+)

@@ -30,7 +30,7 @@ func origenesPublicos(ctx context.Context, q store.Querier, project uuid.UUID) [
 	if err != nil || p.OriginProjectID == nil {
 		return nil
 	}
-	ctx = rls.Maintenance(ctx, "autoría: quién propuso, en un original público, lo que un derivado copió de él")
+	ctx = rls.Maintenance(ctx, "autoría: quién propuso, en un original público, lo que un derivado copió de él") // idioma: no (motivo interno de RLS)
 	var out []origen
 	hasta := int64(-1)
 	for len(out) < maxOrigenes && p.OriginProjectID != nil && p.OriginTx != nil {

@@ -18,12 +18,14 @@ import (
 	"jighub/internal/conv"
 	"jighub/internal/escritura"
 	"jighub/internal/filtro"
+	"jighub/internal/idioma"
 	"jighub/internal/jigd"
 	"jighub/internal/obs"
 	"jighub/internal/proposals"
 	"jighub/internal/reglaclaves"
 	"jighub/internal/store"
 	"jighub/internal/subidas"
+	"jighub/internal/textos"
 	"jighub/internal/tope"
 	"jighub/internal/udiff"
 	"jighub/internal/web/vistas/vbase"
@@ -42,24 +44,27 @@ import (
 // El editor guarda en campos ocultos el @N con que se abrió el archivo y la huella de su contenido. Antes de entrar un cambio se
 // vuelve a leer el archivo en la punta: si ya no es el que se abrió no se sobrescribe, se enseña qué cambió el tronco y qué cambió la persona.
 
+// codigoEditarES es el contexto de lo que sigue en español: lo que se guarda y los avisos que aún no se traducen al pintar.
+var codigoEditarES = idioma.Con(context.Background(), "es")
+
 func init() {
 	for k, v := range map[string][2]string{
-		"edit-entro":   {"ok", "El cambio entró al tronco. Si el proyecto tiene pruebas y algo las ejecuta, su resultado aparecerá aquí."},
-		"edit-borrado": {"ok", "Se eliminó del tronco. Sigue en la historia: puedes verlo en un @N anterior."},
+		"edit-entro":   {"ok", textos.CodigoEditarFlashEntro.En(idioma.ES)},
+		"edit-borrado": {"ok", textos.CodigoEditarFlashBorrado.En(idioma.ES)},
 	} {
 		flashTexts[k] = v
 	}
-	for k, v := range map[string]string{
-		"code.edit": "Editó un archivo desde la web", "code.create": "Creó un archivo desde la web",
-		"code.rename": "Renombró o movió un archivo desde la web", "code.delete": "Eliminó un archivo desde la web",
-		"code.rename_dir": "Renombró o movió una carpeta desde la web", "code.delete_dir": "Eliminó una carpeta desde la web",
-		"code.copy": "Duplicó un archivo desde la web", "code.copy_dir": "Duplicó una carpeta desde la web",
-		"code.mode":    "Cambió el permiso de ejecución desde la web",
-		"code.restore": "Restauró un archivo desde la web", "code.multi": "Cambió varios archivos desde la web",
-		"code.commit":  "Escribió archivos por la API",
-		"code.replace": "Buscó y reemplazó texto desde la web",
+	for k, v := range map[string]idioma.Texto{
+		"code.edit": textos.CodigoEditarAudEditar, "code.create": textos.CodigoEditarAudCrear,
+		"code.rename": textos.CodigoEditarAudRenombrar, "code.delete": textos.CodigoEditarAudEliminar,
+		"code.rename_dir": textos.CodigoEditarAudRenombrarDir, "code.delete_dir": textos.CodigoEditarAudEliminarDir,
+		"code.copy": textos.CodigoEditarAudDuplicar, "code.copy_dir": textos.CodigoEditarAudDuplicarDir,
+		"code.mode":    textos.CodigoEditarAudPermiso,
+		"code.restore": textos.CodigoEditarAudRestaurar, "code.multi": textos.CodigoEditarAudVarios,
+		"code.commit":  textos.CodigoEditarAudPorAPI,
+		"code.replace": textos.CodigoEditarAudReemplazar,
 	} {
-		vbase.AuditLabels[k] = v
+		vbase.AuditLabels[k] = v.En(idioma.ES)
 	}
 }
 
@@ -99,10 +104,7 @@ func (e *edicionEstado) previewLimiter() *limiter {
 	return e.live
 }
 
-var errEditBusy = errors.New("ya hay formularios grandes en curso")
-
-// editBack es cómo recuperar lo escrito desde la página que dice que no hubo sitio (la isla `edicion` lo repone al volver).
-const editBack = "vuelve atrás en el navegador y guarda otra vez: tu texto sigue en el editor."
+var errEditBusy = errors.New("ya hay formularios grandes en curso") // idioma: no
 
 // takeBig lee un formulario grande y después toma un turno para procesarlo. Cada persona tiene uno en curso, y la lectura
 // exige un ritmo mínimo (pacedReader, como las subidas): quien envía despacio no ocupa ningún turno de los demás.
@@ -164,16 +166,16 @@ func (s *Server) editWriter(h writeFn) func(http.ResponseWriter, *http.Request, 
 		}
 		s.edicion.limiters()
 		if !s.edicion.post.allow(up.ID.String()) {
-			refuse(http.StatusTooManyRequests, "Demasiados envíos seguidos", overRate(w, r, s.edicion.post, up.ID.String(), "envíos del editor"))
+			refuse(http.StatusTooManyRequests, textos.CodigoEditarMuchosEnvios.T(r.Context()), overRate(w, r, s.edicion.post, up.ID.String(), "envíos del editor"))
 			return
 		}
 		if !subidas.OnlyType(r, "application/x-www-form-urlencoded") {
-			refuse(http.StatusUnsupportedMediaType, "Formulario no admitido", "El editor solo acepta el formulario de la página.")
+			refuse(http.StatusUnsupportedMediaType, textos.CodigoEditarFormNoAdmitido.T(r.Context()), textos.CodigoEditarSoloForm.T(r.Context()))
 			return
 		}
 		tooBig := func() {
 			obs.CountBodyTooLarge()
-			refuse(http.StatusRequestEntityTooLarge, "El cambio es demasiado grande", "El formulario pasa de 8 MiB. El editor web guarda archivos de texto de hasta 1 MiB.")
+			refuse(http.StatusRequestEntityTooLarge, textos.CodigoEditarCambioGrande.T(r.Context()), textos.CodigoEditarPasa8MiB.T(r.Context()))
 		}
 		var tooLarge *http.MaxBytesError
 		r.Body = http.MaxBytesReader(w, body, vcodigo.MaxEditBody)
@@ -183,17 +185,17 @@ func (s *Server) editWriter(h writeFn) func(http.ResponseWriter, *http.Request, 
 			switch {
 			case errors.As(err, &busy):
 				busy.SetHeader(w.Header())
-				refuse(busy.Status(), "No se hizo", busy.UserMessage())
+				refuse(busy.Status(), textos.CodigoEditarNoSeHizo.T(r.Context()), busy.UserMessageIn(r.Context()))
 				return
 			case errors.Is(err, errEditBusy):
 				w.Header().Set("Retry-After", "10")
-				refuse(http.StatusServiceUnavailable, "El servidor está ocupado", "Hay otros archivos grandes guardándose ahora. Espera unos segundos, "+editBack)
+				refuse(http.StatusServiceUnavailable, textos.CodigoEditarOcupado.T(r.Context()), textos.CodigoEditarOcupadoDetalle.T(r.Context()))
 				return
 			case errors.As(err, &tooLarge):
 				tooBig()
 				return
 			case err != nil:
-				refuse(http.StatusRequestTimeout, "El envío tardó demasiado", "El formulario llegaba demasiado despacio. Vuelve a enviarlo cuando tengas mejor conexión.")
+				refuse(http.StatusRequestTimeout, textos.CodigoEditarEnvioTardo.T(r.Context()), textos.CodigoEditarEnvioLento.T(r.Context()))
 				return
 			}
 			defer release()
@@ -204,7 +206,7 @@ func (s *Server) editWriter(h writeFn) func(http.ResponseWriter, *http.Request, 
 				var mem *tope.MemoryError
 				if errors.As(err, &mem) {
 					mem.SetHeader(w.Header())
-					refuse(mem.Status(), "No se hizo", mem.UserMessage()+" Cuando puedas, "+editBack)
+					refuse(mem.Status(), textos.CodigoEditarNoSeHizo.T(r.Context()), textos.CodigoEditarVuelveAtras.T(r.Context(), mem.UserMessageIn(r.Context())))
 				}
 				return
 			}
@@ -216,13 +218,13 @@ func (s *Server) editWriter(h writeFn) func(http.ResponseWriter, *http.Request, 
 				tooBig()
 				return
 			}
-			refuse(http.StatusBadRequest, "No pude leer el formulario", "Vuelve a abrir el editor e inténtalo otra vez.")
+			refuse(http.StatusBadRequest, textos.CodigoEditarNoLeiForm.T(r.Context()), textos.CodigoEditarReabreEditor.T(r.Context()))
 			return
 		}
 		// Recibir el formulario pudo tardar: se vuelve a mirar quién es y qué puede, como en la subida de código.
 		ref, u, _, gone := s.uploadRecheck(r.Context(), r, ref, false)
 		if gone != nil {
-			refuse(gone.Status, "No se hizo", gone.Msg)
+			refuse(gone.Status, textos.CodigoEditarNoSeHizo.T(r.Context()), gone.Msg)
 			return
 		}
 		h(w, r, ref, u)
@@ -348,15 +350,15 @@ type editConflict struct {
 	Tip  uint64
 }
 
-func (e *editConflict) Error() string { return "el archivo cambió en el tronco" }
+func (e *editConflict) Error() string { return "el archivo cambió en el tronco" } // idioma: no
 
 // editJigMessage traduce lo que contesta jig a un land en un texto y un estado. Vacío si no es un caso que se conozca.
-func editJigMessage(err error) (string, int) {
+func editJigMessage(ctx context.Context, err error) (string, int) {
 	var je *jigd.Error
 	if !errors.As(err, &je) {
 		return "", 0
 	}
-	if msg, ok := filtro.Refusal(err); ok {
+	if msg, ok := filtro.RefusalIn(ctx, err); ok {
 		return msg, http.StatusUnprocessableEntity
 	}
 	status := map[string]int{jigd.CodeOutdated: http.StatusConflict, jigd.CodeClobber: http.StatusConflict, "Conflict": http.StatusConflict, "CheckFailed": http.StatusUnprocessableEntity,
@@ -398,42 +400,50 @@ func readEditForm(r *http.Request) editForm {
 	return f
 }
 
-// checkEditForm valida lo que no depende de jig. Devuelve la ruta limpia o el texto del problema.
-func checkEditForm(f editForm) (string, string) {
+// checkEditForm valida lo que no depende de jig. Devuelve la ruta limpia o el texto del problema, en español.
+func checkEditForm(f editForm) (string, string) { return checkEditFormIn(codigoEditarES, f) }
+
+// checkEditFormIn es checkEditForm con el problema en el idioma de ctx.
+func checkEditFormIn(ctx context.Context, f editForm) (string, string) {
 	if f.Orig != "" {
 		if _, err := vcodigo.CheckEditPath(f.Orig); err != nil {
-			return "", "La ruta con la que abriste el archivo no es válida: vuelve a abrirlo."
+			return "", textos.CodigoEditarRutaAbrirMala.T(ctx)
 		}
 	}
 	if !validHash(f.Hash) || (f.Orig != "") != (f.Hash != "") {
-		return "", "Al formulario le falta la versión con la que abriste el archivo: vuelve a abrirlo."
+		return "", textos.CodigoEditarFaltaVersion.T(ctx)
 	}
 	if f.Base == 0 {
-		return "", "Al formulario le falta el @N con el que abriste el archivo: vuelve a abrirlo."
+		return "", textos.CodigoEditarFaltaCambio.T(ctx)
 	}
 	rel, err := vcodigo.CheckEditPath(f.Path)
 	if err != nil {
-		return "", err.Error()
+		return "", idioma.Mensaje(ctx, err)
 	}
-	if m := vcodigo.EditableText([]byte(f.Content)); m != "" {
+	if m := vcodigo.EditableTextIn(ctx, []byte(f.Content)); m != "" {
 		return "", m
 	}
 	return rel, ""
 }
 
-// checkEditMotive valida el motivo y las notas de un guardado.
+// checkEditMotive valida el motivo y las notas de un guardado; el problema sale en español.
 func checkEditMotive(f editForm, proposes bool) string {
+	return checkEditMotiveIn(codigoEditarES, f, proposes)
+}
+
+// checkEditMotiveIn es checkEditMotive con el problema en el idioma de ctx.
+func checkEditMotiveIn(ctx context.Context, f editForm, proposes bool) string {
 	switch {
 	case f.Motive == "" && proposes:
-		return "Escribe el título de la propuesta: dice en una frase qué cambia."
+		return textos.CodigoEditarEscribeTitulo.T(ctx)
 	case f.Motive == "":
-		return "Escribe el motivo del cambio: es el «por qué» que jig guarda con él."
+		return textos.CodigoEditarEscribeMotivo.T(ctx)
 	case len([]rune(f.Motive)) > vcodigo.MaxEditMotive:
-		return fmt.Sprintf("El motivo admite hasta %d caracteres.", vcodigo.MaxEditMotive)
+		return textos.CodigoEditarMotivoLargo.T(ctx, vcodigo.MaxEditMotive)
 	case strings.ContainsAny(f.Motive, "\n\r"):
-		return "El motivo es una sola línea; lo largo va en las notas."
+		return textos.CodigoEditarMotivoUnaLinea.T(ctx)
 	case len([]rune(f.Notes)) > vcodigo.MaxEditNotes:
-		return fmt.Sprintf("Las notas admiten hasta %d caracteres.", vcodigo.MaxEditNotes)
+		return textos.CodigoEditarNotasLargas.T(ctx, vcodigo.MaxEditNotes)
 	}
 	return ""
 }
@@ -451,15 +461,15 @@ func editOp(f editForm, rel string) string {
 func editTask(op, rel, orig string) string {
 	switch op {
 	case "create":
-		return "Crear " + rel + " desde la web"
+		return "Crear " + rel + " desde la web" // idioma: no
 	case "rename":
-		return "Renombrar " + orig + " a " + rel + " desde la web"
+		return "Renombrar " + orig + " a " + rel + " desde la web" // idioma: no
 	}
-	return "Editar " + rel + " desde la web"
+	return "Editar " + rel + " desde la web" // idioma: no
 }
 
 func editNotes(f editForm) string {
-	const pie = "Hecho desde el editor web de jighub."
+	const pie = "Hecho desde el editor web de jighub." // idioma: no
 	if f.Notes == "" {
 		return pie
 	}
@@ -517,9 +527,9 @@ func (s *Server) editZone(ctx context.Context, p store.Project, paths ...string)
 
 // editFromForm devuelve la página con lo que mandó el formulario (para volver a pintarla con un aviso o la vista previa).
 func (s *Server) editFromForm(ctx context.Context, ref vbase.ProjectRef, u *store.User, f editForm, mode string) (vcodigo.EditVM, error) {
-	label := "Editar"
+	label := textos.ComunEditar.T(ctx)
 	if mode == "crear" {
-		label = "Crear archivo"
+		label = textos.CodigoEditarCrearArchivo.T(ctx)
 	}
 	vm, err := s.editPage(ctx, ref, u, f.Orig, label)
 	if err != nil {
@@ -549,15 +559,15 @@ func (s *Server) editGate(w http.ResponseWriter, r *http.Request, ref vbase.Proj
 		return false
 	}
 	if ref.Project.ArchivedAt.Valid {
-		s.fail(w, r, http.StatusForbidden, "Este proyecto está archivado", "Un proyecto archivado es de solo lectura. Quien es dueño puede reabrirlo en Ajustes → Avanzado.")
+		s.fail(w, r, http.StatusForbidden, textos.CodigoEditarArchivado.T(r.Context()), textos.CodigoEditarArchivadoDetalle.T(r.Context()))
 		return false
 	}
 	if t := s.otroTronco(r, ref.Project, r.PathValue("path")); t != "" {
-		detail := "El tronco " + t + " se lee desde la web, pero sus archivos no se editan aquí."
+		detail := textos.CodigoEditarOtroTronco.T(r.Context(), t)
 		if s.jigFolders() {
-			detail = "El tronco " + t + " se lee desde la web, pero sus archivos se cambian con jig (jig start \"tarea\" --trunk " + t + ")."
+			detail = textos.CodigoEditarOtroTroncoJig.T(r.Context(), t, t)
 		}
-		s.fail(w, r, http.StatusNotFound, "La edición solo cubre principal", detail)
+		s.fail(w, r, http.StatusNotFound, textos.CodigoEditarSoloPrincipal.T(r.Context()), detail)
 		return false
 	}
 	return true
@@ -568,7 +578,7 @@ func (s *Server) editFile(w http.ResponseWriter, r *http.Request, ref vbase.Proj
 	ctx := r.Context()
 	rel, err := vcodigo.CheckEditPath(r.PathValue("path"))
 	if err != nil {
-		s.fail(w, r, http.StatusNotFound, "Esa ruta no es válida", err.Error())
+		s.fail(w, r, http.StatusNotFound, textos.CodigoEditarRutaNoValida.T(ctx), idioma.Mensaje(ctx, err))
 		return
 	}
 	if tip, err = s.editTip(ctx, ref.Project); err != nil {
@@ -582,15 +592,15 @@ func (s *Server) editFile(w http.ResponseWriter, r *http.Request, ref vbase.Proj
 	l := vbase.CodeLinks{Base: ref.Base(), Tx: tip, AtTip: true}
 	switch {
 	case !snap.Exists:
-		s.fail(w, r, http.StatusNotFound, "Ese archivo no existe en la punta", "Puede que lo borraran o lo movieran. Mira su historia para saber dónde está ahora.")
+		s.fail(w, r, http.StatusNotFound, textos.CodigoEditarNoEnPunta.T(ctx), textos.CodigoEditarBorradoMovido.T(ctx))
 	case snap.Kind == "dir":
 		http.Redirect(w, r, l.Tree(rel), http.StatusSeeOther)
 	case snap.Kind == "symlink":
-		s.fail(w, r, http.StatusUnprocessableEntity, "Es un enlace simbólico", "El editor web no abre enlaces simbólicos.")
+		s.fail(w, r, http.StatusUnprocessableEntity, textos.CodigoEditarEsEnlace.T(ctx), textos.CodigoEditarNoAbreEnlaces.T(ctx))
 	case snap.TooBig:
-		s.fail(w, r, http.StatusUnprocessableEntity, "El archivo es demasiado grande", vcodigo.MsgEditTooBig)
+		s.fail(w, r, http.StatusUnprocessableEntity, textos.CodigoEditarArchivoGrande.T(ctx), textos.CodigoEditarPesaDemasiado.T(ctx))
 	case !snap.Text():
-		s.fail(w, r, http.StatusUnprocessableEntity, "No se puede editar como texto", vcodigo.EditableText(snap.Content))
+		s.fail(w, r, http.StatusUnprocessableEntity, textos.CodigoEditarNoEsTexto.T(ctx), vcodigo.EditableTextIn(ctx, snap.Content))
 	default:
 		ok = true
 	}
@@ -606,7 +616,7 @@ func (s *Server) editOpen(w http.ResponseWriter, r *http.Request, ref vbase.Proj
 		return
 	}
 	ctx := r.Context()
-	vm, err := s.editPage(ctx, ref, u, rel, "Editar")
+	vm, err := s.editPage(ctx, ref, u, rel, textos.ComunEditar.T(ctx))
 	if err != nil {
 		s.jigdFail(w, r, err)
 		return
@@ -628,12 +638,12 @@ func (s *Server) editCreate(w http.ResponseWriter, r *http.Request, ref vbase.Pr
 	if dir != "" {
 		clean, err := cleanPath(dir)
 		if err != nil || udiff.ValidPath(clean+"/x") != nil {
-			s.fail(w, r, http.StatusNotFound, "Esa carpeta no es válida", "La ruta no puede salirse del proyecto.")
+			s.fail(w, r, http.StatusNotFound, textos.CodigoEditarCarpetaNoValida.T(ctx), textos.CodigoEditarFueraProyecto.T(ctx))
 			return
 		}
 		dir = clean
 	}
-	vm, err := s.editPage(ctx, ref, u, "", "Crear archivo")
+	vm, err := s.editPage(ctx, ref, u, "", textos.CodigoEditarCrearArchivo.T(ctx))
 	if err != nil {
 		s.jigdFail(w, r, err)
 		return
@@ -643,7 +653,7 @@ func (s *Server) editCreate(w http.ResponseWriter, r *http.Request, ref vbase.Pr
 	vm.CancelHref = l.Tree(dir)
 	if dir != "" {
 		vm.Path = dir + "/"
-		vm.Crumbs = append([]vbase.Crumb{{Label: ref.Project.Name, Href: ref.Base()}}, append(s.pathCrumbs(l, dir, true), vbase.Crumb{Label: "Crear archivo"})...)
+		vm.Crumbs = append([]vbase.Crumb{{Label: ref.Project.Name, Href: ref.Base()}}, append(s.pathCrumbs(l, dir, true), vbase.Crumb{Label: textos.CodigoEditarCrearArchivo.T(ctx)})...)
 	}
 	if name := r.URL.Query().Get("archivo"); name != "" { // «Nueva carpeta»: la carpeta y su primer archivo ya puestos
 		if full, err := vcodigo.CheckEditPath(vm.Path + name); err == nil {
@@ -685,12 +695,12 @@ func (s *Server) editBaseContent(ctx context.Context, project string, f editForm
 	b, _, err := s.jd.ReadFile(ctx, project, f.Base, f.Orig, vcodigo.MaxEditBytes)
 	if err != nil {
 		if jigd.IsNotFound(err) {
-			return nil, editFail(http.StatusUnprocessableEntity, "El archivo no existe en @%d, el cambio con el que lo abriste. Vuelve a abrirlo.", f.Base)
+			return nil, &vcodigo.EditErr{Status: http.StatusUnprocessableEntity, Msg: textos.CodigoEditarNoExisteEn.T(ctx, f.Base)}
 		}
 		return nil, err
 	}
 	if contentHash(b) != f.Hash {
-		return nil, editFail(http.StatusUnprocessableEntity, "El formulario no corresponde a @%d de %s. Vuelve a abrir el archivo.", f.Base, f.Orig)
+		return nil, &vcodigo.EditErr{Status: http.StatusUnprocessableEntity, Msg: textos.CodigoEditarNoCorresponde.T(ctx, f.Base, f.Orig)}
 	}
 	return b, nil
 }
@@ -760,12 +770,12 @@ func (s *Server) editLand(ctx context.Context, p store.Project, u store.User, f 
 	}
 	switch {
 	case landed.NothingToLand:
-		return editOutcome{}, editFail(http.StatusUnprocessableEntity, "jig dice que no hay nada que entrar: el tronco ya tiene exactamente este contenido.")
+		return editOutcome{}, &vcodigo.EditErr{Status: http.StatusUnprocessableEntity, Msg: textos.CodigoEditarNadaMismo.T(ctx)}
 	case landed.IsPending():
 		return editOutcome{Pending: true, Approval: landed.Approval}, nil
 	}
 	s.registrarAutoria(ctx, p.ID, landed.Tx, u.ID, u.ID)
-	return editOutcome{Tx: landed.Tx, SinCheck: landed.CheckSkipped, Warnings: filtro.Warnings(landed.Warnings)}, nil
+	return editOutcome{Tx: landed.Tx, SinCheck: landed.CheckSkipped, Warnings: filtro.WarningsIn(ctx, landed.Warnings)}, nil
 }
 
 // editPropose crea una propuesta con el cambio, sobre el @N con que se abrió el archivo.
@@ -839,13 +849,13 @@ func (s *Server) writeProblem(w http.ResponseWriter, r *http.Request, ref vbase.
 		return http.StatusConflict, heldMessage(err), true
 	case errors.As(err, &mem): // sin sitio en la memoria al proponer
 		mem.SetHeader(w.Header())
-		return mem.Status(), mem.UserMessage() + " Lo que escribiste sigue aquí.", true
+		return mem.Status(), textos.CodigoEditarSigueEscrito.T(r.Context(), mem.UserMessageIn(r.Context())), true
 	case errors.As(err, &ee):
 		return ee.Status, ee.Msg, true
 	case errors.As(err, &ue):
 		return limitStatus(w, r, ue, http.StatusUnprocessableEntity), ue.Msg, true
 	}
-	if msg, status := editJigMessage(err); msg != "" {
+	if msg, status := editJigMessage(r.Context(), err); msg != "" {
 		if full := s.noRoom(r.Context(), err, ref.Org.ID, u.ID); full != "" {
 			msg = full
 		}
@@ -862,7 +872,7 @@ func (s *Server) editHandleErr(w http.ResponseWriter, r *http.Request, ref vbase
 	)
 	if errors.As(err, &mem) { // sin sitio en la memoria al proponer: el editor vuelve con lo escrito
 		mem.SetHeader(w.Header())
-		s.editFailPage(w, r, vm, mem.Status(), mem.UserMessage()+" Tu texto sigue aquí.")
+		s.editFailPage(w, r, vm, mem.Status(), textos.CodigoEditarSigueTexto.T(r.Context(), mem.UserMessageIn(r.Context())))
 		return
 	}
 	if errors.As(err, &c) {
@@ -888,7 +898,7 @@ func (s *Server) editDone(w http.ResponseWriter, r *http.Request, ref vbase.Proj
 	if f.Orig != "" && f.Orig != rel {
 		detail["from"] = f.Orig
 	}
-	s.webChangeDone(w, r, ref, u, out, webChange{Action: "code." + editOp(f, rel), What: "Guardar " + rel, Detail: detail, Flash: "edit-entro", Back: vcodigo.ParentDir(rel)})
+	s.webChangeDone(w, r, ref, u, out, webChange{Action: "code." + editOp(f, rel), What: textos.CodigoEditarGuardarQue.T(r.Context(), rel), Detail: detail, Flash: "edit-entro", Back: vcodigo.ParentDir(rel)})
 }
 
 // webChange es un cambio hecho desde la web, para la auditoría y la respuesta.
@@ -923,7 +933,7 @@ func (s *Server) webChangeDone(w http.ResponseWriter, r *http.Request, ref vbase
 		if conservado(r) { // no redirige, pero lo escrito ya está entregado
 			entered(w, "si")
 		}
-		pg, err := s.projectPage(ctx, ref, &u, "codigo", "Cambio retenido", vbase.Crumb{Label: "Cambio retenido"})
+		pg, err := s.projectPage(ctx, ref, &u, "codigo", textos.CodigoEditarCambioRetenido.T(ctx), vbase.Crumb{Label: textos.CodigoEditarCambioRetenido.T(ctx)})
 		if err != nil {
 			s.jigdFail(w, r, err)
 			return
@@ -933,7 +943,7 @@ func (s *Server) webChangeDone(w http.ResponseWriter, r *http.Request, ref vbase
 			TroncoHref: ref.Base() + "/tronco", BackHref: vbase.CodeLinks{Base: ref.Base(), AtTip: true}.Tree(c.Back)}))
 	default:
 		if len(out.Warnings) > 0 {
-			s.avisoSet(w, "aviso", clipFlash("El cambio entró al tronco. "+strings.Join(out.Warnings[:min(len(out.Warnings), 3)], " ")))
+			s.avisoSet(w, "aviso", clipFlash(textos.CodigoEditarEntroConAvisos.T(ctx, strings.Join(out.Warnings[:min(len(out.Warnings), 3)], " "))))
 		} else {
 			s.setFlash(w, flashAlEntrar(c.Flash, out.SinCheck))
 		}
@@ -947,7 +957,7 @@ func (s *Server) editPost(w http.ResponseWriter, r *http.Request, ref vbase.Proj
 	f := readEditForm(r)
 	// Lo que no cabe no se pinta, sea cual sea la acción: ni se arma la página ni se pregunta a jig.
 	if len(f.Content) > vcodigo.MaxEditBytes || len(f.Hash) > vcodigo.EditHashMax || len(f.Path)+len(f.Orig)+len(f.Motive)+len(f.Notes) > vcodigo.EditFieldsMax {
-		s.fail(w, r, http.StatusRequestEntityTooLarge, "El cambio es demasiado grande", "El editor web guarda archivos de texto de hasta 1 MiB, con un motivo corto y notas de hasta 20000 caracteres. Vuelve atrás: tu texto sigue en el formulario.")
+		s.fail(w, r, http.StatusRequestEntityTooLarge, textos.CodigoEditarCambioGrande.T(ctx), textos.CodigoEditarTopesDetalle.T(ctx))
 		return
 	}
 	mode := "editar"
@@ -956,7 +966,7 @@ func (s *Server) editPost(w http.ResponseWriter, r *http.Request, ref vbase.Proj
 	}
 	template, problem := r.PostFormValue("plantilla"), ""
 	if template != "" {
-		problem = applyReadmeTemplate(&f, template, ref.Project.Name)
+		problem = applyReadmeTemplateIn(ctx, &f, template, ref.Project.Name)
 	}
 	vm, err := s.editFromForm(ctx, ref, &u, f, mode)
 	if err != nil {
@@ -977,18 +987,18 @@ func (s *Server) editPost(w http.ResponseWriter, r *http.Request, ref vbase.Proj
 		return
 	case "vista":
 		if live := s.edicion.previewLimiter(); !live.allow(u.ID.String()) {
-			s.editFailPage(w, r, vm, http.StatusTooManyRequests, overRate(w, r, live, u.ID.String(), vcodigo.PreviewTries)+" Tu texto sigue aquí.")
+			s.editFailPage(w, r, vm, http.StatusTooManyRequests, textos.CodigoEditarSigueTexto.T(ctx, overRate(w, r, live, u.ID.String(), vcodigo.PreviewTries)))
 			return
 		}
 		if !vm.PreviewActive() {
-			s.editFailPage(w, r, vm, http.StatusUnprocessableEntity, vcodigo.PreviewKindsMsg+" Escribe antes la ruta.")
+			s.editFailPage(w, r, vm, http.StatusUnprocessableEntity, textos.CodigoEditarVistaEscribeRuta.T(ctx))
 			return
 		}
 		s.render(w, r, http.StatusOK, vcodigo.EditorPage(vm))
 		return
 	case "cambios", "guardar", "proponer":
 	default:
-		s.fail(w, r, http.StatusBadRequest, "Acción desconocida", "El formulario no trae una acción válida: vuelve a abrir el editor.")
+		s.fail(w, r, http.StatusBadRequest, textos.CodigoEditarAccionRara.T(ctx), textos.CodigoEditarSinAccion.T(ctx))
 		return
 	}
 	saving := f.Action != "cambios"
@@ -999,16 +1009,16 @@ func (s *Server) editPost(w http.ResponseWriter, r *http.Request, ref vbase.Proj
 		lim, what = save, vcodigo.EditSaves
 	}
 	if !lim.allow(u.ID.String()) {
-		s.editFailPage(w, r, vm, http.StatusTooManyRequests, overRate(w, r, lim, u.ID.String(), what)+" Tu texto sigue aquí.")
+		s.editFailPage(w, r, vm, http.StatusTooManyRequests, textos.CodigoEditarSigueTexto.T(ctx, overRate(w, r, lim, u.ID.String(), what)))
 		return
 	}
-	rel, msg := checkEditForm(f)
+	rel, msg := checkEditFormIn(ctx, f)
 	if msg != "" {
 		s.editFailPage(w, r, vm, http.StatusUnprocessableEntity, msg)
 		return
 	}
 	if saving {
-		if msg := checkEditMotive(f, !vm.Direct); msg != "" {
+		if msg := checkEditMotiveIn(ctx, f, !vm.Direct); msg != "" {
 			s.editFailPage(w, r, vm, http.StatusUnprocessableEntity, msg)
 			return
 		}
@@ -1020,7 +1030,7 @@ func (s *Server) editPost(w http.ResponseWriter, r *http.Request, ref vbase.Proj
 		return
 	}
 	if f.Base > tip {
-		s.editFailPage(w, r, vm, http.StatusUnprocessableEntity, fmt.Sprintf("El @%d con el que abriste el archivo no existe: el tronco va en @%d. Vuelve a abrirlo.", f.Base, tip))
+		s.editFailPage(w, r, vm, http.StatusUnprocessableEntity, textos.CodigoEditarNoExisteCambio.T(ctx, f.Base, tip))
 		return
 	}
 	var orig []byte
@@ -1032,7 +1042,7 @@ func (s *Server) editPost(w http.ResponseWriter, r *http.Request, ref vbase.Proj
 	}
 	origLF := vbase.ToLF(string(orig))
 	if f.Orig != "" && rel == f.Orig && f.Content == origLF {
-		s.editFailPage(w, r, vm, http.StatusUnprocessableEntity, fmt.Sprintf("No cambiaste nada: el texto y la ruta son los de @%d.", f.Base))
+		s.editFailPage(w, r, vm, http.StatusUnprocessableEntity, textos.CodigoEditarSinCambios.T(ctx, f.Base))
 		return
 	}
 	if direct {
@@ -1073,7 +1083,7 @@ func (s *Server) editPost(w http.ResponseWriter, r *http.Request, ref vbase.Proj
 			return
 		}
 		vm.SecretPath = rel
-		s.editFailPage(w, r, vm, http.StatusUnprocessableEntity, "Todavía no se guardó: esto parece una clave, en "+where+". Si es de verdad, quítala y cámbiala en su proveedor. Si no lo es, marca la casilla de abajo y vuelve a guardar.")
+		s.editFailPage(w, r, vm, http.StatusUnprocessableEntity, textos.CodigoEditarPareceClave.T(ctx, where))
 		return
 	}
 	out, err := s.editSave(ctx, ref, u, f, rel)

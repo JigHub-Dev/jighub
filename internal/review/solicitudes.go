@@ -11,18 +11,20 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"jighub/internal/conv"
+	"jighub/internal/idioma"
 	"jighub/internal/mensaje"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // Errores de las solicitudes de revisión.
 var (
-	ErrNoReviewer = errors.New("esa persona o agente no está en el proyecto")
-	ErrSelf       = errors.New("no puedes pedirte la revisión a ti mismo")
-	ErrNoRequest  = errors.New("esa solicitud ya no está pendiente o no existe")
+	ErrNoReviewer = idioma.NuevoError(textos.OrgGRevisorNoEsta)
+	ErrSelf       = idioma.NuevoError(textos.OrgGNoATi)
+	ErrNoRequest  = idioma.NuevoError(textos.OrgGSolicitudNoPendiente)
 	// ErrNotYourRequest: un agente intentó retirar una solicitud que no hizo él ni va dirigida a él (Withdraw).
-	ErrNotYourRequest = errors.New("un agente solo retira las solicitudes de revisión que hizo él o que le hicieron a él: esta la retira quien la pidió o una persona con permiso")
-	ErrNoteLong       = errors.New("la nota de la solicitud admite hasta 500 caracteres")
+	ErrNotYourRequest = idioma.NuevoError(textos.OrgGNoEsTuSolicitud)
+	ErrNoteLong       = idioma.NuevoError(textos.OrgGNotaLarga)
 )
 
 // MaxRequestNote es el tope de la nota que acompaña a una solicitud.
@@ -135,7 +137,7 @@ type Request struct {
 func (r Request) Pending() bool { return r.State == "pending" }
 
 // Request pide a name que revise el cambio @tx; no a quien no puede darle el visto bueno (ErrPartyReviewer, ver OwnChange). Si esa persona ya tiene una solicitud pendiente en ese cambio no se
-// repite nada (ni evento ni aviso) y created es falso. La persona recibe un aviso para «Para mirar»; un agente con
+// repite nada (ni evento ni aviso) y created es falso. La persona recibe un aviso para «Avisos»; un agente con
 // cuenta avisa a su responsable y a él mismo por su nombre; un agente sin cuenta, solo por su nombre.
 func (s *Service) Request(ctx context.Context, p conv.Project, tx uint64, actor conv.Actor, name, note string) (req store.ReviewRequest, created bool, err error) {
 	note = strings.TrimSpace(note)
@@ -184,7 +186,7 @@ func (s *Service) Request(ctx context.Context, p conv.Project, tx uint64, actor 
 	if who.Kind == "user" {
 		return req, true, notice(who.UserID, "", text)
 	}
-	// Un agente: él se entera por su nombre y, si responde alguien, esa persona lo ve en «Para mirar».
+	// Un agente: él se entera por su nombre y, si responde alguien, esa persona lo ve en «Avisos».
 	if who.ResponsibleID != nil {
 		if err := notice(who.ResponsibleID, "", "Para "+who.Name+": "+text); err != nil {
 			return req, true, err

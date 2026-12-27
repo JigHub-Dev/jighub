@@ -9,7 +9,9 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"jighub/internal/audit"
+	"jighub/internal/idioma"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // Segundo factor al entrar. Entrar con GitHub, Google o el enlace de recuperación a una cuenta con TOTP activo no abre
@@ -37,7 +39,7 @@ func (s *Service) BeginSecondFactor(ctx context.Context, u store.User, via, ip s
 }
 
 // ErrNoChallenge se devuelve cuando el reto no existe, venció o ya se usó.
-var ErrNoChallenge = errors.New("la verificación venció o ya se usó: vuelve a entrar")
+var ErrNoChallenge = idioma.NuevoError(textos.CuentasEntrarVerificacionUsada)
 
 // Challenge es un reto de segundo factor pendiente.
 type Challenge struct {

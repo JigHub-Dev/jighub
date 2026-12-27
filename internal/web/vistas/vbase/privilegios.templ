@@ -1,42 +1,46 @@
 package vbase
 
-import "jighub/internal/web/ui"
+import (
+	"jighub/internal/web/ui"
+
+	"jighub/internal/textos"
+)
 
 // memberPrivilegesSection, en Organización → Reglas: lo que pueden los miembros que no son dueños.
 templ memberPrivilegesSection(vm OrgRulesVM) {
 	<section class="seccion" aria-labelledby="miembros-t">
-		<h2 id="miembros-t">Privilegios de los miembros</h2>
-		<p class="mut">Valen para quien no es dueño, también para sus agentes y sus tokens. No cambian nada de lo que ya existe.</p>
+		<h2 id="miembros-t">{ textos.OrgGPrivilegiosMiembros.T(ctx) }</h2>
+		<p class="mut">{ textos.OrgGPrivilegiosExplica.T(ctx) }</p>
 		<form class="form form-ancho" method="post" action={ templ.SafeURL("/orgs/" + vm.Org.Slug + "/reglas/miembros") }>
 			<fieldset class="opciones">
-				<legend>Proyectos, equipos e invitaciones</legend>
+				<legend>{ textos.OrgGPrivilegiosGrupo.T(ctx) }</legend>
 				<label class="opcion">
 					<input type="checkbox" name="solo_duenos_proyectos" value="si" checked?={ vm.Privileges.OwnersCreateProjects }/>
-					<span>Solo los dueños crean proyectos<small>Incluye derivar, traer un repositorio, usar una plantilla y recibir un traspaso. Los mantenedores siguen editando tableros.</small></span>
+					<span>{ textos.OrgGSoloDuenosProyectos.T(ctx) }<small>{ textos.OrgGSoloDuenosProyectosNota.T(ctx) }</small></span>
 				</label>
 				<label class="opcion">
 					<input type="checkbox" name="solo_duenos_equipos" value="si" checked?={ vm.Privileges.OwnersCreateTeams }/>
-					<span>Solo los dueños crean equipos<small>Los equipos que ya hay se siguen gestionando como hasta ahora.</small></span>
+					<span>{ textos.OrgGSoloDuenosEquiposT.T(ctx) }<small>{ textos.OrgGSoloDuenosEquiposNota.T(ctx) }</small></span>
 				</label>
 				<label class="opcion">
 					<input type="checkbox" name="solo_duenos_invitan_fuera" value="si" checked?={ vm.Privileges.OwnersInviteOutside }/>
-					<span>Solo los dueños dan acceso a gente de fuera<small>Ni accesos, ni invitaciones, ni enlaces de proyecto de los demás llegan a quien no es de la organización. Lo que ya tienen se queda.</small></span>
+					<span>{ textos.OrgGSoloDuenosFuera.T(ctx) }<small>{ textos.OrgGSoloDuenosFueraNota.T(ctx) }</small></span>
 				</label>
 			</fieldset>
 			<fieldset class="opciones">
-				<legend>Hasta dónde abre un proyecto quien no es dueño</legend>
-				@memberTopRadio("", "Sin tope", "Como ahora: quien manda en el proyecto elige.", vm.Privileges.MaxVisibility)
-				@memberTopRadio("internal", "Hasta interno", "Publicar un proyecto queda para los dueños.", vm.Privileges.MaxVisibility)
-				@memberTopRadio("private", "Solo privado", "Abrir un proyecto a la organización o a cualquiera queda para los dueños. Cerrarlo se puede siempre.", vm.Privileges.MaxVisibility)
+				<legend>{ textos.OrgGHastaDonde.T(ctx) }</legend>
+				@memberTopRadio("", textos.OrgGSinTope.T(ctx), textos.OrgGSinTopeNota.T(ctx), vm.Privileges.MaxVisibility)
+				@memberTopRadio("internal", textos.OrgGHastaInterno.T(ctx), textos.OrgGHastaInternoNota.T(ctx), vm.Privileges.MaxVisibility)
+				@memberTopRadio("private", textos.OrgGSoloPrivado.T(ctx), textos.OrgGSoloPrivadoNota.T(ctx), vm.Privileges.MaxVisibility)
 			</fieldset>
 			<fieldset class="opciones">
-				<legend>Permiso base en los proyectos internos y públicos</legend>
-				@baseRoleRadio("", "Su rol en la organización", "Como ahora: un mantenedor de la organización mantiene todos.", vm.Privileges.BaseRole)
-				@baseRoleRadio("contributor", "Como mucho contribuidor", "Entran cambios; ajustar y aprobar se da proyecto a proyecto o por equipo.", vm.Privileges.BaseRole)
-				@baseRoleRadio("reader", "Como mucho lectura", "Escribir en un proyecto pide un acceso directo o de un equipo.", vm.Privileges.BaseRole)
+				<legend>{ textos.OrgGPermisoBaseTitulo.T(ctx) }</legend>
+				@baseRoleRadio("", textos.OrgGSuRol.T(ctx), textos.OrgGSuRolNota.T(ctx), vm.Privileges.BaseRole)
+				@baseRoleRadio("contributor", textos.OrgGComoMuchoContrib.T(ctx), textos.OrgGComoMuchoContribNota.T(ctx), vm.Privileges.BaseRole)
+				@baseRoleRadio("reader", textos.OrgGComoMuchoLectura.T(ctx), textos.OrgGComoMuchoLecturaNota.T(ctx), vm.Privileges.BaseRole)
 			</fieldset>
 			<div class="form-acciones">
-				@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Guardar los privilegios", Type: "submit"})
+				@ui.Button(ui.ButtonProps{Variant: "secundario", Label: textos.OrgGGuardarPrivilegios.T(ctx), Type: "submit"})
 			</div>
 		</form>
 	</section>

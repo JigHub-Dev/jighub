@@ -10,6 +10,7 @@ import (
 	"jighub/internal/jigd"
 	"jighub/internal/review"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 )
 
@@ -50,7 +51,7 @@ func (s *Server) changeViewed(w http.ResponseWriter, r *http.Request, ref vbase.
 	if u != nil && s.can(r.Context(), u, authz.ProjectComment, ref) {
 		seen, err := s.reviews.Viewed(r.Context(), convProject(ref), u.ID, tx)
 		if err != nil {
-			s.writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "No pudimos leer lo que has visto."})
+			s.writeJSON(w, http.StatusInternalServerError, map[string]string{"error": textos.ProyectoVariosNoLeerVisto.T(r.Context())})
 			return
 		}
 		out.CanMark, out.Seen = true, seen
@@ -62,7 +63,7 @@ func (s *Server) changeViewed(w http.ResponseWriter, r *http.Request, ref vbase.
 func (s *Server) postViewed(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u store.User) {
 	tx, ok := parseTx(r)
 	if !ok || !s.landExists(r.Context(), ref, tx) {
-		s.writeJSON(w, http.StatusNotFound, map[string]string{"error": "Ese cambio no existe."})
+		s.writeJSON(w, http.StatusNotFound, map[string]string{"error": textos.ProyectoVariosNoExisteCambio.T(r.Context())})
 		return
 	}
 	var in struct {
@@ -70,16 +71,16 @@ func (s *Server) postViewed(w http.ResponseWriter, r *http.Request, ref vbase.Pr
 		Seen bool   `json:"seen"`
 	}
 	if err := readInput(r, &in); err != nil || in.Path == "" {
-		s.writeJSON(w, http.StatusBadRequest, map[string]string{"error": "Falta la ruta del archivo."})
+		s.writeJSON(w, http.StatusBadRequest, map[string]string{"error": textos.ProyectoVariosFaltaRuta.T(r.Context())})
 		return
 	}
 	d, err := s.changeDiff(r.Context(), ref, tx)
 	if err != nil {
 		if jigd.IsNotFound(err) {
-			s.writeJSON(w, http.StatusNotFound, map[string]string{"error": "Ese cambio no existe."})
+			s.writeJSON(w, http.StatusNotFound, map[string]string{"error": textos.ProyectoVariosNoExisteCambio.T(r.Context())})
 			return
 		}
-		s.writeJSON(w, http.StatusBadGateway, map[string]string{"error": ownFault(r.Context(), "jig no pudo dar el diff.", err)})
+		s.writeJSON(w, http.StatusBadGateway, map[string]string{"error": ownFault(r.Context(), textos.ProyectoVariosNoDiff.T(r.Context()), err)})
 		return
 	}
 	hash := ""
@@ -90,7 +91,7 @@ func (s *Server) postViewed(w http.ResponseWriter, r *http.Request, ref vbase.Pr
 		}
 	}
 	if hash == "" {
-		s.writeJSON(w, http.StatusUnprocessableEntity, map[string]string{"error": "Ese archivo no está en el cambio."})
+		s.writeJSON(w, http.StatusUnprocessableEntity, map[string]string{"error": textos.ProyectoVariosArchivoNoEnCambio.T(r.Context())})
 		return
 	}
 	if err := s.reviews.SetViewed(r.Context(), convProject(ref), u.ID, tx, in.Path, hash, in.Seen); err != nil {
@@ -98,7 +99,7 @@ func (s *Server) postViewed(w http.ResponseWriter, r *http.Request, ref vbase.Pr
 		if errors.Is(err, review.ErrBadPath) {
 			code = http.StatusUnprocessableEntity
 		}
-		s.writeJSON(w, code, map[string]string{"error": "No pudimos guardar lo que has visto. Reintenta."})
+		s.writeJSON(w, code, map[string]string{"error": textos.ProyectoVariosNoGuardarVisto.T(r.Context())})
 		return
 	}
 	s.writeJSON(w, http.StatusOK, map[string]any{"path": in.Path, "seen": in.Seen, "hash": hash})

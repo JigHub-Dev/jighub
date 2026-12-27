@@ -16,15 +16,16 @@ import (
 	"jighub/internal/audit"
 	"jighub/internal/authz"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
-const vetoReason = "veto en la organización"
+const vetoReason = "veto en la organización" // idioma: no, queda guardado con lo revocado
 
 // ErrDirectoryMember contesta a quien quiere quitar de un equipo a alguien que puso el directorio.
-var ErrDirectoryMember = &Error{Kind: KindConflict, Msg: "Lo gestiona el directorio de tu empresa; quítala allí. Para cortarle el acceso ya, un dueño puede vetarla en la organización."}
+var ErrDirectoryMember = errFijo(KindConflict, textos.OrgCLoGestionaDirectorio)
 
 // ErrOrgVetoed contesta a quien quiere que entre en la organización una cuenta vetada, o a ella misma.
-var ErrOrgVetoed = &Error{Kind: KindForbidden, Msg: "Esta cuenta está vetada en la organización: para volver, un dueño tiene que quitar el veto."}
+var ErrOrgVetoed = errFijo(KindForbidden, textos.OrgCCuentaVetada)
 
 // RefuseVetoed falla si la organización vetó a alguna de ids (la cuenta y, si es un agente, quien responde por él). La
 // transacción tiene el contexto de la organización y el cerrojo con el que se pone el veto.
@@ -95,7 +96,7 @@ func refuseDirectoryOrgMember(ctx context.Context, q *store.Queries, org, user u
 // lee la persona vetada.
 func (s *Service) VetoMember(ctx context.Context, c Caller, org store.Organization, userID uuid.UUID, reason string) error {
 	if !c.Actor.IsHuman() {
-		return forbidden("Los vetos los ponen personas.")
+		return errFijo(KindForbidden, textos.OrgCVetosPersonas)
 	}
 	if err := s.must(ctx, c, authz.OrgSettings, authz.OrgRes(org.ID), &org.ID, "org", org.Slug); err != nil {
 		return err
@@ -105,30 +106,30 @@ func (s *Service) VetoMember(ctx context.Context, c Caller, org store.Organizati
 	}
 	reason = strings.TrimSpace(reason)
 	if reason == "" {
-		return invalid("Escribe el motivo: la persona lo va a leer.")
+		return errFijo(KindInvalid, textos.OrgCEscribeMotivo)
 	}
 	if len([]rune(reason)) > 500 {
-		return invalid("El motivo admite hasta 500 caracteres.")
+		return errFijo(KindInvalid, textos.OrgCMotivoLargo)
 	}
 	if userID == c.Actor.ID {
-		return invalid("No puedes vetarte.")
+		return errFijo(KindInvalid, textos.OrgCNoVetarte)
 	}
 	var cut CutDone
 	can := s.allowed(c, authz.OrgSettings, authz.OrgRes(org.ID), org.ID, "org", org.Slug)
 	err := s.locked(ctx, org.ID, can, nil, func(ctx context.Context, q *store.Queries) error {
 		u, err := q.GetUser(ctx, userID)
 		if err != nil {
-			return notFound("Esa cuenta no existe.")
+			return errFijo(KindNotFound, textos.OrgCCuentaNoExiste)
 		}
 		if u.Kind == "agent" {
-			return invalid("El veto es para personas: a un agente se le quita.")
+			return errFijo(KindInvalid, textos.OrgCVetoSoloPersonas)
 		}
 		old, err := q.GetOrgMemberRole(ctx, store.GetOrgMemberRoleParams{OrgID: org.ID, UserID: userID})
 		if err != nil {
-			return notFound("@%s no es de la organización.", u.Handle)
+			return errCon1(KindNotFound, textos.OrgCNoEsDeLaOrg, u.Handle)
 		}
 		if old == string(authz.RoleOwner) {
-			return conflict("@%s es dueña de la organización: cámbiale el rol antes de vetarla.", u.Handle)
+			return errCon1(KindConflict, textos.OrgCVetarDuena, u.Handle)
 		}
 		by := c.Actor.ID
 		if cut, err = expel(ctx, q, Cut{User: userID, By: &by, Org: &org.ID, Reason: vetoReason}); err != nil {

@@ -1,6 +1,8 @@
 package vbase
 
 import (
+	"jighub/internal/geojson"
+	"jighub/internal/textos"
 	"strconv"
 
 	"jighub/internal/web/ui"
@@ -12,7 +14,7 @@ import (
 templ MapView(vm FileVM) {
 	{{ m := vm.V.Geo }}
 	<div id={ vm.viewID() } class="mapa-vista">
-		for _, n := range geoNotices(m) {
+		for _, n := range geoNotices(ctx, m) {
 			<p class="aviso-autoria" role="note">
 				@ui.Icon("info")
 				{ n }
@@ -22,26 +24,26 @@ templ MapView(vm FileVM) {
 			<div class="cuerpo-aviso">
 				@ui.Icon("info")
 				<div>
-					<p><b>No hay nada que dibujar.</b></p>
-					<p class="mut">El código muestra el archivo tal cual.</p>
+					<p><b>{ textos.CodigoVerNadaQueDibujar.T(ctx) }</b></p>
+					<p class="mut">{ textos.CodigoVerCodigoTalCual.T(ctx) }</p>
 				</div>
 			</div>
 		} else {
 			<div class="mapa" data-island="mapa">
 				<div class="mapa-lienzo">
-					<div class="mapa-botones" role="group" aria-label="Acercar y alejar" hidden>
-						<button type="button" class="btn btn-pequeno" data-mapa="acercar" aria-label="Acercar">
+					<div class="mapa-botones" role="group" aria-label={ textos.CodigoVerZoom.T(ctx) } hidden>
+						<button type="button" class="btn btn-pequeno" data-mapa="acercar" aria-label={ textos.CodigoVerAcercar.T(ctx) }>
 							@ui.Icon("plus")
 						</button>
-						<button type="button" class="btn btn-pequeno" data-mapa="alejar" aria-label="Alejar">
+						<button type="button" class="btn btn-pequeno" data-mapa="alejar" aria-label={ textos.CodigoVerAlejar.T(ctx) }>
 							@ui.Icon("minus")
 						</button>
-						<button type="button" class="btn btn-pequeno" data-mapa="todo">Ver todo</button>
+						<button type="button" class="btn btn-pequeno" data-mapa="todo">{ textos.CodigoVerVerTodo.T(ctx) }</button>
 					</div>
-					<svg class="mapa-dibujo" viewBox={ m.ViewBox } tabindex="0" role="group" aria-label={ "Mapa de " + vm.Name + ". Flechas para desplazar, más y menos para acercar y alejar, cero para verlo todo." }>
+					<svg class="mapa-dibujo" viewBox={ m.ViewBox } tabindex="0" role="group" aria-label={ textos.CodigoVerMapaDe.T(ctx, vm.Name) }>
 						for i, e := range m.Elements {
 							<g class="geo" data-geo={ strconv.Itoa(i) }>
-								<title>{ geoName(i, e) }</title>
+								<title>{ geoName(ctx, i, e) }</title>
 								if e.Areas != "" {
 									<path class="geo-area" d={ e.Areas }></path>
 								}
@@ -55,13 +57,13 @@ templ MapView(vm FileVM) {
 						}
 					</svg>
 				</div>
-				<div class="mapa-lista" role="region" aria-label="Elementos del mapa" tabindex="0">
+				<div class="mapa-lista" role="region" aria-label={ textos.CodigoVerElementosMapa.T(ctx) } tabindex="0">
 					for i, e := range m.Elements {
 						<details class="geo-ficha" data-geo={ strconv.Itoa(i) }>
-							<summary><span class="geo-nombre">{ geoName(i, e) }</span> <span class="mut">{ e.Kind }</span></summary>
-							<button type="button" class="btn btn-pequeno btn-fantasma" data-mapa="ver" hidden>Ver en el mapa</button>
+							<summary><span class="geo-nombre">{ geoName(ctx, i, e) }</span> <span class="mut">{ geojson.KindIn(ctx, e.Kind) }</span></summary>
+							<button type="button" class="btn btn-pequeno btn-fantasma" data-mapa="ver" hidden>{ textos.CodigoVerVerEnMapa.T(ctx) }</button>
 							if len(e.Props) == 0 {
-								<p class="mut">Sin propiedades que mostrar.</p>
+								<p class="mut">{ textos.CodigoVerSinPropiedades.T(ctx) }</p>
 							} else {
 								<dl>
 									for _, p := range e.Props {
@@ -71,13 +73,13 @@ templ MapView(vm FileVM) {
 								</dl>
 							}
 							if e.MoreProps > 0 {
-								<p class="mut">{ PluralMiles(e.MoreProps, "propiedad más", "propiedades más") } en el código.</p>
+								<p class="mut">{ textos.CodigoVerEnElCodigo.T(ctx, PluralIn(ctx, e.MoreProps, textos.CodigoVerPropiedadMas, textos.CodigoVerPropiedadesMas)) }</p>
 							}
 						</details>
 					}
 				</div>
 			</div>
-			<p class="mapa-pie mut">{ geoExtent(m) } Sin mapa de fondo: jighub no pide nada a servicios de fuera.</p>
+			<p class="mapa-pie mut">{ geoExtent(ctx, m) } { textos.CodigoVerSinFondo.T(ctx) }</p>
 		}
 	</div>
 }

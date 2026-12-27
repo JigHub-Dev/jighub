@@ -1,10 +1,13 @@
 package vcodigo
 
 import (
+	"context"
 	"strconv"
 	"strings"
 
 	"jighub/internal/codesearch"
+	"jighub/internal/idioma"
+	"jighub/internal/textos"
 	"jighub/internal/web/ui"
 	"jighub/internal/web/vistas/vbase"
 )
@@ -13,8 +16,8 @@ import (
 
 templ searchTabs(base, q, active string) {
 	@ui.Tabs([]ui.TabItem{
-		{Key: "texto", Label: "Texto", Href: base + "/buscar?modo=texto&q=" + EscQuery(q)},
-		{Key: "significado", Label: "Por significado", Href: base + "/buscar?modo=significado&q=" + EscQuery(q)},
+		{Key: "texto", Label: textos.CodigoBuscaTabText.T(ctx), Href: base + "/buscar?modo=texto&q=" + EscQuery(q)},
+		{Key: "significado", Label: textos.CodigoBuscaTabMeaning.T(ctx), Href: base + "/buscar?modo=significado&q=" + EscQuery(q)},
 	}, active)
 }
 
@@ -25,29 +28,29 @@ templ TextSearchPage(vm TextVM) {
 		<div class="pagina pagina-busqueda">
 			<header class="pagina-cab">
 				<div>
-					<h1>Buscar</h1>
+					<h1>{ textos.CodigoBuscaSearch.T(ctx) }</h1>
 					<p>
-						Texto exacto y expresiones regulares en el código de { vm.Proj.Project.Name } en
-						<span class="mono">{ vm.point(vm.Tx) }</span>{ textTipNote(vm) }.
+						{ textos.CodigoBuscaLede.T(ctx, vm.Proj.Project.Name) }
+						<span class="mono">{ vm.point(vm.Tx) }</span>{ textTipNote(ctx, vm) }.
 						if vm.Trunk == "" {
-							<a href={ templ.SafeURL(vm.Base + "/por-hacer") }>TODO y FIXME del código</a>
+							<a href={ templ.SafeURL(vm.Base + "/por-hacer") }>{ textos.CodigoBuscaCodeTodos.T(ctx) }</a>
 							if vm.User != nil && !vbase.ReceiveOnly(ctx) {
-								<a href={ templ.SafeURL(vm.Base + "/reemplazar") }>Buscar y reemplazar</a>
+								<a href={ templ.SafeURL(vm.Base + "/reemplazar") }>{ textos.CodigoBuscaReplace.T(ctx) }</a>
 							}
 						} else {
-							<a href={ templ.SafeURL(vm.Base + "/por-hacer?tronco=" + EscQuery(vm.Trunk)) }>TODO y FIXME del tronco</a>
+							<a href={ templ.SafeURL(vm.Base + "/por-hacer?tronco=" + EscQuery(vm.Trunk)) }>{ textos.CodigoBuscaTrunkTodos.T(ctx) }</a>
 						}
 					</p>
 				</div>
 			</header>
 			if vm.Trunk != "" {
-				<aside class="tronco-aviso" aria-label={ "Buscando en el tronco " + vm.Trunk }>
+				<aside class="tronco-aviso" aria-label={ textos.CodigoBuscaInTrunkLabel.T(ctx, vm.Trunk) }>
 					@ui.Icon("tronco")
 					<div class="tronco-aviso-cuerpo">
-						<p><strong>Buscando en el tronco { vm.Trunk }</strong></p>
+						<p><strong>{ textos.CodigoBuscaInTrunkLabel.T(ctx, vm.Trunk) }</strong></p>
 						<p>
-							Las definiciones, <code>agente:</code> y las búsquedas guardadas son de principal.
-							<a href={ templ.SafeURL(vm.principalURL()) }>Buscar en principal</a>
+							{ textos.CodigoBuscaDefsOnly.T(ctx) } <code>{ textos.CodigoBuscaKeyAgent.T(ctx) }</code> { textos.CodigoBuscaAndSavedArePrincipal.T(ctx) }
+							<a href={ templ.SafeURL(vm.principalURL()) }>{ textos.CodigoBuscaInPrincipal.T(ctx) }</a>
 						</p>
 					</div>
 				</aside>
@@ -56,7 +59,7 @@ templ TextSearchPage(vm TextVM) {
 				@searchTabs(vm.Base, vm.Q, "texto")
 			}
 			if vm.AskedMeaning {
-				@ui.Flash("aviso", avisoSinSignificado+" Esto es la búsqueda de texto.")
+				@ui.Flash("aviso", textos.CodigoBuscaNoMeaning.T(ctx)+" "+textos.CodigoBuscaThisIsText.T(ctx))
 			}
 			@textForm(vm)
 			@TextBody(vm)
@@ -64,11 +67,11 @@ templ TextSearchPage(vm TextVM) {
 	}
 }
 
-func textTipNote(vm TextVM) string {
+func textTipNote(ctx context.Context, vm TextVM) string {
 	if vm.Tx == vm.Tip {
-		return " (la punta)"
+		return textos.CodigoBuscaAtTip.T(ctx)
 	}
-	return " (la punta es " + vm.point(vm.Tip) + ")"
+	return textos.CodigoBuscaTipIs.T(ctx, vm.point(vm.Tip))
 }
 
 templ textForm(vm TextVM) {
@@ -78,7 +81,7 @@ templ textForm(vm TextVM) {
 			<input type="hidden" name="tronco" value={ vm.Trunk }/>
 		}
 		<div class={ "buscador", "buscador-grande", templ.KV("buscador-error", vm.State == "error") }>
-			<label class="sr" for="buscar-q">Texto o expresión regular</label>
+			<label class="sr" for="buscar-q">{ textos.CodigoBuscaBoxLabel.T(ctx) }</label>
 			@ui.Icon("search")
 			<input
 				id="buscar-q"
@@ -86,7 +89,7 @@ templ textForm(vm TextVM) {
 				type="search"
 				name="q"
 				value={ vm.Q }
-				placeholder="Texto, «frase exacta» o expresión regular…"
+				placeholder={ textos.CodigoBuscaBoxPlaceholder.T(ctx) }
 				autocomplete="off"
 				autocapitalize="off"
 				spellcheck="false"
@@ -96,36 +99,38 @@ templ textForm(vm TextVM) {
 					aria-describedby="busq-error"
 				}
 			/>
-			<button type="submit" class="btn btn-primario">Buscar</button>
+			<button type="submit" class="btn btn-primario">{ textos.CodigoBuscaSearch.T(ctx) }</button>
 		</div>
 		<div class="busq-opciones">
-			<label class="marca-fila"><input type="checkbox" name="re" value="1" checked?={ vm.Regex }/> <span>Expresión regular</span></label>
-			<label class="marca-fila"><input type="checkbox" name="may" value="1" checked?={ vm.Case }/> <span>Distinguir mayúsculas</span></label>
-			<label class="marca-fila"><input type="checkbox" name="pal" value="1" checked?={ vm.Word }/> <span>Palabra completa</span></label>
+			<label class="marca-fila"><input type="checkbox" name="re" value="1" checked?={ vm.Regex }/> <span>{ textos.CodigoBuscaRegex.T(ctx) }</span></label>
+			<label class="marca-fila"><input type="checkbox" name="may" value="1" checked?={ vm.Case }/> <span>{ textos.CodigoBuscaMatchCase.T(ctx) }</span></label>
+			<label class="marca-fila"><input type="checkbox" name="pal" value="1" checked?={ vm.Word }/> <span>{ textos.CodigoBuscaWholeWord.T(ctx) }</span></label>
 			<label class="busq-en">
-				<span>En</span>
+				<span>{ textos.CodigoBuscaIn.T(ctx) }</span>
 				<input class="entrada ref-campo mono" name="en" value={ vm.En } size="6" placeholder={ vbase.At(vm.Tip) } autocomplete="off" spellcheck="false" aria-describedby="busq-en-ayuda"/>
 			</label>
-			<span id="busq-en-ayuda" class="sr">Número de cambio del tronco donde buscar, o un marcador como verde. Vacío busca en la punta.</span>
+			<span id="busq-en-ayuda" class="sr">{ textos.CodigoBuscaInHelp.T(ctx) }</span>
 		</div>
 		<details class="busq-ayuda">
-			<summary>Sintaxis, filtros y ejemplos</summary>
+			<summary>{ textos.CodigoBuscaSyntaxSummary.T(ctx) }</summary>
 			<div class="busq-ayuda-cuerpo">
 				<dl>
-					<dt>Texto</dt>
-					<dd>Se busca tal cual, línea por línea. Con comillas dobles se delimita una frase: <code>"func main"</code>.</dd>
-					<dt>Expresión regular</dt>
-					<dd>Sintaxis RE2 de Go: <code>\bid\b</code>, <code>(foo|bar)_\d+</code>, <code>^func </code>. No hay referencias hacia atrás ni anticipación. Una coincidencia no cruza saltos de línea.</dd>
-					<dt>Filtros</dt>
+					<dt>{ textos.CodigoBuscaText.T(ctx) }</dt>
+					<dd>{ textos.CodigoBuscaTextHelp.T(ctx) } <code>"func main"</code>.</dd>
+					<dt>{ textos.CodigoBuscaRegex.T(ctx) }</dt>
+					<dd>{ textos.CodigoBuscaRegexSyntax.T(ctx) } <code>\bid\b</code>, <code>(foo|bar)_\d+</code>, <code>^func </code>. { textos.CodigoBuscaRegexLimits.T(ctx) }</dd>
+					<dt>{ textos.CodigoBuscaFilters.T(ctx) }</dt>
 					<dd>
-						<code>ruta:src/web</code> <code>ruta:*.go</code> <code>ruta:src/**/*.ts</code> <code>-ruta:vendor</code>
-						<code>archivo:server.go</code>
-						<code>lenguaje:go</code> <code>-lenguaje:markdown</code> <code>agente:ana</code> <code>-agente:robot</code>. Sin <code>ruta:</code>, el código generado y las dependencias quedan fuera.
+						for _, code := range filterExamples(ctx) {
+							<code>{ code }</code>
+							{ " " }
+						}
+						{ textos.CodigoBuscaNoPathNoise.T(ctx) } <code>{ textos.CodigoBuscaKeyPath.T(ctx) }</code>{ textos.CodigoBuscaNoPathNoiseTail.T(ctx) }
 					</dd>
-					<dt>Teclado</dt>
-					<dd><kbd>/</kbd> enfoca el buscador; <kbd>⌘K</kbd> abre la paleta.</dd>
+					<dt>{ textos.CodigoBuscaKeyboard.T(ctx) }</dt>
+					<dd><kbd>/</kbd> { textos.CodigoBuscaFocusBox.T(ctx) } <kbd>⌘K</kbd> { textos.CodigoBuscaOpensPalette.T(ctx) }</dd>
 				</dl>
-				<p class="busq-ejemplos-t">Prueba con</p>
+				<p class="busq-ejemplos-t">{ textos.CodigoBuscaTryWith.T(ctx) }</p>
 				<ul class="busq-ejemplos">
 					for _, e := range vm.Examples {
 						<li><a href={ templ.SafeURL(e.Href) } class="mono">{ e.Label }</a> <span class="mut">{ e.Note }</span></li>
@@ -158,7 +163,7 @@ templ TextBody(vm TextVM) {
 		}
 		switch vm.State {
 			case "vacio":
-				@ui.EmptyState("Busca texto exacto en el código", "Escribe una palabra, una frase entre comillas o una expresión regular. Se busca línea por línea en todos los archivos de texto del proyecto.", nil)
+				@ui.EmptyState(textos.CodigoBuscaEmptyHead.T(ctx), textos.CodigoBuscaEmptyBody.T(ctx), nil)
 			case "error":
 				<div id="busq-error" class="busq-error" role="alert">
 					@ui.Icon("triangle-alert")
@@ -173,18 +178,18 @@ templ TextBody(vm TextVM) {
 				<div class="busq-indexando" role="status">
 					@ui.Icon("loader")
 					<div>
-						<p class="busq-error-t">Indexando { vm.point(vm.Tx) }…</p>
+						<p class="busq-error-t">{ textos.CodigoBuscaIndexing.T(ctx, vm.point(vm.Tx)) }</p>
 						<p class="mut">
-							{ textIndexed(vm) } Se está leyendo el contenido de los archivos de este punto del tronco; lo que no cambió de un cambio a otro se reutiliza. La página se actualiza sola.
+							{ textIndexed(ctx, vm) } { textos.CodigoBuscaIndexingBody.T(ctx) }
 						</p>
-						<progress aria-label="Archivos leídos para el índice" max={ strconv.Itoa(max(vm.Prog.Unique, 1)) } value={ strconv.Itoa(vm.Prog.Unique - vm.Prog.Missing) }></progress>
+						<progress aria-label={ textos.CodigoBuscaIndexProgress.T(ctx) } max={ strconv.Itoa(max(vm.Prog.Unique, 1)) } value={ strconv.Itoa(vm.Prog.Unique - vm.Prog.Missing) }></progress>
 					</div>
 				</div>
 			case "parcial":
 				@textSummary(vm)
 			case "sin":
 				@textSummary(vm)
-				@ui.EmptyState("No hay coincidencias", textNoneHelp(vm), textNoneAction(vm))
+				@ui.EmptyState(textos.CodigoBuscaNoMatches.T(ctx), textNoneHelp(ctx, vm), textNoneAction(vm))
 			case "resultados":
 				@textSummary(vm)
 				@textFacets(vm.Facets)
@@ -194,17 +199,17 @@ templ TextBody(vm TextVM) {
 					}
 				</ul>
 				if vm.Pages > 1 {
-					<nav class="busq-pagina" aria-label="Páginas de resultados">
+					<nav class="busq-pagina" aria-label={ textos.CodigoBuscaResultPages.T(ctx) }>
 						if vm.PrevURL != "" {
-							<a class="btn btn-pequeno" href={ templ.SafeURL(vm.PrevURL) } rel="prev">Anterior</a>
+							<a class="btn btn-pequeno" href={ templ.SafeURL(vm.PrevURL) } rel="prev">{ textos.ComunAnterior.T(ctx) }</a>
 						} else {
-							<span class="btn btn-pequeno" aria-disabled="true">Anterior</span>
+							<span class="btn btn-pequeno" aria-disabled="true">{ textos.ComunAnterior.T(ctx) }</span>
 						}
-						<span class="mut">Página { strconv.Itoa(vm.Pg) } de { strconv.Itoa(vm.Pages) }</span>
+						<span class="mut">{ textos.CodigoBuscaPageOf.T(ctx, vm.Pg, vm.Pages) }</span>
 						if vm.NextURL != "" {
-							<a class="btn btn-pequeno" href={ templ.SafeURL(vm.NextURL) } rel="next">Siguiente</a>
+							<a class="btn btn-pequeno" href={ templ.SafeURL(vm.NextURL) } rel="next">{ textos.ComunSiguiente.T(ctx) }</a>
 						} else {
-							<span class="btn btn-pequeno" aria-disabled="true">Siguiente</span>
+							<span class="btn btn-pequeno" aria-disabled="true">{ textos.ComunSiguiente.T(ctx) }</span>
 						}
 					</nav>
 				}
@@ -215,8 +220,8 @@ templ TextBody(vm TextVM) {
 // textFacets son las sugerencias para acotar, contadas sobre lo hallado.
 templ textFacets(facets []Facet) {
 	for _, g := range facets {
-		<p class="busq-nota" aria-label={ "Acotar por " + strings.ToLower(g.Label) }>
-			<span class="mut">{ g.Label }:</span>
+		<p class="busq-nota" aria-label={ textos.CodigoBuscaNarrowBy.T(ctx, strings.ToLower(facetLabel(ctx, g.Label))) }>
+			<span class="mut">{ facetLabel(ctx, g.Label) }:</span>
 			for _, it := range g.Items {
 				<a href={ templ.SafeURL(it.Href) }>{ it.Text }</a>
 				<span class="mut">{ it.Files } </span>
@@ -227,8 +232,8 @@ templ textFacets(facets []Facet) {
 
 // textDefList son las definiciones de lo buscado.
 templ textDefList(defs []DefHit) {
-	<section class="busq-resumen" aria-label="Se define en">
-		<p><strong>Se define en</strong></p>
+	<section class="busq-resumen" aria-label={ textos.CodigoBuscaDefinedIn.T(ctx) }>
+		<p><strong>{ textos.CodigoBuscaDefinedIn.T(ctx) }</strong></p>
 		for _, d := range defs {
 			<p class="busq-nota"><span class="mut">{ d.Kind }</span> <a class="mono" href={ templ.SafeURL(d.Href) }>{ d.At }</a></p>
 		}
@@ -237,11 +242,11 @@ templ textDefList(defs []DefHit) {
 
 // textNamedList son los archivos que se llaman como lo buscado, encima de las coincidencias.
 templ textNamedList(vm TextVM) {
-	<section class="busq-resumen" aria-label="Archivos que se llaman así">
+	<section class="busq-resumen" aria-label={ textos.CodigoBuscaNamedSo.T(ctx) }>
 		<p>
-			<strong>Archivos que se llaman así</strong>
+			<strong>{ textos.CodigoBuscaNamedSo.T(ctx) }</strong>
 			if vm.NamedTotal > len(vm.Named) {
-				<span class="mut">{ strconv.Itoa(len(vm.Named)) } de { MilesEs(vm.NamedTotal) }: acótalo con <code>ruta:</code></span>
+				<span class="mut">{ textos.CodigoBuscaNamedOf.T(ctx, len(vm.Named), MilesIn(ctx, vm.NamedTotal)) } <code>{ textos.CodigoBuscaKeyPath.T(ctx) }</code></span>
 			}
 		</p>
 		for _, f := range vm.Named {
@@ -256,49 +261,71 @@ templ TextPollAgain(url string) {
 		<div class="busq-indexando" role="status">
 			@ui.Icon("loader")
 			<div>
-				<p class="busq-error-t">Esperando turno…</p>
-				<p class="mut">Hay muchas búsquedas a la vez. La página lo vuelve a intentar sola.</p>
+				<p class="busq-error-t">{ textos.CodigoBuscaWaitingTurn.T(ctx) }</p>
+				<p class="mut">{ textos.CodigoBuscaWaitingTurnBody.T(ctx) }</p>
 			</div>
 		</div>
 	</div>
 }
 
-func textIndexed(vm TextVM) string {
+func textIndexed(ctx context.Context, vm TextVM) string {
 	done := vm.Prog.Unique - vm.Prog.Missing
-	return MilesEs(done) + " de " + MilesEs(vm.Prog.Unique) + " contenidos."
+	return textos.CodigoBuscaContents.T(ctx, MilesIn(ctx, done), MilesIn(ctx, vm.Prog.Unique))
 }
 
-func textNoneHelp(vm TextVM) string {
+func textNoneHelp(ctx context.Context, vm TextVM) string {
 	switch {
 	case vm.Considered == 0:
-		return "Los filtros no dejan ningún archivo en " + vm.point(vm.Tx) + ". Revisa ruta:, -ruta:, lenguaje: o agente:."
+		return textos.CodigoBuscaNoneFiltered.T(ctx, vm.point(vm.Tx))
 	case !vm.Case && vm.Word:
-		return "Prueba sin «palabra completa» o con otra forma de escribirlo."
+		return textos.CodigoBuscaTryNoWord.T(ctx)
 	case vm.Case:
-		return "Prueba sin distinguir mayúsculas, con otra forma de escribirlo o en otro @N."
+		return textos.CodigoBuscaTryNoCase.T(ctx)
 	}
-	return "Prueba con menos palabras, otra forma de escribirlo o en otro @N."
+	return textos.CodigoBuscaTryFewer.T(ctx)
+}
+
+// filterExamples son los filtros de ejemplo de la ayuda, con la clave en el idioma de quien lee.
+func filterExamples(ctx context.Context) []string {
+	path, lang, agent := textos.CodigoBuscaKeyPath.T(ctx), textos.CodigoBuscaKeyLang.T(ctx), textos.CodigoBuscaKeyAgent.T(ctx)
+	file := "archivo:" // idioma: no
+	if idioma.Actual(ctx) == idioma.EN {
+		file = "filename:"
+	}
+	return []string{path + "src/web", path + "*.go", path + "src/**/*.ts", "-" + path + "vendor", file + "server.go",
+		lang + "go", "-" + lang + "markdown", agent + "ana", "-" + agent + "robot"}
+}
+
+// facetLabel traduce el nombre de un grupo de sugerencias (code_busqueda_facetas.go).
+func facetLabel(ctx context.Context, label string) string {
+	switch label {
+	case textos.CodigoBuscaFacetLang.En(idioma.ES):
+		return textos.CodigoBuscaFacetLang.T(ctx)
+	case textos.CodigoBuscaFacetFolder.En(idioma.ES):
+		return textos.CodigoBuscaFacetFolder.T(ctx)
+	}
+	return label
 }
 
 templ textNoneAction(vm TextVM) {
 	if vm.MeaningURL != "" {
-		<a class="btn btn-pequeno" href={ templ.SafeURL(vm.MeaningURL) }>Buscar por significado</a>
+		<a class="btn btn-pequeno" href={ templ.SafeURL(vm.MeaningURL) }>{ textos.CodigoBuscaByMeaning.T(ctx) }</a>
 	}
 	if !vm.Regex && vm.Trunk == "" {
-		<a class="btn btn-pequeno" href={ templ.SafeURL(vm.Base + "/quien-puso?q=" + EscQuery(strings.Trim(vm.Q, `"`))) }>¿Se quitó? Buscar quién</a>
+		<a class="btn btn-pequeno" href={ templ.SafeURL(vm.Base + "/quien-puso?q=" + EscQuery(strings.Trim(vm.Q, `"`))) }>{ textos.CodigoBuscaWasRemoved.T(ctx) }</a>
 	}
 }
 
 templ textSummary(vm TextVM) {
 	<div class="busq-resumen" role="status">
 		<p>
-			<strong>{ textHeadline(vm) }</strong>
-			<span class="mut">en <span class="mono">{ vm.point(vm.Tx) }</span>, entre { vbase.Plural(vm.Considered, "archivo", "archivos") } · { TextElapsed(vm.Elapsed) }</span>
+			<strong>{ textHeadline(ctx, vm) }</strong>
+			<span class="mut">{ strings.ToLower(textos.CodigoBuscaIn.T(ctx)) } <span class="mono">{ vm.point(vm.Tx) }</span>{ textos.CodigoBuscaAmongFiles.T(ctx, vm.Considered) } · { TextElapsedIn(ctx, vm.Elapsed) }</span>
 		</p>
 		<p class="busq-nota">
-			<a href={ templ.SafeURL(vm.permaURL()) }>Enlace permanente a esta búsqueda</a>
+			<a href={ templ.SafeURL(vm.permaURL()) }>{ textos.CodigoBuscaPermalink.T(ctx) }</a>
 			if vm.User != nil {
-				· <a href={ templ.SafeURL(vm.csvURL()) } download>Descargar CSV</a>
+				· <a href={ templ.SafeURL(vm.csvURL()) } download>{ textos.CodigoBuscaDownloadCSV.T(ctx) }</a>
 			}
 		</p>
 		if vm.User != nil && vm.En == "" {
@@ -306,58 +333,58 @@ templ textSummary(vm TextVM) {
 		}
 		if vm.ParseHint {
 			<p class="busq-nota">
-				Parece una expresión regular, pero se busca como texto.
-				<a href={ templ.SafeURL(vm.RegexURL) }>Buscar como expresión regular</a>
+				{ textos.CodigoBuscaLooksRegex.T(ctx) }
+				<a href={ templ.SafeURL(vm.RegexURL) }>{ textos.CodigoBuscaAsRegex.T(ctx) }</a>
 			</p>
 		}
 		if vm.Slow {
 			<p class="busq-nota busq-parcial">
-				La búsqueda se cortó antes de mirar todos los archivos. Acótala a una carpeta, por ejemplo con <code>ruta:src/web</code>.
+				{ textos.CodigoBuscaCutShort.T(ctx) } <code>{ textos.CodigoBuscaKeyPath.T(ctx) + "src/web" }</code>.
 				if vm.LoginURL != "" {
-					<a href={ templ.SafeURL(vm.LoginURL) }>Entra con tu cuenta</a> para que busque durante más tiempo.
+					<a href={ templ.SafeURL(vm.LoginURL) }>{ textos.CodigoBuscaSignInLink.T(ctx) }</a> { textos.CodigoBuscaSearchLonger.T(ctx) }
 				}
 			</p>
 		}
 		if vm.Behind > 0 {
-			<p class="busq-nota busq-parcial">No se pudo comprobar <code>agente:</code> en { vbase.Plural(vm.Behind, "archivo", "archivos") }:
+			<p class="busq-nota busq-parcial">{ textos.CodigoBuscaNotCheckedAgent.T(ctx) } <code>{ textos.CodigoBuscaKeyAgent.T(ctx) }</code> { textos.CodigoBuscaInNFiles.T(ctx, vm.Behind) }
 				if vm.Trunk != "" {
-					su último cambio queda más atrás de lo que se lee de este tronco.
+					{ textos.CodigoBuscaBehindTrunk.T(ctx) }
 				} else {
-					la historia del tronco aún no está indexada del todo. Vuelve a buscar en unos segundos.
+					{ textos.CodigoBuscaBehindIndex.T(ctx) }
 				}
 			</p>
 		}
 		if vm.Broken > 0 {
-			<p class="busq-nota busq-parcial">No se pudo buscar en { vbase.Plural(vm.Broken, "archivo", "archivos") } por un fallo del servidor: el resultado está incompleto. Vuelve a buscar.</p>
+			<p class="busq-nota busq-parcial">{ textos.CodigoBuscaBroken.T(ctx, vm.Broken) }</p>
 		}
 		if vm.Unindexed > 0 {
-			<p class="busq-nota busq-parcial">{ textUnindexed(vm) }</p>
+			<p class="busq-nota busq-parcial">{ textUnindexed(ctx, vm) }</p>
 		}
 		if vm.Short {
-			<p class="busq-nota">Para que la página no pese demasiado, de algunos archivos se ven solo las primeras líneas. Abre el archivo o acótalo con <code>ruta:</code>.</p>
+			<p class="busq-nota">{ textos.CodigoBuscaShortPage.T(ctx) } <code>{ textos.CodigoBuscaKeyPath.T(ctx) }</code>.</p>
 		}
 		if vm.Prog.Omitted.Total() > 0 {
-			<p class="busq-nota mut">Se omitieron { vbase.Plural(vm.Prog.Omitted.Total(), "archivo", "archivos") } de este árbol: { textOmitted(vm) }.</p>
+			<p class="busq-nota mut">{ textos.CodigoBuscaOmitted.T(ctx, vm.Prog.Omitted.Total()) } { textOmitted(ctx, vm) }.</p>
 		}
 		if vm.Noise > 0 {
-			<p class="busq-nota mut">{ vbase.Plural(vm.Noise, "archivo generado o de dependencias queda", "archivos generados o de dependencias quedan") } fuera. Añade <code>ruta:</code> para incluirlos.</p>
+			<p class="busq-nota mut">{ textos.CodigoBuscaNoise.T(ctx, vm.Noise) } <code>{ textos.CodigoBuscaKeyPath.T(ctx) }</code> { textos.CodigoBuscaToInclude.T(ctx) }</p>
 		}
 	</div>
 }
 
-func textOmitted(vm TextVM) string {
+func textOmitted(ctx context.Context, vm TextVM) string {
 	var parts []string
 	if n := vm.Prog.Omitted.Binary; n > 0 {
-		parts = append(parts, vbase.Plural(n, "binario", "binarios"))
+		parts = append(parts, textos.CodigoBuscaBinaries.T(ctx, n))
 	}
 	if n := vm.Prog.Omitted.Minified; n > 0 {
-		parts = append(parts, vbase.Plural(n, "minificado", "minificados"))
+		parts = append(parts, textos.CodigoBuscaMinified.T(ctx, n))
 	}
 	if n := vm.Prog.Omitted.Large; n > 0 {
-		parts = append(parts, vbase.Plural(n, "de más de 1 MiB", "de más de 1 MiB"))
+		parts = append(parts, textos.CodigoBuscaOver1MiB.T(ctx, n))
 	}
 	if n := vm.Prog.Omitted.NoHash; n > 0 {
-		parts = append(parts, vbase.Plural(n, "sin huella", "sin huella"))
+		parts = append(parts, textos.CodigoBuscaNoHash.T(ctx, n))
 	}
 	out := ""
 	for i, p := range parts {
@@ -374,9 +401,9 @@ templ textFile(f TextFileVM) {
 		<header class="busq-archivo-cab">
 			<a class="res-ruta mono" href={ templ.SafeURL(f.Href) }><span class="busq-dir">{ f.Dir }</span>{ f.Name }</a>
 			<span class="res-meta mut">
-				{ vbase.Plural(f.Matches, "línea", "líneas") }{ TextCapped(f) }
+				{ textos.CodigoBuscaLines.T(ctx, f.Matches) }{ TextCappedIn(ctx, f) }
 				if f.OnlyURL != "" && (f.Short || f.Capped) {
-					· <a href={ templ.SafeURL(f.OnlyURL) }>Buscar solo en este archivo</a>
+					· <a href={ templ.SafeURL(f.OnlyURL) }>{ textos.CodigoBuscaOnlyThisFile.T(ctx) }</a>
 				}
 				if f.Last != nil {
 					· { ui.NombreVisible(f.Last.Agent) }
@@ -396,8 +423,8 @@ templ textFile(f TextFileVM) {
 				}
 				for _, l := range b {
 					<div class={ "busq-l", templ.KV("busq-l-hit", l.Hit) }>
-						<a class="res-n" href={ templ.SafeURL(f.LineHref(l.N)) } aria-label={ hitLabel(l.N, l.Hit) }>{ strconv.Itoa(l.N) }</a>
-						<span class="busq-t">@templ.Raw(LineHTML(l))</span>
+						<a class="res-n" href={ templ.SafeURL(f.LineHref(l.N)) } aria-label={ hitLabel(ctx, l.N, l.Hit) }>{ strconv.Itoa(l.N) }</a>
+						<span class="busq-t">@templ.Raw(LineHTMLIn(ctx, l))</span>
 					</div>
 				}
 			}
@@ -405,25 +432,29 @@ templ textFile(f TextFileVM) {
 	</li>
 }
 
-func TextCapped(f TextFileVM) string {
+// TextCapped es TextCappedIn para quien no dice el idioma.
+func TextCapped(f TextFileVM) string { return TextCappedIn(context.Background(), f) }
+
+// TextCappedIn dice qué se recortó de lo que se enseña de un archivo.
+func TextCappedIn(ctx context.Context, f TextFileVM) string {
 	out := ""
 	if f.Capped {
-		out = " (se muestran las primeras 500)"
+		out = textos.CodigoBuscaFirst500.T(ctx)
 	}
 	if f.Trimmed {
-		out += " (se marcan como mucho " + strconv.Itoa(codesearch.MaxKeptSpans) + " coincidencias por línea)"
+		out += textos.CodigoBuscaMaxSpans.T(ctx, codesearch.MaxKeptSpans)
 	}
 	if f.Short {
-		out += " (aquí solo las primeras líneas)"
+		out += textos.CodigoBuscaFirstLines.T(ctx)
 	}
 	return out
 }
 
-func hitLabel(n int, hit bool) string {
+func hitLabel(ctx context.Context, n int, hit bool) string {
 	if hit {
-		return "Línea " + strconv.Itoa(n) + ", coincidencia"
+		return textos.CodigoBuscaLineHit.T(ctx, n)
 	}
-	return "Línea " + strconv.Itoa(n)
+	return textos.CodigoBuscaLine.T(ctx, n)
 }
 
 // textSave guarda la búsqueda, ceñida a este proyecto, para que avise de lo nuevo (busquedas_guardadas.go).
@@ -439,6 +470,6 @@ templ textSave(vm TextVM) {
 		if vm.Word {
 			<input type="hidden" name="pal" value="1"/>
 		}
-		<button type="submit" class="btn btn-pequeno">Avisarme si aparece algo nuevo aquí</button>
+		<button type="submit" class="btn btn-pequeno">{ textos.CodigoBuscaNotifyHere.T(ctx) }</button>
 	</form>
 }

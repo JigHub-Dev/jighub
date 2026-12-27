@@ -27,7 +27,7 @@ var opsConContenido = []string{"blob_put", "graft", "land", "project_copy", "pro
 // opsSinContenido son las demás: leer (también contenidos, como `cat` y `trunk_blobs`), decidir sobre lo que ya está o
 // administrar.
 var opsSinContenido = []string{
-	"approval", "approval_policy", "approvals", "approve", "blame", "blob_missing", "board", "cat", "concerns", "cuts",
+	"approval", "approval_policy", "approvals", "approve", "blame", "blob_missing", "board", "cat", "code_search", "concerns", "cuts",
 	"cuts_resolve", "derivatives", "diff", "events", "folders", "freeze_remove", "freeze_set", "freezes", "gc", "git_bundle",
 	"git_index", "git_mirror", "job_cancel", "job_status", "job_submit", "log", "mark_create", "mark_delete", "mark_move",
 	"markers", "note", "notices", "ping", "project_access", "project_delete", "project_group", "project_info", "project_quota",
@@ -179,6 +179,10 @@ var vias = map[string]via{
 	"internal/revert/revert.go:rehearse": exenta(ensayo),
 	"internal/llevar/llevar.go:Apply":    exenta(yaEnElTron),
 	"internal/llevar/llevar.go:Rehearse": exenta(ensayo),
+
+	// Miran el injerto de una aprobación (su método Graft): no mandan nada a jig.
+	"internal/approvals/troncos.go:grafted": exenta(noEscribe),
+	"internal/llevar/llevar.go:pending":     exenta(noEscribe),
 
 	// Markdown
 	"internal/md/aparte.go:tableOf": exenta(noEscribe),

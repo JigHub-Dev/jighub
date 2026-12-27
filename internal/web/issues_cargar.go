@@ -19,10 +19,12 @@ import (
 	"jighub/internal/audit"
 	"jighub/internal/authz"
 	"jighub/internal/config"
+	"jighub/internal/idioma"
 	"jighub/internal/issuefile"
 	"jighub/internal/issueload"
 	"jighub/internal/jobs"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 	"jighub/internal/web/vistas/vtrabajo"
 )
@@ -35,6 +37,13 @@ const (
 
 // isIssueLoadUpload dice si la ruta es la de subir un archivo de issues.
 func isIssueLoadUpload(path string) bool { return strings.HasSuffix(path, issueLoadPath) }
+
+// cargaRechazada es un issuefile.ErrInvalid de esta página con su texto en los dos idiomas.
+type cargaRechazada struct{ t idioma.Texto }
+
+func (c cargaRechazada) Error() string       { return c.t.En(idioma.ES) }
+func (c cargaRechazada) Texto() idioma.Texto { return c.t }
+func (c cargaRechazada) Unwrap() error       { return issuefile.ErrInvalid }
 
 // issueFileTools conecta la API de exportar e importar con los mismos servicios, puestos y ritmo de subida que la web.
 func (s *Server) issueFileTools() api.IssueFileTools {
@@ -94,7 +103,7 @@ func (s *Server) loadRows(ctx context.Context, p store.Project, u store.User) ([
 	}
 	out := make([]vtrabajo.IssueLoadRow, len(rows))
 	for i, x := range rows {
-		out[i] = vtrabajo.IssueLoadRow{ID: x.ID.String(), State: issueload.ShownState(x, time.Now()), Error: x.Error, Source: x.Source, ExportedBy: x.ExportedBy,
+		out[i] = vtrabajo.IssueLoadRow{ID: x.ID.String(), State: issueload.ShownState(x, time.Now()), Error: jobs.Dicho(ctx, x.Error), Source: x.Source, ExportedBy: x.ExportedBy,
 			ExportedAt: x.ExportedAt.Time, Asked: x.CreatedAt.Time, Issues: int(x.Issues), Comments: int(x.Comments),
 			Neutralised: int(x.Neutralised), Untyped: int(x.Untyped), UnknownTypes: x.UnknownTypes,
 			Images: int(x.Images), ImagesLost: int(x.ImagesLost), Own: x.RequestedBy == u.ID}
@@ -116,7 +125,7 @@ func (s *Server) issueLoadPage(w http.ResponseWriter, r *http.Request, ref vbase
 	svc := s.IssueLoads()
 	links, err := svc.Links(ctx, ref.Project)
 	if err != nil {
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer la importación", "Es un fallo nuestro; mira el registro del servidor.")
+		s.fail(w, r, http.StatusInternalServerError, textos.IssuesNNoLeerImportacion.T(r.Context()), textos.IssuesNMiraRegistro.T(r.Context()))
 		return
 	}
 	vm := vtrabajo.IssueLoadVM{Base: ref.Base() + "/issues", Admin: s.loadAdmin(r, ref, *u)}
@@ -131,7 +140,7 @@ func (s *Server) issueLoadPage(w http.ResponseWriter, r *http.Request, ref vbase
 		return
 	}
 	noStore(w)
-	pg, err := s.issuePage0(ctx, ref, u, "Importar de otra instalación", vbase.Crumb{Label: "Importar de otra instalación"})
+	pg, err := s.issuePage0(ctx, ref, u, textos.IssuesNImportarOtra.T(ctx), vbase.Crumb{Label: textos.IssuesNImportarOtra.T(ctx)})
 	if err != nil {
 		s.jigdFail(w, r, err)
 		return
@@ -147,7 +156,7 @@ func (s *Server) issueLoadPage(w http.ResponseWriter, r *http.Request, ref vbase
 			err = nerr
 		}
 		if err != nil {
-			s.fail(w, r, http.StatusInternalServerError, "No pudimos leer la importación", "Es un fallo nuestro; mira el registro del servidor.")
+			s.fail(w, r, http.StatusInternalServerError, textos.IssuesNNoLeerImportacion.T(r.Context()), textos.IssuesNMiraRegistro.T(r.Context()))
 			return
 		}
 		for _, n := range names {
@@ -171,7 +180,7 @@ func (s *Server) issueLoadStatus(w http.ResponseWriter, r *http.Request, ref vba
 	noStore(w)
 	runs, err := s.loadRows(r.Context(), ref.Project, *u)
 	if err != nil {
-		http.Error(w, "No pudimos leer la importación.", http.StatusInternalServerError)
+		http.Error(w, textos.IssuesNNoLeerImportacionPunto.T(r.Context()), http.StatusInternalServerError)
 		return
 	}
 	s.render(w, r, http.StatusOK, vtrabajo.IssueLoadList(vtrabajo.IssueLoadVM{Base: ref.Base() + "/issues", Admin: true, Runs: runs}))
@@ -184,15 +193,15 @@ func (s *Server) loadSaid(w http.ResponseWriter, r *http.Request, ref vbase.Proj
 	case err == nil:
 		s.avisoSet(w, "ok", ok)
 	case errors.As(err, &tooBig):
-		s.avisoSet(w, "peligro", "El archivo es demasiado grande.")
+		s.avisoSet(w, "peligro", textos.IssuesNArchivoGrande.T(r.Context()))
 	case errors.Is(err, issueload.ErrNotAllowed), errors.Is(err, issueload.ErrNotEmpty), errors.Is(err, issueload.ErrBusy),
 		errors.Is(err, issueload.ErrNotFound), errors.Is(err, issueload.ErrNotReady), errors.Is(err, issueload.ErrNoPerson),
 		errors.Is(err, issueload.ErrNoName), errors.Is(err, issueload.ErrTaken), errors.Is(err, issuefile.ErrInvalid),
 		errors.Is(err, authz.ErrDiskFull):
-		s.avisoSet(w, "aviso", err.Error())
+		s.avisoSet(w, "aviso", idioma.Mensaje(r.Context(), err))
 	default:
 		s.logErr(r, err)
-		s.avisoSet(w, "peligro", messageFor(r.Context(), err, "No se pudo completar."))
+		s.avisoSet(w, "peligro", messageFor(r.Context(), err, textos.IssuesNNoCompletar.T(r.Context())))
 	}
 	http.Redirect(w, r, ref.Base()+issueLoadPath, http.StatusSeeOther)
 }
@@ -206,7 +215,7 @@ func (s *Server) issueLoadUpload(w http.ResponseWriter, r *http.Request, ref vba
 	body, _ := ctx.Value(uploadBodyKey{}).(io.Reader)
 	mt, params, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
 	if body == nil || err != nil || mt != "multipart/form-data" || params["boundary"] == "" {
-		s.loadSaid(w, r, ref, issuefile.Invalid("el formulario no trae un archivo"), "")
+		s.loadSaid(w, r, ref, cargaRechazada{textos.IssuesNSinArchivo}, "")
 		return
 	}
 	body = paced(w, body) // ritmo mínimo y plazo que se renueva, como las demás subidas
@@ -219,13 +228,13 @@ func (s *Server) issueLoadUpload(w http.ResponseWriter, r *http.Request, ref vba
 	if !ok {
 		_, _ = io.Copy(io.Discard, body)
 		s.loadSaid(w, r.WithContext(context.WithoutCancel(ctx)), ref,
-			issuefile.Invalid("hay otras subidas en marcha; espera a que termine alguna"), "")
+			cargaRechazada{textos.IssuesNOtrasSubidas}, "")
 		return
 	}
 	defer free()
 	extra := &extraBudget{r: body, left: attachExtraBytes}
 	mr := multipart.NewReader(extra, params["boundary"])
-	err = issuefile.Invalid("el formulario no trae un archivo")
+	err = cargaRechazada{textos.IssuesNSinArchivo}
 	for others := 0; others <= attachExtraParts; others++ {
 		part, perr := mr.NextPart()
 		if perr != nil {
@@ -248,7 +257,7 @@ func (s *Server) issueLoadUpload(w http.ResponseWriter, r *http.Request, ref vba
 	}
 	free()
 	_, _ = io.Copy(io.Discard, body) // que el navegador reciba la respuesta y no un corte de conexión
-	s.loadSaid(w, r.WithContext(context.WithoutCancel(ctx)), ref, err, "Archivo recibido. Se está comprobando.")
+	s.loadSaid(w, r.WithContext(context.WithoutCancel(ctx)), ref, err, textos.IssuesNArchivoRecibido.T(r.Context()))
 }
 
 func (s *Server) issueLoadConfirm(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u store.User) {
@@ -261,7 +270,7 @@ func (s *Server) issueLoadConfirm(w http.ResponseWriter, r *http.Request, ref vb
 		return
 	}
 	err = s.IssueLoads().Confirm(r.Context(), ref.Project, u, id, clientIP(r))
-	s.loadSaid(w, r, ref, err, "Importando. Puedes cerrar esta página y volver luego.")
+	s.loadSaid(w, r, ref, err, textos.IssuesNImportandoCierra.T(r.Context()))
 }
 
 func (s *Server) issueLoadDiscard(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u store.User) {
@@ -271,7 +280,7 @@ func (s *Server) issueLoadDiscard(w http.ResponseWriter, r *http.Request, ref vb
 		return
 	}
 	err = s.IssueLoads().Discard(r.Context(), ref.Project, u, id, clientIP(r))
-	s.loadSaid(w, r, ref, err, "Archivo descartado.")
+	s.loadSaid(w, r, ref, err, textos.IssuesNArchivoDescartado.T(r.Context()))
 }
 
 func (s *Server) issueLoadPropose(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u store.User) {
@@ -279,7 +288,7 @@ func (s *Server) issueLoadPropose(w http.ResponseWriter, r *http.Request, ref vb
 		return
 	}
 	err := s.IssueLoads().Propose(r.Context(), ref.Project, u, r.PostFormValue("name"), r.PostFormValue("handle"))
-	s.loadSaid(w, r, ref, err, "Propuesto. Falta que esa persona lo confirme en esta página; no se le manda aviso.")
+	s.loadSaid(w, r, ref, err, textos.IssuesNPropuesto.T(r.Context()))
 }
 
 func (s *Server) issueLoadAccept(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u store.User) {
@@ -287,7 +296,7 @@ func (s *Server) issueLoadAccept(w http.ResponseWriter, r *http.Request, ref vba
 		return
 	}
 	err := s.IssueLoads().Accept(r.Context(), ref.Project, u, r.PostFormValue("name"), clientIP(r))
-	s.loadSaid(w, r, ref, err, "Enlazado. Junto a ese nombre se ve ahora tu usuario.")
+	s.loadSaid(w, r, ref, err, textos.IssuesNEnlazado.T(r.Context()))
 }
 
 func (s *Server) issueLoadUnlink(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u store.User) {
@@ -303,9 +312,9 @@ func (s *Server) issueLoadUnlink(w http.ResponseWriter, r *http.Request, ref vba
 	err = s.IssueLoads().Unlink(r.Context(), ref.Project, u, name, id, clientIP(r))
 	// Quien no mantiene el proyecto y ya no tiene nada propuesto no puede volver a la página.
 	if err == nil && id == u.ID && !s.loadAdmin(r, ref, u) {
-		s.avisoSet(w, "ok", "Quitado.")
+		s.avisoSet(w, "ok", textos.IssuesNQuitado.T(r.Context()))
 		http.Redirect(w, r, ref.Base()+"/issues", http.StatusSeeOther)
 		return
 	}
-	s.loadSaid(w, r, ref, err, "Quitado.")
+	s.loadSaid(w, r, ref, err, textos.IssuesNQuitado.T(r.Context()))
 }

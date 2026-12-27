@@ -20,7 +20,7 @@ import (
 
 var (
 	// ErrNotPainted es un texto que el pintor no pudo pintar dentro de sus límites. Se recuerda (cpuKept si fue por procesador).
-	ErrNotPainted = errors.New("pintor: no se pudo mostrar con formato")
+	ErrNotPainted = errors.New("pintor: no se pudo mostrar con formato") // idioma: no: registro o mensaje para quien opera
 	// ErrBusy es que no hubo hueco a tiempo: el mismo texto puede salir bien después.
 	ErrBusy = errors.New("pintor: ocupado")
 )
@@ -145,7 +145,7 @@ func readFrame(r io.Reader, limit int, v any) error {
 	}
 	size := int(binary.BigEndian.Uint32(n[:]))
 	if size > limit {
-		return fmt.Errorf("mensaje de %d bytes: pasa del tope", size)
+		return fmt.Errorf("mensaje de %d bytes: pasa del tope", size) // idioma: no: registro o mensaje para quien opera
 	}
 	b := make([]byte, size)
 	if _, err := io.ReadFull(r, b); err != nil {

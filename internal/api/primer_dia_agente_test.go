@@ -15,7 +15,7 @@ import (
 func TestNoDeMiembrosDiceAQuienPedirElRol(t *testing.T) {
 	w := httptest.NewRecorder()
 	(&API{}).membersOnly(w, caller{actor: authz.Actor{Kind: "agent", Handle: "bot"}}, "La cola es de los miembros.")
-	for _, want := range []string{"quien responde por ti", "Ajustes del proyecto → Acceso", "«bot»"} {
+	for _, want := range []string{"quien responde por ti", "Ajustes del proyecto → Quién puede → Acceso", "«bot»"} {
 		if w.Code != 403 || !strings.Contains(w.Body.String(), want) {
 			t.Errorf("%d, falta %q en %s", w.Code, want, w.Body.String())
 		}

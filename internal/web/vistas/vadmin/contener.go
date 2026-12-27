@@ -4,6 +4,7 @@ import (
 	"context"
 	"github.com/google/uuid"
 	"jighub/internal/parte"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 	"time"
 )
@@ -11,6 +12,7 @@ import (
 // ContainStep es una cosa que contener. Con run está pendiente; con Done, hecha; con Why, no se hace y por qué.
 type ContainStep struct {
 	What, Href string
+	Record     string `json:"-"` // Title y What en español, para la auditoría
 	Why, Note  string
 	Done       bool
 	Run        func(context.Context) (note string, err error) `json:"-"`
@@ -20,16 +22,16 @@ type ContainStep struct {
 func (x ContainStep) Pending() bool { return x.Run != nil }
 
 // containState es cómo va un paso, antes y después de confirmar.
-func containState(x ContainStep, ran bool) string {
+func containState(ctx context.Context, x ContainStep, ran bool) string {
 	switch {
 	case x.Done:
-		return "Hecho:"
+		return textos.OrgBHecho.T(ctx)
 	case x.Pending():
-		return "Se hará:"
+		return textos.OrgBSeHara.T(ctx)
 	case ran:
-		return "Sin hacer:"
+		return textos.OrgBSinHacer.T(ctx)
 	}
-	return "No se hará:"
+	return textos.OrgBNoSeHara.T(ctx)
 }
 
 // ContainGroup son los pasos de la cuenta o de un proyecto.

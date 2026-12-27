@@ -22,7 +22,7 @@ func cleanPath(p string) (string, error) {
 	}
 	for _, seg := range strings.Split(p, "/") {
 		if seg == "." || seg == "" || strings.ContainsRune(seg, 0) || saleDeSuCarpeta(seg) {
-			return "", errors.New("ruta inválida")
+			return "", errors.New("ruta inválida") // idioma: no
 		}
 	}
 	return path.Clean(p), nil
@@ -71,10 +71,10 @@ func listTramo(ctx context.Context, jd *jigd.Client, project string, tx uint64, 
 func errDeArbol(err error, rel string, tx uint64) error {
 	var je *jigd.Error
 	if jigd.IsNotFound(err) {
-		return fmt.Errorf("%s no existe en @%d: %w", rel, tx, os.ErrNotExist)
+		return fmt.Errorf("%s no existe en @%d: %w", rel, tx, os.ErrNotExist) // idioma: no
 	}
 	if errors.As(err, &je) && je.Code == "InvalidArgument" { // la ruta es un archivo
-		return fmt.Errorf("%s no es una carpeta de @%d: %w", rel, tx, os.ErrNotExist)
+		return fmt.Errorf("%s no es una carpeta de @%d: %w", rel, tx, os.ErrNotExist) // idioma: no
 	}
 	return err
 }

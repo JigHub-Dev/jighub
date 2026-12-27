@@ -21,11 +21,14 @@ import (
 	"jighub/internal/authz"
 	"jighub/internal/campoerr"
 	"jighub/internal/conv"
+	"jighub/internal/horario"
+	"jighub/internal/idioma"
 	"jighub/internal/issues"
 	"jighub/internal/notify"
 	"jighub/internal/papelera"
 	"jighub/internal/rls"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 const (
@@ -43,20 +46,20 @@ const (
 )
 
 var (
-	ErrRecurringNotFound = errors.New("no existe esa repetición")
-	ErrSchedule          = errors.New("la frecuencia es cada día, cada semana o cada dos (uno o varios días) o cada mes (del 1 al 31), a una hora de 0 a 23 UTC")
-	ErrTemplate          = errors.New("el proyecto no tiene esa plantilla de issue")
-	ErrTemplateRequired  = errors.New("este proyecto exige una plantilla para abrir issues: elige una")
-	ErrTemplateBody      = errors.New("con una plantilla, el texto sale de ella: deja la descripción vacía")
-	ErrTooManyRecurring  = fmt.Errorf("este proyecto ya tiene %d issues que se repiten: borra alguno antes", MaxRecurring)
-	ErrTooManyPicked     = fmt.Errorf("como mucho %d etiquetas y %d responsables", maxRecurLabels, maxRecurAssign)
+	ErrRecurringNotFound = idioma.NuevoError(textos.EnjambreParteRepNoExiste)
+	ErrSchedule          = idioma.NuevoError(textos.EnjambreParteRepFrecuencia)
+	ErrTemplate          = idioma.NuevoError(textos.EnjambreParteRepSinPlantilla)
+	ErrTemplateRequired  = idioma.NuevoError(textos.EnjambreParteRepExigePlantilla)
+	ErrTemplateBody      = idioma.NuevoError(textos.EnjambreParteRepTextoPlantilla)
+	ErrTooManyRecurring  = idioma.NuevoError(textos.EnjambreParteRepDemasiadas)
+	ErrTooManyPicked     = idioma.NuevoError(textos.EnjambreParteRepDemasiadosElegidos)
 
 	// errTaken: otra pasada ya creó el issue de esta fecha, o se pausó mientras tanto.
-	errTaken = errors.New("esa fecha ya está atendida")
+	errTaken = errors.New("esa fecha ya está atendida") // idioma: no (no se enseña)
 )
 
-// Weekdays son los nombres de los días, con el índice de time.Weekday.
-var Weekdays = []string{"domingo", "lunes", "martes", "miércoles", "jueves", "viernes", "sábado"}
+// enEspanol es para lo que leen la API y los registros.
+var enEspanol = idioma.Con(context.Background(), "es")
 
 // NextDate es la primera fecha del calendario estrictamente posterior a after, en UTC. Un día del mes que el mes no tiene
 // cae en su último día. Cada dos semanas, las semanas (de lunes a domingo) que tocan las marca prev, la fecha anterior; sin
@@ -169,43 +172,55 @@ type Recurring struct {
 // TokenLimited dice si actúa con los límites del token con el que se creó o se encendió.
 func (r Recurring) TokenLimited() bool { return r.limit.Kind != "" }
 
-// SkipNote dice por qué se saltó la última fecha; vacío si no se saltó.
-func (r Recurring) SkipNote() string {
+// SkipNote dice por qué se saltó la última fecha; vacío si no se saltó. Para la API; la web usa SkipNoteIn.
+func (r Recurring) SkipNote() string { return r.SkipNoteIn(enEspanol) }
+
+// SkipNoteIn es SkipNote en el idioma de ctx.
+func (r Recurring) SkipNoteIn(ctx context.Context) string {
 	if r.SkippedAt == nil {
 		return ""
 	}
-	when := r.SkippedAt.UTC().Format("02/01/2006 15:04 UTC")
-	if !r.SkipIfOpen {
-		return fmt.Sprintf("El %s no se abrió otro: ya había %d abiertas, el tope; la última, el #%d.", when, r.MaxOpen, r.SkippedNumber)
+	at := r.SkippedAt.UTC()
+	when := at.Format("02/01/2006 15:04 UTC")
+	if idioma.Actual(ctx) != idioma.ES {
+		when = idioma.DiaHora(ctx, at) + " UTC"
 	}
-	return fmt.Sprintf("El %s no se abrió otro: el #%d seguía abierto.", when, r.SkippedNumber)
+	if !r.SkipIfOpen {
+		return textos.EnjambreParteRepSaltadaTope.T(ctx, when, r.MaxOpen, r.SkippedNumber)
+	}
+	return textos.EnjambreParteRepSaltadaAbierta.T(ctx, when, r.SkippedNumber)
 }
 
-// Schedule dice cuándo se crea, en llano y con la zona horaria.
-func (r Recurring) Schedule() string {
-	at := fmt.Sprintf("a las %02d:00 UTC", r.Hour)
+// Schedule dice cuándo se crea, en llano y con la zona horaria. Para la API; la web usa ScheduleIn.
+func (r Recurring) Schedule() string { return r.ScheduleIn(enEspanol) }
+
+// ScheduleIn es Schedule en el idioma de ctx.
+func (r Recurring) ScheduleIn(ctx context.Context) string {
+	at := textos.EnjambreParteRepALas.T(ctx, fmt.Sprintf("%02d:00", r.Hour))
 	if r.Every == EveryDay {
-		return "cada día " + at
+		return textos.EnjambreParteRepCadaDia.T(ctx, at)
 	}
 	if r.Every == EveryWeek {
 		var days string
 		for i, d := range r.Weekdays {
+			name := horario.DayName(ctx, time.Weekday(((d%7)+7)%7))
 			switch {
-			case i > 0 && i == len(r.Weekdays)-1:
-				days += " y "
-			case i > 0:
-				days += ", "
+			case i == 0:
+				days = name
+			case i == len(r.Weekdays)-1:
+				days = textos.EnjambreParteRepYUltimo.T(ctx, days, name)
+			default:
+				days += ", " + name
 			}
-			days += Weekdays[((d%7)+7)%7]
 		}
 		if r.EveryWeeks == 2 {
-			return "cada dos semanas, " + days + " " + at
+			return textos.EnjambreParteRepCadaDosSemanas.T(ctx, days, at)
 		}
-		return "cada " + days + " " + at
+		return textos.EnjambreParteRepCadaSemana.T(ctx, days, at)
 	}
-	s := fmt.Sprintf("el día %d de cada mes %s", r.Day, at)
+	s := textos.EnjambreParteRepCadaMes.T(ctx, r.Day, at)
 	if r.Day > 28 {
-		s += " (en los meses más cortos, el último día)"
+		s += " " + textos.EnjambreParteRepMesesCortos.T(ctx)
 	}
 	return s
 }
@@ -808,7 +823,7 @@ func (s *Service) compose(ctx context.Context, r Recurring, p store.Project, cp 
 		}
 		t, found := issues.FindTemplate(cat.Templates, r.Template)
 		if !found && slices.Contains(cat.Unread, r.Template) {
-			return in, "", fmt.Errorf("issues repetidos: no se pudo leer la plantilla «%s»; se reintenta", r.Template)
+			return in, "", fmt.Errorf("issues repetidos: no se pudo leer la plantilla «%s»; se reintenta", r.Template) // idioma: no (va al registro)
 		}
 		if !found {
 			return in, ReasonTemplate, nil
@@ -886,7 +901,10 @@ func (s *Service) disableRecurring(ctx context.Context, r Recurring, p store.Pro
 		full := cp.OrgSlug + "/" + cp.Slug
 		off, err = s.turnOff(ctx, p, offNotice{
 			kind: notify.KindRecurringOff, subject: "repeticion " + r.ID.String(), href: "/" + full + "/ajustes/issues-repetidos",
-			title: "Se apagó un issue que se repite en " + full + ": «" + r.Title + "». Quien lo puso ya no puede abrirlo.",
+			title: textos.EnjambreParteRepApagado.T(enEspanol, full, r.Title),
+			titleIn: func(ctx context.Context) string {
+				return textos.EnjambreParteRepApagado.T(ctx, full, r.Title)
+			},
 		}, update, r.ID, code)
 	} else {
 		var tag pgconn.CommandTag

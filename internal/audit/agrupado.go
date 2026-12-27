@@ -165,7 +165,7 @@ func name(k groupKey, e Event) map[string]any {
 	d, _ := json.Marshal(e.Detail)
 	out := map[string]any{"recurso": short(e.ResourceID), "detalle": short(string(d))}
 	if k.origin == severalOrigins {
-		out["dirección"] = short(e.IP)
+		out["dirección"] = short(e.IP) // idioma: no
 		if e.ActorID != uuid.Nil {
 			out["cuenta"] = e.ActorID.String()
 		}
@@ -233,7 +233,7 @@ func (s *summary) write() {
 	defer cancel()
 	if err := Write(ctx, s.q, s.e); err != nil {
 		slog.Error("auditoría: no se pudo registrar el resumen de rechazos", "acción", s.e.Action, "repetidos", s.e.Detail["repetidos"],
-			"dirección", s.e.IP, "error", err)
+			"dirección", s.e.IP, "error", err) // idioma: no
 	}
 }
 

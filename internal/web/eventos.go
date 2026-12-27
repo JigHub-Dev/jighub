@@ -10,6 +10,7 @@ import (
 
 	"jighub/internal/notify"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 	"jighub/internal/webhooks"
 )
@@ -29,12 +30,12 @@ var memberKinds = []notify.Kind{notify.KindApproval, notify.KindDecision, notify
 //   - No lleva títulos ni cuerpos (el enjambre de un proyecto público es privado para un anónimo): solo `tipo` y `tx` (@N).
 func (s *Server) eventsSSE(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	if s.vivo.bus == nil {
-		http.Error(w, "la capa en vivo no está conectada", http.StatusServiceUnavailable)
+		http.Error(w, textos.EnjambreAgentesVivoSinConectar.T(r.Context()), http.StatusServiceUnavailable)
 		return
 	}
 	fl, ok := w.(http.Flusher)
 	if !ok {
-		http.Error(w, "el servidor no puede transmitir eventos", http.StatusInternalServerError)
+		http.Error(w, textos.EnjambreAgentesVivoSinEventos.T(r.Context()), http.StatusInternalServerError)
 		return
 	}
 	release, ok := s.streamSlot(w, r)

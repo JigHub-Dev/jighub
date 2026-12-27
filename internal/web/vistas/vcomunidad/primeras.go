@@ -1,7 +1,9 @@
 package vcomunidad
 
 import (
+	"context"
 	"jighub/internal/conv"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 	"time"
 )
@@ -24,29 +26,29 @@ type HeldRow struct {
 }
 
 // heldChangeLabel dice de un vistazo qué hace la propuesta con un archivo.
-func heldChangeLabel(c conv.HeldChange) string {
+func heldChangeLabel(ctx context.Context, c conv.HeldChange) string {
 	switch c.Op {
 	case "add":
-		return "Nuevo: " + c.Path
+		return textos.ComunidadPortalEsperaNuevo.T(ctx, c.Path)
 	case "delete":
-		return "Borra: " + c.Path
+		return textos.ComunidadPortalEsperaBorra.T(ctx, c.Path)
 	case "rename":
-		return "Renombra: " + c.OldPath + " a " + c.Path
+		return textos.ComunidadPortalEsperaRenombra.T(ctx, c.OldPath, c.Path)
 	}
-	return "Cambia: " + c.Path
+	return textos.ComunidadPortalEsperaCambia.T(ctx, c.Path)
 }
 
 // heldOffLabel y heldOnLabel son los botones del proyecto: con la organización puesta, lo suyo solo cuenta si ella la quita.
-func heldOffLabel(org bool) string {
+func heldOffLabel(ctx context.Context, org bool) string {
 	if org {
-		return "Quitar también la del proyecto"
+		return textos.ComunidadPortalEsperaQuitarProyecto.T(ctx)
 	}
-	return "Dejar de retener"
+	return textos.ComunidadPortalEsperaDejarRetener.T(ctx)
 }
 
-func heldOnLabel(org bool) string {
+func heldOnLabel(ctx context.Context, org bool) string {
 	if org {
-		return "Retener aunque la organización la quite"
+		return textos.ComunidadPortalEsperaAunque.T(ctx)
 	}
-	return "Retener primeras contribuciones"
+	return textos.ComunidadPortalEsperaRetener.T(ctx)
 }

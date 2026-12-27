@@ -40,25 +40,33 @@ const (
 	KindNeutro = "neutro"
 )
 
-// Data es todo lo que cambia la imagen. Dos Data iguales dan la misma imagen: Key sirve de ETag y de clave de caché.
+// Stat es un dato grande de la tarjeta: la cifra y, debajo, lo que cuenta.
+type Stat struct{ Value, Label string }
+
+// Data es todo lo que cambia la imagen. Dos Data iguales dan la misma imagen: Key sirve de ETag, de clave de caché y de versión
+// en la dirección.
 type Data struct {
-	Kicker      string   // «Proyecto público», «Persona», «Agente», «Organización»
-	Prefix      string   // «equipo / » en gris delante del nombre; vacío en cuentas
-	Title       string   // nombre del proyecto o de la cuenta
-	Title2      string   // segundo renglón del título; solo la tarjeta del sitio, cuyo título es una frase
-	Description string   // hasta dos líneas
-	Topics      []string // píldoras, las que quepan
-	Kind        string   // KindOK | KindRed | KindNeutro
-	Headline    string   // «Tronco en verde hace 3 h»
-	Facts       []string // «2 agentes trabajando», «14 lands siguen»; los que quepan
-	Footer      string   // la dirección corta, en mono
+	Kicker      string // «Public project», «Person», «Agent», «Organization»
+	Prefix      string // «equipo/» en gris delante del nombre; vacío en cuentas
+	Title       string // nombre del proyecto o de la cuenta
+	Title2      string // segundo renglón del título; solo la tarjeta del sitio, cuyo título es una frase
+	Description string // hasta dos líneas; solo la tarjeta del sitio la dibuja
+	Stats       []Stat // datos grandes, por orden de importancia; entran cuatro como mucho
+	Kind        string // KindOK | KindRed | KindNeutro: icono y color del renglón de las pruebas
+	Headline    string // «All green»; vacío no dibuja nada
+	Footer      string // la dirección corta, en mono
+	Day         string // no se dibuja: cambia la versión de la dirección de un día a otro
 }
 
 // Key es un resumen estable de lo que se dibuja.
 func (d Data) Key() string {
 	h := sha256.New()
 	h.Write([]byte(marca.Version()))
-	for _, s := range append([]string{d.Kicker, d.Prefix, d.Title, d.Title2, d.Description, d.Kind, d.Headline, d.Footer}, append(append([]string{}, d.Topics...), append([]string{"|"}, d.Facts...)...)...) {
+	parts := []string{d.Kicker, d.Prefix, d.Title, d.Title2, d.Description, d.Kind, d.Headline, d.Footer, d.Day}
+	for _, st := range d.Stats {
+		parts = append(parts, st.Value, st.Label)
+	}
+	for _, s := range parts {
 		h.Write([]byte(s))
 		h.Write([]byte{0})
 	}
@@ -127,6 +135,9 @@ func face(st style, size int) font.Face {
 	return f
 }
 
+// nbsp une dos palabras que no se parten de renglón: «24 h».
+const nbsp = '\u00a0'
+
 // clean deja un texto dibujable: sin saltos ni controles, espacios colapsados y con «?» donde la fuente no tiene el glifo.
 func clean(s string, st style) string {
 	fontsOnce.Do(loadFonts)
@@ -134,7 +145,7 @@ func clean(s string, st style) string {
 	var b strings.Builder
 	space := false
 	for _, r := range s {
-		if unicode.IsSpace(r) || unicode.IsControl(r) {
+		if r != nbsp && (unicode.IsSpace(r) || unicode.IsControl(r)) {
 			space = b.Len() > 0
 			continue
 		}
@@ -172,6 +183,8 @@ func fit(f font.Face, s string, max int) string {
 	return ""
 }
 
+func isBreak(r rune) bool { return r == ' ' }
+
 // wrap parte un texto en líneas de hasta max píxeles; si sobra texto, la última línea termina en «…».
 func wrap(f font.Face, s string, max, lines int) []string {
 	var out []string
@@ -179,7 +192,7 @@ func wrap(f font.Face, s string, max, lines int) []string {
 	if r := []rune(s); len(r) > maxRunes*lines {
 		s = string(r[:maxRunes*lines])
 	}
-	words := strings.Fields(s)
+	words := strings.FieldsFunc(s, isBreak)
 	for i := 0; i < len(words); i++ {
 		w := words[i]
 		try := w
@@ -209,7 +222,7 @@ func wrap(f font.Face, s string, max, lines int) []string {
 		return nil
 	}
 	used := strings.Join(out, " ")
-	if len(strings.Fields(used)) < len(words) { // quedó texto fuera
+	if len(strings.FieldsFunc(used, isBreak)) < len(words) { // quedó texto fuera
 		out[len(out)-1] = fit(f, strings.TrimRight(out[len(out)-1], " .,;:")+"…", max)
 	}
 	return out
@@ -305,9 +318,6 @@ func Render(d Data) ([]byte, error) {
 
 	// Título: «equipo / » en gris y el nombre en tinta; baja de tamaño antes de recortar.
 	prefix, title := clean(d.Prefix, sBold), clean(d.Title, sBold)
-	if prefix != "" {
-		prefix += " "
-	}
 	title2 := clean(d.Title2, sBold)
 	maxW := W - 2*m
 	var tf font.Face
@@ -323,8 +333,12 @@ func Render(d Data) ([]byte, error) {
 		}
 		title = fit(tf, title, maxW-width(tf, prefix))
 	}
-	text(img, tf, prefix, m, 232, cTexto3)
-	text(img, tf, title, m+width(tf, prefix), 232, cTexto)
+	titleY := 232
+	if len(d.Stats) == 0 && d.Description == "" && title2 == "" {
+		titleY = 340 // solo el nombre: centrado
+	}
+	text(img, tf, prefix, m, titleY, cTexto3)
+	text(img, tf, title, m+width(tf, prefix), titleY, cTexto)
 
 	descY := 300
 	if title2 != "" {
@@ -338,24 +352,7 @@ func Render(d Data) ([]byte, error) {
 		text(img, df, ln, m, descY+i*48, cTexto2)
 	}
 
-	// Temas: las píldoras que caben en una línea.
-	tpf := face(sReg, 24)
-	x := m
-	for i, t := range d.Topics {
-		t = clean(t, sReg)
-		if t == "" || i >= 6 {
-			continue
-		}
-		w := width(tpf, t) + 32
-		if x+w > W-m {
-			break
-		}
-		pill := image.Rect(x, 384, x+w, 426)
-		fillRRect(img, pill, 21, cPanel)
-		strokeRRect(img, pill, 21, 2, cBorde)
-		text(img, tpf, t, x+16, 414, cTexto2)
-		x += w + 12
-	}
+	drawStats(img, d.Stats)
 
 	if d.Headline != "" {
 		drawStatus(img, d)
@@ -374,12 +371,45 @@ func Render(d Data) ([]byte, error) {
 	return buf.Bytes(), nil
 }
 
-// drawStatus pinta el panel del estado del tronco, con icono y texto además del color.
+// drawStats pone los datos grandes en columnas. Con más de tres se estrechan; el cuarto cae si sus cifras no caben.
+func drawStats(img *image.RGBA, stats []Stat) {
+	const m, gap = 72, 24
+	stats = stats[:min(len(stats), 4)]
+	if len(stats) == 0 {
+		return
+	}
+	var vf font.Face
+	var colW int
+	for {
+		colW = (W - 2*m) / max(len(stats), 3)
+		fits := false
+		for _, size := range []int{88, 76, 64} {
+			vf, fits = face(sBold, size), true
+			for _, st := range stats {
+				fits = fits && width(vf, clean(st.Value, sBold)) <= colW-gap
+			}
+			if fits {
+				break
+			}
+		}
+		if fits || len(stats) <= 3 {
+			break
+		}
+		stats = stats[:len(stats)-1]
+	}
+	lf := face(sReg, 26)
+	for i, st := range stats {
+		x := m + i*colW
+		text(img, vf, fit(vf, clean(st.Value, sBold), colW-gap), x, 390, cTexto)
+		for j, ln := range wrap(lf, clean(st.Label, sReg), colW-gap, 2) {
+			text(img, lf, ln, x, 436+j*34, cTexto2)
+		}
+	}
+}
+
+// drawStatus pinta el renglón de las pruebas, con icono y texto además del color.
 func drawStatus(img *image.RGBA, d Data) {
-	const m = 72
-	panel := image.Rect(m, 452, W-m, 542)
-	fillRRect(img, panel, 16, cPanel)
-	strokeRRect(img, panel, 16, 2, cBorde)
+	const m, icx, icy = 72, 90.0, 528.0
 	fg, bg := cNeutro, cNeutroFon
 	switch d.Kind {
 	case KindOK:
@@ -387,36 +417,18 @@ func drawStatus(img *image.RGBA, d Data) {
 	case KindRed:
 		fg, bg = cRojo, cRojoFondo
 	}
-	icx, icy := float64(panel.Min.X+24+25), float64(panel.Min.Y+45)
-	fillCircle(img, icx, icy, 25, bg)
+	fillCircle(img, icx, icy, 18, bg)
 	switch d.Kind {
 	case KindOK:
-		stroke(img, icx-10, icy+1, icx-3, icy+8, 5, fg)
-		stroke(img, icx-3, icy+8, icx+11, icy-8, 5, fg)
+		stroke(img, icx-7, icy+1, icx-2, icy+6, 4, fg)
+		stroke(img, icx-2, icy+6, icx+8, icy-6, 4, fg)
 	case KindRed:
-		stroke(img, icx-8, icy-8, icx+8, icy+8, 5, fg)
-		stroke(img, icx-8, icy+8, icx+8, icy-8, 5, fg)
+		stroke(img, icx-6, icy-6, icx+6, icy+6, 4, fg)
+		stroke(img, icx-6, icy+6, icx+6, icy-6, 4, fg)
 	default:
-		stroke(img, icx-9, icy, icx+9, icy, 5, fg)
+		stroke(img, icx-7, icy, icx+7, icy, 4, fg)
 	}
-	hf, ff := face(sBold, 34), face(sReg, 26)
-	tx := panel.Min.X + 24 + 50 + 20
-	room := panel.Max.X - 24 - tx
-	head := fit(hf, clean(d.Headline, sBold), room)
-	text(img, hf, head, tx, panel.Min.Y+57, fg)
-	tx += width(hf, head)
-	for _, fact := range d.Facts {
-		fact = clean(fact, sReg)
-		if fact == "" {
-			continue
-		}
-		sep := "  ·  "
-		if tx+width(ff, sep+fact) > panel.Max.X-24 {
-			break
-		}
-		text(img, ff, sep, tx, panel.Min.Y+57, cTexto3)
-		tx += width(ff, sep)
-		text(img, ff, fact, tx, panel.Min.Y+57, cTexto2)
-		tx += width(ff, fact)
-	}
+	hf := face(sBold, 30)
+	x := m + 52
+	text(img, hf, fit(hf, clean(d.Headline, sBold), W-m-x), x, 539, fg)
 }

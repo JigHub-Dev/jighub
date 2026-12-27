@@ -3,22 +3,26 @@ package vcodigo
 import (
 	"context"
 	"errors"
+	"net/http"
+	"path"
+	"strings"
+
 	"jighub/internal/geojson"
+	"jighub/internal/idioma"
 	"jighub/internal/marcado"
 	"jighub/internal/md"
 	"jighub/internal/notebook"
 	"jighub/internal/tabular"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
-	"net/http"
-	"path"
-	"strings"
 )
 
 const (
 	maxPreviewBytes = 512 << 10 // lo mismo que lee la portada de un proyecto para pintar su README
 	EditPreviewMax  = 600       // vistas previas en vivo por persona en la ventana: una por segundo de escritura
 
-	PreviewKindsMsg = "La vista previa es para Markdown, CSV, TSV, GeoJSON y cuadernos .ipynb con una ruta válida."
+	// PreviewKindsMsg es la frase en español; aquí se pinta textos.CodigoVerVistaTipos.
+	PreviewKindsMsg = "La vista previa es para Markdown, CSV, TSV, GeoJSON y cuadernos .ipynb con una ruta válida." // idioma: no
 )
 
 // previewKind dice qué vista previa tiene una ruta: «md», «tabla», «mapa», «cuaderno» o «» (ninguna).
@@ -41,7 +45,7 @@ func PreviewKind(rel string) string {
 // renderPreview es el HTML de la vista de content como si fuera el archivo rel. El error dice por qué no se puede pintar.
 func RenderPreview(ctx context.Context, refBase string, tx uint64, rel, content string) (string, *EditErr) {
 	if len(content) > maxPreviewBytes {
-		return "", &EditErr{Msg: "El archivo pasa de 512 KiB: es demasiado grande para la vista previa.", Status: http.StatusRequestEntityTooLarge}
+		return "", &EditErr{Msg: textos.CodigoVerVistaGrande.T(ctx), Status: http.StatusRequestEntityTooLarge}
 	}
 	cannot := func(msg string) (string, *EditErr) {
 		return "", &EditErr{Msg: msg, Status: http.StatusUnprocessableEntity}
@@ -65,7 +69,7 @@ func RenderPreview(ctx context.Context, refBase string, tx uint64, rel, content 
 		}
 		html, err := md.RenderReadme(source, md.HTMLOptions{Ctx: ctx, Dir: dir, FileBase: l.FileBase(tx), RawBase: l.RawBase(tx), FrontMatter: convert == nil})
 		if err != nil && !errors.Is(err, md.ErrBusy) {
-			return cannot("No pude preparar la vista previa de este texto.")
+			return cannot(textos.CodigoVerVistaFalloTexto.T(ctx))
 		}
 		return html, nil
 	case "tabla":
@@ -75,7 +79,7 @@ func RenderPreview(ctx context.Context, refBase string, tx uint64, rel, content 
 		}
 		t, err := tabular.Parse([]byte(content), sep)
 		if err != nil {
-			return cannot("Todavía no se puede leer como tabla: " + CapitalizeEnd(err.Error()))
+			return cannot(textos.CodigoVerVistaNoTabla.T(ctx, CapitalizeEnd(idioma.Mensaje(ctx, err))))
 		}
 		fv.V.ID = "ed-vista-tabla"
 		tv := TablePage(&fv, &TableData{T: t}, 1)
@@ -84,33 +88,33 @@ func RenderPreview(ctx context.Context, refBase string, tx uint64, rel, content 
 		}
 		fv.V.Table = tv
 		if err := vbase.TableView(fv).Render(ctx, &out); err != nil {
-			return cannot("No pude preparar la vista previa de esta tabla.")
+			return cannot(textos.CodigoVerVistaFalloTabla.T(ctx))
 		}
 	case "mapa":
 		m, err := geojson.Parse([]byte(content))
 		if err != nil {
-			return cannot("Todavía no se puede dibujar: " + CapitalizeEnd(err.Error()))
+			return cannot(textos.CodigoVerVistaNoDibuja.T(ctx, CapitalizeEnd(idioma.Mensaje(ctx, err))))
 		}
 		fv.V.ID, fv.V.Geo = "ed-vista-mapa", m
 		if err := vbase.MapView(fv).Render(ctx, &out); err != nil {
-			return cannot("No pude preparar la vista previa de este mapa.")
+			return cannot(textos.CodigoVerVistaFalloMapa.T(ctx))
 		}
 	case "cuaderno":
 		parsed, err := notebook.Parse([]byte(content))
 		if err != nil {
-			return cannot("Todavía no se puede pintar como cuaderno: " + CapitalizeEnd(err.Error()))
+			return cannot(textos.CodigoVerVistaNoCuaderno.T(ctx, CapitalizeEnd(notebook.Message(ctx, err))))
 		}
 		nb := BuildNotebook(ctx, parsed, md.Options{Dir: dir, FileBase: l.FileBase(tx), RawBase: l.RawBase(tx)})
 		if nb.HasHTML { // el aviso del visor manda a «Código», que aquí sería el archivo sin estos cambios
 			nb.HasHTML = false
-			nb.Notice = strings.TrimSpace(nb.Notice + " Las salidas HTML no se muestran: jighub no ejecuta ni inserta HTML de un cuaderno.")
+			nb.Notice = strings.TrimSpace(nb.Notice + " " + textos.CodigoVerVistaHTML.T(ctx))
 		}
 		fv.V.ID, fv.V.NB = "ed-vista-cuaderno", nb
 		if err := vbase.NotebookView(fv).Render(ctx, &out); err != nil {
-			return cannot("No pude preparar la vista previa de este cuaderno.")
+			return cannot(textos.CodigoVerVistaFalloCuad.T(ctx))
 		}
 	default:
-		return cannot(PreviewKindsMsg)
+		return cannot(textos.CodigoVerVistaTipos.T(ctx))
 	}
 	return out.String(), nil
 }

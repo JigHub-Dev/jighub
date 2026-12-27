@@ -6,6 +6,7 @@ import (
 	"jighub/internal/accounts"
 	"jighub/internal/audit"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 	"jighub/internal/web/vistas/vcuentas"
 )
@@ -19,9 +20,9 @@ func init() {
 		g.HandleFunc("POST /ajustes/avisos/cancelar-correo", s.acct(s.emailCancel))
 	})
 	for k, v := range map[string]string{
-		audit.AccountEmailChangeRequested: "Pidió cambiar la dirección de correo",
-		audit.AccountEmailChanged:         "Cambió la dirección de correo",
-		audit.AccountEmailChangeCancelled: "Canceló el cambio de dirección de correo",
+		audit.AccountEmailChangeRequested: "Pidió cambiar la dirección de correo",     // idioma: no (AuditLabels es de otra zona; traducción en textos)
+		audit.AccountEmailChanged:         "Cambió la dirección de correo",            // idioma: no (AuditLabels es de otra zona; traducción en textos)
+		audit.AccountEmailChangeCancelled: "Canceló el cambio de dirección de correo", // idioma: no (AuditLabels es de otra zona; traducción en textos)
 	} {
 		vbase.AuditLabels[k] = v
 	}
@@ -37,7 +38,7 @@ func (s *Server) emailConfirmForm(w http.ResponseWriter, r *http.Request, u stor
 		return
 	}
 	s.render(w, r, http.StatusOK, vcuentas.EmailConfirmPage(vcuentas.EmailConfirmVM{
-		Page:  s.pageFor(w, r, u, "Confirmar dirección", "ajustes", vbase.Crumb{Label: "Ajustes"}, vbase.Crumb{Label: "Avisos", Href: "/ajustes/avisos"}),
+		Page:  s.pageFor(w, r, u, textos.EnjambreAgentesCorreoConfirmarTitulo.T(r.Context()), "ajustes", vbase.Crumb{Label: textos.ComunAjustes.T(r.Context())}, vbase.Crumb{Label: textos.EnjambreAgentesAvisos.T(r.Context()), Href: "/ajustes/avisos"}),
 		Email: email, Token: token,
 	}))
 }
@@ -47,9 +48,9 @@ func (s *Server) emailConfirm(w http.ResponseWriter, r *http.Request, _ store.Us
 		return
 	}
 	err := s.accounts.ConfirmNoticeEmail(r.Context(), c, formVal(r, "t"))
-	s.finish(w, r, "/ajustes/avisos", err, "Dirección confirmada.")
+	s.finish(w, r, "/ajustes/avisos", err, textos.EnjambreAgentesCorreoConfirmado.T(r.Context()))
 }
 
 func (s *Server) emailCancel(w http.ResponseWriter, r *http.Request, _ store.User, c accounts.Caller) {
-	s.finish(w, r, "/ajustes/avisos", s.accounts.CancelNoticeEmail(r.Context(), c), "Cambio cancelado: el enlace ya no sirve.")
+	s.finish(w, r, "/ajustes/avisos", s.accounts.CancelNoticeEmail(r.Context(), c), textos.EnjambreAgentesCorreoCancelado.T(r.Context()))
 }

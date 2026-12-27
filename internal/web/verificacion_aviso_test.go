@@ -1,6 +1,7 @@
 package web
 
 import (
+	"context"
 	"strings"
 	"testing"
 
@@ -53,7 +54,7 @@ func TestSwarmScalesToManyFolders(t *testing.T) {
 	for _, n := range []string{"a", "b", "c", "d", "e", "f", "g", "h"} {
 		hot = append(hot, jigd.HotFolder{Folder: "carpeta-" + n, Agent: n})
 	}
-	if got := vrevision.HotNames(hot); got != "a, b, c, d, e, f y 2 más" {
+	if got := vrevision.HotNames(context.Background(), hot); got != "a, b, c, d, e, f y 2 más" {
 		t.Errorf("nombres: %q", got)
 	}
 }

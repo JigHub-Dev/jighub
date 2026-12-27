@@ -30,10 +30,12 @@ import (
 
 	"jighub/internal/campoerr"
 	"jighub/internal/conv"
+	"jighub/internal/idioma"
 	"jighub/internal/jigd"
 	"jighub/internal/labels"
 	"jighub/internal/papelera"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/trunks"
 )
 
@@ -128,7 +130,7 @@ func fail(format string, a ...any) error { return &Error{Msg: fmt.Sprintf(format
 func bad(d campoerr.Dato, format string, a ...any) error { return campoerr.Con(fail(format, a...), d) }
 
 var (
-	badTag   = campoerr.Dato{Field: "tag", Expected: "una etiqueta libre, válida como nombre de marcador"}
+	badTag   = campoerr.Dato{Field: "tag", Expected: "una etiqueta libre, válida como nombre de marcador"} // idioma: no (detalle de la API)
 	badTitle = campoerr.Dato{Field: "title", Min: 1, Max: 200}
 )
 
@@ -147,7 +149,8 @@ func IsForbidden(err error) bool {
 // tagError es un fallo del marcador de una versión, con su texto para la persona.
 func tagError(err error) error {
 	var te *trunks.Error
-	return &Error{Msg: err.Error(), Forbidden: errors.As(err, &te) && te.Code == "Forbidden"}
+	said := &Error{Msg: err.Error(), Forbidden: errors.As(err, &te) && te.Code == "Forbidden"}
+	return textos.EntregaFCon(said, func(ctx context.Context) string { return textos.EntregaAMensaje(ctx, err) })
 }
 
 // ---------- resumen de cambios ----------
@@ -432,7 +435,7 @@ func fromRow(r store.Release) Release {
 }
 
 // ErrNotFound dice que la versión no existe.
-var ErrNotFound = errors.New("versión no encontrada")
+var ErrNotFound = idioma.NuevoError(textos.EntregaCVersionNoEncontrada)
 
 // List devuelve las versiones del proyecto, las más nuevas primero. Los borradores solo con drafts = true.
 func (s *Service) List(ctx context.Context, projectID uuid.UUID, drafts bool) ([]Release, error) {
@@ -610,28 +613,28 @@ func (s *Service) Create(ctx context.Context, p store.Project, cp conv.Project, 
 	if err := trunks.ValidMarkerName(tag); err != nil {
 		// «1.0.0» es lo que se suele escribir: se dice cómo, no solo la regla.
 		if tag != "" && tag[0] >= '0' && tag[0] <= '9' && trunks.ValidMarkerName("v"+tag) == nil {
-			return Release{}, bad(badTag, "la etiqueta de una versión empieza con una letra: prueba «v%s»", tag)
+			return Release{}, badEntregaA(badTag, func(ctx context.Context) string { return textos.EntregaCEtiquetaConLetra.T(ctx, tag) })
 		}
-		return Release{}, bad(badTag, "%v", err)
+		return Release{}, badEntregaA(badTag, func(ctx context.Context) string { return textos.EntregaAMensaje(ctx, err) })
 	}
 	if reservedTags[tag] {
-		return Release{}, bad(badTag, "«%s» no se puede usar como etiqueta: es una dirección de jighub.", tag)
+		return Release{}, badEntregaA(badTag, func(ctx context.Context) string { return textos.EntregaCEtiquetaDeJighub.T(ctx, tag) })
 	}
 	if ReservedTags[tag] {
-		return Release{}, bad(badTag, "«%s» no se puede usar como etiqueta de versión: es una página de Versiones.", tag)
+		return Release{}, badEntregaA(badTag, func(ctx context.Context) string { return textos.EntregaCEtiquetaDeVersiones.T(ctx, tag) })
 	}
 	title := strings.TrimSpace(in.Title)
 	if title == "" {
 		title = tag
 	}
 	if len([]rune(title)) > 200 {
-		return Release{}, bad(badTitle, "El título admite hasta 200 caracteres.")
+		return Release{}, badEntregaA(badTitle, textos.EntregaCTituloLargo.T)
 	}
 	if len(in.Notes) > MaxNotes {
-		return Release{}, bad(campoerr.Dato{Field: "notes", Max: MaxNotes}, "Las notas admiten hasta 100 000 caracteres.")
+		return Release{}, badEntregaA(campoerr.Dato{Field: "notes", Max: MaxNotes}, textos.EntregaCNotasLargas.T)
 	}
 	if in.Latest && (!in.Publish || in.Prerelease) {
-		return Release{}, bad(campoerr.Dato{Field: "latest", Expected: "solo con publish y sin prerelease"}, "Solo una versión publicada que no sea preliminar se marca como la última.")
+		return Release{}, badEntregaA(campoerr.Dato{Field: "latest", Expected: "solo con publish y sin prerelease"}, textos.EntregaCSoloPublicadaEsUltima.T) // idioma: no (detalle de la API)
 	}
 	l, err := s.lineOf(ctx, p, in.Trunk, in.Tx, tip, true)
 	if err != nil {
@@ -641,12 +644,12 @@ func (s *Service) Create(ctx context.Context, p store.Project, cp conv.Project, 
 	// Sin esto, dos altas de la misma etiqueta a la vez dejan el marcador fijo en el @N de una y la versión con el de la otra.
 	defer s.lockTag(p.ID, tag)()
 	if _, err := s.q.GetRelease(ctx, store.GetReleaseParams{ProjectID: p.ID, Lower: tag}); err == nil {
-		return Release{}, bad(badTag, "Ya hay una versión «%s».", tag)
+		return Release{}, badEntregaA(badTag, func(ctx context.Context) string { return textos.EntregaCYaHayVersion.T(ctx, tag) })
 	}
 	if n, err := s.q.CountReleases(ctx, p.ID); err != nil {
 		return Release{}, err
 	} else if n >= MaxPerProject {
-		return Release{}, fail("Un proyecto admite hasta %d versiones, contando borradores.", MaxPerProject)
+		return Release{}, failEntregaA(func(ctx context.Context) string { return textos.EntregaCTopeDeVersiones.T(ctx, MaxPerProject) })
 	}
 	prev, err := s.previous(ctx, p, l)
 	if err != nil {
@@ -728,7 +731,7 @@ func (s *Service) Publish(ctx context.Context, p store.Project, cp conv.Project,
 		return Release{}, err
 	}
 	if !rel.Draft {
-		return Release{}, fail("«%s» ya está publicada.", tag)
+		return Release{}, failEntregaA(func(ctx context.Context) string { return textos.EntregaCYaPublicada.T(ctx, tag) })
 	}
 	return s.publish(ctx, p, cp, who, rel, nil)
 }
@@ -745,7 +748,8 @@ func (s *Service) guardWithdrawn(ctx context.Context, p store.Project, who trunk
 	if err != nil {
 		return err
 	}
-	return &Error{Msg: fmt.Sprintf("@%d es la versión «%s», que está retirada: un agente no la vuelve a ofrecer con otra etiqueta. Si el fallo está arreglado, publica desde el @N del arreglo; si no, pídeselo a una persona. No se publicó nada.", tx, tag), Forbidden: true}
+	why := textos.EntregaAFrase(func(ctx context.Context) string { return textos.EntregaCRetiradaEnEseCambio.T(ctx, tx, tag) })
+	return textos.EntregaFCon(&Error{Msg: why.ES(), Forbidden: true}, why)
 }
 
 // publish publica el borrador rel, con el candado de su etiqueta puesto. Con origin ya estaba publicado en otro sitio y no se
@@ -795,7 +799,7 @@ func (s *Service) publish(ctx context.Context, p store.Project, cp conv.Project,
 
 // ErrNoTrunks: el marcador de una versión lo pone y lo protege el servicio de troncos; sin él no se publica, no se cambia lo
 // publicado ni se borra un borrador. Es un montaje incompleto, no algo que la persona pueda arreglar.
-var ErrNoTrunks = errors.New("versiones: falta el servicio de troncos")
+var ErrNoTrunks = errors.New("versiones: falta el servicio de troncos") // idioma: no (error de montaje, no de la persona)
 
 // fixTag pone el marcador fijo de una versión que se publica, en el tronco del que sale.
 func (s *Service) fixTag(ctx context.Context, p store.Project, who trunks.Actor, trunk, tag string, tx uint64) error {
@@ -814,11 +818,11 @@ func (s *Service) fixTag(ctx context.Context, p store.Project, who trunks.Actor,
 				if err := s.guardName(ctx, p, who, tag); err != nil {
 					return err
 				}
-				return bad(badTag, "«%s» ya es un marcador de principal (@%d): elige otra etiqueta.", m.Name, m.Tx)
+				return badEntregaA(badTag, func(ctx context.Context) string { return textos.EntregaCMarcadorDePrincipal.T(ctx, m.Name, m.Tx) })
 			}
 		}
 	}
-	err := s.trunks.EnsureFixedTag(jigd.WithTrunk(ctx, trunk), p, who, tag, tx, "Versión "+tag)
+	err := s.trunks.EnsureFixedTag(jigd.WithTrunk(ctx, trunk), p, who, tag, tx, "Versión "+tag) // idioma: no (se guarda con el marcador)
 	// Solo lo que el marcador rechaza es de la persona: un fallo al leerlo o al ponerlo no quita una publicación programada.
 	if trunks.IsUserError(err) {
 		return tagError(err)
@@ -874,12 +878,12 @@ func (s *Service) Update(ctx context.Context, p store.Project, who trunks.Actor,
 	if title != nil {
 		t := strings.TrimSpace(*title)
 		if t == "" || len([]rune(t)) > 200 {
-			return Release{}, bad(badTitle, "El título es obligatorio y admite hasta 200 caracteres.")
+			return Release{}, badEntregaA(badTitle, textos.EntregaCTituloObligatorio.T)
 		}
 		title = &t
 	}
 	if notes != nil && len(*notes) > MaxNotes {
-		return Release{}, bad(campoerr.Dato{Field: "notes", Max: MaxNotes}, "Las notas admiten hasta 100 000 caracteres.")
+		return Release{}, badEntregaA(campoerr.Dato{Field: "notes", Max: MaxNotes}, textos.EntregaCNotasLargas.T)
 	}
 	var changed []string
 	if title != nil && *title != rel.Title {
@@ -933,7 +937,7 @@ func (s *Service) edited(ctx context.Context, p store.Project, rel Release, who 
 }
 
 // publishedStays es la negativa a borrar una publicada, con lo que sí se puede hacer.
-const publishedStays = "Una versión publicada no se borra: su marcador fijo no se reutiliza. Si tiene un fallo grave, se retira (en jh, «jh version retirar»)."
+var publishedStays = textos.EntregaCPublicadaNoSeBorra
 
 // DeleteDraft borra un borrador (una versión publicada no se borra: su marcador es para siempre).
 func (s *Service) DeleteDraft(ctx context.Context, p store.Project, who trunks.Actor, tag string) error {
@@ -955,7 +959,7 @@ func (s *Service) DeleteDraft(ctx context.Context, p store.Project, who trunks.A
 		return s.trash(ctx, who, what, func(ctx context.Context, q *store.Queries) error {
 			n, err := q.DeleteDraftRelease(ctx, rel.ID)
 			if err == nil && n == 0 {
-				return fail(publishedStays)
+				return failEntregaATexto(publishedStays)
 			}
 			return err
 		})
@@ -965,7 +969,7 @@ func (s *Service) DeleteDraft(ctx context.Context, p store.Project, who trunks.A
 		return err
 	}
 	if n == 0 {
-		return fail(publishedStays)
+		return failEntregaATexto(publishedStays)
 	}
 	_ = os.RemoveAll(filepath.Join(s.dir, "releases", p.ID.String(), rel.ID.String())) // adjuntos subidos al borrador
 	return nil

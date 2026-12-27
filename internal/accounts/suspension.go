@@ -16,6 +16,7 @@ import (
 	"jighub/internal/audit"
 	"jighub/internal/authz"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // Suspender una cuenta (docs/CUENTAS-Y-PERMISOS.md, «Suspender una cuenta»): es desactivarla y además cerrar sus agentes y
@@ -56,17 +57,17 @@ func (s *Service) Suspend(ctx context.Context, c Caller, handle, reason string) 
 		return store.User{}, err
 	}
 	if reason = strings.TrimSpace(reason); reason == "" || utf8.RuneCountInString(reason) > maxSuspensionReason {
-		return store.User{}, invalid("Escribe el motivo, hasta %d caracteres.", maxSuspensionReason)
+		return store.User{}, errCon1(KindInvalid, textos.OrgGEscribeMotivo, maxSuspensionReason)
 	}
 	u, err := s.userByHandle(ctx, strings.TrimPrefix(strings.TrimSpace(handle), "@"))
 	if err != nil {
 		return u, err
 	}
 	if u.Kind != "person" {
-		return u, invalid("Se suspende a personas. A un agente lo desactivas en Cuentas.")
+		return u, errFijo(KindInvalid, textos.OrgGSuspendePersonas)
 	}
 	if u.ID == c.Actor.ID || u.IsInstanceAdmin {
-		return u, invalid("No se suspende a quien administra la instalación: quítale antes el cargo.")
+		return u, errFijo(KindInvalid, textos.OrgGNoSuspendeAdmin)
 	}
 	h, saved, found, err := s.suspension(ctx, u.ID)
 	if err != nil {
@@ -131,7 +132,7 @@ func (s *Service) Suspend(ctx context.Context, c Caller, handle, reason string) 
 		if err := q.SaveSuspension(all, store.SaveSuspensionParams{UserID: u.ID, SuspendedBy: &c.Actor.ID, Reason: reason, Hidden: raw}); err != nil {
 			return err
 		}
-		if cut, err = RevokeAccess(all, q, Cut{User: u.ID, By: &c.Actor.ID, Reason: "cuenta suspendida"}); err != nil {
+		if cut, err = RevokeAccess(all, q, Cut{User: u.ID, By: &c.Actor.ID, Reason: "cuenta suspendida"}); err != nil { // idioma: no (se guarda y va a la auditoría)
 			return err
 		}
 		if u.Kind == "person" {
@@ -147,7 +148,7 @@ func (s *Service) Suspend(ctx context.Context, c Caller, handle, reason string) 
 	if err != nil {
 		return u, err
 	}
-	s.NotifyRevokedRunners(ctx, cut.Runners, "cuenta suspendida")
+	s.NotifyRevokedRunners(ctx, cut.Runners, "cuenta suspendida") // idioma: no (se guarda y va a la auditoría)
 	// Desde aquí se cierra: nada se detiene en lo primero que falle, y cerrar la pestaña no lo corta.
 	ctx = context.WithoutCancel(ctx)
 	// Las organizaciones se miran con la cuenta ya desactivada: de dos dueñas suspendidas a la vez, la que llega después ve a
@@ -157,7 +158,7 @@ func (s *Service) Suspend(ctx context.Context, c Caller, handle, reason string) 
 	if err != nil {
 		// Sin lo escondido guardado no se esconde nada (no se sabría devolverlo); sus agentes se cierran igual.
 		orgs, theirs, show = nil, nil, nil
-		errs = append(errs, invalid("La cuenta quedó suspendida, pero faltan sus organizaciones (%v). Repite la suspensión para terminar.", err))
+		errs = append(errs, errVisto(KindInvalid, func(ctx context.Context) string { return textos.OrgGFaltanOrgs.T(ctx, err) }))
 	}
 	agents = append(agents, theirs...)
 	if err := s.pauseOutgoing(ctx, u.ID, h.Agents, h.Closed); err != nil {
@@ -186,7 +187,9 @@ func (s *Service) Suspend(ctx context.Context, c Caller, handle, reason string) 
 		for i, p := range pending {
 			names[i] = p.Slug
 		}
-		return u, invalid("La cuenta quedó suspendida, pero faltan proyectos por cerrar: %s (%v). Repite la suspensión para terminar.", strings.Join(names, ", "), err)
+		return u, errVisto(KindInvalid, func(ctx context.Context) string {
+			return textos.OrgGFaltanProyectos.T(ctx, strings.Join(names, ", "), err)
+		})
 	}
 	return u, errors.Join(errs...)
 }
@@ -244,7 +247,7 @@ func (s *Service) orphaned(ctx context.Context, c Caller, u store.User, h *suspe
 		}
 		// Las aplicaciones de la persona y de esas organizaciones: se revoca lo que otras personas les dieron. Mientras dure la
 		// suspensión tampoco se autorizan (oauth.sql).
-		grants, err := q.CortarAutorizacionesDeApps(all, store.CortarAutorizacionesDeAppsParams{Revoker: &c.Actor.ID, Reason: "cuenta suspendida", UserID: u.ID, Orgs: owned})
+		grants, err := q.CortarAutorizacionesDeApps(all, store.CortarAutorizacionesDeAppsParams{Revoker: &c.Actor.ID, Reason: "cuenta suspendida", UserID: u.ID, Orgs: owned}) // idioma: no (se guarda y va a la auditoría)
 		if err != nil {
 			return err
 		}
@@ -261,7 +264,7 @@ func (s *Service) orphaned(ctx context.Context, c Caller, u store.User, h *suspe
 			return err
 		}
 		return audit.Write(all, q, audit.Event{Action: audit.OAuthGrantRevoked, ResourceKind: "user", ResourceID: u.Handle, IP: c.IP,
-			Detail: map[string]any{"motivo": "cuenta suspendida", "autorizaciones_de_sus_aplicaciones": len(grants)}}.By(c.Actor))
+			Detail: map[string]any{"motivo": "cuenta suspendida", "autorizaciones_de_sus_aplicaciones": len(grants)}}.By(c.Actor)) // idioma: no (se guarda y va a la auditoría)
 	})
 	return orgs, agents, show, err
 }
@@ -405,7 +408,7 @@ func (s *Service) Unsuspend(ctx context.Context, c Caller, handle string) (store
 		return u, err
 	}
 	if !found {
-		return u, conflict("@%s no está suspendida.", u.Handle)
+		return u, errCon1(KindConflict, textos.OrgGNoSuspendida, u.Handle)
 	}
 	if err := s.rehome(ctx, u, &h); err != nil {
 		return u, err

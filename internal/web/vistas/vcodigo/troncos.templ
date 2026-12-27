@@ -1,9 +1,12 @@
 package vcodigo
 
 import (
+	"context"
+	"jighub/internal/textos"
 	"strconv"
 	"time"
 	"jighub/internal/jigd"
+	"jighub/internal/textos"
 	"jighub/internal/trunks"
 	"jighub/internal/web/ui"
 	"jighub/internal/web/vistas/vbase"
@@ -13,33 +16,33 @@ import (
 // La etiqueta y el formulario van en la página; las listas se piden al cargar, así que sin JavaScript queda el enlace a Troncos.
 templ codeSelector(base, tr string, rf vbase.RefInfo, rel string) {
 	<details class={ "sel-tronco", "menu-mas", templ.KV("sel-viejo", !rf.AtTip) } id="sel-tronco">
-		<summary class="sel-boton" aria-label={ "Tronco " + selLabel(tr) + " en " + vbase.At(rf.Tx) + ": cambiar de tronco, marcador o cambio" }>
+		<summary class="sel-boton" aria-label={ textos.RevisionTroncoSelAria.T(ctx, selLabel(tr), vbase.At(rf.Tx)) }>
 			@ui.Icon("tronco")
 			<span>{ selLabel(tr) } · <span class="mono">{ vbase.At(rf.Tx) }</span></span>
 			@ui.Icon("chevron-down")
 		</summary>
 		<div class="sel-panel">
 			<form class="ref-ir" action={ templ.SafeURL(base + "/ir") } method="get">
-				<label class="sr" for="ref-ir-n">Ir a otro cambio: un { "@N" } o un marcador</label>
-				<input id="ref-ir-n" class="entrada ref-campo ref-ir-campo" name="ref" placeholder="@35 o marcador" autocomplete="off" autocapitalize="off" inputmode="text" size="15" spellcheck="false"/>
+				<label class="sr" for="ref-ir-n">{ textos.RevisionTroncoIrAOtro.T(ctx) }</label>
+				<input id="ref-ir-n" class="entrada ref-campo ref-ir-campo" name="ref" placeholder={ textos.RevisionTroncoRefEjemplo.T(ctx) } autocomplete="off" autocapitalize="off" inputmode="text" size="15" spellcheck="false"/>
 				<input type="hidden" name="ruta" value={ rel }/>
 				if tr != "" {
 					<input type="hidden" name="tronco" value={ tr }/>
 				}
-				<button type="submit" class="btn btn-pequeno">Ir</button>
+				<button type="submit" class="btn btn-pequeno">{ textos.RevisionTroncoIr.T(ctx) }</button>
 			</form>
 			if !rf.AtTip {
 				<a class="sel-item" href={ templ.SafeURL(vbase.CodeLinks{Base: base, Trunk: tr, AtTip: true}.PathHref(rel)) }>
 					@ui.Icon("arrow-right")
-					<span>Ver la punta</span>
+					<span>{ textos.RevisionTroncoVerPunta.T(ctx) }</span>
 				</a>
 				<a class="sel-item" href={ templ.SafeURL(base + "/comparar/" + vbase.RangeSeg(tr, rf.Tx, rf.Tip)) }>
 					@ui.Icon("git-compare")
-					<span>Comparar con la punta</span>
+					<span>{ textos.RevisionTroncoCompararPunta.T(ctx) }</span>
 				</a>
 			}
 			<div class="sel-listas" hx-get={ base + "/selector-tronco?solo=listas&vista=codigo&ruta=" + vbase.Qs(rel) + "&tronco=" + vbase.Qs(tr) } hx-trigger="load" hx-target="this" hx-swap="outerHTML">
-				<a class="sel-pie" href={ templ.SafeURL(base + "/troncos") }>Troncos, marcadores e injertos</a>
+				<a class="sel-pie" href={ templ.SafeURL(base + "/troncos") }>{ textos.RevisionTroncoPieSelector.T(ctx) }</a>
 			</div>
 		</div>
 	</details>
@@ -59,7 +62,7 @@ templ TrunkSelector(base, current, vista, rel string) {
 }
 
 templ TrunkListsDown(base string) {
-	<a class="sel-pie" href={ templ.SafeURL(base + "/troncos") }>Troncos, marcadores e injertos</a>
+	<a class="sel-pie" href={ templ.SafeURL(base + "/troncos") }>{ textos.RevisionTroncoPieSelector.T(ctx) }</a>
 }
 
 templ SelectorFallback(base, current string) {
@@ -105,7 +108,7 @@ func selOtherTrunks(ts []trunks.Trunk) []trunks.Trunk {
 
 templ TrunkSelectorView(vm SelectorVM) {
 	<details class="sel-tronco" id="sel-tronco">
-		<summary class="sel-boton" aria-label="Tronco y marcadores">
+		<summary class="sel-boton" aria-label={ textos.RevisionTroncoSelResumen.T(ctx) }>
 			@ui.Icon("tronco")
 			<span>{ vm.Current }</span>
 			@ui.Icon("chevron-down")
@@ -119,7 +122,7 @@ templ TrunkSelectorView(vm SelectorVM) {
 // trunkLists son los troncos abiertos y los marcadores del que se mira.
 templ TrunkLists(vm SelectorVM) {
 	<div class="sel-listas">
-		<p class="sel-titulo">Tronco · { strconv.Itoa(vm.Ov.Open) }/{ strconv.Itoa(vm.Ov.Max) } abiertos</p>
+		<p class="sel-titulo">{ textos.RevisionTroncoSelAbiertos.T(ctx, vm.Ov.Open, vm.Ov.Max) }</p>
 		<ul class="sel-lista" role="list">
 			<li>
 				<a class={ "sel-item", templ.KV("sel-actual", vm.Current == "principal") } href={ templ.SafeURL(SelHref(vm.Base, vm.Vista, "", vm.Rel)) } if vm.Current == "principal" { aria-current="true" }>
@@ -145,10 +148,10 @@ templ TrunkLists(vm SelectorVM) {
 			}
 		</ul>
 		if vm.MarkersFailed {
-			<p class="sel-titulo">No pudimos leer los marcadores de { vm.Current }</p>
+			<p class="sel-titulo">{ textos.RevisionTroncoSelSinMarcadores.T(ctx, vm.Current) }</p>
 		}
 		if len(vm.Markers) > 0 {
-			<p class="sel-titulo">Marcadores de { vm.Current }</p>
+			<p class="sel-titulo">{ textos.RevisionTroncoMarcadoresDe.T(ctx, vm.Current) }</p>
 			<ul class="sel-lista" role="list">
 				for _, m := range vm.Markers {
 					<li>
@@ -167,26 +170,26 @@ templ TrunkLists(vm SelectorVM) {
 				}
 			</ul>
 		}
-		<a class="sel-pie" href={ templ.SafeURL(vm.Base + "/troncos") }>Troncos, marcadores e injertos</a>
+		<a class="sel-pie" href={ templ.SafeURL(vm.Base + "/troncos") }>{ textos.RevisionTroncoPieSelector.T(ctx) }</a>
 	</div>
 }
 
 // ---------- página ----------
 
-func trunkStateText(t trunks.Trunk) string {
+func trunkStateText(ctx context.Context, t trunks.Trunk) string {
 	if t.State != "closed" {
-		return "abierto"
+		return textos.RevisionTroncoAbierto.T(ctx)
 	}
 	switch t.CloseWhy {
 	case "injertado":
 		if t.GraftedTo != "" {
-			return "injertado en " + t.GraftedTo
+			return textos.RevisionTroncoInjertadoEnEstado.T(ctx, t.GraftedTo)
 		}
-		return "injertado"
+		return textos.RevisionTroncoInjertado.T(ctx)
 	case "inactivo":
-		return "cerrado por inactividad"
+		return textos.RevisionTroncoCerradoInactivo.T(ctx)
 	}
-	return "cerrado"
+	return textos.RevisionTroncoCerrado.T(ctx)
 }
 
 // trunkCloseReason es el motivo que se dio al cerrarlo, si dice algo que el estado no dice ya.
@@ -200,18 +203,18 @@ func trunkCloseReason(t trunks.Trunk) string {
 
 // trunkAutoClose dice cuándo cierra jig el tronco por su cuenta (`closes_at_ms` e `idle_close_ms` de `trunks`). Con plazo y sin
 // fecha, una carpeta está trabajando en él.
-func trunkAutoClose(t trunks.Trunk) string {
+func trunkAutoClose(ctx context.Context, t trunks.Trunk) string {
 	switch {
 	case t.Principal || t.Keep:
-		return "nunca (se conserva)"
+		return textos.RevisionTroncoNuncaSeCierra.T(ctx)
 	case t.State == "closed":
-		return "ya cerrado"
+		return textos.RevisionTroncoYaCerrado.T(ctx)
 	case !t.ClosesAt.IsZero():
-		return "se cierra " + timeLeft(t.ClosesAt.Sub(ui.Ahora()))
+		return textos.RevisionTroncoSeCierra.T(ctx, timeLeft(ctx, t.ClosesAt.Sub(ui.Ahora())))
 	case t.IdleClose > 0:
-		return "en pausa: una carpeta trabaja en él"
+		return textos.RevisionTroncoEnPausa.T(ctx)
 	}
-	return "no se cierra solo"
+	return textos.RevisionTroncoNoSeCierra.T(ctx)
 }
 
 // trunkClosesSoon: queda un cuarto del plazo o menos, que es cuando jig avisa.
@@ -220,69 +223,69 @@ func trunkClosesSoon(t trunks.Trunk) bool {
 }
 
 // timeLeft es un plazo que viene, en palabras (ui.Rel solo cuenta hacia atrás).
-func timeLeft(d time.Duration) string {
+func timeLeft(ctx context.Context, d time.Duration) string {
 	switch {
 	case d <= 0:
-		return "en la próxima revisión de jig"
+		return textos.RevisionTroncoProximaRevision.T(ctx)
 	case d < time.Minute:
-		return "en menos de un minuto"
+		return textos.RevisionTroncoMenosDeUnMinuto.T(ctx)
 	case d < time.Hour:
-		return "en " + strconv.Itoa(int(d.Minutes())) + " min"
+		return textos.RevisionTroncoEnMinutos.T(ctx, int(d.Minutes()))
 	case d < 48*time.Hour:
-		return "en " + strconv.Itoa(int(d.Hours())) + " h"
+		return textos.RevisionTroncoEnHoras.T(ctx, int(d.Hours()))
 	}
-	return "en " + strconv.Itoa(int(d.Hours()/24)) + " d"
+	return textos.RevisionTroncoEnDias.T(ctx, int(d.Hours()/24))
 }
 
 // trunkDistance es la distancia a `principal`: lo que falta por injertar y lo que `principal` ganó desde que nació el tronco. De un
 // tronco cerrado solo importa si algo se quedó sin injertar.
-func trunkDistance(t trunks.Trunk) string {
+func trunkDistance(ctx context.Context, t trunks.Trunk) string {
 	if t.Principal {
-		return "es la referencia"
+		return textos.RevisionTroncoEsReferencia.T(ctx)
 	}
 	if t.State == "closed" {
 		if t.AheadUnknown && t.GraftedTo == "" {
-			return "no se sabe si quedó algo sin injertar"
+			return textos.RevisionTroncoNoSeSabeSiQuedo.T(ctx)
 		}
 		if t.Ahead > 0 && t.GraftedTo == "" {
-			return strconv.FormatUint(t.Ahead, 10) + " sin injertar"
+			return textos.RevisionTroncoSinInjertar.T(ctx, t.Ahead)
 		}
-		return "nada pendiente"
+		return textos.RevisionTroncoNadaPendiente.T(ctx)
 	}
 	if t.AheadUnknown {
-		return "no se sabe qué falta por injertar (su origen falta o está roto) · " + strconv.FormatUint(t.Behind, 10) + " detrás"
+		return textos.RevisionTroncoNoSeSabeQueFalta.T(ctx, t.Behind)
 	}
-	return strconv.FormatUint(t.Ahead, 10) + " por injertar · " + strconv.FormatUint(t.Behind, 10) + " detrás"
+	return textos.RevisionTroncoPorInjertar.T(ctx, t.Ahead, t.Behind)
 }
 
-func trunkQuota(t trunks.Trunk) string {
+func trunkQuota(ctx context.Context, t trunks.Trunk) string {
 	switch {
 	case t.State == "closed":
-		return "no cuenta"
+		return textos.RevisionTroncoNoCuenta.T(ctx)
 	case t.Principal || t.OwnerMax == 0:
-		return "sin cupo"
+		return textos.RevisionTroncoSinCupo.T(ctx)
 	}
-	return strconv.Itoa(t.OwnerOpen) + " de " + strconv.Itoa(t.OwnerMax)
+	return textos.RevisionTroncoCupoUsado.T(ctx, t.OwnerOpen, t.OwnerMax)
 }
 
-func markerEventText(e jigd.MarkEvent) string {
+func markerEventText(ctx context.Context, e jigd.MarkEvent) string {
 	switch e.Op {
 	case "move":
-		return "Movido de " + vbase.Txs(e.From) + " a " + vbase.Txs(e.Tx)
+		return textos.RevisionTroncoMovido.T(ctx, vbase.Txs(e.From), vbase.Txs(e.Tx))
 	case "delete":
-		return "Borrado"
+		return textos.RevisionTroncoBorrado.T(ctx)
 	}
-	return "Creado en " + vbase.Txs(e.Tx)
+	return textos.RevisionTroncoCreadoEn.T(ctx, vbase.Txs(e.Tx))
 }
 
-func markerKindText(m MarkerRow) string {
+func markerKindText(ctx context.Context, m MarkerRow) string {
 	switch m.Kind {
 	case "auto":
-		return "lo pone el servidor"
+		return textos.RevisionTroncoLoPoneElServidor.T(ctx)
 	case "moving":
-		return "móvil"
+		return textos.RevisionTroncoMovilMin.T(ctx)
 	}
-	return "fijo"
+	return textos.RevisionTroncoFijoMin.T(ctx)
 }
 
 templ TrunksPageView(vm TrunksVM) {
@@ -290,13 +293,13 @@ templ TrunksPageView(vm TrunksVM) {
 		<div class="pagina">
 			<header class="pagina-cab">
 				<div>
-					<h1>Troncos y marcadores</h1>
+					<h1>{ textos.RevisionTroncoTitulo.T(ctx) }</h1>
 					<p>
-						Los troncos son pocos, con nombre y propósito, y cada uno es lineal. Los marcadores dan nombre a un { "@N" }: <code>{ "@verde" }</code> lo pone el servidor; los fijos son las versiones.
+						{ textos.RevisionTroncoIntro.T(ctx) } <code>{ "@verde" }</code> { textos.RevisionTroncoIntroFin.T(ctx) }
 					</p>
 				</div>
 				<div class="pagina-acciones">
-					@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Versiones", Href: vm.Base + "/versiones", Icon: "tag"})
+					@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: textos.BarraVersiones.T(ctx), Href: vm.Base + "/versiones", Icon: "tag"})
 				</div>
 			</header>
 			@ui.StatusStrip(vbase.StatusProps(*vm.Proj, *vm.Status))
@@ -305,20 +308,20 @@ templ TrunksPageView(vm TrunksVM) {
 			}
 			<section class="caja" aria-labelledby="troncos-t">
 				<header class="caja-cab">
-					<h2 id="troncos-t">Troncos</h2>
-					<span class="mut" title="Troncos abiertos del proyecto y el máximo que fija jig ([trunks] max)">{ strconv.Itoa(vm.Ov.Open) } de { strconv.Itoa(vm.Ov.Max) } abiertos</span>
+					<h2 id="troncos-t">{ textos.BarraTroncos.T(ctx) }</h2>
+					<span class="mut" title={ textos.RevisionTroncoMaximoAyuda.T(ctx) }>{ textos.RevisionTroncoAbiertosDe.T(ctx, vm.Ov.Open, vm.Ov.Max) }</span>
 				</header>
-				<div class="tabla-envoltura" tabindex="0" role="region" aria-label="Lista de troncos">
+				<div class="tabla-envoltura" tabindex="0" role="region" aria-label={ textos.RevisionTroncoLista.T(ctx) }>
 					<table class="tabla tabla-troncos tabla-apilable">
 						<thead>
 							<tr>
-								<th scope="col">Tronco</th>
-								<th scope="col">Propósito</th>
-								<th scope="col">Dueño</th>
-								<th scope="col">Cupo</th>
-								<th scope="col">Distancia a principal</th>
-								<th scope="col">Cierre por inactividad</th>
-								<th scope="col">Estado</th>
+								<th scope="col">{ textos.ComunTronco.T(ctx) }</th>
+								<th scope="col">{ textos.RevisionTroncoProposito.T(ctx) }</th>
+								<th scope="col">{ textos.RevisionTroncoDueno.T(ctx) }</th>
+								<th scope="col">{ textos.RevisionTroncoCupo.T(ctx) }</th>
+								<th scope="col">{ textos.RevisionTroncoDistanciaPrincipal.T(ctx) }</th>
+								<th scope="col">{ textos.RevisionTroncoCierreInactividad.T(ctx) }</th>
+								<th scope="col">{ textos.ComunEstado.T(ctx) }</th>
 							</tr>
 						</thead>
 						<tbody>
@@ -327,44 +330,44 @@ templ TrunksPageView(vm TrunksVM) {
 									<th scope="row">
 										if t.Principal {
 											<span class="mono tr-nombre">{ t.Name }</span>
-											<span class="pill">por defecto</span>
+											<span class="pill">{ textos.RevisionTroncoPorDefecto.T(ctx) }</span>
 										} else {
 											<a class="mono tr-nombre" href={ templ.SafeURL(TrunkHref(vm.Base, t.Name)) }>{ t.Name }</a>
 										}
 										if t.Proposal > 0 {
-											<a class="pill" href={ templ.SafeURL(vm.Base + "/propuestas/" + strconv.Itoa(t.Proposal)) }>propuesta { vbase.PropN(t.Proposal) }</a>
+											<a class="pill" href={ templ.SafeURL(vm.Base + "/propuestas/" + strconv.Itoa(t.Proposal)) }>{ textos.RevisionTroncoPropuestaPill.T(ctx, vbase.PropN(t.Proposal)) }</a>
 										}
 									</th>
-									<td data-label="Propósito">{ t.Purpose }</td>
-									<td class="col-media" data-label="Dueño">
+									<td data-label={ textos.RevisionTroncoProposito.T(ctx) }>{ t.PurposeIn(ctx) }</td>
+									<td class="col-media" data-label={ textos.RevisionTroncoDueno.T(ctx) }>
 										if t.OwnerKind == "agent" {
 											@ui.Agent(t.OwnerName)
 										} else {
-											{ ui.NombreVisible(t.OwnerName) }
+											{ ui.NombreVisible(t.OwnerIn(ctx)) }
 										}
 									</td>
-									<td class="num col-media" data-label="Cupo">{ trunkQuota(t) }</td>
-									<td class="col-media" data-label="Distancia">{ trunkDistance(t) }</td>
-									<td class="col-media" data-label="Cierre por inactividad">
+									<td class="num col-media" data-label={ textos.RevisionTroncoCupo.T(ctx) }>{ trunkQuota(ctx, t) }</td>
+									<td class="col-media" data-label={ textos.RevisionTroncoDistancia.T(ctx) }>{ trunkDistance(ctx, t) }</td>
+									<td class="col-media" data-label={ textos.RevisionTroncoCierreInactividad.T(ctx) }>
 										@trunkAutoCloseCell(t)
 									</td>
-									<td data-label="Estado">
+									<td data-label={ textos.ComunEstado.T(ctx) }>
 										if t.State == "closed" {
-											@ui.PillIcon("neutro", "circle-x", trunkStateText(t))
+											@ui.PillIcon("neutro", "circle-x", trunkStateText(ctx, t))
 											if trunkCloseReason(t) != "" {
 												<span class="tr-motivo mut">{ trunkCloseReason(t) }</span>
 											}
 										} else if t.Principal {
 											@trunkGreenPill(t, "@"+strconv.FormatUint(t.Tip, 10)+" · ")
 										} else {
-											@ui.PillIcon("accion", "circle-dot", trunkStateText(t))
+											@ui.PillIcon("accion", "circle-dot", trunkStateText(ctx, t))
 										}
 										if vm.CanLand && !t.Principal && t.State == "open" {
 											<form class="prop-mover" method="post" hx-swap="show:#troncos-alerta:top" action={ templ.SafeURL(vm.Base + "/troncos/cerrar") }>
 												<input type="hidden" name="tronco" value={ t.Name }/>
-												<label class="sr" for={ "cm-" + t.Name }>Motivo para cerrar { t.Name }</label>
-												<input class="entrada" id={ "cm-" + t.Name } type="text" name="motivo" maxlength="200" size="18" placeholder="Motivo (opcional)" autocomplete="off"/>
-												<button class="btn btn-fantasma btn-pequeno" type="submit" hx-confirm={ "¿Cerrar el tronco " + t.Name + "? Queda como historia, de solo lectura, y no se reabre. El motivo que hayas escrito queda ahí para siempre." }>Cerrar</button>
+												<label class="sr" for={ "cm-" + t.Name }>{ textos.RevisionTroncoMotivoCerrar.T(ctx, t.Name) }</label>
+												<input class="entrada" id={ "cm-" + t.Name } type="text" name="motivo" maxlength="200" size="18" placeholder={ textos.RevisionTroncoMotivoOpcional.T(ctx) } autocomplete="off"/>
+												<button class="btn btn-fantasma btn-pequeno" type="submit" hx-confirm={ textos.RevisionTroncoConfirmaCerrarMotivo.T(ctx, t.Name) }>{ textos.ComunCerrar.T(ctx) }</button>
 											</form>
 										}
 									</td>
@@ -378,32 +381,32 @@ templ TrunksPageView(vm TrunksVM) {
 				@vbase.ReceiveOnlyNote()
 			} else if vm.CanLand {
 				<section class="caja" aria-labelledby="nuevo-tronco-t">
-					<header class="caja-cab"><h2 id="nuevo-tronco-t">Crear un tronco</h2></header>
+					<header class="caja-cab"><h2 id="nuevo-tronco-t">{ textos.RevisionTroncoCrearUno.T(ctx) }</h2></header>
 					<div class="caja-cuerpo">
 						<form class="form-com prop-form-linea" method="post" hx-swap="show:#troncos-alerta:top" action={ templ.SafeURL(vm.Base + "/troncos") }>
 							<div class="prop-campos">
 								<div class="campo">
-									<label for="t-nombre">Nombre</label>
+									<label for="t-nombre">{ textos.ComunNombre.T(ctx) }</label>
 									<input class="entrada mono" id="t-nombre" type="text" name="nombre" value={ vm.FName } maxlength="64" placeholder="v1" autocomplete="off" required/>
 								</div>
 								<div class="campo prop-ancho">
-									<label for="t-prop">Propósito</label>
-									<input class="entrada" id="t-prop" type="text" name="proposito" value={ vm.FPurpose } maxlength="300" placeholder="Mantenimiento de la 1.x" autocomplete="off" required/>
+									<label for="t-prop">{ textos.RevisionTroncoProposito.T(ctx) }</label>
+									<input class="entrada" id="t-prop" type="text" name="proposito" value={ vm.FPurpose } maxlength="300" placeholder={ textos.RevisionTroncoPropositoEjemplo.T(ctx) } autocomplete="off" required/>
 								</div>
 								<div class="campo">
-									<label for="t-desde">Nace en <span class="opcional">(opcional)</span></label>
-									<input class="entrada mono" id="t-desde" type="text" name="desde" value={ vm.FOrigin } size="12" placeholder={ "@" + strconv.FormatUint(vm.Tip, 10) + " o v1@12" } autocomplete="off"/>
+									<label for="t-desde">{ textos.RevisionTroncoNaceEn.T(ctx) } <span class="opcional">{ textos.RevisionTroncoOpcional.T(ctx) }</span></label>
+									<input class="entrada mono" id="t-desde" type="text" name="desde" value={ vm.FOrigin } size="12" placeholder={ textos.RevisionTroncoOrigenEjemplo.T(ctx, vm.Tip) } autocomplete="off"/>
 								</div>
 								<div class="campo">
 									<label class="marca-fila" for="t-keep">
 										<input id="t-keep" type="checkbox" name="conservar" value="1" checked?={ vm.FKeep }/>
-										<span>No cerrarlo por inactividad</span>
+										<span>{ textos.RevisionTroncoNoCerrarlo.T(ctx) }</span>
 									</label>
 								</div>
 							</div>
 							<div class="form-acciones">
-								<button class="btn btn-primario" type="submit">Crear tronco</button>
-								<span class="mut prop-porque">Sin «Nace en» parte de la punta de principal. El máximo de troncos abiertos lo fija jig. El propósito queda en la historia del proyecto para siempre.</span>
+								<button class="btn btn-primario" type="submit">{ textos.RevisionTroncoCrear.T(ctx) }</button>
+								<span class="mut prop-porque">{ textos.RevisionTroncoCrearNota.T(ctx) }</span>
 							</div>
 						</form>
 					</div>
@@ -411,31 +414,31 @@ templ TrunksPageView(vm TrunksVM) {
 			}
 			<section class="caja" id="marcadores" aria-labelledby="marc-t">
 				<header class="caja-cab">
-					<h2 id="marc-t">Marcadores de <span class="mono">{ vm.Sel }</span></h2>
+					<h2 id="marc-t">{ textos.RevisionTroncoMarcadoresTitulo.T(ctx) } <span class="mono">{ vm.Sel }</span></h2>
 				</header>
-				<nav class="tabs tabs-sub" aria-label="Tronco de los marcadores">
+				<nav class="tabs tabs-sub" aria-label={ textos.RevisionTroncoTroncoMarcadores.T(ctx) }>
 					for _, t := range markerTabs(vm.Trunks, vm.Sel) {
 						<a class="tab" href={ templ.SafeURL(TrunksListHref(vm.Base, t.Name, "marcadores")) } if t.Name == vm.Sel { aria-current="page" }>
 							{ t.Name }
 							if t.State != "open" {
-								<span class="mut">(cerrado)</span>
+								<span class="mut">{ textos.RevisionTroncoCerradoParentesis.T(ctx) }</span>
 							}
 						</a>
 					}
 				</nav>
 				if len(vm.Markers) == 0 {
-					<div class="caja-cuerpo"><p class="mut">Este tronco todavía no tiene marcadores: { "@verde" } lo pone el servidor cuando las pruebas pasan.</p></div>
+					<div class="caja-cuerpo"><p class="mut">{ textos.RevisionTroncoSinMarcadores.T(ctx) }</p></div>
 				} else {
-					<div class="tabla-envoltura" tabindex="0" role="region" aria-label={ "Marcadores de " + vm.Sel }>
+					<div class="tabla-envoltura" tabindex="0" role="region" aria-label={ textos.RevisionTroncoMarcadoresDe.T(ctx, vm.Sel) }>
 						<table class="tabla tabla-apilable">
 							<thead>
 								<tr>
-									<th scope="col">Marcador</th>
-									<th scope="col">Tipo</th>
-									<th scope="col">Apunta a</th>
-									<th scope="col">Quién y por qué</th>
+									<th scope="col">{ textos.RevisionTroncoMarcador.T(ctx) }</th>
+									<th scope="col">{ textos.RevisionTroncoTipo.T(ctx) }</th>
+									<th scope="col">{ textos.RevisionTroncoApuntaA.T(ctx) }</th>
+									<th scope="col">{ textos.RevisionTroncoQuienPorQue.T(ctx) }</th>
 									if vm.CanLand && vm.SelOpen {
-										<th scope="col">Acciones</th>
+										<th scope="col">{ textos.RevisionTroncoAcciones.T(ctx) }</th>
 									}
 								</tr>
 							</thead>
@@ -449,41 +452,41 @@ templ TrunksPageView(vm TrunksVM) {
 													<input type="hidden" name="nombre" value={ m.Name }/>
 													if vm.Following[m.Name] {
 														<input type="hidden" name="seguir" value="0"/>
-														<button class="btn btn-fantasma btn-pequeno" type="submit" aria-label={ "Dejar de seguir " + m.Label() }>Dejar de seguir</button>
+														<button class="btn btn-fantasma btn-pequeno" type="submit" aria-label={ textos.RevisionTroncoDejarDeSeguirEste.T(ctx, m.Label()) }>{ textos.RevisionTroncoDejarDeSeguir.T(ctx) }</button>
 													} else {
 														<input type="hidden" name="seguir" value="1"/>
-														<button class="btn btn-fantasma btn-pequeno" type="submit" aria-label={ "Seguir " + m.Label() }>Seguir</button>
+														<button class="btn btn-fantasma btn-pequeno" type="submit" aria-label={ textos.RevisionTroncoSeguirEste.T(ctx, m.Label()) }>{ textos.ComunSeguir.T(ctx) }</button>
 													}
 												</form>
 											}
 										</th>
-										<td class="col-media" data-label="Tipo">
-											{ markerKindText(m) }
+										<td class="col-media" data-label={ textos.RevisionTroncoTipo.T(ctx) }>
+											{ markerKindText(ctx, m) }
 											if m.Guard != "" {
-												@ui.PillIcon("aviso", "lock", "protegido por " + m.Guard)
+												@ui.PillIcon("aviso", "lock", textos.RevisionTroncoProtegidoPor.T(ctx, m.Guard))
 											}
 											if m.Protected {
-												<span class="pill" title="Moverlo a mano pide un permiso especial">protegido</span>
+												<span class="pill" title={ textos.RevisionTroncoMoverPidePermiso.T(ctx) }>{ textos.RevisionTroncoProtegido.T(ctx) }</span>
 											}
 										</td>
-										<td class="col-media" data-label="Apunta a">
+										<td class="col-media" data-label={ textos.RevisionTroncoApuntaA.T(ctx) }>
 											<a class="mono" href={ templ.SafeURL(m.Href) }>{ vbase.Txs(m.Tx) }</a>
 											if m.Reverted > 0 {
-												@ui.PillIcon("peligro", "undo-2", "revertido en "+vbase.Txs(m.Reverted))
+												@ui.PillIcon("peligro", "undo-2", textos.RevisionTroncoRevertidoEn.T(ctx, vbase.Txs(m.Reverted)))
 											}
 											if vm.Sel == trunks.Principal {
 												<span class="marc-descargas">
-													<a href={ templ.SafeURL(vm.Base + "/descargar/" + m.Name + ".tar.gz") } download hx-boost="false" aria-label={ "Descargar " + m.Label() + " como tar.gz" }>tar.gz</a>
-													<a href={ templ.SafeURL(vm.Base + "/descargar/" + m.Name + ".zip") } download hx-boost="false" aria-label={ "Descargar " + m.Label() + " como zip" }>zip</a>
+													<a href={ templ.SafeURL(vm.Base + "/descargar/" + m.Name + ".tar.gz") } download hx-boost="false" aria-label={ textos.RevisionTroncoDescargarTar.T(ctx, m.Label()) }>tar.gz</a>
+													<a href={ templ.SafeURL(vm.Base + "/descargar/" + m.Name + ".zip") } download hx-boost="false" aria-label={ textos.RevisionTroncoDescargarZip.T(ctx, m.Label()) }>zip</a>
 												</span>
 											}
 											if m.Warning != "" {
 												<span class="mut tr-motivo">{ m.Warning }</span>
 											}
 										</td>
-										<td data-label="Quién y por qué">
+										<td data-label={ textos.RevisionTroncoQuienPorQue.T(ctx) }>
 											if m.MovedFrom > 0 {
-												<span>movido desde { vbase.Txs(m.MovedFrom) } por </span>
+												<span>{ textos.RevisionTroncoMovidoDesde.T(ctx, vbase.Txs(m.MovedFrom)) } </span>
 											}
 											if m.By != "" {
 												<span>{ m.By }</span>
@@ -491,17 +494,17 @@ templ TrunksPageView(vm TrunksVM) {
 											}
 											@ui.TimeEl(m.At)
 											if m.Reason != "" {
-												<span class="mut tr-motivo">{ m.Reason }</span>
+												<span class="mut tr-motivo">{ m.ReasonIn(ctx) }</span>
 											}
 											if len(m.History) > 1 {
 												<details>
-													<summary>Historia de { m.Label() }</summary>
+													<summary>{ textos.RevisionTroncoHistoriaDe.T(ctx, m.Label()) }</summary>
 													<ul>
 														for _, e := range m.History {
 															<li>
-																{ markerEventText(e) }
+																{ markerEventText(ctx, e) }
 																if e.By != "" {
-																	{ " por " + e.By }
+																	{ " " + textos.RevisionTroncoPor.T(ctx, e.By) }
 																}
 																{ " " }
 																@ui.TimeEl(time.UnixMilli(e.TimeMs))
@@ -520,18 +523,18 @@ templ TrunksPageView(vm TrunksVM) {
 												<form class="prop-mover" method="post" hx-swap="show:#troncos-alerta:top" action={ templ.SafeURL(vm.Base + "/marcadores/borrar") }>
 													<input type="hidden" name="nombre" value={ m.Name }/>
 													<input type="hidden" name="tronco" value={ vm.Sel }/>
-													<button class="btn btn-fantasma btn-pequeno" type="submit" hx-confirm={ "¿Borrar " + m.Label() + "? Su nombre no se vuelve a usar." }>Borrar</button>
+													<button class="btn btn-fantasma btn-pequeno" type="submit" hx-confirm={ textos.RevisionTroncoConfirmaBorrar.T(ctx, m.Label()) }>{ textos.RevisionTroncoBorrar.T(ctx) }</button>
 												</form>
 											}
 											if m.Kind == "moving" && (m.Guard == "" || vm.CanSet) {
 												<form class="prop-mover" method="post" hx-swap="show:#troncos-alerta:top" action={ templ.SafeURL(vm.Base + "/marcadores/mover") }>
 													<input type="hidden" name="nombre" value={ m.Name }/>
 													<input type="hidden" name="tronco" value={ vm.Sel }/>
-													<label class="sr" for={ "mv-" + m.Name }>Mover { m.Label() } al cambio</label>
+													<label class="sr" for={ "mv-" + m.Name }>{ textos.RevisionTroncoMoverAlCambio.T(ctx, m.Label()) }</label>
 													<input class="entrada mono" id={ "mv-" + m.Name } type="text" name="cambio" inputmode="numeric" size="5" placeholder="@N" autocomplete="off" required/>
-													<label class="sr" for={ "mm-" + m.Name }>Motivo para mover { m.Label() }</label>
-													<input class="entrada" id={ "mm-" + m.Name } type="text" name="motivo" maxlength="200" size="14" placeholder="Motivo" autocomplete="off" required/>
-													<button class="btn btn-fantasma btn-pequeno" type="submit">Mover</button>
+													<label class="sr" for={ "mm-" + m.Name }>{ textos.RevisionTroncoMotivoMover.T(ctx, m.Label()) }</label>
+													<input class="entrada" id={ "mm-" + m.Name } type="text" name="motivo" maxlength="200" size="14" placeholder={ textos.ComunMotivo.T(ctx) } autocomplete="off" required/>
+													<button class="btn btn-fantasma btn-pequeno" type="submit">{ textos.RevisionTroncoMover.T(ctx) }</button>
 												</form>
 											}
 											</td>
@@ -543,10 +546,10 @@ templ TrunksPageView(vm TrunksVM) {
 					</div>
 				}
 				if vm.CanFollow {
-					<div class="caja-cuerpo"><p class="mut"><a href={ templ.SafeURL(vm.Base + "/avisos-de-version") }>Seguir por patrón (entorno-*)</a> y ver todo lo que sigues de este proyecto.</p></div>
+					<div class="caja-cuerpo"><p class="mut"><a href={ templ.SafeURL(vm.Base + "/avisos-de-version") }>{ textos.RevisionTroncoSeguirPatron.T(ctx) }</a> { textos.RevisionTroncoSeguirPatronFin.T(ctx) }</p></div>
 				}
 				if vm.CanLand && !vm.SelOpen {
-					<div class="caja-cuerpo"><p class="mut">Este tronco está cerrado: sus marcadores se leen, pero ya no se crean ni se mueven.</p></div>
+					<div class="caja-cuerpo"><p class="mut">{ textos.RevisionTroncoCerradoMarcadores.T(ctx) }</p></div>
 				}
 				if vm.CanLand && vm.SelOpen {
 					<div class="caja-cuerpo">
@@ -554,37 +557,37 @@ templ TrunksPageView(vm TrunksVM) {
 							<input type="hidden" name="tronco" value={ vm.Sel }/>
 							<fieldset class="prop-campos">
 								<div class="campo">
-									<label for="m-nombre">Nombre</label>
-									<input class="entrada mono" id="m-nombre" type="text" name="nombre" value={ vm.FMarker } maxlength="64" placeholder="produccion" autocomplete="off"/>
+									<label for="m-nombre">{ textos.ComunNombre.T(ctx) }</label>
+									<input class="entrada mono" id="m-nombre" type="text" name="nombre" value={ vm.FMarker } maxlength="64" placeholder={ textos.RevisionTroncoMarcadorEjemplo.T(ctx) } autocomplete="off"/>
 								</div>
 								<div class="campo">
-									<label for="m-tipo">Tipo</label>
+									<label for="m-tipo">{ textos.RevisionTroncoTipo.T(ctx) }</label>
 									<select class="entrada entrada-corta" id="m-tipo" name="tipo">
-										<option value="fixed" selected?={ vm.FKind != "moving" }>Fijo (como una versión)</option>
-										<option value="moving" selected?={ vm.FKind == "moving" }>Móvil</option>
+										<option value="fixed" selected?={ vm.FKind != "moving" }>{ textos.RevisionTroncoOpcionFijo.T(ctx) }</option>
+										<option value="moving" selected?={ vm.FKind == "moving" }>{ textos.RevisionTroncoOpcionMovil.T(ctx) }</option>
 									</select>
 								</div>
 								<div class="campo">
-									<label for="m-cambio">Apunta al { "@N" }</label>
+									<label for="m-cambio">{ textos.RevisionTroncoApuntaAlN.T(ctx) }</label>
 									<input class="entrada mono" id="m-cambio" type="text" name="cambio" value={ vm.FTx } inputmode="numeric" size="6" autocomplete="off"/>
 								</div>
 								<div class="campo prop-ancho">
-									<label for="m-motivo">Motivo</label>
+									<label for="m-motivo">{ textos.ComunMotivo.T(ctx) }</label>
 									<input class="entrada" id="m-motivo" type="text" name="motivo" value={ vm.FReason } maxlength="200" autocomplete="off" required/>
 								</div>
 							</fieldset>
 							<div class="form-acciones">
-								<button class="btn btn-primario" type="submit">Crear marcador</button>
-								<span class="mut prop-porque">Los motivos de crear y de mover un marcador quedan en la historia del proyecto para siempre.</span>
+								<button class="btn btn-primario" type="submit">{ textos.RevisionTroncoCrearMarcador.T(ctx) }</button>
+								<span class="mut prop-porque">{ textos.RevisionTroncoMotivosQuedan.T(ctx) }</span>
 							</div>
 						</form>
 					</div>
 				}
 			</section>
 			<section class="caja" aria-labelledby="inj-t">
-				<header class="caja-cab"><h2 id="inj-t">Injertos</h2></header>
+				<header class="caja-cab"><h2 id="inj-t">{ textos.RevisionTroncoInjertos.T(ctx) }</h2></header>
 				if len(vm.Grafts) == 0 {
-					<div class="caja-cuerpo"><p class="mut">Un injerto lleva cambios de otro tronco a este como un land nuevo, con enlace a su origen. Aparece aquí cuando se une una propuesta o se injerta un tronco, y en la página del { "@N" } que entró.</p></div>
+					<div class="caja-cuerpo"><p class="mut">{ textos.RevisionTroncoSinInjertos.T(ctx) }</p></div>
 				} else {
 					<ul class="injertos" role="list">
 						for _, g := range vm.Grafts {
@@ -593,10 +596,10 @@ templ TrunksPageView(vm TrunksVM) {
 								@ui.Icon("arrow-right")
 								<a class="mono" href={ templ.SafeURL(graftToHref(vm.Base, g)) }>{ trunkRef(g.ToTrunk, g.ToTx) }</a>
 								if !g.Exact {
-									<span class="pill">con ediciones</span>
+									<span class="pill">{ textos.RevisionTroncoConEdiciones.T(ctx) }</span>
 								}
 								if g.Squash {
-									<span class="mut">en un solo cambio</span>
+									<span class="mut">{ textos.RevisionTroncoUnSoloCambio.T(ctx) }</span>
 								}
 							</li>
 						}
@@ -605,36 +608,36 @@ templ TrunksPageView(vm TrunksVM) {
 			</section>
 			if vm.CanSet {
 				<section class="caja" aria-labelledby="prot-t">
-					<header class="caja-cab"><h2 id="prot-t">Marcadores protegidos</h2></header>
+					<header class="caja-cab"><h2 id="prot-t">{ textos.RevisionTroncoProtegidos.T(ctx) }</h2></header>
 					<div class="caja-cuerpo">
 						<form class="form-com" method="post" hx-swap="show:#troncos-alerta:top" action={ templ.SafeURL(vm.Base + "/marcadores/protegidos") }>
 							<div class="campo">
-								<label for="p-patrones">Patrones de nombre, uno por línea</label>
+								<label for="p-patrones">{ textos.RevisionTroncoPatrones.T(ctx) }</label>
 								<textarea class="entrada mono" id="p-patrones" name="patrones" rows="3" maxlength="1500" spellcheck="false" autocomplete="off" aria-describedby="p-ayuda">{ vm.Protected }</textarea>
-								<span class="mut prop-porque" id="p-ayuda">Solo quien mantiene crea, mueve o borra los nombres que casen, también al publicar una versión, y cambia el título, las notas y los adjuntos de la ya publicada. El asterisco vale por cualquier tramo: v* protege v1.0. Lo que se hace en jig sin pasar por jighub no pasa por esta regla.</span>
+								<span class="mut prop-porque" id="p-ayuda">{ textos.RevisionTroncoPatronesAyuda.T(ctx) }</span>
 							</div>
 							<div class="form-acciones">
-								<button class="btn btn-secundario" type="submit">Guardar patrones</button>
+								<button class="btn btn-secundario" type="submit">{ textos.RevisionTroncoGuardarPatrones.T(ctx) }</button>
 							</div>
 						</form>
 					</div>
 				</section>
 				<section class="caja" aria-labelledby="aj-t">
-					<header class="caja-cab"><h2 id="aj-t">Cupo y propósito</h2></header>
+					<header class="caja-cab"><h2 id="aj-t">{ textos.RevisionTroncoCupoProposito.T(ctx) }</h2></header>
 					<div class="caja-cuerpo">
 						<form class="form-com prop-form-linea" method="post" hx-swap="show:#troncos-alerta:top" action={ templ.SafeURL(vm.Base + "/troncos/ajustes") }>
 							<div class="prop-campos">
 								<div class="campo">
-									<label for="a-resp">Troncos abiertos por responsable</label>
+									<label for="a-resp">{ textos.RevisionTroncoPorResponsable.T(ctx) }</label>
 									<input class="entrada" id="a-resp" type="number" name="por_responsable" min="1" max="64" value={ strconv.Itoa(vm.Settings.PerOwner) }/>
 								</div>
 								<div class="campo prop-ancho">
-									<label for="a-prop">Propósito de principal</label>
-									<input class="entrada" id="a-prop" type="text" name="proposito" maxlength="300" value={ vm.Settings.PrincipalPurpose } placeholder={ trunks.DefaultPrincipalPurpose } autocomplete="off"/>
+									<label for="a-prop">{ textos.RevisionTroncoPropositoPrincipal.T(ctx) }</label>
+									<input class="entrada" id="a-prop" type="text" name="proposito" maxlength="300" value={ vm.Settings.PrincipalPurpose } placeholder={ textos.ProyectoBaseBPropositoPrincipal.T(ctx) } autocomplete="off"/>
 								</div>
 							</div>
 							<div class="form-acciones">
-								<button class="btn btn-secundario" type="submit">Guardar</button>
+								<button class="btn btn-secundario" type="submit">{ textos.ComunGuardar.T(ctx) }</button>
 							</div>
 						</form>
 					</div>
@@ -657,12 +660,12 @@ func markerTabs(ts []trunks.Trunk, sel string) []trunks.Trunk {
 
 templ trunkAutoCloseCell(t trunks.Trunk) {
 	if trunkClosesSoon(t) {
-		@ui.PillIcon("aviso", "triangle-alert", trunkAutoClose(t))
+		@ui.PillIcon("aviso", "triangle-alert", trunkAutoClose(ctx, t))
 	} else {
-		{ trunkAutoClose(t) }
+		{ trunkAutoClose(ctx, t) }
 	}
 	if !t.ClosesAt.IsZero() && t.State == "open" {
-		<span class="tr-motivo mut">si no entra ningún cambio</span>
+		<span class="tr-motivo mut">{ textos.RevisionTroncoSiNoEntra.T(ctx) }</span>
 	}
 }
 
@@ -670,18 +673,18 @@ templ trunkAutoCloseCell(t trunks.Trunk) {
 templ trunkGreenPill(t trunks.Trunk, before string) {
 	switch  {
 		case t.Incident:
-			@ui.PillIcon("peligro", "circle-x", before+vmGreen(t))
+			@ui.PillIcon("peligro", "circle-x", before+vmGreen(ctx, t))
 		case t.Green > 0:
-			@ui.PillIcon("ok", "circle-check", before+vmGreen(t))
+			@ui.PillIcon("ok", "circle-check", before+vmGreen(ctx, t))
 		default:
-			@ui.PillIcon("neutro", "circle-dot", before+vmGreen(t))
+			@ui.PillIcon("neutro", "circle-dot", before+vmGreen(ctx, t))
 	}
 }
 
 // graftFrom es el origen de un injerto: la propuesta si viene de un tronco corto `propuesta/N`, o `tronco@A..@B`.
 templ graftFrom(base string, g trunks.Graft) {
 	if g.FromProposal > 0 {
-		<a href={ templ.SafeURL(base + "/propuestas/" + strconv.Itoa(g.FromProposal)) }>{ "propuesta #" + strconv.Itoa(g.FromProposal) }</a>
+		<a href={ templ.SafeURL(base + "/propuestas/" + strconv.Itoa(g.FromProposal)) }>{ textos.RevisionTroncoPropuestaNum.T(ctx, g.FromProposal) }</a>
 	} else if g.FromTo > g.FromTx {
 		<span class="mono">{ trunkRef(g.FromTrunk, g.FromTx) + ".." + "@" + strconv.FormatUint(g.FromTo, 10) }</span>
 	} else {
@@ -697,14 +700,14 @@ func graftToHref(base string, g trunks.Graft) string {
 	return TrunkHref(base, g.ToTrunk)
 }
 
-func vmGreen(t trunks.Trunk) string {
+func vmGreen(ctx context.Context, t trunks.Trunk) string {
 	switch {
 	case t.Incident:
-		return "incidente abierto"
+		return textos.RevisionTroncoIncidenteAbierto.T(ctx)
 	case t.Green > 0:
-		return "verde en @" + strconv.FormatUint(t.Green, 10)
+		return textos.RevisionTroncoVerdeEn.T(ctx, t.Green)
 	}
-	return "sin verde"
+	return textos.RevisionTroncoSinVerde.T(ctx)
 }
 
 // graftsPanel enseña los injertos de un @N: de dónde vino (una propuesta unida, un tronco) y adónde se injertó.
@@ -712,28 +715,28 @@ templ GraftsPanel(vm vbase.ChangeVM) {
 	if len(vm.X.Grafts) > 0 || len(vm.X.GraftsOut) > 0 {
 		<section class="caja" id="injertos">
 			<header class="caja-cab">
-				<h2>Injertos</h2>
-				<a class="btn btn-fantasma btn-pequeno" href={ templ.SafeURL(vm.Proj.Base() + "/troncos") }>Troncos</a>
+				<h2>{ textos.RevisionTroncoInjertos.T(ctx) }</h2>
+				<a class="btn btn-fantasma btn-pequeno" href={ templ.SafeURL(vm.Proj.Base() + "/troncos") }>{ textos.BarraTroncos.T(ctx) }</a>
 			</header>
 			<div class="caja-cuerpo">
 				<ul class="injertos" role="list">
 					for _, g := range vm.X.Grafts {
 						<li>
 							@ui.Icon("corner-down-right")
-							<span>Entró desde</span>
+							<span>{ textos.RevisionTroncoEntroDesde.T(ctx) }</span>
 							@graftFrom(vm.Proj.Base(), g)
 							if !g.Exact {
-								<span class="pill">con ediciones</span>
+								<span class="pill">{ textos.RevisionTroncoConEdiciones.T(ctx) }</span>
 							}
 						</li>
 					}
 					for _, g := range vm.X.GraftsOut {
 						<li>
 							@ui.Icon("arrow-right")
-							<span>Injertado en</span>
+							<span>{ textos.RevisionTroncoInjertadoEn.T(ctx) }</span>
 							<a class="mono" href={ templ.SafeURL(graftToHref(vm.Proj.Base(), g)) }>{ trunkRef(g.ToTrunk, g.ToTx) }</a>
 							if vm.X.Gone[g.ToTrunk] {
-								<span class="pill">ya no está allí</span>
+								<span class="pill">{ textos.RevisionTroncoYaNoEsta.T(ctx) }</span>
 							}
 						</li>
 					}

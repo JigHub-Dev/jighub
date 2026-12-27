@@ -378,28 +378,3 @@ func TestReimportLeavesTransferredIssueAlone(t *testing.T) {
 		t.Fatal("el original se reabrió")
 	}
 }
-
-// Las tarjetas de tablero siguen al issue: misma posición, ahora con el número y el proyecto nuevos.
-func TestTransferMovesBoardCards(t *testing.T) {
-	e := setup(t)
-	ctx := conv.WithReadable(context.Background(), readsAll)
-	_, ocp := e.second(t)
-	n := e.create(t, e.cp, "En el tablero")
-	board, err := e.q.InsertBoard(ctx, store.InsertBoardParams{OrgID: e.cp.OrgID, Number: 1, Title: "Plan", Visibility: "internal", CreatedByName: "ana"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	num := int32(n)
-	card, err := e.q.InsertBoardIssueItem(ctx, store.InsertBoardIssueItemParams{BoardID: board.ID, ProjectID: &e.cp.ID, IssueNumber: &num, Position: 2048, AddedBy: "ana"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	res, err := e.svc.Transfer(ctx, e.cp, n, ocp, conv.User(e.ana.ID, "ana"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	got, err := e.q.GetBoardItem(ctx, store.GetBoardItemParams{BoardID: board.ID, ID: card.ID})
-	if err != nil || got.ProjectID == nil || *got.ProjectID != ocp.ID || got.IssueNumber == nil || int(*got.IssueNumber) != res.Issue.Number || got.Position != 2048 {
-		t.Fatalf("tarjeta = %+v %v", got, err)
-	}
-}

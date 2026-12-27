@@ -3,7 +3,6 @@ package web
 import (
 	"cmp"
 	"context"
-	"fmt"
 	"net/http"
 	"slices"
 	"strconv"
@@ -13,7 +12,9 @@ import (
 
 	"jighub/internal/authz"
 	"jighub/internal/conv"
+	"jighub/internal/idioma"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/ui"
 	"jighub/internal/web/vistas/vbase"
 )
@@ -23,10 +24,10 @@ import (
 
 const myWatchesPath = mySubsPath + "/proyectos"
 
-func myWatchLevel(key string) string {
+func myWatchLevel(ctx context.Context, key string) string {
 	for _, l := range vbase.MyWatchLevels {
 		if l.Key == key {
-			return l.Label
+			return l.Label.T(ctx)
 		}
 	}
 	return key
@@ -71,7 +72,7 @@ func (s *Server) myReleases(ctx context.Context, u store.User) ([]vbase.MyReleas
 		}
 		var what []string
 		if w.Releases {
-			what = append(what, "versiones nuevas")
+			what = append(what, textos.EnjambreAccesoObsVersionesNuevas.T(ctx))
 		}
 		for _, m := range w.Markers {
 			what = append(what, "@"+m)
@@ -114,7 +115,7 @@ func (s *Server) myWatches(ctx context.Context, u store.User) (rows []vbase.MyWa
 		}
 		rows = append(rows, vbase.MyWatchRow{
 			Value: w.Project.String(), Project: ui.FullName(ref.Org.Slug, ref.Project.Slug),
-			Href: ref.Base(), Level: myWatchLevel(w.Level),
+			Href: ref.Base(), Level: myWatchLevel(ctx, w.Level),
 		})
 	}
 	slices.SortFunc(rows, func(a, b vbase.MyWatchRow) int {
@@ -126,12 +127,12 @@ func (s *Server) myWatches(ctx context.Context, u store.User) (rows []vbase.MyWa
 func (s *Server) myWatchesPage(w http.ResponseWriter, r *http.Request, u store.User) {
 	rows, gone, err := s.myWatches(r.Context(), u)
 	if err != nil {
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer tus suscripciones", err.Error())
+		s.fail(w, r, http.StatusInternalServerError, textos.EnjambreAccesoSubNoLeimos.T(r.Context()), err.Error())
 		return
 	}
 	vm := vbase.MyWatchesVM{Total: len(rows), Hidden: len(gone)}
 	if vm.Releases, err = s.myReleases(r.Context(), u); err != nil {
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer tus suscripciones", err.Error())
+		s.fail(w, r, http.StatusInternalServerError, textos.EnjambreAccesoSubNoLeimos.T(r.Context()), err.Error())
 		return
 	}
 	vm.CanClean = vm.Hidden > 0 && !authz.Narrowed(r.Context(), u.ID)
@@ -151,8 +152,8 @@ func (s *Server) myWatchesPage(w http.ResponseWriter, r *http.Request, u store.U
 	if vm.PageNum < conv.MySubsMaxPage && to < len(rows) {
 		vm.Next = myWatchesHref(vm.PageNum + 1)
 	}
-	vm.Page = s.liteUser(w, r, &u, "avisos", "Proyectos que observas", vbase.Crumb{Label: "Avisos", Href: "/avisos"},
-		vbase.Crumb{Label: "Mis suscripciones", Href: mySubsPath}, vbase.Crumb{Label: "Proyectos"})
+	vm.Page = s.liteUser(w, r, &u, "avisos", textos.EnjambreAccesoObsTitulo.T(r.Context()), vbase.Crumb{Label: textos.BarraAvisos.T(r.Context()), Href: "/avisos"},
+		vbase.Crumb{Label: textos.EnjambreAccesoMisSuscripciones.T(r.Context()), Href: mySubsPath}, vbase.Crumb{Label: textos.ComunProyectos.T(r.Context())})
 	s.render(w, r, http.StatusOK, vbase.MyWatchesView(vm))
 }
 
@@ -176,7 +177,7 @@ func (s *Server) myWatchesDo(w http.ResponseWriter, r *http.Request, u store.Use
 	ctx := r.Context()
 	r.Body = http.MaxBytesReader(w, r.Body, 64<<10)
 	if err := r.ParseForm(); err != nil {
-		s.fail(w, r, http.StatusBadRequest, "Formulario ilegible", err.Error())
+		s.fail(w, r, http.StatusBadRequest, textos.EnjambreAccesoFormularioIlegible.T(r.Context()), err.Error())
 		return
 	}
 	back := r.PostForm.Get("volver")
@@ -186,27 +187,32 @@ func (s *Server) myWatchesDo(w http.ResponseWriter, r *http.Request, u store.Use
 	back = local(back, myWatchesPath)
 	ids, ok := myWatchRefs(r.PostForm["p"])
 	if !ok {
-		s.fail(w, r, http.StatusBadRequest, "Formulario ilegible", "Marca como mucho "+strconv.Itoa(conv.MySubsMaxBulk)+" de la lista.")
+		s.fail(w, r, http.StatusBadRequest, textos.EnjambreAccesoFormularioIlegible.T(ctx), textos.EnjambreAccesoMarcaComoMucho.T(ctx, conv.MySubsMaxBulk))
 		return
 	}
 	var n int
 	var err error
-	var done string
+	var done idioma.Con1[int]
 	switch r.PostForm.Get("accion") {
 	case "dejar":
 		n, err = s.com.Unwatch(ctx, u.ID, ids)
-		done = "Dejaste de observar: %d."
+		done = textos.EnjambreAccesoObsDejaste
 	case "nivel":
 		level := r.PostForm.Get("nivel")
-		if !slices.ContainsFunc(vbase.MyWatchLevels, func(l struct{ Key, Label string }) bool { return l.Key == level }) {
-			s.avisoSet(w, "error", "Elige a qué nivel cambiar.")
+		if !slices.ContainsFunc(vbase.MyWatchLevels, func(l struct {
+			Key   string
+			Label idioma.Texto
+		}) bool {
+			return l.Key == level
+		}) {
+			s.avisoSet(w, "error", textos.EnjambreAccesoObsElige.T(ctx))
 			http.Redirect(w, r, back, http.StatusSeeOther)
 			return
 		}
 		// El nivel solo se cambia en lo que puede leer.
 		visible, verr := s.authz.VisibleAmong(ctx, actorOf(&u), ids)
 		if verr != nil {
-			s.fail(w, r, http.StatusInternalServerError, "No pudimos leer tus proyectos", verr.Error())
+			s.fail(w, r, http.StatusInternalServerError, textos.EnjambreAccesoNoLeimosProyectos.T(ctx), verr.Error())
 			return
 		}
 		readable := make([]uuid.UUID, len(visible))
@@ -214,32 +220,32 @@ func (s *Server) myWatchesDo(w http.ResponseWriter, r *http.Request, u store.Use
 			readable[i] = p.ID
 		}
 		n, err = s.com.SetWatchLevels(ctx, u.ID, readable, level)
-		done = "Nivel cambiado: %d."
+		done = textos.EnjambreAccesoObsNivelCambiado
 	case "limpiar":
 		if authz.Narrowed(ctx, u.ID) {
-			s.avisoSet(w, "error", "Esta sesión solo ve una organización: entra con tu cuenta completa para quitarlos.")
+			s.avisoSet(w, "error", textos.EnjambreAccesoObsSoloUnaOrg.T(ctx))
 			http.Redirect(w, r, back, http.StatusSeeOther)
 			return
 		}
 		_, gone, perr := s.myWatches(ctx, u)
 		if perr != nil {
-			s.fail(w, r, http.StatusInternalServerError, "No pudimos leer tus suscripciones", perr.Error())
+			s.fail(w, r, http.StatusInternalServerError, textos.EnjambreAccesoSubNoLeimos.T(ctx), perr.Error())
 			return
 		}
 		n, err = s.com.Unwatch(ctx, u.ID, gone)
-		done = "Quitados: %d."
+		done = textos.EnjambreAccesoObsQuitados
 	default:
-		s.fail(w, r, http.StatusBadRequest, "Formulario ilegible", "Esa acción no existe.")
+		s.fail(w, r, http.StatusBadRequest, textos.EnjambreAccesoFormularioIlegible.T(ctx), textos.EnjambreAccesoAccionNoExiste.T(ctx))
 		return
 	}
 	switch {
 	case err != nil:
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos cambiar tus suscripciones", err.Error())
+		s.fail(w, r, http.StatusInternalServerError, textos.EnjambreAccesoSubNoCambiamos.T(ctx), err.Error())
 		return
 	case n == 0:
-		s.avisoSet(w, "error", "No cambió nada: marca al menos un proyecto de la lista.")
+		s.avisoSet(w, "error", textos.EnjambreAccesoObsNadaCambio.T(ctx))
 	default:
-		s.avisoSet(w, "ok", fmt.Sprintf(done, n))
+		s.avisoSet(w, "ok", done.T(ctx, n))
 	}
 	http.Redirect(w, r, back, http.StatusSeeOther)
 }

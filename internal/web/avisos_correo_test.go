@@ -195,7 +195,7 @@ func TestRecoveryLinkAndUnlinkingAreSecurityNotices(t *testing.T) {
 	if _, err := notify.New(e.q, nil, nil).PublishSecurity(ctx); err != nil {
 		t.Fatal(err)
 	}
-	page := expect(t, e.get(t, "/para-mirar"), http.StatusOK, "Entraron a tu cuenta con un enlace de recuperación", "Se desvinculó una forma de entrar")
+	page := expect(t, e.get(t, "/avisos"), http.StatusOK, "Entraron a tu cuenta con un enlace de recuperación", "Se desvinculó una forma de entrar")
 	if !strings.Contains(page, "GitHub") {
 		t.Error("el aviso dice qué proveedor se quitó")
 	}

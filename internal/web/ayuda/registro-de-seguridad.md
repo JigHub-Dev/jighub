@@ -7,7 +7,7 @@ orden: 25
 
 ## Dónde está
 
-En [Ajustes, Registro de seguridad](/ajustes/registro). Solo tú ves el tuyo.
+En [Ajustes > Entrar y seguridad > Avanzado > Registro de seguridad](/ajustes/registro). Solo tú ves el tuyo.
 
 ## Qué sale
 

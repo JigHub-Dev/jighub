@@ -24,21 +24,21 @@ const SettingKey = "signin_notice"
 const MaxRunes = 2000
 
 // ErrInvalid marca un texto que no se admite; el mensaje dice por qué.
-var ErrInvalid = errors.New("aviso no válido")
+var ErrInvalid = errors.New("aviso no válido") // idioma: no
 
 // Clean deja el texto como se guarda: sin espacios sobrantes y con saltos de línea simples. Vacío quiere decir quitarlo.
 func Clean(text string) (string, error) {
 	if !utf8.ValidString(text) {
-		return "", fmt.Errorf("%w: no es texto UTF-8", ErrInvalid)
+		return "", fmt.Errorf("%w: no es texto UTF-8", ErrInvalid) // idioma: no
 	}
 	text = strings.TrimSpace(strings.ReplaceAll(text, "\r\n", "\n"))
 	for _, r := range text {
 		if r != '\n' && r != '\t' && (unicode.IsControl(r) || unicode.Is(unicode.Bidi_Control, r)) {
-			return "", fmt.Errorf("%w: lleva caracteres de control", ErrInvalid)
+			return "", fmt.Errorf("%w: lleva caracteres de control", ErrInvalid) // idioma: no
 		}
 	}
 	if utf8.RuneCountInString(text) > MaxRunes {
-		return "", fmt.Errorf("%w: pasa de %d caracteres", ErrInvalid, MaxRunes)
+		return "", fmt.Errorf("%w: pasa de %d caracteres", ErrInvalid, MaxRunes) // idioma: no
 	}
 	return text, nil
 }

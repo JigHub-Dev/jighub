@@ -15,6 +15,7 @@ import (
 	"jighub/internal/auth"
 	"jighub/internal/authz"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/ui"
 	"jighub/internal/web/vistas/vbase"
 	"jighub/internal/web/vistas/vcuentas"
@@ -46,18 +47,18 @@ func secretPage(h http.HandlerFunc) http.HandlerFunc {
 
 // inviteGone es lo mismo para todo enlace que no vale, exista o no: solo cambia con o sin sesión, para decir por dónde se sale.
 func (s *Server) inviteGone(w http.ResponseWriter, r *http.Request) {
-	out := "Si ya la aceptaste, no te falta nada: entra con tu cuenta y la verás en Proyectos. "
+	ctx := r.Context()
+	out := textos.CuentasEmpresaInvitaYaSinSesion.T(ctx)
 	if _, logged := s.currentUser(r); logged {
-		out = "Si ya la aceptaste, no te falta nada: está en Proyectos (/proyectos). "
+		out = textos.CuentasEmpresaInvitaYaConSesion.T(ctx)
 	}
-	s.fail(w, r, http.StatusNotFound, "Esa invitación ya no sirve", "Un enlace deja de servir cuando se gastan sus usos, cuando vence (a los 7 días si quien lo creó no dijo otra cosa) o cuando lo anulan. "+
-		out+"Si no, pide otro enlace a quien te lo mandó.")
+	s.fail(w, r, http.StatusNotFound, textos.CuentasEmpresaInvitaNoSirve.T(ctx), textos.CuentasEmpresaInvitaNoSirveCausa.T(ctx)+" "+
+		out+" "+textos.CuentasEmpresaInvitaPideOtro.T(ctx))
 }
 
 // accessMsg es el aviso de quien acaba de recibir acceso a un proyecto: con un rol que entra cambios, cierra con dónde se
 // aprende a traerlo y trabajar en él.
-func accessMsg(what, base string, role authz.Role) string {
-	msg := "Ya tienes acceso " + what + "."
+func accessMsg(msg, base string, role authz.Role) string {
 	if role.AtLeast(authz.RoleContributor) {
 		msg += ui.FlashLinkSep + base + "/primeros-pasos"
 	}
@@ -81,20 +82,20 @@ func (s *Server) renderInvite(w http.ResponseWriter, r *http.Request, status int
 		s.inviteGone(w, r)
 		return
 	case err != nil:
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos abrir la invitación", err.Error())
+		s.fail(w, r, http.StatusInternalServerError, textos.CuentasEmpresaInvitaNoAbierta.T(r.Context()), auth.Mensaje(r.Context(), err))
 		return
 	}
 	inv, org := link.Inv, link.Org
-	vm := vcuentas.InvitePage{Title: "Invitación a " + org.Name, Token: token, Org: org, Project: link.Project, Inviter: link.Inviter, Role: authz.Role(inv.Role),
+	vm := vcuentas.InvitePage{Title: textos.CuentasEmpresaInvitaTitulo.T(r.Context(), org.Name), Token: token, Org: org, Project: link.Project, Inviter: link.Inviter, Role: authz.Role(inv.Role),
 		Note: inv.Note, Providers: s.providerLinks(token), Origin: s.origin, Terms: s.terms(), Step: vcuentas.InviteStepAccount}
-	vm.AccessUntil, _ = accessDay(inv.AccessExpiresAt)
+	vm.AccessUntil, _ = accessDayIn(r.Context(), inv.AccessExpiresAt)
 	if link.Project != nil {
-		vm.Title = "Invitación a " + link.Project.Name
+		vm.Title = textos.CuentasEmpresaInvitaTitulo.T(r.Context(), link.Project.Name)
 	}
 	if logged {
 		vm.Current = &u
 		if vm.Held, err = s.heldRole(r.Context(), link, u.ID); err != nil {
-			s.fail(w, r, http.StatusInternalServerError, "No pudimos abrir la invitación", err.Error())
+			s.fail(w, r, http.StatusInternalServerError, textos.CuentasEmpresaInvitaNoAbierta.T(r.Context()), auth.Mensaje(r.Context(), err))
 			return
 		}
 	} else {
@@ -103,9 +104,9 @@ func (s *Server) renderInvite(w http.ResponseWriter, r *http.Request, status int
 		needs, err := s.auth.InvitationNeedsEmail(r.Context(), inv)
 		switch {
 		case errors.Is(err, auth.ErrInviteClosed), errors.Is(err, auth.ErrFull):
-			vm.Closed, vm.Providers, vm.Terms = vbase.Capitalize(err.Error())+".", nil, ""
+			vm.Closed, vm.Providers, vm.Terms = vbase.Capitalize(auth.Mensaje(r.Context(), err))+".", nil, ""
 		case err != nil:
-			s.fail(w, r, http.StatusInternalServerError, "No pudimos abrir la invitación", err.Error())
+			s.fail(w, r, http.StatusInternalServerError, textos.CuentasEmpresaInvitaNoAbierta.T(r.Context()), auth.Mensaje(r.Context(), err))
 			return
 		case needs:
 			vm.NeedsEmail, vm.Mail, vm.Step = true, s.accessMail != nil, vcuentas.InviteStepEmail
@@ -199,17 +200,17 @@ func (s *Server) inviteCode(w http.ResponseWriter, r *http.Request) {
 	case err == nil:
 	case errors.Is(err, auth.ErrBadCode):
 		s.renderInvite(w, r, http.StatusUnprocessableEntity, func(vm *vcuentas.InvitePage) {
-			vm.Error = "Ese código no es correcto. Revisa el último correo que te llegó."
+			vm.Error = textos.CuentasEmpresaInvitaCodigoMalo.T(r.Context())
 		})
 		return
 	case errors.Is(err, auth.ErrThrottled):
-		s.renderInvite(w, r, limitStatus(w, r, err, http.StatusTooManyRequests), func(vm *vcuentas.InvitePage) { vm.Error = vbase.Capitalize(err.Error()) + "." })
+		s.renderInvite(w, r, limitStatus(w, r, err, http.StatusTooManyRequests), func(vm *vcuentas.InvitePage) { vm.Error = vbase.Capitalize(auth.Mensaje(r.Context(), err)) + "." })
 		return
 	case errors.Is(err, auth.ErrCodeExpired):
 		s.auth.SetCookie(w, vcuentas.InviteCodeCookie, "", -1)
-		s.avisoSet(w, "aviso", "Ese código ya no sirve: venció o se probó demasiadas veces. Pide otro.")
+		s.avisoSet(w, "aviso", textos.CuentasEmpresaInvitaCodigoMuerto.T(r.Context()))
 	default:
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos comprobar el código", err.Error())
+		s.fail(w, r, http.StatusInternalServerError, textos.CuentasEmpresaInvitaNoComprobado.T(r.Context()), auth.Mensaje(r.Context(), err))
 		return
 	}
 	http.Redirect(w, r, page, http.StatusSeeOther)
@@ -241,12 +242,12 @@ func (s *Server) inviteBegin(w http.ResponseWriter, r *http.Request) {
 	}
 	var req inviteBeginRequest
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<10)).Decode(&req); err != nil {
-		s.writeJSON(w, http.StatusBadRequest, map[string]string{"error": "La petición no se entiende."})
+		s.writeJSON(w, http.StatusBadRequest, map[string]string{"error": textos.CuentasEmpresaInvitaNoEntendida.T(r.Context())})
 		return
 	}
 	id, creation, err := s.auth.BeginInvitedRegistration(r.Context(), r.PathValue("token"), req.Handle, req.DisplayName, inviteProof(r), clientIP(r))
 	if err != nil {
-		s.ceremonyFail(w, r, inviteError(w, r, err), err, ceremonyNotStarted)
+		s.ceremonyFail(w, r, inviteError(w, r, err), err, textos.CuentasEntrarPasskeySinEmpezar.T(r.Context()))
 		return
 	}
 	s.auth.SetCookie(w, auth.CeremonyCookie, id.String(), 5*time.Minute)
@@ -259,12 +260,12 @@ func (s *Server) inviteFinish(w http.ResponseWriter, r *http.Request) {
 	}
 	id, err := s.ceremonyID(r)
 	if err != nil {
-		s.writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		s.writeJSON(w, http.StatusBadRequest, map[string]string{"error": auth.Mensaje(r.Context(), err)})
 		return
 	}
 	user, token, err := s.auth.FinishInvitedRegistration(r.Context(), id, r, clientOf(r), nil)
 	if err != nil {
-		s.ceremonyFail(w, r, inviteError(w, r, err), err, ceremonyNotDone)
+		s.ceremonyFail(w, r, inviteError(w, r, err), err, textos.CuentasEntrarPasskeySinTerminar.T(r.Context()))
 		return
 	}
 	s.auth.SetCookie(w, vcuentas.InviteCodeCookie, "", -1)
@@ -286,8 +287,8 @@ func (s *Server) inviteAccept(w http.ResponseWriter, r *http.Request, u store.Us
 		s.finish(w, r, "/invitacion/"+vbase.Escape(token), err, "")
 	case link.Project != nil:
 		base := vbase.ProjectRef{Org: link.Org, Project: *link.Project}.Base()
-		s.finish(w, r, base+"/", nil, accessMsg("a "+link.Project.Name, base, authz.Role(link.Inv.Role)))
+		s.finish(w, r, base+"/", nil, accessMsg(textos.CuentasEmpresaInvitaAccesoA.T(r.Context(), link.Project.Name), base, authz.Role(link.Inv.Role)))
 	default:
-		s.finish(w, r, "/proyectos", nil, "Ahora eres parte de "+strings.TrimSpace(link.Org.Name)+".")
+		s.finish(w, r, "/proyectos", nil, textos.CuentasEmpresaInvitaParte.T(r.Context(), strings.TrimSpace(link.Org.Name)))
 	}
 }

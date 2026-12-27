@@ -13,38 +13,46 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"jighub/internal/idioma"
 	"jighub/internal/rls"
+	"jighub/internal/textos"
 )
 
 const (
 	// KindImportRetired es el aviso de que algo de importar o del espejo entrante se canceló al actualizar.
 	KindImportRetired = "importacion-retirada"
-	retiredDetail     = "Cancelada al actualizar jighub: el servidor ya no trae código."
+	retiredDetail     = "Cancelada al actualizar jighub: el servidor ya no trae código." // idioma: no (se guarda)
 )
 
 type retiredNotice struct {
-	user           *uuid.UUID
-	project        *uuid.UUID
-	subject, title string
-	body, href     string
+	user          *uuid.UUID
+	project       *uuid.UUID
+	subject, href string
+	title, body   textos.EntregaAFrase
 }
 
 // howToUpload dice cómo seguir. Sin jigdProject todavía no hay proyecto; sin remote falta la dirección de jig para la red.
-func howToUpload(remote, jigdProject string) (body, href string) {
-	const gone = "El servidor de jighub ya no trae código. "
+func howToUpload(remote, jigdProject string) (body textos.EntregaAFrase, href string) {
+	say := func(rest func(context.Context) string) textos.EntregaAFrase {
+		return func(ctx context.Context) string { return textos.EntregaCRetiradaYaNoTrae.T(ctx) + rest(ctx) }
+	}
 	switch {
 	case remote == "":
-		return gone + "Se sube desde tu computadora con jig git upload. " + NoJigAddressAny, "/ayuda"
+		return say(func(ctx context.Context) string {
+			return textos.EntregaCRetiradaSube.T(ctx) + textos.EntregaCRetiradaFaltaDireccion.T(ctx)
+		}), "/ayuda"
 	case jigdProject == "":
-		return gone + "Crea el proyecto en /nuevo y súbelo desde tu computadora con jig git upload: al crearlo salen las órdenes con su nombre.", "/nuevo"
+		return say(textos.EntregaCRetiradaCrea.T), "/nuevo"
 	}
-	return gone + "Para traerlo, ejecuta dentro de tu repositorio (con jig login hecho): " + UploadStep(remote, jigdProject).Command, "/ayuda/traer-repositorio"
+	return say(func(ctx context.Context) string {
+		return textos.EntregaCRetiradaTraer.T(ctx, UploadStep(remote, jigdProject).Command)
+	}), "/ayuda/traer-repositorio"
 }
 
 // RetireImports cancela lo pendiente de importar y de espejo entrante y deja el aviso. `remote` es la dirección de jigd para
 // otras máquinas (vacía si no está abierto).
 func (s *Service) RetireImports(ctx context.Context, remote string) error {
-	ctx = rls.Maintenance(ctx, "cerrar las importaciones y espejos entrantes que ya no siguen")
+	ctx = rls.Maintenance(ctx, "cerrar las importaciones y espejos entrantes que ya no siguen") // idioma: no (rls y errores del registro)
 	tx, err := s.Pool.Begin(ctx)
 	if err != nil {
 		return err
@@ -76,7 +84,9 @@ func (s *Service) RetireImports(ctx context.Context, remote string) error {
 			upload = jigdProject
 		}
 		body, href := howToUpload(remote, upload)
-		notices = append(notices, retiredNotice{user, project, "importacion:" + id.String(), "Importación cancelada: " + name, body, href})
+		of := name
+		title := func(ctx context.Context) string { return textos.EntregaCRetiradaImportacion.T(ctx, of) }
+		notices = append(notices, retiredNotice{user, project, "importacion:" + id.String(), href, title, body})
 		return nil
 	}); err != nil {
 		return fmt.Errorf("importaciones: %w", err)
@@ -91,14 +101,16 @@ func (s *Service) RetireImports(ctx context.Context, remote string) error {
 	if _, err := pgx.ForEachRow(rows, []any{&id, &user, &name}, func() error {
 		batches = append(batches, id)
 		body, href := howToUpload(remote, "")
-		notices = append(notices, retiredNotice{user, nil, "cuenta:" + id.String(), "Traer la cuenta «" + name + "»: cancelado", body, href})
+		of := name
+		title := func(ctx context.Context) string { return textos.EntregaCRetiradaCuenta.T(ctx, of) }
+		notices = append(notices, retiredNotice{user, nil, "cuenta:" + id.String(), href, title, body})
 		return nil
 	}); err != nil {
 		return fmt.Errorf("cuentas: %w", err)
 	}
 	if _, err := tx.Exec(ctx, `UPDATE account_import_repos SET state = 'canceled', updated_at = now()
 		WHERE batch_id = ANY($1) AND selected AND state IN ('pending', 'running')`, batches); err != nil {
-		return fmt.Errorf("repositorios de cuenta: %w", err)
+		return fmt.Errorf("repositorios de cuenta: %w", err) // idioma: no (rls y errores del registro)
 	}
 
 	// Las migraciones sin proyecto esperaban a que se importara el código. Si la importación o la tanda ya avisan, no se repite.
@@ -117,8 +129,10 @@ func (s *Service) RetireImports(ctx context.Context, remote string) error {
 			return nil
 		}
 		body, href := howToUpload(remote, "")
-		notices = append(notices, retiredNotice{user, nil, "migracion:" + id.String(), "Migración cancelada: " + name,
-			body + " Cuando el código esté subido, vuelve a migrar lo demás hacia ese proyecto.", href})
+		of := name
+		title := func(ctx context.Context) string { return textos.EntregaCRetiradaMigracion.T(ctx, of) }
+		more := func(ctx context.Context) string { return body(ctx) + textos.EntregaCRetiradaLoDemas.T(ctx) }
+		notices = append(notices, retiredNotice{user, nil, "migracion:" + id.String(), href, title, more})
 		return nil
 	}); err != nil {
 		return fmt.Errorf("migraciones: %w", err)
@@ -133,8 +147,10 @@ func (s *Service) RetireImports(ctx context.Context, remote string) error {
 	}
 	if _, err := pgx.ForEachRow(rows, []any{&id, &user, &project, &jigdProject, &name}, func() error {
 		body, href := howToUpload(remote, jigdProject)
-		notices = append(notices, retiredNotice{user, project, "espejo:" + id.String(), "Espejo entrante cancelado: " + name,
-			"Ya no recibe cambios solo. " + body, href})
+		of := name
+		title := func(ctx context.Context) string { return textos.EntregaCRetiradaEspejo.T(ctx, of) }
+		more := func(ctx context.Context) string { return textos.EntregaCRetiradaYaNoRecibe.T(ctx) + body(ctx) }
+		notices = append(notices, retiredNotice{user, project, "espejo:" + id.String(), href, title, more})
 		return nil
 	}); err != nil {
 		return fmt.Errorf("espejos: %w", err)
@@ -149,8 +165,13 @@ func (s *Service) RetireImports(ctx context.Context, remote string) error {
 		if n.user == nil { // la cuenta que lo pidió ya no existe
 			continue
 		}
+		u, err := s.Q.WithTx(tx).GetUser(ctx, *n.user)
+		if err != nil {
+			return fmt.Errorf("aviso: %w", err)
+		}
+		said := idioma.Con(ctx, u.Language)
 		if _, err := tx.Exec(ctx, `INSERT INTO notifications (user_id, project_id, kind, urgency, subject, title, body, href)
-			VALUES ($1, $2, $3, 'inmediata', $4, $5, $6, $7)`, *n.user, n.project, KindImportRetired, n.subject, n.title, n.body, n.href); err != nil {
+			VALUES ($1, $2, $3, 'inmediata', $4, $5, $6, $7)`, *n.user, n.project, KindImportRetired, n.subject, n.title(said), n.body(said), n.href); err != nil {
 			return fmt.Errorf("aviso: %w", err)
 		}
 	}

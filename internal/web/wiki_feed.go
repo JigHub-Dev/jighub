@@ -9,8 +9,10 @@ import (
 	"strings"
 
 	"jighub/internal/authz"
+	"jighub/internal/idioma"
 	"jighub/internal/secciones"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 )
 
@@ -37,8 +39,8 @@ func (s *Server) wikiAtom(w http.ResponseWriter, r *http.Request, ref vbase.Proj
 	}
 	base := strings.TrimRight(s.cfg.BaseURL, "/") + ref.Base()
 	feed := atomFeed{
-		Lang: "es", ID: base + "/wiki", Title: "Wiki de " + ref.Org.Slug + "/" + ref.Project.Slug,
-		Subtitle: "Los guardados de las páginas, del más nuevo al más viejo.",
+		Lang: string(idioma.Actual(r.Context())), ID: base + "/wiki", Title: textos.IssuesDWikiFeedTitulo.T(r.Context(), ref.Org.Slug+"/"+ref.Project.Slug),
+		Subtitle: textos.IssuesDWikiFeedNota.T(r.Context()),
 		Links:    []atomLink{{Rel: "self", Type: "application/atom+xml", Href: base + "/wiki.atom"}, {Rel: "alternate", Type: "text/html", Href: base + "/wiki"}},
 	}
 	newest := ref.Project.CreatedAt.Time
@@ -47,9 +49,9 @@ func (s *Server) wikiAtom(w http.ResponseWriter, r *http.Request, ref vbase.Proj
 	}
 	for _, c := range changes[:min(len(changes), atomEntries)] {
 		page := base + "/wiki/" + c.Slug
-		what := "Editada"
+		what := textos.IssuesDWikiEditada.T(r.Context())
 		if c.Prev == 0 {
-			what = "Página nueva"
+			what = textos.IssuesDWikiPaginaNueva.T(r.Context())
 		}
 		if c.Note != "" {
 			what += ": " + c.Note

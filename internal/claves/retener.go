@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"log/slog"
 	"os"
 	"slices"
@@ -18,10 +17,12 @@ import (
 	"jighub/internal/antes"
 	"jighub/internal/authz"
 	"jighub/internal/autoria"
+	"jighub/internal/idioma"
 	"jighub/internal/jigd"
 	"jighub/internal/reglaclaves"
 	"jighub/internal/rls"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // Retener: lo que jighub hace entrar pasa por aquí antes de pedírselo a jig (jigd.Guard). Lo que entra directo en jig no pasa
@@ -47,11 +48,11 @@ const (
 
 var (
 	// ErrState es un estado que no existe.
-	ErrState = errors.New("ese estado no existe")
+	ErrState = idioma.NuevoError(textos.CuentasTokensEstadoNoExiste)
 	// ErrNotFound es un hallazgo que no es de este proyecto o no existe.
-	ErrNotFound = errors.New("no existe ese hallazgo")
+	ErrNotFound = idioma.NuevoError(textos.CuentasTokensHallazgoNoExiste)
 	// ErrOwn: quien la escribió no la cierra si hay otra persona que mantiene el proyecto, o se saltaría la retención.
-	ErrOwn = errors.New("la escribiste tú: la marca otra persona que mantenga el proyecto")
+	ErrOwn = idioma.NuevoError(textos.CuentasTokensLaEscribiste)
 )
 
 // SetSettings guarda los ajustes. Retener sin detectar no existe.
@@ -219,8 +220,8 @@ type hit struct {
 // holding son los proyectos de jighub que retienen sobre ese proyecto de jig. Se pregunta con la base abierta a todas las
 // organizaciones: sin la suya en el contexto las políticas no enseñarían nada y el cambio pasaría sin mirarse.
 func (s *Service) holding(ctx context.Context, project string) ([]store.Project, error) {
-	holding, err := s.Q.ListHoldingProjects(rls.Maintenance(ctx, "claves: quién retiene lo que va a entrar en jig"), project)
-	if err != nil || len(holding) == 0 || !reglaclaves.For(ctx, s.JD, project).Holds() { // con `[scan]` en jig.toml no se retiene
+	holding, err := s.Q.ListHoldingProjects(rls.Maintenance(ctx, "claves: quién retiene lo que va a entrar en jig"), project) // idioma: no: motivo para los registros
+	if err != nil || len(holding) == 0 || !reglaclaves.For(ctx, s.JD, project).Holds() {                                      // con `[scan]` en jig.toml no se retiene
 		return nil, err
 	}
 	return holding, nil
@@ -248,7 +249,7 @@ func (s *Service) CheckLand(ctx context.Context, in jigd.LandInput) error {
 				continue
 			}
 			if data, err = os.ReadFile(f.Source.File); err != nil {
-				return errors.New("no se pudo leer lo subido para revisarlo")
+				return idioma.NuevoError(textos.CuentasTokensNoSeLeyo)
 			}
 		}
 		matches, full := scan(f.Path, data)
@@ -290,7 +291,7 @@ func (s *Service) CheckGraft(ctx context.Context, in jigd.GraftInput) error {
 	}
 	trunk, from, to, ok := parseSource(in.Source)
 	if !ok {
-		return refusal("graft", "No entró: no se pudo revisar el cambio en busca de claves.")
+		return refusal("graft", textos.CuentasTokensNoEntroRevisar.T)
 	}
 	sctx := jigd.WithTrunk(ctx, trunk)
 	var hits []hit
@@ -301,7 +302,7 @@ func (s *Service) CheckGraft(ctx context.Context, in jigd.GraftInput) error {
 			return nil
 		}
 		if files++; files > maxGraftFiles {
-			return refusal("graft", "No entró: el cambio tiene demasiados archivos para revisarlo en busca de claves. Divídelo, o quien mantiene el proyecto puede apagar la retención mientras entra.")
+			return refusal("graft", textos.CuentasTokensNoEntroArchivos.T)
 		}
 		data, _, err := s.read(sctx, in.Project, at, path)
 		if err != nil {
@@ -376,15 +377,9 @@ func (s *Service) CheckGraft(ctx context.Context, in jigd.GraftInput) error {
 	return s.stop(ctx, "graft", holding, hits, cmp.Or(in.Author, in.Agent), in.Author)
 }
 
-func tooMany(op string) error {
-	return refusal(op, "No entró: este proyecto retiene los cambios con claves y este trae demasiadas coincidencias para revisarlas todas. "+
-		"Divídelo, o quien mantiene el proyecto puede apagar la retención mientras entra.")
-}
+func tooMany(op string) error { return refusal(op, textos.CuentasTokensNoEntroMuchas.T) }
 
-func cut(op string) error {
-	return refusal(op, "No entró: la lista de archivos del cambio llegó recortada y no se pudo revisar entera en busca de claves. "+
-		"Divídelo, o quien mantiene el proyecto puede apagar la retención mientras entra.")
-}
+func cut(op string) error { return refusal(op, textos.CuentasTokensNoEntroRecorte.T) }
 
 // parseSource lee el origen de un injerto: «tronco@N» o «tronco@A..tronco@B».
 func parseSource(src string) (trunk string, from, to uint64, ok bool) {
@@ -458,33 +453,43 @@ func (s *Service) stop(ctx context.Context, op string, holding []store.Project, 
 		}
 		if len(blocked) > 0 {
 			s.announce(ctx, p, fresh)
-			return refusal(op, message(blocked, unlisted))
+			return refusal(op, func(ctx context.Context) string { return message(ctx, blocked, unlisted) })
 		}
 	}
 	return nil
 }
 
-func message(blocked []hit, unlisted bool) string {
+func message(ctx context.Context, blocked []hit, unlisted bool) string {
 	var named []string
 	for _, h := range blocked[:min(len(blocked), maxNamed)] {
-		named = append(named, fmt.Sprintf("%s en %s, línea %d", Label(h.m.Rule), h.path, h.m.Line))
+		named = append(named, textos.CuentasTokensHallazgoEn.T(ctx, LabelTexto(h.m.Rule).T(ctx), h.path, h.m.Line))
 	}
 	list := strings.Join(named, "; ")
 	if more := len(blocked) - len(named); more > 0 {
-		list += fmt.Sprintf("; y %d más", more)
+		list += textos.CuentasTokensYMas.T(ctx, more)
 	}
-	next := "Si es una falsa alarma, quien mantiene el proyecto puede marcarla en Claves y después se puede repetir."
+	next := textos.CuentasTokensFalsaAlarmaSi.T(ctx)
 	if unlisted {
-		next = "Hay demasiadas retenidas sin marcar y no todas quedaron anotadas en Claves: quien mantiene el proyecto marca las " +
-			"pendientes y, al repetir el cambio, aparecerán las que falten."
+		next = textos.CuentasTokensRetenidasMuchas.T(ctx)
 	}
-	return "No entró: este proyecto retiene los cambios con claves. Encontrado: " + list + ". Quítala del cambio y, si es de verdad, revócala. " + next
+	return textos.CuentasTokensNoEntroRetiene.T(ctx, list, next)
 }
 
+// blockedLand es la negativa que la web enseña en el idioma de quien mira (auth.Mensaje); errors.As sigue encontrando el *jigd.Error,
+// con el mensaje en español.
+type blockedLand struct {
+	err *jigd.Error
+	say func(context.Context) string
+}
+
+func (h *blockedLand) Error() string                      { return h.err.Error() }
+func (h *blockedLand) Unwrap() error                      { return h.err }
+func (h *blockedLand) Mensaje(ctx context.Context) string { return h.say(ctx) }
+
 // refusal es la negativa con la forma de un error de jig, para que cada pantalla la trate como las demás.
-func refusal(op, msg string) error {
+func refusal(op string, say func(context.Context) string) error {
 	details, _ := json.Marshal(map[string]string{"reason": "secret_held"})
-	return &jigd.Error{Op: op, Code: jigd.CodeSecretHeld, Message: msg, Details: details, NotApplied: true}
+	return &blockedLand{&jigd.Error{Op: op, Code: jigd.CodeSecretHeld, Message: say(enEspanol), Details: details, NotApplied: true}, say}
 }
 
 func logFail(ctx context.Context, p store.Project, what string, err error) {

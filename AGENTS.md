@@ -36,6 +36,7 @@ Needs Go 1.27, Node 24 or later, PostgreSQL 17 on `127.0.0.1:5432` for tests and
 
 ```sh
 make db                       # role jighub and the databases jighub_dev and jighub_test
+export GOFLAGS=-trimpath      # before any go build, vet or test: every work folder reuses the same compiled packages
 bash scripts/generar.sh       # before build or test: templ, sqlc and front-end output, none of it versioned
 go build -p 3 ./...
 make dev                      # serves http://localhost:8080; needs a jigd on ~/.jig/jigd.sock

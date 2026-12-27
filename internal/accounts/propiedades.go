@@ -24,6 +24,7 @@ import (
 	"jighub/internal/db"
 	"jighub/internal/papelera"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // Topes.
@@ -49,34 +50,34 @@ type PropertyInput struct {
 	Default  string   // con el que nacen los proyectos nuevos; "" es ninguno
 }
 
-var errNoProperty = notFound("Esa propiedad ya no existe. Vuelve a cargar la página.")
+var errNoProperty = errFijo(KindNotFound, textos.OrgGPropiedadNoExiste)
 
 // ErrPropertyValuesPeople: quitar de la lista un valor que hay puesto borra ese valor de los proyectos sin vuelta.
-var ErrPropertyValuesPeople = forbidden("Quitar un valor que hay puesto en proyectos no se deshace y lo hace una persona: pídeselo a quien responde por ti, o deja el valor en la lista.")
+var ErrPropertyValuesPeople = errFijo(KindForbidden, textos.OrgGQuitarValorPersona)
 
 // ErrPropertyRequiredPeople: dejar de exigir una propiedad afloja lo que todo proyecto tiene que declarar.
-var ErrPropertyRequiredPeople = forbidden("Dejar de exigir una propiedad, o borrar una obligatoria, lo hace una persona: pídeselo a quien responde por ti.")
+var ErrPropertyRequiredPeople = errFijo(KindForbidden, textos.OrgGDejarDeExigirPersona)
 
 // propertyText limpia un texto de una línea que se enseña a otros: sin controles ni marcas invisibles y con tope.
-func propertyText(raw, what string, limit int) (string, error) {
+func propertyText(raw string, what func(context.Context) string, limit int) (string, error) {
 	v := strings.TrimSpace(raw)
 	switch {
 	case v == "":
-		return "", invalid("Falta %s.", what)
+		return "", errVisto(KindInvalid, func(ctx context.Context) string { return textos.OrgGFalta.T(ctx, what(ctx)) })
 	case !utf8.ValidString(v) || strings.ContainsFunc(v, func(r rune) bool {
 		return unicode.IsControl(r) || unicode.In(r, unicode.Cf, unicode.Zl, unicode.Zp)
 	}):
-		return "", invalid("En %s no valen saltos de línea, tabuladores ni caracteres invisibles.", what)
+		return "", errVisto(KindInvalid, func(ctx context.Context) string { return textos.OrgGSinSaltos.T(ctx, what(ctx)) })
 	case utf8.RuneCountInString(v) > limit:
-		return "", invalid("Como mucho %d caracteres en %s.", limit, what)
+		return "", errVisto(KindInvalid, func(ctx context.Context) string { return textos.OrgGComoMucho.T(ctx, limit, what(ctx)) })
 	}
 	return v, nil
 }
 
 func propertyName(raw string) (string, error) {
-	name, err := propertyText(raw, "el nombre", MaxPropertyName)
+	name, err := propertyText(raw, textos.OrgGElNombre.T, MaxPropertyName)
 	if err == nil && strings.Contains(name, ":") { // el filtro de la API es nombre:valor
-		return "", invalid("El nombre no puede llevar dos puntos.")
+		return "", errFijo(KindInvalid, textos.OrgGSinDosPuntos)
 	}
 	return name, err
 }
@@ -87,20 +88,20 @@ func propertyOptions(raw []string) ([]string, error) {
 		if strings.TrimSpace(line) == "" {
 			continue
 		}
-		v, err := propertyText(line, "un valor de la lista", MaxPropertyValue)
+		v, err := propertyText(line, textos.OrgGUnValorLista.T, MaxPropertyValue)
 		if err != nil {
 			return nil, err
 		}
 		if slices.ContainsFunc(out, func(o string) bool { return strings.EqualFold(o, v) }) {
-			return nil, invalid("«%s» está repetido en la lista.", v)
+			return nil, errCon1(KindInvalid, textos.OrgGRepetido, v)
 		}
 		if len(out) == MaxPropertyOptions {
-			return nil, invalid("Una lista admite como mucho %d valores.", MaxPropertyOptions)
+			return nil, errCon1(KindInvalid, textos.OrgGMaxValores, MaxPropertyOptions)
 		}
 		out = append(out, v)
 	}
 	if len(out) == 0 {
-		return nil, invalid("Una propiedad de lista necesita al menos un valor, uno por línea.")
+		return nil, errFijo(KindInvalid, textos.OrgGAlMenosUnValor)
 	}
 	return out, nil
 }
@@ -110,11 +111,13 @@ func propertyOptions(raw []string) ([]string, error) {
 func propertyValue(def store.OrgProperty, raw string) (string, error) {
 	v := strings.TrimSpace(raw)
 	if def.Kind != PropertyList {
-		return propertyText(v, "«"+def.Name+"»", MaxPropertyValue)
+		return propertyText(v, func(ctx context.Context) string { return textos.OrgGEntreComillas.T(ctx, def.Name) }, MaxPropertyValue)
 	}
 	i := slices.IndexFunc(def.Options, func(o string) bool { return strings.EqualFold(o, v) })
 	if i < 0 {
-		return "", atField(invalid("«%s» no está entre los valores de «%s»: %s.", v, def.Name, strings.Join(def.Options, ", ")),
+		return "", atField(errVisto(KindInvalid, func(ctx context.Context) string {
+			return textos.OrgGNoEstaEntre.T(ctx, v, def.Name, strings.Join(def.Options, ", "))
+		}),
 			campoerr.Dato{Field: "values", Allowed: def.Options})
 	}
 	return def.Options[i], nil
@@ -178,7 +181,7 @@ func (s *Service) defineProperties(ctx context.Context, c Caller, org store.Orga
 	if c.Actor.Token != nil {
 		act = authz.OrgProperties
 	} else if !c.Actor.IsHuman() {
-		return forbidden("No puedes definir propiedades.")
+		return errFijo(KindForbidden, textos.OrgGNoPuedesDefinir)
 	}
 	if err := s.must(ctx, c, act, res, &org.ID, "org", org.Slug); err != nil {
 		return err
@@ -193,10 +196,10 @@ func (s *Service) defineProperties(ctx context.Context, c Caller, org store.Orga
 }
 
 func propertyDetail(p store.OrgProperty) map[string]any {
-	return map[string]any{"nombre": p.Name, "clase": p.Kind, "valores": p.Options, "obligatoria": p.Required, "por_omisión": p.DefaultValue}
+	return map[string]any{"nombre": p.Name, "clase": p.Kind, "valores": p.Options, "obligatoria": p.Required, "por_omisión": p.DefaultValue} // idioma: no (auditoría y registro)
 }
 
-var errPropertyTaken = conflict("Ya hay una propiedad con ese nombre.")
+var errPropertyTaken = errFijo(KindConflict, textos.OrgGPropiedadRepetida)
 
 // CreateProperty define una propiedad nueva. Solo dueños.
 func (s *Service) CreateProperty(ctx context.Context, c Caller, org store.Organization, in PropertyInput) (store.OrgProperty, error) {
@@ -214,7 +217,7 @@ func (s *Service) CreateProperty(ctx context.Context, c Caller, org store.Organi
 				return err
 			}
 		default:
-			return invalid("La propiedad es de texto o de lista.")
+			return errFijo(KindInvalid, textos.OrgGTextoOLista)
 		}
 		def, err := propertyDefault(store.OrgProperty{Name: name, Kind: in.Kind, Options: options}, in.Default)
 		if err != nil {
@@ -225,7 +228,7 @@ func (s *Service) CreateProperty(ctx context.Context, c Caller, org store.Organi
 			return err
 		}
 		if n >= MaxOrgProperties {
-			return invalid("Una organización admite como mucho %d propiedades. Borra una para crear otra.", MaxOrgProperties)
+			return errCon1(KindInvalid, textos.OrgGMaxPropiedades, MaxOrgProperties)
 		}
 		if out, err = q.InsertOrgProperty(ctx, store.InsertOrgPropertyParams{OrgID: org.ID, Name: name, Kind: in.Kind, Options: options,
 			Required: in.Required, DefaultValue: def}); err != nil {
@@ -294,7 +297,7 @@ func (s *Service) UpdateProperty(ctx context.Context, c Caller, org store.Organi
 			return err
 		}
 		return audit.Write(ctx, q, audit.Event{OrgID: &org.ID, Action: audit.OrgPropertyChanged, ResourceKind: "org", ResourceID: org.Slug, IP: c.IP,
-			Detail: map[string]any{"antes": propertyDetail(before), "después": propertyDetail(after), "valores_borrados": removed}}.By(c.Actor))
+			Detail: map[string]any{"antes": propertyDetail(before), "después": propertyDetail(after), "valores_borrados": removed}}.By(c.Actor)) // idioma: no (auditoría y registro)
 	})
 }
 
@@ -315,7 +318,7 @@ func (s *Service) DeleteProperty(ctx context.Context, c Caller, org store.Organi
 		if !c.Actor.IsHuman() {
 			tx, open := db.TxFrom(ctx)
 			if !open {
-				return errors.New("propiedades: sin transacción para la papelera")
+				return errors.New("propiedades: sin transacción para la papelera") // idioma: no (auditoría y registro)
 			}
 			if err := papelera.Keep(ctx, tx, c.Actor, papelera.What{Kind: papelera.OrgProperty, ID: id, Org: org.ID}); err != nil {
 				return err
@@ -358,7 +361,7 @@ func (s *Service) setProperties(ctx context.Context, c Caller, org uuid.UUID, pr
 		}
 		err := s.denied(ctx, c, &org, authz.ProjectSettings, "project", p.Slug)
 		if len(projects) > 1 {
-			return forbidden("No se cambió ningún proyecto: no puedes cambiar las propiedades de «" + p.Slug + "».")
+			return errCon1(KindForbidden, textos.OrgGNoCambiasteUno, p.Slug)
 		}
 		return err
 	}
@@ -407,7 +410,7 @@ func applyProperties(ctx context.Context, q *store.Queries, c Caller, p store.Pr
 				return err
 			}
 		case def.Required:
-			return invalid("«%s» es obligatoria: no se puede dejar vacía.", def.Name)
+			return errCon1(KindInvalid, textos.OrgGObligatoria, def.Name)
 		}
 		old := current[id]
 		if v == old {
@@ -426,7 +429,7 @@ func applyProperties(ctx context.Context, q *store.Queries, c Caller, p store.Pr
 				return errNoProperty
 			}
 		}
-		changes[def.Name] = map[string]any{"antes": old, "después": v}
+		changes[def.Name] = map[string]any{"antes": old, "después": v} // idioma: no (auditoría y registro)
 	}
 	if len(changes) == 0 {
 		return nil

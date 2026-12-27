@@ -14,19 +14,29 @@ import (
 	"jighub/internal/audit"
 	"jighub/internal/authz"
 	"jighub/internal/enclaro"
+	"jighub/internal/idioma"
 	"jighub/internal/incidentes"
 	"jighub/internal/issues"
 	"jighub/internal/jigd"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vadmin"
 	"jighub/internal/web/vistas/vbase"
 	"jighub/internal/web/vistas/vcuentas"
 )
 
+// fmtRotoIn es fmtRoto en el idioma de ctx.
+func fmtRotoIn(ctx context.Context, ms int64, incidentes int) string {
+	if incidentes == 0 {
+		return textos.EntregaDNoIncidents.T(ctx)
+	}
+	return vadmin.DurIn(ctx, fmtRoto(ms, incidentes))
+}
+
 // fmtRoto es el tiempo roto que se enseña: sin ningún incidente no hay duración que redondear a «menos de 1 s».
 func fmtRoto(ms int64, incidentes int) string {
 	if incidentes == 0 {
-		return "Sin incidentes"
+		return textos.EntregaDNoIncidents.En(idioma.ES)
 	}
 	return vbase.FmtDur(ms)
 }
@@ -41,7 +51,7 @@ func (s *Server) verify(w http.ResponseWriter, r *http.Request, ref vbase.Projec
 func (s *Server) verifyFragment(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	vm, ok := s.verifyVM(w, r, ref, u)
 	if ok {
-		s.render(w, r, http.StatusOK, vcuentas.VerifyLive(vm))
+		s.fragment(w, r, http.StatusOK, vcuentas.VerifyLive(vm))
 	}
 }
 
@@ -64,7 +74,7 @@ func (s *Server) fixOf(ctx context.Context, p store.Project, tx uint64) uint64 {
 
 func (s *Server) verifyVM(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) (vcuentas.VerifyVM, bool) {
 	ctx := r.Context()
-	pg, err := s.projectPage(ctx, ref, u, "verificacion", "Verificación", vbase.Crumb{Label: "Verificación"})
+	pg, err := s.projectPage(ctx, ref, u, "verificacion", textos.EntregaDVerification.T(r.Context()), vbase.Crumb{Label: textos.EntregaDVerification.T(r.Context())})
 	if err != nil {
 		s.jigdFail(w, r, err)
 		return vcuentas.VerifyVM{}, false
@@ -95,7 +105,7 @@ func (s *Server) verifyVM(w http.ResponseWriter, r *http.Request, ref vbase.Proj
 		}
 	}
 	if v.LastRun != nil {
-		vm.LastRun = &vcuentas.RunVM{At: time.UnixMilli(v.LastRun.TimeMs), OK: v.LastRun.OK, Scope: v.LastRun.Scope, Tip: v.LastRun.Tip, Duration: vbase.FmtDur(v.LastRun.DurationMs)}
+		vm.LastRun = &vcuentas.RunVM{At: time.UnixMilli(v.LastRun.TimeMs), OK: v.LastRun.OK, Scope: v.LastRun.Scope, Tip: v.LastRun.Tip, Duration: vadmin.DurIn(ctx, vbase.FmtDur(v.LastRun.DurationMs))}
 	}
 	actor := actorOf(u)
 	vm.CanCancel = u != nil && s.authz.Can(ctx, actor, authz.ProjectSettings, authz.ProjectRes(p))
@@ -108,13 +118,13 @@ func (s *Server) verifyVM(w http.ResponseWriter, r *http.Request, ref vbase.Proj
 	if v.Incident != nil {
 		incidents = max(incidents, 1)
 	}
-	vm.BrokenTot = fmtRoto(brokenMs(v, time.Now().UnixMilli()), int(incidents))
+	vm.BrokenTot = fmtRotoIn(ctx, brokenMs(v, time.Now().UnixMilli()), int(incidents))
 	if v.Stats.Runs > 0 {
-		vm.Quality = fmt.Sprintf("%d de %d corridas en verde", v.Stats.GreenRuns, v.Stats.Runs)
+		vm.Quality = textos.EntregaDGreenRuns.T(ctx, v.Stats.GreenRuns, v.Stats.Runs)
 	}
 	s.refreshInline(ctx, p, pg.Status.Tip)
 	if in := v.Incident; in != nil {
-		iv := &vcuentas.IncidentVM{Incident: *in, Opened: time.UnixMilli(in.OpenedMs), Broken: vbase.FmtDur(time.Now().UnixMilli() - in.OpenedMs)}
+		iv := &vcuentas.IncidentVM{Incident: *in, Opened: time.UnixMilli(in.OpenedMs), Broken: vadmin.DurIn(ctx, vbase.FmtDur(time.Now().UnixMilli()-in.OpenedMs))}
 		for _, tx := range in.Suspects {
 			sp := vbase.Suspect{Tx: tx}
 			if rec, err := s.q.GetTrunkRecord(ctx, store.GetTrunkRecordParams{ProjectID: p.ID, Tx: int64(tx)}); err == nil {
@@ -141,7 +151,7 @@ func (s *Server) verifyVM(w http.ResponseWriter, r *http.Request, ref vbase.Proj
 	canAct := u != nil && s.authz.Can(ctx, actor, authz.ProjectLand, authz.ProjectRes(p))
 	for _, h := range v.Held {
 		x := vcuentas.RetenidoVM{Held: h, At: time.UnixMilli(h.TimeMs), CanAct: canAct}
-		x.Back = enclaro.Volvio(h.RevertedBy, h.BackBy, h.BackPaths, func(s string) string { s, _ = issues.VisibleLine(s); return s })
+		x.Back = enclaro.VolvioIn(r.Context(), h.RevertedBy, h.BackBy, h.BackPaths, func(s string) string { s, _ = issues.VisibleLine(s); return s })
 		if x.Back == "" {
 			x.RevertHref = s.revertHref(r, ref, u, h.Tx)
 		}
@@ -153,9 +163,9 @@ func (s *Server) verifyVM(w http.ResponseWriter, r *http.Request, ref vbase.Proj
 	for _, rv := range v.Reverts {
 		x := vbase.RevertVM{Revert: rv, At: time.UnixMilli(rv.TimeMs), Reapply: rv.Recover}
 		x.FixTx = s.fixOf(ctx, p, rv.Tx)
-		x.Chain = fmt.Sprintf("@%d → revertido por @%d", rv.Tx, rv.RevertTx)
+		x.Chain = textos.EntregaDRevertedBy.T(ctx, rv.Tx, rv.RevertTx)
 		if x.FixTx != 0 {
-			x.Chain += fmt.Sprintf(" → arreglado por @%d", x.FixTx)
+			x.Chain += textos.EntregaDFixedBy.T(ctx, x.FixTx)
 		}
 		vm.Reverts = append(vm.Reverts, x)
 	}
@@ -171,7 +181,7 @@ func (s *Server) verifyVM(w http.ResponseWriter, r *http.Request, ref vbase.Proj
 	before, _ := strconv.ParseUint(r.URL.Query().Get("antes"), 10, 64)
 	if rs, err := memo(s.cache, fmt.Sprintf("runs:%s:%d", s.llave(ctx, p), before), 3*time.Second, func() (jigd.Runs, error) { return s.jd.Runs(ctx, p.JigdProject, 12, before) }); err == nil {
 		for _, ru := range rs.Runs {
-			vm.Runs = append(vm.Runs, vcuentas.RunVM{ID: ru.RunID, At: time.UnixMilli(ru.FinishedMs), OK: ru.OK, Scope: ru.Scope, Tip: ru.Tip, Duration: vbase.FmtDur(ru.FinishedMs - ru.StartedMs),
+			vm.Runs = append(vm.Runs, vcuentas.RunVM{ID: ru.RunID, At: time.UnixMilli(ru.FinishedMs), OK: ru.OK, Scope: ru.Scope, Tip: ru.Tip, Duration: vadmin.DurIn(ctx, vbase.FmtDur(ru.FinishedMs-ru.StartedMs)),
 				From: ru.Covers.From, To: ru.Covers.To, Fail: ru.Counts.Fail, Flaky: ru.Counts.Flaky})
 		}
 		vm.RunsKept = rs.Kept
@@ -182,7 +192,7 @@ func (s *Server) verifyVM(w http.ResponseWriter, r *http.Request, ref vbase.Proj
 	for _, h := range v.History {
 		pi := vcuentas.PastIncident{ID: h.ID, Reason: vcuentas.ReasonLabel(h.Reason), Opened: time.UnixMilli(h.OpenedMs)}
 		if h.ClosedMs > 0 {
-			pi.Length = vbase.FmtDur(h.ClosedMs - h.OpenedMs)
+			pi.Length = vadmin.DurIn(ctx, vbase.FmtDur(h.ClosedMs-h.OpenedMs))
 		}
 		if h.ClosedBy != nil {
 			pi.ClosedBy = *h.ClosedBy
@@ -225,7 +235,7 @@ func (s *Server) incidentClaimed(ctx context.Context, p store.Project, id int64)
 func (s *Server) claimIncident(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	ctx := r.Context()
 	if u == nil || !s.authz.Can(ctx, actorOf(u), authz.ProjectLand, authz.ProjectRes(ref.Project)) {
-		s.fail(w, r, http.StatusForbidden, "No puedes tomar este incidente", "Hace falta ser miembro del proyecto con permiso de escritura.")
+		s.fail(w, r, http.StatusForbidden, textos.EntregaDCantClaim.T(r.Context()), textos.EntregaDNeedWriter.T(r.Context()))
 		return
 	}
 	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
@@ -245,17 +255,17 @@ func (s *Server) claimIncident(w http.ResponseWriter, r *http.Request, ref vbase
 		return
 	}
 	if !rows[i].Open {
-		s.fail(w, r, http.StatusConflict, "Ese incidente ya está cerrado", "No hay nada que tomar.")
+		s.fail(w, r, http.StatusConflict, textos.EntregaDIncidentClosed.T(r.Context()), textos.EntregaDNothingToClaim.T(r.Context()))
 		return
 	}
 	_, _, err = incidentes.Tomar(ctx, s.q, ref.Project.ID, id, u.ID, "", time.Now())
 	var taken *incidentes.Tomado
 	switch {
 	case errors.As(err, &taken):
-		s.fail(w, r, http.StatusConflict, "Ya lo tiene otro", taken.Error())
+		s.fail(w, r, http.StatusConflict, textos.EntregaDTakenByOther.T(r.Context()), taken.Mensaje(r.Context()))
 		return
 	case err != nil:
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos guardar que tomas el incidente", err.Error())
+		s.fail(w, r, http.StatusInternalServerError, textos.EntregaDClaimFailed.T(r.Context()), err.Error())
 		return
 	}
 	s.audit.Log(ctx, audit.Event{OrgID: &ref.Project.OrgID, Action: "incident.claim", ResourceKind: "incident", ResourceID: ref.Project.Slug + "/" + strconv.FormatInt(id, 10), IP: clientIP(r),
@@ -273,7 +283,7 @@ func (s *Server) releaseIncident(w http.ResponseWriter, r *http.Request, ref vba
 	ctx := r.Context()
 	p := ref.Project
 	if u == nil || !s.authz.Can(ctx, actorOf(u), authz.ProjectLand, authz.ProjectRes(p)) {
-		s.fail(w, r, http.StatusForbidden, "No puedes soltar este incidente", "Hace falta ser miembro del proyecto con permiso de escritura.")
+		s.fail(w, r, http.StatusForbidden, textos.EntregaDCantRelease.T(r.Context()), textos.EntregaDNeedWriter.T(r.Context()))
 		return
 	}
 	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
@@ -287,14 +297,14 @@ func (s *Server) releaseIncident(w http.ResponseWriter, r *http.Request, ref vba
 		return
 	}
 	if err == nil && o.UserID != u.ID && !s.authz.Can(ctx, actorOf(u), authz.ProjectSettings, authz.ProjectRes(p)) {
-		s.fail(w, r, http.StatusForbidden, "No puedes soltar este incidente", "Solo su dueño o quien gestiona el proyecto.")
+		s.fail(w, r, http.StatusForbidden, textos.EntregaDCantRelease.T(r.Context()), textos.EntregaDOwnerOrManager.T(r.Context()))
 		return
 	}
 	if err == nil {
 		_, err = s.q.ReleaseIncidentClaim(ctx, store.ReleaseIncidentClaimParams{ProjectID: p.ID, IncidentID: id, UserID: o.UserID})
 	}
 	if err != nil {
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos soltar el incidente", err.Error())
+		s.fail(w, r, http.StatusInternalServerError, textos.EntregaDReleaseFailed.T(r.Context()), err.Error())
 		return
 	}
 	s.audit.Log(ctx, audit.Event{OrgID: &p.OrgID, Action: "incident.release", ResourceKind: "incident", ResourceID: p.Slug + "/" + strconv.FormatInt(id, 10), IP: clientIP(r),

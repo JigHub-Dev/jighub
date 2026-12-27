@@ -177,7 +177,7 @@ func (g *GitHub) Discussions(ctx context.Context, fn func(Discussion, int) error
 			return true, err
 		}
 		if out.Repository == nil {
-			return true, &PermanentError{Code: CodeNotFound, Msg: "GitHub no encontró el repositorio"}
+			return true, &PermanentError{Code: CodeNotFound, Msg: "GitHub no encontró el repositorio"} // idioma: no (se guarda en la migración)
 		}
 		if !out.Repository.HasDiscussionsEnabled {
 			return false, nil
@@ -196,7 +196,7 @@ func (g *GitHub) Discussions(ctx context.Context, fn func(Discussion, int) error
 		}
 		vars["after"] = list.PageInfo.EndCursor
 	}
-	return true, overLimit("la lista de discusiones del origen no acaba")
+	return true, overLimit("la lista de discusiones del origen no acaba") // idioma: no (se guarda en la migración)
 }
 
 func (x ghDiscussion) neutral() Discussion {

@@ -20,9 +20,9 @@ import (
 
 func init() {
 	for k, v := range map[string][2]string{
-		"recordatorio":         {"ok", "Te lo recordaremos en «Para mirar»."},
-		"recordatorio-quitado": {"ok", "Recordatorio quitado."},
-		"recordatorio-no":      {"aviso", "Elige una fecha futura, de aquí a un año."},
+		"recordatorio":         {"ok", "Te lo recordaremos en «Avisos»."},              // idioma: no (pendiente: flashTexts, ver textos.EnjambreParteFlash*)
+		"recordatorio-quitado": {"ok", "Recordatorio quitado."},                        // idioma: no (pendiente: flashTexts, ver textos.EnjambreParteFlash*)
+		"recordatorio-no":      {"aviso", "Elige una fecha futura, de aquí a un año."}, // idioma: no (pendiente: flashTexts, ver textos.EnjambreParteFlash*)
 	} {
 		flashTexts[k] = v
 	}

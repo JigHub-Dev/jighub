@@ -57,13 +57,13 @@ func memoria(r io.Reader) (int, error) {
 		return 0, err
 	}
 	if total <= 0 {
-		return 0, errors.New("salud: sin datos de memoria")
+		return 0, errors.New("salud: sin datos de memoria") // idioma: no, registro
 	}
 	return int(free * 100 / total), nil
 }
 
 // ErrCertificado es un certificado que no es de la dirección pública.
-var ErrCertificado = errors.New("salud: el certificado no es de esta dirección")
+var ErrCertificado = errors.New("salud: el certificado no es de esta dirección") // idioma: no, registro
 
 // CertificadoDe da cuándo vence el certificado que sirve base, o nil si base no es https o es esta misma máquina. Recuerda la
 // respuesta una hora (un fallo, cinco minutos).
@@ -113,7 +113,7 @@ func leerCertificado(ctx context.Context, host, port string) (time.Time, error) 
 	defer conn.Close()
 	certs := conn.(*tls.Conn).ConnectionState().PeerCertificates
 	if len(certs) == 0 {
-		return time.Time{}, errors.New("salud: el servidor no mandó certificado")
+		return time.Time{}, errors.New("salud: el servidor no mandó certificado") // idioma: no, registro
 	}
 	if err := certs[0].VerifyHostname(host); err != nil {
 		return time.Time{}, ErrCertificado
@@ -128,7 +128,7 @@ func Latido(target string) func(ctx context.Context) error {
 	return func(ctx context.Context) error {
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
 		if err != nil {
-			return errors.New("la dirección no vale")
+			return errors.New("la dirección no vale") // idioma: no, registro
 		}
 		return pedir(client, req)
 	}
@@ -145,7 +145,7 @@ func Webhook(target string) func(ctx context.Context, key, title, body string) e
 		}
 		req, err := http.NewRequestWithContext(ctx, http.MethodPost, target, bytes.NewReader(payload))
 		if err != nil {
-			return errors.New("la dirección no vale")
+			return errors.New("la dirección no vale") // idioma: no, registro
 		}
 		req.Header.Set("Content-Type", "application/json")
 		return pedir(client, req)
@@ -164,12 +164,12 @@ func pedir(client *http.Client, req *http.Request) error {
 		if errors.As(err, &op) {
 			err = op.Err
 		}
-		return fmt.Errorf("no se pudo conectar: %w", err)
+		return fmt.Errorf("no se pudo conectar: %w", err) // idioma: no, registro
 	}
 	defer resp.Body.Close()
 	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<16))
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
-		return fmt.Errorf("respondió %d", resp.StatusCode)
+		return fmt.Errorf("respondió %d", resp.StatusCode) // idioma: no, registro
 	}
 	return nil
 }

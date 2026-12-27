@@ -10,7 +10,7 @@ comentar y revisar siguen igual: lo que no se puede es meter cambios. Sobre prop
 
 ## Poner una ventana
 
-En el proyecto, **Ajustes, Congelación**. La pone una persona que administra el proyecto. Se dice:
+En el proyecto, **Ajustes > Cambios > Congelación**. La pone una persona que administra el proyecto. Se dice:
 
 - **Qué se congela**: todo el proyecto o un solo tronco.
 - **Desde y hasta**, siempre en UTC. Sin «desde», empieza ahora. Dura como mucho 92 días.
@@ -28,7 +28,7 @@ agente puede verlas, no ponerlas, quitarlas ni pedir un pase.
 
 ## Toda la organización
 
-Un dueño puede congelar a la vez todos los proyectos: en la organización, **Reglas, Congelación de toda la organización**
+Un dueño puede congelar a la vez todos los proyectos: en la organización, **Cambios > Congelación**
 (`/orgs/{org}/congelacion`). Se elige cada proyecto entero o solo su tronco principal. En cada proyecto sale como una ventana
 más, con sus pases, y no se quita desde él: se quita entera desde la organización. El proyecto que se cree, se desarchive o
 llegue mientras dura la recibe en un minuto aproximadamente. Caben 10 sin acabar.
@@ -57,7 +57,7 @@ Depende de si el jig de tu instalación aplica las ventanas. La página **Congel
 
 jighub le pasa cada ventana y es jig quien la hace cumplir: se frena la web, la API y `jig`, por red y por el socket local, sea
 de todo el proyecto o de un solo tronco. El verificador de jig tampoco revierte en un tronco congelado: abre un incidente que
-espera a una persona y sale en **Para mirar**.
+espera a una persona y sale en **Inicio**.
 
 En una ventana de todo el proyecto, los troncos cortos de las propuestas siguen abiertos solo si el jig de tu instalación sabe
 dejarlos fuera: se pueden subir versiones nuevas, pero no unirlas. Con uno que no sabe, jig los cierra también y hasta que acabe
@@ -95,7 +95,7 @@ unirlas.
 ## Si algo entra de todos modos
 
 Cuando un cambio entra en un tronco congelado, `principal` u otro (por el socket local, con un jig que no aplica la ventana o
-con un permiso entregado justo antes), quien mantiene el proyecto lo ve en **Para mirar** como «Reglas saltadas» y queda en la
+con un permiso entregado justo antes), quien mantiene el proyecto lo ve en **Avisos** como «Reglas saltadas» y queda en la
 auditoría. Si había un pase abierto en ese momento, solo queda en la auditoría. No se revierte nada solo.
 
 ## Por la API

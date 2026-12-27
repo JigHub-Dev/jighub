@@ -6,7 +6,6 @@ package accounts
 
 import (
 	"context"
-	"fmt"
 	"strings"
 	"time"
 
@@ -15,6 +14,7 @@ import (
 
 	"jighub/internal/conv"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // RepeatedLinksPerDay es cuántas veces en 24 horas puede escribir una cuenta (con sus agentes) el mismo texto con enlaces.
@@ -51,6 +51,7 @@ func (l *TextLimit) Repeated(ctx context.Context, q *store.Queries, project, by 
 	if n < RepeatedLinksPerDay {
 		return nil
 	}
-	return &Error{Kind: KindRate, Retry: time.Hour, Msg: fmt.Sprintf("Ya escribiste este mismo texto con enlaces %d veces en 24 horas (lo de tus agentes cuenta). "+
-		"Cambia el texto para que hable de esta conversación.", RepeatedLinksPerDay)}
+	e := errCon1(KindRate, textos.OrgHTextoRepetido, RepeatedLinksPerDay)
+	e.Retry = time.Hour
+	return e
 }

@@ -8,6 +8,7 @@ import (
 
 	"jighub/internal/authz"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // ReasonSpam: la cerró como spam quien mantiene el proyecto. Baja la reputación interna de quien responde por ella
@@ -20,7 +21,7 @@ const spamWeight = -10
 // CloseAsSpam cierra como spam una propuesta ajena. Moderar es de personas.
 func (s *Service) CloseAsSpam(ctx context.Context, p store.Project, u store.User, number int, note string) error {
 	if u.Kind == "agent" {
-		return fail("Marcar una propuesta como spam lo hace una persona.")
+		return diTexto(textos.RevisionTroncoSpamSoloPersona)
 	}
 	if err := s.still(ctx, u.ID, authz.ProjectSettings, authz.ProjectRes(p)); err != nil {
 		return err
@@ -30,13 +31,13 @@ func (s *Service) CloseAsSpam(ctx context.Context, p store.Project, u store.User
 		return err
 	}
 	if s.ActsForAuthor(ctx, u.ID, pr) {
-		return fail("La propuesta #%d es tuya o de tu agente: ciérrala sin marcarla como spam.", number)
+		return diTexto1(textos.RevisionTroncoSpamPropia, number)
 	}
 	if err := s.Close(ctx, p, u, number, ReasonSpam, note); err != nil {
 		return err
 	}
 	if root, ok := s.spamRoot(ctx, p, number); ok {
-		_ = s.community.AddMark(ctx, root, "propuesta-spam", spamWeight, &p.ID, fmt.Sprintf("#%d", number), "Propuesta cerrada como spam", &u.ID)
+		_ = s.community.AddMark(ctx, root, "propuesta-spam", spamWeight, &p.ID, fmt.Sprintf("#%d", number), "Propuesta cerrada como spam", &u.ID) // idioma: no (nota que se guarda con la marca)
 	}
 	return nil
 }

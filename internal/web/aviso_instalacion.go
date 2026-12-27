@@ -10,6 +10,7 @@ import (
 	"jighub/internal/accounts"
 	"jighub/internal/aviso"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/ui"
 	"jighub/internal/web/vistas/vadmin"
 	"jighub/internal/web/vistas/vbase"
@@ -79,18 +80,18 @@ func (s *Server) adminAnnouncement(w http.ResponseWriter, r *http.Request, u sto
 	}
 	if err != nil {
 		slog.ErrorContext(r.Context(), "administración: aviso de la instalación", "error", err)
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer el aviso", "Es un fallo nuestro; mira el registro del servidor.")
+		s.fail(w, r, http.StatusInternalServerError, textos.OrgBNoLeerAviso.T(r.Context()), textos.OrgBFalloRegistro.T(r.Context()))
 		return
 	}
-	vm := vadmin.AnnouncementAdminVM{Page: s.adminPage(w, r, u, "Aviso", "Aviso"), Incidents: incidents}
+	vm := vadmin.AnnouncementAdminVM{Page: s.adminPage(w, r, u, textos.OrgBAviso.T(r.Context()), textos.OrgBAviso.T(r.Context())), Incidents: incidents}
 	if found {
 		now := time.Now()
-		vm.Current, vm.State = &a, "A la vista"
+		vm.Current, vm.State = &a, textos.OrgBAlaVista.T(r.Context())
 		switch {
 		case now.Before(a.Starts):
-			vm.State = "Programado"
+			vm.State = textos.OrgBProgramado.T(r.Context())
 		case !a.ActiveAt(now):
-			vm.State = "Terminado"
+			vm.State = textos.OrgBTerminado.T(r.Context())
 		}
 		vm.Text = a.Text
 		if a.ActiveAt(now) || now.Before(a.Starts) {
@@ -139,13 +140,13 @@ func (s *Server) publishAnnouncement(w http.ResponseWriter, r *http.Request, _ s
 		incident, ok3 = &id, err == nil
 	}
 	if !ok1 || !ok2 || !ok3 {
-		s.fail(w, r, http.StatusBadRequest, "No entendimos ese formulario", "Revisa las fechas y el incidente e inténtalo otra vez.")
+		s.fail(w, r, http.StatusBadRequest, textos.OrgBFormNoEntendido.T(r.Context()), textos.OrgBRevisaFechas.T(r.Context()))
 		return
 	}
 	err := s.accounts.PublishAnnouncement(r.Context(), c, r.PostFormValue("texto"), starts, ends, incident)
-	s.announcementDone(w, r, err, "Aviso publicado.")
+	s.announcementDone(w, r, err, textos.OrgBAvisoPublicado.T(r.Context()))
 }
 
 func (s *Server) withdrawAnnouncement(w http.ResponseWriter, r *http.Request, _ store.User, c accounts.Caller) {
-	s.announcementDone(w, r, s.accounts.WithdrawAnnouncement(r.Context(), c), "Aviso quitado.")
+	s.announcementDone(w, r, s.accounts.WithdrawAnnouncement(r.Context(), c), textos.OrgBAvisoQuitado.T(r.Context()))
 }

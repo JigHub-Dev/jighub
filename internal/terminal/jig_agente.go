@@ -74,6 +74,9 @@ func (p *peticion) jigDeAgente() error {
 		return err
 	}
 
+	// Cómo se propone sin poder entrar cambios: es lo que hay que hacer después.
+	proponer := "Lo que cambies en la carpeta se propone con «" + terminalid.Nombre + " propuesta abrir " + p.args[0] + " --titulo T --carpeta .»."
+	sinSesion := false
 	leer := "project:" + ya.JigProject + ":read"
 	c := canje{transporte: p.e.Transporte, ahora: p.e.Ahora, base: s.Servidor, largo: s.Token, alcance: leer + " project:" + ya.JigProject + ":land", clave: clave}
 	tok, r, err := c.pide(p.ctx)
@@ -86,13 +89,20 @@ func (p *peticion) jigDeAgente() error {
 		c.alcance = leer
 		tok, r, err = c.pide(p.ctx)
 		if err == nil && tokenSirve(tok, r) {
-			fmt.Fprintln(p.err, "Solo lectura: "+porQue)
+			fmt.Fprintln(p.err, "Solo lectura: "+porQue+". "+proponer)
 		}
 	}
 	if err != nil {
 		return err
 	}
-	if !tokenSirve(tok, r) {
+	// De un proyecto público solo lleva alcance quien tiene un rol en él: lo demás lo lee sin sesión, también jig.
+	if !tokenSirve(tok, r) && tok.Error == "invalid_scope" && ya.Visibility == "public" {
+		if orden[0] == "land" {
+			return fallo(salidaPermiso, "Sin un rol en este proyecto no entras cambios. "+proponer)
+		}
+		sinSesion = true
+		fmt.Fprintln(p.err, "No tienes un rol en este proyecto público: jig va sin sesión, solo para leer. "+proponer)
+	} else if !tokenSirve(tok, r) {
 		switch tok.Error {
 		case "invalid_grant":
 			return fallo(salidaSesion, linea(tok.Description)+". Pídele a tu responsable que lo mire: no sirve reintentar.")
@@ -102,14 +112,17 @@ func (p *peticion) jigDeAgente() error {
 		}
 		return errorDeCanje(r, tok)
 	}
-	p.ocultos.anota(tok.Access)
-	// Siempre la misma ruta: el jigd local del clon la recibe al arrancar y la relee en cada petición.
-	archivo := filepath.Join(hogar, "token")
-	if err := reemplazar(archivo, strings.NewReader(tok.Access), 0o600); err != nil {
-		return fallo(salidaOtro, "No se pudo escribir en "+hogar+".")
+	var archivo string
+	if !sinSesion {
+		p.ocultos.anota(tok.Access)
+		// Siempre la misma ruta: el jigd local del clon la recibe al arrancar y la relee en cada petición.
+		archivo = filepath.Join(hogar, "token")
+		if err := reemplazar(archivo, strings.NewReader(tok.Access), 0o600); err != nil {
+			return fallo(salidaOtro, "No se pudo escribir en "+hogar+".")
+		}
+		parar := p.renovarCanje(c, archivo, tok)
+		defer parar()
 	}
-	parar := p.renovarCanje(c, archivo, tok)
-	defer parar()
 
 	if len(orden) == 1 && orden[0] == "clone" {
 		orden = []string{"clone", t.Remoto + "/" + ya.JigProject}
@@ -129,6 +142,10 @@ func (p *peticion) jigDeAgente() error {
 	err = cmd.Run()
 	var salio *exec.ExitError
 	if errors.As(err, &salio) {
+		if sinSesion && (orden[0] == "clone" || slices.Contains(orden, "start")) {
+			fmt.Fprintln(p.err, "Si jig pide entrar, esta instalación no deja clonar sin un rol: cambia archivos con «"+terminalid.Nombre+" archivo cambiar» o «"+
+				terminalid.Nombre+" escribir», que quedan como propuesta («"+terminalid.Nombre+" contribuir "+p.args[0]+"»).")
+		}
 		// Sale con el código de jig (3 choque, 5 reintentar, 7 nada que entrar): el agente decide por él. Con --json el «code»
 		// es «jig», porque esos números no son los de jh.
 		f := fallo(salidaOtro, fmt.Sprintf("jig salió con código %d: su mensaje está arriba.", salio.ExitCode()))
@@ -144,7 +161,11 @@ func (p *peticion) jigDeAgente() error {
 	// Tras «clone» y «start» jig enseña cómo seguir con «jig …» a secas, que sin «jig login» no entra.
 	if p.args[1] == "clone" || p.args[1] == "start" {
 		jh := terminalid.Nombre + " jig " + p.args[0] + " -- "
-		fmt.Fprintln(p.err, "Con tu token sigue por aquí («jig» a secas pide «jig login»): "+jh+"start \"tarea\", y dentro de la carpeta que dé, "+jh+"land \"por qué\".")
+		despues := jh + "land \"por qué\"."
+		if sinSesion {
+			despues = "«" + terminalid.Nombre + " propuesta abrir " + p.args[0] + " --titulo T --carpeta .»."
+		}
+		fmt.Fprintln(p.err, "Con tu token sigue por aquí («jig» a secas pide «jig login»): "+jh+"start \"tarea\", y dentro de la carpeta que dé, "+despues)
 	}
 	return nil
 }

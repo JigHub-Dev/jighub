@@ -14,7 +14,9 @@ import (
 	"jighub/internal/accounts"
 	"jighub/internal/audit"
 	"jighub/internal/authz"
+	"jighub/internal/idioma"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 	"jighub/internal/web/vistas/vtrabajo"
 )
@@ -29,10 +31,10 @@ func init() {
 		p.HandleFunc("GET /{org}/{proj}/ajustes/propiedades", s.project(s.projProperties))
 		p.HandleFunc("POST /{org}/{proj}/ajustes/propiedades", s.project(s.projPropertiesSave))
 	})
-	vbase.AuditLabels[audit.OrgPropertyCreated] = "Creó una propiedad de proyectos"
-	vbase.AuditLabels[audit.OrgPropertyChanged] = "Cambió una propiedad de proyectos"
-	vbase.AuditLabels[audit.OrgPropertyDeleted] = "Borró una propiedad de proyectos"
-	vbase.AuditLabels[audit.ProjectPropertiesChanged] = "Cambió las propiedades de un proyecto"
+	vbase.AuditLabels[audit.OrgPropertyCreated] = textos.ProyectoAjustesAuditPropCreada.En(idioma.ES)
+	vbase.AuditLabels[audit.OrgPropertyChanged] = textos.ProyectoAjustesAuditPropCambiada.En(idioma.ES)
+	vbase.AuditLabels[audit.OrgPropertyDeleted] = textos.ProyectoAjustesAuditPropBorrada.En(idioma.ES)
+	vbase.AuditLabels[audit.ProjectPropertiesChanged] = textos.ProyectoAjustesAuditPropProyecto.En(idioma.ES)
 }
 
 func propertyField(d store.OrgProperty) vbase.PropertyField {
@@ -57,10 +59,10 @@ func (s *Server) orgProperties(w http.ResponseWriter, r *http.Request, u store.U
 	defs, err := s.q.ListOrgProperties(r.Context(), org.ID)
 	if err != nil {
 		s.logErr(r, err)
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer las propiedades", "No se cambió nada. Vuelve a cargar la página.")
+		s.fail(w, r, http.StatusInternalServerError, textos.ProyectoAjustesPropNoLeidas.T(r.Context()), textos.ProyectoAjustesRegRecarga.T(r.Context()))
 		return
 	}
-	vm := vtrabajo.OrgPropertiesVM{OrgVM: s.orgBase(w, r, u, c, org, role, "propiedades", "Propiedades")}
+	vm := vtrabajo.OrgPropertiesVM{OrgVM: s.orgBase(w, r, u, c, org, role, "propiedades", textos.ProyectoAjustesPropTitulo.T(r.Context()))}
 	for _, d := range defs {
 		vm.Props = append(vm.Props, propertyField(d))
 	}
@@ -80,7 +82,7 @@ func (s *Server) orgPropertyCreate(w http.ResponseWriter, r *http.Request, _ sto
 		return
 	}
 	_, err := s.accounts.CreateProperty(r.Context(), c, org, propertyInput(r))
-	s.finish(w, r, "/orgs/"+org.Slug+"/propiedades", err, "Propiedad creada.")
+	s.finish(w, r, "/orgs/"+org.Slug+"/propiedades", err, textos.ProyectoAjustesPropCreada.T(r.Context()))
 }
 
 func (s *Server) orgPropertyEdit(w http.ResponseWriter, r *http.Request, _ store.User, c accounts.Caller) {
@@ -94,7 +96,7 @@ func (s *Server) orgPropertyEdit(w http.ResponseWriter, r *http.Request, _ store
 		return
 	}
 	err = s.accounts.UpdateProperty(r.Context(), c, org, id, propertyInput(r))
-	s.finish(w, r, "/orgs/"+org.Slug+"/propiedades", err, "Propiedad guardada.")
+	s.finish(w, r, "/orgs/"+org.Slug+"/propiedades", err, textos.ProyectoAjustesPropGuardada.T(r.Context()))
 }
 
 func (s *Server) orgPropertyDelete(w http.ResponseWriter, r *http.Request, _ store.User, c accounts.Caller) {
@@ -107,11 +109,11 @@ func (s *Server) orgPropertyDelete(w http.ResponseWriter, r *http.Request, _ sto
 		s.notFound(w, r)
 		return
 	}
-	s.finish(w, r, "/orgs/"+org.Slug+"/propiedades", s.accounts.DeleteProperty(r.Context(), c, org, id), "Propiedad borrada.")
+	s.finish(w, r, "/orgs/"+org.Slug+"/propiedades", s.accounts.DeleteProperty(r.Context(), c, org, id), textos.ProyectoAjustesPropBorrada.T(r.Context()))
 }
 
 func (s *Server) projProperties(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
-	base, _, ok := s.settingsBase(w, r, ref, u, "propiedades", "Propiedades")
+	base, _, ok := s.settingsBase(w, r, ref, u, "propiedades", textos.ProyectoAjustesPropTitulo.T(r.Context()))
 	if !ok {
 		return
 	}
@@ -127,7 +129,7 @@ func (s *Server) projProperties(w http.ResponseWriter, r *http.Request, ref vbas
 	}
 	if err != nil {
 		s.logErr(r, err)
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer las propiedades", "No se cambió nada. Vuelve a cargar la página.")
+		s.fail(w, r, http.StatusInternalServerError, textos.ProyectoAjustesPropNoLeidas.T(r.Context()), textos.ProyectoAjustesRegRecarga.T(r.Context()))
 		return
 	}
 	vm := vtrabajo.ProjectPropertiesVM{ProjectSettingsVM: base, CanChange: !ref.Project.ArchivedAt.Valid}
@@ -160,7 +162,7 @@ func (s *Server) projPropertiesSave(w http.ResponseWriter, r *http.Request, ref 
 	if !s.authz.Can(r.Context(), c.Actor, authz.ProjectSettings, authz.ProjectRes(ref.Project)) {
 		to = ref.Base()
 	}
-	s.finish(w, r, to, err, "Propiedades guardadas.")
+	s.finish(w, r, to, err, textos.ProyectoAjustesPropGuardadas.T(r.Context()))
 }
 
 // shownProperties es lo que la lista enseña de un proyecto: lo puesto («nombre: valor») y las obligatorias que le faltan.

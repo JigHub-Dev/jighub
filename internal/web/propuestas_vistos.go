@@ -7,6 +7,7 @@ import (
 	"jighub/internal/authz"
 	"jighub/internal/proposals"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 )
 
@@ -32,10 +33,10 @@ func (s *Server) propViewed(w http.ResponseWriter, r *http.Request, ref vbase.Pr
 		files, _, err := s.props.ViewedFiles(r.Context(), ref.Project, pr, versionQuery(r), u.ID)
 		if err != nil {
 			if proposals.IsUserError(err) {
-				s.writeJSON(w, http.StatusNotFound, map[string]string{"error": err.Error()})
+				s.writeJSON(w, http.StatusNotFound, map[string]string{"error": proposals.Mensaje(r.Context(), err)})
 				return
 			}
-			s.writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "No pudimos leer lo que has visto."})
+			s.writeJSON(w, http.StatusInternalServerError, map[string]string{"error": textos.RevisionPropuestasNoLeimosLoVisto.T(r.Context())})
 			return
 		}
 		out.CanMark = true
@@ -59,15 +60,15 @@ func (s *Server) propPostViewed(w http.ResponseWriter, r *http.Request, ref vbas
 		Seen bool   `json:"seen"`
 	}
 	if err := readInput(r, &in); err != nil || in.Path == "" {
-		s.writeJSON(w, http.StatusBadRequest, map[string]string{"error": "Falta la ruta del archivo."})
+		s.writeJSON(w, http.StatusBadRequest, map[string]string{"error": textos.RevisionPropuestasFaltaLaRuta.T(r.Context())})
 		return
 	}
 	if err := s.props.MarkViewed(r.Context(), ref.Project, pr, versionQuery(r), u.ID, []string{in.Path}, false, in.Seen); err != nil {
 		if proposals.IsUserError(err) {
-			s.writeJSON(w, http.StatusUnprocessableEntity, map[string]string{"error": err.Error()})
+			s.writeJSON(w, http.StatusUnprocessableEntity, map[string]string{"error": proposals.Mensaje(r.Context(), err)})
 			return
 		}
-		s.writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "No pudimos guardar lo que has visto. Reintenta."})
+		s.writeJSON(w, http.StatusInternalServerError, map[string]string{"error": textos.RevisionPropuestasNoGuardamosLoVisto.T(r.Context())})
 		return
 	}
 	s.writeJSON(w, http.StatusOK, map[string]any{"path": in.Path, "seen": in.Seen})

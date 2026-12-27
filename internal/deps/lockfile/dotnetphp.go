@@ -75,7 +75,7 @@ func parseNuGet(ctx context.Context, b *builder, data []byte) error {
 		return err
 	}
 	if lock.Version == 0 && lock.Dependencies == nil {
-		return errors.New("no es un packages.lock.json de NuGet")
+		return errors.New("no es un packages.lock.json de NuGet") // idioma: no
 	}
 	seen := 0
 	for _, target := range slices.Sorted(maps.Keys(lock.Dependencies)) {

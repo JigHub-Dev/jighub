@@ -14,6 +14,8 @@ import (
 	"github.com/yuin/goldmark/renderer/html"
 	"github.com/yuin/goldmark/text"
 	"github.com/yuin/goldmark/util"
+
+	"jighub/internal/idioma"
 )
 
 // RichOptions son los ajustes de un render de conversación que cambian de un texto a otro.
@@ -32,6 +34,8 @@ type RichOptions struct {
 	Suggest *Suggest
 	// Wiki, si no es nil, activa los enlaces `[[Título]]` y resuelve las direcciones relativas contra la wiki (wiki.go).
 	Wiki *WikiLinks
+	// Lang es el idioma de los rótulos de las casillas; lo pone RenderRichWith a partir de Ctx (que no viaja al pintor).
+	Lang idioma.Lengua
 }
 
 // SubTask es un sub-issue para pintar la casilla que lo nombra.
@@ -72,6 +76,11 @@ type richState struct {
 	RichOptions
 	tasks       int // casillas marcables pintadas
 	suggestions int // bloques suggestion pintados
+}
+
+// said es el contexto en el que se escriben los rótulos.
+func (st *richState) said() context.Context {
+	return idioma.Con(context.Background(), string(st.Lang))
 }
 
 // stateOf recupera los ajustes del render desde cualquier nodo.
@@ -143,9 +152,9 @@ var rich = goldmark.New(
 		noRawHTML{},
 		extension.NewFootnote(
 			extension.WithFootnoteIDPrefixFunction(footnotePrefix),
-			extension.WithFootnoteLinkTitle("Ir a la nota ^^"),
-			extension.WithFootnoteBacklinkTitle("Volver al texto"),
-			extension.WithFootnoteBacklinkHTML(`<span aria-hidden="true">&#x21a9;&#xfe0e;</span><span class="sr">Volver al texto</span>`),
+			extension.WithFootnoteLinkTitle("Ir a la nota ^^"),                                                                            // idioma: no: se traduce al pintar (EnIdioma)
+			extension.WithFootnoteBacklinkTitle("Volver al texto"),                                                                        // idioma: no: se traduce al pintar (EnIdioma)
+			extension.WithFootnoteBacklinkHTML(`<span aria-hidden="true">&#x21a9;&#xfe0e;</span><span class="sr">Volver al texto</span>`), // idioma: no: se traduce al pintar (EnIdioma)
 		),
 		refExtension{},
 		autolinkExtension{},

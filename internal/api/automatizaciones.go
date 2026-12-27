@@ -18,8 +18,7 @@ import (
 	"jighub/internal/store"
 )
 
-// Automatizaciones de issues y tableros (docs/diseno/AUTOMATIZACIONES.md). Todas las rutas piden `project.settings`; mover y
-// archivar en un tablero, además `org.project.create`.
+// Automatizaciones de issues (docs/diseno/AUTOMATIZACIONES.md). Todas las rutas piden `project.settings`.
 
 // AutomationTools es el servicio que necesita la API de automatizaciones. Se conecta con SetAutomations porque nace después
 // que la API.
@@ -49,16 +48,13 @@ func (a *API) SetAutomations(t AutomationTools) {
 type automationJSON struct {
 	ID             string     `json:"id"`
 	Trigger        string     `json:"trigger"` // labeled | opened | fixed | closed | stale
-	Action         string     `json:"action"`  // assign | move | label | archive | notify | queue | due | unassign
+	Action         string     `json:"action"`  // assign | label | notify | queue | due | unassign
 	Label          string     `json:"label,omitempty"`
 	Days           int        `json:"days,omitempty"`
 	Assignee       string     `json:"assignee,omitempty"`
-	Board          int        `json:"board,omitempty"`
-	Field          string     `json:"field,omitempty"`
-	Option         string     `json:"option,omitempty"`
 	Description    string     `json:"description"`
 	Enabled        bool       `json:"enabled"`
-	DisabledReason string     `json:"disabled_reason,omitempty"` // permiso | etiqueta | tablero | asignado | token
+	DisabledReason string     `json:"disabled_reason,omitempty"` // permiso | etiqueta | asignado | token | retirada
 	Owner          string     `json:"owner,omitempty"`
 	TokenLimited   bool       `json:"token_limited"` // actúa con los límites del token con el que se creó o encendió
 	CreatedAt      time.Time  `json:"created_at"`
@@ -79,9 +75,6 @@ type automationIn struct {
 	Label    string `json:"label,omitempty"`
 	Days     int    `json:"days,omitempty"`
 	Assignee string `json:"assignee,omitempty"`
-	Board    int    `json:"board,omitempty"`
-	Field    string `json:"field,omitempty"`
-	Option   string `json:"option,omitempty"`
 	AddLabel string `json:"add_label,omitempty"`
 	Priority string `json:"priority,omitempty"` // queue: alta, normal o baja
 }
@@ -125,7 +118,7 @@ func automationView(r automations.Rule) automationJSON {
 		priority = issues.PriorityLabel(r.Priority)
 	}
 	return automationJSON{Priority: priority, ID: r.ID.String(), Trigger: r.Trigger, Action: r.Action, Label: r.Label, Days: r.Days, Assignee: r.Assignee,
-		Board: r.Board, Field: r.Field, Option: r.Option, Description: "Cuando " + r.When() + ", " + r.Then() + ".", Enabled: r.Enabled,
+		Description: "Cuando " + r.When() + ", " + r.Then() + ".", Enabled: r.Enabled,
 		DisabledReason: r.Reason, Owner: r.Owner, TokenLimited: r.TokenLimited(), CreatedAt: r.CreatedAt, ThrottledAt: r.ThrottledAt, AddLabel: r.AddLabel,
 		DisabledReasonText: automations.ReasonText(r.Reason), Waiting: r.Hold, WaitingReason: automations.HoldText(r.Hold)}
 }
@@ -206,9 +199,8 @@ func (a *automationAPI) automationPreview(w http.ResponseWriter, r *http.Request
 	}
 	v := r.URL.Query()
 	days, _ := strconv.Atoi(v.Get("days"))
-	board, _ := strconv.Atoi(v.Get("board"))
 	p, err := a.Automations.Preview(r.Context(), c.actor, cp, automations.Input{Trigger: v.Get("trigger"), Action: v.Get("action"),
-		Label: v.Get("label"), Days: days, Assignee: v.Get("assignee"), Board: board, Field: v.Get("field"), Option: v.Get("option"),
+		Label: v.Get("label"), Days: days, Assignee: v.Get("assignee"),
 		AddLabel: v.Get("add_label"), Priority: v.Get("priority")})
 	if err != nil {
 		a.failAutomation(w, err)

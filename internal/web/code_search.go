@@ -14,6 +14,7 @@ import (
 	"jighub/internal/codesearch"
 	"jighub/internal/jigd"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/tope"
 	"jighub/internal/web/vistas/vbase"
 	"jighub/internal/web/vistas/vcodigo"
@@ -247,7 +248,7 @@ func (s *Server) search(ctx context.Context, ref vbase.ProjectRef, st vbase.Stat
 	if code > 0 && utf8.RuneCountInString(q.Text) >= 2 && s.semanticReady(ctx, p) {
 		sr, err := s.searchMemo(ctx, p, st.Tip, q.Text, 60)
 		if err != nil {
-			res.Err = "No pudimos buscar en el código. " + jigd.Plain(err)
+			res.Err = textos.CodigoBuscaCodeSearchFailed.T(ctx) + " " + jigd.PlainIn(ctx, err)
 		} else if sr.Engine.Semantic {
 			for _, c := range sr.Code {
 				if !pathsMatch(q.Paths, c.Path) || (len(q.Paths) == 0 && isNoise(c.Path)) {
@@ -270,7 +271,9 @@ func (s *Server) search(ctx context.Context, ref vbase.ProjectRef, st vbase.Stat
 	s.markDeclaredHits(ctx, p, res.Changes)
 	s.titleMotives(ctx, p.ID, motiveFields(res.Changes, func(h *vcodigo.ChangeHit) *string { return &h.Motive })...)
 	autoria.Firmar(ctx, s.q, p.ID, res.Changes, func(h *vcodigo.ChangeHit) uint64 { return h.Tx },
-		func(h *vcodigo.ChangeHit, f autoria.Firma) { h.Agent, h.Aparte = f.Autor, f.Aparte() })
+		func(h *vcodigo.ChangeHit, f autoria.Firma) {
+			h.Agent, h.Aparte = f.Autor, textos.ProyectoBaseAAparte(ctx, f.UnidaPor, f.Con)
+		})
 	for i := range res.Code {
 		res.Code[i].Href = vbase.CodeLinks{Base: ref.Base(), Tx: st.Tip}.PermaFile(res.Code[i].Path) + "#" + lineRange(res.Code[i].Start, res.Code[i].End)
 	}
@@ -520,7 +523,7 @@ func (s *Server) searchPage(w http.ResponseWriter, r *http.Request, ref vbase.Pr
 		return
 	}
 	ctx := r.Context()
-	pg, err := s.projectPage(ctx, ref, u, "buscar", "Buscar", vbase.Crumb{Label: "Buscar"})
+	pg, err := s.projectPage(ctx, ref, u, "buscar", textos.CodigoBuscaSearch.T(ctx), vbase.Crumb{Label: textos.CodigoBuscaSearch.T(ctx)})
 	if err != nil {
 		s.jigdFail(w, r, err)
 		return
@@ -549,7 +552,7 @@ func (s *Server) searchPage(w http.ResponseWriter, r *http.Request, ref vbase.Pr
 		_ = s.refreshInline(ctx, ref.Project, pg.Status.Tip)
 		vm.Res = s.search(ctx, ref, *pg.Status, parseQuery(raw), 30, 40, 30)
 		vm.MotiveRefs = s.conv.Autolinks(ctx, ref.Project.ID)
-		vm.Title = raw + " · Buscar · " + ref.Project.Name
+		vm.Title = raw + " · " + textos.CodigoBuscaSearch.T(ctx) + " · " + ref.Project.Name
 	}
 	tope.Heavy.Yield(ctx, searchPageMemory) // ya buscó: quien lea despacio la página no retiene lo de una búsqueda
 	s.render(w, r, http.StatusOK, vcodigo.SearchPageView(vm))

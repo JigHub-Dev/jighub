@@ -22,6 +22,7 @@ import (
 	"jighub/internal/conv"
 	"jighub/internal/deployments"
 	"jighub/internal/enclaro"
+	"jighub/internal/idioma"
 	"jighub/internal/issues"
 	"jighub/internal/jigd"
 	"jighub/internal/notify"
@@ -30,12 +31,13 @@ import (
 	"jighub/internal/store"
 	"jighub/internal/tapado"
 	"jighub/internal/tasks"
+	"jighub/internal/textos"
 	"jighub/internal/topesagente"
 )
 
 const (
 	// StalledAfter es el tiempo sin señal tras el cual una carpeta cuenta como parada; la de un subagente, que vive minutos,
-	// antes. El aviso a «Para mirar» espera más (notify.StalledAfter): aquí quien mira ya está mirando.
+	// antes. El aviso a «Avisos» espera más (notify.StalledAfter): aquí quien mira ya está mirando.
 	StalledAfter      = 30 * time.Minute
 	ChildStalledAfter = 10 * time.Minute
 
@@ -72,14 +74,22 @@ const (
 	SaysStuck   Kind = "agent_stuck" // lo dice el propio agente (issues.AgentLine): es su palabra
 )
 
-var labels = map[Kind]string{
-	Question: "Pregunta", Approval: "Aprobación", HeldChange: "Retenido", Deployment: "Despliegue", Task: "Tarea", Limit: "Tope", Budget: "Presupuesto",
-	Red: "Tronco en rojo", Alert: "Atasco", Conflict: "Choque", CheckFailed: "No compiló", Refused: "Rechazado", QueueStuck: "Cola atascada",
-	Blocked: "No pudo entrar", Cut: "Tropiezo", Stalled: "Parado", NoSignal: "Sin latido", SaysStuck: "Dice que está atascado",
+var labels = map[Kind]idioma.Texto{
+	Question: textos.EnjambreAccesoVistaPregunta, Approval: textos.EnjambreAccesoVistaAprobacion, HeldChange: textos.EnjambreAccesoVistaRetenido,
+	Deployment: textos.EnjambreAccesoVistaDespliegue, Task: textos.EnjambreAccesoVistaTarea, Limit: textos.EnjambreAccesoVistaTope,
+	Budget: textos.EnjambreAccesoVistaPresupuesto, Red: textos.EnjambreAccesoVistaTroncoRojo, Alert: textos.EnjambreAccesoVistaAtasco,
+	Conflict: textos.EnjambreAccesoVistaChoque, CheckFailed: textos.EnjambreAccesoVistaNoCompilo, Refused: textos.EnjambreAccesoVistaRechazado,
+	QueueStuck: textos.EnjambreAccesoVistaColaAtascada, Blocked: textos.EnjambreAccesoVistaNoPudoEntrar, Cut: textos.EnjambreAccesoVistaTropiezo,
+	Stalled: textos.EnjambreAccesoVistaParado, NoSignal: textos.EnjambreAccesoVistaSinLatido, SaysStuck: textos.EnjambreAccesoVistaDiceAtascado,
 }
 
 // Label es cómo se llama la clase en pantalla.
-func (k Kind) Label() string { return cmp.Or(labels[k], string(k)) }
+func (k Kind) Label(ctx context.Context) string {
+	if t, ok := labels[k]; ok {
+		return t.T(ctx)
+	}
+	return string(k)
+}
 
 // Item es una cosa atascada o que espera a una persona.
 type Item struct {
@@ -254,46 +264,46 @@ func line(s string) string {
 func (g *gather) verification() {
 	v, err := g.JD.VerifyFull(g.ctx, g.p.JigdProject)
 	if err != nil {
-		g.missing("la verificación", err)
+		g.missing(textos.EnjambreAccesoVistaFuenteVerificacion.T(g.ctx), err)
 		g.view.VerifyFailed = true
 		return
 	}
 	g.view.Verify = &v
 	href := g.base + "/verificacion"
 	if in := v.Incident; in != nil {
-		i := Item{Kind: Red, ID: strconv.FormatInt(in.ID, 10), Title: cmp.Or(in.Summary, in.Reason, "las pruebas fallan"), Since: at(in.OpenedMs), Path: href}
+		i := Item{Kind: Red, ID: strconv.FormatInt(in.ID, 10), Title: cmp.Or(in.Summary, in.Reason, textos.EnjambreAccesoVistaPruebasFallan.T(g.ctx)), Since: at(in.OpenedMs), Path: href}
 		if in.Responsible != nil {
 			i.Agent = in.Responsible.Agent
 		}
 		g.stuck(i)
 	}
 	for _, h := range v.Held {
-		title := "@" + strconv.FormatUint(h.Tx, 10) + " sin revertir: alguien decide si se deshace"
+		title := textos.EnjambreAccesoVistaSinRevertir.T(g.ctx, h.Tx)
 		if back := enclaro.Volvio(h.RevertedBy, h.BackBy, h.BackPaths, line); back != "" {
-			title = "@" + strconv.FormatUint(h.Tx, 10) + " " + back + ": alguien decide qué hacer"
+			title = textos.EnjambreAccesoVistaDecideQueHacer.T(g.ctx, h.Tx, back)
 		}
 		if len(h.Tests) > 0 {
-			title += ". Fallan: " + strings.Join(h.Tests, ", ")
+			title += textos.EnjambreAccesoVistaFallan.T(g.ctx, strings.Join(h.Tests, ", "))
 		}
 		g.wait(Item{Kind: HeldChange, ID: "@" + strconv.FormatUint(h.Tx, 10), Agent: h.Agent, Title: title, Since: at(h.TimeMs), Path: href})
 	}
 }
 
 // taskOf es lo que dice la carpeta que está haciendo.
-func taskOf(f jigd.Folder) string {
+func taskOf(ctx context.Context, f jigd.Folder) string {
 	switch {
 	case f.Subtask != nil && *f.Subtask != "":
 		return *f.Subtask
 	case f.Task != nil && *f.Task != "":
 		return *f.Task
 	}
-	return "sin tarea declarada"
+	return textos.EnjambreAccesoVistaSinTarea.T(ctx)
 }
 
 func (g *gather) folderSigns() {
 	board, err := g.JD.Board(g.ctx, g.p.JigdProject)
 	if err != nil { // sin tablero quedan las fotos de `folders`
-		g.missing("el tablero", err)
+		g.missing(textos.EnjambreAccesoVistaFuenteTablero.T(g.ctx), err)
 		board = jigd.Board{}
 	}
 	signs := Signs(g.folders, board, g.now)
@@ -303,7 +313,7 @@ func (g *gather) folderSigns() {
 		if !ok {
 			continue
 		}
-		i := Item{ID: f.Folder, Agent: *f.Agent, Title: taskOf(f), Since: s.Last, Path: g.base + "/enjambre"}
+		i := Item{ID: f.Folder, Agent: *f.Agent, Title: taskOf(g.ctx, f), Since: s.Last, Path: g.base + "/enjambre"}
 		switch {
 		case s.NoSignal:
 			i.Kind = NoSignal
@@ -320,7 +330,7 @@ func (g *gather) folderSigns() {
 func (g *gather) queue() {
 	q, err := g.JD.Queue(g.ctx, g.p.JigdProject)
 	if err != nil {
-		g.missing("la cola de land", err)
+		g.missing(textos.EnjambreAccesoVistaFuenteCola.T(g.ctx), err)
 		g.view.QueueFailed = true
 		return
 	}
@@ -354,7 +364,7 @@ func (g *gather) queue() {
 			default:
 				continue
 			}
-			g.stuck(Item{Kind: kind, ID: m.Folder, Agent: m.Agent, Title: cmp.Or(m.Task, taskOf(f)), Since: at(b.StartedMs + b.TookMs), Path: href})
+			g.stuck(Item{Kind: kind, ID: m.Folder, Agent: m.Agent, Title: cmp.Or(m.Task, taskOf(g.ctx, f)), Since: at(b.StartedMs + b.TookMs), Path: href})
 		}
 	}
 	limit := notify.StuckAfter.Milliseconds()
@@ -365,17 +375,17 @@ func (g *gather) queue() {
 				agents = append(agents, m.Agent)
 			}
 		}
-		fase := "uniéndose"
+		fase := textos.EnjambreAccesoVistaUniendose.T(g.ctx)
 		if r.Phase == "check" {
-			fase = "compilando"
+			fase = textos.EnjambreAccesoVistaCompilando.T(g.ctx)
 		}
-		g.stuck(Item{Kind: QueueStuck, ID: "lote " + strconv.FormatInt(r.BatchID, 10), Title: "El lote de " + strings.Join(agents, ", ") + " sigue " + fase,
+		g.stuck(Item{Kind: QueueStuck, ID: "lote " + strconv.FormatInt(r.BatchID, 10), Title: textos.EnjambreAccesoVistaLoteSigue.T(g.ctx, strings.Join(agents, ", "), fase), // idioma: no
 			Since: at(r.StartedMs), Path: href})
 		return // quien espera detrás espera por este lote
 	}
 	for _, w := range q.Waiting {
 		if w.SinceMs > limit {
-			g.stuck(Item{Kind: QueueStuck, ID: w.Folder, Agent: w.Agent, Title: "Espera su turno para entrar: " + w.Task,
+			g.stuck(Item{Kind: QueueStuck, ID: w.Folder, Agent: w.Agent, Title: textos.EnjambreAccesoVistaEsperaTurno.T(g.ctx, w.Task),
 				Since: g.now.Add(-time.Duration(w.SinceMs) * time.Millisecond), Path: href})
 		}
 	}
@@ -384,12 +394,12 @@ func (g *gather) queue() {
 func (g *gather) approvals() {
 	list, err := g.JD.Approvals(g.ctx, g.p.JigdProject)
 	if err != nil {
-		g.missing("las aprobaciones", err)
+		g.missing(textos.EnjambreAccesoVistaFuenteAprobaciones.T(g.ctx), err)
 		return
 	}
 	others, err := approvals.Others(g.ctx, g.JD, g.p.JigdProject)
 	if err != nil { // lo de principal no se pierde porque otro tronco no conteste
-		g.missing("las aprobaciones de otros troncos", err)
+		g.missing(textos.EnjambreAccesoVistaFuenteAprobacionesOtros.T(g.ctx), err)
 	}
 	held := make([]approvals.Held, 0, len(list)+len(others))
 	for _, a := range list {
@@ -399,7 +409,7 @@ func (g *gather) approvals() {
 		a := h.Approval
 		i := Item{ID: approvals.Subject(h.Trunk, a.ID), Agent: a.Agent, Title: tapado.Texto(a.Motive), Since: at(a.CreatedMs), Path: g.base + "/aprobaciones"}
 		if zones := a.Zones(); len(zones) > 0 {
-			i.Title += " (zona " + strings.Join(zones, ", ") + ")"
+			i.Title += textos.EnjambreAccesoVistaZonas.T(g.ctx, strings.Join(zones, ", "))
 		}
 		switch {
 		case a.Pending():
@@ -418,7 +428,7 @@ func (g *gather) questions() {
 	}
 	list, err := g.Issues.Questions(g.ctx, g.cp, "")
 	if err != nil {
-		g.missing("las preguntas", err)
+		g.missing(textos.EnjambreAccesoVistaFuentePreguntas.T(g.ctx), err)
 		return
 	}
 	for _, q := range list {
@@ -427,7 +437,7 @@ func (g *gather) questions() {
 		}
 		title := q.Text
 		if q.Blocked {
-			title = "Parado hasta que le respondan: " + title
+			title = textos.EnjambreAccesoVistaParadoHastaRespuesta.T(g.ctx, title)
 		}
 		g.wait(Item{Kind: Question, ID: q.ID.String(), Agent: q.Agent, Title: title, Since: q.CreatedAt, Path: g.base + "/preguntas#p-" + q.ID.String()})
 	}
@@ -439,7 +449,7 @@ func (g *gather) deployments() {
 	}
 	envs, err := g.Deployments.Overview(g.ctx, g.p, 0) // sin punta: aquí no se cuenta cuánto van por detrás
 	if err != nil {
-		g.missing("los despliegues", err)
+		g.missing(textos.EnjambreAccesoVistaFuenteDespliegues.T(g.ctx), err)
 		return
 	}
 	for _, e := range envs {
@@ -448,16 +458,16 @@ func (g *gather) deployments() {
 				continue
 			}
 			i := Item{Kind: Deployment, ID: d.ID.String(), Since: d.CreatedAt, Path: g.base + "/entornos/" + url.PathEscape(e.Name)}
-			what := "Desplegar"
+			what := textos.EnjambreAccesoVistaDesplegar
 			if d.Rollback {
-				what = "Volver"
+				what = textos.EnjambreAccesoVistaVolver
 			}
-			i.Title = what + " a @" + strconv.FormatUint(d.Tx, 10) + " en " + e.Name + " espera visto bueno"
+			i.Title = what.T(g.ctx, d.Tx, e.Name)
 			switch {
 			case d.Agent:
 				i.Agent = d.RequestedBy
 			case d.RequestedBy != "":
-				i.Title += "; lo pidió " + d.RequestedBy
+				i.Title += textos.EnjambreAccesoVistaLoPidio.T(g.ctx, d.RequestedBy)
 			}
 			g.wait(i)
 		}
@@ -474,7 +484,7 @@ func (g *gather) tasks() {
 		return
 	}
 	if err != nil {
-		g.missing("las tareas", err)
+		g.missing(textos.EnjambreAccesoVistaFuenteTareas.T(g.ctx), err)
 		return
 	}
 	for _, d := range defs.Tasks {
@@ -483,7 +493,7 @@ func (g *gather) tasks() {
 		}
 		hold, err := g.Tasks.Clearance(g.ctx, g.p, d, defs.Tx)
 		if err != nil {
-			g.missing("las tareas", err)
+			g.missing(textos.EnjambreAccesoVistaFuenteTareas.T(g.ctx), err)
 			return
 		}
 		why := hold.Why
@@ -493,15 +503,15 @@ func (g *gather) tasks() {
 			}
 			ok, err := g.Tasks.Secrets.Approved(g.ctx, g.p.ID, d.Name, d.Fingerprint())
 			if err != nil {
-				g.missing("las tareas", err)
+				g.missing(textos.EnjambreAccesoVistaFuenteTareas.T(g.ctx), err)
 				return
 			}
 			if ok {
 				continue
 			}
-			why = "Corre sola y nadie que administre la ha aprobado tal como está."
+			why = textos.EnjambreAccesoVistaCorreSola.T(g.ctx)
 		}
-		g.wait(Item{Kind: Task, ID: d.Name, Title: "«" + d.Name + "» espera aprobación. " + why, Path: g.base + "/tareas"})
+		g.wait(Item{Kind: Task, ID: d.Name, Title: textos.EnjambreAccesoVistaEsperaAprobacion.T(g.ctx, d.Name, why), Path: g.base + "/tareas"})
 	}
 }
 
@@ -518,14 +528,14 @@ func (g *gather) limits() {
 	} else {
 		mine, err := g.Q.ListAgentsOfUser(g.ctx, &g.actor.ID)
 		if err != nil {
-			g.missing("los topes", err)
+			g.missing(textos.EnjambreAccesoVistaFuenteTopes.T(g.ctx), err)
 			return
 		}
 		agents = mine
 		if role, err := g.Q.GetOrgMemberRole(g.ctx, store.GetOrgMemberRoleParams{OrgID: g.p.OrgID, UserID: g.actor.ID}); err == nil && role == string(authz.RoleOwner) {
 			ofOrg, err := g.Q.ListAgentsOfOrg(g.ctx, &g.p.OrgID)
 			if err != nil {
-				g.missing("los topes", err)
+				g.missing(textos.EnjambreAccesoVistaFuenteTopes.T(g.ctx), err)
 				return
 			}
 			agents = append(agents, ofOrg...)
@@ -538,14 +548,14 @@ func (g *gather) limits() {
 	for _, a := range agents {
 		st, err := g.Limits.State(g.ctx, a.ID, a.Handle, g.Limits.Clock())
 		if err != nil {
-			g.missing("los topes", err)
+			g.missing(textos.EnjambreAccesoVistaFuenteTopes.T(g.ctx), err)
 			return
 		}
 		ofOrg := a.ResponsibleOrgID != nil && *a.ResponsibleOrgID == g.p.OrgID
 		if !st.Stopped() || !own && !ofOrg && !here[a.Handle] && (st.Big == nil || st.Big.Project != g.p.ID) {
 			continue // el tope es del agente: aquí sale si trabaja en este proyecto
 		}
-		i := Item{Kind: Limit, ID: a.Handle, Agent: a.Handle, Title: st.Motivo()}
+		i := Item{Kind: Limit, ID: a.Handle, Agent: a.Handle, Title: st.MotivoPara(g.ctx)}
 		if !own {
 			i.Path = "/ajustes/agentes/" + url.PathEscape(a.Handle)
 		}
@@ -560,19 +570,19 @@ func (g *gather) budgets() {
 	}
 	states, err := g.Budgets.List(g.ctx, g.p)
 	if err != nil {
-		g.missing("los presupuestos", err)
+		g.missing(textos.EnjambreAccesoVistaFuentePresupuestos.T(g.ctx), err)
 		return
 	}
 	for _, s := range states {
 		if !s.Stopped() {
 			continue
 		}
-		who := "El proyecto"
+		who := textos.EnjambreAccesoVistaPresupuestoProyecto
 		if s.Agent != nil {
-			who = "El agente"
+			who = textos.EnjambreAccesoVistaPresupuestoAgente
 		}
 		g.wait(Item{Kind: Budget, ID: s.ID.String(), Agent: s.Handle, Since: s.StoppedAt, Path: g.base + "/gasto",
-			Title: who + " llegó a su presupuesto de " + presupuesto.Count(s.Tokens) + " tokens " + presupuesto.PeriodName(s.Period) + " y está frenado"})
+			Title: who.T(g.ctx, presupuesto.Count(s.Tokens), presupuesto.PeriodName(s.Period))})
 	}
 }
 
@@ -590,7 +600,7 @@ func (g *gather) agentsHere() map[string]bool {
 	}
 	rows, err := g.Q.ListRecentTrunk(g.ctx, store.ListRecentTrunkParams{ProjectID: g.p.ID, Limit: recentLands})
 	if err != nil {
-		g.missing("el tronco", err)
+		g.missing(textos.EnjambreAccesoVistaFuenteTronco.T(g.ctx), err)
 	}
 	for _, r := range rows {
 		add(r.Agent)
@@ -605,13 +615,13 @@ func (g *gather) cuts() {
 		return
 	}
 	if err != nil {
-		g.missing("los tropiezos", err)
+		g.missing(textos.EnjambreAccesoVistaFuenteTropiezos.T(g.ctx), err)
 		return
 	}
 	var items []Item
 	for _, c := range cuts {
 		here := c.Projects[g.p.JigdProject]
-		if c.State == "resuelto" || here == 0 {
+		if c.State == "resuelto" || here == 0 || c.Nameless() { // idioma: no
 			continue
 		}
 		var agents []string
@@ -631,7 +641,7 @@ func (g *gather) cuts() {
 		}
 		title := c.Op + ": " + c.Message
 		if here > 1 {
-			title = strconv.Itoa(here) + " veces, " + title
+			title = textos.EnjambreAccesoVistaVeces.T(g.ctx, idioma.Numero(g.ctx, here)) + title
 		}
 		items = append(items, Item{Kind: Cut, ID: c.ID, Agent: strings.Join(agents, ", "), Title: title, Since: at(last), Path: g.base + "/enjambre/tropiezos"})
 	}
@@ -646,7 +656,7 @@ func (g *gather) cuts() {
 func (g *gather) alerts() {
 	rows, err := g.Q.StallOpenAlerts(g.ctx, g.p.ID)
 	if err != nil {
-		g.missing("las alertas de atasco", err)
+		g.missing(textos.EnjambreAccesoVistaFuenteAlertas.T(g.ctx), err)
 		return
 	}
 	for _, a := range rows {
@@ -664,7 +674,7 @@ func (g *gather) said() {
 	}
 	list, err := g.Issues.LiveProgress(g.ctx, g.p.ID)
 	if err != nil {
-		g.missing("lo que dicen los agentes", err)
+		g.missing(textos.EnjambreAccesoVistaFuenteDicen.T(g.ctx), err)
 		return
 	}
 	g.view.Said = list

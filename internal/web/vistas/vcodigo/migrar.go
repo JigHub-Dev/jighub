@@ -1,9 +1,11 @@
 package vcodigo
 
 import (
+	"context"
 	"github.com/a-h/templ"
 	"jighub/internal/migrate"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 	"time"
 )
@@ -93,18 +95,18 @@ func migIcon(state string) string {
 	return "circle-dashed"
 }
 
-func migPill(state string) (kind, label string) {
+func migPill(ctx context.Context, state string) (kind, label string) {
 	switch state {
 	case migrate.StDone:
-		return "ok", "Lista"
+		return "ok", textos.EntregaDMigStateDone.T(ctx)
 	case migrate.StFailed:
-		return "peligro", "Falló"
+		return "peligro", textos.EntregaDMigStateFailed.T(ctx)
 	case migrate.StCanceled:
-		return "neutro", "Cancelada"
+		return "neutro", textos.EntregaDMigStateCanceled.T(ctx)
 	case migrate.StQueued:
-		return "aviso", "En cola"
+		return "aviso", textos.EntregaDMigStateQueued.T(ctx)
 	case migrate.StWaiting:
-		return "aviso", "Esperando al origen"
+		return "aviso", textos.EntregaDMigStateWaiting.T(ctx)
 	}
-	return "accion", "En curso"
+	return "accion", textos.EntregaDMigStateRunning.T(ctx)
 }

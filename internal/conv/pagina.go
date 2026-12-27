@@ -14,7 +14,11 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"jighub/internal/db"
+	"jighub/internal/idioma"
+	"jighub/internal/rls"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 const (
@@ -35,7 +39,7 @@ const (
 )
 
 // ErrBadCursor: se pidió seguir desde algo que no está en esta conversación.
-var ErrBadCursor = errors.New("el cursor no es de esta conversación")
+var ErrBadCursor = idioma.NuevoError(textos.IssuesDConvCursor)
 
 // PageRequest es la parte de la conversación que pide quien mira una página.
 type PageRequest struct {
@@ -93,47 +97,62 @@ type picked struct {
 	description  bool
 }
 
+// descriptionID es el identificador de la descripción de sub, si tiene.
+func (s *Service) descriptionID(ctx context.Context, sub Subject) ([]uuid.UUID, error) {
+	desc, err := s.q.GetDescription(ctx, store.GetDescriptionParams{ProjectID: sub.Project.ID, SubjectKind: sub.Kind, SubjectKey: sub.Key})
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
+		return nil, nil
+	case err != nil:
+		return nil, err
+	}
+	return []uuid.UUID{desc.ID}, nil
+}
+
 // readPicked lee lo elegido y lo arma como Load.
 func (s *Service) readPicked(ctx context.Context, sub Subject, v Viewer, p picked) (Conversation, error) {
 	var d convData
-	var err error
 	pid, kind, key := sub.Project.ID, sub.Kind, sub.Key
 	if p.description {
-		desc, err := s.q.GetDescription(ctx, store.GetDescriptionParams{ProjectID: pid, SubjectKind: kind, SubjectKey: key})
-		switch {
-		case err == nil:
-			p.comments = append(p.comments, desc.ID)
-		case !errors.Is(err, pgx.ErrNoRows):
-			return Conversation{}, err
-		}
-	}
-	if len(p.comments) > 0 {
-		if d.rows, err = s.q.PageComments(ctx, store.PageCommentsParams{ProjectID: pid, SubjectKind: kind, SubjectKey: key, Ids: p.comments, Viewer: v.UserID}); err != nil {
-			return Conversation{}, err
-		}
-		reacts, err := s.q.PageReactions(ctx, p.comments)
+		desc, err := s.descriptionID(ctx, sub)
 		if err != nil {
 			return Conversation{}, err
 		}
-		for _, r := range reacts {
-			d.reacts = append(d.reacts, store.ListReactionsRow(r))
-		}
+		p.comments = append(p.comments, desc...)
+	}
+	var reads []func(context.Context) error
+	if len(p.comments) > 0 {
+		reads = append(reads, func(ctx context.Context) (err error) {
+			d.rows, err = s.q.PageComments(ctx, store.PageCommentsParams{ProjectID: pid, SubjectKind: kind, SubjectKey: key, Ids: p.comments, Viewer: v.UserID})
+			return err
+		}, func(ctx context.Context) error {
+			reacts, err := s.q.PageReactions(ctx, p.comments)
+			for _, r := range reacts {
+				d.reacts = append(d.reacts, store.ListReactionsRow(r))
+			}
+			return err
+		})
 	}
 	if len(p.events) > 0 {
-		if d.events, err = s.q.PageEvents(ctx, store.PageEventsParams{ProjectID: pid, SubjectKind: kind, SubjectKey: key, Ids: p.events}); err != nil {
-			return Conversation{}, err
-		}
+		reads = append(reads, func(ctx context.Context) (err error) {
+			d.events, err = s.q.PageEvents(ctx, store.PageEventsParams{ProjectID: pid, SubjectKind: kind, SubjectKey: key, Ids: p.events})
+			return err
+		})
 	}
 	if len(p.refs) > 0 {
-		refs, err := s.q.PageRefs(ctx, store.PageRefsParams{ProjectID: pid, SubjectKind: kind, SubjectKey: key, Ids: p.refs})
-		if err != nil {
-			return Conversation{}, err
-		}
-		for _, r := range refs {
-			d.backs = append(d.backs, store.ListRefsToRow(r))
-		}
+		reads = append(reads, func(ctx context.Context) error {
+			refs, err := s.q.PageRefs(ctx, store.PageRefsParams{ProjectID: pid, SubjectKind: kind, SubjectKey: key, Ids: p.refs})
+			for _, r := range refs {
+				d.backs = append(d.backs, store.ListRefsToRow(r))
+			}
+			return err
+		})
 	}
-	if d.mods, err = s.q.PageModeration(ctx, store.PageModerationParams{ProjectID: pid, SubjectKind: kind, SubjectKey: key, Ids: p.comments}); err != nil {
+	reads = append(reads, func(ctx context.Context) (err error) {
+		d.mods, err = s.q.PageModeration(ctx, store.PageModerationParams{ProjectID: pid, SubjectKind: kind, SubjectKey: key, Ids: p.comments})
+		return err
+	})
+	if err := db.Juntas(ctx, reads...); err != nil {
 		return Conversation{}, err
 	}
 	return s.assemble(ctx, sub, v, d), nil
@@ -265,12 +284,24 @@ func (s *Service) LoadPage(ctx context.Context, sub Subject, v Viewer, req PageR
 	if keep == nil {
 		keep = []uuid.UUID{}
 	}
-	line, err := s.q.PageTimeline(wide, store.PageTimelineParams{Keep: keep, ProjectID: sub.Project.ID, SubjectKind: sub.Kind, SubjectKey: sub.Key,
-		Moderator: v.Moderator, Viewer: v.UserID, Head: pageHead, Tail: pageTail, Skip: skip, Span: span, Sources: sources})
-	if err != nil {
+	// conLoCitado da a una lectura de Juntas el alcance ancho de wide.
+	conLoCitado := func(ctx context.Context) context.Context { return seeing(ctx, rls.From(wide).Orgs()...) }
+	var line []store.PageTimelineRow
+	var n store.PageCountsRow
+	if err := db.Juntas(ctx,
+		func(ctx context.Context) (err error) {
+			line, err = s.q.PageTimeline(conLoCitado(ctx), store.PageTimelineParams{Keep: keep, ProjectID: sub.Project.ID, SubjectKind: sub.Kind, SubjectKey: sub.Key,
+				Moderator: v.Moderator, Viewer: v.UserID, Head: pageHead, Tail: pageTail, Skip: skip, Span: span, Sources: sources})
+			return err
+		},
+		func(ctx context.Context) (err error) {
+			n, err = s.q.PageCounts(ctx, store.PageCountsParams{ProjectID: sub.Project.ID, SubjectKind: sub.Kind, SubjectKey: sub.Key, Viewer: v.UserID})
+			return err
+		},
+	); err != nil {
 		return Conversation{}, err
 	}
-	p := picked{description: true}
+	var p picked
 	var roots []uuid.UUID
 	for _, r := range line {
 		switch r.Src {
@@ -282,14 +313,19 @@ func (s *Service) LoadPage(ctx context.Context, sub Subject, v Viewer, req PageR
 			p.refs = append(p.refs, r.Seq)
 		}
 	}
-	reps, err := s.pickReplies(ctx, v, roots, replies)
-	if err != nil {
+	var reps []store.PageReplyIDsRow
+	var desc []uuid.UUID
+	if err := db.Juntas(ctx,
+		func(ctx context.Context) (err error) { reps, err = s.pickReplies(ctx, v, roots, replies); return err },
+		func(ctx context.Context) (err error) { desc, err = s.descriptionID(conLoCitado(ctx), sub); return err },
+	); err != nil {
 		return Conversation{}, err
 	}
 	p.comments = slices.Clone(roots)
 	for _, r := range reps {
 		p.comments = append(p.comments, r.ID)
 	}
+	p.comments = append(p.comments, desc...)
 	cv, err := s.readPicked(wide, sub, v, p)
 	if err != nil {
 		return Conversation{}, err
@@ -301,10 +337,6 @@ func (s *Service) LoadPage(ctx context.Context, sub Subject, v Viewer, req PageR
 		}
 	}
 	cv.Entries = withMore(cv.Entries, line)
-	n, err := s.q.PageCounts(ctx, store.PageCountsParams{ProjectID: sub.Project.ID, SubjectKind: sub.Kind, SubjectKey: sub.Key, Viewer: v.UserID})
-	if err != nil {
-		return Conversation{}, err
-	}
 	cv.Count, cv.OpenLines, cv.Pending, cv.Lines = int(n.Live), int(n.OpenLines), int(n.Pending), nil
 	return cv, nil
 }

@@ -2,6 +2,7 @@ package vcuentas
 
 import (
 	"jighub/internal/authz"
+	"jighub/internal/textos"
 	"jighub/internal/web/ui"
 	"jighub/internal/web/vistas/vbase"
 )
@@ -11,13 +12,13 @@ templ OrgJoinPage(vm OrgJoinVM) {
 		<div class="pagina">
 			<header class="pagina-cab">
 				<div>
-					<h1>Entrar en { vm.Org.Name }</h1>
-					<p>Pedir ser de la organización. Lo contesta un dueño. <a href="/ayuda/permisos">Cómo funcionan los permisos</a>.</p>
+					<h1>{ textos.CuentasEmpresaEntrarEn.T(ctx, vm.Org.Name) }</h1>
+					<p>{ textos.CuentasEmpresaEntrarCabeceraNota.T(ctx) } <a href="/ayuda/permisos">{ textos.CuentasEmpresaPedirPermisos.T(ctx) }</a>.</p>
 				</div>
 			</header>
 			if vm.CanDecide {
 				<section class="seccion" aria-labelledby="org-pet-t">
-					<h2 id="org-pet-t">Peticiones que esperan</h2>
+					<h2 id="org-pet-t">{ textos.CuentasEmpresaPedirEsperan.T(ctx) }</h2>
 					<ul class="filas" role="list">
 						for _, x := range vm.Requests {
 							<li class="fila">
@@ -26,48 +27,48 @@ templ OrgJoinPage(vm OrgJoinVM) {
 									<div>
 										<b>{ x.DisplayName }</b>
 										<small class="mono">{ "@" + x.Handle }</small>
-										<small>Pidió el { x.CreatedAt.Time.UTC().Format("2006-01-02") }</small>
+										<small>{ textos.CuentasEmpresaPedirPidioEl.T(ctx, x.CreatedAt.Time.UTC().Format("2006-01-02")) }</small>
 										if x.Note != "" {
 											<small>{ x.Note }</small>
 										}
 									</div>
 								</div>
 								<form class="en-linea" method="post" action={ templ.SafeURL(OrgJoinPath(vm.Org) + "/" + x.ID.String() + "/aceptar") } novalidate>
-									@ui.Field(ui.FieldProps{ID: "org-pet-rol-" + x.ID.String(), Label: "Rol"}) {
+									@ui.Field(ui.FieldProps{ID: "org-pet-rol-" + x.ID.String(), Label: textos.CuentasEmpresaRol.T(ctx)}) {
 										@vbase.RoleSelect("org-pet-rol-"+x.ID.String(), "rol", authz.RoleReader, []authz.Role{authz.RoleReader, authz.RoleContributor, authz.RoleMaintainer})
 									}
-									@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Aceptar", Small: true, Type: "submit"})
+									@ui.Button(ui.ButtonProps{Variant: "primario", Label: textos.ComunAceptar.T(ctx), Small: true, Type: "submit"})
 								</form>
 								<form method="post" action={ templ.SafeURL(OrgJoinPath(vm.Org) + "/" + x.ID.String() + "/rechazar") }>
-									@ui.Button(ui.ButtonProps{Variant: "fantasma", Label: "Rechazar", Small: true, Type: "submit"})
+									@ui.Button(ui.ButtonProps{Variant: "fantasma", Label: textos.ComunRechazar.T(ctx), Small: true, Type: "submit"})
 								</form>
 							</li>
 						}
 						if len(vm.Requests) == 0 {
-							<li class="fila-vacia">No hay peticiones esperando.</li>
+							<li class="fila-vacia">{ textos.CuentasEmpresaPedirNinguna.T(ctx) }</li>
 						}
 					</ul>
 				</section>
 			}
 			if vm.Mine != nil {
 				<section class="seccion" aria-labelledby="org-mia-t">
-					<h2 id="org-mia-t">Tu petición</h2>
-					<p>Pediste entrar el { vm.Mine.CreatedAt.Time.UTC().Format("2006-01-02") }.</p>
+					<h2 id="org-mia-t">{ textos.CuentasEmpresaPedirTuya.T(ctx) }</h2>
+					<p>{ textos.CuentasEmpresaEntrarPedisteEl.T(ctx, vm.Mine.CreatedAt.Time.UTC().Format("2006-01-02")) }</p>
 					<form method="post" action={ templ.SafeURL(OrgJoinPath(vm.Org) + "/retirar") }>
-						@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Retirar petición", Small: true, Type: "submit"})
+						@ui.Button(ui.ButtonProps{Variant: "secundario", Label: textos.CuentasEmpresaPedirRetirar.T(ctx), Small: true, Type: "submit"})
 					</form>
 				</section>
 			} else if !vm.Member {
 				<section class="seccion" aria-labelledby="org-nueva-t">
-					<h2 id="org-nueva-t">Pedir entrar</h2>
-					<p class="mut">Si te aceptan, el dueño elige tu rol. Caben 5 peticiones sin contestar.</p>
+					<h2 id="org-nueva-t">{ textos.CuentasEmpresaEntrarPedir.T(ctx) }</h2>
+					<p class="mut">{ textos.CuentasEmpresaEntrarSiAceptan.T(ctx) }</p>
 					<form class="en-linea" method="post" action={ templ.SafeURL(OrgJoinPath(vm.Org)) } novalidate>
-						@ui.TextInput(ui.FieldProps{ID: "org-nota", Name: "nota", Label: "Para qué quieres entrar", Optional: true})
-						@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Pedir entrar", Type: "submit"})
+						@ui.TextInput(ui.FieldProps{ID: "org-nota", Name: "nota", Label: textos.CuentasEmpresaEntrarParaQue.T(ctx), Optional: true})
+						@ui.Button(ui.ButtonProps{Variant: "primario", Label: textos.CuentasEmpresaEntrarPedir.T(ctx), Type: "submit"})
 					</form>
 				</section>
 			} else if !vm.CanDecide {
-				<p class="mut">Ya eres de la organización.</p>
+				<p class="mut">{ textos.CuentasEmpresaEntrarYaEres.T(ctx) }</p>
 			}
 		</div>
 	}

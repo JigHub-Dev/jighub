@@ -1,6 +1,7 @@
 package web
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"log/slog"
@@ -16,7 +17,9 @@ import (
 	"jighub/internal/accounts"
 	"jighub/internal/audit"
 	"jighub/internal/authz"
+	"jighub/internal/idioma"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/ui"
 	"jighub/internal/web/vistas/vadmin"
 	"jighub/internal/web/vistas/vbase"
@@ -36,13 +39,16 @@ func init() {
 	})
 }
 
-func auditActionOptions() []vbase.AuditOption {
+// auditES es el contexto de lo que se escribe en español para quien no pasa un idioma.
+var auditES = idioma.Con(context.Background(), string(idioma.ES))
+
+func auditActionOptions(ctx context.Context) []vbase.AuditOption {
 	out := make([]vbase.AuditOption, 0, len(vbase.AuditLabels)+1)
-	for k, v := range vbase.AuditLabels {
-		out = append(out, vbase.AuditOption{Value: k, Label: v})
+	for k := range vbase.AuditLabels {
+		out = append(out, vbase.AuditOption{Value: k, Label: vbase.AuditLabelIn(ctx, k)})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Label < out[j].Label })
-	return append([]vbase.AuditOption{{Value: "", Label: "Cualquiera"}}, out...)
+	return append([]vbase.AuditOption{{Value: "", Label: textos.OrgAAny.T(ctx)}}, out...)
 }
 
 // auditFilterOf lee los filtros de la URL. Una fecha mal escrita se ignora y se avisa.
@@ -68,7 +74,7 @@ func auditFilterOf(r *http.Request, now time.Time) (accounts.AuditFilter, vadmin
 		f.From = d
 	} else {
 		if form.From != "" {
-			warn = "La fecha inicial no es válida: se usaron los últimos 30 días."
+			warn = textos.OrgABadFrom.T(r.Context())
 		}
 		form.From = ""
 	}
@@ -76,7 +82,7 @@ func auditFilterOf(r *http.Request, now time.Time) (accounts.AuditFilter, vadmin
 		f.Until = d.AddDate(0, 0, 1) // «hasta» incluye ese día
 	} else {
 		if form.To != "" {
-			warn = "La fecha final no es válida: se ignoró."
+			warn = textos.OrgABadTo.T(r.Context())
 		}
 		form.To = ""
 	}
@@ -92,13 +98,14 @@ func (s *Server) orgAudit(w http.ResponseWriter, r *http.Request, u store.User, 
 	if !ok {
 		return
 	}
-	ovm := s.orgBase(w, r, u, c, org, role, "auditoria", "Auditoría")
+	ovm := s.orgBase(w, r, u, c, org, role, "auditoria", textos.OrgAAuditLog.T(r.Context()))
 	vm := vadmin.AuditVM{Page: ovm.Page, Org: &ovm, Base: "/orgs/" + org.Slug + "/auditoria"}
 	s.auditPage(w, r, c, &org, vm)
 }
 
 func (s *Server) adminAudit(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
-	vm := vadmin.AuditVM{Page: s.pageFor(w, r, u, "Auditoría de la instalación", "admin", vbase.Crumb{Label: "Administración", Href: "/admin"}, vbase.Crumb{Label: "Auditoría"}), Base: "/admin/auditoria"}
+	ctx := r.Context()
+	vm := vadmin.AuditVM{Page: s.pageFor(w, r, u, textos.OrgAInstallAudit.T(ctx), "admin", vbase.Crumb{Label: textos.OrgAAdmin.T(ctx), Href: "/admin"}, vbase.Crumb{Label: textos.OrgAAuditLog.T(ctx)}), Base: "/admin/auditoria"}
 	s.auditPage(w, r, c, nil, vm)
 }
 
@@ -117,7 +124,7 @@ func (s *Server) auditPage(w http.ResponseWriter, r *http.Request, c accounts.Ca
 	}
 	defFrom := now.UTC().AddDate(0, 0, -accounts.AuditDefaultDays).Format("2006-01-02")
 	qs := form.Query(defFrom)
-	vm.Form, vm.Actions, vm.ExportCap = form, auditActionOptions(), accounts.AuditExportCap
+	vm.Form, vm.Actions, vm.ExportCap = form, auditActionOptions(r.Context()), accounts.AuditExportCap
 	vm.Active = len(qs) > 0
 	vm.MoreOpen = form.Actor != "" || form.Kind != "" || form.ID != "" || form.To != "" || form.From != defFrom
 	withQ := func(base string, extra ...string) string {
@@ -135,15 +142,15 @@ func (s *Server) auditPage(w http.ResponseWriter, r *http.Request, c accounts.Ca
 	}
 	vm.CSV, vm.JSONL = withQ(vm.Base+".csv"), withQ(vm.Base+".jsonl")
 	if form.To != "" {
-		vm.Window = "Del " + form.From + " al " + form.To + "."
+		vm.Window = textos.OrgAFromTo.T(r.Context(), form.From, form.To)
 	} else {
-		vm.Window = "Desde el " + form.From + "."
+		vm.Window = textos.OrgASinceDate.T(r.Context(), form.From)
 	}
 	if org != nil {
 		if since, err := s.quota.AuditSince(r.Context(), org.ID, now); err != nil {
 			slog.Error("auditoría: límite del plan", "org", org.Slug, "error", err)
 		} else if !since.IsZero() {
-			vm.Window += " El plan deja consultar desde el " + ui.Fecha(since.UTC()) + "."
+			vm.Window += " " + textos.OrgAPlanSince.T(r.Context(), idioma.Dia(r.Context(), since.UTC()))
 		}
 	}
 	for i, a := range rows {
@@ -151,8 +158,8 @@ func (s *Server) auditPage(w http.ResponseWriter, r *http.Request, c accounts.Ca
 			vm.Next = withQ(vm.Base, "antes", strconv.FormatInt(rows[page-1].ID, 10))
 			break
 		}
-		vm.Rows = append(vm.Rows, vbase.AuditRow{At: a.At.Time, Actor: a.ActorHandle, Kind: a.ActorKind, Action: vbase.AuditLabel(a.Action), Resource: auditResource(a.ResourceKind, a.ResourceID),
-			Result: a.Result, IP: a.Ip, Detail: auditDetail(a.Detail), OrgSlug: a.OrgSlug,
+		vm.Rows = append(vm.Rows, vbase.AuditRow{At: a.At.Time, Actor: a.ActorHandle, Kind: a.ActorKind, Action: vbase.AuditLabelIn(r.Context(), a.Action), Resource: auditResourceIn(r.Context(), a.ResourceKind, a.ResourceID),
+			Result: a.Result, IP: a.Ip, Detail: auditDetailIn(r.Context(), a.Detail), OrgSlug: a.OrgSlug,
 			Href: auditHref(a.OrgSlug, a.Action, a.ResourceKind, a.ResourceID, a.Detail)})
 	}
 	s.render(w, r, http.StatusOK, vadmin.AuditPage(vm))
@@ -161,16 +168,19 @@ func (s *Server) auditPage(w http.ResponseWriter, r *http.Request, c accounts.Ca
 func (s *Server) auditFail(w http.ResponseWriter, r *http.Request, err error) {
 	switch accounts.KindOf(err) {
 	case accounts.KindForbidden:
-		s.fail(w, r, http.StatusForbidden, "Solo los dueños leen la auditoría", "El registro de accesos de una organización lo ven sus dueños; el de toda la instalación, quien tiene el rol de administración.")
+		s.fail(w, r, http.StatusForbidden, textos.OrgAOnlyOwnersRead.T(r.Context()), textos.OrgAAuditWho.T(r.Context()))
 	case accounts.KindInvalid:
-		s.fail(w, r, http.StatusBadRequest, "Esos filtros no valen", err.Error())
+		s.fail(w, r, http.StatusBadRequest, textos.OrgABadFilters.T(r.Context()), accounts.Mensaje(r.Context(), err))
 	default:
 		slog.Error("auditoría", "ruta", r.URL.Path, "error", err)
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer la auditoría", "Es un fallo nuestro; mira el registro del servidor.")
+		s.fail(w, r, http.StatusInternalServerError, textos.OrgAAuditUnread.T(r.Context()), textos.OrgAOurFault.T(r.Context()))
 	}
 }
 
-func auditDetail(raw []byte) string {
+func auditDetail(raw []byte) string { return auditDetailIn(auditES, raw) }
+
+// auditDetailIn escribe el detalle guardado de un hecho en el idioma de ctx.
+func auditDetailIn(ctx context.Context, raw []byte) string {
 	var m map[string]any
 	if json.Unmarshal(raw, &m) != nil || len(m) == 0 {
 		return ""
@@ -182,19 +192,16 @@ func auditDetail(raw []byte) string {
 	sort.Strings(keys)
 	parts := make([]string, 0, len(keys))
 	for _, k := range keys {
-		label := strings.ReplaceAll(k, "_", " ")
-		if l := auditDetailKeys[k]; l != "" {
-			label = l
-		}
+		label := auditDetailLabel(ctx, k)
 		switch v := m[k].(type) {
 		case bool:
 			if !v {
-				label += ": no"
+				label += ": " + textos.OrgANo.T(ctx)
 			}
 		case []any:
 			items := make([]string, len(v))
 			for i, it := range v {
-				items[i] = auditNested(it)
+				items[i] = auditNested(ctx, it)
 			}
 			label += ": " + strings.Join(items, ", ")
 		case float64:
@@ -203,9 +210,9 @@ func auditDetail(raw []byte) string {
 			}
 			label += fmt.Sprintf(": %v", v)
 		case string:
-			label += ": " + auditValue(k, v)
+			label += ": " + auditValue(ctx, k, v)
 		default:
-			label += ": " + auditNested(v)
+			label += ": " + auditNested(ctx, v)
 		}
 		parts = append(parts, label)
 	}
@@ -213,19 +220,19 @@ func auditDetail(raw []byte) string {
 }
 
 // auditNested escribe un valor compuesto como «clave: valor», sin la forma interna de Go.
-func auditNested(v any) string {
+func auditNested(ctx context.Context, v any) string {
 	switch v := v.(type) {
 	case nil:
-		return "ninguno"
+		return textos.OrgANone.T(ctx)
 	case bool:
 		if v {
-			return "sí"
+			return textos.OrgAYes.T(ctx)
 		}
-		return "no"
+		return textos.OrgANo.T(ctx)
 	case []any:
 		items := make([]string, len(v))
 		for i, it := range v {
-			items[i] = auditNested(it)
+			items[i] = auditNested(ctx, it)
 		}
 		return strings.Join(items, ", ")
 	case map[string]any:
@@ -236,11 +243,7 @@ func auditNested(v any) string {
 		sort.Strings(keys)
 		items := make([]string, len(keys))
 		for i, k := range keys {
-			label := strings.ReplaceAll(k, "_", " ")
-			if l := auditDetailKeys[k]; l != "" {
-				label = l
-			}
-			items[i] = label + ": " + auditNested(v[k])
+			items[i] = auditDetailLabel(ctx, k) + ": " + auditNested(ctx, v[k])
 		}
 		return "(" + strings.Join(items, ", ") + ")"
 	default:
@@ -248,47 +251,123 @@ func auditNested(v any) string {
 	}
 }
 
-var auditDetailKeys = map[string]string{
-	"primero": "primera cuenta de la instalación", "invitación": "con invitación", "todo": "todo a lo que tiene acceso",
-	"responsable_org": "a cargo de la organización", "via": "vía", "alcances": "permisos",
-	"tx": "cambio", "reverts": "revierte el cambio",
+// auditDetailKeys son los nombres de las claves del detalle; una que no está se escribe como se guarda.
+var auditDetailKeys = map[string]idioma.Texto{
+	"primero":         textos.OrgAKeyFirst,        // idioma: no, clave guardada
+	"invitación":      textos.OrgAKeyInvite,       // idioma: no, clave guardada
+	"todo":            textos.OrgAKeyAll,          // idioma: no, clave guardada
+	"responsable_org": textos.OrgAKeyRespOrg,      // idioma: no, clave guardada
+	"via":             textos.OrgAKeyVia,          // idioma: no, clave guardada
+	"alcances":        textos.OrgAKeyScopes,       // idioma: no, clave guardada
+	"tx":              textos.OrgAKeyChange,       // idioma: no, clave guardada
+	"reverts":         textos.OrgAKeyReverts,      // idioma: no, clave guardada
+	"usuario":         textos.OrgAKeyUser,         // idioma: no, clave guardada
+	"rol":             textos.OrgAKeyRole,         // idioma: no, clave guardada
+	"proyecto":        textos.OrgAKeyProject,      // idioma: no, clave guardada
+	"equipo":          textos.OrgAKeyTeam,         // idioma: no, clave guardada
+	"antes":           textos.OrgAKeyBefore,       // idioma: no, clave guardada
+	"después":         textos.OrgAKeyAfter,        // idioma: no, clave guardada
+	"propuesto":       textos.OrgAKeyOffered,      // idioma: no, clave guardada
+	"visibilidad":     textos.OrgAKeyVisibility,   // idioma: no, clave guardada
+	"motivo":          textos.OrgAKeyReason,       // idioma: no, clave guardada
+	"cuentas":         textos.OrgAKeyAccounts,     // idioma: no, clave guardada
+	"origen":          textos.OrgAKeyOrigin,       // idioma: no, clave guardada
+	"comprobacion":    textos.OrgAKeyCheck,        // idioma: no, clave guardada
+	"caduca":          textos.OrgAKeyExpires,      // idioma: no, clave guardada
+	"acción":          textos.OrgAKeyAction,       // idioma: no, clave guardada
+	"por_peticion":    textos.OrgAKeyByRequest,    // idioma: no, clave guardada
+	"rol_propio":      textos.OrgAKeyCustomRole,   // idioma: no, clave guardada
+	"proyecto_de_jig": textos.OrgAKeyJigProject,   // idioma: no, clave guardada
+	"método":          textos.OrgAKeyMethod,       // idioma: no, clave guardada
+	"proveedor":       textos.OrgAKeyProvider,     // idioma: no, clave guardada
+	"segundo_factor":  textos.OrgAKeySecondFactor, // idioma: no, clave guardada
+}
+
+func auditDetailLabel(ctx context.Context, k string) string {
+	if t, ok := auditDetailKeys[k]; ok {
+		return t.T(ctx)
+	}
+	return strings.ReplaceAll(k, "_", " ")
 }
 
 // auditValue pone en palabras los valores que se guardan como código.
-func auditValue(key, v string) string {
+func auditValue(ctx context.Context, key, v string) string {
 	switch {
 	case key == "rol" && authz.Role(v).Valid():
-		return authz.Role(v).Label()
+		return authz.Role(v).LabelIn(ctx)
 	case v == "recuperacion":
-		return "código de recuperación"
+		return textos.OrgARecoveryCode.T(ctx)
 	case v == "totp":
-		return "app de autenticación"
+		return textos.OrgAAuthApp.T(ctx)
 	}
 	if t, err := time.Parse(time.RFC3339, v); err == nil {
-		return vbase.Fecha(t)
+		if idioma.Actual(ctx) == idioma.ES {
+			return vbase.Fecha(t)
+		}
+		return idioma.Dia(ctx, t.Local())
 	}
 	return v
 }
 
-var auditKinds = map[string]string{
-	"user": "cuenta", "project": "proyecto", "org": "organización", "organization": "organización", "team": "equipo", "token": "token",
-	"invitation": "invitación", "session": "sesión", "passkey": "passkey", "identity": "identidad", "agent": "agente", "auth": "entrada",
-	"oauth_app": "aplicación", "oauth_grant": "autorización", "signing_key": "clave de firma", "instance": "instalación", "audit": "auditoría",
-	"sso_connection": "conexión SSO", "org_domain": "dominio", "scim_token": "token SCIM", "trust_policy": "identidad de CI",
-	"webhook": "webhook", "issue": "issue", "comment": "comentario", "approval": "aprobación", "invoice": "factura",
-	"import": "importación", "migration": "migración", "appeal": "apelación", "sanction": "sanción", "incident": "incidente",
+var auditKindTexts = map[string]idioma.Texto{
+	"user":           textos.OrgAKindAccount,    // idioma: no, clave guardada
+	"project":        textos.OrgAKindProject,    // idioma: no, clave guardada
+	"org":            textos.OrgAKindOrg,        // idioma: no, clave guardada
+	"organization":   textos.OrgAKindOrg,        // idioma: no, clave guardada
+	"team":           textos.OrgAKindTeam,       // idioma: no, clave guardada
+	"token":          textos.OrgAKindToken,      // idioma: no, clave guardada
+	"invitation":     textos.OrgAKindInvitation, // idioma: no, clave guardada
+	"session":        textos.OrgAKindSession,    // idioma: no, clave guardada
+	"passkey":        textos.OrgAKindPasskey,    // idioma: no, clave guardada
+	"identity":       textos.OrgAKindIdentity,   // idioma: no, clave guardada
+	"agent":          textos.OrgAKindAgent,      // idioma: no, clave guardada
+	"auth":           textos.OrgAKindAuth,       // idioma: no, clave guardada
+	"oauth_app":      textos.OrgAKindApp,        // idioma: no, clave guardada
+	"oauth_grant":    textos.OrgAKindGrant,      // idioma: no, clave guardada
+	"signing_key":    textos.OrgAKindSigningKey, // idioma: no, clave guardada
+	"instance":       textos.OrgAKindInstance,   // idioma: no, clave guardada
+	"audit":          textos.OrgAKindAudit,      // idioma: no, clave guardada
+	"sso_connection": textos.OrgAKindSSO,        // idioma: no, clave guardada
+	"org_domain":     textos.OrgAKindDomain,     // idioma: no, clave guardada
+	"scim_token":     textos.OrgAKindScimToken,  // idioma: no, clave guardada
+	"trust_policy":   textos.OrgAKindCIIdentity, // idioma: no, clave guardada
+	"webhook":        textos.OrgAKindWebhook,    // idioma: no, clave guardada
+	"issue":          textos.OrgAKindIssue,      // idioma: no, clave guardada
+	"comment":        textos.OrgAKindComment,    // idioma: no, clave guardada
+	"approval":       textos.OrgAKindApproval,   // idioma: no, clave guardada
+	"invoice":        textos.OrgAKindInvoice,    // idioma: no, clave guardada
+	"import":         textos.OrgAKindImport,     // idioma: no, clave guardada
+	"migration":      textos.OrgAKindMigration,  // idioma: no, clave guardada
+	"appeal":         textos.OrgAKindAppeal,     // idioma: no, clave guardada
+	"sanction":       textos.OrgAKindSanction,   // idioma: no, clave guardada
+	"incident":       textos.OrgAKindIncident,   // idioma: no, clave guardada
 }
 
+// auditKinds son los mismos nombres en español. Otras zonas añaden los suyos aquí.
+var auditKinds = func() map[string]string {
+	m := make(map[string]string, len(auditKindTexts))
+	for k, t := range auditKindTexts {
+		m[k] = t.En(idioma.ES)
+	}
+	return m
+}()
+
 // auditResource nombra el recurso de un evento en español: «cuenta ana».
-func auditResource(kind, id string) string {
+func auditResource(kind, id string) string { return auditResourceIn(auditES, kind, id) }
+
+// auditResourceIn es auditResource en el idioma de ctx.
+func auditResourceIn(ctx context.Context, kind, id string) string {
 	if l := auditKinds[kind]; l != "" {
+		if t, ok := auditKindTexts[kind]; ok && t.En(idioma.ES) == l {
+			l = t.T(ctx)
+		}
 		kind = l
 	}
 	if _, err := uuid.Parse(id); err == nil { // un identificador interno no le dice nada a quien lee; la exportación lo lleva
 		id = ""
 	}
 	if id == "recuperacion" { // «entrada por enlace de recuperación», no el código que se guarda
-		id = "por enlace de recuperación"
+		id = textos.OrgAByRecoveryLink.T(ctx)
 	}
 	return strings.TrimSpace(kind + " " + id)
 }
@@ -357,7 +436,7 @@ func (s *Server) auditExport(format string, instance bool) acctFn {
 		x, err := s.accounts.OpenAuditExport(r.Context(), c, org, f, format)
 		if err != nil {
 			if accounts.KindOf(err) == accounts.KindForbidden {
-				s.fail(w, r, http.StatusForbidden, "Solo los dueños exportan la auditoría", "La exportación de una organización es de sus dueños; la de toda la instalación, de quien tiene el rol de administración.")
+				s.fail(w, r, http.StatusForbidden, textos.OrgAOnlyOwnerExport.T(r.Context()), textos.OrgAExportWho.T(r.Context()))
 				return
 			}
 			s.auditFail(w, r, err)

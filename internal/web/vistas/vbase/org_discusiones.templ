@@ -1,11 +1,14 @@
 package vbase
 
-import "jighub/internal/web/ui"
+import (
+	"jighub/internal/textos"
+	"jighub/internal/web/ui"
+)
 
 // orgDiscussionsLink y orgDiscussionsSection no pintan nada si quien mira no puede leer el proyecto de origen.
 templ orgDiscussionsLink(vm *OrgDiscussionsVM) {
 	if vm != nil {
-		@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Discusiones", Href: vm.Href, Icon: "messages-square"})
+		@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: textos.IssuesDDiscTitulo.T(ctx), Href: vm.Href, Icon: "messages-square"})
 	}
 }
 
@@ -14,10 +17,10 @@ templ orgAnnouncementsToggle(vm OrgProfileVM) {
 	<form method="post" action={ templ.SafeURL("/orgs/" + vm.Org.Slug + "/seguir") }>
 		if vm.Announcements {
 			<input type="hidden" name="accion" value="sin-anuncios"/>
-			@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Te aviso de sus anuncios", Icon: "check", Type: "submit", Attrs: templ.Attributes{"aria-label": "Te aviso de sus anuncios, dejar de avisar"}})
+			@ui.Button(ui.ButtonProps{Variant: "secundario", Label: textos.IssuesDDiscTeAviso.T(ctx), Icon: "check", Type: "submit", Attrs: templ.Attributes{"aria-label": textos.IssuesDDiscDejarAviso.T(ctx)}})
 		} else {
 			<input type="hidden" name="accion" value="anuncios"/>
-			@ui.Button(ui.ButtonProps{Variant: "fantasma", Label: "Avisarme de sus anuncios", Icon: "bell", Type: "submit"})
+			@ui.Button(ui.ButtonProps{Variant: "fantasma", Label: textos.IssuesDDiscAvisarme.T(ctx), Icon: "bell", Type: "submit"})
 		}
 	</form>
 }
@@ -25,10 +28,10 @@ templ orgAnnouncementsToggle(vm OrgProfileVM) {
 templ OrgDiscussionsSection(vm *OrgDiscussionsVM, all string) {
 	if vm != nil {
 		<section class="seccion" aria-labelledby="od-t">
-			<h2 id="od-t">Discusiones</h2>
-			<p class="mut">Salen del proyecto <a class="mono" href={ templ.SafeURL(vm.ProjectHref) }>{ vm.Project }</a>.</p>
+			<h2 id="od-t">{ textos.IssuesDDiscTitulo.T(ctx) }</h2>
+			<p class="mut">{ textos.IssuesDDiscSalenDe.T(ctx) } <a class="mono" href={ templ.SafeURL(vm.ProjectHref) }>{ vm.Project }</a>.</p>
 			if len(vm.Rows) == 0 {
-				<p class="mut">Todavía no hay discusiones fijadas ni anuncios.</p>
+				<p class="mut">{ textos.IssuesDDiscSinFijadas.T(ctx) }</p>
 			} else {
 				<ul class="filas" role="list">
 					for _, d := range vm.Rows {
@@ -39,7 +42,7 @@ templ OrgDiscussionsSection(vm *OrgDiscussionsVM, all string) {
 									<small class="datos-linea">
 										<span>{ d.Category }</span>
 										if d.Pinned {
-											@ui.PillIcon("accion", "pin", "Fijada")
+											@ui.PillIcon("accion", "pin", textos.IssuesDDiscFijada.T(ctx))
 										}
 										@ui.TimeEl(d.At)
 									</small>
@@ -49,9 +52,9 @@ templ OrgDiscussionsSection(vm *OrgDiscussionsVM, all string) {
 					}
 				</ul>
 			}
-			<p><a href={ templ.SafeURL(vm.Href) }>Ver todas las discusiones</a></p>
+			<p><a href={ templ.SafeURL(vm.Href) }>{ textos.IssuesDDiscVerTodas.T(ctx) }</a></p>
 			if all != "" {
-				<p><a href={ templ.SafeURL(all) }>Ver las de todos sus proyectos</a></p>
+				<p><a href={ templ.SafeURL(all) }>{ textos.IssuesDDiscVerDeTodos.T(ctx) }</a></p>
 			}
 		</section>
 	}
@@ -59,23 +62,23 @@ templ OrgDiscussionsSection(vm *OrgDiscussionsVM, all string) {
 
 templ OrgDiscussionsChoice(v OrgDiscChoiceVM) {
 	<section class="seccion" aria-labelledby="odc-t">
-		<h2 id="odc-t">Discusiones de la organización</h2>
-		<p class="mut">Salen de un proyecto de la organización, con sus permisos y su moderación. Quien no puede leer ese proyecto no ve nada en la organización.</p>
+		<h2 id="odc-t">{ textos.IssuesDDiscDeOrganizacion.T(ctx) }</h2>
+		<p class="mut">{ textos.IssuesDDiscOrgEleccion.T(ctx) }</p>
 		if len(v.Options) == 0 {
-			<p class="mut">Ningún proyecto tiene las discusiones encendidas. Se encienden en los ajustes de un proyecto, en Secciones.</p>
+			<p class="mut">{ textos.IssuesDDiscNingunProyecto.T(ctx) }</p>
 		} else {
 			<form class="form form-ancho" method="post" action={ templ.SafeURL(v.Action) }>
 				<div class="campo">
-					<label for="proyecto-discusiones">Proyecto de origen</label>
+					<label for="proyecto-discusiones">{ textos.IssuesDDiscProyectoOrigen.T(ctx) }</label>
 					<select class="entrada" id="proyecto-discusiones" name="proyecto">
-						<option value="">Ninguno</option>
+						<option value="">{ textos.ComunNinguno.T(ctx) }</option>
 						for _, o := range v.Options {
 							<option value={ o.ID } selected?={ o.ID == v.Current }>{ o.Title }</option>
 						}
 					</select>
 				</div>
 				<div class="form-acciones">
-					@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Guardar proyecto", Type: "submit"})
+					@ui.Button(ui.ButtonProps{Variant: "secundario", Label: textos.IssuesDDiscGuardarProyecto.T(ctx), Type: "submit"})
 				</div>
 			</form>
 		}

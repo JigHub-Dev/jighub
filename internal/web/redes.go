@@ -12,8 +12,10 @@ import (
 	"jighub/internal/accounts"
 	"jighub/internal/audit"
 	"jighub/internal/authz"
+	"jighub/internal/idioma"
 	"jighub/internal/rls"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 	"jighub/internal/web/vistas/vcomunidad"
 )
@@ -24,9 +26,9 @@ func init() {
 		g.HandleFunc("POST /orgs/{org}/redes", s.acct(s.fresh(s.orgNetworksSave)))
 		g.HandleFunc("POST /admin/organizaciones/{org}/redes/quitar", s.adminOnly(s.fresh(s.adminNetworksRemove)))
 	})
-	vbase.AuditLabels[audit.OrgNetworksChanged] = "Cambió las redes permitidas de la organización"
-	vbase.AuditLabels[audit.OrgNetworksRemovedByAdmin] = "Quitó el límite de redes desde la administración"
-	vbase.AuditLabels[audit.OrgNetworksRejected] = "Intento desde fuera de las redes permitidas"
+	vbase.AuditLabels[audit.OrgNetworksChanged] = textos.ComunidadGenteAuditRedesCambio.En(idioma.ES)
+	vbase.AuditLabels[audit.OrgNetworksRemovedByAdmin] = textos.ComunidadGenteAuditRedesQuito.En(idioma.ES)
+	vbase.AuditLabels[audit.OrgNetworksRejected] = textos.ComunidadGenteAuditRedesRechazo.En(idioma.ES)
 }
 
 func (s *Server) loadOrgNetworks(w http.ResponseWriter, r *http.Request, c accounts.Caller) (store.Organization, bool) {
@@ -47,11 +49,11 @@ func (s *Server) orgNetworks(w http.ResponseWriter, r *http.Request, u store.Use
 	list, err := accounts.NetworksOfOrg(ctx, s.q, org)
 	if err != nil {
 		s.logErr(r, err)
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer las redes", "No se cambió nada. Vuelve a cargar la página.")
+		s.fail(w, r, http.StatusInternalServerError, textos.ComunidadGenteRedesNoLeidas.T(ctx), textos.ComunidadGenteNadaCambiado.T(ctx))
 		return
 	}
 	role, _ := s.authz.OrgRole(ctx, c.Actor, org.ID)
-	base := s.orgBase(w, r, u, c, org, role, "redes", "Redes")
+	base := s.orgBase(w, r, u, c, org, role, "redes", textos.ComunidadGenteRedes.T(ctx))
 	s.render(w, r, http.StatusOK, vcomunidad.OrgNetworksPage(vcomunidad.OrgNetworksVM{OrgVM: base, Text: strings.Join(list, "\n"), Count: len(list), Addr: authz.ParseClientAddr(clientIP(r)).String()}))
 }
 
@@ -61,9 +63,9 @@ func (s *Server) orgNetworksSave(w http.ResponseWriter, r *http.Request, u store
 		return
 	}
 	text := r.PostFormValue("redes")
-	msg := "Redes guardadas. Desde fuera de ellas solo se ve lo público de la organización."
+	msg := textos.ComunidadGenteRedesGuardadas.T(r.Context())
 	if strings.TrimSpace(text) == "" {
-		msg = "Sin límite de redes: se entra desde cualquier dirección."
+		msg = textos.ComunidadGenteRedesSinLimite.T(r.Context())
 	}
 	s.finish(w, r, "/orgs/"+org.Slug+"/redes", s.accounts.SetOrgNetworks(r.Context(), c, org, text), msg)
 }
@@ -74,7 +76,7 @@ func (s *Server) adminNetworksRemove(w http.ResponseWriter, r *http.Request, u s
 		s.adminFail(w, r, err)
 		return
 	}
-	s.finish(w, r, "/admin/organizaciones/"+org.Slug, err, "Quitaste el límite de redes de "+org.Name+". Sus dueños pueden volver a ponerlo.")
+	s.finish(w, r, "/admin/organizaciones/"+org.Slug, err, textos.ComunidadGenteRedesQuitaste.T(r.Context(), org.Name))
 }
 
 // networkWall explica, en vez de un «no existe», que a esa cuenta la deja fuera la red. Solo a quien authz recortó en la
@@ -93,8 +95,7 @@ func (s *Server) networkWall(w http.ResponseWriter, r *http.Request) bool {
 		return false
 	}
 	noStore(w)
-	s.fail(w, r, http.StatusForbidden, "Desde esta red no se entra", org.Name+" solo admite el acceso desde sus redes, y tu dirección, "+
-		authz.ParseClientAddr(clientIP(r)).String()+", no está en ellas. Conéctate desde una (por ejemplo, con la VPN de la empresa) o pide a quien dirige la organización que la añada. Lo público se sigue viendo sin iniciar sesión.")
+	s.fail(w, r, http.StatusForbidden, textos.ComunidadGenteRedNoEntra.T(r.Context()), textos.ComunidadGenteRedMuro.T(r.Context(), org.Name, authz.ParseClientAddr(clientIP(r)).String()))
 	return true
 }
 

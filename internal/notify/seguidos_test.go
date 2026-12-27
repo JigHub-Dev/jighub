@@ -9,6 +9,8 @@ import (
 
 	"github.com/google/uuid"
 
+	"context"
+	"jighub/internal/idioma"
 	"jighub/internal/notify"
 	"jighub/internal/store"
 )
@@ -43,7 +45,7 @@ func TestFollowDigestText(t *testing.T) {
 		{Project: "Acme / herramientas", Task: "migrar", Lands: 12, Reverted: 1, Agents: []string{"robot-ana"}},
 		{Project: "Acme / herramientas", Lands: 1},
 	}
-	title, body := notify.FollowDigestText(13, 2, lines)
+	title, body := notify.FollowDigestText(idioma.Con(context.Background(), "es"), 13, 2, lines)
 	if title != "Esta semana, de lo que sigues: 13 lands en 2 tareas" {
 		t.Errorf("título: %q", title)
 	}
@@ -57,7 +59,7 @@ func TestFollowDigestText(t *testing.T) {
 	for i := 0; i < notify.FollowDigestMaxLines+3; i++ {
 		many = append(many, notify.FollowLine{Project: "A / b", Task: "t", Lands: 1})
 	}
-	_, body = notify.FollowDigestText(len(many), len(many), many)
+	_, body = notify.FollowDigestText(idioma.Con(context.Background(), "es"), len(many), len(many), many)
 	if !strings.Contains(body, "y 3 tareas más.") || strings.Count(body, "•") != notify.FollowDigestMaxLines {
 		t.Errorf("recorte: %q", body)
 	}
@@ -71,7 +73,7 @@ func TestPublishFollowDigestIsIdempotent(t *testing.T) {
 	ctx, q, _, _, users := setup(t)
 	hub := notify.New(q, nil, nil)
 	ev := notify.Event{Kind: notify.KindFollowDigest, Key: notify.FollowDigestKey(users[1].ID, 2026, 52), Targets: []uuid.UUID{users[1].ID},
-		Title: "Esta semana, de lo que sigues: 3 lands en 1 tarea", Body: "• «x» en A / b: 3 lands", Href: "/actividad?fuente=seguidos"}
+		Title: "Esta semana, de lo que sigues: 3 lands en 1 tarea", Body: "• «x» en A / b: 3 lands"}
 	if ok, err := hub.Publish(ctx, ev); err != nil || !ok {
 		t.Fatalf("primera vez: ok=%v err=%v", ok, err)
 	}
@@ -79,7 +81,7 @@ func TestPublishFollowDigestIsIdempotent(t *testing.T) {
 		t.Fatal("la misma semana no avisa dos veces")
 	}
 	inbox, err := q.ListInbox(ctx, store.ListInboxParams{UserID: users[1].ID, MaxFilas: 50})
-	if err != nil || len(inbox) != 1 || inbox[0].Kind != "digest-seguidos" || inbox[0].ProjectID != nil || inbox[0].Href != "/actividad?fuente=seguidos" {
+	if err != nil || len(inbox) != 1 || inbox[0].Kind != "digest-seguidos" || inbox[0].ProjectID != nil || inbox[0].Href != "" {
 		t.Fatalf("inbox: %v %+v", err, inbox)
 	}
 	if n, _ := q.CountOpenNotifications(ctx, users[1].ID); n != 0 {
@@ -96,10 +98,10 @@ func TestPublishFollowDigestIsIdempotent(t *testing.T) {
 // El correo semanal sale enseguida (ya es de toda la semana), respeta «nunca» y explica por qué llega.
 func TestFollowDigestMail(t *testing.T) {
 	row := store.ListPendingEmailRow{Kind: "digest-seguidos", Urgency: "resumen", Title: "Esta semana, de lo que sigues: 3 lands en 1 tarea",
-		Body: "• «x» en A / b: 3 lands", Href: "/actividad?fuente=seguidos", UpdatedAt: pgtype.Timestamptz{Time: time.Now(), Valid: true}, DisplayName: "Ana", Digest: "dia"}
+		Body: "• «x» en A / b: 3 lands", UpdatedAt: pgtype.Timestamptz{Time: time.Now(), Valid: true}, DisplayName: "Ana", Digest: "dia"}
 	row.Category = notify.CatDigest
 	subject, body, _ := notify.ComposeForTest(&notify.Mailer{Cfg: notify.MailConfig{BaseURL: "https://hub.example", UnsubKey: []byte("clave de prueba")}}, []store.ListPendingEmailRow{row})
-	if !strings.HasPrefix(subject, "jighub: Esta semana") || !strings.Contains(body, "https://hub.example/actividad?fuente=seguidos") ||
+	if !strings.HasPrefix(subject, "jighub: Esta semana") ||
 		!strings.Contains(body, "resumen semanal de las cuentas que sigues") || strings.Contains(body, "por excepción") {
 		t.Fatalf("correo: %q\n%s", subject, body)
 	}
@@ -113,17 +115,17 @@ func TestFollowDigestMail(t *testing.T) {
 }
 
 func TestFollowDigestWithNews(t *testing.T) {
-	title, body := notify.FollowDigestWithNews("", "", []notify.FollowNews{{Project: "a/b", Topic: "go"}, {Project: "a/c", Announcement: true}})
+	title, body := notify.FollowDigestWithNews(idioma.Con(context.Background(), "es"), "", "", []notify.FollowNews{{Project: "a/b", Topic: "go"}, {Project: "a/c", Announcement: true}})
 	if title != "Esta semana, de lo que sigues: 1 proyecto nuevo y 1 anuncio" || body != "• Proyecto nuevo del tema go: a/b\n• Anuncio nuevo en a/c" {
 		t.Fatalf("%q %q", title, body)
 	}
-	if title, body = notify.FollowDigestWithNews("t", "c", nil); title != "t" || body != "c" {
+	if title, body = notify.FollowDigestWithNews(idioma.Con(context.Background(), "es"), "t", "c", nil); title != "t" || body != "c" {
 		t.Fatalf("sin novedades no cambia: %q %q", title, body)
 	}
 }
 
 func TestResumenDeSeguidosConVersiones(t *testing.T) {
-	title, body := notify.FollowDigestWithNews("", "", []notify.FollowNews{{Project: "a/b", Version: "v1"}, {Project: "a/c"}, {Project: "a/d", Announcement: true}})
+	title, body := notify.FollowDigestWithNews(idioma.Con(context.Background(), "es"), "", "", []notify.FollowNews{{Project: "a/b", Version: "v1"}, {Project: "a/c"}, {Project: "a/d", Announcement: true}})
 	if title != "Esta semana, de lo que sigues: 1 proyecto nuevo, 1 anuncio y 1 versión nueva" || !strings.Contains(body, "• Versión v1 de a/b") {
 		t.Fatalf("resumen: %q %q", title, body)
 	}

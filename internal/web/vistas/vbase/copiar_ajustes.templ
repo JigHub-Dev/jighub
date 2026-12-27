@@ -1,11 +1,15 @@
 package vbase
 
-import "jighub/internal/web/ui"
+import (
+	"jighub/internal/web/ui"
+
+	"jighub/internal/textos"
+)
 
 templ CopySettingsPage(vm CopySettingsVM) {
 	@ui.Shell(ShellProps(ctx, vm.Page, "")) {
 		<div class="pagina">
-			@OrgHeader(vm.OrgVM, "Copiar ajustes", "Aplica los ajustes de un proyecto a otros de la organización.")
+			@OrgHeader(vm.OrgVM, textos.ProyectoAjustesCopTitulo.T(ctx), textos.ProyectoAjustesCopIntro.T(ctx))
 			if vm.Problem != "" {
 				@ui.Flash("peligro", vm.Problem)
 			}
@@ -13,23 +17,23 @@ templ CopySettingsPage(vm CopySettingsVM) {
 				@copySettingsReport(vm)
 			}
 			<section class="seccion" aria-labelledby="copiar-t">
-				<h2 id="copiar-t">Copiar ajustes entre proyectos</h2>
-				<p class="mut">Primero se enseña qué cambiaría. No se quita nada del destino: se añade lo que falta y se pone como en el origen lo que se llama igual. Las categorías, los hitos, las reglas de revisión y las automatizaciones que ya haya no se pisan. No se copian secretos, tokens, webhooks, miembros, permisos, visibilidad ni zonas protegidas.</p>
+				<h2 id="copiar-t">{ textos.ProyectoAjustesCopEntre.T(ctx) }</h2>
+				<p class="mut">{ textos.ProyectoAjustesCopAviso.T(ctx) }</p>
 				if len(vm.Targets) == 0 {
-					<p>No administras ningún proyecto de esta organización que se pueda cambiar.</p>
+					<p>{ textos.ProyectoAjustesCopNinguno.T(ctx) }</p>
 				} else {
 					<form class="form form-ancho" method="post" action={ templ.SafeURL("/orgs/" + vm.Org.Slug + "/copiar-ajustes") } hx-boost="false">
 						<div class="campo">
-							<label for="copiar-origen">Proyecto de origen</label>
+							<label for="copiar-origen">{ textos.ProyectoAjustesCopOrigen.T(ctx) }</label>
 							<select class="entrada" id="copiar-origen" name="origen" required>
-								<option value="">Elige uno</option>
+								<option value="">{ textos.ProyectoAjustesCopElige.T(ctx) }</option>
 								for _, o := range vm.Sources {
 									<option value={ o.Value } selected?={ o.Checked }>{ o.Label }</option>
 								}
 							</select>
 						</div>
 						<fieldset class="opciones">
-							<legend>Qué copiar</legend>
+							<legend>{ textos.ProyectoAjustesCopQue.T(ctx) }</legend>
 							for _, k := range vm.Kinds {
 								<label class="opcion">
 									<input type="checkbox" name="que" value={ k.Value } checked?={ k.Checked }/>
@@ -38,7 +42,7 @@ templ CopySettingsPage(vm CopySettingsVM) {
 							}
 						</fieldset>
 						<fieldset class="opciones">
-							<legend>{ "Proyectos de destino (hasta " + Nstr(vm.Max) + " a la vez)" }</legend>
+							<legend>{ textos.ProyectoAjustesCopDestinos.T(ctx, vm.Max) }</legend>
 							for _, p := range vm.Targets {
 								<label class="opcion">
 									<input type="checkbox" name="destino" value={ p.Value } checked?={ p.Checked }/>
@@ -47,7 +51,7 @@ templ CopySettingsPage(vm CopySettingsVM) {
 							}
 						</fieldset>
 						<div class="form-acciones">
-							@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Ver qué cambia", Type: "submit"})
+							@ui.Button(ui.ButtonProps{Variant: "secundario", Label: textos.ProyectoAjustesCopVer.T(ctx), Type: "submit"})
 						</div>
 					</form>
 				}
@@ -59,11 +63,11 @@ templ CopySettingsPage(vm CopySettingsVM) {
 templ copySettingsReport(vm CopySettingsVM) {
 	<section class="seccion" aria-labelledby="copiar-r">
 		if vm.Report.Applied {
-			<h2 id="copiar-r">Resultado</h2>
-			<p>Desde { vm.Report.Source }: { Nstr(vm.Report.Changed()) } de { Nstr(len(vm.Report.Results)) } proyectos cambiaron.</p>
+			<h2 id="copiar-r">{ textos.ProyectoAjustesCopResultado.T(ctx) }</h2>
+			<p>{ textos.ProyectoAjustesCopCambiaron.T(ctx, vm.Report.Source, vm.Report.Changed(), len(vm.Report.Results)) }</p>
 		} else {
-			<h2 id="copiar-r">Vista previa: todavía no se ha cambiado nada</h2>
-			<p>Desde { vm.Report.Source }: cambiarían { Nstr(vm.Report.Changed()) } de { Nstr(len(vm.Report.Results)) } proyectos.</p>
+			<h2 id="copiar-r">{ textos.ProyectoAjustesCopVistaPrevia.T(ctx) }</h2>
+			<p>{ textos.ProyectoAjustesCopCambiarian.T(ctx, vm.Report.Source, vm.Report.Changed(), len(vm.Report.Results)) }</p>
 		}
 		for _, n := range vm.Report.Notes {
 			<p class="mut">{ n }</p>
@@ -74,41 +78,41 @@ templ copySettingsReport(vm CopySettingsVM) {
 					{ x.Slug }
 				</h3>
 				if x.Error != "" {
-					<p>No se tocó. { x.Error }</p>
+					<p>{ textos.ProyectoAjustesCopNoSeToco.T(ctx) } { x.Error }</p>
 				} else {
 					if x.Warning != "" {
 						<p>{ x.Warning }</p>
 					}
 					if len(x.TurnsOn) > 0 {
 						if vm.Report.Applied {
-							@ui.Flash("aviso", "Se encendieron secciones que estaban apagadas: "+sectionNames(x.TurnsOn)+".")
+							@ui.Flash("aviso", textos.ProyectoAjustesCopEncendidas.T(ctx, sectionNames(ctx, x.TurnsOn)))
 						} else {
-							@ui.Flash("aviso", "Atención: se encenderían secciones que hoy están apagadas: "+sectionNames(x.TurnsOn)+".")
+							@ui.Flash("aviso", textos.ProyectoAjustesCopSeEncenderian.T(ctx, sectionNames(ctx, x.TurnsOn)))
 						}
 					}
 					if len(x.Changes) == 0 && len(x.Skipped) == 0 && len(x.Failed) == 0 {
-						<p class="mut">Nada que cambiar.</p>
+						<p class="mut">{ textos.ProyectoAjustesCopNada.T(ctx) }</p>
 					}
 					if vm.Report.Applied {
-						@copySettingsLines("Cambiado", x.Changes)
+						@copySettingsLines(textos.ProyectoAjustesCopCambiado.T(ctx), x.Changes)
 					} else {
-						@copySettingsLines("Se cambiaría", x.Changes)
+						@copySettingsLines(textos.ProyectoAjustesCopSeCambiaria.T(ctx), x.Changes)
 					}
-					@copySettingsLines("Se deja como está", x.Skipped)
-					@copySettingsLines("No salió", x.Failed)
+					@copySettingsLines(textos.ProyectoAjustesCopSeDeja.T(ctx), x.Skipped)
+					@copySettingsLines(textos.ProyectoAjustesCopNoSalio.T(ctx), x.Failed)
 					if len(x.Parts) > 0 {
-						<p class="mut">{ x.Summary(vm.Report.Applied) }</p>
+						<p class="mut">{ copySummary(ctx, x, vm.Report.Applied) }</p>
 					}
 				}
 			</article>
 		}
 		if !vm.Report.Applied && vm.Report.Changed() > 0 {
 			if vm.Report.TurnsOnAny() {
-				<p><b>Al aplicar se encienden secciones que hoy están apagadas:</b></p>
+				<p><b>{ textos.ProyectoAjustesCopAlAplicar.T(ctx) }</b></p>
 				<ul>
 					for _, x := range vm.Report.Results {
 						if len(x.TurnsOn) > 0 {
-							<li>{ x.Slug }: { sectionNames(x.TurnsOn) }</li>
+							<li>{ x.Slug }: { sectionNames(ctx, x.TurnsOn) }</li>
 						}
 					}
 				</ul>
@@ -128,9 +132,9 @@ templ copySettingsReport(vm CopySettingsVM) {
 					}
 				}
 				if vm.Report.TurnsOnAny() {
-					@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Aplicar y encender esas secciones", Type: "submit"})
+					@ui.Button(ui.ButtonProps{Variant: "primario", Label: textos.ProyectoAjustesCopAplicarEncender.T(ctx), Type: "submit"})
 				} else {
-					@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Aplicar", Type: "submit"})
+					@ui.Button(ui.ButtonProps{Variant: "primario", Label: textos.ComunAplicar.T(ctx), Type: "submit"})
 				}
 			</form>
 		}

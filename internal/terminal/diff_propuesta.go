@@ -123,6 +123,7 @@ func guardarNuevo(destino, texto string) error {
 		err = cerrar
 	}
 	if err != nil {
+		_ = os.Remove(destino) // lo creó esta orden: a medias estorbaría al repetirla
 		return mal
 	}
 	return nil

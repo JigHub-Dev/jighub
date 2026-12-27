@@ -13,9 +13,11 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"jighub/internal/authz"
+	"jighub/internal/idioma"
 	"jighub/internal/issueimport"
 	"jighub/internal/rls"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 const (
@@ -105,7 +107,7 @@ func withoutProvenance(body string) string {
 	lines := strings.Split(body, "\n")
 	out := lines[:0]
 	for _, l := range lines {
-		if !strings.HasPrefix(l, "*Importad") && !strings.HasPrefix(l, "*Comentario de ") {
+		if !strings.HasPrefix(l, "*Importad") && !strings.HasPrefix(l, "*Comentario de ") { // idioma: no (marca para reconocer líneas)
 			out = append(out, l)
 		}
 	}
@@ -130,9 +132,9 @@ func (l *pendingList) add(where, path, body string) {
 		p := PendingLink{Where: where, Path: path, URL: link, Reason: l.reasons[link]}
 		p.File = p.Reason != "" || looksLikeFile(link)
 		if p.Reason == "" {
-			p.Reason = "Es una página del origen, no un archivo: no se copia."
+			p.Reason = textos.EntregaCEsUnaPagina.En(idioma.ES)
 			if p.File {
-				p.Reason = "Es un archivo del origen que no se copió."
+				p.Reason = textos.EntregaCArchivoNoCopiado.En(idioma.ES)
 			}
 		}
 		if p.File {
@@ -149,14 +151,35 @@ func (l *pendingList) report() Pending {
 	return Pending{Total: len(all), Links: all[:min(len(all), maxPendingLinks)]}
 }
 
+// In es el informe con sus frases en el idioma de ctx, para la web. La API y jh reciben el de StillAtOrigin, en español.
+func (p Pending) In(ctx context.Context) Pending {
+	es := textos.EntregaAES()
+	links := slices.Clone(p.Links)
+	for i, l := range links {
+		for _, place := range []idioma.Con1[string]{textos.EntregaCLugarCambio, textos.EntregaCLugarDiscusion, textos.EntregaCLugarVersion} {
+			if name, ok := strings.CutPrefix(l.Where, place.T(es, "")); ok {
+				links[i].Where = place.T(ctx, name)
+				break
+			}
+		}
+		for _, why := range []idioma.Texto{textos.EntregaCEsUnaPagina, textos.EntregaCArchivoNoCopiado} {
+			if l.Reason == why.En(idioma.ES) {
+				links[i].Reason = why.T(ctx)
+			}
+		}
+	}
+	p.Links = links
+	return p
+}
+
 func pendingPlace(base string, r store.ListTextsPointingAtOriginRow) (where, path string) {
 	switch r.SubjectKind {
 	case "issue":
 		return "Issue #" + r.SubjectKey, base + "/issues/" + r.SubjectKey
 	case "land":
-		return "Cambio @" + r.SubjectKey, base + "/cambio/" + r.SubjectKey
+		return textos.EntregaCLugarCambio.T(textos.EntregaAES(), r.SubjectKey), base + "/cambio/" + r.SubjectKey
 	case "discussion":
-		return "Discusión #" + r.SubjectKey, base + "/discusiones/" + r.SubjectKey
+		return textos.EntregaCLugarDiscusion.T(textos.EntregaAES(), r.SubjectKey), base + "/discusiones/" + r.SubjectKey
 	case "wiki":
 		return "Wiki: " + r.WikiTitle, base + "/wiki/" + r.WikiSlug
 	}
@@ -207,7 +230,7 @@ func (s *Service) StillAtOrigin(ctx context.Context, actor authz.Actor, m store.
 		return out, false, err
 	}
 	for _, r := range rels {
-		list.add("Versión "+r.Tag, base+"/versiones/"+r.Tag, r.NotesMd)
+		list.add(textos.EntregaCLugarVersion.T(textos.EntregaAES(), r.Tag), base+"/versiones/"+r.Tag, r.NotesMd)
 	}
 	out = list.report()
 	out.Partial = len(texts) == maxPendingTexts

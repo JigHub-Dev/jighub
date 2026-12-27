@@ -87,7 +87,7 @@ func (s *Service) behind(ctx context.Context, ids []uuid.UUID, since time.Time) 
 	if len(ids) == 0 {
 		return out, nil
 	}
-	rows, err := s.pool.Query(rls.Maintenance(ctx, "gente detrás de lo verificado: cifras de proyectos que quien mira ya puede ver"), weekSQL,
+	rows, err := s.pool.Query(rls.Maintenance(ctx, "gente detrás de lo verificado: cifras de proyectos que quien mira ya puede ver"), weekSQL, // idioma: no
 		ids, since)
 	if err != nil {
 		return nil, err

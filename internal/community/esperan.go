@@ -14,6 +14,7 @@ import (
 
 	"jighub/internal/authz"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // Los días de espera si no se dicen, y el tope que se admite.
@@ -46,9 +47,22 @@ type Awaiting struct {
 	Kind   string // discussion | issue | proposal, o el motivo en las colas (help_offer, wiki_suggestion, report, appeal, held)
 	Number int32  // 0: lo que no tiene número
 	Title  string
-	Author string    // vacío en reportes y apelaciones de algo oculto
-	Since  time.Time // lo último que se dijo, o cuándo se abrió
-	Path   string    // dónde se resuelve, dentro del proyecto
+	Author string                       // vacío en reportes y apelaciones de algo oculto
+	Since  time.Time                    // lo último que se dijo, o cuándo se abrió
+	Path   string                       // dónde se resuelve, dentro del proyecto
+	title  func(context.Context) string // el título que arma jighub (Title lo lleva en español); nil si lo escribió una persona
+	// Key dice cuál es dentro de una cola, para quien la contesta: el id del ofrecimiento, de la apelación o del reporte, o el
+	// número de la sugerencia. Vacío fuera de las colas.
+	Key string
+	Rev int32 // la versión de una propuesta; 0 en lo demás
+}
+
+// TitleIn es Title en el idioma de ctx.
+func (a Awaiting) TitleIn(ctx context.Context) string {
+	if a.title == nil {
+		return a.Title
+	}
+	return a.title(ctx)
 }
 
 // AwaitingMay dice qué colas puede resolver quien mira. Lo comprueba quien llama (web y API) con authz; sin nada salen solo las
@@ -62,20 +76,23 @@ type AwaitingMay struct {
 var awaitingSections = map[string]string{"discussion": "/discusiones/", "issue": "/issues/", "proposal": "/propuestas/"}
 
 // AwaitingReason es la frase de cada motivo.
-func AwaitingReason(reason string) string {
+func AwaitingReason(reason string) string { return AwaitingReasonIn(enEspanol, reason) }
+
+// AwaitingReasonIn es AwaitingReason en el idioma de ctx.
+func AwaitingReasonIn(ctx context.Context, reason string) string {
 	switch reason {
 	case AwaitingUnanswered:
-		return "Sin responder"
+		return textos.ComunidadDominioEsperaSinResponder.T(ctx)
 	case AwaitingUnaccepted:
-		return "Pregunta sin respuesta aceptada"
+		return textos.ComunidadDominioEsperaSinAceptada.T(ctx)
 	case AwaitingFirstTime:
-		return "Primera contribución"
+		return textos.ComunidadDominioEsperaPrimera.T(ctx)
 	case AwaitingHelpOffer, AwaitingSuggestion:
-		return "Sin decidir"
+		return textos.ComunidadDominioEsperaSinDecidir.T(ctx)
 	case AwaitingReport, AwaitingAppeal:
-		return "Sin resolver"
+		return textos.ComunidadDominioEsperaSinResolver.T(ctx)
 	case AwaitingHeld:
-		return "Sin aprobar"
+		return textos.ComunidadDominioEsperaSinAprobar.T(ctx)
 	}
 	return reason
 }
@@ -105,21 +122,21 @@ const awaitingItems = `
 		SELECT c.subject_kind AS kind, c.subject_key AS key FROM conv_comments c JOIN conv_moderation m ON m.comment_id = c.id AND m.kind = 'hidden'
 		 WHERE c.project_id = $1 AND c.role = 'description'
 	), abiertos AS (
-		SELECT 'discussion'::text AS kind, d.number, d.title, d.author_id, d.author_name, d.created_at,
+		SELECT 'discussion'::text AS kind, d.number, d.title, d.author_id, d.author_name, d.created_at, 0 AS rev,
 		       (k.kind = 'pregunta') AS question,
 		       EXISTS (SELECT 1 FROM vis v WHERE v.kind = 'discussion' AND v.key = d.number::text AND v.id = d.answer_comment_id AND v.thread_id IS NULL) AS accepted,
 		       EXISTS (SELECT 1 FROM vis v WHERE v.kind = 'discussion' AND v.key = d.number::text AND v.author_id IS DISTINCT FROM d.author_id) AS answered
 		  FROM discussions d JOIN discussion_categories k ON k.id = d.category_id
 		 WHERE $5 AND d.project_id = $1 AND d.state = 'abierta' AND NOT d.hidden AND NOT d.locked AND k.kind <> 'anuncio'
 		UNION ALL
-		SELECT 'issue', i.number, i.title, i.author_id, i.author_name, i.created_at, false, false, false
+		SELECT 'issue', i.number, i.title, i.author_id, i.author_name, i.created_at, 0, false, false, false
 		  FROM issues i WHERE $6 AND i.project_id = $1 AND i.state = 'open' AND NOT i.locked AND NOT i.accepted AND i.author_id = ANY($4)
 		UNION ALL
-		SELECT 'proposal', p.number, p.title, p.author_id, p.author_name, p.created_at, false, false, false
+		SELECT 'proposal', p.number, p.title, p.author_id, p.author_name, p.created_at, p.rev, false, false, false
 		  FROM proposals p WHERE p.project_id = $1 AND p.state = 'open' AND NOT p.draft AND p.author_id = ANY($4)
 		   AND NOT EXISTS (SELECT 1 FROM proposal_verdicts pv WHERE pv.proposal_id = p.id AND pv.reviewer_id = ANY($3))
 	)
-	SELECT a.kind, a.number, a.title, a.author_id, a.author_name, a.question, a.answered, COALESCE(l.created_at, a.created_at) AS since
+	SELECT a.kind, a.number, a.title, a.author_id, a.author_name, a.question, a.answered, COALESCE(l.created_at, a.created_at) AS since, a.rev
 	  FROM abiertos a
 	  LEFT JOIN LATERAL (SELECT v.author_id, v.created_at FROM vis v WHERE v.kind = a.kind AND v.key = a.number::text
 	                      ORDER BY v.created_at DESC LIMIT 1) l ON true
@@ -138,61 +155,12 @@ const awaitingItems = `
 // que hay más de las que se devuelven. viewer tiene que mantener el proyecto; may, qué colas puede resolver.
 func (s *Service) AwaitingReply(ctx context.Context, viewer authz.Actor, p store.Project, days int, may AwaitingMay) (out []Awaiting, more bool, err error) {
 	days = min(max(days, 0), MaxAwaitingDays)
-	responsible := map[uuid.UUID]uuid.UUID{}
-	var ids []uuid.UUID
-	rows, err := s.pool.Query(ctx, awaitingAccounts, p.ID, awaitingAuthors)
+	house, outside, first, err := s.awaitingHouse(ctx, viewer, p)
 	if err != nil {
 		return nil, false, err
 	}
-	for rows.Next() {
-		var id uuid.UUID
-		var by *uuid.UUID
-		if err := rows.Scan(&id, &by); err != nil {
-			rows.Close()
-			return nil, false, err
-		}
-		ids = append(ids, id)
-		if by != nil {
-			responsible[id] = *by
-		}
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
-		return nil, false, err
-	}
-	ask := slices.Clone(ids)
-	for _, by := range responsible {
-		ask = append(ask, by)
-	}
-	slices.SortFunc(ask, func(a, b uuid.UUID) int { return slices.Compare(a[:], b[:]) })
-	ask = slices.Compact(ask)
-
-	held := map[uuid.UUID]Relation{}
-	first := map[uuid.UUID]firstWrite{}
-	for chunk := range slices.Chunk(ask, maxRelationAuthors) {
-		rel, err := s.RelationsOf(ctx, viewer, p, "", "", chunk)
-		if err != nil {
-			return nil, false, err
-		}
-		for id, r := range rel.held {
-			held[id] = r
-		}
-		for id, f := range rel.first {
-			first[id] = f
-		}
-	}
-	// Las dos listas van siempre creadas: un nil llegaría a la base como NULL y dejaría fuera todo.
-	house, outside := []uuid.UUID{}, []uuid.UUID{}
-	for _, id := range ask {
-		if held[id] == RelMaintains || held[responsible[id]] == RelMaintains {
-			house = append(house, id)
-		} else if held[id] == RelNone && held[responsible[id]] == RelNone {
-			outside = append(outside, id)
-		}
-	}
-
 	before := time.Now().Add(-time.Duration(days) * 24 * time.Hour)
-	rows, err = s.pool.Query(ctx, awaitingItems, p.ID, before, house, outside, p.DiscussionsOn, !p.IssuesOff, awaitingRead)
+	rows, err := s.pool.Query(ctx, awaitingItems, p.ID, before, house, outside, p.DiscussionsOn, !p.IssuesOff, awaitingRead)
 	if err != nil {
 		return nil, false, err
 	}
@@ -203,7 +171,7 @@ func (s *Service) AwaitingReply(ctx context.Context, viewer authz.Actor, p store
 		var a Awaiting
 		var author *uuid.UUID
 		var question, answered bool
-		if err := rows.Scan(&a.Kind, &a.Number, &a.Title, &author, &a.Author, &question, &answered, &a.Since); err != nil {
+		if err := rows.Scan(&a.Kind, &a.Number, &a.Title, &author, &a.Author, &question, &answered, &a.Since, &a.Rev); err != nil {
 			return nil, false, err
 		}
 		read++
@@ -248,4 +216,89 @@ func (s *Service) AwaitingReply(ctx context.Context, viewer authz.Actor, p store
 		out, more = out[:awaitingShown], true
 	}
 	return out, more, nil
+}
+
+// OutsideProposals son las propuestas abiertas de alguien de fuera que nadie de la casa contestó, ni con un comentario ni con
+// un veredicto: la regla de AwaitingReply, desde el primer momento. Quien llama comprueba que viewer mantiene el proyecto.
+func (s *Service) OutsideProposals(ctx context.Context, viewer authz.Actor, p store.Project) ([]Awaiting, error) {
+	house, outside, _, err := s.awaitingHouse(ctx, viewer, p)
+	if err != nil || len(outside) == 0 {
+		return nil, err
+	}
+	// Un minuto por delante: la fecha la pone la base y su reloj puede ir algo adelantado.
+	rows, err := s.pool.Query(ctx, awaitingItems, p.ID, time.Now().Add(time.Minute), house, outside, false, false, awaitingRead)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Awaiting
+	for rows.Next() {
+		var a Awaiting
+		var author *uuid.UUID
+		var question, answered bool
+		if err := rows.Scan(&a.Kind, &a.Number, &a.Title, &author, &a.Author, &question, &answered, &a.Since, &a.Rev); err != nil {
+			return nil, err
+		}
+		a.Path = awaitingSections[a.Kind] + strconv.Itoa(int(a.Number))
+		out = append(out, a)
+	}
+	return out, rows.Err()
+}
+
+// awaitingHouse separa a quienes abrieron o contestaron lo abierto de p entre la casa (quien mantiene) y los de fuera (sin
+// cargo), y dice qué fue lo primero que escribió cada cuenta nueva.
+func (s *Service) awaitingHouse(ctx context.Context, viewer authz.Actor, p store.Project) (house, outside []uuid.UUID, first map[uuid.UUID]firstWrite, err error) {
+	responsible := map[uuid.UUID]uuid.UUID{}
+	var ids []uuid.UUID
+	rows, err := s.pool.Query(ctx, awaitingAccounts, p.ID, awaitingAuthors)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	for rows.Next() {
+		var id uuid.UUID
+		var by *uuid.UUID
+		if err := rows.Scan(&id, &by); err != nil {
+			rows.Close()
+			return nil, nil, nil, err
+		}
+		ids = append(ids, id)
+		if by != nil {
+			responsible[id] = *by
+		}
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, nil, nil, err
+	}
+	ask := slices.Clone(ids)
+	for _, by := range responsible {
+		ask = append(ask, by)
+	}
+	slices.SortFunc(ask, func(a, b uuid.UUID) int { return slices.Compare(a[:], b[:]) })
+	ask = slices.Compact(ask)
+
+	held := map[uuid.UUID]Relation{}
+	first = map[uuid.UUID]firstWrite{}
+	for chunk := range slices.Chunk(ask, maxRelationAuthors) {
+		rel, err := s.RelationsOf(ctx, viewer, p, "", "", chunk)
+		if err != nil {
+			return nil, nil, nil, err
+		}
+		for id, r := range rel.held {
+			held[id] = r
+		}
+		for id, f := range rel.first {
+			first[id] = f
+		}
+	}
+	// Las dos listas van siempre creadas: un nil llegaría a la base como NULL y dejaría fuera todo.
+	house, outside = []uuid.UUID{}, []uuid.UUID{}
+	for _, id := range ask {
+		if held[id] == RelMaintains || held[responsible[id]] == RelMaintains {
+			house = append(house, id)
+		} else if held[id] == RelNone && held[responsible[id]] == RelNone {
+			outside = append(outside, id)
+		}
+	}
+	return house, outside, first, nil
 }

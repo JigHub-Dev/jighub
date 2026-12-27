@@ -1,8 +1,12 @@
 package onboarding
 
 import (
+	"context"
 	"fmt"
 	"strings"
+
+	"jighub/internal/idioma"
+	"jighub/internal/textos"
 )
 
 // Lang es el lenguaje que decide el `jig.toml` y el `.gitignore` sugeridos.
@@ -17,7 +21,7 @@ const (
 	LangOther  Lang = "otro"
 )
 
-var langLabels = map[Lang]string{LangGo: "Go", LangRust: "Rust", LangNode: "JavaScript o TypeScript (npm)", LangPython: "Python", LangOther: "Otro o todavía no sé"}
+var langLabels = map[Lang]string{LangGo: "Go", LangRust: "Rust", LangNode: textos.EntregaCLenguajeNode.En(idioma.ES), LangPython: "Python", LangOther: textos.EntregaCLenguajeOtro.En(idioma.ES)}
 
 // LangLabel es el nombre legible de un lenguaje.
 func LangLabel(l Lang) string {
@@ -25,6 +29,17 @@ func LangLabel(l Lang) string {
 		return s
 	}
 	return langLabels[LangOther]
+}
+
+// LangLabelIn es LangLabel en el idioma de ctx, para la web.
+func LangLabelIn(ctx context.Context, l Lang) string {
+	switch l {
+	case LangGo, LangRust, LangPython:
+		return LangLabel(l)
+	case LangNode:
+		return textos.EntregaCLenguajeNode.T(ctx)
+	}
+	return textos.EntregaCLenguajeOtro.T(ctx)
 }
 
 // DetectLang adivina el lenguaje por los archivos de la raíz de un repositorio.
@@ -65,22 +80,22 @@ func JigToml(l Lang) string {
 func jigToml(check, test string, ok bool) string {
 	sp := langSpec{check, test}
 	var b strings.Builder
-	b.WriteString("# jig.toml del proyecto. Los comandos corren con la raíz del árbol como carpeta de trabajo.\n")
-	b.WriteString("# Qué significa cada clave: jig help pruebas\n\n[commands]\n")
+	b.WriteString("# jig.toml del proyecto. Los comandos corren con la raíz del árbol como carpeta de trabajo.\n") // idioma: no (va a un archivo del proyecto)
+	b.WriteString("# Qué significa cada clave: jig help pruebas\n\n[commands]\n")                                  // idioma: no (va a un archivo del proyecto)
 	if ok {
-		fmt.Fprintf(&b, "# Prueba barata que corre cada `jig land` antes de entrar el cambio: que compile o pase el linter.\ncheck = %q\ncheck_timeout_s = 600\n", sp.check)
-		fmt.Fprintf(&b, "# Batería completa. La corre el servidor tras entrar el cambio, no cada agente.\ntest = %q\ntest_timeout_s = 1800\n", sp.test)
-		fmt.Fprintf(&b, "\n# Verificación tras entrar: «unir primero, probar después». Si falla, jig busca al culpable y revierte.\n[verify]\nenabled = true\nmode = \"idle\"\ncommand = %q\ntimeout_s = 1800\nmin_pause_s = 120\n", sp.test)
+		fmt.Fprintf(&b, "# Prueba barata que corre cada `jig land` antes de entrar el cambio: que compile o pase el linter.\ncheck = %q\ncheck_timeout_s = 600\n", sp.check)                                                                  // idioma: no (va a un archivo del proyecto)
+		fmt.Fprintf(&b, "# Batería completa. La corre el servidor tras entrar el cambio, no cada agente.\ntest = %q\ntest_timeout_s = 1800\n", sp.test)                                                                                       // idioma: no (va a un archivo del proyecto)
+		fmt.Fprintf(&b, "\n# Verificación tras entrar: «unir primero, probar después». Si falla, jig busca al culpable y revierte.\n[verify]\nenabled = true\nmode = \"idle\"\ncommand = %q\ntimeout_s = 1800\nmin_pause_s = 120\n", sp.test) // idioma: no (va a un archivo del proyecto)
 	} else {
-		b.WriteString("# Prueba barata que corre cada `jig land` antes de entrar el cambio: que compile o pase el linter.\n# check = \"make check\"\n# check_timeout_s = 600\n")
-		b.WriteString("# Batería completa. La corre el servidor tras entrar el cambio, no cada agente.\n# test = \"make test\"\n# test_timeout_s = 1800\n")
-		b.WriteString("\n# Verificación tras entrar: «unir primero, probar después». Descomenta cuando tengas `test`.\n# [verify]\n# enabled = true\n# mode = \"idle\"\n# command = \"make test\"\n# timeout_s = 1800\n# min_pause_s = 120\n")
+		b.WriteString("# Prueba barata que corre cada `jig land` antes de entrar el cambio: que compile o pase el linter.\n# check = \"make check\"\n# check_timeout_s = 600\n")                                                               // idioma: no (va a un archivo del proyecto)
+		b.WriteString("# Batería completa. La corre el servidor tras entrar el cambio, no cada agente.\n# test = \"make test\"\n# test_timeout_s = 1800\n")                                                                                    // idioma: no (va a un archivo del proyecto)
+		b.WriteString("\n# Verificación tras entrar: «unir primero, probar después». Descomenta cuando tengas `test`.\n# [verify]\n# enabled = true\n# mode = \"idle\"\n# command = \"make test\"\n# timeout_s = 1800\n# min_pause_s = 120\n") // idioma: no (va a un archivo del proyecto)
 	}
-	b.WriteString("\n# Instrucciones para agentes dentro de cada carpeta de trabajo (jig start las instala fuera del tronco).\n[agent_kit]\nenabled = true\nlanguage = \"es\"\n")
+	b.WriteString("\n# Instrucciones para agentes dentro de cada carpeta de trabajo (jig start las instala fuera del tronco).\n[agent_kit]\nenabled = true\nlanguage = \"es\"\n") // idioma: no (va a un archivo del proyecto)
 	return b.String()
 }
 
-const gitignoreBase = "# Sistema y editores\n.DS_Store\nThumbs.db\n*.swp\n.idea/\n.vscode/\n\n# Secretos: nunca al tronco\n.env\n.env.*\n!.env.example\n"
+const gitignoreBase = "# Sistema y editores\n.DS_Store\nThumbs.db\n*.swp\n.idea/\n.vscode/\n\n# Secretos: nunca al tronco\n.env\n.env.*\n!.env.example\n" // idioma: no (va a un archivo del proyecto)
 
 var gitignoreByLang = map[Lang]string{
 	LangGo:     "\n# Go\n/bin/\n*.test\n*.out\ncoverage.txt\n",
@@ -98,8 +113,19 @@ type License struct {
 	Label string
 }
 
+// LabelIn es Label en el idioma de ctx, para el formulario.
+func (l License) LabelIn(ctx context.Context) string {
+	switch l.ID {
+	case "":
+		return textos.EntregaCSinLicencia.T(ctx)
+	case "bsd-3-clause":
+		return textos.EntregaCLicenciaBSD3.T(ctx)
+	}
+	return l.Label
+}
+
 // Licenses son las opciones del formulario; la primera, «ninguna», no escribe archivo.
-var Licenses = []License{{"", "Ninguna por ahora"}, {"mit", "MIT"}, {"apache-2.0", "Apache 2.0"}, {"bsd-3-clause", "BSD de 3 cláusulas"}, {"isc", "ISC"}}
+var Licenses = []License{{"", textos.EntregaCSinLicencia.En(idioma.ES)}, {"mit", "MIT"}, {"apache-2.0", "Apache 2.0"}, {"bsd-3-clause", textos.EntregaCLicenciaBSD3.En(idioma.ES)}, {"isc", "ISC"}}
 
 // LicenseIDs son los identificadores que se pueden pedir.
 func LicenseIDs() []string {
@@ -258,19 +284,19 @@ func Readme(n Names, description string, t Template, hasJigToml bool) string {
 	if d := strings.TrimSpace(description); d != "" {
 		fmt.Fprintf(&b, "\n%s\n", d)
 	}
-	b.WriteString("\n## Trabajar en este proyecto\n\nEste proyecto vive en jig, no en git. ")
+	b.WriteString("\n## Trabajar en este proyecto\n\nEste proyecto vive en jig, no en git. ") // idioma: no (va a un archivo del proyecto)
 	if n.Cloud {
-		b.WriteString("Cada cambio entra al tronco como @N, con su motivo: abre un archivo en la web y pulsa Editar.\n")
+		b.WriteString("Cada cambio entra al tronco como @N, con su motivo: abre un archivo en la web y pulsa Editar.\n") // idioma: no (va a un archivo del proyecto)
 	} else {
-		b.WriteString("El ciclo es:\n\n```sh\njig start \"qué vas a hacer\" --project " + n.Jigd + "   # te da una carpeta propia\n# edita ahí\njig land \"por qué\"                                       # entra como @N\n```\n")
+		b.WriteString("El ciclo es:\n\n```sh\njig start \"qué vas a hacer\" --project " + n.Jigd + "   # te da una carpeta propia\n# edita ahí\njig land \"por qué\"                                       # entra como @N\n```\n") // idioma: no (va a un archivo del proyecto)
 		if n.Net {
-			b.WriteString("\nDesde otra computadora las órdenes llevan la dirección de esta instalación y antes hay que entrar y traer el proyecto: cópialas de «Primeros pasos», en la web.\n")
+			b.WriteString("\nDesde otra computadora las órdenes llevan la dirección de esta instalación y antes hay que entrar y traer el proyecto: cópialas de «Primeros pasos», en la web.\n") // idioma: no (va a un archivo del proyecto)
 		}
 	}
 	if t.files != nil {
-		b.WriteString("\n## Desarrollo\n\nLenguaje: " + LangLabel(t.Lang) + ". Para correrlo y probarlo:\n\n```sh\n" + strings.Join(t.dev(n), "\n") + "\n```\n")
-		if hasJigToml && !n.Cloud { // en la nube nada promete que se vaya a probar
-			b.WriteString("\nLo que jig corre en cada `jig land` (`check`) y la verificación posterior (`[verify]`) está en `jig.toml`.\n")
+		b.WriteString("\n## Desarrollo\n\nLenguaje: " + LangLabel(t.Lang) + ". Para correrlo y probarlo:\n\n```sh\n" + strings.Join(t.dev(n), "\n") + "\n```\n") // idioma: no (va a un archivo del proyecto)
+		if hasJigToml && !n.Cloud {                                                                                                                              // en la nube nada promete que se vaya a probar
+			b.WriteString("\nLo que jig corre en cada `jig land` (`check`) y la verificación posterior (`[verify]`) está en `jig.toml`.\n") // idioma: no (va a un archivo del proyecto)
 		}
 	}
 	return b.String()

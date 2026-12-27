@@ -4,6 +4,7 @@ import (
 	"strconv"
 
 	"jighub/internal/conv"
+	"jighub/internal/textos"
 	"jighub/internal/web/ui"
 	"jighub/internal/web/vistas/vbase"
 )
@@ -13,7 +14,7 @@ import (
 templ discussionSubscriptionPanel(vm vbase.DiscussionVM) {
 	if vm.LoggedIn {
 		<section class="caja" id="avisos">
-			<header class="caja-cab"><h2>Avisos</h2></header>
+			<header class="caja-cab"><h2>{ textos.IssuesDDiscAvisos.T(ctx) }</h2></header>
 			<div class="caja-cuerpo">
 				if vm.Sub != conv.SubMuted {
 					for _, why := range vm.SubWhy {
@@ -23,16 +24,16 @@ templ discussionSubscriptionPanel(vm vbase.DiscussionVM) {
 				<form method="post" action={ templ.SafeURL(vm.Base + "/suscripcion") }>
 					<input type="hidden" name="volver" value={ vm.Base }/>
 					if vm.Sub == conv.SubSubscribed {
-						<p class="mut">Sigues esta discusión: te avisamos en tu bandeja de los comentarios nuevos.</p>
-						<button class="btn btn-secundario btn-pequeno" type="submit" name="accion" value="silenciar">@ui.Icon("eye-off")<span>Silenciar</span></button>
+						<p class="mut">{ textos.IssuesDDiscSigues.T(ctx) }</p>
+						<button class="btn btn-secundario btn-pequeno" type="submit" name="accion" value="silenciar">@ui.Icon("eye-off")<span>{ textos.IssuesDDiscSilenciar.T(ctx) }</span></button>
 					} else if vm.Sub == conv.SubMuted {
-						<p class="mut">La silenciaste. Solo te avisamos si te mencionan.</p>
-						<button class="btn btn-secundario btn-pequeno" type="submit" name="accion" value="suscribir">@ui.Icon("bell")<span>Seguir</span></button>
+						<p class="mut">{ textos.IssuesDDiscSilenciada.T(ctx) }</p>
+						<button class="btn btn-secundario btn-pequeno" type="submit" name="accion" value="suscribir">@ui.Icon("bell")<span>{ textos.ComunSeguir.T(ctx) }</span></button>
 					} else {
-						<p class="mut">No sigues esta discusión. La sigues sola si comentas o te mencionan.</p>
+						<p class="mut">{ textos.IssuesDDiscNoSigues.T(ctx) }</p>
 						<div class="form-acciones">
-							<button class="btn btn-secundario btn-pequeno" type="submit" name="accion" value="suscribir">@ui.Icon("bell")<span>Seguir</span></button>
-							<button class="btn btn-fantasma btn-pequeno" type="submit" name="accion" value="silenciar">@ui.Icon("eye-off")<span>Silenciar</span></button>
+							<button class="btn btn-secundario btn-pequeno" type="submit" name="accion" value="suscribir">@ui.Icon("bell")<span>{ textos.ComunSeguir.T(ctx) }</span></button>
+							<button class="btn btn-fantasma btn-pequeno" type="submit" name="accion" value="silenciar">@ui.Icon("eye-off")<span>{ textos.IssuesDDiscSilenciar.T(ctx) }</span></button>
 						</div>
 					}
 				</form>
@@ -40,9 +41,9 @@ templ discussionSubscriptionPanel(vm vbase.DiscussionVM) {
 					<input type="hidden" name="categoria" value={ vm.Cat.Slug }/>
 					<input type="hidden" name="discusion" value={ strconv.Itoa(int(vm.D.Number)) }/>
 					if vm.FollowsCat {
-						<button class="btn btn-fantasma btn-pequeno" type="submit" name="accion" value="dejar">@ui.Icon("eye-off")<span>Dejar la categoría { vm.Cat.Name }</span></button>
+						<button class="btn btn-fantasma btn-pequeno" type="submit" name="accion" value="dejar">@ui.Icon("eye-off")<span>{ textos.IssuesDDiscDejaCategoria.T(ctx, vm.Cat.Name) }</span></button>
 					} else {
-						<button class="btn btn-fantasma btn-pequeno" type="submit" name="accion" value="seguir">@ui.Icon("bell")<span>Seguir las nuevas de { vm.Cat.Name }</span></button>
+						<button class="btn btn-fantasma btn-pequeno" type="submit" name="accion" value="seguir">@ui.Icon("bell")<span>{ textos.IssuesDDiscSeguirNuevasDe.T(ctx, vm.Cat.Name) }</span></button>
 					}
 				</form>
 				for _, label := range vm.Labels {
@@ -50,9 +51,9 @@ templ discussionSubscriptionPanel(vm vbase.DiscussionVM) {
 						<input type="hidden" name="etiqueta" value={ label.Name }/>
 						<input type="hidden" name="discusion" value={ strconv.Itoa(int(vm.D.Number)) }/>
 						if vm.FollowsLabels[label.ID] {
-							<button class="btn btn-fantasma btn-pequeno" type="submit" name="accion" value="dejar">@ui.Icon("eye-off")<span>Dejar la etiqueta { label.Name }</span></button>
+							<button class="btn btn-fantasma btn-pequeno" type="submit" name="accion" value="dejar">@ui.Icon("eye-off")<span>{ textos.IssuesDDiscDejaEtiqueta.T(ctx, label.Name) }</span></button>
 						} else {
-							<button class="btn btn-fantasma btn-pequeno" type="submit" name="accion" value="seguir">@ui.Icon("bell")<span>Seguir la etiqueta { label.Name }</span></button>
+							<button class="btn btn-fantasma btn-pequeno" type="submit" name="accion" value="seguir">@ui.Icon("bell")<span>{ textos.IssuesDDiscSigueEtiqueta.T(ctx, label.Name) }</span></button>
 						}
 					</form>
 				}

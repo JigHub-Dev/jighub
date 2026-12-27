@@ -9,7 +9,9 @@ import (
 	"jighub/internal/accounts"
 	"jighub/internal/audit"
 	"jighub/internal/authz"
+	"jighub/internal/idioma"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 	"jighub/internal/web/vistas/vcuentas"
 )
@@ -22,9 +24,9 @@ func init() {
 		g.HandleFunc("GET /orgs/{org}/seguridad/scim/bajas", s.acct(s.scimMarks))
 		g.HandleFunc("POST /orgs/{org}/seguridad/scim/bajas", s.acct(s.scimMarkLift))
 	})
-	vbase.AuditLabels[audit.ScimMarkLifted] = "Levantó una marca de baja SCIM"
-	vbase.AuditLabels[audit.ScimMarkNotice] = "Un dueño levantó una marca de baja SCIM"
-	auditKinds["scim_baja"] = "baja SCIM de"
+	vbase.AuditLabels[audit.ScimMarkLifted] = textos.CuentasEmpresaScimBajaAudit.En(idioma.ES)
+	vbase.AuditLabels[audit.ScimMarkNotice] = textos.CuentasEmpresaScimBajaAuditAviso.En(idioma.ES)
+	auditKinds["scim_baja"] = textos.CuentasEmpresaScimBajaTipo.En(idioma.ES)
 }
 
 // scimMarksOrg carga la organización para quien es dueño de ella; la administración de la instalación, sin serlo, no pasa.
@@ -35,11 +37,11 @@ func (s *Server) scimMarksOrg(w http.ResponseWriter, r *http.Request, c accounts
 	}
 	role, err := s.q.GetOrgMemberRole(r.Context(), store.GetOrgMemberRoleParams{OrgID: org.ID, UserID: c.Actor.ID})
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos comprobar tu rol", "Vuelve a cargar la página.")
+		s.fail(w, r, http.StatusInternalServerError, textos.CuentasEmpresaScimBajaSinRol.T(r.Context()), textos.CuentasEmpresaScimBajaRecarga.T(r.Context()))
 		return org, false
 	}
 	if role != string(authz.RoleOwner) {
-		s.fail(w, r, http.StatusForbidden, "Solo un dueño de la organización puede levantar una baja", "Pídeselo a uno de sus dueños.")
+		s.fail(w, r, http.StatusForbidden, textos.CuentasEmpresaScimBajaSoloDueno.T(r.Context()), textos.CuentasEmpresaScimBajaPideselo.T(r.Context()))
 		return org, false
 	}
 	return org, true
@@ -50,9 +52,9 @@ func (s *Server) scimMarks(w http.ResponseWriter, r *http.Request, u store.User,
 	if !ok {
 		return
 	}
-	base := s.orgBase(w, r, u, c, org, authz.RoleOwner, "seguridad", "Levantar una baja SCIM")
+	base := s.orgBase(w, r, u, c, org, authz.RoleOwner, "seguridad", textos.CuentasEmpresaScimBajaTitulo.T(r.Context()))
 	seg := "/orgs/" + org.Slug + "/seguridad"
-	base.Crumbs = []vbase.Crumb{{Label: "Organizaciones", Href: "/orgs"}, {Label: org.Name, Href: "/orgs/" + org.Slug}, {Label: "Seguridad", Href: seg}, {Label: "Levantar una baja SCIM"}}
+	base.Crumbs = []vbase.Crumb{{Label: textos.ComunOrganizaciones.T(r.Context()), Href: "/orgs"}, {Label: org.Name, Href: "/orgs/" + org.Slug}, {Label: textos.CuentasEmpresaScimSeg.T(r.Context()), Href: seg}, {Label: textos.CuentasEmpresaScimBajaTitulo.T(r.Context())}}
 	s.render(w, r, http.StatusOK, vcuentas.ScimMarksPage(vcuentas.ScimMarksVM{OrgVM: base, Action: seg + "/scim/bajas"}))
 }
 
@@ -62,9 +64,9 @@ func (s *Server) scimMarkLift(w http.ResponseWriter, r *http.Request, _ store.Us
 		return
 	}
 	lifted, err := s.accounts.LiftScimMark(r.Context(), c, org, formVal(r, "correo"))
-	msg := "No había ninguna marca de baja vigente para ese correo en esta organización."
+	msg := textos.CuentasEmpresaScimBajaSinMarca.T(r.Context())
 	if lifted {
-		msg = "Marca de baja levantada. Los demás dueños reciben un aviso."
+		msg = textos.CuentasEmpresaScimBajaLevantada.T(r.Context())
 	}
 	s.finish(w, r, "/orgs/"+org.Slug+"/seguridad/scim/bajas", err, msg)
 }

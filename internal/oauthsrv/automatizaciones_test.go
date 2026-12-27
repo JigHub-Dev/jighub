@@ -5,7 +5,6 @@ import (
 	"time"
 
 	"jighub/internal/automations"
-	"jighub/internal/boards"
 	"jighub/internal/conv"
 	"jighub/internal/issues"
 	"jighub/internal/labels"
@@ -24,7 +23,7 @@ func TestRenovarElTokenMantieneLaRegla(t *testing.T) {
 	c := conv.New(e.pool, e.q)
 	lab := labels.New(e.q, c)
 	iss := issues.New(e.pool, e.q, c, lab)
-	svc := automations.New(e.pool, e.q, e.az, iss, lab, boards.New(e.pool, e.q, iss, lab), c)
+	svc := automations.New(e.pool, e.q, e.az, iss, lab, c)
 	cp := conv.Project{ID: e.proj.ID, OrgID: e.org.ID, OrgSlug: e.org.Slug, Slug: e.proj.Slug}
 	r, err := svc.Create(e.ctx, pr.Actor, cp, automations.Input{Trigger: "stale", Action: "notify", Days: 7})
 	if err != nil || !r.TokenLimited() {

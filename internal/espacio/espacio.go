@@ -28,11 +28,13 @@ import (
 
 	"jighub/internal/authz"
 	"jighub/internal/db"
+	"jighub/internal/idioma"
 	"jighub/internal/jigd"
 	"jighub/internal/notify"
 	"jighub/internal/quota"
 	"jighub/internal/rls"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // Jig es lo que hace falta de jigd (*jigd.Client).
@@ -47,11 +49,11 @@ type Mailer interface {
 }
 
 // ErrUnmeasured es no poder saber cuánto ocupa un dueño porque jig no contesta.
-var ErrUnmeasured = errors.New("no se pudo comprobar el espacio porque jig no responde; inténtalo de nuevo en un momento")
+var ErrUnmeasured = idioma.NuevoError(textos.ProyectoBaseAEspSinMedir)
 
 // errNoQuotas es que jig no deja a jighub poner topes (su token no alcanza `project_quota`): el tope se sigue comprobando en lo
 // que pasa por jighub, pero un `land` no tiene freno.
-var errNoQuotas = errors.New("jig no deja poner topes por proyecto")
+var errNoQuotas = errors.New("jig no deja poner topes por proyecto") // idioma: no
 
 // Service es el tope de espacio.
 type Service struct {
@@ -149,6 +151,10 @@ type Project struct {
 	Quota               int64 // en jig; 0: sin tope
 	// Uploading es lo subido que ningún `land` ha tomado (`usage.upload_bytes`). Solo se sabe al medir: no se anota en la base.
 	Uploading int64
+	// Mirror es cuánto de Bytes es la copia para `git clone`. Como Uploading, solo se sabe al medir.
+	Mirror int64
+
+	engine int64 // lo que jig cuenta ya como ocupado (`usage.used_bytes`): un tope menor no dejaría entrar nada
 
 	saved     int64 // el tope que jighub dejó anotado (0: ninguno)
 	held      int64 // apartado para sus `land` en marcha; ya va en State.Held
@@ -174,7 +180,6 @@ type Files struct {
 	TaskFiles int64
 	// Merged son los archivos que entraron con las propuestas unidas, y Exempt cuánto de ellos no está en Proposals.
 	Merged, Exempt int64
-	Snippets       int64 // fragmentos sueltos y los comentarios que reciben
 	Images         int64 // imágenes pegadas en issues por esta persona, en cualquier proyecto
 }
 
@@ -195,11 +200,12 @@ type State struct {
 	Stale bool
 
 	global *installation // nil: sin tope de instalación (instalacion.go)
+	live   bool          // jig acaba de contestar: la copia para `git clone` se sabe aparte
 }
 
 // fixed es lo que cuenta sin ser de un proyecto medido: no entra en ningún tope de jig.
 func (st State) fixed() int64 {
-	return st.Attachments + st.Other.Proposals + st.Other.Covers + st.Other.Logos + st.Other.Photos + st.Other.Checks + st.Other.Texts + st.Other.Snippets + st.Other.TaskFiles + st.Other.Images + st.Held + st.Backups
+	return st.Attachments + st.Other.Proposals + st.Other.Covers + st.Other.Logos + st.Other.Photos + st.Other.Checks + st.Other.Texts + st.Other.TaskFiles + st.Other.Images + st.Held + st.Backups
 }
 
 // Used es lo que cuenta contra el tope.
@@ -231,7 +237,7 @@ func (st State) Percent() int {
 }
 
 func cross(ctx context.Context) context.Context {
-	return rls.Maintenance(ctx, "espacio: el total de un dueño suma varias organizaciones")
+	return rls.Maintenance(ctx, "espacio: el total de un dueño suma varias organizaciones") // idioma: no
 }
 
 // OwnerOf dice de quién es el espacio que gasta una organización.
@@ -320,11 +326,6 @@ func (s *Service) read(ctx context.Context, q *store.Queries, o Owner) (State, e
 	exempt := min(sum.Merged, st.ExemptMax)
 	st.Other = Files{Proposals: sum.Proposals - exempt, Covers: sum.Covers, Logos: sum.Logos, Photos: sum.Photos, Checks: sum.Checks, Texts: sum.Texts, TaskFiles: sum.TaskFiles, Images: sum.IssueImages,
 		Merged: sum.Merged, Exempt: exempt}
-	if o.Person { // los fragmentos son de la persona, no de una organización
-		if st.Other.Snippets, err = q.SnippetStoredBytes(ctx, o.ID); err != nil {
-			return State{}, err
-		}
-	}
 	if st.Backups, err = q.SumDeletedBackups(ctx, store.SumDeletedBackupsParams{OwnerKind: o.Kind(), OwnerID: o.ID, OrgIds: orgs, NowMs: s.now().UnixMilli()}); err != nil {
 		return State{}, err
 	}
@@ -384,33 +385,9 @@ func (s *Service) Fits(ctx context.Context, org uuid.UUID, add int64) error {
 		return err
 	}
 	if st.Limit != nil && st.Used()+add > *st.Limit {
-		return s.exceeded(ctx, q, st, add)
-	}
-	return nil
-}
-
-// FitsPerson es Fits para lo que es de una persona y no de una organización (los fragmentos).
-func (s *Service) FitsPerson(ctx context.Context, person uuid.UUID, add int64) error {
-	if !s.Enforced() {
-		return nil
-	}
-	ctx = cross(ctx)
-	q := store.New(s.pool)
-	stale := s.stale()
-	st, err := s.read(ctx, q, Person(person))
-	if err != nil {
-		return err
-	}
-	if stale && st.InstallationFull(add) && s.catchUp(ctx) {
-		if st, err = s.read(ctx, q, Person(person)); err != nil {
-			return err
-		}
-	}
-	if st.Limit != nil && st.Used()+add > *st.Limit {
-		return s.exceeded(ctx, q, st, add)
-	}
-	if st.InstallationFull(add) {
-		return s.installationExceeded(ctx, q, st, add)
+		full := s.exceeded(ctx, q, st, add)
+		s.forViewer(ctx, full, st)
+		return full
 	}
 	return nil
 }
@@ -426,6 +403,7 @@ func (s *Service) measure(ctx context.Context, st *State) error {
 			st.WithoutRepos = true
 			for j := range st.Projects {
 				st.Projects[j].Bytes, st.Projects[j].Quota, st.Projects[j].Uploading = 0, 0, 0
+				st.Projects[j].Mirror, st.Projects[j].engine = 0, 0
 			}
 			return nil
 		case jigd.IsNotFound(err): // registrado en jighub y ya no está en jig: no ocupa, salvo la copia de un borrado sin confirmar
@@ -442,7 +420,9 @@ func (s *Service) measure(ctx context.Context, st *State) error {
 			p.changedAt = pgtype.Timestamptz{Time: s.now(), Valid: true}
 		}
 		p.Bytes, p.tip, p.Quota, p.Uploading, p.measured = bytes, tip, u.Quota(), u.UploadBytes, true
+		p.Mirror, p.engine = u.MirrorBytes, u.UsedBytes
 	}
+	st.live = true
 	return nil
 }
 
@@ -477,7 +457,10 @@ func (s *Service) reserve(ctx context.Context, o Owner, add int64, to uuid.UUID,
 	st, err := s.reserveOnce(ctx, o, add, to, then)
 	var full *quota.Exceeded
 	if stale && errors.As(err, &full) && full.Installation && s.catchUp(ctx) {
-		return s.reserveOnce(ctx, o, add, to, then)
+		st, err = s.reserveOnce(ctx, o, add, to, then)
+	}
+	if errors.As(err, &full) {
+		s.forViewer(ctx, full, st) // ya sin turno ni transacción: mirar permisos consulta la base
 	}
 	return st, err
 }
@@ -494,7 +477,7 @@ func (s *Service) reserveOnce(ctx context.Context, o Owner, add int64, to uuid.U
 }
 
 // errMoved es que lo apuntado en la base cambió mientras se preguntaba a jig y hay que volver a repartir.
-var errMoved = errors.New("el espacio cambió mientras se medía")
+var errMoved = errors.New("el espacio cambió mientras se medía") // idioma: no
 
 // balance es Balance con el turno tomado: primero jig, sin transacción ni conexión tomada, y después la base en una sola.
 func (s *Service) balance(ctx context.Context, o Owner, add int64, to uuid.UUID, then func(context.Context, store.Querier) error) (State, error) {
@@ -647,17 +630,17 @@ func (st *State) adopt(measured State) {
 	for _, p := range measured.Projects {
 		byID[p.ID] = p
 	}
-	st.WithoutRepos = measured.WithoutRepos
+	st.WithoutRepos, st.live = measured.WithoutRepos, measured.live
 	for i := range st.Projects {
 		p := &st.Projects[i]
 		if m, ok := byID[p.ID]; ok {
 			p.Bytes, p.Quota, p.saved, p.tip, p.changedAt, p.measured, p.gone = m.Bytes, m.Quota, m.saved, m.tip, m.changedAt, m.measured, m.gone
-			p.Uploading = m.Uploading
+			p.Uploading, p.Mirror, p.engine = m.Uploading, m.Mirror, m.engine
 		} else {
 			p.measured = false
 		}
 		if st.WithoutRepos {
-			p.Bytes, p.Quota, p.Uploading = 0, 0, 0
+			p.Bytes, p.Quota, p.Uploading, p.Mirror, p.engine = 0, 0, 0, 0, 0
 		}
 	}
 }
@@ -730,7 +713,7 @@ func (s *Service) share(ctx context.Context, st *State, reserve int64, to uuid.U
 			p := &st.Projects[i]
 			if p.saved > 0 && p.Quota > 0 {
 				if err := s.jig.SetProjectQuota(ctx, p.JigdProject, s.ProjectQuota); err != nil {
-					return 0, fmt.Errorf("%w: quitando el tope de %s: %w", ErrUnmeasured, p.JigdProject, err)
+					return 0, fmt.Errorf("%w: quitando el tope de %s: %w", ErrUnmeasured, p.JigdProject, err) // idioma: no
 				}
 				p.Quota = s.ProjectQuota
 			}
@@ -823,7 +806,7 @@ func (s *Service) share(ctx context.Context, st *State, reserve int64, to uuid.U
 				}
 			}
 			p.saved = max(p.saved, noted)
-			return fmt.Errorf("%w: poniendo el tope de %s: %w", ErrUnmeasured, p.JigdProject, err)
+			return fmt.Errorf("%w: poniendo el tope de %s: %w", ErrUnmeasured, p.JigdProject, err) // idioma: no
 		}
 		p.Quota, p.saved = bytes, bytes
 		return nil
@@ -840,7 +823,9 @@ func (s *Service) share(ctx context.Context, st *State, reserve int64, to uuid.U
 			target[i] += spare
 		}
 		target[i] = max(target[i], 1)
-		floor[i] = s.slackFloor(p.ID, p.occupied(), target[i]-p.occupied())
+		// Nunca por debajo de lo que jig ya cuenta, aunque el dueño esté pasado: ahí no deja crecer, pero un tope menor rechazaría
+		// hasta lo que no suma nada.
+		floor[i] = max(s.slackFloor(p.ID, p.occupied(), target[i]-p.occupied()), p.engine)
 		if p.Quota != 0 && p.Quota <= max(target[i], floor[i]) {
 			p.saved = p.Quota
 			committed[i] = commit(min(p.Quota, target[i]), p.occupied())
@@ -854,7 +839,7 @@ func (s *Service) share(ctx context.Context, st *State, reserve int64, to uuid.U
 			return 0, fmt.Errorf("%w: %s: %w", ErrUnmeasured, p.JigdProject, err)
 		}
 		if err == nil {
-			p.Bytes, p.Uploading = u.Billable(), u.UploadBytes
+			p.Bytes, p.Uploading, p.Mirror, p.engine = u.Billable(), u.UploadBytes, u.MirrorBytes, u.UsedBytes
 		}
 		committed[i] = commit(target[i], p.occupied())
 	}
@@ -892,7 +877,7 @@ func (s *Service) share(ctx context.Context, st *State, reserve int64, to uuid.U
 // exceeded arma el rechazo por falta de espacio.
 func (s *Service) exceeded(ctx context.Context, q *store.Queries, st State, add int64) *quota.Exceeded {
 	const mb = 1 << 20
-	e := &quota.Exceeded{Resource: quota.StorageMB, Limit: int(*st.Limit / mb), Used: int((st.Used() + mb - 1) / mb), Add: int((add + mb - 1) / mb)}
+	e := &quota.Exceeded{Resource: quota.StorageMB, Limit: int(*st.Limit / mb), Used: int((st.Used() + mb - 1) / mb), Add: int((add + mb - 1) / mb), Uses: st.uses()}
 	org := st.Owner.ID
 	if st.Owner.Person {
 		if len(st.Orgs) == 0 {
@@ -1263,10 +1248,10 @@ func (s *Service) Sweep(ctx context.Context) error {
 	s.spread.Store(true)
 	// Al final: que jig tarde en listar las copias no retrasa el reparto.
 	if err := s.reconcileCopies(ctx); err != nil {
-		failed = append(failed, fmt.Errorf("copias de proyectos borrados: %w", err))
+		failed = append(failed, fmt.Errorf("copias de proyectos borrados: %w", err)) // idioma: no
 	}
 	if err := s.alertAdmins(ctx); err != nil {
-		failed = append(failed, fmt.Errorf("avisos a la administración: %w", err))
+		failed = append(failed, fmt.Errorf("avisos a la administración: %w", err)) // idioma: no
 	}
 	return errors.Join(failed...)
 }

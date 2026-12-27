@@ -11,8 +11,8 @@
 package citrust
 
 import (
+	"context"
 	"errors"
-	"fmt"
 	"regexp"
 	"slices"
 	"sort"
@@ -22,7 +22,12 @@ import (
 	"unicode"
 
 	"jighub/internal/authz"
+	"jighub/internal/idioma"
+	"jighub/internal/textos"
 )
+
+// refuse es un «no» con datos: Error() va en español y textos.EntregaAMensaje lo escribe en el idioma de quien lo lee.
+func refuse(f textos.EntregaAFrase) error { return textos.EntregaAConFrase(errors.New(f.ES()), f) }
 
 // Emisores conocidos.
 const (
@@ -53,19 +58,19 @@ type Issuer struct {
 	Key    string
 	Label  string
 	URL    string
-	Hint   string // en qué se fija la política
-	SubEx  string // ejemplo de `sub`
-	AudEx  string // cómo pide el token con esa audiencia
-	ExtraC string // ejemplo de condición extra
+	Hint   idioma.Texto // en qué se fija la política
+	SubEx  string       // ejemplo de `sub`
+	AudEx  string       // cómo pide el token con esa audiencia
+	ExtraC string       // ejemplo de condición extra
 }
 
 // Known son los emisores conocidos. «custom» no está: lleva la dirección que escriba la persona.
 var Known = []Issuer{
 	{Key: KindGitHub, Label: "GitHub Actions", URL: GitHubIssuer,
-		Hint:  "El `sub` es `repo:<dueño>/<repositorio>:ref:refs/heads/<rama>` (o `:environment:<entorno>`, `:pull_request`).",
+		Hint:  textos.EntregaAPistaGitHub,
 		SubEx: "repo:acme/app:ref:refs/heads/main", ExtraC: "repository_owner = acme"},
 	{Key: KindGitLab, Label: "GitLab.com", URL: GitLabIssuer,
-		Hint:  "El `sub` es `project_path:<grupo>/<proyecto>:ref_type:branch:ref:<rama>`.",
+		Hint:  textos.EntregaAPistaGitLab,
 		SubEx: "project_path:acme/app:ref_type:branch:ref:main", ExtraC: "namespace_path = acme"},
 }
 
@@ -115,10 +120,12 @@ func NormalizePermissions(in []authz.Action) ([]string, error) {
 	var out []string
 	for _, a := range in {
 		if !IsGrantable(a) {
-			return nil, fmt.Errorf("el permiso «%s» no puede darlo una política de CI", a)
+			return nil, refuse(func(ctx context.Context) string { return textos.EntregaAPermisoNoDaCI.T(ctx, string(a)) })
 		}
 		if !slices.Contains(Offered, a) {
-			return nil, fmt.Errorf("el permiso «%s» (%s) no se puede pedir en una política de CI: el token que entrega no sirve para eso. Guarda en la CI un token del agente con ese permiso", authz.ActionLabel(a), a)
+			return nil, refuse(func(ctx context.Context) string {
+				return textos.EntregaAPermisoNoSirveCI.T(ctx, authz.ActionLabelIn(ctx, a), string(a))
+			})
 		}
 		if !seen[a] {
 			seen[a] = true
@@ -126,7 +133,7 @@ func NormalizePermissions(in []authz.Action) ([]string, error) {
 		}
 	}
 	if len(out) == 0 {
-		return nil, errors.New("elige al menos un permiso")
+		return nil, idioma.NuevoError(textos.EntregaAEligePermiso)
 	}
 	sort.Strings(out)
 	return out, nil
@@ -139,7 +146,9 @@ func ClampTTL(secs int) (time.Duration, error) {
 	}
 	d := time.Duration(secs) * time.Second
 	if d < MinTTL || d > MaxTTL {
-		return 0, fmt.Errorf("la vida del token va de %d a %d segundos", int(MinTTL/time.Second), int(MaxTTL/time.Second))
+		return 0, refuse(func(ctx context.Context) string {
+			return textos.EntregaAVidaToken.T(ctx, int(MinTTL/time.Second), int(MaxTTL/time.Second))
+		})
 	}
 	return d, nil
 }
@@ -163,14 +172,14 @@ var minPrefix = map[string]*regexp.Regexp{
 // CheckPattern valida un patrón del claim de un emisor.
 func CheckPattern(issuerKind, claim, pattern string) error {
 	if pattern == "" {
-		return errors.New("hay un patrón vacío")
+		return idioma.NuevoError(textos.EntregaAPatronVacio)
 	}
 	if len(pattern) > maxPatternLen {
-		return fmt.Errorf("un patrón admite hasta %d caracteres", maxPatternLen)
+		return refuse(func(ctx context.Context) string { return textos.EntregaAPatronLargo.T(ctx, maxPatternLen) })
 	}
 	for _, r := range pattern {
 		if unicode.IsSpace(r) || unicode.IsControl(r) {
-			return fmt.Errorf("«%s» lleva un espacio o un carácter de control", pattern)
+			return refuse(func(ctx context.Context) string { return textos.EntregaAPatronEspacio.T(ctx, pattern) })
 		}
 	}
 	star := strings.Index(pattern, "*")
@@ -178,20 +187,22 @@ func CheckPattern(issuerKind, claim, pattern string) error {
 		return nil // exacto
 	}
 	if pattern == "*" {
-		return errors.New("«*» solo aceptaría cualquier token del emisor: escribe un prefijo como repo:acme/*")
+		return idioma.NuevoError(textos.EntregaAAsteriscoSolo)
 	}
 	if star != len(pattern)-1 || strings.Count(pattern, "*") != 1 {
-		return fmt.Errorf("«%s»: el «*» solo vale al final, como prefijo", pattern)
+		return refuse(func(ctx context.Context) string { return textos.EntregaAAsteriscoFinal.T(ctx, pattern) })
 	}
 	prefix := pattern[:star]
 	if len(prefix) < minPrefixLen {
-		return fmt.Errorf("«%s»: el prefijo es demasiado corto; fija al menos el dueño o el grupo", pattern)
+		return refuse(func(ctx context.Context) string { return textos.EntregaAPrefijoCorto.T(ctx, pattern) })
 	}
 	if last := prefix[len(prefix)-1]; last != ':' && last != '/' {
-		return fmt.Errorf("«%s»: el prefijo debe acabar en «:» o «/» para no casar con nombres que solo empiezan igual", pattern)
+		return refuse(func(ctx context.Context) string { return textos.EntregaAPrefijoFin.T(ctx, pattern) })
 	}
 	if re, ok := minPrefix[issuerKind]; ok && claim == "sub" && !re.MatchString(prefix) {
-		return fmt.Errorf("«%s»: en este emisor el prefijo del sub debe fijar el dueño, por ejemplo %s", pattern, KnownExample(issuerKind))
+		return refuse(func(ctx context.Context) string {
+			return textos.EntregaAPrefijoDueno.T(ctx, pattern, KnownExample(issuerKind))
+		})
 	}
 	return nil
 }
@@ -226,7 +237,7 @@ func Parse(issuerKind, sub, extra string) (Conditions, error) {
 		name, pat, ok := strings.Cut(line, "=")
 		name, pat = strings.TrimSpace(name), strings.TrimSpace(pat)
 		if !ok || name == "" || pat == "" {
-			return nil, fmt.Errorf("«%s»: escribe la condición como claim = patrón, por ejemplo repository_owner = acme", line)
+			return nil, refuse(func(ctx context.Context) string { return textos.EntregaACondicionForma.T(ctx, line) })
 		}
 		c[name] = append(c[name], pat)
 	}
@@ -246,20 +257,20 @@ func splitLines(s string) []string {
 // Validate comprueba las condiciones: `sub` obligatorio, claims con nombre válido y no reservado, patrones seguros.
 func (c Conditions) Validate(issuerKind string) error {
 	if len(c["sub"]) == 0 {
-		return errors.New("escribe al menos un patrón para el sub: sin él, cualquier trabajo del emisor entraría")
+		return idioma.NuevoError(textos.EntregaAFaltaSub)
 	}
 	if len(c) > maxConditions {
-		return fmt.Errorf("son demasiados claims con condición (hasta %d)", maxConditions)
+		return refuse(func(ctx context.Context) string { return textos.EntregaADemasiadosClaims.T(ctx, maxConditions) })
 	}
 	for name, pats := range c {
 		if !claimRe.MatchString(name) {
-			return fmt.Errorf("«%s» no es un nombre de claim válido (minúsculas, cifras y guion bajo)", name)
+			return refuse(func(ctx context.Context) string { return textos.EntregaAClaimInvalido.T(ctx, name) })
 		}
 		if reservedClaims[name] {
-			return fmt.Errorf("el claim «%s» no admite condiciones: jighub ya lo comprueba siempre", name)
+			return refuse(func(ctx context.Context) string { return textos.EntregaAClaimReservado.T(ctx, name) })
 		}
 		if len(pats) > maxPatterns {
-			return fmt.Errorf("el claim «%s» admite hasta %d patrones", name, maxPatterns)
+			return refuse(func(ctx context.Context) string { return textos.EntregaAClaimPatrones.T(ctx, name, maxPatterns) })
 		}
 		for _, p := range pats {
 			if err := CheckPattern(issuerKind, name, p); err != nil {
@@ -334,11 +345,11 @@ func (c Conditions) Lines() (sub string, extra string) {
 // CheckAudience valida la audiencia que debe llevar el token de CI.
 func CheckAudience(a string) error {
 	if a == "" || len(a) > 512 {
-		return errors.New("escribe la audiencia (aud) que pedirá el trabajo de CI; por ejemplo la dirección de esta instalación")
+		return idioma.NuevoError(textos.EntregaAEscribeAudiencia)
 	}
 	for _, r := range a {
 		if unicode.IsSpace(r) || unicode.IsControl(r) {
-			return errors.New("la audiencia no lleva espacios")
+			return idioma.NuevoError(textos.EntregaAAudienciaEspacios)
 		}
 	}
 	return nil

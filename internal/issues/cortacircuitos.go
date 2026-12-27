@@ -15,8 +15,10 @@ import (
 
 	"jighub/internal/authz"
 	"jighub/internal/conv"
+	"jighub/internal/idioma"
 	"jighub/internal/notify"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // Cortacircuitos de la cola (docs/diseno/CORTACIRCUITOS.md): si quien mantiene lo enciende, la cola de un proyecto deja de dar
@@ -35,7 +37,7 @@ const (
 	verifierName   = "jigd"
 )
 
-var ErrBreakerValues = errors.New("el cortacircuitos va de 1 a 50 cambios revertidos en 1 a 168 horas; 0 cambios lo apaga")
+var ErrBreakerValues = idioma.NuevoError(textos.IssuesECortacircuitos)
 
 // Breaker es el ajuste de un proyecto; Reverts 0 es apagado.
 type Breaker struct{ Reverts, Hours int }
@@ -53,16 +55,19 @@ type BreakerStop struct {
 }
 
 // Changes es «3 cambios revertidos en 8 h (@4, @6, @9)».
-func (x BreakerStop) Changes() string {
+func (x BreakerStop) Changes() string { return x.ChangesIn(textos.IssuesEEspanol()) }
+
+// ChangesIn es Changes en el idioma de ctx.
+func (x BreakerStop) ChangesIn(ctx context.Context) string {
 	refs := make([]string, len(x.Txs))
 	for k, tx := range x.Txs {
 		refs[k] = "@" + strconv.FormatUint(tx, 10)
 	}
-	what := "cambios revertidos"
+	t := textos.IssuesERevertidos
 	if len(x.Txs) == 1 {
-		what = "cambio revertido"
+		t = textos.IssuesERevertidoUno
 	}
-	return fmt.Sprintf("%d %s en %d h (%s)", len(x.Txs), what, x.Hours, strings.Join(refs, ", "))
+	return t.T(ctx, len(x.Txs), x.Hours, strings.Join(refs, ", "))
 }
 
 // BreakerStopped es el rechazo de Take; su texto es lo que se le dice al agente.

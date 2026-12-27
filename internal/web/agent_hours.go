@@ -16,13 +16,15 @@ import (
 	"jighub/internal/accounts"
 	"jighub/internal/audit"
 	"jighub/internal/horario"
+	"jighub/internal/idioma"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 	"jighub/internal/web/vistas/vrevision"
 )
 
 func init() {
-	vbase.AuditLabels[audit.AgentHoursSet] = "Cambió el horario de un agente"
+	vbase.AuditLabels[audit.AgentHoursSet] = "Cambió el horario de un agente" // idioma: no (etiqueta de auditoría, en vbase)
 	cuentasRoutes = append(cuentasRoutes, func(s *Server, g, p *http.ServeMux) {
 		for _, base := range []string{"/ajustes/agentes/{handle}", "/orgs/{org}/agentes/{handle}"} {
 			g.HandleFunc("GET "+base+"/horario", s.acct(s.agentHoursView))
@@ -31,28 +33,28 @@ func init() {
 	})
 }
 
-func hoursDays(checked func(time.Weekday) bool) []vrevision.AgentHoursDay {
+func hoursDays(ctx context.Context, checked func(time.Weekday) bool) []vrevision.AgentHoursDay {
 	var out []vrevision.AgentHoursDay
 	for i := range 7 {
 		d := time.Weekday((i + 1) % 7) // de lunes a domingo
-		out = append(out, vrevision.AgentHoursDay{Value: strconv.Itoa(int(d)), Label: vbase.Capitalize(horario.DayName(d)), Checked: checked(d)})
+		out = append(out, vrevision.AgentHoursDay{Value: strconv.Itoa(int(d)), Label: vbase.Capitalize(horario.DayName(ctx, d)), Checked: checked(d)})
 	}
 	return out
 }
 
 // hoursStatus es la frase de cómo está ahora.
-func hoursStatus(sc *horario.Schedule, now time.Time) (string, bool) {
+func hoursStatus(ctx context.Context, sc *horario.Schedule, now time.Time) (string, bool) {
 	if sc == nil {
-		return "Sin horario: puede trabajar siempre.", false
+		return textos.RevisionAgentesHorarioSinHorario.T(ctx), false
 	}
 	closed, err := sc.At(now)
 	switch {
 	case err != nil:
-		return "No se puede comprobar este horario, así que ahora no puede entrar cambios. Guárdalo de nuevo.", true
+		return textos.RevisionAgentesHorarioNoSePuedeComprobar.T(ctx), true
 	case closed != nil:
-		return "Ahora está fuera de horario. " + closed.Error(), true
+		return textos.RevisionAgentesHorarioFuera.T(ctx, closed.Message(ctx)), true
 	}
-	return "Ahora está dentro de su horario: " + sc.String() + ".", false
+	return textos.RevisionAgentesHorarioDentro.T(ctx, sc.Text(ctx)), false
 }
 
 // agentHoursSummary es la línea de la página del agente.
@@ -60,27 +62,27 @@ func (s *Server) agentHoursSummary(ctx context.Context, agent uuid.UUID) string 
 	sc, err := horario.Load(ctx, s.q, agent)
 	if err != nil {
 		slog.WarnContext(ctx, "horarios: no se pudo leer", "agente", agent, "error", err)
-		return "No se pudo leer el horario."
+		return textos.RevisionAgentesHorarioNoSeLeyo.T(ctx)
 	}
-	msg, _ := hoursStatus(sc, time.Now())
+	msg, _ := hoursStatus(ctx, sc, time.Now())
 	return msg
 }
 
 func (s *Server) agentHoursVM(w http.ResponseWriter, r *http.Request, u store.User, a store.User, base string) (vrevision.AgentHoursVM, bool) {
-	vm := vrevision.AgentHoursVM{Handle: a.Handle, Base: base, Page: s.pageFor(w, r, u, "Horario de "+a.Handle, "ajustes",
-		vbase.Crumb{Label: "Agentes", Href: "/ajustes/agentes"}, vbase.Crumb{Label: a.Handle, Href: base}, vbase.Crumb{Label: "Horario"})}
+	vm := vrevision.AgentHoursVM{Handle: a.Handle, Base: base, Page: s.pageFor(w, r, u, textos.RevisionAgentesHorarioDe.T(r.Context(), a.Handle), "ajustes",
+		vbase.Crumb{Label: textos.ComunAgentes.T(r.Context()), Href: "/ajustes/agentes"}, vbase.Crumb{Label: a.Handle, Href: base}, vbase.Crumb{Label: textos.RevisionAgentesHorario.T(r.Context())})}
 	sc, err := horario.Load(r.Context(), s.q, a.ID)
 	if err != nil {
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer el horario", err.Error())
+		s.fail(w, r, http.StatusInternalServerError, textos.RevisionAgentesHorarioNoLeimos.T(r.Context()), err.Error())
 		return vm, false
 	}
-	vm.Status, vm.Closed = hoursStatus(sc, time.Now())
+	vm.Status, vm.Closed = hoursStatus(r.Context(), sc, time.Now())
 	if sc == nil {
-		vm.Days = hoursDays(func(time.Weekday) bool { return false })
+		vm.Days = hoursDays(r.Context(), func(time.Weekday) bool { return false })
 		return vm, true
 	}
 	vm.Set, vm.Zone, vm.From, vm.To = true, sc.Zone, horario.Clock(sc.From), horario.Clock(sc.To)
-	vm.Days = hoursDays(sc.Has)
+	vm.Days = hoursDays(r.Context(), sc.Has)
 	return vm, true
 }
 
@@ -116,7 +118,7 @@ func (s *Server) agentHoursSave(w http.ResponseWriter, r *http.Request, u store.
 	}
 	// Todo vacío es «siempre», igual que el botón de quitar.
 	if formVal(r, "quitar") != "" || zone == "" && from == "" && to == "" && len(days) == 0 {
-		s.finish(w, r, base+"/horario", s.putAgentHours(ctx, c, a, nil), "Sin horario: puede trabajar siempre.")
+		s.finish(w, r, base+"/horario", s.putAgentHours(ctx, c, a, nil), textos.RevisionAgentesHorarioSinHorario.T(ctx))
 		return
 	}
 	sc, err := horario.Parse(zone, days, from, to)
@@ -125,14 +127,14 @@ func (s *Server) agentHoursSave(w http.ResponseWriter, r *http.Request, u store.
 		if !ok {
 			return
 		}
-		vm.Error, vm.Zone, vm.From, vm.To = vbase.Capitalize(err.Error())+".", zone, from, to
-		vm.Days = hoursDays(func(d time.Weekday) bool {
+		vm.Error, vm.Zone, vm.From, vm.To = vbase.Capitalize(idioma.Mensaje(ctx, err))+".", zone, from, to
+		vm.Days = hoursDays(ctx, func(d time.Weekday) bool {
 			return strings.Contains(strings.Join(r.PostForm["dia"], ""), strconv.Itoa(int(d)))
 		})
 		s.render(w, r, http.StatusUnprocessableEntity, vrevision.AgentHoursPage(vm))
 		return
 	}
-	s.finish(w, r, base+"/horario", s.putAgentHours(ctx, c, a, &sc), "Horario guardado.")
+	s.finish(w, r, base+"/horario", s.putAgentHours(ctx, c, a, &sc), textos.RevisionAgentesHorarioGuardado.T(ctx))
 }
 
 // putAgentHours pone el horario de un agente (nil lo quita) y lo apunta. Quien llama ya comprobó que c lo gestiona.

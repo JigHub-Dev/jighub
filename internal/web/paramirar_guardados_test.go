@@ -63,10 +63,10 @@ func TestSavedViewClosedByItselfAndUnreadableProject(t *testing.T) {
 	n := b.add(t, b.p, "incidente", "Se cerró solo")
 	b.sql(t, `UPDATE notifications SET saved_at = now(), state = 'hecha', done_at = now() WHERE id = $1`, n.ID)
 	g := b.page(t, "?tipo=guardados&n="+key(n))
-	if !strings.Contains(g, "Se cerró solo") || !strings.Contains(g, "/para-mirar/"+key(n)+"/guardar") {
+	if !strings.Contains(g, "Se cerró solo") || !strings.Contains(g, "/avisos/"+key(n)+"/guardar") {
 		t.Fatal("sigue en Guardados y se puede quitar")
 	}
-	post(t, b.e, "/para-mirar/"+key(n)+"/guardar", "guardar=0")
+	post(t, b.e, "/avisos/"+key(n)+"/guardar", "guardar=0")
 	if strings.Contains(b.page(t, "?tipo=guardados"), "Se cerró solo") {
 		t.Error("quitado, ya no sale")
 	}

@@ -19,14 +19,12 @@ import (
 	"jighub/internal/api"
 	"jighub/internal/authz"
 	"jighub/internal/automations"
-	"jighub/internal/boards"
 	"jighub/internal/checks"
 	"jighub/internal/claves"
 	"jighub/internal/community"
 	"jighub/internal/congelacion"
 	"jighub/internal/conv"
 	"jighub/internal/deployments"
-	"jighub/internal/fragmentos"
 	"jighub/internal/issues"
 	"jighub/internal/labels"
 	"jighub/internal/migrate"
@@ -144,9 +142,8 @@ func nuevoMundo(t *testing.T) *mundo {
 	f.a.SetFreeze(congelacion.New(f.pool, authz.New(f.q)))
 	f.a.SetMigrations(api.MigrationTools{Service: func() *migrate.Service { return &migrate.Service{} }})
 	f.a.SetSecrets(&claves.Service{})
-	f.a.SetAutomations(api.AutomationTools{Automations: automations.New(f.pool, f.q, authz.New(f.q), iss, ls, boards.New(f.pool, f.q, iss, ls), cs)})
+	f.a.SetAutomations(api.AutomationTools{Automations: automations.New(f.pool, f.q, authz.New(f.q), iss, ls, cs)})
 	f.a.SetCommunity(api.CommunityTools{Com: com, Access: access, Pool: f.pool, Jig: marcadoresAPI{}})
-	f.a.SetBoards(api.BoardTools{Boards: boards.New(f.pool, f.q, iss, ls), Access: boards.Access{Authz: authz.New(f.q)}})
 	f.a.SetWiki(api.WikiTools{Wiki: wiki.New(f.q, conv.New(f.pool, f.q), authz.New(f.q), com)})
 	f.a.SetReleases(api.ReleaseTools{
 		Rels:    releases.New(f.q, relJig{}, tr, nil, t.TempDir()),
@@ -161,7 +158,6 @@ func nuevoMundo(t *testing.T) *mundo {
 		Withdrawn:   func(context.Context, store.Project) (bool, error) { return false, nil },
 		FolderCheck: func(context.Context, store.Project, string) (uint64, bool, error) { return 7, false, nil },
 	})
-	f.a.SetFragments(fragmentos.New(f.pool), nil)
 	dep := f.withDeployments(t)
 	pkgs := packages.New(f.pool, t.TempDir())
 	f.a.SetPackages(api.PackageTools{Pkgs: pkgs, MayPublish: func(context.Context, authz.Actor, store.Project) error { return nil },
@@ -266,18 +262,6 @@ func etiquetasDePaquete(m *mundo) {
 var llamadasDeAgente = map[string]func(m *mundo){
 	"PUT /api/v1/projects/{org}/{project}/packages/{format}/{name}/tags/{label}":    etiquetasDePaquete,
 	"DELETE /api/v1/projects/{org}/{project}/packages/{format}/{name}/tags/{label}": func(*mundo) {}, // en etiquetasDePaquete
-	"PATCH /api/v1/fragments/{key}": func(m *mundo) {
-		o := m.llama(m.bot, "POST", "/api/v1/fragments", `{"visibility":"privado","files":[{"name":"a.md","content":"x"}]}`, 0)
-		path := fmt.Sprintf("/api/v1/fragments/%v", o["key"])
-		m.llama(m.bot, "PATCH", path, `{"visibility":"secreto"}`, 403)
-		m.llama(m.bot, "PATCH", path, `{"description":"notas"}`, 0)
-	},
-	"DELETE /api/v1/fragments/{key}/comments/{id}": func(m *mundo) {
-		o := m.llama(m.bot, "POST", "/api/v1/fragments", `{"visibility":"privado","files":[{"name":"a.md","content":"x"}]}`, 0)
-		path := fmt.Sprintf("/api/v1/fragments/%v/comments", o["key"])
-		c := m.llama(m.bot, "POST", path, `{"body":"una nota"}`, 0)
-		m.llama(m.bot, "DELETE", fmt.Sprintf("%s/%v", path, c["id"]), "", 403)
-	},
 	"PUT /api/v1/orgs/{org}/new-projects": func(m *mundo) {
 		const path = "/api/v1/orgs/acme/new-projects"
 		m.llama(m.ana, "PUT", path, `{"visibility":"private"}`, 0)
@@ -383,17 +367,6 @@ var llamadasDeAgente = map[string]func(m *mundo){
 	"DELETE /api/v1/orgs/{org}/teams/{team}": func(m *mundo) {
 		m.llama(m.ana, "POST", "/api/v1/orgs/acme/teams", `{"slug":"revisores"}`, 0)
 		m.llama(m.bot, "DELETE", "/api/v1/orgs/acme/teams/revisores", "", 403)
-	},
-	"DELETE /api/v1/orgs/{org}/boards/{number}/status-updates/{id}": func(m *mundo) {
-		m.llama(m.ana, "POST", "/api/v1/orgs/acme/boards", `{"title":"Plan"}`, 0)
-		m.llama(m.bot, "DELETE", "/api/v1/orgs/acme/boards/1/status-updates/"+uuid.NewString(), "", 403)
-	},
-	"DELETE /api/v1/orgs/{org}/boards/{number}/removed/{id}": func(m *mundo) {
-		const tablero = "/api/v1/orgs/acme/boards"
-		m.llama(m.ana, "POST", tablero, `{"title":"Plan"}`, 0)
-		item := m.llama(m.ana, "POST", tablero+"/1/items", `{"draft":{"title":"Notas"}}`, 0)
-		m.llama(m.bot, "DELETE", fmt.Sprintf("%s/1/items/%v", tablero, item["id"]), "", 0)
-		m.purga(tablero + "/1/removed")
 	},
 	"DELETE /api/v1/projects/{org}/{project}/removed/{id}": func(m *mundo) {
 		m.llama(m.ana, "POST", proy+"/labels", `{"name":"fallo","color":"ff0000"}`, 0)

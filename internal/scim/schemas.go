@@ -77,7 +77,7 @@ func (h *Handler) configDoc(org string) map[string]any {
 		"etag":           map[string]any{"supported": true},
 		"authenticationSchemes": []map[string]any{{
 			"type": "oauthbearertoken", "name": "Token SCIM",
-			"description": "Token de portador jh_scim_… creado en Organización → Seguridad → Aprovisionamiento SCIM. Solo vale en esta organización.",
+			"description": "Token de portador jh_scim_… creado en Organización → Entrar y seguridad → Seguridad → Aprovisionamiento SCIM. Solo vale en esta organización.",
 			"specUri":     "https://www.rfc-editor.org/info/rfc6750", "primary": true,
 		}},
 		"meta": map[string]any{"resourceType": "ServiceProviderConfig", "location": h.base + scimPathPrefix + org + "/ServiceProviderConfig"},

@@ -14,8 +14,10 @@ import (
 	"jighub/internal/accounts"
 	"jighub/internal/authz"
 	"jighub/internal/community"
+	"jighub/internal/db"
 	"jighub/internal/md"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/ui"
 	"jighub/internal/web/vistas/vbase"
 	"jighub/internal/web/vistas/vcomunidad"
@@ -75,7 +77,14 @@ func (s *Server) pinCards(ctx context.Context, viewer *store.User, o community.O
 	if err != nil {
 		return nil
 	}
-	_, visible := s.visibleProjects(ctx, viewer)
+	ps, err := s.authz.VisibleAmong(ctx, actorOf(viewer), ids) // solo los fijados, no toda la lista
+	if err != nil {
+		return nil
+	}
+	visible := make([]uuid.UUID, len(ps))
+	for i, p := range ps {
+		visible[i] = p.ID
+	}
 	return s.cardsInOrder(ctx, slices.DeleteFunc(ids, func(id uuid.UUID) bool { return !slices.Contains(visible, id) }))
 }
 
@@ -112,7 +121,6 @@ type presTarget struct {
 	Set     func(ctx context.Context, text string) error `json:"-"`
 	handles []string
 	orgIDs  []uuid.UUID
-	blocked accounts.PublicThings // lo que impidió declarar privada la organización
 }
 
 // presentationTarget resuelve de quién es la presentación y si quien pide puede editarla (nil, false si no).
@@ -240,7 +248,6 @@ func (s *Server) presentationVM(r *http.Request, t *presTarget) vcomunidad.Profi
 		s.accountExtrasForm(ctx, &vm, *t.owner.User)
 	}
 	if t.kind == "org" && t.home != nil {
-		vm.Visibility = s.orgVisibilityOf(r, t.home.ID, t.blocked)
 		vm.Discussions = s.orgDiscussionsChoice(r, *t.home)
 		vm.Notice = s.orgNoticeForm(r, *t.home)
 		vm.About = s.orgAboutForm(ctx, t.home.ID)
@@ -256,7 +263,8 @@ func (s *Server) profileEditForm(w http.ResponseWriter, r *http.Request, u store
 		return
 	}
 	vm := s.presentationVM(r, t)
-	vm.Page = s.pageFor(w, r, u, "Presentación de "+t.Title, "", vbase.Crumb{Label: t.Title, Href: t.back}, vbase.Crumb{Label: "Presentación"})
+	s.presentationNav(r, u, t, &vm)
+	vm.Page = s.pageFor(w, r, u, textos.ComunidadGentePresentacionDe.T(r.Context(), t.Title), "", vbase.Crumb{Label: t.Title, Href: t.back}, vbase.Crumb{Label: textos.ComunidadGentePresentacion.T(r.Context())})
 	s.render(w, r, http.StatusOK, vcomunidad.PresentationEditPage(vm))
 }
 
@@ -271,12 +279,13 @@ func (s *Server) profileEditSave(w http.ResponseWriter, r *http.Request, u store
 	if err != nil {
 		vm := s.presentationVM(r, t)
 		keepPresentation(&vm, r)
-		vm.Page = s.pageFor(w, r, u, "Presentación de "+t.Title, "", vbase.Crumb{Label: t.Title, Href: t.back}, vbase.Crumb{Label: "Presentación"})
+		s.presentationNav(r, u, t, &vm)
+		vm.Page = s.pageFor(w, r, u, textos.ComunidadGentePresentacionDe.T(r.Context(), t.Title), "", vbase.Crumb{Label: t.Title, Href: t.back}, vbase.Crumb{Label: textos.ComunidadGentePresentacion.T(r.Context())})
 		vm.FlashKind, vm.Flash = "peligro", notSaved(r.Context(), err)
 		s.render(w, r, http.StatusUnprocessableEntity, vcomunidad.PresentationEditPage(vm))
 		return
 	}
-	s.finish(w, r, t.Action, nil, "Presentación guardada.")
+	s.finish(w, r, t.Action, nil, textos.ComunidadGenteIntroGuardada.T(r.Context()))
 }
 
 // keepPresentation pone sobre el formulario lo que la persona envió, para que un rechazo no se lo devuelva como estaba guardado.
@@ -327,11 +336,11 @@ func (s *Server) presentationParse(r *http.Request, t *presTarget) (func(context
 		}
 		id, err := uuid.Parse(v)
 		if err != nil || !ok[v] {
-			return nil, errString("Ese proyecto no se puede fijar aquí: solo públicos, de tus organizaciones o donde ya entraron cambios tuyos.")
+			return nil, errString(textos.ComunidadGenteProyectoNoFijable.T(ctx))
 		}
 		ids = append(ids, id)
 	}
-	// Estado y enlaces se validan antes de guardar nada: o se guarda todo o nada.
+	// Estado y enlaces se validan antes de guardar nada.
 	account := t.kind != "org" && t.owner.User != nil
 	var status community.Status
 	var links []community.Link
@@ -355,50 +364,59 @@ func (s *Server) presentationParse(r *http.Request, t *presTarget) (func(context
 			return nil, comErr(err)
 		}
 	}
-	about := func(context.Context) error { return nil }
-	if t.kind == "org" && t.home != nil {
+	org := t.kind == "org" && t.home != nil
+	var about func(context.Context, func(context.Context) error) error
+	if org {
 		var err error
 		if about, err = s.orgAboutParse(r, *t.home); err != nil {
 			return nil, err
 		}
 	}
-	return func(ctx context.Context) error {
-		saved := false
-		step := func(err error) error {
-			if err != nil && saved {
-				return partSaved{err}
-			}
-			saved = saved || err == nil
-			return err
-		}
-		if t.kind == "org" && t.home != nil {
-			if err := step(about(ctx)); err != nil {
-				return err
-			}
-		}
+	rest := func(ctx context.Context) error {
 		if !fromProject {
-			if err := step(t.Set(ctx, readme)); err != nil {
+			if err := t.Set(ctx, readme); err != nil {
 				return err
 			}
 		}
-		if err := step(comErr(s.com.SetPins(ctx, t.owner, ids))); err != nil {
-			return err
+		if err := s.com.SetPins(ctx, t.owner, ids); err != nil {
+			return comErr(err)
 		}
 		if !account {
 			return nil
 		}
-		if err := step(s.com.SetStatus(ctx, *t.owner.User, status)); err != nil {
+		if err := s.com.SetStatus(ctx, *t.owner.User, status); err != nil {
 			return err
 		}
-		return step(s.com.SetLinks(ctx, *t.owner.User, links))
+		return s.com.SetLinks(ctx, *t.owner.User, links)
+	}
+	return func(ctx context.Context) error {
+		if org {
+			return about(ctx, rest)
+		}
+		return s.enTransaccion(ctx, rest)
 	}, nil
+}
+
+// enTransaccion corre fn en una transacción, o dentro de la que ya lleve ctx: lo que guarde con su contexto entra todo o nada.
+func (s *Server) enTransaccion(ctx context.Context, fn func(context.Context) error) error {
+	tx, err := db.Begin(ctx, s.pool)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
+	in, end := db.WithTx(ctx, tx)
+	defer end()
+	if err := fn(in); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
 }
 
 func (s *Server) presentationPerson(save bool) func(http.ResponseWriter, *http.Request, store.User) {
 	return func(w http.ResponseWriter, r *http.Request, u store.User) {
 		t, ok := s.personTarget(r.Context(), u, r.PathValue("handle"))
 		if !ok {
-			s.fail(w, r, http.StatusForbidden, "Eso lo edita quien responde por la cuenta", "La presentación de una persona es suya; la de un agente, de su responsable.")
+			s.fail(w, r, http.StatusForbidden, textos.ComunidadGentePresentacionPersona.T(r.Context()), textos.ComunidadGentePresentacionPersonaAyuda.T(r.Context()))
 			return
 		}
 		if save {
@@ -418,7 +436,7 @@ func (s *Server) presentationOrg(save bool) func(http.ResponseWriter, *http.Requ
 				s.targetFail(w, r, err)
 				return
 			}
-			s.fail(w, r, http.StatusForbidden, "Eso lo editan los dueños de la organización", "La presentación de una organización la cambian sus dueños.")
+			s.fail(w, r, http.StatusForbidden, textos.ComunidadGentePresentacionOrg.T(r.Context()), textos.ComunidadGentePresentacionOrgAyuda.T(r.Context()))
 			return
 		}
 		if save {
@@ -427,4 +445,16 @@ func (s *Server) presentationOrg(save bool) func(http.ResponseWriter, *http.Requ
 		}
 		s.profileEditForm(w, r, u, t)
 	}
+}
+
+// presentationNav pone en la presentación de una organización las secciones de sus ajustes.
+func (s *Server) presentationNav(r *http.Request, u store.User, t *presTarget, vm *vcomunidad.ProfileEditVM) {
+	if t.kind != "org" || t.home == nil {
+		return
+	}
+	ctx, c := r.Context(), accounts.Caller{Actor: authz.ActorOf(u)}
+	role, _ := s.authz.OrgRole(ctx, c.Actor, t.home.ID)
+	duties, _ := s.q.ListMemberDuties(ctx, store.ListMemberDutiesParams{OrgID: t.home.ID, UserID: u.ID})
+	nav := s.orgFlags(ctx, c, *t.home, role, "presentacion", duties)
+	vm.OrgNav = &nav
 }

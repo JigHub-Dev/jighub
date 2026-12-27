@@ -2,6 +2,7 @@ package db
 
 import (
 	"context"
+	"fmt"
 	"io/fs"
 	"regexp"
 	"slices"
@@ -47,6 +48,20 @@ func TestCambia(t *testing.T) {
 		if cambia(sql) != want {
 			t.Errorf("cambia(%q) = %v", sql, !want)
 		}
+	}
+}
+
+// Lo guardado de cambia tiene tope aunque lleguen sentencias armadas al vuelo, y pasado el tope sigue contestando bien.
+func TestCambiaNoGuardaSinTope(t *testing.T) {
+	for i := range cambianTope + 50 {
+		if cambia(fmt.Sprintf("SELECT %d", i)) || !cambia(fmt.Sprintf("DELETE FROM t WHERE i = %d", i)) {
+			t.Fatalf("sentencia %d mal contestada", i)
+		}
+	}
+	n := 0
+	cambian.Range(func(any, any) bool { n++; return true })
+	if n > cambianTope {
+		t.Errorf("guardadas %d, el tope es %d", n, cambianTope)
 	}
 }
 

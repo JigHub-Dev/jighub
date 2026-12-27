@@ -9,6 +9,7 @@ import (
 	"jighub/internal/authz"
 	"jighub/internal/review"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // Pedir revisión a un equipo («org/equipo») es pedírsela de una vez a cada una de sus personas, también las de sus
@@ -26,7 +27,7 @@ func (s *Service) AskTeamReview(ctx context.Context, p store.Project, pr Proposa
 // askTeamReview es AskTeamReview con un tope de peticiones nuevas (0: el del reparto, o ninguno).
 func (s *Service) askTeamReview(ctx context.Context, p store.Project, pr Proposal, asker store.User, orgSlug, teamSlug string, one bool, limit int, may func(store.User) bool) (asked int, found bool, err error) {
 	if pr.State != StateOpen {
-		return 0, true, fail("La propuesta #%d no está abierta.", pr.Number)
+		return 0, true, diTexto1(textos.RevisionUnionPedirNoAbierta, pr.Number)
 	}
 	people, err := review.TeamPeople(ctx, s.q, p.OrgID, asker, orgSlug+"/"+teamSlug)
 	if errors.Is(err, review.ErrNoTeam) {

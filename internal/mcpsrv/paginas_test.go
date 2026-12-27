@@ -81,7 +81,6 @@ func TestLasListasCortadasSeSiguenConCursor(t *testing.T) {
 		{"held_change", project(), "/api/v1/projects/a/b/approvals?", sigue},
 		{"automation_log", project(), "/api/v1/projects/a/b/", sigue},
 		{"project_exports", project(), "/api/v1/projects/a/b/exports?", sigue},
-		{"list_boards", map[string]any{"org": "a", "cursor": cursor}, "/api/v1/orgs/a/boards?", sigue},
 		{"org_page", map[string]any{"org": "a", "cursor": cursor}, "/api/v1/orgs/a/projects?", sigue},
 		{"list_collections", map[string]any{"cursor": cursor}, "/api/v1/collections?", sigue},
 		{"list_starred", map[string]any{"cursor": cursor}, "/api/v1/user/stars?", sigue},
@@ -108,7 +107,7 @@ func TestLasListasCortadasSeSiguenConCursor(t *testing.T) {
 
 	// my_work junta varias listas: de cada una dice con qué seguir.
 	out, _ := call("my_work", map[string]any{})
-	for _, w := range []string{"search_issues", "review_queue", `list_notifications cursor="sig"`, sigue} {
+	for _, w := range []string{"search_issues", "waiting_for_me", `list_notifications cursor="sig"`, sigue} {
 		if !strings.Contains(out, w) {
 			t.Errorf("my_work: falta %q en:\n%s", w, out)
 		}

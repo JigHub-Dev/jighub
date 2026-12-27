@@ -4,12 +4,14 @@ package web
 // resto de la web pregunta antes de enseñar algo de una sección. La puerta de las rutas está en Server.project.
 
 import (
+	"context"
 	"net/http"
 
 	"jighub/internal/audit"
 	"jighub/internal/authz"
 	"jighub/internal/secciones"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 	"jighub/internal/web/vistas/vcuentas"
 )
@@ -21,7 +23,7 @@ func (s *Server) registerSecciones(p *http.ServeMux) {
 }
 
 func (s *Server) sectionsForm(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
-	base, c, ok := s.settingsBase(w, r, ref, u, "secciones", "Secciones")
+	base, c, ok := s.settingsBase(w, r, ref, u, "secciones", textos.CuentasDatosSecciones.T(r.Context()))
 	if !ok {
 		return
 	}
@@ -29,7 +31,7 @@ func (s *Server) sectionsForm(w http.ResponseWriter, r *http.Request, ref vbase.
 	if s.issues != nil && !ref.Project.IssuesOff {
 		var err error
 		if vm.EstimateScale, err = s.issues.EstimateScale(r.Context(), ref.Project.ID); err != nil {
-			s.fail(w, r, http.StatusInternalServerError, "No pudimos leer los ajustes", "Es un fallo nuestro; inténtalo de nuevo.")
+			s.fail(w, r, http.StatusInternalServerError, textos.CuentasDatosNoLeerLosAjustes.T(r.Context()), textos.CuentasDatosFalloNuestro.T(r.Context()))
 			return
 		}
 	}
@@ -43,12 +45,12 @@ func (s *Server) estimatesSave(w http.ResponseWriter, r *http.Request, ref vbase
 		return
 	}
 	if !s.authz.Can(r.Context(), c.Actor, authz.ProjectSettings, authz.ProjectRes(ref.Project)) {
-		s.fail(w, r, http.StatusForbidden, "Los ajustes son de mantenedores", "Pídele el rol de mantenedor a quien es dueño del proyecto.")
+		s.fail(w, r, http.StatusForbidden, textos.CuentasDatosAjustesMantenedores.T(r.Context()), textos.CuentasDatosPideMantenedor.T(r.Context()))
 		return
 	}
 	to := ref.Base() + "/ajustes/secciones"
 	if ref.Project.ArchivedAt.Valid || ref.Project.IssuesOff || s.issues == nil {
-		s.fail(w, r, http.StatusConflict, "No se puede cambiar", "El proyecto está archivado o tiene los issues apagados.")
+		s.fail(w, r, http.StatusConflict, textos.CuentasDatosNoSePuedeCambiar.T(r.Context()), textos.CuentasDatosArchivadoOApagados.T(r.Context()))
 		return
 	}
 	scale := r.PostFormValue("escala")
@@ -57,7 +59,7 @@ func (s *Server) estimatesSave(w http.ResponseWriter, r *http.Request, ref vbase
 		s.audit.Log(r.Context(), audit.Event{OrgID: &ref.Org.ID, Action: "project.updated", ResourceKind: "project", ResourceID: ref.Project.Slug,
 			IP: c.IP, Detail: map[string]any{"estimaciones": scale}}.By(c.Actor))
 	}
-	s.finish(w, r, to, err, "Estimaciones guardadas.")
+	s.finish(w, r, to, err, textos.CuentasDatosEstimacionesGuardadas.T(r.Context()))
 }
 
 func (s *Server) sectionsSave(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
@@ -73,13 +75,20 @@ func (s *Server) sectionsSave(w http.ResponseWriter, r *http.Request, ref vbase.
 	if !s.authz.Can(r.Context(), c.Actor, authz.ProjectSettings, authz.ProjectRes(ref.Project)) {
 		to = ref.Base()
 	}
-	s.finish(w, r, to, err, "Secciones guardadas.")
+	s.finish(w, r, to, err, textos.CuentasDatosSeccionesGuardadas.T(r.Context()))
 }
 
 // sectionOff contesta a una ruta de una sección apagada. Solo llega quien ya puede ver el proyecto.
 func (s *Server) sectionOff(w http.ResponseWriter, r *http.Request, sec secciones.Section) {
-	s.fail(w, r, http.StatusNotFound, "Esta sección está apagada", "Este proyecto tiene apagada la sección "+sec.Name()+
-		". No se ha borrado nada: quien administra el proyecto la enciende en Ajustes → Secciones.")
+	s.fail(w, r, http.StatusNotFound, textos.CuentasDatosSeccionApagada.T(r.Context()), textos.CuentasDatosSeccionApagadaDetalle.T(r.Context(), sectionName(r.Context(), sec)))
+}
+
+// sectionName es el nombre de una sección en el idioma de ctx.
+func sectionName(ctx context.Context, sec secciones.Section) string {
+	if sec == secciones.Discussions {
+		return textos.CuentasDatosDiscusiones.T(ctx)
+	}
+	return sec.NameIn(ctx)
 }
 
 // subjectOff dice si un asunto de la conversación (un comentario de un issue, de la wiki…) es de una sección apagada. Las

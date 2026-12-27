@@ -18,7 +18,7 @@ import (
 func (s *Server) dailyFigures(ctx context.Context, actor authz.Actor, p store.Project, since, until time.Time) (webhooks.DailyFigures, error) {
 	rep, ok, err := s.swarmReportSources().One(ctx, actor, p, parte.Period{Since: since.UTC(), Until: until.UTC(), Basis: parte.BasisSince})
 	if err == nil && !ok {
-		err = errors.New("quien encendió el parte no es miembro del proyecto")
+		err = errors.New("quien encendió el parte no es miembro del proyecto") // idioma: no (va al registro)
 	}
 	if err != nil {
 		return webhooks.DailyFigures{}, err

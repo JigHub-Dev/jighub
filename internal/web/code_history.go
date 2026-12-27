@@ -19,6 +19,7 @@ import (
 	"jighub/internal/obs"
 	"jighub/internal/rls"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 	"jighub/internal/web/vistas/vcodigo"
 )
@@ -37,19 +38,19 @@ func (s *Server) codeHistory(w http.ResponseWriter, r *http.Request, ref vbase.P
 	}
 	trunk, hn, hastaTip, ok := parseTxRef(r.URL.Query().Get("hasta"), "")
 	if !ok {
-		s.fail(w, r, http.StatusBadRequest, "Ese @N no vale", "Usa un número de cambio, por ejemplo ?hasta=@35 (o ?hasta=v1@35 en otro tronco).")
+		s.fail(w, r, http.StatusBadRequest, textos.CodigoVerPuntoNoVale.T(r.Context()), textos.CodigoVerPuntoEjemplo.T(r.Context()))
 		return
 	}
-	filter, wrong := parseHistFilter(r.URL.Query())
+	filter, wrong := parseHistFilter(r.Context(), r.URL.Query())
 	if wrong != "" {
-		s.fail(w, r, http.StatusBadRequest, "Ese filtro no vale", wrong)
+		s.fail(w, r, http.StatusBadRequest, textos.CodigoVerFiltroNoVale.T(r.Context()), wrong)
 		return
 	}
 	ctx, ref, ok := s.scopeTrunk(w, r, ref, trunk)
 	if !ok {
 		return
 	}
-	pg, err := s.projectPage(ctx, ref, u, "codigo", "Historia")
+	pg, err := s.projectPage(ctx, ref, u, "codigo", textos.CodigoVerHistoria.T(ctx))
 	if err != nil {
 		s.jigdFail(w, r, err)
 		return
@@ -63,9 +64,9 @@ func (s *Server) codeHistory(w http.ResponseWriter, r *http.Request, ref vbase.P
 	l := vbase.CodeLinks{Base: ref.Base(), Trunk: ref.Trunk, Tx: upTo, AtTip: atTip}
 	pg.MotiveRefs = s.conv.Autolinks(ctx, ref.Project.ID)
 	vm := vcodigo.CodeHistoryVM{Page: pg, L: l, Path: rel, Filter: filter}
-	vm.Title = "Historia de " + rel + " · " + ref.Project.Name
+	vm.Title = textos.CodigoVerHistoriaDe.T(ctx, rel) + " · " + ref.Project.Name
 	if rel == "" {
-		vm.Title = "Historia · " + ref.Project.Name
+		vm.Title = textos.CodigoVerHistoria.T(ctx) + " · " + ref.Project.Name
 	}
 	if n, ok := parseJump(r.URL.Query().Get("a")); ok && rel != "" && n > upTo {
 		vm.Marked = n
@@ -78,7 +79,7 @@ func (s *Server) codeHistory(w http.ResponseWriter, r *http.Request, ref vbase.P
 	}
 	if !s.ensurePaths(ctx, ref.Project, upTo) {
 		vm.Pending = true
-		vm.Crumbs = append(vm.Crumbs, vbase.Crumb{Label: "historia"})
+		vm.Crumbs = append(vm.Crumbs, vbase.Crumb{Label: textos.CodigoVerCrumbHistoria.T(ctx)})
 		s.render(w, r, http.StatusOK, vcodigo.HistoryPageView(vm))
 		return
 	}
@@ -86,7 +87,7 @@ func (s *Server) codeHistory(w http.ResponseWriter, r *http.Request, ref vbase.P
 	// ¿archivo o carpeta? Si algún @N tocó exactamente esa ruta, es un archivo; si no, se busca dentro.
 	files, err := s.q.FileHistory(ctx, store.FileHistoryParams{ProjectID: p.ID, Path: rel, Tx: int64(upTo), Limit: historyPage + 1})
 	if err != nil {
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer la historia", err.Error())
+		s.fail(w, r, http.StatusInternalServerError, textos.CodigoVerNoHistoria.T(ctx), err.Error())
 		return
 	}
 	switch {
@@ -94,7 +95,7 @@ func (s *Server) codeHistory(w http.ResponseWriter, r *http.Request, ref vbase.P
 		vm.Latest = uint64(files[0].Tx)
 		if filter.Active() {
 			if files, err = s.filteredFileHistory(ctx, p, rel, upTo, filter); err != nil {
-				s.fail(w, r, http.StatusInternalServerError, "No pudimos leer la historia", err.Error())
+				s.fail(w, r, http.StatusInternalServerError, textos.CodigoVerNoHistoria.T(ctx), err.Error())
 				return
 			}
 		}
@@ -107,7 +108,7 @@ func (s *Server) codeHistory(w http.ResponseWriter, r *http.Request, ref vbase.P
 		for i, f := range files {
 			row := vcodigo.HistRow{
 				Tx: uint64(f.Tx), Op: f.Op, Agent: f.Agent, Motive: f.Motive, Task: f.Task, At: f.LandedAt.Time, Size: f.Size,
-				State: st.StateOf(indexRecord(f.Tx, f.Kind, f.OfTx, f.DeclaredAt)),
+				State: st.StateOfCtx(ctx, indexRecord(f.Tx, f.Kind, f.OfTx, f.DeclaredAt)),
 			}
 			if f.OfTx != nil {
 				row.RevertOf = uint64(*f.OfTx)
@@ -144,7 +145,7 @@ func (s *Server) codeHistory(w http.ResponseWriter, r *http.Request, ref vbase.P
 			}
 		}
 		if err != nil {
-			s.fail(w, r, http.StatusInternalServerError, "No pudimos leer la historia", err.Error())
+			s.fail(w, r, http.StatusInternalServerError, textos.CodigoVerNoHistoria.T(ctx), err.Error())
 			return
 		}
 		vm.IsDir = true
@@ -155,7 +156,7 @@ func (s *Server) codeHistory(w http.ResponseWriter, r *http.Request, ref vbase.P
 		for _, d := range dirs {
 			row := vcodigo.HistRow{
 				Tx: uint64(d.Tx), Agent: d.Agent, Motive: d.Motive, Task: d.Task, At: d.LandedAt.Time, Files: int(d.Files),
-				State: st.StateOf(indexRecord(d.Tx, d.Kind, d.OfTx, d.DeclaredAt)),
+				State: st.StateOfCtx(ctx, indexRecord(d.Tx, d.Kind, d.OfTx, d.DeclaredAt)),
 			}
 			if d.OfTx != nil {
 				row.RevertOf = uint64(*d.OfTx)
@@ -219,7 +220,7 @@ func (s *Server) codeHistory(w http.ResponseWriter, r *http.Request, ref vbase.P
 			crumbs[len(crumbs)-1].Href = l.File(rel)
 		}
 		vm.Crumbs = append(vm.Crumbs, crumbs...)
-		vm.Crumbs = append(vm.Crumbs, vbase.Crumb{Label: "historia"})
+		vm.Crumbs = append(vm.Crumbs, vbase.Crumb{Label: textos.CodigoVerCrumbHistoria.T(ctx)})
 		if u != nil && u.Kind != "agent" && !vm.None() {
 			if paths, err := s.pathWatches().List(ctx, p.ID, u.ID); err != nil {
 				s.logErr(r, err) // la historia se enseña igual, sin el botón
@@ -292,17 +293,17 @@ func (s *Server) compareGo(w http.ResponseWriter, r *http.Request, ref vbase.Pro
 		http.Redirect(w, r, dest, http.StatusSeeOther)
 		return
 	}
-	pg, err := s.projectPage(ctx, ref, u, "tronco", "Comparar", vbase.Crumb{Label: "Comparar"})
+	pg, err := s.projectPage(ctx, ref, u, "tronco", textos.CodigoVerComparar.T(ctx), vbase.Crumb{Label: textos.CodigoVerComparar.T(ctx)})
 	if err != nil {
 		s.jigdFail(w, r, err)
 		return
 	}
-	pg.Title = "Comparar · " + ref.Project.Name
+	pg.Title = textos.CodigoVerComparar.T(ctx) + " · " + ref.Project.Name
 	vm := vcodigo.ComparePickVM{Page: pg, Base: ref.Base(), De: de, A: hasta, Path: rel}
 	status := http.StatusOK
 	if de != "" || hasta != "" {
 		status = http.StatusBadRequest
-		vm.Error = "Escribe los dos puntos como número de cambio o marcador, por ejemplo @35 y @produccion."
+		vm.Error = textos.CodigoVerEscribeDosPuntos.T(ctx)
 	} else if tip := pg.Status.Tip; tip > 0 {
 		vm.De, vm.A = "@"+strconv.FormatUint(tip-1, 10), "@"+strconv.FormatUint(tip, 10)
 	}
@@ -352,7 +353,7 @@ func (s *Server) codeCompare(w http.ResponseWriter, r *http.Request, ref vbase.P
 	}
 	trunk, a, b, ok := parseRangeT(r.PathValue("range"))
 	if !ok {
-		s.fail(w, r, http.StatusBadRequest, "No entendimos ese rango", "Escribe dos puntos del tronco así: @35..@42 (o v1@35..42 en otro tronco). El primero puede ser @0 (el árbol vacío).")
+		s.fail(w, r, http.StatusBadRequest, textos.CodigoVerRangoMalo.T(r.Context()), textos.CodigoVerRangoEjemplo.T(r.Context()))
 		return
 	}
 	ctx, ref, ok := s.scopeTrunk(w, r, ref, trunk)
@@ -368,14 +369,14 @@ func (s *Server) codeCompare(w http.ResponseWriter, r *http.Request, ref vbase.P
 	if a > b {
 		a, b, swapped = b, a, true
 	}
-	pg, err := s.projectPage(ctx, ref, u, "tronco", "Comparar @"+strconv.FormatUint(a, 10)+"..@"+strconv.FormatUint(b, 10),
-		vbase.Crumb{Label: "Tronco", Href: ref.TroncoHref(0)}, vbase.Crumb{Label: "@" + strconv.FormatUint(a, 10) + "..@" + strconv.FormatUint(b, 10)})
+	pg, err := s.projectPage(ctx, ref, u, "tronco", textos.CodigoVerCompararRango.T(ctx, a, b),
+		vbase.Crumb{Label: textos.ComunTronco.T(ctx), Href: ref.TroncoHref(0)}, vbase.Crumb{Label: "@" + strconv.FormatUint(a, 10) + "..@" + strconv.FormatUint(b, 10)})
 	if err != nil {
 		s.jigdFail(w, r, err)
 		return
 	}
 	if b > pg.Status.Tip {
-		s.fail(w, r, http.StatusNotFound, "Ese @"+strconv.FormatUint(b, 10)+" todavía no existe", "El tronco va en @"+strconv.FormatUint(pg.Status.Tip, 10)+".")
+		s.fail(w, r, http.StatusNotFound, textos.CodigoVerPuntoFuturo.T(ctx, b), textos.CodigoVerTroncoVaEn.T(ctx, pg.Status.Tip))
 		return
 	}
 	p := ref.Project
@@ -523,7 +524,7 @@ func (s *Server) rangeChanges(ctx context.Context, p store.Project, st vbase.Sta
 	for _, r := range rows {
 		rec := indexRecord(r.Tx, r.Kind, r.OfTx, r.DeclaredAt)
 		row := vbase.TrunkRow{Tx: rec.Tx, Agent: r.Agent, Motive: r.Motive, Task: r.Task, Files: int(r.Files), At: r.LandedAt.Time,
-			State: st.StateOf(rec), IsTip: rec.Tx == st.Tip, IsGreen: rec.Tx == st.Green}
+			State: st.StateOfCtx(ctx, rec), IsTip: rec.Tx == st.Tip, IsGreen: rec.Tx == st.Green}
 		if r.OfTx != nil {
 			row.RevertOf = uint64(*r.OfTx)
 		}
@@ -556,7 +557,7 @@ func (s *Server) codeCompareJSON(w http.ResponseWriter, r *http.Request, ref vba
 	}
 	trunk, a, b, ok := parseRangeT(r.PathValue("range"))
 	if !ok || a > b {
-		s.writeJSON(w, http.StatusBadRequest, map[string]string{"error": "rango inválido"})
+		s.writeJSON(w, http.StatusBadRequest, map[string]string{"error": textos.CodigoVerRangoInvalido.T(r.Context())})
 		return
 	}
 	ctx, ref, ok := s.scopeTrunk(w, r, ref, trunk)
@@ -565,18 +566,18 @@ func (s *Server) codeCompareJSON(w http.ResponseWriter, r *http.Request, ref vba
 	}
 	rel, err := cleanPath(r.URL.Query().Get("ruta"))
 	if err != nil {
-		s.writeJSON(w, http.StatusBadRequest, map[string]string{"error": "ruta inválida"})
+		s.writeJSON(w, http.StatusBadRequest, map[string]string{"error": textos.CodigoVerRutaInvalida.T(r.Context())})
 		return
 	}
 	file, err := cleanPath(r.URL.Query().Get("archivo"))
 	if err != nil {
-		s.writeJSON(w, http.StatusBadRequest, map[string]string{"error": "ruta inválida"})
+		s.writeJSON(w, http.StatusBadRequest, map[string]string{"error": textos.CodigoVerRutaInvalida.T(r.Context())})
 		return
 	}
 	p := ref.Project
 	st, err := s.loadStatus(ctx, p)
 	if err != nil || b > st.Tip {
-		s.writeJSON(w, http.StatusNotFound, map[string]string{"error": "ese @N todavía no existe"})
+		s.writeJSON(w, http.StatusNotFound, map[string]string{"error": textos.CodigoVerPuntoNoExiste2.T(ctx)})
 		return
 	}
 	if r.URL.Query().Get("imagen") != "" {
@@ -595,10 +596,10 @@ func (s *Server) codeCompareJSON(w http.ResponseWriter, r *http.Request, ref vba
 	})
 	if err != nil {
 		if jigd.IsNotFound(err) {
-			s.writeJSON(w, http.StatusNotFound, map[string]string{"error": "Ese archivo o ese cambio no están en el proyecto."})
+			s.writeJSON(w, http.StatusNotFound, map[string]string{"error": textos.CodigoVerNoEstaEnProyecto.T(ctx)})
 			return
 		}
-		s.writeJSON(w, http.StatusBadGateway, map[string]string{"error": ownFault(ctx, "jig no pudo dar el diff.", err)})
+		s.writeJSON(w, http.StatusBadGateway, map[string]string{"error": ownFault(ctx, textos.CodigoVerSinDiff.T(ctx), err)})
 		return
 	}
 	cache := cacheSoloPublico(p, "private, max-age=86400")
@@ -654,7 +655,7 @@ func (s *Server) changesWith(ctx context.Context, p store.Project, path string, 
 	}
 	for _, f := range res.Files {
 		out = append(out, vcodigo.TogetherVM{Path: f.Path, Href: l.History(f.Path),
-			Times: strconv.Itoa(f.Together) + " de " + strconv.Itoa(f.Of) + " cambios"})
+			Times: textos.CodigoVerDeCambios.T(ctx, f.Together, f.Of)})
 	}
 	return out
 }
@@ -672,7 +673,7 @@ func (s *Server) missingFrom(ctx context.Context, p store.Project, upTo uint64, 
 	}
 	for _, f := range res.Files {
 		out = append(out, vbase.MissingVM{Path: f.Path, Href: l.History(f.Path), With: f.With,
-			Note: strconv.Itoa(f.Together) + " de " + strconv.Itoa(f.Of) + " veces"})
+			Note: textos.CodigoVerDeVeces.T(ctx, f.Together, f.Of)})
 	}
 	return out
 }

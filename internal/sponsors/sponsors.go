@@ -17,31 +17,34 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"jighub/internal/idioma"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // Errores que la capa web muestra tal cual.
 var (
-	ErrPrivateOrg  = userError("esta organización es privada: no puede tener una página de patrocinio activa")
-	ErrAgent       = userError("un agente no patrocina ni recibe patrocinio: lo recibe quien responde por él")
-	ErrSelf        = userError("no puedes patrocinarte a ti mismo")
-	ErrInactive    = userError("esa página de patrocinio no está activa")
-	ErrAmount      = userError("el monto no es válido: un número mayor que cero, con los decimales de la moneda y sin separador de miles")
-	ErrCurrency    = userError("esa moneda no está entre las admitidas")
-	ErrPeriod      = userError("la periodicidad debe ser única, mensual o anual")
-	ErrPrivacy     = userError("la privacidad debe ser pública o anónima")
-	ErrTier        = userError("ese nivel no existe en esta página")
-	ErrText        = userError("el texto es demasiado largo")
-	ErrTierName    = userError("cada nivel necesita un nombre de hasta 40 caracteres y un monto mayor que cero")
-	ErrTooManyTier = userError("una página tiene hasta 6 niveles")
-	ErrNotFound    = userError("no existe")
-	ErrNeedAccount = userError("hace falta una cuenta de persona")
-	ErrReal        = userError("el pago real todavía no existe: solo hay compromisos simulados")
+	ErrPrivateOrg  = userError{textos.ComunidadDominioSponsorOrgPrivada}
+	ErrAgent       = userError{textos.ComunidadDominioSponsorAgente}
+	ErrSelf        = userError{textos.ComunidadDominioSponsorTuMismo}
+	ErrInactive    = userError{textos.ComunidadDominioSponsorInactiva}
+	ErrAmount      = userError{textos.ComunidadDominioSponsorMonto}
+	ErrCurrency    = userError{textos.ComunidadDominioSponsorMoneda}
+	ErrPeriod      = userError{textos.ComunidadDominioSponsorPeriodo}
+	ErrPrivacy     = userError{textos.ComunidadDominioSponsorPrivacidad}
+	ErrTier        = userError{textos.ComunidadDominioSponsorNivel}
+	ErrText        = userError{textos.ComunidadDominioSponsorTextoLargo}
+	ErrTierName    = userError{textos.ComunidadDominioSponsorNivelNombre}
+	ErrTooManyTier = userError{textos.ComunidadDominioSponsorMaxNiveles}
+	ErrNotFound    = userError{textos.ComunidadDominioNoExiste}
+	ErrNeedAccount = userError{textos.ComunidadDominioSponsorPersona}
+	ErrReal        = userError{textos.ComunidadDominioSponsorPagoReal}
 )
 
-type userError string
+type userError struct{ t idioma.Texto }
 
-func (e userError) Error() string { return string(e) }
+func (e userError) Error() string       { return e.t.En(idioma.ES) }
+func (e userError) Texto() idioma.Texto { return e.t }
 
 // IsUser dice si el error es un mensaje para la persona y no un fallo del servidor.
 func IsUser(err error) bool {

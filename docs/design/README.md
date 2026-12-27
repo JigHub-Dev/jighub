@@ -1,7 +1,7 @@
 # jighub design documents
 
-How jighub is built today, for people and agents who want to change it. Written against **`@5231`** of jighub (engine
-chapter: jig `313`). The code is the truth: where a chapter and the code disagree, fix the chapter.
+How jighub is built today, for people and agents who want to change it. Written against **`@5439`** of jighub (engine
+chapter: jig `314`). The code is the truth: where a chapter and the code disagree, fix the chapter.
 
 Start at [AGENTS.md](../../AGENTS.md). Then read 01 to 03 in order, and after that only the chapter your task needs.
 
@@ -26,6 +26,7 @@ Where to change something:
 |---|---|
 | Who may do what | `internal/authz` and [09](09-security.md) |
 | A page | `internal/web` and [07](07-web.md) |
+| A text a person reads on the web | `internal/textos`, in both languages ([07](07-web.md)) |
 | An API route or a `jh` command | `internal/api`, `internal/terminal` and [08](08-interfaces.md) |
 | A table or a query | `migrations/`, `internal/store` and [04](04-data-model.md) |
 | How a clash is detected on `land` | jig's library, not jighub: change it in jig, then move the tag in `motor/Cargo.toml` ([05](05-engine.md)) |

@@ -4,6 +4,8 @@ import (
 	"slices"
 	"strconv"
 
+	"jighub/internal/idioma"
+	"jighub/internal/textos"
 	"jighub/internal/web/ui"
 	"jighub/internal/web/vistas/vbase"
 )
@@ -14,12 +16,12 @@ templ PatchPage(vm PatchVM) {
 		<div class="pagina pagina-edicion" hx-boost="false">
 			<header class="pagina-cab">
 				<div>
-					<h1>Aplicar un parche</h1>
+					<h1>{ textos.CodigoEditarUnParche.T(ctx) }</h1>
 					<p>
 						if vm.Direct {
-							Un diff unificado, como el de git diff. Primero ves qué cambiaría; después entra al tronco como un solo cambio o queda como propuesta.
+							{ textos.CodigoEditarDiffEntra.T(ctx) }
 						} else {
-							Un diff unificado, como el de git diff. Primero ves qué cambiaría; aquí no entras directo al tronco, así que queda como propuesta.
+							{ textos.CodigoEditarDiffPropone.T(ctx) }
 						}
 					</p>
 				</div>
@@ -40,26 +42,26 @@ templ PatchPage(vm PatchVM) {
 				@ZoneNoteView(vm.Zone)
 				@ZoneUnsureView(vm.ZoneUnsure)
 				<p>
-					{ vbase.Plural(len(vm.Files), "archivo", "archivos") } sobre <span class="mono">{ vbase.At(vm.Base) }</span>. Todavía no se escribió nada.
+					{ textos.CodigoEditarArchivos.T(ctx, len(vm.Files)) } { textos.CodigoEditarSobre.T(ctx) } <span class="mono">{ vbase.At(vm.Base) }</span>. { textos.CodigoEditarNadaTodavia.T(ctx) }
 				</p>
 				for _, f := range vm.Files {
 					<section class="caja">
 						<header class="caja-cab">
 							<h2 class="mono">{ f.Label() }</h2>
 							<span>
-								{ f.Verb() }
-								<span class="ed-mas">+{ vbase.CifraEs(f.Added) }</span>
-								<span class="ed-menos">−{ vbase.CifraEs(f.Removed) }</span>
+								{ f.Verb(ctx) }
+								<span class="ed-mas">+{ idioma.Numero(ctx, f.Added) }</span>
+								<span class="ed-menos">−{ idioma.Numero(ctx, f.Removed) }</span>
 							</span>
 						</header>
 						if len(f.Diff) > 0 {
-							@vbase.DiffView(f.Diff, "Cambios de "+f.Path)
+							@vbase.DiffView(f.Diff, textos.CodigoEditarCambiosDe.T(ctx, f.Path))
 						}
 						if f.Omitted {
-							<p class="ed-vacio">El diff no cabe en esta página.</p>
+							<p class="ed-vacio">{ textos.CodigoEditarDiffNoCabe.T(ctx) }</p>
 						}
 						if f.Hidden > 0 {
-							<p class="ed-vacio">Y { vbase.Plural(f.Hidden, "línea más", "líneas más") } que no caben aquí.</p>
+							<p class="ed-vacio">{ textos.CodigoEditarLineasNoCaben.T(ctx, f.Hidden) }</p>
 						}
 					</section>
 				}
@@ -67,21 +69,21 @@ templ PatchPage(vm PatchVM) {
 			<form method="post" action={ templ.SafeURL(vm.Action) } enctype="multipart/form-data">
 				if vm.Packed != "" {
 					<input type="hidden" name="parche64" value={ vm.Packed }/>
-					<p><a href={ templ.SafeURL(vm.Action) }>Empezar con otro parche</a></p>
+					<p><a href={ templ.SafeURL(vm.Action) }>{ textos.CodigoEditarOtroParche.T(ctx) }</a></p>
 				} else {
 					<div class="campo">
-						<label for="pa-archivo">Archivo del parche</label>
+						<label for="pa-archivo">{ textos.CodigoEditarArchivoParche.T(ctx) }</label>
 						<input class="entrada" id="pa-archivo" type="file" name="archivo" accept=".patch,.diff,text/x-diff,text/x-patch,text/plain"/>
 					</div>
 					<div class="campo">
-						<label for="pa-texto">O pégalo aquí</label>
+						<label for="pa-texto">{ textos.CodigoEditarOPegalo.T(ctx) }</label>
 						<textarea class="entrada mono ed-texto" id="pa-texto" name="parche" rows="14" spellcheck="false" autocapitalize="off">{ vm.Text }</textarea>
-						<p class="campo-ayuda">Hasta 4 MiB. Si el parche viene de un archivo con saltos CRLF, súbelo en vez de pegarlo.</p>
+						<p class="campo-ayuda">{ textos.CodigoEditarHasta4MiB.T(ctx) }</p>
 					</div>
 				}
 				if len(vm.Secrets) > 0 {
 					<div class="campo">
-						<p>Estos archivos parecen guardar claves. Márcalos solo si de verdad deben entrar.</p>
+						<p>{ textos.CodigoEditarParecenClaves.T(ctx) }</p>
 						for _, p := range vm.Secrets {
 							<label><input type="checkbox" name="secreto" value={ p } checked?={ slices.Contains(vm.Allowed, p) }/> <span class="mono">{ p }</span></label>
 						}
@@ -94,28 +96,28 @@ templ PatchPage(vm PatchVM) {
 				}
 				if vm.Previewed {
 					<fieldset class="ed-guardar">
-						<legend>Aplicar el parche</legend>
+						<legend>{ textos.CodigoEditarElParche.T(ctx) }</legend>
 						<input type="hidden" name="base" value={ strconv.FormatUint(vm.Base, 10) }/>
 						<div class="campo">
 							<label for="pa-motivo">
 								if vm.Direct {
-									Motivo del cambio
+									{ textos.CodigoEditarMotivoCambio.T(ctx) }
 								} else {
-									Título de la propuesta
+									{ textos.CodigoEditarTituloPropuesta.T(ctx) }
 								}
 							</label>
-							<input class="entrada" id="pa-motivo" type="text" name="motivo" value={ vm.Motive } required maxlength="200" autocomplete="off" placeholder="Qué cambia y por qué, en una frase"/>
+							<input class="entrada" id="pa-motivo" type="text" name="motivo" value={ vm.Motive } required maxlength="200" autocomplete="off" placeholder={ textos.CodigoEditarPuedeMotivo.T(ctx) }/>
 						</div>
 						<div class="campo">
-							<label for="pa-notas">Notas <span class="opcional">(opcional, markdown)</span></label>
+							<label for="pa-notas">{ textos.CodigoEditarNotas.T(ctx) } <span class="opcional">{ textos.CodigoEditarOpcionalMd.T(ctx) }</span></label>
 							<textarea class="entrada" id="pa-notas" name="notas" rows="3" maxlength="20000">{ vm.Notes }</textarea>
 						</div>
 						<div class="form-acciones">
 							if vm.Direct {
-								<button class="btn btn-primario" type="submit" name="accion" value="aplicar">Aplicar en el tronco</button>
-								<button class="btn" type="submit" name="accion" value="proponer">Proponer para revisión</button>
+								<button class="btn btn-primario" type="submit" name="accion" value="aplicar">{ textos.CodigoEditarAplicarEnTronco.T(ctx) }</button>
+								<button class="btn" type="submit" name="accion" value="proponer">{ textos.CodigoEditarProponerRevisar.T(ctx) }</button>
 							} else {
-								<button class="btn btn-primario" type="submit" name="accion" value="proponer">Proponer el cambio</button>
+								<button class="btn btn-primario" type="submit" name="accion" value="proponer">{ textos.CodigoEditarProponerCambio.T(ctx) }</button>
 							}
 						</div>
 					</fieldset>
@@ -123,7 +125,7 @@ templ PatchPage(vm PatchVM) {
 					<input type="hidden" name="motivo" value={ vm.Motive }/>
 					<input type="hidden" name="notas" value={ vm.Notes }/>
 					<div class="form-acciones">
-						<button class="btn btn-primario" type="submit" name="accion" value="ver">Ver qué cambia</button>
+						<button class="btn btn-primario" type="submit" name="accion" value="ver">{ textos.CodigoEditarVerQueCambia.T(ctx) }</button>
 					</div>
 				}
 			</form>

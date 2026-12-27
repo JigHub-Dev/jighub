@@ -11,17 +11,19 @@ import (
 	"strings"
 	"time"
 
+	"jighub/internal/conv"
 	"jighub/internal/issues"
+	"jighub/internal/textos"
 )
 
 // DefaultGitHubBase es la API pública de GitHub.
 const DefaultGitHubBase = "https://api.github.com"
 
 var (
-	errGitHubRepo     = newErr(ErrRepoName, "escribe el repositorio como dueño/repo, por ejemplo golang/go")
-	errGitHubNotFound = newErr(ErrNotFound, "GitHub no encontró ese repositorio. Si es privado, hace falta un token con acceso a él (en uno de permisos finos, con ese repositorio elegido)")
-	errGitHubAuth     = newErr(ErrAuth, "GitHub rechazó el token: revisa que sea válido y tenga acceso al repositorio")
-	errGitHubScope    = newErr(ErrAuth, "Al token de GitHub le falta un permiso. En uno de permisos finos, sobre ese repositorio, pon en Read-only Issues, Pull requests, Contents (las versiones y sus archivos) y, si traes las discusiones, Discussions")
+	errGitHubRepo     = newErr(ErrRepoName, textos.IssuesIImpGhRepo.T)
+	errGitHubNotFound = newErr(ErrNotFound, textos.IssuesIImpGhNoEncontrado.T)
+	errGitHubAuth     = newErr(ErrAuth, textos.IssuesIImpGhToken.T)
+	errGitHubScope    = newErr(ErrAuth, textos.IssuesIImpGhPermiso.T)
 )
 
 // Repo identifica un repositorio de GitHub.
@@ -62,6 +64,8 @@ type GitHub struct {
 	pictureIssue int
 	pictureHTML  func(context.Context) ([]string, error)
 	signed       map[string]string
+	// feed es la lista de comentarios del repositorio de esta importación; nil fuera de ella.
+	feed *commentFeed
 
 	*Core
 	repo Repo
@@ -93,7 +97,7 @@ func NewGitHub(token string, repo Repo) *GitHub {
 		notFound:  errGitHubNotFound,
 		auth:      errGitHubAuth,
 		scope:     errGitHubScope,
-		anonymous: "60 peticiones por hora sin token",
+		anonymous: textos.IssuesIImpSin60,
 	})}
 }
 
@@ -167,6 +171,12 @@ type ghComment struct {
 	User      *ghUser     `json:"user"`
 	CreatedAt time.Time   `json:"created_at"`
 	Reactions ghReactions `json:"reactions"`
+}
+
+// neutral es el comentario como lo dan su hilo y la lista del repositorio, con los mismos recortes.
+func (c ghComment) neutral() Comment {
+	return Comment{ID: c.ID, Body: Clip(c.Body, conv.MaxBody), URL: Clip(c.HTMLURL, maxURL), Author: Clip(ghLogin(c.User), maxName),
+		CreatedAt: c.CreatedAt, Reactions: c.Reactions.neutral()}
 }
 
 // ghLockReasons traduce el motivo del bloqueo de GitHub; el que no está queda sin motivo.
@@ -267,7 +277,7 @@ func nextLink(values []string) string {
 func (g *GitHub) each(ctx context.Context, next string, pages int, fn func(json.RawMessage) error) error {
 	for spent, skips := 0, 0; next != ""; {
 		if spent >= pages*perPage {
-			return limitf("una lista de GitHub pasa de %d elementos", pages*perPage)
+			return limited(say1(textos.IssuesIImpGhLista, pages*perPage))
 		}
 		u, err := url.Parse(next)
 		if err != nil {
@@ -293,6 +303,9 @@ func (g *GitHub) each(ctx context.Context, next string, pages int, fn func(json.
 		skips = 0
 		spent += asked(q)
 		next = nextLink(h.Values("Link"))
+		if err := pageEnd(ctx); err != nil {
+			return err
+		}
 	}
 	return nil
 }
@@ -304,17 +317,23 @@ func (g *GitHub) Issues(ctx context.Context, includeClosed bool, fn func(Issue) 
 		state = "all"
 	}
 	first := g.path("/issues", url.Values{"state": {state}, "sort": {"created"}, "direction": {"asc"}, "per_page": {"100"}})
+	g.feed = newCommentFeed()
 	return g.each(ctx, first, g.Max.Pages, func(raw json.RawMessage) error {
 		var i ghIssue
 		if err := json.Unmarshal(raw, &i); err != nil {
 			return g.unreadable(err)
 		}
-		return fn(g.neutral(i))
+		n := g.neutral(i)
+		g.feed.seen(n)
+		return fn(n)
 	})
 }
 
-// Comments implementa Provider.
+// Comments implementa Provider. Si puede, los saca de la lista de todo el repositorio (github_comentarios.go).
 func (g *GitHub) Comments(ctx context.Context, i Issue) ([]Comment, error) {
+	if list, ok, err := g.fromFeed(ctx, i); ok || err != nil {
+		return list, err
+	}
 	t := thread{max: g.Max}
 	first := g.path("/issues/"+strconv.Itoa(i.Number)+"/comments", url.Values{"per_page": {"100"}})
 	err := g.each(ctx, first, g.Max.ThreadPages, func(raw json.RawMessage) error {
@@ -322,7 +341,7 @@ func (g *GitHub) Comments(ctx context.Context, i Issue) ([]Comment, error) {
 		if err := json.Unmarshal(raw, &c); err != nil {
 			return g.unreadable(err)
 		}
-		return t.add(Comment{ID: c.ID, Body: c.Body, URL: c.HTMLURL, Author: ghLogin(c.User), CreatedAt: c.CreatedAt, Reactions: c.Reactions.neutral()})
+		return t.add(c.neutral())
 	})
 	return t.all, err
 }

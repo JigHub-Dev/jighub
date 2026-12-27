@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"slices"
 	"sort"
@@ -16,9 +17,11 @@ import (
 
 	"jighub/internal/authz"
 	"jighub/internal/conv"
+	"jighub/internal/idioma"
 	"jighub/internal/issues"
 	"jighub/internal/obs"
 	"jighub/internal/rls"
+	"jighub/internal/textos"
 	"jighub/internal/tope"
 )
 
@@ -35,10 +38,10 @@ const (
 
 // Errores de Start.
 var (
-	ErrBusy    = errors.New("ya hay una importación en marcha en este proyecto: espera a que termine")
-	ErrPerson  = errors.New("ya tienes una importación en marcha: espera a que termine")
-	ErrTooMany = fmt.Errorf("hay demasiadas importaciones a la vez en este servidor (caben %d en marcha, y %d comprobándose desde una misma dirección): prueba en unos minutos", maxActive, maxCheckingPerAddress)
-	errOrigin  = newErr(ErrOrigin, "elige de dónde importar: GitHub o GitLab")
+	ErrBusy    = idioma.NuevoError(textos.IssuesIImpEnMarchaProyecto)
+	ErrPerson  = idioma.NuevoError(textos.IssuesIImpEnMarchaTuya)
+	ErrTooMany = error(&bilingual{say: say2(textos.IssuesIImpDemasiadas, maxActive, maxCheckingPerAddress)})
+	errOrigin  = newErr(ErrOrigin, textos.IssuesIImpEligeOrigen.T)
 )
 
 const (
@@ -92,7 +95,13 @@ type Run struct {
 	StartedAt     time.Time
 	FinishedAt    time.Time
 	Queued        bool // espera puesto: hay otras en marcha
+	said          sayings
 }
+
+// Said es s, uno de los avisos de r (Message, Errors u Omitted), en la lengua de quien mira.
+func (r Run) Said(ctx context.Context, s string) string { return r.said.in(ctx, s) }
+
+func (r *Run) say(f Frase) string { return r.said.add(f) }
 
 // Seen es cuántos issues se han mirado (sin contar los saltados).
 func (r Run) Seen() int { return r.Created + r.Updated + r.Unchanged + r.Failed }
@@ -147,10 +156,10 @@ type run struct {
 // mentions cuenta casos y nombra los primeros.
 type mentions struct {
 	n     int
-	first []string
+	first []Frase
 }
 
-func (m *mentions) add(name string) {
+func (m *mentions) add(name Frase) {
 	m.n++
 	if len(m.first) < maxNamed {
 		m.first = append(m.first, name)
@@ -158,9 +167,17 @@ func (m *mentions) add(name string) {
 }
 
 func (m mentions) String() string {
-	s := strings.Join(m.first, ", ")
+	return Frase(m.in).es()
+}
+
+func (m mentions) in(ctx context.Context) string {
+	names := make([]string, len(m.first))
+	for i, f := range m.first {
+		names[i] = f(ctx)
+	}
+	s := strings.Join(names, ", ")
 	if m.n > len(m.first) {
-		s += fmt.Sprintf(" y %d más", m.n-len(m.first))
+		s += textos.IssuesIImpYMas.T(ctx, m.n-len(m.first))
 	}
 	return s
 }
@@ -172,7 +189,24 @@ func (x *run) snap() Run {
 	out.Errors = append([]string(nil), x.r.Errors...)
 	out.Omitted = append([]string(nil), x.r.Omitted...)
 	out.Left = append([]Left(nil), x.r.Left...)
+	out.said = maps.Clone(x.r.said)
 	return out
+}
+
+// omitSaid anota algo que quedó fuera, en los dos idiomas.
+func (x *run) omitSaid(f Frase) {
+	x.update(func(r *Run) {
+		if len(r.Omitted) < maxOmitted {
+			r.Omitted = append(r.Omitted, r.say(f))
+		} else {
+			r.MoreOmitted++
+		}
+	})
+}
+
+// omitAlways anota f aunque la lista esté llena: es lo único que dice que eso se perdió.
+func (x *run) omitAlways(f Frase) {
+	x.update(func(r *Run) { r.Omitted = append(r.Omitted, r.say(f)) })
 }
 
 // omit anota algo que quedó fuera.
@@ -519,23 +553,26 @@ func (m *Manager) execute(base context.Context, x *run, prov Provider, p conv.Pr
 			final.Total = final.Seen()
 		}
 	case x.evicted.Load() && base.Err() != nil:
-		final.Status, final.Message = Failed, "Se cortó porque había otras esperando. Lo importado hasta aquí ya está en el proyecto: vuelve a importar y sigue."
+		final.Status, final.Message = Failed, final.say(textos.IssuesIImpCortada.T)
 	case base.Err() != nil:
-		final.Status, final.Message = Failed, "Importación cancelada. Lo importado hasta aquí se queda en el proyecto."
+		final.Status, final.Message = Failed, final.say(textos.IssuesIImpCancelada.T)
 	case !began:
-		final.Status, final.Message = Failed, "No llegó a empezar: el servidor estaba ocupado. No se importó nada; vuelve a importar más tarde."
+		final.Status, final.Message = Failed, final.say(textos.IssuesIImpNoEmpezo.T)
 	case errors.As(err, &rl):
-		final.Status, final.Message, final.ResetAt = RateLimited, rl.Error(), rl.Reset
+		final.Status, final.Message, final.ResetAt = RateLimited, final.say(rl.Mensaje), rl.Reset
 	case errors.As(err, new(*tope.MemoryError)):
-		final.Status, final.Message = Failed, "El servidor está ocupado con otros trabajos grandes. Vuelve a importar en unos minutos."
+		final.Status, final.Message = Failed, final.say(textos.IssuesIImpOcupadoLuego.T)
 	case errors.Is(err, context.DeadlineExceeded):
-		final.Status, final.Message = Failed, "La importación pasó de su plazo. Lo importado hasta aquí ya está en el proyecto: vuelve a importar y sigue."
+		final.Status, final.Message = Failed, final.say(textos.IssuesIImpPlazo.T)
 	case errors.Is(err, ErrLimit):
-		final.Status, final.Message = Failed, "Se llegó a un tope: "+err.Error()+". Lo importado hasta aquí ya está en el proyecto; lo demás quedó fuera."
+		why := full(err)
+		final.Status, final.Message = Failed, final.say(func(ctx context.Context) string { return textos.IssuesIImpTope.T(ctx, why(ctx)) })
 	case errors.Is(err, authz.ErrRevoked):
-		final.Status, final.Message = Failed, err.Error()+" Lo importado hasta aquí se queda en el proyecto."
+		why := full(err)
+		final.Status, final.Message = Failed, final.say(func(ctx context.Context) string { return textos.IssuesIImpSeQueda.T(ctx, why(ctx)) })
 	default:
-		final.Status, final.Message = Failed, oneLine(Reason(err))
+		why := reasonSay(err)
+		final.Status, final.Message = Failed, final.say(func(ctx context.Context) string { return oneLine(why(ctx)) })
 	}
 	if m.OnFinish != nil {
 		m.OnFinish(final)
@@ -567,31 +604,35 @@ func (m *Manager) importAll(ctx context.Context, x *run, prov Provider, p conv.P
 	untyped, unknownTypes := 0, []string(nil)
 	defer func() {
 		if x.lostReactions > 0 {
-			x.omit(fmt.Sprintf("las reacciones de %d issues de %s, que no se pudieron leer: entraron solo con las que da la lista", x.lostReactions, o.Name))
+			x.omitSaid(say2(textos.IssuesIImpOmReacciones, x.lostReactions, o.Name))
 		}
 		if x.textOnlyOn > 0 {
 			// Como el tipo: va aunque la lista esté llena.
-			msg := fmt.Sprintf("los asignados de %d issues, que quedaron solo como texto porque no son un miembro que pueda leer el proyecto: «%s»", x.textOnlyOn, strings.Join(x.textOnly, "», «"))
-			x.update(func(r *Run) { r.Omitted = append(r.Omitted, msg) })
+			n, names := x.textOnlyOn, slices.Clone(x.textOnly)
+			x.omitAlways(func(ctx context.Context) string { return textos.IssuesIImpOmAsignados.T(ctx, n, listed(ctx, names)) })
 		}
 		if untyped > 0 {
-			msg := fmt.Sprintf("el tipo de %d issues, que entraron sin tipo porque aquí no hay uno con ese nombre: «%s»", untyped, strings.Join(unknownTypes, "», «"))
+			n, names := untyped, slices.Clone(unknownTypes)
 			// Va aunque la lista esté llena: es lo único que dice que se perdió el tipo.
-			x.update(func(r *Run) { r.Omitted = append(r.Omitted, msg) })
+			x.omitAlways(func(ctx context.Context) string { return textos.IssuesIImpOmTipo.T(ctx, n, listed(ctx, names)) })
 		}
 		// Como el tipo: van aunque la lista esté llena, porque nada más dice que eso no entró entero.
 		if x.cut.n > 0 {
-			msg := fmt.Sprintf("el final de los textos de %s que no cabían en %d KiB con su nota de procedencia, que entraron recortados: %s", o.Name, conv.MaxBody>>10, x.cut)
-			x.update(func(r *Run) { r.Omitted = append(r.Omitted, msg) })
+			cut, name := x.cut, o.Name
+			x.omitAlways(func(ctx context.Context) string {
+				return textos.IssuesIImpOmRecortados.T(ctx, name, int(conv.MaxBody>>10), cut.in(ctx))
+			})
 		}
 		if x.over.n > 0 {
-			msg := fmt.Sprintf("las etiquetas, asignados o adjuntos de %s a partir del número %d en: %s", o.Name, maxNested, x.over)
-			x.update(func(r *Run) { r.Omitted = append(r.Omitted, msg) })
+			over, name := x.over, o.Name
+			x.omitAlways(func(ctx context.Context) string {
+				return textos.IssuesIImpOmListas.T(ctx, name, maxNested, over.in(ctx))
+			})
 		}
 		x.linkOmissions()
 		x.pictureOmissions()
 		if n := prov.Oversized() - skipped; n > 0 {
-			x.omit(fmt.Sprintf("elementos de %s de más de %d MiB, que se saltaron: %d", o.Name, max.ElementBytes>>20, n))
+			x.omitSaid(say3(textos.IssuesIImpOmElementos, o.Name, int(max.ElementBytes>>20), n))
 		}
 	}()
 	var checked time.Time
@@ -608,72 +649,9 @@ func (m *Manager) importAll(ctx context.Context, x *run, prov Provider, p conv.P
 		return nil
 	}
 	x.readBoard(ctx, prov)
-	err := prov.Issues(ctx, includeClosed, func(i Issue) error {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		x.moved.Store(m.Now().UnixNano())
-		if authz.DiskFull() {
-			return authz.ErrDiskFull
-		}
-		if err := still(seen%recheckEvery == 0); err != nil {
-			return err
-		}
-		seen++
-		if i.csv != nil && i.csv.bad != "" { // la fila no se puede importar: se dice cuál y por qué
-			x.failed(o, i.Number, i.csv.bad)
-			return nil
-		}
-		if i.Skipped {
-			x.update(func(r *Run) { r.Skipped++ })
-			return nil
-		}
-		// Lo que no cambió no cuenta: volver a importar sigue a partir de donde se llegó.
-		if s := x.snap(); s.Created+s.Updated+s.Failed >= max.Issues {
-			return limitf("una importación trae como mucho %d issues (vuelve a importar para seguir)", max.Issues)
-		} else if s.Comments >= max.AllComments {
-			return limitf("una importación trae como mucho %d comentarios (vuelve a importar para seguir)", max.AllComments)
-		}
-		i.Title, i.Body, i.Author, i.ClosedBy, i.URL = Clip(i.Title, 1000), Clip(i.Body, conv.MaxBody), Clip(i.Author, maxName), Clip(i.ClosedBy, maxName), Clip(i.URL, maxURL)
-		for n := range i.Assignees {
-			i.Assignees[n] = Clip(i.Assignees[n], maxName)
-		}
-		kept := i.Labels[:0]
-		for _, l := range i.Labels {
-			l.Name, l.Color, l.Description = Clip(l.Name, 200), Clip(l.Color, 10), Clip(l.Description, 1000)
-			key := strings.ToLower(issues.CleanLabelName(l.Name))
-			if !labels[key] && len(labels) >= max.Labels {
-				if !labelsFull {
-					labelsFull = true
-					x.omit(fmt.Sprintf("las etiquetas a partir de la número %d", max.Labels+1))
-				}
-				continue
-			}
-			labels[key] = true
-			kept = append(kept, l)
-		}
-		i.Labels = kept
-		if ms := i.Milestone; ms != nil {
-			ms.Title, ms.Description = Clip(ms.Title, 500), Clip(ms.Description, conv.MaxBody)
-			if !milestones[ms.Title] && len(milestones) >= max.Milestones {
-				if !milestonesFull {
-					milestonesFull = true
-					x.omit(fmt.Sprintf("los hitos a partir del número %d", max.Milestones+1))
-				}
-				i.Milestone = nil
-			} else {
-				milestones[ms.Title] = true
-			}
-		}
-		res, unchanged, ncomments, err := m.importOne(ctx, x, prov, p, i, by, still)
-		if err != nil {
-			var rl *RateLimitError
-			if lost != nil || errors.As(err, &rl) || errors.Is(err, ErrAuth) || errors.Is(err, ErrBudget) || ctx.Err() != nil {
-				return err
-			}
-			x.failed(o, i.Number, oneLine(Reason(err)))
-			return nil
-		}
+	var b batch
+	// count anota un issue que quedó.
+	count := func(res issues.ImportResult, unchanged bool, ncomments int) {
 		if t := res.UnknownType; t != "" {
 			untyped++
 			if len(unknownTypes) < maxUnknownTypes && !slices.ContainsFunc(unknownTypes, func(x string) bool { return strings.EqualFold(x, t) }) {
@@ -692,8 +670,175 @@ func (m *Manager) importAll(ctx context.Context, x *run, prov Provider, p conv.P
 			r.Comments += ncomments
 			r.Requests = prov.Requests()
 		})
+	}
+	// fail anota el que no quedó, o devuelve el error si para todo.
+	fail := func(number int, err error) error {
+		if lost != nil || stops(ctx, err) {
+			return err
+		}
+		why := reasonSay(err)
+		x.failed(o, number, func(ctx context.Context) string { return oneLine(why(ctx)) })
 		return nil
+	}
+	flush := func() error {
+		return m.flush(ctx, x, prov, p, &b, still, func(pr *prepared, res issues.ImportResult, err error) error {
+			if err != nil {
+				return fail(pr.i.Number, err)
+			}
+			count(res, false, res.NewComments)
+			return nil
+		})
+	}
+	// failed es fail para uno que no llegó a la tanda: lo que ya se había traído entra antes de anotarlo o de parar.
+	failed := func(number int, err error) error {
+		if lost != nil || ctx.Err() != nil { // sin permiso o cancelada no se escribe nada más
+			return err
+		}
+		if ferr := flush(); ferr != nil {
+			return ferr
+		}
+		return fail(number, err)
+	}
+	// one hace lo de un issue: lo nuevo se queda en la tanda; lo que ya estaba (known) y las filas de un CSV se guardan aquí.
+	one := func(i Issue, known map[int]bool) error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		x.moved.Store(m.Now().UnixNano())
+		if authz.DiskFull() {
+			return authz.ErrDiskFull
+		}
+		if err := still(seen%recheckEvery == 0); err != nil {
+			return err
+		}
+		seen++
+		if i.csv != nil && i.csv.bad != "" { // la fila no se puede importar: se dice cuál y por qué
+			said, bad := i.csv.said, i.csv.bad
+			x.failed(o, i.Number, func(ctx context.Context) string { return said.in(ctx, bad) })
+			return nil
+		}
+		if i.Skipped {
+			x.update(func(r *Run) { r.Skipped++ })
+			return nil
+		}
+		// Lo que no cambió no cuenta: volver a importar sigue a partir de donde se llegó. Lo que espera en la tanda puede pasar de
+		// un tope: antes de decirlo se guarda y se vuelve a contar.
+		if s := x.snap(); s.Created+s.Updated+s.Failed+len(b.items) >= max.Issues || s.Comments+b.comments >= max.AllComments {
+			if err := flush(); err != nil {
+				return err
+			}
+		}
+		if s := x.snap(); s.Created+s.Updated+s.Failed >= max.Issues {
+			return limited(say1(textos.IssuesIImpTopeIssues, max.Issues))
+		} else if s.Comments >= max.AllComments {
+			return limited(say1(textos.IssuesIImpTopeComentarios, max.AllComments))
+		}
+		i.Title, i.Body, i.Author, i.ClosedBy, i.URL = Clip(i.Title, 1000), Clip(i.Body, conv.MaxBody), Clip(i.Author, maxName), Clip(i.ClosedBy, maxName), Clip(i.URL, maxURL)
+		for n := range i.Assignees {
+			i.Assignees[n] = Clip(i.Assignees[n], maxName)
+		}
+		kept := i.Labels[:0]
+		for _, l := range i.Labels {
+			l.Name, l.Color, l.Description = Clip(l.Name, 200), Clip(l.Color, 10), Clip(l.Description, 1000)
+			key := strings.ToLower(issues.CleanLabelName(l.Name))
+			if !labels[key] && len(labels) >= max.Labels {
+				if !labelsFull {
+					labelsFull = true
+					x.omitSaid(say1(textos.IssuesIImpOmEtiquetas, max.Labels+1))
+				}
+				continue
+			}
+			labels[key] = true
+			kept = append(kept, l)
+		}
+		i.Labels = kept
+		if ms := i.Milestone; ms != nil {
+			ms.Title, ms.Description = Clip(ms.Title, 500), Clip(ms.Description, conv.MaxBody)
+			if !milestones[ms.Title] && len(milestones) >= max.Milestones {
+				if !milestonesFull {
+					milestonesFull = true
+					x.omitSaid(say1(textos.IssuesIImpOmHitos, max.Milestones+1))
+				}
+				i.Milestone = nil
+			} else {
+				milestones[ms.Title] = true
+			}
+		}
+		if i.csv != nil || known == nil || known[i.Number] {
+			if b.numbers[i.Number] { // el origen lo repitió: que el primero ya esté guardado
+				if err := flush(); err != nil {
+					return err
+				}
+			}
+			res, unchanged, ncomments, err := m.importOne(ctx, x, prov, p, i, by, still)
+			if err != nil {
+				return failed(i.Number, err)
+			}
+			count(res, unchanged, ncomments)
+			return nil
+		}
+		pr, _, err := m.prepare(ctx, x, prov, p, i, issues.ImportState{}, by, still, b.match(m.svc))
+		if err != nil {
+			return failed(i.Number, err)
+		}
+		known[i.Number] = true
+		b.add(pr)
+		if b.full() {
+			return flush()
+		}
+		return nil
+	}
+	var queue []Issue
+	queued, stopped := 0, false
+	// drain pasa la cola por one, sabiendo cuáles ya están aquí (una consulta por cola), y guarda la tanda.
+	drain := func() error {
+		list := queue
+		queue, queued = nil, 0
+		var known map[int]bool
+		numbers := make([]int, 0, len(list))
+		for _, i := range list {
+			if i.csv == nil && !i.Skipped {
+				numbers = append(numbers, i.Number)
+			}
+		}
+		if len(numbers) > 0 {
+			var err error
+			if known, err = m.svc.KnownImports(ctx, p, o.Source, numbers); err != nil {
+				known = nil // sin saberlo, todos van uno a uno
+			}
+		}
+		for _, i := range list {
+			if err := one(i, known); err != nil {
+				stopped = true
+				return err
+			}
+		}
+		if err := flush(); err != nil {
+			stopped = true
+			return err
+		}
+		return nil
+	}
+	// Lo de una página se guarda antes de pedir la siguiente.
+	listing := context.WithValue(ctx, pageEndKey{}, func() error { return drain() })
+	err := prov.Issues(listing, includeClosed, func(i Issue) error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		x.moved.Store(m.Now().UnixNano())
+		queue = append(queue, i)
+		queued += len(i.Body)
+		if len(queue) < tandaSize && queued < tandaBytes && i.csv == nil {
+			return nil
+		}
+		return drain()
 	})
+	// Lo que quedó en la cola entra aunque la lista se cortara después, como si se hubiera guardado al llegar.
+	if !stopped && lost == nil && ctx.Err() == nil {
+		if derr := drain(); err == nil {
+			err = derr
+		}
+	}
 	// Con el cupo o un tope agotados se anota lo que ya está; cancelada o sin permiso no se escribe nada más.
 	var rl *RateLimitError
 	if lost == nil && ctx.Err() == nil && (err == nil || errors.As(err, &rl) || errors.Is(err, ErrLimit)) {
@@ -709,15 +854,15 @@ func (m *Manager) importAll(ctx context.Context, x *run, prov Provider, p conv.P
 }
 
 // failed cuenta un issue que no entró. De un archivo CSV se listan todas las filas; de los demás orígenes, las primeras.
-func (x *run) failed(o Origin, number int, why string) {
-	what, keep := fmt.Sprintf("#%d de %s: %s", number, o.Name, why), maxErrors
+func (x *run) failed(o Origin, number int, why Frase) {
+	what, keep := Frase(func(ctx context.Context) string { return textos.IssuesIImpDeOrigen.T(ctx, number, o.Name, why(ctx)) }), maxErrors
 	if o.Kind == KindCSV {
-		what, keep = fmt.Sprintf("Fila %d: %s", number, why), CSVMaxRows
+		what, keep = func(ctx context.Context) string { return textos.IssuesIImpFila.T(ctx, number, why(ctx)) }, CSVMaxRows
 	}
 	x.update(func(r *Run) {
 		r.Failed++
 		if len(r.Errors) < keep {
-			r.Errors = append(r.Errors, what)
+			r.Errors = append(r.Errors, r.say(what))
 		}
 	})
 }
@@ -790,10 +935,11 @@ func (m *Manager) importRow(ctx context.Context, x *run, p conv.Project, o Origi
 		}
 	}
 	for _, why := range i.csv.notes {
-		x.omit(fmt.Sprintf("Fila %d, %s", i.Number, why))
+		row, said := i.Number, i.csv.said
+		x.omitSaid(func(ctx context.Context) string { return textos.IssuesIImpFilaNota.T(ctx, row, said.in(ctx, why)) })
 	}
 	if n := i.csv.moreNotes; n > 0 {
-		x.omit(fmt.Sprintf("Fila %d: %d avisos más", i.Number, n))
+		x.omitSaid(say2(textos.IssuesIImpFilaAvisosMas, i.Number, n))
 	}
 	m.relate(ctx, x, p, i.csv, csvPlaced{number: res.Number, created: res.Created}, by)
 	return res, false, res.NewComments, nil
@@ -823,21 +969,39 @@ func (m *Manager) importOne(ctx context.Context, x *run, prov Provider, p conv.P
 		}
 		return res, err == nil, 0, err
 	}
+	pr, res, err := m.prepare(ctx, x, prov, p, i, st, by, still, m.svc.MatchAssignees)
+	if pr == nil {
+		return res, err == nil, 0, err
+	}
+	res, err = m.svc.Import(ctx, p, pr.in)
+	if err != nil {
+		return res, false, 0, err
+	}
+	m.saved(ctx, x, prov, p, pr, res, nil)
+	return res, false, res.NewComments, nil
+}
+
+// prepare pide al origen lo que le falta al issue y lo deja listo para guardar. Sin nada que guardar devuelve pr nil y, si no
+// hubo error, en res el que ya estaba.
+func (m *Manager) prepare(ctx context.Context, x *run, prov Provider, p conv.Project, i Issue, st issues.ImportState, by string, still func(bool) error, match matcher) (pr *prepared, res issues.ImportResult, err error) {
+	o := prov.Origin()
+	stale := st.Known && !i.UpdatedAt.After(st.SourceUpdated) // en el origen no cambió
 	var cs []Comment
 	// La cuenta sola no basta: con uno borrado y otro nuevo es la misma. Lo ya guardado se reconoce por su id.
 	if i.Comments > 0 {
 		skipped := prov.Oversized()
 		cs, err = prov.Comments(ctx, i)
 		if n := prov.Oversized() - skipped; n > 0 {
-			x.omit(fmt.Sprintf("#%d de %s: comentarios demasiado grandes, que se saltaron: %d", i.Number, o.Name, n))
+			x.omitSaid(say3(textos.IssuesIImpComentariosSaltados, i.Number, o.Name, n))
 		}
 		switch {
 		case errors.Is(err, ErrBudget): // no se guarda a medias: la próxima vez se pide entero
-			return res, false, 0, err
+			return nil, res, err
 		case errors.Is(err, ErrLimit): // se guarda el issue con los que cupieron
-			x.omit(fmt.Sprintf("#%d de %s: %s", i.Number, o.Name, err.Error()))
+			number, name, why := i.Number, o.Name, full(err)
+			x.omitSaid(func(ctx context.Context) string { return textos.IssuesIImpDeOrigen.T(ctx, number, name, why(ctx)) })
 		case err != nil:
-			return res, false, 0, err
+			return nil, res, err
 		}
 	}
 	if stale && len(cs) == 0 { // sin nada que recoger no se vuelven a poner etiquetas ni asignados
@@ -845,17 +1009,17 @@ func (m *Manager) importOne(ctx context.Context, x *run, prov Provider, p conv.P
 		if st.Pending {
 			err = m.finishIssue(ctx, x, prov, p, i, st.Number, still)
 		}
-		return res, err == nil, 0, err
+		return nil, res, err
 	}
 	if err := still(false); err != nil { // pedir el hilo puede haber llevado mucho
-		return res, false, 0, err
+		return nil, res, err
 	}
 	if r, ok := prov.(issueReactor); ok && !st.Known {
 		got, err := r.IssueReactions(ctx, i)
 		var rl *RateLimitError
 		switch {
 		case errors.As(err, &rl), errors.Is(err, ErrBudget), ctx.Err() != nil: // los mismos frenos que el resto
-			return res, false, 0, err
+			return nil, res, err
 		case err != nil: // son un adorno: el issue entra igual
 			x.lostReactions++
 		}
@@ -863,11 +1027,11 @@ func (m *Manager) importOne(ctx context.Context, x *run, prov Provider, p conv.P
 	}
 	links, err := x.readLinks(ctx, prov, i)
 	if err != nil {
-		return res, false, 0, err
+		return nil, res, err
 	}
-	matched, unmatched, err := m.svc.MatchAssignees(ctx, p, i.Assignees)
+	matched, unmatched, err := match(ctx, p, i.Assignees)
 	if err != nil {
-		return res, false, 0, err
+		return nil, res, err
 	}
 	board := x.columns[i.Number]
 	if board.Fields != "" {
@@ -875,7 +1039,7 @@ func (m *Manager) importOne(ctx context.Context, x *run, prov Provider, p conv.P
 	}
 	in, cuts, err := ToInput(o, i, cs, matched, unmatched, by)
 	if err != nil {
-		return res, false, 0, err
+		return nil, res, err
 	}
 	if board.Column != "" { // el tablero manda sobre las etiquetas
 		in.Column = board.Column
@@ -888,30 +1052,38 @@ func (m *Manager) importOne(ctx context.Context, x *run, prov Provider, p conv.P
 	}
 	escaped := strings.Contains(in.Body, `\#`) || slices.ContainsFunc(in.Comments, func(c issues.ImportComment) bool { return strings.Contains(c.Body, `\#`) })
 	in.Pending = escaped || links.lost || links.retry || len(links.list) > 0
-	res, err = m.svc.Import(ctx, p, in)
-	if err != nil {
-		return res, false, 0, err
-	}
+	over := i.over || slices.ContainsFunc(cs, func(c Comment) bool { return c.over })
+	return &prepared{i: i, in: in, links: links, cuts: cuts, escaped: escaped, over: over, pending: st.Pending}, res, nil
+}
+
+// saved hace lo de después de guardar un issue: sus relaciones quedan apuntadas, se copian sus imágenes y se anota lo que
+// no entró entero. texts son sus textos, si ya se leyeron (textsOf).
+func (m *Manager) saved(ctx context.Context, x *run, prov Provider, p conv.Project, pr *prepared, res issues.ImportResult, texts map[int][]ImportedText) {
+	i, in, links := pr.i, pr.in, pr.links
 	x.keepLinks(links)
-	if cuts.Body {
-		x.cut.add(fmt.Sprintf("#%d (descripción)", i.Number))
+	if pr.cuts.Body {
+		x.cut.add(say1(textos.IssuesIImpDescripcion, i.Number))
 	}
-	if cuts.Comments > 0 {
-		x.cut.add(fmt.Sprintf("#%d (comentarios: %d)", i.Number, cuts.Comments))
+	if pr.cuts.Comments > 0 {
+		x.cut.add(say2(textos.IssuesIImpComentariosDe, i.Number, pr.cuts.Comments))
 	}
-	if i.over || slices.ContainsFunc(cs, func(c Comment) bool { return c.over }) {
-		x.over.add(fmt.Sprintf("#%d", i.Number))
+	if pr.over {
+		number := i.Number
+		x.over.add(func(context.Context) string { return fmt.Sprintf("#%d", number) })
 	}
-	if res.Created || res.NewComments > 0 || st.Pending {
-		m.bringPictures(ctx, x, prov, p, res.Number, i.Number)
-		if escaped {
+	if res.Created || res.NewComments > 0 || pr.pending {
+		if got, ok := texts[res.Number]; ok {
+			m.bringTexts(ctx, x, prov, i.Number, func() ([]ImportedText, error) { return got, nil }, p)
+		} else {
+			m.bringPictures(ctx, x, prov, p, res.Number, i.Number)
+		}
+		if pr.escaped {
 			x.withRefs = append(x.withRefs, res.Number)
 		}
 	}
-	if (in.Pending || st.Pending) && !links.lost && !links.retry {
-		x.pending = append(x.pending, pendingIssue{source: in.Source, number: in.SourceNumber, others: escaped || len(links.list) > 0})
+	if (in.Pending || pr.pending) && !links.lost && !links.retry {
+		x.pending = append(x.pending, pendingIssue{source: in.Source, number: in.SourceNumber, others: pr.escaped || len(links.list) > 0})
 	}
-	return res, false, res.NewComments, nil
 }
 
 func oneLine(s string) string {

@@ -26,7 +26,7 @@ Desde entonces, cada `git push` a un remoto con nombre deja en segundo plano un 
 ## Con tu CI: antes, una vez
 
 1. **El proyecto.** Súbelo una vez con `{{terminal}} subir .` desde tu máquina, o créalo en [Nuevo proyecto](/nuevo) marcando **Voy a subir un repositorio que ya tengo**. El CI no crea proyectos: así un nombre mal escrito falla en vez de crear otro.
-2. **Un agente para el CI**, en [Ajustes, Agentes](/ajustes/agentes) o en la pestaña Agentes de la organización, con rol de contribuidor en ese proyecto. Ver [Agentes y responsables](/ayuda/agentes).
+2. **Un agente para el CI**, en [Ajustes, Agentes](/ajustes/agentes) o en **Agentes > Agentes** de la organización, con rol de contribuidor en ese proyecto. Ver [Agentes y responsables](/ayuda/agentes).
 3. **Un token de ese agente**, desde su página, con `project.read` y `project.land` y limitado a ese proyecto. Se enseña una sola vez: guárdalo como secreto del CI. Vence (30 días si no dices otra cosa, 90 como mucho): jighub avisa antes, y hay que cambiar el secreto.
 
 No hace falta `{{terminal}} entrar` ni `jig login` en el CI, ni aprobar nada en el navegador en cada corrida.

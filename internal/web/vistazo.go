@@ -6,6 +6,7 @@ import (
 	"context"
 	"time"
 
+	"jighub/internal/idioma"
 	"jighub/internal/jigd"
 	"jighub/internal/store"
 	"jighub/internal/vistazo"
@@ -31,6 +32,6 @@ func (s *Server) swarmVista(ctx context.Context, ref vbase.ProjectRef, u *store.
 		v, _ := load()
 		return v
 	}
-	v, _ := memo(s.cache, "vistazo:"+s.llave(ctx, ref.Project)+":"+u.ID.String(), 3*time.Second, load)
+	v, _ := memo(s.cache, "vistazo:"+s.llave(ctx, ref.Project)+":"+u.ID.String()+":"+string(idioma.Actual(ctx)), 3*time.Second, load)
 	return v
 }

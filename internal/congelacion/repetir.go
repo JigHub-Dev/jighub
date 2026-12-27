@@ -21,7 +21,7 @@ const MaxWeekly = 6 * 24 * time.Hour
 // Repeat pone la ventana siguiente de cada serie cuya ventana acabó. Si la cola estuvo parada más de una semana, salta a la
 // primera que aún no ha acabado.
 func (s *Service) Repeat(ctx context.Context) error {
-	ctx = rls.Maintenance(ctx, "repetir las ventanas de congelación semanales")
+	ctx = rls.Maintenance(ctx, "repetir las ventanas de congelación semanales") // idioma: no (etiqueta interna de la base)
 	rows, err := s.db().Query(ctx, `WITH done AS (
   UPDATE freeze_windows SET repeat_weekly = false
   WHERE repeat_weekly AND cancelled_at IS NULL AND ends_at <= $1
@@ -34,7 +34,7 @@ SELECT project_id, trunk, starts_at + jump, ends_at + jump, reason, exempt, crea
 ON CONFLICT DO NOTHING
 RETURNING project_id, id, trunk, starts_at, ends_at, reason`, s.Now().UTC())
 	if err != nil {
-		return fmt.Errorf("congelaciones semanales: %w", err)
+		return fmt.Errorf("congelaciones semanales: %w", err) // idioma: no (error interno)
 	}
 	type next struct {
 		Project, Window uuid.UUID
@@ -44,7 +44,7 @@ RETURNING project_id, id, trunk, starts_at, ends_at, reason`, s.Now().UTC())
 	}
 	put, err := pgx.CollectRows(rows, pgx.RowToStructByPos[next])
 	if err != nil {
-		return fmt.Errorf("congelaciones semanales: %w", err)
+		return fmt.Errorf("congelaciones semanales: %w", err) // idioma: no (error interno)
 	}
 	for _, p := range put {
 		s.changed(ctx, p.Project, Window{ID: p.Window, Trunk: p.Trunk, Starts: p.Starts, Ends: p.Ends, Reason: p.Reason, Weekly: true}, "", false)

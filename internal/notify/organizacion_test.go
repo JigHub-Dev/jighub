@@ -1,6 +1,7 @@
 package notify_test
 
 import (
+	"context"
 	"testing"
 
 	"jighub/internal/audit"
@@ -57,7 +58,7 @@ func TestElAvisoDeQuienEsDueno(t *testing.T) {
 		{map[string]any{"antes": "contributor", "después": "contributor", "propuesto": "owner"}, "@ana propuso como dueño a @beto"},
 		{map[string]any{"antes": "contributor", "después": "maintainer"}, ""},
 	} {
-		if _, what := notify.OrgChangeText(audit.MemberRole, "beto", "ana", c.detail); what != c.want {
+		if _, what := notify.OrgChangeText(context.Background(), audit.MemberRole, "beto", "ana", c.detail); what != c.want {
 			t.Errorf("%v: %q", c.detail, what)
 		}
 	}

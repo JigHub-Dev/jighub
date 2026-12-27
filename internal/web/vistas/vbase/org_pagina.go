@@ -1,7 +1,9 @@
 package vbase
 
 import (
+	"context"
 	"jighub/internal/community"
+	"jighub/internal/textos"
 	"time"
 )
 
@@ -23,9 +25,9 @@ type OrgSearchVM struct {
 	Order string // "" (el de siempre) | nombre | estrellas | actividad
 }
 
-func OrgOrderOptions() []AuditOption {
-	return []AuditOption{{Value: "", Label: "Habitual"}, {Value: "nombre", Label: "Por nombre"},
-		{Value: "estrellas", Label: "Más estrellas"}, {Value: "actividad", Label: "Más lands en 14 días"}}
+func OrgOrderOptions(ctx context.Context) []AuditOption {
+	return []AuditOption{{Value: "", Label: textos.OrgEOrdenHabitual.T(ctx)}, {Value: "nombre", Label: textos.OrgEOrdenNombre.T(ctx)},
+		{Value: "estrellas", Label: textos.OrgEOrdenEstrellas.T(ctx)}, {Value: "actividad", Label: textos.OrgEOrdenActividad.T(ctx)}}
 }
 
 // OrgReleaseVM es una versión publicada en uno de sus proyectos.

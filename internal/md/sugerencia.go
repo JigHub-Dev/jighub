@@ -1,12 +1,15 @@
 package md
 
 import (
+	"context"
 	"strconv"
 	"strings"
 
 	"github.com/yuin/goldmark/ast"
 	"github.com/yuin/goldmark/util"
 
+	"jighub/internal/idioma"
+	"jighub/internal/textos"
 	"jighub/internal/web/static"
 )
 
@@ -23,6 +26,8 @@ type Suggest struct {
 	Note  string
 	// Blocked, si no está vacío, dice por qué quien mira no puede aplicarla en esta instalación: el botón sale deshabilitado.
 	Blocked string
+	// Lang es el idioma de quien mira; vacío, el de la instalación.
+	Lang string
 }
 
 // suggestionBlocksHere es SuggestionBlocks en este proceso (ver aparte.go).
@@ -103,7 +108,7 @@ const LoteForm = "lote-sugerencias"
 
 // writeBatchPick pinta la casilla «Añadir al lote» y el botón que lleva a la lista con las marcadas. El valor es el de las casillas
 // de la lista: comentario, revisión vista y, si no es el primero, bloque.
-func writeBatchPick(w util.BufWriter, apply string, block int) {
+func writeBatchPick(ctx context.Context, w util.BufWriter, apply string, block int) {
 	i := strings.LastIndex(apply, "/sugerencia/")
 	if i < 0 {
 		return
@@ -119,11 +124,12 @@ func writeBatchPick(w util.BufWriter, apply string, block int) {
 		value += ":" + strconv.Itoa(block)
 	}
 	_, _ = w.WriteString(`<label class="sugerencia-lote"><input type="checkbox" form="` + LoteForm + `" name="s" value="` + escAttr(value) +
-		`">Añadir al lote</label><button type="submit" form="` + LoteForm + `" class="btn btn-fantasma btn-pequeno">Revisar el lote</button>`)
+		`">` + textos.RevisionTroncoMdAlLote.T(ctx) + `</label><button type="submit" form="` + LoteForm + `" class="btn btn-fantasma btn-pequeno">` + textos.RevisionTroncoMdRevisarLote.T(ctx) + `</button>`)
 }
 
 // writeSuggestion pinta el bloque de sugerencia completo; block es su posición entre los del texto.
 func writeSuggestion(w util.BufWriter, s *Suggest, body []byte, block int) {
+	ctx := idioma.Con(context.Background(), s.Lang)
 	nl := suggestionLines(body)
 	esc := MarkHidden // quien aplica la sugerencia ve también lo que no se vería
 	// Lo que se puede aplicar es lo que se vio: con data-visto la actualización en vivo no cambia esta figura (web/src/js/visto.js).
@@ -137,36 +143,36 @@ func writeSuggestion(w util.BufWriter, s *Suggest, body []byte, block int) {
 		where = strconv.Itoa(s.first()) + "–" + where
 	}
 	_, _ = w.WriteString(`<figure class="sugerencia"` + seen + `><figcaption class="sugerencia-cab"><span class="sugerencia-titulo"><svg class="i" aria-hidden="true" focusable="false"><use href="` +
-		escAttr(static.URL("iconos.svg")) + `#pencil"></use></svg><span>Cambio sugerido</span></span><span class="sugerencia-donde mono">` +
+		escAttr(static.URL("iconos.svg")) + `#pencil"></use></svg><span>` + textos.RevisionTroncoMdCambioSugerido.T(ctx) + `</span></span><span class="sugerencia-donde mono">` +
 		esc(s.Path) + `:` + where + `</span>`)
 	// Como en los README: sin botón si el parche llevaría algo que no se ve.
 	patch := s.patch(nl)
 	if _, hidden := CopyableText(patch); !hidden && !hollow(patch) && !stacked(patch) {
 		_, _ = w.WriteString(`<button type="button" class="btn btn-fantasma btn-pequeno" data-copiar="` + escAttr(patch) +
-			`" data-copiado="Parche copiado. Aplícalo con patch -p1 desde la raíz del proyecto.">Copiar parche</button>`)
+			`" data-copiado="` + escAttr(textos.RevisionTroncoMdParcheCopiado.T(ctx)) + `">` + textos.RevisionTroncoMdCopiarParche.T(ctx) + `</button>`)
 	}
 	switch {
 	case s.Blocked != "":
-		_, _ = w.WriteString(`<button type="button" class="btn btn-secundario btn-pequeno" disabled>Aplicar sugerencia</button>`)
+		_, _ = w.WriteString(`<button type="button" class="btn btn-secundario btn-pequeno" disabled>` + textos.RevisionTroncoMdAplicar.T(ctx) + `</button>`)
 	case s.Apply != "":
 		_, _ = w.WriteString(`<form class="sugerencia-aplicar" method="post" hx-boost="false" action="` + escAttr(s.Apply) + `"><input type="hidden" name="bloque" value="` +
-			strconv.Itoa(block) + `"><button type="submit" class="btn btn-secundario btn-pequeno">Aplicar sugerencia</button></form>`)
-		writeBatchPick(w, s.Apply, block)
+			strconv.Itoa(block) + `"><button type="submit" class="btn btn-secundario btn-pequeno">` + textos.RevisionTroncoMdAplicar.T(ctx) + `</button></form>`)
+		writeBatchPick(ctx, w, s.Apply, block)
 	}
 	_, _ = w.WriteString("</figcaption>\n")
 	_, _ = w.WriteString(`<pre class="sugerencia-diff" tabindex="0"><code>`)
 	for _, l := range old {
-		_, _ = w.WriteString(`<span class="sg-lin sg-del"><span class="sg-signo" aria-hidden="true">−</span><span class="sr">Quitar: </span>` + esc(l) + `</span>` + "\n")
+		_, _ = w.WriteString(`<span class="sg-lin sg-del"><span class="sg-signo" aria-hidden="true">−</span><span class="sr">` + textos.RevisionTroncoMdQuitar.T(ctx) + `</span>` + esc(l) + `</span>` + "\n")
 	}
 	if len(nl) == 0 {
-		gone := "(la línea se borra)"
+		gone := textos.RevisionTroncoMdLineaBorrada.T(ctx)
 		if len(old) > 1 {
-			gone = "(las líneas se borran)"
+			gone = textos.RevisionTroncoMdLineasBorradas.T(ctx)
 		}
 		_, _ = w.WriteString(`<span class="sg-lin sg-nada"><span class="sg-signo" aria-hidden="true"></span>` + gone + `</span>` + "\n")
 	}
 	for _, l := range nl {
-		_, _ = w.WriteString(`<span class="sg-lin sg-add"><span class="sg-signo" aria-hidden="true">+</span><span class="sr">Poner: </span>` + esc(l) + `</span>` + "\n")
+		_, _ = w.WriteString(`<span class="sg-lin sg-add"><span class="sg-signo" aria-hidden="true">+</span><span class="sr">` + textos.RevisionTroncoMdPoner.T(ctx) + `</span>` + esc(l) + `</span>` + "\n")
 	}
 	_, _ = w.WriteString("</code></pre>")
 	if s.Blocked != "" {

@@ -106,23 +106,23 @@ func fetch(ctx context.Context, client *http.Client, address string) (Published,
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return p, fmt.Errorf("respondió %d", resp.StatusCode)
+		return p, fmt.Errorf("respondió %d", resp.StatusCode) // idioma: no: registro o mensaje para quien opera
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxBytes+1))
 	if err != nil {
 		return p, err
 	}
 	if len(body) > maxBytes {
-		return p, fmt.Errorf("el documento pasa de %d KB", maxBytes>>10)
+		return p, fmt.Errorf("el documento pasa de %d KB", maxBytes>>10) // idioma: no: registro o mensaje para quien opera
 	}
 	if err := json.Unmarshal(body, &p); err != nil {
-		return p, fmt.Errorf("el documento no es el JSON esperado: %w", err)
+		return p, fmt.Errorf("el documento no es el JSON esperado: %w", err) // idioma: no: registro o mensaje para quien opera
 	}
 	if _, ok := parts(p.Version); !ok {
-		return Published{}, errors.New("el documento no trae una versión que se entienda")
+		return Published{}, errors.New("el documento no trae una versión que se entienda") // idioma: no: registro o mensaje para quien opera
 	}
 	if u, err := url.Parse(p.Notes); err != nil || u.Scheme != "https" || u.Host == "" || len(p.Notes) > maxNotes {
-		return Published{}, errors.New("el documento no trae un enlace https a las notas")
+		return Published{}, errors.New("el documento no trae un enlace https a las notas") // idioma: no: registro o mensaje para quien opera
 	}
 	return p, nil
 }

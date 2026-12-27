@@ -3,6 +3,8 @@ package jigd
 import (
 	"context"
 	"fmt"
+
+	"jighub/internal/textos"
 )
 
 // Revisión exigida (reglas de organización, docs/diseno/reglas-de-organizacion.md): en un proyecto que la pide, al tronco
@@ -16,13 +18,27 @@ import (
 // el historial con el que nace un proyecto y lo que no lleva archivos.
 
 // ReviewMessage es lo que se le dice a quien intenta entrar directo.
-const ReviewMessage = "Este proyecto exige revisión: al tronco solo entra una propuesta que une otra persona. No cambió nada; sube el cambio como propuesta."
+const ReviewMessage = "Este proyecto exige revisión: al tronco solo entra una propuesta que une otra persona. No cambió nada; sube el cambio como propuesta." // idioma: no (la API; la web usa Mensaje)
 
 // reviewRevertMessage es la negativa a revertir una reversión.
-const reviewRevertMessage = "Este proyecto exige revisión y @%d es una reversión: revertirla vuelve a meter código en el tronco. No cambió nada; ponlo con una propuesta."
+const reviewRevertMessage = "Este proyecto exige revisión y @%d es una reversión: revertirla vuelve a meter código en el tronco. No cambió nada; ponlo con una propuesta." // idioma: no (la API; la web usa Mensaje)
 
 // ReviewError es la negativa por la revisión exigida. Para jig-errores es un Forbidden. Msg vacío es ReviewMessage.
-type ReviewError struct{ Op, Msg string }
+type ReviewError struct {
+	Op, Msg string
+	Reverts uint64 // en la negativa a revertir una reversión, cuál
+}
+
+// Mensaje es UserMessage en el idioma de ctx.
+func (e *ReviewError) Mensaje(ctx context.Context) string {
+	switch {
+	case e.Reverts != 0:
+		return textos.EntregaEExigeRevisionReversion.T(ctx, e.Reverts)
+	case e.Msg == "":
+		return textos.EntregaEExigeRevision.T(ctx)
+	}
+	return e.Msg
+}
 
 func (e *ReviewError) Error() string { return "jigd " + e.Op + ": " + e.UserMessage() }
 func (e *ReviewError) UserMessage() string {
@@ -100,7 +116,7 @@ func (c *Client) reviewNeeded(ctx context.Context, project string) (bool, error)
 	}
 	need, err := (*required)(ctx, project)
 	if err != nil {
-		return false, fmt.Errorf("%w: no se pudo saber si el proyecto exige revisión: %w", ErrUnavailable, err)
+		return false, fmt.Errorf("%w: no se pudo saber si el proyecto exige revisión: %w", ErrUnavailable, err) // idioma: no (error interno)
 	}
 	return need, nil
 }
@@ -117,7 +133,7 @@ func (c *Client) CheckRevert(ctx context.Context, project string, tx uint64) err
 		return err
 	}
 	if show.Kind.Type == "revert" {
-		return &ReviewError{Op: "revert", Msg: fmt.Sprintf(reviewRevertMessage, tx)}
+		return &ReviewError{Op: "revert", Msg: fmt.Sprintf(reviewRevertMessage, tx), Reverts: tx}
 	}
 	return nil
 }

@@ -1,12 +1,14 @@
 package vrevision
 
 import (
-	"strconv"
+	"context"
+
+	"jighub/internal/textos"
 )
 
-func approvalsText(n int) string {
+func approvalsText(ctx context.Context, n int) string {
 	if n == 1 {
-		return "Visto bueno"
+		return textos.RevisionPropuestasVistoBueno.T(ctx)
 	}
-	return strconv.Itoa(n) + " vistos buenos"
+	return textos.RevisionPropuestasNVistosBuenos.T(ctx, n)
 }

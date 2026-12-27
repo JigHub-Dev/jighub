@@ -222,13 +222,13 @@ type Preset struct {
 
 // Presets son los temas de partida.
 var Presets = []Preset{
-	{"sobrio", "Sobrio", "Claro u oscuro según quien mira, una columna de datos y lo importante a lo ancho.",
+	{"sobrio", "Sobrio", "Claro u oscuro según quien mira, una columna de datos y lo importante a lo ancho.", // idioma: no
 		Theme{Font: "geist", Corners: "suaves", Borders: "finos", Density: "normal"}, DefaultBlocks()},
-	{"escaparate", "Escaparate", "Fondo oscuro, letra grande y los proyectos como protagonistas.",
+	{"escaparate", "Escaparate", "Fondo oscuro, letra grande y los proyectos como protagonistas.", // idioma: no
 		Theme{Background: "#17121f", Accent: "#ffb454", Font: "bricolage", Corners: "redondas", Borders: "ninguno", Density: "amplia"},
 		[]Block{{ID: "foto", Variant: "redonda"}, {ID: "fijados", Variant: "destacado", Boxed: true}, {ID: "readme"}, {ID: "calendario", Variant: "compacto", Boxed: true},
 			{ID: "datos"}, {ID: "agentes"}}},
-	{"taller", "Taller", "Monoespaciada, recto y denso: la actividad primero.",
+	{"taller", "Taller", "Monoespaciada, recto y denso: la actividad primero.", // idioma: no
 		Theme{Background: "#f4f1e8", Accent: "#0f6b4f", Font: "mono", Corners: "rectas", Borders: "marcados", Density: "compacta"},
 		[]Block{{ID: "calendario", Variant: "completo", Boxed: true}, {ID: "actividad", Variant: "detallada", Boxed: true}, {ID: "fijados", Variant: "lista", Boxed: true},
 			{ID: "foto", Narrow: true, Variant: "cuadrada"}, {ID: "datos", Narrow: true}, {ID: "agentes", Narrow: true}, {ID: "insignias", Narrow: true}, {ID: "readme"}}},
@@ -244,12 +244,12 @@ func OrgDefaultBlocks() []Block {
 
 // OrgPresets son los mismos temas, con los bloques de una organización.
 var OrgPresets = []Preset{
-	{"sobrio", "Sobrio", "Claro u oscuro según quien mira, una columna de datos y lo importante a lo ancho.",
+	{"sobrio", "Sobrio", "Claro u oscuro según quien mira, una columna de datos y lo importante a lo ancho.", // idioma: no
 		Presets[0].Theme, OrgDefaultBlocks()},
-	{"escaparate", "Escaparate", "Fondo oscuro, letra grande y los proyectos como protagonistas.",
+	{"escaparate", "Escaparate", "Fondo oscuro, letra grande y los proyectos como protagonistas.", // idioma: no
 		Presets[1].Theme,
 		[]Block{{ID: "datos"}, {ID: "fijados", Variant: "destacado", Boxed: true}, {ID: "readme"}, {ID: "proyectos"}, {ID: "miembros"}}},
-	{"taller", "Taller", "Monoespaciada, recto y denso: los proyectos primero.",
+	{"taller", "Taller", "Monoespaciada, recto y denso: los proyectos primero.", // idioma: no
 		Presets[2].Theme,
 		[]Block{{ID: "proyectos", Variant: "lista", Boxed: true}, {ID: "readme"}, {ID: "datos", Narrow: true}, {ID: "seguidores", Narrow: true},
 			{ID: "miembros", Narrow: true}}},

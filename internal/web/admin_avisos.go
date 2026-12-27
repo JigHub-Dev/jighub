@@ -11,8 +11,10 @@ import (
 
 	"jighub/internal/accounts"
 	"jighub/internal/audit"
+	"jighub/internal/idioma"
 	"jighub/internal/salud"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vadmin"
 )
 
@@ -37,8 +39,8 @@ func (s *Server) renderAdminAlerts(w http.ResponseWriter, r *http.Request, u sto
 		s.adminFail(w, r, err)
 		return
 	}
-	s.render(w, r, status, vadmin.AdminAlertsPage(vadmin.AdminAlertsVM{Page: s.adminPage(w, r, u, "Avisos", "Avisos"), Alerts: list,
-		Channels: s.vigia.Canales(), Failed: failed, Error: why}))
+	s.render(w, r, status, vadmin.AdminAlertsPage(vadmin.AdminAlertsVM{Page: s.adminPage(w, r, u, textos.OrgAAlerts.T(r.Context()), textos.OrgAAlerts.T(r.Context())), Alerts: list,
+		Channels: s.vigia.CanalesIn(r.Context()), Failed: failed, Error: why}))
 }
 
 func (s *Server) adminAlertSave(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
@@ -53,7 +55,7 @@ func (s *Server) adminAlertSave(w http.ResponseWriter, r *http.Request, u store.
 	if v := strings.TrimSpace(r.PostFormValue("horas")); v != "" {
 		n, err := strconv.Atoi(v)
 		if err != nil {
-			s.renderAdminAlerts(w, r, u, http.StatusBadRequest, key, "Las horas de silencio son un número.")
+			s.renderAdminAlerts(w, r, u, http.StatusBadRequest, key, textos.OrgAMuteHoursNumber.T(r.Context()))
 			return
 		}
 		change.Horas = &n
@@ -65,7 +67,7 @@ func (s *Server) adminAlertSave(w http.ResponseWriter, r *http.Request, u store.
 		s.notFound(w, r)
 		return
 	case errors.As(err, &bad):
-		s.renderAdminAlerts(w, r, u, http.StatusBadRequest, key, bad.Error())
+		s.renderAdminAlerts(w, r, u, http.StatusBadRequest, key, idioma.Mensaje(r.Context(), bad))
 		return
 	case err != nil:
 		s.adminFail(w, r, err)

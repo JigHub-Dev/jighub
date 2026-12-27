@@ -21,7 +21,9 @@ import (
 
 	"jighub/internal/audit"
 	"jighub/internal/authz"
+	"jighub/internal/idioma"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // Las insignias que se publican.
@@ -37,7 +39,7 @@ const badgeKeyPrefix = "jhi_"
 var KnownBadges = []string{BadgeCoverage, BadgeProposals, BadgeGreen}
 
 // ErrBadge es pedir una insignia que no se publica a mano.
-var ErrBadge = errors.New("la insignia es «cobertura», «propuestas» o «verde»")
+var ErrBadge = idioma.NuevoError(textos.CodigoAnalisisInsigniaMala)
 
 // Publication es lo que un proyecto tiene publicado.
 type Publication struct {
@@ -81,7 +83,7 @@ func (s *Service) SetBadge(ctx context.Context, p store.Project, badge string, o
 		return ErrBadge
 	}
 	if on && !by.IsHuman() {
-		return &AgentError{Msg: "Publicar una insignia enseña fuera datos del proyecto: la enciende una persona que lo mantenga, en Ajustes. No se cambió nada."}
+		return agentError(textos.CodigoAnalisisInsigniaFuera.T)
 	}
 	action := audit.BadgeUnpublished
 	if on {
@@ -107,12 +109,12 @@ func (s *Service) SetBadge(ctx context.Context, p store.Project, badge string, o
 }
 
 // errUnchanged deshace la transacción de un cambio que no cambia nada: no queda en la auditoría.
-var errUnchanged = errors.New("sin cambios")
+var errUnchanged = errors.New("sin cambios") // idioma: no
 
 // NewBadgeKey crea la clave de insignias del proyecto y la devuelve una sola vez; la anterior deja de valer. Solo una persona.
 func (s *Service) NewBadgeKey(ctx context.Context, p store.Project, by authz.Actor, ip string) (string, error) {
 	if !by.IsHuman() {
-		return "", &AgentError{Msg: "La clave de insignias abre una imagen de un proyecto que no es público: la crea una persona que lo mantenga, en Ajustes. No se cambió nada."}
+		return "", agentError(textos.CodigoAnalisisInsigniaClave.T)
 	}
 	raw := make([]byte, 32)
 	if _, err := rand.Read(raw); err != nil {

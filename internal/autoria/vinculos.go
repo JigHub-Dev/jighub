@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"slices"
-	"strconv"
 	"strings"
 
 	"github.com/google/uuid"
@@ -13,8 +12,10 @@ import (
 
 	"jighub/internal/audit"
 	"jighub/internal/authz"
+	"jighub/internal/idioma"
 	"jighub/internal/nombres"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // Acciones de auditoría.
@@ -26,11 +27,25 @@ const (
 )
 
 // Error es un fallo que se le dice tal cual a quien lo pidió.
-type Error struct{ Msg string }
+type Error struct {
+	Msg string
+	// said es Msg en el idioma de quien lo lee (In); nil si Msg ya es lo que hay que enseñar.
+	said func(context.Context) string
+}
+
+// In es Msg en el idioma de ctx.
+func (e *Error) In(ctx context.Context) string {
+	if e.said == nil {
+		return e.Msg
+	}
+	return e.said(ctx)
+}
 
 func (e *Error) Error() string { return e.Msg }
 
-func fail(msg string) error { return &Error{Msg: msg} }
+func fail(said func(context.Context) string) error {
+	return &Error{Msg: said(idioma.Con(context.Background(), "es")), said: said}
+}
 
 var (
 	nameRE   = nombres.Nueva(`^[\p{L}\p{N}][\p{L}\p{M}\p{N}._-]*$`, 64)
@@ -173,13 +188,13 @@ func (s *Service) Link(ctx context.Context, c Caller, org uuid.UUID, name string
 	}
 	name = normal(name)
 	if !nameRE.MatchString(name) {
-		return fail("Escribe el nombre tal como lo usa jig: letras, números, punto, guion y guion bajo, hasta 64.")
+		return fail(textos.RevisionTroncoVinculoNombre.T)
 	}
 	if slices.Contains(reserved, name) {
-		return fail("«" + name + "» lo usa jig o jighub por su cuenta y no se puede vincular.")
+		return fail(func(ctx context.Context) string { return textos.RevisionTroncoVinculoReservado.T(ctx, name) })
 	}
 	return s.link(ctx, c, org, []string{name}, u,
-		"«"+name+"» ya está vinculado en esta organización. Quita ese vínculo antes de crear otro.")
+		func(ctx context.Context) string { return textos.RevisionTroncoVinculoYa.T(ctx, name) })
 }
 
 // LinkMany vincula de una vez nombres sin vincular de los troncos de la organización con la cuenta de quien lo pide o de un
@@ -191,7 +206,7 @@ func (s *Service) LinkMany(ctx context.Context, c Caller, org uuid.UUID, names [
 		return 0, err
 	}
 	if names = unique(names); len(names) == 0 {
-		return 0, fail("Marca al menos un nombre.")
+		return 0, fail(textos.RevisionTroncoVinculoMarca.T)
 	}
 	sueltos, err := s.Sueltos(ctx, []uuid.UUID{org})
 	if err != nil {
@@ -208,9 +223,11 @@ func (s *Service) LinkMany(ctx context.Context, c Caller, org uuid.UUID, names [
 		}
 	}
 	if len(bad) > 0 {
-		return 0, fail("No se vinculó nada. " + quoted(bad) + ": no está entre los nombres sin vincular de los proyectos de esta organización (ya se vinculó, es de otra o solo viene de git).")
+		return 0, fail(func(ctx context.Context) string {
+			return textos.RevisionTroncoVinculoNoSueltos.T(ctx, quoted(ctx, bad))
+		})
 	}
-	err = s.link(ctx, c, org, names, u, "No se vinculó nada: alguno de esos nombres se acaba de vincular. Recarga la página.")
+	err = s.link(ctx, c, org, names, u, textos.RevisionTroncoVinculoRecienHecho.T)
 	if err != nil {
 		return 0, err
 	}
@@ -229,11 +246,11 @@ func (s *Service) target(ctx context.Context, c Caller, org, target uuid.UUID) (
 		return none, err
 	}
 	if role != authz.RoleOwner {
-		return none, fail("Solo quien administra la organización puede vincular nombres en ella.")
+		return none, fail(textos.RevisionTroncoVinculoSoloAdmin.T)
 	}
 	u, err := s.Q.GetUser(ctx, target)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return none, fail("Esa cuenta no existe.")
+		return none, fail(textos.RevisionTroncoVinculoSinCuenta.T)
 	} else if err != nil {
 		return none, err
 	}
@@ -242,13 +259,13 @@ func (s *Service) target(ctx context.Context, c Caller, org, target uuid.UUID) (
 	case u.Kind == "agent" && u.ResponsibleUserID != nil && *u.ResponsibleUserID == c.Actor.ID:
 	case u.Kind == "agent" && u.ResponsibleOrgID != nil && *u.ResponsibleOrgID == org:
 	default:
-		return none, fail("Solo puedes vincular un nombre contigo o con un agente del que respondes tú o la organización.")
+		return none, fail(textos.RevisionTroncoVinculoCuentaAjena.T)
 	}
 	return u, nil
 }
 
 // link crea los vínculos, todos o ninguno, con una entrada de auditoría por nombre (se busca y se deshace por nombre).
-func (s *Service) link(ctx context.Context, c Caller, org uuid.UUID, names []string, u store.User, taken string) error {
+func (s *Service) link(ctx context.Context, c Caller, org uuid.UUID, names []string, u store.User, taken func(context.Context) string) error {
 	return s.tx(ctx, org, func(q *store.Queries) error {
 		n, err := q.CreateNameLinks(ctx, store.CreateNameLinksParams{OrgID: org, Names: names, UserID: u.ID, CreatedBy: c.Actor.ID})
 		if err != nil {
@@ -272,11 +289,11 @@ func (s *Service) Unlink(ctx context.Context, c Caller, org uuid.UUID, names []s
 		return 0, err
 	}
 	if names = unique(names); len(names) == 0 {
-		return 0, fail("Marca al menos un nombre.")
+		return 0, fail(textos.RevisionTroncoVinculoMarca.T)
 	}
-	gone := fail("Ese vínculo ya no existe.")
+	gone := fail(textos.RevisionTroncoVinculoNoExiste.T)
 	if len(names) > 1 {
-		gone = fail("No se quitó nada: alguno de esos vínculos ya no existe. Recarga la página.")
+		gone = fail(textos.RevisionTroncoVinculoNoExisteAlguno.T)
 	}
 	links, err := s.Q.ListNameLinksByName(ctx, store.ListNameLinksByNameParams{OrgID: org, Names: names})
 	if err != nil {
@@ -327,11 +344,11 @@ func unique(names []string) []string {
 }
 
 // quoted nombra hasta cinco y dice cuántos más hay.
-func quoted(names []string) string {
+func quoted(ctx context.Context, names []string) string {
 	shown := names[:min(len(names), 5)]
 	out := "«" + strings.Join(shown, "», «") + "»"
 	if rest := len(names) - len(shown); rest > 0 {
-		out += " y " + strconv.Itoa(rest) + " más"
+		return textos.RevisionTroncoVinculoYMas.T(ctx, out, rest)
 	}
 	return out
 }
@@ -347,7 +364,7 @@ func (s *Service) SetOwn(ctx context.Context, c Caller, email string, own bool) 
 		return err
 	}
 	if !slices.ContainsFunc(emails, func(e store.ListVerifiedEmailAuthorshipRow) bool { return e.Email == email }) {
-		return fail("Ese correo no está verificado en tu cuenta.")
+		return fail(textos.RevisionTroncoVinculoCorreo.T)
 	}
 	return s.tx(ctx, uuid.Nil, func(q *store.Queries) error {
 		action := AuditRestored
@@ -369,7 +386,7 @@ func (s *Service) SetOwn(ctx context.Context, c Caller, email string, own bool) 
 // person exige una persona con sesión: ni agentes ni tokens cambian de quién es un cambio.
 func (s *Service) person(c Caller) error {
 	if !c.Actor.IsHuman() || c.Actor.Token != nil || c.Actor.Disabled {
-		return fail("Esto solo lo puede hacer una persona con su sesión.")
+		return fail(textos.RevisionTroncoVinculoSoloPersona.T)
 	}
 	return nil
 }

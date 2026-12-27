@@ -209,7 +209,7 @@ func (s *Server) handle(op string, args map[string]any) (any, *jigd.Error) {
 		return map[string]any{"project": s.repo.Project, "tip": tip, "records": out}, nil
 	case "show":
 		if tx < 1 || tx > tip {
-			return notFound("no existe")
+			return notFound("no existe") // idioma: no
 		}
 		r := s.rec(tx)
 		return map[string]any{"tx": tx, "parent": tx - 1, "agent": r["agent"], "kind": r["kind"], "motive": r["motive"], "task": r["task"], "folder": "f",
@@ -221,7 +221,7 @@ func (s *Server) handle(op string, args map[string]any) (any, *jigd.Error) {
 		return map[string]any{"project": s.repo.Project, "from": 1, "to": tip, "tip": tip, "exported_up_to": 0, "more": false, "entries": []any{}}, nil
 	case "cat":
 		if tx < 1 || tx > tip {
-			return notFound("no existe ese @N")
+			return notFound("no existe ese @N") // idioma: no
 		}
 		p, _ := args["path"].(string)
 		if p == "" || p == "." {
@@ -229,12 +229,12 @@ func (s *Server) handle(op string, args map[string]any) (any, *jigd.Error) {
 		}
 		content, ok := s.files(tx)[p]
 		if !ok {
-			return notFound("no existe " + p)
+			return notFound("no existe " + p) // idioma: no
 		}
 		info := map[string]any{"tx": tx, "path": p, "kind": "file", "size": len(content), "hash": Hash(content), "mode": "0644"}
 		if args["inline"] == true {
 			if strings.IndexByte(content, 0) >= 0 || len(content) > 2<<20 {
-				return nil, &jigd.Error{Code: "Unsupported", Message: "archivo binario o demasiado grande"}
+				return nil, &jigd.Error{Code: "Unsupported", Message: "archivo binario o demasiado grande"} // idioma: no
 			}
 			if s.repo.CatDelay > 0 {
 				time.Sleep(s.repo.CatDelay)
@@ -247,7 +247,7 @@ func (s *Server) handle(op string, args map[string]any) (any, *jigd.Error) {
 		return info, nil
 	case "trunk_blobs":
 		if tx < 1 || tx > tip {
-			return notFound("no existe ese @N")
+			return notFound("no existe ese @N") // idioma: no
 		}
 		byHash := map[string]string{}
 		for _, c := range s.files(tx) {
@@ -258,7 +258,7 @@ func (s *Server) handle(op string, args map[string]any) (any, *jigd.Error) {
 		for _, h := range hashes {
 			c, ok := byHash[fmt.Sprint(h)]
 			if !ok {
-				return notFound("ese contenido no es del árbol")
+				return notFound("ese contenido no es del árbol") // idioma: no
 			}
 			s.blobs.Add(1)
 			time.Sleep(s.repo.CatDelay)
@@ -267,7 +267,7 @@ func (s *Server) handle(op string, args map[string]any) (any, *jigd.Error) {
 		return map[string]any{"blobs": blobs}, nil
 	case "tree":
 		if tx < 1 || tx > tip {
-			return notFound("no existe @N")
+			return notFound("no existe @N") // idioma: no
 		}
 		dir, _ := args["path"].(string)
 		dir = strings.Trim(dir, "/")
@@ -311,7 +311,7 @@ func (s *Server) handle(op string, args map[string]any) (any, *jigd.Error) {
 			d.last = max(d.last, last)
 		}
 		if !any_ && dir != "" {
-			return notFound("no existe " + dir)
+			return notFound("no existe " + dir) // idioma: no
 		}
 		// Como en jig, borrar algo dentro de una carpeta también cuenta como su último cambio.
 		for n := 2; n <= tx; n++ {
@@ -333,5 +333,5 @@ func (s *Server) handle(op string, args map[string]any) (any, *jigd.Error) {
 		return map[string]any{"query": args["query"], "mode": "", "code": []any{}, "changes": []any{},
 			"engine": map[string]any{"id": "hash-v1", "semantic": false, "note": ""}, "index": map[string]any{"state": "fresh", "rows": tip, "tip": tip}}, nil
 	}
-	return nil, &jigd.Error{Code: "InvalidArgument", Message: "operación desconocida: " + op}
+	return nil, &jigd.Error{Code: "InvalidArgument", Message: "operación desconocida: " + op} // idioma: no
 }

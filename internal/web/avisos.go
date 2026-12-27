@@ -2,6 +2,7 @@ package web
 
 import (
 	"errors"
+	"log/slog"
 	"net/http"
 	"net/mail"
 	"slices"
@@ -10,54 +11,65 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"jighub/internal/accounts"
+	"jighub/internal/idioma"
 	"jighub/internal/notify"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 	"jighub/internal/web/vistas/vcuentas"
 )
 
-// mailKindLabels dice cada tipo con la frase de los ajustes, en el orden de notify.MailKinds.
-var mailKindLabels = map[notify.Kind]string{
-	notify.KindQuestion:     "Preguntas de tus agentes",
-	notify.KindRecurringOff: "Issues que se repiten y se apagan solos",
-	notify.KindRuleOff:      "Automatizaciones que se apagan solas",
+// mailKindLabels es mailKindTexts en español.
+var mailKindLabels = func() map[notify.Kind]string {
+	out := map[notify.Kind]string{}
+	for k, t := range mailKindTexts {
+		out[k] = t.En(idioma.ES)
+	}
+	return out
+}()
 
-	notify.KindApproval:   "Aprobaciones pendientes",
-	notify.KindIncident:   "Incidentes sin dueño",
-	notify.KindRevert:     "Reversiones de lo tuyo",
-	notify.KindRepair:     "Reparaciones pendientes",
-	notify.KindStalled:    "Agentes parados",
-	notify.KindStuck:      "Cola de land atascada",
-	notify.KindStall:      "El enjambre se atasca (alertas del proyecto)",
-	notify.KindProposal:   "Propuestas",
-	notify.KindDeployment: "Despliegues",
-	notify.KindTaskHold:   "Tareas que esperan aprobación",
-	notify.KindTaskFailed: "Tareas que fallan",
-	notify.KindQueue:      "Issues que agotan sus intentos en la cola de agentes",
-	notify.KindAgentLimit: "Paradas de agentes (de una persona o por un tope)",
-	notify.KindAgentStuck: "Un agente tuyo dice que está atascado",
-	notify.KindBudget:     "Presupuesto de tokens cerca del tope o agotado",
-	notify.KindHistory:    "Historia de git subida",
+// mailKindTexts dice cada tipo con la frase de los ajustes, en el orden de notify.MailKinds.
+var mailKindTexts = map[notify.Kind]idioma.Texto{
+	notify.KindQuestion:     textos.CuentasDatosTipoPreguntas,
+	notify.KindRecurringOff: textos.CuentasDatosTipoRepetidos,
+	notify.KindRuleOff:      textos.CuentasDatosTipoReglas,
 
-	notify.KindAppRequest: "Solicitudes de aplicaciones (dueños)",
-	notify.KindVisibility: "Cambia quién puede ver algo que administras",
-	notify.KindHeld:       "Textos de primera contribución que esperan tu aprobación",
+	notify.KindApproval:   textos.CuentasDatosTipoAprobaciones,
+	notify.KindIncident:   textos.CuentasDatosTipoIncidentes,
+	notify.KindRevert:     textos.CuentasDatosTipoReversiones,
+	notify.KindRepair:     textos.CuentasDatosTipoReparaciones,
+	notify.KindStalled:    textos.CuentasDatosTipoParados,
+	notify.KindStuck:      textos.CuentasDatosTipoColaLand,
+	notify.KindStall:      textos.CuentasDatosTipoEnjambre,
+	notify.KindProposal:   textos.CuentasDatosTipoPropuestas,
+	notify.KindDeployment: textos.CuentasDatosTipoDespliegues,
+	notify.KindTaskHold:   textos.CuentasDatosTipoTareasEsperan,
+	notify.KindTaskFailed: textos.CuentasDatosTipoTareasFallan,
+	notify.KindQueue:      textos.CuentasDatosTipoCola,
+	notify.KindAgentLimit: textos.CuentasDatosTipoParadas,
+	notify.KindAgentStuck: textos.CuentasDatosTipoAtascado,
+	notify.KindBudget:     textos.CuentasDatosTipoPresupuesto,
+	notify.KindHistory:    textos.CuentasDatosTipoHistoria,
+
+	notify.KindAppRequest: textos.CuentasDatosTipoSolicitudes,
+	notify.KindVisibility: textos.CuentasDatosTipoVisibilidad,
+	notify.KindHeld:       textos.CuentasDatosTipoRetenidos,
 }
 
-// personalLabels dice cada categoría de lo dirigido a la persona, en el orden de notify.PersonalCategories.
-var personalLabels = map[string]string{
-	notify.CatMention: "Me mencionan",
-	notify.CatReply:   "Me responden",
-	notify.CatReview:  "Revisan algo mío o me piden revisar",
-	notify.CatMerge:   "Se une algo mío",
-	notify.CatInvite:  "Me invitan a una organización o a un proyecto",
-	notify.CatExpiry:  "Va a caducar un token o una credencial que administro",
-	notify.CatFollow:  "Hay novedades en algo que sigo",
+// personalTexts dice cada categoría de lo dirigido a la persona, en el orden de notify.PersonalCategories.
+var personalTexts = map[string]idioma.Texto{
+	notify.CatMention: textos.CuentasDatosPersonalMencion,
+	notify.CatReply:   textos.CuentasDatosPersonalRespuesta,
+	notify.CatReview:  textos.CuentasDatosPersonalRevision,
+	notify.CatMerge:   textos.CuentasDatosPersonalUnion,
+	notify.CatInvite:  textos.CuentasDatosPersonalInvitacion,
+	notify.CatExpiry:  textos.CuentasDatosPersonalCaducidad,
+	notify.CatFollow:  textos.CuentasDatosPersonalSigo,
 }
 
 func (s *Server) avisosForm(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
 	ctx := r.Context()
-	vm := vcuentas.AvisosVM{Page: s.pageFor(w, r, u, "Avisos", "ajustes", vbase.Crumb{Label: "Ajustes"}, vbase.Crumb{Label: "Avisos"}), Digest: "nunca", Affected: true} // el correo de actividad nace apagado; los avisos de seguridad no se apagan
+	vm := vcuentas.AvisosVM{Page: s.pageFor(w, r, u, textos.CuentasDatosAvisos.T(ctx), "ajustes", vbase.Crumb{Label: textos.ComunAjustes.T(ctx)}, vbase.Crumb{Label: textos.CuentasDatosAvisos.T(ctx)}), Digest: "nunca", Affected: true} // el correo de actividad nace apagado; los avisos de seguridad no se apagan
 	var off []string
 	// Sin poder leer lo guardado no se pinta el formulario: guardarlo pondría los valores por omisión en su lugar.
 	switch pr, err := s.q.GetPrefs(ctx, u.ID); {
@@ -65,19 +77,27 @@ func (s *Server) avisosForm(w http.ResponseWriter, r *http.Request, u store.User
 		vm.Email, vm.Immediate, vm.Digest, off, vm.QueueNew = pr.Email, pr.EmailImmediate, pr.Digest, pr.EmailOffKinds, pr.QueueNew
 		vm.Affected = pr.AffectsOutside
 	case !errors.Is(err, pgx.ErrNoRows):
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer tus ajustes", err.Error())
+		s.fail(w, r, http.StatusInternalServerError, textos.CuentasDatosNoLeerAjustesTuyos.T(ctx), err.Error())
 		return
 	}
 	for _, k := range notify.MailKinds {
-		vm.MailKinds = append(vm.MailKinds, vcuentas.AvisosKind{Kind: string(k), Label: mailKindLabels[k], On: !slices.Contains(off, string(k))})
+		vm.MailKinds = append(vm.MailKinds, vcuentas.AvisosKind{Kind: string(k), Label: mailKindTexts[k].T(ctx), On: !slices.Contains(off, string(k))})
 	}
 	for _, c := range notify.PersonalCategories {
-		vm.Personal = append(vm.Personal, vcuentas.AvisosKind{Kind: c, Label: personalLabels[c], On: !slices.Contains(off, c)})
+		vm.Personal = append(vm.Personal, vcuentas.AvisosKind{Kind: c, Label: personalTexts[c].T(ctx), On: !slices.Contains(off, c)})
 	}
 	vm.MailOn = s.vivo.Mail
+	every, sched, err := notify.DaySettings(ctx, s.q, u.ID)
+	if err != nil {
+		slog.WarnContext(ctx, "correo del resumen: preferencias", "error", err)
+	}
+	vm.Every, vm.Hour, vm.Zone = every, sched.Hour, sched.Zone
+	if vm.MailOn {
+		vm.Choices = s.todayChoices(ctx, u, sched.Projects)
+	}
 	pending, err := s.accounts.PendingNoticeEmail(ctx, c)
 	if err != nil {
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer tus ajustes", err.Error())
+		s.fail(w, r, http.StatusInternalServerError, textos.CuentasDatosNoLeerAjustesTuyos.T(ctx), err.Error())
 		return
 	}
 	vm.Pending = pending
@@ -87,20 +107,20 @@ func (s *Server) avisosForm(w http.ResponseWriter, r *http.Request, u store.User
 	}
 	rejected, err := s.q.ListSuppressedMail(ctx, []string{strings.ToLower(current), strings.ToLower(pending)})
 	if err != nil {
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer tus ajustes", err.Error())
+		s.fail(w, r, http.StatusInternalServerError, textos.CuentasDatosNoLeerAjustesTuyos.T(ctx), err.Error())
 		return
 	}
 	vm.Rejected = rejected
 	vm.InstanceAdmin = u.IsInstanceAdmin
 	projects, err := s.authz.VisibleProjects(ctx, actorOf(&u))
 	if err != nil {
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer tus proyectos", err.Error())
+		s.fail(w, r, http.StatusInternalServerError, textos.CuentasDatosNoLeerProyectos.T(ctx), err.Error())
 		return
 	}
 	levels := map[string]string{}
 	subs, err := s.q.ListUserSubscriptions(ctx, u.ID)
 	if err != nil {
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer tus ajustes", err.Error())
+		s.fail(w, r, http.StatusInternalServerError, textos.CuentasDatosNoLeerAjustesTuyos.T(ctx), err.Error())
 		return
 	}
 	for _, sub := range subs {
@@ -121,14 +141,14 @@ func (s *Server) avisosForm(w http.ResponseWriter, r *http.Request, u store.User
 func (s *Server) avisosSave(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
 	ctx := r.Context()
 	if err := r.ParseForm(); err != nil {
-		s.fail(w, r, http.StatusBadRequest, "Formulario ilegible", err.Error())
+		s.fail(w, r, http.StatusBadRequest, textos.CuentasDatosFormIlegible.T(ctx), err.Error())
 		return
 	}
 	email := strings.TrimSpace(r.PostForm.Get("email"))
 	if email != "" {
 		a, err := mail.ParseAddress(email)
 		if err != nil {
-			s.finish(w, r, "/ajustes/avisos", errString("Ese correo no parece válido."), "")
+			s.finish(w, r, "/ajustes/avisos", errString(textos.CuentasDatosCorreoInvalido.T(ctx)), "")
 			return
 		}
 		email = a.Address
@@ -196,7 +216,7 @@ func (s *Server) avisosSave(w http.ResponseWriter, r *http.Request, u store.User
 			return
 		}
 	}
-	msg := "Guardado."
+	msg := textos.CuentasDatosGuardado.T(ctx)
 	if !strings.EqualFold(email, current) {
 		res, err := s.accounts.ChangeNoticeEmail(ctx, c, email, s.vivo.Mail)
 		if err != nil {
@@ -204,7 +224,7 @@ func (s *Server) avisosSave(w http.ResponseWriter, r *http.Request, u store.User
 			return
 		}
 		if res == accounts.NoticeEmailPending {
-			msg = "Guardado. La dirección cambia cuando abras el enlace que enviamos a la nueva; vale un día."
+			msg = textos.CuentasDatosGuardadoDireccion.T(ctx)
 		}
 	}
 	s.finish(w, r, "/ajustes/avisos", nil, msg)

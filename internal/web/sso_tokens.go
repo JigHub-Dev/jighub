@@ -16,8 +16,10 @@ import (
 	"jighub/internal/audit"
 	"jighub/internal/auth"
 	"jighub/internal/authz"
+	"jighub/internal/idioma"
 	"jighub/internal/rls"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 	"jighub/internal/web/vistas/vcuentas"
 )
@@ -29,11 +31,11 @@ func init() {
 		g.HandleFunc("POST /orgs/{org}/autorizaciones", s.acct(s.ssoTokenAuthorize))
 		g.HandleFunc("POST /orgs/{org}/autorizaciones/retirar", s.acct(s.ssoTokenWithdraw))
 	})
-	vbase.AuditLabels[audit.SSOTokenAuthorized] = "Autorizó un token con SSO"
-	vbase.AuditLabels[audit.SSOTokenWithdrawn] = "Retiró la autorización SSO de un token"
-	vbase.AuditLabels[audit.SSOTokenAnnulled] = "Se anuló la autorización SSO de un token"
-	vbase.AuditLabels[audit.SSOTokenRequired] = "Sus tokens necesitan autorización SSO"
-	vbase.AuditLabels[audit.SSOTokenRejected] = "Token sin autorizar con SSO"
+	vbase.AuditLabels[audit.SSOTokenAuthorized] = textos.CuentasEmpresaTokSSOAuditAutorizo.En(idioma.ES)
+	vbase.AuditLabels[audit.SSOTokenWithdrawn] = textos.CuentasEmpresaTokSSOAuditRetiro.En(idioma.ES)
+	vbase.AuditLabels[audit.SSOTokenAnnulled] = textos.CuentasEmpresaTokSSOAuditAnulada.En(idioma.ES)
+	vbase.AuditLabels[audit.SSOTokenRequired] = textos.CuentasEmpresaTokSSOAuditNecesitan.En(idioma.ES)
+	vbase.AuditLabels[audit.SSOTokenRejected] = textos.CuentasEmpresaTokSSOAuditRechazado.En(idioma.ES)
 }
 
 // ssoCredentials son las credenciales vivas que actúan por la persona: las suyas y las de sus agentes.
@@ -64,9 +66,9 @@ func (s *Server) ssoCredentials(ctx context.Context, u store.User) ([]vcuentas.S
 		return nil, err
 	}
 	for _, g := range grants {
-		row := vcuentas.SSOTokenRow{ID: g.ID, IsGrant: true, Name: g.App, Detail: "Aplicación"}
+		row := vcuentas.SSOTokenRow{ID: g.ID, IsGrant: true, Name: g.App, Detail: textos.CuentasEmpresaTokSSOAplicacion.T(ctx)}
 		if g.Machine != "" {
-			row.Detail = "Sesión en " + g.Machine
+			row.Detail = textos.CuentasEmpresaTokSSOSesionEn.T(ctx, g.Machine)
 		}
 		if g.Handle != u.Handle {
 			row.Agent = g.Handle
@@ -155,18 +157,18 @@ func (s *Server) ssoTokensRender(w http.ResponseWriter, r *http.Request, u store
 		return nil
 	}()
 	if err != nil {
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer tus tokens", err.Error())
+		s.fail(w, r, http.StatusInternalServerError, textos.CuentasEmpresaTokSSONoLeidos.T(r.Context()), auth.Mensaje(r.Context(), err))
 		return
 	}
 	if only != nil {
-		vm.Page = s.pageFor(w, r, u, "Tus tokens en "+only.Name, "orgs", vbase.Crumb{Label: "Organizaciones", Href: "/orgs"},
-			vbase.Crumb{Label: only.Name, Href: "/orgs/" + only.Slug}, vbase.Crumb{Label: "Tus tokens"})
+		vm.Page = s.pageFor(w, r, u, textos.CuentasEmpresaTokSSOTusEn.T(ctx, only.Name), "orgs", vbase.Crumb{Label: textos.ComunOrganizaciones.T(ctx), Href: "/orgs"},
+			vbase.Crumb{Label: only.Name, Href: "/orgs/" + only.Slug}, vbase.Crumb{Label: textos.CuentasEmpresaTokSSOTus.T(ctx)})
 		// Al entrar con SSO desde aquí se vuelve aquí.
 		if len(vm.Orgs) == 1 && !vm.Orgs[0].Active {
 			s.rememberReturn(w, r.URL.RequestURI())
 		}
 	} else {
-		vm.Page = s.pageFor(w, r, u, "SSO y tokens", "ajustes", vbase.Crumb{Label: "Ajustes", Href: "/ajustes/perfil"}, vbase.Crumb{Label: "SSO y tokens"})
+		vm.Page = s.pageFor(w, r, u, textos.CuentasEmpresaTokSSOTitulo.T(ctx), "ajustes", vbase.Crumb{Label: textos.ComunAjustes.T(ctx), Href: "/ajustes/perfil"}, vbase.Crumb{Label: textos.CuentasEmpresaTokSSOTitulo.T(ctx)})
 	}
 	s.render(w, r, http.StatusOK, vcuentas.SsoTokensPage(vm))
 }
@@ -183,7 +185,7 @@ func (s *Server) ssoTokenLoad(w http.ResponseWriter, r *http.Request, c accounts
 		role, rerr := s.authz.OrgRole(ctx, c.Actor, org.ID)
 		gated, gerr := s.ssoGated(ctx, c.Actor.ID)
 		if rerr != nil || gerr != nil {
-			s.fail(w, r, http.StatusInternalServerError, "No pudimos comprobar la organización", "Vuelve a cargar la página.")
+			s.fail(w, r, http.StatusInternalServerError, textos.CuentasEmpresaTokSSONoComprobada.T(ctx), textos.CuentasEmpresaTokSSORecarga.T(ctx))
 			return org, false
 		}
 		for _, g := range gated {
@@ -228,7 +230,7 @@ func (s *Server) ssoTokenForm(w http.ResponseWriter, r *http.Request, u store.Us
 		}
 	}
 	if err != nil {
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer tus tokens", err.Error())
+		s.fail(w, r, http.StatusInternalServerError, textos.CuentasEmpresaTokSSONoLeidos.T(r.Context()), auth.Mensaje(r.Context(), err))
 		return org, none, "", false
 	}
 	id := formVal(r, "credencial")
@@ -247,14 +249,14 @@ func (s *Server) ssoTokenAudit(ctx context.Context, c accounts.Caller, org store
 		kind = "grant"
 	}
 	s.audit.Log(ctx, audit.Event{OrgID: &org.ID, Action: action, ResourceKind: kind, ResourceID: row.ID.String(), IP: c.IP,
-		Detail: map[string]any{"nombre": row.Name, "organización": org.Slug}}.By(c.Actor))
+		Detail: map[string]any{"nombre": row.Name, "organización": org.Slug}}.By(c.Actor)) // idioma: no
 }
 
 func (s *Server) ssoTokenAuthorize(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
 	// Lo que sale del proveedor de una empresa no le abre más credenciales: hace falta además la sesión propia.
 	if authz.Narrowed(r.Context(), u.ID) {
 		s.finish(w, r, "/orgs/"+vbase.Escape(r.PathValue("org"))+"/autorizaciones",
-			errString("Para autorizar otro, entra a tu cuenta con tu passkey o tu acceso normal y, desde ahí, con el inicio de sesión único de la organización."), "")
+			errString(textos.CuentasEmpresaTokSSOOtroAcceso.T(r.Context())), "")
 		return
 	}
 	org, row, back, ok := s.ssoTokenForm(w, r, u, c)
@@ -268,7 +270,7 @@ func (s *Server) ssoTokenAuthorize(w http.ResponseWriter, r *http.Request, u sto
 	} else {
 		params.TokenID = &row.ID
 	}
-	needSSO := errString("Para autorizar, entra antes con el inicio de sesión único de la organización.")
+	needSSO := errString(textos.CuentasEmpresaTokSSOEntraAntes.T(ctx))
 	active, err := s.authz.HasSSOSession(ctx, c.Actor, org.ID)
 	switch {
 	case err != nil:
@@ -292,7 +294,7 @@ func (s *Server) ssoTokenAuthorize(w http.ResponseWriter, r *http.Request, u sto
 	if err == nil {
 		s.ssoTokenAudit(ctx, c, org, audit.SSOTokenAuthorized, row)
 	}
-	s.finish(w, r, back, err, "Autorizado en "+org.Name+".")
+	s.finish(w, r, back, err, textos.CuentasEmpresaTokSSOAutorizadoEn.T(ctx, org.Name))
 }
 
 // ssoTokenWithdraw no pide sesión SSO: quitar acceso no puede depender de tenerlo.
@@ -306,7 +308,7 @@ func (s *Server) ssoTokenWithdraw(w http.ResponseWriter, r *http.Request, u stor
 	if err == nil && n > 0 {
 		s.ssoTokenAudit(ctx, c, org, audit.SSOTokenWithdrawn, row)
 	}
-	s.finish(w, r, back, err, "Autorización retirada. Un token ya emitido hacia jig vale como mucho 5 minutos más.")
+	s.finish(w, r, back, err, textos.CuentasEmpresaTokSSORetirada.T(ctx))
 }
 
 // auditSSOTokenRejections anota lo que la petición se encontró cerrado por un token sin autorizar. Como las redes, al acabar.

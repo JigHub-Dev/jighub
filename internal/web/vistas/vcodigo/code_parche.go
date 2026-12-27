@@ -1,6 +1,9 @@
 package vcodigo
 
 import (
+	"context"
+
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 )
 
@@ -41,14 +44,14 @@ func (f PatchFile) Label() string {
 }
 
 // Verb dice qué le pasa al archivo.
-func (f PatchFile) Verb() string {
+func (f PatchFile) Verb(ctx context.Context) string {
 	switch f.Op {
 	case "add":
-		return "Nuevo"
+		return textos.CodigoEditarNuevo.T(ctx)
 	case "delete":
-		return "Se borra"
+		return textos.CodigoEditarSeBorra.T(ctx)
 	case "rename":
-		return "Cambia de nombre"
+		return textos.CodigoEditarCambiaNombre.T(ctx)
 	}
-	return "Cambia"
+	return textos.CodigoEditarCambia.T(ctx)
 }

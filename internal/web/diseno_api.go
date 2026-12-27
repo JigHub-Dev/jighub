@@ -13,6 +13,7 @@ import (
 
 	"jighub/internal/api"
 	"jighub/internal/diseno"
+	"jighub/internal/idioma"
 	"jighub/internal/store"
 	"jighub/internal/web/vistas/vbase"
 )
@@ -54,6 +55,7 @@ func (d designAPI) said(ctx context.Context, err error) error {
 }
 
 func (d designAPI) ChangeDesign(ctx context.Context, u store.User, org *store.Organization, action string) (api.DesignState, error) {
+	ctx = idioma.Con(ctx, string(idioma.ES)) // la API habla español
 	t := d.target(ctx, u, org)
 	var warnings []string
 	switch action {
@@ -104,7 +106,7 @@ func (d designAPI) ChangeDesign(ctx context.Context, u store.User, org *store.Or
 			slog.ErrorContext(ctx, "no se pudieron borrar imágenes sin uso", "error", err)
 		}
 	default:
-		return api.DesignState{}, &api.DesignError{Msg: "`action` es import, publish, unpublish o undo."}
+		return api.DesignState{}, &api.DesignError{Msg: "`action` es import, publish, unpublish o undo." /* idioma: no */}
 	}
 	state, err := d.Design(ctx, u, org)
 	state.Warnings = warnings

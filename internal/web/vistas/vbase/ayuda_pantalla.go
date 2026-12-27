@@ -3,7 +3,6 @@ package vbase
 // screenHelpHref es el apartado de la ayuda que corresponde a cada pantalla de comunidad. Las pantallas lo enlazan con
 // @screenHelp("clave"), y una prueba comprueba que cada dirección existe.
 var ScreenHelpHref = map[string]string{
-	"actividad":                "/ayuda/actividad-y-patrocinio#seguir-y-la-pagina-actividad",
 	"agentes-publicos":         "/ayuda/descubrir#agentes-publicos",
 	"bloqueados":               "/ayuda/comunidad#bloqueos",
 	"comunidad-proyecto":       "/ayuda/comunidad#archivos-de-comunidad",
@@ -16,8 +15,7 @@ var ScreenHelpHref = map[string]string{
 	"filtros-explorar":         "/ayuda/descubrir#filtros-de-explorar",
 	"moderacion":               "/ayuda/comunidad#reportes",
 	"organizacion":             "/ayuda/comunidad#la-pagina-de-una-organizacion",
-	"para-ti":                  "/ayuda/descubrir#para-ti",
-	"patrocinio":               "/ayuda/actividad-y-patrocinio#patrocinio-simulado",
+	"patrocinio":               "/ayuda/seguir-y-patrocinio#patrocinio-simulado",
 	"perfil":                   "/ayuda/comunidad#tu-perfil",
 	"pulso":                    "/ayuda/comunidad#el-pulso-de-un-proyecto",
 	"temas":                    "/ayuda/descubrir#seguir-un-tema",

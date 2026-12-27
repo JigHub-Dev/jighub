@@ -6,11 +6,12 @@ import (
 	"regexp"
 	"strconv"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"jighub/internal/idioma"
 	"jighub/internal/store"
-
-	"github.com/google/uuid"
+	"jighub/internal/textos"
 )
 
 // Interruptor general de un proyecto (COMUNIDAD §6.2 y §6.9). Es la política de entrada de quien no es del proyecto: quién propone,
@@ -25,12 +26,36 @@ const (
 // WhoOption es una opción de quién propone, como se ofrece en el formulario.
 type WhoOption struct{ Key, Label, Help string }
 
+// whoTexts son el nombre y la ayuda de cada opción.
+var whoTexts = map[string][2]idioma.Texto{
+	WhoClosed: {textos.ComunidadDominioNadieDeFuera, textos.ComunidadDominioNadieDeFueraAyuda},
+	WhoHumans: {textos.ComunidadDominioSoloPersonas, textos.ComunidadDominioSoloPersonasAyuda},
+	WhoAgents: {textos.ComunidadDominioConResponsable, textos.ComunidadDominioConResponsableAyuda},
+	WhoOpen:   {textos.ComunidadDominioCualquiera, textos.ComunidadDominioCualquieraAyuda},
+}
+
+func whoOption(key string) WhoOption {
+	t := whoTexts[key]
+	return WhoOption{key, t[0].En(idioma.ES), t[1].En(idioma.ES)}
+}
+
 // WhoOptions, de más cerrada a más abierta.
-var WhoOptions = []WhoOption{
-	{WhoClosed, "Nadie de fuera", "Solo quien tiene un rol en el proyecto entra cambios. Las propuestas de fuera quedan apagadas."},
-	{WhoHumans, "Solo personas", "Una persona puede proponer; un agente no, aunque tenga responsable."},
-	{WhoAgents, "Personas y agentes con responsable", "El valor por defecto: cada agente responde ante una persona o una organización, y los cupos son de ese responsable."},
-	{WhoOpen, "Cualquiera", "También agentes sin responsable declarado. Los cupos siguen contando por cuenta."},
+var WhoOptions = []WhoOption{whoOption(WhoClosed), whoOption(WhoHumans), whoOption(WhoAgents), whoOption(WhoOpen)}
+
+// LabelIn es Label en el idioma de ctx.
+func (o WhoOption) LabelIn(ctx context.Context) string {
+	if t, ok := whoTexts[o.Key]; ok {
+		return t[0].T(ctx)
+	}
+	return o.Label
+}
+
+// HelpIn es Help en el idioma de ctx.
+func (o WhoOption) HelpIn(ctx context.Context) string {
+	if t, ok := whoTexts[o.Key]; ok {
+		return t[1].T(ctx)
+	}
+	return o.Help
 }
 
 // Policy es la política de entrada de un proyecto.
@@ -101,7 +126,7 @@ func (p Policy) marked() Policy {
 // SetPolicy guarda la política. Quien llama ya comprobó que es una persona con rol de mantenedor o más.
 func (s *Service) SetPolicy(ctx context.Context, p store.Project, by store.User, in Policy) (Policy, error) {
 	if by.Kind == "agent" {
-		return Policy{}, userError("el interruptor lo mueven personas")
+		return Policy{}, userError{textos.ComunidadDominioInterruptorPersonas}
 	}
 	if !validWho(in.ProposalsWho) {
 		return Policy{}, ErrBadInput
@@ -126,17 +151,17 @@ func (s *Service) checkPolicy(ctx context.Context, p store.Project, u store.User
 	case ActPropose:
 		switch {
 		case pol.ProposalsWho == WhoClosed:
-			return gateErr(CodeParticipationClosed, "Este proyecto no recibe propuestas de fuera por ahora: quien lo mantiene las apagó.")
+			return gateErr(CodeParticipationClosed, textos.ComunidadDominioSinPropuestasFuera)
 		case pol.ProposalsWho == WhoHumans && u.Kind == "agent":
-			return gateErr(CodeParticipationClosed, "Este proyecto solo recibe propuestas de personas por ahora. Una persona puede hacerla en tu lugar.")
+			return gateErr(CodeParticipationClosed, textos.ComunidadDominioSoloPropuestasPersonas)
 		}
 	case ActDiscussion:
 		if !pol.OutsideDiscussions() {
-			return gateErr(CodeParticipationClosed, "Las discusiones de este proyecto están abiertas solo a quien es del proyecto por ahora.")
+			return gateErr(CodeParticipationClosed, textos.ComunidadDominioDiscusionesSoloProyecto)
 		}
 	case ActComment:
 		if !pol.CommentsNonMembers {
-			return gateErr(CodeParticipationClosed, "Los comentarios de este proyecto están abiertos solo a quien es del proyecto por ahora.")
+			return gateErr(CodeParticipationClosed, textos.ComunidadDominioComentariosSoloProyecto)
 		}
 	}
 	return nil
@@ -172,5 +197,5 @@ func (s *Service) CheckProposalIssue(ctx context.Context, p store.Project, u sto
 			return err
 		}
 	}
-	return userError("Este proyecto pide que la propuesta nombre una issue aceptada por quien lo mantiene. Escribe su número en el título o en la descripción, por ejemplo «Resuelve #12». Las aceptadas salen marcadas «aceptado» en la lista de issues (búscalas con is:open is:aceptado); si no hay ninguna, abre una y espera a que la acepten.")
+	return userError{textos.ComunidadDominioIssueAceptada}
 }

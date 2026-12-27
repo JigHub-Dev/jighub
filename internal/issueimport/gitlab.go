@@ -13,17 +13,18 @@ import (
 	"time"
 
 	"jighub/internal/issues"
+	"jighub/internal/textos"
 )
 
 // DefaultGitLabServer es el GitLab público. Una instalación propia se indica con otro servidor.
 const DefaultGitLabServer = "https://gitlab.com"
 
 var (
-	errGitLabRepo     = newErr(ErrRepoName, "escribe el proyecto como grupo/proyecto o grupo/subgrupo/proyecto, por ejemplo gitlab-org/gitlab")
-	errGitLabServer   = newErr(ErrServer, "el servidor de GitLab debe ser una dirección https, por ejemplo https://gitlab.com (http solo vale en localhost)")
-	errGitLabNotFound = newErr(ErrNotFound, "GitLab no encontró ese proyecto. Si es privado, hace falta un token con permiso read_api")
-	errGitLabAuth     = newErr(ErrAuth, "GitLab rechazó el token: revisa que sea válido, que no haya caducado y que tenga permiso read_api")
-	errGitLabNoIssues = newErr(ErrNotFound, "ese proyecto de GitLab tiene los issues desactivados")
+	errGitLabRepo     = newErr(ErrRepoName, textos.IssuesIImpGlRepo.T)
+	errGitLabServer   = newErr(ErrServer, textos.IssuesIImpGlServidor.T)
+	errGitLabNotFound = newErr(ErrNotFound, textos.IssuesIImpGlNoEncontrado.T)
+	errGitLabAuth     = newErr(ErrAuth, textos.IssuesIImpGlToken.T)
+	errGitLabNoIssues = newErr(ErrNotFound, textos.IssuesIImpGlSinIssues.T)
 )
 
 // GitLabProject identifica un proyecto de GitLab: el servidor y la ruta completa (grupo/subgrupo/proyecto).
@@ -191,7 +192,7 @@ func NewGitLab(token string, p GitLabProject) *GitLab {
 		notFound:  errGitLabNotFound,
 		auth:      errGitLabAuth,
 		forbidden: true,
-		anonymous: "el límite de peticiones sin token de ese servidor",
+		anonymous: textos.IssuesIImpLimiteSinToken,
 	})}
 	// Bajo una subruta, una redirección solo se sigue dentro de ella: al lado, en la misma máquina, puede haber otra cosa que
 	// recibiría el token.
@@ -429,6 +430,9 @@ func (g *GitLab) pages(ctx context.Context, rest string, q url.Values, max int, 
 		}
 		skips = 0
 		spent += asked(q)
+		if err := pageEnd(ctx); err != nil {
+			return err
+		}
 		if hv := h.Get("X-Next-Page"); hv != "" {
 			next, err := strconv.Atoi(hv)
 			if err != nil || next <= page {
@@ -448,7 +452,7 @@ func (g *GitLab) pages(ctx context.Context, rest string, q url.Values, max int, 
 		}
 		q = lu.Query()
 	}
-	return limitf("una lista de GitLab pasa de %d elementos", max*perPage)
+	return limited(say1(textos.IssuesIImpGlLista, max*perPage))
 }
 
 // Issues implementa Provider. GitLab no mezcla merge requests con los issues; los confidenciales se entregan con Skipped:

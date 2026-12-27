@@ -56,7 +56,7 @@ func (g *Guard) prepare(ctx context.Context, c *pgx.Conn) (bool, error) {
 	// Si el SET falla (también si ctx se canceló), la conexión se destruye y la consulta falla: se cierra, no se abre.
 	if _, err := c.Exec(ctx, setSQL, org, orgs, bypass); err != nil {
 		g.forget(c)
-		return false, fmt.Errorf("rls: fijando la organización de la conexión: %w", err)
+		return false, fmt.Errorf("rls: fijando la organización de la conexión: %w", err) // idioma: no: arranque, para quien opera
 	}
 	g.mu.Lock()
 	g.state[c] = key

@@ -1,6 +1,8 @@
 package vadmin
 
 import (
+	"jighub/internal/idioma"
+	"jighub/internal/textos"
 	"jighub/internal/web/ui"
 	"jighub/internal/web/vistas/vbase"
 )
@@ -8,51 +10,51 @@ import (
 templ AdminBackupsPage(vm AdminBackupsVM) {
 	@ui.Shell(vbase.ShellProps(ctx, vm.Page, "")) {
 		<div class="pagina admin">
-			@vbase.AdminHeader("respaldos", "Respaldos", "El último respaldo de esta instalación y cómo salió.")
+			@vbase.AdminHeader("respaldos", textos.OrgATabBackups.T(ctx), textos.OrgHRespaldoCabecera.T(ctx))
 			if !vm.Known {
-				<p>Esta instalación no informa de sus respaldos (<code>JIGHUB_BACKUP_STATUS_DIR</code>).</p>
+				<p>{ textos.OrgHRespaldoNoInforma.T(ctx) } (<code>JIGHUB_BACKUP_STATUS_DIR</code>).</p>
 			} else {
 				for _, n := range vm.Notes {
 					<p><b>{ n }</b></p>
 				}
 				if vm.Last.IsZero() {
-					<p>No consta ningún respaldo completo.</p>
+					<p>{ textos.OrgHRespaldoNinguno.T(ctx) }</p>
 				}
 				<dl class="datos">
 					if !vm.Last.IsZero() {
-						<div><dt>Último respaldo completo</dt><dd>{ vbase.FechaHora(vm.Last) }</dd></div>
+						<div><dt>{ textos.OrgHRespaldoUltimo.T(ctx) }</dt><dd>{ idioma.DiaHora(ctx, vm.Last.Local()) }</dd></div>
 						<div>
-							<dt>Ocupa</dt>
+							<dt>{ textos.OrgHRespaldoOcupa.T(ctx) }</dt>
 							<dd>
 								if vm.Size != "" {
 									{ vm.Size }
 								} else {
-									Sin dato
+									{ textos.OrgHRespaldoSinDato.T(ctx) }
 								}
 							</dd>
 						</div>
 						<div>
-							<dt>Comprobado</dt>
+							<dt>{ textos.OrgHRespaldoComprobado.T(ctx) }</dt>
 							<dd>
 								if vm.Checked {
-									Sí: sus archivos coinciden con sus sumas
+									{ textos.OrgHRespaldoSumas.T(ctx) }
 								} else {
-									Sin dato
+									{ textos.OrgHRespaldoSinDato.T(ctx) }
 								}
 							</dd>
 						</div>
 					}
 					if !vm.RestoreOK.IsZero() {
-						<div><dt>Última restauración de prueba buena</dt><dd>{ vbase.FechaHora(vm.RestoreOK) }</dd></div>
+						<div><dt>{ textos.OrgHRespaldoRestaurado.T(ctx) }</dt><dd>{ idioma.DiaHora(ctx, vm.RestoreOK.Local()) }</dd></div>
 					}
 					if !vm.VerifiedAt.IsZero() {
 						<div>
-							<dt>Última verificación</dt>
+							<dt>{ textos.OrgHRespaldoVerificacion.T(ctx) }</dt>
 							<dd>
 								if vm.VerifiedOK {
-									{ vbase.FechaHora(vm.VerifiedAt) }: salió bien
+									{ textos.OrgHRespaldoBien.T(ctx, idioma.DiaHora(ctx, vm.VerifiedAt.Local())) }
 								} else {
-									{ vbase.FechaHora(vm.VerifiedAt) }: no salió bien ({ vm.VerifyReason })
+									{ textos.OrgHRespaldoMal.T(ctx, idioma.DiaHora(ctx, vm.VerifiedAt.Local()), vm.VerifyReason) }
 								}
 							</dd>
 						</div>
@@ -60,10 +62,10 @@ templ AdminBackupsPage(vm AdminBackupsVM) {
 				</dl>
 				if vm.CanAsk {
 					<form method="post" action="/admin/respaldos">
-						@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Pedir uno ahora", Type: "submit"})
+						@ui.Button(ui.ButtonProps{Variant: "primario", Label: textos.OrgHRespaldoPedirAhora.T(ctx), Type: "submit"})
 					</form>
 				} else if vm.NoAsk {
-					<p class="mut">Aquí no se puede pedir un respaldo desde la web: se hacen a su horario.</p>
+					<p class="mut">{ textos.OrgHRespaldoSinWeb.T(ctx) }</p>
 				}
 			}
 		</div>

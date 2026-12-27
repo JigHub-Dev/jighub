@@ -47,7 +47,7 @@ func TestQuienAdministraVeSoloLoSuyo(t *testing.T) {
 			}
 		}
 	}
-	for _, path := range []string{"/", "/proyectos", "/proyectos/conmutador", "/nuevo", "/nuevo?org=ajenazz", "/importar", "/nuevo/plantilla", "/tableros", "/actividad", "/para-mirar", "/paleta", "/orgs", "/issues", "/propuestas", "/preguntas",
+	for _, path := range []string{"/", "/proyectos", "/proyectos/conmutador", "/nuevo", "/nuevo?org=ajenazz", "/importar", "/nuevo/plantilla", "/avisos", "/paleta", "/orgs", "/issues", "/propuestas",
 		"/ajustes/tokens", "/equipo/jig/derivar"} {
 		w := e.get(t, path)
 		if w.Code >= 500 {

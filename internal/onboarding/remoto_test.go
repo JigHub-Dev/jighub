@@ -50,7 +50,7 @@ func TestRemoteStepsSeExplicanSolos(t *testing.T) {
 	for _, st := range RemoteSteps("https://jighub.dev", "https://jigd.ejemplo.com", "/luz/web", "luz.web") {
 		notes.WriteString(st.Note + "\n")
 	}
-	for _, want := range []string{"WSL2", "Entrar cambios al tronco", "pulsa Aceptar", "Me encargo", "cierra #12", "Para mirar", "Contribuidor"} {
+	for _, want := range []string{"WSL2", "Entrar cambios al tronco", "pulsa Aceptar", "Me encargo", "cierra #12", "Avisos", "Contribuidor"} {
 		if !strings.Contains(notes.String(), want) {
 			t.Errorf("las notas no dicen %q", want)
 		}

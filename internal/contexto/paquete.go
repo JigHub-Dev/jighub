@@ -272,9 +272,9 @@ func NameMatches(r *Ranking, files []File, words []string) {
 		for i, w := range low {
 			switch {
 			case stem == w || flat == strings.ReplaceAll(w, "_", ""):
-				r.Add(f.Path, 30, "se llama "+words[i])
+				r.Add(f.Path, 30, "se llama "+words[i]) // idioma: no, API y MCP
 			case len(w) >= 4 && hits < 2 && strings.Contains(p, w):
-				r.Add(f.Path, 10, "ruta con "+words[i])
+				r.Add(f.Path, 10, "ruta con "+words[i]) // idioma: no, API y MCP
 				hits++
 			}
 		}

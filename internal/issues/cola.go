@@ -15,8 +15,11 @@ import (
 
 	"jighub/internal/claves"
 	"jighub/internal/conv"
+	"jighub/internal/db"
 	"jighub/internal/horario"
+	"jighub/internal/idioma"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/tope"
 )
 
@@ -39,12 +42,12 @@ const (
 
 var (
 	ErrQueueAgent  = errors.New("di con qué nombre trabajas (el de JIG_AGENT): el de tu cuenta de agente, el de un agente tuyo o uno que no sea de otra cuenta")
-	ErrQueueLimit  = errors.New("no se pueden tomar más issues a la vez: entrega o suelta alguno")
-	ErrQueueFull   = errors.New("la cola de este proyecto está llena")
-	ErrNotQueued   = errors.New("ese issue no está en la cola")
-	ErrNotHolder   = errors.New("no tienes tomado ese issue: caducó, se soltó o lo tiene otro")
-	ErrQueueReason = errors.New("di en pocas palabras por qué lo sueltas o por qué no salió (hasta 200 caracteres)")
-	ErrPriority    = errors.New("prioridad desconocida: alta, normal o baja")
+	ErrQueueLimit  = idioma.NuevoError(textos.IssuesETope)
+	ErrQueueFull   = idioma.NuevoError(textos.IssuesEColaLlena)
+	ErrNotQueued   = idioma.NuevoError(textos.IssuesENoEnCola)
+	ErrNotHolder   = idioma.NuevoError(textos.IssuesENoLoTienes)
+	ErrQueueReason = idioma.NuevoError(textos.IssuesEColaMotivo)
+	ErrPriority    = idioma.NuevoError(textos.IssuesEPrioridad)
 )
 
 func queueTime(t time.Time) pgtype.Timestamptz { return pgtype.Timestamptz{Time: t, Valid: true} }
@@ -171,7 +174,9 @@ func (s *Service) EnqueueAsking(ctx context.Context, p conv.Project, number int,
 			}
 			if n >= int64(limits.Max) {
 				return &tope.Lleno{Name: "queue_issues", Limit: int64(limits.Max), Used: n, How: "Se libera cuando salen issues de la cola.",
-					Err: fmt.Errorf("%w (caben %d issues)", ErrQueueFull, limits.Max)}
+					Err: &textos.IssuesEDetalle{Causa: ErrQueueFull, Frase: func(ctx context.Context) string {
+						return textos.IssuesEColaCaben.T(ctx, textos.IssuesEColaLlena.T(ctx), limits.Max)
+					}}}
 			}
 			if err := takeQueueHint(ctx, q, p.ID, i.ID, &needs, &folders, &size, &level); err != nil {
 				return err
@@ -276,6 +281,7 @@ func (s *Service) queueUnassigned(ctx context.Context, p conv.Project, number in
 // expireQueue devuelve a la cola lo que pasó su plazo. Se hace antes de cada lectura o escritura de la cola y, para lo que nadie
 // mira, en la pasada de fondo (SweepQueue).
 func (s *Service) expireQueue(ctx context.Context, p conv.Project) error {
+	ctx = db.Mantenimiento(ctx)
 	type gone struct {
 		number int
 		name   string
@@ -575,9 +581,6 @@ func (s *Service) Take(ctx context.Context, p conv.Project, t Taker) (*Taken, er
 	}
 	s.queueMoved(ctx, p, QueueMove{Number: out.Issue.Number, Kind: MoveTaken, Agent: t.Agent, By: queueActor(t.Actor), Until: out.Until})
 	if assigned {
-		if s.OnAssigned != nil {
-			s.OnAssigned(ctx, p.ID, out.Issue.Number)
-		}
 		// Ya está tomado: un fallo al anotar o avisar no se le devuelve a quien lo tomó, que se quedaría sin saber cuál es.
 		sub := Subject(p, out.Issue.Number)
 		err := s.conv.RecordEvent(ctx, sub, t.Actor, "assigned", map[string]any{"who": t.Agent, "kind": "agent"})
@@ -594,18 +597,31 @@ func (s *Service) Take(ctx context.Context, p conv.Project, t Taker) (*Taken, er
 	return out, nil
 }
 
+// heldError es ErrQueueLimit diciendo quién llegó a qué tope.
+func heldError(why textos.IssuesEFrase) error {
+	return &textos.IssuesEDetalle{Causa: ErrQueueLimit, Frase: func(ctx context.Context) string {
+		return textos.IssuesEEntreParentesis.T(ctx, textos.IssuesETope.T(ctx), why(ctx))
+	}}
+}
+
 // HeldLimit es el rechazo de Take por tener ya tomadas las que caben (*tope.Lleno); nil si cabe otra. limit es el del agente.
 func HeldLimit(held store.QueueHeldRow, limits QueueLimits, agent string, limit int) error {
 	switch {
 	case held.ByAgent >= int64(limit):
 		return &tope.Lleno{Name: "queue_held_agent", Limit: int64(limit), Used: held.ByAgent, How: "Entrega o suelta alguno.",
-			Err: fmt.Errorf("%w (%s ya tiene %d; su tope es %d)", ErrQueueLimit, agent, held.ByAgent, limit)}
+			Err: heldError(func(ctx context.Context) string {
+				return textos.IssuesETomadasAgente.T(ctx, agent, held.ByAgent, limit)
+			})}
 	case held.ByOwner >= int64(limits.PerOwner):
 		return &tope.Lleno{Name: "queue_held_owner", Limit: int64(limits.PerOwner), Used: held.ByOwner, How: "Entrega o suelta alguno.",
-			Err: fmt.Errorf("%w (tus agentes ya tienen %d en este proyecto; el tope es %d)", ErrQueueLimit, held.ByOwner, limits.PerOwner)}
+			Err: heldError(func(ctx context.Context) string {
+				return textos.IssuesETomadasResponsable.T(ctx, held.ByOwner, limits.PerOwner)
+			})}
 	case held.Total >= int64(limits.PerProject):
 		return &tope.Lleno{Name: "queue_held_project", Limit: int64(limits.PerProject), Used: held.Total, How: "Se libera cuando se entreguen o suelten.",
-			Err: fmt.Errorf("%w (este proyecto ya tiene %d tomados; el tope es %d)", ErrQueueLimit, held.Total, limits.PerProject)}
+			Err: heldError(func(ctx context.Context) string {
+				return textos.IssuesETomadasProyecto.T(ctx, held.Total, limits.PerProject)
+			})}
 	}
 	return nil
 }
@@ -882,7 +898,10 @@ func (s *Service) QueuedProjects(ctx context.Context) ([]uuid.UUID, error) {
 
 // Stops son los motivos de la tarea por los que un issue libre no se reparte, todos y en el orden en que se dicen; nil si no
 // tiene ninguno.
-func (i QueueItem) Stops() []string {
+func (i QueueItem) Stops() []string { return i.StopsIn(textos.IssuesEEspanol()) }
+
+// StopsIn son los Stops en el idioma de ctx.
+func (i QueueItem) StopsIn(ctx context.Context) []string {
 	if i.Holder != "" {
 		return nil
 	}
@@ -892,29 +911,69 @@ func (i QueueItem) Stops() []string {
 			out = append(out, why)
 		}
 	}
-	add(i.Changed, "cambió su texto: hay que volver a ponerlo")
-	add(i.Exhausted(), fmt.Sprintf("%d intentos sin éxito: espera a una persona", i.Tries))
-	add(i.Awaiting, "entregado, esperando las pruebas")
-	add(i.Cap.Over(), queueCapWaiting)
-	add(i.Blocked, "bloqueado por otro issue abierto")
-	add(i.Asking, "espera que una persona conteste una pregunta")
-	add(i.Others != "", "asignado a "+i.Others)
-	add(i.partsBusy(""), "repartido: esperan sus sub-issues abiertos")
-	add(i.Paused, queuePausedWaiting)
-	add(i.PlanPaused != 0, planPausedWaiting(i.PlanPaused))
-	add(i.Hold, "espera por choque: "+ClashLine(i.Clashes))
+	add(i.Changed, textos.IssuesEEsperaCambio.T(ctx))
+	add(i.Exhausted(), textos.IssuesEEsperaIntentos.T(ctx, i.Tries))
+	add(i.Awaiting, textos.IssuesEEsperaPruebas.T(ctx))
+	add(i.Cap.Over(), textos.IssuesEEsperaTope.T(ctx))
+	add(i.Blocked, textos.IssuesEEsperaBloqueo.T(ctx))
+	add(i.Asking, textos.IssuesEEsperaPregunta.T(ctx))
+	add(i.Others != "", textos.IssuesEEsperaAsignado.T(ctx, i.Others))
+	add(i.partsBusy(""), textos.IssuesEEsperaReparto.T(ctx))
+	add(i.Paused, textos.IssuesEEsperaPausa.T(ctx)) // en español empieza por espera.RepartoPausado
+	add(i.PlanPaused != 0, textos.IssuesEEsperaPlan.T(ctx, i.PlanPaused))
+	add(i.Hold, textos.IssuesEEsperaChoque.T(ctx, ClashLineIn(ctx, i.Clashes)))
 	return out
 }
 
 // Waiting dice por qué un issue libre no se reparte (el primero de Stops o, sin ninguno, Unmatched); "" si se puede tomar.
-func (i QueueItem) Waiting() string {
+func (i QueueItem) Waiting() string { return i.WaitingIn(textos.IssuesEEspanol()) }
+
+// WaitingIn es Waiting en el idioma de ctx.
+func (i QueueItem) WaitingIn(ctx context.Context) string {
 	if i.Holder != "" {
 		return ""
 	}
-	if stops := i.Stops(); len(stops) > 0 {
+	if stops := i.StopsIn(ctx); len(stops) > 0 {
 		return stops[0]
 	}
+	return i.UnmatchedIn(ctx)
+}
+
+// UnmatchedIn es Unmatched en el idioma de ctx.
+func (i QueueItem) UnmatchedIn(ctx context.Context) string {
+	switch i.Unmatched {
+	case unmatchedNobody:
+		return textos.IssuesENadiePidio.T(ctx)
+	case unmatchedNoneCan:
+		return textos.IssuesENadiePuede.T(ctx)
+	}
 	return i.Unmatched
+}
+
+// QueueWordIn dice en el idioma de ctx una prioridad, una talla o un nivel (PriorityLabel, SizeLabel, LevelLabel), que en
+// formularios y API van siempre en español. Lo que no conoce sale igual.
+func QueueWordIn(ctx context.Context, word string) string {
+	switch word {
+	case "alta":
+		return textos.IssuesEPrioridadAlta.T(ctx)
+	case "normal":
+		return textos.IssuesEPrioridadNormal.T(ctx)
+	case "baja":
+		return textos.IssuesEPrioridadBaja.T(ctx)
+	case "pequeña":
+		return textos.IssuesETallaPequena.T(ctx)
+	case "mediana":
+		return textos.IssuesETallaMediana.T(ctx)
+	case "grande":
+		return textos.IssuesETallaGrande.T(ctx)
+	case "bajo":
+		return textos.IssuesENivelBajo.T(ctx)
+	case "medio":
+		return textos.IssuesENivelMedio.T(ctx)
+	case "alto":
+		return textos.IssuesENivelAlto.T(ctx)
+	}
+	return word
 }
 
 // ParsePriority lee la prioridad en palabras; "" es normal.
@@ -946,19 +1005,49 @@ func (s *Service) Queue(ctx context.Context, p conv.Project) ([]QueueItem, error
 	if err := s.expireQueue(ctx, p); err != nil {
 		return nil, err
 	}
-	peers, err := s.crossReadable(ctx, []uuid.UUID{p.ID})
-	if err != nil {
-		return nil, err
+	return s.QueueNow(ctx, p)
+}
+
+// queueDue pregunta, sin bloquear nada, si expireQueue tendría algo que hacer: algún plazo vencido o algún tope pasado sin
+// atender. Cubre de sobra a QueueExpired y QueueCapsDue: si dice que no, la transacción no habría cambiado nada.
+const queueDue = `SELECT EXISTS (SELECT 1 FROM issue_queue WHERE project_id = $1 AND holder <> '' AND expires_at <= $2::timestamptz)
+    OR EXISTS (SELECT 1 FROM issue_queue_caps c JOIN issue_queue q ON q.issue_id = c.issue_id
+        WHERE c.project_id = $1 AND (c.told_at IS NULL OR c.take_away AND q.holder <> '')
+          AND jighub_cola_pasada(c.max_tokens, c.spent_tokens + c.take_tokens, c.max_minutes,
+              jighub_cola_segundos(c.spent_seconds, q.taken_at, $2::timestamptz)))`
+
+// ExpireIfDue es expireQueue abriendo la transacción solo si hay algo que devolver o anotar: para las páginas, que así lo
+// preguntan en una lectura que viaja con otras (db.Juntas) y la escritura, casi nunca necesaria, va después.
+func (s *Service) ExpireIfDue(p conv.Project) (due, expire func(context.Context) error) {
+	var pending bool
+	due = func(ctx context.Context) error {
+		return db.Joined{Pool: s.pool}.QueryRow(ctx, queueDue, p.ID, queueTime(s.Now())).Scan(&pending)
 	}
-	gone, err := s.queueGone(ctx, p)
-	if err != nil {
+	expire = func(ctx context.Context) error {
+		if !pending {
+			return nil
+		}
+		return s.expireQueue(ctx, p)
+	}
+	return due, expire
+}
+
+// QueueNow es Queue sin devolver antes lo caducado: para quien ya lo hizo (ExpireIfDue).
+func (s *Service) QueueNow(ctx context.Context, p conv.Project) ([]QueueItem, error) {
+	var peers []uuid.UUID
+	var gone queueGone
+	var limits QueueLimits
+	if err := db.Juntas(ctx,
+		func(ctx context.Context) (err error) {
+			peers, err = s.crossReadable(ctx, []uuid.UUID{p.ID})
+			return err
+		},
+		func(ctx context.Context) (err error) { gone, err = s.queueGone(ctx, p); return err },
+		func(ctx context.Context) (err error) { limits, err = s.QueueLimits(ctx, p); return err },
+	); err != nil {
 		return nil, err
 	}
 	rows, err := s.q.QueueList(ctx, store.QueueListParams{ProjectID: p.ID, CrossReadable: peers, Gone: gone.assigned, GoneAskers: gone.asked})
-	if err != nil {
-		return nil, err
-	}
-	limits, err := s.QueueLimits(ctx, p)
 	if err != nil {
 		return nil, err
 	}

@@ -1,7 +1,10 @@
 package community
 
 import (
+	"context"
 	"strings"
+
+	"jighub/internal/textos"
 )
 
 // Archivos por defecto de la organización y estándares de comunidad de un proyecto (docs/COMUNIDAD-WEB.md).
@@ -83,6 +86,15 @@ type Standard struct {
 	Setting   bool   // se arregla en Ajustes → Presentación
 	// InheritedPath es la ruta en el proyecto `perfil` de lo heredado que no es un archivo de comunidad.
 	InheritedPath string
+	from          string // nombre del proyecto del que se hereda, cuando Detail lo dice
+}
+
+// DetailIn es Detail en el idioma de ctx.
+func (s Standard) DetailIn(ctx context.Context) string {
+	if s.from != "" {
+		return textos.ComunidadDominioHeredadoDe.T(ctx, s.from)
+	}
+	return s.Detail
 }
 
 // StandardsOf evalúa los estándares en el orden en que se muestran. Cada uno es un hecho comprobable en el tronco o en los ajustes.
@@ -97,37 +109,38 @@ func StandardsOf(in StandardInput) []Standard {
 		if f.Present {
 			s.Detail = f.Path
 			if f.Inherited {
-				s.Detail = "heredado de " + in.ProfileName
+				s.Detail, s.from = "heredado de "+in.ProfileName, in.ProfileName // idioma: no
 			}
 		}
 		return s
 	}
 	out := []Standard{
-		{Key: "descripcion", Label: "Descripción", Help: "Una frase que dice qué es; sale en el inicio y en las tarjetas.", Setting: true,
+		{Key: "descripcion", Label: "Descripción", Help: "Una frase que dice qué es; sale en el inicio y en las tarjetas.", Setting: true, // idioma: no
 			Done: strings.TrimSpace(in.Description) != ""},
 	}
-	readme := file("readme", "Léame", "Qué es el proyecto y cómo empezar.")
+	readme := file("readme", "Léame", "Qué es el proyecto y cómo empezar.") // idioma: no
 	out = append(out, readme)
-	lic := file("licencia", "Licencia", "Qué se puede hacer con el código.")
+	lic := file("licencia", "Licencia", "Qué se puede hacer con el código.") // idioma: no
 	if lic.Done {
 		lic.Detail = licenseDetail(in.License, lic.Detail)
 	}
 	out = append(out, lic)
 	out = append(out,
-		file("conducta", "Código de conducta", "Cómo se trata la gente y cómo se apela."),
-		file("guia", "Guía para contribuir", "Cómo proponer cambios y qué espera quien mantiene."),
-		file("seguridad", "Política de seguridad", "Cómo avisar de una vulnerabilidad en privado. Mientras no exista, «Reportar» con el motivo Seguridad llega a quien administra."),
-		file("soporte", "Soporte", "Dónde pedir ayuda."),
+		file("conducta", "Código de conducta", "Cómo se trata la gente y cómo se apela."),                                                                                            // idioma: no
+		file("guia", "Guía para contribuir", "Cómo proponer cambios y qué espera quien mantiene."),                                                                                   // idioma: no
+		file("seguridad", "Política de seguridad", "Cómo avisar de una vulnerabilidad en privado. Mientras no exista, «Reportar» con el motivo Seguridad llega a quien administra."), // idioma: no
+		file("soporte", "Soporte", "Dónde pedir ayuda."),                                                                                                                             // idioma: no
 	)
-	tpl := Standard{Key: "plantillas-issue", Label: "Plantillas de issue", Help: "Formularios para que un issue llegue con lo necesario. Sin ellas se ofrecen las de fábrica."}
+	tpl := Standard{Key: "plantillas-issue", Label: "Plantillas de issue", Help: "Formularios para que un issue llegue con lo necesario. Sin ellas se ofrecen las de fábrica."} // idioma: no
 	own, hasOwnFolder := issueTemplatesIn(in.Root)
 	switch inherited, _ := issueTemplatesIn(in.ProfileRoot); {
 	case own:
 		tpl.Done, tpl.Detail = true, ".jighub/ISSUE_TEMPLATE"
 	case inherited && !hasOwnFolder:
-		tpl.Done, tpl.Inherited, tpl.Detail, tpl.InheritedPath = true, true, "heredado de "+in.ProfileName, ".jighub/ISSUE_TEMPLATE"
+		tpl.Done, tpl.Inherited, tpl.Detail, tpl.InheritedPath = true, true, "heredado de "+in.ProfileName, ".jighub/ISSUE_TEMPLATE" // idioma: no
+		tpl.from = in.ProfileName
 	}
-	prop := Standard{Key: "plantilla-propuesta", Label: "Plantilla de propuesta", Help: "El texto con que arranca la descripción de una propuesta nueva."}
+	prop := Standard{Key: "plantilla-propuesta", Label: "Plantilla de propuesta", Help: "El texto con que arranca la descripción de una propuesta nueva."} // idioma: no
 	for _, n := range ProposalTemplateNames {
 		if p, ok := in.Root[n]; ok {
 			prop.Done, prop.Detail = true, p
@@ -147,11 +160,12 @@ func StandardsOf(in StandardInput) []Standard {
 		if prop.InheritedPath == "" {
 			prop.InheritedPath = namedProposalTemplates(in.ProfileRoot)[0]
 		}
-		prop.Done, prop.Inherited, prop.Detail = true, true, "heredado de "+in.ProfileName
+		prop.Done, prop.Inherited, prop.Detail = true, true, "heredado de "+in.ProfileName // idioma: no
+		prop.from = in.ProfileName
 	}
 	out = append(out, tpl, prop,
-		Standard{Key: "temas", Label: "Temas", Help: "Palabras que permiten encontrar el proyecto en el inicio.", Setting: true, Done: len(in.Topics) > 0},
-		Standard{Key: "discusiones", Label: "Discusiones activadas", Help: "Un lugar para preguntas e ideas que no son un issue.", Setting: true, Done: in.DiscussionsOn},
+		Standard{Key: "temas", Label: "Temas", Help: "Palabras que permiten encontrar el proyecto en el inicio.", Setting: true, Done: len(in.Topics) > 0},                // idioma: no
+		Standard{Key: "discusiones", Label: "Discusiones activadas", Help: "Un lugar para preguntas e ideas que no son un issue.", Setting: true, Done: in.DiscussionsOn}, // idioma: no
 	)
 	return out
 }
@@ -182,7 +196,7 @@ func licenseDetail(spdx, path string) string {
 	case "":
 		return path
 	case LicenseOther:
-		return "licencia propia o con cambios"
+		return "licencia propia o con cambios" // idioma: no
 	}
 	return spdx
 }

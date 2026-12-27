@@ -13,7 +13,7 @@ import (
 func TestApagadoOrdenado(t *testing.T) {
 	e := newSSEEnv(t)
 	var flujos []*flujo
-	for _, path := range []string{"/equipo/jig/eventos", "/para-mirar/eventos"} {
+	for _, path := range []string{"/equipo/jig/eventos", "/avisos/eventos"} {
 		f := e.abre(t, path, nil)
 		f.hasta(t, "retry: 3000", 2*time.Second)
 		flujos = append(flujos, f)

@@ -7,7 +7,6 @@ package web
 import (
 	"context"
 	"errors"
-	"fmt"
 	"log/slog"
 	"net/http"
 	"slices"
@@ -18,11 +17,12 @@ import (
 
 	"jighub/internal/authz"
 	"jighub/internal/autoria"
-	"jighub/internal/firmado"
+	"jighub/internal/idioma"
 	"jighub/internal/jigd"
 	"jighub/internal/proposals"
 	"jighub/internal/rls"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/tope"
 	"jighub/internal/web/vistas/vbase"
 )
@@ -73,11 +73,11 @@ func (s *Server) pullForm(w http.ResponseWriter, r *http.Request, ref vbase.Proj
 	}
 	ctx := r.Context()
 	if ref.Project.ArchivedAt.Valid || !s.can(ctx, u, authz.ProjectLand, ref) {
-		s.fail(w, r, http.StatusForbidden, "No puedes traer cambios a este proyecto", "Hace falta permiso de escritura y que el proyecto no esté archivado.")
+		s.fail(w, r, http.StatusForbidden, textos.ProyectoVariosTraerNoPuedes.T(ctx), textos.ProyectoVariosTraerPermiso.T(ctx))
 		return
 	}
 	vm := vbase.PullVM{Ref: ref, ReviewHeld: s.reviewHeld(ctx, ref)}
-	vm.Page = s.lite(w, r, ref, u, "comunidad", "Traer lo nuevo", vbase.Crumb{Label: "Derivados", Href: ref.Base() + "/derivados"}, vbase.Crumb{Label: "Traer lo nuevo"})
+	vm.Page = s.lite(w, r, ref, u, "comunidad", textos.ProyectoVariosTraerTitulo.T(ctx), vbase.Crumb{Label: textos.ProyectoVariosDerivados.T(ctx), Href: ref.Base() + "/derivados"}, vbase.Crumb{Label: textos.ProyectoVariosTraerTitulo.T(ctx)})
 	status := http.StatusOK
 	if o, org := s.pullOrigin(ctx, ref.Project, u); o != nil {
 		vm.OriginName, vm.OriginHref = org.Slug+"/"+o.Slug, "/"+org.Slug+"/"+o.Slug
@@ -88,7 +88,7 @@ func (s *Server) pullForm(w http.ResponseWriter, r *http.Request, ref vbase.Proj
 		vm.Pull.Changes, vm.Signed = s.signPull(rls.WithOrg(ctx, o.OrgID), o.ID, pull.Changes)
 		switch {
 		case proposals.IsUserError(err):
-			vm.Problem, status = err.Error(), http.StatusUnprocessableEntity
+			vm.Problem, status = idioma.Mensaje(ctx, err), http.StatusUnprocessableEntity
 		case err != nil:
 			s.logErr(r, err)
 			s.jigdFail(w, r, err)
@@ -111,7 +111,7 @@ func (s *Server) pullForm(w http.ResponseWriter, r *http.Request, ref vbase.Proj
 				vm.ZonePaths = appendNew(vm.ZonePaths, path)
 			}
 		}
-		vm.ZoneUnsure = zones.Unsure("lo que entra")
+		vm.ZoneUnsure = zones.Unsure(textos.ProyectoVariosLoQueEntra.T(ctx))
 	}
 	s.render(w, r, status, vbase.PullView(vm))
 }
@@ -121,7 +121,7 @@ func (s *Server) pullAllowed(r *http.Request, ref vbase.ProjectRef, u store.User
 	return func(ctx context.Context) error {
 		now, ok := s.currentUser(r)
 		if !ok || now.ID != u.ID {
-			return errString("Tu sesión se cerró. No entró nada.")
+			return errString(textos.ProyectoVariosTraerSesion.T(ctx))
 		}
 		return s.props.PullStill(ctx, ref.Project.ID, origin.ID, u.ID, func(ctx context.Context, act authz.Action, p store.Project) bool {
 			there := rls.WithOrg(ctx, p.OrgID)
@@ -144,7 +144,7 @@ func (s *Server) pullPost(w http.ResponseWriter, r *http.Request, ref vbase.Proj
 	from, e1 := strconv.ParseUint(formVal(r, "desde"), 10, 64)
 	until, e2 := strconv.ParseUint(formVal(r, "hasta"), 10, 64)
 	if e1 != nil || e2 != nil || until <= from {
-		s.finish(w, r, to, errString("Vuelve a mirar lo que entraría y pulsa otra vez."), "")
+		s.finish(w, r, to, errString(textos.ProyectoVariosTraerMirarOtra.T(ctx)), "")
 		return
 	}
 	agent, human := s.webIdentity(ctx, u)
@@ -162,7 +162,7 @@ func (s *Server) pullPost(w http.ResponseWriter, r *http.Request, ref vbase.Proj
 			return done, nil
 		},
 	})
-	if s.claveStop(w, r, ref, &u, err, "Traer lo nuevo", to) {
+	if s.claveStop(w, r, ref, &u, err, textos.ProyectoVariosTraerTitulo.T(ctx), to) {
 		return
 	}
 	var said errString
@@ -174,7 +174,7 @@ func (s *Server) pullPost(w http.ResponseWriter, r *http.Request, ref vbase.Proj
 		s.finish(w, r, to, err, "")
 		return
 	case proposals.IsUserError(err):
-		s.finish(w, r, to, errString(err.Error()), "")
+		s.finish(w, r, to, errString(idioma.Mensaje(ctx, err)), "")
 		return
 	case err != nil:
 		s.logErr(r, err)
@@ -183,15 +183,15 @@ func (s *Server) pullPost(w http.ResponseWriter, r *http.Request, ref vbase.Proj
 	}
 	left := ""
 	if len(out.Excluded) > 0 {
-		left = " Se dejó fuera " + strings.Join(out.Excluded, ", ") + ": sigue como estaba en tu derivado."
+		left = textos.ProyectoVariosTraerDejoFuera.T(ctx, strings.Join(out.Excluded, ", "))
 	}
 	switch {
 	case out.Nothing:
-		s.finish(w, r, ref.Base(), nil, fmt.Sprintf("El derivado ya tenía ese contenido: queda al día hasta el @%d del original.", until)+left)
+		s.finish(w, r, ref.Base(), nil, textos.ProyectoVariosTraerYaEstaba.T(ctx, until)+left)
 	case out.Approval != "":
-		s.finish(w, r, ref.Base()+"/aprobaciones", nil, "El cambio toca una zona protegida: espera aprobación y todavía no entró."+left)
+		s.finish(w, r, ref.Base()+"/aprobaciones", nil, textos.ProyectoVariosTraerEsperaZona.T(ctx)+left)
 	default:
-		s.finish(w, r, ref.Base()+"/cambio/"+strconv.FormatUint(out.Tx, 10), nil, "Lo nuevo del original ya entró."+left)
+		s.finish(w, r, ref.Base()+"/cambio/"+strconv.FormatUint(out.Tx, 10), nil, textos.ProyectoVariosTraerEntro.T(ctx)+left)
 	}
 }
 
@@ -206,7 +206,10 @@ func (s *Server) signPull(ctx context.Context, origin uuid.UUID, changes []jigd.
 	s.titleMotives(ctx, origin, motives...)
 	signed := map[uint64]string{}
 	autoria.Firmar(ctx, s.q, origin, changes, func(c *jigd.Record) uint64 { return c.Tx }, func(c *jigd.Record, f autoria.Firma) {
-		signed[c.Tx] = firmado.Otros{MergedBy: f.UnidaPor, CoAuthors: f.Con}.Junto(f.Autor)
+		signed[c.Tx] = f.Autor
+		if a := textos.ProyectoBaseAAparte(ctx, f.UnidaPor, f.Con); a != "" {
+			signed[c.Tx] += " (" + a + ")"
+		}
 	})
 	return changes, signed
 }

@@ -2,14 +2,15 @@ package auth
 
 import (
 	"context"
-	"errors"
 	"time"
 
+	"jighub/internal/idioma"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // ErrSAMLReplay es una respuesta SAML que ya se usó: una aserción vale una sola vez.
-var ErrSAMLReplay = errors.New("esta respuesta del proveedor ya se usó: empieza de nuevo")
+var ErrSAMLReplay = idioma.NuevoError(textos.CuentasEntrarSAMLRepetida)
 
 // ConsumeSAMLAssertion anota el ID de una aserción verificada hasta que venza. Si ya estaba anotado devuelve ErrSAMLReplay. Se llama
 // después de verificar la firma (un ID sin verificar no puede llenar la tabla) y antes de dejar entrar a nadie. La entrada de

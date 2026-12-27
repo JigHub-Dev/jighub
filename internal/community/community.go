@@ -21,25 +21,49 @@ import (
 
 	"jighub/internal/accounts"
 	"jighub/internal/conv"
+	"jighub/internal/idioma"
 	"jighub/internal/quota"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // Errores que la capa web traduce en avisos para la persona.
 var (
-	ErrBlocked     = userError("no puedes hacer eso: hay un bloqueo entre las dos cuentas")
-	ErrSelf        = userError("no puedes hacerlo contigo mismo")
-	ErrQuota       = userError("llegaste al cupo de hoy; vuelve mañana")
-	ErrNotFound    = userError("no existe")
-	ErrBadInput    = userError("dato no válido")
-	ErrNeedAccount = userError("hace falta una cuenta")
-	ErrDuplicate   = userError("ya lo reportaste: sigue en la cola de moderación")
+	ErrBlocked     = userError{textos.ComunidadDominioBloqueo}
+	ErrSelf        = userError{textos.ComunidadDominioContigoMismo}
+	ErrQuota       = userError{textos.ComunidadDominioCupoHoy}
+	ErrNotFound    = userError{textos.ComunidadDominioNoExiste}
+	ErrBadInput    = userError{textos.ComunidadDominioDatoNoValido}
+	ErrNeedAccount = userError{textos.ComunidadDominioHaceFaltaCuenta}
+	ErrDuplicate   = userError{textos.ComunidadDominioYaReportado}
 )
 
-// userError es un error que se le puede mostrar tal cual a la persona (la capa web lo distingue de un fallo nuestro).
-type userError string
+// userError es un error que se le puede mostrar tal cual a la persona (la capa web lo distingue de un fallo nuestro). Lleva su
+// mensaje en los dos idiomas; Error() sigue dando el español.
+type userError struct{ t idioma.Texto }
 
-func (e userError) Error() string { return string(e) }
+func (e userError) Error() string       { return e.t.En(idioma.ES) }
+func (e userError) Texto() idioma.Texto { return e.t }
+
+// dataError es un userError cuyo mensaje lleva datos: lo compone al enseñarlo, en el idioma de quien mira. errors.As(err,
+// &userError) también lo encuentra.
+type dataError struct {
+	say func(context.Context) string
+}
+
+func userData(say func(context.Context) string) error { return &dataError{say} }
+
+func (e *dataError) Error() string                      { return e.say(enEspanol) }
+func (e *dataError) Mensaje(ctx context.Context) string { return e.say(ctx) }
+
+// As hace que un mensaje con datos cuente como userError (IsUser).
+func (e *dataError) As(target any) bool {
+	_, ok := target.(*userError)
+	return ok
+}
+
+// enEspanol es el contexto con el que se escribe en español lo que no depende de quien mira.
+var enEspanol = idioma.Con(context.Background(), string(idioma.ES))
 
 // IsUser dice si el error es un mensaje para la persona y no un fallo del servidor.
 func IsUser(err error) bool {

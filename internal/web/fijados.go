@@ -13,15 +13,17 @@ import (
 	"jighub/internal/authz"
 	"jighub/internal/conv"
 	"jighub/internal/fijados"
+	"jighub/internal/idioma"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 )
 
 func init() {
 	for k, v := range map[string][2]string{
-		"fijado":         {"ok", "Comentario fijado."},
-		"fijado-quitado": {"ok", "Ya no está fijado."},
-		"fijado-no":      {"aviso", "Ese comentario no se puede fijar: está borrado u oculto."},
+		"fijado":         {"ok", textos.ProyectoVariosAvisoFijado.En(idioma.ES)},
+		"fijado-quitado": {"ok", textos.ProyectoVariosAvisoYaNoFijado.En(idioma.ES)},
+		"fijado-no":      {"aviso", textos.ProyectoVariosAvisoNoSeFija.En(idioma.ES)},
 	} {
 		flashTexts[k] = v
 	}

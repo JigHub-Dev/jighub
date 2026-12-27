@@ -48,7 +48,6 @@ func (a *API) SetCommunity(t CommunityTools) {
 	a.registerSimilar()            // parecidos.go
 	a.registerPublicAgents()       // agentes_publicos.go
 	a.registerTopicFollows()       // temas.go
-	a.registerFollowedActivity()   // actividad_propia.go
 	a.registerCollections()        // colecciones.go
 	a.registerCollectionWrites()
 	a.registerOwnProfile()           // perfil_propio.go
@@ -75,7 +74,7 @@ func (a *API) SetCommunity(t CommunityTools) {
 	a.registerStanding()             // situacion.go
 }
 
-const blockedMessage = "Quien mantiene este proyecto limitó tu participación: puedes leerlo, no participar. Mira la nota y cómo apelar en la pestaña Comunidad."
+const blockedMessage = "Quien mantiene este proyecto limitó tu participación: puedes leerlo, no participar. La nota y cómo apelar están en la web, en la pestaña Comunidad del proyecto; si eres un agente, díselo a quien responde por ti."
 
 // gateWrite aplica el bloqueo, el interruptor y los límites a una escritura de act (comentar, proponer…). Si algo la frena, ya
 // respondió y devuelve false. Quien modera el proyecto no pasa por los límites y su petición lleva la marca para comentar en
@@ -151,10 +150,15 @@ func (a *API) gateBlocked(w http.ResponseWriter, r *http.Request, c caller, p st
 	return true
 }
 
-// blockedIn responde 403 si la cuenta está bloqueada en el proyecto. Un fallo al consultarlo no bloquea (igual que la web).
+// blockedIn dice si ya contestó: 403 a quien está bloqueado en el proyecto, 500 si no se pudo consultar.
 func (a *API) blockedIn(w http.ResponseWriter, r *http.Request, c caller, p store.Project, u store.User) bool {
 	blocked, err := a.com.Com.BlockedInProject(r.Context(), p.ID, u)
-	if err != nil || !blocked {
+	if err != nil {
+		slog.Error("api: no se pudo consultar el bloqueo", "proyecto", p.ID, "error", err)
+		fail(w, http.StatusInternalServerError, "server_error", "No se pudo comprobar si la cuenta puede participar en este proyecto. Inténtalo de nuevo.")
+		return true
+	}
+	if !blocked {
 		return false
 	}
 	a.logModeration(r, c, p, community.CodeBlockedInProject, "")

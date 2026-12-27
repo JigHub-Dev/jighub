@@ -20,19 +20,19 @@ import (
 	"jighub/internal/authz"
 	"jighub/internal/bitacora"
 	"jighub/internal/conv"
-	"jighub/internal/enclaro"
 	"jighub/internal/issues"
 	"jighub/internal/mensaje"
 	"jighub/internal/secciones"
 	"jighub/internal/store"
 	"jighub/internal/tasks"
+	"jighub/internal/textos"
 )
 
 // maxRuns es cuántas ejecuciones por estado, y cuántos avisos, se miran de un agente en un proyecto.
 const maxRuns = 100
 
 // ErrNoAgent es la respuesta única para un agente que no existe y para uno del que quien pregunta no puede saber nada.
-var ErrNoAgent = errors.New("No hay ningún agente con ese nombre del que puedas ver algo.")
+var ErrNoAgent = errors.New("No hay ningún agente con ese nombre del que puedas ver algo.") // idioma: no (la API; la web responde «no encontrado»)
 
 // Folder es una carpeta que el agente sigue teniendo ocupada.
 type Folder struct {
@@ -133,9 +133,13 @@ type Cut struct {
 }
 
 // Sentence lo dice entero: en qué cola, por qué cambios y quién lo levanta.
-func (c Cut) Sentence() string {
-	return "La cola de " + c.Project + " no le da tareas nuevas: tiene " + c.Changes() + ". Frenado el " + Stamp(c.At) +
-		"; lo vuelve a habilitar una persona con los ajustes del proyecto."
+func (c Cut) Sentence(ctx context.Context) string {
+	refs := make([]string, len(c.Txs))
+	for k, tx := range c.Txs {
+		refs[k] = change(tx)
+	}
+	what := textos.EnjambreAgentesEnHoras.T(ctx, textos.EnjambreAgentesDeshechos.T(ctx, len(c.Txs)), c.Hours, strings.Join(refs, ", "))
+	return textos.EnjambreAgentesColaFrenada.T(ctx, c.Project, what, Stamp(c.At))
 }
 
 // AgentReport es el informe.
@@ -252,9 +256,9 @@ func (s Sources) Agent(ctx context.Context, actor authz.Actor, handle string, pe
 		}
 	}
 	looked := seen > 0
-	out.Timeline, out.TimelineOmitted = line.finish(looked)
+	out.Timeline, out.TimelineOmitted = line.finish(ctx, looked)
 	if looked || len(out.Timeline) > 0 {
-		out.TimelineNotes = tlNotes(line, manage, outsider, out.Omitted)
+		out.TimelineNotes = tlNotes(ctx, line, manage, outsider, out.Omitted)
 	}
 	return out, nil
 }
@@ -300,17 +304,17 @@ func (s Sources) cuts(ctx context.Context, agent store.User, p store.Project, na
 func (s Sources) brakes(ctx context.Context, agent store.User) []string {
 	var out []string
 	add := func(what, reason string, at time.Time) {
-		t := what + " desde el " + Stamp(at)
+		t := textos.EnjambreAgentesFrenoDesde.T(ctx, what, Stamp(at))
 		if reason != "" {
 			t += ": " + reason
 		}
 		out = append(out, Line(t))
 	}
 	if agent.HaltedAt.Valid {
-		add("Parado", agent.HaltReason, agent.HaltedAt.Time)
+		add(textos.EnjambreAgentesFrenoParado.T(ctx), agent.HaltReason, agent.HaltedAt.Time)
 	}
 	if agent.PausedAt.Valid {
-		add("En pausa", agent.PauseReason, agent.PausedAt.Time)
+		add(textos.EnjambreAgentesFrenoEnPausa.T(ctx), agent.PauseReason, agent.PausedAt.Time)
 	}
 	if s.Limits != nil {
 		if st, err := s.Limits.State(ctx, agent.ID, agent.Handle, s.Limits.Clock()); err == nil && st.Stopped() {
@@ -389,13 +393,13 @@ func laneOf(lane, handle string) bool {
 // agentJig saca de jig lo que el agente tiene a medias ahora y sus intentos sin salir; mine dice si un nombre de jig es el suyo.
 func (g *one) agentJig(out *AgentProject, mine func(string) bool) {
 	if f, err := g.JD.Folders(g.ctx, g.p.JigdProject); err != nil {
-		g.missing("las carpetas", err)
+		g.missing(textos.EnjambreParteCarpetas.T(g.ctx), err)
 	} else {
 		for _, x := range f.Folders {
 			if x.State != "busy" || x.Agent == nil || !mine(*x.Agent) {
 				continue
 			}
-			task := "sin tarea declarada"
+			task := textos.EnjambreAgentesSinTarea.T(g.ctx)
 			if x.Subtask != nil && *x.Subtask != "" {
 				task = *x.Subtask
 			} else if x.Task != nil && *x.Task != "" {
@@ -410,11 +414,11 @@ func (g *one) agentJig(out *AgentProject, mine func(string) bool) {
 	}
 
 	if list, err := g.JD.Approvals(g.ctx, g.p.JigdProject); err != nil {
-		g.missing("las aprobaciones", err)
+		g.missing(textos.EnjambreAgentesAprobaciones.T(g.ctx), err)
 	} else {
 		others, err := approvals.Others(g.ctx, g.JD, g.p.JigdProject)
 		if err != nil {
-			g.missing("las aprobaciones de otros troncos", err)
+			g.missing(textos.EnjambreAgentesAprobacionesOtras.T(g.ctx), err)
 		}
 		held := make([]approvals.Held, 0, len(list)+len(others))
 		for _, a := range list {
@@ -425,11 +429,11 @@ func (g *one) agentJig(out *AgentProject, mine func(string) bool) {
 			if !mine(a.Agent) {
 				continue
 			}
-			state := "espera aprobación"
+			state := textos.EnjambreAgentesEsperaAprobacion.T(g.ctx)
 			switch {
 			case a.Pending():
 			case a.State == "blocked" && a.ReclaimedMs == nil:
-				state = "aprobado, pero no pudo entrar"
+				state = textos.EnjambreAgentesAprobadoNoEntro.T(g.ctx)
 			default:
 				continue
 			}
@@ -438,7 +442,7 @@ func (g *one) agentJig(out *AgentProject, mine func(string) bool) {
 	}
 
 	if v, err := g.JD.VerifyFull(g.ctx, g.p.JigdProject); err != nil {
-		g.missing("la verificación", err)
+		g.missing(textos.EnjambreParteVerificacion.T(g.ctx), err)
 	} else {
 		g.red(v)
 		g.redPeople()
@@ -446,10 +450,18 @@ func (g *one) agentJig(out *AgentProject, mine func(string) bool) {
 		for _, h := range v.Held {
 			if mine(h.Agent) {
 				n := "@" + strconv.FormatUint(h.Tx, 10)
-				w := HeldWork{Ref: n, Title: "Las pruebas fallan y no se revirtió solo", State: "retenido: alguien decide si se deshace",
+				w := HeldWork{Ref: n, Title: textos.EnjambreAgentesRojoSinRevertir.T(g.ctx), State: textos.EnjambreAgentesRetenidoDeshacer.T(g.ctx),
 					Since: time.UnixMilli(h.TimeMs).UTC()}
-				if back := enclaro.Volvio(h.RevertedBy, h.BackBy, h.BackPaths, Line); back != "" {
-					w.Title, w.State = "Las pruebas fallaron y "+back, "retenido: alguien decide qué hacer"
+				if h.RevertedBy != 0 { // como enclaro.Volvio, en el idioma de quien lee
+					title := textos.EnjambreAgentesRojoVolvio.T(g.ctx, h.RevertedBy, h.BackBy)
+					if len(h.BackPaths) > 0 {
+						paths := make([]string, len(h.BackPaths))
+						for i, path := range h.BackPaths {
+							paths[i] = Line(path)
+						}
+						title += " (" + strings.Join(paths, ", ") + ")"
+					}
+					w.Title, w.State = title, textos.EnjambreAgentesRetenidoQueHacer.T(g.ctx)
 				}
 				out.Held = append(out.Held, w)
 			}

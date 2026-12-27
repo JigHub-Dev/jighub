@@ -5,12 +5,6 @@ import (
 	"errors"
 )
 
-type boardTrashInput struct {
-	boardRef
-	Action string `json:"action,omitempty" jsonschema:"list (por omisión) o restore"`
-	ID     string `json:"id,omitempty" jsonschema:"restore: id de la entrada"`
-}
-
 type trashEntryInfo struct {
 	ID        string `json:"id"`
 	Kind      string `json:"kind"`
@@ -20,17 +14,8 @@ type trashEntryInfo struct {
 }
 
 var trashKinds = map[string]string{
-	"board_item": "tarjeta", "board_field": "campo", "board_option": "opción", "board_iteration": "iteración", "board_view": "vista",
 	"label": "etiqueta", "milestone": "hito", "issue_filter": "filtro", "automation_rule": "regla", "recurring_issue": "issue repetido",
 	"reply_template": "plantilla de respuesta", "discussion_category": "categoría", "package_version": "versión de paquete", "analysis_report": "informe de análisis", "release_attachment": "adjunto de versión", "release_draft": "borrador de versión", "issue_type": "tipo de issue", "org_property": "propiedad",
-}
-
-func (s *session) boardTrash(ctx context.Context, in boardTrashInput) (string, error) {
-	path, err := in.path()
-	if err != nil {
-		return "", err
-	}
-	return s.removed(ctx, path, "La papelera del tablero está vacía.", in.Action, in.ID)
 }
 
 type projectTrashInput struct {
@@ -86,7 +71,7 @@ func (s *session) removed(ctx context.Context, path, empty, action, entry string
 		}
 		return t.finish(), nil
 	case "restore":
-		id, err := boardSeg(entry, "id")
+		id, err := segment(entry, "id")
 		if err != nil {
 			return "", err
 		}

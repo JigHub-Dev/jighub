@@ -2,7 +2,8 @@ package vadmin
 
 import (
 	"jighub/internal/aviso"
-	fechas "jighub/internal/fecha"
+	"jighub/internal/idioma"
+	"jighub/internal/textos"
 	"jighub/internal/web/ui"
 	"jighub/internal/web/vistas/vbase"
 )
@@ -10,53 +11,53 @@ import (
 templ AdminAnnouncementPage(vm AnnouncementAdminVM) {
 	@ui.Shell(vbase.ShellProps(ctx, vm.Page, "")) {
 		<div class="pagina pagina-ancha admin">
-			@vbase.AdminHeader("aviso", "Aviso", "Un texto corto arriba de todas las páginas: mantenimiento, un corte, una novedad.")
+			@vbase.AdminHeader("aviso", textos.OrgBAviso.T(ctx), textos.OrgBAvisoSub.T(ctx))
 			if vm.Current != nil {
 				<section class="seccion" aria-labelledby="av-actual-t">
-					<h2 id="av-actual-t">El aviso de ahora</h2>
+					<h2 id="av-actual-t">{ textos.OrgBAvisoDeAhora.T(ctx) }</h2>
 					<dl class="datos">
-						<div><dt>Estado</dt><dd>{ vm.State }</dd></div>
-						<div><dt>Texto</dt><dd>{ vm.Current.Text }</dd></div>
-						<div><dt>Desde</dt><dd>{ fechas.DiaHora(vm.Current.Starts.UTC()) } UTC</dd></div>
-						<div><dt>Hasta</dt><dd>{ fechas.DiaHora(vm.Current.Ends.UTC()) } UTC</dd></div>
+						<div><dt>{ textos.OrgBEstado.T(ctx) }</dt><dd>{ vm.State }</dd></div>
+						<div><dt>{ textos.OrgBTexto.T(ctx) }</dt><dd>{ vm.Current.Text }</dd></div>
+						<div><dt>{ textos.OrgBDesde.T(ctx) }</dt><dd>{ idioma.DiaHora(ctx, vm.Current.Starts.UTC()) + " UTC" }</dd></div>
+						<div><dt>{ textos.OrgBHasta.T(ctx) }</dt><dd>{ idioma.DiaHora(ctx, vm.Current.Ends.UTC()) + " UTC" }</dd></div>
 						if vm.IncidentTitle != "" {
-							<div><dt>Incidente</dt><dd>{ vm.IncidentTitle }</dd></div>
+							<div><dt>{ textos.OrgBIncidente.T(ctx) }</dt><dd>{ vm.IncidentTitle }</dd></div>
 						}
 					</dl>
 					<form class="form-acciones" method="post" action={ templ.SafeURL(vbase.AnnounceAdminPath + "/quitar") }>
-						@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Quitar el aviso", Type: "submit", Attrs: templ.Attributes{"hx-confirm": "El aviso desaparece para todos. ¿Quitarlo?"}})
+						@ui.Button(ui.ButtonProps{Variant: "secundario", Label: textos.OrgBQuitarAviso.T(ctx), Type: "submit", Attrs: templ.Attributes{"hx-confirm": textos.OrgBQuitarAvisoConfirma.T(ctx)}})
 					</form>
 				</section>
 			}
 			<section class="seccion" aria-labelledby="av-nuevo-t">
 				<h2 id="av-nuevo-t">
 					if vm.Current != nil {
-						Cambiarlo
+						{ textos.OrgBCambiarlo.T(ctx) }
 					} else {
-						Publicar un aviso
+						{ textos.OrgBPublicarUn.T(ctx) }
 					}
 				</h2>
-				<p class="mut">Lo ve cualquiera que abra jighub, también sin entrar: en la portada y en la pantalla de entrada, aunque la instalación sea privada. No pongas nada que no deba leer alguien de fuera.</p>
-				<p class="mut">Cada persona puede cerrarlo. Al publicar de nuevo vuelve a salir, también a quien lo había cerrado.</p>
+				<p class="mut">{ textos.OrgBLoVeCualquiera.T(ctx) }</p>
+				<p class="mut">{ textos.OrgBPuedeCerrarlo.T(ctx) }</p>
 				<form class="form" method="post" action={ templ.SafeURL(vbase.AnnounceAdminPath) }>
-					@ui.TextArea(ui.FieldProps{ID: "texto", Label: "Aviso", Rows: 3, Required: true, Value: vm.Text, Hint: "Texto sin formato, en una línea, de " + vbase.ItoaN(aviso.MaxText) + " caracteres como mucho."})
-					@ui.TextInput(ui.FieldProps{ID: "desde", Label: "Desde", Type: "datetime-local", Optional: true, Value: vm.Starts, Hint: "Hora UTC. Vacío: desde ahora."})
-					@ui.TextInput(ui.FieldProps{ID: "hasta", Label: "Hasta", Type: "datetime-local", Required: true, Value: vm.Ends, Hint: "Hora UTC."})
-					@ui.Field(ui.FieldProps{ID: "incidente", Label: "Incidente", Optional: true, Hint: "Añade un enlace a la página de estado, solo mientras esa página esté publicada."}) {
+					@ui.TextArea(ui.FieldProps{ID: "texto", Label: textos.OrgBAviso.T(ctx), Rows: 3, Required: true, Value: vm.Text, Hint: textos.OrgBAvisoPista.T(ctx, idioma.Numero(ctx, aviso.MaxText))})
+					@ui.TextInput(ui.FieldProps{ID: "desde", Label: textos.OrgBDesde.T(ctx), Type: "datetime-local", Optional: true, Value: vm.Starts, Hint: textos.OrgBDesdePista.T(ctx)})
+					@ui.TextInput(ui.FieldProps{ID: "hasta", Label: textos.OrgBHasta.T(ctx), Type: "datetime-local", Required: true, Value: vm.Ends, Hint: textos.OrgBHoraUTC.T(ctx)})
+					@ui.Field(ui.FieldProps{ID: "incidente", Label: textos.OrgBIncidente.T(ctx), Optional: true, Hint: textos.OrgBIncidentePista.T(ctx)}) {
 						<select class="entrada" id="incidente" name="incidente" aria-describedby="incidente-ayuda">
-							<option value="">Ninguno</option>
+							<option value="">{ textos.OrgBNinguno.T(ctx) }</option>
 							for _, in := range vm.Incidents {
 								<option value={ in.ID.String() } selected?={ in.ID.String() == vm.IncidentChosen }>
 									{ in.Title }
 									if in.Closed {
-										(cerrado)
+										{ textos.OrgBCerrado.T(ctx) }
 									}
 								</option>
 							}
 						</select>
 					}
 					<div class="form-acciones">
-						@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Publicar el aviso", Type: "submit"})
+						@ui.Button(ui.ButtonProps{Variant: "primario", Label: textos.OrgBPublicarElAviso.T(ctx), Type: "submit"})
 					</div>
 				</form>
 			</section>

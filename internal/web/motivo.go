@@ -15,6 +15,7 @@ import (
 	"jighub/internal/jigd"
 	"jighub/internal/mensaje"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/ui"
 	"jighub/internal/web/vistas/vbase"
 )
@@ -41,7 +42,7 @@ func (s *Server) motiveQuery(w http.ResponseWriter, r *http.Request) (rel string
 	line, lineErr := strconv.Atoi(q.Get("linea"))
 	side = q.Get("lado")
 	if err != nil || rel == "" || lineErr != nil || line < 1 || (side != "viejo" && side != "nuevo") {
-		s.writeJSON(w, http.StatusBadRequest, map[string]string{"error": "Faltan el archivo, la línea o el lado."})
+		s.writeJSON(w, http.StatusBadRequest, map[string]string{"error": textos.ProyectoVariosFaltaLinea.T(r.Context())})
 		return "", 0, "", false
 	}
 	return rel, line, side, true
@@ -65,7 +66,7 @@ func (s *Server) changeLineMotive(w http.ResponseWriter, r *http.Request, ref vb
 		return s.jd.Show(cctx, p.JigdProject, tx)
 	})
 	if err != nil {
-		s.motiveFail(w, err)
+		s.motiveFail(ctx, w, err)
 		return
 	}
 	cache := cacheSoloPublico(p, "private, max-age=86400")
@@ -87,7 +88,7 @@ func (s *Server) changeLineMotive(w http.ResponseWriter, r *http.Request, ref vb
 func (s *Server) compareLineMotive(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	trunk, a, b, ok := parseRangeT(r.PathValue("range"))
 	if !ok || a > b {
-		s.writeJSON(w, http.StatusBadRequest, map[string]string{"error": "rango inválido"})
+		s.writeJSON(w, http.StatusBadRequest, map[string]string{"error": textos.ProyectoVariosRangoInvalido.T(r.Context())})
 		return
 	}
 	ctx, ref, ok := s.scopeTrunk(w, r, ref, trunk)
@@ -101,7 +102,7 @@ func (s *Server) compareLineMotive(w http.ResponseWriter, r *http.Request, ref v
 	p := ref.Project
 	st, err := s.loadStatus(ctx, p)
 	if err != nil || b > st.Tip {
-		s.writeJSON(w, http.StatusNotFound, map[string]string{"error": "ese @N todavía no existe"})
+		s.writeJSON(w, http.StatusNotFound, map[string]string{"error": textos.ProyectoVariosNoExisteAun.T(ctx)})
 		return
 	}
 	at := b
@@ -127,7 +128,7 @@ func (s *Server) propLineMotive(w http.ResponseWriter, r *http.Request, ref vbas
 		return
 	}
 	if v, err := strconv.Atoi(r.URL.Query().Get("v")); err != nil || v != pr.Rev {
-		s.noMotive(w)
+		s.noMotive(r.Context(), w)
 		return
 	}
 	if side == "nuevo" {
@@ -138,20 +139,20 @@ func (s *Server) propLineMotive(w http.ResponseWriter, r *http.Request, ref vbas
 	ctx, p := r.Context(), ref.Project
 	base, hash, found, err := s.props.OldSide(ctx, pr, rel)
 	if err != nil {
-		s.writeJSON(w, http.StatusInternalServerError, map[string]string{"error": ownFault(ctx, "No pudimos leer los cambios de la propuesta.", err)})
+		s.writeJSON(w, http.StatusInternalServerError, map[string]string{"error": ownFault(ctx, textos.ProyectoVariosNoLeerCambiosProp.T(ctx), err)})
 		return
 	}
 	if !found || base == 0 { // en @0 no había nada (y para jig, 0 es la punta)
-		s.noMotive(w)
+		s.noMotive(ctx, w)
 		return
 	}
 	got, err := s.contentHashAt(ctx, p, base, rel)
 	if err != nil {
-		s.motiveFail(w, err)
+		s.motiveFail(ctx, w, err)
 		return
 	}
 	if got != hash {
-		s.noMotive(w)
+		s.noMotive(ctx, w)
 		return
 	}
 	s.motiveAt(ctx, w, ref, rel, line, base, "no-store", false)
@@ -161,12 +162,12 @@ func (s *Server) propLineMotive(w http.ResponseWriter, r *http.Request, ref vbas
 // `blame` en @0 sería la punta). Los cambios de solo formato que lista el proyecto se saltan, como en la vista de archivo.
 func (s *Server) motiveAt(ctx context.Context, w http.ResponseWriter, ref vbase.ProjectRef, rel string, line int, tx uint64, cache string, each bool) {
 	if tx == 0 {
-		s.noMotive(w)
+		s.noMotive(ctx, w)
 		return
 	}
 	br, err := s.blameMemo(ctx, ref.Project, rel, tx)
 	if err != nil {
-		s.motiveFail(w, err)
+		s.motiveFail(ctx, w, err)
 		return
 	}
 	for _, rg := range br.Ranges {
@@ -185,7 +186,7 @@ func (s *Server) motiveAt(ctx context.Context, w http.ResponseWriter, ref vbase.
 		s.writeMotive(w, out, cache)
 		return
 	}
-	s.noMotive(w)
+	s.noMotive(ctx, w)
 }
 
 func (s *Server) writeMotive(w http.ResponseWriter, out motivoLinea, cache string) {
@@ -195,14 +196,14 @@ func (s *Server) writeMotive(w http.ResponseWriter, out motivoLinea, cache strin
 	_ = json.NewEncoder(w).Encode(out)
 }
 
-func (s *Server) noMotive(w http.ResponseWriter) {
-	s.writeJSON(w, http.StatusNotFound, map[string]string{"error": "No se sabe quién escribió esa línea."})
+func (s *Server) noMotive(ctx context.Context, w http.ResponseWriter) {
+	s.writeJSON(w, http.StatusNotFound, map[string]string{"error": textos.ProyectoVariosNoSeSabeQuien.T(ctx)})
 }
 
 // motiveFail distingue lo que no va a cambiar (404: la isla no vuelve a preguntar por ese archivo) de un fallo pasajero.
-func (s *Server) motiveFail(w http.ResponseWriter, err error) {
+func (s *Server) motiveFail(ctx context.Context, w http.ResponseWriter, err error) {
 	if jigd.IsNotFound(err) || jigd.IsUnsupportedFile(err) {
-		s.noMotive(w)
+		s.noMotive(ctx, w)
 		return
 	}
 	s.writeJSON(w, http.StatusBadGateway, map[string]string{"error": jigd.Plain(err)})

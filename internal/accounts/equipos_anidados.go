@@ -10,6 +10,7 @@ import (
 	"jighub/internal/audit"
 	"jighub/internal/authz"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // Equipos anidados (docs/diseno/equipos-anidados.md). Aquí se cambia el padre; lo que se hereda lo calculan las vistas
@@ -18,13 +19,13 @@ import (
 // MaxTeamDepth es cuántos niveles de equipos hay como mucho, contando el de arriba. Lo hace cumplir la base.
 const MaxTeamDepth = 5
 
-var errParentAbove = forbidden("Ese equipo padre da acceso a proyectos por encima del tuyo, y este equipo y sus subequipos lo heredarían: que lo ponga quien ya lo tenga o un dueño de la organización.")
+var errParentAbove = errFijo(KindForbidden, textos.OrgCPadrePorEncima)
 
 // Lo que llena el proveedor de identidad no pasa por nadie de jighub: colgarlo de otro, o conectarlo estando colgado,
 // lo decide un dueño.
-var errFedNeedsOwner = forbidden("El proveedor de identidad llena este equipo o uno de sus subequipos, y quien entre por ahí heredaría el acceso del padre: el padre se lo pone un dueño de la organización.")
+var errFedNeedsOwner = errFijo(KindForbidden, textos.OrgCProveedorNecesitaDueno)
 
-var errProviderBlocked = forbidden("Este equipo cuelga de otro y quien entre heredaría su acceso: antes de que el proveedor lo llene, un dueño de la organización tiene que permitirlo en la ficha del equipo en jighub.")
+var errProviderBlocked = errFijo(KindForbidden, textos.OrgCProveedorBloqueado)
 
 // AllowProviderFill deja que el proveedor de identidad llene un equipo que cuelga de otro: lo marca como conectado, igual
 // que si el proveedor lo hubiera enlazado. Solo dueños humanos.
@@ -36,7 +37,7 @@ func (s *Service) AllowProviderFill(ctx context.Context, c Caller, org store.Org
 	return s.locked(ctx, org.ID, can, nil, func(ctx context.Context, q *store.Queries) error {
 		t, err := q.GetTeam(ctx, teamID)
 		if err != nil || t.OrgID != org.ID {
-			return notFound("Ese equipo no existe.")
+			return errFijo(KindNotFound, textos.OrgCEquipoNoExiste)
 		}
 		g, err := scimLoadGroup(ctx, q, org.ID, teamID)
 		if err != nil || g.Linked {
@@ -56,13 +57,13 @@ func (s *Service) SetTeamParent(ctx context.Context, c Caller, org store.Organiz
 		return err
 	}
 	if !c.Actor.IsHuman() {
-		return forbidden("Colgar un equipo de otro lo hace una persona.")
+		return errFijo(KindForbidden, textos.OrgCColgarPersona)
 	}
 	can := s.allowed(c, teamPerm(c), authz.OrgRes(org.ID), org.ID, "org", org.Slug)
 	err := s.locked(ctx, org.ID, can, nil, func(ctx context.Context, q *store.Queries) error {
 		t, err := q.GetTeam(ctx, teamID)
 		if err != nil || t.OrgID != org.ID {
-			return notFound("Ese equipo no existe.")
+			return errFijo(KindNotFound, textos.OrgCEquipoNoExiste)
 		}
 		var before, after string
 		if t.ParentTeamID != nil {
@@ -75,7 +76,7 @@ func (s *Service) SetTeamParent(ctx context.Context, c Caller, org store.Organiz
 		if parent != nil {
 			p, err := q.GetTeam(ctx, *parent)
 			if err != nil || p.OrgID != org.ID {
-				return notFound("Ese equipo padre no existe.")
+				return errFijo(KindNotFound, textos.OrgCPadreNoExiste)
 			}
 			after = p.Slug
 		}
@@ -128,9 +129,9 @@ func teamParentError(err error) error {
 	if errors.As(err, &pe) {
 		switch pe.ConstraintName {
 		case "teams_parent_cycle":
-			return atField(invalid("Un equipo no puede colgar de sí mismo ni de uno de sus subequipos."), badTeamParent)
+			return atField(errFijo(KindInvalid, textos.OrgCCicloEquipos), badTeamParent)
 		case "teams_parent_depth":
-			return atField(invalid("Los equipos anidan como mucho %d niveles.", MaxTeamDepth), badTeamParent)
+			return atField(errCon1(KindInvalid, textos.OrgCNivelesEquipos, MaxTeamDepth), badTeamParent)
 		}
 	}
 	return err

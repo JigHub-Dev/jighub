@@ -22,9 +22,11 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"jighub/internal/authz"
+	"jighub/internal/idioma"
 	"jighub/internal/notify"
 	"jighub/internal/rls"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/tokens"
 )
 
@@ -43,7 +45,7 @@ const (
 )
 
 // ErrRange: un valor fuera de lo admitido.
-var ErrRange = fmt.Errorf("el presupuesto va de 1 a mil billones de tokens, por día, semana o mes, y el aviso del 1 al 100 %%")
+var ErrRange = idioma.NuevoError(textos.EnjambrePartePresuRango)
 
 // Braked es el rechazo por un freno puesto. Reason dice qué pasó y quién lo levanta.
 type Braked struct{ Reason string }
@@ -65,15 +67,21 @@ func Bounds(period string, t time.Time) (start, end time.Time) {
 	return day, day.AddDate(0, 0, 1)
 }
 
-// PeriodName es el periodo como se lee: «por día».
-func PeriodName(period string) string {
+// enEspanol es para lo que leen la API y los agentes.
+var enEspanol = idioma.Con(context.Background(), "es")
+
+// PeriodName es el periodo como se lee: «por día». Para la API; la web usa PeriodNameIn.
+func PeriodName(period string) string { return PeriodNameIn(enEspanol, period) }
+
+// PeriodNameIn es PeriodName en el idioma de ctx.
+func PeriodNameIn(ctx context.Context, period string) string {
 	switch period {
 	case Week:
-		return "por semana"
+		return textos.EnjambrePartePorSemana.T(ctx)
 	case Month:
-		return "por mes"
+		return textos.EnjambrePartePorMes.T(ctx)
 	}
-	return "por día"
+	return textos.EnjambrePartePorDia.T(ctx)
 }
 
 // Count escribe una cifra con los miles separados: 1.234.567.
@@ -115,7 +123,7 @@ func (s *Service) Clock() time.Time {
 }
 
 func maintenance(ctx context.Context) context.Context {
-	return rls.Maintenance(ctx, "presupuesto de tokens: se comprueba aunque quien pide no vea la organización")
+	return rls.Maintenance(ctx, "presupuesto de tokens: se comprueba aunque quien pide no vea la organización") // idioma: no (va al registro)
 }
 
 func stamp(t time.Time) pgtype.Timestamptz { return pgtype.Timestamptz{Time: t, Valid: true} }
@@ -142,6 +150,7 @@ type State struct {
 	Start, End  time.Time
 	StoppedAt   time.Time // cero: sin freno
 	Reason      string    // por qué está frenado
+	stop        *stop     // para Why
 }
 
 // Stopped dice si tiene el freno puesto.
@@ -210,22 +219,46 @@ func (s *Service) List(ctx context.Context, p store.Project) ([]State, error) {
 			Used: counted, Start: start, End: end}
 		if r.StoppedAt.Valid {
 			st.StoppedAt = r.StoppedAt.Time
-			st.Reason = reason(p.Slug, r.AccountID != nil, r.StoppedUsed, r.StoppedLimit, r.StoppedPeriod)
+			st.stop = &stop{p.Slug, r.AccountID != nil, r.StoppedUsed, r.StoppedLimit, r.StoppedPeriod}
+			st.Reason = st.stop.text(enEspanol)
 		}
 		out = append(out, st)
 	}
 	return out, nil
 }
 
-func reason(project string, agent bool, used, limit int64, period string) string {
-	who := "El proyecto «" + project + "» llegó a su presupuesto de tokens"
-	blocked := "Los agentes no pueden"
-	if agent {
-		who = "Este agente llegó a su presupuesto de tokens en el proyecto «" + project + "»"
-		blocked = "No puede"
+// stop es lo que hace falta para escribir el porqué de un freno en otro idioma.
+type stop struct {
+	project     string
+	agent       bool
+	used, limit int64
+	period      string
+}
+
+func (x stop) text(ctx context.Context) string {
+	who, blocked := textos.EnjambrePartePresuProyectoLlego, textos.EnjambrePartePresuProyectoFreno
+	if x.agent {
+		who, blocked = textos.EnjambrePartePresuAgenteLlego, textos.EnjambrePartePresuAgenteFreno
 	}
-	return fmt.Sprintf("%s (%s de %s %s). %s tomar tareas, proponer, entrar cambios ni lanzar tareas aquí; leer y preguntar sí. Solo lo levanta una persona con permiso de ajustes del proyecto, en la web, en su página «Gasto de tokens».",
-		who, Count(used), Count(limit), PeriodName(period), blocked)
+	count := Count
+	if idioma.Actual(ctx) != idioma.ES {
+		count = func(n int64) string { return idioma.Numero(ctx, int(n)) }
+	}
+	return who.T(ctx, x.project) + " " + textos.EnjambrePartePresuCifras.T(ctx, count(x.used), count(x.limit), PeriodNameIn(ctx, x.period)) +
+		". " + blocked.T(ctx)
+}
+
+// reason es el porqué en español, el que leen los agentes.
+func reason(project string, agent bool, used, limit int64, period string) string {
+	return stop{project, agent, used, limit, period}.text(enEspanol)
+}
+
+// Why es Reason en el idioma de ctx.
+func (s State) Why(ctx context.Context) string {
+	if s.stop == nil {
+		return s.Reason
+	}
+	return s.stop.text(ctx)
 }
 
 // Check devuelve *Braked si hay un freno puesto que alcanza a ese agente en el proyecto. Con agent nil (quien pide con el
@@ -297,7 +330,31 @@ func (s *Service) Lift(ctx context.Context, p store.Project, id uuid.UUID) (bool
 		floor, tokens = date(start), raw
 	}
 	n, err := s.Q.LiftTokenBudget(ctx, store.LiftTokenBudgetParams{Now: stamp(now), FloorPeriod: floor, FloorTokens: tokens, ID: id, ProjectID: p.ID})
+	if err == nil && n > 0 {
+		s.closeNotices(ctx, p, b)
+	}
 	return n > 0, err
+}
+
+// closeNotices cierra los avisos de un freno ya levantado. Ya está levantado: si no se puede, solo quedan en «Avisos».
+func (s *Service) closeNotices(ctx context.Context, p store.Project, b store.TokenBudget) {
+	var subject string
+	var err error
+	if b.AccountID != nil {
+		var agent store.User
+		agent, err = s.Q.GetUser(ctx, *b.AccountID)
+		subject = agent.Handle
+	} else {
+		var org store.Organization
+		org, err = s.Q.GetOrg(ctx, p.OrgID)
+		subject = org.Slug + "/" + p.Slug
+	}
+	if err == nil {
+		err = s.Q.DoneAskNotices(ctx, store.DoneAskNoticesParams{Kind: string(notify.KindBudget), Subject: subject, ProjectID: &p.ID})
+	}
+	if err != nil {
+		slog.WarnContext(ctx, "presupuesto: no se cerraron los avisos del freno", "proyecto", p.Slug, "error", err)
+	}
 }
 
 // Reported mira, tras un envío de gasto, los presupuestos que alcanza: el del proyecto y el de la cuenta que lo mandó. days
@@ -354,7 +411,7 @@ func (s *Service) look(ctx context.Context, p store.Project, b store.TokenBudget
 			if err != nil {
 				slog.WarnContext(ctx, "presupuesto: no se pudo frenar", "proyecto", p.Slug, "error", err)
 			} else if n > 0 {
-				s.tell(ctx, p, b, "frenado", reason(p.Slug, b.AccountID != nil, counted, b.Tokens, b.Period),
+				s.tell(ctx, p, b, "frenado", reason(p.Slug, b.AccountID != nil, counted, b.Tokens, b.Period), // idioma: no (aviso a varias personas: falta el idioma de cada una)
 					"freno:"+strconv.FormatInt(s.Clock().UnixNano(), 10))
 				if s.OnStop != nil {
 					s.OnStop(ctx, p, b)
@@ -362,8 +419,8 @@ func (s *Service) look(ctx context.Context, p store.Project, b store.TokenBudget
 			}
 			return
 		case counted >= warnAt(b.Tokens, int(b.WarnPercent)):
-			s.tell(ctx, p, b, "cerca del tope", fmt.Sprintf("Van %s de %s tokens %s en «%s». Al llegar se frena a %s hasta que una persona lo levante.",
-				Count(counted), Count(b.Tokens), PeriodName(b.Period), p.Slug, map[bool]string{true: "este agente", false: "los agentes"}[b.AccountID != nil]),
+			s.tell(ctx, p, b, "cerca del tope", fmt.Sprintf("Van %s de %s tokens %s en «%s». Al llegar se frena a %s hasta que una persona lo levante.", // idioma: no (aviso a varias personas: falta el idioma de cada una)
+				Count(counted), Count(b.Tokens), PeriodName(b.Period), p.Slug, map[bool]string{true: "este agente", false: "los agentes"}[b.AccountID != nil]), // idioma: no (aviso a varias personas: falta el idioma de cada una)
 				"aviso:"+start.Format(time.DateOnly)+":"+strconv.FormatInt(b.Tokens, 10))
 		}
 	}
@@ -396,7 +453,7 @@ func (s *Service) tell(ctx context.Context, p store.Project, b store.TokenBudget
 			warn(err)
 			return
 		}
-		subject, name = agent.Handle, agent.Handle+" en "+name
+		subject, name = agent.Handle, agent.Handle+" en "+name // idioma: no (aviso a varias personas: falta el idioma de cada una)
 		who, err := authz.Responsibles(ctx, s.Q, agent)
 		if err != nil {
 			warn(err)
@@ -411,7 +468,7 @@ func (s *Service) tell(ctx context.Context, p store.Project, b store.TokenBudget
 		return
 	}
 	if _, err := s.Hub.Publish(ctx, notify.Event{Kind: notify.KindBudget, Targets: to, Actor: subject, Subject: subject,
-		Title: "Presupuesto de tokens de " + name + ": " + what, Body: body, Href: "/" + org.Slug + "/" + p.Slug + "/gasto", Mail: notify.CatReply,
+		Title: "Presupuesto de tokens de " + name + ": " + what, Body: body, Href: "/" + org.Slug + "/" + p.Slug + "/gasto", Mail: notify.CatReply, // idioma: no (aviso a varias personas: falta el idioma de cada una)
 		Key: "presupuesto:" + b.ID.String() + ":" + key}); err != nil {
 		warn(err)
 	}

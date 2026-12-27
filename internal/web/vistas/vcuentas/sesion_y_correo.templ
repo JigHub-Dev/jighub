@@ -1,6 +1,7 @@
 package vcuentas
 
 import (
+	"jighub/internal/textos"
 	"jighub/internal/web/ui"
 	"jighub/internal/web/vistas/vbase"
 )
@@ -10,18 +11,18 @@ templ SessionAgeWallPage(vm SessionAgeWallVM) {
 		<div class="pagina pagina-estrecha">
 			<div class="vacio vacio-error dp-muro" role="alert">
 				@ui.Icon("shield-check")
-				<h2>Confirma que eres tú</h2>
-				<p>{ vm.Org.Name } solo deja abrir lo suyo con una sesión en la que hayas demostrado quién eres en las últimas { sessionHoursValue(vm.Org.SessionMaxHours) } horas. Tu sesión sigue abierta y lo demás de jighub no cambia.</p>
+				<h2>{ textos.CuentasEntrarConfirma.T(ctx) }</h2>
+				<p>{ textos.CuentasEntrarSoloDejaAbrir.T(ctx, vm.Org.Name, sessionHoursValue(vm.Org.SessionMaxHours)) }</p>
 				if vm.Confirm != "" {
 					<div class="acciones">
-						@ui.LinkButton(ui.ButtonProps{Variant: "primario", Label: "Confirmar y seguir", Icon: "shield-check", Href: vm.Confirm})
+						@ui.LinkButton(ui.ButtonProps{Variant: "primario", Label: textos.CuentasEntrarConfirmarSeguir.T(ctx), Icon: "shield-check", Href: vm.Confirm})
 					</div>
 				} else {
-					<p>Cierra la sesión y vuelve a entrar.</p>
+					<p>{ textos.CuentasEntrarCierraYVuelve.T(ctx) }</p>
 				}
-				<p class="mut">Tus tokens y agentes no dependen de esta sesión.</p>
+				<p class="mut">{ textos.CuentasEntrarNoDependen.T(ctx) }</p>
 				if vm.CanTurnOff {
-					<p class="mut">Eres dueño de la organización: también puedes <a href={ templ.SafeURL("/orgs/" + vm.Org.Slug + "/seguridad") }>cambiar la política</a>.</p>
+					<p class="mut">{ textos.CuentasEntrarDuenoPuede.T(ctx) } <a href={ templ.SafeURL("/orgs/" + vm.Org.Slug + "/seguridad") }>{ textos.CuentasEntrarCambiarPolitica.T(ctx) }</a>.</p>
 				}
 			</div>
 		</div>
@@ -31,44 +32,44 @@ templ SessionAgeWallPage(vm SessionAgeWallVM) {
 // accessPolicySections son la duración de la sesión y el correo por dominio de la pestaña Seguridad.
 templ accessPolicySections(vm OrgSecurityVM) {
 	<section class="seccion" aria-labelledby="sesion-t">
-		<h2 id="sesion-t">Duración máxima de la sesión
+		<h2 id="sesion-t">{ textos.CuentasEntrarDuracionMaxima.T(ctx) }
 			if vm.Org.SessionMaxHours > 0 {
-				@ui.Pill("ok", "Encendida")
+				@ui.Pill("ok", textos.CuentasEntrarEncendida.T(ctx))
 			} else {
-				@ui.Pill("neutro", "Apagada")
+				@ui.Pill("neutro", textos.CuentasEntrarApagada.T(ctx))
 			}
 		</h2>
-		<p class="mut">Pasadas estas horas desde que alguien entró o confirmó quién es, tiene que confirmarlo otra vez para abrir lo de la organización. No cierra su sesión ni toca lo que no es de la organización. Los tokens, las sesiones de jig y de la terminal y los agentes no cambian: su vida se limita en Reglas.</p>
+		<p class="mut">{ textos.CuentasEntrarDuracionExplica.T(ctx) }</p>
 		@ui.Form(ui.FormProps{Action: "/orgs/" + vm.Org.Slug + "/seguridad/sesion"}) {
-			@ui.Field(ui.FieldProps{ID: "horas", Label: "Horas", Optional: true, Hint: "De 2 a 720. Vacío, sin límite."}) {
+			@ui.Field(ui.FieldProps{ID: "horas", Label: textos.CuentasEntrarHoras.T(ctx), Optional: true, Hint: textos.CuentasEntrarDe2a720.T(ctx)}) {
 				<input class="entrada" id="horas" name="horas" type="number" inputmode="numeric" min="2" max="720" value={ sessionHoursValue(vm.Org.SessionMaxHours) } aria-describedby="horas-ayuda"/>
 			}
 			<div class="form-acciones">
-				@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Guardar la duración", Type: "submit"})
+				@ui.Button(ui.ButtonProps{Variant: "secundario", Label: textos.CuentasEntrarGuardarDuracion.T(ctx), Type: "submit"})
 			</div>
 		}
 	</section>
 	<section class="seccion" aria-labelledby="correo-dominio-t">
-		<h2 id="correo-dominio-t">Avisos por correo solo a tus dominios
+		<h2 id="correo-dominio-t">{ textos.CuentasEntrarCorreoSoloDominios.T(ctx) }
 			if vm.Org.MailVerifiedDomainsOnly {
-				@ui.Pill("ok", "Encendida")
+				@ui.Pill("ok", textos.CuentasEntrarEncendida.T(ctx))
 			} else {
-				@ui.Pill("neutro", "Apagada")
+				@ui.Pill("neutro", textos.CuentasEntrarApagada.T(ctx))
 			}
 		</h2>
-		<p class="mut">Los avisos de la organización solo salen por correo a direcciones de sus dominios verificados; los demás se quedan en la web. Los avisos de seguridad de cada cuenta y las invitaciones llegan igual.</p>
+		<p class="mut">{ textos.CuentasEntrarCorreoExplica.T(ctx) }</p>
 		if len(vm.Domain.Domains) == 0 {
-			<p class="mut">No hay ningún dominio verificado. <a href={ templ.SafeURL("/orgs/" + vm.Org.Slug + "/seguridad/sso") }>Verifica uno en el inicio de sesión único</a>.</p>
+			<p class="mut">{ textos.CuentasEntrarSinDominios.T(ctx) } <a href={ templ.SafeURL("/orgs/" + vm.Org.Slug + "/seguridad/sso") }>{ textos.CuentasEntrarVerificaUno.T(ctx) }</a>.</p>
 		}
 		if vm.Org.MailVerifiedDomainsOnly || len(vm.Domain.Domains) > 0 {
 			@ui.Form(ui.FormProps{Action: "/orgs/" + vm.Org.Slug + "/seguridad/correo-dominio"}) {
 				<div class="form-acciones">
 					if vm.Org.MailVerifiedDomainsOnly {
 						<input type="hidden" name="exigir" value="no"/>
-						@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Apagar la regla", Type: "submit", Attrs: templ.Attributes{"hx-confirm": "Los avisos podrán salir a cualquier dirección. ¿Apagar la regla?"}})
+						@ui.Button(ui.ButtonProps{Variant: "secundario", Label: textos.CuentasEntrarApagarRegla.T(ctx), Type: "submit", Attrs: templ.Attributes{"hx-confirm": textos.CuentasEntrarApagarReglaConfirma.T(ctx)}})
 					} else {
 						<input type="hidden" name="exigir" value="si"/>
-						@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Enviar solo a estos dominios", Type: "submit"})
+						@ui.Button(ui.ButtonProps{Variant: "secundario", Label: textos.CuentasEntrarSoloEstosDominios.T(ctx), Type: "submit"})
 					}
 				</div>
 			}

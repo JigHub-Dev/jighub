@@ -32,7 +32,7 @@ type failure struct {
 
 func (f *failure) Error() string { return f.msg }
 
-var errCanceled = errors.New("migración cancelada")
+var errCanceled = errors.New("migración cancelada") // idioma: no (error interno o quién migró, no se pinta)
 
 const (
 	// minWait y maxWait acotan lo que se espera cuando el origen pide esperar.
@@ -79,7 +79,7 @@ func (s *Service) Run(ctx context.Context, id uuid.UUID, final bool) (time.Durat
 		return 0, nil
 	}
 	if m.CancelRequested {
-		s.finish(ctx, m, StCanceled, "Migración cancelada.", "canceled", "")
+		s.finish(ctx, m, StCanceled, "Migración cancelada.", "canceled", "") // idioma: no (se guarda; al pintarlo, textos.EntregaEGuardado)
 		return 0, nil
 	}
 	if s.Off { // lo que quedó en la cola se cierra; se puede reanudar cuando se abra
@@ -108,7 +108,7 @@ func (s *Service) Run(ctx context.Context, id uuid.UUID, final bool) (time.Durat
 		if !final {
 			return 0, err // no pude comprobarlo: la cola lo reintenta
 		}
-		s.finish(ctx, m, StFailed, "No se pudo comprobar tu permiso. Reanúdala en un momento.", "inesperado", "No se pudo comprobar tu permiso.")
+		s.finish(ctx, m, StFailed, "No se pudo comprobar tu permiso. Reanúdala en un momento.", "inesperado", "No se pudo comprobar tu permiso.") // idioma: no (se guarda; al pintarlo, textos.EntregaEGuardado)
 		return 0, nil
 	}
 	if !reach {
@@ -125,7 +125,7 @@ func (s *Service) Run(ctx context.Context, id uuid.UUID, final bool) (time.Durat
 		if !final {
 			return 0, err
 		}
-		s.finish(ctx, m, StFailed, "No se pudo comprobar tu permiso. Reanúdala en un momento.", "inesperado", "No se pudo comprobar tu permiso.")
+		s.finish(ctx, m, StFailed, "No se pudo comprobar tu permiso. Reanúdala en un momento.", "inesperado", "No se pudo comprobar tu permiso.") // idioma: no (se guarda; al pintarlo, textos.EntregaEGuardado)
 		return 0, nil
 	}
 	// Un turno para toda la migración (la de issues de dentro no toma otro). Si no llega, sigue «en cola» y la cola la repite.
@@ -149,7 +149,7 @@ func (s *Service) Run(ctx context.Context, id uuid.UUID, final bool) (time.Durat
 	wait, err := r.work(ctx)
 	// En el último intento, pasar del plazo del trabajo la cierra: si no, quedaría «en marcha» para siempre.
 	if err != nil && final && errors.Is(ctx.Err(), context.DeadlineExceeded) {
-		msg := "La migración pasó de su plazo. Lo traído hasta aquí ya está en el proyecto."
+		msg := "La migración pasó de su plazo. Lo traído hasta aquí ya está en el proyecto." // idioma: no (se guarda; al pintarlo, textos.EntregaEGuardado)
 		s.finish(context.WithoutCancel(ctx), m, StFailed, msg, "plazo", msg)
 		return 0, nil
 	}
@@ -157,7 +157,7 @@ func (s *Service) Run(ctx context.Context, id uuid.UUID, final bool) (time.Durat
 	case err == nil:
 		return wait, nil
 	case errors.Is(err, errCanceled):
-		s.finish(ctx, m, StCanceled, "Migración cancelada.", "canceled", "")
+		s.finish(ctx, m, StCanceled, "Migración cancelada.", "canceled", "") // idioma: no (se guarda; al pintarlo, textos.EntregaEGuardado)
 		return 0, nil
 	case errors.Is(err, authz.ErrRevoked):
 		s.revoked(ctx, m, err)
@@ -168,14 +168,14 @@ func (s *Service) Run(ctx context.Context, id uuid.UUID, final bool) (time.Durat
 		if ctx.Err() != nil { // el servidor se está apagando: la cola lo reintenta al volver
 			return 0, ctx.Err()
 		}
-		f = &failure{code: "inesperado", msg: "Fallo inesperado: " + oneLine(issueimport.Reason(err))}
+		f = &failure{code: "inesperado", msg: "Fallo inesperado: " + oneLine(issueimport.Reason(err))} // idioma: no (se guarda; al pintarlo, textos.EntregaEGuardado)
 	}
 	if f.permanent || final {
 		s.finish(ctx, m, StFailed, f.msg, f.code, f.msg)
 		return 0, nil
 	}
-	s.note(ctx, id, "Falló un intento: %s", f.msg)
-	_ = s.Q.SetMigrationDetail(ctx, store.SetMigrationDetailParams{ID: id, Detail: "Reintentando en un momento: " + f.msg, Requests: m.Requests})
+	s.note(ctx, id, "Falló un intento: %s", f.msg)                                                                                                // idioma: no (se guarda; al pintarlo, textos.EntregaEGuardado)
+	_ = s.Q.SetMigrationDetail(ctx, store.SetMigrationDetailParams{ID: id, Detail: "Reintentando en un momento: " + f.msg, Requests: m.Requests}) // idioma: no (se guarda; al pintarlo, textos.EntregaEGuardado)
 	return 0, err
 }
 
@@ -197,7 +197,7 @@ func (s *Service) finish(ctx context.Context, m store.Migration, state, detail, 
 		act, result = ActCanceled, audit.OK
 	}
 	_ = audit.Record(ctx, s.Q, audit.Event{OrgID: &done.OrgID, Action: act, ResourceKind: "migration", ResourceID: m.ID.String(), Result: result,
-		Detail: map[string]any{"código": code, "origen": m.Source}})
+		Detail: map[string]any{"código": code, "origen": m.Source}}) // idioma: no (auditoría: claves)
 }
 
 type runner struct {
@@ -232,20 +232,20 @@ func (r *runner) work(ctx context.Context) (time.Duration, error) {
 	token := ""
 	if cur.TokenSealed != nil {
 		if token, err = r.s.open(cur.ID, cur.TokenSealed); err != nil {
-			return 0, &failure{code: CodeAuth, permanent: true, msg: "No se pudo leer el token guardado. Reanuda con un token nuevo."}
+			return 0, &failure{code: CodeAuth, permanent: true, msg: "No se pudo leer el token guardado. Reanuda con un token nuevo."} // idioma: no (se guarda; al pintarlo, textos.EntregaEGuardado)
 		}
 	}
 	r.token = token
 	if r.prov, err = r.s.openProvider(cur.Provider, cur.Repo, token); err != nil {
-		return 0, &failure{code: CodeInvalid, permanent: true, msg: oneLine(motivo.De(err, "El origen de la migración no es válido."))}
+		return 0, &failure{code: CodeInvalid, permanent: true, msg: oneLine(motivo.De(err, "El origen de la migración no es válido."))} // idioma: no (se guarda; al pintarlo, textos.EntregaEGuardado)
 	}
 	if c, ok := r.assetClient(); ok && r.s.IssueMgr != nil {
 		r.s.IssueMgr.Prepare(c)
 	}
 	if err := r.s.checkServer(ctx, r.prov); err != nil {
-		return 0, &failure{code: CodeInvalid, permanent: true, msg: oneLine(motivo.De(err, "No se pudo comprobar el servidor de origen."))}
+		return 0, &failure{code: CodeInvalid, permanent: true, msg: oneLine(motivo.De(err, "No se pudo comprobar el servidor de origen."))} // idioma: no (se guarda; al pintarlo, textos.EntregaEGuardado)
 	}
-	r.by = "migración"
+	r.by = "migración" // idioma: no (error interno o quién migró, no se pinta)
 	if cur.RequestedBy != nil {
 		r.user = cur.RequestedBy
 		if u, err := r.s.Q.GetUser(ctx, *cur.RequestedBy); err == nil && u.Handle != "" {
@@ -281,7 +281,7 @@ func (r *runner) work(ctx context.Context) (time.Duration, error) {
 		skipped := r.oversized()
 		wait, err := r.runPiece(ctx, piece, pr)
 		if n := r.oversized() - skipped; n > 0 && piece != PieceIssues { // los de issues ya los dice su importación
-			r.addNote(ctx, piece, "", fmt.Sprintf("Quedó fuera: elementos demasiado grandes, que se saltaron: %d", n), "", "")
+			r.addNote(ctx, piece, "", fmt.Sprintf("Quedó fuera: elementos demasiado grandes, que se saltaron: %d", n), "", "") // idioma: no (se guarda; al pintarlo, textos.EntregaEGuardado)
 		}
 		if errors.Is(err, authz.ErrRevoked) {
 			_ = r.s.Q.SetMigrationStepState(context.WithoutCancel(ctx), store.SetMigrationStepStateParams{MigrationID: cur.ID, Piece: piece, State: StepFailed, Error: err.Error()})
@@ -291,7 +291,7 @@ func (r *runner) work(ctx context.Context) (time.Duration, error) {
 		if errors.As(err, new(*tope.MemoryError)) {
 			pr.flush(ctx, true)
 			if r.s.now().Sub(since(ctx, r.m)) > maxAge { // con el mismo plazo que las demás esperas
-				msg := "El servidor lleva una semana sin memoria para esta pieza. Lo traído hasta aquí ya está en el proyecto."
+				msg := "El servidor lleva una semana sin memoria para esta pieza. Lo traído hasta aquí ya está en el proyecto." // idioma: no (se guarda; al pintarlo, textos.EntregaEGuardado)
 				_ = r.s.Q.SetMigrationStepState(context.WithoutCancel(ctx), store.SetMigrationStepStateParams{MigrationID: cur.ID, Piece: piece, State: StepFailed, Error: msg})
 				return 0, &failure{code: "plazo", permanent: true, msg: msg}
 			}
@@ -301,7 +301,7 @@ func (r *runner) work(ctx context.Context) (time.Duration, error) {
 		if errors.Is(err, authz.ErrDiskFull) {
 			pr.flush(ctx, true)
 			if r.s.now().Sub(since(ctx, r.m)) > maxAge {
-				msg := "El servidor lleva una semana sin sitio en disco para esta pieza. Lo traído hasta aquí ya está en el proyecto."
+				msg := "El servidor lleva una semana sin sitio en disco para esta pieza. Lo traído hasta aquí ya está en el proyecto." // idioma: no (se guarda; al pintarlo, textos.EntregaEGuardado)
 				_ = r.s.Q.SetMigrationStepState(context.WithoutCancel(ctx), store.SetMigrationStepStateParams{MigrationID: cur.ID, Piece: piece, State: StepFailed, Error: msg})
 				return 0, &failure{code: "plazo", permanent: true, msg: msg}
 			}
@@ -309,7 +309,7 @@ func (r *runner) work(ctx context.Context) (time.Duration, error) {
 		}
 		// El tope de todo lo descargado no deja la pieza «hecha» y vacía: falla, y al reanudar sigue donde se quedó.
 		if errors.Is(err, issueimport.ErrBudget) {
-			msg := oneLine(err.Error()) + ". Lo traído hasta aquí ya está en el proyecto: reanuda la migración para seguir."
+			msg := oneLine(err.Error()) + ". Lo traído hasta aquí ya está en el proyecto: reanuda la migración para seguir." // idioma: no (se guarda; al pintarlo, textos.EntregaEGuardado)
 			_ = r.s.Q.SetMigrationStepState(context.WithoutCancel(ctx), store.SetMigrationStepStateParams{MigrationID: cur.ID, Piece: piece, State: StepFailed, Error: msg})
 			return 0, &failure{code: "tope", permanent: true, msg: msg}
 		}
@@ -337,7 +337,7 @@ func (r *runner) work(ctx context.Context) (time.Duration, error) {
 		r.s.note(ctx, cur.ID, "%s: %s", PieceTitleFor(r.m.Provider, piece), detail)
 	}
 	r.relink(ctx)
-	r.s.finish(ctx, cur, StDone, "Migración lista", "", "")
+	r.s.finish(ctx, cur, StDone, "Migración lista", "", "") // idioma: no (se guarda; al pintarlo, textos.EntregaEGuardado)
 	return 0, nil
 }
 
@@ -355,7 +355,7 @@ func (r *runner) handle(ctx context.Context, piece string, pr *progress, err err
 	case errors.As(err, &we):
 		pr.flush(ctx, true)
 		if r.s.now().Sub(since(ctx, r.m)) > maxAge { // un origen que siempre pide esperar no la tiene viva para siempre
-			msg := "El origen sigue pidiendo esperar después de una semana. Lo traído hasta aquí ya está en el proyecto."
+			msg := "El origen sigue pidiendo esperar después de una semana. Lo traído hasta aquí ya está en el proyecto." // idioma: no (se guarda; al pintarlo, textos.EntregaEGuardado)
 			step(StepFailed, "", msg)
 			return 0, &failure{code: "plazo", permanent: true, msg: msg}
 		}
@@ -369,10 +369,10 @@ func (r *runner) handle(ctx context.Context, piece string, pr *progress, err err
 		if d > maxWait {
 			d = maxWait
 		}
-		detail := fmt.Sprintf("Se llegó al límite de peticiones (sin token, GitHub da 60 por hora). Sigue sola en %d min, a las %s UTC.",
+		detail := fmt.Sprintf("Se llegó al límite de peticiones (sin token, GitHub da 60 por hora). Sigue sola en %d min, a las %s UTC.", // idioma: no (se guarda; al pintarlo, textos.EntregaEGuardado)
 			int(d.Round(time.Minute)/time.Minute), r.s.now().Add(d).UTC().Format("15:04"))
 		if r.m.TokenSealed != nil || r.m.Provider != "github" {
-			detail = fmt.Sprintf("Se llegó al límite de peticiones del origen. Sigue sola en %d min, a las %s UTC.", int(d.Round(time.Minute)/time.Minute), r.s.now().Add(d).UTC().Format("15:04"))
+			detail = fmt.Sprintf("Se llegó al límite de peticiones del origen. Sigue sola en %d min, a las %s UTC.", int(d.Round(time.Minute)/time.Minute), r.s.now().Add(d).UTC().Format("15:04")) // idioma: no (se guarda; al pintarlo, textos.EntregaEGuardado)
 		}
 		step(StepWaiting, detail, "")
 		_ = r.s.Q.SetMigrationWaiting(ctx, store.SetMigrationWaitingParams{ID: r.m.ID, Detail: detail, WaitUntil: pgtype.Timestamptz{Time: r.s.now().Add(d), Valid: true}})
@@ -397,7 +397,7 @@ func (r *runner) skipWithoutToken(ctx context.Context, piece string, err error) 
 	if r.m.TokenSealed != nil || !errors.As(err, &pe) || pe.Code != CodeAuth {
 		return false
 	}
-	detail := "Se omitió: el origen pide un token para leerlo. Para traerlo, repite la migración hacia este proyecto con un token de solo lectura."
+	detail := "Se omitió: el origen pide un token para leerlo. Para traerlo, repite la migración hacia este proyecto con un token de solo lectura." // idioma: no (se guarda; al pintarlo, textos.EntregaEGuardado)
 	if err := r.s.Q.SetMigrationStepState(context.WithoutCancel(ctx), store.SetMigrationStepStateParams{MigrationID: r.m.ID, Piece: piece, State: StepSkipped, Detail: detail}); err != nil {
 		return false
 	}
@@ -432,7 +432,7 @@ func (r *runner) loadProject(ctx context.Context, id uuid.UUID) error {
 
 func (r *runner) runPiece(ctx context.Context, piece string, pr *progress) (time.Duration, error) {
 	if !r.loaded {
-		return 0, &failure{code: "sin-proyecto", permanent: true, msg: "La migración no tiene proyecto de destino todavía."}
+		return 0, &failure{code: "sin-proyecto", permanent: true, msg: "La migración no tiene proyecto de destino todavía."} // idioma: no (se guarda; al pintarlo, textos.EntregaEGuardado)
 	}
 	switch piece {
 	case PieceLabels:
@@ -450,7 +450,7 @@ func (r *runner) runPiece(ctx context.Context, piece string, pr *progress) (time
 	case PieceDiscussions:
 		return 0, r.discussionsPiece(ctx, pr)
 	}
-	return 0, &failure{code: "pieza", permanent: true, msg: "Esta migración traía «" + piece + "», que ya no se trae. Empieza otra migración hacia el proyecto."}
+	return 0, &failure{code: "pieza", permanent: true, msg: "Esta migración traía «" + piece + "», que ya no se trae. Empieza otra migración hacia el proyecto."} // idioma: no (se guarda; al pintarlo, textos.EntregaEGuardado)
 }
 
 // progress lleva la cuenta de una pieza y la guarda en la base cada poco.
@@ -503,14 +503,14 @@ func (p *progress) summary() string {
 		}
 	}
 	add(p.created, "nuevo", "nuevos")
-	add(p.existing, "ya estaba", "ya estaban")
-	add(p.unlinked, "sin enlazar", "sin enlazar")
-	add(p.failed, "falló", "fallaron")
+	add(p.existing, "ya estaba", "ya estaban")    // idioma: no (se guarda; al pintarlo, textos.EntregaEGuardado)
+	add(p.unlinked, "sin enlazar", "sin enlazar") // idioma: no (se guarda; al pintarlo, textos.EntregaEGuardado)
+	add(p.failed, "falló", "fallaron")            // idioma: no (se guarda; al pintarlo, textos.EntregaEGuardado)
 	if len(parts) == 0 {
 		if p.detail != "" {
 			return p.detail
 		}
-		parts = append(parts, "nada que traer")
+		parts = append(parts, "nada que traer") // idioma: no (se guarda; al pintarlo, textos.EntregaEGuardado)
 	}
 	s := strings.Join(parts, ", ")
 	if p.detail != "" {

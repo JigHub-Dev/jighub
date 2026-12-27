@@ -10,9 +10,11 @@ import (
 
 	"jighub/internal/audit"
 	"jighub/internal/authz"
+	"jighub/internal/idioma"
 	"jighub/internal/issues"
 	"jighub/internal/porque"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 	"jighub/internal/web/vistas/vrevision"
 )
@@ -21,11 +23,11 @@ import (
 // issues (project.land) y es una persona, que además las ordena; suelta esa misma gente o quien responde por el agente que lo tiene.
 
 func init() {
-	vbase.AuditLabels[audit.QueueAttemptErased] = "Borró el texto de un intento de la cola de agentes"
-	vbase.AuditLabels[audit.QueuePaused] = "Pausó el reparto de la cola de agentes"
-	vbase.AuditLabels[audit.QueueResumed] = "Reanudó el reparto de la cola de agentes"
-	vbase.AuditLabels[audit.PlanPaused] = "Pausó un plan de la cola de agentes"
-	vbase.AuditLabels[audit.PlanResumed] = "Reanudó un plan de la cola de agentes"
+	vbase.AuditLabels[audit.QueueAttemptErased] = "Borró el texto de un intento de la cola de agentes" // idioma: no (AuditLabels es de otra zona; traducción en textos)
+	vbase.AuditLabels[audit.QueuePaused] = "Pausó el reparto de la cola de agentes"                    // idioma: no (AuditLabels es de otra zona; traducción en textos)
+	vbase.AuditLabels[audit.QueueResumed] = "Reanudó el reparto de la cola de agentes"                 // idioma: no (AuditLabels es de otra zona; traducción en textos)
+	vbase.AuditLabels[audit.PlanPaused] = "Pausó un plan de la cola de agentes"                        // idioma: no (AuditLabels es de otra zona; traducción en textos)
+	vbase.AuditLabels[audit.PlanResumed] = "Reanudó un plan de la cola de agentes"                     // idioma: no (AuditLabels es de otra zona; traducción en textos)
 }
 
 // SweepQueue devuelve a la cola lo que pasó su plazo; lo llama la pasada de fondo (jobs.WithQueueSweep).
@@ -37,12 +39,13 @@ func (s *Server) whyNobody(ctx context.Context, ref vbase.ProjectRef, u *store.U
 	if !token {
 		viewer = actorOf(u)
 	}
-	return porque.Sources{Issues: s.issues, Q: s.q, Authz: s.authz, Limits: s.agentLimits}.Explain(ctx, viewer, ref.Project, convProject(ref), items)
+	return porque.Sources{Issues: s.issues, Q: s.q, Authz: s.authz, Limits: s.agentLimits, ForViewer: true}.Explain(ctx, viewer, ref.Project, convProject(ref), items)
 }
 
 // issueQueueWhy pone en q por qué nadie toma el issue n, que está libre en la cola.
+// issueQueueWhy la llama la ficha, que ya devolvió a la cola lo caducado.
 func (s *Server) issueQueueWhy(ctx context.Context, ref vbase.ProjectRef, u *store.User, n int, q *vbase.IssueQueueState) error {
-	items, err := s.issues.Queue(ctx, convProject(ref))
+	items, err := s.issues.QueueNow(ctx, convProject(ref))
 	if err != nil {
 		return err
 	}
@@ -51,7 +54,7 @@ func (s *Server) issueQueueWhy(ctx context.Context, ref vbase.ProjectRef, u *sto
 		return nil
 	}
 	if it := items[k]; !it.Exhausted() || it.Changed { // que está agotado ya lo dice la ficha
-		q.Waiting = it.Waiting()
+		q.Waiting = it.WaitingIn(ctx)
 	}
 	why, err := s.whyNobody(ctx, ref, u, items[k:k+1])
 	q.Why = why[n]
@@ -64,7 +67,7 @@ func (s *Server) agentQueuePage(w http.ResponseWriter, r *http.Request, ref vbas
 		s.notFound(w, r)
 		return
 	}
-	pg, err := s.issuePage0(ctx, ref, u, "Cola de agentes", vbase.Crumb{Label: "Cola de agentes"})
+	pg, err := s.issuePage0(ctx, ref, u, textos.RevisionCompararColaDeAgentes.T(ctx), vbase.Crumb{Label: textos.RevisionCompararColaDeAgentes.T(ctx)})
 	if err != nil {
 		s.jigdFail(w, r, err)
 		return
@@ -74,12 +77,12 @@ func (s *Server) agentQueuePage(w http.ResponseWriter, r *http.Request, ref vbas
 	}
 	items, err := s.issues.Queue(ctx, convProject(ref))
 	if err != nil {
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer la cola", err.Error())
+		s.fail(w, r, http.StatusInternalServerError, textos.RevisionCompararColaNoLeimos.T(ctx), err.Error())
 		return
 	}
 	limits, err := s.issues.QueueLimits(ctx, convProject(ref))
 	if err != nil {
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer la cola", err.Error())
+		s.fail(w, r, http.StatusInternalServerError, textos.RevisionCompararColaNoLeimos.T(ctx), err.Error())
 		return
 	}
 	open := !ref.Project.ArchivedAt.Valid
@@ -90,7 +93,7 @@ func (s *Server) agentQueuePage(w http.ResponseWriter, r *http.Request, ref vbas
 		s.logErr(r, err)
 	}
 	if vm.Stopped, err = s.issues.BreakerStops(ctx, convProject(ref)); err != nil {
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer la cola", err.Error())
+		s.fail(w, r, http.StatusInternalServerError, textos.RevisionCompararColaNoLeimos.T(ctx), err.Error())
 		return
 	}
 	if vm.Triage {
@@ -100,7 +103,7 @@ func (s *Server) agentQueuePage(w http.ResponseWriter, r *http.Request, ref vbas
 			}
 			history, err := s.issues.Attempts(ctx, convProject(ref), i.Number)
 			if err != nil {
-				s.fail(w, r, http.StatusInternalServerError, "No pudimos leer la cola", err.Error())
+				s.fail(w, r, http.StatusInternalServerError, textos.RevisionCompararColaNoLeimos.T(ctx), err.Error())
 				return
 			}
 			vm.Exhausted = append(vm.Exhausted, vrevision.ExhaustedRow{Item: i, History: history})
@@ -166,11 +169,11 @@ func (s *Server) agentQueuePause(w http.ResponseWriter, r *http.Request, ref vba
 	}
 	if err != nil {
 		if errors.Is(err, issues.ErrQueuePauseReason) {
-			s.fail(w, r, http.StatusUnprocessableEntity, "No se pausó", vbase.Capitalize(err.Error())+".")
+			s.fail(w, r, http.StatusUnprocessableEntity, textos.RevisionCompararColaNoSePauso.T(ctx), vbase.Capitalize(idioma.Mensaje(ctx, err))+".")
 			return
 		}
 		s.logErr(r, err)
-		s.fail(w, r, http.StatusInternalServerError, "No se guardó", "Es un fallo nuestro; inténtalo de nuevo.")
+		s.fail(w, r, http.StatusInternalServerError, textos.RevisionCompararNoSeGuardo.T(ctx), textos.RevisionCompararFalloNuestro.T(ctx))
 		return
 	}
 	if changed {
@@ -188,7 +191,7 @@ func (s *Server) agentQueueRetry(w http.ResponseWriter, r *http.Request, ref vba
 		return
 	}
 	if err := r.ParseForm(); err != nil {
-		s.fail(w, r, http.StatusBadRequest, "No se devolvió", "No pudimos leer el formulario.")
+		s.fail(w, r, http.StatusBadRequest, textos.RevisionCompararColaNoSeDevolvio.T(r.Context()), textos.RevisionCompararNoLeimosFormulario.T(r.Context()))
 		return
 	}
 	var numbers []int
@@ -204,7 +207,7 @@ func (s *Server) agentQueueRetry(w http.ResponseWriter, r *http.Request, ref vba
 		flash = "cola-devolver-marca"
 	case err != nil:
 		s.logErr(r, err)
-		s.fail(w, r, http.StatusInternalServerError, "No se guardó", "Es un fallo nuestro; inténtalo de nuevo.")
+		s.fail(w, r, http.StatusInternalServerError, textos.RevisionCompararNoSeGuardo.T(r.Context()), textos.RevisionCompararFalloNuestro.T(r.Context()))
 		return
 	case len(res.Failed) > 0:
 		flash = "cola-devueltos-parte"

@@ -49,7 +49,7 @@ func (w *Watcher) recordDiary(ctx context.Context, p store.Project, ev jigd.Even
 		}
 	case ev.Type == "land_entered" && ev.CheckSkipped != "" && ev.Tx != 0:
 		if err := w.Q.RecordCheckSkip(ctx, store.RecordCheckSkipParams{ProjectID: p.ID, Tx: int64(ev.Tx), Reason: ev.CheckSkipped, SeenMs: ev.TimeUnixMs}); err != nil {
-			return fmt.Errorf("motivo de @%d sin comprobar: %w", ev.Tx, err)
+			return fmt.Errorf("motivo de @%d sin comprobar: %w", ev.Tx, err) // idioma: no: registro
 		}
 	}
 	return nil
@@ -99,7 +99,7 @@ func (w *Watcher) uncheckedEvents(ctx context.Context, p store.Project, st *proj
 			}
 		}
 		if res.More && res.Cursor <= *st.diary {
-			return fmt.Errorf("el diario quedó incompleto: no avanza de página (%d)", res.Cursor)
+			return fmt.Errorf("el diario quedó incompleto: no avanza de página (%d)", res.Cursor) // idioma: no: registro
 		}
 		if err := w.saveDiaryCursor(ctx, p, st, res.Cursor); err != nil {
 			return err
@@ -120,7 +120,7 @@ func (w *Watcher) saveDiaryCursor(ctx context.Context, p store.Project, st *proj
 		return nil
 	}
 	if err := w.Q.SaveDiaryCursor(ctx, store.SaveDiaryCursorParams{ProjectID: p.ID, Seq: seq}); err != nil {
-		return fmt.Errorf("cursor del diario: %w", err)
+		return fmt.Errorf("cursor del diario: %w", err) // idioma: no: registro
 	}
 	st.diarySaved = seq
 	return nil

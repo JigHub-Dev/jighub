@@ -83,7 +83,7 @@ func (c *Client) linkState(ctx context.Context, project string) linkedSeen {
 }
 
 // ErrNotUnlinkable: el proyecto no está enlazado (o ya se desenlazó), o el jigd es anterior a la 308.
-var ErrNotUnlinkable = errors.New("jigd: el proyecto no se puede desenlazar")
+var ErrNotUnlinkable = errors.New("jigd: el proyecto no se puede desenlazar") // idioma: no, quien llama pone su texto
 
 // Unlink desenlaza el proyecto de su origen: deja de recibir subidas y admite cambios propios. No tiene vuelta atrás.
 func (c *Client) Unlink(ctx context.Context, project string) error {

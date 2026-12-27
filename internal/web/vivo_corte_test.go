@@ -35,7 +35,7 @@ func TestOpenStreamsStopWhenAccessIsLost(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	bandeja := e.abre(t, "/para-mirar/eventos", nil)
+	bandeja := e.abre(t, "/avisos/eventos", nil)
 	proyecto := e.abre(t, "/otra/miembros/eventos", nil)
 	bandeja.hasta(t, "retry: 3000", time.Second)
 	proyecto.hasta(t, "retry: 3000", time.Second)

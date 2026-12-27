@@ -17,6 +17,7 @@ import (
 	"jighub/internal/audit"
 	"jighub/internal/authz"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // ApprovalSince es desde cuándo exige la organización aprobar los tokens; cero: no lo exige.
@@ -34,7 +35,7 @@ func (s *Service) ApprovalSince(ctx context.Context, c accounts.Caller, org stor
 // SetApprovalRequired enciende o apaga la exigencia. Apagarla deja entrar lo que esperaba.
 func (s *Service) SetApprovalRequired(ctx context.Context, c accounts.Caller, org store.Organization, on bool) error {
 	if !c.Actor.IsHuman() || c.Actor.Token != nil {
-		return &accounts.Error{Kind: accounts.KindForbidden, Msg: "Las reglas de la organización se cambian en la web."}
+		return refuse(accounts.KindForbidden, textos.CuentasTokensReglasEnWeb)
 	}
 	ctx = seeing(ctx, []uuid.UUID{org.ID})
 	tx, err := s.pool.Begin(ctx)
@@ -69,9 +70,9 @@ func (s *Service) SetApprovalRequired(ctx context.Context, c accounts.Caller, or
 // política de CI.
 func (s *Service) ApproveOrgAccess(ctx context.Context, c accounts.Caller, org store.Organization, id uuid.UUID) error {
 	if !c.Actor.IsHuman() {
-		return &accounts.Error{Kind: accounts.KindForbidden, Msg: "Aprobar un acceso lo hace una persona."}
+		return refuse(accounts.KindForbidden, textos.CuentasTokensApruebaPersona)
 	}
-	gone := &accounts.Error{Kind: accounts.KindNotFound, Msg: "Ese acceso no está esperando aprobación en esta organización."}
+	gone := refuse(accounts.KindNotFound, textos.CuentasTokensNoEsperaAprobar)
 	ctx = seeing(ctx, []uuid.UUID{org.ID})
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {

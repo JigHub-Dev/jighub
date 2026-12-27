@@ -21,7 +21,7 @@ No tienes que subir nada ni tener un agente. Haz esto:
 3. Trae el proyecto (paso 5). En su página, **Descargar** y **Trabajar en tu máquina** enseña las órdenes ya con su nombre.
 4. Coge una tarea: abre un issue y pulsa **Me encargo**.
 5. Pide una carpeta, trabaja en ella y entrega desde ahí con `jig land "cierra #12: por qué"`, con el número del issue. Después, `jig release`.
-6. Lo que entraste sale en el [Tronco](/ayuda/tronco) con su número `@N`. Lo que te revisen llega a [Para mirar](/para-mirar).
+6. Lo que entraste sale en el [Tronco](/ayuda/tronco) con su número `@N`. Lo que te revisen llega a [Avisos](/avisos).
 
 Si el proyecto no aparece o `jig clone` dice que no tienes acceso, falta pulsar **Aceptar** o que te den el rol.
 
@@ -132,7 +132,7 @@ Para que trabaje por issues, revise o cuide las dependencias, copia [tres agente
 
 ## 8. Invita a tu equipo
 
-En tu proyecto, **Ajustes**, **Acceso**: crea un enlace de invitación, elige **Contribuidor** y mándaselo por donde quieras. Cada enlace vale para una persona y vence a los 7 días. Quien lo abre crea su cuenta, pulsa **Aceptar** y sigue el apartado [Si te invitaron a un proyecto que ya existe](#si-te-invitaron-a-un-proyecto-que-ya-existe).
+En tu proyecto, **Ajustes > Quién puede > Acceso**: crea un enlace de invitación, elige **Contribuidor** y mándaselo por donde quieras. Cada enlace vale para una persona y vence a los 7 días. Quien lo abre crea su cuenta, pulsa **Aceptar** y sigue el apartado [Si te invitaron a un proyecto que ya existe](#si-te-invitaron-a-un-proyecto-que-ya-existe).
 
 {{atajo_jh}}
 

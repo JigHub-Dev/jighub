@@ -2,10 +2,14 @@ package vcodigo
 
 import (
 	"bytes"
-	"jighub/internal/escritura"
+	"context"
 	"strconv"
 	"strings"
 	"unicode/utf8"
+
+	"jighub/internal/escritura"
+	"jighub/internal/idioma"
+	"jighub/internal/textos"
 )
 
 const (
@@ -19,15 +23,18 @@ func ModeExec(mode string) bool {
 	return err == nil && n&0o111 != 0
 }
 
-const MsgEditTooBig = "El archivo pesa más de 1 MiB: el editor web solo abre archivos de texto de hasta ese tamaño."
+var MsgEditTooBig = textos.CodigoEditarPesaDemasiado.En(idioma.ES)
 
-// editableText dice por qué un contenido no se puede editar como texto; vacío si sí.
-func EditableText(b []byte) string {
+// editableText dice por qué un contenido no se puede editar como texto; vacío si sí. En español.
+func EditableText(b []byte) string { return EditableTextIn(idioma.Con(context.Background(), "es"), b) }
+
+// EditableTextIn es EditableText en el idioma de ctx.
+func EditableTextIn(ctx context.Context, b []byte) string {
 	switch {
 	case len(b) > MaxEditBytes:
-		return MsgEditTooBig
+		return textos.CodigoEditarPesaDemasiado.T(ctx)
 	case bytes.IndexByte(b, 0) >= 0 || !utf8.Valid(b):
-		return "Es un archivo binario o no está en UTF-8: el editor web solo abre texto."
+		return textos.CodigoEditarBinario.T(ctx)
 	}
 	return ""
 }

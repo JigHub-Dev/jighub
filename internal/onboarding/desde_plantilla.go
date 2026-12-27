@@ -29,11 +29,13 @@ import (
 	"jighub/internal/campoerr"
 	"jighub/internal/claves"
 	"jighub/internal/copiarajustes"
+	"jighub/internal/idioma"
 	"jighub/internal/jigd"
 	"jighub/internal/llaves"
 	"jighub/internal/reservas"
 	"jighub/internal/rls"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // Acciones de auditoría de las plantillas de proyecto.
@@ -63,21 +65,21 @@ func (s *Service) templates() (templateJigd, error) {
 	if tj, ok := s.JD.(templateJigd); ok {
 		return tj, nil
 	}
-	return nil, &Failure{Code: CodeJigd, Msg: "Ahora mismo no se puede crear desde una plantilla."}
+	return nil, textos.EntregaAConTexto(&Failure{Code: CodeJigd, Msg: textos.EntregaBPlantillaNoAhora.En(idioma.ES)}, textos.EntregaBPlantillaNoAhora)
 }
 
 // errNoTemplate es la única respuesta para lo que no existe, no es plantilla o la persona no puede leer: así una plantilla ajena
 // no se distingue de una que no hay.
 // El campo de `error.details` cuando lo que no vale es la plantilla o la visibilidad pedida para su copia.
 var (
-	badTemplate      = campoerr.Dato{Field: "template", Expected: "una plantilla que se pueda copiar entera"}
-	badAboveTemplate = campoerr.Dato{Field: "visibility", Expected: "como mucho la de la plantilla"}
+	badTemplate      = campoerr.Dato{Field: "template", Expected: "una plantilla que se pueda copiar entera"} // idioma: no (detalle para la API)
+	badAboveTemplate = campoerr.Dato{Field: "visibility", Expected: "como mucho la de la plantilla"}          // idioma: no (detalle para la API)
 )
 
-var errNoTemplate = &accounts.Error{Kind: accounts.KindNotFound, Msg: "Esa plantilla no existe o no puedes leerla."}
+var errNoTemplate = textos.EntregaAConTexto(&accounts.Error{Kind: accounts.KindNotFound, Msg: textos.EntregaBSinPlantilla.En(idioma.ES)}, textos.EntregaBSinPlantilla)
 
 // errTemplateWrite solo se le dice a quien ya la lee, así que no descubre nada.
-var errTemplateWrite = &accounts.Error{Kind: accounts.KindForbidden, Msg: "Esa plantilla no es pública: usarla pide permiso de escritura en ella, igual que derivarla."}
+var errTemplateWrite = textos.EntregaAConTexto(&accounts.Error{Kind: accounts.KindForbidden, Msg: textos.EntregaBPlantillaEscritura.En(idioma.ES)}, textos.EntregaBPlantillaEscritura)
 
 // mayUseTemplate dice si quien ya lee la plantilla puede además usarla: una que no es pública pide escribir en ella.
 func (s *Service) mayUseTemplate(ctx context.Context, actor authz.Actor, p store.Project) bool {
@@ -88,7 +90,7 @@ func (s *Service) mayUseTemplate(ctx context.Context, actor authz.Actor, p store
 func (s *Service) SetProjectTemplate(ctx context.Context, c accounts.Caller, p store.Project, on bool) error {
 	ctx = rls.WithOrg(ctx, p.OrgID)
 	if !s.Authz.Can(ctx, c.Actor, authz.ProjectSettings, authz.ProjectRes(p)) {
-		return forbidden("Marcar un proyecto como plantilla es de quien lo mantiene.")
+		return forbiddenB(textos.EntregaBMarcarPlantilla)
 	}
 	return s.tx(ctx, &p.OrgID, func(q *store.Queries) error {
 		is, err := q.IsProjectTemplate(ctx, p.ID)
@@ -119,7 +121,7 @@ type ProjectTemplate struct {
 // ListProjectTemplates son las plantillas de esas organizaciones y las públicas, solo las que actor puede usar. Para usar una que
 // no es pública, además el proyecto nuevo tiene que ser de su misma organización.
 func (s *Service) ListProjectTemplates(ctx context.Context, actor authz.Actor, orgs []uuid.UUID) ([]ProjectTemplate, error) {
-	rows, err := s.Q.ListProjectTemplates(rls.Maintenance(ctx, "plantillas: las de la organización y las públicas de cualquiera, filtradas por quién puede leer"), orgs)
+	rows, err := s.Q.ListProjectTemplates(rls.Maintenance(ctx, "plantillas: las de la organización y las públicas de cualquiera, filtradas por quién puede leer"), orgs) // idioma: no (registro)
 	if err != nil {
 		return nil, err
 	}
@@ -169,7 +171,11 @@ func (s *Service) templateSource(ctx context.Context, actor authz.Actor, orgSlug
 
 var visibilityRank = map[string]int{authz.VisPrivate: 0, authz.VisInternal: 1, authz.VisPublic: 2}
 
-var visibilityName = map[string]string{authz.VisPrivate: "privada", authz.VisInternal: "interna", authz.VisPublic: "pública"}
+var visibilityName = map[string]idioma.Texto{authz.VisPrivate: textos.EntregaBVisPrivada, authz.VisInternal: textos.EntregaBVisInterna, authz.VisPublic: textos.EntregaBVisPublica}
+
+func invalidEntregaB(f textos.EntregaAFrase) error {
+	return textos.EntregaAConFrase(invalid("%s", f.ES()), f)
+}
 
 // NewFromTemplate es lo que se pide para crear un proyecto desde una plantilla.
 type NewFromTemplate struct {
@@ -187,6 +193,18 @@ type FromTemplate struct {
 	Project   store.Project
 	Skipped   []string // archivos de la plantilla que no se copian porque suelen llevar secretos
 	NotCopied []string // ajustes que no se pudieron poner en el proyecto ya creado, en frases para quien lo creó
+	said      []textos.EntregaAFrase
+}
+
+// NotCopiedIn es NotCopied en el idioma de ctx; NotCopied va en español, que es lo que recibe la API.
+func (f FromTemplate) NotCopiedIn(ctx context.Context) []string { return saidEntregaB(ctx, f.said) }
+
+func saidEntregaB(ctx context.Context, list []textos.EntregaAFrase) []string {
+	var out []string
+	for _, f := range list {
+		out = append(out, f(ctx))
+	}
+	return out
 }
 
 // templateContent es lo que se copia de una plantilla, ya leído.
@@ -246,13 +264,15 @@ func (s *Service) CreateFromTemplate(ctx context.Context, c accounts.Caller, in 
 	}
 	// Lo que no es público no sale de su organización.
 	if src.OrgID != in.Org.ID && src.Visibility != authz.VisPublic {
-		return out, forbidden("Esa plantilla no es pública: solo sirve para crear proyectos en su propia organización.")
+		return out, forbiddenB(textos.EntregaBPlantillaSuOrg)
 	}
 	if unsaid && visibilityRank[in.Visibility] > visibilityRank[src.Visibility] {
 		in.Visibility = src.Visibility
 	}
 	if visibilityRank[in.Visibility] > visibilityRank[src.Visibility] {
-		return out, campoerr.Con(invalid("El proyecto no puede ser más visible que la plantilla, que es %s.", visibilityName[src.Visibility]), badAboveTemplate)
+		return out, campoerr.Con(invalidEntregaB(func(ctx context.Context) string {
+			return textos.EntregaBMasVisible.T(ctx, visibilityName[src.Visibility].T(ctx))
+		}), badAboveTemplate)
 	}
 	slug, preferred, err := s.checkFree(ctx, in.Org, in.Name)
 	if err != nil {
@@ -272,10 +292,10 @@ func (s *Service) CreateFromTemplate(ctx context.Context, c accounts.Caller, in 
 	if err != nil {
 		return out, err
 	}
-	var notCopied []string
+	var notCopied []textos.EntregaAFrase
 	// Como al subirla: un agente la pone solo con authz.ProjectImage. Sin la marca ni se cuenta su peso; con ella se decide sobre el
 	// proyecto ya registrado.
-	const noImage = "La imagen de la plantilla no se copió: un agente necesita project.image en su token, trabajar en el proyecto nuevo y que quien responde por él también pueda."
+	noImage := textos.EntregaAFrase(textos.EntregaBImagenNoCopiada.T)
 	if tpl.cover != nil && !c.Actor.IsHuman() && (c.Actor.Token == nil || !c.Actor.Token.Permissions[authz.ProjectImage]) {
 		tpl.cover = nil
 		notCopied = append(notCopied, noImage)
@@ -299,7 +319,8 @@ func (s *Service) CreateFromTemplate(ctx context.Context, c accounts.Caller, in 
 	}()
 	res, err := s.take(ctx, reservas.Request{Org: in.Org.ID, Slug: slug, JigdProject: preferred, By: c.Actor.ID})
 	if errors.Is(err, reservas.ErrCooling) {
-		return out, conflict("%s", err)
+		cooling := err
+		return out, textos.EntregaAConFrase(conflict("%s", cooling), func(ctx context.Context) string { return textos.EntregaAMensaje(ctx, cooling) })
 	}
 	if errors.Is(err, reservas.ErrTaken) {
 		return out, nameUnavailable(slug, in.Org)
@@ -361,7 +382,7 @@ func (s *Service) CreateFromTemplate(ctx context.Context, c accounts.Caller, in 
 			in.Visibility = limit
 		}
 		if visibilityRank[in.Visibility] > visibilityRank[limit] {
-			return campoerr.Con(invalid("La plantilla pasó a ser %s mientras se creaba el proyecto, que no puede ser más visible que ella.", visibilityName[limit]), badAboveTemplate)
+			return campoerr.Con(invalidEntregaB(func(ctx context.Context) string { return textos.EntregaBPasoASer.T(ctx, visibilityName[limit].T(ctx)) }), badAboveTemplate)
 		}
 		if err = reservas.Claim(ctx, q, s.Quota, res); err != nil {
 			return accounts.AsQuotaError(err)
@@ -397,24 +418,25 @@ func (s *Service) CreateFromTemplate(ctx context.Context, c accounts.Caller, in 
 	s.registered(ctx, p)
 	published = p.Visibility == authz.VisPublic
 	notCopied = append(notCopied, s.copyOrgSettings(ctx, c, in.Org, src, p)...)
-	return FromTemplate{Project: p, Skipped: tpl.skipped, NotCopied: notCopied}, nil
+	return FromTemplate{Project: p, Skipped: tpl.skipped, NotCopied: saidEntregaB(textos.EntregaAES(), notCopied), said: notCopied}, nil
 }
 
 // copyOrgSettings pone en el proyecto recién creado lo que solo se hereda dentro de la organización de la plantilla: los valores
 // de sus propiedades y, si quien crea la administra, sus referencias automáticas (llevan direcciones internas). Lo hace
 // internal/copiarajustes, con los permisos de quien crea comprobados otra vez. El proyecto ya existe: lo que no salga se devuelve
 // en frases. Lo que quien crea no puede ver no se menciona.
-func (s *Service) copyOrgSettings(ctx context.Context, c accounts.Caller, org store.Organization, src, p store.Project) []string {
+func (s *Service) copyOrgSettings(ctx context.Context, c accounts.Caller, org store.Organization, src, p store.Project) []textos.EntregaAFrase {
 	if src.OrgID != p.OrgID {
 		return nil
 	}
-	const later = "Cópialos después en «Copiar ajustes», desde la lista de proyectos de la organización."
 	// Como en «Copiar ajustes»: un agente necesita poder ajustar la plantilla y el proyecto nuevo, él y quien responde por él.
 	if !c.Actor.IsHuman() && !(s.Authz.CanBacked(ctx, c.Actor, authz.ProjectSettings, authz.ProjectRes(src)) &&
 		s.Authz.CanBacked(ctx, c.Actor, authz.ProjectSettings, authz.ProjectRes(p))) {
-		return []string{"No se copiaron las referencias automáticas ni las propiedades: un agente necesita project.settings en la plantilla y en el proyecto nuevo, y que quien responde por él también pueda."}
+		return []textos.EntregaAFrase{textos.EntregaBAjustesAgente.T}
 	}
-	failed := []string{"No se pudieron copiar las referencias automáticas ni las propiedades. " + later}
+	failed := []textos.EntregaAFrase{func(ctx context.Context) string {
+		return textos.EntregaBAjustesNoSePudo.T(ctx, textos.EntregaBCopialosDespues.T(ctx))
+	}}
 	role, err := s.Authz.OrgRole(ctx, c.Actor, org.ID)
 	if err != nil {
 		slog.ErrorContext(ctx, "plantilla: no se pudo leer el rol para copiar ajustes", "proyecto", p.Slug, "error", err)
@@ -435,13 +457,14 @@ func (s *Service) copyOrgSettings(ctx context.Context, c accounts.Caller, org st
 		slog.ErrorContext(ctx, "plantilla: no se pudieron copiar los ajustes", "proyecto", p.Slug, "error", err)
 		return failed
 	}
-	var out []string
+	var out []textos.EntregaAFrase
 	for _, r := range rep.Results {
-		if r.Error != "" {
-			out = append(out, "No se copiaron las referencias automáticas ni las propiedades: "+r.Error)
+		if why := r.Error; why != "" {
+			out = append(out, func(ctx context.Context) string { return textos.EntregaBAjustesNo.T(ctx, why) })
 		}
-		out = append(out, r.Failed...)
-		out = append(out, r.Skipped...)
+		for _, line := range append(slices.Clone(r.Failed), r.Skipped...) {
+			out = append(out, func(context.Context) string { return line })
+		}
 	}
 	return out
 }
@@ -570,10 +593,20 @@ func some(list []string) string {
 	if len(list) <= 5 {
 		return strings.Join(list, ", ")
 	}
-	return fmt.Sprintf("%s y %d más", strings.Join(list[:5], ", "), len(list)-5)
+	return textos.EntregaBYNMas.T(textos.EntregaAES(), strings.Join(list[:5], ", "), len(list)-5)
 }
 
-const templateTooBig = "La plantilla es demasiado grande: se copian como mucho %d archivos y unos 2,8 MB de contenido."
+// someEntregaB es some en el idioma de ctx.
+func someEntregaB(ctx context.Context, list []string) string {
+	if len(list) <= 5 {
+		return strings.Join(list, ", ")
+	}
+	return textos.EntregaBYNMas.T(ctx, strings.Join(list[:5], ", "), len(list)-5)
+}
+
+func templateTooBig(ctx context.Context) string {
+	return textos.EntregaBPlantillaGrande.T(ctx, TemplateMaxFiles)
+}
 
 // readTemplate lee lo que se copia: los archivos de la punta, fijada de antemano, y los ajustes. Quien llama ya comprobó que la
 // persona puede leer la plantilla.
@@ -591,7 +624,7 @@ func (s *Service) readTemplate(ctx context.Context, tj templateJigd, src store.P
 	out.tx = info.Tip
 	entries, err := walkTree(ctx, tj, src.JigdProject, out.tx)
 	if errors.Is(err, errTooManyEntries) {
-		return out, campoerr.Con(invalid(templateTooBig, TemplateMaxFiles), badTemplate)
+		return out, campoerr.Con(invalidEntregaB(templateTooBig), badTemplate)
 	}
 	if err != nil {
 		return out, jigdFailure(err)
@@ -614,11 +647,13 @@ func (s *Service) readTemplate(ctx context.Context, tj templateJigd, src store.P
 	}
 	switch {
 	case len(links) > 0:
-		return out, campoerr.Con(invalid("La plantilla tiene enlaces simbólicos (%s) y no se pueden copiar. Quítalos de la plantilla.", some(links)), badTemplate)
+		return out, campoerr.Con(invalidEntregaB(func(ctx context.Context) string {
+			return textos.EntregaBPlantillaEnlaces.T(ctx, someEntregaB(ctx, links))
+		}), badTemplate)
 	case len(keep) == 0:
-		return out, campoerr.Con(invalid("La plantilla no tiene archivos que copiar."), badTemplate)
+		return out, campoerr.Con(invalidEntregaB(textos.EntregaBPlantillaVacia.T), badTemplate)
 	case request > templateMaxRequest:
-		return out, campoerr.Con(invalid(templateTooBig, TemplateMaxFiles), badTemplate)
+		return out, campoerr.Con(invalidEntregaB(templateTooBig), badTemplate)
 	}
 	var leaked []string
 	key, err := llaves.Cargar(ctx, s.Pool, s.MasterKey, llaves.Huellas, func(m []byte) ([]byte, error) { return claves.Key(m), nil })
@@ -644,7 +679,9 @@ func (s *Service) readTemplate(ctx context.Context, tj templateJigd, src store.P
 		out.files = append(out.files, jigd.SourceFile{Path: e.Path, Content: data, Executable: executable(e.Mode)})
 	}
 	if len(leaked) > 0 {
-		return out, campoerr.Con(invalid("No se creó: la plantilla tiene lo que parece una clave en %s. Quítala de la plantilla o, si no lo es, márcala como falso positivo en sus claves.", some(leaked)), badTemplate)
+		return out, campoerr.Con(invalidEntregaB(func(ctx context.Context) string {
+			return textos.EntregaBPlantillaConClave.T(ctx, someEntregaB(ctx, leaked))
+		}), badTemplate)
 	}
 	out.digest = treeDigest(keep)
 	// Borrado y vuelto a crear mientras se leía: lo leído no vale.

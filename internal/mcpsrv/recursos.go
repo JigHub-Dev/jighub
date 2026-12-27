@@ -32,8 +32,6 @@ var fixedResources = []struct {
 }{
 	{"mi-trabajo", "Mi trabajo", "Quién eres, tus issues abiertos, revisiones pedidas, avisos y proyectos (como my_work).",
 		func(s *session, ctx context.Context) (string, error) { return s.myWork(ctx, myWorkInput{}) }},
-	{"por-revisar", "Qué me toca revisar", "La cola de revisión de tu cuenta, lo que más urge primero (como review_queue).",
-		func(s *session, ctx context.Context) (string, error) { return s.reviewQueue(ctx, reviewQueueInput{}) }},
 }
 
 // resourceKinds son las plantillas: jighub://{org}/{proyecto}/<kind>/<variable>.

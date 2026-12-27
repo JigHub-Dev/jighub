@@ -28,9 +28,11 @@ import (
 
 	"jighub/internal/api"
 	"jighub/internal/authz"
+	"jighub/internal/idioma"
 	"jighub/internal/jigd"
 	"jighub/internal/obs"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/tope"
 	"jighub/internal/web/vistas/vbase"
 )
@@ -219,7 +221,7 @@ type errDescargaGrande struct {
 	Files int
 }
 
-func (e *errDescargaGrande) Error() string { return "la descarga pasa el tope" }
+func (e *errDescargaGrande) Error() string { return "la descarga pasa el tope" } // idioma: no (error interno, va al registro)
 
 // descargaCaminante lista el árbol de una carpeta de @N cuidando los topes. Los `tree` van en paralelo (acotados) y el orden de
 // salida sigue siendo el de los nombres.
@@ -269,7 +271,7 @@ func (c *descargaCaminante) recorre(ctx context.Context, abs, rel string, entrie
 	g, gctx := errgroup.WithContext(ctx)
 	for i, e := range entries {
 		if e.Name == "" || e.Name == "." || strings.ContainsAny(e.Name, "/\x00") || saleDeSuCarpeta(e.Name) {
-			err := fmt.Errorf("jigd devolvió un nombre que no se puede archivar: %q", e.Name)
+			err := fmt.Errorf("jigd devolvió un nombre que no se puede archivar: %q", e.Name) // idioma: no (error interno, va al registro)
 			g.Go(func() error { return err })
 			break
 		}
@@ -302,13 +304,13 @@ func (c *descargaCaminante) recorre(ctx context.Context, abs, rel string, entrie
 				exec = m&0o111 != 0
 			}
 			if e.Hash == nil {
-				err := fmt.Errorf("jigd no dio la huella de %s", path.Join(abs, e.Name))
+				err := fmt.Errorf("jigd no dio la huella de %s", path.Join(abs, e.Name)) // idioma: no (error interno, va al registro)
 				g.Go(func() error { return err })
 				break
 			}
 			out[i] = []descargaItem{{Rel: erel, Kind: e.Kind, Size: size, Exec: exec, Hash: *e.Hash}}
 		default:
-			err := fmt.Errorf("jigd devolvió una entrada de tipo %q en %s", e.Kind, path.Join(abs, e.Name))
+			err := fmt.Errorf("jigd devolvió una entrada de tipo %q en %s", e.Kind, path.Join(abs, e.Name)) // idioma: no (error interno, va al registro)
 			g.Go(func() error { return err })
 		}
 	}
@@ -384,7 +386,7 @@ func (e *escritorTar) File(name string, size int64, exec bool, write func(io.Wri
 		return err
 	}
 	if n != size {
-		return fmt.Errorf("%s: jigd entregó %d bytes y el árbol decía %d", name, n, size)
+		return fmt.Errorf("%s: jigd entregó %d bytes y el árbol decía %d", name, n, size) // idioma: no (error interno, va al registro)
 	}
 	return nil
 }
@@ -428,7 +430,7 @@ func (e *escritorZip) File(name string, size int64, exec bool, write func(io.Wri
 		return err
 	}
 	if n != size {
-		return fmt.Errorf("%s: jigd entregó %d bytes y el árbol decía %d", name, n, size)
+		return fmt.Errorf("%s: jigd entregó %d bytes y el árbol decía %d", name, n, size) // idioma: no (error interno, va al registro)
 	}
 	return nil
 }
@@ -559,11 +561,11 @@ func (s *Server) escribeDescarga(ctx context.Context, project string, tx uint64,
 		}
 		data, ok := f.blobs[it.Hash]
 		if !ok {
-			return fmt.Errorf("%s: jigd no dio su contenido", it.Rel)
+			return fmt.Errorf("%s: jigd no dio su contenido", it.Rel) // idioma: no (error interno, va al registro)
 		}
 		if it.Kind == "symlink" {
 			if len(data) == 0 {
-				return fmt.Errorf("%s: jigd no dio el destino del enlace", it.Rel)
+				return fmt.Errorf("%s: jigd no dio el destino del enlace", it.Rel) // idioma: no (error interno, va al registro)
 			}
 			if err := esc.Symlink(name, string(data)); err != nil {
 				return err
@@ -577,7 +579,7 @@ func (s *Server) escribeDescarga(ctx context.Context, project string, tx uint64,
 	return esc.Close()
 }
 
-var errNoDownloadTrunk = errors.New("el tronco no existe")
+var errNoDownloadTrunk = errors.New("el tronco no existe") // idioma: no (error interno, va al registro)
 
 // downloadTip es la punta del tronco que se descarga; trunk "" es principal.
 func (s *Server) downloadTip(ctx context.Context, p store.Project, trunk string) (uint64, error) {
@@ -647,7 +649,11 @@ func (s *Server) codeDownload(w http.ResponseWriter, r *http.Request, ref vbase.
 
 // archiveTools es lo que la API usa para `GET …/archive/{archive}`: el mismo armado, con los mismos topes y puestos.
 func (s *Server) archiveTools() api.ArchiveTools {
-	return api.ArchiveTools{Serve: s.sirveDescarga, Raw: s.sirveCrudo}
+	serve := func(w http.ResponseWriter, r *http.Request, p store.Project, u *store.User, file, ruta string, no api.ArchiveReply) {
+		// Lo que recibe un programa va en español.
+		s.sirveDescarga(w, r.WithContext(idioma.Con(r.Context(), string(idioma.ES))), p, u, file, ruta, no)
+	}
+	return api.ArchiveTools{Serve: serve, Raw: s.sirveCrudo}
 }
 
 // sirveDescarga arma y envía `file` (un nombre de /descargar/) de la carpeta ruta: lo común del botón Descargar y de la API.
@@ -670,7 +676,7 @@ func (s *Server) sirveDescarga(w http.ResponseWriter, r *http.Request, p store.P
 	atTip := marker == "punta"
 	trunk := jigd.TrunkOf(ctx) // "" es principal
 	if trunk != "" && marker != "" && !atTip {
-		no.Refuse(http.StatusNotFound, "Los marcadores son de principal", "En el tronco "+trunk+" descarga un @N o su punta.")
+		no.Refuse(http.StatusNotFound, textos.EntregaAMarcadoresPrincipal.T(ctx), textos.EntregaAEnTroncoDescarga.T(ctx, trunk))
 		return
 	}
 	cache := cacheSoloPublico(p, cacheInmutable)
@@ -683,7 +689,7 @@ func (s *Server) sirveDescarga(w http.ResponseWriter, r *http.Request, p store.P
 			return
 		}
 		if !found {
-			head, detail := marcadorAusente(marker, names)
+			head, detail := marcadorAusenteIn(r.Context(), marker, names)
 			no.Refuse(http.StatusNotFound, head, detail)
 			return
 		}
@@ -694,7 +700,7 @@ func (s *Server) sirveDescarga(w http.ResponseWriter, r *http.Request, p store.P
 	} else {
 		tip, err := s.downloadTip(ctx, p, trunk)
 		if errors.Is(err, errNoDownloadTrunk) {
-			no.Refuse(http.StatusNotFound, "Ese tronco no existe", "No hay un tronco llamado «"+trunk+"» en este proyecto.")
+			no.Refuse(http.StatusNotFound, textos.EntregaATroncoNoExiste.T(ctx), textos.EntregaANoHayTronco.T(ctx, trunk))
 			return
 		}
 		if err != nil {
@@ -705,7 +711,7 @@ func (s *Server) sirveDescarga(w http.ResponseWriter, r *http.Request, p store.P
 		case atTip:
 			rf, cache = vbase.RefInfo{Tx: tip}, "no-store"
 		case tx > tip && (trunk != "" || !s.yaEntro(ctx, p, tx)):
-			no.Refuse(http.StatusNotFound, "Ese @"+strconv.FormatUint(tx, 10)+" todavía no existe", "El tronco va en @"+strconv.FormatUint(tip, 10)+". Mira la punta o elige un @N entre 1 y @"+strconv.FormatUint(tip, 10)+".")
+			no.Refuse(http.StatusNotFound, textos.EntregaAArrobaNoExiste.T(ctx, tx), textos.EntregaAElTroncoVaEnMismo.T(ctx, tip)+textos.EntregaAEligeEntre.T(ctx, tip))
 			return
 		default:
 			rf = vbase.RefInfo{Tx: tx}
@@ -731,18 +737,18 @@ func (s *Server) sirveDescarga(w http.ResponseWriter, r *http.Request, p store.P
 		obs.CountRateLimited(obs.LimiterDescargas)
 		w.Header().Set("Retry-After", strconv.Itoa(descargaReintento))
 		person, anonymous := s.descargas.cupos()
-		limit := fmt.Sprintf("Se permiten %d a la vez por persona", person)
+		limit := textos.EntregaAVezPorPersona.T(ctx, person)
 		if anonimo && anonymous > 0 {
-			limit += fmt.Sprintf(" y %d sin cuenta en toda la instalación", anonymous)
+			limit += textos.EntregaAYSinCuenta.T(ctx, anonymous)
 		}
-		no.Refuse(http.StatusTooManyRequests, "Hay demasiadas descargas a la vez", limit+". Espera a que termine alguna y vuelve a intentarlo.")
+		no.Refuse(http.StatusTooManyRequests, textos.EntregaAMuchasDescargas.T(ctx), limit+textos.EntregaAEsperaTermine.T(ctx))
 		return
 	}
 	defer s.descargas.salirPersona(quien, anonimo)
 	if !s.descargas.entrar(p.ID) {
 		obs.CountRateLimited(obs.LimiterDescargas)
 		w.Header().Set("Retry-After", strconv.Itoa(descargaReintento))
-		no.Refuse(http.StatusTooManyRequests, "Hay demasiadas descargas a la vez", "Se permiten "+strconv.Itoa(descargaSimultDe(&s.descargas))+" a la vez por proyecto, con un tope para toda la instalación. Vuelve a intentarlo en unos segundos.")
+		no.Refuse(http.StatusTooManyRequests, textos.EntregaAMuchasDescargas.T(ctx), textos.EntregaAVezPorProyecto.T(ctx, descargaSimultDe(&s.descargas)))
 		return
 	}
 	defer s.descargas.salir(p.ID)
@@ -766,7 +772,7 @@ func (s *Server) sirveDescarga(w http.ResponseWriter, r *http.Request, p store.P
 				return
 			}
 			if jigd.IsNotFound(err) || isInvalidArgument(err) {
-				no.Refuse(http.StatusNotFound, "Esa carpeta no existe en @"+strconv.FormatUint(rf.Tx, 10), "Puede que se creara o se borrara en otro cambio. Descarga el proyecto entero o elige otra carpeta.")
+				no.Refuse(http.StatusNotFound, textos.EntregaACarpetaNoExiste.T(ctx, rf.Tx), textos.EntregaACarpetaOtroCambio.T(ctx))
 				return
 			}
 			no.Fail(err)
@@ -790,7 +796,7 @@ func (s *Server) sirveDescarga(w http.ResponseWriter, r *http.Request, p store.P
 		}
 	}
 	if wantBytes > maxBytes || wantFiles > maxFiles {
-		descargaGrande(no, rf.Tx, rel, &errDescargaGrande{Bytes: wantBytes, Files: wantFiles}, maxBytes, maxFiles)
+		descargaGrande(ctx, no, rf.Tx, rel, &errDescargaGrande{Bytes: wantBytes, Files: wantFiles}, maxBytes, maxFiles)
 		return
 	}
 	slug := p.Slug
@@ -816,9 +822,9 @@ func (s *Server) sirveDescarga(w http.ResponseWriter, r *http.Request, p store.P
 		switch {
 		case ctx.Err() != nil:
 		case errors.As(err, &big):
-			descargaGrande(no, rf.Tx, rel, big, maxBytes, maxFiles)
+			descargaGrande(ctx, no, rf.Tx, rel, big, maxBytes, maxFiles)
 		case jigd.IsNotFound(err):
-			no.Refuse(http.StatusNotFound, "El proyecto cambió mientras se preparaba la descarga", "Vuelve a pedirla.")
+			no.Refuse(http.StatusNotFound, textos.EntregaAProyectoCambio.T(ctx), textos.EntregaAVuelveAPedir.T(ctx))
 		default:
 			no.Fail(err)
 		}
@@ -888,19 +894,18 @@ func isInvalidArgument(err error) bool {
 }
 
 // descargaGrande explica el 413: qué pesa, cuál es el tope y qué hacer.
-func descargaGrande(no api.ArchiveReply, tx uint64, rel string, big *errDescargaGrande, maxBytes int64, maxFiles int) {
-	what := "El código de @" + strconv.FormatUint(tx, 10)
+func descargaGrande(ctx context.Context, no api.ArchiveReply, tx uint64, rel string, big *errDescargaGrande, maxBytes int64, maxFiles int) {
+	detail := textos.EntregaAElCodigoDe.T(ctx, tx)
 	if rel != "" {
-		what = "La carpeta " + rel + " en @" + strconv.FormatUint(tx, 10)
+		detail = textos.EntregaALaCarpetaEn.T(ctx, rel, tx)
 	}
-	detail := what + " "
 	if big.Bytes > 0 || big.Files > 0 {
-		detail += "pesa " + vbase.HumanSize(big.Bytes) + " en " + vbase.Plural(big.Files, "archivo", "archivos") + ". "
+		detail += textos.EntregaAPesaEn.T(ctx, idioma.Tamano(ctx, big.Bytes), textos.EntregaAArchivosN.T(ctx, big.Files))
 	} else {
-		detail += "es más grande de lo que se puede armar aquí. "
+		detail += textos.EntregaAMasGrande.T(ctx)
 	}
-	detail += "La descarga tiene un tope de " + vbase.HumanSize(maxBytes) + " y " + vbase.Plural(maxFiles, "archivo", "archivos") + ". Descarga una carpeta más pequeña, o trae el proyecto con la CLI de jig."
-	no.Refuse(http.StatusRequestEntityTooLarge, "Es demasiado grande para descargarlo de una vez", detail)
+	detail += textos.EntregaATopeDescarga.T(ctx, idioma.Tamano(ctx, maxBytes), textos.EntregaAArchivosN.T(ctx, maxFiles))
+	no.Refuse(http.StatusRequestEntityTooLarge, textos.EntregaADemasiadoGrande.T(ctx), detail)
 }
 
 // sirveCrudo manda por trozos el archivo que la API no junta en memoria (GET …/file?format=raw), con los puestos y la memoria de

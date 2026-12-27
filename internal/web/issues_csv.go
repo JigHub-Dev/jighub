@@ -10,8 +10,10 @@ import (
 
 	"github.com/google/uuid"
 
+	"jighub/internal/idioma"
 	"jighub/internal/issues"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 	"jighub/internal/web/vistas/vtrabajo"
 )
@@ -91,14 +93,14 @@ func (s *Server) issueCSV(lim *windowLimiter) func(http.ResponseWriter, *http.Re
 		ctx := r.Context()
 		_, q := issueListQuery(r, u)
 		if q.TooBig {
-			s.fail(w, r, http.StatusBadRequest, "La búsqueda es demasiado larga", issues.ErrFilterTerms.Error())
+			s.fail(w, r, http.StatusBadRequest, textos.IssuesNBusquedaLarga.T(ctx), idioma.Mensaje(ctx, issues.ErrFilterTerms))
 			return
 		}
 		p := convProject(ref)
 		// La primera tanda se lee antes de mandar nada: si falla, se puede decir con una página de error.
 		items, total, err := s.issues.ProjectPage(ctx, p, q, 0, issueCSVChunk)
 		if err != nil {
-			s.fail(w, r, http.StatusInternalServerError, "No pudimos leer los issues", "Es un fallo nuestro; inténtalo de nuevo.")
+			s.fail(w, r, http.StatusInternalServerError, textos.IssuesNNoLeerIssues.T(ctx), textos.IssuesNFalloReintenta.T(ctx))
 			return
 		}
 		out := startCSV(w, "issues-"+ref.Org.Slug+"-"+ref.Project.Slug, issueCSVHeader, total)

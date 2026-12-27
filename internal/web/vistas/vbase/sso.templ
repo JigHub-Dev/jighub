@@ -1,6 +1,7 @@
 package vbase
 
 import (
+	"jighub/internal/textos"
 	"jighub/internal/web/ui"
 )
 
@@ -8,9 +9,9 @@ import (
 templ SsoAddress(value, label, copied string) {
 	<div class="secreto">
 		<code>{ value }</code>
-		<button type="button" class="btn btn-pequeno" data-copiar={ value } data-copiado={ copied } aria-label={ "Copiar " + label }>
+		<button type="button" class="btn btn-pequeno" data-copiar={ value } data-copiado={ copied } aria-label={ textos.EnjambreAccesoCopiar.T(ctx, label) }>
 			@ui.Icon("copy")
-			<span>Copiar</span>
+			<span>{ textos.ComunCopiar.T(ctx) }</span>
 		</button>
 	</div>
 }

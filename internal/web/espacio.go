@@ -17,6 +17,7 @@ import (
 	"jighub/internal/jigd"
 	"jighub/internal/quota"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vadmin"
 	"jighub/internal/web/vistas/vbase"
 )
@@ -37,15 +38,16 @@ func (s *Server) spaceAccount(ctx context.Context, u store.User, o espacio.Owner
 		return vadmin.EspacioCuenta{}, nil, err
 	}
 	used := ov.Used()
-	c := vadmin.EspacioCuenta{Total: quota.Size(used), Stale: ov.Stale, NoRepos: ov.WithoutRepos, Percent: ov.Percent()}
+	size := func(n int64) string { return textos.OrgCTamano(ctx, quota.Size(n)) }
+	c := vadmin.EspacioCuenta{Total: size(used), Stale: ov.Stale, NoRepos: ov.WithoutRepos, Percent: ov.Percent()}
 	if ov.Limit != nil {
 		c.HasLimit = true
-		c.Total += " de " + quota.Size(*ov.Limit)
+		c.Total = textos.OrgCEspacioDe.T(ctx, c.Total, size(*ov.Limit))
 		switch {
 		case used >= *ov.Limit:
-			c.Kind, c.Aviso = "peligro", "Está en el tope: no entran cambios ni adjuntos nuevos. Se puede leer, descargar y borrar."
+			c.Kind, c.Aviso = "peligro", textos.OrgCEspacioLleno.T(ctx)
 		case c.Percent >= 80:
-			c.Kind, c.Aviso = "aviso", "Queda poco sitio. En el tope no entran cambios ni adjuntos nuevos."
+			c.Kind, c.Aviso = "aviso", textos.OrgCEspacioPoco.T(ctx)
 		}
 	}
 	actor := authz.ActorOf(u)
@@ -64,6 +66,10 @@ func (s *Server) spaceAccount(ctx context.Context, u store.User, o espacio.Owner
 		orgSlugs = append(orgSlugs, org.Slug)
 	}
 	var shown int64
+	repo := quota.Code
+	if ov.Stale { // sin jig, la copia para `git clone` va junta con el código
+		repo = quota.Repos
+	}
 	for _, p := range ov.Projects {
 		if slugs[p.OrgID] == "" {
 			continue
@@ -79,15 +85,20 @@ func (s *Server) spaceAccount(ctx context.Context, u store.User, o espacio.Owner
 		if ov.WithoutRepos {
 			continue
 		}
-		f := vadmin.EspacioFila{Name: p.OrgSlug + "/" + p.Slug, Href: "/" + p.OrgSlug + "/" + p.Slug, Detail: "Código e historial", Bytes: p.Bytes}
+		f := vadmin.EspacioFila{Name: p.OrgSlug + "/" + p.Slug, Href: "/" + p.OrgSlug + "/" + p.Slug, Detail: textos.OrgCCodigoHistorial.T(ctx), Bytes: p.Bytes - p.Mirror, Class: repo}
 		if s.authz.Can(ctx, actor, authz.ProjectDelete, authz.ProjectRes(full)) {
-			f.Action, f.ActionHref = "Borrar proyecto", f.Href+"/ajustes/avanzado#bor-t"
+			f.Action, f.ActionHref = textos.OrgCBorrarProyecto.T(ctx), f.Href+"/ajustes/avanzado#bor-t"
 		}
 		shown += f.Bytes
 		c.Filas = append(c.Filas, f)
+		if p.Mirror > 0 {
+			shown += p.Mirror
+			c.Filas = append(c.Filas, vadmin.EspacioFila{Name: f.Name, Href: f.Href, Detail: textos.ProyectoBaseAEspCopiaGit.T(ctx) + ". " + textos.EspacioCopiaGitSeLibera.T(ctx),
+				Bytes: p.Mirror, Action: f.Action, ActionHref: f.ActionHref, Class: quota.GitCopy})
+		}
 		if n := p.Uploads(); n > 0 {
 			shown += n
-			c.Filas = append(c.Filas, vadmin.EspacioFila{Name: f.Name, Href: f.Href, Detail: "Subidas que todavía no entraron", Bytes: n})
+			c.Filas = append(c.Filas, vadmin.EspacioFila{Name: f.Name, Href: f.Href, Detail: textos.OrgCSubidasSinEntrar.T(ctx), Bytes: n, Class: quota.Uploads})
 		}
 	}
 	for _, rel := range ov.Releases {
@@ -99,7 +110,7 @@ func (s *Server) spaceAccount(ctx context.Context, u store.User, o espacio.Owner
 		href := base + "/versiones/" + rel.Tag
 		shown += rel.Bytes
 		c.Filas = append(c.Filas, vadmin.EspacioFila{Name: slugs[p.OrgID] + "/" + p.Slug + " " + rel.Tag, Href: href,
-			Detail: vbase.Plural(rel.Files, "archivo de la versión", "archivos de la versión"), Bytes: rel.Bytes, Action: "Ver versión", ActionHref: href})
+			Detail: textos.OrgCArchivosVersion.T(ctx, rel.Files), Bytes: rel.Bytes, Action: textos.OrgCVerVersion.T(ctx), ActionHref: href, Class: quota.Files})
 	}
 	for _, k := range ov.Packages {
 		p, ok := projects[k.ProjectID]
@@ -109,7 +120,7 @@ func (s *Server) spaceAccount(ctx context.Context, u store.User, o espacio.Owner
 		href := "/" + slugs[p.OrgID] + "/" + p.Slug + "/paquetes/" + k.Format + "/" + url.PathEscape(k.Name)
 		shown += k.Bytes
 		c.Filas = append(c.Filas, vadmin.EspacioFila{Name: "@" + slugs[p.OrgID] + "/" + k.Name, Href: href,
-			Detail: vbase.Plural(k.Versions, "versión de paquete", "versiones de paquete"), Bytes: k.Bytes, Action: "Ver paquete", ActionHref: href})
+			Detail: textos.OrgCVersionesPaquete.T(ctx, k.Versions), Bytes: k.Bytes, Action: textos.OrgCVerPaquete.T(ctx), ActionHref: href, Class: quota.Files})
 	}
 	for _, run := range ov.Runs {
 		p, ok := projects[run.ProjectID]
@@ -119,8 +130,8 @@ func (s *Server) spaceAccount(ctx context.Context, u store.User, o espacio.Owner
 		href := "/" + slugs[p.OrgID] + "/" + p.Slug + "/tareas/ejecuciones"
 		shown += run.Bytes
 		c.Filas = append(c.Filas, vadmin.EspacioFila{Name: slugs[p.OrgID] + "/" + p.Slug, Href: href,
-			Detail: vbase.Plural(run.Runs, "ejecución de tareas", "ejecuciones de tareas") + ": archivos, registros y salidas",
-			Bytes:  run.Bytes, Action: "Ver ejecuciones", ActionHref: href})
+			Detail: textos.OrgCRegistrosSalidas.T(ctx, textos.OrgCEjecucionesTareas.T(ctx, run.Runs)),
+			Bytes:  run.Bytes, Action: textos.OrgCVerEjecuciones.T(ctx), ActionHref: href, Class: quota.Runs})
 	}
 	if only == nil || !o.Person { // en el espacio de quien creó una organización ajena, lo suyo va en «El resto»
 		var person *uuid.UUID
@@ -132,22 +143,21 @@ func (s *Server) spaceAccount(ctx context.Context, u store.User, o espacio.Owner
 			return vadmin.EspacioCuenta{}, nil, err
 		}
 		if ov.Other.Merged > 0 && ov.ExemptMax > 0 {
-			c.Unidas = "Propuestas unidas: " + quota.Size(ov.Other.Merged) + " de archivos que entraron, " + quota.Size(ov.Other.Exempt) +
-				" no cuentan. Dejan de contar hasta " + quota.Size(ov.ExemptMax) + " en total; lo que pase de ahí sigue contando."
+			c.Unidas = textos.OrgCPropuestasUnidas.T(ctx, size(ov.Other.Merged), size(ov.Other.Exempt), size(ov.ExemptMax))
 		}
 		for _, f := range filas {
+			f.Class = quota.Proposals
 			shown += f.Bytes
 			c.Filas = append(c.Filas, f)
 		}
 		for _, f := range []vadmin.EspacioFila{
-			{Name: "Conversación y notas", Detail: "Comentarios, issues, notas de incidente y de versión", Bytes: ov.Other.Texts},
-			{Name: "Fragmentos", Detail: "Tus fragmentos sueltos, sus versiones y sus comentarios", Bytes: ov.Other.Snippets},
-			{Name: "Imágenes y archivos en issues", Detail: "Los que tú o tus agentes pegasteis o importasteis, en cualquier proyecto; se van al eliminar para siempre el texto", Bytes: ov.Other.Images},
-			{Name: "Portadas y wiki", Detail: "Las imágenes de portada de los proyectos y las de sus wikis", Bytes: ov.Other.Covers},
-			{Name: "Imágenes de aplicaciones", Detail: "Logos y capturas de las aplicaciones registradas", Bytes: ov.Other.Logos},
-			{Name: "Fotos de perfil", Detail: "La tuya, las de tus agentes y las imágenes de tu diseño", Bytes: ov.Other.Photos},
-			{Name: "Comprobaciones de CI y análisis", Detail: "Los estados reportados y su historial se liberan al borrar el proyecto; un informe de análisis, también al borrarlo", Bytes: ov.Other.Checks},
-			{Name: "Copias de proyectos borrados", Detail: "Cuentan hasta que caducan; todavía no se pueden vaciar antes", Bytes: ov.Backups},
+			{Name: textos.OrgCConversacionNotas.T(ctx), Detail: textos.OrgCConversacionDet.T(ctx), Bytes: ov.Other.Texts},
+			{Name: textos.OrgCImagenesIssues.T(ctx), Detail: textos.OrgCImagenesIssuesDet.T(ctx), Bytes: ov.Other.Images},
+			{Name: textos.OrgCPortadasWiki.T(ctx), Detail: textos.OrgCPortadasWikiDet.T(ctx), Bytes: ov.Other.Covers},
+			{Name: textos.OrgCImagenesApps.T(ctx), Detail: textos.OrgCImagenesAppsDet.T(ctx), Bytes: ov.Other.Logos},
+			{Name: textos.OrgCFotosPerfil.T(ctx), Detail: textos.OrgCFotosPerfilDet.T(ctx), Bytes: ov.Other.Photos},
+			{Name: textos.OrgCComprobaciones.T(ctx), Detail: textos.OrgCComprobacionesDet.T(ctx), Bytes: ov.Other.Checks},
+			{Name: textos.OrgCCopiasBorrados.T(ctx), Detail: textos.OrgCCopiasBorradosDet.T(ctx), Bytes: ov.Backups, Class: quota.Copies},
 		} {
 			if f.Bytes > 0 {
 				shown += f.Bytes
@@ -156,8 +166,21 @@ func (s *Server) spaceAccount(ctx context.Context, u store.User, o espacio.Owner
 		}
 	}
 	sort.SliceStable(c.Filas, func(i, j int) bool { return c.Filas[i].Bytes > c.Filas[j].Bytes })
-	if rest := used - shown; rest > 0 {
-		c.Otros = quota.Size(rest)
+	rest := max(used-shown, 0)
+	if rest > 0 {
+		c.Otros = size(rest)
+	}
+	// Cerca del tope o pasado: qué lo ocupa, por clase, y cómo bajarlo. Solo lo de las filas que ve; lo demás, junto.
+	if c.Kind != "" {
+		by := map[quota.Class]int64{quota.Rest: rest}
+		for _, f := range c.Filas {
+			by[f.Class] += f.Bytes
+		}
+		var uses []quota.Use
+		for class := quota.Rest; class <= quota.Copies; class++ {
+			uses = append(uses, quota.Use{Class: class, Bytes: by[class]})
+		}
+		c.Lower = quota.UseLines(ctx, uses)
 	}
 	return c, orgSlugs, nil
 }
@@ -168,9 +191,9 @@ func (s *Server) spaceAccounts(ctx context.Context, u store.User) ([]vadmin.Espa
 	if err != nil {
 		return nil, err
 	}
-	own.ID, own.Title = "mio", "Tu espacio"
+	own.ID, own.Title = "mio", textos.OrgCTuEspacio.T(ctx)
 	if len(names) > 0 {
-		own.Note = "Lo gastan juntos: " + strings.Join(names, ", ") + "."
+		own.Note = textos.OrgCLoGastanJuntos.T(ctx, strings.Join(names, ", "))
 	}
 	out := []vadmin.EspacioCuenta{own}
 
@@ -207,9 +230,9 @@ func (s *Server) spaceAccounts(ctx context.Context, u store.User) ([]vadmin.Espa
 		if err != nil {
 			return nil, err
 		}
-		c.ID, c.Title = o.ID.String(), "Espacio de "+strings.Join(labels, ", ")
+		c.ID, c.Title = o.ID.String(), textos.OrgCEspacioDeOrgs.T(ctx, strings.Join(labels, ", "))
 		if o.Person {
-			c.Note = "Sale del espacio de quien creó la organización."
+			c.Note = textos.OrgCSaleDelEspacio.T(ctx)
 		}
 		out = append(out, c)
 	}
@@ -217,11 +240,11 @@ func (s *Server) spaceAccounts(ctx context.Context, u store.User) ([]vadmin.Espa
 }
 
 func (s *Server) spaceView(w http.ResponseWriter, r *http.Request, u store.User, _ accounts.Caller) {
-	vm := vadmin.EspacioVM{Page: s.pageFor(w, r, u, "Espacio", "ajustes", vbase.Crumb{Label: "Ajustes", Href: "/ajustes/perfil"}, vbase.Crumb{Label: "Espacio"})}
+	vm := vadmin.EspacioVM{Page: s.pageFor(w, r, u, textos.OrgAStorage.T(r.Context()), "ajustes", vbase.Crumb{Label: textos.ComunAjustes.T(r.Context()), Href: "/ajustes/perfil"}, vbase.Crumb{Label: textos.OrgAStorage.T(r.Context())})}
 	var err error
 	if vm.Cuentas, err = s.spaceAccounts(r.Context(), u); err != nil {
 		s.logErr(r, err)
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer tu espacio", "Es un fallo nuestro; inténtalo de nuevo.")
+		s.fail(w, r, http.StatusInternalServerError, textos.OrgCNoLeimosEspacio.T(r.Context()), textos.OrgCFalloReintenta.T(r.Context()))
 		return
 	}
 	s.render(w, r, http.StatusOK, vadmin.SpacePage(vm))
@@ -234,8 +257,8 @@ func (s *Server) noRoom(ctx context.Context, err error, org, viewer uuid.UUID) s
 	if !errors.As(err, &je) || je.Code != "QuotaExceeded" {
 		return ""
 	}
-	if why := s.space.Explain(ctx, org, viewer, 0); why != "" {
-		return "No entró. " + why
+	if why := s.space.ExplainIn(ctx, org, viewer, 0); why != "" {
+		return textos.OrgCNoEntro.T(ctx) + " " + why
 	}
 	return ""
 }

@@ -23,6 +23,7 @@ import (
 	"jighub/internal/community"
 	"jighub/internal/issueimport"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/tope"
 	"jighub/internal/wiki"
 )
@@ -122,28 +123,32 @@ type discussionArchive struct {
 	read       int64 // lo descomprimido hasta ahora
 }
 
-func discussionZipRefused(msg string) error {
-	return &wiki.Error{Status: http.StatusUnprocessableEntity, Msg: msg + " No se trajo nada."}
+func discussionZipRefused(why textos.EntregaAFrase) error {
+	return zipErrorEntregaB(http.StatusUnprocessableEntity, func(ctx context.Context) string { return why(ctx) + " " + textos.EntregaBNoSeTrajoNada.T(ctx) })
+}
+
+// zipErrorEntregaB es un wiki.Error con la frase en los dos idiomas; Msg va en español, que es lo que recibe la API.
+func zipErrorEntregaB(status int, f textos.EntregaAFrase) error {
+	return textos.EntregaAConFrase(&wiki.Error{Status: status, Msg: f.ES()}, f)
 }
 
 // readDiscussionArchive abre y comprueba el zip y dice qué discusiones lleva.
 func readDiscussionArchive(r io.ReaderAt, size int64) (*discussionArchive, error) {
 	if size > DiscussionZipMax {
-		return nil, &wiki.Error{Status: http.StatusRequestEntityTooLarge,
-			Msg: "El zip pasa de " + strconv.Itoa(DiscussionZipMax>>20) + " MiB. Sube solo la carpeta «discusiones» de la exportación, o en varias partes: lo que ya esté no se duplica."}
+		return nil, zipErrorEntregaB(http.StatusRequestEntityTooLarge, func(ctx context.Context) string { return textos.EntregaBZipPasa.T(ctx, DiscussionZipMax>>20) })
 	}
 	if err := checkZipEndMax(r, size, discZipRecords, discZipIndex); err != nil {
 		return nil, err
 	}
 	zr, err := zip.NewReader(r, size)
 	if err != nil {
-		return nil, discussionZipRefused("Eso no es un zip, o está dañado.")
+		return nil, discussionZipRefused(textos.EntregaBNoEsZip.T)
 	}
 	a := &discussionArchive{files: map[string]*zip.File{}, categories: map[string]zipCategory{}}
 	found := false
 	for _, f := range zr.File {
 		if !safeZipName(f.Name) {
-			return nil, discussionZipRefused("El zip lleva una ruta que se sale de su sitio.")
+			return nil, discussionZipRefused(textos.EntregaBZipRutaFuera.T)
 		}
 		if strings.HasSuffix(f.Name, "/") || hiddenZipName(f.Name) {
 			continue
@@ -154,29 +159,29 @@ func readDiscussionArchive(r io.ReaderAt, size int64) (*discussionArchive, error
 			continue
 		}
 		if found && prefix != a.prefix {
-			return nil, discussionZipRefused("El zip lleva más de una carpeta «discusiones». Sube una cada vez.")
+			return nil, discussionZipRefused(textos.EntregaBZipVariasCarpetas.T)
 		}
 		a.prefix, found = prefix, true
 		a.numbers = append(a.numbers, n)
 	}
 	if !found {
-		return nil, discussionZipRefused("El zip no lleva ninguna discusión: hace falta la carpeta «discusiones» de la exportación de un proyecto.")
+		return nil, discussionZipRefused(textos.EntregaBZipSinDiscusiones.T)
 	}
 	if len(a.numbers) > maxDiscussions {
-		return nil, discussionZipRefused("El zip lleva más de " + strconv.Itoa(maxDiscussions) + " discusiones.")
+		return nil, discussionZipRefused(func(ctx context.Context) string { return textos.EntregaBZipDemasiadas.T(ctx, maxDiscussions) })
 	}
 	slices.Sort(a.numbers)
 	a.numbers = slices.Compact(a.numbers)
 	data, err := a.file("discusiones/categorias.json", discZipDoc)
 	if errors.Is(err, errDiscussionEntryBig) {
-		return nil, discussionZipRefused("«discusiones/categorias.json» pasa del tope de tamaño.")
+		return nil, discussionZipRefused(textos.EntregaBCategoriasGrande.T)
 	} else if err != nil {
 		return nil, err
 	}
 	if data != nil {
 		var list []zipCategory
 		if json.Unmarshal(data, &list) != nil {
-			return nil, discussionZipRefused("«discusiones/categorias.json» no se puede leer.")
+			return nil, discussionZipRefused(textos.EntregaBCategoriasMal.T)
 		}
 		for _, c := range list {
 			a.categories[c.Slug] = c
@@ -206,7 +211,7 @@ func discussionEntry(name string) (prefix string, number int, ok bool) {
 	return prefix, n, true
 }
 
-var errDiscussionEntryBig = errors.New("pasa del tope de tamaño")
+var errDiscussionEntryBig = errors.New("pasa del tope de tamaño") // idioma: no (lo recibe la API en el resultado)
 
 // file lee una entrada; nil sin error si no está.
 func (a *discussionArchive) file(name string, max int) ([]byte, error) {
@@ -216,10 +221,10 @@ func (a *discussionArchive) file(name string, max int) ([]byte, error) {
 	}
 	data, err := readZipFile(f, max)
 	if err != nil {
-		return nil, discussionZipRefused("Eso no es un zip, o está dañado.")
+		return nil, discussionZipRefused(textos.EntregaBNoEsZip.T)
 	}
 	if a.read += int64(len(data)); a.read > discZipTotal {
-		return nil, discussionZipRefused("El zip ocupa demasiado descomprimido.")
+		return nil, discussionZipRefused(textos.EntregaBZipOcupa.T)
 	}
 	if len(data) > max {
 		return nil, errDiscussionEntryBig
@@ -237,7 +242,7 @@ func (a *discussionArchive) thread(n int, now time.Time) (zipThread, error) {
 	}
 	var doc zipDiscussion
 	if json.Unmarshal(data, &doc) != nil || doc.Number != n {
-		return out, errors.New("discusion.json no se puede leer o su número no es el de su carpeta")
+		return out, errors.New("discusion.json no se puede leer o su número no es el de su carpeta") // idioma: no (lo recibe la API en el resultado)
 	}
 	past := func(t time.Time) time.Time {
 		if t.IsZero() || t.After(now) || t.Year() < 1970 {
@@ -279,7 +284,7 @@ func (a *discussionArchive) thread(n int, now time.Time) (zipThread, error) {
 			if out.t.Cut { // lo que ya no se iba a traer no estropea lo demás
 				break
 			}
-			return out, errors.New("comentarios.jsonl no se puede leer")
+			return out, errors.New("comentarios.jsonl no se puede leer") // idioma: no (lo recibe la API en el resultado)
 		}
 		if c.Role == "description" {
 			if !c.Hidden && !c.Deleted {
@@ -329,7 +334,7 @@ func (a *discussionArchive) thread(n int, now time.Time) (zipThread, error) {
 func ImportDiscussionsZip(ctx context.Context, pool *pgxpool.Pool, p store.Project, by string, r io.ReaderAt, size int64) (DiscussionZipResult, error) {
 	var res DiscussionZipResult
 	if !p.DiscussionsOn || p.DiscussionsReadOnly {
-		return res, &wiki.Error{Status: http.StatusConflict, Msg: "Este proyecto tiene las discusiones apagadas o en solo lectura: enciéndelas en Ajustes, Secciones."}
+		return res, zipErrorEntregaB(http.StatusConflict, textos.EntregaBZipApagadas.T)
 	}
 	release, ok := discZipImports.Acquire(ctx)
 	if !ok {
@@ -371,12 +376,12 @@ func ImportDiscussionsZip(ctx context.Context, pool *pgxpool.Pool, p store.Proje
 		}
 		body, cutBody, err := run.discussionBody(ctx, th.d)
 		if err != nil {
-			res.skip(name, "su texto no se puede leer")
+			res.skip(name, "su texto no se puede leer") // idioma: no (lo recibe la API en el resultado)
 			continue
 		}
 		texts, cutTexts, err := run.discussionTexts(th.t.Comments)
 		if err != nil {
-			res.skip(name, "un comentario no se puede leer")
+			res.skip(name, "un comentario no se puede leer") // idioma: no (lo recibe la API en el resultado)
 			continue
 		}
 		// La fecha de creación la distingue de la del mismo número de otro proyecto.
@@ -385,9 +390,9 @@ func ImportDiscussionsZip(ctx context.Context, pool *pgxpool.Pool, p store.Proje
 		got, err := run.writeDiscussion(ctx, th.d, th.t, "public", body, texts)
 		switch {
 		case errors.Is(err, errDiscussionsOff):
-			return res, &wiki.Error{Status: http.StatusConflict, Msg: "Las discusiones del proyecto se apagaron o pasaron a solo lectura a mitad."}
+			return res, zipErrorEntregaB(http.StatusConflict, textos.EntregaBZipAMitad.T)
 		case errors.Is(err, issueimport.ErrLimit):
-			res.skip(name, "un proyecto admite hasta "+strconv.Itoa(maxDiscussions)+" discusiones")
+			res.skip(name, "un proyecto admite hasta "+strconv.Itoa(maxDiscussions)+" discusiones") // idioma: no (lo recibe la API en el resultado)
 			continue
 		case err != nil:
 			return res, err
@@ -401,13 +406,13 @@ func ImportDiscussionsZip(ctx context.Context, pool *pgxpool.Pool, p store.Proje
 		res.Hidden += th.t.Hidden
 		var cut []string
 		if cutBody {
-			cut = append(cut, "el texto se recortó")
+			cut = append(cut, "el texto se recortó") // idioma: no (lo recibe la API en el resultado)
 		}
 		if cutTexts > 0 {
-			cut = append(cut, "comentarios recortados por largos: "+strconv.Itoa(cutTexts))
+			cut = append(cut, "comentarios recortados por largos: "+strconv.Itoa(cutTexts)) // idioma: no (lo recibe la API en el resultado)
 		}
 		if th.t.Cut {
-			cut = append(cut, "solo se trajeron los primeros "+strconv.Itoa(discZipComments)+" comentarios")
+			cut = append(cut, "solo se trajeron los primeros "+strconv.Itoa(discZipComments)+" comentarios") // idioma: no (lo recibe la API en el resultado)
 		}
 		res.trimmed(name, cut)
 	}

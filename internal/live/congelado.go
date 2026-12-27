@@ -15,6 +15,7 @@ import (
 	"jighub/internal/jigd"
 	"jighub/internal/notify"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 const reasonFrozenIncident = "frozen"
@@ -82,7 +83,7 @@ func (w *Watcher) trunkEvents(ctx context.Context, p store.Project, st *projStat
 			continue
 		}
 		if err := w.OnTrunkClosed(ctx, p, t.Name); err != nil {
-			failed = errors.Join(failed, fmt.Errorf("tronco %s cerrado sin recoger: %w", t.Name, err))
+			failed = errors.Join(failed, fmt.Errorf("tronco %s cerrado sin recoger: %w", t.Name, err)) // idioma: no (registro)
 			continue
 		}
 		st.trunkClosed[t.Name] = true
@@ -103,10 +104,10 @@ func (w *Watcher) trunkEvents(ctx context.Context, p store.Project, st *projStat
 			actor, task = in.Responsible.Agent, in.Responsible.Task
 		}
 		st.trunkIncident[trunk] = in.ID
-		where := w.fullName(p) + " (tronco " + trunk + ")"
-		title := "Incidente abierto en " + where
+		where := textos.EntregaATroncoDe.T(ctx, w.fullName(p), trunk) // sin lengua en ctx: el aviso se guarda en el de la instalación
+		title := textos.EntregaAIncidenteEn.T(ctx, where)
 		if in.Reason == reasonFrozenIncident {
-			title = frozenTitle(where)
+			title = frozenTitle(ctx, where)
 		}
 		if _, err := w.Hub.Publish(ctx, notify.Event{
 			Project: p, OrgSlug: w.orgSlug(p), Kind: notify.KindIncident, Actor: actor, Task: task, Subject: trunkSubject(trunk, in.ID),
@@ -115,7 +116,7 @@ func (w *Watcher) trunkEvents(ctx context.Context, p store.Project, st *projStat
 			Data: map[string]any{"human": "", "tests": in.Tests, "suspects": in.Suspects, "trunk": trunk},
 			Key:  fmt.Sprintf("incidente:%s:%s:%d", p.ID, trunk, in.ID),
 		}); err != nil {
-			return fmt.Errorf("incidente del tronco %s: %w", trunk, err)
+			return fmt.Errorf("incidente del tronco %s: %w", trunk, err) // idioma: no (registro)
 		}
 	}
 	for trunk, list := range reverts {
@@ -135,8 +136,8 @@ func (w *Watcher) trunkEvents(ctx context.Context, p store.Project, st *projStat
 	return failed
 }
 
-func frozenTitle(where string) string {
-	return "Una congelación frena la reversión en " + where + ": espera a una persona"
+func frozenTitle(ctx context.Context, where string) string {
+	return textos.EntregaAFrenaReversion.T(ctx, where)
 }
 
 // versionRuns avisa de las corridas nuevas del verificador en los troncos de versión que se conservan.

@@ -1,6 +1,6 @@
 package terminal
 
-// La papelera de un tablero y la de un proyecto: lo que los agentes quitaron.
+// La papelera de un proyecto y la de una organización: lo que los agentes quitaron.
 
 import (
 	"net/http"
@@ -16,7 +16,6 @@ type papeleraEntrada struct {
 }
 
 var papeleraTipos = map[string]string{
-	"board_item": "tarjeta", "board_field": "campo", "board_option": "opción", "board_iteration": "iteración", "board_view": "vista",
 	"label": "etiqueta", "milestone": "hito", "issue_filter": "filtro", "automation_rule": "regla", "recurring_issue": "issue repetido",
 	"reply_template": "plantilla de respuesta", "discussion_category": "categoría", "package_version": "versión de paquete", "analysis_report": "informe de análisis", "release_attachment": "adjunto de versión", "release_draft": "borrador de versión", "issue_type": "tipo de issue", "org_property": "propiedad",
 }
@@ -32,30 +31,6 @@ func ordenesQuitado() []orden {
 		{ruta: "organizacion quitado restaurar", args: "<org> <id>", n: 2, hacer: (*peticion).orgQuitadoRestaurar, ayuda: "Devuelve algo de la papelera de la organización."},
 		{ruta: "organizacion quitado eliminar", args: "<org> <id>", n: 2, hacer: (*peticion).orgQuitadoEliminar, ayuda: "Elimina para siempre algo de esa papelera. Solo una persona."},
 	}
-}
-
-func (p *peticion) tableroPapelera() error {
-	ruta, err := p.tableroRuta("removed")
-	if err != nil {
-		return err
-	}
-	return p.listarPapelera(ruta)
-}
-
-func (p *peticion) tableroPapeleraRestaurar() error {
-	ruta, err := p.tableroRuta("removed", p.args[2], "restore")
-	if err != nil {
-		return err
-	}
-	return p.restaurarPapelera(ruta)
-}
-
-func (p *peticion) tableroPapeleraEliminar() error {
-	ruta, err := p.tableroRuta("removed", p.args[2])
-	if err != nil {
-		return err
-	}
-	return p.eliminarPapelera(ruta)
 }
 
 func (p *peticion) quitado() error {

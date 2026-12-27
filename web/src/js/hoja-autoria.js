@@ -2,6 +2,7 @@
 // el diff (islands/diff.jsx). No es modal y solo hay una.
 
 import { sello } from './motivo.js'
+import { lengua, tx } from './idioma.js'
 
 const crea = (tag, clase, texto) => {
   const el = document.createElement(tag)
@@ -21,12 +22,12 @@ export function cierraHoja(devuelveFoco) {
 export function abreHoja(n, alCerrar) {
   cierraHoja()
   const panel = crea('section', 'autoria-linea')
-  panel.setAttribute('aria-label', `Quién escribió la línea ${n}`)
+  panel.setAttribute('aria-label', tx(`Who wrote line ${n}`, `Quién escribió la línea ${n}`))
   const cabecera = crea('div', 'autoria-linea-cab')
-  const cerrar = crea('button', 'btn btn-pequeno btn-fantasma', 'Cerrar')
+  const cerrar = crea('button', 'btn btn-pequeno btn-fantasma', tx('Close', 'Cerrar'))
   cerrar.type = 'button'
   cerrar.addEventListener('click', () => cierraHoja(true))
-  cabecera.append(crea('span', '', `Línea ${n}`), cerrar)
+  cabecera.append(crea('span', '', tx(`Line ${n}`, `Línea ${n}`)), cerrar)
   panel.append(cabecera)
   panel.alCerrar = alCerrar
   document.body.append(panel)
@@ -38,10 +39,10 @@ export function pintaCambio(panel, d) {
   const quien = crea('div', 'autoria-linea-quien')
   const enlace = crea('a', 'bl-n', sello(d))
   enlace.href = d.href
-  quien.append(enlace, crea('span', 'bl-ag', d.agent || 'un agente'))
+  quien.append(enlace, crea('span', 'bl-ag', d.agent || tx('an agent', 'un agente')))
   if (d.at > 0) {
     const t = new Date(d.at)
-    const hora = crea('time', '', t.toLocaleString('es', { dateStyle: 'medium', timeStyle: 'short' }))
+    const hora = crea('time', '', t.toLocaleString(lengua(), { dateStyle: 'medium', timeStyle: 'short' }))
     hora.dateTime = t.toISOString()
     quien.append(hora)
   }

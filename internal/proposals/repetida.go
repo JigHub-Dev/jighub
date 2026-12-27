@@ -8,7 +8,6 @@ package proposals
 import (
 	"context"
 	"errors"
-	"fmt"
 	"slices"
 	"strings"
 
@@ -16,6 +15,7 @@ import (
 
 	"jighub/internal/conv"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // AlreadyOpenError: quien envía ya tiene abierta una propuesta del mismo origen que no dice lo mismo. No se guardó nada.
@@ -27,12 +27,12 @@ type AlreadyOpenError struct {
 func (e *AlreadyOpenError) Error() string { return e.msg.Msg }
 func (e *AlreadyOpenError) Unwrap() error { return e.msg }
 
-func alreadyOpen(number int, format string, args ...any) error {
-	return &AlreadyOpenError{Number: number, msg: &Error{Msg: fmt.Sprintf(format, args...)}}
+func alreadyOpen(number int, say func(context.Context) string) error {
+	return &AlreadyOpenError{Number: number, msg: decir(say)}
 }
 
 // errRepeated deshace la transacción de Create: ya estaba abierta.
-var errRepeated = errors.New("propuestas: ya estaba abierta")
+var errRepeated = errors.New("propuestas: ya estaba abierta") // idioma: no (interno)
 
 // sameOrigin son las propuestas abiertas de u que salen de donde saldría in.
 func sameOrigin(ctx context.Context, q store.Querier, p store.Project, u store.User, in Input, title string) ([]store.Proposal, error) {
@@ -102,28 +102,32 @@ func (s *Service) repeated(ctx context.Context, q store.Querier, p store.Project
 	}
 	n, v := int(other.Number), int(other.Rev)
 	if in.Source != nil {
-		more := ""
-		if other.SourceToTx != nil {
-			more = fmt.Sprintf(" Si es otro cambio, propón solo lo nuevo (desde @%d).", *other.SourceToTx)
-		}
-		return nil, alreadyOpen(n, "Ya tienes abierta la propuesta #%d desde ese derivado y lo que envías trae cambios distintos: no se abrió otra ni se cambió la #%d. "+
-			"Súbelo como versión nueva (en la web, «Subir una versión»; en jh, `proponer --propuesta %d --de %d`; por MCP, propose_change con proposal=%d y version=%d).%s", n, n, n, v, n, v, more)
+		since := other.SourceToTx
+		return nil, alreadyOpen(n, func(c context.Context) string {
+			msg := textos.RevisionPropuestasYaAbiertaDerivado.T(c, n, n) + " " + textos.RevisionPropuestasSubeDesdeDerivado.T(c, n, v) + " " + textos.RevisionPropuestasPorMCP.T(c, n, v)
+			if since != nil {
+				msg += " " + textos.RevisionPropuestasSoloLoNuevo.T(c, *since)
+			}
+			return msg
+		})
 	}
-	return nil, alreadyOpen(n, "Ya tienes abierta la propuesta #%d con ese título y archivos en común, y lo que envías trae cambios distintos: no se abrió otra ni se cambió la #%d. "+
-		"Súbelo como versión nueva (en la web, «Subir una versión»; en jh, `propuesta version … %d --de %d`; por MCP, propose_change con proposal=%d y version=%d). "+
-		"Si es otro cambio, ponle otro título.", n, n, n, v, n, v)
+	return nil, alreadyOpen(n, func(c context.Context) string {
+		return textos.RevisionPropuestasYaAbiertaTitulo.T(c, n, n) + " " + textos.RevisionPropuestasSubeVersion.T(c, n, v) + " " + textos.RevisionPropuestasPorMCP.T(c, n, v) + " " +
+			textos.RevisionPropuestasPonleOtroTitulo.T(c)
+	})
 }
 
 // already devuelve la que ya estaba abierta. Lo escrito que no dice lo mismo no se da por guardado: se dice dónde cambiarlo.
 func (s *Service) already(ctx context.Context, p store.Project, u store.User, row store.Proposal, in Input, title string) (Proposal, error) {
 	n := int(row.Number)
 	if row.Title != title {
-		return Proposal{}, alreadyOpen(n, "Ya tienes abierta la propuesta #%d con esos mismos cambios y otro título: no se abrió otra. Para cambiar el título o la descripción, edita la #%d.", n, n)
+		return Proposal{}, alreadyOpen(n, func(c context.Context) string { return textos.RevisionPropuestasMismaConOtroTitulo.T(c, n, n) })
 	}
 	// Quien pide borrador no lo consigue repitiendo: la lista no se pasa a borrador sola, y se dice cómo.
 	if in.Draft && !row.Draft {
-		return Proposal{}, alreadyOpen(n, "Ya tienes abierta la propuesta #%d con esos mismos cambios y lista para revisar: no se abrió otra ni se pasó a borrador. "+
-			"Para dejarla en borrador: en la web, «Volver a borrador»; en jh, `propuesta borrador … %d`; por MCP, set_proposal_state con action=draft.", n, n)
+		return Proposal{}, alreadyOpen(n, func(c context.Context) string {
+			return textos.RevisionPropuestasMismaYaLista.T(c, n) + " " + textos.RevisionPropuestasComoVolverABorrador.T(c, n)
+		})
 	}
 	if body := written(in.Body); body != "" {
 		sub := Subject(s.cp(ctx, p), n)
@@ -138,7 +142,7 @@ func (s *Service) already(ctx context.Context, p store.Project, u store.User, ro
 				return Proposal{}, err
 			}
 		default:
-			return Proposal{}, alreadyOpen(n, "Ya tienes abierta la propuesta #%d con esos mismos cambios y otra descripción: no se abrió otra ni se guardó tu texto. Para cambiarla, edita la #%d.", n, n)
+			return Proposal{}, alreadyOpen(n, func(c context.Context) string { return textos.RevisionPropuestasMismaConOtraDescripcion.T(c, n, n) })
 		}
 	}
 	pr, err := s.Get(ctx, p, n)

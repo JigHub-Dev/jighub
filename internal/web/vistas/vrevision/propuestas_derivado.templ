@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"jighub/internal/proposals"
+	"jighub/internal/textos"
 	"jighub/internal/web/ui"
 	"jighub/internal/web/vistas/vbase"
 )
@@ -14,52 +15,52 @@ import (
 templ propDerivado(vm vbase.PropFormVM) {
 	<section class="prop-seccion" data-modo="derivado">
 		if len(vm.Forks) == 0 {
-			<p>Se propone desde un derivado: tu copia del proyecto, donde trabajas con jig. Todavía no tienes ninguno en el que puedas entrar cambios.</p>
+			<p>{ textos.RevisionPropuestasSinDerivado.T(ctx) }</p>
 			if vm.NoSpace {
-				<p>Tu cuenta todavía no tiene espacio personal, que es donde queda tu derivado por omisión.</p>
+				<p>{ textos.RevisionPropuestasSinEspacioPersonal.T(ctx) }</p>
 				if vm.Terms != "" {
 					<p class="mut legal-nota">
-						Al crearlo aceptas las <a href="/legal/condiciones">condiciones de uso</a> y la <a href="/legal/privacidad">política de privacidad</a> (versión { vm.Terms }).
+						{ textos.RevisionPropuestasAlCrearloAceptas.T(ctx) } <a href="/legal/condiciones">{ textos.RevisionPropuestasCondicionesDeUso.T(ctx) }</a> { textos.RevisionPropuestasYLa.T(ctx) } <a href="/legal/privacidad">{ textos.RevisionPropuestasPoliticaPrivacidad.T(ctx) }</a> { textos.RevisionPropuestasParentesisVersion.T(ctx, vm.Terms) }.
 					</p>
 				}
 			}
 			<p>
 				if vm.NoSpace {
-					<button class="btn btn-secundario" type="submit" form="espacio-propio">Crear tu espacio personal</button>
+					<button class="btn btn-secundario" type="submit" form="espacio-propio">{ textos.RevisionPropuestasCrearEspacio.T(ctx) }</button>
 				}
-				@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Derivar este proyecto", Href: strings.TrimSuffix(vm.Base, "/propuestas") + "/derivar", Icon: "git-fork"})
+				@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: textos.RevisionPropuestasDerivarEste.T(ctx), Href: strings.TrimSuffix(vm.Base, "/propuestas") + "/derivar", Icon: "git-fork"})
 			</p>
 		} else {
 			<div class="campo">
-				<label for="p-der">Derivado y tronco</label>
+				<label for="p-der">{ textos.RevisionPropuestasDerivadoYTronco.T(ctx) }</label>
 				<select class="entrada" id="p-der" name="derivado">
 					for _, f := range vm.Forks {
-						<option value={ f.ID } selected?={ f.ID == vm.Fork }>{ f.Name }, principal (punta { "@" + strconv.FormatUint(f.Tip, 10) })</option>
+						<option value={ f.ID } selected?={ f.ID == vm.Fork }>{ textos.RevisionPropuestasDerivadoPrincipal.T(ctx, f.Name, "@"+strconv.FormatUint(f.Tip, 10)) }</option>
 						for _, t := range f.Trunks {
-							<option value={ PropForkValue(f.ID, t.Name) } selected?={ PropForkValue(f.ID, t.Name) == vm.Fork }>{ f.Name }, tronco { t.Name } (punta { "@" + strconv.FormatUint(t.Tip, 10) })</option>
+							<option value={ PropForkValue(f.ID, t.Name) } selected?={ PropForkValue(f.ID, t.Name) == vm.Fork }>{ textos.RevisionPropuestasDerivadoTronco.T(ctx, f.Name, t.Name, "@"+strconv.FormatUint(t.Tip, 10)) }</option>
 						}
 					}
 				</select>
 			</div>
 			<div class="prop-rango">
 				<div class="campo">
-					<label for="p-hasta">Hasta el cambio <span class="opcional">(vacío: la punta)</span></label>
+					<label for="p-hasta">{ textos.RevisionPropuestasHastaElCambio.T(ctx) } <span class="opcional">{ textos.RevisionPropuestasVacioLaPunta.T(ctx) }</span></label>
 					<input class="entrada mono" id="p-hasta" type="text" name="hasta" value={ vm.To } inputmode="numeric" size="8" autocomplete="off"/>
 				</div>
 				<div class="campo">
-					<label for="p-desde">Desde el cambio <span class="opcional">(opcional)</span></label>
+					<label for="p-desde">{ textos.RevisionPropuestasDesdeElCambio.T(ctx) } <span class="opcional">{ textos.RevisionPropuestasOpcional.T(ctx) }</span></label>
 					<input class="entrada mono" id="p-desde" type="text" name="desde" value={ vm.From } inputmode="numeric" size="8" autocomplete="off" aria-describedby="p-desde-ayuda"/>
 				</div>
 			</div>
 			<p class="campo-ayuda" id="p-desde-ayuda">
 				if vm.Update != nil && vm.Update.Source != nil {
-					La versión nueva reemplaza a la anterior. Con Desde vacío y el mismo derivado y tronco, empieza donde empezaba: en { "@" + strconv.FormatUint(vm.Update.Source.From, 10) }.
+					{ textos.RevisionPropuestasDesdeVacioVersion.T(ctx, "@"+strconv.FormatUint(vm.Update.Source.From, 10)) }
 				} else {
-					Con Desde vacío se propone todo lo tuyo: desde donde el derivado se separó, o desde que nació el tronco.
+					{ textos.RevisionPropuestasDesdeVacioTodo.T(ctx) }
 				}
-				El cambio de Desde no se incluye.
+				{ textos.RevisionPropuestasDesdeNoSeIncluye.T(ctx) }
 			</p>
-			<p class="campo-ayuda">{ proposals.CurrentLimits().Phrase() } Si el original cambió lo mismo, se rechaza y se dice dónde. Aunque tu derivado no sea público, quien vea las propuestas de este proyecto verá los archivos que propongas, y nada más del derivado.</p>
+			<p class="campo-ayuda">{ proposals.CurrentLimits().Phrase(ctx) } { textos.RevisionPropuestasDerivadoAviso.T(ctx) }</p>
 		}
 	</section>
 }

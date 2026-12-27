@@ -46,10 +46,10 @@ func (b Bridge) TaskWaiting(ctx context.Context, p store.Project, task string, s
 
 // taskOutcome dice cómo acabó una ejecución (los estados de internal/tasks).
 func taskOutcome(d map[string]any) string {
-	text := map[string]string{"ok": "terminó bien", "failed": "falló", "expired": "caducó sin máquina", "lost": "perdió su máquina",
-		"canceled": "se canceló"}[str(d, "state")]
+	text := map[string]string{"ok": "terminó bien", "failed": "falló", "expired": "caducó sin máquina", "lost": "perdió su máquina", // idioma: no
+		"canceled": "se canceló"}[str(d, "state")] // idioma: no
 	if text == "" {
-		text = "terminó"
+		text = "terminó" // idioma: no
 	}
-	return "la tarea «" + str(d, "task") + "» " + text + " en @" + strconv.FormatUint(txOf(d["tx"]), 10)
+	return "la tarea «" + str(d, "task") + "» " + text + " en @" + strconv.FormatUint(txOf(d["tx"]), 10) // idioma: no
 }

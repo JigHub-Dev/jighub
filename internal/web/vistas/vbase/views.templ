@@ -4,8 +4,10 @@ import (
 	"context"
 	"fmt"
 	"jighub/internal/authz"
+	"jighub/internal/idioma"
 	"jighub/internal/marca"
 	"jighub/internal/mensaje"
+	"jighub/internal/textos"
 	"jighub/internal/web/static"
 	"jighub/internal/web/ui"
 	"strconv"
@@ -46,17 +48,17 @@ func ShellProps(ctx context.Context, p Page, island string) ui.ShellProps {
 		sp.Flash, sp.FlashKind, sp.FlashFijo = deletionBanner(ctx), "aviso", true
 	}
 	if p.Proj != nil && sp.Flash == "" {
-		if notice := readOnlyNotice(p.Proj.Project, p.Active); notice != "" {
+		if notice := readOnlyNotice(ctx, p.Proj.Project, p.Active); notice != "" {
 			sp.Flash, sp.FlashKind, sp.FlashFijo = notice, "aviso", true
 		}
 	}
 	if p.Proj != nil && sp.Flash == "" && Blocked(ctx, p.Proj.Project.ID) {
-		sp.Flash, sp.FlashKind, sp.FlashFijo = BlockedMessage, "peligro", true
+		sp.Flash, sp.FlashKind, sp.FlashFijo = textos.ProyectoVariosBloqueado.T(ctx), "peligro", true
 	}
 	if p.Proj != nil {
 		sp.Privado = p.Proj.Project.Visibility != authz.VisPublic
 		data := navDataOf(ctx)
-		sections := ui.WithoutSections(ui.ProjectSections(p.Proj.Base()), p.Proj.Project.IssuesOff, p.Proj.Project.WikiOff, !p.Proj.Project.DiscussionsOn)
+		sections := ui.WithoutSections(ui.ProjectSections(p.Proj.Base()), p.Proj.Project.IssuesOff, !p.Proj.Project.DiscussionsOn)
 		if data["portada"] == "codigo" {
 			sections = ui.CodeFirst(sections)
 		}
@@ -87,25 +89,16 @@ func StatusProps(ref ProjectRef, st Status) ui.StatusProps {
 		SinRunner: st.SinRunner() && !st.SinConexion, SinMaquinas: st.SinConexion && st.PendienteSinRunner(),
 		PollURL: ref.Base() + "/estado", Events: ref.Base() + "/eventos",
 	}
-	var held []string
-	if st.Held > 0 {
-		held = append(held, Plural(st.Held, "cambio sin revertir", "cambios sin revertir"))
+	if st.Held > 0 || st.Back > 0 {
+		sp.Held, sp.Back, sp.HeldHref = st.Held, st.Back, ref.Base()+"/verificacion"
 	}
-	if st.Back > 0 {
-		held = append(held, Plural(st.Back, "cambio revertido que vuelve en parte", "cambios revertidos que vuelven en parte"))
-	}
-	if len(held) > 0 {
-		sp.Held, sp.HeldHref = strings.Join(held, " y "), ref.Base()+"/verificacion"
-	}
-	if st.Incident {
-		sp.Incident = "El tronco está roto: hay un incidente abierto."
-	}
+	sp.Broken = st.Incident
 	return sp
 }
 
 templ AuthLayout(title string) {
 	<!DOCTYPE html>
-	<html lang="es">
+	<html lang={ string(idioma.Actual(ctx)) }>
 		<head>
 			<meta charset="utf-8"/>
 			<meta name="viewport" content="width=device-width, initial-scale=1"/>
@@ -120,7 +113,7 @@ templ AuthLayout(title string) {
 			<script defer src={ static.URL("app.js") }></script>
 		</head>
 		<body>
-			<a class="salto" href="#contenido">Saltar al contenido</a>
+			<a class="salto" href="#contenido">{ textos.BarraSaltar.T(ctx) }</a>
 			<main class="acceso" id="contenido" tabindex="-1">
 				@ui.AnnouncementBar()
 				<p class="acceso-marca">
@@ -179,7 +172,7 @@ func TrunkRows(base string, rows []TrunkRow, x TrunkExtra) []ui.TrunkRowProps {
 		p := ui.TrunkRowProps{
 			Tx: int(r.Tx), Agent: r.Agent, Aparte: r.Aparte, Motive: r.Motive, Href: base + "/cambio/" + strconv.FormatUint(r.Tx, 10),
 			When: r.At, Files: r.Files, Declared: r.State.Declared, State: r.State.Kind, RevertOf: int(r.RevertOf), Green: r.IsGreen,
-			Labels: labelPropsList(x.Labels[r.Tx]), Comments: x.Comments[r.Tx], Task: mensaje.SinCorreos(r.Task), Chain: r.Chain, Markers: x.Markers[r.Tx],
+			Labels: labelPropsList(x.Labels[r.Tx]), Comments: x.Comments[r.Tx], Task: mensaje.SinCorreos(r.Task), Chain: r.Chain, Markers: x.Markers[r.Tx], Request: x.Requests[r.Tx],
 		}
 		if len(x.Refs) > 0 {
 			p.MotiveRich = Autolinked(r.Motive, x.Refs)
@@ -223,32 +216,40 @@ func StateIcon(kind string) string {
 	return "circle-dashed"
 }
 
-func OpLabel(op string) string {
+func OpLabel(op string) string { return OpLabelCtx(enEspanol, op) }
+
+func OpLabelCtx(ctx context.Context, op string) string {
 	switch op {
 	case "add":
-		return "nuevo"
+		return textos.ProyectoVariosOpArchivoNuevo.T(ctx)
 	case "modify":
-		return "editado"
+		return textos.ProyectoVariosOpEditado.T(ctx)
 	case "delete":
-		return "borrado"
+		return textos.ProyectoVariosOpBorrado.T(ctx)
 	case "rename":
-		return "renombrado"
+		return textos.ProyectoVariosOpRenombrado.T(ctx)
 	}
 	return op
 }
 
-func LinkVerb(kind string, out bool) string {
-	m := map[string][2]string{
-		"follows": {"Sigue a", "Lo sigue"}, "fixes": {"Arregla", "Lo arregla"}, "relates": {"Relacionado con", "Relacionado con"},
-		"reverts": {"Revierte", "Revertido por"}, "reapplies": {"Reaplica", "Reaplicado por"}, "repairs": {"Repara", "Reparado por"},
-		"batch_with": {"Entró en el mismo lote que", "Entró en el mismo lote que"},
-		"resolves_conflict_with": {"Resolvió el choque con", "Su choque lo resolvió"},
+func LinkVerb(kind string, out bool) string { return LinkVerbCtx(enEspanol, kind, out) }
+
+func LinkVerbCtx(ctx context.Context, kind string, out bool) string {
+	m := map[string][2]idioma.Texto{
+		"follows":    {textos.ProyectoVariosSigueA, textos.ProyectoVariosLoSigue},
+		"fixes":      {textos.ProyectoVariosArregla, textos.ProyectoVariosLoArregla},
+		"relates":    {textos.ProyectoVariosRelacionadoCon, textos.ProyectoVariosRelacionadoCon},
+		"reverts":    {textos.ProyectoVariosRevierte, textos.ProyectoVariosRevertidoPor},
+		"reapplies":  {textos.ProyectoVariosReaplica, textos.ProyectoVariosReaplicadoPor},
+		"repairs":    {textos.ProyectoVariosRepara, textos.ProyectoVariosReparadoPor},
+		"batch_with": {textos.ProyectoVariosMismoLote, textos.ProyectoVariosMismoLote},
+		"resolves_conflict_with": {textos.ProyectoVariosResolvioChoque, textos.ProyectoVariosSuChoqueLoResolvio},
 	}
 	if v, ok := m[kind]; ok {
 		if out {
-			return v[0]
+			return v[0].T(ctx)
 		}
-		return v[1]
+		return v[1].T(ctx)
 	}
 	return kind
 }
@@ -256,9 +257,9 @@ func LinkVerb(kind string, out bool) string {
 // missingPanel avisa de lo que suele ir con estos archivos y no está: una pista, no una comprobación.
 templ MissingPanel(vm ChangeVM) {
 	if len(vm.Missing) > 0 {
-		@ui.Panel(ui.PanelProps{Title: "Suele ir con esto y no está"}) {
+		@ui.Panel(ui.PanelProps{Title: textos.ProyectoVariosSueleIr.T(ctx)}) {
 			for _, f := range vm.Missing {
-				<p class="caja-nota"><a class="mono" href={ templ.SafeURL(f.Href) }>{ f.Path }</a> <span class="mut">con <span class="mono">{ f.With }</span>, { f.Note }</span></p>
+				<p class="caja-nota"><a class="mono" href={ templ.SafeURL(f.Href) }>{ f.Path }</a> <span class="mut">{ textos.ProyectoVariosCon.T(ctx) } <span class="mono">{ f.With }</span>, { f.Note }</span></p>
 			}
 		}
 	}

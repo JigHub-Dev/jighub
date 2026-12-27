@@ -88,24 +88,24 @@ test('no abre nada de otro origen', async () => {
 })
 
 test('reutiliza la ventana abierta, y si no se deja llevar abre otra', async () => {
-  const misma = ventana(origen + '/para-mirar')
+  const misma = ventana(origen + '/avisos')
   const otra = ventana(origen + '/')
   let sw = carga([otra, misma])
-  await toca(sw, '/para-mirar')
+  await toca(sw, '/avisos')
   assert.equal(misma.enfocada, 1)
   assert.equal(otra.llevada, null)
 
   sw = carga([otra])
-  await toca(sw, '/para-mirar')
-  assert.equal(otra.llevada, origen + '/para-mirar')
+  await toca(sw, '/avisos')
+  assert.equal(otra.llevada, origen + '/avisos')
   assert.equal(otra.enfocada, 1)
   assert.deepEqual(sw.abiertas, [])
 
   const terca = ventana(origen + '/', { navigate: async () => Promise.reject(new TypeError('sin control')) })
   sw = carga([terca])
-  await toca(sw, '/para-mirar')
+  await toca(sw, '/avisos')
   assert.equal(terca.enfocada, 0)
-  assert.deepEqual(sw.abiertas, [origen + '/para-mirar'])
+  assert.deepEqual(sw.abiertas, [origen + '/avisos'])
 })
 
 test('si el navegador cambia la suscripción, se vuelve a apuntar', async () => {

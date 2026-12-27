@@ -3,12 +3,17 @@ package conv
 // «Por qué me avisan» de una discusión, para la persona o el agente que la mira: en la ficha, la API, MCP y `jh`.
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"strconv"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+
+	"jighub/internal/db"
+	"jighub/internal/idioma"
+	"jighub/internal/textos"
 )
 
 // El anuncio llega además sin seguir la discusión (anuncios.go): por observar el proyecto con «todo» o por haber pedido los
@@ -27,54 +32,81 @@ WHERE d.project_id = $1 AND d.number = $2`
 // WhyNotified devuelve el estado de la cuenta en la discusión sub (SubSubscribed, SubMuted o "") y, en frases, por qué le
 // llegan avisos de ella. No comprueba permisos: quien llama ya la está leyendo.
 func (s *Service) WhyNotified(ctx context.Context, sub Subject, userID uuid.UUID) (string, []string, error) {
+	return s.WhyNotifiedIn(ctx, sub, userID, idioma.ES)
+}
+
+// WhyNotifiedIn es WhyNotified con las frases en el idioma l: la web pide el de quien mira; la API y jh, español.
+func (s *Service) WhyNotifiedIn(ctx context.Context, sub Subject, userID uuid.UUID, l idioma.Lengua) (string, []string, error) {
+	lc := idioma.Con(ctx, string(l))
 	var state, reason string
-	err := s.pool.QueryRow(ctx, `SELECT state, reason FROM conv_subscriptions
+	var topics []string
+	var watching, orgAnnouncements bool
+	var errTopics, errAnnounce error
+	n, errKey := strconv.ParseInt(sub.Key, 10, 32)
+	// Van juntas (db.Juntas); con la conversación silenciada o dejada, lo demás no se usa.
+	if err := db.Juntas(ctx,
+		func(ctx context.Context) error {
+			err := db.Joined{Pool: s.pool}.QueryRow(ctx, `SELECT state, reason FROM conv_subscriptions
 		WHERE project_id = $1 AND subject_kind = $2 AND subject_key = $3 AND user_id = $4`,
-		sub.Project.ID, sub.Kind, sub.Key, userID).Scan(&state, &reason)
-	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+				sub.Project.ID, sub.Kind, sub.Key, userID).Scan(&state, &reason)
+			if errors.Is(err, pgx.ErrNoRows) {
+				return nil
+			}
+			return err
+		},
+		func(ctx context.Context) error {
+			if errKey == nil {
+				topics, errTopics = s.whyTopics(ctx, sub.Project.ID, int32(n), userID, l)
+			}
+			return nil
+		},
+		func(ctx context.Context) error {
+			if errKey != nil {
+				return nil
+			}
+			err := db.Joined{Pool: s.pool}.QueryRow(ctx, whyAnnouncementSQL, sub.Project.ID, int32(n), userID).Scan(&watching, &orgAnnouncements)
+			if !errors.Is(err, pgx.ErrNoRows) {
+				errAnnounce = err
+			}
+			return nil
+		},
+	); err != nil {
 		return "", nil, err
 	}
 	if state != "" && state != SubSubscribed {
-		return state, []string{"La silenciaste: solo te avisamos si te mencionan con tu nombre."}, nil
+		return state, []string{textos.IssuesDConvSilenciada.T(lc)}, nil
 	}
 	var why []string
 	if state == SubSubscribed {
-		why = append(why, "Te llegan los comentarios nuevos porque "+followedBecause(reason)+".")
+		why = append(why, followedBecause(reason).T(lc))
 	}
-	n, err := strconv.ParseInt(sub.Key, 10, 32)
-	if err != nil {
+	if errKey != nil {
 		return state, why, nil
 	}
-	topics, err := s.whyTopics(ctx, sub.Project.ID, int32(n), userID)
-	if err != nil {
+	if err := cmp.Or(errTopics, errAnnounce); err != nil {
 		return "", nil, err
 	}
 	why = append(why, topics...)
-	var watching, orgAnnouncements bool
-	err = s.pool.QueryRow(ctx, whyAnnouncementSQL, sub.Project.ID, int32(n), userID).Scan(&watching, &orgAnnouncements)
-	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-		return "", nil, err
-	}
 	if watching {
-		why = append(why, "Es un anuncio y observas este proyecto con todos los avisos.")
+		why = append(why, textos.IssuesDConvAnuncioObservas.T(lc))
 	}
 	if orgAnnouncements {
-		why = append(why, "Es un anuncio y pediste los anuncios de la organización.")
+		why = append(why, textos.IssuesDConvAnuncioOrg.T(lc))
 	}
 	return state, why, nil
 }
 
-// followedBecause completa «porque …» con el motivo guardado de la suscripción.
-func followedBecause(reason string) string {
+// followedBecause es la frase del motivo guardado de la suscripción.
+func followedBecause(reason string) idioma.Texto {
 	switch reason {
 	case ReasonAuthor:
-		return "la abriste"
+		return textos.IssuesDConvPorqueAbriste
 	case ReasonComment:
-		return "comentaste en ella"
+		return textos.IssuesDConvPorqueComentaste
 	case ReasonMention:
-		return "te mencionaron"
+		return textos.IssuesDConvPorqueMencionaron
 	case ReasonAssigned:
-		return "te la asignaron"
+		return textos.IssuesDConvPorqueAsignaron
 	}
-	return "pediste seguirla"
+	return textos.IssuesDConvPorquePediste
 }

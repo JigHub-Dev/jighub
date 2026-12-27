@@ -21,6 +21,7 @@ import (
 	"jighub/internal/politica"
 	"jighub/internal/secciones"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // NewProjectDefaults es lo que una organización tiene puesto para sus proyectos nuevos. Vacío, nada.
@@ -118,7 +119,9 @@ func (s *Service) SetNewProjectDefaults(ctx context.Context, c Caller, org store
 	}
 	for _, x := range in.SectionsOff {
 		if !slices.Contains(optionalSections, x) {
-			return atField(invalid("No existe la sección «%s»: se apagan %s.", x, strings.Join(optionalSectionKeys(), ", ")), badNewSections)
+			return atField(errVisto(KindInvalid, func(ctx context.Context) string {
+				return textos.OrgENoExisteSeccion.T(ctx, string(x), strings.Join(optionalSectionKeys(), ", "))
+			}), badNewSections)
 		}
 	}
 	var off []secciones.Section // en orden y sin repetir
@@ -150,7 +153,7 @@ func (s *Service) SetNewProjectDefaults(ctx context.Context, c Caller, org store
 		}
 		open := func(v string) int { return visibilityRank(cmp.Or(v, authz.VisPrivate)) }
 		if c.Actor.Token != nil && open(in.Visibility) > open(before.Visibility) {
-			return forbidden("Proponer una visibilidad más abierta se hace con tu sesión en la web.")
+			return errFijo(KindForbidden, textos.OrgEVisibilidadEnLaWeb)
 		}
 		by := c.Actor.ID
 		if _, err := q.UpsertOrgNewProjectSettings(ctx, store.UpsertOrgNewProjectSettingsParams{OrgID: org.ID, Visibility: in.Visibility, Labels: raw, UpdatedBy: &by,
@@ -160,7 +163,7 @@ func (s *Service) SetNewProjectDefaults(ctx context.Context, c Caller, org store
 		return audit.Write(ctx, q, audit.Event{OrgID: &org.ID, Action: audit.OrgNewProjectsChanged, ResourceKind: "org", ResourceID: org.Slug, IP: c.IP,
 			Detail: map[string]any{
 				"antes":   map[string]any{"visibilidad": before.Visibility, "etiquetas": len(before.Labels), "secciones_apagadas": before.SectionsOff},
-				"después": map[string]any{"visibilidad": in.Visibility, "etiquetas": len(set), "secciones_apagadas": off},
+				"después": map[string]any{"visibilidad": in.Visibility, "etiquetas": len(set), "secciones_apagadas": off}, // idioma: no (auditoría)
 			}}.By(c.Actor))
 	})
 }

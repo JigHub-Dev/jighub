@@ -17,17 +17,19 @@ import (
 	"jighub/internal/audit"
 	"jighub/internal/authz"
 	"jighub/internal/conv"
+	"jighub/internal/idioma"
 	"jighub/internal/issues"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 	"jighub/internal/web/vistas/vcuentas"
 )
 
 func init() {
-	vbase.AuditLabels[audit.ConversationVersionPurge] = "Eliminó una versión de un texto"
-	vbase.AuditLabels[audit.ConversationPurge] = "Eliminó lo borrado de un proyecto"
-	vbase.AuditLabels[audit.ConversationPurgeRequest] = "Pidió eliminar un texto de otra persona"
-	vbase.AuditLabels[audit.ConversationPurgeCancel] = "Descartó una petición de eliminar"
+	vbase.AuditLabels[audit.ConversationVersionPurge] = textos.OrgBAuditElimVersion.En(idioma.ES)
+	vbase.AuditLabels[audit.ConversationPurge] = textos.OrgBAuditElimBorrado.En(idioma.ES)
+	vbase.AuditLabels[audit.ConversationPurgeRequest] = textos.OrgBAuditPidioElim.En(idioma.ES)
+	vbase.AuditLabels[audit.ConversationPurgeCancel] = textos.OrgBAuditDescartoElim.En(idioma.ES)
 }
 
 func (s *Server) registerBorrado(p *http.ServeMux) {
@@ -62,7 +64,7 @@ func (s *Server) purgerOrFail(w http.ResponseWriter, r *http.Request, ref vbase.
 	}
 	who, ok := s.purgerOf(r.Context(), r, ref, u)
 	if !ok {
-		s.fail(w, r, http.StatusForbidden, "Eliminar es de una persona con su sesión", "Ni un token ni un agente pueden eliminar texto de verdad.")
+		s.fail(w, r, http.StatusForbidden, textos.OrgBElimEsPersona.T(r.Context()), textos.OrgBElimNiToken.T(r.Context()))
 	}
 	return who, ok
 }
@@ -72,24 +74,24 @@ func (s *Server) confirmed(w http.ResponseWriter, r *http.Request, to string) bo
 	if formVal(r, "confirmar") == "si" {
 		return true
 	}
-	s.avisoSet(w, "aviso", "No se eliminó nada: falta marcar la casilla de confirmación.")
+	s.avisoSet(w, "aviso", textos.OrgBElimFaltaCasilla.T(r.Context()))
 	http.Redirect(w, r, to, http.StatusSeeOther)
 	return false
 }
 
 // purgeFail convierte los errores de una eliminación en el aviso de la página a la que se vuelve.
 func (s *Server) purgeFail(w http.ResponseWriter, r *http.Request, to string, err error) {
-	msg := "No se pudo eliminar. Es un fallo nuestro; inténtalo de nuevo y, si sigue, mira el registro del servidor."
+	msg := textos.OrgBElimFallo.T(r.Context())
 	switch {
 	case errors.Is(err, conv.ErrNeedsSecond): // no es un fallo: la petición quedó anotada
-		s.avisoSet(w, "aviso", "No se eliminó todavía. "+firstUpper(err.Error())+".")
+		s.avisoSet(w, "aviso", textos.OrgBElimTodavia.T(r.Context(), firstUpper(idioma.Mensaje(r.Context(), err))))
 		http.Redirect(w, r, to, http.StatusSeeOther)
 		return
 	case errors.Is(err, conv.ErrNotFound), errors.Is(err, issues.ErrNotFound):
 		s.notFound(w, r)
 		return
 	case errors.Is(err, conv.ErrNotAllowed), errors.Is(err, conv.ErrPurged), errors.Is(err, conv.ErrPurgeOff), errors.Is(err, conv.ErrReported), errors.Is(err, conv.ErrKept), errors.Is(err, issues.ErrCurrentTitle):
-		msg = firstUpper(err.Error()) + "."
+		msg = firstUpper(idioma.Mensaje(r.Context(), err)) + "."
 	default:
 		slog.ErrorContext(r.Context(), "no se pudo eliminar", "ruta", r.URL.Path, "error", err)
 	}
@@ -104,7 +106,7 @@ func firstUpper(s string) string {
 	return strings.ToUpper(s[:1]) + s[1:]
 }
 
-const purgedDone = "Eliminado. Si era una contraseña o una clave, cámbiala: borrarla aquí no la hace segura."
+var purgedDone = textos.OrgBEliminado.En(idioma.ES) // en español, para borrado_revisiones.go
 
 // auditPurge anota quién eliminó qué versión y, si el texto era de un agente, de cuál. Nunca el texto.
 func (s *Server) auditPurge(r *http.Request, ref vbase.ProjectRef, u *store.User, kind, id, subject string, got conv.PurgedVersion, title bool) {
@@ -175,12 +177,12 @@ func (s *Server) versionDelete(w http.ResponseWriter, r *http.Request, ref vbase
 		return
 	}
 	s.auditPurge(r, ref, u, "comment", c.ID.String(), c.SubjectKind+":"+c.SubjectKey, got, false)
-	done := purgedDone
+	done := textos.OrgBEliminado.T(r.Context())
 	if got.IssueCopy != 0 {
-		done += " También se quitó la copia en el issue #" + strconv.Itoa(int(got.IssueCopy)) + "."
+		done += textos.OrgBCopiaIssue.T(ctx, strconv.Itoa(int(got.IssueCopy)))
 	}
 	if got.DiscussionCopy != 0 {
-		done += " También se quitó la copia en la discusión #" + strconv.Itoa(int(got.DiscussionCopy)) + "."
+		done += textos.OrgBCopiaDisc.T(ctx, strconv.Itoa(int(got.DiscussionCopy)))
 	}
 	s.avisoSet(w, "ok", done)
 	http.Redirect(w, r, to, http.StatusSeeOther)
@@ -220,37 +222,37 @@ func (s *Server) oldTitlesPage(w http.ResponseWriter, r *http.Request, ref vbase
 	}
 	// Quien puede eliminarlos es quien los puede leer aquí: quien modera o quien cuenta como autor (conv.Wrote).
 	if !can {
-		s.fail(w, r, http.StatusForbidden, "No puedes eliminar títulos anteriores", "Lo puede hacer quien abrió el issue o quien modera el proyecto.")
+		s.fail(w, r, http.StatusForbidden, textos.OrgBNoTitulosAnteriores.T(r.Context()), textos.OrgBLoPuedeIssue.T(r.Context()))
 		return
 	}
 	titles, err := s.issues.OldTitles(ctx, p, n)
 	if err != nil {
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer los títulos", err.Error())
+		s.fail(w, r, http.StatusInternalServerError, textos.OrgBNoLeerTitulos.T(r.Context()), err.Error())
 		return
 	}
 	kept, err := s.issues.KeptTitles(ctx, p, n, who)
 	if err != nil {
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer los títulos", err.Error())
+		s.fail(w, r, http.StatusInternalServerError, textos.OrgBNoLeerTitulos.T(r.Context()), err.Error())
 		return
 	}
 	moved, err := s.issues.TransferInfoOf(ctx, p, n)
 	if err != nil {
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer los títulos", err.Error())
+		s.fail(w, r, http.StatusInternalServerError, textos.OrgBNoLeerTitulos.T(r.Context()), err.Error())
 		return
 	}
 	opened, err := s.issues.Opened(ctx, p, n, who.UserID)
 	if err != nil {
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer los títulos", err.Error())
+		s.fail(w, r, http.StatusInternalServerError, textos.OrgBNoLeerTitulos.T(r.Context()), err.Error())
 		return
 	}
 	pending, err := s.pendingPurges(ctx, ref, who.UserID, func(t conv.Target) bool { return t.Subject == "issue" && t.Number == n })
 	if err != nil {
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer los títulos", err.Error())
+		s.fail(w, r, http.StatusInternalServerError, textos.OrgBNoLeerTitulos.T(r.Context()), err.Error())
 		return
 	}
 	href := ref.Base() + "/issues/" + strconv.Itoa(n)
-	pg := s.lite(w, r, ref, u, "issues", "Títulos anteriores", vbase.Crumb{Label: "Issues", Href: ref.Base() + "/issues"}, vbase.Crumb{Label: "#" + strconv.Itoa(n), Href: href}, vbase.Crumb{Label: "Títulos anteriores"})
-	s.render(w, r, http.StatusOK, vcuentas.OldTitlesView(vcuentas.OldTitlesVM{Page: pg, Ref: ref, Kind: "issue", Number: n, Current: i.Title, Titles: titles, Arrived: moved.From != nil, Kept: kept, Second: !opened, Pending: pending, Ask: s.askAbout(), Href: href, BackLabel: "Volver al issue"}))
+	pg := s.lite(w, r, ref, u, "issues", textos.OrgBTitulosAnteriores.T(r.Context()), vbase.Crumb{Label: "Issues", Href: ref.Base() + "/issues"}, vbase.Crumb{Label: "#" + strconv.Itoa(n), Href: href}, vbase.Crumb{Label: textos.OrgBTitulosAnteriores.T(r.Context())})
+	s.render(w, r, http.StatusOK, vcuentas.OldTitlesView(vcuentas.OldTitlesVM{Page: pg, Ref: ref, Kind: "issue", Number: n, Current: i.Title, Titles: titles, Arrived: moved.From != nil, Kept: kept, Second: !opened, Pending: pending, Ask: s.askAbout(), Href: href, BackLabel: textos.OrgBVolverIssue.T(r.Context())}))
 }
 
 func (s *Server) oldTitleDelete(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
@@ -293,7 +295,7 @@ func (s *Server) oldTitleDelete(w http.ResponseWriter, r *http.Request, ref vbas
 		return
 	}
 	s.auditPurge(r, ref, u, "issue", ref.Project.Slug+"#"+strconv.Itoa(n), "issue:"+strconv.Itoa(n), got, true)
-	s.avisoSet(w, "ok", purgedDone)
+	s.avisoSet(w, "ok", textos.OrgBEliminado.T(r.Context()))
 	http.Redirect(w, r, to, http.StatusSeeOther)
 }
 
@@ -328,37 +330,37 @@ func (s *Server) propTitlesPage(w http.ResponseWriter, r *http.Request, ref vbas
 		return
 	}
 	if !can {
-		s.fail(w, r, http.StatusForbidden, "No puedes eliminar títulos anteriores", "Lo puede hacer quien abrió la propuesta o quien modera el proyecto.")
+		s.fail(w, r, http.StatusForbidden, textos.OrgBNoTitulosAnteriores.T(r.Context()), textos.OrgBLoPuedePropuesta.T(r.Context()))
 		return
 	}
 	titles, err := s.props.OldTitles(ctx, ref.Project, n)
 	if err != nil {
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer los títulos", err.Error())
+		s.fail(w, r, http.StatusInternalServerError, textos.OrgBNoLeerTitulos.T(r.Context()), err.Error())
 		return
 	}
 	kept, err := s.props.KeptTitles(ctx, ref.Project, n, who)
 	if err != nil {
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer los títulos", err.Error())
+		s.fail(w, r, http.StatusInternalServerError, textos.OrgBNoLeerTitulos.T(r.Context()), err.Error())
 		return
 	}
 	inJig, err := s.props.TitleInJig(ctx, ref.Project, n)
 	if err != nil {
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer los títulos", err.Error())
+		s.fail(w, r, http.StatusInternalServerError, textos.OrgBNoLeerTitulos.T(r.Context()), err.Error())
 		return
 	}
 	opened, err := s.props.OpenedBy(ctx, ref.Project, n, who.UserID)
 	if err != nil {
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer los títulos", err.Error())
+		s.fail(w, r, http.StatusInternalServerError, textos.OrgBNoLeerTitulos.T(r.Context()), err.Error())
 		return
 	}
 	pending, err := s.pendingPurges(ctx, ref, who.UserID, func(t conv.Target) bool { return t.Subject == "proposal" && t.Number == n })
 	if err != nil {
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer los títulos", err.Error())
+		s.fail(w, r, http.StatusInternalServerError, textos.OrgBNoLeerTitulos.T(r.Context()), err.Error())
 		return
 	}
 	href := list + "/" + strconv.Itoa(n)
-	pg := s.lite(w, r, ref, u, "propuestas", "Títulos anteriores", vbase.Crumb{Label: "Propuestas", Href: list}, vbase.Crumb{Label: "#" + strconv.Itoa(n), Href: href}, vbase.Crumb{Label: "Títulos anteriores"})
-	s.render(w, r, http.StatusOK, vcuentas.OldTitlesView(vcuentas.OldTitlesVM{Page: pg, Ref: ref, Kind: "proposal", Number: n, Current: pr.Title, Titles: titles, Kept: kept, Second: !opened, Pending: pending, Ask: s.askAbout(), Href: href, BackLabel: "Volver a la propuesta", InJig: inJig}))
+	pg := s.lite(w, r, ref, u, "propuestas", textos.OrgBTitulosAnteriores.T(r.Context()), vbase.Crumb{Label: textos.OrgBPropuestas.T(r.Context()), Href: list}, vbase.Crumb{Label: "#" + strconv.Itoa(n), Href: href}, vbase.Crumb{Label: textos.OrgBTitulosAnteriores.T(r.Context())})
+	s.render(w, r, http.StatusOK, vcuentas.OldTitlesView(vcuentas.OldTitlesVM{Page: pg, Ref: ref, Kind: "proposal", Number: n, Current: pr.Title, Titles: titles, Kept: kept, Second: !opened, Pending: pending, Ask: s.askAbout(), Href: href, BackLabel: textos.OrgBVolverPropuesta.T(r.Context()), InJig: inJig}))
 }
 
 func (s *Server) propTitleDelete(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
@@ -396,10 +398,10 @@ func (s *Server) propTitleDelete(w http.ResponseWriter, r *http.Request, ref vba
 		return
 	}
 	s.auditPurge(r, ref, u, "proposal", ref.Project.Slug+"#"+strconv.Itoa(n), "proposal:"+strconv.Itoa(n), got, true)
-	done := purgedDone
+	done := textos.OrgBEliminado.T(r.Context())
 	// Si no se puede mirar, ya está eliminado y lo dijo la confirmación.
 	if inJig, err := s.props.TitleInJig(ctx, ref.Project, n); err == nil && inJig.Merged != 0 {
-		done += " Puede seguir en el historial del proyecto (@" + strconv.FormatUint(inJig.Merged, 10) + "): si era una clave, cámbiala."
+		done += textos.OrgBSigueEnHistorial.T(ctx, strconv.FormatUint(inJig.Merged, 10))
 	}
 	s.avisoSet(w, "ok", done)
 	http.Redirect(w, r, to, http.StatusSeeOther)
@@ -423,7 +425,7 @@ func (s *Server) propTitlesHref(ctx context.Context, r *http.Request, ref vbase.
 // ---------- lo borrado del proyecto ----------
 
 func (s *Server) trashPage(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
-	base, _, ok := s.settingsBase(w, r, ref, u, "borrado", "Texto eliminado")
+	base, _, ok := s.settingsBase(w, r, ref, u, "borrado", textos.OrgBTextoEliminado.T(r.Context()))
 	if !ok {
 		return
 	}
@@ -433,13 +435,13 @@ func (s *Server) trashPage(w http.ResponseWriter, r *http.Request, ref vbase.Pro
 	}
 	items, err := s.conv.Trash(r.Context(), ref.Project.ID)
 	if err != nil {
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer lo borrado", err.Error())
+		s.fail(w, r, http.StatusInternalServerError, textos.OrgBNoLeerBorrado.T(r.Context()), err.Error())
 		return
 	}
 	vm := vcuentas.TrashVM{ProjectSettingsVM: base, Enabled: s.conv.PurgeEnabled, Full: len(items) == conv.MaxTrash, Ask: s.askAbout()}
 	pending, err := s.pendingPurges(r.Context(), ref, who.UserID, func(t conv.Target) bool { return t.Kind == "comment" })
 	if err != nil {
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer lo borrado", err.Error())
+		s.fail(w, r, http.StatusInternalServerError, textos.OrgBNoLeerBorrado.T(r.Context()), err.Error())
 		return
 	}
 	for _, it := range items {
@@ -449,17 +451,17 @@ func (s *Server) trashPage(w http.ResponseWriter, r *http.Request, ref vbase.Pro
 		}
 		c, err := s.conv.Comment(r.Context(), it.ID)
 		if err != nil {
-			s.fail(w, r, http.StatusInternalServerError, "No pudimos leer lo borrado", err.Error())
+			s.fail(w, r, http.StatusInternalServerError, textos.OrgBNoLeerBorrado.T(r.Context()), err.Error())
 			return
 		}
 		wrote, err := s.conv.IsWriter(r.Context(), c, who.UserID)
 		if err != nil {
-			s.fail(w, r, http.StatusInternalServerError, "No pudimos leer lo borrado", err.Error())
+			s.fail(w, r, http.StatusInternalServerError, textos.OrgBNoLeerBorrado.T(r.Context()), err.Error())
 			return
 		}
 		row.Second = !wrote
 		if err := s.trashKept(r.Context(), &row, who.UserID); err != nil {
-			s.fail(w, r, http.StatusInternalServerError, "No pudimos leer lo borrado", err.Error())
+			s.fail(w, r, http.StatusInternalServerError, textos.OrgBNoLeerBorrado.T(r.Context()), err.Error())
 			return
 		}
 		if k, found := s.conv.KindOf(it.SubjectKind); found {
@@ -505,7 +507,7 @@ func (s *Server) trashPurge(w http.ResponseWriter, r *http.Request, ref vbase.Pr
 		return
 	}
 	if !who.Moderator {
-		s.fail(w, r, http.StatusForbidden, "Los ajustes son de mantenedores", "Pídele el rol de mantenedor a quien es dueño del proyecto.")
+		s.fail(w, r, http.StatusForbidden, textos.OrgBAjustesMantenedores.T(r.Context()), textos.OrgBPideMantenedor.T(r.Context()))
 		return
 	}
 	if !s.formOrFail(w, r) {
@@ -549,20 +551,20 @@ func (s *Server) trashPurge(w http.ResponseWriter, r *http.Request, ref vbase.Pr
 		s.purgeFail(w, r, to, err)
 		return
 	}
-	kind, msg := "ok", "Comentarios eliminados: "+strconv.Itoa(got.Comments)+"."
+	kind, msg := "ok", textos.OrgBComentarios.T(ctx, strconv.Itoa(got.Comments))
 	if got.Pending > 0 {
 		kind = "aviso"
-		msg += " Sin eliminar todavía: " + strconv.Itoa(got.Pending) + " de otras personas, que quedan pedidos hasta que los confirme alguien más."
+		msg += textos.OrgBSinElimPendientes.T(ctx, strconv.Itoa(got.Pending))
 		s.audit.Log(ctx, audit.Event{OrgID: &ref.Org.ID, Action: audit.ConversationPurgeRequest, ResourceKind: "project", ResourceID: ref.Project.ID.String(),
 			Detail: map[string]any{"proyecto": ref.Project.Slug, "comentarios": got.Pending}, IP: clientIP(r)}.By(authz.ActorOf(*u)))
 	}
 	if got.Reported > 0 {
 		kind = "aviso"
-		msg += " Sin eliminar: " + strconv.Itoa(got.Reported) + ", porque hay un reporte abierto; se podrá vaciar cuando se resuelva."
+		msg += textos.OrgBSinElimReporte.T(ctx, strconv.Itoa(got.Reported))
 	}
 	if got.Kept > 0 {
 		kind = "aviso"
-		msg += " Sin eliminar: " + strconv.Itoa(got.Kept) + " de textos tuyos o en los que escribiste, que no se pueden eliminar del todo por ahora."
+		msg += textos.OrgBSinElimTuyos.T(ctx, strconv.Itoa(got.Kept))
 	}
 	s.avisoSet(w, kind, msg)
 	http.Redirect(w, r, to, http.StatusSeeOther)

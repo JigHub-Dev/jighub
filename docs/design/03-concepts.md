@@ -35,14 +35,16 @@ here; their design is in the [jig project](https://jighub.dev/jighub-dev/Jig) (f
 ## Projects
 
 - **Project.** Lives at organization/project in the web. Its code and trunk live in the engine; `projects.jigd_project`
-  links them. Visibility is `private`, `internal` (the whole organization) or `public`. A public project shows on the home
-  page, in discovery and search, in topics and in the sitemap by itself: there is no opt-in. A private or internal one never
+  links them. Visibility is `private`, `internal` (the whole organization) or `public`. A public project shows in the
+  gallery, in discovery and search, in topics and in the sitemap by itself: there is no opt-in. A private or internal one never
   shows to someone who cannot read it. A project set aside (quarantined, in doubt with the engine, or closed after a
   restore) is left out of those lists even if its row says public.
 - **Fork** (`derivado`). A copy with the same history, inside the same installation. Born private, and never more visible
   than its origin.
 - **Receive-only project.** One fed by `jig push` from a local jig project; other code writes are rejected.
 - **Trunk index.** jighub's rebuildable copy of the trunk's metadata, used to list and search (`internal/index`).
+- **Documents.** The README, the files in `docs/` and the wiki pages, read from one row on the project's home page, each with
+  its own address. The wiki has no tab of its own.
 
 ## Changing code and reviewing it
 
@@ -74,14 +76,26 @@ or `jh`, and merging a proposal.
 - **Task.** A named command declared by the project and run on its runners, never on the server. Tasks do not run while the
   installation's jig cannot execute them.
 
+## Requests and what waits for you
+
+- **Request** (`pedido`). What was asked for, read as one (`internal/issues`): an issue with all its sub-issues, or, without
+  anyone creating anything, what entered from one conversation and its subagents. Its changes can be marked as seen.
+- **What was left** (`dejado`). Texts, tables, screenshots and files an agent attaches to its request when it finishes.
+- **Undoing a request** (`deshacer`). Its changes are reverted one by one, newest first, after a dry run that says what will
+  happen. It can be continued if it stopped, and redone (`internal/revert`).
+- **What waits for you** (`espera`). One list of everything that asks something of a person (`internal/esperapormi`): each
+  thing once, those that have someone stopped first, answered from the list where possible or snoozed. It is shown on the web's
+  home page and offered by the API, `jh` and MCP.
+
 ## Conversation and delivery
 
 - **Issue.** Numbered per project; can be closed by `fixes #N` in a land reason.
-- **Board.** Planning across the projects of an organization.
-- **Release** (`release`, shown as "Versión"). A fixed marker plus notes and files. Not the same as `jig release`, which frees
-  a work folder.
-- **Notification.** By exception: mentions, pending approvals, incidents, reverts and concerns reach a person; agents'
-  ordinary lands do not (`internal/notify`).
+- **Release** (`release`, shown as "Release", "Versión" in Spanish). A fixed marker plus notes and files. Not the same as
+  `jig release`, which frees a work folder.
+- **Package.** A published version that others install with their usual tool: npm, Cargo, PyPI, containers (OCI) or a plain
+  file (`internal/packages`).
+- **Notification** (`aviso`). By exception: agents' ordinary lands do not notify (`internal/notify`). The notifications page
+  keeps what happened and asks nothing; what needs a person is in what waits for you and is not repeated there.
 
 ## Access by programs
 
@@ -110,6 +124,7 @@ Package and function names are largely in Spanish. Each package is described in 
 | comprobar | check, verify | retirar | withdraw |
 | crear | create | revisar | review, inspect |
 | dejar | leave, let | seguir | follow |
+| deshacer | undo | posponer | snooze, put off |
 | entrar | enter, sign in | soltar | release, let go |
 | escribir | write | subir | upload |
 | esperar | wait | vigilar | watch |
@@ -121,7 +136,7 @@ Package and function names are largely in Spanish. Each package is described in 
 | acceso | access | etiqueta | label, tag |
 | ajuste | setting | fecha | date |
 | altas, bajas | sign-ups or additions, removals | foto | photo |
-| análisis | analysis | fragmento | snippet |
+| análisis | analysis | fragmento | fragment |
 | árbol | tree | freno | brake |
 | archivo | file | gasto | spending |
 | autoría | authorship | gestión | management |
@@ -142,6 +157,7 @@ Package and function names are largely in Spanish. Each package is described in 
 | cuota, cupo | quota, allowance | nombre | name |
 | dependencia | dependency | nota | note |
 | derivado | fork | novedad | news |
+| idioma | language | pedido | request |
 | descarga | download | orden | command, or ordering |
 | despliegue | deployment | organización | organization |
 | destino | destination | papelera | trash |
@@ -190,6 +206,7 @@ Package and function names are largely in Spanish. Each package is described in 
 | debajo | underneath | prevision | forecast |
 | diferido | deferred | primeras | first (contributions) |
 | enclaro | in plain words | purgados | purged |
+| esperapormi | what waits for me | textos | interface texts |
 | escritura | writing | reemplazo | replacement |
 | estadísticas | statistics | retención | retention |
 | firmado | signed | ritmo | rate |
@@ -199,4 +216,4 @@ Package and function names are largely in Spanish. Each package is described in 
 | licencia | license | tráfico | traffic |
 
 In identifiers accents are dropped and `ñ` is written `n` (`dueno`, `anfitrion`, `sugerencia`). User-facing role names in
-the web are Lector, Contribuidor, Mantenedor and Dueño.
+the web are Reader, Contributor, Maintainer and Owner (in Spanish Lector, Contribuidor, Mantenedor and Dueño).

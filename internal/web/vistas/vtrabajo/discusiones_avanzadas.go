@@ -2,7 +2,9 @@ package vtrabajo
 
 import (
 	"context"
+
 	"jighub/internal/community"
+	"jighub/internal/textos"
 	"jighub/internal/web/ui"
 	"jighub/internal/web/vistas/vbase"
 )
@@ -38,7 +40,7 @@ type CatKindOpt struct{ Value, Label string }
 func discussionShell(ctx context.Context, vm DiscussionsVM) ui.ShellProps {
 	sp := vbase.ShellProps(ctx, vm.Page, "")
 	if vm.FeedHref != "" {
-		sp = vbase.WithFeed(sp, vm.FeedHref, "Discusiones de "+vm.Ref.Org.Slug+"/"+vm.Ref.Project.Slug)
+		sp = vbase.WithFeed(sp, vm.FeedHref, textos.IssuesDDiscDe.T(ctx, vm.Ref.Org.Slug+"/"+vm.Ref.Project.Slug))
 	}
 	return sp
 }

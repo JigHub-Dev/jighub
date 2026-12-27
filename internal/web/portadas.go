@@ -10,6 +10,8 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -19,10 +21,13 @@ import (
 	"jighub/internal/authz"
 	"jighub/internal/espacio"
 	"jighub/internal/gallery"
+	"jighub/internal/idioma"
+	"jighub/internal/imaging"
 	"jighub/internal/imgproxy"
 	"jighub/internal/jigd"
 	"jighub/internal/quota"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 )
 
@@ -39,6 +44,7 @@ func (s *Server) registerPortadas(p *http.ServeMux) {
 	p.HandleFunc("GET /{org}/{proj}"+gallery.CoverPath, s.project(s.projectCover))
 	p.HandleFunc("POST /{org}/{proj}/ajustes"+gallery.CoverPath, s.project(s.coverUpload))
 	p.HandleFunc("POST /{org}/{proj}/ajustes"+gallery.CoverPath+"/quitar", s.project(s.coverRemove))
+	p.HandleFunc("POST /{org}/{proj}/ajustes"+gallery.CoverPath+"/tarjeta", s.project(s.cardChoice))
 }
 
 // projectCover sirve la portada subida y, sin ella, la imagen del README que está en el repositorio (solo la que anotó
@@ -105,7 +111,7 @@ func serveCover(w http.ResponseWriter, r *http.Request, ctype, etag string, b []
 
 func (s *Server) coverFail(w http.ResponseWriter, r *http.Request, err error) {
 	slog.ErrorContext(r.Context(), "no se pudo leer la portada", "ruta", r.URL.Path, "error", err)
-	s.fail(w, r, http.StatusServiceUnavailable, "No pudimos abrir la portada", "Falló la lectura de la base de datos. Vuelve a cargar en unos segundos.")
+	s.fail(w, r, http.StatusServiceUnavailable, textos.ProyectoAjustesPortadaNoAbrir.T(r.Context()), textos.ProyectoAjustesPortadaNoLeida.T(r.Context()))
 }
 
 // coverState dice qué imagen se ve ahora en el inicio, para la vista previa de los ajustes.
@@ -121,13 +127,60 @@ func (s *Server) coverState(ctx context.Context, ref vbase.ProjectRef) (src, fro
 	src = gallery.ImageSrc(ref.Base(), version, g.Image, s.img.URL)
 	switch {
 	case version != "":
-		from = "Ahora se ve la imagen que subiste."
+		from = textos.ProyectoAjustesPortadaSubida.T(ctx)
 	case src != "":
-		from = "Ahora se ve la primera imagen del README."
+		from = textos.ProyectoAjustesPortadaReadme.T(ctx)
 	default:
-		from = "Ahora se ve una portada generada para este proyecto."
+		from = textos.ProyectoAjustesPortadaGenerada.T(ctx)
 	}
 	return src, from, version != "", nil
+}
+
+// shareState dice qué sale al compartir un proyecto público: la imagen subida, la portada del README o los datos. toggle es lo
+// que se puede elegir en vez de eso: «datos», «readme» o nada.
+func (s *Server) shareState(ctx context.Context, ref vbase.ProjectRef) (from, src, toggle string, err error) {
+	if ref.Project.Visibility != authz.VisPublic {
+		return "", "", "", nil
+	}
+	version, dataOnly, err := s.coverChoice(ctx, ref.Project.ID)
+	if err != nil {
+		return "", "", "", err
+	}
+	from = textos.TarjetaOrigenDatos.T(ctx)
+	switch {
+	case version != "":
+		from = textos.TarjetaOrigenSubida.T(ctx)
+	default:
+		var rc readmeCover
+		if st, err := s.loadStatus(ctx, ref.Project); err == nil {
+			rc, _ = s.readmeCoverAt(ctx, ref.Project, st.Tip) // sin jig se enseñan los datos, como fuera
+			version = strconv.FormatUint(st.Tip, 10)
+		}
+		switch {
+		case rc.Hash != "" && dataOnly:
+			toggle = "readme"
+		case rc.Hash != "":
+			from, toggle, version = textos.TarjetaOrigenReadme.T(ctx), "datos", rc.Hash
+		}
+	}
+	return from, ref.Base() + "/tarjeta.png?v=" + url.QueryEscape(version+toggle), toggle, nil
+}
+
+// cardChoice guarda si al compartir sale la tarjeta de datos o la portada del README.
+func (s *Server) cardChoice(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
+	actor, ok := s.coverEditor(w, r, ref, u)
+	if !ok || !s.formOrFail(w, r) {
+		return
+	}
+	query := `DELETE FROM project_card_data WHERE project_id = $1`
+	if r.PostFormValue("tarjeta") == "datos" {
+		query = `INSERT INTO project_card_data (project_id) VALUES ($1) ON CONFLICT DO NOTHING`
+	}
+	tag, err := s.pool.Exec(r.Context(), query, ref.Project.ID)
+	if err == nil && tag.RowsAffected() > 0 {
+		s.auditCover(r, ref, actor, "project.cover.set")
+	}
+	s.finish(w, r, ref.Base()+"/ajustes/presentacion", err, textos.TarjetaElegida.T(r.Context()))
 }
 
 // coverEditor exige lo mismo que cambiar la descripción y los temas: una persona que mantiene el proyecto.
@@ -137,7 +190,7 @@ func (s *Server) coverEditor(w http.ResponseWriter, r *http.Request, ref vbase.P
 		return authz.Actor{}, false
 	}
 	if !s.authz.Can(r.Context(), c.Actor, authz.ProjectSettings, authz.ProjectRes(ref.Project)) || !c.Actor.IsHuman() {
-		s.fail(w, r, http.StatusForbidden, "Eso lo hace una persona que mantiene el proyecto", "Los agentes no cambian la presentación pública.")
+		s.fail(w, r, http.StatusForbidden, textos.ProyectoAjustesPortadaPersona.T(r.Context()), textos.ProyectoAjustesPortadaAgentesNo.T(r.Context()))
 		return authz.Actor{}, false
 	}
 	return c.Actor, true
@@ -163,10 +216,10 @@ func (s *Server) coverUpload(w http.ResponseWriter, r *http.Request, ref vbase.P
 	}
 	defer release()
 	if err := r.ParseMultipartForm(64 << 10); err != nil { // lo grande, a temporales: en memoria no se cobra
-		msg := "No entendimos ese formulario. Recarga la página e inténtalo otra vez."
+		msg := textos.ProyectoAjustesPortadaFormulario.T(r.Context())
 		var big *http.MaxBytesError
 		if errors.As(err, &big) {
-			msg = gallery.ErrTooBig.Error()
+			msg = textos.ProyectoBaseAImgPesa.T(r.Context())
 		}
 		s.finish(w, r, to, errString(msg), "")
 		return
@@ -174,29 +227,33 @@ func (s *Server) coverUpload(w http.ResponseWriter, r *http.Request, ref vbase.P
 	defer func() { _ = r.MultipartForm.RemoveAll() }()
 	f, _, err := r.FormFile("portada")
 	if err != nil {
-		s.finish(w, r, to, errString(gallery.ErrEmpty.Error()), "")
+		s.finish(w, r, to, errString(textos.ProyectoBaseAImgElige.T(r.Context())), "")
 		return
 	}
 	defer f.Close()
 	data, err := io.ReadAll(io.LimitReader(f, gallery.MaxUploadBytes+1))
 	if err != nil {
-		s.finish(w, r, to, errString(gallery.ErrBroken.Error()), "")
+		s.finish(w, r, to, errString(gallery.Mensaje(r.Context(), gallery.ErrBroken)), "")
 		return
 	}
 	cover, err := gallery.PrepareCover(r.Context(), data)
 	if err != nil {
+		var bad imaging.Error
+		if errors.As(err, &bad) {
+			err = errString(gallery.Mensaje(r.Context(), bad))
+		}
 		s.finish(w, r, to, imageError(err), "")
 		return
 	}
 	// Recibir y preparar la imagen pudo tardar: antes de publicarla se vuelve a mirar quién es, qué puede y si sigue abierto.
 	now, logged := s.currentUser(r)
 	if !logged {
-		s.fail(w, r, http.StatusUnauthorized, "No se guardó la imagen", "Tu sesión se cerró mientras subías. Entra de nuevo y vuelve a subirla.")
+		s.fail(w, r, http.StatusUnauthorized, textos.ProyectoAjustesPortadaNoGuardada.T(r.Context()), textos.ProyectoAjustesPortadaSesionCerrada.T(r.Context()))
 		return
 	}
 	p, err := s.q.GetProjectByID(r.Context(), ref.Project.ID)
 	if err != nil || p.ArchivedAt.Valid || !s.authz.Can(r.Context(), authz.ActorOf(now), authz.ProjectSettings, authz.ProjectRes(p)) {
-		s.fail(w, r, http.StatusForbidden, "No se guardó la imagen", "Mientras subías se archivó el proyecto o dejaste de poder cambiar su presentación.")
+		s.fail(w, r, http.StatusForbidden, textos.ProyectoAjustesPortadaNoGuardada.T(r.Context()), textos.ProyectoAjustesPortadaYaNoPuedes.T(r.Context()))
 		return
 	}
 	err = s.q.UpsertProjectCover(r.Context(), store.UpsertProjectCoverParams{
@@ -205,7 +262,7 @@ func (s *Server) coverUpload(w http.ResponseWriter, r *http.Request, ref vbase.P
 	if err == nil {
 		s.auditCover(r, ref, actor, "project.cover.set")
 	}
-	s.finish(w, r, to, err, "Imagen guardada.")
+	s.finish(w, r, to, err, textos.ProyectoAjustesPortadaGuardada.T(r.Context()))
 }
 
 // coverNoRoom cambia un rechazo por espacio por el texto que lo explica; lo demás vuelve igual.
@@ -213,12 +270,12 @@ func (s *Server) coverNoRoom(r *http.Request, ref vbase.ProjectRef, u *store.Use
 	var full *quota.Exceeded
 	switch {
 	case errors.As(err, &full):
-		if why := s.space.Explain(r.Context(), ref.Org.ID, u.ID, gallery.MaxUploadBytes); why != "" {
+		if why := s.space.ExplainIn(r.Context(), ref.Org.ID, u.ID, gallery.MaxUploadBytes); why != "" {
 			return errString(why)
 		}
-		return errString(full.Error())
+		return errString(idioma.Mensaje(r.Context(), full))
 	case errors.Is(err, espacio.ErrUnmeasured):
-		return errString(espacio.ErrUnmeasured.Error())
+		return errString(idioma.Mensaje(r.Context(), espacio.ErrUnmeasured))
 	}
 	return err
 }
@@ -232,7 +289,7 @@ func (s *Server) coverRemove(w http.ResponseWriter, r *http.Request, ref vbase.P
 	if err == nil && n > 0 {
 		s.auditCover(r, ref, actor, "project.cover.remove")
 	}
-	s.finish(w, r, ref.Base()+"/ajustes/presentacion", err, "Imagen quitada.")
+	s.finish(w, r, ref.Base()+"/ajustes/presentacion", err, textos.ProyectoAjustesPortadaQuitada.T(r.Context()))
 }
 
 func (s *Server) auditCover(r *http.Request, ref vbase.ProjectRef, actor authz.Actor, action string) {

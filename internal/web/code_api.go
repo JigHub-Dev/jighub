@@ -4,9 +4,11 @@ import (
 	"context"
 	"log/slog"
 
+	"jighub/internal/idioma"
 	"jighub/internal/ocultos"
 	"jighub/internal/openapi"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 )
 
@@ -27,7 +29,7 @@ func (s *Server) visorAPI(ctx context.Context, vm *vbase.FileVM, p store.Project
 	}
 	vm.Kind, vm.BState = vbase.KindAPI, vbase.BlameNone
 	vm.V.Alt, vm.V.API = true, doc
-	vm.V.Meta = vbase.PluralMiles(doc.Ops, "operación", "operaciones") + " · " + vbase.HumanSize(vm.Size)
+	vm.V.Meta = vbase.PluralIn(ctx, doc.Ops, textos.CodigoVerOperacion, textos.CodigoVerOperaciones) + " · " + idioma.Tamano(ctx, vm.Size)
 	vm.Ocultos = ocultos.Find(data)
 	s.fillAuthor(ctx, vm, p)
 	return true

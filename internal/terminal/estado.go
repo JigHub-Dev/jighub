@@ -1,6 +1,6 @@
 package terminal
 
-// `jh estado`: lo que le toca a quien llama, en una pantalla. Junta cuatro listas que ya tienen su orden (por-revisar,
+// `jh estado`: lo que le toca a quien llama, en una pantalla. Junta cuatro listas que ya tienen su orden (espera-por-mi,
 // avisos, pendientes --ver mias y buscar-issues) sin ruta nueva en el servidor.
 
 import (
@@ -21,7 +21,7 @@ const issuesAMiCargo = "is:open is:issue asignado:yo"
 
 func ordenEstado() orden {
 	return orden{ruta: "estado", opts: "[--limite N]", valores: []string{"limite"}, hacer: (*peticion).loQueMeToca,
-		ayuda: "En una pantalla, lo que te toca: por revisar, avisos sin atender, tus propuestas abiertas y los issues asignados a ti,\nen todos tus proyectos. --limite N: cuántas filas de cada cosa (5). Si tu token no alcanza una de las cuatro, lo dice y enseña\nlas demás."}
+		ayuda: "En una pantalla, lo que te toca: lo que espera por ti, avisos sin atender, tus propuestas abiertas y los issues asignados a ti,\nen todos tus proyectos. --limite N: cuántas filas de cada cosa (5). Si tu token no alcanza una de las cuatro, lo dice y enseña\nlas demás."}
 }
 
 // parteDeEstado es una de las cuatro listas: su nombre en --json, lo que se pide y cómo se enseña.
@@ -46,8 +46,8 @@ func (p *peticion) loQueMeToca() error {
 	limite := strconv.Itoa(filas)
 
 	partesDe := []parteDeEstado{
-		{clave: "to_review", titulo: "Por revisar", ruta: "/api/v1/user/review-queue",
-			pintar: func(d []byte) error { return pintarRespuesta(p, d, p.estadoPorRevisar(filas)) }},
+		{clave: "waiting", titulo: "Esperan por ti", ruta: "/api/v1/user/waiting", q: url.Values{"limit": {limite}},
+			pintar: func(d []byte) error { return pintarRespuesta(p, d, p.estadoEspera(filas)) }},
 		{clave: "notifications", titulo: "Avisos sin atender", ruta: "/api/v1/user/notifications", q: url.Values{"limit": {limite}},
 			pintar: func(d []byte) error { return pintarRespuesta(p, d, p.estadoAvisos) }},
 		{clave: "proposals", titulo: "Tus propuestas abiertas", ruta: "/api/v1/proposals", q: url.Values{"ver": {"mias"}, "state": {"open"}, "limit": {limite}},
@@ -106,30 +106,25 @@ func (p *peticion) loQueMeToca() error {
 	return nil
 }
 
-func (p *peticion) estadoPorRevisar(filas int) func(porRevisarAPI) {
-	return func(d porRevisarAPI) {
+func (p *peticion) estadoEspera(filas int) func(esperaPorMiAPI) {
+	return func(d esperaPorMiAPI) {
 		if len(d.Items) == 0 {
-			p.di("Por revisar: nada.")
+			p.di("Esperan por ti: nada.")
 		} else {
-			p.di("Por revisar (%d):", len(d.Items))
+			p.di("Esperan por ti (%d):", d.Total)
 		}
 		for _, it := range d.Items[:min(len(d.Items), filas)] {
-			que := "#" + strconv.Itoa(it.Number)
-			switch {
-			case it.Deployment != "":
-				que = "@" + n10(it.Change) + " en " + linea(it.Environment)
-			case it.Approval != "":
-				que = linea(it.Approval)
-			case it.Change != 0:
-				que = "@" + n10(it.Change)
+			donde := "tu cuenta"
+			if it.Project != "" {
+				donde = linea(it.Org + "/" + it.Project)
 			}
-			p.di("  %s", partes(linea(it.Org+"/"+it.Project)+" "+que, motivoPorRevisar[it.Kind], linea(it.Title)))
+			p.di("  %s", partes(donde, linea(it.Ask)))
 		}
-		if len(d.Items) > filas || d.Truncated {
-			p.di("  Hay más: %s por-revisar", terminalid.Nombre)
+		if len(d.Items) > filas || d.Left > 0 || d.Truncated {
+			p.di("  Hay más: %s espera-por-mi", terminalid.Nombre)
 		}
 		if d.Incomplete {
-			p.di("  jig no contestó por algún proyecto: puede faltar alguna aprobación.")
+			p.di("  jig no contestó por algún proyecto: puede faltar algo.")
 		}
 	}
 }

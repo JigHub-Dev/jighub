@@ -101,7 +101,7 @@ func TestHoyCorreoASuHoraYConSusPermisos(t *testing.T) {
 	}
 }
 
-// El formulario de /hoy guarda la hora, la zona y los proyectos, y no guarda lo que no vale.
+// El formulario de los ajustes de avisos guarda la hora, la zona y los proyectos, y no guarda lo que no vale.
 func TestHoyCorreoFormulario(t *testing.T) {
 	e := newEnv(t)
 	ctx := context.Background()
@@ -110,10 +110,10 @@ func TestHoyCorreoFormulario(t *testing.T) {
 	ana := mustUser(t, e, "ana")
 	org, _ := e.q.GetOrgBySlug(ctx, "equipo")
 	p, _ := e.q.GetProject(ctx, store.GetProjectParams{OrgID: org.ID, Slug: "jig"})
-	expect(t, e.get(t, "/hoy"), 200, `name="hora"`, `name="zona"`, `name="proyecto"`)
+	expect(t, e.get(t, "/ajustes/avisos"), 200, `name="hora"`, `name="zona"`, `name="proyecto"`)
 	save := func(form url.Values) notify.DaySchedule {
 		t.Helper()
-		expect(t, e.cpost(t, "/hoy/correo", form), http.StatusSeeOther)
+		expect(t, e.cpost(t, "/ajustes/avisos/resumen", form), http.StatusSeeOther)
 		_, sched, err := notify.DaySettings(ctx, e.q, ana.ID)
 		if err != nil {
 			t.Fatal(err)

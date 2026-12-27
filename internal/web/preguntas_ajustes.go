@@ -4,14 +4,17 @@ package web
 // una persona con los ajustes del proyecto: ni un agente ni un token. La API solo los deja leer.
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"strconv"
 
 	"jighub/internal/audit"
 	"jighub/internal/authz"
+	"jighub/internal/idioma"
 	"jighub/internal/issues"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 	"jighub/internal/web/vistas/vtrabajo"
 )
@@ -22,24 +25,24 @@ func init() {
 		p.HandleFunc("GET "+b, s.project(s.questionLimitsPage))
 		p.HandleFunc("POST "+b, s.project(s.writer(authz.ProjectSettings, s.questionLimitsSave)))
 	})
-	vbase.AuditLabels[audit.QuestionSettings] = "Cambió el plazo y los topes de las preguntas de los agentes"
-	vbase.AuditLabels[audit.QuestionErased] = "Borró para siempre una pregunta de un agente"
+	issuesImportarAudit(audit.QuestionSettings, textos.IssuesIPregAudAjustes)
+	issuesImportarAudit(audit.QuestionErased, textos.IssuesIPregAudBorrada)
 }
 
-func questionLimitFields(l issues.QuestionLimits) []vtrabajo.QuestionLimitField {
+func questionLimitFields(ctx context.Context, l issues.QuestionLimits) []vtrabajo.QuestionLimitField {
 	d := issues.DefaultQuestionLimits()
 	return []vtrabajo.QuestionLimitField{
-		{Name: "horas", Label: "Horas que espera una pregunta antes de caducar", Value: strconv.Itoa(l.Hours), Max: issues.QuestionMaxHours, Default: d.Hours},
-		{Name: "por_agente", Label: "Esperando a la vez, de un agente", Value: strconv.Itoa(l.PerAgent), Max: issues.QuestionMaxPerAgent, Default: d.PerAgent},
-		{Name: "por_responsable", Label: "Esperando a la vez, de los agentes de un mismo responsable", Value: strconv.Itoa(l.PerOwner), Max: issues.QuestionMaxWaiting, Default: d.PerOwner},
-		{Name: "en_proyecto", Label: "Esperando a la vez en el proyecto", Value: strconv.Itoa(l.PerProject), Max: issues.QuestionMaxWaiting, Default: d.PerProject},
-		{Name: "por_dia", Label: "En 24 horas, de los agentes de un mismo responsable", Value: strconv.Itoa(l.PerDayOwner), Max: issues.QuestionMaxPerDay, Default: d.PerDayOwner},
+		{Name: "horas", Label: textos.IssuesIPregAjHoras.T(ctx), Value: strconv.Itoa(l.Hours), Max: issues.QuestionMaxHours, Default: d.Hours},
+		{Name: "por_agente", Label: textos.IssuesIPregAjPorAgente.T(ctx), Value: strconv.Itoa(l.PerAgent), Max: issues.QuestionMaxPerAgent, Default: d.PerAgent},
+		{Name: "por_responsable", Label: textos.IssuesIPregAjPorResponsable.T(ctx), Value: strconv.Itoa(l.PerOwner), Max: issues.QuestionMaxWaiting, Default: d.PerOwner},
+		{Name: "en_proyecto", Label: textos.IssuesIPregAjEnProyecto.T(ctx), Value: strconv.Itoa(l.PerProject), Max: issues.QuestionMaxWaiting, Default: d.PerProject},
+		{Name: "por_dia", Label: textos.IssuesIPregAjPorDia.T(ctx), Value: strconv.Itoa(l.PerDayOwner), Max: issues.QuestionMaxPerDay, Default: d.PerDayOwner},
 	}
 }
 
 // questionLimitsVM arma la pantalla con lo guardado. ok=false: ya respondió.
 func (s *Server) questionLimitsVM(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) (vtrabajo.QuestionLimitsVM, bool) {
-	base, _, ok := s.settingsBase(w, r, ref, u, "preguntas", "Preguntas")
+	base, _, ok := s.settingsBase(w, r, ref, u, "preguntas", textos.IssuesIPregTitulo.T(r.Context()))
 	if !ok {
 		return vtrabajo.QuestionLimitsVM{}, false
 	}
@@ -47,10 +50,10 @@ func (s *Server) questionLimitsVM(w http.ResponseWriter, r *http.Request, ref vb
 	limits, err := s.issues.QuestionLimits(r.Context(), convProject(ref))
 	if err != nil {
 		s.logErr(r, err)
-		s.fail(w, r, http.StatusInternalServerError, "No se pudieron leer los ajustes", "Es un fallo nuestro; inténtalo de nuevo.")
+		s.fail(w, r, http.StatusInternalServerError, textos.IssuesIPregAjNoLeer.T(r.Context()), textos.IssuesIFalloNuestro.T(r.Context()))
 		return vm, false
 	}
-	vm.Fields = questionLimitFields(limits)
+	vm.Fields = questionLimitFields(r.Context(), limits)
 	return vm, true
 }
 
@@ -68,7 +71,7 @@ func personHere(r *http.Request, u store.User) bool {
 
 func (s *Server) questionLimitsSave(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u store.User) {
 	if !personHere(r, u) {
-		s.fail(w, r, http.StatusForbidden, "El plazo y los topes los cambia una persona", "Ni los agentes ni los tokens los editan.")
+		s.fail(w, r, http.StatusForbidden, textos.IssuesIPregAjPersona.T(r.Context()), textos.IssuesIPregAjNoAgentes.T(r.Context()))
 		return
 	}
 	if !s.formOrFail(w, r) {
@@ -94,7 +97,7 @@ func (s *Server) questionLimitsSave(w http.ResponseWriter, r *http.Request, ref 
 		s.audit.Log(r.Context(), audit.Event{OrgID: &ref.Project.OrgID, Action: audit.QuestionSettings, ResourceKind: "project",
 			ResourceID: ref.Project.ID.String(), IP: clientIP(r), Detail: map[string]any{"horas": in.Hours, "por_agente": in.PerAgent,
 				"por_responsable": in.PerOwner, "en_proyecto": in.PerProject, "por_dia": in.PerDayOwner}}.By(authz.ActorOf(u)))
-		s.finish(w, r, ref.Base()+"/ajustes/preguntas", nil, "Guardado.")
+		s.finish(w, r, ref.Base()+"/ajustes/preguntas", nil, textos.IssuesIPregAjGuardado.T(r.Context()))
 		return
 	}
 	vm, ok := s.questionLimitsVM(w, r, ref, &u)
@@ -106,9 +109,9 @@ func (s *Server) questionLimitsSave(w http.ResponseWriter, r *http.Request, ref 
 	}
 	status := http.StatusUnprocessableEntity
 	if errors.Is(err, issues.ErrQuestionSettings) {
-		vm.Alert = vbase.Capitalize(err.Error()) + "."
+		vm.Alert = vbase.Capitalize(idioma.Mensaje(r.Context(), err)) + "."
 	} else {
-		status, vm.Alert = http.StatusInternalServerError, ownFault(r.Context(), "No se guardó. Prueba otra vez en un momento.", err)
+		status, vm.Alert = http.StatusInternalServerError, ownFault(r.Context(), textos.IssuesIPregAjNoGuardado.T(r.Context()), err)
 	}
 	s.render(w, r, status, vtrabajo.QuestionLimitsView(vm))
 }

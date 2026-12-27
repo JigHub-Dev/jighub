@@ -1,9 +1,9 @@
 package vcuentas
 
 import (
-	"strconv"
 
 	"jighub/internal/accounts"
+	"jighub/internal/textos"
 	"jighub/internal/web/ui"
 	"jighub/internal/web/vistas/vbase"
 )
@@ -11,13 +11,13 @@ import (
 templ OrgAccessPageView(vm OrgAccessVM) {
 	@ui.Shell(vbase.ShellProps(ctx, vm.Page, "")) {
 		<div class="pagina">
-			@vbase.OrgHeader(vm.OrgVM, "Quién puede qué", "Qué puede hoy cada persona y cada agente, y de dónde le viene.")
-			<p><a href={ templ.SafeURL(vm.Base + "/revision") }>Revisar lo que lleva tiempo sin usarse</a> y retirarlo.</p>
+			@vbase.OrgHeader(vm.OrgVM, textos.CuentasEmpresaQuienTitulo.T(ctx), textos.CuentasEmpresaQuienDescripcion.T(ctx))
+			<p><a href={ templ.SafeURL(vm.Base + "/revision") }>{ textos.CuentasEmpresaQuienRevisar.T(ctx) }</a> { textos.CuentasEmpresaQuienYRetirarlo.T(ctx) }</p>
 			<form method="get" action={ templ.SafeURL(vm.Base) } class="form form-ancho">
-				@ui.TextInput(ui.FieldProps{ID: "a-proyecto", Name: "proyecto", Label: "Un proyecto", Value: vm.Report.Project, Optional: true, Hint: "Todos los que pueden algo en él."})
-				@ui.TextInput(ui.FieldProps{ID: "a-cuenta", Name: "cuenta", Label: "Una cuenta", Value: vm.Report.Account, Optional: true, Hint: "Todo lo de esa persona o agente. No se combina con el proyecto."})
+				@ui.TextInput(ui.FieldProps{ID: "a-proyecto", Name: "proyecto", Label: textos.CuentasEmpresaQuienUnProyecto.T(ctx), Value: vm.Report.Project, Optional: true, Hint: textos.CuentasEmpresaQuienUnProyectoNota.T(ctx)})
+				@ui.TextInput(ui.FieldProps{ID: "a-cuenta", Name: "cuenta", Label: textos.CuentasEmpresaQuienUnaCuenta.T(ctx), Value: vm.Report.Account, Optional: true, Hint: textos.CuentasEmpresaQuienUnaCuentaNota.T(ctx)})
 				<div class="form-acciones">
-					@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Filtrar", Type: "submit"})
+					@ui.Button(ui.ButtonProps{Variant: "secundario", Label: textos.CuentasEmpresaQuienFiltrar.T(ctx), Type: "submit"})
 				</div>
 			</form>
 			if vm.Error != "" {
@@ -25,7 +25,7 @@ templ OrgAccessPageView(vm OrgAccessVM) {
 			} else {
 				@accessReportBody(vm.AccessReportVM)
 			}
-			<p class="mut"><a href="/ayuda/quien-puede">Qué cuenta el informe y qué no</a>.</p>
+			<p class="mut"><a href="/ayuda/quien-puede">{ textos.CuentasEmpresaQuienQueCuentaInforme.T(ctx) }</a>.</p>
 		</div>
 	}
 }
@@ -35,8 +35,8 @@ templ ProjectAccessReportView(vm ProjectAccessReportVM) {
 		<div class="pagina">
 			<header class="pagina-cab">
 				<div>
-					<h1>Quién puede qué en { vm.Ref.Project.Name }</h1>
-					<p>Qué puede hoy cada persona y cada agente, y de dónde le viene. <a href="/ayuda/quien-puede">Qué cuenta y qué no</a>.</p>
+					<h1>{ textos.CuentasEmpresaQuienEn.T(ctx, vm.Ref.Project.Name) }</h1>
+					<p>{ textos.CuentasEmpresaQuienDescripcion.T(ctx) } <a href="/ayuda/quien-puede">{ textos.CuentasEmpresaQuienQueCuenta.T(ctx) }</a>.</p>
 				</div>
 			</header>
 			@vbase.ProjSettingsTabs(vm.ProjectSettingsVM)
@@ -50,21 +50,21 @@ templ OwnAccessPageView(vm OwnAccessVM) {
 		<div class="pagina">
 			<header class="pagina-cab">
 				<div>
-					<h1>Mis accesos</h1>
-					<p>Qué puedes en cada organización y proyecto, y de dónde te viene. <a href="/ayuda/quien-puede">Qué cuenta y qué no</a>.</p>
+					<h1>{ textos.CuentasEmpresaQuienMisAccesos.T(ctx) }</h1>
+					<p>{ textos.CuentasEmpresaQuienPuedesDescripcion.T(ctx) } <a href="/ayuda/quien-puede">{ textos.CuentasEmpresaQuienQueCuenta.T(ctx) }</a>.</p>
 				</div>
 			</header>
 			@vbase.SettingsTabs("accesos")
 			if len(vm.Agents) > 0 {
 				<p>
-					Ver: <a href="/ajustes/accesos">lo mío</a>
+					{ textos.CuentasEmpresaQuienVer.T(ctx) } <a href="/ajustes/accesos">{ textos.CuentasEmpresaQuienLoMio.T(ctx) }</a>
 					for _, a := range vm.Agents {
 						· <a href={ templ.SafeURL("/ajustes/accesos?agente=" + a) }>{ "@" + a }</a>
 					}
 				</p>
 			}
 			if vm.Agent != "" {
-				<h2 class="aviso-bloque">Lo de { "@" + vm.Agent }</h2>
+				<h2 class="aviso-bloque">{ textos.CuentasEmpresaQuienLoDe.T(ctx, "@"+vm.Agent) }</h2>
 			}
 			@accessReportBody(vm.AccessReportVM)
 		</div>
@@ -73,26 +73,26 @@ templ OwnAccessPageView(vm OwnAccessVM) {
 
 templ accessReportBody(vm AccessReportVM) {
 	if vm.Report.Public {
-		<p class="mut">El proyecto es público: además de estas cuentas, lo lee cualquiera, también sin cuenta.</p>
+		<p class="mut">{ textos.CuentasEmpresaQuienPublico.T(ctx) }</p>
 	}
 	if vm.Report.Truncated {
-		@ui.Flash("aviso", "El informe está recortado a "+strconv.Itoa(accounts.MaxAccessRows)+" filas. Filtra por proyecto o por cuenta.")
+		@ui.Flash("aviso", textos.CuentasEmpresaQuienRecortado.T(ctx, accounts.MaxAccessRows))
 	}
 	if vm.Report.Hidden > 0 {
-		<p class="mut">Hay { strconv.Itoa(vm.Report.Hidden) } más que desde esta sesión no se pueden abrir.</p>
+		<p class="mut">{ textos.CuentasEmpresaQuienOcultas.T(ctx, vm.Report.Hidden) }</p>
 	}
 	if len(vm.Report.Rows) == 0 {
-		@ui.EmptyState("No hay permisos que enseñar", "Nada de lo que se pide tiene un rol dado.", nil)
+		@ui.EmptyState(textos.CuentasEmpresaQuienSinPermisos.T(ctx), textos.CuentasEmpresaQuienSinPermisosNota.T(ctx), nil)
 	} else {
-		<section class="seccion" aria-label="Permisos">
+		<section class="seccion" aria-label={ textos.CuentasEmpresaQuienPermisos.T(ctx) }>
 			<div class="fila-acciones">
-				@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Descargar CSV", Icon: "arrow-down", Small: true, Href: vm.file("csv"), Attrs: templ.Attributes{"hx-boost": "false"}})
-				@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Descargar JSON", Icon: "arrow-down", Small: true, Href: vm.file("json"), Attrs: templ.Attributes{"hx-boost": "false"}})
+				@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: textos.CuentasEmpresaQuienCSV.T(ctx), Icon: "arrow-down", Small: true, Href: vm.file("csv"), Attrs: templ.Attributes{"hx-boost": "false"}})
+				@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: textos.CuentasEmpresaQuienJSON.T(ctx), Icon: "arrow-down", Small: true, Href: vm.file("json"), Attrs: templ.Attributes{"hx-boost": "false"}})
 			</div>
 			<div class="tabla-envoltura">
 				<table class="tabla">
 					<thead>
-						<tr><th scope="col">Cuenta</th><th scope="col">Dónde</th><th scope="col">Rol hoy</th><th scope="col">De dónde le viene</th></tr>
+						<tr><th scope="col">{ textos.ComunCuenta.T(ctx) }</th><th scope="col">{ textos.CuentasEmpresaQuienColDonde.T(ctx) }</th><th scope="col">{ textos.CuentasEmpresaQuienColRolHoy.T(ctx) }</th><th scope="col">{ textos.CuentasEmpresaQuienColOrigen.T(ctx) }</th></tr>
 					</thead>
 					<tbody>
 						for _, x := range vm.Report.Rows {
@@ -100,18 +100,18 @@ templ accessReportBody(vm AccessReportVM) {
 								<td>
 									<span class="mono">{ "@" + x.Account }</span>
 									if x.Kind == "agent" {
-										<small>Agente de { x.Responsible }</small>
+										<small>{ textos.CuentasEmpresaQuienAgenteDe.T(ctx, x.ResponsibleIn(ctx)) }</small>
 									}
 								</td>
 								<td class="mono">{ accessWhere(x) }</td>
-								<td>{ accessRole(x.Role) }</td>
+								<td>{ accessRole(ctx, x.Role) }</td>
 								<td>
 									<ul role="list">
 										for _, src := range x.Sources {
-											<li>{ src.Text() }</li>
+											<li>{ src.TextIn(ctx) }</li>
 										}
 									</ul>
-									for _, n := range x.Notes {
+									for _, n := range x.NotesIn(ctx) {
 										<small>{ n }</small>
 									}
 								</td>
@@ -124,11 +124,11 @@ templ accessReportBody(vm AccessReportVM) {
 	}
 	if len(vm.Report.Pending) > 0 {
 		<section class="seccion" aria-labelledby="pend-t">
-			<h2 id="pend-t">Todavía sin usar</h2>
+			<h2 id="pend-t">{ textos.CuentasEmpresaQuienSinUsarTitulo.T(ctx) }</h2>
 			<div class="tabla-envoltura">
 				<table class="tabla">
 					<thead>
-						<tr><th scope="col">Para quién</th><th scope="col">Proyecto</th><th scope="col">Rol</th><th scope="col">Vence</th></tr>
+						<tr><th scope="col">{ textos.CuentasEmpresaQuienColParaQuien.T(ctx) }</th><th scope="col">{ textos.ComunProyecto.T(ctx) }</th><th scope="col">{ textos.CuentasEmpresaRol.T(ctx) }</th><th scope="col">{ textos.CuentasEmpresaQuienColVence.T(ctx) }</th></tr>
 					</thead>
 					<tbody>
 						for _, p := range vm.Report.Pending {
@@ -136,16 +136,16 @@ templ accessReportBody(vm AccessReportVM) {
 								<td>
 									if p.Account != "" {
 										<span class="mono">{ "@" + p.Account }</span>
-										<small>Invitación sin contestar</small>
+										<small>{ textos.CuentasEmpresaQuienSinContestar.T(ctx) }</small>
 									} else {
-										Quien tenga el enlace
+										{ textos.CuentasEmpresaQuienEnlace.T(ctx) }
 										if p.Note != "" {
 											<small>{ p.Note }</small>
 										}
 									}
 								</td>
 								<td class="mono">{ p.Project }</td>
-								<td>{ accessRole(p.Role) }</td>
+								<td>{ accessRole(ctx, p.Role) }</td>
 								<td>{ p.ExpiresAt.Format(accounts.AccessDateLayout) }</td>
 							</tr>
 						}
@@ -156,30 +156,30 @@ templ accessReportBody(vm AccessReportVM) {
 	}
 	if len(vm.Report.Credentials) > 0 {
 		<section class="seccion" aria-labelledby="cred-t">
-			<h2 id="cred-t">Credenciales</h2>
-			<p class="mut">No suman permisos: cada una puede como mucho lo que su titular. Los tokens personales de la gente no salen aquí.</p>
+			<h2 id="cred-t">{ textos.CuentasEmpresaQuienCredenciales.T(ctx) }</h2>
+			<p class="mut">{ textos.CuentasEmpresaQuienCredencialesNota.T(ctx) }</p>
 			<div class="tabla-envoltura">
 				<table class="tabla">
 					<thead>
-						<tr><th scope="col">Qué es</th><th scope="col">Nombre</th><th scope="col">Titular</th><th scope="col">Proyectos</th><th scope="col">Último uso</th></tr>
+						<tr><th scope="col">{ textos.CuentasEmpresaQuienColQueEs.T(ctx) }</th><th scope="col">{ textos.ComunNombre.T(ctx) }</th><th scope="col">{ textos.CuentasEmpresaQuienColTitular.T(ctx) }</th><th scope="col">{ textos.ComunProyectos.T(ctx) }</th><th scope="col">{ textos.CuentasEmpresaQuienColUso.T(ctx) }</th></tr>
 					</thead>
 					<tbody>
 						for _, c := range vm.Report.Credentials {
 							<tr>
-								<td>{ credentialLabels[c.Kind] }</td>
+								<td>{ credentialLabels[c.Kind].T(ctx) }</td>
 								<td>
 									{ c.Name }
 									if c.Pending {
-										<small><b>Espera aprobación: todavía no entra.</b></small>
+										<small><b>{ textos.CuentasEmpresaEsperaAprueba.T(ctx) }</b></small>
 									}
 								</td>
 								<td class="mono">{ c.Account }</td>
 								<td class="mono">
 									for _, p := range c.Projects {
-										<span>{ p } </span>
+										<span>{ accounts.AccessProjectIn(ctx, p) } </span>
 									}
 								</td>
-								<td>{ accessUsed(c) }</td>
+								<td>{ accessUsed(ctx, c) }</td>
 							</tr>
 						}
 					</tbody>

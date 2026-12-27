@@ -1,11 +1,14 @@
 package vcodigo
 
 import (
-	"jighub/internal/autoria"
-	"jighub/internal/escritura"
-	"jighub/internal/web/vistas/vbase"
+	"context"
 	"strings"
 	"time"
+
+	"jighub/internal/autoria"
+	"jighub/internal/escritura"
+	"jighub/internal/textos"
+	"jighub/internal/web/vistas/vbase"
 )
 
 // HistRow es una fila de la historia de un archivo o carpeta.
@@ -101,11 +104,11 @@ func (vm CodeHistoryVM) restoreLink(tx uint64) string {
 	return RestoreHref(vm.L.Base, vm.Path, tx)
 }
 
-func (vm CodeHistoryVM) restoreText() string {
+func (vm CodeHistoryVM) restoreText(ctx context.Context) string {
 	if vm.L.Trunk != "" {
-		return "Traer a principal"
+		return textos.CodigoVerTraerPrincipal.T(ctx)
 	}
-	return "Restaurar"
+	return textos.ComunRestaurar.T(ctx)
 }
 
 // folderFromHref trae a principal la carpeta como está en el tronco que se mira, en el @N de la página; "" si no toca.
@@ -116,14 +119,14 @@ func (vm CodeHistoryVM) folderFromHref() string {
 	return restoreFromHref(vm.L.Base, vm.L.Trunk, vm.Path, vm.L.Tx)
 }
 
-func (vm CodeHistoryVM) restoreLabel(tx uint64) string {
+func (vm CodeHistoryVM) restoreLabel(ctx context.Context, tx uint64) string {
 	if vm.L.Trunk != "" {
-		return "Traer a principal la versión de " + escritura.Point(vm.L.Trunk, tx)
+		return textos.CodigoVerTraerVersion.T(ctx, escritura.Point(vm.L.Trunk, tx))
 	}
 	if vm.IsDir {
-		return "Restaurar la carpeta como en " + vbase.At(tx)
+		return textos.CodigoVerRestaurarCarpeta.T(ctx, vbase.At(tx))
 	}
-	return "Restaurar la versión de " + vbase.At(tx)
+	return textos.CodigoVerRestaurarVersion.T(ctx, vbase.At(tx))
 }
 
 // defaultFrom es la fila que viene marcada como «desde»: la segunda, o la primera si el «hasta» viene de otra página.

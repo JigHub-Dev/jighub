@@ -207,6 +207,9 @@ func escribirPagina(destino, texto string) error {
 		if cerrar := f.Close(); err == nil {
 			err = cerrar
 		}
+		if err != nil {
+			_ = os.Remove(destino) // lo creó esta orden: a medias estorbaría al repetirla
+		}
 	}
 	if err == nil {
 		return nil

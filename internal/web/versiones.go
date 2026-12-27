@@ -13,26 +13,24 @@ import (
 	"github.com/google/uuid"
 
 	"jighub/internal/authz"
+	"jighub/internal/idioma"
 	"jighub/internal/jigd"
 	"jighub/internal/md"
 	"jighub/internal/releases"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/trunks"
 	"jighub/internal/web/vistas/vbase"
 	"jighub/internal/web/vistas/vcodigo"
 )
 
 func init() {
-	for k, v := range map[string][2]string{
-		"version-creada":       {"ok", "Versión guardada."},
-		"version-publicada":    {"ok", "Versión publicada: su marcador fijo ya apunta a ese cambio y los archivos se están preparando."},
-		"version-editada":      {"ok", "Versión actualizada."},
-		"version-sin-archivos": {"aviso", "Versión publicada y con su marcador fijo, pero no pudimos preparar los archivos. Pídelos desde esta página, en «Descargas»."},
-		"version-borrada":      {"ok", "Borrador borrado."},
-		"version-archivos":     {"ok", "Preparando los archivos de la versión."},
-	} {
-		flashTexts[k] = v
-	}
+	avisoDeIssues("version-creada", "ok", textos.EntregaCVerAvisoGuardada)
+	avisoDeIssues("version-publicada", "ok", textos.EntregaCVerAvisoPublicada)
+	avisoDeIssues("version-editada", "ok", textos.EntregaCVerAvisoEditada)
+	avisoDeIssues("version-sin-archivos", "aviso", textos.EntregaCVerAvisoSinArchivos)
+	avisoDeIssues("version-borrada", "ok", textos.EntregaCVerAvisoBorrada)
+	avisoDeIssues("version-archivos", "ok", textos.EntregaCVerAvisoArchivos)
 }
 
 func (s *Server) registerVersiones(p *http.ServeMux) {
@@ -87,7 +85,7 @@ func relPageHref(base, order string, page int) string {
 
 func (s *Server) relList(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	ctx := r.Context()
-	pg, err := s.dbPage(ctx, ref, u, "versiones", "Versiones", vbase.Crumb{Label: "Versiones"})
+	pg, err := s.dbPage(ctx, ref, u, "versiones", textos.EntregaCVerVersiones.T(ctx), vbase.Crumb{Label: textos.EntregaCVerVersiones.T(ctx)})
 	if err != nil {
 		s.jigdFail(w, r, err)
 		return
@@ -101,7 +99,7 @@ func (s *Server) relList(w http.ResponseWriter, r *http.Request, ref vbase.Proje
 	page = min(max(page, 1), 100000)
 	rels, err := s.rels.Page(ctx, ref.Project.ID, vm.CanLand, vm.Order == "antiguas", (page-1)*relPerPage, relPerPage+1)
 	if err != nil {
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer las versiones", err.Error())
+		s.fail(w, r, http.StatusInternalServerError, textos.EntregaCVerNoLeimos.T(r.Context()), err.Error())
 		return
 	}
 	if len(rels) == 0 && page > 1 {
@@ -134,7 +132,7 @@ func (s *Server) relList(w http.ResponseWriter, r *http.Request, ref vbase.Proje
 // ---------- formulario ----------
 
 func (s *Server) relFormVM(ctx context.Context, ref vbase.ProjectRef, u *store.User) (vcodigo.RelFormVM, error) {
-	pg, err := s.projectPage(ctx, ref, u, "versiones", "Nueva versión", vbase.Crumb{Label: "Versiones", Href: ref.Base() + "/versiones"}, vbase.Crumb{Label: "Nueva"})
+	pg, err := s.projectPage(ctx, ref, u, "versiones", textos.EntregaCVerNueva.T(ctx), vbase.Crumb{Label: textos.EntregaCVerVersiones.T(ctx), Href: ref.Base() + "/versiones"}, vbase.Crumb{Label: textos.EntregaCVerMigaNueva.T(ctx)})
 	if err != nil {
 		return vcodigo.RelFormVM{}, err
 	}
@@ -265,9 +263,9 @@ func (s *Server) relCreate(w http.ResponseWriter, r *http.Request, ref vbase.Pro
 	}
 	tx, ok := s.txFromForm(vm.Tx, tip)
 	if !ok {
-		vm.Alert = "El cambio de la versión debe ser un @N que exista (el último es " + releases.TxRef(vm.Trunk, tip) + ")."
+		vm.Alert = textos.EntregaCVerCambioNoExiste.T(ctx, releases.TxRef(vm.Trunk, tip))
 		if vm.Trunk != "" && tip == 0 {
-			vm.Alert = "No hay un tronco de versión «" + vm.Trunk + "»."
+			vm.Alert = textos.EntregaCVerSinTronco.T(ctx, vm.Trunk)
 		}
 		s.render(w, r, http.StatusUnprocessableEntity, vcodigo.RelFormView(vm))
 		return
@@ -303,25 +301,25 @@ func (s *Server) relCreate(w http.ResponseWriter, r *http.Request, ref vbase.Pro
 		if vm.Alert != "" {
 			status = http.StatusUnprocessableEntity
 		} else {
-			vm.Notice = "Cambiaste el @N y las notas se volvieron a escribir. Revísalas y vuelve a pulsar: todavía no se ha guardado nada."
+			vm.Notice = textos.EntregaCVerNotasReescritas.T(ctx)
 		}
 		s.render(w, r, status, vcodigo.RelFormView(vm))
 		return
 	}
 	if retagged {
-		vm.Notice = "Cambiaste el @N y el número propuesto es otro. Revísalo y vuelve a pulsar: todavía no se ha guardado nada."
+		vm.Notice = textos.EntregaCVerNumeroDistinto.T(ctx)
 		s.render(w, r, http.StatusOK, vcodigo.RelFormView(vm))
 		return
 	}
 	rel, err := s.rels.Create(ctx, ref.Project, convProject(ref), trunkActor(u), vm.Tip, releases.Input{Tag: vm.Tag, Title: vm.Title, Notes: vm.Notes, Tx: tx, Trunk: vm.Trunk, Prerelease: vm.Pre, Publish: publish})
 	if err != nil {
 		if releases.IsUserError(err) {
-			vm.Alert = err.Error()
+			vm.Alert = textos.EntregaAMensaje(ctx, err)
 			s.render(w, r, http.StatusUnprocessableEntity, vcodigo.RelFormView(vm))
 			return
 		}
 		s.logErr(r, err)
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos crear la versión", err.Error())
+		s.fail(w, r, http.StatusInternalServerError, textos.EntregaCVerNoCreamos.T(r.Context()), err.Error())
 		return
 	}
 	code := "version-creada"
@@ -340,32 +338,30 @@ func (s *Server) relGenerate(r *http.Request, ref vbase.ProjectRef, in releases.
 	got, err := s.rels.GenerateNotes(r.Context(), ref.Project, in)
 	if err != nil {
 		if releases.IsUserError(err) {
-			return written, "", err.Error()
+			return written, "", textos.EntregaAMensaje(r.Context(), err)
 		}
-		return written, "", ownFault(r.Context(), "No pudimos generar las notas. Prueba otra vez en un momento.", err)
+		return written, "", ownFault(r.Context(), textos.EntregaCVerNoGeneramos.T(r.Context()), err)
 	}
-	since := "el principio"
+	since := textos.EntregaCVerElPrincipio.T(r.Context())
 	if got.PrevTag != "" {
 		since = got.PrevTag
 	}
 	if got.Markdown == "" && got.Excluded > 0 {
-		return written, "No hay nada que añadir: lo que entró desde " + since + " lleva etiquetas que lo dejan fuera de las notas.", ""
+		return written, textos.EntregaCVerNadaPorEtiquetas.T(r.Context(), since), ""
 	}
 	if got.Markdown == "" {
-		return written, "No hay nada que añadir: no entró ningún cambio desde " + since + ".", ""
+		return written, textos.EntregaCVerNadaNuevo.T(r.Context(), since), ""
 	}
 	notes, fits := releases.AppendNotes(written, got.Markdown)
 	if !fits {
-		return written, "", "Lo escrito y lo generado no caben juntos (hasta 100 000 caracteres). Acorta las notas y vuelve a generar."
+		return written, "", textos.EntregaCVerNoCaben.T(r.Context())
 	}
-	notice = "Notas generadas desde " + since + ". Revísalas: todavía no se ha guardado nada."
-	if got.Excluded == 1 {
-		notice += " Un cambio quedó fuera por sus etiquetas."
-	} else if got.Excluded > 1 {
-		notice += " Quedaron fuera " + strconv.Itoa(got.Excluded) + " cambios por sus etiquetas."
+	notice = textos.EntregaCVerNotasGeneradas.T(r.Context(), since)
+	if got.Excluded > 0 {
+		notice += " " + textos.EntregaCVerQuedaronFuera.T(r.Context(), got.Excluded)
 	}
 	if got.Truncated {
-		notice += " No cupo todo: los demás cambios están en el tronco."
+		notice += " " + textos.EntregaCVerNoCupo.T(r.Context())
 	}
 	return notes, notice, ""
 }
@@ -384,7 +380,7 @@ func (s *Server) relRender(w http.ResponseWriter, r *http.Request, ref vbase.Pro
 		s.notFound(w, r)
 		return
 	}
-	pg, err := s.dbPage(ctx, ref, u, "versiones", rel.Title, vbase.Crumb{Label: "Versiones", Href: ref.Base() + "/versiones"}, vbase.Crumb{Label: rel.Tag})
+	pg, err := s.dbPage(ctx, ref, u, "versiones", rel.Title, vbase.Crumb{Label: textos.EntregaCVerVersiones.T(ctx), Href: ref.Base() + "/versiones"}, vbase.Crumb{Label: rel.Tag})
 	if err != nil {
 		s.jigdFail(w, r, err)
 		return
@@ -491,12 +487,16 @@ func (s *Server) relEdit(w http.ResponseWriter, r *http.Request, ref vbase.Proje
 	if err == nil {
 		title, notes, pre, clash := typed.Changes(cur)
 		if clash != "" {
-			why := "Alguien cambió " + clash + " mientras editabas. Copia lo que escribiste, recarga la página para ver la versión nueva y vuelve a guardar."
+			what := textos.EntregaCVerElTitulo
+			if clash == textos.EntregaCVerLasNotas.En(idioma.ES) {
+				what = textos.EntregaCVerLasNotas
+			}
+			why := textos.EntregaCVerAlguienCambio.T(r.Context(), what.T(r.Context()))
 			if htmxWrite(r) {
-				s.fail(w, r, http.StatusConflict, "No se guardó", why)
+				s.fail(w, r, http.StatusConflict, textos.EntregaCVerNoSeGuardo.T(r.Context()), why)
 				return
 			}
-			s.relRender(w, r, ref, &u, keptText(why), http.StatusConflict, &typed)
+			s.relRender(w, r, ref, &u, keptTextIn(r.Context(), why), http.StatusConflict, &typed)
 			return
 		}
 		mark := typed.SeenLatest != "" && typed.Latest != (typed.SeenLatest == "1")
@@ -509,11 +509,11 @@ func (s *Server) relEdit(w http.ResponseWriter, r *http.Request, ref vbase.Proje
 		if err == nil && mark {
 			_, err = s.rels.SetLatest(r.Context(), ref.Project, trunkActor(u), tag, typed.Latest)
 			if err != nil && (title != nil || notes != nil || pre != nil) { // lo demás ya está escrito: no se dice que no se guardó
-				why := err.Error()
+				why := textos.EntregaAMensaje(r.Context(), err)
 				if !releases.IsUserError(err) {
-					why = ownFault(r.Context(), "Es un fallo nuestro.", err)
+					why = ownFault(r.Context(), textos.EntregaCVerFalloNuestro.T(r.Context()), err)
 				}
-				s.avisoSet(w, "aviso", "Se guardaron los otros cambios, pero no la marca de «la última»: "+why)
+				s.avisoSet(w, "aviso", textos.EntregaCVerSinLaMarca.T(r.Context(), why))
 				http.Redirect(w, r, ref.Base()+"/versiones/"+tag, http.StatusSeeOther)
 				return
 			}
@@ -532,12 +532,12 @@ func (s *Server) relEdit(w http.ResponseWriter, r *http.Request, ref vbase.Proje
 			case releases.IsUserError(err):
 				code = http.StatusUnprocessableEntity
 			}
-			s.fail(w, r, code, "No se guardó", err.Error())
+			s.fail(w, r, code, textos.EntregaCVerNoSeGuardo.T(r.Context()), textos.EntregaAMensaje(r.Context(), err))
 			return
 		}
 		why := ""
 		if releases.IsUserError(err) {
-			why = err.Error()
+			why = textos.EntregaAMensaje(r.Context(), err)
 		} else {
 			why = ownFault(r.Context(), formNotSaved, err)
 		}
@@ -545,7 +545,7 @@ func (s *Server) relEdit(w http.ResponseWriter, r *http.Request, ref vbase.Proje
 		if releases.IsForbidden(err) {
 			status = http.StatusForbidden
 		}
-		s.relRender(w, r, ref, &u, keptText(why), status, &typed)
+		s.relRender(w, r, ref, &u, keptTextIn(r.Context(), why), status, &typed)
 		return
 	}
 	s.setFlash(w, "version-editada")
@@ -557,7 +557,7 @@ func (s *Server) relEdit(w http.ResponseWriter, r *http.Request, ref vbase.Proje
 func (s *Server) relActionFail(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u store.User, head string, err error) {
 	switch {
 	case releases.IsUserError(err):
-		s.relRender(w, r, ref, &u, err.Error(), http.StatusUnprocessableEntity)
+		s.relRender(w, r, ref, &u, textos.EntregaAMensaje(r.Context(), err), http.StatusUnprocessableEntity)
 	case errors.Is(err, releases.ErrNotFound):
 		s.notFound(w, r)
 	default:
@@ -574,7 +574,7 @@ func (s *Server) relPublish(w http.ResponseWriter, r *http.Request, ref vbase.Pr
 	}
 	rel, err := s.rels.Publish(ctx, ref.Project, convProject(ref), trunkActor(u), tag)
 	if err != nil {
-		s.relActionFail(w, r, ref, u, "No pudimos publicar la versión", err)
+		s.relActionFail(w, r, ref, u, textos.EntregaCVerNoPublicamos.T(r.Context()), err)
 		return
 	}
 	code := s.relBuildPublished(ctx, ref.Project, rel)
@@ -586,7 +586,7 @@ func (s *Server) relPublish(w http.ResponseWriter, r *http.Request, ref vbase.Pr
 
 func (s *Server) relDelete(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u store.User) {
 	if err := s.rels.DeleteDraft(r.Context(), ref.Project, trunkActor(u), r.PathValue("tag")); err != nil {
-		s.relActionFail(w, r, ref, u, "No pudimos borrar el borrador", err)
+		s.relActionFail(w, r, ref, u, textos.EntregaCVerNoBorramos.T(r.Context()), err)
 		return
 	}
 	s.setFlash(w, "version-borrada")
@@ -602,11 +602,11 @@ func (s *Server) relBuild(w http.ResponseWriter, r *http.Request, ref vbase.Proj
 	}
 	if err := s.rels.Rebuild(ctx, ref.Project, rel, s.relMtime(ctx, ref.Project, rel.Tx)); err != nil {
 		if releases.IsUserError(err) {
-			s.relRender(w, r, ref, &u, err.Error(), http.StatusUnprocessableEntity)
+			s.relRender(w, r, ref, &u, textos.EntregaAMensaje(r.Context(), err), http.StatusUnprocessableEntity)
 			return
 		}
 		s.logErr(r, err)
-		s.relRender(w, r, ref, &u, "jig no pudo hacerlo. "+jigd.Plain(err), http.StatusBadGateway)
+		s.relRender(w, r, ref, &u, textos.EntregaCVerJigNoPudo.T(r.Context())+jigd.PlainIn(r.Context(), err), http.StatusBadGateway)
 		return
 	}
 	s.setFlash(w, "version-archivos")
@@ -638,7 +638,7 @@ func (s *Server) relDownload(w http.ResponseWriter, r *http.Request, ref vbase.P
 			s.rels.Resume(ref.Project, rel, []releases.Asset{a}, s.relMtime(ctx, ref.Project, rel.Tx))
 			w.Header().Set("Retry-After", "60")
 		}
-		s.fail(w, r, http.StatusConflict, "Ese archivo no está disponible", err.Error())
+		s.fail(w, r, http.StatusConflict, textos.EntregaCVerArchivoNoDisponible.T(r.Context()), textos.EntregaAMensaje(r.Context(), err))
 		return
 	}
 	defer f.Close()
@@ -669,7 +669,7 @@ func (s *Server) relDownload(w http.ResponseWriter, r *http.Request, ref vbase.P
 
 func (s *Server) relCompare(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	ctx := r.Context()
-	pg, err := s.projectPage(ctx, ref, u, "versiones", "Comparar versiones", vbase.Crumb{Label: "Versiones", Href: ref.Base() + "/versiones"}, vbase.Crumb{Label: "Comparar"})
+	pg, err := s.projectPage(ctx, ref, u, "versiones", textos.EntregaCVerComparar.T(ctx), vbase.Crumb{Label: textos.EntregaCVerVersiones.T(ctx), Href: ref.Base() + "/versiones"}, vbase.Crumb{Label: textos.EntregaCVerMigaComparar.T(ctx)})
 	if err != nil {
 		s.jigdFail(w, r, err)
 		return
@@ -677,7 +677,7 @@ func (s *Server) relCompare(w http.ResponseWriter, r *http.Request, ref vbase.Pr
 	canLand := s.can(ctx, u, authz.ProjectLand, ref)
 	vm := vcodigo.RelCompareVM{Page: pg, Base: ref.Base() + "/versiones"}
 	if vm.Choices, err = s.rels.Heads(ctx, ref.Project.ID, canLand); err != nil {
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer las versiones", err.Error())
+		s.fail(w, r, http.StatusInternalServerError, textos.EntregaCVerNoLeimos.T(r.Context()), err.Error())
 		return
 	}
 	vm.De, vm.A = strings.TrimSpace(strings.TrimPrefix(r.URL.Query().Get("de"), "@")), strings.TrimSpace(strings.TrimPrefix(r.URL.Query().Get("a"), "@"))
@@ -696,7 +696,7 @@ func (s *Server) relCompare(w http.ResponseWriter, r *http.Request, ref vbase.Pr
 	if vm.De != "" && vm.A != "" {
 		status = s.relCompareRun(ctx, ref, &vm, canLand)
 	} else if vm.De != "" || vm.A != "" {
-		vm.Alert = "Elige las dos versiones que quieres comparar."
+		vm.Alert = textos.EntregaCVerEligeDos.T(ctx)
 	}
 	s.render(w, r, status, vcodigo.RelCompareView(vm))
 }
@@ -705,7 +705,7 @@ func (s *Server) relCompareRun(ctx context.Context, ref vbase.ProjectRef, vm *vc
 	a, errA := s.rels.Get(ctx, ref.Project.ID, vm.De)
 	b, errB := s.rels.Get(ctx, ref.Project.ID, vm.A)
 	if errA != nil || errB != nil || ((a.Draft || b.Draft) && !canLand) {
-		vm.Alert = "No encuentro una de las dos versiones."
+		vm.Alert = textos.EntregaCVerNoEncuentro.T(ctx)
 		return http.StatusUnprocessableEntity
 	}
 	if relAfter(a, b) {
@@ -713,16 +713,16 @@ func (s *Server) relCompareRun(ctx context.Context, ref vbase.ProjectRef, vm *vc
 	}
 	sameTrunk := releases.TrunkName(a.Trunk) == releases.TrunkName(b.Trunk)
 	if sameTrunk && a.Tx == b.Tx {
-		vm.Alert = "«" + a.Tag + "» y «" + b.Tag + "» apuntan al mismo cambio, " + a.Ref() + ": no hay nada que comparar."
+		vm.Alert = textos.EntregaCVerMismoCambio.T(ctx, a.Tag, b.Tag, a.Ref())
 		return http.StatusUnprocessableEntity
 	}
 	sum, err := s.rels.SummaryBetween(ctx, ref.Project, convProject(ref), a, b)
 	if err != nil {
 		if releases.IsUserError(err) {
-			vm.Alert = err.Error()
+			vm.Alert = textos.EntregaAMensaje(ctx, err)
 			return http.StatusUnprocessableEntity
 		}
-		vm.Alert = ownFault(ctx, "No pudimos armar el resumen. Vuelve a comparar en un momento.", err)
+		vm.Alert = ownFault(ctx, textos.EntregaCVerNoArmamos.T(ctx), err)
 		return http.StatusBadGateway
 	}
 	vm.From, vm.To, vm.Sum = &a, &b, sum

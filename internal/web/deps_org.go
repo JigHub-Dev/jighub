@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 	"slices"
+	"strings"
 
 	"github.com/google/uuid"
 
@@ -14,6 +15,7 @@ import (
 	"jighub/internal/deps"
 	"jighub/internal/rls"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 	"jighub/internal/web/vistas/vcodigo"
 )
@@ -55,10 +57,19 @@ func (s *Server) orgDepsPage(w http.ResponseWriter, r *http.Request, u store.Use
 	if err == nil {
 		alerts, err = s.deps.OrgAlerts(ctx, ids, severity, vcodigo.OrgDepsShown+1)
 	}
+	var pending map[uuid.UUID][]string
+	if err == nil {
+		pending, err = s.deps.Unchecked(ctx, ids)
+	}
 	if err != nil {
 		slog.ErrorContext(ctx, "avisos de la organización", "org", org.Slug, "error", err)
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer los avisos", "Vuelve a intentarlo en un momento.")
+		s.fail(w, r, http.StatusInternalServerError, textos.OrgCNoLeimosAvisos.T(ctx), textos.OrgCReintentaMomento.T(ctx))
 		return
+	}
+	for _, id := range ids {
+		if ecos := pending[id]; len(ecos) > 0 {
+			vm.Unchecked = append(vm.Unchecked, names[id]+" ("+strings.Join(ecos, ", ")+")")
+		}
 	}
 	for _, c := range counts {
 		vm.Projects = append(vm.Projects, vcodigo.OrgDepProject{Name: names[c.Project], Href: hrefs[c.Project], Count: c})
@@ -69,6 +80,6 @@ func (s *Server) orgDepsPage(w http.ResponseWriter, r *http.Request, u store.Use
 	for _, a := range alerts {
 		vm.Alerts = append(vm.Alerts, vcodigo.OrgDepAlert{OrgAlert: a, In: names[a.Project], Href: hrefs[a.Project]})
 	}
-	vm.Page = s.liteUser(w, r, &u, "inicio", "Avisos de dependencias de "+org.Name, vbase.Crumb{Label: org.Name, Href: "/" + org.Slug}, vbase.Crumb{Label: "Avisos de dependencias"})
+	vm.Page = s.liteUser(w, r, &u, "inicio", textos.OrgCAvisosDepDe.T(ctx, org.Name), vbase.Crumb{Label: org.Name, Href: "/" + org.Slug}, vbase.Crumb{Label: textos.OrgCAvisosDep.T(ctx)})
 	s.render(w, r, http.StatusOK, vcodigo.OrgDepsView(vm))
 }

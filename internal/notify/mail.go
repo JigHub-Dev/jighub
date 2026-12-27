@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/x509"
 	"errors"
-	"fmt"
 	"net/mail"
 	"net/smtp"
 	"os"
@@ -15,9 +14,11 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"jighub/internal/estado"
+	"jighub/internal/idioma"
 	"jighub/internal/quota"
 	"jighub/internal/secret"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // MailConfig es la configuración del correo saliente, solo por entorno (nunca se inventan credenciales):
@@ -187,6 +188,15 @@ func (m *Mailer) Flush(ctx context.Context) (int, error) {
 	return sent + n, err
 }
 
+// conIdiomaDe es ctx con el idioma de la cuenta de user; si no se puede leer, el de omisión.
+func conIdiomaDe(ctx context.Context, q store.Querier, user uuid.UUID) context.Context {
+	u, err := q.GetUser(ctx, user)
+	if err != nil {
+		return ctx
+	}
+	return idioma.Con(ctx, u.Language)
+}
+
 // flushSecurity envía un correo por dirección con sus avisos de seguridad. No dependen de las preferencias ni esperan.
 func (m *Mailer) flushSecurity(ctx context.Context, rows []store.ListPendingSecurityEmailRow) (int, error) {
 	type dest struct {
@@ -214,18 +224,19 @@ func (m *Mailer) flushSecurity(ctx context.Context, rows []store.ListPendingSecu
 		if len(list) == 0 {
 			continue // ya se escribió lo suficiente: queda pendiente (y en la web) y sale junto más tarde
 		}
+		lang := conIdiomaDe(ctx, m.Q, d.user)
 		subject := "jighub: " + list[0].Title
 		if len(list) > 1 {
-			subject = fmt.Sprintf("jighub: %d avisos de seguridad de tu cuenta", len(list))
+			subject = textos.EnjambreParteAvisosSeguridadN.T(lang, len(list))
 		}
 		var b strings.Builder
-		b.WriteString("Hola " + list[0].DisplayName + ",\n\n")
+		b.WriteString(textos.EnjambreParteHola.T(lang, list[0].DisplayName) + "\n\n")
 		marks := make([]entry, len(list))
 		for i, r := range list {
 			marks[i] = entry{id: r.ID, since: r.UpdatedAt.Time}
 		}
-		writeSecurity(&b, m.Cfg.BaseURL, list)
-		b.WriteString("Los avisos de seguridad de tu cuenta no se pueden apagar.\n")
+		writeSecurity(lang, &b, m.Cfg.BaseURL, list)
+		b.WriteString(textos.EnjambreParteNoSeApagan.T(lang) + "\n")
 		err = m.Deliver(ctx, ClassSecurity, d.email, subject, b.String())
 		if !tratado(err, list[0].Handle) {
 			devolver()
@@ -257,9 +268,13 @@ func (m *Mailer) flushDirect(ctx context.Context) (int, error) {
 		if err := ctx.Err(); err != nil {
 			return sent, err
 		}
-		body := "Hola " + n.DisplayName + ",\n\n" + n.Subject + " (@" + n.Handle + ").\n" + n.Body + "\n" + m.Cfg.BaseURL + n.Href + "\n"
+		lang := ctx
+		if u, err := m.Q.GetUserByHandle(ctx, n.Handle); err == nil {
+			lang = idioma.Con(ctx, u.Language)
+		}
+		body := textos.EnjambreParteHola.T(lang, n.DisplayName) + "\n\n" + n.Subject + " (@" + n.Handle + ").\n" + n.Body + "\n" + m.Cfg.BaseURL + n.Href + "\n"
 		if n.Href != quota.StoragePath { // los de espacio que se reintentan (internal/espacio) no son de seguridad
-			body += "\nLos avisos de seguridad de tu cuenta no se pueden apagar.\n"
+			body += "\n" + textos.EnjambreParteNoSeApagan.T(lang) + "\n"
 		}
 		if n.Href == FarewellHref { // la cuenta ya no existe: ni saludo ni enlace
 			body = n.Body
@@ -333,11 +348,12 @@ func (m *Mailer) flushDirect(ctx context.Context) (int, error) {
 			devolver()
 			continue
 		}
-		body := "Se pidió usar esta dirección para los avisos de la cuenta @" + c.Handle + " de jighub.\n\n" +
-			"Para confirmarlo, entra en tu cuenta y abre este enlace (vale un día y una sola vez):\n" +
+		lang := conIdiomaDe(ctx, m.Q, c.UserID)
+		body := textos.EnjambrePartePidieronDireccion.T(lang, c.Handle) + "\n\n" +
+			textos.EnjambreParteParaConfirmarlo.T(lang) + "\n" +
 			m.Cfg.BaseURL + "/ajustes/avisos/confirmar?t=" + token + "\n\n" +
-			"Si no lo pediste, no hagas nada: la dirección no cambia.\n"
-		serr := m.transmit(ctx, ClassSecurity, c.Email, "jighub: confirma esta dirección de correo", body, "", "")
+			textos.EnjambreParteSiNoLoPediste.T(lang) + "\n"
+		serr := m.transmit(ctx, ClassSecurity, c.Email, textos.EnjambreParteConfirmaCorreo.T(lang), body, "", "")
 		if serr != nil {
 			devolver()
 		}

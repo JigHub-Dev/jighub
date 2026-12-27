@@ -9,6 +9,7 @@ import (
 
 	"jighub/internal/migrate"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 	"jighub/internal/web/vistas/vtrabajo"
 )
@@ -44,7 +45,7 @@ func (s *Server) wikiImportMay(w http.ResponseWriter, r *http.Request, ref vbase
 
 func (s *Server) wikiImportPage(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User, status int, vm vtrabajo.WikiImportVM) {
 	vm.Base = wikiBase(ref)
-	vm.Page = s.wikiPage(w, r, ref, u, "Importar a la wiki", vbase.Crumb{Label: "Importar"})
+	vm.Page = s.wikiPage(w, r, ref, u, textos.IssuesDWikiImportarA.T(r.Context()), vbase.Crumb{Label: textos.IssuesDWikiImportar.T(r.Context())})
 	s.render(w, r, status, vtrabajo.WikiImportView(vm))
 }
 
@@ -70,10 +71,10 @@ func (s *Server) wikiImportUpload(w http.ResponseWriter, r *http.Request, ref vb
 	}
 	defer done()
 	if err := r.ParseMultipartForm(64 << 10); err != nil {
-		msg := "No entendimos ese formulario. Recarga la página e inténtalo otra vez."
+		msg := textos.IssuesDDiscFormMalEntero.T(r.Context())
 		var big *http.MaxBytesError
 		if errors.As(err, &big) {
-			msg = "El zip pasa de 16 MiB. Pártelo en varios: lo que ya esté no se duplica."
+			msg = textos.IssuesDWikiZipGrande.T(r.Context())
 		}
 		s.wikiImportPage(w, r, ref, u, http.StatusBadRequest, vtrabajo.WikiImportVM{Problem: msg})
 		return
@@ -81,7 +82,7 @@ func (s *Server) wikiImportUpload(w http.ResponseWriter, r *http.Request, ref vb
 	defer func() { _ = r.MultipartForm.RemoveAll() }()
 	f, head, err := r.FormFile("zip")
 	if err != nil {
-		s.wikiImportPage(w, r, ref, u, http.StatusUnprocessableEntity, vtrabajo.WikiImportVM{Problem: "Elige el archivo zip."})
+		s.wikiImportPage(w, r, ref, u, http.StatusUnprocessableEntity, vtrabajo.WikiImportVM{Problem: textos.IssuesDDiscEligeZip.T(r.Context())})
 		return
 	}
 	defer f.Close()
@@ -92,7 +93,7 @@ func (s *Server) wikiImportUpload(w http.ResponseWriter, r *http.Request, ref vb
 	}
 	res, err := migrate.ImportWikiZip(r.Context(), s.wiki, ref.Project, who, f, head.Size)
 	if err != nil {
-		status, msg, ok := wikiProblem(w, err)
+		status, msg, ok := wikiProblem(r.Context(), w, err)
 		if !ok {
 			s.logErr(r, err)
 		}

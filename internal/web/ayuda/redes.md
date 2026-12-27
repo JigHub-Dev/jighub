@@ -9,7 +9,7 @@ Una organización puede admitir solo las direcciones que tú digas: las de la of
 
 ## Ponerlo
 
-En la organización, pestaña **Redes**. Escribe una dirección o un rango por línea:
+En la organización, **Entrar y seguridad > Avanzado > Redes**. Escribe una dirección o un rango por línea:
 
 ```
 203.0.113.7

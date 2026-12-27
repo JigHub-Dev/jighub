@@ -20,7 +20,7 @@ func TestEnQueVaCadaAgente(t *testing.T) {
 	f.withToolsJig(t, jigAtascado)
 	f.withIssues()
 	f.botEnCerrado(t, "contributor")
-	f.a.SetProposals(api.ProposalTools{Props: proposals.New(f.pool, f.q, &apiJig{}, conv.New(f.pool, f.q), nil)}) // /user/review-queue
+	f.a.SetProposals(api.ProposalTools{Props: proposals.New(f.pool, f.q, &apiJig{}, conv.New(f.pool, f.q), nil)}) // /user/waiting
 	const priv, pub = "/api/v1/projects/acme/cerrado", "/api/v1/projects/acme/abierto"
 
 	bot := f.token(t, f.bot, f.ana, authz.ProjectRead, authz.ProjectComment, authz.UserRead)
@@ -94,13 +94,13 @@ func TestEnQueVaCadaAgente(t *testing.T) {
 		t.Fatalf("un miembro lo ve: %d %v", code, obj)
 	}
 
-	// «Me toca revisar»: una fila por agente atascado a quien responde por él, aunque lo repita.
+	// Lo que espera: una fila por agente atascado a quien responde por él, aunque lo repita.
 	if code, obj := say(bot, priv, `{"doing":"espero la clave","stuck":true}`); code != 200 {
 		t.Fatalf("repetir atascado: %d %v", code, obj)
 	}
 	stuckFor := func(token string) []any {
 		t.Helper()
-		code, obj, _ := f.send("GET", "/api/v1/user/review-queue?scope=all&only=atascado", token, "")
+		code, obj, _ := f.send("GET", "/api/v1/user/waiting?kind=atascado", token, "")
 		if code != 200 {
 			t.Fatalf("por revisar: %d %v", code, obj)
 		}

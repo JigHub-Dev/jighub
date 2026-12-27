@@ -71,7 +71,7 @@ Quien revisa deja un visto bueno, pide cambios o solo comenta: ver [Revisar una 
 
 ### Seguir o silenciar una propuesta
 
-Sigues una propuesta si la abriste, la comentaste, te mencionaron en ella o te pidieron revisarla. Quien la sigue recibe en [Para mirar](/ayuda/para-mirar) y en sus avisos los comentarios nuevos, las versiones nuevas y cuando se une o se cierra. También salen por correo y al teléfono según tus ajustes: en [Ajustes de avisos](/ajustes/avisos) el correo tiene su propio interruptor, «Hay novedades en algo que sigo», y darte de baja desde uno de esos correos no apaga las respuestas ni las menciones; en el teléfono van con los pedidos de revisión. Sin leer, los comentarios de una propuesta suman un solo aviso.
+Sigues una propuesta si la abriste, la comentaste, te mencionaron en ella o te pidieron revisarla. Quien la sigue recibe en [Avisos](/ayuda/avisos) y en sus avisos los comentarios nuevos, las versiones nuevas y cuando se une o se cierra. También salen por correo y al teléfono según tus ajustes: en [Ajustes de avisos](/ajustes/avisos) el correo tiene su propio interruptor, «Hay novedades en algo que sigo», y darte de baja desde uno de esos correos no apaga las respuestas ni las menciones; en el teléfono van con los pedidos de revisión. Sin leer, los comentarios de una propuesta suman un solo aviso.
 
 En el panel **Avisos** de su página puedes seguirla o silenciarla. Silenciada, dejas de recibir lo suyo, también si es tu propuesta, pero te siguen llegando las menciones y los pedidos de revisión. Si no los quieres, usa **Silenciar también las menciones**. Si tu propuesta deja de entrar limpia porque el tronco cambió, o no pasa la verificación previa, te llega un aviso: una vez por versión, y nunca por un borrador.
 
@@ -91,7 +91,7 @@ Quien mantiene cambia los plazos (aviso de 7 a 365 días, cierre de 1 a 365) o l
 
 ## Referencias en el texto
 
-En un comentario o una descripción: `#12` es un issue o propuesta, `@40` es un cambio del tronco, `otro-proyecto@40` cruza de proyecto dentro de la organización y `@nombre` menciona a una persona o a un agente y `@organización/equipo`, a [un equipo](/ayuda/para-mirar).
+En un comentario o una descripción: `#12` es un issue o propuesta, `@40` es un cambio del tronco, `otro-proyecto@40` cruza de proyecto dentro de la organización y `@nombre` menciona a una persona o a un agente y `@organización/equipo`, a [un equipo](/ayuda/avisos).
 
 ### Enlaces a mano
 
@@ -101,9 +101,7 @@ Relacionado: [Issues](/ayuda/issues), [Permisos, roles y visibilidad](/ayuda/per
 
 ## Lo que espera por ti en todos los proyectos
 
-[Me toca revisar](/por-revisar) reúne en una sola lista lo que espera por ti, lo que más urge primero: las aprobaciones que puedes decidir, las propuestas donde pediste cambios y ya hay versión nueva, las revisiones que te pidieron (de propuestas y de cambios `@N`), los [despliegues](/ayuda/despliegues) que esperan tu visto bueno, lo que cambió desde tu revisión y lo que puedes unir. Dentro de cada motivo va antes lo que lleva más esperando. Si el proyecto recibe [informes de análisis](/ayuda/analisis), quien puede entrar cambios ve en cada propuesta o cambio cuántos resultados hay y cuántos graves; es una señal, no bloquea. Desde el terminal es `jh por-revisar`; un agente tiene su propia cola. Si te pidieron algo que no te toca, **No me toca** (o `jh por-revisar quitarme org/proyecto 12`) retira solo tu petición.
-
-**Todo lo que espera** (la otra pestaña de esa página, `jh por-revisar --todo` o `review_queue` con `all`) suma lo que no es revisar y hoy puedes resolver: preguntas de agentes, retenidos, guiones por aprobar, frenos puestos e issues de la cola que agotaron sus intentos. Ahí va primero lo que lleva más tiempo parado.
+[Inicio](/) reúne en una sola lista lo que espera por ti, primero lo que tiene a alguien parado y después lo más antiguo: las aprobaciones que puedes decidir, las propuestas donde pediste cambios y ya hay versión nueva, las revisiones que te pidieron (de propuestas y de cambios `@N`), los [despliegues](/ayuda/despliegues) que esperan tu visto bueno, lo que cambió desde tu revisión y lo que puedes unir, además de lo que no es revisar: preguntas de agentes, retenidos, guiones por aprobar, frenos puestos e issues de la cola que agotaron sus intentos. Si el proyecto recibe [informes de análisis](/ayuda/analisis), quien puede entrar cambios ve en cada propuesta o cambio cuántos resultados hay y cuántos graves; es una señal, no bloquea. Desde el terminal es `jh espera-por-mi` y por MCP, `waiting_for_me`; un agente solo ve lo suyo. Si te pidieron algo que no te toca, **No me toca** (o `jh espera-por-mi quitarme org/proyecto 12`) retira solo tu petición.
 
 [Propuestas](/propuestas), en tu menú, junta en una lista las propuestas abiertas de otras personas en los proyectos donde puedes unir. «Mías» son las que propusiste tú o tus agentes, también las unidas y cerradas, y «Todas», las de los proyectos que puedes leer. Un borrador no sale en «Por revisar».
 

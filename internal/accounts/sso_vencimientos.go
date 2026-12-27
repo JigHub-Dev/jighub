@@ -1,14 +1,17 @@
 package accounts
 
 import (
+	"context"
 	"sort"
 	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"jighub/internal/idioma"
 	"jighub/internal/sso"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // Lo que caduca de una conexión SSO: el secreto del cliente OIDC, los certificados del proveedor SAML y el del SP. Se ve en
@@ -32,30 +35,39 @@ type SSOExpiry struct {
 }
 
 // What nombra lo que caduca.
-func (e SSOExpiry) What() string {
+func (e SSOExpiry) What() string { return e.whatIn(enEspanol) }
+
+func (e SSOExpiry) whatIn(ctx context.Context) string {
 	switch e.Kind {
 	case SSOExpiresSecret:
-		return "el secreto del cliente"
+		return textos.OrgHVenceSecreto.T(ctx)
 	case SSOExpiresIDPCert:
-		return "el certificado de firma del proveedor"
+		return textos.OrgHVenceCertProveedor.T(ctx)
 	}
-	return "el certificado del SP"
+	return textos.OrgHVenceCertSP.T(ctx)
 }
 
 // Text es la frase del aviso, con lo que hay que hacer.
-func (e SSOExpiry) Text() string {
-	verb := "caduca el "
+func (e SSOExpiry) Text() string { return e.TextIn(enEspanol) }
+
+// TextIn es Text en el idioma de ctx.
+func (e SSOExpiry) TextIn(ctx context.Context) string {
+	phrase := textos.OrgHVenceCaduca
 	if e.Expired {
-		verb = "caducó el "
+		phrase = textos.OrgHVenceCaduco
 	}
-	fix := "Prepara y activa un certificado nuevo abajo."
+	fix := textos.OrgHVenceArregloSP
 	switch e.Kind {
 	case SSOExpiresSecret:
-		fix = "Crea otro en tu proveedor, pégalo en la conexión y actualiza la fecha."
+		fix = textos.OrgHVenceArregloSecreto
 	case SSOExpiresIDPCert:
-		fix = "Pega el certificado nuevo de tu proveedor o vuelve a leer sus metadatos."
+		fix = textos.OrgHVenceArregloProveedor
 	}
-	return capitalize(e.What()) + " " + verb + e.At.UTC().Format("02/01/2006") + ". " + fix
+	day := e.At.UTC().Format("02/01/2006")
+	if idioma.Actual(ctx) != idioma.ES {
+		day = idioma.Dia(ctx, e.At.UTC())
+	}
+	return phrase.T(ctx, capitalize(e.whatIn(ctx)), day) + fix.T(ctx)
 }
 
 // SSOExpiries da las fechas conocidas de la conexión, la más próxima primero.
@@ -109,7 +121,7 @@ func ParseSecretExpiry(s string, now time.Time) (pgtype.Timestamptz, error) {
 	}
 	at, err := time.Parse("2006-01-02", s)
 	if err != nil || at.Year() < 2000 || at.After(now.AddDate(10, 0, 0)) {
-		return pgtype.Timestamptz{}, invalid("La fecha en que caduca el secreto no es válida (como mucho, dentro de diez años).")
+		return pgtype.Timestamptz{}, errFijo(KindInvalid, textos.OrgHVenceFechaNoValida)
 	}
 	return pgtype.Timestamptz{Time: at, Valid: true}, nil
 }

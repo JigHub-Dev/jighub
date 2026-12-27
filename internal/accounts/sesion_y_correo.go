@@ -12,6 +12,7 @@ import (
 	"jighub/internal/audit"
 	"jighub/internal/authz"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // Los límites de la duración de la sesión, en horas. El mínimo es lo que vale «Confirma que eres tú» (auth.ConfirmTTL): con
@@ -30,7 +31,9 @@ func (s *Service) SetSessionMaxHours(ctx context.Context, c Caller, org store.Or
 		return err
 	}
 	if hours != 0 && (hours < MinSessionHours || hours > MaxSessionHours) {
-		return invalid("La duración va de %d a %d horas, o 0 para no poner límite.", MinSessionHours, MaxSessionHours)
+		return errVisto(KindInvalid, func(ctx context.Context) string {
+			return textos.OrgHSesionDuracion.T(ctx, MinSessionHours, MaxSessionHours)
+		})
 	}
 	recent := hours == 0
 	if !recent {
@@ -42,13 +45,13 @@ func (s *Service) SetSessionMaxHours(ctx context.Context, c Caller, org store.Or
 	return s.tx(ctx, &org.ID, func(q *store.Queries) error {
 		cur, err := q.GetOrgBySlug(ctx, org.Slug)
 		if err != nil {
-			return notFound("Esa organización no existe.")
+			return errFijo(KindNotFound, textos.OrgHOrgNoExiste)
 		}
 		if int(cur.SessionMaxHours) == hours {
 			return nil
 		}
 		if !recent {
-			return invalid("Tu sesión ya supera ese límite y te quedarías fuera: confirma que eres tú y vuelve a enviarlo.")
+			return errFijo(KindInvalid, textos.OrgHSesionTeQuedariasFuera)
 		}
 		if err := q.SetOrgSessionMaxHours(ctx, store.SetOrgSessionMaxHoursParams{OrgID: org.ID, Hours: int32(hours)}); err != nil {
 			return err
@@ -58,7 +61,7 @@ func (s *Service) SetSessionMaxHours(ctx context.Context, c Caller, org store.Or
 			action = audit.OrgSessionLimitOff
 		}
 		return audit.Write(ctx, q, audit.Event{OrgID: &org.ID, Action: action, ResourceKind: "org", ResourceID: org.Slug, IP: c.IP,
-			Detail: map[string]any{"antes": cur.SessionMaxHours, "después": hours}}.By(c.Actor))
+			Detail: map[string]any{"antes": cur.SessionMaxHours, "después": hours}}.By(c.Actor)) // idioma: no, auditoría
 	})
 }
 
@@ -74,7 +77,7 @@ func (s *Service) SetMailVerifiedDomainsOnly(ctx context.Context, c Caller, org 
 	return s.tx(ctx, &org.ID, func(q *store.Queries) error {
 		cur, err := q.GetOrgBySlug(ctx, org.Slug)
 		if err != nil {
-			return notFound("Esa organización no existe.")
+			return errFijo(KindNotFound, textos.OrgHOrgNoExiste)
 		}
 		if cur.MailVerifiedDomainsOnly == on {
 			return nil
@@ -85,7 +88,7 @@ func (s *Service) SetMailVerifiedDomainsOnly(ctx context.Context, c Caller, org 
 				return err
 			}
 			if len(domains) == 0 {
-				return invalid("Verifica antes un dominio de la organización.")
+				return errFijo(KindInvalid, textos.OrgHCorreoVerificaDominio)
 			}
 			address, err := q.GetNoticeAddress(ctx, c.Actor.ID)
 			if err != nil {
@@ -97,7 +100,7 @@ func (s *Service) SetMailVerifiedDomainsOnly(ctx context.Context, c Caller, org 
 					return err
 				}
 				if !inside {
-					return invalid("Tu correo de avisos no es de un dominio verificado y dejarías de recibir los de la organización: cámbialo en Ajustes, Avisos, y vuelve a encenderlo.")
+					return errFijo(KindInvalid, textos.OrgHCorreoFueraDominio)
 				}
 			}
 		}

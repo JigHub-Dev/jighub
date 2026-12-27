@@ -35,13 +35,13 @@ const (
 
 var (
 	// ErrNotYours: la máquina que pide no es la que tiene este trabajo, o ya no puede.
-	ErrNotYours = errors.New("este trabajo no es de esta máquina")
+	ErrNotYours = errors.New("este trabajo no es de esta máquina") // idioma: no (lo recibe la máquina)
 	// ErrOver: la ejecución ya terminó o se canceló.
-	ErrOver = errors.New("la ejecución ya terminó")
+	ErrOver = errors.New("la ejecución ya terminó") // idioma: no (lo recibe la máquina)
 	// ErrTaken: los secretos de esta ejecución ya se entregaron.
-	ErrTaken = errors.New("los secretos de esta ejecución ya se entregaron")
+	ErrTaken = errors.New("los secretos de esta ejecución ya se entregaron") // idioma: no (lo recibe la máquina)
 	// ErrRevoked: la ejecución ya no puede recibir secretos (quien la lanzó perdió el permiso o se retiró la aceptación).
-	ErrRevoked = errors.New("la ejecución ya no puede recibir secretos")
+	ErrRevoked = errors.New("la ejecución ya no puede recibir secretos") // idioma: no (lo recibe la máquina)
 )
 
 // Box es un buzón abierto: la ejecución, su proyecto y la máquina que demostró tener el trabajo.
@@ -56,7 +56,7 @@ type Box struct {
 // pregunta en cada petición, también con la máquina ya anotada: una revocada allí deja de tener el trabajo al momento.
 func (s *Runs) Open(ctx context.Context, id uuid.UUID, jkt string) (context.Context, Box, error) {
 	var box Box
-	ref, err := s.q.GetTaskRunProject(rls.Maintenance(ctx, "buzón de tareas: solo para saber de qué organización es la ejecución"), id)
+	ref, err := s.q.GetTaskRunProject(rls.Maintenance(ctx, "buzón de tareas: solo para saber de qué organización es la ejecución"), id) // idioma: no (registro)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ctx, box, ErrNotYours
 	}
@@ -158,20 +158,20 @@ func (s *Runs) TakeSecrets(ctx context.Context, box Box, ip string) (map[string]
 		}
 	}
 	if why, err := s.revoked(ctx, p, run); err != nil {
-		note("No se entregaron los secretos.")
+		note("No se entregaron los secretos.") // idioma: no (se guarda con la ejecución)
 		return nil, err
 	} else if why != "" {
-		note("No se entregaron los secretos. " + why)
+		note("No se entregaron los secretos. " + why) // idioma: no (se guarda con la ejecución)
 		return nil, ErrRevoked
 	}
 	defs, err := Load(ctx, s.Jig, p.JigdProject, uint64(run.Tx))
 	if err != nil {
-		note("No se entregaron los secretos: no se pudo leer la tarea en jig.")
+		note("No se entregaron los secretos: no se pudo leer la tarea en jig.") // idioma: no (se guarda con la ejecución)
 		return nil, err
 	}
 	d, ok := defs.Find(run.Task)
 	if !ok || d.Fingerprint() != run.Fingerprint {
-		note("No se entregaron los secretos: la tarea no es la que se pidió.")
+		note("No se entregaron los secretos: la tarea no es la que se pidió.") // idioma: no (se guarda con la ejecución)
 		return nil, ErrDefinitionChanged
 	}
 	del := Delivery{Project: p, Task: d, RunnerID: box.Runner.ID, RunID: run.ID, IP: ip}
@@ -179,15 +179,15 @@ func (s *Runs) TakeSecrets(ctx context.Context, box Box, ip string) (map[string]
 	if err != nil {
 		var missing *MissingSecretError
 		if errors.Is(err, ErrNotAccepted) || errors.Is(err, ErrRunnerNotAllowed) || errors.As(err, &missing) {
-			note("No se entregaron los secretos: " + err.Error() + ".")
+			note("No se entregaron los secretos: " + err.Error() + ".") // idioma: no (se guarda con la ejecución)
 		} else {
-			note("No se entregaron los secretos.")
+			note("No se entregaron los secretos.") // idioma: no (se guarda con la ejecución)
 		}
 		return nil, err
 	}
 	// Se guarda lo que sale antes de que salga, para taparlo aunque el secreto cambie a mitad.
 	if err := s.keepDelivered(ctx, run, env, del); err != nil {
-		note("No se entregaron los secretos.")
+		note("No se entregaron los secretos.") // idioma: no (se guarda con la ejecución)
 		return nil, err
 	}
 	return env, nil
@@ -269,9 +269,9 @@ func (s *Runs) keepDelivered(ctx context.Context, run store.TaskRun, env map[str
 	})
 }
 
-const omitted = "\n[… se omitió la parte del medio del registro …]\n"
+const omitted = "\n[… se omitió la parte del medio del registro …]\n" // idioma: no (parte del registro, lo reciben programas)
 
-const logNoRoom = "El registro se cortó: el dueño del proyecto no tiene espacio libre."
+const logNoRoom = "El registro se cortó: el dueño del proyecto no tiene espacio libre." // idioma: no (se guarda con la ejecución)
 
 // LogTail es el final del registro, hasta max bytes, como texto. cut: hay más antes.
 func (s *Runs) LogTail(ctx context.Context, run store.TaskRun, max int) (text string, cut bool, err error) {

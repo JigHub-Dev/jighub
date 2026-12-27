@@ -5,6 +5,7 @@ import (
 
 	"jighub/internal/community"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/ui"
 )
 
@@ -34,13 +35,13 @@ templ OrgContactLine(c community.OrgContact) {
 			if c.Location != "" {
 				<li>
 					@ui.Icon("pin")
-					<span><span class="sr">Lugar: </span>{ c.Location }</span>
+					<span><span class="sr">{ textos.OrgELugar.T(ctx) }</span>{ c.Location }</span>
 				</li>
 			}
 			if c.Email != "" {
 				<li>
 					@ui.Icon("inbox")
-					<a href={ templ.SafeURL("mailto:" + c.Email) } aria-label={ "Correo de contacto: " + c.Email }>{ c.Email }</a>
+					<a href={ templ.SafeURL("mailto:" + c.Email) } aria-label={ textos.OrgECorreoDeContacto.T(ctx, c.Email) }>{ c.Email }</a>
 				</li>
 			}
 		</ul>
@@ -49,43 +50,43 @@ templ OrgContactLine(c community.OrgContact) {
 
 templ OrgAboutFields(vm OrgAboutVM) {
 	<section class="seccion" aria-labelledby="qh-t">
-		<h2 id="qh-t">Qué hace</h2>
-		@ui.TextInput(ui.FieldProps{ID: "nombre", Name: "nombre", Label: "Nombre visible", Value: vm.Name, Optional: true, Hint: "El de la dirección se cambia en «Nombre». Vacío es ese.", Autocomplete: "organization"})
-		@ui.TextInput(ui.FieldProps{ID: "descripcion", Name: "descripcion", Label: "Descripción", Value: vm.Description, Optional: true, Hint: "Hasta 280 caracteres, en una línea. Sale bajo el nombre.", Autocomplete: "off"})
-		@ui.TextInput(ui.FieldProps{ID: "sitio", Name: "sitio", Label: "Sitio", Type: "url", Value: vm.Website, Optional: true, Placeholder: "https://", Autocomplete: "off"})
-		@ui.TextInput(ui.FieldProps{ID: "lugar", Name: "lugar", Label: "Lugar", Value: vm.Location, Optional: true, Autocomplete: "off"})
-		@ui.TextInput(ui.FieldProps{ID: "correo_contacto", Name: "correo_contacto", Label: "Correo de contacto", Type: "email", Value: vm.Email, Optional: true, Hint: "Se publica en la página: usa uno que puedan ver todos los que la ven.", Autocomplete: "off"})
-		<p class="mut">Hasta 5 enlaces más, con una etiqueta y una dirección que empiece por https://.</p>
+		<h2 id="qh-t">{ textos.OrgEQueHace.T(ctx) }</h2>
+		@ui.TextInput(ui.FieldProps{ID: "nombre", Name: "nombre", Label: textos.OrgENombreVisible.T(ctx), Value: vm.Name, Optional: true, Hint: textos.OrgENombreVisiblePista.T(ctx), Autocomplete: "organization"})
+		@ui.TextInput(ui.FieldProps{ID: "descripcion", Name: "descripcion", Label: textos.ComunDescripcion.T(ctx), Value: vm.Description, Optional: true, Hint: textos.OrgEDescripcionPista.T(ctx), Autocomplete: "off"})
+		@ui.TextInput(ui.FieldProps{ID: "sitio", Name: "sitio", Label: textos.OrgESitio.T(ctx), Type: "url", Value: vm.Website, Optional: true, Placeholder: "https://", Autocomplete: "off"})
+		@ui.TextInput(ui.FieldProps{ID: "lugar", Name: "lugar", Label: textos.OrgECampoLugar.T(ctx), Value: vm.Location, Optional: true, Autocomplete: "off"})
+		@ui.TextInput(ui.FieldProps{ID: "correo_contacto", Name: "correo_contacto", Label: textos.OrgECorreoContacto.T(ctx), Type: "email", Value: vm.Email, Optional: true, Hint: textos.OrgECorreoContactoPista.T(ctx), Autocomplete: "off"})
+		<p class="mut">{ textos.OrgEEnlacesPista.T(ctx) }</p>
 		<div class="enlaces-campos">
 			for _, i := range LinkNums() {
 				<div class="enlace-par">
-					@ui.TextInput(ui.FieldProps{ID: LinkID("etiqueta", i), Name: "enlace_etiqueta", Label: LinkLabelText(i), Value: vm.Links[i].Label, Optional: true, Autocomplete: "off"})
-					@ui.TextInput(ui.FieldProps{ID: LinkID("url", i), Name: "enlace_url", Label: LinkURLText(i), Type: "url", Value: vm.Links[i].URL, Optional: true, Placeholder: "https://", Autocomplete: "off"})
+					@ui.TextInput(ui.FieldProps{ID: LinkID("etiqueta", i), Name: "enlace_etiqueta", Label: LinkLabelTextIn(ctx, i), Value: vm.Links[i].Label, Optional: true, Autocomplete: "off"})
+					@ui.TextInput(ui.FieldProps{ID: LinkID("url", i), Name: "enlace_url", Label: LinkURLTextIn(ctx, i), Type: "url", Value: vm.Links[i].URL, Optional: true, Placeholder: "https://", Autocomplete: "off"})
 				</div>
 			}
 		</div>
-		@ui.TextArea(ui.FieldProps{ID: "readme_miembros", Name: "readme_miembros", Label: "Presentación solo para miembros", Value: vm.ForMembers, Optional: true, Rows: 8, Hint: "En markdown, hasta 10000 caracteres. Sale en la página solo a los miembros."})
+		@ui.TextArea(ui.FieldProps{ID: "readme_miembros", Name: "readme_miembros", Label: textos.OrgEPresentacionMiembros.T(ctx), Value: vm.ForMembers, Optional: true, Rows: 8, Hint: textos.OrgEPresentacionMiembrosPista.T(ctx)})
 	</section>
 }
 
 templ OrgProjectSearch(vm OrgProfileVM) {
-	<form class="filtros" method="get" action={ templ.SafeURL("/" + vm.Org.Slug) } role="search" aria-label="Buscar entre los proyectos">
+	<form class="filtros" method="get" action={ templ.SafeURL("/" + vm.Org.Slug) } role="search" aria-label={ textos.OrgEBuscarProyectos.T(ctx) }>
 		<div class="filtros-fila">
-			@ui.TextInput(ui.FieldProps{ID: "op-buscar", Name: "buscar", Type: "search", Label: "Buscar", Value: vm.Search.Query, Placeholder: "nombre, descripción o tema"})
-			@ui.Field(ui.FieldProps{ID: "op-orden", Label: "Orden"}) {
-				@AuditSelect("op-orden", "orden", vm.Search.Order, OrgOrderOptions())
+			@ui.TextInput(ui.FieldProps{ID: "op-buscar", Name: "buscar", Type: "search", Label: textos.ComunBuscar.T(ctx), Value: vm.Search.Query, Placeholder: textos.OrgEBuscarPlaceholder.T(ctx)})
+			@ui.Field(ui.FieldProps{ID: "op-orden", Label: textos.OrgEOrden.T(ctx)}) {
+				@AuditSelect("op-orden", "orden", vm.Search.Order, OrgOrderOptions(ctx))
 			}
 			if vm.AgentFilter.On {
 				<input type="hidden" name={ AgentsParam } value={ AgentsHide }/>
 			}
-			@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Buscar", Icon: "search", Type: "submit"})
+			@ui.Button(ui.ButtonProps{Variant: "secundario", Label: textos.ComunBuscar.T(ctx), Icon: "search", Type: "submit"})
 		</div>
 	</form>
 }
 
 templ OrgReleasesSection(rows []OrgReleaseVM, org store.Organization) {
 	<section class="seccion" aria-labelledby="ov-t">
-		<h2 id="ov-t">Últimas versiones</h2>
+		<h2 id="ov-t">{ textos.OrgEUltimasVersiones.T(ctx) }</h2>
 		<ul class="filas" role="list">
 			for _, v := range rows {
 				<li class="fila">
@@ -102,15 +103,15 @@ templ OrgReleasesSection(rows []OrgReleaseVM, org store.Organization) {
 			}
 		</ul>
 		if !org.Private {
-			<p><a href={ templ.SafeURL("/orgs/" + org.Slug + "/versiones.atom") } hx-boost="false">Versiones públicas por Atom</a></p>
+			<p><a href={ templ.SafeURL("/orgs/" + org.Slug + "/versiones.atom") } hx-boost="false">{ textos.OrgEVersionesAtom.T(ctx) }</a></p>
 		}
 	</section>
 }
 
 templ OrgMemberSection(html string) {
 	<section class="seccion perfil-readme" aria-labelledby="pm-t">
-		<h2 id="pm-t">Para los miembros</h2>
-		<p class="mut">Solo lo ven los miembros de la organización.</p>
+		<h2 id="pm-t">{ textos.OrgEParaMiembros.T(ctx) }</h2>
+		<p class="mut">{ textos.OrgESoloLoVenMiembros.T(ctx) }</p>
 		@ui.Readme(html)
 	</section>
 }
@@ -118,15 +119,15 @@ templ OrgMemberSection(html string) {
 templ OrgListingForm(vm OrgListingVM) {
 	<form method="post" action={ templ.SafeURL(vm.Action) }>
 		if vm.ProfileHidden {
-			<p class="mut">Tu perfil está oculto: no sales en esta lista.</p>
+			<p class="mut">{ textos.OrgEPerfilOculto.T(ctx) }</p>
 		} else if vm.Listed {
-			<p class="mut">Sales en esta lista.</p>
+			<p class="mut">{ textos.OrgESalesEnLista.T(ctx) }</p>
 			<input type="hidden" name="mostrar" value="no"/>
-			@ui.Button(ui.ButtonProps{Variant: "fantasma", Label: "No mostrarme aquí", Small: true, Type: "submit"})
+			@ui.Button(ui.ButtonProps{Variant: "fantasma", Label: textos.OrgENoMostrarme.T(ctx), Small: true, Type: "submit"})
 		} else {
-			<p class="mut">No sales en esta lista.</p>
+			<p class="mut">{ textos.OrgENoSalesEnLista.T(ctx) }</p>
 			<input type="hidden" name="mostrar" value="si"/>
-			@ui.Button(ui.ButtonProps{Variant: "fantasma", Label: "Mostrarme aquí", Small: true, Type: "submit"})
+			@ui.Button(ui.ButtonProps{Variant: "fantasma", Label: textos.OrgEMostrarme.T(ctx), Small: true, Type: "submit"})
 		}
 	</form>
 }
@@ -134,7 +135,7 @@ templ OrgListingForm(vm OrgListingVM) {
 // orgTopicChips busca cada tema entre los proyectos de la organización, sin salir de su página.
 templ OrgTopicChips(slug string, topics []string) {
 	if len(topics) > 0 {
-		<ul class="temas" role="list" aria-label="Temas de sus proyectos">
+		<ul class="temas" role="list" aria-label={ textos.OrgETemasDeProyectos.T(ctx) }>
 			for _, t := range topics {
 				<li><a class="tema" href={ templ.SafeURL("/" + slug + "?buscar=" + url.QueryEscape(t)) }>{ t }</a></li>
 			}
@@ -145,8 +146,8 @@ templ OrgTopicChips(slug string, topics []string) {
 // orgPreviewLine ofrece a un miembro ver la página como la ve alguien de fuera, y volver.
 templ OrgPreviewLine(vm OrgProfileVM) {
 	if vm.Preview {
-		<p class="mut" role="status">Así ve esta página alguien de fuera. <a href={ templ.SafeURL("/" + vm.Org.Slug) }>Volver a tu vista</a></p>
+		<p class="mut" role="status">{ textos.OrgEAsiVeDeFuera.T(ctx) } <a href={ templ.SafeURL("/" + vm.Org.Slug) }>{ textos.OrgEVolverATuVista.T(ctx) }</a></p>
 	} else if vm.PreviewHref != "" {
-		<p class="mut"><a href={ templ.SafeURL(vm.PreviewHref) }>Ver como lo ve alguien de fuera</a></p>
+		<p class="mut"><a href={ templ.SafeURL(vm.PreviewHref) }>{ textos.OrgEVerComoDeFuera.T(ctx) }</a></p>
 	}
 }

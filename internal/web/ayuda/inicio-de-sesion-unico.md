@@ -22,7 +22,7 @@ Una sesión que empieza con el inicio de sesión único suele abrir solo lo de e
 
 ## Conectarlo (dueños)
 
-En la organización, pestaña **Seguridad**, apartado **Inicio de sesión único**.
+En la organización, **Entrar y seguridad > Seguridad**, apartado **Inicio de sesión único**.
 
 1. **Dominios.** Añade el dominio de los correos de trabajo (por ejemplo ejemplo.com), crea en su DNS el registro TXT que muestra la página y pulsa **Verificar**.
 2. **Conexión.** Elige OpenID Connect o SAML, copia en tu proveedor la dirección que te da jighub y rellena lo que el proveedor te entregue.
@@ -31,7 +31,7 @@ En la organización, pestaña **Seguridad**, apartado **Inicio de sesión único
 
 Si encienden la exigencia, tus tokens, aplicaciones y sesiones de terminal no valen en esa organización hasta que [los autorizas](/ayuda/tokens).
 
-Los tokens y las sesiones de agentes de organización abiertos antes de exigirlo dejan de entrar en ella (una credencial ya entregada a `jig` vale como mucho 5 minutos más). Quien es dueño los ve en la pestaña **Seguridad** y puede [quitarles el acceso](/ayuda/tokens) del todo.
+Los tokens y las sesiones de agentes de organización abiertos antes de exigirlo dejan de entrar en ella (una credencial ya entregada a `jig` vale como mucho 5 minutos más). Quien es dueño los ve en **Entrar y seguridad > Seguridad** y puede [quitarles el acceso](/ayuda/tokens) del todo.
 
 ## Rol y equipo según los grupos
 
@@ -52,12 +52,12 @@ Abajo en la pantalla de la conexión salen las **entradas rechazadas** de los ú
 
 ## Antes de que algo caduque
 
-Una conexión activa se rompe cuando caduca el secreto del cliente (OIDC), el certificado de firma del proveedor o el del SP (SAML). jighub avisa a las dueñas 30 días antes, en Para mirar y por correo, y otra vez cuando caduca. La pantalla de la conexión lo dice arriba.
+Una conexión activa se rompe cuando caduca el secreto del cliente (OIDC), el certificado de firma del proveedor o el del SP (SAML). jighub avisa a las dueñas 30 días antes, en Avisos y por correo, y otra vez cuando caduca. La pantalla de la conexión lo dice arriba.
 
 La fecha de los certificados sale de ellos. La del secreto no la da el proveedor: escríbela en la conexión.
 
 ## Altas y bajas desde tu directorio (SCIM)
 
-En **Seguridad**, **Aprovisionamiento SCIM**, un dueño crea un token para que el proveedor de identidad dé de alta y de baja a las personas y maneje los equipos de la organización. El token se muestra una sola vez y siempre vence. SCIM no nombra dueños ni los quita. Una baja saca a la persona de la organización, pero no borra su cuenta ni lo que escribió. Si el alta de un grupo grande se corta a medias, jighub termina de llenarlo solo a los pocos minutos, sin volver a meter a quien el proveedor haya quitado entretanto.
+En **Entrar y seguridad > Seguridad**, **Aprovisionamiento SCIM**, un dueño crea un token para que el proveedor de identidad dé de alta y de baja a las personas y maneje los equipos de la organización. El token se muestra una sola vez y siempre vence. SCIM no nombra dueños ni los quita. Una baja saca a la persona de la organización, pero no borra su cuenta ni lo que escribió. Si el alta de un grupo grande se corta a medias, jighub termina de llenarlo solo a los pocos minutos, sin volver a meter a quien el proveedor haya quitado entretanto.
 
 Relacionado: [Permisos, roles y visibilidad](/ayuda/permisos), [Reglas de la organización](/ayuda/reglas).

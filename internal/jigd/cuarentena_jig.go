@@ -27,7 +27,7 @@ func (c *Client) SyncQuarantine(ctx context.Context, project string, closed bool
 		return err
 	}
 	if !on {
-		return outdatedErr("freeze_set", "no guarda ventanas de congelación")
+		return outdatedErr("freeze_set", "no guarda ventanas de congelación") // idioma: no (error del protocolo con jigd)
 	}
 	listed, err := c.Freezes(ctx, project)
 	if IsMissing(err) {

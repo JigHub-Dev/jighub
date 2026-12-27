@@ -1,27 +1,30 @@
 package vbase
 
-import "jighub/internal/web/ui"
+import (
+	"jighub/internal/textos"
+	"jighub/internal/web/ui"
+)
 
 templ DeletionGraceView(vm DeletionGraceVM) {
 	@ui.Shell(ShellProps(ctx, vm.Page, "")) {
 		<div class="pagina">
-			@OrgHeader(vm.OrgVM, "Margen al borrar", "Que borrar un proyecto siempre deje 7 días para cancelarlo.")
+			@OrgHeader(vm.OrgVM, textos.OrgDGraceTitle.T(ctx), textos.OrgDGraceDesc.T(ctx))
 			<section class="seccion" aria-labelledby="mg-t">
 				<h2 id="mg-t">
 					if vm.On {
-						Ahora: solo con margen
+						{ textos.OrgDGraceOnNow.T(ctx) }
 					} else {
-						Ahora: también en el momento
+						{ textos.OrgDGraceOffNow.T(ctx) }
 					}
 				</h2>
-				<p>Con el margen obligatorio, los proyectos de { vm.Org.Slug } no se borran en el momento: se programan, quedan archivados 7 días y los dueños reciben un correo.</p>
+				<p>{ textos.OrgDGraceExplain.T(ctx, vm.Org.Slug) }</p>
 				@ui.Form(ui.FormProps{Action: "/orgs/" + vm.Org.Slug + "/margen-de-borrado"}) {
 					if vm.On {
 						<input type="hidden" name="margen" value="no"/>
-						<div class="form-acciones">@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Permitir borrar en el momento", Type: "submit"})</div>
+						<div class="form-acciones">@ui.Button(ui.ButtonProps{Variant: "secundario", Label: textos.OrgDAllowImmediate.T(ctx), Type: "submit"})</div>
 					} else {
 						<input type="hidden" name="margen" value="si"/>
-						<div class="form-acciones">@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Exigir el margen", Type: "submit"})</div>
+						<div class="form-acciones">@ui.Button(ui.ButtonProps{Variant: "primario", Label: textos.OrgDRequireGrace.T(ctx), Type: "submit"})</div>
 					}
 				}
 			</section>

@@ -7,8 +7,6 @@ package issues
 
 import (
 	"context"
-	"errors"
-	"fmt"
 	"regexp"
 	"slices"
 	"strconv"
@@ -17,8 +15,10 @@ import (
 	"github.com/google/uuid"
 
 	"jighub/internal/conv"
+	"jighub/internal/idioma"
 	"jighub/internal/labels"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // PlanMaxTasks es cuántas tareas caben en un plan. Con el padre quedan por debajo de los issues por hora de quien es del
@@ -26,7 +26,7 @@ import (
 const PlanMaxTasks = 50
 
 // ErrPlan es un plan mal formado; el mensaje dice qué.
-var ErrPlan = errors.New("el plan no vale")
+var ErrPlan = idioma.NuevoError(textos.IssuesEPlanNoVale)
 
 var planID = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,39}$`)
 
@@ -96,33 +96,41 @@ type planItem struct {
 }
 
 func (it *planItem) wrap(err error) error {
-	if it.id == "" {
-		return fmt.Errorf("el issue padre: %w", err)
-	}
-	return fmt.Errorf("la tarea «%s»: %w", it.id, err)
+	id := it.id
+	return &textos.IssuesEDetalle{Causa: err, Frase: func(ctx context.Context) string {
+		if id == "" {
+			return textos.IssuesEPlanPadre.T(ctx, textos.IssuesEMensaje(ctx, err))
+		}
+		return textos.IssuesEPlanTarea.T(ctx, id, textos.IssuesEMensaje(ctx, err))
+	}}
+}
+
+// badPlan es ErrPlan diciendo qué está mal.
+func badPlan(why textos.IssuesEFrase) error {
+	return &textos.IssuesEDetalle{Causa: ErrPlan, Frase: func(ctx context.Context) string {
+		return textos.IssuesEPlanDetalle.T(ctx, textos.IssuesEPlanNoVale.T(ctx), why(ctx))
+	}}
 }
 
 // planShape comprueba lo que se puede mirar sin la base de datos (tamaño, nombres, dependencias sin ciclos y cola) y devuelve
 // los issues del lote con el padre delante.
 func planShape(in PlanInput) ([]planItem, error) {
-	bad := func(format string, a ...any) ([]planItem, error) {
-		return nil, fmt.Errorf("%w: "+format, append([]any{ErrPlan}, a...)...)
-	}
+	bad := func(why textos.IssuesEFrase) ([]planItem, error) { return nil, badPlan(why) }
 	if len(in.Tasks) == 0 || len(in.Tasks) > PlanMaxTasks {
-		return bad("lleva entre 1 y %d tareas", PlanMaxTasks)
+		return bad(func(ctx context.Context) string { return textos.IssuesEPlanTamano.T(ctx, PlanMaxTasks) })
 	}
 	if in.Under < 0 || in.Under > 0 && (in.Title != "" || in.Body != "" || len(in.Labels) > 0) {
-		return bad("al repartir un issue que ya existe solo van las tareas: su título, texto y etiquetas no se tocan")
+		return bad(textos.IssuesEPlanSoloTareas.T)
 	}
 	items := make([]planItem, len(in.Tasks)+1)
 	items[0] = planItem{in: CreateInput{Title: in.Title, Body: in.Body}}
 	at := map[string]int{}
 	for k, t := range in.Tasks {
 		if !planID.MatchString(t.ID) {
-			return bad("cada tarea lleva un id de hasta 40 letras, números, punto, guion o guion bajo")
+			return bad(textos.IssuesEPlanID.T)
 		}
 		if _, twice := at[t.ID]; twice {
-			return bad("el id «%s» está repetido", t.ID)
+			return bad(func(ctx context.Context) string { return textos.IssuesEPlanIDRepetido.T(ctx, t.ID) })
 		}
 		at[t.ID] = k + 1
 		it := planItem{id: t.ID, in: CreateInput{Title: t.Title, Body: t.Body}, queue: t.Queue}
@@ -133,8 +141,7 @@ func planShape(in PlanInput) ([]planItem, error) {
 				return nil, it.wrap(err)
 			}
 		} else if t.Priority != "" {
-			return bad("la tarea «%s» dice prioridad sin entrar en la cola: quita priority o pon queue: true (solo si el plan lo manda una persona: "+
-				"un agente no llena la cola)", t.ID)
+			return bad(func(ctx context.Context) string { return textos.IssuesEPlanSinCola.T(ctx, t.ID) })
 		}
 		if it.needs, err = ParseSkills(t.Needs, QueueNeedsMax); err != nil {
 			return nil, it.wrap(err)
@@ -155,9 +162,9 @@ func planShape(in PlanInput) ([]planItem, error) {
 			b, found := at[name]
 			switch {
 			case !found:
-				return bad("la tarea «%s» depende de «%s», que no está en el plan", t.ID, name)
+				return bad(func(ctx context.Context) string { return textos.IssuesEPlanDependeFuera.T(ctx, t.ID, name) })
 			case b == k+1:
-				return bad("la tarea «%s» depende de sí misma", t.ID)
+				return bad(func(ctx context.Context) string { return textos.IssuesEPlanDependeSi.T(ctx, t.ID) })
 			}
 			if !slices.Contains(items[k+1].blockedBy, b) {
 				items[k+1].blockedBy = append(items[k+1].blockedBy, b)
@@ -174,7 +181,7 @@ func planShape(in PlanInput) ([]planItem, error) {
 					stuck = append(stuck, "«"+items[k].id+"»")
 				}
 			}
-			return bad("hay un ciclo de dependencias entre %s", strings.Join(stuck, ", "))
+			return bad(func(ctx context.Context) string { return textos.IssuesEPlanCiclo.T(ctx, strings.Join(stuck, ", ")) })
 		}
 		moved = false
 		for k := 1; k < len(items); k++ {
@@ -194,7 +201,9 @@ func planLabels(by map[string]labels.Label, names []string) ([]labels.Label, err
 	for _, n := range names {
 		l, found := by[strings.ToLower(strings.TrimSpace(n))]
 		if !found {
-			return nil, fmt.Errorf("%w: «%s»", labels.ErrNotFound, n)
+			return nil, &textos.IssuesEDetalle{Causa: labels.ErrNotFound, Frase: func(ctx context.Context) string {
+				return textos.IssuesEEtqConNombre.T(ctx, textos.IssuesEEtqNoExiste.T(ctx), n)
+			}}
 		}
 		out = slices.DeleteFunc(out, func(o labels.Label) bool {
 			return o.ID == l.ID || labels.Group(l.Name) != "" && labels.SameGroup(o.Name, l.Name)
@@ -238,7 +247,7 @@ func (s *Service) CreatePlan(ctx context.Context, p conv.Project, actor conv.Act
 			return out, err
 		}
 		if !split.Open() {
-			return out, fmt.Errorf("%w: el issue #%d está cerrado", ErrPlan, in.Under)
+			return out, badPlan(func(ctx context.Context) string { return textos.IssuesEPlanCerrado.T(ctx, in.Under) })
 		}
 		if in.MilestoneID == nil {
 			in.MilestoneID = split.MilestoneID
@@ -320,7 +329,7 @@ func (s *Service) CreatePlan(ctx context.Context, p conv.Project, actor conv.Act
 				return err
 			}
 			if items[0].row.State != "open" {
-				return fmt.Errorf("%w: el issue #%d está cerrado", ErrPlan, in.Under)
+				return badPlan(func(ctx context.Context) string { return textos.IssuesEPlanCerrado.T(ctx, in.Under) })
 			}
 		}
 		for k := first; k < len(items); k++ {
@@ -482,11 +491,21 @@ func stepState(it *QueueItem, blocked bool, status string) string {
 // Progress dice en qué van los sub-issues de un issue. queue: quien mira es del proyecto y puede ver la cola; sin eso, lo
 // tomado y lo fallado se ven como lo demás.
 func (s *Service) Progress(ctx context.Context, p conv.Project, number int, queue bool) (PlanProgress, error) {
-	var out PlanProgress
 	i, err := s.Get(ctx, p, number)
 	if err != nil {
-		return out, err
+		return PlanProgress{}, err
 	}
+	return s.progress(ctx, p, i, queue, s.Queue)
+}
+
+// ProgressOf es Progress para quien ya leyó el issue y ya devolvió a la cola lo caducado (ExpireIfDue).
+func (s *Service) ProgressOf(ctx context.Context, p conv.Project, i Issue, queue bool) (PlanProgress, error) {
+	return s.progress(ctx, p, i, queue, s.QueueNow)
+}
+
+func (s *Service) progress(ctx context.Context, p conv.Project, i Issue, queue bool,
+	listQueue func(context.Context, conv.Project) ([]QueueItem, error)) (PlanProgress, error) {
+	var out PlanProgress
 	kids, err := s.q.ListPlanChildren(ctx, store.ListPlanChildrenParams{ParentID: i.ID, MaxRows: MaxTreeNodes + 1})
 	if err != nil || len(kids) == 0 {
 		return out, err
@@ -496,7 +515,7 @@ func (s *Service) Progress(ctx context.Context, p conv.Project, number int, queu
 	}
 	queued := map[int]QueueItem{}
 	if queue {
-		list, err := s.Queue(ctx, p)
+		list, err := listQueue(ctx, p)
 		if err != nil {
 			return out, err
 		}

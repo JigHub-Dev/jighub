@@ -10,6 +10,7 @@ import (
 	"errors"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 
@@ -28,7 +29,7 @@ const (
 )
 
 // ErrNoChange dice que no hay tal @N en el índice del proyecto.
-var ErrNoChange = errors.New("ese @N no está en el índice del proyecto")
+var ErrNoChange = errors.New("ese @N no está en el índice del proyecto") // idioma: no
 
 // ReviewSide es un archivo de bloqueo antes y después (nil: no está).
 type ReviewSide struct {
@@ -178,6 +179,17 @@ func (s *Service) faults(ctx context.Context, res *Review) error {
 		}
 	}
 	slices.Sort(res.NoBase)
+	if s.Want != nil { // lo que falta se pide; lo de una propuesta que ningún proyecto usa aún se renueva al mirarlo
+		want := slices.Clone(res.NoBase)
+		for _, b := range res.Changes {
+			if at, ok := synced[b.Ecosystem]; ok && time.Since(at) > 24*time.Hour {
+				want = append(want, b.Ecosystem)
+			}
+		}
+		if len(want) > 0 {
+			s.Want(ctx, want)
+		}
+	}
 	found := map[string]map[osv.Ref][]osv.Vuln{}
 	for eco, list := range refs {
 		found[eco] = map[osv.Ref][]osv.Vuln{}

@@ -8,6 +8,7 @@ import (
 
 	"jighub/internal/conv"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 )
 
@@ -24,14 +25,14 @@ func (s *Server) discussionSubscription(w http.ResponseWriter, r *http.Request, 
 	}
 	ctx, sub := r.Context(), discussionSubject(ref, d.Number)
 	var err error
-	msg := "Sigues esta discusión."
+	msg := textos.IssuesDDiscFlashSigues.T(ctx)
 	switch r.PostFormValue("accion") {
 	case "silenciar":
 		err = s.conv.SetSubscription(ctx, sub, u.ID, conv.SubMuted)
-		msg = "Discusión silenciada."
+		msg = textos.IssuesDDiscFlashSilenciada.T(ctx)
 	case "quitar":
 		_, err = s.conv.ClearSubscription(ctx, sub, u.ID)
-		msg = "Ya no sigues esta discusión."
+		msg = textos.IssuesDDiscFlashYaNoSigues.T(ctx)
 	default:
 		err = s.conv.SetSubscription(ctx, sub, u.ID, conv.SubSubscribed)
 	}

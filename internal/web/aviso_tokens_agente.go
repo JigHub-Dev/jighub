@@ -7,6 +7,8 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+
+	"jighub/internal/textos"
 )
 
 // tokensInherit es la frase que acompaña a dar un rol a un agente de organización con tokens vivos: heredan lo que se le dé,
@@ -33,5 +35,5 @@ func (s *Server) tokensInherit(ctx context.Context, project *uuid.UUID, accountI
 	if len(names) == 0 {
 		return ""
 	}
-	return " Los tokens vivos de " + strings.Join(names, ", ") + " heredan este acceso."
+	return textos.EnjambreAgentesTokensHeredan.T(ctx, strings.Join(names, ", "))
 }

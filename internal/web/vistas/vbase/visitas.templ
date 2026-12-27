@@ -1,14 +1,18 @@
 package vbase
 
-import "jighub/internal/web/ui"
+import (
+	"jighub/internal/web/ui"
+
+	"jighub/internal/textos"
+)
 
 // unseenNote dice cuántos comentarios llegaron desde la última visita y lleva al primero.
 templ UnseenNote(v *UnseenVM) {
 	if v != nil {
 		<p class="composer-nota">
 			@ui.Icon("bell")
-			<span>{ Plural(v.Count, "comentario nuevo", "comentarios nuevos") + " desde tu última visita." }</span>
-			<a href={ templ.SafeURL("#c-" + v.First) }>Ir al primero</a>
+			<span>{ textos.EnjambreAccesoComentariosNuevos.T(ctx, v.Count) }</span>
+			<a href={ templ.SafeURL("#c-" + v.First) }>{ textos.EnjambreAccesoIrAlPrimero.T(ctx) }</a>
 		</p>
 	}
 }

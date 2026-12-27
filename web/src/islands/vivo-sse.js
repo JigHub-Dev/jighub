@@ -1,7 +1,7 @@
 // Pantallas vivas por SSE: una sola conexión `EventSource` por pestaña y proyecto (no una por componente).
 //
 // Cualquier elemento con data-vivo-sse="<URL del flujo>" dice «refréscame cuando algo cambie» y a la vez nombra el flujo:
-// el sondeo oculto de Enjambre, Verificación, Aprobaciones y Para mirar, y la franja de estado. Cuando llega una señal se
+// el sondeo oculto de Enjambre, Verificación, Aprobaciones y Avisos, y la franja de estado. Cuando llega una señal se
 // espera 300 ms (para juntar ráfagas; si no paran de llegar, como mucho 2 s desde la primera) y a cada uno de esos elementos se le manda el evento `vivo`, que su hx-trigger
 // convierte en la misma petición htmx de siempre (mismo fragmento, mismo destino). Con la pestaña oculta se cierra el flujo y no se pide nada;
 // al volver a verse se refresca una vez. Con el menú «Posponer» abierto tampoco (el morph lo cerraría): la señal queda
@@ -14,6 +14,8 @@
 // Es una isla (data-island="vivo-sse" en el sondeo oculto y en la franja): el shell la descarga solo en las pantallas vivas y no
 // pesa en el presupuesto de JS de las demás. montar/desmontar solo vuelven a mirar qué flujo hace falta; los oyentes de htmx y de
 // visibilidad se ponen una vez, al cargar el módulo.
+
+import { tx, txn } from '../js/idioma.js'
 
 export const ESPERA_MS = 300
 export const TOPE_ESPERA_MS = 2000
@@ -199,9 +201,9 @@ export function diferencia(antes, despues) {
 }
 
 export function frase(nombre, nuevos, quitados) {
-  const base = 'Se actualizó ' + (nombre || 'la lista')
-  if (nuevos > 0) return base + ': ' + nuevos + (nuevos === 1 ? ' cambio nuevo.' : ' cambios nuevos.')
-  if (quitados > 0) return base + ': ' + quitados + (quitados === 1 ? ' elemento menos.' : ' elementos menos.')
+  const base = tx('Updated ', 'Se actualizó ') + (nombre || tx('the list', 'la lista'))
+  if (nuevos > 0) return base + ': ' + txn(nuevos, ['%s new change.', '%s new changes.'], ['%s cambio nuevo.', '%s cambios nuevos.'])
+  if (quitados > 0) return base + ': ' + txn(quitados, ['%s item removed.', '%s items removed.'], ['%s elemento menos.', '%s elementos menos.'])
   return base + '.'
 }
 
@@ -259,7 +261,7 @@ export function creaAnuncios({
 
   // htmx:afterSettle: compara con la huella guardada.
   const despues = (e) => {
-    const el = e.detail && e.detail.elt
+    const el = e.detail?.requestConfig?.elt || e.detail?.elt // al asentarse, detail.elt es el destino
     if (!el || !guardadas.has(el)) return
     const previa = guardadas.get(el)
     guardadas.delete(el)

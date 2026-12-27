@@ -22,41 +22,67 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"jighub/internal/db"
+	"jighub/internal/idioma"
 	"jighub/internal/mensaje"
 	"jighub/internal/purgados"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // Errores que las capas de arriba traducen a respuestas.
 var (
-	ErrEmpty      = errors.New("el comentario está vacío")
-	ErrTooLong    = errors.New("el comentario es demasiado largo")
-	ErrNotFound   = errors.New("no existe")
-	ErrBadSubject = errors.New("ese objeto no admite conversación")
-	ErrBadThread  = errors.New("el hilo no pertenece a este objeto")
-	ErrBadAnchor  = errors.New("la línea no está en el diff de este cambio")
-	ErrBadEmoji   = errors.New("reacción desconocida")
-	ErrStale      = errors.New("el texto cambió mientras lo mirabas: recarga la página")
-	ErrBadTask    = errors.New("esa tarea ya no está en el texto: recarga la página")
+	ErrEmpty      = idioma.NuevoError(textos.IssuesDConvVacio)
+	ErrTooLong    = idioma.NuevoError(textos.IssuesDConvLargo)
+	ErrNotFound   = idioma.NuevoError(textos.IssuesDConvNoExiste)
+	ErrBadSubject = idioma.NuevoError(textos.IssuesDConvSinConversacion)
+	ErrBadThread  = idioma.NuevoError(textos.IssuesDConvOtroHilo)
+	ErrBadAnchor  = idioma.NuevoError(textos.IssuesDConvFueraDiff)
+	ErrBadEmoji   = idioma.NuevoError(textos.IssuesDConvReaccionRara)
+	ErrStale      = idioma.NuevoError(textos.IssuesDConvCambiado)
+	ErrBadTask    = idioma.NuevoError(textos.IssuesDConvSinTarea)
 	// ErrBadPending: un comentario pendiente solo puede ser un hilo nuevo por línea de un cambio, escrito por una persona.
-	ErrBadPending = errors.New("un comentario pendiente solo puede ser un comentario nuevo sobre una línea del diff")
+	ErrBadPending = idioma.NuevoError(textos.IssuesDConvPendiente)
 	// ErrNoPending: no hay nada que enviar.
-	ErrNoPending = errors.New("no tienes comentarios pendientes en este cambio")
+	ErrNoPending = idioma.NuevoError(textos.IssuesDConvSinPendientes)
 	// ErrNotYourThread: un agente intentó resolver o reabrir un hilo que no abrió (SetResolved).
-	ErrNotYourThread = errors.New("un agente solo resuelve o reabre los hilos que abrió él: en este puede contestar («hecho en @N») y lo cierra quien lo abrió o quien revisa")
+	ErrNotYourThread = idioma.NuevoError(textos.IssuesDConvHiloAjeno)
 )
+
+// counted es un texto cuyo número es fijo.
+func counted(t idioma.Con1[int], n int) idioma.Texto {
+	return idioma.Nuevo(t.T(idioma.Con(context.Background(), string(idioma.EN)), n), t.T(idioma.Con(context.Background(), string(idioma.ES)), n))
+}
 
 // MaxBody es el tope de un comentario o descripción, en bytes.
 const MaxBody = 40 << 10
 
 // Emojis son las reacciones permitidas, en orden de aparición. La clave es lo que se guarda; el glifo, lo que se pinta.
 var Emojis = []Emoji{
-	{"+1", "👍", "Me gusta"}, {"-1", "👎", "No me gusta"}, {"risa", "😄", "Risa"}, {"celebrar", "🎉", "Celebrar"},
-	{"confuso", "😕", "Confuso"}, {"corazon", "❤️", "Corazón"}, {"cohete", "🚀", "Cohete"}, {"ojos", "👀", "Lo estoy mirando"},
+	{"+1", "👍", textos.IssuesDConvMeGusta.En(idioma.ES)}, {"-1", "👎", textos.IssuesDConvNoMeGusta.En(idioma.ES)}, {"risa", "😄", textos.IssuesDConvRisa.En(idioma.ES)}, {"celebrar", "🎉", textos.IssuesDConvCelebrar.En(idioma.ES)},
+	{"confuso", "😕", textos.IssuesDConvConfuso.En(idioma.ES)}, {"corazon", "❤️", textos.IssuesDConvCorazon.En(idioma.ES)}, {"cohete", "🚀", textos.IssuesDConvCohete.En(idioma.ES)}, {"ojos", "👀", textos.IssuesDConvOjos.En(idioma.ES)},
 }
 
-// Emoji es una reacción posible.
+// Emoji es una reacción posible. Label es su nombre en español; Name, el del idioma de quien mira.
 type Emoji struct{ Key, Glyph, Label string }
+
+var emojiNames = map[string]idioma.Texto{
+	"+1":       textos.IssuesDConvMeGusta,
+	"-1":       textos.IssuesDConvNoMeGusta,
+	"risa":     textos.IssuesDConvRisa,
+	"celebrar": textos.IssuesDConvCelebrar,
+	"confuso":  textos.IssuesDConvConfuso,
+	"corazon":  textos.IssuesDConvCorazon,
+	"cohete":   textos.IssuesDConvCohete,
+	"ojos":     textos.IssuesDConvOjos,
+}
+
+// Name es el nombre de la reacción en el idioma de ctx.
+func (e Emoji) Name(ctx context.Context) string {
+	if t, ok := emojiNames[e.Key]; ok {
+		return t.T(ctx)
+	}
+	return e.Label
+}
 
 func validEmoji(k string) bool {
 	for _, e := range Emojis {
@@ -122,6 +148,9 @@ type Kind struct {
 	Exists func(ctx context.Context, q store.Querier, projectID uuid.UUID, key string) (bool, error)
 	// Title es el texto corto del enlace (el motivo del land, el título del issue); vacío si no hay.
 	Title func(ctx context.Context, q store.Querier, projectID uuid.UUID, key string) string
+	// Found es Exists y Title para muchas claves de un proyecto a la vez: devuelve solo las que existen, con su título
+	// (de_una_vez.go). Nil: se preguntan una por una.
+	Found func(ctx context.Context, q store.Querier, projectID uuid.UUID, keys []string) (map[string]string, error)
 	// Label es el nombre humano: «cambio», «issue».
 	Label string
 	// Locked dice si el objeto tiene su propio bloqueo puesto (el de un issue o una discusión), aparte del de conversación
@@ -440,6 +469,19 @@ func landKind() Kind {
 				return ""
 			}
 			return mensaje.Titulo(r.Motive)
+		},
+		Found: func(ctx context.Context, q store.Querier, projectID uuid.UUID, keys []string) (map[string]string, error) {
+			return FoundByNumber(keys, func(key string) (int64, bool) {
+				tx, err := strconv.ParseInt(key, 10, 64)
+				return tx, err == nil
+			}, func(txs []int64) (map[int64]string, error) {
+				rows, err := q.GetTrunkRecords(ctx, store.GetTrunkRecordsParams{ProjectID: projectID, Txs: txs})
+				titles := make(map[int64]string, len(rows))
+				for _, r := range rows {
+					titles[r.Tx] = mensaje.Titulo(r.Motive)
+				}
+				return titles, err
+			})
 		},
 	}
 }

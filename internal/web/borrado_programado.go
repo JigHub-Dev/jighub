@@ -12,8 +12,10 @@ import (
 	"github.com/google/uuid"
 
 	"jighub/internal/authz"
+	"jighub/internal/idioma"
 	"jighub/internal/onboarding"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 	"jighub/internal/web/vistas/vcuentas"
 )
@@ -26,18 +28,18 @@ func init() {
 		p.HandleFunc("GET /{org}/{proj}"+deletionPath, s.project(s.deletionPage))
 		p.HandleFunc("POST /{org}/{proj}"+deletionPath, s.project(s.deletionPost))
 	})
-	vbase.AuditLabels[onboarding.ActDeletionScheduled] = "Programó el borrado del proyecto"
-	vbase.AuditLabels[onboarding.ActDeletionCancelled] = "Se canceló el borrado programado del proyecto"
+	vbase.AuditLabels[onboarding.ActDeletionScheduled] = "Programó el borrado del proyecto"              // idioma: no (AuditLabels es de otra zona; traducción en textos)
+	vbase.AuditLabels[onboarding.ActDeletionCancelled] = "Se canceló el borrado programado del proyecto" // idioma: no (AuditLabels es de otra zona; traducción en textos)
 }
 
 func (s *Server) deletionPage(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
-	base, c, ok := s.settingsBase(w, r, ref, u, "avanzado", "Borrado programado")
+	base, c, ok := s.settingsBase(w, r, ref, u, "avanzado", textos.EnjambreAgentesBorradoTitulo.T(r.Context()))
 	if !ok || !s.onbReady(w, r) {
 		return
 	}
 	pending, err := s.onb.PendingDeletion(r.Context(), ref.Project)
 	if err != nil {
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer el borrado programado", "Es un fallo nuestro; mira el registro del servidor.")
+		s.fail(w, r, http.StatusInternalServerError, textos.EnjambreAgentesBorradoSinLeer.T(r.Context()), textos.EnjambreAgentesBorradoFallo.T(r.Context()))
 		return
 	}
 	res := authz.ProjectRes(ref.Project)
@@ -58,13 +60,13 @@ func (s *Server) deletionPost(w http.ResponseWriter, r *http.Request, ref vbase.
 	back := ref.Base() + deletionPath
 	if formVal(r, "accion") == "cancelar" {
 		err := s.onb.CancelDelete(r.Context(), c, ref.Project)
-		s.finish(w, r, back, err, "Borrado cancelado.")
+		s.finish(w, r, back, err, textos.EnjambreAgentesBorradoAnulado.T(r.Context()))
 		return
 	}
 	at, err := s.onb.ScheduleDelete(r.Context(), c, ref.Project, formVal(r, "confirmar"), formVal(r, "jig_id"))
 	msg := ""
 	if err == nil {
-		msg = "Borrado programado: el proyecto queda archivado y se borra el " + vbase.FechaHora(at) + "."
+		msg = textos.EnjambreAgentesBorradoPuesto.T(r.Context(), idioma.DiaHora(r.Context(), at.Local()))
 	}
 	s.finish(w, r, back, err, msg)
 }

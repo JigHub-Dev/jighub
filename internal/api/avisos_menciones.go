@@ -1,6 +1,6 @@
 package api
 
-// Las menciones de la conversación (`conv_notices`) en los avisos de la API, con las reglas de «Para mirar»: solo de proyectos
+// Las menciones de la conversación (`conv_notices`) en los avisos de la API, con las reglas de «Avisos»: solo de proyectos
 // que la cuenta lee y el token alcanza, y sin el extracto de lo borrado, oculto o editado (eso lo decide la consulta).
 
 import (
@@ -15,12 +15,13 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"jighub/internal/conv"
+	"jighub/internal/esperapormi"
 	"jighub/internal/notify"
 	"jighub/internal/store"
 )
 
 // mentions son las menciones de quien llama. Una sola consulta; el permiso se pregunta una vez por proyecto (readers).
-func (a *API) mentions(ctx context.Context, c caller, readers *notify.Reader, done, snoozed, saved bool) ([]notificationJSON, error) {
+func (a *API) mentions(ctx context.Context, c caller, readers *notify.Reader, covered func(esperapormi.Notice) bool, done, snoozed, saved bool) ([]notificationJSON, error) {
 	if a.t.MentionText == nil {
 		return nil, nil
 	}
@@ -43,6 +44,11 @@ func (a *API) mentions(ctx context.Context, c caller, readers *notify.Reader, do
 	base := strings.TrimRight(a.d.BaseURL, "/")
 	now := time.Now()
 	var out []notificationJSON
+	named := make([]uuid.UUID, 0, len(rows))
+	for _, n := range rows {
+		named = append(named, n.ProjectID)
+	}
+	readers.Load(ctx, c.actor, named)
 	for _, n := range rows {
 		read := n.ReadAt.Valid
 		if read && !done || !readers.ShowsToToken(ctx, c.actor, n.Kind, &n.ProjectID, nil) {
@@ -53,6 +59,9 @@ func (a *API) mentions(ctx context.Context, c caller, readers *notify.Reader, do
 			continue
 		}
 		title, path := a.t.MentionText(n)
+		if !read && !n.SavedAt.Valid && covered(esperapormi.Notice{Kind: n.Kind, Project: n.ProjectID, Href: path}) {
+			continue
+		}
 		j := notificationJSON{ID: n.ID.String(), Kind: n.Kind, Urgency: string(notify.Immediate), State: "nueva", Title: title, Body: n.Excerpt,
 			URL: base + path, Project: n.OrgSlug + "/" + n.ProjectSlug, Count: 1, UpdatedAt: n.CreatedAt.Time, Saved: n.SavedAt.Valid,
 			HiddenText: hiddenLines(title, n.Excerpt)}
@@ -68,7 +77,7 @@ func (a *API) mentions(ctx context.Context, c caller, readers *notify.Reader, do
 	return out, nil
 }
 
-// sortNotifications ordena como «Para mirar»: de lo más nuevo a lo más viejo, con lo hecho al final. El id desempata para que
+// sortNotifications ordena como «Avisos»: de lo más nuevo a lo más viejo, con lo hecho al final. El id desempata para que
 // el cursor siga donde quedó.
 func sortNotifications(list []notificationJSON) {
 	slices.SortFunc(list, func(a, b notificationJSON) int {

@@ -1,0 +1,59 @@
+package authz
+
+import (
+	"context"
+
+	"github.com/google/uuid"
+)
+
+// Shuts es lo que la organización impone hoy a quien actúa y lo deja fuera de ella: su token recortado, autorizarlo con SSO
+// y lo de shut.
+// Vacío: la deja pasar. Es para quien reparte algo de una organización que no es la del recurso que decide.
+func (a *Authorizer) Shuts(ctx context.Context, actor Actor, org uuid.UUID) (string, error) {
+	if cut, err := a.tokenCut(ctx, actor, org); err != nil {
+		return "", err
+	} else if cut {
+		return TokenCutReason, nil
+	}
+	out, err := a.SSOShutsToken(ctx, actor, org)
+	if err != nil {
+		return "", err
+	}
+	if out {
+		return SSOTokenUnauthorized, nil
+	}
+	return a.shut(ctx, actor, org, uuid.Nil)
+}
+
+// shut es lo que la organización impone a una cuenta y la deja fuera de todo lo suyo, también de lo público: 2FA o passkey,
+// SSO con la sesión, la duración máxima de la sesión y el tope de días de las credenciales. Vacío: la deja pasar. project es uuid.Nil si no se pregunta por
+// ninguno.
+func (a *Authorizer) shut(ctx context.Context, actor Actor, org, project uuid.UUID) (string, error) {
+	blocked, err := a.StrongAuthBlocked(ctx, actor, org)
+	if err != nil {
+		return "", err
+	}
+	if blocked {
+		return "la organización exige verificación en dos pasos o una passkey", nil // idioma: no, motivo que comparan los programas
+	}
+	if blocked, err = a.SSOBlocked(ctx, actor, org); err != nil { // política «exigir SSO» (ver sso.go)
+		return "", err
+	} else if blocked {
+		return "la organización exige iniciar sesión con su inicio de sesión único (SSO)", nil // idioma: no, motivo que comparan los programas
+	}
+	if blocked, err = a.SessionTooOld(ctx, actor, org); err != nil { // duración máxima de la sesión (duracion_sesion.go)
+		return "", err
+	} else if blocked {
+		return SessionTooOldReason, nil
+	}
+	if actor.Token.dated() { // tope de días de las credenciales (reglas.go)
+		whole, out, err := a.outOfDays(ctx, actor.Token, org, []uuid.UUID{project})
+		if err != nil {
+			return "", err
+		}
+		if whole || out[project] {
+			return TokenTooLongReason, nil
+		}
+	}
+	return "", nil
+}

@@ -1,7 +1,11 @@
 package vcuentas
 
 import (
+	"context"
+
 	"jighub/internal/authz"
+	"jighub/internal/idioma"
+	"jighub/internal/textos"
 	"jighub/internal/tokens"
 	"jighub/internal/web/vistas/vbase"
 	"strings"
@@ -21,38 +25,41 @@ type OrgTokenAccessVM struct {
 }
 
 // orgAccessKind dice qué es la fila.
-func orgAccessKind(a tokens.OrgAccess) string {
-	what := "Token"
+func orgAccessKind(ctx context.Context, a tokens.OrgAccess) string {
+	what := textos.ComunToken.T(ctx)
 	switch a.Kind {
 	case "sesion":
-		what = "Sesión de aplicación o de terminal"
+		what = textos.CuentasEmpresaClaseSesion.T(ctx)
 	case "ci":
-		what = "Política de CI"
+		what = textos.CuentasEmpresaClaseCI.T(ctx)
 	}
 	if a.Name != "" {
-		what += " «" + a.Name + "»"
+		what = textos.CuentasEmpresaClaseNombre.T(ctx, what, a.Name)
 	}
 	return what
 }
 
 // orgAccessReach dice a qué llega dentro de la organización.
-func orgAccessReach(a tokens.OrgAccess) string {
+func orgAccessReach(ctx context.Context, a tokens.OrgAccess) string {
 	if a.AllProjects {
-		return "Sin lista de proyectos: llega a todo lo que la cuenta alcance aquí."
+		return textos.CuentasEmpresaAlcanceTodo.T(ctx)
 	}
 	if len(a.Projects) == 0 {
-		return "Ningún proyecto de esta organización en su lista."
+		return textos.CuentasEmpresaAlcanceNada.T(ctx)
 	}
-	return "Proyectos: " + strings.Join(a.Projects, ", ") + "."
+	return textos.CuentasEmpresaAlcanceLista.T(ctx, strings.Join(a.Projects, ", "))
 }
 
 // agentTops son las opciones del tope; la vacía lo quita.
 var agentTops = []struct {
 	Role  authz.Role
-	Label string
+	Label idioma.Texto
 }{
-	{authz.RoleNone, "Sin tope: lo que diga su rol"},
-	{authz.RoleReader, "Lector: leen, comentan y proponen, no entran cambios"},
-	{authz.RoleContributor, "Contribuidor: además entran cambios"},
-	{authz.RoleMaintainer, "Mantenedor: además aprueban y cambian ajustes"},
+	{authz.RoleNone, textos.CuentasEmpresaTopeSin},
+	{authz.RoleReader, textos.CuentasEmpresaTopeLector},
+	{authz.RoleContributor, textos.CuentasEmpresaTopeContribuye},
+	{authz.RoleMaintainer, textos.CuentasEmpresaTopeMantenedor},
 }
+
+// roleName es el nombre del rol en el idioma de ctx.
+func roleName(ctx context.Context, r authz.Role) string { return vbase.RoleName(ctx, r) }

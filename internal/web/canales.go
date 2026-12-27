@@ -19,9 +19,11 @@ import (
 
 	"jighub/internal/authz"
 	"jighub/internal/community"
+	"jighub/internal/idioma"
 	"jighub/internal/md"
 	"jighub/internal/politica"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 )
 
@@ -49,7 +51,7 @@ func (s *Server) anonFeeds(w http.ResponseWriter, r *http.Request) bool {
 	on, err := s.feedsOn(r.Context())
 	if err != nil {
 		s.logErr(r, err)
-		http.Error(w, "no pudimos comprobar la instalación", http.StatusServiceUnavailable)
+		http.Error(w, textos.ProyectoVariosNoComprobarInstalacion.T(r.Context()), http.StatusServiceUnavailable)
 		return false
 	}
 	if !on {
@@ -99,7 +101,7 @@ func (s *Server) postEntries(ctx context.Context, posts []community.FeedPost, ba
 		}
 		summary := md.Excerpt(raw, 280)
 		if summary == "" {
-			summary = "Discusión " + n + " en " + p.Category + "."
+			summary = textos.ProyectoVariosDiscusionEn.T(ctx, n, p.Category)
 		}
 		out = append(out, atomEntry{
 			ID: href, Title: p.Title, Updated: atomTime(p.LastActivityAt), Published: atomTime(p.CreatedAt), Author: atomName{Name: p.Author},
@@ -133,11 +135,11 @@ func (s *Server) discussionsAtom(w http.ResponseWriter, r *http.Request, ref vba
 	ctx := r.Context()
 	fail := func(err error) {
 		s.logErr(r, err)
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer las discusiones", err.Error())
+		s.fail(w, r, http.StatusInternalServerError, textos.ProyectoVariosNoLeerDiscusiones.T(r.Context()), err.Error())
 	}
 	base := s.abs(ref.Base())
 	slug := ref.Org.Slug + "/" + ref.Project.Slug
-	id, self, title := base+"/discusiones", base+"/discusiones.atom", "Discusiones de "+slug
+	id, self, title := base+"/discusiones", base+"/discusiones.atom", textos.ProyectoVariosDiscusionesDe.T(ctx, slug)
 	category := r.URL.Query().Get("categoria")
 	if category != "" {
 		cat, err := s.q.GetDiscussionCategory(ctx, store.GetDiscussionCategoryParams{ProjectID: ref.Project.ID, Slug: category})
@@ -150,7 +152,7 @@ func (s *Server) discussionsAtom(w http.ResponseWriter, r *http.Request, ref vba
 			return
 		}
 		query := "?categoria=" + url.QueryEscape(cat.Slug)
-		id, self, title = id+query, self+query, "Discusiones de "+slug+": "+cat.Name
+		id, self, title = id+query, self+query, textos.ProyectoVariosDiscusionesDe.T(ctx, slug)+": "+cat.Name
 	}
 	posts, err := s.com.FeedPosts(ctx, []uuid.UUID{ref.Project.ID}, category, false, atomEntries)
 	if err != nil {
@@ -163,7 +165,7 @@ func (s *Server) discussionsAtom(w http.ResponseWriter, r *http.Request, ref vba
 		return
 	}
 	writeAtom(w, r, atomFeed{
-		Lang: "es", ID: id, Title: title, Subtitle: "Las discusiones que se abren en el proyecto, de la más nueva a la más vieja.",
+		Lang: string(idioma.Actual(ctx)), ID: id, Title: title, Subtitle: textos.ProyectoVariosDiscusionesSubtitulo.T(ctx),
 		Links:   []atomLink{{Rel: "self", Type: "application/atom+xml", Href: self}, {Rel: "alternate", Type: "text/html", Href: id}},
 		Entries: entries,
 	}, newestPost(posts, ref.Project.CreatedAt.Time), false)
@@ -181,16 +183,16 @@ func (s *Server) orgFeedTarget(w http.ResponseWriter, r *http.Request) (store.Or
 		s.notFound(w, r)
 		return store.Organization{}, nil, nil, false
 	}
-	projects, err := s.authz.VisibleProjects(ctx, actorOf(nil))
+	projects, err := s.visibleProjectsOfOrg(ctx, nil, org.ID)
 	if err != nil { // un canal vacío haría que los lectores dieran por borradas las entradas
 		s.logErr(r, err)
-		s.fail(w, r, http.StatusServiceUnavailable, "No pudimos leer los proyectos", "Vuelve a intentarlo en unos minutos.")
+		s.fail(w, r, http.StatusServiceUnavailable, textos.ProyectoVariosNoLeerProyectos.T(r.Context()), textos.ProyectoVariosEnUnosMinutos.T(r.Context()))
 		return store.Organization{}, nil, nil, false
 	}
 	byID := map[uuid.UUID]store.Project{}
 	var ids []uuid.UUID
 	for _, p := range projects {
-		if p.OrgID == org.ID && p.Visibility == authz.VisPublic && !p.RestoreClosedAt.Valid {
+		if p.Visibility == authz.VisPublic && !p.RestoreClosedAt.Valid {
 			byID[p.ID] = p
 			ids = append(ids, p.ID)
 		}
@@ -208,7 +210,7 @@ func (s *Server) orgAnnouncementsAtom(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	fail := func(err error) {
 		s.logErr(r, err)
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer los anuncios", err.Error())
+		s.fail(w, r, http.StatusInternalServerError, textos.ProyectoVariosNoLeerAnuncios.T(r.Context()), err.Error())
 	}
 	row, err := s.q.GetOrgDiscussions(ctx, org.ID)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -236,7 +238,7 @@ func (s *Server) orgAnnouncementsAtom(w http.ResponseWriter, r *http.Request) {
 	}
 	self := s.abs("/orgs/" + org.Slug + "/anuncios.atom")
 	writeAtom(w, r, atomFeed{
-		Lang: "es", ID: self, Title: "Anuncios de " + org.Name, Subtitle: "Lo que la organización anuncia en sus discusiones.",
+		Lang: string(idioma.Actual(ctx)), ID: self, Title: textos.ProyectoVariosAnunciosDe.T(ctx, org.Name), Subtitle: textos.ProyectoVariosAnunciosSubtitulo.T(ctx),
 		Links:   []atomLink{{Rel: "self", Type: "application/atom+xml", Href: self}, {Rel: "alternate", Type: "text/html", Href: s.abs("/" + org.Slug)}},
 		Entries: entries,
 	}, newestPost(posts, org.CreatedAt.Time), false)
@@ -252,7 +254,7 @@ func (s *Server) orgActivityAtom(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	fail := func(err error) {
 		s.logErr(r, err)
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer la actividad", err.Error())
+		s.fail(w, r, http.StatusInternalServerError, textos.ProyectoVariosNoLeerActividad.T(r.Context()), err.Error())
 	}
 	page := s.abs("/" + org.Slug)
 	base := func(id uuid.UUID) string { return page + "/" + byID[id].Slug }
@@ -269,8 +271,8 @@ func (s *Server) orgActivityAtom(w http.ResponseWriter, r *http.Request) {
 			Category: &atomCat{Term: kind}, Summary: summary, Content: atomText{Type: "text", Body: summary}}})
 	}
 
-	feed, _, err := s.com.Feed(ctx, community.FeedInput{Visible: ids, OrgIDs: []uuid.UUID{org.ID}, OrgProjects: ids,
-		Source: community.FeedFollowed, Days: orgActivityDays, Limit: atomEntries, NoReleases: true})
+	feed, err := s.com.Feed(ctx, community.FeedInput{Visible: ids, OrgIDs: []uuid.UUID{org.ID}, OrgProjects: ids,
+		Days: orgActivityDays, Limit: atomEntries, NoReleases: true})
 	if err != nil {
 		fail(err)
 		return
@@ -290,15 +292,15 @@ func (s *Server) orgActivityAtom(w http.ResponseWriter, r *http.Request) {
 				what = strings.TrimSpace(it.Motive)
 			}
 			if what == "" {
-				what = "Cambios"
+				what = textos.ComunCambios.T(ctx)
 			}
-			summary := vbase.CountLabel(it.Kept, "land sigue", "lands siguen") + " en el tronco de " + name(it.ProjectID)
+			summary := textos.ProyectoVariosLandsSiguen.T(ctx, it.Kept) + textos.ProyectoVariosEnTroncoDe.T(ctx, name(it.ProjectID))
 			if it.Motive != "" {
 				summary += ". " + it.Motive
 			}
-			add(it.At, base(it.ProjectID)+"/cambio/"+strconv.FormatInt(it.LastTx, 10), "land", what+" en "+name(it.ProjectID), summary)
+			add(it.At, base(it.ProjectID)+"/cambio/"+strconv.FormatInt(it.LastTx, 10), "land", textos.ProyectoVariosQueEnProyecto.T(ctx, what, name(it.ProjectID)), summary)
 		case it.Kind == community.ItemProject:
-			add(it.At, base(it.ProjectID), "proyecto", "Proyecto nuevo: "+name(it.ProjectID), "Se creó el proyecto público "+name(it.ProjectID)+".")
+			add(it.At, base(it.ProjectID), "proyecto", textos.ProyectoVariosProyectoNuevo.T(ctx, name(it.ProjectID)), textos.ProyectoVariosSeCreoPublico.T(ctx, name(it.ProjectID)))
 		}
 	}
 
@@ -308,8 +310,8 @@ func (s *Server) orgActivityAtom(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	for _, v := range releases {
-		add(v.At, base(v.ProjectID)+"/versiones/"+v.Tag, "version", "Versión "+v.Tag+" de "+name(v.ProjectID),
-			"Se publicó la versión "+v.Tag+" de "+name(v.ProjectID)+": "+v.Title+".")
+		add(v.At, base(v.ProjectID)+"/versiones/"+v.Tag, "version", textos.ProyectoVariosVersionDe.T(ctx, v.Tag, name(v.ProjectID)),
+			textos.ProyectoVariosSePublicoVersion.T(ctx, v.Tag, name(v.ProjectID), v.Title))
 	}
 
 	posts, err := s.com.FeedPosts(ctx, ids, "", false, atomEntries)
@@ -319,11 +321,12 @@ func (s *Server) orgActivityAtom(w http.ResponseWriter, r *http.Request) {
 	}
 	for _, p := range posts {
 		href := base(p.ProjectID) + "/discusiones/" + strconv.Itoa(int(p.Number))
-		kind, what := "discusion", "Discusión en "
+		kind, what := "discusion", textos.ProyectoVariosFeedDiscusion
 		if p.Announcement {
-			kind, what = "anuncio", "Anuncio en "
+			kind, what = "anuncio", textos.ProyectoVariosFeedAnuncio
 		}
-		add(p.CreatedAt, href, kind, what+name(p.ProjectID)+": "+p.Title, what+name(p.ProjectID)+": "+p.Title+".")
+		line := what.T(ctx, name(p.ProjectID), p.Title)
+		add(p.CreatedAt, href, kind, line, line+".")
 	}
 
 	sort.SliceStable(items, func(i, j int) bool { return items[i].At.After(items[j].At) })
@@ -335,8 +338,8 @@ func (s *Server) orgActivityAtom(w http.ResponseWriter, r *http.Request) {
 		newest = items[0].At
 	}
 	self := s.abs("/orgs/" + org.Slug + "/actividad.atom")
-	out := atomFeed{Lang: "es", ID: self, Title: "Actividad pública de " + org.Name,
-		Subtitle: "Lo que pasa en sus proyectos públicos: cambios, versiones, discusiones y proyectos nuevos.",
+	out := atomFeed{Lang: string(idioma.Actual(ctx)), ID: self, Title: textos.ProyectoVariosActividadDe.T(ctx, org.Name),
+		Subtitle: textos.ProyectoVariosActividadSubtitulo.T(ctx),
 		Links:    []atomLink{{Rel: "self", Type: "application/atom+xml", Href: self}, {Rel: "alternate", Type: "text/html", Href: page}}}
 	for _, it := range items {
 		out.Entries = append(out.Entries, it.entry)

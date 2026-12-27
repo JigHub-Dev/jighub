@@ -53,7 +53,7 @@ func TestAvisoDeAccesoConFreno(t *testing.T) {
 	// desde el aviso se puede denunciar y bloquear a quien añadió
 	owner := e.cookie
 	e.cookie = e.loginAs(t, "beto")
-	expect(t, e.get(t, "/para-mirar"), 200, `/reportar"`, `/bloquear"`, "Bloquear a @")
+	expect(t, e.get(t, "/avisos"), 200, `/reportar"`, `/bloquear"`, "Bloquear a @")
 	e.cookie = owner
 
 	// a quien bloqueó al que añade no le llega nada

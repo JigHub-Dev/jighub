@@ -50,7 +50,23 @@ func (a *API) SetIssues(t IssueTools) {
 	a.handle("GET "+b+"/issues/{number}/plan", a.any(a.readable(a.issuePlanProgress)))
 	a.handle("GET "+b+"/issues/{number}/cost", a.need(a.readable(a.issueCost))) // coste.go
 	a.handle("GET "+b+"/stats/issue-costs", a.need(a.issueCostTop))             // coste.go
-	a.handle("GET "+b+"/stats/issue-flow", a.need(a.issueFlow))                 // flujo_issues.go
+	a.handle("GET "+b+"/auto-requests", a.any(a.autoRequestList))               // pedido.go
+	a.handle("POST "+b+"/auto-requests/{tx}/seen", a.need(a.autoRequestSeen))
+	a.handle("GET "+b+"/requests/{number}", a.any(a.readable(a.requestGet))) // pedido.go
+	a.handle("POST "+b+"/requests/{number}/seen", a.need(a.readable(a.requestSeen)))
+	a.handle("GET "+b+"/requests/{number}/files", a.any(a.readable(a.requestFileList))) // pedido_dejado.go
+	a.handle("POST "+b+"/requests/{number}/files", a.need(a.readable(a.requestFileLeave)))
+	a.handle("GET "+b+"/auto-requests/{tx}/files", a.any(a.readable(a.requestFileList)))
+	a.handle("POST "+b+"/auto-requests/{tx}/files", a.need(a.readable(a.requestFileLeave)))
+	a.handle("GET "+b+"/request-files/{id}", a.any(a.readable(a.requestFileGet)))
+	a.handle("DELETE "+b+"/request-files/{id}", a.need(a.readable(a.requestFileRemove)))
+	a.handle("GET "+b+"/requests/{number}/proof", a.any(a.readable(a.requestProofGet))) // pedido_prueba.go
+	a.handle("POST "+b+"/requests/{number}/proof", a.need(a.readable(a.requestProofWrite)))
+	a.handle("DELETE "+b+"/requests/{number}/proof", a.need(a.readable(a.requestProofRemove)))
+	a.handle("GET "+b+"/auto-requests/{tx}/proof", a.any(a.readable(a.requestProofGet)))
+	a.handle("POST "+b+"/auto-requests/{tx}/proof", a.need(a.readable(a.requestProofWrite)))
+	a.handle("DELETE "+b+"/auto-requests/{tx}/proof", a.need(a.readable(a.requestProofRemove)))
+	a.handle("GET "+b+"/stats/issue-flow", a.need(a.issueFlow)) // flujo_issues.go
 	a.handle("GET "+b+"/issues/{number}", a.any(a.readable(a.issueGet)))
 	a.handle("POST "+b+"/issues/{number}/transfer", a.need(a.readable(a.issueTransfer)))
 	a.handle("PATCH "+b+"/issues/{number}", a.need(a.issuePatch))

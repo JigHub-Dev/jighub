@@ -8,7 +8,9 @@ import (
 	"jighub/internal/audit"
 	"jighub/internal/authz"
 	"jighub/internal/community"
+	"jighub/internal/idioma"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 )
 
@@ -32,7 +34,7 @@ func (s *Server) openCapsSet(w http.ResponseWriter, r *http.Request, ref vbase.P
 		}
 		n, err := strconv.Atoi(text)
 		if err != nil {
-			s.finish(w, r, to, errString("Cada tope es un número; 0 o vacío es sin tope."), "")
+			s.finish(w, r, to, comTextErr{errString(textos.OrgETopeNumero.En(idioma.ES)), textos.OrgETopeNumero}, "")
 			return
 		}
 		*f.to = n
@@ -42,9 +44,9 @@ func (s *Server) openCapsSet(w http.ResponseWriter, r *http.Request, ref vbase.P
 		s.audit.Log(ctx, audit.Event{OrgID: &ref.Org.ID, Action: "moderation.open_caps.set", ResourceKind: "project", ResourceID: ref.Project.ID.String(),
 			Detail: map[string]any{"issues": caps.Issues, "propuestas": caps.Proposals, "discusiones": caps.Discussions}, IP: clientIP(r)}.By(authz.ActorOf(*u)))
 	}
-	done := "Guardado. Sin topes: quien no es del proyecto sigue con los cupos de siempre."
+	done := textos.OrgESinTopes.T(r.Context())
 	if caps.Any() {
-		done = "Guardado. Los topes valen para lo que se abra desde ahora; lo ya abierto se queda."
+		done = textos.OrgEConTopes.T(r.Context())
 	}
 	s.finish(w, r, to, comErr(err), done)
 }

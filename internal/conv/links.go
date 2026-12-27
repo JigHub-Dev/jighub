@@ -6,15 +6,19 @@ import (
 	"slices"
 	"strconv"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
 	"jighub/internal/antes"
+	"jighub/internal/db"
+	"jighub/internal/idioma"
 	"jighub/internal/md"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // ErrBadLink se devuelve cuando el destino de un enlace no existe o no se entiende.
-var ErrBadLink = errors.New("no encontré ese destino: escribe @12, #7 o proyecto@3")
+var ErrBadLink = idioma.NuevoError(textos.IssuesDConvDestino)
 
 // Link es un enlace propio de jighub entre dos sujetos, visto desde uno de ellos.
 type Link struct {
@@ -125,15 +129,28 @@ func (s *Service) RemoveLink(ctx context.Context, sub Subject, actor Actor, id i
 
 // Links devuelve los enlaces propios del sujeto: los que salen de él y los que llegan.
 func (s *Service) Links(ctx context.Context, sub Subject) ([]Link, error) {
-	out, err := s.q.ListLinksFrom(ctx, store.ListLinksFromParams{ProjectID: sub.Project.ID, SubjectKind: sub.Kind, SubjectKey: sub.Key})
-	if err != nil {
-		return nil, err
-	}
-	in, err := s.q.ListLinksTo(ctx, store.ListLinksToParams{TargetProjectID: sub.Project.ID, TargetKind: sub.Kind, TargetKey: sub.Key})
-	if err != nil {
+	var out []store.ListLinksFromRow
+	var in []store.ListLinksToRow
+	if err := db.Juntas(ctx,
+		func(ctx context.Context) (err error) {
+			out, err = s.q.ListLinksFrom(ctx, store.ListLinksFromParams{ProjectID: sub.Project.ID, SubjectKind: sub.Kind, SubjectKey: sub.Key})
+			return err
+		},
+		func(ctx context.Context) (err error) {
+			in, err = s.q.ListLinksTo(ctx, store.ListLinksToParams{TargetProjectID: sub.Project.ID, TargetKind: sub.Kind, TargetKey: sub.Key})
+			return err
+		},
+	); err != nil {
 		return nil, err
 	}
 	var res []Link
+	var from []askKey // de dónde es el título de cada res
+	var keys []string
+	want := asks{}
+	add := func(x Link, project uuid.UUID, kind, key string) {
+		want.add(ctx, project, kind, key)
+		res, from, keys = append(res, x), append(from, askKey{project, kind}), append(keys, key)
+	}
 	for _, l := range out {
 		k, ok := s.KindOf(l.TargetKind)
 		if !ok || !CanRead(ctx, sub.Project.ID, l.TargetProjectID) {
@@ -143,10 +160,7 @@ func (s *Service) Links(ctx context.Context, sub Subject) ([]Link, error) {
 		if l.TargetProjectID != sub.Project.ID {
 			x.Label = l.TargetSlug + x.Label
 		}
-		if k.Title != nil {
-			x.Title = k.Title(ctx, s.q, l.TargetProjectID, l.TargetKey)
-		}
-		res = append(res, x)
+		add(x, l.TargetProjectID, l.TargetKind, l.TargetKey)
 	}
 	for _, l := range in {
 		k, ok := s.KindOf(l.SubjectKind)
@@ -157,10 +171,11 @@ func (s *Service) Links(ctx context.Context, sub Subject) ([]Link, error) {
 		if l.ProjectID != sub.Project.ID {
 			x.Label = l.SourceSlug + x.Label
 		}
-		if k.Title != nil {
-			x.Title = k.Title(ctx, s.q, l.ProjectID, l.SubjectKey)
-		}
-		res = append(res, x)
+		add(x, l.ProjectID, l.SubjectKind, l.SubjectKey)
+	}
+	titles := s.titles(want)
+	for i := range res {
+		res[i].Title = titles[from[i]][keys[i]]
 	}
 	return res, nil
 }
@@ -194,8 +209,8 @@ func (s *Service) CitedBy(ctx context.Context, sub Subject) ([]Backlink, error) 
 	}
 	keep = keep[max(len(keep)-maxCitedBy, 0):]
 	out := make([]Backlink, 0, len(keep))
-	for _, r := range keep {
-		out = append(out, *s.backlink(seeing(ctx, r.SourceOrgID), sub, r))
+	for _, b := range s.backlinks(ctx, sub, keep) {
+		out = append(out, *b)
 	}
 	return out, nil
 }

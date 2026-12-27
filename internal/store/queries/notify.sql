@@ -149,7 +149,8 @@ WHERE user_id = $1 AND state = 'nueva' AND kind NOT IN ('resumen-tarea', 'digest
 -- name: PendingForBadge :many
 -- Lo que cuenta CountOpenNotifications más los avisos de la conversación sin leer, por proyecto (NULL: de la cuenta), para el contador de la
 -- cabecera: quien llama suma solo lo de proyectos que la persona lee. Mira como mucho `tope` filas de cada fuente
--- (`de_conv`): si una fuente llega al tope, hay más de lo que sale aquí.
+-- (`de_conv`): si una fuente llega al tope, hay más de lo que sale aquí. Los avisos de la conversación repiten la condición de
+-- jighub_asunto_abierto en vez de llamarla: la función no se integra en el plan y corre una vez por fila, en cada página.
 SELECT t.project_id, t.kind::text AS kind, t.de_conv::boolean AS de_conv, count(*) AS total
 FROM (
     (SELECT n.project_id, n.kind, false AS de_conv FROM notifications n
@@ -158,7 +159,9 @@ FROM (
      LIMIT sqlc.arg(tope))
     UNION ALL
     (SELECT c.project_id, c.kind, true AS de_conv FROM conv_notices c
-     WHERE c.recipient_user_id = sqlc.arg(user_id)::uuid AND c.read_at IS NULL AND (c.snoozed_until IS NULL OR c.snoozed_until <= now()) AND jighub_asunto_abierto(c.project_id, c.subject_kind)
+     WHERE c.recipient_user_id = sqlc.arg(user_id)::uuid AND c.read_at IS NULL AND (c.snoozed_until IS NULL OR c.snoozed_until <= now())
+       AND NOT EXISTS (SELECT 1 FROM projects p WHERE p.id = c.project_id AND ((p.issues_off AND c.subject_kind = 'issue')
+           OR (p.wiki_off AND c.subject_kind = 'wiki') OR (NOT p.discussions_on AND c.subject_kind = 'discussion')))
      LIMIT sqlc.arg(tope))
 ) t
 GROUP BY t.project_id, t.kind, t.de_conv

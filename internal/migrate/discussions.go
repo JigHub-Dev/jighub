@@ -104,13 +104,13 @@ const (
 )
 
 var (
-	errDiscussionsOff  = errors.New("las discusiones del proyecto están apagadas o en solo lectura")
-	errDiscussionsSeen = errors.New("el proyecto es más visible que el origen")
+	errDiscussionsOff  = errors.New("las discusiones del proyecto están apagadas o en solo lectura") // idioma: no (informe de la migración)
+	errDiscussionsSeen = errors.New("el proyecto es más visible que el origen")                      // idioma: no (informe de la migración)
 )
 
 const (
-	discussionsOffText  = "No se trajeron: este proyecto tiene las discusiones apagadas o en solo lectura (se cambia en Ajustes, Secciones; después repite la migración)"
-	discussionsSeenText = "No se trajeron: el repositorio de origen es más reservado que este proyecto y sus discusiones quedarían más visibles que allí"
+	discussionsOffText  = "No se trajeron: este proyecto tiene las discusiones apagadas o en solo lectura (se cambia en Ajustes → General → Avanzado → Secciones; después repite la migración)" // idioma: no (informe de la migración)
+	discussionsSeenText = "No se trajeron: el repositorio de origen es más reservado que este proyecto y sus discusiones quedarían más visibles que allí"                                       // idioma: no (informe de la migración)
 )
 
 func visibilityRank(v string) int {
@@ -148,7 +148,7 @@ func plainLine(s string, n int) string {
 func discussionTitle(d Discussion) string {
 	t := plainLine(d.Title, maxDiscussionTitle)
 	if utf8.RuneCountInString(t) < 3 {
-		t = strings.TrimSpace("Discusión #" + itoa(d.Number) + " " + t)
+		t = strings.TrimSpace("Discusión #" + itoa(d.Number) + " " + t) // idioma: no (contenido que se guarda en la discusión)
 	}
 	return t
 }
@@ -176,11 +176,11 @@ func (r *runner) discussionBody(ctx context.Context, d Discussion) (text string,
 	}
 	var poll strings.Builder
 	if p := d.Poll; p != nil {
-		from := "de GitHub"
+		from := "de GitHub" // idioma: no (contenido que se guarda en la discusión)
 		if r.m.Provider == ProviderFile {
 			from = "original"
 		}
-		fmt.Fprintf(&poll, "Encuesta %s (%d %s; los votos no se traen como votos): %s\n", from, p.Votes, pluralWord(p.Votes, "voto", "votos"), escMD(plainLine(p.Question, 300)))
+		fmt.Fprintf(&poll, "Encuesta %s (%d %s; los votos no se traen como votos): %s\n", from, p.Votes, pluralWord(p.Votes, "voto", "votos"), escMD(plainLine(p.Question, 300))) // idioma: no (contenido que se guarda en la discusión)
 		for _, o := range p.Options {
 			fmt.Fprintf(&poll, "\n- %s: %d", escMD(plainLine(o.Text, 200)), o.Votes)
 		}
@@ -191,14 +191,14 @@ func (r *runner) discussionBody(ctx context.Context, d Discussion) (text string,
 	}
 	link := escMD(r.m.Source + "#" + itoa(d.Number))
 	if r.m.Provider == ProviderFile {
-		link = "un archivo (allí #" + itoa(d.Number) + ")"
+		link = "un archivo (allí #" + itoa(d.Number) + ")" // idioma: no (contenido que se guarda en la discusión)
 	}
-	foot := "Importada de " + link
+	foot := "Importada de " + link // idioma: no (contenido que se guarda en la discusión)
 	if u := originLink(d.URL); u != "" {
-		foot = "Importada de [" + link + "](" + u + ")"
+		foot = "Importada de [" + link + "](" + u + ")" // idioma: no (contenido que se guarda en la discusión)
 	}
 	if d.Author != "" {
-		foot += ", abierta por " + escMD(plainLine(d.Author, 100))
+		foot += ", abierta por " + escMD(plainLine(d.Author, 100)) // idioma: no (contenido que se guarda en la discusión)
 	}
 	foot += " en " + r.label()
 	if day := fmtDay(d.CreatedAt); day != "" {
@@ -210,13 +210,13 @@ func (r *runner) discussionBody(ctx context.Context, d Discussion) (text string,
 		for i, l := range d.Labels {
 			names[i] = "«" + escMD(plainLine(l, 60)) + "»"
 		}
-		foot += " Etiquetas en " + r.label() + ": " + strings.Join(names, ", ") + "."
+		foot += " Etiquetas en " + r.label() + ": " + strings.Join(names, ", ") + "." // idioma: no (contenido que se guarda en la discusión)
 	}
 	if body != orig {
 		foot += fmt.Sprintf(refsNote, r.label())
 	}
 	if cut {
-		foot += " El texto se recortó: el original es más largo."
+		foot += " El texto se recortó: el original es más largo." // idioma: no (contenido que se guarda en la discusión)
 	}
 	parts := []string{}
 	if b := strings.TrimSpace(body); b != "" {
@@ -290,7 +290,7 @@ func (r *runner) discussionCategory(ctx context.Context, q *store.Queries, c Dis
 	}
 	suffix := originSuffix
 	if r.m.Provider == ProviderFile {
-		suffix = " (traída)"
+		suffix = " (traída)" // idioma: no (contenido que se guarda en la discusión)
 	}
 	if id, ok := matchCategory(have, c, suffix); ok {
 		return id, "", nil
@@ -313,7 +313,7 @@ func (r *runner) discussionCategory(ctx context.Context, q *store.Queries, c Dis
 	usedName, _ := taken(name, "")
 	if len(have) >= community.MaxCategories || usedName {
 		i := max(0, slices.IndexFunc(have, func(h store.DiscussionCategory) bool { return h.Slug == "general" }))
-		return have[i].ID, "Entró en la categoría «" + have[i].Name + "»: no cabía la de origen («" + name + "»).", nil
+		return have[i].ID, "Entró en la categoría «" + have[i].Name + "»: no cabía la de origen («" + name + "»).", nil // idioma: no (contenido que se guarda en la discusión)
 	}
 	base := community.CategorySlug(c.Slug)
 	if base == "" {
@@ -394,7 +394,7 @@ func (r *runner) writeDiscussion(ctx context.Context, d Discussion, t Discussion
 				return err
 			}
 			if local > maxDiscussions {
-				return overLimit("un proyecto admite hasta %d discusiones al migrar", maxDiscussions)
+				return overLimit("un proyecto admite hasta %d discusiones al migrar", maxDiscussions) // idioma: no (informe de la migración)
 			}
 			state := "abierta"
 			if d.Closed {
@@ -438,7 +438,7 @@ func (r *runner) writeDiscussion(ctx context.Context, d Discussion, t Discussion
 			text := texts[i]
 			if c.ReplyTo != "" {
 				if thread = have[c.ReplyTo]; thread == nil {
-					text = issues.TrimBody("*Contestaba a un comentario que no está aquí.*\n\n" + text)
+					text = issues.TrimBody("*Contestaba a un comentario que no está aquí.*\n\n" + text) // idioma: no (contenido que se guarda en la discusión)
 				}
 			}
 			id, err := q.InsertImportedReply(ctx, store.InsertImportedReplyParams{ProjectID: r.proj.ID, SubjectKey: strconv.Itoa(int(local)), ThreadID: thread,
@@ -478,7 +478,7 @@ func (r *runner) discussionsDenied(ctx context.Context, pr *progress, err error)
 	if !errors.As(err, &pe) {
 		return err
 	}
-	msg := "No se trajeron todas las discusiones: " + r.label() + " no dejó leerlas. " + oneLine(pe.Msg)
+	msg := "No se trajeron todas las discusiones: " + r.label() + " no dejó leerlas. " + oneLine(pe.Msg) // idioma: no (informe de la migración)
 	r.addNote(ctx, PieceDiscussions, "", msg, "", "")
 	pr.detail = msg
 	return nil
@@ -487,7 +487,7 @@ func (r *runner) discussionsDenied(ctx context.Context, pr *progress, err error)
 func (r *runner) discussionsPiece(ctx context.Context, pr *progress) error {
 	src, ok := r.prov.(DiscussionSource)
 	if !ok {
-		pr.detail = "Este origen no tiene discusiones que traer"
+		pr.detail = "Este origen no tiene discusiones que traer" // idioma: no (informe de la migración)
 		return nil
 	}
 	proj, err := r.s.Q.GetProjectByID(ctx, r.proj.ID)
@@ -499,7 +499,7 @@ func (r *runner) discussionsPiece(ctx context.Context, pr *progress) error {
 		return nil
 	}
 	if !src.Authenticated() { // sin token la pieza se omite y lo dice (skipWithoutToken)
-		return &PermanentError{Code: CodeAuth, Msg: r.label() + " solo entrega las discusiones con un token."}
+		return &PermanentError{Code: CodeAuth, Msg: r.label() + " solo entrega las discusiones con un token."} // idioma: no (informe de la migración)
 	}
 	origin, err := src.Visibility(ctx)
 	if err != nil {
@@ -512,11 +512,11 @@ func (r *runner) discussionsPiece(ctx context.Context, pr *progress) error {
 	comments, hidden := 0, 0
 	// El resumen se rehace con cada discusión, para que un tope a mitad no lo deje sin decir.
 	say := func() {
-		parts := []string{fmt.Sprintf("Con %d %s", comments, pluralWord(comments, "comentario o respuesta", "comentarios y respuestas"))}
+		parts := []string{fmt.Sprintf("Con %d %s", comments, pluralWord(comments, "comentario o respuesta", "comentarios y respuestas"))} // idioma: no (informe de la migración)
 		if hidden > 0 {
-			parts = append(parts, fmt.Sprintf("%s fuera %d %s en %s", pluralWord(hidden, "quedó", "quedaron"), hidden, pluralWord(hidden, "oculto o borrado", "ocultos o borrados"), r.label()))
+			parts = append(parts, fmt.Sprintf("%s fuera %d %s en %s", pluralWord(hidden, "quedó", "quedaron"), hidden, pluralWord(hidden, "oculto o borrado", "ocultos o borrados"), r.label())) // idioma: no (informe de la migración)
 		}
-		parts = append(parts, "los votos, las reacciones y cuáles estaban fijadas no se traen")
+		parts = append(parts, "los votos, las reacciones y cuáles estaban fijadas no se traen") // idioma: no (informe de la migración)
 		pr.detail = strings.Join(parts, "; ")
 	}
 	listed := 0
@@ -548,7 +548,7 @@ func (r *runner) discussionsPiece(ctx context.Context, pr *progress) error {
 			}
 		}
 		if comments >= maxDiscussionComments {
-			return overLimit("una migración trae como mucho %d comentarios de discusiones (vuelve a migrar para seguir)", maxDiscussionComments)
+			return overLimit("una migración trae como mucho %d comentarios de discusiones (vuelve a migrar para seguir)", maxDiscussionComments) // idioma: no (informe de la migración)
 		}
 		ref := "#" + itoa(d.Number)
 		res, omitted, cut, err := r.bringDiscussion(ctx, src, d, origin)
@@ -560,7 +560,7 @@ func (r *runner) discussionsPiece(ctx context.Context, pr *progress) error {
 				return err
 			}
 			pr.failed++
-			r.addNote(ctx, PieceDiscussions, ref, "No se pudo traer: "+oneLine(issueimport.Reason(err)), "", originLink(d.URL))
+			r.addNote(ctx, PieceDiscussions, ref, "No se pudo traer: "+oneLine(issueimport.Reason(err)), "", originLink(d.URL)) // idioma: no (informe de la migración)
 			return pr.tick(ctx)
 		}
 		if res.created {
@@ -574,7 +574,7 @@ func (r *runner) discussionsPiece(ctx context.Context, pr *progress) error {
 			out = append(out, res.note)
 		}
 		if omitted > 0 {
-			out = append(out, fmt.Sprintf("Quedaron fuera %d comentarios ocultos o borrados en %s.", omitted, r.label()))
+			out = append(out, fmt.Sprintf("Quedaron fuera %d comentarios ocultos o borrados en %s.", omitted, r.label())) // idioma: no (informe de la migración)
 		}
 		out = append(out, cut...)
 		if len(out) > 0 {
@@ -593,9 +593,9 @@ func (r *runner) discussionsPiece(ctx context.Context, pr *progress) error {
 	case err != nil:
 		return r.discussionsDenied(ctx, pr, err)
 	case !enabled:
-		pr.detail = "El repositorio no tiene las discusiones encendidas"
+		pr.detail = "El repositorio no tiene las discusiones encendidas" // idioma: no (informe de la migración)
 	case listed == 0:
-		pr.detail = "El repositorio no tiene discusiones"
+		pr.detail = "El repositorio no tiene discusiones" // idioma: no (informe de la migración)
 	}
 	return nil
 }
@@ -621,13 +621,13 @@ func (r *runner) bringDiscussion(ctx context.Context, src DiscussionSource, d Di
 		r.discussionAssets(ctx, d, res.number)
 	}
 	if cutBody {
-		cut = append(cut, "El texto de la discusión se recortó.")
+		cut = append(cut, "El texto de la discusión se recortó.") // idioma: no (informe de la migración)
 	}
 	if cutComments > 0 {
-		cut = append(cut, fmt.Sprintf("Se recortaron comentarios demasiado largos: %d.", cutComments))
+		cut = append(cut, fmt.Sprintf("Se recortaron comentarios demasiado largos: %d.", cutComments)) // idioma: no (informe de la migración)
 	}
 	if t.Cut {
-		cut = append(cut, fmt.Sprintf("Quedó fuera parte de la conversación: se trajeron los primeros %d comentarios.", len(t.Comments)))
+		cut = append(cut, fmt.Sprintf("Quedó fuera parte de la conversación: se trajeron los primeros %d comentarios.", len(t.Comments))) // idioma: no (informe de la migración)
 	}
 	return res, t.Hidden, cut, err
 }

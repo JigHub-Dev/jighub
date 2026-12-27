@@ -11,10 +11,12 @@ import (
 	"unicode/utf8"
 
 	"jighub/internal/escritura"
+	"jighub/internal/idioma"
 	"jighub/internal/jigd"
 	"jighub/internal/proposals"
 	"jighub/internal/reglaclaves"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 	"jighub/internal/web/vistas/vcodigo"
 )
@@ -38,7 +40,7 @@ func (s *Server) restoreOpen(w http.ResponseWriter, r *http.Request, ref vbase.P
 	}
 	// Cada apertura lee dos versiones y las compara: cuenta como una comparación del editor.
 	if _, view := s.edicion.limiters(); !view.allow(u.ID.String()) {
-		s.fail(w, r, http.StatusTooManyRequests, "Demasiadas comparaciones seguidas", overRate(w, r, view, u.ID.String(), vcodigo.EditViews))
+		s.fail(w, r, http.StatusTooManyRequests, textos.OrgBDemasiadasComparaciones.T(r.Context()), overRate(w, r, view, u.ID.String(), vcodigo.EditViews))
 		return
 	}
 	vm, ok := s.restorePlan(w, r, ref, u, r.URL.Query().Get("de"))
@@ -65,11 +67,11 @@ func (s *Server) restorePlan(w http.ResponseWriter, r *http.Request, ref vbase.P
 	}
 	rel, err := vcodigo.CheckEditPath(r.PathValue("path"))
 	if err != nil {
-		return fail(http.StatusNotFound, "Esa ruta no es válida", err.Error())
+		return fail(http.StatusNotFound, textos.OrgBRutaNoValida.T(ctx), idioma.Mensaje(ctx, err))
 	}
 	trunk, n, latest, ok := parseTxRef(from, "")
 	if !ok || latest {
-		return fail(http.StatusBadRequest, "Ese @N no vale", "Usa un número de cambio, por ejemplo ?de=@35, o ?de=v1@3 para tomarlo de otro tronco.")
+		return fail(http.StatusBadRequest, textos.OrgBNVale.T(ctx), textos.OrgBUsaNumero.T(ctx))
 	}
 	tip, err := s.editTip(ctx, ref.Project)
 	if err != nil {
@@ -83,12 +85,12 @@ func (s *Server) restorePlan(w http.ResponseWriter, r *http.Request, ref vbase.P
 			return broken(err)
 		}
 		if !found {
-			return fail(http.StatusNotFound, "Ese tronco no existe", "No hay un tronco llamado «"+trunk+"» en este proyecto.")
+			return fail(http.StatusNotFound, textos.OrgBTroncoNoExiste.T(ctx), textos.OrgBNoHayTronco.T(ctx, trunk))
 		}
 		top = t.Tip
 	}
 	if n > top {
-		return fail(http.StatusNotFound, "Ese cambio todavía no existe", "El tronco va en @"+strconv.FormatUint(top, 10)+".")
+		return fail(http.StatusNotFound, textos.OrgBCambioNoExiste.T(ctx), textos.OrgBTroncoVaEn.T(ctx, strconv.FormatUint(top, 10)))
 	}
 	old, err := s.editSnapshot(jigd.WithTrunk(ctx, trunk), ref.Project.JigdProject, n, rel)
 	if err != nil {
@@ -96,38 +98,38 @@ func (s *Server) restorePlan(w http.ResponseWriter, r *http.Request, ref vbase.P
 	}
 	switch {
 	case !old.Exists:
-		return fail(http.StatusNotFound, "Esa ruta no existe en "+at, "Pudo crearse después o borrarse antes. Mira su historia para saber en qué @N estuvo.")
+		return fail(http.StatusNotFound, textos.OrgBRutaNoExisteEn.T(ctx, at), textos.OrgBPudoCrearse.T(ctx))
 	case old.Kind == "dir":
 		return vcodigo.RestoreVM{Path: rel, From: trunk, At: n, Tip: tip, Folder: true}, true
 	case old.Kind != "file":
-		return fail(http.StatusUnprocessableEntity, "Esa ruta era un enlace en "+at, "Desde la web no se restauran enlaces.")
+		return fail(http.StatusUnprocessableEntity, textos.OrgBEraEnlace.T(ctx, at), textos.OrgBNoEnlaces.T(ctx))
 	case old.TooBig:
-		return fail(http.StatusUnprocessableEntity, "Esa versión no se puede restaurar desde la web",
-			"Pesa más de 1 MiB. Con jh restaurar entran hasta 2 MiB.")
+		return fail(http.StatusUnprocessableEntity, textos.OrgBNoRestaurableWeb.T(ctx),
+			textos.OrgBPesaMas.T(ctx))
 	}
 	cur, err := s.editSnapshot(ctx, ref.Project.JigdProject, tip, rel)
 	if err != nil {
 		return broken(err)
 	}
 	if cur.Exists && cur.Kind != "file" {
-		return fail(http.StatusUnprocessableEntity, "No se puede reemplazar lo que hay ahora",
-			"En la punta esa ruta es una carpeta o un enlace: desde la web no se reescribe.")
+		return fail(http.StatusUnprocessableEntity, textos.OrgBNoReemplazable.T(ctx),
+			textos.OrgBPuntaCarpeta.T(ctx))
 	}
 	if cur.Exists && !cur.TooBig && cur.Exec == old.Exec && bytes.Equal(cur.Content, old.Content) {
-		return fail(http.StatusConflict, "Ya está como en "+at, "El archivo en la punta es el mismo: no hay nada que restaurar.")
+		return fail(http.StatusConflict, textos.OrgBYaComo.T(ctx, at), textos.OrgBMismoArchivo.T(ctx))
 	}
-	pg, err := s.projectPage(ctx, ref, u, "codigo", "Restaurar "+path.Base(rel), s.editCrumbs(ref, tip, rel, "Restaurar")...)
+	pg, err := s.projectPage(ctx, ref, u, "codigo", textos.OrgBRestaurarRuta.T(ctx, path.Base(rel)), s.editCrumbs(ref, tip, rel, textos.OrgBRestaurar.T(ctx))...)
 	if err != nil {
 		return broken(err)
 	}
 	vm := vcodigo.RestoreVM{Page: pg, Action: ref.Base() + "/restaurar/" + vbase.EscPath(rel), Path: rel, CancelHref: restoreCancelHref(ref.Base(), trunk, rel),
-		From: trunk, At: n, Tip: tip, Seen: seenStamp(cur), Recreates: !cur.Exists, Direct: s.canDirect(ctx, u, ref), Motive: restoreMotive(rel, at), Old: old, Cur: cur}
+		From: trunk, At: n, Tip: tip, Seen: seenStamp(cur), Recreates: !cur.Exists, Direct: s.canDirect(ctx, u, ref), Motive: restoreMotive(ctx, rel, at), Old: old, Cur: cur}
 	if old.Text() && (!cur.Exists || cur.Text()) {
 		vm.Diff, vm.Added, vm.Removed, vm.Hidden = diffOf(ctx, vbase.ToLF(string(cur.Content)), vbase.ToLF(string(old.Content)))
 	} else {
-		vm.NoDiff = "Binario o de más de 1 MiB: no se enseñan las diferencias. Vuelve a pesar " + vbase.HumanSize(old.Size)
+		vm.NoDiff = textos.OrgBBinarioPesa.T(ctx, idioma.Tamano(ctx, old.Size))
 		if cur.Exists {
-			vm.NoDiff += "; ahora pesa " + vbase.HumanSize(cur.Size)
+			vm.NoDiff += textos.OrgBAhoraPesa.T(ctx, idioma.Tamano(ctx, cur.Size))
 		}
 		vm.NoDiff += "."
 	}
@@ -142,7 +144,7 @@ func (s *Server) restorePost(w http.ResponseWriter, r *http.Request, ref vbase.P
 	}
 	save, _ := s.edicion.limiters()
 	if !save.allow(u.ID.String()) {
-		s.fail(w, r, http.StatusTooManyRequests, "Demasiados guardados seguidos", overRate(w, r, save, u.ID.String(), vcodigo.EditSaves))
+		s.fail(w, r, http.StatusTooManyRequests, textos.OrgBDemasiadosGuardados.T(r.Context()), overRate(w, r, save, u.ID.String(), vcodigo.EditSaves))
 		return
 	}
 	vm, ok := s.restorePlan(w, r, ref, &u, r.PostFormValue("de"))
@@ -164,10 +166,10 @@ func (s *Server) restorePost(w http.ResponseWriter, r *http.Request, ref vbase.P
 	}
 	vm.Notes = f.Notes
 	if seen != vm.Seen {
-		again(http.StatusConflict, "El archivo cambió en el tronco desde que viste esta página. No se escribió nada: mira los cambios de ahora y confirma otra vez.")
+		again(http.StatusConflict, textos.OrgBCambioDesdeVista.T(r.Context()))
 		return
 	}
-	if msg := checkEditMotive(f, !vm.Direct); msg != "" {
+	if msg := checkEditMotiveIn(r.Context(), f, !vm.Direct); msg != "" {
 		again(http.StatusUnprocessableEntity, msg)
 		return
 	}
@@ -189,7 +191,7 @@ func (s *Server) restorePost(w http.ResponseWriter, r *http.Request, ref vbase.P
 			return
 		}
 		vm.Secret = true
-		again(http.StatusUnprocessableEntity, "Todavía no se restauró: la versión de antes parece traer una clave, en "+where+". Si es de verdad, no la traigas de vuelta. Si no lo es, marca la casilla de abajo y vuelve a confirmar.")
+		again(http.StatusUnprocessableEntity, textos.OrgBTraeClave.T(ctx, where))
 		return
 	}
 	plan := vm // quien puede entrar al tronco puede elegir proponer (accion=proponer)
@@ -208,7 +210,7 @@ func (s *Server) restorePost(w http.ResponseWriter, r *http.Request, ref vbase.P
 		s.jigdFail(w, r, err)
 		return
 	}
-	s.webChangeDone(w, r, ref, u, out, webChange{Action: "code.restore", What: "Restaurar " + vm.Path,
+	s.webChangeDone(w, r, ref, u, out, webChange{Action: "code.restore", What: textos.OrgBRestaurarRuta.T(ctx, vm.Path),
 		Detail: map[string]any{"path": vm.Path, "de": vm.Source()}, Flash: "edit-entro", Back: vcodigo.ParentDir(vm.Path)})
 }
 
@@ -226,26 +228,26 @@ func (s *Server) restoreSave(ctx context.Context, ref vbase.ProjectRef, u store.
 	agent, human := s.webIdentity(ctx, u)
 	ctx, cancel := jigd.Uncut(ctx)
 	defer cancel()
-	notes := "Restaurado desde la web de jighub."
+	notes := "Restaurado desde la web de jighub." // idioma: no
 	if vm.Elsewhere() {
-		notes = "Tomado de " + vm.Source() + " desde la web de jighub."
+		notes = "Tomado de " + vm.Source() + " desde la web de jighub." // idioma: no
 	}
 	if f.Notes != "" {
 		notes = f.Notes + "\n\n" + notes
 	}
 	landed, err := s.jd.Land(ctx, jigd.LandInput{Project: ref.Project.JigdProject, Base: vm.Tip, IfUnchangedSince: vm.Tip,
 		Files: []jigd.LandFile{{Path: vm.Path, Content: vm.Old.Content, Exec: vm.Old.Exec}},
-		Task:  "Restaurar " + vm.Path + " desde la web", Agent: agent, Human: human, Motive: f.Motive, Notes: notes, Replace: f.Replace, ClobberGuard: true})
+		Task:  "Restaurar " + vm.Path + " desde la web", Agent: agent, Human: human, Motive: f.Motive, Notes: notes, Replace: f.Replace, ClobberGuard: true}) // idioma: no
 	if err != nil {
 		var je *jigd.Error
 		if errors.As(err, &je) && je.Code == "Conflict" {
-			return editOutcome{}, editFail(http.StatusConflict, "El archivo cambió en el tronco mientras confirmabas. No se escribió nada: vuelve a abrir la restauración.")
+			return editOutcome{}, editFail(http.StatusConflict, "%s", textos.OrgBCambioMientras.T(ctx))
 		}
 		return editOutcome{}, err
 	}
 	switch {
 	case landed.NothingToLand:
-		return editOutcome{}, editFail(http.StatusUnprocessableEntity, "jig dice que no hay nada que entrar: el tronco ya tiene exactamente este contenido.")
+		return editOutcome{}, editFail(http.StatusUnprocessableEntity, "%s", textos.OrgBNadaQueEntrar.T(ctx))
 	case landed.IsPending():
 		return editOutcome{Pending: true, Approval: landed.Approval}, nil
 	}
@@ -254,13 +256,13 @@ func (s *Server) restoreSave(ctx context.Context, ref vbase.ProjectRef, u store.
 }
 
 // restoreMotive es el motivo que se propone, siempre dentro de lo que admite el formulario.
-func restoreMotive(rel, at string) string {
+func restoreMotive(ctx context.Context, rel, at string) string {
 	for _, name := range []string{rel, path.Base(rel)} {
-		if m := "Restaurar " + name + " como estaba en " + at; utf8.RuneCountInString(m) <= vcodigo.MaxEditMotive {
+		if m := textos.OrgBMotivoRestaurar.T(ctx, name, at); utf8.RuneCountInString(m) <= vcodigo.MaxEditMotive {
 			return m
 		}
 	}
-	return "Restaurar un archivo como estaba en " + at
+	return textos.OrgBMotivoRestaurarArchivo.T(ctx, at)
 }
 
 // restoreCancelHref es la historia de la que se venía.

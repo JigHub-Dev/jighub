@@ -22,8 +22,8 @@ type JigAccess struct {
 func (a JigAccess) Unreachable() bool { return a.NoFolders && a.Remote == "" }
 
 // NoJigAddress es lo que se le dice a u donde irían las órdenes de jig y la instalación no tiene su dirección.
-func NoJigAddress(u *store.User) string {
-	return onboarding.NoJigAddress(u != nil && u.IsInstanceAdmin)
+func NoJigAddress(ctx context.Context, u *store.User) string {
+	return onboarding.NoJigAddressIn(ctx, u != nil && u.IsInstanceAdmin)
 }
 
 type KeyJigAccess struct{}

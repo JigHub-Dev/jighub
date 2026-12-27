@@ -16,6 +16,7 @@ import (
 	"jighub/internal/approvals"
 	"jighub/internal/authz"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // maxOwnDetailed: cuántos de los cambios que entran (los más nuevos) se miran con la norma entera. En los anteriores, que solo
@@ -127,6 +128,16 @@ func (s *Service) Authors(ctx context.Context, p store.Project, d Deployment, pe
 // NoApprover dice, para pintarlo, que un pedido no tiene quien lo pueda aprobar: no quedan bastantes personas con permiso,
 // entre las elegidas si las hay, que no tengan parte en él. Vacío si quedan o si no espera visto bueno.
 func (s *Service) NoApprover(ctx context.Context, p store.Project, d Deployment) (string, error) {
+	return s.noApprover(ctx, textos.EntregaAES(), p, d)
+}
+
+// NoApproverIn es NoApprover en el idioma de ctx, para la web. La API y jh reciben el de NoApprover.
+func (s *Service) NoApproverIn(ctx context.Context, p store.Project, d Deployment) (string, error) {
+	return s.noApprover(ctx, ctx, p, d)
+}
+
+// noApprover pregunta con ctx y escribe la frase en el idioma de said.
+func (s *Service) noApprover(ctx, said context.Context, p store.Project, d Deployment) (string, error) {
 	if d.State != StateRequested || p.ArchivedAt.Valid {
 		return "", nil
 	}
@@ -200,14 +211,14 @@ func (s *Service) NoApprover(ctx context.Context, p store.Project, d Deployment)
 			}
 		}
 	}
-	why := "quienes tienen permiso ya dieron el suyo o tienen parte en el pedido"
+	why := textos.EntregaCSinQuienYaDieron.T(said)
 	if d.Automatic() {
-		why = "quienes tienen permiso ya dieron el suyo o escribieron lo que entra (ellos o un agente del que responden)"
+		why = textos.EntregaCSinQuienAutomatico.T(said)
 	} else if env.AuthorsExcluded {
-		why = "quienes tienen permiso ya dieron el suyo, tienen parte en el pedido o escribieron lo que entra (ellos o un agente del que responden), y en este entorno quien lo escribió no aprueba"
+		why = textos.EntregaCSinQuienAutores.T(said)
 	}
 	if env.ChosenApprovers() {
-		why += "; el entorno además limita quién aprueba"
+		why += textos.EntregaCSinQuienLimita.T(said)
 	}
-	return "Nadie puede dar el visto bueno que falta a este pedido: " + why + ". Hace falta otra persona con permiso de aprobar, o cancelar el pedido.", nil
+	return textos.EntregaCSinQuienApruebe.T(said, why), nil
 }

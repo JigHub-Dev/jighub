@@ -2,7 +2,6 @@ package issues
 
 import (
 	"context"
-	"errors"
 	"regexp"
 	"slices"
 	"strings"
@@ -14,8 +13,11 @@ import (
 
 	"jighub/internal/authz"
 	"jighub/internal/conv"
+	"jighub/internal/db"
+	"jighub/internal/idioma"
 	"jighub/internal/papelera"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // Tipos de issue: unos pocos que define la organización (o quien administra un espacio personal), con color. Cada issue tiene
@@ -31,12 +33,12 @@ const (
 
 // Errores que la web muestra tal cual.
 var (
-	ErrTypeName     = errors.New("el nombre del tipo debe tener entre 1 y 30 caracteres, sin comillas, comas, dos puntos ni saltos de línea")
-	ErrTypeReserved = errors.New("ese nombre ya significa otra cosa en las búsquedas: issue, pregunta, idea, ninguno y none no valen")
-	ErrTypeColor    = errors.New("el color debe ser un valor hexadecimal de seis cifras")
-	ErrTypeTaken    = errors.New("ya hay un tipo con ese nombre")
-	ErrTypeLimit    = errors.New("una organización admite hasta 10 tipos de issue")
-	ErrType         = errors.New("ese tipo de issue no existe en la organización del proyecto")
+	ErrTypeName     = idioma.NuevoError(textos.IssuesETipoNombre)
+	ErrTypeReserved = idioma.NuevoError(textos.IssuesETipoReservado)
+	ErrTypeColor    = idioma.NuevoError(textos.IssuesETipoColor)
+	ErrTypeTaken    = idioma.NuevoError(textos.IssuesETipoRepetido)
+	ErrTypeLimit    = idioma.NuevoError(textos.IssuesETipoTope)
+	ErrType         = idioma.NuevoError(textos.IssuesETipoNoExiste)
 )
 
 // Type es un tipo de issue de una organización. Uses cuenta los issues que lo tienen (solo en Types).
@@ -51,9 +53,14 @@ type Type struct {
 func (t Type) Hex() string { return "#" + t.Color }
 
 // TypeColors son los colores sobrios que se ofrecen.
-var TypeColors = []struct{ Color, Name string }{
-	{"a34b45", "Teja"}, {"8a6d2f", "Ocre"}, {"47745a", "Verde"}, {"3f7480", "Petróleo"},
-	{"4a6691", "Azul"}, {"6d5b8c", "Ciruela"}, {"6b7280", "Gris"},
+var TypeColors = []struct {
+	Color, Name string
+	Label       idioma.Texto // Name en el idioma de quien mira
+}{
+	{"a34b45", "Teja", textos.IssuesEColorTeja}, {"8a6d2f", "Ocre", textos.IssuesEColorOcre},
+	{"47745a", "Verde", textos.IssuesEColorVerde}, {"3f7480", "Petróleo", textos.IssuesEColorPetroleo},
+	{"4a6691", "Azul", textos.IssuesEColorAzul}, {"6d5b8c", "Ciruela", textos.IssuesEColorCiruela},
+	{"6b7280", "Gris", textos.IssuesEColorGris},
 }
 
 var typeColorRE = regexp.MustCompile(`^[0-9a-f]{6}$`)
@@ -132,9 +139,18 @@ func (s *Service) importType(ctx context.Context, p conv.Project, said string) (
 	return nil, said, nil
 }
 
+func (s *Service) seedTypes(ctx context.Context, org uuid.UUID) error {
+	if db.EsSoloLectura(ctx) { // una precarga no puede sembrar: si ya se sembró, no hace falta
+		if ya, err := s.q.IssueTypesSeeded(ctx, org); err != nil || ya {
+			return err
+		}
+	}
+	return s.q.SeedIssueTypes(ctx, org)
+}
+
 // Types devuelve los tipos de la organización, por nombre. La primera vez siembra los de fábrica (Error, Función, Tarea).
 func (s *Service) Types(ctx context.Context, org uuid.UUID) ([]Type, error) {
-	if err := s.q.SeedIssueTypes(ctx, org); err != nil {
+	if err := s.seedTypes(ctx, org); err != nil {
 		return nil, err
 	}
 	rows, err := s.q.ListIssueTypes(ctx, org)

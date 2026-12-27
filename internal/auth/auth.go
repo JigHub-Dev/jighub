@@ -30,7 +30,9 @@ import (
 	"jighub/internal/accounts"
 	"jighub/internal/audit"
 	"jighub/internal/authz"
+	"jighub/internal/idioma"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 const (
@@ -44,7 +46,12 @@ const (
 )
 
 // ErrSetupClosed se devuelve al intentar registrarse cuando ya existe el dueño.
-var ErrSetupClosed = errors.New("el registro está cerrado: ya existe el dueño de esta instalación")
+var ErrSetupClosed = idioma.NuevoError(textos.CuentasEntrarRegistroCerrado)
+
+var (
+	errForeignPasskey = idioma.NuevoError(textos.CuentasEntrarPasskeyAjena)
+	errLinkUsed       = idioma.NuevoError(textos.CuentasEntrarEnlaceVencido)
+)
 
 // Service ofrece registro, entrada y sesiones.
 type Service struct {
@@ -79,7 +86,7 @@ type Service struct {
 func New(pool *pgxpool.Pool, q store.Querier, baseURL string, secure bool) (*Service, error) {
 	u, err := url.Parse(baseURL)
 	if err != nil || u.Hostname() == "" {
-		return nil, fmt.Errorf("JIGHUB_BASE_URL inválida: %q", baseURL)
+		return nil, fmt.Errorf("JIGHUB_BASE_URL inválida: %q", baseURL) // idioma: no
 	}
 	var wa relyingParty = sinPasskeys{}
 	if !IPAddress(baseURL) {
@@ -88,7 +95,7 @@ func New(pool *pgxpool.Pool, q store.Querier, baseURL string, secure bool) (*Ser
 			RPID:          u.Hostname(),
 			RPOrigins:     []string{u.Scheme + "://" + u.Host},
 		}); err != nil {
-			return nil, fmt.Errorf("JIGHUB_BASE_URL %q no sirve para las passkeys: usa un nombre de dominio válido: %w", baseURL, err)
+			return nil, fmt.Errorf("JIGHUB_BASE_URL %q no sirve para las passkeys: usa un nombre de dominio válido: %w", baseURL, err) // idioma: no
 		}
 	}
 	return &Service{pool: pool, q: q, wa: wa, secure: secure, now: time.Now, touched: map[[32]byte]touchMark{}}, nil
@@ -201,7 +208,7 @@ func (s *Service) BeginRegistration(ctx context.Context, handle, displayName str
 func (s *Service) FinishRegistration(ctx context.Context, ceremony uuid.UUID, r *http.Request, c Client) (store.User, string, error) {
 	row, err := s.q.TakeCeremony(ctx, store.TakeCeremonyParams{ID: ceremony, Kind: "registro"})
 	if err != nil {
-		return store.User{}, "", &accounts.Error{Kind: accounts.KindInvalid, Msg: "la ceremonia venció o no existe: empieza de nuevo"}
+		return store.User{}, "", cuentaFija(accounts.Error{Kind: accounts.KindInvalid}, textos.CuentasEntrarCeremoniaVencida)
 	}
 	var d registroData
 	if err := json.Unmarshal(row.Data, &d); err != nil {
@@ -258,7 +265,7 @@ func (s *Service) FinishLogin(ctx context.Context, ceremony uuid.UUID, r *http.R
 	}()
 	row, err := s.q.TakeCeremony(ctx, store.TakeCeremonyParams{ID: ceremony, Kind: "entrada"})
 	if err != nil {
-		return store.User{}, "", &accounts.Error{Kind: accounts.KindInvalid, Msg: "la ceremonia venció o no existe: empieza de nuevo"}
+		return store.User{}, "", cuentaFija(accounts.Error{Kind: accounts.KindInvalid}, textos.CuentasEntrarCeremoniaVencida)
 	}
 	var session webauthn.SessionData
 	if err := json.Unmarshal(row.Data, &session); err != nil {
@@ -267,7 +274,7 @@ func (s *Service) FinishLogin(ctx context.Context, ceremony uuid.UUID, r *http.R
 	handler := func(rawID, userHandle []byte) (webauthn.User, error) {
 		id, err := uuid.FromBytes(userHandle)
 		if err != nil {
-			return nil, errors.New("la passkey no pertenece a esta instalación")
+			return nil, errForeignPasskey
 		}
 		w, err := s.loadUser(ctx, id)
 		// El identificador de usuario solo no basta: lo escribe quien entra. La credencial tiene que ser de esa cuenta.
@@ -319,7 +326,7 @@ func (s *Service) EndSession(ctx context.Context, token string) error {
 func (s *Service) RecoveryLink(ctx context.Context, baseURL string) (string, error) {
 	owner, err := s.q.FirstOwner(ctx)
 	if err != nil {
-		return "", errors.New("todavía no hay ningún usuario: abre /registro")
+		return "", errors.New("todavía no hay ningún usuario: abre /registro") // idioma: no
 	}
 	return s.recoveryLinkFor(ctx, baseURL, owner.ID)
 }
@@ -328,7 +335,7 @@ func (s *Service) RecoveryLink(ctx context.Context, baseURL string) (string, err
 func (s *Service) RecoveryLinkFor(ctx context.Context, baseURL, handle string) (string, error) {
 	u, err := s.q.GetUserByHandle(ctx, strings.TrimPrefix(handle, "@"))
 	if err != nil || u.Kind != "person" || u.DisabledAt.Valid {
-		return "", fmt.Errorf("no hay ninguna persona activa con el usuario %q", handle)
+		return "", fmt.Errorf("no hay ninguna persona activa con el usuario %q", handle) // idioma: no
 	}
 	return s.recoveryLinkFor(ctx, baseURL, u.ID)
 }
@@ -359,7 +366,7 @@ func (s *Service) UseRecovery(ctx context.Context, token string, c Client) (u st
 	id := uuid.NewSHA1(uuid.NameSpaceOID, []byte(token))
 	row, err := s.q.TakeCeremony(ctx, store.TakeCeremonyParams{ID: id, Kind: "recuperacion"})
 	if err != nil || row.UserID == nil {
-		return store.User{}, "", uuid.Nil, errors.New("el enlace venció o ya se usó")
+		return store.User{}, "", uuid.Nil, errLinkUsed
 	}
 	u, err = s.q.GetUser(ctx, *row.UserID)
 	if err != nil {

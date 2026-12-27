@@ -3,7 +3,6 @@ package web
 import (
 	"context"
 	"errors"
-	"fmt"
 	"log/slog"
 	"net/http"
 	"net/url"
@@ -12,14 +11,15 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+
 	"jighub/internal/accounts"
 	"jighub/internal/auth"
+	"jighub/internal/idioma"
 	"jighub/internal/novedad"
-
-	"github.com/jackc/pgx/v5"
 	"jighub/internal/politica"
-	"jighub/internal/quota"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/tokens"
 	"jighub/internal/web/vistas/vadmin"
 	"jighub/internal/web/vistas/vbase"
@@ -60,18 +60,24 @@ func (s *Server) unclaimedCopies(ctx context.Context) (vm vadmin.AdminCopiesVM) 
 			vm.More++
 			continue
 		}
-		row := vadmin.AdminCopy{Project: c.Project, Size: quota.Size(c.Bytes), Until: "no caduca"}
+		row := vadmin.AdminCopy{Project: c.Project, Size: vadmin.AdminSize(ctx, c.Bytes), Until: textos.OrgANeverExpires.T(ctx)}
 		if c.ExpiresMs != nil {
-			row.Until = "hasta el " + fechaLarga(time.UnixMilli(*c.ExpiresMs))
+			at := time.UnixMilli(*c.ExpiresMs)
+			day := idioma.Dia(ctx, at)
+			if idioma.Actual(ctx) == idioma.ES {
+				day = fechaLarga(at)
+			}
+			row.Until = textos.OrgAUntil.T(ctx, day)
 		}
 		vm.Rows = append(vm.Rows, row)
 	}
-	vm.Total = quota.Size(total)
+	vm.Total = vadmin.AdminSize(ctx, total)
 	return vm
 }
 
 func (s *Server) adminPage(w http.ResponseWriter, r *http.Request, u store.User, title, crumb string) vbase.Page {
-	return s.pageFor(w, r, u, title+" · Administración", "admin", vbase.Crumb{Label: "Administración", Href: "/admin"}, vbase.Crumb{Label: crumb})
+	admin := textos.OrgAAdmin.T(r.Context())
+	return s.pageFor(w, r, u, title+" · "+admin, "admin", vbase.Crumb{Label: admin, Href: "/admin"}, vbase.Crumb{Label: crumb})
 }
 
 func (s *Server) adminFail(w http.ResponseWriter, r *http.Request, err error) {
@@ -81,9 +87,9 @@ func (s *Server) adminFail(w http.ResponseWriter, r *http.Request, err error) {
 	case accounts.KindNotFound:
 		s.notFound(w, r)
 	case accounts.KindInvalid:
-		s.fail(w, r, http.StatusBadRequest, "No entendimos esa petición", err.Error())
+		s.fail(w, r, http.StatusBadRequest, textos.OrgABadRequest.T(r.Context()), accounts.Mensaje(r.Context(), err))
 	default:
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer la administración", "Es un fallo nuestro; mira el registro del servidor.")
+		s.fail(w, r, http.StatusInternalServerError, textos.OrgAAdminUnloaded.T(r.Context()), textos.OrgAOurFault.T(r.Context()))
 	}
 }
 
@@ -93,7 +99,7 @@ func (s *Server) adminHome(w http.ResponseWriter, r *http.Request, u store.User,
 		s.adminFail(w, r, err)
 		return
 	}
-	vm := vadmin.AdminHomeVM{Page: s.adminPage(w, r, u, "Panel", "Panel"), Ov: ov, Mode: string(s.cfg.Mode), Signup: adminSignup(s.signupPolicy(r.Context())), Version: Version, KeyMax: durationEs(tokens.KeyMaxAge)}
+	vm := vadmin.AdminHomeVM{Page: s.adminPage(w, r, u, textos.OrgAOverview.T(r.Context()), textos.OrgAOverview.T(r.Context())), Ov: ov, Mode: string(s.cfg.Mode), Signup: adminSignup(r.Context(), s.signupPolicy(r.Context())), Version: Version, KeyMax: durationEs(r.Context(), tokens.KeyMaxAge)}
 	vm.DBOK, vm.DBMs, vm.JigdOK, vm.JigdMs = s.pingBackends(r.Context())
 	vm.Reads = s.adminReads(r.Context())
 	vm.Install = installNotice(r, s.installSteps(r.Context(), u, ov.Projects, ov.Persons, vm.JigdOK))
@@ -101,13 +107,13 @@ func (s *Server) adminHome(w http.ResponseWriter, r *http.Request, u store.User,
 	vm.Copies = s.unclaimedCopies(r.Context())
 	if !ov.KeyCreated.IsZero() {
 		age := time.Since(ov.KeyCreated)
-		vm.HasKey, vm.KeyAge, vm.KeyOld = true, durationEs(age), age > tokens.KeyMaxAge
+		vm.HasKey, vm.KeyAge, vm.KeyOld = true, durationEs(r.Context(), age), age > tokens.KeyMaxAge
 	}
 	vm.Update = s.publishedVersion(r.Context())
 	if s.vigia != nil {
 		ctx, cancel := context.WithTimeout(r.Context(), 6*time.Second)
 		defer cancel()
-		vm.Health, vm.Channels = s.vigia.Mirar(ctx), s.vigia.Canales()
+		vm.Health, vm.Channels = s.vigia.Mirar(ctx), s.vigia.CanalesIn(r.Context())
 	}
 	if v, err := s.q.GetInstanceSetting(r.Context(), unappliedKey); err == nil {
 		_, vm.Unapplied, _ = strings.Cut(v, " ")
@@ -126,7 +132,7 @@ func (s *Server) publishedVersion(ctx context.Context) vadmin.AdminUpdateVM {
 	}
 	vm := vadmin.AdminUpdateVM{On: true, Version: st.Version, Notes: st.Notes, Newer: novedad.Newer(Version, st.Version)}
 	if !st.Checked.IsZero() {
-		vm.Age = durationEs(time.Since(st.Checked))
+		vm.Age = durationEs(ctx, time.Since(st.Checked))
 	}
 	return vm
 }
@@ -142,15 +148,15 @@ func (s *Server) pingBackends(ctx context.Context) (dbOK bool, dbMs int64, jigdO
 	return
 }
 
-func durationEs(d time.Duration) string {
+func durationEs(ctx context.Context, d time.Duration) string {
 	days := int(d.Hours() / 24)
 	switch {
 	case days >= 2:
-		return strconv.Itoa(days) + " días"
+		return textos.OrgANDays.T(ctx, days)
 	case d >= time.Hour:
 		return strconv.Itoa(int(d.Hours())) + " h"
 	}
-	return "menos de una hora"
+	return textos.OrgAUnderHour.T(ctx)
 }
 
 func (s *Server) adminRotateKeys(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
@@ -158,23 +164,23 @@ func (s *Server) adminRotateKeys(w http.ResponseWriter, r *http.Request, u store
 		return
 	}
 	_, err := s.accounts.AdminRotateKeys(r.Context(), c, s.keys.Rotate)
-	s.finish(w, r, "/admin", err, "Clave de firma nueva publicada: se firma con ella dentro de 10 minutos. La anterior sigue publicada 24 horas para que jigd valide lo que ya firmó.")
+	s.finish(w, r, "/admin", err, textos.OrgAKeyRotated.T(r.Context()))
 }
 
 // adminReads lee cómo está el interruptor. Sin poder leerlo se muestra apagado y sin poder encenderlo.
 func (s *Server) adminReads(ctx context.Context) (vm vadmin.AdminReadsVM) {
 	v, err := s.q.GetInstanceSetting(ctx, politica.SettingPublicReads)
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-		return vadmin.AdminReadsVM{Blocked: "No se pudo leer el ajuste. Recarga en unos segundos."}
+		return vadmin.AdminReadsVM{Blocked: textos.OrgAReadsUnread.T(ctx)}
 	}
 	vm.On = v == "true"
 	switch limits, err := politica.Read(ctx, s.q); {
 	case err != nil:
-		vm.Blocked = "No se pudieron leer las reglas de la instalación. Recarga en unos segundos."
+		vm.Blocked = textos.OrgAReadsNoRules.T(ctx)
 	case limits.PrivateMode:
-		vm.Blocked = "La instalación está en modo privado: sin cuenta no se ve nada."
+		vm.Blocked = textos.OrgAReadsPrivate.T(ctx)
 	case limits.MaxVisibility != politica.Public:
-		vm.Blocked = "La instalación no permite proyectos públicos."
+		vm.Blocked = textos.OrgAReadsNoPublic.T(ctx)
 	}
 	return vm
 }
@@ -185,14 +191,14 @@ func (s *Server) adminPublicReads(w http.ResponseWriter, r *http.Request, u stor
 	}
 	on := r.PostFormValue("lecturas") == "encender"
 	pending, err := s.accounts.SetPublicReads(r.Context(), c, on)
-	msg := "Apagado: jig ya no deja leer sin cuenta."
+	msg := textos.OrgAReadsDisabled.T(r.Context())
 	if on {
-		msg = "Encendido. Falta aplicarlo en el servidor: ejecuta la orden «lecturas aplicar» de tu instalación."
+		msg = textos.OrgAReadsEnabled.T(r.Context())
 	}
 	if pending > 0 {
-		msg = fmt.Sprintf("Guardado. jig no confirmó %d proyecto(s); se reintenta solo en unos segundos.", pending)
+		msg = textos.OrgAReadsPending.T(r.Context(), pending)
 		if on {
-			msg += " Falta además ejecutar en el servidor la orden «lecturas aplicar»."
+			msg += " " + textos.OrgAReadsAlsoApply.T(r.Context())
 		}
 	}
 	s.finish(w, r, "/admin", err, msg)
@@ -241,7 +247,7 @@ func (s *Server) adminAccounts(w http.ResponseWriter, r *http.Request, u store.U
 		return
 	}
 	vm := form
-	vm.Page = s.adminPage(w, r, u, "Cuentas", "Cuentas")
+	vm.Page = s.adminPage(w, r, u, textos.OrgAAccounts.T(r.Context()), textos.OrgAAccounts.T(r.Context()))
 	vm.Active = form.Q != "" || form.Kind != "" || form.State != "" || form.Recent
 	vm.Return = adminAccountQuery(form.Q, form.Kind, form.State, form.Recent, page)
 	if page > 0 {
@@ -273,9 +279,9 @@ func (s *Server) adminDisable(disabled bool) acctFn {
 			return
 		}
 		t, err := s.accounts.AdminSetDisabled(r.Context(), c, r.PathValue("handle"), disabled)
-		msg := "Cuenta @" + t.Handle + " reactivada. Sus tokens revocados siguen revocados: tendrá que crear otros."
+		msg := textos.OrgAReactivated.T(r.Context(), t.Handle)
 		if disabled {
-			msg = "Cuenta @" + t.Handle + " desactivada: se cerraron sus sesiones y se revocaron sus tokens."
+			msg = textos.OrgADeactivatedMsg.T(r.Context(), t.Handle)
 		}
 		s.finish(w, r, adminBackTo(r), err, msg)
 	}
@@ -290,9 +296,9 @@ func (s *Server) adminSetAdmin(w http.ResponseWriter, r *http.Request, u store.U
 		return
 	}
 	t, err := s.accounts.AdminSetInstanceAdmin(r.Context(), c, r.PathValue("handle"), grant)
-	msg := "@" + t.Handle + " ya no administra la instalación."
+	msg := textos.OrgANoLongerAdmin.T(r.Context(), t.Handle)
 	if grant {
-		msg = "@" + t.Handle + " ahora administra la instalación."
+		msg = textos.OrgANowAdmin.T(r.Context(), t.Handle)
 	}
 	s.finish(w, r, adminBackTo(r), err, msg)
 }
@@ -304,16 +310,16 @@ func (s *Server) adminSetEmail(w http.ResponseWriter, r *http.Request, u store.U
 	}
 	email := formVal(r, "correo")
 	t, changed, err := s.accounts.AdminSetNoticeEmail(r.Context(), c, r.PathValue("handle"), email)
-	msg := "Esa ya era la dirección de avisos de @" + t.Handle + "."
+	msg := textos.OrgASameAddr.T(r.Context(), t.Handle)
 	switch {
 	case !changed:
 	case email == "":
-		msg = "Quitaste la dirección de avisos de @" + t.Handle + ". La anterior y la de su cuenta reciben un aviso."
+		msg = textos.OrgARemovedAddr.T(r.Context(), t.Handle)
 	default:
-		msg = "Dirección de avisos de @" + t.Handle + " cambiada. La anterior, la nueva y la de su cuenta reciben un aviso."
+		msg = textos.OrgAChangedAddr.T(r.Context(), t.Handle)
 	}
 	if err == nil && changed && !s.vivo.Mail {
-		msg += " Sin correo saliente, los avisos quedan en «Para mirar» y en la cola."
+		msg += " " + textos.OrgANoMailQueued.T(r.Context())
 	}
 	s.finish(w, r, adminBackTo(r), err, msg)
 }
@@ -331,7 +337,7 @@ func (s *Server) adminOrgs(w http.ResponseWriter, r *http.Request, u store.User,
 	if ownerless {
 		rows = slices.DeleteFunc(rows, func(o store.AdminListOrgsRow) bool { return o.Owners != "" })
 	}
-	s.render(w, r, http.StatusOK, vadmin.AdminOrgsPage(vadmin.AdminOrgsVM{Page: s.adminPage(w, r, u, "Organizaciones", "Organizaciones"), Rows: rows, Q: q, Ownerless: ownerless}))
+	s.render(w, r, http.StatusOK, vadmin.AdminOrgsPage(vadmin.AdminOrgsVM{Page: s.adminPage(w, r, u, textos.ComunOrganizaciones.T(r.Context()), textos.ComunOrganizaciones.T(r.Context())), Rows: rows, Q: q, Ownerless: ownerless}))
 }
 
 func (s *Server) adminOrg(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
@@ -340,7 +346,8 @@ func (s *Server) adminOrg(w http.ResponseWriter, r *http.Request, u store.User, 
 		s.adminFail(w, r, err)
 		return
 	}
-	pg := s.pageFor(w, r, u, org.Name+" · Administración", "admin", vbase.Crumb{Label: "Administración", Href: "/admin"}, vbase.Crumb{Label: "Organizaciones", Href: "/admin/organizaciones"}, vbase.Crumb{Label: org.Name})
+	admin := textos.OrgAAdmin.T(r.Context())
+	pg := s.pageFor(w, r, u, org.Name+" · "+admin, "admin", vbase.Crumb{Label: admin, Href: "/admin"}, vbase.Crumb{Label: textos.ComunOrganizaciones.T(r.Context()), Href: "/admin/organizaciones"}, vbase.Crumb{Label: org.Name})
 	vm := vadmin.AdminOrgVM{Page: pg, Org: org, Members: members}
 	if vm.Networks, err = accounts.NetworksOfOrg(r.Context(), s.q, org); err != nil {
 		s.adminFail(w, r, err)
@@ -362,12 +369,12 @@ func (s *Server) adminOrg(w http.ResponseWriter, r *http.Request, u store.User, 
 }
 
 // adminSignup explica JIGHUB_SIGNUP como .env.example y docs/CUENTAS-Y-PERMISOS.md. Un valor desconocido cuenta como cerrado.
-func adminSignup(policy string) string {
+func adminSignup(ctx context.Context, policy string) string {
 	switch policy {
 	case auth.SignupInvite:
-		return "invite: solo se crean cuentas con invitación. La de la administración crea la cuenta sin más; la de otra persona pide antes demostrar el correo."
+		return textos.OrgASignupInviteMode.T(ctx)
 	case auth.SignupOpen:
-		return "open: cualquiera crea su cuenta con su correo, GitHub o Google. Las invitaciones, como en invite."
+		return textos.OrgASignupOpenMode.T(ctx)
 	}
-	return "closed: solo la administración de la instalación crea cuentas. El enlace de otra persona solo sirve a quien ya tiene una."
+	return textos.OrgASignupClosedMode.T(ctx)
 }

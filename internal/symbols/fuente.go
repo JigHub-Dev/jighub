@@ -15,7 +15,7 @@ const (
 	maxSourceBytes   = 64 << 10
 	maxDocLines      = 60
 	// tooManySecrets va en vez del texto cuando claves.RedactFile no puede taparlas una a una.
-	tooManySecrets = "(no se enseña: el archivo tiene demasiadas claves para taparlas una a una)"
+	tooManySecrets = "(no se enseña: el archivo tiene demasiadas claves para taparlas una a una)" // idioma: no: solo sale por la API y MCP
 )
 
 // Source es una definición con su texto. Start cuenta el comentario y las anotaciones que la preceden.

@@ -12,7 +12,9 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"jighub/internal/conv"
+	"jighub/internal/idioma"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // Tipos de envío de una revisión por lotes.
@@ -23,7 +25,7 @@ const (
 )
 
 // ErrBatchState: el tipo de envío no es ninguno de los tres.
-var ErrBatchState = errors.New("elige cómo enviar la revisión: comentar, revisado o con reparos")
+var ErrBatchState = idioma.NuevoError(textos.ProyectoBaseBRevisionLote)
 
 // SubmitBatch publica los comentarios pendientes de actor en el @N y, según state, deja la revisión. Devuelve cuántos
 // comentarios se publicaron. «Comentar» sin comentarios pendientes no tiene nada que enviar (conv.ErrNoPending); «revisado» o «con

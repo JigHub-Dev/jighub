@@ -170,11 +170,11 @@ func (s *Service) noticeNewErrors(ctx context.Context, p store.Project, by uuid.
 	if s.OnRegression != nil {
 		s.OnRegression(ctx, p, s.handle(ctx, by), Regression{Tx: tx, What: "errors", Count: n, Tool: neutralName(tool)})
 	}
-	title := fmt.Sprintf("%d errores nuevos en %s", n, to.name)
+	title := fmt.Sprintf("%d errores nuevos en %s", n, to.name) // idioma: no
 	if n == 1 {
-		title = "Un error nuevo en " + to.name
+		title = "Un error nuevo en " + to.name // idioma: no
 	}
-	body := fmt.Sprintf("En @%d, sobre todo según «%s». Míralos en Análisis.", tx, neutralName(tool))
+	body := fmt.Sprintf("En @%d, sobre todo según «%s». Míralos en Análisis.", tx, neutralName(tool)) // idioma: no
 	s.noticeChange(ctx, p, tx, "analisis-errores", title, body, to)
 }
 
@@ -202,8 +202,8 @@ func (s *Service) noticeCoverage(ctx context.Context, p store.Project, by uuid.U
 		s.OnRegression(ctx, p, s.handle(ctx, by), Regression{Tx: tx, What: "coverage", Tool: neutralName(format),
 			Before: percent(tenths(before.LinesCovered, before.LinesTotal)), After: percent(tenths(covered, total))})
 	}
-	title := "Baja la cobertura en " + to.name
-	body := fmt.Sprintf("En @%d la cobertura («%s») es del %s; en @%d era del %s.", tx, neutralName(format),
+	title := "Baja la cobertura en " + to.name                                                               // idioma: no
+	body := fmt.Sprintf("En @%d la cobertura («%s») es del %s; en @%d era del %s.", tx, neutralName(format), // idioma: no
 		percent(tenths(covered, total)), before.Tx, percent(tenths(before.LinesCovered, before.LinesTotal)))
 	s.noticeChange(ctx, p, tx, "analisis-cobertura", title, body, to)
 }

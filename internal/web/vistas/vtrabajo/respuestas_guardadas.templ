@@ -2,6 +2,7 @@ package vtrabajo
 
 import (
 	"strconv"
+	"jighub/internal/textos"
 	"jighub/internal/web/ui"
 	"jighub/internal/web/vistas/vbase"
 )
@@ -11,16 +12,16 @@ templ RepliesPage(vm RepliesVM) {
 		<div class="pagina pagina-estrecha">
 			<header class="pagina-cab">
 				<div>
-					<h1>Respuestas guardadas</h1>
-					<p>Textos que repites al comentar. En el cuadro de comentario de un issue o de una propuesta, «Respuestas guardadas» (o <kbd>Ctrl</kbd> <kbd>.</kbd>) inserta el que elijas donde está el cursor.</p>
+					<h1>{ textos.IssuesIRespTitulo.T(ctx) }</h1>
+					<p>{ textos.IssuesIRespExplicaAntes.T(ctx) } <kbd>Ctrl</kbd> <kbd>.</kbd>{ textos.IssuesIRespExplicaDespues.T(ctx) }</p>
 				</div>
 			</header>
 			@vbase.SettingsTabs("respuestas")
 			<section class="seccion" aria-labelledby="resp-lista-t">
-				<h2 id="resp-lista-t">Tus respuestas</h2>
-				<p class="mut">{ charsText(len(vm.Rows), vm.Max) } guardadas. Cada una admite Markdown, <code>{ "@nombre" }</code> y <code>#7</code> como un comentario normal, y las variables <code>{ "{autor}" }</code>, <code>{ "{yo}" }</code>, <code>{ "{proyecto}" }</code> y <code>{ "{numero}" }</code>, que se rellenan al insertarla.</p>
+				<h2 id="resp-lista-t">{ textos.IssuesIRespTus.T(ctx) }</h2>
+				<p class="mut">{ textos.IssuesIRespGuardadas.T(ctx, charsText(ctx, len(vm.Rows), vm.Max)) } <code>{ textos.IssuesIRespNombre.T(ctx) }</code> { textos.IssuesIRespY.T(ctx) } <code>#7</code> { textos.IssuesIRespComoComentario.T(ctx) } <code>{ "{autor}" }</code>, <code>{ "{yo}" }</code>, <code>{ "{proyecto}" }</code> { textos.IssuesIRespY.T(ctx) } <code>{ "{numero}" }</code>{ textos.IssuesIRespSeRellenan.T(ctx) }</p>
 				if len(vm.Rows) == 0 {
-					<p class="fila-vacia">Todavía no guardaste ninguna. Escribe la primera abajo, por ejemplo «Pedir más datos» o «Duplicado».</p>
+					<p class="fila-vacia">{ textos.IssuesIRespNinguna.T(ctx) }</p>
 				} else {
 					<ul class="filas resp-filas" role="list">
 						for _, r := range vm.Rows {
@@ -30,22 +31,22 @@ templ RepliesPage(vm RepliesVM) {
 				}
 			</section>
 			<section class="seccion" aria-labelledby="resp-nueva-t">
-				<h2 id="resp-nueva-t">Guardar una respuesta</h2>
+				<h2 id="resp-nueva-t">{ textos.IssuesIRespGuardarUna.T(ctx) }</h2>
 				if vm.Full {
-					<p class="mut">Llegaste al máximo de { strconv.Itoa(vm.Max) } respuestas. Borra alguna para guardar otra.</p>
+					<p class="mut">{ textos.IssuesIRespMaximo.T(ctx, vm.Max) }</p>
 				} else {
 					<form class="form form-ancho" method="post" action="/ajustes/respuestas" novalidate>
 						if vm.NewError != "" {
 							@ui.Flash("aviso", vm.NewError)
 						}
-						@ui.Field(ui.FieldProps{ID: "resp-nuevo-titulo", Label: "Título", Required: true, Hint: "Hasta " + strconv.Itoa(vm.MaxTitle) + " caracteres. Es lo que ves en el selector; no puede repetirse."}) {
+						@ui.Field(ui.FieldProps{ID: "resp-nuevo-titulo", Label: textos.ComunTitulo.T(ctx), Required: true, Hint: textos.IssuesIRespTituloAyuda.T(ctx, vm.MaxTitle)}) {
 							<input class="entrada" type="text" id="resp-nuevo-titulo" name="titulo" value={ vm.NewTitle } aria-describedby="resp-nuevo-titulo-ayuda" maxlength={ strconv.Itoa(vm.MaxTitle) } required autocomplete="off"/>
 						}
-						@ui.Field(ui.FieldProps{ID: "resp-nuevo-texto", Label: "Texto", Required: true, Hint: "Hasta " + strconv.Itoa(vm.MaxBody) + " caracteres."}) {
+						@ui.Field(ui.FieldProps{ID: "resp-nuevo-texto", Label: textos.IssuesIRespTexto.T(ctx), Required: true, Hint: textos.IssuesIRespTextoAyuda.T(ctx, vm.MaxBody)}) {
 							<textarea class="entrada" id="resp-nuevo-texto" name="texto" rows="5" data-enviar-con-cmd aria-describedby="resp-nuevo-texto-ayuda" maxlength={ strconv.Itoa(vm.MaxBody) } required>{ vm.NewBody }</textarea>
 						}
 						<div class="form-acciones">
-							@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Guardar respuesta", Type: "submit"})
+							@ui.Button(ui.ButtonProps{Variant: "primario", Label: textos.IssuesIRespGuardar.T(ctx), Type: "submit"})
 						</div>
 					</form>
 				}
@@ -65,26 +66,26 @@ templ replyRowView(vm RepliesVM, r ReplyRow) {
 						<small>{ r.Preview }</small>
 					</span>
 				</span>
-				<span class="fila-datos">{ charsText(r.Chars, vm.MaxBody) } caracteres</span>
-				<span class="resp-editar-etiqueta">@ui.Icon("pencil")<span>Editar</span></span>
+				<span class="fila-datos">{ textos.IssuesIRespCaracteres.T(ctx, charsText(ctx, r.Chars, vm.MaxBody)) }</span>
+				<span class="resp-editar-etiqueta">@ui.Icon("pencil")<span>{ textos.ComunEditar.T(ctx) }</span></span>
 			</summary>
 			<div class="resp-editar-cuerpo">
 				<form class="form form-ancho" method="post" action={ templ.SafeURL("/ajustes/respuestas/" + r.ID) } novalidate>
 					if vm.EditError[r.ID] != "" {
 						@ui.Flash("aviso", vm.EditError[r.ID])
 					}
-					@ui.Field(ui.FieldProps{ID: "resp-t-" + r.ID, Label: "Título", Required: true}) {
+					@ui.Field(ui.FieldProps{ID: "resp-t-" + r.ID, Label: textos.ComunTitulo.T(ctx), Required: true}) {
 						<input class="entrada" type="text" id={ "resp-t-" + r.ID } name="titulo" value={ r.Title } maxlength={ strconv.Itoa(vm.MaxTitle) } required autocomplete="off"/>
 					}
-					@ui.Field(ui.FieldProps{ID: "resp-x-" + r.ID, Label: "Texto", Required: true}) {
+					@ui.Field(ui.FieldProps{ID: "resp-x-" + r.ID, Label: textos.IssuesIRespTexto.T(ctx), Required: true}) {
 						<textarea class="entrada" id={ "resp-x-" + r.ID } name="texto" rows="5" data-enviar-con-cmd maxlength={ strconv.Itoa(vm.MaxBody) } required>{ r.Body }</textarea>
 					}
 					<div class="form-acciones">
-						@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Guardar cambios", Type: "submit", Small: true})
+						@ui.Button(ui.ButtonProps{Variant: "primario", Label: textos.IssuesIRespGuardarCambios.T(ctx), Type: "submit", Small: true})
 					</div>
 				</form>
 				<form method="post" action={ templ.SafeURL("/ajustes/respuestas/" + r.ID + "/borrar") }>
-					@ui.Button(ui.ButtonProps{Variant: "fantasma", Label: "Borrar respuesta", Icon: "trash-2", Type: "submit", Small: true, Attrs: templ.Attributes{"hx-confirm": "¿Borrar la respuesta «" + r.Title + "»? No se puede deshacer."}})
+					@ui.Button(ui.ButtonProps{Variant: "fantasma", Label: textos.IssuesIRespBorrarBoton.T(ctx), Icon: "trash-2", Type: "submit", Small: true, Attrs: templ.Attributes{"hx-confirm": textos.IssuesIRespBorrarPregunta.T(ctx, r.Title)}})
 				</form>
 			</div>
 		</details>
@@ -93,25 +94,25 @@ templ replyRowView(vm RepliesVM, r ReplyRow) {
 
 templ RepliesPickerList(vm RepliesPickerVM) {
 	if len(vm.Rows) == 0 {
-		<p class="resp-vacio">Todavía no tienes respuestas guardadas.</p>
-		<a class="resp-pie" href="/ajustes/respuestas">Guardar tu primera respuesta</a>
+		<p class="resp-vacio">{ textos.IssuesIRespVacio.T(ctx) }</p>
+		<a class="resp-pie" href="/ajustes/respuestas">{ textos.IssuesIRespPrimera.T(ctx) }</a>
 	} else {
 		@pickerRows(vm.Rows)
-		<a class="resp-pie" href="/ajustes/respuestas">Administrar respuestas guardadas</a>
+		<a class="resp-pie" href="/ajustes/respuestas">{ textos.IssuesIRespAdministrar.T(ctx) }</a>
 	}
 	if len(vm.Project) > 0 {
-		<p class="resp-vacio">Del proyecto</p>
+		<p class="resp-vacio">{ textos.IssuesIRespDelProyecto.T(ctx) }</p>
 		@pickerRows(vm.Project)
 	}
 	if vm.ProjectHref != "" {
-		<a class="resp-pie" href={ templ.SafeURL(vm.ProjectHref) }>Plantillas del proyecto</a>
+		<a class="resp-pie" href={ templ.SafeURL(vm.ProjectHref) }>{ textos.IssuesIRespPlantillasProyecto.T(ctx) }</a>
 	}
 	if len(vm.Org) > 0 {
-		<p class="resp-vacio">De la organización</p>
+		<p class="resp-vacio">{ textos.IssuesIRespDeLaOrg.T(ctx) }</p>
 		@pickerRows(vm.Org)
 	}
 	if vm.OrgHref != "" {
-		<a class="resp-pie" href={ templ.SafeURL(vm.OrgHref) }>Plantillas de la organización</a>
+		<a class="resp-pie" href={ templ.SafeURL(vm.OrgHref) }>{ textos.IssuesIRespPlantillasOrg.T(ctx) }</a>
 	}
 }
 

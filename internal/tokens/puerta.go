@@ -6,7 +6,9 @@ import (
 	"time"
 
 	"jighub/internal/authz"
+	"jighub/internal/idioma"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // La puerta de entrada: una sola comprobación de «¿puede esta cuenta entrar cambios ahora en este proyecto?». La usan los
@@ -21,7 +23,20 @@ type Veto struct {
 	// DejaPropuestas: no cierra los troncos `propuesta/...`, así que el token lleva el `land` de esos (puertaDelToken).
 	DejaPropuestas bool
 	Codigo         string // código propio de la API; vacío, `cannot_land_now`
+	// Dicho escribe Motivo en el idioma de ctx; nil: solo hay Motivo. Lo usa Decir.
+	Dicho func(context.Context) string
 }
+
+// Decir es Motivo en el idioma de ctx, para la web. La API y MCP siguen leyendo Motivo, en español.
+func (v Veto) Decir(ctx context.Context) string {
+	if v.Dicho == nil {
+		return v.Motivo
+	}
+	return v.Dicho(ctx)
+}
+
+// vetoFijo es el veto de un texto sin datos.
+func vetoFijo(t idioma.Texto) *Veto { return &Veto{Motivo: t.En(idioma.ES), Dicho: t.T} }
 
 // Freno es una regla que puede cerrar la entrada. Devuelve nil si no se opone. No escribe: se llama en cada token.
 type Freno func(ctx context.Context, actor authz.Actor, p store.Project, ahora time.Time) (*Veto, error)
@@ -37,7 +52,7 @@ func (e *Exchanger) PuedeEntrar(ctx context.Context, actor authz.Actor, p store.
 		v, err := f(ctx, actor, p, ahora)
 		if err != nil {
 			slog.WarnContext(ctx, "puerta de entrada: no se pudo comprobar", "proyecto", p.JigdProject, "error", err)
-			return &Veto{Motivo: "No se pudo comprobar si ahora se puede entrar. Vuelve a intentarlo en unos minutos."}
+			return vetoFijo(textos.CuentasTokensNoSePudoPuerta)
 		}
 		if v != nil {
 			return v

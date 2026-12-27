@@ -38,7 +38,7 @@ func (a *Authorizer) AgentSees(ctx context.Context, agent uuid.UUID, p store.Pro
 	if rls.From(ctx).Covers(rls.Scope{Org: p.OrgID}) {
 		err = check(ctx)
 	} else {
-		err = db.Seeing(ctx, p.OrgID, "authz: qué ve un agente que creó o cambió un webhook", check)
+		err = db.Seeing(ctx, p.OrgID, "authz: qué ve un agente que creó o cambió un webhook", check) // idioma: no
 	}
 	return seen && err == nil, err
 }

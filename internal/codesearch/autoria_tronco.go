@@ -25,7 +25,7 @@ type logReader interface {
 func ByAuthorInTrunk(ctx context.Context, jd TreeReader, project string, to uint64, filt Filters, files []File) (kept []File, unknown int, err error) {
 	history, ok := jd.(logReader)
 	if !ok {
-		return nil, 0, errors.New("codesearch: este lector de jig no da la historia del tronco")
+		return nil, 0, errors.New("codesearch: este lector de jig no da la historia del tronco") // idioma: no
 	}
 	wanted := map[uint64]bool{}
 	for _, f := range files {

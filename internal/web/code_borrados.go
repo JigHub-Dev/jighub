@@ -16,6 +16,7 @@ import (
 	"jighub/internal/claves"
 	"jighub/internal/jigd"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 	"jighub/internal/web/vistas/vcodigo"
 )
@@ -35,17 +36,17 @@ func (s *Server) codeDeleted(w http.ResponseWriter, r *http.Request, ref vbase.P
 	skip := 0
 	if v := r.URL.Query().Get("desde"); v != "" {
 		if skip, err = strconv.Atoi(v); err != nil || skip < 0 || skip > autoria.MaxDeletedSkip {
-			s.fail(w, r, http.StatusBadRequest, "Esa página no existe", "Vuelve a la primera página de la lista.")
+			s.fail(w, r, http.StatusBadRequest, textos.OrgBPaginaNoExiste.T(r.Context()), textos.OrgBVuelvePrimera.T(r.Context()))
 			return
 		}
 	}
 	find := strings.TrimSpace(r.URL.Query().Get("q"))
 	if len(find) > autoria.MaxDeletedFind || !utf8.ValidString(find) || strings.ContainsRune(find, 0) {
-		s.fail(w, r, http.StatusBadRequest, "Esa búsqueda no vale", "Escribe un trozo más corto de la ruta.")
+		s.fail(w, r, http.StatusBadRequest, textos.OrgBBusquedaNoVale.T(r.Context()), textos.OrgBTrozoCorto.T(r.Context()))
 		return
 	}
 	ctx := r.Context()
-	pg, err := s.projectPage(ctx, ref, u, "codigo", "Archivos borrados")
+	pg, err := s.projectPage(ctx, ref, u, "codigo", textos.OrgBArchivosBorrados.T(ctx))
 	if err != nil {
 		s.jigdFail(w, r, err)
 		return
@@ -53,12 +54,12 @@ func (s *Server) codeDeleted(w http.ResponseWriter, r *http.Request, ref vbase.P
 	upTo := pg.Status.Tip
 	p := ref.Project
 	vm := vcodigo.DeletedVM{Page: pg, L: vbase.CodeLinks{Base: ref.Base(), Tx: upTo, AtTip: true}, Path: rel, Find: find}
-	vm.Title = "Archivos borrados · " + p.Name
+	vm.Title = textos.OrgBArchivosBorrados.T(ctx) + " · " + p.Name
 	if rel != "" {
-		vm.Title = "Borrados de " + rel + " · " + p.Name
+		vm.Title = textos.OrgBBorradosDe.T(ctx, rel) + " · " + p.Name
 		vm.Crumbs = append(vm.Crumbs, s.pathCrumbs(vm.L, rel, true)...)
 	}
-	vm.Crumbs = append(vm.Crumbs, vbase.Crumb{Label: "borrados"})
+	vm.Crumbs = append(vm.Crumbs, vbase.Crumb{Label: textos.OrgBMigaBorrados.T(ctx)})
 	if !s.ensurePaths(ctx, p, upTo) {
 		vm.Pending = true
 		s.render(w, r, http.StatusOK, vcodigo.DeletedPageView(vm))
@@ -67,7 +68,7 @@ func (s *Server) codeDeleted(w http.ResponseWriter, r *http.Request, ref vbase.P
 	files, more, err := autoria.DeletedFiles(ctx, s.pool, p.ID, rel, vm.Find, int64(upTo), skip, deletedPageSize)
 	if err != nil {
 		s.logErr(r, err)
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer los borrados", "Vuelve a intentarlo en unos segundos.")
+		s.fail(w, r, http.StatusInternalServerError, textos.OrgBNoLeerBorrados.T(r.Context()), textos.OrgBIntentaSegundos.T(r.Context()))
 		return
 	}
 	cctx, cancel := context.WithTimeout(ctx, deletedMovedBudget)

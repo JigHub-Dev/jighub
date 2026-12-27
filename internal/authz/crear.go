@@ -7,7 +7,9 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"jighub/internal/idioma"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // agentMayCreate decide `project.create` para un agente. Crea donde puede quien responde por él, sin ser de la organización:
@@ -16,7 +18,7 @@ import (
 func (a *Authorizer) agentMayCreate(ctx context.Context, actor Actor, res Resource) (Decision, error) {
 	deny := func(why string) (Decision, error) { return Decision{Reason: why}, nil }
 	if actor.Token == nil {
-		return deny("un agente crea con un token que lo permita")
+		return deny(textos.OrgCRazonAgenteConToken.En(idioma.ES))
 	}
 	u, found, err := a.account(ctx, actor.ID)
 	if err != nil || !found {
@@ -28,7 +30,7 @@ func (a *Authorizer) agentMayCreate(ctx context.Context, actor Actor, res Resour
 	}
 	switch _, err := a.q.GetOrgBlockOf(ctx, store.GetOrgBlockOfParams{OrgID: res.OrgID, Roots: roots}); {
 	case err == nil:
-		return deny("la organización vetó a esta cuenta")
+		return deny(textos.OrgCRazonOrgVeto.En(idioma.ES))
 	case !errors.Is(err, pgx.ErrNoRows):
 		return Decision{}, err
 	}
@@ -40,11 +42,11 @@ func (a *Authorizer) agentMayCreate(ctx context.Context, actor Actor, res Resour
 		}
 		d, err := a.Decide(ctx, ActorOf(p), ProjectCreate, res)
 		if err != nil || !d.Allowed {
-			return Decision{Reason: "quien responde por este agente no puede crear aquí"}, err
+			return Decision{Reason: textos.OrgCRazonResponsableNoCrea.En(idioma.ES)}, err
 		}
-		return Decision{Allowed: true, Reason: "puede quien responde por él"}, nil
+		return Decision{Allowed: true, Reason: textos.OrgCRazonPuedeElResponsable.En(idioma.ES)}, nil
 	case u.ResponsibleOrgID != nil && *u.ResponsibleOrgID == res.OrgID:
-		return Decision{Allowed: true, Reason: "lo concedió su organización"}, nil
+		return Decision{Allowed: true, Reason: textos.OrgCRazonLoConcedioSuOrg.En(idioma.ES)}, nil
 	}
-	return deny("un agente de organización solo crea en la suya")
+	return deny(textos.OrgCRazonAgenteDeOrg.En(idioma.ES))
 }

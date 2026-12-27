@@ -238,16 +238,6 @@ SELECT coalesce(jsonb_agg(t), '[]'::jsonb)::jsonb AS datos FROM (
     SELECT r.title AS titulo, r.body AS texto, r.created_at AS creada FROM saved_replies r WHERE r.user_id = sqlc.arg(user_id)::uuid ORDER BY r.created_at
 ) t;
 
--- name: MisDatosVistasDeTablero :one
-SELECT coalesce(jsonb_agg(t), '[]'::jsonb)::jsonb AS datos FROM (
-    SELECT o.slug AS organizacion, b.number AS tablero, v.name AS nombre, v.layout AS tipo, v.config AS configuracion,
-           v.created_at AS creada,
-           EXISTS (SELECT 1 FROM board_view_defaults d
-                   WHERE d.board_id = v.board_id AND d.user_id = v.user_id AND d.view_id = v.id) AS por_omision
-    FROM board_user_views v JOIN boards b ON b.id = v.board_id JOIN organizations o ON o.id = b.org_id
-    WHERE v.user_id = sqlc.arg(user_id)::uuid ORDER BY v.created_at
-) t;
-
 -- name: MisDatosFiltros :one
 -- Solo los propios: los compartidos son del proyecto, que quizá ya no lee.
 SELECT coalesce(jsonb_agg(t), '[]'::jsonb)::jsonb AS datos FROM (
@@ -271,13 +261,10 @@ SELECT coalesce(jsonb_agg(t), '[]'::jsonb)::jsonb AS datos FROM (
                -- El traslado de un issue no lleva el historial de ediciones.
                AND NOT (c.subject_kind = 'issue' AND (c.role = 'description' OR c.edited_at IS NOT NULL) AND EXISTS (
                    SELECT 1 FROM issue_transfers t WHERE t.to_project_id = c.project_id AND t.to_number::text = c.subject_key))
-               -- Un issue abierto desde la discusión o el borrador de tablero de otra persona nace con su texto.
-               AND NOT (c.subject_kind = 'issue' AND c.role = 'description' AND (
-                   EXISTS (SELECT 1 FROM discussions d WHERE d.project_id = c.project_id AND d.converted_issue::text = c.subject_key
-                       AND (d.author_id IS NULL OR NOT d.author_id = ANY(sqlc.arg(ids)::uuid[])))
-                   OR EXISTS (SELECT 1 FROM board_items b JOIN issues i ON i.project_id = b.project_id AND i.number = b.issue_number
-                       WHERE b.project_id = c.project_id AND b.issue_number::text = c.subject_key AND b.added_at < i.created_at
-                       AND b.added_by NOT IN (SELECT m.handle FROM users m WHERE m.id = ANY(sqlc.arg(ids)::uuid[])))))
+               -- Un issue abierto desde la discusión de otra persona nace con su texto.
+               AND NOT (c.subject_kind = 'issue' AND c.role = 'description' AND EXISTS (
+                   SELECT 1 FROM discussions d WHERE d.project_id = c.project_id AND d.converted_issue::text = c.subject_key
+                       AND (d.author_id IS NULL OR NOT d.author_id = ANY(sqlc.arg(ids)::uuid[]))))
            ) AS solo_tuyo
     FROM conv_comments c WHERE c.author_id = ANY(sqlc.arg(ids)::uuid[]) AND NOT EXISTS (SELECT 1 FROM projects q WHERE q.id = c.project_id AND q.quarantined_at IS NOT NULL) ORDER BY c.created_at
 ) t;
@@ -319,13 +306,6 @@ SELECT coalesce(jsonb_agg(t), '[]'::jsonb)::jsonb AS datos FROM (
 SELECT coalesce(jsonb_agg(t), '[]'::jsonb)::jsonb AS datos FROM (
     SELECT n.project_id AS proyecto_id, COALESCE(NULLIF(n.trunk, ''), 'principal') AS tronco, n.incident_id AS incidente, n.body AS texto, n.created_at AS cuando, true AS solo_tuyo
     FROM incident_notes n WHERE n.author_id = ANY(sqlc.arg(ids)::uuid[]) ORDER BY n.created_at
-) t;
-
--- name: MisDatosInformesDeTablero :one
-SELECT coalesce(jsonb_agg(t), '[]'::jsonb)::jsonb AS datos FROM (
-    SELECT o.slug AS organizacion, b.number AS tablero, s.status AS estado, s.body AS texto, s.created_at AS cuando, true AS solo_tuyo
-    FROM board_status_updates s JOIN boards b ON b.id = s.board_id JOIN organizations o ON o.id = b.org_id
-    WHERE s.author_id = ANY(sqlc.arg(ids)::uuid[]) ORDER BY s.created_at
 ) t;
 
 -- name: MisDatosDespliegues :one

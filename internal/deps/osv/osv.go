@@ -109,7 +109,7 @@ func (d *DB) Match(ctx context.Context, ecosystem string, refs []Ref) (map[Ref][
 	for _, row := range rows {
 		var ranges []interval
 		if err := json.Unmarshal(row.Ranges, &ranges); err != nil {
-			return nil, fmt.Errorf("osv: tramos de %s: %w", row.ID, err)
+			return nil, fmt.Errorf("osv: tramos de %s: %w", row.ID, err) // idioma: no
 		}
 		for _, r := range byName[row.Name] {
 			version := normalizeVersion(ecosystem, r.Version)
@@ -133,11 +133,30 @@ func (d *DB) Match(ctx context.Context, ecosystem string, refs []Ref) (map[Ref][
 func (d *DB) Synced(ctx context.Context) (map[string]time.Time, error) {
 	rows, err := d.q.ListOSVSync(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("osv: estado de las descargas: %w", err)
+		return nil, fmt.Errorf("osv: estado de las descargas: %w", err) // idioma: no
 	}
 	out := make(map[string]time.Time, len(rows))
 	for _, r := range rows {
 		out[r.Ecosystem] = r.SyncedAt.Time
+	}
+	return out, nil
+}
+
+// Failure es el último intento fallido de poner al día un ecosistema que sigue sin ponerse.
+type Failure struct {
+	Ecosystem, Error string
+	At               time.Time
+}
+
+// Failures son los ecosistemas cuyo último intento falló.
+func (d *DB) Failures(ctx context.Context) ([]Failure, error) {
+	rows, err := d.q.ListOSVFailures(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("osv: fallos de las descargas: %w", err) // idioma: no
+	}
+	out := make([]Failure, len(rows))
+	for i, r := range rows {
+		out[i] = Failure{Ecosystem: r.Ecosystem, Error: r.Error, At: r.UpdatedAt.Time}
 	}
 	return out, nil
 }

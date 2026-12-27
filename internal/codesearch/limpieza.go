@@ -65,7 +65,7 @@ func (ix *Indexer) totalLimit() int64 {
 
 // totalBytes es el texto que guarda la instalación, según lo apuntado por proyecto: no recorre code_file.
 func totalBytes(ctx context.Context, db DB) (n int64, err error) {
-	ctx = rls.Maintenance(ctx, "índice de búsqueda: el tope de la instalación suma lo apuntado de los proyectos de todas las organizaciones")
+	ctx = rls.Maintenance(ctx, "índice de búsqueda: el tope de la instalación suma lo apuntado de los proyectos de todas las organizaciones") // idioma: no
 	err = db.QueryRow(ctx, `SELECT coalesce(sum(text_bytes), 0)::bigint FROM code_index_state`).Scan(&n)
 	return n, err
 }

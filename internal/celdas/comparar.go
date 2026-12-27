@@ -7,9 +7,11 @@ import (
 	"path"
 	"strings"
 
+	"jighub/internal/idioma"
 	"jighub/internal/marcado"
 	"jighub/internal/md"
 	"jighub/internal/openapi"
+	"jighub/internal/textos"
 )
 
 // KindOf es «tabla», «cuaderno» o "" si de ese archivo no hay comparación por celdas.
@@ -41,8 +43,27 @@ func Drawing(file string) string {
 
 // OtherKind es la respuesta cuando antes era otro tipo de archivo: la versión de antes no se lee como la de ahora.
 func OtherKind(file, old string) Result {
-	return Result{Kind: KindOf(file), Why: "Antes era otro tipo de archivo (" + path.Base(old) + ")."}
+	return Result{Kind: KindOf(file), Why: textos.RevisionCompararCompararOtroTipo.T(enEspanol(), path.Base(old))}
 }
+
+// WhyIn es res.Why en el idioma de ctx, para lo que se pone aquí; lo demás sale como está. Result va en español: lo lee la API.
+func WhyIn(ctx context.Context, res Result, old string) string {
+	switch res.Why {
+	case textos.RevisionCompararCompararOtroTipo.T(enEspanol(), path.Base(old)):
+		return textos.RevisionCompararCompararOtroTipo.T(ctx, path.Base(old))
+	case textos.RevisionCompararCompararNoOpenAPI.En(idioma.ES):
+		return textos.RevisionCompararCompararNoOpenAPI.T(ctx)
+	}
+	// Los de internal/comparar, que llegan aquí en español.
+	for _, t := range []idioma.Texto{textos.RevisionCompararCompararNoCorriente, textos.RevisionAgentesCeldasGrande, textos.RevisionCompararCompararMismoContenido, textos.RevisionAgentesCeldasClave} {
+		if res.Why == t.En(idioma.ES) {
+			return t.T(ctx)
+		}
+	}
+	return res.Why
+}
+
+func enEspanol() context.Context { return idioma.Con(context.Background(), string(idioma.ES)) }
 
 // asMarkdown es data como Markdown si el archivo es un reStructuredText o un AsciiDoc; nil sigue siendo «no existe».
 func asMarkdown(name string, data []byte) []byte {
@@ -59,13 +80,13 @@ func apis(ctx context.Context, old, file string, before, after []byte) Result {
 		if data == nil || !openapi.Name(name) {
 			return nil, data == nil
 		}
-		out, err := openapi.Markdown(data)
+		out, err := openapi.MarkdownCtx(ctx, data)
 		return out, err == nil
 	}
 	a, okA := read(old, before)
 	b, okB := read(file, after)
 	if !okA || !okB {
-		return Result{Kind: "documento", Why: "No se entiende como OpenAPI: compara sus líneas."}
+		return Result{Kind: "documento", Why: textos.RevisionCompararCompararNoOpenAPI.En(idioma.ES)}
 	}
 	return Documents(ctx, a, b)
 }

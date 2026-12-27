@@ -2,6 +2,8 @@
 // entero tal como se escribió (lo da …/comentarios/{id}/cita). La respuesta es la del hilo del comentario; la de una
 // descripción, el cuadro de abajo.
 
+import { tx } from './idioma.js'
+
 const AMBITO = 'article.com, [data-citable]'
 
 // Lo seleccionado dentro del texto de un solo comentario, ya como cita.
@@ -29,7 +31,7 @@ function cuadro(ambito) {
 
 function pon(ambito, cita) {
   const t = cuadro(ambito)
-  if (!t) return window.jighub?.toast('Aquí no hay un cuadro donde responder.', 'peligro')
+  if (!t) return window.jighub?.toast(tx('There is no box to reply in here.', 'Aquí no hay un cuadro donde responder.'), 'peligro')
   const antes = t.value.replace(/\s+$/, '')
   t.value = (antes ? antes + '\n\n' : '') + cita + '\n'
   t.dispatchEvent(new Event('input', { bubbles: true })) // el borrador y las sugerencias se enteran
@@ -46,7 +48,7 @@ async function entero(url) {
   } catch {
     /* sin red: se avisa abajo */
   }
-  window.jighub?.toast('No se pudo citar: recarga la página.', 'peligro')
+  window.jighub?.toast(tx('Couldn’t quote: reload the page.', 'No se pudo citar: recarga la página.'), 'peligro')
   return null
 }
 

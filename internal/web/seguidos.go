@@ -9,7 +9,9 @@ import (
 	"github.com/google/uuid"
 
 	"jighub/internal/community"
+	"jighub/internal/idioma"
 	"jighub/internal/notify"
+	"jighub/internal/store"
 	"jighub/internal/web/ui"
 )
 
@@ -48,29 +50,35 @@ func (s *Server) followDigests(ctx context.Context, now time.Time) (int, error) 
 		if err != nil {
 			continue
 		}
-		sc, err := s.activityScopeOf(ctx, u)
+		visible, _ := s.visibleProjects(ctx, &u)
+		in, err := s.com.FollowScope(ctx, actorOf(&u), u.ID, visible, followDigestDays)
 		if err != nil {
 			slog.Warn("resumen de seguidos: no se pudo leer lo que sigue", "usuario", u.Handle, "error", err)
 			continue
 		}
-		in := sc.in
-		in.Source, in.Days, in.Limit = community.FeedFollowed, followDigestDays, 500
-		items, _, err := s.com.Feed(ctx, in)
+		in.Limit = 500
+		items, err := s.com.Feed(ctx, in)
 		if err != nil {
-			slog.Warn("resumen de seguidos: no se pudo leer la actividad", "usuario", u.Handle, "error", err)
+			slog.Warn("resumen de seguidos: no se pudo leer lo que sigue", "usuario", u.Handle, "error", err)
 			continue
 		}
+		projects := make(map[uuid.UUID]store.Project, len(visible))
+		for _, p := range visible {
+			projects[p.ID] = p
+		}
+		orgs := map[uuid.UUID]string{}
 		var lines []notify.FollowLine
 		var news []notify.FollowNews
 		var named []uuid.UUID // todo proyecto que el texto nombra: quien lea el aviso tiene que alcanzarlos todos
 		lands := 0
 		for _, it := range items {
-			if it.Kind != community.ItemWork && it.Kind != community.ItemProject && it.Kind != community.ItemAnnounce && it.Kind != community.ItemRelease {
-				continue
+			p := projects[it.ProjectID]
+			slug, known := orgs[p.OrgID]
+			if !known {
+				o, _ := s.q.GetOrg(ctx, p.OrgID)
+				slug, orgs[p.OrgID] = o.Slug, o.Slug
 			}
-			p := sc.projects[it.ProjectID]
-			o := s.orgName(ctx, &sc, p.OrgID)
-			name := ui.FullName(o.Slug, p.Slug)
+			name := ui.FullName(slug, p.Slug)
 			if it.Kind == community.ItemWork {
 				lines = append(lines, notify.FollowLine{Project: name, Task: it.Task, Lands: it.Lands, Reverted: it.Reverted, Agents: it.Agents})
 				lands += it.Lands
@@ -79,15 +87,16 @@ func (s *Server) followDigests(ctx context.Context, now time.Time) (int, error) 
 			}
 			named = append(named, p.ID)
 		}
-		ev := notify.Event{Kind: notify.KindFollowDigest, Key: key, Title: "sin novedades"}
+		ev := notify.Event{Kind: notify.KindFollowDigest, Key: key, Title: "sin novedades"} // idioma: no
 		if len(lines)+len(news) > 0 {
 			var title, body string
+			suyo := idioma.Con(ctx, u.Language) // se guarda ya escrito: va en el idioma de quien lo recibe
 			if len(lines) > 0 {
-				title, body = notify.FollowDigestText(lands, len(lines), lines)
+				title, body = notify.FollowDigestText(suyo, lands, len(lines), lines)
 			}
-			ev.Title, ev.Body = notify.FollowDigestWithNews(title, body, news)
+			ev.Title, ev.Body = notify.FollowDigestWithNews(suyo, title, body, news)
 			ev.Targets = []uuid.UUID{id}
-			ev.Href = "/actividad?fuente=seguidos"
+			ev.Href = "/avisos"
 			ev.Data = map[string]any{"lands": lands, "tareas": len(lines), "semana": strconv.Itoa(year) + "-W" + strconv.Itoa(week), "proyectos": named}
 		}
 		fresh, err := hub.Publish(ctx, ev)

@@ -65,7 +65,7 @@ func (p *peticion) cambioFalta() error {
 		for _, m := range x.Missing {
 			p.di("- %s", linea(m))
 		}
-		if x.Verification == "reverted" {
+		if x.Verification == "reverted" || x.Verification == "suspect" {
 			p.di("Por qué: %s verificacion por-que %s --cambio @%s.", terminalid.Nombre, linea(p.args[0]), n10(x.Tx))
 		}
 		if x.OpenConcerns+x.OpenThreads > 0 {

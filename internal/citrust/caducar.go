@@ -69,7 +69,7 @@ func Expire(ctx context.Context, q store.Querier, az *authz.Authorizer, pol stor
 		return false, err
 	}
 	return true, audit.Record(ctx, q, audit.Event{OrgID: &pol.OrgID, Action: audit.CITrustExpired, ResourceKind: "trust_policy", ResourceID: pol.ID.String(),
-		Detail: map[string]any{"nombre": pol.Name, "motivo": "quien respondía por ella ya no puede"}})
+		Detail: map[string]any{"nombre": pol.Name, "motivo": "quien respondía por ella ya no puede"}}) // idioma: no (queda guardado en la auditoría)
 }
 
 // ExpireStale repasa las vigentes de una organización (nil: de todas; q tiene que verlas) y caduca las que ya no valen.

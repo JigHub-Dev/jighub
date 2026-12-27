@@ -28,8 +28,9 @@ import (
 type sqlCounter struct {
 	pgx.QueryTracer
 	pgxpool.AcquireTracer
-	mu sync.Mutex
-	by map[string]int
+	mu   sync.Mutex
+	by   map[string]int
+	idas int // viajes a la base: un lote es uno
 }
 
 func (c *sqlCounter) TraceQueryStart(ctx context.Context, conn *pgx.Conn, d pgx.TraceQueryStartData) context.Context {
@@ -40,12 +41,26 @@ func (c *sqlCounter) TraceQueryStart(ctx context.Context, conn *pgx.Conn, d pgx.
 		name = name[:60]
 	}
 	c.mu.Lock()
+	c.idas++
 	if c.by != nil {
 		c.by[name]++
 	}
 	c.mu.Unlock()
 	return c.QueryTracer.TraceQueryStart(ctx, conn, d)
 }
+
+// Lo que va en un lote (db.Juntas) se cuenta igual.
+func (c *sqlCounter) TraceBatchStart(ctx context.Context, conn *pgx.Conn, d pgx.TraceBatchStartData) context.Context {
+	for _, q := range d.Batch.QueuedQueries {
+		c.TraceQueryStart(ctx, conn, pgx.TraceQueryStartData{SQL: q.SQL, Args: q.Arguments})
+	}
+	c.mu.Lock()
+	c.idas -= len(d.Batch.QueuedQueries) - 1
+	c.mu.Unlock()
+	return ctx
+}
+func (*sqlCounter) TraceBatchQuery(context.Context, *pgx.Conn, pgx.TraceBatchQueryData) {}
+func (*sqlCounter) TraceBatchEnd(context.Context, *pgx.Conn, pgx.TraceBatchEndData)     {}
 
 // during devuelve las consultas hechas mientras corre f.
 func (c *sqlCounter) during(f func()) map[string]int {

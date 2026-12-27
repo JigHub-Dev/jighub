@@ -8,6 +8,7 @@ package issueimport
 import (
 	"context"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -64,6 +65,9 @@ func RewriteRefs(body string, to func(int) (string, bool)) (out string, changed 
 	return strings.Join(lines, "\n"), changed
 }
 
+// refsChunk es de cuántos issues se leen y guardan los textos a la vez.
+const refsChunk = 200
+
 // restoreRefs vuelve a enlazar los issues que se mencionan entre sí en lo que entró en esta importación.
 func (m *Manager) restoreRefs(ctx context.Context, x *run, p conv.Project, o Origin) {
 	if m.Pictures == nil || len(x.withRefs) == 0 {
@@ -71,36 +75,57 @@ func (m *Manager) restoreRefs(ctx context.Context, x *run, p conv.Project, o Ori
 	}
 	known := map[int]int{} // número del origen -> el de aquí; 0, no está
 	link := func(here int) (string, bool) { return "#" + strconv.Itoa(here), here > 0 }
-	to := func(n int) (string, bool) {
-		here, asked := known[n]
-		if !asked {
-			if len(known) >= maxRefLookups {
-				return "", false
-			}
-			st, err := m.svc.ImportStateOf(ctx, p, o.Source, n)
-			if err == nil && st.Known && !st.Moved {
-				here = st.Number
-			}
-			known[n] = here
-		}
-		return link(here)
-	}
-	for _, number := range x.withRefs {
+	to := func(n int) (string, bool) { return link(known[n]) }
+	numbers := slices.Clone(x.withRefs)
+	slices.Sort(numbers)
+	numbers = slices.Compact(numbers)
+	note, restored := refsNote(o), refsNoteRestored(o)
+	for chunk := range slices.Chunk(numbers, refsChunk) {
 		if ctx.Err() != nil {
 			return
 		}
-		texts, err := m.Pictures.ImportedTexts(ctx, p, number)
-		if err != nil {
-			continue
+		got := m.textsOf(ctx, p, chunk)
+		var texts []ImportedText
+		for _, number := range chunk {
+			list, ok := got[number]
+			if !ok {
+				var err error
+				if list, err = m.Pictures.ImportedTexts(ctx, p, number); err != nil {
+					continue
+				}
+			}
+			texts = append(texts, list...)
 		}
+		// Primero se juntan los números que nombran y se preguntan de una vez.
+		var ask []int
+		for _, t := range texts {
+			RewriteRefs(t.Body, func(n int) (string, bool) {
+				if _, asked := known[n]; !asked && len(known) < maxRefLookups {
+					known[n] = 0
+					ask = append(ask, n)
+				}
+				return "", false
+			})
+		}
+		if here, err := m.svc.ImportedHere(ctx, p, o.Source, ask); err == nil {
+			for n, h := range here {
+				known[n] = h
+			}
+		}
+		var changes []TextChange
 		for _, t := range texts {
 			body, changed := RewriteRefs(t.Body, to)
 			if changed == 0 {
 				continue
 			}
-			body = strings.Replace(body, refsNote(o), refsNoteRestored(o), 1)
-			// Si alguien lo cambió mientras tanto, se queda como está.
-			_ = m.Pictures.SetImportedText(ctx, t.ID, t.Body, body)
+			changes = append(changes, TextChange{ID: t.ID, Old: t.Body, Body: strings.Replace(body, note, restored, 1)})
+		}
+		// Si alguien cambió un texto mientras tanto, se queda como está.
+		if b, ok := m.Pictures.(BulkTexts); ok && len(changes) > 0 && b.SetImportedTexts(ctx, changes) == nil {
+			continue
+		}
+		for _, c := range changes {
+			_ = m.Pictures.SetImportedText(ctx, c.ID, c.Old, c.Body)
 		}
 	}
 }

@@ -6,6 +6,7 @@ import (
 	"net/http"
 
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 	"jighub/internal/web/vistas/vtrabajo"
 )
@@ -23,6 +24,6 @@ func (s *Server) wikiLinks(w http.ResponseWriter, r *http.Request, ref vbase.Pro
 		return
 	}
 	vm := vtrabajo.WikiLinksVM{Base: wikiBase(ref), Report: report, Edit: access.Edit}
-	vm.Page = s.wikiPage(w, r, ref, u, "Enlaces rotos", vbase.Crumb{Label: "Enlaces rotos"})
+	vm.Page = s.wikiPage(w, r, ref, u, textos.IssuesDWikiRotos.T(r.Context()), vbase.Crumb{Label: textos.IssuesDWikiRotos.T(r.Context())})
 	s.render(w, r, http.StatusOK, vtrabajo.WikiLinksView(vm))
 }

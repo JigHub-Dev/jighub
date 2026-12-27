@@ -22,6 +22,7 @@ import (
 	"jighub/internal/proposals"
 	"jighub/internal/rls"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 	"jighub/internal/web/vistas/vcodigo"
 )
@@ -38,7 +39,7 @@ func (s *Server) registerDerivados(p *http.ServeMux) {
 func (s *Server) forksPage(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	ctx := r.Context()
 	vm := vcodigo.ForksVM{Ref: ref}
-	vm.Page = s.lite(w, r, ref, u, "comunidad", "Derivados", vbase.Crumb{Label: "Comunidad", Href: ref.Base() + "/comunidad"}, vbase.Crumb{Label: "Derivados"})
+	vm.Page = s.lite(w, r, ref, u, "comunidad", textos.RevisionCompararDerivadosTitulo.T(ctx), vbase.Crumb{Label: textos.RevisionCompararDerivadosComunidad.T(ctx), Href: ref.Base() + "/comunidad"}, vbase.Crumb{Label: textos.RevisionCompararDerivadosTitulo.T(ctx)})
 	vm.Origin = s.socialFor(ctx, ref, u, 0).Origin
 	var viewer uuid.UUID
 	if u != nil {
@@ -57,7 +58,7 @@ func (s *Server) forksPage(w http.ResponseWriter, r *http.Request, ref vbase.Pro
 	}
 	vm.Total = len(ids)
 	// Las tarjetas son de los que ya pasaron authz, cada uno en su organización.
-	cards, err := s.com.CardsOf(rls.Maintenance(ctx, "derivados: tarjetas de los que quien mira puede ver"), ids)
+	cards, err := s.com.CardsOf(rls.Maintenance(ctx, "derivados: tarjetas de los que quien mira puede ver"), ids) // idioma: no
 	if err != nil {
 		s.forksUnread(w, r, err)
 		return
@@ -71,7 +72,7 @@ func (s *Server) forksPage(w http.ResponseWriter, r *http.Request, ref vbase.Pro
 // forksUnread: sin la lista no se pinta la página, que diría que no hay derivados.
 func (s *Server) forksUnread(w http.ResponseWriter, r *http.Request, err error) {
 	s.logErr(r, err)
-	s.fail(w, r, http.StatusInternalServerError, "No pudimos leer los derivados", "Vuelve a cargar la página en un momento.")
+	s.fail(w, r, http.StatusInternalServerError, textos.RevisionCompararDerivadosNoLeimos.T(r.Context()), textos.RevisionCompararDerivadosRecarga.T(r.Context()))
 }
 
 // forkNetwork dice en cada tarjeta cuántos cambios del original le faltan a ese derivado. cards ya pasaron authz y van en el
@@ -109,18 +110,15 @@ func (s *Server) forkNetwork(ctx context.Context, vm *vcodigo.ForksVM, cards []c
 		if n == 0 {
 			vm.UpToDate++
 		}
-		vm.Forks[i].Upstream = upstreamText(n)
+		vm.Forks[i].Upstream = upstreamText(ctx, n)
 	}
 }
 
-func upstreamText(behind int) string {
+func upstreamText(ctx context.Context, behind int) string {
 	if behind == 0 {
-		return "Al día"
+		return textos.RevisionCompararDerivadosAlDia.T(ctx)
 	}
-	if behind == 1 {
-		return "Le falta 1 cambio"
-	}
-	return "Le faltan " + vbase.Plural(behind, "cambio", "cambios")
+	return textos.RevisionCompararDerivadosFaltan.T(ctx, behind)
 }
 
 // canViewThere y canWriteThere deciden con los permisos de la organización del proyecto, sea cual sea la de la petición: en
@@ -148,7 +146,7 @@ func (s *Server) derivableOrgs(ctx context.Context, u store.User) []store.Organi
 	var out []store.Organization
 	// Solo donde la cuenta es miembro, también si administra la instalación: crear lo pide siempre, y preguntar por cada
 	// organización del sitio costaba segundos por página.
-	mine, err := s.q.ListMemberOrgs(rls.Maintenance(ctx, "crear y derivar: las organizaciones de la cuenta"), u.ID)
+	mine, err := s.q.ListMemberOrgs(rls.Maintenance(ctx, "crear y derivar: las organizaciones de la cuenta"), u.ID) // idioma: no
 	if err != nil {
 		slog.ErrorContext(ctx, "no se pudieron leer las organizaciones de la cuenta", "usuario", u.Handle, "error", err)
 		return nil
@@ -174,7 +172,7 @@ func (s *Server) forkForm(w http.ResponseWriter, r *http.Request, ref vbase.Proj
 	}
 	ctx := r.Context()
 	if !s.canDerive(ctx, *u, ref) {
-		s.fail(w, r, http.StatusForbidden, "Derivar un proyecto no público pide permiso de escritura", "Pídeselo a quien lo mantiene.")
+		s.fail(w, r, http.StatusForbidden, textos.RevisionCompararDerivadosPideEscritura.T(ctx), textos.RevisionCompararDerivadosPideselo.T(ctx))
 		return
 	}
 	orgs := s.orgChoices(ctx, *u, "")
@@ -182,13 +180,13 @@ func (s *Server) forkForm(w http.ResponseWriter, r *http.Request, ref vbase.Proj
 		orgs = slices.DeleteFunc(orgs, func(o vbase.OrgChoice) bool { return o.Slug != ref.Org.Slug })
 	}
 	vm := vcodigo.ForkFormVM{Ref: ref, Orgs: orgs, Slug: ref.Project.Slug, Name: ref.Project.Name}
-	vm.Page = s.lite(w, r, ref, u, "comunidad", "Derivar", vbase.Crumb{Label: "Comunidad", Href: ref.Base() + "/comunidad"}, vbase.Crumb{Label: "Derivar"})
+	vm.Page = s.lite(w, r, ref, u, "comunidad", textos.RevisionCompararDerivadosDerivar.T(ctx), vbase.Crumb{Label: textos.RevisionCompararDerivadosComunidad.T(ctx), Href: ref.Base() + "/comunidad"}, vbase.Crumb{Label: textos.RevisionCompararDerivadosDerivar.T(ctx)})
 	// En la organización del original su nombre ya está ocupado: se propone otro.
 	if sel := slices.IndexFunc(orgs, func(o vbase.OrgChoice) bool { return o.Selected }); len(orgs) > 0 && orgs[max(sel, 0)].Slug == ref.Org.Slug {
 		vm.Slug = ref.Project.Slug + "-" + u.Handle
 	}
 	if len(orgs) == 0 && ref.Project.Visibility == authz.VisPublic {
-		how := " Para cambiar algo no hace falta derivar: puedes proponerlo directamente."
+		how := " " + textos.RevisionCompararDerivadosProponer.T(ctx)
 		if vbase.ReceiveOnly(r.Context()) {
 			how = " " + authz.ReceiveOnlyProposalPhrase
 		}
@@ -208,26 +206,26 @@ func (s *Server) forkPost(w http.ResponseWriter, r *http.Request, ref vbase.Proj
 		return
 	}
 	if !s.canDerive(ctx, *u, ref) {
-		s.fail(w, r, http.StatusForbidden, "Derivar un proyecto no público pide permiso de escritura", "Pídeselo a quien lo mantiene.")
+		s.fail(w, r, http.StatusForbidden, textos.RevisionCompararDerivadosPideEscritura.T(ctx), textos.RevisionCompararDerivadosPideselo.T(ctx))
 		return
 	}
 	org, err := s.q.GetOrgBySlug(ctx, formVal(r, "org"))
 	// El origen se leyó arriba con su contexto; lo del destino (permisos, cuota, alta, auditoría) va con el suyo.
 	dest := rls.WithOrg(ctx, org.ID)
 	if err != nil || !s.authz.Can(dest, authz.ActorOf(*u), authz.OrgProjectCreate, authz.OrgRes(org.ID)) {
-		s.finish(w, r, to, errString("No puedes crear proyectos en esa organización."), "")
+		s.finish(w, r, to, errString(textos.RevisionCompararDerivadosNoPuedesCrear.T(ctx)), "")
 		return
 	}
 	var tx int64
 	if v := strings.TrimPrefix(formVal(r, "corte"), "@"); v != "" {
 		if tx, err = strconv.ParseInt(v, 10, 64); err != nil || tx < 1 {
-			s.finish(w, r, to, errString("El corte es un número de @N, por ejemplo 40. Vacío usa la punta."), "")
+			s.finish(w, r, to, errString(textos.RevisionCompararDerivadosCorte.T(ctx)), "")
 			return
 		}
 	}
 	list, err := s.jd.ProjectList(ctx)
 	if _, busy := queuedIfBusy(err); err != nil && !busy {
-		s.finish(w, r, to, copyError(err), "")
+		s.finish(w, r, to, copyError(ctx, err), "")
 		return
 	}
 	in := community.DeriveInput{Origin: ref.Project, Target: org, Slug: formVal(r, "nombre"), Name: formVal(r, "titulo"), OriginTx: tx, JigdProjects: list.Projects, By: u.ID}
@@ -249,9 +247,9 @@ func (s *Server) forkPost(w http.ResponseWriter, r *http.Request, ref vbase.Proj
 	case community.IsUser(err):
 		s.finish(w, r, to, comErr(err), "")
 	case err != nil:
-		s.finish(w, r, to, copyError(err), "")
+		s.finish(w, r, to, copyError(ctx, err), "")
 	default:
-		s.finish(w, r, "/"+org.Slug+"/"+p.Slug+"/derivados", nil, "Derivado creado: jig copió el proyecto con su historia. Nace privado y sin verificar.")
+		s.finish(w, r, "/"+org.Slug+"/"+p.Slug+"/derivados", nil, textos.RevisionCompararDerivadosCreado.T(ctx))
 	}
 }
 
@@ -261,13 +259,13 @@ func (s *Server) jigdName(org store.Organization, slug string) string {
 }
 
 // copyError traduce lo que jig contesta a `project_copy` en un mensaje que la persona entiende.
-func copyError(err error) error {
+func copyError(ctx context.Context, err error) error {
 	var je *jigd.Error
 	switch {
 	case errors.Is(err, espacio.ErrUnmeasured):
-		return errString("No se pudo comprobar el espacio porque jig no responde. Inténtalo de nuevo en un momento.")
+		return errString(textos.RevisionCompararDerivadosSinEspacio.T(ctx))
 	case errors.As(err, &je):
-		return errString("No se pudo copiar el proyecto. " + jigd.Plain(err))
+		return errString(textos.RevisionCompararDerivadosNoCopio.T(ctx, jigd.Plain(err)))
 	}
 	return err
 }

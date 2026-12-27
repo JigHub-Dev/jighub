@@ -7,7 +7,6 @@ package conv
 import (
 	"context"
 	"errors"
-	"fmt"
 	"strconv"
 	"time"
 
@@ -15,8 +14,11 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"jighub/internal/authz"
+	"jighub/internal/db"
+	"jighub/internal/idioma"
 	"jighub/internal/secciones"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // SavedLaterMax es lo más que una cuenta guarda de un proyecto.
@@ -30,9 +32,9 @@ const (
 
 var (
 	// ErrSavedLaterMissing es una discusión o una página que no está o que está oculta.
-	ErrSavedLaterMissing = errors.New("no existe eso que guardar")
+	ErrSavedLaterMissing = idioma.NuevoError(textos.IssuesDConvNadaQueGuardar)
 	// ErrSavedLaterFull es el tope por proyecto.
-	ErrSavedLaterFull = fmt.Errorf("ya guardaste %d cosas de este proyecto para después: quita alguna", SavedLaterMax)
+	ErrSavedLaterFull = idioma.NuevoError(counted(textos.IssuesDConvGuardadosLleno, SavedLaterMax))
 )
 
 // SavedLaterItem es algo guardado. De una discusión, Number es su número; de una página, Slug es su dirección.
@@ -134,7 +136,7 @@ func (s *Service) IsSavedLater(ctx context.Context, project, userID uuid.UUID, k
 			WHERE f.project_id = $1 AND f.user_id = $2 AND p.slug = $3 AND p.deleted_at IS NULL)`
 	}
 	var on bool
-	err := s.pool.QueryRow(ctx, query, project, userID, key).Scan(&on)
+	err := db.Joined{Pool: s.pool}.QueryRow(ctx, query, project, userID, key).Scan(&on)
 	return on, err
 }
 

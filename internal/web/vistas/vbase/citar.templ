@@ -1,21 +1,24 @@
 package vbase
 
-import "jighub/internal/web/ui"
+import (
+	"jighub/internal/web/ui"
+	"jighub/internal/textos"
+)
 
 templ CitePageView(vm CitationVM) {
 	@ui.Shell(ShellProps(ctx, vm.Page, "")) {
 		<div class="pagina pagina-estrecha">
 			<header class="pagina-cab">
 				<div>
-					<h1>Cómo citar</h1>
-					<p>Sale del archivo <a class="mono" href={ templ.SafeURL(vm.Ref.Base() + "/archivo/" + vm.Path) }>{ vm.Path }</a>, que escribe quien mantiene el proyecto.</p>
+					<h1>{ textos.RevisionAgentesCitarTitulo.T(ctx) }</h1>
+					<p>{ textos.RevisionAgentesCitarSaleDe.T(ctx) } <a class="mono" href={ templ.SafeURL(vm.Ref.Base() + "/archivo/" + vm.Path) }>{ vm.Path }</a>, { textos.RevisionAgentesCitarEscribe.T(ctx) }</p>
 				</div>
 			</header>
 			if vm.Error != "" {
-				@ui.EmptyState("No se pudo armar la cita", vm.Error, nil)
+				@ui.EmptyState(textos.RevisionAgentesCitarNoArmada.T(ctx), vm.Error, nil)
 			} else {
 				<section class="seccion" aria-labelledby="cita-t">
-					<h2 id="cita-t">Texto</h2>
+					<h2 id="cita-t">{ textos.RevisionAgentesCitarTexto.T(ctx) }</h2>
 					<p>{ vm.Text }</p>
 				</section>
 				<section class="seccion" aria-labelledby="bib-t">

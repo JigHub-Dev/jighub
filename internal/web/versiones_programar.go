@@ -18,19 +18,21 @@ import (
 	"jighub/internal/auth"
 	"jighub/internal/authz"
 	"jighub/internal/community"
+	"jighub/internal/idioma"
 	"jighub/internal/notify"
 	"jighub/internal/releases"
 	"jighub/internal/rls"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/tokens"
 	"jighub/internal/web/vistas/vbase"
 )
 
 func init() {
-	flashTexts["version-programada"] = [2]string{"ok", "Quedó programada: se publica sola a esa hora si para entonces todavía puedes publicarla."}
-	flashTexts["version-desprogramada"] = [2]string{"ok", "Se canceló la publicación programada."}
-	vbase.AuditLabels["release.schedule"] = "Programó la publicación de una versión"
-	vbase.AuditLabels["release.unschedule"] = "Canceló la publicación programada de una versión"
+	avisoDeIssues("version-programada", "ok", textos.EntregaEProgramadaOk)
+	avisoDeIssues("version-desprogramada", "ok", textos.EntregaEDesprogramadaOk)
+	vbase.AuditText("release.schedule", textos.EntregaEAudProgramo)
+	vbase.AuditText("release.unschedule", textos.EntregaEAudCancelo)
 }
 
 // relSchedule pone o quita la hora de un borrador (`POST /{org}/{proj}/versiones/{tag}/programar`).
@@ -44,7 +46,7 @@ func (s *Server) relSchedule(w http.ResponseWriter, r *http.Request, ref vbase.P
 	} else {
 		at, bad := time.Parse(vbase.AnnounceInput, r.FormValue("hora"))
 		if bad != nil {
-			s.relRender(w, r, ref, &u, "Pon la fecha y la hora en que se publica (UTC).", http.StatusUnprocessableEntity)
+			s.relRender(w, r, ref, &u, textos.EntregaEPonFecha.T(ctx), http.StatusUnprocessableEntity)
 			return
 		}
 		with := releases.ScheduledWith{By: u.ID, CloseMilestone: r.FormValue("cerrar_hito") == "1"}
@@ -58,7 +60,7 @@ func (s *Server) relSchedule(w http.ResponseWriter, r *http.Request, ref vbase.P
 				with.Session = &id
 			case !errors.Is(serr, pgx.ErrNoRows):
 				s.logErr(r, serr)
-				s.relRender(w, r, ref, &u, "No pudimos leer tu sesión. No quedó programada: prueba otra vez.", http.StatusInternalServerError)
+				s.relRender(w, r, ref, &u, textos.EntregaESesionNoLeida.T(ctx), http.StatusInternalServerError)
 				return
 			}
 		}
@@ -70,14 +72,14 @@ func (s *Server) relSchedule(w http.ResponseWriter, r *http.Request, ref vbase.P
 		if releases.IsForbidden(err) {
 			status = http.StatusForbidden
 		}
-		s.relRender(w, r, ref, &u, err.Error(), status)
+		s.relRender(w, r, ref, &u, textos.EntregaAMensaje(ctx, err), status)
 		return
 	case errors.Is(err, releases.ErrNotFound):
 		s.notFound(w, r)
 		return
 	case err != nil:
 		s.logErr(r, err)
-		s.fail(w, r, http.StatusInternalServerError, "No se guardó", "No pudimos guardar la publicación programada.")
+		s.fail(w, r, http.StatusInternalServerError, textos.EntregaENoSeGuardo.T(ctx), textos.EntregaEProgramacionNoGuardada.T(ctx))
 		return
 	}
 	action, flash := "release.schedule", "version-programada"
@@ -96,21 +98,21 @@ func (s *Server) RunScheduledReleases(ctx context.Context) error {
 	if s.rels == nil {
 		return nil
 	}
-	due, err := s.rels.DueReleases(rls.Maintenance(ctx, "versiones programadas: las que ya tocan"), time.Now())
+	due, err := s.rels.DueReleases(rls.Maintenance(ctx, "versiones programadas: las que ya tocan"), time.Now()) // idioma: no (error interno o etiqueta de la base)
 	if err != nil {
 		return err
 	}
 	var errs []error
 	for _, d := range due {
 		if err := s.publishDue(ctx, d); err != nil {
-			errs = append(errs, fmt.Errorf("versión %s: %w", d.Tag, err))
+			errs = append(errs, fmt.Errorf("versión %s: %w", d.Tag, err)) // idioma: no (error interno o etiqueta de la base)
 		}
 	}
 	return errors.Join(errs...)
 }
 
 func (s *Server) publishDue(ctx context.Context, d releases.Due) error {
-	p, err := s.q.GetProjectByID(rls.Maintenance(ctx, "versiones programadas: el proyecto del borrador"), d.ProjectID)
+	p, err := s.q.GetProjectByID(rls.Maintenance(ctx, "versiones programadas: el proyecto del borrador"), d.ProjectID) // idioma: no (error interno o etiqueta de la base)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil
 	}
@@ -147,15 +149,15 @@ func (s *Server) publishDue(ctx context.Context, d releases.Due) error {
 		return err
 	}
 	if err := s.rels.StartBuild(p, rel, s.relMtime(ctx, p, rel.Tx)); err != nil {
-		s.tellScheduler(ctx, ref, u, rel.Tag, "Publicada "+rel.Tag+", pero sin sus archivos", "No se pudieron preparar los archivos. Pídelos desde la página de la versión.",
+		s.tellScheduler(ctx, ref, u, rel.Tag, func(ctx context.Context) string { return textos.EntregaESinArchivos.T(ctx, rel.Tag) }, textos.EntregaEArchivosNo.T,
 			"version-programada-archivos:"+rel.ID.String())
 	}
 	detail := map[string]any{"tag": rel.Tag, "proyecto": p.Slug, "programada": true}
 	if rel.CloseMilestone {
 		title, err := s.closeReleaseMilestone(ctx, ref, u, rel.Tag)
 		if err != nil { // la versión ya salió: el hito se queda abierto y se dice a quien la programó
-			slog.WarnContext(ctx, "versiones programadas: no se cerró el hito", "proyecto", p.Slug, "versión", rel.Tag, "error", err)
-			s.tellScheduler(ctx, ref, u, rel.Tag, "Publicada "+rel.Tag+", pero su hito sigue abierto", "No se pudo cerrar el hito al publicar. Ciérralo desde Hitos.",
+			slog.WarnContext(ctx, "versiones programadas: no se cerró el hito", "proyecto", p.Slug, "versión", rel.Tag, "error", err) // idioma: no (registro)
+			s.tellScheduler(ctx, ref, u, rel.Tag, func(ctx context.Context) string { return textos.EntregaEHitoAbierto.T(ctx, rel.Tag) }, textos.EntregaEHitoNoCerrado.T,
 				"version-programada-hito:"+rel.ID.String())
 		} else if title != "" {
 			detail["hito_cerrado"] = title
@@ -172,23 +174,23 @@ func (s *Server) scheduledAs(ctx context.Context, ref vbase.ProjectRef, with rel
 	u, err := s.q.GetUser(ctx, with.By)
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
-		return ctx, store.User{}, "la cuenta que lo programó ya no existe", nil
+		return ctx, store.User{}, "la cuenta que lo programó ya no existe", nil // idioma: no (se guarda en la versión; textos.EntregaEGuardado lo traduce)
 	case err != nil:
-		return ctx, u, "", err
+		return ctx, u, "", err // idioma: no (se guarda en la versión; textos.EntregaEGuardado lo traduce)
 	case u.DisabledAt.Valid:
-		return ctx, u, "la cuenta que lo programó está desactivada", nil
+		return ctx, u, "la cuenta que lo programó está desactivada", nil // idioma: no (se guarda en la versión; textos.EntregaEGuardado lo traduce)
 	}
 	if with.Session != nil {
 		in, seen, alive, err := s.autoMergeSession(ctx, u, *with.Session)
 		if err != nil {
-			return ctx, u, "", err
+			return ctx, u, "", err // idioma: no (se guarda en la versión; textos.EntregaEGuardado lo traduce)
 		}
 		if alive {
 			ctx, u = in, seen
 		} else if ref.Org.RequireSso {
-			return ctx, u, "la sesión con la que se programó se cerró y la organización exige SSO", nil
+			return ctx, u, "la sesión con la que se programó se cerró y la organización exige SSO", nil // idioma: no (se guarda en la versión; textos.EntregaEGuardado lo traduce)
 		} else if ref.Org.SessionMaxHours > 0 {
-			return ctx, u, "la sesión con la que se programó se cerró y la organización limita cuánto vale una sesión", nil
+			return ctx, u, "la sesión con la que se programó se cerró y la organización limita cuánto vale una sesión", nil // idioma: no (se guarda en la versión; textos.EntregaEGuardado lo traduce)
 		}
 	}
 	actor := authz.ActorOf(u)
@@ -196,47 +198,47 @@ func (s *Server) scheduledAs(ctx context.Context, ref vbase.ProjectRef, with rel
 		tok, err := s.q.GetToken(ctx, *with.Token)
 		switch {
 		case errors.Is(err, pgx.ErrNoRows):
-			return ctx, u, "la credencial con la que se programó ya no existe", nil
+			return ctx, u, "la credencial con la que se programó ya no existe", nil // idioma: no (se guarda en la versión; textos.EntregaEGuardado lo traduce)
 		case err != nil:
-			return ctx, u, "", err
+			return ctx, u, "", err // idioma: no (se guarda en la versión; textos.EntregaEGuardado lo traduce)
 		case tok.UserID != u.ID || tok.RevokedAt.Valid:
-			return ctx, u, "el token con el que se programó está revocado", nil
+			return ctx, u, "el token con el que se programó está revocado", nil // idioma: no (se guarda en la versión; textos.EntregaEGuardado lo traduce)
 		case tok.ExpiresAt.Valid && !tok.ExpiresAt.Time.After(time.Now()):
-			return ctx, u, "el token con el que se programó venció", nil
+			return ctx, u, "el token con el que se programó venció", nil // idioma: no (se guarda en la versión; textos.EntregaEGuardado lo traduce)
 		}
 		actor = actor.WithToken(tokens.ScopeOf(tok))
 	}
 	ctx = authz.WithActor(ctx, func() authz.Actor { return actor })
 	p := ref.Project
 	if p.ArchivedAt.Valid {
-		return ctx, u, "el proyecto está archivado", nil
+		return ctx, u, "el proyecto está archivado", nil // idioma: no (se guarda en la versión; textos.EntregaEGuardado lo traduce)
 	}
 	if s.com != nil {
 		blocked, err := s.com.BlockedInProject(ctx, p.ID, u)
 		if err != nil {
-			return ctx, u, "", err
+			return ctx, u, "", err // idioma: no (se guarda en la versión; textos.EntregaEGuardado lo traduce)
 		}
 		if blocked {
-			return ctx, u, "la cuenta está bloqueada en el proyecto", nil
+			return ctx, u, "la cuenta está bloqueada en el proyecto", nil // idioma: no (se guarda en la versión; textos.EntregaEGuardado lo traduce)
 		}
 		if err := s.com.CheckOrgBlock(ctx, p, u); community.IsUser(err) {
 			return ctx, u, err.Error(), nil
 		} else if err != nil {
-			return ctx, u, "", err
+			return ctx, u, "", err // idioma: no (se guarda en la versión; textos.EntregaEGuardado lo traduce)
 		}
 	}
 	d, err := s.authz.Decide(ctx, actor, authz.ProjectLand, authz.ProjectRes(p))
 	if err != nil {
-		return ctx, u, "", err
+		return ctx, u, "", err // idioma: no (se guarda en la versión; textos.EntregaEGuardado lo traduce)
 	}
 	if !d.Allowed {
-		why := "@" + u.Handle + " ya no puede publicar versiones en este proyecto"
+		why := "@" + u.Handle + " ya no puede publicar versiones en este proyecto" // idioma: no (se guarda en la versión; textos.EntregaEGuardado lo traduce)
 		if d.Reason != "" {
-			why += " (" + d.Reason + ")"
+			why += " (" + d.Reason + ")" // idioma: no (se guarda en la versión; textos.EntregaEGuardado lo traduce)
 		}
 		return ctx, u, why, nil
 	}
-	return ctx, u, "", nil
+	return ctx, u, "", nil // idioma: no (se guarda en la versión; textos.EntregaEGuardado lo traduce)
 }
 
 // dropScheduled quita la hora, guarda el motivo en el borrador y avisa a quien lo programó (o a quien responde por el agente).
@@ -244,12 +246,13 @@ func (s *Server) dropScheduled(ctx context.Context, ref vbase.ProjectRef, d rele
 	if err := s.rels.GiveUp(ctx, d, why); err != nil {
 		return err
 	}
-	s.tellScheduler(ctx, ref, u, d.Tag, "No se publicó la versión "+d.Tag, vbase.Capitalize(why)+".", fmt.Sprintf("version-programada:%s:%d", d.ID, d.At.Unix()))
+	s.tellScheduler(ctx, ref, u, d.Tag, func(ctx context.Context) string { return textos.EntregaENoSePublico.T(ctx, d.Tag) },
+		func(ctx context.Context) string { return vbase.Capitalize(textos.EntregaEGuardado(ctx, why)) + "." }, fmt.Sprintf("version-programada:%s:%d", d.ID, d.At.Unix()))
 	return nil
 }
 
 // tellScheduler avisa de lo que pasó a la hora a quien lo programó (o a quien responde por el agente).
-func (s *Server) tellScheduler(ctx context.Context, ref vbase.ProjectRef, u store.User, tag, title, body, key string) {
+func (s *Server) tellScheduler(ctx context.Context, ref vbase.ProjectRef, u store.User, tag string, title, body textos.EntregaAFrase, key string) {
 	if u.ID == uuid.Nil || s.vivo.hub == nil {
 		return
 	}
@@ -257,10 +260,14 @@ func (s *Server) tellScheduler(ctx context.Context, ref vbase.ProjectRef, u stor
 	if u.Kind == "agent" && u.ResponsibleUserID != nil {
 		to = *u.ResponsibleUserID
 	}
+	in := ctx // el aviso va en el idioma de quien lo recibe
+	if recipient, err := s.q.GetUser(ctx, to); err == nil {
+		in = idioma.Con(ctx, recipient.Language)
+	}
 	if _, err := s.vivo.hub.Publish(ctx, notify.Event{
 		Project: ref.Project, OrgSlug: ref.Org.Slug, Kind: notify.KindDecision, Targets: []uuid.UUID{to}, Subject: "version-" + tag,
-		Title: title, Body: body, Href: ref.Base() + "/versiones/" + tag, Key: key,
+		Title: title(in), Body: body(in), Href: ref.Base() + "/versiones/" + tag, Key: key,
 	}); err != nil {
-		slog.WarnContext(ctx, "versiones programadas: no se pudo avisar", "proyecto", ref.Project.Slug, "versión", tag, "error", err)
+		slog.WarnContext(ctx, "versiones programadas: no se pudo avisar", "proyecto", ref.Project.Slug, "versión", tag, "error", err) // idioma: no (registro)
 	}
 }

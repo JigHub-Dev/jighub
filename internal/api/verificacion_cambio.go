@@ -8,7 +8,6 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
-	"time"
 
 	"jighub/internal/campoerr"
 	"jighub/internal/jigd"
@@ -137,17 +136,9 @@ func (a *API) whyFate(w http.ResponseWriter, r *http.Request, c caller, org stor
 
 // whyRunLog es el final del registro de la corrida runID; nil si jig ya no lo guarda.
 func (a *API) whyRunLog(r *http.Request, p store.Project, runID uint64) (*whyLogJSON, error) {
-	runs, err := a.t.JD.RunsOutputFrom(r.Context(), p.JigdProject, whyRunSlack, runID+1)
-	if err != nil {
+	l, err := a.t.JD.RunLog(r.Context(), p.JigdProject, runID, whyLogLimit(r))
+	if err != nil || l == nil {
 		return nil, err
 	}
-	for _, run := range runs.Runs {
-		if run.RunID != runID || run.Output == nil || *run.Output == "" {
-			continue
-		}
-		text, cut := logTail(*run.Output, whyLogLimit(r))
-		return &whyLogJSON{RunID: run.RunID, Tip: run.Tip, FinishedAt: time.UnixMilli(run.FinishedMs).UTC(), Text: text,
-			Truncated: cut || len(*run.Output) >= 64<<10}, nil
-	}
-	return nil, nil
+	return &whyLogJSON{RunID: l.RunID, Tip: l.Tip, FinishedAt: l.FinishedAt, Text: l.Text, Truncated: l.Truncated}, nil
 }

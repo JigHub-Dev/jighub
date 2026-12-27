@@ -6,15 +6,17 @@ import (
 	"net/http"
 
 	"jighub/internal/analysis"
+	"jighub/internal/idioma"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 
 	"github.com/google/uuid"
 	"jighub/internal/web/vistas/vbase"
 )
 
 func init() {
-	flashTexts["analisis-lote"] = [2]string{"ok", "Resultados descartados."}
-	flashTexts["analisis-marca"] = [2]string{"aviso", "Marca entre 1 y 100 resultados."}
+	flashTexts["analisis-lote"] = [2]string{"ok", textos.CodigoAnalisisFlashLote.En(idioma.ES)}
+	flashTexts["analisis-marca"] = [2]string{"aviso", textos.CodigoAnalisisFlashMarca.En(idioma.ES)}
 }
 
 func (s *Server) analysisDismissMany(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u store.User) {

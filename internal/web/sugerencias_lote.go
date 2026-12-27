@@ -17,21 +17,19 @@ import (
 	"jighub/internal/authz"
 	"jighub/internal/conv"
 	"jighub/internal/escritura"
+	"jighub/internal/idioma"
 	"jighub/internal/md"
 	"jighub/internal/proposals"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 	"jighub/internal/web/vistas/vtrabajo"
 )
 
 func init() {
-	for k, v := range map[string][2]string{
-		"sugerencias-version": {"ok", "Sugerencias aplicadas en una versión nueva de la propuesta."},
-		"sugerencias-tronco":  {"ok", "Sugerencias aplicadas: este es el cambio que entró."},
-		"sugerencias-espera":  {"ok", "Las sugerencias tocan una zona protegida: quedaron esperando aprobación y entrarán cuando alguien las apruebe."},
-	} {
-		flashTexts[k] = v
-	}
+	issuesImportarFlash("sugerencias-version", "ok", textos.IssuesISugLoteVersion)
+	issuesImportarFlash("sugerencias-tronco", "ok", textos.IssuesISugLoteTronco)
+	issuesImportarFlash("sugerencias-espera", "ok", textos.IssuesISugLoteEspera)
 }
 
 // openSuggestions son las sugerencias sin resolver de la conversación sub, un elemento por bloque.
@@ -69,11 +67,11 @@ func suggestionItem(root conv.Comment, original string, lines []string, back str
 // comentarios con varios bloques, que se eligen a mano.
 func (s *Server) renderSuggestions(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u store.User, sub conv.Subject, vm vtrabajo.SuggestionsVM, picked []string, status int) {
 	ctx := r.Context()
-	active, title := "tronco", "Aplicar sugerencias de "+sub.Key
-	crumbs := []vbase.Crumb{{Label: "@" + sub.Key, Href: vm.Back}, {Label: "Sugerencias"}}
+	active, title := "tronco", textos.IssuesISugAplicarDe.T(ctx, sub.Key)
+	crumbs := []vbase.Crumb{{Label: "@" + sub.Key, Href: vm.Back}, {Label: textos.IssuesISugMiga.T(ctx)}}
 	if vm.Version > 0 {
-		active, title = "propuestas", "Aplicar sugerencias de #"+sub.Key
-		crumbs = []vbase.Crumb{{Label: "Propuestas", Href: ref.Base() + "/propuestas"}, {Label: "#" + sub.Key, Href: vm.Back}, {Label: "Sugerencias"}}
+		active, title = "propuestas", textos.IssuesISugAplicarDe.T(ctx, "#"+sub.Key)
+		crumbs = []vbase.Crumb{{Label: textos.IssuesISugPropuestas.T(ctx), Href: ref.Base() + "/propuestas"}, {Label: "#" + sub.Key, Href: vm.Back}, {Label: textos.IssuesISugMiga.T(ctx)}}
 	}
 	pg, err := s.projectPage(ctx, ref, &u, active, title, crumbs...)
 	if err != nil {
@@ -116,19 +114,19 @@ func (s *Server) suggestionsOpen(w http.ResponseWriter, r *http.Request, ref vba
 		return false
 	}
 	if ref.Project.ArchivedAt.Valid {
-		s.fail(w, r, http.StatusForbidden, "Este proyecto está archivado", "Un proyecto archivado es de solo lectura.")
+		s.fail(w, r, http.StatusForbidden, textos.IssuesISugArchivado.T(r.Context()), textos.IssuesISugSoloLectura.T(r.Context()))
 		return false
 	}
 	return true
 }
 
-func (s *Server) propSuggestionsVM(ref vbase.ProjectRef, pr proposals.Proposal) vtrabajo.SuggestionsVM {
+func (s *Server) propSuggestionsVM(ctx context.Context, ref vbase.ProjectRef, pr proposals.Proposal) vtrabajo.SuggestionsVM {
 	vm := vtrabajo.SuggestionsVM{Back: ref.Base() + "/propuestas/" + strconv.Itoa(pr.Number), Version: pr.Rev}
 	switch {
 	case pr.State != proposals.StateOpen:
-		vm.Blocked = "La propuesta ya no está abierta: no admite versiones nuevas."
+		vm.Blocked = textos.IssuesISugYaNoAbierta.T(ctx)
 	case pr.PendingApproval != "":
-		vm.Blocked = "La propuesta espera la aprobación de una zona protegida: no admite versiones nuevas hasta que se decida."
+		vm.Blocked = textos.IssuesISugEsperaAprobacion.T(ctx)
 	}
 	return vm
 }
@@ -145,7 +143,7 @@ func (s *Server) propSuggestions(w http.ResponseWriter, r *http.Request, ref vba
 		s.deny(w, r, ref)
 		return
 	}
-	s.renderSuggestions(w, r, ref, *u, propSubject(s, r.Context(), ref, pr.Number), s.propSuggestionsVM(ref, pr), r.URL.Query()["s"], http.StatusOK)
+	s.renderSuggestions(w, r, ref, *u, propSubject(s, r.Context(), ref, pr.Number), s.propSuggestionsVM(r.Context(), ref, pr), r.URL.Query()["s"], http.StatusOK)
 }
 
 func (s *Server) changeSuggestions(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
@@ -201,12 +199,11 @@ func (s *Server) suggestionsFailed(w http.ResponseWriter, r *http.Request, ref v
 		s.jigdFail(w, r, err)
 		return
 	}
-	vm.Alert = err.Error()
+	vm.Alert = idioma.Mensaje(r.Context(), err)
 	var no *escritura.Refusal
 	if errors.As(err, &no) && no.Code == "possible_secret" {
 		vm.SecretPaths, vm.Confirmed = no.Paths, r.PostForm["secreto"]
-		vm.Alert = "Todavía no se aplicó nada: parece que hay claves en " + strings.Join(no.Paths, ", ") +
-			". Si son de verdad, no las apliques y cámbialas en su proveedor. Si no lo son, marca las casillas de abajo y vuelve a enviar."
+		vm.Alert = textos.IssuesISugClaves.T(r.Context(), strings.Join(no.Paths, ", "))
 	}
 	if picked == nil {
 		picked = []string{}
@@ -234,7 +231,7 @@ func (s *Server) propSuggestionsApply(w http.ResponseWriter, r *http.Request, re
 	sub := propSubject(s, ctx, ref, pr.Number)
 	defer s.props.LockSuggestions(sub.Project.ID, sub.Kind, sub.Key)()
 	if err := r.ParseForm(); err != nil {
-		s.fail(w, r, http.StatusBadRequest, "No pude leer el formulario", "Vuelve a abrir la lista e inténtalo otra vez.")
+		s.fail(w, r, http.StatusBadRequest, textos.IssuesISugNoFormulario.T(r.Context()), textos.IssuesISugReabrir.T(r.Context()))
 		return
 	}
 	picked := r.PostForm["s"]
@@ -247,7 +244,7 @@ func (s *Server) propSuggestionsApply(w http.ResponseWriter, r *http.Request, re
 		next, err = s.props.ApplySuggestion(r.Context(), ref.Project, u, pr.Number, version, sgs...)
 	}
 	if err != nil {
-		vm := s.propSuggestionsVM(ref, pr)
+		vm := s.propSuggestionsVM(r.Context(), ref, pr)
 		vm.Why = why
 		s.suggestionsFailed(w, r, ref, u, sub, vm, picked, err)
 		return
@@ -266,7 +263,7 @@ func (s *Server) changeSuggestionsApply(w http.ResponseWriter, r *http.Request, 
 		return
 	}
 	if err := r.ParseForm(); err != nil {
-		s.fail(w, r, http.StatusBadRequest, "No pude leer el formulario", "Vuelve a abrir la lista e inténtalo otra vez.")
+		s.fail(w, r, http.StatusBadRequest, textos.IssuesISugNoFormulario.T(r.Context()), textos.IssuesISugReabrir.T(r.Context()))
 		return
 	}
 	picked := r.PostForm["s"]

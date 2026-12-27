@@ -1,5 +1,6 @@
 // Motivo por línea del diff: qué se pregunta por cada línea, qué se recuerda y cómo se dice. Sin DOM, para poder probarlo.
 
+import { tx } from './idioma.js'
 // linea: { tipo: 'add' | 'del' | 'ctx', viejo, nuevo }. La plantilla lleva {path}, {line} y {side}; sin {side} solo sabe de
 // líneas añadidas. Las de contexto y las quitadas se preguntan por el lado viejo, con la ruta de antes del renombre.
 export function consulta(plantilla, archivo, linea) {
@@ -41,14 +42,16 @@ export function recuerdaMotivos(pide) {
   }
 }
 
-const QUE = { add: 'añadida', del: 'eliminada', ctx: 'sin cambios' }
+const marca = (tipo) => ({ add: tx('added', 'añadida'), del: tx('removed', 'eliminada'), ctx: tx('unchanged', 'sin cambios') })[tipo]
 
 // El @N que la escribió o, si es de una propuesta que aún no lo tiene, la propuesta.
-export const sello = (d) => (d.propuesta ? `Propuesta #${d.propuesta}` : `@${d.tx}`)
+export const sello = (d) => (d.propuesta ? tx(`Proposal #${d.propuesta}`, `Propuesta #${d.propuesta}`) : `@${d.tx}`)
 
 // Lo que oye quien usa lector de pantalla. n es el número que se ve en la fila.
 export const dice = (d, tipo, n) => {
-  const de = d.propuesta ? `de la propuesta #${d.propuesta}, abierta por` : `escrita en @${d.tx} por`
-  const salta = d.saltado ? `, saltando @${d.saltado}, de solo formato` : ''
-  return `Línea ${n}, ${QUE[tipo]}: ${de} ${d.agent || 'un agente'}${d.motive ? `: ${d.motive}` : ''}${salta}`
+  const origen = d.propuesta
+    ? tx(`from proposal #${d.propuesta}, opened by`, `de la propuesta #${d.propuesta}, abierta por`)
+    : tx(`written in @${d.tx} by`, `escrita en @${d.tx} por`)
+  const salta = d.saltado ? tx(`, skipping @${d.saltado}, formatting only`, `, saltando @${d.saltado}, de solo formato`) : ''
+  return `${tx('Line', 'Línea')} ${n}, ${marca(tipo)}: ${origen} ${d.agent || tx('an agent', 'un agente')}${d.motive ? `: ${d.motive}` : ''}${salta}`
 }

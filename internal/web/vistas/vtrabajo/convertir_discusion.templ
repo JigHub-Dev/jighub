@@ -4,6 +4,7 @@ import (
 	"strconv"
 
 	"jighub/internal/conv"
+	"jighub/internal/textos"
 	"jighub/internal/web/ui"
 	"jighub/internal/web/vistas/vbase"
 )
@@ -14,18 +15,18 @@ templ issueDiscussionBanner(vm vbase.IssueVM) {
 		<p class="iss-aviso iss-aviso-espera">
 			@ui.Icon("messages-square")
 			if vm.ToDisc.Href != "" {
-				<span>Se convirtió en la <a href={ templ.SafeURL(vm.ToDisc.Href) }>discusión #{ strconv.Itoa(vm.ToDisc.Number) }</a>: el trabajo sigue allí.</span>
+				<span>{ textos.IssuesDDiscSeConvirtioEn.T(ctx) } <a href={ templ.SafeURL(vm.ToDisc.Href) }>{ textos.IssuesDDiscNum.T(ctx) }{ strconv.Itoa(vm.ToDisc.Number) }</a>{ textos.IssuesDDiscSigueAlli.T(ctx) }</span>
 			} else {
-				<span>Se convirtió en la discusión #{ strconv.Itoa(vm.ToDisc.Number) }, que ahora no está a la vista.</span>
+				<span>{ textos.IssuesDDiscSeConvirtioEn.T(ctx) } { textos.IssuesDDiscNum.T(ctx) }{ strconv.Itoa(vm.ToDisc.Number) }{ textos.IssuesDDiscNoALaVista.T(ctx) }</span>
 			}
 		</p>
 		if vm.ToDisc.CanUndo {
 			<details class="editor">
-				<summary class="btn btn-fantasma btn-pequeno">@ui.Icon("messages-square")<span>Deshacer la conversión…</span></summary>
+				<summary class="btn btn-fantasma btn-pequeno">@ui.Icon("messages-square")<span>{ textos.IssuesDDiscDeshacerConv.T(ctx) }</span></summary>
 				<form method="post" action={ templ.SafeURL(vm.Base + "/deshacer-conversion") }>
-					<p class="mut">El issue se reabre si lo cerró la conversión. La discusión conserva sus comentarios y enlaces.</p>
-					<label><input type="checkbox" name="confirmar" value="si" required/> Sí, deshacer la conversión</label>
-					<div class="form-acciones"><button class="btn btn-secundario btn-pequeno" type="submit">Deshacer la conversión</button></div>
+					<p class="mut">{ textos.IssuesDDiscDeshacerNota.T(ctx) }</p>
+					<label><input type="checkbox" name="confirmar" value="si" required/> { textos.IssuesDDiscSiDeshacer.T(ctx) }</label>
+					<div class="form-acciones"><button class="btn btn-secundario btn-pequeno" type="submit">{ textos.IssuesDDiscDeshacer.T(ctx) }</button></div>
 				</form>
 			</details>
 		}
@@ -39,14 +40,14 @@ templ issueDiscussionEvent(vm vbase.IssueVM, e conv.Event) {
 		<span class="ev-t">
 			<b>{ e.Actor.Name }</b>
 			if e.Kind == "closed" {
-				lo cerró al convertirlo en la
+				{ textos.IssuesDDiscLoCerro.T(ctx) }
 			} else {
-				lo convirtió en la
+				{ textos.IssuesDDiscLoConvirtio.T(ctx) }
 			}
 			if vm.ToDisc.Href != "" && int(vbase.EventUint(e.Data["discussion"])) == vm.ToDisc.Number {
-				<a href={ templ.SafeURL(vm.ToDisc.Href) }>discusión #{ strconv.FormatUint(vbase.EventUint(e.Data["discussion"]), 10) }</a>
+				<a href={ templ.SafeURL(vm.ToDisc.Href) }>{ textos.IssuesDDiscNum.T(ctx) }{ strconv.FormatUint(vbase.EventUint(e.Data["discussion"]), 10) }</a>
 			} else {
-				discusión #{ strconv.FormatUint(vbase.EventUint(e.Data["discussion"]), 10) }
+				{ textos.IssuesDDiscNum.T(ctx) }{ strconv.FormatUint(vbase.EventUint(e.Data["discussion"]), 10) }
 			}
 			@ui.TimeEl(e.At)
 		</span>
@@ -57,17 +58,17 @@ templ issueDiscussionEvent(vm vbase.IssueVM, e conv.Event) {
 templ issueToDiscForm(vm vbase.IssueVM) {
 	if len(vm.ToDisc.Cats) > 0 {
 		<details class="editor">
-			<summary class="btn btn-fantasma btn-pequeno">@ui.Icon("messages-square")<span>Convertir en discusión…</span></summary>
+			<summary class="btn btn-fantasma btn-pequeno">@ui.Icon("messages-square")<span>{ textos.IssuesDDiscConvertirEnDisc.T(ctx) }</span></summary>
 			<form method="post" action={ templ.SafeURL(vm.Base + "/convertir") }>
-				<label for="discusion-categoria">Categoría</label>
+				<label for="discusion-categoria">{ textos.IssuesDDiscCategoria.T(ctx) }</label>
 				<select class="entrada" id="discusion-categoria" name="categoria" required>
 					for _, c := range vm.ToDisc.Cats {
 						<option value={ c.Slug } selected?={ c.Slug == "general" }>{ c.Name }</option>
 					}
 				</select>
-				<p class="mut">Se abre una discusión a tu nombre con el título y la descripción. El issue queda cerrado, con sus comentarios; quien mantiene puede deshacerlo.</p>
-				<label><input type="checkbox" name="confirmar" value="si" required/> Sí, convertir este issue</label>
-				<div class="form-acciones"><button class="btn btn-secundario btn-pequeno" type="submit">Convertir en discusión</button></div>
+				<p class="mut">{ textos.IssuesDDiscConvertirNota.T(ctx) }</p>
+				<label><input type="checkbox" name="confirmar" value="si" required/> { textos.IssuesDDiscSiConvertir.T(ctx) }</label>
+				<div class="form-acciones"><button class="btn btn-secundario btn-pequeno" type="submit">{ textos.IssuesDDiscConvertirDisc.T(ctx) }</button></div>
 			</form>
 		</details>
 	}
@@ -77,7 +78,7 @@ templ issueToDiscForm(vm vbase.IssueVM) {
 templ discussionFromIssue(vm vbase.DiscussionVM) {
 	if vm.FromIssue > 0 {
 		<span class="disc-convertida">
-			@ui.PillIcon("accion", "circle-dot", "Salió de un issue")
+			@ui.PillIcon("accion", "circle-dot", textos.IssuesDDiscSalioDeIssue.T(ctx))
 			if vm.FromIssueHref != "" {
 				<a href={ templ.SafeURL(vm.FromIssueHref) }>{ "Issue #" + vbase.ItoaC(vm.FromIssue) }</a>
 			} else {
@@ -91,16 +92,16 @@ templ discussionFromIssue(vm vbase.DiscussionVM) {
 templ discussionMoveForm(vm vbase.DiscussionVM) {
 	if len(vm.MoveTo) > 0 {
 		<details class="editor">
-			<summary class="btn btn-fantasma btn-pequeno">@ui.Icon("tag")<span>Cambiar categoría…</span></summary>
+			<summary class="btn btn-fantasma btn-pequeno">@ui.Icon("tag")<span>{ textos.IssuesDDiscCambiarCatPide.T(ctx) }</span></summary>
 			<form class="form" method="post" action={ templ.SafeURL(vm.Base + "/categoria") }>
-				<label for="mover-categoria">Nueva categoría</label>
+				<label for="mover-categoria">{ textos.IssuesDDiscNuevaCategoria.T(ctx) }</label>
 				<select class="entrada" id="mover-categoria" name="categoria" required>
 					for _, c := range vm.MoveTo {
 						<option value={ c.Slug }>{ c.Name }</option>
 					}
 				</select>
-				<label><input type="checkbox" name="confirmar" value="si" required/> Sí, cambiar la categoría</label>
-				<div class="form-acciones"><button class="btn btn-secundario btn-pequeno" type="submit">Cambiar categoría</button></div>
+				<label><input type="checkbox" name="confirmar" value="si" required/> { textos.IssuesDDiscSiCambiarCat.T(ctx) }</label>
+				<div class="form-acciones"><button class="btn btn-secundario btn-pequeno" type="submit">{ textos.IssuesDDiscCambiarCat.T(ctx) }</button></div>
 			</form>
 		</details>
 	}

@@ -3,15 +3,18 @@
 package ui
 
 import (
+	"context"
 	"hash/fnv"
 	"strconv"
 	"strings"
 	"time"
-
-	"jighub/internal/fecha"
 	"unicode"
 
 	"github.com/a-h/templ"
+
+	"jighub/internal/fecha"
+	"jighub/internal/idioma"
+	"jighub/internal/textos"
 )
 
 // Rutas fijas que usa el shell. Cámbialas al arrancar si el servidor monta otras.
@@ -52,7 +55,7 @@ type ShellProps struct {
 	Title     string      // título de la pestaña; el shell añade «| jighub»
 	Crumbs    []Crumb     // ruta de la cabecera
 	Active    string      // Key del NavItem abierto
-	Inbox     int         // cuántas cosas esperan en «Para mirar»
+	Inbox     int         // cuántos avisos nuevos hay en «Avisos»
 	Admin     bool        // administra la instalación: ve Moderación y Administración
 	ModBadge  int         // reportes abiertos de la instalación
 	Project   *ProjectNav // nil fuera de un proyecto
@@ -145,36 +148,38 @@ func claseAvatar(nombre string) string {
 	return "av-" + itoa(int(h.Sum32()%8))
 }
 
-// Rel da la hora relativa en español («hace 5 min», «ayer», «12 dic 2026»).
-func Rel(t time.Time) string {
+// RelIn da la hora relativa en el idioma de quien mira («5 min ago», «ayer», «12 dic 2026»).
+func RelIn(ctx context.Context, t time.Time) string {
 	if t.IsZero() {
 		return ""
 	}
 	d := Ahora().Sub(t)
 	switch {
 	case d < 0:
-		return "ahora"
+		return textos.ComunAhora.T(ctx)
 	case d < time.Minute:
-		return "hace un momento"
+		return textos.ComunHaceUnMomento.T(ctx)
 	case d < time.Hour:
-		return "hace " + itoa(int(d.Minutes())) + " min"
+		return textos.ComunHaceMin.T(ctx, int(d.Minutes()))
 	case d < 24*time.Hour:
-		return "hace " + itoa(int(d.Hours())) + " h"
+		return textos.ComunHaceHoras.T(ctx, int(d.Hours()))
 	case d < 48*time.Hour:
-		return "ayer"
+		return textos.ComunAyer.T(ctx)
 	case d < 30*24*time.Hour:
-		return "hace " + itoa(int(d.Hours()/24)) + " d"
+		return textos.ComunHaceDias.T(ctx, int(d.Hours()/24))
 	}
-	return Fecha(t.Local())
+	return idioma.Dia(ctx, t.Local())
 }
+
+// Rel es RelIn en español, para lo que todavía no pasa el idioma.
+func Rel(t time.Time) string { return RelIn(idioma.Con(context.Background(), string(idioma.ES)), t) }
 
 // Fecha y FechaHora son las dos formas visibles de una fecha en la web: «21 dic 2026» y «21 dic 2026, 18:29».
 // No cambian de zona: quien pinta un instante pasa t.Local(); un día sin hora se pasa tal cual.
 func Fecha(t time.Time) string     { return fecha.Dia(t) }
 func FechaHora(t time.Time) string { return fecha.DiaHora(t) }
 
-func fechaCompleta(t time.Time) string { return FechaHora(t.Local()) }
-func fechaISO(t time.Time) string      { return t.UTC().Format(time.RFC3339) }
+func fechaISO(t time.Time) string { return t.UTC().Format(time.RFC3339) }
 
 func actual(activo bool) templ.Attributes {
 	if activo {

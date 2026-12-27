@@ -1,6 +1,8 @@
 package vtrabajo
 
 import (
+	"jighub/internal/idioma"
+	"jighub/internal/textos"
 	"jighub/internal/web/ui"
 	"jighub/internal/web/vistas/vbase"
 	"jighub/internal/web/vistas/vcodigo"
@@ -15,15 +17,15 @@ templ MilestoneDetailView(vm MilestoneDetailVM) {
 					<h1>{ vm.D.Milestone.Title }</h1>
 					<p>
 						if vm.D.Milestone.State == "closed" {
-							@ui.PillIcon("", "circle-check", "cerrado")
+							@ui.PillIcon("", "circle-check", textos.IssuesTClosedPill.T(ctx))
 						} else if vm.D.Milestone.Overdue(vm.Now) {
-							@ui.PillIcon("peligro", "clock", "vencido")
+							@ui.PillIcon("peligro", "clock", textos.IssuesTSlotLate.T(ctx))
 						}
-						{ " " }{ milestoneDueText(vm.D.Milestone, vm.Now) }
+						{ " " }{ milestoneDueText(ctx, vm.D.Milestone, vm.Now) }
 					</p>
 				</div>
 				if vm.Perms.Triage {
-					@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Editar el hito", Href: vm.Base + "/hitos?editar=" + vm.D.Milestone.ID.String() + "#form-hito", Icon: "pencil"})
+					@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: textos.IssuesTEditMilestone.T(ctx), Href: vm.Base + "/hitos?editar=" + vm.D.Milestone.ID.String() + "#form-hito", Icon: "pencil"})
 				}
 			</header>
 			if vm.Description != "" {
@@ -33,22 +35,22 @@ templ MilestoneDetailView(vm MilestoneDetailVM) {
 			} else if vm.D.Milestone.Description != "" {
 				<p class="hito-texto">{ vm.D.Milestone.Description }</p>
 			}
-			<section class="hito" aria-label="Avance">
-				<div class="hito-barra" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow={ vbase.Nstr(vm.D.Milestone.Percent()) } aria-label={ "Avance de " + vm.D.Milestone.Title }>
+			<section class="hito" aria-label={ textos.IssuesTProgress.T(ctx) }>
+				<div class="hito-barra" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow={ vbase.Nstr(vm.D.Milestone.Percent()) } aria-label={ textos.IssuesTProgressOf.T(ctx, vm.D.Milestone.Title) }>
 					<svg viewBox="0 0 100 4" preserveAspectRatio="none" aria-hidden="true"><rect class="hito-fondo" width="100" height="4"></rect><rect class="hito-avance" width={ vbase.Nstr(vm.D.Milestone.Percent()) } height="4"></rect></svg>
 				</div>
 				<p class="hito-cifras num">
 					<b>{ vbase.Nstr(vm.D.Milestone.Percent()) } %</b>
-					<span>{ vbase.Nstr(vm.D.Milestone.Closed) } de { vbase.Plural(vm.D.Milestone.Total(), "issue cerrada", "issues cerradas") }</span>
-					if vm.D.Milestone.PointsText() != "" {
-						<span>{ vm.D.Milestone.PointsText() }</span>
+					<span>{ textos.IssuesTPointsOf.T(ctx, vbase.Nstr(vm.D.Milestone.Closed), textos.IssuesTIssuesClosedTotal.T(ctx, vm.D.Milestone.Total())) }</span>
+					if milestonePoints(ctx, vm.D.Milestone) != "" {
+						<span>{ milestonePoints(ctx, vm.D.Milestone) }</span>
 					}
 				</p>
 				if vm.D.Forecast != nil {
 					<p class="mut">
-						Al ritmo de las últimas cuatro semanas quedaría sin abiertas el { ui.Fecha(*vm.D.Forecast) }.
+						{ textos.IssuesTForecast.T(ctx, idioma.Dia(ctx, *vm.D.Forecast)) }
 						if vm.D.Milestone.Due != nil && vm.D.Forecast.After(*vm.D.Milestone.Due) {
-							@ui.PillIcon("aviso", "triangle-alert", "no llega a la fecha")
+							@ui.PillIcon("aviso", "triangle-alert", textos.IssuesTWontMakeDate.T(ctx))
 						}
 					</p>
 				}
@@ -57,39 +59,39 @@ templ MilestoneDetailView(vm MilestoneDetailVM) {
 			if vm.Perms.Triage && vm.D.Milestone.State == "open" && vm.D.Milestone.Open+vm.Proposals.Open > 0 {
 				<form class="hito-acciones" method="post" action={ templ.SafeURL(MilestoneHref(vm.Base, vm.D.Milestone.ID) + "/estado") }>
 					<input type="hidden" name="accion" value="cerrar"/>
-					<label for="hito-abiertas">Al cerrar el hito, lo abierto ({ vbase.Nstr(vm.D.Milestone.Open + vm.Proposals.Open) })</label>
+					<label for="hito-abiertas">{ textos.IssuesTWhenClosing.T(ctx, vm.D.Milestone.Open+vm.Proposals.Open) }</label>
 					<select id="hito-abiertas" name="abiertas">
-						<option value="">se queda en este hito</option>
-						<option value="none">se queda sin hito</option>
+						<option value="">{ textos.IssuesTStayHere.T(ctx) }</option>
+						<option value="none">{ textos.IssuesTLeaveNone.T(ctx) }</option>
 						for _, m := range vm.Targets {
-							<option value={ m.ID.String() }>{ "pasa a «" + m.Title + "»" }</option>
+							<option value={ m.ID.String() }>{ textos.IssuesTMoveTo.T(ctx, m.Title) }</option>
 						}
 					</select>
-					<button class="btn btn-secundario btn-pequeno" type="submit">Cerrar el hito</button>
+					<button class="btn btn-secundario btn-pequeno" type="submit">{ textos.IssuesTCloseMilestone.T(ctx) }</button>
 				</form>
 			}
 			@milestoneProposals(vm)
 			if len(vm.Map.Steps) > 0 {
 				@milestoneDepMap(vm)
 			}
-			<nav class="tabs tabs-sub hito-pestanas" aria-label="Issues del hito">
-				<a class="tab" href={ templ.SafeURL(MilestoneHref(vm.Base, vm.D.Milestone.ID)) } if vm.D.State == "open" { aria-current="page" }>Abiertas ({ vbase.Nstr(vm.D.Milestone.Open) })</a>
-				<a class="tab" href={ templ.SafeURL(MilestoneHref(vm.Base, vm.D.Milestone.ID) + "?ver=cerradas") } if vm.D.State == "closed" { aria-current="page" }>Cerradas ({ vbase.Nstr(vm.D.Milestone.Closed) })</a>
+			<nav class="tabs tabs-sub hito-pestanas" aria-label={ textos.IssuesTMilestoneIssues.T(ctx) }>
+				<a class="tab" href={ templ.SafeURL(MilestoneHref(vm.Base, vm.D.Milestone.ID)) } if vm.D.State == "open" { aria-current="page" }>{ textos.IssuesTOpenTab.T(ctx, vm.D.Milestone.Open) }</a>
+				<a class="tab" href={ templ.SafeURL(MilestoneHref(vm.Base, vm.D.Milestone.ID) + "?ver=cerradas") } if vm.D.State == "closed" { aria-current="page" }>{ textos.IssuesTClosedTab.T(ctx, vm.D.Milestone.Closed) }</a>
 			</nav>
 			if len(vm.D.Issues) == 0 {
 				if vm.D.State == "closed" {
-					@ui.EmptyState("Nada cerrado todavía", "Las issues del hito que se cierren salen aquí.", nil)
+					@ui.EmptyState(textos.IssuesTNothingClosed.T(ctx), textos.IssuesTNothingClosedHelp.T(ctx), nil)
 				} else {
-					@ui.EmptyState("Sin issues abiertas", "Una issue entra en el hito desde su ficha o desde la lista, con «Poner hito».", nil)
+					@ui.EmptyState(textos.IssuesTNoOpenIssues.T(ctx), textos.IssuesTNoOpenIssuesHelp.T(ctx), nil)
 				}
 			} else {
 				if vm.D.State == "open" && vm.Perms.Triage && !vm.D.Orderable {
-					<p class="mut">Hay demasiadas issues abiertas para ordenarlas a mano: salen por número, con las ya ordenadas primero.</p>
+					<p class="mut">{ textos.IssuesTTooManyToOrder.T(ctx) }</p>
 				}
 				<ol class="hito-issues">
 					for i, is := range vm.D.Issues {
 						<li class={ "hito-issue", issueRowTone(is) } id={ "fila-" + vbase.Nstr(is.Number) }>
-							<span class="iss-icono" title={ StateText(is) }>@ui.Icon(issueRowIcon(is))<span class="sr">{ StateText(is) }</span></span>
+							<span class="iss-icono" title={ StateLabel(ctx, is) }>@ui.Icon(issueRowIcon(is))<span class="sr">{ StateLabel(ctx, is) }</span></span>
 							<div class="hito-issue-cuerpo">
 								<div class="iss-titulo">
 									<a class="iss-enlace" href={ templ.SafeURL(vbase.RowHref(vm.Base+"/issues", is.Number)) }>{ is.Title }</a>
@@ -101,10 +103,10 @@ templ MilestoneDetailView(vm MilestoneDetailVM) {
 									<span class="mono">#{ vbase.Nstr(is.Number) }</span>
 									<span>
 										if is.Open() {
-											abierta por <b>{ is.Author.Name }</b>{ " " }
+											{ textos.IssuesTOpenedBy.T(ctx) } <b>{ is.Author.Name }</b>{ " " }
 											@ui.TimeEl(is.CreatedAt)
 										} else {
-											{ StateText(is) }{ " " }
+											{ StateLabel(ctx, is) }{ " " }
 											@ui.TimeEl(ClosedAt(is))
 										}
 									</span>
@@ -122,13 +124,13 @@ templ MilestoneDetailView(vm MilestoneDetailVM) {
 					}
 				</ol>
 				if vm.D.Pages > 1 {
-					<nav class="paginas" aria-label="Páginas de issues del hito">
+					<nav class="paginas" aria-label={ textos.IssuesTIssuePages.T(ctx) }>
 						if vm.D.Page > 1 {
-							<a class="btn btn-secundario btn-pequeno" href={ templ.SafeURL(milestonePageHref(vm, vm.D.Page-1)) }>Anteriores</a>
+							<a class="btn btn-secundario btn-pequeno" href={ templ.SafeURL(milestonePageHref(vm, vm.D.Page-1)) }>{ textos.IssuesTPrevious.T(ctx) }</a>
 						}
-						<span class="mut num">{ vbase.Nstr(vm.D.Page) } de { vbase.Nstr(vm.D.Pages) }</span>
+						<span class="mut num">{ textos.IssuesTPointsOf.T(ctx, vbase.Nstr(vm.D.Page), vbase.Nstr(vm.D.Pages)) }</span>
 						if vm.D.Page < vm.D.Pages {
-							<a class="btn btn-secundario btn-pequeno" href={ templ.SafeURL(milestonePageHref(vm, vm.D.Page+1)) }>Siguientes</a>
+							<a class="btn btn-secundario btn-pequeno" href={ templ.SafeURL(milestonePageHref(vm, vm.D.Page+1)) }>{ textos.IssuesTNextPage.T(ctx) }</a>
 						}
 					</nav>
 				}
@@ -139,12 +141,12 @@ templ MilestoneDetailView(vm MilestoneDetailVM) {
 
 // milestoneMoves son los botones de orden: un formulario, sin JavaScript propio, así que sirven con teclado y en el móvil.
 templ milestoneMoves(vm MilestoneDetailVM, number, pos int) {
-	<form class="hito-orden" method="post" action={ templ.SafeURL(MilestoneHref(vm.Base, vm.D.Milestone.ID) + "/orden") } aria-label={ "Mover #" + vbase.Nstr(number) }>
+	<form class="hito-orden" method="post" action={ templ.SafeURL(MilestoneHref(vm.Base, vm.D.Milestone.ID) + "/orden") } aria-label={ textos.IssuesTMoveNumber.T(ctx, number) }>
 		<input type="hidden" name="n" value={ vbase.Nstr(number) }/>
-		<button id={ "subir-" + vbase.Nstr(number) } class="btn btn-fantasma btn-pequeno" type="submit" name="mover" value="arriba" disabled?={ pos == 0 }>@ui.Icon("chevron-up")<span class="sr">Subir #{ vbase.Nstr(number) }</span></button>
-		<button id={ "bajar-" + vbase.Nstr(number) } class="btn btn-fantasma btn-pequeno" type="submit" name="mover" value="abajo" disabled?={ pos >= vm.D.Milestone.Open-1 }>@ui.Icon("chevron-down")<span class="sr">Bajar #{ vbase.Nstr(number) }</span></button>
-		<button class="btn btn-fantasma btn-pequeno" type="submit" name="mover" value="primero" disabled?={ pos == 0 }>Al principio<span class="sr"> #{ vbase.Nstr(number) }</span></button>
-		<button class="btn btn-fantasma btn-pequeno" type="submit" name="mover" value="ultimo" disabled?={ pos >= vm.D.Milestone.Open-1 }>Al final<span class="sr"> #{ vbase.Nstr(number) }</span></button>
+		<button id={ "subir-" + vbase.Nstr(number) } class="btn btn-fantasma btn-pequeno" type="submit" name="mover" value="arriba" disabled?={ pos == 0 }>@ui.Icon("chevron-up")<span class="sr">{ textos.IssuesTUpNumber.T(ctx, number) }</span></button>
+		<button id={ "bajar-" + vbase.Nstr(number) } class="btn btn-fantasma btn-pequeno" type="submit" name="mover" value="abajo" disabled?={ pos >= vm.D.Milestone.Open-1 }>@ui.Icon("chevron-down")<span class="sr">{ textos.IssuesTDownNumber.T(ctx, number) }</span></button>
+		<button class="btn btn-fantasma btn-pequeno" type="submit" name="mover" value="primero" disabled?={ pos == 0 }>{ textos.IssuesTToTop.T(ctx) }<span class="sr"> #{ vbase.Nstr(number) }</span></button>
+		<button class="btn btn-fantasma btn-pequeno" type="submit" name="mover" value="ultimo" disabled?={ pos >= vm.D.Milestone.Open-1 }>{ textos.IssuesTToBottom.T(ctx) }<span class="sr"> #{ vbase.Nstr(number) }</span></button>
 	</form>
 }
 
@@ -159,9 +161,9 @@ func milestonePageHref(vm MilestoneDetailVM, page int) string {
 // milestoneDepMap es el mapa de dependencias abiertas del hito: el dibujo y, debajo, lo mismo en texto.
 templ milestoneDepMap(vm MilestoneDetailVM) {
 	<section class="mapa-dep" aria-labelledby="mapa-dep-tit">
-		<h2 id="mapa-dep-tit">Dependencias abiertas</h2>
+		<h2 id="mapa-dep-tit">{ textos.IssuesTOpenDeps.T(ctx) }</h2>
 		if d, ok := vcodigo.DrawDepMap(vm.Map); ok {
-			<div class="mapa-dep-dibujo" tabindex="0" role="img" aria-label="Dibujo de las dependencias; la lista de debajo dice lo mismo">
+			<div class="mapa-dep-dibujo" tabindex="0" role="img" aria-label={ textos.IssuesTDepDrawing.T(ctx) }>
 				<svg width={ vbase.Nstr(d.W) } height={ vbase.Nstr(d.H) } viewBox={ "0 0 " + vbase.Nstr(d.W) + " " + vbase.Nstr(d.H) } aria-hidden="true">
 					<defs>
 						<marker id="flecha-dep" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="8" markerHeight="8" orient="auto"><path class="mapa-dep-punta" d="M0 0 L8 4 L0 8 z"></path></marker>
@@ -181,9 +183,9 @@ templ milestoneDepMap(vm MilestoneDetailVM) {
 				<li>
 					<b>
 						if k == 0 {
-							Se puede empezar ya
+							{ textos.IssuesTCanStartNow.T(ctx) }
 						} else {
-							Paso { vbase.Nstr(k + 1) }
+							{ textos.IssuesTStep.T(ctx, k+1) }
 						}
 					</b>
 					<ul role="list">
@@ -192,11 +194,11 @@ templ milestoneDepMap(vm MilestoneDetailVM) {
 								<a class="mono" href={ templ.SafeURL(vcodigo.DepHref(vm.Base, n.MapRef)) }>{ n.MapRef.String() }</a>
 								{ " " }{ n.Title }
 								if n.In {
-									<span class="mut">{ " " }· del hito</span>
+									<span class="mut">{ " " }· { textos.IssuesTInMilestone.T(ctx) }</span>
 								}
 								if len(n.WaitsFor) > 0 {
 									<span class="mut">
-										{ " " }· espera a
+										{ " " }· { textos.IssuesTWaitsFor.T(ctx) }
 										for _, w := range n.WaitsFor {
 											{ " " }
 											<a class="mono" href={ templ.SafeURL(vcodigo.DepHref(vm.Base, w)) }>{ w.String() }</a>
@@ -210,7 +212,7 @@ templ milestoneDepMap(vm MilestoneDetailVM) {
 			}
 		</ol>
 		if vm.Map.More {
-			<p class="mut">Hay más dependencias de las que se miran: el mapa está incompleto.</p>
+			<p class="mut">{ textos.IssuesTMapIncomplete.T(ctx) }</p>
 		}
 	</section>
 }
@@ -219,22 +221,22 @@ templ milestoneDepMap(vm MilestoneDetailVM) {
 templ milestoneChart(vm MilestoneDetailVM) {
 	if len(vm.D.Points) > 0 {
 		<figure class="hito-grafica">
-			<svg viewBox="0 0 600 120" preserveAspectRatio="none" role="img" aria-label={ milestoneChartSummary(vm.D.Points) }>
+			<svg viewBox="0 0 600 120" preserveAspectRatio="none" role="img" aria-label={ milestoneChartSummary(ctx, vm.D.Points) }>
 				<polyline class="hg-total" vector-effect="non-scaling-stroke" points={ milestoneLine(vm.D.Points, false) }></polyline>
 				<polyline class="hg-cerradas" vector-effect="non-scaling-stroke" points={ milestoneLine(vm.D.Points, true) }></polyline>
 			</svg>
 			<div class="grafico-ejes mut">
-				<span>{ ui.Fecha(vm.D.Points[0].Day) }</span>
-				<span>{ ui.Fecha(vm.D.Points[len(vm.D.Points)-1].Day) }</span>
+				<span>{ idioma.Dia(ctx, vm.D.Points[0].Day) }</span>
+				<span>{ idioma.Dia(ctx, vm.D.Points[len(vm.D.Points)-1].Day) }</span>
 			</div>
-			<figcaption class="mut">Línea llena: cerradas. Línea a trazos: total. Cuenta las issues que hoy tiene el hito, por el día en que se abrieron y se cerraron.</figcaption>
+			<figcaption class="mut">{ textos.IssuesTChartCaption.T(ctx) }</figcaption>
 			<details>
-				<summary>Ver los números</summary>
+				<summary>{ textos.IssuesTSeeNumbers.T(ctx) }</summary>
 				<table class="hito-tabla num">
-					<thead><tr><th scope="col">Día</th><th scope="col">Total</th><th scope="col">Cerradas</th></tr></thead>
+					<thead><tr><th scope="col">{ textos.IssuesTDay.T(ctx) }</th><th scope="col">{ textos.IssuesTTotal.T(ctx) }</th><th scope="col">{ textos.IssuesTGroupClosed.T(ctx) }</th></tr></thead>
 					<tbody>
 						for _, p := range vm.D.Points {
-							<tr><th scope="row">{ ui.Fecha(p.Day) }</th><td>{ vbase.Nstr(p.Total) }</td><td>{ vbase.Nstr(p.Closed) }</td></tr>
+							<tr><th scope="row">{ idioma.Dia(ctx, p.Day) }</th><td>{ vbase.Nstr(p.Total) }</td><td>{ vbase.Nstr(p.Closed) }</td></tr>
 						}
 					</tbody>
 				</table>

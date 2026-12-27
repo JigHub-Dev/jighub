@@ -1,7 +1,10 @@
 package vbase
 
 import (
+	"context"
 	"jighub/internal/diseno"
+	"jighub/internal/idioma"
+	"jighub/internal/textos"
 	"jighub/internal/web/ui"
 )
 
@@ -12,23 +15,23 @@ templ DesignBlock(name string, vm PublicProfileVM) {
 	switch name {
 		case "readme":
 			if vm.Intro.HTML != "" {
-				<section class="jh-readme" aria-label="Presentación">
+				<section class="jh-readme" aria-label={ textos.ComunidadPortalDisenoPresentacion.T(ctx) }>
 					@templ.Raw(vm.Intro.HTML)
 				</section>
 			}
 		case "fijados":
 			if len(vm.Intro.Pins) > 0 {
 				<section class="jh-fijados">
-					<h2>Fijados</h2>
+					<h2>{ textos.ComunidadPortalDisenoFijados.T(ctx) }</h2>
 					@designCards(vm.Intro.Pins)
 				</section>
 			}
 		case "calendario":
 			if vm.Cal != nil && vm.Cal.Total > 0 {
 				<section class="jh-actividad-anual">
-					<h2>{ CountLabel(vm.Cal.Total, "aporte", "aportes") } en el último año</h2>
+					<h2>{ textos.ComunidadPortalDisenoAportesAnio.T(ctx, vm.Cal.Total) }</h2>
 					<div class="jh-calendario">
-						<svg viewBox={ vm.Cal.ViewBox } role="img" aria-label={ "Actividad por día en el último año: " + CountLabel(vm.Cal.Total, "aporte", "aportes") }>
+						<svg viewBox={ vm.Cal.ViewBox } role="img" aria-label={ textos.ComunidadPortalDisenoActividadPorDia.T(ctx, textos.ComunidadPortalDisenoAportes.T(ctx, vm.Cal.Total)) }>
 							for _, m := range vm.Cal.Months {
 								<text x={ m.X } y={ m.Y }>{ m.Text }</text>
 							}
@@ -47,7 +50,7 @@ templ DesignBlock(name string, vm PublicProfileVM) {
 		case "actividad":
 			if len(vm.Work) > 0 {
 				<section class="jh-reciente">
-					<h2>Actividad reciente</h2>
+					<h2>{ textos.ComunidadPortalDisenoReciente.T(ctx) }</h2>
 					<ul class="jh-lista-limpia" role="list">
 						for _, w := range vm.Work {
 							<li>
@@ -61,7 +64,7 @@ templ DesignBlock(name string, vm PublicProfileVM) {
 								<div class="jh-tenue">
 									<a href={ templ.SafeURL(w.Href) }>{ w.Project }</a>
 									@designSep()
-									<span>{ CountLabel(w.Lands, "cambio", "cambios") }</span>
+									<span>{ textos.ComunidadPortalDisenoCuantosCambios.T(ctx, w.Lands) }</span>
 									if w.Task != "" {
 										<p class="jh-motivo">{ w.Motive }</p>
 									}
@@ -74,14 +77,14 @@ templ DesignBlock(name string, vm PublicProfileVM) {
 		case "agentes":
 			if len(vm.Agents) > 0 {
 				<section class="jh-agentes">
-					<h2>Sus agentes</h2>
+					<h2>{ textos.ComunidadPortalDisenoSusAgentes.T(ctx) }</h2>
 					@designPeople(vm.Agents)
 				</section>
 			}
 		case "organizaciones":
 			if len(vm.Orgs) > 0 {
 				<section class="jh-organizaciones">
-					<h2>Organizaciones</h2>
+					<h2>{ textos.ComunOrganizaciones.T(ctx) }</h2>
 					@designPeople(vm.Orgs)
 				</section>
 			}
@@ -106,25 +109,25 @@ templ DesignBlock(name string, vm PublicProfileVM) {
 							<span class="jh-tenue">{ l.Host }</span>
 						</li>
 					}
-					<li class="jh-tenue">Se unió en { vm.Joined }</li>
+					<li class="jh-tenue">{ textos.ComunidadPortalDisenoSeUnio.T(ctx, vm.Joined) }</li>
 				</ul>
 			</section>
 		case "foto":
 			if vm.PhotoHash != "" {
-				<img class="jh-foto-img" src={ "/u/" + vm.Who.Handle + "/diseno-foto" } alt={ "Foto de " + vm.Who.DisplayName } width="272" height="272"/>
+				<img class="jh-foto-img" src={ "/u/" + vm.Who.Handle + "/diseno-foto" } alt={ textos.ComunidadPortalDisenoFotoDe.T(ctx, vm.Who.DisplayName) } width="272" height="272"/>
 			}
 		case "seguidores":
 			if vm.Followers > 0 || vm.Following > 0 {
 				<p class="jh-seguidores">
-					<a href={ templ.SafeURL("/u/" + vm.Who.Handle + "?pestana=seguidores") }><b>{ ItoaC(vm.Followers) }</b> { Palabra(vm.Followers, "seguidor", "seguidores") }</a>
+					<a href={ templ.SafeURL("/u/" + vm.Who.Handle + "?pestana=seguidores") }><b>{ idioma.Numero(ctx, vm.Followers) }</b> { textos.ComunidadPortalDisenoSeguidor.T(ctx, vm.Followers) }</a>
 					@designSep()
-					<a href={ templ.SafeURL("/u/" + vm.Who.Handle + "?pestana=siguiendo") }><b>{ ItoaC(vm.Following) }</b> siguiendo</a>
+					<a href={ templ.SafeURL("/u/" + vm.Who.Handle + "?pestana=siguiendo") }><b>{ idioma.Numero(ctx, vm.Following) }</b> { textos.ComunidadPortalDisenoSiguiendo.T(ctx) }</a>
 				</p>
 			}
 		case "insignias":
 			if len(vm.Logros) > 0 {
 				<section class="jh-insignias">
-					<h2>Logros</h2>
+					<h2>{ textos.ComunidadPortalDisenoLogros.T(ctx) }</h2>
 					<ul class="jh-lista-limpia" role="list">
 						for _, l := range vm.Logros {
 							<li>
@@ -149,13 +152,13 @@ templ designCards(cards []CardVM) {
 				}
 				<p class="jh-tenue">
 					if c.Stars > 0 {
-						<span>{ CountLabel(c.Stars, "estrella", "estrellas") }</span>
+						<span>{ textos.ComunidadPortalDisenoEstrellas.T(ctx, c.Stars) }</span>
 					}
 					if c.Stars > 0 && c.Agents > 0 {
 						@designSep()
 					}
 					if c.Agents > 0 {
-						<span>{ CountLabel(c.Agents, "agente hoy", "agentes hoy") }</span>
+						<span>{ textos.ComunidadPortalDisenoAgentesHoy.T(ctx, c.Agents) }</span>
 					}
 				</p>
 			</li>
@@ -181,7 +184,7 @@ templ designPeople(people []PersonRef) {
 // designedProfilePage es el perfil cuando su dueña publicó un diseño: lo de jighub arriba, fuera de su alcance, y lo suyo en
 // el marco. Lo que cuenta como comprobado (logros y cifras) se repite aquí: dentro se puede escribir cualquier cosa.
 templ DesignedProfilePage(vm PublicProfileVM) {
-	@ui.Shell(WithFeed(ShellProps(ctx, vm.Page, ""), vm.FeedHref, "Actividad pública de "+vm.Who.DisplayName)) {
+	@ui.Shell(WithFeed(ShellProps(ctx, vm.Page, ""), vm.FeedHref, textos.ComunidadPortalDisenoActividadPublica.T(ctx, vm.Who.DisplayName))) {
 		<div class="pagina pagina-perfil pagina-diseno">
 			<header class="diseno-barra">
 				@ui.FotoGrande(vm.Who.Handle, vm.IsAgent, vm.PhotoHash)
@@ -192,7 +195,7 @@ templ DesignedProfilePage(vm PublicProfileVM) {
 						<span class="mono">{ "@" + vm.Who.Handle }</span>
 					</p>
 					<p class="perfil-red">
-						<span><b>{ ItoaC(vm.Followers) }</b> { Palabra(vm.Followers, "seguidor", "seguidores") }</span>
+						<span><b>{ idioma.Numero(ctx, vm.Followers) }</b> { textos.ComunidadPortalDisenoSeguidor.T(ctx, vm.Followers) }</span>
 						for _, l := range vm.Logros {
 							<span>{ l.Name }</span>
 						}
@@ -201,19 +204,19 @@ templ DesignedProfilePage(vm PublicProfileVM) {
 				@ProfileActions(vm)
 			</header>
 			<div class="diseno-pestanas">
-				@ui.Tabs(ProfileTabs(vm), vm.Tab)
+				@ui.Tabs(ProfileTabsIn(ctx, vm), vm.Tab)
 			</div>
 			// Se queda arriba al desplazar: la vuelta al perfil normal y la denuncia están siempre a la vista y fuera del marco.
 			<div class="diseno-salida">
-				<p>Lo de abajo lo diseñó <span class="mono">{ "@" + vm.Who.Handle }</span>, no jighub.</p>
+				<p>{ textos.ComunidadPortalDisenoLoDisenoAntes.T(ctx) } <span class="mono">{ "@" + vm.Who.Handle }</span>{ textos.ComunidadPortalDisenoNoJighub.T(ctx) }</p>
 				<div>
-					@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Ver perfil normal", Href: "/u/" + vm.Who.Handle + "?normal=1", Small: true})
+					@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: textos.ComunidadPortalDisenoVerPerfilNormal.T(ctx), Href: "/u/" + vm.Who.Handle + "?normal=1", Small: true})
 					if !vm.Self {
-						@ui.LinkButton(ui.ButtonProps{Variant: "fantasma", Label: "Denunciar", Href: "/u/" + vm.Who.Handle + "/reportar", Small: true})
+						@ui.LinkButton(ui.ButtonProps{Variant: "fantasma", Label: textos.ComunidadPortalDisenoDenunciar.T(ctx), Href: "/u/" + vm.Who.Handle + "/reportar", Small: true})
 					}
 				</div>
 			</div>
-			<iframe class="diseno-marco" sandbox={ DesignSandbox } src={ "/u/" + vm.Who.Handle + "/diseno-doc" } title={ "Perfil de " + vm.Who.DisplayName + ", con su diseño" } referrerpolicy="no-referrer"></iframe>
+			<iframe class="diseno-marco" sandbox={ DesignSandbox } src={ "/u/" + vm.Who.Handle + "/diseno-doc" } title={ textos.ComunidadPortalDisenoMarcoPerfil.T(ctx, vm.Who.DisplayName) } referrerpolicy="no-referrer"></iframe>
 			@ScreenHelp("perfil")
 		</div>
 	}
@@ -223,16 +226,16 @@ templ DesignedProfilePage(vm PublicProfileVM) {
 templ OutLinkPage(p Page, href, host, read string) {
 	@ui.Shell(ShellProps(ctx, p, "")) {
 		<div class="pagina pagina-estrecha diseno-salir">
-			<h1>Vas a salir de jighub</h1>
-			<p>Este enlace lo escribió otra persona. Lleva a <b>{ host }</b>:</p>
+			<h1>{ textos.ComunidadPortalDisenoSalir.T(ctx) }</h1>
+			<p>{ textos.ComunidadPortalDisenoSalirLleva.T(ctx) } <b>{ host }</b>:</p>
 			<p class="mono diseno-destino">{ href }</p>
 			if read != "" {
 				<div class="diseno-aviso">
-					<p>El nombre lleva letras que no son las latinas sin tilde. Se lee <b>{ read }</b>, pero el sitio es <b class="mono">{ host }</b>. Comprueba que no esté imitando a otro.</p>
+					<p>{ textos.ComunidadPortalDisenoSalirLetras.T(ctx) } <b>{ read }</b>{ textos.ComunidadPortalDisenoSalirPero.T(ctx) } <b class="mono">{ host }</b>{ textos.ComunidadPortalDisenoSalirImita.T(ctx) }</p>
 				</div>
 			}
 			<p>
-				<a class="btn btn-secundario" href={ templ.URL(href) } rel="noopener noreferrer nofollow">Ir a { host }</a>
+				<a class="btn btn-secundario" href={ templ.URL(href) } rel="noopener noreferrer nofollow">{ textos.ComunidadPortalDisenoIrA.T(ctx, host) }</a>
 			</p>
 		</div>
 	}
@@ -240,39 +243,74 @@ templ OutLinkPage(p Page, href, host, read string) {
 
 // ---------- el editor ----------
 
-var designBlockNames = map[string]string{
-	"readme": "README", "fijados": "Fijados", "calendario": "Calendario", "actividad": "Actividad reciente", "agentes": "Agentes",
-	"organizaciones": "Organizaciones", "datos": "Datos", "foto": "Foto", "seguidores": "Seguidores", "insignias": "Logros",
-	"proyectos": "Proyectos", "miembros": "Miembros",
+// designSamples son los nombres y descripciones de los temas y ejemplos de diseno, que vienen en español.
+var designSamples = []idioma.Texto{textos.ComunidadPortalTemaSobrio, textos.ComunidadPortalTemaSobrioDetalle, textos.ComunidadPortalTemaEscaparate, textos.ComunidadPortalTemaEscaparateDetalle, textos.ComunidadPortalTemaTaller, textos.ComunidadPortalTemaTallerDetalle, textos.ComunidadPortalTemaTallerOrgDetalle, textos.ComunidadPortalTemaRevista, textos.ComunidadPortalTemaRevistaDetalle, textos.ComunidadPortalTemaAnuario, textos.ComunidadPortalTemaAnuarioDetalle, textos.ComunidadPortalTemaCartel, textos.ComunidadPortalTemaCartelDetalle}
+
+// designSample es s en el idioma de ctx; lo que no está en la lista sale tal cual.
+func designSample(ctx context.Context, s string) string {
+	for _, t := range designSamples {
+		if t.En(idioma.ES) == s {
+			return t.T(ctx)
+		}
+	}
+	return s
 }
 
-var designChoiceNames = map[string]string{
-	"geist": "Geist", "bricolage": "Bricolage", "mono": "Monoespaciada", "serif": "Con serifa",
-	"suaves": "Suaves", "rectas": "Rectas", "redondas": "Redondas",
-	"finos": "Finos", "ninguno": "Sin bordes", "marcados": "Marcados",
-	"normal": "Normal", "compacta": "Compacto", "amplia": "Amplio",
-	"tarjetas": "Tarjetas", "lista": "Lista", "destacado": "El primero grande", "completo": "Completo", "compacto": "Compacto",
-	"detallada": "Con motivo", "resumida": "Sin motivo", "redonda": "Redonda", "cuadrada": "Cuadrada", "pequena": "Pequeña",
+var designBlockNames = map[string]idioma.Texto{
+	"readme": textos.ComunidadPortalDisenoReadme,
+	"fijados": textos.ComunidadPortalDisenoFijados,
+	"calendario": textos.ComunidadPortalDisenoCalendario,
+	"actividad": textos.ComunidadPortalDisenoReciente,
+	"agentes": textos.ComunAgentes,
+	"organizaciones": textos.ComunOrganizaciones,
+	"datos": textos.ComunidadPortalDisenoDatos,
+	"foto": textos.ComunidadPortalDisenoFoto,
+	"seguidores": textos.ComunidadPortalDisenoSeguidores,
+	"insignias": textos.ComunidadPortalDisenoLogros,
+	"proyectos": textos.ComunProyectos,
+	"miembros": textos.ComunidadPortalDisenoMiembros,
+}
+
+var designChoiceNames = map[string]idioma.Texto{
+	"geist": textos.ComunidadPortalDisenoOpcionGeist,
+	"bricolage": textos.ComunidadPortalDisenoOpcionBricolage,
+	"mono": textos.ComunidadPortalDisenoOpcionMono,
+	"serif": textos.ComunidadPortalDisenoOpcionSerifa,
+	"suaves": textos.ComunidadPortalDisenoOpcionSuaves,
+	"rectas": textos.ComunidadPortalDisenoOpcionRectas,
+	"redondas": textos.ComunidadPortalDisenoOpcionRedondas,
+	"finos": textos.ComunidadPortalDisenoOpcionFinos,
+	"ninguno": textos.ComunidadPortalDisenoOpcionSinBordes,
+	"marcados": textos.ComunidadPortalDisenoOpcionMarcados,
+	"normal": textos.ComunidadPortalDisenoOpcionNormal,
+	"compacta": textos.ComunidadPortalDisenoOpcionCompacta,
+	"amplia": textos.ComunidadPortalDisenoOpcionAmplia,
+	"tarjetas": textos.ComunidadPortalDisenoOpcionTarjetas,
+	"lista": textos.ComunidadPortalDisenoOpcionLista,
+	"destacado": textos.ComunidadPortalDisenoOpcionDestacado,
+	"completo": textos.ComunidadPortalDisenoOpcionCompleto,
+	"compacto": textos.ComunidadPortalDisenoOpcionCompacto,
+	"detallada": textos.ComunidadPortalDisenoOpcionDetallada,
+	"resumida": textos.ComunidadPortalDisenoOpcionResumida,
+	"redonda": textos.ComunidadPortalDisenoOpcionRedonda,
+	"cuadrada": textos.ComunidadPortalDisenoOpcionCuadrada,
+	"pequena": textos.ComunidadPortalDisenoOpcionPequena,
 }
 
 // designPrompt es lo que se le pega a una IA para que escriba el diseño.
-func designPrompt(handle string) string {
-	s := "Diseña mi perfil de jighub (@" + handle + "). Devuélveme dos archivos: perfil.html (solo el contenido del body) y perfil.css.\n" +
-		"Reglas: sin JavaScript, sin formularios, sin @import ni @font-face. Las tipografías disponibles son Geist, Geist Mono y Bricolage Grotesque.\n" +
-		"Coloca los bloques de jighub con estas etiquetas, cada una una sola vez y con su cierre:"
+func designPrompt(ctx context.Context, handle string) string {
+	s := textos.ComunidadPortalDisenoPedirPerfil.T(ctx, handle)
 	for _, b := range diseno.Blocks {
 		s += " <jh-" + b + "></jh-" + b + ">"
 	}
-	return s + ".\nLos bloques usan las clases jh-readme, jh-fijados, jh-proyectos, jh-proyecto, jh-calendario, jh-reciente, jh-agentes, jh-organizaciones, jh-datos, jh-foto-img, jh-seguidores, jh-insignias, jh-lista-limpia y jh-tenue, " +
-		"y las variables --jh-fondo, --jh-texto, --jh-texto-2, --jh-linea, --jh-panel, --jh-acento, --jh-fuente, --jh-radio, --jh-borde y --jh-hueco. " +
-		"Tiene que verse bien en un móvil y leerse bien (contraste 4,5:1).\nAntes de escribir, pregúntame qué quiero transmitir."
+	return s + textos.ComunidadPortalDisenoPedirPerfilClases.T(ctx)
 }
 
 templ designSelect(vm DesignVM, id, name, label, value string, options []string) {
 	@ui.Field(ui.FieldProps{ID: id, Label: label}) {
 		<select class="entrada" id={ id } name={ name } data-auto autofocus?={ vm.Focus == "campo:" + id }>
 			for _, o := range options {
-				<option value={ o } selected?={ o == value }>{ designChoiceNames[o] }</option>
+				<option value={ o } selected?={ o == value }>{ designChoiceNames[o].T(ctx) }</option>
 			}
 		</select>
 	}
@@ -304,48 +342,48 @@ templ DesignPage(vm DesignVM) {
 		<div class="pagina pagina-disenar">
 			<header class="pagina-cab">
 				if vm.Org == "" {
-					<h1>Diseño del perfil</h1>
+					<h1>{ textos.ComunidadPortalDisenoTitulo.T(ctx) }</h1>
 					<p class="mut">
-						Lo que cambies se guarda como borrador. Nadie más lo ve hasta que publicas. El perfil se enseña como lo ve alguien sin cuenta.
+						{ textos.ComunidadPortalDisenoIntroPerfil.T(ctx) }
 					</p>
 				} else {
-					<h1>Diseño de la página de { vm.Org }</h1>
+					<h1>{ textos.ComunidadPortalDisenoTituloOrg.T(ctx, vm.Org) }</h1>
 					<p class="mut">
-						Lo que cambies se guarda como borrador. Solo los dueños lo ven hasta que publicas. La página se pinta como la ve alguien sin cuenta.
+						{ textos.ComunidadPortalDisenoIntroOrg.T(ctx) }
 					</p>
 				}
 				if vm.Withdrawn {
 					<p class="diseno-aviso">
-						La instalación retiró este diseño por moderación y no se ve. Puedes seguir editando el borrador, pero publicarlo no lo muestra mientras siga retirado.
+						{ textos.ComunidadPortalDisenoRetirado.T(ctx) }
 					</p>
 				}
 				if !vm.Public {
-					<p class="diseno-aviso">Tu perfil está oculto: el diseño propio no se enseña mientras siga así.</p>
+					<p class="diseno-aviso">{ textos.ComunidadPortalDisenoPerfilOculto.T(ctx) }</p>
 				}
 				if vm.OrgHidden {
-					<p class="diseno-aviso">La organización es privada: el diseño solo lo ve quien puede verla, y los bloques de proyectos salen sin proyectos.</p>
+					<p class="diseno-aviso">{ textos.ComunidadPortalDisenoOrgPrivada.T(ctx) }</p>
 				}
 			</header>
 			<div class="disenar">
 				<form method="post" action={ templ.SafeURL(vm.Action()) } class="disenar-controles" hx-boost="false" data-conserva>
 					<input type="hidden" name="foco"/>
 					<fieldset class="opciones">
-						<legend>Cómo lo haces</legend>
-						@designMode(vm, "bloques", "Sin código", "Eliges un tema y ordenas bloques.", vm.Design.Mode != "codigo")
-						@designMode(vm, "codigo", "Con HTML y CSS", "Escribes la página tú o con tu IA.", vm.Design.Mode == "codigo")
+						<legend>{ textos.ComunidadPortalDisenoComo.T(ctx) }</legend>
+						@designMode(vm, "bloques", textos.ComunidadPortalDisenoSinCodigo.T(ctx), textos.ComunidadPortalDisenoSinCodigoDetalle.T(ctx), vm.Design.Mode != "codigo")
+						@designMode(vm, "codigo", textos.ComunidadPortalDisenoConCodigo.T(ctx), textos.ComunidadPortalDisenoConCodigoDetalle.T(ctx), vm.Design.Mode == "codigo")
 					</fieldset>
 					<div class="disenar-acciones">
-						@designAction("guardar", "Guardar y ver", "btn btn-secundario")
-						@designAction("publicar", "Publicar", "btn btn-primario")
+						@designAction("guardar", textos.ComunidadPortalDisenoGuardarVer.T(ctx), "btn btn-secundario")
+						@designAction("publicar", textos.ComunidadPortalDisenoPublicar.T(ctx), "btn btn-primario")
 						if vm.CanUndo {
-							@designAction("deshacer", "Deshacer", "btn btn-fantasma")
+							@designAction("deshacer", textos.ComunidadPortalDisenoDeshacer.T(ctx), "btn btn-fantasma")
 						}
 						if vm.Published {
-							@designAction("normal", "Volver al diseño normal", "btn btn-fantasma")
+							@designAction("normal", textos.ComunidadPortalDisenoVolver.T(ctx), "btn btn-fantasma")
 						}
 					</div>
 					if vm.Published && vm.Changed {
-						<p class="mut">El borrador es distinto de lo publicado.</p>
+						<p class="mut">{ textos.ComunidadPortalDisenoDistinto.T(ctx) }</p>
 					}
 					if vm.Design.Mode == "codigo" {
 						@designCode(vm)
@@ -354,11 +392,11 @@ templ DesignPage(vm DesignVM) {
 					}
 				</form>
 				<div class="disenar-vista">
-					<h2>Vista previa del borrador</h2>
-					<iframe class="diseno-marco" sandbox={ DesignSandbox } src={ vm.Preview() } title="Vista previa del diseño" referrerpolicy="no-referrer"></iframe>
+					<h2>{ textos.ComunidadPortalDisenoVistaBorrador.T(ctx) }</h2>
+					<iframe class="diseno-marco" sandbox={ DesignSandbox } src={ vm.Preview() } title={ textos.ComunidadPortalDisenoVista.T(ctx) } referrerpolicy="no-referrer"></iframe>
 					if len(vm.Notes) > 0 {
 						<div class="diseno-aviso">
-							<p>Se quitó al pintar:</p>
+							<p>{ textos.ComunidadPortalDisenoSeQuito.T(ctx) }</p>
 							<ul>
 								for _, n := range vm.Notes {
 									<li>{ n }</li>
@@ -374,7 +412,7 @@ templ DesignPage(vm DesignVM) {
 
 templ designBlocks(vm DesignVM) {
 	<section aria-labelledby="temas-t">
-		<h2 id="temas-t">Empezar desde un tema</h2>
+		<h2 id="temas-t">{ textos.ComunidadPortalDisenoDesdeTema.T(ctx) }</h2>
 		<ul class="disenar-temas disenar-miniaturas" role="list">
 			for _, p := range vm.Presets() {
 				<li>
@@ -384,59 +422,59 @@ templ designBlocks(vm DesignVM) {
 								<rect x={ ItoaC(r.X) } y={ ItoaC(r.Y) } width={ ItoaC(r.W) } height={ ItoaC(r.H) } rx={ ItoaC(r.R) } fill={ r.Fill } stroke={ r.Stroke }></rect>
 							}
 						</svg>
-						<b>{ p.Name }</b>
-						<small>{ p.Detail }</small>
+						<b>{ designSample(ctx, p.Name) }</b>
+						<small>{ designSample(ctx, p.Detail) }</small>
 					</button>
 				</li>
 			}
 		</ul>
 	</section>
 	<section aria-labelledby="aspecto-t" class="disenar-aspecto">
-		<h2 id="aspecto-t">Aspecto</h2>
-		@designSelect(vm, "d-fuente", "fuente", "Letra", vm.Design.Theme.Font, diseno.Fonts)
-		@designSelect(vm, "d-esquinas", "esquinas", "Esquinas", vm.Design.Theme.Corners, diseno.Corners)
-		@designSelect(vm, "d-bordes", "bordes", "Bordes", vm.Design.Theme.Borders, diseno.Borders)
-		@designSelect(vm, "d-densidad", "densidad", "Espacio", vm.Design.Theme.Density, diseno.Density)
+		<h2 id="aspecto-t">{ textos.ComunidadPortalDisenoAspecto.T(ctx) }</h2>
+		@designSelect(vm, "d-fuente", "fuente", textos.ComunidadPortalDisenoLetra.T(ctx), vm.Design.Theme.Font, diseno.Fonts)
+		@designSelect(vm, "d-esquinas", "esquinas", textos.ComunidadPortalDisenoEsquinas.T(ctx), vm.Design.Theme.Corners, diseno.Corners)
+		@designSelect(vm, "d-bordes", "bordes", textos.ComunidadPortalDisenoBordes.T(ctx), vm.Design.Theme.Borders, diseno.Borders)
+		@designSelect(vm, "d-densidad", "densidad", textos.ComunidadPortalDisenoEspacio.T(ctx), vm.Design.Theme.Density, diseno.Density)
 		<div class="disenar-color">
-			@designCheck(vm, "d-fondo-propio", "fondo_propio", "Fondo propio", vm.Design.Theme.Background != "")
-			<input type="color" id="d-fondo" name="fondo" value={ orValue(vm.Design.Theme.Background, "#ffffff") } aria-label="Color de fondo" data-auto data-auto-marca="fondo_propio" autofocus?={ vm.Focus == "campo:d-fondo" }/>
+			@designCheck(vm, "d-fondo-propio", "fondo_propio", textos.ComunidadPortalDisenoFondoPropio.T(ctx), vm.Design.Theme.Background != "")
+			<input type="color" id="d-fondo" name="fondo" value={ orValue(vm.Design.Theme.Background, "#ffffff") } aria-label={ textos.ComunidadPortalDisenoColorFondo.T(ctx) } data-auto data-auto-marca="fondo_propio" autofocus?={ vm.Focus == "campo:d-fondo" }/>
 		</div>
 		<div class="disenar-color">
-			@designCheck(vm, "d-acento-propio", "acento_propio", "Acento propio", vm.Design.Theme.Accent != "")
-			<input type="color" id="d-acento" name="acento" value={ orValue(vm.Design.Theme.Accent, "#2f4fd0") } aria-label="Color de acento" data-auto data-auto-marca="acento_propio" autofocus?={ vm.Focus == "campo:d-acento" }/>
+			@designCheck(vm, "d-acento-propio", "acento_propio", textos.ComunidadPortalDisenoAcentoPropio.T(ctx), vm.Design.Theme.Accent != "")
+			<input type="color" id="d-acento" name="acento" value={ orValue(vm.Design.Theme.Accent, "#2f4fd0") } aria-label={ textos.ComunidadPortalDisenoColorAcento.T(ctx) } data-auto data-auto-marca="acento_propio" autofocus?={ vm.Focus == "campo:d-acento" }/>
 		</div>
-		<p class="mut">El texto se ajusta solo para que se lea sobre el fondo.</p>
+		<p class="mut">{ textos.ComunidadPortalDisenoTextoSeAjusta.T(ctx) }</p>
 	</section>
 	<section aria-labelledby="bloques-t">
-		<h2 id="bloques-t">Bloques</h2>
+		<h2 id="bloques-t">{ textos.ComunidadPortalDisenoBloques.T(ctx) }</h2>
 		for _, column := range []bool{true, false} {
 			<h3>
 				if column {
-					Columna estrecha
+					{ textos.ComunidadPortalDisenoEstrecha.T(ctx) }
 				} else {
-					Columna ancha
+					{ textos.ComunidadPortalDisenoAncha.T(ctx) }
 				}
 			</h3>
 			<ol class="disenar-bloques">
 				for _, b := range vm.Design.Blocks {
 					if b.Narrow == column {
 						<li>
-							<b>{ designBlockNames[b.ID] }</b>
+							<b>{ designBlockNames[b.ID].T(ctx) }</b>
 							<div class="disenar-mover">
-								<button type="submit" name="accion" value={ "subir:" + b.ID } autofocus?={ vm.Focus == "subir:" + b.ID } class="btn btn-fantasma btn-pequeno" aria-label={ "Subir " + designBlockNames[b.ID] }>Subir</button>
-								<button type="submit" name="accion" value={ "bajar:" + b.ID } autofocus?={ vm.Focus == "bajar:" + b.ID } class="btn btn-fantasma btn-pequeno" aria-label={ "Bajar " + designBlockNames[b.ID] }>Bajar</button>
-								<button type="submit" name="accion" value={ "pasar:" + b.ID } autofocus?={ vm.Focus == "pasar:" + b.ID } class="btn btn-fantasma btn-pequeno" aria-label={ "Pasar " + designBlockNames[b.ID] + " a la otra columna" }>Pasar a la otra columna</button>
-								<button type="submit" name="accion" value={ "quitar:" + b.ID } class="btn btn-fantasma btn-pequeno" aria-label={ "Ocultar " + designBlockNames[b.ID] }>Ocultar</button>
+								<button type="submit" name="accion" value={ "subir:" + b.ID } autofocus?={ vm.Focus == "subir:" + b.ID } class="btn btn-fantasma btn-pequeno" aria-label={ textos.ComunidadPortalDisenoSubirBloque.T(ctx, designBlockNames[b.ID].T(ctx)) }>{ textos.ComunidadPortalDisenoSubir.T(ctx) }</button>
+								<button type="submit" name="accion" value={ "bajar:" + b.ID } autofocus?={ vm.Focus == "bajar:" + b.ID } class="btn btn-fantasma btn-pequeno" aria-label={ textos.ComunidadPortalDisenoBajarBloque.T(ctx, designBlockNames[b.ID].T(ctx)) }>{ textos.ComunidadPortalDisenoBajar.T(ctx) }</button>
+								<button type="submit" name="accion" value={ "pasar:" + b.ID } autofocus?={ vm.Focus == "pasar:" + b.ID } class="btn btn-fantasma btn-pequeno" aria-label={ textos.ComunidadPortalDisenoPasarBloque.T(ctx, designBlockNames[b.ID].T(ctx)) }>{ textos.ComunidadPortalDisenoPasar.T(ctx) }</button>
+								<button type="submit" name="accion" value={ "quitar:" + b.ID } class="btn btn-fantasma btn-pequeno" aria-label={ textos.ComunidadPortalDisenoOcultarBloque.T(ctx, designBlockNames[b.ID].T(ctx)) }>{ textos.ComunidadPortalDisenoOcultar.T(ctx) }</button>
 							</div>
 							<div class="disenar-forma">
 								if diseno.Variants[b.ID] != nil {
-									<select class="entrada entrada-corta" id={ "d-v-" + b.ID } name={ "v_" + b.ID } aria-label={ "Forma de " + designBlockNames[b.ID] } data-auto autofocus?={ vm.Focus == "campo:d-v-" + b.ID }>
+									<select class="entrada entrada-corta" id={ "d-v-" + b.ID } name={ "v_" + b.ID } aria-label={ textos.ComunidadPortalDisenoFormaDe.T(ctx, designBlockNames[b.ID].T(ctx)) } data-auto autofocus?={ vm.Focus == "campo:d-v-" + b.ID }>
 										for _, o := range diseno.Variants[b.ID] {
-											<option value={ o } selected?={ o == b.Variant }>{ designChoiceNames[o] }</option>
+											<option value={ o } selected?={ o == b.Variant }>{ designChoiceNames[o].T(ctx) }</option>
 										}
 									</select>
 								}
-								@designCheck(vm, "d-c-"+b.ID, "c_"+b.ID, "En una caja", b.Boxed)
+								@designCheck(vm, "d-c-"+b.ID, "c_"+b.ID, textos.ComunidadPortalDisenoEnCaja.T(ctx), b.Boxed)
 							</div>
 						</li>
 					}
@@ -444,16 +482,16 @@ templ designBlocks(vm DesignVM) {
 			</ol>
 		}
 		if len(vm.Hidden) > 0 {
-			<h3>Ocultos</h3>
-			<p class="mut">No salen en la página.</p>
+			<h3>{ textos.ComunidadPortalDisenoOcultos.T(ctx) }</h3>
+			<p class="mut">{ textos.ComunidadPortalDisenoNoSalen.T(ctx) }</p>
 			<p class="disenar-ocultos">
 				for _, id := range vm.Hidden {
-					@designAction("poner:"+id, "Poner "+designBlockNames[id], "btn btn-secundario btn-pequeno")
+					@designAction("poner:"+id, textos.ComunidadPortalDisenoPoner.T(ctx, designBlockNames[id].T(ctx)), "btn btn-secundario btn-pequeno")
 				}
 			</p>
 		}
 		<p>
-			@designAction("partir", "Seguir a mano con HTML y CSS", "btn btn-fantasma btn-pequeno")
+			@designAction("partir", textos.ComunidadPortalDisenoAMano.T(ctx), "btn btn-fantasma btn-pequeno")
 		</p>
 	</section>
 }
@@ -467,14 +505,14 @@ templ designCode(vm DesignVM) {
 
 templ designExamples(vm DesignVM) {
 	<section aria-labelledby="ejemplos-t">
-		<h2 id="ejemplos-t">Partir de un ejemplo</h2>
-		<p class="mut">Sustituye el HTML y el CSS del borrador. Con «Deshacer» vuelven.</p>
+		<h2 id="ejemplos-t">{ textos.ComunidadPortalDisenoDeEjemplo.T(ctx) }</h2>
+		<p class="mut">{ textos.ComunidadPortalDisenoSustituye.T(ctx) }</p>
 		<ul class="disenar-temas" role="list">
 			for _, e := range vm.Examples() {
 				<li>
 					<button type="submit" name="accion" value={ "ejemplo:" + e.ID } class="disenar-tema">
-						<b>{ e.Name }</b>
-						<small>{ e.Detail }</small>
+						<b>{ designSample(ctx, e.Name) }</b>
+						<small>{ designSample(ctx, e.Detail) }</small>
 					</button>
 				</li>
 			}
@@ -490,21 +528,21 @@ templ designSource(vm DesignVM) {
 		<textarea id="d-css" name="css" class="entrada mono disenar-codigo" rows="18" spellcheck="false">{ vm.Design.CSS }</textarea>
 	}
 	<details>
-		<summary>Diséñalo con tu IA</summary>
-		<p class="mut">Copia este texto, pégalo en tu asistente y trae aquí los dos archivos.</p>
-		<textarea class="entrada disenar-codigo" rows="10" readonly aria-label="Texto para tu asistente">{ vm.prompt() }</textarea>
+		<summary>{ textos.ComunidadPortalDisenoConIA.T(ctx) }</summary>
+		<p class="mut">{ textos.ComunidadPortalDisenoCopiaTexto.T(ctx) }</p>
+		<textarea class="entrada disenar-codigo" rows="10" readonly aria-label={ textos.ComunidadPortalDisenoTextoAsistente.T(ctx) }>{ vm.prompt(ctx) }</textarea>
 	</details>
 	<details>
-		<summary>Subirlo con jig</summary>
+		<summary>{ textos.ComunidadPortalDisenoSubirConJig.T(ctx) }</summary>
 		<p class="mut">
-			Pon <span class="mono">perfil.html</span> y <span class="mono">perfil.css</span> en la raíz
+			{ textos.ComunidadPortalDisenoPon.T(ctx) } <span class="mono">perfil.html</span> { textos.ComunidadPortalDisenoY.T(ctx) } <span class="mono">perfil.css</span> { textos.ComunidadPortalDisenoEnRaiz.T(ctx) }
 			if vm.Org == "" {
-				de tu proyecto
+				{ textos.ComunidadPortalDisenoDeTuProyecto.T(ctx) }
 			} else {
-				del proyecto de la organización
+				{ textos.ComunidadPortalDisenoDelProyectoOrg.T(ctx) }
 			}
-			<span class="mono">perfil</span>, el mismo del README, y tráelos.
+			<span class="mono">perfil</span>{ textos.ComunidadPortalDisenoMismoReadme.T(ctx) }
 		</p>
-		@designAction("importar", "Traer del proyecto perfil", "btn btn-secundario btn-pequeno")
+		@designAction("importar", textos.ComunidadPortalDisenoTraer.T(ctx), "btn btn-secundario btn-pequeno")
 	</details>
 }

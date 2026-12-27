@@ -18,13 +18,14 @@ import (
 	"jighub/internal/authz"
 	"jighub/internal/rls"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // AccessDateLayout es como llega y sale un día de caducidad en los formularios. El día cuenta entero: el acceso deja de valer
 // al acabar, a las 24:00 UTC.
 const AccessDateLayout = "2006-01-02"
 
-const accessExpiredReason = "el acceso al proyecto caducó"
+const accessExpiredReason = "el acceso al proyecto caducó" // idioma: no, motivo que se guarda
 
 // ParseAccessDate lee el campo «caduca el» y devuelve el instante en que acaba ese día; vacío es sin fecha (nil).
 func ParseAccessDate(v string) (*time.Time, error) {
@@ -34,7 +35,7 @@ func ParseAccessDate(v string) (*time.Time, error) {
 	}
 	t, err := time.Parse(AccessDateLayout, v)
 	if err != nil {
-		return nil, invalid("La fecha de caducidad no se entiende: usa el formato año-mes-día.")
+		return nil, errFijo(KindInvalid, textos.OrgAErrBadDate)
 	}
 	t = t.AddDate(0, 0, 1)
 	return &t, nil
@@ -46,9 +47,9 @@ func (s *Service) checkAccessDate(until *time.Time, role authz.Role) error {
 	case until == nil:
 		return nil
 	case role == authz.RoleOwner:
-		return invalid("El acceso de un dueño no caduca. Quita la fecha o elige otro rol.")
+		return errFijo(KindInvalid, textos.OrgAErrOwnerNoExpiry)
 	case !until.After(s.now()):
-		return invalid("La fecha de caducidad tiene que ser hoy o posterior.")
+		return errFijo(KindInvalid, textos.OrgAErrPastDate)
 	}
 	return nil
 }
@@ -98,9 +99,9 @@ func (s *Service) SetProjectRoleExpiry(ctx context.Context, c Caller, p store.Pr
 			return denied(ctx)
 		}
 		if held.TeamID != nil {
-			return invalid("Los accesos de equipo no caducan: la fecha se pone al acceso de cada cuenta.")
+			return errFijo(KindInvalid, textos.OrgAErrTeamNoExpiry)
 		}
-		return notFound("Ese acceso ya no existe.")
+		return errFijo(KindNotFound, textos.OrgAErrAccessGone)
 	}
 	role := authz.Role(held.Role)
 	if !s.az.CanGrant(ctx, c.Actor, p, target, role) {
@@ -123,13 +124,13 @@ func (s *Service) SetProjectRoleExpiry(ctx context.Context, c Caller, p store.Pr
 		}
 		cur, err := q.GetLiveProjectRole(ctx, store.GetLiveProjectRoleParams{ID: roleID, Project: p.ID})
 		if errors.Is(err, pgx.ErrNoRows) {
-			return notFound("Ese acceso ya no existe.")
+			return errFijo(KindNotFound, textos.OrgAErrAccessGone)
 		}
 		if err != nil {
 			return err
 		}
 		if cur.Role != held.Role {
-			return conflict("El rol cambió mientras tanto. Recarga la página y vuelve a intentarlo.")
+			return errFijo(KindConflict, textos.OrgAErrRoleChanged)
 		}
 		by := c.Actor.ID
 		was, err := q.GetProjectRoleChain(ctx, store.GetProjectRoleChainParams{Project: p.ID, Member: target.ID})
@@ -160,7 +161,7 @@ func (s *Service) SetProjectRoleExpiry(ctx context.Context, c Caller, p store.Pr
 // RetireExpiredAccess retira hasta limit accesos vencidos, de cualquier organización, y dice cuántos. Ya no valían; esto borra
 // la fila y corta lo que se apoyaba en ella. El fallo de uno no deja los demás.
 func (s *Service) RetireExpiredAccess(ctx context.Context, limit int32) (int, error) {
-	rows, err := s.q.ListExpiredProjectRoles(rls.Maintenance(ctx, "retirar los accesos vencidos de todas las organizaciones"), limit)
+	rows, err := s.q.ListExpiredProjectRoles(rls.Maintenance(ctx, "retirar los accesos vencidos de todas las organizaciones"), limit) // idioma: no
 	if err != nil {
 		return 0, err
 	}

@@ -27,7 +27,7 @@ const PAGINAS = {
 }
 // La paleta al abrirla, las respuestas guardadas al acercarse a un cuadro, las sugerencias de @ y # al entrar en uno, Mermaid
 // cuando hay un diagrama a la vista y el guion de las citas de código cuando un texto lleva un enlace a líneas.
-const ALUSARLA = ['paleta', 'respuestas', 'autocompletar', 'escribir', 'lineas', 'marco-mermaid', 'marco-diagrama']
+const ALUSARLA = ['precarga', 'paleta', 'respuestas', 'autocompletar', 'escribir', 'lineas', 'porque', 'tramos', 'cabecera-fija', 'marco-mermaid', 'marco-diagrama']
 
 fs.rmSync(dist, { recursive: true, force: true })
 fs.mkdirSync(dist, { recursive: true })
@@ -96,7 +96,7 @@ const islaChunks = {}
 // «diagrama» (el gestor de los marcos de Mermaid): sin Preact, así que van aparte del trozo común. Con ellas van «passkeys» e
 // «issues» y los demás guiones de js/ que shell.js carga solo en sus páginas.
 {
-  const entradas = { archivo: src('islands/archivo.js'), edicion: src('islands/edicion.js'), varios: src('islands/varios.js'), arbol: src('islands/arbol.js'), diagrama: src('islands/diagrama.js'), passkeys: src('js/passkeys.js'), issues: src('js/issues.js'), codigo: src('js/codigo.js'), mirar: src('js/mirar.js'), busqueda: src('js/busqueda.js'), respuestas: src('js/respuestas.js'), autocompletar: src('js/autocompletar.js'), subir: src('islands/subir.js'), recorte: src('js/recorte.js'), adjuntar: src('js/adjuntar.js'), lineas: src('js/lineas.js'), citar: src('js/citar.js'), escribir: src('js/escribir.js'), mapa: src('islands/mapa.js') }
+  const entradas = { archivo: src('islands/archivo.js'), edicion: src('islands/edicion.js'), varios: src('islands/varios.js'), arbol: src('islands/arbol.js'), diagrama: src('islands/diagrama.js'), documentos: src('js/documentos.js'), passkeys: src('js/passkeys.js'), issues: src('js/issues.js'), codigo: src('js/codigo.js'), mirar: src('js/mirar.js'), busqueda: src('js/busqueda.js'), respuestas: src('js/respuestas.js'), autocompletar: src('js/autocompletar.js'), subir: src('islands/subir.js'), recorte: src('js/recorte.js'), adjuntar: src('js/adjuntar.js'), precarga: src('js/precarga.js'), lineas: src('js/lineas.js'), porque: src('js/porque.js'), tramos: src('js/tramos.js'), 'cabecera-fija': src('js/cabecera-fija.js'), citar: src('js/citar.js'), escribir: src('js/escribir.js'), mapa: src('islands/mapa.js') }
   const r = await esbuild.build({ ...comunes, entryPoints: entradas, entryNames: '[name]-[hash]', format: 'esm' })
   registra(r.metafile, entradas)
 }

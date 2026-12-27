@@ -10,7 +10,9 @@ import (
 
 	"github.com/google/uuid"
 
+	"jighub/internal/idioma"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // Categorías del correo de avisos: cada una tiene su interruptor y su enlace de baja.
@@ -37,22 +39,27 @@ const (
 // PersonalCategories es lo dirigido a la persona: llega por correo salvo que lo apague. En el orden de sus ajustes.
 var PersonalCategories = []string{CatMention, CatReply, CatReview, CatMerge, CatInvite, CatExpiry, CatFollow}
 
-var categoryLabels = map[string]string{
-	CatMention: "menciones",
-	CatReply:   "respuestas",
-	CatReview:  "revisiones de lo tuyo",
-	CatMerge:   "uniones de lo tuyo",
-	CatInvite:  "invitaciones",
-	CatExpiry:  "credenciales que caducan",
-	CatFollow:  "novedades de lo que sigues",
-	CatProject: "avisos de operación de tus proyectos",
-	CatDigest:  "resúmenes",
-	CatToday:   "resumen de Hoy",
-	CatAll:     "todos los avisos",
+var categoryLabels = map[string]idioma.Texto{
+	CatMention: textos.EnjambreAgentesBajaMenciones,
+	CatReply:   textos.EnjambreAgentesBajaRespuestas,
+	CatReview:  textos.EnjambreAgentesBajaRevisiones,
+	CatMerge:   textos.EnjambreAgentesBajaUniones,
+	CatInvite:  textos.EnjambreAgentesBajaInvitaciones,
+	CatExpiry:  textos.EnjambreAgentesBajaCaducidad,
+	CatFollow:  textos.EnjambreAgentesBajaSeguidos,
+	CatProject: textos.EnjambreAgentesBajaOperacion,
+	CatDigest:  textos.EnjambreAgentesBajaResumenes,
+	CatToday:   textos.EnjambreAgentesBajaHoy,
+	CatAll:     textos.EnjambreAgentesBajaTodos,
 }
 
 // CategoryLabel es cómo se nombra una categoría a la persona.
-func CategoryLabel(cat string) string { return categoryLabels[cat] }
+func CategoryLabel(ctx context.Context, cat string) string {
+	if label, ok := categoryLabels[cat]; ok {
+		return label.T(ctx)
+	}
+	return ""
+}
 
 // UnsubscribePath es la página de baja: se abre sin sesión y la autoriza el token.
 const UnsubscribePath = "/avisos/baja"
@@ -91,7 +98,7 @@ func ParseUnsubscribeToken(key []byte, token string) (uuid.UUID, string, bool) {
 		return uuid.Nil, "", false
 	}
 	cat := string(payload[16:])
-	if categoryLabels[cat] == "" {
+	if _, ok := categoryLabels[cat]; !ok {
 		return uuid.Nil, "", false
 	}
 	return uuid.UUID(payload[:16]), cat, true

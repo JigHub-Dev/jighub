@@ -2,13 +2,15 @@ package osv
 
 // Descarga e ingestión. Lo único que sale de la instalación es la petición de <url>/<ecosistema>/all.zip.
 //
-// El zip es entrada ajena: tiene topes de bytes descargados, de entradas, de directorio, por entrada y descomprimidos; va a un
-// archivo temporal ya borrado (solo queda el descriptor), se lee entrada a entrada y nunca se extrae ninguna ruta suya.
+// El zip es entrada ajena: tiene topes de bytes descargados, de entradas, de directorio, por entrada, descomprimidos y de filas;
+// va a un archivo temporal ya borrado (solo queda el descriptor), se lee entrada a entrada (zipparts.go) y nunca se extrae
+// ninguna ruta suya.
 
 import (
 	"archive/zip"
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -16,7 +18,9 @@ import (
 	"log/slog"
 	"math"
 	"net/http"
+	"net/url"
 	"os"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -36,22 +40,30 @@ const (
 	// defaultDBMaxBytes es cuánto pueden ocupar en disco las tablas de OSV. La base puede estar en otro disco, que desde aquí no
 	// se ve, y llenarlo tumba PostgreSQL entero.
 	defaultDBMaxBytes = 2 << 30
-	// syncMemory es lo que se aparta en tope.Heavy mientras se ingiere: el directorio del zip de npm (cientos de miles de
-	// entradas), una entrada grande, una tanda de filas y las claves (nombre e id) de todo lo que trae.
-	syncMemory      = 160 << 20
+	// syncMemory es lo que se aparta en tope.Heavy mientras se ingiere: un tramo del directorio del zip, una entrada grande,
+	// una tanda de filas y las claves de todo lo que trae. Tiene que caber con el presupuesto mínimo (tope.MinTotal): si no,
+	// en un servicio pequeño no se descarga ningún ecosistema.
+	syncMemory      = 64 << 20
 	downloadTimeout = 15 * time.Minute
+	// unusedMargin es cuánto se conserva un ecosistema que ya no usa nadie, contado desde su última descarga (mientras se
+	// usa se renueva cada día).
+	unusedMargin = 7 * 24 * time.Hour
 	// minFree es lo que tiene que quedar libre, además de la descarga, para escribirla: la ingesta hace crecer la base y su
 	// registro de escritura (medido: hasta 1,3 GB con la base completa) y, sin sitio para él, PostgreSQL se cae entero.
 	minFree = 2 << 30
 )
 
 type limits struct {
-	entries    int   // entradas del zip
-	dirBytes   int64 // lo que se lee para abrirlo: acota la memoria del directorio
-	entryBytes int64 // una entrada descomprimida
-	unzipped   int64 // todas descomprimidas
-	batchRows  int
-	batchBytes int64
+	entries     int   // entradas del zip
+	dirBytes    int64 // su directorio entero
+	entryBytes  int64 // una entrada descomprimida
+	unzipped    int64 // todas descomprimidas
+	rows        int   // filas distintas: acota las claves que se guardan
+	partEntries int   // entradas del directorio que se tienen a la vez; menos de 65535
+	partBytes   int
+	batchRows   int
+	batchBytes  int64
+	stalePage   int // filas guardadas que se miran a la vez al quitar lo que sobra
 }
 
 // Config es de dónde se descarga y cuánto disco se le deja.
@@ -89,23 +101,47 @@ func NewSyncer(pool *pgxpool.Pool, cfg Config) *Syncer {
 		s.dbMax = defaultDBMaxBytes
 	}
 	s.lim = limits{entries: 700_000, dirBytes: 64 << 20, entryBytes: 16 << 20, unzipped: 8 * min(s.max, math.MaxInt64/8),
-		batchRows: 2000, batchBytes: 4 << 20}
+		rows: 1_000_000, partEntries: 2000, partBytes: 1 << 20, batchRows: 2000, batchBytes: 4 << 20, stalePage: 5000}
 	// Una dirección puesta por quien administra puede ser un espejo de la red interna; la de fábrica, no. En los dos casos una
 	// redirección a otra máquina o de https a http no se sigue (netguard).
 	s.client = netguard.NewClient(netguard.Options{AllowPrivate: s.url != DefaultURL, Timeout: downloadTimeout, MaxRedirects: 3})
 	return s
 }
 
-// SyncStale pone al día los ecosistemas cuya última descarga buena tiene más de maxAge. El que falla no frena a los demás y
-// conserva lo que tenía.
-func (s *Syncer) SyncStale(ctx context.Context, maxAge time.Duration) error {
+// SyncStale pone al día los ecosistemas que usa algún proyecto, más los de want, cuya última descarga buena falta o tiene
+// más de maxAge; y quita los que nadie usa desde hace unusedMargin. Devuelve los que no estaban y ahora sí. El que falla no
+// frena a los demás y conserva lo que tenía. ctx tiene que ver todas las organizaciones.
+func (s *Syncer) SyncStale(ctx context.Context, maxAge time.Duration, want []string) (added []string, err error) {
 	done, err := New(store.New(s.pool)).Synced(ctx)
 	if err != nil {
-		return err
+		return nil, err
+	}
+	used, err := store.New(s.pool).ListOSVUsed(ctx)
+	if err != nil {
+		return nil, err
+	}
+	used = append(used, want...)
+	failing, err := New(store.New(s.pool)).Failures(ctx)
+	if err != nil {
+		return nil, err
 	}
 	var errs []error
 	for _, eco := range Ecosystems() {
-		if at, ok := done[eco]; ok && time.Since(at) < maxAge {
+		at, have := done[eco]
+		if !slices.Contains(used, eco) {
+			if slices.ContainsFunc(failing, func(f Failure) bool { return f.Ecosystem == eco }) { // ya no lo pide nadie
+				if err := store.New(s.pool).DeleteOSVFailure(ctx, eco); err != nil {
+					errs = append(errs, fmt.Errorf("%s: %w", eco, err))
+				}
+			}
+			if have && time.Since(at) >= unusedMargin {
+				if err := s.drop(ctx, eco); err != nil {
+					errs = append(errs, fmt.Errorf("%s: %w", eco, err))
+				}
+			}
+			continue
+		}
+		if have && time.Since(at) < maxAge {
 			continue
 		}
 		if err := ctx.Err(); err != nil {
@@ -114,10 +150,42 @@ func (s *Syncer) SyncStale(ctx context.Context, maxAge time.Duration) error {
 		}
 		if err := s.Sync(ctx, eco); err != nil {
 			slog.Warn("osv: no se pudo poner al día; queda lo anterior", "ecosistema", eco, "error", err)
+			s.fail(ctx, eco, err)
 			errs = append(errs, fmt.Errorf("%s: %w", eco, err))
+		} else if !have {
+			added = append(added, eco)
 		}
 	}
-	return errors.Join(errs...)
+	return added, errors.Join(errs...)
+}
+
+// drop quita lo guardado de un ecosistema que nadie usa. Se vuelve a mirar con la transacción tomada: un proyecto puede
+// haberlo estrenado mientras tanto.
+func (s *Syncer) drop(ctx context.Context, ecosystem string) error {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
+	q := store.New(tx)
+	if err := q.LockOSVEcosystem(ctx, ecosystem); err != nil {
+		return err
+	}
+	used, err := q.ListOSVUsed(ctx)
+	if err != nil || slices.Contains(used, ecosystem) {
+		return err
+	}
+	if err := q.DeleteOSVEcosystem(ctx, ecosystem); err != nil {
+		return err
+	}
+	if err := q.DeleteOSVSync(ctx, ecosystem); err != nil {
+		return err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return err
+	}
+	slog.Info("osv: ecosistema quitado: nadie lo usa", "ecosistema", ecosystem)
+	return nil
 }
 
 // Sync descarga un ecosistema y deja lo guardado igual que la descarga, en una sola transacción: o entra entero o no cambia
@@ -161,7 +229,7 @@ func (s *Syncer) budget(ctx context.Context, ecosystem string) (int64, error) {
 		}
 	}
 	if left <= 0 {
-		return 0, fmt.Errorf("lo guardado ya llena el tope de %d MB (JIGHUB_OSV_MAX_MB)", s.max>>20)
+		return 0, fmt.Errorf("lo guardado ya llena el tope de %d MB (JIGHUB_OSV_MAX_MB)", s.max>>20) // idioma: no
 	}
 	return left, nil
 }
@@ -173,7 +241,7 @@ func (s *Syncer) fits(ctx context.Context, q *store.Queries) error {
 		return err
 	}
 	if size >= s.dbMax {
-		return fmt.Errorf("las tablas de OSV ocupan %d MB y el tope es %d MB (JIGHUB_OSV_DB_MAX_MB; VACUUM FULL osv_affected recupera lo que quede sin usar)",
+		return fmt.Errorf("las tablas de OSV ocupan %d MB y el tope es %d MB (JIGHUB_OSV_DB_MAX_MB; VACUUM FULL osv_affected recupera lo que quede sin usar)", // idioma: no
 			size>>20, s.dbMax>>20)
 	}
 	return nil
@@ -192,9 +260,9 @@ func (s *Syncer) download(ctx context.Context, ecosystem string) (*os.File, int6
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return nil, 0, fmt.Errorf("la descarga contestó %d", resp.StatusCode)
+		return nil, 0, fmt.Errorf("la descarga contestó %d", resp.StatusCode) // idioma: no
 	}
-	tooBig := fmt.Errorf("la descarga pasa el tope de %d MB (JIGHUB_OSV_MAX_MB)", s.max>>20)
+	tooBig := fmt.Errorf("la descarga pasa el tope de %d MB (JIGHUB_OSV_MAX_MB)", s.max>>20) // idioma: no
 	if resp.ContentLength > s.max {
 		return nil, 0, tooBig
 	}
@@ -231,10 +299,10 @@ func (s *Syncer) room(size int64) error {
 	}
 	free, err := s.free(dir)
 	if err != nil {
-		return fmt.Errorf("no se pudo mirar cuánto disco queda: %w", err)
+		return fmt.Errorf("no se pudo mirar cuánto disco queda: %w", err) // idioma: no
 	}
 	if free < size+minFree {
-		return fmt.Errorf("no hay disco para descargar e ingerir: quedan %d MB libres y hacen falta %d MB", free>>20, (size+minFree)>>20)
+		return fmt.Errorf("no hay disco para descargar e ingerir: quedan %d MB libres y hacen falta %d MB", free>>20, (size+minFree)>>20) // idioma: no
 	}
 	return nil
 }
@@ -245,65 +313,6 @@ func freeBytes(dir string) (int64, error) {
 		return 0, err
 	}
 	return int64(st.Bavail) * int64(st.Bsize), nil
-}
-
-var errDirectory = errors.New("el directorio del zip es demasiado grande")
-
-// budgetReader corta lo que se lee mientras se abre el zip; después (open) deja pasar.
-type budgetReader struct {
-	r    io.ReaderAt
-	left int64
-	open bool
-}
-
-func (b *budgetReader) ReadAt(p []byte, off int64) (int, error) {
-	if !b.open {
-		if int64(len(p)) > b.left {
-			return 0, errDirectory
-		}
-		b.left -= int64(len(p))
-	}
-	return b.r.ReadAt(p, off)
-}
-
-// countEntries cuenta las firmas del directorio central leyendo en flujo, hasta pasar de most: lo que el final del zip diga
-// que trae puede ser mentira, y zip.NewReader guarda en memoria todas las que encuentre.
-func countEntries(r io.ReaderAt, size int64, most int) (int, error) {
-	signature := []byte("PK\x01\x02")
-	src := io.NewSectionReader(r, 0, size)
-	buf := make([]byte, 64<<10)
-	n, carry := 0, 0
-	for {
-		m, err := src.Read(buf[carry:])
-		data := buf[:carry+m]
-		n += bytes.Count(data, signature)
-		if n > most || err == io.EOF {
-			return n, nil
-		}
-		if err != nil {
-			return n, err
-		}
-		carry = min(len(data), len(signature)-1)
-		copy(buf, data[len(data)-carry:])
-	}
-}
-
-func (s *Syncer) openZip(src io.ReaderAt, size int64) (*zip.Reader, error) {
-	n, err := countEntries(src, size, s.lim.entries)
-	if err != nil {
-		return nil, err
-	}
-	if n > s.lim.entries {
-		return nil, fmt.Errorf("el zip trae más de %d entradas", s.lim.entries)
-	}
-	guard := &budgetReader{r: src, left: s.lim.dirBytes}
-	zr, err := zip.NewReader(guard, size)
-	// ErrInsecurePath da igual: ningún nombre del zip se usa como ruta.
-	if err != nil && !errors.Is(err, zip.ErrInsecurePath) {
-		return nil, fmt.Errorf("zip: %w", err)
-	}
-	guard.open = true
-	return zr, nil
 }
 
 // readEntry deja en buf la entrada descomprimida, con no más de limit+1 bytes diga lo que diga su cabecera.
@@ -318,16 +327,106 @@ func readEntry(f *zip.File, buf *bytes.Buffer, limit int64) error {
 		return err
 	}
 	if int64(buf.Len()) > limit {
-		return errors.New("descomprimida pasa el tope por entrada")
+		return errors.New("descomprimida pasa el tope por entrada") // idioma: no
 	}
 	return nil
 }
 
-func (s *Syncer) ingest(ctx context.Context, ecosystem string, src io.ReaderAt, size, budget int64) (int, error) {
-	zr, err := s.openZip(src, size)
-	if err != nil {
-		return 0, err
+// rowKey identifica una fila (paquete y fallo) en 16 bytes: guardar los textos de todas las de npm eran decenas de MB.
+type rowKey [16]byte
+
+func keyOf(name, id string) rowKey {
+	sum := sha256.Sum256([]byte(name + "\x00" + id)) // ni el nombre ni el id llevan NUL (clean)
+	return rowKey(sum[:16])
+}
+
+// contents es lo que se sabe de una descarga tras leerla entera.
+type contents struct {
+	seen                         map[rowKey]struct{} // todo lo que trae: lo demás se quita
+	entries, records, unreadable int
+	stored                       int64
+}
+
+// read recorre la descarga entrada a entrada y da sus filas a flush por tandas. En memoria quedan un tramo del directorio, una
+// entrada, una tanda y las claves.
+func (s *Syncer) read(ctx context.Context, ecosystem string, src io.ReaderAt, size, budget int64, flush func([]row) error) (contents, error) {
+	got := contents{seen: map[rowKey]struct{}{}}
+	var (
+		batch             []row
+		pending, unzipped int64
+		buf               bytes.Buffer
+	)
+	send := func() error {
+		if len(batch) == 0 {
+			return nil
+		}
+		if err := flush(batch); err != nil {
+			return err
+		}
+		got.entries += len(batch)
+		clear(batch)
+		batch, pending = batch[:0], 0
+		return nil
 	}
+	one := func(f *zip.File) error {
+		if !strings.HasSuffix(f.Name, ".json") {
+			return nil
+		}
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		got.records++
+		if f.UncompressedSize64 > uint64(s.lim.entryBytes) {
+			got.unreadable++
+			return nil
+		}
+		if err := readEntry(f, &buf, s.lim.entryBytes); err != nil {
+			return fmt.Errorf("zip: %w", err) // dañado o mentiroso: nada de él es de fiar
+		}
+		if unzipped += int64(buf.Len()); unzipped > s.lim.unzipped {
+			return fmt.Errorf("el zip descomprimido pasa de %d MB", s.lim.unzipped>>20) // idioma: no
+		}
+		var rec rawRecord
+		if err := json.Unmarshal(buf.Bytes(), &rec); err != nil {
+			got.unreadable++
+			return nil
+		}
+		for _, r := range rowsOf(ecosystem, &rec) {
+			key := keyOf(r.Name, r.ID)
+			if _, again := got.seen[key]; again { // repetido en la descarga: vale el primero
+				continue
+			}
+			got.seen[key] = struct{}{}
+			batch = append(batch, r)
+			pending += r.size()
+			got.stored += r.size()
+		}
+		if got.stored > budget {
+			return fmt.Errorf("no cabe en el tope de %d MB (JIGHUB_OSV_MAX_MB)", s.max>>20) // idioma: no
+		}
+		if len(got.seen) > s.lim.rows {
+			return fmt.Errorf("la descarga trae más de %d filas", s.lim.rows) // idioma: no
+		}
+		if len(batch) >= s.lim.batchRows || pending >= s.lim.batchBytes {
+			return send()
+		}
+		return nil
+	}
+	err := s.parts(src, size, func(files []*zip.File) error {
+		for _, f := range files {
+			if err := one(f); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return got, err
+	}
+	return got, send()
+}
+
+func (s *Syncer) ingest(ctx context.Context, ecosystem string, src io.ReaderAt, size, budget int64) (int, error) {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return 0, err
@@ -337,18 +436,7 @@ func (s *Syncer) ingest(ctx context.Context, ecosystem string, src io.ReaderAt, 
 	if err := q.LockOSVEcosystem(ctx, ecosystem); err != nil {
 		return 0, err
 	}
-	var (
-		batch                        []row
-		pending, stored, unzipped    int64
-		entries, records, unreadable int
-		buf                          bytes.Buffer
-		names, ids                   []string // todo lo que trae la descarga: lo demás se quita
-	)
-	seen := map[[2]string]bool{}
-	flush := func() error {
-		if len(batch) == 0 {
-			return nil
-		}
+	got, err := s.read(ctx, ecosystem, src, size, budget, func(batch []row) error {
 		if err := s.fits(ctx, q); err != nil {
 			return err // la transacción se deshace: queda lo anterior
 		}
@@ -356,65 +444,79 @@ func (s *Syncer) ingest(ctx context.Context, ecosystem string, src io.ReaderAt, 
 		if err != nil {
 			return err
 		}
-		entries += len(batch)
-		batch, pending = batch[:0], 0
 		return q.UpsertOSVAffected(ctx, store.UpsertOSVAffectedParams{Ecosystem: ecosystem, Entries: data})
-	}
-	for _, f := range zr.File {
-		if !strings.HasSuffix(f.Name, ".json") {
-			continue
-		}
-		if err := ctx.Err(); err != nil {
-			return 0, err
-		}
-		records++
-		if f.UncompressedSize64 > uint64(s.lim.entryBytes) {
-			unreadable++
-			continue
-		}
-		if err := readEntry(f, &buf, s.lim.entryBytes); err != nil {
-			return 0, fmt.Errorf("zip: %w", err) // dañado o mentiroso: nada de él es de fiar
-		}
-		if unzipped += int64(buf.Len()); unzipped > s.lim.unzipped {
-			return 0, fmt.Errorf("el zip descomprimido pasa de %d MB", s.lim.unzipped>>20)
-		}
-		var rec rawRecord
-		if err := json.Unmarshal(buf.Bytes(), &rec); err != nil {
-			unreadable++
-			continue
-		}
-		for _, r := range rowsOf(ecosystem, &rec) {
-			key := [2]string{r.Name, r.ID}
-			if seen[key] { // repetido en la descarga: vale el primero
-				continue
-			}
-			seen[key] = true
-			names, ids = append(names, r.Name), append(ids, r.ID)
-			batch = append(batch, r)
-			pending += r.size()
-			stored += r.size()
-		}
-		if stored > budget {
-			return 0, fmt.Errorf("no cabe en el tope de %d MB (JIGHUB_OSV_MAX_MB)", s.max>>20)
-		}
-		if len(batch) >= s.lim.batchRows || pending >= s.lim.batchBytes {
-			if err := flush(); err != nil {
-				return 0, err
-			}
-		}
-	}
-	if err := flush(); err != nil {
+	})
+	if err != nil {
 		return 0, err
 	}
 	// Vacío o mayormente ilegible es una descarga mala o un formato nuevo: se queda lo anterior.
-	if entries == 0 || unreadable > max(20, records/20) {
-		return 0, fmt.Errorf("descarga sin usar: %d filas y %d registros ilegibles de %d", entries, unreadable, records)
+	if got.entries == 0 || got.unreadable > max(20, got.records/20) {
+		return 0, fmt.Errorf("descarga sin usar: %d filas y %d registros ilegibles de %d", got.entries, got.unreadable, got.records) // idioma: no
 	}
-	if err := q.DeleteOSVStale(ctx, store.DeleteOSVStaleParams{Ecosystem: ecosystem, Names: names, Ids: ids}); err != nil {
+	if err := s.dropStale(ctx, q, ecosystem, got.seen); err != nil {
 		return 0, err
 	}
-	if err := q.SetOSVSync(ctx, store.SetOSVSyncParams{Ecosystem: ecosystem, Entries: int32(entries), Bytes: stored}); err != nil {
+	if err := q.SetOSVSync(ctx, store.SetOSVSyncParams{Ecosystem: ecosystem, Entries: int32(got.entries), Bytes: got.stored}); err != nil {
 		return 0, err
 	}
-	return entries, tx.Commit(ctx)
+	if err := q.DeleteOSVFailure(ctx, ecosystem); err != nil {
+		return 0, err
+	}
+	return got.entries, tx.Commit(ctx)
+}
+
+// dropStale quita del ecosistema lo que la descarga ya no trae, mirando lo guardado por páginas.
+func (s *Syncer) dropStale(ctx context.Context, q *store.Queries, ecosystem string, seen map[rowKey]struct{}) error {
+	page := store.ListOSVKeysParams{Ecosystem: ecosystem, Page: int32(s.lim.stalePage)}
+	for {
+		rows, err := q.ListOSVKeys(ctx, page)
+		if err != nil {
+			return err
+		}
+		var names, ids []string
+		for _, r := range rows {
+			if _, ok := seen[keyOf(r.Name, r.ID)]; !ok {
+				names, ids = append(names, r.Name), append(ids, r.ID)
+			}
+		}
+		if len(names) > 0 {
+			if err := q.DeleteOSVKeys(ctx, store.DeleteOSVKeysParams{Ecosystem: ecosystem, Names: names, Ids: ids}); err != nil {
+				return err
+			}
+		}
+		if len(rows) < s.lim.stalePage {
+			return nil
+		}
+		last := rows[len(rows)-1]
+		page.AfterName, page.AfterID = last.Name, last.ID
+	}
+}
+
+// fail apunta por qué no se puso al día un ecosistema, para que la administración lo vea. Si jighub se está apagando no es
+// un fallo de la descarga.
+func (s *Syncer) fail(ctx context.Context, ecosystem string, cause error) {
+	if errors.Is(ctx.Err(), context.Canceled) {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second) // también si lo que falló fue el plazo
+	defer cancel()
+	if err := store.New(s.pool).SetOSVFailure(ctx, store.SetOSVFailureParams{Ecosystem: ecosystem, Error: failureText(cause)}); err != nil {
+		slog.Warn("osv: no se pudo apuntar el fallo", "ecosistema", ecosystem, "error", err)
+	}
+}
+
+// maxFailure acota lo que se guarda de un error.
+const maxFailure = 300 // runas
+
+// failureText es el error como se enseña: sin la dirección pedida, que en un espejo propio puede llevar una clave, y corto.
+func failureText(err error) string {
+	var u *url.Error
+	if errors.As(err, &u) {
+		err = u.Err
+	}
+	text := strings.ToValidUTF8(clean(err.Error()), "")
+	if runes := []rune(text); len(runes) > maxFailure {
+		text = string(runes[:maxFailure-1]) + "…"
+	}
+	return text
 }

@@ -8,8 +8,10 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"jighub/internal/authz"
+	"jighub/internal/idioma"
 	"jighub/internal/rls"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // recheck mira que quien pidió la migración siga pudiendo hacer lo que pidió: cambiar el proyecto de destino o, si es nuevo, crear
@@ -27,25 +29,29 @@ func (s *Service) recheck(ctx context.Context, m store.Migration) error {
 
 // revoked cierra la migración porque quien la pidió ya no puede. Lo traído se queda.
 func (s *Service) revoked(ctx context.Context, m store.Migration, why error) {
-	msg := why.Error() + " Lo traído hasta aquí se queda en el proyecto."
+	msg := why.Error() + " Lo traído hasta aquí se queda en el proyecto." // idioma: no (se guarda en la migración)
 	s.finish(context.WithoutCancel(ctx), m, StFailed, msg, "permiso", msg)
 }
 
 // staleAfter es cuánto puede llevar sin moverse una migración «en marcha» antes de darla por abandonada (su trabajo dura 6 h).
 const staleAfter = 12 * time.Hour
 
-const oneAtATime = "Ya tienes una migración o una importación en marcha: espera a que termine o cancélala."
+var oneAtATime = textos.EntregaCUnaALaVez
+
+func errOneAtATime() error {
+	return textos.EntregaFFijo(conflict("%s", oneAtATime.En(idioma.ES)), oneAtATime)
+}
 
 // Claim aparta el turno de una persona que no tiene ninguna migración viva, para arrancar algo suyo; release se llama siempre que
 // no haya error.
 func (s *Service) Claim(ctx context.Context, user uuid.UUID) (release func(), err error) {
 	if _, busy := s.starting.LoadOrStore(user, true); busy {
-		return nil, conflict("%s", oneAtATime)
+		return nil, errOneAtATime()
 	}
 	release = func() { s.starting.Delete(user) }
 	busy, err := s.Busy(ctx, user)
 	if err == nil && busy {
-		err = conflict("%s", oneAtATime)
+		err = errOneAtATime()
 	}
 	if err != nil {
 		release()
@@ -62,14 +68,14 @@ func (s *Service) claim(ctx context.Context, user uuid.UUID) (release func(), er
 	}
 	if s.IssueMgr != nil && s.IssueMgr.Busy(user) {
 		release()
-		return nil, conflict("%s", oneAtATime)
+		return nil, errOneAtATime()
 	}
 	return release, nil
 }
 
 // Busy dice si esa persona tiene una migración viva, en la organización que sea.
 func (s *Service) Busy(ctx context.Context, user uuid.UUID) (bool, error) {
-	ctx = rls.Maintenance(ctx, "una migración por persona, en cualquier organización")
+	ctx = rls.Maintenance(ctx, "una migración por persona, en cualquier organización") // idioma: no (rls)
 	return s.Q.HasLiveMigration(ctx, store.HasLiveMigrationParams{RequestedBy: &user, Since: pgtype.Timestamptz{Time: s.now().Add(-staleAfter), Valid: true}})
 }
 

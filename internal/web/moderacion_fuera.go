@@ -1,7 +1,6 @@
 package web
 
 import (
-	"fmt"
 	"net/http"
 	"strconv"
 	"strings"
@@ -10,9 +9,11 @@ import (
 	"jighub/internal/authz"
 	"jighub/internal/community"
 	"jighub/internal/conv"
+	"jighub/internal/idioma"
 	"jighub/internal/issues"
 	"jighub/internal/proposals"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 )
 
@@ -36,11 +37,11 @@ func (s *Server) outsideClose(w http.ResponseWriter, r *http.Request, ref vbase.
 		}
 	}
 	if total == 0 {
-		s.finish(w, r, to, errString("No marcaste nada."), "")
+		s.finish(w, r, to, errString(textos.OrgDNothingChecked.T(ctx)), "")
 		return
 	}
 	if total > community.MaxOutsideClose {
-		s.finish(w, r, to, errString(fmt.Sprintf("De una vez se cierran hasta %d: marca menos.", community.MaxOutsideClose)), "")
+		s.finish(w, r, to, errString(textos.OrgDCloseAtOnce.T(ctx, community.MaxOutsideClose)), "")
 		return
 	}
 	queue, err := s.com.Outside(ctx, ref.Project)
@@ -48,37 +49,37 @@ func (s *Server) outsideClose(w http.ResponseWriter, r *http.Request, ref vbase.
 		s.finish(w, r, to, err, "")
 		return
 	}
-	issueReason, talkReason, note := issues.NotPlanned, community.CloseOutdated, "Cerrada al revisar lo que llega de fuera: no se va a hacer."
+	issueReason, talkReason, note := issues.NotPlanned, community.CloseOutdated, textos.OrgDOutsideWontDo.En(idioma.ES)
 	if formVal(r, "motivo") == "resuelto" {
-		issueReason, talkReason, note = issues.Resolved, community.CloseResolved, "Cerrada al revisar lo que llega de fuera: ya está resuelto."
+		issueReason, talkReason, note = issues.Resolved, community.CloseResolved, textos.OrgDOutsideResolved.En(idioma.ES)
 	}
 	closed := map[string]int{}
 	var failed []string
 	run := func(field, name string, list []community.OutsideItem, closeOne func(int) error) {
 		for _, n := range picked[field] {
 			if !queue.Has(list, n) {
-				failed = append(failed, fmt.Sprintf("%s #%d ya no está en la cola", name, n))
+				failed = append(failed, textos.OrgDNotInQueue.T(ctx, name, n))
 				continue
 			}
 			if err := closeOne(n); err != nil {
 				s.logErr(r, err)
-				failed = append(failed, fmt.Sprintf("no se pudo cerrar %s #%d", name, n))
+				failed = append(failed, textos.OrgDCouldNotClose.T(ctx, name, n))
 				continue
 			}
 			closed[field]++
 		}
 	}
-	run("issue", "el issue", queue.Issues, func(n int) error {
+	run("issue", textos.OrgDTheIssue.T(ctx), queue.Issues, func(n int) error {
 		return s.issues.Close(ctx, convProject(ref), n, convActor(*u), issueReason, 0)
 	})
-	run("discusion", "la discusión", queue.Discussions, func(n int) error {
+	run("discusion", textos.OrgDTheDiscussion.T(ctx), queue.Discussions, func(n int) error {
 		if err := s.com.CloseOutsideDiscussion(ctx, ref.Project, u.ID, n, talkReason); err != nil {
 			return err
 		}
 		s.conv.Announce(ctx, discussionSubject(ref, int32(n)), convActor(*u), conv.OccurredDiscussionClosed)
 		return nil
 	})
-	run("propuesta", "la propuesta", queue.Proposals, func(n int) error {
+	run("propuesta", textos.OrgDTheProposal.T(ctx), queue.Proposals, func(n int) error {
 		return s.props.Close(ctx, ref.Project, *u, n, proposals.ReasonManual, note)
 	})
 	done := closed["issue"] + closed["discusion"] + closed["propuesta"]
@@ -87,8 +88,8 @@ func (s *Server) outsideClose(w http.ResponseWriter, r *http.Request, ref vbase.
 			Detail: map[string]any{"issues": closed["issue"], "discusiones": closed["discusion"], "propuestas": closed["propuesta"], "motivo": issueReason}}.By(authz.ActorOf(*u)))
 	}
 	if len(failed) > 0 {
-		s.finish(w, r, to, errString(fmt.Sprintf("Cerradas %d. Quedaron sin cerrar: %s.", done, strings.Join(failed, "; "))), "")
+		s.finish(w, r, to, errString(textos.OrgDClosedSomeFailed.T(ctx, done, strings.Join(failed, "; "))), "")
 		return
 	}
-	s.finish(w, r, to, nil, fmt.Sprintf("Cerradas %d.", done))
+	s.finish(w, r, to, nil, textos.OrgDClosedCount.T(ctx, done))
 }

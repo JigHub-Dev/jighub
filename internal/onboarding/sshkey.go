@@ -88,15 +88,15 @@ func (s *Service) knownHostsDir() string {
 // de red son las de quien llama (el envío saliente usa las de los webhooks).
 func (s *Service) openSSHWith(ctx context.Context, pol Policy, u *url.URL, owner uuid.UUID, sealed []byte) (*sshSession, error) {
 	if !SSHAvailable() {
-		return nil, &Failure{Code: CodeGit, Permanent: true, Msg: "Este servidor no tiene cliente ssh: pide a quien administra jighub que lo instale."}
+		return nil, &Failure{Code: CodeGit, Permanent: true, Msg: "Este servidor no tiene cliente ssh: pide a quien administra jighub que lo instale."} // idioma: no (se guarda en el envío)
 	}
 	key, err := s.open(keyAAD(owner), sealed)
 	if err != nil {
-		return nil, &Failure{Code: CodeAuth, Permanent: true, Msg: "No se pudo leer la llave guardada de este proyecto."}
+		return nil, &Failure{Code: CodeAuth, Permanent: true, Msg: "No se pudo leer la llave guardada de este proyecto."} // idioma: no (se guarda en el envío)
 	}
 	ip, err := pol.pinIP(ctx, u.Hostname())
 	if err != nil {
-		return nil, &Failure{Code: CodeNetwork, Permanent: true, Msg: motivo.De(err, "No se encontró la máquina del servidor de git.")}
+		return nil, &Failure{Code: CodeNetwork, Permanent: true, Msg: motivo.De(err, "No se encontró la máquina del servidor de git.")} // idioma: no (se guarda en el envío)
 	}
 	hosts := s.knownHostsDir()
 	if err := os.MkdirAll(hosts, 0o700); err != nil {

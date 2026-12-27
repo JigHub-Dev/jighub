@@ -17,7 +17,6 @@ func everyRoute() []string {
 	a.SetProjectExports(api.ProjectExportTools{})
 	a.SetReleases(api.ReleaseTools{})
 	a.SetPackages(api.PackageTools{})
-	a.SetBoards(api.BoardTools{})
 	a.SetAutomations(api.AutomationTools{})
 	a.SetChecks(api.CheckTools{})
 	a.SetSecrets(nil)

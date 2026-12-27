@@ -1,6 +1,8 @@
 package vcomunidad
 
 import (
+	"context"
+	"jighub/internal/textos"
 	"jighub/internal/web/ui"
 	"jighub/internal/web/vistas/vbase"
 )
@@ -18,14 +20,14 @@ templ collectionList(rows []vbase.CollectionVM) {
 						}
 						<small>
 							if c.Empty {
-								sin proyectos que mostrar ·
+								{ textos.ComunidadGenteColeccionSinProyectos.T(ctx) } ·
 							} else {
-								{ vbase.CountLabel(c.N, "proyecto", "proyectos") } ·
+								{ textos.ComunidadGenteCuantosProyectos.T(ctx, c.N) } ·
 							}
 							if c.Owner != "" {
-								de <a href={ templ.SafeURL(c.OwnerHref) }>{ c.Owner }</a>
+								{ textos.ComunidadGenteColeccionDe.T(ctx) } <a href={ templ.SafeURL(c.OwnerHref) }>{ c.Owner }</a>
 							} else {
-								de la administración
+								{ textos.ComunidadGenteColeccionDeAdmin.T(ctx) }
 							}
 						</small>
 					</div>
@@ -40,17 +42,17 @@ templ CollectionsPageView(vm CollectionsVM) {
 		<div class="pagina">
 			<header class="pagina-cab">
 				<div>
-					<h1>Colecciones</h1>
-					<p>Listas de proyectos públicos elegidas a mano por la administración de la instalación o por una organización. Solo incluyen proyectos públicos.</p>
+					<h1>{ textos.ComunidadGenteColecciones.T(ctx) }</h1>
+					<p>{ textos.ComunidadGenteColeccionesIntro.T(ctx) }</p>
 				</div>
 				if vm.CanCreate {
 					<div class="pagina-acciones">
-						@ui.LinkButton(ui.ButtonProps{Variant: "primario", Label: "Nueva colección", Href: "/colecciones/nueva", Icon: "plus"})
+						@ui.LinkButton(ui.ButtonProps{Variant: "primario", Label: textos.ComunidadGenteColeccionNueva.T(ctx), Href: "/colecciones/nueva", Icon: "plus"})
 					</div>
 				}
 			</header>
 			if len(vm.Rows) == 0 {
-				@ui.EmptyState("Todavía no hay colecciones", "La administración de la instalación y los dueños de una organización pueden armar listas de proyectos públicos con un título y una descripción.", nil)
+				@ui.EmptyState(textos.ComunidadGenteColeccionesVacio.T(ctx), textos.ComunidadGenteColeccionesVacioAyuda.T(ctx), nil)
 			} else {
 				@collectionList(vm.Rows)
 			}
@@ -68,27 +70,27 @@ templ CollectionPageView(vm CollectionPageVM) {
 						<p>{ vm.C.Description }</p>
 					}
 					<p class="mut">
-						{ vbase.CountLabel(vm.C.N, "proyecto", "proyectos") } ·
+						{ textos.ComunidadGenteCuantosProyectos.T(ctx, vm.C.N) } ·
 						if vm.C.Owner != "" {
-							curada por <a href={ templ.SafeURL(vm.C.OwnerHref) }>{ vm.C.Owner }</a>
+							{ textos.ComunidadGenteColeccionCuradaPor.T(ctx) } <a href={ templ.SafeURL(vm.C.OwnerHref) }>{ vm.C.Owner }</a>
 						} else {
-							curada por la administración de la instalación
+							{ textos.ComunidadGenteColeccionCuradaAdmin.T(ctx) }
 						}
 					</p>
 				</div>
 				<div class="pagina-acciones">
 					if vm.CanEdit {
-						@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Editar colección", Href: vm.EditHref, Icon: "pencil"})
+						@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: textos.ComunidadGenteColeccionEditar.T(ctx), Href: vm.EditHref, Icon: "pencil"})
 					} else {
 						@vbase.ReportLink(vm.C.Href)
 					}
 				</div>
 			</header>
 			if vm.CanEdit && vm.Hidden > 0 {
-				@ui.Flash("aviso", vbase.CountLabel(vm.Hidden, "proyecto de la lista no se muestra porque ya no es público.", "proyectos de la lista no se muestran porque ya no son públicos."))
+				@ui.Flash("aviso", textos.ComunidadGenteColeccionOcultos.T(ctx, vm.Hidden))
 			}
 			if len(vm.Cards) == 0 {
-				@ui.EmptyState("Esta colección no tiene proyectos que mostrar", "Añade proyectos públicos desde Editar colección.", nil)
+				@ui.EmptyState(textos.ComunidadGenteColeccionVacia.T(ctx), textos.ComunidadGenteColeccionVaciaAyuda.T(ctx), nil)
 			} else {
 				@vbase.ProjectCards(vm.Cards, "")
 			}
@@ -103,43 +105,43 @@ templ CollectionFormPage(vm CollectionFormVM) {
 			<header class="pagina-cab">
 				<div>
 					if vm.Edit {
-						<h1>Editar colección</h1>
+						<h1>{ textos.ComunidadGenteColeccionEditar.T(ctx) }</h1>
 						<p class="mono">{ "/colecciones/" + vm.Slug }</p>
 					} else {
-						<h1>Nueva colección</h1>
-						<p>Una lista de proyectos públicos con un título y una descripción. Aparece en /colecciones cuando tiene al menos un proyecto.</p>
+						<h1>{ textos.ComunidadGenteColeccionNueva.T(ctx) }</h1>
+						<p>{ textos.ComunidadGenteColeccionNuevaAyuda.T(ctx) }</p>
 					}
 				</div>
 				<div class="pagina-acciones">
-					@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Volver", Href: vm.Back, Icon: "arrow-left"})
+					@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: textos.ComunVolver.T(ctx), Href: vm.Back, Icon: "arrow-left"})
 				</div>
 			</header>
 						@ui.Form(ui.FormProps{Action: vm.Action, Errors: vm.Errors, Attrs: templ.Attributes{"hx-boost": "false", "data-conserva": ""}}) {
-				@ui.TextInput(ui.FieldProps{ID: "c-titulo", Name: "titulo", Label: "Título", Value: vm.Title, Required: true, AutoFocus: !vm.Edit, Hint: "Hasta 80 caracteres."})
-				@ui.TextArea(ui.FieldProps{ID: "c-desc", Name: "descripcion", Label: "Descripción", Value: vm.Description, Optional: true, Rows: 3, Hint: "Qué reúne la lista y para quién sirve, hasta 500 caracteres."})
+				@ui.TextInput(ui.FieldProps{ID: "c-titulo", Name: "titulo", Label: textos.ComunTitulo.T(ctx), Value: vm.Title, Required: true, AutoFocus: !vm.Edit, Hint: textos.ComunidadGenteHasta80.T(ctx)})
+				@ui.TextArea(ui.FieldProps{ID: "c-desc", Name: "descripcion", Label: textos.ComunDescripcion.T(ctx), Value: vm.Description, Optional: true, Rows: 3, Hint: textos.ComunidadGenteColeccionDescAyuda.T(ctx)})
 				if !vm.Edit {
 					<div class="campo">
-						<label for="c-donde">De quién es</label>
+						<label for="c-donde">{ textos.ComunidadGenteColeccionDeQuien.T(ctx) }</label>
 						<select class="entrada" id="c-donde" name="donde">
 							for _, o := range vm.Owners {
 								<option value={ o.Value } selected?={ o.Value == vm.Where }>{ o.Label }</option>
 							}
 						</select>
-						<p class="campo-ayuda">La curan la administración de la instalación o los dueños de la organización elegida.</p>
+						<p class="campo-ayuda">{ textos.ComunidadGenteColeccionCuranElegida.T(ctx) }</p>
 					</div>
-					@ui.TextInput(ui.FieldProps{ID: "c-dir", Name: "direccion", Label: "Dirección", Value: vm.Slug, Optional: true, Placeholder: "se deriva del título", Hint: "Letras minúsculas sin acentos, números y guiones. No cambia después."})
+					@ui.TextInput(ui.FieldProps{ID: "c-dir", Name: "direccion", Label: textos.ComunidadGenteColeccionDireccion.T(ctx), Value: vm.Slug, Optional: true, Placeholder: textos.ComunidadGenteColeccionDireccionMarca.T(ctx), Hint: textos.ComunidadGenteColeccionDireccionAyuda.T(ctx)})
 				}
-				@ui.TextArea(ui.FieldProps{ID: "c-proy", Name: "proyectos", Label: "Proyectos", Value: vm.Projects, Optional: true, Rows: 8, Placeholder: "equipo/jig", Hint: "Uno por línea, como organización/proyecto, en el orden en que se muestran (hasta 60). Solo proyectos públicos."})
+				@ui.TextArea(ui.FieldProps{ID: "c-proy", Name: "proyectos", Label: textos.ComunProyectos.T(ctx), Value: vm.Projects, Optional: true, Rows: 8, Placeholder: "equipo/jig", Hint: textos.ComunidadGenteColeccionProyectosAyuda.T(ctx)})
 				<div class="form-acciones">
-					@ui.Button(ui.ButtonProps{Variant: "primario", Label: formSaveLabel(vm), Type: "submit"})
+					@ui.Button(ui.ButtonProps{Variant: "primario", Label: formSaveLabel(ctx, vm), Type: "submit"})
 				</div>
 			}
 			if vm.Edit {
 				<section class="seccion" aria-labelledby="del-t">
-					<h2 id="del-t">Borrar la colección</h2>
-					<p class="mut">Se borra la lista y su dirección; los proyectos no se tocan.</p>
+					<h2 id="del-t">{ textos.ComunidadGenteColeccionBorrar.T(ctx) }</h2>
+					<p class="mut">{ textos.ComunidadGenteColeccionBorrarAyuda.T(ctx) }</p>
 					<form method="post" action={ templ.SafeURL("/colecciones/" + vm.Slug + "/borrar") }>
-						@ui.Button(ui.ButtonProps{Variant: "peligro", Label: "Borrar esta colección", Type: "submit", Icon: "trash-2", Attrs: templ.Attributes{"hx-confirm": "¿Borrar la colección «" + vm.Title + "»? Se pierden la lista y su dirección; los proyectos no se tocan."}})
+						@ui.Button(ui.ButtonProps{Variant: "peligro", Label: textos.ComunidadGenteColeccionBorrarEsta.T(ctx), Type: "submit", Icon: "trash-2", Attrs: templ.Attributes{"hx-confirm": textos.ComunidadGenteColeccionBorrarConfirma.T(ctx, vm.Title)}})
 					</form>
 				</section>
 			}
@@ -147,9 +149,9 @@ templ CollectionFormPage(vm CollectionFormVM) {
 	}
 }
 
-func formSaveLabel(vm CollectionFormVM) string {
+func formSaveLabel(ctx context.Context, vm CollectionFormVM) string {
 	if vm.Edit {
-		return "Guardar cambios"
+		return textos.ComunidadGenteGuardarCambios.T(ctx)
 	}
-	return "Crear colección"
+	return textos.ComunidadGenteColeccionCrear.T(ctx)
 }

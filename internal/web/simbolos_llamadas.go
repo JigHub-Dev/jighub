@@ -8,8 +8,10 @@ import (
 	"net/url"
 	"strconv"
 
+	"jighub/internal/idioma"
 	"jighub/internal/store"
 	"jighub/internal/symbols"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 	"jighub/internal/web/vistas/vcodigo"
 )
@@ -29,7 +31,7 @@ func (s *Server) symbolsCalls(w http.ResponseWriter, r *http.Request, ref vbase.
 	q := r.URL.Query()
 	name := q.Get("nombre")
 	if !symbols.ValidName(name) {
-		s.fail(w, r, http.StatusBadRequest, "Ese nombre no es un identificador", "Los símbolos son nombres de programa: letras, dígitos y guion bajo.")
+		s.fail(w, r, http.StatusBadRequest, textos.CodigoBuscaNotIdentifier.T(r.Context()), textos.CodigoBuscaSymbolsAre.T(r.Context()))
 		return
 	}
 	from, err := cleanPath(q.Get("ruta"))
@@ -68,7 +70,7 @@ func (s *Server) symbolsCalls(w http.ResponseWriter, r *http.Request, ref vbase.
 	defer cancel()
 	graph, err := symbols.Calls(cctx, source, symbols.CallQuery{Name: name, Path: from, Line: line, Callees: vm.Callees})
 	if err != nil {
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer el índice de símbolos", err.Error())
+		s.fail(w, r, http.StatusInternalServerError, textos.CodigoBuscaCannotReadIndex.T(ctx), idioma.Mensaje(ctx, err))
 		return
 	}
 	trunk := e.links.Trunk
@@ -88,7 +90,7 @@ func (s *Server) symbolsCalls(w http.ResponseWriter, r *http.Request, ref vbase.
 		if d.Name == "" {
 			return vcodigo.SymRow{Path: d.Path, Href: e.links.PermaFile(d.Path)}
 		}
-		return e.rows([]symbols.Def{d}, "")[0]
+		return symInLang(ctx, e.rows([]symbols.Def{d}, ""))[0]
 	}
 	if graph.Target != nil {
 		t := row(*graph.Target)
@@ -100,7 +102,7 @@ func (s *Server) symbolsCalls(w http.ResponseWriter, r *http.Request, ref vbase.
 		}
 	}
 	for _, x := range graph.Entries {
-		entry := vcodigo.SymCallEntry{Row: row(x.Def), Possible: x.Certainty != symbols.MatchSure, Why: x.Why, Count: x.Count}
+		entry := vcodigo.SymCallEntry{Row: row(x.Def), Possible: x.Certainty != symbols.MatchSure, Why: symbols.WhyIn(r.Context(), x.Why), Count: x.Count}
 		for _, d := range x.Others {
 			entry.Others = append(entry.Others, row(d))
 		}
@@ -121,8 +123,8 @@ func (s *Server) symbolsCalls(w http.ResponseWriter, r *http.Request, ref vbase.
 		s.render(w, r, http.StatusOK, vcodigo.SymCallsList(vm))
 		return
 	}
-	pg, err := s.projectPage(ctx, e.ref, u, "codigo", name+" · Llamadas",
-		vbase.Crumb{Label: "Símbolos", Href: e.ref.Base() + "/simbolos"}, vbase.Crumb{Label: name})
+	pg, err := s.projectPage(ctx, e.ref, u, "codigo", name+" · "+textos.CodigoBuscaCallsTitle.T(ctx),
+		vbase.Crumb{Label: textos.CodigoBuscaSymbols.T(ctx), Href: e.ref.Base() + "/simbolos"}, vbase.Crumb{Label: name})
 	if err != nil {
 		s.jigdFail(w, r, err)
 		return

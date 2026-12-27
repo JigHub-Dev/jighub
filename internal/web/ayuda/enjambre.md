@@ -42,7 +42,7 @@ Antes de irte a dormir, el botón **¿Listo para esta noche?** de la pantalla En
 
 Un agente puede decir en una línea de hasta 100 caracteres qué está haciendo («probando», «voy 3 de 5») y si está atascado. Sale bajo su carpeta, entre comillas y con su hora; quien no tiene carpeta ocupada sale en «Agentes sin carpeta que dicen en qué van». Es su palabra: jighub no la comprueba, no cuenta como señal de vida y no alarga ninguna toma de la cola.
 
-Quien dice estar atascado sube arriba y le sale a quien responde por él en «Me toca revisar», con «todo lo que espera», una sola vez mientras dure. La línea caduca sola a los 30 minutos (2 horas si está atascado) y admite un cambio cada 30 segundos; declararse atascado no espera. Para contestarle, mándale un recado: en esa misma fila de «Me toca revisar» tienes el campo para escribirlo y mandarlo.
+Quien dice estar atascado sube arriba y le sale a quien responde por él en Inicio, una sola vez mientras dure. La línea caduca sola a los 30 minutos (2 horas si está atascado) y admite un cambio cada 30 segundos; declararse atascado no espera. Para contestarle, mándale un recado: desde esa fila vas al Enjambre del proyecto, donde está **Mandar recado** junto al agente.
 
 Además se avisa fuera, una vez por atasco y sin su línea: un aviso (y su correo, como mucho uno por hora por agente) a quien responde por él y es miembro, que se apaga en Ajustes, Avisos o poniendo el proyecto en silencio; y el evento `agent.stuck` para los webhooks que lo marquen y para quien recoge eventos siendo miembro.
 
@@ -67,13 +67,13 @@ Para quien deja agentes trabajando y no quiere mirar. jighub comprueba cada proy
 | Un issue que no sale | El mismo issue de la cola lleva 3 intentos. |
 | Tareas sin máquina | Una [tarea](/ayuda/tareas) lleva 1 hora en la cola y ninguna máquina la toma (se ha apagado, o ninguna anuncia lo que pide). Dice cuántas esperan y si hay alguna conectada; cada una caduca a las 24 horas. |
 
-Avisa a quienes administran y a quien responde por los agentes afectados, en **Para mirar** (y por correo a quien lo tiene encendido); también hay [webhooks](/ayuda/webhooks). Con el enjambre parado o `principal` congelado no sale la de «no entra nada». Solo se mira el tronco `principal`.
+Avisa a quienes administran y a quien responde por los agentes afectados, en **Avisos** (y por correo a quien lo tiene encendido); también hay [webhooks](/ayuda/webhooks). Con el enjambre parado o `principal` congelado no sale la de «no entra nada». Solo se mira el tronco `principal`.
 
-Los umbrales los cambia una persona en **Ajustes**, **Alertas de atasco** del proyecto; 0 apaga una alerta. Las alertas y los umbrales se leen también con `GET /api/v1/projects/{org}/{project}/swarm/alerts`, `swarm_alerts` de `/mcp` y `{{terminal}} enjambre alertas org/proyecto`.
+Los umbrales los cambia una persona en **Ajustes > Agentes > Alertas de atasco** del proyecto; 0 apaga una alerta. Las alertas y los umbrales se leen también con `GET /api/v1/projects/{org}/{project}/swarm/alerts`, `swarm_alerts` de `/mcp` y `{{terminal}} enjambre alertas org/proyecto`.
 
 ## Copiar los ajustes del enjambre de otro proyecto
 
-Para no configurar cada proyecto: en **Ajustes** de un proyecto, **Cola de agentes**, **Preguntas** o **Alertas de atasco**, pulsa **Copiar los ajustes del enjambre de otro proyecto**. Elige el origen y qué copiar (plazo y topes de la cola, qué hacer si solo queda lo que choca, plazo y topes de las preguntas, umbrales de las alertas), pulsa **Ver qué cambia**, que enseña cada cifra de ahora y la nueva, y después **Aplicar**. Lo que no elijas se queda como está y el cambio queda en la auditoría.
+Para no configurar cada proyecto: en **Ajustes > Agentes** de un proyecto, **Cola de agentes**, **Preguntas** o **Alertas de atasco**, pulsa **Copiar los ajustes del enjambre de otro proyecto**. Elige el origen y qué copiar (plazo y topes de la cola, qué hacer si solo queda lo que choca, plazo y topes de las preguntas, umbrales de las alertas), pulsa **Ver qué cambia**, que enseña cada cifra de ahora y la nueva, y después **Aplicar**. Lo que no elijas se queda como está y el cambio queda en la auditoría.
 
 Lo hace una persona que puede cambiar los ajustes del proyecto y es miembro del origen, de la misma organización. Ni un agente ni un token. Para varios destinos a la vez, está en la lista de proyectos de la organización ([Copiar ajustes](/ayuda/crear-proyecto)).
 
@@ -92,7 +92,7 @@ El gasto es solo el que se declara. Si una misma `key` se reenvía con su total 
 
 ## Mientras no mirabas
 
-Para quien deja agentes trabajando y vuelve al rato. **Mientras no mirabas** (`/hoy/enjambre` para todos tus proyectos; `/{org}/{proyecto}/enjambre/parte` para uno) dice lo que pasó en un periodo, y primero lo que requiere a una persona:
+Para quien deja agentes trabajando y vuelve al rato. **Mientras no mirabas** (`/{org}/{proyecto}/enjambre/parte`) dice lo que pasó en un periodo, y primero lo que requiere a una persona:
 
 1. Lo que espera a una persona y lo atascado, como está ahora: lo de la tabla de arriba, más el enjambre parado, tus agentes parados o en pausa y las tareas de la cola que ya no se reparten.
 2. Por proyecto, lo del periodo: preguntas que vencieron sin respuesta, tronco en rojo y cuándo se recuperó, cambios revertidos y por qué, intentos de entrar que no salieron, tareas de la cola sin salir y terminadas, lo que entró, cuántas veces corrió la verificación y las tareas (y cuánto sumaron), los despliegues pedidos o terminados y el gasto de tokens.
@@ -168,4 +168,4 @@ La lista de **Incidentes** trae, por semana, cuántos se abrieron y se recuperar
 
 En la página de un incidente, **Descargar informe** baja un Markdown con el resumen, la línea de tiempo, las pruebas que fallan y, si eres miembro, las notas (`jh incidente informe org/proyecto 3`, `GET …/incidents/3/report`). Lo que escribió otra persona o imprimió el código probado va marcado como texto ajeno.
 
-Relacionado: [Enjambre de la organización](/ayuda/enjambre-de-la-organizacion), [Orquestar un enjambre](/ayuda/orquestar-un-enjambre), [Tronco, @N, verde y reversión](/ayuda/tronco), [Revisión, aprobaciones y propuestas](/ayuda/revision), [Para mirar y avisos](/ayuda/para-mirar).
+Relacionado: [Enjambre de la organización](/ayuda/enjambre-de-la-organizacion), [Orquestar un enjambre](/ayuda/orquestar-un-enjambre), [Tronco, @N, verde y reversión](/ayuda/tronco), [Revisión, aprobaciones y propuestas](/ayuda/revision), [Avisos](/ayuda/avisos).

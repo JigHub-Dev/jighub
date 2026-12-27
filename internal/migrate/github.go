@@ -127,7 +127,7 @@ func (g *GitHub) tagCommits(ctx context.Context) (map[string]string, error) {
 	out := map[string]string{}
 	err := each(ctx, g, "/tags", nil, func(x t) error {
 		if len(out) >= maxTags {
-			return overLimit("el repositorio tiene más de %d tags", maxTags)
+			return overLimit("el repositorio tiene más de %d tags", maxTags) // idioma: no (se guarda en la migración)
 		}
 		out[issueimport.Clip(x.Name, 256)] = issueimport.Clip(x.Commit.SHA, 64)
 		return nil
@@ -191,7 +191,7 @@ func (a *ghAssets) UnmarshalJSON(data []byte) (err error) {
 	a.list, a.over, err = listFiles(data, func(x asset) ReleaseFile {
 		f := ReleaseFile{ID: strconv.FormatInt(x.ID, 10), Name: x.Name, Size: x.Size}
 		if x.State == "open" {
-			f.Why = "en el origen no terminó de subirse"
+			f.Why = "en el origen no terminó de subirse" // idioma: no (se guarda en la migración)
 		}
 		return f
 	})
@@ -315,7 +315,7 @@ func (g *GitHub) Conversation(ctx context.Context, number int) ([]Comment, error
 // cuentan juntas.
 func (g *GitHub) ImportIssues(ctx context.Context, env IssueEnv, progress func(IssueProgress)) (IssueProgress, error) {
 	if env.Manager == nil {
-		return IssueProgress{}, &PermanentError{Code: CodeInvalid, Msg: "El gestor de issues no está conectado."}
+		return IssueProgress{}, &PermanentError{Code: CodeInvalid, Msg: "El gestor de issues no está conectado."} // idioma: no (se guarda en la migración)
 	}
 	neutral := func(x issueimport.Run) IssueProgress {
 		return IssueProgress{Total: x.Total, Created: x.Created, Updated: x.Updated, Unchanged: x.Unchanged, Failed: x.Failed, Skipped: x.Skipped, Relations: x.Relations, Pictures: x.Pictures, Files: x.Files, Left: x.Left, Errors: x.Errors, Omitted: x.Omitted}

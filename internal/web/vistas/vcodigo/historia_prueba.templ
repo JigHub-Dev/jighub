@@ -1,11 +1,14 @@
 package vcodigo
 
 import (
+	"context"
 	"jighub/internal/enclaro"
+	"jighub/internal/historiaprueba"
 	"jighub/internal/issues"
 	"strconv"
 	"time"
 
+	"jighub/internal/textos"
 	"jighub/internal/web/ui"
 	"jighub/internal/web/vistas/vbase"
 )
@@ -15,22 +18,22 @@ templ TestHistoryView(vm TestHistoryVM) {
 		<div class="pagina">
 			<header class="pagina-cab">
 				<div>
-					<h1>Historia de una prueba</h1>
+					<h1>{ textos.EntregaDTestHistory.T(ctx) }</h1>
 					<p class="mono reversion-resumen">{ vm.H.Prueba }</p>
-					{{ kind, label, detail := testStatus(vm.H.Estado) }}
+					{{ kind, label, detail := testStatus(ctx, vm.H.Estado) }}
 					<p>
 						@ui.Pill(kind, label)
 						<span class="mut">{ detail }</span>
 					</p>
 				</div>
 				<div class="pagina-acciones">
-					@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Verificación", Icon: "verde", Href: vm.Proj.Base() + "/verificacion"})
+					@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: textos.EntregaDVerification.T(ctx), Icon: "verde", Href: vm.Proj.Base() + "/verificacion"})
 				</div>
 			</header>
 			@testFacts(vm)
 			if len(vm.H.Nombres) > 1 {
-				@ui.Panel(ui.PanelProps{Title: "Casa con varias pruebas"}) {
-					<p class="mut panel-nota">Lo de esta página las junta. Elige una para verla sola.</p>
+				@ui.Panel(ui.PanelProps{Title: textos.EntregaDTestSeveral.T(ctx)}) {
+					<p class="mut panel-nota">{ textos.EntregaDTestSeveralNote.T(ctx) }</p>
 					<ul class="rutas" role="list">
 						for _, n := range vm.H.Nombres {
 							<li class="mono"><a href={ templ.SafeURL(TestHref(vm.Proj.Base(), n)) }>{ n }</a></li>
@@ -39,7 +42,7 @@ templ TestHistoryView(vm TestHistoryVM) {
 				}
 			}
 			if len(vm.H.Reversiones) > 0 {
-				@ui.Panel(ui.PanelProps{Title: "Cambios revertidos por ella"}) {
+				@ui.Panel(ui.PanelProps{Title: textos.EntregaDTestReverted.T(ctx)}) {
 					<ul class="reversiones" role="list">
 						for _, r := range vm.H.Reversiones {
 							<li class="reversion">
@@ -50,7 +53,7 @@ templ TestHistoryView(vm TestHistoryVM) {
 									@ui.TimeEl(time.UnixMilli(r.TimeMs))
 								</p>
 								<p class="reversion-acciones">
-									<a href={ templ.SafeURL(vm.Proj.Base() + "/cambio/" + strconv.FormatUint(r.RevertTx, 10)) }>Informe de la reversión</a>
+									<a href={ templ.SafeURL(vm.Proj.Base() + "/cambio/" + strconv.FormatUint(r.RevertTx, 10)) }>{ textos.EntregaDTestRevertReport.T(ctx) }</a>
 								</p>
 							</li>
 						}
@@ -58,33 +61,33 @@ templ TestHistoryView(vm TestHistoryVM) {
 				}
 			}
 			if len(vm.H.Incidentes) + len(vm.H.Retenidas) + len(vm.H.Reintentos) > 0 {
-				@ui.Panel(ui.PanelProps{Title: "Incidentes, sospechas y reintentos"}) {
+				@ui.Panel(ui.PanelProps{Title: textos.EntregaDTestIncidents.T(ctx)}) {
 					<ul class="corridas" role="list">
 						for _, in := range vm.H.Incidentes {
 							<li>
 								if in.Sigue {
-									@ui.PillIcon("peligro", "triangle-alert", "abierto")
+									@ui.PillIcon("peligro", "triangle-alert", textos.EntregaDTestOpen.T(ctx))
 								} else {
-									@ui.PillIcon("neutro", "check", "cerrado")
+									@ui.PillIcon("neutro", "check", textos.EntregaDTestClosed.T(ctx))
 								}
-								<a href={ templ.SafeURL(vm.Proj.Base() + "/incidentes/" + strconv.FormatInt(in.ID, 10)) }>Incidente #{ strconv.FormatInt(in.ID, 10) }</a>
+								<a href={ templ.SafeURL(vm.Proj.Base() + "/incidentes/" + strconv.FormatInt(in.ID, 10)) }>{ textos.EntregaDTestIncident.T(ctx) }{ strconv.FormatInt(in.ID, 10) }</a>
 								<span class="corrida-hora">@ui.TimeEl(time.UnixMilli(in.OpenedMs))</span>
 							</li>
 						}
 						for _, h := range vm.H.Retenidas {
 							<li>
 								if h.RevertedBy != 0 {
-									@ui.PillIcon("aviso", "eye", "vuelve en parte")
+									@ui.PillIcon("aviso", "eye", textos.EntregaDTestPartlyBack.T(ctx))
 								} else {
-									@ui.PillIcon("aviso", "eye", "sin revertir")
+									@ui.PillIcon("aviso", "eye", textos.EntregaDTestNotReverted.T(ctx))
 								}
-								<span class="reciente-motivo">Sospecha sobre <a class="mono" href={ templ.SafeURL(vm.Proj.Base() + "/cambio/" + strconv.FormatUint(h.Tx, 10)) }>{ "@" + strconv.FormatUint(h.Tx, 10) }</a>{ volvio(h.RevertedBy, h.BackBy, h.BackPaths) }</span>
+								<span class="reciente-motivo">{ textos.EntregaDTestSuspicion.T(ctx) }<a class="mono" href={ templ.SafeURL(vm.Proj.Base() + "/cambio/" + strconv.FormatUint(h.Tx, 10)) }>{ "@" + strconv.FormatUint(h.Tx, 10) }</a>{ volvio(ctx, h.RevertedBy, h.BackBy, h.BackPaths) }</span>
 								<span class="corrida-hora">@ui.TimeEl(time.UnixMilli(h.TimeMs))</span>
 							</li>
 						}
 						for _, x := range vm.H.Reintentos {
 							<li>
-								@ui.PillIcon("aviso", "triangle-alert", "pasó al repetir")
+								@ui.PillIcon("aviso", "triangle-alert", textos.EntregaDTestPassedRetry.T(ctx))
 								<span class="mono">{ "@" + strconv.FormatUint(x.Tip, 10) }</span>
 								<span class="corrida-hora">@ui.TimeEl(x.At)</span>
 							</li>
@@ -92,9 +95,9 @@ templ TestHistoryView(vm TestHistoryVM) {
 					</ul>
 				}
 			}
-			@ui.Panel(ui.PanelProps{Title: "Lo que jig no deja saber"}) {
+			@ui.Panel(ui.PanelProps{Title: textos.EntregaDTestUnknowable.T(ctx)}) {
 				<ul class="rutas" role="list">
-					for _, l := range vm.H.Limites() {
+					for _, l := range historiaprueba.LimitesIn(ctx, vm.H) {
 						<li>{ l }</li>
 					}
 				</ul>
@@ -104,12 +107,12 @@ templ TestHistoryView(vm TestHistoryVM) {
 }
 
 templ testFacts(vm TestHistoryVM) {
-	<dl class="vivo-datos" aria-label="Datos de la prueba">
+	<dl class="vivo-datos" aria-label={ textos.EntregaDTestData.T(ctx) }>
 		<div>
-			<dt>Última vez que falló</dt>
+			<dt>{ textos.EntregaDTestLastFailed.T(ctx) }</dt>
 			<dd>
 				if vm.H.Ultima.IsZero() {
-					<span class="mut">no consta</span>
+					<span class="mut">{ textos.EntregaDTestNotRecorded.T(ctx) }</span>
 				} else {
 					@ui.TimeEl(vm.H.Ultima)
 				}
@@ -117,60 +120,60 @@ templ testFacts(vm TestHistoryVM) {
 		</div>
 		if vm.H.Desde != 0 {
 			<div>
-				<dt>Puede venir desde</dt>
+				<dt>{ textos.EntregaDTestMayComeFrom.T(ctx) }</dt>
 				<dd>
 					<a class="mono" href={ templ.SafeURL(vm.Proj.Base() + "/cambio/" + strconv.FormatUint(vm.H.Desde, 10)) }>{ "@" + strconv.FormatUint(vm.H.Desde, 10) }</a>
 					if vm.H.Primera != nil {
-						<small>vista primero en { "@" + strconv.FormatUint(vm.H.Primera.Tip, 10) } · @ui.TimeEl(vm.H.Primera.Cuando)</small>
+						<small>{ textos.EntregaDTestFirstSeen.T(ctx) } { "@" + strconv.FormatUint(vm.H.Primera.Tip, 10) } · @ui.TimeEl(vm.H.Primera.Cuando)</small>
 					}
 				</dd>
 			</div>
 		}
 		if vm.H.Rojas > 0 {
 			<div>
-				<dt>Corridas rojas desde el último verde</dt>
+				<dt>{ textos.EntregaDTestRedRuns.T(ctx) }</dt>
 				<dd>
-					{ strconv.Itoa(vm.H.Vieron) } de { strconv.Itoa(vm.H.Sabidas) } la vieron
+					{ textos.EntregaDTestSawIt.T(ctx, vm.H.Vieron, vm.H.Sabidas) }
 					if vm.H.Reintentadas > 0 {
-						<small>{ strconv.Itoa(vm.H.Reintentadas) } pasando al repetir</small>
+						<small>{ textos.EntregaDTestPassingRetry.T(ctx, vm.H.Reintentadas) }</small>
 					}
 				</dd>
 			</div>
 		}
 		if c := vm.H.Cuenta; c != nil {
 			<div>
-				<dt>Cuentas de jig</dt>
+				<dt>{ textos.EntregaDTestCounts.T(ctx) }</dt>
 				<dd>
-					{ vbase.Plural(c.Fails, "fallo", "fallos") }
-					<small>pasó al reintentar { strconv.Itoa(c.FlakyPasses) } · rojas seguidas { strconv.Itoa(c.Consecutive) }</small>
+					{ textos.EntregaDTestFailures.T(ctx, c.Fails) }
+					<small>{ textos.EntregaDTestRetries.T(ctx, c.FlakyPasses, c.Consecutive) }</small>
 				</dd>
 			</div>
 		}
 		if vm.H.Archivo != "" {
 			<div>
-				<dt>Archivo</dt>
+				<dt>{ textos.EntregaDTestFile.T(ctx) }</dt>
 				<dd class="mono reversion-resumen">{ vm.H.Archivo }:{ strconv.Itoa(vm.H.Linea) }</dd>
 			</div>
 		}
 		<div>
-			<dt>Quién la tiene</dt>
+			<dt>{ textos.EntregaDTestWhoHasIt.T(ctx) }</dt>
 			<dd>
 				if vm.OwnerName != "" {
 					{ ui.NombreVisible(vm.OwnerName) }
-					<small>tomó el incidente</small>
+					<small>{ textos.EntregaDTestClaimedIncident.T(ctx) }</small>
 				} else if len(vm.Repairs) == 0 {
-					<span class="mut">nadie que conste</span>
+					<span class="mut">{ textos.EntregaDTestNobody.T(ctx) }</span>
 				}
 				for _, a := range vm.Repairs {
 					if a.ClaimedBy != nil {
-						<small>reparación { a.ID }: { a.ClaimedBy.Agent }</small>
+						<small>{ textos.EntregaDTestRepairBy.T(ctx, a.ID, a.ClaimedBy.Agent) }</small>
 					} else {
-						<small>reparación { a.ID }: sin tomar</small>
+						<small>{ textos.EntregaDTestRepairFree.T(ctx, a.ID) }</small>
 					}
 				}
 				if vm.CanClaim {
 					<form method="post" action={ templ.SafeURL(vm.Proj.Base() + "/verificacion/incidente/" + strconv.FormatInt(vm.H.Incidentes[0].ID, 10) + "/tomar") }>
-						@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Tomar el incidente", Icon: "check", Type: "submit", Small: true})
+						@ui.Button(ui.ButtonProps{Variant: "secundario", Label: textos.EntregaDTestClaim.T(ctx), Icon: "check", Type: "submit", Small: true})
 					</form>
 				}
 			</dd>
@@ -179,8 +182,8 @@ templ testFacts(vm TestHistoryVM) {
 }
 
 // volvio es lo que sigue al número de un retenido que ya se revirtió y volvió en parte.
-func volvio(revirtio, trajo uint64, rutas []string) string {
-	back := enclaro.Volvio(revirtio, trajo, rutas, func(s string) string { s, _ = issues.VisibleLine(s); return s })
+func volvio(ctx context.Context, revirtio, trajo uint64, rutas []string) string {
+	back := enclaro.VolvioIn(ctx, revirtio, trajo, rutas, func(s string) string { s, _ = issues.VisibleLine(s); return s })
 	if back == "" {
 		return ""
 	}

@@ -1,12 +1,16 @@
 package vcodigo
 
 import (
+	"context"
 	"github.com/google/uuid"
-	"jighub/internal/analysis"
-	"jighub/internal/web/vistas/vbase"
 	"net/url"
 	"strconv"
 	"strings"
+
+	"jighub/internal/analysis"
+	"jighub/internal/idioma"
+	"jighub/internal/textos"
+	"jighub/internal/web/vistas/vbase"
 )
 
 const (
@@ -37,43 +41,43 @@ type AnalysisVM struct {
 }
 
 // analysisWhere dice dónde está un resultado.
-func analysisWhere(f analysis.Finding) string {
+func analysisWhere(ctx context.Context, f analysis.Finding) string {
 	switch {
 	case f.Path == "":
-		return "sin archivo"
+		return textos.CodigoAnalisisSinArchivo.T(ctx)
 	case f.Line == 0:
 		return f.Path
 	}
 	return f.Path + ":" + strconv.Itoa(f.Line)
 }
 
-func AnalysisBadge(f analysis.Finding) (kind, label string) {
+func AnalysisBadge(f analysis.Finding) (kind string, label idioma.Texto) {
 	switch f.Severity {
 	case "critical":
-		return "peligro", "Crítica"
+		return "peligro", textos.CodigoAnalisisCritica
 	case "high":
-		return "peligro", "Alta"
+		return "peligro", textos.CodigoAnalisisAlta
 	case "medium":
-		return "aviso", "Media"
+		return "aviso", textos.CodigoAnalisisMedia
 	case "low":
-		return "info", "Baja"
+		return "info", textos.CodigoAnalisisBaja
 	}
 	switch f.Level {
 	case "error":
-		return "peligro", "Error"
+		return "peligro", textos.CodigoAnalisisSevError
 	case "warning":
-		return "aviso", "Aviso"
+		return "aviso", textos.CodigoAnalisisSevAviso
 	case "note":
-		return "info", "Nota"
+		return "info", textos.CodigoAnalisisSevNota
 	}
-	return "neutro", "Sin nivel"
+	return "neutro", textos.CodigoAnalisisSinNivel
 }
 
-func AnalysisPercent(covered, total int64) string {
+func AnalysisPercent(ctx context.Context, covered, total int64) string {
 	if total <= 0 {
-		return "sin líneas"
+		return textos.CodigoAnalisisSinLineas.T(ctx)
 	}
-	return strconv.FormatInt(covered*100/total, 10) + " %"
+	return textos.CodigoAnalisisPorciento.T(ctx, strconv.FormatInt(covered*100/total, 10))
 }
 
 // analysisIssueMessage es lo más que se copia de un mensaje al cuerpo de un issue: va en la dirección del formulario.
@@ -83,6 +87,11 @@ const analysisIssueMessage = 1500
 // issue lo lee cualquiera que lea el proyecto, y los resultados solo quien puede entrar cambios. El mensaje viene del informe y
 // va entre vallas, donde no menciona, no enlaza y no cita.
 func AnalysisIssueHrefV(public, base string, f analysis.Finding) string {
+	return analysisIssueHref(context.Background(), public, base, f)
+}
+
+// analysisIssueHref es AnalysisIssueHrefV con el borrador en el idioma de ctx.
+func analysisIssueHref(ctx context.Context, public, base string, f analysis.Finding) string {
 	if f.Security || f.DismissedAt != nil {
 		return ""
 	}
@@ -90,7 +99,7 @@ func AnalysisIssueHrefV(public, base string, f analysis.Finding) string {
 	if rule == "" {
 		rule = f.Tool
 	}
-	title := []rune(rule + " en " + analysisWhere(f))
+	title := []rune(textos.CodigoAnalisisIssueTitulo.T(ctx, rule, analysisWhere(ctx, f)))
 	if len(title) > 120 {
 		title = append(title[:119], '…')
 	}
@@ -102,7 +111,7 @@ func AnalysisIssueHrefV(public, base string, f analysis.Finding) string {
 	for strings.Contains(string(message), fence) {
 		fence += "`"
 	}
-	body := "Resultado de un análisis en " + vbase.TxRef(f.Tx) + ".\n\n" + fence + "text\n" + string(message) + "\n" + fence + "\n"
+	body := textos.CodigoAnalisisIssueCuerpo.T(ctx, vbase.TxRef(f.Tx)) + "\n\n" + fence + "text\n" + string(message) + "\n" + fence + "\n"
 	if f.Path != "" {
 		link := public + vbase.AnalysisFileHref(base, f.Tx, f.Path, f.Line)
 		if u, err := url.Parse(public); err != nil || !DottedHost.MatchString(u.Host) {

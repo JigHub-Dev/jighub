@@ -1,0 +1,13 @@
+[package]
+name = "find-grams"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+casefold.workspace = true
+regex-syntax.workspace = true
+
+[dev-dependencies]
+regex.workspace = true

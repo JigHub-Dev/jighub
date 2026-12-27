@@ -2,6 +2,8 @@
 // se añaden carpetas, arrastrar y soltar, la lista de lo que se va a subir (con lo que reemplaza, lo que parece un secreto y lo que
 // no se puede subir, según el servidor) y el progreso. Nada de innerHTML: los nombres de archivo solo entran como texto.
 
+import { cifra, tx, txn } from '../js/idioma.js'
+
 const CARPETAS = new Set(['node_modules', 'target', 'dist', '.git', '.jig', '.venv', 'jig.toml'])
 const ARCHIVOS = new Set(['.ds_store', 'thumbs.db', '.git', '.jig', 'jig.toml'])
 const MAX_RECOGIDOS = 20000
@@ -18,13 +20,12 @@ function porqueFuera(nombre, esCarpeta) {
     .replace(/^(git|jig)~\d+$/, '.$1')
     .replace(/^jig~\d+\.tom$/, 'jig.toml')
   if (!(esCarpeta ? CARPETAS : ARCHIVOS).has(n)) return ''
-  if (n === 'jig.toml') return 'decide qué órdenes ejecuta el servidor'
-  if (n === '.git' || n === '.jig') return 'datos internos, no es código'
-  return 'se vuelve a generar o es del sistema'
+  if (n === 'jig.toml') return tx('it decides which commands the server runs', 'decide qué órdenes ejecuta el servidor')
+  if (n === '.git' || n === '.jig') return tx('internal data, not code', 'datos internos, no es código')
+  return tx('it is generated again or belongs to the system', 'se vuelve a generar o es del sistema')
 }
 
 const tamano = (n) => (n < 1024 ? `${n} B` : n < 1 << 20 ? `${(n / 1024).toFixed(1)} KB` : `${(n / (1 << 20)).toFixed(1)} MB`)
-const cuenta = (n, uno, varios) => (n === 1 ? `1 ${uno}` : `${n} ${varios}`)
 
 function el(tag, clase, texto) {
   const e = document.createElement(tag)
@@ -58,8 +59,8 @@ async function recorre(entrada, pon, fuera) {
 
 // Sin sesión la subida responde 401, o 404 en un proyecto privado.
 export function sinSesion(estado, datos) {
-  if (estado === 401) return 'Tu sesión venció. Entra en otra pestaña y vuelve a pulsar: tus archivos siguen elegidos.'
-  if (estado === 404 && !datos) return 'No encontramos el proyecto: puede que tu sesión venciera. Entra en otra pestaña y vuelve a pulsar: tus archivos siguen elegidos.'
+  if (estado === 401) return tx('Your session expired. Sign in on another tab and press again: your files are still selected.', 'Tu sesión venció. Entra en otra pestaña y vuelve a pulsar: tus archivos siguen elegidos.')
+  if (estado === 404 && !datos) return tx('Project not found: your session may have expired. Sign in on another tab and retry.', 'No encontramos el proyecto: puede que tu sesión venciera. Entra en otra pestaña y vuelve a pulsar: tus archivos siguen elegidos.')
   return ''
 }
 
@@ -123,7 +124,7 @@ export function montar(marca) {
       caja.append(ul)
     }
     if (entrar) {
-      const a = el('a', 'btn', 'Entrar')
+      const a = el('a', 'btn', tx('Sign in', 'Entrar'))
       a.href = '/entrar'
       a.target = '_blank' // en otra pestaña: irse de esta perdería los archivos elegidos
       caja.append(a)
@@ -209,7 +210,7 @@ export function montar(marca) {
           return false
         }
         if (!r.ok || !d || !d.items) {
-          avisa((d && d.error) || (r.status === 429 ? 'Demasiadas peticiones seguidas. Espera un minuto: tu selección sigue aquí.' : `No se pudo revisar la lista (${r.status}). Tu selección sigue aquí.`))
+          avisa((d && d.error) || (r.status === 429 ? tx('Too many requests. Wait a minute: your selection is still here.', 'Demasiadas peticiones seguidas. Espera un minuto: tu selección sigue aquí.') : tx(`The list could not be checked (${r.status}). Your selection is still here.`, `No se pudo revisar la lista (${r.status}). Tu selección sigue aquí.`)))
           return false
         }
         revision = { base: d.base, avisos: new Map(d.items.map((i) => [i.p, i])), zonas: d.zones || [], sinSaber: d.zoneUnsure || '', lleno: d.full || '' }
@@ -221,7 +222,7 @@ export function montar(marca) {
         pinta()
         return true
       } catch {
-        if (mio === turno && !signal.aborted) avisa('Sin conexión con el servidor. Tu selección sigue aquí.')
+        if (mio === turno && !signal.aborted) avisa(tx('No connection to the server. Your selection is still here.', 'Sin conexión con el servidor. Tu selección sigue aquí.'))
         return false
       }
     })()
@@ -230,18 +231,18 @@ export function montar(marca) {
   function pinta() {
     const sel = seleccion()
     const total = sel.reduce((n, s) => n + s.archivo.size, 0)
-    const porque = (s) => (s.archivo.size > tope.archivo ? `Pesa más de ${tamano(tope.archivo)}, el máximo por archivo. Quítalo: si es algo que se descarga, va mejor como adjunto de una versión.` : avisoDe(s).why || '')
+    const porque = (s) => (s.archivo.size > tope.archivo ? tx(`Over ${tamano(tope.archivo)}, the per-file limit. Remove it: downloads work better as release attachments.`, `Pesa más de ${tamano(tope.archivo)}, el máximo por archivo. Quítalo: si es algo que se descarga, va mejor como adjunto de una versión.`) : avisoDe(s).why || '')
     const malos = sel.filter((s) => porque(s))
     const secretos = sel.filter((s) => avisoDe(s).secret && !porque(s))
     const reemplazos = sel.filter((s) => avisoDe(s).replace && !porque(s))
 
     const partes = []
-    if (sel.length) partes.push(`${cuenta(sel.length, 'archivo', 'archivos')}, ${tamano(total)}.`)
+    if (sel.length) partes.push(`${txn(sel.length, ['%s file', '%s files'], ['%s archivo', '%s archivos'])}, ${tamano(total)}.`)
     if (revision) {
-      if (reemplazos.length) partes.push(`${cuenta(reemplazos.length, 'reemplaza uno que ya existe', 'reemplazan otros que ya existen')}.`)
-      if (malos.length) partes.push(`${cuenta(malos.length, 'no se puede subir', 'no se pueden subir')}.`)
-    } else if (sel.length && sel.length <= tope.archivos) partes.push('Revisando qué reemplaza.')
-    if (fuera.size) partes.push(`${cuenta(fuera.size, 'ruta quedó fuera', 'rutas quedaron fuera')}.`)
+      if (reemplazos.length) partes.push(`${txn(reemplazos.length, ['%s replaces an existing one', '%s replace existing ones'], ['%s reemplaza uno que ya existe', '%s reemplazan otros que ya existen'])}.`)
+      if (malos.length) partes.push(`${txn(malos.length, ['%s cannot be uploaded', '%s cannot be uploaded'], ['%s no se puede subir', '%s no se pueden subir'])}.`)
+    } else if (sel.length && sel.length <= tope.archivos) partes.push(tx('Checking what it replaces.', 'Revisando qué reemplaza.'))
+    if (fuera.size) partes.push(`${txn(fuera.size, ['%s path was left out', '%s paths were left out'], ['%s ruta quedó fuera', '%s rutas quedaron fuera'])}.`)
     resumen.textContent = partes.join(' ')
 
     // Repintar no puede llevarse el foco: se anota qué control lo tenía (data-clave) y se le devuelve al final.
@@ -264,11 +265,14 @@ export function montar(marca) {
       for (const s of cuales) elegidos.delete(s.rel)
       cambio()
     }
-    if (sel.length > tope.archivos) problema(`Son ${sel.length} archivos y caben ${tope.archivos} en una subida. Elige menos: sube una subcarpeta cada vez.`, 'Vaciar la selección', () => quita(sel), 'vaciar')
-    if (total > tope.total) problema(`Pesan ${tamano(total)} y caben ${tamano(tope.total)} en una subida. Quita archivos o súbelos en varias veces.`, 'Vaciar la selección', () => quita(sel), 'vaciar')
+    if (sel.length > tope.archivos) problema(tx(`That is ${cifra(sel.length)} files and one upload holds ${cifra(tope.archivos)}. Choose fewer: upload one subfolder at a time.`, `Son ${sel.length} archivos y caben ${tope.archivos} en una subida. Elige menos: sube una subcarpeta cada vez.`), tx('Clear the selection', 'Vaciar la selección'), () => quita(sel), 'vaciar')
+    if (total > tope.total) problema(tx(`They add up to ${tamano(total)} and one upload holds ${tamano(tope.total)}. Remove files or upload them in several rounds.`, `Pesan ${tamano(total)} y caben ${tamano(tope.total)} en una subida. Quita archivos o súbelos en varias veces.`), tx('Clear the selection', 'Vaciar la selección'), () => quita(sel), 'vaciar')
     if (revision && revision.lleno) problema(revision.lleno)
-    if (malos.length) problema(`${cuenta(malos.length, 'archivo no se puede subir', 'archivos no se pueden subir')}.`, 'Quitar los que no se pueden', () => quita(malos), 'malos')
-    if (revision && revision.zonas.length) problema(`Hay zonas protegidas (${revision.zonas.join(', ')}): el cambio puede quedar esperando una aprobación.`)
+    if (malos.length) problema(`${txn(malos.length, ['%s file cannot be uploaded', '%s files cannot be uploaded'], ['%s archivo no se puede subir', '%s archivos no se pueden subir'])}.`, tx('Remove the ones that cannot', 'Quitar los que no se pueden'), () => quita(malos), 'malos')
+    if (revision && revision.zonas.length) {
+      const zonas = revision.zonas.join(', ')
+      problema(tx(`Protected areas (${zonas}): the change may need approval.`, `Hay zonas protegidas (${zonas}): el cambio puede quedar esperando una aprobación.`))
+    }
     if (revision && revision.sinSaber) problema(revision.sinSaber)
 
     const raiz = raizComun()
@@ -282,21 +286,21 @@ export function montar(marca) {
         quitarRaiz = c.checked
         cambio()
       })
-      l.append(c, el('span', '', `Subir lo que hay dentro de «${raiz}», sin la carpeta «${raiz}».`))
+      l.append(c, el('span', '', tx(`Upload what is inside “${raiz}”, without the “${raiz}” folder.`, `Subir lo que hay dentro de «${raiz}», sin la carpeta «${raiz}».`)))
       lista.append(l)
     }
 
     if (secretos.length) {
       const caja = el('fieldset', 'sub-confirmar')
-      caja.append(el('legend', '', `${cuenta(secretos.length, 'archivo parece guardar un secreto', 'archivos parecen guardar secretos')} (claves, contraseñas o tokens). Lo que entra en la historia no se borra.`))
+      caja.append(el('legend', '', `${txn(secretos.length, ['%s file seems to hold a secret', '%s files seem to hold secrets'], ['%s archivo parece guardar un secreto', '%s archivos parecen guardar secretos'])} ${tx('(keys, passwords or tokens). History is never erased.', '(claves, contraseñas o tokens). Lo que entra en la historia no se borra.')}`))
       const l = el('label', 'sub-marca')
       const c = el('input')
       c.type = 'checkbox'
       c.checked = secretosSi
       c.dataset.clave = 'secretos'
       c.addEventListener('change', () => (secretosSi = c.checked))
-      l.append(c, el('span', '', 'Sí, quiero subirlos.'))
-      const b = boton('Quitarlos de la selección')
+      l.append(c, el('span', '', tx('Yes, I want to upload them.', 'Sí, quiero subirlos.')))
+      const b = boton(tx('Remove them from the selection', 'Quitarlos de la selección'))
       b.dataset.clave = 'quitar-secretos'
       b.addEventListener('click', () => quita(secretos))
       caja.append(l, b)
@@ -307,13 +311,13 @@ export function montar(marca) {
       const orden = (s) => (porque(s) ? 0 : avisoDe(s).secret ? 1 : avisoDe(s).replace ? 2 : 3)
       const filas = sel.map((s) => [orden(s), s]).sort((a, b) => a[0] - b[0] || a[1].ruta.localeCompare(b[1].ruta))
       const ul = el('ul', 'sub-filas')
-      ul.setAttribute('aria-label', 'Archivos que se van a subir')
+      ul.setAttribute('aria-label', tx('Files to be uploaded', 'Archivos que se van a subir'))
       for (const [n, s] of filas.slice(0, FILAS)) {
         const li = el('li', 'sub-fila')
-        const estado = !revision ? '' : n === 0 ? 'No se sube' : n === 1 ? (avisoDe(s).replace ? 'Posible secreto, reemplaza' : 'Posible secreto') : n === 2 ? 'Reemplaza' : 'Nuevo'
-        li.append(el('span', 'sub-ruta mono', s.ruta), el('span', `sub-estado sub-estado-${n}`, n === 0 && !revision ? 'No se sube' : estado), el('span', 'sub-peso', tamano(s.archivo.size)))
-        const b = boton('Quitar', 'btn btn-fantasma sub-quitar')
-        b.setAttribute('aria-label', `Quitar ${s.ruta}`)
+        const estado = !revision ? '' : n === 0 ? tx('Not uploaded', 'No se sube') : n === 1 ? (avisoDe(s).replace ? tx('Possible secret, replaces', 'Posible secreto, reemplaza') : tx('Possible secret', 'Posible secreto')) : n === 2 ? tx('Replaces', 'Reemplaza') : tx('New', 'Nuevo')
+        li.append(el('span', 'sub-ruta mono', s.ruta), el('span', `sub-estado sub-estado-${n}`, n === 0 && !revision ? tx('Not uploaded', 'No se sube') : estado), el('span', 'sub-peso', tamano(s.archivo.size)))
+        const b = boton(tx('Remove', 'Quitar'), 'btn btn-fantasma sub-quitar')
+        b.setAttribute('aria-label', tx(`Remove ${s.ruta}`, `Quitar ${s.ruta}`))
         b.dataset.clave = `quitar:${s.rel}`
         b.addEventListener('click', () => {
           const i = [...ul.querySelectorAll('.sub-quitar')].indexOf(b)
@@ -326,12 +330,12 @@ export function montar(marca) {
         ul.append(li)
       }
       lista.append(ul)
-      if (filas.length > FILAS) lista.append(el('p', 'campo-ayuda', `Y ${filas.length - FILAS} más, que no se muestran (van primero los que necesitan atención).`))
+      if (filas.length > FILAS) lista.append(el('p', 'campo-ayuda', tx(`And ${cifra(filas.length - FILAS)} more, not shown (the ones that need attention go first).`, `Y ${filas.length - FILAS} más, que no se muestran (van primero los que necesitan atención).`)))
     }
 
     if (fuera.size) {
       const d = el('details', 'sub-fuera')
-      const resumenFuera = el('summary', '', fuera.size === 1 ? 'Se dejó fuera 1 ruta' : `Se dejaron fuera ${fuera.size} rutas`)
+      const resumenFuera = el('summary', '', txn(fuera.size, ['%s path was left out', '%s paths were left out'], ['Se dejó fuera %s ruta', 'Se dejaron fuera %s rutas']))
       resumenFuera.dataset.clave = 'fuera'
       d.append(resumenFuera)
       const ul = el('ul')
@@ -344,7 +348,7 @@ export function montar(marca) {
       lista.append(d)
     }
 
-    enviar.textContent = reemplazos.length ? `${textoEnviar} y reemplazar ${reemplazos.length}` : textoEnviar
+    enviar.textContent = reemplazos.length ? tx(`${textoEnviar} and replace ${cifra(reemplazos.length)}`, `${textoEnviar} y reemplazar ${reemplazos.length}`) : textoEnviar
     if (enfocado) (lista.querySelector(`[data-clave="${CSS.escape(enfocado)}"]`) || q('[data-elegir-archivos]')).focus()
   }
 
@@ -353,7 +357,7 @@ export function montar(marca) {
   const deArchivos = (input, deCarpeta) => {
     for (const f of input.files) {
       if (!agrega(deCarpeta ? f.webkitRelativePath || f.name : f.name, f, deCarpeta)) {
-        avisa(`Solo se leyeron ${MAX_RECOGIDOS} archivos: elige una carpeta más pequeña.`)
+        avisa(tx(`Only ${cifra(MAX_RECOGIDOS)} files were read: choose a smaller folder.`, `Solo se leyeron ${MAX_RECOGIDOS} archivos: elige una carpeta más pequeña.`))
         break
       }
     }
@@ -381,20 +385,20 @@ export function montar(marca) {
       if (xhr) return
       // Las entradas hay que pedirlas antes del primer await: luego el navegador vacía la lista.
       const entradas = [...e.dataTransfer.items].map((i) => i.webkitGetAsEntry && i.webkitGetAsEntry()).filter(Boolean)
-      resumen.textContent = 'Leyendo lo que soltaste.'
+      resumen.textContent = tx('Reading what you dropped.', 'Leyendo lo que soltaste.')
       try {
         for (const entrada of entradas) {
           const dentro = entrada.isDirectory
           const pon = (ruta, archivo) => agrega(ruta, archivo, dentro)
           if ((await recorre(entrada, pon, (ruta, why) => fuera.set(ruta, why) && true)) === false) {
-            avisa(`Solo se leyeron ${MAX_RECOGIDOS} archivos: elige una carpeta más pequeña.`)
+            avisa(tx(`Only ${cifra(MAX_RECOGIDOS)} files were read: choose a smaller folder.`, `Solo se leyeron ${MAX_RECOGIDOS} archivos: elige una carpeta más pequeña.`))
             break
           }
         }
         cambio()
       } catch {
         cambio()
-        avisa('No se pudo leer parte de lo que soltaste. Mira la lista antes de subir.')
+        avisa(tx('Some dropped files couldn’t be read. Check the list first.', 'No se pudo leer parte de lo que soltaste. Mira la lista antes de subir.'))
       }
     },
     { signal },
@@ -418,24 +422,24 @@ export function montar(marca) {
     async (e) => {
       e.preventDefault()
       if (xhr) return
-      if (!elegidos.size) return avisa('Elige al menos un archivo para subir.')
+      if (!elegidos.size) return avisa(tx('Choose at least one file to upload.', 'Elige al menos un archivo para subir.'))
       if (!motivo.value.trim()) {
         motivo.focus()
         return motivo.reportValidity()
       }
       if (!revision) {
-        if (seleccion().length > tope.archivos) return avisa(`Caben ${tope.archivos} archivos en una subida. Elige menos.`)
+        if (seleccion().length > tope.archivos) return avisa(tx(`One upload holds ${cifra(tope.archivos)} files. Choose fewer.`, `Caben ${tope.archivos} archivos en una subida. Elige menos.`))
         const antes = enviar.textContent
         if (!(await revisa())) return
         // Si la revisión cambió lo que el botón decía, la persona lo mira antes de confirmar.
-        if (enviar.textContent !== antes) return avisa('La lista ya está revisada: mira lo que se reemplaza y vuelve a pulsar.')
+        if (enviar.textContent !== antes) return avisa(tx('The list is checked now: look at what gets replaced and press again.', 'La lista ya está revisada: mira lo que se reemplaza y vuelve a pulsar.'))
       }
       const sel = seleccion()
       const total = sel.reduce((n, s) => n + s.archivo.size, 0)
       if (sel.length > tope.archivos || total > tope.total || sel.some((s) => s.archivo.size > tope.archivo || avisoDe(s).why)) {
-        return avisa('Antes de subir, quita lo que no cabe o no se puede subir (está marcado en la lista).')
+        return avisa(tx('Before uploading, remove what does not fit or cannot be uploaded (it is marked in the list).', 'Antes de subir, quita lo que no cabe o no se puede subir (está marcado en la lista).'))
       }
-      if (sel.some((s) => avisoDe(s).secret) && !secretosSi) return avisa('Hay archivos que parecen secretos: quítalos o marca que quieres subirlos.')
+      if (sel.some((s) => avisoDe(s).secret) && !secretosSi) return avisa(tx('Some files look like secrets: remove them or check that you want to upload them.', 'Hay archivos que parecen secretos: quítalos o marca que quieres subirlos.'))
       avisa('')
       // Los campos van antes que los archivos: el servidor los conserva aunque un archivo falle.
       const datos = new FormData()
@@ -463,7 +467,7 @@ export function montar(marca) {
     let anunciado = -25
     ocupado(true)
     barra.value = 0
-    textoProgreso.textContent = 'Enviando.'
+    textoProgreso.textContent = tx('Sending.', 'Enviando.')
     const termina = () => {
       xhr = null
       ocupado(false)
@@ -475,12 +479,12 @@ export function montar(marca) {
       // El lector de pantalla oye cada cuarto, no cada paso.
       if (pct >= anunciado + 25) {
         anunciado = pct
-        textoProgreso.textContent = `Enviado ${pct} %.`
+        textoProgreso.textContent = tx(`Sent ${pct}%.`, `Enviado ${pct} %.`)
       }
     })
     x.upload.addEventListener('load', () => {
       cancelar.hidden = true
-      textoProgreso.textContent = 'Enviado. El servidor está guardando el cambio.'
+      textoProgreso.textContent = tx('Sent. The server is saving the change.', 'Enviado. El servidor está guardando el cambio.')
     })
     x.addEventListener('load', () => {
       let d = null
@@ -501,7 +505,7 @@ export function montar(marca) {
       }
       const texto =
         (d && d.error) ||
-        (x.status === 413 ? 'La subida es demasiado grande. No se subió nada.' : x.status === 429 ? 'Ya tienes varias subidas en marcha. No se subió nada: espera a que terminen.' : x.status >= 500 ? `El servidor falló (${x.status}) y no sabemos si entró: comprueba la historia antes de volver a subir. Tu selección sigue aquí.` : `El servidor respondió ${x.status}. No se subió nada; tu selección sigue aquí.`)
+        (x.status === 413 ? tx('The upload is too large. Nothing was uploaded.', 'La subida es demasiado grande. No se subió nada.') : x.status === 429 ? tx('You already have several uploads running. Nothing was uploaded: wait for them to finish.', 'Ya tienes varias subidas en marcha. No se subió nada: espera a que terminen.') : x.status >= 500 ? tx(`The server failed (${x.status}) and we do not know whether it landed: check the history before uploading again. Your selection is still here.`, `El servidor falló (${x.status}) y no sabemos si entró: comprueba la historia antes de volver a subir. Tu selección sigue aquí.`) : tx(`The server answered ${x.status}. Nothing was uploaded; your selection is still here.`, `El servidor respondió ${x.status}. No se subió nada; tu selección sigue aquí.`))
       avisa(texto, (d && d.problems) || [])
       // Se vuelve a revisar contra la punta de ahora, con los mismos archivos y el mismo motivo.
       if (d && (d.problems || d.replace || d.secret)) {
@@ -512,11 +516,11 @@ export function montar(marca) {
     })
     x.addEventListener('error', () => {
       termina()
-      avisa('Se cortó la conexión. Comprueba en la historia si entró antes de volver a subir; tu selección sigue aquí.')
+      avisa(tx('The connection dropped. Check in the history whether it landed before uploading again; your selection is still here.', 'Se cortó la conexión. Comprueba en la historia si entró antes de volver a subir; tu selección sigue aquí.'))
     })
     x.addEventListener('abort', () => {
       termina()
-      if (!signal.aborted) avisa('Cancelaste el envío. No se subió nada; tu selección sigue aquí.')
+      if (!signal.aborted) avisa(tx('You canceled the upload. Nothing was uploaded; your selection is still here.', 'Cancelaste el envío. No se subió nada; tu selección sigue aquí.'))
     })
     x.open('POST', destino)
     x.setRequestHeader('Accept', 'application/json')

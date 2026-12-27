@@ -25,9 +25,11 @@ import (
 	"jighub/internal/audit"
 	"jighub/internal/authz"
 	"jighub/internal/db"
+	"jighub/internal/idioma"
 	"jighub/internal/jigd"
 	"jighub/internal/scope"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/tokens"
 )
 
@@ -58,18 +60,18 @@ func New(pool *pgxpool.Pool, az *authz.Authorizer, jd Revoker) *Service {
 	return &Service{Jigd: jd, pool: pool, q: store.New(db.Joined{Pool: pool}), az: az}
 }
 
-func invalid(msg string) error { return &accounts.Error{Kind: accounts.KindInvalid, Msg: msg} }
-func forbidden(msg string) error {
-	return &accounts.Error{Kind: accounts.KindForbidden, Msg: msg}
+// Los rechazos van en español en Msg (API, jh) y con su traducción para la web.
+func refuse(kind accounts.Kind, t idioma.Texto) error {
+	return textos.EntregaFFijo(&accounts.Error{Kind: kind, Msg: t.En(idioma.ES)}, t)
 }
-func notFound() error {
-	return &accounts.Error{Kind: accounts.KindNotFound, Msg: "Ese runner no existe."}
-}
+func invalid(t idioma.Texto) error   { return refuse(accounts.KindInvalid, t) }
+func forbidden(t idioma.Texto) error { return refuse(accounts.KindForbidden, t) }
+func notFound() error                { return refuse(accounts.KindNotFound, textos.EntregaFRunnerNoExiste) }
 
 // Person dice si quien pide es una persona con sesión web: lo único que registra, asigna o revoca.
 func Person(c accounts.Caller) error {
 	if c.Actor.IsAnonymous() || !c.Actor.IsHuman() || c.Actor.Token != nil {
-		return forbidden("Solo una persona con sesión gestiona máquinas.")
+		return forbidden(textos.EntregaFRunnerPersona)
 	}
 	return nil
 }
@@ -93,7 +95,7 @@ func (s *Service) Administered(ctx context.Context, actor authz.Actor) ([]store.
 // organización (la del runner).
 func (s *Service) Pick(ctx context.Context, actor authz.Actor, ids []uuid.UUID) (uuid.UUID, []store.Project, error) {
 	if len(ids) == 0 {
-		return uuid.Nil, nil, invalid("Elige al menos un proyecto que este runner pueda probar.")
+		return uuid.Nil, nil, invalid(textos.EntregaFRunnerElige)
 	}
 	mine, err := s.Administered(ctx, actor)
 	if err != nil {
@@ -109,14 +111,14 @@ func (s *Service) Pick(ctx context.Context, actor authz.Actor, ids []uuid.UUID) 
 	for _, id := range ids {
 		p, ok := byID[id]
 		if !ok {
-			return uuid.Nil, nil, forbidden("Solo puedes dar a un runner proyectos que administras.")
+			return uuid.Nil, nil, forbidden(textos.EntregaFRunnerSoloAdministrados)
 		}
 		if seen[id] {
 			continue
 		}
 		seen[id] = true
 		if org != uuid.Nil && org != p.OrgID {
-			return uuid.Nil, nil, invalid("Un runner es de una sola organización: elige proyectos de la misma. Para otra organización, registra otro runner.")
+			return uuid.Nil, nil, invalid(textos.EntregaFRunnerUnaOrg)
 		}
 		org = p.OrgID
 		out = append(out, p)
@@ -129,7 +131,7 @@ func CleanName(name string) (string, error) {
 	name = strings.TrimSpace(name)
 	n := utf8.RuneCountInString(name)
 	if n == 0 || n > MaxNameLen || strings.IndexFunc(name, unicode.IsControl) >= 0 {
-		return "", invalid("Ponle al runner un nombre de hasta 60 caracteres.")
+		return "", invalid(textos.EntregaFRunnerNombre)
 	}
 	return name, nil
 }
@@ -156,7 +158,7 @@ func (s *Service) Register(ctx context.Context, q *store.Queries, c accounts.Cal
 		return zero, err
 	}
 	if taken {
-		return zero, invalid("Ya hay un runner con ese nombre en la organización.")
+		return zero, invalid(textos.EntregaFRunnerNombreUsado)
 	}
 	r, err := q.CreateRunner(ctx, store.CreateRunnerParams{OrgID: n.Org, OwnerUserID: c.Actor.ID, Name: name, Jkt: n.JKT, PublicJwk: n.JWK, MachineOs: n.OS})
 	if err != nil {
@@ -192,14 +194,14 @@ func (s *Service) SessionScopes(ctx context.Context, r store.Runner, grant uuid.
 // tokenScopes es la única decisión sobre qué proyectos entran en el token de un runner: la usan el emisor (Scopes) y Testers.
 func tokenScopes(ctx context.Context, q store.Querier, az *authz.Authorizer, r store.Runner, session uuid.UUID) ([]string, error) {
 	if r.RevokedAt.Valid {
-		return nil, errors.New("el runner está revocado")
+		return nil, errors.New("el runner está revocado") // idioma: no (lo lee el runner)
 	}
 	u, err := q.GetUser(ctx, r.OwnerUserID)
 	if err != nil {
 		return nil, err
 	}
 	if u.DisabledAt.Valid {
-		return nil, errors.New("la cuenta dueña del runner está desactivada")
+		return nil, errors.New("la cuenta dueña del runner está desactivada") // idioma: no (lo lee el runner)
 	}
 	projects, err := q.ListRunnerProjects(ctx, r.ID)
 	if err != nil {
@@ -251,13 +253,13 @@ func (s *Service) owned(ctx context.Context, c accounts.Caller, id uuid.UUID) (s
 func (s *Service) administeredProject(ctx context.Context, c accounts.Caller, r store.Runner, project uuid.UUID) (store.Project, error) {
 	p, err := s.q.GetProjectByID(ctx, project)
 	if errors.Is(err, pgx.ErrNoRows) || err == nil && (p.OrgID != r.OrgID || !s.az.Can(ctx, c.Actor, authz.ProjectRead, authz.ProjectRes(p))) {
-		return store.Project{}, invalid("Ese proyecto no existe en la organización del runner.")
+		return store.Project{}, invalid(textos.EntregaFRunnerProyectoNoExiste)
 	}
 	if err != nil {
 		return p, err
 	}
 	if !s.az.Can(ctx, c.Actor, authz.ProjectSettings, authz.ProjectRes(p)) {
-		return p, forbidden("Para asignar o quitar un proyecto hace falta administrarlo.")
+		return p, forbidden(textos.EntregaFRunnerPideAdministrar)
 	}
 	return p, nil
 }
@@ -273,10 +275,10 @@ func (s *Service) Assign(ctx context.Context, c accounts.Caller, runner, project
 		return err
 	}
 	if p.JigdUnlinkedName != nil {
-		return invalid("Ese proyecto ya no está enlazado con jig: no hay nada que ejecutar.")
+		return invalid(textos.EntregaFRunnerSinEnlace)
 	}
 	if !scope.ValidProject(p.JigdProject) {
-		return invalid("Ese proyecto no tiene un nombre que jig admita.")
+		return invalid(textos.EntregaFRunnerNombreJig)
 	}
 	return s.tx(ctx, func(q *store.Queries) error {
 		// El cerrojo de acceso y, con él, otra vez: que no hayan sacado a la persona mientras tanto.
@@ -286,7 +288,7 @@ func (s *Service) Assign(ctx context.Context, c accounts.Caller, runner, project
 		if ok, err := accounts.Active(ctx, q, c.Actor.ID); err != nil {
 			return err
 		} else if !ok {
-			return forbidden("Esa cuenta está desactivada.")
+			return forbidden(textos.EntregaFRunnerCuentaDesactivada)
 		}
 		if cur, err := q.GetRunner(ctx, r.ID); err != nil {
 			return err
@@ -294,7 +296,7 @@ func (s *Service) Assign(ctx context.Context, c accounts.Caller, runner, project
 			return notFound()
 		}
 		if !authz.New(q).Can(ctx, c.Actor, authz.ProjectSettings, authz.ProjectRes(p)) {
-			return forbidden("Para asignar o quitar un proyecto hace falta administrarlo.")
+			return forbidden(textos.EntregaFRunnerPideAdministrar)
 		}
 		n, err := q.AddRunnerProject(ctx, store.AddRunnerProjectParams{RunnerID: r.ID, ProjectID: p.ID, AddedBy: &c.Actor.ID})
 		if err != nil || n == 0 {
@@ -331,8 +333,8 @@ type Notice string
 
 const (
 	NoticeSent        Notice = "avisado"
-	NoticeUnsupported Notice = "jigd todavía no admite el aviso"
-	NoticeFailed      Notice = "jigd no respondió"
+	NoticeUnsupported Notice = "jigd todavía no admite el aviso" // idioma: no (valor, no se enseña)
+	NoticeFailed      Notice = "jigd no respondió"               // idioma: no (valor, no se enseña)
 )
 
 // Revoke deja de renovar los tokens del runner y avisa a jigd.
@@ -352,16 +354,16 @@ func (s *Service) Revoke(ctx context.Context, c accounts.Caller, runner uuid.UUI
 		return none, "", notFound()
 	}
 	if r.RevokedAt.Valid {
-		return r, "", invalid("Ese runner ya estaba revocado.")
+		return r, "", invalid(textos.EntregaFRunnerYaRevocado)
 	}
-	reason := "revocado en jighub por @" + c.Actor.Handle
+	reason := "revocado en jighub por @" + c.Actor.Handle // idioma: no (se guarda)
 	err = s.tx(ctx, func(q *store.Queries) error {
 		n, err := q.RevokeRunner(ctx, store.RevokeRunnerParams{ID: r.ID, RevokedBy: &c.Actor.ID, RevokedReason: reason})
 		if err != nil {
 			return err
 		}
 		if n == 0 {
-			return invalid("Ese runner ya estaba revocado.")
+			return invalid(textos.EntregaFRunnerYaRevocado)
 		}
 		if err := q.RevokeRunnerGrants(ctx, store.RevokeRunnerGrantsParams{RunnerID: &r.ID, RevokedBy: &c.Actor.ID, RevokedReason: reason}); err != nil {
 			return err

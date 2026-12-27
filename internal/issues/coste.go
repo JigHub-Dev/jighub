@@ -8,7 +8,6 @@ package issues
 import (
 	"cmp"
 	"context"
-	"fmt"
 	"slices"
 	"strings"
 	"time"
@@ -17,7 +16,10 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"jighub/internal/conv"
+	"jighub/internal/db"
+	"jighub/internal/idioma"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 const (
@@ -72,33 +74,30 @@ type Cost struct {
 }
 
 // Unknown dice qué parte del coste no se puede saber. Vale lo mismo en la web, la API, MCP y jh.
-func (c Cost) Unknown() []string {
+func (c Cost) Unknown() []string { return c.UnknownIn(textos.IssuesEEspanol()) }
+
+// UnknownIn es Unknown en el idioma de ctx.
+func (c Cost) UnknownIn(ctx context.Context) []string {
 	t := c.Total
-	out := []string{
-		"Solo suma el gasto declarado con el @N de un cambio suyo: lo enviado sin @N, o con otro, no se puede atribuir a este issue.",
-		"Un cambio que no lo dice en su motivo ni en su tarea no consta.",
-	}
-	add := func(n int, one, many string) {
-		switch {
-		case n == 1:
-			out = append(out, one)
-		case n > 1:
-			out = append(out, fmt.Sprintf(many, n))
+	out := []string{textos.IssuesECosteSoloCambios.T(ctx), textos.IssuesECosteNoConsta.T(ctx)}
+	add := func(n int, said idioma.Plural) {
+		if n > 0 {
+			out = append(out, said.T(ctx, n))
 		}
 	}
-	add(t.WithoutSpend, "Un cambio no tiene gasto declarado.", "%d cambios no tienen gasto declarado.")
-	add(t.Shared, "Un cambio es también de otro issue: sus tokens cuentan enteros en los dos.", "%d cambios son también de otros issues: sus tokens cuentan enteros en cada uno.")
-	add(t.Elsewhere, "Un cambio es de otro proyecto: su gasto no se suma.", "%d cambios son de otro proyecto: su gasto no se suma.")
-	add(t.Mentions, "Un cambio solo lo nombra: no cuenta.", "%d cambios solo lo nombran: no cuentan.")
-	add(c.OtherProjects, "Un sub-issue es de otro proyecto y no se suma.", "%d sub-issues son de otros proyectos y no se suman.")
+	add(t.WithoutSpend, textos.IssuesECosteSinGasto)
+	add(t.Shared, textos.IssuesECosteCompartido)
+	add(t.Elsewhere, textos.IssuesECosteFuera)
+	add(t.Mentions, textos.IssuesECosteNombra)
+	add(c.OtherProjects, textos.IssuesECosteSubFuera)
 	if t.Takes > 0 || !t.QueuedAt.IsZero() {
-		out = append(out, "Una toma que se corta quitando la asignación o sacando el issue de la cola no queda anotada.")
+		out = append(out, textos.IssuesECosteToma.T(ctx))
 	}
 	if t.QueuedAt.IsZero() && !t.EnteredAt.IsZero() {
-		out = append(out, "No consta cuándo se puso en la cola: se sabe de lo que sigue en ella y de lo que alguien tenía tomado al cerrarse.")
+		out = append(out, textos.IssuesECosteSinCola.T(ctx))
 	}
 	if c.Truncated {
-		out = append(out, "Hay más de lo que se lee de una vez: las cuentas se quedan cortas.")
+		out = append(out, textos.IssuesECosteRecortado.T(ctx))
 	}
 	return out
 }
@@ -273,14 +272,19 @@ func agentNames(in []string) []string {
 
 // Cost es lo que costó el issue #number y, si tiene sub-issues, su plan.
 func (s *Service) Cost(ctx context.Context, p conv.Project, number int) (Cost, error) {
-	var out Cost
 	if err := s.expireQueue(ctx, p); err != nil {
-		return out, err
+		return Cost{}, err
 	}
 	tree, err := s.Tree(ctx, p, number)
 	if err != nil {
-		return out, err
+		return Cost{}, err
 	}
+	return s.CostOf(ctx, p, number, tree)
+}
+
+// CostOf es Cost para quien ya tiene el árbol del issue (vacío si no cuelga nada de él) y ya devolvió a la cola lo caducado.
+func (s *Service) CostOf(ctx context.Context, p conv.Project, number int, tree Tree) (Cost, error) {
+	var out Cost
 	out.Truncated = tree.More
 	var tasks []int
 	for _, n := range tree.Flat() {
@@ -297,47 +301,63 @@ func (s *Service) Cost(ctx context.Context, p conv.Project, number int) (Cost, e
 
 	d := costData{project: p.ID, rows: map[int]store.CostIssuesRow{}, attempts: map[uuid.UUID][]store.CostAttemptsRow{},
 		done: map[uuid.UUID][]store.CostDoneRow{}, queued: map[uuid.UUID]store.CostQueuedRow{}, lands: map[costChange]*costLand{}, tokens: map[int64]int64{}}
-	rows, err := s.q.CostIssues(ctx, store.CostIssuesParams{ProjectID: p.ID, Numbers: numbers})
-	if err != nil {
-		return out, err
-	}
-	ids := make([]uuid.UUID, 0, len(rows))
-	for _, r := range rows {
-		d.rows[int(r.Number)] = r
-		ids = append(ids, r.ID)
-	}
-	attempts, err := s.q.CostAttempts(ctx, store.CostAttemptsParams{ProjectID: p.ID, IssueIds: ids, MaxRows: costMaxRows})
-	if err != nil {
+	// Dos cadenas que no dependen una de otra: lo de los issues de la cuenta y lo de sus lands.
+	var attempts []store.CostAttemptsRow
+	var done []store.CostDoneRow
+	var links []store.CostLinksRow
+	var old Antes
+	if err := db.Juntas(ctx,
+		func(ctx context.Context) error {
+			rows, err := s.q.CostIssues(ctx, store.CostIssuesParams{ProjectID: p.ID, Numbers: numbers})
+			if err != nil {
+				return err
+			}
+			ids := make([]uuid.UUID, 0, len(rows))
+			for _, r := range rows {
+				d.rows[int(r.Number)] = r
+				ids = append(ids, r.ID)
+			}
+			var queued []store.CostQueuedRow
+			if err := db.Juntas(ctx,
+				func(ctx context.Context) (err error) {
+					attempts, err = s.q.CostAttempts(ctx, store.CostAttemptsParams{ProjectID: p.ID, IssueIds: ids, MaxRows: costMaxRows})
+					return err
+				},
+				func(ctx context.Context) (err error) {
+					done, err = s.q.CostDone(ctx, store.CostDoneParams{ProjectID: p.ID, IssueIds: ids, MaxRows: costMaxRows})
+					return err
+				},
+				func(ctx context.Context) (err error) {
+					queued, err = s.q.CostQueued(ctx, store.CostQueuedParams{ProjectID: p.ID, IssueIds: ids})
+					return err
+				},
+			); err != nil {
+				return err
+			}
+			for _, x := range queued {
+				d.queued[x.IssueID] = x
+			}
+			return nil
+		},
+		func(ctx context.Context) (err error) {
+			if links, err = s.q.CostLinks(ctx, store.CostLinksParams{ProjectID: p.ID, Numbers: numbers, MaxRows: costMaxRows}); err != nil {
+				return err
+			}
+			texts := make([]string, len(links))
+			for k, l := range links {
+				texts[k] = l.Task
+			}
+			old, err = s.formerNames(ctx, p, texts...)
+			return err
+		},
+	); err != nil {
 		return out, err
 	}
 	for _, a := range attempts {
 		d.attempts[a.IssueID] = append(d.attempts[a.IssueID], a)
 	}
-	done, err := s.q.CostDone(ctx, store.CostDoneParams{ProjectID: p.ID, IssueIds: ids, MaxRows: costMaxRows})
-	if err != nil {
-		return out, err
-	}
 	for _, x := range done {
 		d.done[x.IssueID] = append(d.done[x.IssueID], x)
-	}
-	queued, err := s.q.CostQueued(ctx, store.CostQueuedParams{ProjectID: p.ID, IssueIds: ids})
-	if err != nil {
-		return out, err
-	}
-	for _, x := range queued {
-		d.queued[x.IssueID] = x
-	}
-	links, err := s.q.CostLinks(ctx, store.CostLinksParams{ProjectID: p.ID, Numbers: numbers, MaxRows: costMaxRows})
-	if err != nil {
-		return out, err
-	}
-	texts := make([]string, len(links))
-	for k, l := range links {
-		texts[k] = l.Task
-	}
-	old, err := s.formerNames(ctx, p, texts...)
-	if err != nil {
-		return out, err
 	}
 	var txs []int64
 	for _, l := range links {

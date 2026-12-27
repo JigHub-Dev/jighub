@@ -16,6 +16,7 @@ import (
 
 	"jighub/internal/md"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/tope"
 )
 
@@ -25,7 +26,7 @@ const (
 )
 
 // ErrBusy es pedir la revisión cuando ya hay otras en marcha.
-var ErrBusy = &Error{http.StatusServiceUnavailable, "Hay demasiadas revisiones de enlaces a la vez. Vuelve a pedirla en unos segundos."}
+var ErrBusy = newError(http.StatusServiceUnavailable, textos.IssuesDWikiErrOcupada2)
 
 // Leer todos los textos cuesta: pocas revisiones a la vez y una por persona.
 var linkChecks = tope.New(2, 1, 2*time.Second)

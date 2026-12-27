@@ -68,30 +68,6 @@ func TestArchivadoNoSeAbreConLaDireccion(t *testing.T) {
 	}
 }
 
-// Convertir un borrador del tablero abre un issue: la ruta no es del proyecto, así que la frena el propio tablero.
-func TestArchivadoNoSeAbrePorElTablero(t *testing.T) {
-	e := newEnv(t)
-	e.login(t)
-	e.get(t, "/equipo/jig/tronco")
-	e.cpost(t, "/equipo/tableros", url.Values{"titulo": {"Plan"}, "visibilidad": {"internal"}})
-	e.cpost(t, "/equipo/tableros/1/items", url.Values{"borrador": {"Pendiente"}})
-	var item string
-	if err := e.pl.QueryRow(context.Background(), `SELECT id::text FROM board_items`).Scan(&item); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := e.pl.Exec(context.Background(), `UPDATE projects SET archived_at = now() WHERE slug = 'jig'`); err != nil {
-		t.Fatal(err)
-	}
-	e.cpost(t, "/equipo/tableros/1/items/"+item+"/convertir", url.Values{"proyecto": {"jig"}})
-	var n int
-	if err := e.pl.QueryRow(context.Background(), `SELECT count(*) FROM issues`).Scan(&n); err != nil {
-		t.Fatal(err)
-	}
-	if n != 0 {
-		t.Errorf("se abrieron %d issues en un proyecto archivado", n)
-	}
-}
-
 // El tope del cuerpo se elige por la ruta: un parámetro con %2F no da el de propuestas, adjuntos o portada a otra cosa.
 func TestTopeDelCuerpoNoSeAgrandaConLaDireccion(t *testing.T) {
 	e := newEnv(t)

@@ -128,7 +128,6 @@ WITH cc AS (UPDATE conv_comments SET
                 author_name = CASE WHEN author_id = @user_id::uuid THEN @new_handle::text ELSE author_name END,
                 decided_name = CASE WHEN decided_by = @user_id::uuid THEN @new_handle::text ELSE decided_name END
             WHERE author_id = @user_id::uuid OR decided_by = @user_id::uuid),
-     snc AS (UPDATE snippet_comments SET author_name = @new_handle::text WHERE author_id = @user_id::uuid),
      cm AS (UPDATE conv_moderation SET by_name = @new_handle::text WHERE by_id = @user_id::uuid),
      cr AS (UPDATE conv_revisions SET
                 by_name = CASE WHEN by_id = @user_id::uuid THEN @new_handle::text ELSE by_name END,
@@ -156,7 +155,6 @@ WITH cc AS (UPDATE conv_comments SET
                 requested_by_name = CASE WHEN requested_by_id = @user_id::uuid THEN @new_handle::text ELSE requested_by_name END
             WHERE requested_user_id = @user_id::uuid OR requested_by_id = @user_id::uuid),
      chk AS (UPDATE change_checks SET reported_by_name = @new_handle::text WHERE reported_by_id = @user_id::uuid),
-     bo AS (UPDATE boards SET created_by_name = @new_handle::text WHERE created_by = @user_id::uuid),
      rel AS (UPDATE releases SET created_by = @new_handle::text WHERE created_by_id = @user_id::uuid),
      pkg AS (UPDATE package_versions SET published_by = @new_handle::text WHERE published_by_id = @user_id::uuid),
      tr AS (UPDATE task_runs SET actor_name = @new_handle::text WHERE actor_id = @user_id::uuid),

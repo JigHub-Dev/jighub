@@ -1,10 +1,13 @@
 package openapi
 
 import (
+	"context"
 	"path"
 	"strings"
 
 	"jighub/internal/ajeno"
+	"jighub/internal/idioma"
+	"jighub/internal/textos"
 )
 
 // Name dice si el nombre es el de una descripción OpenAPI: openapi.yaml, swagger.json o x.openapi.yml.
@@ -39,17 +42,17 @@ func code(s string) string {
 	return "` " + s + " `"
 }
 
-func field(b *strings.Builder, f Field) {
+func field(ctx context.Context, b *strings.Builder, f Field) {
 	b.WriteString("- " + code(f.Name))
 	var notes []string
 	if f.In != "" {
-		notes = append(notes, "en "+plain(f.In))
+		notes = append(notes, textos.CodigoVerEnParam.T(ctx, plain(f.In)))
 	}
 	if f.Type != "" {
 		notes = append(notes, code(f.Type))
 	}
 	if f.Required {
-		notes = append(notes, "obligatorio")
+		notes = append(notes, textos.CodigoVerObligatorio.T(ctx))
 	}
 	if len(notes) > 0 {
 		b.WriteString(" (" + strings.Join(notes, ", ") + ")")
@@ -61,13 +64,18 @@ func field(b *strings.Builder, f Field) {
 }
 
 // Markdown es la descripción como documento, un apartado por operación y por esquema: así dos versiones se comparan por lo
-// que cambia en la API y no por líneas de YAML.
-func Markdown(data []byte) (out []byte, err error) {
-	defer ajeno.Red("openapi.markdown", func(e error) { out, err = nil, e })
-	return markdownHere(data)
+// que cambia en la API y no por líneas de YAML. Sale en español; la web usa MarkdownCtx.
+func Markdown(data []byte) ([]byte, error) {
+	return MarkdownCtx(idioma.Con(context.Background(), string(idioma.ES)), data)
 }
 
-func markdownHere(data []byte) ([]byte, error) {
+// MarkdownCtx es Markdown con las palabras propias en el idioma de ctx.
+func MarkdownCtx(ctx context.Context, data []byte) (out []byte, err error) {
+	defer ajeno.Red("openapi.markdown", func(e error) { out, err = nil, e })
+	return markdownHere(ctx, data)
+}
+
+func markdownHere(ctx context.Context, data []byte) ([]byte, error) {
 	d, err := Parse(data)
 	if err != nil {
 		return nil, err
@@ -78,13 +86,13 @@ func markdownHere(data []byte) ([]byte, error) {
 		b.WriteString(plain(d.Description) + "\n\n")
 	}
 	for _, s := range d.Servers {
-		b.WriteString("Servidor: " + code(s) + "\n\n")
+		b.WriteString(textos.CodigoVerServidor.T(ctx, code(s)) + "\n\n")
 	}
 	for _, g := range d.Groups {
 		for _, op := range g.Ops {
 			b.WriteString("## " + plain(op.Method) + " " + code(op.Path) + "\n\n")
 			if op.Deprecated {
-				b.WriteString("**Obsoleta.**\n\n")
+				b.WriteString("**" + textos.CodigoVerObsoleta.T(ctx) + "**\n\n")
 			}
 			for _, t := range []string{op.Summary, op.Description} {
 				if t != "" {
@@ -92,26 +100,26 @@ func markdownHere(data []byte) ([]byte, error) {
 				}
 			}
 			if len(op.Params) > 0 {
-				b.WriteString("Parámetros:\n\n")
+				b.WriteString(textos.CodigoVerParametros.T(ctx) + "\n\n")
 				for _, f := range op.Params {
-					field(&b, f)
+					field(ctx, &b, f)
 				}
 				b.WriteString("\n")
 			}
 			if op.Body != "" {
-				b.WriteString("Cuerpo de la petición: " + code(op.Body) + "\n\n")
+				b.WriteString(textos.CodigoVerCuerpoPeticion.T(ctx) + " " + code(op.Body) + "\n\n")
 			}
 			if len(op.Responses) > 0 {
-				b.WriteString("Respuestas:\n\n")
+				b.WriteString(textos.CodigoVerRespuestas.T(ctx) + "\n\n")
 				for _, r := range op.Responses {
-					field(&b, Field{Name: r.Code, Type: r.Type, Description: r.Description})
+					field(ctx, &b, Field{Name: r.Code, Type: r.Type, Description: r.Description})
 				}
 				b.WriteString("\n")
 			}
 		}
 	}
 	for _, s := range d.Schemas {
-		b.WriteString("## Esquema " + code(s.Name) + "\n\n")
+		b.WriteString("## " + textos.CodigoVerEsquema.T(ctx) + " " + code(s.Name) + "\n\n")
 		if s.Type != "" {
 			b.WriteString(code(s.Type) + "\n\n")
 		}
@@ -119,12 +127,12 @@ func markdownHere(data []byte) ([]byte, error) {
 			b.WriteString(plain(s.Description) + "\n\n")
 		}
 		for _, f := range s.Fields {
-			field(&b, f)
+			field(ctx, &b, f)
 		}
 		b.WriteString("\n")
 	}
 	if d.Cut {
-		b.WriteString("No sale todo: la descripción es demasiado grande.\n")
+		b.WriteString(textos.CodigoVerAPICortada.T(ctx) + "\n")
 	}
 	return []byte(b.String()), nil
 }

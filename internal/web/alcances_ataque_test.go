@@ -39,7 +39,7 @@ func TestPublicosAjenosNoLlenanElToken(t *testing.T) {
 	if len(access) > tokens.MaxTokenBytes {
 		t.Fatalf("el token no le cabe a jigd: %d bytes", len(access))
 	}
-	if c := jwtClaims(t, map[string]any{"access_token": access}); c["scope"] != "project:jig:land project:jig:read" {
+	if c := jwtClaims(t, map[string]any{"access_token": access}); c["scope"] != "project:jig:land project:jig:read project:jig:verify_now" {
 		t.Fatalf("solo lo propio: %v", c["scope"])
 	}
 
@@ -83,7 +83,7 @@ func TestAdministrarNoLlenaElToken(t *testing.T) {
 
 	m := nuevaMaquina(t, "203.0.113.64")
 	access := e.conectar(t, m, url.Values{"alcance": {"todo"}, "permiso": {"project.land"}})
-	if c := jwtClaims(t, map[string]any{"access_token": access}); c["scope"] != "project:jig:land project:jig:read" {
+	if c := jwtClaims(t, map[string]any{"access_token": access}); c["scope"] != "project:jig:land project:jig:read project:jig:verify_now" {
 		t.Fatalf("solo donde tiene un rol: %v", c["scope"])
 	}
 	// Ni marcándolo a mano: en lo ajeno, quien administra es una cuenta más.

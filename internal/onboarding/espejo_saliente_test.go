@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -506,6 +507,30 @@ func TestEnvioTapaLasClavesDeLosMensajes(t *testing.T) {
 	log = git(t, p.bare, nil, "log", "--format=%B", "main")
 	if strings.Contains(log, old) || strings.Contains(log, key) || head("main") == second.LastHead {
 		t.Fatalf("la rama borrada vuelve tapada: %s", log)
+	}
+	p.noTemporaries()
+}
+
+// Lo nuevo llega como diferencias contra archivos que solo tiene el destino: git se los pide con la credencial del envío, y no hace
+// falta ni la historia entera ni una segunda mirada.
+func TestPushMirrorFetchesOnlyTheFilesItNeeds(t *testing.T) {
+	p := newPushEnv(t)
+	git(t, p.bare, nil, "config", "uploadpack.allowFilter", "true")
+	spy := &basesSpy{Jigd: p.svc.JD}
+	p.svc.JD = spy
+	big := strings.Repeat("una línea bastante larga para que git mande solo la diferencia\n", 200)
+	p.jd.srv.Land(p.project.JigdProject, "", "grande", map[string]string{"grande.txt": big, "otro.txt": big + "otro\n"})
+	m := p.enablePush()
+	p.push(m.ID)
+	first := p.row()
+	p.jd.srv.Land(p.project.JigdProject, "", "cambio", map[string]string{"grande.txt": big + "una más\n", "copia.txt": big + "otro\n"})
+	p.push(m.ID)
+	second := p.row()
+	if second.Error != "" || second.LastTx != first.LastTx+1 || !slices.Equal(spy.bases, []uint64{0, uint64(first.LastTx)}) {
+		t.Fatalf("tras el segundo: %+v, se pidió desde %v", second, spy.bases)
+	}
+	if head := git(t, p.bare, nil, "rev-parse", "main"); head != second.LastHead {
+		t.Fatalf("el destino quedó en %s", head)
 	}
 	p.noTemporaries()
 }

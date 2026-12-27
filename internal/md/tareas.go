@@ -13,6 +13,8 @@ import (
 	"github.com/yuin/goldmark/text"
 	"github.com/yuin/goldmark/util"
 
+	"jighub/internal/idioma"
+	"jighub/internal/textos"
 	"jighub/internal/web/static"
 )
 
@@ -28,7 +30,7 @@ type Task struct {
 const maxTaskTitle = 200
 
 // ErrNoTask es lo que devuelve ToggleTask cuando el texto ya no tiene esa casilla (alguien lo editó).
-var ErrNoTask = errors.New("el texto ya no tiene esa casilla")
+var ErrNoTask = idioma.NuevoError(textos.EntregaCYaNoHayCasilla)
 
 // TaskCount cuenta las casillas de un texto.
 type TaskCount struct{ Done, Total int }
@@ -244,7 +246,7 @@ func renderTask(w util.BufWriter, source []byte, node ast.Node, entering bool) (
 	if st != nil && len(st.Subs) > 0 {
 		if item := leadingItem(node, source); item != 0 {
 			if closed, ok := SubState(st.Subs, item); ok {
-				writeLinkedTask(w, item, closed)
+				writeLinkedTask(w, st.said(), item, closed)
 				return ast.WalkContinue, nil
 			}
 		}
@@ -258,18 +260,20 @@ func renderTask(w util.BufWriter, source []byte, node ast.Node, entering bool) (
 		return ast.WalkContinue, nil
 	}
 	st.tasks++
-	label := taskLabel(node, source)
-	verb := "Marcar"
+	said := st.said()
+	label := taskLabel(said, node, source)
+	verb := textos.EntregaCMarcarTarea
 	checked := "false"
 	if box.IsChecked {
-		verb, checked = "Desmarcar", "true"
+		verb, checked = textos.EntregaCDesmarcarTarea, "true"
 	}
 	_, _ = w.WriteString(`<button class="casilla" type="submit" form="` + escAttr(st.Tasks.ID) + `" name="n" value="` + strconv.Itoa(num) +
-		`" role="checkbox" aria-checked="` + checked + `" aria-label="` + escAttr(label) + `" title="` + verb + ` la tarea">`)
+		`" role="checkbox" aria-checked="` + checked + `" aria-label="` + escAttr(label) + `" title="` + escAttr(verb.T(said)) + `">`)
 	_, _ = w.WriteString(taskIcon("check") + `</button>`)
 	if st.Tasks.Convert != "" && !box.IsChecked && leadingItem(node, source) == 0 && taskTitle(node, source) != "" {
+		convert := textos.EntregaCConvertirEnSub.T(said)
 		_, _ = w.WriteString(`<button class="casilla-sub" type="submit" form="` + escAttr(st.Tasks.ID) + `" formaction="` + escAttr(st.Tasks.Convert) +
-			`" name="n" value="` + strconv.Itoa(num) + `" aria-label="` + escAttr("Convertir en sub-issue: "+label) + `" title="Convertir en sub-issue">` + taskIcon("list-tree") + `</button>`)
+			`" name="n" value="` + strconv.Itoa(num) + `" aria-label="` + escAttr(convert+": "+label) + `" title="` + escAttr(convert) + `">` + taskIcon("list-tree") + `</button>`)
 	}
 	return ast.WalkContinue, nil
 }
@@ -279,17 +283,17 @@ func taskIcon(name string) string {
 }
 
 // writeLinkedTask pinta la casilla de un sub-issue: marcada si está cerrado.
-func writeLinkedTask(w util.BufWriter, item uint64, closed bool) {
-	class, state := "casilla casilla-enlazada", "abierto"
+func writeLinkedTask(w util.BufWriter, said context.Context, item uint64, closed bool) {
+	class, state := "casilla casilla-enlazada", textos.EntregaCSubAbierto
 	if closed {
-		class, state = class+" cerrada", "cerrado"
+		class, state = class+" cerrada", textos.EntregaCSubCerrado
 	}
-	text := "Sub-issue #" + strconv.FormatUint(item, 10) + " " + state
-	_, _ = w.WriteString(`<span class="` + class + `" role="img" aria-label="` + text + `" title="` + text + `: la casilla sigue su estado">` + taskIcon("check") + `</span>`)
+	text := state.T(said, item)
+	_, _ = w.WriteString(`<span class="` + class + `" role="img" aria-label="` + text + `" title="` + text + `: ` + textos.EntregaCSigueSuEstado.T(said) + `">` + taskIcon("check") + `</span>`)
 }
 
 // taskLabel es el texto de la tarea (lo que sigue a la casilla en su línea), recortado, para el lector de pantalla.
-func taskLabel(box ast.Node, source []byte) string {
+func taskLabel(said context.Context, box ast.Node, source []byte) string {
 	var b strings.Builder
 	for s := box.NextSibling(); s != nil && b.Len() < 120; s = s.NextSibling() {
 		_ = ast.Walk(s, func(n ast.Node, entering bool) (ast.WalkStatus, error) {
@@ -319,7 +323,7 @@ func taskLabel(box ast.Node, source []byte) string {
 		label = string(r[:99]) + "…"
 	}
 	if label == "" {
-		label = "Tarea"
+		label = textos.EntregaCTareaSinTitulo.T(said)
 	}
 	return label
 }

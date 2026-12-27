@@ -10,6 +10,7 @@ import (
 
 	"jighub/internal/authz"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // RemoveOutsideAccess quita a la cuenta externa uid su acceso al proyecto slug o, con slug vacío, todo lo que tiene en la
@@ -37,7 +38,7 @@ func (s *Service) RemoveOutsideAccess(ctx context.Context, c Caller, org store.O
 			return nil
 		}
 		if len(projects) == 0 {
-			return notFound("Ese acceso ya no existe.")
+			return errFijo(KindNotFound, textos.OrgCAccesoYaNoExiste)
 		}
 		pid, err := q.GetOutsideRole(ctx, store.GetOutsideRoleParams{ID: role, OrgID: org.ID, UserID: uid})
 		if err != nil {
@@ -53,7 +54,7 @@ func (s *Service) RemoveOutsideAccess(ctx context.Context, c Caller, org store.O
 		return projects, s.removeOutside(ctx, c, org, uid, authz.OrgOutsideRemove)
 	}
 	can := s.allowed(c, authz.OrgOutsideRemove, authz.OrgRes(org.ID), org.ID, "org", org.Slug)
-	const reason = "le quitaron el acceso al proyecto"
+	const reason = "le quitaron el acceso al proyecto" // idioma: no, queda guardado con lo revocado
 	var runners []uuid.UUID
 	err = s.locked(ctx, org.ID, can, nil, func(ctx context.Context, q *store.Queries) (err error) {
 		// Se vuelve a mirar dentro: pudo pasar a miembro mientras tanto.

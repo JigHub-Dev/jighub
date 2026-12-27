@@ -1,7 +1,9 @@
 package vrevision
 
 import (
+	"context"
 	"jighub/internal/community"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 	"net/url"
 	"strconv"
@@ -32,11 +34,11 @@ func PublicAgentsHref(text string, page int) string {
 }
 
 // publicAgentFacts es la línea de hechos de un agente.
-func publicAgentFacts(a community.PublicAgent) string {
+func publicAgentFacts(ctx context.Context, a community.PublicAgent) string {
 	var out []string
 	if a.AcceptedBy > 0 {
-		out = append(out, "Aceptado por "+vbase.Plural(a.AcceptedBy, "persona ajena", "personas ajenas"))
+		out = append(out, textos.RevisionAgentesPublicosAceptadoPor.T(ctx, a.AcceptedBy))
 	}
-	out = append(out, "en verde en "+vbase.Plural(a.Projects, "proyecto", "proyectos"))
+	out = append(out, textos.RevisionAgentesPublicosVerdeEn.T(ctx, a.Projects))
 	return strings.Join(out, ", ")
 }

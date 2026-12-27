@@ -7,6 +7,8 @@ import (
 // FreezeVM es la página «Congelación» de un proyecto.
 type FreezeVM struct {
 	vbase.Page
+	// Nav: las secciones de ajustes, solo para quien puede abrirlas.
+	Nav    *vbase.ProjectSettingsVM
 	Ref    vbase.ProjectRef
 	Rows   []FreezeRow
 	Manage bool

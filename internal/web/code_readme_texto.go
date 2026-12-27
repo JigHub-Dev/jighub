@@ -1,11 +1,13 @@
 package web
 
 import (
+	"context"
 	"html"
 	"path"
 	"strings"
 
 	"jighub/internal/ocultos"
+	"jighub/internal/textos"
 )
 
 // Un README en texto se enseña como texto preformateado. Un reStructuredText, un AsciiDoc o un Org pasa a Markdown
@@ -23,8 +25,11 @@ func plainReadme(file string) bool {
 }
 
 // readmeText es el HTML del texto tal cual, escapado y con los caracteres que no se ven marcados. cut dice que data es solo el
-// principio. Falso si no es texto.
-func readmeText(data []byte, cut bool) (string, bool) {
+// principio. Falso si no es texto. El aviso de que sigue sale en español.
+func readmeText(data []byte, cut bool) (string, bool) { return readmeTextIn(codigoEditarES, data, cut) }
+
+// readmeTextIn es readmeText con el aviso en el idioma de ctx; quien guarde su HTML tiene que llevar el idioma en la clave.
+func readmeTextIn(ctx context.Context, data []byte, cut bool) (string, bool) {
 	data, _ = decodeText(data, cut)
 	if cut {
 		data = wholeRunes(data)
@@ -38,7 +43,7 @@ func readmeText(data []byte, cut bool) (string, bool) {
 	}
 	out := `<pre class="readme-texto" tabindex="0">` + strings.Join(lines, "\n") + `</pre>`
 	if cut {
-		out += `<p>El archivo sigue: ábrelo para leerlo entero.</p>`
+		out += `<p>` + html.EscapeString(textos.CodigoEditarReadmeSigue.T(ctx)) + `</p>`
 	}
 	return out, true
 }

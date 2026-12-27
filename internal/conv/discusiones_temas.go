@@ -13,7 +13,10 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"jighub/internal/db"
+	"jighub/internal/idioma"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // ErrNoTopic es una categoría que el proyecto no tiene.
@@ -50,7 +53,7 @@ func (s *Service) FollowCategory(ctx context.Context, project uuid.UUID, slug st
 // FollowsCategory dice si la cuenta sigue esa categoría.
 func (s *Service) FollowsCategory(ctx context.Context, category, userID uuid.UUID) (bool, error) {
 	var on bool
-	err := s.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM discussion_follows WHERE category_id = $1 AND user_id = $2)`,
+	err := db.Joined{Pool: s.pool}.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM discussion_follows WHERE category_id = $1 AND user_id = $2)`,
 		category, userID).Scan(&on)
 	return on, err
 }
@@ -72,7 +75,7 @@ func (s *Service) UnfollowLabel(ctx context.Context, project, userID uuid.UUID, 
 
 // FollowedLabels son las etiquetas que la cuenta sigue en las discusiones del proyecto.
 func (s *Service) FollowedLabels(ctx context.Context, project, userID uuid.UUID) (map[uuid.UUID]bool, error) {
-	rows, err := s.pool.Query(ctx, `SELECT label_id FROM discussion_follows WHERE project_id = $1 AND user_id = $2 AND label_id IS NOT NULL`,
+	rows, err := db.Joined{Pool: s.pool}.Query(ctx, `SELECT label_id FROM discussion_follows WHERE project_id = $1 AND user_id = $2 AND label_id IS NOT NULL`,
 		project, userID)
 	if err != nil {
 		return nil, err
@@ -168,12 +171,12 @@ func (s *Service) RemoveMyTopicFollowsIn(ctx context.Context, userID uuid.UUID, 
 }
 
 // whyTopics son las frases de lo seguido que alcanza a la discusión n.
-func (s *Service) whyTopics(ctx context.Context, project uuid.UUID, n int32, userID uuid.UUID) ([]string, error) {
-	rows, err := s.pool.Query(ctx, `SELECT 'Sigues la categoría «' || c.name || '»: te avisamos de las discusiones que se abran en ella.'
+func (s *Service) whyTopics(ctx context.Context, project uuid.UUID, n int32, userID uuid.UUID, l idioma.Lengua) ([]string, error) {
+	rows, err := db.Joined{Pool: s.pool}.Query(ctx, `SELECT false, c.name
 		FROM discussions d JOIN discussion_categories c ON c.id = d.category_id
 		JOIN discussion_follows f ON f.category_id = c.id AND f.user_id = $3
 		WHERE d.project_id = $1 AND d.number = $2 AND `+followerProjectAudible+`
-		UNION ALL SELECT 'Sigues la etiqueta «' || l.name || '»: te avisamos de las discusiones que la lleven.'
+		UNION ALL SELECT true, l.name
 		FROM discussions d JOIN label_applications a ON a.project_id = d.project_id AND a.subject_kind = 'discussion' AND a.subject_key = d.number::text
 		JOIN discussion_follows f ON f.project_id = d.project_id AND f.label_id = a.label_id AND f.user_id = $3
 		JOIN labels l ON l.id = a.label_id
@@ -182,13 +185,19 @@ func (s *Service) whyTopics(ctx context.Context, project uuid.UUID, n int32, use
 		return nil, err
 	}
 	defer rows.Close()
+	lc := idioma.Con(ctx, string(l))
 	var out []string
 	for rows.Next() {
-		var why string
-		if err := rows.Scan(&why); err != nil {
+		var label bool
+		var name string
+		if err := rows.Scan(&label, &name); err != nil {
 			return nil, err
 		}
-		out = append(out, why)
+		say := textos.IssuesDConvSiguesCategoria
+		if label {
+			say = textos.IssuesDConvSiguesEtiqueta
+		}
+		out = append(out, say.T(lc, name))
 	}
 	return out, rows.Err()
 }

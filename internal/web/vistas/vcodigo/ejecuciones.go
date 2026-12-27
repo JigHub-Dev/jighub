@@ -1,13 +1,16 @@
 package vcodigo
 
 import (
+	"context"
+	"time"
+
 	"jighub/internal/ansi"
+	"jighub/internal/idioma"
 	"jighub/internal/ocultos"
 	"jighub/internal/store"
 	"jighub/internal/tasks"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
-	"strconv"
-	"time"
 )
 
 // TaskRunRow es una ejecución en la lista.
@@ -74,37 +77,65 @@ func (v TaskRunVM) Duration() string {
 	return (time.Duration(*v.Run.DurationMs) * time.Millisecond).Round(time.Second).String()
 }
 
-func (v TaskRunVM) StateText() string {
+func (v TaskRunVM) StateText(ctx context.Context) string {
 	s := v.State
 	if v.Run.CancelAt.Valid && tasks.Active(v.Run.State) {
-		s += ", cancelando"
+		s += textos.ProyectoAjustesEjCancelando.T(ctx)
 	}
 	if v.Run.ExitCode != nil && *v.Run.ExitCode != 0 {
-		s += " (salió con " + strconv.Itoa(int(*v.Run.ExitCode)) + ")"
+		s += textos.ProyectoAjustesEjSalioCon.T(ctx, int(*v.Run.ExitCode))
 	}
 	return s
 }
 
-func TaskTriggerLabel(t string) string {
+func TaskTriggerLabel(ctx context.Context, t string) string {
 	switch t {
 	case tasks.TriggerManual:
-		return "a mano"
+		return textos.ProyectoAjustesEjAMano.T(ctx)
 	case tasks.TriggerRepeat:
-		return "repetida a mano"
+		return textos.ProyectoAjustesEjRepetida.T(ctx)
 	case tasks.TriggerLand:
-		return "al entrar un cambio"
+		return textos.ProyectoAjustesEjAlEntrar.T(ctx)
 	case tasks.TriggerGreen:
-		return "al avanzar el verde"
+		return textos.ProyectoAjustesEjAlVerde.T(ctx)
 	case tasks.TriggerRelease:
-		return "al publicar una versión"
+		return textos.ProyectoAjustesEjAlPublicar.T(ctx)
 	case tasks.TriggerSchedule:
-		return "por horario"
+		return textos.ProyectoAjustesEjHorario.T(ctx)
 	case tasks.TriggerAuto:
-		return "sola, por lo que sea"
+		return textos.ProyectoAjustesEjSola.T(ctx)
 	}
 	return t
 }
 
+// TaskStateLabel es el estado de una ejecución en el idioma de quien mira.
+func TaskStateLabel(ctx context.Context, state string) string {
+	switch state {
+	case tasks.RunQueued:
+		return textos.ProyectoAjustesEjEsperando.T(ctx)
+	case tasks.RunRunning:
+		return textos.ProyectoAjustesEjEnMarcha.T(ctx)
+	case tasks.RunOK:
+		return textos.ProyectoAjustesEjBien.T(ctx)
+	case tasks.RunFailed:
+		return textos.ProyectoAjustesEjFallo.T(ctx)
+	case tasks.RunCanceled:
+		return textos.ProyectoAjustesEjCancelada.T(ctx)
+	case tasks.RunExpired:
+		return textos.ProyectoAjustesEjCaducada.T(ctx)
+	case tasks.RunLost:
+		return textos.ProyectoAjustesEjPerdida.T(ctx)
+	}
+	return state
+}
+
 // logHTML es el registro como se enseña: con sus colores de terminal y los caracteres que no se ven marcados. La descarga lleva
 // los bytes tal cual.
-func LogHTML(log string) string { return ocultos.MarkHTML(ansi.HTML(log)) }
+func LogHTML(log string) string {
+	return LogHTMLIn(idioma.Con(context.Background(), string(idioma.ES)), log)
+}
+
+// LogHTMLIn es LogHTML con sus avisos en el idioma de ctx.
+func LogHTMLIn(ctx context.Context, log string) string {
+	return ocultos.EnIdioma(ctx, ocultos.MarkHTML(ansi.HTMLContext(ctx, log)))
+}

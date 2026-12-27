@@ -20,7 +20,7 @@ jighub no es GitHub con otro nombre. El motor, jig, funciona distinto: un solo t
 | Branch protection y CODEOWNERS | Zonas protegidas | Un `land` que toca una zona queda pendiente hasta que una persona lo aprueba. Se declaran en `jig.toml`. |
 | Releases y tags | Marcadores fijos y Versiones | Un marcador fijo no se mueve (como una etiqueta); una versión se apoya en uno y congela sus notas. Ver [Troncos, marcadores y versiones](/ayuda/versiones). |
 | Issues | Issues (`/{org}/{proyecto}/issues`) | Con tablero e hitos. `fixes #12` en el motivo cierra el issue: cuando el cambio queda cubierto por el verde si las pruebas corren solas; si no, al entrar en el tronco. |
-| Projects | Tableros | De una organización, sobre los issues de varios proyectos. |
+| Projects | No hay | El tablero de Issues y la hoja de ruta cubren la planificación; no hay campos ni vistas propias de organización. |
 | Discussions | Discusiones | Ver [Discusiones](/ayuda/discusiones). |
 | Forks | Derivados | Copia con la misma historia, dentro de la misma instalación. Ver [Derivados](/ayuda/derivados). |
 | Stars y watch | Estrellas y Observar | Ver [Descubrir proyectos, estrellas y observar](/ayuda/descubrir). |
@@ -43,7 +43,7 @@ jighub no es GitHub con otro nombre. El motor, jig, funciona distinto: un solo t
 
 El servidor no descarga repositorios de otro sitio: el código lo subes tú desde tu computadora, con su historia. En [Nuevo proyecto](/nuevo) deja marcada **Voy a subir un repositorio que ya tengo**; al crearlo salen las órdenes. Entra un cambio por confirmación de la rama en la que estás, con el autor y el mensaje de git; las fusiones se aplanan.
 
-**Nombres de carril.** Si el proyecto ya trae historia hecha con jig, un dueño de la organización vincula después, en [Ajustes, Autoría](/ajustes/autoria), cada nombre de carril con su cuenta: marca los nombres, elige la cuenta y vincula. La historia es anterior a las cuentas y el nombre por sí solo no prueba nada: sin el vínculo no se ve «agente de @…» y quien responde por el agente no puede retirar lo que una zona protegida le retenga.
+**Nombres de carril.** Si el proyecto ya trae historia hecha con jig, un dueño de la organización vincula después, en [Ajustes > Tu trabajo > Autoría](/ajustes/autoria), cada nombre de carril con su cuenta: marca los nombres, elige la cuenta y vincula. La historia es anterior a las cuentas y el nombre por sí solo no prueba nada: sin el vínculo no se ve «agente de @…» y quien responde por el agente no puede retirar lo que una zona protegida le retenga.
 
 La pantalla «Primeros pasos» del proyecto te da los comandos exactos y, si falta, un `jig.toml` sugerido según el lenguaje.
 
@@ -178,7 +178,7 @@ Si al token le falta un permiso, la migración se para y lo dice; añádelo y pu
 - **El contenido de Git LFS y de los submódulos.** `jh subir` dice cómo traer cada uno.
 - **Lo que configura el repositorio:** flujos de Actions (los archivos llegan, pero no se ejecutan), secretos y variables, protección de ramas, webhooks, claves de despliegue y aplicaciones.
 - **Personas:** miembros, equipos y permisos. Invítalas antes de migrar: un responsable de issue solo se asigna si aquí hay una cuenta con el mismo nombre de usuario y acceso al proyecto; si no, queda anotado en el texto.
-- **Tableros de Projects:** de cada issue abierto, la columna, la fecha límite y la estimación; los demás campos quedan escritos al pie de la descripción. Las vistas y automatizaciones del tablero no vienen.
+- **GitHub Projects:** de cada issue abierto, la columna, la fecha límite y la estimación; los demás campos quedan escritos al pie de la descripción. Sus vistas y automatizaciones no vienen.
 - **La wiki de GitHub** va aparte: es otro repositorio. Clónala con `git clone https://github.com/dueño/repo.wiki.git` y súbela con `jh pagina importar org/proyecto repo.wiki`.
 
 ### Antes de borrar el repositorio viejo

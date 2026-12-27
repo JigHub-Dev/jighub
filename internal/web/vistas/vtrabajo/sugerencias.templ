@@ -1,6 +1,7 @@
 package vtrabajo
 
 import (
+	"jighub/internal/textos"
 	"jighub/internal/web/ui"
 	"jighub/internal/web/vistas/vbase"
 	"jighub/internal/web/vistas/vrevision"
@@ -19,5 +20,5 @@ templ SugerenciaRechazada(vm vbase.ErrVM, back string, notice *vbase.ActAsNotice
 }
 
 templ sugerenciaVolver(href string) {
-	@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Volver al comentario", Href: href})
+	@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: textos.IssuesISugVolverComentario.T(ctx), Href: href})
 }

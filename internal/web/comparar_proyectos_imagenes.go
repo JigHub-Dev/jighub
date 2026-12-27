@@ -10,6 +10,7 @@ import (
 
 	"jighub/internal/comparar"
 	"jighub/internal/rls"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 )
 
@@ -25,7 +26,7 @@ func comparedImagePath(files []comparar.Change, file string) string {
 
 func (s *Server) compareImageJSON(ctx context.Context, w http.ResponseWriter, pair comparar.Pair, file string) {
 	if !isImageName(file) {
-		s.writeJSON(w, http.StatusBadRequest, map[string]string{"error": "ruta inválida"})
+		s.writeJSON(w, http.StatusBadRequest, map[string]string{"error": textos.RevisionCompararCompararRutaInvalida.T(ctx)})
 		return
 	}
 	old := file
@@ -44,11 +45,11 @@ func (s *Server) compareImageJSON(ctx context.Context, w http.ResponseWriter, pa
 	}
 	switch {
 	case err != nil:
-		s.writeJSON(w, http.StatusBadGateway, map[string]string{"error": ownFault(ctx, "jig no pudo dar la imagen.", err)})
+		s.writeJSON(w, http.StatusBadGateway, map[string]string{"error": ownFault(ctx, textos.RevisionCompararCompararNoImagen.T(ctx), err)})
 	case out.Before == nil && out.After == nil:
-		s.writeJSON(w, http.StatusNotFound, map[string]string{"error": "Ese archivo no está en ninguno de los dos lados."})
+		s.writeJSON(w, http.StatusNotFound, map[string]string{"error": textos.RevisionCompararCompararNoEnLados.T(ctx)})
 	default:
-		out.setDelta()
+		out.setDelta(ctx)
 		s.writeBuiltJSON(ctx, w, out) // sin guardar en el navegador: los permisos de los dos lados se miran en cada petición
 	}
 }

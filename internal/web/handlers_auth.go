@@ -1,6 +1,7 @@
 package web
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"log/slog"
@@ -11,7 +12,9 @@ import (
 
 	"jighub/internal/audit"
 	"jighub/internal/auth"
+	"jighub/internal/idioma"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 	"jighub/internal/web/vistas/vtrabajo"
 )
@@ -25,7 +28,7 @@ func (s *Server) loginForm(w http.ResponseWriter, r *http.Request) {
 	back := r.URL.Query().Get("volver")
 	if _, ok := s.currentUser(r); ok {
 		if !vbase.SafeReturn(back) {
-			back = "/proyectos"
+			back = "/"
 		}
 		http.Redirect(w, r, back, http.StatusSeeOther)
 		return
@@ -35,7 +38,7 @@ func (s *Server) loginForm(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/registro", http.StatusSeeOther)
 		return
 	}
-	pg := vbase.AuthPage{Title: "Entrar", Origin: s.origin, Providers: s.providerLinks(""), SSO: s.ssoAvailable(r.Context()), Terms: s.terms(), Abuse: s.cfg.AbuseContact != ""}
+	pg := vbase.AuthPage{Title: textos.ComunEntrar.T(r.Context()), Origin: s.origin, Providers: s.providerLinks(""), SSO: s.ssoAvailable(r.Context()), Terms: s.terms(), Abuse: s.cfg.AbuseContact != ""}
 	pg.NoticeKind, pg.Notice = s.avisoTake(w, r)
 	pg.Signup = s.signupPolicy(r.Context())
 	pg.NoPasskeys = !s.auth.Passkeys()
@@ -45,27 +48,27 @@ func (s *Server) loginForm(w http.ResponseWriter, r *http.Request) {
 func (s *Server) setupForm(w http.ResponseWriter, r *http.Request) {
 	open, err := s.auth.SetupOpen(r.Context())
 	if err != nil {
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer la base de datos", err.Error())
+		s.fail(w, r, http.StatusInternalServerError, textos.CuentasEntrarSinBase.T(r.Context()), auth.Mensaje(r.Context(), err))
 		return
 	}
 	if !open {
 		s.signupView(w, r)
 		return
 	}
-	pg := vbase.AuthPage{Title: "Crear al dueño", Origin: s.origin}
+	pg := vbase.AuthPage{Title: textos.CuentasEntrarCrearDueno.T(r.Context()), Origin: s.origin}
 	pg.NoticeKind, pg.Notice = s.avisoTake(w, r)
 	pg.NoPasskeys = !s.auth.Passkeys()
 	s.render(w, r, http.StatusOK, vtrabajo.SetupPage(pg))
 }
 
 // noticeNoPasskeys avisa, en las pantallas que acaban pidiendo una passkey, de que aquí no las hay.
-func (s *Server) noticeNoPasskeys(pg *vbase.AuthPage) {
+func (s *Server) noticeNoPasskeys(ctx context.Context, pg *vbase.AuthPage) {
 	if !s.auth.Passkeys() && pg.Notice == "" {
-		pg.NoticeKind, pg.Notice = "aviso", auth.ErrSinPasskeys.Error()
+		pg.NoticeKind, pg.Notice = "aviso", auth.Mensaje(ctx, auth.ErrSinPasskeys)
 	}
 }
 
-var errCeremonyMissing = errors.New("falta la ceremonia: empieza de nuevo")
+var errCeremonyMissing = idioma.NuevoError(textos.CuentasEntrarFaltaCeremonia)
 
 func (s *Server) ceremonyID(r *http.Request) (uuid.UUID, error) {
 	c, err := r.Cookie(auth.CeremonyCookie)
@@ -81,7 +84,7 @@ func (s *Server) ceremonyID(r *http.Request) (uuid.UUID, error) {
 
 func (s *Server) rateLimited(w http.ResponseWriter, r *http.Request) bool {
 	if ip := clientIP(r); !s.limit.allow(ip) {
-		s.writeJSON(w, http.StatusTooManyRequests, map[string]string{"error": overRate(w, r, s.limit, ip, entryTries)})
+		s.writeJSON(w, http.StatusTooManyRequests, map[string]string{"error": overRate(w, r, s.limit, ip, entryTries.T(r.Context()))})
 		return true
 	}
 	return false
@@ -93,7 +96,7 @@ func (s *Server) setupBegin(w http.ResponseWriter, r *http.Request) {
 	}
 	var req beginRequest
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<10)).Decode(&req); err != nil {
-		s.writeJSON(w, http.StatusBadRequest, map[string]string{"error": "La petición no se entiende."})
+		s.writeJSON(w, http.StatusBadRequest, map[string]string{"error": textos.CuentasEntrarPeticionIlegible.T(r.Context())})
 		return
 	}
 	id, creation, err := s.auth.BeginRegistration(r.Context(), req.Handle, req.DisplayName)
@@ -102,7 +105,7 @@ func (s *Server) setupBegin(w http.ResponseWriter, r *http.Request) {
 		if errors.Is(err, auth.ErrSetupClosed) {
 			code = http.StatusConflict
 		}
-		s.ceremonyFail(w, r, code, err, ceremonyNotStarted)
+		s.ceremonyFail(w, r, code, err, textos.CuentasEntrarPasskeySinEmpezar.T(r.Context()))
 		return
 	}
 	s.auth.SetCookie(w, auth.CeremonyCookie, id.String(), 5*60*1e9)
@@ -115,7 +118,7 @@ func (s *Server) setupFinish(w http.ResponseWriter, r *http.Request) {
 	}
 	id, err := s.ceremonyID(r)
 	if err != nil {
-		s.writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		s.writeJSON(w, http.StatusBadRequest, map[string]string{"error": auth.Mensaje(r.Context(), err)})
 		return
 	}
 	user, token, err := s.auth.FinishRegistration(r.Context(), id, r, clientOf(r))
@@ -124,11 +127,11 @@ func (s *Server) setupFinish(w http.ResponseWriter, r *http.Request) {
 		if errors.Is(err, auth.ErrSetupClosed) {
 			code = http.StatusConflict
 		}
-		s.ceremonyFail(w, r, code, err, ceremonyNotDone)
+		s.ceremonyFail(w, r, code, err, textos.CuentasEntrarPasskeySinTerminar.T(r.Context()))
 		return
 	}
 	if err := s.q.AddOrgMember(r.Context(), store.AddOrgMemberParams{OrgID: s.org.ID, UserID: user.ID, Role: "owner"}); err != nil {
-		s.writeJSON(w, http.StatusInternalServerError, map[string]string{"error": ownFault(r.Context(), "Tu cuenta se creó, pero no quedó en la organización. Avisa a quien administra esta instalación.", err)})
+		s.writeJSON(w, http.StatusInternalServerError, map[string]string{"error": ownFault(r.Context(), textos.CuentasEntrarSinOrganizacion.T(r.Context()), err)})
 		return
 	}
 	s.audit.Log(r.Context(), audit.Event{ActorID: user.ID, ActorKind: user.Kind, Action: audit.SignUp, ResourceKind: "user", ResourceID: user.Handle, IP: clientIP(r),
@@ -143,7 +146,7 @@ func (s *Server) loginBegin(w http.ResponseWriter, r *http.Request) {
 	}
 	id, assertion, err := s.auth.BeginLogin(r.Context())
 	if err != nil {
-		s.ceremonyFail(w, r, http.StatusInternalServerError, err, "No pudimos empezar la entrada. Es un fallo nuestro; inténtalo en unos minutos.")
+		s.ceremonyFail(w, r, http.StatusInternalServerError, err, textos.CuentasEntrarSinEmpezarFallo.T(r.Context()))
 		return
 	}
 	s.auth.SetCookie(w, auth.CeremonyCookie, id.String(), 5*60*1e9)
@@ -156,19 +159,19 @@ func (s *Server) loginFinish(w http.ResponseWriter, r *http.Request) {
 	}
 	id, err := s.ceremonyID(r)
 	if err != nil {
-		s.writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		s.writeJSON(w, http.StatusBadRequest, map[string]string{"error": auth.Mensaje(r.Context(), err)})
 		return
 	}
 	u, token, err := s.auth.FinishLogin(r.Context(), id, r, clientOf(r))
 	if err != nil {
 		s.audit.Log(r.Context(), audit.Event{Action: audit.LoginFailed, ResourceKind: "auth", ResourceID: "passkey", Result: audit.Denied, IP: clientIP(r),
 			Detail: map[string]any{"motivo": err.Error()}})
-		s.ceremonyFail(w, r, http.StatusUnauthorized, err, ceremonyNotDone)
+		s.ceremonyFail(w, r, http.StatusUnauthorized, err, textos.CuentasEntrarPasskeySinTerminar.T(r.Context()))
 		return
 	}
 	s.audit.Log(r.Context(), audit.Event{ActorID: u.ID, ActorKind: u.Kind, Action: audit.LoginPasskey, ResourceKind: "user", ResourceID: u.Handle, IP: clientIP(r)})
 	s.startSession(w, token)
-	s.writeJSON(w, http.StatusOK, map[string]string{"redirect": "/proyectos"})
+	s.writeJSON(w, http.StatusOK, map[string]string{"redirect": "/"})
 }
 
 func (s *Server) startSession(w http.ResponseWriter, token string) {
@@ -232,11 +235,11 @@ func (s *Server) recoverLink(w http.ResponseWriter, r *http.Request) {
 	}
 	if err != nil {
 		s.audit.Log(r.Context(), audit.Event{Action: audit.LoginFailed, ResourceKind: "auth", ResourceID: "recuperacion", Result: audit.Denied, IP: clientIP(r)})
-		s.fail(w, r, http.StatusUnauthorized, "Ese enlace ya no sirve", "Los enlaces de recuperación valen una vez y vencen a los 15 minutos. Pide otro a quien administra esta instalación.")
+		s.fail(w, r, http.StatusUnauthorized, textos.CuentasEntrarEnlaceNoSirve.T(r.Context()), textos.CuentasEntrarEnlaceQuince.T(r.Context()))
 		return
 	}
 	s.startSession(w, token)
-	http.Redirect(w, r, "/proyectos", http.StatusSeeOther)
+	http.Redirect(w, r, "/", http.StatusSeeOther)
 }
 
 func (s *Server) logout(w http.ResponseWriter, r *http.Request) {

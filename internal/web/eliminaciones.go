@@ -16,7 +16,9 @@ import (
 	"jighub/internal/audit"
 	"jighub/internal/authz"
 	"jighub/internal/conv"
+	"jighub/internal/idioma"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 	"jighub/internal/web/vistas/vcuentas"
 )
@@ -136,14 +138,14 @@ func (s *Server) purgeRequestsPage(w http.ResponseWriter, r *http.Request, ref v
 	}
 	rows, err := s.conv.PurgeRequests(ctx, ref.Project.ID)
 	if err != nil {
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer las eliminaciones", err.Error())
+		s.fail(w, r, http.StatusInternalServerError, textos.OrgCElimNoLeimos.T(ctx), idioma.Mensaje(ctx, err))
 		return
 	}
 	vm := vcuentas.PurgeReqVM{Ref: ref, Moderator: who.Moderator, Enabled: s.conv.PurgeEnabled}
 	for _, row := range rows {
 		item, show, err := s.purgeReqRow(ctx, ref, row, who)
 		if err != nil {
-			s.fail(w, r, http.StatusInternalServerError, "No pudimos leer las eliminaciones", err.Error())
+			s.fail(w, r, http.StatusInternalServerError, textos.OrgCElimNoLeimos.T(ctx), idioma.Mensaje(ctx, err))
 			return
 		}
 		switch {
@@ -154,7 +156,7 @@ func (s *Server) purgeRequestsPage(w http.ResponseWriter, r *http.Request, ref v
 			vm.Closed = append(vm.Closed, item)
 		}
 	}
-	vm.Page = s.lite(w, r, ref, u, "comunidad", "Eliminaciones", vbase.Crumb{Label: "Eliminaciones"})
+	vm.Page = s.lite(w, r, ref, u, "comunidad", textos.OrgCEliminaciones.T(ctx), vbase.Crumb{Label: textos.OrgCEliminaciones.T(ctx)})
 	s.render(w, r, http.StatusOK, vcuentas.PurgeRequestsView(vm))
 }
 
@@ -183,18 +185,18 @@ func (s *Server) purgeReqRow(ctx context.Context, ref vbase.ProjectRef, row stor
 	titles := ""
 	switch t.Kind {
 	case "version":
-		out.What = "Una versión anterior"
+		out.What = textos.OrgCElimVersionAnterior.T(ctx)
 	case "comment":
-		out.What = "Un comentario borrado"
+		out.What = textos.OrgCElimComentarioBorrado.T(ctx)
 	case "review":
-		out.What = "El resumen de una revisión"
+		out.What = textos.OrgCElimResumenRevision.T(ctx)
 		if t.Field == conv.ReviewResolution {
-			out.What = "Cómo se resolvió un reparo"
+			out.What = textos.OrgCElimComoSeResolvio.T(ctx)
 		}
 	case "summary":
-		out.What = "El resumen de una revisión"
+		out.What = textos.OrgCElimResumenRevision.T(ctx)
 	default:
-		out.What = "Un título anterior"
+		out.What = textos.OrgCElimTituloAnterior.T(ctx)
 		section := "issues"
 		if t.Subject == "proposal" {
 			section = "propuestas"
@@ -252,7 +254,7 @@ func (s *Server) purgeRequestCancel(w http.ResponseWriter, r *http.Request, ref 
 		return
 	}
 	if !who.Moderator {
-		s.fail(w, r, http.StatusForbidden, "Descartar es de quien modera", "Si el texto es tuyo y no quieres que se elimine, repórtalo.")
+		s.fail(w, r, http.StatusForbidden, textos.OrgCElimSoloModera.T(ctx), textos.OrgCElimReportalo.T(ctx))
 		return
 	}
 	id, err := uuid.Parse(r.PathValue("id"))
@@ -272,7 +274,7 @@ func (s *Server) purgeRequestCancel(w http.ResponseWriter, r *http.Request, ref 
 	if done {
 		s.audit.Log(ctx, audit.Event{OrgID: &ref.Org.ID, Action: audit.ConversationPurgeCancel, ResourceKind: "project", ResourceID: ref.Project.ID.String(),
 			Detail: map[string]any{"proyecto": ref.Project.Slug, "peticion": id.String()}, IP: clientIP(r)}.By(authz.ActorOf(*u)))
-		s.avisoSet(w, "ok", "Petición descartada: no se elimina nada.")
+		s.avisoSet(w, "ok", textos.OrgCElimDescartada.T(ctx))
 	}
 	http.Redirect(w, r, to, http.StatusSeeOther)
 }

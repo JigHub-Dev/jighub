@@ -15,6 +15,7 @@ import (
 	"jighub/internal/authz"
 	"jighub/internal/rls"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // Un proyecto de jighub pertenece para siempre a un solo proyecto de jig: lo que guarda (autoría, pruebas, revisiones, issues,
@@ -33,11 +34,8 @@ const replacedPrefix = "reemplazado-"
 // estar en otra máquina con otro reloj. Se anota al registrar, así que solo cuenta para filas viejas o registradas con jig caído.
 const identitySkew = 10 * time.Second
 
-// otherProject es lo que se contesta a quien quiere enlazar con un proyecto de jig que no es el suyo.
-const otherProject = "No se enlazó: el «%s» que hay ahora en jig es otro proyecto. Este registro pertenece para siempre al proyecto de jig con el que nació. Para usar el de ahora, crea un proyecto nuevo en jighub."
-
 // errInDoubt es lo que se contesta a quien intenta abrir un proyecto en duda.
-var errInDoubt = invalid("En jig este proyecto se borró y se volvió a crear por fuera de jighub. Primero hay que decidir si es el mismo o es otro.")
+var errInDoubt = errFijo(KindInvalid, textos.OrgCEnDuda)
 
 // Replaced dice si ese nombre de jig es el de una fila desligada.
 func Replaced(jigdProject string) bool {
@@ -112,7 +110,7 @@ func (s *Service) RecordJigIdentity(ctx context.Context, p store.Project) {
 
 // recordNew anota la identidad de las filas recién registradas con ese nombre: toda alta pasa por aquí (ConfirmClosed).
 func (s *Service) recordNew(ctx context.Context, jigdProject string) {
-	rows, err := s.q.ListProjectsByJigdName(rls.Maintenance(ctx, "identidad en jig: el alta que se acaba de hacer"), jigdProject)
+	rows, err := s.q.ListProjectsByJigdName(rls.Maintenance(ctx, "identidad en jig: el alta que se acaba de hacer"), jigdProject) // idioma: no, registro
 	if err != nil {
 		return
 	}
@@ -141,7 +139,7 @@ func (s *Service) RefreshHeld(ctx context.Context) {
 	if !ok {
 		return
 	}
-	names, err := s.q.ListHeldJigdNames(rls.Maintenance(ctx, "identidad en jig: el nombre de jig es de toda la instalación"))
+	names, err := s.q.ListHeldJigdNames(rls.Maintenance(ctx, "identidad en jig: el nombre de jig es de toda la instalación")) // idioma: no, registro
 	if err != nil {
 		slog.ErrorContext(ctx, "identidad en jig: no se pudieron leer los proyectos en duda", "error", err)
 		return
@@ -157,14 +155,14 @@ func (s *Service) CheckJigIdentity(ctx context.Context, jigdProject string) erro
 	if _, ok := s.Sink.(jigIdentity); !ok || Replaced(jigdProject) {
 		return nil
 	}
-	ctx = rls.Maintenance(ctx, "identidad en jig: el nombre de jig es de toda la instalación")
+	ctx = rls.Maintenance(ctx, "identidad en jig: el nombre de jig es de toda la instalación") // idioma: no, registro
 	rows, err := s.q.ListProjectsByJigdName(ctx, jigdProject)
 	if err != nil || len(rows) == 0 {
 		return err
 	}
 	pr, err := s.jigPrint(ctx, jigdProject)
 	if err != nil {
-		return fmt.Errorf("no se pudo comprobar qué proyecto tiene jig: %w", err)
+		return fmt.Errorf("no se pudo comprobar qué proyecto tiene jig: %w", err) // idioma: no, registro
 	}
 	return s.judge(context.WithoutCancel(ctx), jigdProject, rows, pr)
 }
@@ -279,7 +277,7 @@ func (s *Service) hold(ctx context.Context, p store.Project, created int64, take
 			return err
 		}
 		return audit.Write(ctx, q, audit.Event{OrgID: &p.OrgID, ActorKind: "system", Action: audit.ProjectJigDoubt, ResourceKind: "project", ResourceID: p.Slug,
-			Detail: map[string]any{"antes": p.Visibility, "después": authz.VisPrivate, "proyecto_de_jig": p.JigdProject, "creado_en_jig_ms": created}})
+			Detail: map[string]any{"antes": p.Visibility, "después": authz.VisPrivate, "proyecto_de_jig": p.JigdProject, "creado_en_jig_ms": created}}) // idioma: no, auditoría
 	})
 	if err != nil || held == 0 {
 		return err
@@ -308,7 +306,7 @@ func (s *Service) release(ctx context.Context, ev audit.Event, p store.Project, 
 		return audit.Write(ctx, q, ev)
 	})
 	if isUnique(err) {
-		return conflict("La organización ya tiene registrado el proyecto de jig «%s».", name)
+		return errCon1(KindConflict, textos.OrgCYaRegistrado, name)
 	}
 	return err
 }
@@ -319,29 +317,29 @@ func (s *Service) release(ctx context.Context, ev audit.Event, p store.Project, 
 func (s *Service) RelinkJigProject(ctx context.Context, c Caller, p store.Project, seen int64) error {
 	if !c.Actor.Admin || !c.Actor.IsHuman() || c.Actor.Token != nil {
 		s.au.Log(ctx, audit.Event{OrgID: &p.OrgID, Action: audit.AccessDenied, ResourceKind: "project", ResourceID: p.Slug, Result: audit.Denied, IP: c.IP,
-			Detail: map[string]any{"acción": "volver a enlazar con jig"}}.By(c.Actor))
-		return forbidden("Volver a enlazar lo decide la administración de la instalación.")
+			Detail: map[string]any{"acción": "volver a enlazar con jig"}}.By(c.Actor)) // idioma: no, registro
+		return errFijo(KindForbidden, textos.OrgCEnlazarAdmin)
 	}
 	name := p.JigdProject
 	switch {
 	case p.JigdUnlinkedName != nil:
 		name = *p.JigdUnlinkedName
 	case p.JigdDoubtMs == nil:
-		return conflict("No hay nada que decidir en este proyecto.")
+		return errFijo(KindConflict, textos.OrgCNadaQueDecidir)
 	}
 	pr, err := s.jigPrint(ctx, name)
 	created := pr.CreatedMs
 	if err != nil {
-		return invalid("jig no contesta: no se cambió nada.")
+		return errFijo(KindInvalid, textos.OrgCJigNoContesta)
 	}
 	if created == 0 {
-		return conflict("jig no tiene ahora ningún proyecto «%s».", name)
+		return errCon1(KindConflict, textos.OrgCJigSinProyecto, name)
 	}
 	if created != seen {
-		return conflict("El proyecto de jig volvió a cambiar. Revisa y decide otra vez.")
+		return errFijo(KindConflict, textos.OrgCJigCambio)
 	}
 	if !SameJigPrint(p, pr) {
-		return conflict(otherProject, name)
+		return errCon1(KindConflict, textos.OrgCOtroProyecto, name)
 	}
 	if err := s.release(ctx, audit.Event{IP: c.IP}.By(c.Actor), p, name, pr); err != nil {
 		return err
@@ -360,10 +358,10 @@ func (s *Service) UnlinkJigProject(ctx context.Context, c Caller, p store.Projec
 		return err
 	}
 	if p.JigdDoubtMs == nil {
-		return conflict("No hay nada que decidir en este proyecto.")
+		return errFijo(KindConflict, textos.OrgCNadaQueDecidir)
 	}
 	if *p.JigdDoubtMs != seen {
-		return conflict("El proyecto de jig volvió a cambiar. Revisa y decide otra vez.")
+		return errFijo(KindConflict, textos.OrgCJigCambio)
 	}
 	err := s.tx(ctx, &p.OrgID, func(q *store.Queries) error {
 		n, err := q.UnlinkProject(ctx, store.UnlinkProjectParams{ID: p.ID, OldName: p.JigdProject, NewName: replacedPrefix + p.ID.String()})
@@ -371,7 +369,7 @@ func (s *Service) UnlinkJigProject(ctx context.Context, c Caller, p store.Projec
 			return err
 		}
 		if n == 0 {
-			return conflict("Otra persona ya lo decidió.")
+			return errFijo(KindConflict, textos.OrgCYaLoDecidio)
 		}
 		if err := purge(ctx, q, p.ID, seen); err != nil {
 			return err

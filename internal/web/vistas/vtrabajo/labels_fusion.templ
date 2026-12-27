@@ -1,6 +1,7 @@
 package vtrabajo
 
 import (
+	"jighub/internal/textos"
 	"jighub/internal/web/ui"
 	"jighub/internal/web/vistas/vbase"
 )
@@ -12,8 +13,8 @@ templ LabelMergeView(vm LabelMergeVM) {
 		<div class="pagina">
 			<header class="pagina-cab">
 				<div>
-					<h1>Fusionar «{ vm.From.Name }»</h1>
-					<p>Todo lo que la lleva pasa a la etiqueta que elijas y «{ vm.From.Name }» desaparece. No se deshace.</p>
+					<h1>{ textos.IssuesIEtqFusionarTitulo.T(ctx, vm.From.Name) }</h1>
+					<p>{ textos.IssuesIEtqFusionarExplica.T(ctx, vm.From.Name) }</p>
 				</div>
 			</header>
 			if vm.Error != "" {
@@ -21,11 +22,11 @@ templ LabelMergeView(vm LabelMergeVM) {
 			}
 			if vm.Plan == nil {
 				if len(vm.Targets) == 0 {
-					<p class="mut">No hay otra etiqueta en la que fusionarla.</p>
+					<p class="mut">{ textos.IssuesIEtqSinDestino.T(ctx) }</p>
 				} else {
 					<form class="form" method="get" action={ templ.SafeURL(vm.Proj.Base() + "/etiquetas/" + vm.From.ID.String() + "/fusionar") }>
 						<div class="campo">
-							<label for="fusion-en">Fusionar en</label>
+							<label for="fusion-en">{ textos.IssuesIEtqFusionarEn.T(ctx) }</label>
 							<select class="entrada" id="fusion-en" name="en" required>
 								for _, l := range vm.Targets {
 									<option value={ l.ID.String() }>{ l.Name }</option>
@@ -33,41 +34,41 @@ templ LabelMergeView(vm LabelMergeVM) {
 							</select>
 						</div>
 						<div class="form-acciones">
-							@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Ver qué cambia", Type: "submit"})
+							@ui.Button(ui.ButtonProps{Variant: "primario", Label: textos.IssuesIEtqVerCambia.T(ctx), Type: "submit"})
 						</div>
 					</form>
 				}
 			} else {
 				<section class="seccion" aria-labelledby="fusion-t">
-					<h2 id="fusion-t">{ vbase.CountLabel(vm.Plan.Issues, "issue cambia", "issues cambian") } de «{ vm.Plan.From.Name }» a «{ vm.Plan.Into.Name }»</h2>
+					<h2 id="fusion-t">{ textos.IssuesIEtqDeA.T(ctx, textos.IssuesIEtqIssuesCambian.T(ctx, vm.Plan.Issues), vm.Plan.From.Name, vm.Plan.Into.Name) }</h2>
 					<ul>
-						<li>Pasan también { vbase.CountLabel(vm.Plan.Proposals, "propuesta", "propuestas") }, { vbase.CountLabel(vm.Plan.Changes, "cambio del tronco", "cambios del tronco") } y { vbase.CountLabel(vm.Plan.Discussed, "discusión", "discusiones") }.</li>
+						<li>{ textos.IssuesIEtqPasanTambien.T(ctx, textos.IssuesIEtqPropuestas.T(ctx, vm.Plan.Proposals), textos.IssuesIEtqCambiosTronco.T(ctx, vm.Plan.Changes), textos.IssuesIEtqDiscusiones.T(ctx, vm.Plan.Discussed)) }</li>
 						if vm.Plan.Already > 0 {
-							<li>{ vbase.CountLabel(vm.Plan.Already, "ya tenía las dos y se queda", "ya tenían las dos y se quedan") } con la de destino.</li>
+							<li>{ textos.IssuesIEtqYaTenian.T(ctx, vm.Plan.Already) }</li>
 						}
 						if vm.Plan.Doubles.Issues > 0 {
-							<li>{ vbase.CountLabel(vm.Plan.Doubles.Issues, "issue quedará con dos etiquetas del mismo grupo", "issues quedarán con dos etiquetas del mismo grupo") }. No se les quita ninguna: se quedará una sola cuando alguien les ponga otra vez una de ese grupo.</li>
+							<li>{ textos.IssuesIEtqDobles.T(ctx, vm.Plan.Doubles.Issues) }</li>
 						}
-						<li>Se actualizan { vbase.CountLabel(vm.Plan.Rules, "regla", "reglas") }, { vbase.CountLabel(vm.Plan.Webhooks, "webhook", "webhooks") } y { vbase.CountLabel(vm.Plan.Filters, "filtro guardado", "filtros guardados") } del proyecto.</li>
+						<li>{ textos.IssuesIEtqSeActualizan.T(ctx, textos.IssuesIEtqReglas.T(ctx, vm.Plan.Rules), textos.IssuesIEtqWebhooks.T(ctx, vm.Plan.Webhooks), textos.IssuesIEtqFiltros.T(ctx, vm.Plan.Filters)) }</li>
 						if vm.Plan.LongFilter > 0 {
-							<li>{ vbase.CountLabel(vm.Plan.LongFilter, "filtro guardado no cabe", "filtros guardados no caben") } con el nombre nuevo y se queda como está: cámbialo a mano.</li>
+							<li>{ textos.IssuesIEtqFiltroLargo.T(ctx, vm.Plan.LongFilter) }</li>
 						}
-						<li>La etiqueta «{ vm.Plan.From.Name }» desaparece del proyecto.</li>
+						<li>{ textos.IssuesIEtqDesaparece.T(ctx, vm.Plan.From.Name) }</li>
 						if vm.Plan.Reappears {
-							<li>La organización tiene otra «{ vm.Plan.From.Name }»: el proyecto volverá a heredarla, sin usos.</li>
+							<li>{ textos.IssuesIEtqReaparece.T(ctx, vm.Plan.From.Name) }</li>
 						}
-						<li>No se envían avisos. Si las plantillas de issue del repositorio nombran la vieja, se aplica la nueva.</li>
+						<li>{ textos.IssuesIEtqSinAvisos.T(ctx) }</li>
 					</ul>
 					<form class="form" method="post" action={ templ.SafeURL(vm.Proj.Base() + "/etiquetas/" + vm.From.ID.String() + "/fusionar") }>
 						<input type="hidden" name="en" value={ vm.Plan.Into.ID.String() }/>
 						<input type="hidden" name="usos" value={ vbase.ItoaN(vm.Plan.Uses()) }/>
 						<label class="opcion">
 							<input type="checkbox" name="confirmo" value="1" required/>
-							<span>Fusionar y borrar «{ vm.Plan.From.Name }»<small>No se puede deshacer.</small></span>
+							<span>{ textos.IssuesIEtqFusionarBorrar.T(ctx, vm.Plan.From.Name) }<small>{ textos.IssuesIEtqNoDeshace.T(ctx) }</small></span>
 						</label>
 						<div class="form-acciones">
-							@ui.Button(ui.ButtonProps{Variant: "peligro", Label: "Fusionar", Type: "submit"})
-							<a class="btn btn-fantasma" href={ templ.SafeURL(vm.Proj.Base() + "/etiquetas") }>Cancelar</a>
+							@ui.Button(ui.ButtonProps{Variant: "peligro", Label: textos.IssuesIEtqFusionar.T(ctx), Type: "submit"})
+							<a class="btn btn-fantasma" href={ templ.SafeURL(vm.Proj.Base() + "/etiquetas") }>{ textos.ComunCancelar.T(ctx) }</a>
 						</div>
 					</form>
 				</section>

@@ -14,6 +14,7 @@ import (
 	"jighub/internal/jigd"
 	"jighub/internal/proposals"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 )
 
@@ -33,7 +34,7 @@ func (s *Server) writeMine(ctx context.Context, w http.ResponseWriter, p store.P
 	owned, err := s.props.OwnedPaths(ctx, p, tx, user, files)
 	if err != nil {
 		slog.ErrorContext(ctx, "codeowners: no se pudo saber qué archivos son suyos", "proyecto", p.Slug, "error", err)
-		s.writeJSON(w, http.StatusBadGateway, map[string]string{"error": "No pudimos leer CODEOWNERS."})
+		s.writeJSON(w, http.StatusBadGateway, map[string]string{"error": textos.ProyectoVariosNoLeerCodeowners.T(ctx)})
 		return
 	}
 	out := mineJSON{Paths: []string{}}
@@ -72,7 +73,7 @@ func (s *Server) changeMineJSON(w http.ResponseWriter, r *http.Request, ref vbas
 	}
 	d, err := s.changeDiff(r.Context(), ref, tx)
 	if err != nil {
-		s.writeJSON(w, http.StatusBadGateway, map[string]string{"error": jigd.Plain(err)})
+		s.writeJSON(w, http.StatusBadGateway, map[string]string{"error": jigd.PlainIn(r.Context(), err)})
 		return
 	}
 	files := make([]proposals.Change, 0, len(d.Files))

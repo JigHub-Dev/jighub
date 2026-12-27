@@ -28,7 +28,9 @@ import (
 	"jighub/internal/accounts"
 	"jighub/internal/audit"
 	"jighub/internal/authz"
+	"jighub/internal/idioma"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/tope"
 )
 
@@ -75,28 +77,73 @@ const (
 	nameChecksPerIP     = 120
 )
 
+// ErrThrottled, ErrNoMoreCodes y ErrDayFull viajan dentro de un *Throttled, que lleva el tope y cuándo volver: no tienen
+// Texto() para que idioma.Mensaje no se quede solo con el principio. Se escriben con Mensaje.
 var (
-	ErrThrottled    = errors.New("demasiados intentos seguidos")
-	ErrNoMoreCodes  = errors.New("hoy ya no se pueden mandar más códigos desde esta instalación")
-	ErrPasskey      = errors.New("la passkey no se pudo verificar")
-	ErrBadEmail     = errors.New("esa dirección de correo no parece válida")
-	ErrDisposable   = errors.New("no se admiten direcciones de correo temporales: usa una que vayas a conservar")
-	ErrBadCode      = errors.New("ese código no es correcto o venció")
-	ErrCodeExpired  = errors.New("el código venció: pide otro")
-	ErrNeedOwner    = errors.New("la primera cuenta de esta instalación se crea en /registro, por quien la instala")
-	errStartAgain   = errors.New("el alta venció: empieza de nuevo")
-	errRecoverAgain = errors.New("la recuperación venció: empieza de nuevo")
-	ErrLongName     = fmt.Errorf("el nombre admite hasta %d caracteres", accounts.MaxDisplayName)
+	ErrThrottled    = errors.New(textos.CuentasEntrarDemasiados.En(idioma.ES))
+	ErrNoMoreCodes  = errors.New(textos.CuentasEntrarSinCodigos.En(idioma.ES))
+	ErrPasskey      = idioma.NuevoError(textos.CuentasEntrarPasskeyNoVerificada)
+	ErrBadEmail     = idioma.NuevoError(textos.CuentasEntrarCorreoMalo)
+	ErrDisposable   = idioma.NuevoError(textos.CuentasEntrarCorreoDesechable)
+	ErrBadCode      = idioma.NuevoError(textos.CuentasEntrarCodigoMalo)
+	ErrCodeExpired  = idioma.NuevoError(textos.CuentasEntrarCodigoVencido)
+	ErrNeedOwner    = idioma.NuevoError(textos.CuentasEntrarPrimeraCuenta)
+	errStartAgain   = idioma.NuevoError(textos.CuentasEntrarAltaVencida)
+	errRecoverAgain = idioma.NuevoError(textos.CuentasEntrarRecuperacionVencida)
+	ErrLongName     = idioma.NuevoError(textos.CuentasEntrarNombreLargo(accounts.MaxDisplayName))
 	// ErrFull no dice cuántas cuentas hay ni cuál es el tope.
-	ErrFull = errors.New("ahora mismo no se pueden crear cuentas nuevas: vuelve a probar más adelante")
+	ErrFull = idioma.NuevoError(textos.CuentasEntrarLleno)
 	// ErrDayFull es ErrFull por el tope de altas del día: viene en un *Throttled, que dice cuándo vuelve a haber sitio.
 	ErrDayFull error = dayFull{}
 )
 
 type dayFull struct{}
 
-func (dayFull) Error() string     { return "hoy ya no se pueden crear más cuentas nuevas" }
+func (dayFull) Error() string     { return textos.CuentasEntrarLlenoHoy.En(idioma.ES) }
 func (dayFull) Is(err error) bool { return err == ErrFull }
+
+// enEspanol es el contexto con el que Error() escribe lo que lleva datos: siempre en español.
+var enEspanol = idioma.Con(context.Background(), string(idioma.ES))
+
+// Mensaje es idioma.Mensaje más lo que lleva datos: los frenos y los «no» de este paquete que se escriben al momento. La web
+// enseña con él los errores de auth.
+func Mensaje(ctx context.Context, err error) string {
+	var con interface{ Mensaje(context.Context) string }
+	if errors.As(err, &con) {
+		return con.Mensaje(ctx)
+	}
+	return idioma.Mensaje(ctx, err)
+}
+
+// cuentaError es un *accounts.Error (errors.As lo sigue encontrando) que además se escribe en el idioma de quien mira.
+// Msg y Error() siguen en español.
+type cuentaError struct {
+	e   *accounts.Error
+	msg func(context.Context) string
+}
+
+func cuentaConDatos(e accounts.Error, msg func(context.Context) string) error {
+	e.Msg = msg(enEspanol)
+	return cuentaError{&e, msg}
+}
+
+func (c cuentaError) Error() string                      { return c.e.Msg }
+func (c cuentaError) Unwrap() error                      { return c.e }
+func (c cuentaError) Mensaje(ctx context.Context) string { return c.msg(ctx) }
+
+// cuentaTexto es el cuentaError sin datos: también lo traduce idioma.Mensaje.
+type cuentaTexto struct {
+	cuentaError
+	texto idioma.Texto
+}
+
+func cuentaFija(e accounts.Error, texto idioma.Texto) error {
+	e.Msg = texto.En(idioma.ES)
+	return cuentaTexto{cuentaError{&e, texto.T}, texto}
+}
+
+// Texto es el mensaje en los dos idiomas.
+func (c cuentaTexto) Texto() idioma.Texto { return c.texto }
 
 //go:embed desechables.txt
 var disposableList string
@@ -115,34 +162,61 @@ type Throttled struct {
 	Of     error
 	Wait   time.Duration
 	Max    int32
-	What   string
+	What   idioma.Texto
 	Window time.Duration
 }
 
-func (t *Throttled) Error() string {
+func (t *Throttled) Error() string { return t.Mensaje(enEspanol) }
+
+// Mensaje es el freno en el idioma de ctx.
+func (t *Throttled) Mensaje(ctx context.Context) string {
+	var of string
+	switch t.Of {
+	case ErrThrottled:
+		of = textos.CuentasEntrarDemasiados.T(ctx)
+	case ErrNoMoreCodes:
+		of = textos.CuentasEntrarSinCodigos.T(ctx)
+	case ErrDayFull:
+		of = textos.CuentasEntrarLlenoHoy.T(ctx)
+	default:
+		of = idioma.Mensaje(ctx, t.Of)
+	}
 	limit := ""
 	if t.Max > 0 {
-		limit = " (" + t.limit() + ")"
+		limit = " (" + t.limit(ctx) + ")"
 	}
-	return t.Of.Error() + limit + ": vuelve a probar " + within(t.Wait)
+	return textos.CuentasEntrarFreno.T(ctx, of, limit, within(ctx, t.Wait))
 }
 
 // limit es el tope escrito: «el máximo es 5 cuentas nuevas desde tu conexión por hora».
-func (t *Throttled) limit() string {
-	return fmt.Sprintf("el máximo es %d %s %s", t.Max, t.What, tope.Every(t.Window))
+func (t *Throttled) limit(ctx context.Context) string {
+	return textos.CuentasEntrarTope.T(ctx, t.Max, t.What.T(ctx), every(ctx, t.Window))
+}
+
+// every es tope.Every en el idioma de ctx.
+func every(ctx context.Context, d time.Duration) string {
+	switch {
+	case d == time.Minute:
+		return textos.CuentasEntrarPorMinuto.T(ctx)
+	case d == time.Hour:
+		return textos.CuentasEntrarPorHora.T(ctx)
+	case d%time.Hour == 0:
+		return textos.CuentasEntrarCadaHoras.T(ctx, int(d/time.Hour))
+	}
+	return textos.CuentasEntrarCadaMin.T(ctx, int(d/time.Minute))
 }
 
 func (t *Throttled) Unwrap() error          { return t.Of }
 func (t *Throttled) RetryIn() time.Duration { return t.Wait }
 
-func within(d time.Duration) string {
+func within(ctx context.Context, d time.Duration) string {
 	switch m := int((d + time.Minute - 1) / time.Minute); {
 	case m <= 1:
-		return "dentro de un minuto"
+		return textos.CuentasEntrarEnUnMinuto.T(ctx)
 	case m <= 90:
-		return fmt.Sprintf("dentro de %d minutos", m)
+		return textos.CuentasEntrarEnMinutos.T(ctx, m)
 	default:
-		return fmt.Sprintf("dentro de %d horas", (m+59)/60)
+		return textos.CuentasEntrarEnHoras.T(ctx, (m+59)/60)
 	}
 }
 
@@ -232,11 +306,11 @@ func exactAddress(email string) string {
 }
 
 // throttle cuenta una petición contra el freno key; what dice qué se cuenta, para quien lo pasa.
-func (s *Service) throttle(ctx context.Context, key, what string, max int32) error {
+func (s *Service) throttle(ctx context.Context, key string, what idioma.Texto, max int32) error {
 	return s.throttleIn(ctx, key, what, time.Hour, max)
 }
 
-func (s *Service) throttleIn(ctx context.Context, key, what string, window time.Duration, max int32) error {
+func (s *Service) throttleIn(ctx context.Context, key string, what idioma.Texto, window time.Duration, max int32) error {
 	row, err := s.q.HitThrottle(ctx, store.HitThrottleParams{Key: key, WindowSeconds: window.Seconds()})
 	if err != nil {
 		return err
@@ -248,15 +322,16 @@ func (s *Service) throttleIn(ctx context.Context, key, what string, window time.
 }
 
 type accountLimit struct {
-	key, what string
-	max       int32
+	key  string
+	what idioma.Texto
+	max  int32
 }
 
 // accountLimits son los frenos de altas de una IP, por hora: los de su conexión y los de su red.
 func accountLimits(ip string) []accountLimit {
 	return []accountLimit{
-		{"alta-ip:" + tope.OriginKey(ip), "cuentas nuevas desde tu conexión", accountsPerIP},
-		{"alta-red:" + throttleNet(ip), "cuentas nuevas desde tu red", accountsPerNet},
+		{"alta-ip:" + tope.OriginKey(ip), textos.CuentasEntrarTopeAltasConexion, accountsPerIP},
+		{"alta-red:" + throttleNet(ip), textos.CuentasEntrarTopeAltasRed, accountsPerNet},
 	}
 }
 
@@ -404,17 +479,21 @@ func (s *Service) StartEmailCode(ctx context.Context, r EmailRequest) (uuid.UUID
 	if u, err := url.Parse(base); err == nil {
 		host = u.Host
 	}
-	ignore := "Si no lo pediste, no hagas nada: sin el código nadie puede seguir."
+	// El correo va en el idioma que la cuenta eligió; si no hay cuenta o no eligió, en el de quien lo pide.
+	mctx := ctx
+	if len(accounts) > 0 && accounts[0].Language != "" {
+		mctx = idioma.Con(ctx, accounts[0].Language)
+	}
+	ignore := textos.CuentasEntrarCorreoNoPediste.T(mctx)
 	var msg *Mail
 	switch {
 	case r.Purpose == CodeSignup && used:
-		msg = &Mail{Subject: "Ya tienes una cuenta en " + host, Body: "Alguien pidió crear una cuenta con esta dirección, y ya hay una.\n\nPara entrar: " + base +
-			"/entrar\nSi no puedes entrar: " + base + "/recuperar\n\nSi no fuiste tú, no hagas nada."}
+		msg = &Mail{Subject: textos.CuentasEntrarCorreoYaTienesAsunto.T(mctx, host), Body: textos.CuentasEntrarCorreoYaTienes.T(mctx, base, base)}
 		sum = randomHash() // ningún código vale
 	case r.Purpose == CodeSignup:
-		msg = &Mail{Subject: "Tu código para crear tu cuenta en " + host, Body: "Tu código es " + code + "\n\nVale 10 minutos y una sola vez.\n\n" + ignore}
+		msg = &Mail{Subject: textos.CuentasEntrarCorreoAltaAsunto.T(mctx, host), Body: textos.CuentasEntrarCorreoCodigo.T(mctx, code, ignore)}
 	case len(accounts) > 0:
-		msg = &Mail{Subject: "Tu código para recuperar el acceso a " + host, Body: "Tu código es " + code + "\n\nVale 10 minutos y una sola vez.\n\n" + ignore}
+		msg = &Mail{Subject: textos.CuentasEntrarCorreoRecuperaAsunto.T(mctx, host), Body: textos.CuentasEntrarCorreoCodigo.T(mctx, code, ignore)}
 	default:
 		sum = randomHash()
 		msg = &Mail{Silent: true}
@@ -427,7 +506,7 @@ func (s *Service) StartEmailCode(ctx context.Context, r EmailRequest) (uuid.UUID
 	// el aviso de «quedan pocos envíos» dicen si la dirección la tiene.
 	first := false
 	if r.Purpose == CodeRecover {
-		err := s.throttleIn(ctx, "envio:"+CodeRecover+":primero:"+who, "códigos para esta dirección", 24*time.Hour, recoverGuaranteed)
+		err := s.throttleIn(ctx, "envio:"+CodeRecover+":primero:"+who, textos.CuentasEntrarTopeCodigosDireccion, 24*time.Hour, recoverGuaranteed)
 		var full *Throttled
 		if err != nil && !errors.As(err, &full) {
 			return uuid.Nil, nil, err
@@ -436,7 +515,7 @@ func (s *Service) StartEmailCode(ctx context.Context, r EmailRequest) (uuid.UUID
 	}
 	if s.CodesPerDay > 0 {
 		key, limit := s.codeCeiling(r.Purpose)
-		err := s.throttleIn(ctx, key, "códigos en toda la instalación", 24*time.Hour, limit)
+		err := s.throttleIn(ctx, key, textos.CuentasEntrarTopeCodigosTodos, 24*time.Hour, limit)
 		var full *Throttled
 		switch {
 		case err == nil:
@@ -466,7 +545,7 @@ func (s *Service) StartEmailCode(ctx context.Context, r EmailRequest) (uuid.UUID
 		return uuid.Nil, nil, err
 	}
 	if r.Purpose == CodeRecover {
-		if err := s.addMailLink(ctx, email, base, msg); err != nil {
+		if err := s.addMailLink(mctx, email, base, msg); err != nil {
 			return uuid.Nil, nil, err
 		}
 	}
@@ -493,8 +572,7 @@ func (s *Service) addMailLink(ctx context.Context, email, base string, msg *Mail
 		return err
 	}
 	if send {
-		msg.Body += "\n\nTambién puedes entrar con este enlace, desde cualquier aparato (vale 24 horas y una sola vez):\n" +
-			base + "/recuperar?t=" + mailLinkPrefix + id.String() + "." + code
+		msg.Body += textos.CuentasEntrarCorreoEnlace.T(ctx, base+"/recuperar?t="+mailLinkPrefix+id.String()+"."+code)
 	}
 	return nil
 }
@@ -555,11 +633,12 @@ func (s *Service) throttleMail(ctx context.Context, purpose, ip, address string)
 	if purpose == CodeRecover {
 		perIPDay, perNetDay = recoverPerIPDay, recoverPerNetDay
 	}
-	const mine, ours, theirs = "códigos pedidos desde tu conexión", "códigos pedidos desde tu red", "códigos para esta dirección"
+	mine, ours, theirs := textos.CuentasEntrarTopeCodigosConexion, textos.CuentasEntrarTopeCodigosRed, textos.CuentasEntrarTopeCodigosDireccion
 	for _, l := range []struct {
-		key, what string
-		window    time.Duration
-		max       int32
+		key    string
+		what   idioma.Texto
+		window time.Duration
+		max    int32
 	}{
 		{k + "ip:" + own, mine, time.Hour, mailPerIP},
 		{k + "ip-dia:" + own, mine, day, perIPDay},
@@ -599,7 +678,7 @@ func (s *Service) PendingEmail(ctx context.Context, id uuid.UUID, purpose string
 
 // CheckEmailCode compara el código. Cada comparación gasta un intento; al acertar, la dirección queda demostrada.
 func (s *Service) CheckEmailCode(ctx context.Context, id uuid.UUID, purpose, code, ip string) error {
-	if err := s.throttle(ctx, "codigo-ip:"+tope.OriginKey(ip), "códigos comprobados desde tu conexión", codesPerIP); err != nil {
+	if err := s.throttle(ctx, "codigo-ip:"+tope.OriginKey(ip), textos.CuentasEntrarTopeComprobados, codesPerIP); err != nil {
 		return err
 	}
 	row, err := s.q.AttemptEmailCode(ctx, store.AttemptEmailCodeParams{ID: id, Purpose: purpose, MaxAttempts: codeAttempts})
@@ -644,10 +723,10 @@ func (s *Service) CheckHandle(ctx context.Context, code uuid.UUID, raw, ip strin
 	if err != nil || !verified {
 		return HandleCheck{}, errStartAgain
 	}
-	if err := s.throttle(ctx, "nombre-alta:"+code.String(), "nombres comprobados en esta alta", nameChecksPerSignup); err != nil {
+	if err := s.throttle(ctx, "nombre-alta:"+code.String(), textos.CuentasEntrarTopeNombresAlta, nameChecksPerSignup); err != nil {
 		return HandleCheck{}, err
 	}
-	if err := s.throttle(ctx, "nombre-ip:"+tope.OriginKey(ip), "nombres comprobados desde tu conexión", nameChecksPerIP); err != nil {
+	if err := s.throttle(ctx, "nombre-ip:"+tope.OriginKey(ip), textos.CuentasEntrarTopeNombresConexion, nameChecksPerIP); err != nil {
 		return HandleCheck{}, err
 	}
 	out := HandleCheck{Name: accounts.NormalizeHandle(raw)}
@@ -905,7 +984,7 @@ func (s *Service) FinishRecoveryPasskey(ctx context.Context, ceremony, grant uui
 		if _, err := q.TakeCeremony(ctx, store.TakeCeremonyParams{ID: grant, Kind: "recuperar"}); err != nil {
 			return errRecoverAgain
 		}
-		name := "Passkey de recuperación"
+		name := "Passkey de recuperación" // idioma: no
 		if err := q.AddCredential(ctx, store.AddCredentialParams{CredentialID: cred.ID, UserID: owner.ID, Name: name, Credential: credJSON}); err != nil {
 			return err
 		}

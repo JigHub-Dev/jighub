@@ -3,14 +3,15 @@ package proposals
 import (
 	"context"
 	"errors"
-	"fmt"
 	"strconv"
 
 	"github.com/jackc/pgx/v5"
 
 	"jighub/internal/accounts"
 	"jighub/internal/db"
+	"jighub/internal/idioma"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // «Exigir conversaciones resueltas» (la regla de protección de ramas de GitHub): con ella, una propuesta con hilos por línea
@@ -46,11 +47,11 @@ func (s *Service) unresolved(ctx context.Context, p store.Project, number int) (
 	return int(n.OpenLines), err
 }
 
-func unresolvedText(n int) string {
-	if n == 1 {
-		return "Queda 1 conversación sin resolver."
-	}
-	return fmt.Sprintf("Quedan %d conversaciones sin resolver.", n)
+// unresolvedText va en español (la API, MCP y jh); unresolvedSaid, en el idioma de ctx.
+func unresolvedText(n int) string { return unresolvedSaid(idioma.Con(context.Background(), "es"), n) }
+
+func unresolvedSaid(ctx context.Context, n int) string {
+	return textos.RevisionCompararPropConversacionesSinResolver.T(ctx, n)
 }
 
 // openThreads dice si el proyecto exige resolverlas y, si lo exige, cuántas quedan.
@@ -68,5 +69,7 @@ func (s *Service) resolvedGuard(ctx context.Context, p store.Project, number int
 	if err != nil || n == 0 {
 		return err // ante la duda, no se une
 	}
-	return fail("%s Este proyecto pide resolverlas antes de unir. No se unió.", unresolvedText(n))
+	return decir(func(c context.Context) string {
+		return textos.RevisionCompararPropResolverAntes.T(c, unresolvedSaid(c, n))
+	})
 }

@@ -56,7 +56,7 @@ func conectar(addr, host string, auth smtp.Auth, plazo time.Duration) (*smtp.Cli
 	}
 	if auth != nil {
 		if ok, _ := cl.Extension("AUTH"); !ok {
-			return falla(errors.New("smtp: el servidor no admite autenticación"))
+			return falla(errors.New("smtp: el servidor no admite autenticación")) // idioma: no (diagnóstico de quien opera)
 		}
 		if err := cl.Auth(auth); err != nil {
 			return falla(err)

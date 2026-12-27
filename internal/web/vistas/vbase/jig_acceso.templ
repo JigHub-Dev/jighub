@@ -3,6 +3,7 @@ package vbase
 import (
 	"jighub/internal/onboarding"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // fromYourMachine es lo que la nube dice sobre trabajar fuera de la web: una línea mientras falta la dirección de jig para la red y, cuando la hay,
@@ -10,12 +11,12 @@ import (
 templ FromYourMachine(u *store.User, page, jigdProject string) {
 	if !JigFolders(ctx) {
 		if jigRemote(ctx) == "" {
-			<p class="mut desde-maquina">{ NoJigAddress(u) }</p>
+			<p class="mut desde-maquina">{ NoJigAddress(ctx, u) }</p>
 		} else {
 			<section class="seccion desde-maquina" aria-labelledby="maquina-t">
-				<h2 id="maquina-t">Desde tu máquina</h2>
+				<h2 id="maquina-t">{ textos.EntregaEDesdeTuMaquina.T(ctx) }</h2>
 				<p class="mut">
-					<span class="mono">jig</span> es el programa para trabajar desde tu equipo: lo que entras con él llega al tronco, la historia del proyecto.
+					<span class="mono">jig</span> { textos.EntregaEJigEsElPrograma.T(ctx) }
 				</p>
 				@StepList(onboarding.RemoteSteps(jigSite(ctx), jigRemote(ctx), page, jigdProject))
 			</section>

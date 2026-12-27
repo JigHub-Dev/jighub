@@ -1,12 +1,14 @@
 package billing
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"strings"
 	"time"
 
 	"jighub/internal/fecha"
+	"jighub/internal/idioma"
 )
 
 // Money escribe un importe en centavos como «1.500,00 USD» (separador de miles con punto, decimales con coma).
@@ -25,6 +27,15 @@ func Money(cents int32, currency string) string {
 		b.WriteRune(r)
 	}
 	return fmt.Sprintf("%s%s,%02d %s", sign, b.String(), n%100, currency)
+}
+
+// MoneyIn es Money con los separadores del idioma de ctx.
+func MoneyIn(ctx context.Context, cents int32, currency string) string {
+	out := Money(cents, currency)
+	if idioma.Actual(ctx) == idioma.ES {
+		return out
+	}
+	return strings.NewReplacer(".", ",", ",", ".").Replace(out)
 }
 
 // day escribe la fecha en UTC, igual para todos.

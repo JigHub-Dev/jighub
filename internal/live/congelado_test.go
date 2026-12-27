@@ -113,7 +113,7 @@ func (d *jigdCongelado) serve(t *testing.T) *jigd.Client {
 	return jigd.New(filepath.Join(dir, "s"))
 }
 
-// El incidente `frozen` de un tronco que no es el principal sale en «Para mirar», sobrevive a un reinicio y se cierra solo.
+// El incidente `frozen` de un tronco que no es el principal sale en «Avisos», sobrevive a un reinicio y se cierra solo.
 func TestIncidenteFrozenDeOtroTroncoSaleEnParaMirar(t *testing.T) {
 	pool := dbtest.Pool(t)
 	ctx := context.Background()

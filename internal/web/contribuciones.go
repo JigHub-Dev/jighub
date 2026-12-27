@@ -13,6 +13,7 @@ import (
 	"jighub/internal/accounts"
 	"jighub/internal/community"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 )
 
@@ -32,7 +33,7 @@ func (s *Server) orgContributionsPage(w http.ResponseWriter, r *http.Request, u 
 	from, to, err := community.PeriodWindow(q.Get("dias"), vm.Since, vm.Until, time.Now())
 	switch {
 	case errors.Is(err, community.ErrPeriod):
-		vm.Problem = "Elige entre 1 y 366 días, o dos fechas con como mucho 366 días entre ellas."
+		vm.Problem = textos.ComunidadGenteContribucionesPeriodo.T(r.Context())
 		from, to, _ = community.PeriodWindow("", "", "", time.Now())
 	case vm.Since == "" && vm.Until == "":
 		vm.Days = 7
@@ -43,7 +44,7 @@ func (s *Server) orgContributionsPage(w http.ResponseWriter, r *http.Request, u 
 	vm.Report, err = s.accounts.OrgContributions(r.Context(), c, org, vm.Project, from, to)
 	switch accounts.KindOf(err) {
 	case accounts.KindForbidden:
-		s.fail(w, r, http.StatusForbidden, "Solo para dueños", "Las contribuciones de una organización las ven sus dueños y quien lleve su seguridad.")
+		s.fail(w, r, http.StatusForbidden, textos.ComunidadGenteSoloDuenos.T(r.Context()), textos.ComunidadGenteContribucionesSoloDuenos.T(r.Context()))
 		return
 	case accounts.KindNotFound:
 		s.notFound(w, r)
@@ -51,19 +52,19 @@ func (s *Server) orgContributionsPage(w http.ResponseWriter, r *http.Request, u 
 	}
 	if err != nil {
 		slog.ErrorContext(r.Context(), "contribuciones de la organización", "organizacion", org.ID, "error", err)
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos contar las contribuciones", "Falló la lectura de la base de datos. Vuelve a cargar en unos segundos.")
+		s.fail(w, r, http.StatusInternalServerError, textos.ComunidadGenteContribucionesFallo.T(r.Context()), textos.ComunidadGenteFalloBase.T(r.Context()))
 		return
 	}
 	noStore(w)
 	if q.Get("formato") == "csv" && vm.Problem == "" {
 		w.Header().Set("Content-Type", "text/csv; charset=utf-8")
-		w.Header().Set("Content-Disposition", `attachment; filename="contribuciones-`+org.Slug+`.csv"`)
+		w.Header().Set("Content-Disposition", `attachment; filename="`+textos.ComunidadGenteContribucionesArchivo.T(r.Context())+`-`+org.Slug+`.csv"`)
 		if err := vm.Report.WriteCSV(w); err != nil {
 			slog.WarnContext(r.Context(), "contribuciones en CSV", "error", err)
 		}
 		return
 	}
-	vm.OrgVM = s.orgBase(w, r, u, c, org, role, "auditoria", "Contribuciones")
+	vm.OrgVM = s.orgBase(w, r, u, c, org, role, "auditoria", textos.ComunidadGenteContribuciones.T(r.Context()))
 	status := http.StatusOK
 	if vm.Problem != "" {
 		status = http.StatusBadRequest

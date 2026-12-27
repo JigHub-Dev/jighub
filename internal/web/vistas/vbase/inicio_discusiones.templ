@@ -1,21 +1,24 @@
 package vbase
 
-import "jighub/internal/web/ui"
+import (
+	"jighub/internal/textos"
+	"jighub/internal/web/ui"
+)
 
 // homeTalkView son las fijadas y los anuncios del inicio: una línea por discusión, sin caja. Vacío no pinta nada.
 templ HomeTalkView(rows []HomeTalk) {
 	if len(rows) > 0 {
-		<section class="inicio-avisos" aria-label="Discusiones fijadas y anuncios">
+		<section class="inicio-avisos" aria-label={ textos.IssuesDDiscFijadasAnuncios.T(ctx) }>
 			<ul role="list">
 				for _, t := range rows {
 					<li>
 						<span class="inicio-aviso-tipo">
 							if t.Pinned {
 								@ui.Icon("pin")
-								<span>Fijada</span>
+								<span>{ textos.IssuesDDiscFijada.T(ctx) }</span>
 							} else {
 								@ui.Icon("bell")
-								<span>Anuncio</span>
+								<span>{ textos.IssuesDDiscAnuncio.T(ctx) }</span>
 							}
 						</span>
 						<a href={ templ.SafeURL(t.Href) }>{ t.Title }</a>

@@ -234,7 +234,7 @@ func (r *Recorder) Flush(ctx context.Context) error {
 		return cmp.Or(cmp.Compare(a.Kind, b.Kind), slices.Compare(a.SubjectID[:], b.SubjectID[:]),
 			slices.Compare(a.UserID[:], b.UserID[:]), cmp.Compare(a.Day, b.Day), cmp.Compare(a.Route, b.Route))
 	})
-	ctx = rls.Maintenance(ctx, "uso de la API: volcado de los contadores de todos los titulares")
+	ctx = rls.Maintenance(ctx, "uso de la API: volcado de los contadores de todos los titulares") // idioma: no
 	for start := 0; start < len(rows); start += batchSize {
 		raw, err := json.Marshal(rows[start:min(start+batchSize, len(rows))])
 		if err == nil {

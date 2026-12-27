@@ -19,6 +19,7 @@ import (
 	"jighub/internal/authz"
 	"jighub/internal/campoerr"
 	"jighub/internal/conv"
+	"jighub/internal/esperapormi"
 	"jighub/internal/jigd"
 	"jighub/internal/labels"
 	"jighub/internal/mensaje"
@@ -933,7 +934,7 @@ type notificationJSON struct {
 	Tx        *int64    `json:"tx,omitempty"`
 	Count     int       `json:"count"`
 	UpdatedAt time.Time `json:"updated_at"`
-	// Posponer y guardar (Para mirar): un aviso pospuesto no es «abierto» hasta que vence `snoozed_until`.
+	// Posponer y guardar (Avisos): un aviso pospuesto no es «abierto» hasta que vence `snoozed_until`.
 	SnoozedUntil *time.Time `json:"snoozed_until,omitempty"`
 	Saved        bool       `json:"saved"`
 	HiddenText   bool       `json:"hidden_text,omitempty"` // el título o el texto llevan algo que la web no enseña
@@ -971,15 +972,31 @@ func (a *API) notifications(w http.ResponseWriter, r *http.Request, c caller) {
 	unread := r.URL.Query().Get("unread") == "true"
 	out := make([]notificationJSON, 0, len(rows))
 	readers := notify.NewReader(a.d.Q)
+	covered := a.alreadyWaiting(r.Context(), c)
+	named := make([]uuid.UUID, 0, len(rows))
+	for _, n := range rows {
+		named = append(named, notify.Named(n.Kind, n.ProjectID, n.Detail)...)
+	}
+	readers.Load(r.Context(), c.actor, named)
 	for _, n := range rows {
 		// El filtro va antes de paginar: lo que el token no alcanza no sale ni cuenta en la página ni en el cursor.
 		if !readers.ShowsToToken(r.Context(), c.actor, n.Kind, n.ProjectID, n.Detail) {
 			continue
 		}
-		// Lo pospuesto sale de la lista (como en «Para mirar») hasta que vence, salvo que se pida con ?snoozed=true.
+		// Lo pospuesto sale de la lista (como en «Avisos») hasta que vence, salvo que se pida con ?snoozed=true.
 		isSnoozed := n.State != "hecha" && n.SnoozedUntil.Valid && n.SnoozedUntil.Time.After(now)
 		if isSnoozed && !snoozed {
 			continue
+		}
+		// Lo que te pide algo sale en «lo que espera por mí» y no se repite aquí; lo hecho y lo guardado salen igual.
+		if n.State != "hecha" && !n.SavedAt.Valid {
+			of := uuid.Nil
+			if n.ProjectID != nil {
+				of = *n.ProjectID
+			}
+			if covered(esperapormi.Notice{Kind: n.Kind, Project: of, Subject: n.Subject, Href: n.Href}) {
+				continue
+			}
 		}
 		j := notificationJSON{HiddenText: hiddenLines(n.Title, n.Body), Saved: n.SavedAt.Valid, ID: strconv.FormatInt(n.ID, 10), Kind: n.Kind, Urgency: n.Urgency, State: n.State, Title: n.Title, Body: n.Body, Tx: n.Tx, Count: int(n.Count), UpdatedAt: n.UpdatedAt.Time}
 		if n.Href != "" {
@@ -994,7 +1011,7 @@ func (a *API) notifications(w http.ResponseWriter, r *http.Request, c caller) {
 		}
 		out = append(out, j)
 	}
-	mentions, err := a.mentions(r.Context(), c, readers, r.URL.Query().Get("done") == "true", snoozed, saved)
+	mentions, err := a.mentions(r.Context(), c, readers, covered, r.URL.Query().Get("done") == "true", snoozed, saved)
 	if err != nil {
 		fail(w, http.StatusInternalServerError, "server_error", "No se pudieron leer las notificaciones.")
 		return

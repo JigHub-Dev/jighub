@@ -14,6 +14,7 @@ import (
 	"jighub/internal/authz"
 	"jighub/internal/claves"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // HaltNotice es lo que se acaba de parar, para avisar. Con Project es un proyecto; si no, Agents.
@@ -43,7 +44,7 @@ func (s *Service) agentState(ctx context.Context, n AgentStateNotice) {
 func haltReason(reason string) (string, error) {
 	reason = strings.TrimSpace(reason)
 	if utf8.RuneCountInString(reason) > MaxPauseReason {
-		return "", invalid("El motivo admite hasta %d caracteres.", MaxPauseReason)
+		return "", errCon1(KindInvalid, textos.OrgEMotivoHasta, MaxPauseReason)
 	}
 	return redactReason(reason), nil
 }
@@ -51,7 +52,7 @@ func haltReason(reason string) (string, error) {
 // webOnly es la regla de reanudar: una persona con su sesión en la web.
 func webOnly(c Caller) error {
 	if !c.Actor.IsHuman() || c.Actor.Token != nil {
-		return forbidden("Lo reanuda una persona con su sesión en la web.")
+		return errFijo(KindForbidden, textos.OrgEReanudaPersona)
 	}
 	return nil
 }
@@ -60,7 +61,7 @@ func webOnly(c Caller) error {
 // lleve ese permiso. name es «organización/proyecto».
 func (s *Service) HaltProject(ctx context.Context, c Caller, p store.Project, name, reason string) error {
 	if !c.Actor.IsHuman() {
-		return forbidden("El enjambre lo para una persona.")
+		return errFijo(KindForbidden, textos.OrgEParaPersona)
 	}
 	if err := s.must(ctx, c, authz.ProjectSettings, authz.ProjectRes(p), &p.OrgID, "project", p.ID.String()); err != nil {
 		return err
@@ -75,7 +76,7 @@ func (s *Service) HaltProject(ctx context.Context, c Caller, p store.Project, na
 			return err
 		}
 		if n == 0 {
-			return conflict("El enjambre de este proyecto ya está parado.")
+			return errFijo(KindConflict, textos.OrgEYaParado)
 		}
 		return audit.Write(ctx, q, audit.Event{OrgID: &p.OrgID, Action: audit.SwarmHalted, ResourceKind: "project", ResourceID: p.ID.String(),
 			IP: c.IP, Detail: map[string]any{"project_id": p.ID.String(), "motivo": reason}}.By(c.Actor))
@@ -103,7 +104,7 @@ func (s *Service) ResumeProject(ctx context.Context, c Caller, p store.Project) 
 			return err
 		}
 		if n == 0 {
-			return conflict("El enjambre de este proyecto no está parado.")
+			return errFijo(KindConflict, textos.OrgENoParado)
 		}
 		return audit.Write(ctx, q, audit.Event{OrgID: &p.OrgID, Action: audit.SwarmResumed, ResourceKind: "project", ResourceID: p.ID.String(),
 			IP: c.IP, Detail: map[string]any{"project_id": p.ID.String()}}.By(c.Actor))
@@ -121,7 +122,7 @@ func (s *Service) HaltAgent(ctx context.Context, c Caller, agent store.User, rea
 		return false, err
 	}
 	if !may {
-		return false, notFound(NoSuchAgent)
+		return false, errFijo(KindNotFound, textos.OrgAErrNoAgent)
 	}
 	if reason, err = haltReason(reason); err != nil {
 		return false, err
@@ -152,7 +153,7 @@ func (s *Service) HaltAgent(ctx context.Context, c Caller, agent store.User, rea
 // persona, también con un token que lleve account.sessions.
 func (s *Service) HaltAgents(ctx context.Context, c Caller, reason string) ([]string, error) {
 	if !c.Actor.IsHuman() {
-		return nil, forbidden("Los agentes los para una persona.")
+		return nil, errFijo(KindForbidden, textos.OrgEAgentesParaPersona)
 	}
 	if c.Actor.Token != nil {
 		if err := s.must(ctx, c, authz.AccountSessions, authz.UserRes(c.Actor.ID), nil, "user", c.Actor.Handle); err != nil {
@@ -204,7 +205,7 @@ func (s *Service) HaltAgents(ctx context.Context, c Caller, reason string) ([]st
 // ResumeAgent reanuda un agente parado. Solo quien lo gestiona, con su sesión.
 func (s *Service) ResumeAgent(ctx context.Context, c Caller, agent store.User) error {
 	if agent.Kind != "agent" || agent.DeletedAt.Valid {
-		return notFound(NoSuchAgent)
+		return errFijo(KindNotFound, textos.OrgAErrNoAgent)
 	}
 	if err := webOnly(c); err != nil {
 		return err
@@ -219,7 +220,7 @@ func (s *Service) ResumeAgent(ctx context.Context, c Caller, agent store.User) e
 			return err
 		}
 		if n == 0 {
-			return conflict("@%s no está parado.", agent.Handle)
+			return errCon1(KindConflict, textos.OrgEAgenteNoParado, agent.Handle)
 		}
 		return audit.Write(ctx, q, audit.Event{OrgID: agent.ResponsibleOrgID, Action: audit.AgentUnhalted, ResourceKind: "agent",
 			ResourceID: agent.Handle, IP: c.IP}.By(c.Actor))

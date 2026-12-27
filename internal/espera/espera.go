@@ -72,7 +72,7 @@ func Verde(v Verificacion, n uint64, completo bool) Resultado {
 	if n != 0 {
 		for _, r := range v.Reverts {
 			if r.Tx == n {
-				que := fmt.Sprintf("se revirtió en @%d", r.RevertTx)
+				que := fmt.Sprintf("se revirtió en @%d", r.RevertTx) // idioma: no
 				for _, h := range v.Held {
 					if h.Tx == n && h.RevertedBy != 0 {
 						que = enclaro.Volvio(h.RevertedBy, h.BackBy, nil, nil)
@@ -83,7 +83,7 @@ func Verde(v Verificacion, n uint64, completo bool) Resultado {
 		}
 	}
 	if !v.Enabled {
-		return Resultado{Imposible: "este proyecto no tiene verificador: no hay verde que esperar.", Motivo: MotivoSinVerificador}
+		return Resultado{Imposible: "este proyecto no tiene verificador: no hay verde que esperar.", Motivo: MotivoSinVerificador} // idioma: no
 	}
 	var pruebas string
 	if v.Incident != nil {
@@ -91,27 +91,27 @@ func Verde(v Verificacion, n uint64, completo bool) Resultado {
 	}
 	if n == 0 {
 		if v.Incident == nil && v.Status != "red" {
-			return Resultado{Hecho: "el tronco no está en rojo" + hasta + ".", Motivo: MotivoVerde}
+			return Resultado{Hecho: "el tronco no está en rojo" + hasta + ".", Motivo: MotivoVerde} // idioma: no
 		}
-		return Resultado{Falta: "que el tronco vuelva a verde", Ajeno: pruebas}
+		return Resultado{Falta: "que el tronco vuelva a verde", Ajeno: pruebas} // idioma: no
 	}
 	if verde != nil && verde.Tx >= n {
-		return Resultado{Hecho: fmt.Sprintf("el verificador dio por bueno @%d%s.", n, hasta), Motivo: MotivoVerde}
+		return Resultado{Hecho: fmt.Sprintf("el verificador dio por bueno @%d%s.", n, hasta), Motivo: MotivoVerde} // idioma: no
 	}
 	for _, h := range v.Held {
 		if h.Tx == n && h.StillRed { // corrió y falló: sin decirlo se espera un verde que no llega solo
-			return Resultado{Falta: fmt.Sprintf("que alguien lo decida: @%d falló las pruebas y el servidor no lo revierte solo (revertirlo o arreglarlo)", n)}
+			return Resultado{Falta: fmt.Sprintf("que alguien lo decida: @%d falló las pruebas y el servidor no lo revierte solo (revertirlo o arreglarlo)", n)} // idioma: no
 		}
 	}
 	if v.Incident != nil && slices.Contains(v.Incident.Suspects, n) {
-		return Resultado{Falta: fmt.Sprintf("que se aclare el rojo: @%d está entre los sospechosos", n), Ajeno: pruebas}
+		return Resultado{Falta: fmt.Sprintf("que se aclare el rojo: @%d está entre los sospechosos", n), Ajeno: pruebas} // idioma: no
 	}
-	falta := fmt.Sprintf("que el verificador llegue a @%d", n)
-	if u := v.Untested; u != nil { // sin decirlo se espera sin saber que hace falta una máquina
+	falta := fmt.Sprintf("que el verificador llegue a @%d", n) // idioma: no
+	if u := v.Untested; u != nil {                             // sin decirlo se espera sin saber que hace falta una máquina
 		if u.Reason == "no_matching_runner" {
-			falta += " (ahora nadie puede probarlo: ningún runner conectado sirve para este proyecto)"
+			falta += " (ahora nadie puede probarlo: ningún runner conectado sirve para este proyecto)" // idioma: no
 		} else {
-			falta += " (ahora nadie puede probarlo: no hay ningún runner conectado)"
+			falta += " (ahora nadie puede probarlo: no hay ningún runner conectado)" // idioma: no
 		}
 	}
 	return Resultado{Falta: falta}
@@ -132,7 +132,7 @@ type Retencion struct {
 func Retenido(lista []Retencion, id string) Resultado {
 	i := slices.IndexFunc(lista, func(x Retencion) bool { return x.ID == id })
 	if i < 0 {
-		return Resultado{Imposible: "no hay un cambio retenido con ese id en ese tronco.", Motivo: MotivoNoExiste}
+		return Resultado{Imposible: "no hay un cambio retenido con ese id en ese tronco.", Motivo: MotivoNoExiste} // idioma: no
 	}
 	x := lista[i]
 	motivo := ""
@@ -141,24 +141,24 @@ func Retenido(lista []Retencion, id string) Resultado {
 	}
 	switch x.State {
 	case "pending":
-		return Resultado{Falta: "que una persona lo apruebe o lo rechace"}
+		return Resultado{Falta: "que una persona lo apruebe o lo rechace"} // idioma: no
 	case "approved":
-		return Resultado{Falta: "que entre en el tronco: ya está aprobado"}
+		return Resultado{Falta: "que entre en el tronco: ya está aprobado"} // idioma: no
 	case "landed":
 		if x.Tx == nil {
-			return Resultado{Hecho: "lo aprobaron y ya entró.", Motivo: MotivoEntro}
+			return Resultado{Hecho: "lo aprobaron y ya entró.", Motivo: MotivoEntro} // idioma: no
 		}
-		return Resultado{Hecho: fmt.Sprintf("lo aprobaron y entró como @%d.", *x.Tx), Motivo: MotivoEntro}
+		return Resultado{Hecho: fmt.Sprintf("lo aprobaron y entró como @%d.", *x.Tx), Motivo: MotivoEntro} // idioma: no
 	case "rejected":
-		return Resultado{Imposible: "lo rechazaron o lo retiraron: no va a entrar.", Ajeno: motivo, Motivo: MotivoRechazado}
+		return Resultado{Imposible: "lo rechazaron o lo retiraron: no va a entrar.", Ajeno: motivo, Motivo: MotivoRechazado} // idioma: no
 	case "blocked":
-		return Resultado{Imposible: "lo aprobaron, pero no pudo entrar: míralo antes de volver a entrarlo.", Ajeno: motivo, Motivo: MotivoBloqueada}
+		return Resultado{Imposible: "lo aprobaron, pero no pudo entrar: míralo antes de volver a entrarlo.", Ajeno: motivo, Motivo: MotivoBloqueada} // idioma: no
 	}
-	return Resultado{Imposible: "se cerró sin entrar.", Motivo: MotivoSinEntrar}
+	return Resultado{Imposible: "se cerró sin entrar.", Motivo: MotivoSinEntrar} // idioma: no
 }
 
 // ErrCursor es un cursor que no dio ninguna espera de esta clase.
-var ErrCursor = errors.New("el cursor es el que devolvió la llamada anterior, tal cual")
+var ErrCursor = errors.New("el cursor es el que devolvió la llamada anterior, tal cual") // idioma: no
 
 // El cursor es «q:3.7» (la cola) o «t:12h.15f» (las tareas de un plan): lo que ya se vio, por número y con su letra.
 const (
@@ -260,9 +260,9 @@ func Cola(desde string, cola []EnCola) (r Resultado, libres []EnCola, err error)
 	}
 	news := nuevas(antes, ahora)
 	if len(news) == 0 {
-		falta := "que haya una tarea libre en la cola"
+		falta := "que haya una tarea libre en la cola" // idioma: no
 		if slices.ContainsFunc(cola, func(x EnCola) bool { return strings.HasPrefix(x.Waiting, RepartoPausado) }) {
-			falta = "que una persona reanude el reparto: está pausado"
+			falta = "que una persona reanude el reparto: está pausado" // idioma: no
 		}
 		return Resultado{Falta: falta, Cursor: ahora.cursor(cursorCola)}, nil, nil
 	}
@@ -271,7 +271,7 @@ func Cola(desde string, cola []EnCola) (r Resultado, libres []EnCola, err error)
 			libres = append(libres, x)
 		}
 	}
-	return Resultado{Hecho: fmt.Sprintf("hay %d en la cola sin tomar.", len(libres)), Cursor: ahora.cursor(cursorCola), Motivo: MotivoTareaLibre}, libres, nil
+	return Resultado{Hecho: fmt.Sprintf("hay %d en la cola sin tomar.", len(libres)), Cursor: ahora.cursor(cursorCola), Motivo: MotivoTareaLibre}, libres, nil // idioma: no
 }
 
 // Plan es lo que se mira de GET …/issues/{number}/plan.
@@ -302,7 +302,7 @@ func letraDe(state string) byte {
 	return 0
 }
 
-var nombreDeLetra = map[byte]string{'h': "hecha", 'd': "descartada", 'f': "fallada (espera a una persona)"}
+var nombreDeLetra = map[byte]string{'h': "hecha", 'd': "descartada", 'f': "fallada (espera a una persona)"} // idioma: no
 
 // Avance se cumple cuando alguna tarea del plan termina, se descarta o falla desde desde (sin él, desde ahora) o cuando el plan
 // está terminado.
@@ -312,7 +312,7 @@ func Avance(desde string, p Plan) (Resultado, error) {
 		return Resultado{}, err
 	}
 	if p.Total == 0 {
-		return Resultado{Imposible: "no tiene sub-tareas: no hay un plan que esperar.", Motivo: MotivoSinPlan}, nil
+		return Resultado{Imposible: "no tiene sub-tareas: no hay un plan que esperar.", Motivo: MotivoSinPlan}, nil // idioma: no
 	}
 	ahora := marcas{}
 	for _, t := range p.Tasks {
@@ -323,7 +323,7 @@ func Avance(desde string, p Plan) (Resultado, error) {
 	if antes == nil { // sin cursor, lo que ya estaba no es novedad
 		antes = ahora
 	}
-	van := fmt.Sprintf("Van %d de %d hechas", p.Done, p.Total)
+	van := fmt.Sprintf("Van %d de %d hechas", p.Done, p.Total) // idioma: no
 	r := Resultado{Cursor: ahora.cursor(cursorPlan)}
 	var dicho []string
 	for _, n := range nuevas(antes, ahora) {
@@ -331,13 +331,13 @@ func Avance(desde string, p Plan) (Resultado, error) {
 	}
 	switch {
 	case p.Done+p.Discarded >= p.Total:
-		r.Hecho, r.Motivo = fmt.Sprintf("el plan está terminado: %d hechas y %d descartadas de %d.", p.Done, p.Discarded, p.Total), MotivoPlanHecho
+		r.Hecho, r.Motivo = fmt.Sprintf("el plan está terminado: %d hechas y %d descartadas de %d.", p.Done, p.Discarded, p.Total), MotivoPlanHecho // idioma: no
 	case len(dicho) > 0:
-		r.Hecho, r.Motivo = "el plan avanzó: "+strings.Join(dicho, ", ")+". "+van+".", MotivoPlanAvanzo
+		r.Hecho, r.Motivo = "el plan avanzó: "+strings.Join(dicho, ", ")+". "+van+".", MotivoPlanAvanzo // idioma: no
 	case p.Failed > 0 && p.InProgress == 0 && p.Pending == 0:
-		r.Imposible, r.Motivo = fmt.Sprintf("no avanzará solo: %d fallaron y lo demás espera. %s.", p.Failed, van), MotivoPlanParado
+		r.Imposible, r.Motivo = fmt.Sprintf("no avanzará solo: %d fallaron y lo demás espera. %s.", p.Failed, van), MotivoPlanParado // idioma: no
 	default:
-		r.Falta = fmt.Sprintf("que termine alguna tarea del plan (van %d de %d, %d en curso)", p.Done, p.Total, p.InProgress)
+		r.Falta = fmt.Sprintf("que termine alguna tarea del plan (van %d de %d, %d en curso)", p.Done, p.Total, p.InProgress) // idioma: no
 		r.Cursor = comunes(antes, ahora).cursor(cursorPlan)
 	}
 	return r, nil
@@ -373,53 +373,53 @@ type UnIssue struct {
 // Comentario mira si en el issue hay comentarios nuevos desde `antes` (cuántos había al empezar a esperar).
 func Comentario(x UnIssue, antes int) Resultado {
 	if m := x.MovedTo; m != nil {
-		return Resultado{Imposible: fmt.Sprintf("#%d se transfirió a %s#%d: espéralo allí.", x.Number, m.Project, m.Number), Motivo: MotivoTransferido}
+		return Resultado{Imposible: fmt.Sprintf("#%d se transfirió a %s#%d: espéralo allí.", x.Number, m.Project, m.Number), Motivo: MotivoTransferido} // idioma: no
 	}
 	if x.Comments > antes {
-		return Resultado{Hecho: fmt.Sprintf("#%d tiene %d comentarios nuevos: léelos.", x.Number, x.Comments-antes), Motivo: MotivoNovedades}
+		return Resultado{Hecho: fmt.Sprintf("#%d tiene %d comentarios nuevos: léelos.", x.Number, x.Comments-antes), Motivo: MotivoNovedades} // idioma: no
 	}
 	if x.State == "closed" {
-		return Resultado{Imposible: fmt.Sprintf("#%d se cerró sin comentarios nuevos.", x.Number), Motivo: MotivoCerrada}
+		return Resultado{Imposible: fmt.Sprintf("#%d se cerró sin comentarios nuevos.", x.Number), Motivo: MotivoCerrada} // idioma: no
 	}
-	return Resultado{Falta: fmt.Sprintf("un comentario nuevo en #%d", x.Number)}
+	return Resultado{Falta: fmt.Sprintf("un comentario nuevo en #%d", x.Number)} // idioma: no
 }
 
 // Cierre se cumple cuando el issue se cierra hecho. Es imposible si se cerró sin hacerse, se transfirió o agotó sus intentos en
 // la cola. No lleva cursor: se mira cómo está, no lo que cambió.
 func Cierre(x UnIssue) Resultado {
 	if m := x.MovedTo; m != nil {
-		return Resultado{Imposible: fmt.Sprintf("#%d se transfirió a %s#%d: espéralo allí.", x.Number, m.Project, m.Number), Motivo: MotivoTransferido}
+		return Resultado{Imposible: fmt.Sprintf("#%d se transfirió a %s#%d: espéralo allí.", x.Number, m.Project, m.Number), Motivo: MotivoTransferido} // idioma: no
 	}
 	if x.State == "closed" {
 		switch {
 		case x.StateReason == "duplicate" && x.DuplicateOf > 0:
-			return Resultado{Imposible: fmt.Sprintf("#%d se cerró como duplicado de #%d.", x.Number, x.DuplicateOf), Motivo: MotivoDuplicado}
+			return Resultado{Imposible: fmt.Sprintf("#%d se cerró como duplicado de #%d.", x.Number, x.DuplicateOf), Motivo: MotivoDuplicado} // idioma: no
 		case x.StateReason == "duplicate" || x.StateReason == "not_planned":
-			return Resultado{Imposible: fmt.Sprintf("#%d se cerró sin hacerse.", x.Number), Motivo: MotivoSinHacer}
+			return Resultado{Imposible: fmt.Sprintf("#%d se cerró sin hacerse.", x.Number), Motivo: MotivoSinHacer} // idioma: no
 		case x.ClosedByTx > 0 && x.Project != "":
-			return Resultado{Hecho: fmt.Sprintf("#%d se cerró con @%d de %s.", x.Number, x.ClosedByTx, x.Project), Motivo: MotivoResuelto}
+			return Resultado{Hecho: fmt.Sprintf("#%d se cerró con @%d de %s.", x.Number, x.ClosedByTx, x.Project), Motivo: MotivoResuelto} // idioma: no
 		case x.ClosedByTx > 0:
-			return Resultado{Hecho: fmt.Sprintf("#%d se cerró con @%d.", x.Number, x.ClosedByTx), Motivo: MotivoResuelto}
+			return Resultado{Hecho: fmt.Sprintf("#%d se cerró con @%d.", x.Number, x.ClosedByTx), Motivo: MotivoResuelto} // idioma: no
 		}
-		return Resultado{Hecho: fmt.Sprintf("#%d está cerrado.", x.Number), Motivo: MotivoResuelto}
+		return Resultado{Hecho: fmt.Sprintf("#%d está cerrado.", x.Number), Motivo: MotivoResuelto} // idioma: no
 	}
-	falta := fmt.Sprintf("que se cierre #%d", x.Number)
+	falta := fmt.Sprintf("que se cierre #%d", x.Number) // idioma: no
 	for _, l := range x.Lands {
 		if l.WaitsGreen && l.Tx > 0 && l.Project == "" {
-			return Resultado{Falta: falta + fmt.Sprintf(": ya entró @%d y lo cerrará cuando pasen las pruebas", l.Tx)}
+			return Resultado{Falta: falta + fmt.Sprintf(": ya entró @%d y lo cerrará cuando pasen las pruebas", l.Tx)} // idioma: no
 		}
 	}
 	switch q := x.Queue; {
 	case q != nil && q.Exhausted:
-		return Resultado{Imposible: fmt.Sprintf("#%d agotó sus intentos en la cola y espera a una persona.", x.Number), Motivo: MotivoAgotado}
+		return Resultado{Imposible: fmt.Sprintf("#%d agotó sus intentos en la cola y espera a una persona.", x.Number), Motivo: MotivoAgotado} // idioma: no
 	case q != nil && q.Agent != "":
-		return Resultado{Falta: falta + " (lo tiene un agente)", Ajeno: q.Agent}
+		return Resultado{Falta: falta + " (lo tiene un agente)", Ajeno: q.Agent} // idioma: no
 	case q != nil && q.Waiting != "":
-		return Resultado{Falta: falta + " (en la cola, sin repartirse)", Ajeno: q.Waiting}
+		return Resultado{Falta: falta + " (en la cola, sin repartirse)", Ajeno: q.Waiting} // idioma: no
 	case q != nil:
-		return Resultado{Falta: falta + " (libre en la cola)"}
+		return Resultado{Falta: falta + " (libre en la cola)"} // idioma: no
 	case x.Blocked:
-		return Resultado{Falta: falta + " (lo bloquea otro issue)"}
+		return Resultado{Falta: falta + " (lo bloquea otro issue)"} // idioma: no
 	}
 	return Resultado{Falta: falta}
 }

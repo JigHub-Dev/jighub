@@ -1,11 +1,14 @@
 package vcodigo
 
 import (
+	"context"
+	"strconv"
+
 	"jighub/internal/releases"
+	"jighub/internal/textos"
 	"jighub/internal/trunks"
 	"jighub/internal/web/ui"
 	"jighub/internal/web/vistas/vbase"
-	"strconv"
 )
 
 // relTxHref es a dónde lleva el @N de una versión o de uno de sus cambios: en principal, a su ficha; en otro tronco, a lo que
@@ -40,6 +43,6 @@ func RelSinceHref(projBase string, r releases.Release, st *vbase.Status) string 
 	return projBase + "/comparar/" + vbase.RangeSeg("", r.Tx, st.Tip)
 }
 
-func relSinceText(n uint64) string {
-	return vbase.Plural(int(n), "cambio", "cambios") + " en principal desde entonces"
+func relSinceText(ctx context.Context, n uint64) string {
+	return textos.EntregaFVerDesdeEntonces.T(ctx, int(n))
 }

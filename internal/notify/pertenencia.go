@@ -13,19 +13,20 @@ import (
 
 	"jighub/internal/audit"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 var membershipActions = []string{audit.TeamJoined, audit.TeamLeft, audit.OrgRemoved}
 
 // MembershipText es el aviso de una de esas líneas. Solo lleva nombres cortos: el nombre visible de un equipo o de una
 // organización lo escribe quien la administra. Título vacío: no avisa.
-func MembershipText(action, actor string, detail map[string]any) (title, body, href string) {
+func MembershipText(ctx context.Context, action, actor string, detail map[string]any) (title, body, href string) {
 	text := func(k string) string { s, _ := detail[k].(string); return s }
-	org, team := text("organización"), text("equipo")
+	org, team := text("organización"), text("equipo") // idioma: no (claves del detalle)
 	if org == "" {
 		return "", "", ""
 	}
-	who := "Alguien"
+	who := textos.EnjambreParteAlguien.T(ctx)
 	if actor != "" {
 		who = "@" + actor
 	}
@@ -34,18 +35,18 @@ func MembershipText(action, actor string, detail map[string]any) (title, body, h
 		if team == "" {
 			return "", "", ""
 		}
-		return "Te sumaron a un equipo", who + " te sumó al equipo " + org + "/" + team + ". Tienes lo que el equipo da.",
+		return textos.EnjambreParteSumaronTitulo.T(ctx), textos.EnjambreParteSumaronCuerpo.T(ctx, who, org+"/"+team),
 			"/orgs/" + org + "/equipos/" + team
 	case audit.TeamLeft:
 		if team == "" {
 			return "", "", ""
 		}
-		return "Te quitaron de un equipo", who + " te quitó del equipo " + org + "/" + team + ". Ya no tienes lo que daba.", "/orgs/" + org
+		return textos.EnjambreParteQuitaronTitulo.T(ctx), textos.EnjambreParteQuitaronCuerpo.T(ctx, who, org+"/"+team), "/orgs/" + org
 	case audit.OrgRemoved: // sin decir quién: igual que el aviso de seguridad de la salida
 		if ext, _ := detail["externo"].(bool); ext {
-			return "Ahora eres colaborador externo", "Ya no eres miembro de la organización " + org + ". Conservas el acceso que tenías a sus proyectos.", "/orgs"
+			return textos.EnjambreParteExternoTitulo.T(ctx), textos.EnjambreParteExternoCuerpo.T(ctx, org), "/orgs"
 		}
-		return "Ya no eres de una organización", "Te sacaron de la organización " + org + ". Lo público lo sigues viendo como cualquiera.", "/orgs"
+		return textos.EnjambreParteFueraTitulo.T(ctx), textos.EnjambreParteFueraCuerpo.T(ctx, org), "/orgs"
 	}
 	return "", "", ""
 }
@@ -61,7 +62,7 @@ func (h *Hub) PublishMembership(ctx context.Context) (int, error) {
 	for _, r := range rows {
 		var detail map[string]any
 		_ = json.Unmarshal(r.Detail, &detail)
-		title, body, href := MembershipText(r.Action, r.ActorHandle, detail)
+		title, body, href := MembershipText(conIdiomaDe(ctx, h.q, r.UserID), r.Action, r.ActorHandle, detail)
 		if title == "" {
 			continue
 		}

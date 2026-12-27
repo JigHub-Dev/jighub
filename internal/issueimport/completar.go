@@ -39,11 +39,15 @@ func (m *Manager) finishIssue(ctx context.Context, x *run, prov Provider, p conv
 // settle quita la marca a los completados. Con la importación entera (whole) a todos; cortada por el cupo o por un tope,
 // no a los que dependen de otros: el otro puede no haber entrado todavía.
 func (m *Manager) settle(ctx context.Context, x *run, p conv.Project, whole bool) error {
+	numbers := map[string][]int{} // por origen
 	for _, i := range x.pending {
 		if i.others && !whole {
 			continue
 		}
-		if err := m.svc.SettleImport(ctx, p, i.source, i.number); err != nil {
+		numbers[i.source] = append(numbers[i.source], i.number)
+	}
+	for source, list := range numbers {
+		if err := m.svc.SettleImports(ctx, p, source, list); err != nil {
 			return err
 		}
 	}

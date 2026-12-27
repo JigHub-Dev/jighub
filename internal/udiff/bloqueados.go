@@ -1,10 +1,14 @@
 package udiff
 
 import (
-	"fmt"
+	"context"
 	"path"
 	"regexp"
+	"strconv"
 	"strings"
+
+	"jighub/internal/idioma"
+	"jighub/internal/textos"
 )
 
 // blockedNames son los nombres de claves de jig (is_blocked_name, jig-scan/src/rules.rs). Si en un proyecto frenan lo dice
@@ -22,16 +26,18 @@ func BlockedName(p string) bool {
 }
 
 // BlockedWhy explica ese rechazo, en un proyecto sin reglas [scan] escritas, y qué hacer. La excepción nombra env y keys:
-// escribir solo el [[scan.allow]] apagaría las dos protecciones.
-func BlockedWhy(p string) string {
-	const why = "jig no deja entrar archivos de claves ni contraseñas, tampoco confirmándolo. "
+// escribir solo el [[scan.allow]] apagaría las dos protecciones. En español, que es lo que leen la API, MCP y jh.
+func BlockedWhy(p string) string { return BlockedWhyIn(idioma.Con(context.Background(), "es"), p) }
+
+// BlockedWhyIn es BlockedWhy en el idioma de ctx.
+func BlockedWhyIn(ctx context.Context, p string) string {
+	why := textos.RevisionAgentesBloqueadoClaves.T(ctx) + " "
 	if base := FoldPath(path.Base(p)); base == ".env" || strings.HasPrefix(base, ".env.") {
-		return why + "Quítalo; para decir qué variables hacen falta, sube un .env.example sin valores. " + allowHow("env", p)
+		return why + textos.RevisionAgentesBloqueadoEnv.T(ctx) + " " + allowHow(ctx, "env", p)
 	}
-	return why + "Quítalo y guárdalo fuera del proyecto. " + allowHow("keys", p)
+	return why + textos.RevisionAgentesBloqueadoFuera.T(ctx) + " " + allowHow(ctx, "keys", p)
 }
 
-func allowHow(class, p string) string {
-	return fmt.Sprintf("Si debe versionarse, haz entrar antes en jig.toml [scan] con env = \"block\", keys = \"block\" (lo que [scan] no diga queda apagado) "+
-		"y un [[scan.allow]] con class = %q, path = %q y reason = el porqué; jig.toml cambia con una propuesta que se une, o en la web.", class, p)
+func allowHow(ctx context.Context, class, p string) string {
+	return textos.RevisionAgentesBloqueadoExcepcion.T(ctx, strconv.Quote(class), strconv.Quote(p))
 }

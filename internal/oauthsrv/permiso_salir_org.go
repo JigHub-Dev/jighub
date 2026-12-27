@@ -1,10 +1,13 @@
 package oauthsrv
 
-import "jighub/internal/authz"
+import (
+	"jighub/internal/authz"
+	"jighub/internal/textos"
+)
 
 // authz.OrgLeave se ofrece al aprobar `jh` y al autorizar un cliente MCP, siempre sin marcar.
 func init() {
 	TerminalPermissions = append(TerminalPermissions, authz.OrgLeave)
 	mcpOptional = append(mcpOptional, authz.OrgLeave)
-	scopeText[authz.OrgLeave] = ScopeInfo{Label: "Sacarte de una organización en la que no eres dueño", Risk: true}
+	scopeText[authz.OrgLeave] = ScopeInfo{Text: textos.CuentasOauthPermisoSalirOrg, Risk: true}
 }

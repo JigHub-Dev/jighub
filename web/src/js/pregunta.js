@@ -1,7 +1,9 @@
 // El «¿Seguro?» de jighub, en un <dialog> de la página. No se usa window.confirm: los navegadores integrados en otras
 // aplicaciones y las pestañas con los avisos silenciados no lo enseñan y contestan «no», y el botón parece no hacer nada.
 
-export function pregunta(texto, { aceptar = 'Continuar', peligro = false } = {}) {
+import { tx } from './idioma.js'
+
+export function pregunta(texto, { aceptar = tx('Continue', 'Continuar'), peligro = false } = {}) {
   return new Promise((resuelve) => {
     const d = document.createElement('dialog')
     d.className = 'dialogo dialogo-pregunta'
@@ -21,7 +23,7 @@ export function pregunta(texto, { aceptar = 'Continuar', peligro = false } = {})
       acciones.append(b)
       return b
     }
-    const cancelar = pon('Cancelar', '', '')
+    const cancelar = pon(tx('Cancel', 'Cancelar'), '', '')
     pon(aceptar, peligro ? 'btn-peligro' : 'btn-primario', 'si')
     d.append(p, acciones)
     d.addEventListener('close', () => {
@@ -39,7 +41,7 @@ export function pregunta(texto, { aceptar = 'Continuar', peligro = false } = {})
 export function opcionesDelBoton(boton) {
   const rotulo = boton?.getAttribute?.('data-aceptar') || boton?.textContent?.trim().replace(/\s+/g, ' ')
   return {
-    aceptar: rotulo && rotulo.length <= 40 ? rotulo : 'Continuar',
+    aceptar: rotulo && rotulo.length <= 40 ? rotulo : tx('Continue', 'Continuar'),
     peligro: Boolean(boton?.classList?.contains('btn-peligro')),
   }
 }

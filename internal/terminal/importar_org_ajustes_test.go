@@ -45,10 +45,10 @@ func TestOrgImportarAjustes(t *testing.T) {
 	dir := conSesion(t, srv.URL)
 
 	carpeta := t.TempDir()
-	if err := os.WriteFile(filepath.Join(carpeta, "organizacion-acme-20300101-0000.json"), []byte(mudanzaJSONPrueba), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(carpeta, "organizacion-acme-20300101-0000.json"), []byte(strings.Replace(mudanzaJSONPrueba, "{", `{"tableros":[{"numero":1}],`, 1)), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	zipUno := mudanzaZipPrueba(t, map[string]string{"ajustes.json": `{"reglas":{"pide_revision":true},"entornos":[{"nombre":"prod"}],"automatizaciones":[],
+	zipUno := mudanzaZipPrueba(t, map[string]string{"tableros/1.json": `{}`, "ajustes.json": `{"reglas":{"pide_revision":true},"entornos":[{"nombre":"prod"}],"automatizaciones":[],
 "propuestas":{"exige_revision":true,"retira_el_visto_bueno_al_cambiar":false,"vistos_buenos_minimos":2,"etiquetas_por_ruta":"docs/ = docs"},
 "troncos":{"por_responsable":9,"marcadores_protegidos":["v*"]},
 "referencias_automaticas":[{"prefijo":"JIRA-","direccion":"https://j.example/<num>"}]}`})
@@ -75,7 +75,7 @@ func TestOrgImportarAjustes(t *testing.T) {
 	}) {
 		t.Errorf("se aflojó algo: %q", vistas)
 	}
-	for _, quiero := range []string{"entornos, reglas", "solo una persona", "retirar el visto bueno al cambiar", "cupo de troncos"} {
+	for _, quiero := range []string{"entornos, reglas", "tableros de planificación: tableros (1)", "carpeta tableros/", "solo una persona", "retirar el visto bueno al cambiar", "cupo de troncos"} {
 		if !strings.Contains(out, quiero) {
 			t.Errorf("a mano: falta %q en %q", quiero, out)
 		}

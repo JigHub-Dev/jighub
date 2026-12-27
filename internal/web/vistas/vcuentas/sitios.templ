@@ -1,9 +1,13 @@
 package vcuentas
 
 import (
+	"context"
 	"strconv"
 
+	"jighub/internal/authz"
+	"jighub/internal/idioma"
 	"jighub/internal/sites"
+	"jighub/internal/textos"
 	"jighub/internal/web/ui"
 	"jighub/internal/web/vistas/vbase"
 )
@@ -13,43 +17,42 @@ templ SiteSettingsPage(vm SiteSettingsVM) {
 		<div class="pagina">
 			<header class="pagina-cab">
 				<div>
-					<h1>Ajustes de { vm.Ref.Project.Name }</h1>
-					<p>Tu rol aquí: { vm.MyRole.Label() }.</p>
+					<h1>{ textos.CuentasConectarAjustesDe.T(ctx, vm.Ref.Project.Name) }</h1>
+					<p>{ textos.CuentasConectarTuRolAqui.T(ctx, siteRole(ctx, vm.MyRole)) }</p>
 				</div>
 			</header>
 			@vbase.ProjSettingsTabs(vm.ProjectSettingsVM)
 			<section class="seccion" aria-labelledby="sitio-t">
-				<h2 id="sitio-t">Sitio web</h2>
+				<h2 id="sitio-t">{ textos.CuentasConectarSitioWeb.T(ctx) }</h2>
 				@siteState(vm)
 				if vm.Blocked {
 					<p role="status">
-						La administración de la instalación apagó este sitio y no se puede volver a encender hasta que lo permita. Motivo: { vm.BlockedReason }
+						{ textos.CuentasConectarApagadoPorAdminMotivo.T(ctx) } { vm.BlockedReason }
 					</p>
 				} else if !vm.Person {
-					<p class="mut">En la web lo enciende y lo cambia una persona. Un agente lo hace por la API, MCP o jh.</p>
+					<p class="mut">{ textos.CuentasConectarLoEnciendeUnaPersona.T(ctx) }</p>
 				} else {
 					<form class="form form-ancho" method="post" action={ templ.SafeURL(vm.Ref.Base() + "/ajustes/sitio") } novalidate>
-						@ui.TextInput(ui.FieldProps{ID: "sitio-carpeta", Name: "carpeta", Label: "Carpeta del tronco", Value: vm.Folder, Optional: true, Error: vm.FolderError, Hint: "Por ejemplo docs/sitio. Vacía, se publica la raíz del tronco."})
+						@ui.TextInput(ui.FieldProps{ID: "sitio-carpeta", Name: "carpeta", Label: textos.CuentasConectarCarpetaDelTronco.T(ctx), Value: vm.Folder, Optional: true, Error: vm.FolderError, Hint: textos.CuentasConectarCarpetaEjemplo.T(ctx)})
 						<fieldset class="opciones">
-							<legend>Cuándo se publica</legend>
+							<legend>{ textos.CuentasConectarCuandoSePublica.T(ctx) }</legend>
 							<label class="opcion">
 								<input type="radio" name="publicar" value={ sites.ModeGreen } checked?={ vm.Mode == sites.ModeGreen }/>
-								<span>Solo en verde<small>El último cambio que pasó las pruebas.</small></span>
+								<span>{ textos.CuentasConectarSoloEnVerde.T(ctx) }<small>{ textos.CuentasConectarUltimoQuePaso.T(ctx) }</small></span>
 							</label>
 							<label class="opcion">
 								<input type="radio" name="publicar" value={ sites.ModeTrunk } checked?={ vm.Mode == sites.ModeTrunk }/>
-								<span>Al entrar cada cambio<small>La punta del tronco, probada o no.</small></span>
+								<span>{ textos.CuentasConectarAlEntrarCadaCambio.T(ctx) }<small>{ textos.CuentasConectarPuntaProbadaONo.T(ctx) }</small></span>
 							</label>
 						</fieldset>
 						<p class="campo-ayuda">
-							Los archivos se sirven tal cual: jighub no construye nada. No salen los que empiezan por punto ni los enlaces
-							simbólicos. Un 404.html en la carpeta es tu página de «no encontrado».
+							{ textos.CuentasConectarArchivosTalCual.T(ctx) }
 						</p>
 						<div class="form-acciones">
 							if vm.On {
-								@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Guardar el sitio", Type: "submit"})
+								@ui.Button(ui.ButtonProps{Variant: "primario", Label: textos.CuentasConectarGuardarSitio.T(ctx), Type: "submit"})
 							} else {
-								@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Encender el sitio", Type: "submit"})
+								@ui.Button(ui.ButtonProps{Variant: "primario", Label: textos.CuentasConectarEncenderSitio.T(ctx), Type: "submit"})
 							}
 						</div>
 					</form>
@@ -57,23 +60,23 @@ templ SiteSettingsPage(vm SiteSettingsVM) {
 			</section>
 			if vm.On {
 				<section class="seccion" aria-labelledby="previa-t">
-					<h2 id="previa-t">Vista previa de un cambio</h2>
-					<p class="mut">La carpeta tal como estaba en un { "@N" }, en su propia dirección. La ve quien puede ver el proyecto.</p>
+					<h2 id="previa-t">{ textos.CuentasConectarVistaPreviaDeUnCambio.T(ctx) }</h2>
+					<p class="mut">{ textos.CuentasConectarCarpetaTalComoEstaba.T(ctx) } { "@N" }, { textos.CuentasConectarEnSuDireccion.T(ctx) }</p>
 					<form class="form form-ancho" method="get" action={ templ.SafeURL(vm.Ref.Base() + "/ajustes/sitio") }>
-						@ui.TextInput(ui.FieldProps{ID: "sitio-ver", Name: "ver", Label: "Número del cambio", Value: vm.Preview, Error: vm.PreviewError, Required: true})
+						@ui.TextInput(ui.FieldProps{ID: "sitio-ver", Name: "ver", Label: textos.CuentasConectarNumeroDelCambio.T(ctx), Value: vm.Preview, Error: vm.PreviewError, Required: true})
 						<div class="form-acciones">
-							@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Preparar la vista previa", Type: "submit"})
+							@ui.Button(ui.ButtonProps{Variant: "secundario", Label: textos.CuentasConectarPrepararVistaPrevia.T(ctx), Type: "submit"})
 						</div>
 					</form>
 					if vm.PreviewURL != "" {
-						<p role="status"><a href={ templ.SafeURL(vm.PreviewURL) }>Abrir la vista previa de { "@" + vm.Preview }</a></p>
+						<p role="status"><a href={ templ.SafeURL(vm.PreviewURL) }>{ textos.CuentasConectarAbrirVistaPrevia.T(ctx, "@"+vm.Preview) }</a></p>
 					}
 				</section>
 				<section class="seccion" aria-labelledby="apagar-t">
-					<h2 id="apagar-t">Apagar</h2>
-					<p class="mut">La dirección deja de responder. El código no se toca.</p>
+					<h2 id="apagar-t">{ textos.CuentasConectarApagar.T(ctx) }</h2>
+					<p class="mut">{ textos.CuentasConectarDejaDeResponder.T(ctx) }</p>
 					<form method="post" action={ templ.SafeURL(vm.Ref.Base() + "/ajustes/sitio/apagar") }>
-						@ui.Button(ui.ButtonProps{Variant: "peligro", Label: "Apagar el sitio", Type: "submit", Attrs: templ.Attributes{"hx-confirm": "El sitio dejará de responder. ¿Apagarlo?"}})
+						@ui.Button(ui.ButtonProps{Variant: "peligro", Label: textos.CuentasConectarApagarSitio.T(ctx), Type: "submit", Attrs: templ.Attributes{"hx-confirm": textos.CuentasConectarConfirmaApagar.T(ctx)}})
 					</form>
 				</section>
 			}
@@ -81,40 +84,55 @@ templ SiteSettingsPage(vm SiteSettingsVM) {
 	}
 }
 
+// siteRole es el nombre del rol en el idioma de ctx.
+func siteRole(ctx context.Context, role authz.Role) string {
+	switch role {
+	case authz.RoleReader:
+		return textos.CuentasConectarRolLector.T(ctx)
+	case authz.RoleContributor:
+		return textos.CuentasConectarRolContribuidor.T(ctx)
+	case authz.RoleMaintainer:
+		return textos.CuentasConectarRolMantenedor.T(ctx)
+	case authz.RoleOwner:
+		return textos.CuentasConectarRolDueno.T(ctx)
+	}
+	return role.Label()
+}
+
 // siteState dice en qué está el sitio: su dirección, qué @N sirve y lo que impide verlo.
 templ siteState(vm SiteSettingsVM) {
 	if vm.Withdrawn {
-		<p role="status">Este proyecto está retirado (oculto, suspendido o desligado de jig): su sitio no se sirve.</p>
+		<p role="status">{ textos.CuentasConectarProyectoRetirado.T(ctx) }</p>
 	}
 	if vm.On {
-		<p>Encendido en <a class="mono" href={ templ.SafeURL(vm.URL) }>{ vm.URL }</a></p>
+		<p>{ textos.CuentasConectarEncendidoEn.T(ctx) } <a class="mono" href={ templ.SafeURL(vm.URL) }>{ vm.URL }</a></p>
 		if vm.NoStatus {
-			<p class="mut">No podemos leer el proyecto en jig ahora, así que el sitio tampoco responde.</p>
+			<p class="mut">{ textos.CuentasConectarNoSeLeeJig.T(ctx) }</p>
 		} else if vm.Published == 0 && vm.Mode == sites.ModeGreen && !vm.VerifyOn {
-			<p role="status">No hay nada publicado: la verificación de este proyecto está apagada y no habrá verde. Publica al entrar cada cambio o enciende la verificación.</p>
+			<p role="status">{ textos.CuentasConectarSinVerificacion.T(ctx) }</p>
 		} else if vm.Published == 0 {
-			<p role="status">Todavía no hay ningún cambio que publicar.</p>
+			<p role="status">{ textos.CuentasConectarNadaQuePublicar.T(ctx) }</p>
 		} else if vm.NoIndex {
-			<p role="status">Publica { "@" + strconv.FormatUint(vm.Published, 10) }, pero la carpeta no tiene index.html: la portada responde 404.</p>
+			<p role="status">{ textos.CuentasConectarPublicaSinIndex.T(ctx, "@"+strconv.FormatUint(vm.Published, 10)) }</p>
 		} else {
-			<p>Publica { "@" + strconv.FormatUint(vm.Published, 10) }.</p>
+			<p>{ textos.CuentasConectarPublica.T(ctx, "@"+strconv.FormatUint(vm.Published, 10)) }</p>
 		}
 	} else {
-		<p>Apagado. Al encenderlo, una carpeta del tronco se verá en <span class="mono">{ vm.URL }</span></p>
+		<p>{ textos.CuentasConectarApagadoSeVeraEn.T(ctx) } <span class="mono">{ vm.URL }</span></p>
 	}
 	if vm.Public {
-		<p class="mut">Lo puede abrir cualquiera, igual que el proyecto.</p>
+		<p class="mut">{ textos.CuentasConectarLoAbreCualquiera.T(ctx) }</p>
 	} else {
-		<p class="mut">Solo lo abre quien puede ver el proyecto, con su sesión de jighub.</p>
+		<p class="mut">{ textos.CuentasConectarSoloQuienVe.T(ctx) }</p>
 	}
 }
 
 templ AdminSitesPage(vm AdminSitesVM) {
 	@ui.Shell(vbase.ShellProps(ctx, vm.Page, "")) {
 		<div class="pagina admin">
-			@vbase.AdminHeader("sitios", "Sitios web", "Los sitios de proyecto que se han encendido, también los que hoy están apagados.")
+			@vbase.AdminHeader("sitios", textos.CuentasConectarSitiosWeb.T(ctx), textos.CuentasConectarSitiosEncendidos.T(ctx))
 			if len(vm.Rows) == 0 {
-				@ui.EmptyState("No hay sitios", "Cuando alguien encienda el sitio de un proyecto aparecerá aquí.", nil)
+				@ui.EmptyState(textos.CuentasConectarNoHaySitios.T(ctx), textos.CuentasConectarCuandoAlguienEncienda.T(ctx), nil)
 			} else {
 				<ul class="filas" role="list">
 					for _, row := range vm.Rows {
@@ -125,7 +143,7 @@ templ AdminSitesPage(vm AdminSitesVM) {
 									<small>
 										<a class="mono" href={ templ.SafeURL(row.URL) }>{ row.URL }</a>
 										if row.EnabledByHandle != "" {
-											· lo encendió { "@" + row.EnabledByHandle }
+											· { textos.CuentasConectarLoEncendio.T(ctx, "@"+row.EnabledByHandle) }
 										}
 										if row.EnabledAt.Valid {
 											·
@@ -133,26 +151,26 @@ templ AdminSitesPage(vm AdminSitesVM) {
 										}
 									</small>
 									if row.BlockedAt.Valid {
-										<small>Motivo del apagado: { row.BlockedReason }</small>
+										<small>{ textos.CuentasConectarMotivoDelApagadoEs.T(ctx, row.BlockedReason) }</small>
 									}
 								</div>
 							</div>
 							<div class="fila-datos">
 								if row.BlockedAt.Valid {
-									@ui.Pill("peligro", "apagado por administración")
+									@ui.Pill("peligro", textos.CuentasConectarApagadoPorAdministracion.T(ctx))
 								} else if !row.Enabled {
-									@ui.Pill("neutro", "apagado")
+									@ui.Pill("neutro", textos.CuentasConectarApagado.T(ctx))
 								}
 							</div>
 							<div class="fila-acciones">
 								if row.BlockedAt.Valid {
 									<form method="post" action={ templ.SafeURL("/admin/sitios/" + row.ProjectID.String() + "/permitir") }>
-										@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Permitir de nuevo", Small: true, Type: "submit", Attrs: templ.Attributes{"hx-confirm": "El sitio volverá a poder publicarse. ¿Permitirlo?"}})
+										@ui.Button(ui.ButtonProps{Variant: "secundario", Label: textos.CuentasConectarPermitirDeNuevo.T(ctx), Small: true, Type: "submit", Attrs: templ.Attributes{"hx-confirm": textos.CuentasConectarConfirmaPermitir.T(ctx)}})
 									</form>
 								} else {
 									<form class="form" method="post" action={ templ.SafeURL("/admin/sitios/" + row.ProjectID.String() + "/apagar") }>
-										@ui.TextInput(ui.FieldProps{ID: "motivo-" + row.ProjectID.String(), Name: "motivo", Label: "Motivo", Required: true})
-										@ui.Button(ui.ButtonProps{Variant: "peligro", Label: "Apagar el sitio", Small: true, Type: "submit"})
+										@ui.TextInput(ui.FieldProps{ID: "motivo-" + row.ProjectID.String(), Name: "motivo", Label: textos.ComunMotivo.T(ctx), Required: true})
+										@ui.Button(ui.ButtonProps{Variant: "peligro", Label: textos.CuentasConectarApagarSitio.T(ctx), Small: true, Type: "submit"})
 									</form>
 								}
 							</div>
@@ -160,12 +178,12 @@ templ AdminSitesPage(vm AdminSitesVM) {
 					}
 				</ul>
 				if vm.N > 1 || vm.More {
-					<nav class="form-acciones" aria-label="Páginas">
+					<nav class="form-acciones" aria-label={ textos.CuentasConectarPaginas.T(ctx) }>
 						if vm.N > 1 {
-							<a href={ templ.SafeURL("/admin/sitios?pagina=" + strconv.Itoa(vm.N-1)) }>Anteriores</a>
+							<a href={ templ.SafeURL("/admin/sitios?pagina=" + strconv.Itoa(vm.N-1)) }>{ textos.CuentasConectarAnteriores.T(ctx) }</a>
 						}
 						if vm.More {
-							<a href={ templ.SafeURL("/admin/sitios?pagina=" + strconv.Itoa(vm.N+1)) }>Siguientes</a>
+							<a href={ templ.SafeURL("/admin/sitios?pagina=" + strconv.Itoa(vm.N+1)) }>{ textos.CuentasConectarSiguientes.T(ctx) }</a>
 						}
 					</nav>
 				}
@@ -178,18 +196,18 @@ templ AdminSitesPage(vm AdminSitesVM) {
 // entrar no dejaría que la redirección tras el formulario saliera de jighub.
 templ SitePassPage(to string) {
 	<!DOCTYPE html>
-	<html lang="es">
+	<html lang={ string(idioma.Actual(ctx)) }>
 		<head>
 			<meta charset="utf-8"/>
 			<meta name="viewport" content="width=device-width, initial-scale=1"/>
 			<meta name="color-scheme" content="light dark"/>
 			<meta http-equiv="refresh" content={ "0;url=" + to }/>
-			<title>Abriendo el sitio</title>
+			<title>{ textos.CuentasConectarAbriendoSitio.T(ctx) }</title>
 		</head>
 		<body>
 			<main>
-				<h1>Abriendo el sitio</h1>
-				<p><a href={ templ.SafeURL(to) }>Continuar al sitio</a></p>
+				<h1>{ textos.CuentasConectarAbriendoSitio.T(ctx) }</h1>
+				<p><a href={ templ.SafeURL(to) }>{ textos.CuentasConectarContinuarAlSitio.T(ctx) }</a></p>
 			</main>
 		</body>
 	</html>

@@ -62,6 +62,7 @@ type TrunkExtra struct {
 	Problem  string   // por qué no se pudo leer la búsqueda
 	Cut      uint64   // no nulo: esta página solo miró los cambios posteriores a este @N
 	All      []labels.Label
+	Requests map[uint64]string          // a dónde lleva al pedido de cada @N
 	Markers  map[uint64][]ui.MarkerChip // marcadores que apuntan a cada @N (troncos.go)
 	Refs     []md.Autolink              // referencias automáticas de los motivos
 }

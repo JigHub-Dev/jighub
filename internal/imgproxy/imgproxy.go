@@ -48,7 +48,7 @@ const (
 
 var cacheBytes = int(tope.OwnCaches.Images)
 
-var errNotImage = errors.New("no es una imagen admitida")
+var errNotImage = errors.New("no es una imagen admitida") // idioma: no: respuesta de una imagen, no la lee nadie
 
 // Proxy descarga, comprueba y guarda imágenes.
 type Proxy struct {
@@ -201,7 +201,7 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	raw := q.Get("u")
 	if !fetchable(raw) || !p.signed(raw, q.Get("e"), q.Get("s")) {
-		http.Error(w, "imagen no disponible", http.StatusForbidden)
+		http.Error(w, "imagen no disponible", http.StatusForbidden) // idioma: no: respuesta de una imagen, no la lee nadie
 		return
 	}
 	// HEAD no sale a buscar nada: contesta con lo que ya esté guardado o sin decir qué hay.
@@ -218,7 +218,7 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	var full *tope.MemoryError
 	if errors.As(err, &full) { // no es fallo del origen: se puede volver a pedir
 		full.SetHeader(w.Header())
-		http.Error(w, full.UserMessage(), full.Status())
+		http.Error(w, full.UserMessageIn(r.Context()), full.Status())
 		return
 	}
 	var busy *HostLimitError
@@ -230,7 +230,7 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if err != nil || e.fail {
 		w.Header().Set("Cache-Control", "private, max-age=300")
-		http.Error(w, "imagen no disponible", http.StatusBadGateway)
+		http.Error(w, "imagen no disponible", http.StatusBadGateway) // idioma: no: respuesta de una imagen, no la lee nadie
 		return
 	}
 	h := w.Header()

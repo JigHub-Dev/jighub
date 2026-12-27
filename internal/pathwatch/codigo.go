@@ -16,8 +16,10 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"jighub/internal/authz"
+	"jighub/internal/idioma"
 	"jighub/internal/notify"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 const (
@@ -28,8 +30,8 @@ const (
 )
 
 var (
-	ErrCodeLimit = errors.New("llegaste al tope de funciones y líneas seguidas (" + strconv.Itoa(MaxCodePerProject) + " por proyecto y " + strconv.Itoa(MaxCodeTotal) + " en total): quita alguna antes de añadir otra")
-	ErrNoCode    = errors.New("no puedes ver el código de este proyecto")
+	ErrCodeLimit = idioma.NuevoError(textos.CodigoEditarTopeSeguidas(MaxCodePerProject, MaxCodeTotal))
+	ErrNoCode    = idioma.NuevoError(textos.CodigoEditarNoVesCodigo)
 )
 
 // Code es una función o un tramo que alguien sigue.
@@ -320,7 +322,7 @@ func (s *CodeService) follow(ctx context.Context, readers *notify.Reader, p stor
 			searched[w.User]++
 			body, detail = s.usedBy(ctx, w.User, p, w, got)
 		} else {
-			body = "No miré quién la usa: hubo demasiados avisos a la vez."
+			body = "No miré quién la usa: hubo demasiados avisos a la vez." // idioma: no
 		}
 	}
 	_, err = s.q.BumpRecentNotification(ctx, store.BumpRecentNotificationParams{
@@ -340,23 +342,23 @@ func codeNotice(project string, w codeWatch, got passed) (title, href string) {
 	name := what(w.Symbol, w.Scope, w.From, w.To)
 	switch {
 	case got.lostHere:
-		title = "No pude seguir " + name + " de " + w.Path + ": desde ahora te aviso por cualquier cambio de " + got.at.Path
+		title = "No pude seguir " + name + " de " + w.Path + ": desde ahora te aviso por cualquier cambio de " + got.at.Path // idioma: no
 	case w.Lost:
-		title = "Cambió " + got.at.Path + ", donde seguías " + name
+		title = "Cambió " + got.at.Path + ", donde seguías " + name // idioma: no
 	case got.moved && got.at.Path != w.Path:
-		title = "Se movió " + name + " de " + w.Path + " a " + got.at.Path
+		title = "Se movió " + name + " de " + w.Path + " a " + got.at.Path // idioma: no
 	default:
-		title = "Cambió " + name + " de " + w.Path
+		title = "Cambió " + name + " de " + w.Path // idioma: no
 	}
 	tx := strconv.FormatInt(got.last, 10)
 	if got.n == 1 {
-		return title + " en " + project + " (@" + tx + ")", "/" + project + "/cambio/" + tx
+		return title + " en " + project + " (@" + tx + ")", "/" + project + "/cambio/" + tx // idioma: no
 	}
 	segs := strings.Split(got.at.Path, "/")
 	for i, seg := range segs {
 		segs[i] = url.PathEscape(seg)
 	}
-	return title + " en " + project + ": " + strconv.FormatInt(got.n, 10) + " cambios, el último @" + tx,
+	return title + " en " + project + ": " + strconv.FormatInt(got.n, 10) + " cambios, el último @" + tx, // idioma: no
 		"/" + project + "/historia/" + strings.Join(segs, "/")
 }
 

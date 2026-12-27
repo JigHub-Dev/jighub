@@ -2,6 +2,7 @@ package web
 
 import (
 	"context"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"slices"
@@ -14,7 +15,9 @@ import (
 	"jighub/internal/audit"
 	"jighub/internal/authz"
 	"jighub/internal/community"
+	"jighub/internal/idioma"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/ui"
 	"jighub/internal/web/vistas/vbase"
 	"jighub/internal/web/vistas/vcomunidad"
@@ -39,18 +42,58 @@ func linkVMs(ls []community.Link) []vbase.LinkVM {
 	return out
 }
 
-// loadProfileExtras llena el estado, los enlaces, el número de listas y el feed de un perfil que ya se sabe visible para quien mira.
-func (s *Server) loadProfileExtras(ctx context.Context, vm *vbase.PublicProfileVM, who store.User) {
-	vm.Credits = s.profileCredits(ctx, vm.User, who)
+// statusVMEn es statusVM con la disponibilidad y el vencimiento en el idioma de quien mira.
+func statusVMEn(ctx context.Context, st community.Status, agent bool) vbase.StatusVM {
+	v := statusVM(st, agent)
+	switch st.Availability {
+	case community.AvailAvailable:
+		v.AvailLabel = textos.ComunidadGenteDisponible.T(ctx)
+	case community.AvailBusy:
+		v.AvailLabel = textos.ComunidadGenteOcupada.T(ctx)
+	case community.AvailAway:
+		v.AvailLabel = textos.ComunidadGenteFuera.T(ctx)
+	}
+	if !st.ExpiresAt.IsZero() { // como community.Status.UntilShort
+		t := st.ExpiresAt.UTC()
+		if t.Equal(t.Truncate(24 * time.Hour)) {
+			v.Until = textos.ComunidadGenteHastaEl.T(ctx, idioma.Dia(ctx, t.AddDate(0, 0, -1)))
+		} else {
+			v.Until = textos.ComunidadGenteHastaEl.T(ctx, idioma.Limite(ctx, t))
+		}
+	}
+	return v
+}
+
+// profileVisible son los proyectos del perfil de who que viewer puede ver: solo aquellos donde la cuenta o sus agentes (fam)
+// dejaron algo, con sus ids. Sirve igual que la lista entera para las cifras del perfil, sin leerla.
+func (s *Server) profileVisible(ctx context.Context, viewer *store.User, who store.User, fam []store.User, handles []string) ([]store.Project, []uuid.UUID) {
+	family := make([]uuid.UUID, len(fam))
+	for i, u := range fam {
+		family[i] = u.ID
+	}
+	ps, err := s.authz.VisibleWithActivity(ctx, actorOf(viewer), store.ListProjectsVisibleWithActivityParams{AccountID: who.ID, Home: who.Handle, Family: family, Handles: handles})
+	if err != nil {
+		slog.ErrorContext(ctx, "no se pudieron leer los proyectos del perfil", "error", err)
+	}
+	ids := make([]uuid.UUID, len(ps))
+	for i, p := range ps {
+		ids[i] = p.ID
+	}
+	return ps, ids
+}
+
+// loadProfileExtras llena el estado, los enlaces, el número de listas y el feed de un perfil que ya se sabe visible para quien
+// mira; visible son los proyectos de profileVisible.
+func (s *Server) loadProfileExtras(ctx context.Context, vm *vbase.PublicProfileVM, who store.User, visible []store.Project) {
+	vm.Credits = s.profileCredits(ctx, who, visible)
 	if st, err := s.com.StatusOf(ctx, who.ID); err == nil {
-		vm.Status = statusVM(st, vm.IsAgent)
+		vm.Status = statusVMEn(ctx, st, vm.IsAgent)
 	}
 	if ls, err := s.com.LinksOf(ctx, who.ID); err == nil {
 		vm.Links = linkVMs(ls)
 	}
 	if lists, err := s.com.ListsOf(ctx, community.UserOwner(who.ID), vm.CanManage); err == nil && len(lists) > 0 {
-		pub, _ := s.visibleProjects(ctx, vm.User)
-		vm.Lists = s.listRows(ctx, listRef{owner: community.UserOwner(who.ID), base: "/u/" + who.Handle + "/listas"}, lists, visibleSet(pub))
+		vm.Lists = s.listRows(ctx, listRef{owner: community.UserOwner(who.ID), base: "/u/" + who.Handle + "/listas"}, lists, visibleSet(visible))
 	}
 	if s.canSeeProfile(ctx, nil, who) && s.announceFeeds(ctx) {
 		vm.FeedHref = "/u/" + who.Handle + ".atom"
@@ -74,7 +117,7 @@ func (s *Server) withStatus(ctx context.Context, refs []vbase.PersonRef) []vbase
 	}
 	for i, r := range refs {
 		if st, ok := got[strings.ToLower(r.Handle)]; ok && r.Kind != "org" {
-			refs[i].Status = statusVM(st, r.Kind == "agent")
+			refs[i].Status = statusVMEn(ctx, st, r.Kind == "agent")
 		}
 	}
 	return refs
@@ -91,7 +134,7 @@ func (s *Server) cardsInOrder(ctx context.Context, ids []uuid.UUID) []vbase.Card
 		pos[id] = i
 	}
 	sort.SliceStable(cards, func(i, j int) bool { return pos[cards[i].Project.ID] < pos[cards[j].Project.ID] })
-	return cardVMs(cards)
+	return cardVMsIn(ctx, cards)
 }
 
 // ---------- editor: estado y enlaces (se guardan junto con la presentación) ----------
@@ -218,7 +261,7 @@ func (s *Server) orgListScope(w http.ResponseWriter, r *http.Request) (viewer *s
 func (s *Server) personListManager(w http.ResponseWriter, r *http.Request, u store.User) (listRef, bool) {
 	t, can := s.personTarget(r.Context(), u, r.PathValue("handle"))
 	if !can {
-		s.fail(w, r, http.StatusForbidden, "Eso lo edita quien responde por la cuenta", "Las listas de una persona son suyas; las de un agente, de su responsable.")
+		s.fail(w, r, http.StatusForbidden, textos.ComunidadGenteListasNoEsTuya.T(r.Context()), textos.ComunidadGenteListasDeQuien.T(r.Context()))
 		return listRef{}, false
 	}
 	who, err := s.userByHandle(r.Context(), t.handle)
@@ -238,7 +281,7 @@ func (s *Server) orgListManager(w http.ResponseWriter, r *http.Request, u store.
 		return listRef{}, false
 	}
 	if !s.canEditOrgLists(ctx, &u, org) {
-		s.fail(w, r, http.StatusForbidden, "Eso lo edita quien dirige la organización", "Las listas de una organización las crean y cambian sus dueñas.")
+		s.fail(w, r, http.StatusForbidden, textos.ComunidadGenteListasOrgNo.T(ctx), textos.ComunidadGenteListasOrgDuenas.T(ctx))
 		return listRef{}, false
 	}
 	return orgListRef(org), true
@@ -289,10 +332,10 @@ func (s *Server) listIndex(scope listScopeFn) http.HandlerFunc {
 			return
 		}
 		vm := vcomunidad.ProfileListsVM{OwnerName: ref.name, Home: ref.home, Base: ref.base, Org: ref.Org != nil, Manage: manage}
-		vm.Page = s.liteUser(w, r, viewer, "", "Listas de "+ref.name, vbase.Crumb{Label: ref.name, Href: ref.home}, vbase.Crumb{Label: "Listas"})
+		vm.Page = s.liteUser(w, r, viewer, "", textos.ComunidadGenteListasDe.T(ctx, ref.name), vbase.Crumb{Label: ref.name, Href: ref.home}, vbase.Crumb{Label: textos.ComunidadGenteListas.T(ctx)})
 		lists, err := s.com.ListsOf(ctx, ref.owner, manage)
 		if err != nil {
-			s.fail(w, r, http.StatusInternalServerError, "No pudimos leer las listas", err.Error())
+			s.fail(w, r, http.StatusInternalServerError, textos.ComunidadGenteListasFallo.T(ctx), idioma.Mensaje(ctx, err))
 			return
 		}
 		vm.Rows = s.listRows(ctx, ref, lists, s.listVisible(ctx, viewer, ref))
@@ -314,11 +357,11 @@ func (s *Server) listShow(scope listScopeFn) http.HandlerFunc {
 			return
 		}
 		vm := vcomunidad.ProfileListVM{OwnerName: ref.name, Home: ref.home, Base: ref.base, Org: ref.Org != nil, List: l, Manage: manage, Action: ref.base + "/" + l.Slug}
-		vm.Page = s.liteUser(w, r, viewer, "", l.Name+" · "+ref.name, vbase.Crumb{Label: ref.name, Href: ref.home}, vbase.Crumb{Label: "Listas", Href: ref.base}, vbase.Crumb{Label: l.Name})
+		vm.Page = s.liteUser(w, r, viewer, "", l.Name+" · "+ref.name, vbase.Crumb{Label: ref.name, Href: ref.home}, vbase.Crumb{Label: textos.ComunidadGenteListas.T(ctx), Href: ref.base}, vbase.Crumb{Label: l.Name})
 		vis := s.listVisible(ctx, viewer, ref)
 		all, err := s.com.ListItems(ctx, l.ID)
 		if err != nil {
-			s.fail(w, r, http.StatusInternalServerError, "No pudimos leer la lista", err.Error())
+			s.fail(w, r, http.StatusInternalServerError, textos.ComunidadGenteListaFallo.T(ctx), idioma.Mensaje(ctx, err))
 			return
 		}
 		var shown []uuid.UUID
@@ -398,9 +441,9 @@ func (s *Server) listCreate(write listWriteFn) func(http.ResponseWriter, *http.R
 			return
 		}
 		s.auditList(r, u, ref, "org.list.create", l)
-		msg := "Lista creada. Añade proyectos que ya destacaste."
+		msg := textos.ComunidadGenteListaCreada.T(r.Context())
 		if ref.Org != nil {
-			msg = "Lista creada. Añade proyectos públicos de la organización."
+			msg = textos.ComunidadGenteListaCreadaOrg.T(r.Context())
 		}
 		s.finish(w, r, ref.base+"/"+l.Slug, nil, msg)
 	}
@@ -439,7 +482,7 @@ func (s *Server) listSave(write listWriteFn) func(http.ResponseWriter, *http.Req
 		if err == nil {
 			s.auditList(r, u, ref, "org.list.update", l)
 		}
-		s.finish(w, r, ref.base+"/"+l.Slug, comErr(err), "Lista guardada.")
+		s.finish(w, r, ref.base+"/"+l.Slug, comErr(err), textos.ComunidadGenteListaGuardada.T(r.Context()))
 	}
 }
 
@@ -454,9 +497,9 @@ func (s *Server) listDelete(write listWriteFn) func(http.ResponseWriter, *http.R
 			return
 		}
 		s.auditList(r, u, ref, "org.list.delete", l)
-		msg := "Lista borrada. Los proyectos siguen destacados."
+		msg := textos.ComunidadGenteListaBorrada.T(r.Context())
 		if ref.Org != nil {
-			msg = "Lista borrada. Los proyectos siguen en la organización."
+			msg = textos.ComunidadGenteListaBorradaOrg.T(r.Context())
 		}
 		s.finish(w, r, ref.base, nil, msg)
 	}
@@ -474,22 +517,22 @@ func (s *Server) listItems(write listWriteFn) func(http.ResponseWriter, *http.Re
 		to := ref.base + "/" + l.Slug
 		pid, err := uuid.Parse(strings.TrimSpace(r.PostFormValue("proyecto")))
 		if err != nil {
-			s.finish(w, r, to, errString("Elige un proyecto de la lista."), "")
+			s.finish(w, r, to, errString(textos.ComunidadGenteListaElige.T(ctx)), "")
 			return
 		}
 		switch r.PostFormValue("accion") {
 		case "quitar":
-			s.finish(w, r, to, s.com.RemoveFromList(ctx, l, pid), "Quitado de la lista.")
+			s.finish(w, r, to, s.com.RemoveFromList(ctx, l, pid), textos.ComunidadGenteListaQuitado.T(ctx))
 		case "subir", "bajar":
 			vis := s.listVisible(ctx, &u, ref)
 			err := s.com.MoveInList(ctx, l, pid, r.PostFormValue("accion") == "subir", func(id uuid.UUID) bool { _, ok := vis[id]; return ok })
-			s.finish(w, r, to, err, "Orden guardado.")
+			s.finish(w, r, to, err, textos.ComunidadGenteListaOrden.T(ctx))
 		default:
 			if _, ok := s.listVisible(ctx, &u, ref)[pid]; !ok {
-				s.finish(w, r, to, errString("Ese proyecto no existe o no puedes verlo."), "")
+				s.finish(w, r, to, errString(textos.ComunidadGenteListaNoExiste.T(ctx)), "")
 				return
 			}
-			s.finish(w, r, to, comErr(s.com.AddToList(ctx, l, pid)), "Añadido a la lista.")
+			s.finish(w, r, to, comErr(s.com.AddToList(ctx, l, pid)), textos.ComunidadGenteListaAnadido.T(ctx))
 		}
 	}
 }

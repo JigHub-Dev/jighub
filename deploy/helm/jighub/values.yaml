@@ -27,6 +27,8 @@ landMaxMB: 128           # lo más que trae un cambio o una subida de git, en MB
 # Freno de disco de jigd (JIGD_DISK_FULL_FILE, jig 309 o más): "" = jigd marca su volumen desde el 80 % y para las subidas
 # directas; "off", sin freno.
 jigdDiskFullFile: ""
+# Solo jighubd: indexa el código y contesta code_search (JIGHUBD_CODE_SEARCH). Apagado por omisión.
+jigdCodeSearch: false
 
 # Envío a un repositorio externo (JIGHUB_IMPORT_*): jighub arma cada envío en /importaciones, un emptyDir que se vacía al reprogramar
 # el pod. JIGHUB_IMPORT_ALLOW_* valen además para migrar desde un GitLab o Gitea propios.
@@ -47,6 +49,7 @@ traffic: true              # JIGHUB_TRAFFIC: visitas por proyecto, sin guardar q
 jh: false                  # JIGHUB_JH: repartir jh (/jh/install.sh); los paquetes van en la imagen
 push: false                # JIGHUB_PUSH: avisos al teléfono o al escritorio (Web Push)
 regex: false               # JIGHUB_REGEX: expresiones regulares en la búsqueda de código
+codeSearch: postgres       # JIGHUB_CODE_SEARCH: postgres, compare o engine
 issueImages: false         # JIGHUB_ISSUE_IMAGES: imágenes en la descripción y los comentarios de los issues
 
 # Secret existente con: JIGHUB_SECRET_KEY, JIGHUB_DATABASE_URL, JIGHUB_METRICS_TOKEN. Solo mientras se cambia la clave:
@@ -106,6 +109,7 @@ jighubEnv: {}
   # JIGHUB_MAIL_GROUP_MINUTES: ""
   # JIGHUB_STORAGE_TOTAL_MB: ""
   # JIGHUB_OWNER_STORAGE_MB: ""
+  # JIGHUB_PROJECT_QUOTA_MB: ""
   # JIGHUB_MERGED_FREE_MB: ""
   # JIGHUB_PROJECTS_PER_DAY: ""
   # JIGHUB_AGENTS_PER_PERSON: ""
@@ -113,8 +117,6 @@ jighubEnv: {}
   # JIGHUB_ORG_AGENTS_PER_MINUTE: ""
   # JIGHUB_API_ORG_PER_MINUTE: ""
   # JIGHUB_ANON_REPORTS_PER_HOUR: ""
-  # JIGHUB_SNIPPETS_PER_HOUR: ""
-  # JIGHUB_SNIPPETS_PER_PERSON: ""
   # JIGHUB_ANALYSIS_UPLOADS_PER_HOUR: ""
   # JIGHUB_LABELS_PER_HOUR: ""
   # JIGHUB_LABELS_PER_DAY: ""

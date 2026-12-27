@@ -6,25 +6,28 @@ import (
 	"net/http"
 	"strconv"
 
+	"context"
 	"jighub/internal/community"
+	"jighub/internal/idioma"
 	"jighub/internal/secciones"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 )
 
-var awaitingLabels = map[string]string{
-	"discussion":                 "Discusión",
-	"issue":                      "Issue",
-	"proposal":                   "Propuesta",
-	community.AwaitingHelpOffer:  "Ofrecimiento de ayuda",
-	community.AwaitingSuggestion: "Sugerencia a la wiki",
-	community.AwaitingReport:     "Reporte",
-	community.AwaitingAppeal:     "Apelación",
-	community.AwaitingHeld:       "Texto retenido",
+var awaitingLabels = map[string]idioma.Texto{
+	"discussion":                 textos.EnjambreAgentesEsperaDiscusion,
+	"issue":                      textos.EnjambreAgentesEsperaIssue,
+	"proposal":                   textos.EnjambreAgentesEsperaPropuesta,
+	community.AwaitingHelpOffer:  textos.EnjambreAgentesEsperaOfrecimiento,
+	community.AwaitingSuggestion: textos.EnjambreAgentesEsperaSugerencia,
+	community.AwaitingReport:     textos.EnjambreAgentesEsperaReporte,
+	community.AwaitingAppeal:     textos.EnjambreAgentesEsperaApelacion,
+	community.AwaitingHeld:       textos.EnjambreAgentesEsperaRetenido,
 }
 
-func awaitingMeta(x community.Awaiting) string {
-	meta := awaitingLabels[x.Kind]
+func awaitingMeta(ctx context.Context, x community.Awaiting) string {
+	meta := awaitingLabels[x.Kind].T(ctx)
 	if x.Number > 0 {
 		meta += " " + strconv.Itoa(int(x.Number))
 	}
@@ -42,7 +45,7 @@ func (s *Server) awaitingReplyPage(w http.ResponseWriter, r *http.Request, ref v
 		return
 	}
 	if !s.canModerate(ctx, u, ref) {
-		s.fail(w, r, http.StatusForbidden, "Esta lista es de quien mantiene", "Junta lo que espera respuesta de quien mantiene el proyecto.")
+		s.fail(w, r, http.StatusForbidden, textos.EnjambreAgentesEsperaSoloMantiene.T(ctx), textos.EnjambreAgentesEsperaQueJunta.T(ctx))
 		return
 	}
 	days := community.DefaultAwaitingDays
@@ -57,20 +60,20 @@ func (s *Server) awaitingReplyPage(w http.ResponseWriter, r *http.Request, ref v
 	if !secciones.Off(ref.Project, secciones.Wiki) {
 		maintains, err := s.wiki.Maintains(ctx, ref.Project, wikiWho(u))
 		if err != nil {
-			s.fail(w, r, http.StatusInternalServerError, "No pudimos leer lo que espera respuesta", err.Error())
+			s.fail(w, r, http.StatusInternalServerError, textos.EnjambreAgentesEsperaSinLeer.T(ctx), err.Error())
 			return
 		}
 		may.Wiki = maintains
 	}
 	list, more, err := s.com.AwaitingReply(ctx, viewer, ref.Project, days, may)
 	if err != nil {
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer lo que espera respuesta", err.Error())
+		s.fail(w, r, http.StatusInternalServerError, textos.EnjambreAgentesEsperaSinLeer.T(ctx), err.Error())
 		return
 	}
 	vm := vbase.AwaitingReplyVM{Ref: ref, Days: days, More: more}
-	vm.Page = s.lite(w, r, ref, u, "comunidad", "Esperan respuesta", vbase.Crumb{Label: "Comunidad", Href: ref.Base() + "/comunidad"}, vbase.Crumb{Label: "Esperan respuesta"})
+	vm.Page = s.lite(w, r, ref, u, "comunidad", textos.EnjambreAgentesEsperan.T(ctx), vbase.Crumb{Label: textos.EnjambreAgentesComunidad.T(ctx), Href: ref.Base() + "/comunidad"}, vbase.Crumb{Label: textos.EnjambreAgentesEsperan.T(ctx)})
 	for _, x := range list {
-		vm.Rows = append(vm.Rows, vbase.AwaitingReplyRow{Awaiting: x, Href: ref.Base() + x.Path, Meta: awaitingMeta(x)})
+		vm.Rows = append(vm.Rows, vbase.AwaitingReplyRow{Awaiting: x, Href: ref.Base() + x.Path, Meta: awaitingMeta(ctx, x)})
 	}
 	s.render(w, r, http.StatusOK, vbase.AwaitingReplyView(vm))
 }

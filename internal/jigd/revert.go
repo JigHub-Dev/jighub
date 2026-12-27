@@ -98,11 +98,11 @@ func (c *Client) RevertDryRun(ctx context.Context, in RevertInput) (RevertRehear
 		return out, err
 	}
 	if !out.DryRun {
-		return out, errors.New("jigd no contestó como a un ensayo de reversión")
+		return out, errors.New("jigd no contestó como a un ensayo de reversión") // idioma: no (error interno)
 	}
 	return out, nil
 }
 
 func (c *Client) requireRevert(ctx context.Context) error {
-	return c.requireCapability(ctx, "revert", CapRevert, "no sabe revertir cambios")
+	return c.requireCapability(ctx, "revert", CapRevert, "no sabe revertir cambios") // idioma: no (va al registro; en pantalla, Plain)
 }

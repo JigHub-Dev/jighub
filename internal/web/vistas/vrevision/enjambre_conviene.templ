@@ -1,0 +1,105 @@
+package vrevision
+
+import (
+	"strconv"
+
+	"jighub/internal/estadisticas"
+	"jighub/internal/textos"
+	"jighub/internal/web/ui"
+)
+
+// swarmSuitsSection va plegada y fuera de la zona viva: se mira de vez en cuando, no a cada señal.
+templ swarmSuitsSection(vm SuitsVM) {
+	<details class="conviene" id="conviene">
+		<summary>
+			<h2>{ textos.EnjambreConvieneTitulo.T(ctx) }</h2>
+			<span class="mut">{ textos.EnjambreConvieneResumen.T(ctx) }</span>
+		</summary>
+		switch {
+			case vm.Unread:
+				<p class="conviene-nota">{ textos.EnjambreConvieneNoLeido.T(ctx) }</p>
+			case len(vm.Agentes) == 0:
+				<p class="conviene-nota">{ textos.EnjambreConvieneNadie.T(ctx, estadisticas.VentanaPie) }</p>
+			default:
+				<p class="conviene-nota">{ textos.EnjambreConvieneQueEs.T(ctx, estadisticas.VentanaPie) }</p>
+				<ul class="conviene-filas" role="list">
+					for _, a := range vm.Agentes {
+						<li>
+							<p class="conviene-quien">
+								@ui.Agent(a.Nombre)
+							</p>
+							<dl>
+								<div>
+									<dt>{ textos.EnjambreConvieneCambios.T(ctx) }</dt>
+									<dd>{ strconv.Itoa(a.Cambios) }</dd>
+								</div>
+								<div>
+									<dt>{ textos.EnjambreConvieneGasto.T(ctx) }</dt>
+									<dd>
+										if a.Tokens > 0 {
+											{ textos.EnjambreConvieneTokens.T(ctx, suitsTokens(ctx, a.Tokens)) }
+										} else {
+											<span class="mut">{ textos.EnjambreConvieneSinGasto.T(ctx) }</span>
+										}
+									</dd>
+								</div>
+								<div>
+									<dt>{ textos.EnjambreConvieneSemana.T(ctx) }</dt>
+									<dd>
+										@suitsLasting(a.A7)
+									</dd>
+								</div>
+								<div>
+									<dt>{ textos.EnjambreConvieneMes.T(ctx) }</dt>
+									<dd>
+										@suitsLasting(a.A30)
+									</dd>
+								</div>
+								<div>
+									<dt>{ textos.EnjambreConvienePorCambio.T(ctx) }</dt>
+									<dd>
+										if n := a.A30.PorEnPie(); n > 0 {
+											{ textos.EnjambreConvieneTokens.T(ctx, suitsTokens(ctx, n)) }
+											<small class="mut">{ textos.EnjambreConvieneDeclarados.T(ctx, a.A30.Declarados) }</small>
+										} else if a.A30.Declarados == 0 && !a.A30.Pocos() {
+											<span class="mut">{ textos.EnjambreConvieneSinGasto.T(ctx) }</span>
+										} else if a.A30.Declarados >= estadisticas.PocosDatos {
+											<span class="mut">{ textos.EnjambreConvieneNinguno.T(ctx) }</span>
+										} else {
+											<span class="mut">{ textos.EnjambreConvienePocos.T(ctx) }</span>
+										}
+									</dd>
+								</div>
+							</dl>
+						</li>
+					}
+				</ul>
+				<div class="conviene-notas mut">
+					<p>{ textos.EnjambreConvieneNotaPie.T(ctx) }</p>
+					<p>{ textos.EnjambreConvieneNotaPocos.T(ctx, estadisticas.PocosDatos) }</p>
+					<p>{ textos.EnjambreConvieneNotaGasto.T(ctx) }</p>
+					if vm.Recortado {
+						<p>{ textos.EnjambreConvieneRecorte.T(ctx) }</p>
+					}
+					<p>{ textos.EnjambreConvieneOrden.T(ctx) }</p>
+				</div>
+		}
+	</details>
+}
+
+// suitsLasting no enseña porcentaje con pocos cambios: lo dice y deja las cuentas a la vista.
+templ suitsLasting(p estadisticas.PlazoPie) {
+	switch {
+		case p.Medidos == 0:
+			<span class="mut">{ textos.EnjambreConvieneSinEdad.T(ctx) }</span>
+		case p.Pocos():
+			<span class="conviene-pocos">
+				@ui.Icon("circle-dashed")
+				{ textos.EnjambreConvienePocos.T(ctx) }
+			</span>
+			<small class="mut">{ textos.EnjambreConvieneConEdad.T(ctx, p.Medidos) }</small>
+		default:
+			<span class="conviene-parte">{ strconv.Itoa(lastingShare(p)) + "%" }</span>
+			<small class="mut">{ textos.EnjambreConvieneDe.T(ctx, strconv.Itoa(p.EnPie), strconv.Itoa(p.Medidos)) }</small>
+	}
+}

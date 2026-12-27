@@ -33,8 +33,8 @@ type Clase struct {
 
 // Clases en el orden en que se listan.
 var Clases = []Clase{
-	{Nombre: Auditoria, Unidad: "meses", Que: "registro de auditoría (se borra por meses enteros)", Defecto: 0, Min: 6, Max: 600},
-	{Nombre: Webhooks, Unidad: "días", Que: "historial de entregas de webhooks", Defecto: 30, Min: 1, Max: 365},
+	{Nombre: Auditoria, Unidad: "meses", Que: "registro de auditoría (se borra por meses enteros)", Defecto: 0, Min: 6, Max: 600}, // idioma: no: terminal
+	{Nombre: Webhooks, Unidad: "días", Que: "historial de entregas de webhooks", Defecto: 30, Min: 1, Max: 365},                   // idioma: no: terminal
 }
 
 // ClaseDe busca por nombre.
@@ -79,7 +79,7 @@ func clave(name string) string { return "retencion." + name }
 func Leer(ctx context.Context, q Lector, name string) (Ajuste, error) {
 	c, ok := ClaseDe(name)
 	if !ok {
-		return Ajuste{}, fmt.Errorf("retención: no hay nada llamado %q", name)
+		return Ajuste{}, fmt.Errorf("retención: no hay nada llamado %q", name) // idioma: no: terminal
 	}
 	def := Ajuste{Valor: c.Defecto, Antes: c.Defecto}
 	v, err := q.GetInstanceSetting(ctx, clave(name))
@@ -90,7 +90,7 @@ func Leer(ctx context.Context, q Lector, name string) (Ajuste, error) {
 	}
 	var a Ajuste
 	if err := json.Unmarshal([]byte(v), &a); err != nil || !c.vale(a.Valor) || !c.vale(a.Antes) {
-		return Ajuste{}, fmt.Errorf("retención: lo guardado de %s no se entiende (vuelve a ponerlo con jighub admin retencion)", name)
+		return Ajuste{}, fmt.Errorf("retención: lo guardado de %s no se entiende (vuelve a ponerlo con jighub admin retencion)", name) // idioma: no: terminal
 	}
 	return a, nil
 }
@@ -107,14 +107,14 @@ func Valor(ctx context.Context, q Lector, name string, now time.Time) (int, erro
 func Poner(ctx context.Context, q Escritor, name string, value int, now time.Time) (Ajuste, error) {
 	c, ok := ClaseDe(name)
 	if !ok {
-		return Ajuste{}, fmt.Errorf("retención: no hay nada llamado %q", name)
+		return Ajuste{}, fmt.Errorf("retención: no hay nada llamado %q", name) // idioma: no: terminal
 	}
 	if !c.vale(value) {
 		extra := ""
 		if c.Defecto == 0 {
-			extra = ", o 0 para guardarlo siempre"
+			extra = ", o 0 para guardarlo siempre" // idioma: no: terminal
 		}
-		return Ajuste{}, fmt.Errorf("retención: %s va de %d a %d %s%s", name, c.Min, c.Max, c.Unidad, extra)
+		return Ajuste{}, fmt.Errorf("retención: %s va de %d a %d %s%s", name, c.Min, c.Max, c.Unidad, extra) // idioma: no: terminal
 	}
 	old, err := Leer(ctx, q, name)
 	if err != nil {

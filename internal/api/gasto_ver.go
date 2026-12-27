@@ -42,6 +42,40 @@ type usageViewJSON struct {
 	Total  usageTotalsJSON `json:"total"`
 	Data   []usageLineJSON `json:"data"`
 	Yield  *usageYieldJSON `json:"yield,omitempty"` // del periodo y solo para miembros
+	// Standing es lo de cada agente que sigue en pie; solo para miembros y de sus propios días, no de los del periodo.
+	Standing *usageStandingJSON `json:"standing,omitempty"`
+}
+
+type usageStandingSpanJSON struct {
+	Measured int  `json:"measured"` // cambios que ya cumplieron el plazo
+	Standing int  `json:"standing"` // de esos, los que seguían en pie al cumplirlo
+	FewData  bool `json:"few_data"` // hay muy pocos medidos para sacar nada de la proporción
+}
+
+type usageStandingRowJSON struct {
+	Account        string                `json:"account"`
+	Changes        int                   `json:"changes"` // cambios entrados en esos días
+	DeclaredTokens int64                 `json:"declared_tokens"`
+	After7Days     usageStandingSpanJSON `json:"after_7_days"`
+	After30Days    usageStandingSpanJSON `json:"after_30_days"`
+}
+
+type usageStandingJSON struct {
+	WindowDays int                    `json:"window_days"`
+	Agents     []usageStandingRowJSON `json:"agents"`
+	Truncated  bool                   `json:"truncated"`
+}
+
+func usageStanding(e estadisticas.EnPie) *usageStandingJSON {
+	span := func(p estadisticas.PlazoPie) usageStandingSpanJSON {
+		return usageStandingSpanJSON{Measured: p.Medidos, Standing: p.EnPie, FewData: p.Pocos()}
+	}
+	out := &usageStandingJSON{WindowDays: estadisticas.VentanaPie, Agents: []usageStandingRowJSON{}, Truncated: e.Recortado}
+	for _, a := range e.Agentes {
+		out.Agents = append(out.Agents, usageStandingRowJSON{Account: a.Nombre, Changes: a.Cambios, DeclaredTokens: a.Tokens,
+			After7Days: span(a.A7), After30Days: span(a.A30)})
+	}
+	return out
 }
 
 type usageYieldRowJSON struct {
@@ -164,6 +198,12 @@ func (a *API) tokenUsageView(w http.ResponseWriter, r *http.Request, c caller) {
 			return
 		}
 		v.Yield = usageYield(y)
+		enPie, err := estadisticas.CargarPie(r.Context(), a.d.Q, p.ID, now)
+		if err != nil {
+			failRead()
+			return
+		}
+		v.Standing = usageStanding(enPie)
 		if rows, err = a.d.Q.TokenUsageSummary(r.Context(), store.TokenUsageSummaryParams{ProjectID: p.ID, Since: since, Until: until}); err != nil {
 			failRead()
 			return

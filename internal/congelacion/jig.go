@@ -16,6 +16,7 @@ import (
 	"fmt"
 	"log/slog"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 	"unicode/utf8"
@@ -25,9 +26,11 @@ import (
 
 	"jighub/internal/accounts"
 	"jighub/internal/authz"
+	"jighub/internal/idioma"
 	"jighub/internal/jigd"
 	"jighub/internal/rls"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // Jigd es lo que se le pide a jig sobre las ventanas; lo cumple *jigd.Client.
@@ -56,8 +59,8 @@ const (
 )
 
 const (
-	proposalTrunks = "propuesta/*" // lo que una ventana de todo el proyecto deja fuera en jig
-	proposalsNote  = " Los troncos de las propuestas siguen abiertos: se pueden subir versiones, no unirlas."
+	proposalTrunks = "propuesta/*"                                                                            // lo que una ventana de todo el proyecto deja fuera en jig
+	proposalsNote  = " Los troncos de las propuestas siguen abiertos: se pueden subir versiones, no unirlas." // idioma: no (sin uso: se pinta EntregaAPropuestasSiguen)
 )
 
 // Enforcement pregunta quién las aplica.
@@ -181,6 +184,17 @@ func (s *Service) lock(project uuid.UUID) func() {
 	return mu.Unlock
 }
 
+// JigErrorIn es un Window.JigError, que se guarda en español, en el idioma de ctx.
+func JigErrorIn(ctx context.Context, stored string) string {
+	if stored == textos.EntregaETroncoYaNoEnJig.En(idioma.ES) {
+		return textos.EntregaETroncoYaNoEnJig.T(ctx)
+	}
+	if why, ok := strings.CutPrefix(stored, textos.EntregaEJigNoAcepto.T(textos.EntregaAES(), "")); ok {
+		return textos.EntregaEJigNoAcepto.T(ctx, why)
+	}
+	return stored
+}
+
 // refusedForGood dice si repetir la misma petición a jig no la va a arreglar.
 func refusedForGood(err error) (string, bool) {
 	var e *jigd.Error
@@ -189,9 +203,9 @@ func refusedForGood(err error) (string, bool) {
 	}
 	switch e.Code {
 	case "NotFound":
-		return "El tronco o el proyecto ya no existe en jig.", true
+		return textos.EntregaETroncoYaNoEnJig.En(idioma.ES), true
 	case "InvalidArgument":
-		msg := []rune("jig no la aceptó: " + e.Message)
+		msg := []rune(textos.EntregaEJigNoAcepto.T(textos.EntregaAES(), e.Message))
 		if len(msg) > maxJigErrorLen {
 			msg = msg[:maxJigErrorLen]
 		}
@@ -206,10 +220,10 @@ func (s *Service) Sync(ctx context.Context, projectID uuid.UUID) error {
 	case OnlyJighub:
 		return nil
 	case Unknown:
-		return fmt.Errorf("%w: no se sabe si aplica las ventanas", jigd.ErrUnavailable)
+		return fmt.Errorf("%w: no se sabe si aplica las ventanas", jigd.ErrUnavailable) // idioma: no (error interno)
 	}
 	// Pone jig al día con lo que jighub ya decidió: no actúa por nadie.
-	ctx = authz.AsSystem(rls.Maintenance(ctx, "pasar a jig las ventanas de congelación"))
+	ctx = authz.AsSystem(rls.Maintenance(ctx, "pasar a jig las ventanas de congelación")) // idioma: no (etiqueta interna de la base)
 	defer s.lock(projectID)()
 	p, err := store.New(s.db()).GetProjectByID(ctx, projectID)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -233,7 +247,7 @@ ORDER BY (w.cancelled_at IS NULL), w.starts_at, w.id`, projectID) // primero las
 	}
 	understood, err := s.Jig.FreezeExcept(ctx)
 	if err != nil {
-		return fmt.Errorf("%w: no se sabe si deja fuera las propuestas", jigd.ErrUnavailable)
+		return fmt.Errorf("%w: no se sabe si deja fuera las propuestas", jigd.ErrUnavailable) // idioma: no (error interno)
 	}
 	have := map[uint64]jigd.JigFreeze{}
 	for _, f := range listed {
@@ -287,7 +301,7 @@ ORDER BY (w.cancelled_at IS NULL), w.starts_at, w.id`, projectID) // primero las
 			}
 			if why, final := refusedForGood(err); final {
 				_, dberr := s.db().Exec(ctx, `UPDATE freeze_windows SET jig_id = NULL, jig_error = $2 WHERE id = $1`, r.id, why)
-				slog.WarnContext(ctx, "congelación: jig no aceptó la ventana", "proyecto", p.JigdProject, "ventana", r.id, "error", err)
+				slog.WarnContext(ctx, "congelación: jig no aceptó la ventana", "proyecto", p.JigdProject, "ventana", r.id, "error", err) // idioma: no (registro)
 				return dberr
 			}
 			if err != nil {
@@ -330,7 +344,7 @@ func (s *Service) SyncAll(ctx context.Context) error {
 	if s.Jig == nil {
 		return nil
 	}
-	ctx = rls.Maintenance(ctx, "pasar a jig las ventanas de congelación")
+	ctx = rls.Maintenance(ctx, "pasar a jig las ventanas de congelación") // idioma: no (etiqueta interna de la base)
 	rows, err := s.db().Query(ctx, `SELECT DISTINCT project_id FROM freeze_windows
 WHERE ends_at > $1 AND (cancelled_at IS NULL OR jig_removing OR jig_id IS NOT NULL)`, s.Now())
 	if err != nil {
@@ -360,9 +374,9 @@ func (s *Service) push(ctx context.Context, projectID, window uuid.UUID) (applie
 	send, cancel := context.WithTimeout(context.WithoutCancel(ctx), pushTimeout)
 	defer cancel()
 	if err := s.Sync(send, projectID); err != nil {
-		slog.WarnContext(ctx, "congelación: jig aún no la tiene; se reintenta", "ventana", window, "error", err)
+		slog.WarnContext(ctx, "congelación: jig aún no la tiene; se reintenta", "ventana", window, "error", err) // idioma: no (registro)
 	}
-	rows, err := s.jigRows(rls.Maintenance(send, "saber si jig tiene una ventana de congelación"), `w.id = $2`, window)
+	rows, err := s.jigRows(rls.Maintenance(send, "saber si jig tiene una ventana de congelación"), `w.id = $2`, window) // idioma: no (etiqueta interna de la base)
 	if err != nil || len(rows) == 0 {
 		return false, err != nil
 	}

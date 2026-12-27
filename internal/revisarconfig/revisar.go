@@ -4,7 +4,7 @@
 package revisarconfig
 
 import (
-	"fmt"
+	"context"
 	"slices"
 	"sort"
 	"strconv"
@@ -14,8 +14,10 @@ import (
 	"jighub/internal/blame"
 	"jighub/internal/codeowners"
 	"jighub/internal/community"
+	"jighub/internal/idioma"
 	"jighub/internal/issues"
 	"jighub/internal/lenguajes"
+	"jighub/internal/textos"
 )
 
 const (
@@ -37,6 +39,16 @@ type ConfigProblem struct {
 	Path    string `json:"path"`
 	Line    int    `json:"line,omitempty"`
 	Message string `json:"message"`
+	// said es Message en el idioma de quien lo lee (MessageIn); nil si no hay traducción.
+	said func(context.Context) string
+}
+
+// MessageIn es Message en el idioma de ctx.
+func (p ConfigProblem) MessageIn(ctx context.Context) string {
+	if p.said == nil {
+		return p.Message
+	}
+	return p.said(ctx)
 }
 
 // ConfigReport es lo que se miró y lo que hay que arreglar. Truncated: hay más problemas de los que se dan.
@@ -53,6 +65,15 @@ func (r *ConfigReport) Add(path string, line int, message string) {
 		return
 	}
 	r.Problems = append(r.Problems, ConfigProblem{Path: path, Line: line, Message: message})
+}
+
+// say es Add de un aviso que la web dice en el idioma de quien mira; Message queda en español, que es lo que lee la API.
+func (r *ConfigReport) say(path string, line int, said func(context.Context) string) {
+	n := len(r.Problems)
+	r.Add(path, line, said(idioma.Con(context.Background(), "es")))
+	if len(r.Problems) > n {
+		r.Problems[n].said = said
+	}
 }
 
 // Saw apunta un archivo mirado, sin repetir.
@@ -137,11 +158,11 @@ func checkPlaces(r *ConfigReport, paths []string, root map[string]string) {
 	for _, p := range paths {
 		low := strings.ToLower(p)
 		if (low == ".github/codeowners" || low == "docs/codeowners") && !ownersAtRoot {
-			r.Add(p, 0, "jighub solo lee el CODEOWNERS de la raíz: muévelo a CODEOWNERS")
+			r.say(p, 0, textos.RevisionTroncoCfgOwnersRaiz.T)
 			continue
 		}
 		if strings.HasPrefix(low, ".github/issue_template/") && !ownTemplates {
-			r.Add(p, 0, "jighub no lee .github/ISSUE_TEMPLATE: cópiala a .jighub/ISSUE_TEMPLATE/")
+			r.say(p, 0, textos.RevisionTroncoCfgPlantillasGitHub.T)
 			continue
 		}
 		rest, in := strings.CutPrefix(low, ".jighub/")
@@ -153,28 +174,30 @@ func checkPlaces(r *ConfigReport, paths []string, root map[string]string) {
 			switch {
 			case dir != "issue_template" && dir != "discussion_template" && dir != "propuesta_template":
 				if to, found := misnamed[dir+"/"]; found {
-					r.Add(p, 0, "jighub no lee esta carpeta: se llama .jighub/"+to)
+					r.say(p, 0, func(ctx context.Context) string { return textos.RevisionTroncoCfgCarpetaSeLlama.T(ctx, to) })
 				} else {
-					r.Add(p, 0, "jighub no lee esta carpeta; en .jighub/ solo lee ISSUE_TEMPLATE/, DISCUSSION_TEMPLATE/ y PROPUESTA_TEMPLATE/")
+					r.say(p, 0, textos.RevisionTroncoCfgCarpetaNoSeLee.T)
 				}
 			case strings.Contains(name, "/"):
-				r.Add(p, 0, "jighub no mira dentro de subcarpetas: sube el archivo un nivel")
+				r.say(p, 0, textos.RevisionTroncoCfgSubcarpeta.T)
 			case dir == "issue_template" && (!strings.HasPrefix(p, ".jighub/ISSUE_TEMPLATE/")):
-				r.Add(p, 0, "la carpeta tiene que llamarse exactamente .jighub/ISSUE_TEMPLATE/, con esas mayúsculas")
+				r.say(p, 0, textos.RevisionTroncoCfgCarpetaMayusculas.T)
 			}
 			continue
 		}
 		switch {
 		case rest == "readme.md" || slices.Contains(knownFiles, rest):
 			if rest == "autoria-ignorar" && p != blame.IgnoreFile {
-				r.Add(p, 0, "tiene que llamarse exactamente "+blame.IgnoreFile)
+				r.say(p, 0, func(ctx context.Context) string { return textos.RevisionTroncoCfgNombreExacto.T(ctx, blame.IgnoreFile) })
 			}
 		case rest == "codeowners":
-			r.Add(p, 0, "jighub solo lee el CODEOWNERS de la raíz: muévelo a CODEOWNERS")
+			r.say(p, 0, textos.RevisionTroncoCfgOwnersRaiz.T)
 		case misnamed[rest] != "":
-			r.Add(p, 0, "jighub no lee este archivo: se llama .jighub/"+misnamed[rest])
+			r.say(p, 0, func(ctx context.Context) string { return textos.RevisionTroncoCfgArchivoSeLlama.T(ctx, misnamed[rest]) })
 		default:
-			r.Add(p, 0, "jighub no lee «"+orig+"»; los que lee en .jighub/ son: "+strings.Join(knownFiles, ", "))
+			r.say(p, 0, func(ctx context.Context) string {
+				return textos.RevisionTroncoCfgArchivoNoSeLee.T(ctx, orig, strings.Join(knownFiles, ", "))
+			})
 		}
 	}
 }
@@ -212,7 +235,9 @@ func checkDiscussionTemplates(r *ConfigReport, in Input, root map[string]string,
 	}
 	for _, t := range list {
 		if !slices.Contains(in.Categories, t.Category) {
-			r.Add(t.Path, 0, "no hay ninguna categoría «"+t.Category+"»: llama al archivo como una de estas: "+strings.Join(in.Categories, ", "))
+			r.say(t.Path, 0, func(ctx context.Context) string {
+				return textos.RevisionTroncoCfgSinCategoria.T(ctx, t.Category, strings.Join(in.Categories, ", "))
+			})
 		}
 	}
 }
@@ -234,21 +259,25 @@ func checkProposalTemplates(r *ConfigReport, root map[string]string, text func(s
 		slug, isMD := strings.CutSuffix(name, ".md")
 		switch {
 		case !isMD:
-			r.Add(p, 0, "las plantillas de propuesta son archivos .md: cámbiale la extensión")
+			r.say(p, 0, textos.RevisionTroncoCfgPlantillaNoMd.T)
 			continue
 		case slug == community.NoProposalTemplate || slug == community.DefaultProposalTemplate:
-			r.Add(p, 0, "«"+slug+"» es un nombre reservado: llama al archivo de otra forma")
+			r.say(p, 0, func(ctx context.Context) string { return textos.RevisionTroncoCfgPlantillaReservada.T(ctx, slug) })
 			continue
 		case len(slug) > 80:
-			r.Add(p, 0, "el nombre pasa de 80 caracteres: acórtalo")
+			r.say(p, 0, textos.RevisionTroncoCfgNombreLargo.T)
 			continue
 		}
 		if count++; count > community.MaxProposalTemplates {
-			r.Add(p, 0, fmt.Sprintf("se leen como mucho %d plantillas: junta o borra algunas", community.MaxProposalTemplates))
+			r.say(p, 0, func(ctx context.Context) string {
+				return textos.RevisionTroncoCfgDemasiadasPlantillas.T(ctx, community.MaxProposalTemplates)
+			})
 			return
 		}
 		if _, ok := text(p, community.MaxProposalTemplateBytes); !ok {
-			r.Add(p, 0, fmt.Sprintf("no se puede leer: tiene que ser texto de %d KiB como mucho", community.MaxProposalTemplateBytes>>10))
+			r.say(p, 0, func(ctx context.Context) string {
+				return textos.RevisionTroncoCfgNoSeLee.T(ctx, community.MaxProposalTemplateBytes>>10)
+			})
 		}
 	}
 }
@@ -261,7 +290,9 @@ func checkIgnore(r *ConfigReport, in Input, root map[string]string, text func(st
 	r.Saw(p)
 	body, ok := text(p, blame.MaxIgnoreBytes)
 	if !ok {
-		r.Add(p, 0, fmt.Sprintf("no se puede leer: tiene que ser texto de %d KiB como mucho", blame.MaxIgnoreBytes>>10))
+		r.say(p, 0, func(ctx context.Context) string {
+			return textos.RevisionTroncoCfgNoSeLee.T(ctx, blame.MaxIgnoreBytes>>10)
+		})
 		return
 	}
 	bad, count := 0, 0
@@ -271,23 +302,25 @@ func checkIgnore(r *ConfigReport, in Input, root map[string]string, text func(st
 		if len(f) == 0 {
 			continue
 		}
-		problem := ""
+		var problem func(context.Context) string
 		n, err := strconv.ParseUint(strings.TrimPrefix(f[0], "@"), 10, 64)
 		switch {
 		case err != nil || n == 0:
-			problem = "no empieza por un @N: escribe el número del cambio, o pon # delante si es un comentario"
+			problem = textos.RevisionTroncoCfgSinNumero.T
 		case in.Tip > 0 && n > in.Tip:
-			problem = fmt.Sprintf("@%d todavía no existe (la punta es @%d): revisa el número", n, in.Tip)
+			problem = func(ctx context.Context) string { return textos.RevisionTroncoCfgNumeroFuturo.T(ctx, n, in.Tip) }
 		default:
 			count++
 		}
-		if problem != "" && bad < maxPerFile {
+		if problem != nil && bad < maxPerFile {
 			bad++
-			r.Add(p, i+1, problem)
+			r.say(p, i+1, problem)
 		}
 	}
 	if count > blame.MaxIgnored {
-		r.Add(p, 0, fmt.Sprintf("hay %d cambios y solo valen los %d últimos del archivo", count, blame.MaxIgnored))
+		r.say(p, 0, func(ctx context.Context) string {
+			return textos.RevisionTroncoCfgDemasiadosCambios.T(ctx, count, blame.MaxIgnored)
+		})
 	}
 }
 
@@ -303,7 +336,9 @@ func checkEditorconfigs(r *ConfigReport, paths []string, text func(string, int) 
 		r.Saw(p)
 		body, ok := text(p, maxEditorconfig)
 		if !ok {
-			r.Add(p, 0, fmt.Sprintf("el editor no lo lee: tiene que ser texto de %d KiB como mucho", maxEditorconfig>>10))
+			r.say(p, 0, func(ctx context.Context) string {
+				return textos.RevisionTroncoCfgEditorNoLee.T(ctx, maxEditorconfig>>10)
+			})
 			continue
 		}
 		editorconfig(r, p, body)
@@ -313,10 +348,10 @@ func checkEditorconfigs(r *ConfigReport, paths []string, text func(string, int) 
 // editorconfig revisa las líneas: la forma y, en las claves de sangría, que el valor sea de los que el editor entiende.
 func editorconfig(r *ConfigReport, path, body string) {
 	sections, bad := 0, 0
-	add := func(line int, message string) {
+	add := func(line int, said func(context.Context) string) {
 		if bad < maxPerFile {
 			bad++
-			r.Add(path, line, message)
+			r.say(path, line, said)
 		}
 	}
 	width := func(v string) bool { n, err := strconv.Atoi(v); return err == nil && n >= 1 && n <= 8 }
@@ -328,18 +363,20 @@ func editorconfig(r *ConfigReport, path, body string) {
 		if l[0] == '[' {
 			switch {
 			case !strings.HasSuffix(l, "]"):
-				add(n, "a la sección le falta el ] del final")
+				add(n, textos.RevisionTroncoCfgSeccionSinCierre.T)
 			case len(l)-2 > maxSectionGlob:
-				add(n, fmt.Sprintf("el patrón pasa de %d caracteres y no se usa: acórtalo", maxSectionGlob))
+				add(n, func(ctx context.Context) string { return textos.RevisionTroncoCfgPatronLargo.T(ctx, maxSectionGlob) })
 			}
 			if sections++; sections == maxSections+1 {
-				add(n, fmt.Sprintf("se leen como mucho %d secciones", maxSections))
+				add(n, func(ctx context.Context) string {
+					return textos.RevisionTroncoCfgDemasiadasSecciones.T(ctx, maxSections)
+				})
 			}
 			continue
 		}
 		key, value, ok := strings.Cut(l, "=")
 		if !ok || strings.TrimSpace(key) == "" {
-			add(n, "no es «clave = valor», una sección [patrón] ni un comentario")
+			add(n, textos.RevisionTroncoCfgLineaRara.T)
 			continue
 		}
 		key, value = strings.ToLower(strings.TrimSpace(key)), strings.ToLower(strings.TrimSpace(value))
@@ -349,27 +386,27 @@ func editorconfig(r *ConfigReport, path, body string) {
 		switch key {
 		case "indent_style":
 			if value != "tab" && value != "space" {
-				add(n, "indent_style es tab o space")
+				add(n, textos.RevisionTroncoCfgIndentStyle.T)
 			}
 		case "indent_size":
 			if value != "tab" && !width(value) {
-				add(n, "indent_size es un número del 1 al 8, o tab")
+				add(n, textos.RevisionTroncoCfgIndentSize.T)
 			}
 		case "tab_width":
 			if !width(value) {
-				add(n, "tab_width es un número del 1 al 8")
+				add(n, textos.RevisionTroncoCfgTabWidth.T)
 			}
 		case "end_of_line":
 			if value != "lf" && value != "crlf" && value != "cr" {
-				add(n, "end_of_line es lf, crlf o cr")
+				add(n, textos.RevisionTroncoCfgEndOfLine.T)
 			}
 		case "insert_final_newline", "trim_trailing_whitespace":
 			if value != "true" && value != "false" {
-				add(n, key+" es true o false")
+				add(n, func(ctx context.Context) string { return textos.RevisionTroncoCfgTrueFalse.T(ctx, key) })
 			}
 		case "root":
 			if sections > 0 {
-				add(n, "root solo vale antes de la primera sección: súbelo")
+				add(n, textos.RevisionTroncoCfgRoot.T)
 			}
 		}
 	}
@@ -395,27 +432,29 @@ func checkOwners(r *ConfigReport, root map[string]string, text func(string, int)
 	p, found := root["codeowners"]
 	if !found || p != "CODEOWNERS" {
 		if found {
-			r.Add(p, 0, "tiene que llamarse exactamente CODEOWNERS")
+			r.say(p, 0, func(ctx context.Context) string { return textos.RevisionTroncoCfgNombreExacto.T(ctx, "CODEOWNERS") })
 		}
 		return
 	}
 	r.Saw(p)
 	body, ok := text(p, maxOwnersBytes)
 	if !ok {
-		r.Add(p, 0, fmt.Sprintf("no se usa: tiene que ser texto de %d KiB como mucho", maxOwnersBytes>>10))
+		r.say(p, 0, func(ctx context.Context) string {
+			return textos.RevisionTroncoCfgOwnersNoSeUsa.T(ctx, maxOwnersBytes>>10)
+		})
 		return
 	}
 	file := codeowners.Parse(body)
 	for _, w := range file.Warnings {
 		line := 0
 		if head, rest, cut := strings.Cut(w, ": "); cut {
-			if n, err := strconv.Atoi(strings.TrimPrefix(head, "línea ")); err == nil {
+			if n, err := strconv.Atoi(strings.TrimPrefix(head, "línea ") /* idioma: no (así llega de codeowners) */); err == nil {
 				line, w = n, rest
 			}
 		}
 		r.Add(p, line, w)
 	}
 	if file.Cut {
-		r.Add(p, 0, "no se usa para decir quién responde porque no se leyó entero: "+file.CutWhy)
+		r.say(p, 0, func(ctx context.Context) string { return textos.RevisionTroncoCfgOwnersCortado.T(ctx, file.CutWhy) })
 	}
 }

@@ -4,14 +4,15 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
-	"strconv"
 	"strings"
 
 	"github.com/google/uuid"
 
 	"jighub/internal/authz"
+	"jighub/internal/idioma"
 	"jighub/internal/labels"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/ui"
 	"jighub/internal/web/vistas/vbase"
 	"jighub/internal/web/vistas/vrevision"
@@ -22,7 +23,7 @@ var Swatches = []string{"dc2626", "ea580c", "ca8a04", "16a34a", "0891b2", "2563e
 
 func (s *Server) labelsPage(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	ctx := r.Context()
-	pg, err := s.dbPage(ctx, ref, u, "etiquetas", "Etiquetas", vbase.Crumb{Label: "Etiquetas"})
+	pg, err := s.dbPage(ctx, ref, u, "etiquetas", textos.ComunEtiquetas.T(ctx), vbase.Crumb{Label: textos.ComunEtiquetas.T(ctx)})
 	if err != nil {
 		s.jigdFail(w, r, err)
 		return
@@ -32,7 +33,7 @@ func (s *Server) labelsPage(w http.ResponseWriter, r *http.Request, ref vbase.Pr
 	}
 	list, err := s.labels.Effective(ctx, convProject(ref))
 	if err != nil {
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer las etiquetas", err.Error())
+		s.fail(w, r, http.StatusInternalServerError, textos.IssuesIEtqNoLeer.T(ctx), idioma.Mensaje(ctx, err))
 		return
 	}
 	open := !ref.Project.ArchivedAt.Valid // un archivado no ofrece formularios que luego rechaza
@@ -115,7 +116,7 @@ func (s *Server) ownedLabel(w http.ResponseWriter, r *http.Request, ref vbase.Pr
 	}
 	list, err := s.labels.Effective(r.Context(), convProject(ref))
 	if err != nil {
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer las etiquetas", err.Error())
+		s.fail(w, r, http.StatusInternalServerError, textos.IssuesIEtqNoLeer.T(r.Context()), idioma.Mensaje(r.Context(), err))
 		return uuid.Nil, false
 	}
 	for _, l := range list {
@@ -149,7 +150,7 @@ func (s *Server) labelEdit(w http.ResponseWriter, r *http.Request, ref vbase.Pro
 	current, err := s.labels.Effective(r.Context(), convProject(ref))
 	if at := slices.IndexFunc(current, func(l labels.Label) bool { return l.ID == id }); err == nil && at >= 0 &&
 		changedMeanwhile(r, map[string]string{"nombre": current[at].Name, "descripcion": current[at].Description}) {
-		s.fail(w, r, http.StatusConflict, "La etiqueta no se guardó", "Alguien la cambió mientras la editabas. Copia lo que escribiste, recarga la página para ver la versión nueva y vuelve a guardar.")
+		s.fail(w, r, http.StatusConflict, textos.IssuesIEtqNoGuardada.T(r.Context()), textos.IssuesIEtqNoGuardadaExplica.T(r.Context()))
 		return
 	}
 	l, err := s.labels.Update(r.Context(), convProject(ref), id, in)
@@ -182,12 +183,12 @@ func (s *Server) avisoDobles(r *http.Request, ref vbase.ProjectRef, vm *vbase.La
 	if vm.Flash != "" {
 		parts = append(parts, strings.TrimSuffix(vm.Flash, ".")+".")
 	}
-	parts = append(parts, vbase.CountLabel(d.Issues, "issue queda", "issues quedan")+" con dos etiquetas del mismo grupo; no se les quitó ninguna.")
+	parts = append(parts, textos.IssuesIEtqQuedanDobles.T(r.Context(), d.Issues))
 	if d.Elsewhere > 0 {
-		parts = append(parts, "En otros proyectos de la organización hay "+strconv.Itoa(d.Elsewhere)+" más.")
+		parts = append(parts, textos.IssuesIEtqOtrosProyectos.T(r.Context(), d.Elsewhere))
 	}
 	if d.Partial {
-		parts = append(parts, "La búsqueda lista los de los valores más usados.")
+		parts = append(parts, textos.IssuesIEtqParcial.T(r.Context()))
 	}
 	vm.Flash, vm.FlashKind = strings.Join(parts, " "), "aviso"
 	if d.Query != "" {

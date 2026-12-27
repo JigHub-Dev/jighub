@@ -14,7 +14,7 @@ En Administración, pestaña «Primeros pasos». Solo la ve quien administra la 
 | Punto | Dónde se arregla |
 | --- | --- |
 | Dirección pública con TLS | `JIGHUB_BASE_URL` con `https://`, y `JIGHUB_DEV` apagado |
-| Passkey o segundo factor en tu cuenta | Ajustes, Seguridad |
+| Passkey o segundo factor en tu cuenta | Ajustes > Entrar y seguridad > Seguridad |
 | Correo saliente | `JIGHUB_SMTP_ADDR` y `JIGHUB_SMTP_FROM` |
 | Respaldos | `JIGHUB_BACKUP_STATUS_DIR`, la carpeta donde el respaldo deja la hora del último que terminó bien. El estado se ve en Administración, Respaldos |
 | Conexión con jigd | `JIGHUB_JIGD_SOCKET` o `JIGHUB_JIGD_URL` |

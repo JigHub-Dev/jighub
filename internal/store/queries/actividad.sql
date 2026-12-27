@@ -1,4 +1,4 @@
--- Actividad de lo que sigues y resumen semanal (docs/COMUNIDAD-WEB.md, «Actividad»).
+-- El resumen semanal de lo que sigues (docs/COMUNIDAD-WEB.md).
 
 -- name: ListFollowerIDs :many
 -- Personas con cuenta activa que siguen algo (cuentas, organizaciones o temas): a ellas les toca el resumen semanal. Los
@@ -12,7 +12,3 @@ ORDER BY u.id;
 
 -- name: HubEventExists :one
 SELECT EXISTS (SELECT 1 FROM events WHERE dedupe_key = $1);
-
--- name: ListWatchedProjectIDs :many
--- Proyectos que la persona observa de forma explícita (y no en silencio).
-SELECT project_id FROM project_subscriptions WHERE user_id = $1 AND explicit AND level <> 'silencio';

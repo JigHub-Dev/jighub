@@ -2,14 +2,14 @@
 // (docs/diseno/PREVISION-DEL-ENJAMBRE.md). Es una regla de tres con el ritmo de las últimas horas sobre lo que jighub ya
 // guarda: las tareas de la cola que se terminaron y el gasto que se declaró. Con pocos datos no da ninguna hora y dice por qué.
 //
-// Las frases salen de aquí, para que la web, la API, /mcp y jh digan lo mismo. Las horas van en UTC.
+// Las frases salen de aquí, para que la web, la API, /mcp y jh digan lo mismo (la web, en el idioma de quien mira). Las horas van
+// en UTC.
 package prevision
 
 import (
 	"cmp"
 	"context"
 	"errors"
-	"fmt"
 	"math"
 	"slices"
 	"strconv"
@@ -21,10 +21,12 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"jighub/internal/conv"
+	"jighub/internal/idioma"
 	"jighub/internal/issues"
 	"jighub/internal/presupuesto"
 	"jighub/internal/secciones"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 const (
@@ -46,7 +48,7 @@ const (
 )
 
 // Note es lo que acompaña siempre a la previsión.
-const Note = "Es una estimación: supone que se sigue al ritmo de las últimas 6 horas, no cuenta lo que se añada a la cola y del gasto solo sabe lo declarado."
+const Note = "Es una estimación: supone que se sigue al ritmo de las últimas 6 horas, no cuenta lo que se añada a la cola y del gasto solo sabe lo declarado." // idioma: no (español para API, jh y MCP; la web usa NoteIn)
 
 // Los estados de un presupuesto en la previsión.
 const (
@@ -77,6 +79,7 @@ type QueueForecast struct {
 	PerHour float64    `json:"per_hour,omitempty"`
 	EmptyAt *time.Time `json:"empty_at,omitempty"`
 	Summary string     `json:"summary"`
+	summary textos.RevisionUnionFrase
 }
 
 // SpendForecast es el ritmo del gasto declarado.
@@ -85,6 +88,7 @@ type SpendForecast struct {
 	Minutes int    `json:"measured_minutes,omitempty"`
 	PerHour int64  `json:"per_hour,omitempty"`
 	Summary string `json:"summary"`
+	summary textos.RevisionUnionFrase
 }
 
 // BudgetForecast es cuándo se agotaría un presupuesto, el del proyecto o el de un agente.
@@ -100,27 +104,41 @@ type BudgetForecast struct {
 	PerHour     int64      `json:"per_hour,omitempty"`
 	ExhaustedAt *time.Time `json:"exhausted_at,omitempty"`
 	Summary     string     `json:"summary"`
+	summary     textos.RevisionUnionFrase
 }
 
-// Lines son las frases, en el orden en que se enseñan.
+// Lines son las frases, en el orden en que se enseñan, en español: lo que leen la API, /mcp y jh.
 func (f *Forecast) Lines() []string {
+	return f.LinesIn(idioma.Con(context.Background(), string(idioma.ES)))
+}
+
+// LinesIn son las mismas frases en el idioma de ctx.
+func (f *Forecast) LinesIn(ctx context.Context) []string {
 	if f == nil {
 		return nil
 	}
 	var out []string
 	if f.Queue != nil {
-		out = append(out, f.Queue.Summary)
+		out = append(out, textos.RevisionUnionEn(ctx, f.Queue.summary, f.Queue.Summary))
 	}
 	if f.Spend != nil {
-		out = append(out, f.Spend.Summary)
+		out = append(out, textos.RevisionUnionEn(ctx, f.Spend.summary, f.Spend.Summary))
 	}
 	for _, b := range f.Budgets {
-		out = append(out, b.Summary)
+		out = append(out, textos.RevisionUnionEn(ctx, b.summary, b.Summary))
 	}
 	if f.Omitted > 0 {
-		out = append(out, "Presupuestos sin contar: "+strconv.Itoa(f.Omitted)+".")
+		out = append(out, textos.RevisionUnionPrevSinContar.T(ctx, idioma.Numero(ctx, f.Omitted)))
 	}
 	return out
+}
+
+// NoteIn es Note en el idioma de ctx.
+func (f *Forecast) NoteIn(ctx context.Context) string {
+	if f.Note != Note {
+		return f.Note
+	}
+	return textos.RevisionUnionPrevNota.T(ctx)
 }
 
 // HasTime dice si da alguna hora.
@@ -240,50 +258,61 @@ func queueForecast(d queueData, now time.Time) *QueueForecast {
 		return nil
 	}
 	out := &QueueForecast{Pending: d.Pending, ForPerson: d.ForPerson, Done: d.Done}
-	waiting := ""
-	if d.ForPerson > 0 {
-		waiting = " Además, " + count(d.ForPerson, "espera", "esperan") + " a una persona."
-	}
-	if d.Pending == 0 {
-		out.Summary = "Cola: no queda nada que el enjambre pueda terminar." + waiting
+	say := func(f textos.RevisionUnionFrase) *QueueForecast {
+		out.summary = func(ctx context.Context) string {
+			s := f(ctx)
+			if d.ForPerson > 0 {
+				s += textos.RevisionUnionPrevAdemas.T(ctx, d.ForPerson)
+			}
+			return s
+		}
+		out.Summary = out.summary.ES()
 		return out
 	}
-	head := "Cola: " + count(d.Pending, "tarea por terminar", "tareas por terminar") + ". "
+	if d.Pending == 0 {
+		return say(textos.RevisionUnionPrevColaNada.T)
+	}
+	head := func(ctx context.Context) string { return textos.RevisionUnionPrevColaTareas.T(ctx, d.Pending) }
 	// La primera tarea de la ventana pudo tomarse antes: lo de antes de la ventana no cuenta.
 	from := d.Started
 	if first := now.Add(-Window); from.Before(first) {
 		from = first
 	}
 	span := now.Sub(from)
-	why := ""
+	var why textos.RevisionUnionFrase
 	switch {
 	case d.Halted:
-		why = "el enjambre está parado"
+		why = textos.RevisionUnionPrevParado.T
 	case d.Paused:
-		why = "el reparto de la cola está pausado"
+		why = textos.RevisionUnionPrevPausado.T
 	case d.Done < MinDone:
-		why = fmt.Sprintf("hacen falta al menos %d tareas terminadas en las últimas 6 horas y hay %d", MinDone, d.Done)
+		why = textos.RevisionUnion2(textos.RevisionUnionPrevPocasTareas, MinDone, d.Done)
 	case now.Sub(d.Latest) > Quiet:
-		why = "no se termina ninguna desde hace más de 2 horas"
+		why = textos.RevisionUnionPrevNingunaHace.T
 	case span < MinSpan:
-		why = "lo terminado abarca menos de 1 hora"
+		why = textos.RevisionUnionPrevTerminadoPoco.T
 	}
-	if why != "" {
-		out.Summary = head + "Sin hora estimada: " + why + "." + waiting
-		return out
+	if why != nil {
+		return say(func(ctx context.Context) string { return head(ctx) + textos.RevisionUnionPrevSinHora.T(ctx, why(ctx)) })
 	}
 	rate := float64(d.Done) / span.Hours()
 	out.Minutes, out.PerHour = int(span.Minutes()), math.Round(rate*10)/10
-	pace := fmt.Sprintf("A %s por hora (%d terminadas en %s)", strings.Replace(strconv.FormatFloat(rate, 'f', 1, 64), ".", ",", 1), d.Done, took(span))
+	pace := func(ctx context.Context) string {
+		n := strconv.FormatFloat(rate, 'f', 1, 64)
+		if idioma.Actual(ctx) == idioma.ES {
+			n = strings.Replace(n, ".", ",", 1)
+		}
+		return head(ctx) + textos.RevisionUnionPrevRitmo.T(ctx, n, d.Done, took(span))
+	}
 	hours := float64(d.Pending) / rate
 	if hours > Horizon.Hours() {
-		out.Summary = head + pace + " no se vacía en las próximas 48 horas." + waiting
-		return out
+		return say(func(ctx context.Context) string { return pace(ctx) + textos.RevisionUnionPrevNoSeVacia.T(ctx) })
 	}
 	at, left := ahead(now, hours)
 	out.EmptyAt = &at
-	out.Summary = head + pace + " se vaciaría hacia el " + stamp(at) + " (en " + took(left) + ")." + waiting
-	return out
+	return say(func(ctx context.Context) string {
+		return pace(ctx) + textos.RevisionUnionPrevSeVaciaria.T(ctx, stamp(at), took(left))
+	})
 }
 
 // send es lo que se declaró en un momento.
@@ -309,19 +338,23 @@ func sendsOf(rows []store.ForecastSpendRow, account *uuid.UUID) []send {
 	return out
 }
 
-// speed es el ritmo de unos envíos; why dice por qué no lo hay.
+// speed es el ritmo de unos envíos; why dice por qué no lo hay (reason es lo mismo, en el idioma que se pida).
 type speed struct {
 	perHour float64
 	sends   int
 	span    time.Duration
 	why     string
+	reason  textos.RevisionUnionFrase
 }
+
+// no anota por qué no hay ritmo.
+func (v *speed) no(f textos.RevisionUnionFrase) { v.why, v.reason = f.ES(), f }
 
 // speedOf reparte lo declarado después del primer envío entre lo que va de él a ahora: lo del primero se gastó antes.
 func speedOf(sends []send, now time.Time) speed {
 	v := speed{sends: len(sends)}
 	if len(sends) < MinSends {
-		v.why = fmt.Sprintf("hacen falta al menos %d envíos de gasto en momentos distintos de las últimas 6 horas y hay %d", MinSends, len(sends))
+		v.no(textos.RevisionUnion2(textos.RevisionUnionPrevPocosEnvios, MinSends, len(sends)))
 		return v
 	}
 	span := now.Sub(sends[0].at)
@@ -331,11 +364,11 @@ func speedOf(sends []send, now time.Time) speed {
 	}
 	switch {
 	case now.Sub(sends[len(sends)-1].at) > Quiet:
-		v.why = "no se declara gasto desde hace más de 2 horas"
+		v.no(textos.RevisionUnionPrevSinDeclarar.T)
 	case span < MinSpan:
-		v.why = "los envíos abarcan menos de 1 hora"
+		v.no(textos.RevisionUnionPrevEnviosPoco.T)
 	case sum <= 0:
-		v.why = "los envíos no suman gasto"
+		v.no(textos.RevisionUnionPrevEnviosCero.T)
 	default:
 		v.span, v.perHour = span, float64(sum)/span.Hours()
 	}
@@ -343,59 +376,72 @@ func speedOf(sends []send, now time.Time) speed {
 }
 
 // text es «a unos N tokens por hora (M envíos en X)».
-func (v speed) text() string {
-	return fmt.Sprintf("a unos %s tokens por hora (%d envíos en %s)", presupuesto.Count(int64(v.perHour)), v.sends, took(v.span))
+func (v speed) text(ctx context.Context) string {
+	n := int64(v.perHour)
+	return textos.RevisionUnionPrevAUnos.T(ctx, textos.RevisionUnionCifra(ctx, n, presupuesto.Count(n)), v.sends, took(v.span))
 }
 
 func spendForecast(sends []send, now time.Time) *SpendForecast {
 	v := speedOf(sends, now)
 	out := &SpendForecast{Sends: v.sends}
 	if v.why != "" {
-		out.Summary = "Gasto declarado: sin ritmo, porque " + v.why + "."
-		return out
+		out.summary = func(ctx context.Context) string { return textos.RevisionUnionPrevGastoSinRitmo.T(ctx, v.reason(ctx)) }
+	} else {
+		out.Minutes, out.PerHour = int(v.span.Minutes()), int64(v.perHour)
+		out.summary = func(ctx context.Context) string { return textos.RevisionUnionPrevGasto.T(ctx, v.text(ctx)) }
 	}
-	out.Minutes, out.PerHour = int(v.span.Minutes()), int64(v.perHour)
-	out.Summary = "Gasto declarado: " + v.text() + "."
+	out.Summary = out.summary.ES()
 	return out
 }
 
 func budgetForecast(st presupuesto.State, sends []send, now time.Time) BudgetForecast {
 	out := BudgetForecast{Scope: "project", Period: st.Period, PeriodEnd: st.End, Remaining: st.Remaining(), Sends: len(sends)}
-	who := "Presupuesto del proyecto"
 	if st.Agent != nil {
 		out.Scope, out.Agent = "agent", st.Handle
-		who = "Presupuesto de " + st.Handle
 	}
-	who += " (" + presupuesto.PeriodName(st.Period) + "): "
+	who := func(ctx context.Context) string {
+		name := textos.RevisionUnionPrevPresProyecto.T(ctx)
+		if st.Agent != nil {
+			name = textos.RevisionUnionPrevPresDe.T(ctx, st.Handle)
+		}
+		return textos.RevisionUnionPrevQuien.T(ctx, name, textos.RevisionUnionPeriodo(ctx, st.Period))
+	}
+	say := func(state string, f textos.RevisionUnionFrase) BudgetForecast {
+		out.State, out.summary = state, f
+		out.Summary = f.ES()
+		return out
+	}
+	remaining := out.Remaining
 	switch {
 	case st.Stopped():
-		out.State, out.Summary = Spent, who+"ya está frenado; lo levanta una persona."
-		return out
-	case out.Remaining == 0:
-		out.State, out.Summary = Spent, who+"no queda nada en este periodo."
-		return out
+		return say(Spent, func(ctx context.Context) string { return who(ctx) + textos.RevisionUnionPrevFrenado.T(ctx) })
+	case remaining == 0:
+		return say(Spent, func(ctx context.Context) string { return who(ctx) + textos.RevisionUnionPrevNada.T(ctx) })
 	}
-	head := who + "quedan " + presupuesto.Count(out.Remaining) + " tokens. "
+	head := func(ctx context.Context) string {
+		return who(ctx) + textos.RevisionUnionPrevQuedan.T(ctx, textos.RevisionUnionCifra(ctx, remaining, presupuesto.Count(remaining)))
+	}
 	v := speedOf(sends, now)
 	if v.why != "" {
-		out.State, out.Summary = Insufficient, head+"Sin hora estimada: "+v.why+"."
-		return out
+		return say(Insufficient, func(ctx context.Context) string {
+			return head(ctx) + textos.RevisionUnionPrevSinHora.T(ctx, v.reason(ctx))
+		})
 	}
 	out.Minutes, out.PerHour = int(v.span.Minutes()), int64(v.perHour)
-	hours := float64(out.Remaining) / v.perHour
+	hours := float64(remaining) / v.perHour
 	switch {
 	case hours >= st.End.Sub(now).Hours():
-		out.State = LastsPeriod
-		out.Summary = head + "Gastando " + v.text() + " no se agota antes de renovarse, el " + stamp(st.End) + "."
+		return say(LastsPeriod, func(ctx context.Context) string {
+			return head(ctx) + textos.RevisionUnionPrevDura.T(ctx, v.text(ctx), stamp(st.End))
+		})
 	case hours > Horizon.Hours():
-		out.State = Beyond
-		out.Summary = head + "Gastando " + v.text() + " no se agota en las próximas 48 horas."
-	default:
-		at, left := ahead(now, hours)
-		out.State, out.ExhaustedAt = Estimate, &at
-		out.Summary = head + "Gastando " + v.text() + " se agotaría hacia el " + stamp(at) + " (en " + took(left) + ")."
+		return say(Beyond, func(ctx context.Context) string { return head(ctx) + textos.RevisionUnionPrevLejos.T(ctx, v.text(ctx)) })
 	}
-	return out
+	at, left := ahead(now, hours)
+	out.ExhaustedAt = &at
+	return say(Estimate, func(ctx context.Context) string {
+		return head(ctx) + textos.RevisionUnionPrevSeAgotaria.T(ctx, v.text(ctx), stamp(at), took(left))
+	})
 }
 
 // sortBudgets deja primero el del proyecto y después los de agentes: los que antes se agotan, los ya agotados y el resto.
@@ -440,11 +486,4 @@ func took(d time.Duration) string {
 		return strconv.Itoa(m/60) + " h"
 	}
 	return strconv.Itoa(m/60) + " h " + strconv.Itoa(m%60) + " min"
-}
-
-func count(n int, one, many string) string {
-	if n == 1 {
-		return "1 " + one
-	}
-	return strconv.Itoa(n) + " " + many
 }

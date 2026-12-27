@@ -16,7 +16,9 @@ import (
 	"jighub/internal/audit"
 	"jighub/internal/authz"
 	"jighub/internal/community"
+	"jighub/internal/idioma"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 )
 
@@ -30,14 +32,14 @@ func init() {
 		p.HandleFunc("POST /{org}/{proj}/ofrecimientos/{id}/responder", s.project(s.helpOfferAnswer))
 		p.HandleFunc("POST /{org}/{proj}/ofrecimientos/{id}/mostrar", s.project(s.writer(authz.ProjectSettings, s.helpOfferRestore)))
 	})
-	vbase.AuditLabels["moderation.help_offer.hide"] = "Ocultó un ofrecimiento de ayuda"
-	vbase.AuditLabels["moderation.help_offer.show"] = "Restauró un ofrecimiento de ayuda"
-	vbase.AuditLabels["project.help.wanted"] = "Cambió si el proyecto busca ayuda"
-	vbase.AuditLabels["project.help.offer"] = "Se ofreció a ayudar"
-	vbase.AuditLabels["project.help.withdraw"] = "Retiró un ofrecimiento de ayuda"
-	vbase.AuditLabels["project.help.reply"] = "Contestó un ofrecimiento de ayuda"
-	vbase.AuditLabels["project.help.accept"] = "Aceptó un ofrecimiento de ayuda"
-	vbase.AuditLabels["project.help.reject"] = "Rechazó un ofrecimiento de ayuda"
+	vbase.AuditLabels["moderation.help_offer.hide"] = textos.ComunidadGenteAuditOfrecimientoOculto.En(idioma.ES)
+	vbase.AuditLabels["moderation.help_offer.show"] = textos.ComunidadGenteAuditOfrecimientoVisible.En(idioma.ES)
+	vbase.AuditLabels["project.help.wanted"] = textos.ComunidadGenteAuditBuscaAyuda.En(idioma.ES)
+	vbase.AuditLabels["project.help.offer"] = textos.ComunidadGenteAuditSeOfrecio.En(idioma.ES)
+	vbase.AuditLabels["project.help.withdraw"] = textos.ComunidadGenteAuditRetiroOferta.En(idioma.ES)
+	vbase.AuditLabels["project.help.reply"] = textos.ComunidadGenteAuditContestoOferta.En(idioma.ES)
+	vbase.AuditLabels["project.help.accept"] = textos.ComunidadGenteAuditAceptoOferta.En(idioma.ES)
+	vbase.AuditLabels["project.help.reject"] = textos.ComunidadGenteAuditRechazoOferta.En(idioma.ES)
 }
 
 func (s *Server) helpOffersShow(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
@@ -46,8 +48,8 @@ func (s *Server) helpOffersShow(w http.ResponseWriter, r *http.Request, ref vbas
 		return
 	}
 	ctx := r.Context()
-	vm := vbase.HelpOffersVM{Ref: ref, Archived: ref.Project.ArchivedAt.Valid, Page: vbase.Page{Title: "Ofrecerse a ayudar · " + ref.Project.Name, User: u, Proj: &ref,
-		Crumbs: []vbase.Crumb{{Label: ref.Project.Name, Href: ref.Base()}, {Label: "Ofrecerse a ayudar"}}}}
+	vm := vbase.HelpOffersVM{Ref: ref, Archived: ref.Project.ArchivedAt.Valid, Page: vbase.Page{Title: textos.ComunidadGenteOfrecerseTitulo.T(ctx, ref.Project.Name), User: u, Proj: &ref,
+		Crumbs: []vbase.Crumb{{Label: ref.Project.Name, Href: ref.Base()}, {Label: textos.ComunidadGenteOfrecerseAyudar.T(ctx)}}}}
 	vm.Page.FlashKind, vm.Page.Flash = s.avisoTake(w, r)
 	vm.CanList = s.can(ctx, u, authz.ProjectSettings, ref)
 	vm.CanDecide = vm.CanList && u.Kind != "agent"
@@ -64,7 +66,7 @@ func (s *Server) helpOffersShow(w http.ResponseWriter, r *http.Request, ref vbas
 	}
 	if err != nil {
 		slog.Warn("comunidad: no se pudieron leer los ofrecimientos", "proyecto", ref.Project.Slug, "error", err)
-		s.fail(w, r, http.StatusInternalServerError, "No se pudieron leer los ofrecimientos", "Vuelve a intentarlo en un momento.")
+		s.fail(w, r, http.StatusInternalServerError, textos.ComunidadGenteOfertasNoLeidas.T(ctx), textos.ComunidadGenteReintentaMomento.T(ctx))
 		return
 	}
 	vm.CanOffer = vm.Wanted && !vm.Archived && !vm.CanList && (vm.Mine == nil || !vm.Mine.Open()) && s.can(ctx, u, authz.ProjectComment, ref)
@@ -104,7 +106,7 @@ func (s *Server) helpOfferSend(w http.ResponseWriter, r *http.Request, ref vbase
 	ctx := r.Context()
 	back := ref.Base() + "/ofrecimientos"
 	if !s.can(ctx, u, authz.ProjectComment, ref) {
-		s.finish(w, r, back, errString("Tu cuenta no puede ofrecerse en este proyecto."), "")
+		s.finish(w, r, back, errString(textos.ComunidadGenteOfertaCuentaNo.T(ctx)), "")
 		return
 	}
 	r, stop := s.gated(w, r, ref, *u, community.ActComment)
@@ -115,7 +117,7 @@ func (s *Server) helpOfferSend(w http.ResponseWriter, r *http.Request, ref vbase
 	if raw := formVal(r, "issue"); raw != "" {
 		n, err := strconv.Atoi(raw)
 		if err != nil || n <= 0 {
-			s.finish(w, r, back, errString("La tarea es un número, por ejemplo 12."), "")
+			s.finish(w, r, back, errString(textos.ComunidadGenteOfertaTareaNumero.T(ctx)), "")
 			return
 		}
 		issue = n
@@ -124,7 +126,7 @@ func (s *Server) helpOfferSend(w http.ResponseWriter, r *http.Request, ref vbase
 	if err == nil {
 		s.helpOfferAct(r.Context(), ref, u, "project.help.offer")
 	}
-	s.finish(w, r, back, comErr(err), "Enviado. Te avisaremos cuando contesten.")
+	s.finish(w, r, back, comErr(err), textos.ComunidadGenteOfertaEnviada.T(r.Context()))
 }
 
 func (s *Server) helpOfferWithdraw(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
@@ -136,7 +138,7 @@ func (s *Server) helpOfferWithdraw(w http.ResponseWriter, r *http.Request, ref v
 	if err == nil {
 		s.helpOfferAct(r.Context(), ref, u, "project.help.withdraw")
 	}
-	s.finish(w, r, ref.Base()+"/ofrecimientos", comErr(err), "Ofrecimiento retirado.")
+	s.finish(w, r, ref.Base()+"/ofrecimientos", comErr(err), textos.ComunidadGenteOfertaRetirada.T(r.Context()))
 }
 
 func (s *Server) helpOfferSwitch(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
@@ -150,14 +152,14 @@ func (s *Server) helpOfferSwitch(w http.ResponseWriter, r *http.Request, ref vba
 	ctx := r.Context()
 	back := ref.Base() + "/ofrecimientos"
 	if !s.can(ctx, u, authz.ProjectSettings, ref) {
-		s.finish(w, r, back, errString("Eso lo cambia quien mantiene el proyecto."), "")
+		s.finish(w, r, back, errString(textos.ComunidadGenteOfertaLoCambia.T(ctx)), "")
 		return
 	}
 	on := formVal(r, "activo") == "si"
 	err := s.com.SetAsksForHelp(ctx, ref.Project, *u, on)
-	done := "El proyecto ya no busca ayuda."
+	done := textos.ComunidadGenteOfertaYaNoBusca.T(ctx)
 	if on {
-		done = "El proyecto busca ayuda: quien puede verlo ya puede ofrecerse."
+		done = textos.ComunidadGenteOfertaBusca.T(ctx)
 	}
 	if err == nil {
 		s.helpOfferAct(ctx, ref, u, "project.help.wanted")
@@ -176,7 +178,7 @@ func (s *Server) helpOfferAnswer(w http.ResponseWriter, r *http.Request, ref vba
 	ctx := r.Context()
 	back := ref.Base() + "/ofrecimientos"
 	if !s.can(ctx, u, authz.ProjectSettings, ref) {
-		s.finish(w, r, back, errString("Eso lo contesta quien mantiene el proyecto."), "")
+		s.finish(w, r, back, errString(textos.ComunidadGenteOfertaLoContesta.T(ctx)), "")
 		return
 	}
 	id, err := uuid.Parse(r.PathValue("id"))
@@ -185,12 +187,12 @@ func (s *Server) helpOfferAnswer(w http.ResponseWriter, r *http.Request, ref vba
 		return
 	}
 	decision := formVal(r, "decision")
-	action, done := "project.help.reply", "Respuesta enviada."
+	action, done := "project.help.reply", textos.ComunidadGenteOfertaRespuesta.T(ctx)
 	switch decision {
 	case community.HelpAccept:
-		action, done = "project.help.accept", "Aceptado. Eso no le da acceso: si lo necesita, invita a la persona desde los ajustes de acceso."
+		action, done = "project.help.accept", textos.ComunidadGenteOfertaAceptada.T(ctx)
 	case community.HelpReject:
-		action, done = "project.help.reject", "Rechazado."
+		action, done = "project.help.reject", textos.ComunidadGenteOfertaRechazada.T(ctx)
 	}
 	_, err = s.com.ReplyHelp(ctx, ref.Project, *u, id, formVal(r, "texto"), decision)
 	if err == nil {
@@ -222,14 +224,14 @@ func (s *Server) helpOfferRestore(w http.ResponseWriter, r *http.Request, ref vb
 	if changed {
 		s.audit.Log(ctx, audit.Event{OrgID: &ref.Org.ID, Action: "moderation.help_offer.show", ResourceKind: "help-offer", ResourceID: id.String(), IP: clientIP(r)}.By(authz.ActorOf(u)))
 	}
-	s.finish(w, r, ref.Base()+"/ofrecimientos", comErr(err), "Ofrecimiento restaurado: se ve otra vez.")
+	s.finish(w, r, ref.Base()+"/ofrecimientos", comErr(err), textos.ComunidadGenteOfertaRestaurada.T(ctx))
 }
 
 // hideReportedHelpOffer oculta el ofrecimiento de un reporte.
 func (s *Server) hideReportedHelpOffer(ctx context.Context, rep store.Report, by store.User, record hideRecord) (string, error) {
 	id, err := uuid.Parse(rep.TargetID)
 	if err != nil || rep.ProjectID == nil {
-		return "", errString("No encontramos ese ofrecimiento.")
+		return "", errString(textos.ComunidadGenteOfertaNoHay.T(ctx))
 	}
 	p, err := s.q.GetProjectByID(ctx, *rep.ProjectID)
 	if err != nil {
@@ -237,7 +239,7 @@ func (s *Server) hideReportedHelpOffer(ctx context.Context, rep store.Report, by
 	}
 	changed, err := s.com.SetHelpOfferHidden(ctx, p, id, by.ID, true)
 	if errors.Is(err, community.ErrNotFound) {
-		return "", errString("Ese ofrecimiento ya no existe: no hay nada que ocultar. Descarta el reporte.")
+		return "", errString(textos.ComunidadGenteOfertaYaNoExiste.T(ctx))
 	}
 	if err != nil {
 		return "", err
@@ -245,7 +247,7 @@ func (s *Server) hideReportedHelpOffer(ctx context.Context, rep store.Report, by
 	if changed {
 		record("moderation.help_offer.hide", "help-offer", id.String(), map[string]any{"motivo": rep.Reason})
 	}
-	return " El ofrecimiento quedó oculto.", nil
+	return textos.ComunidadGenteOfertaQuedoOculta.T(ctx), nil
 }
 
 func (s *Server) helpOfferAct(ctx context.Context, ref vbase.ProjectRef, u *store.User, action string) {

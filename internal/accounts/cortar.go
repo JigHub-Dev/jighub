@@ -177,14 +177,14 @@ func noticeCut(ctx context.Context, q *store.Queries, org store.Organization, ha
 		return nil
 	}
 	return audit.Write(ctx, q, audit.Event{Action: audit.AccessCut, ResourceKind: "user", ResourceID: handle, Detail: map[string]any{
-		"organización": org.Slug, "propia": selfLeave, "externo": d.kept, "tokens_revocados": d.TokensRevoked, "tokens_recortados": d.TokensTrimmed,
+		"organización": org.Slug, "propia": selfLeave, "externo": d.kept, "tokens_revocados": d.TokensRevoked, "tokens_recortados": d.TokensTrimmed, // idioma: no, auditoría
 		"autorizaciones_revocadas": d.Grants - d.GrantsTrimmed, "autorizaciones_recortadas": d.GrantsTrimmed, "runners_revocados": len(d.Runners),
 		"scim_revocados": d.ScimTokens}})
 }
 
 // cutEverywhere es el contexto de una transacción que corta en toda la instalación.
 func cutEverywhere(ctx context.Context) context.Context {
-	return rls.Maintenance(ctx, "cortar el acceso de una cuenta toca todas sus organizaciones; cada consulta filtra por sus ids")
+	return rls.Maintenance(ctx, "cortar el acceso de una cuenta toca todas sus organizaciones; cada consulta filtra por sus ids") // idioma: no, registro
 }
 
 // NotifyRevokedRunners avisa a jigd de los runners revocados. Se llama después de la transacción.

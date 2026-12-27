@@ -69,10 +69,26 @@ func (p *peticion) proyectoVer() error {
 	if json.Unmarshal(datos, &x) != nil {
 		return fallo(salidaServidor, "El servidor contestó algo que no se entiende.")
 	}
+	cien := url.Values{"limit": {"100"}}
+	ajustes := slices.Contains(x.Can, "project.settings") // los de revisión solo los lee quien puede cambiarlos
+	conIssues := x.Sections == nil || x.Sections.Issues
+	// Todo lo que se va a mirar, de una vez; el detalle del incidente, después, si el tronco dice que lo hay.
+	var pedidos []lecturaAdelantada
+	for _, ruta := range []string{"/trunk", "/land-status", "/rules", "/contributing", "/protected-markers", "/tree"} {
+		pedidos = append(pedidos, lecturaAdelantada{base + ruta, nil})
+	}
+	if ajustes {
+		pedidos = append(pedidos, lecturaAdelantada{base + "/proposals/settings", nil})
+	}
+	if conIssues {
+		pedidos = append(pedidos, lecturaAdelantada{base + "/issues", cien})
+	}
+	pedidos = append(pedidos, lecturaAdelantada{base + "/proposals", cien}, lecturaAdelantada{base + "/questions", cien})
+	lee := p.aLaVez(pedidos)
 	leido := map[string]any{"project": json.RawMessage(datos)}
 	sinDatos, sinNombres := []string{}, []string{}
 	traer := func(clave, nombre, ruta string, q url.Values, en any) bool {
-		datos, err := p.api(http.MethodGet, base+ruta, q, nil)
+		datos, err := lee(base+ruta, q)
 		if err != nil || json.Unmarshal(datos, en) != nil {
 			sinDatos, sinNombres = append(sinDatos, clave), append(sinNombres, nombre)
 			return false
@@ -132,8 +148,7 @@ func (p *peticion) proyectoVer() error {
 		Dismiss  bool `json:"review_dismiss_on_push"`
 		Min      int  `json:"review_min"`
 	}
-	// Los ajustes de revisión solo los lee quien puede cambiarlos: sin ese permiso no se piden.
-	hayRevision := slices.Contains(x.Can, "project.settings") && traer("review_settings", "los ajustes de revisión", "/proposals/settings", nil, &revision)
+	hayRevision := ajustes && traer("review_settings", "los ajustes de revisión", "/proposals/settings", nil, &revision)
 	var contribuir struct {
 		ProposalsWho          string `json:"proposals_who"`
 		RequiresAcceptedIssue bool   `json:"requires_accepted_issue"`
@@ -155,7 +170,6 @@ func (p *peticion) proyectoVer() error {
 	hayArbol := traer("tree", "los archivos de la raíz", "/tree", nil, &arbol)
 
 	var cuentas []string
-	cien := url.Values{"limit": {"100"}}
 	contar := func(clave, nombre, ruta, estado, uno, varios string) {
 		var pg paginaDeEstados
 		if !traer(clave, nombre, ruta, cien, &pg) {
@@ -169,7 +183,7 @@ func (p *peticion) proyectoVer() error {
 		}
 		cuentas = append(cuentas, abiertos(n, pg.NextCursor != nil && *pg.NextCursor != "", uno, varios))
 	}
-	if x.Sections != nil && !x.Sections.Issues {
+	if !conIssues {
 		cuentas = append(cuentas, "issues apagados")
 	} else {
 		contar("issues", "los issues", "/issues", "", "issue", "issues")

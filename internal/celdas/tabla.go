@@ -8,7 +8,9 @@ import (
 	"strings"
 
 	"jighub/internal/blame"
+	"jighub/internal/idioma"
 	"jighub/internal/tabular"
+	"jighub/internal/textos"
 )
 
 // Topes de la comparación de tablas.
@@ -76,28 +78,41 @@ func cellAt(row []string, i int) string {
 	return ""
 }
 
+// sepName es el nombre de un separador en el idioma de ctx.
+func sepName(ctx context.Context, sep rune) string {
+	switch sep {
+	case '\t':
+		return textos.CodigoEditarSepTab.T(ctx)
+	case ';':
+		return textos.CodigoEditarSepPuntoComa.T(ctx)
+	case '|':
+		return textos.CodigoEditarSepBarra.T(ctx)
+	}
+	return textos.CodigoEditarSepComa.T(ctx)
+}
+
 // Tables compara dos CSV o TSV. nil es «no existe». sep 0 detecta el separador de cada versión.
 func Tables(ctx context.Context, before, after []byte, oldSep, newSep rune) Result {
 	res := Result{Kind: "tabla"}
 	old, err := readTable(before, oldSep)
 	if err != nil {
-		res.Why = "La versión de antes no se puede leer como tabla: " + err.Error() + "."
+		res.Why = textos.CodigoEditarAntesNoTabla.T(say(ctx), idioma.Mensaje(say(ctx), err))
 		return res
 	}
 	cur, err := readTable(after, newSep)
 	if err != nil {
-		res.Why = "La versión de ahora no se puede leer como tabla: " + err.Error() + "."
+		res.Why = textos.CodigoEditarAhoraNoTabla.T(say(ctx), idioma.Mensaje(say(ctx), err))
 		return res
 	}
 	if old.Lenient || cur.Lenient {
-		addNote(&res, "Hay comillas mal cerradas: se leyeron de forma tolerante.")
+		addNote(&res, textos.CodigoEditarComillas.T(say(ctx)))
 	}
 	if len(old.Header) > 0 && len(cur.Header) > 0 && old.Sep != cur.Sep {
-		addNote(&res, "El separador cambió: de "+tabular.SepName(old.Sep)+" a "+tabular.SepName(cur.Sep)+".")
+		addNote(&res, textos.CodigoEditarSeparador.T(say(ctx), sepName(say(ctx), old.Sep), sepName(say(ctx), cur.Sep)))
 	}
 	cols, err := columns(ctx, old, cur)
 	if err != nil {
-		res.Why = "Comparar estas columnas cuesta demasiado."
+		res.Why = textos.CodigoEditarColumnasCaras.T(say(ctx))
 		return res
 	}
 	var common []column
@@ -138,7 +153,7 @@ func Tables(ctx context.Context, before, after []byte, oldSep, newSep rune) Resu
 	}
 	match, err := blame.Match(ctx, a, b)
 	if err != nil {
-		res.Why = "Hay demasiadas diferencias para alinear las filas."
+		res.Why = textos.CodigoEditarNoAlinea.T(say(ctx))
 		return res
 	}
 	// Una fila movida es la que está igual, en las columnas comunes, en otro sitio. Una fila en blanco no identifica nada.
@@ -149,7 +164,7 @@ func Tables(ctx context.Context, before, after []byte, oldSep, newSep rune) Resu
 		}
 		var found bool
 		if moved, found = movedRows(a, b, match, movable, maxMoveRows); !found {
-			addNote(&res, "Hay demasiadas filas distintas para reconocer las movidas: salen como quitadas y añadidas.")
+			addNote(&res, textos.CodigoEditarSinMovidas.T(say(ctx)))
 		}
 	}
 	steps, approx := pairUp(a, b, match, moved, func(i, j, _, _ int) int {
@@ -168,7 +183,7 @@ func Tables(ctx context.Context, before, after []byte, oldSep, newSep rune) Resu
 		return n
 	})
 	if approx {
-		addNote(&res, "Hay tantas diferencias que el alineado de filas es aproximado.")
+		addNote(&res, textos.CodigoEditarAproximado.T(say(ctx)))
 	}
 
 	t := &Table{}
@@ -246,7 +261,7 @@ func Tables(ctx context.Context, before, after []byte, oldSep, newSep rune) Resu
 				pick = append(pick, n)
 			}
 		}
-		addNote(&res, "Se muestran "+strconv.Itoa(len(pick))+" de "+strconv.Itoa(len(cols))+" columnas: la primera y las que cambiaron.")
+		addNote(&res, textos.CodigoEditarColumnasVistas.T(say(ctx), len(pick), len(cols)))
 	}
 	for _, n := range pick {
 		t.Cols = append(t.Cols, header(cols[n]))
@@ -297,19 +312,19 @@ func Tables(ctx context.Context, before, after []byte, oldSep, newSep rune) Resu
 	}
 	total := t.Added + t.Removed + t.Changed + t.Moved
 	if sentChanges < total {
-		addNote(&res, "Se muestran "+strconv.Itoa(sentChanges)+" de "+strconv.Itoa(total)+" filas con cambios. El resto está en Líneas.")
+		addNote(&res, textos.CodigoEditarFilasVistas.T(say(ctx), sentChanges, total))
 	} else if gap > 0 && total > 0 {
 		t.Rows = append(t.Rows, Row{Op: opGap, N: gap})
 	}
 	if long {
-		addNote(&res, "Las celdas largas salen recortadas.")
+		addNote(&res, textos.CodigoEditarCeldasCortadas.T(say(ctx)))
 	}
 	sameCols := true
 	for _, c := range t.Cols {
 		sameCols = sameCols && c.Op == opSame
 	}
 	if total == 0 && sameCols {
-		addNote(&res, "Las filas y las columnas son iguales. Lo que cambió es el formato (comillas, fin de línea o separador): míralo en Líneas.")
+		addNote(&res, textos.CodigoEditarSoloFormatoTab.T(say(ctx)))
 	}
 	return res
 }
@@ -327,7 +342,7 @@ func columns(ctx context.Context, old, cur *tabular.Table) ([]column, error) {
 	}
 	steps, _, err := align(ctx, names(old.Header), names(cur.Header), nil)
 	if err != nil {
-		return nil, errors.New("demasiadas columnas")
+		return nil, errors.New("demasiadas columnas") // idioma: no
 	}
 	var dels, adds []int
 	for _, s := range steps {

@@ -28,11 +28,13 @@ import (
 	"jighub/internal/authz"
 	"jighub/internal/campoerr"
 	"jighub/internal/db"
+	"jighub/internal/idioma"
 	"jighub/internal/jigd"
 	"jighub/internal/purgados"
 	"jighub/internal/quota"
 	"jighub/internal/secretbox"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // Estados de una ejecución.
@@ -73,22 +75,25 @@ const (
 )
 
 // StateLabel es el estado en palabras.
-func StateLabel(state string) string {
+func StateLabel(state string) string { return StateLabelIn(textos.EntregaAES(), state) }
+
+// StateLabelIn es StateLabel en el idioma de ctx.
+func StateLabelIn(ctx context.Context, state string) string {
 	switch state {
 	case RunQueued:
-		return "esperando máquina"
+		return textos.EntregaFRunEsperando.T(ctx)
 	case RunRunning:
-		return "en marcha"
+		return textos.EntregaFRunEnMarcha.T(ctx)
 	case RunOK:
-		return "bien"
+		return textos.EntregaFRunBien.T(ctx)
 	case RunFailed:
-		return "falló"
+		return textos.EntregaFRunFallo.T(ctx)
 	case RunCanceled:
-		return "cancelada"
+		return textos.EntregaFRunCancelada.T(ctx)
 	case RunExpired:
-		return "caducó sin máquina"
+		return textos.EntregaFRunCaducada.T(ctx)
 	case RunLost:
-		return "se perdió la máquina"
+		return textos.EntregaFRunPerdida.T(ctx)
 	}
 	return state
 }
@@ -160,9 +165,13 @@ func NewRuns(c RunsConfig) *Runs {
 
 func invalid(msg string) error   { return &accounts.Error{Kind: accounts.KindInvalid, Msg: msg} }
 func forbidden(msg string) error { return &accounts.Error{Kind: accounts.KindForbidden, Msg: msg} }
-func isInvalid(err error) bool   { return accounts.KindOf(err) == accounts.KindInvalid }
+
+// invalidF y forbiddenF son invalid y forbidden con la frase en los dos idiomas; Msg sigue en español.
+func invalidF(f textos.EntregaAFrase) error   { return textos.EntregaFCon(invalid(f.ES()), f) }
+func forbiddenF(f textos.EntregaAFrase) error { return textos.EntregaFCon(forbidden(f.ES()), f) }
+func isInvalid(err error) bool                { return accounts.KindOf(err) == accounts.KindInvalid }
 func noRun() error {
-	return &accounts.Error{Kind: accounts.KindNotFound, Msg: "Esa ejecución no existe."}
+	return textos.EntregaFFijo(&accounts.Error{Kind: accounts.KindNotFound, Msg: textos.EntregaFRunNoExiste.En(idioma.ES)}, textos.EntregaFRunNoExiste)
 }
 
 func (s *Runs) inTx(ctx context.Context, fn func(q *store.Queries) error) error {
@@ -209,7 +218,7 @@ func ParseTx(v string) (uint64, error) {
 	}
 	n, err := strconv.ParseUint(v, 10, 63)
 	if err != nil || n == 0 {
-		return 0, invalid("El @N es un número de cambio, como 12.")
+		return 0, invalidF(textos.EntregaFRunTxNumero.T)
 	}
 	return n, nil
 }
@@ -217,10 +226,12 @@ func ParseTx(v string) (uint64, error) {
 // List son las últimas ejecuciones del proyecto que cumplen el filtro.
 func (s *Runs) List(ctx context.Context, p store.Project, f Filter) ([]store.TaskRun, error) {
 	if f.State != "" && !slices.Contains(States, f.State) {
-		return nil, campoerr.Con(invalid("El estado es uno de: "+strings.Join(States, ", ")+"."), campoerr.Dato{Field: "state", Allowed: States})
+		return nil, campoerr.Con(invalidF(func(ctx context.Context) string { return textos.EntregaFRunEstados.T(ctx, strings.Join(States, ", ")) }), campoerr.Dato{Field: "state", Allowed: States})
 	}
 	if f.Trigger != "" && !slices.Contains(TriggerFilters, f.Trigger) {
-		return nil, campoerr.Con(invalid("Cómo salió es uno de: "+strings.Join(TriggerFilters, ", ")+"."), campoerr.Dato{Field: "trigger", Allowed: TriggerFilters})
+		return nil, campoerr.Con(invalidF(func(ctx context.Context) string {
+			return textos.EntregaFRunSalidas.T(ctx, strings.Join(TriggerFilters, ", "))
+		}), campoerr.Dato{Field: "trigger", Allowed: TriggerFilters})
 	}
 	return s.q.ListTaskRuns(ctx, store.ListTaskRunsParams{ProjectID: p.ID, Task: f.Task, State: f.State, Kind: f.Trigger,
 		ActorName: strings.TrimPrefix(f.By, "@"), Tx: int64(f.Tx), MaxRows: 100})
@@ -242,7 +253,7 @@ func (s *Runs) Latest(ctx context.Context, p store.Project) (map[string]LastRun,
 		return out, err
 	}
 	for _, r := range rows {
-		out[r.Task] = LastRun{Label: StateLabel(r.State), Tx: uint64(r.Tx), At: r.CreatedAt.Time,
+		out[r.Task] = LastRun{Label: StateLabelIn(ctx, r.State), Tx: uint64(r.Tx), At: r.CreatedAt.Time,
 			URL: "/" + org.Slug + "/" + p.Slug + "/tareas/ejecuciones/" + r.ID.String()}
 	}
 	return out, nil
@@ -267,7 +278,7 @@ type newRun struct {
 }
 
 // errNoNeed es que ya no hace falta crear la ejecución.
-var errNoNeed = errors.New("ya no hace falta")
+var errNoNeed = errors.New("ya no hace falta") // idioma: no, error interno
 
 func (s *Runs) create(ctx context.Context, p store.Project, n newRun, after func(q *store.Queries, run store.TaskRun) error) (store.TaskRun, error) {
 	var run store.TaskRun
@@ -298,7 +309,7 @@ func (s *Runs) create(ctx context.Context, p store.Project, n newRun, after func
 			return err
 		}
 		if waiting >= MaxWaitingRuns {
-			return invalid(fmt.Sprintf("Ya hay %d ejecuciones esperando máquina. Cancela alguna o espera.", MaxWaitingRuns))
+			return invalidF(func(ctx context.Context) string { return textos.EntregaFRunDemasiadas.T(ctx, MaxWaitingRuns) })
 		}
 		// Antes de crearla: si no cabe en la cuota del mes, la transacción se deshace entera.
 		if err := s.Quota.CountRun(ctx, q, p.OrgID, time.Now()); err != nil {
@@ -341,7 +352,7 @@ func supersede(ctx context.Context, q *store.Queries, p store.Project, group str
 			continue
 		}
 		k, err := q.SupersedeTaskRun(ctx, store.SupersedeTaskRunParams{ID: old.ID,
-			Detail: fmt.Sprintf("La sustituyó una más nueva del grupo «%s», sobre @%d.", group, n.tx)})
+			Detail: fmt.Sprintf("La sustituyó una más nueva del grupo «%s», sobre @%d.", group, n.tx)}) // idioma: no (se guarda con la ejecución)
 		if err != nil {
 			return nil, err
 		}
@@ -470,11 +481,11 @@ func (s *Runs) request(ctx context.Context, in Request, trigger string) (store.T
 	var none store.TaskRun
 	p := in.Project
 	if p.ArchivedAt.Valid {
-		return none, invalid("El proyecto está archivado: es de solo lectura.")
+		return none, invalidF(textos.EntregaFRunArchivadoLectura.T)
 	}
 	tip, err := Load(ctx, s.Jig, p.JigdProject, 0)
 	if errors.Is(err, ErrNoSupport) {
-		return none, invalid("El jig de esta instalación todavía no sabe de tareas.")
+		return none, invalidF(textos.EntregaFRunSinTareas.T)
 	}
 	if err != nil {
 		return none, err
@@ -487,16 +498,18 @@ func (s *Runs) request(ctx context.Context, in Request, trigger string) (store.T
 	}
 	d, ok := defs.Find(in.Task)
 	if !ok {
-		return none, invalid(fmt.Sprintf("En @%d no hay ninguna tarea con ese nombre. Las que declara el proyecto: GET …/tasks, «jh tareas» o list_tasks.", defs.Tx))
+		return none, invalidF(func(ctx context.Context) string { return textos.EntregaFRunSinTarea.T(ctx, defs.Tx) })
 	}
-	if err := d.Runnable(); err != nil {
-		return none, invalid("La tarea no se puede ejecutar: " + err.Error() + ".")
+	if cause := d.Runnable(); cause != nil {
+		return none, invalidF(func(ctx context.Context) string {
+			return textos.EntregaFRunNoEjecutable.T(ctx, textos.EntregaAMensaje(ctx, cause))
+		})
 	}
 	if !s.Secrets.CanRun(ctx, in.Actor, p, d) {
 		if d.HasSecrets() {
-			return none, forbidden("Una tarea con secretos la ejecuta una persona que administra el proyecto, con su sesión en la web.")
+			return none, forbiddenF(textos.EntregaFRunSecretos.T)
 		}
-		return none, forbidden("Ejecuta una tarea quien puede entrar cambios en el proyecto.")
+		return none, forbiddenF(textos.EntregaFRunQuienEjecuta.T)
 	}
 	// Sin sesión web no se elige qué corre: solo lo que alguien que administra aceptó.
 	if !person(in.Actor) {
@@ -506,12 +519,12 @@ func (s *Runs) request(ctx context.Context, in Request, trigger string) (store.T
 			if err := s.unaccepted(ctx, p, d, defs.Tx, &in.Actor.ID); err != nil {
 				return none, err
 			}
-			return none, forbidden("Con un token solo se ejecuta una tarea cuya definición aceptó, tal como está, quien administra el proyecto: se acepta en la web, en Tareas.")
+			return none, forbidden("Con un token solo se ejecuta una tarea cuya definición aceptó, tal como está, quien administra el proyecto: se acepta en la web, en Tareas.") // idioma: no (solo con token)
 		}
 	}
 	if old && !s.Secrets.CanAdmin(ctx, in.Actor, p) {
 		if now, ok := tip.Find(d.Name); !ok || now.Fingerprint() != d.Fingerprint() {
-			return none, forbidden(fmt.Sprintf("La definición de @%d ya no es la de la punta: sobre un @N anterior solo la ejecuta quien administra el proyecto.", defs.Tx))
+			return none, forbiddenF(func(ctx context.Context) string { return textos.EntregaFRunDefinicionVieja.T(ctx, defs.Tx) })
 		}
 	}
 	if ok, err := s.Secrets.Accepted(ctx, p.ID, d); err != nil {
@@ -520,7 +533,7 @@ func (s *Runs) request(ctx context.Context, in Request, trigger string) (store.T
 		if err := s.unaccepted(ctx, p, d, defs.Tx, &in.Actor.ID); err != nil {
 			return none, err
 		}
-		return none, invalid("Antes de ejecutarla, alguien que administre el proyecto tiene que aceptar la tarea tal como está definida.")
+		return none, invalidF(textos.EntregaFRunAceptarAntes.T)
 	}
 	// Donde hay secretos, además, el código tiene que ser el que una persona aprobó, lo lance quien lo lance.
 	hold, err := s.Clearance(ctx, p, d, defs.Tx)
@@ -529,11 +542,14 @@ func (s *Runs) request(ctx context.Context, in Request, trigger string) (store.T
 	}
 	if hold.Waiting() {
 		s.held(ctx, p, d, defs.Tx, hold, &in.Actor.ID)
-		return none, forbidden("Espera aprobación. " + hold.Text())
+		return none, forbiddenF(func(ctx context.Context) string { return textos.EntregaFRunEsperaAprobacion.T(ctx) + hold.TextIn(ctx) })
 	}
 	env, err := d.Env(in.Params)
 	if err != nil {
-		return none, invalid("Parámetros: " + err.Error() + ".")
+		cause := err
+		return none, invalidF(func(ctx context.Context) string {
+			return textos.EntregaFRunParametros.T(ctx, textos.EntregaAMensaje(ctx, cause))
+		})
 	}
 	// A mano no se deja esperando algo que nadie ha lanzado: lo que pide tiene que haber salido bien o estar en marcha.
 	if len(d.Needs) > 0 {
@@ -548,7 +564,9 @@ func (s *Runs) request(ctx context.Context, in Request, trigger string) (store.T
 			}
 		}
 		if len(missing) > 0 {
-			return none, invalid(fmt.Sprintf("Antes tiene que salir bien en @%d: %s. Lánzala primero, aguarda a que acabe bien y repite esta.", defs.Tx, strings.Join(missing, ", ")))
+			return none, invalidF(func(ctx context.Context) string {
+				return textos.EntregaFRunPrimero.T(ctx, defs.Tx, strings.Join(missing, ", "))
+			})
 		}
 	}
 	if !person(in.Actor) {
@@ -559,7 +577,7 @@ func (s *Runs) request(ctx context.Context, in Request, trigger string) (store.T
 		}
 		for _, param := range d.Params {
 			if gated && len(param.Options) == 0 && env[param.EnvName()] != param.Default {
-				return none, forbidden(fmt.Sprintf("En un proyecto con secretos en sus máquinas, un token no elige el valor de «%s»: no declara `options`.", param.Name))
+				return none, forbidden(fmt.Sprintf("En un proyecto con secretos en sus máquinas, un token no elige el valor de «%s»: no declara `options`.", param.Name)) // idioma: no (solo con token)
 			}
 		}
 	}
@@ -570,15 +588,15 @@ func (s *Runs) request(ctx context.Context, in Request, trigger string) (store.T
 	// Poner en un entorno algo anterior a lo que hay retira cambios: lo decide una persona.
 	var replaces *int64
 	if d.Environment != "" {
-		why, err := s.barred(ctx, p, d.Environment, in.Actor)
-		if err == nil && why == "" {
-			why, err = s.locked(ctx, p, d.Environment, defs.Tx)
+		why, err := s.barredEntregaB(ctx, p, d.Environment, in.Actor)
+		if err == nil && why == nil {
+			why, err = s.lockedEntregaB(ctx, p, d.Environment, defs.Tx)
 		}
 		if err != nil {
 			return none, err
 		}
-		if why != "" {
-			return none, forbidden(why)
+		if why != nil {
+			return none, forbiddenF(why)
 		}
 		floor, err := s.floor(ctx, p, d.Environment)
 		if err != nil {
@@ -588,7 +606,9 @@ func (s *Runs) request(ctx context.Context, in Request, trigger string) (store.T
 		case defs.Tx >= floor:
 		case person(in.Actor):
 			if in.Retires != floor {
-				return none, forbidden(fmt.Sprintf("Esto retira cambios: en %s está puesto @%d y se pondría @%d. Míralos y repítela desde la página de una ejecución.", d.Environment, floor, defs.Tx))
+				return none, forbiddenF(func(ctx context.Context) string {
+					return textos.EntregaFRunRetira.T(ctx, d.Environment, floor, defs.Tx)
+				})
 			}
 			f := int64(floor)
 			replaces = &f
@@ -596,7 +616,7 @@ func (s *Runs) request(ctx context.Context, in Request, trigger string) (store.T
 			if ok, err := s.retreatApproved(ctx, p, d.Environment, defs.Tx, floor); err != nil {
 				return none, err
 			} else if !ok {
-				return none, forbidden("Espera aprobación. " + retreatText(d.Environment, defs.Tx, floor))
+				return none, forbidden("Espera aprobación. " + retreatText(d.Environment, defs.Tx, floor)) // idioma: no (solo con token)
 			}
 		}
 	}
@@ -673,11 +693,11 @@ func (s *Runs) dispatch(ctx context.Context, p store.Project, run store.TaskRun,
 			return err
 		}
 		if d == nil {
-			return s.finish(ctx, p, run, outcome{state: RunFailed, detail: "La definición de la tarea ya no se puede leer como se pidió."})
+			return s.finish(ctx, p, run, outcome{state: RunFailed, detail: "La definición de la tarea ya no se puede leer como se pidió."}) // idioma: no (se guarda con la ejecución)
 		}
 	}
 	if _, err := d.Env(Values(run)); err != nil {
-		return s.finish(ctx, p, run, outcome{state: RunFailed, detail: "Los parámetros ya no encajan con la tarea."})
+		return s.finish(ctx, p, run, outcome{state: RunFailed, detail: "Los parámetros ya no encajan con la tarea."}) // idioma: no (se guarda con la ejecución)
 	}
 	if !run.DispatchedAt.Valid && len(run.Needs) > 0 {
 		unmet, err := s.Unmet(ctx, p.ID, run.Needs, uint64(run.Tx))
@@ -686,7 +706,7 @@ func (s *Runs) dispatch(ctx context.Context, p store.Project, run store.TaskRun,
 		}
 		for _, n := range unmet {
 			if n.Ran && !n.Alive { // ya no va a salir bien en ese @N: no se deja esperando
-				return s.finish(ctx, p, run, outcome{state: RunCanceled, detail: fmt.Sprintf("«%s» no salió bien en @%d.", n.Task, run.Tx)})
+				return s.finish(ctx, p, run, outcome{state: RunCanceled, detail: fmt.Sprintf("«%s» no salió bien en @%d.", n.Task, run.Tx)}) // idioma: no (se guarda con la ejecución)
 			}
 		}
 		if len(unmet) > 0 {
@@ -824,16 +844,16 @@ func (s *Runs) revoked(ctx context.Context, p store.Project, run store.TaskRun) 
 // revokedAccess es la parte de revoked que mira quién la pidió y qué definición está aceptada.
 func (s *Runs) revokedAccess(ctx context.Context, p store.Project, run store.TaskRun) (string, error) {
 	if p.ArchivedAt.Valid {
-		return "El proyecto está archivado.", nil
+		return "El proyecto está archivado.", nil // idioma: no (se guarda con la ejecución)
 	}
 	if run.TriggerKind != TriggerManual && run.TriggerKind != TriggerRepeat {
 		ok, err := s.Secrets.Approved(ctx, p.ID, run.Task, run.Fingerprint)
 		if err != nil || ok {
 			return "", err
 		}
-		return "Nadie que administre tiene aceptada esta definición: no corre sola.", nil
+		return "Nadie que administre tiene aceptada esta definición: no corre sola.", nil // idioma: no (se guarda con la ejecución)
 	}
-	const gone = "Quien la lanzó ya no puede ejecutarla."
+	const gone = "Quien la lanzó ya no puede ejecutarla." // idioma: no (se guarda con la ejecución)
 	if run.ActorID == nil {
 		return gone, nil
 	}
@@ -866,7 +886,7 @@ func (s *Runs) revokedAccess(ctx context.Context, p store.Project, run store.Tas
 			return "", err
 		}
 		if !ok {
-			return "Nadie que administre tiene aceptada esta definición: un agente no la ejecuta.", nil
+			return "Nadie que administre tiene aceptada esta definición: un agente no la ejecuta.", nil // idioma: no (se guarda con la ejecución)
 		}
 	}
 	if s.Secrets.CanAdmin(ctx, actor, p) {
@@ -880,7 +900,7 @@ func (s *Runs) revokedAccess(ctx context.Context, p store.Project, run store.Tas
 		return "", err
 	}
 	if d, ok := tip.Find(run.Task); !ok || d.Fingerprint() != run.Fingerprint {
-		return "La definición cambió en la punta: la anterior solo la ejecuta quien administra el proyecto.", nil
+		return "La definición cambió en la punta: la anterior solo la ejecuta quien administra el proyecto.", nil // idioma: no (se guarda con la ejecución)
 	}
 	return "", nil
 }
@@ -904,13 +924,13 @@ func refused(err error) (string, bool) {
 	}
 	switch e.Code {
 	case jigd.CodeOutdated, "Unsupported":
-		return "El jig de esta instalación todavía no sabe ejecutar tareas.", true
+		return "El jig de esta instalación todavía no sabe ejecutar tareas.", true // idioma: no (se guarda con la ejecución)
 	case "NotFound":
-		return "jig no encuentra esa tarea en ese @N.", true
+		return "jig no encuentra esa tarea en ese @N.", true // idioma: no (se guarda con la ejecución)
 	case "InvalidArgument":
-		return "jig rechazó la tarea: " + e.Message, true
+		return "jig rechazó la tarea: " + e.Message, true // idioma: no (se guarda con la ejecución)
 	case "Forbidden":
-		return "jig no permitió encolar la tarea.", true
+		return "jig no permitió encolar la tarea.", true // idioma: no (se guarda con la ejecución)
 	}
 	return "", false
 }
@@ -988,7 +1008,7 @@ func (s *Runs) follow(ctx context.Context, p store.Project, run store.TaskRun) e
 	// Preguntar y cortar es cosa de jighub: quién puede pedirlo ya lo decidió él.
 	sys := authz.AsSystem(ctx)
 	if p.ArchivedAt.Valid && !run.CancelAt.Valid { // archivado es de solo lectura: tampoco corre lo que ya estaba pedido
-		if err := s.q.SetTaskRunDetail(ctx, store.SetTaskRunDetailParams{ID: run.ID, Detail: "El proyecto está archivado."}); err != nil {
+		if err := s.q.SetTaskRunDetail(ctx, store.SetTaskRunDetailParams{ID: run.ID, Detail: "El proyecto está archivado."}); err != nil { // idioma: no (se guarda con la ejecución)
 			return err
 		}
 		if _, err := s.q.RequestTaskCancel(ctx, run.ID); err != nil {
@@ -1015,9 +1035,9 @@ func (s *Runs) follow(ctx context.Context, p store.Project, run store.TaskRun) e
 					return err
 				}
 			}
-			why := "Pasaron 24 horas sin que ninguna máquina la tomara."
+			why := "Pasaron 24 horas sin que ninguna máquina la tomara." // idioma: no (se guarda con la ejecución)
 			if !run.DispatchedAt.Valid {
-				why = "Pasaron 24 horas sin que le llegara el turno de salir."
+				why = "Pasaron 24 horas sin que le llegara el turno de salir." // idioma: no (se guarda con la ejecución)
 			}
 			return s.finish(ctx, p, run, outcome{state: RunExpired, detail: why})
 		}
@@ -1028,7 +1048,7 @@ func (s *Runs) follow(ctx context.Context, p store.Project, run store.TaskRun) e
 		if run.CancelAt.Valid {
 			return s.finish(ctx, p, run, outcome{state: RunCanceled})
 		}
-		return s.finish(ctx, p, run, outcome{state: RunLost, detail: "jig ya no conoce el trabajo. No se repite solo: revisa qué quedó hecho antes de lanzarlo otra vez."})
+		return s.finish(ctx, p, run, outcome{state: RunLost, detail: "jig ya no conoce el trabajo. No se repite solo: revisa qué quedó hecho antes de lanzarlo otra vez."}) // idioma: no (se guarda con la ejecución)
 	}
 	if err != nil {
 		return err
@@ -1060,7 +1080,7 @@ func (s *Runs) follow(ctx context.Context, p store.Project, run store.TaskRun) e
 			if run.CancelAt.Valid {
 				return s.finish(ctx, p, run, outcome{state: RunCanceled})
 			}
-			return s.finish(ctx, p, run, outcome{state: RunExpired, detail: "Pasaron 24 horas sin que ninguna máquina la tomara."})
+			return s.finish(ctx, p, run, outcome{state: RunExpired, detail: "Pasaron 24 horas sin que ninguna máquina la tomara."}) // idioma: no (se guarda con la ejecución)
 		}
 	case jigd.JobClaimed:
 		if run.State == RunQueued {
@@ -1080,7 +1100,7 @@ func (s *Runs) follow(ctx context.Context, p store.Project, run store.TaskRun) e
 			o.state = RunOK
 		}
 		if st.TimedOut {
-			o.detail = "Se pasó del tiempo que la tarea tiene."
+			o.detail = "Se pasó del tiempo que la tarea tiene." // idioma: no (se guarda con la ejecución)
 		}
 		if run, err = s.q.GetTaskRun(ctx, run.ID); err != nil { // con lo que se entregó
 			return err
@@ -1093,11 +1113,11 @@ func (s *Runs) follow(ctx context.Context, p store.Project, run store.TaskRun) e
 		}
 		return s.finish(ctx, p, run, o)
 	case jigd.JobLost:
-		return s.finish(ctx, p, run, outcome{state: RunLost, detail: "La máquina dejó de responder. No se repite sola: revisa qué quedó hecho antes de lanzarla otra vez."})
+		return s.finish(ctx, p, run, outcome{state: RunLost, detail: "La máquina dejó de responder. No se repite sola: revisa qué quedó hecho antes de lanzarla otra vez."}) // idioma: no (se guarda con la ejecución)
 	case jigd.JobCanceled:
 		o := outcome{state: RunCanceled}
 		if !run.CancelAt.Valid { // nadie lo pidió aquí: el proyecto cambió de organización o se volvió a crear
-			o.detail = "jig canceló el trabajo: el proyecto cambió en jig mientras esperaba."
+			o.detail = "jig canceló el trabajo: el proyecto cambió en jig mientras esperaba." // idioma: no (se guarda con la ejecución)
 		}
 		return s.finish(ctx, p, run, o)
 	}
@@ -1141,10 +1161,10 @@ func (s *Runs) Cancel(ctx context.Context, p store.Project, actor authz.Actor, i
 		return err
 	}
 	if !s.MayCancel(ctx, p, actor, run) {
-		return forbidden("Cancela una ejecución quien la lanzó o quien administra el proyecto.")
+		return forbiddenF(textos.EntregaFRunQuienCancela.T)
 	}
 	if !Active(run.State) {
-		return invalid("Esa ejecución ya terminó.")
+		return invalidF(textos.EntregaFRunTerminada.T)
 	}
 	err = s.inTx(ctx, func(q *store.Queries) error {
 		n, err := q.RequestTaskCancel(ctx, run.ID)
@@ -1194,11 +1214,11 @@ func (s *Runs) Delete(ctx context.Context, p store.Project, actor authz.Actor, i
 	}
 	// También con un token de una persona (la API, «jh»): lo que no vale es un agente.
 	if !actor.IsHuman() || !s.Authz.Can(ctx, actor, authz.ProjectSettings, authz.ProjectRes(p)) {
-		return forbidden("Borra una ejecución una persona que administra el proyecto.")
+		return forbiddenF(textos.EntregaFRunQuienBorra.T)
 	}
-	const alive = "Antes de borrarla tiene que terminar: cancélala y espera."
+	alive := textos.EntregaFRunAntesDeBorrar.T
 	if Active(run.State) {
-		return invalid(alive)
+		return invalidF(alive)
 	}
 	err = s.inTx(ctx, func(q *store.Queries) error {
 		n, err := q.DeleteTaskRun(ctx, store.DeleteTaskRunParams{ID: run.ID, ProjectID: p.ID})
@@ -1206,7 +1226,7 @@ func (s *Runs) Delete(ctx context.Context, p store.Project, actor authz.Actor, i
 			return err
 		}
 		if n == 0 {
-			return invalid(alive)
+			return invalidF(alive)
 		}
 		if err := audit.Write(ctx, q, runEvent(p, actor, audit.TaskRunDeleted, run, ip)); err != nil {
 			return err

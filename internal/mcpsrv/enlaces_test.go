@@ -10,7 +10,7 @@ func init() {
 
 // list_citations solo lee.
 func init() {
-	herramientas["list_citations"] = herramientas["list_boards"]
+	herramientas["list_citations"] = herramientas["list_labels"]
 	h := herramientas["list_citations"]
 	h.args = []map[string]any{{"project": "a/b", "change": 3}, {"project": "a/b", "issue": 1}, {"project": "a/b", "proposal": 2}}
 	herramientas["list_citations"] = h

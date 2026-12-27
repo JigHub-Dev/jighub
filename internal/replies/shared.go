@@ -15,17 +15,19 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"jighub/internal/authz"
+	"jighub/internal/idioma"
 	"jighub/internal/papelera"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // MaxShared es cuántas plantillas puede tener un proyecto, y también cada organización.
 const MaxShared = 100
 
 var (
-	ErrSharedTaken    = errors.New("ya hay una plantilla con ese título")
-	ErrSharedLimit    = errors.New("se llegó al máximo de 100 plantillas: borra alguna para crear otra")
-	ErrSharedNotFound = errors.New("esa plantilla no existe")
+	ErrSharedTaken    = idioma.NuevoError(textos.ProyectoBaseBPlantillaRepetida)
+	ErrSharedLimit    = idioma.NuevoError(textos.ProyectoBaseBPlantillaTope)
+	ErrSharedNotFound = idioma.NuevoError(textos.ProyectoBaseBPlantillaNoExiste)
 )
 
 // Shared es una plantilla compartida. Project dice si es del proyecto (si no, de la organización).

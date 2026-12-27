@@ -28,7 +28,7 @@ func (s *Server) resumenDeLicencia(ctx context.Context, p store.Project, tx uint
 	if err != nil || r.Nivel != licencia.Exacta {
 		return nil
 	}
-	resumen, ok := licencia.Resume(r.SPDX)
+	resumen, ok := licencia.Resume(ctx, r.SPDX)
 	if !ok {
 		return nil
 	}

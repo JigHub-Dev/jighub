@@ -3,8 +3,44 @@ package terminal
 import (
 	"net/http"
 	"net/url"
+	"regexp"
 	"strings"
 )
+
+var reOrg = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
+
+// enteros pone en cuerpo, como número, las opciones que se hayan dado.
+func (p *peticion) enteros(cuerpo map[string]any, pares ...[2]string) error {
+	for _, par := range pares {
+		if v, ok := p.valores[par[0]]; ok {
+			n, err := numero(v, "--"+par[0])
+			if err != nil {
+				return err
+			}
+			cuerpo[par[1]] = n
+		}
+	}
+	return nil
+}
+
+// dados pone en cuerpo las opciones que se hayan dado.
+func (p *peticion) dados(cuerpo map[string]any, pares ...[2]string) {
+	for _, par := range pares {
+		if v, ok := p.valores[par[0]]; ok {
+			cuerpo[par[1]] = v
+		}
+	}
+}
+
+func separados(s string) []string {
+	out := []string{}
+	for _, x := range strings.Split(s, ",") {
+		if x = strings.TrimSpace(x); x != "" {
+			out = append(out, x)
+		}
+	}
+	return out
+}
 
 // ---- lo que una organización pone a sus proyectos ----
 

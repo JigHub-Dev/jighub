@@ -4,6 +4,7 @@ package web
 // es SVG armado en el servidor, sin guiones (internal/searchwatch/evolucion.go, docs/diseno/BUSQUEDAS-GUARDADAS.md).
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/http"
@@ -17,6 +18,7 @@ import (
 	"jighub/internal/authz"
 	"jighub/internal/searchwatch"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 )
 
@@ -31,9 +33,9 @@ func (s *Server) savedSearchEvolution(w http.ResponseWriter, r *http.Request, u 
 	if !ok {
 		return
 	}
-	vm := vbase.EvolutionVM{ID: e.Search.ID.String(), Title: e.Search.Title(), Summary: e.Summary(), Sampleable: e.Sampleable, Sampling: e.Sampling,
-		Page: s.liteUser(w, r, &u, "inicio", "Evolución de una búsqueda", vbase.Crumb{Label: "Buscar", Href: "/buscar"},
-			vbase.Crumb{Label: "Guardadas", Href: "/ajustes/busquedas"}, vbase.Crumb{Label: "Evolución"})}
+	vm := vbase.EvolutionVM{ID: e.Search.ID.String(), Title: e.Search.Title(), Summary: e.SummaryIn(r.Context()), Sampleable: e.Sampleable, Sampling: e.Sampling,
+		Page: s.liteUser(w, r, &u, "inicio", textos.CodigoBuscaEvolutionTitle.T(r.Context()), vbase.Crumb{Label: textos.ComunBuscar.T(r.Context()), Href: "/buscar"},
+			vbase.Crumb{Label: textos.CodigoBuscaSaved.T(r.Context()), Href: "/ajustes/busquedas"}, vbase.Crumb{Label: textos.CodigoBuscaEvolution.T(r.Context())})}
 	if e.Goal != nil {
 		vm.Goal = strconv.Itoa(*e.Goal)
 	}
@@ -47,10 +49,14 @@ func (s *Server) savedSearchEvolution(w http.ResponseWriter, r *http.Request, u 
 		case len(vm.Series) >= evolutionCharts:
 			vm.More++
 		default:
-			vm.Series = append(vm.Series, evolutionSeriesOf(x, e.Goal))
+			vm.Series = append(vm.Series, evolutionSeriesOf(r.Context(), x, e.Goal))
 		}
 	}
+	zeros := len(vm.Zero)
 	vm.Zero = shortNames(vm.Zero, evolutionZeros)
+	if zeros > evolutionZeros {
+		vm.Zero[len(vm.Zero)-1] = textos.CodigoBuscaAndMore.T(r.Context(), zeros-evolutionZeros)
+	}
 	s.render(w, r, http.StatusOK, vbase.SavedSearchEvolutionView(vm))
 }
 
@@ -59,19 +65,19 @@ func shortNames(list []string, n int) []string {
 	if len(list) <= n {
 		return list
 	}
-	return append(slices.Clip(list[:n]), "y "+strconv.Itoa(len(list)-n)+" más")
+	return append(slices.Clip(list[:n]), "y "+strconv.Itoa(len(list)-n)+" más") // idioma: no
 }
 
-func evolutionSeriesOf(x searchwatch.Series, goal *int) vbase.EvolutionSeries {
+func evolutionSeriesOf(ctx context.Context, x searchwatch.Series, goal *int) vbase.EvolutionSeries {
 	last := x.Last()
-	now := vbase.Plural(last.Lines, "línea", "líneas") + " en " + vbase.Plural(last.Files, "archivo", "archivos")
+	now := textos.CodigoBuscaInFiles.T(ctx, textos.CodigoBuscaLines.T(ctx, last.Lines), textos.CodigoBuscaFiles.T(ctx, last.Files))
 	if last.Partial {
-		now = "al menos " + now
+		now = textos.CodigoBuscaAtLeast.T(ctx, now)
 	}
 	if seen := max(x.SeenTx, last.Tx); seen > 0 {
-		now += ", mirado hasta @" + strconv.FormatUint(seen, 10)
+		now += textos.CodigoBuscaSeenUpTo.T(ctx, seen)
 	}
-	out := vbase.EvolutionSeries{Project: x.Project, Href: "/" + x.Project, Now: now, SVG: evolutionSVG(x, goal)}
+	out := vbase.EvolutionSeries{Project: x.Project, Href: "/" + x.Project, Now: now, SVG: evolutionSVG(ctx, x, goal)}
 	rows := slices.Clone(x.Points)
 	slices.Reverse(rows)
 	if len(rows) > evolutionRows {
@@ -82,7 +88,7 @@ func evolutionSeriesOf(x searchwatch.Series, goal *int) vbase.EvolutionSeries {
 }
 
 // evolutionSVG dibuja las líneas coincidentes a lo largo de los @N, en escalones: una cifra vale hasta que cambia.
-func evolutionSVG(x searchwatch.Series, goal *int) string {
+func evolutionSVG(ctx context.Context, x searchwatch.Series, goal *int) string {
 	if len(x.Points) == 0 {
 		return ""
 	}
@@ -109,12 +115,12 @@ func evolutionSVG(x searchwatch.Series, goal *int) string {
 
 	var out, line strings.Builder
 	fmt.Fprintf(&out, `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 %d %d" width="100%%" role="img" aria-label="%s">`, width, height,
-		svgText(fmt.Sprintf("Coincidencias en %s: de %d en @%d a %d en @%d. La tabla dice lo mismo.",
-			x.Project, x.Points[0].Lines, first, x.Last().Lines, last)))
+		svgText(textos.CodigoBuscaMatchesIn.T(ctx, x.Project)+textos.CodigoBuscaFromTo.T(ctx,
+			textos.CodigoBuscaAtChange.T(ctx, x.Points[0].Lines, first), textos.CodigoBuscaAtChange.T(ctx, x.Last().Lines, last))))
 	fmt.Fprintf(&out, `<path d="M%d %dV%dH%d" fill="none" stroke="currentColor" stroke-opacity="0.3"></path>`, left, top, height-bottom, width-right)
 	if goal != nil {
-		fmt.Fprintf(&out, `<path d="M%d %dH%d" fill="none" stroke="currentColor" stroke-dasharray="4 4" stroke-opacity="0.6"><title>Meta: %d</title></path>`,
-			left, py(*goal), width-right, *goal)
+		fmt.Fprintf(&out, `<path d="M%d %dH%d" fill="none" stroke="currentColor" stroke-dasharray="4 4" stroke-opacity="0.6"><title>%s</title></path>`,
+			left, py(*goal), width-right, svgText(textos.CodigoBuscaGoalTitle.T(ctx, *goal)))
 	}
 	for i, c := range x.Points {
 		if i == 0 {
@@ -129,7 +135,7 @@ func evolutionSVG(x searchwatch.Series, goal *int) string {
 		fmt.Fprintf(&out, `<circle cx="%d" cy="%d" r="3" fill="currentColor"><title>@%d: %d</title></circle>`, px(c.Tx), py(c.Lines), c.Tx, c.Lines)
 	}
 	text := func(tx, ty int, anchor, s string) {
-		fmt.Fprintf(&out, `<text x="%d" y="%d" text-anchor="%s" font-size="11" fill="currentColor">%s</text>`, tx, ty, anchor, svgText(s))
+		fmt.Fprintf(&out, `<text x="%d" y="%d" text-anchor="%s" font-size="11" fill="currentColor">%s</text>`, tx, ty, anchor, svgText(s)) // idioma: no
 	}
 	text(left-6, top+4, "end", strconv.Itoa(high))
 	text(left-6, height-bottom+4, "end", "0")
@@ -160,14 +166,14 @@ func (s *Server) evolutionOf(w http.ResponseWriter, r *http.Request, u store.Use
 func (s *Server) evolutionFail(w http.ResponseWriter, r *http.Request, err error) {
 	switch {
 	case errors.Is(err, searchwatch.ErrNotFound):
-		s.fail(w, r, http.StatusNotFound, "No existe", searchwatch.ErrNotFound.Error())
+		s.fail(w, r, http.StatusNotFound, textos.CodigoBuscaNotFoundHead.T(r.Context()), searchwatch.Mensaje(r.Context(), searchwatch.ErrNotFound))
 	case errors.Is(err, searchwatch.ErrGoal), errors.Is(err, searchwatch.ErrSampleScope), errors.Is(err, searchwatch.ErrSampleFrom):
-		s.fail(w, r, http.StatusUnprocessableEntity, "No se puede", err.Error())
+		s.fail(w, r, http.StatusUnprocessableEntity, textos.CodigoBuscaNotPossible.T(r.Context()), searchwatch.Mensaje(r.Context(), err))
 	case errors.Is(err, searchwatch.ErrSampling), errors.Is(err, searchwatch.ErrSampleOff), errors.Is(err, searchwatch.ErrSampleRegex):
-		s.fail(w, r, http.StatusConflict, "No se puede", err.Error())
+		s.fail(w, r, http.StatusConflict, textos.CodigoBuscaNotPossible.T(r.Context()), searchwatch.Mensaje(r.Context(), err))
 	default:
 		s.logErr(r, err)
-		s.fail(w, r, http.StatusServiceUnavailable, "No se pudo completar", "Vuelve a intentarlo en unos segundos.")
+		s.fail(w, r, http.StatusServiceUnavailable, textos.CodigoBuscaNotCompleted.T(r.Context()), textos.CodigoBuscaRetryShortly.T(r.Context()))
 	}
 }
 
@@ -178,7 +184,7 @@ func (s *Server) savedSearchCSV(w http.ResponseWriter, r *http.Request, u store.
 	}
 	h := w.Header()
 	h.Set("Content-Type", "text/csv; charset=utf-8")
-	h.Set("Content-Disposition", `attachment; filename="busqueda-`+e.Search.ID.String()+`.csv"`)
+	h.Set("Content-Disposition", `attachment; filename="busqueda-`+e.Search.ID.String()+`.csv"`) // idioma: no
 	h.Set("Cache-Control", "no-store")
 	if err := e.CSV(w); err != nil {
 		s.logErr(r, err)
@@ -195,9 +201,9 @@ func (s *Server) savedSearchGoal(w http.ResponseWriter, r *http.Request, u store
 			}
 			goal = &n
 		}
-		said := "Meta quitada."
+		said := textos.CodigoBuscaGoalRemoved.T(r.Context())
 		if goal != nil {
-			said = "Meta guardada. Te avisaremos si las coincidencias de un proyecto suben."
+			said = textos.CodigoBuscaGoalSaved.T(r.Context())
 		}
 		return said, s.searchWatches().SetGoal(r.Context(), u.ID, id, goal)
 	})
@@ -214,7 +220,7 @@ func (s *Server) savedSearchSample(w http.ResponseWriter, r *http.Request, u sto
 			since = n
 		}
 		n, err := s.searchWatches().Sample(r.Context(), authz.ActorOf(u), u.ID, id, since)
-		return "Pedida: se contarán " + strconv.Itoa(n) + " cambios anteriores en los próximos minutos.", err
+		return textos.CodigoBuscaSampleAsked.T(r.Context(), n), err
 	})
 }
 
@@ -222,7 +228,7 @@ func (s *Server) savedSearchSample(w http.ResponseWriter, r *http.Request, u sto
 func (s *Server) evolutionPost(w http.ResponseWriter, r *http.Request, do func(uuid.UUID) (string, error)) {
 	r.Body = http.MaxBytesReader(w, r.Body, 4<<10)
 	if err := r.ParseForm(); err != nil {
-		s.fail(w, r, http.StatusBadRequest, "No entendimos ese formulario", "Recarga la página e inténtalo otra vez.")
+		s.fail(w, r, http.StatusBadRequest, textos.CodigoBuscaBadForm.T(r.Context()), textos.CodigoBuscaReloadRetry.T(r.Context()))
 		return
 	}
 	id, err := uuid.Parse(r.PathValue("id"))

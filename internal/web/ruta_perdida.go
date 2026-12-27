@@ -5,13 +5,13 @@ package web
 import (
 	"context"
 	"net/http"
-	"strconv"
 	"strings"
 	"time"
 
 	"jighub/internal/jigd"
 	"jighub/internal/rutaperdida"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/ui"
 	"jighub/internal/web/vistas/vbase"
 )
@@ -20,11 +20,11 @@ import (
 const lostBudget = 3 * time.Second
 
 func (s *Server) lostPath(ctx context.Context, w http.ResponseWriter, r *http.Request, p store.Project, l vbase.CodeLinks, tx uint64, rel string, dir bool) {
-	head := "Ese archivo no existe en @"
-	detail := "Pudo crearse después o borrarse antes. Mira su historia para saber en qué @N estuvo."
+	head := textos.ProyectoVariosNoExisteArchivo.T(ctx, tx)
+	detail := textos.ProyectoVariosNoExisteArchivoMira.T(ctx)
 	if dir {
-		head = "Esa carpeta no existe en @"
-		detail = "Puede que se creara o se borrara en otro cambio. Mira la historia de la ruta o vuelve a la raíz."
+		head = textos.ProyectoVariosNoExisteCarpeta.T(ctx, tx)
+		detail = textos.ProyectoVariosNoExisteCarpetaMira.T(ctx)
 	}
 	var found rutaperdida.Found
 	cctx, cancel := context.WithTimeout(ctx, lostBudget)
@@ -33,11 +33,11 @@ func (s *Server) lostPath(ctx context.Context, w http.ResponseWriter, r *http.Re
 	if l.Trunk != "" || s.ensurePaths(cctx, p, tx) {
 		found = s.whatBecameOf(cctx, p, l.Trunk, rel, tx)
 	}
-	if say := found.Explain(); say != "" {
+	if say := found.ExplainIn(ctx); say != "" {
 		detail = say
 	}
-	vm := s.errorVM(r, http.StatusNotFound, head+strconv.FormatUint(tx, 10), detail, "")
-	vm.Links = lostLinks(l, rel, dir, found)
+	vm := s.errorVM(r, http.StatusNotFound, head, detail, "")
+	vm.Links = lostLinks(ctx, l, rel, dir, found)
 	s.renderError(w, r, vm)
 }
 
@@ -58,7 +58,7 @@ func (s *Server) whatBecameOf(ctx context.Context, p store.Project, trunk, rel s
 }
 
 // lostLinks son las salidas de un «no está»: donde está ahora, como estaba, el cambio que lo quitó, los parecidos y la historia.
-func lostLinks(l vbase.CodeLinks, rel string, dir bool, f rutaperdida.Found) []vbase.ErrLink {
+func lostLinks(ctx context.Context, l vbase.CodeLinks, rel string, dir bool, f rutaperdida.Found) []vbase.ErrLink {
 	open := func(in vbase.CodeLinks, p string) string {
 		if dir {
 			return in.Tree(p)
@@ -67,20 +67,20 @@ func lostLinks(l vbase.CodeLinks, rel string, dir bool, f rutaperdida.Found) []v
 	}
 	var out []vbase.ErrLink
 	if f.MovedTo != "" {
-		out = append(out, vbase.ErrLink{Label: "Ir a " + f.MovedTo, Href: open(l, f.MovedTo)})
+		out = append(out, vbase.ErrLink{Label: textos.ProyectoVariosIrA.T(ctx, f.MovedTo), Href: open(l, f.MovedTo)})
 	}
 	if f.RemovedIn > 1 {
 		before := vbase.CodeLinks{Base: l.Base, Trunk: l.Trunk, Tx: f.RemovedIn - 1}
-		out = append(out, vbase.ErrLink{Label: "Ver como estaba en " + vbase.At(before.Tx), Href: open(before, rel)},
-			vbase.ErrLink{Label: "Ver el cambio " + vbase.At(f.RemovedIn), Href: changeHref(l, f.RemovedIn)})
+		out = append(out, vbase.ErrLink{Label: textos.ProyectoVariosVerComoEstaba.T(ctx, vbase.At(before.Tx)), Href: open(before, rel)},
+			vbase.ErrLink{Label: textos.ProyectoVariosVerElCambio.T(ctx, vbase.At(f.RemovedIn)), Href: changeHref(l, f.RemovedIn)})
 	}
 	if f.AddedIn > 0 {
-		out = append(out, vbase.ErrLink{Label: "Verlo en " + vbase.At(f.AddedIn), Href: open(vbase.CodeLinks{Base: l.Base, Trunk: l.Trunk, Tx: f.AddedIn}, rel)})
+		out = append(out, vbase.ErrLink{Label: textos.ProyectoVariosVerloEn.T(ctx, vbase.At(f.AddedIn)), Href: open(vbase.CodeLinks{Base: l.Base, Trunk: l.Trunk, Tx: f.AddedIn}, rel)})
 	}
 	for _, p := range f.Similar {
 		out = append(out, vbase.ErrLink{Label: p, Href: l.File(p)})
 	}
-	return append(out, vbase.ErrLink{Label: "Historia de esta ruta", Href: l.History(rel)})
+	return append(out, vbase.ErrLink{Label: textos.ProyectoVariosHistoriaRuta.T(ctx), Href: l.History(rel)})
 }
 
 // changeHref es el enlace a un cambio del tronco que se mira (ProjectRef.TxHref).
@@ -100,7 +100,7 @@ func (s *Server) lostRaw(ctx context.Context, w http.ResponseWriter, r *http.Req
 	if _, err := s.catMemo(ctx, ref.Project, tx, rel); !jigd.IsNotFound(err) {
 		return false
 	}
-	pg, err := s.projectPage(ctx, ref, u, "codigo", "Código")
+	pg, err := s.projectPage(ctx, ref, u, "codigo", textos.ComunCodigo.T(ctx))
 	if err != nil || tx == 0 || tx > pg.Status.Tip {
 		return false
 	}

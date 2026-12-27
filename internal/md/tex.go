@@ -60,7 +60,7 @@ func newTexVM() (*texVM, error) {
 	}
 	fn, ok := goja.AssertFunction(rt.Get("jighubTex"))
 	if !ok {
-		return nil, errors.New("temml no cargó")
+		return nil, errors.New("temml no cargó") // idioma: no: registro
 	}
 	return &texVM{rt: rt, fn: fn}, nil
 }
@@ -81,7 +81,7 @@ func runTemml(tex string, display bool) (out string, transient bool) {
 		}
 		slot = vm
 	}
-	timer := time.AfterFunc(texTimeout, func() { slot.rt.Interrupt("fórmula demasiado lenta") })
+	timer := time.AfterFunc(texTimeout, func() { slot.rt.Interrupt("fórmula demasiado lenta") }) // idioma: no: registro
 	v, err := slot.fn(goja.Undefined(), slot.rt.ToValue(tex), slot.rt.ToValue(display))
 	if !timer.Stop() {
 		// El aviso de interrupción puede estar llegando: ese intérprete no se vuelve a usar.

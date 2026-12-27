@@ -1,6 +1,7 @@
 package vrevision
 
 import (
+	"jighub/internal/textos"
 	"jighub/internal/web/ui"
 	"jighub/internal/web/vistas/vbase"
 )
@@ -12,34 +13,34 @@ templ StallView(vm StallVM) {
 		<div class="pagina">
 			<header class="pagina-cab">
 				<div>
-					<h1>Ajustes de { vm.PS.Ref.Project.Name }</h1>
-					<p>Tu rol aquí: { vm.PS.MyRole.Label() }.</p>
+					<h1>{ textos.RevisionAgentesAtascoAjustesDe.T(ctx, vm.PS.Ref.Project.Name) }</h1>
+					<p>{ textos.RevisionAgentesAtascoTuRol.T(ctx, vm.PS.MyRole.Label()) }</p>
 				</div>
 			</header>
 			@vbase.ProjSettingsTabs(vm.PS)
 			<section class="seccion" aria-labelledby="at-t">
-				<h2 id="at-t">Alertas de atasco</h2>
+				<h2 id="at-t">{ textos.RevisionAgentesAtascoTitulo.T(ctx) }</h2>
 				<p class="mut">
-					jighub mira cada 5 minutos y avisa una vez, a quienes administran y a quien responde por los agentes afectados, cuando el
-					<a href={ templ.SafeURL(vm.PS.Ref.Base() + "/enjambre") }>enjambre</a> se atasca. La alerta se cierra sola cuando pasa.
+					{ textos.RevisionAgentesAtascoExplica.T(ctx) }
+					<a href={ templ.SafeURL(vm.PS.Ref.Base() + "/enjambre") }>{ textos.RevisionAgentesAtascoEnjambre.T(ctx) }</a> { textos.RevisionAgentesAtascoSeCierra.T(ctx) }
 					if vm.Checked != "" {
-						Última comprobación: { vm.Checked }.
+						{ textos.RevisionAgentesAtascoUltima.T(ctx, vm.Checked) }
 					} else {
-						Todavía no se ha comprobado este proyecto.
+						{ textos.RevisionAgentesAtascoSinComprobar.T(ctx) }
 					}
 				</p>
 				if len(vm.Alerts) == 0 {
-					<p class="mut">No ha habido ninguna.</p>
+					<p class="mut">{ textos.RevisionAgentesAtascoNinguna.T(ctx) }</p>
 				} else {
 					<ul class="lista-agentes" role="list">
 						for _, a := range vm.Alerts {
 							<li>
 								<div class="agente-fila">
 									if a.ClosedAt.Valid {
-										@ui.PillIcon("neutro", "circle-check", "pasó")
+										@ui.PillIcon("neutro", "circle-check", textos.RevisionAgentesAtascoPaso.T(ctx))
 										@ui.TimeEl(a.ClosedAt.Time)
 									} else {
-										@ui.PillIcon("aviso", "triangle-alert", "abierta")
+										@ui.PillIcon("aviso", "triangle-alert", textos.RevisionAgentesAtascoAbierta.T(ctx))
 										@ui.TimeEl(a.SinceAt.Time)
 									}
 									<a href={ templ.SafeURL(vm.PS.Ref.Base() + a.Path) }>{ a.Title }</a>
@@ -53,8 +54,8 @@ templ StallView(vm StallVM) {
 				}
 			</section>
 			<section class="seccion" aria-labelledby="au-t">
-				<h2 id="au-t">Umbrales</h2>
-				<p><a href={ templ.SafeURL(vm.PS.Ref.Base() + "/ajustes/copiar-enjambre") }>Copiar los ajustes del enjambre de otro proyecto</a></p>
+				<h2 id="au-t">{ textos.RevisionAgentesAtascoUmbrales.T(ctx) }</h2>
+				<p><a href={ templ.SafeURL(vm.PS.Ref.Base() + "/ajustes/copiar-enjambre") }>{ textos.RevisionAgentesAtascoCopiar.T(ctx) }</a></p>
 				if vm.Alert != "" {
 					<p class="prop-alerta" role="alert">@ui.Icon("triangle-alert")<span>{ vm.Alert }</span></p>
 				}
@@ -67,7 +68,7 @@ templ StallView(vm StallVM) {
 						</div>
 					}
 					<div class="form-acciones">
-						@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Guardar", Type: "submit"})
+						@ui.Button(ui.ButtonProps{Variant: "primario", Label: textos.ComunGuardar.T(ctx), Type: "submit"})
 					</div>
 				</form>
 			</section>

@@ -14,6 +14,7 @@ import (
 	"jighub/internal/conv"
 	"jighub/internal/issues"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 )
 
@@ -21,17 +22,13 @@ import (
 // transferencia. Servicio: internal/issues (link.go, transfer.go). Guía: docs/ISSUES.md.
 
 func init() {
-	for k, v := range map[string][2]string{
-		"issue-transferido":        {"ok", "Issue transferido. El de aquí quedó cerrado como «no se hará» y su dirección lleva al nuevo."},
-		"issue-transfer-mismo":     {"aviso", "Elige otro proyecto: el issue ya está en este."},
-		"issue-transfer-proyecto":  {"aviso", "Ese proyecto no existe en la organización o está archivado."},
-		"issue-transfer-hecho":     {"aviso", "Ese issue ya se transfirió a otro proyecto."},
-		"issue-transfer-cambio":    {"aviso", "El issue cambió mientras se transfería. Inténtalo otra vez."},
-		"issue-transfer-permiso":   {"aviso", "Para transferir un issue necesitas poder entrar cambios (triaje) en los dos proyectos."},
-		"issue-transfer-sin-valor": {"aviso", "Elige a qué proyecto se transfiere."},
-	} {
-		flashTexts[k] = v
-	}
+	avisoDeIssues("issue-transferido", "ok", textos.IssuesNAvisoIssueTransferido)
+	avisoDeIssues("issue-transfer-mismo", "aviso", textos.IssuesNAvisoIssueTransferMismo)
+	avisoDeIssues("issue-transfer-proyecto", "aviso", textos.IssuesNAvisoIssueTransferProyecto)
+	avisoDeIssues("issue-transfer-hecho", "aviso", textos.IssuesNAvisoIssueTransferHecho)
+	avisoDeIssues("issue-transfer-cambio", "aviso", textos.IssuesNAvisoIssueTransferCambio)
+	avisoDeIssues("issue-transfer-permiso", "aviso", textos.IssuesNAvisoIssueTransferPermiso)
+	avisoDeIssues("issue-transfer-sin-valor", "aviso", textos.IssuesNAvisoIssueTransferSinValor)
 }
 
 // withReadable pone en el contexto de la petición qué proyectos puede leer quien mira (conv.WithReadable): sin eso, una referencia
@@ -44,17 +41,19 @@ func (s *Server) withReadable(r *http.Request, u *store.User) *http.Request {
 	var mu sync.Mutex
 	known := map[uuid.UUID]bool{}
 	f := func(ctx context.Context, id uuid.UUID) bool {
-		mu.Lock()
-		defer mu.Unlock()
-		if v, ok := known[id]; ok {
+		mu.Lock() // nunca mientras se consulta: con db.Juntas la otra lectura se quedaría esperando
+		v, ok := known[id]
+		mu.Unlock()
+		if ok {
 			return v
 		}
-		ok := false
 		if p, err := s.q.ProjectByID(ctx, id); err == nil {
-			ok = s.authz.Can(ctx, actor, authz.ProjectRead, authz.ProjectRes(p))
+			v = s.authz.Can(ctx, actor, authz.ProjectRead, authz.ProjectRes(p))
 		}
-		known[id] = ok
-		return ok
+		mu.Lock()
+		known[id] = v
+		mu.Unlock()
+		return v
 	}
 	return s.withMember(r.WithContext(conv.WithReadable(r.Context(), f)), u)
 }
@@ -78,15 +77,31 @@ func (s *Server) transferTargets(ctx context.Context, ref vbase.ProjectRef, u *s
 	if err != nil {
 		return nil
 	}
-	var out []vbase.TransferTarget
+	var candidates []store.Project
 	for _, p := range all {
-		if p.OrgID != ref.Org.ID || p.ID == ref.Project.ID || p.ArchivedAt.Valid || p.IssuesOff {
-			continue
+		if p.OrgID == ref.Org.ID && p.ID != ref.Project.ID && !p.ArchivedAt.Valid && !p.IssuesOff {
+			candidates = append(candidates, p)
 		}
-		if !s.can(ctx, u, authz.ProjectLand, vbase.ProjectRef{Org: ref.Org, Project: p}) {
-			continue
+	}
+	actor, ok := ctxActor(ctx)
+	if !ok {
+		actor = actorOf(u)
+	}
+	// Con varios, sus roles se leen de una vez (authz.Tanda); si eso falla, se pregunta por cada uno. A quien es dueño de la
+	// organización no se le mira proyecto por proyecto: la tanda serían dos consultas de más.
+	az := s.authz
+	if len(candidates) > 1 {
+		if role, err := s.authz.OrgRole(ctx, actor, ref.Org.ID); err != nil || role != authz.RoleOwner {
+			if batch, err := s.authz.Tanda(ctx, actor.ID, candidates); err == nil {
+				az = batch
+			}
 		}
-		out = append(out, vbase.TransferTarget{Slug: p.Slug, Name: p.Name, Visibility: p.Visibility, JigdProject: p.JigdProject})
+	}
+	var out []vbase.TransferTarget
+	for _, p := range candidates {
+		if az.Can(ctx, actor, authz.ProjectLand, authz.ProjectRes(p)) {
+			out = append(out, vbase.TransferTarget{Slug: p.Slug, Name: p.Name, Visibility: p.Visibility, JigdProject: p.JigdProject})
+		}
 	}
 	return out
 }

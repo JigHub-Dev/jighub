@@ -6,11 +6,14 @@
 package usos
 
 import (
+	"context"
 	"slices"
 	"strings"
 
+	"jighub/internal/idioma"
 	"jighub/internal/store"
 	"jighub/internal/symbols"
+	"jighub/internal/textos"
 )
 
 // Certeza de que lo usado es este símbolo y no otro del mismo nombre.
@@ -86,7 +89,8 @@ type Origin struct {
 	// Dist es el nombre con el que se declara la dependencia en un manifiesto.
 	Dist string
 	// Doubt, si no está vacío, es por qué aquí nada puede ser «seguro».
-	Doubt []string
+	Doubt  []razon
+	noteEN string // en inglés, el porqué que devolvió no
 
 	goName    string // nombre de la cláusula package (Go)
 	goModule  string // módulo de go.mod
@@ -130,11 +134,50 @@ type File struct {
 	Certainty string   `json:"certainty"`
 	Imports   []Line   `json:"imports"`       // las importaciones que lo enlazan con el paquete
 	Declared  string   `json:"declared_in"`   // manifiesto que declara la dependencia ("" si ninguno)
-	Why       []string `json:"why,omitempty"` // por qué es «posible» y no «seguro»
-	Lines     []Line   `json:"lines"`         // líneas que lo usan (las primeras)
-	Count     int      `json:"count"`         // cuántos usos se contaron
+	Why       []string `json:"why,omitempty"` // por qué es «posible» y no «seguro»; en español, la web pide Reasons
+	whyEN     []string
+	Lines     []Line `json:"lines"` // líneas que lo usan (las primeras)
+	Count     int    `json:"count"` // cuántos usos se contaron
 
 	at []int // todas las líneas que lo usan o lo importan
+}
+
+// Reasons es Why en el idioma de ctx.
+func (f File) Reasons(ctx context.Context) []string { return enIdiomas(ctx, f.Why, f.whyEN) }
+
+// perhaps baja el archivo a «posible» por r.
+func (f *File) perhaps(r razon) {
+	f.Certainty, f.Why, f.whyEN = Maybe, append(f.Why, r.es), append(f.whyEN, r.en)
+}
+
+// razon es un porqué en los dos idiomas: la API y MCP leen el español y la web el de quien mira.
+type razon struct{ es, en string }
+
+var ctxES, ctxEN = idioma.Con(context.Background(), string(idioma.ES)), idioma.Con(context.Background(), string(idioma.EN))
+
+func dice(t idioma.Texto) razon { return razon{t.En(idioma.ES), t.En(idioma.EN)} }
+
+func dice1(t idioma.Con1[string], a string) razon { return razon{t.T(ctxES, a), t.T(ctxEN, a)} }
+
+// no apunta en o por qué no se puede usar desde fuera y lo devuelve en español.
+func (o *Origin) no(t idioma.Texto) string {
+	o.noteEN = t.En(idioma.EN)
+	return t.En(idioma.ES)
+}
+
+// enIdioma elige entre las dos versiones de un texto que ya trae sus datos; sin la inglesa, la española.
+func enIdioma(ctx context.Context, es, en string) string {
+	if en == "" || idioma.Actual(ctx) == idioma.ES {
+		return es
+	}
+	return en
+}
+
+func enIdiomas(ctx context.Context, es, en []string) []string {
+	if len(en) != len(es) || idioma.Actual(ctx) == idioma.ES {
+		return es
+	}
+	return en
 }
 
 // maxLines son las líneas de usos que se enseñan de cada archivo, y maxImports las de importaciones.
@@ -150,14 +193,15 @@ type found struct {
 	sure    []int // líneas de usos con importación exacta
 	maybe   []int
 	why     []string
+	whyEN   []string
 	seen    map[string][]int // lo ya buscado (search)
 }
 
 func newFound(src string) *found { return &found{lines: strings.Split(src, "\n")} }
 
-func (f *found) doubt(why string) {
-	if why != "" && !slices.Contains(f.why, why) {
-		f.why = append(f.why, why)
+func (f *found) doubt(r razon) {
+	if r.es != "" && !slices.Contains(f.why, r.es) {
+		f.why, f.whyEN = append(f.why, r.es), append(f.whyEN, r.en)
 	}
 }
 
@@ -185,7 +229,7 @@ func (f *found) file(o *Origin, declared string) (File, bool) {
 	}
 	out := File{Certainty: Maybe, Declared: declared, Count: len(all), Imports: []Line{}, Lines: []Line{}}
 	if declared == "" {
-		f.doubt("ningún manifiesto del proyecto declara la dependencia")
+		f.doubt(dice(textos.CodigoBuscaDoubtNoManifest))
 	}
 	for _, d := range o.Doubt {
 		f.doubt(d)
@@ -194,7 +238,7 @@ func (f *found) file(o *Origin, declared string) (File, bool) {
 		out.Certainty = Sure
 	}
 	if out.Certainty == Maybe {
-		out.Why = f.why
+		out.Why, out.whyEN = f.why, f.whyEN
 	}
 	slices.Sort(f.imports)
 	out.at = append(all, f.imports...)

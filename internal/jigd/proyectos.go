@@ -13,6 +13,9 @@ import (
 	"sync/atomic"
 	"time"
 	"unicode/utf8"
+
+	"jighub/internal/idioma"
+	"jighub/internal/textos"
 )
 
 // Crear y borrar proyectos (docs/PROTOCOLO.md de jig). `project_create` crea uno cuyo `@1` son los archivos que viajan en la
@@ -77,7 +80,7 @@ type SourceFile struct {
 const maxInlineFiles = 4<<20 - 64<<10
 
 // ErrTooLargeToCreate: esos archivos no caben en una petición de `project_create`.
-var ErrTooLargeToCreate = errors.New("los archivos no caben en una petición de project_create")
+var ErrTooLargeToCreate = idioma.NuevoError(textos.EntregaDTooLargeToCreate)
 
 // ProjectCreateFiles es ProjectCreate con archivos de cualquier contenido y su marca de ejecutable.
 func (c *Client) ProjectCreateFiles(ctx context.Context, project string, files []SourceFile, human, agent string) (Created, error) {
@@ -156,13 +159,13 @@ func (b Backup) Confirmed() bool { return b.Bytes != nil }
 func (b Backup) String() string {
 	switch {
 	case b.Confirmed() && b.ExpiresMs == 0:
-		return "sin caducidad"
+		return "sin caducidad" // idioma: no, registro y auditoría
 	case b.Confirmed():
 		return "hasta " + time.UnixMilli(b.ExpiresMs).UTC().Format(time.RFC3339)
 	case b.Raw != "":
 		return b.Raw
 	}
-	return "sin confirmar"
+	return "sin confirmar" // idioma: no, registro y auditoría
 }
 
 // UnmarshalJSON nunca devuelve error (ver Deleted).
@@ -187,7 +190,7 @@ const CapDeleteExpectHead = "delete_expect_head"
 const CapExpectProjectID = "expect_project_id"
 
 // ErrNoExpectedID: jigd sabe comprobar qué proyecto se va a borrar y no hay id que darle, así que no se borra.
-var ErrNoExpectedID = errors.New("jigd: no se sabe el id del proyecto que se va a borrar")
+var ErrNoExpectedID = errors.New("jigd: no se sabe el id del proyecto que se va a borrar") // idioma: no, registro y auditoría
 
 type expectKey struct{}
 
@@ -309,7 +312,7 @@ func BusyFolders(err error) []string {
 		}
 	}
 	if len(out) == 0 {
-		out = append(out, "una carpeta")
+		out = append(out, "una carpeta") // idioma: no, BusyFolders no tiene contexto
 	}
 	return out
 }

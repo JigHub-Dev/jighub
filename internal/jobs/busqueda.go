@@ -118,7 +118,7 @@ func (w *indexCodeWorker) Work(ctx context.Context, job *river.Job[IndexCodeArgs
 		return err
 	}
 	if !pr.Done() {
-		return errors.New("quedan archivos por indexar; se reintenta")
+		return errors.New("quedan archivos por indexar; se reintenta") // idioma: no
 	}
 	if !job.Args.Tip {
 		return nil

@@ -1,32 +1,34 @@
 package vrevision
 
 import (
+	"context"
 	"jighub/internal/llevar"
+	"jighub/internal/textos"
 	"strconv"
 	"strings"
 )
 
 // backportState es cómo está una petición, dicho.
-func backportState(b llevar.Backport, merged bool) string {
+func backportState(ctx context.Context, b llevar.Backport, merged bool) string {
 	switch b.State {
 	case llevar.BackportDone:
 		if b.As > 0 {
-			return "entró como @" + strconv.FormatUint(b.As, 10)
+			return textos.RevisionPropuestasEntroComo.T(ctx, "@"+strconv.FormatUint(b.As, 10))
 		}
-		return "ya tenía ese contenido"
+		return textos.RevisionPropuestasYaTenia.T(ctx)
 	case llevar.BackportHeld:
-		return "espera la aprobación de una zona protegida"
+		return textos.RevisionPropuestasEsperaZonaProtegida.T(ctx)
 	case llevar.BackportFailed:
 		if reason := strings.TrimSpace(b.Reason); reason != "" {
-			return "no entró: " + reason
+			return textos.RevisionPropuestasNoEntroPorque.T(ctx, reason)
 		}
-		return "no entró"
+		return textos.RevisionPropuestasNoEntroCorto.T(ctx)
 	}
 	if b.Reason != "" {
-		return "en espera y se vuelve a probar solo: " + strings.TrimSpace(b.Reason)
+		return textos.RevisionPropuestasEnEspera.T(ctx, strings.TrimSpace(b.Reason))
 	}
 	if merged {
-		return "llevándose"
+		return textos.RevisionPropuestasLlevandose.T(ctx)
 	}
-	return "se llevará al unirse"
+	return textos.RevisionPropuestasSeLlevara.T(ctx)
 }

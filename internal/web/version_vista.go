@@ -13,12 +13,11 @@ import (
 	"strings"
 
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 )
 
 const seenCookie = "jh_vista"
-
-const notSeenMessage = "En este navegador todavía no se ha mostrado el diff de la propuesta. Mira sus cambios en «Archivos» y vuelve a pulsar."
 
 // propSeen anota la versión que la isla acaba de pintar. El POST pasa por el control de mismo origen, como cualquier otro.
 func (s *Server) propSeen(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
@@ -31,7 +30,7 @@ func (s *Server) propSeen(w http.ResponseWriter, r *http.Request, ref vbase.Proj
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, 1<<10)
 	if u == nil || json.NewDecoder(r.Body).Decode(&in) != nil || in.Version < 1 || in.Version > pr.Rev {
-		s.writeJSON(w, http.StatusBadRequest, map[string]string{"error": "Versión no válida."})
+		s.writeJSON(w, http.StatusBadRequest, map[string]string{"error": textos.EntregaEVersionNoValida.T(r.Context())})
 		return
 	}
 	http.SetCookie(w, &http.Cookie{Name: seenCookie, Value: u.ID.String() + ":" + strconv.Itoa(in.Version), Path: ref.Base() + "/propuestas/" + strconv.Itoa(pr.Number),

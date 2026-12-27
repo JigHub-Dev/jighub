@@ -10,7 +10,6 @@ import (
 	"bytes"
 	"context"
 	"errors"
-	"fmt"
 	"slices"
 	"strings"
 	"sync"
@@ -22,6 +21,7 @@ import (
 	"jighub/internal/audit"
 	"jighub/internal/candado"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // ScimMember es una persona dentro de un grupo.
@@ -155,7 +155,7 @@ func scimLoadGroup(ctx context.Context, q *store.Queries, org, id uuid.UUID) (Sc
 		return ScimGroup{}, err
 	}
 	if len(rows) == 0 {
-		return ScimGroup{}, notFound("Ese grupo no existe en esta organización.")
+		return ScimGroup{}, errFijo(KindNotFound, textos.OrgFScimNoGroup)
 	}
 	gs, err := groupsWithMembers(ctx, q, org, rows)
 	if err != nil {
@@ -191,7 +191,7 @@ func scimSlug(name string) string {
 func normalizeGroupName(v string) (string, error) {
 	v = strings.TrimSpace(v)
 	if v == "" || len(v) > scimMaxGroupName {
-		return "", invalid("displayName es obligatorio y admite hasta %d caracteres.", scimMaxGroupName)
+		return "", errCon1(KindInvalid, textos.OrgFScimNameMax, scimMaxGroupName)
 	}
 	return v, nil
 }
@@ -205,7 +205,7 @@ func checkGroupName(ctx context.Context, q *store.Queries, org uuid.UUID, name s
 	}
 	for _, r := range rows {
 		if r.ID != self {
-			return conflict("Ya hay un grupo llamado «%s».", name)
+			return errCon1(KindConflict, textos.OrgFScimGroupTaken, name)
 		}
 	}
 	return nil
@@ -300,11 +300,15 @@ func auditRejected(ctx context.Context, q *store.Queries, p ScimPrincipal, team 
 
 // rejectedMembers es la respuesta a un cambio de grupo del que quedaron miembros fuera y todo lo demás se aplicó.
 func rejectedMembers(rejected []string) error {
-	list := strings.Join(rejected[:min(len(rejected), scimRejectedShown)], ", ")
-	if extra := len(rejected) - scimRejectedShown; extra > 0 {
-		list += fmt.Sprintf(" y %d más", extra)
-	}
-	return invalid("El resto del cambio se aplicó. No entran en el grupo porque no son miembros activos de la organización ni tienen invitación: %s. Dalos de alta antes.", list)
+	shown := strings.Join(rejected[:min(len(rejected), scimRejectedShown)], ", ")
+	extra := len(rejected) - scimRejectedShown
+	return errVisto(KindInvalid, func(ctx context.Context) string {
+		list := shown
+		if extra > 0 {
+			list += textos.OrgFScimMore.T(ctx, extra)
+		}
+		return textos.OrgFScimRejected.T(ctx, list)
+	})
 }
 
 // groupChanges calcula el conjunto de miembros que pide in y devuelve las diferencias con el que hay.
@@ -450,7 +454,7 @@ func (s *Service) addRest(ctx context.Context, p ScimPrincipal, team uuid.UUID, 
 				return err
 			}
 			if added > 0 {
-				if err := audit.Write(ctx, q, p.event(audit.ScimGroupUpdate, "team", cur.Slug, map[string]any{"miembros_añadidos": added})); err != nil {
+				if err := audit.Write(ctx, q, p.event(audit.ScimGroupUpdate, "team", cur.Slug, map[string]any{"miembros_añadidos": added})); err != nil { // idioma: no, auditoría
 					return err
 				}
 			}
@@ -496,7 +500,7 @@ func (s *Service) ScimCreateGroup(ctx context.Context, p ScimPrincipal, in ScimG
 
 func (s *Service) createGroup(ctx context.Context, p ScimPrincipal, in ScimGroupInput) (ScimGroup, error) {
 	if in.DisplayName == nil {
-		return ScimGroup{}, invalid("displayName es obligatorio.")
+		return ScimGroup{}, errFijo(KindInvalid, textos.OrgFScimNameRequired)
 	}
 	name, err := normalizeGroupName(*in.DisplayName)
 	if err != nil {
@@ -510,7 +514,7 @@ func (s *Service) createGroup(ctx context.Context, p ScimPrincipal, in ScimGroup
 	}
 	slug := scimSlug(name)
 	if !teamRe.MatchString(slug) {
-		return ScimGroup{}, invalid("No se pudo sacar un nombre corto de «%s».", name)
+		return ScimGroup{}, errCon1(KindInvalid, textos.OrgFScimNoSlug, name)
 	}
 	var members []uuid.UUID
 	if in.SetMembers != nil {
@@ -574,7 +578,7 @@ func (s *Service) createGroup(ctx context.Context, p ScimPrincipal, in ScimGroup
 		return err
 	})
 	if isUnique(err) {
-		return ScimGroup{}, conflict("Ya hay un equipo con ese nombre o externalId.")
+		return ScimGroup{}, errFijo(KindConflict, textos.OrgFScimTeamOrExternal)
 	}
 	if err != nil {
 		return ScimGroup{}, err
@@ -605,11 +609,11 @@ func newGroupTeam(ctx context.Context, q *store.Queries, org uuid.UUID, name, sl
 			return uuid.Nil, err
 		}
 		if len(rows) > 0 {
-			return uuid.Nil, conflict("Ya existe un grupo con externalId «%s».", external)
+			return uuid.Nil, errCon1(KindConflict, textos.OrgFScimExternalTaken, external)
 		}
 	}
 	if _, err := q.GetTeamBySlug(ctx, store.GetTeamBySlugParams{OrgID: org, Slug: slug}); err == nil {
-		return uuid.Nil, conflict("Ya hay un equipo «%s».", slug)
+		return uuid.Nil, errCon1(KindConflict, textos.OrgFScimTeamTaken, slug)
 	} else if !errors.Is(err, pgx.ErrNoRows) {
 		return uuid.Nil, err
 	}
@@ -758,7 +762,7 @@ func (s *Service) updateGroup(ctx context.Context, p ScimPrincipal, id uuid.UUID
 			return err
 		}
 		if added > 0 {
-			changed["miembros_añadidos"] = added
+			changed["miembros_añadidos"] = added // idioma: no, auditoría
 		}
 		// Meter gente ya conecta el equipo, aunque el proveedor no mande externalId: desde ahí, ponerle un padre pide dueño.
 		if linkNeeded || (joining && !cur.Linked) {
@@ -775,7 +779,7 @@ func (s *Service) updateGroup(ctx context.Context, p ScimPrincipal, id uuid.UUID
 		return err
 	})
 	if isUnique(err) {
-		return ScimGroup{}, conflict("Ya hay un equipo con ese nombre o externalId.")
+		return ScimGroup{}, errFijo(KindConflict, textos.OrgFScimTeamOrExternal)
 	}
 	if errors.Is(err, errProviderBlocked) {
 		// En su propia transacción: la del cambio se deshizo entera.
@@ -784,8 +788,8 @@ func (s *Service) updateGroup(ctx context.Context, p ScimPrincipal, id uuid.UUID
 			if err != nil {
 				return err
 			}
-			ev := p.event(audit.ScimGroupReject, "team", cur.Slug, map[string]any{"motivo": "cuelga de otro equipo y ningún dueño permitió llenarlo"})
-			ev.Result = audit.Denied // no se aplicó (403)
+			ev := p.event(audit.ScimGroupReject, "team", cur.Slug, map[string]any{"motivo": "cuelga de otro equipo y ningún dueño permitió llenarlo"}) // idioma: no, auditoría
+			ev.Result = audit.Denied                                                                                                                   // no se aplicó (403)
 			return audit.Write(ctx, q, ev)
 		}); werr != nil {
 			return ScimGroup{}, werr

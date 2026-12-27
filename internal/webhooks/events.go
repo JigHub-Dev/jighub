@@ -8,14 +8,17 @@
 package webhooks
 
 import (
-	"fmt"
+	"context"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 
 	"jighub/internal/congelacion"
 	"jighub/internal/hechos"
+	"jighub/internal/idioma"
 	"jighub/internal/issues"
+	"jighub/internal/textos"
 	"jighub/internal/trunks"
 )
 
@@ -155,8 +158,6 @@ const (
 	ProjectForked     = hechos.Forked
 	SiteEnabled       = hechos.SiteEnabled
 	SiteDisabled      = hechos.SiteDisabled
-	BoardPublished    = hechos.BoardPublished
-	BoardUnpublished  = hechos.BoardUnpublished
 	WikiCreated       = hechos.WikiCreated
 	WikiEdited        = hechos.WikiEdited
 	WikiDeleted       = hechos.WikiDeleted
@@ -183,7 +184,7 @@ const Wildcard = "*"
 // Type describe un tipo de evento para los formularios y la referencia.
 type Type struct {
 	Name  string
-	Label string
+	Label idioma.Texto
 	// Exception marca lo que va en la selección por defecto de los formatos de chat: lo que pide atención humana.
 	Exception bool
 	// Data lista los campos de `data` (para la referencia de la API).
@@ -192,118 +193,116 @@ type Type struct {
 
 // Types lista los tipos en el orden en que se muestran.
 var Types = []Type{
-	{LandCreated, "Entró un land", false, "tx, agent, motive, task, url"},
-	{HistoryUploaded, "Se subió historia de git", false, "from, to, url"},
-	{TrunkLand, "Entró un cambio en un tronco de versión", false, "trunk, tx, agent, motive, task, url"},
-	{TrunkGreen, "Un tronco de versión está en verde", false, "trunk, tip, scope, duration_ms, url"},
-	{TrunkRed, "Un tronco de versión quedó en rojo", true, "trunk, tip, scope, duration_ms, url"},
-	{VerifyGreen, "El tronco volvió a verde", false, "tip, scope, duration_ms, url"},
-	{VerifyRed, "El tronco quedó en rojo", true, "tip, scope, duration_ms, url"},
-	{IncidentOpened, "Se abrió un incidente", true, "id, trunk, summary, tests, suspects, url"},
-	{IncidentClosed, "Se cerró el incidente", true, "id, trunk, url"},
-	{IncidentNoteAdded, "Se anotó algo en un incidente", false, "id, note_id, trunk, agent, responsible, url"},
-	{IncidentNoteDeleted, "Se borró una nota de un incidente", false, "id, note_id, trunk, agent, responsible, url"},
-	{WebhookPaused, "Un webhook se pausó por fallos", false, "id, reason, failures, url"},
-	{PushMirrorPaused, "Se pausó el envío a un git externo", false, "reason, url"},
-	{Revert, "El servidor revirtió un cambio", true, "tx, revert_tx, trunk, agent, motive, summary, url"},
-	{ReviewConcern, "Reparos de revisión", true, "tx, by, text, url"},
-	{ApprovalPending, "Aprobación de zona pendiente", true, "id, agent, motive, trunk, url"},
-	{ApprovalDecided, "Una aprobación tiene resultado", false, "id, state, agent, motive, by, tx, trunk, url"},
-	{FreezeCreated, "Se puso una congelación", false, "id, trunk, starts_at, ends_at, reason, url"},
-	{FreezeEnded, "Se quitó una congelación", false, "id, trunk, starts_at, ends_at, reason, url"},
-	{FreezePassRequested, "Se pidió un pase para una congelación", false, "id, freeze_id, who, url"},
-	{FreezePassDecided, "Se abrió, negó o retiró un pase de congelación", false, "id, freeze_id, who, state, expires_at, url"},
-	{ReviewRequested, "Se pidió una revisión", false, "number, tx, title, who, who_kind, subject.kind, subject.key, url"},
-	{ReviewRequestRemoved, "Se quitó una petición de revisión", false, "number, tx, title, who, who_kind, subject.kind, subject.key, url"},
-	{ReviewSubmitted, "Se dio una revisión", false, "number, tx, title, verdict, version, subject.kind, subject.key, url"},
-	{ReviewDismissed, "Se retiró o descartó un veredicto", false, "number, title, version, subject.kind, subject.key, url"},
-	{ConcernResolved, "Se resolvió un reparo", false, "tx, subject.kind, subject.key, url"},
-	{IssueOpened, "Se abrió un issue", false, "number, title, kind, url"},
-	{IssueClosed, "Se cerró un issue", false, "number, title, reason, url"},
-	{IssueReopened, "Se reabrió un issue", false, "number, title, url"},
-	{AssigneeAdded, "Se asignó a alguien", false, "number, tx, title, who, who_kind, subject.kind, subject.key, url"},
-	{AssigneeRemoved, "Se quitó un asignado", false, "number, tx, title, who, subject.kind, subject.key, url"},
-	{LabelAdded, "Se puso una etiqueta", false, "number, tx, title, label, subject.kind, subject.key, url"},
-	{LabelRemoved, "Se quitó una etiqueta", false, "number, tx, title, label, subject.kind, subject.key, url"},
-	{PlanCreated, "Se creó un plan", false, "number, tasks, url"},
-	{PlanCompleted, "Se cerraron todas las tareas de un plan", false, "number, total, url"},
-	{IssueTransferred, "Se trasladó un issue", false, "number, title, moved_to, moved_number, url"},
-	{MilestoneClosed, "Se cerró un hito", false, "id, title, url"},
-	{MilestoneReopened, "Se reabrió un hito", false, "id, title, url"},
-	{CommentCreated, "Comentario nuevo", false, "subject {kind, key, title}, comment_id, body, url"},
-	{CommentEdited, "Se editó un comentario", false, "subject.kind, subject.key, comment_id, url"},
-	{CommentDeleted, "Se borró un comentario", false, "subject.kind, subject.key, comment_id, url"},
-	{DiscussionCreated, "Se abrió una discusión", false, "number, title, category, question, release, subject.kind, subject.key, url"},
-	{DiscussionAnswered, "Se marcó la respuesta de una pregunta", false, "number, title, comment_id, subject.kind, subject.key, url"},
-	{DiscussionUnanswered, "Se quitó la respuesta de una pregunta", false, "number, title, subject.kind, subject.key, url"},
-	{DiscussionClosed, "Se cerró una discusión", false, "number, title, reason, subject.kind, subject.key, url"},
-	{DiscussionReopened, "Se reabrió una discusión", false, "number, title, subject.kind, subject.key, url"},
-	{ConversationLocked, "Se bloqueó una conversación", false, "subject.kind, subject.key, reason, url"},
-	{ConversationUnlocked, "Se desbloqueó una conversación", false, "subject.kind, subject.key, url"},
-	{InteractionLimited, "Se limitó quién puede participar", false, "limit, until, scope, url"},
-	{InteractionLifted, "Se quitó el límite de participación", false, "scope, url"},
-	{ContributorNew, "Alguien contribuye por primera vez", false, "subject.kind, subject.key, url"},
-	{ProposalOpened, "Se abrió una propuesta", false, "number, title, url"},
-	{ProposalUpdated, "Se actualizó una propuesta", false, "number, title, url"},
-	{ProposalMerged, "Se unió una propuesta", false, "number, title, tx, url"},
-	{ProposalClosed, "Se cerró una propuesta", false, "number, title, reason, url"},
-	{ProposalReopened, "Se reabrió una propuesta", false, "number, title, url"},
-	{ProposalAutoMergeCanceled, "Se canceló una unión automática", false, "number, title, reason, url"},
-	{ReleasePublished, "Se publicó una versión", false, "name, tx, discussion, url"},
-	{ReleaseEdited, "Se editó una versión", false, "name, tx, trunk, title, prerelease, changed, url"},
-	{ReleaseWithdrawn, "Se retiró una versión", false, "name, tx, trunk, reason, url"},
-	{ReleaseRestored, "Se volvió a ofrecer una versión", false, "name, tx, trunk, url"},
-	{TrunkCreated, "Se creó un tronco", false, "name, origin, url"},
-	{TrunkClosed, "Se cerró un tronco", false, "name, grafted_to, reason, url"},
-	{MarkerCreated, "Se creó un marcador", false, "name, kind, tx, trunk, reason, url"},
-	{MarkerMoved, "Se movió un marcador", false, "name, tx, trunk, reason, url"},
-	{MarkerDeleted, "Se borró un marcador", false, "name, trunk, reason, url"},
-	{CheckReported, "Una CI reportó un check", false, "tx, name, state, summary, url"},
-	{PackagePublished, "Se publicó un paquete", false, "name, format, version, tx, url"},
-	{PackageRetracted, "Se retiró una versión de un paquete", false, "name, format, version, url"},
-	{TaskFinished, "Acabó una tarea en runners", false, "id, task, tx, state, url"},
-	{TaskHeld, "Una tarea en runners espera aprobación", false, "task, tx, url"},
-	{Deployment, "Se pidió o cambió un despliegue", false, "id, environment, action, state, tx, rollback, url"},
-	{EnvironmentLocked, "Se bloqueó un entorno", false, "environment, reason, url"},
-	{EnvironmentUnlocked, "Se desbloqueó un entorno", false, "environment, url"},
-	{AnalysisSecurity, "Resultados de seguridad graves nuevos", false, "tx, count, critical, high, tool, url"},
-	{AnalysisRegression, "Baja la cobertura o hay errores nuevos", false, "tx, what, count, tool, before, after, url"},
-	{QuestionAsked, "Pregunta de un agente", false, "id, agent, blocked, issue, state, url"},
-	{QuestionAnswered, "Respuesta a la pregunta de un agente", false, "id, agent, blocked, issue, state, answered_by, url"},
-	{QueueAdded, "Trabajo nuevo en la cola de agentes", false, "number, priority, needs, url"},
-	{QueueExhausted, "Un issue agotó sus intentos en la cola", false, "number, agent, tries, max_tries, url"},
-	{QueueTaken, "Un agente tomó una tarea de la cola", false, "number, agent, until, url"},
-	{QueueReleased, "Se soltó una tarea de la cola", false, "number, agent, outcome, tries, max_tries, url"},
-	{QueueRelayed, "Una tarea de la cola quedó de relevo", false, "number, agent, tries, max_tries, url"},
-	{QueueFailed, "Falló una tarea de la cola", false, "number, agent, outcome, tx, tries, max_tries, url"},
-	{QueueRemoved, "Salió una tarea de la cola", false, "number, agent, url"},
-	{QueueUnmatched, "Ningún agente puede tomar una tarea", false, "number, reason, url"},
-	{QueueCapped, "Una tarea llegó a su tope", false, "number, agent, declared_tokens, max_tokens, minutes, max_minutes, released, url"},
-	{QueueDrained, "La cola quedó sin tareas", false, "done, exhausted, url"},
-	{AgentStopped, "Un agente quedó parado", false, "agent, reason, tx, url"},
-	{AgentResumed, "Un agente vuelve a poder actuar", false, "agent, reason, url"},
-	{AgentContained, "Se contuvo a un agente", false, "agent, url"},
-	{AgentErrandRead, "Un agente leyó un recado", false, "id, agent, by, url"},
-	{AgentStuck, "Un agente dice que está atascado", false, "agent, url"},
-	{SwarmStalled, "El enjambre se atascó", false, "alert, title, detail, since, url"},
-	{SwarmRecovered, "El enjambre se destrabó", false, "alert, title, since, url"},
-	{ProjectVisibility, "Cambió quién ve el proyecto", false, "from, to, agent, responsible, url"},
-	{ProjectArchived, "Se archivó el proyecto", false, "agent, responsible, url"},
-	{ProjectReopened, "Se reabrió el proyecto", false, "agent, responsible, url"},
-	{ProjectRenamed, "El proyecto cambió de dirección", false, "from, to, agent, responsible, url"},
-	{ProjectForked, "Nació un proyecto derivado", false, "agent, responsible, url"},
-	{ProjectDerived, "Lo derivaron en un proyecto público", false, "derived_project, derived_url, agent, responsible, url"},
-	{WikiCreated, "Se creó una página de la wiki", false, "page, slug, title, agent, responsible, url"},
-	{WikiEdited, "Se editó una página de la wiki", false, "page, slug, title, agent, responsible, url"},
-	{WikiDeleted, "Se borró una página de la wiki", false, "page, agent, responsible, url"},
-	{WikiRestored, "Se recuperó una página de la wiki", false, "page, slug, title, agent, responsible, url"},
-	{SiteEnabled, "Se encendió el sitio web", false, "agent, responsible, url"},
-	{SiteDisabled, "Se apagó el sitio web", false, "agent, responsible, url"},
-	{BoardPublished, "Se hizo público un tablero", false, "number, agent, responsible, url"},
-	{BoardUnpublished, "Un tablero dejó de ser público", false, "number, agent, responsible, url"},
-	{ProjectCited, "Lo citan desde un proyecto público", false, "kind, key, source_project, source_kind, source_key, source_url, agent, responsible, url"},
-	{TokenUsageReported, "Se anotó gasto de tokens", false, "entries, total_tokens, agent, responsible, url"},
-	{TokenUsageDeleted, "Se borró gasto de tokens", false, "count, agent, responsible, url"},
+	{LandCreated, textos.EnjambreAgentesEvLandCreated, false, "tx, agent, motive, task, url"},
+	{HistoryUploaded, textos.EnjambreAgentesEvHistoryUploaded, false, "from, to, url"},
+	{TrunkLand, textos.EnjambreAgentesEvTrunkLand, false, "trunk, tx, agent, motive, task, url"},
+	{TrunkGreen, textos.EnjambreAgentesEvTrunkGreen, false, "trunk, tip, scope, duration_ms, url"},
+	{TrunkRed, textos.EnjambreAgentesEvTrunkRed, true, "trunk, tip, scope, duration_ms, url"},
+	{VerifyGreen, textos.EnjambreAgentesEvVerifyGreen, false, "tip, scope, duration_ms, url"},
+	{VerifyRed, textos.EnjambreAgentesEvVerifyRed, true, "tip, scope, duration_ms, url"},
+	{IncidentOpened, textos.EnjambreAgentesEvIncidentOpened, true, "id, trunk, summary, tests, suspects, url"},
+	{IncidentClosed, textos.EnjambreAgentesEvIncidentClosed, true, "id, trunk, url"},
+	{IncidentNoteAdded, textos.EnjambreAgentesEvIncidentNoteAdded, false, "id, note_id, trunk, agent, responsible, url"},
+	{IncidentNoteDeleted, textos.EnjambreAgentesEvIncidentNoteDeleted, false, "id, note_id, trunk, agent, responsible, url"},
+	{WebhookPaused, textos.EnjambreAgentesEvWebhookPaused, false, "id, reason, failures, url"},
+	{PushMirrorPaused, textos.EnjambreAgentesEvPushMirrorPaused, false, "reason, url"},
+	{Revert, textos.EnjambreAgentesEvRevert, true, "tx, revert_tx, trunk, agent, motive, summary, url"},
+	{ReviewConcern, textos.EnjambreAgentesEvReviewConcern, true, "tx, by, text, url"},
+	{ApprovalPending, textos.EnjambreAgentesEvApprovalPending, true, "id, agent, motive, trunk, url"},
+	{ApprovalDecided, textos.EnjambreAgentesEvApprovalDecided, false, "id, state, agent, motive, by, tx, trunk, url"},
+	{FreezeCreated, textos.EnjambreAgentesEvFreezeCreated, false, "id, trunk, starts_at, ends_at, reason, url"},
+	{FreezeEnded, textos.EnjambreAgentesEvFreezeEnded, false, "id, trunk, starts_at, ends_at, reason, url"},
+	{FreezePassRequested, textos.EnjambreAgentesEvFreezePassRequested, false, "id, freeze_id, who, url"},
+	{FreezePassDecided, textos.EnjambreAgentesEvFreezePassDecided, false, "id, freeze_id, who, state, expires_at, url"},
+	{ReviewRequested, textos.EnjambreAgentesEvReviewRequested, false, "number, tx, title, who, who_kind, subject.kind, subject.key, url"},
+	{ReviewRequestRemoved, textos.EnjambreAgentesEvReviewRequestRemoved, false, "number, tx, title, who, who_kind, subject.kind, subject.key, url"},
+	{ReviewSubmitted, textos.EnjambreAgentesEvReviewSubmitted, false, "number, tx, title, verdict, version, subject.kind, subject.key, url"},
+	{ReviewDismissed, textos.EnjambreAgentesEvReviewDismissed, false, "number, title, version, subject.kind, subject.key, url"},
+	{ConcernResolved, textos.EnjambreAgentesEvConcernResolved, false, "tx, subject.kind, subject.key, url"},
+	{IssueOpened, textos.EnjambreAgentesEvIssueOpened, false, "number, title, kind, url"},
+	{IssueClosed, textos.EnjambreAgentesEvIssueClosed, false, "number, title, reason, url"},
+	{IssueReopened, textos.EnjambreAgentesEvIssueReopened, false, "number, title, url"},
+	{AssigneeAdded, textos.EnjambreAgentesEvAssigneeAdded, false, "number, tx, title, who, who_kind, subject.kind, subject.key, url"},
+	{AssigneeRemoved, textos.EnjambreAgentesEvAssigneeRemoved, false, "number, tx, title, who, subject.kind, subject.key, url"},
+	{LabelAdded, textos.EnjambreAgentesEvLabelAdded, false, "number, tx, title, label, subject.kind, subject.key, url"},
+	{LabelRemoved, textos.EnjambreAgentesEvLabelRemoved, false, "number, tx, title, label, subject.kind, subject.key, url"},
+	{PlanCreated, textos.EnjambreAgentesEvPlanCreated, false, "number, tasks, url"},
+	{PlanCompleted, textos.EnjambreAgentesEvPlanCompleted, false, "number, total, url"},
+	{IssueTransferred, textos.EnjambreAgentesEvIssueTransferred, false, "number, title, moved_to, moved_number, url"},
+	{MilestoneClosed, textos.EnjambreAgentesEvMilestoneClosed, false, "id, title, url"},
+	{MilestoneReopened, textos.EnjambreAgentesEvMilestoneReopened, false, "id, title, url"},
+	{CommentCreated, textos.EnjambreAgentesEvCommentCreated, false, "subject {kind, key, title}, comment_id, body, url"},
+	{CommentEdited, textos.EnjambreAgentesEvCommentEdited, false, "subject.kind, subject.key, comment_id, url"},
+	{CommentDeleted, textos.EnjambreAgentesEvCommentDeleted, false, "subject.kind, subject.key, comment_id, url"},
+	{DiscussionCreated, textos.EnjambreAgentesEvDiscussionCreated, false, "number, title, category, question, release, subject.kind, subject.key, url"},
+	{DiscussionAnswered, textos.EnjambreAgentesEvDiscussionAnswered, false, "number, title, comment_id, subject.kind, subject.key, url"},
+	{DiscussionUnanswered, textos.EnjambreAgentesEvDiscussionUnanswered, false, "number, title, subject.kind, subject.key, url"},
+	{DiscussionClosed, textos.EnjambreAgentesEvDiscussionClosed, false, "number, title, reason, subject.kind, subject.key, url"},
+	{DiscussionReopened, textos.EnjambreAgentesEvDiscussionReopened, false, "number, title, subject.kind, subject.key, url"},
+	{ConversationLocked, textos.EnjambreAgentesEvConversationLocked, false, "subject.kind, subject.key, reason, url"},
+	{ConversationUnlocked, textos.EnjambreAgentesEvConversationUnlocked, false, "subject.kind, subject.key, url"},
+	{InteractionLimited, textos.EnjambreAgentesEvInteractionLimited, false, "limit, until, scope, url"},
+	{InteractionLifted, textos.EnjambreAgentesEvInteractionLifted, false, "scope, url"},
+	{ContributorNew, textos.EnjambreAgentesEvContributorNew, false, "subject.kind, subject.key, url"},
+	{ProposalOpened, textos.EnjambreAgentesEvProposalOpened, false, "number, title, url"},
+	{ProposalUpdated, textos.EnjambreAgentesEvProposalUpdated, false, "number, title, url"},
+	{ProposalMerged, textos.EnjambreAgentesEvProposalMerged, false, "number, title, tx, url"},
+	{ProposalClosed, textos.EnjambreAgentesEvProposalClosed, false, "number, title, reason, url"},
+	{ProposalReopened, textos.EnjambreAgentesEvProposalReopened, false, "number, title, url"},
+	{ProposalAutoMergeCanceled, textos.EnjambreAgentesEvProposalAutoMergeCanceled, false, "number, title, reason, url"},
+	{ReleasePublished, textos.EnjambreAgentesEvReleasePublished, false, "name, tx, discussion, url"},
+	{ReleaseEdited, textos.EnjambreAgentesEvReleaseEdited, false, "name, tx, trunk, title, prerelease, changed, url"},
+	{ReleaseWithdrawn, textos.EnjambreAgentesEvReleaseWithdrawn, false, "name, tx, trunk, reason, url"},
+	{ReleaseRestored, textos.EnjambreAgentesEvReleaseRestored, false, "name, tx, trunk, url"},
+	{TrunkCreated, textos.EnjambreAgentesEvTrunkCreated, false, "name, origin, url"},
+	{TrunkClosed, textos.EnjambreAgentesEvTrunkClosed, false, "name, grafted_to, reason, url"},
+	{MarkerCreated, textos.EnjambreAgentesEvMarkerCreated, false, "name, kind, tx, trunk, reason, url"},
+	{MarkerMoved, textos.EnjambreAgentesEvMarkerMoved, false, "name, tx, trunk, reason, url"},
+	{MarkerDeleted, textos.EnjambreAgentesEvMarkerDeleted, false, "name, trunk, reason, url"},
+	{CheckReported, textos.EnjambreAgentesEvCheckReported, false, "tx, name, state, summary, url"},
+	{PackagePublished, textos.EnjambreAgentesEvPackagePublished, false, "name, format, version, tx, url"},
+	{PackageRetracted, textos.EnjambreAgentesEvPackageRetracted, false, "name, format, version, url"},
+	{TaskFinished, textos.EnjambreAgentesEvTaskFinished, false, "id, task, tx, state, url"},
+	{TaskHeld, textos.EnjambreAgentesEvTaskHeld, false, "task, tx, url"},
+	{Deployment, textos.EnjambreAgentesEvDeployment, false, "id, environment, action, state, tx, rollback, url"},
+	{EnvironmentLocked, textos.EnjambreAgentesEvEnvironmentLocked, false, "environment, reason, url"},
+	{EnvironmentUnlocked, textos.EnjambreAgentesEvEnvironmentUnlocked, false, "environment, url"},
+	{AnalysisSecurity, textos.EnjambreAgentesEvAnalysisSecurity, false, "tx, count, critical, high, tool, url"},
+	{AnalysisRegression, textos.EnjambreAgentesEvAnalysisRegression, false, "tx, what, count, tool, before, after, url"},
+	{QuestionAsked, textos.EnjambreAgentesEvQuestionAsked, false, "id, agent, blocked, issue, state, url"},
+	{QuestionAnswered, textos.EnjambreAgentesEvQuestionAnswered, false, "id, agent, blocked, issue, state, answered_by, url"},
+	{QueueAdded, textos.EnjambreAgentesEvQueueAdded, false, "number, priority, needs, url"},
+	{QueueExhausted, textos.EnjambreAgentesEvQueueExhausted, false, "number, agent, tries, max_tries, url"},
+	{QueueTaken, textos.EnjambreAgentesEvQueueTaken, false, "number, agent, until, url"},
+	{QueueReleased, textos.EnjambreAgentesEvQueueReleased, false, "number, agent, outcome, tries, max_tries, url"},
+	{QueueRelayed, textos.EnjambreAgentesEvQueueRelayed, false, "number, agent, tries, max_tries, url"},
+	{QueueFailed, textos.EnjambreAgentesEvQueueFailed, false, "number, agent, outcome, tx, tries, max_tries, url"},
+	{QueueRemoved, textos.EnjambreAgentesEvQueueRemoved, false, "number, agent, url"},
+	{QueueUnmatched, textos.EnjambreAgentesEvQueueUnmatched, false, "number, reason, url"},
+	{QueueCapped, textos.EnjambreAgentesEvQueueCapped, false, "number, agent, declared_tokens, max_tokens, minutes, max_minutes, released, url"},
+	{QueueDrained, textos.EnjambreAgentesEvQueueDrained, false, "done, exhausted, url"},
+	{AgentStopped, textos.EnjambreAgentesEvAgentStopped, false, "agent, reason, tx, url"},
+	{AgentResumed, textos.EnjambreAgentesEvAgentResumed, false, "agent, reason, url"},
+	{AgentContained, textos.EnjambreAgentesEvAgentContained, false, "agent, url"},
+	{AgentErrandRead, textos.EnjambreAgentesEvAgentErrandRead, false, "id, agent, by, url"},
+	{AgentStuck, textos.EnjambreAgentesEvAgentStuck, false, "agent, url"},
+	{SwarmStalled, textos.EnjambreAgentesEvSwarmStalled, false, "alert, title, detail, since, url"},
+	{SwarmRecovered, textos.EnjambreAgentesEvSwarmRecovered, false, "alert, title, since, url"},
+	{ProjectVisibility, textos.EnjambreAgentesEvProjectVisibility, false, "from, to, agent, responsible, url"},
+	{ProjectArchived, textos.EnjambreAgentesEvProjectArchived, false, "agent, responsible, url"},
+	{ProjectReopened, textos.EnjambreAgentesEvProjectReopened, false, "agent, responsible, url"},
+	{ProjectRenamed, textos.EnjambreAgentesEvProjectRenamed, false, "from, to, agent, responsible, url"},
+	{ProjectForked, textos.EnjambreAgentesEvProjectForked, false, "agent, responsible, url"},
+	{ProjectDerived, textos.EnjambreAgentesEvProjectDerived, false, "derived_project, derived_url, agent, responsible, url"},
+	{WikiCreated, textos.EnjambreAgentesEvWikiCreated, false, "page, slug, title, agent, responsible, url"},
+	{WikiEdited, textos.EnjambreAgentesEvWikiEdited, false, "page, slug, title, agent, responsible, url"},
+	{WikiDeleted, textos.EnjambreAgentesEvWikiDeleted, false, "page, agent, responsible, url"},
+	{WikiRestored, textos.EnjambreAgentesEvWikiRestored, false, "page, slug, title, agent, responsible, url"},
+	{SiteEnabled, textos.EnjambreAgentesEvSiteEnabled, false, "agent, responsible, url"},
+	{SiteDisabled, textos.EnjambreAgentesEvSiteDisabled, false, "agent, responsible, url"},
+	{ProjectCited, textos.EnjambreAgentesEvProjectCited, false, "kind, key, source_project, source_kind, source_key, source_url, agent, responsible, url"},
+	{TokenUsageReported, textos.EnjambreAgentesEvTokenUsageReported, false, "entries, total_tokens, agent, responsible, url"},
+	{TokenUsageDeleted, textos.EnjambreAgentesEvTokenUsageDeleted, false, "count, agent, responsible, url"},
 }
 
 // Explicit dice si un tipo solo lo recibe quien lo marca: el comodín no lo incluye. Cuenta algo que ve menos gente que el
@@ -324,62 +323,62 @@ func Explicit(name string) bool {
 func NeedsLand(name string) bool { return name == AnalysisSecurity || name == AnalysisRegression }
 
 // ExplicitNote dice en el formulario qué lleva un tipo que hay que marcar.
-func ExplicitNote(name string) string {
-	const only = "Solo si se marca: «Todos los eventos» no lo incluye. "
+func ExplicitNote(ctx context.Context, name string) string {
+	only := textos.EnjambreAgentesNotaSolo.T(ctx)
 	if name == AnalysisSecurity {
-		return only + "Lleva cuántos resultados hay, de qué herramienta y en qué cambio."
+		return only + textos.EnjambreAgentesNotaSeguridad.T(ctx)
 	}
 	if name == AnalysisRegression {
-		return only + "Lleva qué empeoró (errores o cobertura), cuánto y en qué cambio."
+		return only + textos.EnjambreAgentesNotaRegresion.T(ctx)
 	}
 	if name == TokenUsageReported || name == TokenUsageDeleted {
-		return only + "Dice quién envió o borró gasto de tokens, que es de los miembros: mándalo solo adonde lo lean ellos."
+		return only + textos.EnjambreAgentesNotaGasto.T(ctx)
 	}
 	if name == QueueAdded {
-		return only + "Lleva el número del issue, su prioridad, lo que pide saber y el enlace; no su título ni su texto."
+		return only + textos.EnjambreAgentesNotaColaNueva.T(ctx)
 	}
 	if name == QueueExhausted {
-		return only + "Lleva el número del issue, quién lo tuvo al final y cuántos intentos; no lo que se escribió."
+		return only + textos.EnjambreAgentesNotaColaAgotada.T(ctx)
 	}
 	switch name {
 	case QueueTaken:
-		return only + "Lleva el número del issue, qué agente lo tomó y hasta cuándo es suyo; no su título ni su texto."
+		return only + textos.EnjambreAgentesNotaColaTomada.T(ctx)
 	case QueueReleased, QueueRelayed, QueueFailed:
-		return only + "Lleva el número del issue, qué agente lo tenía y los intentos; no lo que dejó escrito."
+		return only + textos.EnjambreAgentesNotaColaSoltada.T(ctx)
 	case QueueRemoved:
-		return only + "Lleva el número del issue y, si alguien lo tenía, qué agente."
+		return only + textos.EnjambreAgentesNotaColaQuitada.T(ctx)
 	case QueueDrained:
-		return only + "Sale una vez cuando no queda nada que repartir ni tomado. Lleva cuántas terminaron, cuántas quedaron agotadas y el enlace."
+		return only + textos.EnjambreAgentesNotaColaVacia.T(ctx)
 	case QueueUnmatched:
-		return only + "Lleva el número del issue y si es porque nadie ha pedido tarea o porque ninguno sirve."
+		return only + textos.EnjambreAgentesNotaColaNadie.T(ctx)
 	case QueueCapped:
-		return only + "Lleva el número del issue, qué agente la tiene, lo que lleva contra su tope (tokens declarados por él) y si se le quitó."
+		return only + textos.EnjambreAgentesNotaColaTope.T(ctx)
 	}
 	if name == SwarmStalled || name == SwarmRecovered {
-		return only + "Dice qué se atascó, con rutas de archivos, números de issue y el enlace, que es de los miembros."
+		return only + textos.EnjambreAgentesNotaAtasco.T(ctx)
 	}
 	if name == AgentStopped || name == AgentResumed {
-		return only + "Lleva qué agente y por qué (un tope, su horario, un presupuesto, una parada o una pausa); no las cifras ni el motivo escrito."
+		return only + textos.EnjambreAgentesNotaParada.T(ctx)
 	}
 	if name == TaskFinished || name == TaskHeld {
-		return only + "Lleva el nombre de la tarea, sobre qué cambio y cómo salió; no su registro."
+		return only + textos.EnjambreAgentesNotaTarea.T(ctx)
 	}
 	if name == AgentContained {
-		return only + "Lleva qué agente y el enlace; no lo que se le quitó ni el motivo."
+		return only + textos.EnjambreAgentesNotaContenido.T(ctx)
 	}
 	if name == AgentErrandRead {
-		return only + "Lleva qué agente, quién mandó el recado y el enlace; no lo que decía."
+		return only + textos.EnjambreAgentesNotaRecado.T(ctx)
 	}
 	if name == AgentStuck {
-		return only + "Lleva qué agente y el enlace; no lo que dijo."
+		return only + textos.EnjambreAgentesNotaAtascado.T(ctx)
 	}
 	if name == WebhookPaused {
-		return only + "Para que otro canal se entere de que un webhook dejó de entregar. Lleva su identificador, el motivo y el enlace; no su nombre ni su dirección."
+		return only + textos.EnjambreAgentesNotaWebhookPausado.T(ctx)
 	}
 	if name == PushMirrorPaused {
-		return only + "Lleva el motivo y el enlace a los ajustes; no el repositorio de destino ni su credencial."
+		return only + textos.EnjambreAgentesNotaEspejoPausado.T(ctx)
 	}
-	return only + "Lleva qué agente, el issue si lo hay y el enlace, que pide ser miembro; no lo que se preguntó ni lo que se respondió."
+	return only + textos.EnjambreAgentesNotaPregunta.T(ctx)
 }
 
 // KnownType dice si es un tipo de evento (o el comodín).
@@ -395,17 +394,20 @@ func KnownType(name string) bool {
 	return false
 }
 
-// TypeLabel es el nombre que ve la persona.
-func TypeLabel(name string) string {
+// TypeLabel es el nombre de un tipo en español: el que se guarda en el canal de actividad. La web usa TypeName.
+func TypeLabel(name string) string { return TypeName(idioma.Con(context.Background(), "es"), name) }
+
+// TypeName es el nombre que ve la persona, en el idioma de ctx.
+func TypeName(ctx context.Context, name string) string {
 	switch name {
 	case Ping:
-		return "Prueba"
+		return textos.EnjambreAgentesWhPrueba.T(ctx)
 	case DailyReport:
-		return "Parte diario"
+		return textos.EnjambreAgentesWhParteDiario.T(ctx)
 	}
 	for _, t := range Types {
 		if t.Name == name {
-			return t.Label
+			return t.Label.T(ctx)
 		}
 	}
 	return name
@@ -420,6 +422,11 @@ func ExceptionTypes() []string {
 		}
 	}
 	return out
+}
+
+// emitted deja fuera los tipos que ya no se emiten: un webhook puede tenerlos guardados de antes.
+func emitted(events []string) []string {
+	return slices.DeleteFunc(append([]string{}, events...), func(e string) bool { return !KnownType(e) })
 }
 
 // Matches dice si un webhook con esa lista de eventos recibe el tipo.
@@ -486,6 +493,8 @@ func cut(s string, n int) string {
 
 // Summarize resume un evento.
 func Summarize(e Envelope) Summary {
+	// Va a un canal de chat, sin persona delante: en el idioma de la instalación.
+	ctx := idioma.Con(context.Background(), "")
 	where := ""
 	if e.Project != nil {
 		where = e.Org + "/" + e.Project.Slug // dos organizaciones pueden tener proyectos con el mismo nombre visible
@@ -494,70 +503,70 @@ func Summarize(e Envelope) Summary {
 	s := Summary{URL: str(d, "url"), Severity: "info"}
 	switch e.Type {
 	case DailyReport:
-		summarizeDaily(&s, where, d)
+		summarizeDaily(ctx, &s, where, d)
 	case Ping:
-		s.Title = "Prueba de webhook de jighub"
-		s.Detail = "Si ves esto, la dirección recibe los eventos."
+		s.Title = textos.EnjambreAgentesWhPruebaTitulo.T(ctx)
+		s.Detail = textos.EnjambreAgentesWhPruebaDetalle.T(ctx)
 		s.Severity = "ok"
 	case LandCreated:
-		s.Title = fmt.Sprintf("@%s entró en %s", str(d, "tx"), where)
+		s.Title = textos.EnjambreAgentesWhEntro.T(ctx, str(d, "tx"), where)
 		s.Detail = cut(str(d, "motive"), 300)
 		if a := str(d, "agent"); a != "" {
 			s.Detail = a + ": " + s.Detail
 		}
 	case HistoryUploaded:
-		s.Title = fmt.Sprintf("Se subió historia de git a %s: de @%s a @%s", where, str(d, "from"), str(d, "to"))
+		s.Title = textos.EnjambreAgentesWhHistoria.T(ctx, where, str(d, "from"), str(d, "to"))
 	case VerifyGreen:
-		s.Title = fmt.Sprintf("%s está en verde en @%s", where, str(d, "tip"))
+		s.Title = textos.EnjambreAgentesWhVerde.T(ctx, where, str(d, "tip"))
 		s.Severity = "ok"
 	case VerifyRed:
-		s.Title = fmt.Sprintf("%s quedó en rojo en @%s", where, str(d, "tip"))
+		s.Title = textos.EnjambreAgentesWhRojo.T(ctx, where, str(d, "tip"))
 		s.Severity = "warn"
 	case IncidentOpened:
-		s.Title = "Incidente abierto en " + where
+		s.Title = textos.EnjambreAgentesWhIncidenteAbierto.T(ctx, where)
 		if trunk := str(d, "trunk"); trunk != "" {
-			s.Title += " (tronco " + trunk + ")"
+			s.Title += textos.EnjambreAgentesWhTronco.T(ctx, trunk)
 		}
 		s.Detail = cut(str(d, "summary"), 400)
 		s.Severity = "warn"
 	case IncidentClosed:
-		s.Title = "Incidente cerrado en " + where
+		s.Title = textos.EnjambreAgentesWhIncidenteCerrado.T(ctx, where)
 		if trunk := str(d, "trunk"); trunk != "" {
-			s.Title += " (tronco " + trunk + ")"
+			s.Title += textos.EnjambreAgentesWhTronco.T(ctx, trunk)
 		}
 		s.Severity = "ok"
 	case IncidentNoteAdded:
-		s.Title = where + ": se anotó algo en el incidente " + str(d, "id")
-		s.Detail = whoDid(e)
+		s.Title = where + ": " + textos.EnjambreAgentesWhNotaPuesta.T(ctx, str(d, "id"))
+		s.Detail = whoDid(ctx, e)
 	case IncidentNoteDeleted:
-		s.Title = where + ": se borró una nota del incidente " + str(d, "id")
-		s.Detail = whoDid(e)
+		s.Title = where + ": " + textos.EnjambreAgentesWhNotaBorrada.T(ctx, str(d, "id"))
+		s.Detail = whoDid(ctx, e)
 	case Revert:
-		s.Title = fmt.Sprintf("El servidor revirtió @%s en %s", str(d, "tx"), where)
+		s.Title = textos.EnjambreAgentesWhRevirtio.T(ctx, str(d, "tx"), where)
 		if trunk := str(d, "trunk"); trunk != "" {
-			s.Title += " (tronco " + trunk + ")"
+			s.Title += textos.EnjambreAgentesWhTronco.T(ctx, trunk)
 		}
 		s.Detail = cut(str(d, "motive")+"\n"+str(d, "summary"), 400)
 		s.Severity = "warn"
 	case ReviewConcern:
-		s.Title = fmt.Sprintf("%s dejó reparos en @%s", str(d, "by"), str(d, "tx"))
+		s.Title = textos.EnjambreAgentesWhReparos.T(ctx, str(d, "by"), str(d, "tx"))
 		s.Detail = cut(str(d, "text"), 400)
 		s.Severity = "warn"
 	case ApprovalPending:
-		s.Title = fmt.Sprintf("%s espera aprobación en %s", str(d, "id"), where)
+		s.Title = textos.EnjambreAgentesWhEspera.T(ctx, str(d, "id"), where)
 		if trunk := str(d, "trunk"); trunk != "" {
-			s.Title += " (tronco " + trunk + ")"
+			s.Title += textos.EnjambreAgentesWhTronco.T(ctx, trunk)
 		}
 		s.Detail = cut(str(d, "motive"), 300)
 		s.Severity = "warn"
 	case ApprovalDecided:
-		verb := map[string]string{"landed": "se aprobó y entró", "approved": "se aprobó", "rejected": "se rechazó", "withdrawn": "se retiró", "blocked": "se aprobó, pero no pudo entrar"}[str(d, "state")]
+		verb := map[string]string{"landed": textos.EnjambreAgentesWhAprobadoEntro.T(ctx), "approved": textos.EnjambreAgentesWhAprobado.T(ctx), "rejected": textos.EnjambreAgentesWhRechazado.T(ctx), "withdrawn": textos.EnjambreAgentesWhRetirado.T(ctx), "blocked": textos.EnjambreAgentesWhAprobadoNoEntro.T(ctx)}[str(d, "state")]
 		if verb == "" {
-			verb = "tiene resultado"
+			verb = textos.EnjambreAgentesWhTieneResultado.T(ctx)
 		}
 		s.Title = where + ": " + str(d, "id") + " " + verb
 		if trunk := str(d, "trunk"); trunk != "" {
-			s.Title += " (tronco " + trunk + ")"
+			s.Title += textos.EnjambreAgentesWhTronco.T(ctx, trunk)
 		}
 		s.Detail = cut(str(d, "motive"), 300)
 		switch str(d, "state") {
@@ -567,196 +576,197 @@ func Summarize(e Envelope) Summary {
 			s.Severity = "warn"
 		}
 	case FreezeCreated:
-		s.Title = where + ": congelación del " + str(d, "starts_at") + " al " + str(d, "ends_at")
+		s.Title = where + ": " + textos.EnjambreAgentesWhCongelacion.T(ctx, str(d, "starts_at"), str(d, "ends_at"))
 		if trunk := str(d, "trunk"); trunk != "" {
-			s.Title += " (tronco " + trunk + ")"
+			s.Title += textos.EnjambreAgentesWhTronco.T(ctx, trunk)
 		}
 		s.Detail = cut(str(d, "reason"), 300)
 		s.Severity = "warn"
 	case FreezeEnded:
-		s.Title = where + ": se quitó una congelación"
+		s.Title = where + ": " + textos.EnjambreAgentesWhCongelacionQuitada.T(ctx)
 		if trunk := str(d, "trunk"); trunk != "" {
-			s.Title += " (tronco " + trunk + ")"
+			s.Title += textos.EnjambreAgentesWhTronco.T(ctx, trunk)
 		}
 		s.Severity = "ok"
 	case FreezePassRequested:
-		s.Title = where + ": " + str(d, "who") + " pide un pase para saltarse una congelación"
+		s.Title = where + ": " + textos.EnjambreAgentesWhPasePedido.T(ctx, str(d, "who"))
 		s.Severity = "warn"
 	case FreezePassDecided:
 		who := str(d, "who")
 		switch str(d, "state") {
 		case congelacion.PassOpened:
-			s.Title, s.Severity = where+": "+who+" abrió su pase y puede saltarse una congelación", "warn"
+			s.Title, s.Severity = where+": "+textos.EnjambreAgentesWhPaseAbierto.T(ctx, who), "warn"
 		case congelacion.PassApproved:
-			s.Title, s.Severity = where+": "+who+" tiene pase para saltarse una congelación", "warn"
+			s.Title, s.Severity = where+": "+textos.EnjambreAgentesWhPaseAprobado.T(ctx, who), "warn"
 		case congelacion.PassRejected:
-			s.Title = where + ": no le dieron el pase a " + who
+			s.Title = where + ": " + textos.EnjambreAgentesWhPaseNegado.T(ctx, who)
 		default:
-			s.Title = where + ": " + who + " retiró su petición de pase"
+			s.Title = where + ": " + textos.EnjambreAgentesWhPaseRetirado.T(ctx, who)
 		}
 	case IssueOpened:
-		s.Title = fmt.Sprintf("Issue #%s abierto: %s", str(d, "number"), str(d, "title"))
+		s.Title = textos.EnjambreAgentesWhIssueAbierto.T(ctx, str(d, "number"), str(d, "title"))
 	case IssueClosed:
-		s.Title = fmt.Sprintf("Issue #%s cerrado: %s", str(d, "number"), str(d, "title"))
+		s.Title = textos.EnjambreAgentesWhIssueCerrado.T(ctx, str(d, "number"), str(d, "title"))
 		s.Severity = "ok"
 	case IssueReopened:
-		s.Title = fmt.Sprintf("Issue #%s reabierto: %s", str(d, "number"), str(d, "title"))
+		s.Title = textos.EnjambreAgentesWhIssueReabierto.T(ctx, str(d, "number"), str(d, "title"))
 	case PlanCreated:
-		s.Title = fmt.Sprintf("%s: se creó el plan #%s", where, str(d, "number"))
+		s.Title = where + ": " + textos.EnjambreAgentesWhPlanCreado.T(ctx, str(d, "number"))
 		if tasks, ok := d["tasks"].([]any); ok {
-			s.Title += fmt.Sprintf(" (%d tareas)", len(tasks))
+			s.Title += textos.EnjambreAgentesWhPlanTareas.T(ctx, len(tasks))
 		}
 	case PlanCompleted:
-		s.Title = fmt.Sprintf("%s: se cerraron las %s tareas del plan #%s", where, str(d, "total"), str(d, "number"))
+		s.Title = where + ": " + textos.EnjambreAgentesWhPlanCerrado.T(ctx, str(d, "total"), str(d, "number"))
 		s.Severity = "ok"
 	case IssueTransferred:
-		s.Title = fmt.Sprintf("Issue #%s trasladado fuera de %s", str(d, "number"), where)
+		s.Title = textos.EnjambreAgentesWhTrasladadoFuera.T(ctx, str(d, "number"), where)
 		if to := str(d, "moved_to"); to != "" {
-			s.Title = fmt.Sprintf("Issue #%s de %s trasladado a %s#%s", str(d, "number"), where, to, str(d, "moved_number"))
+			s.Title = textos.EnjambreAgentesWhTrasladadoA.T(ctx, str(d, "number"), where, to+"#"+str(d, "moved_number"))
 		}
 	case MilestoneClosed:
-		s.Title = fmt.Sprintf("%s: se cerró el hito «%s»", where, str(d, "title"))
+		s.Title = where + ": " + textos.EnjambreAgentesWhHitoCerrado.T(ctx, str(d, "title"))
 		s.Severity = "ok"
 	case MilestoneReopened:
-		s.Title = fmt.Sprintf("%s: se reabrió el hito «%s»", where, str(d, "title"))
+		s.Title = where + ": " + textos.EnjambreAgentesWhHitoReabierto.T(ctx, str(d, "title"))
 	case DiscussionCreated:
-		s.Title = fmt.Sprintf("Discusión #%s abierta: %s", str(d, "number"), str(d, "title"))
+		s.Title = textos.EnjambreAgentesWhDiscusionAbierta.T(ctx, str(d, "number"), str(d, "title"))
 	case DiscussionAnswered:
-		s.Title = fmt.Sprintf("Discusión #%s respondida: %s", str(d, "number"), str(d, "title"))
+		s.Title = textos.EnjambreAgentesWhDiscusionRespondida.T(ctx, str(d, "number"), str(d, "title"))
 		s.Severity = "ok"
 	case DiscussionUnanswered:
-		s.Title = fmt.Sprintf("Discusión #%s sin respuesta aceptada otra vez: %s", str(d, "number"), str(d, "title"))
+		s.Title = textos.EnjambreAgentesWhDiscusionSinRespuesta.T(ctx, str(d, "number"), str(d, "title"))
 	case DiscussionClosed:
-		s.Title = fmt.Sprintf("Discusión #%s cerrada: %s", str(d, "number"), str(d, "title"))
+		s.Title = textos.EnjambreAgentesWhDiscusionCerrada.T(ctx, str(d, "number"), str(d, "title"))
 	case DiscussionReopened:
-		s.Title = fmt.Sprintf("Discusión #%s reabierta: %s", str(d, "number"), str(d, "title"))
+		s.Title = textos.EnjambreAgentesWhDiscusionReabierta.T(ctx, str(d, "number"), str(d, "title"))
 	case ConversationLocked:
-		s.Title = where + ": se bloqueó la conversación de " + subjectRef(d)
+		s.Title = where + ": " + textos.EnjambreAgentesWhBloqueada.T(ctx, subjectRef(ctx, d))
 		s.Severity = "warn"
 	case ConversationUnlocked:
-		s.Title = where + ": se desbloqueó la conversación de " + subjectRef(d)
+		s.Title = where + ": " + textos.EnjambreAgentesWhDesbloqueada.T(ctx, subjectRef(ctx, d))
 	case InteractionLimited:
-		s.Title = where + ": se limitó quién puede participar"
+		s.Title = where + ": " + textos.EnjambreAgentesWhLimitePuesto.T(ctx)
 		if until := str(d, "until"); until != "" {
-			s.Detail = "Hasta " + until + "."
+			s.Detail = textos.EnjambreAgentesWhHasta.T(ctx, until)
 		}
 		s.Severity = "warn"
 	case InteractionLifted:
-		s.Title = where + ": se quitó el límite de participación"
+		s.Title = where + ": " + textos.EnjambreAgentesWhLimiteQuitado.T(ctx)
 	case ContributorNew:
 		who := e.Actor
 		if who == "" {
-			who = "Alguien"
+			who = textos.EnjambreAgentesWhAlguien.T(ctx)
 		}
-		s.Title = where + ": " + who + " contribuye por primera vez"
-		s.Detail = "Empezó por " + subjectRef(d) + "."
+		s.Title = where + ": " + textos.EnjambreAgentesWhPrimeraVez.T(ctx, who)
+		s.Detail = textos.EnjambreAgentesWhEmpezo.T(ctx, subjectRef(ctx, d))
 	case ReviewRequested:
-		s.Title = where + ": pidieron a " + str(d, "who") + " que revise " + subjectRef(d)
+		s.Title = where + ": " + textos.EnjambreAgentesWhPidieronRevisar.T(ctx, str(d, "who"), subjectRef(ctx, d))
 	case ReviewRequestRemoved:
-		s.Title = where + ": ya no se le pide a " + str(d, "who") + " que revise " + subjectRef(d)
+		s.Title = where + ": " + textos.EnjambreAgentesWhYaNoRevisa.T(ctx, str(d, "who"), subjectRef(ctx, d))
 	case ReviewSubmitted:
-		verb := map[string]string{"ok": "dio el visto bueno a", "approve": "aprobó", "request_changes": "pidió cambios en", "comment": "comentó la revisión de"}[str(d, "verdict")]
+		verb := map[string]string{"ok": textos.EnjambreAgentesWhVistoBueno.T(ctx), "approve": textos.EnjambreAgentesWhAprobo.T(ctx), "request_changes": textos.EnjambreAgentesWhPidioCambios.T(ctx), "comment": textos.EnjambreAgentesWhComento.T(ctx)}[str(d, "verdict")]
 		if verb == "" {
-			verb = "revisó"
+			verb = textos.EnjambreAgentesWhReviso.T(ctx)
 		}
 		who := e.Actor
 		if who == "" {
-			who = "Alguien"
+			who = textos.EnjambreAgentesWhAlguien.T(ctx)
 		}
-		s.Title = where + ": " + who + " " + verb + " " + subjectRef(d)
+		s.Title = where + ": " + who + " " + verb + " " + subjectRef(ctx, d)
 		if str(d, "verdict") == "request_changes" {
 			s.Severity = "warn"
 		}
 	case ReviewDismissed:
-		s.Title = where + ": se retiró un veredicto en " + subjectRef(d)
+		s.Title = where + ": " + textos.EnjambreAgentesWhVeredictoRetirado.T(ctx, subjectRef(ctx, d))
 	case ConcernResolved:
-		s.Title = where + ": se resolvió un reparo en " + subjectRef(d)
+		s.Title = where + ": " + textos.EnjambreAgentesWhReparoResuelto.T(ctx, subjectRef(ctx, d))
 		s.Severity = "ok"
 	case AssigneeAdded:
-		s.Title = where + ": asignaron a " + str(d, "who") + " " + subjectRef(d)
+		s.Title = where + ": " + textos.EnjambreAgentesWhAsignaron.T(ctx, str(d, "who"), subjectRef(ctx, d))
 	case AssigneeRemoved:
-		s.Title = where + ": quitaron a " + str(d, "who") + " de " + subjectRef(d)
+		s.Title = where + ": " + textos.EnjambreAgentesWhDesasignaron.T(ctx, str(d, "who"), subjectRef(ctx, d))
 	case LabelAdded:
-		s.Title = where + ": se puso «" + str(d, "label") + "» en " + subjectRef(d)
+		s.Title = where + ": " + textos.EnjambreAgentesWhEtiquetaPuesta.T(ctx, str(d, "label"), subjectRef(ctx, d))
 	case LabelRemoved:
-		s.Title = where + ": se quitó «" + str(d, "label") + "» de " + subjectRef(d)
+		s.Title = where + ": " + textos.EnjambreAgentesWhEtiquetaQuitada.T(ctx, str(d, "label"), subjectRef(ctx, d))
 	case CommentCreated:
 		who := e.Actor
 		if who == "" {
-			who = "Alguien"
+			who = textos.EnjambreAgentesWhAlguien.T(ctx)
 		}
-		s.Title = who + " comentó"
+		s.Title = textos.EnjambreAgentesWhComentario.T(ctx, who)
 		if sub, ok := d["subject"].(map[string]any); ok {
 			if t := str(sub, "title"); t != "" {
-				s.Title += " en " + t
+				s.Title += textos.EnjambreAgentesWhEn.T(ctx, t)
 			}
 		}
 		s.Detail = cut(str(d, "body"), 400)
 	case CommentEdited:
-		s.Title = where + ": se editó un comentario en " + subjectRef(d)
+		s.Title = where + ": " + textos.EnjambreAgentesWhComentarioEditado.T(ctx, subjectRef(ctx, d))
 	case CommentDeleted:
-		s.Title = where + ": se borró un comentario en " + subjectRef(d)
+		s.Title = where + ": " + textos.EnjambreAgentesWhComentarioBorrado.T(ctx, subjectRef(ctx, d))
 	case ProposalOpened, ProposalUpdated, ProposalMerged, ProposalClosed, ProposalReopened:
-		verb := map[string]string{ProposalOpened: "abierta", ProposalUpdated: "actualizada", ProposalMerged: "unida", ProposalClosed: "cerrada", ProposalReopened: "reabierta"}[e.Type]
-		s.Title = fmt.Sprintf("Propuesta #%s %s: %s", str(d, "number"), verb, str(d, "title"))
+		line := map[string]idioma.Con2[string, string]{ProposalOpened: textos.EnjambreAgentesWhPropuestaAbierta, ProposalUpdated: textos.EnjambreAgentesWhPropuestaActualizada,
+			ProposalMerged: textos.EnjambreAgentesWhPropuestaUnida, ProposalClosed: textos.EnjambreAgentesWhPropuestaCerrada, ProposalReopened: textos.EnjambreAgentesWhPropuestaReabierta}[e.Type]
+		s.Title = line.T(ctx, str(d, "number"), str(d, "title"))
 		if e.Type == ProposalMerged {
 			s.Severity = "ok"
 		}
 	case ProposalAutoMergeCanceled:
-		s.Title = fmt.Sprintf("Propuesta #%s: se canceló «unir cuando pase»: %s", str(d, "number"), str(d, "title"))
+		s.Title = textos.EnjambreAgentesWhUnionCancelada.T(ctx, str(d, "number"), str(d, "title"))
 		s.Detail = cut(str(d, "reason"), 300)
 		s.Severity = "warn"
 	case ReleasePublished:
-		s.Title = fmt.Sprintf("Versión %s publicada en %s", str(d, "name"), where)
+		s.Title = textos.EnjambreAgentesWhVersionPublicada.T(ctx, str(d, "name"), where)
 		if n := str(d, "discussion"); n != "" {
-			s.Detail = "Se conversa en la discusión #" + n + "."
+			s.Detail = textos.EnjambreAgentesWhVersionConversa.T(ctx, n)
 		}
 		s.Severity = "ok"
 	case ReleaseEdited:
-		s.Title = fmt.Sprintf("Se editó la versión %s de %s", str(d, "name"), where)
+		s.Title = textos.EnjambreAgentesWhVersionEditada.T(ctx, str(d, "name"), where)
 	case ReleaseWithdrawn:
-		s.Title = fmt.Sprintf("Se retiró la versión %s de %s", str(d, "name"), where)
+		s.Title = textos.EnjambreAgentesWhVersionRetirada.T(ctx, str(d, "name"), where)
 		s.Detail = cut(str(d, "reason"), 300)
 		s.Severity = "warn"
 	case ReleaseRestored:
-		s.Title = fmt.Sprintf("La versión %s de %s vuelve a ofrecerse", str(d, "name"), where)
+		s.Title = textos.EnjambreAgentesWhVersionVuelve.T(ctx, str(d, "name"), where)
 		s.Severity = "ok"
 	case TrunkLand:
-		s.Title = fmt.Sprintf("%s@%s entró en %s", str(d, "trunk"), str(d, "tx"), where)
+		s.Title = textos.EnjambreAgentesWhTroncoEntro.T(ctx, str(d, "trunk"), str(d, "tx"), where)
 		s.Detail = cut(str(d, "motive"), 300)
 		if a := str(d, "agent"); a != "" {
 			s.Detail = a + ": " + s.Detail
 		}
 	case TrunkGreen:
-		s.Title = fmt.Sprintf("%s está en verde en %s@%s", where, str(d, "trunk"), str(d, "tip"))
+		s.Title = textos.EnjambreAgentesWhTroncoVerde.T(ctx, where, str(d, "trunk"), str(d, "tip"))
 		s.Severity = "ok"
 	case TrunkRed:
-		s.Title = fmt.Sprintf("%s quedó en rojo en %s@%s", where, str(d, "trunk"), str(d, "tip"))
+		s.Title = textos.EnjambreAgentesWhTroncoRojo.T(ctx, where, str(d, "trunk"), str(d, "tip"))
 		s.Severity = "warn"
 	case TrunkCreated:
-		s.Title = fmt.Sprintf("Tronco %s creado en %s", str(d, "name"), where)
+		s.Title = textos.EnjambreAgentesWhTroncoCreado.T(ctx, str(d, "name"), where)
 	case TrunkClosed:
-		s.Title = fmt.Sprintf("Tronco %s cerrado en %s", str(d, "name"), where)
+		s.Title = textos.EnjambreAgentesWhTroncoCerrado.T(ctx, str(d, "name"), where)
 		s.Detail = cut(str(d, "reason"), 300)
 	case MarkerCreated, MarkerMoved, MarkerDeleted:
-		verb := map[string]string{MarkerCreated: "creado", MarkerMoved: "movido", MarkerDeleted: "borrado"}[e.Type]
-		s.Title = fmt.Sprintf("Marcador @%s %s en %s", str(d, "name"), verb, where)
+		line := map[string]idioma.Con2[string, string]{MarkerCreated: textos.EnjambreAgentesWhMarcadorCreado, MarkerMoved: textos.EnjambreAgentesWhMarcadorMovido, MarkerDeleted: textos.EnjambreAgentesWhMarcadorBorrado}[e.Type]
+		s.Title = line.T(ctx, str(d, "name"), where)
 		if e.Type != MarkerDeleted {
-			s.Title += ": apunta a @" + str(d, "tx")
+			s.Title += textos.EnjambreAgentesWhApuntaA.T(ctx, str(d, "tx"))
 			if t := str(d, "trunk"); t != "" {
-				s.Title += " de " + t
+				s.Title += textos.EnjambreAgentesWhDeTronco.T(ctx, t)
 			}
 		}
 		s.Detail = cut(str(d, "reason"), 300)
 	case PackagePublished:
-		s.Title = fmt.Sprintf("Paquete %s@%s publicado desde %s", str(d, "name"), str(d, "version"), where)
+		s.Title = textos.EnjambreAgentesWhPaquetePublicado.T(ctx, str(d, "name"), str(d, "version"), where)
 		s.Severity = "ok"
 	case PackageRetracted:
-		s.Title = fmt.Sprintf("Se retiró %s@%s", str(d, "name"), str(d, "version"))
+		s.Title = textos.EnjambreAgentesWhPaqueteRetirado.T(ctx, str(d, "name"), str(d, "version"))
 		s.Severity = "warn"
 	case CheckReported:
 		state := str(d, "state")
-		s.Title = fmt.Sprintf("%s: %s en @%s", str(d, "name"), map[string]string{"pending": "pendiente", "success": "pasó", "failure": "falló", "error": "con error"}[state], str(d, "tx"))
+		s.Title = textos.EnjambreAgentesWhCheck.T(ctx, str(d, "name"), map[string]string{"pending": textos.EnjambreAgentesWhCheckPendiente.T(ctx), "success": textos.EnjambreAgentesWhCheckPaso.T(ctx), "failure": textos.EnjambreAgentesWhCheckFallo.T(ctx), "error": textos.EnjambreAgentesWhCheckError.T(ctx)}[state], str(d, "tx"))
 		s.Detail = cut(str(d, "summary"), 300)
 		switch state {
 		case "success":
@@ -773,84 +783,90 @@ func Summarize(e Envelope) Summary {
 			s.Severity = "warn"
 		}
 	case TaskHeld:
-		s.Title = where + ": la tarea «" + str(d, "task") + "» espera aprobación"
+		s.Title = where + ": " + textos.EnjambreAgentesWhTareaEspera.T(ctx, str(d, "task"))
 		s.Severity = "warn"
 	case Deployment:
 		summarizeDeployment(&s, d, where)
 	case EnvironmentLocked:
-		s.Title = where + ": se bloqueó el entorno " + str(d, "environment")
+		s.Title = where + ": " + textos.EnjambreAgentesWhEntornoBloqueado.T(ctx, str(d, "environment"))
 		s.Detail = cut(str(d, "reason"), 300)
 		s.Severity = "warn"
 	case EnvironmentUnlocked:
-		s.Title = where + ": se desbloqueó el entorno " + str(d, "environment")
+		s.Title = where + ": " + textos.EnjambreAgentesWhEntornoDesbloqueado.T(ctx, str(d, "environment"))
 		s.Severity = "ok"
 	case AnalysisSecurity:
-		s.Title = "Resultados de seguridad graves nuevos en " + where
-		s.Detail = fmt.Sprintf("En @%s: %s en total, %s críticos y %s altos, según «%s».",
-			str(d, "tx"), str(d, "count"), str(d, "critical"), str(d, "high"), str(d, "tool"))
+		s.Title = textos.EnjambreAgentesWhSeguridad.T(ctx, where)
+		s.Detail = textos.EnjambreAgentesWhSeguridadTotal.T(ctx, str(d, "tx"), str(d, "count")) + " " + textos.EnjambreAgentesWhSeguridadDetalle.T(ctx, str(d, "critical"), str(d, "high"), str(d, "tool"))
 		s.Severity = "warn"
 	case AnalysisRegression:
 		if str(d, "what") == "coverage" {
-			s.Title = "Baja la cobertura en " + where
-			s.Detail = fmt.Sprintf("En @%s: del %s al %s («%s»).", str(d, "tx"), str(d, "before"), str(d, "after"), str(d, "tool"))
+			s.Title = textos.EnjambreAgentesWhCobertura.T(ctx, where)
+			s.Detail = textos.EnjambreAgentesWhCoberturaDeA.T(ctx, str(d, "tx"), str(d, "before"), str(d, "after")) + textos.EnjambreAgentesWhSegun.T(ctx, str(d, "tool"))
 		} else {
-			s.Title = "Errores nuevos en " + where
-			s.Detail = fmt.Sprintf("En @%s: %s, sobre todo según «%s».", str(d, "tx"), str(d, "count"), str(d, "tool"))
+			s.Title = textos.EnjambreAgentesWhErrores.T(ctx, where)
+			s.Detail = textos.EnjambreAgentesWhErroresDetalle.T(ctx, str(d, "tx"), str(d, "count"), str(d, "tool"))
 		}
 		s.Severity = "warn"
 	case QuestionAsked:
-		s.Title = where + ": " + str(d, "agent") + " hizo una pregunta"
+		s.Title = where + ": " + textos.EnjambreAgentesWhPregunto.T(ctx, str(d, "agent"))
 		if d["blocked"] == true {
-			s.Title += " y está parado"
+			s.Title += textos.EnjambreAgentesWhYParado.T(ctx)
 			s.Severity = "warn"
 		}
 	case QuestionAnswered:
-		s.Title = where + ": respondieron a " + str(d, "agent")
+		s.Title = where + ": " + textos.EnjambreAgentesWhRespondieron.T(ctx, str(d, "agent"))
 		if by := str(d, "answered_by"); by != "" {
-			s.Title = where + ": " + by + " respondió a " + str(d, "agent")
+			s.Title = where + ": " + textos.EnjambreAgentesWhRespondioA.T(ctx, by, str(d, "agent"))
 		}
 		s.Severity = "ok"
 	case QueueAdded:
-		s.Title = fmt.Sprintf("%s: #%s quedó en la cola de agentes (prioridad %s)", where, str(d, "number"), str(d, "priority"))
+		priority := str(d, "priority")
+		switch priority {
+		case "alta": // idioma: no
+			priority = textos.EnjambreAgentesWhPrioridadAlta.T(ctx)
+		case "baja": // idioma: no
+			priority = textos.EnjambreAgentesWhPrioridadBaja.T(ctx)
+		}
+		s.Title = where + ": " + textos.EnjambreAgentesWhColaNueva.T(ctx, str(d, "number"), priority)
 	case QueueExhausted:
-		s.Title = fmt.Sprintf("%s: #%s agotó sus intentos en la cola (%s de %s) y espera a una persona", where, str(d, "number"), str(d, "tries"), str(d, "max_tries"))
+		s.Title = where + ": " + textos.EnjambreAgentesWhColaAgotada.T(ctx, str(d, "number"), str(d, "tries"), str(d, "max_tries"))
 		s.Severity = "warn"
 	case QueueTaken:
-		s.Title = fmt.Sprintf("%s: %s tomó #%s de la cola", where, str(d, "agent"), str(d, "number"))
+		s.Title = where + ": " + textos.EnjambreAgentesWhColaTomo.T(ctx, str(d, "agent"), str(d, "number"))
 	case QueueReleased:
-		s.Title = fmt.Sprintf("%s: %s soltó #%s y vuelve a la cola", where, str(d, "agent"), str(d, "number"))
+		s.Title = where + ": " + textos.EnjambreAgentesWhColaSolto.T(ctx, str(d, "agent"), str(d, "number"))
 		if str(d, "outcome") == OutcomeTakenBack {
-			s.Title = fmt.Sprintf("%s: le quitaron #%s a %s", where, str(d, "number"), str(d, "agent"))
+			s.Title = where + ": " + textos.EnjambreAgentesWhColaLeQuitaron.T(ctx, str(d, "number"), str(d, "agent"))
 		}
 	case QueueRelayed:
-		s.Title = fmt.Sprintf("%s: %s dejó #%s de relevo", where, str(d, "agent"), str(d, "number"))
+		s.Title = where + ": " + textos.EnjambreAgentesWhColaRelevo.T(ctx, str(d, "agent"), str(d, "number"))
 	case QueueFailed:
-		s.Title = fmt.Sprintf("%s: caducó #%s, que tenía %s", where, str(d, "number"), str(d, "agent"))
+		s.Title = where + ": " + textos.EnjambreAgentesWhColaCaduco.T(ctx, str(d, "number"), str(d, "agent"))
 		if str(d, "outcome") == OutcomeReverted {
-			s.Title = fmt.Sprintf("%s: #%s vuelve a la cola: se revirtió @%s, de %s", where, str(d, "number"), str(d, "tx"), str(d, "agent"))
+			s.Title = where + ": " + textos.EnjambreAgentesWhColaRevertida.T(ctx, str(d, "number"), str(d, "tx"), str(d, "agent"))
 		}
 		s.Severity = "warn"
 	case QueueRemoved:
-		s.Title = fmt.Sprintf("%s: #%s salió de la cola de agentes", where, str(d, "number"))
+		s.Title = where + ": " + textos.EnjambreAgentesWhColaSalio.T(ctx, str(d, "number"))
 	case QueueUnmatched:
-		s.Title = fmt.Sprintf("%s: ningún agente puede tomar #%s", where, str(d, "number"))
-		s.Detail = "Ninguno de los que han pedido tarea en 24 horas sirve para ella."
+		s.Title = where + ": " + textos.EnjambreAgentesWhColaNadie.T(ctx, str(d, "number"))
+		s.Detail = textos.EnjambreAgentesWhColaNingunoSirve.T(ctx)
 		if str(d, "reason") == issues.ReasonNobodyAsked {
-			s.Detail = "Ningún agente ha pedido tarea en 24 horas."
+			s.Detail = textos.EnjambreAgentesWhColaNadiePidio.T(ctx)
 		}
 		s.Severity = "warn"
 	case QueueDrained:
-		s.Title = where + ": la cola de agentes quedó sin tareas"
-		s.Detail = fmt.Sprintf("Terminadas: %s. Agotadas: %s.", str(d, "done"), str(d, "exhausted"))
+		s.Title = where + ": " + textos.EnjambreAgentesWhColaSinTareas.T(ctx)
+		s.Detail = textos.EnjambreAgentesWhColaCifras.T(ctx, str(d, "done"), str(d, "exhausted"))
 		s.Severity = "ok"
 		if str(d, "exhausted") != "0" {
 			s.Severity = "warn"
 		}
 	case QueueCapped:
-		s.Title = fmt.Sprintf("%s: #%s llegó a su tope", where, str(d, "number"))
-		s.Detail = "La tarea pasó sus minutos o los tokens que el agente dice haber gastado."
+		s.Title = where + ": " + textos.EnjambreAgentesWhColaTope.T(ctx, str(d, "number"))
+		s.Detail = textos.EnjambreAgentesWhColaTopeDetalle.T(ctx)
 		if d["released"] == true {
-			s.Detail = "Se le quitó a quien la tenía y cuenta un intento."
+			s.Detail = textos.EnjambreAgentesWhColaTopeQuitada.T(ctx)
 		}
 		s.Severity = "warn"
 	case SwarmStalled:
@@ -858,118 +874,117 @@ func Summarize(e Envelope) Summary {
 		s.Detail = cut(str(d, "detail"), 400)
 		s.Severity = "warn"
 	case WebhookPaused:
-		s.Title = where + ": un webhook se pausó y ya no entrega"
+		s.Title = where + ": " + textos.EnjambreAgentesWhWebhookPausado.T(ctx)
 		switch str(d, "reason") {
 		case PausedGone:
-			s.Detail = "El destino respondió que ya no existe (410)."
+			s.Detail = textos.EnjambreAgentesWhDestinoNoExiste.T(ctx)
 		case PausedAddress:
-			s.Detail = "Su dirección ya no vale en esta instalación."
+			s.Detail = textos.EnjambreAgentesWhDireccionNoVale.T(ctx)
 		default:
-			s.Detail = str(d, "failures") + " entregas seguidas fallaron."
+			s.Detail = textos.EnjambreAgentesWhFallaron.T(ctx, str(d, "failures"))
 		}
-		s.Detail += " Se vuelve a encender en sus ajustes."
+		s.Detail += textos.EnjambreAgentesWhSeEnciende.T(ctx)
 		s.Severity = "warn"
 	case PushMirrorPaused:
-		s.Title = where + ": se dejó de enviar al git externo"
-		s.Detail = "El motivo está en los ajustes del envío."
+		s.Title = where + ": " + textos.EnjambreAgentesWhEspejoPausado.T(ctx)
+		s.Detail = textos.EnjambreAgentesWhEspejoMotivo.T(ctx)
 		s.Severity = "warn"
 	case SwarmRecovered:
-		s.Title = where + ": se destrabó (" + str(d, "title") + ")"
+		s.Title = where + ": " + textos.EnjambreAgentesWhDestrabo.T(ctx, str(d, "title"))
 		s.Severity = "ok"
 	case AgentStopped:
 		who := str(d, "agent")
 		if who == "" {
-			who = "los agentes"
-			s.Title = where + ": " + who + " quedaron parados"
+			who = textos.EnjambreAgentesWhLosAgentes.T(ctx)
+			s.Title = where + ": " + textos.EnjambreAgentesWhQuedaronParados.T(ctx, who)
 		} else {
-			s.Title = where + ": " + who + " quedó parado"
+			s.Title = where + ": " + textos.EnjambreAgentesWhQuedoParado.T(ctx, who)
 		}
 		switch str(d, "reason") {
 		case StopPerHour:
-			s.Title += " por su tope de cambios por hora"
+			s.Title += textos.EnjambreAgentesWhPorCambiosHora.T(ctx)
 		case StopMaxFiles:
-			s.Title += " por su tope de archivos por cambio"
-			s.Detail = "El cambio es @" + str(d, "tx") + "."
+			s.Title += textos.EnjambreAgentesWhPorArchivos.T(ctx)
+			s.Detail = textos.EnjambreAgentesWhElCambio.T(ctx, str(d, "tx"))
 		case StopBudget:
-			s.Title += " por el presupuesto de tokens"
+			s.Title += textos.EnjambreAgentesWhPorPresupuesto.T(ctx)
 		case StopOffHours:
-			s.Title += " por estar fuera de su horario"
+			s.Title += textos.EnjambreAgentesWhPorHorario.T(ctx)
 		case StopReverts:
-			s.Title = where + ": la cola dejó de dar tareas a un agente por reversiones"
+			s.Title = where + ": " + textos.EnjambreAgentesWhReversionesUno.T(ctx)
 			if a := str(d, "agent"); a != "" {
-				s.Title = where + ": la cola dejó de dar tareas a " + a + " por reversiones"
+				s.Title = where + ": " + textos.EnjambreAgentesWhReversionesA.T(ctx, a)
 			}
 		case StopHalted:
-			s.Title += ": lo paró una persona"
+			s.Title += textos.EnjambreAgentesWhLoParo.T(ctx)
 			if str(d, "agent") == "" {
-				s.Title = where + ": una persona paró el enjambre"
+				s.Title = where + ": " + textos.EnjambreAgentesWhParoEnjambre.T(ctx)
 			}
 		case StopPaused:
-			s.Title = where + ": " + who + " quedó en pausa"
+			s.Title = where + ": " + textos.EnjambreAgentesWhEnPausa.T(ctx, who)
 		}
 		s.Severity = "warn"
 	case AgentResumed:
 		who := str(d, "agent")
 		if who == "" {
-			who = "el enjambre"
+			who = textos.EnjambreAgentesWhElEnjambre.T(ctx)
 		}
-		s.Title = where + ": " + who + " vuelve a poder actuar"
+		s.Title = where + ": " + textos.EnjambreAgentesWhVuelveActuar.T(ctx, who)
 		s.Severity = "ok"
 	case AgentContained:
-		s.Title = where + ": se contuvo a " + str(d, "agent")
+		s.Title = where + ": " + textos.EnjambreAgentesWhContuvo.T(ctx, str(d, "agent"))
 		s.Severity = "warn"
 	case AgentStuck:
-		s.Title = where + ": " + str(d, "agent") + " dice que está atascado"
+		s.Title = where + ": " + textos.EnjambreAgentesWhAtascado.T(ctx, str(d, "agent"))
 		s.Severity = "warn"
 	case AgentErrandRead:
-		s.Title = where + ": " + str(d, "agent") + " leyó el recado de " + str(d, "by")
+		s.Title = where + ": " + textos.EnjambreAgentesWhLeyoRecado.T(ctx, str(d, "agent"), str(d, "by"))
 		s.Severity = "ok"
-	case ProjectVisibility, ProjectArchived, ProjectReopened, ProjectRenamed, ProjectForked, SiteEnabled, SiteDisabled,
-		BoardPublished, BoardUnpublished:
+	case ProjectVisibility, ProjectArchived, ProjectReopened, ProjectRenamed, ProjectForked, SiteEnabled, SiteDisabled:
 		s.Title = where + ": " + hechos.Title(e.Type, d)
-		s.Detail = whoDid(e)
+		s.Detail = whoDid(ctx, e)
 	case ProjectDerived:
-		s.Title = fmt.Sprintf("%s: lo derivaron en %s", where, str(d, "derived_project"))
-		s.Detail = whoDid(e)
+		s.Title = where + ": " + textos.EnjambreAgentesWhDerivaron.T(ctx, str(d, "derived_project"))
+		s.Detail = whoDid(ctx, e)
 	case WikiCreated, WikiEdited, WikiDeleted, WikiRestored:
-		verb := map[string]string{WikiCreated: "creó", WikiEdited: "editó", WikiDeleted: "borró", WikiRestored: "recuperó"}[e.Type]
-		s.Title = where + ": se " + verb + " una página de la wiki"
+		line := map[string]idioma.Texto{WikiCreated: textos.EnjambreAgentesWhWikiCreada, WikiEdited: textos.EnjambreAgentesWhWikiEditada, WikiDeleted: textos.EnjambreAgentesWhWikiBorrada, WikiRestored: textos.EnjambreAgentesWhWikiRecuperada}[e.Type]
+		s.Title = where + ": " + line.T(ctx)
 		if t := str(d, "title"); t != "" {
-			s.Title += " («" + t + "»)"
+			s.Title += textos.EnjambreAgentesWhWikiTitulo.T(ctx, t)
 		}
-		s.Detail = whoDid(e)
+		s.Detail = whoDid(ctx, e)
 	case ProjectCited:
 		mark := "#"
 		if str(d, "source_kind") == "land" {
 			mark = "@"
 		}
-		s.Title = fmt.Sprintf("%s: lo citan desde %s%s%s", where, str(d, "source_project"), mark, str(d, "source_key"))
-		s.Detail = whoDid(e)
+		s.Title = where + ": " + textos.EnjambreAgentesWhCitan.T(ctx, str(d, "source_project")+mark+str(d, "source_key"))
+		s.Detail = whoDid(ctx, e)
 	case TokenUsageReported:
-		s.Title = fmt.Sprintf("%s: se anotaron %s tokens", where, str(d, "total_tokens"))
-		s.Detail = whoDid(e)
+		s.Title = where + ": " + textos.EnjambreAgentesWhTokens.T(ctx, str(d, "total_tokens"))
+		s.Detail = whoDid(ctx, e)
 	case TokenUsageDeleted:
-		s.Title = where + ": se borró gasto de tokens"
-		s.Detail = whoDid(e)
+		s.Title = where + ": " + textos.EnjambreAgentesWhGastoBorrado.T(ctx)
+		s.Detail = whoDid(ctx, e)
 	default:
-		s.Title = e.Type + " en " + where
+		s.Title = textos.EnjambreAgentesWhOtro.T(ctx, e.Type, where)
 	}
 	return s
 }
 
 // subjectRef nombra el sujeto de una conversación sin su título.
-func subjectRef(d map[string]any) string {
+func subjectRef(ctx context.Context, d map[string]any) string {
 	sub, _ := d["subject"].(map[string]any)
 	if sub == nil {
-		return "algo"
+		return textos.EnjambreAgentesWhAlgo.T(ctx)
 	}
 	switch kind, key := str(sub, "kind"), str(sub, "key"); kind {
 	case "issue":
 		return "issue #" + key
 	case "proposal":
-		return "la propuesta #" + key
+		return textos.EnjambreAgentesWhLaPropuesta.T(ctx, key)
 	case "discussion":
-		return "la discusión #" + key
+		return textos.EnjambreAgentesWhLaDiscusion.T(ctx, key)
 	case "land":
 		return "@" + key
 	default:
@@ -978,13 +993,13 @@ func subjectRef(d map[string]any) string {
 }
 
 // whoDid dice quién lo hizo y, si fue un agente, quién responde por él.
-func whoDid(e Envelope) string {
+func whoDid(ctx context.Context, e Envelope) string {
 	if e.Actor == "" {
 		return ""
 	}
-	out := "Lo hizo " + e.Actor
+	out := textos.EnjambreAgentesWhLoHizo.T(ctx, e.Actor)
 	if r := str(e.Data, "responsible"); r != "" {
-		out += " (responde " + r + ")"
+		out += textos.EnjambreAgentesWhResponde.T(ctx, r)
 	}
 	return out
 }

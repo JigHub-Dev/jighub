@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"jighub/internal/parte"
+	"jighub/internal/textos"
 	"jighub/internal/web/ui"
 )
 
@@ -17,46 +18,42 @@ templ SwarmReportPage(vm SwarmReportVM) {
 		<div class="pagina">
 			<header class="pagina-cab">
 				<div>
-					<h1>Mientras no mirabas</h1>
+					<h1>{ textos.EnjambreParteMientras.T(ctx) }</h1>
 					<p>
-						if vm.All {
-							Lo que hizo el enjambre en tus proyectos. Primero lo que te espera.
-						} else {
-							Lo que hizo el enjambre en este proyecto. Primero lo que espera a una persona.
-						}
-						{ vm.R.Period.Sentence() }
+						{ textos.EnjambreParteLoQueHizoEste.T(ctx) }
+						{ vm.R.Period.Sentence(ctx) }
 					</p>
 				</div>
 				<div class="pagina-acciones">
-					<a href={ templ.SafeURL(vm.Download()) } download>Descargar en Markdown</a>
+					<a href={ templ.SafeURL(vm.Download()) } download>{ textos.EnjambreParteDescargarMd.T(ctx) }</a>
 					<form method="post" action={ templ.SafeURL(vm.Base + "/visto") }>
 						<input type="hidden" name="hasta" value={ vm.R.Period.Until.Format(time.RFC3339) }/>
-						@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Marcar como visto", Type: "submit", Small: true})
+						@ui.Button(ui.ButtonProps{Variant: "secundario", Label: textos.EnjambreParteMarcarVisto.T(ctx), Type: "submit", Small: true})
 					</form>
 				</div>
 			</header>
 			@SwarmReportPeriodForm(vm)
 			if len(vm.R.Needs) > 0 {
-				@ui.Panel(ui.PanelProps{Title: "Espera a una persona"}) {
-					@swarmReportItems(vm.R.Needs, vm.All)
+				@ui.Panel(ui.PanelProps{Title: textos.EnjambreParteEsperaPersona.T(ctx)}) {
+					@swarmReportItems(vm.R.Needs)
 				}
 			}
 			if len(vm.R.Stuck) > 0 {
-				@ui.Panel(ui.PanelProps{Title: "Atascado ahora"}) {
-					@swarmReportItems(vm.R.Stuck, vm.All)
+				@ui.Panel(ui.PanelProps{Title: textos.EnjambreParteAtascadoAhora.T(ctx)}) {
+					@swarmReportItems(vm.R.Stuck)
 				}
 			}
 			for _, p := range vm.R.Projects {
 				@swarmReportProject(p)
 			}
 			if len(vm.R.Needs)+len(vm.R.Stuck)+len(vm.R.Projects) == 0 {
-				@ui.EmptyState("Nada que contar", "No entró ni se deshizo ningún cambio en este periodo, y nada espera a una persona.", nil)
+				@ui.EmptyState(textos.EnjambreParteNadaQueContar.T(ctx), textos.EnjambreParteNadaEntro.T(ctx), nil)
 			}
 			if len(vm.R.Quiet) > 0 {
-				<p class="mut">Sin novedades en { strings.Join(vm.R.Quiet, ", ") }.</p>
+				<p class="mut">{ textos.EnjambreParteSinNovedades.T(ctx, strings.Join(vm.R.Quiet, ", ")) }</p>
 			}
 			if vm.R.Omitted > 0 {
-				<p class="mut">{ Plural(vm.R.Omitted, "proyecto quedó", "proyectos quedaron") } sin mirar: se miran a fondo los { strconv.Itoa(parte.MaxProjects) } con más actividad. Los demás tienen su parte en la pantalla Enjambre.</p>
+				<p class="mut">{ textos.EnjambreParteSinMirarN.T(ctx, vm.R.Omitted) }: { textos.EnjambreParteSoloLosActivos.T(ctx, parte.MaxProjects) }</p>
 			}
 		</div>
 	}
@@ -64,44 +61,41 @@ templ SwarmReportPage(vm SwarmReportVM) {
 
 templ SwarmReportPeriodForm(vm SwarmReportVM) {
 	<section class="caja">
-		<header class="caja-cab"><h2>Periodo</h2></header>
+		<header class="caja-cab"><h2>{ textos.EnjambrePartePeriodo.T(ctx) }</h2></header>
 		<div class="caja-cuerpo">
 			if vm.Error != "" {
 				<p role="alert">{ vm.Error }</p>
 			}
 			<p>
 				if !vm.NoMark {
-					<a href={ templ.SafeURL(vm.Base) }>Desde que lo marqué</a> ·
+					<a href={ templ.SafeURL(vm.Base) }>{ textos.EnjambreParteDesdeMarque.T(ctx) }</a> ·
 				}
-				<a href={ templ.SafeURL(vm.Base + "?horas=8") }>8 horas</a> ·
-				<a href={ templ.SafeURL(vm.Base + "?horas=24") }>24 horas</a> ·
-				<a href={ templ.SafeURL(vm.Base + "?horas=168") }>7 días</a>
+				<a href={ templ.SafeURL(vm.Base + "?horas=8") }>{ textos.EnjambreParteHoras8.T(ctx) }</a> ·
+				<a href={ templ.SafeURL(vm.Base + "?horas=24") }>{ textos.EnjambreParteHoras24.T(ctx) }</a> ·
+				<a href={ templ.SafeURL(vm.Base + "?horas=168") }>{ textos.EnjambreParteDias7.T(ctx) }</a>
 			</p>
 			<form method="get" action={ templ.SafeURL(vm.Base) }>
 				<label class="campo-fila">
-					<span>Desde (UTC)</span>
+					<span>{ textos.EnjambreParteDesdeUTC.T(ctx) }</span>
 					<input type="datetime-local" name="desde" value={ vm.Since }/>
 				</label>
 				<label class="campo-fila">
-					<span>o las últimas horas</span>
+					<span>{ textos.EnjambreParteUltimasHoras.T(ctx) }</span>
 					<input type="number" name="horas" min="1" max="720" value={ vm.Hours }/>
 				</label>
-				@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Ver", Type: "submit", Small: true})
+				@ui.Button(ui.ButtonProps{Variant: "secundario", Label: textos.ComunVer.T(ctx), Type: "submit", Small: true})
 			</form>
 		</div>
 	</section>
 }
 
-templ swarmReportItems(items []parte.Pending, showProject bool) {
+templ swarmReportItems(items []parte.Pending) {
 	<ul class="lista-agentes" role="list">
 		for _, i := range items {
 			<li>
 				<div class="agente-fila">
 					{{ kind, icon := swarmReportPill(i.Kind) }}
-					@ui.PillIcon(kind, icon, parte.Label(i.Kind))
-					if showProject && i.Project != "" {
-						<span class="mono">{ i.Project }</span>
-					}
+					@ui.PillIcon(kind, icon, parte.Label(ctx, i.Kind))
 					if strings.Contains(i.Agent, ", ") {
 						<span class="mono">{ ui.NombreVisible(i.Agent) }</span>
 					} else if i.Agent != "" {
@@ -150,7 +144,7 @@ templ swarmReportDeploys(path, title string, items []parte.Deploy) {
 			for _, d := range items {
 				<li>
 					@SwarmReportWho("", d.At)
-					<p class="sub-hecho"><a href={ templ.SafeURL(path + "/entornos/" + url.PathEscape(d.Environment)) }>{ d.Sentence() }</a></p>
+					<p class="sub-hecho"><a href={ templ.SafeURL(path + "/entornos/" + url.PathEscape(d.Environment)) }>{ d.Sentence(ctx) }</a></p>
 				</li>
 			}
 		</ul>
@@ -168,25 +162,25 @@ templ swarmReportRed(path, title string, items []parte.Red) {
 						<a href={ templ.SafeURL(path + "/verificacion") }>{ x.Summary }</a>
 						<span class="mut">
 							if x.Open {
-								Sigue en rojo.
+								{ textos.EnjambreParteSigueEnRojo.T(ctx) }
 							} else if x.Dismissed != "" {
-								Descartado: { x.Dismissed }.
+								{ textos.EnjambreParteDescartadoF.T(ctx, x.Dismissed) }
 							} else if !x.Closed.IsZero() {
-								Recuperado el { parte.Stamp(x.Closed) }.
+								{ textos.EnjambreParteRecuperadoF.T(ctx, parte.Stamp(x.Closed)) }
 							}
 							if x.RevertedByTx != 0 {
-								Se revirtió con { "@" + strconv.FormatUint(x.RevertedByTx, 10) }.
+								{ textos.EnjambreParteRevirtioF.T(ctx, "@"+strconv.FormatUint(x.RevertedByTx, 10)) }
 							}
 							if d := x.Lasted(); d != "" {
-								{ d } en rojo.
+								{ textos.EnjambreParteEnRojoF.T(ctx, d) }
 							}
-							if x.Who() != "" {
-								<a href={ templ.SafeURL(path + "/incidentes/" + strconv.FormatInt(x.ID, 10)) }>{ x.Who() }</a>
+							if x.Who(ctx) != "" {
+								<a href={ templ.SafeURL(path + "/incidentes/" + strconv.FormatInt(x.ID, 10)) }>{ x.Who(ctx) }</a>
 							}
 						</span>
 					</p>
 					if x.Note != "" {
-						<p class="sub-hecho mut">{ x.LastNote() }</p>
+						<p class="sub-hecho mut">{ x.LastNote(ctx) }</p>
 					}
 				</li>
 			}
@@ -197,14 +191,14 @@ templ swarmReportRed(path, title string, items []parte.Red) {
 templ swarmReportProject(p parte.Project) {
 	@ui.Panel(ui.PanelProps{Title: p.Name}) {
 		<p class="caja-nota">
-			<a href={ templ.SafeURL(p.Path + "/enjambre") }>Enjambre</a> ·
-			{ Plural(p.Lands, "cambio entró", "cambios entraron") }, { Plural(p.Reverts, "reversión", "reversiones") }
+			<a href={ templ.SafeURL(p.Path + "/enjambre") }>{ textos.BarraEnjambre.T(ctx) }</a> ·
+			{ textos.EnjambreParteCambiosEntraron.T(ctx, p.Lands) }, { textos.EnjambreParteReversiones.T(ctx, p.Reverts) }
 		</p>
 		if len(p.Missing) > 0 {
-			<p class="caja-nota" role="alert">No se pudo leer { strings.Join(p.Missing, ", ") }: lo de abajo puede estar incompleto.</p>
+			<p class="caja-nota" role="alert">{ textos.EnjambreParteNoSePudoLeer.T(ctx, strings.Join(p.Missing, ", ")) }</p>
 		}
 		if len(p.Expired) > 0 {
-			<h3>Preguntas que vencieron sin respuesta</h3>
+			<h3>{ textos.EnjambrePartePreguntasVencidas.T(ctx) }</h3>
 			<ul class="lista-agentes" role="list">
 				for _, q := range p.Expired {
 					<li>
@@ -212,19 +206,19 @@ templ swarmReportProject(p parte.Project) {
 						<p class="sub-hecho">
 							<a href={ templ.SafeURL(p.Path + "/preguntas#p-" + q.ID.String()) }>{ q.Text }</a>
 							if q.Blocked {
-								<span class="mut">El agente estaba parado por ella.</span>
+								<span class="mut">{ textos.EnjambreParteParadoElAgente.T(ctx) }</span>
 							}
 						</p>
-						if note := q.ProceededNote(); note != "" {
-							<p class="sub-hecho mut">{ note }. <a href={ templ.SafeURL(p.Path + "/preguntas#p-" + q.ID.String()) }>Corregir</a></p>
+						if note := q.ProceededNote(ctx); note != "" {
+							<p class="sub-hecho mut">{ note }. <a href={ templ.SafeURL(p.Path + "/preguntas#p-" + q.ID.String()) }>{ textos.EnjambreParteCorregir.T(ctx) }</a></p>
 						}
 					</li>
 				}
 			</ul>
 		}
-		@swarmReportRed(p.Path, "Tronco en rojo", p.Red)
+		@swarmReportRed(p.Path, textos.EnjambreParteTroncoRojo.T(ctx), p.Red)
 		if len(p.Reverted) > 0 {
-			<h3>Revertidos</h3>
+			<h3>{ textos.EnjambreParteRevertidos.T(ctx) }</h3>
 			<ul class="lista-agentes" role="list">
 				for _, x := range p.Reverted {
 					<li>
@@ -232,33 +226,33 @@ templ swarmReportProject(p parte.Project) {
 						<p class="sub-hecho">
 							<a href={ templ.SafeURL(p.Path + "/cambio/" + strconv.FormatUint(x.Tx, 10)) }>{ "@" + strconv.FormatUint(x.Tx, 10) }</a>
 							if x.OfTx != 0 {
-								deshizo { "@" + strconv.FormatUint(x.OfTx, 10) }: { x.Motive }
+								{ textos.EnjambreParteDeshizoW.T(ctx) } { "@" + strconv.FormatUint(x.OfTx, 10) }: { x.Motive }
 							}
 						</p>
-						<p class="sub-hecho">Por qué: { x.Why }</p>
+						<p class="sub-hecho">{ textos.EnjambrePartePorQueF.T(ctx) } { x.Why }</p>
 						if len(x.Tests) > 0 {
-							<p class="sub-hecho mut">Fallaban: { strings.Join(x.Tests, ", ") }</p>
+							<p class="sub-hecho mut">{ textos.EnjambreParteFallabanF.T(ctx) } { strings.Join(x.Tests, ", ") }</p>
 						}
 					</li>
 				}
 			</ul>
 		}
 		if len(p.Clashes) > 0 {
-			<h3>No pudieron entrar</h3>
+			<h3>{ textos.EnjambreParteNoPudieronEntrar.T(ctx) }</h3>
 			<ul class="lista-agentes" role="list">
 				for _, x := range p.Clashes {
 					<li>
 						@SwarmReportWho(x.Agent, x.At)
-						<p class="sub-hecho">{ parte.ClashLabel(x.Outcome) }: <a href={ templ.SafeURL(p.Path + "/cola") }>{ x.Task }</a></p>
+						<p class="sub-hecho">{ parte.ClashLabel(ctx, x.Outcome) }: <a href={ templ.SafeURL(p.Path + "/cola") }>{ x.Task }</a></p>
 					</li>
 				}
 			</ul>
 		}
 		if !p.ClashesSince.IsZero() {
-			<p class="caja-nota">jig solo guarda los últimos lotes: los choques se ven desde el { parte.Stamp(p.ClashesSince) }.</p>
+			<p class="caja-nota">{ textos.EnjambreParteChoquesDesde.T(ctx, parte.Stamp(p.ClashesSince)) }</p>
 		}
 		if len(p.Failed) > 0 {
-			<h3>Tareas de la cola que no salieron</h3>
+			<h3>{ textos.EnjambreParteTareasNoSalieron.T(ctx) }</h3>
 			<ul class="lista-agentes" role="list">
 				for _, x := range p.Failed {
 					<li>
@@ -268,17 +262,17 @@ templ swarmReportProject(p parte.Project) {
 							<span class="mut">{ x.Outcome }</span>
 						</p>
 						if x.Tried != "" {
-							<p class="sub-hecho">Probó: { x.Tried }</p>
+							<p class="sub-hecho">{ textos.EnjambreParteProboF.T(ctx) } { x.Tried }</p>
 						}
 						if x.Why != "" {
-							<p class="sub-hecho">Por qué: { x.Why }</p>
+							<p class="sub-hecho">{ textos.EnjambrePartePorQueF.T(ctx) } { x.Why }</p>
 						}
 					</li>
 				}
 			</ul>
 		}
 		if len(p.Done) > 0 {
-			<h3>Tareas de la cola terminadas</h3>
+			<h3>{ textos.EnjambreParteTareasTerminadas.T(ctx) }</h3>
 			<ul class="lista-agentes" role="list">
 				for _, x := range p.Done {
 					<li>
@@ -289,7 +283,7 @@ templ swarmReportProject(p parte.Project) {
 			</ul>
 		}
 		if len(p.Landed) > 0 {
-			<h3>Entraron</h3>
+			<h3>{ textos.EnjambreParteEntraron.T(ctx) }</h3>
 			<ul class="lista-agentes" role="list">
 				for _, x := range p.Landed {
 					<li>
@@ -302,13 +296,13 @@ templ swarmReportProject(p parte.Project) {
 				}
 			</ul>
 			if more := p.Lands - len(p.Landed); more > 0 {
-				<p class="caja-nota">Y { Plural(more, "cambio más", "cambios más") } en <a href={ templ.SafeURL(p.Path + "/tronco") }>el tronco</a>.</p>
+				<p class="caja-nota">{ textos.EnjambreParteYMas.T(ctx, more) } <a href={ templ.SafeURL(p.Path + "/tronco") }>{ textos.EnjambreParteElTronco.T(ctx) }</a>.</p>
 			}
 		}
-		@swarmReportRuns(p.Verify.VerifySentence(), p.Tasks.TaskSentence())
-		@swarmReportDeploys(p.Path, "Despliegues", p.Deploys)
+		@swarmReportRuns(p.Verify.VerifySentence(ctx), p.Tasks.TaskSentence(ctx))
+		@swarmReportDeploys(p.Path, textos.EnjambreParteDespliegues.T(ctx), p.Deploys)
 		if len(p.Spend) > 0 {
-			<h3>Gasto</h3>
+			<h3>{ textos.EnjambreParteGasto.T(ctx) }</h3>
 			<ul class="lista-agentes" role="list">
 				for _, x := range p.Spend {
 					<li><span class="mono">{ ui.NombreVisible(x.Agent) }</span> { strconv.FormatInt(x.Tokens, 10) } tokens</li>
@@ -316,7 +310,7 @@ templ swarmReportProject(p parte.Project) {
 			</ul>
 		}
 		if p.Forecast != nil {
-			<h3>Cuánto queda ahora (estimación)</h3>
+			<h3>{ textos.EnjambreParteCuantoQueda.T(ctx) }</h3>
 			@swarmForecastLines(p.Forecast)
 		}
 	}

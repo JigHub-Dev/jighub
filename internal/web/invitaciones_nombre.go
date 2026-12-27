@@ -16,9 +16,11 @@ import (
 	"jighub/internal/auth"
 	"jighub/internal/authz"
 	"jighub/internal/config"
+	"jighub/internal/idioma"
 	"jighub/internal/notify"
 	"jighub/internal/rls"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/ui"
 	"jighub/internal/web/vistas/vbase"
 	"jighub/internal/web/vistas/vcuentas"
@@ -41,14 +43,14 @@ func (s *Server) myInvites(ctx context.Context, user uuid.UUID) ([]vbase.NamedIn
 	if !s.invitesAccepted() {
 		return nil, nil
 	}
-	rows, err := s.q.ListMyMemberInvites(rls.Maintenance(ctx, "invitaciones: las de quien mira, de todas las organizaciones"), user)
+	rows, err := s.q.ListMyMemberInvites(rls.Maintenance(ctx, "invitaciones: las de quien mira, de todas las organizaciones"), user) // idioma: no
 	if err != nil {
 		return nil, err
 	}
 	out := make([]vbase.NamedInvite, len(rows))
 	for i, r := range rows {
 		out[i] = vbase.NamedInvite{ID: r.ID, Role: authz.Role(r.Role), Expires: expiry(r.ExpiresAt.Time), OrgSlug: r.OrgSlug, OrgName: r.OrgName, By: r.InvitedBy}
-		out[i].AccessUntil, _ = accessDay(r.AccessExpiresAt)
+		out[i].AccessUntil, _ = accessDayIn(ctx, r.AccessExpiresAt)
 		if r.ForAgent {
 			out[i].Handle, out[i].Agent = r.Invitee, true
 		}
@@ -90,9 +92,14 @@ func (s *Server) orgsWithoutProjects(ctx context.Context, user uuid.UUID, visibl
 	return out
 }
 
-// invitedMessage es el aviso tras invitar. No dice «enviada»: el correo puede no salir.
+// invitedMessage es invitedMessageIn en español, para quien todavía no pasa el contexto.
 func invitedMessage(handle string) string {
-	return "Invitaste a @" + handle + ": la invitación quedó creada y la verá al entrar. Entra cuando la acepte."
+	return invitedMessageIn(idioma.Con(context.Background(), string(idioma.ES)), handle)
+}
+
+// invitedMessageIn es el aviso tras invitar. No dice «enviada»: el correo puede no salir.
+func invitedMessageIn(ctx context.Context, handle string) string {
+	return textos.CuentasEmpresaInvitaHecha.T(ctx, handle)
 }
 
 // inviteNotice es la invitación que quedó por contestar al sumar a alguien, con su aviso.
@@ -111,8 +118,8 @@ func inviteDest(id uuid.UUID) string { return "invitacion:" + id.String() }
 // closeInviteNotice quita de pendientes el aviso de una invitación que ya se contestó o se retiró.
 func (s *Server) closeInviteNotice(ctx context.Context, id uuid.UUID) {
 	// Quien contesta desde fuera no tiene la organización en su alcance: se toca solo el aviso de esta invitación.
-	err := s.q.ResolveInviteNotice(rls.Maintenance(ctx, "invitaciones: cerrar el aviso de una ya atendida"), store.ResolveInviteNoticeParams{
-		Invite: id, Kind: string(notify.KindAccess), Subject: "acceso " + inviteDest(id),
+	err := s.q.ResolveInviteNotice(rls.Maintenance(ctx, "invitaciones: cerrar el aviso de una ya atendida"), store.ResolveInviteNoticeParams{ // idioma: no
+		Invite: id, Kind: string(notify.KindAccess), Subject: "acceso " + inviteDest(id), // idioma: no
 	})
 	if err != nil {
 		slog.Warn("cuentas: no se pudo cerrar el aviso de la invitación", "error", err)
@@ -129,18 +136,21 @@ func (s *Server) pendingNotice(ctx context.Context, by store.User, org store.Org
 		return inviteNotice{}, false
 	}
 	key := store.GetPendingMemberInviteParams{OrgID: org.ID, UserID: u.ID}
-	where := "a la organización @" + org.Slug
+	// El aviso se guarda en la base: se escribe en español y se traducirá al pintarlo.
+	stored := idioma.Con(ctx, string(idioma.ES))
+	where, mine, agents := org.Slug, textos.CuentasEmpresaInvitaAvisoOrg, textos.CuentasEmpresaInvitaAvisoAgOrg
 	if project != nil {
-		key.ProjectID, where = &project.ID, "al proyecto "+ui.FullName(org.Slug, project.Slug)
+		key.ProjectID, where = &project.ID, ui.FullName(org.Slug, project.Slug)
+		mine, agents = textos.CuentasEmpresaInvitaAvisoProy, textos.CuentasEmpresaInvitaAvisoAgProy
 	}
 	inv, err := s.q.GetPendingMemberInvite(ctx, key)
 	if err != nil {
 		return inviteNotice{}, false
 	}
 	n := inviteNotice{Invitee: u.Handle, To: u.Handle, Dest: inviteDest(inv.ID)}
-	title := "Te invitaron " + where
+	title := mine.T(stored, where)
 	if u.Kind == "agent" {
-		title, n.To = "Invitaron a tu agente @"+u.Handle+" "+where, ""
+		title, n.To = agents.T(stored, u.Handle, where), ""
 		if u.ResponsibleUserID != nil {
 			if owner, err := s.q.GetUser(ctx, *u.ResponsibleUserID); err == nil {
 				n.To = owner.Handle
@@ -148,13 +158,13 @@ func (s *Server) pendingNotice(ctx context.Context, by store.User, org store.Org
 		}
 	}
 	n.Event = notify.Event{Title: title, Href: "/orgs#invitaciones", Mail: notify.CatInvite,
-		Body: "@" + by.Handle + " ofrece el rol de " + authz.Role(inv.Role).Label() + ". Se acepta o se rechaza en Organizaciones."}
+		Body: textos.CuentasEmpresaInvitaAvisoOferta.T(stored, by.Handle, vbase.RoleName(stored, authz.Role(inv.Role)))}
 	return n, true
 }
 
 // askToJoin no suma ni abre sesión: la invitación queda pendiente hasta que la persona la acepte con su cuenta.
 func (s *Server) askToJoin(w http.ResponseWriter, r *http.Request, org store.Organization, current store.User, out auth.SSOOutcome) {
-	vm := vcuentas.JoinAskVM{AuthPage: vbase.AuthPage{Title: "Entrar en " + org.Name, Origin: s.origin}, Org: org, Invite: out.Invite,
+	vm := vcuentas.JoinAskVM{AuthPage: vbase.AuthPage{Title: textos.CuentasEmpresaEntrarEn.T(r.Context(), org.Name), Origin: s.origin}, Org: org, Invite: out.Invite,
 		Handle: out.User.Handle, Contact: s.cfg.AbuseContact}
 	switch current.ID {
 	case uuid.Nil:
@@ -188,20 +198,20 @@ func (s *Server) orgAnswerInvite(w http.ResponseWriter, r *http.Request, _ store
 	}
 	// El aviso de cuota lleva al plan de la organización, que quien está invitado no puede abrir.
 	if accounts.KindOf(err) == accounts.KindQuota {
-		err = &accounts.Error{Kind: accounts.KindConflict, Msg: "No quedan plazas en el plan de " + org.Name + ": pide a quien te invitó que haga sitio."}
+		err = &accounts.Error{Kind: accounts.KindConflict, Msg: textos.CuentasEmpresaInvitaSinPlazas.T(r.Context(), org.Name)}
 	}
-	to, msg := "/orgs", "Invitación rechazada."
+	to, msg := "/orgs", textos.CuentasEmpresaInvitaRechazada.T(r.Context())
 	switch {
 	case answer != "aceptar" || err != nil:
 	case inv.ProjectID != nil:
-		msg = "Ya tienes acceso al proyecto de " + org.Name + "."
+		msg = textos.CuentasEmpresaInvitaProyectoDe.T(r.Context(), org.Name)
 		// Quien no es de la organización no la tiene en su alcance de esta petición: se lee solo el proyecto recién aceptado.
-		if p, perr := s.q.GetProjectByID(rls.Maintenance(r.Context(), "invitaciones: el proyecto que se acaba de aceptar"), *inv.ProjectID); perr == nil {
+		if p, perr := s.q.GetProjectByID(rls.Maintenance(r.Context(), "invitaciones: el proyecto que se acaba de aceptar"), *inv.ProjectID); perr == nil { // idioma: no
 			to = "/" + org.Slug + "/" + p.Slug
-			msg = accessMsg("al proyecto "+ui.FullName(org.Slug, p.Slug), to, authz.Role(inv.Role))
+			msg = accessMsg(textos.CuentasEmpresaInvitaAccesoProy.T(r.Context(), ui.FullName(org.Slug, p.Slug)), to, authz.Role(inv.Role))
 		}
 	default:
-		to, msg = "/proyectos", "Ya eres de "+org.Name+"."
+		to, msg = "/proyectos", textos.CuentasEmpresaInvitaYaEresDe.T(r.Context(), org.Name)
 	}
 	s.finish(w, r, to, err, msg)
 }
@@ -217,7 +227,7 @@ func (s *Server) orgInviteWithdraw(w http.ResponseWriter, r *http.Request, _ sto
 		return
 	}
 	err = s.accounts.RevokeMemberInvite(r.Context(), c, org, id)
-	s.finish(w, r, "/orgs/"+org.Slug+"/miembros", err, "Invitación retirada.")
+	s.finish(w, r, "/orgs/"+org.Slug+"/miembros", err, textos.CuentasEmpresaInvitaRetirada.T(r.Context()))
 }
 
 func (s *Server) projInviteWithdraw(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
@@ -231,5 +241,5 @@ func (s *Server) projInviteWithdraw(w http.ResponseWriter, r *http.Request, ref 
 		return
 	}
 	err = s.accounts.RevokeProjectInvite(r.Context(), c, ref.Project, id)
-	s.finish(w, r, ref.Base()+"/ajustes/acceso", err, "Invitación retirada.")
+	s.finish(w, r, ref.Base()+"/ajustes/acceso", err, textos.CuentasEmpresaInvitaRetirada.T(r.Context()))
 }

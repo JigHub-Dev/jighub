@@ -28,7 +28,8 @@ import (
 const schema = "prueba"
 
 // Pool devuelve un pool sobre una base propia de la prueba, ya migrada. Migrar lleva segundos y copiar, décimas: la primera
-// prueba deja una plantilla migrada y las demás la copian. Sin JIGHUB_TEST_DATABASE_URL la prueba se salta.
+// prueba deja una plantilla migrada y las demás la copian, o toman una copia ya usada y vaciada (reuso.go). Sin
+// JIGHUB_TEST_DATABASE_URL la prueba se salta.
 func Pool(t *testing.T) *pgxpool.Pool {
 	t.Helper()
 	url := os.Getenv("JIGHUB_TEST_DATABASE_URL")
@@ -48,8 +49,11 @@ func Pool(t *testing.T) *pgxpool.Pool {
 	cleaning.Do(func() { go limpiarServidor(context.WithoutCancel(ctx), admin.Config(), actual) })
 	// Lleva el nombre de la base que se dio: bateria.sh borra al empezar las copias de la suya.
 	base := admin.Config().Database
-	var name string
-	for intento := 1; ; intento++ {
+	reusar := reusable(ctx, url)
+	// El nombre de una copia prestada lleva cuándo se tomó: si el proceso muere, la limpieza la quita.
+	sufijo := func() string { return strconv.FormatInt(time.Now().Unix(), 36) + "_" + uuid.NewString()[:8] }
+	name, prefijo := base+"_t_"+sufijo(), prefijoLibre(actual)
+	for intento := 1; !reusar || !tomar(ctx, admin, prefijo, name); intento++ {
 		template, err := migrated(ctx, admin, url)
 		if err != nil {
 			t.Fatalf("plantilla de la base de pruebas: %v", err)
@@ -57,7 +61,6 @@ func Pool(t *testing.T) *pgxpool.Pool {
 		sellar(ctx, admin, template)
 		// FILE_COPY (PostgreSQL 15 o posterior, como piden las migraciones): copiar los archivos de una plantilla ya migrada cuesta
 		// menos que pasarla entera por el WAL, que es lo que se hace por omisión.
-		name = base + "_t_" + strconv.FormatInt(time.Now().Unix(), 36) + "_" + uuid.NewString()[:8]
 		_, err = admin.Exec(ctx, "CREATE DATABASE "+name+" TEMPLATE "+template+" STRATEGY FILE_COPY")
 		if err == nil {
 			break
@@ -69,6 +72,12 @@ func Pool(t *testing.T) *pgxpool.Pool {
 		}
 		t.Fatalf("copiando la plantilla (¿el rol de pruebas tiene CREATEDB?): %v", err)
 	}
+	var antes *estado
+	if reusar {
+		if antes, err = preparar(ctx, url, name); err != nil {
+			t.Fatalf("mirando la copia de la base de pruebas: %v", err)
+		}
+	}
 	pool, err := open(ctx, url, name)
 	if err != nil {
 		t.Fatal(err)
@@ -78,21 +87,26 @@ func Pool(t *testing.T) *pgxpool.Pool {
 	if _, err := pool.Exec(ctx, "INSERT INTO instance_settings (key, value) VALUES ('lecturas_publicas', 'true')"); err != nil {
 		t.Fatal(err)
 	}
-	// En una batería en disco la copia no se borra al terminar: PostgreSQL vacía todo lo pendiente a disco en cada borrado, y eso
-	// frena a las pruebas que corren a la vez. La quita después la limpieza de otro proceso.
 	t.Cleanup(func() {
 		pool.Close()
-		if os.Getenv("JIGHUB_PRUEBAS_BORRAR") != "" { // en memoria, o en pruebas sueltas: ahí lo escaso es el sitio
-			drop(context.WithoutCancel(ctx), url, name)
+		ctx := context.WithoutCancel(ctx)
+		if antes != nil && !t.Failed() {
+			devolver(ctx, url, base, name, prefijo, sufijo(), antes)
+			return
 		}
+		drop(ctx, url, name)
 	})
 	return pool
 }
 
 var cleaning sync.Once
 
+// drop borra con el superusuario si lo hay: el rol de pruebas no puede cortar una conexión suya, ni la que aún se está cerrando.
 func drop(ctx context.Context, url, name string) {
-	admin, err := pgx.Connect(ctx, url)
+	admin, err := superusuario(ctx, url, "postgres")
+	if err != nil {
+		admin, err = pgx.Connect(ctx, url)
+	}
 	if err != nil {
 		return
 	}
@@ -109,6 +123,7 @@ func open(ctx context.Context, url, database string) (*pgxpool.Pool, error) {
 	cfg.ConnConfig.RuntimeParams["search_path"] = schema
 	cfg.ConnConfig.RuntimeParams["jit"] = "off" // como db.Connect: compilar una consulta de milisegundos le añade 100-200 ms
 	cfg.ConnConfig.Tracer = db.Tracer()         // como en producción: la web distingue un fallo de la base de un «no existe»
+	db.UUIDDirecto(cfg)
 	return pgxpool.NewWithConfig(ctx, cfg)
 }
 
@@ -226,7 +241,13 @@ func CloudPoolSize(t *testing.T, admin *pgxpool.Pool, max int32) *pgxpool.Pool {
 		cfg.MaxConns, cfg.MinConns = max, 0
 	}
 	rls.Install(cfg)
+	antes := cfg.AfterConnect // el de open (db.UUIDDirecto)
 	cfg.AfterConnect = func(ctx context.Context, c *pgx.Conn) error {
+		if antes != nil {
+			if err := antes(ctx, c); err != nil {
+				return err
+			}
+		}
 		_, err := c.Exec(ctx, "SET ROLE "+role)
 		return err
 	}

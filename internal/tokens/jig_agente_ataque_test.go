@@ -449,7 +449,7 @@ func TestAgenteNoSacaDelCanjeMasQueLeerYEntrar(t *testing.T) {
 		}
 	}
 	for _, s := range []string{"project:cerrado:trunk", "project:cerrado:trunk_close", "project:cerrado:admin", "project:cerrado:approve", "project:cerrado:reject",
-		"project:cerrado:create", "project:cerrado:run", "project:cerrado:jobs", "project:cerrado:note", "all:tokens", "all:admin", "all:create", "all:trunk",
+		"project:cerrado:create", "project:cerrado:run", "project:cerrado:verify_now", "project:cerrado:jobs", "project:cerrado:note", "all:tokens", "all:admin", "all:create", "all:trunk",
 		"all:approve", "all:runners"} {
 		a.niega(t, raw, s, "invalid_scope")
 		a.niega(t, raw, "project:cerrado:read "+s, "invalid_scope")

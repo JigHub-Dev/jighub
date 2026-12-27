@@ -49,7 +49,8 @@ func (a *API) SetProposals(t ProposalTools) {
 	a.prop = t
 	a.suggestionRoutes() // propuestas_sugerencias.go
 	a.handle("GET /api/v1/proposals", a.any(a.propSearch))
-	a.handle("GET /api/v1/user/review-queue", a.need(a.reviewQueue)) // por_revisar.go
+	a.handle("GET /api/v1/user/waiting", a.need(a.waitingForMe)) // espera_por_mi.go
+	a.handle("PUT /api/v1/user/waiting/snooze", a.need(a.snoozeWaiting))
 	a.handle("DELETE /api/v1/projects/{org}/{project}/review-queue", a.need(a.reviewDecline))
 	a.handle("GET /api/v1/proposal-sources", a.need(a.propSources)) // propuestas_origen.go
 	b := "/api/v1/projects/{org}/{project}/proposals"
@@ -341,7 +342,7 @@ type needsUpdate struct {
 func clashesJSON(in []proposals.Clash) []propClash {
 	var out []propClash
 	for _, c := range in {
-		out = append(out, propClash(c))
+		out = append(out, propClash{Path: c.Path, Why: c.Why, Txs: c.Txs})
 	}
 	return out
 }

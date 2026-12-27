@@ -188,6 +188,7 @@ WITH np AS (DELETE FROM notification_prefs WHERE user_id = ANY(sqlc.arg(ids)::uu
      af AS (DELETE FROM analysis_follow WHERE user_id = ANY(sqlc.arg(ids)::uuid[])),
      df AS (DELETE FROM discussion_follows WHERE user_id = ANY(sqlc.arg(ids)::uuid[])),
      sl AS (DELETE FROM saved_later WHERE user_id = ANY(sqlc.arg(ids)::uuid[])),
+     wsn AS (DELETE FROM waiting_snoozes WHERE user_id = ANY(sqlc.arg(ids)::uuid[])),
      hc AS (DELETE FROM held_contributions WHERE author_id = ANY(sqlc.arg(ids)::uuid[])),
      pw AS (DELETE FROM path_watches WHERE user_id = ANY(sqlc.arg(ids)::uuid[])),
      cw AS (DELETE FROM code_watches WHERE user_id = ANY(sqlc.arg(ids)::uuid[])),
@@ -205,13 +206,9 @@ WITH np AS (DELETE FROM notification_prefs WHERE user_id = ANY(sqlc.arg(ids)::uu
      sr AS (DELETE FROM saved_replies WHERE user_id = ANY(sqlc.arg(ids)::uuid[])),
      cse AS (DELETE FROM code_searches WHERE user_id = ANY(sqlc.arg(ids)::uuid[])),
      uiv AS (DELETE FROM user_issue_views WHERE user_id = ANY(sqlc.arg(ids)::uuid[])),
-     buv AS (DELETE FROM board_user_views WHERE user_id = ANY(sqlc.arg(ids)::uuid[])),
-     bvd AS (DELETE FROM board_view_defaults WHERE user_id = ANY(sqlc.arg(ids)::uuid[])),
      -- sus filtros propios y sus avisos; los compartidos son del proyecto
      ifi AS (DELETE FROM issue_filters WHERE owner_id = ANY(sqlc.arg(ids)::uuid[])),
      ifa AS (DELETE FROM issue_filter_alerts WHERE user_id = ANY(sqlc.arg(ids)::uuid[])),
-     -- sus fragmentos, con su historia y sus comentarios
-     sn AS (DELETE FROM snippets WHERE owner_id = ANY(sqlc.arg(ids)::uuid[])),
      pl AS (DELETE FROM project_lists WHERE user_id = ANY(sqlc.arg(ids)::uuid[])),
      pli AS (DELETE FROM profile_links WHERE user_id = ANY(sqlc.arg(ids)::uuid[])),
      pst AS (DELETE FROM profile_status WHERE user_id = ANY(sqlc.arg(ids)::uuid[])),
@@ -221,6 +218,7 @@ WITH np AS (DELETE FROM notification_prefs WHERE user_id = ANY(sqlc.arg(ids)::uu
      pp AS (DELETE FROM profile_pins WHERE owner_user_id = ANY(sqlc.arg(ids)::uuid[]) OR owner_org_id = ANY(sqlc.arg(orgs)::uuid[])),
      fv AS (DELETE FROM file_views WHERE user_id = ANY(sqlc.arg(ids)::uuid[])),
      pfv AS (DELETE FROM proposal_file_views WHERE user_id = ANY(sqlc.arg(ids)::uuid[])),
+     cvistos AS (DELETE FROM change_seen WHERE user_id = ANY(sqlc.arg(ids)::uuid[])),
      io AS (DELETE FROM incident_owners WHERE user_id = ANY(sqlc.arg(ids)::uuid[])),
      iqa AS (DELETE FROM incident_queue_auto WHERE user_id = ANY(sqlc.arg(ids)::uuid[])),
      ia AS (DELETE FROM issue_assignees WHERE user_id = ANY(sqlc.arg(ids)::uuid[])),
@@ -263,7 +261,6 @@ WITH tm AS (DELETE FROM team_members WHERE user_id = ANY(sqlc.arg(ids)::uuid[]) 
      dom AS (DELETE FROM org_domains WHERE org_id = ANY(sqlc.arg(orgs)::uuid[])),
      scim AS (DELETE FROM scim_tokens WHERE org_id = ANY(sqlc.arg(orgs)::uuid[])),
      jn AS (DELETE FROM jig_name_links WHERE org_id = ANY(sqlc.arg(orgs)::uuid[])),
-     bd AS (DELETE FROM boards WHERE org_id = ANY(sqlc.arg(orgs)::uuid[])),
      -- el diseño propio de su página, sus imágenes y lo que la moderación guardó de él
      od AS (DELETE FROM org_designs WHERE org_id = ANY(sqlc.arg(orgs)::uuid[])),
      odi AS (DELETE FROM org_design_images WHERE org_id = ANY(sqlc.arg(orgs)::uuid[])),
@@ -285,7 +282,6 @@ WITH cc AS (UPDATE conv_comments SET author_name = sqlc.arg(nuevo)::text WHERE a
      wk AS (UPDATE wiki_revisions SET author_name = sqlc.arg(nuevo)::text WHERE author_id = sqlc.arg(user_id)::uuid),
      wi AS (UPDATE wiki_images SET uploaded_by_name = sqlc.arg(nuevo)::text WHERE uploaded_by = sqlc.arg(user_id)::uuid),
      wsn AS (UPDATE wiki_suggestions SET decided_name = sqlc.arg(nuevo)::text WHERE decided_by = sqlc.arg(user_id)::uuid),
-     snc AS (UPDATE snippet_comments SET author_name = sqlc.arg(nuevo)::text WHERE author_id = sqlc.arg(user_id)::uuid),
      cm AS (UPDATE conv_moderation SET by_name = sqlc.arg(nuevo)::text WHERE by_id = sqlc.arg(user_id)::uuid),
      cr AS (UPDATE conv_revisions SET
                 by_name = CASE WHEN by_id = sqlc.arg(user_id)::uuid THEN sqlc.arg(nuevo)::text ELSE by_name END,
@@ -317,7 +313,9 @@ WITH cc AS (UPDATE conv_comments SET author_name = sqlc.arg(nuevo)::text WHERE a
      chh AS (UPDATE change_check_history k SET reported_by_name = sqlc.arg(nuevo)::text FROM user_handles n
              WHERE n.user_id = sqlc.arg(user_id)::uuid AND k.reported_by_name = n.handle
                AND k.reported_at >= n.desde AND (n.hasta IS NULL OR k.reported_at < n.hasta)),
-     bo AS (UPDATE boards SET created_by_name = sqlc.arg(nuevo)::text WHERE created_by = sqlc.arg(user_id)::uuid),
+     rf AS (UPDATE request_files SET created_by_name = sqlc.arg(nuevo)::text WHERE created_by = sqlc.arg(user_id)::uuid),
+     rfv AS (UPDATE request_file_versions SET by_name = sqlc.arg(nuevo)::text WHERE by_id = sqlc.arg(user_id)::uuid),
+     rp AS (UPDATE request_proofs SET created_by_name = sqlc.arg(nuevo)::text WHERE created_by = sqlc.arg(user_id)::uuid),
      rel AS (UPDATE releases SET created_by = sqlc.arg(nuevo)::text WHERE created_by_id = sqlc.arg(user_id)::uuid),
      -- Quien retiró una versión de un paquete solo consta por su nombre: se enlaza como los checks de CI.
      pkg AS (UPDATE package_versions v SET

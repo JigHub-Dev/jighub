@@ -25,7 +25,7 @@ type hostUse struct {
 type HostLimitError struct{ Wait time.Duration }
 
 func (e *HostLimitError) Error() string {
-	return "se han pedido demasiadas imágenes de ese sitio: vuelve a cargar la página dentro de un minuto"
+	return "se han pedido demasiadas imágenes de ese sitio: vuelve a cargar la página dentro de un minuto" // idioma: no: respuesta de una imagen, no la lee nadie
 }
 
 func hostKey(host string) string {

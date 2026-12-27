@@ -2,8 +2,10 @@ package authz
 
 import (
 	"context"
+	"errors"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 
 	"jighub/internal/store"
 )
@@ -15,7 +17,7 @@ import (
 // (un token no es un segundo factor: sale de la sesión de una persona y no prueba nada sobre ella). Un agente no tiene
 // segundo factor propio: la política recae en su responsable persona, y si este no cumple, el agente queda fuera con él.
 // Un agente que responde ante una organización (sin persona) no se bloquea. Todo esto es una sola consulta SQL
-// (StrongAuthBlocked) y una sola puerta: Decide, y SeesPublic para lo público que no pide un rol (publico.go).
+// (StrongAuthBlocked) y una sola puerta: Decide.
 //
 // Única excepción: OrgSecurity (la pestaña Seguridad de la organización, solo dueños). Nadie queda atrapado: un dueño
 // sin factor puede entrar ahí y apagar la política. Encenderla, en cambio, lo impide quien no cumple.
@@ -38,8 +40,11 @@ func (a *Authorizer) resourceOrg(ctx context.Context, res Resource) (uuid.UUID, 
 			return res.OrgID, nil
 		}
 		p, err := a.q.GetProjectByID(ctx, res.ProjectID)
-		if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
 			return uuid.Nil, nil // el proyecto no existe: lo resolverá decide (sin acceso)
+		}
+		if err != nil {
+			return uuid.Nil, err
 		}
 		return p.OrgID, nil
 	}

@@ -14,7 +14,7 @@ func TestCuentaNuevaLlegaASusPrimerosPasos(t *testing.T) {
 		t.Errorf("destino de una cuenta nueva: %q", got)
 	}
 	r.AddCookie(&http.Cookie{Name: vbase.ReturnCookie, Value: "L29hdXRo"})
-	if got := newAccountDest(r); got != "/proyectos" {
+	if got := newAccountDest(r); got != "/" {
 		t.Errorf("con algo que se iba a abrir debe pasar por /proyectos, que lo retoma: %q", got)
 	}
 }

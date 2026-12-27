@@ -14,9 +14,13 @@ import (
 	"github.com/google/uuid"
 
 	"jighub/internal/authz"
+	"jighub/internal/card"
 	"jighub/internal/community"
+	"jighub/internal/db"
+	"jighub/internal/idioma"
 	"jighub/internal/rls"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/ui"
 	"jighub/internal/web/vistas/vbase"
 	"jighub/internal/web/vistas/vcomunidad"
@@ -38,7 +42,7 @@ func (s *Server) targetFail(w http.ResponseWriter, r *http.Request, err error) {
 		return
 	}
 	slog.Error("no se pudo resolver el objetivo", "ruta", r.URL.Path, "error", err)
-	s.fail(w, r, http.StatusInternalServerError, "No pudimos completar la operación", "Es un fallo nuestro; inténtalo de nuevo.")
+	s.fail(w, r, http.StatusInternalServerError, textos.ComunidadGenteFalloOperacion.T(r.Context()), textos.ComunidadGenteFalloNuestro.T(r.Context()))
 }
 
 // orgBound dice si el agente responde por una organización privada (community.AgentReach): no sale de ella.
@@ -74,12 +78,21 @@ func (s *Server) profile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	vm := vbase.PublicProfileVM{Who: who, IsAgent: who.Kind == "agent", Tab: r.URL.Query().Get("pestana"), AgentFilter: agentFilterOf(r)}
-	vm.Page = s.liteUser(w, r, up, "", who.DisplayName, vbase.Crumb{Label: "Personas", Href: "/buscar?tipo=personas"}, vbase.Crumb{Label: who.Handle})
+	vm.Page = s.liteUser(w, r, up, "", who.DisplayName, vbase.Crumb{Label: textos.ComunidadGentePersonas.T(ctx), Href: "/buscar?tipo=personas"}, vbase.Crumb{Label: who.Handle})
 	if vm.IsAgent {
-		vm.Page.Crumbs[0] = vbase.Crumb{Label: "Agentes", Href: "/buscar?tipo=personas"}
+		vm.Page.Crumbs[0] = vbase.Crumb{Label: textos.ComunAgentes.T(ctx), Href: "/buscar?tipo=personas"}
 	}
 	vm.Self = up != nil && up.ID == who.ID
-	projects, ids := s.visibleProjects(ctx, up)
+	// Cuentas cuyos lands se cuentan: la persona y sus agentes (el responsable responde por todos), o solo el agente.
+	fam := []store.User{who}
+	if !vm.IsAgent {
+		if fam, err = s.com.Family(ctx, who.ID); err != nil {
+			s.fail(w, r, http.StatusInternalServerError, textos.ComunidadGentePerfilNoLeido.T(ctx), idioma.Mensaje(ctx, err))
+			return
+		}
+	}
+	handles := s.com.JigNames(ctx, fam)
+	projects, ids := s.profileVisible(ctx, up, who, fam, handles)
 	byID := map[uuid.UUID]store.Project{}
 	for _, p := range projects {
 		byID[p.ID] = p
@@ -119,7 +132,7 @@ func (s *Server) profile(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	s.loadProfileExtras(ctx, &vm, who)
+	s.loadProfileExtras(ctx, &vm, who, projects)
 	if n, err := s.q.CountFollowersOfUser(ctx, &who.ID); err == nil {
 		vm.Followers = int(n)
 	}
@@ -127,24 +140,11 @@ func (s *Server) profile(w http.ResponseWriter, r *http.Request) {
 		vm.Following = int(n)
 	}
 
-	// Cuentas cuyos lands se cuentan: la persona y sus agentes (el responsable responde por todos), o solo el agente.
-	var fam []store.User
-	if vm.IsAgent {
-		fam = []store.User{who}
-	} else if fam, err = s.com.Family(ctx, who.ID); err != nil {
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer ese perfil", err.Error())
-		return
-	}
-	handles := s.com.JigNames(ctx, fam)
-	if !vm.IsAgent && !who.DisabledAt.Valid {
-		vm.Fragments, _ = s.frags().CountPublic(ctx, who.ID)
-	}
-
 	vm.PhotoHash = s.photosNow(ctx)[strings.ToLower(who.Handle)].Hash
 	// Diseño propio: en el resumen, salvo que quien mira pida el normal (y eso se recuerda).
 	vm.HasDesign = s.designShown(ctx, who)
 	designed := vm.HasDesign && s.wantsDesign(w, r)
-	vm.Joined = desde(who.CreatedAt.Time)
+	vm.Joined = desdeEn(ctx, who.CreatedAt.Time)
 	switch {
 	case vm.Self:
 		vm.EditHref = "/ajustes/perfil"
@@ -166,6 +166,7 @@ func (s *Server) profile(w http.ResponseWriter, r *http.Request) {
 	if up == nil && r.URL.RawQuery != "" { // las pestañas y los filtros son vistas del mismo perfil
 		s.linkCanonical(w, "/u/"+who.Handle)
 	}
+	var stats *community.PersonStats // las del resumen, que las insignias no vuelven a contar
 	switch vm.Tab {
 	case "proyectos", "destacados":
 	case "seguidores", "siguiendo":
@@ -174,12 +175,13 @@ func (s *Server) profile(w http.ResponseWriter, r *http.Request) {
 		vm.Tab = "resumen"
 		vm.Intro = s.accountIntro(ctx, up, who)
 		s.profileSummary(ctx, &vm, who, fam, handles, ids, byID)
+		stats = &vm.Stats
 		if vm.Self {
 			vm.CanUploadPhoto = s.cfg.PhotoUpload
-			vm.Todo = profileTodo(&vm)
+			vm.Todo = profileTodo(ctx, &vm)
 		}
 	}
-	vm.Logros = s.logrosOf(ctx, who, fam, projects, ids)
+	vm.Logros = s.logrosOf(ctx, who, fam, projects, ids, stats)
 	// «Cuenta desde» repite «Se unió en», que ya está arriba.
 	vm.Logros = slices.DeleteFunc(vm.Logros, func(l vbase.LogroVM) bool { return l.Key == "cuenta-desde" })
 	if vm.AgentFilter.On && (vm.Tab == "seguidores" || vm.Tab == "siguiendo") {
@@ -189,12 +191,12 @@ func (s *Server) profile(w http.ResponseWriter, r *http.Request) {
 	if vm.Tab == "resumen" {
 		desc := strings.TrimSpace(who.Bio)
 		if desc == "" {
-			desc = who.DisplayName + " en jighub: " + vbase.CountLabel(vm.Stats.Kept, "land sigue", "lands siguen") + " en el tronco, en " + vbase.CountLabel(vm.ProjectsN, "proyecto público", "proyectos públicos") + "."
+			desc = textos.ComunidadGentePerfilDesc.T(ctx, who.DisplayName, textos.ComunidadGentePerfilDescLands.T(ctx, vm.Stats.Kept), textos.ComunidadGentePerfilDescProyectos.T(ctx, vm.ProjectsN))
 			if vm.HasGreen {
-				desc += " " + strconv.Itoa(vm.GreenPct) + " % en verde."
+				desc += textos.ComunidadGentePerfilDescVerde.T(ctx, vm.GreenPct)
 			}
 		}
-		vm.Meta = s.metaProfile(up, who, desc, vm.Stats.Kept)
+		vm.Meta = s.metaProfile(ctx, up, who, desc, vm.Stats)
 	}
 	if designed && vm.Tab == "resumen" {
 		s.render(w, r, http.StatusOK, vbase.DesignedProfilePage(vm))
@@ -215,7 +217,7 @@ func (s *Server) profileIdentity(ctx context.Context, vm *vbase.PublicProfileVM,
 		if a.AgentPublic && !a.DisabledAt.Valid || vm.CanManage {
 			ref := personRef(a.Handle, a.DisplayName, "agent")
 			if !a.AgentPublic {
-				ref.Note = "perfil privado"
+				ref.Note = textos.ComunidadGentePerfilPrivado.T(ctx)
 			}
 			vm.Agents = append(vm.Agents, ref)
 		}
@@ -261,7 +263,7 @@ func (s *Server) profileSummary(ctx context.Context, vm *vbase.PublicProfileVM, 
 }
 
 // propTask es la tarea de un land de la rama de una propuesta (internal/proposals/troncos.go).
-var propTask = regexp.MustCompile(`^Propuesta #([0-9]+), versión [0-9]+$`)
+var propTask = regexp.MustCompile(`^Propuesta #([0-9]+), versión [0-9]+$`) // idioma: no
 
 // workHref lleva a lo que se ve: un land de una propuesta vive en su rama y no tiene página de cambio.
 func workHref(base, task string, tx int64) string {
@@ -339,7 +341,7 @@ func (s *Server) responsibleOf(ctx context.Context, a store.User) *vbase.Respons
 			return &vbase.ResponsibleVM{Name: o.Name, Kind: "org", Handle: o.Slug, Href: "/" + o.Slug}
 		}
 	}
-	return &vbase.ResponsibleVM{Name: "responsable desconocido", Kind: "person"}
+	return &vbase.ResponsibleVM{Name: textos.ComunidadGenteResponsableDesconocido.T(ctx), Kind: "person"}
 }
 
 // ---------- acciones sobre un perfil ----------
@@ -366,7 +368,7 @@ func (s *Server) followPost(w http.ResponseWriter, r *http.Request, u store.User
 		return
 	}
 	err = s.com.FollowUser(ctx, u, who)
-	msg := "Sigues a " + who.Handle + ": lo que haga aparece en Actividad y en un resumen semanal, no en un aviso por land."
+	msg := textos.ComunidadGentePerfilSigues.T(ctx, who.Handle)
 	s.finish(w, r, to, comErr(err), msg)
 }
 
@@ -393,17 +395,17 @@ func (s *Server) followOrgPost(w http.ResponseWriter, r *http.Request, u store.U
 	}
 	switch accion {
 	case "sin-anuncios":
-		s.finish(w, r, to, s.com.SetOrgAnnouncements(ctx, u.ID, org.ID, false), "Ya no te avisamos de sus anuncios.")
+		s.finish(w, r, to, s.com.SetOrgAnnouncements(ctx, u.ID, org.ID, false), textos.ComunidadGentePerfilSinAnuncios.T(ctx))
 		return
 	case "anuncios":
 		err := comErr(s.com.FollowOrg(ctx, u, org.ID))
 		if err == nil {
 			err = s.com.SetOrgAnnouncements(ctx, u.ID, org.ID, true)
 		}
-		s.finish(w, r, to, err, "Te avisaremos de los anuncios de "+org.Name+" en Para mirar y por correo.")
+		s.finish(w, r, to, err, textos.ComunidadGentePerfilConAnuncios.T(ctx, org.Name))
 		return
 	}
-	s.finish(w, r, to, comErr(s.com.FollowOrg(ctx, u, org.ID)), "Sigues a "+org.Name+": lo que haga aparece en Actividad y en un resumen semanal.")
+	s.finish(w, r, to, comErr(s.com.FollowOrg(ctx, u, org.ID)), textos.ComunidadGentePerfilSiguesOrg.T(ctx, org.Name))
 }
 
 func (s *Server) blockPost(w http.ResponseWriter, r *http.Request, u store.User) {
@@ -423,14 +425,14 @@ func (s *Server) blockPost(w http.ResponseWriter, r *http.Request, u store.User)
 		return
 	}
 	if u.Kind == "agent" {
-		s.finish(w, r, to, errString("Los bloqueos los hace una persona."), "")
+		s.finish(w, r, to, errString(textos.ComunidadGentePerfilBloqueoPersona.T(ctx)), "")
 		return
 	}
 	if quitar {
-		s.finish(w, r, to, s.com.UnblockUser(ctx, u, community.Root(who)), who.Handle+" ya no está bloqueada.")
+		s.finish(w, r, to, s.com.UnblockUser(ctx, u, community.Root(who)), textos.ComunidadGentePerfilYaNoBloqueada.T(ctx, who.Handle))
 		return
 	}
-	s.finish(w, r, to, comErr(s.com.BlockUser(ctx, u, who)), "Bloqueaste a "+who.Handle+" y a todo lo que responde por ella: no puede seguirte, y dejaron de seguirse.")
+	s.finish(w, r, to, comErr(s.com.BlockUser(ctx, u, who)), textos.ComunidadGentePerfilBloqueaste.T(ctx, who.Handle))
 }
 
 func (s *Server) profileFlagsPost(w http.ResponseWriter, r *http.Request, u store.User) {
@@ -453,28 +455,28 @@ func (s *Server) profileFlagsPost(w http.ResponseWriter, r *http.Request, u stor
 	hidden, public, model := who.ProfileHidden, who.AgentPublic, who.DeclaredModel
 	if who.Kind == "agent" {
 		if !actor.IsHuman() || !s.authz.Can(ctx, actor, authz.AgentManage, authz.AgentRes(who)) {
-			s.fail(w, r, http.StatusForbidden, "Eso lo decide quien responde por el agente", "El perfil de un agente lo activa su responsable.")
+			s.fail(w, r, http.StatusForbidden, textos.ComunidadGentePerfilAgenteDecide.T(ctx), textos.ComunidadGentePerfilAgenteActiva.T(ctx))
 			return
 		}
 		public = r.PostFormValue("publico") == "on"
 		model = formVal(r, "modelo")
 		if public && !who.AgentPublic && s.orgBound(ctx, who) {
-			s.finish(w, r, to, errString("Este agente responde por una organización privada: no puede tener perfil público. Para participar fuera, usa «Crear un agente público» con un responsable público."), "")
+			s.finish(w, r, to, errString(textos.ComunidadGentePerfilAgenteOrgPrivada.T(ctx)), "")
 			return
 		}
 		if len([]rune(model)) > 80 {
-			s.finish(w, r, to, errString("El modelo declarado es un nombre corto (hasta 80 caracteres)."), "")
+			s.finish(w, r, to, errString(textos.ComunidadGentePerfilModeloCorto.T(ctx)), "")
 			return
 		}
 	} else {
 		if who.ID != u.ID {
-			s.fail(w, r, http.StatusForbidden, "Es el perfil de otra persona", "Cada quien decide el suyo.")
+			s.fail(w, r, http.StatusForbidden, textos.ComunidadGentePerfilDeOtra.T(ctx), textos.ComunidadGentePerfilCadaQuien.T(ctx))
 			return
 		}
 		hidden = r.PostFormValue("oculto") == "on"
 	}
 	err = s.q.SetUserProfileFlags(ctx, store.SetUserProfileFlagsParams{ID: who.ID, ProfileHidden: hidden, AgentPublic: public, DeclaredModel: model})
-	s.finish(w, r, to, err, "Perfil actualizado.")
+	s.finish(w, r, to, err, textos.ComunidadGentePerfilActualizado.T(ctx))
 }
 
 // ---------- organización ----------
@@ -492,91 +494,149 @@ func (s *Server) orgProfile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// El espacio personal es de una persona: su página es el perfil.
-	if owner, err := s.q.GetPersonalSpaceOwner(rls.Maintenance(ctx, "página de un espacio personal: de quién es"), org.ID); err == nil {
+	if owner, err := s.q.GetPersonalSpaceOwner(rls.Maintenance(ctx, "página de un espacio personal: de quién es"), org.ID); err == nil { // idioma: no
 		if who, err := s.q.GetUser(ctx, owner); err == nil && s.canSeeProfile(ctx, up, who) {
 			http.Redirect(w, r, "/u/"+who.Handle, http.StatusFound)
 			return
 		}
 	}
 	vm := vbase.OrgProfileVM{Org: org, LoggedIn: logged, AgentFilter: agentFilterOf(r)}
+	// Las lecturas van juntas (db.Juntas): las de una misma función son seguidas y marcan cuántas idas hace la página.
+	var shownAll, shownMine, announce bool
+	var pub []store.Project
+	read := []func(context.Context) error{
+		func(ctx context.Context) error { shownAll = s.orgShown(ctx, org, nil); return nil },
+		func(ctx context.Context) error {
+			pub, _ = s.q.ListPublicProjectsOfOrg(ctx, org.ID)
+			// Ni en la cuenta que se comparte ni en las listas: lo retirado, lo que está en duda y lo cerrado al restaurar.
+			pub = slices.DeleteFunc(pub, authz.Hidden)
+			return nil
+		},
+		func(ctx context.Context) error { announce = s.announceFeeds(ctx); return nil },
+	}
 	if up != nil {
-		if _, err := s.q.GetOrgMemberRole(ctx, store.GetOrgMemberRoleParams{OrgID: org.ID, UserID: up.ID}); err == nil {
-			vm.IsMember = true
-		}
+		read = append(read,
+			func(ctx context.Context) error {
+				_, err := s.q.GetOrgMemberRole(ctx, store.GetOrgMemberRoleParams{OrgID: org.ID, UserID: up.ID})
+				vm.IsMember = err == nil
+				return nil
+			},
+			func(ctx context.Context) error { shownMine = s.orgShown(ctx, org, up); return nil })
+	}
+	_ = db.Juntas(ctx, read...)
+	if up == nil {
+		shownMine = shownAll
 	}
 	// «Como lo ve alguien de fuera» solo quita: el contenido se arma sin cuenta y la cabecera sigue siendo la de quien mira.
 	seen := up
-	if vm.IsMember && s.orgShown(ctx, org, nil) {
+	if vm.IsMember && shownAll {
 		vm.PreviewHref = "/" + org.Slug + "?como=publico"
 		if r.URL.Query().Get("como") == "publico" {
-			vm.Preview, vm.IsMember, up = true, false, nil
+			vm.Preview, vm.IsMember, up, shownMine = true, false, nil, shownAll
 		}
 	}
-	projects, _ := s.visibleProjects(ctx, up)
-	var ids []uuid.UUID
-	for _, p := range projects {
-		if p.OrgID == org.ID {
-			ids = append(ids, p.ID)
-		}
-	}
-	pub, _ := s.q.ListPublicProjectsOfOrg(ctx, org.ID)
-	// Ni en la cuenta que se comparte ni en las listas: lo retirado, lo que está en duda y lo cerrado al restaurar.
-	pub = slices.DeleteFunc(pub, authz.Hidden)
-	if !s.orgShown(ctx, org, up) { // la misma regla que seguirla, sus listas y sus tableros (internal/community/visibilidad.go)
+	if !shownMine { // la misma regla que seguirla y sus listas (internal/community/visibilidad.go)
 		s.notFound(w, r)
 		return
 	}
-	vm.Page = s.liteUser(w, r, seen, "", org.Name, vbase.Crumb{Label: "Organizaciones"}, vbase.Crumb{Label: org.Name})
-	if s.orgShown(ctx, org, nil) && s.announceFeeds(ctx) {
+	vm.Page = s.liteUser(w, r, seen, "", org.Name, vbase.Crumb{Label: textos.ComunOrganizaciones.T(ctx)}, vbase.Crumb{Label: org.Name})
+	if shownAll && announce {
 		vm.FeedHref = "/orgs/" + org.Slug + "/actividad.atom"
 	}
-	cards, _ := s.com.CardsOf(ctx, ids)
-	vm.Projects = cardVMs(cards)
-	s.markHelpWanted(ctx, up, cards, vm.Projects)
-	vm.Releases = s.orgReleases(ctx, cards)
-	if langs, err := s.com.LanguagesAmong(ctx, ids); err != nil {
-		slog.WarnContext(ctx, "no se pudieron leer los lenguajes de la organización", "org", org.Slug, "error", err)
-	} else {
-		vm.Languages = langs
-	}
-	canEdit := up != nil && s.authz.Can(ctx, authz.ActorOf(*up), authz.OrgSettings, authz.OrgRes(org.ID))
-	vm.Intro = s.orgIntro(ctx, up, org, canEdit)
-	vm.ForMembers = s.orgMemberIntro(ctx, up, org)
-	vm.Listing = s.orgListing(ctx, up, org)
-	vm.Links, _ = s.com.OrgLinks(ctx, org.ID)
-	vm.Contact, _ = s.com.OrgContact(ctx, org.ID)
-	vm.Verified, _ = s.com.OrgVerifiedDomain(ctx, org.ID, org.Website)
-	vm.Image = s.orgImageURL(ctx, org)
-	vm.Discussions = s.orgDiscussions(ctx, org, up)
-	vm.AllDiscussions = orgAllDiscussionsHref(org, projects)
 	ref := orgListRef(org)
-	if lists, err := s.com.ListsOf(ctx, ref.owner, false); err == nil && len(lists) > 0 {
-		vm.Lists = s.listRows(ctx, ref, lists, visibleSet(pub))
-	}
+	var projects []store.Project
+	var canEdit, canCreate, hasDesign bool
+	_ = db.Juntas(ctx,
+		func(ctx context.Context) error {
+			projects, _ = s.visibleProjectsOfOrg(ctx, up, org.ID)
+			ids := make([]uuid.UUID, len(projects))
+			for i, p := range projects {
+				ids[i] = p.ID
+			}
+			return db.Juntas(ctx,
+				func(ctx context.Context) error {
+					cards, _ := s.com.CardsOf(ctx, ids)
+					vm.Projects = cardVMsIn(ctx, cards)
+					return db.Juntas(ctx,
+						func(ctx context.Context) error { s.markHelpWanted(ctx, up, cards, vm.Projects); return nil },
+						func(ctx context.Context) error { vm.Releases = s.orgReleases(ctx, cards); return nil })
+				},
+				func(ctx context.Context) error {
+					if langs, err := s.com.LanguagesAmong(ctx, ids); err != nil {
+						slog.WarnContext(ctx, "no se pudieron leer los lenguajes de la organización", "org", org.Slug, "error", err)
+					} else {
+						vm.Languages = langs
+					}
+					return nil
+				})
+		},
+		func(ctx context.Context) error {
+			canEdit = up != nil && s.authz.Can(ctx, authz.ActorOf(*up), authz.OrgSettings, authz.OrgRes(org.ID))
+			vm.Intro = s.orgIntro(ctx, up, org, canEdit)
+			return nil
+		},
+		func(ctx context.Context) error { vm.ForMembers = s.orgMemberIntro(ctx, up, org); return nil },
+		func(ctx context.Context) error { vm.Listing = s.orgListing(ctx, up, org); return nil },
+		func(ctx context.Context) error { vm.Links, _ = s.com.OrgLinks(ctx, org.ID); return nil },
+		func(ctx context.Context) error { vm.Contact, _ = s.com.OrgContact(ctx, org.ID); return nil },
+		func(ctx context.Context) error {
+			vm.Verified, _ = s.com.OrgVerifiedDomain(ctx, org.ID, org.Website)
+			return nil
+		},
+		func(ctx context.Context) error { vm.Image = s.orgImageURL(ctx, org); return nil },
+		func(ctx context.Context) error { vm.Discussions = s.orgDiscussions(ctx, org, up); return nil },
+		func(ctx context.Context) error {
+			if lists, err := s.com.ListsOf(ctx, ref.owner, false); err == nil && len(lists) > 0 {
+				vm.Lists = s.listRows(ctx, ref, lists, visibleSet(pub))
+			}
+			return nil
+		},
+		func(ctx context.Context) error {
+			vm.Collections = s.collectionsOfOrg(ctx, up, "/"+org.Slug)
+			return nil
+		},
+		func(ctx context.Context) error { vm.Sponsor = s.sponsorBoxForOrg(ctx, org); return nil },
+		func(ctx context.Context) error {
+			if n, err := s.q.CountFollowersOfOrg(ctx, &org.ID); err == nil {
+				vm.Followers = int(n)
+			}
+			return nil
+		},
+		func(ctx context.Context) error {
+			if up == nil {
+				return nil
+			}
+			vm.Follows, _ = s.q.IsFollowingOrg(ctx, store.IsFollowingOrgParams{FollowerID: up.ID, FolloweeOrgID: &org.ID})
+			if vm.Follows {
+				vm.Announcements, _ = s.com.OrgAnnouncements(ctx, up.ID, org.ID)
+			}
+			return nil
+		},
+		func(ctx context.Context) error {
+			vm.Members = s.orgPeople(ctx, org)
+			vm.HasAgents = vbase.HasAgent(vm.Members)
+			if vm.AgentFilter.On {
+				vm.Members = dropAgents(vm.Members)
+			}
+			vm.Members = s.withStatus(ctx, vm.Members)
+			return nil
+		},
+		func(ctx context.Context) error {
+			canCreate = up != nil && s.authz.Can(ctx, authz.ActorOf(*up), authz.OrgProjectCreate, authz.OrgRes(org.ID))
+			return nil
+		},
+		func(ctx context.Context) error {
+			hasDesign = s.orgHasDesign(ctx, org) && s.orgDesignSeen(ctx, org, up)
+			return nil
+		},
+	)
+	vm.AllDiscussions = orgAllDiscussionsHref(org, projects)
 	if canEdit {
 		vm.ListsHref = ref.base
-	}
-	for _, c := range s.visibleCollections(ctx, up) {
-		if c.OwnerHref == "/"+org.Slug {
-			vm.Collections = append(vm.Collections, c)
-		}
-	}
-	vm.Sponsor = s.sponsorBoxForOrg(ctx, org)
-	if canEdit {
 		vm.SponsorManage = "/orgs/" + org.Slug + "/patrocinio"
+		vm.DesignHref = "/orgs/" + org.Slug + "/diseno"
 	}
-	if n, err := s.q.CountFollowersOfOrg(ctx, &org.ID); err == nil {
-		vm.Followers = int(n)
-	}
-	if up != nil {
-		vm.Follows, _ = s.q.IsFollowingOrg(ctx, store.IsFollowingOrgParams{FollowerID: up.ID, FolloweeOrgID: &org.ID})
-		if vm.Follows {
-			vm.Announcements, _ = s.com.OrgAnnouncements(ctx, up.ID, org.ID)
-		}
-	}
-	vm.Members = s.orgPeople(ctx, org)
-	vm.HasAgents = vbase.HasAgent(vm.Members)
-	if up != nil && s.authz.Can(ctx, authz.ActorOf(*up), authz.OrgProjectCreate, authz.OrgRes(org.ID)) {
+	if canCreate {
 		vm.NewProjectHref = "/nuevo?org=" + org.Slug
 	}
 	if !org.Private {
@@ -584,27 +644,21 @@ func (s *Server) orgProfile(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case desc != "":
 		case len(pub) == 0:
-			desc = org.Name + " en jighub. Todavía no tiene proyectos públicos."
+			desc = textos.ComunidadGentePerfilOrgSinProyectos.T(ctx, org.Name)
 		default:
-			desc = "Proyectos públicos de " + org.Name + " en jighub: " + strconv.Itoa(len(pub)) + ", con el estado de su tronco."
+			desc = textos.ComunidadGentePerfilOrgProyectos.T(ctx, org.Name, len(pub))
 		}
-		vm.Meta = s.metaSite(up, org.Name+" en jighub", desc, "/"+org.Slug, len(pub) == 0)
+		vm.Meta = s.metaSite(ctx, up, textos.ComunidadGenteEnJighub.T(ctx, org.Name), desc, "/"+org.Slug, len(pub) == 0)
 		if vm.Meta != nil {
-			vm.Meta.Image = s.abs("/" + org.Slug + "/tarjeta.png")
-			vm.Meta.ImageAlt = "Tarjeta de " + org.Name + " en jighub"
+			vm.Meta.Image = s.cardURL("/"+org.Slug+"/tarjeta.png", card.Data{Kicker: textos.TarjetaOrganizacion.T(ctx), Title: org.Name,
+				Description: org.Description, Footer: org.Slug, Stats: []card.Stat{{Value: strconv.Itoa(len(pub))}}})
+			vm.Meta.ImageAlt = textos.ComunidadGentePerfilTarjeta.T(ctx, org.Name)
 			if len(pub) > 0 {
-				vm.Meta.ImageAlt = "Tarjeta de " + org.Name + ": sus proyectos públicos y el estado de sus troncos"
+				vm.Meta.ImageAlt = textos.ComunidadGentePerfilTarjetaProyectos.T(ctx, org.Name)
 			}
 		}
 	}
-	if vm.AgentFilter.On {
-		vm.Members = dropAgents(vm.Members)
-	}
-	vm.Members = s.withStatus(ctx, vm.Members)
-	if canEdit {
-		vm.DesignHref = "/orgs/" + org.Slug + "/diseno"
-	}
-	if !vm.Preview && s.orgHasDesign(ctx, org) && s.orgDesignSeen(ctx, org, up) {
+	if !vm.Preview && hasDesign {
 		if s.wantsDesignAt(w, r, orgDesignCookie, "/") {
 			vm.MoreProjects = org.Private || len(vm.Projects) > len(pub)
 			s.render(w, r, http.StatusOK, vbase.DesignedOrgPage(vm))
@@ -613,8 +667,21 @@ func (s *Server) orgProfile(w http.ResponseWriter, r *http.Request) {
 		vm.DesignSee = "/" + org.Slug + "?normal=0"
 	}
 	vm.Topics = orgTopics(vm.Projects)
-	vm.Projects, vm.Search = searchOrgCards(vm.Projects, r.URL.Query())
+	vm.Projects, vm.Search = searchOrgCards(r.Context(), vm.Projects, r.URL.Query())
 	s.render(w, r, http.StatusOK, vcomunidad.OrgProfilePage(vm))
+}
+
+// visibleProjectsOfOrg es visibleProjects de una sola organización: no carga ni repasa los proyectos de las demás.
+func (s *Server) visibleProjectsOfOrg(ctx context.Context, u *store.User, org uuid.UUID) ([]store.Project, error) {
+	all, err := s.q.ListProjects(ctx, org)
+	if err != nil {
+		return nil, err
+	}
+	ids := make([]uuid.UUID, len(all))
+	for i, p := range all {
+		ids[i] = p.ID
+	}
+	return s.authz.VisibleAmong(ctx, actorOf(u), ids)
 }
 
 // orgPeople son los miembros y los agentes que la página de una organización enseña (community.OrgPeople).
@@ -624,21 +691,36 @@ func (s *Server) orgPeople(ctx context.Context, org store.Organization) []vbase.
 	for _, p := range people {
 		ref := personRef(p.Handle, p.Name, p.Kind)
 		if p.Role != authz.RoleNone {
-			ref.Note = p.Role.Label()
+			ref.Note = roleText(ctx, p.Role)
 		}
 		out = append(out, ref)
 	}
 	return out
 }
 
+// roleText es authz.Role.Label en el idioma de quien mira.
+func roleText(ctx context.Context, r authz.Role) string {
+	switch r {
+	case authz.RoleReader:
+		return textos.ComunidadGenteRolLector.T(ctx)
+	case authz.RoleContributor:
+		return textos.ComunidadGenteRolContribuidor.T(ctx)
+	case authz.RoleMaintainer:
+		return textos.ComunidadGenteRolMantenedor.T(ctx)
+	case authz.RoleOwner:
+		return textos.ComunidadGenteRolDueno.T(ctx)
+	}
+	return r.Label()
+}
+
 // ---------- bloqueos: Ajustes → Bloqueados ----------
 
 func (s *Server) acctBlocked(w http.ResponseWriter, r *http.Request) {
 	s.needUser(func(w http.ResponseWriter, r *http.Request, u store.User) {
-		vm := vcomunidad.BlockedVM{Page: s.pageFor(w, r, u, "Bloqueados", "ajustes", vbase.Crumb{Label: "Ajustes"}, vbase.Crumb{Label: "Bloqueados"})}
+		vm := vcomunidad.BlockedVM{Page: s.pageFor(w, r, u, textos.ComunidadGenteBloqueados.T(r.Context()), "ajustes", vbase.Crumb{Label: textos.ComunAjustes.T(r.Context())}, vbase.Crumb{Label: textos.ComunidadGenteBloqueados.T(r.Context())})}
 		rows, err := s.q.ListUserBlocks(r.Context(), community.Root(u))
 		if err != nil {
-			s.fail(w, r, http.StatusInternalServerError, "No pudimos leer tus bloqueos", err.Error())
+			s.fail(w, r, http.StatusInternalServerError, textos.ComunidadGenteBloqueadosFallo.T(r.Context()), idioma.Mensaje(r.Context(), err))
 			return
 		}
 		for _, b := range rows {
@@ -653,5 +735,5 @@ func (s *Server) unblockPost(w http.ResponseWriter, r *http.Request, u store.Use
 	if err != nil || !s.formOrFail(w, r) {
 		return
 	}
-	s.finish(w, r, "/ajustes/bloqueados", s.com.UnblockUser(r.Context(), u, id), "Desbloqueada.")
+	s.finish(w, r, "/ajustes/bloqueados", s.com.UnblockUser(r.Context(), u, id), textos.ComunidadGenteDesbloqueada.T(r.Context()))
 }

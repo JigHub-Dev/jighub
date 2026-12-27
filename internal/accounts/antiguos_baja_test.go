@@ -21,7 +21,7 @@ func TestBorrarLaCuentaNoDejaAntiguoMiembroNiHuellas(t *testing.T) {
 			VALUES ($1, 'CI', 'jh_pat_', $2, '{project.read}', now() + interval '1 day')`, user, hash[:]); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := e.pool.Exec(ctx, `INSERT INTO token_sightings (token_hash, prefix, place_kind, noticed_at) VALUES ($1, 'jh_pat_', 'snippet', now())`,
+		if _, err := e.pool.Exec(ctx, `INSERT INTO token_sightings (token_hash, prefix, place_kind, noticed_at) VALUES ($1, 'jh_pat_', 'security', now())`,
 			hash[:]); err != nil {
 			t.Fatal(err)
 		}

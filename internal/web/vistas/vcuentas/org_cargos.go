@@ -1,8 +1,11 @@
 package vcuentas
 
 import (
+	"context"
+
 	"jighub/internal/authz"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 )
 
@@ -14,25 +17,25 @@ type OrgDutiesVM struct {
 	Mine    []string // los cargos de quien mira
 }
 
-func dutyLabel(duty string) string {
+func dutyLabel(ctx context.Context, duty string) string {
 	if duty == authz.DutyBilling {
-		return "Facturación"
+		return textos.CuentasEmpresaCargoFacturacion.T(ctx)
 	}
-	return "Seguridad"
+	return textos.CuentasEmpresaCargoSeguridad.T(ctx)
 }
 
-func dutyHelp(duty string) string {
+func dutyHelp(ctx context.Context, duty string) string {
 	if duty == authz.DutyBilling {
-		return "Ve y cambia el plan y la facturación."
+		return textos.CuentasEmpresaCargoFactAyuda.T(ctx)
 	}
-	return "Lee el resumen de seguridad, la auditoría y quién puede qué. No cambia nada."
+	return textos.CuentasEmpresaCargoSegAyuda.T(ctx)
 }
 
 // dutyLinks son las pantallas que abre un cargo.
-func dutyLinks(slug, duty string) [][2]string {
+func dutyLinks(ctx context.Context, slug, duty string) [][2]string {
 	base := "/orgs/" + slug
 	if duty == authz.DutyBilling {
-		return [][2]string{{"Plan y facturación", base + "/facturacion"}}
+		return [][2]string{{textos.CuentasEmpresaCargoPlan.T(ctx), base + "/facturacion"}}
 	}
-	return [][2]string{{"Resumen de seguridad", base + "/seguridad/resumen"}, {"Auditoría", base + "/auditoria"}, {"Contribuciones", base + "/contribuciones"}, {"Quién puede qué", base + "/accesos"}}
+	return [][2]string{{textos.CuentasEmpresaCargoResumen.T(ctx), base + "/seguridad/resumen"}, {textos.CuentasEmpresaCargoAuditoria.T(ctx), base + "/auditoria"}, {textos.CuentasEmpresaCargoContrib.T(ctx), base + "/contribuciones"}, {textos.CuentasEmpresaCargoQuienPuede.T(ctx), base + "/accesos"}}
 }

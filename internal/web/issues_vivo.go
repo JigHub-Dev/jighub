@@ -13,6 +13,7 @@ import (
 	"jighub/internal/live"
 	"jighub/internal/md"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 	"jighub/internal/web/vistas/vtrabajo"
 )
@@ -57,7 +58,7 @@ func (s *Server) agentBriefs(ctx context.Context, ref vbase.ProjectRef, i issues
 		e := issues.Brief(ctx, a, ref.Project.JigdProject, url, i, desc.Raw, pruebas)
 		out[k] = vbase.AgentBrief{Agent: a, Encargo: e, Outsider: outsider}
 		if e.HiddenBody || e.HiddenOther {
-			out[k].Written = md.MarkHidden("Agente: " + a + "\nAutor: " + i.Author.Name + "\nTítulo: " + i.Title + "\n\n" + desc.Raw)
+			out[k].Written = md.MarkHidden(textos.EnjambreParteEncargoCabecera.T(ctx, a, i.Author.Name, i.Title) + desc.Raw)
 		}
 	}
 	return out
@@ -107,9 +108,9 @@ func (s *Server) issueLiveFragment(w http.ResponseWriter, r *http.Request, ref v
 	}
 	lands, err := s.issues.Lands(ctx, convProject(ref), n)
 	if err != nil {
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer los lands del issue", err.Error())
+		s.fail(w, r, http.StatusInternalServerError, textos.EnjambreParteNoLandsIssue.T(ctx), err.Error())
 		return
 	}
 	s.touch(ref)
-	s.render(w, r, http.StatusOK, vtrabajo.IssueLivePanel(s.liveOfIssue(ctx, ref, u, i, lands)))
+	s.fragment(w, r, http.StatusOK, vtrabajo.IssueLivePanel(s.liveOfIssue(ctx, ref, u, i, lands)))
 }

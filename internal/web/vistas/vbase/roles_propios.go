@@ -1,7 +1,9 @@
 package vbase
 
 import (
+	"context"
 	"jighub/internal/authz"
+	"jighub/internal/textos"
 	"strings"
 )
 
@@ -20,12 +22,12 @@ type CustomRoleRow struct {
 }
 
 // Summary dice en una línea qué es el rol.
-func (r CustomRoleRow) Summary() string {
+func (r CustomRoleRow) Summary(ctx context.Context) string {
 	var on []string
 	for _, p := range r.Perms {
 		if p.Checked {
 			on = append(on, p.Label)
 		}
 	}
-	return r.Base.Label() + ", y además: " + strings.Join(on, "; ")
+	return textos.OrgERolResumen.T(ctx, r.Base.LabelIn(ctx), strings.Join(on, "; "))
 }

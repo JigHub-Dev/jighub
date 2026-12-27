@@ -1,8 +1,7 @@
 package vbase
 
 import (
-	"strconv"
-
+	"jighub/internal/textos"
 	"jighub/internal/web/ui"
 )
 
@@ -11,12 +10,12 @@ templ SavedSearchesView(vm SavedSearchesVMV) {
 		<div class="pagina">
 			<header class="pagina-cab">
 				<div>
-					<h1>Búsquedas guardadas</h1>
-					<p>Cuando una encuentra algo nuevo en un proyecto que puedes ver, te llega a «Para mirar», y a tu correo según tus ajustes. Hasta { strconv.Itoa(vm.Max) }.</p>
+					<h1>{ textos.CodigoBuscaSavedSearches.T(ctx) }</h1>
+					<p>{ textos.CodigoBuscaSavedHelp.T(ctx, vm.Max) }</p>
 				</div>
 			</header>
 			if len(vm.Rows) == 0 {
-				<p class="mut">No tienes ninguna. Busca en <a href="/buscar/codigo">Buscar código</a> y pulsa «Avisarme si aparece algo nuevo».</p>
+				<p class="mut">{ textos.CodigoBuscaNoneSavedBefore.T(ctx) } <a href="/buscar/codigo">{ textos.CodigoBuscaSearchCode.T(ctx) }</a> { textos.CodigoBuscaNoneSavedAfter.T(ctx) }</p>
 			} else {
 				<ul>
 					for _, x := range vm.Rows {
@@ -28,11 +27,11 @@ templ SavedSearchesView(vm SavedSearchesVMV) {
 									<span class="mono">{ x.Title }</span>
 								}
 								<span class="mut">{ x.Note }</span>
-								<a href={ templ.SafeURL("/ajustes/busquedas/" + x.ID) } aria-label={ "Evolución de la búsqueda " + x.Title }>Evolución</a>
-								<button class="btn btn-pequeno" type="submit" aria-label={ "Quitar la búsqueda " + x.Title }>Quitar</button>
+								<a href={ templ.SafeURL("/ajustes/busquedas/" + x.ID) } aria-label={ textos.CodigoBuscaEvolutionOfSearch.T(ctx, x.Title) }>{ textos.CodigoBuscaEvolution.T(ctx) }</a>
+								<button class="btn btn-pequeno" type="submit" aria-label={ textos.CodigoBuscaRemoveSearch.T(ctx, x.Title) }>{ textos.ComunQuitar.T(ctx) }</button>
 							</form>
 							if x.Warning != "" {
-								<p><strong>Atención.</strong> { x.Warning }</p>
+								<p><strong>{ textos.CodigoBuscaAttention.T(ctx) }</strong> { x.Warning }</p>
 							}
 						</li>
 					}

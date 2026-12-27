@@ -8,8 +8,10 @@ import (
 
 	"github.com/google/uuid"
 
+	"jighub/internal/idioma"
 	"jighub/internal/issues"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 	"jighub/internal/web/vistas/vtrabajo"
 )
@@ -34,10 +36,10 @@ func (s *Server) milestoneDetailPage(w http.ResponseWriter, r *http.Request, ref
 		s.notFound(w, r)
 		return
 	} else if err != nil {
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer el hito", err.Error())
+		s.fail(w, r, http.StatusInternalServerError, textos.IssuesTReadMilestoneFail.T(r.Context()), idioma.Mensaje(ctx, err))
 		return
 	}
-	pg, err := s.issuePage0(ctx, ref, u, d.Milestone.Title, vbase.Crumb{Label: "Hitos", Href: ref.Base() + "/hitos"}, vbase.Crumb{Label: d.Milestone.Title})
+	pg, err := s.issuePage0(ctx, ref, u, d.Milestone.Title, vbase.Crumb{Label: textos.IssuesTMilestones.T(r.Context()), Href: ref.Base() + "/hitos"}, vbase.Crumb{Label: d.Milestone.Title})
 	if err != nil {
 		s.jigdFail(w, r, err)
 		return
@@ -48,17 +50,17 @@ func (s *Server) milestoneDetailPage(w http.ResponseWriter, r *http.Request, ref
 	}
 	vm := vtrabajo.MilestoneDetailVM{Page: pg, Perms: s.issuePerms(ctx, u, ref), D: d, Base: ref.Base(), Now: time.Now()}
 	if vm.Map, err = s.issues.DepMap(ctx, p, &id); err != nil {
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer las dependencias del hito", err.Error())
+		s.fail(w, r, http.StatusInternalServerError, textos.IssuesTReadDepsFail.T(r.Context()), idioma.Mensaje(ctx, err))
 		return
 	}
 	if vm.Proposals, err = s.issues.MilestoneProposals(ctx, p, id); err != nil {
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer las propuestas del hito", err.Error())
+		s.fail(w, r, http.StatusInternalServerError, textos.IssuesTReadProposalsFail.T(r.Context()), idioma.Mensaje(ctx, err))
 		return
 	}
 	if vm.Perms.Triage && d.Milestone.State == "open" && d.Milestone.Open+vm.Proposals.Open > 0 {
 		all, err := s.issues.Milestones(ctx, p)
 		if err != nil {
-			s.fail(w, r, http.StatusInternalServerError, "No pudimos leer los hitos", err.Error())
+			s.fail(w, r, http.StatusInternalServerError, textos.IssuesTReadMilestonesFail.T(r.Context()), idioma.Mensaje(ctx, err))
 			return
 		}
 		for _, m := range all {
@@ -91,7 +93,7 @@ func (s *Server) milestoneOrder(w http.ResponseWriter, r *http.Request, ref vbas
 	case errors.Is(err, issues.ErrNotFound), errors.Is(err, issues.ErrMilestoneMove):
 		s.setFlash(w, "hito-orden")
 	case err != nil:
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos guardar el orden", err.Error())
+		s.fail(w, r, http.StatusInternalServerError, textos.IssuesTSaveOrderFail.T(r.Context()), idioma.Mensaje(r.Context(), err))
 		return
 	default: // a la página donde quedó, con la fila a la vista
 		back += "?pagina=" + strconv.Itoa(pos/issues.PerPage+1) + "#fila-" + strconv.Itoa(n)

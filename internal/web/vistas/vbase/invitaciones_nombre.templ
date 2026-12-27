@@ -1,10 +1,12 @@
 package vbase
 
+import "jighub/internal/textos"
+
 // invitedNotice avisa, donde se aterriza, de las invitaciones por contestar.
 templ InvitedNotice(n int) {
 	if n > 0 {
 		<div class="flash info" role="status">
-			<p>Tienes { Plural(n, "invitación", "invitaciones") } por contestar. <a href="/orgs#invitaciones">Verlas en Organizaciones</a></p>
+			<p>{ textos.CuentasEmpresaInvitaAvisoN.T(ctx, n) } <a href="/orgs#invitaciones">{ textos.CuentasEmpresaInvitaVerEnOrgs.T(ctx) }</a></p>
 		</div>
 	}
 }
@@ -13,7 +15,7 @@ templ InvitedNotice(n int) {
 templ NoProjectAccess(orgs []string) {
 	for _, name := range orgs {
 		<div class="flash info" role="status">
-			<p>Todavía no ves ningún proyecto de { name }. El rol en la organización no abre sus proyectos privados: pide a quien te invitó, o a un dueño de la organización, que te dé acceso.</p>
+			<p>{ textos.CuentasEmpresaInvitaSinProyectos.T(ctx, name) }</p>
 		</div>
 	}
 }

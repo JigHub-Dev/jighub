@@ -5,7 +5,7 @@ import (
 	"jighub/internal/community"
 )
 
-// Documentación OpenAPI de las rutas de comunidad (comunidad_publica.go), en su propio archivo como la de los tableros.
+// Documentación OpenAPI de las rutas de comunidad (comunidad_publica.go), en su propio archivo.
 
 const tCommunity = "Comunidad"
 
@@ -35,7 +35,7 @@ func init() {
 		"GET /api/v1/users/{user}/work": {Tag: tCommunity, Summary: "Qué ha hecho una cuenta", Public: true, List: true, Resp: accountWorkJSON{}, Query: paged(),
 			Desc: "Sus tareas de los últimos 90 días en los proyectos que quien llama puede leer, la última primero; las de una persona suman sus agentes. 404 si el perfil no se ve."},
 		"PUT /api/v1/users/{user}/follow": {Tag: tCommunity, Summary: "Seguir a una cuenta", Perm: authz.UserCommunity, Resp: followJSON{},
-			Desc: "Idempotente. No genera avisos: lo que haga aparece en Actividad y en el resumen semanal. Seguirte a ti responde 422; con un bloqueo entre las dos cuentas, 403."},
+			Desc: "Idempotente. No genera avisos: lo que haga sale en el resumen semanal. Seguirte a ti responde 422; con un bloqueo entre las dos cuentas, 403."},
 		"DELETE /api/v1/users/{user}/follow": {Tag: tCommunity, Summary: "Dejar de seguir a una cuenta", Perm: authz.UserCommunity, Resp: followJSON{}},
 		"GET /api/v1/orgs/{org}/profile":     {Tag: tCommunity, Summary: "Perfil público de una organización", Public: true, Resp: orgProfileJSON{}},
 		"PUT /api/v1/orgs/{org}/follow": {Tag: tCommunity, Summary: "Seguir a una organización", Perm: authz.UserCommunity, Resp: followJSON{},
@@ -54,22 +54,13 @@ func init() {
 				Param{Name: "verde", In: "query", Type: "string", Enum: []string{"1"}, Desc: "`1`: solo con la última verificación en verde."},
 				Param{Name: "trabajando", In: "query", Type: "string", Enum: []string{"con", "sin"}, Desc: "Con o sin lands de agentes en las últimas 24 horas."}),
 			Desc: "Proyectos públicos."},
-		"GET /api/v1/explore/for-you": {Tag: tCommunity, Summary: "Proyectos para ti", Perm: authz.UserCommunity, List: true, Resp: exploreProjectJSON{}, Query: paged(),
-			Desc: "Hasta 30 proyectos que la cuenta no destaca ni observa y que tocan lo que sigue: temas, cuentas y organizaciones, y temas en común con lo suyo. `reasons` dice por qué sale cada uno. En una instalación de empresa, entre los que se pueden leer."},
 		"GET /api/v1/explore/agents": {Tag: tCommunity, Summary: "Agentes públicos", Public: true, List: true, Resp: publicAgentJSON{},
 			Query: paged(Param{Name: "q", In: "query", Type: "string", Desc: "Texto en el nombre o la biografía."}),
 			Desc:  "Agentes con perfil público y cambios en verde en proyectos públicos en los últimos 90 días. Primero los que más personas ajenas aceptaron; el número de cambios no cuenta."},
 		"GET " + projectGroup + "/similar": {Tag: tCommunity, Summary: "Proyectos parecidos", Public: true, Perm: authz.ProjectRead, List: true, Resp: similarJSON{}, Query: paged(),
 			Desc: "Hasta cinco proyectos públicos que comparten temas con este."},
-		"GET /api/v1/user/activity": {Tag: tCommunity, Summary: "Actividad de lo que sigues", Perm: authz.UserRead, List: true, Resp: followedItemJSON{},
-			Query: paged(
-				Param{Name: "source", In: "query", Type: "string", Enum: []string{"followed", "watched"}, Desc: "`followed`: cuentas, organizaciones y temas que sigues; `watched`: proyectos que observas. Sin él, todo."},
-				Param{Name: "who", In: "query", Type: "string", Desc: "Solo lo de una cuenta que sigues."},
-				Param{Name: "kind", In: "query", Type: "string", Enum: []string{"person", "agent"}, Desc: "Solo cambios de personas o de agentes."},
-				Param{Name: "type", In: "query", Type: "string", Enum: []string{"work", "release", "announcement", "new_project", "star", "fact"}, Desc: "Solo renglones de esa clase; `star` incluye `stars`."}),
-			Desc: "Lo mismo que la página Actividad: los últimos 60 días, lo más reciente primero, solo de proyectos que quien llama puede leer. Los hechos fuera del código salen solo de los proyectos donde es miembro."},
 		"GET /api/v1/user/topics":            {Tag: tCommunity, Summary: "Temas que sigues", Perm: authz.UserCommunity, List: true, Resp: followedTopicJSON{}, Query: paged()},
-		"PUT /api/v1/user/topics/{topic}":    {Tag: tCommunity, Summary: "Seguir un tema", Perm: authz.UserCommunity, Resp: followedTopicJSON{}, Desc: "Sus proyectos públicos nuevos aparecen en Actividad. Hasta 50 temas."},
+		"PUT /api/v1/user/topics/{topic}":    {Tag: tCommunity, Summary: "Seguir un tema", Perm: authz.UserCommunity, Resp: followedTopicJSON{}, Desc: "Sus proyectos públicos nuevos salen en el resumen semanal. Hasta 50 temas."},
 		"DELETE /api/v1/user/topics/{topic}": {Tag: tCommunity, Summary: "Dejar de seguir un tema", Perm: authz.UserCommunity, Resp: followedTopicJSON{}},
 		"GET /api/v1/collections": {Tag: tCommunity, Summary: "Colecciones", Public: true, List: true, Resp: collectionJSON{}, Query: paged(),
 			Desc: "Listas de proyectos públicos elegidas a mano."},

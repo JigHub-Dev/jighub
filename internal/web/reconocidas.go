@@ -12,6 +12,7 @@ import (
 	"jighub/internal/authz"
 	"jighub/internal/community"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 )
 
@@ -37,7 +38,7 @@ func (s *Server) helpCreditSave(w http.ResponseWriter, r *http.Request, ref vbas
 		return
 	}
 	_, err := s.com.AddCredit(r.Context(), actorOf(&u), ref.Project, formVal(r, "cuenta"), formVal(r, "ayuda"))
-	s.finish(w, r, ref.Base()+"/comunidad/gente", comErr(err), "Ayuda anotada.")
+	s.finish(w, r, ref.Base()+"/comunidad/gente", comErr(err), textos.ComunidadGenteAyudaAnotada.T(r.Context()))
 }
 
 func (s *Server) helpCreditDrop(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
@@ -51,9 +52,9 @@ func (s *Server) helpCreditDrop(w http.ResponseWriter, r *http.Request, ref vbas
 	ctx := r.Context()
 	maintains := !ref.Project.ArchivedAt.Valid && s.can(ctx, u, authz.ProjectSettings, ref)
 	declined, err := s.com.RemoveCredit(ctx, actorOf(u), ref.Project, formVal(r, "cuenta"), "", maintains)
-	done := "Ayuda quitada."
+	done := textos.ComunidadGenteAyudaQuitada.T(ctx)
 	if declined {
-		done = "Te quitaste de los reconocimientos de este proyecto."
+		done = textos.ComunidadGenteAyudaTeQuitaste.T(ctx)
 	}
 	s.finish(w, r, ref.Base()+"/comunidad/gente", comErr(err), done)
 }
@@ -67,15 +68,15 @@ func (s *Server) helpCreditBack(w http.ResponseWriter, r *http.Request, ref vbas
 		return
 	}
 	err := s.com.RestoreCredits(r.Context(), actorOf(u), ref.Project, formVal(r, "cuenta"))
-	s.finish(w, r, ref.Base()+"/comunidad/gente", comErr(err), "Vuelve a salir.")
+	s.finish(w, r, ref.Base()+"/comunidad/gente", comErr(err), textos.ComunidadGenteVuelveASalir.T(r.Context()))
 }
 
-// profileCredits es la ayuda reconocida de who en los proyectos que quien mira puede leer.
-func (s *Server) profileCredits(ctx context.Context, viewer *store.User, who store.User) []vbase.CreditLine {
-	projects, ids := s.visibleProjects(ctx, viewer)
+// profileCredits es la ayuda reconocida de who en los proyectos que quien mira puede leer; visible son los de profileVisible.
+func (s *Server) profileCredits(ctx context.Context, who store.User, visible []store.Project) []vbase.CreditLine {
 	byID := map[uuid.UUID]store.Project{}
-	for _, p := range projects {
-		byID[p.ID] = p
+	ids := make([]uuid.UUID, len(visible))
+	for i, p := range visible {
+		byID[p.ID], ids[i] = p, p.ID
 	}
 	found, err := s.com.AccountCredits(ctx, who, ids, false)
 	if err != nil {
@@ -90,7 +91,7 @@ func (s *Server) profileCredits(ctx context.Context, viewer *store.User, who sto
 			continue
 		}
 		name := org.Slug + "/" + p.Slug
-		out = append(out, vbase.CreditLine{Project: name, Href: "/" + name + "/comunidad/gente", Kinds: community.CreditNames(f.Kinds)})
+		out = append(out, vbase.CreditLine{Project: name, Href: "/" + name + "/comunidad/gente", Kinds: community.CreditNamesIn(ctx, f.Kinds)})
 	}
 	return out
 }

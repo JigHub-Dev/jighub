@@ -25,9 +25,9 @@ El rol de hoy es el mismo que usa jighub para dejar pasar. Si una cuenta tiene u
 
 | Informe | Quién | Dónde |
 |---|---|---|
-| Toda la organización, filtrable por proyecto o por cuenta | Sus dueños y quien tenga el cargo de seguridad | Organización, **Quién puede qué** |
-| Un proyecto | Quien es dueño del proyecto | Ajustes, Acceso |
-| Lo tuyo, o lo de un agente tuyo | Tú | Ajustes, **Mis accesos** |
+| Toda la organización, filtrable por proyecto o por cuenta | Sus dueños y quien tenga el cargo de seguridad | Organización > Quién puede > **Quién puede qué** |
+| Un proyecto | Quien es dueño del proyecto | Ajustes > Quién puede > Avanzado > **Quién puede qué** |
+| Lo tuyo, o lo de un agente tuyo | Tú | Ajustes > Máquinas y claves > Avanzado > **Mis accesos** |
 
 En **Mis accesos** solo sale lo que puedes abrir desde esa sesión; el resto se cuenta sin nombrarlo.
 

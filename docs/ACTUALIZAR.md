@@ -152,7 +152,7 @@ Lo que corre en segundo plano (vigilante de jigd, notificaciones, correos, mante
 el candado de líder en PostgreSQL; el otro solo refresca sus páginas en vivo. La cola (River) reparte los trabajos entre los dos y
 no duplica los periódicos. Las claves de firma se comparten por la base: las dos versiones publican el mismo JWKS.
 
-Con dos procesos se duplican las conexiones a PostgreSQL. Cada uno abre como mucho su pool (`JIGHUB_DB_MAX_CONNS`), la
+Con dos procesos se duplican las conexiones a PostgreSQL. Cada uno abre como mucho su pool (`JIGHUB_DB_MAX_CONNS`), 4 de la cola, la
 conexión con la que la cola espera avisos, una para los cerrojos fijos (líder, «en marcha», migrar, correo, limpieza y avisos
 al teléfono; las versiones anteriores a este cambio abrían cinco) y dos tandas de `max(2, pool/4)` cerrojos de trabajo. Aparte
 cuentan 3: el respaldo, el vigilante y el ensayo semanal.
@@ -198,18 +198,18 @@ Por proceso; durante una actualización puede haber el doble. Para un servidor d
 | `JIGHUB_GIT_PUSH_MIRROR` | on; en la nube off | `off` apaga enviar el tronco a un repositorio git externo; los destinos guardados se pueden seguir apagando. Las direcciones internas siguen la regla de `JIGHUB_WEBHOOKS_ALLOW_PRIVATE` |
 | `JIGHUB_MIGRATE` | on (también en la nube) | `off` apaga migrar desde GitHub o GitLab (`/migrar`, reanudar y su trabajo). En los dos, un valor que no se entiende impide arrancar, salvo en la nube, donde cuenta como `off` |
 | `JIGHUB_IMPORT_MAX_MB` | 1024 | Tamaño de un repositorio clonado (0, sin tope) |
-| `JIGHUB_OSV` | on | Descarga cada día la base pública de fallos conocidos de OSV, entera por ecosistema (no se envía nada de ningún proyecto). `off`: no se descarga nada |
+| `JIGHUB_OSV` | on | Descarga cada día la base pública de fallos conocidos de OSV, entera por cada ecosistema que usa algún proyecto (no se envía nada de ningún proyecto); la que nadie usa se quita a los siete días. `off`: no se descarga nada |
 | `JIGHUB_OSV_URL` | `https://osv-vulnerabilities.storage.googleapis.com` | De dónde se descarga `<url>/<ecosistema>/all.zip`; puede ser un espejo propio en la red interna |
 | `JIGHUB_OSV_MAX_MB` | 1024 | Tope de cada descarga y de lo que ocupan las tablas de todos los ecosistemas; el que no cabe conserva lo anterior |
 | `JIGHUB_OSV_DB_MAX_MB` | 2048 | Tope de lo que ocupan en disco las tablas de OSV, medido en la base antes de cada tanda; al pasarlo queda lo anterior. En el disco de PostgreSQL deben quedar 2 GiB libres |
 | `JIGHUB_MAX_INDEXING` | 1 | Proyectos indexándose a la vez para la búsqueda |
-| `JIGHUB_SEARCH_INDEX_MB` | 256 | Texto que guarda en PostgreSQL el índice de búsqueda de cada proyecto (el índice de trigramas ocupa aparte). Lo que no cabe no se indexa, los archivos más grandes primero, y la búsqueda lo dice |
+| `JIGHUB_SEARCH_INDEX_MB` | 256 | Texto que guarda en PostgreSQL el índice de búsqueda de cada proyecto (donde el rol de la base es superusuario hay además un índice de trigramas, que ocupa aparte; con seguridad por filas no se puede usar y se quita). Lo que no cabe no se indexa, los archivos más grandes primero, y la búsqueda lo dice |
 | `JIGHUB_SYMBOLS_MAX_MB` | 256 | Código de cada proyecto que entra al índice de símbolos, por orden de ruta (además, como mucho 50.000 archivos). Lo que queda fuera se cuenta en la página de símbolos, la API y el MCP |
 | `JIGHUB_SEARCH_INDEX_TOTAL_MB` | 10240 en `cloud`, 0 en `single` | Texto que guarda ese índice entre todos los proyectos. Al llegar no se indexan proyectos nuevos y su búsqueda lo dice; los que ya estaban siguen, cada uno con su tope. 0, sin tope |
 | `JIGHUB_SEARCH_VISITOR_SECONDS` | 2 | Segundos que dura como mucho una búsqueda de código sin sesión (hasta 10). Pasado, se enseña lo encontrado como resultado parcial |
 | `JIGHUB_SEARCH_VISITOR_WAIT_SECONDS` | 5 | Segundos que una búsqueda sin sesión hace cola antes de un 503 con `Retry-After` (hasta 60). Conviene al menos el doble del anterior más uno |
 | `JIGHUB_SEARCH_VISITOR_QUEUE` | 64 | Búsquedas sin sesión que pueden esperar turno (hasta 1000), una por dirección; con la cola llena, la siguiente recibe el 503 |
-| `JIGHUB_PURGA` | `contar` | `borrar` elimina de verdad los comentarios que borró quien los escribió hace más de 30 días (y deja vaciarlos antes desde Ajustes → Borrado; lo ajeno pide dos personas). Con `contar` no se elimina nada: el trabajo de cada hora solo anota cuántos serían, y al arrancar tras restaurar un respaldo lo que diga la lista de lo eliminado tampoco se borra (se avisa y queda en cuarentena; un proyecto con textos eliminados queda cerrado entero). Si el esquema no guarda quién borró cada texto, se queda en `contar` y lo registra. Lo borrado así no vuelve: antes de ponerlo, mira cuántos anota `contar` |
+| `JIGHUB_PURGA` | `contar` | `borrar` elimina de verdad los comentarios que borró quien los escribió hace más de 30 días (y deja vaciarlos antes desde Ajustes → Espacio y borrado → Avanzado → Texto eliminado; lo ajeno pide dos personas). Con `contar` no se elimina nada: el trabajo de cada hora solo anota cuántos serían, y al arrancar tras restaurar un respaldo lo que diga la lista de lo eliminado tampoco se borra (se avisa y queda en cuarentena; un proyecto con textos eliminados queda cerrado entero). Si el esquema no guarda quién borró cada texto, se queda en `contar` y lo registra. Lo borrado así no vuelve: antes de ponerlo, mira cuántos anota `contar` |
 | `JIGHUB_SPOOL_DIR` | `<datos>/recepcion` | Dónde esperan los cuerpos grandes mientras llegan; en disco, no en tmpfs (se vacía al arrancar) |
 | `JIGHUB_HEAVY_MEMORY_MB` | 0 | Memoria que se reparten los trabajos pesados (0: el 70 % de `GOMEMLIMIT`, o el 45 % del `MemoryMax`, o 350; y nunca más de lo que dejan las memorias, los cuerpos y los pintores dentro del 75 % del `MemoryMax`: 192 con 768 y con 896 MB). Mínimo 192: con menos, se avisa al arrancar y se usa 192 |
 | `JIGHUB_PROPOSAL_MAX_FILES` | 200 | Archivos que admite una propuesta. Las tres variables `JIGHUB_PROPOSAL_*` solo suben el tope (menos que el de fábrica deja el de fábrica) y valen igual en la web, la API, MCP y `jh`. Máximo duro: 1000 |
@@ -230,7 +230,7 @@ Las rutas `/sso/{nombre-de-la-organización}/…` pasan a ser `/sso/{ref}/…`, 
 organización. Las anteriores no responden. Quien ya tuviera una conexión configurada tiene que registrar las nuevas en su proveedor de
 identidad; hasta entonces nadie de esa organización puede entrar por SSO.
 
-Las nuevas están, con un botón para copiarlas, en **Organización → Seguridad → Inicio de sesión único**:
+Las nuevas están, con un botón para copiarlas, en **Organización → Entrar y seguridad → Seguridad → Inicio de sesión único**:
 
 | Conexión | Qué registrar en el proveedor |
 |---|---|

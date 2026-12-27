@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"jighub/internal/symbols"
+	"jighub/internal/textos"
 )
 
 // cargo es lo que se lee de un Cargo.toml.
@@ -78,12 +79,12 @@ func rustOrigin(o *Origin, crates []cargo, defSrc string, read func(string) stri
 	named := slices.DeleteFunc(slices.Clone(crates), func(c cargo) bool { return c.Name == "" })
 	crate, found := nearest(o.Path, named, func(c cargo) string { return c.Path })
 	if !found {
-		return "No hay un Cargo.toml con [package] encima de su carpeta."
+		return o.no(textos.CodigoBuscaNoteRustNoCargo)
 	}
 	base := path.Dir(crate.Path)
 	rel, ok := strings.CutPrefix(relDir(base, o.Path), "src/")
 	if !ok || strings.HasPrefix(rel, "bin/") {
-		return "No está en la biblioteca del crate (src/): otro proyecto no puede usarlo."
+		return o.no(textos.CodigoBuscaNoteRustNotLib)
 	}
 	join := func(p string) string {
 		if base == "." {
@@ -93,12 +94,12 @@ func rustOrigin(o *Origin, crates []cargo, defSrc string, read func(string) stri
 	}
 	lib := read(join("src/lib.rs"))
 	if lib == "" {
-		return "Su crate es solo un programa (no tiene src/lib.rs): otro proyecto no puede usarlo."
+		return o.no(textos.CodigoBuscaNoteRustBinary)
 	}
 	if !o.Member && o.Kind != symbols.KindMacro {
 		lines := strings.Split(symbols.Normalize([]byte(defSrc)), "\n")
 		if o.Line >= 1 && o.Line <= len(lines) && !strings.HasPrefix(strings.TrimSpace(lines[o.Line-1]), "pub ") {
-			return "No es pub: Rust no deja usarlo desde fuera de su crate."
+			return o.no(textos.CodigoBuscaNoteRustNotPub)
 		}
 	}
 	o.Dist = crate.Name
@@ -285,7 +286,7 @@ func rustUses(o *Origin, crates []cargo, file, raw string) (File, bool) {
 			return
 		}
 		if len(lines) > 0 && !o.exact(at) {
-			res.doubt("usa «" + at + "», y no consta que desde ahí se publique este nombre")
+			res.doubt(dice1(textos.CodigoBuscaDoubtUses, at))
 		}
 		res.maybe = append(res.maybe, lines...)
 	}
@@ -311,7 +312,7 @@ func rustUses(o *Origin, crates []cargo, file, raw string) (File, bool) {
 		switch {
 		case last == "*":
 			if len(parent) > 0 && o.exact(spec(parent)) && !o.Member {
-				res.doubt("lo importa con *: el nombre suelto puede ser de otra cosa")
+				res.doubt(dice(textos.CodigoBuscaDoubtStarBare))
 				res.maybe = append(res.maybe, alone(o.Name)...)
 			}
 		case last == o.Name && len(parent) > 0:
@@ -356,7 +357,7 @@ func rustUses(o *Origin, crates []cargo, file, raw string) (File, bool) {
 				res.maybe = append(res.maybe, line(off))
 			}
 		})
-		res.doubt("es un método: sin analizar tipos no se sabe sobre qué valor se llama")
+		res.doubt(dice(textos.CodigoBuscaDoubtMethodCall))
 	}
 	return res.file(o, declared)
 }

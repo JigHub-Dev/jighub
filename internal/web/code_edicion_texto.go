@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"jighub/internal/proposals"
+	"jighub/internal/textos"
 	"jighub/internal/udiff"
 	"jighub/internal/web/vistas/vbase"
 )
@@ -101,7 +102,7 @@ func diffOf(ctx context.Context, oldLF, newLF string) (lines []vbase.DiffLine, a
 	case r.Skipped:
 		return []vbase.DiffLine{{Kind: 'h', Text: proposals.NotComparedNote}}, 0, 0, 0
 	case r.Busy:
-		return []vbase.DiffLine{{Kind: 'h', Text: "Sin comparar: hay demasiadas comparaciones a la vez. Recarga en unos segundos."}}, 0, 0, 0
+		return []vbase.DiffLine{{Kind: 'h', Text: textos.CodigoEditarSinComparar.T(ctx)}}, 0, 0, 0
 	}
 	lines, hidden = diffLines(r.Text)
 	return lines, r.Added, r.Removed, hidden

@@ -125,8 +125,6 @@ func TestRenombrarProyectoConservaElNombreEnJigYReservaLaDireccion(t *testing.T)
 
 	_, err := e.svc.RenameProject(ctx, e.caller(e.maint), e.proj, "sitio", "web")
 	wantKind(t, err, accounts.KindForbidden, "dueña del proyecto pero no de la organización")
-	_, err = e.svc.RenameProject(ctx, owner, e.proj, "tableros", "web")
-	wantKind(t, err, accounts.KindInvalid, "esa dirección es de los tableros")
 	_, err = e.svc.RenameProject(ctx, owner, e.proj, "web", "web")
 	wantKind(t, err, accounts.KindInvalid, "es el que ya tiene")
 

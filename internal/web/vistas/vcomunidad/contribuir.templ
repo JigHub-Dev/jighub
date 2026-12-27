@@ -1,11 +1,13 @@
 package vcomunidad
 
 import (
+	"context"
 	"net/url"
 	"strconv"
 
-	"jighub/internal/jigd"
 	"jighub/internal/community"
+	"jighub/internal/jigd"
+	"jighub/internal/textos"
 	"jighub/internal/web/ui"
 	"jighub/internal/web/vistas/vbase"
 )
@@ -19,18 +21,18 @@ func contribMine(vm ContribVM) string { return strconv.Itoa(vm.Quotas.OpenPropos
 func contribN(n int) string { return strconv.Itoa(n) }
 
 // contribRoleTitle dice en una frase quién mira y qué puede hacer.
-func contribRoleTitle(role string) string {
+func contribRoleTitle(ctx context.Context, role string) string {
 	switch role {
 	case "miembro":
-		return "Eres miembro: entras directo, y unes lo que otros proponen"
+		return textos.ComunidadGenteContribMiembro.T(ctx)
 	case "agente":
-		return "Esta cuenta es un agente: propone a nombre de su responsable"
+		return textos.ComunidadGenteContribEsAgente.T(ctx)
 	case "cuenta":
-		return "Ya puedes proponer un cambio"
+		return textos.ComunidadGenteContribPuedes.T(ctx)
 	case "sinpermiso":
-		return "Tu cuenta no puede proponer aquí ahora"
+		return textos.ComunidadGenteContribSinPermiso.T(ctx)
 	}
-	return "Leer no pide cuenta; proponer sí"
+	return textos.ComunidadGenteContribAnonimo.T(ctx)
 }
 
 templ ContribPage(vm ContribVM) {
@@ -38,49 +40,49 @@ templ ContribPage(vm ContribVM) {
 		<div class="pagina pagina-angosta contrib">
 			<header class="pagina-cab">
 				<div>
-					<h1>Cómo contribuir a { vm.Proj.Project.Name }</h1>
-					<p>Los pasos de punta a punta para llevar un cambio al tronco, y qué esperar después. Esta página explica el camino de jighub; lo que este proyecto pide además está en su guía.</p>
+					<h1>{ textos.ComunidadGenteContribA.T(ctx, vm.Proj.Project.Name) }</h1>
+					<p>{ textos.ComunidadGenteContribIntro.T(ctx) }</p>
 				</div>
 			</header>
 			<section class="caja contrib-caso" aria-labelledby="caso-t">
 				<div class="caja-cuerpo">
 					if vbase.ReceiveOnly(ctx) {
-						<h2 id="caso-t">Aquí no se abren propuestas</h2>
+						<h2 id="caso-t">{ textos.ComunidadGenteContribSinPropuestas.T(ctx) }</h2>
 						@vbase.ReceiveOnlyProposalNote(vm.Base)
 					} else {
-					<h2 id="caso-t">{ contribRoleTitle(vm.Role) }</h2>
+					<h2 id="caso-t">{ contribRoleTitle(ctx, vm.Role) }</h2>
 					switch vm.Role {
 						case "miembro":
-							<p>No necesitas proponer:
+							<p>{ textos.ComunidadGenteContribNoNecesitas.T(ctx) }
 							if vbase.JigFolders(ctx) {
-								con tu carpeta de <span class="mono">jig</span> entras al tronco con <span class="mono">jig land</span>.
+								{ textos.ComunidadGenteContribConCarpeta.T(ctx) } <span class="mono">jig</span> { textos.ComunidadGenteContribEntrasCon.T(ctx) } <span class="mono">jig land</span>.
 							} else {
-								lo que editas desde la web entra directo al tronco.
+								{ textos.ComunidadGenteContribDesdeWeb.T(ctx) }
 							}
-							Lo que llega de fuera aparece en <a href={ templ.SafeURL(vm.Base + "/propuestas") }>Propuestas</a>; léelo, comenta por línea y pulsa «Unir al tronco» si sirve. La autoría queda a nombre de quien propuso.</p>
+							{ textos.ComunidadGenteContribLlegaFuera.T(ctx) } <a href={ templ.SafeURL(vm.Base + "/propuestas") }>{ textos.ComunidadGentePropuestas.T(ctx) }</a>{ textos.ComunidadGenteContribLlegaFueraCola.T(ctx) }</p>
 						case "agente":
-							<p>Un agente nunca propone por su cuenta: el cupo, los bloqueos y la reputación se aplican a su responsable y suman a todos sus agentes. Entra con un token del agente que solo lleve <span class="mono">project.read</span> y <span class="mono">project.propose</span>, y describe en cada propuesta qué hizo y cómo se probó.</p>
+							<p>{ textos.ComunidadGenteContribAgenteAntes.T(ctx) } <span class="mono">project.read</span> { textos.ComunidadGenteContribY.T(ctx) } <span class="mono">project.propose</span>{ textos.ComunidadGenteContribAgenteDespues.T(ctx) }</p>
 						case "cuenta":
-							<p>Tu cuenta tiene permiso para proponer. Elige abajo cómo subir el cambio: desde la web o con la API. Puedes tener hasta { contribMine(vm) } propuestas abiertas a la vez.</p>
+							<p>{ textos.ComunidadGenteContribCuentaPuede.T(ctx, contribMine(vm)) }</p>
 						case "sinpermiso":
-							<p>La cuenta con la que entraste no puede proponer en este proyecto: un bloqueo de quien lo mantiene o su política lo impiden. Puedes leerlo todo. Si crees que es un error, pregunta a quien lo mantiene.</p>
+							<p>{ textos.ComunidadGenteContribNoPuede.T(ctx) }</p>
 						default:
-							<p>Puedes leer el código y la historia sin cuenta. Para proponer un cambio entra o crea una cuenta; después el cambio espera a que un miembro lo una.</p>
+							<p>{ textos.ComunidadGenteContribSinCuenta.T(ctx) }</p>
 					}
 					<div class="contrib-acciones">
 						switch vm.Role {
 							case "anonimo":
-								@ui.LinkButton(ui.ButtonProps{Variant: "primario", Label: "Entrar o crear una cuenta", Href: "/entrar", Icon: "log-in"})
+								@ui.LinkButton(ui.ButtonProps{Variant: "primario", Label: textos.ComunidadGenteContribEntrarCrear.T(ctx), Href: "/entrar", Icon: "log-in"})
 							case "miembro":
-								@ui.LinkButton(ui.ButtonProps{Variant: "primario", Label: "Ver las propuestas abiertas", Href: vm.Base + "/propuestas", Icon: "git-compare"})
+								@ui.LinkButton(ui.ButtonProps{Variant: "primario", Label: textos.ComunidadGenteContribVerAbiertas.T(ctx), Href: vm.Base + "/propuestas", Icon: "git-compare"})
 							case "cuenta":
-								@ui.LinkButton(ui.ButtonProps{Variant: "primario", Label: "Nueva propuesta", Href: vm.Base + "/propuestas/nueva", Icon: "plus"})
-								@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Crear un token de propuesta", Href: vm.TokenHref, Icon: "key-round"})
+								@ui.LinkButton(ui.ButtonProps{Variant: "primario", Label: textos.ComunidadGenteNuevaPropuesta.T(ctx), Href: vm.Base + "/propuestas/nueva", Icon: "plus"})
+								@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: textos.ComunidadGenteContribCrearTokenPropuesta.T(ctx), Href: vm.TokenHref, Icon: "key-round"})
 						}
 						if vbase.CodeClosed(ctx) {
 							@vbase.ClosedNote()
 						} else if vm.OriginHref != "" && vm.Role != "anonimo" {
-							@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Proponer a " + vm.OriginName, Href: vm.OriginHref, Icon: "git-fork"})
+							@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: textos.ComunidadGenteContribProponerA.T(ctx, vm.OriginName), Href: vm.OriginHref, Icon: "git-fork"})
 						}
 					</div>
 					}
@@ -88,44 +90,44 @@ templ ContribPage(vm ContribVM) {
 			</section>
 			if vm.AsksHelp {
 				<section class="seccion contrib-sec" aria-labelledby="ayuda-t">
-					<h2 id="ayuda-t">Este proyecto busca ayuda</h2>
+					<h2 id="ayuda-t">{ textos.ComunidadGenteContribBuscaAyuda.T(ctx) }</h2>
 					if vm.Role == "anonimo" {
-						<p><a href="/entrar">Entra</a> para decirle a quien mantiene en qué quieres ayudar.</p>
+						<p><a href="/entrar">{ textos.ComunidadGenteContribEntraEnlace.T(ctx) }</a> { textos.ComunidadGenteContribEntraCola.T(ctx) }</p>
 					} else {
-						<p><a href={ templ.SafeURL(vm.Base + "/ofrecimientos") }>Dile a quien mantiene en qué quieres ayudar</a>. No da acceso ni permisos.</p>
+						<p><a href={ templ.SafeURL(vm.Base + "/ofrecimientos") }>{ textos.ComunidadGenteContribDile.T(ctx) }</a>{ textos.ComunidadGenteContribDileCola.T(ctx) }</p>
 					}
 				</section>
 			} else if vm.ManagesHelp {
-				<p class="mut">Puedes <a href={ templ.SafeURL(vm.Base + "/ofrecimientos") }>marcar que este proyecto busca ayuda</a> para que la gente se ofrezca.</p>
+				<p class="mut">{ textos.ComunidadGenteContribPuedesAntes.T(ctx) } <a href={ templ.SafeURL(vm.Base + "/ofrecimientos") }>{ textos.ComunidadGenteContribMarcarAyuda.T(ctx) }</a> { textos.ComunidadGenteContribParaOfrezca.T(ctx) }</p>
 			}
 			<section class="seccion contrib-sec" aria-labelledby="guia-t">
-				<h2 id="guia-t">Lo que pide este proyecto</h2>
+				<h2 id="guia-t">{ textos.ComunidadGenteContribLoQuePide.T(ctx) }</h2>
 				if vm.Info.Guide != nil {
 					<p>
 						if vm.Info.Guide.From != "" {
-							El proyecto usa la guía de contribución de su organización, heredada de <a class="mono" href={ templ.SafeURL(vm.Info.Guide.FromHref) }>{ vm.Info.Guide.From }</a> (<a class="mono" href={ templ.SafeURL(vm.Info.Guide.FileHref) }>{ vm.Info.Guide.Path }</a>).
+							{ textos.ComunidadGenteContribGuiaHeredada.T(ctx) } <a class="mono" href={ templ.SafeURL(vm.Info.Guide.FromHref) }>{ vm.Info.Guide.From }</a> (<a class="mono" href={ templ.SafeURL(vm.Info.Guide.FileHref) }>{ vm.Info.Guide.Path }</a>).
 						} else {
-							El proyecto tiene su propia guía de contribución (<a class="mono" href={ templ.SafeURL(vm.Info.Guide.FileHref) }>{ vm.Info.Guide.Path }</a>).
+							{ textos.ComunidadGenteContribGuiaPropia.T(ctx) } (<a class="mono" href={ templ.SafeURL(vm.Info.Guide.FileHref) }>{ vm.Info.Guide.Path }</a>).
 						}
-						<a href={ templ.SafeURL(vm.Info.Guide.Href) }>Léela antes de proponer</a>: manda sobre lo que sigue si dice otra cosa.
+						<a href={ templ.SafeURL(vm.Info.Guide.Href) }>{ textos.ComunidadGenteContribLeela.T(ctx) }</a>{ textos.ComunidadGenteContribMandaSobre.T(ctx) }
 					</p>
 				} else if vm.PathsPending {
-					<p class="mut" role="status">Todavía se está leyendo el tronco: recarga en unos segundos para saber si hay guía de contribución.</p>
+					<p class="mut" role="status">{ textos.ComunidadGenteContribLeyendo.T(ctx) }</p>
 				} else {
-					<p class="mut">El proyecto no publicó una guía de contribución (<span class="mono">CONTRIBUTING.md</span>). Aplica lo que sigue.</p>
+					<p class="mut">{ textos.ComunidadGenteContribSinGuia.T(ctx) } (<span class="mono">CONTRIBUTING.md</span>){ textos.ComunidadGenteContribAplica.T(ctx) }</p>
 				}
 				if len(vm.Templates) > 0 {
-					<p>Al proponer desde la web la descripción puede arrancar con una plantilla del proyecto. Llénala o bórrala.</p>
+					<p>{ textos.ComunidadGenteContribPlantilla.T(ctx) }</p>
 					<ul>
 						for _, t := range vm.Templates {
 							<li>
 								if vm.CanPropose {
-									<a href={ templ.SafeURL(vm.Base + "/propuestas/nueva?plantilla=" + url.QueryEscape(t.Slug)) }>{ t.Name }</a>
+									<a href={ templ.SafeURL(vm.Base + "/propuestas/nueva?plantilla=" + url.QueryEscape(t.Slug)) }>{ t.NameIn(ctx) }</a>
 								} else {
-									{ t.Name }
+									{ t.NameIn(ctx) }
 								}
 								if t.From != "" {
-									(<a class="mono" href={ templ.SafeURL("/" + t.From + "/archivo/" + t.Path) }>{ t.Path }</a>, de { t.From })
+									(<a class="mono" href={ templ.SafeURL("/" + t.From + "/archivo/" + t.Path) }>{ t.Path }</a>{ textos.ComunidadGenteContribDe.T(ctx, t.From) })
 								} else {
 									(<a class="mono" href={ templ.SafeURL(vm.Base + "/archivo/" + t.Path) }>{ t.Path }</a>)
 								}
@@ -137,161 +139,163 @@ templ ContribPage(vm ContribVM) {
 					</ul>
 				}
 				if vm.Info.Support != "" {
-					<p>¿Es una duda? Mira <a href={ templ.SafeURL(vm.Info.Support) }>dónde pedir ayuda</a>.</p>
+					<p>{ textos.ComunidadGenteContribDuda.T(ctx) } <a href={ templ.SafeURL(vm.Info.Support) }>{ textos.ComunidadGenteContribDondeAyuda.T(ctx) }</a>.</p>
 				}
 				if vm.Info.Conduct != "" || vm.Info.Security != "" {
 					<p>
 						if vm.Info.Conduct != "" {
-							<a href={ templ.SafeURL(vm.Info.Conduct) }>Código de conducta</a>
+							<a href={ templ.SafeURL(vm.Info.Conduct) }>{ textos.ComunidadGenteCodigoConducta.T(ctx) }</a>
 						}
 						if vm.Info.Conduct != "" && vm.Info.Security != "" {
 							{ " · " }
 						}
 						if vm.Info.Security != "" {
-							<a href={ templ.SafeURL(vm.Info.Security) }>Cómo avisar de una vulnerabilidad</a>
+							<a href={ templ.SafeURL(vm.Info.Security) }>{ textos.ComunidadGenteContribComoVulnerabilidad.T(ctx) }</a>
 						}
 					</p>
 				}
 			</section>
 			<section class="seccion contrib-sec" aria-labelledby="leer-t">
-				<h2 id="leer-t">Leer el proyecto</h2>
+				<h2 id="leer-t">{ textos.ComunidadGenteContribLeerProyecto.T(ctx) }</h2>
 				<ul class="contrib-lista">
-					<li><a href={ templ.SafeURL(vm.Base) }>El código</a> del tronco. Cada archivo tiene un enlace permanente a su <span class="mono">{ "@N" }</span>, y la autoría por línea dice qué cambio la escribió y por qué.</li>
-					<li><a href={ templ.SafeURL(vm.Base + "/tronco") }>La historia</a>: cada cambio guarda su motivo, quién lo entró y si el tronco siguió verde.</li>
-					<li>Para llevarte archivos: «Crudo» en cada archivo, y las <a href={ templ.SafeURL(vm.Base + "/versiones") }>versiones publicadas</a> en <span class="mono">.tar.gz</span> y <span class="mono">.zip</span> con su suma SHA-256.</li>
+					<li><a href={ templ.SafeURL(vm.Base) }>{ textos.ComunidadGenteContribElCodigo.T(ctx) }</a> { textos.ComunidadGenteContribDelTronco.T(ctx) } <span class="mono">{ "@N" }</span>{ textos.ComunidadGenteContribAutoria.T(ctx) }</li>
+					<li><a href={ templ.SafeURL(vm.Base + "/tronco") }>{ textos.ComunidadGenteContribHistoria.T(ctx) }</a>{ textos.ComunidadGenteContribHistoriaCola.T(ctx) }</li>
+					<li>{ textos.ComunidadGenteContribLlevarte.T(ctx) } <a href={ templ.SafeURL(vm.Base + "/versiones") }>{ textos.ComunidadGenteContribVersionesPublicadas.T(ctx) }</a> { textos.ComunidadGenteContribEn.T(ctx) } <span class="mono">.tar.gz</span> { textos.ComunidadGenteContribY.T(ctx) } <span class="mono">.zip</span> { textos.ComunidadGenteContribConSuma.T(ctx) }</li>
 					if !vbase.CodeClosed(ctx) && !vbase.ReceiveOnly(ctx) && vm.Role != "anonimo" {
 						<li>
-							Para trabajar en una copia propia, <a href={ templ.SafeURL(vm.Base + "/derivar") }>deriva el proyecto</a>: es tu copia dentro de jighub, y desde ella propones el rango de cambios que hiciste.
+							{ textos.ComunidadGenteContribCopiaPropia.T(ctx) } <a href={ templ.SafeURL(vm.Base + "/derivar") }>{ textos.ComunidadGenteContribDeriva.T(ctx) }</a>{ textos.ComunidadGenteContribDerivaCola.T(ctx) }
 						</li>
 					}
 				</ul>
 				if vbase.JigFolders(ctx) {
 					if len(vm.OtherMachine) > 0 {
-						<p class="mut">En la máquina donde corre <span class="mono">jigd</span>, sigue los <a href={ templ.SafeURL(vm.Base + "/primeros-pasos") }>primeros pasos</a>. Desde otra máquina con <span class="mono">jig</span> instalado:</p>
+						<p class="mut">{ textos.ComunidadGenteContribMaquinaJigd.T(ctx) } <span class="mono">jigd</span>{ textos.ComunidadGenteContribSigueLos.T(ctx) } <a href={ templ.SafeURL(vm.Base + "/primeros-pasos") }>{ textos.ComunidadGenteContribPrimerosPasos.T(ctx) }</a>{ textos.ComunidadGenteContribOtraMaquina.T(ctx) } <span class="mono">jig</span> { textos.ComunidadGenteContribInstalado.T(ctx) }</p>
 						@vbase.StepList(vm.OtherMachine)
 					} else {
-						<p class="mut">Con <span class="mono">jig</span> trabajas en la máquina donde corre <span class="mono">jigd</span>: sigue ahí los <a href={ templ.SafeURL(vm.Base + "/primeros-pasos") }>primeros pasos</a>. Esta instalación no da una dirección para usarlo desde otra máquina.</p>
+						<p class="mut">{ textos.ComunidadGenteContribCon.T(ctx) } <span class="mono">jig</span> { textos.ComunidadGenteContribTrabajasEn.T(ctx) } <span class="mono">jigd</span>{ textos.ComunidadGenteContribSigueAhi.T(ctx) } <a href={ templ.SafeURL(vm.Base + "/primeros-pasos") }>{ textos.ComunidadGenteContribPrimerosPasos.T(ctx) }</a>{ textos.ComunidadGenteContribSinDireccion.T(ctx) }</p>
 					}
 				} else if vbase.JigUnreachable(ctx) {
-					<p class="mut">{ vbase.NoJigAddress(vm.User) }</p>
+					<p class="mut">{ vbase.NoJigAddress(ctx, vm.User) }</p>
 				} else {
-					<p class="mut">Para traerlo a tu máquina con <span class="mono">jig clone</span>, sigue los <a href={ templ.SafeURL(vm.Base + "/primeros-pasos") }>primeros pasos</a>.</p>
+					<p class="mut">{ textos.ComunidadGenteContribTraerlo.T(ctx) } <span class="mono">jig clone</span>{ textos.ComunidadGenteContribSigueLosComa.T(ctx) } <a href={ templ.SafeURL(vm.Base + "/primeros-pasos") }>{ textos.ComunidadGenteContribPrimerosPasos.T(ctx) }</a>.</p>
 				}
 			</section>
 			if !vbase.ReceiveOnly(ctx) {
 			<section class="seccion contrib-sec" aria-labelledby="cuenta-t">
-				<h2 id="cuenta-t">Cuenta o token</h2>
-				<p>Una persona entra con su cuenta. Un programa, un agente o un script usa un <strong>token</strong>: lleva solo los permisos y los proyectos que marques, vence y se revoca cuando quieras. Nunca puede más que quien lo creó.</p>
-				<p>El token de propuesta lleva dos permisos: <span class="mono">project.read</span> (leer código e historia) y <span class="mono">project.propose</span> (proponer, y actualizar o cerrar lo propio). No puede unir nada.</p>
+				<h2 id="cuenta-t">{ textos.ComunidadGenteContribCuentaToken.T(ctx) }</h2>
+				<p>{ textos.ComunidadGenteContribUsaToken.T(ctx) } <strong>token</strong>{ textos.ComunidadGenteContribTokenLleva.T(ctx) }</p>
+				<p>{ textos.ComunidadGenteContribDosPermisos.T(ctx) } <span class="mono">project.read</span> { textos.ComunidadGenteContribPermisoLeer.T(ctx) } <span class="mono">project.propose</span> { textos.ComunidadGenteContribPermisoProponer.T(ctx) }</p>
 				<div class="contrib-acciones">
 					switch vm.Role {
 						case "anonimo":
-							@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Entra para crear un token", Href: "/entrar", Icon: "log-in"})
+							@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: textos.ComunidadGenteContribEntraToken.T(ctx), Href: "/entrar", Icon: "log-in"})
 						case "agente":
-							<p class="mut">El token de un agente lo crea su responsable en Ajustes, Agentes.</p>
+							<p class="mut">{ textos.ComunidadGenteContribTokenAgente.T(ctx) }</p>
 						default:
-							@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Crear un token de propuesta", Href: vm.TokenHref, Icon: "key-round"})
+							@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: textos.ComunidadGenteContribCrearTokenPropuesta.T(ctx), Href: vm.TokenHref, Icon: "key-round"})
 					}
 				</div>
 				if vm.Role != "anonimo" && vm.Role != "agente" {
-					<p class="campo-ayuda">Abre Ajustes, Tokens con el nombre, los permisos y este proyecto ya marcados. Revisa y pulsa «Crear token»: el secreto se muestra una sola vez.</p>
+					<p class="campo-ayuda">{ textos.ComunidadGenteContribTokenMarcado.T(ctx) }</p>
 				}
 			</section>
 			if len(vm.FromFolder) > 0 {
 			<section class="seccion contrib-sec" aria-labelledby="carpeta-t">
-				<h2 id="carpeta-t">Proponer desde tu carpeta de jig</h2>
-				<p>No hace falta poder entrar cambios ni derivar: trae el proyecto con <span class="mono">jig clone</span> (si es público, sin iniciar sesión), cambia lo que quieras en la carpeta de <span class="mono">jig start</span> y propón eso.</p>
+				<h2 id="carpeta-t">{ textos.ComunidadGenteContribDesdeCarpeta.T(ctx) }</h2>
+				<p>{ textos.ComunidadGenteContribSinDerivar.T(ctx) } <span class="mono">jig clone</span> { textos.ComunidadGenteContribSinSesion.T(ctx) } <span class="mono">jig start</span> { textos.ComunidadGenteContribFolderDe.T(ctx) }</p>
 				@vbase.StepList(vm.FromFolder)
 			</section>
 			}
 			<section class="seccion contrib-sec" aria-labelledby="web-t">
-				<h2 id="web-t">Proponer desde la web</h2>
+				<h2 id="web-t">{ textos.ComunidadGenteContribProponerWeb.T(ctx) }</h2>
 				if vm.Role == "anonimo" {
-					<p>En «Nueva propuesta», ya con tu cuenta, eliges cómo subir el cambio:</p>
+					<p>{ textos.ComunidadGenteContribEnNuevaCuenta.T(ctx) }</p>
 				} else {
-					<p>En <a href={ templ.SafeURL(vm.Base + "/propuestas/nueva") }>Nueva propuesta</a> eliges cómo subir el cambio:</p>
+					<p>{ textos.ComunidadGenteContribEn2.T(ctx) } <a href={ templ.SafeURL(vm.Base + "/propuestas/nueva") }>{ textos.ComunidadGenteNuevaPropuesta.T(ctx) }</a> { textos.ComunidadGenteContribEliges.T(ctx) }</p>
 				}
 				<ul class="contrib-lista">
-					<li><strong>Editar archivos</strong>: hasta tres archivos enteros. Una ruta que no existe se crea; «Borrar» quita un archivo.</li>
-					<li><strong>Pegar un parche</strong>: la salida de <span class="mono">git diff</span> o <span class="mono">diff -u</span> hecha contra el tronco actual, hasta 4 MiB. Sirve para más de tres archivos.</li>
-					<li><strong>Desde un derivado</strong>: si derivaste el proyecto y trabajaste ahí, propones el rango <span class="mono">{ "@A" }</span> a <span class="mono">{ "@B" }</span> y se aplica sobre el original.</li>
+					<li><strong>{ textos.ComunidadGenteContribEditarArchivos.T(ctx) }</strong>{ textos.ComunidadGenteContribEditarCola.T(ctx) }</li>
+					<li><strong>{ textos.ComunidadGenteContribPegarParche.T(ctx) }</strong>{ textos.ComunidadGenteContribSalidaDe.T(ctx) } <span class="mono">git diff</span> { textos.ComunidadGenteContribO.T(ctx) } <span class="mono">diff -u</span> { textos.ComunidadGenteContribContraTronco.T(ctx) }</li>
+					<li><strong>{ textos.ComunidadGenteContribDesdeDerivado.T(ctx) }</strong>{ textos.ComunidadGenteContribRango.T(ctx) } <span class="mono">{ "@A" }</span> { textos.ComunidadGenteContribA2.T(ctx) } <span class="mono">{ "@B" }</span> { textos.ComunidadGenteContribSeAplica.T(ctx) }</li>
 				</ul>
-				<p>Pon un título que diga qué cambia en una frase. En la descripción cuenta por qué y cómo probarlo; <span class="mono">#7</span> enlaza el issue que resuelve y <span class="mono">{ "@nombre" }</span> avisa a alguien.</p>
+				<p>{ textos.ComunidadGenteContribPonTitulo.T(ctx) } <span class="mono">#7</span> { textos.ComunidadGenteContribEnlazaIssue.T(ctx) } <span class="mono">{ textos.ComunidadGenteContribNombreEjemplo.T(ctx) }</span> { textos.ComunidadGenteContribAvisa.T(ctx) }</p>
 			</section>
 			<section class="seccion contrib-sec" aria-labelledby="api-t">
-				<h2 id="api-t">Proponer con la API</h2>
-				<p>Es la misma lógica que la web. Pide un token de propuesta (arriba), guárdalo en una variable de entorno y crea la propuesta con <span class="mono">files</span> (archivos enteros) o con <span class="mono">patch</span> (un diff unificado). <span class="mono">base_tx</span> es el <span class="mono">{ "@N" }</span> del que partiste.</p>
-				<pre class="contrib-codigo" tabindex="0" role="region" aria-label="Ejemplo de curl para crear una propuesta"><code>{ vm.Curl }</code></pre>
+				<h2 id="api-t">{ textos.ComunidadGenteContribProponerAPI.T(ctx) }</h2>
+				<p>{ textos.ComunidadGenteContribMismaLogica.T(ctx) } <span class="mono">files</span> { textos.ComunidadGenteContribArchivosEnteros.T(ctx) } <span class="mono">patch</span> { textos.ComunidadGenteContribDiffUnificado.T(ctx) } <span class="mono">base_tx</span> { textos.ComunidadGenteContribEsEl.T(ctx) } <span class="mono">{ "@N" }</span> { textos.ComunidadGenteContribPartiste.T(ctx) }</p>
+				<pre class="contrib-codigo" tabindex="0" role="region" aria-label={ textos.ComunidadGenteContribEjemploCurl.T(ctx) }><code>{ vm.Curl }</code></pre>
 				<ul class="contrib-lista">
-					<li>Responde <span class="mono">201</span> con el número, el estado y la <span class="mono">url</span> de la propuesta.</li>
-					<li><span class="mono">409 needs_update</span>: el tronco cambió esos mismos archivos. Vuelve a pedirla sobre la punta.</li>
-					<li><span class="mono">422 invalid</span>: el mensaje dice qué falló, por ejemplo una ruta no permitida o el cupo agotado.</li>
-					<li>Para subir una versión nueva: <span class="mono">POST …/proposals/{ "{n}" }/versions</span>, con <span class="mono">version</span>, la versión de la que partiste (si ya hay otra, <span class="mono">409 version_changed</span>). Para cerrar la tuya: <span class="mono">…/close</span>.</li>
+					<li>{ textos.ComunidadGenteContribResponde.T(ctx) } <span class="mono">201</span> { textos.ComunidadGenteContribConNumero.T(ctx) } <span class="mono">url</span>
+						{ textos.ComunidadGenteContribDeLaPropuesta.T(ctx) }
+					</li>
+					<li><span class="mono">409 needs_update</span>{ textos.ComunidadGenteContribNeedsUpdate.T(ctx) }</li>
+					<li><span class="mono">422 invalid</span>{ textos.ComunidadGenteContribInvalid.T(ctx) }</li>
+					<li>{ textos.ComunidadGenteContribNuevaVersion.T(ctx) } <span class="mono">POST …/proposals/{ "{n}" }/versions</span>{ textos.ComunidadGenteContribConVersion.T(ctx) } <span class="mono">version</span>{ textos.ComunidadGenteContribPartida.T(ctx) } <span class="mono">409 version_changed</span>{ textos.ComunidadGenteContribCerrarTuya.T(ctx) } <span class="mono">…/close</span>.</li>
 				</ul>
 				<div class="contrib-acciones">
-					@ui.LinkButton(ui.ButtonProps{Variant: "fantasma", Label: "Propuestas abiertas (API)", Href: vm.API, Icon: "list"})
+					@ui.LinkButton(ui.ButtonProps{Variant: "fantasma", Label: textos.ComunidadGenteContribAbiertasAPI.T(ctx), Href: vm.API, Icon: "list"})
 				</div>
 			</section>
 			<section class="seccion contrib-sec" aria-labelledby="despues-t">
-				<h2 id="despues-t">Qué pasa después</h2>
+				<h2 id="despues-t">{ textos.ComunidadGenteContribQuePasa.T(ctx) }</h2>
 				<ol class="contrib-lista contrib-pasos">
-					<li>La propuesta aparece en <a href={ templ.SafeURL(vm.Base + "/propuestas") }>Propuestas</a> con sus comprobaciones. Hoy comprueba que el cambio entre limpio sobre la punta del tronco; si el tronco avanzó y ya no encaja, te pide ponerla al día.</li>
-					<li>Quien mantiene el proyecto la revisa en el diff y comenta por línea. Para cambiar algo, sube una versión nueva: la conversación se conserva.</li>
-					<li>Un miembro pulsa «Unir al tronco». El cambio entra con tu autoría (autoría delegada): el registro dice que lo escribiste tú y quién lo unió. Si una zona protegida lo retiene, entra cuando se apruebe.</li>
+					<li>{ textos.ComunidadGenteContribApareceEn.T(ctx) } <a href={ templ.SafeURL(vm.Base + "/propuestas") }>{ textos.ComunidadGentePropuestas.T(ctx) }</a> { textos.ComunidadGenteContribComprobaciones.T(ctx) }</li>
+					<li>{ textos.ComunidadGenteContribRevisa.T(ctx) }</li>
+					<li>{ textos.ComunidadGenteContribMiembroUne.T(ctx) }</li>
 					switch vm.Status.Prueba {
 						case jigd.PruebasSolas:
-							<li>Después el tronco se prueba. jig une primero y prueba después: si tu cambio rompe el verde, se revierte y queda anotado quién lo entró.</li>
+							<li>{ textos.ComunidadGenteContribPruebasSolas.T(ctx) }</li>
 						case jigd.PruebasAMano:
-							<li>Las pruebas de este proyecto no se lanzan solas: alguien tiene que pedirlas después de unir.</li>
+							<li>{ textos.ComunidadGenteContribPruebasAMano.T(ctx) }</li>
 						case jigd.PruebasNadie:
-							<li>{ jigd.NadiePrueba }</li>
+							<li>{ textos.ComunidadGenteNadiePrueba.T(ctx) }</li>
 						case jigd.PruebasAlConectar:
-							<li>{ jigd.ProbaraAlConectar } Si entonces rompe el verde, se revierte y queda anotado quién lo entró.</li>
+							<li>{ textos.ComunidadGenteProbaraAlConectar.T(ctx) } { textos.ComunidadGenteContribSiRompe.T(ctx) }</li>
 					}
 				</ol>
 			</section>
 			<section class="seccion contrib-sec" aria-labelledby="cupos-t">
-				<h2 id="cupos-t">Cupos y agentes</h2>
+				<h2 id="cupos-t">{ textos.ComunidadGenteContribCuposAgentes.T(ctx) }</h2>
 				<ul class="contrib-lista">
-					<li>Un agente propone siempre a nombre de su <strong>responsable</strong>; sin responsable no puede proponer.</li>
-					<li>El cupo es por responsable, no por agente: crear más agentes no da más cupo. Un bloqueo al responsable alcanza a todos sus agentes.</li>
+					<li>{ textos.ComunidadGenteContribAgenteSiempre.T(ctx) } <strong>{ textos.ComunidadGenteContribResponsable.T(ctx) }</strong>{ textos.ComunidadGenteContribSinResponsable.T(ctx) }</li>
+					<li>{ textos.ComunidadGenteContribCupoPorResponsable.T(ctx) }</li>
 					<li>
-						Propuestas abiertas a la vez: { contribOpen(community.LevelNew) } para quien empieza, { contribOpen(community.LevelKnown) } para quien ya es conocido y { contribOpen(community.LevelTrusted) } para quien es de confianza. Al llegar al tope, espera a que resuelvan alguna o cierra la tuya.
+						{ textos.ComunidadGenteContribCupos.T(ctx, contribOpen(community.LevelNew), contribOpen(community.LevelKnown), contribOpen(community.LevelTrusted)) }
 						if vm.MyQuota {
-							<span>Tu cupo ahora: <strong>{ contribMine(vm) }</strong>.</span>
+							<span>{ textos.ComunidadGenteContribTuCupo.T(ctx) } <strong>{ contribMine(vm) }</strong>.</span>
 						}
 					</li>
 					<li>
-						Prueba el cambio antes de proponerlo. Hoy jighub solo comprueba que entre limpio.
+						{ textos.ComunidadGenteContribPrueba.T(ctx) }
 						if vm.Status.Prueba == jigd.PruebasSolas {
-							El verde llega después de unir, y un cambio revertido cuenta en contra de quien lo propuso.
+							{ textos.ComunidadGenteContribVerdeDespues.T(ctx) }
 						}
 					</li>
 				</ul>
 			</section>
 			<section class="seccion contrib-sec" aria-labelledby="cuentan-t">
-				<h2 id="cuentan-t">Cómo cuentan las propuestas unidas</h2>
-				<p>Cada propuesta unida queda en tu perfil con el <span class="mono">{ "@N" }</span> en que entró. Se muestran hechos: cuántas se unieron, cuántos cambios siguen en el tronco y cuántos se revirtieron. No hay puntuación pública ni ranking.</p>
-				<p>Por dentro, jighub usa un nivel (nuevo, conocido, de confianza) solo para ajustar los cupos. Sube con propuestas unidas y cambios que se quedan; baja con reversiones atribuidas, spam y reportes confirmados. Lo que hace un agente cuenta para su responsable.</p>
+				<h2 id="cuentan-t">{ textos.ComunidadGenteContribComoCuentan.T(ctx) }</h2>
+				<p>{ textos.ComunidadGenteContribQuedaPerfil.T(ctx) } <span class="mono">{ "@N" }</span> { textos.ComunidadGenteContribHechos.T(ctx) }</p>
+				<p>{ textos.ComunidadGenteContribNivel.T(ctx) }</p>
 				if vm.MyQuota {
 					<p>
-						Tus cifras:
-						<strong>{ contribN(vm.Rep.Merged) }</strong> { vbase.PluralWord(vm.Rep.Merged, "unida", "unidas") },
-						<strong>{ contribN(vm.Rep.Kept) }</strong> { vbase.PluralWord(vm.Rep.Kept, "cambio que sigue", "cambios que siguen") },
-						<strong>{ contribN(vm.Rep.Reverted) }</strong> { vbase.PluralWord(vm.Rep.Reverted, "revertido", "revertidos") }.
+						{ textos.ComunidadGenteContribTusCifras.T(ctx) }
+						<strong>{ contribN(vm.Rep.Merged) }</strong> { textos.ComunidadGenteContribUnidas.T(ctx, vm.Rep.Merged) },
+						<strong>{ contribN(vm.Rep.Kept) }</strong> { textos.ComunidadGenteContribSiguen.T(ctx, vm.Rep.Kept) },
+						<strong>{ contribN(vm.Rep.Reverted) }</strong> { textos.ComunidadGenteContribRevertidas.T(ctx, vm.Rep.Reverted) }.
 					</p>
 				}
 			</section>
 			}
 			<section class="seccion contrib-sec" aria-labelledby="primeras-t">
-				<h2 id="primeras-t">Primeras contribuciones</h2>
+				<h2 id="primeras-t">{ textos.ComunidadGenteContribPrimeras.T(ctx) }</h2>
 				if vbase.IssuesOn(vm.Page) {
-					<h3 class="contrib-sub">Issues para empezar</h3>
+					<h3 class="contrib-sub">{ textos.ComunidadGenteContribIssuesEmpezar.T(ctx) }</h3>
 					if vbase.PublicProject(vm.Page) {
-						<p class="mut">Para enterarte de las nuevas con un lector de feeds: <a href={ templ.SafeURL(vm.Base + "/para-empezar.atom") } hx-boost="false">para personas</a> o <a href={ templ.SafeURL(vm.Base + "/para-empezar.atom?para=agentes") } hx-boost="false">para agentes</a>.</p>
+						<p class="mut">{ textos.ComunidadGenteContribFeeds.T(ctx) } <a href={ templ.SafeURL(vm.Base + "/para-empezar.atom") } hx-boost="false">{ textos.ComunidadGenteContribParaPersonas.T(ctx) }</a> { textos.ComunidadGenteContribO.T(ctx) } <a href={ templ.SafeURL(vm.Base + "/para-empezar.atom?para=agentes") } hx-boost="false">{ textos.ComunidadGenteContribParaAgentes.T(ctx) }</a>.</p>
 					}
 					if len(vm.Starters) == 0 {
-						<p class="mut">Ahora no hay issues abiertos con la etiqueta «{ vm.StartersTag }». <a href={ templ.SafeURL(vm.Base + "/issues") }>Mira todos los issues</a> o abre uno con tu idea.</p>
+						<p class="mut">{ textos.ComunidadGenteContribSinEmpezar.T(ctx, vm.StartersTag) } <a href={ templ.SafeURL(vm.Base + "/issues") }>{ textos.ComunidadGenteContribMiraIssues.T(ctx) }</a> { textos.ComunidadGenteContribAbreUno.T(ctx) }</p>
 					} else {
 						<ul class="contrib-filas" role="list">
 							for _, it := range vm.Starters {
@@ -299,25 +303,25 @@ templ ContribPage(vm ContribVM) {
 							}
 						</ul>
 						if vm.StartersN > len(vm.Starters) {
-							<p><a href={ templ.SafeURL(vm.StartersAll) }>Ver los { contribN(vm.StartersN) } issues con «{ vm.StartersTag }»</a></p>
+							<p><a href={ templ.SafeURL(vm.StartersAll) }>{ textos.ComunidadGenteContribVerIssues.T(ctx, contribN(vm.StartersN), vm.StartersTag) }</a></p>
 						}
 					}
 					if vm.AgentReadyN > 0 {
-						<p class="mut">Para un agente: <a href={ templ.SafeURL(vm.AgentReady) }>issues «apto para agentes» ({ contribN(vm.AgentReadyN) })</a>.</p>
+						<p class="mut">{ textos.ComunidadGenteContribParaUnAgente.T(ctx) } <a href={ templ.SafeURL(vm.AgentReady) }>{ textos.ComunidadGenteContribAptoAgentes.T(ctx, contribN(vm.AgentReadyN)) }</a>.</p>
 					}
 				}
-				<h3 class="contrib-sub">Propuestas abiertas de otras personas</h3>
+				<h3 class="contrib-sub">{ textos.ComunidadGenteContribAbiertasOtros.T(ctx) }</h3>
 				if len(vm.Open) == 0 {
-					<p class="mut">No hay propuestas abiertas de otras personas.</p>
+					<p class="mut">{ textos.ComunidadGenteContribSinAbiertas.T(ctx) }</p>
 				} else {
-					<p class="mut">Para leer cómo se propone aquí, o comentar si algo te sirve.</p>
+					<p class="mut">{ textos.ComunidadGenteContribParaLeer.T(ctx) }</p>
 					<ul class="contrib-filas" role="list">
 						for _, it := range vm.Open {
 							@contribRow(it)
 						}
 					</ul>
 					if vm.OpenN > len(vm.Open) {
-						<p><a href={ templ.SafeURL(vm.Base + "/propuestas") }>Ver las { contribN(vm.OpenN) } abiertas</a></p>
+						<p><a href={ templ.SafeURL(vm.Base + "/propuestas") }>{ textos.ComunidadGenteContribVerLasAbiertas.T(ctx, contribN(vm.OpenN)) }</a></p>
 					}
 				}
 			</section>
@@ -331,7 +335,7 @@ templ contribRow(it ContribItem) {
 		<p class="contrib-fila-m">
 			<span class="mono">{ it.Ref }</span>
 			<span>
-				por
+				{ textos.ComunidadGenteContribPor.T(ctx) }
 				if it.WhoAgent {
 					@ui.Cuenta(it.Who, true)
 				} else {
@@ -340,7 +344,7 @@ templ contribRow(it ContribItem) {
 			</span>
 			@ui.TimeEl(it.At)
 			if it.Comments > 0 {
-				<span>{ contribN(it.Comments) } { vbase.PluralWord(it.Comments, "comentario", "comentarios") }</span>
+				<span>{ contribN(it.Comments) } { textos.ComunidadGenteContribComentarios.T(ctx, it.Comments) }</span>
 			}
 		</p>
 	</li>
@@ -353,17 +357,19 @@ templ PropGuideBox(vm vbase.PropFormVM) {
 	}
 	if vm.Update == nil && vm.Guide != nil {
 		<details class="contrib-guia">
-			<summary>@ui.Icon("book-open")<span>Antes de proponer, lee la guía de contribución</span></summary>
+			<summary>@ui.Icon("book-open")<span>{ textos.ComunidadGenteContribAntesProponer.T(ctx) }</span></summary>
 			<div class="contrib-guia-cuerpo">
 				@ui.Readme(vm.Guide.HTML)
-				<p class="mut"><a href={ templ.SafeURL(vm.Guide.Href) }>Abrir la guía aparte</a> · <a href={ templ.SafeURL(vm.ContribHref) }>Cómo contribuir</a></p>
+				<p class="mut"><a href={ templ.SafeURL(vm.Guide.Href) }>{ textos.ComunidadGenteContribAbrirGuia.T(ctx) }</a> · <a href={ templ.SafeURL(vm.ContribHref) }>{ textos.ComunidadGenteComoContribuir.T(ctx) }</a></p>
 			</div>
 		</details>
 	} else if vm.Update == nil && vm.ContribHref != "" {
-		<p class="contrib-pista">@ui.Icon("book-open")<span>¿Primera vez aquí? <a href={ templ.SafeURL(vm.ContribHref) }>Así se contribuye a este proyecto</a>.</span></p>
+		<p class="contrib-pista">@ui.Icon("book-open")<span>{ textos.ComunidadGenteContribPrimeraVez.T(ctx) } <a href={ templ.SafeURL(vm.ContribHref) }>{ textos.ComunidadGenteContribAsiSe.T(ctx) }</a>.</span></p>
 	}
 	if vm.Update == nil && vm.Conduct != "" {
-		<p class="contrib-pista">@ui.Icon("users")<span>Al proponer aceptas el <a href={ templ.SafeURL(vm.Conduct) }>código de conducta</a> de este proyecto.</span></p>
+		<p class="contrib-pista">@ui.Icon("users")<span>{ textos.ComunidadGenteContribAlProponer.T(ctx) } <a href={ templ.SafeURL(vm.Conduct) }>{ textos.ComunidadGenteContribCodigoConductaMin.T(ctx) }</a>
+			{ textos.ComunidadGenteContribDeEsteProyecto.T(ctx) }
+		</span></p>
 	}
 }
 
@@ -373,15 +379,15 @@ templ WelcomeNote(w *vbase.Welcome) {
 		<section class="caja contrib-saludo" aria-labelledby="saludo-t">
 			<div class="caja-cuerpo">
 				if w.Sent {
-					<h2 id="saludo-t">Gracias por tu primera contribución</h2>
+					<h2 id="saludo-t">{ textos.ComunidadGenteContribGracias.T(ctx) }</h2>
 				} else {
-					<h2 id="saludo-t">Es la primera vez que escribes aquí</h2>
+					<h2 id="saludo-t">{ textos.ComunidadGenteContribPrimeraVezEscribes.T(ctx) }</h2>
 				}
 				@ui.Readme(w.HTML)
 				if w.From != "" {
-					<p class="mut">El saludo es de <a class="mono" href={ templ.SafeURL(w.FromHref) }>{ w.From }</a>. Solo lo ves tú.</p>
+					<p class="mut">{ textos.ComunidadGenteContribSaludoDe.T(ctx) } <a class="mono" href={ templ.SafeURL(w.FromHref) }>{ w.From }</a>{ textos.ComunidadGenteContribSoloTu.T(ctx) }</p>
 				} else {
-					<p class="mut">Solo lo ves tú.</p>
+					<p class="mut">{ textos.ComunidadGenteContribSoloLoVes.T(ctx) }</p>
 				}
 			</div>
 		</section>
@@ -391,20 +397,20 @@ templ WelcomeNote(w *vbase.Welcome) {
 // contribBeforeIssue es lo que se enlaza donde se abre un issue: la guía, la conducta y el aviso privado de seguridad.
 templ ContribBeforeIssue(l ContribLinks) {
 	if l.Guide != "" && l.Conduct != "" {
-		<p class="contrib-pista">@ui.Icon("book-open")<span>Antes de abrirlo, lee la <a href={ templ.SafeURL(l.Guide) }>guía para contribuir</a> y el <a href={ templ.SafeURL(l.Conduct) }>código de conducta</a>.</span></p>
+		<p class="contrib-pista">@ui.Icon("book-open")<span>{ textos.ComunidadGenteContribAntesAbrirlo.T(ctx) } <a href={ templ.SafeURL(l.Guide) }>{ textos.ComunidadGenteContribGuiaPara.T(ctx) }</a> { textos.ComunidadGenteContribYEl.T(ctx) } <a href={ templ.SafeURL(l.Conduct) }>{ textos.ComunidadGenteContribCodigoConductaMin.T(ctx) }</a>.</span></p>
 	} else if l.Guide != "" {
-		<p class="contrib-pista">@ui.Icon("book-open")<span>Antes de abrirlo, lee la <a href={ templ.SafeURL(l.Guide) }>guía para contribuir</a>.</span></p>
+		<p class="contrib-pista">@ui.Icon("book-open")<span>{ textos.ComunidadGenteContribAntesAbrirlo.T(ctx) } <a href={ templ.SafeURL(l.Guide) }>{ textos.ComunidadGenteContribGuiaPara.T(ctx) }</a>.</span></p>
 	} else if l.Conduct != "" {
-		<p class="contrib-pista">@ui.Icon("book-open")<span>Este proyecto tiene un <a href={ templ.SafeURL(l.Conduct) }>código de conducta</a>.</span></p>
+		<p class="contrib-pista">@ui.Icon("book-open")<span>{ textos.ComunidadGenteContribTiene.T(ctx) } <a href={ templ.SafeURL(l.Conduct) }>{ textos.ComunidadGenteContribCodigoConductaMin.T(ctx) }</a>.</span></p>
 	}
 	if l.Support != "" {
-		<p class="contrib-pista">@ui.Icon("users")<span>¿Es una duda de uso? Mira <a href={ templ.SafeURL(l.Support) }>dónde pedir ayuda</a>.</span></p>
+		<p class="contrib-pista">@ui.Icon("users")<span>{ textos.ComunidadGenteContribDudaUso.T(ctx) } <a href={ templ.SafeURL(l.Support) }>{ textos.ComunidadGenteContribDondeAyuda.T(ctx) }</a>.</span></p>
 	}
 	if l.Report != "" {
-		<p class="contrib-pista">@ui.Icon("shield-check")<span>¿Es un fallo de seguridad? No lo cuentes en un issue: <a href={ templ.SafeURL(l.Report) }>avísalo en privado</a>.</span></p>
+		<p class="contrib-pista">@ui.Icon("shield-check")<span>{ textos.ComunidadGenteContribFalloSeguridad.T(ctx) } <a href={ templ.SafeURL(l.Report) }>{ textos.ComunidadGenteContribAvisalo.T(ctx) }</a>.</span></p>
 	}
 }
 
 templ PropEmptyAction(vm vbase.PropListVM) {
-	@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Cómo contribuir", Href: vm.ContribHref, Icon: "book-open"})
+	@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: textos.ComunidadGenteComoContribuir.T(ctx), Href: vm.ContribHref, Icon: "book-open"})
 }

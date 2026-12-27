@@ -1,8 +1,11 @@
 package vrevision
 
 import (
+	"context"
 	"github.com/google/uuid"
+	"jighub/internal/idioma"
 	"jighub/internal/issues"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 	"strconv"
 	"strings"
@@ -48,20 +51,44 @@ func capValue(n int64) string {
 	return strconv.FormatInt(n, 10)
 }
 
+// colaPalabras son las palabras de prioridad, talla y nivel que da internal/issues; el formulario las manda en español.
+var colaPalabras = map[string]idioma.Texto{
+	"alta":    textos.RevisionCompararColaAlta,       // idioma: no
+	"normal":  textos.RevisionCompararColaNormal,     // idioma: no
+	"baja":    textos.RevisionCompararColaBaja,       // idioma: no
+	"pequeña": textos.RevisionCompararColaPequena,    // idioma: no
+	"mediana": textos.RevisionCompararColaMediana,    // idioma: no
+	"grande":  textos.RevisionCompararColaGrande,     // idioma: no
+	"bajo":    textos.RevisionCompararColaNivelBajo,  // idioma: no
+	"medio":   textos.RevisionCompararColaNivelMedio, // idioma: no
+	"alto":    textos.RevisionCompararColaNivelAlto,  // idioma: no
+}
+
+// colaTallas son los valores del formulario.
+var colaTallas = []string{"pequeña", "mediana", "grande"} // idioma: no
+
+// colaPalabra es la palabra en el idioma de quien mira.
+func colaPalabra(ctx context.Context, es string) string {
+	if t, ok := colaPalabras[es]; ok {
+		return t.T(ctx)
+	}
+	return es
+}
+
 // queueFitText es a quién pide el issue, en una línea; "" si no pide nada.
-func queueFitText(i issues.QueueItem) string {
+func queueFitText(ctx context.Context, i issues.QueueItem) string {
 	var parts []string
 	if len(i.Needs) > 0 {
-		parts = append(parts, "Pide: "+strings.Join(i.Needs, ", "))
+		parts = append(parts, textos.RevisionCompararColaPide.T(ctx, strings.Join(i.Needs, ", ")))
 	}
 	if i.Size > 0 {
-		parts = append(parts, "talla "+issues.SizeLabel(i.Size))
+		parts = append(parts, textos.RevisionCompararColaTallaTexto.T(ctx, colaPalabra(ctx, issues.SizeLabel(i.Size))))
 	}
 	if i.Level > 0 {
-		parts = append(parts, "nivel "+issues.LevelLabel(i.Level)+" o más")
+		parts = append(parts, textos.RevisionCompararColaNivelTexto.T(ctx, colaPalabra(ctx, issues.LevelLabel(i.Level))))
 	}
 	if len(i.Folders) > 0 {
-		parts = append(parts, "carpetas "+strings.Join(i.Folders, ", "))
+		parts = append(parts, textos.RevisionCompararColaCarpetasTexto.T(ctx, strings.Join(i.Folders, ", ")))
 	}
 	return strings.Join(parts, " · ")
 }

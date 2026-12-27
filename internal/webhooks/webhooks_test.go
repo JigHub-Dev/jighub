@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -443,5 +444,25 @@ func TestRegistrarDosVecesDejaUnaEntrega(t *testing.T) {
 	got, _, err := e.s.Deliveries(e.ctx, h.ID, webhooks.Cursor{}, 10)
 	if err != nil || len(got) != 1 {
 		t.Fatalf("una entrega: %+v %v", got, err)
+	}
+}
+
+// Un webhook que quedó apuntado a un tipo que ya no se emite se lee sin él y se deja editar.
+func TestUnTipoRetiradoGuardadoNoImpideEditar(t *testing.T) {
+	e := setup(t)
+	sc := webhooks.Scope{OrgID: e.org.ID, ProjectID: &e.p.ID}
+	h, _, err := e.s.Create(e.ctx, sc, nil, webhooks.Input{Name: "x", URL: "https://ejemplo.com/x", Events: []string{"*"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.pool.Exec(e.ctx, `UPDATE webhooks SET events = '{board.published,*}' WHERE id = $1`, h.ID); err != nil {
+		t.Fatal(err)
+	}
+	got, err := e.s.Get(e.ctx, h.ID)
+	if err != nil || !slices.Equal(got.Events, []string{"*"}) {
+		t.Fatalf("eventos: %v, %v", got.Events, err)
+	}
+	if _, err := e.s.Update(e.ctx, h.ID, webhooks.Input{Name: "y", Format: got.Format, Events: got.Events}); err != nil {
+		t.Fatalf("editar: %v", err)
 	}
 }

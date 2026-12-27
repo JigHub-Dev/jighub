@@ -1,10 +1,12 @@
 package vbase
 
 import (
+	"context"
+
 	"jighub/internal/accounts"
+	"jighub/internal/idioma"
 	"jighub/internal/store"
-	"strconv"
-	"strings"
+	"jighub/internal/textos"
 )
 
 // OrgRenameVM, AccountRenameVM y ProjectRenameVM son las tres pantallas.
@@ -27,54 +29,42 @@ type ProjectRenameVM struct {
 // renameLines junta las líneas que aplican, con su número.
 type renameLines []string
 
-func (l *renameLines) Count(k int32, one, many string) {
-	switch {
-	case k == 1:
-		*l = append(*l, one)
-	case k > 1:
-		*l = append(*l, strings.ReplaceAll(many, "N", strconv.Itoa(int(k))))
+func (l *renameLines) Count(ctx context.Context, k int32, line idioma.Plural) {
+	if k > 0 {
+		*l = append(*l, line.T(ctx, int(k)))
 	}
 }
 
-func (l *renameLines) Org(e store.CountOrgRenameEffectsRow) {
-	l.Count(e.Sites, "Un sitio web cambia de dirección. La de antes deja de funcionar: actualiza los enlaces que apunten a ella.",
-		"N sitios web cambian de dirección. Las de antes dejan de funcionar: actualiza los enlaces que apunten a ellas.")
-	l.Count(e.Webhooks, "Un webhook pasa a enviar el nombre nuevo: revisa lo que lo recibe si compara el nombre.",
-		"N webhooks pasan a enviar el nombre nuevo: revisa lo que los recibe si compara el nombre.")
-	l.Count(e.CiPolicies, "Los flujos de CI con el jighub_org de antes siguen funcionando. Actualízalos cuando puedas.",
-		"Los flujos de CI con el jighub_org de antes siguen funcionando. Actualízalos cuando puedas.")
-	l.Count(e.ScimTokens, "El proveedor de identidad sigue sincronizando con la dirección SCIM de antes.",
-		"El proveedor de identidad sigue sincronizando con la dirección SCIM de antes.")
+func (l *renameLines) Org(ctx context.Context, e store.CountOrgRenameEffectsRow) {
+	l.Count(ctx, e.Sites, textos.ProyectoAjustesRenOrgSitios)
+	l.Count(ctx, e.Webhooks, textos.ProyectoAjustesRenOrgWebhooks)
+	l.Count(ctx, e.CiPolicies, textos.ProyectoAjustesRenOrgCi)
+	l.Count(ctx, e.ScimTokens, textos.ProyectoAjustesRenScim)
 }
 
 // Breaks son las cosas que quedan apuntando al nombre de antes.
-func (vm OrgRenameVM) Breaks() []string {
+func (vm OrgRenameVM) Breaks(ctx context.Context) []string {
 	var l renameLines
-	l.Org(vm.Preview.Effects)
-	l = append(l, "Lo escrito con @"+vm.Org.Slug+"/equipo o "+vm.Org.Slug+"/proyecto#12 no se reescribe: sigue avisando y enlazando aquí.")
+	l.Org(ctx, vm.Preview.Effects)
+	l = append(l, textos.ProyectoAjustesRenOrgEscrito.T(ctx, vm.Org.Slug, vm.Org.Slug))
 	return l
 }
 
-func (vm AccountRenameVM) Breaks() []string {
+func (vm AccountRenameVM) Breaks(ctx context.Context) []string {
 	var l renameLines
 	if vm.Preview.Space != nil {
-		l.Org(vm.Preview.Effects)
+		l.Org(ctx, vm.Preview.Effects)
 	}
-	l = append(l, "Los @"+vm.Account.Handle+" ya escritos, también en CODEOWNERS, no se reescriben: siguen avisándote y sugiriéndote a ti.",
-		"Los cambios nuevos que entren desde tus máquinas con jig llevan el nombre nuevo; los ya entrados conservan el de antes en jig.")
+	l = append(l, textos.ProyectoAjustesRenCuentaEscritos.T(ctx, vm.Account.Handle), textos.ProyectoAjustesRenCuentaJig.T(ctx))
 	return l
 }
 
-func (vm ProjectRenameVM) Breaks() []string {
+func (vm ProjectRenameVM) Breaks(ctx context.Context) []string {
 	var l renameLines
 	e := vm.Preview.Effects
-	l.Count(e.Sites, "El sitio web cambia de dirección. La de antes deja de funcionar: actualiza los enlaces que apunten a ella.",
-		"Los sitios web cambian de dirección.")
-	l.Count(e.Webhooks, "Un webhook del proyecto pasa a enviar el nombre nuevo: revisa lo que lo recibe.",
-		"N webhooks del proyecto pasan a enviar el nombre nuevo: revisa lo que los recibe.")
-	l.Count(e.CiPolicies, "Los flujos de CI con el jighub_project de antes siguen funcionando. Actualízalos cuando puedas.",
-		"Los flujos de CI con el jighub_project de antes siguen funcionando. Actualízalos cuando puedas.")
-	l.Count(e.NpmPackages, "El package.json del paquete npm tiene que decir el nombre nuevo en jighub.project antes de publicar otra versión.",
-		"Los package.json de sus N paquetes npm tienen que decir el nombre nuevo en jighub.project antes de publicar otra versión.")
+	l.Count(ctx, e.Sites, textos.ProyectoAjustesRenProySitios)
+	l.Count(ctx, e.Webhooks, textos.ProyectoAjustesRenProyWebhooks)
+	l.Count(ctx, e.CiPolicies, textos.ProyectoAjustesRenProyCi)
+	l.Count(ctx, e.NpmPackages, textos.ProyectoAjustesRenNpm)
 	return l
 }

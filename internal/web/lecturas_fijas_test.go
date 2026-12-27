@@ -110,6 +110,16 @@ func (c cuentaSQL) TraceQueryStart(ctx context.Context, conn *pgx.Conn, d pgx.Tr
 	return c.QueryTracer.TraceQueryStart(ctx, conn, d)
 }
 
+// Lo que va en un lote (db.Juntas) se cuenta igual.
+func (c cuentaSQL) TraceBatchStart(ctx context.Context, conn *pgx.Conn, d pgx.TraceBatchStartData) context.Context {
+	for _, q := range d.Batch.QueuedQueries {
+		c.TraceQueryStart(ctx, conn, pgx.TraceQueryStartData{SQL: q.SQL, Args: q.Arguments})
+	}
+	return ctx
+}
+func (cuentaSQL) TraceBatchQuery(context.Context, *pgx.Conn, pgx.TraceBatchQueryData) {}
+func (cuentaSQL) TraceBatchEnd(context.Context, *pgx.Conn, pgx.TraceBatchEndData)     {}
+
 func resumido(m map[string]int) string {
 	total, parts := 0, []string{}
 	for _, op := range slices.Sorted(maps.Keys(m)) {

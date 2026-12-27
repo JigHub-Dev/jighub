@@ -158,7 +158,7 @@ func (s *Service) ajeno(ctx context.Context, jigdProject string, row store.Chang
 	}
 	show, err := s.Jig.Show(ctx, jigdProject, tx)
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("%w: %w", errIlegible, err)
 	}
 	switch {
 	case want.Agent == "" || show.Agent != want.Agent:
@@ -174,7 +174,7 @@ func (s *Service) ajeno(ctx context.Context, jigdProject string, row store.Chang
 		switch {
 		case jigd.IsNotFound(err):
 		case err != nil:
-			return "", err
+			return "", fmt.Errorf("%w: aprobación: %w", errIlegible, err)
 		case a.Tx != nil && *a.Tx == tx:
 			return "", nil
 		case a.Tx == nil && a.State == "approved": // jig escribe el @N antes de anotarlo en la aprobación
@@ -223,7 +223,7 @@ func (s *Service) changedPaths(ctx context.Context, jigdProject string, tx uint6
 	}
 	diff, err := s.Jig.DiffStat(ctx, jigdProject, tx)
 	if err != nil {
-		return nil, false, err
+		return nil, false, fmt.Errorf("%w: %w", errIlegible, err)
 	}
 	for _, f := range diff.Files {
 		paths = append(paths, f.Path)

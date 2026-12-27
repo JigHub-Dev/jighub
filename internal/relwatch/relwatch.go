@@ -18,10 +18,12 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"jighub/internal/idioma"
 	"jighub/internal/jigd"
 	"jighub/internal/notify"
 	"jighub/internal/store"
 	"jighub/internal/tapado"
+	"jighub/internal/textos"
 )
 
 // Topes por persona.
@@ -34,7 +36,7 @@ const (
 )
 
 // ErrLimit: la persona ya vigila demasiadas cosas.
-var ErrLimit = errors.New("llegaste al tope de avisos (" + strconv.Itoa(MaxMarkers) + " marcadores por proyecto y " + strconv.Itoa(MaxTotal) + " avisos en total): quita alguno antes de añadir otro")
+var ErrLimit = idioma.NuevoError(textos.ProyectoBaseBTopeAvisos(MaxMarkers, MaxTotal))
 
 // Jig es lo que se pide a jig.
 type Jig interface {
@@ -73,11 +75,14 @@ func Want(names []string, movable map[string]uint64, watched map[string]bool) (w
 }
 
 // BadName explica por qué un nombre pedido no se puede seguir.
-func BadName(name string) string {
+func BadName(name string) string { return BadNameIn(textos.ProyectoBaseBEnEspanol, name) }
+
+// BadNameIn es BadName en el idioma de ctx.
+func BadNameIn(ctx context.Context, name string) string {
 	if strings.Contains(name, "/") {
-		return "Los nombres de marcador no llevan «/»: para seguir una familia usa un patrón como entorno-* o entorno.*"
+		return textos.ProyectoBaseBMarcadorBarra.T(ctx)
 	}
-	return "No hay un marcador móvil con ese nombre: mira los que hay, o usa un patrón con «*» (por ejemplo entorno-*)."
+	return textos.ProyectoBaseBMarcadorNoExiste.T(ctx)
 }
 
 // Service guarda quién espera qué y avisa.

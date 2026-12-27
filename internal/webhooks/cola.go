@@ -111,7 +111,7 @@ func (b Bridge) QueueDrained(ctx context.Context, p conv.Project, d issues.Queue
 	defer cancel()
 	org, full, ok := b.project(ctx, p.ID)
 	if !ok {
-		return errors.New("webhooks: no se pudo leer el proyecto de la cola vaciada")
+		return errors.New("webhooks: no se pudo leer el proyecto de la cola vaciada") // idioma: no
 	}
 	key := "jighub:" + QueueDrained + ":" + p.ID.String() + ":" + d.Since.UTC().Format(time.RFC3339Nano)
 	ev := Event{ID: uuid.NewSHA1(uuid.NameSpaceURL, []byte(key)), Org: org, Project: full, Type: QueueDrained,

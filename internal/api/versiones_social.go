@@ -116,8 +116,19 @@ func (a *API) relDiscuss(w http.ResponseWriter, r *http.Request, c caller) {
 		fail(w, http.StatusInternalServerError, "server_error", "No se pudo leer la cuenta.")
 		return
 	}
+	sub := conv.Subject{Project: cp, Kind: "discussion"}
+	opening, err := conv.ReadOpening(ctx, community.ReleaseDiscussionText)
+	if err != nil {
+		a.failConv(w, err)
+		return
+	}
 	d, err := a.com.Com.OpenReleaseDiscussion(ctx, community.NewDiscussion{Project: p, Author: u, Title: community.ReleaseDiscussionTitle(rel.Title, rel.Tag),
-		IsMaintainer: true, BodyBytes: len(community.ReleaseDiscussionText), Release: rel.ID})
+		IsMaintainer: true, BodyBytes: len(community.ReleaseDiscussionText), Release: rel.ID,
+		// El texto entra con la discusión, y quien la abre la sigue.
+		InTx: func(ctx context.Context, q *store.Queries, d store.Discussion) error {
+			sub.Key = strconv.Itoa(int(d.Number))
+			return a.iss.Conv.OpenIn(ctx, q, sub, c.convActor(), opening)
+		}})
 	if errors.Is(err, community.ErrReleaseDiscussed) {
 		failConflict(w, "conflict", err)
 		return
@@ -125,15 +136,6 @@ func (a *API) relDiscuss(w http.ResponseWriter, r *http.Request, c caller) {
 	if err != nil {
 		a.failOpenDiscussion(w, r, c, p, err)
 		return
-	}
-	sub := conv.Subject{Project: cp, Kind: "discussion", Key: strconv.Itoa(int(d.Number))}
-	// Quien la abre la sigue.
-	if err := a.iss.Conv.AutoSubscribe(ctx, sub, u.ID, conv.ReasonAuthor); err != nil {
-		slog.WarnContext(ctx, "api: quien abrió la discusión no quedó siguiéndola", "número", d.Number, "error", err)
-	}
-	// La discusión ya está abierta y enlazada: sin texto sigue siendo la de la versión, como en la web.
-	if err := a.iss.Conv.SetDescription(conv.Charged(ctx), sub, c.convActor(), community.ReleaseDiscussionText); err != nil {
-		slog.ErrorContext(ctx, "api: la discusión de la versión se abrió sin texto", "número", d.Number, "error", err)
 	}
 	a.iss.Conv.Announce(ctx, sub, c.convActor(), conv.OccurredDiscussionOpened)
 	a.au.Log(ctx, audit.Event{OrgID: &org.ID, Action: "discussion.release.open", ResourceKind: "discussion", ResourceID: p.ID.String() + ":" + sub.Key,

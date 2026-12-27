@@ -13,7 +13,7 @@ import (
 // (crossOrg). Una ruta nueva sin clasificar no vería nada en modo cloud: esta prueba la delata.
 func TestRutasDeLaAPIEstanClasificadas(t *testing.T) {
 	a := api.New(api.Deps{})
-	a.SetTools(api.Tools{}) // registra el resto de rutas (código, issues, tableros, webhooks…)
+	a.SetTools(api.Tools{}) // registra el resto de rutas (código, issues, webhooks…)
 	param := regexp.MustCompile(`\{[^}]+\}`)
 	for _, pattern := range a.Routes() {
 		method, path, _ := strings.Cut(pattern, " ")
@@ -42,7 +42,7 @@ func TestPinnedOrg(t *testing.T) {
 	}{
 		{"/api/v1/orgs/acme", "acme", true},
 		{"/api/v1/orgs/acme/members", "acme", true},
-		{"/api/v1/orgs/acme/boards/3/items", "acme", true},
+		{"/api/v1/orgs/acme/teams/core/members", "acme", true},
 		{"/api/v1/projects/acme/abierto", "acme", true},
 		{"/api/v1/projects/acme/abierto/changes/1/checks", "acme", true},
 		{"/api/v1/orgs", "", false},

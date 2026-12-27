@@ -5,6 +5,7 @@ package md
 
 import (
 	"bytes"
+	"cmp"
 	"net/url"
 	"regexp"
 	"slices"
@@ -17,6 +18,9 @@ import (
 	"golang.org/x/text/runes"
 	"golang.org/x/text/transform"
 	"golang.org/x/text/unicode/norm"
+
+	"jighub/internal/idioma"
+	"jighub/internal/textos"
 )
 
 // WikiLinks es lo que el render necesita saber de la wiki en la que está el texto. Viaja al proceso pintor y forma parte de
@@ -25,6 +29,8 @@ type WikiLinks struct {
 	Base  string   // ruta de la wiki, por ejemplo /equipo/proyecto/wiki
 	Slugs []string // direcciones que llevan a una página (actuales y viejas), ordenadas
 	New   bool     // quien mira puede crear páginas: un enlace a la que falta lleva a escribirla
+	// Missing es lo que dice el enlace a una página que no existe, en el idioma de quien mira; vacío, en español.
+	Missing string
 }
 
 // wikiSlugMax acota la dirección de una página; wikiTargetMax, lo que puede ir entre corchetes.
@@ -114,7 +120,7 @@ func (wikiParser) Parse(_ ast.Node, block text.Reader, pc parser.Context) ast.No
 	}
 	if _, ok := slices.BinarySearch(w.Slugs, slug); !ok {
 		link.SetAttributeString("class", []byte("wiki-falta"))
-		link.SetAttributeString("title", []byte("Esa página todavía no existe"))
+		link.SetAttributeString("title", []byte(cmp.Or(w.Missing, textos.IssuesDWikiNoExiste.En(idioma.ES))))
 	}
 	link.AppendChild(link, ast.NewTextSegment(text.NewSegment(start, start+len(label))))
 	return link

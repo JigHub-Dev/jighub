@@ -8,6 +8,7 @@ import (
 
 	"jighub/internal/accounts"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vadmin"
 )
 
@@ -25,7 +26,7 @@ func (s *Server) adminAgentLimitVM(w http.ResponseWriter, r *http.Request, u sto
 		return vadmin.AdminAgentLimitVM{}, 0, false
 	}
 	base := s.accounts.AgentsPerPerson
-	return vadmin.AdminAgentLimitVM{Page: s.adminPage(w, r, u, "Agentes de @"+who.Handle, "Agentes"), Handle: who.Handle,
+	return vadmin.AdminAgentLimitVM{Page: s.adminPage(w, r, u, textos.OrgAAgentsOf.T(r.Context(), who.Handle), textos.ComunAgentes.T(r.Context())), Handle: who.Handle,
 		Active: active, Base: base, Limit: max(grant, base), Granted: grant > 0}, grant, true
 }
 
@@ -48,12 +49,12 @@ func (s *Server) adminAgentLimitSet(w http.ResponseWriter, r *http.Request, u st
 	raw := formVal(r, "tope")
 	n, err := strconv.Atoi(raw)
 	if err != nil || n < 0 {
-		vm.Value, vm.Error = raw, "Escribe el tope, un número entero."
+		vm.Value, vm.Error = raw, textos.OrgALimitNumber.T(r.Context())
 		s.render(w, r, http.StatusUnprocessableEntity, vadmin.AdminAgentLimitPage(vm))
 		return
 	}
 	if err := accounts.CheckAgentLimit(vm.Base, grant, n); err != nil {
-		vm.Value, vm.Error = raw, err.Error()
+		vm.Value, vm.Error = raw, accounts.Mensaje(r.Context(), err)
 		s.render(w, r, http.StatusUnprocessableEntity, vadmin.AdminAgentLimitPage(vm))
 		return
 	}
@@ -63,10 +64,10 @@ func (s *Server) adminAgentLimitSet(w http.ResponseWriter, r *http.Request, u st
 		if n == 0 {
 			to = vm.Base
 		}
-		vm.Confirm = "@" + vm.Handle + " pasa de un tope de " + strconv.Itoa(vm.Limit) + " agentes a " + strconv.Itoa(to) + ". Ahora tiene " + strconv.Itoa(vm.Active) + " activos."
+		vm.Confirm = textos.OrgAAgentsFromTo.T(r.Context(), vm.Handle, vm.Limit, to) + " " + textos.OrgANowActive.T(r.Context(), vm.Active)
 		s.render(w, r, http.StatusOK, vadmin.AdminAgentLimitPage(vm))
 		return
 	}
 	_, err = s.accounts.AdminSetAgentLimit(r.Context(), c, vm.Handle, n)
-	s.finish(w, r, "/admin/cuentas/"+vm.Handle+"/agentes", err, "Tope de @"+vm.Handle+" cambiado.")
+	s.finish(w, r, "/admin/cuentas/"+vm.Handle+"/agentes", err, textos.OrgALimitChanged.T(r.Context(), vm.Handle))
 }

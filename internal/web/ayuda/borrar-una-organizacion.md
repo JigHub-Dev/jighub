@@ -5,7 +5,7 @@ grupo: Cuentas y permisos
 orden: 44
 ---
 
-La borra un dueño, en la web: pestaña **Nombre** de la organización, «Borrar la organización». Te pide confirmar que eres tú y escribir su nombre corto. No se puede deshacer.
+La borra un dueño, en la web: en la organización, **Plan y borrado > Borrar**, «Borrar la organización». Te pide confirmar que eres tú y escribir su nombre corto. No se puede deshacer.
 
 ## Antes
 
@@ -13,6 +13,6 @@ La página dice lo que falta. Hay que haber borrado o traspasado sus proyectos y
 
 ## Qué se pierde y qué queda
 
-Se pierden miembros, equipos, invitaciones, webhooks, dominios, inicio de sesión único, tableros, colecciones y ajustes. Queda la auditoría, y el nombre queda reservado: nadie más puede usarlo.
+Se pierden miembros, equipos, invitaciones, webhooks, dominios, inicio de sesión único, colecciones y ajustes. Queda la auditoría, y el nombre queda reservado: nadie más puede usarlo.
 
 Antes puedes [descargar sus datos](/ayuda/exportar-organizacion).

@@ -13,6 +13,7 @@ import (
 	"jighub/internal/authz"
 	"jighub/internal/issues"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 	"jighub/internal/web/vistas/vtrabajo"
 )
@@ -38,7 +39,7 @@ func (s *Server) questionsPage(w http.ResponseWriter, r *http.Request, ref vbase
 		s.notFound(w, r)
 		return
 	}
-	pg, err := s.issuePage0(ctx, ref, u, "Preguntas", vbase.Crumb{Label: "Preguntas"})
+	pg, err := s.issuePage0(ctx, ref, u, textos.BarraPreguntas.T(ctx), vbase.Crumb{Label: textos.BarraPreguntas.T(ctx)})
 	if err != nil {
 		s.jigdFail(w, r, err)
 		return
@@ -48,12 +49,12 @@ func (s *Server) questionsPage(w http.ResponseWriter, r *http.Request, ref vbase
 	}
 	items, err := s.issues.Questions(ctx, convProject(ref), "")
 	if err != nil {
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer las preguntas", err.Error())
+		s.fail(w, r, http.StatusInternalServerError, textos.EnjambreParteNoLeimosPreguntas.T(ctx), err.Error())
 		return
 	}
 	limits, err := s.issues.QuestionLimits(ctx, convProject(ref))
 	if err != nil {
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer las preguntas", err.Error())
+		s.fail(w, r, http.StatusInternalServerError, textos.EnjambreParteNoLeimosPreguntas.T(ctx), err.Error())
 		return
 	}
 	vm := vtrabajo.QuestionsVM{Page: pg, Base: ref.Base(), Hours: limits.Hours, CanLimits: s.can(ctx, u, authz.ProjectSettings, ref)}
@@ -118,17 +119,7 @@ func (s *Server) questionAnswer(w http.ResponseWriter, r *http.Request, ref vbas
 	case errors.Is(err, issues.ErrQuestionClosed):
 		code = "pregunta-cerrada"
 	case err != nil:
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos guardar la respuesta", err.Error())
-		return
-	}
-	if r.PostFormValue("volver") == vtrabajo.AllQuestionsPath { // contestada desde la página de todos los proyectos
-		s.setFlash(w, code)
-		http.Redirect(w, r, vtrabajo.AllQuestionsPath, http.StatusSeeOther)
-		return
-	}
-	if to, ok := inboxReturn(r.PostFormValue("volver")); ok { // contestada desde el aviso (paramirar_preguntas.go)
-		s.setFlash(w, code)
-		http.Redirect(w, r, to, http.StatusSeeOther)
+		s.fail(w, r, http.StatusInternalServerError, textos.EnjambreParteNoGuardamosRespuesta.T(ctx), err.Error())
 		return
 	}
 	s.done(w, r, ref, code, "p-"+id.String())
@@ -157,7 +148,7 @@ func (s *Server) questionErase(w http.ResponseWriter, r *http.Request, ref vbase
 		return
 	}
 	if err != nil {
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos borrar la pregunta", err.Error())
+		s.fail(w, r, http.StatusInternalServerError, textos.EnjambreParteNoBorramosPregunta.T(ctx), err.Error())
 		return
 	}
 	s.audit.Log(ctx, audit.Event{OrgID: &ref.Project.OrgID, Action: audit.QuestionErased, ResourceKind: "project", ResourceID: ref.Project.Slug,

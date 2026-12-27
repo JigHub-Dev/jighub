@@ -83,7 +83,7 @@ func (s *session) setAnalysisThreshold(ctx context.Context, in analysisThreshold
 	if err := s.call(ctx, http.MethodPut, path, body, nil); err != nil {
 		return "", err
 	}
-	return "Umbral guardado: se enseña en las propuestas y no bloquea. Encender que bloquee es cosa de una persona, en Ajustes, Análisis.", nil
+	return "Umbral guardado: se enseña en las propuestas y no bloquea. Encender que bloquee es cosa de una persona, en Ajustes → Cambios → Análisis.", nil
 }
 
 type analysisFollowInput struct {

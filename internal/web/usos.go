@@ -1,6 +1,7 @@
 package web
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"net/url"
@@ -10,6 +11,7 @@ import (
 	"jighub/internal/codesearch"
 	"jighub/internal/store"
 	"jighub/internal/symbols"
+	"jighub/internal/textos"
 	"jighub/internal/tope"
 	"jighub/internal/usos"
 	"jighub/internal/web/ui"
@@ -59,7 +61,7 @@ func (s *Server) symbolUses(w http.ResponseWriter, r *http.Request, u store.User
 	name := q.Get("nombre")
 	orgSlug, slug, _ := strings.Cut(q.Get("proyecto"), "/")
 	if !symbols.ValidName(name) {
-		s.fail(w, r, http.StatusBadRequest, "Ese nombre no es un identificador", "Los símbolos son nombres de programa: letras, dígitos y guion bajo.")
+		s.fail(w, r, http.StatusBadRequest, textos.OrgFNotIdentifier.T(ctx), textos.OrgFSymbolsAre.T(ctx))
 		return
 	}
 	org, err := s.q.GetOrgBySlug(ctx, orgSlug)
@@ -78,7 +80,7 @@ func (s *Server) symbolUses(w http.ResponseWriter, r *http.Request, u store.User
 	ref := vbase.ProjectRef{Org: org, Project: p}
 	vm := vbase.SymUsesVM{Partial: q.Get("parcial") == "1", Name: name, Project: ui.FullName(org.Slug, p.Slug), Base: ref.Base(),
 		TextURL: "/buscar/codigo?" + url.Values{"q": {name}, "pal": {"1"}}.Encode()}
-	vm.Page = s.liteUser(w, r, &u, "inicio", "Usos de "+name, vbase.Crumb{Label: vm.Project, Href: ref.Base()}, vbase.Crumb{Label: "Usos de " + name})
+	vm.Page = s.liteUser(w, r, &u, "inicio", textos.OrgFUsesOf.T(ctx, name), vbase.Crumb{Label: vm.Project, Href: ref.Base()}, vbase.Crumb{Label: textos.OrgFUsesOf.T(ctx, name)})
 	file, ferr := cleanPath(q.Get("ruta"))
 	if ferr != nil {
 		s.notFound(w, r)
@@ -93,20 +95,20 @@ func (s *Server) symbolUses(w http.ResponseWriter, r *http.Request, u store.User
 	var many *usos.AmbiguousError
 	switch {
 	case errors.Is(err, usos.ErrNoDefinition):
-		vm.Err = "En la punta del tronco no hay una definición de «" + name + "» ahí."
+		vm.Err = textos.OrgFNoDefinition.T(ctx, name)
 	case errors.As(err, &many):
 		for _, d := range many.Defs[:min(len(many.Defs), 20)] {
 			vm.Choices = append(vm.Choices, vbase.SymUsesChoice{Where: d.Path + ":" + strconv.Itoa(d.Line), Href: symUsesURL(ref, name, d.Path, d.Line)})
 		}
 	case errors.Is(err, codesearch.ErrBusy):
-		vm.Err = "Hay demasiadas búsquedas a la vez. Espera unos segundos y vuelve a intentarlo."
+		vm.Err = textos.OrgFSearchBusy.T(ctx)
 	case errors.Is(err, codesearch.ErrQuota):
-		vm.Err = "Has gastado mucho tiempo de búsqueda. Espera un minuto."
+		vm.Err = textos.OrgFSearchQuota.T(ctx)
 	case err != nil:
 		s.jigdFail(w, r, err)
 		return
 	default:
-		vm = symUsesResult(vm, res, after)
+		vm = symUsesResult(ctx, vm, res, after)
 		for _, x := range res.Index {
 			s.enqueueSymbols(ctx, x.ID, x.Tx)
 		}
@@ -119,12 +121,12 @@ func (s *Server) symbolUses(w http.ResponseWriter, r *http.Request, u store.User
 }
 
 // symUsesResult pasa lo hallado a lo que se pinta.
-func symUsesResult(vm vbase.SymUsesVM, res usos.Result, after string) vbase.SymUsesVM {
+func symUsesResult(ctx context.Context, vm vbase.SymUsesVM, res usos.Result, after string) vbase.SymUsesVM {
 	if res.Path != "" {
 		vm.Def = res.Path + ":" + strconv.Itoa(res.Line)
 		vm.DefHref = vbase.CodeLinks{Base: vm.Base, Tx: res.Tx}.PermaFile(res.Path) + "#L" + strconv.Itoa(res.Line)
 	}
-	vm.Package, vm.Note = res.Package, res.Note
+	vm.Package, vm.Note = res.Package, res.NoteIn(ctx)
 	if vm.Note != "" {
 		return vm
 	}
@@ -135,18 +137,18 @@ func symUsesResult(vm vbase.SymUsesVM, res usos.Result, after string) vbase.SymU
 		pv := vbase.SymUsesProjectVM{Name: ui.FullName(p.Org, p.Slug), Href: base, Tx: p.Tx}
 		var notes []string
 		if p.More > 0 {
-			notes = append(notes, vbase.Plural(p.More, "archivo más", "archivos más")+" con usos")
+			notes = append(notes, textos.OrgFMoreFiles.T(ctx, p.More))
 		}
 		if p.Partial {
-			notes = append(notes, "no se miraron todos sus archivos")
+			notes = append(notes, textos.OrgFNotAllFiles.T(ctx))
 		}
 		if p.Pending > 0 {
-			notes = append(notes, vbase.Plural(p.Pending, "archivo aún sin indexar", "archivos aún sin indexar"))
+			notes = append(notes, textos.OrgFUnindexed.T(ctx, p.Pending))
 		}
 		clean = clean && !p.Partial && p.Pending == 0
 		pv.Note = strings.Join(notes, " · ")
 		for _, f := range p.Files {
-			fv := vbase.SymUsesFileVM{Path: f.Path, Href: l.PermaFile(f.Path), Sure: f.Certainty == usos.Sure, Why: strings.Join(f.Why, "; "), Count: f.Count}
+			fv := vbase.SymUsesFileVM{Path: f.Path, Href: l.PermaFile(f.Path), Sure: f.Certainty == usos.Sure, Why: strings.Join(f.Reasons(ctx), "; "), Count: f.Count}
 			occ := func(list []usos.Line) []vbase.SymOccVM {
 				var out []vbase.SymOccVM
 				for _, x := range list {
@@ -161,22 +163,22 @@ func symUsesResult(vm vbase.SymUsesVM, res usos.Result, after string) vbase.SymU
 	}
 	for _, x := range res.Unsearched {
 		vm.Unsearched = append(vm.Unsearched, vbase.GlobalCodeSkipVM{Name: ui.FullName(x.Org, x.Slug),
-			SearchURL: "/" + url.PathEscape(x.Org) + "/" + url.PathEscape(x.Slug) + "/simbolos?q=" + url.QueryEscape(vm.Name), Why: x.Why})
+			SearchURL: "/" + url.PathEscape(x.Org) + "/" + url.PathEscape(x.Slug) + "/simbolos?q=" + url.QueryEscape(vm.Name), Why: x.WhyIn(ctx)})
 	}
 	// «Ninguno» solo se afirma si se miró todo.
 	switch {
 	case len(res.Projects) > 0:
-		vm.Headline = "Lo usan " + vbase.Plural(len(res.Projects), "proyecto", "proyectos") + " de " + vbase.Plural(res.Searched, "mirado", "mirados")
+		vm.Headline = textos.OrgFUsedBy.T(ctx, textos.OrgFProjectCount.T(ctx, len(res.Projects)), textos.OrgFSearched.T(ctx, res.Searched))
 	case clean:
-		vm.Headline = "Ningún otro proyecto lo importa (" + vbase.Plural(res.Searched, "proyecto mirado", "proyectos mirados") + ")"
+		vm.Headline = textos.OrgFNobodyImports.T(ctx, textos.OrgFSearchedProjects.T(ctx, res.Searched))
 	default:
-		vm.Headline = "Sin usos en lo que se miró (" + vbase.Plural(res.Searched, "proyecto", "proyectos") + ")"
+		vm.Headline = textos.OrgFNoUsesSeen.T(ctx, textos.OrgFProjectCount.T(ctx, res.Searched))
 	}
 	switch res.Stopped {
 	case usos.StopTime:
-		vm.Stopped = "Se acabó el tiempo de esta búsqueda antes de llegar a todos los proyectos."
+		vm.Stopped = textos.OrgFOutOfTime.T(ctx)
 	case usos.StopFiles:
-		vm.Stopped = "Se leyó el máximo de archivos antes de llegar a todos los proyectos."
+		vm.Stopped = textos.OrgFOutOfFiles.T(ctx)
 	}
 	base := url.Values{"proyecto": {strings.TrimPrefix(vm.Base, "/")}, "nombre": {vm.Name}, "ruta": {res.Path}, "linea": {strconv.Itoa(res.Line)}}
 	if after != "" {

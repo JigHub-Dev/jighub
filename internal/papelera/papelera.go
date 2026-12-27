@@ -1,6 +1,5 @@
-// Package papelera guarda lo que un agente quita y que de otro modo se perdía para siempre: tarjetas, campos, opciones,
-// iteraciones y vistas de un tablero; y etiquetas, hitos, filtros, reglas, repeticiones, plantillas y categorías de un
-// proyecto; y tipos de issue y propiedades de una organización. El borrado de una persona sigue siendo definitivo: no pasa
+// Package papelera guarda lo que un agente quita y que de otro modo se perdía para siempre: etiquetas, hitos, filtros,
+// reglas, repeticiones, plantillas y categorías de un proyecto; y tipos de issue y propiedades de una organización. El borrado de una persona sigue siendo definitivo: no pasa
 // por aquí.
 //
 // El servicio que borra llama a Keep dentro de su transacción, antes de borrar: se copian las filas que la base va a
@@ -24,18 +23,14 @@ import (
 
 	"jighub/internal/authz"
 	"jighub/internal/db"
+	"jighub/internal/idioma"
+	"jighub/internal/textos"
 )
 
 // Kind es qué se quitó.
 type Kind string
 
 const (
-	BoardItem      Kind = "board_item"
-	BoardField     Kind = "board_field"
-	BoardOption    Kind = "board_option"
-	BoardIteration Kind = "board_iteration"
-	BoardView      Kind = "board_view"
-
 	Label              Kind = "label"
 	Milestone          Kind = "milestone"
 	IssueFilter        Kind = "issue_filter"
@@ -54,12 +49,12 @@ const (
 )
 
 var (
-	ErrNotFound = errors.New("eso no está en la papelera")
-	ErrTaken    = errors.New("no se puede restaurar: ya está otra vez, o hay otro con ese nombre; renombra o quita el nuevo y repite")
-	ErrGone     = errors.New("no se puede restaurar: aquello a lo que pertenecía ya no existe")
-	ErrPeople   = errors.New("eliminar para siempre lo hace una persona; lo que está en la papelera se puede restaurar")
+	ErrNotFound = idioma.NuevoError(textos.OrgFTrashNotFound)
+	ErrTaken    = idioma.NuevoError(textos.OrgFTrashTaken)
+	ErrGone     = idioma.NuevoError(textos.OrgFTrashGone)
+	ErrPeople   = idioma.NuevoError(textos.OrgFTrashPeople)
 	// ErrOrgWide es para lo de toda la organización, que no tiene papelera: un agente no lo borra.
-	ErrOrgWide = errors.New("lo que es de toda la organización lo borra una persona: pídeselo a quien responde por ti")
+	ErrOrgWide = idioma.NuevoError(textos.OrgFTrashOrgWide)
 )
 
 // part son las filas de table cuya column es la de lo quitado. guard deja fuera, al restaurar, las que apuntan a algo que ya
@@ -81,40 +76,15 @@ type spec struct {
 	links []link
 }
 
-const (
-	valueGuard = `EXISTS (SELECT 1 FROM board_items i WHERE i.id = r.item_id) AND EXISTS (SELECT 1 FROM board_fields f WHERE f.id = r.field_id)
-AND (r.option_id IS NULL OR EXISTS (SELECT 1 FROM board_options o WHERE o.id = r.option_id))
-AND (r.iteration_id IS NULL OR EXISTS (SELECT 1 FROM board_iterations t WHERE t.id = r.iteration_id))`
-	ruleGuard = `EXISTS (SELECT 1 FROM board_fields f WHERE f.id = r.field_id) AND EXISTS (SELECT 1 FROM board_options o WHERE o.id = r.option_id)`
-)
-
 var automationKeys = []string{"id"}
 
+// ruleGuard: una regla de una acción retirada no vuelve.
+const ruleGuard = `r.action NOT IN ('move', 'archive')`
+
+// retired son las columnas que ya no existen y que una copia guardada antes todavía puede traer.
+var retired = map[string][]string{"automation_rules": {"board_id", "field_id", "option_id"}}
+
 var specs = map[Kind]spec{
-	BoardItem: {
-		name: `SELECT CASE WHEN i.project_id IS NULL THEN i.title ELSE coalesce(p.slug, '') || '#' || i.issue_number END
-FROM board_items i LEFT JOIN projects p ON p.id = i.project_id WHERE i.id = $1`,
-		parts: []part{{"board_items", "id", ""}, {"board_values", "item_id", valueGuard}},
-	},
-	BoardField: {
-		name: `SELECT name FROM board_fields WHERE id = $1`,
-		parts: []part{{"board_fields", "id", ""}, {"board_options", "field_id", ""}, {"board_iterations", "field_id", ""},
-			{"board_values", "field_id", valueGuard}, {"board_rules", "field_id", ruleGuard}},
-		links: []link{{"automation_rules", "field_id", automationKeys, ""}, {"automation_rules", "option_id", automationKeys, ""}},
-	},
-	BoardOption: {
-		name:  `SELECT f.name || ': ' || o.name FROM board_options o JOIN board_fields f ON f.id = o.field_id WHERE o.id = $1`,
-		parts: []part{{"board_options", "id", ""}, {"board_values", "option_id", valueGuard}, {"board_rules", "option_id", ruleGuard}},
-		links: []link{{"automation_rules", "option_id", automationKeys, ""}},
-	},
-	BoardIteration: {
-		name:  `SELECT f.name || ': ' || i.title FROM board_iterations i JOIN board_fields f ON f.id = i.field_id WHERE i.id = $1`,
-		parts: []part{{"board_iterations", "id", ""}, {"board_values", "iteration_id", valueGuard}},
-	},
-	BoardView: {
-		name:  `SELECT name FROM board_views WHERE id = $1`,
-		parts: []part{{"board_views", "id", ""}},
-	},
 	Label: {
 		name:  `SELECT name FROM labels WHERE id = $1`,
 		parts: []part{{"labels", "id", ""}, {"label_applications", "label_id", ""}, {"label_merges", "label_id", ""}},
@@ -132,7 +102,7 @@ FROM board_items i LEFT JOIN projects p ON p.id = i.project_id WHERE i.id = $1`,
 	},
 	AutomationRule: {
 		name:  `SELECT trigger || ' → ' || action FROM automation_rules WHERE id = $1`,
-		parts: []part{{"automation_rules", "id", ""}},
+		parts: []part{{"automation_rules", "id", ruleGuard}},
 		links: []link{{"automation_runs", "rule_id", []string{"id"}, ""}},
 	},
 	RecurringIssue: {
@@ -177,12 +147,6 @@ WHERE p.id = r.project_id AND o.id = r.property_id)`}},
 // typeGuard: un tipo solo vuelve a lo que sigue en su organización.
 const typeGuard = `EXISTS (SELECT 1 FROM projects p JOIN issue_types y ON y.org_id = p.org_id WHERE p.id = t.project_id AND y.id = r.type_id)`
 
-// linkSource es, para un enlace cuyo identificador no es la columna que se filtra, la columna de la fila principal: un campo
-// se lleva también las referencias a sus opciones.
-var linkSource = map[Kind]map[string]string{
-	BoardField: {"automation_rules.option_id": `SELECT id FROM board_options WHERE field_id = $1`},
-}
-
 type stored struct {
 	Rows  map[string]json.RawMessage `json:"rows"`
 	Links map[string]json.RawMessage `json:"links"`
@@ -190,13 +154,12 @@ type stored struct {
 	Bytes int64                      `json:"bytes,omitempty"`
 }
 
-// What es lo que se va a borrar. Va en un proyecto, en un tablero o, sin ninguno de los dos, en la organización.
+// What es lo que se va a borrar. Va en un proyecto o, sin él, en la organización.
 type What struct {
 	Kind    Kind
 	ID      uuid.UUID
 	Org     uuid.UUID
 	Project uuid.UUID
-	Board   uuid.UUID
 	// Held son los bytes de cupo que siguen contados mientras está aquí; Purge los devuelve para que quien llama los libere.
 	Held int
 	// Bytes es lo que ocupa lo quitado, para que quien tiene un tope de espacio lo siga sumando mientras está aquí.
@@ -213,7 +176,7 @@ func Keep(ctx context.Context, tx pgx.Tx, by authz.Actor, w What) error {
 	}
 	s, known := specs[w.Kind]
 	if !known {
-		return fmt.Errorf("papelera: tipo %q sin definir", w.Kind)
+		return fmt.Errorf("papelera: tipo %q sin definir", w.Kind) // idioma: no, error interno
 	}
 	main := s.parts[0]
 	var one int
@@ -242,12 +205,8 @@ func Keep(ctx context.Context, tx pgx.Tx, by authz.Actor, w What) error {
 		for _, c := range append(slices.Clone(l.keys), l.column) {
 			pairs = append(pairs, fmt.Sprintf("'%s', x.%s", c, c))
 		}
-		which := "= $1"
-		if sub := linkSource[w.Kind][name]; sub != "" {
-			which = "IN (" + sub + ")"
-		}
-		query := fmt.Sprintf(`SELECT coalesce(jsonb_agg(jsonb_build_object(%s)), '[]'::jsonb) FROM %s x WHERE x.%s %s`,
-			strings.Join(pairs, ", "), l.table, l.column, which)
+		query := fmt.Sprintf(`SELECT coalesce(jsonb_agg(jsonb_build_object(%s)), '[]'::jsonb) FROM %s x WHERE x.%s = $1`,
+			strings.Join(pairs, ", "), l.table, l.column)
 		var raw []byte
 		if err := tx.QueryRow(ctx, query, w.ID).Scan(&raw); err != nil {
 			return err
@@ -258,8 +217,8 @@ func Keep(ctx context.Context, tx pgx.Tx, by authz.Actor, w What) error {
 	if err != nil {
 		return err
 	}
-	_, err = tx.Exec(ctx, `INSERT INTO trash_entries (org_id, project_id, board_id, kind, name, data, removed_by)
-VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7)`, w.Org, orNull(w.Project), orNull(w.Board), string(w.Kind), name, string(raw), by.Handle)
+	_, err = tx.Exec(ctx, `INSERT INTO trash_entries (org_id, project_id, kind, name, data, removed_by)
+VALUES ($1, $2, $3, $4, $5::jsonb, $6)`, w.Org, orNull(w.Project), string(w.Kind), name, string(raw), by.Handle)
 	return err
 }
 
@@ -289,8 +248,8 @@ func Delete(ctx context.Context, pool *pgxpool.Pool, by authz.Actor, w What, del
 	return tx.Commit(in)
 }
 
-// Scope es la papelera que se mira: la de un tablero, la de un proyecto o, sin ninguno, la de la organización.
-type Scope struct{ Org, Project, Board uuid.UUID }
+// Scope es la papelera que se mira: la de un proyecto o, sin él, la de la organización.
+type Scope struct{ Org, Project uuid.UUID }
 
 // Entry es una cosa de la papelera.
 type Entry struct {
@@ -299,8 +258,6 @@ type Entry struct {
 	Name string
 	By   string
 	At   time.Time
-	// ItemProject es el proyecto del issue de una tarjeta quitada: quien no lo lee no la ve.
-	ItemProject uuid.UUID
 	// Owner es el dueño de un filtro propio quitado: nadie más lo ve.
 	Owner uuid.UUID
 	Held  int
@@ -309,26 +266,25 @@ type Entry struct {
 // MaxList es cuántas entradas enseña una papelera, las más recientes.
 const MaxList = 500
 
-const entryColumns = `id, kind, name, removed_by, removed_at, coalesce(data->'rows'->'board_items'->0->>'project_id', ''),
+const entryColumns = `id, kind, name, removed_by, removed_at,
 coalesce(data->'rows'->'issue_filters'->0->>'owner_id', ''), coalesce((data->>'held')::int, 0)`
 
-const inScope = `org_id = $1 AND project_id IS NOT DISTINCT FROM $2 AND board_id IS NOT DISTINCT FROM $3`
+const inScope = `org_id = $1 AND project_id IS NOT DISTINCT FROM $2`
 
 func (sc Scope) args(more ...any) []any {
-	return append([]any{sc.Org, orNull(sc.Project), orNull(sc.Board)}, more...)
+	return append([]any{sc.Org, orNull(sc.Project)}, more...)
 }
 
 func scanEntry(row pgx.Row) (Entry, error) {
 	var e Entry
-	var kind, project, owner string
-	if err := row.Scan(&e.ID, &kind, &e.Name, &e.By, &e.At, &project, &owner, &e.Held); err != nil {
+	var kind, owner string
+	if err := row.Scan(&e.ID, &kind, &e.Name, &e.By, &e.At, &owner, &e.Held); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return Entry{}, ErrNotFound
 		}
 		return Entry{}, err
 	}
 	e.Kind = Kind(kind)
-	e.ItemProject, _ = uuid.Parse(project)
 	e.Owner, _ = uuid.Parse(owner)
 	return e, nil
 }
@@ -353,7 +309,7 @@ func List(ctx context.Context, pool *pgxpool.Pool, sc Scope) ([]Entry, error) {
 
 // Get es una entrada.
 func Get(ctx context.Context, pool *pgxpool.Pool, sc Scope, id uuid.UUID) (Entry, error) {
-	return scanEntry(pool.QueryRow(ctx, fmt.Sprintf(`SELECT %s FROM trash_entries WHERE %s AND id = $4`, entryColumns, inScope), sc.args(id)...))
+	return scanEntry(pool.QueryRow(ctx, fmt.Sprintf(`SELECT %s FROM trash_entries WHERE %s AND id = $3`, entryColumns, inScope), sc.args(id)...))
 }
 
 // Purge elimina para siempre una entrada; solo una persona.
@@ -361,7 +317,7 @@ func Purge(ctx context.Context, pool *pgxpool.Pool, sc Scope, id uuid.UUID, by a
 	if !by.IsHuman() {
 		return Entry{}, ErrPeople
 	}
-	return scanEntry(pool.QueryRow(ctx, fmt.Sprintf(`DELETE FROM trash_entries WHERE %s AND id = $4 RETURNING %s`, inScope, entryColumns), sc.args(id)...))
+	return scanEntry(pool.QueryRow(ctx, fmt.Sprintf(`DELETE FROM trash_entries WHERE %s AND id = $3 RETURNING %s`, inScope, entryColumns), sc.args(id)...))
 }
 
 // Restore devuelve lo quitado a su sitio y lo saca de la papelera, todo o nada. El permiso lo comprueba quien llama.
@@ -371,13 +327,13 @@ func Restore(ctx context.Context, pool *pgxpool.Pool, sc Scope, id uuid.UUID) (E
 		return Entry{}, err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
-	e, err := scanEntry(tx.QueryRow(ctx, fmt.Sprintf(`SELECT %s FROM trash_entries WHERE %s AND id = $4 FOR UPDATE`, entryColumns, inScope), sc.args(id)...))
+	e, err := scanEntry(tx.QueryRow(ctx, fmt.Sprintf(`SELECT %s FROM trash_entries WHERE %s AND id = $3 FOR UPDATE`, entryColumns, inScope), sc.args(id)...))
 	if err != nil {
 		return Entry{}, err
 	}
 	s, known := specs[e.Kind]
 	if !known {
-		return Entry{}, fmt.Errorf("papelera: tipo %q sin definir", e.Kind)
+		return Entry{}, fmt.Errorf("papelera: tipo %q sin definir", e.Kind) // idioma: no, error interno
 	}
 	var raw []byte
 	if err := tx.QueryRow(ctx, `SELECT data FROM trash_entries WHERE id = $1`, id).Scan(&raw); err != nil {
@@ -388,7 +344,7 @@ func Restore(ctx context.Context, pool *pgxpool.Pool, sc Scope, id uuid.UUID) (E
 		return Entry{}, err
 	}
 	for i, p := range s.parts {
-		cols, n, err := columnsOf(data.Rows[p.table])
+		cols, n, err := columnsOf(data.Rows[p.table], retired[p.table])
 		if err != nil {
 			return Entry{}, err
 		}
@@ -399,14 +355,18 @@ func Restore(ctx context.Context, pool *pgxpool.Pool, sc Scope, id uuid.UUID) (E
 			continue
 		}
 		query := fmt.Sprintf(`INSERT INTO %[1]s (%[2]s) SELECT %[2]s FROM jsonb_populate_recordset(NULL::%[1]s, $1::jsonb) r`, p.table, cols)
+		if p.guard != "" {
+			query += " WHERE " + p.guard
+		}
 		if i > 0 {
-			if p.guard != "" {
-				query += " WHERE " + p.guard
-			}
 			query += " ON CONFLICT DO NOTHING"
 		}
-		if _, err := tx.Exec(ctx, query, string(data.Rows[p.table])); err != nil {
+		tag, err := tx.Exec(ctx, query, string(data.Rows[p.table]))
+		if err != nil {
 			return Entry{}, restoreError(err)
+		}
+		if i == 0 && tag.RowsAffected() == 0 {
+			return Entry{}, ErrGone
 		}
 	}
 	for _, l := range s.links {
@@ -434,8 +394,8 @@ func Restore(ctx context.Context, pool *pgxpool.Pool, sc Scope, id uuid.UUID) (E
 }
 
 // columnsOf son las columnas que traen las filas guardadas, listas para el INSERT: una columna añadida después toma su valor
-// por omisión.
-func columnsOf(raw json.RawMessage) (string, int, error) {
+// por omisión. Las de gone ya no existen y se saltan.
+func columnsOf(raw json.RawMessage, gone []string) (string, int, error) {
 	if len(raw) == 0 {
 		return "", 0, nil
 	}
@@ -448,6 +408,9 @@ func columnsOf(raw json.RawMessage) (string, int, error) {
 	}
 	names := make([]string, 0, len(rows[0]))
 	for k := range rows[0] {
+		if slices.Contains(gone, k) {
+			continue
+		}
 		names = append(names, pgx.Identifier{k}.Sanitize())
 	}
 	slices.Sort(names)

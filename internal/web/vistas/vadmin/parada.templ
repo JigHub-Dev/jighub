@@ -1,7 +1,8 @@
 package vadmin
 
 import (
-	"strconv"
+	"jighub/internal/idioma"
+	"jighub/internal/textos"
 	"jighub/internal/web/ui"
 	"jighub/internal/web/vistas/vbase"
 )
@@ -9,14 +10,14 @@ import (
 // agentHaltSection es el aviso de parada en la página de un agente.
 templ AgentHaltSection(base, handle, reason, since string) {
 	<section class="seccion" aria-labelledby="parado">
-		<h2 id="parado">Parado</h2>
+		<h2 id="parado">{ textos.OrgEParado.T(ctx) }</h2>
 		<p>
-			{ "@" + handle } lee y pregunta, pero no toma tareas, no entra cambios, no propone ni lanza.
-			<span class="mut">{ (vbase.SwarmHaltVM{Since: since, Reason: reason}).Note() }</span>
+			{ textos.OrgELeeYPregunta.T(ctx, "@"+handle) }
+			<span class="mut">{ (vbase.SwarmHaltVM{Since: since, Reason: reason}).Note(ctx) }</span>
 		</p>
 		@ui.Form(ui.FormProps{Action: base + "/parada"}) {
 			<div class="form-acciones">
-				@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Reanudar", Type: "submit"})
+				@ui.Button(ui.ButtonProps{Variant: "primario", Label: textos.OrgEReanudar.T(ctx), Type: "submit"})
 			</div>
 		}
 	</section>
@@ -26,22 +27,22 @@ templ AgentHaltSection(base, handle, reason, since string) {
 templ AgentsHaltForm(vm vbase.AgentsVM) {
 	if anyHaltable(vm.Agents) {
 		<details class="seccion">
-			<summary>Parar todos</summary>
-			<p class="mut">Tus agentes dejan de tomar tareas, entrar cambios, proponer y lanzar en todos los proyectos. Siguen leyendo y preguntando.</p>
+			<summary>{ textos.OrgEPararTodos.T(ctx) }</summary>
+			<p class="mut">{ textos.OrgEPararTodosExplica.T(ctx) }</p>
 			@ui.Form(ui.FormProps{Action: "/ajustes/agentes/parar-todos"}) {
-				@ui.TextInput(ui.FieldProps{ID: "parar-todos-motivo", Name: "motivo", Label: "Motivo", Optional: true})
+				@ui.TextInput(ui.FieldProps{ID: "parar-todos-motivo", Name: "motivo", Label: textos.ComunMotivo.T(ctx), Optional: true})
 				<div class="form-acciones">
-					@ui.Button(ui.ButtonProps{Variant: "peligro", Label: "Parar todos", Type: "submit"})
+					@ui.Button(ui.ButtonProps{Variant: "peligro", Label: textos.OrgEPararTodos.T(ctx), Type: "submit"})
 				</div>
 			}
 		</details>
 	}
 	if n := haltedCount(vm.Agents); n > 0 {
 		<section class="seccion" aria-labelledby="parados">
-			<h2 id="parados">Agentes parados: { strconv.Itoa(n) }</h2>
+			<h2 id="parados">{ textos.OrgEAgentesParados.T(ctx, idioma.Numero(ctx, n)) }</h2>
 			@ui.Form(ui.FormProps{Action: "/ajustes/agentes/reanudar-todos"}) {
 				<div class="form-acciones">
-					@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Reanudar todos", Type: "submit"})
+					@ui.Button(ui.ButtonProps{Variant: "primario", Label: textos.OrgEReanudarTodos.T(ctx), Type: "submit"})
 				</div>
 			}
 		</section>

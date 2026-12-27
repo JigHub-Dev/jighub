@@ -18,12 +18,12 @@ func tellTeamLeft(ctx context.Context, q *store.Queries, c Caller, org store.Org
 		return err
 	}
 	return audit.Write(ctx, q, audit.Event{Action: audit.TeamLeft, ResourceKind: "user", ResourceID: u.Handle, IP: c.IP,
-		Detail: map[string]any{"organización": org.Slug, "equipo": t.Slug, "por": c.Actor.Handle}}.By(c.Actor))
+		Detail: map[string]any{"organización": org.Slug, "equipo": t.Slug, "por": c.Actor.Handle}}.By(c.Actor)) // idioma: no, auditoría
 }
 
 // outside: sigue en sus proyectos como colaboradora externa.
 func tellOrgRemoved(ctx context.Context, q *store.Queries, c Caller, org store.Organization, u store.User, outside bool) error {
-	detail := map[string]any{"organización": org.Slug}
+	detail := map[string]any{"organización": org.Slug} // idioma: no, auditoría
 	if outside {
 		detail["externo"] = true
 	}

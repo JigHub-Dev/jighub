@@ -1,6 +1,7 @@
 package sso
 
 import (
+	"context"
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/base64"
@@ -14,6 +15,9 @@ import (
 	dsig "github.com/russellhaering/goxmldsig"
 	saml2 "jighub/third_party/gosaml2"
 	"jighub/third_party/gosaml2/types"
+
+	"jighub/internal/idioma"
+	"jighub/internal/textos"
 )
 
 // SAML 2.0 como segundo protocolo del SSO por organización. jighub es el SP (proveedor de servicio): manda a la persona al
@@ -64,8 +68,17 @@ func (c SAMLConfig) now() time.Time {
 // SAMLRejection es el rechazo de una respuesta SAML. Reason es un texto corto y seguro de mostrar a quien administra la
 // conexión (en la entrada de prueba); Err es el detalle técnico, que solo va al registro y a la auditoría.
 type SAMLRejection struct {
-	Reason string
+	Reason string // en español: registro y auditoría; la web usa Mensaje
 	Err    error
+	say    func(context.Context) string
+}
+
+// Mensaje es Reason en el idioma de ctx.
+func (r *SAMLRejection) Mensaje(ctx context.Context) string {
+	if r.say == nil {
+		return r.Reason
+	}
+	return r.say(ctx)
 }
 
 func (r *SAMLRejection) Error() string {
@@ -76,7 +89,35 @@ func (r *SAMLRejection) Error() string {
 }
 func (r *SAMLRejection) Unwrap() error { return r.Err }
 
-func reject(reason string, err error) *SAMLRejection { return &SAMLRejection{Reason: reason, Err: err} }
+func reject(say func(context.Context) string, err error) *SAMLRejection {
+	return &SAMLRejection{Reason: say(idioma.Con(context.Background(), "es")), Err: err, say: say}
+}
+
+// errDato es un error con datos dicho en los dos idiomas: Error va en español (registro y API) y Mensaje en el de ctx.
+type errDato struct {
+	say   func(context.Context) string
+	cause error
+}
+
+func (e *errDato) Error() string { return e.Mensaje(idioma.Con(context.Background(), "es")) }
+func (e *errDato) Unwrap() error { return e.cause }
+
+// Mensaje es el error en el idioma de ctx, con su causa técnica detrás si la tiene.
+func (e *errDato) Mensaje(ctx context.Context) string {
+	if e.cause != nil {
+		return e.say(ctx) + ": " + e.cause.Error()
+	}
+	return e.say(ctx)
+}
+
+// Mensaje es lo que hay que enseñar de un error de este paquete en el idioma de ctx.
+func Mensaje(ctx context.Context, err error) string {
+	var own interface{ Mensaje(context.Context) string }
+	if errors.As(err, &own) {
+		return own.Mensaje(ctx)
+	}
+	return idioma.Mensaje(ctx, err)
+}
 
 // SAMLResult es una respuesta ya verificada.
 type SAMLResult struct {
@@ -99,7 +140,7 @@ func (c SAMLConfig) provider(key *SPKey, skewed bool) (*saml2.SAMLServiceProvide
 		roots = append(roots, cert)
 	}
 	if len(roots) == 0 {
-		return nil, errors.New("la conexión no tiene certificados del proveedor")
+		return nil, idioma.NuevoError(textos.EnjambreAccesoSamlSinCertificados)
 	}
 	sp := &saml2.SAMLServiceProvider{
 		IdentityProviderSSOURL:      c.SSOURL,
@@ -152,7 +193,7 @@ type SAMLAuthRequest struct {
 // dirección, como pide el binding).
 func BuildSAMLRequest(cfg SAMLConfig, relayState string) (SAMLAuthRequest, error) {
 	if cfg.Key == nil {
-		return SAMLAuthRequest{}, errors.New("la conexión no tiene claves del SP")
+		return SAMLAuthRequest{}, idioma.NuevoError(textos.EnjambreAccesoSamlSinClaves)
 	}
 	sp, err := cfg.provider(cfg.Key, false)
 	if err != nil {
@@ -164,7 +205,7 @@ func BuildSAMLRequest(cfg SAMLConfig, relayState string) (SAMLAuthRequest, error
 	}
 	id := doc.Root().SelectAttrValue("ID", "")
 	if id == "" {
-		return SAMLAuthRequest{}, errors.New("la petición SAML no trae ID")
+		return SAMLAuthRequest{}, idioma.NuevoError(textos.EnjambreAccesoSamlPeticionSinID)
 	}
 	u, err := sp.BuildAuthURLRedirect(relayState, doc)
 	if err != nil {
@@ -188,26 +229,26 @@ func VerifySAMLResponse(cfg SAMLConfig, encoded, wantInResponseTo string) (*SAML
 	}, encoded)
 	switch {
 	case encoded == "":
-		return nil, reject("la respuesta del proveedor llegó vacía", nil)
+		return nil, reject(textos.EnjambreAccesoSamlVacia.T, nil)
 	case len(encoded) > maxSAMLResponse:
-		return nil, reject("la respuesta del proveedor es demasiado grande", nil)
+		return nil, reject(textos.EnjambreAccesoSamlGrande.T, nil)
 	}
 	raw, err := base64.StdEncoding.DecodeString(encoded)
 	if err != nil {
-		return nil, reject("la respuesta del proveedor no está en base64", err)
+		return nil, reject(textos.EnjambreAccesoSamlNoBase64.T, err)
 	}
 	// Por HTTP-POST el XML viaja sin comprimir. Exigirlo evita que gosaml2 pruebe a descomprimir lo que no es XML.
 	if t := strings.TrimLeft(string(raw[:min(len(raw), 8)]), "\xef\xbb\xbf \t\r\n"); !strings.HasPrefix(t, "<") {
-		return nil, reject("la respuesta del proveedor no es XML", nil)
+		return nil, reject(textos.EnjambreAccesoSamlNoXML.T, nil)
 	}
 	if err := rejectDTD(raw); err != nil {
-		return nil, reject("la respuesta del proveedor lleva un DTD o entidades", err)
+		return nil, reject(textos.EnjambreAccesoSamlDTD.T, err)
 	}
 	if sha1Alg.Match(raw) {
-		return nil, reject("la respuesta está firmada con SHA-1, que no se admite: pide al proveedor firmar con SHA-256", nil)
+		return nil, reject(textos.EnjambreAccesoSamlSha1.T, nil)
 	}
 	if cfg.Key == nil {
-		return nil, errors.New("la conexión no tiene claves del SP")
+		return nil, idioma.NuevoError(textos.EnjambreAccesoSamlSinClaves)
 	}
 
 	sp, err := cfg.provider(cfg.Key, true)
@@ -229,35 +270,36 @@ func VerifySAMLResponse(cfg SAMLConfig, encoded, wantInResponseTo string) (*SAML
 }
 
 // describeSAMLError traduce los fallos habituales de la librería a algo que un administrador pueda arreglar.
-func describeSAMLError(err error) string {
+func describeSAMLError(err error) func(context.Context) string {
 	var iv saml2.ErrInvalidValue
 	if errors.As(err, &iv) {
 		switch iv.Key {
 		case saml2.DestinationAttr:
-			return "el Destination de la respuesta no es la dirección de retorno (ACS) de jighub"
+			return textos.EnjambreAccesoSamlDestination.T
 		case saml2.RecipientAttr:
-			return "el Recipient de la aserción no es la dirección de retorno (ACS) de jighub"
+			return textos.EnjambreAccesoSamlRecipient.T
 		case saml2.IssuerTag:
-			return "el emisor de la respuesta no es el entityID configurado para el proveedor"
+			return textos.EnjambreAccesoSamlEmisorRespuesta.T
 		case saml2.StatusCodeTag:
-			return "el proveedor no autorizó la entrada (estado " + shortStatus(iv.Actual) + ")"
+			status := shortStatus(iv.Actual)
+			return func(ctx context.Context) string { return textos.EnjambreAccesoSamlSinAutorizar.T(ctx, status) }
 		case saml2.NotOnOrAfterAttr:
-			return "la aserción ya venció"
+			return textos.EnjambreAccesoSamlVencida.T
 		}
 	}
 	if errors.Is(err, dsig.ErrMissingSignature) {
-		return "la respuesta no está firmada"
+		return textos.EnjambreAccesoSamlSinFirma.T
 	}
 	msg := strings.ToLower(err.Error())
 	switch {
 	case strings.Contains(msg, "decrypt"):
-		return "no pude descifrar la aserción con el certificado del SP"
+		return textos.EnjambreAccesoSamlNoDescifra.T
 	case strings.Contains(msg, "certificate"):
-		return "la firma no corresponde a ninguno de los certificados del proveedor"
+		return textos.EnjambreAccesoSamlFirmaAjena.T
 	case strings.Contains(msg, "signature") || strings.Contains(msg, "digest"):
-		return "la firma de la respuesta no es válida"
+		return textos.EnjambreAccesoSamlFirmaMala.T
 	}
-	return "la respuesta del proveedor no es válida"
+	return textos.EnjambreAccesoSamlNoValida.T
 }
 
 func shortStatus(s string) string {
@@ -276,21 +318,21 @@ func checkSAMLResponse(cfg SAMLConfig, sp *saml2.SAMLServiceProvider, resp *type
 
 	// Destination: gosaml2 lo compara solo si viene; aquí es obligatorio.
 	if resp.Destination == "" {
-		return nil, reject("la respuesta no trae Destination", nil)
+		return nil, reject(textos.EnjambreAccesoSamlSinDestination.T, nil)
 	}
 	if len(resp.Assertions) != 1 || len(resp.EncryptedAssertions) != 0 {
-		return nil, reject("la respuesta debe traer exactamente una aserción", nil)
+		return nil, reject(textos.EnjambreAccesoSamlUnaAsercion.T, nil)
 	}
 	a := resp.Assertions[0]
 	// Algo firmado y validado: la respuesta entera o la aserción. gosaml2 ya descartó lo no firmado que viniera aparte.
 	if !resp.SignatureValidated && !a.SignatureValidated {
-		return nil, reject("ni la respuesta ni la aserción están firmadas", nil)
+		return nil, reject(textos.EnjambreAccesoSamlNadaFirmado.T, nil)
 	}
 	if a.ID == "" || len(a.ID) > 512 {
-		return nil, reject("la aserción no trae un ID válido", nil)
+		return nil, reject(textos.EnjambreAccesoSamlSinIDValido.T, nil)
 	}
 	if a.Subject == nil || a.Subject.SubjectConfirmation == nil || a.Subject.SubjectConfirmation.SubjectConfirmationData == nil {
-		return nil, reject("la aserción no trae confirmación del sujeto", nil)
+		return nil, reject(textos.EnjambreAccesoSamlSinConfirmacion.T, nil)
 	}
 	scd := a.Subject.SubjectConfirmation.SubjectConfirmationData
 	// gosaml2 ya comprobó el método (bearer), el Recipient y el vencimiento de la confirmación.
@@ -299,40 +341,40 @@ func checkSAMLResponse(cfg SAMLConfig, sp *saml2.SAMLServiceProvider, resp *type
 	// (dentro de la aserción firmada); el de la respuesta solo cuenta si la respuesta lo está.
 	if want == "" {
 		if resp.InResponseTo != "" || scd.InResponseTo != "" {
-			return nil, reject("la respuesta contesta a una petición que jighub no hizo", nil)
+			return nil, reject(textos.EnjambreAccesoSamlNoPedida.T, nil)
 		}
 	} else {
 		bound := (resp.SignatureValidated && resp.InResponseTo == want) || scd.InResponseTo == want
 		conflict := (resp.InResponseTo != "" && resp.InResponseTo != want) || (scd.InResponseTo != "" && scd.InResponseTo != want)
 		if !bound || conflict {
-			return nil, reject("la respuesta no corresponde a la petición de entrada (InResponseTo)", nil)
+			return nil, reject(textos.EnjambreAccesoSamlInResponseTo.T, nil)
 		}
 	}
 
 	// Ventana de la aserción.
 	c := a.Conditions
 	if c == nil || c.NotBefore == "" || c.NotOnOrAfter == "" {
-		return nil, reject("la aserción no trae su ventana de validez (Conditions con NotBefore y NotOnOrAfter)", nil)
+		return nil, reject(textos.EnjambreAccesoSamlSinVentana.T, nil)
 	}
 	nb, err1 := time.Parse(time.RFC3339, c.NotBefore)
 	na, err2 := time.Parse(time.RFC3339, c.NotOnOrAfter)
 	if err1 != nil || err2 != nil {
-		return nil, reject("la ventana de validez de la aserción no se puede leer", nil)
+		return nil, reject(textos.EnjambreAccesoSamlVentanaIlegible.T, nil)
 	}
 	switch {
 	case now.Add(SAMLSkew).Before(nb):
-		return nil, reject("la aserción todavía no es válida (revisa el reloj del proveedor)", nil)
+		return nil, reject(textos.EnjambreAccesoSamlAunNo.T, nil)
 	case !now.Add(-SAMLSkew).Before(na):
-		return nil, reject("la aserción ya venció", nil)
+		return nil, reject(textos.EnjambreAccesoSamlVencida.T, nil)
 	case na.Sub(nb) > maxAssertionLife || na.After(now.Add(maxAssertionLife)):
-		return nil, reject("la aserción vale demasiado tiempo", nil)
+		return nil, reject(textos.EnjambreAccesoSamlDemasiadoLarga.T, nil)
 	}
 	if !a.IssueInstant.IsZero() && a.IssueInstant.After(now.Add(SAMLSkew)) {
-		return nil, reject("la aserción está fechada en el futuro (revisa el reloj del proveedor)", nil)
+		return nil, reject(textos.EnjambreAccesoSamlFutura.T, nil)
 	}
 	// Audiencia: al menos una restricción y todas nombran al SP.
 	if len(c.AudienceRestrictions) == 0 {
-		return nil, reject("la aserción no restringe su audiencia", nil)
+		return nil, reject(textos.EnjambreAccesoSamlSinAudiencia.T, nil)
 	}
 	for _, ar := range c.AudienceRestrictions {
 		ok := false
@@ -342,27 +384,27 @@ func checkSAMLResponse(cfg SAMLConfig, sp *saml2.SAMLServiceProvider, resp *type
 			}
 		}
 		if !ok {
-			return nil, reject("la audiencia de la aserción no es el entityID de jighub para esta organización", nil)
+			return nil, reject(textos.EnjambreAccesoSamlAudiencia.T, nil)
 		}
 	}
 	if st := a.AuthnStatement; st != nil && st.AuthnInstant != nil && st.AuthnInstant.After(now.Add(SAMLSkew)) {
-		return nil, reject("la autenticación de la aserción está fechada en el futuro", nil)
+		return nil, reject(textos.EnjambreAccesoSamlAutenticacionFutura.T, nil)
 	}
 	if a.Issuer == nil || strings.TrimSpace(a.Issuer.Value) != cfg.IDPEntityID {
-		return nil, reject("el emisor de la aserción no es el entityID configurado para el proveedor", nil)
+		return nil, reject(textos.EnjambreAccesoSamlEmisorAsercion.T, nil)
 	}
 
 	// Identidad.
 	if a.Subject.NameID == nil || strings.TrimSpace(a.Subject.NameID.Value) == "" {
-		return nil, reject("la aserción no trae NameID", nil)
+		return nil, reject(textos.EnjambreAccesoSamlSinNameID.T, nil)
 	}
 	nid := a.Subject.NameID
 	if nid.Format == saml2.NameIdFormatTransient {
-		return nil, reject("el proveedor manda un NameID transitorio, que cambia en cada entrada: configúralo como persistente o como correo", nil)
+		return nil, reject(textos.EnjambreAccesoSamlTransitorio.T, nil)
 	}
 	subject := strings.TrimSpace(nid.Value)
 	if len(subject) > 512 {
-		return nil, reject("el NameID es demasiado largo", nil)
+		return nil, reject(textos.EnjambreAccesoSamlNameIDLargo.T, nil)
 	}
 	names := attrIndex(&a)
 	email := firstAttr(names, cfg.AttrEmail, emailAttrs)

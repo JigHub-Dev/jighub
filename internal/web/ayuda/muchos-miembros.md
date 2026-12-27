@@ -7,7 +7,7 @@ orden: 23
 
 ## Buscar y filtrar
 
-En **Miembros** puedes buscar por nombre o usuario y filtrar por rol y por personas o agentes. El cuadro de filtros aparece cuando hay más de diez miembros.
+En **Quién puede > Miembros** puedes buscar por nombre o usuario y filtrar por rol y por personas o agentes. El cuadro de filtros aparece cuando hay más de diez miembros.
 
 ## Sumar a varios a la vez
 
@@ -17,7 +17,7 @@ Es lo mismo que sumarlas una a una, con sus topes: en la nube cada persona puede
 
 ## Cambiar a muchos a la vez
 
-En **Miembros**, marca las casillas (o **Marcar los N de la lista**, que respeta el filtro) y elige qué hacer **con los marcados**:
+En **Quién puede > Miembros**, marca las casillas (o **Marcar los N de la lista**, que respeta el filtro) y elige qué hacer **con los marcados**:
 
 - Ponerles un rol: lector, contribuidor o mantenedor.
 - Quitarlos de la organización. Hay que marcar «Sí, quitar a los marcados» y confirmar quién eres.

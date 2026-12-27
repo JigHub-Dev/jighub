@@ -1022,6 +1022,27 @@ type AutoMergeOut struct {
 	FixesNote string     `json:"fixes_note,omitempty"`
 }
 
+// AutoRequest es el esquema `AutoRequest` de la API.
+type AutoRequest struct {
+	Change        int64           `json:"change"`
+	Title         string          `json:"title"`
+	Human         string          `json:"human,omitempty"`
+	FirstAt       time.Time       `json:"first_at"`
+	LastAt        time.Time       `json:"last_at"`
+	Changes       []RequestChange `json:"changes"`
+	ChangesTotal  int64           `json:"changes_total"`
+	ChangesUnseen int64           `json:"changes_unseen"`
+	Left          []RequestFile   `json:"left"`
+}
+
+// AutoRequests es el esquema `AutoRequests` de la API.
+type AutoRequests struct {
+	Requests   []AutoRequest `json:"requests"`
+	More       bool          `json:"more"`
+	Truncated  bool          `json:"truncated"`
+	Incomplete []string      `json:"incomplete"`
+}
+
 // Autolink es el esquema `Autolink` de la API.
 type Autolink struct {
 	ID          string `json:"id"`
@@ -1043,9 +1064,6 @@ type Automation struct {
 	Label              string     `json:"label,omitempty"`
 	Days               int64      `json:"days,omitempty"`
 	Assignee           string     `json:"assignee,omitempty"`
-	Board              int64      `json:"board,omitempty"`
-	Field              string     `json:"field,omitempty"`
-	Option             string     `json:"option,omitempty"`
 	Description        string     `json:"description"`
 	Enabled            bool       `json:"enabled"`
 	DisabledReason     string     `json:"disabled_reason,omitempty"`
@@ -1068,9 +1086,6 @@ type AutomationInput struct {
 	Label    string `json:"label,omitempty"`
 	Days     int64  `json:"days,omitempty"`
 	Assignee string `json:"assignee,omitempty"`
-	Board    int64  `json:"board,omitempty"`
-	Field    string `json:"field,omitempty"`
-	Option   string `json:"option,omitempty"`
 	AddLabel string `json:"add_label,omitempty"`
 	Priority string `json:"priority,omitempty"`
 }
@@ -1233,331 +1248,6 @@ type BlockedAccount struct {
 	DisplayName string    `json:"display_name"`
 	Kind        string    `json:"kind"`
 	BlockedAt   time.Time `json:"blocked_at"`
-}
-
-// Board es el esquema `Board` de la API.
-type Board struct {
-	Number           int64     `json:"number"`
-	Title            string    `json:"title"`
-	Description      string    `json:"description"`
-	TextVersion      string    `json:"text_version"`
-	Visibility       string    `json:"visibility"`
-	Closed           bool      `json:"closed"`
-	ArchiveAfterDays int64     `json:"archive_after_days"`
-	Items            *int64    `json:"items,omitempty"`
-	CreatedBy        string    `json:"created_by"`
-	CreatedAt        time.Time `json:"created_at"`
-	UpdatedAt        time.Time `json:"updated_at"`
-	URL              string    `json:"url"`
-}
-
-// BoardArchived es el esquema `BoardArchived` de la API.
-type BoardArchived struct {
-	ID         string    `json:"id"`
-	Project    string    `json:"project"`
-	Number     int64     `json:"number"`
-	Title      string    `json:"title"`
-	ArchivedAt time.Time `json:"archived_at"`
-}
-
-// BoardBulkFail es el esquema `BoardBulkFail` de la API.
-type BoardBulkFail struct {
-	Item  string `json:"item"`
-	Ref   string `json:"ref"`
-	Error string `json:"error"`
-}
-
-// BoardBulkInput es el esquema `BoardBulkInput` de la API.
-type BoardBulkInput struct {
-	Items  []string `json:"items"`
-	Action string   `json:"action"`
-	Field  string   `json:"field,omitempty"`
-	Value  string   `json:"value,omitempty"`
-	DryRun bool     `json:"dry_run,omitempty"`
-}
-
-// BoardBulkOut es el esquema `BoardBulkOut` de la API.
-type BoardBulkOut struct {
-	Changed   int64           `json:"changed"`
-	Unchanged int64           `json:"unchanged"`
-	Failed    []BoardBulkFail `json:"failed"`
-	DryRun    bool            `json:"dry_run,omitempty"`
-	Closes    []string        `json:"closes,omitempty"`
-}
-
-// BoardConvertInput es el esquema `BoardConvertInput` de la API.
-type BoardConvertInput struct {
-	Project string `json:"project"`
-}
-
-// BoardCopyInput es el esquema `BoardCopyInput` de la API.
-type BoardCopyInput struct {
-	Title  string `json:"title,omitempty"`
-	Drafts bool   `json:"drafts,omitempty"`
-	Issues bool   `json:"issues,omitempty"`
-}
-
-// BoardCreateInput es el esquema `BoardCreateInput` de la API.
-type BoardCreateInput struct {
-	Title       string `json:"title"`
-	Description string `json:"description,omitempty"`
-	Visibility  string `json:"visibility,omitempty"`
-}
-
-// BoardDefaultViewInput es el esquema `BoardDefaultViewInput` de la API.
-type BoardDefaultViewInput struct {
-	View string `json:"view"`
-}
-
-// BoardDetail es el esquema `BoardDetail` de la API.
-type BoardDetail struct {
-	Number           int64        `json:"number"`
-	Title            string       `json:"title"`
-	Description      string       `json:"description"`
-	TextVersion      string       `json:"text_version"`
-	Visibility       string       `json:"visibility"`
-	Closed           bool         `json:"closed"`
-	ArchiveAfterDays int64        `json:"archive_after_days"`
-	Items            *int64       `json:"items,omitempty"`
-	CreatedBy        string       `json:"created_by"`
-	CreatedAt        time.Time    `json:"created_at"`
-	UpdatedAt        time.Time    `json:"updated_at"`
-	URL              string       `json:"url"`
-	Fields           []BoardField `json:"fields"`
-	Views            []View       `json:"views"`
-	Rules            []Rule       `json:"rules"`
-	TotalItems       int64        `json:"total_items"`
-	ClosedItems      int64        `json:"closed_items"`
-	HiddenItems      int64        `json:"hidden_items"`
-	BuiltinFields    []string     `json:"builtin_fields"`
-}
-
-// BoardDraftInput es el esquema `BoardDraftInput` de la API.
-type BoardDraftInput struct {
-	Title string `json:"title"`
-	Body  string `json:"body,omitempty"`
-}
-
-// BoardDraftPatchInput es el esquema `BoardDraftPatchInput` de la API.
-type BoardDraftPatchInput struct {
-	Title *string `json:"title,omitempty"`
-	Body  *string `json:"body,omitempty"`
-}
-
-// BoardField es el esquema `BoardField` de la API.
-type BoardField struct {
-	ID         string        `json:"id"`
-	Name       string        `json:"name"`
-	Kind       string        `json:"kind"`
-	Options    []FieldOption `json:"options,omitempty"`
-	Iterations []Iteration   `json:"iterations,omitempty"`
-	Progress   []Progress    `json:"progress,omitempty"`
-	URL        string        `json:"url,omitempty"`
-}
-
-// BoardFieldInput es el esquema `BoardFieldInput` de la API.
-type BoardFieldInput struct {
-	Name     string   `json:"name"`
-	Kind     string   `json:"kind"`
-	Options  []string `json:"options,omitempty"`
-	StartsOn string   `json:"starts_on,omitempty"`
-	Days     int64    `json:"days,omitempty"`
-	Count    int64    `json:"count,omitempty"`
-}
-
-// BoardFieldRenameInput es el esquema `BoardFieldRenameInput` de la API.
-type BoardFieldRenameInput struct {
-	Name string `json:"name"`
-}
-
-// BoardFieldsOut es el esquema `BoardFieldsOut` de la API.
-type BoardFieldsOut struct {
-	Data []BoardField `json:"data"`
-}
-
-// BoardIssue es el esquema `BoardIssue` de la API.
-type BoardIssue struct {
-	Project        string     `json:"project"`
-	Number         int64      `json:"number"`
-	State          string     `json:"state"`
-	StateReason    string     `json:"state_reason,omitempty"`
-	Kind           string     `json:"kind"`
-	Type           string     `json:"type,omitempty"`
-	Estimate       string     `json:"estimate,omitempty"`
-	EstimatePoints *int64     `json:"estimate_points,omitempty"`
-	Status         string     `json:"status,omitempty"`
-	Milestone      string     `json:"milestone,omitempty"`
-	Assignees      []Assignee `json:"assignees"`
-	Labels         []Label    `json:"labels"`
-	URL            string     `json:"url"`
-}
-
-// BoardItem es el esquema `BoardItem` de la API.
-type BoardItem struct {
-	ID      string           `json:"id"`
-	Type    string           `json:"type"`
-	Title   string           `json:"title"`
-	Body    string           `json:"body,omitempty"`
-	Issue   *BoardIssue      `json:"issue,omitempty"`
-	Values  map[string]Value `json:"values"`
-	AddedBy string           `json:"added_by"`
-	AddedAt time.Time        `json:"added_at"`
-	URL     string           `json:"url,omitempty"`
-}
-
-// BoardItemInput es el esquema `BoardItemInput` de la API.
-type BoardItemInput struct {
-	Issue  string           `json:"issue,omitempty"`
-	Draft  *BoardDraftInput `json:"draft,omitempty"`
-	Values map[string]any   `json:"values,omitempty"`
-}
-
-// BoardIterationPatchInput es el esquema `BoardIterationPatchInput` de la API.
-type BoardIterationPatchInput struct {
-	Title    *string `json:"title,omitempty"`
-	StartsOn *string `json:"starts_on,omitempty"`
-	Days     *int64  `json:"days,omitempty"`
-}
-
-// BoardIterationsInput es el esquema `BoardIterationsInput` de la API.
-type BoardIterationsInput struct {
-	Count int64 `json:"count,omitempty"`
-}
-
-// BoardIterationsOut es el esquema `BoardIterationsOut` de la API.
-type BoardIterationsOut struct {
-	Data []Iteration `json:"data"`
-}
-
-// BoardLimitsInput es el esquema `BoardLimitsInput` de la API.
-type BoardLimitsInput struct {
-	Limits map[string]*int64 `json:"limits"`
-}
-
-// BoardMatchInput es el esquema `BoardMatchInput` de la API.
-type BoardMatchInput struct {
-	Project string `json:"project"`
-	Query   string `json:"query"`
-	DryRun  bool   `json:"dry_run,omitempty"`
-}
-
-// BoardMatchOut es el esquema `BoardMatchOut` de la API.
-type BoardMatchOut struct {
-	Added     int64   `json:"added"`
-	Already   int64   `json:"already"`
-	Remaining int64   `json:"remaining"`
-	DryRun    bool    `json:"dry_run,omitempty"`
-	Numbers   []int64 `json:"numbers,omitempty"`
-}
-
-// BoardMyViewInput es el esquema `BoardMyViewInput` de la API.
-type BoardMyViewInput struct {
-	Name    string   `json:"name"`
-	Layout  string   `json:"layout"`
-	Filter  string   `json:"filter,omitempty"`
-	Sort    string   `json:"sort,omitempty"`
-	Desc    bool     `json:"desc,omitempty"`
-	Group   string   `json:"group,omitempty"`
-	Columns []string `json:"columns,omitempty"`
-	Field   string   `json:"field,omitempty"`
-	Dates   string   `json:"dates,omitempty"`
-	Start   string   `json:"start,omitempty"`
-	Scale   string   `json:"scale,omitempty"`
-}
-
-// BoardMyViewPatch es el esquema `BoardMyViewPatch` de la API.
-type BoardMyViewPatch struct {
-	Name    *string  `json:"name,omitempty"`
-	Filter  *string  `json:"filter,omitempty"`
-	Sort    *string  `json:"sort,omitempty"`
-	Desc    *bool    `json:"desc,omitempty"`
-	Group   *string  `json:"group,omitempty"`
-	Columns []string `json:"columns"`
-	Field   *string  `json:"field,omitempty"`
-	Dates   *string  `json:"dates,omitempty"`
-	Start   *string  `json:"start,omitempty"`
-	Scale   *string  `json:"scale,omitempty"`
-}
-
-// BoardOptionInput es el esquema `BoardOptionInput` de la API.
-type BoardOptionInput struct {
-	Name        string `json:"name"`
-	Color       string `json:"color,omitempty"`
-	Description string `json:"description,omitempty"`
-}
-
-// BoardOptionPatchInput es el esquema `BoardOptionPatchInput` de la API.
-type BoardOptionPatchInput struct {
-	Name        *string `json:"name,omitempty"`
-	Color       *string `json:"color,omitempty"`
-	Description *string `json:"description,omitempty"`
-	ClosesIssue *bool   `json:"closes_issue,omitempty"`
-}
-
-// BoardPatchInput es el esquema `BoardPatchInput` de la API.
-type BoardPatchInput struct {
-	Title            *string `json:"title,omitempty"`
-	Description      *string `json:"description,omitempty"`
-	Visibility       *string `json:"visibility,omitempty"`
-	Closed           *bool   `json:"closed,omitempty"`
-	ArchiveAfterDays *int64  `json:"archive_after_days,omitempty"`
-	TextVersion      *string `json:"text_version,omitempty"`
-}
-
-// BoardPositionInput es el esquema `BoardPositionInput` de la API.
-type BoardPositionInput struct {
-	Before string `json:"before,omitempty"`
-	After  string `json:"after,omitempty"`
-}
-
-// BoardRolloverInput es el esquema `BoardRolloverInput` de la API.
-type BoardRolloverInput struct {
-	To string `json:"to,omitempty"`
-}
-
-// BoardRolloverOut es el esquema `BoardRolloverOut` de la API.
-type BoardRolloverOut struct {
-	Moved int64     `json:"moved"`
-	To    Iteration `json:"to"`
-}
-
-// BoardRuleInput es el esquema `BoardRuleInput` de la API.
-type BoardRuleInput struct {
-	Field  string `json:"field"`
-	Option string `json:"option"`
-}
-
-// BoardStatus es el esquema `BoardStatus` de la API.
-type BoardStatus struct {
-	ID         string    `json:"id"`
-	Status     string    `json:"status"`
-	Body       string    `json:"body"`
-	StartsOn   *string   `json:"starts_on"`
-	TargetOn   *string   `json:"target_on"`
-	Author     string    `json:"author"`
-	AuthorKind string    `json:"author_kind"`
-	CreatedAt  time.Time `json:"created_at"`
-	URL        string    `json:"url,omitempty"`
-}
-
-// BoardStatusInput es el esquema `BoardStatusInput` de la API.
-type BoardStatusInput struct {
-	Status   string `json:"status"`
-	Body     string `json:"body,omitempty"`
-	StartsOn string `json:"starts_on,omitempty"`
-	TargetOn string `json:"target_on,omitempty"`
-}
-
-// BoardStatusList es el esquema `BoardStatusList` de la API.
-type BoardStatusList struct {
-	Data       []BoardStatus `json:"data"`
-	Truncated  bool          `json:"truncated,omitempty"`
-	NextCursor *string       `json:"next_cursor,omitempty"`
-}
-
-// BoardValueInput es el esquema `BoardValueInput` de la API.
-type BoardValueInput struct {
-	Value any `json:"value"`
 }
 
 // Breaking es el esquema `Breaking` de la API.
@@ -1867,61 +1557,6 @@ type ChangedFile struct {
 	Size int64  `json:"size"`
 }
 
-// ChartBurnup es el esquema `ChartBurnup` de la API.
-type ChartBurnup struct {
-	ID             string     `json:"id"`
-	Title          string     `json:"title"`
-	Total          int64      `json:"total"`
-	ClosedAfterEnd int64      `json:"closed_after_end"`
-	Days           []ChartDay `json:"days"`
-}
-
-// ChartDay es el esquema `ChartDay` de la API.
-type ChartDay struct {
-	Date  string `json:"date"`
-	Done  int64  `json:"done"`
-	Total int64  `json:"total"`
-}
-
-// ChartIteration es el esquema `ChartIteration` de la API.
-type ChartIteration struct {
-	ID         string  `json:"id"`
-	Title      string  `json:"title"`
-	StartsOn   string  `json:"starts_on"`
-	EndsOn     string  `json:"ends_on"`
-	Current    bool    `json:"current"`
-	Total      int64   `json:"total"`
-	Closed     int64   `json:"closed"`
-	Points     float64 `json:"points,omitempty"`
-	PointsDone float64 `json:"points_done,omitempty"`
-}
-
-// ChartRow es el esquema `ChartRow` de la API.
-type ChartRow struct {
-	Label      string  `json:"label"`
-	Open       int64   `json:"open"`
-	Closed     int64   `json:"closed"`
-	Total      int64   `json:"total"`
-	Points     float64 `json:"points,omitempty"`
-	PointsDone float64 `json:"points_done,omitempty"`
-}
-
-// Charts es el esquema `Charts` de la API.
-type Charts struct {
-	By                string           `json:"by"`
-	Label             string           `json:"label"`
-	Rows              []ChartRow       `json:"rows"`
-	FoldedGroups      int64            `json:"folded_groups"`
-	TotalItems        int64            `json:"total_items"`
-	ClosedItems       int64            `json:"closed_items"`
-	PointsName        string           `json:"points_name,omitempty"`
-	TotalPoints       float64          `json:"total_points,omitempty"`
-	PointsDone        float64          `json:"points_done,omitempty"`
-	Iterations        []ChartIteration `json:"iterations"`
-	OmittedIterations int64            `json:"omitted_iterations"`
-	Burnup            *ChartBurnup     `json:"burnup,omitempty"`
-}
-
 // Check es el esquema `Check` de la API.
 type Check struct {
 	Name       string    `json:"name"`
@@ -2127,6 +1762,32 @@ type CodeWatchInput struct {
 // CodeWatchList es el esquema `CodeWatchList` de la API.
 type CodeWatchList struct {
 	Watches []CodeWatch `json:"watches"`
+}
+
+// CodeWhy es el esquema `CodeWhy` de la API.
+type CodeWhy struct {
+	Path          string          `json:"path"`
+	FromLine      int64           `json:"from_line,omitempty"`
+	ToLine        int64           `json:"to_line,omitempty"`
+	Symbol        string          `json:"symbol,omitempty"`
+	At            string          `json:"at"`
+	Sources       []CodeWhySource `json:"sources"`
+	Partial       []string        `json:"partial"`
+	UntrustedText string          `json:"untrusted_text"`
+}
+
+// CodeWhySource es el esquema `CodeWhySource` de la API.
+type CodeWhySource struct {
+	Kind     string     `json:"kind"`
+	Relation string     `json:"relation"`
+	Ref      string     `json:"ref"`
+	Title    string     `json:"title"`
+	Text     string     `json:"text,omitempty"`
+	Author   string     `json:"author,omitempty"`
+	Date     *time.Time `json:"date,omitempty"`
+	FromLine int64      `json:"from_line,omitempty"`
+	ToLine   int64      `json:"to_line,omitempty"`
+	URL      string     `json:"url"`
 }
 
 // CodeownersCheck es el esquema `CodeownersCheck` de la API.
@@ -3574,7 +3235,6 @@ type ExploreProject struct {
 	URL         string     `json:"url"`
 	Week        *Week      `json:"week,omitempty"`
 	HelpWanted  int64      `json:"help_wanted,omitempty"`
-	Reasons     []string   `json:"reasons,omitempty"`
 }
 
 // Exposed es el esquema `Exposed` de la API.
@@ -3626,16 +3286,6 @@ type ExternalDefinitions struct {
 	Searched    int64                `json:"searched"`
 	Stopped     string               `json:"stopped,omitempty"`
 	Next        string               `json:"next,omitempty"`
-}
-
-// FieldOption es el esquema `FieldOption` de la API.
-type FieldOption struct {
-	ID          string `json:"id"`
-	Name        string `json:"name"`
-	Color       string `json:"color"`
-	Description string `json:"description,omitempty"`
-	Limit       int64  `json:"limit,omitempty"`
-	ClosesIssue bool   `json:"closes_issue,omitempty"`
 }
 
 // File es el esquema `File` de la API.
@@ -3773,29 +3423,6 @@ type FollowedDiscussionTopic struct {
 	Name string `json:"name"`
 }
 
-// FollowedItem es el esquema `FollowedItem` de la API.
-type FollowedItem struct {
-	Type        string    `json:"type"`
-	At          time.Time `json:"at"`
-	Project     string    `json:"project"`
-	Via         string    `json:"via"`
-	Task        string    `json:"task,omitempty"`
-	Motive      string    `json:"motive,omitempty"`
-	Changes     int64     `json:"changes,omitempty"`
-	Reverted    int64     `json:"reverted,omitempty"`
-	Agents      []string  `json:"agents,omitempty"`
-	Change      int64     `json:"change,omitempty"`
-	Topic       string    `json:"topic,omitempty"`
-	Title       string    `json:"title,omitempty"`
-	Number      int64     `json:"number,omitempty"`
-	Tag         string    `json:"tag,omitempty"`
-	Prerelease  bool      `json:"prerelease,omitempty"`
-	Actor       string    `json:"actor,omitempty"`
-	Responsible string    `json:"responsible,omitempty"`
-	Stars       int64     `json:"stars,omitempty"`
-	URL         string    `json:"url"`
-}
-
 // FollowedTopic es el esquema `FollowedTopic` de la API.
 type FollowedTopic struct {
 	Topic     string `json:"topic"`
@@ -3857,67 +3484,6 @@ type FormerNames struct {
 	Tx        int64        `json:"tx"`
 	Names     []FormerName `json:"names"`
 	Truncated bool         `json:"truncated,omitempty"`
-}
-
-// Fragment es el esquema `Fragment` de la API.
-type Fragment struct {
-	Key         string         `json:"key"`
-	URL         string         `json:"url"`
-	Description string         `json:"description"`
-	Visibility  string         `json:"visibility"`
-	Owner       string         `json:"owner"`
-	CreatedBy   string         `json:"created_by"`
-	Agent       bool           `json:"agent"`
-	Revision    int64          `json:"revision"`
-	CopiedFrom  string         `json:"copied_from,omitempty"`
-	OriginalURL string         `json:"original_url,omitempty"`
-	Hidden      bool           `json:"hidden,omitempty"`
-	CreatedAt   time.Time      `json:"created_at"`
-	UpdatedAt   time.Time      `json:"updated_at"`
-	Files       []FragmentFile `json:"files"`
-}
-
-// FragmentComment es el esquema `FragmentComment` de la API.
-type FragmentComment struct {
-	ID        string    `json:"id"`
-	Author    string    `json:"author"`
-	Agent     bool      `json:"agent"`
-	Body      string    `json:"body"`
-	Hidden    bool      `json:"hidden,omitempty"`
-	CreatedAt time.Time `json:"created_at"`
-	URL       string    `json:"url,omitempty"`
-}
-
-// FragmentFile es el esquema `FragmentFile` de la API.
-type FragmentFile struct {
-	Name    string `json:"name"`
-	Size    int64  `json:"size,omitempty"`
-	Content string `json:"content,omitempty"`
-	RawURL  string `json:"raw_url,omitempty"`
-}
-
-// FragmentFileInput es el esquema `FragmentFileInput` de la API.
-type FragmentFileInput struct {
-	Name    string `json:"name,omitempty"`
-	Content string `json:"content"`
-}
-
-// FragmentInput es el esquema `FragmentInput` de la API.
-type FragmentInput struct {
-	Description  *string             `json:"description,omitempty"`
-	Visibility   *string             `json:"visibility,omitempty"`
-	Files        []FragmentFileInput `json:"files,omitempty"`
-	BaseRevision int64               `json:"base_revision,omitempty"`
-}
-
-// FragmentVersion es el esquema `FragmentVersion` de la API.
-type FragmentVersion struct {
-	Revision    int64          `json:"revision"`
-	Description string         `json:"description"`
-	By          string         `json:"by"`
-	Bytes       int64          `json:"bytes"`
-	CreatedAt   time.Time      `json:"created_at"`
-	Files       []FragmentFile `json:"files,omitempty"`
 }
 
 // Freeze es el esquema `Freeze` de la API.
@@ -5243,22 +4809,6 @@ type Issue struct {
 	Queue            *QueueItem        `json:"queue,omitempty"`
 }
 
-// IssueBoard es el esquema `IssueBoard` de la API.
-type IssueBoard struct {
-	Board      int64        `json:"board"`
-	Title      string       `json:"title"`
-	HiddenText bool         `json:"hidden_text,omitempty"`
-	Closed     bool         `json:"closed"`
-	ItemID     string       `json:"item_id"`
-	Archived   bool         `json:"archived"`
-	Fields     []IssueField `json:"fields"`
-}
-
-// IssueBoardList es el esquema `IssueBoardList` de la API.
-type IssueBoardList struct {
-	Data []IssueBoard `json:"data"`
-}
-
 // IssueBulkFailure es el esquema `IssueBulkFailure` de la API.
 type IssueBulkFailure struct {
 	Number  int64  `json:"number"`
@@ -5403,12 +4953,6 @@ type IssueExport struct {
 	WithoutImages bool      `json:"without_images"`
 	Images        int64     `json:"images"`
 	ImagesLeft    int64     `json:"images_left"`
-}
-
-// IssueField es el esquema `IssueField` de la API.
-type IssueField struct {
-	Name  string `json:"name"`
-	Value string `json:"value"`
 }
 
 // IssueFilter es el esquema `IssueFilter` de la API.
@@ -5764,16 +5308,6 @@ type Item struct {
 	At            *time.Time `json:"at,omitempty"`
 }
 
-// Iteration es el esquema `Iteration` de la API.
-type Iteration struct {
-	ID       string `json:"id"`
-	Title    string `json:"title"`
-	StartsOn string `json:"starts_on"`
-	EndsOn   string `json:"ends_on"`
-	Days     int64  `json:"days"`
-	Limit    int64  `json:"limit,omitempty"`
-}
-
 // JigLink es el esquema `JigLink` de la API.
 type JigLink struct {
 	Agent  string `json:"agent"`
@@ -6032,8 +5566,6 @@ type LastDelivery struct {
 // LimitImpact es el esquema `LimitImpact` de la API.
 type LimitImpact struct {
 	Projects int64 `json:"projects"`
-	Boards   int64 `json:"boards"`
-	Snippets int64 `json:"snippets"`
 }
 
 // LimitInput es el esquema `LimitInput` de la API.
@@ -7579,11 +7111,30 @@ type PackageDetail struct {
 	Install       *PackageInstall  `json:"install,omitempty"`
 }
 
+// PackageFile es el esquema `PackageFile` de la API.
+type PackageFile struct {
+	File        string `json:"file"`
+	Size        int64  `json:"size"`
+	Sha256      string `json:"sha256"`
+	DownloadURL string `json:"download_url"`
+}
+
+// PackageFormat es el esquema `PackageFormat` de la API.
+type PackageFormat struct {
+	Format     string `json:"format"`
+	ConfigName string `json:"config_name,omitempty"`
+	Config     string `json:"config,omitempty"`
+	Publish    string `json:"publish"`
+	Install    string `json:"install"`
+}
+
 // PackageInstall es el esquema `PackageInstall` de la API.
 type PackageInstall struct {
-	Version string `json:"version"`
-	Npmrc   string `json:"npmrc,omitempty"`
-	Command string `json:"command"`
+	Version    string `json:"version"`
+	Npmrc      string `json:"npmrc,omitempty"`
+	ConfigName string `json:"config_name,omitempty"`
+	Config     string `json:"config,omitempty"`
+	Command    string `json:"command"`
 }
 
 // PackagePatch es el esquema `PackagePatch` de la API.
@@ -7593,19 +7144,20 @@ type PackagePatch struct {
 
 // PackageSetup es el esquema `PackageSetup` de la API.
 type PackageSetup struct {
-	Project           string `json:"project"`
-	PublishPermission string `json:"publish_permission"`
-	CanPublish        bool   `json:"can_publish"`
-	PublishBlocked    string `json:"publish_blocked,omitempty"`
-	Npmrc             string `json:"npmrc"`
-	PackageJSON       string `json:"package_json"`
-	NpmPublish        string `json:"npm_publish"`
-	NpmInstall        string `json:"npm_install"`
-	GenericPublish    string `json:"generic_publish"`
-	GenericDownload   string `json:"generic_download"`
-	CiCommand         string `json:"ci_command"`
-	CiNote            string `json:"ci_note"`
-	Limits            string `json:"limits"`
+	Project           string          `json:"project"`
+	PublishPermission string          `json:"publish_permission"`
+	CanPublish        bool            `json:"can_publish"`
+	PublishBlocked    string          `json:"publish_blocked,omitempty"`
+	Npmrc             string          `json:"npmrc"`
+	PackageJSON       string          `json:"package_json"`
+	NpmPublish        string          `json:"npm_publish"`
+	NpmInstall        string          `json:"npm_install"`
+	GenericPublish    string          `json:"generic_publish"`
+	GenericDownload   string          `json:"generic_download"`
+	CiCommand         string          `json:"ci_command"`
+	CiNote            string          `json:"ci_note"`
+	Limits            string          `json:"limits"`
+	Formats           []PackageFormat `json:"formats"`
 }
 
 // PackageTagInput es el esquema `PackageTagInput` de la API.
@@ -7615,19 +7167,20 @@ type PackageTagInput struct {
 
 // PackageVersion es el esquema `PackageVersion` de la API.
 type PackageVersion struct {
-	Version     string     `json:"version"`
-	Tx          int64      `json:"tx"`
-	TxDeclared  bool       `json:"tx_declared"`
-	Tags        []string   `json:"tags"`
-	PublishedBy string     `json:"published_by"`
-	PublishedAt time.Time  `json:"published_at"`
-	RetractedAt *time.Time `json:"retracted_at,omitempty"`
-	TrashedAt   *time.Time `json:"trashed_at,omitempty"`
-	Downloads   int64      `json:"downloads"`
-	File        string     `json:"file,omitempty"`
-	Size        int64      `json:"size,omitempty"`
-	Sha256      string     `json:"sha256,omitempty"`
-	DownloadURL string     `json:"download_url,omitempty"`
+	Version     string        `json:"version"`
+	Tx          int64         `json:"tx"`
+	TxDeclared  bool          `json:"tx_declared"`
+	Tags        []string      `json:"tags"`
+	PublishedBy string        `json:"published_by"`
+	PublishedAt time.Time     `json:"published_at"`
+	RetractedAt *time.Time    `json:"retracted_at,omitempty"`
+	TrashedAt   *time.Time    `json:"trashed_at,omitempty"`
+	Downloads   int64         `json:"downloads"`
+	File        string        `json:"file,omitempty"`
+	Size        int64         `json:"size,omitempty"`
+	Sha256      string        `json:"sha256,omitempty"`
+	DownloadURL string        `json:"download_url,omitempty"`
+	MoreFiles   []PackageFile `json:"more_files,omitempty"`
 }
 
 // PageSection es el esquema `PageSection` de la API.
@@ -8064,18 +7617,6 @@ type ProfileStats struct {
 	MergedProposals int64  `json:"merged_proposals"`
 }
 
-// Progress es el esquema `Progress` de la API.
-type Progress struct {
-	ID       string  `json:"id,omitempty"`
-	Title    string  `json:"title"`
-	Color    string  `json:"color,omitempty"`
-	StartsOn *string `json:"starts_on,omitempty"`
-	EndsOn   *string `json:"ends_on,omitempty"`
-	Total    int64   `json:"total"`
-	Closed   int64   `json:"closed"`
-	Percent  int64   `json:"percent"`
-}
-
 // ProgressInput es el esquema `ProgressInput` de la API.
 type ProgressInput struct {
 	Agent string `json:"agent,omitempty"`
@@ -8294,6 +7835,53 @@ type ProjectSpace struct {
 	Stale           bool        `json:"stale"`
 	CodeNotMeasured bool        `json:"code_not_measured"`
 	URL             string      `json:"url"`
+}
+
+// Proof es el esquema `Proof` de la API.
+type Proof struct {
+	State    string      `json:"state"`
+	Rev      int64       `json:"rev,omitempty"`
+	What     string      `json:"what,omitempty"`
+	TryURL   string      `json:"try_url,omitempty"`
+	Changes  []int64     `json:"changes,omitempty"`
+	Missing  []int64     `json:"missing,omitempty"`
+	Reverted []int64     `json:"reverted,omitempty"`
+	Shots    []ProofShot `json:"shots,omitempty"`
+	By       string      `json:"by,omitempty"`
+	Agent    *bool       `json:"agent,omitempty"`
+	At       *time.Time  `json:"at,omitempty"`
+}
+
+// ProofFile es el esquema `ProofFile` de la API.
+type ProofFile struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+	Rev  int64  `json:"rev"`
+	URL  string `json:"url,omitempty"`
+	Gone bool   `json:"gone,omitempty"`
+}
+
+// ProofInput es el esquema `ProofInput` de la API.
+type ProofInput struct {
+	What    string           `json:"what"`
+	TryURL  string           `json:"try_url,omitempty"`
+	Changes []int64          `json:"changes,omitempty"`
+	Shots   []ProofShotInput `json:"shots,omitempty"`
+}
+
+// ProofShot es el esquema `ProofShot` de la API.
+type ProofShot struct {
+	Caption string     `json:"caption"`
+	Before  *ProofFile `json:"before,omitempty"`
+	After   *ProofFile `json:"after,omitempty"`
+	Same    bool       `json:"same"`
+}
+
+// ProofShotInput es el esquema `ProofShotInput` de la API.
+type ProofShotInput struct {
+	Caption string `json:"caption,omitempty"`
+	Before  string `json:"before,omitempty"`
+	After   string `json:"after"`
 }
 
 // Prop es el esquema `Prop` de la API.
@@ -9968,6 +9556,194 @@ type ReportTask struct {
 	URL    string    `json:"url"`
 }
 
+// Request es el esquema `Request` de la API.
+type Request struct {
+	Number        int64             `json:"number"`
+	Title         string            `json:"title"`
+	HiddenText    bool              `json:"hidden_text,omitempty"`
+	Asked         string            `json:"asked"`
+	AskedBy       string            `json:"asked_by"`
+	URL           string            `json:"url"`
+	State         string            `json:"state"`
+	Status        string            `json:"status"`
+	CreatedAt     time.Time         `json:"created_at"`
+	LastMovedAt   *time.Time        `json:"last_moved_at"`
+	Counts        RequestCounts     `json:"counts"`
+	Tasks         []RequestTask     `json:"tasks"`
+	Changes       []RequestChange   `json:"changes"`
+	ChangesUnseen int64             `json:"changes_unseen"`
+	Member        bool              `json:"member"`
+	Working       []RequestWorker   `json:"working"`
+	Questions     []RequestQuestion `json:"questions"`
+	Spend         *RequestSpend     `json:"spend"`
+	Truncated     bool              `json:"truncated"`
+	Incomplete    []string          `json:"incomplete"`
+	Left          []RequestFile     `json:"left"`
+}
+
+// RequestChange es el esquema `RequestChange` de la API.
+type RequestChange struct {
+	Project            string       `json:"project,omitempty"`
+	Tx                 int64        `json:"tx"`
+	Agent              string       `json:"agent,omitempty"`
+	Human              string       `json:"human,omitempty"`
+	Motive             string       `json:"motive,omitempty"`
+	Task               string       `json:"task,omitempty"`
+	At                 time.Time    `json:"at"`
+	URL                string       `json:"url"`
+	Verification       string       `json:"verification"`
+	RevertedBy         int64        `json:"reverted_by,omitempty"`
+	Fixes              bool         `json:"fixes"`
+	Issues             []RequestRef `json:"issues"`
+	AlsoOutsideRequest bool         `json:"also_outside_request,omitempty"`
+	Seen               bool         `json:"seen"`
+}
+
+// RequestCounts es el esquema `RequestCounts` de la API.
+type RequestCounts struct {
+	Total         int64 `json:"total"`
+	Done          int64 `json:"done"`
+	InProgress    int64 `json:"in_progress"`
+	Stuck         int64 `json:"stuck"`
+	WaitingPerson int64 `json:"waiting_person"`
+	Pending       int64 `json:"pending"`
+	Discarded     int64 `json:"discarded"`
+}
+
+// RequestFile es el esquema `RequestFile` de la API.
+type RequestFile struct {
+	ID        string    `json:"id"`
+	Name      string    `json:"name"`
+	Kind      string    `json:"kind"`
+	Bytes     int64     `json:"bytes"`
+	Rev       int64     `json:"rev"`
+	By        string    `json:"by"`
+	Agent     bool      `json:"agent"`
+	Request   int64     `json:"request,omitempty"`
+	Change    int64     `json:"change,omitempty"`
+	UpdatedAt time.Time `json:"updated_at"`
+	URL       string    `json:"url"`
+}
+
+// RequestFileData es el esquema `RequestFileData` de la API.
+type RequestFileData struct {
+	ID            string               `json:"id"`
+	Name          string               `json:"name"`
+	Kind          string               `json:"kind"`
+	Bytes         int64                `json:"bytes"`
+	Rev           int64                `json:"rev"`
+	By            string               `json:"by"`
+	Agent         bool                 `json:"agent"`
+	Request       int64                `json:"request,omitempty"`
+	Change        int64                `json:"change,omitempty"`
+	UpdatedAt     time.Time            `json:"updated_at"`
+	URL           string               `json:"url"`
+	Text          string               `json:"text,omitempty"`
+	ContentBase64 string               `json:"content_base64,omitempty"`
+	Versions      []RequestFileVersion `json:"versions"`
+}
+
+// RequestFileInput es el esquema `RequestFileInput` de la API.
+type RequestFileInput struct {
+	Name          string  `json:"name"`
+	Text          *string `json:"text,omitempty"`
+	ContentBase64 *string `json:"content_base64,omitempty"`
+}
+
+// RequestFileSaved es el esquema `RequestFileSaved` de la API.
+type RequestFileSaved struct {
+	File   RequestFile `json:"file"`
+	Public bool        `json:"public"`
+	Note   string      `json:"note"`
+}
+
+// RequestFileVersion es el esquema `RequestFileVersion` de la API.
+type RequestFileVersion struct {
+	Rev   int64     `json:"rev"`
+	Bytes int64     `json:"bytes"`
+	By    string    `json:"by"`
+	At    time.Time `json:"at"`
+}
+
+// RequestFiles es el esquema `RequestFiles` de la API.
+type RequestFiles struct {
+	Files []RequestFile `json:"files"`
+}
+
+// RequestQuestion es el esquema `RequestQuestion` de la API.
+type RequestQuestion struct {
+	Project    string    `json:"project,omitempty"`
+	Number     int64     `json:"number"`
+	ID         string    `json:"id"`
+	Agent      string    `json:"agent"`
+	Text       string    `json:"text"`
+	HiddenText bool      `json:"hidden_text,omitempty"`
+	Options    []string  `json:"options,omitempty"`
+	Blocked    bool      `json:"blocked"`
+	CreatedAt  time.Time `json:"created_at"`
+}
+
+// RequestRef es el esquema `RequestRef` de la API.
+type RequestRef struct {
+	Project string `json:"project,omitempty"`
+	Number  int64  `json:"number"`
+}
+
+// RequestSeen es el esquema `RequestSeen` de la API.
+type RequestSeen struct {
+	Seen          int64            `json:"seen"`
+	Approved      int64            `json:"approved"`
+	NotApproved   []RequestSkipped `json:"not_approved"`
+	ChangesUnseen int64            `json:"changes_unseen"`
+}
+
+// RequestSeenChange es el esquema `RequestSeenChange` de la API.
+type RequestSeenChange struct {
+	Project string `json:"project,omitempty"`
+	Tx      int64  `json:"tx"`
+}
+
+// RequestSeenInput es el esquema `RequestSeenInput` de la API.
+type RequestSeenInput struct {
+	Changes []RequestSeenChange `json:"changes,omitempty"`
+}
+
+// RequestSkipped es el esquema `RequestSkipped` de la API.
+type RequestSkipped struct {
+	Project string `json:"project,omitempty"`
+	Tx      int64  `json:"tx"`
+	Reason  string `json:"reason"`
+}
+
+// RequestSpend es el esquema `RequestSpend` de la API.
+type RequestSpend struct {
+	Tokens               int64 `json:"tokens"`
+	ChangesWithoutTokens int64 `json:"changes_without_tokens"`
+}
+
+// RequestTask es el esquema `RequestTask` de la API.
+type RequestTask struct {
+	Project    string       `json:"project,omitempty"`
+	Number     int64        `json:"number"`
+	Title      string       `json:"title"`
+	HiddenText bool         `json:"hidden_text,omitempty"`
+	State      string       `json:"state"`
+	Why        string       `json:"why,omitempty"`
+	Agent      string       `json:"agent,omitempty"`
+	Line       string       `json:"line,omitempty"`
+	BlockedBy  []RequestRef `json:"blocked_by,omitempty"`
+}
+
+// RequestWorker es el esquema `RequestWorker` de la API.
+type RequestWorker struct {
+	Project string     `json:"project,omitempty"`
+	Number  int64      `json:"number"`
+	Agent   string     `json:"agent"`
+	Line    string     `json:"line,omitempty"`
+	Stuck   bool       `json:"stuck,omitempty"`
+	Since   *time.Time `json:"since"`
+}
+
 // ResolveInput es el esquema `ResolveInput` de la API.
 type ResolveInput struct {
 	Resolution string `json:"resolution,omitempty"`
@@ -10515,41 +10291,6 @@ type ReviewProposals struct {
 	TimeToFirstAgentReview ReviewWait `json:"time_to_first_agent_review"`
 }
 
-// ReviewQueue es el esquema `ReviewQueue` de la API.
-type ReviewQueue struct {
-	Items      []ReviewQueueItem `json:"items"`
-	Counts     map[string]int64  `json:"counts"`
-	Truncated  bool              `json:"truncated"`
-	Incomplete bool              `json:"incomplete"`
-}
-
-// ReviewQueueItem es el esquema `ReviewQueueItem` de la API.
-type ReviewQueueItem struct {
-	Kind            string     `json:"kind"`
-	Rank            int64      `json:"rank"`
-	Org             string     `json:"org"`
-	Project         string     `json:"project"`
-	Number          int64      `json:"number,omitempty"`
-	Change          int64      `json:"change,omitempty"`
-	Approval        string     `json:"approval,omitempty"`
-	Deployment      string     `json:"deployment,omitempty"`
-	Environment     string     `json:"environment,omitempty"`
-	Trunk           string     `json:"trunk,omitempty"`
-	Title           string     `json:"title,omitempty"`
-	Author          string     `json:"author,omitempty"`
-	RequestedBy     string     `json:"requested_by,omitempty"`
-	Note            string     `json:"note,omitempty"`
-	Since           *time.Time `json:"since,omitempty"`
-	Version         int64      `json:"version,omitempty"`
-	SeenVersion     int64      `json:"seen_version,omitempty"`
-	Draft           bool       `json:"draft,omitempty"`
-	URL             string     `json:"url"`
-	Findings        int64      `json:"findings,omitempty"`
-	SevereFindings  int64      `json:"severe_findings,omitempty"`
-	UnmetThresholds int64      `json:"unmet_thresholds,omitempty"`
-	FailedTests     int64      `json:"failed_tests,omitempty"`
-}
-
 // ReviewResult es el esquema `ReviewResult` de la API.
 type ReviewResult struct {
 	Key    string `json:"key"`
@@ -10726,13 +10467,6 @@ type RotatedToken struct {
 	Info  Token  `json:"info"`
 }
 
-// Rule es el esquema `Rule` de la API.
-type Rule struct {
-	Trigger string `json:"trigger"`
-	Field   string `json:"field"`
-	Option  string `json:"option"`
-}
-
 // RuleEvent es el esquema `RuleEvent` de la API.
 type RuleEvent struct {
 	At      time.Time      `json:"at"`
@@ -10859,52 +10593,6 @@ type SavedSearchInput struct {
 // SavedSearchList es el esquema `SavedSearchList` de la API.
 type SavedSearchList struct {
 	Searches []SavedSearch `json:"searches"`
-}
-
-// Schedule es el esquema `Schedule` de la API.
-type Schedule struct {
-	Items           []ScheduleItem      `json:"items"`
-	Milestones      []ScheduleMilestone `json:"milestones"`
-	TotalItems      int64               `json:"total_items"`
-	TotalMilestones int64               `json:"total_milestones"`
-	Truncated       bool                `json:"truncated"`
-}
-
-// ScheduleItem es el esquema `ScheduleItem` de la API.
-type ScheduleItem struct {
-	ID        string         `json:"id"`
-	Type      string         `json:"type"`
-	Title     string         `json:"title"`
-	Project   string         `json:"project,omitempty"`
-	Number    int64          `json:"number,omitempty"`
-	State     string         `json:"state,omitempty"`
-	URL       string         `json:"url,omitempty"`
-	StartsOn  *string        `json:"starts_on,omitempty"`
-	EndsOn    *string        `json:"ends_on,omitempty"`
-	From      string         `json:"from,omitempty"`
-	Iteration string         `json:"iteration,omitempty"`
-	Milestone string         `json:"milestone,omitempty"`
-	Late      bool           `json:"late"`
-	WaitsFor  []ScheduleWait `json:"waits_for"`
-}
-
-// ScheduleMilestone es el esquema `ScheduleMilestone` de la API.
-type ScheduleMilestone struct {
-	Project string `json:"project"`
-	Title   string `json:"title"`
-	DueOn   string `json:"due_on"`
-	Total   int64  `json:"total"`
-	Closed  int64  `json:"closed"`
-	Late    bool   `json:"late"`
-}
-
-// ScheduleWait es el esquema `ScheduleWait` de la API.
-type ScheduleWait struct {
-	Number       int64   `json:"number"`
-	EndsOn       *string `json:"ends_on,omitempty"`
-	EndsAfter    bool    `json:"ends_after"`
-	StartsBefore bool    `json:"starts_before"`
-	URL          string  `json:"url"`
 }
 
 // SearchEvolution es el esquema `SearchEvolution` de la API.
@@ -12471,45 +12159,6 @@ type ToMerge struct {
 	Items   []MergeNeed `json:"items"`
 }
 
-// Today es el esquema `Today` de la API.
-type Today struct {
-	Since              time.Time           `json:"since"`
-	Until              time.Time           `json:"until"`
-	Changes            int64               `json:"changes"`
-	Agents             []TodayAgent        `json:"agents"`
-	Reverts            []TodayRevert       `json:"reverts"`
-	Questions          []TodayQuestion     `json:"questions"`
-	Proposals          []TodayProposal     `json:"proposals"`
-	Pending            []TodayPending      `json:"pending"`
-	ToReview           []TodayReview       `json:"to_review"`
-	ToReviewTotal      int64               `json:"to_review_total"`
-	Truncated          bool                `json:"truncated"`
-	MoreQuestions      bool                `json:"more_questions"`
-	MoreProposals      bool                `json:"more_proposals"`
-	EmailFrequency     string              `json:"email_frequency"`
-	Announcements      []TodayAnnouncement `json:"announcements"`
-	MoreAnnouncements  bool                `json:"more_announcements"`
-	ProceededQuestions []TodayQuestion     `json:"proceeded_questions"`
-	MoreProceeded      bool                `json:"more_proceeded"`
-	Taken              []TodayTaken        `json:"taken"`
-}
-
-// TodayAgent es el esquema `TodayAgent` de la API.
-type TodayAgent struct {
-	Agent    string   `json:"agent"`
-	Changes  int64    `json:"changes"`
-	Reverted int64    `json:"reverted"`
-	Projects []string `json:"projects"`
-}
-
-// TodayAnnouncement es el esquema `TodayAnnouncement` de la API.
-type TodayAnnouncement struct {
-	Project     string    `json:"project"`
-	Number      int64     `json:"number"`
-	Title       string    `json:"title"`
-	PublishedAt time.Time `json:"published_at"`
-}
-
 // TodayEmail es el esquema `TodayEmail` de la API.
 type TodayEmail struct {
 	Frequency   string   `json:"frequency"`
@@ -12526,64 +12175,6 @@ type TodayEmailInput struct {
 	Hour      *int64   `json:"hour,omitempty"`
 	Timezone  *string  `json:"timezone,omitempty"`
 	Projects  []string `json:"projects"`
-}
-
-// TodayPending es el esquema `TodayPending` de la API.
-type TodayPending struct {
-	Kind  string `json:"kind"`
-	Count int64  `json:"count"`
-}
-
-// TodayProposal es el esquema `TodayProposal` de la API.
-type TodayProposal struct {
-	Project   string    `json:"project"`
-	Number    int64     `json:"number"`
-	Title     string    `json:"title"`
-	Author    string    `json:"author"`
-	UpdatedAt time.Time `json:"updated_at"`
-	URL       string    `json:"url"`
-}
-
-// TodayQuestion es el esquema `TodayQuestion` de la API.
-type TodayQuestion struct {
-	ID         string    `json:"id"`
-	Project    string    `json:"project"`
-	Agent      string    `json:"agent"`
-	Question   string    `json:"question"`
-	Blocked    bool      `json:"blocked"`
-	AskedAt    time.Time `json:"asked_at"`
-	URL        string    `json:"url"`
-	IfNoAnswer string    `json:"if_no_answer,omitempty"`
-}
-
-// TodayRevert es el esquema `TodayRevert` de la API.
-type TodayRevert struct {
-	Project    string    `json:"project"`
-	Tx         int64     `json:"tx"`
-	RevertedTx int64     `json:"reverted_tx"`
-	Agent      string    `json:"agent"`
-	At         time.Time `json:"at"`
-	URL        string    `json:"url"`
-}
-
-// TodayReview es el esquema `TodayReview` de la API.
-type TodayReview struct {
-	Project  string `json:"project"`
-	Kind     string `json:"kind"`
-	Number   int64  `json:"number,omitempty"`
-	Change   int64  `json:"change,omitempty"`
-	Approval string `json:"approval,omitempty"`
-	Title    string `json:"title,omitempty"`
-}
-
-// TodayTaken es el esquema `TodayTaken` de la API.
-type TodayTaken struct {
-	Agent     string     `json:"agent"`
-	Project   string     `json:"project"`
-	Number    int64      `json:"number"`
-	Title     string     `json:"title"`
-	ExpiresAt *time.Time `json:"expires_at,omitempty"`
-	URL       string     `json:"url"`
 }
 
 // Token es el esquema `Token` de la API.
@@ -12744,6 +12335,23 @@ type Tree struct {
 	Entries []Entry `json:"entries"`
 	Total   *int64  `json:"total,omitempty"`
 	Next    *string `json:"next,omitempty"`
+}
+
+// Tried es el esquema `Tried` de la API.
+type Tried struct {
+	Attempts []TriedItem `json:"attempts"`
+}
+
+// TriedItem es el esquema `TriedItem` de la API.
+type TriedItem struct {
+	Kind   string     `json:"kind"`
+	Ref    string     `json:"ref"`
+	Title  string     `json:"title"`
+	Reason string     `json:"reason"`
+	Author string     `json:"author"`
+	Date   *time.Time `json:"date,omitempty"`
+	Paths  []string   `json:"paths"`
+	URL    string     `json:"url"`
 }
 
 // Trunk es el esquema `Trunk` de la API.
@@ -12921,6 +12529,91 @@ type UnderFile struct {
 	Symbols []string `json:"symbols,omitempty"`
 }
 
+// UndoElsewhere es el esquema `UndoElsewhere` de la API.
+type UndoElsewhere struct {
+	Project string  `json:"project"`
+	Txs     []int64 `json:"txs"`
+}
+
+// UndoInput es el esquema `UndoInput` de la API.
+type UndoInput struct {
+	Issue           int64   `json:"issue,omitempty"`
+	Task            string  `json:"task,omitempty"`
+	Omit            []int64 `json:"omit,omitempty"`
+	DryRun          bool    `json:"dry_run,omitempty"`
+	Motive          string  `json:"motive,omitempty"`
+	Seen            string  `json:"seen,omitempty"`
+	AllowMassDelete bool    `json:"allow_mass_delete,omitempty"`
+}
+
+// UndoListOut es el esquema `UndoListOut` de la API.
+type UndoListOut struct {
+	Undos []UndoOut `json:"undos"`
+}
+
+// UndoOther es el esquema `UndoOther` de la API.
+type UndoOther struct {
+	Tx     int64    `json:"tx"`
+	Agent  string   `json:"agent"`
+	Motive string   `json:"motive"`
+	Paths  []string `json:"paths"`
+}
+
+// UndoOut es el esquema `UndoOut` de la API.
+type UndoOut struct {
+	ID        string            `json:"id,omitempty"`
+	Source    UndoSource        `json:"source"`
+	State     string            `json:"state"`
+	Motive    string            `json:"motive,omitempty"`
+	DryRun    bool              `json:"dry_run"`
+	Total     int64             `json:"total"`
+	Undone    int64             `json:"undone"`
+	Left      int64             `json:"left"`
+	Files     int64             `json:"files,omitempty"`
+	Changes   []RevertStep      `json:"changes,omitempty"`
+	Why       map[string]string `json:"why,omitempty"`
+	Steps     []UndoStep        `json:"steps,omitempty"`
+	Others    []UndoOther       `json:"others,omitempty"`
+	Outside   []UndoElsewhere   `json:"outside,omitempty"`
+	Omitted   []int64           `json:"omitted,omitempty"`
+	Shared    []int64           `json:"shared,omitempty"`
+	Meanwhile []int64           `json:"meanwhile,omitempty"`
+	Blocker   string            `json:"blocker,omitempty"`
+	Seen      string            `json:"seen,omitempty"`
+	Stopped   *UndoStopped      `json:"stopped,omitempty"`
+	Next      string            `json:"next,omitempty"`
+	Retry     bool              `json:"retry,omitempty"`
+}
+
+// UndoRedoInput es el esquema `UndoRedoInput` de la API.
+type UndoRedoInput struct {
+	DryRun          bool   `json:"dry_run,omitempty"`
+	Motive          string `json:"motive,omitempty"`
+	Seen            string `json:"seen,omitempty"`
+	AllowMassDelete bool   `json:"allow_mass_delete,omitempty"`
+}
+
+// UndoSource es el esquema `UndoSource` de la API.
+type UndoSource struct {
+	Kind string `json:"kind"`
+	Ref  string `json:"ref"`
+}
+
+// UndoStep es el esquema `UndoStep` de la API.
+type UndoStep struct {
+	Tx       int64  `json:"tx"`
+	Why      string `json:"why"`
+	State    string `json:"state"`
+	NewTx    int64  `json:"new_tx,omitempty"`
+	Approval string `json:"approval,omitempty"`
+}
+
+// UndoStopped es el esquema `UndoStopped` de la API.
+type UndoStopped struct {
+	Tx  int64  `json:"tx,omitempty"`
+	Why string `json:"why"`
+}
+
 // UnknownOwner es el esquema `UnknownOwner` de la API.
 type UnknownOwner struct {
 	Owner string  `json:"owner"`
@@ -13065,6 +12758,29 @@ type UsageRoute struct {
 	RateLimited int64  `json:"rate_limited"`
 }
 
+// UsageStanding es el esquema `UsageStanding` de la API.
+type UsageStanding struct {
+	WindowDays int64              `json:"window_days"`
+	Agents     []UsageStandingRow `json:"agents"`
+	Truncated  bool               `json:"truncated"`
+}
+
+// UsageStandingRow es el esquema `UsageStandingRow` de la API.
+type UsageStandingRow struct {
+	Account        string            `json:"account"`
+	Changes        int64             `json:"changes"`
+	DeclaredTokens int64             `json:"declared_tokens"`
+	After7Days     UsageStandingSpan `json:"after_7_days"`
+	After30Days    UsageStandingSpan `json:"after_30_days"`
+}
+
+// UsageStandingSpan es el esquema `UsageStandingSpan` de la API.
+type UsageStandingSpan struct {
+	Measured int64 `json:"measured"`
+	Standing int64 `json:"standing"`
+	FewData  bool  `json:"few_data"`
+}
+
 // UsageSubject es el esquema `UsageSubject` de la API.
 type UsageSubject struct {
 	Kind        string       `json:"kind"`
@@ -13089,12 +12805,13 @@ type UsageTotals struct {
 
 // UsageView es el esquema `UsageView` de la API.
 type UsageView struct {
-	Days   int64       `json:"days,omitempty"`
-	Since  string      `json:"since,omitempty"`
-	Change int64       `json:"change,omitempty"`
-	Total  UsageTotals `json:"total"`
-	Data   []UsageLine `json:"data"`
-	Yield  *UsageYield `json:"yield,omitempty"`
+	Days     int64          `json:"days,omitempty"`
+	Since    string         `json:"since,omitempty"`
+	Change   int64          `json:"change,omitempty"`
+	Total    UsageTotals    `json:"total"`
+	Data     []UsageLine    `json:"data"`
+	Yield    *UsageYield    `json:"yield,omitempty"`
+	Standing *UsageStanding `json:"standing,omitempty"`
 }
 
 // UsageYield es el esquema `UsageYield` de la API.
@@ -13195,13 +12912,6 @@ type UserQueueTaken struct {
 	Skipped      []QueueSkipped `json:"skipped,omitempty"`
 }
 
-// Value es el esquema `Value` de la API.
-type Value struct {
-	Kind  string `json:"kind"`
-	Value any    `json:"value"`
-	ID    string `json:"id,omitempty"`
-}
-
 // Verdict es el esquema `Verdict` de la API.
 type Verdict struct {
 	ID        string    `json:"id"`
@@ -13263,25 +12973,6 @@ type VerifyCancel struct {
 	Tip       int64  `json:"tip,omitempty"`
 }
 
-// View es el esquema `View` de la API.
-type View struct {
-	ID      string   `json:"id"`
-	Name    string   `json:"name"`
-	Layout  string   `json:"layout"`
-	Filter  string   `json:"filter,omitempty"`
-	Sort    string   `json:"sort,omitempty"`
-	Desc    bool     `json:"desc,omitempty"`
-	Group   string   `json:"group,omitempty"`
-	Columns []string `json:"columns,omitempty"`
-	Field   string   `json:"field,omitempty"`
-	Dates   string   `json:"dates,omitempty"`
-	Start   string   `json:"start,omitempty"`
-	Scale   string   `json:"scale,omitempty"`
-	Mine    bool     `json:"mine,omitempty"`
-	Default bool     `json:"default,omitempty"`
-	URL     string   `json:"url,omitempty"`
-}
-
 // ViewedFile es el esquema `ViewedFile` de la API.
 type ViewedFile struct {
 	Path   string `json:"path"`
@@ -13326,6 +13017,79 @@ type VoteOut struct {
 	Votes   int64 `json:"votes"`
 }
 
+// Waiting es el esquema `Waiting` de la API.
+type Waiting struct {
+	Items           []WaitingThing   `json:"items"`
+	Total           int64            `json:"total"`
+	Stopped         int64            `json:"stopped"`
+	Counts          map[string]int64 `json:"counts"`
+	Left            int64            `json:"left"`
+	NextCursor      *string          `json:"next_cursor,omitempty"`
+	Truncated       bool             `json:"truncated"`
+	Incomplete      bool             `json:"incomplete"`
+	SkippedProjects int64            `json:"skipped_projects,omitempty"`
+	Snoozed         int64            `json:"snoozed"`
+	SnoozedStopped  int64            `json:"snoozed_stopped"`
+}
+
+// WaitingAnswer es el esquema `WaitingAnswer` de la API.
+type WaitingAnswer struct {
+	ID      string         `json:"id"`
+	Label   string         `json:"label"`
+	Method  string         `json:"method,omitempty"`
+	Path    string         `json:"path,omitempty"`
+	Body    map[string]any `json:"body,omitempty"`
+	Needs   []string       `json:"needs,omitempty"`
+	Jh      string         `json:"jh,omitempty"`
+	McpTool string         `json:"mcp_tool,omitempty"`
+	WebForm *WaitingForm   `json:"web_form,omitempty"`
+	URL     string         `json:"url,omitempty"`
+}
+
+// WaitingForm es el esquema `WaitingForm` de la API.
+type WaitingForm struct {
+	Action string            `json:"action"`
+	Fields map[string]string `json:"fields,omitempty"`
+	Needs  []string          `json:"needs,omitempty"`
+}
+
+// WaitingPedido es el esquema `WaitingPedido` de la API.
+type WaitingPedido struct {
+	Project string `json:"project"`
+	Number  int64  `json:"number,omitempty"`
+	Change  int64  `json:"change,omitempty"`
+	Title   string `json:"title"`
+	URL     string `json:"url"`
+}
+
+// WaitingSnooze es el esquema `WaitingSnooze` de la API.
+type WaitingSnooze struct {
+	Ref   string `json:"ref"`
+	Until string `json:"until"`
+}
+
+// WaitingSnoozed es el esquema `WaitingSnoozed` de la API.
+type WaitingSnoozed struct {
+	Ref          string     `json:"ref"`
+	SnoozedUntil *time.Time `json:"snoozed_until,omitempty"`
+}
+
+// WaitingThing es el esquema `WaitingThing` de la API.
+type WaitingThing struct {
+	Ref          string          `json:"ref"`
+	Kind         string          `json:"kind"`
+	Org          string          `json:"org,omitempty"`
+	Project      string          `json:"project,omitempty"`
+	Ask          string          `json:"ask"`
+	Request      *WaitingPedido  `json:"request,omitempty"`
+	Since        *time.Time      `json:"since,omitempty"`
+	IfUnanswered string          `json:"if_unanswered,omitempty"`
+	Stopped      bool            `json:"stopped"`
+	URL          string          `json:"url"`
+	Answers      []WaitingAnswer `json:"answers"`
+	SnoozedUntil *time.Time      `json:"snoozed_until,omitempty"`
+}
+
 // Watch es el esquema `Watch` de la API.
 type Watch struct {
 	Project  string `json:"project"`
@@ -13344,6 +13108,23 @@ type WatchedProject struct {
 	Level     string    `json:"level"`
 	URL       string    `json:"url"`
 	UpdatedAt time.Time `json:"updated_at"`
+}
+
+// WeakenedTest es el esquema `WeakenedTest` de la API.
+type WeakenedTest struct {
+	Kind       string `json:"kind"`
+	Path       string `json:"path"`
+	Test       string `json:"test"`
+	Line       int64  `json:"line"`
+	LineBefore int64  `json:"line_before"`
+	Before     int64  `json:"before"`
+	After      int64  `json:"after"`
+}
+
+// WeakenedTests es el esquema `WeakenedTests` de la API.
+type WeakenedTests struct {
+	Warnings []WeakenedTest `json:"warnings"`
+	NewTests int64          `json:"new_tests"`
 }
 
 // Webhook es el esquema `Webhook` de la API.

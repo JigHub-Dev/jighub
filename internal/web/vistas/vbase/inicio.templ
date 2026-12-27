@@ -1,6 +1,9 @@
 package vbase
 
-import "jighub/internal/web/ui"
+import (
+	"jighub/internal/web/ui"
+	"jighub/internal/textos"
+)
 
 // homeView es Inicio: la fila del proyecto, el README sin caja y «Acerca de».
 templ HomeView(vm HomeVM) {
@@ -11,8 +14,16 @@ templ HomeView(vm HomeVM) {
 				<div class={ "portada-grid", templ.KV("con-acerca", vm.Acerca != nil) }>
 					<div class="portada-main">
 						@HomeTalkView(vm.Talk)
-						<p class="portada-archivos"><a href={ templ.SafeURL(vm.Proj.Base() + "/arbol/") }>Ver los archivos del proyecto</a></p>
-						@homeReadmeView(vm)
+						<p class="portada-archivos"><a href={ templ.SafeURL(vm.Proj.Base() + "/arbol/") }>{ textos.ProyectoVariosVerArchivos.T(ctx) }</a></p>
+						if vm.Row != nil {
+							@DocsRowView(*vm.Row)
+							@docsGuion()
+						}
+						if vm.Panel != nil {
+							@vm.Panel
+						} else {
+							@homeReadmeView(vm)
+						}
 					</div>
 					if vm.Acerca != nil {
 						@AcercaPanel(*vm.Acerca) {
@@ -33,7 +44,7 @@ templ homeReadmeView(vm HomeVM) {
 		if vm.Readme != "" {
 			@ui.Readme(vm.Readme)
 		} else {
-			<p>No se pudo mostrar el README aquí. <a href={ templ.SafeURL(vm.ReadmeHref) }>Abrir el archivo</a></p>
+			<p>{ textos.ProyectoVariosNoReadme.T(ctx) } <a href={ templ.SafeURL(vm.ReadmeHref) }>{ textos.ProyectoVariosAbrirElArchivo.T(ctx) }</a></p>
 		}
 	</article>
 }

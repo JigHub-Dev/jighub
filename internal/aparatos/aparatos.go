@@ -28,9 +28,11 @@ import (
 	"jighub/internal/audit"
 	"jighub/internal/auth"
 	"jighub/internal/authz"
+	"jighub/internal/idioma"
 	"jighub/internal/rls"
 	"jighub/internal/store"
 	"jighub/internal/terminalid"
+	"jighub/internal/textos"
 )
 
 // Kind dice qué es cada cosa.
@@ -45,18 +47,18 @@ const (
 )
 
 // Label es el nombre de la clase para leerlo.
-func (k Kind) Label() string {
+func (k Kind) Label(ctx context.Context) string {
 	switch k {
 	case Web:
-		return "Navegador"
+		return textos.CuentasConectarNavegador.T(ctx)
 	case Terminal:
-		return "Terminal (jh)"
+		return "Terminal (jh)" // idioma: no
 	case Machine:
 		return "jig"
 	case App:
-		return "Aplicación"
+		return textos.CuentasConectarAplicacion.T(ctx)
 	case Token:
-		return "Token"
+		return textos.ComunToken.T(ctx)
 	}
 	return string(k)
 }
@@ -91,11 +93,25 @@ type Viewer struct {
 
 var (
 	// ErrNotFound vale igual para lo que no existe, lo ya cerrado y lo ajeno.
-	ErrNotFound = &accounts.Error{Kind: accounts.KindNotFound, Msg: "Eso no existe o ya estaba cerrado."}
+	ErrNotFound = refusal(accounts.KindNotFound, textos.CuentasConectarNoExisteOCerrado)
 	// ErrForbidden es quien no puede mirar sesiones con esa credencial.
-	ErrForbidden = &accounts.Error{Kind: accounts.KindForbidden,
-		Msg: "Este token no deja ver ni cerrar sesiones: márcalo al crearlo o al aprobar la terminal (account.sessions)."}
+	ErrForbidden = refusal(accounts.KindForbidden, textos.CuentasConectarTokenSinSesiones)
 )
+
+// translated es un *accounts.Error que la web enseña en el idioma de quien mira; errors.As sigue encontrando el
+// *accounts.Error y su mensaje sigue en español.
+type translated struct {
+	err  *accounts.Error
+	text idioma.Texto
+}
+
+func (e *translated) Error() string       { return e.err.Error() }
+func (e *translated) Unwrap() error       { return e.err }
+func (e *translated) Texto() idioma.Texto { return e.text }
+
+func refusal(kind accounts.Kind, text idioma.Texto) error {
+	return &translated{&accounts.Error{Kind: kind, Msg: text.En(idioma.ES)}, text}
+}
 
 // Service lista y cierra.
 type Service struct {
@@ -129,7 +145,7 @@ type account struct {
 
 // accounts son las cuentas cuyas credenciales ve quien pide, la suya primero.
 func (s *Service) accounts(ctx context.Context, v Viewer) ([]account, error) {
-	mt := rls.Maintenance(ctx, "sesiones y aparatos: los agentes de una persona y de sus organizaciones")
+	mt := rls.Maintenance(ctx, "sesiones y aparatos: los agentes de una persona y de sus organizaciones") // idioma: no
 	rows, err := s.pool.Query(mt, `SELECT u.id, u.handle, u.kind = 'agent', COALESCE(u.responsible_user_id = $1, false), u.responsible_org_id
 		FROM users u
 		WHERE u.id = $1 OR ($2 AND u.kind = 'agent' AND (u.responsible_user_id = $1
@@ -210,7 +226,7 @@ func (s *Service) list(ctx context.Context, v Viewer) ([]account, []Item, error)
 	for i, a := range accs {
 		ids[i], byID[a.id], order[a.id] = a.id, a, i
 	}
-	ctx = rls.Maintenance(ctx, "sesiones y aparatos de una cuenta y de sus agentes")
+	ctx = rls.Maintenance(ctx, "sesiones y aparatos de una cuenta y de sus agentes") // idioma: no
 	var items []Item
 	for _, read := range []func(context.Context, Viewer, []uuid.UUID) ([]Item, error){s.webSessions, s.grants, s.tokens} {
 		got, err := read(ctx, v, ids)
@@ -358,7 +374,7 @@ func (s *Service) Close(ctx context.Context, v Viewer, kind Kind, id uuid.UUID) 
 	if i < 0 {
 		return false, ErrNotFound
 	}
-	ctx = rls.Maintenance(ctx, "cerrar una sesión o credencial propia o de un agente a cargo")
+	ctx = rls.Maintenance(ctx, "cerrar una sesión o credencial propia o de un agente a cargo") // idioma: no
 	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error { return closeItem(ctx, tx, v, items[i]) })
 	if err != nil {
 		return false, err
@@ -376,11 +392,11 @@ func (s *Service) CloseAll(ctx context.Context, v Viewer, handle string) (int, e
 	if handle = strings.TrimPrefix(strings.TrimSpace(handle), "@"); handle != "" {
 		i := slices.IndexFunc(accs, func(a account) bool { return strings.EqualFold(a.handle, handle) })
 		if i < 0 {
-			return 0, &accounts.Error{Kind: accounts.KindNotFound, Msg: "No hay ninguna cuenta tuya ni agente a tu cargo con ese nombre."}
+			return 0, refusal(accounts.KindNotFound, textos.CuentasConectarNingunaCuentaTuya)
 		}
 		target = accs[i].id
 	}
-	ctx = rls.Maintenance(ctx, "cerrar todo lo de una cuenta propia o de un agente a cargo")
+	ctx = rls.Maintenance(ctx, "cerrar todo lo de una cuenta propia o de un agente a cargo") // idioma: no
 	closed := 0
 	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		closed = 0
@@ -411,7 +427,7 @@ func (s *Service) CloseAll(ctx context.Context, v Viewer, handle string) (int, e
 }
 
 func closeItem(ctx context.Context, tx pgx.Tx, v Viewer, it Item) error {
-	const reason = "cerrada desde Sesiones y aparatos"
+	const reason = "cerrada desde Sesiones y aparatos" // idioma: no
 	by := v.Actor.ID
 	ev := audit.Event{OrgID: it.org, IP: v.IP, ResourceID: it.ID.String(), Detail: map[string]any{"nombre": it.Name, "cuenta": it.Handle}}
 	var orgs []uuid.UUID
@@ -442,7 +458,7 @@ func closeItem(ctx context.Context, tx pgx.Tx, v Viewer, it Item) error {
 			ev.Action, ev.ResourceKind = audit.OAuthGrantRevoked, "oauth_grant"
 		} else {
 			ev.Action, ev.ResourceKind = audit.DeviceRevoked, "device"
-			ev.Detail = map[string]any{"máquina": it.Name, "cuenta": it.Handle}
+			ev.Detail = map[string]any{"máquina": it.Name, "cuenta": it.Handle} // idioma: no
 		}
 	case Token:
 		tag, err := tx.Exec(ctx, `UPDATE api_tokens SET revoked_at = now(), revoked_by = $3

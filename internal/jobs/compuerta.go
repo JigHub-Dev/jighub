@@ -120,7 +120,7 @@ func (c *compuerta) hay(kind string, now time.Time) bool {
 }
 
 func (c *compuerta) preguntar() (map[string]bool, error) {
-	ctx, cancel := context.WithTimeout(rls.Maintenance(context.Background(), "cola: qué pasadas periódicas tienen algo que hacer, de cualquier organización"), 5*time.Second)
+	ctx, cancel := context.WithTimeout(rls.Maintenance(context.Background(), "cola: qué pasadas periódicas tienen algo que hacer, de cualquier organización"), 5*time.Second) // idioma: no
 	defer cancel()
 	var found []string
 	if err := c.pool.QueryRow(ctx, compuertaSQL, c.issuer).Scan(&found); err != nil {

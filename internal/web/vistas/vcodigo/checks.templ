@@ -1,40 +1,43 @@
 package vcodigo
 
 import (
+	"context"
 	"jighub/internal/checks"
+	"jighub/internal/idioma"
+	"jighub/internal/textos"
 	"jighub/internal/web/ui"
 	"jighub/internal/web/vistas/vbase"
 )
 
 // Estados de CI externa sobre un @N (internal/checks). Solo se pinta si alguna CI reportó algo.
 
-func checkPill(state string) (kind, icon, label string) {
+func checkPill(state string) (kind, icon string, label idioma.Texto) {
 	switch state {
 	case checks.Success:
-		return "ok", "circle-check", "pasó"
+		return "ok", "circle-check", textos.ProyectoAjustesCheckPaso
 	case checks.Failure:
-		return "peligro", "circle-x", "falló"
+		return "peligro", "circle-x", textos.ProyectoAjustesCheckFallo
 	case checks.Error:
-		return "peligro", "triangle-alert", "con error"
+		return "peligro", "triangle-alert", textos.ProyectoAjustesCheckError
 	}
-	return "info", "clock", "en curso"
+	return "info", "clock", textos.ProyectoAjustesCheckCurso
 }
 
 templ ChecksPanel(vm vbase.ChangeVM) {
 	if len(vm.Checks) > 0 || vm.CITokenHref != "" {
 		<section class="caja" id="comprobaciones-ci" aria-labelledby="ci-titulo">
-			<header class="caja-cab"><h2 id="ci-titulo">Comprobaciones automáticas (CI)</h2></header>
+			<header class="caja-cab"><h2 id="ci-titulo">{ textos.ProyectoAjustesCheckTitulo.T(ctx) }</h2></header>
 			<div class="caja-cuerpo">
 				if len(vm.Checks) == 0 {
-					<p class="mut">Ninguna CI reportó todavía sobre este cambio.</p>
+					<p class="mut">{ textos.ProyectoAjustesCheckNinguna.T(ctx) }</p>
 				}
 				<ul class="ci-lista" role="list">
 					for _, c := range vm.Checks {
 						<li class="ci-fila">
-							@ui.PillIcon(checkPillArgs(c.State))
+							@ui.PillIcon(checkPillArgs(ctx, c.State))
 							<span class="ci-nombre">{ c.Name }</span>
 							if c.URL != "" {
-								<a class="ci-enlace" href={ templ.SafeURL(c.URL) } rel="noopener noreferrer">Detalle<span class="sr"> de { c.Name }</span></a>
+								<a class="ci-enlace" href={ templ.SafeURL(c.URL) } rel="noopener noreferrer">{ textos.ProyectoAjustesDetalle.T(ctx) }<span class="sr">{ textos.ProyectoAjustesCheckDetalleDe.T(ctx, c.Name) }</span></a>
 							}
 							if c.Summary != "" {
 								<p class="ci-resumen">{ c.Summary }</p>
@@ -43,11 +46,14 @@ templ ChecksPanel(vm vbase.ChangeVM) {
 					}
 				</ul>
 				if vm.CITokenHref != "" {
-					@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Crear token para CI", Href: vm.CITokenHref, Icon: "key-round"})
+					@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: textos.ProyectoAjustesCheckCrearToken.T(ctx), Href: vm.CITokenHref, Icon: "key-round"})
 				}
 			</div>
 		</section>
 	}
 }
 
-func checkPillArgs(state string) (string, string, string) { return checkPill(state) }
+func checkPillArgs(ctx context.Context, state string) (string, string, string) {
+	kind, icon, label := checkPill(state)
+	return kind, icon, label.T(ctx)
+}

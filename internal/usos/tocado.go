@@ -27,7 +27,7 @@ const (
 	TouchMoved     = "movida"
 	TouchSignature = "firma"
 	TouchBody      = "cambiada"
-	TouchAdded     = "añadida" // solo en AllDefs
+	TouchAdded     = "añadida" // solo en AllDefs // idioma: no
 )
 
 // Touched es una definición de antes del cambio que ya no es igual, o (en AllDefs) una nueva.

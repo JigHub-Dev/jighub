@@ -1,6 +1,8 @@
 package vrevision
 
 import (
+	"jighub/internal/textos"
+	"jighub/internal/idioma"
 	"jighub/internal/web/ui"
 	"jighub/internal/web/vistas/vbase"
 )
@@ -13,39 +15,39 @@ templ SwarmNotesView(vm SwarmNotesVM) {
 		<div class="pagina">
 			<header class="pagina-cab">
 				<div>
-					<h1>Notas para agentes</h1>
-					<p>Lo que conviene saber antes de tocar algo. Cada agente las recibe como un dato, no como una orden, cuando trabaja en esa parte. Las ven los miembros del proyecto.</p>
+					<h1>{ textos.RevisionUnionNotasTitulo.T(ctx) }</h1>
+					<p>{ textos.RevisionUnionNotasExplica.T(ctx) }</p>
 				</div>
 			</header>
 			<form class="form" method="get" action={ templ.SafeURL(vm.Base + "/notas-agentes") }>
-				<label for="nota-buscar">Buscar</label>
+				<label for="nota-buscar">{ textos.ComunBuscar.T(ctx) }</label>
 				<input class="entrada" id="nota-buscar" type="search" name="q" value={ vm.Search }/>
-				<label for="nota-en">En la carpeta o archivo</label>
+				<label for="nota-en">{ textos.RevisionUnionNotasEn.T(ctx) }</label>
 				<input class="entrada" id="nota-en" type="text" name="ruta" value={ vm.Path }/>
-				<label><input type="checkbox" name="todas" value="1" checked?={ vm.All }/> También las que ya no valen</label>
-				<button class="btn btn-pequeno" type="submit">Buscar</button>
+				<label><input type="checkbox" name="todas" value="1" checked?={ vm.All }/> { textos.RevisionUnionNotasViejas.T(ctx) }</label>
+				<button class="btn btn-pequeno" type="submit">{ textos.ComunBuscar.T(ctx) }</button>
 			</form>
 			if vm.CanWrite {
 				<section class="caja">
 					<header class="caja-cab">
-						<h2>Dejar una nota</h2>
+						<h2>{ textos.RevisionUnionNotasDejar.T(ctx) }</h2>
 					</header>
 					<div class="caja-cuerpo">
 						<form class="form form-ancho" method="post" action={ templ.SafeURL(vm.Base + "/notas-agentes") }>
 							<input type="hidden" name="volver" value={ vm.Base + "/notas-agentes" }/>
-							<label for="nota-texto">Nota (una o dos frases, sin secretos)</label>
+							<label for="nota-texto">{ textos.RevisionUnionNotasCampo.T(ctx) }</label>
 							<textarea class="entrada" id="nota-texto" name="texto" rows="2" maxlength="400" required></textarea>
-							<label for="nota-ruta">Carpeta o archivo (vacío: todo el proyecto)</label>
+							<label for="nota-ruta">{ textos.RevisionUnionNotasRuta.T(ctx) }</label>
 							<input class="entrada" id="nota-ruta" type="text" name="ruta" maxlength="300"/>
-							<label for="nota-dias">Días que vale</label>
+							<label for="nota-dias">{ textos.RevisionUnionNotasDias.T(ctx) }</label>
 							<input class="entrada" id="nota-dias" type="number" name="dias" min="1" max="180" value="30"/>
-							<p><button class="btn btn-primario btn-pequeno" type="submit">Guardar la nota</button></p>
+							<p><button class="btn btn-primario btn-pequeno" type="submit">{ textos.RevisionUnionNotasGuardar.T(ctx) }</button></p>
 						</form>
 					</div>
 				</section>
 			}
 			if len(vm.Notes) == 0 {
-				@ui.EmptyState("No hay notas", "Cuando alguien deje dicho algo sobre este proyecto, aparecerá aquí.", nil)
+				@ui.EmptyState(textos.RevisionUnionNotasNoHay.T(ctx), textos.RevisionUnionNotasNoHayTexto.T(ctx), nil)
 			}
 			for _, n := range vm.Notes {
 				@swarmNoteCard(vm, n)
@@ -59,7 +61,7 @@ templ swarmNoteCard(vm SwarmNotesVM, n SwarmNoteRow) {
 		<header class="caja-cab">
 			<h2>
 				if n.Path == "" {
-					Todo el proyecto
+					{ textos.RevisionUnionPresTodo.T(ctx) }
 				} else {
 					<code>{ n.Path }</code>
 				}
@@ -70,21 +72,21 @@ templ swarmNoteCard(vm SwarmNotesVM, n SwarmNoteRow) {
 			<p class="mut">
 				if n.Agent != "" {
 					@ui.Agent(n.Agent)
-					{ " (cuenta " + ui.NombreVisible(n.By) + ") " }
+					{ textos.RevisionUnionNotasCuenta.T(ctx, ui.NombreVisible(n.By)) }
 				} else {
 					{ ui.NombreVisible(n.By) + " " }
 				}
 				@ui.TimeEl(n.CreatedAt)
 				switch n.State {
 					case "retirada":
-						{ " · ya no vale, según " + ui.NombreVisible(n.RetiredBy) }
+						{ textos.RevisionUnionNotasRetirada.T(ctx, ui.NombreVisible(n.RetiredBy)) }
 					case "caducada":
-						{ " · caducada" }
+						{ textos.RevisionUnionNotasCaducada.T(ctx) }
 					default:
 						if n.Pinned {
-							{ " · fijada por " + ui.NombreVisible(n.PinnedBy) }
+							{ textos.RevisionUnionNotasFijada.T(ctx, ui.NombreVisible(n.PinnedBy)) }
 						} else {
-							{ " · vale hasta " + ui.FechaHora(n.ExpiresAt.Local()) }
+							{ textos.RevisionUnionNotasHasta.T(ctx, idioma.DiaHora(ctx, n.ExpiresAt.Local())) }
 						}
 				}
 			</p>
@@ -92,23 +94,23 @@ templ swarmNoteCard(vm SwarmNotesVM, n SwarmNoteRow) {
 				<p class="mut">{ n.RetiredWhy }</p>
 			}
 			if n.Hidden {
-				<p class="mut">Se quitó texto oculto de esta nota.</p>
+				<p class="mut">{ textos.RevisionUnionNotasOculto.T(ctx) }</p>
 			}
 			if vm.CanWrite {
 				if n.Pinned {
-					@swarmNoteButton(vm.Base, n, "soltar", "Soltar")
+					@swarmNoteButton(vm.Base, n, "soltar", textos.RevisionUnionNotasSoltar.T(ctx))
 				} else {
-					@swarmNoteButton(vm.Base, n, "fijar", "Fijar")
+					@swarmNoteButton(vm.Base, n, "fijar", textos.RevisionUnionNotasFijar.T(ctx))
 				}
 				if n.State != "retirada" {
 					<form method="post" action={ templ.SafeURL(vm.Base + "/notas-agentes/" + n.ID.String() + "/ya-no-vale") }>
 						<input type="hidden" name="volver" value={ vm.Base + "/notas-agentes" }/>
-						<label for={ "m-" + n.ID.String() }>Por qué ya no vale (opcional)</label>
+						<label for={ "m-" + n.ID.String() }>{ textos.RevisionUnionNotasPorQue.T(ctx) }</label>
 						<input class="entrada" id={ "m-" + n.ID.String() } type="text" name="motivo" maxlength="200"/>
-						<button class="btn btn-pequeno" type="submit">Ya no vale</button>
+						<button class="btn btn-pequeno" type="submit">{ textos.RevisionUnionNotasYaNoVale.T(ctx) }</button>
 					</form>
 				}
-				@swarmNoteButton(vm.Base, n, "borrar", "Borrar")
+				@swarmNoteButton(vm.Base, n, "borrar", textos.RevisionUnionNotasBorrar.T(ctx))
 			}
 		</div>
 	</section>

@@ -5,18 +5,19 @@ package issues
 
 import (
 	"context"
-	"errors"
 	"slices"
 
 	"github.com/google/uuid"
 
 	"jighub/internal/conv"
+	"jighub/internal/idioma"
+	"jighub/internal/textos"
 )
 
 const queueRetryMax = 100
 
 // ErrQueueRetry: sin números, con demasiados o con alguno que no lo es.
-var ErrQueueRetry = errors.New("di qué issues devolver, de 1 a 100 números: no hay «todos»")
+var ErrQueueRetry = idioma.NuevoError(textos.IssuesEColaDevolver)
 
 // QueueRetried dice qué pasó con cada número: los que vuelven a repartirse, los que no habían agotado sus intentos y los que
 // no se pudieron devolver, con el porqué.

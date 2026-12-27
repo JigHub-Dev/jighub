@@ -5,6 +5,7 @@
 import { render } from 'preact'
 import { useState, useEffect, useLayoutEffect, useRef, useMemo } from 'preact/hooks'
 import { troncoDe } from '../js/tronco-de.js'
+import { tx, txn } from '../js/idioma.js'
 
 const ESPERA = 80 // ms entre la última tecla y la petición
 const SUBE_RECIENTE = 15 // puntos que gana lo visitado hace poco: pasa a un prefijo por delante, no a una coincidencia exacta
@@ -47,7 +48,7 @@ function componer({ datos, q, destinos, recientes, buscar, proyecto, conSesion, 
     return { ...g, n, p: g.p < 0 ? g.p : Math.max(...n.map(peso)) }
   })
   const ir = soloArchivos ? [] : destinosQue(destinos, texto)
-  if (ir.length) grupos.push({ k: 'ir-a', t: 'Ir a', n: ir, p: texto ? ir[0].p : 0 })
+  if (ir.length) grupos.push({ k: 'ir-a', t: tx('Go to', 'Ir a'), n: ir, p: texto ? ir[0].p : 0 })
   if (texto) grupos.sort((a, b) => b.p - a.p)
   else if (datos?.vis) {
     const aqui = location.pathname
@@ -55,20 +56,20 @@ function componer({ datos, q, destinos, recientes, buscar, proyecto, conSesion, 
     if (n.length) {
       const ya = new Set(n.map((r) => r.h)) // lo que ya está en «Recientes» no se repite debajo
       grupos = grupos.map((g) => ({ ...g, n: g.n.filter((x) => !ya.has(x.h)) })).filter((g) => g.n.length)
-      grupos.unshift({ k: 'recientes', t: 'Recientes', n })
+      grupos.unshift({ k: 'recientes', t: tx('Recent', 'Recientes'), n })
     }
   }
   // Las búsquedas que no caben en la paleta. Van al final y no cuentan como resultados (extra).
   if (texto && !soloArchivos && !/^[@#]|^\d+$/.test(texto)) {
     const c = encodeURIComponent(texto)
     const n = []
-    if (!proyecto) n.push({ t: `Ver todos los resultados de «${texto}»`, h: `${buscar}?q=${c}`, i: 'search' })
-    else if (texto.length >= 3) n.push({ t: `Quién añadió o quitó «${texto}»`, h: `${proyecto}/quien-puso?q=${c}`, i: 'history' })
+    if (!proyecto) n.push({ t: tx(`See all results for “${texto}”`, `Ver todos los resultados de «${texto}»`), h: `${buscar}?q=${c}`, i: 'search' })
+    else if (texto.length >= 3) n.push({ t: tx(`Who added or removed “${texto}”`, `Quién añadió o quitó «${texto}»`), h: `${proyecto}/quien-puso?q=${c}`, i: 'history' })
     if (conSesion) {
-      n.push({ t: `Buscar «${texto}» en el código de todos los proyectos`, h: `/buscar/codigo?q=${c}`, i: 'search' })
-      n.push({ t: `Buscar «${texto}» en los motivos de los cambios`, h: `/buscar/cambios?q=${c}`, i: 'search' })
+      n.push({ t: tx(`Search “${texto}” in the code of every project`, `Buscar «${texto}» en el código de todos los proyectos`), h: `/buscar/codigo?q=${c}`, i: 'search' })
+      n.push({ t: tx(`Search “${texto}” in the reasons of changes`, `Buscar «${texto}» en los motivos de los cambios`), h: `/buscar/cambios?q=${c}`, i: 'search' })
     }
-    if (n.length) grupos.push({ k: 'todos', t: 'Buscar', n: n.map((x) => ({ ...x, extra: true })) })
+    if (n.length) grupos.push({ k: 'todos', t: tx('Search', 'Buscar'), n: n.map((x) => ({ ...x, extra: true })) })
   }
   let i = 0
   const items = []
@@ -244,11 +245,11 @@ function Paleta({ el }) {
   let aviso = ''
   if (hayFallo) aviso = ''
   else if (alDia && datos.nota) aviso = datos.nota
-  else if (alDia && texto && !items.some((it) => !it.extra)) aviso = `Nada coincide con «${texto}».`
-  else if (cargando && !items.length) aviso = 'Buscando…'
+  else if (alDia && texto && !items.some((it) => !it.extra)) aviso = tx(`Nothing matches “${texto}”.`, `Nada coincide con «${texto}».`)
+  else if (cargando && !items.length) aviso = tx('Searching…', 'Buscando…')
 
   return (
-    <dialog ref={dlg} class="paleta" aria-label={solo ? 'Ir a un archivo' : 'Buscar o saltar'} onClose={() => setAbierta(false)} onClick={(e) => e.target === dlg.current && setAbierta(false)}>
+    <dialog ref={dlg} class="paleta" aria-label={solo ? tx('Go to a file', 'Ir a un archivo') : tx('Search or jump', 'Buscar o saltar')} onClose={() => setAbierta(false)} onClick={(e) => e.target === dlg.current && setAbierta(false)}>
       <div class="paleta-caja" data-cargando={cargando ? '' : undefined}>
         <div class="paleta-campo">
           <I n="search" iconos={iconos} />
@@ -260,8 +261,8 @@ function Paleta({ el }) {
             aria-controls="paleta-lista"
             aria-autocomplete="list"
             aria-activedescendant={items.length ? `paleta-op-${elegida}` : undefined}
-            aria-label={solo ? 'Nombre o ruta del archivo' : 'Proyecto, archivo, cambio, issue o persona'}
-            placeholder={solo ? 'Nombre o ruta de un archivo…' : 'Proyecto, archivo, @12, #45…'}
+            aria-label={solo ? tx('File name or path', 'Nombre o ruta del archivo') : tx('Project, file, change, issue or person', 'Proyecto, archivo, cambio, issue o persona')}
+            placeholder={solo ? tx('Name or path of a file…', 'Nombre o ruta de un archivo…') : tx('Project, file, @12, #45…', 'Proyecto, archivo, @12, #45…')}
             autocomplete="off"
             autocapitalize="off"
             autocorrect="off"
@@ -271,19 +272,19 @@ function Paleta({ el }) {
             onInput={(e) => escribe(e.currentTarget.value)}
             onKeyDown={teclas}
           />
-          <button type="button" class="paleta-cerrar" aria-label="Cerrar" onClick={() => setAbierta(false)}>
+          <button type="button" class="paleta-cerrar" aria-label={tx('Close', 'Cerrar')} onClick={() => setAbierta(false)}>
             <kbd>esc</kbd>
-            <span>Cerrar</span>
+            <span>{tx('Close', 'Cerrar')}</span>
           </button>
         </div>
         {hayFallo && (
           <p class="paleta-fallo" role="alert">
-            No se pudo buscar.
-            <button type="button" class="btn btn-pequeno" onClick={() => (setIntento((n) => n + 1), campo.current.focus())}>Reintentar</button>
+            {tx('Search failed.', 'No se pudo buscar.')}
+            <button type="button" class="btn btn-pequeno" onClick={() => (setIntento((n) => n + 1), campo.current.focus())}>{tx('Retry', 'Reintentar')}</button>
           </p>
         )}
         {aviso && <p class="paleta-vacio">{aviso}</p>}
-        <div class="paleta-lista" id="paleta-lista" role={items.length ? 'listbox' : undefined} aria-label={items.length ? 'Resultados' : undefined} ref={lista} aria-busy={cargando}>
+        <div class="paleta-lista" id="paleta-lista" role={items.length ? 'listbox' : undefined} aria-label={items.length ? tx('Results', 'Resultados') : undefined} ref={lista} aria-busy={cargando}>
           {grupos.map((g) => (
             <div class="paleta-grupo" role="group" aria-labelledby={`paleta-g-${g.k}`} key={g.k}>
               <p class="paleta-titulo" role="presentation" id={`paleta-g-${g.k}`}>{g.t}</p>
@@ -314,13 +315,13 @@ function Paleta({ el }) {
           ))}
         </div>
         <div class="paleta-pie" aria-hidden="true">
-          <span><kbd>↑</kbd> <kbd>↓</kbd> moverse</span>
-          <span><kbd>↵</kbd> abrir</span>
-          <span><kbd>{MOD}↵</kbd> en otra pestaña</span>
-          {!solo && <span class="paleta-atajos"><code>@12</code> cambio <code>#45</code> issue <code>@ana</code> persona</span>}
+          <span><kbd>↑</kbd> <kbd>↓</kbd> {tx('move', 'moverse')}</span>
+          <span><kbd>↵</kbd> {tx('open', 'abrir')}</span>
+          <span><kbd>{MOD}↵</kbd> {tx('in another tab', 'en otra pestaña')}</span>
+          {!solo && <span class="paleta-atajos"><code>@12</code> {tx('change', 'cambio')} <code>#45</code> issue <code>@ana</code> {tx('person', 'persona')}</span>}
         </div>
         <p class="sr" role="status" aria-live="polite">
-          {alDia ? aviso || `${items.length} resultados` : ''}
+          {alDia ? aviso || txn(items.length, ['%s result', '%s results'], ['%s resultado', '%s resultados']) : ''}
         </p>
       </div>
     </dialog>

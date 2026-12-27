@@ -13,6 +13,7 @@ import (
 
 	"jighub/internal/releases"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // Qué sale en una subida: lo que cambia en un sitio al pasar del @A al @B (docs/diseno/despliegues.md). Con un tronco lineal
@@ -207,21 +208,20 @@ func contributorsOf(m map[string]int) []releases.Contributor {
 }
 
 // Text es la subida en Markdown, para pegar en un aviso o en un issue.
-func (sh Shipment) Text(title string) string {
+func (sh Shipment) Text(title string) string { return sh.TextIn(textos.EntregaAES(), title) }
+
+// TextIn es Text en el idioma de ctx.
+func (sh Shipment) TextIn(ctx context.Context, title string) string {
 	var b strings.Builder
 	at := func(tx uint64) string { return "@" + strconv.FormatUint(tx, 10) }
 	line := func(s string) string { return strings.Join(strings.Fields(s), " ") }
 	b.WriteString("## " + title + "\n\n")
 	if sh.From == 0 {
-		b.WriteString("Primera subida, hasta " + at(sh.To))
+		b.WriteString(textos.EntregaFPrimeraSubida.T(ctx, at(sh.To)))
 	} else {
-		b.WriteString("De " + at(sh.From) + " a " + at(sh.To))
+		b.WriteString(textos.EntregaFDeA.T(ctx, at(sh.From), at(sh.To)))
 	}
-	if sh.Summary.Total == 1 {
-		b.WriteString(": 1 cambio.\n")
-	} else {
-		b.WriteString(": " + strconv.Itoa(sh.Summary.Total) + " cambios.\n")
-	}
+	b.WriteString(": " + textos.EntregaFNCambios.T(ctx, sh.Summary.Total) + ".\n")
 	if len(sh.Issues) > 0 {
 		b.WriteString("\n### Issues\n\n")
 		for _, i := range sh.Issues {
@@ -232,7 +232,7 @@ func (sh Shipment) Text(title string) string {
 	for _, g := range sh.Summary.Tasks {
 		name := line(g.Task)
 		if name == "" {
-			name = "Sin tarea declarada"
+			name = textos.EntregaFSinTarea.T(ctx)
 		}
 		b.WriteString("\n### " + name + "\n\n")
 		for _, it := range g.Items {
@@ -241,16 +241,16 @@ func (sh Shipment) Text(title string) string {
 		}
 	}
 	if rest := sh.Summary.Total - listed; sh.Summary.Truncated && rest > 0 {
-		b.WriteString("\nY " + strconv.Itoa(rest) + " cambios más.\n")
+		b.WriteString("\n" + textos.EntregaFYMas.T(ctx, rest) + "\n")
 	}
 	if len(sh.Removed) > 0 {
-		b.WriteString("\n### Se retira\n\n")
+		b.WriteString("\n### " + textos.EntregaFSeRetira.T(ctx) + "\n\n")
 		for _, c := range sh.Removed {
-			b.WriteString("- " + at(c.Tx) + " " + line(c.Motive) + " (revertido en " + at(c.RevertedBy) + ")\n")
+			b.WriteString("- " + at(c.Tx) + " " + line(c.Motive) + " (" + textos.EntregaFRevertidoEn.T(ctx, at(c.RevertedBy)) + ")\n")
 		}
 	}
 	if len(sh.Restored) > 0 {
-		b.WriteString("\n### Vuelve\n\n")
+		b.WriteString("\n### " + textos.EntregaFVuelve.T(ctx) + "\n\n")
 		for _, c := range sh.Restored {
 			b.WriteString("- " + at(c.Tx) + " " + line(c.Motive) + "\n")
 		}

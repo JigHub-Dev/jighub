@@ -17,9 +17,11 @@ import (
 	"github.com/google/uuid"
 
 	"jighub/internal/authz"
+	"jighub/internal/idioma"
 	"jighub/internal/purgados"
 	"jighub/internal/store"
 	"jighub/internal/tasks"
+	"jighub/internal/textos"
 	"jighub/internal/tokens"
 	"jighub/internal/web/vistas/vbase"
 	"jighub/internal/web/vistas/vcodigo"
@@ -104,7 +106,7 @@ func (s *Server) taskRunOf(w http.ResponseWriter, r *http.Request, ref vbase.Pro
 			s.notFound(w, r)
 		} else {
 			slog.ErrorContext(r.Context(), "tareas: no se pudo leer la ejecución", "ejecución", id, "error", err)
-			s.fail(w, r, http.StatusInternalServerError, "No pudimos abrir la ejecución", "Es un fallo nuestro; inténtalo de nuevo.")
+			s.fail(w, r, http.StatusInternalServerError, textos.ProyectoAjustesEjNoAbrir.T(r.Context()), textos.ProyectoAjustesFalloNuestro.T(r.Context()))
 		}
 		return run, false
 	}
@@ -128,7 +130,7 @@ func (s *Server) taskRunCreate(w http.ResponseWriter, r *http.Request, ref vbase
 	}
 	tx, err := strconv.ParseUint(formVal(r, "tx"), 10, 63)
 	if err != nil || tx == 0 {
-		s.finish(w, r, ref.Base()+"/tareas", errString("Recarga la página y vuelve a ejecutar la tarea."), "")
+		s.finish(w, r, ref.Base()+"/tareas", errString(textos.ProyectoAjustesEjRecarga.T(r.Context())), "")
 		return
 	}
 	run, err := s.TaskRuns().Run(r.Context(), tasks.Request{Project: ref.Project, Actor: actor, Name: u.Handle, IP: clientIP(r),
@@ -154,7 +156,7 @@ func (s *Server) taskRunList(w http.ResponseWriter, r *http.Request, ref vbase.P
 		runs, err = s.TaskRuns().List(ctx, ref.Project, vm.Filter)
 	}
 	if err != nil && isUserFacing(err) {
-		vm.Error, err = err.Error(), nil
+		vm.Error, err = idioma.Mensaje(ctx, err), nil
 	}
 	var pg vbase.Page
 	if err == nil {
@@ -163,16 +165,16 @@ func (s *Server) taskRunList(w http.ResponseWriter, r *http.Request, ref vbase.P
 		vm.Days = keep.RunDays
 	}
 	if err == nil {
-		pg, err = s.dbPage(ctx, ref, u, "tareas", "Ejecuciones", vbase.Crumb{Label: "Tareas", Href: ref.Base() + "/tareas"}, vbase.Crumb{Label: "Ejecuciones"})
+		pg, err = s.dbPage(ctx, ref, u, "tareas", textos.ProyectoAjustesEjTitulo.T(ctx), vbase.Crumb{Label: textos.ProyectoAjustesTareas.T(ctx), Href: ref.Base() + "/tareas"}, vbase.Crumb{Label: textos.ProyectoAjustesEjTitulo.T(ctx)})
 	}
 	if err != nil {
 		slog.ErrorContext(ctx, "tareas: no se pudo listar", "proyecto", ref.Project.Slug, "error", err)
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos abrir las ejecuciones", "Es un fallo nuestro; inténtalo de nuevo.")
+		s.fail(w, r, http.StatusInternalServerError, textos.ProyectoAjustesEjNoListar.T(r.Context()), textos.ProyectoAjustesFalloNuestro.T(r.Context()))
 		return
 	}
 	vm.Page = pg
 	for _, run := range runs {
-		vm.Rows = append(vm.Rows, vcodigo.TaskRunRow{Run: run, State: tasks.StateLabel(run.State), Trigger: vcodigo.TaskTriggerLabel(run.TriggerKind),
+		vm.Rows = append(vm.Rows, vcodigo.TaskRunRow{Run: run, State: vcodigo.TaskStateLabel(ctx, run.State), Trigger: vcodigo.TaskTriggerLabel(ctx, run.TriggerKind),
 			URL: ref.Base() + "/tareas/ejecuciones/" + run.ID.String()})
 	}
 	s.render(w, r, http.StatusOK, vcodigo.TaskRunsList(vm))
@@ -187,7 +189,7 @@ func (s *Server) taskRunView(ctx context.Context, ref vbase.ProjectRef, actor au
 	} else {
 		run = fresh
 	}
-	vm := vcodigo.TaskRunVM{Ref: ref, Run: run, State: tasks.StateLabel(run.State), Trigger: vcodigo.TaskTriggerLabel(run.TriggerKind),
+	vm := vcodigo.TaskRunVM{Ref: ref, Run: run, State: vcodigo.TaskStateLabel(ctx, run.State), Trigger: vcodigo.TaskTriggerLabel(ctx, run.TriggerKind),
 		Who: run.ActorName, Live: tasks.Active(run.State)}
 	for name, value := range tasks.Values(run) {
 		vm.Params = append(vm.Params, vcodigo.TaskParam{Name: name, Value: value})
@@ -198,7 +200,7 @@ func (s *Server) taskRunView(ctx context.Context, ref vbase.ProjectRef, actor au
 	if err != nil {
 		return vm, err
 	}
-	vm.Waiting = wait.Reason
+	vm.Waiting = wait.ReasonIn(ctx)
 	if wait.Ahead != uuid.Nil {
 		vm.Ahead = ref.Base() + "/tareas/ejecuciones/" + wait.Ahead.String()
 	}
@@ -260,12 +262,12 @@ func (s *Server) taskRunPage(w http.ResponseWriter, r *http.Request, ref vbase.P
 	ctx := r.Context()
 	vm, err := s.taskRunView(ctx, ref, actor, run)
 	if err == nil {
-		vm.Page, err = s.dbPage(ctx, ref, u, "tareas", "Ejecución de "+run.Task,
-			vbase.Crumb{Label: "Tareas", Href: ref.Base() + "/tareas"}, vbase.Crumb{Label: run.Task})
+		vm.Page, err = s.dbPage(ctx, ref, u, "tareas", textos.ProyectoAjustesEjDe.T(ctx, run.Task),
+			vbase.Crumb{Label: textos.ProyectoAjustesTareas.T(ctx), Href: ref.Base() + "/tareas"}, vbase.Crumb{Label: run.Task})
 	}
 	if err != nil {
 		slog.ErrorContext(ctx, "tareas: no se pudo abrir la ejecución", "ejecución", run.ID, "error", err)
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos abrir la ejecución", "Es un fallo nuestro; inténtalo de nuevo.")
+		s.fail(w, r, http.StatusInternalServerError, textos.ProyectoAjustesEjNoAbrir.T(r.Context()), textos.ProyectoAjustesFalloNuestro.T(r.Context()))
 		return
 	}
 	if kind, msg := s.avisoTake(w, r); msg != "" {
@@ -306,7 +308,7 @@ func (s *Server) taskRunLog(w http.ResponseWriter, r *http.Request, ref vbase.Pr
 		return
 	}
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-	w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": "registro-" + run.ID.String() + ".txt"}))
+	w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": textos.ProyectoAjustesEjArchivoRegistro.T(r.Context()) + run.ID.String() + ".txt"}))
 	if run.LogBytes == 0 {
 		_, _ = io.WriteString(w, run.Output)
 		return
@@ -359,7 +361,7 @@ func (s *Server) taskRunCancel(w http.ResponseWriter, r *http.Request, ref vbase
 		return
 	}
 	err := s.TaskRuns().Cancel(r.Context(), ref.Project, actor, clientIP(r), run.ID)
-	s.finish(w, r, ref.Base()+"/tareas/ejecuciones/"+run.ID.String(), err, "Cancelación pedida.")
+	s.finish(w, r, ref.Base()+"/tareas/ejecuciones/"+run.ID.String(), err, textos.ProyectoAjustesEjCancelPedida.T(r.Context()))
 }
 
 func (s *Server) taskRunRepeat(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
@@ -402,7 +404,7 @@ func (s *Server) taskRunDelete(w http.ResponseWriter, r *http.Request, ref vbase
 		s.finish(w, r, ref.Base()+"/tareas/ejecuciones/"+run.ID.String(), err, "")
 		return
 	}
-	s.finish(w, r, ref.Base()+"/tareas/ejecuciones", nil, "Ejecución borrada, con su registro y sus archivos.")
+	s.finish(w, r, ref.Base()+"/tareas/ejecuciones", nil, textos.ProyectoAjustesEjBorrada.T(r.Context()))
 }
 
 // ---------- el buzón de la máquina ----------
@@ -422,13 +424,13 @@ func (s *Server) taskBox(w http.ResponseWriter, r *http.Request) (ctx context.Co
 	proofs := r.Header.Values("DPoP")
 	// Primero el token: no cuesta nada y sin él no se gasta una prueba ni se lee la base.
 	if err != nil || !strings.EqualFold(scheme, "Bearer") || !runs.CheckToken(id, token) || len(proofs) != 1 {
-		s.taskOutboxError(w, http.StatusUnauthorized, "Falta el token del trabajo o la prueba de la máquina.")
+		s.taskOutboxError(w, http.StatusUnauthorized, "Falta el token del trabajo o la prueba de la máquina.") // idioma: no (lo lee la máquina)
 		return ctx, box, false, false
 	}
 	htu := strings.TrimRight(s.cfg.BaseURL, "/") + r.URL.EscapedPath()
 	jkt, err := s.exch.Proof(ctx, proofs[0], r.Method, htu, token)
 	if errors.Is(err, tokens.ErrDPoP) {
-		s.taskOutboxError(w, http.StatusUnauthorized, "La prueba DPoP no vale.")
+		s.taskOutboxError(w, http.StatusUnauthorized, "La prueba DPoP no vale.") // idioma: no (lo lee la máquina)
 		return ctx, box, false, false
 	}
 	if err == nil {
@@ -436,12 +438,12 @@ func (s *Server) taskBox(w http.ResponseWriter, r *http.Request) (ctx context.Co
 	}
 	switch {
 	case errors.Is(err, tasks.ErrNotYours):
-		s.taskOutboxError(w, http.StatusForbidden, "Este trabajo no es de esta máquina.")
+		s.taskOutboxError(w, http.StatusForbidden, "Este trabajo no es de esta máquina.") // idioma: no (lo lee la máquina)
 	case errors.Is(err, tasks.ErrOver):
 		return ctx, box, true, false
 	case err != nil:
 		slog.ErrorContext(r.Context(), "tareas: buzón", "ejecución", id, "error", err)
-		s.taskOutboxError(w, http.StatusServiceUnavailable, "No se pudo comprobar el trabajo; vuelve a intentarlo.")
+		s.taskOutboxError(w, http.StatusServiceUnavailable, "No se pudo comprobar el trabajo; vuelve a intentarlo.") // idioma: no (lo lee la máquina)
 	default:
 		return ctx, box, false, true
 	}
@@ -451,7 +453,7 @@ func (s *Server) taskBox(w http.ResponseWriter, r *http.Request) (ctx context.Co
 func (s *Server) taskOutboxSecrets(w http.ResponseWriter, r *http.Request) {
 	ctx, box, done, ok := s.taskBox(w, r)
 	if done {
-		s.taskOutboxError(w, http.StatusConflict, "La ejecución ya terminó.")
+		s.taskOutboxError(w, http.StatusConflict, "La ejecución ya terminó.") // idioma: no (lo lee la máquina)
 		return
 	}
 	if !ok {
@@ -463,12 +465,12 @@ func (s *Server) taskOutboxSecrets(w http.ResponseWriter, r *http.Request) {
 	case err == nil:
 		s.writeJSON(w, http.StatusOK, map[string]any{"env": env})
 	case errors.Is(err, tasks.ErrTaken):
-		s.taskOutboxError(w, http.StatusConflict, "Los secretos de esta ejecución ya se entregaron.")
+		s.taskOutboxError(w, http.StatusConflict, "Los secretos de esta ejecución ya se entregaron.") // idioma: no (lo lee la máquina)
 	case errors.Is(err, tasks.ErrRevoked), errors.Is(err, tasks.ErrNotAccepted), errors.Is(err, tasks.ErrRunnerNotAllowed), errors.Is(err, tasks.ErrDefinitionChanged), errors.As(err, &missing):
 		s.taskOutboxError(w, http.StatusForbidden, vbase.Capitalize(err.Error())+".")
 	default:
 		slog.ErrorContext(ctx, "tareas: no se entregaron los secretos", "ejecución", box.Run.ID, "error", err)
-		s.taskOutboxError(w, http.StatusServiceUnavailable, "No se pudieron entregar los secretos.")
+		s.taskOutboxError(w, http.StatusServiceUnavailable, "No se pudieron entregar los secretos.") // idioma: no (lo lee la máquina)
 	}
 }
 
@@ -486,13 +488,13 @@ func (s *Server) taskOutboxLog(w http.ResponseWriter, r *http.Request) {
 		Data   []byte `json:"data"`
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, taskLogBody)).Decode(&in); err != nil || len(in.Data) > tasks.MaxLogChunk {
-		s.taskOutboxError(w, http.StatusBadRequest, "Se espera {offset, data} con hasta 64 KiB en base64.")
+		s.taskOutboxError(w, http.StatusBadRequest, "Se espera {offset, data} con hasta 64 KiB en base64.") // idioma: no (lo lee la máquina)
 		return
 	}
 	stop, err := s.TaskRuns().AppendLog(ctx, box, in.Offset, in.Data)
 	if err != nil {
 		slog.ErrorContext(ctx, "tareas: no se guardó un trozo del registro", "ejecución", box.Run.ID, "error", err)
-		s.taskOutboxError(w, http.StatusServiceUnavailable, "No se pudo guardar el registro.")
+		s.taskOutboxError(w, http.StatusServiceUnavailable, "No se pudo guardar el registro.") // idioma: no (lo lee la máquina)
 		return
 	}
 	s.writeJSON(w, http.StatusOK, map[string]bool{"stop": stop})
@@ -501,7 +503,7 @@ func (s *Server) taskOutboxLog(w http.ResponseWriter, r *http.Request) {
 func (s *Server) taskOutboxFile(w http.ResponseWriter, r *http.Request) {
 	ctx, box, done, ok := s.taskBox(w, r)
 	if done {
-		s.taskOutboxError(w, http.StatusConflict, "La ejecución ya terminó.")
+		s.taskOutboxError(w, http.StatusConflict, "La ejecución ya terminó.") // idioma: no (lo lee la máquina)
 		return
 	}
 	if !ok {
@@ -518,12 +520,12 @@ func (s *Server) taskOutboxFile(w http.ResponseWriter, r *http.Request) {
 	case errors.Is(err, tasks.ErrFile):
 		s.taskOutboxError(w, http.StatusUnprocessableEntity, vbase.Capitalize(err.Error())+".")
 	case errors.As(err, &tooBig):
-		s.taskOutboxError(w, http.StatusRequestEntityTooLarge, "El archivo pasa de 25 MiB.")
+		s.taskOutboxError(w, http.StatusRequestEntityTooLarge, "El archivo pasa de 25 MiB.") // idioma: no (lo lee la máquina)
 	case errors.Is(err, tasks.ErrBusy):
 		w.Header().Set("Retry-After", "10")
 		s.taskOutboxError(w, http.StatusTooManyRequests, vbase.Capitalize(err.Error())+".")
 	default:
 		slog.ErrorContext(ctx, "tareas: no se guardó un archivo", "ejecución", box.Run.ID, "error", err)
-		s.taskOutboxError(w, http.StatusServiceUnavailable, "No se pudo guardar el archivo.")
+		s.taskOutboxError(w, http.StatusServiceUnavailable, "No se pudo guardar el archivo.") // idioma: no (lo lee la máquina)
 	}
 }

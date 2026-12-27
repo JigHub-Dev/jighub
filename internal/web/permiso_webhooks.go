@@ -1,5 +1,13 @@
 package web
 
-import "jighub/internal/authz"
+import (
+	"jighub/internal/authz"
 
-func init() { machinePermLabel[string(authz.OrgWebhooks)] = "webhooks de organización" }
+	"jighub/internal/idioma"
+	"jighub/internal/textos"
+)
+
+func init() {
+	textos.CuentasConectarPermisos[string(authz.OrgWebhooks)] = textos.EntregaEPermisoWebhooks
+	machinePermLabel[string(authz.OrgWebhooks)] = textos.EntregaEPermisoWebhooks.En(idioma.ES)
+}

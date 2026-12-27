@@ -19,6 +19,7 @@ import (
 	"jighub/internal/analysis"
 	"jighub/internal/proposals"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/udiff"
 	"jighub/internal/web/vistas/vbase"
 	"jighub/internal/web/vistas/vcodigo"
@@ -163,7 +164,7 @@ func (s *Server) earlierFindings(ctx context.Context, p store.Project, pr propos
 	for i := range reports {
 		reports[i].Files = nil
 		for j := range reports[i].Findings {
-			reports[i].Findings[j].Message = "De la versión " + strconv.Itoa(rev) + ": " + reports[i].Findings[j].Message
+			reports[i].Findings[j].Message = textos.RevisionAgentesMarcasDeLaVersion.T(ctx, rev, reports[i].Findings[j].Message)
 		}
 	}
 	return slices.DeleteFunc(reports, func(r analysis.ProposalReport) bool { return r.Kind != analysis.KindSARIF }), nil
@@ -178,15 +179,15 @@ func (s *Server) propAnalysisJSON(w http.ResponseWriter, r *http.Request, ref vb
 	}
 	w.Header().Set("Cache-Control", "private, no-store")
 	if ref.Trunk != "" || !s.analysisMay(r.Context(), u, ref) {
-		s.writeJSON(w, http.StatusNotFound, map[string]string{"error": "No hay marcas de análisis que puedas ver aquí."})
+		s.writeJSON(w, http.StatusNotFound, map[string]string{"error": textos.RevisionAgentesMarcasNoVisibles.T(r.Context())})
 		return
 	}
 	rel, err := cleanPath(r.URL.Query().Get("archivo"))
 	if err != nil || rel == "" {
-		s.writeJSON(w, http.StatusBadRequest, map[string]string{"error": "ruta inválida"})
+		s.writeJSON(w, http.StatusBadRequest, map[string]string{"error": textos.RevisionAgentesMarcasRutaInvalida.T(r.Context())})
 		return
 	}
-	none := analysisDiffMarks(nil)
+	none := analysisDiffMarks(r.Context(), nil)
 	if r.PathValue("v") != strconv.Itoa(pr.Rev) {
 		s.writeJSON(w, http.StatusOK, none)
 		return
@@ -263,8 +264,8 @@ func (s *Server) propAnalysisJSON(w http.ResponseWriter, r *http.Request, ref vb
 	}
 	if err != nil {
 		slog.ErrorContext(ctx, "análisis: no se pudo marcar la propuesta", "proyecto", ref.Project.Slug, "error", err)
-		s.writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "No pudimos leer los resultados."})
+		s.writeJSON(w, http.StatusInternalServerError, map[string]string{"error": textos.RevisionAgentesMarcasNoLeimos.T(ctx)})
 		return
 	}
-	s.writeJSON(w, http.StatusOK, analysisDiffMarks(a))
+	s.writeJSON(w, http.StatusOK, analysisDiffMarks(ctx, a))
 }

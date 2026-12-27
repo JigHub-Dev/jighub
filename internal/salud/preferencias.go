@@ -14,6 +14,9 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+
+	"jighub/internal/idioma"
+	"jighub/internal/textos"
 )
 
 const (
@@ -24,22 +27,57 @@ const (
 )
 
 // ErrComprobacion: no hay una comprobación con esa clave.
-var ErrComprobacion = errors.New("salud: no hay una comprobación con esa clave")
+var ErrComprobacion = errors.New("salud: no hay una comprobación con esa clave") // idioma: no, la API contesta con su texto
 
 // ErrPreferencia es un cambio de avisos mal pedido; el texto se le enseña a quien lo pide.
-type ErrPreferencia string
+type ErrPreferencia struct{ dice func(context.Context) string }
 
-func (e ErrPreferencia) Error() string { return string(e) }
+func (e ErrPreferencia) Error() string {
+	return e.dice(idioma.Con(context.Background(), string(idioma.ES)))
+}
+
+// Mensaje es Error en el idioma de ctx.
+func (e ErrPreferencia) Mensaje(ctx context.Context) string { return e.dice(ctx) }
 
 // Comprobacion es una de las cosas que se vigilan.
 type Comprobacion struct{ Clave, Nombre string }
 
-var comprobaciones = []Comprobacion{
-	{Base, "Base de datos"}, {Jigd, "jigd"}, {Cola, "Cola de trabajos"}, {Trabajos, "Trabajos descartados"},
-	{Indice, "Índice del código"},
-	{RespaldoAtrasado, "Respaldo"}, {RespaldoFallido, "Último respaldo y restauración"}, {RespaldoSitio, "Sitio para respaldos"},
-	{Disco, "Disco"}, {Memoria, "Memoria"}, {Certificado, "Certificado"}, {CertificadoJigd, "Certificado de jigd"},
-	{CertificadoSitios, "Certificado de los sitios"}, {Correo, "Correo saliente"},
+var nombres = []struct {
+	clave  string
+	nombre idioma.Texto
+}{
+	{Base, textos.OrgFCheckDB},
+	{Jigd, textos.OrgFCheckJigd},
+	{Cola, textos.OrgFCheckQueue},
+	{Trabajos, textos.OrgFCheckJobs},
+	{Vulnerabilidades, textos.OrgFCheckVulns},
+	{Indice, textos.OrgFCheckIndex},
+	{RespaldoAtrasado, textos.OrgFCheckBackup},
+	{RespaldoFallido, textos.OrgFCheckBackupLast},
+	{RespaldoSitio, textos.OrgFCheckBackupSpace},
+	{Disco, textos.OrgFCheckDisk},
+	{Memoria, textos.OrgFCheckMemory},
+	{Certificado, textos.OrgFCheckCert},
+	{CertificadoJigd, textos.OrgFCheckCertJigd},
+	{CertificadoSitios, textos.OrgFCheckCertSites},
+	{Correo, textos.OrgFCheckMail},
+}
+
+var comprobaciones = func() (out []Comprobacion) {
+	for _, n := range nombres {
+		out = append(out, Comprobacion{n.clave, n.nombre.En(idioma.ES)})
+	}
+	return out
+}()
+
+// NombreIn es el nombre de una comprobación en el idioma de ctx; la clave tal cual si no la hay.
+func NombreIn(ctx context.Context, clave string) string {
+	for _, n := range nombres {
+		if n.clave == clave {
+			return n.nombre.T(ctx)
+		}
+	}
+	return clave
 }
 
 // Claves son las claves de todas las comprobaciones, separadas por comas, para los mensajes.
@@ -208,14 +246,14 @@ func CambiarAviso(ctx context.Context, db AjustesDB, clave string, c Cambio, by 
 	}
 	if c.Para != nil {
 		if len(*c.Para) > maxDestinatarios {
-			return Aviso{}, ErrPreferencia("Como mucho 10 personas; sin elegir ninguna avisa a quien administra.")
+			return Aviso{}, ErrPreferencia{textos.OrgFAlertMaxPeople.T}
 		}
 		p.Para = nil
 		for _, name := range *c.Para {
 			name = strings.TrimPrefix(strings.TrimSpace(name), "@")
 			i := slices.IndexFunc(admins, func(a administrador) bool { return strings.EqualFold(a.usuario, name) })
 			if i < 0 {
-				return Aviso{}, ErrPreferencia("Solo puede recibir avisos quien administra la instalación: «" + name + "» no lo es.")
+				return Aviso{}, ErrPreferencia{func(ctx context.Context) string { return textos.OrgFAlertNotAdmin.T(ctx, name) }}
 			}
 			if !slices.Contains(p.Para, admins[i].id) {
 				p.Para = append(p.Para, admins[i].id)
@@ -225,7 +263,7 @@ func CambiarAviso(ctx context.Context, db AjustesDB, clave string, c Cambio, by 
 	if c.Horas != nil {
 		h := *c.Horas
 		if h < 0 || h > int(MaxSilencio/time.Hour) {
-			return Aviso{}, ErrPreferencia("El silencio va de 0 (quitarlo) a 2160 horas (90 días). Para no avisar nunca, apaga sus canales.")
+			return Aviso{}, ErrPreferencia{textos.OrgFAlertMute.T}
 		}
 		p.Hasta = time.Time{}
 		if h > 0 {

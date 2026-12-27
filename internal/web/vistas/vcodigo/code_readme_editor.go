@@ -2,24 +2,31 @@ package vcodigo
 
 import (
 	"context"
-	"jighub/internal/web/vistas/vbase"
 	"path"
 	"strings"
+
+	"jighub/internal/idioma"
+	"jighub/internal/textos"
+	"jighub/internal/web/vistas/vbase"
 )
 
 // readmeOption es un botón del editor: un bloque que se inserta o una plantilla de partida.
-type readmeOption struct{ ID, Label, Text string }
+type readmeOption struct {
+	ID    string
+	Label idioma.Texto
+	Text  string
+}
 
 var ReadmeTemplates = []readmeOption{
-	{ID: "biblioteca", Label: "Biblioteca"},
-	{ID: "aplicacion", Label: "Aplicación"},
-	{ID: "herramienta", Label: "Herramienta de línea de comandos"},
+	{ID: "biblioteca", Label: textos.CodigoEditarBiblioteca},
+	{ID: "aplicacion", Label: textos.CodigoEditarAplicacion},
+	{ID: "herramienta", Label: textos.CodigoEditarHerramientaCLI},
 }
 
 // readmeBlocks son los ejemplos que insertan los botones. Las líneas en blanco dentro de los <div> hacen que el markdown de
 // dentro se interprete, aquí y en GitHub.
 var readmeBlocks = []readmeOption{
-	{ID: "portada", Label: "Portada", Text: `<div class="jh-hero" align="center">
+	{ID: "portada", Label: textos.CodigoEditarBloquePortada, Text: `<div class="jh-hero" align="center">
 
 <!-- Logo: quita estas líneas de comentario y pon la ruta de tu imagen.
 <img src="docs/logo.png" alt="Logo del proyecto" width="96">
@@ -36,12 +43,12 @@ var readmeBlocks = []readmeOption{
 </div>
 
 </div>`},
-	{ID: "botones", Label: "Botones", Text: `<div class="jh-buttons">
+	{ID: "botones", Label: textos.CodigoEditarBloqueBotones, Text: `<div class="jh-buttons">
 
 [Empezar](#empezar) [Saber más](#saber-mas)
 
 </div>`},
-	{ID: "columnas", Label: "Columnas", Text: `<div class="jh-columns">
+	{ID: "columnas", Label: textos.CodigoEditarBloqueColumnas, Text: `<div class="jh-columns">
 <div>
 
 ### Primera columna
@@ -57,7 +64,7 @@ Texto de la segunda columna.
 
 </div>
 </div>`},
-	{ID: "tarjetas", Label: "Tarjetas", Text: `<div class="jh-cards">
+	{ID: "tarjetas", Label: textos.CodigoEditarBloqueTarjetas, Text: `<div class="jh-cards">
 <div>
 
 ### Primera tarjeta
@@ -73,25 +80,25 @@ Qué es, en dos líneas.
 
 </div>
 </div>`},
-	{ID: "galeria", Label: "Galería", Text: `<div class="jh-gallery">
+	{ID: "galeria", Label: textos.CodigoEditarBloqueGaleria, Text: `<div class="jh-gallery">
 
 [![Pantalla principal](docs/captura-1.png)](docs/captura-1.png)
 [![Ajustes](docs/captura-2.png)](docs/captura-2.png)
 
 </div>`},
-	{ID: "desplegable", Label: "Desplegable", Text: `<details>
+	{ID: "desplegable", Label: textos.CodigoEditarBloqueDesplega, Text: `<details>
 <summary>Ver los detalles</summary>
 
 Lo que solo interesa a quien quiera profundizar.
 
 </details>`},
-	{ID: "alerta", Label: "Alerta", Text: `> [!NOTE]
+	{ID: "alerta", Label: textos.CodigoEditarBloqueAlerta, Text: `> [!NOTE]
 > Algo que conviene saber antes de seguir. Otros tipos: TIP, IMPORTANT, WARNING y CAUTION.`},
-	{ID: "tabla", Label: "Tabla", Text: `| Nombre | Para qué sirve |
+	{ID: "tabla", Label: textos.CodigoEditarBloqueTabla, Text: `| Nombre | Para qué sirve |
 | --- | --- |
 | Primera fila | Su explicación |
 | Segunda fila | Su explicación |`},
-	{ID: "imagen-tema", Label: "Imagen por tema", Text: `<picture>
+	{ID: "imagen-tema", Label: textos.CodigoEditarBloqueImagenTem, Text: `<picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/captura-oscuro.png">
   <img src="docs/captura-claro.png" alt="Describe lo que se ve en la imagen">
 </picture>`},

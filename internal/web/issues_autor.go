@@ -11,8 +11,10 @@ import (
 
 	"jighub/internal/authz"
 	"jighub/internal/conv"
+	"jighub/internal/idioma"
 	"jighub/internal/issues"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 )
 
@@ -20,22 +22,18 @@ import (
 // de los issues es issues.RightsOf; las discusiones comparten issues.ClosedByOther.
 
 var (
-	errDiscussionLocked = errors.New("la discusión está bloqueada")
-	errDiscussionClosed = errors.New("la discusión la cerró otra persona")
+	errDiscussionLocked = idioma.NuevoError(textos.IssuesNErrDiscusionBloqueada)
+	errDiscussionClosed = idioma.NuevoError(textos.IssuesNErrDiscusionCerrada)
 )
 
 func init() {
-	for k, v := range map[string]string{
-		"issue-autor-bloqueado":  "El issue está bloqueado: solo quien mantiene el proyecto puede reabrirlo o cambiar su título y descripción. Puedes borrar tus comentarios, pero no editarlos.",
-		"issue-autor-comentario": "El issue está bloqueado: puedes borrar tus comentarios, pero no editarlos.",
-		"issue-autor-cerrado":    "Este issue lo cerró otra persona, así que solo quien mantiene el proyecto puede reabrirlo o cambiar su título y descripción. Si crees que debe seguir abierto, dilo en un comentario.",
-		"discusion-bloqueada":    "La discusión está bloqueada: puedes borrar tus comentarios, pero no editarlos ni reabrirla.",
-		"discusion-cerrada":      "Esta discusión la cerró otra persona: solo quien modera puede reabrirla o cambiar su texto.",
-		"issue-autor-motivo":     "Para reabrirlo, escribe en el comentario qué sigue fallando.",
-		"issue-autor-movido":     "El issue se transfirió a otro proyecto: aquí solo lo cambia quien mantiene el proyecto.",
-	} {
-		flashTexts[k] = [2]string{"aviso", v}
-	}
+	avisoDeIssues("issue-autor-bloqueado", "aviso", textos.IssuesNAvisoIssueAutorBloqueado)
+	avisoDeIssues("issue-autor-comentario", "aviso", textos.IssuesNAvisoIssueAutorComentario)
+	avisoDeIssues("issue-autor-cerrado", "aviso", textos.IssuesNAvisoIssueAutorCerrado)
+	avisoDeIssues("discusion-bloqueada", "aviso", textos.IssuesNAvisoDiscusionBloqueada)
+	avisoDeIssues("discusion-cerrada", "aviso", textos.IssuesNAvisoDiscusionCerrada)
+	avisoDeIssues("issue-autor-motivo", "aviso", textos.IssuesNAvisoIssueAutorMotivo)
+	avisoDeIssues("issue-autor-movido", "aviso", textos.IssuesNAvisoIssueAutorMovido)
 }
 
 func (s *Server) issueRights(ctx context.Context, ref vbase.ProjectRef, u store.User, i issues.Issue) (issues.Rights, error) {
@@ -132,7 +130,7 @@ func (s *Server) refuseIssueText(w http.ResponseWriter, r *http.Request, ref vba
 		code = "discusion-cerrada"
 	}
 	if wantsJSON(r) {
-		s.writeJSON(w, http.StatusForbidden, map[string]string{"error": flashTexts[code][1]})
+		s.writeJSON(w, http.StatusForbidden, map[string]string{"error": avisoEn(r.Context(), code)})
 		return
 	}
 	s.setFlash(w, code)

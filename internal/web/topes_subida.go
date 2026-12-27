@@ -4,7 +4,9 @@ import (
 	"context"
 	"fmt"
 
+	"jighub/internal/idioma"
 	"jighub/internal/jigd"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 )
 
@@ -35,63 +37,65 @@ func (s *Server) gitUploadTopes(ctx context.Context) uploadTopes {
 	return configTopes(s.cfg.LandMaxMB, s.cfg.MaxFiles)
 }
 
-// topeCifra escribe 15000 como «15 000».
-func topeCifra(n int64) string {
+// topeCifra escribe 15000 como «15 000» en español, y en inglés con la coma de millares.
+func topeCifra(ctx context.Context, n int64) string {
+	if idioma.Actual(ctx) != idioma.ES {
+		return idioma.Numero(ctx, int(n))
+	}
 	if n < 1000 {
 		return fmt.Sprint(n)
 	}
-	return fmt.Sprintf("%s %03d", topeCifra(n/1000), n%1000)
+	return fmt.Sprintf("%s %03d", topeCifra(ctx, n/1000), n%1000)
 }
 
 // uploadCaps es la frase con los topes, la de los primeros pasos y la de la ayuda.
-func uploadCaps(t uploadTopes) string {
-	out := fmt.Sprintf("Al subir a un proyecto vacío, los archivos de más de %d MB no entran: se quedan fuera y la orden los nombra.", t.ArchivoMB)
+func uploadCaps(ctx context.Context, t uploadTopes) string {
+	out := textos.EnjambreAccesoSubidaArchivos.T(ctx, t.ArchivoMB)
 	if t.Archivos > 0 {
-		out = "Un proyecto admite hasta " + topeCifra(t.Archivos) + " archivos. " + out
+		out = textos.EnjambreAccesoSubidaProyecto.T(ctx, topeCifra(ctx, t.Archivos)) + out
 	}
 	return out
 }
 
 // uploadTroubles son los rechazos de jig (gitupload.rs, landfilter.rs y git_cmd.rs de jig) con los topes de esta instalación.
-// Las frases de Dice son trozos de los mensajes de jig, para reconocerlos.
-func uploadTroubles(t uploadTopes) []vbase.UploadTrouble {
+// Las frases de Dice son trozos de los mensajes de jig, para reconocerlos: van como los dice jig.
+func uploadTroubles(ctx context.Context, t uploadTopes) []vbase.UploadTrouble {
 	big := fmt.Sprintf("%dM", t.ArchivoMB)
-	out := []vbase.UploadTrouble{{Que: fmt.Sprintf("Un archivo de más de %d MB, un binario compilado o node_modules, target y .venv", t.ArchivoMB),
-		Dice:    "quedaron fuera",
-		Arreglo: "No hace fallar la subida a un proyecto vacío: se queda fuera de cada confirmación y la orden lo nombra. Si la rechaza por el «tope por archivo», es uno enorme o el proyecto ya tenía historia: quítalo de toda la historia con git filter-repo, que se instala aparte.",
+	out := []vbase.UploadTrouble{{Que: textos.EnjambreAccesoSubidaGrandeQue.T(ctx, t.ArchivoMB),
+		Dice:    "quedaron fuera", // idioma: no
+		Arreglo: textos.EnjambreAccesoSubidaGrandeArreglo.T(ctx),
 		Orden:   "git filter-repo --strip-blobs-bigger-than " + big}}
 	if t.Archivos > 0 {
-		out = append(out, vbase.UploadTrouble{Que: "Más de " + topeCifra(t.Archivos) + " archivos en alguna confirmación",
-			Dice:    "un proyecto no admite más",
-			Arreglo: "Quita de la historia las carpetas que sobren o repártelo en varios proyectos. Los de ahora se cuentan con git ls-files | wc -l.",
-			Orden:   "git filter-repo --invert-paths --path CARPETA"})
+		out = append(out, vbase.UploadTrouble{Que: textos.EnjambreAccesoSubidaMuchosQue.T(ctx, topeCifra(ctx, t.Archivos)),
+			Dice:    "un proyecto no admite más", // idioma: no
+			Arreglo: textos.EnjambreAccesoSubidaMuchosArreglo.T(ctx),
+			Orden:   textos.EnjambreAccesoSubidaCarpeta.T(ctx)})
 	}
 	if t.SubidaMB > 0 {
-		out = append(out, vbase.UploadTrouble{Que: fmt.Sprintf("Subir, sobre cambios hechos en jighub, algo que pesa más de %d MB", t.SubidaMB),
-			Dice:    "el máximo por subida es",
-			Arreglo: "Solo esas subidas van en un paquete con tope. Súbelo por partes: crea una rama en una confirmación intermedia, súbela con --branch parte y luego la tuya.",
-			Orden:   "git branch parte HEAD~10"})
+		out = append(out, vbase.UploadTrouble{Que: textos.EnjambreAccesoSubidaPesoQue.T(ctx, t.SubidaMB),
+			Dice:    "el máximo por subida es", // idioma: no
+			Arreglo: textos.EnjambreAccesoSubidaPesoArreglo.T(ctx),
+			Orden:   textos.EnjambreAccesoSubidaRama.T(ctx)})
 	}
-	n := topeCifra(t.Confirmaciones)
-	out = append(out, vbase.UploadTrouble{Que: "Más de " + n + " confirmaciones nuevas en un proyecto que ya tiene historia",
-		Dice:    "entran como mucho",
-		Arreglo: "La primera subida a un proyecto vacío no tiene este tope. Después, sube primero una parte con --branch parte y luego tu rama, que manda solo lo que falta.",
-		Orden:   fmt.Sprintf("git branch parte $(git rev-list --first-parent --reverse HEAD | sed -n %dp)", t.Confirmaciones)})
+	out = append(out, vbase.UploadTrouble{Que: textos.EnjambreAccesoSubidaConfirmacionesQue.T(ctx, topeCifra(ctx, t.Confirmaciones)),
+		Dice:    "entran como mucho", // idioma: no
+		Arreglo: textos.EnjambreAccesoSubidaConfirmacionesArreglo.T(ctx),
+		Orden:   textos.EnjambreAccesoSubidaRamaHasta.T(ctx, t.Confirmaciones)})
 	return append(out,
-		vbase.UploadTrouble{Que: "Un clon superficial", Dice: "es un clon superficial",
-			Arreglo: "Trae su historia entera y repite.", Orden: "git fetch --unshallow"},
-		vbase.UploadTrouble{Que: "Archivos de claves: .env, *.pem, *.key, *.p12, *.pfx, *.keystore, id_rsa, id_ed25519, id_ecdsa, .npmrc, .netrc, .pgpass o .aws/credentials",
-			Dice:    "quedaron fuera",
-			Arreglo: "No hace fallar la subida: se quedan fuera los que las reglas [scan] del proyecto no admiten, y la orden los nombra. Si alguno estuvo en git, cambia esa clave: quitarla no la vuelve secreta."},
-		vbase.UploadTrouble{Que: "El proyecto ya no está vacío", Dice: "no es un avance directo del tronco",
-			Arreglo: "Crea otro proyecto marcando «Voy a subir un repositorio que ya tengo», o trae lo que hay en este como dice el mensaje, combínalo y repite."},
-		vbase.UploadTrouble{Que: "Tu máquina no tiene permiso", Dice: "el token no tiene el alcance",
-			Arreglo: "Entra otra vez con jig login y, al conectar la máquina, incluye este proyecto. Para subir hace falta ser contribuidor o más."},
-		vbase.UploadTrouble{Que: "Algo pide la aprobación de una persona", Dice: "pide la aprobación de una persona",
-			Arreglo: "Sácalo de la historia y entra ese cambio después con jig land."},
-		vbase.UploadTrouble{Que: "No cabe en el espacio que queda", Dice: "el contenido descomprimido pasa de",
-			Arreglo: "Haz sitio en Ajustes, Espacio, o quita lo grande de la historia."},
-		vbase.UploadTrouble{Que: "Repetiste la misma subida rechazada", Dice: "ya se rechazó hace poco",
-			Arreglo: "Cambia lo que subes: tal cual, se rechaza de entrada durante un rato."},
+		vbase.UploadTrouble{Que: textos.EnjambreAccesoSubidaSuperficialQue.T(ctx), Dice: "es un clon superficial", // idioma: no
+			Arreglo: textos.EnjambreAccesoSubidaSuperficialArreglo.T(ctx), Orden: "git fetch --unshallow"},
+		vbase.UploadTrouble{Que: textos.EnjambreAccesoSubidaClavesQue.T(ctx),
+			Dice:    "quedaron fuera", // idioma: no
+			Arreglo: textos.EnjambreAccesoSubidaClavesArreglo.T(ctx)},
+		vbase.UploadTrouble{Que: textos.EnjambreAccesoSubidaNoVacioQue.T(ctx), Dice: "no es un avance directo del tronco", // idioma: no
+			Arreglo: textos.EnjambreAccesoSubidaNoVacioArreglo.T(ctx)},
+		vbase.UploadTrouble{Que: textos.EnjambreAccesoSubidaPermisoQue.T(ctx), Dice: "el token no tiene el alcance", // idioma: no
+			Arreglo: textos.EnjambreAccesoSubidaPermisoArreglo.T(ctx)},
+		vbase.UploadTrouble{Que: textos.EnjambreAccesoSubidaAprobacionQue.T(ctx), Dice: "pide la aprobación de una persona", // idioma: no
+			Arreglo: textos.EnjambreAccesoSubidaAprobacionArreglo.T(ctx)},
+		vbase.UploadTrouble{Que: textos.EnjambreAccesoSubidaEspacioQue.T(ctx), Dice: "el contenido descomprimido pasa de", // idioma: no
+			Arreglo: textos.EnjambreAccesoSubidaEspacioArreglo.T(ctx)},
+		vbase.UploadTrouble{Que: textos.EnjambreAccesoSubidaRepetidaQue.T(ctx), Dice: "ya se rechazó hace poco", // idioma: no
+			Arreglo: textos.EnjambreAccesoSubidaRepetidaArreglo.T(ctx)},
 	)
 }

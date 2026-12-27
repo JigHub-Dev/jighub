@@ -10,7 +10,9 @@ import (
 
 	"jighub/internal/celdas"
 	"jighub/internal/claves"
+	"jighub/internal/idioma"
 	"jighub/internal/jigd"
+	"jighub/internal/textos"
 	"jighub/internal/udiff"
 )
 
@@ -24,20 +26,42 @@ const (
 
 // Las notas de un archivo sin diff. Las dos primeras las reconoce la isla del diff.
 const (
-	NoteBinary   = "archivo binario"
-	NoteTooBig   = "archivo demasiado grande para mostrar su diff"
-	NoteMode     = "Solo cambió el permiso de ejecución."
-	NoteLink     = "Enlace simbólico: cambia a dónde apunta."
-	NoteEOL      = "Solo cambian los finales de línea."
-	NoteKeyOnly  = "Solo cambia algo que parece una clave, que aquí va tapada."
-	NoteTooMany  = "Lleva demasiadas cosas que parecen claves: no se enseña nada de este archivo."
-	NoteNotAsked = "Sin el diff en esta respuesta: pídelo con su ruta."
-	NoteBusy     = "Hay demasiadas comparaciones a la vez: vuelve a pedirlo en unos segundos."
-	NoteUncomp   = "Cambia demasiado para compararlo línea a línea."
+	NoteBinary   = "archivo binario"                                                               // idioma: no (la API la da en español; NoteIn)
+	NoteTooBig   = "archivo demasiado grande para mostrar su diff"                                 // idioma: no (la API la da en español; NoteIn)
+	NoteMode     = "Solo cambió el permiso de ejecución."                                          // idioma: no (la API la da en español; NoteIn)
+	NoteLink     = "Enlace simbólico: cambia a dónde apunta."                                      // idioma: no (la API la da en español; NoteIn)
+	NoteEOL      = "Solo cambian los finales de línea."                                            // idioma: no (la API la da en español; NoteIn)
+	NoteKeyOnly  = "Solo cambia algo que parece una clave, que aquí va tapada."                    // idioma: no (la API la da en español; NoteIn)
+	NoteTooMany  = "Lleva demasiadas cosas que parecen claves: no se enseña nada de este archivo." // idioma: no (la API la da en español; NoteIn)
+	NoteNotAsked = "Sin el diff en esta respuesta: pídelo con su ruta."                            // idioma: no (la API la da en español; NoteIn)
+	NoteBusy     = "Hay demasiadas comparaciones a la vez: vuelve a pedirlo en unos segundos."     // idioma: no (la API la da en español; NoteIn)
+	NoteUncomp   = "Cambia demasiado para compararlo línea a línea."                               // idioma: no (la API la da en español; NoteIn)
 )
 
+// notes son las notas en los dos idiomas.
+var notes = map[string]idioma.Texto{
+	NoteBinary:   textos.RevisionAgentesNotaBinario,
+	NoteTooBig:   textos.RevisionAgentesNotaGrande,
+	NoteMode:     textos.RevisionAgentesNotaPermiso,
+	NoteLink:     textos.RevisionAgentesNotaEnlace,
+	NoteEOL:      textos.RevisionAgentesNotaFinales,
+	NoteKeyOnly:  textos.RevisionAgentesNotaSoloClave,
+	NoteTooMany:  textos.RevisionAgentesNotaDemasiadasClaves,
+	NoteNotAsked: textos.RevisionAgentesNotaSinPedir,
+	NoteBusy:     textos.RevisionAgentesNotaOcupado,
+	NoteUncomp:   textos.RevisionAgentesNotaCambiaDemasiado,
+}
+
+// NoteIn es la nota en el idioma de ctx. Las constantes van en español, que es lo que leen la API y jh.
+func NoteIn(ctx context.Context, note string) string {
+	if t, ok := notes[note]; ok {
+		return t.T(ctx)
+	}
+	return note
+}
+
 // ErrNoFile: la ruta no está en ninguno de los dos lados.
-var ErrNoFile = &Error{Msg: "Ese archivo no está en ninguno de los dos lados."}
+var ErrNoFile = negativa(textos.RevisionAgentesArchivoNoEsta.T)
 
 // FileDiff es el diff de un archivo, mirando desde Head.
 type FileDiff struct {
@@ -200,9 +224,6 @@ func Diffs(ctx context.Context, jc Jig, p Pair, files []Change) ([]FileDiff, err
 	return out, ctx.Err()
 }
 
-// cellsKeys: no se pintan las celdas de un archivo que lleva una clave.
-const cellsKeys = "El archivo lleva algo que parece una clave: míralo por líneas, donde va tapada."
-
 // Cells compara por filas, celdas o bloques un .csv, .tsv, .ipynb o .md. Con una clave en cualquiera de los lados dice por qué no.
 func Cells(ctx context.Context, jc Jig, p Pair, path string) (celdas.Result, error) {
 	return CellsMoved(ctx, jc, p, path, path)
@@ -217,18 +238,18 @@ func CellsMoved(ctx context.Context, jc Jig, p Pair, old, path string) (celdas.R
 	}
 	switch {
 	case a.link || b.link:
-		res.Why = "No es un archivo corriente."
+		res.Why = textos.RevisionCompararCompararNoCorriente.En(idioma.ES)
 		return res, nil
 	case a.big || b.big:
-		res.Why = "El archivo es demasiado grande para compararlo por celdas."
+		res.Why = textos.RevisionAgentesCeldasGrande.En(idioma.ES)
 		return res, nil
 	case a.exists && b.exists && a.hash == b.hash:
-		res.Why = "Las dos versiones tienen exactamente el mismo contenido."
+		res.Why = textos.RevisionCompararCompararMismoContenido.En(idioma.ES)
 		return res, nil
 	}
 	for _, v := range []version{a, b} {
 		if raw, text, ok := masked(v.data); !ok || raw != text {
-			res.Why = cellsKeys
+			res.Why = textos.RevisionAgentesCeldasClave.En(idioma.ES)
 			return res, nil
 		}
 	}

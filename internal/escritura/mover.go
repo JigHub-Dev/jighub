@@ -11,8 +11,10 @@ import (
 	"strconv"
 	"strings"
 
+	"jighub/internal/idioma"
 	"jighub/internal/jigd"
 	"jighub/internal/proposals"
+	"jighub/internal/textos"
 )
 
 // MoveStep es un archivo que se mueve o se copia (a To) o se elimina (To vacío).
@@ -39,32 +41,32 @@ type MovePlan struct {
 // mover entero (enlaces), es un *Refusal.
 func PlanMove(ctx context.Context, jd History, project, from, to string, copyIt bool, tip, seen uint64, lim Limits) (MovePlan, error) {
 	plan := MovePlan{From: from, To: to, Tip: tip, Copy: copyIt}
-	per, verb := 1, "mover"
+	per, verb := 1, textos.RevisionUnionMoverVerbo
 	switch {
 	case copyIt:
-		verb = "copiar"
+		verb = textos.RevisionUnionCopiarVerbo
 	case to != "":
 		per = 2
 	}
 	switch {
 	case from == "":
-		return plan, refuse(http.StatusUnprocessableEntity, "invalid", "Di qué archivo o carpeta: el proyecto entero no se mueve, duplica ni elimina.")
+		return plan, refuseSaid(http.StatusUnprocessableEntity, "invalid", says(textos.RevisionUnionMoverQue))
 	case copyIt && to == "":
-		return plan, refuse(http.StatusUnprocessableEntity, "invalid", "Para duplicar di la ruta de la copia.")
+		return plan, refuseSaid(http.StatusUnprocessableEntity, "invalid", says(textos.RevisionUnionMoverDestinoCopia))
 	case seen > tip:
-		return plan, refuse(http.StatusUnprocessableEntity, "invalid_base", "El %s que miraste no existe: el tronco va en %s.", atTx(seen), atTx(tip))
+		return plan, refuseSaid(http.StatusUnprocessableEntity, "invalid_base", says2(textos.RevisionUnionMoverNoMiraste, atTx(seen), atTx(tip)))
 	case to == from:
-		return plan, refuse(http.StatusUnprocessableEntity, "invalid", "La ruta nueva es la misma que la actual.")
+		return plan, refuseSaid(http.StatusUnprocessableEntity, "invalid", says(textos.RevisionUnionMoverMisma))
 	case !copyIt && strings.HasPrefix(strings.ToLower(to), strings.ToLower(from)+"/"):
-		return plan, refuse(http.StatusUnprocessableEntity, "invalid", "No se puede mover «%s» dentro de sí mismo.", from)
+		return plan, refuseSaid(http.StatusUnprocessableEntity, "invalid", says1(textos.RevisionUnionMoverDentro, from))
 	}
 	if to != "" {
 		if clean, err := CheckPath(to); err != nil || clean != to {
-			msg := "La ruta nueva empieza o termina con un espacio."
+			msg := says(textos.RevisionUnionMoverNuevaEspacio)
 			if err != nil {
-				msg = err.Error()
+				msg = func(ctx context.Context) string { return idioma.Mensaje(ctx, err) }
 			}
-			return plan, refuse(http.StatusUnprocessableEntity, "invalid_paths", "%s", msg)
+			return plan, refuseSaid(http.StatusUnprocessableEntity, "invalid_paths", msg)
 		}
 	}
 	tree := NewTree(jd, project, tip)
@@ -73,7 +75,7 @@ func PlanMove(ctx context.Context, jd History, project, from, to string, copyIt 
 	case err != nil:
 		return plan, err
 	case !ok:
-		return plan, refuse(http.StatusNotFound, "not_found", "«%s» no está en la punta (%s). Si ya se movió, búscalo por su nombre.", from, atTx(tip))
+		return plan, refuseSaid(http.StatusNotFound, "not_found", says2(textos.RevisionUnionMoverNoEnPunta, from, atTx(tip)))
 	}
 	plan.Dir = root.Kind == "dir"
 	if seen > 0 && seen < tip {
@@ -84,18 +86,19 @@ func PlanMove(ctx context.Context, jd History, project, from, to string, copyIt 
 		if len(d.Files) > 0 {
 			clashes := make([]proposals.Clash, 0, min(len(d.Files), 50))
 			for _, f := range d.Files[:min(len(d.Files), 50)] {
-				clashes = append(clashes, proposals.Clash{Path: f.Path, Why: "cambió después de " + atTx(seen)})
+				clashes = append(clashes, proposals.Clash{Path: f.Path, Why: "cambió después de " + atTx(seen)}) // idioma: no (Clash.WhyIn lo traduce)
 			}
 			return plan, conflict(tip, clashes)
 		}
 	}
 	tooMany := func(n int) error {
-		why := ""
-		if per == 2 {
-			why = " (mover cuenta dos por archivo: el que se quita y el nuevo)"
-		}
-		return refuse(http.StatusUnprocessableEntity, "too_many_files",
-			"«%s» tiene %d archivos y un cambio admite %d%s. No se escribió nada: hazlo por partes (una subcarpeta cada vez) o con jig.", from, n, lim.Files/per, why)
+		return refuseSaid(http.StatusUnprocessableEntity, "too_many_files", func(ctx context.Context) string {
+			most := strconv.Itoa(lim.Files / per)
+			if per == 2 {
+				most += textos.RevisionUnionMoverCuentaDos.T(ctx)
+			}
+			return textos.RevisionUnionMoverDemasiados.T(ctx, from, n, most)
+		})
 	}
 	// La cuenta que trae la entrada, antes de recorrer nada.
 	if plan.Dir && root.Files*per > lim.Files {
@@ -105,7 +108,9 @@ func PlanMove(ctx context.Context, jd History, project, from, to string, copyIt 
 		if _, taken, err := tree.Entry(ctx, to); err != nil {
 			return plan, err
 		} else if taken {
-			return plan, refuse(http.StatusConflict, "exists", "Ya existe «%s». Elige otra ruta: %s no reemplaza nada.", to, verb)
+			return plan, refuseSaid(http.StatusConflict, "exists", func(ctx context.Context) string {
+				return textos.RevisionUnionMoverYaExiste.T(ctx, to, verb.T(ctx))
+			})
 		}
 		t, err := tree.Target(ctx, to)
 		if err != nil {
@@ -113,25 +118,33 @@ func PlanMove(ctx context.Context, jd History, project, from, to string, copyIt 
 		}
 		// Cambiar solo las mayúsculas del propio nombre sí se puede: el viejo se quita en el mismo cambio.
 		if t.Why != "" && (copyIt || !strings.EqualFold(to, from)) {
-			return plan, refuse(http.StatusUnprocessableEntity, "invalid_paths", "No se puede escribir en «%s»: %s", to, t.Why)
+			return plan, refuseSaid(http.StatusUnprocessableEntity, "invalid_paths", func(ctx context.Context) string {
+				return textos.RevisionUnionMoverNoEscribe.T(ctx, to, t.WhyIn(ctx))
+			})
 		}
 	}
 	var bad []Problem
+	var whys []saying
+	refused := func(p string, why saying) {
+		bad, whys = append(bad, Problem{p, why(spanish())}), append(whys, why)
+	}
 	var total int64
 	add := func(e jigd.TreeEntry, p string) {
 		if e.Kind == "symlink" {
-			bad = append(bad, Problem{p, "Es un enlace simbólico: no se mueve, duplica ni elimina desde aquí; hazlo con jig."})
+			refused(p, says(textos.RevisionUnionMoverEnlace))
 			return
 		}
 		st := MoveStep{Path: p, Size: e.Size}
 		if to != "" {
 			st.To = to + strings.TrimPrefix(p, from)
 			if _, err := CheckPath(st.To); err != nil {
-				bad = append(bad, Problem{p, "No puede quedar en «" + st.To + "»: " + err.Error()})
+				refused(p, func(ctx context.Context) string {
+					return textos.RevisionUnionMoverNoPuedeQuedar.T(ctx, st.To, idioma.Mensaje(ctx, err))
+				})
 				return
 			}
 			if e.Size > lim.FileBytes {
-				bad = append(bad, Problem{p, "Pesa " + strconv.FormatInt(e.Size, 10) + " bytes y cada archivo admite hasta " + strconv.FormatInt(lim.FileBytes, 10) + ": hazlo con jig."})
+				refused(p, says2(textos.RevisionUnionMoverPesa, e.Size, lim.FileBytes))
 				return
 			}
 			mode, _ := strconv.ParseUint(strings.TrimSpace(e.Mode), 8, 32)
@@ -168,16 +181,21 @@ func PlanMove(ctx context.Context, jd History, project, from, to string, copyIt 
 	slices.SortFunc(plan.Steps, func(a, b MoveStep) int { return strings.Compare(a.Path, b.Path) })
 	switch {
 	case len(bad) > 0:
-		no := refuse(http.StatusUnprocessableEntity, "invalid_paths", "No se puede entero. No se escribió nada.")
-		no.Problems, no.Tip = bad, tip
+		no := refuseSaid(http.StatusUnprocessableEntity, "invalid_paths", says(textos.RevisionUnionMoverNoEntero))
+		no.Problems, no.whys, no.Tip = bad, whys, tip
 		return plan, no
 	case len(plan.Steps) == 0:
-		return plan, refuse(http.StatusConflict, "nothing_to_change", "En «%s» no hay archivos.", from)
+		return plan, refuseSaid(http.StatusConflict, "nothing_to_change", says1(textos.RevisionUnionMoverVacia, from))
 	case len(plan.Steps)*per > lim.Files:
 		return plan, tooMany(len(plan.Steps))
 	case total > lim.Bytes:
-		return plan, refuse(http.StatusRequestEntityTooLarge, "too_large",
-			"Un cambio admite hasta %d bytes de contenido y %s «%s» lleva %d. No se escribió nada: hazlo por partes o con jig.", lim.Bytes, verb, from, total)
+		return plan, refuseSaid(http.StatusRequestEntityTooLarge, "too_large", func(ctx context.Context) string {
+			what := textos.RevisionUnionMoverDe
+			if copyIt {
+				what = textos.RevisionUnionCopiarDe
+			}
+			return textos.RevisionUnionMoverContenido.T(ctx, lim.Bytes, what.T(ctx, from), total)
+		})
 	}
 	return plan, nil
 }
@@ -211,20 +229,20 @@ func PlanMode(ctx context.Context, jd History, project, path string, want bool, 
 	plan := MovePlan{From: path, Tip: tip}
 	switch {
 	case path == "":
-		return plan, refuse(http.StatusUnprocessableEntity, "invalid", "Di de qué archivo.")
+		return plan, refuseSaid(http.StatusUnprocessableEntity, "invalid", says(textos.RevisionUnionModoQue))
 	case seen > tip:
-		return plan, refuse(http.StatusUnprocessableEntity, "invalid_base", "El %s que miraste no existe: el tronco va en %s.", atTx(seen), atTx(tip))
+		return plan, refuseSaid(http.StatusUnprocessableEntity, "invalid_base", says2(textos.RevisionUnionMoverNoMiraste, atTx(seen), atTx(tip)))
 	}
 	e, ok, err := NewTree(jd, project, tip).Entry(ctx, path)
 	switch {
 	case err != nil:
 		return plan, err
 	case !ok:
-		return plan, refuse(http.StatusNotFound, "not_found", "«%s» no está en la punta (%s). Si ya se movió, búscalo por su nombre.", path, atTx(tip))
+		return plan, refuseSaid(http.StatusNotFound, "not_found", says2(textos.RevisionUnionMoverNoEnPunta, path, atTx(tip)))
 	case e.Kind != "file":
-		return plan, refuse(http.StatusUnprocessableEntity, "invalid", "«%s» no es un archivo: el permiso de ejecución es de un archivo.", path)
+		return plan, refuseSaid(http.StatusUnprocessableEntity, "invalid", says1(textos.RevisionUnionModoNoArchivo, path))
 	case e.Size > lim.FileBytes || e.Size > lim.Bytes:
-		return plan, refuse(http.StatusRequestEntityTooLarge, "too_large", "«%s» pesa demasiado para cambiarle el permiso desde aquí: hazlo con jig.", path)
+		return plan, refuseSaid(http.StatusRequestEntityTooLarge, "too_large", says1(textos.RevisionUnionModoPesa, path))
 	}
 	if seen > 0 && seen < tip {
 		d, err := jd.DiffRange(ctx, project, seen, tip, path, true)
@@ -232,16 +250,16 @@ func PlanMode(ctx context.Context, jd History, project, path string, want bool, 
 			return plan, err
 		}
 		if len(d.Files) > 0 {
-			return plan, conflict(tip, []proposals.Clash{{Path: path, Why: "cambió después de " + atTx(seen)}})
+			return plan, conflict(tip, []proposals.Clash{{Path: path, Why: "cambió después de " + atTx(seen)}}) // idioma: no (Clash.WhyIn lo traduce)
 		}
 	}
 	mode, _ := strconv.ParseUint(strings.TrimSpace(e.Mode), 8, 32)
 	if (mode&0o111 != 0) == want {
-		now := "no es ejecutable"
+		now := textos.RevisionUnionModoNoEs
 		if want {
-			now = "ya es ejecutable"
+			now = textos.RevisionUnionModoYaEs
 		}
-		return plan, refuse(http.StatusConflict, "nothing_to_change", "«%s» %s en %s.", path, now, atTx(tip))
+		return plan, refuseSaid(http.StatusConflict, "nothing_to_change", says2(now, path, atTx(tip)))
 	}
 	plan.Steps = []MoveStep{{Path: path, Size: e.Size, Executable: &want, exec: want}}
 	return plan, nil

@@ -4,13 +4,14 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"strconv"
 	"strings"
 	"time"
 
 	"github.com/google/uuid"
 
+	"jighub/internal/idioma"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // Topes por cuenta y por destino, para que nadie se lleve el cupo del día. Se cuentan en la base (auth_throttle), valen
@@ -159,7 +160,7 @@ func (m *Mailer) holdSecurity(ctx context.Context, user uuid.UUID, email string,
 }
 
 // writeSecurity escribe los avisos de un correo, juntando los del mismo tipo en una entrada.
-func writeSecurity(b *strings.Builder, base string, list []store.ListPendingSecurityEmailRow) {
+func writeSecurity(ctx context.Context, b *strings.Builder, base string, list []store.ListPendingSecurityEmailRow) {
 	var titles []string
 	byTitle := map[string][]store.ListPendingSecurityEmailRow{}
 	for _, r := range list {
@@ -179,8 +180,8 @@ func writeSecurity(b *strings.Builder, base string, list []store.ListPendingSecu
 			bodies = append(bodies, strings.TrimSpace(r.Body))
 		}
 		if n := len(rows) - securityShown; n > 0 {
-			bodies = append(bodies, "Y "+strconv.Itoa(n)+" más: están en "+base+"/para-mirar")
+			bodies = append(bodies, textos.EnjambreAccesoSegYMasEnMirar.T(ctx, idioma.Numero(ctx, n), base+"/avisos"))
 		}
-		writeEntry(b, "", title+" ("+strconv.Itoa(len(rows))+" veces)", strings.Join(bodies, "\n"), base+rows[len(rows)-1].Href)
+		writeEntry(b, "", title+textos.EnjambreAccesoSegVeces.T(ctx, idioma.Numero(ctx, len(rows))), strings.Join(bodies, "\n"), base+rows[len(rows)-1].Href)
 	}
 }

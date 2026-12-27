@@ -6,24 +6,31 @@ Related: [architecture](02-architecture.md), [engine](05-engine.md), [web](07-we
 
 ## Set up
 
-You need Go 1.27, Node 24 or later, `psql`, a local PostgreSQL 17 on `127.0.0.1:5432` with your user as
-administrator, and network access the first time.
+You need Go 1.27, Node 24 or later, PostgreSQL 17 (its server programs and `psql`), Python 3, and network access the
+first time. `make e2e`, `make dev` and `go test` by hand also need a local PostgreSQL on `127.0.0.1:5432` with your
+user as administrator.
 
 ```sh
 make db      # roles jighub and jighub_test_app, databases jighub_dev and jighub_test
-make test    # generates code, then go test -p 3 -count=1 ./...
+make test    # the whole set: scripts/jig/bateria.sh
 ```
 
-Generated code (templ, sqlc, CSS and JavaScript) is not committed. `make gen` (`scripts/generar.sh`) produces it,
-and `make test`, `make check` and `make e2e` need it.
+Generated code (templ, sqlc, CSS and JavaScript) is not committed. `make gen` (`scripts/generar.sh`) produces it;
+`make check`, `make test` and `make e2e` run it first.
 
 | Command | What it does |
 |---|---|
 | `make check` | `go build` and `go vet` |
-| `make test` | All Go tests of the main module |
+| `make test` | All Go tests of the main module and of the Go SDK, and `go vet` |
 | `make e2e` | The end-to-end journey only, verbose |
 
-The project's targets do not use `-race`. Keep `-p 3` if you run `go test` yourself on a machine with other work.
+`make test` does not use your database: it starts a throwaway PostgreSQL of its own (`scripts/jig/pg.sh`), compiles
+the test binaries once and runs them in parts, each with its own database. The run goes on if your terminal goes
+away: `bash scripts/jig/bateria.sh --ver` shows it again and `--parar` stops it. Given package paths
+(`bash scripts/jig/bateria.sh ./internal/authz`), it runs only those. For tests against a real jigd it looks for the
+jig version in `scripts/jig/JIG_VERSION` or the folder in `JIGHUB_JIG_DIR`, and otherwise uses `~/.jig/bin`.
+
+The project's targets do not use `-race`. If you run `go test` yourself, keep `-p 3` on a machine with other work.
 
 One package, or one test:
 
@@ -34,6 +41,8 @@ JIGHUB_TEST_DATABASE_URL='postgres://…/jighub_test?sslmode=disable' go test -c
 The default URL is `TEST_DB` in the `Makefile`.
 
 ## A green run may have skipped tests
+
+`make test` turns red on a skipped test that `scripts/jig/saltadas.txt` does not list. A plain `go test` does not:
 
 | Missing | Effect |
 |---|---|
@@ -49,12 +58,16 @@ Run with `-v` and look for `SKIP` if your change touches any of these areas.
 
 | Package | Gives |
 |---|---|
-| `internal/dbtest` | `Pool(t)`: a database per test, copied from a migrated template. Needs `CREATEDB`. |
+| `internal/dbtest` | `Pool(t)`: a database per test, copied from a migrated template. Needs `CREATEDB`. On the disposable server of `scripts/jig/pg.sh` (fsync off, superuser reachable) the copy of a passed test that only changed data is emptied and handed to the next one; elsewhere it is dropped. |
 | `internal/jigdtest` | A throwaway `jigd` with a temporary home, plus a runner |
 | `internal/codesearch/fakejigd` | A toy jigd over a Unix socket, when a real one is not needed |
 | `internal/sso/ssotest` | A fake OIDC provider |
 
 `internal/dbtest` can also give a pool with row-level security installed, as in cloud mode.
+
+A request that asks for no language gets English. A package whose tests compare Spanish text sets
+`idioma.FijarPorOmision(idioma.ES)` in its `TestMain` (`idioma_main_test.go`); JavaScript tests that do so set `lang`
+to `es` on their stand-in document.
 
 ## What is tested
 
@@ -64,7 +77,7 @@ Run with `-v` and look for `SKIP` if your change touches any of these areas.
   opens a project, closes an issue when a change lands, reopens it on a revert and reads the metrics.
 - The backup and restore scripts are tested from Go in `deploy/backup`.
 - Parsers of hostile input have fuzz targets (`go test -fuzz`).
-- An extra randomized search test runs only with the `ataque` build tag (`internal/codesearch`).
+- Extra randomized and hostile-input tests run only with the `ataque` build tag.
 
 ### Tests that guard rules
 
@@ -79,11 +92,12 @@ These fail when new code forgets something. Read the failure: it says what to de
 | A jigd operation | `TestAlcanceDeCadaOperacion` | `internal/jigd` |
 | A change to memberships | `TestNadieTocaLasPertenenciasPorFuera`: go through `internal/miembros` | `internal/miembros` |
 | Markdown or highlighting | `TestNadiePintaPorSuCuenta`: go through the render process | `internal/pintor` |
+| Text a person reads on the web | `TestTodoEstaEnLosDosIdiomas`, `TestElJSLlevaLosDosIdiomas` | `internal/textos` |
 | Something in the API that the SDKs expose | `TestGeneratedIsUpToDate`, `TestSpecCoversDocumentedRoutes` | `cmd/sdkgen` |
 
 ## Parts with their own tests
 
-`make test` does not run these.
+`make test` does not run these, except the Go SDK's.
 
 | Part | Command |
 |---|---|

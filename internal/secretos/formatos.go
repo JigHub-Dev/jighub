@@ -1,6 +1,6 @@
 // Package secretos es la única definición de lo que jighub reconoce como una clave o una contraseña escrita: la usan el freno
-// de lo que se escribe o propone (internal/escritura) y la revisión de claves (internal/claves). No depende de ningún otro
-// paquete de jighub.
+// de lo que se escribe o propone (internal/escritura) y la revisión de claves (internal/claves). De jighub solo depende de los
+// textos en sus dos idiomas.
 //
 // Para mirar un texto, Detectar: dice tipo y línea. Ninguna función devuelve el valor encontrado (Formato.Buscar da
 // posiciones del texto que quien llama ya tiene) y nada de aquí escribe contenido en logs ni en errores.
@@ -13,14 +13,17 @@ import (
 	"slices"
 	"strings"
 	"unicode"
+
+	"jighub/internal/idioma"
+	"jighub/internal/textos"
 )
 
 // Formato es una forma de clave o de contraseña que se reconoce.
 type Formato struct {
-	ID      string // el tipo de un hallazgo; hay dos entradas «private-key» y dos «password»
-	Nombre  string // lo que ve la persona: «Clave de acceso de AWS»
-	Parece  string // lo mismo para una frase: «parece una clave de acceso de AWS»
-	Consejo string // qué hacer con ella
+	ID      string       // el tipo de un hallazgo; hay dos entradas «private-key» y dos «password»
+	Nombre  idioma.Texto // lo que ve la persona: «Clave de acceso de AWS»
+	Parece  idioma.Texto // lo mismo para una frase: «parece una clave de acceso de AWS»
+	Consejo idioma.Texto // qué hacer con ella
 	// Prefijos son los prefijos públicos del formato: solo entonces una pista puede enseñar algo del valor.
 	Prefijos []string
 
@@ -35,19 +38,14 @@ type Formato struct {
 	valid func(value, ruta string, sub []string) bool
 }
 
-const revoke = "Revócala en el proveedor, crea otra y guárdala fuera del código."
+// RevocaEnProveedor es el consejo de los formatos sin uno propio y de un tipo que ya no se reconoce.
+var RevocaEnProveedor = textos.CuentasTokensRevocaEnProveedor
+
+var revoke = RevocaEnProveedor
 
 const (
 	privateKey = "private-key"
 	password   = "password"
-
-	keyLabel  = "Clave privada"
-	keyParece = "una clave privada"
-	keyAdvice = "Genera un par de claves nuevo y quita la pública antigua de donde se aceptaba."
-
-	passwordLabel  = "Contraseña o secreto escrito en el código"
-	passwordParece = "una contraseña escrita en el código"
-	passwordAdvice = "Cámbialo donde se use y léelo de una variable de entorno o de un gestor de secretos."
 
 	// pemBegin es la cabecera de una clave privada; quote, una comilla; esc, saltos de línea escritos («\n», también escapados
 	// otra vez); next, el paso de una línea entre comillas a la siguiente.
@@ -57,37 +55,47 @@ const (
 	next     = `[ \t]*[+,.\\]?[ \t]*\r?\n[ \t]*`
 )
 
+var (
+	keyLabel  = textos.CuentasTokensPrivada
+	keyParece = textos.CuentasTokensPrivadaFrase
+	keyAdvice = textos.CuentasTokensPrivadaConsejo
+
+	passwordLabel  = textos.CuentasTokensContra
+	passwordParece = textos.CuentasTokensContraFrase
+	passwordAdvice = textos.CuentasTokensContraConsejo
+)
+
 // Formatos son todos, en orden: cuando dos reconocen lo mismo gana el primero, y las contraseñas escritas van al final.
 var Formatos = []*Formato{
-	{ID: "aws", Nombre: "Clave de acceso de AWS", Parece: "una clave de acceso de AWS",
-		Consejo: "Desactívala en IAM de AWS, crea otra y guárdala fuera del código.",
+	{ID: "aws", Nombre: textos.CuentasTokensAWS, Parece: textos.CuentasTokensAWSFrase,
+		Consejo: textos.CuentasTokensAWSConsejo,
 		anchors: []string{"AKIA", "ASIA"}, re: regexp.MustCompile(`\b(?:AKIA|ASIA)[0-9A-Z]{16}\b`), Prefijos: []string{"AKIA", "ASIA"}, valid: notPlaceholder},
-	{ID: "github", Nombre: "Token de GitHub", Parece: "un token de GitHub", Consejo: revoke,
+	{ID: "github", Nombre: textos.CuentasTokensGitHub, Parece: textos.CuentasTokensGitHubFrase, Consejo: revoke,
 		anchors:  []string{"ghp_", "gho_", "ghu_", "ghs_", "ghr_", "github_pat_"},
 		re:       regexp.MustCompile(`\b(?:gh[pousr]_[A-Za-z0-9]{36,255}|github_pat_[A-Za-z0-9_]{60,255})\b`),
 		Prefijos: []string{"ghp_", "gho_", "ghu_", "ghs_", "ghr_", "github_pat_"}, valid: notPlaceholder},
-	{ID: "gitlab", Nombre: "Token de GitLab", Parece: "un token de GitLab", Consejo: revoke, anchors: []string{"glpat-"},
+	{ID: "gitlab", Nombre: textos.CuentasTokensGitLab, Parece: textos.CuentasTokensGitLabFrase, Consejo: revoke, anchors: []string{"glpat-"},
 		re: regexp.MustCompile(`\bglpat-[0-9A-Za-z_\-]{20,255}`), Prefijos: []string{"glpat-"}, valid: notPlaceholder},
-	{ID: "stripe", Nombre: "Clave secreta de Stripe en vivo", Parece: "una clave de pago en producción",
-		Consejo: "Genera otra en el panel de Stripe y revisa los movimientos.",
+	{ID: "stripe", Nombre: textos.CuentasTokensStripe, Parece: textos.CuentasTokensStripeFrase,
+		Consejo: textos.CuentasTokensStripeConsejo,
 		anchors: []string{"_live_"}, re: regexp.MustCompile(`\b(?:sk|rk)_live_[0-9A-Za-z]{20,255}\b`), Prefijos: []string{"sk_live_", "rk_live_"}, valid: notPlaceholder},
-	{ID: "slack", Nombre: "Token de Slack", Parece: "un token de Slack", Consejo: revoke, anchors: []string{"xox"},
+	{ID: "slack", Nombre: textos.CuentasTokensSlack, Parece: textos.CuentasTokensSlackFrase, Consejo: revoke, anchors: []string{"xox"},
 		re: regexp.MustCompile(`\bxox[baprs]-[0-9A-Za-z\-]{20,255}`), Prefijos: []string{"xoxb-", "xoxa-", "xoxp-", "xoxr-", "xoxs-"}, valid: notPlaceholder},
-	{ID: "slack-webhook", Nombre: "Webhook de Slack", Parece: "un webhook de Slack", Consejo: "Borra ese webhook en Slack y crea otro.",
+	{ID: "slack-webhook", Nombre: textos.CuentasTokensSlackWeb, Parece: textos.CuentasTokensSlackWebFrase, Consejo: textos.CuentasTokensSlackWebHaz,
 		anchors: []string{"hooks.slack.com/services/"},
 		re:      regexp.MustCompile(`https://hooks\.slack\.com/services/T[A-Z0-9]{6,20}/B[A-Z0-9]{6,20}/[A-Za-z0-9]{20,64}`), valid: notPlaceholder},
-	{ID: "google", Nombre: "Clave de API de Google", Parece: "una clave de API de Google",
-		Consejo: "Restríngela o bórrala en la consola de Google Cloud y crea otra.",
+	{ID: "google", Nombre: textos.CuentasTokensGoogle, Parece: textos.CuentasTokensGoogleFrase,
+		Consejo: textos.CuentasTokensGoogleConsejo,
 		anchors: []string{"AIza"}, re: regexp.MustCompile(`\bAIza[0-9A-Za-z_\-]{35}`), Prefijos: []string{"AIza"}, valid: notPlaceholder},
-	{ID: "anthropic", Nombre: "Clave de API de Anthropic", Parece: "una clave de API de Anthropic", Consejo: revoke, anchors: []string{"sk-ant-"},
+	{ID: "anthropic", Nombre: textos.CuentasTokensAnthropic, Parece: textos.CuentasTokensAnthropicFrase, Consejo: revoke, anchors: []string{"sk-ant-"},
 		re: regexp.MustCompile(`\bsk-ant-[A-Za-z0-9_\-]{32,255}`), Prefijos: []string{"sk-ant-"}, valid: notPlaceholder},
-	{ID: "openai", Nombre: "Clave de API de OpenAI", Parece: "una clave de API de OpenAI", Consejo: revoke,
+	{ID: "openai", Nombre: textos.CuentasTokensOpenAI, Parece: textos.CuentasTokensOpenAIFrase, Consejo: revoke,
 		anchors: []string{"sk-proj-", "sk-svcacct-", "sk-admin-"},
 		re:      regexp.MustCompile(`\bsk-(?:proj|svcacct|admin)-[A-Za-z0-9_\-]{40,255}`), Prefijos: []string{"sk-proj-", "sk-svcacct-", "sk-admin-"}, valid: notPlaceholder},
-	{ID: "npm", Nombre: "Token de npm", Parece: "un token de npm", Consejo: revoke, anchors: []string{"npm_"}, re: regexp.MustCompile(`\bnpm_[A-Za-z0-9]{36}\b`),
+	{ID: "npm", Nombre: textos.CuentasTokensNpm, Parece: textos.CuentasTokensNpmFrase, Consejo: revoke, anchors: []string{"npm_"}, re: regexp.MustCompile(`\bnpm_[A-Za-z0-9]{36}\b`),
 		Prefijos: []string{"npm_"}, valid: notPlaceholder},
-	{ID: "jighub", Nombre: "Token de jighub", Parece: "un token de jighub",
-		Consejo: "Revócalo en jighub (Ajustes → Tokens, o donde se creó) y crea otro.", anchors: []string{"jh_"},
+	{ID: "jighub", Nombre: textos.CuentasTokensJighub, Parece: textos.CuentasTokensJighubFrase,
+		Consejo: textos.CuentasTokensJighubConsejo, anchors: []string{"jh_"},
 		re:       regexp.MustCompile(`\bjh_(?:pat|agt|oat|ort|oac|ocs|scim|inv|dvc)_[0-9A-Za-z]{30,255}\b`),
 		Prefijos: []string{"jh_pat_", "jh_agt_", "jh_oat_", "jh_ort_", "jh_oac_", "jh_ocs_", "jh_scim_", "jh_inv_", "jh_dvc_"}, valid: notPlaceholder},
 	// Una clave privada es la cabecera con su cuerpo debajo: la cabecera sola (código que la busca, documentación) no lo es.
@@ -100,8 +108,8 @@ var Formatos = []*Formato{
 		anchors: []string{"PRIVATE KEY"}, multi: true, group: 1, valid: keyLength,
 		re: regexp.MustCompile(pemBegin + esc + quote + next + quote + `(?:(?:[A-Za-z][A-Za-z\-]*: [^\r\n\\"']*)?` + esc + quote + next + quote + `)*` +
 			`([A-Za-z0-9+/=]{40,}(?:` + esc + quote + `?` + next + quote + `?[A-Za-z0-9+/=]+)*)`)},
-	{ID: "db-url", Nombre: "Contraseña en una dirección de base de datos", Parece: "una contraseña en una dirección de base de datos",
-		Consejo: "Cambia la contraseña en la base de datos y pon la dirección en una variable de entorno.",
+	{ID: "db-url", Nombre: textos.CuentasTokensBaseURL, Parece: textos.CuentasTokensBaseURLFrase,
+		Consejo: textos.CuentasTokensBaseURLConsejo,
 		anchors: []string{"://"}, group: 1, valid: validURL,
 		re: regexp.MustCompile("\\b(?:postgres(?:ql)?|mysql|mariadb|mongodb(?:\\+srv)?|rediss?|amqps?)://[^\\s:/@'\"`<>]*:([^\\s@'\"`<>/]{6,256})@([A-Za-z0-9.\\-]{1,253}|\\[[0-9a-fA-F:]{2,45}\\])")},
 	{ID: password, Nombre: passwordLabel, Parece: passwordParece, Consejo: passwordAdvice, fold: true, anchors: secretWords, group: 1, valid: validPassword,
@@ -114,7 +122,7 @@ var Formatos = []*Formato{
 }
 
 var secretWords = []string{"password", "passwd", "pwd", "secret", "api_key", "apikey", "api-key", "access_key", "accesskey", "access-key",
-	"private_key", "privatekey", "private-key", "auth_token", "authtoken", "auth-token", "contraseña", "contrasena"}
+	"private_key", "privatekey", "private-key", "auth_token", "authtoken", "auth-token", "contraseña", "contrasena"} // idioma: no: palabras que se buscan
 
 // Por es el primer formato de ese tipo; nil si no hay ninguno.
 func Por(id string) *Formato {
@@ -286,7 +294,7 @@ func envFile(p string) bool {
 	return b == ".env" || strings.HasPrefix(b, ".env.") || strings.HasSuffix(b, ".env")
 }
 
-var commonPasswords = []string{"password", "passwd", "secret", "postgres", "mysql", "admin", "root", "contraseña"}
+var commonPasswords = []string{"password", "passwd", "secret", "postgres", "mysql", "admin", "root", "contraseña"} // idioma: no: palabras que se buscan
 
 func validURL(v, p string, sub []string) bool {
 	if testPath(p) || placeholder(v) || strings.ContainsAny(v[:1], "${%") || slices.Contains(commonPasswords, strings.ToLower(v)) {
@@ -332,7 +340,7 @@ func validPassword(v, p string, _ []string) bool {
 		}
 	}
 	l := strings.ToLower(v)
-	if strings.Contains(l, "password") || strings.Contains(l, "contraseña") || strings.Contains(l, "secret") {
+	if strings.Contains(l, "password") || strings.Contains(l, "contraseña") || strings.Contains(l, "secret") { // idioma: no: palabra que se busca
 		return false
 	}
 	var lower, upper, digit, other int

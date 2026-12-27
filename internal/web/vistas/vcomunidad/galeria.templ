@@ -3,6 +3,7 @@ package vcomunidad
 import (
 	"jighub/internal/community"
 	"jighub/internal/gallery"
+	"jighub/internal/textos"
 	"jighub/internal/web/ui"
 	"jighub/internal/web/vistas/vbase"
 )
@@ -10,24 +11,24 @@ import (
 templ GalleryPage(vm GalleryVM) {
 	@ui.Shell(vbase.ShellProps(ctx, vm.Page, "")) {
 		<div class="pagina gal">
-			<h1 class="sr">Proyectos</h1>
+			<h1 class="sr">{ textos.ComunProyectos.T(ctx) }</h1>
 			if vm.Visitor {
-				<p class="gal-que">jighub aloja proyectos de jig, el control de versiones para equipos de agentes.</p>
+				<p class="gal-que">{ textos.ComunidadGenteGaleriaQue.T(ctx) }</p>
 			}
 			if vm.Invited > 0 {
 				<p class="gal-que">
-					Tienes { vbase.Plural(vm.Invited, "invitación", "invitaciones") } por contestar. <a href="/orgs#invitaciones">Verlas en Organizaciones</a>
+					{ textos.ComunidadGenteInvitaciones.T(ctx, vm.Invited) } <a href="/orgs#invitaciones">{ textos.ComunidadGenteVerEnOrgs.T(ctx) }</a>
 				</p>
 			}
 			<form class="gal-busca" method="get" action="/" role="search" data-busqueda>
-				<label class="sr" for="gal-q">Buscar proyectos</label>
+				<label class="sr" for="gal-q">{ textos.ComunidadGenteBuscarProyectos.T(ctx) }</label>
 				@ui.Icon("search")
 				<input
 					id="gal-q"
 					type="search"
 					name="q"
 					value={ vm.Text }
-					placeholder="Buscar proyectos"
+					placeholder={ textos.ComunidadGenteBuscarProyectos.T(ctx) }
 					autocomplete="off"
 					maxlength="200"
 					hx-get="/"
@@ -38,25 +39,25 @@ templ GalleryPage(vm GalleryVM) {
 					hx-replace-url="true"
 				/>
 				<kbd aria-hidden="true">/</kbd>
-				<button type="submit" class="sr" tabindex="-1">Buscar</button>
+				<button type="submit" class="sr" tabindex="-1">{ textos.ComunBuscar.T(ctx) }</button>
 			</form>
 			<div id="hallazgos">
 				if vm.First != "" {
-					@PastLastPage("No hay más proyectos", vm.First)
+					@PastLastPage(textos.ComunidadGenteNoMasProyectos.T(ctx), vm.First)
 				} else if vm.Text != "" {
 					@galleryResults(vm)
 				} else {
 					@galleryFilters(vm)
 					@vbase.SavedSearchBar(vm.Saved)
 					if vm.Sort == community.SortWeek {
-						<p class="gal-que">Proyectos con cambios en verde en los últimos 7 días, ordenados por cuánta gente distinta hay detrás. Cuántos cambios fueron no cuenta.</p>
+						<p class="gal-que">{ textos.ComunidadGenteGaleriaSemana.T(ctx) }</p>
 					}
 					if len(vm.Cards) == 0 && vm.Sort == community.SortWeek {
-						@ui.EmptyState("Nada verificado esta semana", "Aquí sale un proyecto cuando algo suyo de los últimos 7 días queda en verde.", ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Ver en movimiento", Href: GalleryHref(vm.Topic, community.SortMoving, 1)}))
+						@ui.EmptyState(textos.ComunidadGenteGaleriaSinVerificar.T(ctx), textos.ComunidadGenteGaleriaSinVerificarAyuda.T(ctx), ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: textos.ComunidadGenteGaleriaVerMovimiento.T(ctx), Href: GalleryHref(vm.Topic, community.SortMoving, 1)}))
 					} else if len(vm.Cards) == 0 && vm.Topic != "" {
-						@ui.EmptyState("Ningún proyecto con el tema "+vm.Topic, "Prueba con otro tema.", ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Ver todos", Href: vm.All}))
+						@ui.EmptyState(textos.ComunidadGenteGaleriaNingunTema.T(ctx, vm.Topic), textos.ComunidadGenteGaleriaOtroTema.T(ctx), ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: textos.ComunidadGenteVerTodos.T(ctx), Href: vm.All}))
 					} else if len(vm.Cards) == 0 {
-						@ui.EmptyState("Todavía no hay proyectos aquí", "Los proyectos públicos salen aquí sin activar nada.", nil)
+						@ui.EmptyState(textos.ComunidadGenteGaleriaVacia.T(ctx), textos.ComunidadGenteGaleriaVaciaAyuda.T(ctx), nil)
 					} else {
 						<ul class="gal-rejilla" role="list">
 							for i, c := range vm.Cards {
@@ -74,30 +75,30 @@ templ GalleryPage(vm GalleryVM) {
 templ galleryFilters(vm GalleryVM) {
 	<div class="gal-filtros">
 		if len(vm.Topics) > 0 {
-			<nav class="gal-temas" aria-label="Temas">
-				<a class="gal-tema" href={ templ.SafeURL(vm.All) } { actualEn(vm.Topic == "")... }>Todos</a>
+			<nav class="gal-temas" aria-label={ textos.ComunidadGenteTemas.T(ctx) }>
+				<a class="gal-tema" href={ templ.SafeURL(vm.All) } { actualEn(vm.Topic == "")... }>{ textos.ComunTodos.T(ctx) }</a>
 				for _, t := range vm.Topics {
 					<a class="gal-tema" href={ templ.SafeURL(GalleryHref(t, vm.Sort, 1)) } { actualEn(vm.Topic == t)... }>{ t }</a>
 				}
 			</nav>
 		}
-		<a href="/temas">Todos los temas</a>
+		<a href="/temas">{ textos.ComunidadGenteTodosTemas.T(ctx) }</a>
 		if vm.Topic != "" {
-			<a href={ templ.SafeURL("/temas.atom?tema=" + vm.Topic) } hx-boost="false" aria-label={ "Feed Atom del tema " + vm.Topic }>Feed Atom</a>
+			<a href={ templ.SafeURL("/temas.atom?tema=" + vm.Topic) } hx-boost="false" aria-label={ textos.ComunidadGenteFeedTema.T(ctx, vm.Topic) }>{ textos.ComunidadGenteFeedAtom.T(ctx) }</a>
 		}
 		if vm.CanFollowTopic {
 			<form method="post" action="/temas/seguir">
 				<input type="hidden" name="tema" value={ vm.Topic }/>
 				if vm.FollowsTopic {
 					<input type="hidden" name="accion" value="quitar"/>
-					@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Sigues " + vm.Topic, Icon: "check", Type: "submit", Attrs: templ.Attributes{"aria-label": "Sigues " + vm.Topic + ", dejar de seguir"}})
+					@ui.Button(ui.ButtonProps{Variant: "secundario", Label: textos.ComunidadGenteSigues.T(ctx, vm.Topic), Icon: "check", Type: "submit", Attrs: templ.Attributes{"aria-label": textos.ComunidadGenteSiguesDejar.T(ctx, vm.Topic)}})
 				} else {
-					@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Seguir " + vm.Topic, Icon: "plus", Type: "submit"})
+					@ui.Button(ui.ButtonProps{Variant: "secundario", Label: textos.ComunidadGenteSeguirTema.T(ctx, vm.Topic), Icon: "plus", Type: "submit"})
 				}
 			</form>
 		}
-		<nav class="gal-orden" aria-label="Orden">
-			for _, o := range gallerySortItems(vm) {
+		<nav class="gal-orden" aria-label={ textos.ComunidadGenteOrden.T(ctx) }>
+			for _, o := range gallerySortItems(ctx, vm) {
 				<a href={ templ.SafeURL(o.Href) } { actualEn(vm.Sort == o.Key)... }>{ o.Label }</a>
 			}
 		</nav>
@@ -136,9 +137,9 @@ templ galleryCard(c community.GalleryCard, cover string, i int) {
 templ galleryResults(vm GalleryVM) {
 	<div class="gal-resultados">
 		if vm.Total == 0 {
-			<p class="gal-cuenta" data-anuncia>{ "Ningún proyecto con «" + vm.Text + "»" }</p>
+			<p class="gal-cuenta" data-anuncia>{ textos.ComunidadGenteGaleriaNingunoCon.T(ctx, vm.Text) }</p>
 		} else {
-			<h2 class="gal-cuenta" data-anuncia>{ vbase.CountLabel(vm.Total, "proyecto", "proyectos") }</h2>
+			<h2 class="gal-cuenta" data-anuncia>{ textos.ComunidadGenteCuantosProyectos.T(ctx, vm.Total) }</h2>
 			<ul class="gal-lista" role="list">
 				for _, c := range vm.Cards {
 					<li>
@@ -152,17 +153,17 @@ templ galleryResults(vm GalleryVM) {
 			</ul>
 		}
 		<p class="gal-que">
-			Filtra con <span class="mono">lenguaje:go</span>, <span class="mono">licencia:MIT</span>, <span class="mono">is:busca-ayuda</span>,
-			<span class="mono">is:verde</span> o <span class="mono">actividad:30</span>.
+			{ textos.ComunidadGenteFiltraCon.T(ctx) } <span class="mono">lenguaje:go</span>, <span class="mono">licencia:MIT</span>, <span class="mono">is:busca-ayuda</span>,
+			<span class="mono">is:verde</span> { textos.ComunidadGenteOBien.T(ctx) } <span class="mono">actividad:30</span>.
 		</p>
 		@vbase.ScreenHelp("filtros-explorar")
 		@vbase.SavedSearchBar(vm.Saved)
 		if len(vm.People) > 0 {
-			<h2 class="gal-cuenta">Personas</h2>
+			<h2 class="gal-cuenta">{ textos.ComunidadGentePersonas.T(ctx) }</h2>
 			@peopleList(vm.People, "")
 		}
 		if len(vm.Orgs) > 0 {
-			<h2 class="gal-cuenta">Organizaciones</h2>
+			<h2 class="gal-cuenta">{ textos.ComunOrganizaciones.T(ctx) }</h2>
 			@peopleList(vm.Orgs, "")
 		}
 	</div>
@@ -170,12 +171,12 @@ templ galleryResults(vm GalleryVM) {
 
 templ galleryPager(vm GalleryVM) {
 	if vm.Prev != "" || vm.Next != "" {
-		<nav class="mas-viejos" aria-label="Páginas">
+		<nav class="mas-viejos" aria-label={ textos.ComunidadGenteActividadPaginas.T(ctx) }>
 			if vm.Prev != "" {
-				@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Anteriores", Href: vm.Prev, Icon: "arrow-left"})
+				@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: textos.ComunidadGenteAnteriores.T(ctx), Href: vm.Prev, Icon: "arrow-left"})
 			}
 			if vm.Next != "" {
-				@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Siguientes", Href: vm.Next, Icon: "arrow-right"})
+				@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: textos.ComunidadGenteSiguientes.T(ctx), Href: vm.Next, Icon: "arrow-right"})
 			}
 		</nav>
 	}

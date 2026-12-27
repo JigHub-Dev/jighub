@@ -3,6 +3,7 @@ package vbase
 import (
 	"strings"
 
+	"jighub/internal/textos"
 	"jighub/internal/vistazo"
 	"jighub/internal/web/ui"
 )
@@ -11,15 +12,15 @@ import (
 // lo dice: una lista vacía a medias no es «todo en orden».
 templ SwarmVistazo(v vistazo.View) {
 	if len(v.Stuck) > 0 {
-		@vistaPanel(vistaTitle("Atascado", len(v.Stuck)), v.Stuck)
+		@vistaPanel(vistaTitle(textos.EnjambreAccesoVistaAtascado.T(ctx), len(v.Stuck)), v.Stuck)
 	}
 	if len(v.Waiting) > 0 {
-		@vistaPanel(vistaTitle("Espera a una persona", len(v.Waiting)), v.Waiting)
+		@vistaPanel(vistaTitle(textos.EnjambreAccesoVistaEsperaPersona.T(ctx), len(v.Waiting)), v.Waiting)
 	}
 	if len(v.Missing) > 0 {
-		<p class="mut">No pudimos leer { strings.Join(v.Missing, ", ") }: aquí puede faltar algo.</p>
+		<p class="mut">{ textos.EnjambreAccesoVistaNoLeido.T(ctx, strings.Join(v.Missing, ", ")) }</p>
 	} else if len(v.Stuck)+len(v.Waiting) == 0 {
-		<p class="mut">Nada atascado ni esperando a una persona.</p>
+		<p class="mut">{ textos.EnjambreAccesoVistaNadaAtascado.T(ctx) }</p>
 	}
 }
 
@@ -54,5 +55,5 @@ templ vistaPanel(title string, items []vistazo.Item) {
 
 templ vistaMarca(k vistazo.Kind) {
 	{{ kind, icon := vistaPill(k) }}
-	@ui.PillIcon(kind, icon, k.Label())
+	@ui.PillIcon(kind, icon, k.Label(ctx))
 }

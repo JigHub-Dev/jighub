@@ -1,25 +1,26 @@
 package vtrabajo
 
 import (
+	"context"
 	"jighub/internal/issues"
-	"jighub/internal/web/vistas/vbase"
+	"jighub/internal/textos"
 	"strings"
 )
 
-func milestoneProposalCounts(m issues.MilestoneProposals) string {
-	return vbase.Plural(m.Open, "abierta", "abiertas") + ", " + vbase.Plural(m.Merged, "unida", "unidas") + ", " + vbase.Plural(m.Closed, "cerrada sin unir", "cerradas sin unir")
+func milestoneProposalCounts(ctx context.Context, m issues.MilestoneProposals) string {
+	return textos.IssuesTProposalsOpen.T(ctx, m.Open) + ", " + textos.IssuesTProposalsMerged.T(ctx, m.Merged) + ", " + textos.IssuesTProposalsClosed.T(ctx, m.Closed)
 }
 
-func milestoneProposalState(p issues.MilestoneProposal) string {
+func milestoneProposalState(ctx context.Context, p issues.MilestoneProposal) string {
 	switch {
 	case p.State == "merged":
-		return "unida"
+		return textos.IssuesTProposalMerged.T(ctx)
 	case p.State == "closed":
-		return "cerrada sin unir"
+		return textos.IssuesTProposalClosed.T(ctx)
 	case p.Draft:
-		return "borrador"
+		return textos.IssuesTProposalDraft.T(ctx)
 	}
-	return "abierta"
+	return textos.IssuesTProposalOpen.T(ctx)
 }
 
 // quoteTitle pone comillas a un título con espacios dentro de una búsqueda.

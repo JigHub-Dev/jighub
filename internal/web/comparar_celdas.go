@@ -10,10 +10,12 @@ import (
 	"time"
 
 	"jighub/internal/celdas"
+	"jighub/internal/idioma"
 	"jighub/internal/jigd"
 	"jighub/internal/md"
 	"jighub/internal/proposals"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/tope"
 	"jighub/internal/web/vistas/vbase"
 	"jighub/internal/web/vistas/vcodigo"
@@ -26,7 +28,7 @@ import (
 // sus celdas decodificadas y el JSON de salida, o dos tablas de 1 MiB con todas sus celdas sueltas.
 const cellsMemory = 96 << 20
 
-var errNoCells = errors.New("el archivo no está en ninguno de los dos lados")
+var errNoCells = errors.New("el archivo no está en ninguno de los dos lados") // idioma: no (no se enseña)
 
 // cellsKind dice si de un archivo hay comparación por celdas, por su extensión.
 func cellsKind(rel string) string { return celdas.KindOf(rel) }
@@ -84,11 +86,11 @@ func paintCells(ctx context.Context, ref vbase.ProjectRef, res *celdas.Result, o
 		c.MDAfter = paint(c.SrcAfter, c.AttAfter, after)
 	}
 	if skipped {
-		of := "las celdas"
+		note := textos.RevisionCompararCompararTextoCeldas
 		if res.Kind == "documento" {
-			of = "los bloques"
+			note = textos.RevisionCompararCompararTextoBloques
 		}
-		res.Notes = append(res.Notes, "Parte del texto de "+of+" no se pintó: se ven sus líneas.")
+		res.Notes = append(res.Notes, note.T(ctx))
 	}
 	return busy, late
 }
@@ -131,10 +133,10 @@ func (s *Server) cellsSide(ctx context.Context, ref vbase.ProjectRef, tx uint64,
 		return nil, "", "", err
 	}
 	if info.Target != "" || (info.Kind != "" && info.Kind != "file") {
-		return nil, "", "No es un archivo corriente.", nil
+		return nil, "", textos.RevisionCompararCompararNoCorriente.T(ctx), nil
 	}
 	if info.Size > limit {
-		return nil, "", "Pesa " + vbase.HumanSize(info.Size) + ": para compararlo por celdas el tope es " + vbase.HumanSize(limit) + " por versión.", nil
+		return nil, "", textos.RevisionCompararCompararPesaCeldas.T(ctx, idioma.Tamano(ctx, info.Size), idioma.Tamano(ctx, limit)), nil
 	}
 	data, _, err = s.jd.ReadFile(ctx, p.JigdProject, tx, rel, limit)
 	if err != nil {
@@ -152,6 +154,7 @@ func (s *Server) compareCells(ctx context.Context, ref vbase.ProjectRef, a, b ui
 	limit := cellsLimit(kind)
 	if cellsKind(old) != kind { // renombrado desde otra cosa: la versión de antes no se lee como esto
 		res := celdas.OtherKind(file, old)
+		res.Why = celdas.WhyIn(ctx, res, old)
 		return &res, nil
 	}
 	before, beforeHash, why, err := s.cellsSide(ctx, ref, a, old, limit)
@@ -172,9 +175,10 @@ func (s *Server) compareCells(ctx context.Context, ref vbase.ProjectRef, a, b ui
 		return nil, nil
 	}
 	if beforeHash != "" && beforeHash == afterHash {
-		return &celdas.Result{Kind: kind, Why: "Las dos versiones tienen exactamente el mismo contenido."}, nil
+		return &celdas.Result{Kind: kind, Why: textos.RevisionCompararCompararMismoContenido.T(ctx)}, nil
 	}
 	res := celdas.Compare(ctx, old, file, before, after)
+	res.Why = celdas.WhyIn(ctx, res, old)
 	return &res, ctx.Err()
 }
 
@@ -190,13 +194,13 @@ func cellsLimit(kind string) int64 {
 // quien llama ya comprobó que se ve la propuesta.
 func (s *Server) propCellsJSON(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User, pr proposals.Proposal) {
 	if u == nil {
-		s.writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "Entra para comparar por celdas."})
+		s.writeJSON(w, http.StatusUnauthorized, map[string]string{"error": textos.RevisionCompararCompararEntraCeldas.T(r.Context())})
 		return
 	}
 	file, err := cleanPath(r.URL.Query().Get("archivo"))
 	kind := cellsKind(file)
 	if err != nil || kind == "" {
-		s.writeJSON(w, http.StatusBadRequest, map[string]string{"error": "ruta inválida"})
+		s.writeJSON(w, http.StatusBadRequest, map[string]string{"error": textos.RevisionCompararCompararRutaInvalida.T(r.Context())})
 		return
 	}
 	ctx, release, err := s.props.ReserveSides(r.Context(), pr, cellsMemory)
@@ -208,13 +212,14 @@ func (s *Server) propCellsJSON(w http.ResponseWriter, r *http.Request, ref vbase
 	sides, found, err := s.props.FileSides(ctx, ref.Project, pr, file, int(cellsLimit(kind)))
 	switch {
 	case err != nil:
-		s.writeJSON(w, http.StatusInternalServerError, map[string]string{"error": ownFault(ctx, "No pudimos leer el archivo de la propuesta.", err)})
+		s.writeJSON(w, http.StatusInternalServerError, map[string]string{"error": ownFault(ctx, textos.RevisionCompararCompararNoLeimosArchivo.T(ctx), err)})
 	case !found:
-		s.writeJSON(w, http.StatusNotFound, map[string]string{"error": "La versión no toca ese archivo."})
+		s.writeJSON(w, http.StatusNotFound, map[string]string{"error": textos.RevisionCompararCompararVersionNoToca.T(ctx)})
 	case sides.Why != "":
 		s.writeBuiltJSON(ctx, w, celdas.Result{Kind: kind, Why: sides.Why})
 	default:
 		res := celdas.Compare(ctx, sides.OldPath, file, sides.Before, sides.After)
+		res.Why = celdas.WhyIn(ctx, res, sides.OldPath)
 		paintCells(ctx, ref, &res, sides.OldPath, file, pr.BaseTx, pr.BaseTx)
 		s.writeBuiltJSON(ctx, w, res)
 	}
@@ -226,7 +231,7 @@ func (s *Server) propCompareCellsJSON(w http.ResponseWriter, r *http.Request, re
 	file, err := cleanPath(r.URL.Query().Get("archivo"))
 	kind := cellsKind(file)
 	if err != nil || kind == "" {
-		s.writeJSON(w, http.StatusBadRequest, map[string]string{"error": "ruta inválida"})
+		s.writeJSON(w, http.StatusBadRequest, map[string]string{"error": textos.RevisionCompararCompararRutaInvalida.T(r.Context())})
 		return
 	}
 	ctx, release, err := s.props.ReserveCompareSides(r.Context(), pr, from, cellsMemory)
@@ -238,18 +243,19 @@ func (s *Server) propCompareCellsJSON(w http.ResponseWriter, r *http.Request, re
 	sides, mixed, found, err := s.props.CompareFileSides(ctx, ref.Project, pr, from, file, int(cellsLimit(kind)))
 	switch {
 	case proposals.IsUserError(err):
-		s.writeJSON(w, http.StatusConflict, map[string]string{"error": err.Error()})
+		s.writeJSON(w, http.StatusConflict, map[string]string{"error": proposals.Mensaje(ctx, err)})
 	case err != nil:
-		s.writeJSON(w, http.StatusInternalServerError, map[string]string{"error": ownFault(ctx, "No pudimos comparar las versiones.", err)})
+		s.writeJSON(w, http.StatusInternalServerError, map[string]string{"error": ownFault(ctx, textos.RevisionCompararCompararNoVersiones.T(ctx), err)})
 	case !found:
-		s.writeJSON(w, http.StatusNotFound, map[string]string{"error": "Ese archivo queda igual en las dos versiones."})
+		s.writeJSON(w, http.StatusNotFound, map[string]string{"error": textos.RevisionCompararCompararIgualVersiones.T(ctx)})
 	case sides.Why != "":
 		s.writeBuiltJSON(ctx, w, celdas.Result{Kind: kind, Why: sides.Why})
 	default:
 		res := celdas.Compare(ctx, sides.OldPath, file, sides.Before, sides.After)
+		res.Why = celdas.WhyIn(ctx, res, sides.OldPath)
 		paintCells(ctx, ref, &res, sides.OldPath, file, pr.BaseTx, pr.BaseTx)
 		if mixed {
-			res.Notes = append(res.Notes, proposals.MixedNote)
+			res.Notes = append(res.Notes, textos.RevisionUnionDesdeMezclado.T(ctx))
 		}
 		s.writeBuiltJSON(ctx, w, res)
 	}
@@ -260,7 +266,7 @@ func (s *Server) propCompareCellsJSON(w http.ResponseWriter, r *http.Request, re
 func (s *Server) cellsDiffJSON(ctx context.Context, w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, a, b uint64, file string) {
 	old, err := cleanPath(r.URL.Query().Get("antes"))
 	if err != nil || file == "" || cellsKind(file) == "" {
-		s.writeJSON(w, http.StatusBadRequest, map[string]string{"error": "ruta inválida"})
+		s.writeJSON(w, http.StatusBadRequest, map[string]string{"error": textos.RevisionCompararCompararRutaInvalida.T(r.Context())})
 		return
 	}
 	if old == "" {
@@ -269,7 +275,7 @@ func (s *Server) cellsDiffJSON(ctx context.Context, w http.ResponseWriter, r *ht
 	p := ref.Project
 	// Un @N que aún no existe daría «todo quitado», y eso no puede quedarse en la memoria.
 	if st, err := s.loadStatus(ctx, p); err != nil || b > st.Tip {
-		s.writeJSON(w, http.StatusNotFound, map[string]string{"error": "Ese @N todavía no existe."})
+		s.writeJSON(w, http.StatusNotFound, map[string]string{"error": textos.RevisionCompararCompararNoExisteN.T(ctx)})
 		return
 	}
 	ctx, release, err := tope.Heavy.Reserve(ctx, capped(cellsMemory)) // en /diff-rango ya está apartado y no toma más
@@ -278,7 +284,8 @@ func (s *Server) cellsDiffJSON(ctx context.Context, w http.ResponseWriter, r *ht
 		return
 	}
 	defer release()
-	key := "celdas:" + s.ambito(ctx, p) + ":" + strconv.FormatUint(a, 10) + ":" + strconv.FormatUint(b, 10) + ":" + old + "\x00" + file
+	ctx = celdas.ForWeb(ctx) // los avisos van en el idioma de quien mira, y la memoria lo lleva en la clave
+	key := "celdas:" + string(idioma.Actual(ctx)) + ":" + s.ambito(ctx, p) + ":" + strconv.FormatUint(a, 10) + ":" + strconv.FormatUint(b, 10) + ":" + old + "\x00" + file
 	built, err := memoPainted(ctx, s.cache, key, func() (cellsBody, error) {
 		res, err := s.compareCells(ctx, ref, a, b, old, file)
 		if err != nil {
@@ -292,11 +299,11 @@ func (s *Server) cellsDiffJSON(ctx context.Context, w http.ResponseWriter, r *ht
 		return cellsBody{body, busy, late}, err
 	})
 	if errors.Is(err, errNoCells) {
-		s.writeJSON(w, http.StatusNotFound, map[string]string{"error": "Ese archivo o ese cambio no están en el proyecto."})
+		s.writeJSON(w, http.StatusNotFound, map[string]string{"error": textos.RevisionCompararCompararNoEnProyecto.T(ctx)})
 		return
 	}
 	if err != nil {
-		s.writeJSON(w, http.StatusBadGateway, map[string]string{"error": ownFault(ctx, "jig no pudo dar el archivo.", err)})
+		s.writeJSON(w, http.StatusBadGateway, map[string]string{"error": ownFault(ctx, textos.RevisionCompararCompararNoArchivo.T(ctx), err)})
 		return
 	}
 	body := built.body

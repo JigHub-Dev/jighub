@@ -59,7 +59,7 @@ func TestCuentaDadaDeBajaQueVuelveNoEntra(t *testing.T) {
 		w.h.ServeHTTP(res, r)
 		return res.Code
 	}
-	public := []string{"/u/carla", "/u/carla.atom", "/u/carla/tarjeta.png", "/u/carla/listas", "/api/v1/users/carla", "/api/v1/users/carla/fragments"}
+	public := []string{"/u/carla", "/u/carla.atom", "/u/carla/tarjeta.png", "/u/carla/listas", "/api/v1/users/carla"}
 	for _, path := range public {
 		if got := visit(path); got != http.StatusOK {
 			t.Fatalf("antes de nada %s: %d", path, got)
@@ -147,10 +147,7 @@ func TestLoEliminadoQueVuelveNoSeSirve(t *testing.T) {
 	img, md := w.subida(t)
 	expect(t, w.cpost(t, issuesDeJig, url.Values{"titulo": {"Uno"}, "body": {md}}), http.StatusSeeOther)
 	expect(t, w.cpost(t, issuesDeJig+"/1/comentarios", url.Values{"body": {"zzcomentarioanotado"}}), http.StatusSeeOther)
-	expect(t, w.cpost(t, "/fragmentos", url.Values{"descripcion": {"zzfragmento"}, "visibilidad": {"publico"}, "nombre": {"a.txt"}, "contenido": {"x"}}), http.StatusSeeOther)
 	comment := uuid.MustParse(w.text(t, `SELECT id::text FROM conv_comments WHERE body = 'zzcomentarioanotado'`))
-	snippet := uuid.MustParse(w.text(t, `SELECT id::text FROM snippets`))
-	page := "/fragmentos/" + w.text(t, `SELECT key FROM snippets`)
 	image := issuesDeJig + "/-/imagen/" + img
 	expect(t, w.upload(t, photo(t)), http.StatusSeeOther)
 	wikiImage := w.text(t, `SELECT id::text FROM wiki_images`)
@@ -162,16 +159,13 @@ func TestLoEliminadoQueVuelveNoSeSirve(t *testing.T) {
 		}
 	}
 	w.ve(t, image, w.ana, http.StatusOK)
-	w.ve(t, page, nil, http.StatusOK)
 	w.ve(t, wikiPath, w.ana, http.StatusOK)
 
-	// La imagen y el fragmento se apartan solos: el proyecto sigue.
-	listed(t, dir, purgados.NewRow(purgados.Image, w.project.ID, uuid.MustParse(img)), purgados.NewRow(purgados.Snippet, uuid.Nil, snippet),
-		purgados.NewRow(purgados.Image, w.project.ID, uuid.MustParse(wikiImage)))
+	// Las imágenes se apartan solas: el proyecto sigue.
+	listed(t, dir, purgados.NewRow(purgados.Image, w.project.ID, uuid.MustParse(img)), purgados.NewRow(purgados.Image, w.project.ID, uuid.MustParse(wikiImage)))
 	start()
 	w.ve(t, wikiPath, w.ana, http.StatusNotFound)
 	w.ve(t, image, w.ana, http.StatusNotFound)
-	w.ve(t, page, nil, http.StatusNotFound)
 	w.ve(t, issuesDeJig+"/1", w.ana, http.StatusOK)
 
 	// Un título (sus copias no se apartan una a una) cierra el proyecto entero, también para su dueña.
@@ -187,7 +181,7 @@ func TestLoEliminadoQueVuelveNoSeSirve(t *testing.T) {
 	if res := w.as(w.ana).get(t, issuesDeJig+"/1"); res.Code != http.StatusOK || strings.Contains(res.Body.String(), "zzcomentarioanotado") {
 		t.Errorf("el comentario apartado: %d", res.Code)
 	}
-	w.ve(t, page, nil, http.StatusOK) // lo que dejó de estar en la lista se suelta
+	w.ve(t, wikiPath, w.ana, http.StatusOK) // lo que dejó de estar en la lista se suelta
 
 	// Quien administra lo ve y lo vuelve a eliminar, confirmándolo.
 	w.sql(t, `UPDATE users SET is_instance_admin = true WHERE handle = 'ana'`)
@@ -211,4 +205,28 @@ func TestLoEliminadoQueVuelveNoSeSirve(t *testing.T) {
 		t.Error("confirmado y sigue guardado")
 	}
 	w.ve(t, issuesDeJig+"/1", nil, http.StatusOK)
+}
+
+// La lista puede traer líneas de cuando había fragmentos: se entienden, se dan por atendidas y no se avisa de ellas.
+func TestLasLineasDeFragmentosSeDanPorAtendidas(t *testing.T) {
+	var dir string
+	w := newWikiEnv(t, func(c *config.Config) { dir = c.DataDir })
+	old := purgados.Entry{At: time.Now().UTC().Truncate(time.Second), ID: uuid.New()}
+	var lines []purgados.Entry
+	for _, kind := range []purgados.Kind{purgados.RetiredSnippet, purgados.RetiredSnippetVersion, purgados.RetiredSnippetComment} {
+		old.Kind, old.Number = kind, 1
+		lines = append(lines, old)
+	}
+	listed(t, dir, lines...)
+	for range 2 {
+		if err := w.srv.ReapplyPurged(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if n := w.count(t, `SELECT count(*) FROM purged_log`); n != len(lines) {
+		t.Errorf("líneas dadas por atendidas: %d de %d", n, len(lines))
+	}
+	if n := w.count(t, `SELECT count(*) FROM instance_settings WHERE key = 'purga.sin_aplicar' AND value <> ''`); n != 0 {
+		t.Error("se avisa de líneas que ya no hay que aplicar")
+	}
 }

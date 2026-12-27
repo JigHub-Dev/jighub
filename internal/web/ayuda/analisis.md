@@ -73,7 +73,7 @@ Un agente, aunque mantenga el proyecto, puede **endurecer** los umbrales y nunca
 
 ## Como check de cada cambio
 
-En **Ajustes, Análisis** quien mantiene el proyecto dice con qué gravedad falla (crítica, alta, media o baja) y qué cobertura mínima pide. Con eso, cada envío escribe en el cambio el check `jighub/analisis` o `jighub/cobertura`, junto a los de tu CI. Sin ajustar nada, los informes no cuentan como check.
+En **Ajustes > Cambios > Análisis** quien mantiene el proyecto dice con qué gravedad falla (crítica, alta, media o baja) y qué cobertura mínima pide. Con eso, cada envío escribe en el cambio el check `jighub/analisis` o `jighub/cobertura`, junto a los de tu CI. Sin ajustar nada, los informes no cuentan como check.
 
 - `jighub/analisis` falla si queda algún resultado abierto **nuevo** de esa gravedad o peor. Un resultado sin gravedad de seguridad cuenta por su nivel: error como alta, aviso como media y nota como baja. Descartarlo lo pone al día. Si el informe no cupo entero, queda con error.
 - Nuevo es el que no traía el informe de la misma herramienta y categoría del último cambio en verde anterior. Si no hay ninguno en verde, o ese no tiene informe de la herramienta, todo lo abierto cuenta como nuevo. Por eso conviene que tu CI envíe el informe en cada cambio. Un hallazgo que entra falla el cambio que lo trae; una vez está en un cambio verde, los siguientes ya no lo cuentan (sigue en Análisis). Si prefieres contar todo lo abierto, márcalo en los ajustes.
@@ -85,12 +85,12 @@ En **Ajustes, Análisis** quien mantiene el proyecto dice con qué gravedad fall
 
 ## Umbrales en las propuestas
 
-En **Ajustes, Análisis**, debajo, quien mantiene el proyecto puede pedir a cada propuesta, por herramienta (o a cualquiera):
+En **Ajustes > Cambios > Análisis**, debajo, quien mantiene el proyecto puede pedir a cada propuesta, por herramienta (o a cualquiera):
 
 - **Sin resultados nuevos** de nivel error (o de aviso o nota) o peor. Nuevo es el que no está en el informe vigente del tronco principal de la misma herramienta y categoría; si el tronco no tiene informe, todos cuentan.
 - **Cobertura de lo cambiado** de al menos un porcentaje: de las líneas que la versión añade, cuántas cubre la cobertura enviada sobre esa versión. Las líneas que el informe no mide (comentarios, archivos sin informe) no cuentan.
 
-Se miran con lo enviado sobre la versión (`analisis sarif` y `analisis cobertura` con `propuesta:N@V`). El resultado sale en la lista de lo que falta para unirla y en la cola de revisión; el detalle solo lo ve quien puede entrar cambios.
+Se miran con lo enviado sobre la versión (`analisis sarif` y `analisis cobertura` con `propuesta:N@V`). El resultado sale en la lista de lo que falta para unirla; el detalle solo lo ve quien puede entrar cambios.
 
 Un umbral marcado **también en cada cambio del principal** (`--principal`, `trunk` en la API y en MCP) se mira además en cada `@N`: el de resultados entra en `jighub/analisis`, con «nuevo» frente al último `@N` en verde, y el de cobertura en `jighub/cobertura`, con la cobertura total de ese cambio y ese formato (del principal no se guardan las líneas cambiadas). Un agente no desmarca ni descarta lo que cuenta para uno marcado.
 
@@ -147,7 +147,7 @@ Es por cuenta y por proyecto, apagado de fábrica, y solo llega mientras puedas 
 
 ## Aviso de un resultado grave
 
-Cuando un envío trae un resultado de **seguridad** crítico o alto del que no se había avisado, quien mantiene el proyecto recibe un aviso en su bandeja (y por correo, si tiene los de revisión). Uno por hallazgo: volver a enviarlo no avisa otra vez. El aviso dice cuántos son, de qué herramienta y en qué cambio; no lleva mensajes ni rutas. Se apaga en Ajustes, Análisis, y sale como mucho diez veces al día por proyecto.
+Cuando un envío trae un resultado de **seguridad** crítico o alto del que no se había avisado, quien mantiene el proyecto recibe un aviso en su bandeja (y por correo, si tiene los de revisión). Uno por hallazgo: volver a enviarlo no avisa otra vez. El aviso dice cuántos son, de qué herramienta y en qué cambio; no lleva mensajes ni rutas. Se apaga en Ajustes > Cambios > Análisis, y sale como mucho diez veces al día por proyecto.
 
 Para llevarlo a otro sistema, marca en el webhook **Resultados de seguridad graves nuevos** (`analysis.security`). «Todos los eventos» no lo incluye, y marcarlo pide poder entrar cambios.
 

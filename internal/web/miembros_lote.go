@@ -4,7 +4,7 @@ package web
 // (internal/accounts/miembros_lote.go). Solo en la web. Quitar en bloque pide confirmar quién eres.
 
 import (
-	"fmt"
+	"context"
 	"net/http"
 	"strings"
 
@@ -13,6 +13,7 @@ import (
 	"jighub/internal/accounts"
 	"jighub/internal/authz"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 func init() {
@@ -40,13 +41,13 @@ func (s *Server) orgMembersBulk(w http.ResponseWriter, r *http.Request, u store.
 	what, arg, _ := strings.Cut(formVal(r, "accion"), ":")
 	var res accounts.BulkResult
 	var err error
-	done := "Cambiados"
+	done := textos.OrgDDoneChanged.T(ctx)
 	switch what {
 	case "rol":
 		res, err = s.accounts.BulkMemberRole(ctx, c, org, ids, authz.Role(arg))
 	case "quitar":
 		if formVal(r, "seguro") != "si" {
-			s.avisoSet(w, "aviso", "Para quitar en bloque, marca «Sí, quitar a los marcados».")
+			s.avisoSet(w, "aviso", textos.OrgDConfirmBulkRemove.T(ctx))
 			http.Redirect(w, r, back, http.StatusSeeOther)
 			return
 		}
@@ -54,7 +55,7 @@ func (s *Server) orgMembersBulk(w http.ResponseWriter, r *http.Request, u store.
 			return
 		}
 		res, err = s.accounts.BulkRemoveMembers(ctx, c, org, ids)
-		done = "Quitados"
+		done = textos.OrgDDoneRemoved.T(ctx)
 	case "sumar", "sacar":
 		team, perr := uuid.Parse(arg)
 		if perr != nil {
@@ -62,18 +63,18 @@ func (s *Server) orgMembersBulk(w http.ResponseWriter, r *http.Request, u store.
 			return
 		}
 		res, err = s.accounts.BulkTeamMembers(ctx, c, org, team, ids, what == "sumar")
-		done = "Sumados al equipo"
+		done = textos.OrgDDoneToTeam.T(ctx)
 		if what == "sacar" {
-			done = "Sacados del equipo"
+			done = textos.OrgDDoneFromTeam.T(ctx)
 		}
 	default:
-		err = &accounts.Error{Kind: accounts.KindInvalid, Msg: "Elige qué hacer con los marcados."}
+		err = &accounts.Error{Kind: accounts.KindInvalid, Msg: textos.OrgDChooseBulkAction.T(ctx)}
 	}
 	if err != nil {
 		s.bulkFailed(w, r, back, done, res, err)
 		return
 	}
-	msg, kind := bulkMessage(done, "@", res), "ok"
+	msg, kind := membersBulkMessage(ctx, done, "@", res), "ok"
 	if len(res.Skipped) > 0 {
 		kind = "aviso"
 	}
@@ -90,24 +91,33 @@ func (s *Server) bulkFailed(w http.ResponseWriter, r *http.Request, back, done s
 		s.finish(w, r, back, err, "")
 		return
 	}
-	why := messageFor(r.Context(), err, "No se pudo completar el resto. Es un fallo nuestro: comprueba la lista antes de repetirlo.")
-	s.avisoSet(w, "peligro", fmt.Sprintf("%s antes del fallo: %d. %s", done, len(res.Done), why))
+	ctx := r.Context()
+	why := accounts.Mensaje(ctx, err)
+	if !isUserFacing(err) {
+		why = messageFor(ctx, err, textos.OrgDRestFailed.T(ctx))
+	}
+	s.avisoSet(w, "peligro", textos.OrgDBeforeFailure.T(ctx, done, len(res.Done), why))
 	http.Redirect(w, r, back, http.StatusSeeOther)
 }
 
-// bulkMessage: mark es lo que va delante de cada nombre sin cambiar ("@" en las cuentas).
+// bulkMessage es membersBulkMessage en español.
 func bulkMessage(done, mark string, res accounts.BulkResult) string {
-	msg := fmt.Sprintf("%s: %d.", done, len(res.Done))
+	return membersBulkMessage(textos.EntregaAES(), done, mark, res)
+}
+
+// membersBulkMessage: mark es lo que va delante de cada nombre sin cambiar ("@" en las cuentas).
+func membersBulkMessage(ctx context.Context, done, mark string, res accounts.BulkResult) string {
+	msg := textos.OrgDBulkCount.T(ctx, done, len(res.Done))
 	if len(res.Skipped) == 0 {
 		return msg
 	}
-	msg += fmt.Sprintf(" Sin cambiar: %d.", len(res.Skipped))
+	msg += textos.OrgDBulkSkipped.T(ctx, len(res.Skipped))
 	for i, x := range res.Skipped {
 		if i == membersBulkReasons {
-			msg += fmt.Sprintf(" Y %d más.", len(res.Skipped)-membersBulkReasons)
+			msg += textos.OrgDBulkMore.T(ctx, len(res.Skipped)-membersBulkReasons)
 			break
 		}
-		msg += " " + mark + x.Handle + ": " + strings.TrimSuffix(x.Why, ".") + "."
+		msg += " " + mark + x.Handle + ": " + strings.TrimSuffix(x.WhyIn(ctx), ".") + "."
 	}
 	return msg
 }

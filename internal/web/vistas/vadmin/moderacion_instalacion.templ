@@ -1,6 +1,7 @@
 package vadmin
 
 import (
+	"jighub/internal/textos"
 	"jighub/internal/web/ui"
 	"jighub/internal/web/vistas/vbase"
 	"jighub/internal/web/vistas/vcomunidad"
@@ -11,16 +12,16 @@ templ InstanceAppealsPage(vm InstanceAppealsVM) {
 		<div class="pagina">
 			<header class="pagina-cab">
 				<div>
-					<h1>Apelaciones de la instalación</h1>
+					<h1>{ textos.OrgFInstAppeals.T(ctx) }</h1>
 					<p>
-						Las apelaciones de sanciones de todos los proyectos, las abiertas primero. Las resuelve otra persona que modere el proyecto o administre la instalación, nunca quien puso la sanción. Si se acepta, la sanción se levanta y se devuelve la reputación.
+						{ textos.OrgFInstAppealsIntro.T(ctx) }
 					</p>
 				</div>
 			</header>
 			<section class="seccion" aria-labelledby="ia-t">
-				<h2 id="ia-t">Apelaciones <span class="mut">{ openCount(vm.Open) }</span></h2>
+				<h2 id="ia-t">{ textos.OrgFAppeals.T(ctx) } <span class="mut">{ openCount(vm.Open) }</span></h2>
 				if len(vm.Appeals) == 0 {
-					@ui.EmptyState("Nadie ha apelado una sanción", "Cuando una persona sancionada apele, su apelación llega aquí y a quienes moderan su proyecto.", nil)
+					@ui.EmptyState(textos.OrgFNobodyAppealed.T(ctx), textos.OrgFNobodyAppealedHint.T(ctx), nil)
 				} else {
 					<ul class="filas" role="list">
 						for _, ap := range vm.Appeals {
@@ -36,15 +37,15 @@ templ InstanceAppealsPage(vm InstanceAppealsVM) {
 templ OrgModerationPage(vm vbase.OrgModerationVM) {
 	@ui.Shell(vbase.ShellProps(ctx, vm.Page, "")) {
 		<div class="pagina">
-			@vbase.OrgHeader(vm.OrgVM, "Moderación", "Bloquea a una cuenta o limita quién participa en todos los proyectos de la organización. Los reportes y las sanciones de un proyecto los atiende quien lo mantiene.")
+			@vbase.OrgHeader(vm.OrgVM, textos.OrgDModeration.T(ctx), textos.OrgFOrgModIntro.T(ctx))
 			@orgLimitPanel(vm)
 			@vcomunidad.OrgHeldPanel(vm)
 			@orgOpenCapsPanel(vm)
 			<section class="seccion" aria-labelledby="ob-t">
-				<h2 id="ob-t">Bloqueadas en la organización <span class="mut">{ vbase.ItoaC(len(vm.Blocks)) }</span></h2>
-				<p class="mut">No pueden comentar, proponer cambios, abrir discusiones ni destacar los proyectos de { vm.Org.Name }, ni entrar en la organización por invitación, enlace, directorio o entrada única. El bloqueo recae en la persona responsable y en todos sus agentes. Tampoco reciben rol en ninguno de sus proyectos, y si tenían alguno como persona de fuera lo pierden. A un miembro se le veta desde su equipo, o quítalo antes de los miembros.</p>
+				<h2 id="ob-t">{ textos.OrgFBlockedInOrg.T(ctx) } <span class="mut">{ vbase.ItoaC(len(vm.Blocks)) }</span></h2>
+				<p class="mut">{ textos.OrgFBlockedExplain.T(ctx, vm.Org.Name) }</p>
 				if len(vm.Blocks) == 0 {
-					@ui.EmptyState("Nadie está bloqueado", "Una cuenta bloqueada lee tu motivo la próxima vez que intente participar.", nil)
+					@ui.EmptyState(textos.OrgFNobodyBlocked.T(ctx), textos.OrgFNobodyBlockedHint.T(ctx), nil)
 				} else {
 					<ul class="filas" role="list">
 						for _, b := range vm.Blocks {
@@ -56,11 +57,11 @@ templ OrgModerationPage(vm vbase.OrgModerationVM) {
 										<small class="datos-linea">
 											<span>{ "@" + b.Handle }</span>
 											if b.By != "" {
-												<span>{ "bloqueada por @" + b.By }</span>
+												<span>{ textos.OrgFBlockedBy.T(ctx, b.By) }</span>
 											}
 											@ui.TimeEl(b.At)
 											if b.Until != nil {
-												<span>hasta el { b.Until.UTC().Format("2006-01-02 15:04") } UTC</span>
+												<span>{ textos.OrgFUntil.T(ctx, b.Until.UTC().Format("2006-01-02 15:04")) }</span>
 											}
 										</small>
 										<p class="reporte-detalle">{ b.Reason }</p>
@@ -68,7 +69,7 @@ templ OrgModerationPage(vm vbase.OrgModerationVM) {
 								</div>
 								<div class="fila-acciones">
 									<form method="post" action={ templ.SafeURL("/orgs/" + vm.Org.Slug + "/moderacion/bloqueos/" + b.ID + "/quitar") }>
-										@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Quitar el bloqueo", Small: true, Type: "submit"})
+										@ui.Button(ui.ButtonProps{Variant: "secundario", Label: textos.OrgFLiftBlock.T(ctx), Small: true, Type: "submit"})
 									</form>
 								</div>
 							</li>
@@ -76,22 +77,22 @@ templ OrgModerationPage(vm vbase.OrgModerationVM) {
 					</ul>
 				}
 				<details class="editor">
-					<summary class="btn btn-fantasma btn-pequeno">@ui.Icon("gavel")<span>Bloquear a una cuenta</span></summary>
+					<summary class="btn btn-fantasma btn-pequeno">@ui.Icon("gavel")<span>{ textos.OrgFBlockAccount.T(ctx) }</span></summary>
 					<form class="mod-form" method="post" action={ templ.SafeURL("/orgs/" + vm.Org.Slug + "/moderacion/bloqueos") }>
-						@ui.TextInput(ui.FieldProps{ID: "ob-cuenta", Name: "cuenta", Label: "Cuenta", Placeholder: "nombre de usuario", Required: true})
-						@ui.TextArea(ui.FieldProps{ID: "ob-motivo", Name: "motivo", Label: "Motivo", Rows: 3, Required: true, Hint: "La persona lo lee cuando intenta participar. Hasta 500 caracteres. Si es un agente, el bloqueo recae en su responsable."})
+						@ui.TextInput(ui.FieldProps{ID: "ob-cuenta", Name: "cuenta", Label: textos.ComunCuenta.T(ctx), Placeholder: textos.OrgFUserName.T(ctx), Required: true})
+						@ui.TextArea(ui.FieldProps{ID: "ob-motivo", Name: "motivo", Label: textos.ComunMotivo.T(ctx), Rows: 3, Required: true, Hint: textos.OrgFBlockReasonHint.T(ctx)})
 						<label class="campo">
-							<span class="campo-etiqueta">Duración</span>
+							<span class="campo-etiqueta">{ textos.OrgFDuration.T(ctx) }</span>
 							<select class="entrada" name="dias">
-								<option value="0">Hasta que lo quites</option>
-								<option value="1">1 día</option>
-								<option value="3">3 días</option>
-								<option value="7">7 días</option>
-								<option value="30">30 días</option>
+								<option value="0">{ textos.OrgFUntilYouLift.T(ctx) }</option>
+								<option value="1">{ textos.OrgFOneDay.T(ctx) }</option>
+								<option value="3">{ textos.OrgFThreeDays.T(ctx) }</option>
+								<option value="7">{ textos.OrgFSevenDays.T(ctx) }</option>
+								<option value="30">{ textos.OrgFThirtyDays.T(ctx) }</option>
 							</select>
 						</label>
 						<div class="form-acciones">
-							@ui.Button(ui.ButtonProps{Variant: "peligro", Label: "Bloquear en la organización", Icon: "gavel", Type: "submit"})
+							@ui.Button(ui.ButtonProps{Variant: "peligro", Label: textos.OrgFBlockInOrg.T(ctx), Icon: "gavel", Type: "submit"})
 						</div>
 					</form>
 				</details>

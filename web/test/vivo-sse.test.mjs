@@ -272,7 +272,9 @@ test('al cambiar de proyecto cierra el flujo anterior; sin marca, lo cierra', ()
 })
 
 // ---------- anuncios para lectores de pantalla ----------
-import { creaAnuncios, diferencia, frase } from '../src/islands/vivo-sse.js'
+import { creaAnuncios, diferencia, frase, ANUNCIO_ANTIRREBOTE_MS } from '../src/islands/vivo-sse.js'
+
+globalThis.document = { documentElement: { lang: 'es' } } // lo que se comprueba son los textos en español
 
 function entornoAnuncios() {
   let ahora = 0
@@ -308,8 +310,17 @@ function entornoAnuncios() {
     a.despues({ detail: { elt: poller } })
   }
   contenido = new Map([['a', 1]])
-  return { refresca, avanza, dichos, a }
+  return { refresca, avanza, dichos, a, poller, cambia: (nuevo) => (contenido = new Map(nuevo)) }
 }
+
+test('se anuncia aunque el refresco pinte en otro elemento: al asentarse, htmx da el destino y no quien pidió', () => {
+  const { a, avanza, dichos, poller, cambia } = entornoAnuncios()
+  a.antes({ detail: { elt: poller } })
+  cambia([['a', 1], ['b', 1]])
+  a.despues({ detail: { elt: { id: 'inicio-arriba' }, requestConfig: { elt: poller } } })
+  avanza(ANUNCIO_ANTIRREBOTE_MS)
+  assert.equal(dichos.length, 1)
+})
 
 test('diferencia cuenta filas nuevas y quitadas, con repetidas', () => {
   const antes = new Map([['a', 1], ['b', 2]])

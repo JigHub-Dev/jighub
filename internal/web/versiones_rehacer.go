@@ -27,7 +27,7 @@ func (s *Server) RebuildPendingReleases(ctx context.Context) {
 	if s.rels == nil || s.jd == nil {
 		return
 	}
-	all := rls.Maintenance(ctx, "rehacer los archivos de versión pendientes")
+	all := rls.Maintenance(ctx, "rehacer los archivos de versión pendientes") // idioma: no (rls)
 	rows, err := s.pool.Query(all, `SELECT r.project_id, r.tag FROM releases r
 		WHERE r.state = 'published' AND EXISTS (SELECT 1 FROM release_assets a WHERE a.release_id = r.id AND a.state = 'pending')
 		ORDER BY r.published_at DESC NULLS LAST, r.id`)

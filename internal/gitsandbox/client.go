@@ -15,6 +15,8 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"jighub/internal/idioma"
+	"jighub/internal/textos"
 	"net"
 	"os"
 	"os/exec"
@@ -26,7 +28,7 @@ import (
 )
 
 // ErrUnavailable es lo que devuelve git en una instalación en la nube sin el usuario aislado.
-var ErrUnavailable = errors.New("esta instalación no tiene preparado el usuario aislado para git (JIGHUB_GIT_SOCKET)")
+var ErrUnavailable = idioma.NuevoError(textos.EntregaASinGitAislado)
 
 type config struct {
 	socket  string
@@ -132,7 +134,7 @@ func (c *Cmd) Start() error {
 // quien las pidió las haya vaciado (lo que quede se pierde y git no se queda escribiendo a nadie).
 func (c *Cmd) Wait() error {
 	if c.done == nil {
-		return errors.New("git no se ha lanzado")
+		return errors.New("git no se ha lanzado") // idioma: no (error técnico: salida de git y registro)
 	}
 	for _, r := range c.readers {
 		_ = r.Close()
@@ -236,7 +238,7 @@ func (c *Cmd) startRemote(socket string) error {
 	var d net.Dialer
 	conn, err := d.DialContext(c.ctx, "unix", socket)
 	if err != nil {
-		return fmt.Errorf("no se pudo hablar con el servicio de git aislado: %w", err)
+		return fmt.Errorf("no se pudo hablar con el servicio de git aislado: %w", err) // idioma: no (error técnico: salida de git y registro)
 	}
 	// Cerrar la escritura es cómo se cancela: el servicio mata git al verlo y contesta, así que Wait vuelve con git ya muerto.
 	stop := context.AfterFunc(c.ctx, func() {
@@ -253,7 +255,7 @@ func (c *Cmd) startRemote(socket string) error {
 	if err != nil {
 		stop()
 		_ = conn.Close()
-		return fmt.Errorf("no se pudo hablar con el servicio de git aislado: %w", err)
+		return fmt.Errorf("no se pudo hablar con el servicio de git aislado: %w", err) // idioma: no (error técnico: salida de git y registro)
 	}
 	hostAlias := ""
 	if _, ssh := splitSSH(c.Env); ssh != nil {
@@ -271,7 +273,7 @@ func (c *Cmd) startRemote(socket string) error {
 			c.err = c.ctx.Err()
 		case err != nil:
 			// Sin respuesta final: systemd detuvo el servicio (memoria, tiempo) o no admitió otra conexión.
-			const msg = "el proceso aislado de git se detuvo antes de terminar (memoria, tiempo o demasiados a la vez)"
+			const msg = "el proceso aislado de git se detuvo antes de terminar (memoria, tiempo o demasiados a la vez)" // idioma: no (error técnico: salida de git y registro)
 			if c.Stderr != nil {
 				_, _ = io.WriteString(c.Stderr, "fatal: "+msg+"\n")
 			}
@@ -279,7 +281,7 @@ func (c *Cmd) startRemote(socket string) error {
 		default:
 			if req.SSH != nil {
 				if err := mergeKnownHosts(req.SSH.KnownPath, req.SSH.PinnedPath, hostAlias, res.Known); err != nil && c.Stderr != nil {
-					_, _ = fmt.Fprintf(c.Stderr, "aviso: no se pudo guardar la clave del servidor: %v\n", err)
+					_, _ = fmt.Fprintf(c.Stderr, "aviso: no se pudo guardar la clave del servidor: %v\n", err) // idioma: no (error técnico: salida de git y registro)
 				}
 			}
 			switch {

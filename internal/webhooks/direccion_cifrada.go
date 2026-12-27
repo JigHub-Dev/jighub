@@ -42,13 +42,13 @@ func (s *Service) sealURL(ctx context.Context, id uuid.UUID, raw string) (store.
 	return s.q.SetWebhookURL(ctx, store.SetWebhookURLParams{ID: id, UrlSealed: sealed, UrlHost: audit.Destination(raw)})
 }
 
-var errClaveAjena = errors.New("la clave de cifrado no es la de esta instalación (no abre ningún secreto de webhook guardado); " +
-	"no se cambió nada: arranca con la JIGHUB_SECRET_KEY o el secret.key originales")
+var errClaveAjena = errors.New("la clave de cifrado no es la de esta instalación (no abre ningún secreto de webhook guardado); " + // idioma: no
+	"no se cambió nada: arranca con la JIGHUB_SECRET_KEY o el secret.key originales") // idioma: no
 
 // PasoDirecciones cifra las direcciones que queden en claro y vacía la columna. La clave solo se pide si hay alguna.
 func PasoDirecciones(clave func() ([]byte, error)) db.Paso {
 	return db.Paso{
-		Nombre: "cifrar las direcciones de los webhooks",
+		Nombre: "cifrar las direcciones de los webhooks", // idioma: no
 		Falta: func(ctx context.Context, pool *pgxpool.Pool) (bool, error) {
 			var falta bool
 			err := pool.QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM webhooks WHERE url <> '')").Scan(&falta)
@@ -57,7 +57,7 @@ func PasoDirecciones(clave func() ([]byte, error)) db.Paso {
 		Aplicar: func(ctx context.Context, pool *pgxpool.Pool) error {
 			master, err := clave()
 			if err != nil {
-				return fmt.Errorf("%w; no se cambió nada: arranca con la clave de esta instalación", err)
+				return fmt.Errorf("%w; no se cambió nada: arranca con la clave de esta instalación", err) // idioma: no
 			}
 			n, err := cifrarDirecciones(ctx, pool, master)
 			if err == nil {
@@ -116,7 +116,7 @@ func cifrarDirecciones(ctx context.Context, pool *pgxpool.Pool, master []byte) (
 			return 0, fmt.Errorf("webhook %s: %w", f.ID, err)
 		}
 		if back, err := secretbox.Open(master, urlAAD(f.ID), got); err != nil || string(back) != f.URL {
-			return 0, fmt.Errorf("webhook %s: lo guardado cifrado no se descifra igual que la dirección original; no se cambió nada", f.ID)
+			return 0, fmt.Errorf("webhook %s: lo guardado cifrado no se descifra igual que la dirección original; no se cambió nada", f.ID) // idioma: no
 		}
 	}
 	if _, err := tx.Exec(ctx, "UPDATE webhooks SET url = '' WHERE url <> ''"); err != nil {

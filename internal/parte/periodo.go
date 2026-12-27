@@ -5,10 +5,12 @@
 package parte
 
 import (
-	"errors"
+	"context"
 	"strconv"
 	"strings"
 	"time"
+
+	"jighub/internal/textos"
 )
 
 const (
@@ -27,7 +29,7 @@ const (
 )
 
 // ErrPeriod es un periodo mal pedido.
-var ErrPeriod = errors.New("«since» es «visto» o una fecha pasada (2026-12-22T20:00 en UTC, o RFC 3339) y «hours», de 1 a 720; no los dos a la vez")
+var ErrPeriod = textos.EnjambrePartePeriodoMalPedido
 
 // Period es el tramo que se cuenta, en UTC.
 type Period struct {
@@ -83,18 +85,18 @@ func parseTime(s string) (time.Time, bool) {
 func Stamp(t time.Time) string { return t.UTC().Format("2006-01-02 15:04") + " UTC" }
 
 // Sentence dice en una frase qué tramo se cuenta.
-func (p Period) Sentence() string {
+func (p Period) Sentence(ctx context.Context) string {
 	var s string
 	switch p.Basis {
 	case BasisSeen:
-		s = "Desde que lo marcaste como visto, el " + Stamp(p.Since)
+		s = textos.EnjambreParteDesdeVisto.T(ctx, Stamp(p.Since))
 	case BasisDay:
-		s = "Las últimas 24 horas, desde el " + Stamp(p.Since)
+		s = textos.EnjambreParteUltimas24.T(ctx, Stamp(p.Since))
 	default:
-		s = "Desde el " + Stamp(p.Since)
+		s = textos.EnjambreParteDesdeEl.T(ctx, Stamp(p.Since))
 	}
 	if p.Clamped {
-		s += " (no se mira más de 30 días atrás)"
+		s += textos.EnjambreParteNoMasDe30.T(ctx)
 	}
 	return s + "."
 }

@@ -2,6 +2,8 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { consulta, recuerdaMotivos, dice, sello } from '../src/js/motivo.js'
 
+globalThis.document = { documentElement: { lang: 'es' } } // lo que se comprueba son los textos en español
+
 const tpl = '/e/p/cambio/2/motivo.json?archivo={path}&linea={line}&lado={side}'
 const archivo = { path: 'src/nuevo nombre.go', old_path: 'src/viejo.go' }
 

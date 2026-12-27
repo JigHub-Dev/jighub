@@ -13,6 +13,7 @@ import (
 
 	"jighub/internal/store"
 	"jighub/internal/symbols"
+	"jighub/internal/textos"
 )
 
 const famSwift = "swift"
@@ -66,15 +67,15 @@ func swiftOrigin(o *Origin, manifests []manifest, _ string) string {
 	public := slices.Contains(words, "public") || slices.Contains(words, "open")
 	switch {
 	case strings.Contains("/"+o.Path, "/Tests/"):
-		return "Está en las pruebas: no se publica."
+		return o.no(textos.CodigoBuscaNoteSwiftTest)
 	case slices.Contains(words, "private") || slices.Contains(words, "fileprivate"):
-		return "Es privado: nada fuera de su archivo puede usarlo."
+		return o.no(textos.CodigoBuscaNotePrivateFile)
 	case slices.Contains(words, "internal"):
-		return "Es `internal`: solo se ve dentro de su módulo."
+		return o.no(textos.CodigoBuscaNoteInternalModule)
 	case !public && o.scope == "":
-		return "No es `public`: sin decirlo, Swift no lo deja usar fuera de su módulo."
+		return o.no(textos.CodigoBuscaNoteSwiftNotPublic)
 	case !public:
-		o.Doubt = append(o.Doubt, "no consta que sea `public`")
+		o.Doubt = append(o.Doubt, dice(textos.CodigoBuscaDoubtNotPublic))
 	}
 	var specs []manifest
 	for _, m := range manifests {
@@ -84,7 +85,7 @@ func swiftOrigin(o *Origin, manifests []manifest, _ string) string {
 	}
 	spec, ok := nearest(o.Path, specs, func(m manifest) string { return m.Path })
 	if !ok {
-		return "No hay un Package.swift encima: otro proyecto no puede pedirlo."
+		return o.no(textos.CodigoBuscaNoteSwiftNoPackage)
 	}
 	if n := swPackageRE.FindStringSubmatch(spec.Src); n != nil {
 		o.Dist = strings.ToLower(n[1])
@@ -95,7 +96,7 @@ func swiftOrigin(o *Origin, manifests []manifest, _ string) string {
 		o.Package = parts[i+1]
 	}
 	if o.Package == "" {
-		return "No se sabe en qué módulo está."
+		return o.no(textos.CodigoBuscaNoteSwiftNoModule)
 	}
 	o.Exact, o.word = []string{o.Package}, o.Package
 	return ""
@@ -173,12 +174,12 @@ func swiftUses(o *Origin, manifests []manifest, file, raw string) (File, bool) {
 	case explicit || others == 0:
 		res.sure = append(res.sure, lines...)
 	default:
-		res.doubt("importa también otros módulos: el nombre puede ser de otro")
+		res.doubt(dice(textos.CodigoBuscaDoubtManyModules))
 		res.maybe = append(res.maybe, lines...)
 	}
 	if holder != "" && len(lines) == 0 {
 		if m := members(masked, o.Name, spans); len(m) > 0 {
-			res.doubt("es un miembro: sin analizar tipos no se sabe sobre qué valor se usa")
+			res.doubt(dice(textos.CodigoBuscaDoubtMember))
 			res.maybe = append(res.maybe, m...)
 		}
 	}

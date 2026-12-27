@@ -29,13 +29,13 @@ func ScopeTxt(s string) string {
 	case "full":
 		return "completa"
 	case "affected":
-		return "solo lo afectado"
+		return "solo lo afectado" // idioma: no, lo traducen scopeText e incidentScope
 	case "narrow":
 		return "estrecha"
 	case "receipt":
-		return "comprobante guardado"
+		return "comprobante guardado" // idioma: no, lo traducen scopeText e incidentScope
 	case "unchanged":
-		return "árbol ya probado"
+		return "árbol ya probado" // idioma: no, lo traducen scopeText e incidentScope
 	}
 	return s
 }
@@ -54,7 +54,7 @@ func FmtDur(ms int64) string {
 	d := time.Duration(ms) * time.Millisecond
 	switch {
 	case d < time.Second:
-		return "menos de 1 s"
+		return "menos de 1 s" // idioma: no, se traduce al enseñarlo con vadmin.DurIn
 	case d < time.Minute:
 		return fmt.Sprintf("%d s", int(d.Seconds()))
 	case d < time.Hour:
@@ -66,5 +66,5 @@ func FmtDur(ms int64) string {
 		}
 		return fmt.Sprintf("%d h %d min", h, m)
 	}
-	return fmt.Sprintf("%d días", int(d.Hours()/24))
+	return fmt.Sprintf("%d días", int(d.Hours()/24)) // idioma: no, se traduce al enseñarlo con vadmin.DurIn
 }

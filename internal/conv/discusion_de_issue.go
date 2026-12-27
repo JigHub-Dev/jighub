@@ -7,6 +7,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"jighub/internal/db"
 	"jighub/internal/store"
 )
 
@@ -18,28 +19,47 @@ const originHops = 8
 // hecha antes de trasladarlo sigue contando.
 func IssueDiscussions(ctx context.Context, q store.Querier, project uuid.UUID, number int32) (became, born *store.Discussion, err error) {
 	for hop := 0; hop <= originHops; hop++ {
-		if became == nil {
-			d, err := q.DiscussionFromIssue(ctx, store.DiscussionFromIssueParams{ProjectID: project, Issue: number})
-			if err == nil {
-				became = &d
-			} else if !errors.Is(err, pgx.ErrNoRows) {
-				return nil, nil, err
-			}
-		}
-		if born == nil {
-			d, err := q.DiscussionByConvertedIssue(ctx, store.DiscussionByConvertedIssueParams{ProjectID: project, Issue: number})
-			if err == nil {
-				born = &d
-			} else if !errors.Is(err, pgx.ErrNoRows) {
-				return nil, nil, err
-			}
-		}
-		from, err := q.GetIssueTransferTo(ctx, store.GetIssueTransferToParams{ToProjectID: project, ToNumber: number})
-		if errors.Is(err, pgx.ErrNoRows) {
-			break
-		}
+		var from store.GetIssueTransferToRow
+		moved := false
+		err := db.Juntas(ctx,
+			func(ctx context.Context) error {
+				if became != nil {
+					return nil
+				}
+				d, err := q.DiscussionFromIssue(ctx, store.DiscussionFromIssueParams{ProjectID: project, Issue: number})
+				if err == nil {
+					became = &d
+				} else if !errors.Is(err, pgx.ErrNoRows) {
+					return err
+				}
+				return nil
+			},
+			func(ctx context.Context) error {
+				if born != nil {
+					return nil
+				}
+				d, err := q.DiscussionByConvertedIssue(ctx, store.DiscussionByConvertedIssueParams{ProjectID: project, Issue: number})
+				if err == nil {
+					born = &d
+				} else if !errors.Is(err, pgx.ErrNoRows) {
+					return err
+				}
+				return nil
+			},
+			func(ctx context.Context) (err error) {
+				from, err = q.GetIssueTransferTo(ctx, store.GetIssueTransferToParams{ToProjectID: project, ToNumber: number})
+				if errors.Is(err, pgx.ErrNoRows) {
+					return nil
+				}
+				moved = err == nil
+				return err
+			},
+		)
 		if err != nil {
 			return nil, nil, err
+		}
+		if !moved {
+			break
 		}
 		project, number = from.FromProjectID, from.FromNumber
 	}

@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"jighub/internal/idioma"
 	"context"
 	"strings"
 	"time"
@@ -10,6 +11,7 @@ import (
 	"github.com/google/uuid"
 
 	"jighub/internal/md"
+	"jighub/internal/textos"
 	"jighub/internal/web/static"
 )
 
@@ -141,7 +143,7 @@ type TabItem struct {
 
 // Tabs son pestañas de navegación entre páginas hermanas (enlaces con aria-current), no paneles dentro de una página.
 templ Tabs(items []TabItem, active string) {
-	<nav class="tabs" aria-label="Secciones">
+	<nav class="tabs" aria-label={ textos.ProyectoVariosSecciones.T(ctx) }>
 		for _, it := range items {
 			<a class="tab" href={ templ.SafeURL(it.Href) } { actual(it.Key == active)... }>
 				{ it.Label }
@@ -210,11 +212,11 @@ templ AgenteDe(agente string) {
 // AgenteDeCuenta es AgenteDe de algo firmado por una cuenta: la identidad va por su id, no por el nombre.
 templ AgenteDeCuenta(agente string, cuenta *uuid.UUID) {
 	if r := ResponsableDeCuenta(ctx, agente, cuenta); r.Nombre == "" {
-		<span class="agente-de">agente</span>
+		<span class="agente-de">{ textos.ProyectoVariosAgenteSolo.T(ctx) }</span>
 	} else if r.Href == "" {
-		<span class="agente-de">agente de { "@" + r.Nombre }</span>
+		<span class="agente-de">{ textos.ProyectoVariosAgenteDe.T(ctx) } { "@" + r.Nombre }</span>
 	} else {
-		<span class="agente-de">agente de <a href={ templ.SafeURL(r.Href) }>{ "@" + r.Nombre }</a></span>
+		<span class="agente-de">{ textos.ProyectoVariosAgenteDe.T(ctx) } <a href={ templ.SafeURL(r.Href) }>{ "@" + r.Nombre }</a></span>
 	}
 }
 
@@ -252,7 +254,7 @@ templ Agent(agent string) {
 // TimeEl es un <time datetime> con hora relativa y la fecha completa en el título.
 templ TimeEl(t time.Time) {
 	if !t.IsZero() {
-		<time datetime={ fechaISO(t) } title={ fechaCompleta(t) }>{ Rel(t) }</time>
+		<time datetime={ fechaISO(t) } title={ idioma.DiaHora(ctx, t.Local()) }>{ RelIn(ctx, t) }</time>
 	}
 }
 
@@ -271,7 +273,9 @@ type StatusProps struct {
 	Declared   int // cambios declarados por su origen encima del verde
 	Verifying  bool
 	Incident   string
-	Held       string // cambios retenidos sin revertir; HeldHref lleva a donde se deciden
+	Broken     bool // hay un incidente abierto y la franja lo dice con su frase
+	Held       int  // cambios retenidos sin revertir; HeldHref lleva a donde se deciden
+	Back       int  // retenidos ya revertidos de los que volvió parte
 	HeldHref   string
 	Working    int
 	SinRunner  bool // no hay ningún runner: lo que falta por probar no está en cola
@@ -280,6 +284,18 @@ type StatusProps struct {
 	PollURL     string
 	Every       string
 	Events      string
+}
+
+// heldText dice cuántos retenidos quedan sin revertir y cuántos revertidos vuelven en parte.
+func heldText(ctx context.Context, held, back int) string {
+	var out []string
+	if held > 0 {
+		out = append(out, textos.ProyectoVariosCambiosSinRevertir.T(ctx, held))
+	}
+	if back > 0 {
+		out = append(out, textos.ProyectoVariosVuelvenEnParte.T(ctx, back))
+	}
+	return strings.Join(out, textos.ProyectoVariosY.T(ctx))
 }
 
 func LiveAttrs(p StatusProps) templ.Attributes {
@@ -304,66 +320,65 @@ func LiveAttrs(p StatusProps) templ.Attributes {
 	return a
 }
 
-func pluralN(n int, uno, varios string) string {
-	if n == 1 {
-		return "1 " + uno
-	}
-	return itoa(n) + " " + varios
-}
-
-func sufijoSinRunner(sin bool) string {
+func sufijoSinRunner(ctx context.Context, sin bool) string {
 	if sin {
-		return ", sin runner"
+		return textos.ProyectoVariosSinRunner.T(ctx)
 	}
 	return ""
 }
 
 // StatusStrip es la franja de estado del tronco: punta @N, @verde (y cuántos @N sin probar), incidente y agentes trabajando.
 templ StatusStrip(p StatusProps) {
-	<section class="franja" id="franja-estado" aria-label="Estado del tronco" { LiveAttrs(p)... }>
+	<section class="franja" id="franja-estado" aria-label={ textos.ProyectoVariosEstadoTronco.T(ctx) } { LiveAttrs(p)... }>
 		<dl>
 			<div class="fr-it fr-punta">
-				<dt>@Icon("tronco")<span>Punta</span></dt>
+				<dt>@Icon("tronco")<span>{ textos.ProyectoVariosPunta.T(ctx) }</span></dt>
 				<dd class="mono">{ "@" + itoa(p.Tip) }</dd>
 			</div>
 			<div class={ "fr-it", templ.KV("fr-ok", p.Green > 0) }>
-				<dt>@Icon("verde")<span>Verde</span></dt>
+				<dt>@Icon("verde")<span>{ textos.ProyectoVariosVerde.T(ctx) }</span></dt>
 				<dd>
 					if p.Green > 0 {
 						<span class="mono">{ "@" + itoa(p.Green) }</span>
 						if p.Verifying {
-							<small>probando ahora</small>
+							<small>{ textos.ProyectoVariosProbandoAhora.T(ctx) }</small>
 						} else if p.Unverified > 0 {
-							<small class="fr-sinprobar">{ itoa(p.Unverified) } sin probar{ sufijoSinRunner(p.SinRunner) }</small>
+							<small class="fr-sinprobar">{ textos.ProyectoVariosSinProbarN.T(ctx, p.Unverified) }{ sufijoSinRunner(ctx, p.SinRunner) }</small>
 						} else if p.Declared > 0 {
-							<small>encima, historia declarada</small>
+							<small>{ textos.ProyectoVariosEncimaDeclarada.T(ctx) }</small>
 						} else {
-							<small>al día</small>
+							<small>{ textos.ProyectoVariosAlDia.T(ctx) }</small>
 						}
 					} else {
-						<small>ninguno todavía{ sufijoSinRunner(p.SinRunner) }</small>
+						<small>{ textos.ProyectoVariosNingunoTodavia.T(ctx) }{ sufijoSinRunner(ctx, p.SinRunner) }</small>
 					}
 				</dd>
 			</div>
-			if p.Incident != "" {
+			if p.Incident != "" || p.Broken {
 				<div class="fr-it fr-peligro" role="status">
-					<dt>@Icon("triangle-alert")<span>Incidente</span></dt>
-					<dd>{ p.Incident }</dd>
+					<dt>@Icon("triangle-alert")<span>{ textos.ProyectoVariosIncidente.T(ctx) }</span></dt>
+					<dd>
+						if p.Broken {
+							{ textos.ProyectoVariosTroncoRoto.T(ctx) }
+						} else {
+							{ p.Incident }
+						}
+					</dd>
 				</div>
 			}
-			if p.Held != "" {
+			if p.Held > 0 || p.Back > 0 {
 				<div class="fr-it fr-peligro" role="status">
-					<dt>@Icon("eye")<span>Retenido</span></dt>
-					<dd><a href={ templ.SafeURL(p.HeldHref) }>{ p.Held }</a></dd>
+					<dt>@Icon("eye")<span>{ textos.ProyectoVariosRetenido.T(ctx) }</span></dt>
+					<dd><a href={ templ.SafeURL(p.HeldHref) }>{ heldText(ctx, p.Held, p.Back) }</a></dd>
 				</div>
 			}
 			<div class={ "fr-it", "fr-enjambre", templ.KV("fr-activo", p.Working > 0) }>
-				<dt>@Icon("enjambre")<span>Enjambre</span></dt>
+				<dt>@Icon("enjambre")<span>{ textos.ProyectoVariosEnjambre.T(ctx) }</span></dt>
 				<dd>
 					if p.Working > 0 {
-						{ pluralN(p.Working, "agente trabajando", "agentes trabajando") }
+						{ textos.ProyectoVariosAgentesTrabajando.T(ctx, p.Working) }
 					} else {
-						<small>nadie trabajando</small>
+						<small>{ textos.ProyectoVariosNadieTrabajando.T(ctx) }</small>
 					}
 				</dd>
 			</div>
@@ -372,7 +387,7 @@ templ StatusStrip(p StatusProps) {
 			@LiveState()
 		}
 		if p.SinMaquinas {
-			<p class="fr-nota">Aquí todavía no se pueden conectar máquinas de pruebas. «Verde» es el último cambio del tronco que pasó las pruebas.</p>
+			<p class="fr-nota">{ textos.ProyectoVariosNotaSinMaquinas.T(ctx) }</p>
 		}
 	</section>
 }
@@ -380,8 +395,8 @@ templ StatusStrip(p StatusProps) {
 // LiveState es el estado discreto del flujo en vivo. Nace oculto: vivo-sse.js lo muestra y le pone data-vivo-estado.
 templ LiveState() {
 	<span class="franja-en-vivo" data-vivo-estado="" role="status" hidden>
-		<span class="fv fv-vivo">@Icon("activity")<span>En vivo</span></span>
-		<span class="fv fv-caido">@Icon("refresh-cw")<span>Reconectando…</span></span>
+		<span class="fv fv-vivo">@Icon("activity")<span>{ textos.ProyectoVariosEnVivo.T(ctx) }</span></span>
+		<span class="fv fv-caido">@Icon("refresh-cw")<span>{ textos.ProyectoVariosReconectando.T(ctx) }</span></span>
 	</span>
 }
 
@@ -407,6 +422,9 @@ type TrunkRowProps struct {
 	RevertOf   int
 	Green      bool
 	Task       string // tarea del land; se muestra si no está vacía
+	Request    string // a dónde lleva al pedido del cambio; vacío, sin enlace
+	// Calm calla «probado» y «sin probar» en una lista que ya lo dice una vez arriba.
+	Calm bool
 	Chain      string // cadena de reversión: «revertido por @34 → arregla @42»
 	// Lo que jighub añade: etiquetas, comentarios y revisión posterior (todo opcional).
 	Labels   []LabelProps
@@ -440,6 +458,14 @@ func viaClase(s string) string {
 	return "e-sin-probar"
 }
 
+// quietState es el estado cuya marca se pinta: vacío cuando la lista ya lo dice arriba.
+func quietState(r TrunkRowProps) string {
+	if r.Calm && (r.State == "probado" || r.State == "sin-probar") {
+		return ""
+	}
+	return r.State
+}
+
 func viaIcono(s string) string {
 	switch s {
 	case "probado":
@@ -452,7 +478,7 @@ func viaIcono(s string) string {
 
 // TrunkList envuelve filas en la lista ordenada del tronco (la más nueva arriba).
 templ TrunkList(rows []TrunkRowProps) {
-	<ol class="via" aria-label="Tronco">
+	<ol class="via" aria-label={ textos.ComunTronco.T(ctx) }>
 		for _, r := range rows {
 			@TrunkRow(r)
 		}
@@ -488,36 +514,41 @@ templ TrunkRow(r TrunkRowProps) {
 					<span class="mut">{ r.Aparte }</span>
 				}
 				@TimeEl(r.When)
-				if r.Task != "" {
-					<span class="via-tarea" title="Tarea">{ r.Task }</span>
+				if r.Task != "" && r.Request != "" {
+					<a class="via-tarea" href={ templ.SafeURL(r.Request) } title={ textos.PedidoVer.T(ctx) }>{ r.Task }</a>
+				} else if r.Task != "" {
+					<span class="via-tarea" title={ textos.ComunTarea.T(ctx) }>{ r.Task }</span>
+				} else if r.Request != "" {
+					<a href={ templ.SafeURL(r.Request) }>{ textos.PedidoVer.T(ctx) }</a>
 				}
 				if r.Files > 0 {
-					<span>{ pluralN(r.Files, "archivo", "archivos") }</span>
+					<span>{ textos.ProyectoVariosArchivosN.T(ctx, r.Files) }</span>
 				} else if r.Declared {
-					<span class="mut">sin archivos publicados</span>
+					<span class="mut">{ textos.ProyectoVariosSinArchivosPublicados.T(ctx) }</span>
 				}
 				if r.Comments > 0 {
-					<span class="via-com" title={ pluralN(r.Comments, "comentario", "comentarios") }>@Icon("message-square")<span>{ itoa(r.Comments) }</span></span>
+					<span class="via-com" title={ textos.ProyectoVariosComentariosN.T(ctx, r.Comments) }>@Icon("message-square")<span>{ itoa(r.Comments) }</span></span>
 				}
 				switch r.Review {
 					case "revisado":
-						@PillIcon("ok", "clipboard-check", "revisado")
+						@PillIcon("ok", "clipboard-check", textos.ProyectoVariosRevisado.T(ctx))
 					case "con-reparos":
-						@PillIcon("aviso", "triangle-alert", "con reparos")
+						@PillIcon("aviso", "triangle-alert", textos.ProyectoVariosConReparos.T(ctx))
 				}
-				switch r.State {
+				switch quietState(r) {
+					case "":
 					case "probado":
-						@Pill("ok", "probado")
+						@Pill("ok", textos.ProyectoVariosProbado.T(ctx))
 					case "revertido":
-						@Pill("peligro", "revertido")
+						@Pill("peligro", textos.ProyectoVariosRevertido.T(ctx))
 					case "en-rojo":
-						@Pill("peligro", "en rojo")
+						@Pill("peligro", textos.ProyectoVariosEnRojoMin.T(ctx))
 					case "reversion":
-						@PillIcon("neutro", "undo-2", "reversión de @"+itoa(r.RevertOf))
+						@PillIcon("neutro", "undo-2", textos.ProyectoVariosReversionDe.T(ctx, r.RevertOf))
 					case "declarado":
-						@PillIcon("neutro", "circle-dashed", "declarado")
+						@PillIcon("neutro", "circle-dashed", textos.ProyectoVariosDeclarado.T(ctx))
 					default:
-						@PillIcon("neutro", "circle-dashed", "sin probar")
+						@PillIcon("neutro", "circle-dashed", textos.ProyectoVariosSinProbar.T(ctx))
 				}
 			</div>
 			if r.Chain != "" {
@@ -537,7 +568,7 @@ templ TrunkRow(r TrunkRowProps) {
 			}
 			for _, m := range r.Markers {
 				if m.Kind == "entorno" {
-					@PillIcon("info", "globe", "En "+m.Name)
+					@PillIcon("info", "globe", textos.ProyectoVariosEnEntorno.T(ctx, m.Name))
 				} else {
 					@PillIcon("neutro", markerIcon(m.Kind), "@"+m.Name)
 				}
@@ -625,7 +656,7 @@ templ flashCaja(kind, text string, attrs templ.Attributes) {
 		<p>
 			{ flashTexto(text) }
 			if href := flashEnlace(text); href != "" {
-				<a href={ templ.SafeURL(href) }>{ flashEnlaceTexto(href) }</a>
+				<a href={ templ.SafeURL(href) }>{ flashEnlaceTexto(ctx, href) }</a>
 			}
 		</p>
 	</div>
@@ -647,17 +678,17 @@ func flashTexto(t string) string {
 
 func flashEnlace(t string) string { _, l, _ := strings.Cut(t, FlashLinkSep); return l }
 
-func flashEnlaceTexto(href string) string {
+func flashEnlaceTexto(ctx context.Context, href string) string {
 	if strings.Contains(href, "/issues?q=") {
-		return "Ver esos issues."
+		return textos.ProyectoVariosVerEsosIssues.T(ctx)
 	}
 	if href == "/ajustes/espacio" {
-		return "Ir a Ajustes → Espacio."
+		return textos.ProyectoVariosIrAEspacio.T(ctx)
 	}
 	if strings.HasSuffix(href, "/primeros-pasos") {
-		return "Cómo empezar a trabajar en él."
+		return textos.ProyectoVariosComoEmpezar.T(ctx)
 	}
-	return "Ir a Plan y facturación."
+	return textos.ProyectoVariosIrAPlan.T(ctx)
 }
 
 func flashRol(k string) string {
@@ -746,7 +777,7 @@ templ Field(p FieldProps) {
 		<label for={ p.ID }>
 			{ p.Label }
 			if p.Optional {
-				<span class="opcional">(opcional)</span>
+				<span class="opcional">{ textos.ProyectoVariosOpcional.T(ctx) }</span>
 			}
 		</label>
 		{ children... }
@@ -803,7 +834,7 @@ templ Form(p FormProps) {
 		}
 		if len(p.Errors) > 0 {
 			<div class="form-errores" role="alert">
-				<h2>Revisa { pluralN(len(p.Errors), "campo", "campos") }</h2>
+				<h2>{ textos.ProyectoVariosRevisaCampos.T(ctx, len(p.Errors)) }</h2>
 				<ul>
 					for _, e := range p.Errors {
 						<li>
@@ -831,7 +862,7 @@ templ Form(p FormProps) {
 // fallara. Los enlaces y formularios de dentro navegan como los de cualquier página.
 templ Prose(html string) {
 	<div class="prosa" hx-disable>
-		@templ.Raw(md.ForTheme(html, TemaDe(ctx)))
+		@templ.Raw(md.ForTheme(md.EnIdioma(ctx, html), TemaDe(ctx)))
 	</div>
 }
 
@@ -905,7 +936,7 @@ templ FileRow(r FileRowProps) {
 
 // Breadcrumb es la ruta de un archivo dentro de la página (en fuente de código); distinta de las migas de la barra superior.
 templ Breadcrumb(crumbs []Crumb) {
-	<nav aria-label="Ruta del archivo">
+	<nav aria-label={ textos.ProyectoVariosRutaArchivo.T(ctx) }>
 		<ol class="ruta">
 			for i, c := range crumbs {
 				<li>
@@ -1010,9 +1041,11 @@ func islaAttrs(ctx context.Context, p DiffIslandProps) templ.Attributes {
 
 // DiffIsland deja el montaje de la isla del diff. Ocupa el alto de su contenedor (mínimo 360 px): dale un padre con alto
 // definido. Usa ShellProps.Island = "diff" en la página para precargar su JS y CSS.
+// El <link> pide los datos a la vez que el guion de la isla, no después de él.
 templ DiffIsland(p DiffIslandProps) {
+	<link rel="preload" as="fetch" crossorigin="anonymous" href={ p.Src }/>
 	<div class="isla-diff" data-island="diff" { islaAttrs(ctx, p)... }>
-		<p class="mut" role="status">Cargando el diff…</p>
-		<noscript><p>El diff necesita JavaScript.</p></noscript>
+		<p class="mut" role="status">{ textos.ProyectoVariosCargandoDiff.T(ctx) }</p>
+		<noscript><p>{ textos.ProyectoVariosDiffNecesitaJS.T(ctx) }</p></noscript>
 	</div>
 }

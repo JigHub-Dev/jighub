@@ -4,13 +4,16 @@
 package escritura
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"strings"
 	"unicode/utf8"
 
+	"jighub/internal/idioma"
 	"jighub/internal/nombres"
 	"jighub/internal/secretos"
+	"jighub/internal/textos"
 	"jighub/internal/udiff"
 )
 
@@ -24,40 +27,41 @@ const (
 	SecretScanMax = 32 << 20
 )
 
-// CheckPath normaliza la ruta que escribe la persona y rechaza las que no valen. El texto del error se muestra tal cual.
+// CheckPath normaliza la ruta que escribe la persona y rechaza las que no valen. El texto del error se muestra tal cual (en la
+// web, con idioma.Mensaje).
 func CheckPath(raw string) (string, error) {
 	p := strings.TrimSpace(raw)
 	switch {
 	case p == "":
-		return "", errors.New("Escribe la ruta del archivo, por ejemplo docs/guia.md.")
+		return "", idioma.NuevoError(textos.RevisionTroncoArchivoRutaVacia)
 	case strings.HasPrefix(p, "/"):
-		return "", errors.New("La ruta es relativa al proyecto: no empieces con «/».")
+		return "", idioma.NuevoError(textos.RevisionTroncoRutaDesdeRaiz)
 	case strings.HasSuffix(p, "/"):
-		return "", errors.New("La ruta tiene que terminar en el nombre del archivo, no en «/».")
+		return "", idioma.NuevoError(textos.RevisionTroncoRutaSinNombre)
 	case strings.Contains(p, "\\"):
-		return "", errors.New("Usa «/» para separar carpetas, no «\\».")
+		return "", idioma.NuevoError(textos.RevisionTroncoRutaBarraInvertida)
 	case len(p) > MaxPath:
-		return "", fmt.Errorf("La ruta es demasiado larga (hasta %d caracteres).", MaxPath)
+		return "", idioma.NuevoError(textos.RevisionTroncoRutaLarga)
 	case !utf8.ValidString(p):
-		return "", errors.New("La ruta no es texto UTF-8 válido.")
+		return "", idioma.NuevoError(textos.RevisionTroncoRutaNoUTF8)
 	}
 	for _, r := range p {
 		if r < 0x20 || r == 0x7f {
-			return "", errors.New("La ruta no puede llevar caracteres de control.")
+			return "", idioma.NuevoError(textos.RevisionTroncoRutaControl)
 		}
 	}
 	for _, seg := range strings.Split(p, "/") {
 		if seg == "" || seg == "." || seg == ".." {
-			return "", errors.New("La ruta no puede llevar «.», «..» ni tramos vacíos: escríbela como docs/guia.md.")
+			return "", idioma.NuevoError(textos.RevisionTroncoRutaTramos)
 		}
 		if len(seg) > MaxSegment {
-			return "", fmt.Errorf("Un tramo de la ruta es demasiado largo (hasta %d caracteres).", MaxSegment)
+			return "", idioma.NuevoError(textos.RevisionTroncoRutaTramoLargo)
 		}
 	}
 	if err := udiff.ValidPath(p); errors.Is(err, udiff.ErrHiddenRune) {
-		return "", errors.New("La ruta no puede llevar caracteres invisibles o que cambien el orden en que se lee.")
+		return "", idioma.NuevoError(textos.RevisionTroncoRutaInvisibles)
 	} else if err != nil {
-		return "", errors.New("Esa ruta está reservada: jig usa .jig y .git para sus cosas.")
+		return "", idioma.NuevoError(textos.RevisionTroncoArchivoRutaReservada)
 	}
 	return p, nil
 }
@@ -67,9 +71,9 @@ func CheckPath(raw string) (string, error) {
 func CheckUploadPath(raw string) (string, error) {
 	switch {
 	case strings.TrimSpace(raw) != raw:
-		return "", errors.New("El nombre empieza o termina con un espacio.")
+		return "", idioma.NuevoError(textos.RevisionTroncoNombreConEspacio)
 	case nombres.Hidden(raw):
-		return "", errors.New("El nombre lleva caracteres de control o invisibles.")
+		return "", idioma.NuevoError(textos.RevisionTroncoNombreConControl)
 	}
 	p, err := CheckPath(raw)
 	if err != nil {
@@ -77,7 +81,7 @@ func CheckUploadPath(raw string) (string, error) {
 	}
 	for _, s := range strings.Split(p, "/") {
 		if strings.TrimSpace(s) != s {
-			return "", errors.New("Una carpeta o el archivo empieza o termina con un espacio.")
+			return "", idioma.NuevoError(textos.RevisionTroncoTramoConEspacio)
 		}
 	}
 	return p, nil
@@ -106,18 +110,27 @@ func Skipped(p string) string {
 }
 
 // SkipWhy explica por qué no se sube ese tramo.
-func SkipWhy(seg string) string {
+func SkipWhy(seg string) string { return SkipWhyIn(spanish(), seg) }
+
+// spanish es el contexto de lo que leen la API y MCP.
+func spanish() context.Context { return idioma.Con(context.Background(), "es") }
+
+// SkipWhyIn es SkipWhy en el idioma de ctx.
+func SkipWhyIn(ctx context.Context, seg string) string {
 	switch low := udiff.CanonicalName(strings.TrimSuffix(seg, "/")); low {
 	case "jig.toml":
-		return "jig.toml decide qué órdenes ejecuta el servidor: no se sube desde el navegador."
+		return textos.RevisionTroncoNoSubeJigToml.T(ctx)
 	case ".git", ".jig":
-		return fmt.Sprintf("«%s» guarda los datos internos de %s: no es parte del código.", seg, strings.TrimPrefix(low, "."))
+		return textos.RevisionTroncoNoSubeInterno.T(ctx, seg, strings.TrimPrefix(low, "."))
 	}
-	return fmt.Sprintf("«%s» se vuelve a generar solo o es del sistema.", seg)
+	return textos.RevisionTroncoNoSubeGenerado.T(ctx, seg)
 }
 
 // Unscanned es lo que se dice de un archivo que pasa de SecretScanMax.
-const Unscanned = "pesa más de 32 MiB y no se puede revisar entero"
+const Unscanned = "pesa más de 32 MiB y no se puede revisar entero" // idioma: no (se compara; en la web, UnscannedIn)
+
+// UnscannedIn es Unscanned en el idioma de ctx.
+func UnscannedIn(ctx context.Context) string { return textos.RevisionTroncoNoSeRevisaEntero.T(ctx) }
 
 // SecretLine es la primera línea (desde 1) del archivo p que trae algo con forma de clave o contraseña (internal/secretos),
 // y qué parece; 0 si no hay ninguna. Nunca devuelve el valor.
@@ -136,22 +149,28 @@ type Problem struct {
 }
 
 // PathLimit dice si una ruta pasa de largo o de profundidad; vacío si cabe.
-func PathLimit(p string) string {
+func PathLimit(p string) string { return PathLimitIn(spanish(), p) }
+
+// PathLimitIn es PathLimit en el idioma de ctx.
+func PathLimitIn(ctx context.Context, p string) string {
 	switch {
 	case len(p) > MaxPath:
-		return fmt.Sprintf("La ruta es demasiado larga (hasta %d caracteres).", MaxPath)
+		return textos.RevisionTroncoRutaLarga.T(ctx)
 	case strings.Count(p, "/") > DepthMax:
-		return fmt.Sprintf("Tiene demasiadas carpetas una dentro de otra (hasta %d).", DepthMax)
+		return textos.RevisionTroncoRutaMuyHonda.T(ctx, DepthMax)
 	}
 	return ""
 }
 
 // PathsLimit dice si las rutas juntas ocupan demasiado; vacío si caben.
-func PathsLimit(paths []string) string {
+func PathsLimit(paths []string) string { return PathsLimitIn(spanish(), paths) }
+
+// PathsLimitIn es PathsLimit en el idioma de ctx.
+func PathsLimitIn(ctx context.Context, paths []string) string {
 	n := 0
 	for _, p := range paths {
 		if n += len(p); n > PathsMax {
-			return fmt.Sprintf("Las rutas de estos archivos juntas pasan de %.1f MB. Sube menos archivos cada vez.", float64(PathsMax)/(1<<20))
+			return textos.RevisionTroncoRutasJuntas.T(ctx, fmt.Sprintf("%.1f", float64(PathsMax)/(1<<20)))
 		}
 	}
 	return ""
@@ -160,36 +179,39 @@ func PathsLimit(paths []string) string {
 // Clashes son las rutas que no pueden entrar juntas: inválidas, de lo que no se sube, repetidas, que solo se diferencian en
 // mayúsculas o acentos (en macOS y Windows serían el mismo archivo) o que son a la vez archivo y carpeta. Cada ruta se pliega una
 // sola vez y sus carpetas son recortes de ella (y de su plegada), sin copias.
-func Clashes(paths []string) (out []Problem) {
-	if why := PathsLimit(paths); why != "" {
+func Clashes(paths []string) []Problem { return ClashesIn(spanish(), paths) }
+
+// ClashesIn es Clashes con el porqué de cada ruta en el idioma de ctx.
+func ClashesIn(ctx context.Context, paths []string) (out []Problem) {
+	if why := PathsLimitIn(ctx, paths); why != "" {
 		return []Problem{{"", why}}
 	}
 	files := map[string]string{} // ruta plegada de cada archivo -> la ruta
 	dirs := map[string]string{}  // ruta plegada de cada carpeta -> la carpeta
 	for _, p := range paths {
-		if why := PathLimit(p); why != "" {
+		if why := PathLimitIn(ctx, p); why != "" {
 			out = append(out, Problem{p, why})
 			continue
 		}
 		if _, err := CheckUploadPath(p); err != nil {
-			out = append(out, Problem{p, err.Error()})
+			out = append(out, Problem{p, idioma.Mensaje(ctx, err)})
 			continue
 		}
 		if s := Skipped(p); s != "" {
-			out = append(out, Problem{p, "No se sube: " + SkipWhy(s)})
+			out = append(out, Problem{p, textos.RevisionTroncoNoSeSube.T(ctx, SkipWhyIn(ctx, s))})
 			continue
 		}
 		folded := udiff.FoldPath(p)
 		if other, ok := files[folded]; ok {
-			why := "Está dos veces en la selección."
+			why := textos.RevisionTroncoDosVeces.T(ctx)
 			if other != p {
-				why = fmt.Sprintf("Choca con «%s»: solo se diferencian en mayúsculas o acentos.", other)
+				why = textos.RevisionTroncoChocaConMayusculas.T(ctx, other)
 			}
 			out = append(out, Problem{p, why})
 			continue
 		}
 		if other, ok := dirs[folded]; ok {
-			out = append(out, Problem{p, fmt.Sprintf("Es un archivo, pero «%s/» es una carpeta de la misma selección.", other)})
+			out = append(out, Problem{p, textos.RevisionTroncoArchivoYCarpeta.T(ctx, other)})
 			continue
 		}
 		bad := ""
@@ -201,9 +223,9 @@ func Clashes(paths []string) (out []Problem) {
 			i, j = i+n+1, j+m+1
 			dir, key := p[:i-1], folded[:j-1]
 			if other, ok := files[key]; ok {
-				bad = fmt.Sprintf("Necesita la carpeta «%s/», pero «%s» es un archivo de la misma selección.", dir, other)
+				bad = textos.RevisionTroncoNecesitaCarpeta.T(ctx, dir, other)
 			} else if other, ok := dirs[key]; ok && other != dir {
-				bad = fmt.Sprintf("Las carpetas «%s/» y «%s/» solo se diferencian en mayúsculas o acentos.", dir, other)
+				bad = textos.RevisionTroncoCarpetasIguales.T(ctx, dir, other)
 			} else if !ok {
 				dirs[key] = dir
 			}

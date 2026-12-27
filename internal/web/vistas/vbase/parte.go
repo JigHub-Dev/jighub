@@ -10,7 +10,6 @@ import (
 type SwarmReportVM struct {
 	Page
 	R            parte.Report
-	All          bool   // el de todos los proyectos
 	Base         string // la dirección de esta pantalla, sin consulta
 	Since, Hours string // lo pedido
 	Error        string // el periodo estaba mal: se enseña el de siempre

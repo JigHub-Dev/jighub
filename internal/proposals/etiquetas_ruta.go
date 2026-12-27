@@ -9,7 +9,6 @@ import (
 	"errors"
 	"log/slog"
 	"slices"
-	"strconv"
 	"strings"
 
 	"github.com/google/uuid"
@@ -19,8 +18,10 @@ import (
 	"jighub/internal/authz"
 	"jighub/internal/campoerr"
 	"jighub/internal/codeowners"
+	"jighub/internal/idioma"
 	"jighub/internal/labels"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // Topes de las reglas de un proyecto.
@@ -30,7 +31,7 @@ const (
 )
 
 // ErrAgentPathRules: un agente intentó cambiar una regla por ruta.
-var ErrAgentPathRules = errors.New("las reglas por ruta de las propuestas las cambia una persona que mantenga el proyecto: un agente puede leerlas. No se cambió nada")
+var ErrAgentPathRules = idioma.NuevoError(textos.RevisionUnionEtiquetasSoloPersona)
 
 type labelRule struct {
 	Line    int
@@ -39,12 +40,12 @@ type labelRule struct {
 	match   func(string) bool
 }
 
-var badLabelRules = campoerr.Dato{Field: "label_rules", Expected: "una regla «patrón = etiqueta» por línea, con etiquetas del proyecto", Max: maxLabelRulesText}
+var badLabelRules = campoerr.Dato{Field: "label_rules", Expected: "una regla «patrón = etiqueta» por línea, con etiquetas del proyecto", Max: maxLabelRulesText} // idioma: no (Expected es de la API)
 
 // parseLabelRules lee las reglas; el error dice la línea que no se entiende. Las vacías y las que empiezan por «#» no cuentan.
 func parseLabelRules(text string) ([]labelRule, error) {
 	if len(text) > maxLabelRulesText {
-		return nil, badField(badLabelRules, "Las reglas de etiquetas admiten hasta %d caracteres. No se cambió nada.", maxLabelRulesText)
+		return nil, campoerr.Con(diTexto1(textos.RevisionUnionEtiquetasLargo, maxLabelRulesText), badLabelRules)
 	}
 	var out []labelRule
 	for i, line := range strings.Split(strings.ReplaceAll(text, "\r\n", "\n"), "\n") {
@@ -52,20 +53,20 @@ func parseLabelRules(text string) ([]labelRule, error) {
 		if line == "" || strings.HasPrefix(line, "#") {
 			continue
 		}
-		bad := func(why string) error {
-			return badField(badLabelRules, "Regla de etiquetas, línea %s: %s. No se cambió nada.", strconv.Itoa(i+1), why)
+		bad := func(why saying) error {
+			return campoerr.Con(decir(func(c context.Context) string { return textos.RevisionUnionEtiquetasLinea.T(c, i+1, why(c)) }), badLabelRules)
 		}
 		pattern, label, found := strings.Cut(line, "=")
 		pattern, label = strings.TrimSpace(pattern), strings.TrimSpace(label)
 		if !found || pattern == "" || label == "" {
-			return nil, bad("se escribe «patrón = etiqueta»")
+			return nil, bad(textos.RevisionUnionEtiquetasForma.T)
 		}
 		match, ok := codeowners.Pattern(pattern)
 		if !ok || strings.ContainsAny(pattern, " \t") {
-			return nil, bad("el patrón no se puede leer")
+			return nil, bad(textos.RevisionUnionEtiquetasPatron.T)
 		}
 		if len(out) == maxLabelRules {
-			return nil, bad("son demasiadas reglas, el máximo es " + strconv.Itoa(maxLabelRules))
+			return nil, bad(says1(textos.RevisionUnionEtiquetasDemasiadas, maxLabelRules))
 		}
 		out = append(out, labelRule{Line: i + 1, Pattern: pattern, Label: label, match: match})
 	}
@@ -110,7 +111,7 @@ func (s *Service) SetLabelRules(ctx context.Context, p store.Project, u store.Us
 		return err
 	}
 	if p.ArchivedAt.Valid {
-		return fail("El proyecto está archivado: es de solo lectura. No se cambió nada.")
+		return diTexto(textos.RevisionUnionArchivado)
 	}
 	rules, err := parseLabelRules(text)
 	if err != nil {
@@ -118,7 +119,7 @@ func (s *Service) SetLabelRules(ctx context.Context, p store.Project, u store.Us
 	}
 	if len(rules) > 0 {
 		if s.labels == nil {
-			return badField(badLabelRules, "Este proyecto no tiene etiquetas. No se cambió nada.")
+			return campoerr.Con(diTexto(textos.RevisionUnionEtiquetasNoHay), badLabelRules)
 		}
 		all, err := s.labels.Effective(ctx, s.cp(ctx, p))
 		if err != nil {
@@ -126,7 +127,7 @@ func (s *Service) SetLabelRules(ctx context.Context, p store.Project, u store.Us
 		}
 		for _, r := range rules {
 			if _, ok := findLabel(all, r.Label); !ok {
-				return badField(badLabelRules, "Regla de etiquetas, línea %d: no hay ninguna etiqueta «%s». Créala antes. No se cambió nada.", r.Line, r.Label)
+				return campoerr.Con(diTexto2(textos.RevisionUnionEtiquetasFalta, r.Line, r.Label), badLabelRules)
 			}
 		}
 	}
@@ -135,7 +136,7 @@ func (s *Service) SetLabelRules(ctx context.Context, p store.Project, u store.Us
 			return err
 		}
 		ev := audit.Event{OrgID: &p.OrgID, Action: audit.ProjectRulesChanged, ResourceKind: "project", ResourceID: p.Slug, IP: audit.IPFrom(ctx),
-			Detail: map[string]any{"antes": map[string]any{"etiquetas_por_ruta": before}, "después": map[string]any{"etiquetas_por_ruta": text}}}.By(actorFor(ctx, u))
+			Detail: map[string]any{"antes": map[string]any{"etiquetas_por_ruta": before}, "después": map[string]any{"etiquetas_por_ruta": text}}}.By(actorFor(ctx, u)) // idioma: no (clave de la auditoría)
 		return audit.Write(tx, q, ev)
 	})
 }

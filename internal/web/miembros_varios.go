@@ -13,6 +13,7 @@ import (
 	"jighub/internal/accounts"
 	"jighub/internal/authz"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 func init() {
@@ -47,22 +48,22 @@ func (s *Server) orgMembersAddMany(w http.ResponseWriter, r *http.Request, u sto
 	var err error
 	switch {
 	case !s.authz.Can(ctx, c.Actor, authz.OrgMembersManage, authz.OrgRes(org.ID)):
-		err = &accounts.Error{Kind: accounts.KindForbidden, Msg: "Solo un dueño suma miembros."}
+		err = &accounts.Error{Kind: accounts.KindForbidden, Msg: textos.OrgDOnlyOwnerAdds.T(ctx)}
 	case !role.Valid() || role == authz.RoleOwner:
-		err = &accounts.Error{Kind: accounts.KindInvalid, Msg: "Elige lector, contribuidor o mantenedor: los dueños se nombran de uno en uno."}
+		err = &accounts.Error{Kind: accounts.KindInvalid, Msg: textos.OrgDChooseNonOwner.T(ctx)}
 	case len(handles) == 0:
-		err = &accounts.Error{Kind: accounts.KindInvalid, Msg: "Escribe al menos un nombre de usuario."}
+		err = &accounts.Error{Kind: accounts.KindInvalid, Msg: textos.OrgDNeedUsername.T(ctx)}
 	case len(handles) > maxAddMany:
-		err = &accounts.Error{Kind: accounts.KindInvalid, Msg: "De una vez van como mucho 100 nombres."}
+		err = &accounts.Error{Kind: accounts.KindInvalid, Msg: textos.OrgDMaxHundred.T(ctx)}
 	}
 	if err != nil {
 		s.finish(w, r, back, err, "")
 		return
 	}
 	var res accounts.BulkResult
-	done := "Añadidos"
+	done := textos.OrgDDoneAdded.T(ctx)
 	if s.invitesAccepted() {
-		done = "Invitados"
+		done = textos.OrgDDoneInvited.T(ctx)
 	}
 	for i, handle := range handles {
 		target, _ := s.q.GetUserByHandle(ctx, handle)
@@ -76,11 +77,11 @@ func (s *Server) orgMembersAddMany(w http.ResponseWriter, r *http.Request, u sto
 			s.bulkFailed(w, r, back, done, res, err)
 			return
 		}
-		res.Skipped = append(res.Skipped, accounts.BulkSkip{Handle: handle, Why: ae.Msg})
+		res.Skipped = append(res.Skipped, accounts.BulkSkip{Handle: handle, Why: accounts.Mensaje(ctx, ae)})
 		// Sin sitio o sin cupo de invitaciones, los que siguen tampoco caben.
 		if ae.Kind == accounts.KindQuota || ae.Kind == accounts.KindRate {
 			for _, rest := range handles[i+1:] {
-				res.Skipped = append(res.Skipped, accounts.BulkSkip{Handle: rest, Why: "no se intentó"})
+				res.Skipped = append(res.Skipped, accounts.BulkSkip{Handle: rest, Why: textos.OrgDNotTried.T(ctx)})
 			}
 			break
 		}
@@ -89,6 +90,6 @@ func (s *Server) orgMembersAddMany(w http.ResponseWriter, r *http.Request, u sto
 	if len(res.Skipped) > 0 {
 		kind = "aviso"
 	}
-	s.avisoSet(w, kind, bulkMessage(done, "@", res)+s.tokensInherit(ctx, nil, res.Done...))
+	s.avisoSet(w, kind, membersBulkMessage(ctx, done, "@", res)+s.tokensInherit(ctx, nil, res.Done...))
 	http.Redirect(w, r, back, http.StatusSeeOther)
 }

@@ -1,0 +1,267 @@
+package vrevision
+
+import (
+	"strconv"
+	"time"
+
+	"jighub/internal/textos"
+	"jighub/internal/web/ui"
+	"jighub/internal/web/vistas/vbase"
+	"jighub/internal/web/vistas/vcomunidad"
+)
+
+templ InicioView(vm InicioVM) {
+	@ui.Shell(vbase.ShellProps(ctx, vm.Page, "")) {
+		<div class="pagina inicio" data-bandeja>
+			@vbase.StrongAuthNotice(vm.DosPasos)
+			@vcomunidad.WelcomeNoticeView(vm.Welcome)
+			@InicioArribaView(vm.Arriba)
+			<div hidden aria-hidden="true" data-island="vivo-sse" data-pausa-oculta data-vivo-sse="/avisos/eventos" hx-get={ inicioTrozo(vm.Arriba.Todas) } hx-trigger="every 30s, vivo" hx-target="#inicio-arriba" hx-swap="morph:outerHTML"></div>
+			if len(vm.Uniones) > 0 {
+				@inboxWaitingList(vm.Uniones)
+			}
+			if len(vm.Abiertas) > 0 {
+				<section class="caja" aria-labelledby="inicio-abiertas">
+					<header class="caja-cab"><h2 id="inicio-abiertas">{ textos.InicioAbiertas.T(ctx) }</h2></header>
+					<ul class="inicio-lista">
+						for _, p := range vm.Abiertas {
+							<li class="inicio-cosa">
+								<a data-fila class="inicio-titulo" href={ templ.SafeURL(p.Href) }>{ p.Titulo }</a>
+								<span class="inicio-meta">
+									<span class="mono">{ p.Donde }</span>
+									@ui.Avatar(p.Autor)
+									@ui.TimeEl(p.Desde)
+								</span>
+							</li>
+						}
+					</ul>
+				</section>
+			}
+			if len(vm.Pedidos) > 0 {
+				<section class="caja" aria-labelledby="inicio-hecho">
+					<header class="caja-cab">
+						<h2 id="inicio-hecho">{ textos.InicioLoHecho.T(ctx) }</h2>
+						if vm.SinProbar {
+							@ui.PillIcon("neutro", "circle-dashed", textos.InicioSinProbar.T(ctx))
+						}
+					</header>
+					for _, p := range vm.Pedidos {
+						@inicioPedido(p)
+					}
+					if len(vm.Antiguos) > 0 {
+						<details class="inicio-antiguos">
+							<summary data-fila>{ textos.InicioAnteriores.T(ctx, len(vm.Antiguos)) }</summary>
+							for _, p := range vm.Antiguos {
+								@inicioPedido(p)
+							}
+						</details>
+					}
+				</section>
+			} else {
+				@ui.EmptyState(textos.InicioNadaTodavia.T(ctx), textos.InicioNadaAyuda.T(ctx), inicioConectar())
+			}
+			<p class="inicio-pie">
+				<a href="/issues">{ textos.InicioMisIssues.T(ctx) }</a>
+				<a href="/propuestas">{ textos.InicioPropuestas.T(ctx) }</a>
+			</p>
+		</div>
+	}
+}
+
+// InicioArribaView se vuelve a pedir sola cuando algo cambia; vivo.js no la toca si hay algo abierto o a medio escribir.
+templ InicioArribaView(a InicioArriba) {
+	<div id="inicio-arriba">
+		<header class="pagina-cab">
+			<h1>
+				if a.Roto {
+					{ textos.InicioHayRoto.T(ctx) }
+				} else if a.Deshechos == 1 {
+					{ textos.InicioYaDeshecho.T(ctx) }
+				} else if a.Deshechos > 1 {
+					{ textos.InicioYaDeshechos.T(ctx, a.Deshechos) }
+				} else if len(a.Mal) > 0 {
+					{ textos.InicioAlgoFallo.T(ctx) }
+				} else {
+					{ textos.InicioVaBien.T(ctx) }
+				}
+				if a.Esperan == 1 {
+					{ " " + textos.InicioTeTocaUna.T(ctx) }
+				} else if a.Esperan > 1 {
+					{ " " + textos.InicioTeTocanN.T(ctx, a.Esperan) }
+				}
+			</h1>
+		</header>
+		if len(a.Mal) > 0 {
+			<section class="caja inicio-mal" aria-labelledby="inicio-mal">
+				<header class="caja-cab">
+					<h2 id="inicio-mal">{ textos.InicioSalioMal.T(ctx) }</h2>
+					<form method="post" action="/">
+						<input type="hidden" name="hasta" value={ a.Visto.Format(time.RFC3339) }/>
+						<button type="submit" class="btn btn-pequeno btn-fantasma"><span>{ textos.InicioMarcarVisto.T(ctx) }</span></button>
+					</form>
+				</header>
+				<ul class="inicio-lista">
+					for _, m := range a.Mal {
+						@inicioMal(m)
+					}
+				</ul>
+				if len(a.MasMal) > 0 {
+					<details class="inicio-antiguos">
+						<summary>{ textos.InicioVerMas.T(ctx, len(a.MasMal)) }</summary>
+						<ul class="inicio-lista">
+							for _, m := range a.MasMal {
+								@inicioMal(m)
+							}
+						</ul>
+					</details>
+				}
+			</section>
+		}
+		if len(a.Cosas) > 0 {
+			<section class="caja inicio-espera" aria-labelledby="inicio-espera">
+				<header class="caja-cab">
+					<h2 id="inicio-espera">{ textos.InicioEsperaPorTi.T(ctx) }</h2>
+					if a.Paradas == 1 {
+						@ui.Pill("aviso", textos.InicioParadaUna.T(ctx))
+					} else if a.Paradas > 1 {
+						@ui.Pill("aviso", textos.InicioParadas.T(ctx, a.Paradas))
+					}
+				</header>
+				<ul class="inicio-lista">
+					for i, c := range a.Cosas {
+						@inicioCosa(c, i, inicioVolver(a.Todas))
+					}
+				</ul>
+				if !a.Todas && a.Esperan > len(a.Cosas) {
+					<p class="inicio-nota"><a href="/?todas=1">{ textos.InicioVerTodas.T(ctx, a.Esperan) }</a></p>
+				}
+			</section>
+		}
+		if a.NDejadas > 0 {
+			<details class="caja">
+				<summary class="inicio-nota" data-fila>{ textos.InicioDejadas.T(ctx, a.NDejadas) }</summary>
+				<ul class="inicio-lista">
+					for _, c := range a.Dejadas {
+						<li class="inicio-cosa">
+							<a class="inicio-titulo" href={ templ.SafeURL(c.Href) }>{ c.Que }</a>
+							<form method="post" action="/por-revisar/despertar">
+								<input type="hidden" name="ref" value={ c.Ref }/>
+								<input type="hidden" name="volver" value={ inicioVolver(a.Todas) }/>
+								<button type="submit" class="btn btn-pequeno btn-fantasma"><span>{ textos.InicioTraer.T(ctx) }</span></button>
+							</form>
+						</li>
+					}
+				</ul>
+			</details>
+		}
+		if a.Incompleto {
+			<p class="inicio-nota">{ textos.InicioNoSeSabeTodo.T(ctx) }</p>
+		}
+	</div>
+}
+
+templ inicioMal(m InicioMal) {
+	<li class="inicio-fila">
+		@ui.Icon("circle-x")
+		<a data-fila href={ templ.SafeURL(m.Href) }>{ m.Que }</a>
+		<span class="mut mono">{ m.Donde }</span>
+	</li>
+}
+
+templ inicioCosa(c InicioCosa, n int, volver string) {
+	<li class="inicio-cosa">
+		<div class="inicio-cosa-cuerpo">
+			<p><a data-fila href={ templ.SafeURL(c.Href) }>{ c.Que }</a></p>
+			<p class="inicio-meta">
+				<span class="mono">{ c.Donde }</span>
+				if !c.Desde.IsZero() {
+					@ui.TimeEl(c.Desde)
+				}
+				if c.SiNo != "" {
+					<span>{ c.SiNo }</span>
+				}
+			</p>
+		</div>
+		<div class="inicio-cosa-acc">
+			for j, r := range c.Respuestas {
+				if r.Plegada {
+					<details class="inicio-otra">
+						<summary class="btn btn-secundario btn-pequeno">{ r.Abrir }</summary>
+						@inicioForm(r, "resp-"+strconv.Itoa(n)+"-"+strconv.Itoa(j))
+					</details>
+				} else if r.Action != "" {
+					@inicioForm(r, "resp-"+strconv.Itoa(n)+"-"+strconv.Itoa(j))
+				} else {
+					<a class="btn btn-secundario btn-pequeno" href={ templ.SafeURL(r.Href) }><span>{ r.Label }</span></a>
+				}
+			}
+			<details class="menu-mas menu-posponer" data-posponer>
+				<summary class="btn btn-pequeno btn-fantasma" title={ textos.InicioDejar.T(ctx) }>
+					@ui.Icon("clock")
+					<span class="sr">{ textos.InicioDejar.T(ctx) }</span>
+				</summary>
+				<form method="post" action="/por-revisar/posponer" class="menu-mas-cuerpo">
+					<input type="hidden" name="ref" value={ c.Ref }/>
+					<input type="hidden" name="volver" value={ volver }/>
+					<button type="submit" name="hasta" value="1h" class="opcion-menu">{ textos.InicioUnaHora.T(ctx) }</button>
+					<button type="submit" name="hasta" value="manana" class="opcion-menu">{ textos.InicioHastaManana.T(ctx) }</button>
+					<button type="submit" name="hasta" value="semana" class="opcion-menu">{ textos.InicioUnaSemana.T(ctx) }</button>
+				</form>
+			</details>
+		</div>
+	</li>
+}
+
+// inicioForm es el formulario de una respuesta; con Escribir lleva su caja.
+templ inicioForm(r InicioRespuesta, id string) {
+	<form method="post" action={ templ.SafeURL(r.Action) }>
+		for _, kv := range r.Campos {
+			<input type="hidden" name={ kv[0] } value={ kv[1] }/>
+		}
+		if r.Escribir != "" {
+			<input class="entrada" id={ id } name={ r.Escribir } aria-label={ r.Caja } placeholder={ r.Caja } required autocomplete="off"/>
+		}
+		<button type="submit" class="btn btn-secundario btn-pequeno"><span>{ r.Label }</span></button>
+	</form>
+}
+
+// inicioPedido es una línea que al abrirse trae las filas de la página del pedido.
+templ inicioPedido(p InicioPedido) {
+	<details class="inicio-pedido">
+		<summary data-fila>
+			@ui.Icon("chevron-right")
+			<span class="inicio-titulo">{ p.Titulo }</span>
+			<span class="inicio-meta">
+				<span class="mono">{ p.Proyecto }</span>
+				for _, a := range p.Agentes {
+					@ui.Avatar(a)
+				}
+				if p.Cambios == 1 {
+					<span>{ textos.InicioUnCambio.T(ctx) }</span>
+				} else {
+					<span>{ textos.InicioCambios.T(ctx, p.Cambios) }</span>
+				}
+				@ui.TimeEl(p.Hasta)
+				if p.Revertidos == 1 {
+					@ui.Pill("peligro", textos.InicioRevertidoUno.T(ctx))
+				} else if p.Revertidos > 1 {
+					@ui.Pill("peligro", textos.InicioRevertidosN.T(ctx, p.Revertidos))
+				}
+				if p.SinVer > 0 {
+					@ui.Pill("info", textos.InicioSinVerN.T(ctx, p.SinVer))
+				}
+			</span>
+		</summary>
+		<div class="inicio-dentro">
+			<div hx-get={ p.Href } hx-trigger="toggle once from:closest details" hx-select=".pedido-via" hx-target="this" hx-swap="innerHTML ignoreTitle:true">
+				<p class="inicio-nota">{ textos.InicioCargando.T(ctx) }</p>
+			</div>
+			<p class="inicio-nota"><a href={ templ.SafeURL(p.Href) }>{ textos.InicioVerPedido.T(ctx) }</a></p>
+		</div>
+	</details>
+}
+
+// inicioConectar son las dos órdenes para conectar la herramienta con la que ya se trabaja.
+templ inicioConectar() {
+	<p class="inicio-ordenes"><code class="mono">jig login https://jighub.dev</code><code class="mono">claude mcp add jighub -- jh mcp</code></p>
+}

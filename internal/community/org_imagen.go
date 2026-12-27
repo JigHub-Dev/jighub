@@ -10,6 +10,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"jighub/internal/avatar"
+	"jighub/internal/db"
 )
 
 // SetOrgImage guarda la imagen ya recodificada; nil la quita.
@@ -28,7 +29,7 @@ func (s *Service) SetOrgImage(ctx context.Context, orgID uuid.UUID, p *avatar.Ph
 // OrgImageHash es la marca de la imagen puesta; vacía si no hay.
 func (s *Service) OrgImageHash(ctx context.Context, orgID uuid.UUID) (string, error) {
 	var hash string
-	err := s.pool.QueryRow(ctx, `SELECT hash FROM org_images WHERE org_id = $1`, orgID).Scan(&hash)
+	err := db.Joined{Pool: s.pool}.QueryRow(ctx, `SELECT hash FROM org_images WHERE org_id = $1`, orgID).Scan(&hash)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return "", nil
 	}

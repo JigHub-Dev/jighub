@@ -8,7 +8,9 @@ import (
 
 	"jighub/internal/auth"
 	"jighub/internal/community"
+	"jighub/internal/idioma"
 	"jighub/internal/onboarding"
+	"jighub/internal/textos"
 	"jighub/internal/web/ui"
 	"jighub/internal/web/vistas/vcodigo"
 )
@@ -22,18 +24,22 @@ func (s *Server) landing(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
 		return
 	}
-	const desc = vcodigo.PortadaQueEs + " " + vcodigo.PortadaOrden
+	ctx := r.Context()
+	desc := textos.PortadaQueEs.T(ctx) + " " + textos.PortadaOrden.T(ctx)
 	vm := vcodigo.PortadaVM{
-		Meta: ui.Meta{Title: "jighub: muchos programan a la vez, el código sigue siendo uno", Description: desc, URL: s.abs("/"), Type: "website",
-			Image: s.abs("/tarjeta.png"), ImageAlt: "jighub"},
+		Meta: ui.Meta{Title: textos.PortadaTitulo.T(ctx), Description: desc, URL: s.abs("/"), Type: "website",
+			Image: s.cardURL("/tarjeta.png", s.siteCardData(ctx)), ImageAlt: "jighub"},
 		Signup: s.signupPolicy(r.Context()), CanCreate: s.cfg.ProjectCreation != "admin", Terms: s.terms(), Abuse: s.cfg.AbuseContact != "",
 	}
 	if vm.Signup != auth.SignupOpen && vm.Signup != auth.SignupClosed {
 		vm.Signup = auth.SignupInvite
 	}
 	if remote := s.jigAccess().Remote; s.cfg.LandingJig && remote != "" {
-		st := onboarding.RemoteSteps(s.abs(""), remote, "/mi-organizacion/mi-proyecto", "mi-organizacion.mi-proyecto")
+		st := onboarding.RemoteStepsIn(ctx, s.abs(""), remote, "/mi-organizacion/mi-proyecto", "mi-organizacion.mi-proyecto")
 		vm.Jig = append(st[:5:5], st[6]) // instalar, PATH, entrar, traer, carpeta y «land»
+		for i, t := range []idioma.Texto{textos.PortadaPasoInstala, textos.PortadaPasoPath, textos.PortadaPasoEntra, textos.PortadaPasoTrae, textos.PortadaPasoCarpeta, textos.PortadaPasoLand} {
+			vm.Jig[i].Title = t.T(ctx)
+		}
 	}
 	// Si no se puede saber, la portada sale sin el enlace.
 	gq := community.GalleryQuery{Only: []uuid.UUID(nil), Sort: community.SortMoving, Limit: 1, NoArchived: true}

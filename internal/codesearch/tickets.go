@@ -10,13 +10,14 @@ package codesearch
 
 import (
 	"context"
-	"errors"
 	"strings"
 	"time"
 
 	"github.com/google/uuid"
 
+	"jighub/internal/idioma"
 	"jighub/internal/issues"
+	"jighub/internal/textos"
 )
 
 // TicketsWall es lo que dura como mucho la consulta; es variable para las pruebas.
@@ -30,7 +31,7 @@ const (
 )
 
 // ErrTicketsSlow dice que la consulta no acabó en su plazo.
-var ErrTicketsSlow = errors.New("la búsqueda tardó demasiado: acótala con org:, proyecto: o desde:")
+var ErrTicketsSlow = idioma.NuevoError(textos.CodigoBuscaTooSlow)
 
 // TicketFilter es lo que se pide. Issues y Proposals dicen de qué se busca; al menos uno es cierto.
 type TicketFilter struct {
@@ -67,10 +68,10 @@ func ParseTickets(raw, me string) (TicketFilter, issues.Query, error) {
 	f := TicketFilter{Issues: true, Proposals: true}
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
-		return f, issues.Query{}, &QueryError{Reason: "Falta qué buscar.", Hint: "Escribe una palabra o un filtro, como is:open."}
+		return f, issues.Query{}, NuevoQueryError(textos.CodigoBuscaNothingToFind.T, textos.CodigoBuscaOneWordOrOpen)
 	}
 	if len(raw) > maxTicketQuery {
-		return f, issues.Query{}, &QueryError{Reason: "La consulta es demasiado larga.", Hint: "Como mucho 300 caracteres."}
+		return f, issues.Query{}, NuevoQueryError(textos.CodigoBuscaQueryLong.T, textos.CodigoBuscaMax300)
 	}
 	onlyIssues, onlyProposals := false, false
 	openOnly := "" // el filtro que solo tiene sentido en una propuesta abierta
@@ -80,7 +81,7 @@ func ParseTickets(raw, me string) (TicketFilter, issues.Query, error) {
 		tok, after := nextToken(left)
 		left = after
 		if terms++; terms > maxTicketTerms {
-			return f, issues.Query{}, &QueryError{Reason: "Son demasiados términos.", Hint: "Como mucho veinte palabras y filtros."}
+			return f, issues.Query{}, NuevoQueryError(textos.CodigoBuscaTooManyTerms.T, textos.CodigoBuscaTwentyTerms)
 		}
 		key, val, found := strings.Cut(tok, ":")
 		key = strings.ToLower(key)
@@ -127,7 +128,7 @@ func ParseTickets(raw, me string) (TicketFilter, issues.Query, error) {
 		case ticketDates[key] != "":
 			day, err := time.Parse(time.DateOnly, val)
 			if err != nil || day.Year() < 1970 || day.Year() > 9999 {
-				return f, issues.Query{}, &QueryError{Reason: key + ": quiere una fecha como 2026-12-31."}
+				return f, issues.Query{}, NuevoQueryError(func(ctx context.Context) string { return textos.CodigoBuscaWantsDate.T(ctx, key) }, idioma.Texto{})
 			}
 			switch ticketDates[key] {
 			case "desde":
@@ -157,11 +158,21 @@ func ParseTickets(raw, me string) (TicketFilter, issues.Query, error) {
 		{q.Sort == "estimacion" || q.Sort == "vence", "orden:" + q.Sort},
 		// Lo que ticketsSQL no filtra se rechaza: pasarlo por alto daría de más.
 		{q.Commenter != "", "comenta:"}, {q.Involves != "", "participa:"}, {!q.Closed.IsZero(), "cerrado:"},
-		{len(q.NotLabels)+len(q.NotAuthors)+len(q.NotAssignees)+len(q.NotMilestones) > 0, "Excluir con -"},
-		{len(q.AnyLabels)+len(q.Authors)+len(q.Assignees) > 0, "Varios valores con coma"},
+		{len(q.NotLabels)+len(q.NotAuthors)+len(q.NotAssignees)+len(q.NotMilestones) > 0, textos.CodigoBuscaExcludeDash.En(idioma.ES)},
+		{len(q.AnyLabels)+len(q.Authors)+len(q.Assignees) > 0, textos.CodigoBuscaCommaValues.En(idioma.ES)},
 	} {
 		if no.used {
-			return f, q, &QueryError{Reason: no.name + " no vale aquí.", Hint: "Úsalo en la lista de issues (/api/v1/issues)."}
+			name, en := no.name, no.name
+			switch name { // los dos que no son un filtro tal cual
+			case textos.CodigoBuscaExcludeDash.En(idioma.ES):
+				en = textos.CodigoBuscaExcludeDash.En(idioma.EN)
+			case textos.CodigoBuscaCommaValues.En(idioma.ES):
+				en = textos.CodigoBuscaCommaValues.En(idioma.EN)
+			}
+			bad := NuevoQueryError(func(ctx context.Context) string {
+				return textos.CodigoBuscaNotHere.T(ctx, enIdioma(ctx, name, en))
+			}, textos.CodigoBuscaUseIssueList)
+			return f, q, bad
 		}
 	}
 	// `creado:` y `actualizado:` son otra forma de decir `desde:`/`hasta:`: se cumplen a la vez.
@@ -177,13 +188,13 @@ func ParseTickets(raw, me string) (TicketFilter, issues.Query, error) {
 	narrow(&f.UpdatedSince, &f.UpdatedUntil, q.Updated)
 	if q.State != "" {
 		if f.State == "merged" {
-			return f, q, &QueryError{Reason: "is:unida no se puede juntar con is:open ni con is:closed."}
+			return f, q, NuevoQueryError(textos.CodigoBuscaMergedState.T, idioma.Texto{})
 		}
 		f.State = q.State
 	}
 	if openOnly != "" {
 		if f.State != "" && f.State != "open" {
-			return f, q, &QueryError{Reason: openOnly + " es de propuestas abiertas: no se junta con is:closed ni con is:unida."}
+			return f, q, NuevoQueryError(func(ctx context.Context) string { return textos.CodigoBuscaOpenOnly.T(ctx, openOnly) }, idioma.Texto{})
 		}
 		f.State = "open"
 	}
@@ -199,7 +210,7 @@ func ParseTickets(raw, me string) (TicketFilter, issues.Query, error) {
 		onlyIssues = true
 	}
 	if onlyIssues && onlyProposals {
-		return f, q, &QueryError{Reason: "Esos filtros se excluyen.", Hint: "asignado:, tipo:, motivo: e is:aceptado son de issues; is:unida, is:borrador y los de revisión, de propuestas."}
+		return f, q, NuevoQueryError(textos.CodigoBuscaExclusive.T, textos.CodigoBuscaExclusiveHint)
 	}
 	f.Issues, f.Proposals = !onlyProposals, !onlyIssues
 	return f, q, nil

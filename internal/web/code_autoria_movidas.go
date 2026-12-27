@@ -10,6 +10,7 @@ import (
 
 	"jighub/internal/histlineas"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/tope"
 	"jighub/internal/web/vistas/vbase"
 )
@@ -17,7 +18,7 @@ import (
 // La autoría que sigue el código movido (internal/histlineas/movidas.go): las líneas que un cambio trajo tal cual de otro sitio
 // llevan a quien las escribió allí. Va después de saltar el solo formato; `movidas=ver` la enseña como la da jig.
 
-var errMoveBusy = errors.New("demasiados cálculos de autoría a la vez")
+var errMoveBusy = errors.New("demasiados cálculos de autoría a la vez") // idioma: no (interno: no se enseña)
 
 // loneCR dice si data tiene un "\r" que no precede a "\n": la web parte ahí una línea y el diff de jig no.
 func loneCR(data []byte) bool {
@@ -51,11 +52,11 @@ func (s *Server) followLines(ctx context.Context, vm *vbase.FileVM, p store.Proj
 		return histlineas.FollowMoves(cctx, histlineas.Saved(cctx, s.q, s.jd, p), p.JigdProject, histlineas.MoveInput{Path: rel, Renamed: renamed, Lines: lines, LineTx: lineTx})
 	})
 	if err != nil || len(res.LineTx) != len(lineTx) {
-		vm.Movidas.Note = "Ahora no pudimos seguir el código movido: esas líneas salen a nombre de quien las movió. Recarga para reintentar."
+		vm.Movidas.Note = textos.RevisionAgentesMovidasNoSeguimos.T(ctx)
 		return histlineas.MoveResult{}, false
 	}
 	if res.Cut {
-		vm.Movidas.Note = "Seguir el código movido tardó demasiado: lo que faltó sale a nombre de quien lo movió. Recarga en un momento para reintentar."
+		vm.Movidas.Note = textos.RevisionAgentesMovidasTardo.T(ctx)
 	}
 	if !res.Any() {
 		return histlineas.MoveResult{}, false

@@ -15,21 +15,19 @@ import (
 	"jighub/internal/audit"
 	"jighub/internal/authz"
 	"jighub/internal/conv"
+	"jighub/internal/idioma"
 	"jighub/internal/proposals"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 	"jighub/internal/web/vistas/vtrabajo"
 )
 
 func init() {
-	for k, v := range map[string][2]string{
-		"sugerencia-version": {"ok", "Sugerencia aplicada en una versión nueva de la propuesta."},
-		"sugerencia-tronco":  {"ok", "Sugerencia aplicada: este es el cambio que entró."},
-		"sugerencia-espera":  {"ok", "La sugerencia toca una zona protegida: quedó esperando aprobación y entrará cuando alguien la apruebe."},
-	} {
-		flashTexts[k] = v
-	}
-	vbase.AuditLabels["code.suggestion"] = "Aplicó una sugerencia en el tronco"
+	issuesImportarFlash("sugerencia-version", "ok", textos.IssuesISugAplicadaVersion)
+	issuesImportarFlash("sugerencia-tronco", "ok", textos.IssuesISugAplicadaTronco)
+	issuesImportarFlash("sugerencia-espera", "ok", textos.IssuesISugEsperaZona)
+	issuesImportarAudit("code.suggestion", textos.IssuesISugAud)
 }
 
 // propViewer es quien mira la conversación de una propuesta: con el botón de aplicar si está abierta y es su autora o puede
@@ -56,11 +54,11 @@ func (s *Server) suggestionBlocked(ctx context.Context, ref vbase.ProjectRef, u 
 		msg := proposals.SuggestionOfAnother
 		switch {
 		case n.Admin:
-			msg += " En " + n.File + ", bajo [delegates], pon " + n.Allow + " y reinicia jigd."
+			msg += textos.IssuesISugDelegatesAdmin.T(ctx, n.File, n.Allow)
 		case n.Admins != "":
-			msg += " Pídeselo a quien administra esta instalación: " + n.Admins + "."
+			msg += textos.IssuesISugPideA.T(ctx, n.Admins)
 		default:
-			msg += " Pídeselo a quien administra esta instalación."
+			msg += textos.IssuesISugPide.T(ctx)
 		}
 		return msg, "" // la propia sí entra: no declara a otra persona
 	})
@@ -145,12 +143,12 @@ func (s *Server) propSuggestion(w http.ResponseWriter, r *http.Request, ref vbas
 		next, err = s.props.ApplySuggestion(r.Context(), ref.Project, u, pr.Number, version, sg)
 	}
 	if isSecretRefusal(err) {
-		s.suggestionsFailed(w, r, ref, u, sub, s.propSuggestionsVM(ref, pr), pickedOne(r), err)
+		s.suggestionsFailed(w, r, ref, u, sub, s.propSuggestionsVM(r.Context(), ref, pr), pickedOne(r), err)
 		return
 	}
 	if err != nil {
 		if proposals.IsUserError(err) {
-			s.propPage(w, r, ref, &u, pr, "resumen", err.Error(), limitStatus(w, r, err, statusRejected))
+			s.propPage(w, r, ref, &u, pr, "resumen", idioma.Mensaje(r.Context(), err), limitStatus(w, r, err, statusRejected))
 			return
 		}
 		if s.overLimit(w, r, err) {
@@ -195,16 +193,16 @@ func (s *Server) changeSuggestion(w http.ResponseWriter, r *http.Request, ref vb
 		if s.overLimit(w, r, err) {
 			return
 		}
-		msg := err.Error()
+		msg := idioma.Mensaje(r.Context(), err)
 		if !proposals.IsUserError(err) {
 			s.logErr(r, err)
 			s.jigdFail(w, r, err)
 			return
 		}
 		status := limitStatus(w, r, err, statusRejected)
-		vm := vbase.ErrVM{Page: vbase.Page{Title: "La sugerencia no se aplicó", User: &u}, Code: status, Head: "La sugerencia no se aplicó", Detail: msg}
+		vm := vbase.ErrVM{Page: vbase.Page{Title: textos.IssuesISugNoAplicada.T(r.Context()), User: &u}, Code: status, Head: textos.IssuesISugNoAplicada.T(r.Context()), Detail: msg}
 		var notice *vbase.ActAsNotice
-		if msg == proposals.ActAsMessage {
+		if err.Error() == proposals.ActAsMessage {
 			notice = s.actAsNotice(r.Context(), &u)
 		}
 		s.render(w, r, status, vtrabajo.SugerenciaRechazada(vm, change+"#c-"+r.PathValue("id"), notice))

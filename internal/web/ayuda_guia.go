@@ -42,11 +42,11 @@ func helpRunner(remote string) string {
 	if remote == "" {
 		return onboarding.NoJigAddressAny
 	}
-	return "Necesitas `jig` en esa máquina, administrar el proyecto y la verificación encendida en su `jig.toml` (`[verify]`).\n\n" +
+	return "Necesitas `jig` en esa máquina, administrar el proyecto y la verificación encendida en su `jig.toml` (`[verify]`).\n\n" + // idioma: no
 		"```sh\njig runner login " + remote + "\njig runner\n```\n\n" +
-		"`jig runner login` te da un código que apruebas en [Conectar una máquina](/dispositivo); ahí eliges qué proyectos puede probar. " +
-		"Mientras `jig runner` está en marcha, prueba lo que entra; con la máquina apagada queda sin probar hasta que vuelva.\n\n" +
-		"Un runner no aísla nada: ejecuta el código del proyecto con todos los permisos del usuario que lo corre. Úsalo en una máquina dedicada, sin tus claves ni tus archivos."
+		"`jig runner login` te da un código que apruebas en [Conectar una máquina](/dispositivo); ahí eliges qué proyectos puede probar. " + // idioma: no
+		"Mientras `jig runner` está en marcha, prueba lo que entra; con la máquina apagada queda sin probar hasta que vuelva.\n\n" + // idioma: no
+		"Un runner no aísla nada: ejecuta el código del proyecto con todos los permisos del usuario que lo corre. Úsalo en una máquina dedicada, sin tus claves ni tus archivos." // idioma: no
 }
 
 // helpCycle son las órdenes de instalar, entrar y hacer el primer cambio (ayuda/tu-maquina.md), las mismas de los primeros pasos.

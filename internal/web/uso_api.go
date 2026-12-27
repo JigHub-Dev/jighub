@@ -12,6 +12,7 @@ import (
 	"jighub/internal/accounts"
 	"jighub/internal/apiusage"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vadmin"
 	"jighub/internal/web/vistas/vbase"
 )
@@ -40,7 +41,7 @@ func (s *Server) accountUsagePage(w http.ResponseWriter, r *http.Request, vm vad
 	vm.Since = apiusage.Since(now, vm.Days)
 	subjects, err := apiusage.ByUser(r.Context(), s.q, account.ID, vm.Since, now)
 	if err != nil {
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer las cifras de uso", err.Error())
+		s.fail(w, r, http.StatusInternalServerError, textos.OrgFNoUsage.T(r.Context()), err.Error())
 		return
 	}
 	vm.Subjects = subjects
@@ -50,9 +51,9 @@ func (s *Server) accountUsagePage(w http.ResponseWriter, r *http.Request, vm vad
 
 func (s *Server) tokenUsageView(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
 	vm := vadmin.UsageVM{
-		Page:    s.pageFor(w, r, u, "Uso de la API", "ajustes", vbase.Crumb{Label: "Ajustes", Href: "/ajustes/perfil"}, vbase.Crumb{Label: "Tokens", Href: "/ajustes/tokens"}, vbase.Crumb{Label: "Uso"}),
-		Heading: "Uso de la API",
-		Intro:   "Las peticiones de tus tokens y de las aplicaciones que autorizaste. Solo tú ves esto.",
+		Page:    s.pageFor(w, r, u, textos.OrgFAPIUsage.T(r.Context()), "ajustes", vbase.Crumb{Label: textos.ComunAjustes.T(r.Context()), Href: "/ajustes/perfil"}, vbase.Crumb{Label: textos.OrgFLogTokens.T(r.Context()), Href: "/ajustes/tokens"}, vbase.Crumb{Label: textos.OrgFUsage.T(r.Context())}),
+		Heading: textos.OrgFAPIUsage.T(r.Context()),
+		Intro:   textos.OrgFUsageMine.T(r.Context()),
 		Back:    "/ajustes/tokens",
 	}
 	s.accountUsagePage(w, r, vm, u)
@@ -64,9 +65,9 @@ func (s *Server) agentUsageView(w http.ResponseWriter, r *http.Request, u store.
 		return
 	}
 	vm := vadmin.UsageVM{
-		Page:    s.pageFor(w, r, u, "Uso de "+a.Handle, "ajustes", vbase.Crumb{Label: "Agente " + a.Handle, Href: base}, vbase.Crumb{Label: "Uso"}),
-		Heading: "Uso de la API de @" + a.Handle,
-		Intro:   "Las peticiones de los tokens de este agente. Lo ve quien puede administrarlo.",
+		Page:    s.pageFor(w, r, u, textos.OrgFUsageOf.T(r.Context(), a.Handle), "ajustes", vbase.Crumb{Label: textos.OrgFAgentName.T(r.Context(), a.Handle), Href: base}, vbase.Crumb{Label: textos.OrgFUsage.T(r.Context())}),
+		Heading: textos.OrgFAPIUsageOfAgent.T(r.Context(), a.Handle),
+		Intro:   textos.OrgFUsageAgent.T(r.Context()),
 		Back:    base,
 	}
 	s.accountUsagePage(w, r, vm, a)
@@ -85,16 +86,16 @@ func (s *Server) appUsageView(w http.ResponseWriter, r *http.Request, u store.Us
 	base := appBase(orgSlug) + "/" + id.String()
 	now := time.Now()
 	vm := vadmin.UsageVM{
-		Page:    s.pageFor(w, r, u, "Uso de "+app.Name, "ajustes", vbase.Crumb{Label: app.Name, Href: base}, vbase.Crumb{Label: "Uso"}),
-		Heading: "Uso de la API de " + app.Name,
-		Intro:   "La suma de todas las personas que autorizaron la aplicación. No se dice quiénes son.",
+		Page:    s.pageFor(w, r, u, textos.OrgFUsageOf.T(r.Context(), app.Name), "ajustes", vbase.Crumb{Label: app.Name, Href: base}, vbase.Crumb{Label: textos.OrgFUsage.T(r.Context())}),
+		Heading: textos.OrgFAPIUsageOf.T(r.Context(), app.Name),
+		Intro:   textos.OrgFUsageApp.T(r.Context()),
 		Back:    base,
 		Days:    usageDays(r),
 	}
 	vm.Since = apiusage.Since(now, vm.Days)
 	total, err := apiusage.ByApp(r.Context(), s.q, id, vm.Since)
 	if err != nil {
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer las cifras de uso", err.Error())
+		s.fail(w, r, http.StatusInternalServerError, textos.OrgFNoUsage.T(r.Context()), err.Error())
 		return
 	}
 	vm.App = &total

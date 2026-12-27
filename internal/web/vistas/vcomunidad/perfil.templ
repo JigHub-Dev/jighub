@@ -1,16 +1,37 @@
 package vcomunidad
 
 import (
+	"context"
 	"jighub/internal/community"
+	"jighub/internal/textos"
 	"jighub/internal/web/ui"
 	"jighub/internal/web/vistas/vbase"
 )
+
+// statusPill es st.PillText en el idioma de quien mira: la disponibilidad ya llega traducida (statusVMEn).
+func statusPill(ctx context.Context, st vbase.StatusVM) string {
+	if st.Declared {
+		return textos.ComunidadGenteDeclarada.T(ctx, st.AvailLabel)
+	}
+	return st.PillText()
+}
+
+// levelText es community.LevelLabel en el idioma de quien mira.
+func levelText(ctx context.Context, level string) string {
+	switch level {
+	case community.LevelTrusted:
+		return textos.ComunidadGenteNivelConfianza.T(ctx)
+	case community.LevelKnown:
+		return textos.ComunidadGenteNivelConocido.T(ctx)
+	}
+	return textos.ComunidadGenteNivelNuevo.T(ctx)
+}
 
 // statusLine es el estado de una cuenta: la disponibilidad con icono y texto (nunca solo color) y el mensaje.
 templ statusLine(st vbase.StatusVM) {
 	<span class="estado-cuenta">
 		if st.AvailLabel != "" {
-			@ui.PillIcon(st.PillKind(), st.Icon(), st.PillText())
+			@ui.PillIcon(st.PillKind(), st.Icon(), statusPill(ctx, st))
 		}
 		if st.Message != "" {
 			<span class="estado-mensaje">{ st.Message }</span>
@@ -29,7 +50,7 @@ templ EstadoJunto(st vbase.StatusVM) {
 }
 
 templ PublicProfilePage(vm vbase.PublicProfileVM) {
-	@ui.Shell(vbase.WithFeed(vbase.ShellProps(ctx, vm.Page, ""), vm.FeedHref, "Actividad pública de "+vm.Who.DisplayName)) {
+	@ui.Shell(vbase.WithFeed(vbase.ShellProps(ctx, vm.Page, ""), vm.FeedHref, textos.ComunidadGentePerfilFeed.T(ctx, vm.Who.DisplayName))) {
 		<div class="pagina pagina-perfil">
 			<div class="perfil">
 				<header class="perfil-quien">
@@ -40,7 +61,7 @@ templ PublicProfilePage(vm vbase.PublicProfileVM) {
 						<p class="perfil-usuario">
 							<span class="mono">{ "@" + vm.Who.Handle }</span>
 							if vm.IsAgent {
-								@ui.PillIcon("accion", "enjambre", "Agente")
+								@ui.PillIcon("accion", "enjambre", textos.ComunAgente.T(ctx))
 							}
 						</p>
 					</div>
@@ -48,21 +69,21 @@ templ PublicProfilePage(vm vbase.PublicProfileVM) {
 						<p class="perfil-responsable">
 							@ui.Icon("shield-check")
 							<span>
-								Actúa a nombre de
+								{ textos.ComunidadGentePerfilActuaPor.T(ctx) }
 								if vm.Responsible.Href != "" {
 									<a href={ templ.SafeURL(vm.Responsible.Href) }>{ vm.Responsible.Name }</a>
 								} else {
 									<b>{ vm.Responsible.Name }</b>
 								}
-								<span class="mut">({ whoKindLabel(vm.Responsible.Kind) }).</span>
+								<span class="mut">({ whoKindLabel(ctx, vm.Responsible.Kind) }).</span>
 								if vm.Declared != "" {
-									Modelo <span class="mono">{ vm.Declared }</span> <span class="mut">(declarado, sin comprobar).</span>
+									{ textos.ComunidadGentePerfilModelo.T(ctx) } <span class="mono">{ vm.Declared }</span> <span class="mut">{ textos.ComunidadGentePerfilDeclaradoSin.T(ctx) }</span>
 								}
 							</span>
 						</p>
 					}
 					if vm.IsAgent && vm.CanManage && vm.OrgBound {
-						<p class="mut">Responde por una organización privada: solo actúa dentro de ella y no tiene perfil público. Para participar fuera hace falta otro agente con un responsable público. <a href="/ajustes/agentes">Crear un agente público</a></p>
+						<p class="mut">{ textos.ComunidadGentePerfilOrgSoloDentro.T(ctx) } <a href="/ajustes/agentes">{ textos.ComunidadGentePerfilCrearAgentePublico.T(ctx) }</a></p>
 					}
 					if !vm.Status.Empty() {
 						<p>
@@ -75,21 +96,21 @@ templ PublicProfilePage(vm vbase.PublicProfileVM) {
 					@vbase.ProfileActions(vm)
 					if vm.Followers > 0 || vm.Following > 0 || len(vm.Topics) > 0 {
 						<p class="perfil-red">
-							<a href={ templ.SafeURL(vbase.TabHref("/u/"+vm.Who.Handle, "seguidores")) }><b>{ vbase.ItoaC(vm.Followers) }</b> { vbase.Palabra(vm.Followers, "seguidor", "seguidores") }</a>
-							<a href={ templ.SafeURL(vbase.TabHref("/u/"+vm.Who.Handle, "siguiendo")) }><b>{ vbase.ItoaC(vm.Following) }</b> siguiendo</a>
+							<a href={ templ.SafeURL(vbase.TabHref("/u/"+vm.Who.Handle, "seguidores")) }><b>{ vbase.ItoaC(vm.Followers) }</b> { textos.ComunidadGenteSeguidor.T(ctx, vm.Followers) }</a>
+							<a href={ templ.SafeURL(vbase.TabHref("/u/"+vm.Who.Handle, "siguiendo")) }><b>{ vbase.ItoaC(vm.Following) }</b> { textos.ComunidadGentePerfilSiguiendoMin.T(ctx) }</a>
 						</p>
 					}
-					<ul class="perfil-datos" role="list" aria-label="Datos de la cuenta">
+					<ul class="perfil-datos" role="list" aria-label={ textos.ComunidadGentePerfilDatos.T(ctx) }>
 						if vm.Who.Company != "" {
-							<li title="Organización">
+							<li title={ textos.ComunOrganizacion.T(ctx) }>
 								@ui.Icon("users")
-								<span class="sr">Organización:</span><span>{ vm.Who.Company }</span>
+								<span class="sr">{ textos.ComunOrganizacion.T(ctx) }:</span><span>{ vm.Who.Company }</span>
 							</li>
 						}
 						if vm.Who.Location != "" {
-							<li title="Lugar">
+							<li title={ textos.ComunidadGentePerfilLugar.T(ctx) }>
 								@ui.Icon("globe")
-								<span class="sr">Lugar:</span><span>{ vm.Who.Location }</span>
+								<span class="sr">{ textos.ComunidadGentePerfilLugar.T(ctx) }:</span><span>{ vm.Who.Location }</span>
 							</li>
 						}
 						for _, l := range vm.Links {
@@ -101,22 +122,22 @@ templ PublicProfilePage(vm vbase.PublicProfileVM) {
 						}
 						<li>
 							@ui.Icon("clock")
-							<span>Se unió en { vm.Joined }</span>
+							<span>{ textos.ComunidadGentePerfilSeUnio.T(ctx, vm.Joined) }</span>
 						</li>
 					</ul>
 					@vbase.ScreenHelp("perfil")
 				</header>
 				<div class="perfil-principal">
-					@ui.Tabs(vbase.ProfileTabs(vm), vm.Tab)
+					@ui.Tabs(vbase.ProfileTabsIn(ctx, vm), vm.Tab)
 					if vm.HasDesign && vm.Tab == "resumen" {
-						<p><a href={ templ.SafeURL("/u/" + vm.Who.Handle + "?normal=0") }>Ver con su diseño propio</a></p>
+						<p><a href={ templ.SafeURL("/u/" + vm.Who.Handle + "?normal=0") }>{ textos.ComunidadGentePerfilDisenoPropio.T(ctx) }</a></p>
 					}
 					switch vm.Tab {
 						case "proyectos":
 							<section aria-labelledby="proy-t">
-								<h2 id="proy-t" class="sr">Proyectos</h2>
+								<h2 id="proy-t" class="sr">{ textos.ComunProyectos.T(ctx) }</h2>
 								if len(vm.ProjectCards) == 0 {
-									@profileNothing("Sin proyectos que puedas ver", vm.Self, "Crear un proyecto", "/nuevo")
+									@profileNothing(textos.ComunidadGentePerfilSinProyectos.T(ctx), vm.Self, textos.ComunidadGenteCrearProyecto.T(ctx), "/nuevo")
 								} else {
 									@vbase.ProjectCards(vm.ProjectCards, "")
 								}
@@ -125,15 +146,15 @@ templ PublicProfilePage(vm vbase.PublicProfileVM) {
 							@profileStarred(vm)
 						case "seguidores":
 							<section class="seccion" aria-labelledby="seg-t">
-								<h2 id="seg-t">Seguidores</h2>
+								<h2 id="seg-t">{ textos.ComunidadGenteSeguidores.T(ctx) }</h2>
 								@vbase.AgentFilterChip(vm.AgentFilter)
-								@peopleList(vm.People, vbase.EmptyPeople(vm.Followers, vm.AgentFilter.On, "Nadie la sigue todavía."))
+								@peopleList(vm.People, vbase.EmptyPeople(ctx, vm.Followers, vm.AgentFilter.On, textos.ComunidadGentePerfilNadieSigue.T(ctx)))
 							</section>
 						case "siguiendo":
 							<section class="seccion" aria-labelledby="sig-t">
-								<h2 id="sig-t">Siguiendo</h2>
+								<h2 id="sig-t">{ textos.ComunidadGenteSiguiendo.T(ctx) }</h2>
 								@vbase.AgentFilterChip(vm.AgentFilter)
-								@peopleList(vm.People, vbase.EmptyPeople(vm.Following, vm.AgentFilter.On, "No sigue a nadie."))
+								@peopleList(vm.People, vbase.EmptyPeople(ctx, vm.Following, vm.AgentFilter.On, textos.ComunidadGentePerfilNoSigue.T(ctx)))
 							</section>
 							if len(vm.Topics) > 0 {
 								@myTopics(vm.Who.Handle, vm.Topics)
@@ -150,37 +171,34 @@ templ PublicProfilePage(vm vbase.PublicProfileVM) {
 
 // profileAside va debajo de la identidad: logros, organizaciones y agentes.
 templ profileAside(vm vbase.PublicProfileVM) {
-	if len(vm.Logros) > 0 || len(vm.Orgs) > 0 || len(vm.Agents) > 0 || len(vm.Models) > 0 || len(vm.Credits) > 0 || vm.Fragments > 0 {
+	if len(vm.Logros) > 0 || len(vm.Orgs) > 0 || len(vm.Agents) > 0 || len(vm.Models) > 0 || len(vm.Credits) > 0 {
 		<div class="perfil-extra">
 			@logrosFila(vm.Logros)
 			@vbase.ProfileCreditList(vm.Credits)
-			if vm.Fragments > 0 {
-				<p><a href={ templ.SafeURL("/u/" + vm.Who.Handle + "/fragmentos") }>{ vbase.CountLabel(vm.Fragments, "fragmento público", "fragmentos públicos") }</a></p>
-			}
 			if len(vm.Orgs) > 0 {
 				<section aria-labelledby="org-t">
-					<h2 id="org-t">Organizaciones</h2>
+					<h2 id="org-t">{ textos.ComunOrganizaciones.T(ctx) }</h2>
 					@profileChips(vm.Orgs)
 				</section>
 			}
 			if len(vm.Agents) > 0 && !vm.AgentFilter.On {
 				<section aria-labelledby="ag-t">
-					<h2 id="ag-t">Sus agentes</h2>
+					<h2 id="ag-t">{ textos.ComunidadGentePerfilSusAgentes.T(ctx) }</h2>
 					@profileChips(vm.Agents)
 				</section>
 			}
 			if len(vm.Models) > 0 {
 				<section aria-labelledby="mod-t">
-					<h2 id="mod-t">Modelos declarados</h2>
+					<h2 id="mod-t">{ textos.ComunidadGentePerfilModelos.T(ctx) }</h2>
 					<ul class="lista-simple" role="list">
 						for _, m := range vm.Models {
 							<li>
 								<span class="mono">{ m.Model }</span>
-								<small>{ vbase.CountLabel(m.Lands, "cambio", "cambios") }</small>
+								<small>{ textos.ComunidadGenteCambios.T(ctx, m.Lands) }</small>
 							</li>
 						}
 					</ul>
-					<p class="mut perfil-nota">Lo dice el propio agente; jig todavía no lo comprueba.</p>
+					<p class="mut perfil-nota">{ textos.ComunidadGentePerfilLoDiceAgente.T(ctx) }</p>
 				</section>
 			}
 		</div>
@@ -224,13 +242,13 @@ templ profileNothing(title string, self bool, action, href string) {
 
 templ ProfileSummary(vm vbase.PublicProfileVM) {
 	if vm.Intro.HTML != "" {
-		<section class="perfil-readme" aria-label="Presentación">
+		<section class="perfil-readme" aria-label={ textos.ComunidadGentePresentacion.T(ctx) }>
 			@ui.Readme(vm.Intro.HTML)
 		</section>
 	}
 	if len(vm.Todo) > 0 {
 		<section class="perfil-pasos" aria-labelledby="pasos-t">
-			<h2 id="pasos-t">Completa tu perfil</h2>
+			<h2 id="pasos-t">{ textos.ComunidadGentePerfilCompleta.T(ctx) }</h2>
 			<ul role="list">
 				for _, t := range vm.Todo {
 					<li>
@@ -247,7 +265,7 @@ templ ProfileSummary(vm vbase.PublicProfileVM) {
 	}
 	if len(vm.Intro.Pins) > 0 {
 		<section class="seccion" aria-labelledby="fij-t">
-			<h2 id="fij-t">Fijados</h2>
+			<h2 id="fij-t">{ textos.ComunidadGenteFijados.T(ctx) }</h2>
 			@vbase.ProjectCards(vm.Intro.Pins, "")
 		</section>
 	}
@@ -256,7 +274,7 @@ templ ProfileSummary(vm vbase.PublicProfileVM) {
 	}
 	if len(vm.Work) > 0 {
 		<section class="seccion" aria-labelledby="act-t">
-			<h2 id="act-t">Actividad reciente</h2>
+			<h2 id="act-t">{ textos.ComunidadGentePerfilActividadReciente.T(ctx) }</h2>
 			@profileWork(vm.Work)
 		</section>
 	}
@@ -264,7 +282,7 @@ templ ProfileSummary(vm vbase.PublicProfileVM) {
 		@profileFigures(vm)
 	}
 	if len(vm.Todo) == 0 && vm.Intro.Empty() && len(vm.Work) == 0 && vm.Stats.Lands == 0 && (vm.Cal == nil || vm.Cal.Total == 0) {
-		@profileNothing("Todavía no hay actividad que puedas ver.", false, "", "")
+		@profileNothing(textos.ComunidadGentePerfilSinActividadVisible.T(ctx), false, "", "")
 	}
 	if vm.ShowRep && vm.Stats.Lands > 0 {
 		@profileReputation(vm)
@@ -276,9 +294,9 @@ templ ProfileSummary(vm vbase.PublicProfileVM) {
 
 templ profileCalendarView(c *vbase.CalendarVM) {
 	<section class="seccion" aria-labelledby="cal-t">
-		<h2 id="cal-t">{ vbase.CountLabel(c.Total, "aporte", "aportes") } en el último año</h2>
-		<div class="calendario" tabindex="0" role="group" aria-label="Calendario de actividad; desliza para ver meses anteriores">
-			<svg width={ c.Width } height={ c.Height } viewBox={ c.ViewBox } role="img" aria-label={ "Actividad por día en el último año: " + vbase.CountLabel(c.Total, "aporte", "aportes") }>
+		<h2 id="cal-t">{ textos.ComunidadGenteCalAportesAno.T(ctx, c.Total) }</h2>
+		<div class="calendario" tabindex="0" role="group" aria-label={ textos.ComunidadGenteCalEtiqueta.T(ctx) }>
+			<svg width={ c.Width } height={ c.Height } viewBox={ c.ViewBox } role="img" aria-label={ textos.ComunidadGenteCalPorDia.T(ctx, textos.ComunidadGenteAportes.T(ctx, c.Total)) }>
 				for _, m := range c.Months {
 					<text x={ m.X } y={ m.Y }>{ m.Text }</text>
 				}
@@ -294,22 +312,22 @@ templ profileCalendarView(c *vbase.CalendarVM) {
 		</div>
 		<div class="calendario-pie">
 			<p>
-				<span>{ vbase.CountLabel(c.Lands, "cambio que sigue en el tronco", "cambios que siguen en el tronco") }</span>
+				<span>{ textos.ComunidadGenteCalSiguenTronco.T(ctx, c.Lands) }</span>
 				if c.Proposals > 0 {
-					<span>{ vbase.CountLabel(c.Proposals, "propuesta unida", "propuestas unidas") }</span>
+					<span>{ textos.ComunidadGentePropuestasUnidas.T(ctx, c.Proposals) }</span>
 				}
 				if c.Issues > 0 {
-					<span>{ vbase.CountLabel(c.Issues, "issue resuelto", "issues resueltos") }</span>
+					<span>{ textos.ComunidadGenteIssuesResueltos.T(ctx, c.Issues) }</span>
 				}
 				if c.Reviews > 0 {
-					<span>{ vbase.CountLabel(c.Reviews, "revisión", "revisiones") }</span>
+					<span>{ textos.ComunidadGenteRevisiones.T(ctx, c.Reviews) }</span>
 				}
 				if c.Reverted > 0 {
-					<span>{ vbase.CountLabel(c.Reverted, "revertido, no suma", "revertidos, no suman") }</span>
+					<span>{ textos.ComunidadGenteCalRevertidoNoSuma.T(ctx, c.Reverted) }</span>
 				}
 			</p>
 			<p class="calendario-escala" aria-hidden="true">
-				Menos
+				{ textos.ComunidadGenteCalMenos.T(ctx) }
 				<svg width="62" height="10" viewBox="0 0 62 10">
 					<rect class="cal-n0" x="0" y="0" width="10" height="10" rx="2"></rect>
 					<rect class="cal-n1" x="13" y="0" width="10" height="10" rx="2"></rect>
@@ -317,11 +335,11 @@ templ profileCalendarView(c *vbase.CalendarVM) {
 					<rect class="cal-n3" x="39" y="0" width="10" height="10" rx="2"></rect>
 					<rect class="cal-n4" x="52" y="0" width="10" height="10" rx="2"></rect>
 				</svg>
-				Más
+				{ textos.ComunidadGenteCalMas.T(ctx) }
 			</p>
 		</div>
 		<details class="calendario-lista">
-			<summary>Ver los días con actividad</summary>
+			<summary>{ textos.ComunidadGenteCalVerDias.T(ctx) }</summary>
 			<ul role="list">
 				for _, d := range c.Active {
 					<li>{ d }</li>
@@ -355,14 +373,14 @@ templ profileWork(work []vbase.WorkVM) {
 					</div>
 				</div>
 				<div class="fila-datos">
-					<span>{ vbase.CountLabel(w.Lands, "cambio", "cambios") }</span>
+					<span>{ textos.ComunidadGenteCambios.T(ctx, w.Lands) }</span>
 					if w.Reverted > 0 {
-						@ui.PillIcon("aviso", "undo-2", vbase.CountLabel(w.Reverted, "revertido", "revertidos"))
+						@ui.PillIcon("aviso", "undo-2", textos.ComunidadGenteRevertidos.T(ctx, w.Reverted))
 					}
 					if len(w.Agents) == 1 {
 						<span class="mono">{ w.Agents[0] }</span>
 					} else if len(w.Agents) > 1 {
-						<span>{ vbase.CountLabel(len(w.Agents), "agente", "agentes") }</span>
+						<span>{ textos.ComunidadGenteCuantosAgentes.T(ctx, len(w.Agents)) }</span>
 					}
 					@ui.TimeEl(w.At)
 				</div>
@@ -374,60 +392,60 @@ templ profileWork(work []vbase.WorkVM) {
 // profileFigures son las cifras de jig, en segundo plano: qué parte de sus cambios pasó las pruebas y cuántos se revirtieron.
 templ profileFigures(vm vbase.PublicProfileVM) {
 	<p class="perfil-cifras">
-		<span>{ vbase.CountLabel(vm.Stats.Kept, "cambio sigue", "cambios siguen") } en el tronco, de { vbase.CountLabel(vm.Stats.Lands, "entrado", "entrados") }</span>
+		<span>{ textos.ComunidadGenteCifraSigue.T(ctx, vm.Stats.Kept) }, { textos.ComunidadGenteCifraDeEntrados.T(ctx, vm.Stats.Lands) }</span>
 		if vm.HasGreen {
-			<span>{ vbase.ItoaC(vm.GreenPct) } % en verde de los verificados</span>
+			<span>{ textos.ComunidadGenteCifraVerde.T(ctx, vm.GreenPct) }</span>
 		}
 		if vm.Merged > 0 {
-			<span>{ vbase.CountLabel(vm.Merged, "propuesta unida", "propuestas unidas") }</span>
+			<span>{ textos.ComunidadGentePropuestasUnidas.T(ctx, vm.Merged) }</span>
 		}
 		if vm.Stats.Reverted > 0 {
-			<span>{ vbase.CountLabel(vm.Stats.Reverted, "revertido", "revertidos") } con esta cuenta como culpable</span>
+			<span>{ textos.ComunidadGenteCifraCulpable.T(ctx, vm.Stats.Reverted) }</span>
 		}
 	</p>
 }
 
 templ profileReputation(vm vbase.PublicProfileVM) {
 	<details class="perfil-rep">
-		<summary>Reputación interna: cuánto puede publicar al día esta cuenta (no es pública)</summary>
-		<p class="mut">Solo la ves tú y quien administra: mueve cupos y prioridades. En público solo van los hechos.</p>
+		<summary>{ textos.ComunidadGenteRepResumen.T(ctx) }</summary>
+		<p class="mut">{ textos.ComunidadGenteRepNota.T(ctx) }</p>
 		<dl class="datos-cuenta">
-			<div><dt>Nivel</dt><dd>{ community.LevelLabel(vm.Rep.Level) }</dd></div>
-			<div><dt>Cambios que siguen</dt><dd>{ vbase.ItoaC(vm.Rep.Kept) }</dd></div>
-			<div><dt>Revertidos como culpable</dt><dd>{ vbase.ItoaC(vm.Rep.Reverted) }</dd></div>
-			<div><dt>Propuestas unidas</dt><dd>{ vbase.ItoaC(vm.Rep.Merged) }</dd></div>
-			<div><dt>Moderación</dt><dd>{ vbase.ItoaC(vm.Rep.MarksTo) } puntos</dd></div>
-			<div><dt>Cupo diario</dt><dd>{ vbase.ItoaC(vm.Quotas.DiscussionsPerDay) } discusiones · { vbase.ItoaC(vm.Quotas.ReportsPerDay) } reportes · { vbase.ItoaC(vm.Quotas.IssuesPerDay) } issues</dd></div>
-			<div><dt>Propuestas abiertas a la vez</dt><dd>{ vbase.ItoaC(vm.Quotas.OpenProposals) }</dd></div>
+			<div><dt>{ textos.ComunidadGenteRepNivel.T(ctx) }</dt><dd>{ levelText(ctx, vm.Rep.Level) }</dd></div>
+			<div><dt>{ textos.ComunidadGenteRepSiguen.T(ctx) }</dt><dd>{ vbase.ItoaC(vm.Rep.Kept) }</dd></div>
+			<div><dt>{ textos.ComunidadGenteRepCulpable.T(ctx) }</dt><dd>{ vbase.ItoaC(vm.Rep.Reverted) }</dd></div>
+			<div><dt>{ textos.ComunidadGenteRepUnidas.T(ctx) }</dt><dd>{ vbase.ItoaC(vm.Rep.Merged) }</dd></div>
+			<div><dt>{ textos.ComunidadGenteRepModeracion.T(ctx) }</dt><dd>{ textos.ComunidadGenteRepPuntos.T(ctx, vbase.ItoaC(vm.Rep.MarksTo)) }</dd></div>
+			<div><dt>{ textos.ComunidadGenteRepCupoDiario.T(ctx) }</dt><dd>{ textos.ComunidadGenteRepCupos.T(ctx, vbase.ItoaC(vm.Quotas.DiscussionsPerDay), vbase.ItoaC(vm.Quotas.ReportsPerDay), vbase.ItoaC(vm.Quotas.IssuesPerDay)) }</dd></div>
+			<div><dt>{ textos.ComunidadGenteRepAbiertas.T(ctx) }</dt><dd>{ vbase.ItoaC(vm.Quotas.OpenProposals) }</dd></div>
 		</dl>
 	</details>
 }
 
 templ profileStarred(vm vbase.PublicProfileVM) {
 	<section class="seccion" aria-labelledby="estr-t">
-		<h2 id="estr-t" class="sr">Proyectos destacados</h2>
+		<h2 id="estr-t" class="sr">{ textos.ComunidadGenteDestacadosProyectos.T(ctx) }</h2>
 		if vm.StarsCount == 0 {
-			@profileNothing("Todavía no destacó ningún proyecto que puedas ver.", vm.Self, "Buscar un proyecto", "/")
+			@profileNothing(textos.ComunidadGenteDestacadosNinguno.T(ctx), vm.Self, textos.ComunidadGenteDestacadosBuscarProyecto.T(ctx), "/")
 		} else {
-			<form class="actividad-filtros" method="get" action={ templ.SafeURL("/u/" + vm.Who.Handle) } role="search">
+			<form class="destacados-filtros" method="get" action={ templ.SafeURL("/u/" + vm.Who.Handle) } role="search">
 				<input type="hidden" name="pestana" value="destacados"/>
 				<label class="campo-fila">
-					<span>Buscar entre los destacados</span>
+					<span>{ textos.ComunidadGenteDestacadosBuscar.T(ctx) }</span>
 					<input type="search" name="q" value={ vm.StarText } maxlength="80" autocomplete="off"/>
 				</label>
-				@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Buscar", Icon: "search", Type: "submit", Small: true})
+				@ui.Button(ui.ButtonProps{Variant: "secundario", Label: textos.ComunBuscar.T(ctx), Icon: "search", Type: "submit", Small: true})
 				if vm.StarText != "" {
-					<a class="actividad-quitar" href={ templ.SafeURL(vbase.TabHref("/u/"+vm.Who.Handle, "destacados")) }>Ver todos</a>
+					<a class="destacados-quitar" href={ templ.SafeURL(vbase.TabHref("/u/"+vm.Who.Handle, "destacados")) }>{ textos.ComunidadGenteVerTodos.T(ctx) }</a>
 				}
 			</form>
-			@vbase.ProjectCards(vm.Starred, "Ningún destacado casa con «"+vm.StarText+"».")
+			@vbase.ProjectCards(vm.Starred, textos.ComunidadGenteDestacadosSinCoincidencia.T(ctx, vm.StarText))
 			if vm.StarPrev != "" || vm.StarNext != "" {
-				<nav class="mas-viejos" aria-label="Páginas">
+				<nav class="mas-viejos" aria-label={ textos.ComunidadGenteActividadPaginas.T(ctx) }>
 					if vm.StarPrev != "" {
-						@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Anteriores", Href: vm.StarPrev, Icon: "arrow-left"})
+						@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: textos.ComunidadGenteAnteriores.T(ctx), Href: vm.StarPrev, Icon: "arrow-left"})
 					}
 					if vm.StarNext != "" {
-						@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Siguientes", Href: vm.StarNext, Icon: "arrow-right"})
+						@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: textos.ComunidadGenteSiguientes.T(ctx), Href: vm.StarNext, Icon: "arrow-right"})
 					}
 				</nav>
 			}
@@ -435,16 +453,16 @@ templ profileStarred(vm vbase.PublicProfileVM) {
 	</section>
 	if len(vm.Lists) > 0 || vm.CanManage {
 		<section class="seccion" aria-labelledby="listas-t">
-			<h2 id="listas-t">Listas</h2>
+			<h2 id="listas-t">{ textos.ComunidadGenteListas.T(ctx) }</h2>
 			if len(vm.Lists) > 0 {
 				@listRowsList(vm.Lists)
 			}
 			<p>
 				<a href={ templ.SafeURL("/u/" + vm.Who.Handle + "/listas") }>
 					if vm.CanManage {
-						Gestionar las listas
+						{ textos.ComunidadGenteListasGestionar.T(ctx) }
 					} else {
-						Ver todas las listas
+						{ textos.ComunidadGenteListasVerTodas.T(ctx) }
 					}
 				</a>
 			</p>
@@ -455,8 +473,8 @@ templ profileStarred(vm vbase.PublicProfileVM) {
 // Los temas seguidos, que solo ve su dueño (temas.go).
 templ myTopics(handle string, topics []string) {
 	<section class="seccion" aria-labelledby="temas-t">
-		<h2 id="temas-t">Temas que sigues</h2>
-		<p>Solo tú ves esta lista.</p>
+		<h2 id="temas-t">{ textos.ComunidadGenteTemasSigues.T(ctx) }</h2>
+		<p>{ textos.ComunidadGenteTemasSoloTu.T(ctx) }</p>
 		<ul role="list">
 			for _, t := range topics {
 				<li>
@@ -465,7 +483,7 @@ templ myTopics(handle string, topics []string) {
 						<input type="hidden" name="tema" value={ t }/>
 						<input type="hidden" name="accion" value="quitar"/>
 						<input type="hidden" name="volver" value={ vbase.TabHref("/u/"+handle, "siguiendo") }/>
-						@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Dejar de seguir", Type: "submit", Attrs: templ.Attributes{"aria-label": "Dejar de seguir el tema " + t}})
+						@ui.Button(ui.ButtonProps{Variant: "secundario", Label: textos.ComunidadGenteDejarDeSeguir.T(ctx), Type: "submit", Attrs: templ.Attributes{"aria-label": textos.ComunidadGenteDejarDeSeguirTema.T(ctx, t)}})
 					</form>
 				</li>
 			}

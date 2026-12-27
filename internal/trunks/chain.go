@@ -451,10 +451,10 @@ func LogReverts(lq logReader, project string) Reverts {
 				return out, nil
 			}
 			if q.Before > 0 && *page.NextBefore >= q.Before {
-				return nil, errors.New("troncos: las reversiones de " + trunk + " quedaron incompletas: la historia no avanza de página")
+				return nil, errors.New("troncos: las reversiones de " + trunk + " quedaron incompletas: la historia no avanza de página") // idioma: no: registro
 			}
 			q.Before = *page.NextBefore
 		}
-		return nil, errors.New("troncos: demasiadas reversiones para seguir los injertos de " + trunk)
+		return nil, errors.New("troncos: demasiadas reversiones para seguir los injertos de " + trunk) // idioma: no: registro
 	}
 }

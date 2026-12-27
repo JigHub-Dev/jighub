@@ -4,6 +4,7 @@ import (
 	"net/url"
 
 	"jighub/internal/community"
+	"jighub/internal/textos"
 	"jighub/internal/web/ui"
 	"jighub/internal/web/vistas/vbase"
 )
@@ -13,78 +14,78 @@ templ GlobalSearchPage(vm GlobalSearchVM) {
 		<div class="pagina">
 			<header class="pagina-cab">
 				<div>
-					<h1>Buscar</h1>
-					<p>Proyectos que puedes ver, discusiones de proyectos públicos, temas, personas, agentes con perfil público y organizaciones.</p>
+					<h1>{ textos.ComunBuscar.T(ctx) }</h1>
+					<p>{ textos.ComunidadPortalBuscarIntro.T(ctx) }</p>
 				</div>
 			</header>
 			<form class="explorar-barra" method="get" action="/buscar" role="search">
 				<div class="explorar-busca">
-					<input class="entrada" type="search" name="q" value={ vm.Text } placeholder="Nombre, tema o descripción" aria-label="Buscar" autofocus?={ vm.Text == "" }/>
+					<input class="entrada" type="search" name="q" value={ vm.Text } placeholder={ textos.ComunidadPortalBuscarEjemplo.T(ctx) } aria-label={ textos.ComunBuscar.T(ctx) } autofocus?={ vm.Text == "" }/>
 					if vm.Kind != "todo" {
 						<input type="hidden" name="tipo" value={ vm.Kind }/>
 					}
 					if vm.AgentFilter.On {
 						<input type="hidden" name="agentes" value="ocultar"/>
 					}
-					@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Buscar", Icon: "search", Type: "submit"})
+					@ui.Button(ui.ButtonProps{Variant: "primario", Label: textos.ComunBuscar.T(ctx), Icon: "search", Type: "submit"})
 				</div>
 				if vm.Kind == "discusiones" {
 					@vbase.DiscussionFilterHelp()
 				}
 			</form>
-			@ui.Tabs(globalSearchTabs(vm), vm.Kind)
+			@ui.Tabs(globalSearchTabs(ctx, vm), vm.Kind)
 			@vbase.SavedSearchBar(vm.Saved)
 			if vm.Text == "" {
-				<p class="mut">Escribe algo para buscar.</p>
+				<p class="mut">{ textos.ComunidadPortalBuscarEscribe.T(ctx) }</p>
 			} else if vm.Empty && !vm.AgentFilter.On {
-				@ui.EmptyState("Nada con «"+vm.Text+"»", "Prueba con otra palabra o mira el inicio. Los perfiles de agentes solo aparecen si su responsable los hizo públicos.", nil)
+				@ui.EmptyState(textos.ComunidadPortalAyudaNadaCon.T(ctx, vm.Text), textos.ComunidadPortalBuscarNadaPistas.T(ctx), nil)
 			} else if vm.Empty {
-				@ui.EmptyState("Nada con «"+vm.Text+"» sin contar agentes", "Vuelve a mostrar los agentes para buscar también entre ellos.", vbase.AgentFilterChip(vm.AgentFilter))
+				@ui.EmptyState(textos.ComunidadPortalBuscarNadaSinAgentes.T(ctx, vm.Text), textos.ComunidadPortalBuscarMostrarAgentes.T(ctx), vbase.AgentFilterChip(vm.AgentFilter))
 			} else {
 				<div class="resultados">
 					if vm.Failed {
-						<p role="alert">No pudimos buscar en todo: puede haber resultados que no salen. Vuelve a intentarlo en un momento.</p>
+						<p role="alert">{ textos.ComunidadPortalBuscarParcial.T(ctx) }</p>
 					}
 					if (vm.Kind == "todo" || vm.Kind == "discusiones") && vm.DiscProblem != "" {
 						<p role="alert">{ vm.DiscProblem }</p>
 					}
 					if (vm.Kind == "todo" || vm.Kind == "proyectos") && len(vm.Projects) > 0 {
-						<h2>Proyectos</h2>
+						<h2>{ textos.ComunProyectos.T(ctx) }</h2>
 						@vbase.ProjectCards(vm.Projects, "")
 					}
 					if (vm.Kind == "todo" || vm.Kind == "discusiones") && len(vm.Discussions) > 0 {
-						<h2>Discusiones</h2>
+						<h2>{ textos.ComunidadPortalBuscarDiscusiones.T(ctx) }</h2>
 						@discussionHits(vm.Discussions)
 						if vm.Kind == "todo" && vm.DiscTotal > len(vm.Discussions) {
-							<p class="resultados-mas"><a href={ templ.SafeURL(searchHref("discusiones", vm.Text)) }>{ "Ver " + vbase.CountLabel(vm.DiscTotal, "discusión", "discusiones") }</a></p>
+							<p class="resultados-mas"><a href={ templ.SafeURL(searchHref("discusiones", vm.Text)) }>{ textos.ComunidadPortalBuscarVerDiscusiones.T(ctx, vm.DiscTotal) }</a></p>
 						}
 					}
 					if (vm.Kind == "todo" || vm.Kind == "wiki") && len(vm.WikiHits) > 0 {
 						<h2>Wiki</h2>
 						@wikiHits(vm.WikiHits)
 						if vm.Kind == "todo" && vm.WikiTotal > len(vm.WikiHits) {
-							<p class="resultados-mas"><a href={ templ.SafeURL(searchHref("wiki", vm.Text)) }>{ "Ver " + vbase.CountLabel(vm.WikiTotal, "página", "páginas") }</a></p>
+							<p class="resultados-mas"><a href={ templ.SafeURL(searchHref("wiki", vm.Text)) }>{ textos.ComunidadPortalBuscarVerPaginas.T(ctx, vm.WikiTotal) }</a></p>
 						}
 					}
 					if (vm.Kind == "todo" || vm.Kind == "temas") && len(vm.Topics) > 0 {
-						<h2>Temas</h2>
+						<h2>{ textos.ComunidadPortalBuscarTemas.T(ctx) }</h2>
 						@topicHits(vm.Topics, vm.Kind == "todo")
 					}
 					if (vm.Kind == "todo" || vm.Kind == "personas") && (len(vm.People) > 0 || vm.AgentFilter.On) {
 						<div class="seccion-cab">
-							<h2>Personas y agentes</h2>
+							<h2>{ textos.ComunidadPortalBuscarPersonasAgentes.T(ctx) }</h2>
 							if vm.AgentFilter.On || vbase.HasAgent(vm.People) {
 								@vbase.AgentFilterChip(vm.AgentFilter)
 							}
 						</div>
-						@peopleList(vm.People, "Con los agentes ocultos no hay personas que coincidan.")
+						@peopleList(vm.People, textos.ComunidadPortalBuscarSinPersonas.T(ctx))
 					}
 					if (vm.Kind == "todo" || vm.Kind == "orgs") && len(vm.Orgs) > 0 {
-						<h2>Organizaciones</h2>
+						<h2>{ textos.ComunOrganizaciones.T(ctx) }</h2>
 						@peopleList(vm.Orgs, "")
 					}
 					if !vm.Failed && vm.Kind != "todo" && vm.Counts[vm.Kind] == "0" && !(vm.Kind == "personas" && vm.AgentFilter.On) && !(vm.Kind == "discusiones" && vm.DiscProblem != "") {
-						@ui.EmptyState("Nada de este tipo con «"+vm.Text+"»", "Mira la pestaña Todo para ver si coincide en otro tipo de resultado.", ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Ver todo", Href: searchHref("todo", vm.Text)}))
+						@ui.EmptyState(textos.ComunidadPortalBuscarNadaTipo.T(ctx, vm.Text), textos.ComunidadPortalBuscarMiraTodo.T(ctx), ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: textos.ComunidadPortalBuscarVerTodo.T(ctx), Href: searchHref("todo", vm.Text)}))
 					}
 				</div>
 			}
@@ -142,10 +143,10 @@ templ discussionHits(hits []DiscussionHitVM) {
 
 // topicHits son los temas de los resultados, con cuántos proyectos los usan. Cada uno lleva al inicio filtrado por ese tema.
 templ topicHits(topics []community.TopicCount, compact bool) {
-	<ul class="temas temas-lista" role="list" aria-label="Temas">
+	<ul class="temas temas-lista" role="list" aria-label={ textos.ComunidadPortalBuscarTemas.T(ctx) }>
 		for i, t := range topics {
 			if !compact || i < searchTopicsTodo {
-				<li><a class="tema" href={ templ.SafeURL("/?tema=" + url.QueryEscape(t.Topic)) }>{ t.Topic } · { vbase.CountLabel(t.N, "proyecto", "proyectos") }</a></li>
+				<li><a class="tema" href={ templ.SafeURL("/?tema=" + url.QueryEscape(t.Topic)) }>{ t.Topic } · { textos.ComunidadPortalBuscarProyectos.T(ctx, t.N) }</a></li>
 			}
 		}
 	</ul>

@@ -1,6 +1,7 @@
 package vrevision
 
 import (
+	"jighub/internal/textos"
 	"jighub/internal/web/ui"
 	"jighub/internal/web/vistas/vbase"
 )
@@ -8,9 +9,9 @@ import (
 // agentTrunksSection es la línea de la página del agente.
 templ AgentTrunksSection(base, status string) {
 	<section class="seccion" aria-labelledby="troncos-t">
-		<h2 id="troncos-t">Troncos</h2>
+		<h2 id="troncos-t">{ textos.BarraTroncos.T(ctx) }</h2>
 		<p>{ status }</p>
-		<p><a href={ templ.SafeURL(base + "/troncos") }>Cambiar los troncos</a></p>
+		<p><a href={ templ.SafeURL(base + "/troncos") }>{ textos.RevisionAgentesTroncosCambiar.T(ctx) }</a></p>
 	</section>
 }
 
@@ -19,8 +20,8 @@ templ AgentTrunksPage(vm AgentTrunksVM) {
 		<div class="pagina">
 			<header class="pagina-cab">
 				<div>
-					<h1>Troncos de { vm.Handle }</h1>
-					<p>En qué troncos puede entrar cambios, en todos sus proyectos.</p>
+					<h1>{ textos.RevisionAgentesTroncosDe.T(ctx, vm.Handle) }</h1>
+					<p>{ textos.RevisionAgentesTroncosExplica.T(ctx) }</p>
 				</div>
 			</header>
 			if vm.Error != "" {
@@ -28,27 +29,27 @@ templ AgentTrunksPage(vm AgentTrunksVM) {
 			}
 			<p><b>{ vm.Status }</b></p>
 			<form class="form form-ancho" method="post" action={ templ.SafeURL(vm.Base + "/troncos") } novalidate>
-				@ui.TextArea(ui.FieldProps{ID: "troncos", Name: "troncos", Label: "Troncos donde puede entrar", Value: vm.Value, Hint: "Un nombre por línea, por ejemplo principal o v2. Vacío: todos. Hasta 20."})
+				@ui.TextArea(ui.FieldProps{ID: "troncos", Name: "troncos", Label: textos.RevisionAgentesTroncosDonde.T(ctx), Value: vm.Value, Hint: textos.RevisionAgentesTroncosPista.T(ctx)})
 				<div class="form-acciones">
-					@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Guardar troncos", Type: "submit"})
+					@ui.Button(ui.ButtonProps{Variant: "primario", Label: textos.RevisionAgentesTroncosGuardar.T(ctx), Type: "submit"})
 				</div>
 			</form>
 			if vm.Set {
 				<form method="post" action={ templ.SafeURL(vm.Base + "/troncos") }>
 					<input type="hidden" name="quitar" value="si"/>
-					@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Quitar el límite", Type: "submit"})
+					@ui.Button(ui.ButtonProps{Variant: "secundario", Label: textos.RevisionAgentesTroncosQuitarLimite.T(ctx), Type: "submit"})
 				</form>
 			}
 			<section class="seccion" aria-labelledby="alcanza-t">
-				<h2 id="alcanza-t">Hasta dónde llega</h2>
+				<h2 id="alcanza-t">{ textos.RevisionAgentesHastaDonde.T(ctx) }</h2>
 				<ul>
-					<li>Por jighub (web, API y MCP) no escribe, revierte ni une propuestas en otro tronco. Sí puede proponer cambios hacia cualquiera.</li>
+					<li>{ textos.RevisionAgentesTroncosPorJighub.T(ctx) }</li>
 					if vm.ByJig {
-						<li>Con jig por la red tampoco: su permiso nombra solo estos troncos. Un permiso dado antes del cambio vale hasta que vence, como mucho 5 minutos.</li>
+						<li>{ textos.RevisionAgentesTroncosPorJigSi.T(ctx) }</li>
 					} else {
-						<li>Con jig por la red este límite no se aplica: el jig de esta instalación todavía no distingue troncos en los permisos.</li>
+						<li>{ textos.RevisionAgentesTroncosPorJigNo.T(ctx) }</li>
 					}
-					<li>Lo que haga con jig por el socket local de una persona, o con el token de una persona, no se limita.</li>
+					<li>{ textos.RevisionAgentesTroncosNoLimita.T(ctx) }</li>
 				</ul>
 			</section>
 		</div>

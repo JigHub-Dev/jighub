@@ -23,7 +23,7 @@ const (
 )
 
 // ErrTreeTooBig: el árbol pasa de los topes.
-var ErrTreeTooBig = errors.New("el proyecto tiene demasiados archivos para casar las rutas: di en source_root la carpeta del informe")
+var ErrTreeTooBig = errors.New("el proyecto tiene demasiados archivos para casar las rutas: di en source_root la carpeta del informe") // idioma: no
 
 // Node es una entrada de una carpeta del árbol.
 type Node struct {
@@ -302,14 +302,14 @@ func jacoco(raws, files []string, strip string) map[string]string {
 
 // Match casa los archivos del informe con files, los del @N dentro de folder. strip es el principio de las rutas que sobra.
 func (x *XMLReport) Match(files []string, strip, folder string) (out Coverage, err error) {
-	defer ajeno.Red("cobertura", func(error) { out, err = Coverage{}, badReport("no se pudo analizar el informe") })
+	defer ajeno.Red("cobertura", func(error) { out, err = Coverage{}, badReport("no se pudo analizar el informe") }) // idioma: no
 	return x.matchHere(files, strip, folder)
 }
 
 func (x *XMLReport) matchHere(files []string, strip, folder string) (Coverage, error) {
 	strip, ok := slashes(strip)
 	if !ok {
-		return Coverage{}, badReport("strip_prefix no puede llevar «..»")
+		return Coverage{}, badReport("strip_prefix no puede llevar «..»") // idioma: no
 	}
 	var raws []string // los que dicen algo de alguna línea
 	for raw, a := range x.p.files {
@@ -358,9 +358,9 @@ func (x *XMLReport) matchHere(files []string, strip, folder string) (Coverage, e
 			for _, name := range missing[:min(len(missing), 3)] {
 				examples = append(examples, "«"+line(name, 200)+"»")
 			}
-			return Coverage{}, badReport(fmt.Sprintf("ninguno de los %d archivos del informe casa con un archivo de ese @N: revisa strip_prefix y source_root. El informe los nombra así: %s", unmatched, strings.Join(examples, ", ")))
+			return Coverage{}, badReport(fmt.Sprintf("ninguno de los %d archivos del informe casa con un archivo de ese @N: revisa strip_prefix y source_root. El informe los nombra así: %s", unmatched, strings.Join(examples, ", "))) // idioma: no
 		}
-		return Coverage{}, badReport("el informe no dice nada de ninguna línea")
+		return Coverage{}, badReport("el informe no dice nada de ninguna línea") // idioma: no
 	}
 	out := merged.result()
 	out.Unmatched, out.UnmatchedFiles = unmatched, missing

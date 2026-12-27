@@ -1,11 +1,12 @@
 package issues
 
 import (
-	"errors"
 	"slices"
 	"strings"
 
+	"jighub/internal/idioma"
 	"jighub/internal/nombres"
+	"jighub/internal/textos"
 )
 
 // Capacidades de la cola (docs/diseno/COLA-DE-AGENTES.md): la persona que pone un issue puede decir qué pide saber («go», «css»)
@@ -17,8 +18,8 @@ const (
 )
 
 var (
-	ErrQueueSkill = errors.New("una capacidad es una palabra de hasta 30 letras o números (admite + # . _ -): hasta 10 por issue y 30 por agente")
-	ErrQueueMax   = errors.New("el tope que declaras no puede pasar del tope por agente del proyecto")
+	ErrQueueSkill = idioma.NuevoError(textos.IssuesECapacidad)
+	ErrQueueMax   = idioma.NuevoError(textos.IssuesETopeDeclarado)
 
 	skillName = nombres.Nueva(`^[\p{Ll}\p{Lo}\p{N}][\p{Ll}\p{Lo}\p{N}+#._-]*$`, 30)
 )

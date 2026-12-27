@@ -21,12 +21,12 @@ const (
 )
 
 // ErrGone es un 404 o un 410: la suscripción ya no existe.
-var ErrGone = errors.New("push: el servicio de avisos ya no conoce este dispositivo")
+var ErrGone = errors.New("push: el servicio de avisos ya no conoce este dispositivo") // idioma: no
 
 // BusyError es un 429: hay que esperar; no cuenta como fallo del dispositivo.
 type BusyError struct{ After time.Duration }
 
-func (e *BusyError) Error() string { return "push: el servicio de avisos pide esperar" }
+func (e *BusyError) Error() string { return "push: el servicio de avisos pide esperar" } // idioma: no
 
 // Sender entrega una carga a un dispositivo. En producción es *Client; las pruebas ponen uno que no sale a la red.
 type Sender interface {
@@ -73,7 +73,7 @@ func (c *Client) Send(ctx context.Context, sub Subscription, payload []byte) err
 		if errors.As(err, &ue) {
 			err = ue.Err
 		}
-		return fmt.Errorf("push: no se pudo enviar a %s: %w", u.Hostname(), err)
+		return fmt.Errorf("push: no se pudo enviar a %s: %w", u.Hostname(), err) // idioma: no
 	}
 	defer res.Body.Close()
 	_, _ = io.Copy(io.Discard, io.LimitReader(res.Body, 4<<10))
@@ -86,5 +86,5 @@ func (c *Client) Send(ctx context.Context, sub Subscription, payload []byte) err
 		after, _ := strconv.Atoi(res.Header.Get("Retry-After"))
 		return &BusyError{After: time.Duration(after) * time.Second}
 	}
-	return fmt.Errorf("push: %s respondió %d", u.Hostname(), res.StatusCode)
+	return fmt.Errorf("push: %s respondió %d", u.Hostname(), res.StatusCode) // idioma: no
 }

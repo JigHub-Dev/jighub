@@ -13,8 +13,10 @@ import (
 
 	"jighub/internal/accounts"
 	"jighub/internal/api"
+	"jighub/internal/idioma"
 	"jighub/internal/onboarding"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vadmin"
 	"jighub/internal/web/vistas/vbase"
 )
@@ -38,13 +40,13 @@ func (s *Server) adminImports(w http.ResponseWriter, r *http.Request, u store.Us
 		s.adminFail(w, r, err)
 		return
 	}
-	s.render(w, r, http.StatusOK, vadmin.AdminImportsPage(vadmin.AdminImportsVM{Page: s.adminPage(w, r, u, "Importaciones", "Importaciones"), Rows: rows}))
+	s.render(w, r, http.StatusOK, vadmin.AdminImportsPage(vadmin.AdminImportsVM{Page: s.adminPage(w, r, u, textos.OrgAImports.T(r.Context()), textos.OrgAImports.T(r.Context())), Rows: rows}))
 }
 
 // leftoverError deja los errores de onboarding como mensaje para quien administra.
-func leftoverError(err error) error {
+func leftoverError(ctx context.Context, err error) error {
 	if errors.Is(err, onboarding.ErrNoLeftover) || errors.Is(err, onboarding.ErrLeftoverBusy) {
-		return errString(vbase.Capitalize(err.Error()) + ".")
+		return errString(vbase.Capitalize(idioma.Mensaje(ctx, err)) + ".")
 	}
 	return err
 }
@@ -67,15 +69,15 @@ func (s *Server) adminForgetImport(w http.ResponseWriter, r *http.Request, u sto
 		}
 		i := slices.IndexFunc(rows, func(l onboarding.Leftover) bool { return l.ImportID == id })
 		if i < 0 {
-			s.finish(w, r, back, leftoverError(onboarding.ErrNoLeftover), "")
+			s.finish(w, r, back, leftoverError(r.Context(), onboarding.ErrNoLeftover), "")
 			return
 		}
-		vm := vadmin.AdminImportsVM{Page: s.adminPage(w, r, u, "Quitar el apunte", "Importaciones"), Confirm: &rows[i]}
+		vm := vadmin.AdminImportsVM{Page: s.adminPage(w, r, u, textos.OrgARemoveRecord.T(r.Context()), textos.OrgAImports.T(r.Context())), Confirm: &rows[i]}
 		s.render(w, r, http.StatusOK, vadmin.AdminImportsPage(vm))
 		return
 	}
 	name, err := s.accounts.AdminForgetLeftover(r.Context(), c, id.String(), func() (string, error) {
 		return onboarding.ForgetLeftover(r.Context(), s.pool, id)
 	})
-	s.finish(w, r, back, leftoverError(err), "Apunte quitado: deja de contar en la cuota. En jig no se ha borrado nada; si «"+name+"» sigue allí y sobra, bórralo.")
+	s.finish(w, r, back, leftoverError(r.Context(), err), textos.OrgARecordRemoved.T(r.Context(), name))
 }

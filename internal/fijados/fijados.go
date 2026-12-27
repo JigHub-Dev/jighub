@@ -14,8 +14,8 @@ import (
 )
 
 var (
-	ErrComment  = errors.New("ese comentario no se puede fijar: no es de esta conversación o está borrado u oculto")
-	ErrNotFound = errors.New("no hay ningún comentario fijado")
+	ErrComment  = errors.New("ese comentario no se puede fijar: no es de esta conversación o está borrado u oculto") // idioma: no
+	ErrNotFound = errors.New("no hay ningún comentario fijado")                                                      // idioma: no
 )
 
 // Pin es el comentario fijado.

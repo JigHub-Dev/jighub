@@ -1,15 +1,19 @@
 package vbase
 
 import (
+	"context"
 	"fmt"
-	"jighub/internal/geojson"
-	"jighub/internal/highlight"
-	"jighub/internal/notebook"
-	"jighub/internal/ocultos"
-	"jighub/internal/openapi"
 	"strconv"
 	"strings"
 	"time"
+
+	"jighub/internal/geojson"
+	"jighub/internal/highlight"
+	"jighub/internal/idioma"
+	"jighub/internal/notebook"
+	"jighub/internal/ocultos"
+	"jighub/internal/openapi"
+	"jighub/internal/textos"
 )
 
 const (
@@ -27,7 +31,7 @@ type VisorVM struct {
 	Note   string // por qué se muestra el código en vez de la vista
 	Pagina int    // ?pagina= pedida (tabla)
 	Query  TableQuery
-	// Sortable dice que la tabla se puede filtrar y ordenar (la vista de un archivo o de un fragmento).
+	// Sortable dice que la tabla se puede filtrar y ordenar (la vista de un archivo).
 	Sortable bool
 	ID       string // id de la vista cuando la página pinta varias; vacío: «vista-codigo»
 	Table    *TableVM
@@ -84,6 +88,23 @@ func PluralMiles(n int, uno, varios string) string {
 		return "1 " + uno
 	}
 	return Thousands(n) + " " + varios
+}
+
+// ThousandsIn es Thousands en el idioma de ctx: «1,234» en inglés y «1 234» en español.
+func ThousandsIn(ctx context.Context, n int) string {
+	if idioma.Actual(ctx) == idioma.ES {
+		return Thousands(n)
+	}
+	return idioma.Numero(ctx, n)
+}
+
+// PluralIn es PluralMiles en el idioma de ctx.
+func PluralIn(ctx context.Context, n int, uno, varios idioma.Texto) string {
+	word := varios
+	if n == 1 {
+		word = uno
+	}
+	return ThousandsIn(ctx, n) + " " + word.T(ctx)
 }
 
 // ImgVM es una imagen que se muestra desde /crudo.
@@ -221,20 +242,20 @@ func outLabel(o NBOut) string {
 	return o.Label // solo los resultados de la celda llevan «Out [n]»; el resto no lleva rótulo, como en Jupyter
 }
 
-func cellKindLabel(c NBCell) string {
+func cellKindLabel(ctx context.Context, c NBCell) string {
 	switch c.Type {
 	case "markdown":
-		return "texto"
+		return textos.CodigoVerCeldaTexto.T(ctx)
 	case "code":
-		return "código"
+		return textos.CodigoVerCeldaCodigo.T(ctx)
 	}
-	return "cruda"
+	return textos.CodigoVerCeldaCruda.T(ctx)
 }
 
 // ocultosText es el aviso de los caracteres que no se ven o cambian el orden de lectura.
-func ocultosText(f ocultos.Found) string {
+func ocultosText(ctx context.Context, f ocultos.Found) string {
 	if f.Chars == 1 {
-		return "1 carácter de este archivo no se ve o cambia el orden en que se lee. Va marcado con su código."
+		return textos.CodigoVerOcultoUno.T(ctx)
 	}
-	return Thousands(f.Chars) + " caracteres de este archivo no se ven o cambian el orden en que se lee. Van marcados con su código."
+	return textos.CodigoVerOcultosVarios.T(ctx, ThousandsIn(ctx, f.Chars))
 }

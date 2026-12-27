@@ -221,7 +221,7 @@ func TestJigLoginNoHeredaLaAdministracion(t *testing.T) {
 	if got != 200 {
 		t.Fatalf("recoger: %d %v", got, out)
 	}
-	if scope := jwtClaims(t, out)["scope"]; scope != "project:jig:land project:jig:read" {
+	if scope := jwtClaims(t, out)["scope"]; scope != "project:jig:land project:jig:read project:jig:verify_now" {
 		t.Errorf("alcance: %v", scope)
 	}
 }

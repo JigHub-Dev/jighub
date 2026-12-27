@@ -21,8 +21,10 @@ import (
 	"jighub/internal/autoria"
 	"jighub/internal/campoerr"
 	"jighub/internal/conv"
+	"jighub/internal/idioma"
 	"jighub/internal/jigd"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/trunks"
 )
 
@@ -137,12 +139,12 @@ func (s *Service) lineOf(ctx context.Context, p store.Project, trunk string, tx,
 			tx = tip
 		}
 		if check && (tx < 1 || tx > tip) {
-			return nil, bad(campoerr.Dato{Field: "tx", Min: 1, Max: int(tip)}, "El @N de la versión debe existir en el tronco (el último es @%d).", tip)
+			return nil, badEntregaA(campoerr.Dato{Field: "tx", Min: 1, Max: int(tip)}, func(ctx context.Context) string { return textos.EntregaDReleaseTx.T(ctx, tip) })
 		}
 		return line{{trunk: trunk, upper: tx}}, nil
 	}
 	if trunks.ProposalOf(trunk) > 0 {
-		return nil, bad(campoerr.Dato{Field: "trunk", Expected: "principal o el tronco de una versión"}, "«%s» es el tronco de una propuesta: una versión sale de principal o del tronco de una versión.", trunk)
+		return nil, badEntregaA(campoerr.Dato{Field: "trunk", Expected: "principal o el tronco de una versión"}, func(ctx context.Context) string { return textos.EntregaDReleaseProposalTrunk.T(ctx, trunk) }) // idioma: no, el dato esperado va a la API
 	}
 	if s.trunks == nil {
 		return nil, ErrNoTrunks
@@ -158,14 +160,14 @@ func (s *Service) lineOf(ctx context.Context, p store.Project, trunk string, tx,
 		}
 		t, ok := all[name]
 		if !ok || t.Origin == nil || len(out) >= len(all)+1 {
-			return nil, bad(campoerr.Dato{Field: "trunk", Expected: "principal o el tronco de una versión"}, "No hay un tronco «%s» en este proyecto del que cortar una versión.", name)
+			return nil, badEntregaA(campoerr.Dato{Field: "trunk", Expected: "principal o el tronco de una versión"}, func(ctx context.Context) string { return textos.EntregaDReleaseNoTrunk.T(ctx, name) }) // idioma: no, el dato esperado va a la API
 		}
 		if len(out) == 0 {
 			if at == 0 {
 				at = t.Tip
 			}
 			if check && (at < 1 || at > t.Tip) {
-				return nil, bad(campoerr.Dato{Field: "tx", Min: 1, Max: int(t.Tip)}, "El cambio de la versión debe existir en el tronco %s (el último es %s@%d).", name, name, t.Tip)
+				return nil, badEntregaA(campoerr.Dato{Field: "tx", Min: 1, Max: int(t.Tip)}, func(ctx context.Context) string { return textos.EntregaDReleaseTrunkTx.T(ctx, name, name, t.Tip) })
 			}
 		}
 		out = append(out, level{trunk: name, upper: at})
@@ -406,7 +408,7 @@ func (s *Service) trunkRows(ctx context.Context, p store.Project, seg segment, c
 	}
 	h, ok := s.jig.(history)
 	if !ok {
-		return fail("Este jighub no puede leer la historia de otro tronco: la versión solo sale de principal.")
+		return textos.EntregaAConTexto(fail("%s", textos.EntregaDReleaseOnlyMain.En(idioma.ES)), textos.EntregaDReleaseOnlyMain)
 	}
 	from := seg.from + 1
 	if seg.to-seg.from > MaxTrunkChanges {
@@ -496,7 +498,7 @@ func (s *Service) trunkRows(ctx context.Context, p store.Project, seg segment, c
 func (s *Service) trunkTime(ctx context.Context, p store.Project, rel Release) (time.Time, error) {
 	h, ok := s.jig.(history)
 	if !ok {
-		return time.Time{}, errors.New("versiones: este jig no lee la historia de otro tronco")
+		return time.Time{}, errors.New("versiones: este jig no lee la historia de otro tronco") // idioma: no, error interno
 	}
 	log, err := h.Log(jigd.WithTrunk(ctx, rel.Trunk), p.JigdProject, rel.Tx, rel.Tx, 1)
 	if err != nil {
@@ -519,7 +521,7 @@ func (s *Service) SummaryBetween(ctx context.Context, p store.Project, cp conv.P
 	}
 	sp, ok := spanFrom(l, &from)
 	if !ok {
-		return Summary{}, fail("«%s» y «%s» son de líneas distintas: no hay un resumen de una a otra.", from.Tag, to.Tag)
+		return Summary{}, failEntregaA(func(ctx context.Context) string { return textos.EntregaDReleaseOtherLines.T(ctx, from.Tag, to.Tag) })
 	}
 	return s.summarize(ctx, p, cp, sp, from.Tx, to.Tx)
 }

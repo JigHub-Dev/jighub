@@ -31,7 +31,7 @@ const MaxDias = 36500
 
 // Listar devuelve las cuentas que no se han borrado, por nombre de usuario.
 func Listar(ctx context.Context, pool *pgxpool.Pool, f Filtro, ahora time.Time) ([]Cuenta, error) {
-	ctx = rls.Maintenance(ctx, "revisión de accesos de la instalación")
+	ctx = rls.Maintenance(ctx, "revisión de accesos de la instalación") // idioma: no
 	rows, err := pool.Query(ctx, `SELECT handle, kind, is_instance_admin, disabled_at IS NOT NULL,
 		EXISTS (SELECT 1 FROM user_totp t WHERE t.user_id = u.id AND t.confirmed_at IS NOT NULL),
 		(SELECT count(*) FROM webauthn_credentials w WHERE w.user_id = u.id),

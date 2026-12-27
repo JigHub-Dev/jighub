@@ -33,7 +33,7 @@ func (s *Service) CredentialUses(ctx context.Context, actor authz.Actor) ([]Cred
 	if actor.IsAnonymous() || actor.Disabled || !actor.IsHuman() {
 		return nil, nil
 	}
-	inside := rls.Maintenance(ctx, "último uso de las credenciales de quien lo pide y de las organizaciones que posee")
+	inside := rls.Maintenance(ctx, "último uso de las credenciales de quien lo pide y de las organizaciones que posee") // idioma: no: motivo para los registros
 	rows, err := s.pool.Query(inside, `
 		WITH duenas AS (SELECT org_id FROM org_members WHERE user_id = $1 AND role = 'owner')
 		SELECT c.id, c.clase, c.name, c.org_id, COALESCE(o.slug, ''), c.created_at, c.used_at, c.ip FROM (

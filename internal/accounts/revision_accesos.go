@@ -19,8 +19,10 @@ import (
 
 	"jighub/internal/audit"
 	"jighub/internal/authz"
+	"jighub/internal/idioma"
 	"jighub/internal/rls"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // Días sin uso a partir de los que algo entra en la revisión.
@@ -45,7 +47,52 @@ type ReviewItem struct {
 	Since *time.Time `json:"since,omitempty"`
 	// Blocked dice por qué no se puede retirar desde aquí; vacío: se puede.
 	Blocked string `json:"blocked,omitempty"`
+	// Role y Blocked van en español para los programas; la web los escribe en el idioma de quien mira (RoleIn, BlockedIn).
+	role    *reviewRole
+	blocked idioma.Texto
 }
+
+type reviewRole struct {
+	member         bool
+	role           authz.Role
+	custom, duties []string
+}
+
+func (r *reviewRole) in(ctx context.Context) string {
+	out := textos.OrgGColaboradorExterno.T(ctx)
+	if r.member {
+		out = strings.ToLower(r.role.LabelIn(ctx))
+	}
+	if len(r.custom) > 0 {
+		out += textos.OrgGRolPropio.T(ctx, strings.Join(r.custom, textos.OrgGEntreNombres.T(ctx)))
+	}
+	if len(r.duties) > 0 {
+		names := make([]string, len(r.duties))
+		for i, duty := range r.duties {
+			names[i] = dutyShort[duty].T(ctx)
+		}
+		out += textos.OrgGCargoDe.T(ctx, strings.Join(names, textos.OrgGY.T(ctx)))
+	}
+	return out
+}
+
+// RoleIn es Role en el idioma de ctx.
+func (i ReviewItem) RoleIn(ctx context.Context) string {
+	if i.role == nil {
+		return i.Role
+	}
+	return i.role.in(ctx)
+}
+
+// BlockedIn es Blocked en el idioma de ctx.
+func (i ReviewItem) BlockedIn(ctx context.Context) string {
+	if i.blocked == (idioma.Texto{}) {
+		return i.Blocked
+	}
+	return i.blocked.T(ctx)
+}
+
+func (i *ReviewItem) cannot(t idioma.Texto) { i.Blocked, i.blocked = t.En(idioma.ES), t }
 
 // AccessReview es la revisión de una organización.
 type AccessReview struct {
@@ -66,7 +113,22 @@ type ReviewResult struct {
 	Name   string `json:"name"`
 	Done   bool   `json:"done"`
 	Detail string `json:"detail,omitempty"`
+	detail idioma.Texto
+	cause  error
 }
+
+// DetailIn es Detail en el idioma de ctx.
+func (r ReviewResult) DetailIn(ctx context.Context) string {
+	switch {
+	case r.cause != nil:
+		return Mensaje(ctx, r.cause)
+	case r.detail != (idioma.Texto{}):
+		return r.detail.T(ctx)
+	}
+	return r.Detail
+}
+
+func (r *ReviewResult) setDetail(t idioma.Texto) { r.Detail, r.detail = t.En(idioma.ES), t }
 
 // ReviewTools son los caminos de retirar que viven fuera de este paquete. El que falte no se ofrece desde aquí.
 type ReviewTools struct {
@@ -82,7 +144,7 @@ func reviewDays(days int) (int, error) {
 		return ReviewDays, nil
 	}
 	if days < ReviewMinDays || days > ReviewMaxDays {
-		return 0, invalid("Los días van de %d a %d.", ReviewMinDays, ReviewMaxDays)
+		return 0, errVisto(KindInvalid, func(ctx context.Context) string { return textos.OrgGDiasVan.T(ctx, ReviewMinDays, ReviewMaxDays) })
 	}
 	return days, nil
 }
@@ -103,7 +165,7 @@ func unusedSince(cutoff time.Time, lastUsed, since *time.Time) bool {
 	return t == nil || t.Before(cutoff)
 }
 
-var dutyShort = map[string]string{authz.DutySecurity: "seguridad", authz.DutyBilling: "facturación"}
+var dutyShort = map[string]idioma.Texto{authz.DutySecurity: textos.OrgGCargoSeguridad, authz.DutyBilling: textos.OrgGCargoFacturacion}
 
 // customRoleNames son los roles propios que la cuenta recibe en algún proyecto, por su acceso o por sus equipos.
 func (d *accessData) customRoleNames(user uuid.UUID) []string {
@@ -148,37 +210,28 @@ func staleAccounts(ctx context.Context, q *store.Queries, org store.Organization
 		}
 		m, member := d.members[u.ID]
 		var since *time.Time
-		role := "colaborador externo"
 		if member {
-			since, role = instant(m.CreatedAt), strings.ToLower(authz.Role(m.Role).Label())
+			since = instant(m.CreatedAt)
 		}
 		for _, g := range d.direct[u.ID] {
 			since = latest(since, instant(g.CreatedAt))
 		}
 		// Quien revisa ve lo que se llevaría por delante: los roles propios y los cargos.
-		if names := d.customRoleNames(u.ID); len(names) > 0 {
-			role += " · rol propio «" + strings.Join(names, "», «") + "»"
-		}
-		var duties []string
-		for _, duty := range d.duties[u.ID] {
-			duties = append(duties, dutyShort[duty])
-		}
-		if len(duties) > 0 {
-			role += " · cargo de " + strings.Join(duties, " y ")
-		}
+		duties := d.duties[u.ID]
+		role := &reviewRole{member: member, role: authz.Role(m.Role), custom: d.customRoleNames(u.ID), duties: slices.Clone(duties)}
 		if !unusedSince(cutoff, used[u.ID], since) {
 			continue
 		}
-		it := ReviewItem{Key: reviewAccount + ":" + u.ID.String(), Kind: reviewAccount, Name: u.DisplayName, Account: u.Handle, Role: role,
+		it := ReviewItem{Key: reviewAccount + ":" + u.ID.String(), Kind: reviewAccount, Name: u.DisplayName, Account: u.Handle, Role: role.in(enEspanol), role: role,
 			Agent: u.Kind == "agent", LastUsed: used[u.ID], Since: since}
 		switch {
 		case member && m.Role == string(authz.RoleOwner):
-			it.Blocked = "Es dueña: se cambia en Miembros."
+			it.cannot(textos.OrgGEsDuena)
 		case member && m.FromDirectory:
-			it.Blocked = "La gestiona el directorio (SCIM): se quita en el proveedor de identidad."
+			it.cannot(textos.OrgGLaGestionaScim)
 		case len(duties) > 0:
 			// Un cargo lo dio un dueño a propósito y se iría con la pertenencia: no sale en una retirada en bloque.
-			it.Blocked = "Tiene un cargo: quítaselo antes en Cargos."
+			it.cannot(textos.OrgGTieneCargo)
 		}
 		out = append(out, it)
 	}
@@ -211,20 +264,20 @@ func staleCredentials(ctx context.Context, q *store.Queries, org uuid.UUID, cuto
 func (r *AccessReview) block(c Caller, tools ReviewTools) {
 	for i := range r.Accounts {
 		if it := &r.Accounts[i]; it.Blocked == "" && it.Key == reviewAccount+":"+c.Actor.ID.String() {
-			it.Blocked = "Eres tú: para salir, hazlo desde Miembros."
+			it.cannot(textos.OrgGEresTu)
 		}
 	}
 	for i := range r.Credentials {
 		it := &r.Credentials[i]
 		switch {
 		case !c.Actor.IsHuman():
-			it.Blocked = "La retira una persona."
+			it.cannot(textos.OrgGRetiraPersona)
 		case it.Kind == CredentialSession:
-			it.Blocked = "Se cierra desde la ficha del agente."
+			it.cannot(textos.OrgGSeCierraFicha)
 		case it.Kind == CredentialToken && tools.AgentToken == nil,
 			it.Kind == CredentialApp && tools.App == nil,
 			it.Kind == CredentialRunner && tools.Runner == nil:
-			it.Blocked = "Se retira desde la web, en Revisión de accesos."
+			it.cannot(textos.OrgGSeRetiraWeb)
 		}
 	}
 }
@@ -277,7 +330,7 @@ func (s *Service) RemoveUnused(ctx context.Context, c Caller, org store.Organiza
 		return nil, err
 	}
 	if len(keys) == 0 {
-		return nil, invalid("Elige qué retirar.")
+		return nil, errFijo(KindInvalid, textos.OrgGEligeQueRetirar)
 	}
 	items := map[string]ReviewItem{}
 	for _, it := range review.Items() {
@@ -298,19 +351,19 @@ func (s *Service) RemoveUnused(ctx context.Context, c Caller, org store.Organiza
 		}
 		switch {
 		case !listed:
-			res.Detail = "No está en la revisión: se usó hace poco, ya no existe o no es de esta organización."
+			res.setDetail(textos.OrgGNoEnRevision)
 		case it.Blocked != "":
-			res.Detail = it.Blocked
+			res.Detail, res.detail = it.Blocked, it.blocked
 		case !confirm:
-			res.Detail = "Se retiraría."
+			res.setDetail(textos.OrgGSeRetiraria)
 		default:
 			if err := s.retire(ctx, c, org, it, tools); err != nil {
 				var e *Error
 				if errors.As(err, &e) {
-					res.Detail = e.Msg
+					res.Detail, res.cause = e.Msg, e
 				} else {
-					slog.ErrorContext(ctx, "revisión de accesos: no se pudo retirar", "clave", key, "error", err)
-					res.Detail = "No se pudo retirar."
+					slog.ErrorContext(ctx, "revisión de accesos: no se pudo retirar", "clave", key, "error", err) // idioma: no (registro)
+					res.setDetail(textos.OrgGNoSePudoRetirar)
 				}
 			} else {
 				res.Done = true
@@ -324,7 +377,7 @@ func (s *Service) RemoveUnused(ctx context.Context, c Caller, org store.Organiza
 	}
 	return out, s.txIn(ctx, &org.ID, func(ctx context.Context, q *store.Queries) error {
 		return audit.Write(ctx, q, audit.Event{OrgID: &org.ID, Action: audit.AccessReviewApplied, ResourceKind: "org", ResourceID: org.Slug, IP: c.IP,
-			Detail: map[string]any{"retirados": done, "días": review.Days}}.By(c.Actor))
+			Detail: map[string]any{"retirados": done, "días": review.Days}}.By(c.Actor)) // idioma: no (auditoría)
 	})
 }
 
@@ -332,7 +385,7 @@ func (s *Service) retire(ctx context.Context, c Caller, org store.Organization, 
 	kind, raw, _ := strings.Cut(it.Key, ":")
 	id, err := uuid.Parse(raw)
 	if err != nil {
-		return invalid("Esa clave no es válida.")
+		return errFijo(KindInvalid, textos.OrgGClaveNoValida)
 	}
 	switch kind {
 	case reviewAccount:
@@ -362,7 +415,7 @@ func (s *Service) retire(ctx context.Context, c Caller, org store.Organization, 
 	case CredentialRunner:
 		return tools.Runner(ctx, c, org, id)
 	}
-	return invalid("Eso no se retira desde aquí.")
+	return errFijo(KindInvalid, textos.OrgGNoSeRetiraAqui)
 }
 
 // SetAccessReminder enciende o apaga el recordatorio a los dueños. Apagarlo es de una persona: el aviso vigila también los
@@ -372,7 +425,7 @@ func (s *Service) SetAccessReminder(ctx context.Context, c Caller, org store.Org
 		return err
 	}
 	if !on && !c.Actor.IsHuman() {
-		return forbidden("El recordatorio de revisar los accesos lo apaga una persona; un agente solo puede encenderlo.")
+		return errFijo(KindForbidden, textos.OrgGRecordatorioPersona)
 	}
 	can := s.allowed(c, authz.OrgAccessReview, authz.OrgRes(org.ID), org.ID, "org", org.Slug)
 	return s.locked(ctx, org.ID, can, nil, func(ctx context.Context, q *store.Queries) error {
@@ -395,7 +448,7 @@ type AccessReminder struct {
 // DueAccessReminders son las organizaciones a las que hoy toca recordar la revisión: llevan ReviewDays sin recordatorio, lo
 // tienen encendido y hay algo sin usar. No mira a ninguna persona que pregunte: lo corre el reloj.
 func (s *Service) DueAccessReminders(ctx context.Context) ([]AccessReminder, error) {
-	all := rls.Maintenance(ctx, "recordatorio de revisión de accesos: qué organizaciones tienen algo sin usar")
+	all := rls.Maintenance(ctx, "recordatorio de revisión de accesos: qué organizaciones tienen algo sin usar") // idioma: no (etiqueta interna de la base)
 	cutoff := s.now().Add(-ReviewDays * 24 * time.Hour)
 	ids, err := s.q.ListOrgsDueAccessReminder(all, pgtype.Timestamptz{Time: cutoff, Valid: true})
 	if err != nil {

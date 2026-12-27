@@ -14,6 +14,7 @@ import (
 	"jighub/internal/deps/lockfile"
 	"jighub/internal/store"
 	"jighub/internal/symbols"
+	"jighub/internal/textos"
 )
 
 const famJVM = "jvm"
@@ -127,20 +128,20 @@ func jvmCoordinates(file string, manifests []manifest) string {
 
 func jvmOrigin(o *Origin, manifests []manifest, defSrc string) string {
 	if jvmTest(o.Path) {
-		return "Está en las pruebas (src/test): no se publica."
+		return o.no(textos.CodigoBuscaNoteJvmTest)
 	}
 	words := sigWords(o.sig)
 	kotlin := symbols.LangOf(o.Path) == symbols.Kotlin
 	switch {
 	case slices.Contains(words, "private"):
-		return "Es privado: nada fuera de su archivo puede usarlo."
+		return o.no(textos.CodigoBuscaNotePrivateFile)
 	case kotlin && slices.Contains(words, "internal"):
-		return "Es `internal`: solo se ve dentro de su módulo."
+		return o.no(textos.CodigoBuscaNoteInternalModule)
 	}
 	_, masked := maskedSource(o.Path, defSrc)
 	m := jvmPackageRE.FindStringSubmatch(masked)
 	if m == nil {
-		return "Está en el paquete por omisión: desde otro proyecto no se puede importar."
+		return o.no(textos.CodigoBuscaNoteJvmDefaultPackage)
 	}
 	o.Package = m[1]
 	o.word = o.Package[strings.LastIndexByte(o.Package, '.')+1:]
@@ -151,10 +152,10 @@ func jvmOrigin(o *Origin, manifests []manifest, defSrc string) string {
 	o.Exact = []string{full}
 	o.Dist = jvmCoordinates(o.Path, manifests)
 	if !kotlin && o.scope == "" && jvmType(o.Kind) && !slices.Contains(words, "public") {
-		o.Doubt = append(o.Doubt, "no está declarado `public`: solo lo ve su paquete")
+		o.Doubt = append(o.Doubt, dice(textos.CodigoBuscaDoubtJvmPackagePrivate))
 	}
 	if o.Dist == "" {
-		o.Doubt = append(o.Doubt, "no se sabe con qué coordenadas (grupo:artefacto) se publica")
+		o.Doubt = append(o.Doubt, dice(textos.CodigoBuscaDoubtJvmNoCoordinates))
 	}
 	return ""
 }
@@ -265,14 +266,14 @@ func jvmUses(o *Origin, decls []jvmDecl, file, raw string) (File, bool) {
 		case holder != "" && im.spec == holder+".*", holder == "" && im.spec == o.Package+".*":
 			if lines := bySimple(o.Name); len(lines) > 0 {
 				res.imported(line)
-				res.doubt("lo importa con `*`: el nombre puede ser de otro paquete")
+				res.doubt(dice(textos.CodigoBuscaDoubtStarName))
 				res.maybe = append(res.maybe, lines...)
 			}
 			seesHolder = seesHolder || holder != ""
 		case holder != "" && im.spec == o.Package+".*":
 			if lines := byHolder(simple); len(lines) > 0 {
 				res.imported(line)
-				res.doubt("lo importa con `*`: el tipo puede ser de otro paquete")
+				res.doubt(dice(textos.CodigoBuscaDoubtStarType))
 				res.maybe = append(res.maybe, lines...)
 				seesHolder = true
 			}
@@ -287,14 +288,14 @@ func jvmUses(o *Origin, decls []jvmDecl, file, raw string) (File, bool) {
 			seesHolder = true
 		}
 		if len(lines) > 0 {
-			res.doubt("está en el mismo paquete y lo usa sin importarlo")
+			res.doubt(dice(textos.CodigoBuscaDoubtSamePackage))
 			res.maybe = append(res.maybe, lines...)
 		}
 	}
 	// Un método llamado sobre un valor: sin tipos no se sabe de quién es.
 	if member && seesHolder && len(res.sure) == 0 {
 		if lines := members(masked, o.Name, spans); len(lines) > 0 {
-			res.doubt("es un miembro: sin analizar tipos no se sabe sobre qué valor se usa")
+			res.doubt(dice(textos.CodigoBuscaDoubtMember))
 			res.maybe = append(res.maybe, lines...)
 		}
 	}

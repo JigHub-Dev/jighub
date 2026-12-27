@@ -47,7 +47,7 @@ const (
 )
 
 // ErrSlowBody es un cuerpo que no llegó a tiempo.
-var ErrSlowBody = errors.New("el envío llega demasiado despacio")
+var ErrSlowBody = errors.New("el envío llega demasiado despacio") // idioma: no
 
 var bodies = struct {
 	sync.Mutex

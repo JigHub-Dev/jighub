@@ -7,7 +7,7 @@ import (
 )
 
 // GoroutinePanics cuenta los pánicos parados en goroutines sueltas, por sitio.
-var GoroutinePanics = NewCounterVec("jighub_goroutine_panics_total", "Pánicos parados en goroutines lanzadas por jighub, por sitio.", "where")
+var GoroutinePanics = NewCounterVec("jighub_goroutine_panics_total", "Pánicos parados en goroutines lanzadas por jighub, por sitio.", "where") // idioma: no: métricas y registro
 
 func init() { Default.Register(GoroutinePanics) }
 
@@ -21,6 +21,6 @@ func Rescue(where string, failed ...*error) {
 	GoroutinePanics.Inc(where)
 	slog.Error("pánico en una goroutine", "sitio", where, "error", v, "pila", string(debug.Stack()))
 	for _, e := range failed {
-		*e = fmt.Errorf("%s: pánico: %v", where, v)
+		*e = fmt.Errorf("%s: pánico: %v", where, v) // idioma: no: métricas y registro
 	}
 }

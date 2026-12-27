@@ -302,7 +302,7 @@ func TestPuertaAltaConCorreo(t *testing.T) {
 		}
 	}
 	w := register(t, p, "/registro/cuenta/inicio", "/registro/cuenta/fin", map[string]string{"handle": "ana", "display_name": "Ana Ruiz"})
-	if w.Code != 200 || !strings.Contains(w.Body.String(), `"redirect":"/proyectos"`) || p.jar[auth.CookieName] == nil {
+	if w.Code != 200 || !strings.Contains(w.Body.String(), `"redirect":"/"`) || p.jar[auth.CookieName] == nil {
 		t.Fatalf("alta: %d %s", w.Code, w.Body.String())
 	}
 	goesTo(t, p.visit(t, "/proyectos"), "/equipo/jig/")

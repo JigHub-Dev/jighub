@@ -54,13 +54,13 @@ type Limit struct {
 
 // All son los límites, en el orden en que se enseñan.
 var All = []Limit{
-	{Key: Web, Min: 60, What: "Peticiones por minuto a todo lo dinámico (web, API, MCP, paquetes): por dirección sin identificarse; con sesión o token, por cuenta."},
-	{Key: Token, Min: 30, What: "Peticiones por minuto de cada token de una persona y de cada agente suyo (API y MCP)."},
-	{Key: Account, Min: 60, What: "Techo por minuto de una persona, sumando todos sus tokens y agentes (API y MCP)."},
-	{Key: Anonymous, Min: 1, What: "Peticiones por minuto a la API sin token, por dirección; también los intentos con un token no válido."},
-	{Key: OrgAgents, Min: 30, Off: true, What: "Peticiones por minuto que comparten los agentes de cada organización; cada uno, como mucho la mitad."},
-	{Key: Org, Min: 60, Off: true, What: "Peticiones por minuto a la API de una organización, sumando los tokens de sus miembros."},
-	{Key: MCP, Min: 10, Off: true, What: "Tope propio de /mcp por persona (o por organización, sus agentes), dentro del cupo del token."},
+	{Key: Web, Min: 60, What: "Peticiones por minuto a todo lo dinámico (web, API, MCP, paquetes): por dirección sin identificarse; con sesión o token, por cuenta."}, // idioma: no: terminal
+	{Key: Token, Min: 30, What: "Peticiones por minuto de cada token de una persona y de cada agente suyo (API y MCP)."},                                              // idioma: no: terminal
+	{Key: Account, Min: 60, What: "Techo por minuto de una persona, sumando todos sus tokens y agentes (API y MCP)."},                                                 // idioma: no: terminal
+	{Key: Anonymous, Min: 1, What: "Peticiones por minuto a la API sin token, por dirección; también los intentos con un token no válido."},                           // idioma: no: terminal
+	{Key: OrgAgents, Min: 30, Off: true, What: "Peticiones por minuto que comparten los agentes de cada organización; cada uno, como mucho la mitad."},                // idioma: no: terminal
+	{Key: Org, Min: 60, Off: true, What: "Peticiones por minuto a la API de una organización, sumando los tokens de sus miembros."},                                   // idioma: no: terminal
+	{Key: MCP, Min: 10, Off: true, What: "Tope propio de /mcp por persona (o por organización, sus agentes), dentro del cupo del token."},                             // idioma: no: terminal
 }
 
 // Find busca un límite por su clave.
@@ -90,9 +90,9 @@ func (l Limit) Check(n int) error {
 	case n < l.Min || n > Max:
 		zero := ""
 		if l.Off {
-			zero = "0 (sin tope) o "
+			zero = "0 (sin tope) o " // idioma: no: terminal
 		}
-		return fmt.Errorf("El límite %q admite %sun número de %d a %d peticiones por minuto.", l.Key, zero, l.Min, Max)
+		return fmt.Errorf("El límite %q admite %sun número de %d a %d peticiones por minuto.", l.Key, zero, l.Min, Max) // idioma: no: terminal
 	}
 	return nil
 }
@@ -153,7 +153,7 @@ func Read(ctx context.Context, db DB) (map[string]int, error) {
 }
 
 // ErrUnknown: no hay un límite con esa clave.
-var ErrUnknown = errors.New("no hay un límite con esa clave")
+var ErrUnknown = errors.New("no hay un límite con esa clave") // idioma: no: terminal
 
 // Set pone un límite. by es quien lo cambia (nil: desde el servidor).
 func Set(ctx context.Context, db DB, key string, n int, by *uuid.UUID) error {
@@ -217,7 +217,7 @@ func (l *Live) Value(key string, configured int) int {
 
 // reload relee; si falla, se queda lo que había.
 func (l *Live) reload() {
-	ctx, cancel := context.WithTimeout(rls.Maintenance(context.Background(), "límites de peticiones de la instalación"), 2*time.Second)
+	ctx, cancel := context.WithTimeout(rls.Maintenance(context.Background(), "límites de peticiones de la instalación"), 2*time.Second) // idioma: no: terminal
 	defer cancel()
 	vals, err := Read(ctx, l.db)
 	if err != nil {

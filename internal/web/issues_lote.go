@@ -1,6 +1,7 @@
 package web
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"net/url"
@@ -9,8 +10,10 @@ import (
 	"strings"
 
 	"jighub/internal/authz"
+	"jighub/internal/idioma"
 	"jighub/internal/issues"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 )
 
@@ -66,36 +69,32 @@ const bulkMaxMove = 100
 // libre), y la lista lo pinta. Los rechazados vuelven marcados para corregir el destino y repetir sin volver a seleccionar.
 
 func init() {
-	for k, v := range map[string][2]string{
-		"lote-movidos":       {"ok", "Movidos. En su dirección de antes se llega al issue nuevo."},
-		"lote-mover-parte":   {"aviso", "Se movieron algunos. Los marcados no: abre uno y prueba «Transferir…» para ver el motivo."},
-		"lote-mover-nada":    {"aviso", "No se movió ninguno. Abre uno y prueba «Transferir…» para ver el motivo."},
-		"lote-mover-destino": {"aviso", "Elige otro proyecto de la organización donde gestiones issues."},
-		"lote-mover-muchos":  {"aviso", "Se mueven hasta 100 de una vez."},
-		"lote-rel-parcial":   {"aviso", "Se aplicó a algunos. Abajo ves qué pasó con cada issue; los rechazados siguen marcados."},
-		"lote-rel-nada":      {"aviso", "No se aplicó a ninguno. Abajo ves el motivo de cada issue; siguen marcados."},
-		"lote-rel-igual":     {"aviso", "Nada cambió: todos ya estaban así."},
-		"lote-cola-puesto":   {"ok", "En la cola: tus agentes pueden tomarlos."},
-		"lote-cola-agotado":  {"aviso", "Alguno agotó sus intentos: léelos y devuélvelo a la cola desde su ficha. El resto se hizo."},
-		"lote-cola-sacado":   {"ok", "Fuera de la cola."},
-		"lote-cola-parte":    {"aviso", "Se aplicó a los que podía; los demás están cerrados, ya estaban así o no se pudo."},
-		"lote-cola-igual":    {"aviso", "Nada cambió: están cerrados o ya estaban así."},
-		"lote-cola-cambio":   {"aviso", "Alguno cambió de título o descripción desde que se puso y no se ha renovado: léelo y vuelve a ponerlo desde su ficha."},
-	} {
-		flashTexts[k] = v
-	}
+	avisoDeIssues("lote-movidos", "ok", textos.IssuesNAvisoLoteMovidos)
+	avisoDeIssues("lote-mover-parte", "aviso", textos.IssuesNAvisoLoteMoverParte)
+	avisoDeIssues("lote-mover-nada", "aviso", textos.IssuesNAvisoLoteMoverNada)
+	avisoDeIssues("lote-mover-destino", "aviso", textos.IssuesNAvisoLoteMoverDestino)
+	avisoDeIssues("lote-mover-muchos", "aviso", textos.IssuesNAvisoLoteMoverMuchos)
+	avisoDeIssues("lote-rel-parcial", "aviso", textos.IssuesNAvisoLoteRelParcial)
+	avisoDeIssues("lote-rel-nada", "aviso", textos.IssuesNAvisoLoteRelNada)
+	avisoDeIssues("lote-rel-igual", "aviso", textos.IssuesNAvisoLoteRelIgual)
+	avisoDeIssues("lote-cola-puesto", "ok", textos.IssuesNAvisoLoteColaPuesto)
+	avisoDeIssues("lote-cola-agotado", "aviso", textos.IssuesNAvisoLoteColaAgotado)
+	avisoDeIssues("lote-cola-sacado", "ok", textos.IssuesNAvisoLoteColaSacado)
+	avisoDeIssues("lote-cola-parte", "aviso", textos.IssuesNAvisoLoteColaParte)
+	avisoDeIssues("lote-cola-igual", "aviso", textos.IssuesNAvisoLoteColaIgual)
+	avisoDeIssues("lote-cola-cambio", "aviso", textos.IssuesNAvisoLoteColaCambio)
 }
 
 // bulkReasons son los motivos de rechazo, por código.
-var bulkReasons = map[string]string{
-	"mismo":       "un issue no puede relacionarse consigo mismo",
-	"ciclo-padre": "crearía un ciclo: el destino ya cuelga de este issue",
-	"profundo":    "pasaría de los 8 niveles de sub-issues",
-	"ciclo-dep":   "crearía un ciclo de dependencias: el destino ya depende de este issue",
-	"destino":     "el destino no es un issue de este proyecto",
-	"no-existe":   "este issue ya no existe",
-	"numero":      "el destino no es un número de issue",
-	"otro":        "no se pudo aplicar",
+var bulkReasons = map[string]idioma.Texto{
+	"mismo":       textos.IssuesNMotivoMismo,
+	"ciclo-padre": textos.IssuesNMotivoCicloPadre,
+	"profundo":    textos.IssuesNMotivoProfundo,
+	"ciclo-dep":   textos.IssuesNMotivoCicloDep,
+	"destino":     textos.IssuesNMotivoDestino,
+	"no-existe":   textos.IssuesNMotivoNoExiste,
+	"numero":      textos.IssuesNMotivoNumero,
+	"otro":        textos.IssuesNMotivoOtro,
 }
 
 // bulkQueueFlash es el aviso de poner en la cola de agentes o sacar de ella varios a la vez.
@@ -240,7 +239,7 @@ func parseNumList(v string) []int {
 
 // parseBulkReport lee el resultado de la dirección. Todo se valida: los motivos salen de bulkReasons y lo demás son números, así que
 // una dirección escrita a mano no puede poner texto en la página.
-func parseBulkReport(q url.Values) (*vbase.BulkReportVM, map[int]bool) {
+func parseBulkReport(ctx context.Context, q url.Values) (*vbase.BulkReportVM, map[int]bool) {
 	marked := map[int]bool{}
 	for _, n := range parseNumList(q.Get("marcados")) {
 		marked[n] = true
@@ -248,9 +247,9 @@ func parseBulkReport(q url.Values) (*vbase.BulkReportVM, map[int]bool) {
 	var label string
 	switch q.Get("lote") {
 	case "padre":
-		label = "Padre"
+		label = textos.IssuesNPadreLote.T(ctx)
 	case "bloqueado-por":
-		label = "Bloqueado por"
+		label = textos.IssuesNBloqueadoPorLote.T(ctx)
 	default:
 		return nil, marked
 	}
@@ -269,7 +268,7 @@ func parseBulkReport(q url.Values) (*vbase.BulkReportVM, map[int]bool) {
 		if !known {
 			why = bulkReasons["otro"]
 		}
-		rep.Rejected = append(rep.Rejected, vbase.BulkRejection{Number: n, Why: why})
+		rep.Rejected = append(rep.Rejected, vbase.BulkRejection{Number: n, Why: why.T(ctx)})
 	}
 	if len(rep.Applied)+len(rep.Same)+len(rep.Rejected) == 0 {
 		return nil, marked

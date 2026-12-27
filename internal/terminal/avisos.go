@@ -1,6 +1,6 @@
 package terminal
 
-// Lo demás que se hace con un aviso propio (PUT /api/v1/user/notifications/{id}, …/bulk y …/done-all): lo mismo que «Para mirar».
+// Lo demás que se hace con un aviso propio (PUT /api/v1/user/notifications/{id}, …/bulk y …/done-all): lo mismo que «Avisos».
 
 import (
 	"maps"

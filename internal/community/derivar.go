@@ -11,9 +11,11 @@ import (
 	"jighub/internal/audit"
 	"jighub/internal/authz"
 	"jighub/internal/hechos"
+	"jighub/internal/idioma"
 	"jighub/internal/quota"
 	"jighub/internal/rls"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // Lo que comparten la web y la API (con ella el MCP y `jh`) al derivar.
@@ -27,7 +29,7 @@ func DeriveAction(origin store.Project) authz.Action {
 }
 
 // ErrCopyTurn: quien deriva ya tiene una copia en marcha.
-var ErrCopyTurn = errors.New("ya tienes una copia en marcha: espera a que termine antes de pedir otra")
+var ErrCopyTurn = idioma.NuevoError(textos.ComunidadDominioCopiaEnMarcha)
 
 // ForkHooks es lo que derivar pide a otros servicios. Las dos pueden ser nil.
 type ForkHooks struct {

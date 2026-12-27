@@ -1,9 +1,13 @@
 package vbase
 
 import (
-	"jighub/internal/blame"
+	"context"
 	"strconv"
 	"strings"
+
+	"jighub/internal/blame"
+	"jighub/internal/idioma"
+	"jighub/internal/textos"
 )
 
 // ArbolNodo es una entrada del árbol lateral.
@@ -77,9 +81,9 @@ func (vm *FileVM) FillPrior(res blame.Result) {
 		} else if tx > 1 && ExistedBefore(vm.Hist, tx, truncated) {
 			href = vm.L.CodeAt(tx-1).File(vm.Path) + "#L" + strconv.Itoa(i+1)
 		} else if renamed {
-			why = "Con esta ruta el archivo no existía antes de este cambio: antes se llamaba distinto."
+			why = textos.CodigoVerOtroNombre.T(vm.habla())
 		} else {
-			why = "Este cambio creó el archivo: antes no hay autoría que ver."
+			why = textos.CodigoVerCreoArchivo.T(vm.habla())
 		}
 		for k := i; k < j; k++ {
 			vm.Blame[k].Prior, vm.Blame[k].NoPrior = href, why
@@ -88,18 +92,22 @@ func (vm *FileVM) FillPrior(res blame.Result) {
 	}
 }
 
-// Title es el texto largo de la insignia: qué zona, qué patrones y quién decide.
+// Title es el texto largo de la insignia en español; la web usa TitleIn.
 func (n ZoneNote) Title(dir bool) string {
-	t := "Zona protegida «" + n.Name() + "»"
+	return n.TitleIn(idioma.Con(context.Background(), string(idioma.ES)), dir)
+}
+
+// TitleIn es el texto largo de la insignia: qué zona, qué patrones y quién decide.
+func (n ZoneNote) TitleIn(ctx context.Context, dir bool) string {
+	t := textos.CodigoVerZona.T(ctx, n.Name())
 	if len(n.Zones) > 1 {
-		t = "Zonas protegidas «" + n.Name() + "»"
+		t = textos.CodigoVerZonas.T(ctx, n.Name())
 	}
 	if len(n.Rules) > 0 {
-		t += " (patrones: " + strings.Join(n.Rules, ", ") + ")"
+		t += textos.CodigoVerZonaPatrones.T(ctx, strings.Join(n.Rules, ", "))
 	}
-	cosa := "esta ruta"
 	if dir {
-		cosa = "algo dentro de esta carpeta"
+		return t + textos.CodigoVerZonaCarpeta.T(ctx)
 	}
-	return t + ". Un cambio que toque " + cosa + " espera a una persona con permiso para aprobar en el proyecto. Según la política de zonas vigente."
+	return t + textos.CodigoVerZonaRuta.T(ctx)
 }

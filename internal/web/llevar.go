@@ -16,9 +16,11 @@ import (
 
 	"jighub/internal/audit"
 	"jighub/internal/authz"
+	"jighub/internal/idioma"
 	"jighub/internal/jigd"
 	"jighub/internal/llevar"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/trunks"
 	"jighub/internal/web/vistas/vbase"
 	"jighub/internal/web/vistas/vcodigo"
@@ -162,11 +164,11 @@ func (s *Server) carryGate(w http.ResponseWriter, r *http.Request, ref vbase.Pro
 		s.deny(w, r, ref)
 		return 0, false
 	case ref.Project.ArchivedAt.Valid:
-		s.fail(w, r, http.StatusForbidden, "Este proyecto está archivado", "Un proyecto archivado es de solo lectura. Quien es dueño puede reabrirlo en Ajustes → Avanzado.")
+		s.fail(w, r, http.StatusForbidden, textos.CuentasConectarProyectoArchivado.T(r.Context()), textos.CuentasConectarArchivadoSoloLee.T(r.Context()))
 		return 0, false
 	}
 	if t := s.otroTronco(r, ref.Project); t != "" {
-		s.fail(w, r, http.StatusNotFound, "Solo se llevan cambios de principal", "De "+t+" a otro tronco se injerta con jig graft.")
+		s.fail(w, r, http.StatusNotFound, textos.CuentasConectarSoloDePrincipal.T(r.Context()), textos.CuentasConectarDeOtroConGraft.T(r.Context(), t))
 		return 0, false
 	}
 	tx, ok := parseTx(r)
@@ -179,7 +181,7 @@ func (s *Server) carryGate(w http.ResponseWriter, r *http.Request, ref vbase.Pro
 // carryFail responde a un fallo que no deja ni pintar la página.
 func (s *Server) carryFail(w http.ResponseWriter, r *http.Request, err error) {
 	if e := llevar.Explain(err); e != nil && !jigd.IsNotFound(err) {
-		s.fail(w, r, e.Status, "No se puede llevar desde aquí", e.Msg)
+		s.fail(w, r, e.Status, textos.CuentasConectarNoSePuedeLlevar.T(r.Context()), idioma.Mensaje(r.Context(), e))
 		return
 	}
 	s.jigdFail(w, r, err)
@@ -197,8 +199,8 @@ func (s *Server) carryShow(w http.ResponseWriter, r *http.Request, ref vbase.Pro
 	}
 	n := "@" + strconv.FormatUint(tx, 10)
 	base := vbase.TxHref(ref.Base(), tx)
-	pg, err := s.projectPage(ctx, ref, &u, "tronco", "Llevar "+n+" a una versión",
-		vbase.Crumb{Label: "Tronco", Href: ref.Base() + "/tronco"}, vbase.Crumb{Label: n, Href: base}, vbase.Crumb{Label: "Llevar a una versión"})
+	pg, err := s.projectPage(ctx, ref, &u, "tronco", textos.CuentasConectarLlevarNAVersion.T(ctx, n),
+		vbase.Crumb{Label: textos.ComunTronco.T(ctx), Href: ref.Base() + "/tronco"}, vbase.Crumb{Label: n, Href: base}, vbase.Crumb{Label: textos.CuentasConectarLlevarAVersion.T(ctx)})
 	if err != nil {
 		s.jigdFail(w, r, err)
 		return
@@ -207,13 +209,13 @@ func (s *Server) carryShow(w http.ResponseWriter, r *http.Request, ref vbase.Pro
 		CancelHref: base, TrunksHref: ref.Base() + "/troncos", Targets: ov.Targets, Without: ov.Without, Reason: reason, Alert: alert, Key: rand.Text()}
 	s.titleMotives(ctx, ref.Project.ID, &vm.Motive)
 	if v := s.exch.PuedeEntrar(ctx, actorOf(&u), ref.Project); v != nil {
-		vm.Blocked = v.Motivo
+		vm.Blocked = v.Decir(r.Context())
 	}
 	if trunk != "" {
 		t, ok := ov.Target(trunk)
 		switch {
 		case !ok:
-			vm.Alert, status = llevar.NoTarget(trunk).Msg, http.StatusNotFound
+			vm.Alert, status = idioma.Mensaje(ctx, llevar.NoTarget(trunk)), http.StatusNotFound
 		case clashes != nil:
 			vm.Selected, vm.Preview = t, &llevar.Preview{Tip: clashes.Tip, Clashes: clashes.Clashes}
 		default:
@@ -229,10 +231,10 @@ func (s *Server) carryShow(w http.ResponseWriter, r *http.Request, ref vbase.Pro
 				s.jigdFail(w, r, err)
 				return
 			}
-			vm.Alert, status = e.Msg, e.Status
+			vm.Alert, status = idioma.Mensaje(ctx, e), e.Status
 		}
 		if vm.Preview != nil && len(vm.Preview.Clashes) > 0 {
-			vm.Steps = llevar.NextSteps(ref.Project.JigdProject, trunk, tx, reason)
+			vm.Steps = llevar.NextStepsEn(r.Context(), ref.Project.JigdProject, trunk, tx, reason)
 		}
 	}
 	if vm.Selected.Trunk != "" && vm.Blocked == "" {
@@ -251,7 +253,7 @@ func (s *Server) carryOpen(w http.ResponseWriter, r *http.Request, ref vbase.Pro
 		return
 	}
 	if _, view := s.edicion.limiters(); !view.allow(u.ID.String()) {
-		s.fail(w, r, http.StatusTooManyRequests, "Demasiadas vistas previas seguidas", overRate(w, r, view, u.ID.String(), vcodigo.EditViews))
+		s.fail(w, r, http.StatusTooManyRequests, textos.CuentasConectarDemasiadasVistas.T(r.Context()), overRate(w, r, view, u.ID.String(), vcodigo.EditViews))
 		return
 	}
 	s.carryShow(w, r, ref, *u, tx, http.StatusOK, strings.TrimSpace(r.URL.Query().Get("destino")), "", "", nil)
@@ -265,10 +267,10 @@ func (s *Server) carryPost(w http.ResponseWriter, r *http.Request, ref vbase.Pro
 	}
 	trunk, reason := strings.TrimSpace(r.PostFormValue("destino")), strings.TrimSpace(r.PostFormValue("motivo"))
 	if save, _ := s.edicion.limiters(); !save.allow(u.ID.String()) {
-		s.fail(w, r, http.StatusTooManyRequests, "Has hecho muchos cambios seguidos", overRate(w, r, save, u.ID.String(), vcodigo.EditSaves))
+		s.fail(w, r, http.StatusTooManyRequests, textos.CuentasConectarMuchosCambios.T(ctx), overRate(w, r, save, u.ID.String(), vcodigo.EditSaves))
 		return
 	}
-	if msg := llevar.CheckMotive(reason); msg != "" {
+	if msg := llevar.CheckMotiveEn(r.Context(), reason); msg != "" {
 		s.carryShow(w, r, ref, u, tx, http.StatusUnprocessableEntity, trunk, reason, msg, nil)
 		return
 	}
@@ -285,7 +287,7 @@ func (s *Server) carryPost(w http.ResponseWriter, r *http.Request, ref vbase.Pro
 			s.jigdFail(w, r, err)
 			return
 		}
-		s.carryShow(w, r, ref, u, tx, e.Status, trunk, reason, e.Msg, nil)
+		s.carryShow(w, r, ref, u, tx, e.Status, trunk, reason, idioma.Mensaje(ctx, e), nil)
 		return
 	}
 	s.forgetCarried(ref.Project, tx)

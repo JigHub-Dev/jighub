@@ -9,6 +9,7 @@ import (
 	"github.com/google/uuid"
 
 	"jighub/internal/audit"
+	"jighub/internal/auth"
 	"jighub/internal/community"
 	"jighub/internal/conv"
 	"jighub/internal/proposals"
@@ -65,7 +66,7 @@ func (s *Server) propVerdict(w http.ResponseWriter, r *http.Request, ref vbase.P
 		case errors.As(err, &moved), proposals.IsUserError(err), community.IsUser(err),
 			errors.Is(err, conv.ErrLocked), errors.Is(err, conv.ErrEmpty), errors.Is(err, conv.ErrTooLong):
 			if now, ok := s.propLoad(w, r, ref); ok {
-				s.propPage(w, r, ref, &u, now, "resumen", err.Error(), limitStatus(w, r, err, statusRejected), keep)
+				s.propPage(w, r, ref, &u, now, "resumen", auth.Mensaje(r.Context(), err), limitStatus(w, r, err, statusRejected), keep)
 			}
 		default:
 			s.commentFail(w, r, ref, err)

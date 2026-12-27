@@ -2,7 +2,6 @@ package web
 
 import (
 	"context"
-	"fmt"
 	"net/http"
 	"net/url"
 	"slices"
@@ -13,8 +12,10 @@ import (
 
 	"jighub/internal/authz"
 	"jighub/internal/conv"
+	"jighub/internal/idioma"
 	"jighub/internal/secciones"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/ui"
 	"jighub/internal/web/vistas/vbase"
 )
@@ -25,23 +26,23 @@ import (
 
 const mySubsPath = "/avisos/suscripciones"
 
-func mySubReason(key string) string {
+func mySubReason(ctx context.Context, key string) string {
 	for _, m := range vbase.MySubReasons {
 		if m.Key == key {
-			return m.Label
+			return m.Label.T(ctx)
 		}
 	}
 	return key
 }
 
-func mySubState(state string) string {
+func mySubState(ctx context.Context, state string) string {
 	switch state {
 	case conv.SubSubscribed:
-		return "Siguiendo"
+		return textos.EnjambreAccesoSubSiguiendo.T(ctx)
 	case conv.SubMuted:
-		return "Silenciado"
+		return textos.EnjambreAccesoSubSilenciado.T(ctx)
 	}
-	return "Silenciado del todo"
+	return textos.EnjambreAccesoSubSilenciadoTodo.T(ctx)
 }
 
 // mySubProjects dice cuántas suscripciones tiene la persona en cada proyecto (issues, propuestas, discusiones y lo que sigue
@@ -99,7 +100,7 @@ func (s *Server) mySubsPage(w http.ResponseWriter, r *http.Request, u store.User
 	ctx := r.Context()
 	counts, refs, topics, err := s.mySubProjects(ctx, u)
 	if err != nil {
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer tus suscripciones", err.Error())
+		s.fail(w, r, http.StatusInternalServerError, textos.EnjambreAccesoSubNoLeimos.T(r.Context()), err.Error())
 		return
 	}
 	q := r.URL.Query()
@@ -107,7 +108,12 @@ func (s *Server) mySubsPage(w http.ResponseWriter, r *http.Request, u store.User
 	if vm.State != conv.SubSubscribed && vm.State != conv.SubMuted {
 		vm.State = ""
 	}
-	if !slices.ContainsFunc(vbase.MySubReasons, func(m struct{ Key, Label string }) bool { return m.Key == vm.Reason }) {
+	if !slices.ContainsFunc(vbase.MySubReasons, func(m struct {
+		Key   string
+		Label idioma.Texto
+	}) bool {
+		return m.Key == vm.Reason
+	}) {
 		vm.Reason = ""
 	}
 	vm.PageNum, _ = strconv.Atoi(q.Get("pagina"))
@@ -134,7 +140,7 @@ func (s *Server) mySubsPage(w http.ResponseWriter, r *http.Request, u store.User
 
 	list, total, err := s.conv.MySubscriptions(ctx, u.ID, f, conv.MySubsPageSize, (vm.PageNum-1)*conv.MySubsPageSize)
 	if err != nil {
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer tus suscripciones", err.Error())
+		s.fail(w, r, http.StatusInternalServerError, textos.EnjambreAccesoSubNoLeimos.T(r.Context()), err.Error())
 		return
 	}
 	if len(list) == 0 && vm.PageNum > 1 { // se quitó la última de la página
@@ -152,13 +158,13 @@ func (s *Server) mySubsPage(w http.ResponseWriter, r *http.Request, u store.User
 		row := vbase.MySubRow{
 			Value: m.Project.String() + "|" + m.Kind + "|" + m.Key,
 			What:  what, Title: title, Project: ui.FullName(ref.Org.Slug, ref.Project.Slug),
-			State: mySubState(m.State), Reason: mySubReason(m.Reason), At: m.UpdatedAt,
+			State: mySubState(ctx, m.State), Reason: mySubReason(ctx, m.Reason), At: m.UpdatedAt,
 		}
 		switch {
 		case m.Kind == "issue" && secciones.Off(ref.Project, secciones.Issues):
-			row.Title, row.Missing = "", "Los issues de este proyecto están apagados."
+			row.Title, row.Missing = "", textos.EnjambreAccesoSubIssuesApagados.T(ctx)
 		case m.Kind == "discussion" && !ref.Project.DiscussionsOn:
-			row.Title, row.Missing = "", "Las discusiones de este proyecto están apagadas."
+			row.Title, row.Missing = "", textos.EnjambreAccesoSubDiscusionesApagadas.T(ctx)
 		case path != "":
 			row.Href = ref.Base() + path
 		}
@@ -175,15 +181,15 @@ func (s *Server) mySubsPage(w http.ResponseWriter, r *http.Request, u store.User
 			if vm.Project != "" && vm.Project != name {
 				continue
 			}
-			row := vbase.MySubTopic{Value: t.Project.String() + "|" + t.Kind + "|" + t.ID.String(), What: "Categoría «" + t.Name + "»", Project: name}
+			row := vbase.MySubTopic{Value: t.Project.String() + "|" + t.Kind + "|" + t.ID.String(), What: textos.EnjambreAccesoSubCategoria.T(ctx, t.Name), Project: name}
 			query := "?categoria="
 			if t.Kind == "label" {
-				row.What, query = "Etiqueta «"+t.Name+"»", "?etiqueta="
+				row.What, query = textos.EnjambreAccesoSubEtiqueta.T(ctx, t.Name), "?etiqueta="
 			}
 			if ref.Project.DiscussionsOn {
 				row.Href = ref.Base() + "/discusiones" + query + url.QueryEscape(t.Key)
 			} else {
-				row.Missing = "Las discusiones de este proyecto están apagadas."
+				row.Missing = textos.EnjambreAccesoSubDiscusionesApagadas.T(ctx)
 			}
 			vm.Topics = append(vm.Topics, row)
 		}
@@ -195,7 +201,7 @@ func (s *Server) mySubsPage(w http.ResponseWriter, r *http.Request, u store.User
 	if vm.PageNum < conv.MySubsMaxPage && vm.PageNum*conv.MySubsPageSize < total {
 		vm.Next = mySubsHref(vm.Project, vm.State, vm.Reason, vm.PageNum+1)
 	}
-	vm.Page = s.liteUser(w, r, &u, "avisos", "Mis suscripciones", vbase.Crumb{Label: "Avisos", Href: "/avisos"}, vbase.Crumb{Label: "Mis suscripciones"})
+	vm.Page = s.liteUser(w, r, &u, "avisos", textos.EnjambreAccesoMisSuscripciones.T(ctx), vbase.Crumb{Label: textos.BarraAvisos.T(ctx), Href: "/avisos"}, vbase.Crumb{Label: textos.EnjambreAccesoMisSuscripciones.T(ctx)})
 	s.render(w, r, http.StatusOK, vbase.MySubsView(vm))
 }
 
@@ -223,7 +229,7 @@ func (s *Server) mySubsDo(w http.ResponseWriter, r *http.Request, u store.User) 
 	ctx := r.Context()
 	r.Body = http.MaxBytesReader(w, r.Body, 64<<10)
 	if err := r.ParseForm(); err != nil {
-		s.fail(w, r, http.StatusBadRequest, "Formulario ilegible", err.Error())
+		s.fail(w, r, http.StatusBadRequest, textos.EnjambreAccesoFormularioIlegible.T(r.Context()), err.Error())
 		return
 	}
 	back := r.PostForm.Get("volver")
@@ -233,36 +239,36 @@ func (s *Server) mySubsDo(w http.ResponseWriter, r *http.Request, u store.User) 
 	back = local(back, mySubsPath)
 	refs, ok := mySubRefs(r.PostForm["s"])
 	if !ok {
-		s.fail(w, r, http.StatusBadRequest, "Formulario ilegible", "Marca como mucho "+strconv.Itoa(conv.MySubsMaxBulk)+" de la lista.")
+		s.fail(w, r, http.StatusBadRequest, textos.EnjambreAccesoFormularioIlegible.T(ctx), textos.EnjambreAccesoMarcaComoMucho.T(ctx, conv.MySubsMaxBulk))
 		return
 	}
 	var n int
 	var err error
-	var done string
+	var done idioma.Con1[int]
 	switch r.PostForm.Get("accion") {
 	case "quitar":
 		n, err = s.conv.RemoveMySubscriptions(ctx, u.ID, refs)
-		done = "Dejadas: %d."
+		done = textos.EnjambreAccesoSubDejadas
 	case "silenciar":
 		n, err = s.conv.MuteMySubscriptions(ctx, u.ID, refs)
-		done = "Silenciadas: %d."
+		done = textos.EnjambreAccesoSubSilenciadas
 	case "dejar-temas":
 		topics, good := mySubRefs(r.PostForm["t"])
 		if !good {
-			s.fail(w, r, http.StatusBadRequest, "Formulario ilegible", "Marca como mucho "+strconv.Itoa(conv.MySubsMaxBulk)+" de la lista.")
+			s.fail(w, r, http.StatusBadRequest, textos.EnjambreAccesoFormularioIlegible.T(ctx), textos.EnjambreAccesoMarcaComoMucho.T(ctx, conv.MySubsMaxBulk))
 			return
 		}
 		n, err = s.conv.RemoveMyTopicFollows(ctx, u.ID, topics)
-		done = "Dejadas: %d."
+		done = textos.EnjambreAccesoSubDejadas
 	case "limpiar":
 		if authz.Narrowed(ctx, u.ID) {
-			s.avisoSet(w, "error", "Esta sesión solo ve una organización: entra con tu cuenta completa para quitarlas.")
+			s.avisoSet(w, "error", textos.EnjambreAccesoSubSoloUnaOrgQuitarlas.T(ctx))
 			http.Redirect(w, r, back, http.StatusSeeOther)
 			return
 		}
 		counts, readable, _, perr := s.mySubProjects(ctx, u)
 		if perr != nil {
-			s.fail(w, r, http.StatusInternalServerError, "No pudimos leer tus suscripciones", perr.Error())
+			s.fail(w, r, http.StatusInternalServerError, textos.EnjambreAccesoSubNoLeimos.T(ctx), perr.Error())
 			return
 		}
 		var gone []uuid.UUID
@@ -277,19 +283,19 @@ func (s *Server) mySubsDo(w http.ResponseWriter, r *http.Request, u store.User) 
 			left, err = s.conv.RemoveMyTopicFollowsIn(ctx, u.ID, gone)
 			n += left
 		}
-		done = "Quitadas: %d."
+		done = textos.EnjambreAccesoSubQuitadas
 	default:
-		s.fail(w, r, http.StatusBadRequest, "Formulario ilegible", "Esa acción no existe.")
+		s.fail(w, r, http.StatusBadRequest, textos.EnjambreAccesoFormularioIlegible.T(ctx), textos.EnjambreAccesoAccionNoExiste.T(ctx))
 		return
 	}
 	switch {
 	case err != nil:
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos cambiar tus suscripciones", err.Error())
+		s.fail(w, r, http.StatusInternalServerError, textos.EnjambreAccesoSubNoCambiamos.T(ctx), err.Error())
 		return
 	case n == 0:
-		s.avisoSet(w, "error", "No cambió nada: marca al menos una de las que se pueden cambiar.")
+		s.avisoSet(w, "error", textos.EnjambreAccesoSubNadaCambio.T(ctx))
 	default:
-		s.avisoSet(w, "ok", fmt.Sprintf(done, n))
+		s.avisoSet(w, "ok", done.T(ctx, n))
 	}
 	http.Redirect(w, r, back, http.StatusSeeOther)
 }

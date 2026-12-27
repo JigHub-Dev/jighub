@@ -1,8 +1,11 @@
 package vcuentas
 
 import (
+	"context"
 	"github.com/a-h/templ"
 	"jighub/internal/authz"
+	"jighub/internal/idioma"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 	"time"
 )
@@ -59,17 +62,21 @@ type SAMLBounceVM struct {
 
 func samlBaseOf(vm SSOSettingsVM) string { return SsoBase(vm.Org) + "/saml" }
 
-func CertWhen(cv *CertView) string {
+func CertWhen(ctx context.Context, cv *CertView) string {
 	if cv == nil {
 		return ""
 	}
+	day := vbase.Fecha(cv.Expires)
+	if !cv.Expires.IsZero() {
+		day = idioma.Dia(ctx, cv.Expires.Local())
+	}
 	switch {
 	case cv.Expired:
-		return "Venció el " + vbase.Fecha(cv.Expires)
+		return textos.CuentasEmpresaSAMLVencio.T(ctx, day)
 	case cv.Soon:
-		return "Vence el " + vbase.Fecha(cv.Expires) + " (pronto)"
+		return textos.CuentasEmpresaSAMLVencePronto.T(ctx, day)
 	}
-	return "Vence el " + vbase.Fecha(cv.Expires)
+	return textos.CuentasEmpresaSAMLVence.T(ctx, day)
 }
 
 func CertPillKind(cv *CertView) string {
@@ -93,14 +100,14 @@ type ssoPolicy struct {
 	AMRHint    string
 }
 
-func ssoPolicyOIDC(f SSOForm) ssoPolicy {
+func ssoPolicyOIDC(ctx context.Context, f SSOForm) ssoPolicy {
 	return ssoPolicy{Domains: f.Domains, Role: f.Role, JIT: f.JIT, AMR: f.AMR, Hours: f.Hours, AMRExample: "mfa, hwk",
-		AMRHint: "Valores de amr del id_token con los que tu proveedor da fe de un segundo factor. Vacío: quien tenga verificación en dos pasos en jighub la sigue usando también aquí."}
+		AMRHint: textos.CuentasEmpresaSAMLAMROIDC.T(ctx)}
 }
 
-func ssoPolicySAML(f SAMLForm) ssoPolicy {
+func ssoPolicySAML(ctx context.Context, f SAMLForm) ssoPolicy {
 	return ssoPolicy{Domains: f.Domains, Role: f.Role, JIT: f.JIT, AMR: f.AMR, Hours: f.Hours, AMRExample: "mfa, otp",
-		AMRHint: "Valores con los que tu proveedor da fe de un segundo factor: mfa, otp, sc… (jighub los lee del contexto de autenticación de la aserción y de un atributo amr). Vacío: quien tenga verificación en dos pasos en jighub la sigue usando también aquí."}
+		AMRHint: textos.CuentasEmpresaSAMLAMRSAML.T(ctx)}
 }
 
 func ssoTabAttrs(current bool) templ.Attributes {
@@ -119,14 +126,15 @@ type SamlProbeView struct {
 
 // samlCertRow es un certificado del proveedor listo para mostrar.
 type SamlCertRow struct {
-	Subject, Fingerprint, When, Kind string
+	Subject, Fingerprint, Kind string
+	Cert                       *CertView
 }
 
-func samlMetaURLHint(f SAMLForm) string {
+func samlMetaURLHint(ctx context.Context, f SAMLForm) string {
 	if f.MetadataURL != "" {
-		return "Se leyeron de " + f.MetadataURL + ". Escribe una dirección para volver a leerlos (por ejemplo cuando el proveedor rota su certificado)."
+		return textos.CuentasEmpresaSAMLSeLeyeron.T(ctx, f.MetadataURL)
 	}
-	return "jighub la descarga desde el servidor (solo https, nunca direcciones internas)."
+	return textos.CuentasEmpresaSAMLDescarga.T(ctx)
 }
 
 func ssoProtoLabel(p string) string {
@@ -136,11 +144,11 @@ func ssoProtoLabel(p string) string {
 	return "OIDC"
 }
 
-func ssoTestIntro(p string) string {
+func ssoTestIntro(ctx context.Context, p string) string {
 	if p == "saml" {
-		return "Antes de activarla, entra una vez de prueba: pasas por tu proveedor y jighub comprueba la firma, la audiencia, el destino y las reglas de dominio, sin crear cuentas ni sesiones. Se vuelve a pedir si cambias la dirección de inicio de sesión, los certificados, los atributos o las opciones de firma."
+		return textos.CuentasEmpresaSAMLIntroSAML.T(ctx)
 	}
-	return "Antes de activarla, entra una vez de prueba: pasas por tu proveedor y jighub comprueba el id_token y las reglas de dominio, sin crear cuentas ni sesiones. Se vuelve a pedir si cambias el cliente o su secreto."
+	return textos.CuentasEmpresaSAMLIntroOIDC.T(ctx)
 }
 
 func ssoTestHref(vm SSOSettingsVM) string {

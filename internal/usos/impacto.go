@@ -16,13 +16,15 @@ import (
 
 	"jighub/internal/authz"
 	"jighub/internal/codesearch"
+	"jighub/internal/idioma"
 	"jighub/internal/rls"
 	"jighub/internal/store"
 	"jighub/internal/symbols"
+	"jighub/internal/textos"
 )
 
 // ErrNoChange dice que no hay tal @N en el índice del proyecto.
-var ErrNoChange = errors.New("ese @N no está en el índice del proyecto")
+var ErrNoChange = idioma.NuevoError(textos.CodigoBuscaNoChange)
 
 const (
 	maxImpactSymbols = 8       // definiciones que se buscan de un cambio
@@ -54,6 +56,7 @@ type Impact struct {
 	Change uint64
 	Base   uint64 // el @N de antes: las líneas de Symbols son de ahí
 	Note   string
+	noteEN string
 	// Symbols son las definiciones buscadas, con o sin usos; Over, cuántas más tocadas no se buscaron, y Omitted, archivos del
 	// cambio que no se compararon.
 	Symbols    []ImpactSymbol
@@ -65,6 +68,11 @@ type Impact struct {
 	Stopped    string
 	Index      []Pending
 }
+
+// NoteIn es Note en el idioma de ctx.
+func (r Impact) NoteIn(ctx context.Context) string { return enIdioma(ctx, r.Note, r.noteEN) }
+
+func (r *Impact) note(why razon) { r.Note, r.noteEN = why.es, why.en }
 
 // changeFiles son los archivos de código que tocó @tx, antes y después. ctx ya lleva la organización de p.
 func (s Search) changeFiles(ctx context.Context, p store.Project, tx uint64) (files []Edited, omitted int, err error) {
@@ -148,7 +156,7 @@ func (s Search) Impact(ctx context.Context, actor authz.Actor, in ImpactQuery) (
 
 	p := in.Project
 	if p.JigdDoubtMs != nil || p.JigdUnlinkedName != nil {
-		res.Note = "El proyecto no está enlazado con jig."
+		res.note(dice(textos.CodigoBuscaProjectNotLinked))
 		return res, nil
 	}
 	own := rls.WithOrg(wall, p.OrgID)
@@ -160,7 +168,7 @@ func (s Search) Impact(ctx context.Context, actor authz.Actor, in ImpactQuery) (
 		base = in.Change - 1
 	}
 	if base == 0 {
-		res.Note = "Es el primer cambio del proyecto: nada de lo que toca existía antes."
+		res.note(dice(textos.CodigoBuscaFirstChange))
 		return res, nil
 	}
 	res.Base = base
@@ -186,7 +194,7 @@ func (s Search) Impact(ctx context.Context, actor authz.Actor, in ImpactQuery) (
 		res.Symbols = append(res.Symbols, ImpactSymbol{Touched: t, Package: r.Package, Member: r.Member})
 	}
 	if len(origins) == 0 {
-		res.Note = "No quita ni cambia ninguna definición que se pueda usar desde otro proyecto (se analizan " + Analyzed + ")."
+		res.note(razon{textos.CodigoBuscaNothingExternal.T(ctxES, Analyzed), textos.CodigoBuscaNothingExternal.T(ctxEN, textos.CodigoBuscaAnalyzed.En(idioma.EN))})
 		return res, nil
 	}
 
@@ -221,17 +229,17 @@ func (s Search) Impact(ctx context.Context, actor authz.Actor, in ImpactQuery) (
 			if examined > 0 {
 				stop(StopTime)
 			}
-			hit.why = "tardaba demasiado"
+			hit.why = dice(textos.CodigoBuscaTookTooLong)
 		case err != nil:
 			slog.Warn("afectados fuera: no se pudo mirar", "proyecto", t.Name(), "error", err)
-			hit.why = "no se pudo leer"
+			hit.why = dice(textos.CodigoBuscaUnreadable)
 		}
 		if full {
 			break
 		}
 		last, examined = t.Name(), examined+1
-		if hit.why != "" {
-			res.Unsearched = append(res.Unsearched, Skipped{Org: t.Org, Slug: t.Project.Slug, Why: hit.why})
+		if hit.why.es != "" {
+			res.Unsearched = append(res.Unsearched, skipped(t.Org, t.Project.Slug, hit.why))
 			continue
 		}
 		res.Searched++
@@ -245,9 +253,9 @@ func (s Search) Impact(ctx context.Context, actor authz.Actor, in ImpactQuery) (
 		}
 		switch {
 		case hit.partial:
-			res.Unsearched = append(res.Unsearched, Skipped{Org: t.Org, Slug: t.Project.Slug, Why: "no se miraron todos sus archivos"})
+			res.Unsearched = append(res.Unsearched, skipped(t.Org, t.Project.Slug, dice(textos.CodigoBuscaNotAllFiles)))
 		case hit.pending > 0:
-			res.Unsearched = append(res.Unsearched, Skipped{Org: t.Org, Slug: t.Project.Slug, Why: "le faltan archivos por indexar"})
+			res.Unsearched = append(res.Unsearched, skipped(t.Org, t.Project.Slug, dice(textos.CodigoBuscaMissingFiles)))
 		}
 	}
 	if more && !full {
@@ -264,7 +272,7 @@ type impactHit struct {
 	tx      uint64
 	pending int
 	partial bool
-	why     string
+	why     razon
 }
 
 // impacted mira un proyecto ya autorizado.
@@ -272,13 +280,13 @@ func (s Search) impacted(ctx context.Context, t codesearch.Target, origins []*Or
 	var out impactHit
 	p := t.Project
 	if p.JigdDoubtMs != nil || p.JigdUnlinkedName != nil {
-		out.why = "no está enlazado con jig"
+		out.why = dice(textos.CodigoBuscaNotLinked)
 		return out, nil
 	}
 	ctx = rls.WithOrg(ctx, p.OrgID)
 	st, err := s.Q.GetIndexState(ctx, p.ID)
 	if errors.Is(err, pgx.ErrNoRows) || err == nil && st.TouchTip == 0 {
-		out.why = "todavía no está indexado"
+		out.why = dice(textos.CodigoBuscaNotIndexed)
 		return out, nil
 	}
 	if err != nil {

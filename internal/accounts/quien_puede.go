@@ -24,8 +24,10 @@ import (
 	"jighub/internal/audit"
 	"jighub/internal/authz"
 	"jighub/internal/hojacsv"
+	"jighub/internal/idioma"
 	"jighub/internal/rls"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // MaxAccessRows es cuántas filas lleva un informe como mucho: cada una se decide con authz.
@@ -58,34 +60,37 @@ type AccessSource struct {
 	Then      string     `json:"then,omitempty"`
 }
 
-// Text es la fuente en una frase.
-func (s AccessSource) Text() string {
+// Text es la fuente en una frase, en español: es lo que va en la descarga.
+func (s AccessSource) Text() string { return s.TextIn(enEspanol) }
+
+// TextIn es la fuente en una frase, en el idioma de ctx.
+func (s AccessSource) TextIn(ctx context.Context) string {
 	var b strings.Builder
 	switch s.Kind {
 	case AccessFromInstance:
-		b.WriteString("Administra la instalación")
+		b.WriteString(textos.OrgEAdministraInstalacion.T(ctx))
 	case AccessFromOrg:
 		if s.Role == string(authz.RoleOwner) {
-			b.WriteString("Dueña de la organización")
+			b.WriteString(textos.OrgEDuenaDeOrg.T(ctx))
 		} else {
-			b.WriteString("Miembro de la organización")
+			b.WriteString(textos.OrgEMiembroDeOrg.T(ctx))
 		}
 		if s.Directory {
-			b.WriteString(", lo gestiona el directorio (SCIM)")
+			b.WriteString(textos.OrgELoGestionaSCIM.T(ctx))
 		}
 	case AccessFromProject:
-		b.WriteString("Rol en el proyecto")
+		b.WriteString(textos.OrgERolEnProyecto.T(ctx))
 		if s.GrantedBy != "" {
-			b.WriteString(", dado por @" + s.GrantedBy)
+			b.WriteString(textos.OrgEDadoPor.T(ctx, s.GrantedBy))
 		}
 	case AccessFromTeam:
 		if s.ViaTeam != "" && s.ViaTeam != s.Team {
-			b.WriteString("Equipo " + s.ViaTeam + ", heredado de su equipo padre " + s.Team)
+			b.WriteString(textos.OrgEEquipoHeredado.T(ctx, s.ViaTeam, s.Team))
 		} else {
-			b.WriteString("Equipo " + s.Team)
+			b.WriteString(textos.OrgEEquipo.T(ctx, s.Team))
 		}
 		if s.Directory {
-			b.WriteString(", lo llena el directorio (SCIM)")
+			b.WriteString(textos.OrgELoLlenaSCIM.T(ctx))
 		}
 	default:
 		b.WriteString(s.Kind)
@@ -93,18 +98,18 @@ func (s AccessSource) Text() string {
 	if s.CustomRole != "" {
 		var adds []string
 		for _, p := range s.Adds {
-			adds = append(adds, strings.ToLower(authz.ActionLabel(authz.Action(p))))
+			adds = append(adds, strings.ToLower(authz.ActionLabelIn(ctx, authz.Action(p))))
 		}
-		b.WriteString("; rol propio «" + s.CustomRole + "», que suma: " + strings.Join(adds, ", "))
+		b.WriteString(textos.OrgERolPropioSuma.T(ctx, s.CustomRole, strings.Join(adds, ", ")))
 	}
 	if s.JoinedBy != nil {
-		b.WriteString("; entró con un enlace de invitación el " + s.JoinedBy.UTC().Format(AccessDateLayout))
+		b.WriteString(textos.OrgEEntroConEnlace.T(ctx, s.JoinedBy.UTC().Format(AccessDateLayout)))
 	}
 	if s.ExpiresAt != nil {
 		// La fecha se guarda como el instante en que acaba el día.
-		b.WriteString("; temporal, hasta el " + s.ExpiresAt.UTC().Add(-time.Second).Format(AccessDateLayout) + " incluido")
+		b.WriteString(textos.OrgETemporalHasta.T(ctx, s.ExpiresAt.UTC().Add(-time.Second).Format(AccessDateLayout)))
 		if s.Then != "" {
-			b.WriteString(", después " + strings.ToLower(authz.Role(s.Then).Label()))
+			b.WriteString(textos.OrgEDespues.T(ctx, strings.ToLower(authz.Role(s.Then).LabelIn(ctx))))
 		}
 	}
 	return b.String()
@@ -122,6 +127,38 @@ type AccessRow struct {
 	Role    string         `json:"role"`
 	Sources []AccessSource `json:"sources"`
 	Notes   []string       `json:"notes,omitempty"`
+	// notesIn son las mismas notas en el idioma de quien mira; Notes se queda en español para la API y la descarga.
+	notesIn []func(context.Context) string
+}
+
+func (r *AccessRow) note(ver func(context.Context) string) {
+	r.Notes = append(r.Notes, ver(enEspanol))
+	r.notesIn = append(r.notesIn, ver)
+}
+
+// NotesIn son las notas en el idioma de ctx.
+func (r AccessRow) NotesIn(ctx context.Context) []string {
+	var out []string
+	for _, ver := range r.notesIn {
+		out = append(out, ver(ctx))
+	}
+	return out
+}
+
+// ResponsibleIn es Responsible en el idioma de ctx.
+func (r AccessRow) ResponsibleIn(ctx context.Context) string {
+	if r.Responsible == textos.OrgEOtraOrg.En(idioma.ES) {
+		return textos.OrgEOtraOrg.T(ctx)
+	}
+	return r.Responsible
+}
+
+// AccessProjectIn es un nombre de AccessCredential.Projects en el idioma de ctx.
+func AccessProjectIn(ctx context.Context, project string) string {
+	if project == textos.OrgEOtraOrgEntre.En(idioma.ES) {
+		return textos.OrgEOtraOrgEntre.T(ctx)
+	}
+	return project
 }
 
 // AccessPending es algo que todavía no da acceso a nadie: un enlace o una invitación sin contestar.
@@ -306,7 +343,7 @@ func (d *accessData) responsible(ctx context.Context, u store.User) (string, err
 	case u.ResponsibleOrgID != nil && *u.ResponsibleOrgID == d.org.ID:
 		return d.org.Slug, nil
 	case u.ResponsibleOrgID != nil:
-		return "otra organización", nil
+		return textos.OrgEOtraOrg.En(idioma.ES), nil
 	case u.ResponsibleUserID == nil:
 		return "", nil
 	}
@@ -339,7 +376,9 @@ func (d *accessData) verdict(ctx context.Context, u store.User, row *AccessRow, 
 	if !dec.Allowed {
 		role = authz.RoleNone
 		if len(row.Sources) > 0 {
-			row.Notes = append(row.Notes, "Hoy no entra: "+dec.Reason+".")
+			row.note(func(ctx context.Context) string {
+				return textos.OrgEHoyNoEntra.T(ctx, authz.ReasonLabelIn(ctx, dec.Reason))
+			})
 		}
 	}
 	row.Role = string(role)
@@ -348,28 +387,31 @@ func (d *accessData) verdict(ctx context.Context, u store.User, row *AccessRow, 
 		top = authz.MaxRole(top, authz.Role(s.Role))
 	}
 	if dec.Allowed && u.Kind == "agent" && u.ResponsibleUserID != nil && top.Rank() > role.Rank() {
-		row.Notes = append(row.Notes, "Un agente no pasa de lo que puede quien responde por él ("+row.Responsible+").")
+		who := *row
+		row.note(func(ctx context.Context) string { return textos.OrgEAgenteNoPasa.T(ctx, who.ResponsibleIn(ctx)) })
 	}
 	// El tope pesa sobre la credencial con la que actúa (authz/tope_agentes.go): se enseña lo que de verdad puede.
 	if u.Kind == "agent" && d.ceiling != authz.RoleNone && role != authz.RoleNone && !d.ceiling.AtLeast(role) {
 		row.Role = string(d.ceiling)
-		row.Notes = append(row.Notes, "La organización limita a sus agentes al rol "+strings.ToLower(d.ceiling.Label())+
-			": aunque tiene "+strings.ToLower(role.Label())+", no pasa de ahí.")
+		ceiling, had := d.ceiling, role
+		row.note(func(ctx context.Context) string {
+			return textos.OrgETopeDeAgentes.T(ctx, strings.ToLower(ceiling.LabelIn(ctx)), strings.ToLower(had.LabelIn(ctx)))
+		})
 	}
 	return nil
 }
 
 // dutyNotes dice qué suma cada cargo. No es un rol: no cambia el rol de hoy.
-var dutyNotes = map[string]string{
-	authz.DutySecurity: "Cargo de seguridad: además puede leer el resumen de seguridad, la auditoría y quién puede qué.",
-	authz.DutyBilling:  "Cargo de facturación: además puede ver y cambiar el plan.",
+var dutyNotes = map[string]idioma.Texto{
+	authz.DutySecurity: textos.OrgECargoSeguridad,
+	authz.DutyBilling:  textos.OrgECargoFacturacion,
 }
 
 // orgRow es lo de la cuenta en la organización como tal; ok falso si no tiene nada que contar.
 func (d *accessData) orgRow(ctx context.Context, u store.User) (AccessRow, bool, error) {
 	ctx = general(ctx)
 	var sources []AccessSource
-	var notes []string
+	var notes []func(context.Context) string
 	if m, is := d.members[u.ID]; is {
 		s := AccessSource{Kind: AccessFromOrg, Role: m.Role, Directory: m.FromDirectory}
 		if at, ok := d.joins[u.ID][uuid.Nil]; ok {
@@ -377,7 +419,7 @@ func (d *accessData) orgRow(ctx context.Context, u store.User) (AccessRow, bool,
 		}
 		sources = append(sources, s)
 		if m.OwnerPending {
-			notes = append(notes, "Se le propuso ser dueña y no ha contestado.")
+			notes = append(notes, textos.OrgEOwnerPropuesta.T)
 		}
 	}
 	if u.IsInstanceAdmin {
@@ -393,15 +435,17 @@ func (d *accessData) orgRow(ctx context.Context, u store.User) (AccessRow, bool,
 	}
 	if len(sources) == 0 {
 		row.Sources = []AccessSource{}
-		row.Notes = []string{"Agente de la organización sin pertenencia: solo puede lo que se le dé en cada proyecto."}
+		row.note(textos.OrgEAgenteSinPertenencia.T)
 		return row, true, nil
 	}
 	for _, duty := range d.duties[u.ID] {
-		if n := dutyNotes[duty]; n != "" {
-			notes = append(notes, n)
+		if n, ok := dutyNotes[duty]; ok {
+			notes = append(notes, n.T)
 		}
 	}
-	row.Notes = notes
+	for _, n := range notes {
+		row.note(n)
+	}
 	role, err := d.az.OrgRole(ctx, authz.ActorOf(u), d.org.ID)
 	if err != nil {
 		return row, false, err
@@ -471,6 +515,7 @@ func (d *accessData) projectRow(ctx context.Context, u store.User, p store.Proje
 	}
 	// Los roles propios no cambian el rol: suman permisos sueltos. Se cuentan los que authz le da hoy.
 	var extra []string
+	var extraPerms []authz.Action
 	for _, s := range sources {
 		for _, perm := range s.Adds {
 			label := strings.ToLower(authz.ActionLabel(authz.Action(perm)))
@@ -486,11 +531,19 @@ func (d *accessData) projectRow(ctx context.Context, u store.User, p store.Proje
 			}
 			if held {
 				extra = append(extra, label)
+				extraPerms = append(extraPerms, authz.Action(perm))
 			}
 		}
 	}
 	if len(extra) > 0 {
-		row.Notes = append(row.Notes, "Además, por rol propio: "+strings.Join(extra, ", ")+".")
+		perms := extraPerms
+		row.note(func(ctx context.Context) string {
+			var labels []string
+			for _, perm := range perms {
+				labels = append(labels, strings.ToLower(authz.ActionLabelIn(ctx, perm)))
+			}
+			return textos.OrgEAdemasPorRolPropio.T(ctx, strings.Join(labels, ", "))
+		})
 	}
 	return row, true, nil
 }
@@ -526,7 +579,7 @@ func projectSlugs(ids []uuid.UUID, projects []store.Project) []string {
 		if i := slices.IndexFunc(projects, func(p store.Project) bool { return p.ID == id }); i >= 0 {
 			out = append(out, projects[i].Slug)
 		} else {
-			out = append(out, "(otra organización)")
+			out = append(out, textos.OrgEOtraOrgEntre.En(idioma.ES))
 		}
 	}
 	slices.Sort(out)
@@ -637,7 +690,7 @@ func (s *Service) OrgAccessReport(ctx context.Context, c Caller, org store.Organ
 	}
 	f.Project, f.Account = strings.TrimSpace(f.Project), strings.TrimPrefix(strings.ToLower(strings.TrimSpace(f.Account)), "@")
 	if f.Project != "" && f.Account != "" {
-		return out, invalid("Filtra por proyecto o por cuenta, no por los dos.")
+		return out, errFijo(KindInvalid, textos.OrgEFiltraUno)
 	}
 	out.Org, out.Project, out.Account = org.Slug, f.Project, f.Account
 	err := s.txIn(ctx, &org.ID, func(ctx context.Context, q *store.Queries) error {
@@ -649,13 +702,13 @@ func (s *Service) OrgAccessReport(ctx context.Context, c Caller, org store.Organ
 		case f.Project != "":
 			i := slices.IndexFunc(d.projects, func(p store.Project) bool { return p.Slug == f.Project })
 			if i < 0 {
-				return notFound("La organización no tiene ese proyecto.")
+				return errFijo(KindNotFound, textos.OrgEOrgSinProyecto)
 			}
 			return d.projectReport(ctx, d.projects[i], &out)
 		case f.Account != "":
 			i := slices.IndexFunc(d.accounts, func(u store.User) bool { return u.Handle == f.Account })
 			if i < 0 {
-				return notFound("Esa cuenta no tiene nada en la organización.")
+				return errFijo(KindNotFound, textos.OrgECuentaSinNada)
 			}
 			u := d.accounts[i]
 			if row, ok, err := d.orgRow(ctx, u); err != nil {
@@ -743,11 +796,11 @@ func (s *Service) MyAccess(ctx context.Context, c Caller, target store.User) (Ac
 			return out, err
 		}
 		if !ok || !c.Actor.IsHuman() {
-			return out, notFound("Esa cuenta no existe o no respondes por ella.")
+			return out, errFijo(KindNotFound, textos.OrgECuentaNoRespondes)
 		}
 	}
 	out.Account = target.Handle
-	all := rls.Maintenance(ctx, "quién puede qué: lo propio en todas las organizaciones; cada consulta filtra por la cuenta")
+	all := rls.Maintenance(ctx, "quién puede qué: lo propio en todas las organizaciones; cada consulta filtra por la cuenta") // idioma: no
 	orgs, err := s.q.ListOrgsForUser(all, target.ID)
 	if err != nil {
 		return out, err
@@ -853,16 +906,16 @@ func (r AccessReport) WriteCSV(w io.Writer) error {
 		}
 	}
 	for _, p := range r.Pending {
-		origin := "enlace de invitación sin usar"
+		origin := "enlace de invitación sin usar" // idioma: no (la descarga)
 		if p.Account != "" {
-			origin = "invitación sin contestar"
+			origin = "invitación sin contestar" // idioma: no (la descarga)
 		}
 		line("pendiente", p.Account, "", "", "", r.Org, p.Project, "", origin, p.Role, stamp(&p.ExpiresAt), "", p.Note)
 	}
 	for _, c := range r.Credentials {
 		note := ""
 		if c.Pending {
-			note = "Espera aprobación de la organización: todavía no entra."
+			note = "Espera aprobación de la organización: todavía no entra." // idioma: no (la descarga)
 		}
 		line("credencial", c.Account, c.Name, c.Kind, "", r.Org, strings.Join(c.Projects, " "), "", "", "", stamp(c.ExpiresAt), stamp(c.LastUsed), note)
 	}

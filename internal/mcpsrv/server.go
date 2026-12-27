@@ -77,6 +77,43 @@ const instructions = "jighub aloja proyectos de jig (control de versiones con un
 
 type callerKey struct{}
 
+// neededKey lleva la única herramienta que hay que registrar para atender el mensaje (neededTool).
+type neededKey struct{}
+
+// listKey marca el mensaje que pide la lista de herramientas desde el principio (lista.go).
+type listKey struct{}
+
+// bigMessage es el tamaño a partir del cual no se mira qué pide un mensaje: leerlo dos veces costaría más que registrar
+// todas las herramientas.
+const bigMessage = 64 << 10
+
+// anyTool es la que se registra cuando el mensaje no usa ninguna: basta para que el servidor diga que tiene herramientas.
+// Entra en cualquier conexión recortada.
+const anyTool = "my_work"
+
+// neededTool es la herramienta que basta registrar para el mensaje: la que pide un tools/call, o anyTool si no es
+// tools/list. "" es «todas». Las claves se miran tal cual, como las lee el SDK.
+func neededTool(body []byte) string {
+	if len(body) > bigMessage {
+		return ""
+	}
+	var msg, params map[string]json.RawMessage
+	var method, name string
+	if json.Unmarshal(body, &msg) != nil || json.Unmarshal(msg["method"], &method) != nil {
+		return ""
+	}
+	switch method {
+	case "", "tools/list":
+		return ""
+	case "tools/call":
+		if json.Unmarshal(msg["params"], &params) != nil || json.Unmarshal(params["name"], &name) != nil {
+			return ""
+		}
+		return name
+	}
+	return anyTool
+}
+
 type caller struct {
 	pr  tokens.Principal
 	ip  string
@@ -108,6 +145,7 @@ func howToGetToken(origin string) string {
 // New arma el manejador de /mcp.
 func New(d Deps) http.Handler {
 	cache := mcp.NewSchemaCache()
+	lists := &toolLists{}
 	h := mcp.NewStreamableHTTPHandler(func(r *http.Request) *mcp.Server {
 		c, ok := r.Context().Value(callerKey{}).(caller)
 		if !ok {
@@ -128,6 +166,19 @@ func New(d Deps) http.Handler {
 		s := newServer(&mcp.Implementation{Name: "jighub", Title: "jighub", Version: d.Version},
 			&mcp.ServerOptions{Instructions: text, SchemaCache: cache, CompletionHandler: ses.completion(f)})
 		s.AddReceivingMiddleware(ses.deliverErrands) // recados.go
+		// Sin estado, cada petición monta su servidor, y registrar todas las herramientas es casi todo lo que cuesta.
+		only, _ := r.Context().Value(neededKey{}).(string)
+		if list, _ := r.Context().Value(listKey{}).(bool); list {
+			ready := lists.get(f.sets)
+			if ready != nil {
+				only = anyTool // basta para que el servidor diga que tiene herramientas
+			}
+			s.AddReceivingMiddleware(lists.serve(f.sets, ready))
+		}
+		if only != "" {
+			registerOnly.Store(s, only)
+			defer registerOnly.Delete(s)
+		}
 		register(s, ses)
 		f.apply(s)
 		registerPrompts(s, f)
@@ -237,6 +288,11 @@ func New(d Deps) http.Handler {
 				return
 			}
 			r.Body = io.NopCloser(bytes.NewReader(body))
+			if name := neededTool(body); name != "" {
+				r = r.WithContext(context.WithValue(r.Context(), neededKey{}, name))
+			} else if firstPage(body) {
+				r = r.WithContext(context.WithValue(r.Context(), listKey{}, true))
+			}
 		}
 		held := &kept{} // lo que aparten las llamadas internas, hasta que la respuesta está escrita
 		defer held.release()

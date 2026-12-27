@@ -1,11 +1,12 @@
 package web
 
 import (
-	"fmt"
+	"context"
 	"strconv"
 
 	"jighub/internal/jigd"
 	"jighub/internal/mensaje"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 )
 
@@ -16,7 +17,7 @@ const (
 )
 
 // declaredOrigin prepara el apartado «Declarado por el origen» de la ficha; nil si el cambio no se subió con jig.
-func declaredOrigin(r jigd.Record, member bool) *vbase.DeclaredOrigin {
+func declaredOrigin(ctx context.Context, r jigd.Record, member bool) *vbase.DeclaredOrigin {
 	o := r.DeclaredOrigin
 	if o == nil {
 		return nil
@@ -28,7 +29,7 @@ func declaredOrigin(r jigd.Record, member bool) *vbase.DeclaredOrigin {
 		return clipTitle(s, declaredMaxRunes)
 	}
 	order := func(c jigd.DeclaredCheck) string {
-		return text(c.Command) + " en " + strconv.FormatUint(c.DurationMs, 10) + " ms"
+		return textos.IssuesNOrdenEnMs.T(ctx, text(c.Command), strconv.FormatUint(c.DurationMs, 10))
 	}
 	vm := &vbase.DeclaredOrigin{Project: text(o.ProjectID)}
 	add := func(title string, lines ...string) {
@@ -36,40 +37,40 @@ func declaredOrigin(r jigd.Record, member bool) *vbase.DeclaredOrigin {
 	}
 	switch {
 	case o.Check != nil:
-		add("Comprobación", order(*o.Check))
+		add(textos.IssuesNComprobacion.T(ctx), order(*o.Check))
 	case r.Omits(jigd.OmittedCheck):
-		add("Comprobación", "no publicada")
+		add(textos.IssuesNComprobacion.T(ctx), textos.IssuesNNoPublicada.T(ctx))
 	default:
-		add("Comprobación", "no dicha")
+		add(textos.IssuesNComprobacion.T(ctx), textos.IssuesNNoDicha.T(ctx))
 	}
 	var zones []string
 	for _, z := range o.Zones[:min(len(o.Zones), declaredMaxZones)] {
 		zones = append(zones, order(z))
 	}
 	if more := len(o.Zones) - declaredMaxZones; more > 0 {
-		zones = append(zones, fmt.Sprintf("y %d más", more))
+		zones = append(zones, textos.IssuesNYMas.T(ctx, more))
 	}
 	if len(zones) == 0 && r.Omits(jigd.OmittedZones) {
-		zones = []string{"no publicadas"}
+		zones = []string{textos.IssuesNNoPublicadas.T(ctx)}
 	}
 	if len(zones) > 0 {
-		add("Zonas", zones...)
+		add(textos.IssuesNZonas.T(ctx), zones...)
 	}
-	passed := "no dicho"
+	passed := textos.IssuesNNoDicho.T(ctx)
 	if o.AgentTest != nil {
-		passed = "no (falló)"
+		passed = textos.IssuesNNoFallo.T(ctx)
 		if *o.AgentTest {
-			passed = "sí (pasó)"
+			passed = textos.IssuesNSiPaso.T(ctx)
 		}
 	}
-	add("Prueba del agente", passed)
-	green := "no dicho"
+	add(textos.IssuesNPruebaAgente.T(ctx), passed)
+	green := textos.IssuesNNoDicho.T(ctx)
 	switch o.Green {
 	case "fast":
-		green = "rápido"
+		green = textos.IssuesNRapido.T(ctx)
 	case "full":
-		green = "completo"
+		green = textos.IssuesNCompleto.T(ctx)
 	}
-	add("Verde en el origen", green)
+	add(textos.IssuesNVerdeOrigen.T(ctx), green)
 	return vm
 }

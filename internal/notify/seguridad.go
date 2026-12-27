@@ -9,7 +9,9 @@ import (
 	"github.com/google/uuid"
 
 	"jighub/internal/audit"
+	"jighub/internal/idioma"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // Avisos de seguridad de la cuenta (docs/CUENTAS-Y-PERMISOS.md, «Avisos de seguridad»). Salen de la auditoría: cada hecho
@@ -35,151 +37,161 @@ const (
 	originAdmin     = "administrador"
 )
 
-// otrasSesiones dice dónde se cierran: el aviso de cambio de correo enlaza a los ajustes de avisos, no a las sesiones.
-const otrasSesiones = "Las otras sesiones se cierran en Ajustes, Sesiones."
-
-const securityAdvice = "Si no fuiste tú, cierra las otras sesiones y revisa tus passkeys, tus tokens, tus máquinas conectadas y tus aplicaciones autorizadas."
+// Lo que la auditoría anota como cambio de un webhook (webhooks.noticeOrg) y cómo se lee.
+var webhookChanges = map[string]idioma.Texto{
+	"creó":                         textos.EnjambreAccesoSegCambioCreo,            // idioma: no
+	"cambió":                       textos.EnjambreAccesoSegCambioCambio,          // idioma: no
+	"borró":                        textos.EnjambreAccesoSegCambioBorro,           // idioma: no
+	"rotó el secreto de":           textos.EnjambreAccesoSegCambioRoto,            // idioma: no
+	"apagó":                        textos.EnjambreAccesoSegCambioApago,           // idioma: no
+	"encendió":                     textos.EnjambreAccesoSegCambioEncendio,        // idioma: no
+	"reenvió una entrega de":       textos.EnjambreAccesoSegCambioReenvio,         // idioma: no
+	"reenvió entregas fallidas de": textos.EnjambreAccesoSegCambioReenvioFallidas, // idioma: no
+}
 
 // SecurityText es el aviso de una línea de la auditoría: título, cuerpo y la pantalla de ajustes donde se resuelve.
-func SecurityText(action, resourceID, ip string, detail map[string]any) (title, body, href string) {
+func SecurityText(ctx context.Context, action, resourceID, ip string, detail map[string]any) (title, body, href string) {
 	text := func(k string) string { s, _ := detail[k].(string); return s }
 	var what []string
 	switch action {
 	case audit.CredentialRevokedByHolder:
-		return heldRevokedText(ip, detail) // credenciales_filtradas.go
+		return heldRevokedText(ctx, ip, detail) // credenciales_filtradas.go
 	case audit.CredentialExposed:
-		return exposedText(detail)
+		return exposedText(ctx, detail)
 	case audit.LoginNewDevice:
-		title, href = "Acceso a tu cuenta desde un dispositivo nuevo", "/ajustes/sesiones"
-		what = append(what, "Dispositivo: "+text("dispositivo")+".")
+		title, href = textos.EnjambreAccesoSegDispositivoNuevo.T(ctx), "/ajustes/sesiones"
+		what = append(what, textos.EnjambreAccesoSegDispositivo.T(ctx, text("dispositivo")))
 	case audit.RecoveryCodeUsed:
-		title, href = "Se usó un código de recuperación de tu cuenta", "/ajustes/dos-pasos"
+		title, href = textos.EnjambreAccesoSegCodigoUsado.T(ctx), "/ajustes/dos-pasos"
 	case audit.RecoveryCodesRegenerated:
-		title, href = "Se generaron códigos de recuperación nuevos en tu cuenta", "/ajustes/dos-pasos"
-		what = append(what, "Los anteriores ya no sirven.")
+		title, href = textos.EnjambreAccesoSegCodigosNuevos.T(ctx), "/ajustes/dos-pasos"
+		what = append(what, textos.EnjambreAccesoSegCodigosAnteriores.T(ctx))
 	case audit.PasskeyAdded:
-		title, href = "Se añadió una passkey a tu cuenta", "/ajustes/seguridad"
+		title, href = textos.EnjambreAccesoSegPasskeyNueva.T(ctx), "/ajustes/seguridad"
 		if resourceID != "" {
-			what = append(what, "Nombre: "+resourceID+".")
+			what = append(what, textos.EnjambreAccesoSegNombre.T(ctx, resourceID))
 		}
 	case audit.AccountRenamed:
-		title, href = "Cambió tu nombre de usuario", "/ajustes/nombre"
-		what = append(what, "Antes era @"+text("de")+" y ahora es @"+text("a")+".")
+		title, href = textos.EnjambreAccesoSegUsuarioCambio.T(ctx), "/ajustes/nombre"
+		what = append(what, textos.EnjambreAccesoSegUsuarioAntes.T(ctx, text("de"), text("a")))
 	case audit.PasskeyRemoved:
-		title, href = "Se quitó una passkey de tu cuenta", "/ajustes/seguridad"
+		title, href = textos.EnjambreAccesoSegPasskeyQuitada.T(ctx), "/ajustes/seguridad"
 	case audit.TOTPEnabled:
-		title, href = "Se activó el código de dos pasos en tu cuenta", "/ajustes/dos-pasos"
+		title, href = textos.EnjambreAccesoSegDosPasosActivado.T(ctx), "/ajustes/dos-pasos"
 	case audit.TOTPDisabled:
-		title, href = "Se quitó el código de dos pasos de tu cuenta", "/ajustes/dos-pasos"
+		title, href = textos.EnjambreAccesoSegDosPasosQuitado.T(ctx), "/ajustes/dos-pasos"
 	case audit.TOTPLocked:
-		title, href = "Alguien está fallando el segundo paso de tu cuenta", "/ajustes/dos-pasos"
-		what = append(what, "Hubo varios códigos incorrectos seguidos. Para llegar ahí hay que haber pasado antes el primer paso o tener abierta una sesión de tu cuenta: "+
-			"si no fuiste tú, alguien ya lo tiene, así que protege la cuenta o el correo con el que entras.",
-			"La espera para probar otro código de la app crece, hasta el resto del día. Tus códigos de recuperación y tu passkey, si tienes una, siguen sirviendo. Este aviso llega como mucho una vez al día.")
+		title, href = textos.EnjambreAccesoSegSegundoPasoFallando.T(ctx), "/ajustes/dos-pasos"
+		what = append(what, textos.EnjambreAccesoSegCodigosIncorrectos.T(ctx),
+			textos.EnjambreAccesoSegEsperaCodigo.T(ctx))
 	case audit.IdentityLinked:
-		title, href = "Se vinculó una cuenta externa a tu cuenta", "/ajustes/seguridad"
-		what = append(what, "Proveedor: "+providerName(resourceID)+".")
+		title, href = textos.EnjambreAccesoSegCuentaVinculada.T(ctx), "/ajustes/seguridad"
+		what = append(what, textos.EnjambreAccesoSegProveedor.T(ctx, providerName(ctx, resourceID)))
 	case audit.IdentityUnlinked:
-		title, href = "Se desvinculó una forma de entrar de tu cuenta", "/ajustes/seguridad"
+		title, href = textos.EnjambreAccesoSegFormaDesvinculada.T(ctx), "/ajustes/seguridad"
 		if p := text("proveedor"); p != "" {
-			what = append(what, "Proveedor: "+providerName(p)+".")
+			what = append(what, textos.EnjambreAccesoSegProveedor.T(ctx, providerName(ctx, p)))
 		}
 		if by := text("por"); by != "" {
-			what = append(what, "La quitó @"+by+" al borrar la conexión de su organización.")
+			what = append(what, textos.EnjambreAccesoSegLaQuito.T(ctx, by))
 		}
 	case audit.SSOLinked:
-		title, href = "Se vinculó el inicio de sesión único de una organización a tu cuenta", "/ajustes/seguridad"
+		title, href = textos.EnjambreAccesoSegSSOVinculado.T(ctx), "/ajustes/seguridad"
 	case audit.LoginRecovery:
-		title, href = "Entraron a tu cuenta con un enlace de recuperación", "/ajustes/sesiones"
+		title, href = textos.EnjambreAccesoSegEntraronEnlace.T(ctx), "/ajustes/sesiones"
 	case audit.LoginEmailRecovery:
-		title, href = "Recuperaron el acceso a tu cuenta con un código por correo", "/ajustes/seguridad"
-		what = append(what, "Se añadió una passkey nueva y se cerraron las demás sesiones; tus agentes y tokens siguen activos. Quita las passkeys que ya no tengas, revisa tus tokens y aplicaciones y para lo que no reconozcas en Ajustes, Agentes.")
+		title, href = textos.EnjambreAccesoSegRecuperaronCorreo.T(ctx), "/ajustes/seguridad"
+		what = append(what, textos.EnjambreAccesoSegPasskeyYSesiones.T(ctx))
 	case audit.AccountEmailChangeRequested:
-		title, href = "Pidieron cambiar la dirección de correo de tu cuenta", "/ajustes/avisos"
-		what = append(what, "Dirección nueva: "+text("nueva")+". No cambia hasta que se confirme desde ella; puedes cancelarlo en los ajustes de avisos.", otrasSesiones)
+		title, href = textos.EnjambreAccesoSegPidieronCorreo.T(ctx), "/ajustes/avisos"
+		what = append(what, textos.EnjambreAccesoSegDireccionPendiente.T(ctx, text("nueva")), textos.EnjambreAccesoSegOtrasSesiones.T(ctx))
 	case audit.AccountEmailChanged:
-		title, href = "Cambió la dirección de correo de tu cuenta", "/ajustes/avisos"
+		title, href = textos.EnjambreAccesoSegCorreoCambio.T(ctx), "/ajustes/avisos"
 		if text("nueva") == "" {
-			title = "Se quitó la dirección de correo de avisos de tu cuenta"
+			title = textos.EnjambreAccesoSegCorreoQuitado.T(ctx)
 		} else {
-			what = append(what, "Dirección nueva: "+text("nueva")+".")
+			what = append(what, textos.EnjambreAccesoSegDireccionNueva.T(ctx, text("nueva")))
 		}
 		switch text("origen") {
 		case originDirectory:
-			what = append(what, "La cambió el directorio (SCIM) de la organización "+text("organización")+".")
+			what = append(what, textos.EnjambreAccesoSegCambioDirectorio.T(ctx, text("organización"))) // idioma: no
 		case originProvider:
-			what = append(what, "Se tomó de la cuenta externa que acabas de vincular.")
+			what = append(what, textos.EnjambreAccesoSegCambioProveedor.T(ctx))
 		case originAdmin:
-			what = append(what, "La cambió @"+text("por")+", que administra la instalación.")
+			what = append(what, textos.EnjambreAccesoSegCambioAdmin.T(ctx, text("por")))
 		}
-		what = append(what, otrasSesiones)
+		what = append(what, textos.EnjambreAccesoSegOtrasSesiones.T(ctx))
 	case audit.TokenCreated, audit.TokenRotated:
-		title, href = "Se creó un token de acceso", "/ajustes/tokens"
+		title, href = textos.EnjambreAccesoSegTokenCreado.T(ctx), "/ajustes/tokens"
 		if action == audit.TokenRotated {
-			title = "Se rotó un token de acceso"
+			title = textos.EnjambreAccesoSegTokenRotado.T(ctx)
 		}
 		if n := text("nombre"); n != "" {
-			what = append(what, "Token «"+n+"» de "+text("titular")+".")
+			what = append(what, textos.EnjambreAccesoSegTokenDe.T(ctx, n, text("titular")))
 		}
 	case audit.OAuthGrantCreated:
-		title, href = "Autorizaste una aplicación a usar tu cuenta", "/ajustes/aplicaciones"
-		if n := text("aplicación"); n != "" {
-			what = append(what, "Aplicación: "+n+".")
+		title, href = textos.EnjambreAccesoSegAplicacionAutorizada.T(ctx), "/ajustes/aplicaciones"
+		if n := text("aplicación"); n != "" { // idioma: no
+			what = append(what, textos.EnjambreAccesoSegAplicacion.T(ctx, n))
 		}
 	case audit.DeviceApproved:
-		title, href = "Conectaste una máquina a tu cuenta", "/ajustes/maquinas"
+		title, href = textos.EnjambreAccesoSegMaquinaConectada.T(ctx), "/ajustes/maquinas"
 		if n := text("runner"); n != "" {
-			title = "Registraste un runner"
-			what = append(what, "Runner: "+n+".")
+			title = textos.EnjambreAccesoSegRunnerRegistrado.T(ctx)
+			what = append(what, textos.EnjambreAccesoSegRunner.T(ctx, n))
 		} else {
-			what = append(what, "Actúa como @"+text("como")+".")
+			what = append(what, textos.EnjambreAccesoSegActuaComo.T(ctx, text("como")))
 		}
-		if n := text("máquina"); n != "" {
-			what = append(what, "Máquina (según ella): "+n+".")
+		if n := text("máquina"); n != "" { // idioma: no
+			what = append(what, textos.EnjambreAccesoSegMaquinaSegunElla.T(ctx, n))
 		}
-		if m := text("ip_máquina"); m != "" {
-			what = append(what, "La petición salió de "+m+".")
+		if m := text("ip_máquina"); m != "" { // idioma: no
+			what = append(what, textos.EnjambreAccesoSegPeticionDesde.T(ctx, m))
 		}
 	case audit.DeviceReuse:
-		title, href = "Se cerró la sesión de una máquina porque usó un token ya usado", "/ajustes/maquinas"
-		if n := text("máquina"); n != "" {
-			what = append(what, "Máquina: "+n+".")
+		title, href = textos.EnjambreAccesoSegTokenUsado.T(ctx), "/ajustes/maquinas"
+		if n := text("máquina"); n != "" { // idioma: no
+			what = append(what, textos.EnjambreAccesoSegMaquina.T(ctx, n))
 		}
-		what = append(what, "Puede que alguien copiara sus credenciales. Vuelve a conectarla solo si confías en ella.")
+		what = append(what, textos.EnjambreAccesoSegCredencialesCopiadas.T(ctx))
 	case audit.AccessCut:
-		return accessCutText(detail)
+		return accessCutText(ctx, detail)
 	// Lo decide la organización al exigir SSO: sin IP ni «si no fuiste tú».
 	case audit.SSOTokenRequired:
-		return "Hay tokens tuyos que necesitan autorización", "La organización " + text("organización") + " exige inicio de sesión único: tus tokens, aplicaciones y sesiones de terminal no valen allí hasta que los autorices.",
-			"/orgs/" + text("organización") + "/autorizaciones"
+		org := text("organización") // idioma: no
+		return textos.EnjambreAccesoSegTokensSinAutorizar.T(ctx), textos.EnjambreAccesoSegExigeSSO.T(ctx, org), "/orgs/" + org + "/autorizaciones"
 	case audit.ProjectTransferNotice: // a cada dueña de las dos organizaciones, la haya hecho o no
-		did := "@" + text("por") + " pasó " + text("de") + " a " + text("a")
+		did := textos.EnjambreAccesoSegPaso.T(ctx, text("por"), text("de"), text("a"))
 		if asked := text("pedido_por"); asked != "" { // traspaso aceptado: lo pidió una y lo aceptó otra
-			did = "@" + asked + " pidió pasar " + text("de") + " a " + text("a") + " y @" + text("por") + " lo aceptó"
+			did = textos.EnjambreAccesoSegPidioPasar.T(ctx, asked, text("de"), text("a")) + textos.EnjambreAccesoSegLoAcepto.T(ctx, text("por"))
 		}
-		return "Un proyecto cambió de organización", did + ". Los accesos que venían de la organización anterior ya no valen.", "/" + text("a")
+		return textos.EnjambreAccesoSegCambioOrg.T(ctx), did + textos.EnjambreAccesoSegAccesosAnteriores.T(ctx), "/" + text("a")
 	case audit.OrgWebhookNotice: // a cada persona dueña menos quien lo hizo; de la dirección, solo la máquina
-		title = "Cambió un webhook de una organización tuya"
-		end := ". Un webhook de organización recibe los eventos de todos sus proyectos, también de los privados: si no lo esperabas, apágalo y habla con quien lo hizo."
+		title = textos.EnjambreAccesoSegWebhookCambiado.T(ctx)
+		end := textos.EnjambreAccesoSegWebhookRecibeTodo.T(ctx)
 		switch text("cambio") {
-		case "creó":
-			title = "Se creó un webhook en una organización tuya"
-		case "borró":
-			title = "Se borró un webhook de una organización tuya"
-			end = ". Ese destino deja de recibir los eventos: si no lo esperabas, habla con quien lo hizo."
+		case "creó": // idioma: no
+			title = textos.EnjambreAccesoSegWebhookCreado.T(ctx)
+		case "borró": // idioma: no
+			title = textos.EnjambreAccesoSegWebhookBorrado.T(ctx)
+			end = textos.EnjambreAccesoSegWebhookDejaDeRecibir.T(ctx)
 		}
-		if text("limitado") != "" && text("cambio") != "borró" {
-			end += " Como lo hizo un agente, solo entrega lo de los proyectos que ese agente puede ver hoy; el límite se quita cuando una persona dueña escribe otra vez el destino."
+		if text("limitado") != "" && text("cambio") != "borró" { // idioma: no
+			end += textos.EnjambreAccesoSegWebhookLimitado.T(ctx)
 		}
 		if handle := text("responsable"); handle != "" {
-			end += " Por ese agente responde @" + handle + "."
+			end += textos.EnjambreAccesoSegWebhookResponsable.T(ctx, handle)
 		}
-		who := "Alguien"
+		who := textos.EnjambreAccesoSegAlguien.T(ctx)
 		if handle := text("por"); handle != "" {
 			who = "@" + handle
 		}
-		return title, who + " " + text("cambio") + " un webhook de la organización " + text("organización") + ". Destino: " + text("host_destino") + end,
-			"/orgs/" + text("organización") + "/webhooks"
+		change, org := text("cambio"), text("organización") // idioma: no
+		if t, ok := webhookChanges[change]; ok {
+			change = t.T(ctx)
+		}
+		return title, textos.EnjambreAccesoSegWebhookQuien.T(ctx, who, change, org) + textos.EnjambreAccesoSegWebhookDestino.T(ctx, text("host_destino")) + end,
+			"/orgs/" + org + "/webhooks"
 	case audit.OrgWebhookReview: // a las dueñas, cuando quien creó webhooks de la organización deja de serlo o sale
 		var hooks []string
 		if list, ok := detail["webhooks"].([]any); ok {
@@ -189,78 +201,80 @@ func SecurityText(action, resourceID, ip string, detail map[string]any) (title, 
 				}
 			}
 		}
-		return "Revisa los webhooks de una organización tuya",
-			"@" + text("de") + " dejó de ser dueña o salió de la organización " + text("organización") + ". Los webhooks de organización que creó siguen activos: " +
-				strings.Join(hooks, ", ") + ". Si alguno no debe seguir recibiendo los eventos de tus proyectos, apágalo o bórralo.",
-			"/orgs/" + text("organización") + "/webhooks"
+		org := text("organización") // idioma: no
+		return textos.EnjambreAccesoSegRevisaWebhooks.T(ctx),
+			textos.EnjambreAccesoSegWebhooksActivos.T(ctx, text("de"), org, strings.Join(hooks, ", ")),
+			"/orgs/" + org + "/webhooks"
 	case audit.ScimMarkNotice: // a los demás dueños
-		return "Se levantó una baja SCIM en tu organización", "@" + text("por") + " levantó la marca de baja de " + text("correo") + " en " + text("organización") +
-			". Si no lo esperabas, revisa la auditoría de la organización.", "/orgs/" + text("organización") + "/auditoria"
+		org := text("organización") // idioma: no
+		return textos.EnjambreAccesoSegBajaSCIM.T(ctx), textos.EnjambreAccesoSegLevantoBaja.T(ctx, text("por"), text("correo"), org), "/orgs/" + org + "/auditoria"
 	// Los dos los hace otra persona: sin su IP ni el consejo de «si no fuiste tú».
 	case audit.RecoveryLinkCreated:
-		return "Se creó un enlace para entrar en tu cuenta", "Quien administra el servidor creó un enlace de un solo uso, que vale 15 minutos y abre tu cuenta. " +
-			"Si no lo pediste, habla con quien administra la instalación y revisa tus sesiones.", "/ajustes/sesiones"
+		return textos.EnjambreAccesoSegEnlaceCreado.T(ctx), textos.EnjambreAccesoSegEnlaceDeUnUso.T(ctx), "/ajustes/sesiones"
 	case audit.InstanceAdminGranted:
-		return "Ahora administras esta instalación", "Si no lo esperabas, revísalo con quien administra la instalación.", "/ajustes/seguridad"
+		return textos.EnjambreAccesoSegAhoraAdministras.T(ctx), textos.EnjambreAccesoSegRevisaConAdmin.T(ctx), "/ajustes/seguridad"
 	case audit.UserDisabled:
-		return "Se desactivó tu cuenta", "No puedes entrar hasta que se reactive. Para saber el motivo, escribe a quien administra esta instalación.", "/ajustes/seguridad"
+		return textos.EnjambreAccesoSegCuentaDesactivada.T(ctx), textos.EnjambreAccesoSegNoPuedesEntrar.T(ctx), "/ajustes/seguridad"
 	default:
 		return "", "", ""
 	}
 	if ip != "" {
-		what = append(what, "Desde la IP "+ip+".")
+		what = append(what, textos.EnjambreAccesoSegDesdeIP.T(ctx, ip))
 	}
-	return title, strings.Join(what, " ") + "\n" + securityAdvice, href
+	return title, strings.Join(what, " ") + "\n" + textos.EnjambreAccesoSegConsejo.T(ctx), href
 }
 
 // accessCutText es el aviso de haber salido de una organización. No lleva el consejo de «si no fuiste tú» ni IP: casi siempre
 // lo decide otra persona.
-func accessCutText(detail map[string]any) (title, body, href string) {
+func accessCutText(ctx context.Context, detail map[string]any) (title, body, href string) {
 	// El asunto no nombra la organización y el cuerpo da su nombre corto, no el que escribe quien la administra: puede ser
 	// cualquier frase, y esto sale por correo como aviso de seguridad.
-	org, _ := detail["organización"].(string)
-	title = "Perdiste el acceso a una organización"
+	org, _ := detail["organización"].(string) // idioma: no
+	title = textos.EnjambreAccesoSegPerdisteAcceso.T(ctx)
 	if own, _ := detail["propia"].(bool); own {
-		title = "Saliste de una organización"
+		title = textos.EnjambreAccesoSegSaliste.T(ctx)
 	}
-	what := []string{"Organización: " + org + ". Ya no tienes en ella rol, equipo ni credencial; lo público lo sigues viendo como cualquiera. " +
-		"Lo que tienes en otras organizaciones sigue como estaba."}
+	what := []string{textos.EnjambreAccesoSegFueraDeOrg.T(ctx, org)}
 	if ext, _ := detail["externo"].(bool); ext {
-		title = "Ahora eres colaborador externo de una organización"
-		what = []string{"Organización: " + org + ". Ya no eres miembro: conservas el acceso que tenías a sus proyectos, pero se cortaron tus credenciales de ella."}
+		title = textos.EnjambreAccesoSegAhoraExterno.T(ctx)
+		what = []string{textos.EnjambreAccesoSegYaNoMiembro.T(ctx, org)}
 	}
-	for _, l := range []struct{ key, label string }{{"tokens_revocados", "Tokens revocados"}, {"tokens_recortados", "Tokens que siguen sin sus proyectos"}} {
+	type row struct {
+		key   string
+		label idioma.Texto
+	}
+	for _, l := range []row{{"tokens_revocados", textos.EnjambreAccesoSegTokensRevocados}, {"tokens_recortados", textos.EnjambreAccesoSegTokensRecortados}} {
 		list, _ := detail[l.key].([]any)
 		var names []string
 		for i, n := range list {
 			if i == 10 {
-				names = append(names, "y "+strconv.Itoa(len(list)-i)+" más")
+				names = append(names, textos.EnjambreAccesoSegYMas.T(ctx, idioma.Numero(ctx, len(list)-i)))
 				break
 			}
 			s, _ := n.(string)
-			names = append(names, "«"+s+"»")
+			names = append(names, textos.EnjambreAccesoSegEntreComillas.T(ctx, s))
 		}
 		if len(names) > 0 {
-			what = append(what, l.label+": "+strings.Join(names, ", ")+".")
+			what = append(what, l.label.T(ctx)+": "+strings.Join(names, ", ")+".")
 		}
 	}
-	for _, l := range []struct{ key, label string }{{"autorizaciones_revocadas", "Autorizaciones de aplicaciones y máquinas revocadas"},
-		{"autorizaciones_recortadas", "Autorizaciones que siguen sin esa organización"}, {"runners_revocados", "Runners revocados"}, {"scim_revocados", "Tokens SCIM revocados"}} {
+	for _, l := range []row{{"autorizaciones_revocadas", textos.EnjambreAccesoSegAutorizacionesRevocadas},
+		{"autorizaciones_recortadas", textos.EnjambreAccesoSegAutorizacionesRecortadas}, {"runners_revocados", textos.EnjambreAccesoSegRunnersRevocados}, {"scim_revocados", textos.EnjambreAccesoSegScimRevocados}} {
 		if n, _ := detail[l.key].(float64); n > 0 {
-			what = append(what, l.label+": "+strconv.Itoa(int(n))+".")
+			what = append(what, l.label.T(ctx)+": "+idioma.Numero(ctx, int(n))+".")
 		}
 	}
 	return title, strings.Join(what, " "), "/ajustes/tokens"
 }
 
-func providerName(p string) string {
+func providerName(ctx context.Context, p string) string {
 	switch {
 	case p == "github":
 		return "GitHub"
 	case p == "google":
 		return "Google"
 	case strings.HasPrefix(p, "sso:"):
-		return "el SSO de una organización"
+		return textos.EnjambreAccesoSegSSODeOrg.T(ctx)
 	}
 	return p
 }
@@ -276,7 +290,12 @@ func (h *Hub) PublishSecurity(ctx context.Context) (int, error) {
 	for _, r := range rows {
 		var detail map[string]any
 		_ = json.Unmarshal(r.Detail, &detail)
-		title, body, href := SecurityText(r.Action, r.ResourceID, r.Ip, detail)
+		// El aviso se guarda ya escrito, así que va en el idioma de quien lo recibe.
+		u, err := h.q.GetUser(ctx, r.UserID)
+		if err != nil {
+			return sent, err
+		}
+		title, body, href := SecurityText(idioma.Con(ctx, u.Language), r.Action, r.ResourceID, r.Ip, detail)
 		if title == "" {
 			continue
 		}

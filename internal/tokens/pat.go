@@ -28,10 +28,12 @@ import (
 	"jighub/internal/authz"
 	"jighub/internal/db"
 	"jighub/internal/diferido"
+	"jighub/internal/idioma"
 	"jighub/internal/quota"
 	"jighub/internal/rls"
 	"jighub/internal/secret"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 const (
@@ -49,13 +51,13 @@ const (
 )
 
 // ErrInvalidToken se devuelve ante un token desconocido, vencido, revocado o de una cuenta desactivada. No dice cuál.
-var ErrInvalidToken = errors.New("token no válido")
+var ErrInvalidToken = errors.New("token no válido") // idioma: no: lo lee la API
 
 // ErrAgentPaused es un token bueno de un agente en pausa. Envuelve ErrInvalidToken: quien no lo distingue lo rechaza igual.
-var ErrAgentPaused = fmt.Errorf("%w: el agente está en pausa", ErrInvalidToken)
+var ErrAgentPaused = fmt.Errorf("%w: el agente está en pausa", ErrInvalidToken) // idioma: no: lo lee la API
 
 // PausedMessage es lo que se le dice: que no pida otro token.
-const PausedMessage = "Este agente está en pausa. La quita quien responde por él, en la web; no hace falta un token nuevo. No reintentes: para y dilo a quien te lanzó."
+const PausedMessage = "Este agente está en pausa. La quita quien responde por él, en la web; no hace falta un token nuevo. No reintentes: para y dilo a quien te lanzó." // idioma: no: lo leen la API y MCP
 
 // Service administra los tokens largos.
 type Service struct {
@@ -111,15 +113,15 @@ func limitedEnvironments(written []string, perms []string) ([]string, error) {
 			continue
 		}
 		if !environmentName.MatchString(w) {
-			return nil, bad("«%s» no es el nombre de un entorno.", w)
+			return nil, badWith(func(ctx context.Context) string { return textos.CuentasTokensEntornoMal.T(ctx, w) })
 		}
 		out = append(out, w)
 	}
 	if len(out) > maxEnvironments {
-		return nil, bad("Un token se limita a %d entornos como mucho.", maxEnvironments)
+		return nil, badWith(func(ctx context.Context) string { return textos.CuentasTokensEntornosMax.T(ctx, maxEnvironments) })
 	}
 	if len(out) > 0 && !slices.Contains(perms, string(authz.ProjectDeploy)) {
-		return nil, bad("Limitar entornos va con el permiso de apuntar despliegues: márcalo o deja los entornos vacíos.")
+		return nil, bad(textos.CuentasTokensEntornosSinPermiso)
 	}
 	return out, nil
 }
@@ -141,13 +143,46 @@ func (s *Service) authorize(ctx context.Context, c accounts.Caller, owner store.
 		return nil
 	}
 	s.au.Log(ctx, audit.Event{OrgID: owner.ResponsibleOrgID, Action: audit.AccessDenied, ResourceKind: "token", ResourceID: owner.Handle, Result: audit.Denied, IP: c.IP,
-		Detail: map[string]any{"acción": string(act)}}.By(c.Actor))
-	return &accounts.Error{Kind: accounts.KindForbidden, Msg: "No tienes permiso para gestionar los tokens de esa cuenta."}
+		Detail: map[string]any{"acción": string(act)}}.By(c.Actor)) // idioma: no: se guarda en la auditoría
+	return refuse(accounts.KindForbidden, textos.CuentasTokensNoGestionas)
 }
 
-func bad(format string, a ...any) error {
-	return &accounts.Error{Kind: accounts.KindInvalid, Msg: fmt.Sprintf(format, a...)}
+// Los «no» de este paquete son un *accounts.Error con el mensaje en español, que la web enseña con auth.Mensaje en el idioma de
+// quien mira.
+func refuse(kind accounts.Kind, text idioma.Texto) error {
+	return &fixedRefusal{refusal{&accounts.Error{Kind: kind, Msg: text.En(idioma.ES)}, text.T}, text}
 }
+
+// refuseWith es refuse para un mensaje con datos.
+func refuseWith(kind accounts.Kind, say func(context.Context) string) error {
+	return &refusal{&accounts.Error{Kind: kind, Msg: say(spanish)}, say}
+}
+
+func bad(text idioma.Texto) error { return refuse(accounts.KindInvalid, text) }
+
+func badWith(say func(context.Context) string) error { return refuseWith(accounts.KindInvalid, say) }
+
+// spanish es el contexto de lo que leen la API, los registros y la auditoría.
+var spanish = idioma.Con(context.Background(), string(idioma.ES))
+
+// refusal deja que errors.As siga encontrando el *accounts.Error.
+type refusal struct {
+	err *accounts.Error
+	say func(context.Context) string
+}
+
+func (r *refusal) Error() string                      { return r.err.Error() }
+func (r *refusal) Unwrap() error                      { return r.err }
+func (r *refusal) Mensaje(ctx context.Context) string { return r.say(ctx) }
+
+// fixedRefusal es el refusal sin datos: también lo traduce idioma.Mensaje.
+type fixedRefusal struct {
+	refusal
+	text idioma.Texto
+}
+
+// Texto es el mensaje en los dos idiomas.
+func (r *fixedRefusal) Texto() idioma.Texto { return r.text }
 
 // Create emite un token y devuelve su secreto (única vez que existe en claro).
 func (s *Service) Create(ctx context.Context, c accounts.Caller, in CreateInput) (string, store.ApiToken, error) {
@@ -156,7 +191,7 @@ func (s *Service) Create(ctx context.Context, c accounts.Caller, in CreateInput)
 	}
 	name := strings.TrimSpace(in.Name)
 	if name == "" || len(name) > 80 {
-		return "", store.ApiToken{}, bad("Ponle un nombre al token (hasta 80 caracteres) para reconocerlo después.")
+		return "", store.ApiToken{}, bad(textos.CuentasTokensPonNombre)
 	}
 	perms, err := normalizePerms(in.Permissions)
 	if err != nil {
@@ -171,12 +206,14 @@ func (s *Service) Create(ctx context.Context, c accounts.Caller, in CreateInput)
 		return "", store.ApiToken{}, err
 	}
 	if ttl < time.Hour || ttl > MaxTTL {
-		return "", store.ApiToken{}, bad("El vencimiento va de 1 hora a %d días.", int(MaxTTL.Hours()/24))
+		return "", store.ApiToken{}, badWith(func(ctx context.Context) string {
+			return textos.CuentasTokensVencimiento.T(ctx, int(MaxTTL.Hours()/24))
+		})
 	}
 	// El agente de una organización puede tener roles fuera de ella, y la petición solo ve una: se mira viendo las de la lista.
 	seen := ctx
 	if in.Owner.ResponsibleOrgID != nil && len(in.ProjectIDs) > 0 {
-		all := rls.Maintenance(ctx, "token de un agente de organización: de qué organizaciones son los proyectos de la lista")
+		all := rls.Maintenance(ctx, "token de un agente de organización: de qué organizaciones son los proyectos de la lista") // idioma: no: motivo para los registros
 		orgs, err := orgsReached(all, s.q, *in.Owner.ResponsibleOrgID, in.ProjectIDs, agentReach{})
 		if err != nil {
 			return "", store.ApiToken{}, err
@@ -186,7 +223,7 @@ func (s *Service) Create(ctx context.Context, c accounts.Caller, in CreateInput)
 	for _, id := range in.ProjectIDs {
 		p, err := s.q.GetProjectByID(seen, id)
 		if err != nil || !s.az.Can(seen, c.Actor, authz.ProjectRead, authz.ProjectRes(p)) {
-			return "", store.ApiToken{}, bad("Uno de los proyectos elegidos no existe o no tienes acceso a él.")
+			return "", store.ApiToken{}, bad(textos.CuentasTokensProyectoSinAcceso)
 		}
 	}
 	raw, tok, err := s.insert(ctx, c, in.Owner, name, perms, in.ProjectIDs, environments, ttl, nil, 0, audit.TokenCreated)
@@ -205,7 +242,7 @@ func (s *Service) insert(ctx context.Context, c accounts.Caller, owner store.Use
 		ctx := ctx
 		var orgs []uuid.UUID
 		if owner.ResponsibleOrgID != nil {
-			all := rls.Maintenance(ctx, "token de un agente de organización: todo lo que alcanza")
+			all := rls.Maintenance(ctx, "token de un agente de organización: todo lo que alcanza") // idioma: no: motivo para los registros
 			reach, err := readReach(all, s.q, owner.ID)
 			if err != nil {
 				return err
@@ -321,7 +358,7 @@ func admits(ctx context.Context, az *authz.Authorizer, actor authz.Actor, orgs [
 			return err
 		}
 		if why != "" {
-			return &accounts.Error{Kind: accounts.KindForbidden, Msg: "Ese agente llega a una organización que hoy no te deja pasar (" + why + "): cumple lo que pide, limita el token a proyectos de otras o pide que lo emita quien sí pasa."}
+			return refuseWith(accounts.KindForbidden, func(ctx context.Context) string { return textos.CuentasTokensOrgNoDeja.T(ctx, why) })
 		}
 	}
 	return nil
@@ -329,7 +366,7 @@ func admits(ctx context.Context, az *authz.Authorizer, actor authz.Actor, orgs [
 
 // within falla si el agente tiene en algún sitio más de lo que actor tiene ahí.
 func (r agentReach) within(ctx context.Context, az *authz.Authorizer, actor authz.Actor) error {
-	above := &accounts.Error{Kind: accounts.KindForbidden, Msg: "Ese agente llega a proyectos por encima de tu acceso: limita el token a proyectos donde tengas al menos su rol o pide que lo emita un dueño de la organización."}
+	above := refuse(accounts.KindForbidden, textos.CuentasTokensPorEncima)
 	for _, g := range r.projects {
 		mine, err := az.ProjectRole(ctx, actor, authz.Resource{Kind: authz.KindProject, ProjectID: g.ProjectID})
 		if err != nil {
@@ -370,7 +407,7 @@ func (s *Service) stillAllowed(ctx context.Context, q *store.Queries, c accounts
 		if ok, err := accounts.Active(ctx, q, id); err != nil {
 			return nil, err
 		} else if !ok {
-			return nil, &accounts.Error{Kind: accounts.KindForbidden, Msg: "Esa cuenta está desactivada."}
+			return nil, refuse(accounts.KindForbidden, textos.CuentasTokensDesactivada)
 		}
 	}
 	az := authz.New(q)
@@ -379,7 +416,7 @@ func (s *Service) stillAllowed(ctx context.Context, q *store.Queries, c accounts
 		res, act = authz.AgentRes(owner), authz.AgentManage
 	}
 	if !az.Can(ctx, c.Actor, act, res) {
-		return nil, &accounts.Error{Kind: accounts.KindForbidden, Msg: "No tienes permiso para gestionar los tokens de esa cuenta."}
+		return nil, refuse(accounts.KindForbidden, textos.CuentasTokensNoGestionas)
 	}
 	if rotatedFrom != nil {
 		old, err := q.GetToken(ctx, *rotatedFrom)
@@ -387,7 +424,7 @@ func (s *Service) stillAllowed(ctx context.Context, q *store.Queries, c accounts
 			return nil, err
 		}
 		if old.RevokedAt.Valid {
-			return nil, &accounts.Error{Kind: accounts.KindInvalid, Msg: "Ese token ya venció o se revocó: crea uno nuevo."}
+			return nil, refuse(accounts.KindInvalid, textos.CuentasTokensCaducado)
 		}
 		if owner.ResponsibleOrgID == nil {
 			return old.ProjectIds, nil
@@ -417,7 +454,7 @@ func (s *Service) stillAllowed(ctx context.Context, q *store.Queries, c accounts
 	for _, id := range projects {
 		p, err := q.GetProjectByID(ctx, id)
 		if errors.Is(err, pgx.ErrNoRows) || err == nil && !az.Can(ctx, c.Actor, authz.ProjectRead, authz.ProjectRes(p)) {
-			return nil, bad("Uno de los proyectos elegidos no existe o no tienes acceso a él.")
+			return nil, bad(textos.CuentasTokensProyectoSinAcceso)
 		}
 		if err != nil {
 			return nil, err
@@ -440,7 +477,7 @@ func (s *Service) stillAllowed(ctx context.Context, q *store.Queries, c accounts
 			return nil, err
 		}
 		if !mine.AtLeast(theirs) || !covered {
-			return nil, &accounts.Error{Kind: accounts.KindForbidden, Msg: "En uno de los proyectos elegidos ese agente tiene más rol que tú: quítalo de la lista o pide que emita el token un dueño de la organización."}
+			return nil, refuse(accounts.KindForbidden, textos.CuentasTokensMasRol)
 		}
 	}
 	return projects, nil
@@ -451,7 +488,7 @@ func normalizePerms(in []authz.Action) ([]string, error) {
 	var out []string
 	for _, a := range in {
 		if !authz.IsTokenGrantable(a) && !authz.IsPersonalOnly(a) && !authz.IsTokenMarked(a) {
-			return nil, bad("El permiso «%s» no puede ir en un token.", a)
+			return nil, badWith(func(ctx context.Context) string { return textos.CuentasTokensPermisoNoVa.T(ctx, string(a)) })
 		}
 		if !seen[a] {
 			seen[a] = true
@@ -459,7 +496,7 @@ func normalizePerms(in []authz.Action) ([]string, error) {
 		}
 	}
 	if len(out) == 0 {
-		return nil, bad("Elige al menos un permiso para el token.")
+		return nil, bad(textos.CuentasTokensEligePermiso)
 	}
 	sort.Strings(out)
 	return out, nil
@@ -476,11 +513,13 @@ func ownPersonal(c accounts.Caller, owner store.User, perms []string) error {
 				theirs = owner.ResponsibleUserID == nil || *owner.ResponsibleUserID == c.Actor.ID
 			}
 			if !theirs || !c.Actor.IsHuman() || c.Actor.Token != nil {
-				return &accounts.Error{Kind: accounts.KindForbidden, Msg: fmt.Sprintf("El permiso «%s» solo lo marca, al crear el token, quien responde por él.", authz.ActionLabel(a))}
+				return refuseWith(accounts.KindForbidden, func(ctx context.Context) string {
+					return textos.CuentasTokensSoloResponsable.T(ctx, authz.ActionLabel(a))
+				})
 			}
 		}
 		if a := authz.Action(p); authz.IsPersonalOnly(a) && (owner.Kind == "agent" || c.Actor.ID != owner.ID || c.Actor.Token != nil) {
-			return &accounts.Error{Kind: accounts.KindForbidden, Msg: fmt.Sprintf("El permiso «%s» solo puede llevarlo el token personal que creas para ti.", a)}
+			return refuseWith(accounts.KindForbidden, func(ctx context.Context) string { return textos.CuentasTokensSoloPersonal.T(ctx, string(a)) })
 		}
 	}
 	return nil
@@ -504,6 +543,9 @@ const (
 
 // ScopeOf convierte la fila de un token en su alcance para authz.
 func ScopeOf(t store.ApiToken) authz.TokenScope { return diferido.ScopeOf(t) }
+
+// touchSkip queda por debajo del minuto de TouchToken, para que un desfase pequeño de relojes nunca deje un uso sin anotar.
+const touchSkip = 50 * time.Second
 
 // Authenticate valida un token para la API y el intercambio hacia jigd. No distingue entre desconocido, vencido, revocado,
 // de cuenta desactivada o emitido para otro recurso.
@@ -571,7 +613,10 @@ func (s *Service) authenticate(ctx context.Context, raw, ip string) (Principal, 
 	} else if !ok { // el agente de quien ya no está, o que ya no puede administrarlo
 		return Principal{}, ErrInvalidToken
 	}
-	_ = s.q.TouchToken(ctx, store.TouchTokenParams{ID: row.ID, LastUsedIp: &ip})
+	// TouchToken solo escribe si el último uso tiene más de un minuto, y la fila recién leída ya lo dice: no se pregunta en balde.
+	if !row.LastUsedAt.Valid || time.Since(row.LastUsedAt.Time).Abs() >= touchSkip {
+		_ = s.q.TouchToken(ctx, store.TouchTokenParams{ID: row.ID, LastUsedIp: &ip})
+	}
 	apiusage.Identify(ctx, apiusage.KindToken, tok.ID, actor.ID)
 	return Principal{Actor: actor, Token: tok}, nil
 }
@@ -587,14 +632,14 @@ func (s *Service) List(ctx context.Context, c accounts.Caller, owner store.User)
 func (s *Service) load(ctx context.Context, c accounts.Caller, id uuid.UUID) (store.ApiToken, store.User, error) {
 	tok, err := s.q.GetToken(ctx, id)
 	if err != nil {
-		return tok, store.User{}, &accounts.Error{Kind: accounts.KindNotFound, Msg: "Ese token no existe."}
+		return tok, store.User{}, refuse(accounts.KindNotFound, textos.CuentasTokensNoExiste)
 	}
 	owner, err := s.q.GetUser(ctx, tok.UserID)
 	if err != nil {
 		return tok, owner, err
 	}
 	if err := s.authorize(ctx, c, owner); err != nil {
-		return tok, owner, &accounts.Error{Kind: accounts.KindNotFound, Msg: "Ese token no existe."}
+		return tok, owner, refuse(accounts.KindNotFound, textos.CuentasTokensNoExiste)
 	}
 	return tok, owner, nil
 }
@@ -611,7 +656,7 @@ func (s *Service) Revoke(ctx context.Context, c accounts.Caller, id uuid.UUID) e
 		return err
 	}
 	if n == 0 {
-		return &accounts.Error{Kind: accounts.KindNotFound, Msg: "Ese token ya estaba revocado."}
+		return refuse(accounts.KindNotFound, textos.CuentasTokensYaRevocado)
 	}
 	return audit.Record(ctx, s.q, audit.Event{OrgID: owner.ResponsibleOrgID, Action: audit.TokenRevoked, ResourceKind: "token", ResourceID: tok.ID.String(), IP: c.IP,
 		Detail: map[string]any{"titular": owner.Handle, "nombre": tok.Name}}.By(c.Actor))
@@ -625,7 +670,7 @@ func (s *Service) Rotate(ctx context.Context, c accounts.Caller, id uuid.UUID, g
 		return "", store.ApiToken{}, err
 	}
 	if old.RevokedAt.Valid || !old.ExpiresAt.Time.After(s.now()) {
-		return "", store.ApiToken{}, &accounts.Error{Kind: accounts.KindInvalid, Msg: "Ese token ya venció o se revocó: crea uno nuevo."}
+		return "", store.ApiToken{}, refuse(accounts.KindInvalid, textos.CuentasTokensCaducado)
 	}
 	if grace <= 0 {
 		grace = DefaultGrace

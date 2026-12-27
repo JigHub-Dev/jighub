@@ -1,9 +1,11 @@
 package vadmin
 
 import (
+	"context"
 	"github.com/google/uuid"
+	"jighub/internal/idioma"
 	"jighub/internal/jigd"
-	"jighub/internal/web/ui"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 	"strconv"
 	"time"
@@ -126,25 +128,66 @@ func NotePageHref(base string, page int) string {
 }
 
 // horaAbs y isoUTC pintan la hora de un hito: la línea de tiempo enseña la hora exacta y deja la relativa en el título.
-func horaAbs(t time.Time) string { return ui.FechaHora(t.Local()) }
+func horaAbs(ctx context.Context, t time.Time) string { return idioma.DiaHora(ctx, t.Local()) }
 
 func isoUTC(t time.Time) string { return t.UTC().Format(time.RFC3339) }
 
-func rotoTxt(r IncidentRow) string {
+func rotoTxt(ctx context.Context, r IncidentRow) string {
 	switch {
 	case r.Open:
-		return "Roto desde hace " + r.Length + "."
+		return textos.OrgDIncBrokenFor.T(ctx, IncidentDur(ctx, r.Length))
 	case r.Dismissed != nil:
-		return "Lo descartó " + r.Dismissed.Agent + ": " + r.Dismissed.Reason + "."
+		return textos.OrgDIncDismissedBy.T(ctx, r.Dismissed.Agent, r.Dismissed.Reason)
 	case r.Ms >= 0:
-		return "Estuvo roto " + r.Length + "."
+		return textos.OrgDIncWasBroken.T(ctx, IncidentDur(ctx, r.Length))
 	}
-	return "jig no guardó cuándo se cerró."
+	return textos.OrgDIncUnknownClose.T(ctx)
 }
 
-func notesLabel(n int) string {
+func notesLabel(ctx context.Context, n int) string {
 	if n == 0 {
-		return "sin notas"
+		return textos.OrgDIncNoNotes.T(ctx)
 	}
-	return vbase.Plural(n, "nota", "notas")
+	return textos.OrgDIncNNotes.T(ctx, n)
+}
+
+// IncidentDur pasa al idioma de ctx la duración de un incidente (la de vbase.FmtDur o «sin dato»).
+func IncidentDur(ctx context.Context, s string) string {
+	if s == textos.OrgDNoData.En(idioma.ES) {
+		return textos.OrgDNoData.T(ctx)
+	}
+	return DurIn(ctx, s)
+}
+
+// IncidentReason es r.Reason (enclaro.RazonDeIncidente) en el idioma de ctx.
+func IncidentReason(ctx context.Context, r IncidentRow) string {
+	if idioma.Actual(ctx) == idioma.ES {
+		return r.Reason
+	}
+	t := textos.OrgDReasonUnknown
+	switch r.Data.Reason {
+	case "multiple_culprits":
+		t = textos.OrgDReasonMultiple
+	case "interaction":
+		t = textos.OrgDReasonInteraction
+	case "no_baseline":
+		t = textos.OrgDReasonNoBaseline
+	case "search_exhausted":
+		t = textos.OrgDReasonExhausted
+	case "revert_not_clean":
+		t = textos.OrgDReasonNotClean
+	case "culprit_not_revertible":
+		t = textos.OrgDReasonNoRevert
+	case "unstable_failure":
+		t = textos.OrgDReasonUnstable
+	case "tip_moving":
+		t = textos.OrgDReasonTipMoving
+	case "auto_revert_off":
+		t = textos.OrgDReasonRevertOff
+	case "frozen":
+		t = textos.OrgDReasonFrozen
+	case "tests_failed", "failed":
+		t = textos.OrgDReasonFailed
+	}
+	return t.T(ctx)
 }

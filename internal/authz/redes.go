@@ -13,9 +13,9 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
-	"jighub/internal/db"
-	"jighub/internal/rls"
+	"jighub/internal/idioma"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // Redes de una organización (docs/diseno/redes-de-organizacion.md): la organización dice desde qué direcciones se usa lo
@@ -28,7 +28,7 @@ import (
 // sabe y la petición no es suya.
 
 // NetworkBlocked es la razón de un rechazo por red.
-const NetworkBlocked = "la organización solo admite el acceso desde sus redes"
+const NetworkBlocked = "la organización solo admite el acceso desde sus redes" // idioma: no (la razón; ReasonLabelIn la traduce)
 
 // MaxNetworks es cuántos rangos caben en una organización.
 const MaxNetworks = 100
@@ -129,19 +129,19 @@ func ParseNetwork(s string) (netip.Prefix, error) {
 	if !strings.Contains(s, "/") {
 		a, err := netip.ParseAddr(s)
 		if err != nil || a.Zone() != "" {
-			return netip.Prefix{}, errors.New("no es una dirección")
+			return netip.Prefix{}, idioma.NuevoError(textos.OrgENoEsDireccion)
 		}
 		a = a.Unmap()
 		return netip.PrefixFrom(a, a.BitLen()), nil
 	}
 	p, err := netip.ParsePrefix(s)
 	if err != nil {
-		return netip.Prefix{}, errors.New("no es un rango")
+		return netip.Prefix{}, idioma.NuevoError(textos.OrgENoEsRango)
 	}
 	a, bits := p.Addr(), p.Bits()
 	if a.Is4In6() {
 		if bits < 96 {
-			return netip.Prefix{}, errors.New("un rango de IPv4 escrito como IPv6 necesita /96 o más")
+			return netip.Prefix{}, idioma.NuevoError(textos.OrgERangoMapeado)
 		}
 		a, bits = a.Unmap(), bits-96
 	}
@@ -210,19 +210,18 @@ func (a *Authorizer) fromNetwork(ctx context.Context, actor Actor, org uuid.UUID
 	return Anonymous(), true, nil
 }
 
-func (a *Authorizer) outsideNetworks(ctx context.Context, actor Actor, org uuid.UUID, addr netip.Addr) (bool, error) {
-	var row store.GetOrgNetworksForRow
-	read := func(ctx context.Context) (err error) {
+// readNetworks son las redes de la organización y lo que actor es en ella. Las reglas de otra organización no se pueden quedar
+// sin ver: no verlas sería dejar pasar.
+func (a *Authorizer) readNetworks(ctx context.Context, actor Actor, org uuid.UUID) (row store.GetOrgNetworksForRow, err error) {
+	err = seeingOrg(ctx, org, "authz: redes de la organización", func(ctx context.Context) error { // idioma: no
 		row, err = a.q.GetOrgNetworksFor(ctx, store.GetOrgNetworksForParams{OrgID: org, UserID: actor.ID})
 		return err
-	}
-	// Las reglas de otra organización no se pueden quedar sin ver: no verlas sería dejar pasar.
-	var err error
-	if rls.From(ctx).Covers(rls.Scope{Org: org}) {
-		err = read(ctx)
-	} else {
-		err = db.Seeing(ctx, org, "authz: redes de la organización", read)
-	}
+	})
+	return row, err
+}
+
+func (a *Authorizer) outsideNetworks(ctx context.Context, actor Actor, org uuid.UUID, addr netip.Addr) (bool, error) {
+	row, err := a.readNetworks(ctx, actor, org)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return false, nil
 	}

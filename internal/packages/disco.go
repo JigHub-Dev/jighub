@@ -81,7 +81,7 @@ func (s *Service) Stage(ctx context.Context, org uuid.UUID, r io.Reader, hint, l
 		return nil, err
 	case n > limit:
 		out.Discard()
-		return nil, tooBig("El archivo pasa el tope de %s. %s", human(limit), shrink)
+		return nil, tooBig("El archivo pasa el tope de %s. %s", human(limit), shrink) // idioma: no (va al cliente de paquetes)
 	}
 	out.Size = n
 	out.SHA1, out.SHA256 = hex.EncodeToString(h1.Sum(nil)), hex.EncodeToString(h256.Sum(nil))
@@ -109,19 +109,20 @@ func (s *Service) SweepFiles(ctx context.Context) {
 	dirs, err := os.ReadDir(root)
 	if err != nil {
 		if !errors.Is(err, fs.ErrNotExist) {
-			logWarn(ctx, "no se pudo mirar la carpeta de archivos", err)
+			logWarn(ctx, "no se pudo mirar la carpeta de archivos", err) // idioma: no (registro y rls)
 		}
 		return
 	}
-	all := rls.Maintenance(ctx, "barrer los archivos de paquetes que ya no son de nadie")
+	all := rls.Maintenance(ctx, "barrer los archivos de paquetes que ya no son de nadie") // idioma: no (registro y rls)
 	// Ningún proyecto en la base: puede ser la base equivocada. No se borra nada.
 	var projects int
 	if err := s.db.QueryRow(all, `SELECT count(*) FROM projects`).Scan(&projects); err != nil || projects == 0 {
 		return
 	}
 	old := s.now().Add(-orphanAge)
+	defer s.sweepOCI(ctx)
 	for _, d := range dirs {
-		if !d.IsDir() {
+		if !d.IsDir() || d.Name() == "oci" { // las capas tienen su barrido (sweepOCI)
 			continue
 		}
 		dir := filepath.Join(root, d.Name())

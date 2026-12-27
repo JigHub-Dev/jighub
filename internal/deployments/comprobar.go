@@ -10,7 +10,9 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"jighub/internal/idioma"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // Check es la respuesta.
@@ -32,7 +34,7 @@ func (s *Service) Check(ctx context.Context, p store.Project, who Who, name stri
 	}
 	out := Check{Environment: env.Name, Tx: tx, Refused: []string{}}
 	if tx == 0 || tx > 1<<62 {
-		return Check{}, atField(invalid("Indica el @N del tronco que se desplegaría."), badTx)
+		return Check{}, atField(textos.EntregaAConTexto(invalid("%s", textos.EntregaAIndicaTx.En(idioma.ES)), textos.EntregaAIndicaTx), badTx)
 	}
 	// refuse anota una negativa de las reglas; un fallo de verdad se devuelve.
 	refuse := func(err error) error {
@@ -47,7 +49,7 @@ func (s *Service) Check(ctx context.Context, p store.Project, who Who, name stri
 		return Check{}, err
 	}
 	if _, err := s.q.GetTrunkRecord(ctx, store.GetTrunkRecordParams{ProjectID: p.ID, Tx: int64(tx)}); errors.Is(err, pgx.ErrNoRows) {
-		return Check{}, atField(invalid("@%d no está en el tronco principal.", tx), badTx)
+		return Check{}, atField(invalidEntregaA(func(ctx context.Context) string { return textos.EntregaANoEnPrincipal.T(ctx, tx) }), badTx)
 	} else if err != nil {
 		return Check{}, err
 	}

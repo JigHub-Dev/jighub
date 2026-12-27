@@ -14,6 +14,9 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+
+	"jighub/internal/idioma"
+	"jighub/internal/textos"
 )
 
 const (
@@ -36,10 +39,10 @@ const (
 )
 
 const (
-	pendingTime = "No dio tiempo en esta petición: repítela con la misma clave."
+	pendingTime = "No dio tiempo en esta petición: repítela con la misma clave." // idioma: no: se guarda; Dicho lo traduce
 	// OverBatchCap es por qué un proyecto no cabe en lo que queda del lote.
-	OverBatchCap      = "No cabe en los archivos que admite un lote: hazlo en otro lote."
-	overBatchProjects = "El lote ya tiene el máximo de proyectos: hazlo en otro lote."
+	OverBatchCap      = "No cabe en los archivos que admite un lote: hazlo en otro lote." // idioma: no: se guarda; Dicho lo traduce
+	overBatchProjects = "El lote ya tiene el máximo de proyectos: hazlo en otro lote."    // idioma: no: se guarda; Dicho lo traduce
 )
 
 // Item es un proyecto de un lote.
@@ -195,4 +198,14 @@ func Rows(ctx context.Context, db BatchDB, org, batch uuid.UUID) ([]Row, error) 
 		out = append(out, r)
 	}
 	return out, rows.Err()
+}
+
+// Dicho dice en el idioma de ctx el Detail que un lote dejó guardado; otra cosa sale igual.
+func Dicho(ctx context.Context, stored string) string {
+	for _, t := range []idioma.Texto{textos.ProyectoBaseBLoteSinTiempo, textos.ProyectoBaseBLoteNoCabe, textos.ProyectoBaseBLoteMaxProyectos} {
+		if stored == t.En(idioma.ES) {
+			return t.T(ctx)
+		}
+	}
+	return stored
 }

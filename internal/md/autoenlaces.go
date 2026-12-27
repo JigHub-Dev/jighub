@@ -6,7 +6,6 @@ package md
 
 import (
 	"context"
-	"errors"
 	stdhtml "html"
 	"net/url"
 	"slices"
@@ -24,6 +23,8 @@ import (
 	"github.com/yuin/goldmark/util"
 
 	"jighub/internal/campoerr"
+	"jighub/internal/idioma"
+	"jighub/internal/textos"
 )
 
 const (
@@ -56,13 +57,13 @@ type Autolinker interface{ Autolinks() []Autolink }
 // la pinta.
 func CheckAutolink(prefix, tmpl string) error {
 	if err := checkAutolinkPrefix(prefix); err != nil {
-		return campoerr.Con(err, campoerr.Dato{Field: "prefix", Expected: "empieza por letra, sigue con letras sin tilde, números, - o _, y no acaba en número", Min: 2, Max: MaxAutolinkPrefix})
+		return campoerr.Con(err, campoerr.Dato{Field: "prefix", Expected: "empieza por letra, sigue con letras sin tilde, números, - o _, y no acaba en número", Min: 2, Max: MaxAutolinkPrefix}) // idioma: no
 	}
-	return campoerr.Con(checkAutolinkURL(tmpl), campoerr.Dato{Field: "url_template", Expected: "https:// o http:// con <num> en la ruta o los parámetros, en ASCII y sin usuario", Max: MaxAutolinkURL})
+	return campoerr.Con(checkAutolinkURL(tmpl), campoerr.Dato{Field: "url_template", Expected: "https:// o http:// con <num> en la ruta o los parámetros, en ASCII y sin usuario", Max: MaxAutolinkURL}) // idioma: no
 }
 
 func checkAutolinkPrefix(prefix string) error {
-	bad := errors.New("El prefijo lleva de 2 a 20 caracteres: letras sin tilde, números, guion o guion bajo. Empieza por una letra y no acaba en número, como JIRA-.")
+	bad := idioma.NuevoError(textos.CuentasDatosRefPrefijo)
 	if len(prefix) < 2 || len(prefix) > MaxAutolinkPrefix || !isLetter(prefix[0]) || isDigit(prefix[len(prefix)-1]) {
 		return bad
 	}
@@ -76,11 +77,11 @@ func checkAutolinkPrefix(prefix string) error {
 
 func checkAutolinkURL(tmpl string) error {
 	if len(tmpl) > MaxAutolinkURL {
-		return errors.New("La dirección pasa de 500 caracteres.")
+		return idioma.NuevoError(textos.CuentasDatosRefLarga)
 	}
 	for i := 0; i < len(tmpl); i++ {
 		if c := tmpl[i]; c <= ' ' || c >= 0x7f {
-			return errors.New("La dirección no puede llevar espacios, tildes ni otros caracteres fuera de ASCII: escríbelos codificados (%20, por ejemplo).")
+			return idioma.NuevoError(textos.CuentasDatosRefASCII)
 		}
 	}
 	rest, ok := strings.CutPrefix(tmpl, "https://")
@@ -88,31 +89,31 @@ func checkAutolinkURL(tmpl string) error {
 		rest, ok = strings.CutPrefix(tmpl, "http://")
 	}
 	if !ok {
-		return errors.New("La dirección tiene que empezar por https:// o http://.")
+		return idioma.NuevoError(textos.CuentasDatosRefEsquema)
 	}
 	if !strings.Contains(tmpl, autolinkNum) {
-		return errors.New("La dirección tiene que llevar <num> donde va el número.")
+		return idioma.NuevoError(textos.CuentasDatosRefNum)
 	}
 	authority := rest
 	if end := strings.IndexAny(rest, "/?#"); end >= 0 {
 		authority = rest[:end]
 	}
 	if strings.Contains(authority, "@") {
-		return errors.New("La dirección no puede llevar usuario ni contraseña.")
+		return idioma.NuevoError(textos.CuentasDatosRefUsuario)
 	}
 	// En el nombre del servidor no entra <num>: el número no puede elegir a qué máquina va el enlace.
 	for i := 0; i < len(authority); i++ {
 		if c := authority[i]; !isAlnum(c) && !strings.ContainsRune(".-_:[]", rune(c)) {
-			return errors.New("El nombre del servidor no es válido; <num> va en la ruta o en los parámetros, no en él.")
+			return idioma.NuevoError(textos.CuentasDatosRefServidor)
 		}
 	}
 	filled := strings.ReplaceAll(tmpl, autolinkNum, "1")
 	if strings.ContainsAny(filled, "<>\"'`\\{}|^") {
-		return errors.New("La dirección lleva caracteres que no se admiten (comillas, <, >, \\, llaves): escríbelos codificados.")
+		return idioma.NuevoError(textos.CuentasDatosRefCaracteres)
 	}
 	u, err := url.Parse(filled)
 	if err != nil || u.Hostname() == "" || u.User != nil || u.Opaque != "" {
-		return errors.New("La dirección no es válida.")
+		return idioma.NuevoError(textos.CuentasDatosRefInvalida)
 	}
 	return nil
 }

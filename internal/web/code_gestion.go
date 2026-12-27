@@ -6,7 +6,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"net/http"
 	"net/url"
@@ -17,11 +16,13 @@ import (
 	"sync"
 
 	"jighub/internal/conv"
+	"jighub/internal/idioma"
 	"jighub/internal/jigd"
 	"jighub/internal/obs"
 	"jighub/internal/proposals"
 	"jighub/internal/reglaclaves"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/tope"
 	"jighub/internal/web/vistas/vbase"
 	"jighub/internal/web/vistas/vcodigo"
@@ -165,7 +166,7 @@ func dentroDe(p, dir string) bool {
 // mayúsculas de lo que ya hay.
 func (s *Server) destinoLibre(ctx context.Context, project string, tx uint64, src, dst string) (string, error) {
 	if src != "" && dentroDe(dst, src) {
-		return fmt.Sprintf("No puedes mover «%s» dentro de sí mismo.", src), nil
+		return textos.CodigoEditarDentroDeSi.T(ctx, src), nil
 	}
 	parts := strings.Split(dst, "/")
 	dir := ""
@@ -190,20 +191,20 @@ func (s *Server) destinoLibre(ctx context.Context, project string, tx uint64, sr
 		at := path.Join(dir, seg)
 		switch {
 		case exact == nil && other != nil:
-			return fmt.Sprintf("Ya hay «%s», que solo se diferencia en las mayúsculas: en Windows y macOS chocarían. Usa exactamente ese nombre u otro distinto.", path.Join(dir, other.Name)), nil
+			return textos.CodigoEditarSoloMayus.T(ctx, path.Join(dir, other.Name)), nil
 		case exact == nil:
 			return "", nil // desde aquí la ruta no existe: se crea entera
 		case i < len(parts)-1:
 			if exact.Kind != "dir" {
-				return fmt.Sprintf("«%s» es un archivo, no una carpeta: no se puede crear nada dentro.", at), nil
+				return textos.CodigoEditarEsArchivo.T(ctx, at), nil
 			}
 			dir = at
 		case at == src:
 			return "", nil
 		case exact.Kind == "dir":
-			return fmt.Sprintf("Ya hay una carpeta llamada «%s». Elige otro nombre.", at), nil
+			return textos.CodigoEditarYaCarpeta.T(ctx, at), nil
 		default:
-			return fmt.Sprintf("Ya existe %s en el tronco. Ábrelo para editarlo o elige otra ruta.", at), nil
+			return textos.CodigoEditarYaExiste.T(ctx, at), nil
 		}
 	}
 	return "", nil
@@ -217,32 +218,37 @@ func gestionDest(raw, orig string) (string, error) {
 	return vcodigo.CheckEditPath(raw)
 }
 
-// gestionTope dice por qué la web no puede hacer esto de una vez; vacío si puede. Se enseña antes del formulario.
+// gestionTope dice por qué la web no puede hacer esto de una vez; vacío si puede. En español.
 func gestionTope(g gestionSnap, rel string, move, copyIt, direct bool, l vcodigo.UploadLimits) string {
-	maxEntries, per, verb := l.Files, 1, "eliminan"
+	return gestionTopeIn(codigoEditarES, g, rel, move, copyIt, direct, l)
+}
+
+// gestionTopeIn es gestionTope en el idioma de ctx. Se enseña antes del formulario.
+func gestionTopeIn(ctx context.Context, g gestionSnap, rel string, move, copyIt, direct bool, l vcodigo.UploadLimits) string {
+	maxEntries, per, many, heavy := l.Files, 1, textos.CodigoEditarTopeEliminar, textos.CodigoEditarPesaMover
 	maxBytes := min(l.Bytes, vcodigo.GestionMoveMax)
 	switch {
 	case copyIt:
-		verb = "duplican"
+		many, heavy = textos.CodigoEditarTopeDuplicar, textos.CodigoEditarPesaDuplicar
 	case move:
-		per, verb = 2, "mueven"
+		per, many = 2, textos.CodigoEditarTopeMover
 	}
 	switch {
 	case g.Count*per > maxEntries:
-		return fmt.Sprintf("«%s» tiene %d archivos y por la web se %s hasta %d de una vez. Hazlo por partes (una subcarpeta cada vez) o con jig.", rel, g.Count, verb, maxEntries/per)
+		return many.T(ctx, rel, g.Count, maxEntries/per)
 	case g.Link != "":
-		return fmt.Sprintf("«%s» es un enlace simbólico y la web no los mueve, duplica ni elimina. Hazlo con jig.", g.Link)
+		return textos.CodigoEditarEnlaceNoWeb.T(ctx, g.Link)
 	case move && g.Size > maxBytes:
-		how := "Hazlo con jig."
+		how := textos.CodigoEditarHazloJig
 		if g.Dir {
-			how = "Hazlo por partes o con jig."
+			how = textos.CodigoEditarHazloPartes
 		}
-		return fmt.Sprintf("«%s» pesa %s y por la web se %s hasta %d MiB de una vez. %s", rel, vbase.HumanSize(g.Size), verb, maxBytes>>20, how)
+		return heavy.T(ctx, rel, idioma.Tamano(ctx, g.Size), maxBytes>>20) + " " + how.T(ctx)
 	}
 	if !direct {
 		for _, f := range g.Files {
 			if most := int64(proposals.CurrentLimits().FileBytes); f.Size > most {
-				return fmt.Sprintf("«%s» pesa más de %d MiB y una propuesta no puede llevarlo. Pídeselo a alguien que pueda escribir en el tronco.", f.Path, most>>20)
+				return textos.CodigoEditarNoEnPropuesta.T(ctx, f.Path, most>>20)
 			}
 		}
 	}
@@ -250,11 +256,11 @@ func gestionTope(g gestionSnap, rel string, move, copyIt, direct bool, l vcodigo
 }
 
 // chmodTope dice por qué la web no puede cambiar el permiso de rel; vacío si puede. jig pide el contenido entero para cambiarlo.
-func chmodTope(g gestionSnap, rel string, direct bool, l vcodigo.UploadLimits) string {
+func chmodTope(ctx context.Context, g gestionSnap, rel string, direct bool, l vcodigo.UploadLimits) string {
 	if g.Dir {
-		return fmt.Sprintf("«%s» es una carpeta: el permiso de ejecución es de un archivo.", rel)
+		return textos.CodigoEditarPermisoCarpet.T(ctx, rel)
 	}
-	return gestionTope(g, rel, true, true, direct, l)
+	return gestionTopeIn(ctx, g, rel, true, true, direct, l)
 }
 
 // ---------- el formulario y la página ----------
@@ -278,18 +284,18 @@ func gestionPasos(g gestionSnap, rel, dest string) (out []vcodigo.GestionPaso, m
 
 // gestionKind es lo que hace cada página: su tramo de la ruta y cómo se llama en las migas.
 var gestionKind = map[string]struct {
-	Label               string `json:"-"`
+	Label               idioma.Texto `json:"-"`
 	move, copyIt, chmod bool
 }{
-	"duplicar": {Label: "Duplicar", move: true, copyIt: true},
-	"eliminar": {Label: "Eliminar"},
-	"mover":    {Label: "Renombrar o mover", move: true},
-	"permiso":  {Label: "Permiso de ejecución", chmod: true},
+	"duplicar": {Label: textos.CodigoEditarDuplicar, move: true, copyIt: true},
+	"eliminar": {Label: textos.ComunEliminar},
+	"mover":    {Label: textos.CodigoEditarRenombrarMover, move: true},
+	"permiso":  {Label: textos.CodigoEditarPermisoEjec, chmod: true},
 }
 
 func (s *Server) gestionVM(ctx context.Context, ref vbase.ProjectRef, u *store.User, kind, rel string) (vcodigo.GestionVM, error) {
 	k := gestionKind[kind]
-	label := k.Label
+	label := k.Label.T(ctx)
 	ev, err := s.editPage(ctx, ref, u, rel, label)
 	if err != nil {
 		return vcodigo.GestionVM{}, err
@@ -332,10 +338,10 @@ func (s *Server) gestionFill(ctx context.Context, ref vbase.ProjectRef, vm *vcod
 	if g.Dir {
 		vm.CancelHref = l.Tree(rel)
 	}
-	vm.Blocked = gestionTope(g, rel, vm.Move, vm.Copy, vm.Direct, vm.Limits)
+	vm.Blocked = gestionTopeIn(ctx, g, rel, vm.Move, vm.Copy, vm.Direct, vm.Limits)
 	if vm.Chmod {
 		vm.Exec = len(g.Files) == 1 && g.Files[0].Exec
-		vm.Blocked = chmodTope(g, rel, vm.Direct, vm.Limits)
+		vm.Blocked = chmodTope(ctx, g, rel, vm.Direct, vm.Limits)
 	}
 	vm.ZoneProject, vm.ZonePaths, vm.ZoneUnread = ref.Project, touched, g.TooMany
 	vm.Config = vm.Form.Dest == "jig.toml" || !vm.Copy && slices.ContainsFunc(g.Files, func(f vcodigo.GestionFile) bool { return f.Path == "jig.toml" })
@@ -356,7 +362,7 @@ func (s *Server) gestionZones(ctx context.Context, vm *vcodigo.GestionVM) {
 	vm.Zone, vm.ZoneUnsure = zones.Union(), zones.Unsure("lo que toca")
 	if vm.ZoneUnread {
 		if pol, err := s.zonePolicy(ctx, vm.ZoneProject); err != nil || pol.Enabled && len(pol.Zones) > 0 {
-			vm.ZoneUnsure = unsureZoneText("lo que toca", "la carpeta tiene demasiados archivos para mirarlos")
+			vm.ZoneUnsure = unsureZoneText(ctx, "lo que toca", "la carpeta tiene demasiados archivos para mirarlos")
 		}
 	}
 }
@@ -378,7 +384,7 @@ func copyName(rel string, dir bool) string {
 	if dir || ext == path.Base(rel) { // una carpeta, o un nombre que empieza por punto: no hay extensión que respetar
 		ext = ""
 	}
-	return strings.TrimSuffix(rel, ext) + "-copia" + ext
+	return strings.TrimSuffix(rel, ext) + "-copia" + ext // idioma: no
 }
 
 func (s *Server) gestionShow(kind string) func(http.ResponseWriter, *http.Request, vbase.ProjectRef, *store.User) {
@@ -390,11 +396,11 @@ func (s *Server) gestionShow(kind string) func(http.ResponseWriter, *http.Reques
 		ctx := r.Context()
 		rel, err := vcodigo.CheckEditPath(strings.TrimSuffix(r.PathValue("path"), "/"))
 		if err != nil {
-			s.fail(w, r, http.StatusNotFound, "Esa ruta no es válida", "La raíz del proyecto no se mueve, duplica ni elimina; elige un archivo o una carpeta.") // tampoco tiene permiso
+			s.fail(w, r, http.StatusNotFound, textos.CodigoEditarRutaNoValida.T(ctx), textos.CodigoEditarRaizNo.T(ctx)) // tampoco tiene permiso
 			return
 		}
 		if _, view := s.edicion.limiters(); !view.allow(u.ID.String()) {
-			s.fail(w, r, http.StatusTooManyRequests, "Demasiadas páginas seguidas", overRate(w, r, view, u.ID.String(), vcodigo.EditViews))
+			s.fail(w, r, http.StatusTooManyRequests, textos.CodigoEditarMuchasPaginas.T(ctx), overRate(w, r, view, u.ID.String(), vcodigo.EditViews))
 			return
 		}
 		tip, err := s.editTip(ctx, ref.Project)
@@ -408,7 +414,7 @@ func (s *Server) gestionShow(kind string) func(http.ResponseWriter, *http.Reques
 			return
 		}
 		if !g.Exists {
-			s.fail(w, r, http.StatusNotFound, "Eso no existe en la punta", "Puede que lo eliminaran o lo movieran. Mira su historia para saber dónde está ahora.")
+			s.fail(w, r, http.StatusNotFound, textos.CodigoEditarEsoNoEsta.T(ctx), textos.CodigoEditarEliminadoMov.T(ctx))
 			return
 		}
 		vm, err := s.gestionVM(ctx, ref, u, kind, rel)
@@ -438,12 +444,12 @@ func (s *Server) gestionPost(kind string) writeFn {
 		f := readGestionForm(r)
 		f.Copy, f.Chmod = copyIt, k.chmod
 		if !f.Fits() {
-			s.fail(w, r, http.StatusRequestEntityTooLarge, "El cambio es demasiado grande", "La ruta, el motivo y las notas son demasiado largos. Vuelve atrás: tu texto sigue en el formulario.")
+			s.fail(w, r, http.StatusRequestEntityTooLarge, textos.CodigoEditarCambioGrande.T(ctx), textos.CodigoEditarLargos.T(ctx))
 			return
 		}
 		rel, err := vcodigo.CheckEditPath(f.Orig)
 		if err != nil || rel != f.Orig {
-			s.fail(w, r, http.StatusBadRequest, "Falta el archivo", "El formulario no dice sobre qué archivo o carpeta es: ábrelo desde su página.")
+			s.fail(w, r, http.StatusBadRequest, textos.CodigoEditarFaltaArchivo.T(ctx), textos.CodigoEditarSinArchivo.T(ctx))
 			return
 		}
 		if !move {
@@ -463,11 +469,11 @@ func (s *Server) gestionPost(kind string) writeFn {
 		}
 		if !lim.allow(u.ID.String()) {
 			obs.CountRateLimited(obs.LimiterEdicion)
-			s.gestionRender(w, r, vm, http.StatusTooManyRequests, overRate(w, r, lim, u.ID.String(), what)+" Lo que escribiste sigue aquí.")
+			s.gestionRender(w, r, vm, http.StatusTooManyRequests, textos.CodigoEditarSigueEscrito.T(ctx, overRate(w, r, lim, u.ID.String(), what)))
 			return
 		}
 		if f.Base == 0 || f.Base > vm.Tip || len(f.Stamp) != sha256.Size*2 {
-			s.gestionRender(w, r, vm, http.StatusUnprocessableEntity, "Al formulario le falta la versión con la que abriste la página: vuelve a abrirla.")
+			s.gestionRender(w, r, vm, http.StatusUnprocessableEntity, textos.CodigoEditarFaltaVerPag.T(ctx))
 			return
 		}
 		project := ref.Project.JigdProject
@@ -477,7 +483,7 @@ func (s *Server) gestionPost(kind string) writeFn {
 			return
 		}
 		if !base.Exists || (!base.TooMany && base.Stamp() != f.Stamp) {
-			s.gestionRender(w, r, vm, http.StatusUnprocessableEntity, fmt.Sprintf("El formulario no corresponde a @%d de %s. Vuelve a abrir la página.", f.Base, rel))
+			s.gestionRender(w, r, vm, http.StatusUnprocessableEntity, textos.CodigoEditarNoCorresPag.T(ctx, f.Base, rel))
 			return
 		}
 		// Con escritura directa se parte de la punta y tiene que seguir igual; una propuesta parte del @N que se enseñó. Quien
@@ -508,9 +514,9 @@ func (s *Server) gestionPost(kind string) writeFn {
 				s.jigdFail(w, r, err)
 				return
 			}
-			why := gestionTope(cur, rel, move, copyIt, false, limits)
+			why := gestionTopeIn(ctx, cur, rel, move, copyIt, false, limits)
 			if k.chmod {
-				why = chmodTope(cur, rel, false, limits)
+				why = chmodTope(ctx, cur, rel, false, limits)
 			}
 			if why != "" {
 				s.gestionRender(w, r, vm, http.StatusUnprocessableEntity, why)
@@ -520,11 +526,11 @@ func (s *Server) gestionPost(kind string) writeFn {
 		dest := ""
 		if move {
 			if dest, err = gestionDest(f.Dest, rel); err != nil {
-				s.gestionRender(w, r, vm, http.StatusUnprocessableEntity, err.Error())
+				s.gestionRender(w, r, vm, http.StatusUnprocessableEntity, idioma.Mensaje(ctx, err))
 				return
 			}
 			if dest == rel {
-				s.gestionRender(w, r, vm, http.StatusUnprocessableEntity, "La ruta nueva es la misma que la actual: cámbiala.")
+				s.gestionRender(w, r, vm, http.StatusUnprocessableEntity, textos.CodigoEditarMismaRuta.T(ctx))
 				return
 			}
 			gone := rel // lo que deja de existir: al duplicar, nada
@@ -548,7 +554,7 @@ func (s *Server) gestionPost(kind string) writeFn {
 					err = errors.New(rule.Why(to))
 				}
 				if err != nil {
-					s.gestionRender(w, r, vm, http.StatusUnprocessableEntity, fmt.Sprintf("«%s» no puede quedar en «%s»: %s", file.Path, to, err.Error()))
+					s.gestionRender(w, r, vm, http.StatusUnprocessableEntity, textos.CodigoEditarNoQuedaEn.T(ctx, file.Path, to, idioma.Mensaje(ctx, err)))
 					return
 				}
 			}
@@ -565,7 +571,7 @@ func (s *Server) gestionPost(kind string) writeFn {
 			s.gestionRender(w, r, vm, http.StatusOK, "")
 			return
 		}
-		if msg := checkEditMotive(editForm{Motive: f.Motive, Notes: f.Notes}, !vm.Direct); msg != "" {
+		if msg := checkEditMotiveIn(ctx, editForm{Motive: f.Motive, Notes: f.Notes}, !vm.Direct); msg != "" {
 			s.gestionRender(w, r, vm, http.StatusUnprocessableEntity, msg)
 			return
 		}
@@ -588,7 +594,7 @@ func (s *Server) gestionPost(kind string) writeFn {
 				s.gestionRender(w, r, vm, http.StatusConflict, heldMessage(err))
 			case errors.As(err, &mem): // sin sitio en la memoria: el formulario vuelve con lo escrito
 				mem.SetHeader(w.Header())
-				s.gestionRender(w, r, vm, mem.Status(), mem.UserMessage()+" Lo que escribiste sigue aquí.")
+				s.gestionRender(w, r, vm, mem.Status(), textos.CodigoEditarSigueEscrito.T(ctx, mem.UserMessage()))
 			case errors.As(err, &mass):
 				vm.Mass = mass
 				s.gestionRender(w, r, vm, http.StatusConflict, "")
@@ -607,7 +613,7 @@ func (s *Server) gestionPost(kind string) writeFn {
 						}
 					}
 				}
-				if msg, status := editJigMessage(err); msg != "" {
+				if msg, status := editJigMessage(ctx, err); msg != "" {
 					s.gestionRender(w, r, vm, status, msg)
 					return
 				}
@@ -700,7 +706,8 @@ func (s *Server) gestionLand(ctx context.Context, p store.Project, u store.User,
 	ctx, cancel := jigd.Uncut(ctx) // desde aquí jig puede entrar el cambio aunque se cierre la pestaña
 	defer cancel()
 	landed, err := s.jd.Land(ctx, jigd.LandInput{Project: p.JigdProject, Base: at, IfUnchangedSince: at, Files: files, AllowMassDelete: f.Mass,
-		Task: f.What(dest, g.Dir) + " desde la web", Agent: agent, Human: human, Motive: f.Motive, Notes: editNotes(editForm{Notes: f.Notes})})
+		Task:  f.What(dest, g.Dir) + " desde la web", // idioma: no
+		Agent: agent, Human: human, Motive: f.Motive, Notes: editNotes(editForm{Notes: f.Notes})})
 	if err != nil {
 		var je *jigd.Error
 		var d struct {
@@ -713,14 +720,14 @@ func (s *Server) gestionLand(ctx context.Context, p store.Project, u store.User,
 			case "mass_delete":
 				return editOutcome{}, &vcodigo.GestionMass{Lost: d.Lost, Total: d.BaseFiles}
 			case "too_large": // un jig sin `blob_put` no recibe un binario que en base64 pasa de la petición
-				return editOutcome{}, editFail(http.StatusUnprocessableEntity, "Pesa demasiado para moverlo de una vez por la web. No se guardó nada: hazlo por partes o con jig.")
+				return editOutcome{}, &vcodigo.EditErr{Status: http.StatusUnprocessableEntity, Msg: textos.CodigoEditarPesaMoverWeb.T(ctx)}
 			}
 		}
 		return editOutcome{}, err
 	}
 	switch {
 	case landed.NothingToLand:
-		return editOutcome{}, editFail(http.StatusUnprocessableEntity, "jig dice que no hay nada que entrar: el tronco ya está así.")
+		return editOutcome{}, &vcodigo.EditErr{Status: http.StatusUnprocessableEntity, Msg: textos.CodigoEditarNadaYaAsi.T(ctx)}
 	case landed.IsPending():
 		return editOutcome{Pending: true, Approval: landed.Approval}, nil
 	}
@@ -765,7 +772,7 @@ func (s *Server) gestionPropose(ctx context.Context, p store.Project, u store.Us
 
 func (s *Server) gestionDone(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u store.User, f vcodigo.GestionForm, dest string, g gestionSnap, out editOutcome) {
 	rel := f.Orig
-	c := webChange{Action: "code.delete", What: f.What(dest, g.Dir), Flash: "edit-borrado", Back: vcodigo.ParentDir(rel),
+	c := webChange{Action: "code.delete", What: f.WhatIn(r.Context(), dest, g.Dir), Flash: "edit-borrado", Back: vcodigo.ParentDir(rel),
 		Detail: map[string]any{"path": rel, "files": g.Count}}
 	if dest != "" {
 		c.Action, c.Flash, c.Back = "code.rename", "edit-entro", vcodigo.ParentDir(dest)
@@ -795,12 +802,12 @@ func (s *Server) newFolder(w http.ResponseWriter, r *http.Request, ref vbase.Pro
 	if dir != "" {
 		clean, err := vcodigo.CheckEditPath(dir)
 		if err != nil {
-			s.fail(w, r, http.StatusNotFound, "Esa carpeta no es válida", "La ruta no puede salirse del proyecto.")
+			s.fail(w, r, http.StatusNotFound, textos.CodigoEditarCarpetaNoValida.T(ctx), textos.CodigoEditarFueraProyecto.T(ctx))
 			return
 		}
 		dir = clean
 	}
-	ev, err := s.editPage(ctx, ref, u, "", "Nueva carpeta")
+	ev, err := s.editPage(ctx, ref, u, "", textos.CodigoEditarNuevaCarpeta.T(ctx))
 	if err != nil {
 		s.jigdFail(w, r, err)
 		return
@@ -810,7 +817,7 @@ func (s *Server) newFolder(w http.ResponseWriter, r *http.Request, ref vbase.Pro
 	vm := vcodigo.NewFolderVM{Page: ev.Page, Dir: dir, Folder: strings.Trim(strings.TrimSpace(q.Get("carpeta")), "/"), File: strings.TrimSpace(q.Get("archivo")),
 		Action: ref.Base() + "/nueva-carpeta/" + vbase.EscPath(dir), CancelHref: l.Tree(dir)}
 	if dir != "" {
-		vm.Crumbs = append([]vbase.Crumb{{Label: ref.Project.Name, Href: ref.Base()}}, append(s.pathCrumbs(l, dir, true), vbase.Crumb{Label: "Nueva carpeta"})...)
+		vm.Crumbs = append([]vbase.Crumb{{Label: ref.Project.Name, Href: ref.Base()}}, append(s.pathCrumbs(l, dir, true), vbase.Crumb{Label: textos.CodigoEditarNuevaCarpeta.T(ctx)})...)
 	}
 	if !q.Has("carpeta") {
 		vm.File = "README.md"
@@ -823,10 +830,10 @@ func (s *Server) newFolder(w http.ResponseWriter, r *http.Request, ref vbase.Pro
 	}
 	switch {
 	case vm.Folder == "":
-		fail(http.StatusUnprocessableEntity, "Escribe el nombre de la carpeta.")
+		fail(http.StatusUnprocessableEntity, textos.CodigoEditarEscribeCarpet.T(ctx))
 		return
 	case vm.File == "" || strings.Contains(vm.File, "/"):
-		fail(http.StatusUnprocessableEntity, "Escribe el nombre del primer archivo, sin «/»: por ejemplo README.md.")
+		fail(http.StatusUnprocessableEntity, textos.CodigoEditarEscribePrimer.T(ctx))
 		return
 	}
 	full, err := vcodigo.CheckEditPath(path.Join(dir, vm.Folder) + "/" + vm.File)
@@ -835,7 +842,7 @@ func (s *Server) newFolder(w http.ResponseWriter, r *http.Request, ref vbase.Pro
 		err = raw
 	}
 	if err != nil {
-		fail(http.StatusUnprocessableEntity, err.Error())
+		fail(http.StatusUnprocessableEntity, idioma.Mensaje(ctx, err))
 		return
 	}
 	why, err := s.destinoLibre(ctx, ref.Project.JigdProject, ev.Tip, "", vcodigo.ParentDir(full))

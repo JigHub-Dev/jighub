@@ -22,12 +22,12 @@ import (
 
 var (
 	// ErrRechazada es una dirección que el servidor rechaza para siempre.
-	ErrRechazada = errors.New("notify: el servidor rechaza la dirección")
+	ErrRechazada = errors.New("notify: el servidor rechaza la dirección") // idioma: no (va al registro)
 	// ErrAgotada es un envío que se abandona tras fallar maxIntentos veces seguidas.
-	ErrAgotada = errors.New("notify: la dirección sigue fallando; se abandona el envío")
+	ErrAgotada = errors.New("notify: la dirección sigue fallando; se abandona el envío") // idioma: no (va al registro)
 	// ErrEspera es una dirección que falló hace poco: el envío queda pendiente.
-	ErrEspera   = errors.New("notify: la dirección falló hace poco; el envío espera")
-	errPasajero = errors.New("notify: el servidor no admite el envío por ahora")
+	ErrEspera   = errors.New("notify: la dirección falló hace poco; el envío espera") // idioma: no (va al registro)
+	errPasajero = errors.New("notify: el servidor no admite el envío por ahora")      // idioma: no (va al registro)
 )
 
 const maxIntentos = 10
@@ -68,16 +68,16 @@ func (m *Mailer) enEspera(ctx context.Context, class Class, to string) error {
 	}
 	switch gone, err := m.Q.IsMailSuppressed(ctx, strings.ToLower(to)); {
 	case err != nil:
-		return fmt.Errorf("notify: direcciones suprimidas: %w", err)
+		return fmt.Errorf("notify: direcciones suprimidas: %w", err) // idioma: no (va al registro)
 	case gone:
-		return fmt.Errorf("%w: está suprimida", ErrRechazada)
+		return fmt.Errorf("%w: está suprimida", ErrRechazada) // idioma: no (va al registro)
 	}
 	r, err := m.Q.GetMailRetry(ctx, strings.ToLower(to))
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
 		return nil
 	case err != nil:
-		return fmt.Errorf("notify: reintentos de correo: %w", err)
+		return fmt.Errorf("notify: reintentos de correo: %w", err) // idioma: no (va al registro)
 	case r.NextTry.Time.After(m.now()):
 		return ErrEspera
 	}

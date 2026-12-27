@@ -2,6 +2,7 @@ package web
 
 import (
 	"context"
+	"crypto/sha256"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -17,9 +18,12 @@ import (
 
 	"jighub/internal/codesearch"
 	"jighub/internal/highlight"
+	"jighub/internal/idioma"
+	"jighub/internal/jigd"
 	"jighub/internal/jobs"
 	"jighub/internal/store"
 	"jighub/internal/symbols"
+	"jighub/internal/textos"
 	"jighub/internal/tope"
 	"jighub/internal/web/vistas/vbase"
 	"jighub/internal/web/vistas/vcodigo"
@@ -73,15 +77,20 @@ const (
 	symbolsMemory   = 32 << 20 // leer y analizar unos pocos archivos de 1 MiB a la vez
 )
 
-var symKindLabels = map[string]string{
-	symbols.KindFunc: "función", symbols.KindMethod: "método", symbols.KindType: "tipo", symbols.KindStruct: "struct",
-	symbols.KindInterface: "interfaz", symbols.KindClass: "clase", symbols.KindEnum: "enumeración", symbols.KindTrait: "trait",
-	symbols.KindConst: "constante", symbols.KindVar: "variable", symbols.KindModule: "módulo", symbols.KindMacro: "macro", symbols.KindTempl: "plantilla",
+var symKindLabels = map[string]idioma.Texto{
+	symbols.KindFunc: textos.CodigoBuscaKindFunc, symbols.KindMethod: textos.CodigoBuscaKindMethod, symbols.KindType: textos.CodigoBuscaKindType,
+	symbols.KindStruct: textos.CodigoBuscaKindStruct, symbols.KindInterface: textos.CodigoBuscaKindInterface, symbols.KindClass: textos.CodigoBuscaKindClass,
+	symbols.KindEnum: textos.CodigoBuscaKindEnum, symbols.KindTrait: textos.CodigoBuscaKindTrait, symbols.KindConst: textos.CodigoBuscaKindConst,
+	symbols.KindVar: textos.CodigoBuscaKindVar, symbols.KindModule: textos.CodigoBuscaKindModule, symbols.KindMacro: textos.CodigoBuscaKindMacro,
+	symbols.KindTempl: textos.CodigoBuscaKindTempl,
 }
 
-func symKindLabel(k string) string {
+// symKindLabel es symKindLabelIn para quien no dice el idioma.
+func symKindLabel(k string) string { return symKindLabelIn(idioma.Con(context.Background(), "es"), k) }
+
+func symKindLabelIn(ctx context.Context, k string) string {
 	if l, ok := symKindLabels[k]; ok {
-		return l
+		return l.T(ctx)
 	}
 	return k
 }
@@ -106,11 +115,11 @@ func (s *Server) symFor(w http.ResponseWriter, r *http.Request, ref vbase.Projec
 	if raw := strings.TrimSpace(r.URL.Query().Get("en")); raw != "" && !strings.EqualFold(raw, "punta") {
 		n, ok := parseJump(raw)
 		if !ok {
-			s.fail(w, r, http.StatusBadRequest, "Eso no es un @N", "Escribe el número de un cambio, por ejemplo @35.")
+			s.fail(w, r, http.StatusBadRequest, textos.CodigoBuscaNotAnN.T(r.Context()), textos.CodigoBuscaTypeChange.T(r.Context()))
 			return symEnv{}, false
 		}
 		if n > st.Tip {
-			s.fail(w, r, http.StatusNotFound, "Ese @"+strconv.FormatUint(n, 10)+" todavía no existe", "El tronco va en @"+strconv.FormatUint(st.Tip, 10)+".")
+			s.fail(w, r, http.StatusNotFound, textos.CodigoBuscaNotYetHead.T(r.Context(), n), textos.CodigoBuscaTrunkAt.T(r.Context(), st.Tip))
 			return symEnv{}, false
 		}
 		e.tx, e.atTip = n, n == st.Tip
@@ -170,6 +179,14 @@ func (e symEnv) rows(defs []symbols.Def, here string) []vcodigo.SymRow {
 	return out
 }
 
+// symInLang pone el tipo de cada fila en el idioma de quien lee.
+func symInLang(ctx context.Context, rows []vcodigo.SymRow) []vcodigo.SymRow {
+	for i := range rows {
+		rows[i].KindLabel = symKindLabelIn(ctx, rows[i].Kind)
+	}
+	return rows
+}
+
 // ---------- definiciones ----------
 
 func (s *Server) symbolsDefs(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
@@ -183,7 +200,7 @@ func (s *Server) symbolsDefs(w http.ResponseWriter, r *http.Request, ref vbase.P
 	}
 	name := r.URL.Query().Get("nombre")
 	if !symbols.ValidName(name) {
-		s.fail(w, r, http.StatusBadRequest, "Ese nombre no es un identificador", "Los símbolos son nombres de programa: letras, dígitos y guion bajo.")
+		s.fail(w, r, http.StatusBadRequest, textos.CodigoBuscaNotIdentifier.T(r.Context()), textos.CodigoBuscaSymbolsAre.T(r.Context()))
 		return
 	}
 	here, _ := cleanPath(r.URL.Query().Get("desde"))
@@ -194,7 +211,7 @@ func (s *Server) symbolsDefs(w http.ResponseWriter, r *http.Request, ref vbase.P
 	defer stop()
 	defs, err := s.symService().Defs(fctx, ref.Project, e.tx, name, symMaxDefs+1)
 	if err != nil {
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer el índice de símbolos", err.Error())
+		s.fail(w, r, http.StatusInternalServerError, textos.CodigoBuscaCannotReadIndex.T(ctx), idioma.Mensaje(ctx, err))
 		return
 	}
 	vm := vcodigo.SymDefsVM{Name: name, Left: left, Paths: !pathsOK, At: e.tx, Base: ref.Base(), AtTip: e.atTip}
@@ -210,7 +227,7 @@ func (s *Server) symbolsDefs(w http.ResponseWriter, r *http.Request, ref vbase.P
 	dctx, cancel := symDeadline(ctx)
 	defer cancel()
 	why := s.symService().Why(dctx, ref.Project, defs)
-	vm.Rows = withUses(e.rows(defs, here), ref, u)
+	vm.Rows = withUses(symInLang(ctx, e.rows(defs, here)), ref, u)
 	for i := range vm.Rows {
 		if why[i] != nil {
 			vm.Rows[i].Why = e.why(*why[i])
@@ -245,7 +262,7 @@ func (s *Server) symbolsRefs(w http.ResponseWriter, r *http.Request, ref vbase.P
 	}
 	name := r.URL.Query().Get("nombre")
 	if !symbols.ValidName(name) {
-		s.fail(w, r, http.StatusBadRequest, "Ese nombre no es un identificador", "Los símbolos son nombres de programa: letras, dígitos y guion bajo.")
+		s.fail(w, r, http.StatusBadRequest, textos.CodigoBuscaNotIdentifier.T(r.Context()), textos.CodigoBuscaSymbolsAre.T(r.Context()))
 		return
 	}
 	here, _ := cleanPath(r.URL.Query().Get("desde"))
@@ -284,7 +301,7 @@ func (s *Server) symRefs(ctx context.Context, e symEnv, name, here, near string)
 	refs, err := svc.References(dctx, p, e.tx, name, near, symbols.RefLimits{Files: symMaxRefFiles, PerFile: symMaxPerFile, Total: symMaxRefTotal},
 		usosGuardados{s: s, ctx: ctx, key: "symocc:" + s.llave(ctx, p), name: name})
 	if err != nil {
-		vm.Err = "No pudimos leer el índice de referencias."
+		vm.Err = textos.CodigoBuscaCannotReadRefs.T(ctx)
 		return vm
 	}
 	vm.Total, vm.MoreFiles, vm.Capped = refs.Total, refs.MoreFiles, refs.Capped
@@ -294,7 +311,7 @@ func (s *Server) symRefs(ctx context.Context, e symEnv, name, here, near string)
 	}
 	changes, err := svc.Changes(ctx, p, txs)
 	if err != nil {
-		slog.WarnContext(ctx, "símbolos: usos sin su último cambio", "error", err)
+		slog.WarnContext(ctx, "símbolos: usos sin su último cambio", "error", err) // idioma: no
 	}
 	for _, f := range refs.Files {
 		fv := vcodigo.SymRefFileVM{Path: f.Path, Href: e.links.PermaFile(f.Path), Count: f.Count, More: f.More}
@@ -312,7 +329,7 @@ func (s *Server) symRefs(ctx context.Context, e symEnv, name, here, near string)
 	}
 	s.finishRefWhys(ctx, p.ID, vm.Files)
 	if refs.Failed && len(vm.Files) == 0 {
-		vm.Err = "No pudimos leer los archivos donde aparece. Vuelve a cargar en unos segundos."
+		vm.Err = textos.CodigoBuscaCannotReadSeen.T(ctx)
 	}
 	return vm
 }
@@ -425,7 +442,7 @@ func (s *Server) symbolsNames(w http.ResponseWriter, r *http.Request, ref vbase.
 	s.kickSymbols(ctx, p, e.tx)
 	known, err := s.symService().Known(ctx, p, e.tx, names)
 	if err != nil {
-		s.writeJSON(w, http.StatusBadGateway, map[string]string{"error": "No pudimos leer el índice de símbolos."})
+		s.writeJSON(w, http.StatusBadGateway, map[string]string{"error": textos.CodigoBuscaCannotReadIndexDot.T(ctx)})
 		return
 	}
 	for _, n := range names {
@@ -471,13 +488,13 @@ func (s *Server) symbolsOutline(w http.ResponseWriter, r *http.Request, ref vbas
 	}
 	p := ref.Project
 	if !s.ensurePaths(ctx, p, rf.Tx) { // con el índice atrasado saldría el esquema de una versión anterior
-		vm.Err = "El índice de rutas todavía no llega a este @N. Prueba de nuevo en unos segundos."
+		vm.Err = textos.CodigoBuscaPathsNotYet.T(ctx)
 		s.render(w, r, http.StatusOK, vcodigo.SymOutlineFragment(vm))
 		return
 	}
 	lt, err := s.q.LatestTouch(ctx, store.LatestTouchParams{ProjectID: p.ID, Path: rel, Tx: int64(rf.Tx)})
 	if err != nil || lt.Op == "delete" {
-		vm.Err = "Ese archivo no existe en este @N."
+		vm.Err = textos.CodigoBuscaNoSuchFile.T(ctx)
 		s.render(w, r, http.StatusOK, vcodigo.SymOutlineFragment(vm))
 		return
 	}
@@ -489,14 +506,14 @@ func (s *Server) symbolsOutline(w http.ResponseWriter, r *http.Request, ref vbas
 		}
 	}
 	if err != nil {
-		vm.Err = "No pudimos leer los símbolos de este archivo."
+		vm.Err = textos.CodigoBuscaCannotReadFileSyms.T(ctx)
 		s.render(w, r, http.StatusOK, vcodigo.SymOutlineFragment(vm))
 		return
 	}
 	vm.Skip = fs.Skip
 	vm.Imports = s.outlineImports(ctx, p, vbase.CodeLinks{Base: ref.Base(), Tx: rf.Tx}, rel)
 	for _, sy := range fs.Symbols {
-		vm.Rows = append(vm.Rows, vcodigo.SymOutlineRow{Name: sy.Name, Kind: sy.Kind, KindLabel: symKindLabel(sy.Kind), Line: sy.Line, Scope: sy.Scope, Sig: sy.Sig,
+		vm.Rows = append(vm.Rows, vcodigo.SymOutlineRow{Name: sy.Name, Kind: sy.Kind, KindLabel: symKindLabelIn(ctx, sy.Kind), Line: sy.Line, Scope: sy.Scope, Sig: sy.Sig,
 			CallsURL: symCallsURL(ref.Base(), "", rf.Tx, sy.Name, sy.Kind, rel, sy.Line)})
 	}
 	s.render(w, r, http.StatusOK, vcodigo.SymOutlineFragment(vm))
@@ -514,7 +531,7 @@ func (s *Server) symbolsPage(w http.ResponseWriter, r *http.Request, ref vbase.P
 	if !ok {
 		return
 	}
-	pg, err := s.projectPage(ctx, ref, u, "codigo", "Símbolos", vbase.Crumb{Label: "Símbolos"})
+	pg, err := s.projectPage(ctx, ref, u, "codigo", textos.CodigoBuscaSymbols.T(ctx), vbase.Crumb{Label: textos.CodigoBuscaSymbols.T(ctx)})
 	if err != nil {
 		s.jigdFail(w, r, err)
 		return
@@ -528,7 +545,7 @@ func (s *Server) symbolsPage(w http.ResponseWriter, r *http.Request, ref vbase.P
 	kind, lang := q.Get("tipo"), q.Get("lenguaje")
 	var kinds, langs []string
 	for _, k := range symbols.Kinds {
-		vm.Kinds = append(vm.Kinds, vcodigo.SymOpt{Value: k, Label: symKindLabel(k), On: k == kind})
+		vm.Kinds = append(vm.Kinds, vcodigo.SymOpt{Value: k, Label: symKindLabelIn(ctx, k), On: k == kind})
 		if k == kind {
 			kinds = []string{k}
 		}
@@ -562,13 +579,13 @@ func (s *Server) symbolsPage(w http.ResponseWriter, r *http.Request, ref vbase.P
 		defer cancel()
 		defs, err := svc.Search(dctx, ref.Project, e.tx, symbols.Query{Text: text, Contains: vm.Contains, Kinds: kinds, Langs: langs, Limit: symSearchLimit + 1})
 		if err != nil {
-			s.fail(w, r, http.StatusInternalServerError, "No pudimos buscar símbolos", err.Error())
+			s.fail(w, r, http.StatusInternalServerError, textos.CodigoBuscaCannotSearchSyms.T(ctx), idioma.Mensaje(ctx, err))
 			return
 		}
 		if len(defs) > symSearchLimit {
 			vm.More, defs = true, defs[:symSearchLimit]
 		}
-		vm.Rows = withUses(e.rows(defs, ""), ref, u)
+		vm.Rows = withUses(symInLang(ctx, e.rows(defs, "")), ref, u)
 		for _, d := range defs {
 			if strings.EqualFold(d.Name, text) && (vm.Exact == "" || d.Name == text) {
 				vm.Exact = d.Name
@@ -579,9 +596,9 @@ func (s *Server) symbolsPage(w http.ResponseWriter, r *http.Request, ref vbase.P
 			vm.Refs = &refs
 		}
 	}
-	vm.Title = "Símbolos · " + ref.Project.Name
+	vm.Title = textos.CodigoBuscaSymbols.T(ctx) + " · " + ref.Project.Name
 	if text != "" {
-		vm.Title = text + " · Símbolos · " + ref.Project.Name
+		vm.Title = text + " · " + textos.CodigoBuscaSymbols.T(ctx) + " · " + ref.Project.Name
 	}
 	s.render(w, r, http.StatusOK, vcodigo.SymbolsPageView(vm))
 }
@@ -601,9 +618,9 @@ func (s *Server) paletteSymbols(ctx context.Context, ref vbase.ProjectRef, st vb
 	l := vbase.CodeLinks{Base: ref.Base(), Tx: st.Tip}
 	var items []PaletteItem
 	for _, d := range defs {
-		sub := symKindLabel(d.Kind) + " · " + path.Base(d.Path) + ":" + strconv.Itoa(d.Line)
+		sub := symKindLabelIn(ctx, d.Kind) + " · " + path.Base(d.Path) + ":" + strconv.Itoa(d.Line)
 		if d.Scope != "" {
-			sub = symKindLabel(d.Kind) + " de " + d.Scope + " · " + path.Base(d.Path) + ":" + strconv.Itoa(d.Line)
+			sub = textos.CodigoBuscaKindInScope.T(ctx, symKindLabelIn(ctx, d.Kind), d.Scope) + " · " + path.Base(d.Path) + ":" + strconv.Itoa(d.Line)
 		}
 		items = append(items, PaletteItem{T: d.Name, S: sub, H: l.PermaFile(d.Path) + "#L" + strconv.Itoa(d.Line), I: "code", M: true})
 	}
@@ -636,6 +653,19 @@ func scopeLines(syms []symbols.Symbol) string {
 		out = strconv.AppendInt(out, int64(n), 10)
 	}
 	return string(out)
+}
+
+// knownNames es svc.Known guardado cuando el índice de ese @N está entero: las definiciones de un nombre en @N ya no cambian.
+// Quien llama ya comprobó el permiso de esta petición.
+func (s *Server) knownNames(ctx context.Context, p store.Project, vm *vbase.FileVM, svc *symbols.Service, names []string) (map[string]bool, error) {
+	load := func() (map[string]bool, error) { return svc.Known(ctx, p, vm.Ref.Tx, names) }
+	if vm.SymsPending {
+		return load()
+	}
+	// La clave son los nombres que se preguntan, no el archivo: quien lee con las claves tapadas pregunta por otros.
+	sum := sha256.Sum256([]byte(strings.Join(names, "\x00")))
+	key := "nombres:" + jigd.ProjectKey(p.ID, p.JigdProject, p.JigdCreatedMs) + ":" + strconv.FormatUint(vm.Ref.Tx, 10) + ":" + string(sum[:])
+	return memo(s.cache, key, forever, load)
 }
 
 // linkSymbols marca en el código resaltado los nombres que tienen definición en el proyecto, para poder hacer clic en ellos.
@@ -671,7 +701,7 @@ func (s *Server) linkSymbols(ctx context.Context, p store.Project, vm *vbase.Fil
 	left, pathsOK := s.symEnsure(cctx, p, vm.Ref.Tx, 0)
 	cancel()
 	vm.SymsPending = left > 0 || !pathsOK
-	known, err := svc.Known(ctx, p, vm.Ref.Tx, names)
+	known, err := s.knownNames(ctx, p, vm, svc, names)
 	if err != nil {
 		s.kickSymbols(ctx, p, vm.Ref.Tx)
 		return lines

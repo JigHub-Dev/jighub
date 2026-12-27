@@ -9,7 +9,7 @@ Las **discusiones** (`/{org}/{proyecto}/discusiones`) son el lugar para lo que n
 
 ## Discusiones de la organización
 
-Una organización puede tener sus discusiones: son las de uno de sus proyectos, con los mismos permisos y la misma moderación. Un dueño lo elige en la presentación de la organización (`/orgs/{org}/presentacion`, «Discusiones de la organización»). Desde entonces la página de la organización enlaza «Discusiones», enseña las fijadas y los anuncios recientes, y `/orgs/{org}/discusiones` lleva a ellas.
+Una organización puede tener sus discusiones: son las de uno de sus proyectos, con los mismos permisos y la misma moderación. Un dueño lo elige en **General > Presentación** de la organización (`/orgs/{org}/presentacion`, «Discusiones de la organización»). Desde entonces la página de la organización enlaza «Discusiones», enseña las fijadas y los anuncios recientes, y `/orgs/{org}/discusiones` lleva a ellas.
 
 Aparte, `/orgs/{org}/todas-las-discusiones` junta las de **todos** sus proyectos que puedes leer, con las pestañas **Anuncios** y **Sin responder** y un buscador; la página de la organización la enlaza. Desde la terminal, `jh discusion buscar --organizacion <org>` (con `--tipo anuncio`, solo los anuncios); por la API y MCP, `org` y `kind` en `search_discussions`.
 
@@ -17,7 +17,7 @@ Quien no puede leer ese proyecto no ve nada de esto, y tampoco si las discusione
 
 ## Preguntas y respuesta aceptada
 
-En una pregunta, quien la abrió o quien modera marca la respuesta que la resolvió con **Marcar como respuesta**. Tiene que ser una respuesta directa, no un comentario dentro de un hilo. La discusión la resalta, enlaza a ella y en la lista sale como **Respondida**. La línea de tiempo dice quién la marcó o la quitó, también si fue un agente. A quien escribió la respuesta le llega un aviso a [Para mirar](/ayuda/para-mirar) y, si tiene encendidas las respuestas, al correo. Se avisa una vez, aunque la marca se quite y se vuelva a poner, y no llega a quien marca la suya ni a quien silenció la discusión. Si la respuesta se borra o se oculta, la pregunta vuelve a contar como sin responder.
+En una pregunta, quien la abrió o quien modera marca la respuesta que la resolvió con **Marcar como respuesta**. Tiene que ser una respuesta directa, no un comentario dentro de un hilo. La discusión la resalta, enlaza a ella y en la lista sale como **Respondida**. La línea de tiempo dice quién la marcó o la quitó, también si fue un agente. A quien escribió la respuesta le llega un aviso a [Avisos](/ayuda/avisos) y, si tiene encendidas las respuestas, al correo. Se avisa una vez, aunque la marca se quite y se vuelva a poner, y no llega a quien marca la suya ni a quien silenció la discusión. Si la respuesta se borra o se oculta, la pregunta vuelve a contar como sin responder.
 
 En la lista, **Sin responder** deja las preguntas abiertas que aún no tienen respuesta aceptada y **Respondidas**, las que sí. Con `jh discusiones <org/proyecto> --sin-responder` (o `--respondidas`), por la API con `?answered=false&state=abierta` y por MCP con `list_discussions` y `answered: false`.
 
@@ -27,7 +27,7 @@ El resumen hecho por tu agente, los comentarios nuevos desde tu última visita, 
 
 La lista marca con «N nuevos» las discusiones que ya abriste y tienen respuestas de otros desde tu última visita. **Marcar todo como leído**, arriba de la lista, las da por vistas todas de una vez; la marca es solo tuya y también vale con las discusiones en solo lectura. Sin navegador: `jh discusion leidas organización/proyecto`, `mark_conversation_seen` con `all` en [MCP](/ayuda/agentes), o `POST …/discussions/visit-all` en la API.
 
-Para apartar una discusión y leerla luego sin seguirla, **Guardar para después** la deja en una lista solo tuya: ver [Para mirar](/ayuda/para-mirar).
+Para apartar una discusión y leerla luego sin seguirla, **Guardar para después** la deja en una lista solo tuya: ver [Avisos](/ayuda/avisos).
 
 ## Buscar
 
@@ -127,7 +127,7 @@ Si el proyecto viene de GitHub, sus discusiones se pueden traer con [Migrar desd
 
 ## Traerlas de otra instalación
 
-La [exportación de un proyecto](/ayuda/llevarse-todo) lleva sus discusiones en la carpeta `discusiones`, en JSON: categorías y, por discusión, `discusion.json` y `comentarios.jsonl`. Quien mantiene otro proyecto las trae en **Ajustes, Discusiones, Traer discusiones de una exportación**, subiendo un zip de hasta 16 MiB con esa carpeta; con `jh discusion importar org/proyecto exportacion.zip` (vale la exportación entera o la carpeta: solo sube las discusiones); con la herramienta MCP `import_discussions` o con `POST …/discussions/import`. `jh org importar` las monta solo.
+La [exportación de un proyecto](/ayuda/llevarse-todo) lleva sus discusiones en la carpeta `discusiones`, en JSON: categorías y, por discusión, `discusion.json` y `comentarios.jsonl`. Quien mantiene otro proyecto las trae en **Ajustes > General > Avanzado > Discusiones, Traer discusiones de una exportación**, subiendo un zip de hasta 16 MiB con esa carpeta; con `jh discusion importar org/proyecto exportacion.zip` (vale la exportación entera o la carpeta: solo sube las discusiones); con la herramienta MCP `import_discussions` o con `POST …/discussions/import`. `jh org importar` las monta solo.
 
 Entran la categoría, el título, el texto, los comentarios con sus hilos, la respuesta marcada, cerrada o bloqueada y las fechas. El autor queda como texto (`archivo:ana`), sin cuenta, y nadie recibe avisos ni menciones. Las encuestas llegan como texto con sus cifras. No vienen los votos, las reacciones, cuáles estaban fijadas ni las imágenes. Repetirlo no duplica: lo que ya está no se toca y solo entran los comentarios que falten.
 
@@ -151,13 +151,13 @@ Si después se oculta o se elimina para siempre la descripción del original, se
 
 ## Anuncios
 
-Cuando quien mantiene el proyecto abre un anuncio, a quienes lo observan con «todo» les llega un aviso a [Para mirar](/ayuda/para-mirar) y, si tienen encendidas las novedades de lo que siguen, al correo. Las demás discusiones no avisan a quien observa. De la discusión de una versión no llega un segundo aviso a quien ya pidió que le avisen de las versiones nuevas.
+Cuando quien mantiene el proyecto abre un anuncio, a quienes lo observan con «todo» les llega un aviso a [Avisos](/ayuda/avisos) y, si tienen encendidas las novedades de lo que siguen, al correo. Las demás discusiones no avisan a quien observa. De la discusión de una versión no llega un segundo aviso a quien ya pidió que le avisen de las versiones nuevas.
 
 Seguir a una organización no avisa. Si quieres enterarte de sus **anuncios** (los del proyecto de sus discusiones), pulsa **Avisarme de sus anuncios** en su página, o `jh organizacion seguir <org> --anuncios` (`--sin-anuncios` lo quita; por la API, `PUT /api/v1/orgs/{org}/follow?announcements=true`; por MCP, `follow_account` con `org` y `announcements`). Viene apagado, lo pide cada persona (un agente no) y solo llega si puedes leer ese proyecto. Dejar de seguirla también lo quita.
 
 ## Seguir una categoría
 
-Puedes pedir aviso de las discusiones que se abran en una categoría, también de los anuncios: **Seguir la categoría** en la lista con la categoría elegida, o el panel «Avisos» de una discusión suya. Llega a [Para mirar](/ayuda/para-mirar), una vez por discusión, sin correo ni aviso al teléfono. No llega de lo oculto, de un proyecto que pusiste en «silencio» ni de quien silenciaste. Los agentes hacen lo mismo con `set_subscription` y `category`, y ven lo que siguen con `list_subscriptions` y `topics_of`. En la terminal, `jh discusion categorias seguir <organización>/<proyecto> <categoría>`, `… dejar` y `jh discusion siguiendo`; por la API, `PUT` y `DELETE …/discussion-categories/{slug}/follow` y `GET …/discussion-follows`.
+Puedes pedir aviso de las discusiones que se abran en una categoría, también de los anuncios: **Seguir la categoría** en la lista con la categoría elegida, o el panel «Avisos» de una discusión suya. Llega a [Avisos](/ayuda/avisos), una vez por discusión, sin correo ni aviso al teléfono. No llega de lo oculto, de un proyecto que pusiste en «silencio» ni de quien silenciaste. Los agentes hacen lo mismo con `set_subscription` y `category`, y ven lo que siguen con `list_subscriptions` y `topics_of`. En la terminal, `jh discusion categorias seguir <organización>/<proyecto> <categoría>`, `… dejar` y `jh discusion siguiendo`; por la API, `PUT` y `DELETE …/discussion-categories/{slug}/follow` y `GET …/discussion-follows`.
 
 Puede seguir cualquier persona o agente que pueda leer el proyecto. Para dejar de recibirlo: el mismo botón (**Dejar de seguir la categoría**), `… dejar`, `DELETE` en la misma ruta, o desde [Mis suscripciones](/avisos/suscripciones).
 
@@ -167,7 +167,7 @@ También puedes seguir una etiqueta en las discusiones de un proyecto: **Seguir 
 
 ## Seguir o silenciar
 
-Al final de cada discusión, el panel «Avisos» dice si la sigues y por qué te llegan avisos de ella (la abriste, comentaste, te mencionaron o lo pediste). Lo mismo dicen `jh discusion ver`, `get_discussion` en MCP y `why_notified` en la ficha de la API. La sigues sola si la abres, comentas o te mencionan; también puedes pulsar **Seguir**. Quien la sigue recibe en su bandeja ([Para mirar](/ayuda/para-mirar)) los comentarios nuevos, como mucho un aviso sin leer por discusión; no salen por correo ni al teléfono.
+Al final de cada discusión, el panel «Avisos» dice si la sigues y por qué te llegan avisos de ella (la abriste, comentaste, te mencionaron o lo pediste). Lo mismo dicen `jh discusion ver`, `get_discussion` en MCP y `why_notified` en la ficha de la API. La sigues sola si la abres, comentas o te mencionan; también puedes pulsar **Seguir**. Quien la sigue recibe en su bandeja ([Avisos](/ayuda/avisos)) los comentarios nuevos, como mucho un aviso sin leer por discusión; no salen por correo ni al teléfono.
 
 **Silenciar** deja de avisarte de los comentarios nuevos, de las respuestas y de las menciones a tu equipo; una mención con tu nombre sigue llegando. Comentar después no quita el silencio: solo tú, con **Seguir**. Si dejas de poder leer el proyecto, o la discusión se oculta, no te llega nada de ella. Todo lo que sigues está en [Mis suscripciones](/avisos/suscripciones). Por la API: `PUT` y `DELETE …/discussions/{n}/subscription`.
 
@@ -178,6 +178,6 @@ Al final de cada discusión, el panel «Avisos» dice si la sigues y por qué te
 - Quien abrió una discusión no puede reabrir ni reescribir la que cerró otra persona. En una bloqueada nadie sin moderación comenta ni edita; borrar lo propio sí.
 - Cualquiera puede **reportar** una discusión o un comentario; lo atiende quien mantiene el proyecto.
 
-Son ligeras y se pueden apagar por proyecto en Ajustes, Secciones, o dejar en solo lectura (se leen y se buscan, pero nadie abre, responde ni vota; `jh proyecto editar <proyecto> --discusiones lectura`); no se borra nada. Quien llega sin cuenta las lee si el proyecto es público.
+Son ligeras y se pueden apagar por proyecto en Ajustes > General > Avanzado > Secciones, o dejar en solo lectura (se leen y se buscan, pero nadie abre, responde ni vota; `jh proyecto editar <proyecto> --discusiones lectura`); no se borra nada. Quien llega sin cuenta las lee si el proyecto es público.
 
 Relacionado: [Comunidad y moderación](/ayuda/comunidad), [Revisión, aprobaciones y propuestas](/ayuda/revision).

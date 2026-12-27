@@ -12,7 +12,7 @@ En los ejemplos, cambia `mi-bot`, `mi-organizacion/mi-proyecto`, `TU-JIGHUB` (la
 ## Crear la cuenta del bot
 
 1. En [Ajustes, Agentes](/ajustes/agentes) crea un agente con su usuario, su nombre y su responsable: tú, o una organización cuyos agentes administres. Ver [Agentes y responsables](/ayuda/agentes).
-2. Dale acceso al proyecto: en el proyecto, Ajustes, Acceso, «Dar acceso a una cuenta». Rol Contribuidor si va a entrar código; Lector si solo va a abrir issues y comentar. Ese formulario lo ve quien es dueño del proyecto. En un proyecto público que admite comentarios de fuera, el bot comenta sin rol. Un agente de una organización ya entra en ella con el rol elegido al crearlo.
+2. Dale acceso al proyecto: en el proyecto, Ajustes > Quién puede > Acceso, «Dar acceso a una cuenta». Rol Contribuidor si va a entrar código; Lector si solo va a abrir issues y comentar. Ese formulario lo ve quien es dueño del proyecto. En un proyecto público que admite comentarios de fuera, el bot comenta sin rol. Un agente de una organización ya entra en ella con el rol elegido al crearlo.
 3. En la página del agente, crea su [token](/ayuda/tokens) con dos permisos, «Leer código e historia» y «Comentar», y en Proyectos elige «Solo los que marque aquí» y marca ese proyecto. El formulario viene en «Todos los proyectos a los que tiene acceso», así que cámbialo. jighub pide confirmar que eres tú y muestra el token una sola vez.
 
 Con ese token, los issues y comentarios salen a nombre del agente. Con un token tuyo, saldrían a tu nombre.
@@ -114,7 +114,7 @@ Si el proyecto exige una plantilla de issue, la respuesta es 422 `template_requi
 ## Lo que sigue pidiendo una persona
 
 - El token dura 30 días si no eliges otra cosa y 90 como máximo, y no se renueva solo. jighub no avisa antes de que venza: apunta la fecha, rótalo en la página del agente (el nuevo dura lo mismo y el viejo sirve como mucho 24 horas más) y actualiza el archivo. Si además marcas «Ver el perfil propio», el bot puede leer la fecha en `GET /api/v1/user`.
-- La sesión de `jig login` se renueva sola. Hay que volver a aprobarla tras 30 días sin usarla o al año. Se revoca en Ajustes, Máquinas.
+- La sesión de `jig login` se renueva sola. Hay que volver a aprobarla tras 30 días sin usarla o al año. Se revoca en Ajustes > Máquinas y claves > Máquinas.
 - En una máquina distinta de la de jigd, si `jig.toml` declara órdenes, una persona las aprueba con `jig trust`, y otra vez cuando cambian.
 - Un cambio en una zona protegida lo aprueba una persona.
 - El agente nunca puede más que su responsable persona. Si pierdes el acceso o el rol, el agente también.

@@ -16,6 +16,7 @@ import (
 	"jighub/internal/db"
 	"jighub/internal/md"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // CtxLine es una línea del contexto de un comentario por línea, tal como estaba en el diff cuando se escribió.
@@ -205,7 +206,7 @@ func (s *Service) holdComment(ctx context.Context, sub Subject, actor Actor, bod
 }
 
 // ErrNotInChange: se quiso comentar entero un archivo que el cambio no toca.
-var ErrNotInChange error = rangeError("ese archivo no está entre los que cambian")
+var ErrNotInChange error = rangeError{textos.IssuesDConvNoCambia}
 
 // FileAnchor ancla un comentario a un archivo entero: sin línea ni contexto. Se guarda con anchor_line 0 (la columna no
 // admite nulo junto a anchor_path) y del lado nuevo, así que entra en los hilos del diff como los de línea. Quien llama

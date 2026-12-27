@@ -50,7 +50,7 @@ func key(n store.Notification) string { return "a" + strconv.FormatInt(n.ID, 10)
 
 func (b *bandeja) page(t *testing.T, query string) string {
 	t.Helper()
-	return body(b.e.get(t, "/para-mirar"+query))
+	return body(b.e.get(t, "/avisos"+query))
 }
 
 func (b *bandeja) badge(t *testing.T) int64 {
@@ -72,7 +72,7 @@ func TestInboxFiltersByTypeAndProjectKeepTheURLAndShowCounters(t *testing.T) {
 			t.Errorf("sin filtros falta %q", want)
 		}
 	}
-	if !strings.Contains(all, `href="/para-mirar?tipo=aprobacion"`) {
+	if !strings.Contains(all, `href="/avisos?tipo=aprobacion"`) {
 		t.Error("las pestañas llevan el tipo en la URL")
 	}
 	tipo := b.page(t, "?tipo=aprobacion")
@@ -83,16 +83,16 @@ func TestInboxFiltersByTypeAndProjectKeepTheURLAndShowCounters(t *testing.T) {
 	if strings.Contains(proy, "A3 espera aprobación") || !strings.Contains(proy, "A9 espera") {
 		t.Errorf("?proyecto=equipo/acuario deja solo lo de ese proyecto")
 	}
-	if !strings.Contains(proy, `href="/para-mirar?proyecto=equipo%2Facuario&amp;tipo=parado"`) && !strings.Contains(proy, `href="/para-mirar?proyecto=equipo%2Facuario&tipo=parado"`) {
+	if !strings.Contains(proy, `href="/avisos?proyecto=equipo%2Facuario&amp;tipo=parado"`) && !strings.Contains(proy, `href="/avisos?proyecto=equipo%2Facuario&tipo=parado"`) {
 		t.Error("cambiar de pestaña conserva el proyecto")
 	}
 	if !strings.Contains(proy, `name="tipo" value="aprobacion"`) || !strings.Contains(proy, `name="proyecto" value="equipo/acuario"`) {
 		t.Error("las acciones de la vista previa llevan los filtros para volver a la misma lista")
 	}
-	if !strings.Contains(proy, "Marcar lo mostrado como hecho") {
+	if !strings.Contains(proy, "Marcar lo filtrado como hecho") {
 		t.Error("con filtro, el botón dice que cierra solo lo mostrado")
 	}
-	if !strings.Contains(proy, "/para-mirar/vivo?") || !strings.Contains(proy, "proyecto=equipo%2Facuario") || !strings.Contains(proy[strings.Index(proy, "/para-mirar/vivo?"):][:120], "tipo=aprobacion") {
+	if !strings.Contains(proy, "/avisos/vivo?") || !strings.Contains(proy, "proyecto=equipo%2Facuario") || !strings.Contains(proy[strings.Index(proy, "/avisos/vivo?"):][:120], "tipo=aprobacion") {
 		t.Errorf("el sondeo conserva los filtros")
 	}
 	if none := b.page(t, "?tipo=reversion"); !strings.Contains(none, "Nada con estos filtros") {
@@ -103,7 +103,7 @@ func TestInboxFiltersByTypeAndProjectKeepTheURLAndShowCounters(t *testing.T) {
 		t.Error("filtros inválidos se ignoran")
 	}
 	// «Marcar lo mostrado» cierra solo el filtro.
-	if w := post(t, b.e, "/para-mirar/todo-hecho", "tipo=aprobacion&proyecto=equipo/acuario"); w.Code != 303 || w.Header().Get("Location") != "/para-mirar?proyecto=equipo%2Facuario&tipo=aprobacion" {
+	if w := post(t, b.e, "/avisos/todo-hecho", "tipo=aprobacion&proyecto=equipo/acuario"); w.Code != 303 || w.Header().Get("Location") != "/avisos?proyecto=equipo%2Facuario&tipo=aprobacion" {
 		t.Fatalf("todo-hecho: %d %q", w.Code, w.Header().Get("Location"))
 	}
 	open, _ := b.e.q.ListInbox(b.ctx, store.ListInboxParams{UserID: b.u.ID, MaxFilas: 50})
@@ -124,7 +124,7 @@ func TestInboxSnoozeHidesFromListAndCounterUntilItReturns(t *testing.T) {
 	if b.badge(t) != 2 {
 		t.Fatal("dos avisos nuevos")
 	}
-	if w := post(t, b.e, "/para-mirar/"+key(n)+"/posponer", "hasta=manana&tipo=aprobacion"); w.Code != 303 || w.Header().Get("Location") != "/para-mirar?tipo=aprobacion" {
+	if w := post(t, b.e, "/avisos/"+key(n)+"/posponer", "hasta=manana&tipo=aprobacion"); w.Code != 303 || w.Header().Get("Location") != "/avisos?tipo=aprobacion" {
 		t.Fatalf("posponer: %d %q", w.Code, w.Header().Get("Location"))
 	}
 	if b.badge(t) != 1 {
@@ -142,7 +142,7 @@ func TestInboxSnoozeHidesFromListAndCounterUntilItReturns(t *testing.T) {
 		t.Error("lo demás sigue en la lista")
 	}
 	// Una opción inventada no pospone nada.
-	if w := post(t, b.e, "/para-mirar/"+key(keep)+"/posponer", "hasta=nunca"); w.Code != 303 || b.badge(t) != 1 {
+	if w := post(t, b.e, "/avisos/"+key(keep)+"/posponer", "hasta=nunca"); w.Code != 303 || b.badge(t) != 1 {
 		t.Error("la opción desconocida se ignora")
 	}
 	// Cumplida la hora, vuelve solo a la lista y al contador.
@@ -161,7 +161,7 @@ func TestInboxSnoozeHidesFromListAndCounterUntilItReturns(t *testing.T) {
 	if !strings.Contains(b.page(t, "?n="+key(n)), "Volver ahora") {
 		t.Error("un aviso pospuesto ofrece «Volver ahora»")
 	}
-	post(t, b.e, "/para-mirar/"+key(n)+"/despertar", "")
+	post(t, b.e, "/avisos/"+key(n)+"/despertar", "")
 	if b.badge(t) != 2 || strings.Contains(b.page(t, "?n=-"), "Pospuestos") {
 		t.Error("«Volver ahora» lo devuelve")
 	}
@@ -171,13 +171,13 @@ func TestInboxSaveSurvivesMarkAllDoneAndUnreadSticks(t *testing.T) {
 	b := newBandeja(t)
 	saved := b.add(t, b.p, "incidente", "Incidente guardado")
 	plain := b.add(t, b.p, "aprobacion", "A3 espera aprobación")
-	if w := post(t, b.e, "/para-mirar/"+key(saved)+"/guardar", "guardar=1"); w.Code != 303 || w.Header().Get("Location") != "/para-mirar?n="+key(saved) {
+	if w := post(t, b.e, "/avisos/"+key(saved)+"/guardar", "guardar=1"); w.Code != 303 || w.Header().Get("Location") != "/avisos?n="+key(saved) {
 		t.Fatalf("guardar: %d %q", w.Code, w.Header().Get("Location"))
 	}
 	if page := b.page(t, "?n="+key(saved)); !strings.Contains(page, "Guardado") || !strings.Contains(page, `aria-pressed="true"`) {
 		t.Error("lo guardado se marca con icono y texto")
 	}
-	if w := post(t, b.e, "/para-mirar/todo-hecho", ""); w.Code != 303 {
+	if w := post(t, b.e, "/avisos/todo-hecho", ""); w.Code != 303 {
 		t.Fatalf("todo-hecho: %d", w.Code)
 	}
 	page := b.page(t, "")
@@ -188,13 +188,13 @@ func TestInboxSaveSurvivesMarkAllDoneAndUnreadSticks(t *testing.T) {
 		t.Error("la pestaña Guardados lista lo guardado")
 	}
 	// Soltar lo guardado: ahora sí se cierra con «todo».
-	post(t, b.e, "/para-mirar/"+key(saved)+"/guardar", "guardar=0")
-	post(t, b.e, "/para-mirar/todo-hecho", "")
-	if !strings.Contains(b.page(t, ""), "No hay nada que mirar") {
+	post(t, b.e, "/avisos/"+key(saved)+"/guardar", "guardar=0")
+	post(t, b.e, "/avisos/todo-hecho", "")
+	if !strings.Contains(b.page(t, ""), "No hay avisos") {
 		t.Error("sin guardar, se cierra")
 	}
 	// No leído sobre un aviso hecho: vuelve, y la lista no lo ve de nuevo al instante.
-	if w := post(t, b.e, "/para-mirar/"+key(plain)+"/no-leido", ""); w.Code != 303 || w.Header().Get("Location") != "/para-mirar?n=-" {
+	if w := post(t, b.e, "/avisos/"+key(plain)+"/no-leido", ""); w.Code != 303 || w.Header().Get("Location") != "/avisos?n=-" {
 		t.Fatalf("no-leido: %d %q", w.Code, w.Header().Get("Location"))
 	}
 	if b.badge(t) != 1 {
@@ -208,7 +208,7 @@ func TestInboxSaveSurvivesMarkAllDoneAndUnreadSticks(t *testing.T) {
 		t.Error("el sondeo conserva «sin selección»")
 	}
 	// Abrir el aviso lo vuelve a ver, y entonces ofrece «No leído».
-	if page := body(b.e.clickGet(t, "/para-mirar?n="+key(plain))); !strings.Contains(page, "No leído") || b.badge(t) != 0 {
+	if page := body(b.e.clickGet(t, "/avisos?n="+key(plain))); !strings.Contains(page, "No leído") || b.badge(t) != 0 {
 		t.Error("abrirlo lo marca visto y ofrece «No leído»")
 	}
 }
@@ -229,18 +229,18 @@ func TestInboxMentionsFromTheConversationGetTheSameActions(t *testing.T) {
 	if page := b.page(t, "?tipo=mencion"); !strings.Contains(page, "Menciones") || !strings.Contains(page, "te mencionó en el cambio @5") {
 		t.Error("las menciones de la conversación filtran como «Menciones»")
 	}
-	post(t, b.e, "/para-mirar/"+mk(0)+"/posponer", "hasta=1h")
+	post(t, b.e, "/avisos/"+mk(0)+"/posponer", "hasta=1h")
 	if count() != 1 {
 		t.Errorf("la mención pospuesta no cuenta: %d", count())
 	}
-	post(t, b.e, "/para-mirar/"+mk(1)+"/guardar", "guardar=1")
-	post(t, b.e, "/para-mirar/todo-hecho", "")
+	post(t, b.e, "/avisos/"+mk(1)+"/guardar", "guardar=1")
+	post(t, b.e, "/avisos/todo-hecho", "")
 	if count() != 1 {
 		t.Errorf("«todo hecho» deja la guardada: %d", count())
 	}
 	// «Hecho» cierra solo esa mención, no todas.
-	post(t, b.e, "/para-mirar/"+mk(1)+"/guardar", "guardar=0")
-	post(t, b.e, "/para-mirar/"+mk(1)+"/hecho", "")
+	post(t, b.e, "/avisos/"+mk(1)+"/guardar", "guardar=0")
+	post(t, b.e, "/avisos/"+mk(1)+"/hecho", "")
 	if count() != 0 {
 		t.Errorf("la mención hecha se cierra (la otra está pospuesta): %d", count())
 	}
@@ -317,11 +317,11 @@ func TestParaMirarUnEnlaceNoMarcaVisto(t *testing.T) {
 	}
 	b.page(t, "")
 	b.page(t, "?n="+key(n))
-	b.e.clickGet(t, "/para-mirar") // entrar en la bandeja no es abrir un aviso
+	b.e.clickGet(t, "/avisos") // entrar en la bandeja no es abrir un aviso
 	if got := state(); got != "nueva" {
 		t.Fatalf("sin clic en el aviso queda %q, quiero nueva", got)
 	}
-	b.e.clickGet(t, "/para-mirar?n="+key(n))
+	b.e.clickGet(t, "/avisos?n="+key(n))
 	if got := state(); got != "vista" {
 		t.Errorf("tras abrirlo queda %q, quiero vista", got)
 	}

@@ -17,8 +17,10 @@ import (
 
 	"jighub/internal/deps/lockfile"
 	"jighub/internal/deps/sbom"
+	"jighub/internal/idioma"
 	"jighub/internal/jigd"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // Topes de una lectura a un @N.
@@ -57,24 +59,24 @@ func (s Snapshot) Note() string {
 		truncated = truncated || f.Truncated
 	}
 	if len(broken) > 0 {
-		parts = append(parts, "no se leyeron "+strings.Join(broken[:min(len(broken), 10)], ", "))
+		parts = append(parts, "no se leyeron "+strings.Join(broken[:min(len(broken), 10)], ", ")) // idioma: no
 		if len(broken) > 10 {
-			parts = append(parts, fmt.Sprintf("y %d archivos más", len(broken)-10))
+			parts = append(parts, fmt.Sprintf("y %d archivos más", len(broken)-10)) // idioma: no
 		}
 	}
 	if truncated {
-		parts = append(parts, "algún archivo se leyó solo en parte")
+		parts = append(parts, "algún archivo se leyó solo en parte") // idioma: no
 	}
 	if s.Omitted > 0 {
-		parts = append(parts, fmt.Sprintf("%d archivos o paquetes quedan fuera de los topes", s.Omitted))
+		parts = append(parts, fmt.Sprintf("%d archivos o paquetes quedan fuera de los topes", s.Omitted)) // idioma: no
 	}
 	if s.Partial {
-		parts = append(parts, "no se recorrieron todas las carpetas")
+		parts = append(parts, "no se recorrieron todas las carpetas") // idioma: no
 	}
 	if len(parts) == 0 {
 		return ""
 	}
-	return "Lista incompleta: " + strings.Join(parts, "; ") + "."
+	return "Lista incompleta: " + strings.Join(parts, "; ") + "." // idioma: no
 }
 
 // WriteSBOM escribe el SBOM de la lectura. name identifica al proyecto («organización/proyecto»).
@@ -127,7 +129,7 @@ func (s *Service) Snapshot(ctx context.Context, read Lister, p store.Project, tr
 	for _, f := range all {
 		file := LockFile{Path: f.path, Tx: uint64(f.tx)}
 		if size[f.path] > lockfile.MaxBytes {
-			file.Error = "El archivo pasa de 20 MiB."
+			file.Error = textos.CodigoAnalisisArchivoGrande.En(idioma.ES)
 			out.Files = append(out.Files, file)
 			continue
 		}
@@ -139,17 +141,17 @@ func (s *Service) Snapshot(ctx context.Context, read Lister, p store.Project, tr
 		var big *jigd.ContentTooLarge
 		switch {
 		case errors.As(err, &big):
-			file.Error = "El archivo pasa de 20 MiB."
+			file.Error = textos.CodigoAnalisisArchivoGrande.En(idioma.ES)
 			out.Files = append(out.Files, file)
 			continue
 		case jigd.IsNotFound(err):
 			continue
 		case jigd.IsUnsupportedFile(err):
-			file.Error = "No se puede leer: es un enlace simbólico o no es texto."
+			file.Error = textos.CodigoAnalisisArchivoEnlace.En(idioma.ES)
 			out.Files = append(out.Files, file)
 			continue
 		case err != nil:
-			return out, fmt.Errorf("dependencias de %s: %s en @%d: %w", p.Slug, f.path, f.tx, err)
+			return out, fmt.Errorf("dependencias de %s: %s en @%d: %w", p.Slug, f.path, f.tx, err) // idioma: no
 		}
 		held += int64(len(data))
 		parsed, err := lockfile.Parse(ctx, f.path, data)
@@ -157,7 +159,7 @@ func (s *Service) Snapshot(ctx context.Context, read Lister, p store.Project, tr
 			if ctx.Err() != nil {
 				return out, ctx.Err()
 			}
-			file.Error = clip("No se pudo leer: "+err.Error(), 200)
+			file.Error = clip(textos.CodigoAnalisisNoSeLeyo.En(idioma.ES)+err.Error(), 200)
 			out.Files = append(out.Files, file)
 			continue
 		}

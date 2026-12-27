@@ -19,6 +19,7 @@ import (
 	"jighub/internal/claves"
 	"jighub/internal/social"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/tokens"
 	"jighub/internal/web/ui"
 	"jighub/internal/web/vistas/vbase"
@@ -49,7 +50,7 @@ func (s *Server) profileAgain(w http.ResponseWriter, r *http.Request, u store.Us
 }
 
 func (s *Server) profileVM(w http.ResponseWriter, r *http.Request, u store.User) vcuentas.ProfileVM {
-	vm := vcuentas.ProfileVM{Page: s.pageFor(w, r, u, "Perfil", "ajustes", vbase.Crumb{Label: "Ajustes", Href: "/ajustes/perfil"}, vbase.Crumb{Label: "Perfil"}), Account: u}
+	vm := vcuentas.ProfileVM{Page: s.pageFor(w, r, u, textos.CuentasEntrarPerfil.T(r.Context()), "ajustes", vbase.Crumb{Label: textos.ComunAjustes.T(r.Context()), Href: "/ajustes/perfil"}, vbase.Crumb{Label: textos.CuentasEntrarPerfil.T(r.Context())}), Account: u}
 	vm.PhotoHash = s.photosNow(r.Context())[strings.ToLower(u.Handle)].Hash
 	if t, ok := s.personTarget(r.Context(), u, u.Handle); ok {
 		vm.Present = s.presentationVM(r, t)
@@ -77,51 +78,44 @@ func (s *Server) profileSave(w http.ResponseWriter, r *http.Request, u store.Use
 			return
 		}
 	}
-	saved := false // si algo falla desde aquí, el aviso dice si ya quedó algo guardado
-	again := func(err error) {
-		if saved {
-			err = partSaved{err}
+	// rest guarda lo que no es nombre ni biografía; todo entra junto o no entra nada.
+	rest := func(ctx context.Context) error {
+		if apply != nil {
+			if err := apply(ctx); err != nil {
+				return err
+			}
 		}
-		s.profileAgain(w, r, u, err)
-	}
-	if r.PostForm.Has("display_name") {
-		if _, err := s.accounts.UpdateOwnProfile(ctx, c, profileInput(r, "display_name")); err != nil {
-			again(err)
-			return
+		if !r.PostForm.Has("visibilidad_perfil") {
+			return nil
 		}
-		saved = true
-	}
-	if apply != nil {
-		if err := apply(ctx); err != nil {
-			again(err)
-			return
-		}
-		saved = true
+		return s.q.SetUserProfileFlags(ctx, store.SetUserProfileFlagsParams{ID: u.ID, ProfileHidden: r.PostFormValue("oculto") == "on", AgentPublic: u.AgentPublic, DeclaredModel: u.DeclaredModel})
 	}
 	var err error
-	if r.PostForm.Has("visibilidad_perfil") {
-		err = s.q.SetUserProfileFlags(ctx, store.SetUserProfileFlagsParams{ID: u.ID, ProfileHidden: r.PostFormValue("oculto") == "on", AgentPublic: u.AgentPublic, DeclaredModel: u.DeclaredModel})
+	if r.PostForm.Has("display_name") {
+		_, err = s.accounts.UpdateOwnProfileWith(ctx, c, profileInput(r, "display_name"), rest)
+	} else {
+		err = s.enTransaccion(ctx, rest)
 	}
 	if err != nil {
-		again(err)
+		s.profileAgain(w, r, u, err)
 		return
 	}
-	s.finish(w, r, back, nil, "Perfil guardado.")
+	s.finish(w, r, back, nil, textos.CuentasEntrarPerfilGuardado.T(r.Context()))
 }
 
 // ---- seguridad: passkeys y formas de entrada ----
 
 func (s *Server) securityView(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
 	ctx := r.Context()
-	vm := vcuentas.SecurityVM{Page: s.pageFor(w, r, u, "Seguridad", "ajustes", vbase.Crumb{Label: "Ajustes", Href: "/ajustes/perfil"}, vbase.Crumb{Label: "Seguridad"})}
+	vm := vcuentas.SecurityVM{Page: s.pageFor(w, r, u, textos.CuentasEntrarSeguridad.T(ctx), "ajustes", vbase.Crumb{Label: textos.ComunAjustes.T(r.Context()), Href: "/ajustes/perfil"}, vbase.Crumb{Label: textos.CuentasEntrarSeguridad.T(ctx)})}
 	creds, err := s.q.ListCredentials(ctx, u.ID)
 	if err != nil {
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer tus passkeys", err.Error())
+		s.fail(w, r, http.StatusInternalServerError, textos.CuentasEntrarSinLeerPasskeys.T(r.Context()), auth.Mensaje(r.Context(), err))
 		return
 	}
 	ids, err := s.q.ListIdentities(ctx, u.ID)
 	if err != nil {
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer tus formas de entrada", err.Error())
+		s.fail(w, r, http.StatusInternalServerError, textos.CuentasEntrarSinLeerFormas.T(r.Context()), auth.Mensaje(r.Context(), err))
 		return
 	}
 	for _, cr := range creds {
@@ -149,7 +143,7 @@ func (s *Server) securityView(w http.ResponseWriter, r *http.Request, u store.Us
 	}
 	vm.CanRemove = len(creds)+len(ids) > 1
 	if vm.Owned, err = s.auth.Revocable(ctx, u.ID); err != nil {
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer tus tokens y máquinas", err.Error())
+		s.fail(w, r, http.StatusInternalServerError, textos.CuentasEntrarSinLeerTokensMaq.T(r.Context()), auth.Mensaje(r.Context(), err))
 		return
 	}
 	rows, err := s.accounts.SecurityLog(ctx, c, accounts.SecurityLogFilter{}, 0, 12)
@@ -160,7 +154,7 @@ func (s *Server) securityView(w http.ResponseWriter, r *http.Request, u store.Us
 		slog.ErrorContext(ctx, "seguridad: no se pudo leer la actividad de la cuenta", "error", err)
 	}
 	for _, a := range rows {
-		row, _ := securityLogRow(u, a)
+		row, _ := securityLogRow(ctx, u, a)
 		vm.Activity = append(vm.Activity, row)
 	}
 	s.render(w, r, http.StatusOK, vcuentas.SecurityPage(vm))
@@ -172,7 +166,7 @@ func (s *Server) passkeyBegin(w http.ResponseWriter, r *http.Request, u store.Us
 	}
 	id, creation, err := s.auth.BeginAddPasskey(r.Context(), u.ID)
 	if err != nil {
-		s.ceremonyFail(w, r, http.StatusInternalServerError, err, ceremonyNotStarted)
+		s.ceremonyFail(w, r, http.StatusInternalServerError, err, textos.CuentasEntrarPasskeySinEmpezar.T(r.Context()))
 		return
 	}
 	s.auth.SetCookie(w, auth.CeremonyCookie, id.String(), 5*time.Minute)
@@ -185,11 +179,11 @@ func (s *Server) passkeyFinish(w http.ResponseWriter, r *http.Request, u store.U
 	}
 	id, err := s.ceremonyID(r)
 	if err != nil {
-		s.writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		s.writeJSON(w, http.StatusBadRequest, map[string]string{"error": auth.Mensaje(r.Context(), err)})
 		return
 	}
 	if err := s.auth.FinishAddPasskey(r.Context(), id, u.ID, r.URL.Query().Get("nombre"), c.IP, r); err != nil {
-		s.ceremonyFail(w, r, http.StatusBadRequest, err, ceremonyNotDone)
+		s.ceremonyFail(w, r, http.StatusBadRequest, err, textos.CuentasEntrarPasskeySinTerminar.T(r.Context()))
 		return
 	}
 	s.auth.SetCookie(w, auth.CeremonyCookie, "", -1)
@@ -197,7 +191,7 @@ func (s *Server) passkeyFinish(w http.ResponseWriter, r *http.Request, u store.U
 	if err := s.auth.RaiseConfirmation(r.Context(), u.ID, sessionToken(r), auth.ProofPasskey); err != nil {
 		slog.ErrorContext(r.Context(), "confirmar: no se pudo anotar la passkey nueva", "error", err)
 	}
-	s.avisoSet(w, "ok", "Passkey añadida.")
+	s.avisoSet(w, "ok", textos.CuentasEntrarPasskeyAnadida.T(r.Context()))
 	s.writeJSON(w, http.StatusOK, map[string]string{"redirect": "/ajustes/seguridad"})
 }
 
@@ -207,7 +201,7 @@ func (s *Server) passkeyRemove(w http.ResponseWriter, r *http.Request, u store.U
 		s.notFound(w, r)
 		return
 	}
-	s.finish(w, r, "/ajustes/seguridad", s.auth.RemovePasskey(r.Context(), u.ID, raw, c.IP), "Passkey quitada.")
+	s.finish(w, r, "/ajustes/seguridad", s.auth.RemovePasskey(r.Context(), u.ID, raw, c.IP), textos.CuentasEntrarPasskeyQuitada.T(r.Context()))
 }
 
 func (s *Server) identityRemove(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
@@ -216,7 +210,7 @@ func (s *Server) identityRemove(w http.ResponseWriter, r *http.Request, u store.
 		s.notFound(w, r)
 		return
 	}
-	s.finish(w, r, "/ajustes/seguridad", s.auth.RemoveIdentity(r.Context(), u.ID, id, c.IP), "Forma de entrada desvinculada.")
+	s.finish(w, r, "/ajustes/seguridad", s.auth.RemoveIdentity(r.Context(), u.ID, id, c.IP), textos.CuentasEntrarFormaDesvinculada.T(r.Context()))
 }
 
 // ---- tokens ----
@@ -288,7 +282,7 @@ func (s *Server) tokensVM(w http.ResponseWriter, r *http.Request, u store.User, 
 			if n, ok := names[id]; ok {
 				row.Projects = append(row.Projects, n)
 			} else {
-				row.Projects = append(row.Projects, "un proyecto al que no ves")
+				row.Projects = append(row.Projects, textos.CuentasEntrarProyectoOculto.T(r.Context()))
 			}
 		}
 		vm.Rows = append(vm.Rows, row)
@@ -297,10 +291,10 @@ func (s *Server) tokensVM(w http.ResponseWriter, r *http.Request, u store.User, 
 }
 
 func (s *Server) tokensView(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
-	pg := s.pageFor(w, r, u, "Tokens", "ajustes", vbase.Crumb{Label: "Ajustes", Href: "/ajustes/perfil"}, vbase.Crumb{Label: "Tokens"})
+	pg := s.pageFor(w, r, u, "Tokens", "ajustes", vbase.Crumb{Label: textos.ComunAjustes.T(r.Context()), Href: "/ajustes/perfil"}, vbase.Crumb{Label: "Tokens"})
 	vm, err := s.tokensVM(w, r, u, c, u, "/ajustes/tokens", pg)
 	if err != nil {
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer tus tokens", err.Error())
+		s.fail(w, r, http.StatusInternalServerError, textos.CuentasEntrarSinLeerTokens.T(r.Context()), auth.Mensaje(r.Context(), err))
 		return
 	}
 	vm.ShowAgents = true
@@ -378,7 +372,7 @@ func (s *Server) tokenRevoke(w http.ResponseWriter, r *http.Request, u store.Use
 		s.notFound(w, r)
 		return
 	}
-	s.finish(w, r, "/ajustes/tokens", s.tokens.Revoke(r.Context(), c, id), "Token revocado.")
+	s.finish(w, r, "/ajustes/tokens", s.tokens.Revoke(r.Context(), c, id), textos.CuentasEntrarTokenRevocado.T(r.Context()))
 }
 
 func (s *Server) tokenRotate(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
@@ -399,10 +393,10 @@ func (s *Server) tokenRotate(w http.ResponseWriter, r *http.Request, u store.Use
 func (s *Server) showTokenSecret(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller, owner store.User, raw, name, base string) {
 	noStore(w)
 	if owner.ID == u.ID {
-		pg := vbase.Page{Title: "Token nuevo", User: &u, Active: "ajustes", Crumbs: []vbase.Crumb{{Label: "Ajustes", Href: "/ajustes/perfil"}, {Label: "Tokens", Href: base}, {Label: "Token nuevo"}}}
+		pg := vbase.Page{Title: textos.CuentasEntrarTokenNuevo.T(r.Context()), User: &u, Active: "ajustes", Crumbs: []vbase.Crumb{{Label: textos.ComunAjustes.T(r.Context()), Href: "/ajustes/perfil"}, {Label: "Tokens", Href: base}, {Label: textos.CuentasEntrarTokenNuevo.T(r.Context())}}}
 		vm, err := s.tokensVM(w, r, u, c, owner, base, pg)
 		if err != nil {
-			s.fail(w, r, http.StatusInternalServerError, "No pudimos leer tus tokens", err.Error())
+			s.fail(w, r, http.StatusInternalServerError, textos.CuentasEntrarSinLeerTokens.T(r.Context()), auth.Mensaje(r.Context(), err))
 			return
 		}
 		vm.Secret, vm.SecretName, vm.ShowAgents = raw, name, true
@@ -421,15 +415,15 @@ func (s *Server) showTokenSecret(w http.ResponseWriter, r *http.Request, u store
 
 func (s *Server) agentsView(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
 	ctx := r.Context()
-	vm := vbase.AgentsVM{Page: s.pageFor(w, r, u, "Agentes", "ajustes", vbase.Crumb{Label: "Ajustes", Href: "/ajustes/perfil"}, vbase.Crumb{Label: "Agentes"}), Base: "/ajustes/agentes",
+	vm := vbase.AgentsVM{Page: s.pageFor(w, r, u, textos.ComunAgentes.T(ctx), "ajustes", vbase.Crumb{Label: textos.ComunAjustes.T(r.Context()), Href: "/ajustes/perfil"}, vbase.Crumb{Label: textos.ComunAgentes.T(ctx)}), Base: "/ajustes/agentes",
 		Roles: []authz.Role{authz.RoleReader, authz.RoleContributor, authz.RoleMaintainer}}
 	agents, err := s.q.ListAgentsOfUser(ctx, &u.ID)
 	if err != nil {
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer tus agentes", err.Error())
+		s.fail(w, r, http.StatusInternalServerError, textos.CuentasEntrarSinLeerAgentes.T(r.Context()), auth.Mensaje(r.Context(), err))
 		return
 	}
 	for _, a := range agents {
-		vm.Agents = append(vm.Agents, vbase.AgentRow{User: a, Responsible: "tú", Href: "/ajustes/agentes/" + a.Handle})
+		vm.Agents = append(vm.Agents, vbase.AgentRow{User: a, Responsible: textos.CuentasEntrarTu.T(ctx), Href: "/ajustes/agentes/" + a.Handle})
 	}
 	s.summarizeAgents(r, c, vm.Agents)
 	vm.Needs, vm.OnlyNeeds = s.agentsDay(r, u, vm.Agents), r.URL.Query().Get("ver") == "atencion"
@@ -464,7 +458,7 @@ func (s *Server) agentCreate(w http.ResponseWriter, r *http.Request, u store.Use
 		s.finish(w, r, back, err, "")
 		return
 	}
-	s.finish(w, r, next+a.Handle, nil, "Agente creado. Crea su primer token abajo.")
+	s.finish(w, r, next+a.Handle, nil, textos.CuentasEntrarAgenteCreado.T(r.Context()))
 }
 
 // loadAgent resuelve el agente de la ruta (de /ajustes/agentes/{handle} o /orgs/{org}/agentes/{handle}) y comprueba que
@@ -492,7 +486,7 @@ func (s *Server) agentVMFor(w http.ResponseWriter, r *http.Request, u store.User
 			}
 		}
 	}
-	crumbs := []vbase.Crumb{{Label: "Ajustes", Href: "/ajustes/perfil"}, {Label: "Agentes", Href: "/ajustes/agentes"}, {Label: a.Handle}}
+	crumbs := []vbase.Crumb{{Label: textos.ComunAjustes.T(r.Context()), Href: "/ajustes/perfil"}, {Label: textos.ComunAgentes.T(ctx), Href: "/ajustes/agentes"}, {Label: a.Handle}}
 	a.HaltReason, a.PauseReason = claves.Redact(a.HaltReason), claves.Redact(a.PauseReason)
 	vm := vbase.AgentVM{Agent: a, Base: base, Hours: s.agentHoursSummary(ctx, a.ID), Trunks: s.agentTrunksSummary(ctx, a.ID),
 		Queue: s.agentQueueRulesSummary(ctx, a.ID)}
@@ -500,22 +494,22 @@ func (s *Server) agentVMFor(w http.ResponseWriter, r *http.Request, u store.User
 	case a.ResponsibleOrgID != nil:
 		o, err := s.q.GetOrg(ctx, *a.ResponsibleOrgID)
 		if err != nil {
-			s.fail(w, r, http.StatusInternalServerError, "No pudimos leer la organización responsable", err.Error())
+			s.fail(w, r, http.StatusInternalServerError, textos.CuentasEntrarSinLeerResponsable.T(r.Context()), auth.Mensaje(r.Context(), err))
 			return vm, false
 		}
-		vm.Org, vm.Resp = &o, "La organización "+o.Name
+		vm.Org, vm.Resp = &o, textos.CuentasEntrarLaOrganizacion.T(ctx, o.Name)
 		vm.OrgBound = s.orgBound(ctx, a)
 		vm.PhotoHash = s.photosNow(ctx)[strings.ToLower(a.Handle)].Hash
-		crumbs = []vbase.Crumb{{Label: "Organizaciones", Href: "/orgs"}, {Label: o.Name, Href: "/orgs/" + o.Slug}, {Label: "Agentes", Href: "/orgs/" + o.Slug + "/agentes"}, {Label: a.Handle}}
+		crumbs = []vbase.Crumb{{Label: textos.ComunOrganizaciones.T(ctx), Href: "/orgs"}, {Label: o.Name, Href: "/orgs/" + o.Slug}, {Label: textos.ComunAgentes.T(ctx), Href: "/orgs/" + o.Slug + "/agentes"}, {Label: a.Handle}}
 	case a.ResponsibleUserID != nil:
-		vm.Resp = "Tú"
+		vm.Resp = textos.CuentasEntrarTuMayuscula.T(ctx)
 		if *a.ResponsibleUserID != u.ID {
 			if ru, err := s.q.GetUser(ctx, *a.ResponsibleUserID); err == nil {
 				vm.Resp = "@" + ru.Handle
 			}
 		}
 	}
-	vm.Page = s.pageFor(w, r, u, "Agente "+a.Handle, "ajustes", crumbs...)
+	vm.Page = s.pageFor(w, r, u, textos.CuentasEntrarAgenteDe.T(ctx, a.Handle), "ajustes", crumbs...)
 	s.agentTransferState(ctx, u, &vm)
 	if a.PausedBy != nil {
 		if by, err := s.q.GetUser(ctx, *a.PausedBy); err == nil {
@@ -524,7 +518,7 @@ func (s *Server) agentVMFor(w http.ResponseWriter, r *http.Request, u store.User
 	}
 	access, err := s.q.ListProjectAccessOfUser(ctx, &a.ID)
 	if err != nil {
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer los accesos del agente", err.Error())
+		s.fail(w, r, http.StatusInternalServerError, textos.CuentasEntrarSinLeerAccesosAgente.T(r.Context()), auth.Mensaje(r.Context(), err))
 		return vm, false
 	}
 	for _, ac := range access {
@@ -532,7 +526,7 @@ func (s *Server) agentVMFor(w http.ResponseWriter, r *http.Request, u store.User
 	}
 	tv, err := s.tokensVM(w, r, u, c, a, base+"/tokens", vm.Page)
 	if err != nil {
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer los tokens del agente", err.Error())
+		s.fail(w, r, http.StatusInternalServerError, textos.CuentasEntrarSinLeerTokensAgente.T(r.Context()), auth.Mensaje(r.Context(), err))
 		return vm, false
 	}
 	vm.Tokens = tv
@@ -558,7 +552,7 @@ func (s *Server) agentSave(w http.ResponseWriter, r *http.Request, u store.User,
 		return
 	}
 	_, err := s.accounts.UpdateAgent(r.Context(), c, a, profileInput(r, "nombre"))
-	s.finish(w, r, base, err, "Perfil del agente guardado.")
+	s.finish(w, r, base, err, textos.CuentasEntrarPerfilAgenteGuardado.T(r.Context()))
 }
 
 func (s *Server) agentToggle(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
@@ -567,9 +561,9 @@ func (s *Server) agentToggle(w http.ResponseWriter, r *http.Request, u store.Use
 		return
 	}
 	off := formVal(r, "estado") == "desactivar"
-	msg := "Agente reactivado."
+	msg := textos.CuentasEntrarAgenteReactivado.T(r.Context())
 	if off {
-		msg = "Agente desactivado: sus tokens se revocaron."
+		msg = textos.CuentasEntrarAgenteDesactivado.T(r.Context())
 	}
 	s.finish(w, r, base, s.accounts.SetAgentDisabled(r.Context(), c, a, off), msg)
 }
@@ -598,7 +592,7 @@ func (s *Server) agentTokenRevoke(w http.ResponseWriter, r *http.Request, u stor
 		}
 		return
 	}
-	s.finish(w, r, base, s.tokens.Revoke(r.Context(), c, id), "Token revocado.")
+	s.finish(w, r, base, s.tokens.Revoke(r.Context(), c, id), textos.CuentasEntrarTokenRevocado.T(r.Context()))
 }
 
 func (s *Server) agentTokenRotate(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
@@ -632,16 +626,16 @@ func (s *Server) beginSocial(w http.ResponseWriter, r *http.Request, p social.Pr
 	st := social.NewState()
 	id, err := s.auth.BeginOAuth(r.Context(), auth.OAuthData{Provider: p.Name(), State: st.State, Nonce: st.Nonce, Verifier: st.Verifier, LinkUser: link, Invitation: invitation})
 	if err != nil {
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos empezar la entrada", err.Error())
+		s.fail(w, r, http.StatusInternalServerError, textos.CuentasEntrarSinEmpezar.T(r.Context()), auth.Mensaje(r.Context(), err))
 		return
 	}
 	to, err := p.AuthURL(r.Context(), social.RedirectURL(s.cfg.BaseURL, p.Name()), st)
 	if err != nil {
-		s.fail(w, r, http.StatusBadGateway, "No pudimos hablar con "+p.Label(), err.Error())
+		s.fail(w, r, http.StatusBadGateway, textos.CuentasEntrarSinHablarCon.T(r.Context(), p.Label()), auth.Mensaje(r.Context(), err))
 		return
 	}
 	s.auth.SetCookie(w, auth.CeremonyCookie, id.String(), 10*time.Minute)
-	s.sendOut(w, r, to, "Te llevamos a "+p.Label())
+	s.sendOut(w, r, to, textos.CuentasEntrarTeLlevamos.T(r.Context(), p.Label()))
 }
 
 // socialAsk no empieza nada: un enlace (de un correo o de otra web) no puede abrir sesión ni crear una cuenta. La ceremonia la
@@ -651,7 +645,7 @@ func (s *Server) socialAsk(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	vm := vcuentas.SocialAskVM{AuthPage: vbase.AuthPage{Title: "Entrar con " + p.Label(), Origin: s.origin, Terms: s.terms()},
+	vm := vcuentas.SocialAskVM{AuthPage: vbase.AuthPage{Title: textos.CuentasEntrarCon.T(r.Context(), p.Label()), Origin: s.origin, Terms: s.terms()},
 		Creates: s.signupPolicy(r.Context()) == auth.SignupOpen}
 	for _, l := range s.providerLinks("") {
 		if l.Name == p.Name() {
@@ -689,9 +683,9 @@ func (s *Server) socialLink(w http.ResponseWriter, r *http.Request, u store.User
 func (s *Server) loginFailed(w http.ResponseWriter, r *http.Request, provider string, why error) {
 	s.audit.Log(r.Context(), audit.Event{Action: audit.LoginFailed, ResourceKind: "auth", ResourceID: provider, Result: audit.Denied, IP: clientIP(r), ActorKind: "person",
 		Detail: map[string]any{"motivo": why.Error()}})
-	msg := why.Error()
+	msg := auth.Mensaje(r.Context(), why)
 	if !isUserFacing(why) {
-		msg = "No pudimos completar la entrada con " + provider + ". Inténtalo de nuevo."
+		msg = textos.CuentasEntrarSinCompletarCon.T(r.Context(), provider)
 	}
 	s.avisoSet(w, "peligro", msg)
 	http.Redirect(w, r, "/entrar", http.StatusSeeOther)
@@ -728,19 +722,19 @@ func (s *Server) socialCallback(w http.ResponseWriter, r *http.Request) {
 		s.loginFailed(w, r, p.Label(), err)
 		return
 	case d.Provider != p.Name() || d.State == "" || q.Get("state") != d.State:
-		s.loginFailed(w, r, p.Label(), errString("la respuesta no corresponde a tu petición (state); empieza de nuevo"))
+		s.loginFailed(w, r, p.Label(), errString(textos.CuentasEntrarState.T(r.Context())))
 		return
 	case q.Get("error") != "":
-		s.avisoSet(w, "aviso", p.Label()+" no autorizó la entrada.")
+		s.avisoSet(w, "aviso", textos.CuentasEntrarNoAutorizo.T(r.Context(), p.Label()))
 		http.Redirect(w, r, "/entrar", http.StatusSeeOther)
 		return
 	case q.Get("code") == "":
-		s.loginFailed(w, r, p.Label(), errString("falta el código de autorización"))
+		s.loginFailed(w, r, p.Label(), errString(textos.CuentasEntrarFaltaCodigo.T(r.Context())))
 		return
 	}
 	if d.LinkUser != nil {
 		if cu, ok := s.currentUser(r); !ok || cu.ID != *d.LinkUser {
-			s.loginFailed(w, r, p.Label(), errString("la vinculación empezó con otra cuenta: entra y vuelve a intentarlo"))
+			s.loginFailed(w, r, p.Label(), errString(textos.CuentasEntrarVinculoOtra.T(r.Context())))
 			return
 		}
 	}
@@ -767,7 +761,7 @@ func (s *Server) socialCallback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if out.Linked {
-		s.finish(w, r, "/ajustes/seguridad", nil, p.Label()+" vinculado a tu cuenta.")
+		s.finish(w, r, "/ajustes/seguridad", nil, textos.CuentasEntrarVinculado.T(r.Context(), p.Label()))
 		return
 	}
 	if out.Pending != uuid.Nil { // la cuenta tiene verificación en dos pasos: sin sesión hasta presentar el código
@@ -779,11 +773,11 @@ func (s *Server) socialCallback(w http.ResponseWriter, r *http.Request) {
 		s.newAccount(r, out.User, viaSignupProvider)
 	}
 	if out.Created && !d.Invited() && s.needsOrg(ctx, out.User) {
-		s.avisoSet(w, "info", "Tu cuenta está lista. Crea tu organización para empezar.")
+		s.avisoSet(w, "info", textos.CuentasEntrarCuentaLista.T(r.Context()))
 		http.Redirect(w, r, "/orgs", http.StatusSeeOther)
 		return
 	}
-	dest := "/proyectos" // que devuelve a lo que se venía a abrir
+	dest := "/" // que devuelve a lo que se venía a abrir
 	if out.Created {
 		dest = newAccountDest(r)
 	}

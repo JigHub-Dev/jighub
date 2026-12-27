@@ -85,7 +85,7 @@ func TestEntrarConGitHubDosVueltasSeguidas(t *testing.T) {
 	}
 	// Con la sesión ya guardada y la ceremonia gastada: a su destino, sin error ni sesión nueva.
 	p.srv.ForgetReturnsForTest()
-	if w := get(back, session); w.Header().Get("Location") != "/proyectos" || cookieOf(w, auth.CookieName) != nil {
+	if w := get(back, session); w.Header().Get("Location") != "/" || cookieOf(w, auth.CookieName) != nil {
 		t.Fatalf("con sesión: %d %s", w.Code, w.Header().Get("Location"))
 	}
 	// Pasados los segundos, la cookie de la ceremonia sola no entra.

@@ -35,8 +35,6 @@ func Direccion(servidor string, e Enlace) (string, bool) {
 	}
 	if e.Proyecto == "" {
 		switch {
-		case e.Clase == Fragmento && e.ID != "":
-			return uno("/fragmentos", e.ID)
 		case e.Clase == Pendientes:
 			return fin("/propuestas")
 		case e.Clase == Busqueda && e.Vista == EnCodigo:

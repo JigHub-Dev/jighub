@@ -15,10 +15,12 @@ import (
 	"time"
 
 	"jighub/internal/authz"
+	"jighub/internal/celdas"
 	"jighub/internal/comparar"
 	"jighub/internal/jigd"
 	"jighub/internal/rls"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 	"jighub/internal/web/vistas/vcodigo"
 )
@@ -165,15 +167,15 @@ func (s *Server) compareChoices(ctx context.Context, ref vbase.ProjectRef, u *st
 }
 
 // compareRefusal es el estado y el texto de una negativa; false si es un fallo que no se le explica así.
-func compareRefusal(err error) (int, string, bool) {
+func compareRefusal(ctx context.Context, err error) (int, string, bool) {
 	var said *comparar.Error
-	switch {
-	case errors.Is(err, comparar.ErrNoProject), errors.Is(err, comparar.ErrNoFile):
-		return http.StatusNotFound, err.Error(), true
-	case errors.As(err, &said):
-		return http.StatusUnprocessableEntity, said.Msg, true
+	if !errors.As(err, &said) {
+		return 0, "", false
 	}
-	return 0, "", false
+	if errors.Is(err, comparar.ErrNoProject) || errors.Is(err, comparar.ErrNoFile) {
+		return http.StatusNotFound, said.Dicho(ctx), true
+	}
+	return http.StatusUnprocessableEntity, said.Dicho(ctx), true
 }
 
 func (s *Server) compareProjects(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
@@ -184,12 +186,12 @@ func (s *Server) compareProjects(w http.ResponseWriter, r *http.Request, ref vba
 	ctx := r.Context()
 	q := r.URL.Query()
 	vm := vcodigo.CompareProjectsVM{Ref: ref, With: q.Get("con"), At: q.Get("en"), WithAt: q.Get("con_en"), Trunk: q.Get("tronco"), WithTrunk: q.Get("con_tronco")}
-	vm.Page = s.lite(w, r, ref, u, "tronco", "Comparar proyectos", vbase.Crumb{Label: "Comparar proyectos"})
+	vm.Page = s.lite(w, r, ref, u, "tronco", textos.RevisionCompararCompararProyectos.T(ctx), vbase.Crumb{Label: textos.RevisionCompararCompararProyectos.T(ctx)})
 	vm.Others = s.compareChoices(ctx, ref, u)
 	vm.Trunks = s.versionTrunks(ctx, ref.Project)
 	ask, ok := compareParams(r)
 	if !ok {
-		vm.Error = "Cada cambio se escribe como un número, por ejemplo @12."
+		vm.Error = textos.RevisionCompararCompararComoNumero.T(ctx)
 		s.render(w, r, http.StatusBadRequest, vcodigo.CompareProjectsPage(vm))
 		return
 	}
@@ -199,7 +201,7 @@ func (s *Server) compareProjects(w http.ResponseWriter, r *http.Request, ref vba
 		s.render(w, r, http.StatusOK, vcodigo.CompareProjectsPage(vm))
 		return
 	case err != nil:
-		if status, msg, said := compareRefusal(err); said {
+		if status, msg, said := compareRefusal(ctx, err); said {
 			vm.Error = msg
 			s.render(w, r, status, vcodigo.CompareProjectsPage(vm))
 			return
@@ -215,7 +217,7 @@ func (s *Server) compareProjects(w http.ResponseWriter, r *http.Request, ref vba
 	base := pair.Base.Path()
 	vm.Ready, vm.With, vm.Tx, vm.WithTx = true, base, pair.Head.Tx, pair.Base.Tx
 	vm.WithHref = vbase.ProjectRef{Org: pair.Base.Org, Project: pair.Base.Project}.Base()
-	vm.Added, vm.Removed, vm.Modified, vm.Truncated = res.Added, res.Removed, res.Modified, res.Truncated
+	vm.Added, vm.Removed, vm.Modified, vm.Truncated = res.Added, res.Removed, res.Modified, res.Cuts(ctx)
 	vm.Renamed, vm.Edited = res.Renamed, res.Edited
 	vm.Trunk, vm.WithTrunk = pair.Head.Trunk, pair.Base.Trunk
 	vm.WithTrunks = s.versionTrunks(rls.WithOrg(ctx, pair.Base.Org.ID), pair.Base.Project)
@@ -232,7 +234,7 @@ func (s *Server) compareProjects(w http.ResponseWriter, r *http.Request, ref vba
 
 // compareFail contesta en JSON a un fallo de comparar.
 func (s *Server) compareFail(ctx context.Context, w http.ResponseWriter, err error) {
-	if status, msg, said := compareRefusal(err); said {
+	if status, msg, said := compareRefusal(ctx, err); said {
 		s.writeJSON(w, status, map[string]string{"error": msg})
 		return
 	}
@@ -240,14 +242,14 @@ func (s *Server) compareFail(ctx context.Context, w http.ResponseWriter, err err
 		s.writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
 	}
-	s.writeJSON(w, http.StatusBadGateway, map[string]string{"error": ownFault(ctx, "No pudimos comparar los proyectos.", err)})
+	s.writeJSON(w, http.StatusBadGateway, map[string]string{"error": ownFault(ctx, textos.RevisionCompararCompararNoProyectos.T(ctx), err)})
 }
 
 // compareProjectsJSON es el diff con el contrato de la isla: la lista, ?archivo= el diff de uno, ?celdas=1 por celdas y
 // ?imagen=1 antes y después (comparar_proyectos_imagenes.go).
 func (s *Server) compareProjectsJSON(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	if u == nil {
-		s.writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "Entra para comparar proyectos."})
+		s.writeJSON(w, http.StatusUnauthorized, map[string]string{"error": textos.RevisionCompararCompararEntraProyectos.T(r.Context())})
 		return
 	}
 	ctx := r.Context()
@@ -255,7 +257,7 @@ func (s *Server) compareProjectsJSON(w http.ResponseWriter, r *http.Request, ref
 	ask, ok := compareParams(r)
 	file, err := cleanPath(r.URL.Query().Get("archivo"))
 	if !ok || err != nil {
-		s.writeJSON(w, http.StatusBadRequest, map[string]string{"error": "Petición inválida."})
+		s.writeJSON(w, http.StatusBadRequest, map[string]string{"error": textos.RevisionCompararCompararPeticionInvalida.T(ctx)})
 		return
 	}
 	// Los permisos se miran en cada petición, también para lo que ya está guardado.
@@ -272,14 +274,16 @@ func (s *Server) compareProjectsJSON(w http.ResponseWriter, r *http.Request, ref
 		s.compareImageJSON(ctx, w, pair, file)
 	case r.URL.Query().Get("celdas") != "":
 		if cellsKind(file) == "" {
-			s.writeJSON(w, http.StatusBadRequest, map[string]string{"error": "ruta inválida"})
+			s.writeJSON(w, http.StatusBadRequest, map[string]string{"error": textos.RevisionCompararCompararRutaInvalida.T(ctx)})
 			return
 		}
-		res, err := comparar.CellsMoved(ctx, s.jd, pair, s.movedFrom(ctx, pair, file), file)
+		old := s.movedFrom(ctx, pair, file)
+		res, err := comparar.CellsMoved(ctx, s.jd, pair, old, file)
 		if err != nil {
 			fail(err)
 			return
 		}
+		res.Why = celdas.WhyIn(ctx, res, old)
 		s.writeBuiltJSON(ctx, w, res)
 	case file != "":
 		d, _, err := comparar.DiffMoved(ctx, s.jd, pair, s.movedFrom(ctx, pair, file), file)
@@ -291,6 +295,7 @@ func (s *Server) compareProjectsJSON(w http.ResponseWriter, r *http.Request, ref
 			s.writeColour(w, ctx, "private, max-age=86400", file, "", d.Diff)
 			return
 		}
+		d.Note = comparar.NoteIn(ctx, d.Note)
 		out := jigd.Diff{Files: []jigd.FileDiff{comparedFile(d)}, Added: d.Added, Removed: d.Removed}
 		w.Header().Set("Content-Type", "application/json; charset=utf-8")
 		w.Header().Set("Cache-Control", "no-store")
@@ -315,7 +320,7 @@ func (s *Server) comparisonList(ctx context.Context, w http.ResponseWriter, pair
 	files := make([]islandFile, 0, len(diffs))
 	added, removed := 0, 0
 	for _, d := range diffs {
-		f := islandFile{Path: d.Path, OldPath: d.OldPath, Op: d.Op, Added: d.Added, Removed: d.Removed, Diff: d.Diff, Note: d.Note, Binary: d.Binary,
+		f := islandFile{Path: d.Path, OldPath: d.OldPath, Op: d.Op, Added: d.Added, Removed: d.Removed, Diff: d.Diff, Note: comparar.NoteIn(ctx, d.Note), Binary: d.Binary,
 			Image: isImageName(d.Path), Cells: cellsKind(d.Path), Hash: fileHash(comparedFile(d)), Generated: isGenerated(d.Path)}
 		f.Truncated = d.Note == comparar.NoteTooBig
 		if d.Note == comparar.NoteNotAsked { // la isla lo pide al elegirlo

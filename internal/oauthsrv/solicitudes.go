@@ -9,6 +9,7 @@ import (
 	"jighub/internal/audit"
 	"jighub/internal/notify"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // Solicitudes de aprobación: cuando una organización exige que un dueño apruebe las aplicaciones de terceros, quien
@@ -26,7 +27,7 @@ func (s *Service) RequestApproval(ctx context.Context, c accounts.Caller, org uu
 		blocked = blocked || (o.ID == org && o.Blocked)
 	}
 	if !blocked {
-		return &accounts.Error{Kind: accounts.KindNotFound, Msg: "Esa organización no está esperando que aprueben esta aplicación."}
+		return refuse(accounts.KindNotFound, textos.CuentasOauthOrgNoEspera)
 	}
 	return s.tx(ctx, func(q *store.Queries) error {
 		n, err := q.CreateOAuthOrgRequest(ctx, store.CreateOAuthOrgRequestParams{OrgID: org, AppID: app.ID, UserID: c.Actor.ID})
@@ -34,7 +35,7 @@ func (s *Service) RequestApproval(ctx context.Context, c accounts.Caller, org uu
 			return err
 		}
 		return audit.Write(ctx, q, audit.Event{OrgID: &org, Action: audit.OAuthOrgAppRequested, ResourceKind: "oauth_app", ResourceID: app.ID.String(), IP: c.IP,
-			Detail: map[string]any{"aplicación": app.Name, "cliente": app.ClientID}}.By(c.Actor))
+			Detail: map[string]any{"aplicación": app.Name, "cliente": app.ClientID}}.By(c.Actor)) // idioma: no
 	})
 }
 
@@ -62,7 +63,7 @@ func (s *Service) DismissRequest(ctx context.Context, c accounts.Caller, org, ap
 			return err
 		}
 		if n == 0 {
-			return &accounts.Error{Kind: accounts.KindNotFound, Msg: "Esa solicitud ya no está."}
+			return refuse(accounts.KindNotFound, textos.CuentasOauthSolicitudYaNoEsta)
 		}
 		if err := q.CloseAppRequestNotices(ctx, notify.AppRequestSubject(org, appID)); err != nil {
 			return err

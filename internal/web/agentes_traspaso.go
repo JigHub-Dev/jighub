@@ -14,18 +14,20 @@ import (
 
 	"jighub/internal/accounts"
 	"jighub/internal/audit"
+	"jighub/internal/idioma"
 	"jighub/internal/notify"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 	"jighub/internal/web/vistas/vrevision"
 )
 
 func init() {
 	for k, v := range map[string]string{
-		audit.AgentTransferRequested: "Pidió a otra persona que responda por un agente",
-		audit.AgentTransferCancelled: "Anuló la petición de traspaso de un agente",
-		audit.AgentTransferRejected:  "Rechazó responder por un agente",
-		audit.AgentTransferred:       "Pasó a responder por un agente",
+		audit.AgentTransferRequested: "Pidió a otra persona que responda por un agente", // idioma: no (etiqueta de auditoría, en vbase)
+		audit.AgentTransferCancelled: "Anuló la petición de traspaso de un agente",      // idioma: no (etiqueta de auditoría, en vbase)
+		audit.AgentTransferRejected:  "Rechazó responder por un agente",                 // idioma: no (etiqueta de auditoría, en vbase)
+		audit.AgentTransferred:       "Pasó a responder por un agente",                  // idioma: no (etiqueta de auditoría, en vbase)
 	} {
 		vbase.AuditLabels[k] = v
 	}
@@ -43,7 +45,7 @@ func (s *Server) agentTransferAsk(w http.ResponseWriter, r *http.Request, u stor
 		return
 	}
 	if formVal(r, "estado") == "anular" {
-		s.finish(w, r, base, s.accounts.CancelAgentTransfer(r.Context(), c, a), "Petición anulada.")
+		s.finish(w, r, base, s.accounts.CancelAgentTransfer(r.Context(), c, a), textos.RevisionAgentesTraspasoAnulada.T(r.Context()))
 		return
 	}
 	// Aceptada, no se deshace desde aquí: se pide confirmar quién es antes de mandarla.
@@ -56,9 +58,10 @@ func (s *Server) agentTransferAsk(w http.ResponseWriter, r *http.Request, u stor
 		return
 	}
 	// El aviso es uno por persona y agente, con los topes de los avisos de acceso: repetir la petición no vuelve a escribirle.
-	s.evAccess(r.Context(), u, to.Handle, u.ID, "agente:"+a.ID.String(), notify.Event{Title: "Te piden responder por un agente",
-		Href: "/ajustes/agentes", Body: "@" + u.Handle + " quiere que respondas por un agente suyo. Se acepta o se rechaza en Ajustes, Agentes."})
-	s.finish(w, r, base, nil, "Petición enviada: no cambia nada hasta que @"+to.Handle+" la acepte.")
+	theirs := idioma.Con(r.Context(), to.Language)
+	s.evAccess(r.Context(), u, to.Handle, u.ID, "agente:"+a.ID.String(), notify.Event{Title: textos.RevisionAgentesTraspasoAvisoPiden.T(theirs),
+		Href: "/ajustes/agentes", Body: textos.RevisionAgentesTraspasoAvisoPidenCuerpo.T(theirs, "@"+u.Handle)})
+	s.finish(w, r, base, nil, textos.RevisionAgentesTraspasoEnviada.T(r.Context(), "@"+to.Handle))
 }
 
 func (s *Server) agentTransferAccept(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
@@ -72,9 +75,10 @@ func (s *Server) agentTransferAccept(w http.ResponseWriter, r *http.Request, u s
 		s.finish(w, r, "/ajustes/agentes", err, "")
 		return
 	}
-	s.evAccess(r.Context(), u, previous.Handle, u.ID, "agente-aceptado:"+id.String(), notify.Event{Title: "Aceptaron responder por tu agente",
-		Href: "/ajustes/agentes", Body: "@" + u.Handle + " responde desde ahora por el agente que le pasaste."})
-	s.finish(w, r, "/ajustes/agentes/"+a.Handle, nil, "Desde ahora respondes por @"+a.Handle+". Sus credenciales anteriores se revocaron: crea un token nuevo.")
+	theirs := idioma.Con(r.Context(), previous.Language)
+	s.evAccess(r.Context(), u, previous.Handle, u.ID, "agente-aceptado:"+id.String(), notify.Event{Title: textos.RevisionAgentesTraspasoAvisoAceptaron.T(theirs),
+		Href: "/ajustes/agentes", Body: textos.RevisionAgentesTraspasoAvisoAceptaronCuerpo.T(theirs, "@"+u.Handle)})
+	s.finish(w, r, "/ajustes/agentes/"+a.Handle, nil, textos.RevisionAgentesTraspasoAhoraRespondes.T(r.Context(), "@"+a.Handle))
 }
 
 func (s *Server) agentTransferReject(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
@@ -83,7 +87,7 @@ func (s *Server) agentTransferReject(w http.ResponseWriter, r *http.Request, u s
 		s.notFound(w, r)
 		return
 	}
-	s.finish(w, r, "/ajustes/agentes", s.accounts.RejectAgentTransfer(r.Context(), c, id), "Petición rechazada.")
+	s.finish(w, r, "/ajustes/agentes", s.accounts.RejectAgentTransfer(r.Context(), c, id), textos.RevisionAgentesTraspasoRechazada.T(r.Context()))
 }
 
 // agentTransferState llena lo que la página del agente dice del traspaso.

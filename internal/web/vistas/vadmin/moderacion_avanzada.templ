@@ -1,10 +1,14 @@
 package vadmin
 
 import (
+	"context"
 	"strconv"
 	"strings"
+	"time"
 
 	"jighub/internal/community"
+	"jighub/internal/idioma"
+	"jighub/internal/textos"
 	"jighub/internal/web/ui"
 	"jighub/internal/web/vistas/vbase"
 	"jighub/internal/web/vistas/vcomunidad"
@@ -50,10 +54,78 @@ func sanctionStatus(s vbase.SanctionView) string {
 	return "Registrada"
 }
 
+// sanctionStatusIn es sanctionStatus en el idioma de ctx.
+func sanctionStatusIn(ctx context.Context, s vbase.SanctionView) string {
+	switch s.State {
+	case "vigente":
+		return textos.OrgDSanctionActive.T(ctx)
+	case "vencida":
+		return textos.OrgDSanctionExpired.T(ctx)
+	case "levantada":
+		return textos.OrgDSanctionLifted.T(ctx)
+	}
+	return textos.OrgDSanctionRecorded.T(ctx)
+}
+
+// stepWord es el paso de la escala en minúsculas; label es community.StepLabel(level).
+func stepWord(ctx context.Context, level, label string) string {
+	if idioma.Actual(ctx) != idioma.ES {
+		switch level {
+		case "aviso":
+			return textos.OrgDStepWarn.T(ctx)
+		case "limite":
+			return textos.OrgDStepLimit.T(ctx)
+		case "bloqueo":
+			return textos.OrgDStepBlock.T(ctx)
+		}
+	}
+	return strings.ToLower(label)
+}
+
+// untilWhen es untilLabel en el idioma de ctx.
+func untilWhen(ctx context.Context, t *time.Time) string {
+	if t == nil || idioma.Actual(ctx) == idioma.ES {
+		return untilLabel(t)
+	}
+	return textos.EntregaACuando(ctx, *t)
+}
+
+// appealStateWord traduce el estado guardado de una apelación.
+func appealStateWord(ctx context.Context, state string) string {
+	switch state {
+	case "abierta":
+		return textos.OrgDStateOfAppealOpen.T(ctx)
+	case "aceptada":
+		return textos.OrgDStateAccepted.T(ctx)
+	case "rechazada":
+		return textos.OrgDStateRejected.T(ctx)
+	}
+	return state
+}
+
+// liftedWhy traduce la nota que guarda el botón «Levantar»; una escrita a mano queda igual.
+func liftedWhy(ctx context.Context, why string) string {
+	if why == textos.OrgDLiftedByModerator.En(idioma.ES) {
+		return textos.OrgDLiftedByModerator.T(ctx)
+	}
+	return why
+}
+
+// liftedShown traduce LimitRow.Lifted, que llega en español.
+func liftedShown(ctx context.Context, lifted string) string {
+	if lifted == textos.OrgDLifted.En(idioma.ES) {
+		return textos.OrgDLifted.T(ctx)
+	}
+	if who, ok := strings.CutPrefix(lifted, textos.OrgDLiftedBy.T(textos.EntregaAES(), "")); ok {
+		return textos.OrgDLiftedBy.T(ctx, who)
+	}
+	return lifted
+}
+
 // durationSelect son los plazos de un límite, para cualquier formulario que ponga uno.
 templ durationSelect(name, id string, durations []community.LimitDuration) {
 	<label class="campo campo-corto">
-		<span class="campo-etiqueta">Plazo del límite</span>
+		<span class="campo-etiqueta">{ textos.OrgDLimitDuration.T(ctx) }</span>
 		<select class="entrada" id={ id } name={ name }>
 			for _, d := range durations {
 				<option value={ d.Key } selected?={ d.Key == "7d" }>{ d.Label }</option>
@@ -65,8 +137,8 @@ templ durationSelect(name, id string, durations []community.LimitDuration) {
 templ appealsPanel(a *vbase.AdvVM) {
 	if len(a.Appeals) > 0 {
 		<section class="seccion" aria-labelledby="ap-t">
-			<h2 id="ap-t">Apelaciones <span class="mut">{ vbase.ItoaC(a.OpenAppeals) + " abiertas" }</span></h2>
-			<p class="mut">Una persona sancionada puede apelar una vez. La resuelve otra persona que modere el proyecto, nunca quien puso la sanción. Si se acepta, la sanción se levanta y se devuelve la reputación.</p>
+			<h2 id="ap-t">{ textos.OrgDAppealsHeading.T(ctx) } <span class="mut">{ textos.OrgDNOpenAppeals.T(ctx, vbase.ItoaC(a.OpenAppeals)) }</span></h2>
+			<p class="mut">{ textos.OrgDAppealsIntro.T(ctx) }</p>
 			<ul class="filas" role="list">
 				for _, ap := range a.Appeals {
 					@appealItem(ap, a.Action+"/apelaciones/"+ap.ID+"/resolver")
@@ -83,28 +155,28 @@ templ appealItem(ap vbase.AppealRowVM, action string) {
 			<div>
 				<div class="reporte-cab">
 					if ap.State == "abierta" {
-						@ui.PillIcon("aviso", "gavel", "Abierta")
+						@ui.PillIcon("aviso", "gavel", textos.OrgDAppealOpen.T(ctx))
 					} else if ap.State == "aceptada" {
-						@ui.PillIcon("ok", "check", "Aceptada")
+						@ui.PillIcon("ok", "check", textos.OrgDAppealAccepted.T(ctx))
 					} else {
-						@ui.PillIcon("neutro", "x", "Rechazada")
+						@ui.PillIcon("neutro", "x", textos.OrgDAppealRejected.T(ctx))
 					}
-					<b>{ "@" + ap.Handle + " apela " + strings.ToLower(ap.LevelLabel) }</b>
+					<b>{ textos.OrgDAppeals.T(ctx, ap.Handle, stepWord(ctx, ap.Level, ap.LevelLabel)) }</b>
 				</div>
 				<small class="datos-linea">
 					if ap.Project != "" {
-						<span>en <a href={ templ.SafeURL(ap.ProjectHref) }>{ ap.Project }</a></span>
+						<span>{ textos.OrgDInWord.T(ctx) } <a href={ templ.SafeURL(ap.ProjectHref) }>{ ap.Project }</a></span>
 					}
 					if ap.SanctionBy != "" {
-						<span>{ "puesta por @" + ap.SanctionBy }</span>
+						<span>{ textos.OrgDImposedBy.T(ctx, ap.SanctionBy) }</span>
 					}
-					<span>apelada @ui.TimeEl(ap.At)</span>
+					<span>{ textos.OrgDAppealed.T(ctx) } @ui.TimeEl(ap.At)</span>
 				</small>
-				<p class="reporte-detalle"><b>Su nota de sanción:</b> { ap.SanctionNote }</p>
-				<p class="reporte-detalle"><b>Su apelación:</b> { ap.Body }</p>
+				<p class="reporte-detalle"><b>{ textos.OrgDSanctionNote.T(ctx) }</b> { ap.SanctionNote }</p>
+				<p class="reporte-detalle"><b>{ textos.OrgDTheirAppeal.T(ctx) }</b> { ap.Body }</p>
 				if ap.State != "abierta" {
 					<p class="mut">
-						{ "Resuelta por @" + ap.ResolvedBy + ": " + ap.Note }
+						{ textos.OrgDResolvedBy.T(ctx, ap.ResolvedBy, ap.Note) }
 					</p>
 				}
 			</div>
@@ -113,23 +185,23 @@ templ appealItem(ap vbase.AppealRowVM, action string) {
 			if ap.CanResolve {
 				<form class="reporte-resolver" method="post" action={ templ.SafeURL(action) }>
 					<label class="campo">
-						<span class="campo-etiqueta">Decisión</span>
+						<span class="campo-etiqueta">{ textos.OrgDDecision.T(ctx) }</span>
 						<select class="entrada" name="decision">
-							<option value="aceptar">Aceptar: levantar la sanción</option>
-							<option value="rechazar">Rechazar: mantenerla</option>
+							<option value="aceptar">{ textos.OrgDAcceptAppeal.T(ctx) }</option>
+							<option value="rechazar">{ textos.OrgDRejectAppeal.T(ctx) }</option>
 						</select>
 					</label>
 					<label class="campo">
-						<span class="campo-etiqueta">Motivo (lo lee la persona)</span>
+						<span class="campo-etiqueta">{ textos.OrgDReasonPersonReads.T(ctx) }</span>
 						<input class="entrada" type="text" name="nota" maxlength="1000" required/>
 					</label>
-					@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Resolver", Small: true, Type: "submit"})
+					@ui.Button(ui.ButtonProps{Variant: "primario", Label: textos.OrgDResolve.T(ctx), Small: true, Type: "submit"})
 				</form>
 				if ap.Alone {
-					<p class="mod-nota">No hay otra persona que modere este proyecto: la resuelves tú. Si puedes, pide a alguien más que lo mantenga.</p>
+					<p class="mod-nota">{ textos.OrgDAloneModerator.T(ctx) }</p>
 				}
 			} else if ap.OwnSanction {
-				<p class="mod-nota">La puso quien mira: la resuelve otra persona que modera el proyecto o quien administra la instalación.</p>
+				<p class="mod-nota">{ textos.OrgDOwnSanction.T(ctx) }</p>
 			}
 		}
 	</li>
@@ -137,24 +209,24 @@ templ appealItem(ap vbase.AppealRowVM, action string) {
 
 templ sanctionsPanel(a *vbase.AdvVM) {
 	<section class="seccion" aria-labelledby="sa-t">
-		<h2 id="sa-t">Escala de sanciones</h2>
-		<p class="mut">Lo que este proyecto hace ante una conducta que no cabe en su código de conducta, de menos a más. Lo aplicas desde un reporte o con «Sancionar a una cuenta» arriba. La persona lee tu nota y puede apelar.</p>
-		<ol class="escala" aria-label="Escala de sanciones">
+		<h2 id="sa-t">{ textos.OrgDSanctionScale.T(ctx) }</h2>
+		<p class="mut">{ textos.OrgDSanctionScaleText.T(ctx) }</p>
+		<ol class="escala" aria-label={ textos.OrgDSanctionScale.T(ctx) }>
 			for _, st := range a.Steps {
 				<li class={ "escala-paso", templ.KV("escala-apagado", !a.Conduct.Has(st.Key)) }>
 					<b>{ st.Label }</b>
 					<span>{ st.Help }</span>
 					if !a.Conduct.Has(st.Key) {
-						<small>No lo usa este proyecto.</small>
+						<small>{ textos.OrgDStepUnused.T(ctx) }</small>
 					}
 				</li>
 			}
 		</ol>
 		<details class="editor">
-			<summary class="btn btn-fantasma btn-pequeno">Elegir los pasos y escribir la nota</summary>
+			<summary class="btn btn-fantasma btn-pequeno">{ textos.OrgDChooseSteps.T(ctx) }</summary>
 			<form class="mod-form" method="post" action={ templ.SafeURL(a.Action + "/conducta") }>
 				<fieldset class="opciones">
-					<legend>Pasos que usa el proyecto</legend>
+					<legend>{ textos.OrgDStepsUsed.T(ctx) }</legend>
 					for _, st := range a.Steps {
 						<label class="opcion">
 							<input type="checkbox" name="paso" value={ st.Key } checked?={ a.Conduct.Has(st.Key) }/>
@@ -163,16 +235,16 @@ templ sanctionsPanel(a *vbase.AdvVM) {
 					}
 				</fieldset>
 				<label class="campo">
-					<span class="campo-etiqueta">Cómo lo aplicamos (lo lee quien sea sancionado)</span>
+					<span class="campo-etiqueta">{ textos.OrgDHowWeApply.T(ctx) }</span>
 					<textarea class="entrada" name="nota" rows="4" maxlength="1000">{ a.Conduct.Note }</textarea>
 				</label>
 				<div class="form-acciones">
-					@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Guardar la escala", Type: "submit"})
+					@ui.Button(ui.ButtonProps{Variant: "primario", Label: textos.OrgDSaveScale.T(ctx), Type: "submit"})
 				</div>
 			</form>
 		</details>
 		if len(a.Sanctions) > 0 {
-			<h3 class="sub-t">Últimas sanciones</h3>
+			<h3 class="sub-t">{ textos.OrgDLatestSanctions.T(ctx) }</h3>
 			<ul class="filas" role="list">
 				for _, s := range a.Sanctions {
 					<li class="fila">
@@ -181,29 +253,29 @@ templ sanctionsPanel(a *vbase.AdvVM) {
 								<div class="reporte-cab">
 									@ui.Pill(stepPill(s.Level), s.Label)
 									<b><a href={ templ.SafeURL("/u/" + s.Target) }>{ "@" + s.Target }</a></b>
-									<span class="mut">{ sanctionStatus(s.SanctionView) }</span>
+									<span class="mut">{ sanctionStatusIn(ctx, s.SanctionView) }</span>
 								</div>
 								<small class="datos-linea">
 									if s.By != "" {
-										<span>{ "por @" + s.By }</span>
+										<span>{ textos.OrgDByAccount.T(ctx, s.By) }</span>
 									}
 									if s.Until != nil {
-										<span>{ "hasta " + untilLabel(s.Until) }</span>
+										<span>{ textos.OrgDUntilWhen.T(ctx, untilWhen(ctx, s.Until)) }</span>
 									}
 									if s.AppealState != "" {
-										<span>{ "apelación " + s.AppealState }</span>
+										<span>{ textos.OrgDAppealState.T(ctx, appealStateWord(ctx, s.AppealState)) }</span>
 									}
 								</small>
 								<p class="reporte-detalle">{ s.Note }</p>
 								if s.Why != "" {
-									<p class="mut">{ "Levantada: " + s.Why }</p>
+									<p class="mut">{ textos.OrgDLiftedWhy.T(ctx, liftedWhy(ctx, s.Why)) }</p>
 								}
 							</div>
 						</div>
 						if s.State == "vigente" || s.State == "aviso" {
 							<form class="fila-acciones" method="post" action={ templ.SafeURL(a.Action + "/sanciones/" + s.ID + "/levantar") }>
-								<input type="hidden" name="nota" value="Levantada por quien modera"/>
-								@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Levantar", Small: true, Type: "submit"})
+								<input type="hidden" name="nota" value={ textos.OrgDLiftedByModerator.En(idioma.ES) }/>
+								@ui.Button(ui.ButtonProps{Variant: "secundario", Label: textos.OrgDLift.T(ctx), Small: true, Type: "submit"})
 							</form>
 						}
 					</li>
@@ -215,31 +287,31 @@ templ sanctionsPanel(a *vbase.AdvVM) {
 
 templ switchPanel(a *vbase.AdvVM) {
 	<section class="seccion" aria-labelledby="sw-t">
-		<h2 id="sw-t">Interruptor general</h2>
-		<p class="mut">Qué puede hacer quien no tiene un rol en el proyecto. Quien lo tiene, y sus agentes, siguen como siempre. Los reportes quedan abiertos.</p>
+		<h2 id="sw-t">{ textos.OrgDMainSwitch.T(ctx) }</h2>
+		<p class="mut">{ textos.OrgDMainSwitchText.T(ctx) }</p>
 		<ul class="filas" role="list">
 			<li class="fila">
 				<div class="fila-id">
 					<div>
 						<div class="reporte-cab">
 							if a.Policy.SwitchedOff() {
-								@ui.PillIcon("peligro", "ban", "Apagado")
-								<b>Lo de fuera está apagado</b>
+								@ui.PillIcon("peligro", "ban", textos.OrgDSwitchOff.T(ctx))
+								<b>{ textos.OrgDOutsideIsOff.T(ctx) }</b>
 							} else if a.Policy.Customized {
-								@ui.PillIcon("aviso", "sliders-horizontal", "Ajustado")
-								<b>{ switchSummary(a.Policy) }</b>
+								@ui.PillIcon("aviso", "sliders-horizontal", textos.OrgDSwitchAdjusted.T(ctx))
+								<b>{ switchSummary(ctx, a.Policy) }</b>
 							} else {
-								@ui.PillIcon("neutro", "check", "Por defecto")
-								<b>{ switchSummary(a.Policy) }</b>
+								@ui.PillIcon("neutro", "check", textos.OrgDSwitchDefault.T(ctx))
+								<b>{ switchSummary(ctx, a.Policy) }</b>
 							}
 						</div>
 						<small class="datos-linea">
-							<span>{ "Propuestas: " + whoText(a.Policy.ProposalsWho) }</span>
+							<span>{ textos.OrgDProposalsAre.T(ctx, whoText(a.Policy.ProposalsWho)) }</span>
 							if a.Policy.RequiresAcceptedIssue {
-								<span>con issue aceptada</span>
+								<span>{ textos.OrgDWithAcceptedIssue.T(ctx) }</span>
 							}
-							<span>{ "Discusiones de fuera: " + onOff(a.Policy.OutsideDiscussions()) }</span>
-							<span>{ "Comentarios de fuera: " + onOff(a.Policy.CommentsNonMembers) }</span>
+							<span>{ textos.OrgDOutsideDiscussions.T(ctx, onOff(ctx, a.Policy.OutsideDiscussions())) }</span>
+							<span>{ textos.OrgDOutsideComments.T(ctx, onOff(ctx, a.Policy.CommentsNonMembers)) }</span>
 						</small>
 					</div>
 				</div>
@@ -247,24 +319,24 @@ templ switchPanel(a *vbase.AdvVM) {
 					if a.Policy.SwitchedOff() || a.Policy.Customized {
 						<form method="post" action={ templ.SafeURL(a.Action + "/interruptor") }>
 							<input type="hidden" name="accion" value="restaurar"/>
-							@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Volver a lo normal", Small: true, Type: "submit"})
+							@ui.Button(ui.ButtonProps{Variant: "secundario", Label: textos.OrgDBackToNormal.T(ctx), Small: true, Type: "submit"})
 						</form>
 					}
 					if !a.Policy.SwitchedOff() {
 						<form method="post" action={ templ.SafeURL(a.Action + "/interruptor") }>
 							<input type="hidden" name="accion" value="apagar"/>
-							@ui.Button(ui.ButtonProps{Variant: "peligro", Label: "Apagar lo de fuera", Small: true, Icon: "ban", Type: "submit"})
+							@ui.Button(ui.ButtonProps{Variant: "peligro", Label: textos.OrgDTurnOutsideOff.T(ctx), Small: true, Icon: "ban", Type: "submit"})
 						</form>
 					}
 				</div>
 			</li>
 		</ul>
 		<details class="editor">
-			<summary class="btn btn-fantasma btn-pequeno">Ajuste fino</summary>
+			<summary class="btn btn-fantasma btn-pequeno">{ textos.OrgDFineTuning.T(ctx) }</summary>
 			<form class="mod-form" method="post" action={ templ.SafeURL(a.Action + "/interruptor") }>
 				<input type="hidden" name="accion" value="guardar"/>
 				<fieldset class="opciones">
-					<legend>Quién puede proponer cambios desde fuera</legend>
+					<legend>{ textos.OrgDWhoCanPropose.T(ctx) }</legend>
 					for _, o := range a.WhoOptions {
 						<label class="opcion">
 							<input type="radio" name="quien" value={ o.Key } checked?={ o.Key == a.Policy.ProposalsWho }/>
@@ -273,67 +345,67 @@ templ switchPanel(a *vbase.AdvVM) {
 					}
 				</fieldset>
 				<fieldset class="opciones">
-					<legend>Además</legend>
+					<legend>{ textos.OrgDAlso.T(ctx) }</legend>
 					<label class="opcion">
 						<input type="checkbox" name="exige_issue" value="1" checked?={ a.Policy.RequiresAcceptedIssue }/>
-						<span>Exigir una issue aceptada<small>La propuesta de fuera debe nombrar con #N una issue que quien mantiene marcó como aceptada.</small></span>
+						<span>{ textos.OrgDRequireIssue.T(ctx) }<small>{ textos.OrgDRequireIssueHint.T(ctx) }</small></span>
 					</label>
 					<label class="opcion">
 						<input type="checkbox" name="discusiones" value="1" checked?={ a.Policy.DiscussionsNonMembers }/>
-						<span>Dejar abrir discusiones a quien no es del proyecto</span>
+						<span>{ textos.OrgDAllowDiscussions.T(ctx) }</span>
 					</label>
 					<label class="opcion">
 						<input type="checkbox" name="comentarios" value="1" checked?={ a.Policy.CommentsNonMembers }/>
-						<span>Dejar comentar y abrir issues a quien no es del proyecto<small>Si lo apagas, tampoco abren discusiones.</small></span>
+						<span>{ textos.OrgDAllowComments.T(ctx) }<small>{ textos.OrgDAllowCommentsHint.T(ctx) }</small></span>
 					</label>
 				</fieldset>
 				<div class="form-acciones">
-					@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Guardar el ajuste", Type: "submit"})
+					@ui.Button(ui.ButtonProps{Variant: "primario", Label: textos.OrgDSaveSetting.T(ctx), Type: "submit"})
 				</div>
 			</form>
 		</details>
 	</section>
 }
 
-func switchSummary(p community.Policy) string {
+func switchSummary(ctx context.Context, p community.Policy) string {
 	if !p.Customized {
-		return "Política por defecto"
+		return textos.OrgDDefaultPolicy.T(ctx)
 	}
-	return "Política ajustada"
+	return textos.OrgDAdjustedPolicy.T(ctx)
 }
 
 func whoText(k string) string { return community.WhoLabel(k) }
 
-func onOff(b bool) string {
+func onOff(ctx context.Context, b bool) string {
 	if b {
-		return "abiertas"
+		return textos.OrgDAreOpen.T(ctx)
 	}
-	return "apagadas"
+	return textos.OrgDAreOff.T(ctx)
 }
 
 templ limitPanel(a *vbase.AdvVM) {
 	<section class="seccion" aria-labelledby="li-t">
-		<h2 id="li-t">Límite de interacción</h2>
+		<h2 id="li-t">{ textos.OrgDInteractionLimit.T(ctx) }</h2>
 		if a.ForOrg {
-			<p class="mut">Vale para todos los proyectos de la organización y se suma al que tenga cada uno.</p>
+			<p class="mut">{ textos.OrgDLimitForOrg.T(ctx) }</p>
 		}
-		<p class="mut">Durante un plazo, quien no tiene un rol en el proyecto y cae en la categoría elegida no puede participar, proponer, abrir discusiones ni destacarlo. Leer y reportar siguen abiertos. Quien tiene un rol, y todas las personas que mantienen el proyecto, quedan fuera del límite.</p>
+		<p class="mut">{ textos.OrgDLimitIntro.T(ctx) }</p>
 		if a.Limit != nil {
 			<ul class="filas" role="list">
 				<li class="fila">
 					<div class="fila-id">
 						<div>
 							<div class="reporte-cab">
-								@ui.PillIcon("aviso", "clock", "Vigente")
+								@ui.PillIcon("aviso", "clock", textos.OrgDSanctionActive.T(ctx))
 								<b>{ a.Limit.Label }</b>
 							</div>
 							<small class="datos-linea">
-								<span>hasta @ui.TimeEl(a.Limit.Until)</span>
+								<span>{ textos.OrgDUntilWord.T(ctx) } @ui.TimeEl(a.Limit.Until)</span>
 								if a.Limit.Kind == "recien-llegados" {
-									<span>{ "cuentas de menos de " + strconv.Itoa(a.Limit.NewDays) + " días o con reputación «nuevo»" }</span>
+									<span>{ textos.OrgDNewAccounts.T(ctx, strconv.Itoa(a.Limit.NewDays)) }</span>
 								}
 								if a.Limit.By != "" {
-									<span>{ "puesto por @" + a.Limit.By }</span>
+									<span>{ textos.OrgDSetBy.T(ctx, a.Limit.By) }</span>
 								}
 							</small>
 							if a.Limit.Reason != "" {
@@ -343,7 +415,7 @@ templ limitPanel(a *vbase.AdvVM) {
 					</div>
 					<div class="fila-acciones">
 						<form method="post" action={ templ.SafeURL(a.Action + "/limite/quitar") }>
-							@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Quitar el límite", Small: true, Type: "submit"})
+							@ui.Button(ui.ButtonProps{Variant: "secundario", Label: textos.OrgDLiftLimit.T(ctx), Small: true, Type: "submit"})
 						</form>
 					</div>
 				</li>
@@ -352,14 +424,14 @@ templ limitPanel(a *vbase.AdvVM) {
 		<details class="editor" open?={ a.Limit == nil }>
 			<summary class="btn btn-fantasma btn-pequeno">
 				if a.Limit == nil {
-					Poner un límite
+					{ textos.OrgDSetALimit.T(ctx) }
 				} else {
-					Cambiar el límite
+					{ textos.OrgDChangeLimit.T(ctx) }
 				}
 			</summary>
 			<form class="mod-form" method="post" action={ templ.SafeURL(a.Action + "/limite") }>
 				<fieldset class="opciones">
-					<legend>A quién alcanza</legend>
+					<legend>{ textos.OrgDWhoItApplies.T(ctx) }</legend>
 					for i, k := range a.LimitKinds {
 						<label class="opcion">
 							<input type="radio" name="tipo" value={ k.Key } checked?={ i == 0 }/>
@@ -369,7 +441,7 @@ templ limitPanel(a *vbase.AdvVM) {
 				</fieldset>
 				<div class="en-linea">
 					<label class="campo campo-corto">
-						<span class="campo-etiqueta">Durante</span>
+						<span class="campo-etiqueta">{ textos.OrgDDuring.T(ctx) }</span>
 						<select class="entrada" name="plazo">
 							for _, d := range a.LimitDurations {
 								<option value={ d.Key } selected?={ d.Key == "7d" }>{ d.Label }</option>
@@ -377,22 +449,22 @@ templ limitPanel(a *vbase.AdvVM) {
 						</select>
 					</label>
 					<label class="campo campo-corto">
-						<span class="campo-etiqueta">Cuenta nueva: menos de (días)</span>
+						<span class="campo-etiqueta">{ textos.OrgDNewAccountDays.T(ctx) }</span>
 						<input class="entrada" type="number" name="dias" min="1" max="365" value={ strconv.Itoa(a.DefaultNewDays) }/>
 					</label>
 					<label class="campo">
-						<span class="campo-etiqueta">Motivo (opcional, lo ven quienes moderan)</span>
+						<span class="campo-etiqueta">{ textos.OrgDReasonForMods.T(ctx) }</span>
 						<input class="entrada" type="text" name="motivo" maxlength="300"/>
 					</label>
 				</div>
 				<div class="form-acciones">
-					@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Poner el límite", Icon: "clock", Type: "submit"})
+					@ui.Button(ui.ButtonProps{Variant: "primario", Label: textos.OrgDSetLimit.T(ctx), Icon: "clock", Type: "submit"})
 				</div>
 			</form>
 		</details>
 		if len(a.LimitHistory) > 0 {
 			<details class="editor">
-				<summary class="btn btn-fantasma btn-pequeno">Límites anteriores</summary>
+				<summary class="btn btn-fantasma btn-pequeno">{ textos.OrgDPastLimits.T(ctx) }</summary>
 				<ul class="filas" role="list">
 					for _, h := range a.LimitHistory {
 						<li class="fila">
@@ -400,14 +472,14 @@ templ limitPanel(a *vbase.AdvVM) {
 								<div>
 									<b>{ h.Label }</b>
 									<small class="datos-linea">
-										<span>{ "desde " }@ui.TimeEl(h.At)</span>
+										<span>{ textos.OrgDSince.T(ctx) }@ui.TimeEl(h.At)</span>
 										if h.Lifted != "" {
-											<span>{ h.Lifted }</span>
+											<span>{ liftedShown(ctx, h.Lifted) }</span>
 										} else {
-											<span>venció</span>
+											<span>{ textos.OrgDExpired.T(ctx) }</span>
 										}
 										if h.By != "" {
-											<span>{ "puesto por @" + h.By }</span>
+											<span>{ textos.OrgDSetBy.T(ctx, h.By) }</span>
 										}
 									</small>
 								</div>
@@ -423,46 +495,46 @@ templ limitPanel(a *vbase.AdvVM) {
 // bulkPanel oculta o restaura de una vez lo que una cuenta y sus agentes escribieron en el proyecto (moderacion_bloque.go).
 templ bulkPanel(a *vbase.AdvVM) {
 	<section class="seccion" aria-labelledby="eb-t">
-		<h2 id="eb-t">Cuando una cuenta inunda el proyecto</h2>
-		<p class="mut">Oculta de una vez los comentarios, las discusiones y las descripciones de issues de una cuenta y de sus agentes. Nada se borra: quien modera lo sigue viendo y se puede restaurar. Para que no vuelva, bloquéala.</p>
+		<h2 id="eb-t">{ textos.OrgDFloodTitle.T(ctx) }</h2>
+		<p class="mut">{ textos.OrgDFloodText.T(ctx) }</p>
 		<details class="editor">
-			<summary class="btn btn-fantasma btn-pequeno">Ocultar o restaurar lo de una cuenta</summary>
+			<summary class="btn btn-fantasma btn-pequeno">{ textos.OrgDFloodSummary.T(ctx) }</summary>
 			<form class="mod-form" method="post" action={ templ.SafeURL(a.Action + "/en-bloque") }>
 				<div class="en-linea">
 					<label class="campo">
-						<span class="campo-etiqueta">Cuenta</span>
-						<input class="entrada" type="text" name="cuenta" placeholder="nombre de usuario" required/>
+						<span class="campo-etiqueta">{ textos.ComunCuenta.T(ctx) }</span>
+						<input class="entrada" type="text" name="cuenta" placeholder={ textos.OrgDUsernameHint.T(ctx) } required/>
 					</label>
 					<label class="campo campo-corto">
-						<span class="campo-etiqueta">Qué hacer</span>
+						<span class="campo-etiqueta">{ textos.OrgDWhatToDo.T(ctx) }</span>
 						<select class="entrada" name="accion">
-							<option value="ocultar">Ocultar</option>
-							<option value="restaurar">Restaurar lo oculto</option>
+							<option value="ocultar">{ textos.OrgDHide.T(ctx) }</option>
+							<option value="restaurar">{ textos.OrgDRestoreHidden.T(ctx) }</option>
 						</select>
 					</label>
 					<label class="campo campo-corto">
-						<span class="campo-etiqueta">Desde</span>
+						<span class="campo-etiqueta">{ textos.OrgDFrom.T(ctx) }</span>
 						<select class="entrada" name="desde">
 							for _, d := range BulkSpans {
-								<option value={ d.Key } selected?={ d.Key == "7d" }>{ d.Label }</option>
+								<option value={ d.Key } selected?={ d.Key == "7d" }>{ d.LabelIn(ctx) }</option>
 							}
 						</select>
 					</label>
 					<label class="campo campo-corto">
-						<span class="campo-etiqueta">Motivo</span>
+						<span class="campo-etiqueta">{ textos.ComunMotivo.T(ctx) }</span>
 						<select class="entrada" name="motivo">
 							for _, m := range ModerationBulkReasons {
-								<option value={ m.Key }>{ m.Label }</option>
+								<option value={ m.Key }>{ bulkReasonLabel(ctx, m) }</option>
 							}
 						</select>
 					</label>
 				</div>
 				<label class="opcion">
 					<input type="checkbox" name="cerrar" value="si"/>
-					<span>Cerrar y bloquear también las issues que abrió<small>Quedan como «no se hará». El título sigue a la vista.</small></span>
+					<span>{ textos.OrgDCloseIssuesToo.T(ctx) }<small>{ textos.OrgDCloseIssuesHint.T(ctx) }</small></span>
 				</label>
 				<div class="form-acciones">
-					@ui.Button(ui.ButtonProps{Variant: "peligro", Label: "Aplicar", Icon: "gavel", Type: "submit"})
+					@ui.Button(ui.ButtonProps{Variant: "peligro", Label: textos.ComunAplicar.T(ctx), Icon: "gavel", Type: "submit"})
 				</div>
 			</form>
 		</details>

@@ -3,7 +3,10 @@ package vbase
 import "github.com/a-h/templ"
 
 import (
+	"context"
+	"jighub/internal/idioma"
 	"jighub/internal/issues"
+	"jighub/internal/textos"
 	"strconv"
 	"strings"
 )
@@ -36,15 +39,20 @@ func EventUint(v any) uint64 {
 	return 0
 }
 
-// titleText es un título de un «renamed» como se lee: entrecomillado, o «título eliminado» si ya no está guardado.
-func TitleText(data map[string]any, field string) string {
+// TitleTextIn es un título de un «renamed» como se lee: entrecomillado, o «título eliminado» si ya no está guardado.
+func TitleTextIn(ctx context.Context, data map[string]any, field string) string {
 	if gone, _ := data[field+"_purged"].(bool); gone {
-		return "un título eliminado"
+		return textos.IssuesNTituloEliminado.T(ctx)
 	}
 	if t := Str(data[field]); t != "" {
-		return "«" + t + "»"
+		return textos.IssuesNCitado.T(ctx, t)
 	}
 	return ""
+}
+
+// TitleText es TitleTextIn en español, para quien todavía no pasa el idioma.
+func TitleText(data map[string]any, field string) string {
+	return TitleTextIn(idioma.Con(context.Background(), string(idioma.ES)), data, field)
 }
 
 func AssignedTo(i issues.Issue, name string) bool {

@@ -9,6 +9,7 @@ import (
 	"github.com/google/uuid"
 
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 	"jighub/internal/web/vistas/vtrabajo"
 )
@@ -21,7 +22,7 @@ func (s *Server) wikiTrash(w http.ResponseWriter, r *http.Request, ref vbase.Pro
 		return
 	}
 	vm := vtrabajo.WikiTrashVM{Base: wikiBase(ref), Pages: list}
-	vm.Page = s.wikiPage(w, r, ref, u, "Páginas borradas de la wiki", vbase.Crumb{Label: "Borradas"})
+	vm.Page = s.wikiPage(w, r, ref, u, textos.IssuesDWikiBorradasWiki.T(r.Context()), vbase.Crumb{Label: textos.IssuesDWikiBorradas.T(r.Context())})
 	s.render(w, r, http.StatusOK, vtrabajo.WikiTrashView(vm))
 }
 
@@ -39,7 +40,7 @@ func (s *Server) wikiUndelete(w http.ResponseWriter, r *http.Request, ref vbase.
 		return
 	}
 	if r.PostFormValue("confirmo") != "si" {
-		s.avisoSet(w, "aviso", "Marca la casilla para restaurar la página.")
+		s.avisoSet(w, "aviso", textos.IssuesDWikiMarcaRestaurar.T(r.Context()))
 		http.Redirect(w, r, wikiBase(ref)+"/-/borradas", http.StatusSeeOther)
 		return
 	}
@@ -53,6 +54,6 @@ func (s *Server) wikiUndelete(w http.ResponseWriter, r *http.Request, ref vbase.
 		s.wikiFail(w, r, err)
 		return
 	}
-	s.avisoSet(w, "ok", "Página restaurada.")
+	s.avisoSet(w, "ok", textos.IssuesDWikiRestaurada.T(r.Context()))
 	http.Redirect(w, r, wikiBase(ref)+"/"+slug, http.StatusSeeOther)
 }

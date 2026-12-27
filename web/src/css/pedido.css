@@ -1,0 +1,37 @@
+/* Pedido: casi todo son piezas que ya existen (caja, via, acerca); aquí solo cómo se colocan. */
+.pedido-main > .caja + .caja { margin-top: var(--e6) }
+.pedido-meta { display: flex; flex-wrap: wrap; align-items: center; gap: var(--e2) var(--e3) }
+.pedido-via { padding: var(--e2) var(--e2) var(--e2) var(--e4) }
+.pedido-nota { padding: var(--e3) var(--e4); color: var(--texto-3); font-size: var(--t-pequeno) }
+.pedido-via + .pedido-nota { border-top: 1px solid var(--borde) }
+.pedido-tareas { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--e2); font-size: var(--t-pequeno); color: var(--texto-2) }
+.pedido-tareas li { display: flex; justify-content: space-between; gap: var(--e3) }
+.pedido-tareas a { color: inherit }
+.pedido-deshacer { margin-top: var(--e3) }
+.pedido-otros { list-style: none; margin: 0; padding: var(--e3) var(--e4); display: grid; gap: var(--e2) }
+.pedido-bloque { margin-top: var(--e5) }
+.pedido-avance { display: flex; flex-wrap: wrap; gap: var(--e2); margin-bottom: var(--e2) }
+.pedido-barra { width: 100%; accent-color: var(--accion); margin-bottom: var(--e4) }
+.pedido-dejo + .pedido-dejo { border-top: 1px solid var(--borde) }
+.pedido-dejo-cab { display: flex; flex-wrap: wrap; align-items: center; gap: var(--e3); margin-bottom: var(--e3) }
+.pedido-dejo-acc { margin-left: auto; display: flex; gap: var(--e1) }
+.pedido-dejo-img { display: block; max-width: 100%; height: auto; border: 1px solid var(--borde); border-radius: var(--r-control) }
+
+/* La prueba de un pedido: las capturas, lado a lado y en el teléfono una encima de otra. */
+.prueba > .caja-cab { flex-wrap: wrap }
+.prueba-cuerpo { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--e5) }
+.prueba-cuerpo > .prosa { max-width: var(--medida-lectura) }
+.prueba-aviso { display: flex; gap: var(--e2); padding: var(--e2) var(--e3); border-radius: var(--r-control); background: var(--aviso-fondo); color: var(--aviso-texto) }
+.prueba-aviso .i { flex: none; margin-top: 3px }
+.prueba-aviso a { color: inherit; text-decoration: underline }
+.prueba-par { margin: 0; min-width: 0 }
+.prueba-par figcaption { font-weight: 600; margin-bottom: var(--e2) }
+.prueba-imgs { display: grid; gap: var(--e3); grid-template-columns: repeat(auto-fill, minmax(min(260px, 100%), 1fr)) }
+.prueba-img { display: grid; gap: var(--e1); align-content: start; min-width: 0 }
+.prueba-lado { font-size: var(--t-micro); color: var(--texto-3) }
+.prueba-img img { display: block; width: 100%; height: auto; border: 1px solid var(--borde); border-radius: var(--r-control) }
+.prueba-probar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--e2) var(--e3) }
+.prueba-probar .mut { font-size: var(--t-pequeno); overflow-wrap: anywhere }
+.prueba-firma { display: flex; flex-wrap: wrap; align-items: center; gap: var(--e1) var(--e2); font-size: var(--t-pequeno); color: var(--texto-3) }
+.prueba-tx { margin-right: var(--e2) }
+.prueba-nota { margin-top: var(--e3); font-size: var(--t-pequeno); color: var(--texto-3) }

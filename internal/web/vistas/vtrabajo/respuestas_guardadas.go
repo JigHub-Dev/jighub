@@ -1,8 +1,11 @@
 package vtrabajo
 
 import (
+	"context"
+
+	"jighub/internal/idioma"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
-	"strconv"
 )
 
 // ReplyRow es una respuesta guardada en la pantalla.
@@ -37,4 +40,6 @@ type RepliesPickerVM struct {
 	ProjectHref, OrgHref string
 }
 
-func charsText(n, max int) string { return strconv.Itoa(n) + " de " + strconv.Itoa(max) }
+func charsText(ctx context.Context, n, max int) string {
+	return textos.IssuesIRespDe.T(ctx, idioma.Numero(ctx, n), idioma.Numero(ctx, max))
+}

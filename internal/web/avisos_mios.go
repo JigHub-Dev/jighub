@@ -5,7 +5,6 @@ package web
 
 import (
 	"net/http"
-	"strconv"
 
 	"github.com/google/uuid"
 
@@ -13,6 +12,7 @@ import (
 	"jighub/internal/authz"
 	"jighub/internal/pathwatch"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 	"jighub/internal/web/vistas/vcuentas"
 )
@@ -33,7 +33,7 @@ func (s *Server) myCodePage(w http.ResponseWriter, r *http.Request, u store.User
 	ctx := r.Context()
 	failRead := func(err error) {
 		s.logErr(r, err)
-		s.fail(w, r, http.StatusServiceUnavailable, "No pudimos leer tus avisos", "Vuelve a cargar en unos segundos.")
+		s.fail(w, r, http.StatusServiceUnavailable, textos.CuentasDatosNoLeerAvisos.T(ctx), textos.CuentasDatosRecargaSegundos.T(ctx))
 	}
 	items, err := pathwatch.Mine(ctx, s.pool, u.ID)
 	if err != nil {
@@ -64,14 +64,14 @@ func (s *Server) myCodePage(w http.ResponseWriter, r *http.Request, u store.User
 			names[p.ID] = orgs[p.ID] + "/" + p.Slug
 		}
 	}
-	vm := vcuentas.MyCodeVM{Page: s.pageFor(w, r, u, "Lo que sigues en el código", "avisos", vbase.Crumb{Label: "Lo que sigues en el código"})}
+	vm := vcuentas.MyCodeVM{Page: s.pageFor(w, r, u, textos.CuentasDatosLoQueSigues.T(ctx), "avisos", vbase.Crumb{Label: textos.CuentasDatosLoQueSigues.T(ctx)})}
 	for _, x := range pathwatch.Named(items, names) {
 		row := vcuentas.MyCodeRow{ID: x.ID, Project: x.Name, Path: x.Path, Hidden: x.Hidden}
 		switch x.Kind {
 		case pathwatch.ItemSymbol:
 			row.What = x.Symbol
 		case pathwatch.ItemLines:
-			row.What = "líneas " + strconv.Itoa(x.From) + "-" + strconv.Itoa(x.To)
+			row.What = textos.CuentasDatosLineasRango.T(ctx, x.From, x.To)
 		}
 		if !x.Hidden {
 			row.Href = "/" + x.Name + "/avisos-de-ruta"
@@ -87,5 +87,5 @@ func (s *Server) myCodeForget(w http.ResponseWriter, r *http.Request, u store.Us
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, 4<<10)
 	_, err := pathwatch.Forget(r.Context(), s.pool, u.ID, r.FormValue("id"))
-	s.finish(w, r, myCodePath, err, "Ya no lo sigues.")
+	s.finish(w, r, myCodePath, err, textos.CuentasDatosYaNoLoSigues.T(r.Context()))
 }

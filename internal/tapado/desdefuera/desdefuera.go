@@ -8,6 +8,7 @@ import (
 	"github.com/google/uuid"
 
 	"jighub/internal/authz"
+	"jighub/internal/db"
 	"jighub/internal/rls"
 	"jighub/internal/store"
 )
@@ -30,7 +31,9 @@ func De(az *authz.Authorizer, q *store.Queries) func(context.Context, uuid.UUID)
 		if !known {
 			return false
 		}
-		p, err := q.GetProjectByID(rls.Maintenance(ctx, "claves tapadas: el proyecto de lo que se lee"), project)
+		// Se pregunta por cada lectura de la página: una vez por petición (db.Once; una escritura la olvida).
+		all := rls.Maintenance(ctx, "claves tapadas: el proyecto de lo que se lee") // idioma: no: motivo interno de RLS
+		p, err := db.Once(all, "GetProjectByID", project, func() (store.Project, error) { return q.GetProjectByID(all, project) })
 		return err != nil || es(ctx, az, actor, p)
 	}
 }
@@ -43,7 +46,11 @@ func DeJig(az *authz.Authorizer, q *store.Queries) func(context.Context, string)
 		if !known {
 			return false
 		}
-		rows, err := q.ListProjectsByJigdName(rls.Maintenance(ctx, "claves tapadas: quién registra el proyecto de jig"), jigdProject)
+		// Se pregunta por cada lectura y por cada clave de caché de la página: una vez por petición (db.Once).
+		all := rls.Maintenance(ctx, "claves tapadas: quién registra el proyecto de jig") // idioma: no: motivo interno de RLS
+		rows, err := db.OnceList(all, "ListProjectsByJigdName", jigdProject, func() ([]store.Project, error) {
+			return q.ListProjectsByJigdName(all, jigdProject)
+		})
 		if err != nil || len(rows) == 0 {
 			return err != nil
 		}

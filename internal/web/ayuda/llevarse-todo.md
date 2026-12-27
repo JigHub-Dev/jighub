@@ -9,15 +9,13 @@ Haz los pasos en este orden. Todas las descargas piden tu sesión, así que van 
 
 ## 1. Lo tuyo como persona
 
-En [Tus datos](/ajustes/datos), **Descargar mis datos**: un JSON con tu cuenta, tus agentes, lo que escribiste (también en proyectos de otros), la lista de tus cambios que entraron con su motivo, tus versiones publicadas, tus fragmentos, los reportes de seguridad que enviaste, tus búsquedas guardadas y colecciones, y la lista de tus proyectos.
+En [Tus datos](/ajustes/datos), **Descargar mis datos**: un JSON con tu cuenta, tus agentes, lo que escribiste (también en proyectos de otros), la lista de tus cambios que entraron con su motivo, tus versiones publicadas, los reportes de seguridad que enviaste, tus búsquedas guardadas y colecciones, y la lista de tus proyectos.
 
 No trae el contenido de los proyectos ni los archivos que subiste (solo su nombre y tamaño), ni lo que escribieron otras personas.
 
-Tus fragmentos van dentro del JSON con sus archivos; si prefieres cada uno en un zip, ábrelo y usa **Descargar todo**. Más en [Fragmentos](/ayuda/fragmentos).
-
 ## 2. Cada proyecto
 
-Lo baja un dueño del proyecto. En **Ajustes**, **Avanzado**, «Exportar el proyecto». Marca «Incluir la historia del código» si quieres llevarte la historia en git. Se prepara un zip que se guarda 24 horas.
+Lo baja un dueño del proyecto. En **Ajustes > Espacio y borrado > Archivar, traspasar o borrar**, «Exportar el proyecto». Marca «Incluir la historia del código» si quieres llevarte la historia en git. Se prepara un zip que se guarda 24 horas.
 
 Todos los de tu espacio o de una organización tuya, de una vez:
 
@@ -27,7 +25,7 @@ jh org exportar-proyectos mi-organizacion --en mudanza
 
 Al aprobar la terminal marca el permiso de exportar proyectos. Si se corta, repite la orden y sigue donde quedó. Esta orden no trae la historia del código.
 
-El zip lleva el código de ahora, los issues, las propuestas, lo dicho de cada cambio (motivo, revisiones y comentarios), las discusiones, las versiones con sus adjuntos, la wiki con su historia, los tableros, los ajustes y los despliegues. Su `LEEME.md` dice qué se recortó.
+El zip lleva el código de ahora, los issues, las propuestas, lo dicho de cada cambio (motivo, revisiones y comentarios), las discusiones, las versiones con sus adjuntos, la wiki con su historia, lo dejado en los pedidos y sus pruebas (carpeta `dejado/`), los ajustes y los despliegues. Su `LEEME.md` dice qué se recortó.
 
 Los correos que alguien escribió a mano dentro de un comentario, una revisión, un motivo o una nota salen tal cual, porque son
 texto de quien los escribió. En el registro de cambios solo se quita el de las firmas «Nombre <correo>».
@@ -59,9 +57,9 @@ El `LEEME.md` del zip trae estas órdenes con la dirección y el nombre ya puest
 
 ## 3. Cada organización que administres
 
-[Llevarse los datos de una organización](/ayuda/exportar-organizacion): miembros, equipos, accesos, reglas, etiquetas y tableros. También cuenta cómo montarla en otra instalación de jighub con `jh org importar`.
+[Llevarse los datos de una organización](/ayuda/exportar-organizacion): miembros, equipos, accesos, reglas y etiquetas. También cuenta cómo montarla en otra instalación de jighub con `jh org importar`.
 
-Van aparte, y conviene bajarlas antes de salir: la auditoría (desde **Auditoría**, en CSV o JSONL) y las facturas, si las hay (desde **Facturación**, una a una).
+Van aparte, y conviene bajarlas antes de salir: la auditoría (desde **Entrar y seguridad > Auditoría**, en CSV o JSONL) y las facturas, si las hay (desde **Plan y borrado > Plan y facturación**, una a una).
 
 ## 4. Comprueba antes de borrar
 
@@ -79,6 +77,6 @@ Van aparte, y conviene bajarlas antes de salir: la auditoría (desde **Auditorí
 
 ## Qué pasa al borrar la cuenta
 
-Se borran tu perfil, tu nombre y tus correos, tus formas de entrar, tus sesiones y tokens, tus agentes, tus fragmentos, listas y preferencias, y los proyectos que solo administras tú, con todo lo que tienen dentro.
+Se borran tu perfil, tu nombre y tus correos, tus formas de entrar, tus sesiones y tokens, tus agentes, listas y preferencias, y los proyectos que solo administras tú, con todo lo que tienen dentro.
 
 Se conserva lo que escribiste en proyectos de otros, firmado como «cuenta borrada»; la historia de jig, con el nombre con el que firmaste; la auditoría y las copias de seguridad.

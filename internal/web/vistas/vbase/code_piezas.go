@@ -1,7 +1,11 @@
 package vbase
 
 import (
+	"context"
+
+	"jighub/internal/idioma"
 	"jighub/internal/stl"
+	"jighub/internal/textos"
 )
 
 // KindSTL es una pieza 3D en STL.
@@ -16,10 +20,10 @@ type STLVM struct {
 	Discarded int
 }
 
-var stlViewNames = map[string]string{"isometrica": "Isométrica", "frente": "Frente", "lado": "Lado", "arriba": "Arriba"}
+var stlViewNames = map[string]idioma.Texto{"isometrica": textos.CodigoVerIsometrica, "frente": textos.CodigoVerFrente, "lado": textos.CodigoVerLado, "arriba": textos.CodigoVerArriba}
 
-func stlViewName(v string) string { return stlViewNames[v] }
+func stlViewName(ctx context.Context, v string) string { return stlViewNames[v].T(ctx) }
 
-func stlLabel(vm FileVM) string {
-	return "Dibujo de " + vm.Name + ", vista " + stlViewName(vm.V.STL.View) + ", " + vm.V.STL.Size
+func stlLabel(ctx context.Context, vm FileVM) string {
+	return textos.CodigoVerDibujoDe.T(ctx, vm.Name, stlViewName(ctx, vm.V.STL.View), vm.V.STL.Size)
 }

@@ -15,6 +15,7 @@ import (
 	"jighub/internal/deployments"
 	"jighub/internal/notify"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // maxFixNotices acota los avisos de un solo despliegue.
@@ -65,10 +66,11 @@ func (s *Server) fixShippedNotice(ctx context.Context, p store.Project, d deploy
 			continue
 		}
 		number := strconv.Itoa(int(r.Number))
+		in := s.taskLang(ctx, []uuid.UUID{to})
 		ev := notify.Event{Project: p, Kind: notify.KindDeployment, Tx: d.Tx, Actor: who.Actor.Handle,
 			Subject: "despliegue " + d.ID.String() + " issue " + number, Targets: []uuid.UUID{to},
-			Title: "El arreglo de #" + number + " ya está en " + d.Environment,
-			Body:  "Se puso @" + strconv.FormatUint(d.Tx, 10) + ".",
+			Title: textos.EntregaBArregloYa.T(in, number, d.Environment),
+			Body:  textos.EntregaBSePuso.T(in, d.Tx),
 			Href:  "/" + org.Slug + "/" + p.Slug + "/issues/" + number,
 			Key:   "arreglo:" + d.Environment + ":" + number + ":" + strconv.FormatUint(uint64(r.Tx), 10)}
 		if _, err := s.vivo.hub.Publish(ctx, ev); err != nil {

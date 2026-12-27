@@ -4,14 +4,17 @@ import (
 	"context"
 	"net/http"
 	"strconv"
+	"strings"
 
 	"github.com/google/uuid"
 
 	"jighub/internal/accounts"
 	"jighub/internal/audit"
 	"jighub/internal/authz"
+	"jighub/internal/idioma"
 	"jighub/internal/sponsors"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 	"jighub/internal/web/vistas/vcomunidad"
 )
@@ -35,11 +38,19 @@ func (s *Server) registerPatrocinio(g *http.ServeMux) {
 }
 
 // spErr deja pasar el mensaje de un error de patrocinio; el resto se queda como fallo nuestro.
-func spErr(err error) error {
+func spErr(ctx context.Context, err error) error {
 	if err != nil && sponsors.IsUser(err) {
-		return errString(err.Error())
+		return errString(idioma.Mensaje(ctx, err))
 	}
 	return err
+}
+
+// amountText es el monto con la coma o el punto decimal del idioma de quien mira.
+func amountText(ctx context.Context, s string) string {
+	if idioma.Actual(ctx) == idioma.ES {
+		return s
+	}
+	return strings.Replace(s, ",", ".", 1)
 }
 
 // ---------- vistas ----------
@@ -65,9 +76,9 @@ func (s *Server) activeProfile(ctx context.Context, t sponsors.Target) (sponsors
 // sponsorBoxFor arma el botón «Patrocinar» y la lista pública de un perfil. Un agente no recibe: apunta a quien responde por él.
 // Devuelve nil si no hay página activa a la que llevar.
 func (s *Server) sponsorBoxFor(ctx context.Context, who store.User) *vbase.SponsorBoxVM {
-	target, href, label := sponsors.Target{User: &who}, sponsorUserHref(who.Handle), "Patrocinar"
+	target, href, label := sponsors.Target{User: &who}, sponsorUserHref(who.Handle), textos.ComunidadGentePatrocinar.T(ctx)
 	if who.Kind == "agent" {
-		label = "Patrocinar a quien responde por este agente"
+		label = textos.ComunidadGentePatrocinarResponsable.T(ctx)
 		switch {
 		case who.ResponsibleUserID != nil:
 			u, err := s.q.GetUser(ctx, *who.ResponsibleUserID)
@@ -104,7 +115,7 @@ func (s *Server) sponsorBoxForOrg(ctx context.Context, org store.Organization) *
 	if !ok {
 		return nil
 	}
-	box := &vbase.SponsorBoxVM{Href: sponsorOrgHref(org.Slug), Label: "Patrocinar"}
+	box := &vbase.SponsorBoxVM{Href: sponsorOrgHref(org.Slug), Label: textos.ComunidadGentePatrocinar.T(ctx)}
 	if l, err := s.sp.Public(ctx, p.ID); err == nil {
 		box.List = sponsorListVM(l)
 	}
@@ -121,27 +132,27 @@ func (s *Server) sponsorHrefForProject(ctx context.Context, org store.Organizati
 
 // ---------- página pública: /u/{handle}/patrocinar y /orgs/{org}/patrocinar ----------
 
-func periodLabel(p string) string {
+func periodLabel(ctx context.Context, p string) string {
 	switch p {
 	case sponsors.PeriodMonthly:
-		return "cada mes"
+		return textos.ComunidadGenteCadaMes.T(ctx)
 	case sponsors.PeriodYearly:
-		return "cada año"
+		return textos.ComunidadGenteCadaAno.T(ctx)
 	}
-	return "una sola vez"
+	return textos.ComunidadGenteUnaVez.T(ctx)
 }
 
-func privacyLabel(p string) string {
+func privacyLabel(ctx context.Context, p string) string {
 	if p == sponsors.Anonymous {
-		return "anónimo"
+		return textos.ComunidadGentePrivAnonimo.T(ctx)
 	}
-	return "público"
+	return textos.ComunidadGentePrivPublico.T(ctx)
 }
 
-func tierVMs(p sponsors.Profile) []vcomunidad.TierVM {
+func tierVMs(ctx context.Context, p sponsors.Profile) []vcomunidad.TierVM {
 	out := make([]vcomunidad.TierVM, len(p.Tiers))
 	for i, t := range p.Tiers {
-		out[i] = vcomunidad.TierVM{ID: t.ID.String(), Name: t.Name, Description: t.Description, Amount: sponsors.FormatAmount(t.AmountMinor, p.Currency), Input: sponsors.InputAmount(t.AmountMinor, p.Currency)}
+		out[i] = vcomunidad.TierVM{ID: t.ID.String(), Name: t.Name, Description: t.Description, Amount: amountText(ctx, sponsors.FormatAmount(t.AmountMinor, p.Currency)), Input: amountText(ctx, sponsors.InputAmount(t.AmountMinor, p.Currency))}
 	}
 	return out
 }
@@ -195,7 +206,7 @@ func (s *Server) sponsorPage(w http.ResponseWriter, r *http.Request, up *store.U
 	ctx := r.Context()
 	p, ok, err := s.sp.ProfileOf(ctx, t)
 	if err != nil {
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer la página de patrocinio", err.Error())
+		s.fail(w, r, http.StatusInternalServerError, textos.ComunidadGentePatPaginaFallo.T(ctx), idioma.Mensaje(ctx, err))
 		return
 	}
 	manage := t.User != nil && up != nil && up.ID == t.User.ID
@@ -213,8 +224,8 @@ func (s *Server) sponsorPage(w http.ResponseWriter, r *http.Request, up *store.U
 		}
 	}
 	vm := vcomunidad.SponsorPageVM{Name: t.Label(), Handle: handle, ProfileHref: profileHref, Action: action, Headline: p.Headline, Body: p.Body, Currency: p.Currency,
-		Tiers: tierVMs(p), LoggedIn: up != nil}
-	vm.Page = s.liteUser(w, r, up, "", "Patrocinar a "+t.Label(), vbase.Crumb{Label: t.Label(), Href: profileHref}, vbase.Crumb{Label: "Patrocinar"})
+		Tiers: tierVMs(ctx, p), LoggedIn: up != nil}
+	vm.Page = s.liteUser(w, r, up, "", textos.ComunidadGentePatrocinarA.T(ctx, t.Label()), vbase.Crumb{Label: t.Label(), Href: profileHref}, vbase.Crumb{Label: textos.ComunidadGentePatrocinar.T(ctx)})
 	if t.Org != nil {
 		vm.ManageHref = "/orgs/" + t.Org.Slug + "/patrocinio"
 	} else {
@@ -230,23 +241,23 @@ func (s *Server) sponsorPage(w http.ResponseWriter, r *http.Request, up *store.U
 	}
 	switch {
 	case !ok || !p.Active:
-		vm.Why = "Esta página todavía no está activa: nadie puede patrocinar hasta que la actives."
+		vm.Why = textos.ComunidadGentePatNoActiva.T(ctx)
 	case up == nil:
-		vm.Why = "Entra con tu cuenta para registrar un compromiso."
+		vm.Why = textos.ComunidadGentePatEntra.T(ctx)
 	case up.Kind == "agent":
-		vm.Why = "Un agente no patrocina: lo hace quien responde por él."
+		vm.Why = textos.ComunidadGentePatAgente.T(ctx)
 	case t.User != nil && up.ID == t.User.ID:
-		vm.Why = "Es tu propia página."
+		vm.Why = textos.ComunidadGentePatPropia.T(ctx)
 	default:
 		vm.CanSponsor = true
 		if t.User != nil {
 			if blocked, _ := s.com.Blocked(ctx, *up, *t.User); blocked {
-				vm.CanSponsor, vm.Why = false, "Hay un bloqueo entre las dos cuentas."
+				vm.CanSponsor, vm.Why = false, textos.ComunidadGentePatBloqueo.T(ctx)
 			}
 		}
 		if live, err := s.q.GetLiveSponsorship(ctx, store.GetLiveSponsorshipParams{SponsorID: up.ID, ProfileID: p.ID}); err == nil {
-			vm.Mine = &vcomunidad.MineVM{ID: live.ID.String(), Tier: live.TierName, Amount: sponsors.FormatAmount(live.AmountMinor, live.Currency), Period: periodLabel(live.Period),
-				Privacy: privacyLabel(live.Privacy), Since: live.CreatedAt.Time, Provider: live.Provider}
+			vm.Mine = &vcomunidad.MineVM{ID: live.ID.String(), Tier: live.TierName, Amount: amountText(ctx, sponsors.FormatAmount(live.AmountMinor, live.Currency)), Period: periodLabel(ctx, live.Period),
+				Privacy: privacyLabel(ctx, live.Privacy), Since: live.CreatedAt.Time, Provider: live.Provider}
 		}
 	}
 	s.render(w, r, http.StatusOK, vcomunidad.SponsorPageT(vm))
@@ -261,11 +272,11 @@ func (s *Server) sponsorUserPost(w http.ResponseWriter, r *http.Request, u store
 	}
 	to := sponsorUserHref(who.Handle)
 	if who.Kind == "agent" {
-		s.finish(w, r, to, spErr(sponsors.ErrAgent), "")
+		s.finish(w, r, to, spErr(ctx, sponsors.ErrAgent), "")
 		return
 	}
 	if blocked, _ := s.com.Blocked(ctx, u, who); blocked {
-		s.finish(w, r, to, errString("Hay un bloqueo entre las dos cuentas."), "")
+		s.finish(w, r, to, errString(textos.ComunidadGentePatBloqueo.T(ctx)), "")
 		return
 	}
 	s.sponsorCommit(w, r, u, sponsors.Target{User: &who}, "@"+who.Handle, to, nil)
@@ -293,7 +304,7 @@ func (s *Server) sponsorCommit(w http.ResponseWriter, r *http.Request, u store.U
 	ctx := r.Context()
 	p, ok, err := s.sp.ProfileOf(ctx, t)
 	if err != nil || !ok {
-		s.finish(w, r, to, spErr(sponsors.ErrInactive), "")
+		s.finish(w, r, to, spErr(ctx, sponsors.ErrInactive), "")
 		return
 	}
 	in := sponsors.SponsorInput{Sponsor: u, ProfileID: p.ID, Period: formVal(r, "periodicidad"), Privacy: formVal(r, "privacidad"), Message: formVal(r, "mensaje"), Target: label}
@@ -302,7 +313,7 @@ func (s *Server) sponsorCommit(w http.ResponseWriter, r *http.Request, u store.U
 	default:
 		id, perr := uuid.Parse(lv)
 		if perr != nil {
-			s.finish(w, r, to, spErr(sponsors.ErrTier), "")
+			s.finish(w, r, to, spErr(ctx, sponsors.ErrTier), "")
 			return
 		}
 		in.TierID = &id
@@ -310,7 +321,7 @@ func (s *Server) sponsorCommit(w http.ResponseWriter, r *http.Request, u store.U
 	if in.TierID == nil {
 		amount, perr := sponsors.ParseAmount(formVal(r, "monto"), p.Currency)
 		if perr != nil {
-			s.finish(w, r, to, spErr(perr), "")
+			s.finish(w, r, to, spErr(ctx, perr), "")
 			return
 		}
 		in.AmountMinor = amount
@@ -321,7 +332,7 @@ func (s *Server) sponsorCommit(w http.ResponseWriter, r *http.Request, u store.U
 			Detail: map[string]any{"simulado": true, "periodicidad": row.Period, "privacidad": row.Privacy}}
 		s.audit.Log(ctx, ev.By(authz.ActorOf(u)))
 	}
-	s.finish(w, r, to, spErr(err), "Compromiso registrado como simulado: no se movió dinero. Lo gestionas en Ajustes → Patrocinio.")
+	s.finish(w, r, to, spErr(ctx, err), textos.ComunidadGentePatRegistrado.T(ctx))
 }
 
 func (s *Server) sponsorCancel(w http.ResponseWriter, r *http.Request, u store.User) {
@@ -337,7 +348,7 @@ func (s *Server) sponsorCancel(w http.ResponseWriter, r *http.Request, u store.U
 	if err == nil {
 		s.audit.Log(r.Context(), audit.Event{Action: "sponsor.cancel", ResourceKind: "sponsorship", ResourceID: row.ID.String(), IP: clientIP(r)}.By(authz.ActorOf(u)))
 	}
-	s.finish(w, r, local(r.PostFormValue("volver"), "/ajustes/patrocinio"), spErr(err), "Compromiso simulado cancelado.")
+	s.finish(w, r, local(r.PostFormValue("volver"), "/ajustes/patrocinio"), spErr(r.Context(), err), textos.ComunidadGentePatCancelado.T(r.Context()))
 }
 
 // ---------- ajustes: gestionar la propia página ----------
@@ -349,15 +360,15 @@ func (s *Server) sponsorSettingsVM(ctx context.Context, pg vbase.Page, t sponsor
 	if ok {
 		vm.Active, vm.Headline, vm.Body, vm.Currency = p.Active, p.Headline, p.Body, p.Currency
 		for i, tr := range p.Tiers {
-			vm.Rows = append(vm.Rows, vcomunidad.TierRowVM{N: i, Name: tr.Name, Amount: sponsors.InputAmount(tr.AmountMinor, p.Currency), Description: tr.Description})
+			vm.Rows = append(vm.Rows, vcomunidad.TierRowVM{N: i, Name: tr.Name, Amount: amountText(ctx, sponsors.InputAmount(tr.AmountMinor, p.Currency)), Description: tr.Description})
 		}
 		if rec, err := s.sp.Received(ctx, p.ID); err == nil {
 			for _, r := range rec {
 				who := r.SponsorName + " (@" + r.SponsorHandle + ")"
-				row := vcomunidad.SponsorRowVM{ID: r.ID.String(), Who: who, WhoHref: "/u/" + r.SponsorHandle, Tier: r.TierName, Amount: sponsors.FormatAmount(r.AmountMinor, r.Currency),
-					Period: periodLabel(r.Period), Privacy: privacyLabel(r.Privacy), Simulated: r.State == sponsors.StateSimulated, At: r.CreatedAt.Time, Message: r.Message}
+				row := vcomunidad.SponsorRowVM{ID: r.ID.String(), Who: who, WhoHref: "/u/" + r.SponsorHandle, Tier: r.TierName, Amount: amountText(ctx, sponsors.FormatAmount(r.AmountMinor, r.Currency)),
+					Period: periodLabel(ctx, r.Period), Privacy: privacyLabel(ctx, r.Privacy), Simulated: r.State == sponsors.StateSimulated, At: r.CreatedAt.Time, Message: r.Message}
 				if r.SponsorHidden {
-					row.Privacy = "anónimo (perfil oculto)"
+					row.Privacy = textos.ComunidadGentePrivOculto.T(ctx)
 				}
 				vm.Received = append(vm.Received, row)
 			}
@@ -380,17 +391,17 @@ func (s *Server) sponsorMade(ctx context.Context, vm *vcomunidad.SponsorSettings
 		if r.TargetOrgSlug != "" {
 			who, href = r.TargetOrgName, "/"+r.TargetOrgSlug
 		}
-		vm.Made = append(vm.Made, vcomunidad.SponsorRowVM{ID: r.ID.String(), Who: who, WhoHref: href, Tier: r.TierName, Amount: sponsors.FormatAmount(r.AmountMinor, r.Currency),
-			Period: periodLabel(r.Period), Privacy: privacyLabel(r.Privacy), Simulated: r.State == sponsors.StateSimulated, Cancelled: r.State == sponsors.StateCancelled, At: r.CreatedAt.Time, Message: r.Message})
+		vm.Made = append(vm.Made, vcomunidad.SponsorRowVM{ID: r.ID.String(), Who: who, WhoHref: href, Tier: r.TierName, Amount: amountText(ctx, sponsors.FormatAmount(r.AmountMinor, r.Currency)),
+			Period: periodLabel(ctx, r.Period), Privacy: privacyLabel(ctx, r.Privacy), Simulated: r.State == sponsors.StateSimulated, Cancelled: r.State == sponsors.StateCancelled, At: r.CreatedAt.Time, Message: r.Message})
 	}
 }
 
 func (s *Server) sponsorSettings(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
 	ctx := r.Context()
-	pg := s.pageFor(w, r, u, "Patrocinio", "ajustes", vbase.Crumb{Label: "Ajustes", Href: "/ajustes/perfil"}, vbase.Crumb{Label: "Patrocinio"})
-	vm := s.sponsorSettingsVM(ctx, pg, sponsors.Target{User: &u}, "tu página", "/ajustes/patrocinio", sponsorUserHref(u.Handle))
+	pg := s.pageFor(w, r, u, textos.ComunidadGentePatrocinio.T(ctx), "ajustes", vbase.Crumb{Label: textos.ComunAjustes.T(ctx), Href: "/ajustes/perfil"}, vbase.Crumb{Label: textos.ComunidadGentePatrocinio.T(ctx)})
+	vm := s.sponsorSettingsVM(ctx, pg, sponsors.Target{User: &u}, textos.ComunidadGentePatTuPagina.T(ctx), "/ajustes/patrocinio", sponsorUserHref(u.Handle))
 	if u.Kind == "agent" {
-		s.fail(w, r, http.StatusForbidden, "Un agente no tiene página de patrocinio", "La recibe quien responde por él.")
+		s.fail(w, r, http.StatusForbidden, textos.ComunidadGentePatAgenteSinPagina.T(ctx), textos.ComunidadGentePatLaRecibe.T(ctx))
 		return
 	}
 	s.sponsorMade(ctx, &vm, u)
@@ -408,7 +419,7 @@ func sponsorInputFrom(r *http.Request) (sponsors.ProfileInput, error) {
 		}
 		minor, err := sponsors.ParseAmount(amount, in.Currency)
 		if err != nil {
-			return in, errString("El monto del nivel «" + name + "» no es válido: un número mayor que cero con los decimales de la moneda.")
+			return in, errString(textos.ComunidadGentePatMontoNivel.T(r.Context(), name))
 		}
 		in.Tiers = append(in.Tiers, sponsors.TierInput{Name: name, Description: desc, AmountMinor: minor})
 	}
@@ -421,7 +432,7 @@ func (s *Server) sponsorSettingsSave(w http.ResponseWriter, r *http.Request, u s
 	}
 	to := "/ajustes/patrocinio"
 	if !c.Actor.IsHuman() {
-		s.fail(w, r, http.StatusForbidden, "Eso lo hace una persona", "Un agente no tiene página de patrocinio.")
+		s.fail(w, r, http.StatusForbidden, textos.ComunidadGentePersonaHace.T(r.Context()), textos.ComunidadGentePatAgenteNoPagina.T(r.Context()))
 		return
 	}
 	in, err := sponsorInputFrom(r)
@@ -433,7 +444,7 @@ func (s *Server) sponsorSettingsSave(w http.ResponseWriter, r *http.Request, u s
 	if err == nil {
 		s.audit.Log(r.Context(), audit.Event{Action: "sponsor.profile", ResourceKind: "sponsor_profile", ResourceID: p.ID.String(), IP: clientIP(r), Detail: map[string]any{"activa": p.Active}}.By(c.Actor))
 	}
-	s.finish(w, r, to, spErr(err), "Página de patrocinio guardada.")
+	s.finish(w, r, to, spErr(r.Context(), err), textos.ComunidadGentePatGuardada.T(r.Context()))
 }
 
 func (s *Server) sponsorOrgSettings(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
@@ -443,11 +454,11 @@ func (s *Server) sponsorOrgSettings(w http.ResponseWriter, r *http.Request, u st
 	}
 	ctx := r.Context()
 	if !s.authz.Can(ctx, c.Actor, authz.OrgSettings, authz.OrgRes(org.ID)) {
-		s.fail(w, r, http.StatusForbidden, "Eso lo hace quien administra la organización", "La página de patrocinio la gestionan sus dueños.")
+		s.fail(w, r, http.StatusForbidden, textos.ComunidadGentePatAdminHace.T(ctx), textos.ComunidadGentePatDuenos.T(ctx))
 		return
 	}
-	ov := s.orgBase(w, r, u, c, org, role, "patrocinio", "Patrocinio")
-	vm := s.sponsorSettingsVM(ctx, ov.Page, sponsors.Target{Org: &org}, "la página de "+org.Name, "/orgs/"+org.Slug+"/patrocinio", sponsorOrgHref(org.Slug))
+	ov := s.orgBase(w, r, u, c, org, role, "patrocinio", textos.ComunidadGentePatrocinio.T(ctx))
+	vm := s.sponsorSettingsVM(ctx, ov.Page, sponsors.Target{Org: &org}, textos.ComunidadGentePatPaginaDe.T(ctx, org.Name), "/orgs/"+org.Slug+"/patrocinio", sponsorOrgHref(org.Slug))
 	vm.Org = &ov
 	s.render(w, r, http.StatusOK, vcomunidad.SponsorSettingsPage(vm))
 }
@@ -463,7 +474,7 @@ func (s *Server) sponsorOrgSettingsSave(w http.ResponseWriter, r *http.Request, 
 	ctx := r.Context()
 	to := "/orgs/" + org.Slug + "/patrocinio"
 	if !s.authz.Can(ctx, c.Actor, authz.OrgSettings, authz.OrgRes(org.ID)) {
-		s.fail(w, r, http.StatusForbidden, "Eso lo hace quien administra la organización", "La página de patrocinio la gestionan sus dueños.")
+		s.fail(w, r, http.StatusForbidden, textos.ComunidadGentePatAdminHace.T(ctx), textos.ComunidadGentePatDuenos.T(ctx))
 		return
 	}
 	in, err := sponsorInputFrom(r)
@@ -475,5 +486,5 @@ func (s *Server) sponsorOrgSettingsSave(w http.ResponseWriter, r *http.Request, 
 	if err == nil {
 		s.audit.Log(ctx, audit.Event{OrgID: &org.ID, Action: "sponsor.profile", ResourceKind: "sponsor_profile", ResourceID: p.ID.String(), IP: clientIP(r), Detail: map[string]any{"activa": p.Active}}.By(c.Actor))
 	}
-	s.finish(w, r, to, spErr(err), "Página de patrocinio guardada.")
+	s.finish(w, r, to, spErr(ctx, err), textos.ComunidadGentePatGuardada.T(ctx))
 }

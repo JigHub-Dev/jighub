@@ -34,10 +34,14 @@ func (s *Service) List(ctx context.Context, p store.Project, who Who) ([]Item, e
 	if err != nil {
 		return nil, err
 	}
-	mod := s.moderator(ctx, p, who)
+	var mod *bool // se pregunta solo si hay alguna oculta
 	out := make([]Item, 0, len(rows))
 	for _, r := range rows {
-		if r.Hidden && !mod {
+		if r.Hidden && mod == nil {
+			m := s.moderator(ctx, p, who)
+			mod = &m
+		}
+		if r.Hidden && !*mod {
 			continue
 		}
 		out = append(out, Item{Number: r.Number, Slug: r.Slug, Title: r.Title, UpdatedAt: r.UpdatedAt.Time, By: r.AuthorName,

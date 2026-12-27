@@ -11,18 +11,26 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"jighub/internal/authz"
+	"jighub/internal/idioma"
 	"jighub/internal/notify"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // Los textos de los avisos; detrás va «organización/proyecto».
 const (
-	NoticeNew     = "Reporte de seguridad nuevo en "
-	NoticeMessage = "Mensaje nuevo en un reporte de seguridad de "
-	NoticeReply   = "Te respondieron en un reporte de seguridad de "
-	NoticeState   = "Cambió el estado de tu reporte de seguridad en "
-	NoticePublish = "Se publicó el aviso de tu reporte de seguridad en "
+	NoticeNew     = "Reporte de seguridad nuevo en "                     // idioma: no (clave de noticeTexts)
+	NoticeMessage = "Mensaje nuevo en un reporte de seguridad de "       // idioma: no (clave de noticeTexts)
+	NoticeReply   = "Te respondieron en un reporte de seguridad de "     // idioma: no (clave de noticeTexts)
+	NoticeState   = "Cambió el estado de tu reporte de seguridad en "    // idioma: no (clave de noticeTexts)
+	NoticePublish = "Se publicó el aviso de tu reporte de seguridad en " // idioma: no (clave de noticeTexts)
 )
+
+// noticeTexts es cada aviso en los dos idiomas, para escribirlo en el de quien lo recibe.
+var noticeTexts = map[string]idioma.Con1[string]{
+	NoticeNew: textos.EnjambreAgentesReporteNuevo, NoticeMessage: textos.EnjambreAgentesReporteMensaje, NoticeReply: textos.EnjambreAgentesReporteRespuesta,
+	NoticeState: textos.EnjambreAgentesReporteEstado, NoticePublish: textos.EnjambreAgentesReportePublicado,
+}
 
 // Maintainers son las personas que mantienen el proyecto.
 func Maintainers(ctx context.Context, q store.Querier, az *authz.Authorizer, p store.Project) ([]uuid.UUID, error) {
@@ -53,6 +61,14 @@ func Notify(ctx context.Context, q store.Querier, p store.Project, full string, 
 		if ok, err := readers.UserSees(ctx, user, kind, p.ID); err != nil || !ok {
 			failed = append(failed, err)
 			continue
+		}
+		if text, ok := noticeTexts[what]; ok {
+			u, err := q.GetUser(ctx, user)
+			if err != nil {
+				failed = append(failed, err)
+				continue
+			}
+			title = text.T(idioma.Con(ctx, u.Language), full)
 		}
 		_, err := q.BumpRecentNotification(ctx, store.BumpRecentNotificationParams{
 			UserID: user, ProjectID: &p.ID, Kind: kind, Subject: subject, Title: title, Href: href, Detail: []byte("{}"),

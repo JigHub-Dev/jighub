@@ -7,9 +7,11 @@ import (
 	"time"
 
 	"jighub/internal/authz"
+	"jighub/internal/idioma"
 	"jighub/internal/rls"
 	hoja "jighub/internal/roadmap"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 	"jighub/internal/web/vistas/vtrabajo"
 )
@@ -33,10 +35,10 @@ func (s *Server) orgMilestoneScope(w http.ResponseWriter, r *http.Request, up *s
 	if s.strongAuthWall(w, r, org, actor) {
 		return org, nil, false
 	}
-	all, _ := s.visibleProjects(r.Context(), up)
+	all, _ := s.visibleProjectsOfOrg(r.Context(), up, org.ID)
 	var refs []hoja.Ref
 	for _, p := range all {
-		if p.OrgID != org.ID || p.ArchivedAt.Valid || p.JigdDoubtMs != nil {
+		if p.ArchivedAt.Valid || p.JigdDoubtMs != nil {
 			continue
 		}
 		refs = append(refs, hoja.Ref{Org: org.Slug, Project: p, Base: vbase.ProjectRef{Org: org, Project: p}.Base()})
@@ -79,14 +81,14 @@ func (s *Server) orgMilestonesPage(w http.ResponseWriter, r *http.Request) {
 	}
 	list, err := hoja.OrgMilestones(rls.WithOrg(r.Context(), org.ID), s.issues, refs, state, time.Now())
 	if err != nil {
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer los hitos", err.Error())
+		s.fail(w, r, http.StatusInternalServerError, textos.IssuesTReadMilestonesFail.T(r.Context()), idioma.Mensaje(r.Context(), err))
 		return
 	}
 	vm := vtrabajo.OrgMilestonesVM{Slug: org.Slug, Name: org.Name, List: list, Closed: closed}
 	for _, ref := range s.writableRefs(r, up, refs) {
 		vm.Writable = append(vm.Writable, ref.Project.Slug)
 	}
-	vm.Page = s.liteUser(w, r, up, "", "Hitos de "+org.Name, vbase.Crumb{Label: org.Name, Href: "/" + org.Slug}, vbase.Crumb{Label: "Hitos"})
+	vm.Page = s.liteUser(w, r, up, "", textos.IssuesTMilestonesOf.T(r.Context(), org.Name), vbase.Crumb{Label: org.Name, Href: "/" + org.Slug}, vbase.Crumb{Label: textos.IssuesTMilestones.T(r.Context())})
 	s.render(w, r, http.StatusOK, vtrabajo.OrgMilestonesView(vm))
 }
 
@@ -97,7 +99,7 @@ func (s *Server) orgMilestonesPost(w http.ResponseWriter, r *http.Request, u sto
 		return
 	}
 	if err := r.ParseForm(); err != nil {
-		s.fail(w, r, http.StatusBadRequest, "No pudimos leer el formulario", err.Error())
+		s.fail(w, r, http.StatusBadRequest, textos.IssuesTReadFormFail.T(r.Context()), err.Error())
 		return
 	}
 	back := "/orgs/" + org.Slug + "/hitos"
@@ -116,7 +118,7 @@ func (s *Server) orgMilestonesPost(w http.ResponseWriter, r *http.Request, u sto
 	}
 	names := r.PostForm["proyecto"]
 	if err := change.Check(len(names)); err != nil {
-		refuse(err.Error())
+		refuse(idioma.Mensaje(r.Context(), err))
 		return
 	}
 	targets := s.writableRefs(r, &u, refs)
@@ -125,7 +127,7 @@ func (s *Server) orgMilestonesPost(w http.ResponseWriter, r *http.Request, u sto
 		targets = slices.DeleteFunc(targets, func(x hoja.Ref) bool { return !slices.Contains(names, x.Project.Slug) })
 	}
 	if len(targets) == 0 {
-		refuse("No puedes cambiar los hitos de esos proyectos.")
+		refuse(textos.IssuesTCannotChangeMilestones.T(r.Context()))
 		return
 	}
 	out := hoja.NewMilestoneOutcome()
@@ -134,11 +136,11 @@ func (s *Server) orgMilestonesPost(w http.ResponseWriter, r *http.Request, u sto
 	case len(out.Failed) > 0:
 		parts := make([]string, 0, len(out.Failed))
 		for _, f := range out.Failed {
-			parts = append(parts, f.Project+": "+f.Message)
+			parts = append(parts, f.Project+": "+f.Reason(r.Context()))
 		}
-		s.avisoSet(w, "peligro", "Hecho en "+vbase.Plural(len(out.Done), "proyecto", "proyectos")+". No se pudo en "+strings.Join(parts, " "))
+		s.avisoSet(w, "peligro", textos.IssuesTDoneInProjects.T(r.Context(), len(out.Done))+" "+textos.IssuesTFailedIn.T(r.Context(), strings.Join(parts, " ")))
 	default:
-		s.avisoSet(w, "ok", "Hecho en "+vbase.Plural(len(out.Done), "proyecto", "proyectos")+".")
+		s.avisoSet(w, "ok", textos.IssuesTDoneInProjects.T(r.Context(), len(out.Done)))
 	}
 	http.Redirect(w, r, back, http.StatusSeeOther)
 }

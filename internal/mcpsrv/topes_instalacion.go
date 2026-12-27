@@ -29,8 +29,6 @@ type capsState struct {
 	MaxTokenDays  int    `json:"max_token_days"`
 	Closed        struct {
 		Projects int `json:"projects"`
-		Boards   int `json:"boards"`
-		Snippets int `json:"snippets"`
 	} `json:"closed"`
 }
 
@@ -65,8 +63,8 @@ func capsText(ctx context.Context, l capsState) string {
 	t.line("Visibilidad máxima: %s", l.MaxVisibility)
 	t.line("Modo privado: %v", l.PrivateMode)
 	t.line("Días de token como mucho (0 sin tope): %d", l.MaxTokenDays)
-	if c := l.Closed; c.Projects+c.Boards+c.Snippets > 0 {
-		t.line("Cerrado: %d proyectos, %d tableros, %d fragmentos.", c.Projects, c.Boards, c.Snippets)
+	if c := l.Closed; c.Projects > 0 {
+		t.line("Cerrado: %d proyectos.", c.Projects)
 	}
 	return t.finish()
 }

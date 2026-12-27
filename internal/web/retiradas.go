@@ -18,7 +18,9 @@ import (
 	"jighub/internal/authz"
 	"jighub/internal/community"
 	"jighub/internal/conv"
+	"jighub/internal/idioma"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/ui"
 	"jighub/internal/web/vistas/vbase"
 )
@@ -33,30 +35,30 @@ func (s *Server) registerRetiradas(g *http.ServeMux) {
 }
 
 // takedownReason traduce el motivo guardado. Las acciones de la instalación lo guardan escrito a mano.
-func takedownReason(k string) string {
+func takedownReason(ctx context.Context, k string) string {
 	if k == "" {
-		return "Quien modera no indicó un motivo."
+		return textos.OrgHRetSinMotivo.T(ctx)
 	}
-	if l := conv.ReasonLabel(k); l != "" {
+	if l := conv.ReasonName(ctx, k); l != "" {
 		return l
 	}
-	return community.ReasonLabel(k)
+	return community.ReasonLabelIn(ctx, k)
 }
 
 // takedownWhat nombra lo retirado y, si hay a dónde ir, lo enlaza.
-func (s *Server) takedownWhat(t community.Takedown, p community.TakedownPlace) (what, href string) {
+func (s *Server) takedownWhat(ctx context.Context, t community.Takedown, p community.TakedownPlace) (what, href string) {
 	full, base := "", ""
 	if p.Org != "" && p.Project != "" {
 		full, base = ui.FullName(p.Org, p.Project), "/"+p.Org+"/"+p.Project
 	}
 	switch t.Kind {
 	case "comment":
-		what = "Un comentario"
+		what = textos.OrgHRetComentario.T(ctx)
 		if p.Role == "description" {
-			what = "Una descripción"
+			what = textos.OrgHRetDescripcion.T(ctx)
 		}
 		if full != "" {
-			what += " en " + full
+			what = textos.OrgHRetEn.T(ctx, what, full)
 		}
 		if k, ok := s.conv.KindOf(p.SubjectKind); ok && base != "" {
 			anchor := "#c-" + t.Ref
@@ -70,43 +72,37 @@ func (s *Server) takedownWhat(t community.Takedown, p community.TakedownPlace) (
 		}
 	case "discussion":
 		n := strconv.Itoa(int(p.Discussion))
-		what = "La discusión #" + n + " de " + full
+		what = textos.OrgHRetDiscusion.T(ctx, n, full)
 		href = base + "/discusiones/" + n
 	case "wiki-image":
-		what = "Una imagen de la wiki de " + full
+		what = textos.OrgHRetImagenWiki.T(ctx, full)
 		if base != "" {
 			href = base + "/wiki"
 		}
 	case "help-offer":
-		what = "Un ofrecimiento de ayuda en " + full
+		what = textos.OrgHRetOfrecimiento.T(ctx, full)
 		if base != "" {
 			href = base + "/ofrecimientos"
 		}
-	case "snippet", "snippet-comment":
-		what = "Un fragmento"
-		if t.Kind == "snippet-comment" {
-			what = "Un comentario en un fragmento"
-		}
-		if p.Snippet != "" {
-			href = vbase.FragmentHref(p.Snippet)
-		}
 	case "project":
-		what = "El proyecto " + full
+		what = textos.OrgHRetProyecto.T(ctx, full)
 	case "project-text":
-		what, href = "La descripción y los temas de "+full, base
+		what, href = textos.OrgHRetTemas.T(ctx, full), base
 	case "profile":
-		what = "Los datos públicos del perfil"
+		what = textos.OrgHRetPerfil.T(ctx)
 		if p.Owner != "" {
 			what, href = what+" @"+p.Owner, "/u/"+p.Owner
 		}
 	case "org-design":
-		what = "El diseño de la página de la organización " + p.Org
+		what = textos.OrgHRetDisenoOrg.T(ctx, p.Org)
 	case "org-page":
-		what = "Contenido de la página de la organización " + p.Org
+		what = textos.OrgHRetContenidoOrg.T(ctx, p.Org)
 	case "list":
-		what = "El nombre y la descripción de una lista"
+		what = textos.OrgHRetLista.T(ctx)
 	case "collection":
-		what = "El nombre y la descripción de una colección"
+		what = textos.OrgHRetColeccion.T(ctx)
+	default: // una clase que esta versión ya no tiene: la retirada se sigue listando
+		what = textos.OrgHRetRetirado.T(ctx)
 	}
 	return what, href
 }
@@ -124,19 +120,19 @@ func (s *Server) takedownRows(ctx context.Context, list []community.Takedown, u 
 	out := make([]vbase.TakedownRow, len(list))
 	for i, t := range list {
 		p := places[t.ID]
-		row := vbase.TakedownRow{ID: t.ID.String(), Reason: takedownReason(t.Reason), At: t.CreatedAt, Note: t.OutcomeNote, Appeal: t.Appeal, Appellant: p.Appellant}
-		row.What, row.Href = s.takedownWhat(t, p)
+		row := vbase.TakedownRow{ID: t.ID.String(), Reason: takedownReason(ctx, t.Reason), At: t.CreatedAt, Note: t.OutcomeNote, Appeal: t.Appeal, Appellant: p.Appellant}
+		row.What, row.Href = s.takedownWhat(ctx, t, p)
 		switch {
 		case t.Outcome == "restaurada":
-			row.State = "Restaurado tras tu apelación"
+			row.State = textos.OrgHRetRestauradoApelacion.T(ctx)
 		case t.RestoredAt != nil:
-			row.State = "Restaurado"
+			row.State = textos.OrgHRetRestaurado.T(ctx)
 		case t.Outcome == "mantenida":
-			row.State = "Apelación revisada: se mantiene"
+			row.State = textos.OrgHRetMantenida.T(ctx)
 		case t.AppealedAt != nil:
-			row.State = "Apelación pendiente"
+			row.State = textos.OrgHRetPendiente.T(ctx)
 		default:
-			row.State = "Oculto o retirado"
+			row.State = textos.OrgHRetOculto.T(ctx)
 		}
 		if t.Outcome == "" {
 			row.Note = ""
@@ -164,32 +160,33 @@ func (s *Server) appealRows(ctx context.Context, u store.User, projectID *uuid.U
 
 func (s *Server) myTakedowns(w http.ResponseWriter, r *http.Request, u store.User) {
 	ctx := r.Context()
-	vm := vbase.MyTakedownsVM{Page: s.liteUser(w, r, &u, "", "Lo oculto o retirado", vbase.Crumb{Label: "Lo oculto o retirado"})}
+	vm := vbase.MyTakedownsVM{Page: s.liteUser(w, r, &u, "", textos.OrgHRetTitulo.T(ctx), vbase.Crumb{Label: textos.OrgHRetTitulo.T(ctx)})}
 	list, err := s.com.TakedownsOf(ctx, u)
 	if err == nil {
 		vm.Rows, err = s.takedownRows(ctx, list, u)
 	}
 	if err != nil {
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer lo oculto o retirado", err.Error())
+		s.fail(w, r, http.StatusInternalServerError, textos.OrgHRetNoLeidos.T(ctx), err.Error())
 		return
 	}
 	s.render(w, r, http.StatusOK, vbase.TakedownsPage(vm))
 }
 
 func (s *Server) myReports(w http.ResponseWriter, r *http.Request, u store.User) {
-	vm := vbase.MyReportsVM{Page: s.liteUser(w, r, &u, "", "Mis reportes", vbase.Crumb{Label: "Mis reportes"})}
+	ctx := r.Context()
+	vm := vbase.MyReportsVM{Page: s.liteUser(w, r, &u, "", textos.OrgHRetMisReportes.T(ctx), vbase.Crumb{Label: textos.OrgHRetMisReportes.T(ctx)})}
 	list, err := s.com.ReportsOf(r.Context(), u.ID)
 	if err != nil {
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer tus reportes", err.Error())
+		s.fail(w, r, http.StatusInternalServerError, textos.OrgHRetReportesNoLeidos.T(ctx), err.Error())
 		return
 	}
 	for _, x := range list {
-		row := vbase.OwnReportRow{What: ownReportWhat(x.Kind), Href: x.Href, Reason: community.ReasonLabel(x.Reason), At: x.CreatedAt, State: "Sin revisar todavía"}
+		row := vbase.OwnReportRow{What: ownReportWhat(ctx, x.Kind), Href: x.Href, Reason: community.ReasonLabelIn(ctx, x.Reason), At: x.CreatedAt, State: textos.OrgHRetSinRevisar.T(ctx)}
 		switch x.State {
 		case "resuelto":
-			row.State = "Revisado: se actuó"
+			row.State = textos.OrgHRetActuado.T(ctx)
 		case "descartado":
-			row.State = "Revisado: no se actuó"
+			row.State = textos.OrgHRetNoActuado.T(ctx)
 		}
 		vm.Rows = append(vm.Rows, row)
 	}
@@ -197,44 +194,40 @@ func (s *Server) myReports(w http.ResponseWriter, r *http.Request, u store.User)
 }
 
 // ownReportWhat nombra la clase de lo reportado. No se usa la etiqueta guardada: puede llevar el título de algo ya oculto.
-func ownReportWhat(kind string) string {
+func ownReportWhat(ctx context.Context, kind string) string {
 	switch kind {
 	case "user":
-		return "Una cuenta"
+		return textos.OrgHRepCuenta.T(ctx)
 	case "project":
-		return "Un proyecto"
+		return textos.OrgHRepProyecto.T(ctx)
 	case "org":
-		return "Una organización"
+		return textos.OrgHRepOrg.T(ctx)
 	case "discussion":
-		return "Una discusión"
+		return textos.OrgHRepDiscusion.T(ctx)
 	case "comment":
-		return "Un comentario"
+		return textos.OrgHRetComentario.T(ctx)
 	case "issue":
-		return "Un issue"
+		return textos.OrgHRepIssue.T(ctx)
 	case "proposal":
-		return "Una propuesta"
+		return textos.OrgHRepPropuesta.T(ctx)
 	case "app":
-		return "Una aplicación"
-	case "snippet":
-		return "Un fragmento"
-	case "snippet-comment":
-		return "Un comentario en un fragmento"
+		return textos.OrgHRepApp.T(ctx)
 	case "package":
-		return "Un paquete"
+		return textos.OrgHRepPaquete.T(ctx)
 	case "list":
-		return "Una lista"
+		return textos.OrgHRepLista.T(ctx)
 	case "collection":
-		return "Una colección"
+		return textos.OrgHRepColeccion.T(ctx)
 	case "wiki-image":
-		return "Una imagen de la wiki"
+		return textos.OrgHRepImagen.T(ctx)
 	case "help-offer":
-		return "Un ofrecimiento de ayuda"
+		return textos.OrgHRepAyuda.T(ctx)
 	case "wiki-suggestion":
-		return "Una sugerencia para la wiki"
+		return textos.OrgHRepSugerencia.T(ctx)
 	case "attachment":
-		return "Un archivo adjunto"
+		return textos.OrgHRepAdjunto.T(ctx)
 	}
-	return "Un enlace o contenido"
+	return textos.OrgHRepOtro.T(ctx)
 }
 
 // takedownAudit apunta lo que se hizo con una apelación.
@@ -266,7 +259,7 @@ func (s *Server) appealTakedown(w http.ResponseWriter, r *http.Request, u store.
 		s.takedownAudit(r, t, u, "moderation.takedown.appeal")
 		s.notifyAppeal(ctx, t)
 	}
-	s.finish(w, r, takedownsPath, comErr(err), "Apelación enviada: la revisa quien modera y te avisamos en jighub.")
+	s.finish(w, r, takedownsPath, comErr(err), textos.OrgHRetApelacionEnviada.T(ctx))
 }
 
 // notifyAppeal avisa a quienes pueden decidir. Si falla, la apelación sigue en su cola.
@@ -321,7 +314,7 @@ func (s *Server) resolveTakedown(w http.ResponseWriter, r *http.Request, u store
 		if t, err = s.com.KeepTakedown(ctx, id, u, note); err == nil {
 			s.takedownAudit(r, t, u, "moderation.takedown.keep")
 		}
-		s.finish(w, r, to, comErr(err), "Se mantiene: quien apeló lo verá con tu motivo.")
+		s.finish(w, r, to, comErr(err), textos.OrgHRetSeMantiene.T(ctx))
 	case "restaurar":
 		if t, err = s.com.PrepareRestore(ctx, id, u, note); err == nil {
 			if err = s.restoreTakedown(r, t, u); err == nil {
@@ -331,9 +324,9 @@ func (s *Server) resolveTakedown(w http.ResponseWriter, r *http.Request, u store
 				s.takedownAudit(r, t, u, "moderation.takedown.restore")
 			}
 		}
-		s.finish(w, r, to, comErr(err), "Restaurado. Quien apeló lo verá con tu motivo.")
+		s.finish(w, r, to, comErr(err), textos.OrgHRetRestauradoVera.T(ctx))
 	default:
-		s.finish(w, r, to, errString("Elige mantener o restaurar."), "")
+		s.finish(w, r, to, errString(textos.OrgHRetElige.T(ctx)), "")
 	}
 }
 
@@ -345,15 +338,9 @@ func (s *Server) restoreTakedown(r *http.Request, t community.Takedown, u store.
 		return err
 	}
 	switch t.Kind {
-	case "snippet":
-		_, err = s.frags().Show(ctx, ref)
-		return err
-	case "snippet-comment":
-		_, err = s.frags().ShowComment(ctx, ref)
-		return err
 	case "comment", "discussion", "wiki-image", "help-offer":
 		if t.ProjectID == nil {
-			return errString("Ese proyecto ya no existe.")
+			return errString(textos.OrgHRetProyectoNoExiste.T(ctx))
 		}
 	default:
 		return s.accounts.UndoModeration(ctx, accounts.Caller{Actor: authz.ActorOf(u), IP: clientIP(r)}, ref)
@@ -378,7 +365,7 @@ func (s *Server) restoreTakedown(r *http.Request, t community.Takedown, u store.
 		}
 		prev, err := s.conv.ShowComment(ctx, ref, u.ID)
 		if errors.Is(err, conv.ErrOwnRestore) {
-			return errString(firstUpper(err.Error()) + ".")
+			return errString(firstUpper(idioma.Mensaje(ctx, err)) + ".")
 		}
 		if err == nil && prev != nil && prev.Reason == "spam" {
 			s.unmarkSpam(ctx, proj, c, u)
@@ -387,7 +374,7 @@ func (s *Server) restoreTakedown(r *http.Request, t community.Takedown, u store.
 	case "wiki-image":
 		err = s.wiki.ShowImage(ctx, p, wikiWho(&u), ref)
 		if err != nil {
-			return errString("No se pudo restaurar esa imagen: " + err.Error())
+			return errString(textos.OrgHRetImagenNo.T(ctx, idioma.Mensaje(ctx, err)))
 		}
 		return nil
 	}
@@ -409,7 +396,7 @@ func (s *Server) restoreDiscussion(r *http.Request, ref vbase.ProjectRef, t comm
 		return err
 	}
 	if !ok {
-		return errString("La ocultó otra persona y escribiste en ella: la restaura otra.")
+		return errString(textos.OrgHRetOtraPersona.T(ctx))
 	}
 	if !d.Hidden {
 		return nil

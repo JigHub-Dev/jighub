@@ -1,12 +1,6 @@
 package vtrabajo
 
-import (
-	"jighub/internal/web/vistas/vbase"
-)
-
-const planExample = `[api] Endpoint de exportación | carpetas: internal/api | talla: mediana
-[boton] Botón en la ficha | tras: api | etiquetas: mejora
-Documentar cómo se usa | tras: api, boton`
+import "jighub/internal/web/vistas/vbase"
 
 // IssuePlanVM es el dato del formulario de un plan.
 type IssuePlanVM struct {

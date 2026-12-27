@@ -1,10 +1,13 @@
 package web
 
 import (
+	"context"
 	"embed"
+	"strings"
+
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 	"jighub/internal/web/vistas/vcodigo"
-	"strings"
 )
 
 // Escribir un README (docs/README-RICOS.md, «Editor»): plantillas y bloques. La vista previa, que comparte con tablas,
@@ -27,20 +30,25 @@ func readmeTemplate(id, name string) (string, bool) {
 	return "", false
 }
 
-// applyReadmeTemplate llena el formulario con una plantilla. Nunca pisa texto. Devuelve el problema, o "".
+// applyReadmeTemplate llena el formulario con una plantilla. Nunca pisa texto. Devuelve el problema, en español, o "".
 func applyReadmeTemplate(f *editForm, id, name string) string {
+	return applyReadmeTemplateIn(codigoEditarES, f, id, name)
+}
+
+// applyReadmeTemplateIn es applyReadmeTemplate con el problema en el idioma de ctx.
+func applyReadmeTemplateIn(ctx context.Context, f *editForm, id, name string) string {
 	text, ok := readmeTemplate(id, name)
 	switch {
 	case !ok:
-		return "Esa plantilla no existe."
+		return textos.CodigoEditarPlantillaNo.T(ctx)
 	case strings.TrimSpace(f.Content) != "":
-		return "El archivo ya tiene texto: bórralo si quieres partir de una plantilla."
+		return textos.CodigoEditarPlantillaConTexto.T(ctx)
 	}
 	if f.Path == "" || strings.HasSuffix(f.Path, "/") {
 		f.Path += "README.md"
 	}
 	if !vbase.IsMarkdown(f.Path) {
-		return "Las plantillas son para archivos .md: cambia la ruta."
+		return textos.CodigoEditarPlantillaSoloMd.T(ctx)
 	}
 	f.Content = text
 	return ""

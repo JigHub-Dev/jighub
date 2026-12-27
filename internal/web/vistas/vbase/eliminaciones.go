@@ -1,7 +1,11 @@
 package vbase
 
 import (
+	"context"
 	"time"
+
+	"jighub/internal/idioma"
+	"jighub/internal/textos"
 )
 
 // PendingPurge es una petición abierta, para quien mira.
@@ -23,38 +27,53 @@ func (p PendingPurge) Ready() bool {
 	return !p.Mine || p.restart() || p.Alone && !time.Now().Before(p.AloneFrom)
 }
 
-// Note es lo que se dice de una petición abierta.
+// Note es lo que se dice de una petición abierta, en español.
 func (p PendingPurge) Note() string {
+	return p.NoteIn(idioma.Con(context.Background(), string(idioma.ES)))
+}
+
+// NoteIn es Note en el idioma de ctx.
+func (p PendingPurge) NoteIn(ctx context.Context) string {
 	switch {
 	case !p.Mine && !p.Alone:
-		return "Falta que la confirme otra persona con permiso. Si eliminas, la confirmas."
+		return textos.OrgCElimFaltaConfirmar.T(ctx)
 	case !p.Mine:
-		return "No hay nadie más en el proyecto con permiso aparte de quien la pidió."
+		return textos.OrgCElimNadieMas.T(ctx)
 	case !p.Alone:
-		return "La pediste tú: la tiene que confirmar otra persona con permiso."
+		return textos.OrgCElimLaPedisteTu.T(ctx)
 	case p.restart():
-		return "Ahora eres la única persona del proyecto con permiso: vuelve a pedirlo y los 7 días cuentan desde ese momento."
+		return textos.OrgCElimAhoraSolo.T(ctx)
 	case p.Ready():
-		return "Eres la única persona con permiso y el plazo de 7 días ya pasó."
+		return textos.OrgCElimPlazoPasado.T(ctx)
 	}
-	return "Eres la única persona con permiso: podrás eliminarlo a partir del " + p.AloneFrom.UTC().Format("2006-01-02 15:04") + " UTC, si quien lo escribió no lo reporta."
+	return textos.OrgCElimPodrasDesde.T(ctx, p.AloneFrom.UTC().Format("2006-01-02 15:04"))
 }
 
 // purgeSummary es el rótulo de eliminar: de lo ajeno, pedirlo.
 func PurgeSummary(second bool, own string) string {
+	return PurgeSummaryIn(idioma.Con(context.Background(), string(idioma.ES)), second, own)
+}
+
+// PurgeSummaryIn es PurgeSummary en el idioma de ctx; own llega ya traducido.
+func PurgeSummaryIn(ctx context.Context, second bool, own string) string {
 	if second {
-		return "Pedir la eliminación"
+		return textos.OrgCElimPedir.T(ctx)
 	}
 	return own
 }
 
-// confirmLabel es el texto del botón que cumple o repite una petición.
+// confirmLabel es el texto del botón que cumple o repite una petición, en español.
 func (p PendingPurge) ConfirmLabel() string {
+	return p.ConfirmLabelIn(idioma.Con(context.Background(), string(idioma.ES)))
+}
+
+// ConfirmLabelIn es ConfirmLabel en el idioma de ctx.
+func (p PendingPurge) ConfirmLabelIn(ctx context.Context) string {
 	if !p.Mine {
-		return "Confirmar y eliminar"
+		return textos.OrgCElimConfirmar.T(ctx)
 	}
 	if p.restart() {
-		return "Volver a pedir"
+		return textos.OrgCElimVolverAPedir.T(ctx)
 	}
-	return "Eliminar"
+	return textos.ComunEliminar.T(ctx)
 }

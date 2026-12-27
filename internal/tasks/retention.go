@@ -6,7 +6,6 @@ package tasks
 import (
 	"context"
 	"errors"
-	"fmt"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -14,6 +13,7 @@ import (
 	"jighub/internal/audit"
 	"jighub/internal/authz"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // Plazos en días: lo que hay sin elegir nada y lo máximo que se puede pedir.
@@ -25,7 +25,18 @@ const (
 )
 
 // ErrRetention: los días pedidos no valen.
-var ErrRetention = fmt.Errorf("las ejecuciones se guardan de 1 a %d días y sus archivos de 1 a %d, sin pasar de lo que dura la ejecución", MaxRunDays, MaxFileDays)
+var ErrRetention error = retentionError{}
+
+type retentionError struct{}
+
+func (retentionError) Error() string {
+	return textos.EntregaERetencion.T(textos.EntregaAES(), MaxRunDays, MaxFileDays)
+}
+
+// Mensaje es Error en el idioma de ctx.
+func (retentionError) Mensaje(ctx context.Context) string {
+	return textos.EntregaERetencion.T(ctx, MaxRunDays, MaxFileDays)
+}
 
 // Retention son los plazos de un proyecto.
 type Retention struct {

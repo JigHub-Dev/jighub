@@ -16,6 +16,7 @@ import (
 	"jighub/internal/authz"
 	"jighub/internal/quota"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // AdminPlan lee el plan de cualquier organización y los que se le pueden asignar, incluidos los que no se ofrecen. Solo la
@@ -47,7 +48,7 @@ func (s *Service) AdminSetPlan(ctx context.Context, c accounts.Caller, org store
 	err := s.tx(ctx, org.ID, func(q *store.Queries) (err error) {
 		plan, err = s.quota.SetPlan(ctx, q, org, planKey, s.Now(), audit.Event{IP: c.IP}.By(c.Actor))
 		if errors.Is(err, quota.ErrNoPlan) {
-			return invalid("Ese plan no existe.")
+			return invalid(textos.ComunidadDominioPlanNoExiste.T)
 		}
 		return err
 	})
@@ -70,7 +71,7 @@ func (s *Service) RevokeUnpaid(ctx context.Context) (int, error) {
 	for _, id := range orgs {
 		changed, err := s.revoke(ctx, id)
 		if err != nil {
-			failed = append(failed, fmt.Errorf("retirando el plan de %s: %w", id, err))
+			failed = append(failed, fmt.Errorf("retirando el plan de %s: %w", id, err)) // idioma: no
 			continue
 		}
 		if changed {
@@ -101,7 +102,7 @@ func (s *Service) revoke(ctx context.Context, id uuid.UUID) (changed bool, err e
 		}
 		changed, slug, prev = true, org.Slug, plan.Key
 		return audit.Write(ctx, q, audit.Event{OrgID: &id, ActorKind: "system", Action: audit.BillingPlanChanged, ResourceKind: "org", ResourceID: org.Slug,
-			Detail: map[string]any{"de": plan.Key, "a": quota.PlanFree, "motivo": "plan de pago conseguido sin pagar"}})
+			Detail: map[string]any{"de": plan.Key, "a": quota.PlanFree, "motivo": "plan de pago conseguido sin pagar"}}) // idioma: no
 	})
 	if err == nil && changed {
 		slog.Warn("facturación: la organización tenía un plan de pago sin cobro y pasó a Gratis; no se borró nada", "org", slug, "plan_anterior", prev)

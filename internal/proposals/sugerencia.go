@@ -26,6 +26,7 @@ import (
 	"jighub/internal/jigd"
 	"jighub/internal/reglaclaves"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/tope"
 	"jighub/internal/udiff"
 )
@@ -80,13 +81,13 @@ func (sg Suggestion) where() string {
 
 func changedLine(sg Suggestion) error {
 	if sg.first() < sg.Line {
-		return fail("La sugerencia caducó: las líneas %d–%d de %s cambiaron desde que se comentaron y no se tocó nada. Coméntalas de nuevo sobre el texto actual.", sg.first(), sg.Line, sg.Path)
+		return diTexto3(textos.RevisionTroncoSugerenciaRangoCaducado, sg.first(), sg.Line, sg.Path)
 	}
-	return fail("La sugerencia caducó: la línea %d de %s cambió desde que se comentó y no se tocó nada. Coméntala de nuevo sobre el texto actual.", sg.Line, sg.Path)
+	return diTexto2(textos.RevisionTroncoSugerenciaLineaCaducada, sg.Line, sg.Path)
 }
 
 func tooCostly(sg Suggestion) error {
-	return fail("%s es demasiado grande o costoso de comparar: la sugerencia no se aplica y no se tocó nada. Haz el cambio editando el archivo.", sg.Path)
+	return diTexto1(textos.RevisionTroncoSugerenciaDemasiadoCostosa, sg.Path)
 }
 
 // replaceLine cambia, en cur, las líneas que en old eran la `sg.Line` o el rango que acaba en ella. Se siguen aunque se hayan
@@ -128,9 +129,9 @@ func replaceLines(ctx context.Context, cur []byte, olds [][]byte, sgs []Suggesti
 		repl := replacement(b, j, n, cur, sg)
 		if repl == strings.Join(b[j:j+n], "") {
 			if n > 1 {
-				return nil, fail("La sugerencia deja las líneas %d–%d de %s como están: no hay nada que aplicar.", sg.first(), sg.Line, sg.Path)
+				return nil, diTexto3(textos.RevisionTroncoSugerenciaRangoIgual, sg.first(), sg.Line, sg.Path)
 			}
-			return nil, fail("La sugerencia deja la línea %d de %s como está: no hay nada que aplicar.", sg.Line, sg.Path)
+			return nil, diTexto2(textos.RevisionTroncoSugerenciaLineaIgual, sg.Line, sg.Path)
 		}
 		pieces = append(pieces, piece{j, n, repl, sg})
 	}
@@ -139,8 +140,7 @@ func replaceLines(ctx context.Context, cur []byte, olds [][]byte, sgs []Suggesti
 	next := 0
 	for i, pc := range pieces {
 		if pc.at < next {
-			return nil, fail("Dos de las sugerencias elegidas cambian las mismas líneas de %s (%s y %s): deja una sola. No se tocó nada.",
-				pc.sg.Path, pieces[i-1].sg.where(), pc.sg.where())
+			return nil, diTexto3(textos.RevisionTroncoSugerenciasSeCruzan, pc.sg.Path, pieces[i-1].sg.where(), pc.sg.where())
 		}
 		out.WriteString(strings.Join(b[next:pc.at], ""))
 		out.WriteString(pc.text)
@@ -151,7 +151,7 @@ func replaceLines(ctx context.Context, cur []byte, olds [][]byte, sgs []Suggesti
 	}
 	out.WriteString(strings.Join(b[next:], ""))
 	if most := CurrentLimits().FileBytes; out.Len() > most {
-		return nil, fail("Con la sugerencia, %s pasaría de %d KiB.", sgs[0].Path, most>>10)
+		return nil, diTexto2(textos.RevisionTroncoSugerenciaArchivoGrande, sgs[0].Path, most>>10)
 	}
 	return []byte(out.String()), nil
 }
@@ -187,7 +187,7 @@ func locate(ctx context.Context, old []byte, b []string, sg Suggestion) (int, in
 	}
 	release, ok := tope.Compare.Acquire(ctx)
 	if !ok {
-		return 0, 0, fail("Hay demasiadas comparaciones de texto a la vez: espera unos segundos y vuelve a intentarlo.")
+		return 0, 0, diTexto(textos.RevisionPropuestasDemasiadasComparaciones)
 	}
 	defer release()
 	mctx, cancel := context.WithTimeout(ctx, 2*time.Second)
@@ -255,7 +255,7 @@ func replacement(b []string, j, n int, cur []byte, sg Suggestion) string {
 func (s *Service) fileAtRev(ctx context.Context, p store.Project, pr Proposal, rev int, path string) ([]byte, error) {
 	r, err := s.q.GetProposalRevision(ctx, store.GetProposalRevisionParams{ProposalID: pr.ID, Rev: int32(rev)})
 	if err != nil {
-		return nil, fail("No encuentro la versión %d de la propuesta, sobre la que se comentó.", rev)
+		return nil, diTexto1(textos.RevisionTroncoSugerenciaSinVersion, rev)
 	}
 	rows, err := s.q.ListProposalChangesFull(ctx, r.ID)
 	if err != nil {
@@ -277,14 +277,14 @@ func (s *Service) fileAtRev(ctx context.Context, p store.Project, pr Proposal, r
 func byPath(sgs []Suggestion) (paths []string, of map[string][]Suggestion, err error) {
 	switch {
 	case len(sgs) == 0:
-		return nil, nil, fail("Marca al menos una sugerencia.")
+		return nil, nil, diTexto(textos.RevisionTroncoSugerenciaNinguna)
 	case len(sgs) > MaxSuggestions:
-		return nil, nil, fail("De una vez se aplican hasta %d sugerencias.", MaxSuggestions)
+		return nil, nil, diTexto1(textos.RevisionTroncoSugerenciasDemasiadas, MaxSuggestions)
 	}
 	of = map[string][]Suggestion{}
 	for _, sg := range sgs {
 		if err := udiff.ValidPath(sg.Path); err != nil {
-			return nil, nil, fail("%v", err)
+			return nil, nil, passOn(err)
 		}
 		if of[sg.Path] == nil {
 			paths = append(paths, sg.Path)
@@ -322,7 +322,7 @@ func wherePaths(paths []string) string {
 	if len(paths) == 1 {
 		return paths[0]
 	}
-	return fmt.Sprintf("%d archivos", len(paths))
+	return fmt.Sprintf("%d archivos", len(paths)) // idioma: no (va en la nota y el motivo que quedan en la historia)
 }
 
 // ApplySuggestion sube una versión nueva de la propuesta con las sugerencias aplicadas sobre la versión version, la que se
@@ -350,7 +350,9 @@ func (s *Service) ApplySuggestion(ctx context.Context, p store.Project, u store.
 		return Proposal{}, err
 	}
 	if pr.State != StateOpen {
-		return Proposal{}, fail("La propuesta #%d ya está %s: no admite versiones nuevas.", number, stateWord(pr.State))
+		return Proposal{}, decir(func(ctx context.Context) string {
+			return textos.RevisionTroncoSugerenciaPropuestaNoAbierta.T(ctx, number, StateText(pr.State).T(ctx))
+		})
 	}
 	if pr.Rev != version {
 		return Proposal{}, s.versionChanged(ctx, pr, version)
@@ -415,7 +417,7 @@ func (s *Service) ApplySuggestion(ctx context.Context, p store.Project, u store.
 			return Proposal{}, err
 		}
 		if total += len(next); total > CurrentLimits().Total {
-			return Proposal{}, fail("Son demasiados archivos grandes para una vez: aplica menos sugerencias juntas.")
+			return Proposal{}, diTexto(textos.RevisionTroncoSugerenciasMuchosArchivos)
 		}
 		files = append(files, FileInput{Path: path, Content: next, Executable: f.exec})
 		edits = append(edits, SecretEdit{Path: path, Old: f.cur, New: next})
@@ -423,9 +425,9 @@ func (s *Service) ApplySuggestion(ctx context.Context, p store.Project, u store.
 	if err := brakeSecrets(ctx, reglaclaves.For(ctx, s.jig, p.JigdProject), edits); err != nil {
 		return Proposal{}, err
 	}
-	note := fmt.Sprintf("Sugerencia de @%s en %s", sgs[0].By, sgs[0].where())
+	note := fmt.Sprintf("Sugerencia de @%s en %s", sgs[0].By, sgs[0].where()) // idioma: no (nota de la versión, se guarda)
 	if len(sgs) > 1 {
-		note = fmt.Sprintf("%d sugerencias de @%s en %s", len(sgs), strings.Join(suggesters(sgs), ", @"), wherePaths(paths))
+		note = fmt.Sprintf("%d sugerencias de @%s en %s", len(sgs), strings.Join(suggesters(sgs), ", @"), wherePaths(paths)) // idioma: no (nota de la versión, se guarda)
 	}
 	if why != "" { // detrás: approvals.SuggestedBy lee el principio
 		note += ": " + why
@@ -447,7 +449,7 @@ func (s *Service) ApplySuggestionToChange(ctx context.Context, p store.Project, 
 	}
 	for _, sg := range sgs {
 		if sg.At != sgs[0].At {
-			return AppliedChange{}, fail("Las sugerencias elegidas no son del mismo cambio.")
+			return AppliedChange{}, diTexto(textos.RevisionTroncoSugerenciasDeOtroCambio)
 		}
 	}
 	why, err := whyOf(ctx)
@@ -493,7 +495,7 @@ func (s *Service) ApplySuggestionToChange(ctx context.Context, p store.Project, 
 			return AppliedChange{}, err
 		}
 		if total += len(next); total > CurrentLimits().Total {
-			return AppliedChange{}, fail("Son demasiados archivos grandes para una vez: aplica menos sugerencias juntas.")
+			return AppliedChange{}, diTexto(textos.RevisionTroncoSugerenciasMuchosArchivos)
 		}
 		mode, _ := strconv.ParseUint(info.Mode, 8, 32)
 		files = append(files, jigd.LandFile{Path: path, Content: next, Exec: info.Executable || mode&0o111 != 0})
@@ -515,20 +517,20 @@ func (s *Service) ApplySuggestionToChange(ctx context.Context, p store.Project, 
 	// approvals.contributed lee estos motivos: a quien nombran no puede aprobar el cambio.
 	if len(sgs) == 1 {
 		sg := sgs[0]
-		in.Task = fmt.Sprintf("Aplicar la sugerencia de @%s en %s", sg.By, sg.where())
-		in.Motive = fmt.Sprintf("Aplica la sugerencia de @%s en %s %s (comentada en %s, aplicada por @%s)", sg.By, sg.where(), mark, at, u.Handle)
+		in.Task = fmt.Sprintf("Aplicar la sugerencia de @%s en %s", sg.By, sg.where())                                                             // idioma: no (tarea del land, queda en la historia)
+		in.Motive = fmt.Sprintf("Aplica la sugerencia de @%s en %s %s (comentada en %s, aplicada por @%s)", sg.By, sg.where(), mark, at, u.Handle) // idioma: no (motivo del land, lo lee approvals)
 		for _, e := range sg.Editors {
-			in.Motive += ", editada por @" + e
+			in.Motive += ", editada por @" + e // idioma: no (motivo del land)
 		}
 	} else {
-		in.Task = fmt.Sprintf("Aplicar %d sugerencias en %s", len(sgs), wherePaths(paths))
-		in.Motive = fmt.Sprintf("Aplica %d sugerencias en %s %s (comentadas en %s, aplicadas por @%s)", len(sgs), wherePaths(paths), mark, at, u.Handle)
+		in.Task = fmt.Sprintf("Aplicar %d sugerencias en %s", len(sgs), wherePaths(paths))                                                               // idioma: no (tarea del land)
+		in.Motive = fmt.Sprintf("Aplica %d sugerencias en %s %s (comentadas en %s, aplicadas por @%s)", len(sgs), wherePaths(paths), mark, at, u.Handle) // idioma: no (motivo del land)
 		for _, name := range contributorsOf(sgs) {
-			in.Motive += ", con parte de @" + name
+			in.Motive += ", con parte de @" + name // idioma: no (motivo del land)
 		}
 	}
 	if why != "" { // nunca en Motive: de él sale quién no puede aprobarlo
-		in.Notes = fmt.Sprintf("Motivo de quien lo aplica (@%s): %s", u.Handle, why)
+		in.Notes = fmt.Sprintf("Motivo de quien lo aplica (@%s): %s", u.Handle, why) // idioma: no (nota del land)
 	}
 	if len(names) == 1 && names[0] != u.Handle {
 		in.Author = names[0]
@@ -561,13 +563,13 @@ func (s *Service) ApplySuggestionToChange(ctx context.Context, p store.Project, 
 		case "Forbidden":
 			return AppliedChange{}, forbidden(je)
 		case "CheckFailed", jigd.CodeSecretHeld:
-			return AppliedChange{}, fail("No se aplicó la sugerencia. %s", jigd.Plain(err))
+			return AppliedChange{}, diTexto1(textos.RevisionTroncoSugerenciaNoAplicada, jigd.Plain(err))
 		}
 		return AppliedChange{}, err
 	}
 	switch {
 	case landed.NothingToLand:
-		return AppliedChange{}, fail("No cambió nada: el archivo ya dice eso.")
+		return AppliedChange{}, diTexto(textos.RevisionTroncoSugerenciaNadaCambio)
 	case landed.IsPending():
 		return AppliedChange{Approval: landed.Approval}, nil
 	}

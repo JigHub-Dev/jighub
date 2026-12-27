@@ -15,7 +15,7 @@ import (
 	"jighub/internal/aparatos"
 	"jighub/internal/auth"
 	"jighub/internal/store"
-	"jighub/internal/web/vistas/vbase"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vcuentas"
 )
 
@@ -69,7 +69,7 @@ func (s *Server) deviceClose(w http.ResponseWriter, r *http.Request, _ store.Use
 		http.Redirect(w, r, "/entrar", http.StatusSeeOther)
 		return
 	}
-	s.finish(w, r, "/ajustes/sesiones", err, "Cerrada.")
+	s.finish(w, r, "/ajustes/sesiones", err, textos.CuentasConectarCerrada.T(r.Context()))
 }
 
 func (s *Server) deviceCloseAccount(w http.ResponseWriter, r *http.Request, _ store.User, c accounts.Caller) {
@@ -82,5 +82,5 @@ func (s *Server) deviceCloseAccount(w http.ResponseWriter, r *http.Request, _ st
 		return
 	}
 	n, err := aparatos.New(s.pool, s.authz).CloseAll(r.Context(), s.devicesViewer(r, c), handle)
-	s.finish(w, r, "/ajustes/sesiones", err, "Cerrado lo de @"+handle+": "+vbase.Plural(n, "acceso", "accesos")+".")
+	s.finish(w, r, "/ajustes/sesiones", err, textos.CuentasConectarCerradoLoDe.T(r.Context(), handle, textos.CuentasConectarAccesos.T(r.Context(), n)))
 }

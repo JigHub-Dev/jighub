@@ -15,5 +15,5 @@ func (s *Server) templateProblems(ctx context.Context, p store.Project, tx uint6
 		slog.WarnContext(ctx, "plantillas: no se pudo leer", "ruta", rel, "error", err)
 		return nil
 	}
-	return issues.Problems(rel, data)
+	return issues.ProblemsIn(ctx, rel, data)
 }

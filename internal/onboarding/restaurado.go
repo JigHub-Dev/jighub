@@ -14,23 +14,24 @@ import (
 	"jighub/internal/jigd"
 	"jighub/internal/purgados"
 	"jighub/internal/rls"
+	"jighub/internal/textos"
 )
 
 // DeleteRestoredInJig quita de jig el proyecto de g, si jig lo tiene y nadie en jighub lo sigue usando. kept dice por qué no se
 // borró habiendo algo que mirar; «»: borrado, o no había. Se llama cuando ya no queda su fila: con el nombre en duda, jig no deja.
 func (s *Service) DeleteRestoredInJig(ctx context.Context, g purgados.GoneProject) (kept string, err error) {
 	if g.JigID == "" {
-		return "no se sabe qué proyecto de jig era; mira en jig si volvió", nil
+		return textos.EntregaDRestoredUnknown.T(ctx), nil
 	}
 	// Lo confirmó la administración y cruza organizaciones: el nombre en jig no es de ninguna.
-	ctx, cancel := context.WithTimeout(authz.AsSystem(rls.Maintenance(ctx, "borrar en jig lo que un respaldo trajo de vuelta")), undoTimeout)
+	ctx, cancel := context.WithTimeout(authz.AsSystem(rls.Maintenance(ctx, "borrar en jig lo que un respaldo trajo de vuelta")), undoTimeout) // idioma: no, registro
 	defer cancel()
 	names, ids, err := s.JD.ProjectIDs(ctx)
 	if err != nil {
 		return "", err
 	}
 	if len(ids) == 0 && len(names) > 0 {
-		return "este jig no da identificadores de proyecto; actualízalo y mira si volvió", nil
+		return textos.EntregaDRestoredNoIDs.T(ctx), nil
 	}
 	name := ""
 	for n, id := range ids {
@@ -48,12 +49,12 @@ func (s *Service) DeleteRestoredInJig(ctx context.Context, g purgados.GoneProjec
 	case err != nil:
 		return "", err
 	case info.ProjectID != g.JigID:
-		return "el nombre es ya de otro proyecto", nil
+		return textos.EntregaDRestoredReused.T(ctx), nil
 	}
 	if used, err := s.Q.ProjectHasJigID(ctx, g.JigID); err != nil {
 		return "", err
 	} else if used {
-		return "jighub tiene otro registro de ese proyecto de jig", nil
+		return textos.EntregaDRestoredOtherRecord.T(ctx), nil
 	}
 	rows, err := s.Q.ListProjectsByJigdName(ctx, name)
 	if err != nil {
@@ -61,7 +62,7 @@ func (s *Service) DeleteRestoredInJig(ctx context.Context, g purgados.GoneProjec
 	}
 	for _, row := range rows { // una fila sin identificador anotado puede ser de este
 		if row.JigdProjectID == nil && row.JigdDoubtMs == nil && accounts.SameJigPrint(row, accounts.JigPrint{ID: info.ProjectID, CreatedMs: info.CreatedUnixMs}) {
-			return "jighub tiene registrado ese nombre y no se sabe si es este proyecto", nil
+			return textos.EntregaDRestoredName.T(ctx), nil
 		}
 	}
 	del, err := s.JD.ExpectProject(ctx, g.JigID)
@@ -70,7 +71,7 @@ func (s *Service) DeleteRestoredInJig(ctx context.Context, g purgados.GoneProjec
 	}
 	if _, err := s.JD.ProjectDelete(del, name, name, "jighub"); err != nil && !jigd.IsMissing(err) && !jigd.ExpectedGone(err) {
 		if jigd.DeleteRefusal(err) == "project_mismatch" {
-			return "el nombre cambió de proyecto mientras se comprobaba", nil
+			return textos.EntregaDRestoredChanged.T(ctx), nil
 		}
 		return "", err
 	}

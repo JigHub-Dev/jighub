@@ -1,6 +1,7 @@
 package web
 
 import (
+	"context"
 	"errors"
 	"net/http"
 
@@ -9,8 +10,10 @@ import (
 	"jighub/internal/accounts"
 	"jighub/internal/audit"
 	"jighub/internal/authz"
+	"jighub/internal/idioma"
 	"jighub/internal/replies"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 	"jighub/internal/web/vistas/vtrabajo"
 )
@@ -56,15 +59,15 @@ func (s *Server) projReplyTemplatesAt(w http.ResponseWriter, r *http.Request, re
 		return at, false
 	}
 	if write && !manage {
-		s.fail(w, r, http.StatusForbidden, "Las plantillas del proyecto las escriben sus mantenedores", "Pídele el rol de mantenedor a quien es dueño del proyecto.")
+		s.fail(w, r, http.StatusForbidden, textos.IssuesIPlaSoloMantenedores.T(r.Context()), textos.IssuesIPlaPideRol.T(r.Context()))
 		return at, false
 	}
 	at.Org = ref.Org.ID
 	at.scope = replies.Scope{Org: ref.Project.OrgID, Project: &ref.Project.ID}
 	name := ref.Org.Slug + "/" + ref.Project.Slug
-	at.vm = vtrabajo.ReplyTemplatesVM{Page: s.pageFor(w, r, *u, "Plantillas de respuesta · "+name, "ajustes",
-		vbase.Crumb{Label: ref.Project.Name, Href: ref.Base()}, vbase.Crumb{Label: "Plantillas de respuesta"}),
-		Of: name, Base: ref.Base() + "/ajustes" + replyTemplatesPath, CanManage: manage}
+	at.vm = vtrabajo.ReplyTemplatesVM{Page: s.pageFor(w, r, *u, textos.IssuesIPlaTituloDe.T(r.Context(), name), "ajustes",
+		vbase.Crumb{Label: ref.Project.Name, Href: ref.Base()}, vbase.Crumb{Label: textos.IssuesIPlaTitulo.T(r.Context())}),
+		Of: name, Base: ref.Base() + "/ajustes" + replyTemplatesPath, CanManage: manage, Nav: s.navAjustes(r, ref, u, "plantillas")}
 	return at, true
 }
 
@@ -80,13 +83,13 @@ func (s *Server) orgReplyTemplatesAt(w http.ResponseWriter, r *http.Request, u s
 	}
 	manage := s.authz.Can(r.Context(), c.Actor, authz.OrgSettings, authz.OrgRes(org.ID))
 	if write && !manage {
-		s.fail(w, r, http.StatusForbidden, "Las plantillas de la organización las escriben sus dueños", "Pídesela a quien es dueño de la organización.")
+		s.fail(w, r, http.StatusForbidden, textos.IssuesIPlaSoloDuenos.T(r.Context()), textos.IssuesIPlaPideDueno.T(r.Context()))
 		return at, false
 	}
 	at.actor, at.Org = c.Actor, org.ID
 	at.scope = replies.Scope{Org: org.ID}
-	at.vm = vtrabajo.ReplyTemplatesVM{Page: s.pageFor(w, r, u, "Plantillas de respuesta · "+org.Name, "orgs",
-		vbase.Crumb{Label: "Organizaciones", Href: "/orgs"}, vbase.Crumb{Label: org.Name, Href: "/orgs/" + org.Slug}, vbase.Crumb{Label: "Plantillas de respuesta"}),
+	at.vm = vtrabajo.ReplyTemplatesVM{Page: s.pageFor(w, r, u, textos.IssuesIPlaTituloDe.T(r.Context(), org.Name), "orgs",
+		vbase.Crumb{Label: textos.ComunOrganizaciones.T(r.Context()), Href: "/orgs"}, vbase.Crumb{Label: org.Name, Href: "/orgs/" + org.Slug}, vbase.Crumb{Label: textos.IssuesIPlaTitulo.T(r.Context())}),
 		Of: org.Name, Org: true, Base: "/orgs/" + org.Slug + replyTemplatesPath, CanManage: manage}
 	return at, true
 }
@@ -95,7 +98,7 @@ func (s *Server) renderReplyTemplates(w http.ResponseWriter, r *http.Request, at
 	list, err := replies.New(s.q, s.pool).ListScope(r.Context(), at.scope)
 	if err != nil {
 		s.logErr(r, err)
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer las plantillas", "No se cambió nada. Vuelve a cargar la página.")
+		s.fail(w, r, http.StatusInternalServerError, textos.IssuesIPlaNoLeer.T(r.Context()), textos.IssuesIRefNoCambio.T(r.Context()))
 		return
 	}
 	vm := at.vm
@@ -110,11 +113,11 @@ func (s *Server) renderReplyTemplates(w http.ResponseWriter, r *http.Request, at
 	s.render(w, r, status, vtrabajo.ReplyTemplatesPage(vm))
 }
 
-func replyTemplateMessage(err error) string {
+func replyTemplateMessage(ctx context.Context, err error) string {
 	switch {
 	case errors.Is(err, replies.ErrTitle), errors.Is(err, replies.ErrBody), errors.Is(err, replies.ErrSharedTaken),
 		errors.Is(err, replies.ErrSharedLimit), errors.Is(err, replies.ErrSharedNotFound):
-		return err.Error()
+		return idioma.Mensaje(ctx, err)
 	}
 	return ""
 }
@@ -129,10 +132,10 @@ func (s *Server) replyTemplateCreate(w http.ResponseWriter, r *http.Request, at 
 	}
 	title, body := r.PostFormValue("titulo"), r.PostFormValue("texto")
 	x, err := replies.New(s.q, s.pool).CreateShared(r.Context(), at.scope, title, body)
-	switch msg := replyTemplateMessage(err); {
+	switch msg := replyTemplateMessage(r.Context(), err); {
 	case err == nil:
 		s.auditReplyTemplate(r, at, audit.ReplyTemplateCreated, x.ID.String())
-		s.finish(w, r, at.vm.Base, nil, "Plantilla guardada.")
+		s.finish(w, r, at.vm.Base, nil, textos.IssuesIPlaGuardada.T(r.Context()))
 	case msg != "":
 		s.renderReplyTemplates(w, r, at, http.StatusUnprocessableEntity, func(vm *vtrabajo.ReplyTemplatesVM) {
 			vm.NewTitle, vm.NewBody, vm.NewError = title, body, msg
@@ -153,12 +156,12 @@ func (s *Server) replyTemplateEdit(w http.ResponseWriter, r *http.Request, at re
 	}
 	title, body := r.PostFormValue("titulo"), r.PostFormValue("texto")
 	_, err = replies.New(s.q, s.pool).UpdateShared(r.Context(), at.scope, id, title, body)
-	switch msg := replyTemplateMessage(err); {
+	switch msg := replyTemplateMessage(r.Context(), err); {
 	case err == nil:
 		s.auditReplyTemplate(r, at, audit.ReplyTemplateChanged, id.String())
-		s.finish(w, r, at.vm.Base, nil, "Plantilla guardada.")
+		s.finish(w, r, at.vm.Base, nil, textos.IssuesIPlaGuardada.T(r.Context()))
 	case errors.Is(err, replies.ErrSharedNotFound):
-		s.avisoSet(w, "aviso", "Esa plantilla ya no existe.")
+		s.avisoSet(w, "aviso", textos.IssuesIPlaNoExiste.T(r.Context()))
 		http.Redirect(w, r, at.vm.Base, http.StatusSeeOther)
 	case msg != "":
 		s.renderReplyTemplates(w, r, at, http.StatusUnprocessableEntity, func(vm *vtrabajo.ReplyTemplatesVM) {
@@ -183,9 +186,9 @@ func (s *Server) replyTemplateDelete(w http.ResponseWriter, r *http.Request, at 
 	switch err = replies.New(s.q, s.pool).DeleteShared(r.Context(), s.pool, at.actor, at.scope, id); {
 	case err == nil:
 		s.auditReplyTemplate(r, at, audit.ReplyTemplateDeleted, id.String())
-		s.finish(w, r, at.vm.Base, nil, "Plantilla borrada.")
+		s.finish(w, r, at.vm.Base, nil, textos.IssuesIPlaBorrada.T(r.Context()))
 	case errors.Is(err, replies.ErrSharedNotFound):
-		s.avisoSet(w, "aviso", "Esa plantilla ya no existe.")
+		s.avisoSet(w, "aviso", textos.IssuesIPlaNoExiste.T(r.Context()))
 		http.Redirect(w, r, at.vm.Base, http.StatusSeeOther)
 	default:
 		s.finish(w, r, at.vm.Base, err, "")

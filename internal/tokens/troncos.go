@@ -3,7 +3,6 @@ package tokens
 import (
 	"context"
 	"errors"
-	"fmt"
 	"log/slog"
 	"slices"
 	"strings"
@@ -16,6 +15,7 @@ import (
 	"jighub/internal/rls"
 	"jighub/internal/scope"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // La puerta de entrada por tronco (puerta.go cierra el proyecto entero). La usan los agentes limitados a unos troncos, la
@@ -42,7 +42,12 @@ type Troncos struct {
 	Hasta          time.Time // cuándo deja de regir; cero si no se sabe
 	// PuertaPropia: lo que entra por jighub ya lo frena (y lo audita) quien puso la regla; aquí solo recorta el token.
 	PuertaPropia bool
+	// Dicho escribe Motivo en el idioma de ctx, como en Veto; nil: solo hay Motivo.
+	Dicho func(context.Context) string
 }
+
+// veto es la regla como veto.
+func (t Troncos) veto() Veto { return Veto{Motivo: t.Motivo, Hasta: t.Hasta, Dicho: t.Dicho} }
 
 // Cierra dice si la regla no deja escribir en ese tronco.
 func (t Troncos) Cierra(trunk string) bool {
@@ -54,11 +59,12 @@ func (t Troncos) Cierra(trunk string) bool {
 // congelación) recibe nil.
 type ReglaDeTroncos func(ctx context.Context, actor authz.Actor, p store.Project, ahora time.Time) (*Troncos, error)
 
-const (
-	noSeSabeSiPuede  = "No se pudo comprobar en qué troncos se puede entrar ahora. Vuelve a intentarlo en unos minutos."
-	noSeSabeJigd     = "No se pudo preguntar a jig qué permisos entiende, así que ahora no se da el de entrar. Vuelve a intentarlo en unos minutos."
-	noSeSabeTroncos  = "No se pudo leer en jig la lista de troncos, así que ahora no se da el permiso de entrar. Vuelve a intentarlo en unos minutos."
-	maxNombresDichos = 5
+const maxNombresDichos = 5
+
+var (
+	noSeSabeSiPuede = textos.CuentasTokensNoSeSabeTroncos
+	noSeSabeJigd    = textos.CuentasTokensNoSeSabeJig
+	noSeSabeTroncos = textos.CuentasTokensNoSeLeeTroncos
 )
 
 // ReglasDeTroncos son las reglas que hoy limitan los troncos de ese actor en ese proyecto.
@@ -88,10 +94,10 @@ func (e *Exchanger) landScopes(ctx context.Context, actor authz.Actor, p store.P
 	whole := []string{scope.Project(p.JigdProject, scope.Land)}
 	rules, err := e.ReglasDeTroncos(ctx, actor, p)
 	if err != nil {
-		return nil, &Veto{Motivo: noSeSabeSiPuede}
+		return nil, vetoFijo(noSeSabeSiPuede)
 	}
 	if freno != nil {
-		rules = append(rules, Troncos{SoloPropuestas: true, Motivo: freno.Motivo, Hasta: freno.Hasta, PuertaPropia: true})
+		rules = append(rules, Troncos{SoloPropuestas: true, Motivo: freno.Motivo, Hasta: freno.Hasta, PuertaPropia: true, Dicho: freno.Dicho})
 		if e.TrunkScope == nil {
 			return nil, freno
 		}
@@ -102,7 +108,7 @@ func (e *Exchanger) landScopes(ctx context.Context, actor authz.Actor, p store.P
 	understood, err := e.TrunkScope(ctx)
 	if err != nil {
 		slog.WarnContext(ctx, "puerta por tronco: no se sabe si jigd entiende el alcance", "error", err)
-		return nil, &Veto{Motivo: noSeSabeJigd}
+		return nil, vetoFijo(noSeSabeJigd)
 	}
 	if !understood { // un jigd anterior no conoce `land:<tronco>` y negaría: se queda como antes
 		if freno != nil {
@@ -124,12 +130,12 @@ func (e *Exchanger) landScopes(ctx context.Context, actor authz.Actor, p store.P
 	}
 	if !listed { // solo hay troncos cerrados: hacen falta los que sí están abiertos
 		if e.JigTrunks == nil {
-			return nil, &Veto{Motivo: noSeSabeTroncos}
+			return nil, vetoFijo(noSeSabeTroncos)
 		}
 		open, err := e.JigTrunks(ctx, p.JigdProject)
 		if err != nil || len(open) == 0 {
 			slog.WarnContext(ctx, "puerta por tronco: no se pudo leer la lista de troncos", "proyecto", p.JigdProject, "error", err)
-			return nil, &Veto{Motivo: noSeSabeTroncos}
+			return nil, vetoFijo(noSeSabeTroncos)
 		}
 		names = slices.Clone(open)
 	}
@@ -166,10 +172,10 @@ func (e *Exchanger) landScopes(ctx context.Context, actor authz.Actor, p store.P
 	v := juntar(rules)
 	if len(unnamed) > 0 {
 		shown := unnamed[:min(len(unnamed), maxNombresDichos)]
-		v.Motivo += fmt.Sprintf(" Por su nombre no van en el permiso: %q.", shown)
+		v.add(func(ctx context.Context) string { return textos.CuentasTokensFueraPorNombre.T(ctx, shown) })
 	}
 	if extra > 0 {
-		v.Motivo += fmt.Sprintf(" Son demasiados troncos para un permiso: %d quedan fuera.", extra)
+		v.add(func(ctx context.Context) string { return textos.CuentasTokensDemasiadosTroncos.T(ctx, extra) })
 	}
 	return out, &v
 }
@@ -178,10 +184,12 @@ func (e *Exchanger) landScopes(ctx context.Context, actor authz.Actor, p store.P
 func juntar(rules []Troncos) Veto {
 	var v Veto
 	var said []string
+	var says []Veto
 	endless := false
 	for _, r := range rules {
 		if !slices.Contains(said, r.Motivo) {
 			said = append(said, r.Motivo)
+			says = append(says, r.veto())
 		}
 		if r.Hasta.IsZero() {
 			endless = true
@@ -193,7 +201,21 @@ func juntar(rules []Troncos) Veto {
 		v.Hasta = time.Time{}
 	}
 	v.Motivo = strings.Join(said, " ")
+	v.Dicho = func(ctx context.Context) string {
+		out := make([]string, len(says))
+		for i, one := range says {
+			out[i] = one.Decir(ctx)
+		}
+		return strings.Join(out, " ")
+	}
 	return v
+}
+
+// add suma una frase al motivo, en español y en lo que se escriba en otro idioma.
+func (v *Veto) add(say func(context.Context) string) {
+	before := *v
+	v.Motivo += say(spanish)
+	v.Dicho = func(ctx context.Context) string { return before.Decir(ctx) + say(ctx) }
 }
 
 // VetoDeTronco dice por qué ese actor no puede escribir ahora en ese tronco, o nil. No mira si jigd entiende el alcance: esto es
@@ -201,11 +223,12 @@ func juntar(rules []Troncos) Veto {
 func (e *Exchanger) VetoDeTronco(ctx context.Context, actor authz.Actor, p store.Project, trunk string) *Veto {
 	rules, err := e.ReglasDeTroncos(ctx, actor, p)
 	if err != nil {
-		return &Veto{Motivo: noSeSabeSiPuede}
+		return vetoFijo(noSeSabeSiPuede)
 	}
 	for _, r := range rules {
 		if !r.PuertaPropia && r.Cierra(trunk) {
-			return &Veto{Motivo: r.Motivo, Hasta: r.Hasta}
+			v := r.veto()
+			return &v
 		}
 	}
 	return nil
@@ -218,7 +241,7 @@ func (e *Exchanger) TroncoCerrado(ctx context.Context, jigdProject, trunk string
 	if !ok || actor.IsAnonymous() || len(e.Troncos) == 0 {
 		return "", nil
 	}
-	projects, err := e.q.ListProjectsByJigdName(rls.Maintenance(ctx, "saber en qué troncos puede entrar quien escribe"), jigdProject)
+	projects, err := e.q.ListProjectsByJigdName(rls.Maintenance(ctx, "saber en qué troncos puede entrar quien escribe"), jigdProject) // idioma: no: motivo para los registros
 	if err != nil {
 		return "", err
 	}
@@ -264,7 +287,10 @@ func ReglaAgente(q AgentTrunksReader) ReglaDeTroncos {
 		if err != nil || names == nil {
 			return nil, err
 		}
-		return &Troncos{Solo: names, Motivo: "Este agente solo puede entrar en: " + strings.Join(names, ", ") + ". Lo decide quien responde por él."}, nil
+		say := func(ctx context.Context) string {
+			return textos.CuentasTokensAgenteSoloEn.T(ctx, strings.Join(names, ", "))
+		}
+		return &Troncos{Solo: names, Motivo: say(spanish), Dicho: say}, nil
 	}
 }
 
@@ -280,14 +306,21 @@ func ParseAgentTrunks(text string) ([]string, error) {
 			if len(shown) > 64 {
 				shown = shown[:64]
 			}
-			return nil, fmt.Errorf("«%s» no es un nombre de tronco: de 1 a 64 minúsculas, números y . _ / -", string(shown))
+			name := string(shown)
+			return nil, rejected(func(ctx context.Context) string { return textos.CuentasTokensTroncoMal.T(ctx, name) })
 		}
 		if !slices.Contains(out, n) {
 			out = append(out, n)
 		}
 	}
 	if len(out) > MaxAgentTrunks {
-		return nil, fmt.Errorf("un agente se limita a %d troncos como mucho; para dejarle entrar en cualquiera, deja el campo vacío", MaxAgentTrunks)
+		return nil, rejected(func(ctx context.Context) string { return textos.CuentasTokensTroncosMax.T(ctx, MaxAgentTrunks) })
 	}
 	return out, nil
 }
+
+// rejected es lo mal escrito en un campo: Error() en español y auth.Mensaje en el idioma de quien mira.
+type rejected func(context.Context) string
+
+func (r rejected) Error() string                      { return r(spanish) }
+func (r rejected) Mensaje(ctx context.Context) string { return r(ctx) }

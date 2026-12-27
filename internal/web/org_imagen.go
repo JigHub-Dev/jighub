@@ -13,7 +13,9 @@ import (
 	"jighub/internal/audit"
 	"jighub/internal/authz"
 	"jighub/internal/avatar"
+	"jighub/internal/idioma"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 )
 
@@ -78,7 +80,7 @@ func (s *Server) orgImageSave(w http.ResponseWriter, r *http.Request, u store.Us
 	}
 	back := "/orgs/" + org.Slug + "/presentacion"
 	if !s.authz.Can(r.Context(), c.Actor, authz.OrgProfile, authz.OrgRes(org.ID)) {
-		s.fail(w, r, http.StatusForbidden, "Eso lo editan los dueños de la organización", "La imagen de una organización la cambian sus dueños.")
+		s.fail(w, r, http.StatusForbidden, textos.OrgGSoloDuenosEditan.T(r.Context()), textos.OrgGImagenLaCambian.T(r.Context()))
 		return
 	}
 	limit := int64(64 << 10)
@@ -91,7 +93,7 @@ func (s *Server) orgImageSave(w http.ResponseWriter, r *http.Request, u store.Us
 	}
 	defer done()
 	if err := r.ParseMultipartForm(1 << 20); err != nil && !errors.Is(err, http.ErrNotMultipart) {
-		s.finish(w, r, back, errString(avatar.ErrSize.Error()), "")
+		s.finish(w, r, back, imageError(avatar.ErrSize), "")
 		return
 	}
 	defer func() {
@@ -100,21 +102,21 @@ func (s *Server) orgImageSave(w http.ResponseWriter, r *http.Request, u store.Us
 		}
 	}()
 	var photo *avatar.Photo
-	msg := "Imagen quitada."
+	msg := textos.OrgGImagenQuitada.T(r.Context())
 	if r.PostFormValue("accion") != "quitar" {
 		if !s.cfg.PhotoUpload {
-			s.finish(w, r, back, errString(vbase.PhotoUploadOff), "")
+			s.finish(w, r, back, comTextErr{errString(vbase.PhotoUploadOff), textos.ComunidadGenteFotoApagada}, "")
 			return
 		}
 		f, _, err := r.FormFile("imagen")
 		if err != nil {
-			s.finish(w, r, back, errString("Elige una imagen antes de guardar."), "")
+			s.finish(w, r, back, comTextErr{errString(textos.OrgGEligeImagen.En(idioma.ES)), textos.OrgGEligeImagen}, "")
 			return
 		}
 		defer f.Close()
 		data, err := io.ReadAll(io.LimitReader(f, avatar.MaxBytes+1))
 		if err != nil {
-			s.finish(w, r, back, errString(avatar.ErrBroken.Error()), "")
+			s.finish(w, r, back, imageError(avatar.ErrBroken), "")
 			return
 		}
 		p, err := avatar.Process(r.Context(), data, avatar.Crop{})
@@ -122,7 +124,7 @@ func (s *Server) orgImageSave(w http.ResponseWriter, r *http.Request, u store.Us
 			s.finish(w, r, back, imageError(err), "")
 			return
 		}
-		photo, msg = &p, "Imagen guardada."
+		photo, msg = &p, textos.OrgGImagenGuardada.T(r.Context())
 	}
 	if err := s.com.SetOrgImage(r.Context(), org.ID, photo); err != nil {
 		s.finish(w, r, back, err, "")

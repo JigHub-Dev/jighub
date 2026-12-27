@@ -1,18 +1,20 @@
 package vbase
 
 import (
+	"context"
 	"jighub/internal/auth"
+	"jighub/internal/textos"
 	"jighub/internal/web/ui"
 )
 
 // signInProviders nombra las formas de entrar de la instalación: solo las configuradas.
-func signInProviders(providers []ProviderLink) string {
-	out := "una passkey"
+func signInProviders(ctx context.Context, providers []ProviderLink) string {
+	out := textos.CuentasEntrarUnaPasskey.T(ctx)
 	for i, p := range providers {
 		if i == 0 {
-			out += " o con tu cuenta de " + p.Label
+			out += textos.CuentasEntrarOConTuCuenta.T(ctx, p.Label)
 		} else {
-			out += " o " + p.Label
+			out += textos.CuentasEntrarOOtro.T(ctx, p.Label)
 		}
 	}
 	return out
@@ -23,12 +25,12 @@ templ SignupHelp(policy string) {
 	<div class="puerta-nueva">
 		switch policy {
 			case auth.SignupOpen:
-				<p>¿No tienes cuenta?</p>
-				@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Crear cuenta", Href: "/registro"})
+				<p>{ textos.CuentasEntrarNoTienesCuenta.T(ctx) }</p>
+				@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: textos.CuentasEntrarCrearCuentaBoton.T(ctx), Href: "/registro"})
 			case auth.SignupClosed:
-				<p class="mut">Esta instalación no admite cuentas nuevas.</p>
+				<p class="mut">{ textos.CuentasEntrarNoAdmiteNuevas.T(ctx) }</p>
 			default:
-				<p class="mut">¿No tienes cuenta? Aquí se crean con invitación. <a href="/registro">Tengo una invitación</a></p>
+				<p class="mut">{ textos.CuentasEntrarConInvitacion.T(ctx) } <a href="/registro">{ textos.CuentasEntrarTengoInvitacion.T(ctx) }</a></p>
 		}
 	</div>
 }
@@ -37,23 +39,23 @@ templ SignupPage(vm SignupVM) {
 	@AuthLayout(vm.Title) {
 		switch vm.Signup {
 			case auth.SignupOpen:
-				<h1>Crear una cuenta</h1>
+				<h1>{ textos.CuentasEntrarCrearCuenta.T(ctx) }</h1>
 				if vm.Full {
 					// Al rechazar un envío, el motivo dice además si es el tope del día y cuándo volver; sin formulario, va aquí.
 					if vm.EmailError != "" {
 						<p>{ vm.EmailError }</p>
 					} else {
-						<p>Ahora mismo no se pueden crear cuentas nuevas. Vuelve a probar más adelante.</p>
+						<p>{ textos.CuentasEntrarAhoraNoSePueden.T(ctx) }</p>
 					}
 				} else {
-					<p class="mut">No hay contraseñas: entrarás con { signInProviders(vm.Providers) }. Una passkey es la huella, la cara o el PIN de tu equipo.</p>
+					<p class="mut">{ textos.CuentasEntrarSinContrasenas.T(ctx, signInProviders(ctx, vm.Providers)) }</p>
 				}
 			case auth.SignupClosed:
-				<h1>No se admiten cuentas nuevas</h1>
-				<p class="mut">Esta instalación de jighub solo deja entrar a quien ya tiene cuenta.</p>
+				<h1>{ textos.CuentasEntrarNoSeAdmiten.T(ctx) }</h1>
+				<p class="mut">{ textos.CuentasEntrarSoloConCuenta.T(ctx) }</p>
 			default:
-				<h1>Las cuentas nuevas son con invitación</h1>
-				<p class="mut">Pide un enlace a quien administra tu organización. Si ya lo tienes, pégalo aquí.</p>
+				<h1>{ textos.CuentasEntrarSonInvitacion.T(ctx) }</h1>
+				<p class="mut">{ textos.CuentasEntrarPideEnlace.T(ctx) }</p>
 		}
 		@ui.SignInNotice()
 		if vm.Notice != "" {
@@ -66,71 +68,71 @@ templ SignupPage(vm SignupVM) {
 			if len(vm.Providers) > 0 {
 				<div class="proveedores">
 					for _, p := range vm.Providers {
-						@ProviderButton(p, "Continuar con ", "secundario")
+						@ProviderButton(p, textos.CuentasEntrarContinuarCon.T(ctx), "secundario")
 					}
 				</div>
 			}
 			if vm.Mail {
 				if len(vm.Providers) > 0 {
-					<p class="separador">o con tu correo</p>
+					<p class="separador">{ textos.CuentasEntrarOConCorreo.T(ctx) }</p>
 				}
 				@ui.Form(ui.FormProps{Action: "/registro/correo", Attrs: templ.Attributes{"hx-boost": "false"}}) {
-					@ui.TextInput(ui.FieldProps{ID: "email", Label: "Correo", Type: "email", Value: vm.Email, Error: vm.EmailError, Autocomplete: "email", Required: true})
+					@ui.TextInput(ui.FieldProps{ID: "email", Label: textos.CuentasEntrarCorreo.T(ctx), Type: "email", Value: vm.Email, Error: vm.EmailError, Autocomplete: "email", Required: true})
 					<div class="form-acciones">
-						@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Mandarme un código", Type: "submit"})
+						@ui.Button(ui.ButtonProps{Variant: "primario", Label: textos.CuentasEntrarMandarCodigo.T(ctx), Type: "submit"})
 					</div>
 				}
 			}
 			if vm.Full {
 				<details class="puerta-invitacion" open?={ vm.InviteError != "" }>
-					<summary>Tengo una invitación</summary>
+					<summary>{ textos.CuentasEntrarTengoInvitacion.T(ctx) }</summary>
 					@inviteForm(vm.InviteError)
 				</details>
 			} else if len(vm.Providers) == 0 && !vm.Mail {
-				<p>Todavía no hay ninguna forma de crear cuentas configurada. Pide una invitación a quien administra esta instalación.</p>
+				<p>{ textos.CuentasEntrarSinForma.T(ctx) }</p>
 				@inviteForm(vm.InviteError)
 			} else {
 				<details class="puerta-invitacion" open?={ vm.InviteError != "" }>
-					<summary>Tengo una invitación</summary>
+					<summary>{ textos.CuentasEntrarTengoInvitacion.T(ctx) }</summary>
 					@inviteForm(vm.InviteError)
 				</details>
 			}
 		} else if vm.Signup != auth.SignupClosed {
 			@inviteForm(vm.InviteError)
 		}
-		<p class="mut acceso-pie">¿Ya tienes cuenta? <a href="/entrar">Entrar</a></p>
+		<p class="mut acceso-pie">{ textos.CuentasEntrarYaTienesCuenta.T(ctx) } <a href="/entrar">{ textos.ComunEntrar.T(ctx) }</a></p>
 		@LegalLinks(vm.Terms, vm.Abuse)
 	}
 }
 
 templ inviteForm(problem string) {
 	@ui.Form(ui.FormProps{Action: "/registro/invitacion", Attrs: templ.Attributes{"hx-boost": "false"}}) {
-		@ui.TextInput(ui.FieldProps{ID: "invitacion", Label: "Enlace o código de invitación", Error: problem, Autocomplete: "off", Required: true})
+		@ui.TextInput(ui.FieldProps{ID: "invitacion", Label: textos.CuentasEntrarEnlaceInvitacion.T(ctx), Error: problem, Autocomplete: "off", Required: true})
 		<div class="form-acciones">
-			@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Usar la invitación", Type: "submit"})
+			@ui.Button(ui.ButtonProps{Variant: "secundario", Label: textos.CuentasEntrarUsarInvitacion.T(ctx), Type: "submit"})
 		</div>
 	}
 }
 
 templ EmailCodePage(vm EmailCodeVM) {
 	@AuthLayout(vm.Title) {
-		<h1>Revisa tu correo</h1>
+		<h1>{ textos.CuentasEntrarRevisaCorreo.T(ctx) }</h1>
 		if vm.Notice != "" {
 			@ui.Flash(vm.NoticeKind, vm.Notice)
 		}
 		if vm.Purpose == auth.CodeSignup {
-			<p class="mut">Te escribimos a <b>{ vm.Email }</b>. Copia aquí el código de 6 números; vale 10 minutos. Si esa dirección ya tenía cuenta, el correo te dice cómo entrar.</p>
+			<p class="mut">{ textos.CuentasEntrarTeEscribimosA.T(ctx) } <b>{ vm.Email }</b>. { textos.CuentasEntrarCopiaCodigo.T(ctx) }</p>
 		} else {
-			<p class="mut">Si <b>{ vm.Email }</b> es la dirección de una cuenta, le acabamos de mandar un código de 6 números que vale 10 minutos. Si no llega, puede que se haya alcanzado el tope de envíos de hoy: prueba más tarde.
+			<p class="mut">{ textos.CuentasEntrarSi.T(ctx) } <b>{ vm.Email }</b> { textos.CuentasEntrarSiEsCuenta.T(ctx) }
 				if SelfService(ctx).Cloud {
 					@AskSupport()
 				} else {
-					También puedes pedir un enlace a quien administra.
+					{ textos.CuentasEntrarPideAdmin.T(ctx) }
 				}
 			</p>
 		}
 		@ui.Form(ui.FormProps{Action: codeAction(vm.Purpose), Attrs: templ.Attributes{"hx-boost": "false"}}) {
-			@ui.Field(ui.FieldProps{ID: "codigo", Label: "Código", Error: vm.Error}) {
+			@ui.Field(ui.FieldProps{ID: "codigo", Label: textos.ComunCodigo.T(ctx), Error: vm.Error}) {
 				<input
 					class="entrada puerta-codigo"
 					id="codigo"
@@ -148,15 +150,15 @@ templ EmailCodePage(vm EmailCodeVM) {
 				/>
 			}
 			<div class="form-acciones">
-				@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Continuar", Type: "submit"})
+				@ui.Button(ui.ButtonProps{Variant: "primario", Label: textos.ComunContinuar.T(ctx), Type: "submit"})
 			</div>
 		}
 		<p class="mut acceso-pie">
-			¿No llega? Mira en correo no deseado o
+			{ textos.CuentasEntrarNoLlega.T(ctx) }
 			if vm.Purpose == auth.CodeSignup {
-				<a href="/registro">pide otro</a>.
+				<a href="/registro">{ textos.CuentasEntrarPideOtroEnlace.T(ctx) }</a>.
 			} else {
-				<a href="/recuperar">pide otro</a>.
+				<a href="/recuperar">{ textos.CuentasEntrarPideOtroEnlace.T(ctx) }</a>.
 			}
 		</p>
 	}
@@ -164,61 +166,61 @@ templ EmailCodePage(vm EmailCodeVM) {
 
 templ SignupAccountPage(vm SignupAccountVM) {
 	@AuthLayout(vm.Title) {
-		<h1>Elige tu usuario</h1>
-		<p class="mut">Correo confirmado: <b>{ vm.Email }</b>. Al continuar tu navegador te pedirá crear una passkey: con ella entrarás a partir de ahora.</p>
+		<h1>{ textos.CuentasEntrarEligeUsuario.T(ctx) }</h1>
+		<p class="mut">{ textos.CuentasEntrarCorreoConfirmado.T(ctx) } <b>{ vm.Email }</b>. { textos.CuentasEntrarPediraPasskey.T(ctx) }</p>
 		@ui.Form(ui.FormProps{Action: "/registro/cuenta/inicio", Attrs: templ.Attributes{"data-passkey": "invitado", "data-inicio": "/registro/cuenta/inicio", "data-fin": "/registro/cuenta/fin", "hx-boost": "false"}}) {
 			// Sin autocomplete="username": los gestores ponían ahí el correo.
-			@ui.Field(ui.FieldProps{ID: "handle", Label: "Usuario", Hint: "De 2 a 39 letras, números o guiones; empieza por letra o número. Es público."}) {
+			@ui.Field(ui.FieldProps{ID: "handle", Label: textos.CuentasEntrarUsuario.T(ctx), Hint: textos.CuentasEntrarUsuarioPista.T(ctx)}) {
 				<input class="entrada" id="handle" name="handle" type="text" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" maxlength="80" required autofocus aria-describedby="handle-ayuda" data-comprobar="/registro/cuenta/nombre"/>
 			}
 			<div class="puerta-nombre">
 				<p data-nombre-estado role="status" aria-live="polite"></p>
 				@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "", Type: "button", Small: true, Attrs: templ.Attributes{"data-usar": true, "hidden": true}})
 			</div>
-			@ui.TextInput(ui.FieldProps{ID: "display_name", Name: "display_name", Label: "Nombre", Autocomplete: "name", Optional: true, MaxLength: 80})
+			@ui.TextInput(ui.FieldProps{ID: "display_name", Name: "display_name", Label: textos.ComunNombre.T(ctx), Autocomplete: "name", Optional: true, MaxLength: 80})
 			<p class="acceso-estado" data-passkey-estado role="status" aria-live="polite"></p>
 			@TermsNote(vm.Terms)
 			<div class="form-acciones">
-				@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Crear cuenta con passkey", Icon: "key-round", Type: "submit"})
+				@ui.Button(ui.ButtonProps{Variant: "primario", Label: textos.CuentasEntrarCrearConPasskey.T(ctx), Icon: "key-round", Type: "submit"})
 			</div>
 		}
-		<p class="mut acceso-pie">Termina antes de 15 minutos desde que confirmaste el correo. <a href="/registro">Empezar de nuevo</a></p>
+		<p class="mut acceso-pie">{ textos.CuentasEntrarTerminaAntes.T(ctx) } <a href="/registro">{ textos.CuentasEntrarEmpezarDeNuevo.T(ctx) }</a></p>
 	}
 }
 
 templ RecoverPage(vm RecoverVM) {
 	@AuthLayout(vm.Title) {
-		<h1>Recuperar el acceso</h1>
+		<h1>{ textos.CuentasEntrarRecuperar.T(ctx) }</h1>
 		if vm.Notice != "" {
 			@ui.Flash(vm.NoticeKind, vm.Notice)
 		}
 		<p class="mut">
-			Si tienes otra passkey (en otro equipo, una llave de seguridad o tu administrador de contraseñas), 
-			<a href="/entrar">entra con ella</a>.
+			{ textos.CuentasEntrarOtraPasskey.T(ctx) }
+			<a href="/entrar">{ textos.CuentasEntrarEntraConElla.T(ctx) }</a>.
 			if len(vm.Providers) > 0 {
-				Si vinculaste GitHub o Google, también puedes entrar con esa cuenta.
+				{ textos.CuentasEntrarSiVinculaste.T(ctx) }
 			}
 		</p>
 		if vm.Mail {
-			<h2 class="puerta-sub">Perdí mi passkey</h2>
-			<p class="mut">Te mandamos un código a tu correo y creas una passkey nueva. Se cerrarán tus otras sesiones. Si activaste los dos pasos, te pediremos además el código de tu app o uno de recuperación. Tus agentes y tokens siguen activos: una vez dentro, los paras en Ajustes → Agentes.</p>
+			<h2 class="puerta-sub">{ textos.CuentasEntrarPerdiPasskey.T(ctx) }</h2>
+			<p class="mut">{ textos.CuentasEntrarPerdiExplica.T(ctx) }</p>
 			@ui.Form(ui.FormProps{Action: "/recuperar/correo", Attrs: templ.Attributes{"hx-boost": "false"}}) {
-				@ui.TextInput(ui.FieldProps{ID: "email", Label: "Correo de tu cuenta", Type: "email", Value: vm.Email, Error: vm.EmailError, Autocomplete: "email", Required: true})
+				@ui.TextInput(ui.FieldProps{ID: "email", Label: textos.CuentasEntrarCorreoDeCuenta.T(ctx), Type: "email", Value: vm.Email, Error: vm.EmailError, Autocomplete: "email", Required: true})
 				<div class="form-acciones">
-					@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Mandarme un código", Type: "submit"})
+					@ui.Button(ui.ButtonProps{Variant: "primario", Label: textos.CuentasEntrarMandarCodigo.T(ctx), Type: "submit"})
 				</div>
 			}
 		}
 		<p class="mut acceso-pie">
 			if vm.Mail {
-				¿Sin acceso a ese correo? 
+				{ textos.CuentasEntrarSinEseCorreo.T(ctx) }
 			} else {
-				¿Perdiste la passkey? 
+				{ textos.CuentasEntrarPerdistePasskey.T(ctx) }
 			}
 			if SelfService(ctx).Cloud {
 				@AskSupport()
 			} else {
-				Pide a quien administra esta instalación un enlace de un solo uso.
+				{ textos.CuentasEntrarPideUnSoloUso.T(ctx) }
 			}
 		</p>
 	}
@@ -227,19 +229,19 @@ templ RecoverPage(vm RecoverVM) {
 // recoverLinkPage es adonde lleva el enlace de un solo uso: solo el botón lo gasta (handlers_auth.go).
 // mail: el enlace llegó por correo y lo puede haber pedido cualquiera; account: de quién es (vacío si ya no sirve).
 templ RecoverLinkPage(token string, mail bool, account string) {
-	@AuthLayout("Recuperar tu cuenta") {
-		<h1>Recuperar tu cuenta</h1>
+	@AuthLayout(textos.CuentasEntrarRecuperarCuenta.T(ctx)) {
+		<h1>{ textos.CuentasEntrarRecuperarCuenta.T(ctx) }</h1>
 		if account != "" {
-			<p>Es el enlace para recuperar la cuenta <b>{ account }</b>.</p>
+			<p>{ textos.CuentasEntrarEsElEnlace.T(ctx) } <b>{ account }</b>.</p>
 		}
 		if mail {
-			<p class="mut">Si este enlace te lo mandó otra persona, no sigas: la passkey que crearas quedaría en su cuenta.</p>
+			<p class="mut">{ textos.CuentasEntrarSiOtraPersona.T(ctx) }</p>
 		}
-		<p class="mut">El enlace vale una sola vez: se gasta al pulsar el botón. Al recuperar la cuenta se cerrarán tus otras sesiones. Tus agentes y tokens siguen activos: una vez dentro, los paras en Ajustes → Agentes.</p>
+		<p class="mut">{ textos.CuentasEntrarEnlaceUnaVez.T(ctx) }</p>
 		@ui.Form(ui.FormProps{Action: "/recuperar", Attrs: templ.Attributes{"hx-boost": "false"}}) {
 			<input type="hidden" name="t" value={ token }/>
 			<div class="form-acciones">
-				@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Recuperar mi cuenta", Type: "submit"})
+				@ui.Button(ui.ButtonProps{Variant: "primario", Label: textos.CuentasEntrarRecuperarMiCuenta.T(ctx), Type: "submit"})
 			</div>
 		}
 	}
@@ -247,8 +249,8 @@ templ RecoverLinkPage(token string, mail bool, account string) {
 
 templ RecoverAccountsPage(vm RecoverAccountsVM) {
 	@AuthLayout(vm.Title) {
-		<h1>Elige la cuenta</h1>
-		<p class="mut">Esa dirección está en varias cuentas. ¿Cuál quieres recuperar?</p>
+		<h1>{ textos.CuentasEntrarEligeCuenta.T(ctx) }</h1>
+		<p class="mut">{ textos.CuentasEntrarVariasCuentas.T(ctx) }</p>
 		@ui.Form(ui.FormProps{Action: "/recuperar/cuenta", Attrs: templ.Attributes{"hx-boost": "false"}}) {
 			<div class="proveedores">
 				for _, u := range vm.Accounts {
@@ -261,12 +263,12 @@ templ RecoverAccountsPage(vm RecoverAccountsVM) {
 
 templ RecoverPasskeyPage(vm RecoverPasskeyVM) {
 	@AuthLayout(vm.Title) {
-		<h1>Crea una passkey nueva</h1>
-		<p class="mut">Es para <b>{ "@" + vm.Handle }</b>. No borra las que ya tienes: revísalas después en Ajustes → Seguridad. Se cerrarán tus otras sesiones y te avisaremos de este cambio. Tus agentes y tokens siguen activos: una vez dentro, los paras en Ajustes → Agentes.</p>
+		<h1>{ textos.CuentasEntrarNuevaPasskey.T(ctx) }</h1>
+		<p class="mut">{ textos.CuentasEntrarEsPara.T(ctx) } <b>{ "@" + vm.Handle }</b>. { textos.CuentasEntrarNoBorra.T(ctx) }</p>
 		@ui.Form(ui.FormProps{Action: "/recuperar/passkey/inicio", Attrs: templ.Attributes{"data-passkey": "agregar", "data-inicio": "/recuperar/passkey/inicio", "data-fin": "/recuperar/passkey/fin", "hx-boost": "false"}}) {
 			<p class="acceso-estado" data-passkey-estado role="status" aria-live="polite"></p>
 			<div class="form-acciones">
-				@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Crear passkey", Icon: "key-round", Type: "submit", Attrs: templ.Attributes{"autofocus": true}})
+				@ui.Button(ui.ButtonProps{Variant: "primario", Label: textos.CuentasEntrarCrearPasskey.T(ctx), Icon: "key-round", Type: "submit", Attrs: templ.Attributes{"autofocus": true}})
 			</div>
 		}
 	}

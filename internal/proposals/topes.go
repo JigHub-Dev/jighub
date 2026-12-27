@@ -6,7 +6,6 @@ package proposals
 
 import (
 	"context"
-	"fmt"
 	"time"
 
 	"github.com/google/uuid"
@@ -14,6 +13,7 @@ import (
 
 	"jighub/internal/authz"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/tope"
 )
 
@@ -33,10 +33,14 @@ const (
 	MemberRevisionsPerDay = 500
 )
 
-// tooFast es un tope por tiempo: format dice cuál y cuánto, y aquí se añade cuándo vuelve a caber.
-func tooFast(retry time.Duration, format string, a ...any) error {
+// tooFast es un tope por tiempo: what dice cuál y cuánto, y aquí se añade cuándo vuelve a caber.
+func tooFast(retry time.Duration, what *Error) error {
 	retry = max(retry, time.Second)
-	return &Error{Msg: fmt.Sprintf(format, a...) + " Vuelve a intentarlo dentro de " + tope.Wait(retry) + ".", Retry: retry}
+	out := decir(func(ctx context.Context) string {
+		return what.Dicho(ctx) + " " + textos.RevisionTroncoTopeReintenta.T(ctx, tope.Wait(retry))
+	})
+	out.Retry = retry
+	return out
 }
 
 // uploader es contra quién cuentan los topes: quien paga el espacio (payerOf: la persona que responde, o la organización).
@@ -68,9 +72,11 @@ func (s *Service) uploaderOf(ctx context.Context, p store.Project, u store.User)
 func revisable(cur Proposal) error {
 	switch {
 	case cur.State != StateOpen:
-		return fail("La propuesta #%d ya está %s: no admite versiones nuevas. Lo que falte va en una propuesta nueva.", cur.Number, stateWord(cur.State))
+		return decir(func(ctx context.Context) string {
+			return textos.RevisionTroncoTopeYaEsta.T(ctx, cur.Number, StateText(cur.State).T(ctx))
+		})
 	case cur.PendingApproval != "":
-		return fail("La propuesta #%d espera la aprobación de una zona protegida: no admite versiones nuevas hasta que se decida. Para cambiarla antes, retira esa aprobación (en Aprobaciones) y vuelve a subirla.", cur.Number)
+		return diTexto1(textos.RevisionPropuestasEsperaZonaSinVersiones, cur.Number)
 	case cur.Rev >= MaxRevisions:
 		return tooManyRevisions(cur.Number)
 	}
@@ -124,8 +130,9 @@ func (s *Service) attempt(ctx context.Context, w uploader) error {
 		}
 		if len(times) >= most {
 			// Vuelve a caber cuando salgan de la ventana las que sobran.
-			return tooFast(times[len(times)-most].Time.Add(attemptWindow).Sub(now),
-				"Llegaste al máximo de %d peticiones de propuestas o versiones %s (las que se rechazan también cuentan).", most, tope.Every(attemptWindow))
+			return tooFast(times[len(times)-most].Time.Add(attemptWindow).Sub(now), decir(func(ctx context.Context) string {
+				return textos.RevisionTroncoTopePeticiones.T(ctx, most, tope.EveryIn(ctx, attemptWindow))
+			}))
 		}
 		return q.AddProposalAttempt(ctx, store.AddProposalAttemptParams{Account: w.account, CreatedAt: pgtype.Timestamptz{Time: now, Valid: true}})
 	}))
@@ -180,10 +187,10 @@ func (s *Service) fits(ctx context.Context, q store.Querier, w uploader, isNew b
 		return err
 	}
 	if isNew && len(proposals) >= w.proposalsDay {
-		return tooFast(untilRoom(proposals, w.proposalsDay, day, now), "Llegaste al máximo de %d propuestas nuevas en 24 horas (las de tus agentes cuentan).", w.proposalsDay)
+		return tooFast(untilRoom(proposals, w.proposalsDay, day, now), diTexto1(textos.RevisionTroncoTopePropuestasDia, w.proposalsDay))
 	}
 	if len(revisions) >= w.revisionsDay {
-		return tooFast(untilRoom(revisions, w.revisionsDay, day, now), "Llegaste al máximo de %d versiones de propuestas en 24 horas (las de tus agentes cuentan).", w.revisionsDay)
+		return tooFast(untilRoom(revisions, w.revisionsDay, day, now), diTexto1(textos.RevisionTroncoTopeVersionesDia, w.revisionsDay))
 	}
 	return nil
 }
@@ -204,10 +211,10 @@ func (b *budget) add(t target) error {
 	b.next += len(t.next)
 	b.held += len(t.next) + len(t.base)
 	if most := CurrentLimits().Total; b.next > most {
-		return fail("Una propuesta admite hasta %s en total y con lo revisado ya van %s (sobran al menos %s).", size(int64(most)), size(int64(b.next)), size(int64(b.next-most)))
+		return diTexto3(textos.RevisionTroncoTopeTotalRevisado, size(int64(most)), size(int64(b.next)), size(int64(b.next-most)))
 	}
 	if most := maxHeld(); b.held > most {
-		return fail("Lo que toca una propuesta, entre lo que hay y lo que quedaría, no pasa de %s y esta ya suma %s más: hazla por partes.", size(int64(most)), size(int64(b.held-most)))
+		return diTexto2(textos.RevisionTroncoTopeLoTocado, size(int64(most)), size(int64(b.held-most)))
 	}
 	return nil
 }

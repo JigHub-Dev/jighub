@@ -1,15 +1,17 @@
 package vbase
 
 import (
+	"context"
 	"strconv"
 
+	"jighub/internal/textos"
 	"jighub/internal/web/ui"
 )
 
 // testsPanel son las pruebas de un cambio. Lo que dice una prueba vino en el informe: se pinta como texto.
 templ TestsPanel(vm *TestsVM) {
 	if vm != nil {
-		@ui.Panel(ui.PanelProps{Title: "Pruebas"}) {
+		@ui.Panel(ui.PanelProps{Title: textos.EntregaEPruebas.T(ctx)}) {
 			@testsBody(vm)
 		}
 	}
@@ -19,7 +21,7 @@ templ TestsPanel(vm *TestsVM) {
 templ TestsSection(rev int, vm *TestsVM) {
 	if vm != nil {
 		<section aria-labelledby="prop-pruebas">
-			<h3 id="prop-pruebas">Pruebas de la versión { strconv.Itoa(rev) }</h3>
+			<h3 id="prop-pruebas">{ textos.EntregaEPruebasDeVersion.T(ctx, strconv.Itoa(rev)) }</h3>
 			@testsBody(vm)
 		</section>
 	}
@@ -29,32 +31,32 @@ templ TestsSection(rev int, vm *TestsVM) {
 templ ProjectTestsSection(base string, vm *ProjectTestsVM) {
 	if vm != nil {
 		<section class="seccion" aria-labelledby="an-inestables">
-			<h2 id="an-inestables">Pruebas inestables</h2>
+			<h2 id="an-inestables">{ textos.EntregaEPruebasInestables.T(ctx) }</h2>
 			if len(vm.Unstable) == 0 {
-				<p>Ninguna prueba ha pasado y fallado sobre el mismo contenido.</p>
+				<p>{ textos.EntregaENingunaInestable.T(ctx) }</p>
 			} else {
-				<p class="mut">Pasaron y fallaron sobre el mismo cambio o la misma versión de propuesta.</p>
-				<div class="tabla-envoltura" tabindex="0" role="region" aria-label="Pruebas inestables">
+				<p class="mut">{ textos.EntregaEPasaronYFallaron.T(ctx) }</p>
+				<div class="tabla-envoltura" tabindex="0" role="region" aria-label={ textos.EntregaEPruebasInestables.T(ctx) }>
 					<table class="tabla tabla-apilable">
 						<thead>
 							<tr>
-								<th scope="col">Prueba</th>
-								<th scope="col">Categoría</th>
-								<th scope="col">Veces</th>
-								<th scope="col">Último cambio</th>
+								<th scope="col">{ textos.EntregaEPrueba.T(ctx) }</th>
+								<th scope="col">{ textos.EntregaECategoria.T(ctx) }</th>
+								<th scope="col">{ textos.EntregaEVeces.T(ctx) }</th>
+								<th scope="col">{ textos.EntregaEUltimoCambio.T(ctx) }</th>
 							</tr>
 						</thead>
 						<tbody>
 							for _, x := range vm.Unstable {
 								<tr>
 									<th scope="row"><code>{ testName(x.Suite, x.Class, x.Name) }</code></th>
-									<td data-label="Categoría">{ x.Category }</td>
-									<td data-label="Veces">{ strconv.Itoa(x.Contents) }</td>
-									<td data-label="Último cambio">
+									<td data-label={ textos.EntregaECategoria.T(ctx) }>{ x.Category }</td>
+									<td data-label={ textos.EntregaEVeces.T(ctx) }>{ strconv.Itoa(x.Contents) }</td>
+									<td data-label={ textos.EntregaEUltimoCambio.T(ctx) }>
 										if x.LastTx > 0 {
 											<a class="mono" href={ templ.SafeURL(AnalysisTx(base, x.LastTx)) }>{ TxRef(x.LastTx) }</a>
 										} else {
-											<span class="mut">en una propuesta</span>
+											<span class="mut">{ textos.EntregaEEnUnaPropuesta.T(ctx) }</span>
 										}
 									</td>
 								</tr>
@@ -66,15 +68,15 @@ templ ProjectTestsSection(base string, vm *ProjectTestsVM) {
 		</section>
 		if len(vm.Slow) > 0 {
 			<section class="seccion" aria-labelledby="an-lentas">
-				<h2 id="an-lentas">Pruebas más lentas</h2>
-				<p class="mut">Del cambio <a class="mono" href={ templ.SafeURL(AnalysisTx(base, vm.Tx)) }>{ TxRef(vm.Tx) }</a>, el último con resultados.</p>
-				<div class="tabla-envoltura" tabindex="0" role="region" aria-label="Pruebas más lentas">
+				<h2 id="an-lentas">{ textos.EntregaEPruebasLentas.T(ctx) }</h2>
+				<p class="mut">{ textos.EntregaEDelCambio.T(ctx) } <a class="mono" href={ templ.SafeURL(AnalysisTx(base, vm.Tx)) }>{ TxRef(vm.Tx) }</a>{ textos.EntregaEUltimoConResultados.T(ctx) }</p>
+				<div class="tabla-envoltura" tabindex="0" role="region" aria-label={ textos.EntregaEPruebasLentas.T(ctx) }>
 					<table class="tabla tabla-apilable">
 						<thead>
 							<tr>
-								<th scope="col">Prueba</th>
-								<th scope="col">Categoría</th>
-								<th scope="col">Tiempo</th>
+								<th scope="col">{ textos.EntregaEPrueba.T(ctx) }</th>
+								<th scope="col">{ textos.EntregaECategoria.T(ctx) }</th>
+								<th scope="col">{ textos.EntregaETiempo.T(ctx) }</th>
 							</tr>
 						</thead>
 						<tbody>
@@ -87,8 +89,8 @@ templ ProjectTestsSection(base string, vm *ProjectTestsVM) {
 											<code>{ testName(x.Suite, x.Class, x.Name) }</code>
 										}
 									</th>
-									<td data-label="Categoría">{ x.Category }</td>
-									<td data-label="Tiempo">{ testTime(x.Millis) }</td>
+									<td data-label={ textos.EntregaECategoria.T(ctx) }>{ x.Category }</td>
+									<td data-label={ textos.EntregaETiempo.T(ctx) }>{ testTime(x.Millis) }</td>
 								</tr>
 							}
 						</tbody>
@@ -101,19 +103,19 @@ templ ProjectTestsSection(base string, vm *ProjectTestsVM) {
 
 templ testsBody(vm *TestsVM) {
 	<p>
-		{ Plural(vm.Counts.Tests, "prueba", "pruebas") }: { Plural(vm.Counts.Passed(), "pasa", "pasan") }, { Plural(vm.Counts.Failed, "falla", "fallan") }, { Plural(vm.Counts.Flaky, "inestable", "inestables") }, { Plural(vm.Counts.Skipped, "saltada", "saltadas") }.
+		{ textos.EntregaECuentaPruebas.T(ctx, vm.Counts.Tests) }: { textos.EntregaECuentaPasan.T(ctx, vm.Counts.Passed()) }, { textos.EntregaECuentaFallan.T(ctx, vm.Counts.Failed) }, { textos.EntregaECuentaInestables.T(ctx, vm.Counts.Flaky) }, { textos.EntregaECuentaSaltadas.T(ctx, vm.Counts.Skipped) }.
 	</p>
 	for _, x := range vm.Rows {
 		<details class="api-op" hx-disable>
 			<summary>
-				{{ kind, label := testPill(x.Status) }}
-				@ui.Pill(kind, label)
+				{{ kind, _ := testPill(x.Status) }}
+				@ui.Pill(kind, testPillIn(ctx, x.Status))
 				<code>{ testName(x.Suite, x.Class, x.Name) }</code>
 				if x.Category != "" {
 					<span class="mut">{ x.Category }</span>
 				}
 				if x.Unstable && x.Status != 2 {
-					<span class="mut">ya ha sido inestable</span>
+					<span class="mut">{ textos.EntregaEYaInestable.T(ctx) }</span>
 				}
 			</summary>
 			if x.Message != "" {
@@ -128,9 +130,20 @@ templ testsBody(vm *TestsVM) {
 		</details>
 	}
 	if vm.More > 0 {
-		<p class="mut">{ Plural(vm.More, "prueba más no sale", "pruebas más no salen") }: míralas por la API o la terminal.</p>
+		<p class="mut">{ textos.EntregaECuentaMas.T(ctx, vm.More) }{ textos.EntregaEPorApiOTerminal.T(ctx) }</p>
 	}
 	if vm.Omitted > 0 {
-		<p class="mut">Por el tope, de un envío { Plural(vm.Omitted, "prueba no se guardó", "pruebas no se guardaron") }.</p>
+		<p class="mut">{ textos.EntregaEPorElTope.T(ctx) } { textos.EntregaECuentaNoGuardadas.T(ctx, vm.Omitted) }.</p>
 	}
+}
+
+// testPillIn es el rótulo de testPill en el idioma de ctx.
+func testPillIn(ctx context.Context, status int16) string {
+	switch status {
+	case 0:
+		return textos.EntregaEPillFalla.T(ctx)
+	case 1:
+		return textos.ComunError.T(ctx)
+	}
+	return textos.EntregaEPillInestable.T(ctx)
 }

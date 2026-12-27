@@ -19,9 +19,11 @@ import (
 	"jighub/internal/audit"
 	"jighub/internal/authz"
 	"jighub/internal/config"
+	"jighub/internal/idioma"
 	"jighub/internal/issueimport"
 	"jighub/internal/issues"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/tope"
 	"jighub/internal/web/vistas/vbase"
 	"jighub/internal/web/vistas/vtrabajo"
@@ -54,7 +56,7 @@ func (s *Server) issueCSVForm(w http.ResponseWriter, r *http.Request, ref vbase.
 	if !s.importGate(w, r, ref, u) {
 		return
 	}
-	pg, err := s.issuePage0(r.Context(), ref, u, "Importar un CSV", vbase.Crumb{Label: "Importar", Href: ref.Base() + "/issues/importar"}, vbase.Crumb{Label: "CSV"})
+	pg, err := s.issuePage0(r.Context(), ref, u, textos.IssuesIImpUiUnCsv.T(r.Context()), vbase.Crumb{Label: textos.IssuesIImpUiBoton.T(r.Context()), Href: ref.Base() + "/issues/importar"}, vbase.Crumb{Label: "CSV"})
 	if err != nil {
 		s.jigdFail(w, r, err)
 		return
@@ -69,13 +71,13 @@ func csvMemory(ctx context.Context) (func(), error) {
 	defer cancel()
 	free, err := tope.Heavy.Lend(wait, issueimport.CSVMemory)
 	if err != nil {
-		return nil, errString("El servidor está ocupado con otros trabajos grandes. Espera unos segundos y prueba otra vez.")
+		return nil, errString(textos.IssuesICsvUiOcupado.T(ctx))
 	}
 	return free, nil
 }
 
 // readCSVPart saca el archivo del formulario, sin pasar por el disco.
-func readCSVPart(body io.Reader, boundary string) (name string, data []byte, err error) {
+func readCSVPart(ctx context.Context, body io.Reader, boundary string) (name string, data []byte, err error) {
 	mr := multipart.NewReader(body, boundary)
 	for range 8 {
 		part, err := mr.NextPart()
@@ -94,7 +96,7 @@ func readCSVPart(body io.Reader, boundary string) (name string, data []byte, err
 		data, err = io.ReadAll(io.LimitReader(part, issueimport.CSVMaxBytes+1))
 		return part.FileName(), data, err
 	}
-	return "", nil, errString("El formulario no trae un archivo.")
+	return "", nil, errString(textos.IssuesICsvUiSinArchivo.T(ctx))
 }
 
 func (s *Server) issueCSVUpload(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u store.User) {
@@ -107,7 +109,7 @@ func (s *Server) issueCSVUpload(w http.ResponseWriter, r *http.Request, ref vbas
 	body, _ := ctx.Value(uploadBodyKey{}).(io.Reader)
 	mt, params, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
 	if body == nil || err != nil || mt != "multipart/form-data" || params["boundary"] == "" {
-		s.finish(w, r, form, errString("El formulario no trae un archivo."), "")
+		s.finish(w, r, form, errString(textos.IssuesICsvUiSinArchivo.T(ctx)), "")
 		return
 	}
 	body = paced(w, body) // ritmo mínimo y plazo que se renueva, como las demás subidas
@@ -119,7 +121,7 @@ func (s *Server) issueCSVUpload(w http.ResponseWriter, r *http.Request, ref vbas
 	free, ok := s.attaching.take(u.ID, org, clientIP(r))
 	if !ok {
 		_, _ = io.Copy(io.Discard, body)
-		s.finish(w, r, form, errString("Hay otras subidas en marcha: espera a que termine alguna."), "")
+		s.finish(w, r, form, errString(textos.IssuesICsvUiSubidas.T(ctx)), "")
 		return
 	}
 	defer free()
@@ -132,18 +134,18 @@ func (s *Server) issueCSVUpload(w http.ResponseWriter, r *http.Request, ref vbas
 	case err == nil:
 		http.Redirect(w, r, form+"/"+id, http.StatusSeeOther)
 	case errors.As(err, &tooBig):
-		s.finish(w, r, form, errString("El archivo pasa de "+strconv.Itoa(issueimport.CSVMaxBytes>>20)+" MiB. Pártelo en varios: lo ya importado no se duplica."), "")
+		s.finish(w, r, form, errString(textos.IssuesICsvGrande.T(r.Context(), issueimport.CSVMaxBytes>>20)), "")
 	case errors.As(err, &known), errors.Is(err, issueimport.ErrCSV):
-		s.finish(w, r, form, errString(err.Error()), "")
+		s.finish(w, r, form, errString(idioma.Mensaje(r.Context(), err)), "")
 	default:
 		s.logErr(r, err)
-		s.finish(w, r, form, errString("No se pudo leer el archivo. Vuelve a subirlo."), "")
+		s.finish(w, r, form, errString(textos.IssuesICsvUiNoLeer.T(r.Context())), "")
 	}
 }
 
 // keepCSV lee el archivo, lo comprueba y lo deja a la espera.
 func (s *Server) keepCSV(ctx context.Context, body io.Reader, boundary string, ref vbase.ProjectRef, u store.User) (string, error) {
-	name, data, err := readCSVPart(body, boundary)
+	name, data, err := readCSVPart(ctx, body, boundary)
 	if err != nil {
 		return "", err
 	}
@@ -213,7 +215,7 @@ func csvQuery(m issueimport.CSVMapping) string {
 func (s *Server) csvUploaded(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u store.User) (*issueimport.CSVFile, bool) {
 	file, ok := s.importManager().CSVUpload(r.PathValue("id"), ref.Project.ID, u.ID)
 	if !ok {
-		s.finish(w, r, ref.Base()+issueCSVPath, errString("Ese archivo ya no está: vuelve a subirlo."), "")
+		s.finish(w, r, ref.Base()+issueCSVPath, errString(textos.IssuesICsvUiYaNoEsta.T(r.Context())), "")
 	}
 	return file, ok
 }
@@ -236,7 +238,7 @@ func (s *Server) issueCSVPreview(w http.ResponseWriter, r *http.Request, ref vba
 // renderCSVPreview pinta las columnas elegidas, los asignados y lo que pasaría. typed es lo ya tecleado al emparejar y
 // refused, por qué no arrancó.
 func (s *Server) renderCSVPreview(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User, file *issueimport.CSVFile, mapping issueimport.CSVMapping, typed map[string]string, refused string) {
-	pg, err := s.issuePage0(r.Context(), ref, u, "Elegir columnas", vbase.Crumb{Label: "Importar", Href: ref.Base() + "/issues/importar"}, vbase.Crumb{Label: "CSV", Href: ref.Base() + issueCSVPath})
+	pg, err := s.issuePage0(r.Context(), ref, u, textos.IssuesICsvUiElegir.T(r.Context()), vbase.Crumb{Label: textos.IssuesIImpUiBoton.T(r.Context()), Href: ref.Base() + "/issues/importar"}, vbase.Crumb{Label: "CSV", Href: ref.Base() + issueCSVPath})
 	if err != nil {
 		s.jigdFail(w, r, err)
 		return
@@ -249,7 +251,7 @@ func (s *Server) renderCSVPreview(w http.ResponseWriter, r *http.Request, ref vb
 		release()
 	}
 	if err != nil {
-		vm.Problem = err.Error()
+		vm.Problem = idioma.Mensaje(r.Context(), err)
 	}
 	if len(vm.Preview.Types) > 0 {
 		have, err := s.issues.Types(r.Context(), ref.Project.OrgID)
@@ -317,13 +319,13 @@ func (s *Server) issueCSVStart(w http.ResponseWriter, r *http.Request, ref vbase
 	if len(wrong) > 0 {
 		slices.Sort(wrong)
 		s.renderCSVPreview(w, r, ref, &u, file, mapping, mapping.People,
-			"No se importó nada. No son miembros que puedan leer este proyecto: «"+strings.Join(wrong[:min(len(wrong), 10)], "», «")+"». Corrígelos o deja el campo vacío.")
+			textos.IssuesICsvUiNoMiembros.T(r.Context(), strings.Join(wrong[:min(len(wrong), 10)], textos.IssuesIImpEntre.T(r.Context()))))
 		return
 	}
 	if s.mig != nil { // con una migración viva no arranca; el turno se retiene hasta que la importación queda anotada
 		release, err := s.mig.Claim(r.Context(), u.ID)
 		if accounts.KindOf(err) != 0 {
-			s.finish(w, r, back, errString(err.Error()), "")
+			s.finish(w, r, back, errString(idioma.Mensaje(r.Context(), err)), "")
 			return
 		} else if err != nil {
 			s.jigdFail(w, r, err)
@@ -340,7 +342,7 @@ func (s *Server) issueCSVStart(w http.ResponseWriter, r *http.Request, ref vbase
 	source, err := file.Source(mapping, m.Now)
 	free()
 	if err != nil {
-		s.finish(w, r, back, errString(err.Error()), "")
+		s.finish(w, r, back, errString(idioma.Mensaje(r.Context(), err)), "")
 		return
 	}
 	run, err := m.Start(r.Context(), convProject(ref), issueimport.StartInput{
@@ -348,15 +350,15 @@ func (s *Server) issueCSVStart(w http.ResponseWriter, r *http.Request, ref vbase
 	})
 	switch {
 	case errors.Is(err, issueimport.ErrBusy):
-		s.avisoSet(w, "aviso", err.Error())
+		s.avisoSet(w, "aviso", idioma.Mensaje(r.Context(), err))
 		http.Redirect(w, r, ref.Base()+"/issues/importar/run/"+run.ID, http.StatusSeeOther)
 		return
 	case errors.Is(err, issueimport.ErrPerson), errors.Is(err, issueimport.ErrTooMany):
-		s.finish(w, r, back, errString(err.Error()), "")
+		s.finish(w, r, back, errString(idioma.Mensaje(r.Context(), err)), "")
 		return
 	case err != nil:
 		s.logErr(r, err)
-		s.finish(w, r, back, errString("No pude empezar la importación. Vuelve a intentarlo."), "")
+		s.finish(w, r, back, errString(textos.IssuesICsvUiNoEmpezar.T(r.Context())), "")
 		return
 	}
 	m.DropCSV(file.ID)

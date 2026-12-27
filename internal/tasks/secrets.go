@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"regexp"
 	"slices"
 	"strings"
@@ -16,8 +15,10 @@ import (
 
 	"jighub/internal/audit"
 	"jighub/internal/authz"
+	"jighub/internal/idioma"
 	"jighub/internal/secretbox"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // Topes del valor de un secreto.
@@ -28,19 +29,24 @@ const (
 
 // Errores que las capas de arriba enseñan. Ninguno lleva el valor de un secreto.
 var (
-	ErrAdminOnly        = errors.New("esto lo hace una persona que administra el proyecto, con su sesión")
-	ErrSecretName       = errors.New("el nombre son mayúsculas, números y guion bajo, empieza por letra y no es PATH ni HOME ni empieza por JIG_, PARAM_, LD_ o DYLD_")
-	ErrSecretValue      = errors.New("el valor es texto de 8 caracteres a 32 KiB")
-	ErrTooManySecrets   = fmt.Errorf("el proyecto ya tiene %d secretos: borra alguno para crear otro", MaxSecrets)
-	ErrNoSuchSecret     = errors.New("no existe ese secreto")
-	ErrNotAccepted      = errors.New("nadie que administre ha aceptado esta definición de la tarea")
-	ErrRunnerNotAllowed = errors.New("esa máquina no está autorizada para recibir secretos de este proyecto")
+	ErrAdminOnly        = idioma.NuevoError(textos.EntregaCSecretoSoloAdmin)
+	ErrSecretName       = idioma.NuevoError(textos.EntregaCSecretoNombre)
+	ErrSecretValue      = idioma.NuevoError(textos.EntregaCSecretoValor)
+	ErrTooManySecrets   = textos.EntregaFCon(errors.New(textos.EntregaCSecretoDemasiados.T(textos.EntregaAES(), MaxSecrets)), func(ctx context.Context) string { return textos.EntregaCSecretoDemasiados.T(ctx, MaxSecrets) })
+	ErrNoSuchSecret     = idioma.NuevoError(textos.EntregaCSecretoNoExiste)
+	ErrNotAccepted      = idioma.NuevoError(textos.EntregaCSecretoSinAceptar)
+	ErrRunnerNotAllowed = idioma.NuevoError(textos.EntregaCSecretoMaquina)
 )
 
 // MissingSecretError: la tarea nombra un secreto que el proyecto no tiene.
 type MissingSecretError struct{ Name string }
 
-func (e *MissingSecretError) Error() string { return fmt.Sprintf("falta el secreto «%s»", e.Name) }
+func (e *MissingSecretError) Error() string { return e.Mensaje(textos.EntregaAES()) }
+
+// Mensaje es Error en el idioma de ctx.
+func (e *MissingSecretError) Mensaje(ctx context.Context) string {
+	return textos.EntregaCSecretoFalta.T(ctx, e.Name)
+}
 
 var secretName = regexp.MustCompile(`^[A-Z][A-Z0-9_]{0,127}$`)
 
@@ -205,7 +211,8 @@ func (s *Secrets) open(ctx context.Context, project uuid.UUID, names []string) (
 	for _, r := range rows {
 		plain, err := secretbox.Open(s.master, aad(project, r.Name), r.Sealed)
 		if err != nil {
-			return nil, fmt.Errorf("no se puede abrir el secreto «%s»: vuelve a guardarlo", r.Name)
+			why := textos.EntregaAFrase(func(ctx context.Context) string { return textos.EntregaCSecretoNoSeAbre.T(ctx, r.Name) })
+			return nil, textos.EntregaFCon(errors.New(why.ES()), why)
 		}
 		out[r.Name] = string(plain)
 	}
@@ -268,7 +275,7 @@ func (s *Secrets) Masker(ctx context.Context, run store.TaskRun) (*Masker, error
 	if len(run.Delivered) > 0 {
 		plain, err := secretbox.Open(s.master, deliveredAAD(run.ID), run.Delivered)
 		if err != nil {
-			return nil, errors.New("no se puede abrir lo entregado a la ejecución")
+			return nil, idioma.NuevoError(textos.EntregaCEntregadoNoSeAbre)
 		}
 		var sent map[string]string
 		if err := json.Unmarshal(plain, &sent); err != nil {

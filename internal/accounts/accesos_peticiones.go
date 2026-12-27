@@ -16,6 +16,7 @@ import (
 	"jighub/internal/audit"
 	"jighub/internal/authz"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 const (
@@ -27,13 +28,13 @@ const (
 	MaxAccessRequestNote = 500
 )
 
-var errAccessRequestGone = conflict("Esa petición ya no está pendiente.")
+var errAccessRequestGone error = errFijo(KindConflict, textos.OrgAErrRequestGone)
 
 // RequestProjectAccess pide, para quien llama, un rol en un proyecto que puede ver.
 func (s *Service) RequestProjectAccess(ctx context.Context, c Caller, p store.Project, role authz.Role, note string) error {
 	res := authz.ProjectRes(p)
 	if !s.az.Can(ctx, c.Actor, authz.ProjectRead, res) {
-		return notFound("No existe ese proyecto o no tienes acceso.")
+		return errFijo(KindNotFound, textos.OrgAErrNoProject)
 	}
 	// Ganar acceso es de una persona: un agente no lo pide.
 	if !c.Actor.IsHuman() || !s.az.Can(ctx, c.Actor, authz.ProjectComment, res) {
@@ -42,11 +43,11 @@ func (s *Service) RequestProjectAccess(ctx context.Context, c Caller, p store.Pr
 	note = strings.TrimSpace(note)
 	switch {
 	case p.ArchivedAt.Valid:
-		return invalid("El proyecto está archivado: no se pide acceso.")
+		return errFijo(KindInvalid, textos.OrgAErrArchived)
 	case !role.Valid() || role == authz.RoleOwner:
-		return atField(invalid("Pide reader, contributor o maintainer; dueño lo nombra quien ya lo es."), badLinkRole)
+		return atField(errFijo(KindInvalid, textos.OrgAErrAskRole), badLinkRole)
 	case utf8.RuneCountInString(note) > MaxAccessRequestNote:
-		return invalid("La nota admite %d caracteres.", MaxAccessRequestNote)
+		return errCon1(KindInvalid, textos.OrgAErrNoteLong, MaxAccessRequestNote)
 	}
 	have, err := s.az.ProjectRole(ctx, c.Actor, res)
 	if err != nil {
@@ -58,7 +59,7 @@ func (s *Service) RequestProjectAccess(ctx context.Context, c Caller, p store.Pr
 		if renew, _, ok, err := s.RenewableAccess(ctx, p, me); err != nil {
 			return err
 		} else if !ok || renew != role {
-			return conflict("Ya tienes ese rol o uno mayor en este proyecto. La renovación se pide cuando a tu acceso le faltan menos de 30 días.")
+			return errFijo(KindConflict, textos.OrgAErrHaveRole)
 		}
 	}
 	err = s.txIn(ctx, &p.OrgID, func(ctx context.Context, q *store.Queries) error {
@@ -72,13 +73,13 @@ func (s *Service) RequestProjectAccess(ctx context.Context, c Caller, p store.Pr
 			return err
 		}
 		if blocked {
-			return forbidden("No puedes pedir acceso a este proyecto.")
+			return errFijo(KindForbidden, textos.OrgAErrCannotAsk)
 		}
 		if err := q.ExpireAccessRequests(ctx, me); err != nil {
 			return err
 		}
 		if _, err := q.GetPendingAccessRequest(ctx, store.GetPendingAccessRequestParams{ProjectID: p.ID, UserID: me}); err == nil {
-			return conflict("Ya tienes una petición pendiente para este proyecto.")
+			return errFijo(KindConflict, textos.OrgAErrAlreadyAsked)
 		} else if !errors.Is(err, pgx.ErrNoRows) {
 			return err
 		}
@@ -87,17 +88,19 @@ func (s *Service) RequestProjectAccess(ctx context.Context, c Caller, p store.Pr
 			return err
 		}
 		if n.Pending >= MaxAccessRequestsPending {
-			return invalid("Tienes %d peticiones de acceso sin contestar, que es el tope: retira alguna o espera la respuesta.", n.Pending)
+			return errCon1(KindInvalid, textos.OrgAErrTooManyPending, int(n.Pending))
 		}
 		if n.Today >= MaxAccessRequestsPerDay {
 			oldest, err := q.OldestAccessRequestSince(ctx, store.OldestAccessRequestSinceParams{OrgID: p.OrgID, UserID: me})
 			if err != nil {
 				return err
 			}
-			return dayLimit(oldest.Time, s.now(), "Llegaste al máximo de %d peticiones de acceso en 24 horas (cuentan las retiradas y las contestadas).", MaxAccessRequestsPerDay)
+			return dayLimitVisto(oldest.Time, s.now(), func(ctx context.Context) string {
+				return textos.OrgAErrRequestsPerDay.T(ctx, MaxAccessRequestsPerDay)
+			})
 		}
 		if _, err := q.CreateAccessRequest(ctx, store.CreateAccessRequestParams{ProjectID: p.ID, UserID: me, Role: string(role), Note: note}); isUnique(err) {
-			return conflict("Ya tienes una petición pendiente para este proyecto.")
+			return errFijo(KindConflict, textos.OrgAErrAlreadyAsked)
 		} else if err != nil {
 			return err
 		}
@@ -118,7 +121,7 @@ func (s *Service) WithdrawAccessRequest(ctx context.Context, c Caller, p store.P
 	return s.txIn(ctx, &p.OrgID, func(ctx context.Context, q *store.Queries) error {
 		req, err := q.GetPendingAccessRequest(ctx, store.GetPendingAccessRequestParams{ProjectID: p.ID, UserID: c.Actor.ID})
 		if errors.Is(err, pgx.ErrNoRows) {
-			return notFound("No tienes ninguna petición pendiente en este proyecto.")
+			return errFijo(KindNotFound, textos.OrgAErrNoPending)
 		} else if err != nil {
 			return err
 		}
@@ -185,7 +188,7 @@ func (s *Service) ApproveAccessRequest(ctx context.Context, c Caller, p store.Pr
 		role = authz.Role(req.Role)
 	}
 	if role == authz.RoleOwner {
-		return u, invalid("Aceptar una petición no nombra dueños: hazlo en Acceso.")
+		return u, errFijo(KindInvalid, textos.OrgAErrAcceptOwner)
 	}
 	// Renovar solo cambia la fecha: el rol propio que acompañe al acceso se queda.
 	if string(role) == req.Role {
@@ -195,7 +198,7 @@ func (s *Service) ApproveAccessRequest(ctx context.Context, c Caller, p store.Pr
 		}
 		if dated && held.Role == req.Role {
 			if until == nil || !until.After(held.ExpiresAt.Time) {
-				return u, invalid("Es una renovación: pon una fecha posterior a la que tiene. Para quitar la fecha, hazlo en Acceso.")
+				return u, errFijo(KindInvalid, textos.OrgAErrRenewal)
 			}
 			return u, s.SetProjectRoleExpiry(ctx, c, p, held.ID, until)
 		}

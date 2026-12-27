@@ -1,8 +1,11 @@
 package vtrabajo
 
 import (
+	"context"
 	"jighub/internal/conv"
+	"jighub/internal/idioma"
 	"jighub/internal/issues"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 	"strconv"
 	"strings"
@@ -42,13 +45,13 @@ func eventStrings(v any) []string {
 }
 
 // releasedText escribe las relaciones que una transferencia soltó, con los números del proyecto de origen.
-func releasedText(project string, v any) string {
+func releasedText(ctx context.Context, project string, v any) string {
 	list, _ := v.([]any)
 	var out []string
 	for _, x := range list {
 		m, _ := x.(map[string]any)
 		n := int(vbase.EventUint(m["n"]))
-		what := map[string]string{"parent": "padre", "child": "sub-issue", "blocked_by": "bloqueado por", "blocks": "bloquea a"}[vbase.Str(m["rel"])]
+		what := map[string]string{"parent": textos.IssuesNSueltaPadre.T(ctx), "child": textos.IssuesNSueltaSub.T(ctx), "blocked_by": textos.IssuesNSueltaBloqueadoPor.T(ctx), "blocks": textos.IssuesNSueltaBloqueaA.T(ctx)}[vbase.Str(m["rel"])]
 		if n == 0 || what == "" {
 			continue
 		}
@@ -58,22 +61,27 @@ func releasedText(project string, v any) string {
 }
 
 // revertLabel nombra el land que revirtió a otro: el número, de este proyecto o del otro; sin nombre si no se puede leer.
-func revertLabel(l issues.LandLink) string {
+func revertLabel(ctx context.Context, l issues.LandLink) string {
 	if l.Hidden {
-		return "un cambio posterior"
+		return textos.IssuesNCambioPosterior.T(ctx)
 	}
 	return vbase.LandLabel(l.Project, l.RevertedBy)
 }
 
-// visibilityEs es la visibilidad de un proyecto en palabras.
-func visibilityEs(v string) string {
+// visibilityName es la visibilidad de un proyecto en palabras, en el idioma de quien mira.
+func visibilityName(ctx context.Context, v string) string {
 	switch v {
 	case "public":
-		return "público"
+		return textos.IssuesNVisPublico.T(ctx)
 	case "private":
-		return "privado"
+		return textos.IssuesNVisPrivado.T(ctx)
 	}
 	return v
+}
+
+// visibilityEs es visibilityName en español, para quien todavía no pasa el idioma.
+func visibilityEs(v string) string {
+	return visibilityName(idioma.Con(context.Background(), string(idioma.ES)), v)
 }
 
 // transferOriginal es lo que se añade al enlace de un evento de transferencia: el del issue de origen necesita `?original`, porque

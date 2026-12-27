@@ -15,7 +15,7 @@ const (
 	maxTOMLValues = 2_000_000
 )
 
-var errTOML = errors.New("TOML mal formado")
+var errTOML = errors.New("TOML mal formado") // idioma: no
 
 type tomlReader struct {
 	ctx    context.Context
@@ -145,7 +145,7 @@ func (p *tomlReader) str() (string, error) {
 func (p *tomlReader) value(depth int) (any, error) {
 	p.values++
 	if depth > maxTOMLDepth || p.values > maxTOMLValues {
-		return nil, errors.New("TOML demasiado grande o anidado")
+		return nil, errors.New("TOML demasiado grande o anidado") // idioma: no
 	}
 	if p.values%4096 == 0 && p.ctx.Err() != nil {
 		return nil, p.ctx.Err()

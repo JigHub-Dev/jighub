@@ -1,8 +1,10 @@
 package vcodigo
 
 import (
+	"context"
 	"jighub/internal/escritura"
 	"jighub/internal/jigd"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 	"strconv"
 )
@@ -41,18 +43,18 @@ type RestoreVM struct {
 	Folder   bool     `json:"-"` // la ruta era una carpeta en @At: sigue code_restaurar_carpeta.go
 }
 
-func (vm RestoreVM) SaveLabel() string {
+func (vm RestoreVM) SaveLabel(ctx context.Context) string {
 	if vm.Direct {
-		return "Restaurar en el tronco"
+		return textos.OrgBRestaurarEnTronco.T(ctx)
 	}
-	return "Proponer la restauración"
+	return textos.OrgBProponerRestauracion.T(ctx)
 }
 
-func (vm RestoreVM) MotiveLabel() string {
+func (vm RestoreVM) MotiveLabel(ctx context.Context) string {
 	if vm.Direct {
-		return "Motivo del cambio"
+		return textos.OrgBMotivoCambio.T(ctx)
 	}
-	return "Título de la propuesta"
+	return textos.OrgBTituloPropuesta.T(ctx)
 }
 
 // Source escribe de dónde sale la versión: `@12`, o `v1@3` si es de otro tronco.

@@ -334,12 +334,12 @@ func (g *GitLab) releaseAssets(ctx context.Context, links []glAssetLink, descrip
 		section.WriteString(line)
 	}
 	if more > 0 {
-		fmt.Fprintf(&section, "\nEnlaces de la versión que no se copiaron: %d.\n", more)
+		fmt.Fprintf(&section, "\nEnlaces de la versión que no se copiaron: %d.\n", more) // idioma: no (contenido importado que se guarda en el proyecto)
 	}
 	if section.Len() == 0 {
 		return files, over, description, nil
 	}
-	tail := "\n\n**Enlaces de la versión**\n\n" + section.String()
+	tail := "\n\n**Enlaces de la versión**\n\n" + section.String() // idioma: no (contenido importado que se guarda en el proyecto)
 	return files, over, issueimport.Clip(description, maxLinkedBody-len(tail)) + tail, nil
 }
 
@@ -460,10 +460,10 @@ func (g *GitLab) Conversation(ctx context.Context, number int) ([]Comment, error
 		if x.System && !x.Internal {
 			// Las aprobaciones solo quedan en estas notas del sistema, con texto fijo en inglés. La que se retiró no se guarda.
 			switch x.Body {
-			case "approved this merge request":
+			case "approved this merge request": // idioma: no (se compara con lo que manda GitLab)
 				return t.add(Comment{Kind: CommentReview, ID: x.ID, Author: glLogin(x.Author), Verdict: "approved", Body: noReviewText,
 					URL: base + "#note_" + strconv.FormatInt(x.ID, 10), CreatedAt: x.CreatedAt})
-			case "unapproved this merge request":
+			case "unapproved this merge request": // idioma: no (se compara con lo que manda GitLab)
 				t.all = slices.DeleteFunc(t.all, func(c Comment) bool {
 					return c.Kind == CommentReview && c.Author == issueimport.Clip(glLogin(x.Author), 100)
 				})
@@ -504,7 +504,7 @@ func (g *GitLab) Conversation(ctx context.Context, number int) ([]Comment, error
 // confidenciales no se traen: el proyecto de jighub puede tener más lectores que el de GitLab.
 func (g *GitLab) ImportIssues(ctx context.Context, env IssueEnv, progress func(IssueProgress)) (IssueProgress, error) {
 	if env.Manager == nil {
-		return IssueProgress{}, &PermanentError{Code: CodeInvalid, Msg: "El gestor de issues no está conectado."}
+		return IssueProgress{}, &PermanentError{Code: CodeInvalid, Msg: "El gestor de issues no está conectado."} // idioma: no (se guarda; al pintarlo, textos.EntregaEGuardado)
 	}
 	in, err := g.projectInfo(ctx)
 	if err != nil {
@@ -516,7 +516,7 @@ func (g *GitLab) ImportIssues(ctx context.Context, env IssueEnv, progress func(I
 	neutral := func(x issueimport.Run) IssueProgress {
 		out := IssueProgress{Total: x.Total, Created: x.Created, Updated: x.Updated, Unchanged: x.Unchanged, Failed: x.Failed, Skipped: x.Skipped, Relations: x.Relations, Pictures: x.Pictures, Files: x.Files, Left: x.Left, Errors: x.Errors, Omitted: x.Omitted}
 		if x.Skipped > 0 {
-			out.SkippedNote = strconv.Itoa(x.Skipped) + " issues confidenciales no se traen"
+			out.SkippedNote = strconv.Itoa(x.Skipped) + " issues confidenciales no se traen" // idioma: no (se guarda; al pintarlo, textos.EntregaEGuardado)
 		}
 		return out
 	}

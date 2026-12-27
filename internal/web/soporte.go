@@ -12,7 +12,9 @@ import (
 
 	"jighub/internal/accounts"
 	"jighub/internal/audit"
+	"jighub/internal/idioma"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 )
 
@@ -25,7 +27,7 @@ func init() {
 	cuentasRoutes = append(cuentasRoutes, func(s *Server, g, _ *http.ServeMux) {
 		g.HandleFunc("GET "+supportPath, s.adminOnly(s.adminSupportReport))
 	})
-	vbase.AuditLabels[audit.SupportReportRead] = "Sacó el informe de soporte"
+	vbase.AuditLabels[audit.SupportReportRead] = textos.ProyectoVariosAudSoporte.En(idioma.ES)
 }
 
 // SetSupportReport conecta quien arma el informe: lo enseñan /admin y la API.

@@ -7,6 +7,7 @@ import (
 
 	"jighub/internal/releases"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vcodigo"
 )
 
@@ -52,6 +53,6 @@ func (s *Server) relSums(w http.ResponseWriter, r *http.Request, p store.Project
 		}
 	}
 	s.logErr(r, err)
-	s.fail(w, r, http.StatusInternalServerError, "No pudimos leer las versiones", err.Error())
+	s.fail(w, r, http.StatusInternalServerError, textos.EntregaDNoReleases.T(r.Context()), err.Error())
 	return true
 }

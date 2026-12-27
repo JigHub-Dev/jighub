@@ -9,7 +9,7 @@ orden: 30
 
 Un **rol propio** parte de Lector o de Contribuidor y suma permisos sueltos de proyecto. Por ejemplo, «Revisor»: lee como un lector y además aprueba zonas protegidas, sin poder entrar cambios.
 
-Los crea, los cambia y los borra un **dueño de la organización**, en la pestaña **Roles propios** de la organización. Hay como mucho 30.
+Los crea, los cambia y los borra un **dueño de la organización**, en la organización, **Quién puede > Avanzado > Roles propios**. Hay como mucho 30.
 
 ## Qué puede sumar
 
@@ -26,7 +26,7 @@ Nunca suman lo del dueño (acceso, visibilidad, borrado, credenciales), lo que s
 
 ## Ponerlo
 
-En el proyecto, **Ajustes, Acceso, Poner un rol propio**: a una persona, a un agente o a un equipo. Lo hace un dueño del proyecto. A quien todavía no tiene acceso y habría que invitar, primero se le invita con un rol de serie.
+En el proyecto, **Ajustes > Quién puede > Acceso, Poner un rol propio**: a una persona, a un agente o a un equipo. Lo hace un dueño del proyecto. A quien todavía no tiene acceso y habría que invitar, primero se le invita con un rol de serie.
 
 - El rol que se ve sigue siendo el de base; al lado sale el nombre del rol propio.
 - Darle después un rol de serie, o que cambie el que tiene (porque caduca o por un traspaso), le quita el propio.

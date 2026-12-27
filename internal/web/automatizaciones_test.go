@@ -17,7 +17,6 @@ func TestAutomatizacionesEnAjustes(t *testing.T) {
 	const base = "/equipo/jig/ajustes/automatizaciones"
 	expect(t, e.get(t, base), 200, "Todavía no hay reglas", "Avisar de lo parado", "Todavía nada")
 	expect(t, e.get(t, base+"?nueva=asignar"), 200, "Cuando le pongan la etiqueta", "Ver a qué afectaría")
-	expect(t, e.get(t, base+"?nueva=archivar"), 200, "no tiene tableros abiertos")
 	expect(t, e.get(t, base+"?nueva=avisar&ver=1&dias=0"), 200, "Los días van de 1 a 365.")
 	expect(t, e.get(t, base+"?nueva=avisar&ver=1&dias=7"), 200, "Parados hoy", "Crear regla")
 

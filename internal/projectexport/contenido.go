@@ -21,10 +21,12 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"jighub/internal/authz"
+	"jighub/internal/idioma"
 	"jighub/internal/issuefile"
 	"jighub/internal/releases"
 	"jighub/internal/secciones"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/wiki"
 )
 
@@ -52,23 +54,41 @@ type CodeSink interface {
 type CodeSource func(ctx context.Context, p store.Project, prefix string, out CodeSink) (uint64, error)
 
 // Skipped es una parte que no va, con el porqué que se le enseña a quien pidió el archivo.
-type Skipped struct{ Why string }
+type Skipped struct {
+	Why string
+	Say textos.EntregaAFrase // Why en los dos idiomas, si se tiene
+}
+
+// In es el porqué en el idioma de ctx.
+func (e *Skipped) In(ctx context.Context) string {
+	if e.Say != nil {
+		return e.Say(ctx)
+	}
+	return e.Why
+}
 
 func (e *Skipped) Error() string { return e.Why }
 
-// Never es lo que ninguna exportación lleva. El índice lo repite entero.
-var Never = []string{
-	"Secretos, variables, tokens, llaves de cualquier clase y webhooks.",
-	"Correos de las cuentas, miembros, equipos, accesos y roles.",
-	"Reportes y avisos de seguridad, resultados de análisis y secretos detectados.",
-	"El texto de lo oculto por moderación, aunque tú puedas verlo en la web.",
-	"Lo borrado, las versiones anteriores de los textos (menos las de las páginas de la wiki), los borradores de revisión sin enviar y los borradores de versión de otras personas.",
-	"El código de los otros troncos y las etiquetas de jig (los marcadores de la web van, como lista).",
-	"Filtros, paquetes (sus archivos se bajan con `jh paquete bajar`), fragmentos, sitio web, tareas y resultados de CI.",
-	"De las discusiones: las ocultas, quién votó, las reacciones y la línea de tiempo.",
-	"De los tableros: los que no puedes ver, las tarjetas de otros proyectos, los borradores, las tarjetas archivadas, la descripción, las vistas y las reglas.",
-	"De las propuestas: las versiones anteriores, las reacciones, las imágenes y la línea de tiempo, menos las revisiones enviadas.",
-	"De las versiones: los archivos que genera jighub a partir del código y los contadores de descargas.",
+// Never es lo que ninguna exportación lleva. El índice lo repite entero, en español; el LEEME, en el idioma de quien lo pide.
+var Never = func() []string {
+	out := make([]string, len(neverTexts))
+	for i, t := range neverTexts {
+		out[i] = t.En(idioma.ES)
+	}
+	return out
+}()
+
+var neverTexts = []idioma.Texto{
+	textos.EntregaANuncaSecretos,
+	textos.EntregaANuncaCorreos,
+	textos.EntregaANuncaSeguridad,
+	textos.EntregaANuncaOcultos,
+	textos.EntregaANuncaBorrado,
+	textos.EntregaANuncaTroncos,
+	textos.EntregaANuncaOtros,
+	textos.EntregaANuncaDiscusiones,
+	textos.EntregaANuncaPropuestas,
+	textos.EntregaANuncaVersiones,
 }
 
 type built struct {
@@ -95,10 +115,11 @@ type index struct {
 	Issues      *issuefile.Counts `json:"issues,omitempty"`
 	Proposals   []indexEntry      `json:"propuestas"`
 	Discussions []indexEntry      `json:"discusiones"`
-	Boards      []indexEntry      `json:"tableros"`
 	Releases    []indexEntry      `json:"versiones"`
 	Changes     *changeCounts     `json:"cambios,omitempty"`
 	Wiki        []indexEntry      `json:"wiki"`
+	Left        int               `json:"archivos_dejados,omitempty"`   // los de dejado/, con su índice
+	Proofs      int               `json:"pruebas_de_pedidos,omitempty"` // las de dejado/pruebas.json
 	Notes       []string          `json:"recortado"`
 	Never       []string          `json:"nunca_va"`
 }
@@ -112,6 +133,7 @@ type writing struct {
 	u     store.User
 	idx   index
 	notes []string
+	said  map[string]textos.EntregaAFrase // las notas en los dos idiomas, por su texto en español
 
 	wantHistory bool // se marcó la casilla de la historia
 
@@ -121,6 +143,21 @@ type writing struct {
 }
 
 func (w *writing) note(format string, a ...any) { w.notes = append(w.notes, fmt.Sprintf(format, a...)) }
+
+// noteT es note con la frase en los dos idiomas: se guarda y se da a los programas en español, y el LEEME la traduce.
+func (w *writing) noteT(f textos.EntregaAFrase) {
+	w.notes = append(w.notes, w.sayT(f))
+}
+
+// sayT guarda cómo se dice f en el LEEME y da su español, que es lo que va al índice.
+func (w *writing) sayT(f textos.EntregaAFrase) string {
+	es := f.ES()
+	if w.said == nil {
+		w.said = map[string]textos.EntregaAFrase{}
+	}
+	w.said[es] = f
+	return es
+}
 
 // build escribe en out el archivo de p tal como lo ve u.
 func (s *Service) build(ctx context.Context, out io.Writer, id uuid.UUID, p store.Project, u store.User, history bool) (built, error) {
@@ -132,7 +169,7 @@ func (s *Service) build(ctx context.Context, out io.Writer, id uuid.UUID, p stor
 	at := s.now().UTC()
 	w := &writing{s: s, b: newBundle(out, lim.ArchiveBytes, at), max: lim, id: id, p: p, u: u, wantHistory: history,
 		idx: index{Format: "jighub-proyecto", Version: 1, CreatedAt: at, Project: org.Slug + "/" + p.Slug, By: u.Handle,
-			Proposals: []indexEntry{}, Releases: []indexEntry{}, Wiki: []indexEntry{}, Discussions: []indexEntry{}, Boards: []indexEntry{}}}
+			Proposals: []indexEntry{}, Releases: []indexEntry{}, Wiki: []indexEntry{}, Discussions: []indexEntry{}}}
 	refs, err := w.all(ctx)
 	if w.b.cw.over {
 		return built{}, errTooBig
@@ -145,7 +182,7 @@ func (s *Service) build(ctx context.Context, out io.Writer, id uuid.UUID, p stor
 
 func (w *writing) all(ctx context.Context) ([]uuid.UUID, error) {
 	if err := w.code(ctx); err != nil {
-		return nil, fmt.Errorf("código: %w", err)
+		return nil, fmt.Errorf("código: %w", err) // idioma: no (registro)
 	}
 	refs, err := w.issues(ctx)
 	if err != nil {
@@ -166,11 +203,14 @@ func (w *writing) all(ctx context.Context) ([]uuid.UUID, error) {
 	if err := w.discussions(ctx); err != nil {
 		return nil, fmt.Errorf("discusiones: %w", err)
 	}
-	if err := w.boards(ctx); err != nil {
-		return nil, fmt.Errorf("tableros: %w", err)
+	if err := w.left(ctx); err != nil {
+		return nil, fmt.Errorf("lo dejado en pedidos: %w", err) // idioma: no (registro)
+	}
+	if err := w.proofs(ctx); err != nil {
+		return nil, fmt.Errorf("pruebas de pedidos: %w", err) // idioma: no (registro)
 	}
 	if err := w.rest(ctx); err != nil {
-		return nil, fmt.Errorf("marcadores, incidentes y portada: %w", err)
+		return nil, fmt.Errorf("marcadores, incidentes y portada: %w", err) // idioma: no (registro)
 	}
 	if err := w.settings(ctx); err != nil {
 		return nil, fmt.Errorf("ajustes: %w", err)
@@ -183,7 +223,7 @@ func (w *writing) all(ctx context.Context) ([]uuid.UUID, error) {
 	if err := w.b.json(IndexName, w.idx); err != nil {
 		return nil, err
 	}
-	if err := w.b.text(ReadmeName, readme(w.idx)); err != nil {
+	if err := w.b.text(ReadmeName, readme(idioma.Con(ctx, w.u.Language), w.idx, w.said)); err != nil {
 		return nil, err
 	}
 	return refs, w.b.zw.Close()
@@ -216,7 +256,7 @@ func (c *codeSink) File(name string, size int64, exec bool, write func(io.Writer
 		return err
 	}
 	if n != size {
-		return fmt.Errorf("%s: llegaron %d bytes y el árbol decía %d", name, n, size)
+		return fmt.Errorf("%s: llegaron %d bytes y el árbol decía %d", name, n, size) // idioma: no (registro)
 	}
 	c.files++
 	return nil
@@ -244,14 +284,14 @@ func (c *codeSink) Symlink(name, target string) error {
 
 func (w *writing) code(ctx context.Context) error {
 	if w.s.Code == nil {
-		w.note("El código no va: este servidor no puede leerlo.")
+		w.noteT(textos.EntregaACodigoNoServidor.T)
 		return nil
 	}
 	sink := &codeSink{b: w.b}
 	tx, err := w.s.Code(ctx, w.p, "codigo", sink)
 	var skip *Skipped
 	if errors.As(err, &skip) {
-		w.note("El código no va: %s", skip.Why)
+		w.noteT(func(ctx context.Context) string { return textos.EntregaACodigoNoPorque.T(ctx, skip.In(ctx)) })
 		return nil
 	}
 	if err != nil {
@@ -259,10 +299,10 @@ func (w *writing) code(ctx context.Context) error {
 	}
 	w.idx.CodeTx, w.idx.CodeFiles, w.idx.Links = tx, sink.files, sink.links
 	if sink.nLinks > 0 {
-		w.note("Enlaces simbólicos que van como archivo de texto con su destino: %d.", sink.nLinks)
+		w.noteT(func(ctx context.Context) string { return textos.EntregaAEnlacesSimbolicos.T(ctx, sink.nLinks) })
 	}
 	if sink.rejected > 0 {
-		w.note("Archivos del código que no van porque su nombre no puede ir en un zip: %d.", sink.rejected)
+		w.noteT(func(ctx context.Context) string { return textos.EntregaANombreNoZip.T(ctx, sink.rejected) })
 	}
 	return nil
 }
@@ -272,11 +312,11 @@ func (w *writing) code(ctx context.Context) error {
 // issues mete el archivo de «Exportar issues» descomprimido en issues/.
 func (w *writing) issues(ctx context.Context) ([]uuid.UUID, error) {
 	if w.s.Issues == nil {
-		w.note("Los issues, las etiquetas y los hitos no van: este servidor no puede exportarlos.")
+		w.noteT(textos.EntregaAIssuesNoServidor.T)
 		return nil, nil
 	}
 	if secciones.Off(w.p, secciones.Issues) {
-		w.note("La sección Issues está apagada: sus issues van igual.")
+		w.noteT(textos.EntregaAIssuesApagada.T)
 	}
 	tmp, err := os.CreateTemp(w.s.dir(), w.id.String()+"-issues-*.part")
 	if err != nil {
@@ -288,7 +328,9 @@ func (w *writing) issues(ctx context.Context) ([]uuid.UUID, error) {
 	}()
 	counts, refs, left, err := w.s.Issues.Write(ctx, tmp, w.p, w.u)
 	if errors.Is(err, issuefile.ErrTooBig) {
-		w.note("Los issues, las etiquetas y los hitos no van: %s", err.Error())
+		w.noteT(func(ctx context.Context) string {
+			return textos.EntregaAIssuesNoPorque.T(ctx, textos.EntregaAMensaje(ctx, err))
+		})
 		return nil, nil
 	}
 	if err != nil {
@@ -326,10 +368,10 @@ func (w *writing) issues(ctx context.Context) ([]uuid.UUID, error) {
 		}
 	}
 	if len(hidden) > 0 {
-		w.note("Comentarios de issues ocultos por moderación, que van sin texto: %d.", len(hidden))
+		w.noteT(func(ctx context.Context) string { return textos.EntregaAIssuesOcultos.T(ctx, len(hidden)) })
 	}
 	if left > 0 {
-		w.note("Imágenes de issues que no van porque pesan más de lo que se admite: %d.", left)
+		w.noteT(func(ctx context.Context) string { return textos.EntregaAIssuesImagenes.T(ctx, left) })
 	}
 	w.idx.Issues = &counts
 	return refs, nil
@@ -501,7 +543,7 @@ func (w *writing) proposals(ctx context.Context) error {
 		for _, r := range rows {
 			after = r.Number
 			if total >= w.max.Proposals {
-				w.note("Solo van las primeras %d propuestas.", w.max.Proposals)
+				w.noteT(func(ctx context.Context) string { return textos.EntregaASoloPropuestas.T(ctx, w.max.Proposals) })
 				goto done
 			}
 			total++
@@ -559,10 +601,12 @@ func (w *writing) proposals(ctx context.Context) error {
 	}
 done:
 	if cut > 0 {
-		w.note("Propuestas sin su diff porque entre todos pasan de %d MiB: %d.", w.max.DiffBytes>>20, cut)
+		w.noteT(func(ctx context.Context) string {
+			return textos.EntregaAPropuestasSinDiff.T(ctx, w.max.DiffBytes>>20, int(cut))
+		})
 	}
 	if hidden > 0 {
-		w.note("Comentarios de propuestas ocultos por moderación, que van sin texto: %d.", hidden)
+		w.noteT(func(ctx context.Context) string { return textos.EntregaAPropuestasOcultos.T(ctx, int(hidden)) })
 	}
 	return nil
 }
@@ -718,7 +762,7 @@ func (w *writing) releases(ctx context.Context) error {
 		for _, r := range rows {
 			at, last = r.CreatedAt, r.ID
 			if total >= w.max.Releases {
-				w.note("Solo van las primeras %d versiones.", w.max.Releases)
+				w.noteT(func(ctx context.Context) string { return textos.EntregaASoloVersiones.T(ctx, w.max.Releases) })
 				return w.drafts(ctx)
 			}
 			total++
@@ -738,7 +782,7 @@ func (w *writing) drafts(ctx context.Context) error {
 		return err
 	}
 	if n > 0 {
-		w.note("Borradores de versión de otras personas, que no van: %d.", n)
+		w.noteT(func(ctx context.Context) string { return textos.EntregaABorradoresOtros.T(ctx, int(n)) })
 	}
 	return nil
 }
@@ -761,8 +805,8 @@ func (w *writing) release(ctx context.Context, r store.Release, used *int64) err
 		if err != nil {
 			return err
 		}
-		if why != "" {
-			w.note("No va el adjunto «%s» de la versión %s: %s.", a.Name, r.Tag, why)
+		if why != nil {
+			w.noteT(func(ctx context.Context) string { return textos.EntregaAAdjuntoFuera.T(ctx, a.Name, r.Tag, why(ctx)) })
 		}
 		entry.Path = path
 		doc.Attachments = append(doc.Attachments, entry)
@@ -779,39 +823,39 @@ func (w *writing) release(ctx context.Context, r store.Release, used *int64) err
 }
 
 // attachment copia un adjunto si cabe. why dice por qué no va.
-func (w *writing) attachment(ctx context.Context, r store.Release, name string, size int64, used *int64) (path, why string, err error) {
+func (w *writing) attachment(ctx context.Context, r store.Release, name string, size int64, used *int64) (path string, why textos.EntregaAFrase, err error) {
 	switch {
 	case w.s.Releases == nil:
-		return "", "este servidor no puede leerlo", nil
+		return "", textos.EntregaAServidorNoLee.T, nil
 	case size > w.max.AttachmentBytes:
-		return "", fmt.Sprintf("pasa de %d MiB", w.max.AttachmentBytes>>20), nil
+		return "", func(ctx context.Context) string { return textos.EntregaAPasaDe.T(ctx, w.max.AttachmentBytes>>20) }, nil
 	case *used+size > w.max.AttachmentsBytes:
-		return "", fmt.Sprintf("los adjuntos juntos pasarían de %d MiB", w.max.AttachmentsBytes>>20), nil
+		return "", func(ctx context.Context) string { return textos.EntregaAJuntosPasan.T(ctx, w.max.AttachmentsBytes>>20) }, nil
 	}
 	f, _, err := w.s.Releases.OpenAttachment(ctx, releases.Release{ID: r.ID}, name)
 	switch {
 	case errors.Is(err, releases.ErrNotFound):
-		return "", "se quitó de la versión mientras se preparaba el archivo", nil
+		return "", textos.EntregaASeQuito.T, nil
 	case releases.IsUserError(err):
-		return "", "no está en el disco de jighub", nil
+		return "", textos.EntregaANoEstaEnDisco.T, nil
 	case err != nil:
-		return "", "", err // un fallo al leer no es un adjunto que falte
+		return "", nil, err // un fallo al leer no es un adjunto que falte
 	}
 	defer f.Close()
 	// Sin comprimir: casi todos son binarios ya comprimidos.
 	out, actual, ok, err := w.b.create("versiones/adjuntos/"+r.Tag+"/"+strings.ReplaceAll(name, "/", "_"), zip.Store, false)
 	if err != nil {
-		return "", "", err
+		return "", nil, err
 	}
 	if !ok {
-		return "", "su nombre no puede ir en un zip", nil
+		return "", textos.EntregaANombreNoPuedeZip.T, nil
 	}
 	n, err := io.Copy(out, f)
 	if err != nil {
-		return "", "", err
+		return "", nil, err
 	}
 	*used += n
-	return actual, "", nil
+	return actual, nil, nil
 }
 
 // ---------- wiki ----------
@@ -827,11 +871,11 @@ type pageDoc struct {
 
 func (w *writing) wiki(ctx context.Context) error {
 	if w.s.Wiki == nil {
-		w.note("La wiki no va: este servidor no puede leerla.")
+		w.noteT(textos.EntregaAWikiNoServidor.T)
 		return nil
 	}
 	if secciones.Off(w.p, secciones.Wiki) {
-		w.note("La sección Wiki está apagada: sus páginas van igual.")
+		w.noteT(textos.EntregaAWikiApagada.T)
 	}
 	who := wiki.Who{User: w.u, Actor: authz.ActorOf(w.u)}
 	items, err := w.s.Wiki.List(ctx, w.p, who)
@@ -860,7 +904,7 @@ func (w *writing) wiki(ctx context.Context) error {
 			return err
 		}
 		if !ok {
-			w.note("No va la página de la wiki «%s»: su dirección no puede ser un nombre de archivo.", page.Title)
+			w.noteT(func(ctx context.Context) string { return textos.EntregaAWikiPaginaFuera.T(ctx, page.Title) })
 			continue
 		}
 		if _, err := io.WriteString(out, page.Body); err != nil {
@@ -873,11 +917,12 @@ func (w *writing) wiki(ctx context.Context) error {
 		}
 	}
 	if history.cut > 0 {
-		w.note("Páginas de la wiki cuya historia no va entera porque entre todas pasa de %d versiones o de %d MiB: %d.",
-			w.max.WikiVersions, w.max.WikiHistoryBytes>>20, history.cut)
+		w.noteT(func(ctx context.Context) string {
+			return textos.EntregaAWikiHistoriaCorta.T(ctx, w.max.WikiVersions, w.max.WikiHistoryBytes>>20, history.cut)
+		})
 	}
 	if hidden > 0 {
-		w.note("Páginas de la wiki ocultas por moderación, que no van: %d.", hidden)
+		w.noteT(func(ctx context.Context) string { return textos.EntregaAWikiOcultas.T(ctx, hidden) })
 	}
 	if err := w.b.json("wiki/paginas.json", pages); err != nil {
 		return err
@@ -914,55 +959,71 @@ func (w *writing) wiki(ctx context.Context) error {
 		used += int64(len(data))
 	}
 	if left > 0 {
-		w.note("Imágenes de la wiki que no van porque entre todas pasan de %d MiB: %d.", w.max.WikiImagesBytes>>20, left)
+		w.noteT(func(ctx context.Context) string {
+			return textos.EntregaAWikiImagenes.T(ctx, w.max.WikiImagesBytes>>20, left)
+		})
 	}
 	return nil
 }
 
 // ---------- índice ----------
 
-func readme(x index) string {
+func readme(ctx context.Context, x index, said map[string]textos.EntregaAFrase) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "# Exportación de %s\n\nPreparada el %s UTC por %s.\n\n", x.Project, x.CreatedAt.Format("2006-01-02 15:04"), x.By)
-	b.WriteString("## Qué hay\n\n")
+	b.WriteString(textos.EntregaALeemeTitulo.T(ctx, x.Project, x.CreatedAt.Format("2006-01-02 15:04"), x.By))
+	b.WriteString(textos.EntregaALeemeQueHay.T(ctx))
 	if x.CodeTx > 0 {
-		fmt.Fprintf(&b, "- `codigo/`: %d archivos de principal en @%d.\n", x.CodeFiles, x.CodeTx)
+		b.WriteString(textos.EntregaALeemeCodigo.T(ctx, x.CodeFiles, x.CodeTx))
 	}
 	if x.Issues != nil {
-		fmt.Fprintf(&b, "- `issues/`: %d issues y %d comentarios, con etiquetas, hitos y línea de tiempo (JSON por líneas).\n", x.Issues.Issues, x.Issues.Comments)
+		b.WriteString(textos.EntregaALeemeIssues.T(ctx, x.Issues.Issues, x.Issues.Comments))
 	}
-	fmt.Fprintf(&b, "- `propuestas/`: %d propuestas; cada carpeta lleva `propuesta.json`, `comentarios.jsonl`, `revisiones.jsonl` (revisiones y vistos buenos, como historia: en otro sitio no aprueban nada) y, si hay, `cambios.diff`.\n", len(x.Proposals))
-	fmt.Fprintf(&b, "- `versiones/`: %d versiones (`.json` y notas en `.md`), con sus adjuntos en `versiones/adjuntos/`.\n", len(x.Releases))
-	fmt.Fprintf(&b, "- `wiki/`: %d páginas en Markdown; `wiki/historial/` lleva las versiones de cada una (JSON por líneas, la más nueva primero).\n", len(x.Wiki))
-	fmt.Fprintf(&b, "- `discusiones/`: %d discusiones; cada carpeta lleva `discusion.json` y `comentarios.jsonl`, donde el texto de la discusión es el de papel `description`; las imágenes y archivos que enlazan, en `discusiones/-/`.\n", len(x.Discussions))
-	fmt.Fprintf(&b, "- `tableros/`: las tarjetas de este proyecto en %d tableros de la organización, con sus campos.\n", len(x.Boards))
+	b.WriteString(textos.EntregaALeemePropuestas.T(ctx, len(x.Proposals)))
+	b.WriteString(textos.EntregaALeemeVersiones.T(ctx, len(x.Releases)))
+	b.WriteString(textos.EntregaALeemeWiki.T(ctx, len(x.Wiki)))
+	b.WriteString(textos.EntregaALeemeDiscusion.T(ctx, len(x.Discussions)))
+	if x.Left > 0 {
+		b.WriteString(textos.EntregaALeemeDejado.T(ctx, x.Left))
+	}
+	if x.Proofs > 0 {
+		b.WriteString(textos.EntregaALeemeDejadoPruebas.T(ctx, x.Proofs))
+	}
 	if x.History.Included {
-		fmt.Fprintf(&b, "- `%s`: la historia del código hasta @%d, para Git.\n", x.History.File, x.History.Tip)
+		b.WriteString(textos.EntregaALeemeHistoria.T(ctx, x.History.File, x.History.Tip))
 	}
 	if c := x.Changes; c != nil {
-		fmt.Fprintf(&b, "- `cambios/`: lo dicho de los cambios ya dentro: `registro.jsonl` (%d cambios con su motivo y sus notas), `revisiones.jsonl` (%d), `peticiones.jsonl` (%d) y, de los %d cambios comentados, `cambios/N/comentarios.jsonl`. Solo están los archivos que tienen algo.\n",
-			c.Logged, c.Reviews, c.Requests, c.Commented)
+		b.WriteString(textos.EntregaALeemeCambiosA.T(ctx, c.Logged, c.Reviews))
+		b.WriteString(textos.EntregaALeemeCambiosB.T(ctx, c.Requests, c.Commented))
 	}
-	b.WriteString("- `ajustes.json`: cómo está configurado (datos, secciones, reglas, participación, propuestas, troncos, agentes, entornos, referencias automáticas, respuestas guardadas, issues que se repiten y automatizaciones).\n- `despliegues.json`: qué @N se desplegó en cada entorno, cuándo y quién lo pidió (solo si hubo alguno).\n")
-	b.WriteString("- `marcadores.jsonl`, `incidentes/notas.jsonl` y `portada`: los marcadores con su motivo, las notas de los incidentes y la imagen de portada (solo si los hay).\n")
-	b.WriteString("- `indice.json`: esto mismo para leerlo con un programa.\n\n")
-	b.WriteString("El código y los textos van tal como están, incluidas las rutas que `jig.toml` marca `[export] private` y cualquier clave que alguien haya escrito dentro. Revísalo antes de pasárselo a nadie.\n\n")
+	b.WriteString(textos.EntregaALeemeAjustes.T(ctx))
+	b.WriteString(textos.EntregaALeemeMarcas.T(ctx))
+	b.WriteString(textos.EntregaALeemeIndice.T(ctx))
+	b.WriteString(textos.EntregaALeemeOjo.T(ctx))
+	tr := func(s string) string {
+		if f, ok := said[s]; ok {
+			return f(ctx)
+		}
+		return s
+	}
 	if h := x.History; h.Included {
-		fmt.Fprintf(&b, "## La historia del código\n\n`%s` es un `git bundle` con la rama principal, una confirmación por cada @N. Para abrirlo:\n\n```sh\n%s\n```\n\n%s\n\n", h.File, h.Open, h.Contents)
+		b.WriteString(textos.EntregaALeemeConHistoria.T(ctx, h.File, h.Open, tr(h.Contents)))
 	} else {
-		fmt.Fprintf(&b, "## La historia del código no va\n\n%s\n\n`codigo/` es solo la punta, sin historia. Para llevártela:\n\n```sh\n%s\n```\n\n%s\n\n%s\n\n%s\n\n",
-			h.Why, h.Command, h.Where, h.Result, h.Private)
+		b.WriteString(textos.EntregaALeemeSinHistoria.T(ctx, tr(h.Why), h.Command))
+		fmt.Fprintf(&b, "%s\n\n%s\n\n%s\n\n", tr(h.Where), tr(h.Result), tr(h.Private))
 	}
-	b.WriteString("## Lo que se recortó en este archivo\n\n")
+	b.WriteString(textos.EntregaALeemeRecortado.T(ctx))
 	if len(x.Notes) == 0 {
-		b.WriteString("Nada: cupo todo lo que esta exportación incluye.\n")
+		b.WriteString(textos.EntregaALeemeNada.T(ctx))
 	}
 	for _, n := range x.Notes {
+		if f, ok := said[n]; ok {
+			n = f(ctx)
+		}
 		b.WriteString("- " + n + "\n")
 	}
-	b.WriteString("\n## Lo que nunca va\n\n")
-	for _, n := range x.Never {
-		b.WriteString("- " + n + "\n")
+	b.WriteString(textos.EntregaALeemeNunca.T(ctx))
+	for _, n := range neverTexts {
+		b.WriteString("- " + n.T(ctx) + "\n")
 	}
 	return b.String()
 }

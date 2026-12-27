@@ -23,7 +23,7 @@ func TestLaListaVaciaNoContradiceLaCifra(t *testing.T) {
 		{2, true, "Con los agentes ocultos no queda nadie que mostrar."},
 		{2, false, "Ninguna de esas cuentas se puede mostrar aquí."},
 	} {
-		if got := vbase.EmptyPeople(c.total, c.ocultos, nadie); got != c.quiere {
+		if got := vbase.EmptyPeople(context.Background(), c.total, c.ocultos, nadie); got != c.quiere {
 			t.Errorf("emptyPeople(%d, %v) = %q", c.total, c.ocultos, got)
 		}
 	}
@@ -38,15 +38,6 @@ func TestLaPresentacionDiceDeQuienHabla(t *testing.T) {
 	}
 	if got := vcomunidad.ReadmeHint(vcomunidad.ProfileEditVM{Kind: "agent", Handle: "robot"}); !strings.Contains(got, "el agente sea miembro") || strings.Contains(got, "de tu perfil") {
 		t.Errorf("el README de un agente: %q", got)
-	}
-}
-
-func TestElFiltroPorTipoNoHablaDeUnaCuenta(t *testing.T) {
-	if got := vcomunidad.ActivityEmptyHelp(vcomunidad.ActivityVM{Filtered: true, Kind: "agente"}); strings.Contains(got, "Esa cuenta") {
-		t.Errorf("sin cuenta elegida: %q", got)
-	}
-	if got := vcomunidad.ActivityEmptyHelp(vcomunidad.ActivityVM{Filtered: true, Who: "beto"}); !strings.Contains(got, "Esa cuenta") {
-		t.Errorf("con cuenta elegida: %q", got)
 	}
 }
 

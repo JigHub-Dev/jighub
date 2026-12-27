@@ -10,6 +10,7 @@ import (
 	"jighub/internal/audit"
 	"jighub/internal/authz"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // Tokens de agente que no cumplen SSO o dos pasos (docs/diseno/tokens-con-sso.md, «Los agentes»). Lo que exige la
@@ -39,7 +40,7 @@ func mayCut(ctx context.Context, az *authz.Authorizer, actor authz.Actor, org uu
 	if az.Can(ctx, actor, authz.OrgSecurity, authz.OrgRes(org)) {
 		return nil
 	}
-	return &accounts.Error{Kind: accounts.KindForbidden, Msg: "Solo quien es dueño de la organización gestiona su seguridad."}
+	return refuse(accounts.KindForbidden, textos.CuentasTokensSoloDuenoSegur)
 }
 
 func orgAgentTokens(ctx context.Context, q *store.Queries, org uuid.UUID) ([]OrgAgentToken, error) {
@@ -102,7 +103,7 @@ func (s *Service) CutFromOrg(ctx context.Context, c accounts.Caller, org store.O
 	}
 	if len(cut) == 0 {
 		if only != uuid.Nil {
-			return 0, &accounts.Error{Kind: accounts.KindNotFound, Msg: "Ese token ya no está en la lista: venció, se revocó o ya no tiene acceso."}
+			return 0, refuse(accounts.KindNotFound, textos.CuentasTokensYaNoEsta)
 		}
 		return 0, nil
 	}

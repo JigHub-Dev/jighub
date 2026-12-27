@@ -13,6 +13,7 @@ import (
 	"jighub/internal/community"
 	"jighub/internal/jigd"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 )
 
@@ -79,7 +80,7 @@ func (s *Server) projectCounters(w http.ResponseWriter, r *http.Request, ref vba
 	s.render(w, r, http.StatusOK, vbase.CountersSwap(s.navData(r.Context(), ref.Project), u != nil))
 }
 
-// inboxCounter es lo mismo fuera de un proyecto: solo lo que espera en «Para mirar».
+// inboxCounter es lo mismo fuera de un proyecto: solo los avisos nuevos.
 func (s *Server) inboxCounter(w http.ResponseWriter, r *http.Request, _ store.User) {
 	s.render(w, r, http.StatusOK, vbase.CountersSwap(nil, true))
 }
@@ -120,12 +121,12 @@ func (s *Server) projectSwitcher(w http.ResponseWriter, r *http.Request) {
 	}
 	projects, err := s.authz.VisibleProjects(ctx, actorOf(up))
 	if err != nil {
-		http.Error(w, "no se pudieron leer los proyectos", http.StatusInternalServerError)
+		http.Error(w, textos.ProyectoVariosNoLeerProyectosCorto.T(ctx), http.StatusInternalServerError)
 		return
 	}
 	orgs, err := s.orgsOf(ctx, projects)
 	if err != nil {
-		http.Error(w, "no se pudieron leer los proyectos", http.StatusInternalServerError)
+		http.Error(w, textos.ProyectoVariosNoLeerProyectosCorto.T(ctx), http.StatusInternalServerError)
 		return
 	}
 	here := ""
@@ -163,22 +164,22 @@ func redNow(g community.Green, green uint64) bool {
 
 // codeHealth es el estado de las pruebas que la página de Código dice junto al selector.
 func (s *Server) codeHealth(ctx context.Context, ref vbase.ProjectRef, st vbase.Status) vbase.CodeHealth {
-	h := vbase.CodeHealth{Base: ref.Base(), Kind: "neutro", Head: "Sin pruebas todavía", Green: st.Green, Unverified: st.Unverified, Verifying: st.Verifying}
+	h := vbase.CodeHealth{Base: ref.Base(), Kind: "neutro", Head: textos.ProyectoVariosSinPruebas.T(ctx), Green: st.Green, Unverified: st.Unverified, Verifying: st.Verifying}
 	g, err := s.com.GreenOf(ctx, ref.Project.ID)
 	switch {
 	case st.Incident:
-		h.Kind, h.Head = "peligro", "Incidente abierto"
+		h.Kind, h.Head = "peligro", textos.ProyectoVariosIncidenteAbierto.T(ctx)
 	case err == nil && redNow(g, st.Green):
-		h.Kind, h.Head = "peligro", "En rojo"
+		h.Kind, h.Head = "peligro", textos.ProyectoVariosEnRojo.T(ctx)
 	case st.PendienteSinRunner():
-		h.Head = "No hay ningún runner conectado"
+		h.Head = textos.ProyectoVariosNoHayRunner.T(ctx)
 		if st.SinConexion {
-			h.Head = "Aquí todavía no se pueden conectar máquinas de pruebas"
+			h.Head = textos.ProyectoVariosNoConectarMaquinas.T(ctx)
 		}
 	case st.Green > 0:
-		h.Kind, h.Head = "ok", "Verde"
+		h.Kind, h.Head = "ok", textos.ProyectoVariosVerde.T(ctx)
 	case st.Declared > 0 && st.Unverified == 0:
-		h.Head = "Historia declarada por su origen"
+		h.Head = textos.ProyectoVariosHistoriaDeclarada.T(ctx)
 	}
 	return h
 }

@@ -289,7 +289,7 @@ func Favicon() []byte {
 // AppSVG es el símbolo en su baldosa, de size píxeles de lado.
 func AppSVG(size int) []byte {
 	return fmt.Appendf(nil, `<svg xmlns="http://www.w3.org/2000/svg" width="%d" height="%d" viewBox="-20 -20.5 104 104">`+
-		`<rect x="-20" y="-20.5" width="104" height="104" rx="23" fill="%s"/><g fill="%s" color="%s">%s</g></svg>`,
+		`<rect x="-20" y="-20.5" width="104" height="104" rx="23" fill="%s"/><g fill="%s" color="%s">%s</g></svg>`, // idioma: no: marcado SVG
 		size, size, hexColor(ink), hexColor(paper), hexColor(paper), Simbolo.inner)
 }
 

@@ -15,7 +15,7 @@ import (
 
 type packageTagInput struct {
 	Project string `json:"project" jsonschema:"org/proyecto"`
-	Format  string `json:"format" jsonschema:"npm o generic"`
+	Format  string `json:"format" jsonschema:"npm, cargo, pypi, oci o generic"`
 	Name    string `json:"name" jsonschema:"nombre del paquete, sin la organización"`
 	Tag     string `json:"tag" jsonschema:"la etiqueta, por ejemplo latest o beta"`
 	Version string `json:"version,omitempty" jsonschema:"la versión a la que apunta; no hace falta con remove"`
@@ -37,7 +37,7 @@ func (s *session) setPackageTag(ctx context.Context, in packageTagInput) (string
 	}
 	bad := func(x string) bool { return x == "" || x == "." || x == ".." || strings.ContainsAny(x, "/?#%") }
 	if bad(name) || bad(in.Format) || bad(in.Tag) {
-		return "", errors.New("di el formato (npm o generic), el nombre del paquete y la etiqueta")
+		return "", errors.New("di el formato (npm, cargo, pypi, oci o generic), el nombre del paquete y la etiqueta")
 	}
 	path := base + "/packages/" + url.PathEscape(in.Format) + "/" + url.PathEscape(name) + "/tags/" + url.PathEscape(in.Tag)
 	if in.Remove {

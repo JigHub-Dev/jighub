@@ -55,8 +55,11 @@ type Config struct {
 	DiffColor bool
 	// Regex (JIGHUB_REGEX, apagado) admite expresiones regulares en las búsquedas de código y de la historia. Se enciende cuando
 	// se haya medido su memoria con los límites de la instalación.
-	Regex     bool
-	PollEvery time.Duration
+	Regex bool
+	// CodeSearch (JIGHUB_CODE_SEARCH) es quién contesta las búsquedas de código: «postgres» (de fábrica), «compare» (PostgreSQL,
+	// y aparte se compara con el buscador del motor) o «engine» (el del motor, y PostgreSQL cuando no puede).
+	CodeSearch string
+	PollEvery  time.Duration
 	// DrainTimeout (JIGHUB_DRAIN_TIMEOUT, 30s) es lo que se espera, al apagarse, a las peticiones y trabajos en curso.
 	DrainTimeout time.Duration
 	OrgSlug      string // organización de esta instalación (modo single)
@@ -139,11 +142,6 @@ type Config struct {
 	// AnonReportsPerHour (JIGHUB_ANON_REPORTS_PER_HOUR) es cuántos reportes sin cuenta admite cada dirección por hora en
 	// /reportar; 0: sin tope.
 	AnonReportsPerHour int
-	// SnippetsPerHour (JIGHUB_SNIPPETS_PER_HOUR) es cuántos cambios y comentarios en fragmentos admite cada cuenta por hora, y
-	// SnippetsPerPerson (JIGHUB_SNIPPETS_PER_PERSON) cuántos fragmentos guarda una persona. Por defecto 60 y 1000 en `cloud` y
-	// sin tope en `single`. 0: sin tope.
-	SnippetsPerHour   int
-	SnippetsPerPerson int
 	// AnalysisUploadsPerHour (JIGHUB_ANALYSIS_UPLOADS_PER_HOUR) es cuántos informes de análisis (SARIF y cobertura) admite
 	// cada proyecto por hora. Por defecto 60 en `cloud` y sin tope en `single`. 0: sin tope.
 	AnalysisUploadsPerHour int
@@ -261,7 +259,7 @@ func (a OAuthApp) Enabled() bool { return a.ClientID != "" && a.ClientSecret != 
 // ExigeJigd falla si la configuración no dice dónde está jigd.
 func (c Config) ExigeJigd() error {
 	if c.JigdSocket == "" && c.JigdURL == "" {
-		return errors.New("falta la dirección de jigd: pon JIGHUB_JIGD_SOCKET o JIGHUB_JIGD_URL (solo con JIGHUB_DEV=true se usa ~/.jig/jigd.sock)")
+		return errors.New("falta la dirección de jigd: pon JIGHUB_JIGD_SOCKET o JIGHUB_JIGD_URL (solo con JIGHUB_DEV=true se usa ~/.jig/jigd.sock)") // idioma: no
 	}
 	return nil
 }
@@ -291,8 +289,9 @@ func FromEnv() (Config, error) {
 		IssueImages:   getBool("JIGHUB_ISSUE_IMAGES", false),
 		DiffColor:     getBool("JIGHUB_DIFF_COLOR", false),
 		Regex:         getBool("JIGHUB_REGEX", false),
+		CodeSearch:    get("JIGHUB_CODE_SEARCH", "postgres"),
 		OrgSlug:       get("JIGHUB_ORG_SLUG", "equipo"),
-		OrgName:       get("JIGHUB_ORG_NAME", "Equipo"),
+		OrgName:       get("JIGHUB_ORG_NAME", "Equipo"), // idioma: no
 		OrgPublic:     get("JIGHUB_ORG_VISIBILITY", "private") == "public",
 		SyncAll:       getBool("JIGHUB_SYNC_ALL_PROJECTS", mode != ModeCloud),
 
@@ -371,8 +370,6 @@ func FromEnv() (Config, error) {
 		ProjectQuotaMB:         getInt("JIGHUB_PROJECT_QUOTA_MB", 0),
 		ProjectsPerDay:         int(getInt("JIGHUB_PROJECTS_PER_DAY", defaultProjectsPerDay(mode))),
 		AnonReportsPerHour:     int(getInt("JIGHUB_ANON_REPORTS_PER_HOUR", defaultAnonReportsPerHour(mode))),
-		SnippetsPerHour:        int(getInt("JIGHUB_SNIPPETS_PER_HOUR", cloudOnly(mode, 60))),
-		SnippetsPerPerson:      int(getInt("JIGHUB_SNIPPETS_PER_PERSON", cloudOnly(mode, 1000))),
 		AnalysisUploadsPerHour: int(getInt("JIGHUB_ANALYSIS_UPLOADS_PER_HOUR", cloudOnly(mode, 60))),
 		AgentsPerPerson:        int(getInt("JIGHUB_AGENTS_PER_PERSON", defaultAgentsPerPerson(mode))),
 		AgentsPerDay:           int(getInt("JIGHUB_AGENTS_PER_DAY", defaultAgentsPerDay(mode))),
@@ -414,7 +411,7 @@ func FromEnv() (Config, error) {
 	if v := get("JIGHUB_MAX_ACCOUNTS", ""); v != "" {
 		n, err := strconv.Atoi(v)
 		if err != nil {
-			return c, fmt.Errorf("JIGHUB_MAX_ACCOUNTS: %q no es un número", v)
+			return c, fmt.Errorf("JIGHUB_MAX_ACCOUNTS: %q no es un número", v) // idioma: no
 		}
 		c.MaxAccounts = n
 	}
@@ -430,7 +427,7 @@ func FromEnv() (Config, error) {
 	c.JigdSocket = expandHome(c.JigdSocket, home)
 	// Sin carpeta personal, "~" quedaría relativo a donde se lance y ahí irían las claves.
 	if home == "" && strings.HasPrefix(c.DataDir, "~") {
-		return c, errors.New("falta HOME y no se sabe dónde guardar los datos: pon JIGHUB_DATA_DIR con la ruta completa")
+		return c, errors.New("falta HOME y no se sabe dónde guardar los datos: pon JIGHUB_DATA_DIR con la ruta completa") // idioma: no
 	}
 	c.DataDir = expandHome(c.DataDir, home)
 	if c.SpoolDir == "" { // en el volumen de datos: /tmp puede ser tmpfs, que cuenta como memoria
@@ -444,7 +441,7 @@ func FromEnv() (Config, error) {
 	if v := strings.TrimSpace(os.Getenv("JIGHUB_OAUTH_DYNAMIC_REGISTRATION")); v != "" {
 		open, err := strconv.ParseBool(v)
 		if err != nil {
-			return c, fmt.Errorf("JIGHUB_OAUTH_DYNAMIC_REGISTRATION: %q no es true ni false", v)
+			return c, fmt.Errorf("JIGHUB_OAUTH_DYNAMIC_REGISTRATION: %q no es true ni false", v) // idioma: no
 		}
 		c.OAuthDynamic = &open
 	}
@@ -453,25 +450,25 @@ func FromEnv() (Config, error) {
 		return c, fmt.Errorf("JIGHUB_POLL_EVERY: %w", err)
 	}
 	if poll <= 0 {
-		return c, fmt.Errorf("JIGHUB_POLL_EVERY: %q no es una duración mayor que cero, como 3s", get("JIGHUB_POLL_EVERY", ""))
+		return c, fmt.Errorf("JIGHUB_POLL_EVERY: %q no es una duración mayor que cero, como 3s", get("JIGHUB_POLL_EVERY", "")) // idioma: no
 	}
 	c.PollEvery = poll
 	drain, err := time.ParseDuration(get("JIGHUB_DRAIN_TIMEOUT", "30s"))
 	if err != nil || drain <= 0 {
-		return c, fmt.Errorf("JIGHUB_DRAIN_TIMEOUT: %q no es una duración como 30s o 2m", get("JIGHUB_DRAIN_TIMEOUT", ""))
+		return c, fmt.Errorf("JIGHUB_DRAIN_TIMEOUT: %q no es una duración como 30s o 2m", get("JIGHUB_DRAIN_TIMEOUT", "")) // idioma: no
 	}
 	c.DrainTimeout = drain
 	if v := get("JIGHUB_ORG_VISIBILITY", "private"); v != "private" && v != "public" {
-		return c, fmt.Errorf("JIGHUB_ORG_VISIBILITY: %q no es public ni private", v)
+		return c, fmt.Errorf("JIGHUB_ORG_VISIBILITY: %q no es public ni private", v) // idioma: no
 	}
 	// Estas dos las leen otros paquetes (internal/db e internal/obs); se comprueban aquí para no arrancar con otro valor.
 	if v := get("JIGHUB_DB_MAX_CONNS", ""); v != "" {
 		if n, err := strconv.ParseInt(v, 10, 32); err != nil || n < 1 {
-			badEnv("JIGHUB_DB_MAX_CONNS", "%q no es un número entero mayor que cero", v)
+			badEnv("JIGHUB_DB_MAX_CONNS", "%q no es un número entero mayor que cero", v) // idioma: no
 		}
 	}
 	if v := get("JIGHUB_LOG_FORMAT", ""); v != "" && !strings.EqualFold(v, "text") && !strings.EqualFold(v, "json") {
-		badEnv("JIGHUB_LOG_FORMAT", "%q no existe: usa text o json", v)
+		badEnv("JIGHUB_LOG_FORMAT", "%q no existe: usa text o json", v) // idioma: no
 	}
 	if err := joinEnvErrs(); err != nil {
 		return c, err
@@ -499,20 +496,25 @@ func (c Config) validate() error {
 	switch c.Mode {
 	case ModeSingle, ModeCloud:
 	default:
-		return fmt.Errorf("JIGHUB_MODE=%q no existe: usa single o cloud", c.Mode)
+		return fmt.Errorf("JIGHUB_MODE=%q no existe: usa single o cloud", c.Mode) // idioma: no
+	}
+	switch c.CodeSearch {
+	case "", "postgres", "compare", "engine":
+	default:
+		return fmt.Errorf("JIGHUB_CODE_SEARCH=%q no existe: usa postgres, compare o engine", c.CodeSearch) // idioma: no
 	}
 	switch c.Purge {
 	case "", PurgeCount, PurgeDelete:
 	default:
-		return fmt.Errorf("JIGHUB_PURGA=%q no existe: usa contar o borrar", c.Purge)
+		return fmt.Errorf("JIGHUB_PURGA=%q no existe: usa contar o borrar", c.Purge) // idioma: no
 	}
 	if c.OSV && !strings.HasPrefix(c.OSVURL, "http://") && !strings.HasPrefix(c.OSVURL, "https://") {
-		return fmt.Errorf("JIGHUB_OSV_URL debe empezar por http:// o https://: %q", c.OSVURL)
+		return fmt.Errorf("JIGHUB_OSV_URL debe empezar por http:// o https://: %q", c.OSVURL) // idioma: no
 	}
 	if c.UpdateCheckURL != "" {
 		u, err := url.Parse(c.UpdateCheckURL)
 		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" {
-			return fmt.Errorf("JIGHUB_UPDATE_CHECK_URL debe ser una dirección http:// o https:// sin usuario, parámetros ni fragmento")
+			return fmt.Errorf("JIGHUB_UPDATE_CHECK_URL debe ser una dirección http:// o https:// sin usuario, parámetros ni fragmento") // idioma: no
 		}
 	}
 	for _, secret := range [][2]string{{"JIGHUB_ALERT_WEBHOOK_URL", c.AlertWebhookURL}, {"JIGHUB_HEARTBEAT_URL", c.HeartbeatURL}} {
@@ -520,33 +522,33 @@ func (c Config) validate() error {
 			continue
 		}
 		if u, err := url.Parse(secret[1]); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
-			return fmt.Errorf("%s debe ser una dirección http:// o https://", secret[0])
+			return fmt.Errorf("%s debe ser una dirección http:// o https://", secret[0]) // idioma: no
 		}
 	}
 	if c.Billing != "sim" {
-		return fmt.Errorf("JIGHUB_BILLING=%q no existe: solo se admite sim (modo de prueba, no cobra nada)", c.Billing)
+		return fmt.Errorf("JIGHUB_BILLING=%q no existe: solo se admite sim (modo de prueba, no cobra nada)", c.Billing) // idioma: no
 	}
 	switch c.ProjectCreation {
 	case "all", "admin":
 	default:
-		return fmt.Errorf("JIGHUB_PROJECT_CREATION=%q no existe: usa all o admin", c.ProjectCreation)
+		return fmt.Errorf("JIGHUB_PROJECT_CREATION=%q no existe: usa all o admin", c.ProjectCreation) // idioma: no
 	}
 	if c.MaxAccounts < 0 {
-		return fmt.Errorf("JIGHUB_MAX_ACCOUNTS no puede ser negativo (0, sin tope)")
+		return fmt.Errorf("JIGHUB_MAX_ACCOUNTS no puede ser negativo (0, sin tope)") // idioma: no
 	}
 	if c.SignupsPerDay < 0 {
-		return fmt.Errorf("JIGHUB_SIGNUPS_PER_DAY no puede ser negativo (0, sin tope)")
+		return fmt.Errorf("JIGHUB_SIGNUPS_PER_DAY no puede ser negativo (0, sin tope)") // idioma: no
 	}
 	switch c.Signup {
 	case "invite", "open", "closed":
 	default:
-		return fmt.Errorf("JIGHUB_SIGNUP=%q no existe: usa invite, open o closed", c.Signup)
+		return fmt.Errorf("JIGHUB_SIGNUP=%q no existe: usa invite, open o closed", c.Signup) // idioma: no
 	}
 	if len(c.JigdAudiences) == 0 {
-		return fmt.Errorf("JIGHUB_JIGD_AUDIENCE no puede quedar vacía")
+		return fmt.Errorf("JIGHUB_JIGD_AUDIENCE no puede quedar vacía") // idioma: no
 	}
 	if !strings.HasPrefix(c.BaseURL, "http://") && !strings.HasPrefix(c.BaseURL, "https://") {
-		return fmt.Errorf("JIGHUB_BASE_URL debe empezar por http:// o https://: %q", c.BaseURL)
+		return fmt.Errorf("JIGHUB_BASE_URL debe empezar por http:// o https://: %q", c.BaseURL) // idioma: no
 	}
 	if c.Mode == ModeCloud {
 		return c.validateCloud()
@@ -596,20 +598,20 @@ func trustedProxies(v string) ([]netip.Prefix, error) {
 		if err != nil {
 			a, aerr := netip.ParseAddr(s)
 			if aerr != nil || a.Zone() != "" {
-				return nil, fmt.Errorf("JIGHUB_TRUSTED_PROXIES: %q no es una dirección IP ni una red como 10.0.0.0/8", s)
+				return nil, fmt.Errorf("JIGHUB_TRUSTED_PROXIES: %q no es una dirección IP ni una red como 10.0.0.0/8", s) // idioma: no
 			}
 			a = a.Unmap()
 			p = netip.PrefixFrom(a, a.BitLen())
 		}
 		if p.Addr().Is4In6() {
 			if p.Bits() < 96 {
-				return nil, fmt.Errorf("JIGHUB_TRUSTED_PROXIES: %q no coincidiría con ninguna conexión: escribe la red en IPv4", s)
+				return nil, fmt.Errorf("JIGHUB_TRUSTED_PROXIES: %q no coincidiría con ninguna conexión: escribe la red en IPv4", s) // idioma: no
 			}
 			p = netip.PrefixFrom(p.Addr().Unmap(), p.Bits()-96)
 		}
 		private := p.Bits() >= uniqueLocal.Bits() && uniqueLocal.Contains(p.Addr())
 		if p.Addr().Is4() && p.Bits() < minProxyBits4 || p.Addr().Is6() && p.Bits() < minProxyBits6 && !private {
-			return nil, fmt.Errorf("JIGHUB_TRUSTED_PROXIES: %q es demasiado ancha (mínimo /%d en IPv4 y /%d en IPv6, o dentro de fc00::/7): declara solo tu proxy",
+			return nil, fmt.Errorf("JIGHUB_TRUSTED_PROXIES: %q es demasiado ancha (mínimo /%d en IPv4 y /%d en IPv6, o dentro de fc00::/7): declara solo tu proxy", // idioma: no
 				s, minProxyBits4, minProxyBits6)
 		}
 		out = append(out, p.Masked())
@@ -648,7 +650,7 @@ func toggle(key, v string, cloud, def bool) (bool, error) {
 	if cloud {
 		return false, nil
 	}
-	return false, fmt.Errorf("%s: %q no es on ni off", key, v)
+	return false, fmt.Errorf("%s: %q no es on ni off", key, v) // idioma: no
 }
 
 func get(key, def string) string {
@@ -665,7 +667,7 @@ func getInt(key string, def int64) int64 {
 	}
 	n, err := strconv.ParseInt(v, 10, 64)
 	if err != nil || n < 0 {
-		badEnv(key, "%q no es un número entero de 0 o más (sin comillas, unidades ni comentario detrás)", v)
+		badEnv(key, "%q no es un número entero de 0 o más (sin comillas, unidades ni comentario detrás)", v) // idioma: no
 		return def
 	}
 	return n
@@ -690,7 +692,7 @@ func joinEnvErrs() error {
 	for _, k := range slices.Sorted(maps.Keys(envErrs)) {
 		errs = append(errs, envErrs[k])
 	}
-	return fmt.Errorf("hay variables mal escritas; corrígelas, o quítalas para usar el valor por omisión:\n%w", errors.Join(errs...))
+	return fmt.Errorf("hay variables mal escritas; corrígelas, o quítalas para usar el valor por omisión:\n%w", errors.Join(errs...)) // idioma: no
 }
 
 // defaultOrgAgentsPerMinute es el cupo común de los agentes de una organización: el mismo techo que el de una cuenta, para
@@ -736,7 +738,7 @@ func getBool(key string, def bool) bool {
 	}
 	b, err := strconv.ParseBool(v)
 	if err != nil {
-		badEnv(key, "%q no es true ni false (o 1 y 0)", v)
+		badEnv(key, "%q no es true ni false (o 1 y 0)", v) // idioma: no
 		return def
 	}
 	return b

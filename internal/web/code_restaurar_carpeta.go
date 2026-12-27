@@ -13,9 +13,11 @@ import (
 	"strings"
 
 	"jighub/internal/escritura"
+	"jighub/internal/idioma"
 	"jighub/internal/jigd"
 	"jighub/internal/quota"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 	"jighub/internal/web/vistas/vcodigo"
 )
@@ -25,27 +27,27 @@ const (
 	restoreDiffBytes = 2 << 20 // lo que se lee para enseñarlos
 )
 
-func restoreVerb(action string) string {
+func restoreVerb(ctx context.Context, action string) string {
 	switch action {
 	case escritura.FolderRecreate:
-		return "Vuelve"
+		return textos.OrgBVuelve.T(ctx)
 	case escritura.FolderDelete:
-		return "Se borra"
+		return textos.OrgBSeBorra.T(ctx)
 	}
-	return "Cambia"
+	return textos.OrgBCambia.T(ctx)
 }
 
 // restoreMoved dice a dónde fue o de dónde vino un archivo movido.
-func restoreMoved(st escritura.FolderStep, dir string) string {
+func restoreMoved(ctx context.Context, st escritura.FolderStep, dir string) string {
 	switch {
 	case st.Moved == "":
 		return ""
 	case st.Action == escritura.FolderDelete:
-		return "Vino de " + st.Moved
+		return textos.OrgBVinoDe.T(ctx, st.Moved)
 	case strings.HasPrefix(st.Moved, dir+"/"):
-		return "Hoy está en " + st.Moved
+		return textos.OrgBHoyEstaEn.T(ctx, st.Moved)
 	}
-	return "Hoy está en " + st.Moved + ", que se queda donde está"
+	return textos.OrgBHoyEstaEnSeQueda.T(ctx, st.Moved)
 }
 
 func (s *Server) restoreLimits(ctx context.Context, direct bool) (escritura.Limits, error) {
@@ -68,21 +70,21 @@ func (s *Server) restoreFolderView(w http.ResponseWriter, r *http.Request, ref v
 	if err != nil {
 		return broken(err)
 	}
-	pg, err := s.projectPage(ctx, ref, &u, "codigo", "Restaurar "+path.Base(rel), s.editCrumbs(ref, tip, rel, "Restaurar")...)
+	pg, err := s.projectPage(ctx, ref, &u, "codigo", textos.OrgBRestaurarRuta.T(ctx, path.Base(rel)), s.editCrumbs(ref, tip, rel, textos.OrgBRestaurar.T(ctx))...)
 	if err != nil {
 		return broken(err)
 	}
 	point := escritura.Point(from, de)
 	vm = vcodigo.RestoreFolderVM{Page: pg, Action: ref.Base() + "/restaurar/" + vbase.EscPath(rel), Path: rel, CancelHref: restoreCancelHref(ref.Base(), from, rel),
-		From: from, At: de, Tip: tip, Direct: direct, Motive: restoreMotive(rel, point), MaxFiles: lim.Files, MaxBytes: lim.Bytes}
+		From: from, At: de, Tip: tip, Direct: direct, Motive: restoreMotive(ctx, rel, point), MaxFiles: lim.Files, MaxBytes: lim.Bytes}
 	plan, err = escritura.PlanFolderFrom(ctx, s.jd, ref.Project.JigdProject, rel, from, de, tip, 0, lim)
 	var no *escritura.Refusal
 	switch {
 	case errors.As(err, &no) && no.Code == "nothing_to_restore":
-		s.fail(w, r, http.StatusConflict, "Ya está como en "+point, "La carpeta en la punta es la misma: no hay nada que restaurar.")
+		s.fail(w, r, http.StatusConflict, textos.OrgBYaComo.T(ctx, point), textos.OrgBMismaCarpeta.T(ctx))
 		return vm, plan, lim, false
 	case errors.As(err, &no):
-		vm.Alert, vm.Problems, vm.Blocked = no.Msg, no.Problems, true
+		vm.Alert, vm.Problems, vm.Blocked = no.MsgIn(ctx), no.ProblemsIn(ctx), true
 		return vm, plan, lim, true
 	case err != nil:
 		return broken(err)
@@ -101,7 +103,7 @@ func (s *Server) restoreFolderFiles(ctx context.Context, ref vbase.ProjectRef, v
 	for i, st := range plan.Steps {
 		paths = append(paths, st.Path)
 		f := &vm.Files[i]
-		f.Path, f.Verb, f.Moved = st.Path, restoreVerb(st.Action), restoreMoved(st, plan.Dir)
+		f.Path, f.Verb, f.Moved = st.Path, restoreVerb(ctx, st.Action), restoreMoved(ctx, st, plan.Dir)
 		if i >= restoreDiffFiles || read >= restoreDiffBytes {
 			continue
 		}
@@ -119,16 +121,16 @@ func (s *Server) restoreFolderFiles(ctx context.Context, ref vbase.ProjectRef, v
 		}
 		read += int64(len(old.Content) + len(cur.Content))
 		if old.Exists && !old.Text() || cur.Exists && !cur.Text() {
-			f.Note = "Binario o de más de 1 MiB: no se enseña el diff."
+			f.Note = textos.OrgBBinarioNoDiff.T(ctx)
 			continue
 		}
 		f.Diff, f.Added, f.Removed, f.Hidden = diffOf(ctx, vbase.ToLF(string(cur.Content)), vbase.ToLF(string(old.Content)))
 		if len(f.Diff) == 0 {
-			f.Note = "El texto es el mismo: solo cambian los saltos de línea o el permiso de ejecución."
+			f.Note = textos.OrgBSoloSaltos.T(ctx)
 		}
 	}
 	zones := s.askZones(ctx, ref.Project, paths, zoneAskTime)
-	vm.Zone, vm.ZoneUnsure = zones.Union(), zones.Unsure("este cambio")
+	vm.Zone, vm.ZoneUnsure = zones.Union(), zones.Unsure(textos.OrgBEsteCambio.T(ctx))
 	return nil
 }
 
@@ -161,7 +163,7 @@ func (s *Server) restoreFolderPost(w http.ResponseWriter, r *http.Request, ref v
 	// Lo que se confirma es lo que se vio: si la carpeta cambió después, no se escribe.
 	seen, err := strconv.ParseUint(r.PostFormValue("visto"), 10, 64)
 	if err != nil || seen == 0 || seen > tip {
-		again(http.StatusConflict, "Vuelve a mirar los cambios y confirma otra vez. No se escribió nada.")
+		again(http.StatusConflict, textos.OrgBVuelveMirar.T(ctx))
 		return
 	}
 	if seen < tip {
@@ -171,11 +173,11 @@ func (s *Server) restoreFolderPost(w http.ResponseWriter, r *http.Request, ref v
 			return
 		}
 		if len(moved.Files) > 0 {
-			again(http.StatusConflict, "La carpeta cambió en el tronco desde que viste esta página. No se escribió nada: mira los cambios de ahora y confirma otra vez.")
+			again(http.StatusConflict, textos.OrgBCarpetaCambio.T(ctx))
 			return
 		}
 	}
-	if msg := checkEditMotive(f, !vm.Direct); msg != "" {
+	if msg := checkEditMotiveIn(r.Context(), f, !vm.Direct); msg != "" {
 		again(http.StatusUnprocessableEntity, msg)
 		return
 	}
@@ -192,9 +194,9 @@ func (s *Server) restoreFolderPost(w http.ResponseWriter, r *http.Request, ref v
 		return
 	}
 	req := escritura.Request{Base: plan.Tip, Motive: f.Motive, Notes: f.Notes, Changes: changes,
-		Task: "Restaurar " + rel + " desde la web", Origin: "Restaurado desde la web de jighub."}
+		Task: "Restaurar " + rel + " desde la web", Origin: "Restaurado desde la web de jighub."} // idioma: no
 	if from != "" {
-		req.Origin = "Tomado de " + escritura.Point(from, de) + " desde la web de jighub."
+		req.Origin = "Tomado de " + escritura.Point(from, de) + " desde la web de jighub." // idioma: no
 	}
 	// Las confirmadas llegan una a una: una ruta que aparezca después no queda confirmada.
 	req.AllowSecrets = r.PostForm["secreto"]
@@ -205,16 +207,16 @@ func (s *Server) restoreFolderPost(w http.ResponseWriter, r *http.Request, ref v
 		var full *quota.Exceeded
 		switch {
 		case errors.As(err, &no):
-			vm.Problems = no.Problems
+			vm.Problems = no.ProblemsIn(r.Context())
 			if no.Code == "likely_clobber" { // lo ya marcado de claves se conserva para el paso siguiente
 				vm.Clobber, vm.Secrets = no.Paths, req.AllowSecrets
 			}
 			if no.Code == "possible_secret" {
 				vm.Secrets = no.Paths
 			}
-			again(no.Status, no.Msg)
+			again(no.Status, no.MsgIn(r.Context()))
 		case errors.As(err, &full):
-			again(http.StatusRequestEntityTooLarge, "No se escribió nada: "+full.Error()+".")
+			again(http.StatusRequestEntityTooLarge, textos.OrgBNadaEscritoPorque.T(ctx, idioma.Mensaje(ctx, full)))
 		default:
 			if status, msg, ok := s.writeProblem(w, r, ref, u, err); ok {
 				again(status, msg)
@@ -226,6 +228,6 @@ func (s *Server) restoreFolderPost(w http.ResponseWriter, r *http.Request, ref v
 		return
 	}
 	out := editOutcome{Tx: res.Tx, Pending: res.Pending, Approval: res.Approval, Proposal: res.Proposal, Already: res.AlreadyOpen, SinCheck: res.CheckSkipped}
-	s.webChangeDone(w, r, ref, u, out, webChange{Action: "code.restore", What: "Restaurar " + rel,
+	s.webChangeDone(w, r, ref, u, out, webChange{Action: "code.restore", What: textos.OrgBRestaurarRuta.T(ctx, rel),
 		Detail: map[string]any{"path": rel, "de": escritura.Point(from, de), "files": len(changes)}, Flash: "edit-entro", Back: vcodigo.ParentDir(rel)})
 }

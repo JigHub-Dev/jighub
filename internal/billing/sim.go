@@ -14,8 +14,10 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"jighub/internal/accounts"
+	"jighub/internal/idioma"
 	"jighub/internal/quota"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // Sim es el proveedor de pruebas: no habla con nadie y no cobra. Todo —clientes, suscripciones, métodos de pago y facturas— queda
@@ -25,8 +27,21 @@ type Sim struct{}
 
 // Métodos de pago de prueba. El segundo se rechaza, para ver una organización impagada.
 var simMethods = []PaymentMethod{
-	{Key: "tarjeta-4242", Label: "Visa de prueba terminada en 4242"},
-	{Key: "tarjeta-0341", Label: "Tarjeta de prueba terminada en 0341 (el cobro se rechaza)", Declines: true},
+	{Key: "tarjeta-4242", Label: textos.ComunidadDominioTarjetaVisa.En(idioma.ES)},
+	{Key: "tarjeta-0341", Label: textos.ComunidadDominioTarjetaRechaza.En(idioma.ES), Declines: true},
+}
+
+var simMethodTexts = map[string]idioma.Texto{
+	"tarjeta-4242": textos.ComunidadDominioTarjetaVisa,
+	"tarjeta-0341": textos.ComunidadDominioTarjetaRechaza,
+}
+
+// LabelIn es Label en el idioma de ctx.
+func (m PaymentMethod) LabelIn(ctx context.Context) string {
+	if t, ok := simMethodTexts[m.Key]; ok {
+		return t.T(ctx)
+	}
+	return m.Label
 }
 
 func (Sim) Name() string                    { return "sim" }
@@ -57,7 +72,7 @@ func (Sim) CreateCustomer(ctx context.Context, q store.Querier, org store.Organi
 func (Sim) subscription(ctx context.Context, q store.Querier, org uuid.UUID) (store.OrgSubscription, error) {
 	sub, err := q.GetOrgSubscription(ctx, org)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return sub, &accounts.Error{Kind: accounts.KindNotFound, Msg: "La organización no tiene suscripción."}
+		return sub, refuse(accounts.KindNotFound, textos.ComunidadDominioSinSuscripcion.T)
 	}
 	return sub, err
 }
@@ -97,7 +112,7 @@ func (p Sim) Subscribe(ctx context.Context, q store.Querier, org uuid.UUID, plan
 	}
 	method, ok := methodByKey(sub.PaymentMethod)
 	if !ok {
-		return nil, invalid("Elige antes un método de pago de prueba.")
+		return nil, invalid(textos.ComunidadDominioEligeMetodo.T)
 	}
 	prev, err := q.GetPlan(ctx, sub.PlanKey)
 	if err != nil {
@@ -111,7 +126,7 @@ func (p Sim) Subscribe(ctx context.Context, q store.Querier, org uuid.UUID, plan
 		return nil, err
 	}
 	end := now.AddDate(0, 1, 0)
-	lines := []InvoiceLine{{Description: fmt.Sprintf("Plan %s, del %s al %s", plan.Name, day(now), day(end)), Cents: int(plan.MonthlyCents)}}
+	lines := []InvoiceLine{{Description: fmt.Sprintf("Plan %s, del %s al %s", plan.Name, day(now), day(end)), Cents: int(plan.MonthlyCents)}} // idioma: no
 	// Al cambiar de un plan de pago a otro se descuenta el tiempo que quedaba del anterior, ya pagado.
 	if sub.Status == "activa" && prev.MonthlyCents > 0 && sub.CurrentPeriodEnd.Valid && sub.CurrentPeriodEnd.Time.After(now) {
 		total := sub.CurrentPeriodEnd.Time.Sub(sub.CurrentPeriodStart.Time)
@@ -119,7 +134,7 @@ func (p Sim) Subscribe(ctx context.Context, q store.Querier, org uuid.UUID, plan
 		if total > 0 {
 			credit := int(int64(prev.MonthlyCents) * int64(left) / int64(total))
 			if credit > 0 {
-				lines = append(lines, InvoiceLine{Description: fmt.Sprintf("Crédito por el tiempo que quedaba del plan %s", prev.Name), Cents: -credit})
+				lines = append(lines, InvoiceLine{Description: fmt.Sprintf("Crédito por el tiempo que quedaba del plan %s", prev.Name), Cents: -credit}) // idioma: no
 			}
 		}
 	}
@@ -128,7 +143,9 @@ func (p Sim) Subscribe(ctx context.Context, q store.Querier, org uuid.UUID, plan
 		sum += l.Cents
 	}
 	if method.Declines && sum > 0 {
-		return nil, invalid("El cobro de prueba con «%s» se rechazó: el plan no cambió. Elige otro método de pago.", method.Label)
+		return nil, invalid(func(ctx context.Context) string {
+			return textos.ComunidadDominioCobroRechazado.T(ctx, method.LabelIn(ctx))
+		})
 	}
 	inv, err := p.issue(ctx, q, org, plan, now, end, lines, "pagada", now)
 	if err != nil {
@@ -150,9 +167,11 @@ func (p Sim) Cancel(ctx context.Context, q store.Querier, org uuid.UUID, now tim
 	}
 	switch {
 	case plan.MonthlyCents == 0 || !sub.CurrentPeriodEnd.Valid:
-		return invalid("No hay una suscripción de pago que cancelar.")
+		return invalid(textos.ComunidadDominioNadaQueCancelar.T)
 	case sub.CancelAtPeriodEnd:
-		return invalid("La suscripción ya está cancelada: termina el %s.", day(sub.CurrentPeriodEnd.Time))
+		return invalid(func(ctx context.Context) string {
+			return textos.ComunidadDominioYaCancelada.T(ctx, idioma.Dia(ctx, sub.CurrentPeriodEnd.Time.UTC()))
+		})
 	}
 	_, err = q.SetSubscriptionCancel(ctx, store.SetSubscriptionCancelParams{OrgID: org, CancelAtPeriodEnd: true})
 	return err
@@ -164,7 +183,7 @@ func (p Sim) Resume(ctx context.Context, q store.Querier, org uuid.UUID, now tim
 		return err
 	}
 	if !sub.CancelAtPeriodEnd {
-		return invalid("La suscripción no estaba cancelada.")
+		return invalid(textos.ComunidadDominioNoEstabaCancelada.T)
 	}
 	_, err = q.SetSubscriptionCancel(ctx, store.SetSubscriptionCancelParams{OrgID: org, CancelAtPeriodEnd: false})
 	return err
@@ -173,7 +192,7 @@ func (p Sim) Resume(ctx context.Context, q store.Querier, org uuid.UUID, now tim
 func (p Sim) SetPaymentMethod(ctx context.Context, q store.Querier, org uuid.UUID, key string, now time.Time) error {
 	m, ok := methodByKey(key)
 	if !ok {
-		return invalid("Ese método de pago de prueba no existe.")
+		return invalid(textos.ComunidadDominioMetodoNoExiste.T)
 	}
 	sub, err := p.subscription(ctx, q, org)
 	if err != nil {
@@ -215,7 +234,7 @@ func (p Sim) Renew(ctx context.Context, q store.Querier, org uuid.UUID, now time
 	}
 	start := sub.CurrentPeriodEnd.Time
 	end := start.AddDate(0, 1, 0)
-	lines := []InvoiceLine{{Description: fmt.Sprintf("Plan %s, del %s al %s", plan.Name, day(start), day(end)), Cents: int(plan.MonthlyCents)}}
+	lines := []InvoiceLine{{Description: fmt.Sprintf("Plan %s, del %s al %s", plan.Name, day(start), day(end)), Cents: int(plan.MonthlyCents)}} // idioma: no
 	method, ok := methodByKey(sub.PaymentMethod)
 	status, kind := "pagada", "renovada"
 	if !ok || method.Declines {

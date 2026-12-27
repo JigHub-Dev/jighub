@@ -105,6 +105,6 @@ func (s *Server) warnUndeclaredProxy(r *http.Request) {
 	}
 	s.proxyWarned.Do(func() {
 		slog.Warn("llegan cabeceras de reenvío desde una dirección que no está en JIGHUB_TRUSTED_PROXIES y no se creen: "+
-			"si es tu proxy, decláralo; mientras tanto quienes entran por él comparten los frenos por dirección", "dirección", a.String())
+			"si es tu proxy, decláralo; mientras tanto quienes entran por él comparten los frenos por dirección", "dirección", a.String()) // idioma: no
 	})
 }

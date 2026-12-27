@@ -10,6 +10,7 @@ import (
 	"unicode/utf8"
 
 	"jighub/internal/campoerr"
+	"jighub/internal/textos"
 )
 
 // MaxWhy es el largo máximo del motivo, en caracteres.
@@ -27,7 +28,7 @@ func whyOf(ctx context.Context) (string, error) {
 	raw, _ := ctx.Value(whyKey{}).(string)
 	why := strings.Join(strings.Fields(raw), " ")
 	if utf8.RuneCountInString(why) > MaxWhy {
-		return "", badField(campoerr.Dato{Field: "reason", Max: MaxWhy}, "El motivo admite hasta %d caracteres.", MaxWhy)
+		return "", campoerr.Con(diTexto1(textos.RevisionTroncoMotivoHasta, MaxWhy), campoerr.Dato{Field: "reason", Max: MaxWhy})
 	}
 	return why, nil
 }

@@ -18,7 +18,9 @@ import (
 	"jighub/internal/analysis"
 	"jighub/internal/audit"
 	"jighub/internal/authz"
+	"jighub/internal/idioma"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/udiff"
 	"jighub/internal/web/vistas/vbase"
 	"jighub/internal/web/vistas/vcodigo"
@@ -36,16 +38,28 @@ func init() {
 		p.HandleFunc("GET /{org}/{proj}/diff-rango/{range}/analisis.json", s.project(s.analysisRangeJSON))
 		p.HandleFunc("GET /{org}/{proj}/propuestas/{n}/analisis/{v}", s.project(s.propAnalysisJSON))
 	})
-	vbase.AuditLabels[audit.AnalysisDismissed] = "Descartó un resultado de análisis"
-	vbase.AuditLabels[audit.AnalysisReopened] = "Reabrió un resultado de análisis"
-	vbase.AuditLabels[audit.AnalysisReportDeleted] = "Borró un informe de análisis"
-	vbase.AuditLabels[audit.AnalysisReportRestored] = "Sacó de la papelera un informe de análisis"
-	flashTexts["analisis-descarte"] = [2]string{"ok", "Resultado descartado."}
-	flashTexts["analisis-reabierto"] = [2]string{"ok", "Resultado reabierto."}
-	flashTexts["analisis-motivo"] = [2]string{"aviso", "Escribe el motivo, de hasta 500 caracteres."}
-	flashTexts["analisis-estado"] = [2]string{"aviso", "Eso ya estaba así o ya no está: esto es lo que hay ahora."}
-	flashTexts["analisis-tope"] = [2]string{"aviso", "El proyecto llegó al tope de resultados descartados."}
-	flashTexts["analisis-borrado"] = [2]string{"ok", "Informe borrado."}
+	vbase.AuditLabels[audit.AnalysisDismissed] = textos.CodigoAnalisisAuditDescarto.En(idioma.ES)
+	vbase.AuditLabels[audit.AnalysisReopened] = textos.CodigoAnalisisAuditReabrio.En(idioma.ES)
+	vbase.AuditLabels[audit.AnalysisReportDeleted] = textos.CodigoAnalisisAuditBorro.En(idioma.ES)
+	vbase.AuditLabels[audit.AnalysisReportRestored] = textos.CodigoAnalisisAuditRestauro.En(idioma.ES)
+	flashTexts["analisis-descarte"] = [2]string{"ok", textos.CodigoAnalisisFlashDescarte.En(idioma.ES)}
+	flashTexts["analisis-reabierto"] = [2]string{"ok", textos.CodigoAnalisisFlashReabierto.En(idioma.ES)}
+	flashTexts["analisis-motivo"] = [2]string{"aviso", textos.CodigoAnalisisFlashMotivo.En(idioma.ES)}
+	flashTexts["analisis-estado"] = [2]string{"aviso", textos.CodigoAnalisisFlashEstado.En(idioma.ES)}
+	flashTexts["analisis-tope"] = [2]string{"aviso", textos.CodigoAnalisisFlashTope.En(idioma.ES)}
+	flashTexts["analisis-borrado"] = [2]string{"ok", textos.CodigoAnalisisFlashBorrado.En(idioma.ES)}
+}
+
+// analysisFlashText pasa al idioma de ctx un aviso de esta pantalla, que flashTexts guarda en español.
+func analysisFlashText(ctx context.Context, es string) string {
+	for _, t := range []idioma.Texto{textos.CodigoAnalisisFlashDescarte, textos.CodigoAnalisisFlashReabierto, textos.CodigoAnalisisFlashMotivo,
+		textos.CodigoAnalisisFlashEstado, textos.CodigoAnalisisFlashTope, textos.CodigoAnalisisFlashBorrado, textos.CodigoAnalisisFlashLote,
+		textos.CodigoAnalisisFlashMarca} {
+		if es == t.En(idioma.ES) {
+			return t.T(ctx)
+		}
+	}
+	return es
 }
 
 // analysisMay dice si esta persona ve los resultados.
@@ -57,21 +71,21 @@ func (s *Server) analysisPage(w http.ResponseWriter, r *http.Request, ref vbase.
 	ctx := r.Context()
 	w.Header().Set("Cache-Control", "private, no-store")
 	if !s.analysisMay(ctx, u, ref) {
-		s.fail(w, r, http.StatusForbidden, "No puedes ver los resultados de análisis", "Los ven quienes pueden entrar cambios en este proyecto.")
+		s.fail(w, r, http.StatusForbidden, textos.CodigoAnalisisNoPuedesVer.T(ctx), textos.CodigoAnalisisLosVen.T(ctx))
 		return
 	}
-	pg, err := s.dbPage(ctx, ref, u, "analisis", "Análisis", vbase.Crumb{Label: "Análisis"})
+	pg, err := s.dbPage(ctx, ref, u, "analisis", textos.CodigoAnalisisAnalisis.T(ctx), vbase.Crumb{Label: textos.CodigoAnalisisAnalisis.T(ctx)})
 	if err != nil {
 		s.jigdFail(w, r, err)
 		return
 	}
 	if kind, text := s.takeFlash(w, r); text != "" {
-		pg.Flash, pg.FlashKind = text, kind
+		pg.Flash, pg.FlashKind = analysisFlashText(ctx, text), kind
 	}
 	vm, err := s.analysisVM(ctx, ref, r.URL.Query().Get("archivo"), analysisPick(r.URL.Query()))
 	if err != nil {
 		slog.ErrorContext(ctx, "análisis: no se pudo leer", "proyecto", ref.Project.Slug, "error", err)
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer los resultados", "Falló la lectura de la base de datos. Vuelve a cargar en unos segundos.")
+		s.fail(w, r, http.StatusInternalServerError, textos.CodigoAnalisisNoLeidos.T(ctx), textos.CodigoAnalisisFalloLectura.T(ctx))
 		return
 	}
 	vm.Page, vm.CanTriage = pg, s.can(ctx, u, authz.ProjectSettings, ref)
@@ -152,13 +166,13 @@ func (s *Server) analysisFollow(w http.ResponseWriter, r *http.Request, ref vbas
 	if !s.formOrFail(w, r) {
 		return
 	}
-	on, done := r.PostFormValue("avisar") == "1", "Ya no te avisaremos de la cobertura ni de los errores nuevos."
+	on, done := r.PostFormValue("avisar") == "1", textos.CodigoAnalisisYaNoAvisaremos.T(r.Context())
 	if on {
-		done = "Te avisaremos cuando baje la cobertura o aparezcan errores nuevos."
+		done = textos.CodigoAnalisisTeAvisaremos.T(r.Context())
 	}
 	if err := s.analysis.Follow(r.Context(), ref.Project.ID, u.ID, on); err != nil {
 		s.logErr(r, err)
-		s.fail(w, r, http.StatusInternalServerError, "No se guardó", "Es un fallo nuestro; inténtalo de nuevo.")
+		s.fail(w, r, http.StatusInternalServerError, textos.CodigoAnalisisNoSeGuardo.T(r.Context()), textos.CodigoAnalisisFalloNuestro.T(r.Context()))
 		return
 	}
 	s.finish(w, r, ref.Base()+"/analisis", nil, done)

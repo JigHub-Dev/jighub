@@ -24,7 +24,7 @@ func (s *Server) conEstados(ctx context.Context, u *store.User, m map[string]vba
 		if m == nil {
 			m = map[string]vbase.StatusVM{}
 		}
-		m[handle] = statusVM(st.Status, st.Agent)
+		m[handle] = statusVMEn(ctx, st.Status, st.Agent)
 	}
 	return m
 }

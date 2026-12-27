@@ -8,6 +8,7 @@
 //   - En un .ipynb, edición por celdas (cuaderno.js).
 //   - Color de sintaxis mientras se escribe (editor-color.js).
 
+import { tx } from '../js/idioma.js'
 import { montaCeldas } from './cuaderno.js'
 import { montaColor } from './editor-color.js'
 import { montaEditorconfig } from './editorconfig.js'
@@ -80,11 +81,11 @@ function vistaPrevia(form, raiz, texto, ruta, signal) {
     if (!claseVista(ruta.value) || actual === pintado) return
     if (vuelo) vuelo.abort()
     if (texto.value.length > TOPE_VISTA) {
-      estado.textContent = 'Pasa de 512 KiB: la vista previa no se actualiza.'
+      estado.textContent = tx('Over 512 KiB: the preview doesn’t update.', 'Pasa de 512 KiB: la vista previa no se actualiza.')
       return
     }
     vuelo = new AbortController()
-    estado.textContent = 'Actualizando…'
+    estado.textContent = tx('Updating…', 'Actualizando…')
     try {
       const r = await fetch(raiz.dataset.vistaUrl, {
         method: 'POST',
@@ -95,7 +96,7 @@ function vistaPrevia(form, raiz, texto, ruta, signal) {
       })
       if (!r.ok || !r.headers.get('Content-Type')?.startsWith('text/html')) {
         const j = await r.json().catch(() => ({}))
-        estado.textContent = j.error || 'No se pudo actualizar la vista previa.'
+        estado.textContent = j.error || tx('The preview couldn’t be updated.', 'No se pudo actualizar la vista previa.')
         return
       }
       const html = await r.text() // saneado en el servidor (internal/md y los visores)
@@ -110,7 +111,7 @@ function vistaPrevia(form, raiz, texto, ruta, signal) {
         espera = setTimeout(pinta, 2000)
       }
     } catch (e) {
-      if (e.name !== 'AbortError') estado.textContent = 'Sin conexión: la vista previa no se actualizó.'
+      if (e.name !== 'AbortError') estado.textContent = tx('No connection: the preview didn’t update.', 'Sin conexión: la vista previa no se actualizó.')
     }
   }
 

@@ -1,9 +1,13 @@
 package ui
 
 import (
+	"context"
 	"encoding/json"
 	"slices"
 	"strings"
+
+	"jighub/internal/idioma"
+	"jighub/internal/textos"
 
 	"github.com/a-h/templ"
 )
@@ -11,7 +15,7 @@ import (
 // NavItem es un destino de la navegación.
 type NavItem struct {
 	Key   string
-	Label string
+	Label idioma.Texto
 	Icon  string
 	Href  string
 	Badge string // cola de moderación pendiente (solo quien modera)
@@ -50,57 +54,56 @@ func CodeFirst(sections []NavSection) []NavSection {
 // ProjectSections son las pestañas de un proyecto cuya raíz es base.
 func ProjectSections(base string) []NavSection {
 	base = strings.TrimRight(base, "/")
-	it := func(key, label, icon, path string) NavItem {
+	it := func(key string, label idioma.Texto, icon, path string) NavItem {
 		return NavItem{Key: key, Label: label, Icon: icon, Href: base + path}
 	}
 	return []NavSection{
-		{NavItem: NavItem{Key: "inicio", Label: "Inicio", Icon: "book-open", Href: base + "/"}},
-		{NavItem: NavItem{Key: "codigo", Label: "Código", Icon: "code", Href: base + "/arbol/"}},
-		{NavItem: it("tronco", "Tronco", "tronco", "/tronco"), Sub: []NavItem{
-			it("tronco", "Cambios", "tronco", "/tronco"),
-			it("troncos", "Troncos", "list-tree", "/troncos"),
-			it("versiones", "Versiones", "tag", "/versiones"),
-			it("paquetes", "Paquetes", "folder", "/paquetes"),
-			it("cola", "Cola", "git-merge", "/cola"),
-			it("entornos", "Entornos", "globe", "/entornos"),
-			{Key: "pruebas", Label: "Pruebas", Icon: "verde", Href: base + "/verificacion", Items: []NavItem{
-				it("verificacion", "Verificación", "verde", "/verificacion"),
-				it("incidentes", "Incidentes", "triangle-alert", "/incidentes"),
-				it("tareas", "Tareas", "clock", "/tareas"),
+		{NavItem: NavItem{Key: "inicio", Label: textos.ComunInicio, Icon: "book-open", Href: base + "/"}},
+		{NavItem: NavItem{Key: "codigo", Label: textos.ComunCodigo, Icon: "code", Href: base + "/arbol/"}},
+		{NavItem: it("tronco", textos.ComunTronco, "tronco", "/tronco"), Sub: []NavItem{
+			it("tronco", textos.BarraCambios, "tronco", "/tronco"),
+			it("troncos", textos.BarraTroncos, "list-tree", "/troncos"),
+			it("versiones", textos.BarraVersiones, "tag", "/versiones"),
+			it("paquetes", textos.BarraPaquetes, "folder", "/paquetes"),
+			it("cola", textos.BarraCola, "git-merge", "/cola"),
+			it("entornos", textos.BarraEntornos, "globe", "/entornos"),
+			{Key: "pruebas", Label: textos.BarraPruebas, Icon: "verde", Href: base + "/verificacion", Items: []NavItem{
+				it("verificacion", textos.BarraVerificacion, "verde", "/verificacion"),
+				it("incidentes", textos.BarraIncidentes, "triangle-alert", "/incidentes"),
+				it("tareas", textos.BarraTareas, "clock", "/tareas"),
 			}},
 		}},
-		{NavItem: it("issues", "Issues", "circle-dot", "/issues"), Sub: []NavItem{
-			it("issues", "Lista", "list", "/issues"),
-			it("tablero", "Tablero", "list-tree", "/issues/tablero"),
-			it("filtros", "Filtros", "funnel", "/filtros"),
-			it("hitos", "Hitos", "tag", "/hitos"),
-			it("hoja-de-ruta", "Hoja de ruta", "clock", "/hoja-de-ruta"),
-			it("etiquetas", "Etiquetas", "tag", "/etiquetas"),
+		{NavItem: it("issues", textos.BarraIssues, "circle-dot", "/issues"), Sub: []NavItem{
+			it("issues", textos.BarraLista, "list", "/issues"),
+			it("tablero", textos.BarraTablero, "list-tree", "/issues/tablero"),
+			it("filtros", textos.BarraFiltros, "funnel", "/filtros"),
+			it("hitos", textos.BarraHitos, "tag", "/hitos"),
+			it("hoja-de-ruta", textos.BarraHojaDeRuta, "clock", "/hoja-de-ruta"),
+			it("etiquetas", textos.ComunEtiquetas, "tag", "/etiquetas"),
 		}},
-		{NavItem: it("propuestas", "Propuestas", "git-compare", "/propuestas"), Sub: []NavItem{
-			it("propuestas", "Propuestas", "git-compare", "/propuestas"),
-			it("aprobaciones", "Aprobaciones", "shield-check", "/aprobaciones"),
+		{NavItem: it("propuestas", textos.BarraPropuestas, "git-compare", "/propuestas"), Sub: []NavItem{
+			it("propuestas", textos.BarraPropuestas, "git-compare", "/propuestas"),
+			it("aprobaciones", textos.BarraAprobaciones, "shield-check", "/aprobaciones"),
 		}},
-		{NavItem: it("enjambre", "Enjambre", "enjambre", "/enjambre"), Sub: []NavItem{
-			it("enjambre", "Ahora", "enjambre", "/enjambre"),
-			it("estadisticas", "Estadísticas", "chart-column", "/estadisticas"),
+		{NavItem: it("enjambre", textos.BarraEnjambre, "enjambre", "/enjambre"), Sub: []NavItem{
+			it("enjambre", textos.BarraAhora, "enjambre", "/enjambre"),
+			it("estadisticas", textos.BarraEstadisticas, "chart-column", "/estadisticas"),
 		}},
-		{NavItem: it("comunidad", "Comunidad", "users", "/comunidad"), Sub: []NavItem{
-			it("comunidad", "Portada", "users", "/comunidad"),
-			it("discusiones", "Discusiones", "messages-square", "/discusiones"),
+		{NavItem: it("comunidad", textos.BarraComunidad, "users", "/comunidad"), Sub: []NavItem{
+			it("comunidad", textos.BarraPortada, "users", "/comunidad"),
+			it("discusiones", textos.BarraDiscusiones, "messages-square", "/discusiones"),
 		}},
-		{NavItem: it("wiki", "Wiki", "book-open", "/wiki")},
 		// Sin contador ni marca: la pestaña no dice si hay algo que mirar. «Claves» la añade quien puede verla.
-		{NavItem: it("seguridad", "Seguridad", "shield-check", "/dependencias"), Sub: []NavItem{
-			it("dependencias", "Dependencias", "shield-check", "/dependencias"),
-			it("reportes-de-seguridad", "Reportes", "shield-check", "/reportes-de-seguridad"),
+		{NavItem: it("seguridad", textos.BarraSeguridad, "shield-check", "/dependencias"), Sub: []NavItem{
+			it("dependencias", textos.BarraDependencias, "shield-check", "/dependencias"),
+			it("reportes-de-seguridad", textos.BarraReportes, "shield-check", "/reportes-de-seguridad"),
 		}},
 	}
 }
 
 // WithoutSections quita las pestañas de las secciones apagadas del proyecto. Las etiquetas también son de las propuestas:
 // sin issues pasan allí.
-func WithoutSections(sections []NavSection, issuesOff, wikiOff, discussionsOff bool) []NavSection {
+func WithoutSections(sections []NavSection, issuesOff, discussionsOff bool) []NavSection {
 	out := make([]NavSection, 0, len(sections))
 	var labels []NavItem
 	for _, s := range sections {
@@ -111,8 +114,6 @@ func WithoutSections(sections []NavSection, issuesOff, wikiOff, discussionsOff b
 					labels = append(labels, sub)
 				}
 			}
-			continue
-		case s.Key == "wiki" && wikiOff:
 			continue
 		case s.Key == "comunidad" && discussionsOff:
 			var sub []NavItem
@@ -143,31 +144,30 @@ func hasSection(sections []NavSection, key string) bool {
 }
 
 func (p *ProjectNav) settingsItem() NavItem {
-	return NavItem{Key: "ajustes", Label: "Ajustes", Icon: "ajustes", Href: p.Base + "/ajustes"}
+	return NavItem{Key: "ajustes", Label: textos.ComunAjustes, Icon: "ajustes", Href: p.Base + "/ajustes"}
 }
 
 // PersonalNav es lo de quien mira.
 func PersonalNav() []NavItem {
 	return []NavItem{
-		{Key: "inicio", Label: "Inicio", Icon: "search", Href: "/"},
-		{Key: "para-mirar", Label: "Para mirar", Icon: "eye", Href: "/para-mirar"},
-		{Key: "hoy", Label: "Hoy", Icon: "activity", Href: "/hoy"},
-		{Key: "preguntas", Label: "Preguntas", Icon: "message-square", Href: "/preguntas"},
-		{Key: "mis-issues", Label: "Mis issues", Icon: "circle-dot", Href: "/issues"},
-		{Key: "mis-propuestas", Label: "Propuestas", Icon: "git-compare", Href: "/propuestas"},
-		{Key: "avisos", Label: "Avisos", Icon: "bell", Href: "/avisos"},
-		{Key: "actividad", Label: "Actividad", Icon: "activity", Href: "/actividad"},
-		{Key: "fragmentos", Label: "Fragmentos", Icon: "file", Href: "/fragmentos"},
+		{Key: "inicio", Label: textos.ComunInicio, Icon: "inbox", Href: "/"},
+		{Key: "avisos", Label: textos.BarraAvisos, Icon: "bell", Href: "/avisos"},
+	}
+}
+
+// searchNav son las listas completas: no están en el menú, se llega desde Inicio y desde el buscador.
+func searchNav() []NavItem {
+	return []NavItem{
+		{Key: "mis-issues", Label: textos.BarraMisIssues, Icon: "circle-dot", Href: "/issues"},
+		{Key: "mis-propuestas", Label: textos.BarraPropuestas, Icon: "git-compare", Href: "/propuestas"},
 	}
 }
 
 // ExploreNav son los destinos para moverse entre proyectos.
 func ExploreNav() []NavItem {
 	return []NavItem{
-		{Key: "proyectos", Label: "Proyectos", Icon: "folders", Href: RutaProyectos},
-		{Key: "tableros", Label: "Tableros", Icon: "columns-2", Href: "/tableros"},
-		{Key: "orgs", Label: "Organizaciones", Icon: "users", Href: "/orgs"},
-		{Key: "aplicaciones", Label: "Aplicaciones", Icon: "link", Href: "/aplicaciones"},
+		{Key: "proyectos", Label: textos.ComunProyectos, Icon: "folders", Href: RutaProyectos},
+		{Key: "orgs", Label: textos.ComunOrganizaciones, Icon: "users", Href: "/orgs"},
 	}
 }
 
@@ -182,16 +182,16 @@ func (p ShellProps) ofrece(items []NavItem) []NavItem {
 // accountNav son los destinos del menú de la cuenta; la moderación y la administración de la instalación, solo para quien la administra.
 func accountNav(p ShellProps) []NavItem {
 	out := []NavItem{
-		{Key: "ajustes-cuenta", Label: "Ajustes de la cuenta", Icon: "sliders-horizontal", Href: "/ajustes/perfil"},
-		{Key: "ayuda", Label: "Ayuda", Icon: "circle-help", Href: "/ayuda"},
+		{Key: "ajustes-cuenta", Label: textos.BarraAjustesCuenta, Icon: "sliders-horizontal", Href: "/ajustes/perfil"},
+		{Key: "ayuda", Label: textos.ComunAyuda, Icon: "circle-help", Href: "/ayuda"},
 	}
 	if p.News {
-		out = append(out, NavItem{Key: "novedades", Label: "Novedades sin leer", Icon: "circle-dot", Href: "/ayuda/novedades"})
+		out = append(out, NavItem{Key: "novedades", Label: textos.BarraNovedades, Icon: "circle-dot", Href: "/ayuda/novedades"})
 	}
 	if p.Admin {
 		out = append(out,
-			NavItem{Key: "moderacion", Label: "Moderación", Icon: "flag", Href: "/moderacion", Badge: Tally(p.ModBadge)},
-			NavItem{Key: "admin", Label: "Administración", Icon: "ajustes", Href: "/admin"})
+			NavItem{Key: "moderacion", Label: textos.BarraModeracion, Icon: "flag", Href: "/moderacion", Badge: Tally(p.ModBadge)},
+			NavItem{Key: "admin", Label: textos.BarraAdministracion, Icon: "ajustes", Href: "/admin"})
 	}
 	return out
 }
@@ -234,7 +234,11 @@ func currentNav(p ShellProps) navCurrent {
 		}
 		return c
 	}
-	var labels []string
+	// La wiki no tiene pestaña: se lee en la portada. Su clave sigue siendo "wiki" para los avisos de la sección.
+	if p.Active == "wiki" {
+		p.Active = "inicio"
+	}
+	var labels []idioma.Texto
 	for _, s := range p.Project.Sections {
 		for _, sub := range s.Sub {
 			if sub.Key == p.Active {
@@ -255,7 +259,7 @@ func currentNav(p ShellProps) navCurrent {
 	}
 	if p.Active == "ajustes" {
 		c.section = "ajustes"
-		labels = append(labels, "Ajustes")
+		labels = append(labels, textos.ComunAjustes)
 	}
 	if len(p.Crumbs) > 1 {
 		for _, cr := range p.Crumbs[1:] {
@@ -286,9 +290,11 @@ func pageOr(c navCurrent) string {
 	return "page"
 }
 
-func containsFold(list []string, s string) bool {
+// containsFold mira si alguna etiqueta dice s en cualquiera de los dos idiomas: las migas de una zona sin convertir siguen en
+// español.
+func containsFold(list []idioma.Texto, s string) bool {
 	for _, l := range list {
-		if strings.EqualFold(l, s) {
+		if l.Dice(s) {
 			return true
 		}
 	}
@@ -296,7 +302,7 @@ func containsFold(list []string, s string) bool {
 }
 
 func isPersonalTab(key string) bool {
-	for _, l := range [][]NavItem{PersonalNav(), ExploreNav()} {
+	for _, l := range [][]NavItem{PersonalNav(), ExploreNav(), searchNav()} {
 		for _, it := range l {
 			if it.Key == key {
 				return true
@@ -315,14 +321,15 @@ type destination struct {
 }
 
 // destinations es, en JSON, todo lo que la cabecera alcanza, para que ⌘K también lo ofrezca.
-func destinations(p ShellProps) string {
+func destinations(ctx context.Context, p ShellProps) string {
 	var out []destination
 	seen := map[string]bool{}
 	add := func(group string, items ...NavItem) {
 		for _, it := range items {
-			if k := it.Href + "|" + it.Label; !seen[k] && (p.Cerrado == nil || !p.Cerrado(it.Href)) {
+			label := it.Label.T(ctx)
+			if k := it.Href + "|" + label; !seen[k] && (p.Cerrado == nil || !p.Cerrado(it.Href)) {
 				seen[k] = true
-				out = append(out, destination{T: it.Label, S: group, H: it.Href, I: it.Icon})
+				out = append(out, destination{T: label, S: group, H: it.Href, I: it.Icon})
 			}
 		}
 	}
@@ -336,28 +343,28 @@ func destinations(p ShellProps) string {
 			}
 			for _, sub := range s.Sub {
 				if sub.Href != s.Href || !own {
-					add(name+" · "+s.Label, sub)
+					add(name+" · "+s.Label.T(ctx), sub)
 				}
-				add(name+" · "+s.Label+" · "+sub.Label, sub.Items...)
+				add(name+" · "+s.Label.T(ctx)+" · "+sub.Label.T(ctx), sub.Items...)
 			}
 		}
 		if pr.Settings {
 			add(name, pr.settingsItem())
 			// No tienen pestaña a la vista desde donde se busca: ⌘K las lleva por su nombre.
-			add(name+" · Ajustes", NavItem{Label: "Automatizaciones", Icon: "ajustes", Href: pr.Base + "/ajustes/automatizaciones"})
+			add(name+" · "+textos.ComunAjustes.T(ctx), NavItem{Label: textos.BarraAutomatizaciones, Icon: "ajustes", Href: pr.Base + "/ajustes/automatizaciones"})
 			if hasSection(pr.Sections, "issues") {
-				add(name+" · Issues",
-					NavItem{Label: "Issues que se repiten", Icon: "circle-dot", Href: pr.Base + "/ajustes/issues-repetidos"},
-					NavItem{Label: "Importar issues", Icon: "circle-dot", Href: pr.Base + "/issues/importar"},
-					NavItem{Label: "Exportar issues", Icon: "circle-dot", Href: pr.Base + "/issues/exportar"})
+				add(name+" · "+textos.BarraIssues.T(ctx),
+					NavItem{Label: textos.BarraIssuesRepetidos, Icon: "circle-dot", Href: pr.Base + "/ajustes/issues-repetidos"},
+					NavItem{Label: textos.BarraImportarIssues, Icon: "circle-dot", Href: pr.Base + "/issues/importar"},
+					NavItem{Label: textos.BarraExportarIssues, Icon: "circle-dot", Href: pr.Base + "/issues/exportar"})
 			}
 		}
 	}
 	if p.User != nil {
-		add("Personal", PersonalNav()...)
+		add(textos.BarraPersonal.T(ctx), append(PersonalNav(), searchNav()...)...)
 	}
-	add("Navegar", ExploreNav()...)
-	add("Cuenta", accountNav(p)...)
+	add(textos.BarraNavegar.T(ctx), ExploreNav()...)
+	add(textos.BarraCuenta.T(ctx), accountNav(p)...)
 	b, _ := json.Marshal(out)
 	return string(b)
 }
@@ -392,13 +399,26 @@ func paletteSearch(p ShellProps) string {
 	return p.Project.Base + "/buscar"
 }
 
-func accountLabel(p ShellProps) string {
-	s := "Cuenta de " + p.User.Name
+func accountLabel(ctx context.Context, p ShellProps) string {
+	s := textos.BarraCuentaDe.T(ctx, p.User.Name)
 	if p.ModBadge > 0 {
-		s += ", " + Tally(p.ModBadge) + " reportes por moderar"
+		s += textos.BarraReportesPorModerar.T(ctx, Tally(p.ModBadge))
 	}
 	if p.News {
-		s += ", hay novedades sin leer"
+		s += textos.BarraHayNovedades.T(ctx)
 	}
 	return s
+}
+
+// lenguas son los idiomas del selector; cada uno se nombra en el suyo.
+var lenguas = []struct {
+	lengua idioma.Lengua
+	nombre string
+}{{idioma.EN, "English"}, {idioma.ES, "Español"}} // idioma: no
+
+func pulsado(si bool) string {
+	if si {
+		return "true"
+	}
+	return "false"
 }

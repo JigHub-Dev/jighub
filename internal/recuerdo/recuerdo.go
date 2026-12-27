@@ -15,6 +15,13 @@ import (
 // lo que no está aquí sigue igual.
 type Queries struct{ *store.Queries }
 
+// Recuerda marca a quien recuerda (authz solo lee por adelantado con estas consultas: con otras preguntaría dos veces).
+func (r Queries) Recuerda() {}
+
+func (r Queries) GetInstanceSetting(ctx context.Context, key string) (string, error) {
+	return db.Once(ctx, "GetInstanceSetting", key, func() (string, error) { return r.Queries.GetInstanceSetting(ctx, key) })
+}
+
 func (r Queries) GetSessionUser(ctx context.Context, arg store.GetSessionUserParams) (store.User, error) {
 	return db.Once(ctx, "GetSessionUser", arg, func() (store.User, error) { return r.Queries.GetSessionUser(ctx, arg) })
 }
@@ -63,6 +70,10 @@ func (r Queries) GetOrgMemberRole(ctx context.Context, arg store.GetOrgMemberRol
 	return db.Once(ctx, "GetOrgMemberRole", arg, func() (string, error) { return r.Queries.GetOrgMemberRole(ctx, arg) })
 }
 
+func (r Queries) GetOrgMemberPrivileges(ctx context.Context, org uuid.UUID) (store.OrgMemberPrivilege, error) {
+	return db.Once(ctx, "GetOrgMemberPrivileges", org, func() (store.OrgMemberPrivilege, error) { return r.Queries.GetOrgMemberPrivileges(ctx, org) })
+}
+
 func (r Queries) GetOrgBlockOf(ctx context.Context, arg store.GetOrgBlockOfParams) (store.GetOrgBlockOfRow, error) {
 	return db.Once(ctx, "GetOrgBlockOf", arg, func() (store.GetOrgBlockOfRow, error) { return r.Queries.GetOrgBlockOf(ctx, arg) })
 }
@@ -97,6 +108,10 @@ func (r Queries) GetProjectByID(ctx context.Context, id uuid.UUID) (store.Projec
 
 func (r Queries) GetUser(ctx context.Context, id uuid.UUID) (store.User, error) {
 	return db.Once(ctx, "GetUser", id, func() (store.User, error) { return r.Queries.GetUser(ctx, id) })
+}
+
+func (r Queries) ListTokenDayRules(ctx context.Context, arg store.ListTokenDayRulesParams) ([]store.ListTokenDayRulesRow, error) {
+	return db.OnceList(ctx, "ListTokenDayRules", arg, func() ([]store.ListTokenDayRulesRow, error) { return r.Queries.ListTokenDayRules(ctx, arg) })
 }
 
 func (r Queries) ListProjectsVisibleTo(ctx context.Context, userID uuid.UUID) ([]store.Project, error) {

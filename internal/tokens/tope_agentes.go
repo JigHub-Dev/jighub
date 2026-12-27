@@ -12,6 +12,7 @@ import (
 	"jighub/internal/audit"
 	"jighub/internal/authz"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // AgentCeiling es el rol máximo de los agentes en la organización; vacío: sin tope. Lo ven quienes revisan sus accesos.
@@ -25,12 +26,12 @@ func (s *Service) AgentCeiling(ctx context.Context, c accounts.Caller, org store
 // SetAgentCeiling pone el tope; con authz.RoleNone lo quita.
 func (s *Service) SetAgentCeiling(ctx context.Context, c accounts.Caller, org store.Organization, top authz.Role) error {
 	if !c.Actor.IsHuman() || c.Actor.Token != nil {
-		return &accounts.Error{Kind: accounts.KindForbidden, Msg: "Las reglas de la organización se cambian en la web."}
+		return refuse(accounts.KindForbidden, textos.CuentasTokensReglasEnWeb)
 	}
 	switch top {
 	case authz.RoleNone, authz.RoleReader, authz.RoleContributor, authz.RoleMaintainer:
 	default:
-		return bad("El tope de los agentes es lector, contribuidor o mantenedor, o ninguno.")
+		return bad(textos.CuentasTokensTopeAgentes)
 	}
 	ctx = seeing(ctx, []uuid.UUID{org.ID})
 	tx, err := s.pool.Begin(ctx)

@@ -1,7 +1,10 @@
 package vbase
 
 import (
+	"context"
 	"jighub/internal/accounts"
+	"jighub/internal/idioma"
+	"jighub/internal/textos"
 	"net/url"
 	"strconv"
 	"strings"
@@ -35,43 +38,43 @@ func (vm OrgContributionsVM) Href(project, format string) string {
 	return out
 }
 
-func contributionSpan(p accounts.ContributionReport) string {
-	out := "Del " + p.From.Format(time.DateOnly) + " al " + p.To.Add(-time.Second).Format(time.DateOnly) + " (UTC)"
+func contributionSpan(ctx context.Context, p accounts.ContributionReport) string {
+	from, to := p.From.Format(time.DateOnly), p.To.Add(-time.Second).Format(time.DateOnly)
 	if p.Project != "" {
-		return out + ", en " + p.Project + "."
+		return textos.ComunidadGenteContribDelEn.T(ctx, from, to, p.Project)
 	}
-	return out + ", en los proyectos de la organización que puedes ver."
+	return textos.ComunidadGenteContribDelTodos.T(ctx, from, to)
 }
 
-func contributionWho(a accounts.ContributionAccount) string {
+func contributionWho(ctx context.Context, a accounts.ContributionAccount) string {
 	switch {
 	case a.Kind != accounts.ContributionAgent:
-		return "Persona"
+		return textos.ComunPersona.T(ctx)
 	case a.Responsible != "":
-		return "Agente de @" + a.Responsible
+		return textos.ComunidadGenteAgenteDeArroba.T(ctx, a.Responsible)
 	}
-	return "Agente de la organización"
+	return textos.ComunidadGenteAgenteDeLaOrg.T(ctx)
 }
 
 // contributionLine son las cifras de un proyecto en una frase; lo que está a cero no se dice.
-func contributionLine(n accounts.ContributionCounts) string {
+func contributionLine(ctx context.Context, n accounts.ContributionCounts) string {
 	var out []string
-	add := func(v int, one, many string) {
+	add := func(v int, text idioma.Plural) {
 		if v > 0 {
-			out = append(out, Plural(v, one, many))
+			out = append(out, text.T(ctx, v))
 		}
 	}
-	add(n.Changes, "cambio", "cambios")
-	add(n.Reverted, "revertido", "revertidos")
-	add(n.ProposalsOpened, "propuesta abierta", "propuestas abiertas")
-	add(n.ProposalsMerged, "propuesta unida", "propuestas unidas")
-	add(n.Reviews, "revisión", "revisiones")
-	add(n.IssuesOpened, "issue abierto", "issues abiertos")
-	add(n.IssuesClosed, "issue cerrado", "issues cerrados")
-	add(n.Comments, "comentario", "comentarios")
-	add(n.Runs, "ejecución", "ejecuciones")
+	add(n.Changes, textos.ComunidadGenteNCambios)
+	add(n.Reverted, textos.ComunidadGenteNRevertidos)
+	add(n.ProposalsOpened, textos.ComunidadGenteNPropAbiertas)
+	add(n.ProposalsMerged, textos.ComunidadGenteNPropUnidas)
+	add(n.Reviews, textos.ComunidadGenteNRevisiones)
+	add(n.IssuesOpened, textos.ComunidadGenteNIssuesAbiertos)
+	add(n.IssuesClosed, textos.ComunidadGenteNIssuesCerrados)
+	add(n.Comments, textos.ComunidadGenteNComentarios)
+	add(n.Runs, textos.ComunidadGenteNEjecuciones)
 	if n.Tokens > 0 {
-		out = append(out, strconv.FormatInt(n.Tokens, 10)+" tokens")
+		out = append(out, textos.ComunidadGenteNTokens.T(ctx, strconv.FormatInt(n.Tokens, 10)))
 	}
 	return strings.Join(out, " · ")
 }

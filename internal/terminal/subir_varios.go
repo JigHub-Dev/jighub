@@ -223,7 +223,7 @@ func (p *peticion) ponerNombres(repos []*repoDeLote, t topesSubida) {
 		switch clave := strings.ToLower(org + "/" + nombre); {
 		case len(nombre) > maxNombreProyecto:
 			r.descarta(fmt.Sprintf("El nombre pasa de %d caracteres.", maxNombreProyecto) + otro)
-		case strings.EqualFold(nombre, "tableros") || strings.EqualFold(nombre, "tarjeta.png"):
+		case strings.EqualFold(nombre, "tarjeta.png"):
 			r.descarta("«" + nombre + "» está reservado: jighub ya usa esa dirección." + otro)
 		default:
 			juntos[clave] = append(juntos[clave], r)

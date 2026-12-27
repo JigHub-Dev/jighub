@@ -12,8 +12,10 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"jighub/internal/authz"
+	"jighub/internal/idioma"
 	"jighub/internal/rls"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // openProject es que el proyecto (alias p) no esté cerrado a todos (authz.Resource.Closed). publicProject es lo que cumple para
@@ -26,7 +28,7 @@ const (
 )
 
 // ErrNotSeen es la respuesta común a «no existe» y «no lo puedes ver»: quien llama contesta lo mismo en los dos casos.
-var ErrNotSeen = errors.New("no existe o no tienes acceso")
+var ErrNotSeen = idioma.NuevoError(textos.ComunidadDominioNoVistoError)
 
 // Tie es el vínculo propio que quien pide viene a retirar. Con TieNone (leer o poner) hace falta ver el objetivo.
 type Tie int
@@ -233,12 +235,12 @@ func (s *Service) ProjectTarget(ctx context.Context, actor authz.Actor, orgSlug,
 const CodeAgentPrivateOrg = "agent_private_org"
 
 // ErrAgentPrivateOrg es el rechazo. Explica cómo participar fuera sin nombrar la organización.
-var ErrAgentPrivateOrg = gateErr(CodeAgentPrivateOrg, "Este agente responde por una organización privada: solo actúa dentro de ella. Para participar fuera hace falta otro agente con un responsable público (una persona o una organización pública); quien administra este puede crearlo con «Crear un agente público».")
+var ErrAgentPrivateOrg = gateErr(CodeAgentPrivateOrg, textos.ComunidadDominioAgenteOrgPrivada)
 
 // OrgPublic dice si la organización es pública (su ajuste, y nada más).
 func (s *Service) OrgPublic(ctx context.Context, orgID uuid.UUID) (bool, error) {
 	// Se pregunta por la organización que responde por un agente, que puede no ser la de la petición; solo sale un sí o un no.
-	ctx = rls.Maintenance(ctx, "comunidad: si la organización que responde por un agente es pública")
+	ctx = rls.Maintenance(ctx, "comunidad: si la organización que responde por un agente es pública") // idioma: no
 	org, err := s.q.GetOrg(ctx, orgID)
 	return err == nil && !org.Private, err
 }

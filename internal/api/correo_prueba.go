@@ -9,6 +9,7 @@ import (
 	"jighub/internal/audit"
 	"jighub/internal/authz"
 	"jighub/internal/comprobar"
+	"jighub/internal/idioma"
 )
 
 func (a *API) registerMailTest() {
@@ -51,7 +52,7 @@ func (a *API) mailTestSend(w http.ResponseWriter, r *http.Request, c caller) {
 	}
 	a.au.Log(r.Context(), audit.Event{Action: audit.MailTested, ResourceKind: "instance", ResourceID: "correo", IP: c.ip}.By(c.actor))
 	out := mailTestJSON{OK: true, Results: []mailCheckJSON{}}
-	for _, res := range a.mailTest(r.Context(), *u.Email) {
+	for _, res := range a.mailTest(idioma.Con(r.Context(), string(idioma.ES)), *u.Email) {
 		if res.Estado == comprobar.Mal {
 			out.OK = false
 		}

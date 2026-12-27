@@ -86,10 +86,9 @@ SELECT
     (SELECT count(*) FROM trust_policies p WHERE p.project_id = sqlc.arg(project_id)::uuid)::int AS ci_policies,
     (SELECT count(*) FROM project_push_mirrors e WHERE e.project_id = sqlc.arg(project_id)::uuid)::int AS mirrors,
     (SELECT count(*) FROM project_deploy_keys k WHERE k.project_id = sqlc.arg(project_id)::uuid AND octet_length(k.key_sealed) > 0)::int AS deploy_keys,
-    ((SELECT count(*) FROM automation_rules a WHERE a.project_id = sqlc.arg(project_id)::uuid)
+    ((SELECT count(*) FROM automation_rules a WHERE a.project_id = sqlc.arg(project_id)::uuid AND a.action NOT IN ('move', 'archive'))
       + (SELECT count(*) FROM recurring_issues i WHERE i.project_id = sqlc.arg(project_id)::uuid))::int AS automations, -- y los issues que se repiten
-    (SELECT count(*) FROM project_sites s WHERE s.project_id = sqlc.arg(project_id)::uuid AND s.blocked_at IS NULL)::int AS sites,
-    (SELECT count(*) FROM board_items b WHERE b.project_id = sqlc.arg(project_id)::uuid)::int AS board_cards;
+    (SELECT count(*) FROM project_sites s WHERE s.project_id = sqlc.arg(project_id)::uuid AND s.blocked_at IS NULL)::int AS sites;
 
 -- name: ListTransferNotified :many
 -- A quién se avisa: las personas dueñas de las dos organizaciones.

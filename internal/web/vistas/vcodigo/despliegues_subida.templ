@@ -1,8 +1,10 @@
 package vcodigo
 
 import (
-	"strconv"
-
+	"context"
+"strconv"
+	
+	"jighub/internal/textos"
 	"jighub/internal/web/ui"
 	"jighub/internal/web/vistas/vbase"
 )
@@ -17,23 +19,23 @@ templ EnvShipView(vm EnvShipVM) {
 					if vm.Heading != "" {
 						<h1>{ vm.Heading }</h1>
 					} else {
-						<h1>Qué sale en { vm.Env }</h1>
+						<h1>{ textos.EntregaBQueSaleEn.T(ctx, vm.Env) }</h1>
 					}
-					<p>Los cambios entre dos puntos del tronco, los issues que cierran y un texto para pegar.</p>
+					<p>{ textos.EntregaBEntreDos.T(ctx) }</p>
 				</div>
 				<div class="pagina-acciones">
-					@ui.LinkButton(ui.ButtonProps{Variant: "fantasma", Label: "Volver a " + vm.Env, Href: vm.Base + "/entornos/" + vm.Env, Icon: "arrow-left"})
+					@ui.LinkButton(ui.ButtonProps{Variant: "fantasma", Label: textos.EntregaBVolverA.T(ctx, vm.Env), Href: vm.Base + "/entornos/" + vm.Env, Icon: "arrow-left"})
 				</div>
 			</header>
 			<form class="form-com" method="get" action={ templ.SafeURL(vm.Base + "/entornos/" + vm.Env + "/subida") }>
 				<div class="prop-rango">
-					@ui.TextInput(ui.FieldProps{ID: "s-desde", Name: "desde", Label: "Desde (@N)", Value: vm.FromText, Hint: "Lo que ya está puesto. @0 es el principio."})
-					@ui.TextInput(ui.FieldProps{ID: "s-hasta", Name: "hasta", Label: "Hasta (@N)", Value: vm.ToText, Hint: "Lo que se va a poner."})
+					@ui.TextInput(ui.FieldProps{ID: "s-desde", Name: "desde", Label: textos.EntregaBDesdeN.T(ctx), Value: vm.FromText, Hint: textos.EntregaBDesdePista.T(ctx)})
+					@ui.TextInput(ui.FieldProps{ID: "s-hasta", Name: "hasta", Label: textos.EntregaBHastaN.T(ctx), Value: vm.ToText, Hint: textos.EntregaBHastaNPista.T(ctx)})
 				</div>
 				<div class="form-acciones">
-					@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Comparar", Type: "submit"})
+					@ui.Button(ui.ButtonProps{Variant: "secundario", Label: textos.EntregaBComparar.T(ctx), Type: "submit"})
 					if vm.Prev != "" && vm.PrevTx > 0 {
-						<a href={ templ.SafeURL(vm.Base + "/entornos/" + vm.Env + "/subida?hasta=" + vbase.Txs(vm.PrevTx)) }>Hasta lo que tiene { vm.Prev } ({ vbase.Txs(vm.PrevTx) })</a>
+						<a href={ templ.SafeURL(vm.Base + "/entornos/" + vm.Env + "/subida?hasta=" + vbase.Txs(vm.PrevTx)) }>{ textos.EntregaBHastaLoQue.T(ctx, vm.Prev, vbase.Txs(vm.PrevTx)) }</a>
 					}
 				</div>
 			</form>
@@ -46,18 +48,18 @@ templ EnvShipView(vm EnvShipVM) {
 			if vm.Ready {
 				@envBefore(vm)
 				<section class="seccion" aria-labelledby="pegar-t">
-					<h2 id="pegar-t">Texto para pegar</h2>
+					<h2 id="pegar-t">{ textos.EntregaBTextoPegar.T(ctx) }</h2>
 					<textarea class="entrada subida-texto" rows="10" readonly aria-labelledby="pegar-t">{ vm.Text }</textarea>
 					<div class="form-acciones">
-						@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Copiar el texto", Icon: "copy", Small: true, Attrs: templ.Attributes{"data-copiar": vm.Text, "data-copiado": "Texto copiado"}})
+						@ui.Button(ui.ButtonProps{Variant: "secundario", Label: textos.EntregaBCopiarTexto.T(ctx), Icon: "copy", Small: true, Attrs: templ.Attributes{"data-copiar": vm.Text, "data-copiado": textos.EntregaBTextoCopiado.T(ctx)}})
 						if vm.Sh.From > 0 {
-							<a href={ templ.SafeURL(vm.Base + "/comparar/" + vbase.Txs(vm.Sh.From) + ".." + vbase.Txs(vm.Sh.To)) }>Ver el código que cambia</a>
+							<a href={ templ.SafeURL(vm.Base + "/comparar/" + vbase.Txs(vm.Sh.From) + ".." + vbase.Txs(vm.Sh.To)) }>{ textos.EntregaBVerCodigo.T(ctx) }</a>
 						}
 					</div>
 				</section>
 				if len(vm.Sh.Issues) > 0 {
 					<section class="seccion" aria-labelledby="issues-t">
-						<h2 id="issues-t">Issues que corrigen estos cambios</h2>
+						<h2 id="issues-t">{ textos.EntregaBIssuesCorrigen.T(ctx) }</h2>
 						<ul class="filas">
 							for _, i := range vm.Sh.Issues {
 								<li class="fila">
@@ -67,7 +69,7 @@ templ EnvShipView(vm EnvShipVM) {
 											<small>
 												<a class="mono" href={ templ.SafeURL(vbase.TxHref(vm.Base, i.Tx)) }>{ vbase.Txs(i.Tx) }</a>
 												if !i.Closed {
-													. Sigue abierto: se cierra cuando el cambio pasa la verificación.
+													{ ". " + textos.EntregaBSigueAbierto.T(ctx) }
 												}
 											</small>
 										</div>
@@ -79,27 +81,27 @@ templ EnvShipView(vm EnvShipVM) {
 				}
 				if len(vm.Sh.Removed) > 0 {
 					<section class="seccion" aria-labelledby="retira-t">
-						<h2 id="retira-t">Se retira</h2>
-						<p class="mut">Estaba puesto en { vbase.Txs(vm.Sh.From) } y una reversión lo quita.</p>
+						<h2 id="retira-t">{ textos.EntregaBSeRetira.T(ctx) }</h2>
+						<p class="mut">{ textos.EntregaBEstabaPuesto.T(ctx, vbase.Txs(vm.Sh.From)) }</p>
 						@envChanges(vm.Base, vm.Sh.Removed, int64(len(vm.Sh.Removed)), "", 0)
 					</section>
 				}
 				if len(vm.Sh.Restored) > 0 {
 					<section class="seccion" aria-labelledby="vuelve-t">
-						<h2 id="vuelve-t">Vuelve</h2>
-						<p class="mut">No estaba puesto en { vbase.Txs(vm.Sh.From) } por una reversión que se deshizo después.</p>
+						<h2 id="vuelve-t">{ textos.EntregaBVuelve.T(ctx) }</h2>
+						<p class="mut">{ textos.EntregaBNoEstaba.T(ctx, vbase.Txs(vm.Sh.From)) }</p>
 						@envChanges(vm.Base, vm.Sh.Restored, int64(len(vm.Sh.Restored)), "", 0)
 					</section>
 				}
 				if vm.Sh.Summary.Total > 0 {
-					@relSummaryBox(vm.Sh.Summary, SummaryCtx{Base: vm.Base + "/versiones", ProjBase: vm.Base, Others: vm.Others}, shipBoxTitle(vm.Back))
+					@relSummaryBox(vm.Sh.Summary, SummaryCtx{Base: vm.Base + "/versiones", ProjBase: vm.Base, Others: vm.Others}, shipBoxTitle(ctx, vm.Back))
 				} else if vm.Sh.Empty() {
-					<p class="mut">Entre esos dos puntos no hay ningún cambio que salga.</p>
+					<p class="mut">{ textos.EntregaBNingunoSale.T(ctx) }</p>
 				}
 				if len(vm.Sh.Dropped) > 0 {
 					<section class="seccion" aria-labelledby="fuera-t">
-						<h2 id="fuera-t">No salen</h2>
-						<p class="mut">Entraron en este tramo y ya están revertidos en { vbase.Txs(vm.Sh.To) }.</p>
+						<h2 id="fuera-t">{ textos.EntregaBNoSalen.T(ctx) }</h2>
+						<p class="mut">{ textos.EntregaBEntraronRevertidos.T(ctx, vbase.Txs(vm.Sh.To)) }</p>
 						@envChanges(vm.Base, vm.Sh.Dropped, int64(len(vm.Sh.Dropped)), "", 0)
 					</section>
 				}
@@ -113,10 +115,10 @@ templ envBefore(vm EnvShipVM) {
 	if !vm.Before.Empty() || vm.Before.Partial {
 		<section class="seccion" aria-labelledby="antes-t">
 			if vm.Back {
-				<h2 id="antes-t">Antes de volver atrás</h2>
-				<p class="mut">Poner el código anterior no deshace las migraciones ya aplicadas.</p>
+				<h2 id="antes-t">{ textos.EntregaBAntesVolver.T(ctx) }</h2>
+				<p class="mut">{ textos.EntregaBNoDeshace.T(ctx) }</p>
 			} else {
-				<h2 id="antes-t">Antes de subir</h2>
+				<h2 id="antes-t">{ textos.EntregaBAntesSubir.T(ctx) }</h2>
 			}
 			<ul class="filas">
 				for _, m := range vm.Before.Migrations {
@@ -124,7 +126,7 @@ templ envBefore(vm EnvShipVM) {
 						<div class="fila-id">
 							<div>
 								<b class="mono">{ m.Path }</b>
-								<small>Migración { m.Change }</small>
+								<small>{ textos.EntregaBMigracion.T(ctx) } { m.Change }</small>
 								for _, w := range m.Warnings {
 									<small>{ w }</small>
 								}
@@ -137,7 +139,7 @@ templ envBefore(vm EnvShipVM) {
 						<div class="fila-id">
 							<div>
 								<b class="mono">{ st.Path }</b>
-								<small>Ajustes: { st.Said() }</small>
+								<small>{ textos.EntregaBAjustesCambian.T(ctx, st.SaidIn(ctx)) }</small>
 							</div>
 						</div>
 					</li>
@@ -147,7 +149,7 @@ templ envBefore(vm EnvShipVM) {
 						<div class="fila-id">
 							<div>
 								<b class="mono">{ f }</b>
-								<small>Cambia cómo se levanta</small>
+								<small>{ textos.EntregaBCambiaLevanta.T(ctx) }</small>
 							</div>
 						</div>
 					</li>
@@ -157,22 +159,22 @@ templ envBefore(vm EnvShipVM) {
 						<div class="fila-id">
 							<div>
 								<b><a href={ templ.SafeURL(vbase.TxHref(vm.Base, c.Tx)) }>{ vbase.Txs(c.Tx) }</a> { c.Motive }</b>
-								<small>Marcado como incompatible</small>
+								<small>{ textos.EntregaBIncompatible.T(ctx) }</small>
 							</div>
 						</div>
 					</li>
 				}
 			</ul>
 			if vm.Before.Partial {
-				<p class="mut">No se pudo mirar todo: puede faltar algo.</p>
+				<p class="mut">{ textos.EntregaBNoTodo.T(ctx) }</p>
 			}
 		</section>
 	}
 }
 
-func shipBoxTitle(back bool) string {
+func shipBoxTitle(ctx context.Context, back bool) string {
 	if back {
-		return "Cambios que se retiran"
+		return textos.EntregaBCambiosRetiran.T(ctx)
 	}
-	return "Cambios"
+	return textos.EntregaBCambios.T(ctx)
 }

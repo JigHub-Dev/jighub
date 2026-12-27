@@ -1,10 +1,14 @@
 package onboarding
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"sort"
 	"strings"
+
+	"jighub/internal/idioma"
+	"jighub/internal/textos"
 )
 
 // Names son los nombres de un proyecto nuevo: de cada uno salen cosas distintas.
@@ -35,18 +39,37 @@ const TemplateEmpty = "vacio"
 
 // Templates son las opciones del formulario «Nuevo proyecto», en orden. «Vacío» va primero y es la elegida por omisión.
 var Templates = []Template{
-	{ID: TemplateEmpty, Label: "Vacío", Summary: "Sin código. El jig.toml queda con los comandos comentados para que pongas los tuyos.", Lang: LangOther},
-	{ID: "go", Label: "Go", Summary: "Módulo con un main.go y su prueba.", Lang: LangGo, Tool: "go",
+	{ID: TemplateEmpty, Label: textos.EntregaFPlantillaVaciaNombre.En(idioma.ES), Summary: textos.EntregaFPlantillaVacia.En(idioma.ES), Lang: LangOther},
+	{ID: "go", Label: "Go", Summary: textos.EntregaFPlantillaGo.En(idioma.ES), Lang: LangGo, Tool: "go",
 		dev: func(Names) []string { return []string{"go run .", "go test ./..."} }, files: goFiles},
-	{ID: "rust", Label: "Rust", Summary: "Paquete de cargo con un binario y su prueba.", Lang: LangRust, Tool: "cargo",
+	{ID: "rust", Label: "Rust", Summary: textos.EntregaFPlantillaRust.En(idioma.ES), Lang: LangRust, Tool: "cargo",
 		dev: func(Names) []string { return []string{"cargo run", "cargo test"} }, files: rustFiles},
-	{ID: "node", Label: "Node.js", Summary: "Paquete ESM sin dependencias; las pruebas usan node --test.", Lang: LangNode, Tool: "node",
+	{ID: "node", Label: "Node.js", Summary: textos.EntregaFPlantillaNode.En(idioma.ES), Lang: LangNode, Tool: "node",
 		dev: func(Names) []string { return []string{"npm test", "node src/index.js"} }, files: nodeFiles},
-	{ID: "python", Label: "Python", Summary: "Paquete con pyproject.toml; las pruebas usan unittest, sin dependencias.", Lang: LangPython, Tool: "python3",
+	{ID: "python", Label: "Python", Summary: textos.EntregaFPlantillaPython.En(idioma.ES), Lang: LangPython, Tool: "python3",
 		test: "python3 -m unittest discover -t .", files: pythonFiles,
 		dev: func(n Names) []string {
 			return []string{"python3 -m " + PyPackage(n.Slug), "python3 -m unittest discover -t ."}
 		}},
+}
+
+var templateSummaries = map[string]idioma.Texto{TemplateEmpty: textos.EntregaFPlantillaVacia, "go": textos.EntregaFPlantillaGo,
+	"rust": textos.EntregaFPlantillaRust, "node": textos.EntregaFPlantillaNode, "python": textos.EntregaFPlantillaPython}
+
+// LabelIn es el nombre de la plantilla en el idioma de ctx: solo el de la vacía es una palabra que se traduce.
+func (t Template) LabelIn(ctx context.Context) string {
+	if t.ID == TemplateEmpty {
+		return textos.EntregaFPlantillaVaciaNombre.T(ctx)
+	}
+	return t.Label
+}
+
+// SummaryIn es la explicación de la plantilla en el idioma de ctx.
+func (t Template) SummaryIn(ctx context.Context) string {
+	if said, ok := templateSummaries[t.ID]; ok {
+		return said.T(ctx)
+	}
+	return t.Summary
 }
 
 // LanguageIDs son los lenguajes con los que puede nacer un proyecto.
@@ -239,8 +262,9 @@ import "testing"
 
 func TestSaludo(t *testing.T) {
 	if got, want := Saludo("jig"), "Hola, jig"; got != want {
-		t.Errorf("Saludo = %q, se esperaba %q", got, want)
-	}
+` +
+			"\t\tt.Errorf(\"Saludo = %q, se esperaba %q\", got, want)\n" + // idioma: no (código de la plantilla)
+			`	}
 }
 `,
 	}
@@ -266,8 +290,9 @@ mod pruebas {
     use super::*;
 
     #[test]
-    fn saluda_por_su_nombre() {
-        assert_eq!(saludo("jig"), "Hola, jig");
+` +
+			"    fn saluda_por_su_nombre() {\n" + // idioma: no (código de la plantilla)
+			`        assert_eq!(saludo("jig"), "Hola, jig");
     }
 }
 `,
@@ -297,8 +322,9 @@ import { test } from "node:test";
 
 import { saludo } from "./index.js";
 
-test("saluda por su nombre", () => {
-  assert.equal(saludo("jig"), "Hola, jig");
+` +
+			"test(\"saluda por su nombre\", () => {\n" + // idioma: no (código de la plantilla)
+			`  assert.equal(saludo("jig"), "Hola, jig");
 });
 `,
 	}
@@ -311,8 +337,9 @@ func pythonFiles(n Names) map[string]string {
 		pkg + "/__init__.py": "from .nucleo import saludo\n\n__all__ = [\"saludo\"]\n",
 		pkg + "/__main__.py": "from . import saludo\n\nprint(saludo(\"mundo\"))\n",
 		pkg + "/nucleo.py": `def saludo(nombre: str) -> str:
-    """Lo que imprime el programa; tests/test_nucleo.py lo comprueba."""
-    return f"Hola, {nombre}"
+` +
+			"    \"\"\"Lo que imprime el programa; tests/test_nucleo.py lo comprueba.\"\"\"\n" + // idioma: no (código de la plantilla)
+			`    return f"Hola, {nombre}"
 `,
 		"tests/__init__.py": "",
 		"tests/test_nucleo.py": `import unittest

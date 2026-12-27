@@ -4,18 +4,19 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"errors"
 	"strconv"
 	"strings"
 
 	"github.com/google/uuid"
 
 	"jighub/internal/conv"
+	"jighub/internal/idioma"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // ErrBadPath es una ruta vacía o desmesurada: no puede ser un archivo del cambio.
-var ErrBadPath = errors.New("esa ruta no es un archivo del cambio")
+var ErrBadPath = idioma.NuevoError(textos.ProyectoBaseBRutaNoEsDelCambio)
 
 // FileDiff es lo que identifica el diff de un archivo para el hash: nada más que el contenido que la persona ve.
 type FileDiff struct {

@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"jighub/internal/listo"
+	"jighub/internal/textos"
 	"jighub/internal/web/ui"
 )
 
@@ -13,14 +14,14 @@ templ SwarmReadyPage(vm SwarmReadyVM) {
 		<div class="pagina">
 			<header class="pagina-cab">
 				<div>
-					<h1>¿Listo para esta noche?</h1>
-					<p>{ vm.R.Summary() }</p>
+					<h1>{ textos.OrgDReadyTitle.T(ctx) }</h1>
+					<p>{ vm.R.SummaryIn(ctx) }</p>
 				</div>
 			</header>
 			<p class="mut">
-				Se miran las próximas { strconv.Itoa(vm.R.Hours) } horas. Cambiar:
+				{ textos.OrgDReadyLooking.T(ctx, vm.R.Hours) }
 				for _, h := range readyHours {
-					<a href={ templ.SafeURL(vm.Base + "?horas=" + strconv.Itoa(h)) }>{ readyHoursLabel(h) }</a>
+					<a href={ templ.SafeURL(vm.Base + "?horas=" + strconv.Itoa(h)) }>{ readyHoursLabel(ctx, h) }</a>
 					{ " " }
 				}
 			</p>
@@ -28,22 +29,22 @@ templ SwarmReadyPage(vm SwarmReadyVM) {
 				<p role="alert">{ vm.Error }</p>
 			}
 			if len(vm.R.Missing) > 0 {
-				<p class="mut">No pudimos leer { strings.Join(vm.R.Missing, ", ") }: aquí puede faltar algo.</p>
+				<p class="mut">{ textos.OrgDReadyUnread.T(ctx, strings.Join(vm.R.MissingIn(ctx), ", ")) }</p>
 			}
 			if stops := readyOf(vm.R, listo.Stops); len(stops) > 0 {
-				@readyPanel(vistaTitle("Lo va a parar", len(stops)), stops)
+				@readyPanel(vistaTitle(textos.OrgDReadyWillStop.T(ctx), len(stops)), stops)
 			}
 			if watch := readyOf(vm.R, listo.Watch); len(watch) > 0 {
-				@readyPanel(vistaTitle("Conviene mirar", len(watch)), watch)
+				@readyPanel(vistaTitle(textos.OrgDReadyWorthALook.T(ctx), len(watch)), watch)
 			}
 			<p class="mut">
-				Aquí no se arregla nada solo.
+				{ textos.OrgDReadyNoFix.T(ctx) }
 				if vm.R.AgentsSkipped {
-					Los agentes no se han mirado: eso lo ve la persona que responde por ellos.
+					{ textos.OrgDReadyNoAgents.T(ctx) }
 				} else {
-					De los agentes solo se miran los tuyos ({ strconv.Itoa(vm.R.Agents) } con rol en este proyecto).
+					{ textos.OrgDReadyYourAgents.T(ctx, vm.R.Agents) }
 				}
-				<a href="/ayuda/orquestar-un-enjambre#antes-de-irte-a-dormir">Qué se comprueba</a>.
+				<a href="/ayuda/orquestar-un-enjambre#antes-de-irte-a-dormir">{ textos.OrgDReadyWhat.T(ctx) }</a>.
 			</p>
 		</div>
 	}
@@ -56,9 +57,9 @@ templ readyPanel(title string, items []listo.Item) {
 				<li>
 					<div class="agente-fila">
 						if i.Level == listo.Stops {
-							@ui.PillIcon("peligro", "octagon-alert", "Lo para")
+							@ui.PillIcon("peligro", "octagon-alert", textos.OrgDReadyStops.T(ctx))
 						} else {
-							@ui.PillIcon("aviso", "triangle-alert", "Mirar")
+							@ui.PillIcon("aviso", "triangle-alert", textos.OrgDReadyCheck.T(ctx))
 						}
 						if i.Agent != "" {
 							@ui.Agent(i.Agent)
@@ -66,12 +67,12 @@ templ readyPanel(title string, items []listo.Item) {
 					</div>
 					<p class="sub-hecho">
 						if i.Path != "" {
-							<a href={ templ.SafeURL(i.Path) }>{ i.Title }</a>
+							<a href={ templ.SafeURL(i.Path) }>{ i.TitleIn(ctx) }</a>
 						} else {
-							<span>{ i.Title }</span>
+							<span>{ i.TitleIn(ctx) }</span>
 						}
 					</p>
-					<p class="mut">{ i.Fix }</p>
+					<p class="mut">{ i.FixIn(ctx) }</p>
 				</li>
 			}
 		</ul>

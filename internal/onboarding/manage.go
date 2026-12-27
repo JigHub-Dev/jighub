@@ -18,11 +18,13 @@ import (
 	"jighub/internal/authz"
 	"jighub/internal/codesearch"
 	"jighub/internal/hechos"
+	"jighub/internal/idioma"
 	"jighub/internal/jigd"
 	"jighub/internal/purgados"
 	"jighub/internal/reservas"
 	"jighub/internal/rls"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // ---- archivar y borrar ----
@@ -34,19 +36,19 @@ func (s *Service) Archive(ctx context.Context, c accounts.Caller, p store.Projec
 		return p, s.denied(ctx, c, p, authz.ProjectArchive)
 	}
 	var out store.Project
-	act, msg := ActProjectArchive, "El proyecto ya está archivado."
+	act, msg := ActProjectArchive, textos.EntregaFYaArchivado
 	err := s.tx(ctx, &p.OrgID, func(q *store.Queries) (err error) {
 		by := c.Actor.ID
 		if archive {
 			out, err = q.ArchiveProject(ctx, store.ArchiveProjectParams{ID: p.ID, ArchivedBy: &by})
 		} else {
-			act, msg = ActProjectRestore, "El proyecto no está archivado."
+			act, msg = ActProjectRestore, textos.EntregaFNoArchivado
 			if out, err = q.UnarchiveProject(ctx, p.ID); err == nil {
 				err = q.ResetProposalStaleNotices(ctx, p.ID)
 			}
 		}
 		if errors.Is(err, pgx.ErrNoRows) {
-			return conflict("%s", msg)
+			return textos.EntregaFFijo(conflict("%s", msg.En(idioma.ES)), msg)
 		}
 		if err != nil {
 			return err
@@ -77,23 +79,23 @@ func (s *Service) Delete(ctx context.Context, c accounts.Caller, p store.Project
 		return none, s.denied(ctx, c, p, authz.ProjectDelete)
 	}
 	if strings.TrimSpace(typed) != p.Slug {
-		return none, invalid("Para borrar, escribe el nombre del proyecto exactamente: «%s».", p.Slug)
+		return none, dichoF(func(ctx context.Context) string { return textos.EntregaFBorrarEscribe.T(ctx, p.Slug) }, invalid)
 	}
 	ctx = context.WithoutCancel(ctx) // cerrar la pestaña no corta el borrado a medias
 	// Un nombre borrado y vuelto a crear en jig por fuera es otro proyecto: borrar este registro no se lo puede llevar.
 	info, err := s.JD.ProjectInfo(ctx, p.JigdProject)
 	if err != nil && !jigd.IsNotFound(err) {
 		slog.Warn("borrar proyecto: no se pudo comprobar qué hay en jig", "proyecto", p.JigdProject, "error", err)
-		return none, conflict("No se borró nada: el proyecto no contesta. Vuelve a intentarlo en unos minutos.")
+		return none, textos.EntregaFFijo(conflict("%s", textos.EntregaFNoBorradoSinRespuesta.En(idioma.ES)), textos.EntregaFNoBorradoSinRespuesta)
 	}
 	del, err := s.confirmSeen(ctx, p, info, seen)
 	if err != nil {
 		return none, err
 	}
 	if p.JigdDoubtMs != nil || !accounts.SameJigPrint(p, accounts.JigPrint{ID: info.ProjectID, CreatedMs: info.CreatedUnixMs}) {
-		return none, conflict("No se borró nada: «%s» de jig se volvió a crear por fuera de jighub. Primero hay que decidir si es el mismo proyecto o es otro.", p.JigdProject)
+		return none, dichoF(func(ctx context.Context) string { return textos.EntregaFRecreado.T(ctx, p.JigdProject) }, conflict)
 	}
-	rows, err := s.Q.ListProjectsByJigdName(rls.Maintenance(ctx, "borrar en jig afecta a toda organización que lo tenga registrado"), p.JigdProject)
+	rows, err := s.Q.ListProjectsByJigdName(rls.Maintenance(ctx, "borrar en jig afecta a toda organización que lo tenga registrado"), p.JigdProject) // idioma: no, motivo interno de RLS
 	if err != nil {
 		return none, err
 	}
@@ -115,7 +117,7 @@ func (s *Service) Delete(ctx context.Context, c accounts.Caller, p store.Project
 	// En jig es un solo proyecto aunque lo tengan registrado varias organizaciones: hace falta ser dueño de todas.
 	for org := range ours {
 		if org != p.OrgID && !s.Authz.Can(rls.WithOrg(ctx, org), c.Actor, authz.OrgSettings, authz.OrgRes(org)) {
-			return none, conflict("Otra organización también tiene registrado «%s» de jig: solo puede borrarlo quien sea dueño de las dos.", p.JigdProject)
+			return none, dichoF(func(ctx context.Context) string { return textos.EntregaFOtraOrgRegistrado.T(ctx, p.JigdProject) }, conflict)
 		}
 	}
 	// El id confirmado se anota antes de borrar: si jig borra y jighub no llega a terminar, jig ya no lo da y la pantalla no
@@ -125,7 +127,9 @@ func (s *Service) Delete(ctx context.Context, c accounts.Caller, p store.Project
 			return q.SetProjectJigdCreated(rls.WithOrg(ctx, row.OrgID), store.SetProjectJigdCreatedParams{ID: row.ID, CreatedMs: info.CreatedUnixMs, ProjectID: info.ProjectID})
 		})
 		if err != nil {
-			return none, fmt.Errorf("no se borró «%s»: no se pudo anotar qué proyecto de jig es: %w", p.JigdProject, err)
+			return none, textos.EntregaFCon(fmt.Errorf("%s%w", textos.EntregaFNoBorradoAnotarProyecto.T(textos.EntregaAES(), p.JigdProject), err), func(ctx context.Context) string {
+				return textos.EntregaFNoBorradoAnotarProyecto.T(ctx, p.JigdProject) + idioma.Mensaje(ctx, err)
+			})
 		}
 	}
 	// Quién pagará la copia se anota antes de borrar: después ya no habría forma segura de saberlo. El `id` de la petición sale de
@@ -135,7 +139,9 @@ func (s *Service) Delete(ctx context.Context, c accounts.Caller, p store.Project
 	var fresh bool
 	if s.Space != nil {
 		if note, fresh, err = s.Space.ExpectCopy(ctx, p); err != nil {
-			return none, fmt.Errorf("no se borró «%s»: no se pudo anotar quién pagará su copia: %w", p.JigdProject, err)
+			return none, textos.EntregaFCon(fmt.Errorf("%s%w", textos.EntregaFNoBorradoAnotarCopia.T(textos.EntregaAES(), p.JigdProject), err), func(ctx context.Context) string {
+				return textos.EntregaFNoBorradoAnotarCopia.T(ctx, p.JigdProject) + idioma.Mensaje(ctx, err)
+			})
 		}
 		jctx = jigd.WithRequestID(jctx, "borrar-"+note.ID.String())
 	}
@@ -163,7 +169,9 @@ func (s *Service) Delete(ctx context.Context, c accounts.Caller, p store.Project
 			err = s.Space.ConfirmCopy(ctx, note, *res.Backup.Bytes, res.Backup.ExpiresMs)
 		}
 		if err != nil { // jighub conserva el proyecto, y su nombre, hasta que quede anotada
-			return res, fmt.Errorf("jig ya borró «%s» pero jighub no pudo anotar su copia; repite el borrado: %w", p.JigdProject, err)
+			return res, textos.EntregaFCon(fmt.Errorf("%s%w", textos.EntregaFBorradoSinCopia.T(textos.EntregaAES(), p.JigdProject), err), func(ctx context.Context) string {
+				return textos.EntregaFBorradoSinCopia.T(ctx, p.JigdProject) + idioma.Mensaje(ctx, err)
+			})
 		}
 	}
 	slog.Warn("proyecto borrado en jig", "proyecto", p.JigdProject, "respaldo", res.Backup.String(), "avisos", res.Warnings, "por", c.Actor.Handle)
@@ -198,7 +206,9 @@ func (s *Service) Delete(ctx context.Context, c accounts.Caller, p store.Project
 			return s.Purged.Record(ctx, q, listed...)
 		})
 		if err != nil {
-			return res, fmt.Errorf("jig ya borró «%s» (respaldo en %s) pero jighub no pudo quitarlo; repite el borrado: %w", p.JigdProject, res.Backup, err)
+			return res, textos.EntregaFCon(fmt.Errorf("%s%w", textos.EntregaFBorradoSinQuitar.T(textos.EntregaAES(), p.JigdProject, res.Backup.String()), err), func(ctx context.Context) string {
+				return textos.EntregaFBorradoSinQuitar.T(ctx, p.JigdProject, res.Backup.String()) + idioma.Mensaje(ctx, err)
+			})
 		}
 	}
 	if s.RemoveFiles != nil {
@@ -217,18 +227,20 @@ func deleteRefused(p store.Project, err error) error {
 	case jigd.DeleteRefusal(err) == "project_mismatch":
 		return anotherByThatName(p)
 	case len(folders) > 0:
-		return conflict("No se borró nada: hay gente o agentes trabajando en «%s» (%s). Espera a que terminen y vuelve a intentarlo. Si al liberar una carpeta dice que no cabe, quita antes de ella los archivos nuevos.", p.Slug, strings.Join(folders, ", "))
+		return dichoF(func(ctx context.Context) string {
+			return textos.EntregaFNoBorradoGente.T(ctx, p.Slug, strings.Join(folders, ", "))
+		}, conflict)
 	case jigd.IsBusy(err):
-		return conflict("No se borró nada: «%s» está ocupado probando u ordenando sus cambios. Vuelve a intentarlo en unos minutos.", p.Slug)
+		return dichoF(func(ctx context.Context) string { return textos.EntregaFNoBorradoOcupado.T(ctx, p.Slug) }, conflict)
 	case errors.Is(err, jigd.ErrUnavailable):
-		return conflict("El proyecto no contestó y no sabemos si llegó a borrarse. Vuelve a intentarlo: si ya estaba borrado, desaparecerá de la lista.")
+		return textos.EntregaFFijo(conflict("%s", textos.EntregaFNoSabemosSiBorro.En(idioma.ES)), textos.EntregaFNoSabemosSiBorro)
 	case errors.As(err, &je) && je.Code == "Forbidden":
 		slog.Error("borrar proyecto: jigd no deja a jighub borrar; el emisor necesita el alcance admin del proyecto", "proyecto", p.Slug, "error", err)
-		return conflict("No se borró nada: esta instalación no tiene permiso para borrar proyectos. Avisa a quien la administra.")
+		return textos.EntregaFFijo(conflict("%s", textos.EntregaFSinPermisoBorrar.En(idioma.ES)), textos.EntregaFSinPermisoBorrar)
 	case errors.As(err, &je):
-		return conflict("No se borró nada. %s", jigd.Plain(err))
+		return dichoF(func(ctx context.Context) string { return textos.EntregaFNoBorradoNada.T(ctx) + jigd.PlainIn(ctx, err) }, conflict)
 	}
-	return fmt.Errorf("no se pudo borrar en jig: %w", err)
+	return fmt.Errorf("no se pudo borrar en jig: %w", err) // idioma: no, error interno
 }
 
 // confirmSeen dice si la confirmación todavía vale para p: lo que el dueño vio (`seen`) es el proyecto que hoy tiene el nombre,
@@ -239,10 +251,10 @@ func (s *Service) confirmSeen(ctx context.Context, p store.Project, info jigd.In
 	}
 	del, err := s.JD.ExpectProject(ctx, seen)
 	if errors.Is(err, jigd.ErrNoExpectedID) {
-		return ctx, conflict("No se borró nada: la confirmación no dice qué proyecto viste. Vuelve a abrir esta página y confirma otra vez.")
+		return ctx, textos.EntregaFFijo(conflict("%s", textos.EntregaFNoBorradoSinVisto.En(idioma.ES)), textos.EntregaFNoBorradoSinVisto)
 	} else if err != nil {
 		slog.Warn("borrar proyecto: no se pudo preguntar qué comprueba jig", "proyecto", p.JigdProject, "error", err)
-		return ctx, conflict("No se borró nada: el proyecto no contesta. Vuelve a intentarlo en unos minutos.")
+		return ctx, textos.EntregaFFijo(conflict("%s", textos.EntregaFNoBorradoSinRespuesta.En(idioma.ES)), textos.EntregaFNoBorradoSinRespuesta)
 	}
 	return del, nil
 }
@@ -253,20 +265,20 @@ func (s *Service) CheckSeen(ctx context.Context, p store.Project, seen string) e
 	info, err := s.JD.ProjectInfo(ctx, p.JigdProject)
 	if err != nil && !jigd.IsNotFound(err) {
 		slog.Warn("borrar proyecto: no se pudo comprobar qué hay en jig", "proyecto", p.JigdProject, "error", err)
-		return conflict("No se borró nada: el proyecto no contesta. Vuelve a intentarlo en unos minutos.")
+		return textos.EntregaFFijo(conflict("%s", textos.EntregaFNoBorradoSinRespuesta.En(idioma.ES)), textos.EntregaFNoBorradoSinRespuesta)
 	}
 	_, err = s.confirmSeen(ctx, p, info, seen)
 	return err
 }
 
 func anotherByThatName(p store.Project) error {
-	return conflict("No se borró nada: en jig hay ahora otro proyecto con el nombre «%s», no el que viste al confirmar.", p.JigdProject)
+	return dichoF(func(ctx context.Context) string { return textos.EntregaFOtroConEseNombre.T(ctx, p.JigdProject) }, conflict)
 }
 
 func (s *Service) denied(ctx context.Context, c accounts.Caller, p store.Project, act authz.Action) error {
 	_ = audit.Record(ctx, s.Q, audit.Event{OrgID: &p.OrgID, Action: audit.AccessDenied, ResourceKind: "project", ResourceID: p.Slug, Result: audit.Denied, IP: c.IP,
-		Detail: map[string]any{"acción": string(act)}}.By(c.Actor))
-	return forbidden("Solo quien es dueño del proyecto puede hacer eso, y tiene que ser una persona.")
+		Detail: map[string]any{"acción": string(act)}}.By(c.Actor)) // idioma: no (clave de auditoría)
+	return textos.EntregaFFijo(forbidden(textos.EntregaFSoloDueno.En(idioma.ES)), textos.EntregaFSoloDueno)
 }
 
 // Sweep limpia lo que un corte dejó en la carpeta de trabajo y deshace las altas desde plantilla que no terminaron. Lo corre la

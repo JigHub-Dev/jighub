@@ -1,6 +1,7 @@
 package web
 
 import (
+	"context"
 	"errors"
 	"log/slog"
 	"net/http"
@@ -14,10 +15,12 @@ import (
 	"jighub/internal/audit"
 	"jighub/internal/auth"
 	"jighub/internal/authz"
+	"jighub/internal/idioma"
 	"jighub/internal/obs"
 	"jighub/internal/social"
 	"jighub/internal/sso"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 	"jighub/internal/web/vistas/vcuentas"
 )
@@ -45,9 +48,9 @@ func init() {
 		g.HandleFunc("POST /orgs/{org}/seguridad/sso/saml/certificado/descartar", s.acct(s.fresh(s.samlKeyDiscard)))
 	})
 	for k, v := range map[string]string{
-		audit.SSOSAMLKeyPrepared:  "Preparó un certificado nuevo del SP de SAML",
-		audit.SSOSAMLKeyActivated: "Activó el certificado nuevo del SP de SAML",
-		audit.SSOSAMLKeyDiscarded: "Descartó el certificado nuevo del SP de SAML",
+		audit.SSOSAMLKeyPrepared:  textos.CuentasEmpresaSAMLAuditPreparo.En(idioma.ES),
+		audit.SSOSAMLKeyActivated: textos.CuentasEmpresaSAMLAuditActivo.En(idioma.ES),
+		audit.SSOSAMLKeyDiscarded: textos.CuentasEmpresaSAMLAuditDescarto.En(idioma.ES),
 	} {
 		vbase.AuditLabels[k] = v
 	}
@@ -79,6 +82,22 @@ func isSAMLForm(path string) bool {
 		segs = segs[:5]
 	}
 	return len(segs) == 5 && segs[0] == "orgs" && segs[2] == "seguridad" && segs[3] == "sso" && segs[4] == "saml"
+}
+
+// samlWhy es un motivo de rechazo que redactamos para la persona. Error() da el español, que es lo que guarda la auditoría;
+// auth.Mensaje da el de quien mira, y errors.As lo sigue encontrando como errString.
+type samlWhy func(context.Context) string
+
+func (f samlWhy) Mensaje(ctx context.Context) string { return f(ctx) }
+
+func (f samlWhy) Error() string { return f(idioma.Con(context.Background(), string(idioma.ES))) }
+
+func (f samlWhy) As(target any) bool {
+	p, ok := target.(*errString)
+	if ok {
+		*p = errString(f.Error())
+	}
+	return ok
 }
 
 // ---- modelo de la pantalla ----
@@ -152,12 +171,12 @@ func (s *Server) samlMetadata(w http.ResponseWriter, r *http.Request) {
 	}
 	cfg, err := s.accounts.SAMLConfig(conn, org.SsoRef)
 	if err != nil {
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos armar los metadatos", err.Error())
+		s.fail(w, r, http.StatusInternalServerError, textos.CuentasEmpresaSAMLNoMetadatos.T(r.Context()), auth.Mensaje(r.Context(), err))
 		return
 	}
 	body, err := sso.SPMetadataXML(cfg, time.Now())
 	if err != nil {
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos armar los metadatos", err.Error())
+		s.fail(w, r, http.StatusInternalServerError, textos.CuentasEmpresaSAMLNoMetadatos.T(r.Context()), auth.Mensaje(r.Context(), err))
 		return
 	}
 	w.Header().Set("Content-Type", "application/samlmetadata+xml; charset=utf-8")
@@ -208,7 +227,7 @@ func (s *Server) samlBegin(w http.ResponseWriter, r *http.Request, org store.Org
 	st := social.NewState()
 	ar, err := sso.BuildSAMLRequest(cfg, st.State)
 	if err != nil {
-		s.ssoFailed(w, r, org, conn, "/entrar", err, "petición")
+		s.ssoFailed(w, r, org, conn, "/entrar", err, "petición") // idioma: no
 		return
 	}
 	// State es el RelayState que el proveedor devuelve; Nonce guarda el ID de la petición, que la respuesta tiene que contestar.
@@ -219,11 +238,11 @@ func (s *Server) samlBegin(w http.ResponseWriter, r *http.Request, org store.Org
 	d.Clicked = r.Method == http.MethodPost
 	id, err := s.auth.BeginOAuth(ctx, d)
 	if err != nil {
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos empezar la entrada", err.Error())
+		s.fail(w, r, http.StatusInternalServerError, textos.CuentasEmpresaSAMLNoEntrada.T(r.Context()), auth.Mensaje(r.Context(), err))
 		return
 	}
 	s.auth.SetCookie(w, auth.CeremonyCookie, id.String(), 10*time.Minute)
-	s.sendOut(w, r, ar.URL, "Te llevamos a tu proveedor de identidad")
+	s.sendOut(w, r, ar.URL, textos.CuentasEmpresaSAMLLlevamos.T(r.Context()))
 }
 
 // crossSite dice si la petición viene de otro sitio (Sec-Fetch-Site) o, sin ese encabezado, de otro origen.
@@ -260,7 +279,7 @@ func (s *Server) samlACS(w http.ResponseWriter, r *http.Request) {
 		action := "/sso/" + ref + "/saml/acs"
 		// La página se envía sola: su formulario solo puede ir a esta dirección, no a cualquiera de jighub.
 		w.Header().Set("Content-Security-Policy", contentPolicy(templ.GetNonce(r.Context()), s.origin+action))
-		s.render(w, r, http.StatusOK, vcuentas.SamlBouncePage(vcuentas.SAMLBounceVM{AuthPage: vbase.AuthPage{Title: "Terminando de entrar", Origin: s.origin}, Action: action, Response: response, RelayState: relay}))
+		s.render(w, r, http.StatusOK, vcuentas.SamlBouncePage(vcuentas.SAMLBounceVM{AuthPage: vbase.AuthPage{Title: textos.CuentasEmpresaSAMLTerminando.T(r.Context()), Origin: s.origin}, Action: action, Response: response, RelayState: relay}))
 		return
 	}
 
@@ -295,7 +314,7 @@ func (s *Server) samlACS(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if formErr != nil {
-		reject(back, errString("la respuesta del proveedor es demasiado grande o no se entiende"), "formulario")
+		reject(back, samlWhy(textos.CuentasEmpresaSAMLRespGrande.T), "formulario")
 		return
 	}
 
@@ -312,7 +331,7 @@ func (s *Server) samlACS(w http.ResponseWriter, r *http.Request) {
 			}
 			return
 		case d.Provider != auth.SSOProvider(conn.ID) || d.State == "" || d.Nonce == "" || relay != d.State:
-			reject(back, errString("la respuesta no corresponde a tu petición (RelayState); empieza de nuevo"), "relay")
+			reject(back, samlWhy(textos.CuentasEmpresaSAMLRelay.T), "relay")
 			return
 		}
 		want = d.Nonce
@@ -327,7 +346,7 @@ func (s *Server) samlACS(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if d.LinkUser != nil && (!logged || cu.ID != *d.LinkUser) {
-		reject("/entrar", errString("la entrada empezó con otra cuenta: vuelve a empezar"), "cuenta")
+		reject("/entrar", samlWhy(textos.CuentasEmpresaSAMLOtraCuenta.T), "cuenta")
 		return
 	}
 	cfg, err := s.accounts.SAMLConfig(conn, org.SsoRef)
@@ -340,7 +359,7 @@ func (s *Server) samlACS(w http.ResponseWriter, r *http.Request) {
 		if d.SSOTest { // quien prueba es dueño: el motivo le sirve para arreglar la configuración
 			if rj, isRj := err.(*sso.SAMLRejection); isRj {
 				slog.WarnContext(ctx, "sso: la respuesta SAML de prueba no es válida", "org", org.Slug, "error", rj) // con el detalle técnico
-				reject(back, errString("la prueba llegó al proveedor pero su respuesta no es válida: "+rj.Reason), "respuesta")
+				reject(back, samlWhy(func(ctx context.Context) string { return textos.CuentasEmpresaSAMLPruebaNoValida.T(ctx, rj.Reason) }), "respuesta")
 				return
 			}
 		}
@@ -366,10 +385,10 @@ func (s *Server) samlForm(w http.ResponseWriter, r *http.Request) bool {
 		var big *http.MaxBytesError
 		if errors.As(err, &big) {
 			obs.CountBodyTooLarge()
-			s.fail(w, r, http.StatusRequestEntityTooLarge, "El formulario es demasiado grande", "Los metadatos pegados no pueden pasar de 512 KiB.")
+			s.fail(w, r, http.StatusRequestEntityTooLarge, textos.CuentasEmpresaSAMLFormGrande.T(r.Context()), textos.CuentasEmpresaSAMLMetaGrande.T(r.Context()))
 			return false
 		}
-		s.fail(w, r, http.StatusBadRequest, "No entendimos ese formulario", "Recarga la página e inténtalo otra vez.")
+		s.fail(w, r, http.StatusBadRequest, textos.CuentasEmpresaSAMLFormNo.T(r.Context()), textos.CuentasEmpresaSAMLRecarga.T(r.Context()))
 		return false
 	}
 	return true
@@ -427,10 +446,10 @@ func (s *Server) samlSave(w http.ResponseWriter, r *http.Request, u store.User, 
 	in := samlInput(r)
 	conn, err := s.accounts.SaveSAMLConnection(r.Context(), c, org, in)
 	if accounts.KindOf(err) == accounts.KindInvalid { // un dato mal escrito: el formulario vuelve con lo escrito y el motivo
-		s.samlRender(w, r, u, c, org, in, func(vm *vcuentas.SSOSettingsVM) { vm.FormErr = err.Error() })
+		s.samlRender(w, r, u, c, org, in, func(vm *vcuentas.SSOSettingsVM) { vm.FormErr = auth.Mensaje(r.Context(), err) })
 		return
 	}
-	s.finish(w, r, vcuentas.SsoBase(org), err, ssoSavedMessage(conn))
+	s.finish(w, r, vcuentas.SsoBase(org), err, ssoSavedMessage(r.Context(), conn))
 }
 
 // samlProbe lee los datos del proveedor (metadatos o campos) y enseña lo que entendió, sin guardar nada.
@@ -443,9 +462,9 @@ func (s *Server) samlProbe(w http.ResponseWriter, r *http.Request, u store.User,
 	probe, err := s.accounts.ProbeSAML(r.Context(), c, org, in)
 	s.samlRender(w, r, u, c, org, in, func(vm *vcuentas.SSOSettingsVM) {
 		if err != nil {
-			vm.ProbeErr = err.Error()
+			vm.ProbeErr = auth.Mensaje(r.Context(), err)
 			if !isUserFacing(err) {
-				vm.ProbeErr = "No pudimos leer los datos del proveedor."
+				vm.ProbeErr = textos.CuentasEmpresaSAMLNoLeidos.T(r.Context())
 			}
 			return
 		}
@@ -473,7 +492,7 @@ func (s *Server) samlKeyPrepare(w http.ResponseWriter, r *http.Request, u store.
 		return
 	}
 	s.finish(w, r, vcuentas.SsoBase(org), s.accounts.PrepareSAMLKey(r.Context(), c, org),
-		"Certificado nuevo preparado. Ya está en los metadatos del SP: cárgalo en tu proveedor y, cuando lo tenga, actívalo aquí.")
+		textos.CuentasEmpresaSAMLPreparado.T(r.Context()))
 }
 
 func (s *Server) samlKeyActivate(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
@@ -481,7 +500,7 @@ func (s *Server) samlKeyActivate(w http.ResponseWriter, r *http.Request, u store
 	if !ok || !s.formOrFail(w, r) {
 		return
 	}
-	s.finish(w, r, vcuentas.SsoBase(org), s.accounts.ActivateSAMLKey(r.Context(), c, org), "El certificado nuevo ya es el actual. Haz una entrada de prueba para comprobarlo.")
+	s.finish(w, r, vcuentas.SsoBase(org), s.accounts.ActivateSAMLKey(r.Context(), c, org), textos.CuentasEmpresaSAMLActivado.T(r.Context()))
 }
 
 func (s *Server) samlKeyDiscard(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
@@ -489,7 +508,7 @@ func (s *Server) samlKeyDiscard(w http.ResponseWriter, r *http.Request, u store.
 	if !ok || !s.formOrFail(w, r) {
 		return
 	}
-	s.finish(w, r, vcuentas.SsoBase(org), s.accounts.DiscardSAMLKey(r.Context(), c, org), "Certificado nuevo descartado.")
+	s.finish(w, r, vcuentas.SsoBase(org), s.accounts.DiscardSAMLKey(r.Context(), c, org), textos.CuentasEmpresaSAMLDescartado.T(r.Context()))
 }
 
 // ---- ayudas de las plantillas ----
@@ -498,5 +517,5 @@ func (s *Server) samlKeyDiscard(w http.ResponseWriter, r *http.Request, u store.
 
 func certRow(c sso.IDPCert) vcuentas.SamlCertRow {
 	cv := certView(c.B64, c.NotAfter)
-	return vcuentas.SamlCertRow{Subject: c.Subject, Fingerprint: c.Fingerprint, When: vcuentas.CertWhen(cv), Kind: vcuentas.CertPillKind(cv)}
+	return vcuentas.SamlCertRow{Subject: c.Subject, Fingerprint: c.Fingerprint, Cert: cv, Kind: vcuentas.CertPillKind(cv)}
 }

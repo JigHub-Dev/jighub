@@ -309,10 +309,10 @@ func walkXML(ctx context.Context, data []byte, open func(stack []string, attrs [
 		}
 		switch t := tok.(type) {
 		case xml.Directive:
-			return errors.New("no se admite DOCTYPE")
+			return errors.New("no se admite DOCTYPE") // idioma: no
 		case xml.StartElement:
 			if len(stack) >= maxXMLDepth || len(t.Name.Local) > maxXMLName {
-				return errors.New("XML demasiado anidado o con nombres desmedidos")
+				return errors.New("XML demasiado anidado o con nombres desmedidos") // idioma: no
 			}
 			stack = append(stack, t.Name.Local)
 			text.Reset()

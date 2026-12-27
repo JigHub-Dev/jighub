@@ -1,17 +1,20 @@
 package vbase
 
-import "jighub/internal/web/ui"
+import (
+	"jighub/internal/textos"
+	"jighub/internal/web/ui"
+)
 
 // statusFollow es cómo seguir los incidentes desde la página de estado; mail, si se ofrece el aviso por correo.
 templ statusFollow(mail bool) {
 	<section class="seccion" aria-labelledby="es-seguir-t">
-		<h2 id="es-seguir-t">Seguir el estado</h2>
-		<p class="mut">Los incidentes salen también en un <a href={ templ.SafeURL(StatusFeedPath) }>canal Atom</a>.</p>
+		<h2 id="es-seguir-t">{ textos.EnjambreAgentesEstadoSeguir.T(ctx) }</h2>
+		<p class="mut">{ textos.EnjambreAgentesEstadoTambienEn.T(ctx) } <a href={ templ.SafeURL(StatusFeedPath) }>{ textos.EnjambreAgentesEstadoCanalAtom.T(ctx) }</a>.</p>
 		if mail {
 			<form class="form" method="post" action={ templ.SafeURL(StatusMailPath) } hx-boost="false">
-				@ui.TextInput(ui.FieldProps{ID: "correo", Label: "Tu correo", Type: "email", Autocomplete: "email", Required: true, Hint: "Solo te escribimos cuando se publique algo de un incidente. Cada correo trae su enlace de baja, que borra la dirección."})
+				@ui.TextInput(ui.FieldProps{ID: "correo", Label: textos.EnjambreAgentesEstadoTuCorreo.T(ctx), Type: "email", Autocomplete: "email", Required: true, Hint: textos.EnjambreAgentesEstadoCorreoPista.T(ctx)})
 				<div class="form-acciones">
-					@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Avisarme por correo", Type: "submit"})
+					@ui.Button(ui.ButtonProps{Variant: "secundario", Label: textos.EnjambreAgentesEstadoAvisarme.T(ctx), Type: "submit"})
 				</div>
 			</form>
 		}
@@ -20,8 +23,8 @@ templ statusFollow(mail bool) {
 
 templ statusFollowers(n int) {
 	<section class="seccion" aria-labelledby="ea-seguir-t">
-		<h2 id="ea-seguir-t">Aviso por correo</h2>
-		<p class="mut">{ CountLabel(n, "dirección confirmada recibe", "direcciones confirmadas reciben") } cada novedad de un incidente. La lista no se enseña.</p>
+		<h2 id="ea-seguir-t">{ textos.EnjambreAgentesEstadoAvisoCorreo.T(ctx) }</h2>
+		<p class="mut">{ textos.EnjambreAgentesEstadoSuscritas.T(ctx, n) }</p>
 	</section>
 }
 
@@ -29,7 +32,7 @@ templ StatusMailNotePage(title, text string) {
 	@AuthLayout(title) {
 		<h1>{ title }</h1>
 		<p role="status">{ text }</p>
-		<p class="mut acceso-pie"><a href={ templ.SafeURL(StatusPath) }>Estado del servicio</a></p>
+		<p class="mut acceso-pie"><a href={ templ.SafeURL(StatusPath) }>{ textos.EnjambreAgentesEstadoServicio.T(ctx) }</a></p>
 	}
 }
 

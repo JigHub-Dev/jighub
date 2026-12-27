@@ -8,6 +8,7 @@ import (
 	"golang.org/x/text/unicode/norm"
 
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // El formulario de una versión nueva no enseña la versión entera. Una versión reemplaza a la anterior, así que lo que no enseña
@@ -76,8 +77,8 @@ func (s *Service) keepUnshown(ctx context.Context, p store.Project, cur Proposal
 		out = append(out, FileInput{Path: c.Path, Content: content, Delete: c.Op == "delete", Executable: c.Executable, SetMode: c.ModeOnly()})
 	}
 	if len(stale) > 0 {
-		return nil, fail("No se subió nada: el tronco cambió %s y lo que propone la versión %d ahí ya no se junta solo, así que este formulario no puede conservarlo sin pisar el tronco. Sube un parche con la propuesta entera.",
-			strings.Join(stale[:min(len(stale), 10)], ", "), cur.Rev)
+		return nil, diTexto2(textos.RevisionUnionEditorChoca,
+			strings.Join(stale[:min(len(stale), 10)], ", "), int(cur.Rev))
 	}
 	for _, old := range moved {
 		if !slices.ContainsFunc(out, func(f FileInput) bool { return norm.NFC.String(f.Path) == old }) {

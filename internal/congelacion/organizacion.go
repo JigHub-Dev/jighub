@@ -20,6 +20,7 @@ import (
 	"jighub/internal/authz"
 	"jighub/internal/rls"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // MaxOrgLive son las congelaciones de organización sin acabar que caben a la vez.
@@ -44,7 +45,7 @@ type OrgWindow struct {
 // Active dice si rige en t.
 func (w OrgWindow) Active(t time.Time) bool { return !t.Before(w.Starts) && t.Before(w.Ends) }
 
-const onlyOwners = "La congelación de toda la organización la pone y la quita un dueño: con su sesión en la web, o con un token suyo que lleve org.freeze marcado y sin recortar a proyectos."
+var onlyOwners = textos.EntregaEOrgSoloDueno
 
 // ManagesOrg dice si actor pone y quita las de la organización: un dueño, con su sesión o con un token suyo que lleve
 // org.freeze. Un token recortado a unos proyectos no congela la organización entera.
@@ -69,7 +70,7 @@ func (s *Service) orgExempt(ctx context.Context, orgID uuid.UUID, in []string) (
 			continue
 		}
 		if len(handles) == MaxExempt {
-			return nil, nil, refuse(accounts.KindInvalid, "Una ventana admite hasta %d personas que puedan saltársela.", MaxExempt)
+			return nil, nil, refuseEntregaADatos(accounts.KindInvalid, func(ctx context.Context) string { return textos.EntregaAMaxExcepciones.T(ctx, MaxExempt) })
 		}
 		u, err := q.GetUserByHandleLower(ctx, h)
 		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
@@ -89,7 +90,7 @@ func (s *Service) orgExempt(ctx context.Context, orgID uuid.UUID, in []string) (
 			if len(shown) > 40 {
 				shown = shown[:40]
 			}
-			return nil, nil, refuse(accounts.KindInvalid, "@%s no puede quedar como excepción: tiene que ser una persona de la organización.", string(shown))
+			return nil, nil, refuseEntregaADatos(accounts.KindInvalid, func(ctx context.Context) string { return textos.EntregaEExcepcionNoMiembro.T(ctx, string(shown)) })
 		}
 		ids, handles = append(ids, u.ID), append(handles, h)
 	}
@@ -99,7 +100,7 @@ func (s *Service) orgExempt(ctx context.Context, orgID uuid.UUID, in []string) (
 // CreateOrg pone la ventana en todos los proyectos sin archivar de la organización.
 func (s *Service) CreateOrg(ctx context.Context, c accounts.Caller, org store.Organization, in Input) (OrgWindow, error) {
 	if !s.ManagesOrg(ctx, c.Actor, org.ID) {
-		return OrgWindow{}, refuse(accounts.KindForbidden, onlyOwners)
+		return OrgWindow{}, refuseEntregaA(accounts.KindForbidden, onlyOwners)
 	}
 	ctx = rls.WithOrg(ctx, org.ID)
 	reason, err := cleanReason(in.Reason)
@@ -112,7 +113,7 @@ func (s *Service) CreateOrg(ctx context.Context, c accounts.Caller, org store.Or
 	}
 	trunk := strings.TrimSpace(in.Trunk)
 	if trunk != "" && trunk != Principal {
-		return OrgWindow{}, refuse(accounts.KindInvalid, "En toda la organización se congela cada proyecto entero o solo su tronco principal.")
+		return OrgWindow{}, refuseEntregaA(accounts.KindInvalid, textos.EntregaEOrgEnteroOPrincipal)
 	}
 	ids, handles, err := s.orgExempt(ctx, org.ID, in.Exempt)
 	if err != nil {
@@ -131,7 +132,7 @@ WHERE org_id = $1 AND org_freeze_org = $1 AND cancelled_at IS NULL AND ends_at >
 			return err
 		}
 		if live >= MaxOrgLive {
-			return refuse(accounts.KindConflict, "La organización ya tiene %d congelaciones sin acabar, que son el máximo. Quita alguna.", MaxOrgLive)
+			return refuseEntregaADatos(accounts.KindConflict, func(ctx context.Context) string { return textos.EntregaEOrgMaximo.T(ctx, MaxOrgLive) })
 		}
 		rows, err := tx.Query(ctx, `INSERT INTO freeze_windows (project_id, trunk, starts_at, ends_at, reason, exempt, created_by, repeat_weekly, org_freeze, org_freeze_org)
 SELECT id, $2, $3, $4, $5, $6, $7, $8, $9, $1 FROM projects WHERE org_id = $1 AND archived_at IS NULL
@@ -143,10 +144,10 @@ RETURNING project_id, id`, org.ID, w.Trunk, w.Starts, w.Ends, w.Reason, ids, c.A
 			return err
 		}
 		if len(put) == 0 {
-			return refuse(accounts.KindConflict, "La organización no tiene ningún proyecto que congelar.")
+			return refuseEntregaA(accounts.KindConflict, textos.EntregaEOrgSinProyectos)
 		}
 		return audit.Write(ctx, store.New(tx), audit.Event{OrgID: &org.ID, Action: audit.FreezeCreated, ResourceKind: "org",
-			ResourceID: org.Slug, IP: c.IP, Detail: map[string]any{"ventana": w.ID.String(), "tronco": w.Trunk, "desde": w.Starts,
+			ResourceID: org.Slug, IP: c.IP, Detail: map[string]any{"ventana": w.ID.String(), "tronco": w.Trunk, "desde": w.Starts, // idioma: no (auditoría)
 				"hasta": w.Ends, "motivo": w.Reason, "excepciones": handles, "semanal": w.Weekly, "proyectos": len(put)}}.By(c.Actor))
 	})
 	if err != nil {
@@ -193,7 +194,7 @@ ORDER BY w.org_freeze, w.starts_at`, orgID, s.Now())
 // EndOrg quita la congelación de todos los proyectos a la vez.
 func (s *Service) EndOrg(ctx context.Context, c accounts.Caller, org store.Organization, id uuid.UUID) error {
 	if !s.ManagesOrg(ctx, c.Actor, org.ID) {
-		return refuse(accounts.KindForbidden, onlyOwners)
+		return refuseEntregaA(accounts.KindForbidden, onlyOwners)
 	}
 	ctx = rls.WithOrg(ctx, org.ID)
 	now := s.Now().UTC()
@@ -219,10 +220,10 @@ RETURNING project_id, id, trunk, starts_at, ends_at, reason`,
 			return err
 		}
 		if len(out) == 0 {
-			return refuse(accounts.KindNotFound, "Esa congelación no existe, ya acabó o ya la quitaron.")
+			return refuseEntregaA(accounts.KindNotFound, textos.EntregaEOrgYaNoEsta)
 		}
 		return audit.Write(ctx, store.New(tx), audit.Event{OrgID: &org.ID, Action: audit.FreezeEnded, ResourceKind: "org",
-			ResourceID: org.Slug, IP: c.IP, Detail: map[string]any{"ventana": id.String(), "proyectos": len(out)}}.By(c.Actor))
+			ResourceID: org.Slug, IP: c.IP, Detail: map[string]any{"ventana": id.String(), "proyectos": len(out)}}.By(c.Actor)) // idioma: no (auditoría)
 	})
 	if err != nil {
 		return err
@@ -242,7 +243,7 @@ RETURNING project_id, id, trunk, starts_at, ends_at, reason`,
 // CoverNew pone las congelaciones de organización vivas en los proyectos que aún no las tienen: los creados, desarchivados o
 // traspasados a ella después de ponerlas.
 func (s *Service) CoverNew(ctx context.Context) error {
-	ctx = rls.Maintenance(ctx, "cubrir los proyectos nuevos con la congelación de su organización")
+	ctx = rls.Maintenance(ctx, "cubrir los proyectos nuevos con la congelación de su organización") // idioma: no (etiqueta interna de la base)
 	_, err := s.db().Exec(ctx, `INSERT INTO freeze_windows (project_id, trunk, starts_at, ends_at, reason, exempt, created_by, repeat_weekly, org_freeze, org_freeze_org)
 SELECT p.id, w.trunk, w.starts_at, w.ends_at, w.reason, w.exempt, w.created_by, w.repeat_weekly, w.org_freeze, w.org_freeze_org
 FROM (SELECT DISTINCT ON (org_freeze) * FROM freeze_windows
@@ -253,7 +254,7 @@ WHERE NOT EXISTS (SELECT 1 FROM freeze_windows x WHERE x.org_freeze = w.org_free
                   AND (x.cancelled_at IS NOT NULL OR x.ends_at > $1))
 ON CONFLICT DO NOTHING`, s.Now().UTC())
 	if err != nil {
-		return fmt.Errorf("congelaciones de organización: %w", err)
+		return fmt.Errorf("congelaciones de organización: %w", err) // idioma: no (error interno)
 	}
 	return nil
 }

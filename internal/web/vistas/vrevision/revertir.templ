@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"jighub/internal/revert"
+	"jighub/internal/textos"
 	"jighub/internal/web/ui"
 	"jighub/internal/web/vistas/vbase"
 	"jighub/internal/web/vistas/vcodigo"
@@ -15,9 +16,9 @@ templ RevertPage(vm RevertirVM) {
 		<div class="pagina pagina-edicion pagina-angosta revertir" hx-boost="false">
 			<header class="pagina-cab">
 				<div>
-					<h1>Revertir <span class="mono">{ vbase.Txs(vm.Tx) }</span></h1>
+					<h1>{ textos.RevisionPropuestasRevertir.T(ctx) } <span class="mono">{ vbase.Txs(vm.Tx) }</span></h1>
 					if vm.Motive != "" {
-						<p>Un cambio nuevo en el tronco deshace «{ vm.Motive }». { vbase.Txs(vm.Tx) } sigue en la historia y lo que entró después se conserva.</p>
+						<p>{ textos.RevisionPropuestasDeshaceCambio.T(ctx, vm.Motive, vbase.Txs(vm.Tx)) }</p>
 					}
 				</div>
 			</header>
@@ -26,39 +27,39 @@ templ RevertPage(vm RevertirVM) {
 			}
 			if vm.Nothing != "" {
 				<p class="prop-aviso" role="status">@ui.Icon("circle-check")<span>{ vm.Nothing }</span></p>
-				<p><a class="btn" href={ templ.SafeURL(vm.CancelHref) }>Volver a { vbase.Txs(vm.Tx) }</a></p>
+				<p><a class="btn" href={ templ.SafeURL(vm.CancelHref) }>{ textos.RevisionPropuestasVolverA.T(ctx, vbase.Txs(vm.Tx)) }</a></p>
 			} else if vm.Blocked != "" {
 				<p class="prop-aviso" role="status">@ui.Icon("shield-check")<span>{ vm.Blocked }</span></p>
-				<p><a class="btn" href={ templ.SafeURL(vm.CancelHref) }>Volver a { vbase.Txs(vm.Tx) }</a></p>
+				<p><a class="btn" href={ templ.SafeURL(vm.CancelHref) }>{ textos.RevisionPropuestasVolverA.T(ctx, vbase.Txs(vm.Tx)) }</a></p>
 			} else if len(vm.Clashes) > 0 {
 				@revertClashes(vm)
 			} else {
 				if len(vm.Zones) > 0 {
 					<p class="nota-zona" role="note">
 						@ui.Icon("shield-check")
-						<span>Toca una zona protegida (<b>{ strings.Join(vm.Zones, ", ") }</b>): la reversión queda esperando la aprobación de una persona y, hasta entonces, el tronco sigue como está.</span>
+						<span>{ textos.RevisionPropuestasTocaZona.T(ctx) } (<b>{ strings.Join(vm.Zones, ", ") }</b>): { textos.RevisionPropuestasReversionEsperara.T(ctx) }</span>
 					</p>
 				}
 				<form class="ed-form" method="post" action={ templ.SafeURL(vm.Action) } data-conserva>
 					<input type="hidden" name="envio" value={ vm.Key }/>
 					@revertDeletes(vm.Deletes)
 					<div class="campo">
-						<label for="rev-motivo">Motivo de la reversión</label>
-						<input class="entrada" id="rev-motivo" type="text" name="motivo" value={ vm.Reason } aria-describedby={ "rev-motivo-ayuda " + DescribedBy(vm.Alert, "rev-alerta") } required maxlength={ strconv.Itoa(revert.MaxReason) } autocomplete="off" placeholder="Por qué se revierte, en una frase"/>
-						<p id="rev-motivo-ayuda" class="campo-ayuda">Queda en la historia del proyecto para siempre: no se puede editar ni borrar.</p>
+						<label for="rev-motivo">{ textos.RevisionPropuestasMotivoDeReversion.T(ctx) }</label>
+						<input class="entrada" id="rev-motivo" type="text" name="motivo" value={ vm.Reason } aria-describedby={ "rev-motivo-ayuda " + DescribedBy(vm.Alert, "rev-alerta") } required maxlength={ strconv.Itoa(revert.MaxReason) } autocomplete="off" placeholder={ textos.RevisionPropuestasPorQueSeRevierte.T(ctx) }/>
+						<p id="rev-motivo-ayuda" class="campo-ayuda">{ textos.RevisionPropuestasQuedaEnHistoria.T(ctx) }</p>
 					</div>
 					<div class="form-acciones">
 						<button class="btn btn-peligro" type="submit">
 							@ui.Icon("undo-2")
-							<span>Revertir { vbase.Txs(vm.Tx) }</span>
+							<span>{ textos.RevisionPropuestasRevertirNumero.T(ctx, vbase.Txs(vm.Tx)) }</span>
 						</button>
-						<a class="btn btn-fantasma" href={ templ.SafeURL(vm.CancelHref) }>Cancelar</a>
+						<a class="btn btn-fantasma" href={ templ.SafeURL(vm.CancelHref) }>{ textos.ComunCancelar.T(ctx) }</a>
 					</div>
 				</form>
 			}
 			if len(vm.Files) > 0 {
 				<section class="rev-archivos" aria-labelledby="rev-archivos-t">
-					<h2 id="rev-archivos-t">Qué se deshace <span class="tab-n">{ strconv.Itoa(len(vm.Files)) }</span></h2>
+					<h2 id="rev-archivos-t">{ textos.RevisionPropuestasQueSeDeshace.T(ctx) } <span class="tab-n">{ strconv.Itoa(len(vm.Files)) }</span></h2>
 					<ul role="list">
 						for _, f := range vm.Files {
 							<li class="caja">
@@ -69,9 +70,9 @@ templ RevertPage(vm RevertirVM) {
 											@revertirFileHead(f)
 											<span class="ed-cuenta"><span class="ed-mas">+{ strconv.Itoa(f.Added) }</span> <span class="ed-menos">−{ strconv.Itoa(f.Removed) }</span></span>
 										</summary>
-										@vbase.DiffView(f.Lines, "Cambios de "+f.Path)
+										@vbase.DiffView(f.Lines, textos.RevisionPropuestasCambiosDe.T(ctx, f.Path))
 										if f.Hidden > 0 {
-											<p class="ed-vacio">{ vbase.Plural(f.Hidden, "línea más no se muestra", "líneas más no se muestran") }.</p>
+											<p class="ed-vacio">{ textos.RevisionPropuestasLineasMas.T(ctx, f.Hidden) }.</p>
 										}
 									</details>
 								} else {
@@ -97,17 +98,17 @@ templ revertDeletes(paths []string) {
 		{{ shown, more := shownDeletes(paths) }}
 		<section class="caja rev-borra" aria-labelledby="rev-borra-t">
 			<header class="caja-cab">
-				<h2 id="rev-borra-t">Archivos que se borran <span class="tab-n">{ strconv.Itoa(len(paths)) }</span></h2>
+				<h2 id="rev-borra-t">{ textos.RevisionPropuestasArchivosQueSeBorran.T(ctx) } <span class="tab-n">{ strconv.Itoa(len(paths)) }</span></h2>
 			</header>
 			<div class="caja-cuerpo">
-				<p>Confirmar borra { vbase.Plural(len(paths), "archivo", "archivos") } del tronco. La historia los conserva.</p>
+				<p>{ textos.RevisionPropuestasConfirmarBorra.T(ctx, len(paths)) }</p>
 				<ul role="list">
 					for _, path := range shown {
 						<li class="mono">{ path }</li>
 					}
 				</ul>
 				if more > 0 {
-					<p class="mut">y { strconv.Itoa(more) } más</p>
+					<p class="mut">{ textos.RevisionPropuestasYMas.T(ctx, strconv.Itoa(more)) }</p>
 				}
 			</div>
 		</section>
@@ -133,20 +134,20 @@ templ revertirFileHead(f RevertirFile) {
 templ revertClashes(vm RevertirVM) {
 	<section class="caja rev-choque" aria-labelledby="rev-choque-t">
 		<header class="caja-cab">
-			<h2 id="rev-choque-t">Choca con cambios posteriores</h2>
+			<h2 id="rev-choque-t">{ textos.RevisionPropuestasChocaConPosteriores.T(ctx) }</h2>
 		</header>
 		<div class="caja-cuerpo">
-			<p>No se puede revertir { vbase.Txs(vm.Tx) } solo: algo que entró después tocó lo mismo. No se guardó nada.</p>
+			<p>{ textos.RevisionPropuestasNoSeRevierteSolo.T(ctx, vbase.Txs(vm.Tx)) }</p>
 			@propChoques(vm.Project, vm.Clashes)
-			<p>{ revert.NextStep }</p>
+			<p>{ textos.RevisionPropuestasRevertSiguientePaso.T(ctx) }</p>
 			<div class="form-acciones">
 				for _, tx := range vm.Later {
-					<a class="btn" href={ templ.SafeURL(vbase.TxHref(vm.Project, tx) + "/revertir") }>Revertir antes { vbase.Txs(tx) }</a>
+					<a class="btn" href={ templ.SafeURL(vbase.TxHref(vm.Project, tx) + "/revertir") }>{ textos.RevisionPropuestasRevertirAntes.T(ctx, vbase.Txs(tx)) }</a>
 				}
 				if len(vm.Later) > 0 && len(vm.Later) < revert.MaxBatch {
-					<a class="btn" href={ templ.SafeURL(RevertManyLink(vm.Project, append([]uint64{vm.Tx}, vm.Later...))) }>Revertirlos juntos</a>
+					<a class="btn" href={ templ.SafeURL(RevertManyLink(vm.Project, append([]uint64{vm.Tx}, vm.Later...))) }>{ textos.RevisionPropuestasRevertirlosJuntos.T(ctx) }</a>
 				}
-				<a class="btn btn-fantasma" href={ templ.SafeURL(vm.CancelHref) }>Volver a { vbase.Txs(vm.Tx) }</a>
+				<a class="btn btn-fantasma" href={ templ.SafeURL(vm.CancelHref) }>{ textos.RevisionPropuestasVolverA.T(ctx, vbase.Txs(vm.Tx)) }</a>
 			</div>
 		</div>
 	</section>
@@ -157,16 +158,16 @@ templ RevertPendingPage(vm RevertirPendingVM) {
 		<div class="pagina pagina-edicion pagina-angosta" hx-boost="false">
 			<header class="pagina-cab">
 				<div>
-					<h1>La reversión espera una aprobación</h1>
+					<h1>{ textos.RevisionPropuestasReversionEspera.T(ctx) }</h1>
 					<p>
-						Revertir <span class="mono">{ vbase.Txs(vm.Tx) }</span> toca una zona protegida. jig lo retuvo{ vcodigo.PendingId(vm.Approval) } y entra al tronco cuando una persona con permiso de aprobar lo apruebe. Mientras tanto el tronco sigue como estaba.
+						{ textos.RevisionPropuestasRevirtiendo.T(ctx) } <span class="mono">{ vbase.Txs(vm.Tx) }</span> { textos.RevisionPropuestasTocaZonaRetenido.T(ctx) }{ vcodigo.PendingId(vm.Approval) } { textos.RevisionPropuestasEntraCuandoApruebe.T(ctx) }
 					</p>
-					<p>Tú no puedes aprobar tu propia reversión. Si no quieres que espere, retírala en Aprobaciones.</p>
+					<p>{ textos.RevisionPropuestasNoApruebasLaTuya.T(ctx) }</p>
 				</div>
 			</header>
 			<div class="form-acciones">
-				<a class="btn btn-primario" href={ templ.SafeURL(vm.ApprovalsHref) }>Ir a Aprobaciones</a>
-				<a class="btn btn-fantasma" href={ templ.SafeURL(vm.BackHref) }>Volver a { vbase.Txs(vm.Tx) }</a>
+				<a class="btn btn-primario" href={ templ.SafeURL(vm.ApprovalsHref) }>{ textos.RevisionPropuestasIrAAprobaciones.T(ctx) }</a>
+				<a class="btn btn-fantasma" href={ templ.SafeURL(vm.BackHref) }>{ textos.RevisionPropuestasVolverA.T(ctx, vbase.Txs(vm.Tx)) }</a>
 			</div>
 		</div>
 	}

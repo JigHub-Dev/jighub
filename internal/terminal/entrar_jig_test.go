@@ -30,7 +30,7 @@ func TestEntrarDiceComoEntrarConJig(t *testing.T) {
 		"sin sesión":                  {`{"ok":false,"error":{"message":"esta máquina no ha entrado en ` + remoto + `: jig login ` + remoto + `"}}`, true},
 		"con sesión":                  {`{"ok":true,"result":{"records":[]}}`, false},
 		"otro fallo":                  {`{"ok":false,"error":{"message":"no se pudo conectar"}}`, false},
-		"sin el proyecto de la sonda": {`{"ok":false,"error":{"message":"no existe el proyecto jh-sesion en jig.ejemplo.test o tu cuenta no tiene acceso; si es nuevo, créalo antes en la web"}}`, false},
+		"sin el proyecto de la sonda": {`{"ok":false,"error":{"code":"Forbidden","details":{"reason":"access","cause":"scope"},"message":"x"}}`, false},
 	} {
 		var out, errb bytes.Buffer
 		cfg := filepath.Join(t.TempDir(), "cfg")

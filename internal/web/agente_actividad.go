@@ -12,7 +12,9 @@ import (
 
 	"jighub/internal/accounts"
 	"jighub/internal/bitacora"
+	"jighub/internal/idioma"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 	"jighub/internal/web/vistas/vrevision"
 )
@@ -54,13 +56,13 @@ func (s *Server) agentActivityView(w http.ResponseWriter, r *http.Request, u sto
 		s.notFound(w, r)
 		return
 	case errors.As(err, &bad), errors.Is(err, bitacora.ErrNoProject):
-		vm.Problem = err.Error()
+		vm.Problem = idioma.Mensaje(r.Context(), err)
 	case err != nil:
 		s.logErr(r, err)
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer la actividad", "Falló la lectura de la base de datos. Vuelve a cargar en unos segundos.")
+		s.fail(w, r, http.StatusInternalServerError, textos.RevisionAgentesActividadNoLeimos.T(r.Context()), textos.RevisionAgentesActividadFalloBase.T(r.Context()))
 		return
 	}
-	vm.Page = s.pageFor(w, r, u, "Actividad de "+handle, "ajustes", vbase.Crumb{Label: "Agente " + handle, Href: vm.Back}, vbase.Crumb{Label: "Actividad"})
+	vm.Page = s.pageFor(w, r, u, textos.RevisionAgentesActividadDe.T(r.Context(), handle), "ajustes", vbase.Crumb{Label: textos.RevisionAgentesActividadAgente.T(r.Context(), handle), Href: vm.Back}, vbase.Crumb{Label: textos.RevisionAgentesActividad.T(r.Context())})
 	noStore(w)
 	s.render(w, r, http.StatusOK, vrevision.AgentActivityPage(vm))
 }

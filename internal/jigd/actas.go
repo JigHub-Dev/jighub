@@ -47,7 +47,7 @@ func (c *Client) ActAsAllowed(ctx context.Context, project string) (bool, error)
 	if err != nil {
 		return false, err
 	}
-	const what = "Comprobar si jighub puede declarar autores (act_as)"
+	const what = "Comprobar si jighub puede declarar autores (act_as)" // idioma: no (registro)
 	var out struct {
 		DryRun bool `json:"dry_run"`
 	}
@@ -59,7 +59,7 @@ func (c *Client) ActAsAllowed(ctx context.Context, project string) (bool, error)
 	case err != nil:
 		return false, err
 	case !out.DryRun:
-		return false, errors.New("jigd no contestó como a un ensayo de `land`")
+		return false, errors.New("jigd no contestó como a un ensayo de `land`") // idioma: no (registro)
 	default:
 		c.actAs.allowed = true
 	}

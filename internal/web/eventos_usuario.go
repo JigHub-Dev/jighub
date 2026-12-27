@@ -14,23 +14,24 @@ import (
 	"jighub/internal/live"
 	"jighub/internal/notify"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // inboxBeatDefault es cada cuánto late el flujo de la bandeja y mira si hay avisos nuevos de proyectos que no escucha.
 const inboxBeatDefault = 25 * time.Second
 
-// inboxSSE es el flujo de «Para mirar»: la bandeja es de una persona y reúne varios proyectos, así que escucha el Bus de cada
+// inboxSSE es el flujo de «Avisos»: la bandeja es de una persona y reúne varios proyectos, así que escucha el Bus de cada
 // uno de los suyos (inboxProjects, los que hay al abrir el flujo) y lo junta en un solo `EventSource`. Un aviso o una mención de
 // cualquier otro proyecto se ve en el latido (inboxMark). Solo manda señales de estado (`event: estado`, tipo y @N, sin id ni
 // títulos): no hay historia que reenviar, al reconectar la página vuelve a pedir la bandeja entera.
 func (s *Server) inboxSSE(w http.ResponseWriter, r *http.Request, u store.User) {
 	if s.vivo.bus == nil {
-		http.Error(w, "la capa en vivo no está conectada", http.StatusServiceUnavailable)
+		http.Error(w, textos.EnjambreAgentesVivoSinConectar.T(r.Context()), http.StatusServiceUnavailable)
 		return
 	}
 	fl, ok := w.(http.Flusher)
 	if !ok {
-		http.Error(w, "el servidor no puede transmitir eventos", http.StatusInternalServerError)
+		http.Error(w, textos.EnjambreAgentesVivoSinEventos.T(r.Context()), http.StatusInternalServerError)
 		return
 	}
 	release, ok := s.streamSlot(w, r)
@@ -96,6 +97,10 @@ func (s *Server) inboxSSE(w http.ResponseWriter, r *http.Request, u store.User) 
 			sg := v.Interface().(live.Signal)
 			if !views[i-2].member && slices.Contains(memberKinds, notify.Kind(sg.Kind)) {
 				continue // las mismas clases que el flujo de un proyecto reserva a sus miembros (eventos.go)
+			}
+			// Avisos e Inicio no enseñan las carpetas: no se vuelven a pedir porque un agente guardó una foto.
+			if sg.Kind == live.FoldersOnly {
+				continue
 			}
 			// El aviso de un filtro es de una sola persona y el de una dependencia, de quien mantiene: a quien le toca le llega
 			// por la marca de su bandeja.

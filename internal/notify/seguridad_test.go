@@ -4,7 +4,9 @@ import (
 	"strings"
 	"testing"
 
+	"context"
 	"jighub/internal/audit"
+	"jighub/internal/idioma"
 	"jighub/internal/notify"
 	"jighub/internal/store"
 )
@@ -13,15 +15,15 @@ func TestSecurityTextSaysWhatAndWhereToFixIt(t *testing.T) {
 	for _, a := range []string{audit.LoginNewDevice, audit.RecoveryCodeUsed, audit.PasskeyAdded, audit.PasskeyRemoved, audit.TOTPEnabled,
 		audit.TOTPDisabled, audit.TOTPLocked, audit.IdentityLinked, audit.IdentityUnlinked, audit.SSOLinked, audit.LoginRecovery, audit.TokenCreated, audit.TokenRotated,
 		audit.OAuthGrantCreated, audit.AccountEmailChangeRequested, audit.AccountEmailChanged} {
-		title, body, href := notify.SecurityText(a, "github", "203.0.113.7", map[string]any{"nombre": "ci", "titular": "ana"})
+		title, body, href := notify.SecurityText(idioma.Con(context.Background(), "es"), a, "github", "203.0.113.7", map[string]any{"nombre": "ci", "titular": "ana"})
 		if title == "" || !strings.HasPrefix(href, "/ajustes/") || !strings.Contains(body, "203.0.113.7") || !strings.Contains(body, "Si no fuiste tú") {
 			t.Errorf("%s: %q / %q / %q", a, title, body, href)
 		}
 	}
-	if _, body, _ := notify.SecurityText(audit.LoginEmailRecovery, "", "203.0.113.7", nil); !strings.Contains(body, "revisa tus tokens y aplicaciones") {
+	if _, body, _ := notify.SecurityText(idioma.Con(context.Background(), "es"), audit.LoginEmailRecovery, "", "203.0.113.7", nil); !strings.Contains(body, "revisa tus tokens y aplicaciones") {
 		t.Errorf("recuperar por correo no manda revisar tokens: %q", body)
 	}
-	if title, _, _ := notify.SecurityText(audit.TokenRevoked, "x", "", nil); title != "" {
+	if title, _, _ := notify.SecurityText(idioma.Con(context.Background(), "es"), audit.TokenRevoked, "x", "", nil); title != "" {
 		t.Error("revocar un token no avisa")
 	}
 }

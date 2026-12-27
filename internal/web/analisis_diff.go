@@ -14,6 +14,7 @@ import (
 
 	"jighub/internal/jigd"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 	"jighub/internal/web/vistas/vcodigo"
 )
@@ -93,38 +94,38 @@ func (s *Server) analysisDiffAt(w http.ResponseWriter, r *http.Request, ref vbas
 	ctx := r.Context()
 	w.Header().Set("Cache-Control", "private, no-store")
 	if tx == 0 || ref.Trunk != "" || !s.analysisMay(ctx, u, ref) {
-		s.writeJSON(w, http.StatusNotFound, map[string]string{"error": "No hay marcas de análisis que puedas ver aquí."})
+		s.writeJSON(w, http.StatusNotFound, map[string]string{"error": textos.RevisionAgentesMarcasNoVisibles.T(ctx)})
 		return
 	}
 	rel, err := cleanPath(r.URL.Query().Get("archivo"))
 	if err != nil || rel == "" {
-		s.writeJSON(w, http.StatusBadRequest, map[string]string{"error": "ruta inválida"})
+		s.writeJSON(w, http.StatusBadRequest, map[string]string{"error": textos.RevisionAgentesMarcasRutaInvalida.T(ctx)})
 		return
 	}
 	info, err := s.catMemo(ctx, ref.Project, tx, rel)
 	if jigd.IsNotFound(err) { // borrado en este cambio: no queda línea que marcar
-		s.writeJSON(w, http.StatusOK, analysisDiffMarks(nil))
+		s.writeJSON(w, http.StatusOK, analysisDiffMarks(ctx, nil))
 		return
 	}
 	if err != nil {
-		s.writeJSON(w, http.StatusBadGateway, map[string]string{"error": jigd.Plain(err)})
+		s.writeJSON(w, http.StatusBadGateway, map[string]string{"error": jigd.PlainIn(r.Context(), err)})
 		return
 	}
 	a, err := s.loadFileAnalysis(ctx, ref.Project, tx, rel, info.Hash, analysisDiffLines)
 	if err != nil {
 		slog.ErrorContext(ctx, "análisis: no se pudo marcar el diff", "proyecto", ref.Project.Slug, "error", err)
-		s.writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "No pudimos leer los resultados."})
+		s.writeJSON(w, http.StatusInternalServerError, map[string]string{"error": textos.RevisionAgentesMarcasNoLeimos.T(ctx)})
 		return
 	}
-	s.writeJSON(w, http.StatusOK, analysisDiffMarks(a))
+	s.writeJSON(w, http.StatusOK, analysisDiffMarks(ctx, a))
 }
 
 // analysisDiffMarks es lo que la isla pinta de a; con nil, ninguna marca.
-func analysisDiffMarks(a *vbase.FileAnalysis) diffAnalysisJSON {
+func analysisDiffMarks(ctx context.Context, a *vbase.FileAnalysis) diffAnalysisJSON {
 	out := diffAnalysisJSON{Lines: map[string]diffMark{}}
 	if a != nil {
 		for n := range a.Marks {
-			out.Lines[strconv.Itoa(n)] = diffMark{Class: a.Class(n), Label: shortLabel(a.Label(n))}
+			out.Lines[strconv.Itoa(n)] = diffMark{Class: a.Class(n), Label: shortLabel(a.Label(ctx, n))}
 		}
 		// a.Findings son los de este contenido y los seguidos desde otro, ya en sus líneas de aquí (loadFileAnalysis).
 		for _, f := range a.Findings {
@@ -140,7 +141,7 @@ func analysisDiffMarks(a *vbase.FileAnalysis) diffAnalysisJSON {
 			}
 			if used {
 				tone, severity := vcodigo.AnalysisBadge(f)
-				out.Results = append(out.Results, diffResult{Tool: f.Tool, Rule: f.RuleID, Severity: severity, Tone: tone, Message: shortLabel(f.Message)})
+				out.Results = append(out.Results, diffResult{Tool: f.Tool, Rule: f.RuleID, Severity: severity.T(ctx), Tone: tone, Message: shortLabel(f.Message)})
 			}
 		}
 	}

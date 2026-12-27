@@ -12,6 +12,7 @@ import (
 	"jighub/internal/approvals"
 	"jighub/internal/jigd"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 	"jighub/internal/web/vistas/vrevision"
 )
@@ -48,7 +49,7 @@ func (s *Server) approvalChanges(w http.ResponseWriter, r *http.Request, ref vba
 		s.notFound(w, r)
 		return
 	}
-	pg, err := s.projectPage(r.Context(), ref, u, "aprobaciones", "Cambios de "+id, vbase.Crumb{Label: "Aprobaciones", Href: ref.Base() + "/aprobaciones"}, vbase.Crumb{Label: id})
+	pg, err := s.projectPage(r.Context(), ref, u, "aprobaciones", textos.RevisionAgentesAprobCambiosDeTitulo.T(r.Context(), id), vbase.Crumb{Label: textos.BarraAprobaciones.T(r.Context()), Href: ref.Base() + "/aprobaciones"}, vbase.Crumb{Label: id})
 	if err != nil {
 		s.jigdFail(w, r, err)
 		return
@@ -63,10 +64,10 @@ func (s *Server) approvalChanges(w http.ResponseWriter, r *http.Request, ref vba
 	}
 	a := held.Approval
 	row := approvalRowOf(a)
-	vm := vrevision.HeldVM{Page: pg, ID: id, Trunk: trunk, Motive: a.Motive, Agent: a.Agent, Task: a.Task, Why: row.Why(), State: a.State,
+	vm := vrevision.HeldVM{Page: pg, ID: id, Trunk: trunk, Motive: a.Motive, Agent: a.Agent, Task: a.Task, Why: row.WhyIn(r.Context()), State: a.State,
 		Supported: held.Supported, Added: held.Added, Removed: held.Removed, Hidden: held.Hidden, One: one}
 	for _, f := range held.Files {
-		file := vrevision.HeldFile{Path: f.Path, OldPath: f.OldPath, Op: f.Op, Added: f.Added, Removed: f.Removed, Note: f.Note, Similarity: f.Similarity, Uncounted: f.Uncounted}
+		file := vrevision.HeldFile{Path: f.Path, OldPath: f.OldPath, Op: f.Op, Added: f.Added, Removed: f.Removed, Note: f.NoteIn(r.Context()), Similarity: f.Similarity, Uncounted: f.Uncounted}
 		switch {
 		case f.Diff != "":
 			file.Lines, file.Cut = diffLines(f.Diff)

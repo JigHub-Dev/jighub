@@ -19,7 +19,7 @@ func (s *Service) HelpWanted(ctx context.Context, ids []uuid.UUID, viewer *uuid.
 	if len(ids) == 0 {
 		return out, nil
 	}
-	res, err := s.Starters(ctx, StarterQuery{Label: labels.FirstChange, AlsoLabel: labels.AgentReady, Among: ids, Viewer: viewer})
+	res, err := s.Starters(ctx, StarterQuery{Label: labels.FirstChange, AlsoLabel: labels.AgentReady, Among: ids, Viewer: viewer, countOnly: true})
 	if err != nil {
 		return nil, err
 	}

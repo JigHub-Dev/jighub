@@ -6,6 +6,7 @@ import (
 	"net/http"
 
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 	"jighub/internal/web/vistas/vtrabajo"
 )
@@ -22,7 +23,7 @@ func (s *Server) wikiBacklinks(w http.ResponseWriter, r *http.Request, ref vbase
 		return
 	}
 	vm := vtrabajo.WikiBacklinksVM{Base: wikiBase(ref), Links: links, Edit: access.Edit}
-	vm.Page = s.wikiPage(w, r, ref, u, "Qué enlaza a "+links.Page.Title,
-		vbase.Crumb{Label: links.Page.Title, Href: vtrabajo.WikiPageHref(vm.Base, links.Page.Slug)}, vbase.Crumb{Label: "Qué enlaza aquí"})
+	vm.Page = s.wikiPage(w, r, ref, u, textos.IssuesDWikiQueEnlazaA.T(r.Context(), links.Page.Title),
+		vbase.Crumb{Label: links.Page.Title, Href: vtrabajo.WikiPageHref(vm.Base, links.Page.Slug)}, vbase.Crumb{Label: textos.IssuesDWikiQueEnlaza.T(r.Context())})
 	s.render(w, r, http.StatusOK, vtrabajo.WikiBacklinksView(vm))
 }

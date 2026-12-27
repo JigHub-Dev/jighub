@@ -1,6 +1,8 @@
 package vadmin
 
 import (
+	"jighub/internal/idioma"
+	"jighub/internal/textos"
 	"jighub/internal/web/ui"
 	"jighub/internal/web/vistas/vbase"
 )
@@ -10,47 +12,47 @@ templ TrafficPage(vm TrafficVM) {
 		<div class="pagina">
 			<header class="pagina-cab">
 				<div>
-					<h1>Tráfico</h1>
-					<p>Visitas a las páginas web del proyecto en los últimos 14 días. Solo lo ve quien puede cambiar sus ajustes.</p>
+					<h1>{ textos.BarraTrafico.T(ctx) }</h1>
+					<p>{ textos.OrgHTraficoIntro.T(ctx) }</p>
 				</div>
 			</header>
 			if vm.Off {
-				<p>El recuento está apagado en esta instalación (JIGHUB_TRAFFIC=off): no se anota ninguna visita.</p>
+				<p>{ textos.OrgHTraficoApagado.T(ctx) } (JIGHUB_TRAFFIC=off): { textos.OrgHTraficoSinAnotar.T(ctx) }</p>
 			}
 			if vm.Views == 0 {
-				@ui.EmptyState("Todavía no hay visitas anotadas", "Cuando alguien abra una página del proyecto en su navegador, aparecerá aquí en un minuto o dos. Las tuyas cuentan, salvo las de esta página.", nil)
+				@ui.EmptyState(textos.OrgHTraficoVacio.T(ctx), textos.OrgHTraficoVacioNota.T(ctx), nil)
 			} else {
 				@trafficDays(vm)
 				@trafficPages(vm)
 				@trafficReferrers(vm)
 			}
-			@ui.Panel(ui.PanelProps{Title: "Qué se cuenta"}) {
-				<p class="panel-nota">Cuentan las páginas que se sirvieron a una persona en un navegador. No cuentan la API, lo que entra con un token, los robots evidentes ni los refrescos de una página ya abierta.</p>
-				<p class="panel-nota">Los clones y las sincronizaciones de jig no pasan por jighub, así que no salen aquí. Las descargas de los archivos de las versiones se cuentan aparte, en <a href={ templ.SafeURL(vm.Proj.Base() + "/versiones") }>Versiones</a>.</p>
-				<p class="panel-nota">Un visitante único es un navegador y una dirección en un día. Es una cifra aproximada: tras reiniciar el servidor, o con varios servidores, la misma persona puede contar más de una vez. No se guardan la IP, el navegador, cookies ni la cuenta de quien visita.</p>
+			@ui.Panel(ui.PanelProps{Title: textos.OrgHTraficoQue.T(ctx)}) {
+				<p class="panel-nota">{ textos.OrgHTraficoCuentan.T(ctx) }</p>
+				<p class="panel-nota">{ textos.OrgHTraficoClones.T(ctx) } <a href={ templ.SafeURL(vm.Proj.Base() + "/versiones") }>{ textos.BarraVersiones.T(ctx) }</a>.</p>
+				<p class="panel-nota">{ textos.OrgHTraficoUnico.T(ctx) }</p>
 			}
 		</div>
 	}
 }
 
 templ trafficDays(vm TrafficVM) {
-	@ui.Panel(ui.PanelProps{Title: "Por día"}) {
-		<p class="panel-nota">{ vbase.Plural(int(vm.Views), "visita", "visitas") } en los 14 días. Los días van en hora UTC.</p>
+	@ui.Panel(ui.PanelProps{Title: textos.OrgHTraficoPorDia.T(ctx)}) {
+		<p class="panel-nota">{ textos.OrgHTraficoNVisitas.T(ctx, int(vm.Views)) } { textos.OrgHTraficoEn14.T(ctx) }</p>
 		<div class="tabla-envoltura">
 			<table class="tabla tabla-trafico">
 				<thead>
 					<tr>
-						<th scope="col">Día</th>
-						<th scope="col">Visitas</th>
-						<th scope="col">Visitantes únicos</th>
+						<th scope="col">{ textos.OrgHTraficoDia.T(ctx) }</th>
+						<th scope="col">{ textos.OrgHTraficoVisitas.T(ctx) }</th>
+						<th scope="col">{ textos.OrgHTraficoUnicos.T(ctx) }</th>
 					</tr>
 				</thead>
 				<tbody>
 					for _, d := range vm.Newest() {
 						<tr>
-							<th scope="row">{ DiaCorto(d.Date) }</th>
-							<td class="num">{ trafficNumber(d.Views) }</td>
-							<td class="num">{ trafficNumber(d.Visitors) }</td>
+							<th scope="row">{ DiaCortoIn(ctx, d.Date) }</th>
+							<td class="num">{ idioma.Numero(ctx, int(d.Views)) }</td>
+							<td class="num">{ idioma.Numero(ctx, int(d.Visitors)) }</td>
 						</tr>
 					}
 				</tbody>
@@ -60,26 +62,26 @@ templ trafficDays(vm TrafficVM) {
 }
 
 templ trafficPages(vm TrafficVM) {
-	@ui.Panel(ui.PanelProps{Title: "Páginas más vistas"}) {
+	@ui.Panel(ui.PanelProps{Title: textos.OrgHTraficoMasVistas.T(ctx)}) {
 		<div class="tabla-envoltura">
 			<table class="tabla tabla-trafico">
 				<thead>
 					<tr>
-						<th scope="col">Página</th>
-						<th scope="col">Visitas</th>
+						<th scope="col">{ textos.OrgHTraficoPagina.T(ctx) }</th>
+						<th scope="col">{ textos.OrgHTraficoVisitas.T(ctx) }</th>
 					</tr>
 				</thead>
 				<tbody>
 					for _, p := range vm.Pages {
 						<tr>
-							<th scope="row" class="trafico-nombre"><a href={ templ.URL(vm.pageHref(p.Name)) }>{ pageLabel(p.Name) }</a></th>
-							<td class="num">{ trafficNumber(p.Views) }</td>
+							<th scope="row" class="trafico-nombre"><a href={ templ.URL(vm.pageHref(p.Name)) }>{ pageLabel(ctx, p.Name) }</a></th>
+							<td class="num">{ idioma.Numero(ctx, int(p.Views)) }</td>
 						</tr>
 					}
 					if vm.OtherPages > 0 {
 						<tr>
-							<th scope="row">Otras páginas</th>
-							<td class="num">{ trafficNumber(vm.OtherPages) }</td>
+							<th scope="row">{ textos.OrgHTraficoOtrasPaginas.T(ctx) }</th>
+							<td class="num">{ idioma.Numero(ctx, int(vm.OtherPages)) }</td>
 						</tr>
 					}
 				</tbody>
@@ -89,30 +91,30 @@ templ trafficPages(vm TrafficVM) {
 }
 
 templ trafficReferrers(vm TrafficVM) {
-	@ui.Panel(ui.PanelProps{Title: "De dónde llegan"}) {
+	@ui.Panel(ui.PanelProps{Title: textos.OrgHTraficoDeDonde.T(ctx)}) {
 		if len(vm.Referrers) == 0 && vm.OtherReferrers == 0 {
-			<p class="panel-nota">Ninguna visita llegó desde un enlace de otro sitio, o el navegador no dijo de cuál.</p>
+			<p class="panel-nota">{ textos.OrgHTraficoSinEnlaces.T(ctx) }</p>
 		} else {
-			<p class="panel-nota">Solo el dominio del sitio con el enlace, nunca la página concreta.</p>
+			<p class="panel-nota">{ textos.OrgHTraficoSoloDominio.T(ctx) }</p>
 			<div class="tabla-envoltura">
 				<table class="tabla tabla-trafico">
 					<thead>
 						<tr>
-							<th scope="col">Dominio</th>
-							<th scope="col">Visitas</th>
+							<th scope="col">{ textos.OrgHTraficoDominio.T(ctx) }</th>
+							<th scope="col">{ textos.OrgHTraficoVisitas.T(ctx) }</th>
 						</tr>
 					</thead>
 					<tbody>
 						for _, r := range vm.Referrers {
 							<tr>
 								<th scope="row" class="trafico-nombre">{ r.Name }</th>
-								<td class="num">{ trafficNumber(r.Views) }</td>
+								<td class="num">{ idioma.Numero(ctx, int(r.Views)) }</td>
 							</tr>
 						}
 						if vm.OtherReferrers > 0 {
 							<tr>
-								<th scope="row">Otros dominios</th>
-								<td class="num">{ trafficNumber(vm.OtherReferrers) }</td>
+								<th scope="row">{ textos.OrgHTraficoOtrosDominios.T(ctx) }</th>
+								<td class="num">{ idioma.Numero(ctx, int(vm.OtherReferrers)) }</td>
 							</tr>
 						}
 					</tbody>

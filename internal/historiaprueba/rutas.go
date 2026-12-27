@@ -12,7 +12,9 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"jighub/internal/idioma"
 	"jighub/internal/jigd"
+	"jighub/internal/textos"
 )
 
 // Atribucion es un cambio al que jig atribuyó pruebas rotas.
@@ -128,8 +130,28 @@ func Tocan(ctx context.Context, db DB, project uuid.UUID, ruta string, todas []A
 
 // LimitesDeRuta es lo que hay que saber al leer esas pruebas.
 func LimitesDeRuta() []string {
-	return []string{
-		"jig no dice qué pruebas cubren un archivo: esto son los cambios que tocaron la ruta y a los que atribuyó una rotura. Un cambio toca varios archivos, así que no prueba que fuera este.",
-		"Solo lo que jig entrega: las últimas 20 reversiones y los culpables probables de los últimos 20 incidentes, del tronco principal.",
+	return LimitesDeRutaIn(idioma.Con(context.Background(), string(idioma.ES)))
+}
+
+// LimitesDeRutaIn es LimitesDeRuta en el idioma de ctx.
+func LimitesDeRutaIn(ctx context.Context) []string {
+	return []string{textos.EntregaDRouteLimitTests.T(ctx), textos.EntregaDRouteLimitScope.T(ctx)}
+}
+
+// LimitesIn es h.Limites en el idioma de ctx, para la web.
+func LimitesIn(ctx context.Context, h Historia) []string {
+	var out []string
+	if !h.Activa {
+		out = append(out, textos.EntregaDLimitVerifyOff.T(ctx))
 	}
+	if h.Cuenta == nil {
+		out = append(out, textos.EntregaDLimitNoCounts.T(ctx, JigDa))
+	}
+	if h.Rojas > h.Sabidas {
+		out = append(out, textos.EntregaDLimitRedRuns.T(ctx, h.Rojas, h.Sabidas))
+	}
+	if h.Racha.Leidas < h.Racha.Guardadas && !h.Racha.HayVerde {
+		out = append(out, textos.EntregaDLimitRead.T(ctx, h.Racha.Leidas, h.Racha.Guardadas))
+	}
+	return append(out, textos.EntregaDLimitTotals.T(ctx), textos.EntregaDLimitLast.T(ctx, JigDa))
 }

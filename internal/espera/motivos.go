@@ -45,5 +45,5 @@ const (
 
 // Archivado es la respuesta de una espera de algo que en un proyecto archivado ya no puede pasar: no entra ni se escribe nada.
 func Archivado() Resultado {
-	return Resultado{Imposible: "el proyecto está archivado: ahí no entra ni se escribe nada hasta que alguien lo reabra.", Motivo: MotivoArchivado}
+	return Resultado{Imposible: "el proyecto está archivado: ahí no entra ni se escribe nada hasta que alguien lo reabra.", Motivo: MotivoArchivado} // idioma: no
 }

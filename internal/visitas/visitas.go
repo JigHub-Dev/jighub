@@ -11,6 +11,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"jighub/internal/conv"
+	"jighub/internal/db"
 	"jighub/internal/store"
 )
 
@@ -50,9 +51,17 @@ func (s *Service) list(ctx context.Context, sub conv.Subject, user uuid.UUID, si
 	return out, nil
 }
 
+// toca apunta la visita y devuelve desde cuándo es nuevo. En una precarga no apunta nada (db.Despues).
+func (s *Service) toca(ctx context.Context, v store.TouchConvVisitParams) (pgtype.Timestamptz, error) {
+	if db.Despues(ctx) {
+		return s.q.NextConvVisit(ctx, store.NextConvVisitParams(v))
+	}
+	return s.q.TouchConvVisit(ctx, v)
+}
+
 // Visit apunta que user está viendo la conversación y devuelve lo nuevo de esta visita.
 func (s *Service) Visit(ctx context.Context, sub conv.Subject, user uuid.UUID) (Unseen, error) {
-	since, err := s.q.TouchConvVisit(ctx, store.TouchConvVisitParams{UserID: user, ProjectID: sub.Project.ID, SubjectKind: sub.Kind, SubjectKey: sub.Key})
+	since, err := s.toca(ctx, store.TouchConvVisitParams{UserID: user, ProjectID: sub.Project.ID, SubjectKind: sub.Kind, SubjectKey: sub.Key})
 	if err != nil {
 		return Unseen{}, err
 	}

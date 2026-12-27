@@ -101,6 +101,9 @@ func (s Scope) key() string {
 	return org + "|" + orgs + "|" + bypass
 }
 
+// Same dice si las dos dejan la conexión viendo exactamente lo mismo.
+func (s Scope) Same(other Scope) bool { return s.key() == other.key() }
+
 // From devuelve el contexto de organización de ctx (el vacío si no hay).
 func From(ctx context.Context) Scope {
 	s, _ := ctx.Value(ctxKey{}).(Scope)

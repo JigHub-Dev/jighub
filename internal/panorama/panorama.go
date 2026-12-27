@@ -183,7 +183,7 @@ func Load(ctx context.Context, pool *pgxpool.Pool, az *authz.Authorizer, actor a
 		return maintained(ctx, pool, account, ids)
 	})
 	if err != nil {
-		return Report{}, fmt.Errorf("panorama: quién decide: %w", err)
+		return Report{}, fmt.Errorf("panorama: quién decide: %w", err) // idioma: no: registro y motivo interno de RLS
 	}
 	if err := fill(ctx, pool, rep.Projects, members, ids, at, decides, now); err != nil {
 		return Report{}, fmt.Errorf("panorama: %w", err)
@@ -292,7 +292,7 @@ func fill(ctx context.Context, pool *pgxpool.Pool, out []Project, projects []sto
 			}
 		})
 	if err != nil {
-		return fmt.Errorf("lecturas de jig: %w", err)
+		return fmt.Errorf("lecturas de jig: %w", err) // idioma: no: registro y motivo interno de RLS
 	}
 
 	var handle string
@@ -306,7 +306,7 @@ func fill(ctx context.Context, pool *pgxpool.Pool, out []Project, projects []sto
 		}
 	})
 	if err != nil {
-		return fmt.Errorf("quién tiene los incidentes: %w", err)
+		return fmt.Errorf("quién tiene los incidentes: %w", err) // idioma: no: registro y motivo interno de RLS
 	}
 
 	var count int
@@ -318,7 +318,7 @@ func fill(ctx context.Context, pool *pgxpool.Pool, out []Project, projects []sto
 			p.SaysStuck, p.StuckAgents = count, slices.Clone(names)
 		})
 	if err != nil {
-		return fmt.Errorf("lo que dicen los agentes: %w", err)
+		return fmt.Errorf("lo que dicen los agentes: %w", err) // idioma: no: registro y motivo interno de RLS
 	}
 
 	err = each(ctx, pool, `SELECT project_id FROM project_halts WHERE project_id = ANY($1)`, []any{ids}, []any{&id}, func() {
@@ -348,7 +348,7 @@ func fill(ctx context.Context, pool *pgxpool.Pool, out []Project, projects []sto
 		}
 	})
 	if err != nil {
-		return fmt.Errorf("la cola: %w", err)
+		return fmt.Errorf("la cola: %w", err) // idioma: no: registro y motivo interno de RLS
 	}
 
 	err = each(ctx, pool, `SELECT project_id FROM issue_queue_settings WHERE paused_at IS NOT NULL AND project_id = ANY($1)`,
@@ -451,7 +451,7 @@ func Save(ctx context.Context, pool *pgxpool.Pool, project uuid.UUID, f jigd.Fol
 		n := int64(*f.Trunk.Green)
 		green = &n
 	}
-	ctx = rls.Maintenance(ctx, "vivo: cómo está ahora un proyecto, para la pantalla de su organización")
+	ctx = rls.Maintenance(ctx, "vivo: cómo está ahora un proyecto, para la pantalla de su organización") // idioma: no: registro y motivo interno de RLS
 	_, err := pool.Exec(ctx, `INSERT INTO project_now (project_id, red, incident_id, red_since, green, tip, busy, idle, approvals, held, read_at, scripts)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $13)
 		ON CONFLICT (project_id) DO UPDATE SET red = EXCLUDED.red, incident_id = EXCLUDED.incident_id, red_since = EXCLUDED.red_since,
@@ -468,7 +468,7 @@ func Save(ctx context.Context, pool *pgxpool.Pool, project uuid.UUID, f jigd.Fol
 
 // Confirm dice que esos proyectos siguen como los dejó Save.
 func Confirm(ctx context.Context, pool *pgxpool.Pool, projects []uuid.UUID, now time.Time) error {
-	ctx = rls.Maintenance(ctx, "vivo: los proyectos sin novedades siguen como estaban")
+	ctx = rls.Maintenance(ctx, "vivo: los proyectos sin novedades siguen como estaban") // idioma: no: registro y motivo interno de RLS
 	_, err := pool.Exec(ctx, "UPDATE project_now SET read_at = $2 WHERE project_id = ANY($1) AND read_at < $2", projects, now)
 	return err
 }

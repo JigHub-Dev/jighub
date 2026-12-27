@@ -13,8 +13,10 @@ import (
 
 	"jighub/internal/accounts"
 	"jighub/internal/authz"
+	"jighub/internal/idioma"
 	"jighub/internal/notify"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 )
 
@@ -87,7 +89,7 @@ func (s *Server) orgTeamAsk(w http.ResponseWriter, r *http.Request, u store.User
 	if err == nil {
 		s.noticeTeamAsk(r.Context(), u, org, t)
 	}
-	s.finish(w, r, teamPath(org, t), err, "Petición enviada. Te avisamos con la respuesta.")
+	s.finish(w, r, teamPath(org, t), err, textos.OrgCPeticionEnviada.T(r.Context()))
 }
 
 func (s *Server) orgTeamAskCancel(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
@@ -95,7 +97,7 @@ func (s *Server) orgTeamAskCancel(w http.ResponseWriter, r *http.Request, u stor
 	if !ok || !s.formOrFail(w, r) {
 		return
 	}
-	s.finish(w, r, teamPath(org, t), s.accounts.CancelTeamJoin(r.Context(), c, org, t.ID), "Petición anulada.")
+	s.finish(w, r, teamPath(org, t), s.accounts.CancelTeamJoin(r.Context(), c, org, t.ID), textos.OrgCPeticionAnulada.T(r.Context()))
 }
 
 func (s *Server) orgTeamAskAccept(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
@@ -117,9 +119,9 @@ func (s *Server) orgTeamAskDecide(w http.ResponseWriter, r *http.Request, u stor
 		return
 	}
 	who, err := s.accounts.DecideTeamJoin(r.Context(), c, org, t.ID, id, accept)
-	msg := "Petición rechazada."
+	msg := textos.OrgCPeticionRechazada.T(r.Context())
 	if accept {
-		msg = "Añadido al equipo."
+		msg = textos.OrgCAnadidoAlEquipo.T(r.Context())
 	}
 	if err == nil {
 		if accept {
@@ -140,11 +142,20 @@ func (s *Server) orgTeamMaintainer(w http.ResponseWriter, r *http.Request, u sto
 		return
 	}
 	on := strings.TrimSpace(r.PostFormValue("mantenedor")) == "1"
-	msg := "Ya no mantiene el equipo."
+	msg := textos.OrgCYaNoMantiene.T(r.Context())
 	if on {
-		msg = "Ahora mantiene el equipo."
+		msg = textos.OrgCAhoraMantiene.T(r.Context())
 	}
 	s.finish(w, r, teamPath(org, t), s.accounts.SetTeamMaintainer(r.Context(), c, org, t.ID, id, on), msg)
+}
+
+// noticeLang es ctx con el idioma de quien va a leer el aviso, que se guarda ya escrito.
+func (s *Server) noticeLang(ctx context.Context, handle string) context.Context {
+	to, err := s.q.GetUserByHandle(ctx, strings.ToLower(strings.TrimSpace(handle)))
+	if err != nil {
+		return idioma.Con(ctx, "")
+	}
+	return idioma.Con(ctx, to.Language)
 }
 
 // noticeTeamAsk avisa a quien puede contestar. La clave lleva el día: anular y volver a pedir no repite el aviso.
@@ -156,8 +167,9 @@ func (s *Server) noticeTeamAsk(ctx context.Context, by store.User, org store.Org
 	}
 	dest := "equipo-pide:" + t.ID.String() + ":" + by.ID.String() + ":" + time.Now().UTC().Format("2006-01-02")
 	for _, h := range handles {
-		s.evAccess(ctx, by, h, org.ID, dest, notify.Event{Title: "@" + by.Handle + " pide entrar al equipo " + org.Slug + "/" + t.Slug,
-			Href: teamPath(org, t), Body: "Se acepta o se rechaza en la ficha del equipo."})
+		lctx := s.noticeLang(ctx, h)
+		s.evAccess(ctx, by, h, org.ID, dest, notify.Event{Title: textos.OrgCAvisoPideEntrar.T(lctx, by.Handle, org.Slug+"/"+t.Slug),
+			Href: teamPath(org, t), Body: textos.OrgCAvisoFichaEquipo.T(lctx)})
 	}
 }
 
@@ -175,8 +187,9 @@ func (s *Server) noticeTeamMemberAsk(ctx context.Context, n accounts.TeamAsk) {
 	}
 	dest := "equipo-pide-otro:" + n.Team.ID.String() + ":" + n.To.ID.String() + ":" + time.Now().UTC().Format("2006-01-02")
 	for _, h := range handles {
-		s.evAccess(ctx, by, h, n.Org.ID, dest, notify.Event{Title: "@" + by.Handle + " pide sumar a @" + n.To.Handle + " al equipo " + n.Org.Slug + "/" + n.Team.Slug,
-			Href: teamPath(n.Org, n.Team), Body: "Lo acepta o lo rechaza una persona en la ficha del equipo."})
+		lctx := s.noticeLang(ctx, h)
+		s.evAccess(ctx, by, h, n.Org.ID, dest, notify.Event{Title: textos.OrgCAvisoPideSumar.T(lctx, by.Handle, n.To.Handle, n.Org.Slug+"/"+n.Team.Slug),
+			Href: teamPath(n.Org, n.Team), Body: textos.OrgCAvisoUnaPersona.T(lctx)})
 	}
 }
 
@@ -187,13 +200,14 @@ func (s *Server) noticeTeamAnswer(ctx context.Context, n accounts.TeamAnswer) {
 		slog.Warn("equipos: no se pudo avisar de la respuesta a una petición", "organización", n.Org.Slug, "equipo", n.Team.Slug, "error", err)
 		return
 	}
-	title := "No aceptaron tu petición de entrar al equipo " + n.Org.Slug + "/" + n.Team.Slug
+	lctx, team := idioma.Con(ctx, n.To.Language), n.Org.Slug+"/"+n.Team.Slug
+	title := textos.OrgCAvisoNoAceptaron.T(lctx, team)
 	if n.AskedForThem {
-		title = "No te sumaron al equipo " + n.Org.Slug + "/" + n.Team.Slug
+		title = textos.OrgCAvisoNoSumaron.T(lctx, team)
 	}
 	if n.Accept {
-		title = "Ya estás en el equipo " + n.Org.Slug + "/" + n.Team.Slug
+		title = textos.OrgCAvisoYaEstas.T(lctx, team)
 	}
 	s.evAccess(ctx, by, n.To.Handle, n.Org.ID, "equipo-respuesta:"+n.Request.String(), notify.Event{Title: title, Href: teamPath(n.Org, n.Team),
-		Body: "Lo contestó @" + by.Handle + "."})
+		Body: textos.OrgCAvisoContesto.T(lctx, by.Handle)})
 }

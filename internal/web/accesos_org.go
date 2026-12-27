@@ -12,7 +12,9 @@ import (
 	"jighub/internal/accounts"
 	"jighub/internal/audit"
 	"jighub/internal/authz"
+	"jighub/internal/idioma"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/tokens"
 	"jighub/internal/web/vistas/vbase"
 	"jighub/internal/web/vistas/vcuentas"
@@ -26,9 +28,9 @@ func init() {
 		g.HandleFunc("POST /orgs/{org}/accesos/tokens/aprobacion", s.acct(s.fresh(s.orgTokenApprovalSet)))
 		g.HandleFunc("POST /orgs/{org}/accesos/tokens/tope-agentes", s.acct(s.fresh(s.orgAgentCeilingSet)))
 	})
-	vbase.AuditLabels[audit.TokenOrgApproved] = "Aprobó un acceso para la organización"
-	vbase.AuditLabels[audit.TokenApprovalChanged] = "Cambió si los accesos nuevos esperan aprobación"
-	vbase.AuditLabels[audit.AgentCeilingChanged] = "Cambió los permisos máximos de los agentes"
+	vbase.AuditLabels[audit.TokenOrgApproved] = textos.CuentasEmpresaAuditAprobarAcceso.En(idioma.ES)
+	vbase.AuditLabels[audit.TokenApprovalChanged] = textos.CuentasEmpresaAuditAprobacion.En(idioma.ES)
+	vbase.AuditLabels[audit.AgentCeilingChanged] = textos.CuentasEmpresaAuditTopeAgentes.En(idioma.ES)
 }
 
 func (s *Server) orgTokenAccessPage(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
@@ -57,7 +59,7 @@ func (s *Server) orgTokenAccessPage(w http.ResponseWriter, r *http.Request, u st
 	}
 	noStore(w)
 	s.render(w, r, http.StatusOK, vcuentas.OrgTokenAccessView(vcuentas.OrgTokenAccessVM{
-		OrgVM: s.orgBase(w, r, u, c, org, role, "accesos", "Accesos que alcanzan la organización"),
+		OrgVM: s.orgBase(w, r, u, c, org, role, "accesos", textos.CuentasEmpresaTokensTitulo.T(r.Context())),
 		List:  list, Truncated: truncated, Account: account, ApprovalSince: since, AgentTop: top}))
 }
 
@@ -72,7 +74,7 @@ func (s *Server) orgTokenAccessCut(w http.ResponseWriter, r *http.Request, u sto
 		return
 	}
 	err = s.tokens.CutOrgAccess(r.Context(), c, org, id)
-	s.finish(w, r, "/orgs/"+org.Slug+"/accesos/tokens", err, "Ese acceso ya no entra en "+org.Name+". En las demás organizaciones sigue igual.")
+	s.finish(w, r, "/orgs/"+org.Slug+"/accesos/tokens", err, textos.CuentasEmpresaTokensCortado.T(r.Context(), org.Name))
 }
 
 func (s *Server) orgTokenAccessApprove(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
@@ -86,7 +88,7 @@ func (s *Server) orgTokenAccessApprove(w http.ResponseWriter, r *http.Request, u
 		return
 	}
 	err = s.tokens.ApproveOrgAccess(r.Context(), c, org, id)
-	s.finish(w, r, "/orgs/"+org.Slug+"/accesos/tokens", err, "Aprobado: ese acceso ya entra en "+org.Name+".")
+	s.finish(w, r, "/orgs/"+org.Slug+"/accesos/tokens", err, textos.CuentasEmpresaTokensAprobado.T(r.Context(), org.Name))
 }
 
 func (s *Server) orgTokenApprovalSet(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
@@ -95,9 +97,9 @@ func (s *Server) orgTokenApprovalSet(w http.ResponseWriter, r *http.Request, u s
 		return
 	}
 	on := r.PostFormValue("exigir") == "si"
-	msg := "Los accesos ya no esperan aprobación."
+	msg := textos.CuentasEmpresaTokensSinEspera.T(r.Context())
 	if on {
-		msg = "Desde ahora, los accesos nuevos esperan aprobación."
+		msg = textos.CuentasEmpresaTokensConEspera.T(r.Context())
 	}
 	err := s.tokens.SetApprovalRequired(r.Context(), c, org, on)
 	s.finish(w, r, "/orgs/"+org.Slug+"/accesos/tokens", err, msg)
@@ -109,5 +111,5 @@ func (s *Server) orgAgentCeilingSet(w http.ResponseWriter, r *http.Request, u st
 		return
 	}
 	err := s.tokens.SetAgentCeiling(r.Context(), c, org, authz.Role(r.PostFormValue("tope")))
-	s.finish(w, r, "/orgs/"+org.Slug+"/accesos/tokens", err, "Guardado el tope de los agentes.")
+	s.finish(w, r, "/orgs/"+org.Slug+"/accesos/tokens", err, textos.CuentasEmpresaTokensTopeListo.T(r.Context()))
 }

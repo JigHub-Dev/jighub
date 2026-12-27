@@ -15,6 +15,7 @@ import (
 	"jighub/internal/authz"
 	"jighub/internal/proposals"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 )
 
@@ -164,7 +165,7 @@ func (s *Server) propAskReview(w http.ResponseWriter, r *http.Request, ref vbase
 	}
 	target, found, err := s.reviewAccount(r)
 	if err != nil {
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos pedir la revisión", err.Error())
+		s.fail(w, r, http.StatusInternalServerError, textos.RevisionPropuestasNoPedimosRevision.T(r.Context()), err.Error())
 		return
 	}
 	// authz sobre la cuenta nombrada, no sobre quien pide.
@@ -178,7 +179,7 @@ func (s *Server) propAskReview(w http.ResponseWriter, r *http.Request, ref vbase
 	case errors.As(err, &rule):
 		s.done(w, r, ref, "rev-regla", "revisores")
 	case err != nil:
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos pedir la revisión", err.Error())
+		s.fail(w, r, http.StatusInternalServerError, textos.RevisionPropuestasNoPedimosRevision.T(r.Context()), err.Error())
 	case !asked:
 		s.done(w, r, ref, "ya-pedida", "revisores")
 	default:
@@ -197,7 +198,7 @@ func (s *Server) propAskTeam(w http.ResponseWriter, r *http.Request, ref vbase.P
 	case errors.As(err, &rule):
 		s.done(w, r, ref, "rev-regla", "revisores")
 	case err != nil:
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos pedir la revisión", err.Error())
+		s.fail(w, r, http.StatusInternalServerError, textos.RevisionPropuestasNoPedimosRevision.T(r.Context()), err.Error())
 	case !found:
 		s.done(w, r, ref, "rev-sin-equipo", "revisores")
 	case asked == 0:
@@ -219,7 +220,7 @@ func (s *Server) propDropReview(w http.ResponseWriter, r *http.Request, ref vbas
 	}
 	target, found, err := s.reviewAccount(r)
 	if err != nil {
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos retirar la petición", err.Error())
+		s.fail(w, r, http.StatusInternalServerError, textos.RevisionPropuestasNoRetiramosPeticion.T(r.Context()), err.Error())
 		return
 	}
 	// La persona a la que se le pidió también puede quitarse.
@@ -231,11 +232,11 @@ func (s *Server) propDropReview(w http.ResponseWriter, r *http.Request, ref vbas
 	if found {
 		removed, err := s.props.DropReview(r.Context(), ref.Project, pr.Number, target.ID, reopenActor(r.Context(), &u))
 		if errors.Is(err, proposals.ErrNotYourReviewRequest) {
-			s.fail(w, r, http.StatusForbidden, "No se retiró la petición", firstUpper(err.Error())+".")
+			s.fail(w, r, http.StatusForbidden, textos.RevisionPropuestasNoSeRetiroPeticion.T(r.Context()), firstUpper(proposals.Mensaje(r.Context(), err))+".")
 			return
 		}
 		if err != nil {
-			s.fail(w, r, http.StatusInternalServerError, "No pudimos retirar la petición", err.Error())
+			s.fail(w, r, http.StatusInternalServerError, textos.RevisionPropuestasNoRetiramosPeticion.T(r.Context()), err.Error())
 			return
 		}
 		if removed {

@@ -71,7 +71,7 @@ func (f *Fondo) Lanzar(ctx context.Context, revisar func(context.Context) Inform
 		defer cancel()
 		texto, err := json.Marshal(Guardado{Report: revisar(conLimite), FinishedAt: time.Now().UTC()})
 		if err == nil {
-			err = guardar(rls.Maintenance(suelto, "comprobación de integridad de la instalación"), string(texto))
+			err = guardar(rls.Maintenance(suelto, "comprobación de integridad de la instalación"), string(texto)) // idioma: no: motivo interno de RLS
 		}
 		if err != nil {
 			slog.Warn("integridad: no se pudo guardar el informe", "error", err)

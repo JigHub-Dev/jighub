@@ -18,6 +18,7 @@ import (
 	"jighub/internal/authz"
 	"jighub/internal/congelacion"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/ui"
 	"jighub/internal/web/vistas/vbase"
 	"jighub/internal/web/vistas/vcodigo"
@@ -33,14 +34,14 @@ func init() {
 		p.HandleFunc("POST /{org}/{proj}/congelacion/peticiones/{id}/aprobar", s.project(s.freezeApprove))
 		p.HandleFunc("POST /{org}/{proj}/congelacion/peticiones/{id}/rechazar", s.project(s.freezeReject))
 	})
-	vbase.AuditLabels[audit.FreezeCreated] = "Puso una ventana de congelación"
-	vbase.AuditLabels[audit.FreezeEnded] = "Quitó una ventana de congelación"
-	vbase.AuditLabels[audit.FreezePass] = "Abrió un pase para saltarse una congelación"
-	vbase.AuditLabels[audit.FreezeEntered] = "Entró un cambio durante una congelación, con pase"
-	vbase.AuditLabels[audit.FreezeBlocked] = "Una congelación frenó una entrada o un pase"
-	vbase.AuditLabels[audit.FreezeSkipped] = "Entró un cambio durante una congelación"
-	vbase.AuditLabels[audit.FreezePassRequested] = "Pidió un pase para saltarse una congelación"
-	vbase.AuditLabels[audit.FreezePassRejected] = "Descartó una petición de pase"
+	vbase.AuditText(audit.FreezeCreated, textos.EntregaAAuditPusoVentana)
+	vbase.AuditText(audit.FreezeEnded, textos.EntregaAAuditQuitoVentana)
+	vbase.AuditText(audit.FreezePass, textos.EntregaAAuditAbrioPase)
+	vbase.AuditText(audit.FreezeEntered, textos.EntregaAAuditEntroConPase)
+	vbase.AuditText(audit.FreezeBlocked, textos.EntregaAAuditFreno)
+	vbase.AuditText(audit.FreezeSkipped, textos.EntregaAAuditEntroCongela)
+	vbase.AuditText(audit.FreezePassRequested, textos.EntregaAAuditPidioPase)
+	vbase.AuditText(audit.FreezePassRejected, textos.EntregaAAuditDescartoPase)
 }
 
 // freezeInputLayouts son las formas en que un navegador manda un campo de fecha y hora.
@@ -59,15 +60,15 @@ func freezeTime(v string) (time.Time, bool) {
 	return time.Time{}, false
 }
 
-func freezeScope(trunk string) string {
+func freezeScope(ctx context.Context, trunk string) string {
 	if trunk == "" {
-		return "Todo el proyecto"
+		return textos.EntregaATodoProyecto.T(ctx)
 	}
-	return "Tronco «" + trunk + "»"
+	return textos.EntregaATroncoAmbito.T(ctx, trunk)
 }
 
 func (s *Server) freezeVM(ctx context.Context, ref vbase.ProjectRef, u *store.User) (vcodigo.FreezeVM, error) {
-	pg, err := s.dbPage(ctx, ref, u, "tronco", "Congelación", vbase.Crumb{Label: "Congelación"})
+	pg, err := s.dbPage(ctx, ref, u, "tronco", textos.EntregaACongelacion.T(ctx), vbase.Crumb{Label: textos.EntregaACongelacion.T(ctx)})
 	if err != nil {
 		return vcodigo.FreezeVM{}, err
 	}
@@ -90,19 +91,19 @@ func (s *Server) freezeVM(ctx context.Context, ref vbase.ProjectRef, u *store.Us
 		return vcodigo.FreezeVM{}, err
 	}
 	for _, w := range removing {
-		vm.Removing = append(vm.Removing, vcodigo.FreezeRow{ID: w.ID.String(), Scope: freezeScope(w.Trunk), From: congelacion.When(w.Starts),
-			Until: congelacion.When(w.Ends), Reason: w.Reason, Pending: true})
+		vm.Removing = append(vm.Removing, vcodigo.FreezeRow{ID: w.ID.String(), Scope: freezeScope(ctx, w.Trunk), From: textos.EntregaACuando(ctx, w.Starts),
+			Until: textos.EntregaACuando(ctx, w.Ends), Reason: w.Reason, Pending: true})
 	}
 	for _, w := range windows {
-		row := vcodigo.FreezeRow{ID: w.ID.String(), Scope: freezeScope(w.Trunk), From: congelacion.When(w.Starts), Until: congelacion.When(w.Ends),
+		row := vcodigo.FreezeRow{ID: w.ID.String(), Scope: freezeScope(ctx, w.Trunk), From: textos.EntregaACuando(ctx, w.Starts), Until: textos.EntregaACuando(ctx, w.Ends),
 			Reason: w.Reason, Active: w.Active(now), Network: s.freeze.BlocksJig(ctx, w.Trunk), Weekly: w.Weekly, FromOrg: w.FromOrg}
-		row.Jig, row.Pending, row.JigError = w.Jig, w.Pending, w.JigError
+		row.Jig, row.Pending, row.JigError = w.Jig, w.Pending, congelacion.JigErrorIn(ctx, w.JigError)
 		if member { // quién puede saltársela y por qué lo hizo es de quienes meten cambios aquí
 			row.By, row.Exempt = w.CreatedBy, w.ExemptHandles
 			for _, p := range w.Passes {
-				row.Passes = append(row.Passes, vcodigo.FreezePassRow{Handle: p.Handle, Reason: p.Reason, Until: congelacion.When(p.Expires)})
+				row.Passes = append(row.Passes, vcodigo.FreezePassRow{Handle: p.Handle, Reason: p.Reason, Until: textos.EntregaACuando(ctx, p.Expires)})
 				if p.Handle == u.Handle {
-					row.MyPass = congelacion.When(p.Expires)
+					row.MyPass = textos.EntregaACuando(ctx, p.Expires)
 				}
 			}
 			row.CanPass = !vm.NoPasses && actor.IsHuman() && w.Open(now) && slices.Contains(w.Exempt, actor.ID)
@@ -131,7 +132,7 @@ func (s *Server) freezeVM(ctx context.Context, ref vbase.ProjectRef, u *store.Us
 			req := vcodigo.FreezeRequestRow{ID: x.ID.String(), Handle: x.Handle, Reason: x.Reason, Mine: mine, CanDecide: vm.Manage && !mine && (!x.FromOrg || owner)}
 			for _, w := range windows {
 				if w.ID == x.Window {
-					req.Scope, req.Until = freezeScope(w.Trunk), congelacion.When(w.Ends)
+					req.Scope, req.Until = freezeScope(ctx, w.Trunk), textos.EntregaACuando(ctx, w.Ends)
 				}
 			}
 			vm.Requests = append(vm.Requests, req)
@@ -153,13 +154,14 @@ func (s *Server) freezeShow(w http.ResponseWriter, r *http.Request, ref vbase.Pr
 	vm, err := s.freezeVM(r.Context(), ref, u)
 	if err != nil {
 		s.logErr(r, err)
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer las ventanas de congelación", "No se cambió nada. Vuelve a cargar la página.")
+		s.fail(w, r, http.StatusInternalServerError, textos.EntregaANoLeerVentanas.T(r.Context()), textos.EntregaANoSeCambioRecarga.T(r.Context()))
 		return
 	}
 	if kind, msg := s.avisoTake(w, r); msg != "" {
 		vm.FlashKind, vm.Flash = kind, msg
 	}
 	vm.Form, vm.Error = form, problem
+	vm.Nav = s.navAjustes(r, ref, u, "congelacion")
 	s.render(w, r, status, vcodigo.FreezePageView(vm))
 }
 
@@ -176,7 +178,7 @@ func (s *Server) freezeAdd(w http.ResponseWriter, r *http.Request, ref vbase.Pro
 	from, good := freezeTime(f.From)
 	until, good2 := freezeTime(f.Until)
 	if !good || !good2 {
-		s.freezeShow(w, r, ref, u, statusRejected, f, "Escribe las fechas como día y hora, en UTC.")
+		s.freezeShow(w, r, ref, u, statusRejected, f, textos.EntregaAEscribeFechas.T(r.Context()))
 		return
 	}
 	who := strings.FieldsFunc(f.Exempt, func(x rune) bool { return x == ',' || x == ';' || unicode.IsSpace(x) })
@@ -184,23 +186,23 @@ func (s *Server) freezeAdd(w http.ResponseWriter, r *http.Request, ref vbase.Pro
 	if err != nil {
 		switch accounts.KindOf(err) {
 		case accounts.KindForbidden:
-			s.fail(w, r, http.StatusForbidden, "No puedes poner ventanas aquí", err.Error())
+			s.fail(w, r, http.StatusForbidden, textos.EntregaANoPuedesVentanas.T(r.Context()), textos.EntregaAMensaje(r.Context(), err))
 		case 0:
 			s.logErr(r, err)
-			s.freezeShow(w, r, ref, u, http.StatusInternalServerError, f, "No se pudo guardar la ventana. No cambió nada.")
+			s.freezeShow(w, r, ref, u, http.StatusInternalServerError, f, textos.EntregaANoGuardoVentana.T(r.Context()))
 		default:
-			s.freezeShow(w, r, ref, u, statusRejected, f, err.Error())
+			s.freezeShow(w, r, ref, u, statusRejected, f, textos.EntregaAMensaje(r.Context(), err))
 		}
 		return
 	}
-	msg := "Ventana puesta hasta el " + congelacion.When(win.Ends) + "."
+	msg := textos.EntregaAVentanaPuesta.T(r.Context(), textos.EntregaACuando(r.Context(), win.Ends))
 	switch {
 	case win.Pending:
-		msg += " Aún no está aplicada en jig: se reintenta sola. La web y la API de jighub ya la respetan."
+		msg += textos.EntregaAVentanaSinJig.T(r.Context())
 	case win.Jig:
-		msg += " jig la aplica: frena también lo que entre con jig."
+		msg += textos.EntregaAVentanaConJig.T(r.Context())
 	case win.Trunk != "" && !s.freeze.BlocksJig(r.Context(), win.Trunk):
-		msg += " Frena la web y la API de jighub; lo que entre con jig no se frena."
+		msg += textos.EntregaAVentanaSoloWeb.T(r.Context())
 	}
 	s.finish(w, r, ref.Base()+"/congelacion", nil, msg)
 }
@@ -216,13 +218,13 @@ func (s *Server) freezeEnd(w http.ResponseWriter, r *http.Request, ref vbase.Pro
 		return
 	}
 	err = s.freeze.End(r.Context(), c, ref.Project, id)
-	done := "Ventana quitada."
+	done := textos.EntregaAVentanaQuitada.T(r.Context())
 	if err == nil {
 		if left, lerr := s.freeze.Removing(r.Context(), ref.Project.ID); lerr == nil && slices.ContainsFunc(left, func(x congelacion.Window) bool { return x.ID == id }) {
-			done = "Ventana quitada en jighub, pero jig aún no la quitó y puede seguir frenando. Se reintenta sola."
+			done = textos.EntregaAVentanaQuitadaJig.T(r.Context())
 		}
 	}
-	s.finish(w, r, ref.Base()+"/congelacion", err, done)
+	s.finish(w, r, ref.Base()+"/congelacion", textos.EntregaAVisto(r.Context(), err), done)
 }
 
 func (s *Server) freezePass(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
@@ -238,12 +240,12 @@ func (s *Server) freezePass(w http.ResponseWriter, r *http.Request, ref vbase.Pr
 	pass, err := s.freeze.OpenPass(r.Context(), c, ref.Project, id, formVal(r, "motivo"))
 	done := ""
 	if err == nil {
-		done = "Pase abierto hasta el " + congelacion.When(pass.Expires) + ". Vale para lo que hagas con tu cuenta."
+		done = textos.EntregaAPaseAbierto.T(r.Context(), textos.EntregaACuando(r.Context(), pass.Expires))
 		if pass.Pending {
-			done += " jig aún no lo sabe: se reintenta solo y, hasta entonces, puede rechazar tus cambios."
+			done += textos.EntregaAPaseSinJig.T(r.Context())
 		}
 	}
-	s.finish(w, r, ref.Base()+"/congelacion", err, done)
+	s.finish(w, r, ref.Base()+"/congelacion", textos.EntregaAVisto(r.Context(), err), done)
 }
 
 // freezeAct es un formulario sobre una ventana o una petición: quién, cuál y adónde vuelve.
@@ -258,13 +260,13 @@ func (s *Server) freezeAct(w http.ResponseWriter, r *http.Request, ref vbase.Pro
 		return
 	}
 	done, err := act(c, id)
-	s.finish(w, r, ref.Base()+"/congelacion", err, done)
+	s.finish(w, r, ref.Base()+"/congelacion", textos.EntregaAVisto(r.Context(), err), done)
 }
 
 func (s *Server) freezeAsk(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	s.freezeAct(w, r, ref, u, func(c accounts.Caller, window uuid.UUID) (string, error) {
 		_, err := s.freeze.RequestPass(r.Context(), c, ref.Project, window, formVal(r, "motivo"))
-		return "Pase pedido. Quien administra el proyecto lo decide; te llega un aviso.", err
+		return textos.EntregaAPasePedido.T(r.Context()), err
 	})
 }
 
@@ -274,13 +276,13 @@ func (s *Server) freezeApprove(w http.ResponseWriter, r *http.Request, ref vbase
 		if err != nil {
 			return "", err
 		}
-		return "Pase de @" + pass.Handle + " abierto hasta el " + congelacion.When(pass.Expires) + ".", nil
+		return textos.EntregaAPaseDe.T(r.Context(), pass.Handle, textos.EntregaACuando(r.Context(), pass.Expires)), nil
 	})
 }
 
 func (s *Server) freezeReject(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	s.freezeAct(w, r, ref, u, func(c accounts.Caller, request uuid.UUID) (string, error) {
-		return "Petición descartada.", s.freeze.RejectPass(r.Context(), c, ref.Project, request)
+		return textos.EntregaAPeticionDescartada.T(r.Context()), s.freeze.RejectPass(r.Context(), c, ref.Project, request)
 	})
 }
 
@@ -301,21 +303,21 @@ func (s *Server) withFreeze(r *http.Request, ref vbase.ProjectRef) *http.Request
 		if !ok {
 			return nil
 		}
-		what := "el proyecto"
+		what := textos.EntregaAElProyectoMin.T(ctx)
 		if w.Trunk != "" {
-			what = "el tronco «" + w.Trunk + "»"
+			what = textos.EntregaAElTroncoMin.T(ctx, w.Trunk)
 		}
-		text := "Congelado " + what + " hasta el " + congelacion.When(w.Ends) + ": " + w.Reason
+		text := textos.EntregaACongeladoBanner.T(ctx, what, textos.EntregaACuando(ctx, w.Ends), w.Reason)
 		if w.Starts.After(now) {
-			text = "El " + congelacion.When(w.Starts) + " se congela " + what + ": " + w.Reason
+			text = textos.EntregaASeCongelaBanner.T(ctx, textos.EntregaACuando(ctx, w.Starts), what, w.Reason)
 		}
 		switch {
 		case w.Pending:
-			text += " (aún sin aplicar en jig)"
+			text += textos.EntregaASinAplicarJig.T(ctx)
 		case w.Trunk != "" && !w.Jig && !s.freeze.BlocksJig(ctx, w.Trunk):
-			text += " (lo que entre con jig no se frena)"
+			text += textos.EntregaAConJigNoFrena.T(ctx)
 		}
-		return &ui.Banner{Kind: "aviso", Text: text, Href: ref.Base() + "/congelacion", Link: "Ver la ventana"}
+		return &ui.Banner{Kind: "aviso", Text: text, Href: ref.Base() + "/congelacion", Link: textos.EntregaAVerVentana.T(ctx)}
 	}
 	return r.WithContext(context.WithValue(r.Context(), vbase.CtxFreeze{}, read))
 }

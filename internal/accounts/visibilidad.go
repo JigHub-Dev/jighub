@@ -12,9 +12,11 @@ import (
 	"jighub/internal/audit"
 	"jighub/internal/authz"
 	"jighub/internal/hechos"
+	"jighub/internal/idioma"
 	"jighub/internal/politica"
 	"jighub/internal/rls"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // El orden entre jighub y jig (docs/DECISIONES.md «jig nunca más abierto que jighub»): cerrar no se rechaza, abrir sí. Al
@@ -33,7 +35,7 @@ const (
 	turnPoll     = 50 * time.Millisecond
 )
 
-var errVisibilityBusy = errors.New("otro cambio de visibilidad de este proyecto sigue en marcha; repite en unos segundos")
+var errVisibilityBusy = idioma.NuevoError(textos.OrgEVisibilidadOcupada)
 
 // jigSlow es cuánto tarda un fallo para dar a jig por colgado y no esperarle proyecto tras proyecto.
 const jigSlow = 2 * time.Second
@@ -46,7 +48,7 @@ func allPublic(rows []string) bool {
 // JigPublic dice si, según las filas que hoy registran ese proyecto, todas lo quieren público en jig (el interruptor de la
 // instalación va aparte: politica.PublicReads).
 func (s *Service) JigPublic(ctx context.Context, jigdProject string) (bool, error) {
-	rows, err := s.q.ListJigdProjectVisibility(rls.Maintenance(ctx, "visibilidad: jig tiene un solo interruptor para todo el que registró el proyecto"), jigdProject)
+	rows, err := s.q.ListJigdProjectVisibility(rls.Maintenance(ctx, "visibilidad: jig tiene un solo interruptor para todo el que registró el proyecto"), jigdProject) // idioma: no
 	return allPublic(rows), err
 }
 
@@ -76,7 +78,7 @@ func (s *Service) applyVisibility(ctx context.Context, actor, jigdProject string
 	if s.Sink == nil {
 		return false, nil
 	}
-	ctx, cancel := context.WithTimeout(rls.Maintenance(ctx, "visibilidad: jig tiene un solo interruptor para todo el que registró el proyecto"), applyTimeout)
+	ctx, cancel := context.WithTimeout(rls.Maintenance(ctx, "visibilidad: jig tiene un solo interruptor para todo el que registró el proyecto"), applyTimeout) // idioma: no
 	defer cancel()
 	// En la duda no se abre, pero lo que haya que cerrar se cierra igual.
 	verified, verr := s.verifyBeforeOpening(ctx, jigdProject)
@@ -258,7 +260,7 @@ func (s *Service) withdraw(ctx context.Context, c Caller, p store.Project, to st
 			return err
 		}
 		return audit.Write(ctx, q, audit.Event{OrgID: &p.OrgID, Action: audit.ProjectVisibility, ResourceKind: "project", ResourceID: p.Slug, IP: c.IP,
-			Detail: map[string]any{"antes": authz.VisPublic, "después": to, "porque": "jig no aceptó hacerlo público"}}.By(c.Actor))
+			Detail: map[string]any{"antes": authz.VisPublic, "después": to, "porque": "jig no aceptó hacerlo público"}}.By(c.Actor)) // idioma: no (auditoría)
 	})
 	if err != nil {
 		slog.ErrorContext(ctx, "visibilidad: jighub quedó público y jig no; lo abrirá la sincronización", "proyecto", p.JigdProject, "error", err)
@@ -273,7 +275,7 @@ func (s *Service) closeInJig(ctx context.Context, actor string, origin uuid.UUID
 	if s.Sink == nil {
 		return false
 	}
-	copies, err := s.q.ListCopyJigdProjects(rls.Maintenance(ctx, "visibilidad: las copias que bajan con su original"), origin)
+	copies, err := s.q.ListCopyJigdProjects(rls.Maintenance(ctx, "visibilidad: las copias que bajan con su original"), origin) // idioma: no
 	if err != nil {
 		slog.ErrorContext(ctx, "visibilidad: no se pudieron leer las copias", "proyecto", jigdProject, "error", err)
 	}
@@ -294,7 +296,7 @@ func (s *Service) closeInJig(ctx context.Context, actor string, origin uuid.UUID
 func (s *Service) auditCopies(ctx context.Context, public []store.ListPublicCopiesRow, visibility string) {
 	for _, c := range public {
 		s.au.Log(rls.WithOrg(ctx, c.OrgID), audit.Event{OrgID: &c.OrgID, ActorKind: "system", Action: audit.ProjectVisibility, ResourceKind: "project", ResourceID: c.Slug,
-			Detail: map[string]any{"antes": authz.VisPublic, "después": visibility, "porque": "su original dejó de ser público"}})
+			Detail: map[string]any{"antes": authz.VisPublic, "después": visibility, "porque": "su original dejó de ser público"}}) // idioma: no (auditoría)
 		// Sin actor: quien cambió el original puede no tener nada que ver con la organización de la copia.
 		now, err := s.q.GetProjectByID(rls.WithOrg(ctx, c.OrgID), c.ID)
 		if err != nil {

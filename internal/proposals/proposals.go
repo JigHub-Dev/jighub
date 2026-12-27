@@ -31,12 +31,14 @@ import (
 	"jighub/internal/community"
 	"jighub/internal/conv"
 	"jighub/internal/db"
+	"jighub/internal/idioma"
 	"jighub/internal/issues"
 	"jighub/internal/jigd"
 	"jighub/internal/labels"
 	"jighub/internal/notify"
 	"jighub/internal/reglaclaves"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/tope"
 	"jighub/internal/trunks"
 	"jighub/internal/udiff"
@@ -126,10 +128,13 @@ func (s *Service) noRoom(ctx context.Context, err error, org, viewer uuid.UUID) 
 	if s.Explain == nil || !errors.As(err, &je) || je.Code != "QuotaExceeded" {
 		return nil
 	}
-	if why := s.Explain(ctx, org, viewer); why != "" {
-		return fail("No entró. %s", why)
+	why := s.Explain(idioma.Con(ctx, "es"), org, viewer)
+	if why == "" {
+		return nil
 	}
-	return nil
+	return &Error{Msg: textos.RevisionPropuestasNoEntro.T(idioma.Con(ctx, "es"), why), Dicho: func(c context.Context) string {
+		return textos.RevisionPropuestasNoEntro.T(c, s.Explain(c, org, viewer))
+	}}
 }
 
 // New crea el servicio. community, hub y trunks pueden ser nil (se omite lo que dependa de ellos).
@@ -171,6 +176,16 @@ func (s *Service) Kind() conv.Kind {
 			}
 			t, _ := q.ProposalTitle(ctx, store.ProposalTitleParams{ProjectID: projectID, Number: n})
 			return t
+		},
+		Found: func(ctx context.Context, q store.Querier, projectID uuid.UUID, keys []string) (map[string]string, error) {
+			return conv.FoundByNumber(keys, number, func(numbers []int32) (map[int32]string, error) {
+				rows, err := q.ProposalTitles(ctx, store.ProposalTitlesParams{ProjectID: projectID, Numbers: numbers})
+				titles := make(map[int32]string, len(rows))
+				for _, r := range rows {
+					titles[r.Number] = r.Title
+				}
+				return titles, err
+			})
 		},
 	}
 }
@@ -281,8 +296,17 @@ type Change struct {
 	// no se pudo; Shifted, que lo rearmado es lo que entró en @N y no el diff que se revisó.
 	Purged, Shifted bool
 	Missing         string
-	content         []byte // el archivo entero como quedaría (nil si se borra); solo en ListFull
-	reused          bool   // quien paga ya paga este archivo idéntico (markReused)
+	missing         func(context.Context) string // Missing en el idioma de quien lo lee (MissingIn)
+	content         []byte                       // el archivo entero como quedaría (nil si se borra); solo en ListFull
+	reused          bool                         // quien paga ya paga este archivo idéntico (markReused)
+}
+
+// MissingIn es Missing en el idioma de ctx.
+func (c Change) MissingIn(ctx context.Context) string {
+	if c.missing == nil || idioma.Actual(ctx) == idioma.ES {
+		return c.Missing
+	}
+	return c.missing(ctx)
 }
 
 // Revision es una versión subida de la propuesta.
@@ -312,12 +336,15 @@ func (c Change) ModeOnly() bool {
 	return c.Op == "modify" && c.NewHash != "" && c.NewHash == c.BaseHash
 }
 
-// ModeNote es lo que se enseña de un cambio así.
-func ModeNote(executable bool) string {
+// ModeNote es lo que se enseña de un cambio así (la API, en español; la web, ModeNoteText).
+func ModeNote(executable bool) string { return ModeNoteText(executable).En(idioma.ES) }
+
+// ModeNoteText es ModeNote en los dos idiomas.
+func ModeNoteText(executable bool) idioma.Texto {
 	if executable {
-		return "Solo cambia el permiso de ejecución: pasa a ser ejecutable."
+		return textos.RevisionPropuestasPasaAEjecutable
 	}
-	return "Solo cambia el permiso de ejecución: deja de ser ejecutable."
+	return textos.RevisionPropuestasDejaDeSerEjecutable
 }
 
 // Input es lo que sube quien propone: archivos enteros o un parche (uno solo de los dos), contra un @N (0 = la punta).
@@ -375,6 +402,8 @@ type Error struct {
 	Retry time.Duration // es un tope por tiempo: cuánto falta para que vuelva a caber (429 con Retry-After)
 	// Forbidden: quien lo pide no puede, aunque lo pedido valga (403 en la API).
 	Forbidden bool
+	// Dicho es Msg en el idioma de quien lo lee (lo usa Mensaje); nil si no hay traducción.
+	Dicho func(context.Context) string
 }
 
 func (e *Error) Error() string { return e.Msg }
@@ -387,6 +416,44 @@ func fail(format string, a ...any) error { return &Error{Msg: fmt.Sprintf(format
 // badField es fail de un dato que no vale: d dice cuál y qué se admite (`error.details` en la API).
 func badField(d campoerr.Dato, format string, a ...any) error {
 	return campoerr.Con(fail(format, a...), d)
+}
+
+// decir es un fallo que la web dice en el idioma de quien mira. Msg queda en español, que es lo que leen la API, MCP y jh; say
+// no puede usar su ctx para nada más que escoger el idioma.
+func decir(say func(context.Context) string) *Error {
+	return &Error{Msg: say(idioma.Con(context.Background(), "es")), Dicho: say}
+}
+
+// diTexto y sus formas con datos son decir de un texto del catálogo.
+func diTexto(t idioma.Texto) *Error { return decir(t.T) }
+
+func diTexto1[A any](t idioma.Con1[A], a A) *Error {
+	return decir(func(ctx context.Context) string { return t.T(ctx, a) })
+}
+
+func diTexto2[A, B any](t idioma.Con2[A, B], a A, b B) *Error {
+	return decir(func(ctx context.Context) string { return t.T(ctx, a, b) })
+}
+
+func diTexto3[A, B, C any](t idioma.Con3[A, B, C], a A, b B, c C) *Error {
+	return decir(func(ctx context.Context) string { return t.T(ctx, a, b, c) })
+}
+
+// passOn repite el fallo de otro paquete: Msg es su texto y la web dice su traducción, si la tiene.
+func passOn(err error) *Error {
+	return &Error{Msg: err.Error(), Dicho: func(ctx context.Context) string { return Mensaje(ctx, err) }}
+}
+
+// Mensaje es lo que la web le enseña a una persona de un fallo, en el idioma de ctx. En español es err.Error().
+func Mensaje(ctx context.Context, err error) string {
+	if idioma.Actual(ctx) == idioma.ES {
+		return err.Error()
+	}
+	var e *Error
+	if errors.As(err, &e) && e.Dicho != nil {
+		return e.Dicho(ctx)
+	}
+	return udiff.Mensaje(ctx, err)
 }
 
 // IsUserError dice si el fallo es del tipo que se muestra tal cual (y no un error interno).
@@ -409,7 +476,7 @@ func hashOf(b []byte) string {
 const maxDiffTime = 10 * time.Second
 
 // NotComparedNote es lo que se dice de un archivo cuyo diff pasó de los topes (ver udiff.Make).
-const NotComparedNote = "Sin comparar línea a línea: el cambio es demasiado grande o costoso de comparar."
+const NotComparedNote = "Sin comparar línea a línea: el cambio es demasiado grande o costoso de comparar." // idioma: no (la API lo manda tal cual; la web usa el texto del catálogo)
 
 // NotCompared dice si el cambio se guardó sin diff línea a línea: el texto cambió y no hay diff (un archivo vacío que nace o
 // muere tampoco tiene diff, pero no le falta nada).
@@ -441,7 +508,7 @@ type target struct {
 func needsBase(ts []target) error {
 	for _, t := range ts {
 		if t.baseExists {
-			return badField(campoerr.Dato{Field: "base_tx", Expected: "el @N del que partiste"}, "Falta el @N del que partiste (`base_tx`): %s ya existe en el tronco y lo pisarías sin haberlo visto.", t.path)
+			return campoerr.Con(diTexto1(textos.RevisionPropuestasFaltaBaseTx, t.path), campoerr.Dato{Field: "base_tx", Expected: "el @N del que partiste"}) // idioma: no (Expected es de la API)
 		}
 	}
 	return nil
@@ -509,7 +576,7 @@ func (s *Service) Prepare(ctx context.Context, p store.Project, in Input) ([]Cha
 			err = needsBase(ts)
 		}
 	default:
-		return nil, 0, badField(campoerr.Dato{Field: "files", Expected: "files o patch"}, "No hay nada que proponer: sube archivos o un parche.")
+		return nil, 0, campoerr.Con(diTexto(textos.RevisionPropuestasNadaQueSubir), campoerr.Dato{Field: "files", Expected: "files o patch"}) // idioma: no (Expected es de la API)
 	}
 	if err != nil {
 		return nil, 0, err
@@ -526,7 +593,7 @@ func (s *Service) Prepare(ctx context.Context, p store.Project, in Input) ([]Cha
 	defer cancel()
 	for _, t := range ts {
 		if seen[t.path] {
-			return nil, 0, badField(campoerr.Dato{Field: "files", Expected: "cada ruta una vez"}, "La ruta %s aparece dos veces en la propuesta.", t.path)
+			return nil, 0, campoerr.Con(diTexto1(textos.RevisionPropuestasRutaRepetida, t.path), campoerr.Dato{Field: "files", Expected: "cada ruta una vez"}) // idioma: no (Expected es de la API)
 		}
 		seen[t.path] = true
 		c := Change{Path: t.path, OldPath: t.oldPath, Op: t.op, Executable: t.exec}
@@ -543,43 +610,44 @@ func (s *Service) Prepare(ctx context.Context, p store.Project, in Input) ([]Cha
 			continue // no cambia nada
 		}
 		if t.next != nil && len(t.next) > lim.FileBytes {
-			return nil, 0, badField(campoerr.Dato{Field: "files", Expected: "bytes por archivo", Max: lim.FileBytes}, "%s", fileTooBig(t.path, int64(len(t.next))))
+			return nil, 0, campoerr.Con(decir(func(c context.Context) string { return fileTooBigIn(c, t.path, int64(len(t.next))) }),
+				campoerr.Dato{Field: "files", Expected: "bytes por archivo", Max: lim.FileBytes}) // idioma: no (Expected es de la API)
 		}
 		bin := (t.next != nil && isBinary(t.next)) || (t.baseExists && isBinary(t.base))
 		c.Binary = bin
 		if !bin {
 			d := udiff.Make(diffCtx, string(t.base), string(t.next))
 			if d.Busy {
-				return nil, 0, fail("Hay demasiadas comparaciones de texto a la vez: espera unos segundos y vuelve a intentarlo.")
+				return nil, 0, diTexto(textos.RevisionPropuestasDemasiadasComparaciones)
 			}
 			c.Diff, c.Added, c.Removed = d.Text, d.Added, d.Removed
 		}
 		if stored += storedBytes([]Change{c}); stored > maxStored() {
-			return nil, 0, badField(campoerr.Dato{Field: "files", Expected: "bytes entre archivos y diffs", Max: int(maxStored())}, "Una versión guarda hasta %s entre archivos y diffs y esta ya pasa por %s: hazla por partes.", size(maxStored()), size(stored-maxStored()))
+			return nil, 0, campoerr.Con(diTexto2(textos.RevisionPropuestasVersionDemasiadoGrande, size(maxStored()), size(stored-maxStored())), campoerr.Dato{Field: "files", Expected: "bytes entre archivos y diffs", Max: int(maxStored())}) // idioma: no (Expected es de la API)
 		}
 		changes = append(changes, c)
 	}
 	if len(changes) == 0 && in.Applying {
-		return nil, 0, fail("El parche no cambia nada respecto a @%d.", base)
+		return nil, 0, diTexto1(textos.RevisionPropuestasParcheNoCambia, base)
 	}
 	if len(changes) == 0 {
-		return nil, 0, fail("La propuesta no cambia nada respecto a @%d.", base)
+		return nil, 0, diTexto1(textos.RevisionPropuestasPropuestaNoCambia, base)
 	}
 	if len(changes) > lim.Files {
 		return nil, 0, tooManyFiles(len(changes))
 	}
 	if total > lim.Total {
-		return nil, 0, badField(campoerr.Dato{Field: "files", Expected: "bytes en total", Max: lim.Total}, "Una propuesta admite hasta %s en total y esta lleva %s (sobran %s): hazla por partes.", size(int64(lim.Total)), size(int64(total)), size(int64(total-lim.Total)))
+		return nil, 0, campoerr.Con(diTexto3(textos.RevisionPropuestasTotalDemasiadoGrande, size(int64(lim.Total)), size(int64(total)), size(int64(total-lim.Total))), campoerr.Dato{Field: "files", Expected: "bytes en total", Max: lim.Total}) // idioma: no (Expected es de la API)
 	}
 	loaded := inputSize(in) + changesLoaded(changes)
 	for _, t := range ts {
 		loaded += len(t.base)
 	}
-	lead := "No se puede proponer."
+	lead := textos.RevisionPropuestasNoSePuedeProponer
 	if in.Applying {
-		lead = "No se puede aplicar el parche."
+		lead = textos.RevisionPropuestasNoSePuedeAplicar
 	}
-	if err := s.refusePaths(ctx, lead, p.JigdProject, base, changes, loaded); err != nil {
+	if err := s.refusePaths(ctx, lead.En(idioma.ES), p.JigdProject, base, changes, loaded); err != nil {
 		return nil, 0, err
 	}
 	return changes, base, nil
@@ -599,7 +667,7 @@ func (s *Service) fromFiles(ctx context.Context, p store.Project, base uint64, f
 	for _, f := range files {
 		f.Path = norm.NFC.String(f.Path) // como las guarda jig: en NFD no se encontraría el archivo que ya existe
 		if err := udiff.ValidPath(f.Path); err != nil {
-			return nil, fail("%v", err)
+			return nil, passOn(err)
 		}
 		cur, exec, exists, err := s.readHolding(ctx, sent+read.held, p.JigdProject, base, f.Path)
 		if err != nil {
@@ -630,7 +698,7 @@ func (s *Service) fromFiles(ctx context.Context, p store.Project, base uint64, f
 func (s *Service) fromPatch(ctx context.Context, p store.Project, base uint64, patch string) ([]target, error) {
 	fps, err := udiff.ParsePatch(patch)
 	if err != nil {
-		return nil, badField(campoerr.Dato{Field: "patch", Expected: "un diff unificado"}, "No pude leer el parche: %v", err)
+		return nil, campoerr.Con(decir(func(c context.Context) string { return textos.RevisionPropuestasParcheIlegible.T(c, Mensaje(c, err)) }), campoerr.Dato{Field: "patch", Expected: "un diff unificado"}) // idioma: no (Expected es de la API)
 	}
 	if len(fps) > CurrentLimits().Files {
 		return nil, tooManyFiles(len(fps))
@@ -651,7 +719,7 @@ func (s *Service) fromPatch(ctx context.Context, p store.Project, base uint64, p
 	for _, fp := range fps {
 		fp.Path, fp.OldPath = norm.NFC.String(fp.Path), norm.NFC.String(fp.OldPath)
 		if fp.Binary {
-			return nil, badField(campoerr.Dato{Field: "patch", Expected: "solo archivos de texto; los binarios van en files"}, "%s es binario: un parche no lo lleva, sube el archivo.", fp.Path)
+			return nil, campoerr.Con(diTexto1(textos.RevisionPropuestasParcheBinario, fp.Path), campoerr.Dato{Field: "patch", Expected: "solo archivos de texto; los binarios van en files"}) // idioma: no (Expected es de la API)
 		}
 		src := fp.Path
 		if fp.Op == "rename" {
@@ -665,31 +733,33 @@ func (s *Service) fromPatch(ctx context.Context, p store.Project, base uint64, p
 		switch fp.Op {
 		case "add":
 			if exists {
-				return nil, badField(campoerr.Dato{Field: "patch", Expected: "un parche contra base_tx"}, "El parche crea %s, pero ya existe en @%d. Rehaz el parche contra ese @N.", fp.Path, base)
+				return nil, campoerr.Con(diTexto2(textos.RevisionPropuestasParcheCreaExistente, fp.Path, base), campoerr.Dato{Field: "patch", Expected: "un parche contra base_tx"}) // idioma: no (Expected es de la API)
 			}
 			next, err := udiff.Apply("", fp.Hunks)
 			if err != nil {
-				return nil, badField(campoerr.Dato{Field: "patch", Expected: "un parche contra base_tx"}, "%s: %v", fp.Path, err)
+				return nil, campoerr.Con(decir(func(c context.Context) string { return fp.Path + ": " + Mensaje(c, err) }), campoerr.Dato{Field: "patch", Expected: "un parche contra base_tx"}) // idioma: no (Expected es de la API)
 			}
 			t.op, t.next = "add", []byte(next)
 		case "delete":
 			if !exists {
-				return nil, badField(campoerr.Dato{Field: "patch", Expected: "un parche contra el tronco actual"}, "El parche borra %s, que no existe en @%d. Haz el parche contra el tronco actual.", fp.Path, base)
+				return nil, campoerr.Con(diTexto2(textos.RevisionPropuestasParcheBorraAusente, fp.Path, base), campoerr.Dato{Field: "patch", Expected: "un parche contra el tronco actual"}) // idioma: no (Expected es de la API)
 			}
 			if fp.Hunks != "" { // como git: solo se borra lo que el parche dice que había
 				if left, err := udiff.Apply(string(cur), fp.Hunks); err != nil || left != "" {
-					return nil, badField(campoerr.Dato{Field: "patch", Expected: "un parche contra el tronco actual"}, "El parche borra %s, pero en @%d no tiene lo que el parche dice. Rehaz el parche contra el tronco actual.", fp.Path, base)
+					return nil, campoerr.Con(diTexto2(textos.RevisionPropuestasParcheBorraDistinto, fp.Path, base), campoerr.Dato{Field: "patch", Expected: "un parche contra el tronco actual"}) // idioma: no (Expected es de la API)
 				}
 			}
 			t.op = "delete"
 		default:
 			if !exists {
-				return nil, badField(campoerr.Dato{Field: "patch", Expected: "un parche contra el tronco actual"}, "El parche toca %s, que no existe en @%d. Haz el parche contra el tronco actual.", src, base)
+				return nil, campoerr.Con(diTexto2(textos.RevisionPropuestasParcheTocaAusente, src, base), campoerr.Dato{Field: "patch", Expected: "un parche contra el tronco actual"}) // idioma: no (Expected es de la API)
 			}
 			next := string(cur)
 			if fp.Hunks != "" {
 				if next, err = udiff.Apply(string(cur), fp.Hunks); err != nil {
-					return nil, badField(campoerr.Dato{Field: "patch", Expected: "un parche contra el tronco actual"}, "%s no encaja con @%d: %v. Rehaz el parche contra el tronco actual.", fp.Path, base, err)
+					return nil, campoerr.Con(decir(func(c context.Context) string {
+						return textos.RevisionPropuestasParcheNoEncaja.T(c, fp.Path, base, Mensaje(c, err))
+					}), campoerr.Dato{Field: "patch", Expected: "un parche contra el tronco actual"}) // idioma: no (Expected es de la API)
 				}
 			}
 			t.op, t.next = "modify", []byte(next)
@@ -704,7 +774,7 @@ func (s *Service) fromPatch(ctx context.Context, p store.Project, base uint64, p
 						return nil, err
 					}
 					if taken {
-						return nil, badField(campoerr.Dato{Field: "patch", Expected: "un parche contra el tronco actual"}, "El parche mueve %s a %s, que ya existe en @%d.", fp.OldPath, fp.Path, base)
+						return nil, campoerr.Con(diTexto3(textos.RevisionPropuestasParcheMueveOcupado, fp.OldPath, fp.Path, base), campoerr.Dato{Field: "patch", Expected: "un parche contra el tronco actual"}) // idioma: no (Expected es de la API)
 					}
 				}
 				t.op, t.oldPath = "rename", fp.OldPath
@@ -761,7 +831,7 @@ func (s *Service) checkPolicy(ctx context.Context, p store.Project, u store.User
 // mayStillPropose es checkPolicy sin el cupo de abiertas: para lo que no abre nada nuevo.
 func (s *Service) mayStillPropose(ctx context.Context, p store.Project, u store.User) error {
 	if u.Kind == "agent" && u.ResponsibleUserID == nil && u.ResponsibleOrgID == nil && (s.community == nil || !s.community.AgentsWithoutResponsibleOK(ctx, p.ID)) {
-		return fail("Un agente propone a nombre de su responsable: esta cuenta no tiene uno.")
+		return diTexto(textos.RevisionPropuestasAgenteSinResponsable)
 	}
 	if s.community != nil {
 		blocked, err := s.community.BlockedInProject(ctx, p.ID, u)
@@ -769,12 +839,12 @@ func (s *Service) mayStillPropose(ctx context.Context, p store.Project, u store.
 			return err
 		}
 		if blocked {
-			return fail("No puedes proponer en este proyecto.")
+			return diTexto(textos.RevisionPropuestasNoPuedesProponer)
 		}
 		// Límites de interacción del proyecto (comunidad/limits.go).
 		if err := s.community.Gate(ctx, p, u, community.ActPropose); err != nil {
 			if community.IsUser(err) {
-				return fail("%s", err.Error())
+				return passOn(err)
 			}
 			return err
 		}
@@ -813,9 +883,9 @@ func (s *Service) openFits(ctx context.Context, q store.Querier, p store.Project
 	}
 	if int(n) >= limit.most {
 		if limit.byProject {
-			return fail("Quien mantiene este proyecto deja tener abiertas a la vez hasta %d propuestas a quien no es del proyecto, contando las de tus agentes, y ya tienes %d. Cierra alguna o espera a que se resuelvan.", limit.most, n)
+			return diTexto2(textos.RevisionPropuestasCupoDeFuera, limit.most, n)
 		}
-		return fail("Ya tienes %d propuestas abiertas en este proyecto (el cupo es %d). Espera a que se resuelvan o cierra alguna.", n, limit.most)
+		return diTexto2(textos.RevisionPropuestasCupoDelProyecto, n, limit.most)
 	}
 	if limit.orgMost <= 0 {
 		return nil
@@ -825,7 +895,7 @@ func (s *Service) openFits(ctx context.Context, q store.Querier, p store.Project
 		return err
 	}
 	if int(n) >= limit.orgMost {
-		return fail("La organización de este proyecto deja tener abiertas a la vez, entre todos sus proyectos, hasta %d propuestas a quien no es del proyecto, contando las de tus agentes, y ya tienes %d. Cierra alguna o espera a que se resuelvan.", limit.orgMost, n)
+		return diTexto2(textos.RevisionPropuestasCupoDeLaOrg, limit.orgMost, n)
 	}
 	return nil
 }
@@ -897,11 +967,11 @@ func (s *Service) Create(ctx context.Context, p store.Project, u store.User, in 
 	who := *in.who
 	title := cleanTitle(in.Title)
 	if title == "" || len([]rune(title)) > MaxTitle {
-		return Proposal{}, badField(campoerr.Dato{Field: "title", Min: 1, Max: MaxTitle}, "El título es obligatorio y admite hasta %d caracteres.", MaxTitle)
+		return Proposal{}, campoerr.Con(diTexto1(textos.RevisionPropuestasTituloObligatorio, MaxTitle), campoerr.Dato{Field: "title", Min: 1, Max: MaxTitle})
 	}
 	// Antes de guardar nada: la descripción se escribe después de crear la propuesta.
 	if len(in.Body) > conv.MaxBody {
-		return Proposal{}, badField(campoerr.Dato{Field: "body", Expected: "bytes", Max: conv.MaxBody}, "La descripción admite hasta %d KiB.", conv.MaxBody>>10)
+		return Proposal{}, campoerr.Con(diTexto1(textos.RevisionPropuestasDescripcionLarga, conv.MaxBody>>10), campoerr.Dato{Field: "body", Expected: "bytes", Max: conv.MaxBody})
 	}
 	if err := s.mayStillPropose(ctx, p, u); err != nil {
 		return Proposal{}, err
@@ -921,7 +991,7 @@ func (s *Service) Create(ctx context.Context, p store.Project, u store.User, in 
 	if s.community != nil { // «exige issue aceptada» del interruptor del proyecto (comunidad/policy.go)
 		if err := s.community.CheckProposalIssue(ctx, p, u, title+"\n"+in.Body); err != nil {
 			if community.IsUser(err) {
-				return Proposal{}, fail("%s", err.Error())
+				return Proposal{}, passOn(err)
 			}
 			return Proposal{}, err
 		}
@@ -986,7 +1056,7 @@ func (s *Service) Create(ctx context.Context, p store.Project, u store.User, in 
 		}
 		n, err := issues.NextNumber(ctx, q, p.ID)
 		if errors.Is(err, issues.ErrImporting) {
-			return &Error{Msg: "Se están trayendo los issues de otra instalación a este proyecto: espera a que termine."}
+			return diTexto(textos.RevisionPropuestasTrayendoIssues)
 		} else if err != nil {
 			return err
 		}
@@ -1018,7 +1088,7 @@ func (s *Service) Create(ctx context.Context, p store.Project, u store.User, in 
 		if err := noteContributors(ctx, q, row.ID, u, in.contributors); err != nil {
 			return err
 		}
-		if err := s.insertRevision(ctx, q, row, 1, base, u.Handle, "Primera versión", changes, pay, !who.member, limited, revSource(p, in.Source)); err != nil {
+		if err := s.insertRevision(ctx, q, row, 1, base, u.Handle, "Primera versión", changes, pay, !who.member, limited, revSource(p, in.Source)); err != nil { // idioma: no (se guarda con la versión)
 			return err
 		}
 		// Si sale de la cola, su fila se cierra en esta misma transacción: no se abre dos veces.
@@ -1178,10 +1248,10 @@ func (s *Service) AddRevision(ctx context.Context, p store.Project, u store.User
 		}
 	}
 	if len(in.Note) > MaxNote {
-		return Proposal{}, badField(campoerr.Dato{Field: "note", Expected: "bytes", Max: MaxNote}, "La nota de una versión admite hasta %d KiB.", MaxNote>>10)
+		return Proposal{}, campoerr.Con(diTexto1(textos.RevisionPropuestasNotaVersionLarga, MaxNote>>10), campoerr.Dato{Field: "note", Expected: "bytes", Max: MaxNote})
 	}
 	if len([]rune(strings.TrimSpace(in.Title))) > MaxTitle {
-		return Proposal{}, badField(campoerr.Dato{Field: "title", Min: 1, Max: MaxTitle}, "El título admite hasta %d caracteres.", MaxTitle)
+		return Proposal{}, campoerr.Con(diTexto1(textos.RevisionPropuestasTituloLargo, MaxTitle), campoerr.Dato{Field: "title", Min: 1, Max: MaxTitle})
 	}
 	if in.FromEditor {
 		if in.Files, err = s.keepUnshown(ctx, p, cur, in.BaseTx, in.Files); err != nil {
@@ -1196,7 +1266,7 @@ func (s *Service) AddRevision(ctx context.Context, p store.Project, u store.User
 	belowRev := cur.BelowRev
 	if cur.Below != 0 && !in.unstack {
 		if in.Source != nil {
-			return Proposal{}, fail("#%d va encima de otra: no se actualiza desde otro proyecto.", number)
+			return Proposal{}, diTexto1(textos.RevisionPropuestasEncimaDeOtra, number)
 		}
 		low, err := s.Get(ctx, p, cur.Below)
 		if err != nil {
@@ -1214,7 +1284,9 @@ func (s *Service) AddRevision(ctx context.Context, p store.Project, u store.User
 			belowRev = on.BelowRev
 		case in.BaseTx != 0 && in.BaseTx < low.MergedTx:
 			// Calculada desde antes de que entrara la de abajo, contaría como suyo lo de aquella.
-			return Proposal{}, fail("#%d ya entró como @%d: pon al día #%d (o súbela desde @%d o posterior).", low.Number, low.MergedTx, number, low.MergedTx)
+			return Proposal{}, decir(func(c context.Context) string {
+				return textos.RevisionPropuestasDeAbajoYaEntro.T(c, low.Number, low.MergedTx) + " " + textos.RevisionPropuestasPonAlDia.T(c, number, low.MergedTx)
+			})
 		}
 	}
 	if in.Source != nil {
@@ -1255,7 +1327,7 @@ func (s *Service) AddRevision(ctx context.Context, p store.Project, u store.User
 	// Ni entra una versión a medio unir ni se une una que acaba de cambiar.
 	ver := s.versionLock(cur.ID)
 	if !ver.LockWithin(2 * time.Second) { // tiene memoria apartada: no se queda esperando una unión larga
-		return Proposal{}, pasajero{fail("La propuesta se está uniendo ahora mismo. Espera unos segundos y prueba otra vez.")}
+		return Proposal{}, pasajero{diTexto(textos.RevisionPropuestasUniendoseAhora)}
 	}
 	if in.keepPayer {
 		if err := s.markReused(ctx, cur.ID, pay, changes); err != nil {
@@ -1277,10 +1349,10 @@ func (s *Service) AddRevision(ctx context.Context, p store.Project, u store.User
 			return err
 		}
 		if row.State != StateOpen {
-			return fail("La propuesta cambió de estado mientras la actualizabas.")
+			return diTexto(textos.RevisionPropuestasCambioDeEstado)
 		}
 		if row.PendingApproval != nil {
-			return fail("La propuesta #%d espera la aprobación de una zona protegida: no admite versiones nuevas hasta que se decida. Para cambiarla antes, retira esa aprobación (en Aprobaciones) y vuelve a subirla.", number)
+			return diTexto1(textos.RevisionPropuestasEsperaZonaSinVersiones, number)
 		}
 		if int(row.Rev) >= MaxRevisions {
 			return tooManyRevisions(number)
@@ -1293,7 +1365,7 @@ func (s *Service) AddRevision(ctx context.Context, p store.Project, u store.User
 				return conv.ErrStale
 			}
 			if len([]rune(t)) > MaxTitle {
-				return badField(campoerr.Dato{Field: "title", Min: 1, Max: MaxTitle}, "El título admite hasta %d caracteres.", MaxTitle)
+				return campoerr.Con(diTexto1(textos.RevisionPropuestasTituloLargo, MaxTitle), campoerr.Dato{Field: "title", Min: 1, Max: MaxTitle})
 			}
 			if err := q.SetProposalTitle(ctx, store.SetProposalTitleParams{ProjectID: p.ID, Number: int32(number), Title: t}); err != nil {
 				return err
@@ -1356,9 +1428,9 @@ func (s *Service) AddRevision(ctx context.Context, p store.Project, u store.User
 	told := s.askRunAgain(ctx, p, u, cur) // avisos_falla.go
 	s.tellFollowers(ctx, p, number, convActor(u), FollowVersion, told...)
 	if !same {
-		s.tellAbove(ctx, p, number, &u.ID, "@"+u.Handle, "cambió la propuesta que está debajo de la tuya")
+		s.tellAbove(ctx, p, number, &u.ID, "@"+u.Handle, "cambió la propuesta que está debajo de la tuya") // idioma: no (se guarda en el aviso)
 	}
-	s.autoOff(ctx, p, cur.ID, "hay una versión nueva", &u.ID)
+	s.autoOff(ctx, p, cur.ID, "hay una versión nueva", &u.ID) // idioma: no (se guarda en el evento)
 	s.kickTrunk(ctx, p, u, number, true)
 	s.askVersionOwners(ctx, p, u, cur) // pedir_duenos.go
 	s.applyPathLabels(ctx, p, number)  // etiquetas_ruta.go
@@ -1366,19 +1438,22 @@ func (s *Service) AddRevision(ctx context.Context, p store.Project, u store.User
 }
 
 func tooManyRevisions(number int) error {
-	return fail("La propuesta #%d ya tiene %d versiones, el máximo. Ciérrala y abre una propuesta nueva con lo último.", number, MaxRevisions)
+	return diTexto2(textos.RevisionPropuestasDemasiadasVersiones, number, MaxRevisions)
 }
 
-func stateWord(st string) string {
+func stateWord(st string) string { return StateText(st).En(idioma.ES) }
+
+// StateText es el estado dentro de una frase, en los dos idiomas.
+func StateText(st string) idioma.Texto {
 	switch st {
 	case StateDraft:
-		return "un borrador"
+		return textos.RevisionPropuestasEstadoBorrador
 	case StateMerged:
-		return "unida"
+		return textos.RevisionPropuestasEstadoUnida
 	case StateClosed:
-		return "cerrada"
+		return textos.RevisionPropuestasEstadoCerrada
 	}
-	return "abierta"
+	return textos.RevisionPropuestasEstadoAbierta
 }
 
 // StateWord es el estado en español.
@@ -1420,7 +1495,7 @@ func (s *Service) rebase(ctx context.Context, p store.Project, u store.User, num
 	switch {
 	case opts.unstack:
 		if cur.Below == 0 {
-			return Proposal{}, fail("#%d no va encima de ninguna.", number)
+			return Proposal{}, diTexto1(textos.RevisionPropuestasNoEstaEncadenada, number)
 		}
 		low, err := s.Get(ctx, p, cur.Below)
 		if err != nil && !errors.Is(err, ErrNotFound) {
@@ -1432,7 +1507,7 @@ func (s *Service) rebase(ctx context.Context, p store.Project, u store.User, num
 				return Proposal{}, err
 			}
 			if reverted == 0 {
-				return Proposal{}, fail("#%d solo se quita de la cadena si la de abajo se cerró sin entrar o se revirtió: #%d no está cerrada ni revertida.", number, cur.Below)
+				return Proposal{}, diTexto2(textos.RevisionPropuestasNoSaleDeLaCadena, number, cur.Below)
 			}
 		}
 		on.Below, on.BelowRev, moved = 0, 0, true
@@ -1465,13 +1540,13 @@ func (s *Service) rebase(ctx context.Context, p store.Project, u store.User, num
 		}
 	}
 	if len(files) == 0 {
-		return Proposal{}, fail("Todo lo de la propuesta ya está en @%d: no queda nada que actualizar.", tip)
+		return Proposal{}, diTexto1(textos.RevisionPropuestasNadaQueActualizar, tip)
 	}
 	if tip == cur.BaseTx && !moved {
-		return Proposal{}, fail("La propuesta ya está al día con @%d.", tip)
+		return Proposal{}, diTexto1(textos.RevisionPropuestasYaAlDia, tip)
 	}
 	return s.AddRevision(ctx, p, u, number, Input{BaseTx: tip, Files: files, expectRev: version, who: who, keepPayer: true, onLatest: true, unstack: opts.unstack,
-		Note: cmp.Or(opts.note, fmt.Sprintf("Puesta al día sobre @%d", tip))})
+		Note: cmp.Or(opts.note, fmt.Sprintf("Puesta al día sobre @%d", tip))}) // idioma: no (se guarda con la versión)
 }
 
 // ---------- leer ----------
@@ -1531,7 +1606,7 @@ func fromRow(r store.Proposal) Proposal {
 }
 
 // ErrNotFound dice que la propuesta no existe en el proyecto.
-var ErrNotFound = errors.New("propuesta no encontrada")
+var ErrNotFound = idioma.NuevoError(textos.RevisionPropuestasNoEncontrada)
 
 // Get lee una propuesta con las cifras de su versión actual.
 func (s *Service) Get(ctx context.Context, p store.Project, n int) (Proposal, error) {
@@ -1638,7 +1713,7 @@ func (s *Service) OldSide(ctx context.Context, pr Proposal, path string) (base u
 func (s *Service) FileDiff(ctx context.Context, p store.Project, pr Proposal, path string) (diff string, found bool, err error) {
 	c, found, err := s.File(ctx, p, pr, path, true)
 	if err == nil && c.Missing != "" {
-		err = fail("%s", c.Missing)
+		err = &Error{Msg: c.Missing, Dicho: c.MissingIn}
 	}
 	return c.Diff, found, err
 }
@@ -1661,7 +1736,8 @@ func (s *Service) File(ctx context.Context, p store.Project, pr Proposal, path s
 	switch {
 	case !ch.Rebuildable():
 	case !signedIn:
-		ch.Missing = PurgedNote(pr.MergedTx)
+		merged := pr.MergedTx
+		ch.lacks(func(ctx context.Context) string { return PurgedNoteIn(ctx, merged) })
 	default:
 		held, release, err := tope.Heavy.Reserve(ctx, viewWeight(*c.PurgedBytes)) // el turno de las operaciones caras
 		if err != nil {
@@ -1748,7 +1824,7 @@ func (s *Service) List(ctx context.Context, p store.Project, f ListFilter) ([]Pr
 }
 
 // ErrCursor es un cursor de ListAfter que no apunta a nada de este proyecto.
-var ErrCursor = errors.New("el cursor de la lista no vale")
+var ErrCursor = idioma.NuevoError(textos.RevisionPropuestasCursorNoVale)
 
 // CursorOf apunta a pr dentro de la lista de f: su número y, si el orden no es el de creación, el valor que la ordenaba.
 func CursorOf(f ListFilter, pr Proposal) string {
@@ -1853,30 +1929,30 @@ func (s *Service) MergedAt(ctx context.Context, p store.Project, txs []uint64) (
 // entra por CloseAsSpam.
 func (s *Service) Close(ctx context.Context, p store.Project, u store.User, number int, reason, note string) error {
 	if len(note) > MaxNote {
-		return badField(campoerr.Dato{Field: "note", Expected: "bytes", Max: MaxNote}, "La nota al cerrar admite hasta %d KiB.", MaxNote>>10)
+		return campoerr.Con(diTexto1(textos.RevisionPropuestasNotaCierreLarga, MaxNote>>10), campoerr.Dato{Field: "note", Expected: "bytes", Max: MaxNote})
 	}
 	r, err := s.closeRow(ctx, p, number, u, reason)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return fail("La propuesta #%d no está abierta.", number)
+		return diTexto1(textos.RevisionPropuestasNoEstaAbierta, number)
 	}
 	if err != nil {
 		return err
 	}
 	sub := Subject(s.cp(ctx, p), number)
 	_ = s.conv.RecordEvent(ctx, sub, convActor(u), "proposal_closed", map[string]any{"reason": reason, "note": note})
-	s.autoOff(ctx, p, r.ID, "se cerró", &u.ID)
-	s.closeTrunkOf(ctx, p, r.ID, "", "propuesta cerrada: "+reason)
+	s.autoOff(ctx, p, r.ID, "se cerró", &u.ID)                     // idioma: no (se guarda en el evento)
+	s.closeTrunkOf(ctx, p, r.ID, "", "propuesta cerrada: "+reason) // idioma: no (se guarda en jig)
 	var told []uuid.UUID
 	if to, ok := recipientOf(r); ok && (reason == ReasonManual || reason == ReasonSpam) && to != u.ID {
-		what := "cerró tu propuesta"
+		what := "cerró tu propuesta" // idioma: no (se guarda en el aviso)
 		if reason == ReasonSpam {
-			what = "cerró como spam tu propuesta"
+			what = "cerró como spam tu propuesta" // idioma: no (se guarda en el aviso)
 		}
 		told = s.notifyAuthor(ctx, p, r, &u.ID, "@"+u.Handle, what, "closed")
 	}
 	s.tellFollowers(ctx, p, number, convActor(u), FollowClosed, told...)
-	s.tellAbove(ctx, p, number, &u.ID, "@"+u.Handle, "cerró la propuesta que está debajo de la tuya")
-	s.tellDependents(ctx, p, number, &u.ID, "@"+u.Handle, "cerró sin unir una propuesta de la que depende la tuya")
+	s.tellAbove(ctx, p, number, &u.ID, "@"+u.Handle, "cerró la propuesta que está debajo de la tuya")               // idioma: no (se guarda en el aviso)
+	s.tellDependents(ctx, p, number, &u.ID, "@"+u.Handle, "cerró sin unir una propuesta de la que depende la tuya") // idioma: no (se guarda en el aviso)
 	return nil
 }
 
@@ -1902,7 +1978,7 @@ func (s *Service) closeRow(ctx context.Context, p store.Project, number int, u s
 		return store.Proposal{}, err
 	}
 	if cur.PendingApproval != "" {
-		return store.Proposal{}, fail("La propuesta #%d espera la aprobación de una zona protegida: no se cierra hasta que jig la decida. Quien la propuso puede cerrarla desde la web, que retira la versión que espera.", number)
+		return store.Proposal{}, diTexto1(textos.RevisionPropuestasEsperaZonaSinCerrar, number)
 	}
 	return s.q.CloseProposal(ctx, store.CloseProposalParams{ProjectID: p.ID, Number: int32(number), ClosedBy: &u.Handle, CloseReason: &reason})
 }
@@ -1915,8 +1991,8 @@ func (s *Service) ApproveChecks(ctx context.Context, p store.Project, u store.Us
 	if err != nil {
 		return err
 	}
-	if why := RunnerVeto(owners, u.Handle); why != "" {
-		return fail("%s", why)
+	if RunnerVeto(owners, u.Handle) != "" {
+		return decir(func(c context.Context) string { return RunnerVetoIn(c, owners, u.Handle) })
 	}
 	n, err := s.q.ApproveProposalChecks(ctx, store.ApproveProposalChecksParams{ProjectID: p.ID, Number: int32(number), ChecksApprovedBy: &u.Handle, Rev: int32(rev)})
 	if err != nil {
@@ -1997,16 +2073,20 @@ func (s *Service) MarkReady(ctx context.Context, p store.Project, u store.User, 
 				return err // ante la duda, sigue en borrador
 			}
 			if held && who == "" {
-				return forbid("No consta quién dejó en borrador la #%d: que alguien con permiso la marque lista. No se cambió nada.", number)
+				no := diTexto1(textos.RevisionPropuestasBorradorSinAutor, number)
+				no.Forbidden = true
+				return no
 			}
 			if held {
-				return forbid("#%d la dejó en borrador @%s: que esa persona, o alguien con permiso, la marque lista. No se cambió nada.", number, who)
+				no := diTexto2(textos.RevisionPropuestasBorradorDeOtro, number, who)
+				no.Forbidden = true
+				return no
 			}
 		}
 	}
 	row, err := s.q.SetProposalDraft(ctx, store.SetProposalDraftParams{ProjectID: p.ID, Number: int32(number), Draft: false})
 	if errors.Is(err, pgx.ErrNoRows) {
-		return fail("La propuesta #%d no es un borrador.", number)
+		return diTexto1(textos.RevisionPropuestasNoEsBorrador, number)
 	}
 	if err != nil {
 		return err
@@ -2036,15 +2116,15 @@ func (s *Service) MarkDraft(ctx context.Context, p store.Project, u store.User, 
 	// Con el cerrojo de versión: con «Unir» en marcha, volver a borrador diría que sí y la propuesta entraría igual.
 	ver := s.versionLock(cur.ID)
 	if !ver.LockWithin(2 * time.Second) {
-		return fail("La propuesta se está subiendo o uniendo ahora mismo. Espera unos segundos y prueba otra vez.")
+		return diTexto(textos.RevisionPropuestasSubiendoOUniendo)
 	}
 	defer ver.Unlock()
 	if _, err := s.q.SetProposalDraft(ctx, store.SetProposalDraftParams{ProjectID: p.ID, Number: int32(number), Draft: true}); errors.Is(err, pgx.ErrNoRows) {
-		return fail("La propuesta #%d no está abierta, ya es un borrador o espera una aprobación de zona.", number)
+		return diTexto1(textos.RevisionPropuestasNoPasaABorrador, number)
 	} else if err != nil {
 		return err
 	}
 	_ = s.conv.RecordEvent(ctx, Subject(s.cp(ctx, p), number), convActor(u), "proposal_drafted", nil)
-	s.autoOff(ctx, p, cur.ID, "pasó a borrador", &u.ID)
+	s.autoOff(ctx, p, cur.ID, "pasó a borrador", &u.ID) // idioma: no (se guarda en el evento)
 	return nil
 }

@@ -4,6 +4,7 @@ import { useState, useEffect, useRef, useCallback } from 'preact/hooks'
 import { cambiaSugerencia } from '../js/visto.js'
 import { bloqueSugerencia } from '../js/rango.js'
 import { pregunta } from '../js/pregunta.js'
+import { tx, txn } from '../js/idioma.js'
 
 const I = ({ n, iconos }) => (
   <svg class="i" aria-hidden="true" focusable="false"><use href={`${iconos}#${n}`} /></svg>
@@ -31,10 +32,10 @@ export async function envia(url, datos) {
       method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json', Accept: 'application/json' }, body: JSON.stringify(datos),
     })
   } catch {
-    throw new Error('No hubo respuesta del servidor. Revisa tu conexión y reintenta.')
+    throw new Error(tx('The server didn’t respond. Check your connection and try again.', 'No hubo respuesta del servidor. Revisa tu conexión y reintenta.'))
   }
   const j = await r.json().catch(() => ({}))
-  if (!r.ok) throw new Error(j.error || (r.status === 401 ? 'Tu sesión expiró. Entra de nuevo.' : 'No se pudo guardar. Reintenta.'))
+  if (!r.ok) throw new Error(j.error || (r.status === 401 ? tx('Your session expired. Sign in again.', 'Tu sesión expiró. Entra de nuevo.') : tx('Couldn’t save. Try again.', 'No se pudo guardar. Reintenta.')))
   return j
 }
 
@@ -60,20 +61,20 @@ async function pideTodos(url, signal) {
 // Carga los hilos del cambio. Devuelve [estado, ponHilo, recarga]: ponHilo(h) reemplaza o añade un hilo; un hilo con `gone` desaparece.
 // batch: este cambio admite revisión por lotes; puedeRevisar: quien mira puede dejar «revisado» o «con reparos» al enviarla;
 // propio: el cambio es en parte suyo y solo puede dejar reparos.
-export function useComentarios(base, tx) {
+export function useComentarios(base, numero) {
   const [st, setSt] = useState({ hilos: [], puede: false, logueado: false, emojis: [], listo: false })
   const carga = useRef(() => {})
   useEffect(() => {
-    if (!base || !tx) return
+    if (!base || !numero) return
     let ac = null
     const pide = (carga.current = () => {
       if (ac) ac.abort()
       ac = new AbortController()
-      pideTodos(`${base}/cambio/${tx}/comentarios.json`, ac.signal)
+      pideTodos(`${base}/cambio/${numero}/comentarios.json`, ac.signal)
         .then(({ d, hilos, faltan }) => setSt({ hilos, faltan, conversacion: d.conversation, puede: !!d.canComment, logueado: !!d.loggedIn, emojis: d.emojis || [], batch: !!d.batch, puedeRevisar: !!d.canReview, propio: !!d.ownChange, listo: true }))
         .catch((e) => {
           if (e && e.name === 'AbortError') return
-          setSt((p) => ({ ...p, fallo: e === 401 ? 'Tu sesión venció. Entra de nuevo para ver y comentar.' : 'No pudimos cargar los comentarios de este cambio.' }))
+          setSt((p) => ({ ...p, fallo: e === 401 ? tx('Your session expired. Sign in again to read and comment.', 'Tu sesión venció. Entra de nuevo para ver y comentar.') : tx('We couldn’t load the comments on this change.', 'No pudimos cargar los comentarios de este cambio.') }))
         })
     })
     pide()
@@ -87,7 +88,7 @@ export function useComentarios(base, tx) {
       window.removeEventListener('jighub:vivo', vivo)
       if (ac) ac.abort()
     }
-  }, [base, tx])
+  }, [base, numero])
   const pon = useCallback((h) => {
     setSt((p) => {
       if (h && h.gone) return { ...p, hilos: p.hilos.filter((x) => x.id !== h.gone) }
@@ -165,11 +166,11 @@ function recupera() {
 recupera()
 // Los bloques de sugerencia que puso el botón: mientras nadie los toque, siguen al rango.
 const sugeridos = new Map()
-const claveNuevo = (base, tx, path, clave) => `n:${base}:${tx}:${path}:${clave}`
+const claveNuevo = (base, numero, path, clave) => `n:${base}:${numero}:${path}:${clave}`
 
 // La caja de un hilo nuevo que quedó a medias en este archivo, para volver a abrirla.
-export function aMedias(base, tx, path) {
-  const p = claveNuevo(base, tx, path, '')
+export function aMedias(base, numero, path) {
+  const p = claveNuevo(base, numero, path, '')
   for (const k of borradores.keys()) {
     const clave = k.slice(p.length)
     if (k.startsWith(p) && /^[on]\d+$/.test(clave) && borradores.get(k).trim()) return { clave, desde: desdes.get(k) || +clave.slice(1) }
@@ -178,8 +179,8 @@ export function aMedias(base, tx, path) {
 }
 
 // Lo escrito en un hilo nuevo pasa de la fila `de` a la fila `a` cuando cambia la última línea del rango.
-export function mudaBorrador(base, tx, path, de, a) {
-  const viejo = claveNuevo(base, tx, path, de), nuevo = claveNuevo(base, tx, path, a)
+export function mudaBorrador(base, numero, path, de, a) {
+  const viejo = claveNuevo(base, numero, path, de), nuevo = claveNuevo(base, numero, path, a)
   if (!borradores.has(viejo) || borradores.has(nuevo)) return // si allí ya había algo escrito, se quedan los dos
   borradores.set(nuevo, borradores.get(viejo))
   borradores.delete(viejo)
@@ -218,10 +219,10 @@ function VistaPrevia({ texto }) {
     const proyecto = location.pathname.split('/').slice(0, 3).join('/')
     fetch(`${proyecto}/vista-previa`, { method: 'POST', credentials: 'same-origin', body: new URLSearchParams({ body: texto }), signal: corta.signal })
       .then((r) => (r.ok && !r.redirected ? r.text() : Promise.reject(new Error())))
-      .then(setHtml, () => corta.signal.aborted || setHtml('<p>No se pudo preparar la vista previa.</p>'))
+      .then(setHtml, () => corta.signal.aborted || setHtml(`<p>${tx('The preview couldn’t be prepared.', 'No se pudo preparar la vista previa.')}</p>`))
     return () => corta.abort()
   }, [texto])
-  if (html === null) return <p class="mut" role="status">Preparando la vista previa…</p>
+  if (html === null) return <p class="mut" role="status">{tx('Preparing the preview…', 'Preparando la vista previa…')}</p>
   return <div class="vista-previa prosa" hx-disable="" aria-live="polite" dangerouslySetInnerHTML={{ __html: html }} />
 }
 
@@ -245,11 +246,11 @@ function Plantillas({ insertar }) {
   }
   return (
     <details class="resp" onToggle={(e) => e.currentTarget.open && !lista && pide()} onKeyDown={(e) => { if (e.key === 'Escape' && e.currentTarget.open) (e.preventDefault(), e.stopPropagation(), (e.currentTarget.open = false)) }}>
-      <summary class="btn btn-fantasma btn-pequeno">Respuestas guardadas</summary>
-      <div class="resp-panel" role="group" aria-label="Respuestas guardadas" aria-live="polite">
-        {lista === null && !fallo && <p class="resp-vacio">Cargando…</p>}
-        {fallo && <p class="resp-vacio">No se pudieron cargar las respuestas. <button type="button" class="btn btn-pequeno" onClick={pide}>Reintentar</button></p>}
-        {lista && !lista.length && <p class="resp-vacio">No hay respuestas guardadas ni plantillas.</p>}
+      <summary class="btn btn-fantasma btn-pequeno">{tx('Saved replies', 'Respuestas guardadas')}</summary>
+      <div class="resp-panel" role="group" aria-label={tx('Saved replies', 'Respuestas guardadas')} aria-live="polite">
+        {lista === null && !fallo && <p class="resp-vacio">{tx('Loading…', 'Cargando…')}</p>}
+        {fallo && <p class="resp-vacio">{tx('The replies couldn’t be loaded.', 'No se pudieron cargar las respuestas.')} <button type="button" class="btn btn-pequeno" onClick={pide}>{tx('Try again', 'Reintentar')}</button></p>}
+        {lista && !lista.length && <p class="resp-vacio">{tx('There are no saved replies or templates.', 'No hay respuestas guardadas ni plantillas.')}</p>}
         <ul class="resp-lista" role="list">
           {(lista || []).map((x) => (
             <li>
@@ -291,7 +292,7 @@ function Formulario({ borrador, inicial = '', rev, placeholder, etiqueta, boton,
   const [previa, setPrevia] = useState(null) // el texto que se está mirando pintado
   const enviar = async (acc = accion) => {
     if (ocupado) return
-    if (!t.trim()) return setErr('Escribe algo antes de enviar.')
+    if (!t.trim()) return setErr(tx('Write something before sending.', 'Escribe algo antes de enviar.'))
     setOcupado(true)
     setErr('')
     try {
@@ -311,9 +312,9 @@ function Formulario({ borrador, inicial = '', rev, placeholder, etiqueta, boton,
         <button type="button" class="btn btn-primario btn-pequeno" disabled={ocupado} onClick={() => enviar()}>{boton}</button>
         {extra && <button type="button" class="btn btn-pequeno" disabled={ocupado} onClick={() => enviar(extra.accion)}>{extra.boton}</button>}
         <Plantillas insertar={(x) => escribe(t ? `${t.replace(/\n+$/, '')}\n${x}` : x)} />
-        <button type="button" class="btn btn-fantasma btn-pequeno" aria-pressed={previa !== null} disabled={!t.trim()} onClick={() => setPrevia(previa === null ? t : null)}>Vista previa</button>
-        <button type="button" class="btn btn-fantasma btn-pequeno" onClick={cancela}>Cancelar</button>
-        <span class="mut composer-ayuda"><kbd>⌘</kbd> <kbd>↵</kbd> envía · <kbd>Esc</kbd> cancela</span>
+        <button type="button" class="btn btn-fantasma btn-pequeno" aria-pressed={previa !== null} disabled={!t.trim()} onClick={() => setPrevia(previa === null ? t : null)}>{tx('Preview', 'Vista previa')}</button>
+        <button type="button" class="btn btn-fantasma btn-pequeno" onClick={cancela}>{tx('Cancel', 'Cancelar')}</button>
+        <span class="mut composer-ayuda"><kbd>⌘</kbd> <kbd>↵</kbd> {tx('sends', 'envía')} · <kbd>Esc</kbd> {tx('cancels', 'cancela')}</span>
       </div>
     </div>
   )
@@ -341,9 +342,9 @@ function Reacciones({ c, com, base }) {
       ))}
       {com.puede && (
         <span class="reac-mas" data-abierto={abre} onKeyDown={(e) => { if (e.key === 'Escape' && abre) (e.preventDefault(), e.stopPropagation(), setAbre(false)) }}>
-          <button ref={botonAbre} type="button" class="reac" aria-label="Añadir una reacción" aria-expanded={abre} onClick={() => setAbre(!abre)}><I n="smile-plus" iconos={com.iconos} /></button>
+          <button ref={botonAbre} type="button" class="reac" aria-label={tx('Add a reaction', 'Añadir una reacción')} aria-expanded={abre} onClick={() => setAbre(!abre)}><I n="smile-plus" iconos={com.iconos} /></button>
           {abre && (
-            <div class="reac-lista" role="group" aria-label="Reacciones">
+            <div class="reac-lista" role="group" aria-label={tx('Reactions', 'Reacciones')}>
               {com.emojis.map((e) => (
                 <button type="button" class="reac" title={e.label} onClick={() => reacciona(e.key)}><span aria-hidden="true">{e.glyph}</span><span class="sr">{e.label}</span></button>
               ))}
@@ -381,18 +382,18 @@ function MenuComentario({ c, com, onCita }) {
       if (!r.ok || !r.headers.get('content-type')?.startsWith('text/plain')) throw new Error()
       onCita(await r.text())
     } catch {
-      com.avisa('No se pudo citar: recarga la página.')
+      com.avisa(tx('Couldn’t quote: reload the page.', 'No se pudo citar: recarga la página.'))
     }
   }
   return (
     <details class="menu-mas com-menu">
-      <summary class="boton-icono" aria-label={`Más acciones del comentario de ${c.author}`} onPointerDown={(e) => (guardada.current = seleccionEn(e.currentTarget.closest('article')))}>
+      <summary class="boton-icono" aria-label={tx(`More actions for ${c.author}’s comment`, `Más acciones del comentario de ${c.author}`)} onPointerDown={(e) => (guardada.current = seleccionEn(e.currentTarget.closest('article')))}>
         <I n="ellipsis" iconos={com.iconos} />
       </summary>
       <div class="menu-mas-cuerpo">
-        <button type="button" class="btn btn-fantasma btn-pequeno" data-copiar={`${com.conversacion}?comentario=${c.id}#c-${c.id}`}><I n="link" iconos={com.iconos} /><span>Copiar enlace</span></button>
-        {onCita && !c.hidden && <button type="button" class="btn btn-fantasma btn-pequeno" onClick={cita}><I n="corner-down-right" iconos={com.iconos} /><span>Citar en la respuesta</span></button>}
-        {com.puede && !c.hidden && <a class="btn btn-fantasma btn-pequeno" hx-boost="false" href={`${proyecto}/issues/nuevo?desde=${c.id}`}><I n="circle-dot" iconos={com.iconos} /><span>Abrir un issue con la cita</span></a>}
+        <button type="button" class="btn btn-fantasma btn-pequeno" data-copiar={`${com.conversacion}?comentario=${c.id}#c-${c.id}`}><I n="link" iconos={com.iconos} /><span>{tx('Copy link', 'Copiar enlace')}</span></button>
+        {onCita && !c.hidden && <button type="button" class="btn btn-fantasma btn-pequeno" onClick={cita}><I n="corner-down-right" iconos={com.iconos} /><span>{tx('Quote in reply', 'Citar en la respuesta')}</span></button>}
+        {com.puede && !c.hidden && <a class="btn btn-fantasma btn-pequeno" hx-boost="false" href={`${proyecto}/issues/nuevo?desde=${c.id}`}><I n="circle-dot" iconos={com.iconos} /><span>{tx('Open an issue with the quote', 'Abrir un issue con la cita')}</span></a>}
       </div>
     </details>
   )
@@ -409,13 +410,13 @@ function Comentario({ c, com, base, hilo, onCita }) {
   const borra = async () => {
     // Mismos textos que deleteCommentConfirm (conversation.templ).
     const aviso = c.pending
-      ? '¿Borrar este comentario pendiente? Se elimina y no queda en el historial; nadie más lo ha visto.'
+      ? tx('Delete this pending comment? It’s removed and doesn’t stay in the history; nobody else has seen it.', '¿Borrar este comentario pendiente? Se elimina y no queda en el historial; nadie más lo ha visto.')
       : c.hidden
-        ? '¿Borrar este comentario? Deja de verse. Como está oculto, solo quienes moderan el proyecto pueden leerlo en el historial. Los correos o avisos que ya salieron no se pueden retirar.'
+        ? tx('Delete this comment? It stops showing. Because it’s hidden, only the project’s moderators can read it in the history. Emails and notifications already sent can’t be taken back.', '¿Borrar este comentario? Deja de verse. Como está oculto, solo quienes moderan el proyecto pueden leerlo en el historial. Los correos o avisos que ya salieron no se pueden retirar.')
         : c.mine
-          ? '¿Borrar este comentario? Deja de verse. Tú y quienes moderan el proyecto aún podéis leerlo en el historial. Los correos o avisos que ya salieron no se pueden retirar.'
-          : '¿Borrar este comentario? Deja de verse. Quien lo escribió y quienes moderan el proyecto aún pueden leerlo en el historial. Los correos o avisos que ya salieron no se pueden retirar.'
-    if (!(await pregunta(aviso, { aceptar: 'Borrar', peligro: true }))) return
+          ? tx('Delete this comment? It stops showing. You and the project’s moderators can still read it in the history. Emails and notifications already sent can’t be taken back.', '¿Borrar este comentario? Deja de verse. Tú y quienes moderan el proyecto aún podéis leerlo en el historial. Los correos o avisos que ya salieron no se pueden retirar.')
+          : tx('Delete this comment? It stops showing. Its author and the project’s moderators can still read it in the history. Emails and notifications already sent can’t be taken back.', '¿Borrar este comentario? Deja de verse. Quien lo escribió y quienes moderan el proyecto aún pueden leerlo en el historial. Los correos o avisos que ya salieron no se pueden retirar.')
+    if (!(await pregunta(aviso, { aceptar: tx('Delete', 'Borrar'), peligro: true }))) return
     const region = document.getElementById('c-' + c.id)?.closest('.dv-scroll')
     try {
       com.pon(await envia(`${base}/comentarios/${c.id}/borrar`, {}))
@@ -432,25 +433,25 @@ function Comentario({ c, com, base, hilo, onCita }) {
         <b>{c.author}</b>
         {c.agent && (
           <span class="agente-de">
-            {c.resp ? 'agente de ' : 'agente'}
+            {c.resp ? tx('agent of ', 'agente de ') : tx('agent', 'agente')}
             {c.respHref ? <a href={c.respHref}>{'@' + c.resp}</a> : c.resp ? '@' + c.resp : ''}
           </span>
         )}
         {c.rel && <span class="com-rol com-relacion" title={c.relWhy}>{c.rel}<span class="sr">{': ' + c.relWhy}</span></span>}
-        {c.pending && <span class="com-pendiente" title="Solo tú lo ves hasta que envíes la revisión"><I n="circle-dashed" iconos={com.iconos} />Pendiente</span>}
+        {c.pending && <span class="com-pendiente" title={tx('Only you see it until you submit the review', 'Solo tú lo ves hasta que envíes la revisión')}><I n="circle-dashed" iconos={com.iconos} />{tx('Pending', 'Pendiente')}</span>}
         <time class="com-hora" title={c.title}>{c.at}</time>
         {c.edited && (c.canHistory
-          ? <a class="com-editado" href={`${base}/comentarios/${c.id}/historial`} target="_blank" rel="noopener">editado</a>
-          : <span class="com-editado">editado {c.editedAt}</span>)}
+          ? <a class="com-editado" href={`${base}/comentarios/${c.id}/historial`} target="_blank" rel="noopener">{tx('edited', 'editado')}</a>
+          : <span class="com-editado">{tx('edited', 'editado')} {c.editedAt}</span>)}
         {!c.deleted && !c.pending && <MenuComentario c={c} com={com} onCita={onCita} />}
       </header>
       {c.deleted ? (
         <p class="com-cuerpo mut">
-          Comentario borrado{c.deletedBy ? ` por ${c.deletedBy}` : ''} {c.deletedAt}.
-          {c.canHistory && <> <a href={`${base}/comentarios/${c.id}/historial`} target="_blank" rel="noopener">Ver el texto en el historial</a></>}
+          {tx('Comment deleted', 'Comentario borrado')}{c.deletedBy ? tx(` by ${c.deletedBy}`, ` por ${c.deletedBy}`) : ''} {c.deletedAt}.
+          {c.canHistory && <> <a href={`${base}/comentarios/${c.id}/historial`} target="_blank" rel="noopener">{tx('View the text in the history', 'Ver el texto en el historial')}</a></>}
         </p>
       ) : edita ? (
-        <Formulario borrador={'e:' + c.id} inicial={c.raw} rev={c.rev} etiqueta="Texto del comentario" boton="Guardar" cierra={() => setEdita(false)}
+        <Formulario borrador={'e:' + c.id} inicial={c.raw} rev={c.rev} etiqueta={tx('Comment text', 'Texto del comentario')} boton={tx('Save', 'Guardar')} cierra={() => setEdita(false)}
           accion={async (t, rev) => {
             const h = await envia(`${base}/comentarios/${c.id}/editar`, { body: t, base: rev })
             visto.current = '' // lo que escribió quien mira se ve ya
@@ -460,21 +461,21 @@ function Comentario({ c, com, base, hilo, onCita }) {
         <>
           {cambio && (
             <div class="vivo-aviso" role="status">
-              <span>La sugerencia cambió desde que la viste.</span>
-              <button type="button" class="btn btn-secundario btn-pequeno" onClick={() => { visto.current = c.html; repinta((n) => n + 1) }}>Actualizar</button>
+              <span>{tx('The suggestion changed since you saw it.', 'La sugerencia cambió desde que la viste.')}</span>
+              <button type="button" class="btn btn-secundario btn-pequeno" onClick={() => { visto.current = c.html; repinta((n) => n + 1) }}>{tx('Update', 'Actualizar')}</button>
             </div>
           )}
           <div class="com-cuerpo" hx-disable=""><div class="prosa" dangerouslySetInnerHTML={{ __html: visto.current }} /></div>
           {!c.pending && <Reacciones c={c} com={com} base={base} />}
           {!c.canEdit && !c.pending && com.logueado && (
             <div class="com-acciones">
-              <a class="btn btn-fantasma btn-pequeno" href={`${base}/comentarios/${c.id}/reportar`} hx-boost="false"><I n="flag" iconos={com.iconos} /><span>Reportar</span></a>
+              <a class="btn btn-fantasma btn-pequeno" href={`${base}/comentarios/${c.id}/reportar`} hx-boost="false"><I n="flag" iconos={com.iconos} /><span>{tx('Report', 'Reportar')}</span></a>
             </div>
           )}
           {c.canEdit && (
             <div class="com-acciones">
-              <button ref={botonEdita} type="button" class="btn btn-fantasma btn-pequeno" onClick={() => setEdita(true)}><I n="pencil" iconos={com.iconos} /><span>Editar</span></button>
-              <button type="button" class="btn btn-fantasma btn-pequeno" onClick={borra}><I n="trash-2" iconos={com.iconos} /><span>Borrar</span></button>
+              <button ref={botonEdita} type="button" class="btn btn-fantasma btn-pequeno" onClick={() => setEdita(true)}><I n="pencil" iconos={com.iconos} /><span>{tx('Edit', 'Editar')}</span></button>
+              <button type="button" class="btn btn-fantasma btn-pequeno" onClick={borra}><I n="trash-2" iconos={com.iconos} /><span>{tx('Delete', 'Borrar')}</span></button>
             </div>
           )}
         </>
@@ -483,7 +484,14 @@ function Comentario({ c, com, base, hilo, onCita }) {
   )
 }
 
-function Hilo({ h, com, base, tx }) {
+// nombreHilo dice de quién es el hilo y, si no es de una sola línea, sobre qué.
+function nombreHilo(h) {
+  const autor = h.comments[0] ? h.comments[0].author : ''
+  const donde = h.start ? tx(`, lines ${h.start} to ${h.line}`, `, líneas ${h.start} a ${h.line}`) : h.line ? '' : tx(', on the whole file', ', sobre el archivo entero')
+  return `${tx(`Thread by ${autor}`, `Hilo de ${autor}`)}${donde}`
+}
+
+function Hilo({ h, com, base, tx: numero }) {
   const borrador = `r:${base}:${h.id}` // lleva el proyecto, como la de un hilo nuevo (web/src/js/acceso.js)
   const [responde, setResponde] = useState(() => borradores.has(borrador))
   const botonResponde = useVuelveFoco(responde)
@@ -502,26 +510,26 @@ function Hilo({ h, com, base, tx }) {
     }
   }
   return (
-    <section class={'hilo cm-hilo' + (h.resolved ? ' hilo-resuelto' : '') + (h.pending ? ' hilo-pendiente' : '')} aria-label={`Hilo de ${h.comments[0] ? h.comments[0].author : ''}${h.start ? `, líneas ${h.start} a ${h.line}` : h.line ? '' : ', sobre el archivo entero'}`}>
-      {h.start > 0 && <p class="cm-rango">Líneas {h.start}–{h.line}</p>}
-      {h.line === 0 && <p class="cm-rango">Sobre el archivo entero</p>}
-      {h.resolved && <p class="cm-resuelto"><I n="circle-check" iconos={com.iconos} /><span>Resuelto{h.by ? ` por ${h.by}` : ''}</span></p>}
+    <section class={'hilo cm-hilo' + (h.resolved ? ' hilo-resuelto' : '') + (h.pending ? ' hilo-pendiente' : '')} aria-label={nombreHilo(h)}>
+      {h.start > 0 && <p class="cm-rango">{tx('Lines', 'Líneas')} {h.start}–{h.line}</p>}
+      {h.line === 0 && <p class="cm-rango">{tx('On the whole file', 'Sobre el archivo entero')}</p>}
+      {h.resolved && <p class="cm-resuelto"><I n="circle-check" iconos={com.iconos} /><span>{tx('Resolved', 'Resuelto')}{h.by ? tx(` by ${h.by}`, ` por ${h.by}`) : ''}</span></p>}
       {h.comments.map((c) => <Comentario key={c.id} c={c} com={com} base={base} hilo={h} onCita={com.puede && !h.pending ? cita : undefined} />)}
       {h.omitted > 0 && (
         <p class="hilo-pie">
-          <a href={`${com.conversacion}?hilo=${h.id}&desde=2#c-${h.id}`}>{h.omitted === 1 ? 'Falta 1 respuesta' : `Faltan ${h.omitted} respuestas`}: léelas en la conversación</a>
+          <a href={`${com.conversacion}?hilo=${h.id}&desde=2#c-${h.id}`}>{txn(h.omitted, ['%s more reply', '%s more replies'], ['Falta %s respuesta', 'Faltan %s respuestas'])}: {tx('read them in the conversation', 'léelas en la conversación')}</a>
         </p>
       )}
       {com.puede && !h.pending && (
         <div class="hilo-pie">
           {responde ? (
-            <Formulario key={vuelta} borrador={borrador} etiqueta="Tu respuesta" placeholder="Responde en este hilo" boton="Responder" cierra={() => setResponde(false)}
-              accion={async (t) => com.pon(await envia(`${base}/cambio/${tx}/comentarios`, { body: t, thread: h.id }))} />
+            <Formulario key={vuelta} borrador={borrador} etiqueta={tx('Your reply', 'Tu respuesta')} placeholder={tx('Reply in this thread', 'Responde en este hilo')} boton={tx('Reply', 'Responder')} cierra={() => setResponde(false)}
+              accion={async (t) => com.pon(await envia(`${base}/cambio/${numero}/comentarios`, { body: t, thread: h.id }))} />
           ) : (
             <>
-              <button ref={botonResponde} type="button" class="btn btn-fantasma btn-pequeno" onClick={() => setResponde(true)}><I n="corner-down-right" iconos={com.iconos} /><span>Responder</span></button>
+              <button ref={botonResponde} type="button" class="btn btn-fantasma btn-pequeno" onClick={() => setResponde(true)}><I n="corner-down-right" iconos={com.iconos} /><span>{tx('Reply', 'Responder')}</span></button>
               <button type="button" class="btn btn-fantasma btn-pequeno" onClick={resuelve}>
-                <I n={h.resolved ? 'refresh-cw' : 'check'} iconos={com.iconos} /><span>{h.resolved ? 'Reabrir' : 'Marcar como resuelto'}</span>
+                <I n={h.resolved ? 'refresh-cw' : 'check'} iconos={com.iconos} /><span>{h.resolved ? tx('Reopen', 'Reabrir') : tx('Mark as resolved', 'Marcar como resuelto')}</span>
               </button>
             </>
           )}
@@ -534,7 +542,7 @@ function Hilo({ h, com, base, tx }) {
 // Todo lo que cuelga de una fila del diff: sus hilos y, si se pidió, el formulario de un hilo nuevo.
 // w = { clave, hilos, nuevo }; onAlto(clave, px) avisa del alto real para que la ventana virtual reserve el espacio.
 // Un hilo nuevo trae además `desde` (primera línea) y `min` (la primera posible); ponDesde la cambia.
-export function Colgante({ w, com, base, tx, path, ancho, onAlto, cierraNuevo, ponDesde }) {
+export function Colgante({ w, com, base, tx: numero, path, ancho, onAlto, cierraNuevo, ponDesde }) {
   const ref = useRef(null)
   useEffect(() => {
     const el = ref.current
@@ -548,7 +556,7 @@ export function Colgante({ w, com, base, tx, path, ancho, onAlto, cierraNuevo, p
   const lado = w.clave[0] === 'o' ? 'old' : 'new'
   const linea = +w.clave.slice(1)
   // «Sugerir un cambio» precarga el bloque ```suggestion con el texto de las líneas; solo en el lado nuevo (en uno borrado no hay qué cambiar).
-  const borrador = claveNuevo(base, tx, path, w.clave)
+  const borrador = claveNuevo(base, numero, path, w.clave)
   const [vuelta, setVuelta] = useState(0) // «Sugerir un cambio» remonta la caja con el bloque ya escrito
   const sugiere = lado === 'new' && typeof w.texto === 'string'
   const rango = w.nuevo && w.desde < linea
@@ -580,16 +588,16 @@ export function Colgante({ w, com, base, tx, path, ancho, onAlto, cierraNuevo, p
     setSinFoco(false)
     setVuelta(vuelta + 1)
   }
-  const lote = com.batch ? { boton: com.hilos.some((h) => h.pending) ? 'Añadir a la revisión' : 'Empezar revisión', accion: async (t) => com.pon(await envia(`${base}/cambio/${tx}/comentarios`, { body: t, ...sobre, pending: true })) } : undefined
+  const lote = com.batch ? { boton: com.hilos.some((h) => h.pending) ? tx('Add to review', 'Añadir a la revisión') : tx('Start review', 'Empezar revisión'), accion: async (t) => com.pon(await envia(`${base}/cambio/${numero}/comentarios`, { body: t, ...sobre, pending: true })) } : undefined
   return (
     <div class="cm-col" ref={ref} style={{ width: ancho ? ancho + 'px' : undefined }}>
-      {w.hilos.map((h) => <Hilo key={h.id} h={h} com={com} base={base} tx={tx} />)}
+      {w.hilos.map((h) => <Hilo key={h.id} h={h} com={com} base={base} tx={numero} />)}
       {w.nuevo && (
         <div class="hilo cm-hilo cm-nuevo">
           <div class="hilo-pie">
             {w.min < linea && (
               <label class="cm-desde">
-                <span>Desde la línea</span>
+                <span>{tx('From line', 'Desde la línea')}</span>
                 <input type="number" class="entrada" inputMode="numeric" min={w.min} max={linea} value={w.desde}
                   onChange={(e) => {
                     const n = Math.round(+e.currentTarget.value) || linea
@@ -597,17 +605,17 @@ export function Colgante({ w, com, base, tx, path, ancho, onAlto, cierraNuevo, p
                     e.currentTarget.value = desde
                     ponDesde(desde)
                   }} />
-                <span>hasta la {linea}</span>
+                <span>{tx(`to ${linea}`, `hasta la ${linea}`)}</span>
               </label>
             )}
             {sugiere && !borradores.get(borrador)?.includes('```suggestion') && (
               <button type="button" class="btn btn-fantasma btn-pequeno cm-sugerir" onClick={sugerir}>
-                <I n="pencil" iconos={com.iconos} /><span>Sugerir un cambio</span>
+                <I n="pencil" iconos={com.iconos} /><span>{tx('Suggest a change', 'Sugerir un cambio')}</span>
               </button>
             )}
-            {sugiere && rango && <p class="mut cm-desde-nota">Una sugerencia aquí sustituye las líneas {w.desde}–{linea} enteras.</p>}
-            <Formulario key={borrador + vuelta} borrador={borrador} etiqueta={rango ? `Comentario sobre las líneas ${w.desde} a ${linea}` : `Comentario sobre la línea ${linea}`} placeholder={`Comenta ${rango ? 'estas líneas' : 'esta línea'}. Markdown; @nombre avisa a alguien.`} boton="Comentar" cierra={cierraNuevo} extra={lote} foco={!sinFoco && !w.repuesto}
-              accion={async (t) => com.pon(await envia(`${base}/cambio/${tx}/comentarios`, { body: t, ...sobre }))} />
+            {sugiere && rango && <p class="mut cm-desde-nota">{tx(`A suggestion here replaces lines ${w.desde}–${linea} entirely.`, `Una sugerencia aquí sustituye las líneas ${w.desde}–${linea} enteras.`)}</p>}
+            <Formulario key={borrador + vuelta} borrador={borrador} etiqueta={rango ? tx(`Comment on lines ${w.desde} to ${linea}`, `Comentario sobre las líneas ${w.desde} a ${linea}`) : tx(`Comment on line ${linea}`, `Comentario sobre la línea ${linea}`)} placeholder={rango ? tx('Comment on these lines. Markdown; @name notifies someone.', 'Comenta estas líneas. Markdown; @nombre avisa a alguien.') : tx('Comment on this line. Markdown; @name notifies someone.', 'Comenta esta línea. Markdown; @nombre avisa a alguien.')} boton={tx('Comment', 'Comentar')} cierra={cierraNuevo} extra={lote} foco={!sinFoco && !w.repuesto}
+              accion={async (t) => com.pon(await envia(`${base}/cambio/${numero}/comentarios`, { body: t, ...sobre }))} />
           </div>
         </div>
       )}
@@ -616,16 +624,16 @@ export function Colgante({ w, com, base, tx, path, ancho, onAlto, cierraNuevo, p
 }
 
 // Lo que cuelga de una celda o de una fila (celdas.jsx): sus hilos y, si se pidió, el formulario de un hilo nuevo.
-export function DeCelda({ hilos, nuevo, cierraNuevo, com, base, tx, path, side, cell, nombre }) {
-  const borrador = claveNuevo(base, tx, path, `celda-${side}${cell}`)
+export function DeCelda({ hilos, nuevo, cierraNuevo, com, base, tx: numero, path, side, cell, nombre }) {
+  const borrador = claveNuevo(base, numero, path, `celda-${side}${cell}`)
   return (
     <div class="cel-hilos">
-      {hilos.map((h) => <Hilo key={h.id} h={h} com={com} base={base} tx={tx} />)}
+      {hilos.map((h) => <Hilo key={h.id} h={h} com={com} base={base} tx={numero} />)}
       {nuevo && (
         <div class="hilo cm-hilo cm-nuevo">
           <div class="hilo-pie">
-            <Formulario borrador={borrador} etiqueta={`Comentario sobre la ${nombre}`} placeholder={`Comenta la ${nombre}. Markdown; @nombre avisa a alguien.`} boton="Comentar" cierra={cierraNuevo}
-              accion={async (t) => com.pon(await envia(`${base}/cambio/${tx}/comentarios`, { body: t, path, side, cell }))} />
+            <Formulario borrador={borrador} etiqueta={tx(`Comment on ${nombre}`, `Comentario sobre la ${nombre}`)} placeholder={tx(`Comment on ${nombre}. Markdown; @name notifies someone.`, `Comenta la ${nombre}. Markdown; @nombre avisa a alguien.`)} boton={tx('Comment', 'Comentar')} cierra={cierraNuevo}
+              accion={async (t) => com.pon(await envia(`${base}/cambio/${numero}/comentarios`, { body: t, path, side, cell }))} />
           </div>
         </div>
       )}
@@ -635,17 +643,17 @@ export function DeCelda({ hilos, nuevo, cierraNuevo, com, base, tx, path, side, 
 
 // Los hilos sobre el archivo entero (line 0) y, si se pidió, el formulario de uno nuevo. nuevo: 'abre' o 'repuesto' (un
 // borrador que volvió: no roba el foco).
-export function DelArchivo({ hilos, nuevo, cierraNuevo, com, base, tx, path }) {
-  const borrador = claveNuevo(base, tx, path, 'archivo')
-  const pon = async (datos) => com.pon(await envia(`${base}/cambio/${tx}/comentarios`, datos))
-  const lote = com.batch ? { boton: com.hilos.some((h) => h.pending) ? 'Añadir a la revisión' : 'Empezar revisión', accion: (t) => pon({ body: t, path, pending: true }) } : undefined
+export function DelArchivo({ hilos, nuevo, cierraNuevo, com, base, tx: numero, path }) {
+  const borrador = claveNuevo(base, numero, path, 'archivo')
+  const pon = async (datos) => com.pon(await envia(`${base}/cambio/${numero}/comentarios`, datos))
+  const lote = com.batch ? { boton: com.hilos.some((h) => h.pending) ? tx('Add to review', 'Añadir a la revisión') : tx('Start review', 'Empezar revisión'), accion: (t) => pon({ body: t, path, pending: true }) } : undefined
   return (
     <div class="cel-hilos">
-      {hilos.map((h) => <Hilo key={h.id} h={h} com={com} base={base} tx={tx} />)}
+      {hilos.map((h) => <Hilo key={h.id} h={h} com={com} base={base} tx={numero} />)}
       {nuevo && (
         <div class="hilo cm-hilo cm-nuevo">
           <div class="hilo-pie">
-            <Formulario borrador={borrador} etiqueta="Comentario sobre el archivo entero" placeholder="Comenta el archivo entero. Markdown; @nombre avisa a alguien." boton="Comentar" cierra={cierraNuevo} extra={lote} foco={nuevo !== 'repuesto'}
+            <Formulario borrador={borrador} etiqueta={tx('Comment on the whole file', 'Comentario sobre el archivo entero')} placeholder={tx('Comment on the whole file. Markdown; @name notifies someone.', 'Comenta el archivo entero. Markdown; @nombre avisa a alguien.')} boton={tx('Comment', 'Comentar')} cierra={cierraNuevo} extra={lote} foco={nuevo !== 'repuesto'}
               accion={(t) => pon({ body: t, path })} />
           </div>
         </div>
@@ -655,28 +663,28 @@ export function DelArchivo({ hilos, nuevo, cierraNuevo, com, base, tx, path }) {
 }
 
 // Si quedó a medias un comentario sobre este archivo entero.
-export const archivoAMedias = (base, tx, path) => !!borradores.get(claveNuevo(base, tx, path, 'archivo'))?.trim()
+export const archivoAMedias = (base, numero, path) => !!borradores.get(claveNuevo(base, numero, path, 'archivo'))?.trim()
 
 // Los hilos cuya línea ya no está en la versión actual de la propuesta: plegados sobre el diff, con el código que comentaban.
-export function Viejos({ hilos, com, base, tx, deCeldas }) {
+export function Viejos({ hilos, com, base, tx: numero, deCeldas }) {
   if (!hilos.length) return null
   const abiertos = hilos.reduce((n, h) => n + (h.resolved ? 0 : 1), 0)
   return (
     <details class="dv-viejos">
       <summary>
         {deCeldas
-          ? hilos.length === 1 ? '1 hilo sobre una celda o una fila' : `${hilos.length} hilos sobre celdas o filas`
-          : hilos.length === 1 ? '1 hilo de una versión anterior' : `${hilos.length} hilos de una versión anterior`}
-        {abiertos > 0 && <span class="mut"> · {abiertos} sin resolver</span>}
+          ? txn(hilos.length, ['%s thread on a cell or row', '%s threads on cells or rows'], ['%s hilo sobre una celda o una fila', '%s hilos sobre celdas o filas'])
+          : txn(hilos.length, ['%s thread from an earlier version', '%s threads from an earlier version'], ['%s hilo de una versión anterior', '%s hilos de una versión anterior'])}
+        {abiertos > 0 && <span class="mut"> · {tx(`${abiertos} unresolved`, `${abiertos} sin resolver`)}</span>}
       </summary>
       {hilos.map((h) => (
-        <section key={h.id} class="dv-viejo" aria-label={deCeldas ? `Hilo sobre la celda o fila ${h.cell}` : `Hilo sobre la línea ${h.line} de una versión anterior`}>
+        <section key={h.id} class="dv-viejo" aria-label={deCeldas ? tx(`Thread on cell or row ${h.cell}`, `Hilo sobre la celda o fila ${h.cell}`) : tx(`Thread on line ${h.line} of an earlier version`, `Hilo sobre la línea ${h.line} de una versión anterior`)}>
           {h.ctx?.length > 0 && (
             <pre class="dv-viejo-codigo">
               {h.ctx.map((l) => <span class={l.sel ? 'sel' : undefined}>{l.op + l.text + '\n'}</span>)}
             </pre>
           )}
-          <Hilo h={h} com={com} base={base} tx={tx} />
+          <Hilo h={h} com={com} base={base} tx={numero} />
         </section>
       ))}
     </details>
@@ -684,7 +692,7 @@ export function Viejos({ hilos, com, base, tx, deCeldas }) {
 }
 
 // Panel fijo de la revisión por lotes: cuenta los pendientes de quien mira y los envía (comentar, revisado o con reparos) o descarta.
-export function PanelRevision({ com, base, tx }) {
+export function PanelRevision({ com, base, tx: numero }) {
   const n = com.hilos.reduce((k, h) => k + (h.pending ? 1 : 0), 0)
   const [abre, setAbre] = useState(false)
   const [estado, setEstado] = useState('comment')
@@ -702,19 +710,19 @@ export function PanelRevision({ com, base, tx }) {
     if (abre && campo.current) campo.current.focus()
   }, [abre])
   if (!com.batch || !n) return null
-  const opciones = [['comment', 'Comentar', 'Publica tus comentarios sin dar una opinión sobre el cambio.']]
-  if (com.puedeRevisar && !com.propio) opciones.push(['ok', 'Revisado, sin reparos', 'Marca el cambio como revisado.'])
-  if (com.puedeRevisar) opciones.push(['concern', 'Con reparos', 'Deja un reparo abierto: avisa al agente que entró el cambio.'])
+  const opciones = [['comment', tx('Comment', 'Comentar'), tx('Publishes your comments without giving a verdict on the change.', 'Publica tus comentarios sin dar una opinión sobre el cambio.')]]
+  if (com.puedeRevisar && !com.propio) opciones.push(['ok', tx('Reviewed, no concerns', 'Revisado, sin reparos'), tx('Marks the change as reviewed.', 'Marca el cambio como revisado.')])
+  if (com.puedeRevisar) opciones.push(['concern', tx('With concerns', 'Con reparos'), tx('Leaves a concern open: it notifies the agent that landed the change.', 'Deja un reparo abierto: avisa al agente que entró el cambio.')])
   const accion = async (url, datos, error) => {
     if (ocupado) return
     setOcupado(true)
     setErr('')
     const diff = seccion.current?.closest('.diff')
     try {
-      await envia(`${base}/cambio/${tx}/revision/lote/${url}`, datos)
+      await envia(`${base}/cambio/${numero}/revision/lote/${url}`, datos)
       // El panel desaparece con los pendientes: el foco pasa a las líneas y se dice qué ocurrió.
       ;(diff?.querySelector('.dv-scroll') || diff?.querySelector('.dl-lista'))?.focus({ preventScroll: true })
-      window.jighub?.anuncia(url === 'enviar' ? 'Revisión enviada' : 'Borrador descartado')
+      window.jighub?.anuncia(url === 'enviar' ? tx('Review submitted', 'Revisión enviada') : tx('Draft discarded', 'Borrador descartado'))
       setAbre(false)
       setTexto('')
       setEstado('comment')
@@ -724,23 +732,23 @@ export function PanelRevision({ com, base, tx }) {
     }
     setOcupado(false)
   }
-  const envio = () => (estado === 'concern' && !texto.trim() ? setErr('Explica el reparo: qué ves y qué esperabas.') : accion('enviar', { state: estado, body: texto }))
-  const descarta = async () => (await pregunta(`¿Descartar ${n === 1 ? 'el comentario pendiente' : `los ${n} comentarios pendientes`}? No se puede deshacer.`, { aceptar: 'Descartar', peligro: true })) && accion('descartar', {})
+  const envio = () => (estado === 'concern' && !texto.trim() ? setErr(tx('Explain the concern: what you see and what you expected.', 'Explica el reparo: qué ves y qué esperabas.')) : accion('enviar', { state: estado, body: texto }))
+  const descarta = async () => (await pregunta(txn(n, ['Discard the pending comment? This can’t be undone.', 'Discard the %s pending comments? This can’t be undone.'], ['¿Descartar el comentario pendiente? No se puede deshacer.', '¿Descartar los %s comentarios pendientes? No se puede deshacer.']), { aceptar: tx('Discard', 'Descartar'), peligro: true })) && accion('descartar', {})
   return (
-    <section class="lote" ref={seccion} aria-label="Tu revisión" onKeyDown={(e) => { if (e.key === 'Escape' && abre && !(e.isComposing || e.keyCode === 229)) (e.stopPropagation(), cierra()) }}>
-      <p class="lote-cuenta" role="status"><I n="circle-dashed" iconos={com.iconos} /><b>Tu revisión:</b> {n === 1 ? '1 comentario pendiente' : `${n} comentarios pendientes`}</p>
+    <section class="lote" ref={seccion} aria-label={tx('Your review', 'Tu revisión')} onKeyDown={(e) => { if (e.key === 'Escape' && abre && !(e.isComposing || e.keyCode === 229)) (e.stopPropagation(), cierra()) }}>
+      <p class="lote-cuenta" role="status"><I n="circle-dashed" iconos={com.iconos} /><b>{tx('Your review:', 'Tu revisión:')}</b> {txn(n, ['%s pending comment', '%s pending comments'], ['%s comentario pendiente', '%s comentarios pendientes'])}</p>
       {abre && (
         <div class="lote-form">
           <fieldset class="lote-tipos">
-            <legend class="sr">Cómo enviar la revisión</legend>
+            <legend class="sr">{tx('How to submit the review', 'Cómo enviar la revisión')}</legend>
             {opciones.map(([v, t, d]) => (
               <label class="lote-tipo"><input type="radio" name="lote-tipo" checked={estado === v} onChange={() => setEstado(v)} /><span><b>{t}</b><span class="mut">{d}</span></span></label>
             ))}
-            {com.puedeRevisar && com.propio && <p class="mut">El cambio es en parte tuyo: el visto bueno lo da otra persona.</p>}
+            {com.puedeRevisar && com.propio && <p class="mut">{tx('Part of this change is yours: someone else has to approve it.', 'El cambio es en parte tuyo: el visto bueno lo da otra persona.')}</p>}
           </fieldset>
-          <label class="sr" for="lote-resumen">{estado === 'concern' ? 'Resumen (obligatorio)' : 'Resumen (opcional)'}</label>
+          <label class="sr" for="lote-resumen">{estado === 'concern' ? tx('Summary (required)', 'Resumen (obligatorio)') : tx('Summary (optional)', 'Resumen (opcional)')}</label>
           <textarea ref={campo} id="lote-resumen" class="entrada" rows={3} value={texto} maxLength={40000}
-            placeholder={estado === 'concern' ? 'Explica el reparo: qué ves y qué esperabas.' : 'Resumen de la revisión (opcional)'}
+            placeholder={estado === 'concern' ? tx('Explain the concern: what you see and what you expected.', 'Explica el reparo: qué ves y qué esperabas.') : tx('Review summary (optional)', 'Resumen de la revisión (opcional)')}
             onInput={(e) => setTexto(e.currentTarget.value)}
             onKeyDown={(e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) (e.preventDefault(), envio()) }} />
         </div>
@@ -749,13 +757,13 @@ export function PanelRevision({ com, base, tx }) {
       <div class="form-acciones">
         {abre ? (
           <>
-            <button type="button" class="btn btn-primario btn-pequeno" disabled={ocupado} onClick={envio}>Enviar revisión</button>
-            <button type="button" class="btn btn-fantasma btn-pequeno" onClick={cierra}>Seguir editando</button>
+            <button type="button" class="btn btn-primario btn-pequeno" disabled={ocupado} onClick={envio}>{tx('Submit review', 'Enviar revisión')}</button>
+            <button type="button" class="btn btn-fantasma btn-pequeno" onClick={cierra}>{tx('Keep editing', 'Seguir editando')}</button>
           </>
         ) : (
           <>
-            <button ref={botonEnvia} type="button" class="btn btn-primario btn-pequeno" onClick={() => setAbre(true)}>Enviar revisión</button>
-            <button type="button" class="btn btn-fantasma btn-pequeno" disabled={ocupado} onClick={descarta}>Descartar</button>
+            <button ref={botonEnvia} type="button" class="btn btn-primario btn-pequeno" onClick={() => setAbre(true)}>{tx('Submit review', 'Enviar revisión')}</button>
+            <button type="button" class="btn btn-fantasma btn-pequeno" disabled={ocupado} onClick={descarta}>{tx('Discard', 'Descartar')}</button>
           </>
         )}
       </div>

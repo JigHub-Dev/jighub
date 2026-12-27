@@ -2,6 +2,8 @@
 // página trae la barra de un archivo (data-island="archivo"), así no pesa en el JS de todas las páginas. Los manejadores van en el
 // documento (delegación) y se instalan una sola vez.
 
+import { tx } from '../js/idioma.js'
+
 const H = document.documentElement
 const $$ = (s, r = document) => [...r.querySelectorAll(s)]
 
@@ -21,11 +23,11 @@ const copiaRuta = async (boton) => {
   boton.dataset.hecho = '1' // en la barra compacta deja ver el texto mientras dura la confirmación
   try {
     await navigator.clipboard.writeText(boton.dataset.copiarRuta)
-    aviso('Ruta copiada: ' + boton.dataset.copiarRuta)
-    if (etiqueta) etiqueta.textContent = 'Ruta copiada'
+    aviso(tx('Path copied: ', 'Ruta copiada: ') + boton.dataset.copiarRuta)
+    if (etiqueta) etiqueta.textContent = tx('Path copied', 'Ruta copiada')
   } catch {
-    aviso('No se pudo copiar la ruta')
-    if (etiqueta) etiqueta.textContent = 'No se pudo copiar'
+    aviso(tx('Couldn’t copy the path', 'No se pudo copiar la ruta'))
+    if (etiqueta) etiqueta.textContent = tx('Couldn’t copy', 'No se pudo copiar')
   }
   if (etiqueta)
     boton.vuelta = setTimeout(() => {
@@ -37,8 +39,8 @@ const copiaRuta = async (boton) => {
 // ---------- conmutadores que se recuerdan: ajustar líneas y modo ancho ----------
 // Cada uno pone data-<attr>="si" en <html> (lo lee el CSS) y aria-pressed en su botón.
 const CONMUTADORES = [
-  { clave: 'jighub_ajuste_lineas', boton: 'data-ajuste-conmutar', attr: 'ajuste', nombre: 'Ajuste de líneas' },
-  { clave: 'jighub_modo_ancho', boton: 'data-ancho-conmutar', attr: 'ancho', nombre: 'Modo ancho' },
+  { clave: 'jighub_ajuste_lineas', boton: 'data-ajuste-conmutar', attr: 'ajuste', nombre: () => tx('Line wrapping', 'Ajuste de líneas') },
+  { clave: 'jighub_modo_ancho', boton: 'data-ancho-conmutar', attr: 'ancho', nombre: () => tx('Wide mode', 'Modo ancho') },
 ]
 const guardado = (c) => {
   try {
@@ -60,7 +62,7 @@ const conmuta = (c) => {
     localStorage.setItem(c.clave, guardado(c) ? '0' : '1')
   } catch {}
   pinta()
-  aviso(c.nombre + (guardado(c) ? ' activado' : ' desactivado'))
+  aviso(c.nombre() + (guardado(c) ? tx(' on', ' activado') : tx(' off', ' desactivado')))
   // al cambiar el ancho o la altura de las filas, la línea elegida puede quedar fuera de la vista
   const sel = document.querySelector('.f.sel') || document.querySelector('.f:target')
   if (sel) sel.scrollIntoView({ block: 'center' })

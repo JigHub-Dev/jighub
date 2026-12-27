@@ -10,6 +10,7 @@ import (
 	"unicode/utf8"
 
 	"jighub/internal/notebook"
+	"jighub/internal/textos"
 )
 
 const (
@@ -38,7 +39,7 @@ func Documents(ctx context.Context, before, after []byte) Result {
 	old, oldDefs, okOld := read(before)
 	cur, curDefs, okCur := read(after)
 	if !okOld || !okCur {
-		res.Why = "El documento tiene demasiados bloques para compararlo así: míralo por líneas."
+		res.Why = textos.CodigoEditarDocMuchosBloq.T(say(ctx))
 		return res
 	}
 	compareNotebooks(ctx, &res, old, cur)
@@ -152,7 +153,7 @@ func blocks(src string) (out []string, defs string) {
 func Drawings(ctx context.Context, lang string, before, after []byte) Result {
 	res := Result{Kind: "documento"}
 	if !utf8.Valid(before) || !utf8.Valid(after) {
-		res.Why = "El archivo no es de texto: aquí no se puede dibujar."
+		res.Why = textos.CodigoEditarNoEsDibujo.T(say(ctx))
 		return res
 	}
 	read := func(data []byte) *notebook.Notebook {

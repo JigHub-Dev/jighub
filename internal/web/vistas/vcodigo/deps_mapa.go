@@ -1,7 +1,10 @@
 package vcodigo
 
 import (
+	"context"
+
 	"jighub/internal/deps"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 )
 
@@ -19,20 +22,20 @@ type OrgDepsMapVM struct {
 }
 
 // depsMapImports dice lo que consta de las importaciones de una relación.
-func depsMapImports(e deps.MapEdge) string {
+func depsMapImports(ctx context.Context, e deps.MapEdge) string {
 	switch {
 	case e.ImportFiles > 0:
-		return vbase.Plural(e.ImportFiles, "archivo lo importa", "archivos lo importan")
+		return textos.CodigoAnalisisArchivosImportan.T(ctx, e.ImportFiles)
 	case e.ImportsComplete:
-		return "Se declara y no se ve importado"
+		return textos.CodigoAnalisisSinImportar.T(ctx)
 	}
-	return "Sin mirar"
+	return textos.CodigoAnalisisSinMirar.T(ctx)
 }
 
-func depsMapWants(u deps.MapUse) string {
+func depsMapWants(ctx context.Context, u deps.MapUse) string {
 	switch {
 	case u.Spec != "" && u.Version != "" && u.Spec != u.Version:
-		return u.Spec + " (bloqueada " + u.Version + ")"
+		return textos.CodigoAnalisisEspecBloqueada.T(ctx, u.Spec, u.Version)
 	case u.Spec != "":
 		return u.Spec
 	}

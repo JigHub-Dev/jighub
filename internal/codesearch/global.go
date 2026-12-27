@@ -18,9 +18,12 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"jighub/internal/authz"
+	"jighub/internal/idioma"
 	"jighub/internal/jigd"
 	"jighub/internal/rls"
 	"jighub/internal/store"
+	"jighub/internal/textos"
+	"jighub/internal/tope"
 )
 
 // GlobalProjects es cuántos proyectos se miran como mucho en una tanda; los demás, siguiendo desde Across.Next.
@@ -134,14 +137,14 @@ func TrunkRef(raw, ref string) (string, string, error) {
 	}
 	if i := strings.LastIndex(ref, "@"); i > 0 {
 		if ref[:i] != trunk {
-			return "", "", &QueryError{Reason: "ref es de otro tronco que tronco:.", Hint: "Deja solo uno de los dos."}
+			return "", "", NuevoQueryError(textos.CodigoBuscaRefTrunk.T, textos.CodigoBuscaKeepOne)
 		}
 		return rest, ref, nil
 	}
 	return rest, trunk + "@" + strings.TrimPrefix(ref, "@"), nil
 }
 
-var errTrunkProject = &QueryError{Reason: "tronco: va con un proyecto.", Hint: "Por ejemplo proyecto:acme/web tronco:v1."}
+var errTrunkProject = NuevoQueryError(textos.CodigoBuscaTrunkProject.T, textos.CodigoBuscaTrunkExample)
 
 // Target es un proyecto que quien busca puede leer.
 type Target struct {
@@ -152,10 +155,63 @@ type Target struct {
 // Name es «organización/proyecto».
 func (t Target) Name() string { return t.Org + "/" + t.Project.Slug }
 
-// QueryError es una consulta que no se puede buscar, con su explicación.
-type QueryError struct{ Reason, Hint string }
+// QueryError es una consulta que no se puede buscar, con su explicación. Reason y Hint van en español (los leen la API y MCP); la
+// web pide Explica.
+type QueryError struct {
+	Reason, Hint     string
+	reasonEN, hintEN string
+}
 
 func (e *QueryError) Error() string { return e.Reason }
+
+// NuevoQueryError arma el error en los dos idiomas. reason es el T de un texto o un cierre que le pone sus datos.
+func NuevoQueryError(reason func(context.Context) string, hint idioma.Texto) *QueryError {
+	return &QueryError{Reason: reason(ctxES), reasonEN: reason(ctxEN), Hint: hint.En(idioma.ES), hintEN: hint.En(idioma.EN)}
+}
+
+// Explica es la explicación y la sugerencia en el idioma de ctx.
+func (e *QueryError) Explica(ctx context.Context) (reason, hint string) {
+	return enIdioma(ctx, e.Reason, e.reasonEN), enIdioma(ctx, e.Hint, e.hintEN)
+}
+
+var ctxES, ctxEN = idioma.Con(context.Background(), string(idioma.ES)), idioma.Con(context.Background(), string(idioma.EN))
+
+// enIdioma elige entre las dos versiones de un texto que ya trae sus datos; sin la inglesa, la española.
+func enIdioma(ctx context.Context, es, en string) string {
+	if en == "" || idioma.Actual(ctx) == idioma.ES {
+		return es
+	}
+	return en
+}
+
+// Mensaje es lo que la web enseña de un error de búsqueda, en el idioma de ctx.
+func Mensaje(ctx context.Context, err error) string {
+	var query *QueryError
+	var bad *SyntaxError
+	var lang *UnknownLangError
+	var over overTime
+	var two *twoError
+	switch {
+	case errors.As(err, &query):
+		reason, _ := query.Explica(ctx)
+		return reason
+	case errors.As(err, &bad):
+		reason, _ := bad.Explica(ctx)
+		return reason
+	case errors.As(err, &lang):
+		return textos.CodigoBuscaUnknownLang.T(ctx, strings.Join(lang.Langs, ", "))
+	case errors.As(err, &over):
+		return textos.CodigoBuscaOverTime.T(ctx, tope.Wait(budgetTime), tope.Wait(over.retry))
+	case errors.As(err, &two):
+		return enIdioma(ctx, two.es, two.en)
+	}
+	return idioma.Mensaje(ctx, err)
+}
+
+// twoError es un error con datos en los dos idiomas; Error() da el español.
+type twoError struct{ es, en string }
+
+func (e *twoError) Error() string { return e.es }
 
 // Targets devuelve los proyectos de una tanda, en orden de organización y nombre, y si quedan más. Todo sale de la lista de
 // proyectos visibles: uno que no se puede leer responde igual que uno que no existe.
@@ -166,7 +222,7 @@ func Targets(ctx context.Context, az *authz.Authorizer, q store.Querier, actor a
 			org, slug = rng.Org, rng.Project
 		}
 		if org == "" {
-			return nil, false, &QueryError{Reason: "proyecto: se escribe como organización/nombre.", Hint: "Por ejemplo proyecto:acme/web, o org:acme proyecto:web."}
+			return nil, false, NuevoQueryError(textos.CodigoBuscaProjectForm.T, textos.CodigoBuscaProjectExample)
 		}
 		if rng.After != "" || (rng.Org != "" && rng.Org != org) {
 			return nil, false, nil
@@ -236,14 +292,20 @@ type ProjectHits struct {
 	Last map[uint64]FileChange
 }
 
-const whyNoIndex = "todavía no tiene índice de búsqueda"
-
 // Unsearched es un proyecto de la tanda que no se miró, o no entero sin hallar nada, y por qué.
 type Unsearched struct {
 	Target
-	Why string
+	Why string // en español, como la lee la API; la web pide Porque
+	en  string
 	// NoIndex: aún no tiene índice de texto; quien llama puede pedirlo.
 	NoIndex bool
+}
+
+// Porque es Why en el idioma de ctx.
+func (u Unsearched) Porque(ctx context.Context) string { return enIdioma(ctx, u.Why, u.en) }
+
+func unsearched(t Target, why idioma.Texto) Unsearched {
+	return Unsearched{Target: t, Why: why.En(idioma.ES), en: why.En(idioma.EN)}
 }
 
 // Across es el resultado de una tanda. Todas sus cifras son de proyectos que quien busca puede leer.
@@ -292,11 +354,11 @@ func Everywhere(ctx context.Context, az *authz.Authorizer, q store.Querier, db D
 	}
 	switch {
 	case len(in.Raw) > 2*MaxPattern:
-		return Across{}, &QueryError{Reason: "La consulta es demasiado larga."}
+		return Across{}, NuevoQueryError(textos.CodigoBuscaQueryLong.T, idioma.Texto{})
 	case filt.TooBig:
-		return Across{}, &QueryError{Reason: "Son demasiados filtros o comodines.", Hint: "Usa como mucho diez filtros, y ocho * o ? en cada ruta."}
+		return Across{}, NuevoQueryError(textos.CodigoBuscaTooManyFilters.T, textos.CodigoBuscaFilterLimits)
 	case strings.TrimSpace(pat) == "":
-		return Across{}, &QueryError{Reason: "Falta el texto que buscar.", Hint: "Los filtros solos no buscan nada."}
+		return Across{}, NuevoQueryError(textos.CodigoBuscaNoText.T, textos.CodigoBuscaOnlyFilters)
 	}
 	m, err := CompileFor(ctx, Options{Pattern: pat, Regex: in.Regex, CaseSensitive: in.Case, Word: in.Word})
 	if err != nil {
@@ -391,14 +453,16 @@ func searchAcross(ctx context.Context, db DB, jd TreeReader, targets []Target, m
 			if i > 0 { // otra tanda le da el plazo entero
 				return stop(StopTime)
 			}
-			why = "tardaba demasiado: búscalo en su propia página"
+			why = textos.CodigoBuscaSlowOwnPage
 		case err != nil:
 			slog.Warn("búsqueda entre proyectos: no se pudo buscar", "proyecto", t.Name(), "error", err)
-			why = "no se pudo leer"
+			why = textos.CodigoBuscaUnreadable
 		}
 		last = t.Name()
-		if why != "" {
-			res.Unsearched = append(res.Unsearched, Unsearched{Target: t, Why: why, NoIndex: why == whyNoIndex})
+		if why != (idioma.Texto{}) {
+			skip := unsearched(t, why)
+			skip.NoIndex = why == textos.CodigoBuscaNoIndex
+			res.Unsearched = append(res.Unsearched, skip)
 			continue
 		}
 		if hits.unindexed && keep.at == 0 { // Stale pide el índice de la punta; el de un @N lo pide Prepare
@@ -411,11 +475,11 @@ func searchAcross(ctx context.Context, db DB, jd TreeReader, targets []Target, m
 		case len(hits.Files) > 0:
 			res.Hits = append(res.Hits, *hits)
 		case hits.Partial:
-			why := "no se miró entero: búscalo en su propia página"
+			why := textos.CodigoBuscaNotWhole
 			if keep.at != 0 && hits.unindexed {
-				why = "ese @N aún no está indexado entero: repite la búsqueda en unos segundos"
+				why = textos.CodigoBuscaNotIndexedYet
 			}
-			res.Unsearched = append(res.Unsearched, Unsearched{Target: t, Why: why})
+			res.Unsearched = append(res.Unsearched, unsearched(t, why))
 		}
 	}
 	if more {
@@ -427,30 +491,30 @@ func searchAcross(ctx context.Context, db DB, jd TreeReader, targets []Target, m
 
 // searchOne busca en un proyecto ya autorizado, en el último @N que tiene índice: aquí no se indexa nada. why dice por qué no
 // se miró.
-func searchOne(ctx, wall context.Context, db DB, jd TreeReader, t Target, m *Matcher, f Filters, keep filesPerProject, maxLines int, slice time.Duration) (*ProjectHits, string, error) {
+func searchOne(ctx, wall context.Context, db DB, jd TreeReader, t Target, m *Matcher, f Filters, keep filesPerProject, maxLines int, slice time.Duration) (*ProjectHits, idioma.Texto, error) {
 	p := t.Project
 	if p.JigdDoubtMs != nil || p.JigdUnlinkedName != nil { // su nombre de jig puede ser hoy otro proyecto
-		return nil, "no está enlazado con jig", nil
+		return nil, textos.CodigoBuscaNotLinked, nil
 	}
 	pctx := rls.WithOrg(ctx, p.OrgID)
 	st, err := StateOf(pctx, db, p.ID)
 	if err != nil {
-		return nil, "", err
+		return nil, idioma.Texto{}, err
 	}
 	tx := st.Tx
 	if keep.at != 0 {
 		tx = keep.at
 	}
 	if tx == 0 {
-		return nil, whyNoIndex, nil
+		return nil, textos.CodigoBuscaNoIndex, nil
 	}
 	if keep.early {
 		none, err := noneCanMatch(rls.WithOrg(wall, p.OrgID), db, p.ID, m.Need)
 		if err != nil {
-			return nil, "", err
+			return nil, idioma.Texto{}, err
 		}
 		if none { // mirado: no hace falta ni leer su lista de archivos
-			return &ProjectHits{Target: t, Tx: tx}, "", nil
+			return &ProjectHits{Target: t, Tx: tx}, idioma.Texto{}, nil
 		}
 	}
 	// El árbol y los archivos de otro tronco se leen de él; el índice de texto va por contenido y se comparte.
@@ -461,11 +525,11 @@ func searchOne(ctx, wall context.Context, db DB, jd TreeReader, t Target, m *Mat
 	snap, release, err := Read(reading, jd, p.ID, key, p.JigdProject, tx)
 	switch {
 	case errors.Is(err, ErrListTooBig):
-		return nil, "su lista de archivos no cabe en la memoria de este servidor", nil
+		return nil, textos.CodigoBuscaListNoFit, nil
 	case errors.Is(err, ErrListBusy):
-		return nil, "el servidor está ocupado con otra lista de archivos grande", nil
+		return nil, textos.CodigoBuscaServerBusy, nil
 	case err != nil:
-		return nil, "", err
+		return nil, idioma.Texto{}, err
 	}
 	defer release()
 	if keep.at != 0 && keep.prepare != nil {
@@ -473,25 +537,25 @@ func searchOne(ctx, wall context.Context, db DB, jd TreeReader, t Target, m *Mat
 	}
 	files, _, err := Select(pctx, f, snap.Files)
 	if err != nil {
-		return nil, "", err
+		return nil, idioma.Texto{}, err
 	}
 	behind := false
 	switch {
 	case f.ByAuthor() && keep.trunk != "": // autoria_tronco.go
 		var unknown int
 		if files, unknown, err = ByAuthorInTrunk(reading, jd, p.JigdProject, tx, f, files); err != nil {
-			return nil, "", err
+			return nil, idioma.Texto{}, err
 		}
 		behind = unknown > 0
 	case f.ByAuthor():
 		if files, behind, err = byAuthor(rls.WithOrg(wall, p.OrgID), db, p.ID, f, files); err != nil {
-			return nil, "", err
+			return nil, idioma.Texto{}, err
 		}
 	}
 	r, err := Search(pctx, db, Request{Project: p.ID, Files: files, Matcher: m, Context: globalContext, MaxMatches: maxLines, Limit: slice,
-		Has: f.Has, HasNot: f.HasNot})
+		Has: f.Has, HasNot: f.HasNot, Second: SecondFor(jd, p.JigdProject, tx, keep.trunk, f)})
 	if err != nil {
-		return nil, "", err
+		return nil, idioma.Texto{}, err
 	}
 	h := &ProjectHits{Target: t, Tx: tx, Files: r.Files, Lines: r.Lines, Cut: r.Cut && !r.Slow, Partial: behind || r.Slow || r.Broken > 0 || r.Unindexed > 0, unindexed: r.Unindexed > 0}
 	keep.apply(h)
@@ -500,5 +564,5 @@ func searchOne(ctx, wall context.Context, db DB, jd TreeReader, t Target, m *Mat
 			slog.Warn("búsqueda entre proyectos: no se pudo leer quién tocó los archivos", "proyecto", t.Name(), "error", err)
 		}
 	}
-	return h, "", nil
+	return h, idioma.Texto{}, nil
 }

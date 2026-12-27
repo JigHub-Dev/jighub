@@ -27,7 +27,7 @@ func TellOrgOwners(ctx context.Context, q store.Querier, org, skip uuid.UUID, ac
 	if err != nil {
 		return err
 	}
-	detail["organización"] = o.Slug
+	detail["organización"] = o.Slug // idioma: no, dato del webhook
 	members, err := q.ListOrgMembers(ctx, org)
 	if err != nil {
 		return err

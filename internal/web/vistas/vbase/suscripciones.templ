@@ -1,26 +1,30 @@
 package vbase
 
-import "jighub/internal/web/ui"
+import (
+	"jighub/internal/web/ui"
+
+	"jighub/internal/textos"
+)
 
 templ MySubsView(vm MySubsVM) {
 	@ui.Shell(ShellProps(ctx, vm.Page, "")) {
 		<div class="pagina pagina-estrecha">
 			<header class="pagina-cab">
 				<div>
-					<h1>Mis suscripciones</h1>
-					<p>Los issues, propuestas y discusiones que sigues o silenciaste, lo más reciente primero. <a href="/ayuda/para-mirar#mis-suscripciones">Cómo funciona</a>.</p>
+					<h1>{ textos.EnjambreAccesoMisSuscripciones.T(ctx) }</h1>
+					<p>{ textos.EnjambreAccesoSubExplica.T(ctx) } <a href="/ayuda/avisos#mis-suscripciones">{ textos.PortadaComoFunciona.T(ctx) }</a>.</p>
 				</div>
 			</header>
 			@mySubsSections(false)
 			if vm.Hidden > 0 {
 				<section class="seccion">
-					<p>{ vm.hiddenLine() } Sus avisos no te llegan.</p>
+					<p>{ vm.hiddenLine(ctx) } { textos.EnjambreAccesoSubSinAvisos.T(ctx) }</p>
 					if vm.CanClean {
-						<p class="mut">Si es porque te falta entrar con el inicio de sesión de la organización o estás fuera de su red, no las quites: vuelven a salir solas.</p>
+						<p class="mut">{ textos.EnjambreAccesoSubNoQuitarlas.T(ctx) }</p>
 						<form method="post" action="/avisos/suscripciones">
 							<input type="hidden" name="volver" value={ vm.Back }/>
 							<div class="form-acciones">
-								<button class="btn btn-secundario btn-pequeno" type="submit" name="accion" value="limpiar">Quitarlas</button>
+								<button class="btn btn-secundario btn-pequeno" type="submit" name="accion" value="limpiar">{ textos.EnjambreAccesoSubQuitarlas.T(ctx) }</button>
 							</div>
 						</form>
 					}
@@ -29,42 +33,42 @@ templ MySubsView(vm MySubsVM) {
 			if len(vm.Projects) > 0 {
 				<form method="get" action="/avisos/suscripciones" class="form-acciones">
 					<label class="campo-fila">
-						<span>Proyecto</span>
+						<span>{ textos.ComunProyecto.T(ctx) }</span>
 						<select name="proyecto">
-							<option value="">Todos</option>
+							<option value="">{ textos.ComunTodos.T(ctx) }</option>
 							for _, p := range vm.Projects {
 								<option value={ p } selected?={ vm.Project == p }>{ p }</option>
 							}
 						</select>
 					</label>
 					<label class="campo-fila">
-						<span>Estado</span>
+						<span>{ textos.ComunEstado.T(ctx) }</span>
 						<select name="estado">
-							<option value="">Todos</option>
-							<option value="subscribed" selected?={ vm.State == "subscribed" }>Siguiendo</option>
-							<option value="muted" selected?={ vm.State == "muted" }>Silenciados</option>
+							<option value="">{ textos.ComunTodos.T(ctx) }</option>
+							<option value="subscribed" selected?={ vm.State == "subscribed" }>{ textos.EnjambreAccesoSubSiguiendo.T(ctx) }</option>
+							<option value="muted" selected?={ vm.State == "muted" }>{ textos.EnjambreAccesoSubSilenciados.T(ctx) }</option>
 						</select>
 					</label>
 					<label class="campo-fila">
-						<span>Motivo</span>
+						<span>{ textos.EnjambreAccesoSubMotivo.T(ctx) }</span>
 						<select name="motivo">
-							<option value="">Todos</option>
+							<option value="">{ textos.ComunTodos.T(ctx) }</option>
 							for _, m := range MySubReasons {
-								<option value={ m.Key } selected?={ vm.Reason == m.Key }>{ m.Label }</option>
+								<option value={ m.Key } selected?={ vm.Reason == m.Key }>{ m.Label.T(ctx) }</option>
 							}
 						</select>
 					</label>
-					@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Filtrar", Type: "submit", Small: true})
+					@ui.Button(ui.ButtonProps{Variant: "secundario", Label: textos.EnjambreAccesoSubFiltrar.T(ctx), Type: "submit", Small: true})
 				</form>
 			}
 			if len(vm.Rows) == 0 {
 				if vm.filtered() {
-					@ui.EmptyState("Nada con ese filtro", "Prueba a quitar el proyecto, el estado o el motivo.", ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Ver todo", Href: "/avisos/suscripciones"}))
+					@ui.EmptyState(textos.EnjambreAccesoSubNadaFiltro.T(ctx), textos.EnjambreAccesoSubNadaFiltroExplica.T(ctx), ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: textos.EnjambreAccesoSubVerTodo.T(ctx), Href: "/avisos/suscripciones"}))
 				} else {
-					@ui.EmptyState("No sigues ningún issue, propuesta ni discusión", "Sigues un issue, una propuesta o una discusión al abrirlo, comentar, recibirlo asignado, que te mencionen, o desde su página.", nil)
+					@ui.EmptyState(textos.EnjambreAccesoSubNinguna.T(ctx), textos.EnjambreAccesoSubNingunaExplica.T(ctx), nil)
 				}
 			} else {
-				<p class="mut">{ vm.totalLine() }</p>
+				<p class="mut">{ vm.totalLine(ctx) }</p>
 				<form method="post" action="/avisos/suscripciones">
 					<input type="hidden" name="volver" value={ vm.Back }/>
 					<ul class="avisos" role="list">
@@ -73,21 +77,21 @@ templ MySubsView(vm MySubsVM) {
 								<div class="aviso-enlace">
 									<label class="marca-fila">
 										<input type="checkbox" name="s" value={ row.Value }/>
-										<span>Marcar { row.What } de { row.Project }</span>
+										<span>{ textos.EnjambreAccesoSubMarcarDe.T(ctx, row.What, row.Project) }</span>
 									</label>
 									if row.Href != "" {
 										<a href={ templ.SafeURL(row.Href) }>
 											if row.Title != "" {
 												{ row.Title }
 											} else {
-												Abrir
+												{ textos.EnjambreAccesoSubAbrir.T(ctx) }
 											}
 										</a>
 									} else if row.Missing != "" {
 										<span class="mut">{ row.Missing }</span>
 									}
 									<span class="mut">
-										{ row.State } · motivo: { row.Reason } ·
+										{ textos.EnjambreAccesoSubEstadoMotivo.T(ctx, row.State, row.Reason) }
 										@ui.TimeEl(row.At)
 									</span>
 								</div>
@@ -95,26 +99,26 @@ templ MySubsView(vm MySubsVM) {
 						}
 					</ul>
 					<div class="form-acciones">
-						<button class="btn btn-secundario" type="submit" name="accion" value="quitar">Dejar de seguir</button>
-						<button class="btn btn-fantasma" type="submit" name="accion" value="silenciar">Silenciar</button>
+						<button class="btn btn-secundario" type="submit" name="accion" value="quitar">{ textos.EnjambreAccesoDejarDeSeguir.T(ctx) }</button>
+						<button class="btn btn-fantasma" type="submit" name="accion" value="silenciar">{ textos.EnjambreAccesoSilenciar.T(ctx) }</button>
 					</div>
-					<p class="mut">«Dejar de seguir» quita la fila, también un silencio: la sigues otra vez si comentas, te la asignan o te mencionan. «Silenciar» no se deshace solo.</p>
+					<p class="mut">{ textos.EnjambreAccesoSubNotaDejar.T(ctx) }</p>
 				</form>
 			}
 			if vm.Prev != "" || vm.Next != "" {
-				<nav class="form-acciones" aria-label="Páginas">
+				<nav class="form-acciones" aria-label={ textos.EnjambreAccesoPaginas.T(ctx) }>
 					if vm.Prev != "" {
-						@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Anteriores", Icon: "arrow-left", Small: true, Href: vm.Prev})
+						@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: textos.EnjambreAccesoAnteriores.T(ctx), Icon: "arrow-left", Small: true, Href: vm.Prev})
 					}
 					if vm.Next != "" {
-						@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Siguientes", Icon: "arrow-right", Small: true, Href: vm.Next})
+						@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: textos.EnjambreAccesoSiguientes.T(ctx), Icon: "arrow-right", Small: true, Href: vm.Next})
 					}
 				</nav>
 			}
 			if len(vm.Topics) > 0 {
 				<section class="seccion">
-					<h2>Categorías y etiquetas de discusión que sigues</h2>
-					<p class="mut">Te avisan de las discusiones nuevas que entren en ellas.</p>
+					<h2>{ textos.EnjambreAccesoSubTemas.T(ctx) }</h2>
+					<p class="mut">{ textos.EnjambreAccesoSubTemasExplica.T(ctx) }</p>
 					<form method="post" action="/avisos/suscripciones">
 						<input type="hidden" name="volver" value={ vm.Back }/>
 						<ul class="avisos" role="list">
@@ -123,7 +127,7 @@ templ MySubsView(vm MySubsVM) {
 									<div class="aviso-enlace">
 										<label class="marca-fila">
 											<input type="checkbox" name="t" value={ row.Value }/>
-											<span>Marcar { row.What } de { row.Project }</span>
+											<span>{ textos.EnjambreAccesoSubMarcarDe.T(ctx, row.What, row.Project) }</span>
 										</label>
 										if row.Href != "" {
 											<a href={ templ.SafeURL(row.Href) }>{ row.What }</a>
@@ -136,7 +140,7 @@ templ MySubsView(vm MySubsVM) {
 							}
 						</ul>
 						<div class="form-acciones">
-							<button class="btn btn-secundario" type="submit" name="accion" value="dejar-temas">Dejar de seguir</button>
+							<button class="btn btn-secundario" type="submit" name="accion" value="dejar-temas">{ textos.EnjambreAccesoDejarDeSeguir.T(ctx) }</button>
 						</div>
 					</form>
 				</section>
@@ -147,19 +151,19 @@ templ MySubsView(vm MySubsVM) {
 
 // mySubsSections son las dos secciones de «Mis suscripciones».
 templ mySubsSections(projects bool) {
-	<nav class="form-acciones" aria-label="Qué sigues">
+	<nav class="form-acciones" aria-label={ textos.EnjambreAccesoQueSigues.T(ctx) }>
 		<a
 			href="/avisos/suscripciones"
 			if !projects {
 				aria-current="page"
 			}
-		>Issues y propuestas</a>
+		>{ textos.EnjambreAccesoIssuesYPropuestas.T(ctx) }</a>
 		<a
 			href="/avisos/suscripciones/proyectos"
 			if projects {
 				aria-current="page"
 			}
-		>Proyectos</a>
+		>{ textos.ComunProyectos.T(ctx) }</a>
 	</nav>
 }
 
@@ -168,29 +172,29 @@ templ MyWatchesView(vm MyWatchesVM) {
 		<div class="pagina pagina-estrecha">
 			<header class="pagina-cab">
 				<div>
-					<h1>Proyectos que observas</h1>
-					<p>Los proyectos enteros que sigues y cuánto te avisa cada uno. <a href="/ayuda/para-mirar#mis-suscripciones">Cómo funciona</a>.</p>
+					<h1>{ textos.EnjambreAccesoObsTitulo.T(ctx) }</h1>
+					<p>{ textos.EnjambreAccesoObsExplica.T(ctx) } <a href="/ayuda/avisos#mis-suscripciones">{ textos.PortadaComoFunciona.T(ctx) }</a>.</p>
 				</div>
 			</header>
 			@mySubsSections(true)
 			if vm.Hidden > 0 {
 				<section class="seccion">
-					<p>{ vm.hiddenLine() }</p>
+					<p>{ vm.hiddenLine(ctx) }</p>
 					if vm.CanClean {
-						<p class="mut">Si es porque te falta entrar con el inicio de sesión de la organización o estás fuera de su red, no los quites: vuelven a salir solos.</p>
+						<p class="mut">{ textos.EnjambreAccesoObsNoQuitarlos.T(ctx) }</p>
 						<form method="post" action="/avisos/suscripciones/proyectos">
 							<input type="hidden" name="volver" value={ vm.Back }/>
 							<div class="form-acciones">
-								<button class="btn btn-secundario btn-pequeno" type="submit" name="accion" value="limpiar">Quitarlos</button>
+								<button class="btn btn-secundario btn-pequeno" type="submit" name="accion" value="limpiar">{ textos.EnjambreAccesoObsQuitarlos.T(ctx) }</button>
 							</div>
 						</form>
 					}
 				</section>
 			}
 			if len(vm.Rows) == 0 {
-				@ui.EmptyState("No observas ningún proyecto", "Se empieza a observar desde la página de cada proyecto.", nil)
+				@ui.EmptyState(textos.EnjambreAccesoObsNinguno.T(ctx), textos.EnjambreAccesoObsNingunoExplica.T(ctx), nil)
 			} else {
-				<p class="mut">{ vm.totalLine() }</p>
+				<p class="mut">{ vm.totalLine(ctx) }</p>
 				<form method="post" action="/avisos/suscripciones/proyectos">
 					<input type="hidden" name="volver" value={ vm.Back }/>
 					<ul class="avisos" role="list">
@@ -199,44 +203,44 @@ templ MyWatchesView(vm MyWatchesVM) {
 								<div class="aviso-enlace">
 									<label class="marca-fila">
 										<input type="checkbox" name="p" value={ row.Value }/>
-										<span>Marcar { row.Project }</span>
+										<span>{ textos.EnjambreAccesoObsMarcar.T(ctx, row.Project) }</span>
 									</label>
 									<a href={ templ.SafeURL(row.Href) }>{ row.Project }</a>
-									<span class="mut">Nivel: { row.Level }</span>
+									<span class="mut">{ textos.EnjambreAccesoObsNivelDe.T(ctx, row.Level) }</span>
 								</div>
 							</li>
 						}
 					</ul>
 					<div class="form-acciones">
 						<label class="campo-fila">
-							<span>Nivel</span>
+							<span>{ textos.EnjambreAccesoObsNivel.T(ctx) }</span>
 							<select name="nivel">
-								<option value="">Elegir…</option>
+								<option value="">{ textos.EnjambreAccesoObsElegir.T(ctx) }</option>
 								for _, l := range MyWatchLevels {
-									<option value={ l.Key }>{ l.Label }</option>
+									<option value={ l.Key }>{ l.Label.T(ctx) }</option>
 								}
 							</select>
 						</label>
-						<button class="btn btn-secundario" type="submit" name="accion" value="nivel">Cambiar nivel</button>
-						<button class="btn btn-fantasma" type="submit" name="accion" value="dejar">Dejar de observar</button>
+						<button class="btn btn-secundario" type="submit" name="accion" value="nivel">{ textos.EnjambreAccesoObsCambiarNivel.T(ctx) }</button>
+						<button class="btn btn-fantasma" type="submit" name="accion" value="dejar">{ textos.EnjambreAccesoObsDejar.T(ctx) }</button>
 					</div>
-					<p class="mut">«Dejar de observar» conserva el nivel de avisos, que se cambia en <a href="/ajustes/avisos">Ajustes → Avisos</a>.</p>
+					<p class="mut">{ textos.EnjambreAccesoObsNotaDejar.T(ctx) } <a href="/ajustes/avisos">{ textos.EnjambreAccesoObsAjustesAvisos.T(ctx) }</a>.</p>
 				</form>
 			}
 			if vm.Prev != "" || vm.Next != "" {
-				<nav class="form-acciones" aria-label="Páginas">
+				<nav class="form-acciones" aria-label={ textos.EnjambreAccesoPaginas.T(ctx) }>
 					if vm.Prev != "" {
-						@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Anteriores", Icon: "arrow-left", Small: true, Href: vm.Prev})
+						@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: textos.EnjambreAccesoAnteriores.T(ctx), Icon: "arrow-left", Small: true, Href: vm.Prev})
 					}
 					if vm.Next != "" {
-						@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Siguientes", Icon: "arrow-right", Small: true, Href: vm.Next})
+						@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: textos.EnjambreAccesoSiguientes.T(ctx), Icon: "arrow-right", Small: true, Href: vm.Next})
 					}
 				</nav>
 			}
 			if len(vm.Releases) > 0 {
 				<section class="seccion">
-					<h2>Versiones que vigilas</h2>
-					<p class="mut">Se cambia en la página de cada proyecto.</p>
+					<h2>{ textos.EnjambreAccesoObsVigiladas.T(ctx) }</h2>
+					<p class="mut">{ textos.EnjambreAccesoObsSeCambia.T(ctx) }</p>
 					<ul class="avisos" role="list">
 						for _, row := range vm.Releases {
 							<li class="aviso">

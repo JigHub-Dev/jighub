@@ -76,7 +76,7 @@ func TestBajaDelCorreoSinSesion(t *testing.T) {
 }
 
 // Ataque: alguien que leía un proyecto privado deja de poder. Lo que ya tenía guardado no se le enseña y lo que se comenta
-// después no le llega, ni en «Para mirar» ni en «Avisos».
+// después no le llega, ni en «Avisos» ni en «Avisos».
 func TestAvisosDeUnProyectoQueYaNoLee(t *testing.T) {
 	ctx := context.Background()
 	e := newEnv(t)
@@ -122,7 +122,7 @@ func TestAvisosDeUnProyectoQueYaNoLee(t *testing.T) {
 		}
 	}
 	// El contador de la cabecera cuenta lo mismo que la lista.
-	counter := func() string { return body(e.get(t, "/para-mirar/contadores")) }
+	counter := func() string { return body(e.get(t, "/avisos/contadores")) }
 	if got := counter(); !strings.Contains(got, "pendientes") {
 		t.Errorf("con acceso, el contador suma: %s", got)
 	}
@@ -131,10 +131,10 @@ func TestAvisosDeUnProyectoQueYaNoLee(t *testing.T) {
 	if err := e.pool(t).QueryRow(ctx, "SELECT id FROM notifications WHERE user_id = $1 AND body = 'extracto-guardado'", u.ID).Scan(&id); err != nil {
 		t.Fatal(err)
 	}
-	chosen := "/para-mirar?n=a" + strconv.FormatInt(id, 10) // también la pide quien guardó la dirección
+	chosen := "/avisos?n=a" + strconv.FormatInt(id, 10) // también la pide quien guardó la dirección
 	const title = "comentó en tu propuesta #1"
-	listed := func() bool { return strings.Contains(body(e.get(t, "/para-mirar")), title) }
-	seen("/para-mirar", "mencion-guardada")
+	listed := func() bool { return strings.Contains(body(e.get(t, "/avisos")), title) }
+	seen("/avisos", "mencion-guardada")
 	seen(chosen, "extracto-guardado")
 	if !listed() {
 		t.Error("con acceso, la lista enseña el aviso de la propuesta")
@@ -151,7 +151,7 @@ func TestAvisosDeUnProyectoQueYaNoLee(t *testing.T) {
 	if got := counter(); strings.Contains(got, "pendientes") {
 		t.Errorf("sin acceso, el contador no suma lo que la lista no enseña: %s", got)
 	}
-	seen("/para-mirar")
+	seen("/avisos")
 	seen(chosen)
 	if listed() {
 		t.Error("sin acceso, la lista no enseña ni el título")

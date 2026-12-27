@@ -1,6 +1,7 @@
 package web
 
 import (
+	"context"
 	"strconv"
 	"strings"
 	"testing"
@@ -10,14 +11,14 @@ import (
 	"jighub/internal/web/vistas/vrevision"
 )
 
-// Cada tipo con interruptor tiene su frase en los ajustes y su nombre en «Para mirar».
+// Cada tipo con interruptor tiene su frase en los ajustes y su nombre en «Avisos».
 func TestCadaTipoDeAvisoTieneNombre(t *testing.T) {
 	for _, k := range notify.MailKinds {
 		if mailKindLabels[k] == "" {
 			t.Errorf("%s: sin frase en los ajustes", k)
 		}
 		if label, _ := vrevision.KindLabel(string(k)); label == string(k) {
-			t.Errorf("%s: sin nombre en «Para mirar»", k)
+			t.Errorf("%s: sin nombre en «Avisos»", k)
 		}
 	}
 }
@@ -47,7 +48,7 @@ func TestLoRepetidoSePliega(t *testing.T) {
 	}
 	items = append(items, vrevision.InboxItem{Key: "a9", Kind: "pregunta", Project: "equipo/otro", Title: "suelta", Detail: map[string]any{"por": "z"}},
 		vrevision.InboxItem{Key: "a10", Kind: "incidente", Project: "equipo/jig", Title: "Incidente"})
-	got := foldRepeated(items, "a3")
+	got := foldRepeated(context.Background(), items, "a3")
 	var keys []string
 	for _, it := range got {
 		keys = append(keys, it.Key)
@@ -55,7 +56,7 @@ func TestLoRepetidoSePliega(t *testing.T) {
 	if strings.Join(keys, " ") != "a0 a3 a9 a10" {
 		t.Fatalf("filas: %v", keys)
 	}
-	if got[0].Title != "6 agentes preguntan · bot0 pregunta: 0" || got[0].More != 5 || got[0].MoreHref != "/para-mirar?proyecto=equipo%2Fjig&tipo=pregunta" {
+	if got[0].Title != "6 agentes preguntan · bot0 pregunta: 0" || got[0].More != 5 || got[0].MoreHref != "/avisos?proyecto=equipo%2Fjig&tipo=pregunta" {
 		t.Errorf("la fila del grupo: %+v", got[0])
 	}
 	if got[1].More != 0 || got[1].Title != "bot3 pregunta: 3" {

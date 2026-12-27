@@ -5,13 +5,17 @@ grupo: Conceptos de jig en la web
 orden: 17
 ---
 
-Cada proyecto tiene una **wiki** (pestaña **Wiki**) para lo que no va con el código: cómo se opera, decisiones, guías. Se edita desde la web, sin saber usar jig.
+Cada proyecto tiene una **wiki** para lo que no va con el código: cómo se opera, decisiones, guías. Se edita desde la web, sin saber usar jig.
+
+Sus páginas se leen en la portada del proyecto, en la fila de encima del README, junto a los documentos de `docs/`. Las que no caben están en **Más**, y ahí **Todas las páginas** abre el índice. **Nueva página** está en la misma fila.
+
+El orden por defecto es: README, las páginas fijadas (abajo, **Fijar páginas**), los archivos de `docs/` y el resto de páginas. Para fijar otro, escribe `docs/orden.txt` en el proyecto, con una ruta de `docs/` o la dirección de una página por línea.
 
 Usa la wiki para lo que cambia sin tocar el código (cómo se opera, acuerdos, guías); lo que describe el código y debe cambiar con él va en la carpeta `docs/` del proyecto, y lo que todavía hay que hablar entre varios, en una discusión.
 
 ## Quién la lee y quién la edita
 
-La lee quien puede leer el proyecto: páginas, historia, imágenes y búsqueda. La edita quien tiene rol de contribuidor o más. Quien mantiene el proyecto puede dejar la edición solo para quien mantiene, al pie del índice. Sin navegador: `jh wiki ajustes <proyecto> --solo-mantenedores si|no`, la herramienta `set_wiki_editors` o `PUT …/wiki/settings`; un agente puede cerrarla, no abrirla. En un proyecto archivado es de solo lectura. Sin archivarlo, en Ajustes, Secciones se puede dejar solo la wiki en solo lectura (`jh proyecto editar <proyecto> --wiki lectura`) o apagarla (`--wiki no`); no se borra nada.
+La lee quien puede leer el proyecto: páginas, historia, imágenes y búsqueda. La edita quien tiene rol de contribuidor o más. Quien mantiene el proyecto puede dejar la edición solo para quien mantiene, al pie del índice. Sin navegador: `jh wiki ajustes <proyecto> --solo-mantenedores si|no`, la herramienta `set_wiki_editors` o `PUT …/wiki/settings`; un agente puede cerrarla, no abrirla. En un proyecto archivado es de solo lectura. Sin archivarlo, en Ajustes > General > Avanzado > Secciones se puede dejar solo la wiki en solo lectura (`jh proyecto editar <proyecto> --wiki lectura`) o apagarla (`--wiki no`); no se borra nada.
 
 ## Escribir
 
@@ -105,7 +109,7 @@ La wiki no se guarda en jig: lo que se borra, se puede borrar de verdad. Para qu
 1. Edita la página, quita el texto y guarda.
 2. En **Historia**, entra en **elimina para siempre las versiones que lo tienen** y elimínalas. Si la versión es de otra persona, o la página la escribieron varias, hace falta una segunda persona que mantenga el proyecto.
 
-Borrar una página entera la quita de la wiki; su texto queda en **Ajustes, Borrado** hasta que quien mantiene lo elimine allí (si lo escribió otra persona o la página la escribieron varias, con una segunda que también mantenga). Una imagen la borra de verdad quien la subió, mientras pueda editar la wiki, o quien mantiene. Siempre lo hace una persona: un agente sube imágenes, pero no las borra, ni las suyas.
+Borrar una página entera la quita de la wiki; su texto queda en **Ajustes > Espacio y borrado > Avanzado > Texto eliminado** hasta que quien mantiene lo elimine allí (si lo escribió otra persona o la página la escribieron varias, con una segunda que también mantenga). Una imagen la borra de verdad quien la subió, mientras pueda editar la wiki, o quien mantiene. Siempre lo hace una persona: un agente sube imágenes, pero no las borra, ni las suyas.
 
 Si era una clave, cámbiala: alguien pudo leerla.
 

@@ -114,7 +114,7 @@ func (c *Client) Land(ctx context.Context, in LandInput) (Landed, error) {
 		return Landed{}, err
 	}
 	if !slices.Contains(caps, CapLandFilesBase) {
-		return Landed{}, outdatedErr("land", "su «land» no une contra la base de la edición")
+		return Landed{}, outdatedErr("land", "su «land» no une contra la base de la edición") // idioma: no (error del protocolo con jigd)
 	}
 	ctx = WithTrunk(ctx, in.Trunk)
 	if c.Guard != nil {
@@ -303,7 +303,7 @@ func (c *Client) GraftRehearsal(ctx context.Context, in GraftInput) (Rehearsal, 
 		return out, err
 	}
 	if !out.DryRun {
-		return out, errors.New("jigd no contestó como a un ensayo de injerto")
+		return out, errors.New("jigd no contestó como a un ensayo de injerto") // idioma: no (error del protocolo con jigd)
 	}
 	return out, nil
 }

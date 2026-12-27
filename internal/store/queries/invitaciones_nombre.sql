@@ -75,7 +75,7 @@ SELECT i.id, i.role, i.created_at, i.expires_at, i.access_expires_at, u.handle, 
 SELECT i.id, i.role, i.expires_at, i.access_expires_at, o.slug AS org_slug, o.name AS org_name,
        coalesce(p.slug, '')::text AS project_slug, coalesce(p.name, '')::text AS project_name,
        u.handle AS invitee, (u.id <> sqlc.arg(user_id)::uuid)::boolean AS for_agent,
-       coalesce(b.handle, '')::text AS invited_by
+       coalesce(b.handle, '')::text AS invited_by, i.created_at
   FROM org_member_invites i
   JOIN users u ON u.id = i.user_id
   JOIN organizations o ON o.id = i.org_id

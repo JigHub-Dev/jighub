@@ -4,20 +4,21 @@ import (
 	"strconv"
 
 	"jighub/internal/community"
+	"jighub/internal/textos"
 	"jighub/internal/web/ui"
 )
 
 // pulseLinks es la sección de la página Comunidad que lleva a las pantallas del pulso del proyecto.
 templ PulseLinks(base string) {
 	<section class="seccion" aria-labelledby="pulso-t">
-		<h2 id="pulso-t">El pulso del proyecto</h2>
+		<h2 id="pulso-t">{ textos.ComunidadGentePulso.T(ctx) }</h2>
 		<ul class="filas" role="list">
 			<li class="fila">
 				<div class="fila-id">
 					@ui.Icon("users")
 					<div>
-						<b><a href={ templ.SafeURL(base + "/comunidad/gente") }>Quién contribuye</a></b>
-						<small>Personas y agentes, con quién responde por cada agente.</small>
+						<b><a href={ templ.SafeURL(base + "/comunidad/gente") }>{ textos.ComunidadGenteQuienContribuye.T(ctx) }</a></b>
+						<small>{ textos.ComunidadGentePulsoQuien.T(ctx) }</small>
 					</div>
 				</div>
 			</li>
@@ -25,8 +26,8 @@ templ PulseLinks(base string) {
 				<div class="fila-id">
 					@ui.Icon("history")
 					<div>
-						<b><a href={ templ.SafeURL(base + "/comunidad/periodo") }>Resumen del periodo</a></b>
-						<small>Qué entró verificado, qué se abrió y se cerró, versiones y quién es nuevo.</small>
+						<b><a href={ templ.SafeURL(base + "/comunidad/periodo") }>{ textos.ComunidadGenteResumenPeriodo.T(ctx) }</a></b>
+						<small>{ textos.ComunidadGentePulsoPeriodo.T(ctx) }</small>
 					</div>
 				</div>
 			</li>
@@ -34,8 +35,8 @@ templ PulseLinks(base string) {
 				<div class="fila-id">
 					@ui.Icon("folders")
 					<div>
-						<b><a href={ templ.SafeURL(base + "/comunidad/mantienen") }>A quién preguntar</a></b>
-						<small>Quién mantiene cada parte del proyecto.</small>
+						<b><a href={ templ.SafeURL(base + "/comunidad/mantienen") }>{ textos.ComunidadGenteAPreguntar.T(ctx) }</a></b>
+						<small>{ textos.ComunidadGentePulsoAreas.T(ctx) }</small>
 					</div>
 				</div>
 			</li>
@@ -61,23 +62,23 @@ templ contributorRow(c community.Contributor) {
 						<span>
 							switch {
 								case c.ResponsibleHidden && c.ResponsibleKind == "org":
-									responde una organización privada
+									{ textos.ComunidadGenteRespondeOrgPrivada.T(ctx) }
 								case c.ResponsibleHidden:
-									responde una persona que no publica su perfil
+									{ textos.ComunidadGenteRespondePersonaOculta.T(ctx) }
 								case c.ResponsibleKind == "org":
-									responde <a href={ templ.SafeURL("/" + c.Responsible) }>{ c.Responsible }</a>
+									{ textos.ComunidadGenteResponsible.T(ctx) } <a href={ templ.SafeURL("/" + c.Responsible) }>{ c.Responsible }</a>
 								case c.Responsible != "":
-									responde <a href={ templ.SafeURL("/u/" + c.Responsible) }>{ "@" + c.Responsible }</a>
+									{ textos.ComunidadGenteResponsible.T(ctx) } <a href={ templ.SafeURL("/u/" + c.Responsible) }>{ "@" + c.Responsible }</a>
 							}
 						</span>
 					}
-					<span>{ community.ContributorFacts(c) }</span>
+					<span>{ community.ContributorFactsIn(ctx, c) }</span>
 				</small>
 			</div>
 		</div>
 		if c.New {
 			<div class="fila-datos">
-				@ui.Pill("neutro", "Primera vez")
+				@ui.Pill("neutro", textos.ComunidadGentePrimeraVez.T(ctx))
 			</div>
 		}
 	</li>
@@ -88,23 +89,23 @@ templ PeoplePageView(vm PeopleVM) {
 		<div class="pagina">
 			<header class="pagina-cab">
 				<div>
-					<h1>Quién contribuye</h1>
-					<p>Quien escribió cambios que siguen en el tronco, revisó, abrió issues o discusiones, respondió preguntas o tiene una ayuda reconocida a mano. Van por orden alfabético: cuánto hizo cada cual no se cuenta.</p>
-					<p><a href={ templ.SafeURL(vm.Ref.Base() + "/comunidad/gente/creditos.md") } download>Descargar créditos (Markdown)</a></p>
+					<h1>{ textos.ComunidadGenteQuienContribuye.T(ctx) }</h1>
+					<p>{ textos.ComunidadGenteQuienIntro.T(ctx) }</p>
+					<p><a href={ templ.SafeURL(vm.Ref.Base() + "/comunidad/gente/creditos.md") } download>{ textos.ComunidadGenteDescargarCreditos.T(ctx) }</a></p>
 					@ScreenHelp("pulso")
 				</div>
-				<nav class="rango" aria-label="Periodo">
+				<nav class="rango" aria-label={ textos.ComunidadGentePeriodo.T(ctx) }>
 					for _, d := range peopleRanges {
-						<a href={ templ.SafeURL(vm.Ref.Base() + "/comunidad/gente?dias=" + strconv.Itoa(d)) } { ActualRango(d == vm.Days)... }>{ peopleRangeLabel(d) }</a>
+						<a href={ templ.SafeURL(vm.Ref.Base() + "/comunidad/gente?dias=" + strconv.Itoa(d)) } { ActualRango(d == vm.Days)... }>{ peopleRangeLabel(ctx, d) }</a>
 					}
 				</nav>
 			</header>
 			if len(vm.Data.People) == 0 && len(vm.Data.Agents) == 0 && vm.Data.Unnamed == 0 {
-				@ui.EmptyState("Nadie en este periodo", "Elige un periodo más largo o mira la guía para contribuir.", ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Cómo contribuir", Href: vm.Ref.Base() + "/contribuir"}))
+				@ui.EmptyState(textos.ComunidadGenteNadiePeriodo.T(ctx), textos.ComunidadGenteNadiePeriodoAyuda.T(ctx), ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: textos.ComunidadGenteComoContribuir.T(ctx), Href: vm.Ref.Base() + "/contribuir"}))
 			}
 			if len(vm.Data.People) > 0 {
 				<section class="seccion" aria-labelledby="gp-t">
-					<h2 id="gp-t">Personas</h2>
+					<h2 id="gp-t">{ textos.ComunidadGentePersonas.T(ctx) }</h2>
 					<ul class="filas" role="list">
 						for _, c := range vm.Data.People {
 							@contributorRow(c)
@@ -114,7 +115,7 @@ templ PeoplePageView(vm PeopleVM) {
 			}
 			if len(vm.Data.Agents) > 0 {
 				<section class="seccion" aria-labelledby="ga-t">
-					<h2 id="ga-t">Agentes</h2>
+					<h2 id="ga-t">{ textos.ComunAgentes.T(ctx) }</h2>
 					<ul class="filas" role="list">
 						for _, c := range vm.Data.Agents {
 							@contributorRow(c)
@@ -123,13 +124,13 @@ templ PeoplePageView(vm PeopleVM) {
 				</section>
 			}
 			if vm.Data.Unnamed > 0 {
-				<p class="mut">{ unnamedText(vm.Data.Unnamed) }</p>
+				<p class="mut">{ unnamedText(ctx, vm.Data.Unnamed) }</p>
 			}
 			if vm.Data.Unlinked {
-				<p class="mut">Hay cambios que no están vinculados a ninguna cuenta: quien los hizo no sale aquí.</p>
+				<p class="mut">{ textos.ComunidadGenteSinVincular.T(ctx) }</p>
 			}
 			if vm.Data.Truncated {
-				<p class="mut">Hay más cuentas de las que se enseñan.</p>
+				<p class="mut">{ textos.ComunidadGenteMasCuentas.T(ctx) }</p>
 			}
 			@ownCredits(vm)
 			if vm.Maintains {

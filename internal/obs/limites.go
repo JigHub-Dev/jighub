@@ -18,7 +18,7 @@ const (
 	LimiterEdicion     = "edicion"      // guardados seguidos del editor web
 	LimiterDescargas   = "descargas"    // descargas simultáneas por proyecto
 	LimiterReportes    = "reportes"     // reportes sin cuenta por IP (/reportar)
-	LimiterCSV         = "csv"          // descargas en CSV de issues y tableros, por persona
+	LimiterCSV         = "csv"          // descargas en CSV de issues, por persona
 	LimiterCodigo      = "codigo"       // consultas pesadas de código a la vez, por cuenta y en total (internal/sobrecarga)
 )
 
@@ -26,10 +26,10 @@ var limiterNames = []string{LimiterGlobal, LimiterCeremonias, LimiterCodigos, Li
 
 // RateLimited cuenta las respuestas 429 por límite de uso, por limitador. Es la cifra exacta: jighub_http_requests_total{code="4xx"}
 // mezcla los 429 con todos los demás 4xx.
-var RateLimited = NewCounterVec("jighub_rate_limited_total", "Respuestas 429 por límite de uso, por limitador.", "limiter")
+var RateLimited = NewCounterVec("jighub_rate_limited_total", "Respuestas 429 por límite de uso, por limitador.", "limiter") // idioma: no: métricas
 
 // BodyTooLarge cuenta las respuestas 413 por cuerpo de petición mayor que el tope.
-var BodyTooLarge = &Counter{name: "jighub_body_too_large_total", help: "Respuestas 413 por cuerpo de petición mayor que el tope."}
+var BodyTooLarge = &Counter{name: "jighub_body_too_large_total", help: "Respuestas 413 por cuerpo de petición mayor que el tope."} // idioma: no: métricas
 
 func init() {
 	for _, l := range limiterNames {
@@ -44,8 +44,8 @@ func init() {
 // HeavyTimeouts cuenta las consultas pesadas de código que pasaron su plazo, y HeavyShared las que se contestaron con la
 // respuesta de otra idéntica en marcha (internal/sobrecarga).
 var (
-	HeavyTimeouts = &Counter{name: "jighub_code_query_timeouts_total", help: "Consultas pesadas de código cortadas por su plazo."}
-	HeavyShared   = &Counter{name: "jighub_code_query_shared_total", help: "Consultas pesadas de código contestadas con la respuesta de otra idéntica."}
+	HeavyTimeouts = &Counter{name: "jighub_code_query_timeouts_total", help: "Consultas pesadas de código cortadas por su plazo."}                       // idioma: no: métricas
+	HeavyShared   = &Counter{name: "jighub_code_query_shared_total", help: "Consultas pesadas de código contestadas con la respuesta de otra idéntica."} // idioma: no: métricas
 )
 
 // CountRateLimited anota un 429 del limitador dado (una de las constantes Limiter…).

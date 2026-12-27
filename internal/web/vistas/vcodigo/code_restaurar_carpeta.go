@@ -1,7 +1,9 @@
 package vcodigo
 
 import (
+	"context"
 	"jighub/internal/escritura"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 )
 
@@ -32,18 +34,18 @@ type RestoreFolderFile struct {
 	Added, Removed, Hidden  int
 }
 
-func (vm RestoreFolderVM) SaveLabel() string {
+func (vm RestoreFolderVM) SaveLabel(ctx context.Context) string {
 	if vm.Direct {
-		return "Restaurar en el tronco"
+		return textos.OrgBRestaurarEnTronco.T(ctx)
 	}
-	return "Proponer la restauración"
+	return textos.OrgBProponerRestauracion.T(ctx)
 }
 
-func (vm RestoreFolderVM) MotiveLabel() string {
+func (vm RestoreFolderVM) MotiveLabel(ctx context.Context) string {
 	if vm.Direct {
-		return "Motivo del cambio"
+		return textos.OrgBMotivoCambio.T(ctx)
 	}
-	return "Título de la propuesta"
+	return textos.OrgBTituloPropuesta.T(ctx)
 }
 
 // Source escribe de dónde sale la carpeta: `@12`, o `v1@3` si es de otro tronco.

@@ -1,15 +1,18 @@
 package vbase
 
-import "jighub/internal/proposals"
+import (
+	"jighub/internal/proposals"
+	"jighub/internal/textos"
+)
 
 // propDependsPanel es «Depende de» de una propuesta: lo que tiene que entrar antes y quién la espera.
 templ PropDependsPanel(vm PropVM) {
 	if len(vm.Deps.DependsOn) > 0 || len(vm.Deps.Blocks) > 0 || vm.CanDepend {
 		<section class="caja" id="depende">
-			<header class="caja-cab"><h2>Depende de</h2></header>
+			<header class="caja-cab"><h2>{ textos.RevisionPropuestasDependeDe.T(ctx) }</h2></header>
 			<div class="caja-cuerpo">
 				if len(vm.Deps.DependsOn) == 0 {
-					<p class="mut">De ninguna otra propuesta.</p>
+					<p class="mut">{ textos.RevisionPropuestasDeNingunaOtra.T(ctx) }</p>
 				} else {
 					<ul role="list">
 						for _, d := range vm.Deps.DependsOn {
@@ -18,7 +21,7 @@ templ PropDependsPanel(vm PropVM) {
 								if vm.CanDepend && d.RemovableBy(vm.CanLandDeps) {
 									<form method="post" action={ templ.SafeURL(vm.Base() + "/depende/quitar") }>
 										<input type="hidden" name="de" value={ Nstr(d.Number) }/>
-										<button class="btn btn-fantasma btn-pequeno" type="submit">Quitar<span class="sr">{ " la dependencia de #" + Nstr(d.Number) }</span></button>
+										<button class="btn btn-fantasma btn-pequeno" type="submit">{ textos.ComunQuitar.T(ctx) }<span class="sr">{ " " + textos.RevisionPropuestasLaDependenciaDe.T(ctx, Nstr(d.Number)) }</span></button>
 									</form>
 								}
 							</li>
@@ -26,7 +29,7 @@ templ PropDependsPanel(vm PropVM) {
 					</ul>
 				}
 				if len(vm.Deps.Blocks) > 0 {
-					<p class="mut">La esperan:</p>
+					<p class="mut">{ textos.RevisionPropuestasLaEsperan.T(ctx) }</p>
 					<ul role="list">
 						for _, d := range vm.Deps.Blocks {
 							<li>
@@ -37,9 +40,9 @@ templ PropDependsPanel(vm PropVM) {
 				}
 				if vm.CanDepend {
 					<form class="etq-poner" method="post" action={ templ.SafeURL(vm.Base() + "/depende") }>
-						<label class="sr" for="depende-n">Número de la propuesta que tiene que entrar antes</label>
+						<label class="sr" for="depende-n">{ textos.RevisionPropuestasNumeroQueEntraAntes.T(ctx) }</label>
 						<input class="entrada" id="depende-n" name="de" type="text" inputmode="numeric" pattern="#?[0-9]+" maxlength="10" placeholder="#12" required/>
-						<button class="btn btn-secundario btn-pequeno" type="submit">Añadir</button>
+						<button class="btn btn-secundario btn-pequeno" type="submit">{ textos.ComunAnadir.T(ctx) }</button>
 					</form>
 				}
 			</div>
@@ -49,5 +52,5 @@ templ PropDependsPanel(vm PropVM) {
 
 templ propDependencyLink(vm PropVM, d proposals.Dependency) {
 	<a href={ templ.SafeURL(vm.Proyecto + "/propuestas/" + Nstr(d.Number)) }><span class="mono">#{ Nstr(d.Number) }</span> { d.Title }</a>
-	<span class="mut">{ " " }· { dependencyState(d.State) }</span>
+	<span class="mut">{ " " }· { dependencyState(ctx, d.State) }</span>
 }

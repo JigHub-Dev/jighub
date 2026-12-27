@@ -5,39 +5,51 @@ package deployments
 
 import (
 	"context"
-	"fmt"
 	"slices"
 	"time"
 
+	"jighub/internal/idioma"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // soak dice por qué tx todavía no lleva bastante en el entorno anterior a env: el motivo y, si se sabe, desde cuándo podrá.
 // Vacío si no hay que esperar. Cuenta desde que ese @N (o uno posterior) está allí sin que una vuelta atrás lo haya quitado.
 func (s *Service) soak(ctx context.Context, p store.Project, env Environment, tx uint64, now time.Time) (string, time.Time, error) {
+	why, ready, err := s.soakFrase(ctx, p, env, tx, now)
+	if why == nil {
+		return "", ready, err
+	}
+	return why.ES(), ready, err
+}
+
+// soakFrase es soak con el motivo en los dos idiomas; nil si no hay que esperar.
+func (s *Service) soakFrase(ctx context.Context, p store.Project, env Environment, tx uint64, now time.Time) (textos.EntregaAFrase, time.Time, error) {
 	if env.PreviousMinutes <= 0 {
-		return "", time.Time{}, nil
+		return nil, time.Time{}, nil
 	}
 	envs, err := s.q.ListEnvironments(ctx, p.ID)
 	if err != nil {
-		return "", time.Time{}, err
+		return nil, time.Time{}, err
 	}
 	prev, ok := previousOf(envs, env)
 	if !ok { // el primero no tiene de dónde subir
-		return "", time.Time{}, nil
+		return nil, time.Time{}, nil
 	}
 	since, err := s.q.PresentSince(ctx, store.PresentSinceParams{ProjectID: p.ID, EnvironmentID: prev.ID, Tx: int64(tx)})
 	if err != nil {
-		return "", time.Time{}, err
+		return nil, time.Time{}, err
 	}
 	if !since.Valid {
-		return fmt.Sprintf("@%d ya no está en %s", tx, prev.Name), time.Time{}, nil
+		return func(ctx context.Context) string { return textos.EntregaFYaNoEsta.T(ctx, tx, prev.Name) }, time.Time{}, nil
 	}
 	ready := since.Time.Add(time.Duration(env.PreviousMinutes) * time.Minute)
 	if !ready.After(now) {
-		return "", time.Time{}, nil
+		return nil, time.Time{}, nil
 	}
-	return fmt.Sprintf("@%d tiene que llevar %d minutos en %s, hasta el %s", tx, env.PreviousMinutes, prev.Name, utc(ready)), ready, nil
+	return func(ctx context.Context) string {
+		return textos.EntregaFTieneQueLlevar.T(ctx, tx, env.PreviousMinutes, prev.Name) + textos.EntregaFHastaEl.T(ctx, idioma.DiaHora(ctx, ready.UTC())+" UTC")
+	}, ready, nil
 }
 
 // previousOf es el entorno anterior en el orden; falso si env es el primero.
@@ -61,11 +73,11 @@ func (s *Service) checkPromotion(ctx context.Context, p store.Project, env Envir
 			if any, err := s.q.HasPublishedReleaseAt(ctx, store.HasPublishedReleaseAtParams{ProjectID: p.ID, Tx: int64(tx)}); err != nil {
 				return err
 			} else if any {
-				return atField(invalid("%s solo admite versiones publicadas, y la de @%d está retirada: desplegarla lo decide una persona.", env.Name, tx), badTx)
+				return atField(invalidEntregaA(func(ctx context.Context) string { return textos.EntregaFSoloPublicadasRetirada.T(ctx, env.Name, tx) }), badTx)
 			}
 		}
 		if !ok {
-			return atField(invalid("%s solo admite versiones publicadas y @%d no lo es.", env.Name, tx), badTx)
+			return atField(invalidEntregaA(func(ctx context.Context) string { return textos.EntregaFSoloPublicadas.T(ctx, env.Name, tx) }), badTx)
 		}
 	}
 	if !env.RequiresPrevious {
@@ -85,9 +97,11 @@ func (s *Service) checkPromotion(ctx context.Context, p store.Project, env Envir
 	}
 	switch cur, ok := current[prev.ID]; {
 	case !ok:
-		return atField(invalid("%s solo admite lo que ya está en %s, y allí todavía no hay nada.", env.Name, prev.Name), badTx)
+		return atField(invalidEntregaA(func(ctx context.Context) string { return textos.EntregaFSoloAnteriorNada.T(ctx, env.Name, prev.Name) }), badTx)
 	case uint64(cur.Tx) < tx:
-		return atField(invalid("%s solo admite lo que ya está en %s: allí está @%d.", env.Name, prev.Name, cur.Tx), badTx)
+		return atField(invalidEntregaA(func(ctx context.Context) string {
+			return textos.EntregaFSoloAnterior.T(ctx, env.Name, prev.Name) + textos.EntregaFAlliEsta.T(ctx, int64(cur.Tx))
+		}), badTx)
 	}
 	return nil
 }

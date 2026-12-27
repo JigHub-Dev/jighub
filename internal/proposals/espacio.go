@@ -4,15 +4,19 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
 	"jighub/internal/espacio"
+	"jighub/internal/idioma"
 	"jighub/internal/quota"
 	"jighub/internal/rls"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/tope"
 )
 
@@ -73,7 +77,7 @@ func (a payer) same(b payer) bool {
 // markReused marca los archivos que quien paga ya paga idénticos en esta propuesta: se guardan y no se le cobran otra vez. Con
 // tope: lo guardado sin cobrar nunca pasa de lo cobrado, así una cuenta no ocupa en disco más del doble de lo que paga.
 func (s *Service) markReused(ctx context.Context, proposal uuid.UUID, pay payer, changes []Change) error {
-	rows, err := s.q.ListChargedChanges(rls.Maintenance(ctx, "propuestas: lo que ya paga una cuenta, aunque el proyecto sea ajeno"),
+	rows, err := s.q.ListChargedChanges(rls.Maintenance(ctx, "propuestas: lo que ya paga una cuenta, aunque el proyecto sea ajeno"), // idioma: no (motivo de RLS)
 		store.ListChargedChangesParams{ProposalID: proposal, PersonID: pay.user, OrgID: pay.org})
 	if err != nil {
 		return err
@@ -182,7 +186,7 @@ func busyAfter(ctx, bounded context.Context, err error) error {
 func (s *Service) keepBounded(ctx context.Context, pay payer, note string, changes []Change, write func(ctx context.Context, q store.Querier) error) error {
 	if s.Space == nil || !s.Space.Enforced() {
 		// Con mantenimiento: los topes de una cuenta (topes.go) suman versiones de varias organizaciones.
-		return s.inTx(rls.Maintenance(ctx, "propuestas: los topes de una cuenta suman varias organizaciones"), write)
+		return s.inTx(rls.Maintenance(ctx, "propuestas: los topes de una cuenta suman varias organizaciones"), write) // idioma: no (motivo de RLS)
 	}
 	owner, err := s.owner(ctx, pay)
 	if err != nil {
@@ -193,21 +197,39 @@ func (s *Service) keepBounded(ctx context.Context, pay payer, note string, chang
 	var full *quota.Exceeded
 	switch {
 	case errors.As(err, &full) && full.Installation:
-		return fail("No se guardó la versión: %s.", quota.InstallationFullMessage)
+		return diTexto(textos.RevisionUnionEspacioVersionLleno)
 	case errors.As(err, &full) && pay.other:
-		return fail("No queda espacio en la cuenta de quien hizo la propuesta: tiene que liberar sitio antes de guardar otra versión.")
+		return diTexto(textos.RevisionUnionEspacioOtraCuenta)
 	case errors.As(err, &full):
 		// El detalle de las subidas, solo sobre el espacio propio.
-		var uploads string
-		if note := espacio.UploadsNote(st.Uploads()); note != "" && pay.user != nil {
-			uploads = " " + note + " " + espacio.UploadsRule
+		var uploads int64
+		if pay.user != nil {
+			uploads = st.Uploads()
 		}
-		return fail("No queda espacio para esta propuesta: ocupa %s y cuenta en el espacio de quien la sube, que ya usa %s de %s. "+
-			"Borra adjuntos de versiones o la copia de tus propuestas cerradas o unidas en Ajustes → Espacio; la copia de un proyecto borrado sigue contando hasta que caduca.%s", quota.Size(add), quota.Size(int64(full.Used)<<20), quota.Size(int64(full.Limit)<<20), uploads)
+		used, limit := int64(full.Used)<<20, int64(full.Limit)<<20
+		return decir(func(c context.Context) string {
+			how := quota.UsesText(c, full.Uses)
+			if how == "" {
+				how = textos.RevisionUnionEspacioSalida.T(c)
+			}
+			msg := textos.RevisionUnionEspacioNoCabe.T(c, quotaSize(c, add), quotaSize(c, used), quotaSize(c, limit)) + " " + how
+			if uploads > 0 {
+				msg += " " + textos.RevisionUnionSubidasNota.T(c, quotaSize(c, uploads)) + " " + textos.RevisionUnionSubidasRegla.T(c)
+			}
+			return msg
+		})
 	case errors.Is(err, espacio.ErrUnmeasured):
-		return fail("%s", espacio.ErrUnmeasured.Error())
+		return diTexto(textos.RevisionUnionEspacioSinMedir)
 	}
 	return err
+}
+
+// quotaSize es quota.Size con el decimal del idioma de ctx.
+func quotaSize(ctx context.Context, n int64) string {
+	if idioma.Actual(ctx) == idioma.ES {
+		return quota.Size(n)
+	}
+	return strings.Replace(quota.Size(n), ",", ".", 1)
 }
 
 // mergeFitsWait es lo que «Unir» espera a saber si cabe: jig contesta cuánto ocupa cada proyecto del dueño.
@@ -217,7 +239,9 @@ const mergeFitsWait = 5 * time.Second
 // llama antes de mandar nada a jig, y no abre ninguna transacción. Quien llama tiene los cerrojos de la propuesta: la medida tiene
 // plazo corto, y si vence es «no se sabe» (espacio.ErrUnmeasured).
 func (s *Service) mergeFits(ctx context.Context, p store.Project, merger store.User, pr Proposal, m mergePlan) error {
-	if s.Space == nil || !s.Space.Enforced() {
+	// Lo que solo borra no pide sitio: liberar nunca se frena (como escritura.Service.Land).
+	writes := slices.ContainsFunc(m.items, func(it planItem) bool { return it.action == actWrite })
+	if s.Space == nil || !s.Space.Enforced() || !writes {
 		return nil
 	}
 	owner, err := s.Space.OwnerOf(ctx, p.OrgID)
@@ -229,7 +253,7 @@ func (s *Service) mergeFits(ctx context.Context, p store.Project, merger store.U
 	st, err := s.Space.Measure(bounded, owner)
 	switch {
 	case errors.Is(err, espacio.ErrUnmeasured), err != nil && ctx.Err() == nil && bounded.Err() != nil:
-		return fail("%s", espacio.ErrUnmeasured.Error())
+		return diTexto(textos.RevisionUnionEspacioSinMedir)
 	case err != nil:
 		return err
 	case st.Unlimited():
@@ -241,15 +265,22 @@ func (s *Service) mergeFits(ctx context.Context, p store.Project, merger store.U
 	}
 	if st.Limit == nil || st.Used()+need <= *st.Limit {
 		if st.InstallationFull(need) {
-			return fail("No entró: %s.", quota.InstallationFullMessage)
+			return diTexto(textos.RevisionUnionNoEntroLleno)
 		}
 		return nil
 	}
 	var why string
 	if s.Explain != nil {
-		why = s.Explain(bounded, p.OrgID, merger.ID)
+		why = s.Explain(idioma.Con(bounded, "es"), p.OrgID, merger.ID)
 	}
-	return fail("No entró. %s", cmp.Or(why, "No queda espacio en la cuenta dueña de este proyecto."))
+	org, who := p.OrgID, merger.ID
+	return decir(func(c context.Context) string {
+		said := why
+		if said != "" && idioma.Actual(c) != idioma.ES {
+			said = s.Explain(c, org, who)
+		}
+		return textos.RevisionUnionNoEntro.T(c, cmp.Or(said, textos.RevisionUnionSinEspacioDuena.T(c)))
+	})
 }
 
 // mergeAdds es lo que unir pr añade a lo que cuenta en el espacio de owner: lo que entra al proyecto (nada si el tronco de la

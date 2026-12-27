@@ -5,13 +5,29 @@ import (
 	"encoding/json"
 	"errors"
 	"slices"
+	"strings"
 
+	"jighub/internal/idioma"
 	"jighub/internal/tapado"
+	"jighub/internal/textos"
 )
 
 // Operaciones de P4.3 (cola de land), P4.5 (corridas y pruebas) y P4.6 (zonas y aprobaciones). Formas de docs/PROTOCOLO.md de jig.
 
 // ---------- aprobaciones (P4.6) ----------
+
+// WhyLineIn traduce una línea de Why que ya estaba escrita en español.
+func WhyLineIn(ctx context.Context, line string) string {
+	for _, t := range []idioma.Texto{textos.EntregaFAprobSinOrigen, textos.EntregaFAprobConfig} {
+		if line == t.En(idioma.ES) {
+			return t.T(ctx)
+		}
+	}
+	if what, ok := strings.CutPrefix(line, "comando sensible: "); ok { // idioma: no, se busca en Why
+		return textos.EntregaFAprobComando.T(ctx, what)
+	}
+	return line
+}
 
 // ApprovalReason dice por qué un cambio espera a una persona: una zona, un comando sensible, una política o la configuración.
 type ApprovalReason struct {
@@ -79,6 +95,7 @@ type Approval struct {
 	ReclaimedMs *int64            `json:"reclaimed_unix_ms"`
 	// Report es por qué una aprobación ya aprobada no pudo entrar (`blocked`): {code, message, details}.
 	Report json.RawMessage `json:"report"`
+	Provenance
 }
 
 // ReportMessage es el mensaje de Report, si lo hay.
@@ -108,16 +125,22 @@ func (a Approval) Zones() []string {
 	return out
 }
 
-// Why resume los motivos que no son una zona (comando sensible, política, configuración).
-func (a Approval) Why() []string {
+// Why resume los motivos que no son una zona (comando sensible, política, configuración) y avisa si no consta de dónde viene.
+func (a Approval) Why() []string { return a.WhyIn(textos.EntregaAES()) }
+
+// WhyIn es Why en el idioma de ctx.
+func (a Approval) WhyIn(ctx context.Context) []string {
 	var out []string
+	if a.Unknown {
+		out = append(out, textos.EntregaFAprobSinOrigen.T(ctx))
+	}
 	for _, r := range a.Reasons {
 		switch r.Kind {
 		case "zone":
 		case "command":
-			out = append(out, "comando sensible: "+r.What)
+			out = append(out, textos.EntregaFAprobComando.T(ctx, r.What))
 		case "config":
-			out = append(out, "cambia la configuración de aprobaciones")
+			out = append(out, textos.EntregaFAprobConfig.T(ctx))
 		default:
 			out = append(out, r.Kind+" ("+r.Trigger+")")
 		}
@@ -295,13 +318,13 @@ func MedianTookMs(batches []QueueBatch) int64 {
 func LandOutcomeWhy(outcome string) string {
 	switch outcome {
 	case "conflict":
-		return "Tocó lo mismo que otro cambio y el servidor no pudo unirlos. Que el agente haga jig sync, resuelva y vuelva a entrar."
+		return "Tocó lo mismo que otro cambio y el servidor no pudo unirlos. Que el agente haga jig sync, resuelva y vuelva a entrar." // idioma: no, lo lee la API
 	case "check_failed":
-		return "No compiló al unirlo con el resto del lote, así que no entró."
+		return "No compiló al unirlo con el resto del lote, así que no entró." // idioma: no, lo lee la API
 	case "refused":
-		return "El servidor lo rechazó."
+		return "El servidor lo rechazó." // idioma: no, lo lee la API
 	case "empty":
-		return "Su cambio ya estaba en el tronco: no había nada que sumar."
+		return "Su cambio ya estaba en el tronco: no había nada que sumar." // idioma: no, lo lee la API
 	}
 	return ""
 }

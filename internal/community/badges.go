@@ -2,14 +2,14 @@ package community
 
 import (
 	"context"
-	"fmt"
 	"strings"
 	"time"
 
 	"github.com/google/uuid"
 
-	"jighub/internal/fecha"
+	"jighub/internal/idioma"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // Insignias de logros sobrias (docs/diseno/COMUNIDAD.md: «reputación con datos que solo jig tiene, no vanidad»).
@@ -31,7 +31,8 @@ const (
 	badgeAgentsLands    = 10  // lands que siguen entre todos sus agentes
 )
 
-// Badge es una insignia ganada, lista para mostrar.
+// Badge es una insignia ganada, lista para mostrar. Name, Detail y Rule van en español (los lee la API); la web los pinta con
+// NameIn, DetailIn y RuleIn.
 type Badge struct {
 	Key    string
 	Name   string
@@ -39,6 +40,25 @@ type Badge struct {
 	Since  time.Time // desde cuándo (cero si no aplica)
 	Href   string    // enlace del hecho (un proyecto), vacío si no hay
 	Rule   string
+	detail func(context.Context) string
+}
+
+// NameIn es el nombre de la insignia en el idioma de ctx.
+func (b Badge) NameIn(ctx context.Context) string {
+	return BadgeRule{Key: b.Key, Name: b.Name}.NameIn(ctx)
+}
+
+// RuleIn es la regla escrita en el idioma de ctx.
+func (b Badge) RuleIn(ctx context.Context) string {
+	return BadgeRule{Key: b.Key, Rule: b.Rule}.RuleIn(ctx)
+}
+
+// DetailIn es el hecho concreto en el idioma de ctx.
+func (b Badge) DetailIn(ctx context.Context) string {
+	if b.detail == nil {
+		return b.Detail
+	}
+	return b.detail(ctx)
 }
 
 // BadgeFacts son los hechos de los que se calculan las insignias de una cuenta. Los reúne Service.BadgeFacts; EvalBadges los
@@ -66,92 +86,134 @@ type OthersLands struct {
 // badgeDef es la definición de una insignia: su regla escrita y su condición.
 type badgeDef struct {
 	Key  string
-	Name string
-	Rule string
+	Name idioma.Texto
+	Rule func(context.Context) string
 	eval func(f BadgeFacts) (Badge, bool)
 }
 
 var badgeDefs = []badgeDef{
 	{
 		Key:  "aporta-a-ajenos",
-		Name: "Aporta a proyectos ajenos",
-		Rule: "Tiene al menos un land que sigue en el tronco de un proyecto de una organización en la que no es dueña. Cuenta lands que siguen (no los revertidos), de la cuenta y, en una persona, de sus agentes. Lo propio no cuenta.",
+		Name: textos.ComunidadDominioInsigniaAjenos,
+		Rule: textos.ComunidadDominioInsigniaAjenosRegla.T,
 		eval: func(f BadgeFacts) (Badge, bool) {
 			if f.Others.Kept == 0 {
 				return Badge{}, false
 			}
-			return Badge{Detail: fmt.Sprintf("%s en %s que no son suyos", plural(f.Others.Kept, "land sigue", "lands siguen"), plural(f.Others.Projects, "proyecto", "proyectos")), Since: f.Others.First}, true
+			kept, projects := f.Others.Kept, f.Others.Projects
+			return Badge{detail: func(ctx context.Context) string {
+				return textos.ComunidadDominioInsigniaAjenosDetalle.T(ctx, textos.ComunidadDominioInsigniaLandsSiguen.T(ctx, kept), textos.ComunidadDominioInsigniaProyectos.T(ctx, projects))
+			}, Since: f.Others.First}, true
 		},
 	},
 	{
 		Key:  "sin-revertidos",
-		Name: "Sin revertidos",
-		Rule: fmt.Sprintf("Tiene al menos %d lands ya cubiertos por un verde y ninguno revertido con la cuenta como culpable (en ningún proyecto que se pueda ver). Los lands posteriores al último verde no cuentan.", badgeCleanLands),
+		Name: textos.ComunidadDominioInsigniaSinRevertidos,
+		Rule: func(ctx context.Context) string {
+			return textos.ComunidadDominioInsigniaSinRevertidosRegla.T(ctx, badgeCleanLands)
+		},
 		eval: func(f BadgeFacts) (Badge, bool) {
 			if f.Stats.Judged < badgeCleanLands || f.Stats.Reverted > 0 {
 				return Badge{}, false
 			}
-			return Badge{Detail: fmt.Sprintf("0 revertidos en %d lands verificados", f.Stats.Judged)}, true
+			judged := f.Stats.Judged
+			return Badge{detail: func(ctx context.Context) string {
+				return textos.ComunidadDominioInsigniaSinRevertidosDetalle.T(ctx, judged)
+			}}, true
 		},
 	},
 	{
 		Key:  "verde-sostenido",
-		Name: "Verde sostenido",
-		Rule: fmt.Sprintf("Tiene al menos %d lands que siguen en los últimos %d días en un proyecto cuyo verificador lleva observándose más de %d días, con al menos %d corridas en ese tiempo, ninguna en rojo y la última de hace menos de 3 días.", badgeSustainedLands, badgeSustainedDays, badgeSustainedDays, badgeSustainedRuns),
+		Name: textos.ComunidadDominioInsigniaVerde,
+		Rule: func(ctx context.Context) string {
+			return textos.ComunidadDominioInsigniaVerdeRegla.T(ctx, badgeSustainedLands, badgeSustainedDays) +
+				textos.ComunidadDominioInsigniaVerdeReglaProyecto.T(ctx, badgeSustainedDays, badgeSustainedRuns)
+		},
 		eval: func(f BadgeFacts) (Badge, bool) {
 			if len(f.SustainedIDs) == 0 {
 				return Badge{}, false
 			}
-			return Badge{Detail: fmt.Sprintf("%s con %d días en verde", plural(len(f.SustainedIDs), "proyecto", "proyectos"), badgeSustainedDays)}, true
+			n := len(f.SustainedIDs)
+			return Badge{detail: func(ctx context.Context) string {
+				return textos.ComunidadDominioInsigniaVerdeDetalle.T(ctx, textos.ComunidadDominioInsigniaProyectos.T(ctx, n), badgeSustainedDays)
+			}}, true
 		},
 	},
 	{
 		Key:  "propuesta-unida",
-		Name: "Propuestas unidas",
-		Rule: "Tiene propuestas suyas que ya se unieron al tronco de un proyecto. Es el registro de jighub al unirlas; una propuesta cerrada o abierta no cuenta.",
+		Name: textos.ComunidadDominioInsigniaPropuestas,
+		Rule: textos.ComunidadDominioInsigniaPropuestasRegla.T,
 		eval: func(f BadgeFacts) (Badge, bool) {
 			if f.Merged == 0 {
 				return Badge{}, false
 			}
-			return Badge{Detail: plural(f.Merged, "propuesta unida", "propuestas unidas")}, true
+			n := f.Merged
+			return Badge{detail: func(ctx context.Context) string { return textos.ComunidadDominioInsigniaPropuestasDetalle.T(ctx, n) }}, true
 		},
 	},
 	{
 		Key:  "responsable-de-agentes",
-		Name: "Responde por agentes",
-		Rule: fmt.Sprintf("Es una persona que responde por agentes cuyos lands que siguen en el tronco suman al menos %d. Se cuentan los lands de los agentes de los que la persona responde.", badgeAgentsLands),
+		Name: textos.ComunidadDominioInsigniaResponsable,
+		Rule: func(ctx context.Context) string {
+			return textos.ComunidadDominioInsigniaResponsableRegla.T(ctx, badgeAgentsLands)
+		},
 		eval: func(f BadgeFacts) (Badge, bool) {
 			if !f.Person || f.AgentKept < badgeAgentsLands {
 				return Badge{}, false
 			}
-			return Badge{Detail: fmt.Sprintf("%s con %s que siguen", plural(f.Agents, "agente", "agentes"), plural(f.AgentKept, "land", "lands"))}, true
+			agents, kept := f.Agents, f.AgentKept
+			return Badge{detail: func(ctx context.Context) string {
+				return textos.ComunidadDominioInsigniaResponsableDetalle.T(ctx, textos.ComunidadDominioInsigniaAgentes.T(ctx, agents), textos.ComunidadDominioInsigniaLands.T(ctx, kept))
+			}}, true
 		},
 	},
 	{
 		Key:  "cuenta-desde",
-		Name: "Cuenta desde",
-		Rule: "El día en que se creó la cuenta en esta instalación. Es un dato, no un mérito: aparece siempre.",
+		Name: textos.ComunidadDominioInsigniaCuentaDesde,
+		Rule: textos.ComunidadDominioInsigniaCuentaDesdeRegla.T,
 		eval: func(f BadgeFacts) (Badge, bool) {
 			if f.CreatedAt.IsZero() {
 				return Badge{}, false
 			}
-			return Badge{Detail: fecha.Dia(f.CreatedAt.Local()), Since: f.CreatedAt}, true
+			at := f.CreatedAt
+			return Badge{detail: func(ctx context.Context) string { return idioma.Dia(ctx, at.Local()) }, Since: at}, true
 		},
 	},
 }
 
-// BadgeRule es una insignia con su regla, para la página «qué significa cada una».
+// BadgeRule es una insignia con su regla, para la página «qué significa cada una». Name y Rule van en español; la web los
+// pinta con NameIn y RuleIn.
 type BadgeRule struct {
 	Key  string
 	Name string
 	Rule string
 }
 
+// NameIn es el nombre de la insignia en el idioma de ctx.
+func (r BadgeRule) NameIn(ctx context.Context) string {
+	for _, d := range badgeDefs {
+		if d.Key == r.Key {
+			return d.Name.T(ctx)
+		}
+	}
+	return r.Name
+}
+
+// RuleIn es la regla escrita en el idioma de ctx.
+func (r BadgeRule) RuleIn(ctx context.Context) string {
+	for _, d := range badgeDefs {
+		if d.Key == r.Key {
+			return d.Rule(ctx)
+		}
+	}
+	return r.Rule
+}
+
 // BadgeRules lista todas las insignias con su regla escrita, en el orden en que se muestran.
 func BadgeRules() []BadgeRule {
 	out := make([]BadgeRule, len(badgeDefs))
 	for i, d := range badgeDefs {
-		out[i] = BadgeRule{Key: d.Key, Name: d.Name, Rule: d.Rule}
+		out[i] = BadgeRule{Key: d.Key, Name: d.Name.En(idioma.ES), Rule: d.Rule(enEspanol)}
 	}
 	return out
 }
@@ -161,18 +223,11 @@ func EvalBadges(f BadgeFacts) []Badge {
 	var out []Badge
 	for _, d := range badgeDefs {
 		if b, ok := d.eval(f); ok {
-			b.Key, b.Name, b.Rule = d.Key, d.Name, d.Rule
+			b.Key, b.Name, b.Rule, b.Detail = d.Key, d.Name.En(idioma.ES), d.Rule(enEspanol), b.detail(enEspanol)
 			out = append(out, b)
 		}
 	}
 	return out
-}
-
-func plural(n int, one, many string) string {
-	if n == 1 {
-		return "1 " + one
-	}
-	return fmt.Sprintf("%d %s", n, many)
 }
 
 // BadgeScope dice de quién se calculan las insignias y qué puede ver quien mira.
@@ -182,6 +237,7 @@ type BadgeScope struct {
 	Visible  []uuid.UUID  // proyectos que quien mira puede ver
 	Own      []uuid.UUID  // proyectos propios (de organizaciones en las que la cuenta es dueña): no cuentan como aporte
 	AsPerson bool
+	Stats    *PersonStats // las cifras de Family sobre Visible, si quien llama ya las contó
 }
 
 // Badges reúne los hechos de una cuenta y devuelve sus insignias.
@@ -198,7 +254,9 @@ func (s *Service) BadgeFacts(ctx context.Context, sc BadgeScope) (BadgeFacts, er
 	f := BadgeFacts{Person: sc.AsPerson, CreatedAt: sc.Who.CreatedAt.Time}
 	handles := s.JigNames(ctx, sc.Family)
 	var err error
-	if f.Stats, err = s.Stats(ctx, handles, sc.Visible); err != nil {
+	if sc.Stats != nil {
+		f.Stats = *sc.Stats
+	} else if f.Stats, err = s.Stats(ctx, handles, sc.Visible); err != nil {
 		return f, err
 	}
 	own := map[uuid.UUID]bool{}

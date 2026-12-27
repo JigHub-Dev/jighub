@@ -9,17 +9,19 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"jighub/internal/idioma"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // NoAgentsToStop es la respuesta a pedirlo sobre una organización que no existe o donde no se gestiona ningún agente.
-const NoAgentsToStop = "No hay agentes tuyos en esa organización."
+var NoAgentsToStop = textos.OrgAErrNoAgentsThere.En(idioma.ES)
 
 // PauseAgents pausa los agentes que responden ante c, o ante la organización org si no va vacía, y devuelve los que
 // pausó ahora. Los que ya estaban en pausa o desactivados no cambian. Solo una persona: un agente no frena a otros.
 func (s *Service) PauseAgents(ctx context.Context, c Caller, org, reason string) ([]string, error) {
 	if !c.Actor.IsHuman() {
-		return nil, forbidden("Un agente solo se pausa a sí mismo.")
+		return nil, forbidden("Un agente solo se pausa a sí mismo.") // idioma: no, solo lo ve un token
 	}
 	var agents []store.User
 	var err error
@@ -28,7 +30,7 @@ func (s *Service) PauseAgents(ctx context.Context, c Caller, org, reason string)
 	} else {
 		o, oerr := s.q.GetOrgBySlug(ctx, org)
 		if errors.Is(oerr, pgx.ErrNoRows) {
-			return nil, notFound(NoAgentsToStop)
+			return nil, errFijo(KindNotFound, textos.OrgAErrNoAgentsThere)
 		}
 		if oerr != nil {
 			return nil, oerr
@@ -49,7 +51,7 @@ func (s *Service) PauseAgents(ctx context.Context, c Caller, org, reason string)
 		}
 	}
 	if org != "" && len(mine) == 0 {
-		return nil, notFound(NoAgentsToStop)
+		return nil, errFijo(KindNotFound, textos.OrgAErrNoAgentsThere)
 	}
 	paused := []string{}
 	for _, a := range mine {

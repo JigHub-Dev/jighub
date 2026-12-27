@@ -23,9 +23,9 @@ var (
 	// ErrLimit: la cuenta ya tiene todos los dispositivos que admite.
 	ErrLimit = errors.New("push: demasiados dispositivos")
 	// ErrUnknown: pide el reatado automático y la cuenta no tiene ese dispositivo.
-	ErrUnknown = errors.New("push: no hay dispositivo que volver a atar")
+	ErrUnknown = errors.New("push: no hay dispositivo que volver a atar") // idioma: no (la web pone su propio texto)
 	// ErrNotFound: no hay tal dispositivo en la cuenta.
-	ErrNotFound = errors.New("push: no existe ese dispositivo")
+	ErrNotFound = errors.New("push: no existe ese dispositivo") // idioma: no (la web pone su propio texto)
 )
 
 // Service junta los dispositivos y el envío. Todo lo que pide la web lleva la cuenta: cada quien toca solo lo suyo.

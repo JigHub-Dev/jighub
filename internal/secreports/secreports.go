@@ -8,7 +8,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -17,8 +16,10 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"jighub/internal/idioma"
 	"jighub/internal/purgados"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/tope"
 )
 
@@ -43,18 +44,31 @@ const (
 )
 
 var (
-	ErrNotFound = errors.New("ese reporte no existe o no lo puedes ver")
-	ErrState    = errors.New("el reporte cambió de estado mientras lo mirabas: recarga la página")
+	ErrNotFound = idioma.NuevoError(textos.ProyectoBaseBReporteNoExiste)
+	ErrState    = idioma.NuevoError(textos.ProyectoBaseBReporteCambio)
 )
 
 // Invalid es un dato que no vale; Limit, un tope alcanzado. El texto dice qué hacer.
 type (
-	Invalid string
-	Limit   string
+	Invalid struct{ aviso }
+	Limit   struct{ aviso }
 )
 
-func (e Invalid) Error() string { return string(e) }
-func (e Limit) Error() string   { return string(e) }
+// aviso es lo que dicen Invalid y Limit, en el idioma que se pida.
+type aviso struct{ dice func(context.Context) string }
+
+func (a aviso) Error() string { return a.dice(textos.ProyectoBaseBEnEspanol) }
+
+// Mensaje es Error en el idioma de ctx.
+func (a aviso) Mensaje(ctx context.Context) string { return a.dice(ctx) }
+
+func invalid(dice func(context.Context) string) Invalid { return Invalid{aviso{dice}} }
+func limit(dice func(context.Context) string) Limit     { return Limit{aviso{dice}} }
+
+// sobre es un texto que nombra un campo del formulario.
+func sobre(t idioma.Con1[string], label idioma.Texto) func(context.Context) string {
+	return func(ctx context.Context) string { return t.T(ctx, label.T(ctx)) }
+}
 
 // overDay es el Limit del cupo de 24 horas: además dice cuánto falta (tope.RetryIn). errors.As lo da como Limit.
 type overDay struct {
@@ -62,8 +76,11 @@ type overDay struct {
 	wait time.Duration
 }
 
-func (e overDay) Error() string          { return string(e.msg) }
+func (e overDay) Error() string          { return e.msg.Error() }
 func (e overDay) RetryIn() time.Duration { return e.wait }
+
+// Mensaje es Error en el idioma de ctx.
+func (e overDay) Mensaje(ctx context.Context) string { return e.msg.Mensaje(ctx) }
 func (e overDay) As(target any) bool {
 	l, ok := target.(*Limit)
 	if ok {
@@ -132,24 +149,24 @@ type Service struct {
 func New(pool *pgxpool.Pool) *Service { return &Service{pool: pool} }
 
 // text normaliza y comprueba un texto escrito por una persona.
-func text(label, v string, max int, required bool) (string, error) {
+func text(label idioma.Texto, v string, max int, required bool) (string, error) {
 	v = strings.TrimSpace(strings.ReplaceAll(v, "\r\n", "\n"))
 	switch {
 	case v == "" && required:
-		return "", Invalid("Falta " + label + ".")
+		return "", invalid(sobre(textos.ProyectoBaseBReporteFalta, label))
 	case !utf8.ValidString(v) || strings.ContainsRune(v, 0):
-		return "", Invalid("Hay caracteres que no se pueden guardar en " + label + ".")
+		return "", invalid(sobre(textos.ProyectoBaseBReporteNoGuardable, label))
 	case len(v) > max:
-		return "", Invalid("Es demasiado largo: acorta " + label + ".")
+		return "", invalid(sobre(textos.ProyectoBaseBReporteLargo, label))
 	}
 	return v, nil
 }
 
 // title es text de una línea, con su tope en caracteres.
-func title(label, v string, required bool) (string, error) {
+func title(label idioma.Texto, v string, required bool) (string, error) {
 	v, err := text(label, strings.Join(strings.Fields(v), " "), MaxTitle*4, required)
 	if err == nil && utf8.RuneCountInString(v) > MaxTitle {
-		err = Invalid("Es demasiado largo: acorta " + label + ".")
+		err = invalid(sobre(textos.ProyectoBaseBReporteLargo, label))
 	}
 	return v, err
 }
@@ -161,13 +178,13 @@ func (s *Service) Create(ctx context.Context, project uuid.UUID, who Who, in Inp
 		return id, ErrNotFound
 	}
 	var err error
-	if in.Title, err = title("el título", in.Title, true); err != nil {
+	if in.Title, err = title(textos.ProyectoBaseBElTitulo, in.Title, true); err != nil {
 		return id, err
 	}
-	if in.Body, err = text("la explicación", in.Body, MaxBody, true); err != nil {
+	if in.Body, err = text(textos.ProyectoBaseBLaExplicacion, in.Body, MaxBody, true); err != nil {
 		return id, err
 	}
-	if in.Affected, err = title("las versiones afectadas", in.Affected, false); err != nil {
+	if in.Affected, err = title(textos.ProyectoBaseBLasVersiones, in.Affected, false); err != nil {
 		return id, err
 	}
 	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
@@ -187,9 +204,11 @@ func (s *Service) Create(ctx context.Context, project uuid.UUID, who Who, in Inp
 		switch {
 		case mine >= MaxPerDay && oldest != nil:
 			wait := max(time.Until(oldest.Add(24*time.Hour)), time.Second)
-			return overDay{Limit(fmt.Sprintf("Llegaste al máximo de %d reportes de seguridad a este proyecto en 24 horas. Sigue en uno de ellos o vuelve a intentarlo dentro de %s.", MaxPerDay, tope.Wait(wait))), wait}
+			return overDay{limit(func(ctx context.Context) string {
+				return textos.ProyectoBaseBReporteCupo.T(ctx, MaxPerDay, tope.Wait(wait))
+			}), wait}
 		case unseen >= MaxUnseen || total >= MaxPerProject:
-			return Limit("Este proyecto tiene demasiados reportes sin atender. Escribe a quien lo mantiene por otro medio.")
+			return limit(textos.ProyectoBaseBReporteSinAtender.T)
 		}
 		return tx.QueryRow(ctx, `INSERT INTO security_reports (project_id, reporter_id, reporter_name, title, body, affected, credit)
 			VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id`, project, who.ID, who.Name, in.Title, in.Body, in.Affected, in.Credit).Scan(&id)
@@ -292,7 +311,7 @@ func (s *Service) Reply(ctx context.Context, project, id uuid.UUID, who Who, bod
 	if who.ID == uuid.Nil {
 		return r, ErrNotFound
 	}
-	body, bad := text("el mensaje", body, MaxMessage, true)
+	body, bad := text(textos.ProyectoBaseBElMensaje, body, MaxMessage, true)
 	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		if r, err = lock(ctx, tx, project, id, who); err != nil {
 			return err
@@ -305,7 +324,7 @@ func (s *Service) Reply(ctx context.Context, project, id uuid.UUID, who Who, bod
 			return err
 		}
 		if n >= MaxMessages {
-			return Limit("Esta conversación llegó a su tope de mensajes.")
+			return limit(textos.ProyectoBaseBConversacionLlena.T)
 		}
 		if _, err := tx.Exec(ctx, `INSERT INTO security_report_messages (report_id, project_id, author_id, author_name, maintainer, body)
 			VALUES ($1, $2, $3, $4, $5, $6)`, id, project, who.ID, who.Name, who.Maintainer, body); err != nil {
@@ -329,7 +348,7 @@ func (s *Service) SetState(ctx context.Context, project, id uuid.UUID, who Who, 
 	if !who.Maintainer {
 		return r, ErrNotFound
 	}
-	note, bad := text("el motivo", note, MaxNote, to == Dismissed)
+	note, bad := text(textos.ProyectoBaseBElMotivo, note, MaxNote, to == Dismissed)
 	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		if r, err = lock(ctx, tx, project, id, who); err != nil {
 			return err
@@ -357,17 +376,17 @@ func (s *Service) Publish(ctx context.Context, project, id uuid.UUID, who Who, a
 		return r, ErrNotFound
 	}
 	check := func() (err error) {
-		if a.Title, err = title("el título del aviso", a.Title, true); err != nil {
+		if a.Title, err = title(textos.ProyectoBaseBElTituloAviso, a.Title, true); err != nil {
 			return err
 		}
-		if a.Body, err = text("el texto del aviso", a.Body, MaxBody, true); err != nil {
+		if a.Body, err = text(textos.ProyectoBaseBElTextoAviso, a.Body, MaxBody, true); err != nil {
 			return err
 		}
-		if a.Affected, err = title("las versiones afectadas", a.Affected, false); err != nil {
+		if a.Affected, err = title(textos.ProyectoBaseBLasVersiones, a.Affected, false); err != nil {
 			return err
 		}
 		if a.FixedTx < 0 {
-			return Invalid("El cambio que lo arregla es un número, como 42.")
+			return invalid(textos.ProyectoBaseBArregloEsNumero.T)
 		}
 		return nil
 	}

@@ -2,7 +2,6 @@ package terminal
 
 import (
 	"context"
-	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -90,7 +89,7 @@ func TestOrdenDeClonarVaConElNombreDeJig(t *testing.T) {
 }
 
 func TestSubirPideElInformeConLaOrdenDeJh(t *testing.T) {
-	got := errorDePush(errors.New("jig push: la primera subida, y todo cambio de reglas, pide haber leído el ensayo: jig push x y --dry-run"), "tienda --nombre web")
+	got := errorDePush(&errorDeJig{msg: "jig push: x", motivo: jigSinLeer}, "tienda --nombre web")
 	if !strings.Contains(got, "subir tienda --nombre web --estado") || strings.Contains(got, "jig push") {
 		t.Error(got)
 	}

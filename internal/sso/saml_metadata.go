@@ -4,8 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/xml"
-	"errors"
-	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -16,7 +14,9 @@ import (
 	dsigtypes "github.com/russellhaering/goxmldsig/types"
 	"jighub/third_party/gosaml2/types"
 
+	"jighub/internal/idioma"
 	"jighub/internal/netguard"
+	"jighub/internal/textos"
 )
 
 // Metadatos SAML: los del proveedor (se leen) y los del SP (se publican).
@@ -44,7 +44,7 @@ type IDPMetadata struct {
 func rejectDTD(raw []byte) error {
 	low := bytes.ToLower(raw)
 	if bytes.Contains(low, []byte("<!doctype")) || bytes.Contains(low, []byte("<!entity")) {
-		return errors.New("el XML lleva una definición de tipo de documento (DTD) o entidades, que no se admiten")
+		return idioma.NuevoError(textos.EnjambreAccesoMetaDTD)
 	}
 	return nil
 }
@@ -53,28 +53,28 @@ func rejectDTD(raw []byte) error {
 // primero que aparezca sería confiar en quien armó la lista.
 func ParseIDPMetadata(raw []byte) (IDPMetadata, error) {
 	if len(raw) > MaxMetadata { // antes de recortar: el relleno también cuenta, y una descarga cortada no pasa por entera
-		return IDPMetadata{}, errors.New("los metadatos no pueden pasar de 512 KiB")
+		return IDPMetadata{}, idioma.NuevoError(textos.EnjambreAccesoMetaGrandes)
 	}
 	raw = bytes.TrimSpace(raw)
 	if len(raw) == 0 {
-		return IDPMetadata{}, errors.New("los metadatos están vacíos")
+		return IDPMetadata{}, idioma.NuevoError(textos.EnjambreAccesoMetaVacios)
 	}
 	if err := rejectDTD(raw); err != nil {
 		return IDPMetadata{}, err
 	}
 	if root := rootElement(raw); root.Local == "EntitiesDescriptor" {
-		return IDPMetadata{}, errors.New("son metadatos de una federación con varios proveedores: pega los de uno solo (un EntityDescriptor)")
+		return IDPMetadata{}, idioma.NuevoError(textos.EnjambreAccesoMetaFederacion)
 	}
 	var ed types.EntityDescriptor
 	if err := xml.NewDecoder(bytes.NewReader(raw)).Decode(&ed); err != nil {
-		return IDPMetadata{}, errors.New("no son metadatos SAML (se esperaba un EntityDescriptor)")
+		return IDPMetadata{}, idioma.NuevoError(textos.EnjambreAccesoMetaNoSAML)
 	}
 	if strings.TrimSpace(ed.EntityID) == "" {
-		return IDPMetadata{}, errors.New("los metadatos no traen el entityID del proveedor")
+		return IDPMetadata{}, idioma.NuevoError(textos.EnjambreAccesoMetaSinEntityID)
 	}
 	idp := ed.IDPSSODescriptor
 	if idp == nil {
-		return IDPMetadata{}, errors.New("los metadatos no describen a un proveedor de identidad (falta IDPSSODescriptor)")
+		return IDPMetadata{}, idioma.NuevoError(textos.EnjambreAccesoMetaSinIdP)
 	}
 	out := IDPMetadata{EntityID: strings.TrimSpace(ed.EntityID), WantsSigns: idp.WantAuthnRequestsSigned, ValidUntil: ed.ValidUntil}
 	for _, s := range idp.SingleSignOnServices {
@@ -84,7 +84,7 @@ func ParseIDPMetadata(raw []byte) (IDPMetadata, error) {
 		}
 	}
 	if out.SSOURL == "" {
-		return IDPMetadata{}, errors.New("el proveedor no publica un inicio de sesión con HTTP-Redirect, que es el que usa jighub")
+		return IDPMetadata{}, idioma.NuevoError(textos.EnjambreAccesoMetaSinRedirect)
 	}
 	var b64s []string
 	for _, kd := range idp.KeyDescriptors {
@@ -96,7 +96,7 @@ func ParseIDPMetadata(raw []byte) (IDPMetadata, error) {
 		}
 	}
 	if len(b64s) == 0 {
-		return IDPMetadata{}, errors.New("los metadatos no traen un certificado de firma del proveedor")
+		return IDPMetadata{}, idioma.NuevoError(textos.EnjambreAccesoMetaSinCert)
 	}
 	certs, err := parseCertList(b64s)
 	if err != nil {
@@ -124,22 +124,22 @@ func rootElement(raw []byte) xml.Name {
 // (Entra los usa: ?appid=…), pero nunca usuario y clave ni una red privada.
 func (c *Client) checkFetchURL(raw string) (*url.URL, error) {
 	if len(raw) > 2048 {
-		return nil, errors.New("la dirección de los metadatos es demasiado larga")
+		return nil, idioma.NuevoError(textos.EnjambreAccesoMetaDirLarga)
 	}
 	u, err := url.Parse(raw)
 	if err != nil || u.Host == "" || u.User != nil || u.Fragment != "" {
-		return nil, errors.New("la dirección de los metadatos no es válida")
+		return nil, idioma.NuevoError(textos.EnjambreAccesoMetaDirMala)
 	}
 	if u.Scheme != "https" && !(c.allowPrivate && u.Scheme == "http") {
-		return nil, errors.New("la dirección de los metadatos debe empezar por https://")
+		return nil, idioma.NuevoError(textos.EnjambreAccesoMetaDirHttps)
 	}
 	if !c.allowPrivate {
 		h := strings.ToLower(u.Hostname())
 		if ip := net.ParseIP(h); ip != nil && netguard.Internal(ip) {
-			return nil, errors.New("esa dirección es de una red privada; esta instalación solo admite proveedores públicos")
+			return nil, idioma.NuevoError(textos.EnjambreAccesoMetaRedPrivada)
 		}
 		if netguard.LocalName(h) {
-			return nil, errors.New("esa dirección es local; esta instalación solo admite proveedores públicos")
+			return nil, idioma.NuevoError(textos.EnjambreAccesoMetaLocal)
 		}
 	}
 	return u, nil
@@ -149,14 +149,14 @@ func (c *Client) checkFetchURL(raw string) (*url.URL, error) {
 // guarda y se manda a la persona, así que se exige https y que no lleve usuario ni fragmento.
 func (c *Client) CheckSSOURL(raw string) error {
 	if len(raw) > 2048 {
-		return errors.New("la dirección de inicio de sesión del proveedor es demasiado larga")
+		return idioma.NuevoError(textos.EnjambreAccesoSsoDirLarga)
 	}
 	u, err := url.Parse(raw)
 	if err != nil || u.Host == "" || u.User != nil || u.Fragment != "" {
-		return errors.New("la dirección de inicio de sesión del proveedor no es válida")
+		return idioma.NuevoError(textos.EnjambreAccesoSsoDirMala)
 	}
 	if u.Scheme != "https" && !(c.allowPrivate && u.Scheme == "http") {
-		return errors.New("la dirección de inicio de sesión del proveedor debe empezar por https://")
+		return idioma.NuevoError(textos.EnjambreAccesoSsoDirHttps)
 	}
 	return nil
 }
@@ -174,15 +174,15 @@ func (c *Client) FetchIDPMetadata(ctx context.Context, raw string) (IDPMetadata,
 	req.Header.Set("Accept", "application/samlmetadata+xml, application/xml, text/xml")
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return IDPMetadata{}, fmt.Errorf("no pude descargar los metadatos de %s: %w", u.Host, err)
+		return IDPMetadata{}, &errDato{say: func(ctx context.Context) string { return textos.EnjambreAccesoMetaNoDescargo.T(ctx, u.Host) }, cause: err}
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return IDPMetadata{}, fmt.Errorf("el proveedor contestó %d al pedir los metadatos", resp.StatusCode)
+		return IDPMetadata{}, &errDato{say: func(ctx context.Context) string { return textos.EnjambreAccesoMetaContesto.T(ctx, resp.StatusCode) }}
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, MaxMetadata+1))
 	if err != nil {
-		return IDPMetadata{}, fmt.Errorf("no pude leer los metadatos de %s: %w", u.Host, err)
+		return IDPMetadata{}, &errDato{say: func(ctx context.Context) string { return textos.EnjambreAccesoMetaNoLei.T(ctx, u.Host) }, cause: err}
 	}
 	return ParseIDPMetadata(body)
 }
@@ -193,7 +193,7 @@ func (c *Client) FetchIDPMetadata(ctx context.Context, raw string) (IDPMetadata,
 // siguiente (la rotación se publica antes de usarse, para que el proveedor ya lo conozca).
 func SPMetadataXML(cfg SAMLConfig, now time.Time) ([]byte, error) {
 	if cfg.Key == nil {
-		return nil, errors.New("la conexión no tiene certificado del SP")
+		return nil, idioma.NuevoError(textos.EnjambreAccesoMetaSinCertSP)
 	}
 	var kds []types.KeyDescriptor
 	for _, k := range []*SPKey{cfg.Key, cfg.Next} {

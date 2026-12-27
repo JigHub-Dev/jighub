@@ -1,6 +1,7 @@
 package vcodigo
 
 import (
+	"jighub/internal/textos"
 	"jighub/internal/web/ui"
 	"jighub/internal/web/vistas/vbase"
 )
@@ -11,17 +12,17 @@ templ OrgDepsMapView(vm OrgDepsMapVM) {
 		<div class="pagina pagina-ancha">
 			<header class="pagina-cab">
 				<div>
-					<h1>Mapa de dependencias de { vm.Name }</h1>
-					<p>Quién usa a quién entre los proyectos que puedes leer, según sus manifiestos, archivos de bloqueo e importaciones. <a href="/ayuda/dependencias">Qué se lee y qué no</a></p>
+					<h1>{ textos.CodigoAnalisisMapaDe.T(ctx, vm.Name) }</h1>
+					<p>{ textos.CodigoAnalisisMapaIntro.T(ctx) } <a href="/ayuda/dependencias">{ textos.CodigoAnalisisQueSeLee.T(ctx) }</a></p>
 				</div>
 			</header>
 			for _, p := range vm.Map.Partial {
 				<p class="mut">{ p }</p>
 			}
 			if vm.Off {
-				@ui.EmptyState("No se puede armar el mapa", "Este servidor no tiene conexión para leer los archivos de los proyectos.", nil)
+				@ui.EmptyState(textos.CodigoAnalisisSinMapa.T(ctx), textos.CodigoAnalisisSinConexion.T(ctx), nil)
 			} else if len(vm.Map.Edges) == 0 {
-				@ui.EmptyState("Ninguna relación", "No consta que un proyecto que puedas leer use un paquete que publique otro. Se cruza por el nombre del paquete.", nil)
+				@ui.EmptyState(textos.CodigoAnalisisNingunaRelacion.T(ctx), textos.CodigoAnalisisNoConsta.T(ctx), nil)
 			} else {
 				@orgDepsMapUses(vm)
 				@orgDepsMapOrder(vm)
@@ -35,42 +36,42 @@ templ OrgDepsMapView(vm OrgDepsMapVM) {
 
 templ orgDepsMapUses(vm OrgDepsMapVM) {
 	<section class="seccion" aria-labelledby="mapa-usos">
-		<h2 id="mapa-usos">Quién usa a quién</h2>
+		<h2 id="mapa-usos">{ textos.CodigoAnalisisQuienUsa.T(ctx) }</h2>
 		if vm.Drawing != "" {
-			<p class="mut">Cada flecha va de quien usa a lo que usa. El borde a trazos marca un ciclo.</p>
-			<div class="tabla-envoltura" tabindex="0" role="region" aria-label="Dibujo del mapa">
+			<p class="mut">{ textos.CodigoAnalisisFlechas.T(ctx) }</p>
+			<div class="tabla-envoltura" tabindex="0" role="region" aria-label={ textos.CodigoAnalisisDibujo.T(ctx) }>
 				@templ.Raw(vm.Drawing)
 			</div>
 		} else {
-			<p class="mut">Hay demasiadas relaciones para dibujarlas; la tabla las tiene todas.</p>
+			<p class="mut">{ textos.CodigoAnalisisMuchasRelaciones.T(ctx) }</p>
 		}
-		<div class="tabla-envoltura" tabindex="0" role="region" aria-label="Relaciones entre proyectos">
+		<div class="tabla-envoltura" tabindex="0" role="region" aria-label={ textos.CodigoAnalisisRelacionesProy.T(ctx) }>
 			<table class="tabla tabla-apilable">
 				<thead>
 					<tr>
-						<th scope="col">Proyecto</th>
-						<th scope="col">Usa</th>
-						<th scope="col">Paquetes</th>
-						<th scope="col">Importaciones</th>
+						<th scope="col">{ textos.ComunProyecto.T(ctx) }</th>
+						<th scope="col">{ textos.CodigoAnalisisUsa.T(ctx) }</th>
+						<th scope="col">{ textos.CodigoAnalisisPaquetes.T(ctx) }</th>
+						<th scope="col">{ textos.CodigoAnalisisImportaciones.T(ctx) }</th>
 					</tr>
 				</thead>
 				<tbody>
 					for _, e := range vm.Map.Edges {
 						<tr>
 							<th scope="row"><a href={ templ.SafeURL(vm.Hrefs[e.From]) }>{ e.From }</a></th>
-							<td data-label="Usa">
+							<td data-label={ textos.CodigoAnalisisUsa.T(ctx) }>
 								<a href={ templ.SafeURL(vm.Hrefs[e.To]) }>{ e.To }</a>
 								if e.Ambiguous {
-									<div class="mut">El nombre lo publica más de un proyecto</div>
+									<div class="mut">{ textos.CodigoAnalisisVariosPublican.T(ctx) }</div>
 								}
 							</td>
-							<td data-label="Paquetes">
+							<td data-label={ textos.CodigoAnalisisPaquetes.T(ctx) }>
 								for _, u := range e.Packages {
-									<div><span class="mono">{ u.Name }</span> <span class="mono mut">{ depsMapWants(u) }</span></div>
+									<div><span class="mono">{ u.Name }</span> <span class="mono mut">{ depsMapWants(ctx, u) }</span></div>
 								}
 							</td>
-							<td data-label="Importaciones">
-								{ depsMapImports(e) }
+							<td data-label={ textos.CodigoAnalisisImportaciones.T(ctx) }>
+								{ depsMapImports(ctx, e) }
 								for _, file := range e.Imports {
 									<div class="mono mut">{ file }</div>
 								}
@@ -85,13 +86,13 @@ templ orgDepsMapUses(vm OrgDepsMapVM) {
 
 templ orgDepsMapOrder(vm OrgDepsMapVM) {
 	<section class="seccion" aria-labelledby="mapa-orden">
-		<h2 id="mapa-orden">Orden para entrar un cambio</h2>
-		<p class="mut">Primero lo usado y después quien lo usa. Lo de un mismo paso puede ir a la vez.</p>
+		<h2 id="mapa-orden">{ textos.CodigoAnalisisOrden.T(ctx) }</h2>
+		<p class="mut">{ textos.CodigoAnalisisOrdenIntro.T(ctx) }</p>
 		<form class="filtros" method="get" action={ templ.SafeURL("/orgs/" + vm.Slug + "/dependencias/mapa") }>
 			<div class="filtros-fila">
-				@ui.Field(ui.FieldProps{ID: "mapa-desde", Label: "El cambio empieza en"}) {
+				@ui.Field(ui.FieldProps{ID: "mapa-desde", Label: textos.CodigoAnalisisEmpiezaEn.T(ctx)}) {
 					<select class="entrada" id="mapa-desde" name="desde">
-						<option value="">Todos los proyectos</option>
+						<option value="">{ textos.CodigoAnalisisTodosProyectos.T(ctx) }</option>
 						for _, name := range vm.Choices {
 							<option value={ name } selected?={ vm.From == name }>{ name }</option>
 						}
@@ -99,15 +100,15 @@ templ orgDepsMapOrder(vm OrgDepsMapVM) {
 				}
 			</div>
 			<div class="filtros-acciones">
-				@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Ver el orden", Type: "submit"})
+				@ui.Button(ui.ButtonProps{Variant: "secundario", Label: textos.CodigoAnalisisVerOrden.T(ctx), Type: "submit"})
 			</div>
 		</form>
-		<div class="tabla-envoltura" tabindex="0" role="region" aria-label="Orden de entrada">
+		<div class="tabla-envoltura" tabindex="0" role="region" aria-label={ textos.CodigoAnalisisOrdenEntrada.T(ctx) }>
 			<table class="tabla">
 				<thead>
 					<tr>
-						<th scope="col">Paso</th>
-						<th scope="col">Proyectos</th>
+						<th scope="col">{ textos.CodigoAnalisisPaso.T(ctx) }</th>
+						<th scope="col">{ textos.ComunProyectos.T(ctx) }</th>
 					</tr>
 				</thead>
 				<tbody>
@@ -119,7 +120,7 @@ templ orgDepsMapOrder(vm OrgDepsMapVM) {
 									<div><a href={ templ.SafeURL(vm.Hrefs[name]) }>{ name }</a></div>
 								}
 								if step.Cycle {
-									<div class="mut">Ciclo: se usan en círculo. Entran juntos o hay que romperlo.</div>
+									<div class="mut">{ textos.CodigoAnalisisCiclo.T(ctx) }</div>
 								}
 							</td>
 						</tr>
@@ -132,17 +133,17 @@ templ orgDepsMapOrder(vm OrgDepsMapVM) {
 
 templ orgDepsMapVersions(vm OrgDepsMapVM) {
 	<section class="seccion" aria-labelledby="mapa-versiones">
-		<h2 id="mapa-versiones">Versiones distintas</h2>
-		<p class="mut">Paquetes que dos proyectos declaran de forma distinta. Se compara lo escrito: dos rangos distintos pueden dar la misma versión.</p>
-		<div class="tabla-envoltura" tabindex="0" role="region" aria-label="Paquetes con versiones distintas">
+		<h2 id="mapa-versiones">{ textos.CodigoAnalisisVersionesDist.T(ctx) }</h2>
+		<p class="mut">{ textos.CodigoAnalisisVersionesIntro.T(ctx) }</p>
+		<div class="tabla-envoltura" tabindex="0" role="region" aria-label={ textos.CodigoAnalisisPaqVersiones.T(ctx) }>
 			<table class="tabla tabla-apilable">
 				<thead>
 					<tr>
-						<th scope="col">Paquete</th>
-						<th scope="col">Proyecto</th>
-						<th scope="col">Pide</th>
-						<th scope="col">Bloqueada</th>
-						<th scope="col">Manifiesto</th>
+						<th scope="col">{ textos.CodigoAnalisisPaquete.T(ctx) }</th>
+						<th scope="col">{ textos.ComunProyecto.T(ctx) }</th>
+						<th scope="col">{ textos.CodigoAnalisisPide.T(ctx) }</th>
+						<th scope="col">{ textos.CodigoAnalisisBloqueada.T(ctx) }</th>
+						<th scope="col">{ textos.CodigoAnalisisManifiesto.T(ctx) }</th>
 					</tr>
 				</thead>
 				<tbody>
@@ -150,10 +151,10 @@ templ orgDepsMapVersions(vm OrgDepsMapVM) {
 						for _, u := range d.Uses {
 							<tr>
 								<th scope="row"><a class="mono" href={ templ.SafeURL(orgDepsUseHref(vm.Slug, d.Ecosystem, d.Name)) }>{ d.Name }</a></th>
-								<td data-label="Proyecto"><a href={ templ.SafeURL(vm.Hrefs[u.Project]) }>{ u.Project }</a></td>
-								<td class="mono" data-label="Pide">{ u.Spec }</td>
-								<td class="mono" data-label="Bloqueada">{ u.Version }</td>
-								<td class="mono" data-label="Manifiesto">{ u.Manifest }</td>
+								<td data-label={ textos.ComunProyecto.T(ctx) }><a href={ templ.SafeURL(vm.Hrefs[u.Project]) }>{ u.Project }</a></td>
+								<td class="mono" data-label={ textos.CodigoAnalisisPide.T(ctx) }>{ u.Spec }</td>
+								<td class="mono" data-label={ textos.CodigoAnalisisBloqueada.T(ctx) }>{ u.Version }</td>
+								<td class="mono" data-label={ textos.CodigoAnalisisManifiesto.T(ctx) }>{ u.Manifest }</td>
 							</tr>
 						}
 					}

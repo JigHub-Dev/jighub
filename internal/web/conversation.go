@@ -20,12 +20,14 @@ import (
 	"jighub/internal/authz"
 	"jighub/internal/community"
 	"jighub/internal/conv"
+	"jighub/internal/db"
+	"jighub/internal/idioma"
 	"jighub/internal/labels"
 	"jighub/internal/live"
-	"jighub/internal/notify"
 	"jighub/internal/proposals"
 	"jighub/internal/review"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/trunks"
 	"jighub/internal/web/ui"
 	"jighub/internal/web/vistas/vbase"
@@ -65,67 +67,102 @@ func (s *Server) can(ctx context.Context, u *store.User, act authz.Action, ref v
 // ---------- avisos de una sola vez (cookie) ----------
 
 // Los avisos tras un formulario viajan en una cookie de 30 s con un código (nunca texto libre), y se muestran una vez.
-var flashTexts = map[string][2]string{
-	"vacio":             {"aviso", "Escribe algo antes de enviar."},
-	"largo":             {"aviso", "El texto es demasiado largo."},
-	"imagenes-muchas":   {"aviso", "El texto lleva demasiadas imágenes: como mucho 10. Quita alguna y vuelve a enviarlo."},
-	"etiqueta":          {"aviso", "No se pudo cambiar la etiqueta."},
-	"sin-reparo":        {"aviso", "Ese reparo ya está resuelto o ya no existe."},
-	"sin-hilo":          {"aviso", "Ese hilo ya no existe. Envía tu respuesta como un comentario nuevo."},
-	"no-guardado":       {"peligro", "No pudimos confirmar que se guardara. Es un fallo nuestro: comprueba si aparece antes de enviarlo otra vez."},
-	"avisos-sin-cambio": {"peligro", "No pudimos aplicar el cambio a tus avisos. Es un fallo nuestro: revisa la lista y prueba otra vez."},
-	"enlace":            {"aviso", "No encontré ese destino: escribe @12, #7 o proyecto@3."},
-	"enlazado":          {"ok", "Enlace guardado."},
-	"sinlinea":          {"aviso", "Esa línea ya no está en el diff."},
-	"guardado":          {"ok", "Guardado."},
-	"descrito":          {"ok", "Descripción guardada."},
-	"revisado":          {"ok", "Marcado como revisado. El tronco sigue igual: la revisión nunca lo bloquea."},
-	"reparo":            {"ok", "Reparo anotado. El agente que entró el cambio recibe un aviso."},
-	"resuelto":          {"ok", "Reparo resuelto."},
-	"nopuedes":          {"peligro", "No tienes permiso para hacer eso."},
-	"etiq-ok":           {"ok", "Etiqueta guardada."},
-	"deps-descarte":     {"ok", "Aviso descartado. Queda con su motivo en la lista de descartados."},
-	"deps-reabierto":    {"ok", "Aviso reabierto."},
-	"deps-motivo":       {"aviso", "Escribe el motivo, de hasta 500 caracteres."},
-	"deps-estado":       {"aviso", "Ese aviso ya estaba así o ya no existe."},
-	"etiq-borra":        {"ok", "Etiqueta borrada."},
-	"reparo-sin":        {"aviso", "Explica el reparo: qué ves y qué esperabas."},
-	"parte":             {"aviso", "Esa persona o agente tiene parte en este cambio y no puede darle el visto bueno. Pídesela a otra."},
-	"propio":            {"aviso", "Este cambio es en parte tuyo: el visto bueno lo da otra persona. Sí puedes dejar un reparo."},
-	"nombre":            {"aviso", "El nombre debe tener entre 1 y 50 caracteres y no puede llevar comillas ni comas."},
-	"color":             {"aviso", "El color debe tener seis cifras hexadecimales, por ejemplo 2563eb."},
-	"repetida":          {"aviso", "Ya hay una etiqueta con ese nombre."},
-	"descripcion":       {"aviso", "La descripción admite hasta 200 caracteres."},
-	"pedida":            {"ok", "Revisión pedida. Lo verá en «Para mirar»; se marca hecha cuando deje su revisión."},
-	"ya-pedida":         {"aviso", "Esa revisión ya estaba pedida."},
-	"retirada":          {"ok", "Solicitud de revisión retirada."},
-	"rev-pedida":        {"ok", "Revisión pedida. Lo verá en «Para mirar» y en sus propuestas por revisar."},
-	"rev-no":            {"aviso", "Solo se le puede pedir a quien puede unir en este proyecto."},
-	"rev-equipo":        {"ok", "Revisión pedida al equipo: a quienes pueden unir aquí o, si reparte sus revisiones, a las que le tocan."},
-	"rev-equipo-uno":    {"ok", "Revisión pedida a una persona del equipo."},
-	"rev-equipo-nadie":  {"aviso", "No se pidió a nadie más: en ese equipo no hay quien pueda revisarlo, o ya lo tiene pedido."},
-	"rev-sin-equipo":    {"aviso", "No hay ningún equipo con ese nombre al que puedas pedírselo."},
-	"rev-regla":         {"aviso", "No se pudo pedir: la propuesta ya no está abierta, es de esa persona o ya llegó al máximo de peticiones."},
-	"sin-revisor":       {"aviso", "Esa persona o agente no está en el proyecto."},
-	"a-ti":              {"aviso", "No puedes pedirte la revisión a ti mismo."},
-	"nota-larga":        {"aviso", "La nota de la solicitud admite hasta 500 caracteres."},
-	"sin-solicitud":     {"aviso", "Esa solicitud ya no está pendiente."},
-	"vista-ok":          {"ok", "Búsqueda guardada."},
-	"vista-borrada":     {"ok", "Búsqueda borrada."},
-	"vista-repetida":    {"aviso", "Ya tienes una búsqueda guardada con ese nombre."},
-	"vista-limite":      {"aviso", "Llegaste a las 20 búsquedas guardadas: borra alguna."},
-	"vista-nombre":      {"aviso", "El nombre debe tener entre 1 y 60 caracteres."},
-	"vista-busqueda":    {"aviso", "La búsqueda está vacía, es demasiado larga o tiene demasiados valores."},
-	"tarea-vieja":       {"aviso", "El texto cambió mientras lo mirabas. Revisa la lista y vuelve a marcar."},
-	"bloqueada":         {"aviso", "La conversación está bloqueada: solo quien mantiene el proyecto puede comentar."},
-	"moderada":          {"aviso", "Quien mantiene el proyecto bloqueó la conversación de esta propuesta: no puedes comentar en ella, cambiar su título o descripción ni reabrirla. Sí puedes borrar tus comentarios."},
-	"pendiente-fija":    {"aviso", "La propuesta espera la aprobación de una zona protegida: hasta que jig la decida, solo quien puede unir en este proyecto cambia su título o descripción."},
-	"unida-fija":        {"aviso", "La propuesta ya está unida: su título y su descripción son el registro de lo que entró, y solo quien puede unir en este proyecto los cambia."},
-	"lote-enviado":      {"ok", "Revisión enviada. Tus comentarios pendientes ya están publicados."},
-	"lote-descarte":     {"ok", "Revisión descartada. Los comentarios pendientes se borraron."},
-	"lote-vacio":        {"aviso", "No tienes comentarios pendientes que enviar en este cambio."},
-	"lote-estado":       {"aviso", "Elige cómo enviar la revisión: comentar, revisado o con reparos."},
-	"lote-invalido":     {"aviso", "Un comentario pendiente solo puede ser un comentario nuevo sobre una línea del diff."},
+var flashTexts = flashInit(map[string]flashDef{
+	"vacio":             {"aviso", textos.RevisionCompararConvAvisoVacio},
+	"largo":             {"aviso", textos.RevisionCompararConvAvisoLargo},
+	"imagenes-muchas":   {"aviso", textos.RevisionCompararConvAvisoImagenesMuchas},
+	"etiqueta":          {"aviso", textos.RevisionCompararConvAvisoEtiqueta},
+	"sin-reparo":        {"aviso", textos.RevisionCompararConvAvisoSinReparo},
+	"sin-hilo":          {"aviso", textos.RevisionCompararConvAvisoSinHilo},
+	"no-guardado":       {"peligro", textos.RevisionCompararConvAvisoNoGuardado},
+	"avisos-sin-cambio": {"peligro", textos.RevisionCompararConvAvisoAvisosSinCambio},
+	"enlace":            {"aviso", textos.RevisionCompararConvAvisoEnlace},
+	"enlazado":          {"ok", textos.RevisionCompararConvAvisoEnlazado},
+	"sinlinea":          {"aviso", textos.RevisionCompararConvAvisoSinlinea},
+	"guardado":          {"ok", textos.RevisionCompararConvAvisoGuardado},
+	"descrito":          {"ok", textos.RevisionCompararConvAvisoDescrito},
+	"revisado":          {"ok", textos.RevisionCompararConvAvisoRevisado},
+	"reparo":            {"ok", textos.RevisionCompararConvAvisoReparo},
+	"resuelto":          {"ok", textos.RevisionCompararConvAvisoResuelto},
+	"nopuedes":          {"peligro", textos.RevisionCompararConvAvisoNopuedes},
+	"etiq-ok":           {"ok", textos.RevisionCompararConvAvisoEtiqOk},
+	"deps-descarte":     {"ok", textos.RevisionCompararConvAvisoDepsDescarte},
+	"deps-reabierto":    {"ok", textos.RevisionCompararConvAvisoDepsReabierto},
+	"deps-motivo":       {"aviso", textos.RevisionCompararConvAvisoDepsMotivo},
+	"deps-estado":       {"aviso", textos.RevisionCompararConvAvisoDepsEstado},
+	"etiq-borra":        {"ok", textos.RevisionCompararConvAvisoEtiqBorra},
+	"reparo-sin":        {"aviso", textos.RevisionCompararConvAvisoReparoSin},
+	"parte":             {"aviso", textos.RevisionCompararConvAvisoParte},
+	"propio":            {"aviso", textos.RevisionCompararConvAvisoPropio},
+	"nombre":            {"aviso", textos.RevisionCompararConvAvisoNombre},
+	"color":             {"aviso", textos.RevisionCompararConvAvisoColor},
+	"repetida":          {"aviso", textos.RevisionCompararConvAvisoRepetida},
+	"descripcion":       {"aviso", textos.RevisionCompararConvAvisoDescripcion},
+	"pedida":            {"ok", textos.RevisionCompararConvAvisoPedida},
+	"ya-pedida":         {"aviso", textos.RevisionCompararConvAvisoYaPedida},
+	"retirada":          {"ok", textos.RevisionCompararConvAvisoRetirada},
+	"rev-pedida":        {"ok", textos.RevisionCompararConvAvisoRevPedida},
+	"rev-no":            {"aviso", textos.RevisionCompararConvAvisoRevNo},
+	"rev-equipo":        {"ok", textos.RevisionCompararConvAvisoRevEquipo},
+	"rev-equipo-uno":    {"ok", textos.RevisionCompararConvAvisoRevEquipoUno},
+	"rev-equipo-nadie":  {"aviso", textos.RevisionCompararConvAvisoRevEquipoNadie},
+	"rev-sin-equipo":    {"aviso", textos.RevisionCompararConvAvisoRevSinEquipo},
+	"rev-regla":         {"aviso", textos.RevisionCompararConvAvisoRevRegla},
+	"sin-revisor":       {"aviso", textos.RevisionCompararConvAvisoSinRevisor},
+	"a-ti":              {"aviso", textos.RevisionCompararConvAvisoATi},
+	"nota-larga":        {"aviso", textos.RevisionCompararConvAvisoNotaLarga},
+	"sin-solicitud":     {"aviso", textos.RevisionCompararConvAvisoSinSolicitud},
+	"vista-ok":          {"ok", textos.RevisionCompararConvAvisoVistaOk},
+	"vista-borrada":     {"ok", textos.RevisionCompararConvAvisoVistaBorrada},
+	"vista-repetida":    {"aviso", textos.RevisionCompararConvAvisoVistaRepetida},
+	"vista-limite":      {"aviso", textos.RevisionCompararConvAvisoVistaLimite},
+	"vista-nombre":      {"aviso", textos.RevisionCompararConvAvisoVistaNombre},
+	"vista-busqueda":    {"aviso", textos.RevisionCompararConvAvisoVistaBusqueda},
+	"tarea-vieja":       {"aviso", textos.RevisionCompararConvAvisoTareaVieja},
+	"bloqueada":         {"aviso", textos.RevisionCompararConvAvisoBloqueada},
+	"moderada":          {"aviso", textos.RevisionCompararConvAvisoModerada},
+	"pendiente-fija":    {"aviso", textos.RevisionCompararConvAvisoPendienteFija},
+	"unida-fija":        {"aviso", textos.RevisionCompararConvAvisoUnidaFija},
+	"lote-enviado":      {"ok", textos.RevisionCompararConvAvisoLoteEnviado},
+	"lote-descarte":     {"ok", textos.RevisionCompararConvAvisoLoteDescarte},
+	"lote-vacio":        {"aviso", textos.RevisionCompararConvAvisoLoteVacio},
+	"lote-estado":       {"aviso", textos.RevisionCompararConvAvisoLoteEstado},
+	"lote-invalido":     {"aviso", textos.RevisionCompararConvAvisoLoteInvalido},
+})
+
+type flashDef struct {
+	kind string
+	text idioma.Texto
+}
+
+// flashTextsT son las traducciones de flashTexts por código. Quien añade un código en otro archivo usa flashAdd.
+var flashTextsT = map[string]idioma.Texto{}
+
+func flashInit(defs map[string]flashDef) map[string][2]string {
+	out := make(map[string][2]string, len(defs))
+	for code, d := range defs {
+		flashTextsT[code] = d.text
+		out[code] = [2]string{d.kind, d.text.En(idioma.ES)}
+	}
+	return out
+}
+
+// flashAdd añade el aviso de un código con su traducción.
+func flashAdd(code, kind string, text idioma.Texto) {
+	flashTextsT[code] = text
+	flashTexts[code] = [2]string{kind, text.En(idioma.ES)}
+}
+
+// flashIn es el aviso de code en el idioma de ctx.
+func flashIn(ctx context.Context, code string) (kind, text string, ok bool) {
+	f, ok := flashTexts[code]
+	if !ok {
+		return "", "", false
+	}
+	if t, known := flashTextsT[code]; known && t.En(idioma.ES) == f[1] {
+		return f[0], t.T(ctx), true
+	}
+	return f[0], f[1], true
 }
 
 func (s *Server) setFlash(w http.ResponseWriter, code string) {
@@ -139,10 +176,8 @@ func (s *Server) takeFlash(w http.ResponseWriter, r *http.Request) (kind, text s
 		return "", ""
 	}
 	http.SetCookie(w, &http.Cookie{Name: "jighub_flash", Value: "", Path: "/", MaxAge: -1, HttpOnly: true, SameSite: http.SameSiteLaxMode, Secure: s.cfg.Secure()})
-	if f, ok := flashTexts[c.Value]; ok {
-		return f[0], f[1]
-	}
-	return "", ""
+	kind, text, _ = flashIn(r.Context(), c.Value)
+	return kind, text
 }
 
 // flashFor traduce el error de un módulo a un código de aviso.
@@ -240,7 +275,7 @@ func (s *Server) previewer(h writeFn) func(http.ResponseWriter, *http.Request, v
 func (s *Server) mayAsk(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, up *store.User, act authz.Action) bool {
 	if up == nil {
 		if wantsJSON(r) {
-			s.writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "Entra para participar."})
+			s.writeJSON(w, http.StatusUnauthorized, map[string]string{"error": textos.RevisionCompararConvEntraParticipar.T(r.Context())})
 			return false
 		}
 		s.toLogin(w, r)
@@ -248,7 +283,7 @@ func (s *Server) mayAsk(w http.ResponseWriter, r *http.Request, ref vbase.Projec
 	}
 	if !s.can(r.Context(), up, act, ref) {
 		if wantsJSON(r) {
-			s.writeJSON(w, http.StatusForbidden, map[string]string{"error": "No tienes permiso para hacer eso."})
+			s.writeJSON(w, http.StatusForbidden, map[string]string{"error": textos.RevisionCompararConvAvisoNopuedes.T(r.Context())})
 			return false
 		}
 		s.setFlash(w, "nopuedes")
@@ -260,20 +295,20 @@ func (s *Server) mayAsk(w http.ResponseWriter, r *http.Request, ref vbase.Projec
 		blocked, err := s.com.BlockedInProject(r.Context(), ref.Project.ID, *up)
 		if err != nil {
 			s.logErr(r, err)
-			const msg = "No se pudo comprobar si puedes participar. Vuelve a intentarlo en unos segundos."
+			msg := textos.RevisionCompararConvNoComprobo.T(r.Context())
 			if wantsJSON(r) {
 				s.writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": msg})
 				return false
 			}
-			s.fail(w, r, http.StatusServiceUnavailable, "No se pudo guardar", msg)
+			s.fail(w, r, http.StatusServiceUnavailable, textos.RevisionCompararConvNoSePudoGuardar.T(r.Context()), msg)
 			return false
 		}
 		if blocked {
 			if wantsJSON(r) {
-				s.writeJSON(w, http.StatusForbidden, map[string]string{"error": vbase.BlockedMessage})
+				s.writeJSON(w, http.StatusForbidden, map[string]string{"error": textos.ProyectoVariosBloqueado.T(r.Context())})
 				return false
 			}
-			s.avisoSet(w, "peligro", vbase.BlockedMessage)
+			s.avisoSet(w, "peligro", textos.ProyectoVariosBloqueado.T(r.Context()))
 			http.Redirect(w, r, backTo(r, ref), http.StatusSeeOther)
 			return false
 		}
@@ -480,21 +515,21 @@ func (s *Server) commentFail(w http.ResponseWriter, r *http.Request, ref vbase.P
 	}
 	if errors.Is(err, conv.ErrReadOnly) { // la ruta de un comentario no dice la sección: lo frena conv.Writable
 		if wantsJSON(r) {
-			s.writeJSON(w, http.StatusForbidden, map[string]string{"error": firstUpper(err.Error()) + "."})
+			s.writeJSON(w, http.StatusForbidden, map[string]string{"error": firstUpper(proposals.Mensaje(r.Context(), err)) + "."})
 			return
 		}
-		s.fail(w, r, http.StatusForbidden, "Solo lectura", firstUpper(err.Error())+".")
+		s.fail(w, r, http.StatusForbidden, textos.RevisionCompararConvSoloLectura.T(r.Context()), firstUpper(proposals.Mensaje(r.Context(), err))+".")
 		return
 	}
 	status := http.StatusInternalServerError
-	msg := "No se pudo guardar. Reintenta."
+	msg := textos.RevisionCompararConvReintenta.T(r.Context())
 	switch {
 	case errors.Is(err, conv.ErrOwnRestore), errors.Is(err, conv.ErrNotYourThread):
-		status, msg = http.StatusForbidden, firstUpper(err.Error())+"."
+		status, msg = http.StatusForbidden, firstUpper(proposals.Mensaje(r.Context(), err))+"."
 	case errors.Is(err, conv.ErrEmpty), errors.Is(err, conv.ErrTooLong), errors.Is(err, conv.ErrBadAnchor), errors.Is(err, conv.ErrBadCell), errors.Is(err, conv.ErrBadThread), errors.Is(err, conv.ErrNotFound), errors.Is(err, conv.ErrBadEmoji), errors.Is(err, conv.ErrStale), errors.Is(err, conv.ErrBadTask), errors.Is(err, conv.ErrLocked),
 		errors.Is(err, conv.ErrNoPending), errors.Is(err, conv.ErrBadPending), errors.Is(err, review.ErrNeedBody), errors.Is(err, review.ErrBatchState), errors.Is(err, review.ErrNoLand),
 		errors.Is(err, review.ErrOwnChange), proposals.IsUserError(err):
-		status, msg = http.StatusUnprocessableEntity, err.Error()
+		status, msg = http.StatusUnprocessableEntity, proposals.Mensaje(r.Context(), err)
 	default:
 		s.logErr(r, err)
 	}
@@ -505,7 +540,7 @@ func (s *Server) commentFail(w http.ResponseWriter, r *http.Request, ref vbase.P
 	}
 	// Su texto dice qué hacer: no cabe en un aviso fijo.
 	if (proposals.IsUserError(err) && !errors.Is(err, conv.ErrLocked)) || errors.Is(err, conv.ErrNotYourThread) {
-		s.fail(w, r, status, "No se guardó", msg)
+		s.fail(w, r, status, textos.RevisionCompararConvNoSeGuardo.T(r.Context()), msg)
 		return
 	}
 	s.done(w, r, ref, flashFor(err), "")
@@ -528,10 +563,10 @@ func (s *Server) diffContext(ctx context.Context, ref vbase.ProjectRef, tx uint6
 func (s *Server) logErr(r *http.Request, err error) {
 	// El registro del servidor es el lugar de los detalles; a la persona se le dice solo lo que puede hacer.
 	if clientGone(r.Context()) && errors.Is(err, context.Canceled) {
-		slog.InfoContext(r.Context(), "conversación: petición cancelada", "ruta", r.URL.Path)
+		slog.InfoContext(r.Context(), "conversación: petición cancelada", "ruta", r.URL.Path) // idioma: no (registro)
 		return
 	}
-	slog.ErrorContext(r.Context(), "conversación", "ruta", r.URL.Path, "error", err)
+	slog.ErrorContext(r.Context(), "conversación", "ruta", r.URL.Path, "error", err) // idioma: no (registro)
 }
 
 // commentOf carga un comentario y comprueba que sea de este proyecto.
@@ -657,11 +692,11 @@ func (s *Server) editComment(w http.ResponseWriter, r *http.Request, ref vbase.P
 	}
 	if errors.Is(err, conv.ErrStale) && !wantsJSON(r) {
 		// Con htmx un 409 no cambia la página: lo escrito sigue en el campo.
-		s.fail(w, r, http.StatusConflict, "El comentario no se guardó", "Alguien lo cambió mientras lo editabas. Copia lo que escribiste, recarga la página para ver la versión nueva y vuelve a guardar.")
+		s.fail(w, r, http.StatusConflict, textos.RevisionCompararConvComentarioNoGuardado.T(r.Context()), textos.RevisionCompararConvComentarioCambio.T(r.Context()))
 		return
 	}
 	if errors.Is(err, conv.ErrNotFound) && !wantsJSON(r) {
-		s.fail(w, r, http.StatusNotFound, "El comentario no se guardó", "Se borró mientras lo editabas. Si quieres conservar lo que escribiste, cópialo.")
+		s.fail(w, r, http.StatusNotFound, textos.RevisionCompararConvComentarioNoGuardado.T(r.Context()), textos.RevisionCompararConvComentarioBorrado.T(r.Context()))
 		return
 	}
 	if err != nil {
@@ -737,11 +772,11 @@ func rootOf(c store.ConvComment) uuid.UUID {
 
 func (s *Server) deny(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef) {
 	if wantsJSON(r) {
-		s.writeJSON(w, http.StatusForbidden, map[string]string{"error": "No tienes permiso para hacer eso."})
+		s.writeJSON(w, http.StatusForbidden, map[string]string{"error": textos.RevisionCompararConvAvisoNopuedes.T(r.Context())})
 		return
 	}
 	if vbase.Blocked(r.Context(), ref.Project.ID) {
-		s.avisoSet(w, "peligro", vbase.BlockedMessage)
+		s.avisoSet(w, "peligro", textos.ProyectoVariosBloqueado.T(r.Context()))
 	} else {
 		s.setFlash(w, "nopuedes")
 	}
@@ -775,14 +810,14 @@ func (s *Server) deleteComment(w http.ResponseWriter, r *http.Request, ref vbase
 	}
 	if !mine {
 		s.audit.Log(r.Context(), audit.Event{OrgID: &ref.Org.ID, Action: "moderation.comment.delete", ResourceKind: "comment", ResourceID: c.ID.String(),
-			Detail: map[string]any{"sujeto": c.SubjectKind + ":" + c.SubjectKey}, IP: clientIP(r)}.By(authz.ActorOf(u)))
+			Detail: map[string]any{"sujeto": c.SubjectKind + ":" + c.SubjectKey}, IP: clientIP(r)}.By(authz.ActorOf(u))) // idioma: no (auditoría)
 	}
 	if withheld {
 		if wantsJSON(r) {
 			s.writeJSON(w, http.StatusOK, map[string]string{"gone": c.ID.String()})
 			return
 		}
-		s.avisoSet(w, "ok", "Borraste tu comentario.")
+		s.avisoSet(w, "ok", textos.RevisionCompararConvBorraste.T(r.Context()))
 		http.Redirect(w, r, awayFromWithheld(ref), http.StatusSeeOther)
 		return
 	}
@@ -873,7 +908,7 @@ func (s *Server) staleDescription(w http.ResponseWriter, r *http.Request, err er
 	if !errors.Is(err, conv.ErrStale) {
 		return false
 	}
-	s.fail(w, r, http.StatusConflict, "La descripción no se guardó", "Alguien la cambió mientras la editabas. Copia lo que escribiste, recarga la página para ver la versión nueva y vuelve a guardar.")
+	s.fail(w, r, http.StatusConflict, textos.RevisionCompararConvDescripcionNoGuardada.T(r.Context()), textos.RevisionCompararConvDescripcionCambio.T(r.Context()))
 	return true
 }
 
@@ -904,7 +939,7 @@ func (s *Server) commentHistory(w http.ResponseWriter, r *http.Request, ref vbas
 	}
 	hidden, err := s.conv.IsHidden(r.Context(), c.ID)
 	if err != nil {
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer el historial", err.Error())
+		s.fail(w, r, http.StatusInternalServerError, textos.RevisionCompararConvNoHistorial.T(r.Context()), proposals.Mensaje(r.Context(), err))
 		return
 	}
 	v := s.viewerOf(r.Context(), ref, up, s.canModerate(r.Context(), up, ref))
@@ -921,7 +956,7 @@ func (s *Server) commentHistory(w http.ResponseWriter, r *http.Request, ref vbas
 			from, err = s.conv.Origins(r.Context(), c)
 		}
 		if err != nil {
-			s.fail(w, r, http.StatusInternalServerError, "No pudimos leer el historial", err.Error())
+			s.fail(w, r, http.StatusInternalServerError, textos.RevisionCompararConvNoHistorial.T(r.Context()), proposals.Mensaje(r.Context(), err))
 			return
 		}
 		transferred = len(from) > 0
@@ -932,7 +967,7 @@ func (s *Server) commentHistory(w http.ResponseWriter, r *http.Request, ref vbas
 			report, err = s.reportOwnHref(r.Context(), ref, c, who.UserID)
 		}
 		if err != nil {
-			s.fail(w, r, http.StatusInternalServerError, "No pudimos leer el historial", err.Error())
+			s.fail(w, r, http.StatusInternalServerError, textos.RevisionCompararConvNoHistorial.T(r.Context()), proposals.Mensaje(r.Context(), err))
 			return
 		}
 	}
@@ -948,27 +983,27 @@ func (s *Server) commentHistory(w http.ResponseWriter, r *http.Request, ref vbas
 		return
 	}
 	if err != nil && !withheld {
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer el historial", err.Error())
+		s.fail(w, r, http.StatusInternalServerError, textos.RevisionCompararConvNoHistorial.T(r.Context()), proposals.Mensaje(r.Context(), err))
 		return
 	}
-	active, section, label, back := "tronco", "Tronco", "@"+c.SubjectKey, ref.Base()+"/cambio/"+c.SubjectKey
-	where, volver := "el cambio", "Volver al cambio"
+	active, section, label, back := "tronco", textos.ComunTronco.T(r.Context()), "@"+c.SubjectKey, ref.Base()+"/cambio/"+c.SubjectKey
+	where, volver := textos.RevisionCompararConvElCambio.T(r.Context()), textos.RevisionCompararConvVolverCambio.T(r.Context())
 	switch c.SubjectKind {
 	case "proposal":
-		active, section, label, back = "propuestas", "Propuestas", "#"+c.SubjectKey, ref.Base()+"/propuestas/"+c.SubjectKey
-		where, volver = "la propuesta", "Volver a la propuesta"
+		active, section, label, back = "propuestas", textos.BarraPropuestas.T(r.Context()), "#"+c.SubjectKey, ref.Base()+"/propuestas/"+c.SubjectKey
+		where, volver = textos.RevisionCompararConvLaPropuesta.T(r.Context()), textos.RevisionCompararConvVolverPropuesta.T(r.Context())
 	case "issue":
-		active, section, label, back = "issues", "Issues", "#"+c.SubjectKey, ref.Base()+"/issues/"+c.SubjectKey
-		where, volver = "el issue", "Volver al issue"
+		active, section, label, back = "issues", textos.BarraIssues.T(r.Context()), "#"+c.SubjectKey, ref.Base()+"/issues/"+c.SubjectKey
+		where, volver = textos.RevisionCompararConvElIssue.T(r.Context()), textos.RevisionCompararConvVolverIssue.T(r.Context())
 	case "discussion":
-		active, section, label, back = "discusiones", "Discusiones", "#"+c.SubjectKey, ref.Base()+"/discusiones/"+c.SubjectKey
-		where, volver = "la discusión", "Volver a la discusión"
+		active, section, label, back = "discusiones", textos.BarraDiscusiones.T(r.Context()), "#"+c.SubjectKey, ref.Base()+"/discusiones/"+c.SubjectKey
+		where, volver = textos.RevisionCompararConvLaDiscusion.T(r.Context()), textos.RevisionCompararConvVolverDiscusion.T(r.Context())
 	case conv.WikiKind:
-		active, section, label, back = "wiki", "Wiki", "Página", ref.Base()+"/wiki/-/p/"+c.SubjectKey
-		where, volver = "la página", "Volver a la página"
+		active, section, label, back = "wiki", textos.BarraWiki.T(r.Context()), textos.RevisionCompararConvPagina.T(r.Context()), ref.Base()+"/wiki/-/p/"+c.SubjectKey
+		where, volver = textos.RevisionCompararConvLaPagina.T(r.Context()), textos.RevisionCompararConvVolverPagina.T(r.Context())
 	case conv.ReleaseKind:
-		active, section, label, back = "versiones", "Versiones", c.SubjectKey, ref.Base()+"/versiones/"+c.SubjectKey
-		where, volver = "la versión", "Volver a la versión"
+		active, section, label, back = "versiones", textos.BarraVersiones.T(r.Context()), c.SubjectKey, ref.Base()+"/versiones/"+c.SubjectKey
+		where, volver = textos.RevisionCompararConvLaVersion.T(r.Context()), textos.RevisionCompararConvVolverVersion.T(r.Context())
 	}
 	// Las imágenes y adjuntos van con ruta relativa a la página del issue o de la discusión; desde aquí no llevarían a nada.
 	if c.SubjectKind == "issue" || c.SubjectKind == "discussion" {
@@ -977,7 +1012,7 @@ func (s *Server) commentHistory(w http.ResponseWriter, r *http.Request, ref vbas
 			hist[i].HTML = rel.Replace(hist[i].HTML)
 		}
 	}
-	vm := vrevision.HistoryVM{Page: vbase.Page{Title: "Historial de ediciones", User: up, Proj: &ref, Active: active, Crumbs: []vbase.Crumb{{Label: ref.Project.Name, Href: ref.Base()}, {Label: section, Href: ref.Base() + "/" + active}, {Label: label, Href: back}, {Label: "Historial"}}},
+	vm := vrevision.HistoryVM{Page: vbase.Page{Title: textos.RevisionCompararConvHistorialEdiciones.T(r.Context()), User: up, Proj: &ref, Active: active, Crumbs: []vbase.Crumb{{Label: ref.Project.Name, Href: ref.Base()}, {Label: section, Href: ref.Base() + "/" + active}, {Label: label, Href: back}, {Label: textos.RevisionCompararConvHistorial.T(r.Context())}}},
 		Revisions: hist, Author: c.AuthorName, Description: c.Role == "description", Deleted: c.DeletedAt.Valid, Hidden: hidden, Withheld: withheld, Back: back + "#c-" + c.ID.String(), Where: where, BackLabel: volver,
 		Purged: c.PurgedAt.Valid, CanPurge: right.Can && !withheld, Kept: right.Kept, Right: right, Ask: s.askAbout(), Transferred: transferred && !withheld, Action: ref.Base() + "/comentarios/" + c.ID.String() + "/versiones/",
 		Pending: pending, Comment: c.ID, ReportHref: report}
@@ -1054,15 +1089,15 @@ type jsonThread struct {
 	Outdated bool           `json:"outdated,omitempty"` // su línea ya no está: sale aparte, con lo que comentaba (Ctx)
 }
 
-func toJSONComment(c conv.Comment, base string) jsonComment {
-	j := jsonComment{ID: c.ID.String(), Author: ui.NombreVisible(c.Author.Name), AuthorID: c.Author.ID, Agent: c.Author.Kind == "agent", HTML: c.HTML, Raw: c.Raw, Rev: c.Rev, At: ui.Rel(c.CreatedAt),
+func toJSONComment(ctx context.Context, c conv.Comment, base string) jsonComment {
+	j := jsonComment{ID: c.ID.String(), Author: ui.NombreVisible(c.Author.Name), AuthorID: c.Author.ID, Agent: c.Author.Kind == "agent", HTML: c.HTML, Raw: c.Raw, Rev: c.Rev, At: ui.RelIn(ctx, c.CreatedAt),
 		Title: ui.FechaHora(c.CreatedAt.Local()), Edited: c.EditedAt != nil, Deleted: c.Deleted, CanEdit: c.CanEdit, Pending: c.Pending, Hidden: c.Hidden != nil, Mine: c.Mine, Creado: c.CreatedAt}
 	j.CanHistory = c.CanHistory
 	if c.EditedAt != nil {
-		j.EditedAt = ui.Rel(*c.EditedAt)
+		j.EditedAt = ui.RelIn(ctx, *c.EditedAt)
 	}
 	if c.Deleted {
-		j.DeletedBy, j.DeletedAt, j.Edited = c.DeletedBy, ui.Rel(c.DeletedAt), false
+		j.DeletedBy, j.DeletedAt, j.Edited = c.DeletedBy, ui.RelIn(ctx, c.DeletedAt), false
 	}
 	if c.Hidden != nil { // la isla del diff pinta HTML: el aviso ya va escrito (moderacion_avanzada.go)
 		j.HTML = hiddenNoticeHTML(c, base) + j.HTML
@@ -1071,12 +1106,12 @@ func toJSONComment(c conv.Comment, base string) jsonComment {
 		}
 	}
 	for _, r := range c.Reactions {
-		j.Reactions = append(j.Reactions, jsonReaction{Key: r.Emoji.Key, Glyph: r.Emoji.Glyph, Label: r.Emoji.Label, Count: r.Count, Mine: r.Mine, Who: strings.Join(r.Who, ", ")})
+		j.Reactions = append(j.Reactions, jsonReaction{Key: r.Emoji.Key, Glyph: r.Emoji.Glyph, Label: r.Emoji.Name(ctx), Count: r.Count, Mine: r.Mine, Who: strings.Join(r.Who, ", ")})
 	}
 	return j
 }
 
-func toJSONThread(t conv.Thread, base string) jsonThread {
+func toJSONThread(ctx context.Context, t conv.Thread, base string) jsonThread {
 	a := t.Root.Anchor
 	j := jsonThread{ID: t.Root.ID.String(), Resolved: t.Resolved, By: t.ResolvedBy, Pending: t.Root.Pending}
 	if a != nil {
@@ -1084,9 +1119,9 @@ func toJSONThread(t conv.Thread, base string) jsonThread {
 		j.Cell = a.Cell()
 	}
 	j.Omitted, j.Outdated = t.Omitted, t.Outdated
-	j.Comments = append(j.Comments, toJSONComment(t.Root, base))
+	j.Comments = append(j.Comments, toJSONComment(ctx, t.Root, base))
 	for _, c := range t.Replies {
-		j.Comments = append(j.Comments, toJSONComment(c, base))
+		j.Comments = append(j.Comments, toJSONComment(ctx, c, base))
 	}
 	return j
 }
@@ -1147,7 +1182,7 @@ func (s *Server) threadIn(ctx context.Context, sub conv.Subject, v conv.Viewer, 
 		return unreadThread(ctx, err)
 	}
 	if t != nil && t.Root.Anchor != nil {
-		return s.conResponsablesJSON(ctx, s.responsables(ctx, u), toJSONThread(*t, "/"+sub.Project.OrgSlug+"/"+sub.Project.Slug))
+		return s.conResponsablesJSON(ctx, s.responsables(ctx, u), toJSONThread(ctx, *t, "/"+sub.Project.OrgSlug+"/"+sub.Project.Slug))
 	}
 	return map[string]string{"gone": root.String()}
 }
@@ -1172,11 +1207,11 @@ func (s *Server) changeComments(w http.ResponseWriter, r *http.Request, ref vbas
 	v.ApplySuggestions, v.ApplyBlocked = s.can(ctx, u, authz.ProjectLand, ref), s.suggestionBlocked(ctx, ref, u)
 	threads, next, pending, err := s.conv.LinePage(ctx, landSubject(ref, tx), v, lineCursor(r))
 	if errors.Is(err, conv.ErrBadCursor) {
-		s.writeJSON(w, http.StatusBadRequest, map[string]string{"error": "La lista cambió: recarga la página."})
+		s.writeJSON(w, http.StatusBadRequest, map[string]string{"error": textos.RevisionCompararConvListaCambio.T(ctx)})
 		return
 	}
 	if err != nil {
-		s.writeJSON(w, http.StatusInternalServerError, map[string]string{"error": ownFault(ctx, "No pudimos leer los comentarios.", err)})
+		s.writeJSON(w, http.StatusInternalServerError, map[string]string{"error": ownFault(ctx, textos.RevisionCompararConvNoComentarios.T(ctx), err)})
 		return
 	}
 	out := struct {
@@ -1198,11 +1233,11 @@ func (s *Server) changeComments(w http.ResponseWriter, r *http.Request, ref vbas
 		Next: next, Conversation: ref.Base() + "/cambio/" + strconv.FormatUint(tx, 10)}
 	out.CanReview = out.CanComment && s.can(ctx, u, authz.ProjectLand, ref)
 	if out.CanReview {
-		out.OwnChange = s.ownChange(ctx, ref, u, tx)
+		out.OwnChange = s.ownChange(ctx, ctx, ref, s.reviews, u, tx)
 	}
 	de := s.responsables(ctx, u)
 	for _, t := range threads {
-		out.Threads = append(out.Threads, s.conResponsablesJSON(ctx, de, toJSONThread(t, ref.Base())))
+		out.Threads = append(out.Threads, s.conResponsablesJSON(ctx, de, toJSONThread(r.Context(), t, ref.Base())))
 	}
 	s.conRelacionesJSON(ctx, ref, u, landSubject(ref, tx), out.Threads)
 	for _, e := range conv.Emojis {
@@ -1269,12 +1304,12 @@ func (s *Server) postLink(w http.ResponseWriter, r *http.Request, ref vbase.Proj
 
 // ownChange dice si la página no debe ofrecer el visto bueno a u; quien decide de verdad es review.Add. Si no se puede saber, no
 // se ofrece.
-func (s *Server) ownChange(ctx context.Context, ref vbase.ProjectRef, u *store.User, tx uint64) bool {
+func (s *Server) ownChange(ctx, solo context.Context, ref vbase.ProjectRef, reviews *review.Service, u *store.User, tx uint64) bool {
 	if u == nil {
 		return false
 	}
-	s.landExists(ctx, ref, tx) // un @N recién entrado se indexa antes de preguntar: sin índice se ofrecería sobre lo propio
-	own, err := s.reviews.OwnChange(ctx, convProject(ref), tx, convActor(*u))
+	s.landExists(solo, ref, tx) // un @N recién entrado se indexa antes de preguntar: sin índice se ofrecería sobre lo propio
+	own, err := reviews.OwnChange(ctx, convProject(ref), tx, convActor(*u))
 	if errors.Is(err, review.ErrNoLand) { // todavía sin indexar: tampoco se puede revisar
 		return false
 	}
@@ -1322,7 +1357,7 @@ func (s *Server) resolveReview(w http.ResponseWriter, r *http.Request, ref vbase
 			return
 		}
 		if errors.Is(err, review.ErrNotYourConcern) { // su texto dice qué hacer: no cabe en un aviso fijo
-			s.fail(w, r, http.StatusForbidden, "No se cerró el reparo", firstUpper(err.Error())+".")
+			s.fail(w, r, http.StatusForbidden, textos.RevisionCompararConvNoCerroReparo.T(r.Context()), firstUpper(proposals.Mensaje(r.Context(), err))+".")
 			return
 		}
 		s.done(w, r, ref, flashFor(err), "revision")
@@ -1363,88 +1398,30 @@ func jigNoteRefs(notes []vbase.JigNote) (ids []string, linked []uuid.UUID) {
 	ids, linked = []string{}, []uuid.UUID{}
 	for _, n := range notes {
 		ids = append(ids, n.ID)
-		if i := strings.LastIndex(n.Text, "#rev-"); i >= 0 {
-			if id, err := uuid.Parse(n.Text[i+len("#rev-"):]); err == nil {
-				linked = append(linked, id)
-			}
+		if id, ok := review.LinkedReview(n.Text); ok {
+			linked = append(linked, id)
 		}
 	}
 	return ids, linked
 }
 
-// otherJigNotes quita las notas que son la copia de una revisión que ya se ve al lado. La de un reparo que alguien cerró en jig y
-// aquí sigue abierto se enseña. Al revés no se mira: la ficha guardada puede ser anterior al cierre.
+// otherJigNotes quita las notas que son la copia de una revisión que ya se ve al lado (review.NoteIsCopy).
 func otherJigNotes(notes []vbase.JigNote, reviews []review.Item) []vbase.JigNote {
-	copies := map[string]review.Item{}
-	for _, it := range reviews {
-		if it.JigNoteID != "" {
-			copies[it.JigNoteID] = it
-		}
-	}
 	return slices.DeleteFunc(notes, func(n vbase.JigNote) bool {
-		it, copied := copies[n.ID]
-		if !copied { // al reenlazar con jig se olvidan los ids: su nota se reconoce por el enlace y por quién la firma
-			i := slices.IndexFunc(reviews, func(r review.Item) bool {
-				return r.Reviewer == n.By && strings.HasSuffix(n.Text, "#rev-"+r.ID.String())
-			})
-			if i < 0 {
-				return false
-			}
-			it = reviews[i]
-		}
-		return !(n.Resolved && it.Open)
+		return review.NoteIsCopy(n.ID, n.By, n.Text, n.Resolved, reviews)
 	})
-}
-
-// ---------- avisos personales ----------
-
-func (s *Server) noticesPage(w http.ResponseWriter, r *http.Request, u store.User) {
-	ctx := r.Context()
-	rows, err := s.q.ListNoticesForUser(ctx, store.ListNoticesForUserParams{RecipientUserID: &u.ID, Limit: 100})
-	if err != nil {
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer tus avisos", err.Error())
-		return
-	}
-	vm := vrevision.NoticesVM{Page: vbase.Page{Title: "Avisos", User: &u, Active: "avisos", Crumbs: []vbase.Crumb{{Label: "Avisos"}}}}
-	if kind, text := s.takeFlash(w, r); text != "" {
-		vm.Flash, vm.FlashKind = text, kind
-	}
-	ref := s.noticeRefs(ctx, u)
-	readers, me := notify.NewReader(s.q), actorOf(&u)
-	for _, n := range rows {
-		if !readers.Shows(ctx, me, n.Kind, &n.ProjectID, nil) {
-			continue // perdió el acceso después: ni extracto ni enlace
-		}
-		if !n.ReadAt.Valid && n.SnoozedUntil.Valid && n.SnoozedUntil.Time.After(ui.Ahora()) {
-			continue // pospuesta: vuelve a su hora y mientras tanto solo se ve en «Para mirar», sección «Pospuestos»
-		}
-		it := vrevision.NoticeItem{Kind: n.Kind, From: n.FromName, Project: ui.FullName(n.OrgSlug, n.ProjectSlug), Excerpt: n.Excerpt, At: n.CreatedAt.Time, Unread: !n.ReadAt.Valid}
-		if k, ok := s.conv.KindOf(n.SubjectKind); ok {
-			it.Subject = ref(n.ProjectID, n.SubjectKind, n.SubjectKey)
-			it.Href = "/" + n.OrgSlug + "/" + n.ProjectSlug + k.Path(n.SubjectKey)
-			if n.CommentID != nil {
-				it.Href += "#c-" + n.CommentID.String()
-			}
-		}
-		if purgeNotice(n.Kind) {
-			it.Href = "/" + n.OrgSlug + "/" + n.ProjectSlug + "/eliminaciones"
-		}
-		vm.Items = append(vm.Items, it)
-	}
-	s.render(w, r, http.StatusOK, vrevision.NoticesPageView(vm))
-}
-
-func (s *Server) noticesRead(w http.ResponseWriter, r *http.Request, u store.User) {
-	s.finish(w, r, "/avisos", s.q.MarkNoticesRead(r.Context(), &u.ID), "")
 }
 
 // ---------- la conversación de un cambio, para la página ----------
 
-// loadConv arma la conversación, etiquetas y revisión de un cambio para quien mira.
-func (s *Server) loadConv(ctx context.Context, ref vbase.ProjectRef, u *store.User, c vbase.Change, req conv.PageRequest, rreq review.PageRequest) (vbase.ChangeConv, error) {
+// loadConv arma la conversación, etiquetas y revisión de un cambio para quien mira. tambien son otras lecturas de la página que
+// van a la vez. Cada ida a la base lleva una consulta de cada lectura (db.Juntas); lo que guarda en caché o reparte trabajo
+// (jig, zonas, índice) usa ctx, que no espera a las demás: así nadie se queda esperando con un candado puesto.
+func (s *Server) loadConv(ctx context.Context, ref vbase.ProjectRef, u *store.User, c vbase.Change, req conv.PageRequest, rreq review.PageRequest, tambien ...func(context.Context) error) (vbase.ChangeConv, error) {
 	var out vbase.ChangeConv
 	tx := c.Show.Tx
 	sub := landSubject(ref, tx)
+	cp := convProject(ref)
 	out.CanComment = s.can(ctx, u, authz.ProjectComment, ref)
 	out.CanWrite = s.can(ctx, u, authz.ProjectLand, ref)
 	out.CanSettings = s.can(ctx, u, authz.ProjectSettings, ref)
@@ -1456,74 +1433,85 @@ func (s *Server) loadConv(ctx context.Context, ref vbase.ProjectRef, u *store.Us
 			return struct{}{}, s.conv.SyncSourceRefs(ctx, sub, c.Show.AgentSays.Motive+"\n\n"+c.NotesRaw)
 		})
 	}
-	if out.CanWrite {
-		out.OwnChange = s.ownChange(ctx, ref, u, tx)
-	}
+	reviews := s.reviews.Memo() // de quién es el cambio lo preguntan el botón de revisar y la lista de a quién pedirlo
 	v := s.viewerOf(ctx, ref, u, out.CanSettings)
 	v.EditsDescription = out.CanWrite
 	v.ApplySuggestions, v.ApplyBlocked = out.CanWrite, s.suggestionBlocked(ctx, ref, u)
-	cv, err := s.conv.LoadPage(ctx, sub, v, req)
-	if err != nil {
+	lecturas := append(slices.Clip(tambien),
+		func(lectura context.Context) (err error) {
+			out.Labels, out.Available, err = s.labels.Page(lectura, cp, "land", strconv.FormatUint(tx, 10))
+			return err
+		},
+		func(lectura context.Context) error {
+			if out.CanWrite {
+				out.OwnChange = s.ownChange(lectura, ctx, ref, reviews, u, tx)
+			}
+			return nil
+		},
+		func(lectura context.Context) error {
+			paged, err := s.reviews.LoadPage(lectura, cp, tx, rreq)
+			if err != nil {
+				return err
+			}
+			out.Review, out.ReviewGaps = paged.Items, paged.Gaps
+			var reviewers []string
+			if paged.Any {
+				sums, err := s.reviews.Summaries(lectura, cp, []uint64{tx})
+				if err != nil {
+					return err
+				}
+				out.RevSummary = sums[tx]
+				if reviewers, err = s.reviews.Reviewers(lectura, cp, tx); err != nil {
+					return err
+				}
+			}
+			if out.Solic, err = s.loadSolicitudes(lectura, ctx, ref, reviews, u, c, reviewers); err != nil {
+				return err
+			}
+			notes := parseJigNotes(c.Show.PostNotes)
+			noteIDs, linked := jigNoteRefs(notes)
+			var copies []review.Item
+			if paged.Any {
+				if copies, err = s.reviews.Copies(lectura, cp, tx, noteIDs, linked); err != nil {
+					return err
+				}
+			}
+			out.JigNotes = otherJigNotes(notes, copies)
+			return nil
+		},
+		func(lectura context.Context) error {
+			out.Issues, _ = s.issues.IssuesOfLand(lectura, cp, tx)
+			return nil
+		},
+		func(lectura context.Context) (err error) {
+			if out.Links, err = s.conv.Links(lectura, sub); err != nil {
+				return err
+			}
+			s.titleLinks(lectura, ref.Project.ID, out.Links)
+			return nil
+		},
+		// La última: las relaciones llevan un plazo corto, y un lote sale con el plazo de la primera consulta que lleva.
+		func(lectura context.Context) error {
+			cv, err := s.conv.LoadPage(lectura, sub, v, req)
+			if err != nil {
+				return err
+			}
+			out.Conv = cv
+			out.Relaciones = s.relaciones(lectura, ref, u, sub, cv)
+			if cv.Lock != nil && !cv.Moderator { // hilo bloqueado: sin respuestas ni reacciones nuevas para quien no modera
+				out.CanComment = false
+			}
+			if u != nil && out.CanComment {
+				out.Viewed, _ = s.reviews.ViewedCount(lectura, cp, u.ID, tx)
+			}
+			return nil
+		},
+	)
+	if err := db.Juntas(ctx, lecturas...); err != nil {
 		return out, err
 	}
-	out.Conv = cv
-	out.Relaciones = s.relaciones(ctx, ref, u, sub, cv)
-	if cv.Lock != nil && !cv.Moderator { // hilo bloqueado: sin respuestas ni reacciones nuevas para quien no modera
-		out.CanComment = false
-	}
-	key := strconv.FormatUint(tx, 10)
-	all, err := s.labels.Effective(ctx, convProject(ref))
-	if err != nil {
-		return out, err
-	}
-	applied, err := s.labels.ForSubjects(ctx, convProject(ref), "land", []string{key})
-	if err != nil {
-		return out, err
-	}
-	out.Labels = applied[key]
-	have := map[uuid.UUID]bool{}
-	for _, l := range out.Labels {
-		have[l.ID] = true
-	}
-	for _, l := range all {
-		if !have[l.ID] {
-			out.Available = append(out.Available, l)
-		}
-	}
-	paged, err := s.reviews.LoadPage(ctx, convProject(ref), tx, rreq)
-	if err != nil {
-		return out, err
-	}
-	out.Review, out.ReviewGaps = paged.Items, paged.Gaps
-	sums, err := s.reviews.Summaries(ctx, convProject(ref), []uint64{tx})
-	if err != nil {
-		return out, err
-	}
-	out.RevSummary = sums[tx]
-	reviewers, err := s.reviews.Reviewers(ctx, convProject(ref), tx)
-	if err != nil {
-		return out, err
-	}
-	if out.Solic, err = s.loadSolicitudes(ctx, ref, u, c, reviewers); err != nil {
-		return out, err
-	}
-	notes := parseJigNotes(c.Show.PostNotes)
-	noteIDs, linked := jigNoteRefs(notes)
-	copies, err := s.reviews.Copies(ctx, convProject(ref), tx, noteIDs, linked)
-	if err != nil {
-		return out, err
-	}
-	out.JigNotes = otherJigNotes(notes, copies)
-	out.Issues, _ = s.issues.IssuesOfLand(ctx, convProject(ref), tx)
-	if out.Links, err = s.conv.Links(ctx, sub); err != nil {
-		return out, err
-	}
-	s.titleLinks(ctx, ref.Project.ID, out.Links)
 	out.Grafts, out.GraftsOut = changeGrafts(c)
 	out.Also, out.Gone = s.carried(ctx, ref.Project, c.Show.Tx, out.GraftsOut)
-	if u != nil && out.CanComment {
-		out.Viewed, _ = s.reviews.ViewedCount(ctx, convProject(ref), u.ID, tx)
-	}
 	return out, nil
 }
 
@@ -1537,7 +1525,7 @@ func (s *Server) mdPreview(w http.ResponseWriter, r *http.Request, ref vbase.Pro
 	// «texto» es como llama al suyo el formulario de una discusión nueva.
 	html := s.conv.RenderMarkdown(r.Context(), convProject(ref), vbase.FirstNonEmpty(r.FormValue("body"), r.FormValue("texto")))
 	if html == "" {
-		html = "<p class=\"mut\">Nada que mostrar todavía.</p>"
+		html = "<p class=\"mut\">" + textos.RevisionCompararConvNadaQueMostrar.T(r.Context()) + "</p>"
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
@@ -1623,13 +1611,14 @@ func (s *Server) loadTrunkFiltered(ctx context.Context, ref vbase.ProjectRef, u 
 	if tp.X.Review, err = s.reviews.Summaries(ctx, p, txs); err != nil {
 		return tp, err
 	}
+	tp.X.Requests = s.requestLinks(ctx, ref, u, txs)
 	return tp, nil
 }
 
 // ---------- en vivo ----------
 
 // pulse avisa a quien mire un cambio de que su conversación, etiquetas o revisión cambiaron. Es una señal del Bus (la misma
-// capa que usan Enjambre y Para mirar); sin Bus no hace nada y las páginas siguen funcionando al recargar.
+// capa que usan Enjambre y Avisos); sin Bus no hace nada y las páginas siguen funcionando al recargar.
 func (s *Server) pulse(ref vbase.ProjectRef, kind string, tx uint64) {
 	if s.vivo.bus != nil && tx > 0 {
 		s.vivo.bus.Send(live.Signal{Project: ref.Project.ID, Kind: kind, Tx: tx})
@@ -1718,12 +1707,12 @@ func (s *Server) liveObject(kind string) func(http.ResponseWriter, *http.Request
 // cuando cambia lo que mide state (si no es nil) o cuando accept (si no es nil) acepta una señal de otro tipo.
 func (s *Server) streamLive(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, kind string, n uint64, state func(context.Context) string, accept func(live.Signal) bool) {
 	if s.vivo.bus == nil {
-		http.Error(w, "la capa en vivo no está conectada", http.StatusServiceUnavailable)
+		http.Error(w, textos.RevisionCompararConvVivoNo.T(r.Context()), http.StatusServiceUnavailable)
 		return
 	}
 	fl, ok := w.(http.Flusher)
 	if !ok {
-		http.Error(w, "el servidor no puede transmitir eventos", http.StatusInternalServerError)
+		http.Error(w, textos.RevisionCompararConvNoTransmite.T(r.Context()), http.StatusInternalServerError)
 		return
 	}
 	release, ok := s.streamSlot(w, r)

@@ -18,22 +18,24 @@ import (
 	"jighub/internal/audit"
 	"jighub/internal/authz"
 	"jighub/internal/claves"
+	"jighub/internal/idioma"
 	"jighub/internal/quota"
 	"jighub/internal/rls"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // transferBlockers es lo que se le dice a quien no puede traspasar todavía, por el motivo que da TransferBlocker.
-var transferBlockers = map[string]string{
-	"compartido": "Otra organización de esta instalación tiene registrado el mismo proyecto de jig: no se traspasa mientras sean dos.",
-	"nombre":     "En el destino ese nombre no está disponible.",
-	"moderacion": "La administración tiene cerrado el proyecto o una de las dos organizaciones: no se traspasa hasta que se levante.",
-	"derivados":  "No es público y tiene copias (derivados), que no pueden quedar en una organización distinta de la de su original.",
-	"paquetes":   "Tiene paquetes publicados. Su dirección lleva la organización, así que todavía no se puede traspasar un proyecto con paquetes.",
-	"importando": "Hay una importación o una migración sin terminar. Espera a que acabe o cancélala.",
-	"propuesta":  "Hay una propuesta uniéndose. Espera a que jig la conteste.",
-	"tareas":     "Hay tareas en marcha o en cola. Espera a que acaben o cancélalas.",
-	"subida":     "Hay una subida en curso. Vuelve a intentarlo en unos minutos.",
+var transferBlockers = map[string]idioma.Texto{
+	"compartido": textos.OrgHTraspasoCompartido,
+	"nombre":     textos.OrgHTraspasoNombre,
+	"moderacion": textos.OrgHTraspasoModeracion,
+	"derivados":  textos.OrgHTraspasoDerivados,
+	"paquetes":   textos.OrgHTraspasoPaquetes,
+	"importando": textos.OrgHTraspasoImportando,
+	"propuesta":  textos.OrgHTraspasoPropuesta,
+	"tareas":     textos.OrgHTraspasoTareas,
+	"subida":     textos.OrgHTraspasoSubida,
 }
 
 // TransferPreview es lo que la pantalla enseña antes de confirmar.
@@ -48,7 +50,7 @@ type TransferPreview struct {
 // mayTransfer es quién: una persona con su sesión, dueña de la organización de origen.
 func (s *Service) mayTransfer(ctx context.Context, c Caller, p store.Project) error {
 	if c.Actor.Token != nil || !c.Actor.IsHuman() {
-		return forbidden("Un proyecto lo traspasa una persona con su sesión en la web, no un token ni un agente.")
+		return errFijo(KindForbidden, textos.OrgHTraspasoSoloPersona)
 	}
 	return s.must(ctx, c, authz.ProjectDelete, authz.ProjectRes(p), &p.OrgID, "project", p.Slug)
 }
@@ -131,13 +133,13 @@ func (s *Service) reviewMove(ctx context.Context, p store.Project, dest uuid.UUI
 func transferable(p store.Project) error {
 	switch {
 	case p.ArchivedAt.Valid:
-		return conflict("Está archivado: reábrelo antes de traspasarlo.")
+		return errFijo(KindConflict, textos.OrgHTraspasoArchivado)
 	case p.JigdDoubtMs != nil:
 		return errInDoubt
 	case Replaced(p.JigdProject):
-		return conflict("Este registro está desligado de jig: no se traspasa.")
+		return errFijo(KindConflict, textos.OrgHTraspasoDesligado)
 	case p.VisibilityCap != nil && *p.VisibilityCap != authz.VisPublic:
-		return conflict("Es una copia de un proyecto que no es público: no cambia de organización.")
+		return errFijo(KindConflict, textos.OrgHTraspasoCopiaPrivada)
 	}
 	return nil
 }
@@ -152,16 +154,16 @@ func (s *Service) TransferProject(ctx context.Context, c Caller, p store.Project
 		return p, err
 	}
 	if dest.ID == p.OrgID {
-		return p, invalid("El proyecto ya es de «%s».", dest.Slug)
+		return p, errCon1(KindInvalid, textos.OrgHTraspasoYaEs, dest.Slug)
 	}
 	if ok, err := s.CanReceive(ctx, c, dest.ID); err != nil {
 		return p, err
 	} else if !ok {
 		_ = s.denied(rls.WithOrg(ctx, dest.ID), c, &dest.ID, authz.OrgProjectCreate, "org", dest.Slug)
-		return p, forbidden("Solo puedes traspasarlo a tu espacio personal o a una organización donde puedas crear proyectos. A las demás se lo puedes pedir.")
+		return p, errFijo(KindForbidden, textos.OrgHTraspasoDestino)
 	}
 	if strings.TrimSpace(typed) != p.Slug {
-		return p, invalid("Para traspasarlo, escribe el nombre del proyecto exactamente: «%s».", p.Slug)
+		return p, errCon1(KindInvalid, textos.OrgHTraspasoEscribeNombre, p.Slug)
 	}
 	confirmed, err := s.reviewMove(ctx, p, dest.ID, allow, c.Actor.ID)
 	if err != nil {
@@ -213,7 +215,7 @@ func (s *Service) moveProject(ctx context.Context, c Caller, p store.Project, de
 			return p, err
 		}
 	}
-	all := rls.Maintenance(ctx, "traspaso de un proyecto: toca dos organizaciones; cada consulta filtra por sus ids")
+	all := rls.Maintenance(ctx, "traspaso de un proyecto: toca dos organizaciones; cada consulta filtra por sus ids") // idioma: no, motivo interno
 	var out store.Project
 	err := s.txIn(all, nil, func(in context.Context, q *store.Queries) error {
 		if err := LockAccess(in, q, []uuid.UUID{p.OrgID, dest.ID}, nil, append(slices.Clone(m.accounts), c.Actor.ID)...); err != nil {
@@ -240,7 +242,7 @@ func (s *Service) moveProject(ctx context.Context, c Caller, p store.Project, de
 		}
 		cur, err := q.LockProjectForTransfer(in, p.ID)
 		if errors.Is(err, pgx.ErrNoRows) || err == nil && (cur.OrgID != p.OrgID || cur.Slug != p.Slug) {
-			return conflict("El proyecto cambió mientras lo confirmabas. Vuelve a abrir la página.")
+			return errFijo(KindConflict, textos.OrgHTraspasoCambio)
 		}
 		if err != nil {
 			return err
@@ -264,7 +266,7 @@ func (s *Service) moveProject(ctx context.Context, c Caller, p store.Project, de
 			return err
 		}
 		if msg, ok := transferBlockers[why]; ok {
-			return conflict("%s", msg)
+			return errFijo(KindConflict, msg)
 		}
 		if m.last != nil {
 			if err := m.last(in, q, cur); err != nil {
@@ -316,7 +318,7 @@ func (s *Service) moveProject(ctx context.Context, c Caller, p store.Project, de
 		if out, err = q.GetProjectByID(in, cur.ID); err != nil {
 			return err
 		}
-		detail := map[string]any{"de": from.Slug + "/" + cur.Slug, "a": to.Slug + "/" + cur.Slug, "antes": cur.Visibility, "después": out.Visibility}
+		detail := map[string]any{"de": from.Slug + "/" + cur.Slug, "a": to.Slug + "/" + cur.Slug, "antes": cur.Visibility, "después": out.Visibility} // idioma: no, auditoría
 		maps.Copy(detail, m.detail)
 		for _, org := range []uuid.UUID{from.ID, to.ID} {
 			if err := audit.Write(in, q, audit.Event{OrgID: &org, Action: audit.ProjectTransferred, ResourceKind: "project", ResourceID: cur.Slug, IP: c.IP,
@@ -340,7 +342,7 @@ func (s *Service) moveProject(ctx context.Context, c Caller, p store.Project, de
 	case errors.Is(err, errStale):
 		return p, m.deny(ctx)
 	case isUnique(err):
-		return p, conflict("%s", transferBlockers["nombre"])
+		return p, errFijo(KindConflict, transferBlockers["nombre"])
 	case err != nil:
 		QuotaRejected(rls.WithOrg(ctx, dest.ID), s.q, err, audit.Event{IP: c.IP}.By(c.Actor))
 		return p, err
@@ -358,6 +360,10 @@ func (s *Service) moveProject(ctx context.Context, c Caller, p store.Project, de
 // MovedProject es el proyecto que estaba en esa dirección y se traspasó, si actor puede verlo. moved dice si la dirección es de
 // un traspaso, se pueda ver o no.
 func MovedProject(ctx context.Context, q store.Querier, az *authz.Authorizer, org uuid.UUID, slug string, actor authz.Actor) (p store.Project, moved, visible bool) {
+	// Un proyecto que sigue en su dirección no está traspasado, y la petición lo lee de todos modos.
+	if _, err := q.GetProject(ctx, store.GetProjectParams{OrgID: org, Slug: slug}); err == nil {
+		return p, false, false
+	}
 	to, err := q.GetProjectRedirect(rls.WithOrg(ctx, org), store.GetProjectRedirectParams{OrgID: org, Slug: slug})
 	if err != nil {
 		if !errors.Is(err, pgx.ErrNoRows) {
@@ -368,7 +374,7 @@ func MovedProject(ctx context.Context, q store.Querier, az *authz.Authorizer, or
 	if to == nil { // el proyecto se borró después; el nombre sigue reservado
 		return p, true, false
 	}
-	p, err = q.GetProjectByID(rls.Maintenance(ctx, "traspaso: la dirección de antes lleva a la organización de ahora"), *to)
+	p, err = q.GetProjectByID(rls.Maintenance(ctx, "traspaso: la dirección de antes lleva a la organización de ahora"), *to) // idioma: no, motivo interno
 	if err != nil || p.JigdDoubtMs != nil || !az.Can(rls.WithOrg(ctx, p.OrgID), actor, authz.ProjectRead, authz.ProjectRes(p)) {
 		return store.Project{}, true, false
 	}

@@ -8,6 +8,7 @@ import (
 	"jighub/internal/audit"
 	"jighub/internal/authz"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // ConvertToOutside saca a una persona de la organización y la deja de colaboradora externa: conserva en cada proyecto el rol
@@ -18,26 +19,26 @@ func (s *Service) ConvertToOutside(ctx context.Context, c Caller, org store.Orga
 	if err := s.must(ctx, c, authz.OrgMembersManage, authz.OrgRes(org.ID), &org.ID, "org", org.Slug); err != nil {
 		return 0, err
 	}
-	const reason = "pasó a colaborador externo"
+	const reason = "pasó a colaborador externo" // idioma: no, se guarda
 	can := s.allowed(c, authz.OrgMembersManage, authz.OrgRes(org.ID), org.ID, "org", org.Slug)
 	var cut CutDone
 	kept := 0
 	err := s.locked(ctx, org.ID, can, nil, func(ctx context.Context, q *store.Queries) error {
 		u, err := q.GetUser(ctx, userID)
 		if err != nil {
-			return notFound("Esa cuenta no existe.")
+			return errFijo(KindNotFound, textos.OrgBErrNoCuenta)
 		}
 		old, err := q.GetOrgMemberRole(ctx, store.GetOrgMemberRoleParams{OrgID: org.ID, UserID: userID})
 		if err != nil {
-			return notFound("@%s no es de la organización.", u.Handle)
+			return errCon1(KindNotFound, textos.OrgBErrNoEsDeLaOrg, u.Handle)
 		}
 		switch {
 		case userID == c.Actor.ID:
-			return invalid("A ti no te conviertes: pídeselo a otra dueña.")
+			return errFijo(KindInvalid, textos.OrgBErrNoATi)
 		case u.Kind != "person":
-			return invalid("Solo una persona puede ser colaboradora externa.")
+			return errFijo(KindInvalid, textos.OrgBErrSoloPersonaExterna)
 		case old == string(authz.RoleOwner):
-			return conflict("@%s es dueña: cámbiale antes el rol.", u.Handle)
+			return errCon1(KindConflict, textos.OrgBErrEsDuena, u.Handle)
 		}
 		if err := refuseDirectoryOrgMember(ctx, q, org.ID, userID); err != nil {
 			return err
@@ -62,7 +63,7 @@ func (s *Service) ConvertToOutside(ctx context.Context, c Caller, org store.Orga
 			all[r.ProjectID] = true
 		}
 		if len(all) == 0 {
-			return conflict("@%s no tiene acceso dado en ningún proyecto, así que no le quedaría nada: si es lo que quieres, quítala.", u.Handle)
+			return errCon1(KindConflict, textos.OrgBErrSinAcceso, u.Handle)
 		}
 		kept = len(all)
 		by := c.Actor.ID

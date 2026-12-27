@@ -12,8 +12,10 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"jighub/internal/config"
+	"jighub/internal/idioma"
 	"jighub/internal/notify"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // Topes de avisos de acceso en 24 horas. El de quien añade vale siempre; en la nube, donde cualquiera crea organizaciones, también
@@ -93,6 +95,6 @@ func (s *Server) evOwnerOffer(ctx context.Context, by store.User, org store.Orga
 	}
 	dest := "duenos:" + org.ID.String() + ":" + by.ID.String() + ":" + strconv.FormatInt(offer.OwnerOfferedAt.Time.UnixMicro(), 10)
 	s.evAccess(ctx, by, to.Handle, org.ID, dest, notify.Event{Title: title, Href: "/orgs",
-		Body: "@" + by.Handle + " te propone ser dueño. Se acepta o se rechaza en Organizaciones."},
+		Body: textos.EnjambreAgentesDuenoPropone.T(idioma.Con(ctx, to.Language), by.Handle)},
 		accessQuota{accessOwnerOffer, org.ID.String() + ":" + to.ID.String()})
 }

@@ -39,7 +39,7 @@ type CIVerifier interface {
 }
 
 // ciGrantMsg es la única explicación que recibe quien presenta un token de CI rechazado.
-const ciGrantMsg = "el token de CI no es válido o no corresponde a ninguna política de confianza"
+const ciGrantMsg = "el token de CI no es válido o no corresponde a ninguna política de confianza" // idioma: no: lo lee la API
 
 // ciPurge limita el barrido de `jti` vencidos a uno por minuto y proceso.
 type ciPurge struct {
@@ -104,7 +104,7 @@ func (e *Exchanger) exchangeCI(ctx context.Context, r ExchangeRequest) (Exchange
 		return zero, oerr(400, "invalid_request", "falta subject_token")
 	}
 	if r.RequestedTokenType != "" && r.RequestedTokenType != TypeAccessToken && r.RequestedTokenType != TypeJWT {
-		return zero, oerr(400, "invalid_request", "requested_token_type admitido: access_token o jwt")
+		return zero, oerr(400, "invalid_request", "requested_token_type admitido: access_token o jwt") // idioma: no: lo lee la API
 	}
 	jigd := r.Audience
 	if jigd == "" && len(e.Audiences) == 1 {
@@ -112,18 +112,18 @@ func (e *Exchanger) exchangeCI(ctx context.Context, r ExchangeRequest) (Exchange
 	}
 	registry := jigd == e.RegistryAudience() // publicar paquetes desde CI (ci_paquetes.go)
 	if jigd == "" || !registry && !e.audienceOK(jigd) {
-		return zero, oerr(400, "invalid_target", "audience desconocida: indica el jigd para el que pides el token")
+		return zero, oerr(400, "invalid_target", "audience desconocida: indica el jigd para el que pides el token") // idioma: no: lo lee la API
 	}
 	var jkt string
 	switch {
 	case registry && !e.RequireDPoP: // npm y curl no firman pruebas DPoP
 	case registry: // y el token del registro es Bearer: donde se exige DPoP no se entrega
-		return deny("dpop requerido: el registro de paquetes no lo admite", nil, nil)
+		return deny("dpop requerido: el registro de paquetes no lo admite", nil, nil) // idioma: no: lo lee la API
 	case r.DPoP != "":
 		var err error
 		if jkt, err = e.dpop.Verify(ctx, r.DPoP, http.MethodPost, e.TokenURL()); err != nil {
 			if !errors.Is(err, ErrDPoP) {
-				return zero, oerr(500, "server_error", "no se pudo comprobar la prueba DPoP")
+				return zero, oerr(500, "server_error", "no se pudo comprobar la prueba DPoP") // idioma: no: lo lee la API
 			}
 			return deny("dpop", nil, nil)
 		}
@@ -136,30 +136,30 @@ func (e *Exchanger) exchangeCI(ctx context.Context, r ExchangeRequest) (Exchange
 	}
 	iss, ok := sso.PeekIssuer(r.SubjectToken)
 	if !ok {
-		return deny("no es un JWT", nil, nil)
+		return deny("no es un JWT", nil, nil) // idioma: no: lo lee la API
 	}
 	org := strings.ToLower(strings.TrimSpace(r.Org))
 	if org == "" {
-		return zero, oerr(400, "invalid_request", "falta jighub_org: el nombre de tu organización en jighub")
+		return zero, oerr(400, "invalid_request", "falta jighub_org: el nombre de tu organización en jighub") // idioma: no: lo lee la API
 	}
 	r.Org, r.Project = e.currentNames(ctx, org, strings.ToLower(strings.TrimSpace(r.Project)))
 	org = r.Org
 	known, err := e.q.CIIssuerAudiences(ctx, store.CIIssuerAudiencesParams{OrgSlug: org, Issuer: iss})
 	if err != nil {
-		return zero, oerr(500, "server_error", "no se pudo leer las políticas")
+		return zero, oerr(500, "server_error", "no se pudo leer las políticas") // idioma: no: lo lee la API
 	}
 	pols, err := e.q.ListCIPoliciesForExchange(ctx, store.ListCIPoliciesForExchangeParams{OrgSlug: org, Issuer: iss,
 		ProjectSlug: strings.ToLower(strings.TrimSpace(r.Project))})
 	if err != nil {
-		return zero, oerr(500, "server_error", "no se pudo leer las políticas")
+		return zero, oerr(500, "server_error", "no se pudo leer las políticas") // idioma: no: lo lee la API
 	}
 	// Solo se llama a un emisor que alguien de esa organización dio de alta.
 	if len(known) == 0 {
-		return deny("emisor sin políticas", nil, map[string]any{"emisor": iss})
+		return deny("emisor sin políticas", nil, map[string]any{"emisor": iss}) // idioma: no: lo lee la API
 	}
 	tok, err := e.CI.VerifyWorkload(ctx, iss, r.SubjectToken, sso.WorkloadCheck{Now: now})
 	if err != nil {
-		return deny("token no verificado: "+short(err.Error()), nil, map[string]any{"emisor": iss})
+		return deny("token no verificado: "+short(err.Error()), nil, map[string]any{"emisor": iss}) // idioma: no: lo lee la API
 	}
 	for _, k := range known {
 		if inList(tok.Audience, k.Audience) {
@@ -168,7 +168,7 @@ func (e *Exchanger) exchangeCI(ctx context.Context, r ExchangeRequest) (Exchange
 	}
 	// Solo cuentan las que hoy valen: una sin nadie que responda no puede hacer ambiguas a las demás.
 	var hits []ciHit
-	why := "ninguna política casa"
+	why := "ninguna política casa" // idioma: no: lo lee la API
 	var broken *store.TrustPolicy
 	for _, p := range pols {
 		var cond citrust.Conditions
@@ -180,7 +180,7 @@ func (e *Exchanger) exchangeCI(ctx context.Context, r ExchangeRequest) (Exchange
 		}
 		hit, reason, err := e.ciCheck(rls.WithOrg(ctx, p.OrgID), p)
 		if err != nil {
-			return zero, oerr(500, "server_error", "no se pudo comprobar la política")
+			return zero, oerr(500, "server_error", "no se pudo comprobar la política") // idioma: no: lo lee la API
 		}
 		if reason != "" {
 			why, broken = reason, &p
@@ -198,7 +198,7 @@ func (e *Exchanger) exchangeCI(ctx context.Context, r ExchangeRequest) (Exchange
 		return deny(why, broken, map[string]any{"emisor": iss, "sub": short(tok.Subject)})
 	case 1:
 	default:
-		return deny("varias políticas casan: hacen falta políticas que no se solapen", nil, map[string]any{"emisor": iss, "sub": short(tok.Subject), "casan": len(hits)})
+		return deny("varias políticas casan: hacen falta políticas que no se solapen", nil, map[string]any{"emisor": iss, "sub": short(tok.Subject), "casan": len(hits)}) // idioma: no: lo lee la API
 	}
 	pol, agent, owner := hits[0].policy, hits[0].agent, hits[0].owner
 	ctx = rls.WithOrg(ctx, pol.OrgID) // desde aquí solo se ve esta organización
@@ -206,10 +206,10 @@ func (e *Exchanger) exchangeCI(ctx context.Context, r ExchangeRequest) (Exchange
 	n, err := e.q.UseTrustJTI(ctx, store.UseTrustJTIParams{Issuer: iss, Jti: tok.JTI, OrgID: pol.OrgID, PolicyID: &pol.ID,
 		ExpiresAt: pgtype.Timestamptz{Time: tok.Expiry.Add(sso.WorkloadSkew), Valid: true}})
 	if err != nil {
-		return zero, oerr(500, "server_error", "no se pudo registrar el token")
+		return zero, oerr(500, "server_error", "no se pudo registrar el token") // idioma: no: lo lee la API
 	}
 	if n == 0 {
-		return deny("token ya usado (jti repetido)", &pol, map[string]any{"sub": short(tok.Subject)})
+		return deny("token ya usado (jti repetido)", &pol, map[string]any{"sub": short(tok.Subject)}) // idioma: no: lo lee la API
 	}
 	perms := map[authz.Action]bool{}
 	for _, p := range pol.Permissions {
@@ -229,7 +229,7 @@ func (e *Exchanger) exchangeCI(ctx context.Context, r ExchangeRequest) (Exchange
 	} else {
 		projects, err := e.q.ListProjects(ctx, pol.OrgID)
 		if err != nil {
-			return zero, oerr(500, "server_error", "no se pudo calcular el alcance")
+			return zero, oerr(500, "server_error", "no se pudo calcular el alcance") // idioma: no: lo lee la API
 		}
 		ts.ProjectIDs = map[uuid.UUID]bool{}
 		for _, p := range projects {
@@ -242,19 +242,19 @@ func (e *Exchanger) exchangeCI(ctx context.Context, r ExchangeRequest) (Exchange
 	var allowed []string
 	if len(ts.ProjectIDs) > 0 { // sin proyectos, TokenScope vacío significaría «todos»: no se llama
 		if allowed, err = e.scopesFor(ctx, authz.ActorOf(agent).WithToken(ts), false, false, nil, nil); err != nil {
-			return zero, oerr(500, "server_error", "no se pudo calcular el alcance")
+			return zero, oerr(500, "server_error", "no se pudo calcular el alcance") // idioma: no: lo lee la API
 		}
 	}
 	scopes, err := narrow(allowed, asAllowed(r.Scope, allowed))
 	if err != nil { // lo pedido no cabe en la política ni en lo que el agente puede: sin decir cuál es la política ni qué tiene
-		deny("alcance pedido fuera de lo que la política concede", &pol, nil)
-		return zero, oerr(400, "invalid_scope", "el alcance pedido no está permitido para esta identidad")
+		deny("alcance pedido fuera de lo que la política concede", &pol, nil)                              // idioma: no: lo lee la API
+		return zero, oerr(400, "invalid_scope", "el alcance pedido no está permitido para esta identidad") // idioma: no: lo lee la API
 	}
 	if len(scopes) == 0 {
 		if cut, err := e.az.TokenCut(ctx, authz.ActorOf(agent).WithToken(ts), pol.OrgID); err == nil && cut {
-			return deny("la política no entra en la organización: espera que quien es dueño la apruebe, o se le quitó el acceso", &pol, nil)
+			return deny("la política no entra en la organización: espera que quien es dueño la apruebe, o se le quitó el acceso", &pol, nil) // idioma: no: lo lee la API
 		}
-		return deny("el agente no puede nada ahora mismo en lo que cubre la política", &pol, nil)
+		return deny("el agente no puede nada ahora mismo en lo que cubre la política", &pol, nil) // idioma: no: lo lee la API
 	}
 	ttl := time.Duration(pol.TtlSeconds) * time.Second
 	if ttl < citrust.MinTTL || ttl > citrust.MaxTTL {
@@ -269,7 +269,7 @@ func (e *Exchanger) exchangeCI(ctx context.Context, r ExchangeRequest) (Exchange
 	}
 	signed, claims, err := e.mint(ctx, claims, issuer, now)
 	if err != nil {
-		return zero, oerr(500, "server_error", "no se pudo firmar el token")
+		return zero, oerr(500, "server_error", "no se pudo firmar el token") // idioma: no: lo lee la API
 	}
 	_ = e.q.TouchTrustPolicy(ctx, pol.ID)
 	e.au.Log(ctx, audit.Event{OrgID: &pol.OrgID, ActorID: agent.ID, ActorKind: "agent", Action: audit.CIExchange, ResourceKind: "trust_policy", ResourceID: pol.ID.String(), IP: r.IP,
@@ -296,26 +296,26 @@ type ciHit struct {
 func (e *Exchanger) ciCheck(ctx context.Context, pol store.TrustPolicy) (ciHit, string, error) {
 	agent, err := e.q.GetUser(ctx, pol.AgentID)
 	if errors.Is(err, pgx.ErrNoRows) || err == nil && (agent.Kind != "agent" || agent.DisabledAt.Valid) {
-		return ciHit{}, "el agente de la política no es válido", nil
+		return ciHit{}, "el agente de la política no es válido", nil // idioma: no: lo lee la API
 	}
 	if err != nil {
 		return ciHit{}, "", err
 	}
 	owner, ok := e.agentOwner(ctx, agent, pol.OrgID)
 	if !ok {
-		return ciHit{}, "el agente no tiene un responsable válido", nil
+		return ciHit{}, "el agente no tiene un responsable válido", nil // idioma: no: lo lee la API
 	}
 	if expired, err := citrust.Expire(ctx, e.q, e.az, pol); err != nil {
 		return ciHit{}, "", err
 	} else if expired {
-		return ciHit{}, "quien responde por la política ya no puede: queda caducada hasta que alguien la confirme", nil
+		return ciHit{}, "quien responde por la política ya no puede: queda caducada hasta que alguien la confirme", nil // idioma: no: lo lee la API
 	}
 	ok, err = e.policyStands(ctx, pol, agent)
 	if err != nil {
 		return ciHit{}, "", err
 	}
 	if !ok {
-		return ciHit{}, "quien responde por la política o por su agente ya no puede: hay que confirmarla", nil
+		return ciHit{}, "quien responde por la política o por su agente ya no puede: hay que confirmarla", nil // idioma: no: lo lee la API
 	}
 	return ciHit{policy: pol, agent: agent, owner: owner}, "", nil
 }

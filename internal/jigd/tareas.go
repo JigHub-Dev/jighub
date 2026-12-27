@@ -5,6 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"strings"
+
+	"jighub/internal/idioma"
+	"jighub/internal/textos"
 )
 
 // La cola de tareas bajo demanda (docs/PETICIONES-A-JIG.md, T2 y T3): jighub encola por nombre una tarea del `jig.toml` de un @N y
@@ -89,8 +92,7 @@ func QueueFull(err error) bool {
 }
 
 // TooManyProjectsMessage es lo que se dice cuando jig no admite otro proyecto: no es falta de espacio ni culpa de quien pide.
-const TooManyProjectsMessage = "La instalación llegó al máximo de proyectos que admite: ahora no se puede crear, importar ni " +
-	"derivar ninguno. No es por tu cuenta. Avisa a quien la administra."
+var TooManyProjectsMessage = textos.EntregaETopeProyectos.En(idioma.ES)
 
 // TooManyProjects dice si jig negó un proyecto nuevo por uno de sus topes de cuántos o cuánto puede haber (`[net.limits]`).
 func TooManyProjects(err error) bool {

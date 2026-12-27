@@ -36,7 +36,7 @@ func (s *Service) Recent(ctx context.Context, ids, seen, member []uuid.UUID, now
 	if len(ids) == 0 {
 		return out, nil
 	}
-	ctx = rls.Maintenance(ctx, "lo último de tus agentes: cruza organizaciones; solo los proyectos que quien mira ve")
+	ctx = rls.Maintenance(ctx, "lo último de tus agentes: cruza organizaciones; solo los proyectos que quien mira ve") // idioma: no
 	day := now.Add(-24 * time.Hour)
 	var agent, project uuid.UUID
 	var tx int64

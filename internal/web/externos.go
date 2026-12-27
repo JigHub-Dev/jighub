@@ -4,6 +4,7 @@ package web
 // todos y pasar a miembro piden confirmar quién eres.
 
 import (
+	"context"
 	"encoding/csv"
 	"fmt"
 	"log/slog"
@@ -12,12 +13,15 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgtype"
 
 	"jighub/internal/accounts"
 	"jighub/internal/audit"
 	"jighub/internal/authz"
 	"jighub/internal/hojacsv"
+	"jighub/internal/idioma"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 )
 
@@ -30,8 +34,8 @@ func init() {
 		g.HandleFunc("POST /orgs/{org}/externos/{uid}/miembro", s.acct(s.outsideToMember))
 		g.HandleFunc("POST /orgs/{org}/externos/invitaciones/{id}/retirar", s.acct(s.outsideInviteRevoke))
 	})
-	vbase.AuditLabels[audit.OutsideRemoved] = "Quitó todo el acceso a un colaborador externo"
-	vbase.AuditLabels[audit.OutsideExported] = "Descargó la lista de colaboradores externos"
+	vbase.AuditLabels[audit.OutsideRemoved] = textos.ProyectoAjustesAuditExtQuitado.En(idioma.ES)
+	vbase.AuditLabels[audit.OutsideExported] = textos.ProyectoAjustesAuditExtExportado.En(idioma.ES)
 }
 
 // outsideOrg carga la organización y deja pasar solo a sus dueños.
@@ -41,7 +45,7 @@ func (s *Server) outsideOrg(w http.ResponseWriter, r *http.Request, c accounts.C
 		return org, role, false
 	}
 	if !s.authz.Can(r.Context(), c.Actor, authz.OrgMembersManage, authz.OrgRes(org.ID)) {
-		s.fail(w, r, http.StatusForbidden, "Solo para dueños", "Los colaboradores externos los ven y los cambian los dueños de la organización.")
+		s.fail(w, r, http.StatusForbidden, textos.ProyectoAjustesExtSoloDuenos.T(r.Context()), textos.ProyectoAjustesExtSoloDuenosDetalle.T(r.Context()))
 		return org, role, false
 	}
 	return org, role, true
@@ -54,7 +58,7 @@ func (s *Server) outsideList(w http.ResponseWriter, r *http.Request, u store.Use
 	}
 	ctx := r.Context()
 	page, _ := strconv.Atoi(r.URL.Query().Get("pagina"))
-	vm := vbase.OutsideVM{OrgVM: s.orgBase(w, r, u, c, org, role, "externos", "Colaboradores externos"), PageNum: max(page, 1)}
+	vm := vbase.OutsideVM{OrgVM: s.orgBase(w, r, u, c, org, role, "externos", textos.ProyectoAjustesExtTitulo.T(ctx)), PageNum: max(page, 1)}
 	vm.ByInvite = s.invitesAccepted()
 	rows, more, err := s.accounts.OutsideCollaborators(ctx, c, org, vm.PageNum)
 	if err != nil {
@@ -71,26 +75,26 @@ func (s *Server) outsideList(w http.ResponseWriter, r *http.Request, u store.Use
 		row := vbase.OutsideRow{UserID: o.ID, Handle: o.Handle, Name: o.DisplayName, Agent: o.Kind == "agent", Disabled: o.DisabledAt.Valid}
 		switch {
 		case o.OrgAgent:
-			row.Note = "Agente de esta organización"
+			row.Note = textos.ProyectoAjustesExtAgenteEsta.T(ctx)
 		case o.Responsible != "":
-			row.Note = "Agente de @" + o.Responsible
+			row.Note = textos.ProyectoAjustesExtAgenteDe.T(ctx, o.Responsible)
 		case row.Agent:
-			row.Note = "Agente de otra organización"
+			row.Note = textos.ProyectoAjustesExtAgenteOtra.T(ctx)
 		}
 		for _, a := range o.Access {
-			until, _ := accessDay(a.ExpiresAt)
+			until := outsideLimit(ctx, a.ExpiresAt)
 			row.Access = append(row.Access, vbase.OutsideAccessRow{RoleID: a.RoleID, Project: a.Name, Href: "/" + org.Slug + "/" + a.Slug,
 				Role: authz.Role(a.Role), Since: a.CreatedAt.Time, By: a.GrantedBy, Expires: until})
 		}
 		vm.Rows = append(vm.Rows, row)
 	}
 	for _, i := range named {
-		until, _ := accessDay(i.AccessExpiresAt)
+		until := outsideLimit(ctx, i.AccessExpiresAt)
 		vm.Invites = append(vm.Invites, vbase.OutsideInvite{ID: i.ID, ProjectID: i.ProjectID, Project: i.Slug, ByName: true, Handle: i.Handle,
 			Agent: i.Kind == "agent", Role: authz.Role(i.Role), Expires: i.ExpiresAt.Time, AccessUntil: until})
 	}
 	for _, i := range links {
-		until, _ := accessDay(i.AccessExpiresAt)
+		until := outsideLimit(ctx, i.AccessExpiresAt)
 		vm.Invites = append(vm.Invites, vbase.OutsideInvite{ID: i.ID, ProjectID: i.ProjectID, Project: i.Slug, Note: i.Note, CreatedBy: i.CreatedHandle,
 			Claimed: i.ClaimedHandle, Role: authz.Role(i.Role), Expires: i.ExpiresAt.Time, AccessUntil: until})
 	}
@@ -98,9 +102,17 @@ func (s *Server) outsideList(w http.ResponseWriter, r *http.Request, u store.Use
 	s.render(w, r, http.StatusOK, vbase.OutsidePageView(vm))
 }
 
+// outsideLimit es hasta cuándo vale un acceso; vacío si no caduca.
+func outsideLimit(ctx context.Context, t pgtype.Timestamptz) string {
+	if !t.Valid {
+		return ""
+	}
+	return idioma.Limite(ctx, t.Time.UTC())
+}
+
 func (s *Server) outsideReadFail(w http.ResponseWriter, r *http.Request, err error) {
 	slog.ErrorContext(r.Context(), "no se pudieron leer los colaboradores externos", "error", err)
-	s.fail(w, r, http.StatusInternalServerError, "No pudimos leer los colaboradores externos", "Es un fallo nuestro; mira el registro del servidor.")
+	s.fail(w, r, http.StatusInternalServerError, textos.ProyectoAjustesExtNoLeidos.T(r.Context()), textos.ProyectoAjustesExtMiraRegistro.T(r.Context()))
 }
 
 func (s *Server) outsideCSV(w http.ResponseWriter, r *http.Request, _ store.User, c accounts.Caller) {
@@ -108,22 +120,23 @@ func (s *Server) outsideCSV(w http.ResponseWriter, r *http.Request, _ store.User
 	if !ok {
 		return
 	}
-	rows, err := s.accounts.ExportOutside(r.Context(), c, org)
+	ctx := r.Context()
+	rows, err := s.accounts.ExportOutside(ctx, c, org)
 	if err != nil {
 		s.outsideReadFail(w, r, err)
 		return
 	}
 	h := w.Header()
 	h.Set("Content-Type", "text/csv; charset=utf-8")
-	h.Set("Content-Disposition", fmt.Sprintf(`attachment; filename="externos-%s-%s.csv"`, org.Slug, time.Now().UTC().Format("20060102")))
+	h.Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s-%s-%s.csv"`, textos.ProyectoAjustesExtCsvArchivo.T(ctx), org.Slug, time.Now().UTC().Format("20060102")))
 	h.Set("Cache-Control", "no-store")
 	_, _ = w.Write([]byte("\xEF\xBB\xBF")) // para que Excel lea bien las tildes
 	cw := csv.NewWriter(w)
-	_ = cw.Write([]string{"usuario", "nombre", "tipo", "responsable", "estado", "proyecto", "rol", "desde_utc", "dado_por", "caduca_utc"})
+	_ = cw.Write([]string{textos.ProyectoAjustesExtCsvUsuario.T(ctx), textos.ProyectoAjustesExtCsvNombre.T(ctx), textos.ProyectoAjustesExtCsvTipo.T(ctx), textos.ProyectoAjustesExtCsvResponsable.T(ctx), textos.ProyectoAjustesExtCsvEstado.T(ctx), textos.ProyectoAjustesExtCsvProyecto.T(ctx), textos.ProyectoAjustesExtCsvRol.T(ctx), textos.ProyectoAjustesExtCsvDesde.T(ctx), textos.ProyectoAjustesExtCsvDadoPor.T(ctx), textos.ProyectoAjustesExtCsvCaduca.T(ctx)})
 	for _, o := range rows {
-		state := "activa"
+		state := textos.ProyectoAjustesExtCsvActiva.T(ctx)
 		if o.DisabledAt.Valid {
-			state = "desactivada"
+			state = textos.ProyectoAjustesExtCsvDesactivada.T(ctx)
 		}
 		for _, a := range o.Access {
 			until := ""
@@ -164,7 +177,7 @@ func (s *Server) outsideRoleRemove(w http.ResponseWriter, r *http.Request, _ sto
 		s.notFound(w, r)
 		return
 	}
-	s.finish(w, r, to, s.accounts.RemoveOutsideRole(r.Context(), c, org, uid, rid), "Acceso quitado.")
+	s.finish(w, r, to, s.accounts.RemoveOutsideRole(r.Context(), c, org, uid, rid), textos.ProyectoAjustesExtAccesoQuitado.T(r.Context()))
 }
 
 func (s *Server) outsideRemove(w http.ResponseWriter, r *http.Request, _ store.User, c accounts.Caller) {
@@ -172,7 +185,7 @@ func (s *Server) outsideRemove(w http.ResponseWriter, r *http.Request, _ store.U
 	if !ok {
 		return
 	}
-	s.finish(w, r, to, s.accounts.RemoveOutside(r.Context(), c, org, uid), "Se le quitó todo el acceso a la organización.")
+	s.finish(w, r, to, s.accounts.RemoveOutside(r.Context(), c, org, uid), textos.ProyectoAjustesExtTodoQuitado.T(r.Context()))
 }
 
 func (s *Server) outsideToMember(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
@@ -182,7 +195,7 @@ func (s *Server) outsideToMember(w http.ResponseWriter, r *http.Request, u store
 	}
 	role := authz.Role(formVal(r, "rol"))
 	if !role.Valid() || role == authz.RoleOwner { // el cargo de dueño se propone desde Miembros
-		s.fail(w, r, http.StatusBadRequest, "Rol no válido", "Elige lector, contribuidor o mantenedor.")
+		s.fail(w, r, http.StatusBadRequest, textos.ProyectoAjustesExtRolNoValido.T(r.Context()), textos.ProyectoAjustesExtEligeRol.T(r.Context()))
 		return
 	}
 	target, err := s.accounts.OutsideAccount(r.Context(), c, org, uid)
@@ -216,5 +229,5 @@ func (s *Server) outsideInviteRevoke(w http.ResponseWriter, r *http.Request, _ s
 	} else {
 		err = s.accounts.RevokeProjectLink(r.Context(), c, p, id)
 	}
-	s.finish(w, r, "/orgs/"+org.Slug+"/externos", err, "Invitación retirada.")
+	s.finish(w, r, "/orgs/"+org.Slug+"/externos", err, textos.ProyectoAjustesExtInvitacionRetirada.T(r.Context()))
 }

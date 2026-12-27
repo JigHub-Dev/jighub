@@ -1,7 +1,10 @@
 package vbase
 
 import (
+	"context"
+
 	"jighub/internal/issues"
+	"jighub/internal/textos"
 )
 
 // FiltersVM es el dato de la pantalla de filtros guardados.
@@ -44,9 +47,9 @@ func filtersOf(all []issues.SavedFilter, shared bool) []issues.SavedFilter {
 	return out
 }
 
-func filterConfirm(f issues.SavedFilter) string {
+func filterConfirm(ctx context.Context, f issues.SavedFilter) string {
 	if f.Shared {
-		return "¿Borrar «" + f.Name + "» para todo el proyecto? También se apagan sus avisos."
+		return textos.IssuesIFiltroBorrarCompartido.T(ctx, f.Name)
 	}
-	return "¿Borrar «" + f.Name + "»? También se apaga su aviso."
+	return textos.IssuesIFiltroBorrarPropio.T(ctx, f.Name)
 }

@@ -7,6 +7,8 @@
 // Los manejadores van en el documento y se instalan una sola vez: la navegación de htmx no toca el panel mientras apunte al mismo @N
 // (web/src/js/morph.js), así que las carpetas abiertas siguen abiertas; después de cada navegación solo se marca la ruta actual.
 
+import { tx, txn } from '../js/idioma.js'
+
 const H = document.documentElement
 const $ = (s, r = document) => r.querySelector(s)
 const $$ = (s, r = document) => [...r.querySelectorAll(s)]
@@ -83,15 +85,15 @@ const falla = (li, grupo) => {
   f.className = 'arbol-error'
   f.setAttribute('role', 'none')
   const t = document.createElement('span')
-  t.textContent = 'No se pudo cargar la carpeta.'
+  t.textContent = tx('Couldn’t load the folder.', 'No se pudo cargar la carpeta.')
   const b = document.createElement('button')
   b.type = 'button'
   b.className = 'btn btn-pequeno'
-  b.textContent = 'Reintentar'
+  b.textContent = tx('Retry', 'Reintentar')
   b.dataset.arbolReintentar = '1'
   f.append(t, b)
   grupo.append(f)
-  aviso('No se pudo cargar la carpeta ' + li.getAttribute('aria-label'))
+  aviso(tx('Couldn’t load the folder ', 'No se pudo cargar la carpeta ') + li.getAttribute('aria-label'))
 }
 const abre = async (li) => {
   if (!li || !esCarpeta(li)) return
@@ -106,7 +108,7 @@ const abre = async (li) => {
   const c = document.createElement('li')
   c.className = 'arbol-carga'
   c.setAttribute('role', 'none')
-  c.textContent = 'Cargando…'
+  c.textContent = tx('Loading…', 'Cargando…')
   grupo.append(c)
   try {
     await window.htmx.ajax('GET', li.dataset.url, { target: grupo, swap: 'innerHTML' })
@@ -204,9 +206,14 @@ const filtra = () => {
   const nota = $('[data-arbol-nota]')
   if (nota) {
     nota.hidden = q === ''
-    nota.textContent = q === '' ? '' : coinciden === 0 ? 'Nada coincide entre lo ya abierto. Abre carpetas para buscar dentro.' : coinciden === 1 ? '1 coincidencia entre lo ya abierto.' : coinciden + ' coincidencias entre lo ya abierto.'
+    nota.textContent =
+      q === ''
+        ? ''
+        : coinciden === 0
+          ? tx('No open match. Open folders to search.', 'Nada abierto coincide. Abre carpetas.')
+          : txn(coinciden, ['%s open match.', '%s open matches.'], ['%s coincidencia abierta.', '%s coincidencias abiertas.'])
   }
-  if (q !== '') aviso(coinciden === 0 ? 'Sin coincidencias' : coinciden + (coinciden === 1 ? ' coincidencia' : ' coincidencias'))
+  if (q !== '') aviso(coinciden === 0 ? tx('No matches', 'Sin coincidencias') : txn(coinciden, ['%s match', '%s matches'], ['%s coincidencia', '%s coincidencias']))
 }
 
 // ---------- panel: plegar (escritorio) y hoja (móvil) ----------
@@ -247,7 +254,7 @@ const conmuta = () => {
   else H.removeAttribute('data-arbol')
   guarda(CLAVE_ABIERTO, cerrar ? '0' : '1')
   pinta()
-  aviso(cerrar ? 'Árbol de archivos oculto' : 'Árbol de archivos visible')
+  aviso(cerrar ? tx('File tree hidden', 'Árbol de archivos oculto') : tx('File tree visible', 'Árbol de archivos visible'))
   if (!cerrar) enfoca($('[aria-current=page]', panel()) || visibles()[0])
 }
 

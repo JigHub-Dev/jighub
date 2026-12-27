@@ -3,7 +3,6 @@ package proposals
 import (
 	"context"
 	"log/slog"
-	"strconv"
 	"strings"
 	"unicode/utf8"
 
@@ -11,6 +10,7 @@ import (
 
 	"jighub/internal/notify"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // Unir a mano con cambios pedidos, donde el proyecto no exige visto bueno: se puede, pero solo una persona, diciendo por qué
@@ -37,12 +37,14 @@ type ErrChangesRequested struct {
 	Who []string // handles de quienes los pidieron
 }
 
-func (e *ErrChangesRequested) Error() string {
-	return "Hay cambios pedidos por " + handles(e.Who) + ". Para unirla igualmente hace falta decir por qué (en la API, `override_reason`; en jh, --motivo). No se unió."
+func (e *ErrChangesRequested) Error() string { return e.said().Msg }
+
+func (e *ErrChangesRequested) said() *Error {
+	return diTexto1(textos.RevisionTroncoCambiosPedidosPorQue, handles(e.Who))
 }
 
 // Unwrap la deja pasar por IsUserError.
-func (e *ErrChangesRequested) Unwrap() error { return fail("%s", e.Error()) }
+func (e *ErrChangesRequested) Unwrap() error { return e.said() }
 
 func handles(who []string) string {
 	out := make([]string, len(who))
@@ -65,13 +67,13 @@ func overridable(ctx context.Context, merger store.User, st ReviewState) ([]Verd
 		return nil, nil
 	}
 	if merger.Kind == "agent" {
-		return nil, fail("Hay cambios pedidos por %s: un agente no puede unir por encima de ellos, tampoco con motivo. No se unió.", handles(who))
+		return nil, diTexto1(textos.RevisionTroncoCambiosPedidosAgente, handles(who))
 	}
 	switch n := utf8.RuneCountInString(overrideReason(ctx)); {
 	case n == 0:
 		return nil, &ErrChangesRequested{Who: who}
 	case n > MaxOverrideReason:
-		return nil, fail("El motivo no puede pasar de %d caracteres. No se unió.", MaxOverrideReason)
+		return nil, diTexto1(textos.RevisionTroncoUnirMotivoLargo, MaxOverrideReason)
 	}
 	return over, nil
 }
@@ -94,7 +96,7 @@ func (s *Service) tellOverride(ctx context.Context, p store.Project, pr Proposal
 		t := s.answersFor(ctx, v.ReviewerID)
 		ev := notify.Event{
 			Project: p, Kind: notify.KindProposal, Targets: []uuid.UUID{t}, Actor: merger.Handle, Subject: subjectOf(int32(pr.Number)),
-			Title: "@" + merger.Handle + " unió #" + strconv.Itoa(pr.Number) + " aunque había cambios pedidos", Body: excerpt(reason, 200),
+			Title: textos.RevisionTroncoAvisoUnidaConCambios.T(s.languageOf(ctx, t), merger.Handle, pr.Number), Body: excerpt(reason, 200),
 			Href: s.Href(ctx, p, pr.Number), Key: "propuesta:" + p.ID.String() + ":unida-con-cambios-pedidos:" + v.ID.String(),
 			Data: map[string]any{"number": pr.Number}, Except: []uuid.UUID{merger.ID}, Mail: notify.CatReview,
 		}

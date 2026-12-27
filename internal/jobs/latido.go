@@ -125,7 +125,7 @@ WHERE kind = $1 AND state = 'discarded' AND args = $2::jsonb AND id <> $3 AND (m
 	}
 	switch job.Kind {
 	case BlameFileArgs{}.Kind(), IndexCodeArgs{}.Kind(), IndexSymbolsArgs{}.Kind():
-		return river.JobCancel(errors.New("apartado: un trabajo igual tumbó el proceso hace poco"))
+		return river.JobCancel(errors.New("apartado: un trabajo igual tumbó el proceso hace poco")) // idioma: no: error del trabajo, para quien opera
 	}
 	return river.JobSnooze(max(time.Until(since.Add(caidaPausa)), time.Second))
 }

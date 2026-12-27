@@ -14,7 +14,9 @@ import (
 	"jighub/internal/authz"
 	"jighub/internal/claves"
 	"jighub/internal/conv"
+	"jighub/internal/idioma"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // Recados (docs/diseno/RECADOS.md): una persona le dice algo corto a un agente que está trabajando, sin pararlo. Lo manda quien
@@ -51,15 +53,17 @@ const (
 )
 
 var (
-	ErrErrandText      = errors.New("escribe el recado: hasta 500 caracteres")
-	ErrErrandHours     = errors.New("un recado dura de 1 a 168 horas")
-	ErrErrandTarget    = errors.New("di a quién: el nombre con que trabaja el agente, o el número del issue que tiene tomado (una de las dos cosas)")
-	ErrErrandNobody    = errors.New("nadie tiene tomado ese issue ahora")
-	ErrErrandAmbiguous = errors.New("varias personas trabajan con ese nombre: mándalo al issue que tiene tomado")
-	ErrErrandForbidden = errors.New("solo puede mandarle un recado quien responde por ese agente o quien gestiona el proyecto, siendo miembro de él")
-	ErrErrandPerson    = errors.New("un recado lo manda una persona: un agente no manda recados, ni a otro ni a sí mismo")
-	ErrErrandLimit     = fmt.Errorf("hay demasiados recados sin leer (caben %d por agente, %d por persona y %d en el proyecto): espera a que los lea o borra alguno", ErrandsPerAgent, ErrandsPerAuthor, ErrandsPerProject)
-	ErrNoErrand        = errors.New("no existe ese recado")
+	ErrErrandText      = idioma.NuevoError(textos.IssuesERecadoTexto)
+	ErrErrandHours     = idioma.NuevoError(textos.IssuesERecadoHoras)
+	ErrErrandTarget    = idioma.NuevoError(textos.IssuesERecadoAQuien)
+	ErrErrandNobody    = idioma.NuevoError(textos.IssuesERecadoNadie)
+	ErrErrandAmbiguous = idioma.NuevoError(textos.IssuesERecadoVarios)
+	ErrErrandForbidden = idioma.NuevoError(textos.IssuesERecadoQuien)
+	ErrErrandPerson    = idioma.NuevoError(textos.IssuesERecadoPersona)
+	ErrErrandLimit     = idioma.NuevoError(textos.IssuesEFijo(func(ctx context.Context) string {
+		return textos.IssuesERecadoTope.T(ctx, ErrandsPerAgent, ErrandsPerAuthor, ErrandsPerProject)
+	}))
+	ErrNoErrand = idioma.NuevoError(textos.IssuesERecadoNo)
 )
 
 // Errand es un recado.

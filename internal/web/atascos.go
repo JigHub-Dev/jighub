@@ -5,6 +5,7 @@ package web
 // los enseña.
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"strconv"
@@ -12,7 +13,9 @@ import (
 	"jighub/internal/atasco"
 	"jighub/internal/audit"
 	"jighub/internal/authz"
+	"jighub/internal/idioma"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 	"jighub/internal/web/vistas/vrevision"
 )
@@ -23,34 +26,34 @@ func init() {
 		p.HandleFunc("GET "+b, s.project(s.stallPage))
 		p.HandleFunc("POST "+b, s.project(s.writer(authz.ProjectSettings, s.stallSave)))
 	})
-	vbase.AuditLabels[audit.StallSettings] = "Cambió los umbrales de las alertas de atasco"
+	vbase.AuditLabels[audit.StallSettings] = "Cambió los umbrales de las alertas de atasco" // idioma: no (etiquetas de auditoría, en vbase)
 }
 
 // stallShown es cuántas alertas enseña la pantalla, las abiertas primero.
 const stallShown = 30
 
-func stallFields(set atasco.Settings) []vrevision.StallField {
+func stallFields(ctx context.Context, set atasco.Settings) []vrevision.StallField {
 	d := atasco.Defaults()
 	help := func(lo, hi, def int) string {
-		return "De " + strconv.Itoa(lo) + " a " + strconv.Itoa(hi) + "; 0 la apaga. De fábrica, " + strconv.Itoa(def) + "."
+		return textos.RevisionAgentesAtascoAyuda.T(ctx, lo, hi, def)
 	}
 	return []vrevision.StallField{
-		{Name: "sin_entrar", Label: "Minutos sin que entre nada, habiendo trabajo en la cola y agentes activos", Value: strconv.Itoa(set.NoLandMinutes),
+		{Name: "sin_entrar", Label: textos.RevisionAgentesAtascoSinEntrar.T(ctx), Value: strconv.Itoa(set.NoLandMinutes),
 			Max: atasco.MaxMinutes, Help: help(atasco.MinMinutes, atasco.MaxMinutes, d.NoLandMinutes)},
-		{Name: "rojo", Label: "Minutos con el tronco en rojo", Value: strconv.Itoa(set.RedMinutes),
+		{Name: "rojo", Label: textos.RevisionAgentesAtascoRojo.T(ctx), Value: strconv.Itoa(set.RedMinutes),
 			Max: atasco.MaxMinutes, Help: help(atasco.MinMinutes, atasco.MaxMinutes, d.RedMinutes)},
-		{Name: "revertidos", Label: "Porcentaje de lo entrado en la última hora que se revierte (con 3 reversiones o más)", Value: strconv.Itoa(set.RevertPercent),
+		{Name: "revertidos", Label: textos.RevisionAgentesAtascoRevertidos.T(ctx), Value: strconv.Itoa(set.RevertPercent),
 			Max: 100, Help: help(1, 100, d.RevertPercent)},
-		{Name: "seguidas", Label: "Veces seguidas que choca un archivo o falla un issue", Value: strconv.Itoa(set.Repeat),
+		{Name: "seguidas", Label: textos.RevisionAgentesAtascoSeguidas.T(ctx), Value: strconv.Itoa(set.Repeat),
 			Max: atasco.MaxRepeat, Help: help(atasco.MinRepeat, atasco.MaxRepeat, d.Repeat)},
-		{Name: "maquina", Label: "Minutos que una tarea lleva en la cola sin que ninguna máquina la tome", Value: strconv.Itoa(set.RunnerMinutes),
+		{Name: "maquina", Label: textos.RevisionAgentesAtascoMaquina.T(ctx), Value: strconv.Itoa(set.RunnerMinutes),
 			Max: atasco.MaxRunnerMinutes, Help: help(atasco.MinMinutes, atasco.MaxRunnerMinutes, d.RunnerMinutes)},
 	}
 }
 
 // stallVM arma la pantalla con lo guardado. ok=false: ya respondió.
 func (s *Server) stallVM(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) (vrevision.StallVM, bool) {
-	base, _, ok := s.settingsBase(w, r, ref, u, "alertas", "Alertas de atasco")
+	base, _, ok := s.settingsBase(w, r, ref, u, "alertas", textos.RevisionAgentesAtascoTitulo.T(r.Context()))
 	if !ok {
 		return vrevision.StallVM{}, false
 	}
@@ -63,15 +66,15 @@ func (s *Server) stallVM(w http.ResponseWriter, r *http.Request, ref vbase.Proje
 	if err == nil {
 		at, e := atasco.CheckedAt(ctx, s.q, ref.Project.ID)
 		if err = e; e == nil && !at.IsZero() {
-			vm.Checked = vbase.FechaHora(at)
+			vm.Checked = idioma.DiaHora(ctx, at.Local())
 		}
 	}
 	if err != nil {
 		s.logErr(r, err)
-		s.fail(w, r, http.StatusInternalServerError, "No se pudieron leer las alertas", "Es un fallo nuestro; inténtalo de nuevo.")
+		s.fail(w, r, http.StatusInternalServerError, textos.RevisionAgentesAtascoNoLeimos.T(ctx), textos.RevisionAgentesAtascoFalloNuestro.T(ctx))
 		return vm, false
 	}
-	vm.Fields = stallFields(set)
+	vm.Fields = stallFields(ctx, set)
 	return vm, true
 }
 
@@ -83,7 +86,7 @@ func (s *Server) stallPage(w http.ResponseWriter, r *http.Request, ref vbase.Pro
 
 func (s *Server) stallSave(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u store.User) {
 	if !personHere(r, u) {
-		s.fail(w, r, http.StatusForbidden, "Los umbrales los cambia una persona", "Ni los agentes ni los tokens los editan.")
+		s.fail(w, r, http.StatusForbidden, textos.RevisionAgentesAtascoPersona.T(r.Context()), textos.RevisionAgentesAtascoNiAgentes.T(r.Context()))
 		return
 	}
 	if !s.formOrFail(w, r) {
@@ -109,7 +112,7 @@ func (s *Server) stallSave(w http.ResponseWriter, r *http.Request, ref vbase.Pro
 		s.audit.Log(r.Context(), audit.Event{OrgID: &ref.Project.OrgID, Action: audit.StallSettings, ResourceKind: "project",
 			ResourceID: ref.Project.ID.String(), IP: clientIP(r), Detail: map[string]any{"sin_entrar": in.NoLandMinutes, "rojo": in.RedMinutes,
 				"revertidos": in.RevertPercent, "seguidas": in.Repeat, "maquina": in.RunnerMinutes}}.By(authz.ActorOf(u)))
-		s.finish(w, r, ref.Base()+"/ajustes/alertas", nil, "Guardado. Cuenta desde la próxima comprobación.")
+		s.finish(w, r, ref.Base()+"/ajustes/alertas", nil, textos.RevisionAgentesAtascoGuardado.T(r.Context()))
 		return
 	}
 	vm, ok := s.stallVM(w, r, ref, &u)
@@ -121,9 +124,9 @@ func (s *Server) stallSave(w http.ResponseWriter, r *http.Request, ref vbase.Pro
 	}
 	status := http.StatusUnprocessableEntity
 	if errors.Is(err, atasco.ErrSettings) {
-		vm.Alert = vbase.Capitalize(err.Error()) + "."
+		vm.Alert = vbase.Capitalize(idioma.Mensaje(r.Context(), err)) + "."
 	} else {
-		status, vm.Alert = http.StatusInternalServerError, ownFault(r.Context(), "No se guardó. Prueba otra vez en un momento.", err)
+		status, vm.Alert = http.StatusInternalServerError, ownFault(r.Context(), textos.RevisionAgentesAtascoNoGuardado.T(r.Context()), err)
 	}
 	s.render(w, r, status, vrevision.StallView(vm))
 }

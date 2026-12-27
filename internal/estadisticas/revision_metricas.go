@@ -13,7 +13,9 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"jighub/internal/idioma"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // Cuánto se mira lo que entra (docs/diseno/ESTADISTICAS.md, «Revisión»). Una revisión de un agente se cuenta aparte: no vale
@@ -95,6 +97,21 @@ type GrupoRevision struct {
 	Propuestas RevisionDePropuestas
 }
 
+// NombreIn es Nombre en el idioma de ctx.
+func (g GrupoRevision) NombreIn(ctx context.Context) string {
+	switch g.Clave {
+	case "total":
+		return textos.RevisionTroncoGrupoTotal.T(ctx)
+	case "person":
+		return textos.RevisionTroncoGrupoPersonas.T(ctx)
+	case "agent":
+		return textos.RevisionTroncoGrupoAgentes.T(ctx)
+	case "unlinked":
+		return textos.RevisionTroncoGrupoSinCuenta.T(ctx)
+	}
+	return g.Nombre
+}
+
 // Revision son las métricas de revisión y de reglas saltadas de un proyecto en un periodo.
 type Revision struct {
 	Desde  time.Time
@@ -164,10 +181,10 @@ func PorSemanas(desde, hasta time.Time, props []PropuestaRevisada) []Semana {
 // Revisar reparte los cambios y las propuestas en el total y en cada clase de autor.
 func Revisar(lands []LandRevisado, props []PropuestaRevisada) (total GrupoRevision, grupos []GrupoRevision) {
 	acs := []*acumulado{
-		{g: GrupoRevision{Clave: "total", Nombre: "Total"}},
-		{g: GrupoRevision{Clave: "person", Nombre: "De personas"}},
-		{g: GrupoRevision{Clave: "agent", Nombre: "De agentes"}},
-		{g: GrupoRevision{Clave: "unlinked", Nombre: "Sin cuenta enlazada"}},
+		{g: GrupoRevision{Clave: "total", Nombre: textos.RevisionTroncoGrupoTotal.En(idioma.ES)}},
+		{g: GrupoRevision{Clave: "person", Nombre: textos.RevisionTroncoGrupoPersonas.En(idioma.ES)}},
+		{g: GrupoRevision{Clave: "agent", Nombre: textos.RevisionTroncoGrupoAgentes.En(idioma.ES)}},
+		{g: GrupoRevision{Clave: "unlinked", Nombre: textos.RevisionTroncoGrupoSinCuenta.En(idioma.ES)}},
 	}
 	de := func(a Autoria) []*acumulado {
 		switch a {
@@ -239,7 +256,7 @@ func CargarRevision(ctx context.Context, q store.Querier, project uuid.UUID, des
 	cuando := pgtype.Timestamptz{Time: desde, Valid: true}
 	filas, err := q.MetricasRevisionLands(ctx, store.MetricasRevisionLandsParams{ProjectID: project, Desde: cuando, Tope: TopeCambios})
 	if err != nil {
-		return r, fmt.Errorf("revisión: tronco: %w", err)
+		return r, fmt.Errorf("revisión: tronco: %w", err) // idioma: no (va al registro)
 	}
 	lands := make([]LandRevisado, len(filas))
 	txs := make([]int64, len(filas))
@@ -259,7 +276,7 @@ func CargarRevision(ctx context.Context, q store.Querier, project uuid.UUID, des
 	if len(txs) > 0 {
 		as, err := q.MetricasRevisionAutores(ctx, store.MetricasRevisionAutoresParams{ProjectID: project, Txs: txs})
 		if err != nil {
-			return r, fmt.Errorf("revisión: autores: %w", err)
+			return r, fmt.Errorf("revisión: autores: %w", err) // idioma: no (va al registro)
 		}
 		for _, a := range as {
 			i := indice[a.Tx]
@@ -268,7 +285,7 @@ func CargarRevision(ctx context.Context, q store.Querier, project uuid.UUID, des
 		}
 		notas, err := q.MetricasRevisionNotas(ctx, store.MetricasRevisionNotasParams{ProjectID: project, Txs: txs})
 		if err != nil {
-			return r, fmt.Errorf("revisión: notas: %w", err)
+			return r, fmt.Errorf("revisión: notas: %w", err) // idioma: no (va al registro)
 		}
 		for _, n := range notas {
 			i := indice[n.Tx]
@@ -287,7 +304,7 @@ func CargarRevision(ctx context.Context, q store.Querier, project uuid.UUID, des
 
 	ps, err := q.MetricasRevisionPropuestas(ctx, store.MetricasRevisionPropuestasParams{ProjectID: project, Desde: cuando, Txs: txs, Tope: TopeCambios})
 	if err != nil {
-		return r, fmt.Errorf("revisión: propuestas: %w", err)
+		return r, fmt.Errorf("revisión: propuestas: %w", err) // idioma: no (va al registro)
 	}
 	r.Recortado = len(filas) == TopeCambios || len(ps) == TopeCambios
 	todas := make([]PropuestaRevisada, len(ps))
@@ -304,7 +321,7 @@ func CargarRevision(ctx context.Context, q store.Querier, project uuid.UUID, des
 	if len(ids) > 0 {
 		vs, err := q.MetricasRevisionVeredictos(ctx, store.MetricasRevisionVeredictosParams{ProjectID: project, Ids: ids})
 		if err != nil {
-			return r, fmt.Errorf("revisión: veredictos: %w", err)
+			return r, fmt.Errorf("revisión: veredictos: %w", err) // idioma: no (va al registro)
 		}
 		for _, v := range vs {
 			i := porID[v.ProposalID]
@@ -343,7 +360,7 @@ func CargarRevision(ctx context.Context, q store.Querier, project uuid.UUID, des
 
 	saltos, err := q.MetricasRevisionSaltos(ctx, store.MetricasRevisionSaltosParams{ProjectID: project, Desde: cuando})
 	if err != nil {
-		return r, fmt.Errorf("revisión: saltos: %w", err)
+		return r, fmt.Errorf("revisión: saltos: %w", err) // idioma: no (va al registro)
 	}
 	r.Pases, r.EsperasSaltadas = int(saltos.Pases), int(saltos.Esperas)
 	r.Total, r.Grupos = Revisar(lands, abiertas)

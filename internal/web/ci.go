@@ -1,6 +1,7 @@
 package web
 
 import (
+	"context"
 	"net/http"
 	"strconv"
 	"strings"
@@ -12,7 +13,9 @@ import (
 	"jighub/internal/audit"
 	"jighub/internal/authz"
 	"jighub/internal/citrust"
+	"jighub/internal/idioma"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 	"jighub/internal/web/vistas/vcodigo"
 )
@@ -38,13 +41,13 @@ func init() {
 		g.HandleFunc("POST /orgs/{org}/identidad-ci/{id}/confirmar", s.acct(s.ciOrgConfirm))
 	})
 	for k, v := range map[string]string{
-		audit.CITrustCreated:   "Creó una política de identidad de CI",
-		audit.CITrustConfirmed: "Confirmó una política de identidad de CI",
-		audit.CITrustExpired:   "Caducó una política de CI: quien respondía por ella ya no puede",
-		audit.CITrustUpdated:   "Pausó o reactivó una política de identidad de CI",
-		audit.CITrustDeleted:   "Borró una política de identidad de CI",
-		audit.CITrustTested:    "Probó las políticas de identidad de CI con un token de muestra",
-		audit.CIExchange:       "Un trabajo de CI cambió su token OIDC por uno de jighub",
+		audit.CITrustCreated:   textos.ProyectoAjustesAuditCiCreada.En(idioma.ES),
+		audit.CITrustConfirmed: textos.ProyectoAjustesAuditCiConfirmada.En(idioma.ES),
+		audit.CITrustExpired:   textos.ProyectoAjustesAuditCiCaducada.En(idioma.ES),
+		audit.CITrustUpdated:   textos.ProyectoAjustesAuditCiCambiada.En(idioma.ES),
+		audit.CITrustDeleted:   textos.ProyectoAjustesAuditCiBorrada.En(idioma.ES),
+		audit.CITrustTested:    textos.ProyectoAjustesAuditCiProbada.En(idioma.ES),
+		audit.CIExchange:       textos.ProyectoAjustesAuditCiCanje.En(idioma.ES),
 	} {
 		vbase.AuditLabels[k] = v
 	}
@@ -71,8 +74,8 @@ func (s *Server) ciVM(r *http.Request, c accounts.Caller, t accounts.CITarget, b
 		return vm, err
 	}
 	for _, p := range pols {
-		row := vcodigo.CIPolicyRow{ID: p.ID, Name: p.Name, Issuer: p.Issuer, Kind: p.IssuerKind, KindLabel: ciKindLabel(p.IssuerKind), Audience: p.Audience, Agent: p.AgentHandle,
-			Perms: p.Permissions, TTL: int(p.TtlSeconds), Enabled: p.Enabled, Inherited: p.Inherited, Scope: "Todos los proyectos de la organización"}
+		row := vcodigo.CIPolicyRow{ID: p.ID, Name: p.Name, Issuer: p.Issuer, Kind: p.IssuerKind, KindLabel: ciKindLabel(ctx, p.IssuerKind), Audience: p.Audience, Agent: p.AgentHandle,
+			Perms: p.Permissions, TTL: int(p.TtlSeconds), Enabled: p.Enabled, Inherited: p.Inherited, Scope: textos.ProyectoAjustesCiTodosProyectos.T(ctx)}
 		row.Subjects = p.Conditions["sub"]
 		_, extra := p.Conditions.Lines()
 		if extra != "" {
@@ -87,9 +90,9 @@ func (s *Server) ciVM(r *http.Request, c accounts.Caller, t accounts.CITarget, b
 		row.Expires = p.ExpiresAt.Time
 		switch {
 		case p.CreatedBy == nil:
-			row.Stale = "Sin confirmar"
+			row.Stale = textos.ProyectoAjustesCiSinConfirmar.T(ctx)
 		case !p.ExpiresAt.Time.After(time.Now()):
-			row.Stale = "Caducada"
+			row.Stale = textos.ProyectoAjustesCiCaducada.T(ctx)
 		}
 		vm.Policies = append(vm.Policies, row)
 	}
@@ -122,35 +125,35 @@ func (s *Server) ciVM(r *http.Request, c accounts.Caller, t accounts.CITarget, b
 	if t.Project != nil {
 		project = t.Project.Slug
 	}
-	vm.GitHubYML, vm.GitLabYML = ciExamples(vm.HubURL, vm.Audience, t.Org.Slug, project)
+	vm.GitHubYML, vm.GitLabYML = ciExamples(ctx, vm.HubURL, vm.Audience, t.Org.Slug, project)
 	return vm, nil
 }
 
-func ciKindLabel(kind string) string {
+func ciKindLabel(ctx context.Context, kind string) string {
 	if k, ok := citrust.KnownByKey(kind); ok {
 		return k.Label
 	}
-	return "Emisor propio"
+	return textos.ProyectoAjustesCiEmisorPropio.T(ctx)
 }
 
 // ciExamples son los trabajos de ejemplo, listos para copiar. El token vive minutos y no se guarda en ningún secreto. Es un token
 // para jigd: la API de jighub no lo acepta, por eso la variable se llama JIGD_TOKEN. pipefail: sin él, un canje rechazado dejaba
 // la variable vacía y el paso en verde.
-func ciExamples(hub, aud, org, project string) (github, gitlab string) {
+func ciExamples(ctx context.Context, hub, aud, org, project string) (github, gitlab string) {
 	// La petición nombra lo que pide: la organización y, para una política de proyecto, el proyecto.
 	what := "-d jighub_org=" + org
 	if project != "" {
 		what += " -d jighub_project=" + project
 	}
 	github = `permissions:
-  id-token: write   # deja pedir el token OIDC del trabajo
+  id-token: write   # ` + textos.ProyectoAjustesCiYmlDejaPedir.T(ctx) + `
   contents: read
 
 jobs:
   checks:
     runs-on: ubuntu-latest
     steps:
-      - name: Token para jigd
+      - name: ` + textos.ProyectoAjustesCiYmlPaso.T(ctx) + `
         run: |
           set -o pipefail
           OIDC=$(curl -sSf -H "Authorization: Bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
@@ -214,12 +217,10 @@ type ciShared struct {
 	r      *http.Request
 }
 
-const ciFault = "No se pudo completar. Es un fallo nuestro; inténtalo de nuevo."
-
 func (s *Server) ciGet(sh ciShared) {
 	vm, err := s.ciVM(sh.r, sh.caller, sh.target, sh.base)
 	if err != nil {
-		s.fail(sh.w, sh.r, accounts.HTTPStatus(err), "No pudimos leer la identidad de CI", err.Error())
+		s.fail(sh.w, sh.r, accounts.HTTPStatus(err), textos.ProyectoAjustesCiNoLeida.T(sh.r.Context()), idioma.Mensaje(sh.r.Context(), err))
 		return
 	}
 	sh.render(vm, "", "", http.StatusOK)
@@ -232,7 +233,7 @@ func (s *Server) ciCreate(sh ciShared) {
 	}
 	_, err := s.accounts.CreateCITrust(sh.r.Context(), sh.caller, sh.target, ciInput(sh.r))
 	if err == nil {
-		s.finish(sh.w, sh.r, sh.base, nil, "Política creada. Los trabajos de CI que la cumplan ya pueden pedir un token.")
+		s.finish(sh.w, sh.r, sh.base, nil, textos.ProyectoAjustesCiCreada.T(sh.r.Context()))
 		return
 	}
 	vm, verr := s.ciVM(sh.r, sh.caller, sh.target, sh.base)
@@ -241,7 +242,7 @@ func (s *Server) ciCreate(sh ciShared) {
 		return
 	}
 	ciFormValues(sh.r, &vm)
-	sh.render(vm, "peligro", messageFor(sh.r.Context(), err, ciFault), accounts.HTTPStatus(err)) // se queda en la página con lo escrito
+	sh.render(vm, "peligro", messageFor(sh.r.Context(), err, textos.ProyectoAjustesCiFallo.T(sh.r.Context())), accounts.HTTPStatus(err)) // se queda en la página con lo escrito
 }
 
 func (s *Server) ciTest(sh ciShared) {
@@ -256,7 +257,7 @@ func (s *Server) ciTest(sh ciShared) {
 	}
 	noStore(sh.w) // la respuesta enseña claims del token de muestra
 	if err != nil {
-		sh.render(vm, "peligro", messageFor(sh.r.Context(), err, ciFault), accounts.HTTPStatus(err))
+		sh.render(vm, "peligro", messageFor(sh.r.Context(), err, textos.ProyectoAjustesCiFallo.T(sh.r.Context())), accounts.HTTPStatus(err))
 		return
 	}
 	vm.Test = &res
@@ -275,9 +276,9 @@ func (s *Server) ciState(sh ciShared) {
 	if on && !s.ciConfirmed(sh) { // pausar corta accesos y no lo pide
 		return
 	}
-	msg := "Política pausada: sus trabajos de CI ya no pueden pedir tokens."
+	msg := textos.ProyectoAjustesCiYaPausada.T(sh.r.Context())
 	if on {
-		msg = "Política reactivada."
+		msg = textos.ProyectoAjustesCiReactivada.T(sh.r.Context())
 	}
 	s.finish(sh.w, sh.r, sh.base, s.accounts.SetCITrustEnabled(sh.r.Context(), sh.caller, sh.target, id, on), msg)
 }
@@ -291,13 +292,13 @@ func (s *Server) ciDelete(sh ciShared) {
 	if !s.formOrFail(sh.w, sh.r) {
 		return
 	}
-	s.finish(sh.w, sh.r, sh.base, s.accounts.DeleteCITrust(sh.r.Context(), sh.caller, sh.target, id), "Política borrada.")
+	s.finish(sh.w, sh.r, sh.base, s.accounts.DeleteCITrust(sh.r.Context(), sh.caller, sh.target, id), textos.ProyectoAjustesCiBorrada.T(sh.r.Context()))
 }
 
 // ---- proyecto ----
 
 func (s *Server) ciProject(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) (ciShared, vbase.ProjectSettingsVM, bool) {
-	ps, c, ok := s.settingsBase(w, r, ref, u, "ci", "Identidad de CI")
+	ps, c, ok := s.settingsBase(w, r, ref, u, "ci", textos.ProyectoAjustesCiTitulo.T(r.Context()))
 	if !ok {
 		return ciShared{}, ps, false
 	}
@@ -352,7 +353,7 @@ func (s *Server) ciConfirm(sh ciShared) {
 	if !s.formOrFail(sh.w, sh.r) || !s.ciConfirmed(sh) {
 		return
 	}
-	s.finish(sh.w, sh.r, sh.base, s.accounts.ConfirmCITrust(sh.r.Context(), sh.caller, sh.target, id), "Política confirmada: ahora respondes tú por ella, durante 90 días.")
+	s.finish(sh.w, sh.r, sh.base, s.accounts.ConfirmCITrust(sh.r.Context(), sh.caller, sh.target, id), textos.ProyectoAjustesCiConfirmada.T(sh.r.Context()))
 }
 
 func (s *Server) ciProjectConfirm(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
@@ -378,8 +379,8 @@ func (s *Server) ciOrg(w http.ResponseWriter, r *http.Request, u store.User, c a
 	sh := ciShared{target: accounts.CITarget{Org: org}, base: base, caller: c, w: w, r: r}
 	sh.render = func(vm vcodigo.CIVM, kind, flash string, status int) {
 		role, _ := s.authz.OrgRole(r.Context(), c.Actor, org.ID)
-		ov := s.orgBase(w, r, u, c, org, role, "agentes", "Identidad de CI")
-		ov.Crumbs = []vbase.Crumb{{Label: "Organizaciones", Href: "/orgs"}, {Label: org.Name, Href: "/orgs/" + org.Slug}, {Label: "Agentes", Href: "/orgs/" + org.Slug + "/agentes"}, {Label: "Identidad de CI"}}
+		ov := s.orgBase(w, r, u, c, org, role, "identidad-ci", textos.ProyectoAjustesCiTitulo.T(r.Context()))
+		ov.Crumbs = []vbase.Crumb{{Label: textos.ComunOrganizaciones.T(r.Context()), Href: "/orgs"}, {Label: org.Name, Href: "/orgs/" + org.Slug}, {Label: textos.ComunAgentes.T(r.Context()), Href: "/orgs/" + org.Slug + "/agentes"}, {Label: textos.ProyectoAjustesCiTitulo.T(r.Context())}}
 		if flash != "" {
 			ov.FlashKind, ov.Flash = kind, flash
 		}

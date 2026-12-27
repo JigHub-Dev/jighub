@@ -1,7 +1,9 @@
 package vcodigo
 
 import (
+	"context"
 	"jighub/internal/jigd"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 )
 
@@ -10,46 +12,55 @@ import (
 templ ConectarMaquina(puede bool) {
 	if puede && !vbase.JigUnreachable(ctx) {
 		{ " " }
-		<a href={ templ.SafeURL(vbase.MachinesPath + "#runners") }>Conectar una máquina</a>
+		<a href={ templ.SafeURL(vbase.MachinesPath + "#runners") }>{ textos.EntregaEConectarMaquina.T(ctx) }</a>
 	}
 }
 
-func TroncoIntro(st vbase.Status) string {
-	const inicio, verde = "El tronco es la historia del proyecto: cada cambio entra con un número", " «Verde» es el último que pasó las pruebas."
+func TroncoIntro(st vbase.Status) string { return TroncoIntroIn(textos.EntregaAES(), st) }
+
+// TroncoIntroIn es TroncoIntro en el idioma de ctx.
+func TroncoIntroIn(ctx context.Context, st vbase.Status) string {
+	inicio, verde := textos.EntregaETroncoEs.T(ctx), textos.EntregaEVerdeEs.T(ctx)
 	if st.SinRunner() {
-		return inicio + ". " + st.AvisoSinRunner()
+		if st.SinConexion {
+			return inicio + ". " + textos.EntregaESinMaquinas.T(ctx)
+		}
+		return inicio + ". " + textos.EntregaESinRunner.T(ctx)
 	}
 	if st.Prueba == jigd.PruebasNadie {
-		return inicio + ". " + jigd.SinVerificacion
+		return inicio + ". " + textos.EntregaESinVerificacion.T(ctx)
 	}
 	switch st.Prueba {
 	case jigd.PruebasSolas:
-		return inicio + " y después se prueba." + verde
+		return inicio + textos.EntregaEYDespuesSePrueba.T(ctx) + verde
 	case jigd.PruebasAMano:
-		return inicio + " y se prueba cuando alguien lo pide." + verde
+		return inicio + textos.EntregaEYSePruebaAPedido.T(ctx) + verde
 	case jigd.PruebasAlConectar:
-		return inicio + ". " + jigd.ProbaraAlConectar + verde
+		return inicio + ". " + textos.EntregaEProbaraAlConectar.T(ctx) + verde
 	}
 	return inicio + "." + verde
 }
 
 // porQueSinProbar completa «N sin probar».
-func PorQueSinProbar(st vbase.Status) string {
+func PorQueSinProbar(st vbase.Status) string { return PorQueSinProbarIn(textos.EntregaAES(), st) }
+
+// PorQueSinProbarIn es PorQueSinProbar en el idioma de ctx.
+func PorQueSinProbarIn(ctx context.Context, st vbase.Status) string {
 	if st.SinRunner() {
 		if st.SinConexion {
-			return ": aquí todavía no se pueden conectar máquinas de pruebas"
+			return textos.EntregaEPqSinMaquinas.T(ctx)
 		}
-		return ", no hay ningún runner conectado"
+		return textos.EntregaEPqSinRunner.T(ctx)
 	}
 	switch st.Prueba {
 	case jigd.PruebasSolas:
-		return ": el servidor todavía no corre las pruebas sobre ellos"
+		return textos.EntregaEPqServidorNo.T(ctx)
 	case jigd.PruebasAMano:
-		return ": se prueban cuando alguien lo pide"
+		return textos.EntregaEPqAPedido.T(ctx)
 	case jigd.PruebasNadie:
-		return ": la verificación del proyecto está apagada"
+		return textos.EntregaEPqApagada.T(ctx)
 	case jigd.PruebasAlConectar:
-		return ": se probarán cuando se conecte la máquina"
+		return textos.EntregaEPqAlConectar.T(ctx)
 	}
 	return ""
 }

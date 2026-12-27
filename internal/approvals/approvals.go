@@ -7,7 +7,6 @@ package approvals
 import (
 	"context"
 	"errors"
-	"fmt"
 	"hash/maphash"
 	"log/slog"
 	"regexp"
@@ -25,28 +24,36 @@ import (
 	"jighub/internal/audit"
 	"jighub/internal/authz"
 	"jighub/internal/autoria"
+	"jighub/internal/idioma"
 	"jighub/internal/jigd"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // Errores que las capas de arriba traducen a respuestas.
 var (
-	ErrForbidden = errors.New("las aprobaciones de zona las decide una persona con permiso de aprobar en el proyecto")
-	ErrOwnChange = errors.New("este cambio es en parte tuyo (lo escribiste o editaste, lo uniste, o lo hizo un agente tuyo o que lanzaste con tu token) y nadie aprueba lo suyo ni lo rechaza como revisor: " + OwnChangeNext)
+	ErrForbidden = idioma.NuevoError(textos.RevisionAgentesAprobErrForbidden)
+	ErrOwnChange = idioma.NuevoError(textos.RevisionAgentesAprobErrPropio)
 	// ErrNotYours: ver CanWithdraw.
-	ErrNotYours = errors.New("retira este cambio quien propuso (o responde por el agente que propuso) y aún ve el proyecto, o quien puso algo en él y puede escribir en el proyecto, una persona con su sesión en la web y nunca con un token; un agente, con su token, solo el que él mismo dejó retenido")
+	ErrNotYours = idioma.NuevoError(textos.RevisionAgentesAprobErrNoTuyo)
 	// ErrWithdrawn: se retiró antes de que llegara la decisión. Es un ErrDecided.
-	ErrWithdrawn = fmt.Errorf("%w: la retiraron antes de tu decisión, así que ni se aprobó ni entró al tronco", ErrDecided)
+	ErrWithdrawn error = &withdrawnError{}
 	// ErrTrunkClosed: el cambio esperaba en un tronco que se cerró; jig no deja decidir nada en él.
-	ErrTrunkClosed = errors.New("el tronco de este cambio ya está cerrado, así que no se puede aprobar ni rechazar: si el trabajo sigue haciendo falta, vuelve a subirlo (una versión de la propuesta o un cambio nuevo)")
-	ErrReason      = errors.New("para rechazar hay que explicar el motivo (hasta 1000 caracteres)")
-	ErrNotFound    = errors.New("no existe esa aprobación")
-	ErrDecided     = errors.New("esa aprobación ya está decidida")
+	ErrTrunkClosed = idioma.NuevoError(textos.RevisionAgentesAprobErrTroncoCerrado)
+	ErrReason      = idioma.NuevoError(textos.RevisionAgentesAprobErrMotivo)
+	ErrNotFound    = idioma.NuevoError(textos.RevisionAgentesAprobErrNoExiste)
+	ErrDecided     = idioma.NuevoError(textos.RevisionAgentesAprobErrDecidida)
 )
+
+type withdrawnError struct{}
+
+func (e *withdrawnError) Error() string       { return textos.RevisionAgentesAprobErrRetirada.En(idioma.ES) }
+func (e *withdrawnError) Texto() idioma.Texto { return textos.RevisionAgentesAprobErrRetirada }
+func (e *withdrawnError) Unwrap() error       { return ErrDecided }
 
 // WithdrawReason es el motivo con el que jig guarda una retirada: con él se distingue en la historia de un rechazo de otra
 // persona. Decide no lo admite como motivo.
-const WithdrawReason = "retirada sin revisarla por quien puso algo en ella"
+const WithdrawReason = "retirada sin revisarla por quien puso algo en ella" // idioma: no (se guarda en jig y se compara)
 
 // Withdrawn dice si el cambio no entró porque lo retiró quien puso algo en él, no porque alguien lo revisara.
 func Withdrawn(a jigd.Approval) bool {
@@ -54,7 +61,7 @@ func Withdrawn(a jigd.Approval) bool {
 }
 
 // OwnChangeNext es qué hacer con un cambio en el que uno puso algo. Lo dicen la web, la API y la propuesta retenida.
-const OwnChangeNext = "lo decide otra persona con permiso de aprobar en el proyecto; si no hay ninguna, invita a alguien como mantenedor (Ajustes → Acceso del proyecto) y pídeselo"
+var OwnChangeNext = textos.RevisionAgentesAprobSiguientePaso.En(idioma.ES)
 
 var idRE = regexp.MustCompile(`^A[0-9]{1,9}$`)
 
@@ -82,9 +89,9 @@ func SuggestedBy(note string) string {
 // si fueron varias juntas, quienes las sugirieron o editaron.
 func Editors(motive string) []string {
 	var names []string
-	m, sep := aplicadaRE.FindStringSubmatch(motive), ", editada por @"
+	m, sep := aplicadaRE.FindStringSubmatch(motive), ", editada por @" // idioma: no (parte un motivo guardado)
 	if m == nil {
-		m, sep = juntasRE.FindStringSubmatch(motive), ", con parte de @"
+		m, sep = juntasRE.FindStringSubmatch(motive), ", con parte de @" // idioma: no (parte un motivo guardado)
 	}
 	if m != nil {
 		for _, part := range strings.Split(m[1], sep) {
@@ -476,13 +483,13 @@ func (s *Service) standingOf(ctx context.Context, p store.Project, actor authz.A
 func (s *Service) capacity(ctx context.Context, p store.Project, actor authz.Actor, st Standing) string {
 	if st.Org != nil {
 		if role, err := s.Authz.OrgRole(ctx, actor, *st.Org); err == nil && role == authz.RoleOwner {
-			return "dueño de la organización responsable del agente"
+			return "dueño de la organización responsable del agente" // idioma: no (se guarda en la auditoría)
 		}
 	}
 	if role, err := s.Authz.ProjectRole(ctx, actor, authz.ProjectRes(p)); err == nil && role == authz.RoleOwner {
-		return "dueño del proyecto"
+		return "dueño del proyecto" // idioma: no (se guarda en la auditoría)
 	}
-	return "mantenedor del proyecto"
+	return "mantenedor del proyecto" // idioma: no (se guarda en la auditoría)
 }
 
 // Decide aprueba (approve) o rechaza la aprobación id. Repetir la misma decisión no la cambia y contesta cómo quedó; la contraria

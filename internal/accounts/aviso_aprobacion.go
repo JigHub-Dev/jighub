@@ -14,7 +14,7 @@ import (
 // tiene que aprobar. La petición que lo crea no ve las reglas de esas organizaciones: se mira en mantenimiento, con el acceso
 // ya guardado. Si no espera en ninguna, no manda nada. Un aviso que falla no deshace el acceso.
 func MailPendingApproval(ctx context.Context, q store.Querier, id uuid.UUID) {
-	ctx = rls.Maintenance(ctx, "aviso: un acceso nuevo espera la aprobación de una organización")
+	ctx = rls.Maintenance(ctx, "aviso: un acceso nuevo espera la aprobación de una organización") // idioma: no
 	err := q.MailOwnersTokenPending(ctx, id)
 	if err == nil {
 		err = q.MailIssuerTokenPending(ctx, id)

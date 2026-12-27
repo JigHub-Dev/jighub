@@ -106,7 +106,7 @@ func TestAyudaDeLoQueNoHayYLaGuíaNombraCómoOrganizar(t *testing.T) {
 		t.Errorf("la ayuda de un grupo: %d %s", code, out)
 	}
 	_, out, _ = correr(t.TempDir(), "guia")
-	for _, orden := range []string{"triaje", "issue etiquetas", "issue padre", "issue depende", "issue mapa", "hitos", "tableros"} {
+	for _, orden := range []string{"triaje", "issue etiquetas", "issue padre", "issue depende", "issue mapa", "hitos"} {
 		if !strings.Contains(out, orden) || !hayOrdenes(orden) {
 			t.Errorf("la guía debe nombrar %q y debe existir", orden)
 		}

@@ -1,6 +1,6 @@
 package web
 
-// Lo común de «Descargar CSV» (docs/diseno/CSV-DE-ISSUES-Y-TABLEROS.md): la lista de issues y los tableros.
+// Lo común de las descargas CSV.
 
 import (
 	"encoding/csv"
@@ -14,6 +14,7 @@ import (
 	"jighub/internal/issues"
 	"jighub/internal/obs"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/tope"
 	"jighub/internal/web/vistas/vbase"
 )
@@ -33,8 +34,8 @@ func (s *Server) csvThrottled(w http.ResponseWriter, r *http.Request, lim *windo
 	}
 	obs.CountRateLimited(obs.LimiterCSV)
 	tope.SetRetryAfter(w.Header(), retry)
-	s.fail(w, r, http.StatusTooManyRequests, "Demasiadas descargas seguidas",
-		fmt.Sprintf("Se permiten %d por minuto. Espera un momento y vuelve a intentarlo.", vbase.CsvPerMinute))
+	s.fail(w, r, http.StatusTooManyRequests, textos.EntregaBDemasiadasBajas.T(r.Context()),
+		textos.EntregaBPorMinuto.T(r.Context(), vbase.CsvPerMinute))
 	return true
 }
 
@@ -79,13 +80,13 @@ func (d *csvDownload) note(text string) {
 // broken deja dicho dentro del archivo que está incompleto, para que no pase por entero.
 func (d *csvDownload) broken(r *http.Request, err error) {
 	slog.ErrorContext(r.Context(), "descarga CSV interrumpida", "ruta", r.URL.Path, "filas", d.rows, "error", err)
-	d.note("Interrumpido: el archivo está incompleto. Vuelve a descargarlo.")
+	d.note(textos.EntregaBCsvCortadoFallo.T(r.Context()))
 	d.cw.Flush()
 }
 
 func (d *csvDownload) finish(r *http.Request) {
 	if d.total > vbase.CsvRowCap {
-		d.note(fmt.Sprintf("Cortado: el archivo trae las primeras %d filas de %d. Estrecha el filtro para bajar el resto.", vbase.CsvRowCap, d.total))
+		d.note(textos.EntregaBCsvCortado.T(r.Context(), vbase.CsvRowCap, d.total))
 	}
 	d.cw.Flush()
 	if err := d.cw.Error(); err != nil {

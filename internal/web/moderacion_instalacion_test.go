@@ -59,8 +59,8 @@ func TestBloqueoPorOrganizacionEnLaWeb(t *testing.T) {
 		t.Fatalf("el bloqueo debe quedar registrado: %d", blocks())
 	}
 	expect(t, m.owner.get(t, "/orgs/equipo/moderacion"), 200, "@beto", "Spam repetido en varios proyectos.", "bloqueada por @ana", "Quitar el bloqueo")
-	// Beto recibe el aviso con el motivo en «Para mirar».
-	expect(t, m.other.get(t, "/para-mirar"), 200, "Te bloquearon en los proyectos de equipo", "Motivo: Spam repetido en varios proyectos.")
+	// Beto recibe el aviso con el motivo en «Avisos».
+	expect(t, m.other.get(t, "/avisos"), 200, "Te bloquearon en los proyectos de equipo", "Motivo: Spam repetido en varios proyectos.")
 
 	// Beto no abre discusiones ni comenta, y lee el motivo en su página.
 	if loc := openDiscussion("Después del bloqueo"); strings.Contains(loc, "/discusiones/2") {

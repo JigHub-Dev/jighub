@@ -2,6 +2,8 @@ package vtrabajo
 
 import (
 	"context"
+
+	"jighub/internal/textos"
 	"jighub/internal/web/ui"
 	"jighub/internal/web/vistas/vbase"
 	"jighub/internal/wiki"
@@ -18,7 +20,7 @@ type WikiChangesVM struct {
 func wikiChangesShell(ctx context.Context, vm WikiChangesVM) ui.ShellProps {
 	sp := vbase.ShellProps(ctx, vm.Page, "")
 	if vm.Feed != "" {
-		sp = vbase.WithFeed(sp, vm.Feed, "Cambios de la wiki")
+		sp = vbase.WithFeed(sp, vm.Feed, textos.IssuesDWikiCambios.T(ctx))
 	}
 	return sp
 }

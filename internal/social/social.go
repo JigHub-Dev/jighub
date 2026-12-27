@@ -78,7 +78,7 @@ type Provider interface {
 }
 
 // ErrNotConfigured se devuelve cuando falta el proveedor.
-var ErrNotConfigured = errors.New("ese proveedor no está configurado")
+var ErrNotConfigured = errors.New("ese proveedor no está configurado") // idioma: no: registro; la web dice el suyo
 
 // httpClient habla con las direcciones fijas de la instalación (GitHub, Google), no con las que escribe una persona.
 var httpClient = &http.Client{Timeout: 15 * time.Second, Transport: cappedTransport()}
@@ -142,7 +142,7 @@ func (g *github) Profile(ctx context.Context, redirect, code string, st State) (
 	ctx = withClient(ctx)
 	tok, err := g.conf(redirect).Exchange(ctx, code, oauth2.VerifierOption(st.Verifier))
 	if err != nil {
-		return Profile{}, fmt.Errorf("GitHub no aceptó el código: %w", err)
+		return Profile{}, fmt.Errorf("GitHub no aceptó el código: %w", err) // idioma: no: registro; la web dice el suyo
 	}
 	var u struct {
 		ID        int64  `json:"id"`
@@ -155,7 +155,7 @@ func (g *github) Profile(ctx context.Context, redirect, code string, st State) (
 		return Profile{}, err
 	}
 	if u.ID == 0 || u.Login == "" {
-		return Profile{}, errors.New("GitHub no devolvió la cuenta")
+		return Profile{}, errors.New("GitHub no devolvió la cuenta") // idioma: no: registro; la web dice el suyo
 	}
 	p := Profile{Provider: GitHub, Subject: strconv.FormatInt(u.ID, 10), Login: u.Login, Name: u.Name, AvatarURL: u.AvatarURL}
 	var emails []struct {
@@ -187,12 +187,12 @@ func (g *github) get(ctx context.Context, tok *oauth2.Token, path string, out an
 	req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
 	resp, err := httpClient.Do(req)
 	if err != nil {
-		return fmt.Errorf("GitHub no responde: %w", err)
+		return fmt.Errorf("GitHub no responde: %w", err) // idioma: no: registro; la web dice el suyo
 	}
 	defer resp.Body.Close()
 	body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("GitHub respondió %d en %s", resp.StatusCode, path)
+		return fmt.Errorf("GitHub respondió %d en %s", resp.StatusCode, path) // idioma: no: registro; la web dice el suyo
 	}
 	return json.Unmarshal(body, out)
 }
@@ -230,7 +230,7 @@ func (g *google) provider(ctx context.Context) (*oidc.Provider, error) {
 	}
 	op, err := oidc.NewProvider(withClient(ctx), g.c.Issuer)
 	if err != nil {
-		return nil, fmt.Errorf("no pude descubrir la configuración de Google: %w", err)
+		return nil, fmt.Errorf("no pude descubrir la configuración de Google: %w", err) // idioma: no: registro; la web dice el suyo
 	}
 	g.op = op
 	return op, nil
@@ -263,18 +263,18 @@ func (g *google) Profile(ctx context.Context, redirect, code string, st State) (
 	ctx = withClient(ctx)
 	tok, err := g.conf(op, redirect).Exchange(ctx, code, oauth2.VerifierOption(st.Verifier))
 	if err != nil {
-		return Profile{}, fmt.Errorf("Google no aceptó el código: %w", err)
+		return Profile{}, fmt.Errorf("Google no aceptó el código: %w", err) // idioma: no: registro; la web dice el suyo
 	}
 	raw, _ := tok.Extra("id_token").(string)
 	if raw == "" {
-		return Profile{}, errors.New("Google no devolvió el id_token")
+		return Profile{}, errors.New("Google no devolvió el id_token") // idioma: no: registro; la web dice el suyo
 	}
 	idt, err := op.Verifier(&oidc.Config{ClientID: g.c.ClientID}).Verify(ctx, raw)
 	if err != nil {
-		return Profile{}, fmt.Errorf("el id_token de Google no es válido: %w", err)
+		return Profile{}, fmt.Errorf("el id_token de Google no es válido: %w", err) // idioma: no: registro; la web dice el suyo
 	}
 	if idt.Nonce != st.Nonce {
-		return Profile{}, errors.New("el id_token de Google no corresponde a esta petición (nonce)")
+		return Profile{}, errors.New("el id_token de Google no corresponde a esta petición (nonce)") // idioma: no: registro; la web dice el suyo
 	}
 	var c struct {
 		Email         string `json:"email"`

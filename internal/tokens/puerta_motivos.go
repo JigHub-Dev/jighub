@@ -10,6 +10,7 @@ import (
 	"jighub/internal/authz"
 	"jighub/internal/scope"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // Lo que se le cuenta a quien queda frenado (puerta.go): todos los motivos, no solo el primero, en la respuesta del
@@ -23,7 +24,7 @@ func (e *Exchanger) Vetos(ctx context.Context, actor authz.Actor, p store.Projec
 		v, err := f(ctx, actor, p, ahora)
 		if err != nil {
 			slog.WarnContext(ctx, "puerta de entrada: no se pudo comprobar", "proyecto", p.JigdProject, "error", err)
-			v = &Veto{Motivo: "No se pudo comprobar si ahora se puede entrar. Vuelve a intentarlo en unos minutos."}
+			v = vetoFijo(textos.CuentasTokensNoSePudoPuerta)
 		}
 		if v != nil {
 			out = append(out, *v)

@@ -20,10 +20,11 @@ import (
 
 	"jighub/internal/authz"
 	"jighub/internal/avisoref"
-	"jighub/internal/fecha"
+	"jighub/internal/idioma"
 	"jighub/internal/notify"
 	"jighub/internal/store"
 	"jighub/internal/tapado"
+	"jighub/internal/textos"
 )
 
 const (
@@ -53,9 +54,18 @@ const (
 	classDrained
 )
 
-var classTitle = [...]string{"Algo se rompió", "Te piden revisión o aprobación", "Te mencionaron", "Novedades en lo que sigues",
-	"Un agente te pregunta", "Un agente está atascado", "El enjambre se atasca", "Tope o presupuesto",
-	"Un agente parece parado", "La cola quedó sin tareas"}
+var classTitle = [...]idioma.Texto{
+	textos.EnjambrePartePushClaseRoto,
+	textos.EnjambrePartePushClaseRevision,
+	textos.EnjambrePartePushClaseMencion,
+	textos.EnjambrePartePushClaseSeguido,
+	textos.EnjambrePartePushClasePregunta,
+	textos.EnjambrePartePushClaseAtascado,
+	textos.EnjambrePartePushClaseEnjambre,
+	textos.EnjambrePartePushClaseTope,
+	textos.EnjambrePartePushClaseParado,
+	textos.EnjambrePartePushClaseCola,
+}
 
 // noticeClass y convClass son los tipos de aviso que van al teléfono, de jighub y de la conversación, con su clase. De
 // analisis-grave y de cola-agentes la consulta solo trae el inmediato y el de «quedó sin tareas».
@@ -159,7 +169,11 @@ func (s *Service) deliver(ctx context.Context, listed store.PushDevice, cutoff p
 	if until, quiet := QuietUntil(s.Now(), d); quiet {
 		return false, s.q.PushPostpone(ctx, store.PushPostponeParams{ID: d.ID, NextAt: pgtype.Timestamptz{Time: until, Valid: true}})
 	}
-	items, full, err := s.pending(ctx, d, cutoff)
+	lang := ctx // el envío va en el idioma de la cuenta del dispositivo
+	if u, err := s.q.GetUser(ctx, d.UserID); err == nil {
+		lang = idioma.Con(ctx, u.Language)
+	}
+	items, full, err := s.pending(lang, d, cutoff)
 	if err != nil {
 		return false, err
 	}
@@ -169,7 +183,7 @@ func (s *Service) deliver(ctx context.Context, listed store.PushDevice, cutoff p
 	if ok, err := s.hourSlot(ctx, d, items); !ok {
 		return false, err
 	}
-	m := compose(items, d.ShowText, full)
+	m := compose(lang, items, d.ShowText, full)
 	m.U = avisoref.Marked(m.U) // sin sesión, al tocarlo se va a entrar y de vuelta (internal/web/aviso_sin_sesion.go)
 	payload, err := encode(m)
 	if err != nil {
@@ -307,9 +321,9 @@ func (s *Service) pending(ctx context.Context, d store.PushDevice, cutoff pgtype
 			title, body := n.Title, n.Body
 			switch n.Kind {
 			case "pregunta": // su título y su cuerpo llevan lo que escribió el agente: no salen
-				title, body = n.ByAgent+" pregunta", questionBody(d.Tz, n.HasFallback, n.ExpiresAt.Time)
+				title, body = textos.EnjambrePartePushPregunta.T(ctx, n.ByAgent), questionBody(ctx, d.Tz, n.HasFallback, n.ExpiresAt.Time)
 				if n.Blocked {
-					title += " (está parado)"
+					title += " " + textos.EnjambrePartePushEstaParado.T(ctx)
 				}
 			case "tope-agente", "parado": // el cuerpo puede llevar el motivo que escribió quien lo paró, o la tarea que escribió el agente
 				body = ""
@@ -373,12 +387,12 @@ func (s *Service) pending(ctx context.Context, d store.PushDevice, cutoff pgtype
 					}
 				}
 			}
-			verb := "te pidió revisar"
+			verb := textos.EnjambrePartePushPidioRevisar.T(ctx)
 			if n.Kind == "mention" {
-				verb = "te mencionó en"
+				verb = textos.EnjambrePartePushTeMenciono.T(ctx)
 			}
 			if v, ok := notify.FollowVerb(n.Kind); ok {
-				verb = v
+				verb = v.T(ctx)
 			}
 			title := notify.WithProject(n.OrgSlug+"/"+n.ProjectSlug, n.FromName+" "+verb+" "+ref)
 			kept++
@@ -399,12 +413,12 @@ func (s *Service) pending(ctx context.Context, d store.PushDevice, cutoff pgtype
 
 // questionBody es lo que se dice de una pregunta: si tiene respuesta por defecto y cuándo vence, en la zona del dispositivo.
 // La respuesta en sí la escribió el agente y se lee en la página.
-func questionBody(tz string, fallback bool, expires time.Time) string {
-	due := "Vence el " + fecha.DiaHora(expires.In(zone(tz))) + "."
+func questionBody(ctx context.Context, tz string, fallback bool, expires time.Time) string {
+	due := textos.EnjambrePartePushVence.T(ctx, idioma.DiaHora(ctx, expires.In(zone(tz))))
 	if fallback {
-		return due + " Si nadie contesta, sigue con su respuesta por defecto."
+		return due + " " + textos.EnjambrePartePushSigueSola.T(ctx)
 	}
-	return due + " No tiene respuesta por defecto."
+	return due + " " + textos.EnjambrePartePushSinRespuesta.T(ctx)
 }
 
 // zone es la zona horaria del dispositivo; si no se conoce, UTC.
@@ -435,24 +449,24 @@ func safePath(p string) string {
 }
 
 // compose arma el aviso. Sin showText no lleva nada de lo avisado: solo la clase y cuántos.
-func compose(items []item, showText, full bool) message {
+func compose(ctx context.Context, items []item, showText, full bool) message {
 	if len(items) == 1 {
 		it := items[0]
-		m := message{T: classTitle[it.class], B: "Toca para verlo en jighub.", U: it.path, Tag: it.tag}
+		m := message{T: classTitle[it.class].T(ctx), B: textos.EnjambrePartePushTocaParaVer.T(ctx), U: it.path, Tag: it.tag}
 		if showText {
 			m.T, m.B = clip(it.title, 120), clip(it.body, 300)
 			if m.B == "" {
-				m.B = classTitle[it.class]
+				m.B = classTitle[it.class].T(ctx)
 			}
 		}
 		return m
 	}
-	m := message{T: fmt.Sprintf("%d avisos nuevos", len(items)), U: inbox, Tag: "resumen"}
+	m := message{T: textos.EnjambrePartePushNuevos.T(ctx, len(items)), U: inbox, Tag: "resumen"}
 	if !slices.ContainsFunc(items, func(it item) bool { return it.class != classQuestion }) {
-		m.U = "/preguntas" // todas se contestan ahí
+		m.U = "/" // todas se contestan en Inicio
 	}
 	if full {
-		m.T = "Muchos avisos nuevos"
+		m.T = textos.EnjambrePartePushMuchos.T(ctx)
 	}
 	var lines []string
 	if showText {
@@ -460,7 +474,7 @@ func compose(items []item, showText, full bool) message {
 			lines = append(lines, clip(it.title, 90))
 		}
 		if rest := len(items) - len(lines); rest > 0 {
-			lines = append(lines, fmt.Sprintf("y %d más", rest))
+			lines = append(lines, textos.EnjambrePartePushYMas.T(ctx, rest))
 		}
 	} else {
 		var count [len(classTitle)]int
@@ -469,7 +483,7 @@ func compose(items []item, showText, full bool) message {
 		}
 		for class, n := range count {
 			if n > 0 {
-				lines = append(lines, fmt.Sprintf("%s: %d", classTitle[class], n))
+				lines = append(lines, fmt.Sprintf("%s: %d", classTitle[class].T(ctx), n))
 			}
 		}
 	}
@@ -510,7 +524,7 @@ func (s *Service) Test(ctx context.Context, user, device uuid.UUID) error {
 	} else if err != nil {
 		return err
 	}
-	payload, err := json.Marshal(message{T: "Aviso de prueba", B: "Este dispositivo recibe los avisos de jighub.", U: "/ajustes/telefono", Tag: "prueba"})
+	payload, err := json.Marshal(message{T: textos.EnjambrePartePushPrueba.T(ctx), B: textos.EnjambrePartePushPruebaCuerpo.T(ctx), U: "/ajustes/telefono", Tag: "prueba"})
 	if err != nil {
 		return err
 	}

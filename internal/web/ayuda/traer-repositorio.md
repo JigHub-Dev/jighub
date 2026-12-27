@@ -30,7 +30,7 @@ Cambia `mi-organizacion.mi-proyecto` por el nombre que salga en tu proyecto y `I
 - Se sube todo, con su historia. Los archivos de claves (`.env` y parecidos) **pueden entrar**: solo se quedan fuera los que frenen las reglas `[scan]` del proyecto. Si no deben entrar, sácalos antes; si ya entraron, cambia esas claves.
 - Para subir cambios nuevos, la misma orden sin `--confirm`.
 - ¿Tu carpeta no usa ningún control de versiones? Dentro de ella, `jig init --project NOMBRE`, con el nombre que salga en las órdenes de tu proyecto, y sigue con las órdenes de subida. Si `jig` avisa de claves (`.env` y parecidos), anótalas antes en `.gitignore`.
-- El proyecto de jighub queda enlazado: solo recibe lo que subas con `jig push`. Para pasar a trabajar en jighub, quien es dueño lo desenlaza en Ajustes → Avanzado (desde jig 308). No tiene vuelta atrás.
+- El proyecto de jighub queda enlazado: solo recibe lo que subas con `jig push`. Para pasar a trabajar en jighub, quien es dueño lo desenlaza en Ajustes > Espacio y borrado > Archivar, traspasar o borrar (desde jig 308). No tiene vuelta atrás.
 
 ## ¿Vienes de Git?
 
@@ -109,5 +109,5 @@ jighub no se entera de una subida rechazada: no entra nada y el motivo sale en t
 - **«el token no tiene el alcance»** (error 403), si acabas de crear el proyecto: ejecuta `jig login` otra vez y repite la subida. El permiso que tu computadora tenía guardado es de antes del proyecto y tarda hasta unos 5 minutos en renovarse solo.
 - **El mismo error con un proyecto que no es nuevo**: ese nombre no existe en jighub o no tienes permiso en él. [Créalo primero en jighub](/nuevo) o copia la orden de sus primeros pasos. `jig git upload` no crea proyectos.
 - **«pide la aprobación de una persona»**: sácalo de la historia y entra ese cambio después con `jig land`.
-- **«el contenido descomprimido pasa de»**: no cabe en el espacio que queda. Haz sitio en Ajustes, «Espacio», o quita lo grande de la historia.
+- **«el contenido descomprimido pasa de»**: no cabe en el espacio que queda. Haz sitio en Ajustes > Tu trabajo > Espacio, o quita lo grande de la historia.
 - **«ya se rechazó hace poco»**: repetiste la misma subida sin cambiarla. Cambia lo que subes.

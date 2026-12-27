@@ -1,7 +1,9 @@
 package vcomunidad
 
 import (
+	"context"
 	"jighub/internal/community"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 )
 
@@ -14,10 +16,10 @@ type TopicsVM struct {
 }
 
 // topicFacts es la línea de un tema.
-func topicFacts(t community.TopicInfo) string {
-	out := vbase.Plural(t.Projects, "proyecto", "proyectos") + " de " + vbase.Plural(t.Organizations, "organización", "organizaciones")
+func topicFacts(ctx context.Context, t community.TopicInfo) string {
+	out := textos.ComunidadGenteTemaLinea.T(ctx, textos.ComunidadGenteProyectosN.T(ctx, t.Projects), textos.ComunidadGenteOrganizacionesN.T(ctx, t.Organizations))
 	if t.Moving > 0 {
-		out += ", " + vbase.Plural(t.Moving, "se mueve", "se mueven") + " esta semana"
+		out += ", " + textos.ComunidadGenteSeMueven.T(ctx, t.Moving)
 	}
 	return out
 }

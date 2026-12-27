@@ -27,7 +27,7 @@ ORDER BY w.ends_at DESC`
 // antes de que caduque el token que se va a firmar.
 func (s *Service) Troncos() tokens.ReglaDeTroncos {
 	return func(ctx context.Context, actor authz.Actor, p store.Project, ahora time.Time) (*tokens.Troncos, error) {
-		ctx = rls.Maintenance(ctx, "saber qué troncos están congelados para firmar un token")
+		ctx = rls.Maintenance(ctx, "saber qué troncos están congelados para firmar un token") // idioma: no, motivo interno
 		rows, err := s.db().Query(ctx, trunkWindows, actor.ID, ahora, ahora.Add(tokens.AccessTTL), p.ID)
 		if err != nil {
 			return nil, err
@@ -49,7 +49,7 @@ func (s *Service) Troncos() tokens.ReglaDeTroncos {
 			if !slices.Contains(out.Menos, m.Trunk) {
 				out.Menos = append(out.Menos, m.Trunk)
 			}
-			said = append(said, m.message(actor, ahora))
+			said = append(said, m.message(actor, ahora).ES())
 			if m.Ends.After(out.Hasta) {
 				out.Hasta = m.Ends
 			}

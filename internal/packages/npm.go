@@ -23,7 +23,7 @@ const (
 	maxDepth    = 64
 )
 
-var errBadJSON = invalid("El documento de publicación no es JSON válido.")
+var errBadJSON = invalid("El documento de publicación no es JSON válido.") // idioma: no, va al cliente de paquetes
 
 // SplitPublish lee el documento de `npm publish`. Devuelve el documento con los `data` de `_attachments` vaciados y manda cada
 // uno, ya descodificado de base64, a attach (que debe consumirlo entero).
@@ -58,7 +58,7 @@ func (s *splitter) next() (byte, error) {
 
 func (s *splitter) put(c byte) error {
 	if s.out.Len() >= maxSkeleton {
-		return tooBig("Los metadatos de la publicación pasan de %s.", human(maxSkeleton))
+		return tooBig("Los metadatos de la publicación pasan de %s.", human(maxSkeleton)) // idioma: no, va al cliente de paquetes
 	}
 	s.out.WriteByte(c)
 	return nil
@@ -234,12 +234,12 @@ func (s *splitter) data(name string) error {
 	if err := s.attach(name, base64.NewDecoder(base64.StdEncoding, body)); err != nil {
 		var corrupt base64.CorruptInputError
 		if errors.As(err, &corrupt) {
-			return invalid("El archivo adjunto no es base64 válido.")
+			return invalid("El archivo adjunto no es base64 válido.") // idioma: no, va al cliente de paquetes
 		}
 		return err
 	}
 	if !body.done {
-		return invalid("No se leyó entero el archivo adjunto.")
+		return invalid("No se leyó entero el archivo adjunto.") // idioma: no, va al cliente de paquetes
 	}
 	if err := s.put('"'); err != nil {
 		return err
@@ -262,7 +262,7 @@ func InspectNPM(r io.Reader) (Tarball, error) {
 
 func inspect(r io.Reader, maxEntries int, maxBytes int64) (Tarball, error) {
 	var out Tarball
-	bad := invalid("El archivo no es un .tgz de npm válido.")
+	bad := invalid("El archivo no es un .tgz de npm válido.") // idioma: no, va al cliente de paquetes
 	gz, err := gzip.NewReader(r)
 	if err != nil {
 		return out, bad
@@ -274,7 +274,7 @@ func inspect(r io.Reader, maxEntries int, maxBytes int64) (Tarball, error) {
 	for n := 0; ; n++ {
 		h, err := tr.Next()
 		if limited.N <= 0 {
-			return out, tooBig("El paquete descomprimido pasa de %s. %s", human(maxBytes), shrink)
+			return out, tooBig("El paquete descomprimido pasa de %s. %s", human(maxBytes), shrink) // idioma: no, va al cliente de paquetes
 		}
 		if errors.Is(err, io.EOF) {
 			break
@@ -283,19 +283,19 @@ func inspect(r io.Reader, maxEntries int, maxBytes int64) (Tarball, error) {
 			return out, bad
 		}
 		if n >= maxEntries {
-			return out, tooBig("El paquete trae más de %d archivos. %s", maxEntries, shrink)
+			return out, tooBig("El paquete trae más de %d archivos. %s", maxEntries, shrink) // idioma: no, va al cliente de paquetes
 		}
 		switch h.Typeflag {
 		case tar.TypeDir, tar.TypeXGlobalHeader:
 			continue
 		case tar.TypeReg:
 		default:
-			return out, invalid("El paquete trae enlaces o archivos especiales: solo se admiten archivos y carpetas.")
+			return out, invalid("El paquete trae enlaces o archivos especiales: solo se admiten archivos y carpetas.") // idioma: no, va al cliente de paquetes
 		}
 		name := strings.TrimPrefix(h.Name, "./")
 		if name == "" || strings.HasPrefix(name, "/") || strings.ContainsAny(name, "\\\x00") || path.Clean(name) != name ||
 			name == ".." || strings.HasPrefix(name, "../") {
-			return out, invalid("El paquete trae una ruta que no se admite: %q.", clip(name))
+			return out, invalid("El paquete trae una ruta que no se admite: %q.", clip(name)) // idioma: no, va al cliente de paquetes
 		}
 		dir, rest, found := strings.Cut(name, "/")
 		if !found {
@@ -305,27 +305,27 @@ func inspect(r io.Reader, maxEntries int, maxBytes int64) (Tarball, error) {
 			root = dir
 		}
 		if dir != root {
-			return out, invalid("Todo el paquete tiene que ir dentro de una sola carpeta.")
+			return out, invalid("Todo el paquete tiene que ir dentro de una sola carpeta.") // idioma: no, va al cliente de paquetes
 		}
 		// Donde no se distinguen mayúsculas (macOS, Windows, que además ignora puntos y espacios finales) otro nombre
 		// puede escribir encima del que se comprobó.
 		folded := strings.TrimRight(rest, ". ")
 		folded, _, _ = strings.Cut(folded, ":")
 		if rest != "package.json" && strings.EqualFold(folded, "package.json") {
-			return out, invalid("El paquete trae %q, que en algunos sistemas sustituye a package.json.", clip(rest))
+			return out, invalid("El paquete trae %q, que en algunos sistemas sustituye a package.json.", clip(rest)) // idioma: no, va al cliente de paquetes
 		}
 		out.Gyp = out.Gyp || strings.EqualFold(folded, "binding.gyp")
 		switch {
 		case rest == "package.json":
 			if out.Manifest != nil {
-				return out, invalid("El paquete trae dos package.json.")
+				return out, invalid("El paquete trae dos package.json.") // idioma: no, va al cliente de paquetes
 			}
 			if h.Size > MaxManifest {
-				return out, tooBig("package.json pasa de %s.", human(MaxManifest))
+				return out, tooBig("package.json pasa de %s.", human(MaxManifest)) // idioma: no, va al cliente de paquetes
 			}
 			raw, err := io.ReadAll(io.LimitReader(tr, MaxManifest))
 			if err != nil || json.Unmarshal(raw, &out.Manifest) != nil || out.Manifest == nil {
-				return out, invalid("El package.json del paquete no es un objeto JSON válido.")
+				return out, invalid("El package.json del paquete no es un objeto JSON válido.") // idioma: no, va al cliente de paquetes
 			}
 		case strings.EqualFold(rest, "README.md") || out.Readme == "" && strings.EqualFold(rest, "README"):
 			raw, err := io.ReadAll(io.LimitReader(tr, MaxReadme))
@@ -340,10 +340,10 @@ func inspect(r io.Reader, maxEntries int, maxBytes int64) (Tarball, error) {
 		return out, bad
 	}
 	if limited.N <= 0 {
-		return out, tooBig("El paquete descomprimido pasa de %s. %s", human(maxBytes), shrink)
+		return out, tooBig("El paquete descomprimido pasa de %s. %s", human(maxBytes), shrink) // idioma: no, va al cliente de paquetes
 	}
 	if out.Manifest == nil {
-		return out, invalid("El paquete no trae package.json.")
+		return out, invalid("El paquete no trae package.json.") // idioma: no, va al cliente de paquetes
 	}
 	return out, nil
 }
@@ -370,17 +370,17 @@ func CleanManifest(m map[string]any, gyp bool) (json.RawMessage, error) {
 	}
 	raw, err := json.Marshal(out)
 	if err != nil || bytes.Contains(raw, []byte(`\u0000`)) {
-		return nil, invalid("package.json lleva caracteres que no se admiten.")
+		return nil, invalid("package.json lleva caracteres que no se admiten.") // idioma: no, va al cliente de paquetes
 	}
 	if len(raw) > MaxManifest {
-		return nil, tooBig("package.json pasa de %s.", human(MaxManifest))
+		return nil, tooBig("package.json pasa de %s.", human(MaxManifest)) // idioma: no, va al cliente de paquetes
 	}
 	return raw, nil
 }
 
 // CheckIntegrity compara con lo que el cliente dijo (`dist.shasum` y `dist.integrity`), si lo dijo.
 func CheckIntegrity(f *Staged, shasum, integrity string) error {
-	bad := invalid("La suma del archivo no coincide con la que dice la publicación: se dañó por el camino.")
+	bad := invalid("La suma del archivo no coincide con la que dice la publicación: se dañó por el camino.") // idioma: no, va al cliente de paquetes
 	if shasum != "" && !strings.EqualFold(shasum, f.SHA1) {
 		return bad
 	}
@@ -400,7 +400,7 @@ func KeptVersions(r io.Reader, known []string) (map[string]bool, error) {
 		want[v] = true
 	}
 	d := json.NewDecoder(r)
-	bad := invalid("El documento no es válido.")
+	bad := invalid("El documento no es válido.") // idioma: no, va al cliente de paquetes
 	kept, found := map[string]bool{}, false
 	open := func() bool { t, err := d.Token(); return err == nil && t == json.Delim('{') }
 	// skip consume un valor entero sin construirlo.

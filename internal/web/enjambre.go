@@ -52,6 +52,7 @@ func (s *Server) swarm(w http.ResponseWriter, r *http.Request, ref vbase.Project
 	}
 	if !vm.Outsider {
 		vm.Facts = s.projectFacts(r.Context(), ref.Project)
+		vm.Suits = s.swarmSuits(r.Context(), ref)
 	}
 	s.render(w, r, http.StatusOK, vrevision.SwarmPage(vm))
 }
@@ -62,7 +63,7 @@ func (s *Server) swarmFragment(w http.ResponseWriter, r *http.Request, ref vbase
 	if !ok {
 		return
 	}
-	s.render(w, r, http.StatusOK, vrevision.SwarmLive(vm))
+	s.fragment(w, r, http.StatusOK, vrevision.SwarmLive(vm))
 }
 
 func (s *Server) swarmVM(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) (vrevision.SwarmVM, bool) {
@@ -108,7 +109,7 @@ func (s *Server) swarmVM(w http.ResponseWriter, r *http.Request, ref vbase.Proje
 		}
 		if len(byAgent[row.Agent]) < 3 {
 			rec := indexRecord(row.Tx, row.Kind, row.OfTx, row.DeclaredAt)
-			byAgent[row.Agent] = append(byAgent[row.Agent], vrevision.LandRef{Tx: rec.Tx, Motive: row.Motive, At: row.LandedAt.Time, State: st.StateOf(rec)})
+			byAgent[row.Agent] = append(byAgent[row.Agent], vrevision.LandRef{Tx: rec.Tx, Motive: row.Motive, At: row.LandedAt.Time, State: st.StateOfCtx(ctx, rec)})
 		}
 	}
 	var motives []*string

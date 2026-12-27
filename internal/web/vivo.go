@@ -22,7 +22,7 @@ type vivoDeps struct {
 	watch *live.Watcher
 	Mail  bool `json:"-"` // el correo saliente está configurado
 
-	inboxBeat time.Duration // latido del flujo de «Para mirar»; 0 es inboxBeatDefault (lo acortan las pruebas)
+	inboxBeat time.Duration // latido del flujo de «Avisos»; 0 es inboxBeatDefault (lo acortan las pruebas)
 
 	jigdNames sync.Map // uuid del proyecto → nombre en jigd (para olvidar sus datos guardados al llegar una señal)
 	scripts   sync.Map // uuid del proyecto → scriptsRead, las tareas que esperan aprobación (enjambre_org.go)
@@ -79,7 +79,7 @@ func (s *Server) SetVivo(h *notify.Hub, b *live.Bus, w *live.Watcher) {
 func (s *Server) dropLive(sg live.Signal) {
 	name, ok := s.vivo.jigdNames.Load(sg.Project)
 	if !ok {
-		p, err := s.q.GetProjectByID(rls.Maintenance(context.Background(), "señal en vivo de un proyecto: se busca por id"), sg.Project)
+		p, err := s.q.GetProjectByID(rls.Maintenance(context.Background(), "señal en vivo de un proyecto: se busca por id"), sg.Project) // idioma: no
 		if err != nil {
 			return
 		}
@@ -92,16 +92,16 @@ func (s *Server) dropLive(sg live.Signal) {
 
 // routesVivoGlobal registra las rutas personales (fuera de un proyecto).
 func (s *Server) routesVivoGlobal(g *http.ServeMux) {
-	g.HandleFunc("GET /para-mirar", s.needUser(s.inbox))
-	g.HandleFunc("GET /para-mirar/vivo", s.needUser(s.inboxFragment))
-	g.HandleFunc("GET /para-mirar/eventos", s.needUser(s.inboxSSE))
-	g.HandleFunc("POST /para-mirar/{id}/hecho", s.needUser(s.inboxDone))
-	g.HandleFunc("POST /para-mirar/{id}/posponer", s.needUser(s.inboxSnooze))
-	g.HandleFunc("POST /para-mirar/{id}/despertar", s.needUser(s.inboxWake))
-	g.HandleFunc("POST /para-mirar/{id}/no-leido", s.needUser(s.inboxUnread))
-	g.HandleFunc("POST /para-mirar/{id}/guardar", s.needUser(s.inboxSave))
-	g.HandleFunc("POST /para-mirar/{id}/silenciar", s.needUser(s.inboxMute))
-	g.HandleFunc("POST /para-mirar/todo-hecho", s.needUser(s.inboxAllDone))
+	g.HandleFunc("GET /avisos", s.needUser(s.inbox))
+	g.HandleFunc("GET /avisos/vivo", s.needUser(s.inboxFragment))
+	g.HandleFunc("GET /avisos/eventos", s.needUser(s.inboxSSE))
+	g.HandleFunc("POST /avisos/{id}/hecho", s.needUser(s.inboxDone))
+	g.HandleFunc("POST /avisos/{id}/posponer", s.needUser(s.inboxSnooze))
+	g.HandleFunc("POST /avisos/{id}/despertar", s.needUser(s.inboxWake))
+	g.HandleFunc("POST /avisos/{id}/no-leido", s.needUser(s.inboxUnread))
+	g.HandleFunc("POST /avisos/{id}/guardar", s.needUser(s.inboxSave))
+	g.HandleFunc("POST /avisos/{id}/silenciar", s.needUser(s.inboxMute))
+	g.HandleFunc("POST /avisos/todo-hecho", s.needUser(s.inboxAllDone))
 	g.HandleFunc("GET /ajustes/avisos", s.acct(s.avisosForm))
 	g.HandleFunc("POST /ajustes/avisos", s.acct(s.avisosSave))
 }

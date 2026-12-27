@@ -30,7 +30,7 @@ const (
 )
 
 // ErrPeopleOnly es la respuesta a un agente que pide la lista, sea la suya o la de otro.
-var ErrPeopleOnly = errors.New("Revertir lo de un agente lo pide una persona: un agente no puede.")
+var ErrPeopleOnly = errors.New("Revertir lo de un agente lo pide una persona: un agente no puede.") // idioma: no
 
 // StandingProject es lo que sigue en pie de un agente en un proyecto.
 type StandingProject struct {

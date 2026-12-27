@@ -13,6 +13,7 @@ import (
 	"jighub/internal/authz"
 	"jighub/internal/rls"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // ActDeletionGrace es el cambio del margen obligatorio.
@@ -33,7 +34,7 @@ func (s *Service) MaySetGrace(ctx context.Context, c accounts.Caller, org store.
 // SetRequiresGrace enciende o apaga el margen obligatorio.
 func (s *Service) SetRequiresGrace(ctx context.Context, c accounts.Caller, org store.Organization, on bool) error {
 	if !s.MaySetGrace(ctx, c, org) {
-		return forbidden("Esto lo cambia un dueño de la organización, con su sesión en la web.")
+		return forbiddenB(textos.EntregaCMargenLoCambiaUnDueno)
 	}
 	q := "DELETE FROM org_deletion_grace WHERE org_id = $1"
 	if on {

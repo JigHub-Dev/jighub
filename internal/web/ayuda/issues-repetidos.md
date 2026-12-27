@@ -5,7 +5,7 @@ grupo: Conceptos de jig en la web
 orden: 18
 ---
 
-Quien mantiene un proyecto puede pedir que un issue aparezca solo: repasar las pruebas cada noche, revisar dependencias cada lunes, rotar claves cada mes. Está en los ajustes del proyecto, pestaña *Automatizaciones*, enlace *Issues que se repiten*.
+Quien mantiene un proyecto puede pedir que un issue aparezca solo: repasar las pruebas cada noche, revisar dependencias cada lunes, rotar claves cada mes. Está en **Ajustes > Automatizar > Issues que se repiten** del proyecto.
 
 ## Qué se escribe
 

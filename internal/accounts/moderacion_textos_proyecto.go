@@ -5,6 +5,7 @@ import (
 
 	"jighub/internal/audit"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // BlankProjectText guarda y retira la descripción, los temas y el sitio de un proyecto, sin cerrarlo. Mientras la acción siga
@@ -28,7 +29,7 @@ func (s *Service) BlankProjectText(ctx context.Context, c Caller, p store.Projec
 		FROM projects p WHERE p.id = $1`, p.ID, reason, c.Actor.ID)
 	if err != nil {
 		if isUnique(err) {
-			return conflict("La descripción y los temas de ese proyecto ya están retirados.")
+			return errFijo(KindConflict, textos.OrgFProjectTextGone)
 		}
 		return err
 	}

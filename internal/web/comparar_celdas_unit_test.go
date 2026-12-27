@@ -2,6 +2,7 @@ package web
 
 import (
 	"bytes"
+	"context"
 	"strings"
 	"testing"
 
@@ -21,14 +22,14 @@ func TestDiffDiceQueHayCeldas(t *testing.T) {
 
 // En una propuesta la imagen viaja como data: solo si por su contenido es una que se pueda pintar.
 func TestImagenEnLinea(t *testing.T) {
-	if got := inlineImage("a.png", []byte("hola")); got == nil || got.Src != "" || got.Note == "" {
+	if got := inlineImage(context.Background(), "a.png", []byte("hola")); got == nil || got.Src != "" || got.Note == "" {
 		t.Errorf("lo que no es imagen no se manda: %+v", got)
 	}
 	svg := []byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 12"></svg>`)
-	if got := inlineImage("a.svg", svg); got == nil || !strings.HasPrefix(got.Src, "data:image/svg+xml;base64,") || got.Width != 24 {
+	if got := inlineImage(context.Background(), "a.svg", svg); got == nil || !strings.HasPrefix(got.Src, "data:image/svg+xml;base64,") || got.Width != 24 {
 		t.Errorf("svg: %+v", got)
 	}
-	if inlineImage("a.png", nil) != nil {
+	if inlineImage(context.Background(), "a.png", nil) != nil {
 		t.Error("lo que no existe no tiene lado")
 	}
 }

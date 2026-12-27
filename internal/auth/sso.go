@@ -11,10 +11,12 @@ import (
 	"jighub/internal/accounts"
 	"jighub/internal/audit"
 	"jighub/internal/authz"
+	"jighub/internal/idioma"
 	"jighub/internal/miembros"
 	"jighub/internal/rls"
 	"jighub/internal/sso"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // Entrada por el SSO (OIDC) de una organización: alta al primer acceso (JIT), vínculo con una cuenta que ya existe, sesión
@@ -33,18 +35,18 @@ import (
 
 // Errores con mensaje para la persona.
 var (
-	ErrSSONoEmail        = errors.New("el proveedor no envió tu correo: pide a quien administra el proveedor que lo incluya para jighub (el permiso «email» en OIDC; el atributo del correo en SAML)")
-	ErrSSOEmailUnverif   = errors.New("el proveedor dice que tu correo no está verificado")
-	ErrSSODomain         = errors.New("tu correo no es de un dominio verificado que esta organización admita por inicio de sesión único")
-	ErrSSONotProvisioned = errors.New("tu cuenta todavía no está en esta organización y el alta automática está apagada: pide a un dueño que te añada")
-	ErrSSODeactivated    = errors.New("tu proveedor de identidad dio de baja tu acceso a esta organización: pide a quien lo administra que lo reactive")
-	ErrSSOEmailTaken     = errors.New("ya existe una cuenta de jighub con ese correo: entra con ella y vuelve a abrir «Entrar con SSO» para vincularla")
-	ErrSSOInactive       = errors.New("el inicio de sesión único de esta organización no está activo")
-	ErrSSOLinkConfirm    = errors.New("confirma que eres tú antes de vincular el inicio de sesión único a tu cuenta")
-	ErrSSOLinkConsent    = errors.New("no vinculamos nada: antes tienes que aceptar en jighub que quien administra esa organización pueda entrar en tu cuenta")
-	ErrSSOIdPStart       = errors.New("desde el panel de tu proveedor no se vincula ni se suma ninguna cuenta: abre jighub y usa «Entrar con SSO»")
-	ErrSSOOwnPasskey     = errors.New("tu cuenta tiene passkey: entra con ella y después abre «Entrar con SSO» para sumar esta organización a tu sesión")
-	ErrSSOAsk            = errors.New("entrar en esta organización se acepta antes, en jighub, con tu cuenta")
+	ErrSSONoEmail        = idioma.NuevoError(textos.CuentasEntrarSSOSinCorreo)
+	ErrSSOEmailUnverif   = idioma.NuevoError(textos.CuentasEntrarSSOSinVerif)
+	ErrSSODomain         = idioma.NuevoError(textos.CuentasEntrarSSODominio)
+	ErrSSONotProvisioned = idioma.NuevoError(textos.CuentasEntrarSSOSinAlta)
+	ErrSSODeactivated    = idioma.NuevoError(textos.CuentasEntrarSSODeBaja)
+	ErrSSOEmailTaken     = idioma.NuevoError(textos.CuentasEntrarSSOCorreoEnUso)
+	ErrSSOInactive       = idioma.NuevoError(textos.CuentasEntrarSSOInactivo)
+	ErrSSOLinkConfirm    = idioma.NuevoError(textos.CuentasEntrarSSOVincular)
+	ErrSSOLinkConsent    = idioma.NuevoError(textos.CuentasEntrarSSOAceptar)
+	ErrSSOIdPStart       = idioma.NuevoError(textos.CuentasEntrarSSOPanel)
+	ErrSSOOwnPasskey     = idioma.NuevoError(textos.CuentasEntrarSSOPasskey)
+	ErrSSOAsk            = idioma.NuevoError(textos.CuentasEntrarSSOAntes)
 )
 
 // SSOProvider es el valor de identities.provider de una conexión: la identidad queda atada a ella (no a la organización
@@ -107,7 +109,7 @@ func (s *Service) AllowedSSODomains(ctx context.Context, conn store.SsoConnectio
 // y devuelve el dominio. No toca la base salvo para leer los dominios verificados. La usan tanto la entrada como la prueba.
 func (s *Service) CheckSSOClaims(ctx context.Context, conn store.SsoConnection, cl sso.Claims) (string, error) {
 	if cl.Subject == "" {
-		return "", &accounts.Error{Kind: accounts.KindInvalid, Msg: "el proveedor no devolvió una identidad"}
+		return "", cuentaFija(accounts.Error{Kind: accounts.KindInvalid}, textos.CuentasEntrarSinIdentidad)
 	}
 	if cl.Email == "" {
 		return "", ErrSSONoEmail
@@ -283,7 +285,7 @@ func (s *Service) ssoWholeAccount(ctx context.Context, conn store.SsoConnection,
 		return false, nil
 	}
 	// Cuenta las organizaciones de toda la instalación: con la vista de una sola diría que no hay más.
-	ctx = rls.Maintenance(ctx, "sso: ¿es la instalación de una sola organización?")
+	ctx = rls.Maintenance(ctx, "sso: ¿es la instalación de una sola organización?") // idioma: no
 	return s.q.SSOWholeAccount(ctx, store.SSOWholeAccountParams{ConnectionID: conn.ID, OrgID: conn.OrgID, UserID: user})
 }
 
@@ -349,7 +351,7 @@ func (s *Service) ssoLink(ctx context.Context, in SSOLogin, domain string, exist
 			return SSOOutcome{}, err
 		}
 	}
-	s.auditSSOLogin(ctx, conn, u, cl, domain, in.Client.IP, "sesión actual")
+	s.auditSSOLogin(ctx, conn, u, cl, domain, in.Client.IP, "sesión actual") // idioma: no
 	return out, nil
 }
 
@@ -357,7 +359,7 @@ func (s *Service) ssoLink(ctx context.Context, in SSOLogin, domain string, exist
 // puede entrar nadie (FindUnclaimedMemberSSO): la que SCIM creó antes de la primera entrada, o la que perdió su identidad al
 // borrarse la conexión. El correo ya pasó CheckSSOClaims (dominio verificado por esta organización).
 func (s *Service) ssoClaim(ctx context.Context, conn store.SsoConnection, cl sso.Claims, ip, domain string, idpInitiated bool) (store.User, bool, error) {
-	id, err := s.q.FindUnclaimedMemberSSO(rls.Maintenance(ctx, "sso: la cuenta sin estrenar no puede tener nada en otra organización"),
+	id, err := s.q.FindUnclaimedMemberSSO(rls.Maintenance(ctx, "sso: la cuenta sin estrenar no puede tener nada en otra organización"), // idioma: no
 		store.FindUnclaimedMemberSSOParams{OrgID: conn.OrgID, Email: cl.Email})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return store.User{}, false, nil
@@ -464,7 +466,7 @@ func (s *Service) ssoEnsureMember(ctx context.Context, q *store.Queries, conn st
 		return m, err
 	}
 	return ssoMembership{joined: true}, audit.Write(ctx, q, audit.Event{OrgID: &conn.OrgID, ActorID: u.ID, ActorKind: u.Kind, Action: audit.SSOJIT, ResourceKind: "user", ResourceID: u.Handle, IP: ip,
-		Detail: map[string]any{"conexión": conn.ID.String(), "rol": role, "dominio": domain, "cuenta_nueva": newAccount}})
+		Detail: map[string]any{"conexión": conn.ID.String(), "rol": role, "dominio": domain, "cuenta_nueva": newAccount}}) // idioma: no
 }
 
 func (s *Service) ssoCreateUser(ctx context.Context, q *store.Queries, conn store.SsoConnection, cl sso.Claims, ip, domain string) (store.User, error) {

@@ -118,7 +118,7 @@ func alertIn(ctx context.Context, outer pgx.Tx, p store.Project, tx uint64, repo
 		if name := neutralName(r.Tool); i == 0 {
 			out.Tool = name
 		} else if out.Tool != name {
-			out.Tool = "varias herramientas"
+			out.Tool = "varias herramientas" // idioma: no
 		}
 	}
 	if err := q.PruneAnalysisAlerts(ctx, store.PruneAnalysisAlertsParams{ProjectID: p.ID, Keep: MaxAlerted}); err != nil {
@@ -148,11 +148,11 @@ func alertIn(ctx context.Context, outer pgx.Tx, p store.Project, tx uint64, repo
 }
 
 func alertText(a Alert, project string) (title, body string) {
-	title = fmt.Sprintf("%d resultados de seguridad graves nuevos en %s", a.Count, project)
+	title = fmt.Sprintf("%d resultados de seguridad graves nuevos en %s", a.Count, project) // idioma: no
 	if a.Count == 1 {
-		title = "Un resultado de seguridad grave nuevo en " + project
+		title = "Un resultado de seguridad grave nuevo en " + project // idioma: no
 	}
-	body = fmt.Sprintf("En @%d, según «%s»: %d de gravedad crítica y %d alta. Míralos en Análisis.", a.Tx, a.Tool, a.Critical, a.High)
+	body = fmt.Sprintf("En @%d, según «%s»: %d de gravedad crítica y %d alta. Míralos en Análisis.", a.Tx, a.Tool, a.Critical, a.High) // idioma: no
 	return title, body
 }
 
@@ -178,7 +178,7 @@ func neutralName(s string) string {
 	if name := strings.TrimSpace(string(out)); name != "" {
 		return name
 	}
-	return "herramienta sin nombre"
+	return "herramienta sin nombre" // idioma: no
 }
 
 // handle es el nombre de la cuenta que envió, o vacío.

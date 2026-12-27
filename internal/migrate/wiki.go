@@ -86,9 +86,9 @@ func (g *GitLab) WikiPages(ctx context.Context, fn func(SourcePage) error) error
 		out := SourcePage{Path: issueimport.Clip(p.Slug, 300), Title: issueimport.Clip(p.Title, 500)}
 		switch {
 		case p.Format != "" && p.Format != "markdown":
-			out.Why = "está escrita en " + issueimport.Clip(p.Format, 20) + " y la wiki de aquí es markdown"
+			out.Why = "está escrita en " + issueimport.Clip(p.Format, 20) + " y la wiki de aquí es markdown" // idioma: no (informe de la migración, se guarda)
 		case !safePagePath(p.Slug):
-			out.Why = "su dirección no es válida"
+			out.Why = "su dirección no es válida" // idioma: no (informe de la migración, se guarda)
 		default:
 			var page struct {
 				Content string `json:"content"`
@@ -96,7 +96,7 @@ func (g *GitLab) WikiPages(ctx context.Context, fn func(SourcePage) error) error
 			err := g.gl.GetJSON(ctx, "/wikis/"+url.PathEscape(p.Slug), nil, &page)
 			switch {
 			case errors.Is(err, issueimport.ErrNotFound), errors.Is(err, issueimport.ErrLimit) && !errors.Is(err, issueimport.ErrBudget):
-				out.Why = "no se pudo leer"
+				out.Why = "no se pudo leer" // idioma: no (informe de la migración, se guarda)
 			case err != nil:
 				return wrap(err)
 			}
@@ -163,7 +163,7 @@ func (g *Gitea) WikiPages(ctx context.Context, fn func(SourcePage) error) error 
 		name, uerr := url.PathUnescape(p.Sub)
 		out := SourcePage{Path: issueimport.Clip(name, 300), Title: issueimport.Clip(p.Title, 500)}
 		if uerr != nil || !safePagePath(name) || strings.Contains(name, "/") {
-			out.Why = "su dirección no es válida"
+			out.Why = "su dirección no es válida" // idioma: no (informe de la migración, se guarda)
 		} else {
 			var page struct {
 				Content string `json:"content_base64"`
@@ -171,13 +171,13 @@ func (g *Gitea) WikiPages(ctx context.Context, fn func(SourcePage) error) error 
 			err := g.gt.GetJSON(ctx, "/wiki/page/"+url.PathEscape(name), nil, &page)
 			switch {
 			case errors.Is(err, issueimport.ErrNotFound), errors.Is(err, issueimport.ErrLimit) && !errors.Is(err, issueimport.ErrBudget):
-				out.Why = "no se pudo leer"
+				out.Why = "no se pudo leer" // idioma: no (informe de la migración, se guarda)
 			case err != nil:
 				return wrap(err)
 			default:
 				b, derr := base64.StdEncoding.DecodeString(page.Content)
 				if derr != nil {
-					out.Why = "no se pudo leer"
+					out.Why = "no se pudo leer" // idioma: no (informe de la migración, se guarda)
 				}
 				out.Body = string(b)
 			}
@@ -303,12 +303,12 @@ func rewriteWiki(ctx context.Context, body, from string, known map[string]string
 	return b.String(), nil
 }
 
-var errWikiFull = errors.New("la wiki no cabe entera")
+var errWikiFull = errors.New("la wiki no cabe entera") // idioma: no (informe de la migración, se guarda)
 
 func (r *runner) wikiPiece(ctx context.Context, pr *progress) error {
 	src, ok := r.prov.(WikiSource)
 	if !ok || r.s.Wiki == nil || r.user == nil {
-		pr.detail = "No hay wiki que traer por la API de este origen"
+		pr.detail = "No hay wiki que traer por la API de este origen" // idioma: no (informe de la migración, se guarda)
 		return nil
 	}
 	proj, err := r.s.Q.GetProjectByID(ctx, r.proj.ID)
@@ -321,7 +321,7 @@ func (r *runner) wikiPiece(ctx context.Context, pr *progress) error {
 		if !errors.As(err, &pe) || r.m.TokenSealed == nil {
 			return err
 		}
-		pr.detail = "No se trajo la wiki: " + r.label() + " no dejó leerla. " + oneLine(pe.Msg)
+		pr.detail = "No se trajo la wiki: " + r.label() + " no dejó leerla. " + oneLine(pe.Msg) // idioma: no (informe de la migración, se guarda)
 		r.addNote(ctx, PieceWiki, "", pr.detail, "", "")
 		return nil
 	}
@@ -330,11 +330,11 @@ func (r *runner) wikiPiece(ctx context.Context, pr *progress) error {
 		return denied(err)
 	}
 	if origin == "" {
-		pr.detail = "El origen no tiene wiki"
+		pr.detail = "El origen no tiene wiki" // idioma: no (informe de la migración, se guarda)
 		return nil
 	}
 	if wouldExpose(proj.Visibility, origin) {
-		pr.detail = "No se trajo la wiki: en " + r.label() + " la lee menos gente que este proyecto"
+		pr.detail = "No se trajo la wiki: en " + r.label() + " la lee menos gente que este proyecto" // idioma: no (informe de la migración, se guarda)
 		r.addNote(ctx, PieceWiki, "", pr.detail+".", "", "")
 		return nil
 	}
@@ -344,13 +344,13 @@ func (r *runner) wikiPiece(ctx context.Context, pr *progress) error {
 		pr.total++
 		switch {
 		case p.Why == "" && len(p.Body) > wiki.MaxBody:
-			p.Why = "pasa de 256 KiB"
+			p.Why = "pasa de 256 KiB" // idioma: no (informe de la migración, se guarda)
 		case p.Why == "" && strings.TrimSpace(p.Body) == "":
-			p.Why = "está vacía"
+			p.Why = "está vacía" // idioma: no (informe de la migración, se guarda)
 		}
 		if p.Why != "" {
 			pr.failed++
-			r.addNote(ctx, PieceWiki, p.Path, "No se trajo: "+p.Why+".", "", "")
+			r.addNote(ctx, PieceWiki, p.Path, "No se trajo: "+p.Why+".", "", "") // idioma: no (informe de la migración, se guarda)
 			return pr.tick(ctx)
 		}
 		if len(pages) >= wiki.MaxPages || bytes+len(p.Body) > maxWikiBytes {
@@ -362,7 +362,7 @@ func (r *runner) wikiPiece(ctx context.Context, pr *progress) error {
 		return pr.tick(ctx)
 	})
 	if errors.Is(err, errWikiFull) {
-		r.addNote(ctx, PieceWiki, "", fmt.Sprintf("Quedó fuera: solo caben %d páginas o %d MiB de texto.", wiki.MaxPages, maxWikiBytes>>20), "", "")
+		r.addNote(ctx, PieceWiki, "", fmt.Sprintf("Quedó fuera: solo caben %d páginas o %d MiB de texto.", wiki.MaxPages, maxWikiBytes>>20), "", "") // idioma: no (informe de la migración, se guarda)
 	} else if err != nil {
 		return denied(err)
 	}
@@ -374,7 +374,7 @@ func (r *runner) wikiPiece(ctx context.Context, pr *progress) error {
 	drafts := make([]wiki.Draft, len(pages))
 	for i, p := range pages {
 		known[wikiKey(p.Path)] = titles[i]
-		drafts[i] = wiki.Draft{Title: titles[i], Body: p.Body, Note: "Importada de " + r.label(), Source: r.m.Source}
+		drafts[i] = wiki.Draft{Title: titles[i], Body: p.Body, Note: "Importada de " + r.label(), Source: r.m.Source} // idioma: no (informe de la migración, se guarda)
 	}
 	for i, p := range pages { // «[[Nombre de página]]» nombra por el título
 		if k := wikiKey(p.Title); known[k] == "" {
@@ -408,18 +408,18 @@ func (r *runner) wikiPiece(ctx context.Context, pr *progress) error {
 	pr.created, pr.existing = res.Created, res.Existing
 	pr.failed += len(res.Skipped)
 	for _, s := range res.Skipped {
-		r.addNote(ctx, PieceWiki, s.Title, "No se trajo: "+oneLine(s.Why), "", "")
+		r.addNote(ctx, PieceWiki, s.Title, "No se trajo: "+oneLine(s.Why), "", "") // idioma: no (informe de la migración, se guarda)
 	}
 	var we *wiki.Error
 	if errors.As(err, &we) { // sin permiso de wiki, archivado o llena: las demás piezas siguen
-		r.addNote(ctx, PieceWiki, "", "La wiki no entró entera: "+we.Msg, "", "")
+		r.addNote(ctx, PieceWiki, "", "La wiki no entró entera: "+we.Msg, "", "") // idioma: no (informe de la migración, se guarda)
 		pr.detail = we.Msg
 		return nil
 	}
 	if err == nil {
-		pr.detail = "Las imágenes y los archivos que enlazan sus páginas se copian; lo que no entra sigue en el origen y queda anotado"
+		pr.detail = "Las imágenes y los archivos que enlazan sus páginas se copian; lo que no entra sigue en el origen y queda anotado" // idioma: no (informe de la migración, se guarda)
 		if completed > 0 {
-			pr.detail += fmt.Sprintf(". Se completaron copias que faltaban en %d %s", completed, pluralWord(completed, "página que ya estaba", "páginas que ya estaban"))
+			pr.detail += fmt.Sprintf(". Se completaron copias que faltaban en %d %s", completed, pluralWord(completed, "página que ya estaba", "páginas que ya estaban")) // idioma: no (informe de la migración, se guarda)
 		}
 	}
 	return err

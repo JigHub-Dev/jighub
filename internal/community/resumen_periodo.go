@@ -6,17 +6,18 @@ package community
 
 import (
 	"context"
-	"errors"
 	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 
 	"jighub/internal/authz"
+	"jighub/internal/idioma"
 	"jighub/internal/mensaje"
 	"jighub/internal/secciones"
 	"jighub/internal/store"
 	"jighub/internal/tapado"
+	"jighub/internal/textos"
 )
 
 const (
@@ -28,7 +29,7 @@ const (
 )
 
 // ErrPeriod es un periodo que no se entiende.
-var ErrPeriod = errors.New("el periodo se dice con los últimos 1 a 366 días, o con dos fechas AAAA-MM-DD de como mucho 366 días")
+var ErrPeriod = idioma.NuevoError(textos.ComunidadDominioPeriodo)
 
 // PeriodWindow da el periodo [from, to) que se pide: con since y until (fechas en UTC, las dos incluidas; sin until, hasta
 // hoy) o con los últimos days días (7 si no se dice).

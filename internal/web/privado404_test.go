@@ -36,7 +36,7 @@ func TestLoPrivadoRespondeComoLoInexistente(t *testing.T) {
 		p + "/para-empezar.atom", p + "/tronco.atom?verificado=1", p + "/versiones", p + "/versiones.atom", p + "/versiones/ultima", p + "/versiones/v1/descargar/a.tar.gz", p + "/descargar/a.zip",
 		p + "/versiones/ultima/descargar/codigo.tar.gz",
 		p + "/insignia/verde.svg", p + "/insignia/version.svg", p + "/insignia/tareas.svg", p + "/insignia/cobertura.svg", p + "/insignia/propuestas.svg", p + "/gasto", p + "/gasto.svg", p + "/tarjeta.png", p + "/traer", p + "/no-hay-tal-pagina",
-		"/qx-oculta", "/qx-oculta/tarjeta.png", "/qx-oculta/tableros", "/qx-oculta/tableros/1",
+		"/qx-oculta", "/qx-oculta/tarjeta.png",
 		"/orgs/qx-oculta", "/orgs/qx-oculta/proyectos", "/orgs/qx-oculta/miembros", "/orgs/qx-oculta/equipos", "/orgs/qx-oculta/agentes",
 		"/orgs/qx-oculta/listas", "/orgs/qx-oculta/presentacion", "/orgs/qx-oculta/diseno", "/orgs/qx-oculta/auditoria", "/orgs/qx-oculta/facturacion",
 		"/orgs/qx-oculta/discusiones",
@@ -44,7 +44,7 @@ func TestLoPrivadoRespondeComoLoInexistente(t *testing.T) {
 	posts := []string{
 		p + "/estrella", p + "/observar", p + "/issues", p + "/discusiones", p + "/derivar", p + "/traer", p + "/ajustes/visibilidad",
 		p + "/cambio/1/comentarios", p + "/gasto/imagen", p + "/gasto/presupuesto",
-		"/qx-oculta/tableros", "/orgs/qx-oculta/seguir", "/orgs/qx-oculta/patrocinar", "/orgs/qx-oculta/presentacion", "/orgs/qx-oculta/proyectos",
+		"/orgs/qx-oculta/seguir", "/orgs/qx-oculta/patrocinar", "/orgs/qx-oculta/presentacion", "/orgs/qx-oculta/proyectos",
 		"/orgs/qx-oculta/diseno",
 	}
 	form := url.Values{"accion": {"seguir"}, "titulo": {"x"}, "body": {"x"}, "nivel": {"todo"}}
@@ -108,7 +108,7 @@ func TestVolverSoloARutasPropias(t *testing.T) {
 		if c := remembered(bad); c != nil {
 			t.Errorf("%q no se recuerda", bad)
 		}
-		if w := e.get(t, "/entrar?volver="+url.QueryEscape(bad)); w.Header().Get("Location") != "/proyectos" {
+		if w := e.get(t, "/entrar?volver="+url.QueryEscape(bad)); w.Header().Get("Location") != "/" {
 			t.Errorf("con sesión, %q lleva a %q", bad, w.Header().Get("Location"))
 		}
 	}

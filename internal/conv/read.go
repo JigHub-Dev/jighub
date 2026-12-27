@@ -15,9 +15,12 @@ import (
 
 	"jighub/internal/antes"
 	"jighub/internal/authz"
+	"jighub/internal/db"
+	"jighub/internal/idioma"
 	"jighub/internal/md"
 	"jighub/internal/nombres"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // redactApproval aplica authz.MembersOnly a un evento de unión o de aprobación de zona.
@@ -38,6 +41,8 @@ func redactApproval(ev *Event, v Viewer) {
 type Viewer struct {
 	UserID *uuid.UUID
 	Admin  bool
+	// Autolinks son las referencias automáticas del proyecto si quien arma la página ya las leyó; nil: se leen al armar.
+	Autolinks *[]md.Autolink
 	// SinIssues es que el proyecto tiene la sección Issues apagada: lo subido a un issue no se entrega (imagenes.go).
 	SinIssues bool
 	// EditsDescription es quien puede reescribir la descripción del sujeto aunque no la haya escrito él (lo decide la
@@ -244,7 +249,7 @@ func (s *Service) assemble(ctx context.Context, sub Subject, v Viewer, d convDat
 			texts = append(texts, c.Body)
 		}
 	}
-	res := s.NewResolver(ctx, sub.Project, texts...)
+	res := s.newResolver(ctx, sub.Project, v.Autolinks, texts...)
 
 	byComment := map[uuid.UUID][]store.ListReactionsRow{}
 	for _, r := range reacts {
@@ -361,12 +366,15 @@ func (s *Service) assemble(ctx context.Context, sub Subject, v Viewer, d convDat
 		}
 		conv.Entries = append(conv.Entries, Entry{At: ev.At, Event: &ev})
 	}
+	var readable []store.ListRefsToRow
 	for _, b := range backs {
-		there := seeing(ctx, b.SourceOrgID)
-		if !CanRead(there, sub.Project.ID, b.ProjectID) {
+		if !CanRead(seeing(ctx, b.SourceOrgID), sub.Project.ID, b.ProjectID) {
 			continue // la referencia viene de un proyecto que quien mira no puede leer
 		}
-		conv.Entries = append(conv.Entries, Entry{At: b.CreatedAt.Time, Back: s.backlink(there, sub, b)})
+		readable = append(readable, b)
+	}
+	for _, b := range s.backlinks(ctx, sub, readable) {
+		conv.Entries = append(conv.Entries, Entry{At: b.At, Back: b})
 	}
 	sort.SliceStable(conv.Entries, func(i, j int) bool { return conv.Entries[i].At.Before(conv.Entries[j].At) })
 	return conv
@@ -407,7 +415,24 @@ func (s *Service) orgSlug(ctx context.Context, p Project) string {
 	return o.Slug
 }
 
-func (s *Service) backlink(ctx context.Context, sub Subject, b store.ListRefsToRow) *Backlink {
+// backlinks arma las citas entrantes rows, con los títulos pedidos de una vez por proyecto y tipo.
+func (s *Service) backlinks(ctx context.Context, sub Subject, rows []store.ListRefsToRow) []*Backlink {
+	want := asks{}
+	for _, b := range rows {
+		want.add(seeing(ctx, b.SourceOrgID), b.ProjectID, b.SourceKind, b.SourceKey)
+	}
+	titles := s.titles(want)
+	out := make([]*Backlink, 0, len(rows))
+	for _, b := range rows {
+		bl := s.backlink(sub, b)
+		bl.Title = titles[askKey{b.ProjectID, b.SourceKind}][b.SourceKey]
+		out = append(out, bl)
+	}
+	return out
+}
+
+// backlink es la cita sin su título (backlinks).
+func (s *Service) backlink(sub Subject, b store.ListRefsToRow) *Backlink {
 	k, ok := s.KindOf(b.SourceKind)
 	if !ok {
 		return &Backlink{At: b.CreatedAt.Time, Label: b.SourceKind + " " + b.SourceKey}
@@ -421,9 +446,6 @@ func (s *Service) backlink(ctx context.Context, sub Subject, b store.ListRefsToR
 			bl.Label = b.SourceOrg + "/" + bl.Label
 			bl.Href = "/" + b.SourceOrg + "/" + b.SourceSlug + k.Path(b.SourceKey)
 		}
-	}
-	if k.Title != nil {
-		bl.Title = k.Title(ctx, s.q, b.ProjectID, b.SourceKey)
 	}
 	return bl
 }
@@ -463,6 +485,9 @@ func (s *Service) comment(ctx context.Context, c store.ConvComment, res *Resolve
 			out.Tasks = linkedCount(ctx, c.Body, out.Tasks, v.SubTasks)
 		}
 		o.Suggest = suggestFor(c)
+		if o.Suggest != nil {
+			o.Suggest.Lang = string(idioma.Actual(ctx))
+		}
 		if o.Suggest != nil && v.ApplySuggestions && !c.ResolvedAt.Valid && c.PendingBy == nil {
 			if k, ok := s.KindOf(c.SubjectKind); ok {
 				// El botón manda lo que se ve: la revisión del comentario y, en una propuesta, su versión.
@@ -471,7 +496,7 @@ func (s *Service) comment(ctx context.Context, c store.ConvComment, res *Resolve
 					o.Suggest.Apply += "&version=" + strconv.Itoa(v.Version)
 				}
 				if c.SubjectKind == "land" {
-					o.Suggest.Note = "Al aplicarla entra al tronco como un cambio nuevo."
+					o.Suggest.Note = textos.IssuesDConvAlAplicar.T(ctx)
 					if v.ApplyBlocked != nil {
 						o.Suggest.Blocked = v.ApplyBlocked(mine)
 					}
@@ -690,14 +715,31 @@ const maxResolved = 500
 
 // NewResolver mira los textos una sola vez y deja listo a dónde apunta cada referencia.
 func (s *Service) NewResolver(ctx context.Context, proj Project, texts ...string) *Resolver {
+	return s.newResolver(ctx, proj, nil, texts...)
+}
+
+// newResolver es NewResolver con las referencias automáticas ya leídas, si auto no es nil.
+func (s *Service) newResolver(ctx context.Context, proj Project, auto *[]md.Autolink, texts ...string) *Resolver {
 	r := &Resolver{proj: proj, lands: map[string][2]string{}, items: map[string][2]string{}, known: map[string]bool{}, people: map[string]bool{}, now: map[string]string{}}
 	var mine []string // los nombres de la organización; se miran solo si algún texto la escribe con otro
 	// Una referencia automática lleva un número: sin ninguna cifra no hace falta preguntar.
-	if slices.ContainsFunc(texts, func(t string) bool { return strings.ContainsAny(t, "0123456789") }) {
-		r.auto = s.Autolinks(ctx, proj.ID)
+	digits := slices.ContainsFunc(texts, func(t string) bool { return strings.ContainsAny(t, "0123456789") })
+	if digits && auto != nil {
+		r.auto = *auto
 	}
 	var handles []string
 	projects := map[string]store.Project{}
+	abroad := map[string]foreignTarget{} // `otra-org/proyecto` → dónde está, preguntado una vez
+	// Primero se junta qué hay que buscar; la base se pregunta después, una vez por proyecto y tipo.
+	type wanted struct {
+		dest   map[string][2]string
+		at     string // tokKey
+		target Project
+		group  askKey
+		key    string
+	}
+	var pending []wanted
+	want := asks{}
 	seen := map[string]bool{}
 	looked := 0
 	for _, t := range texts {
@@ -727,16 +769,16 @@ func (s *Service) NewResolver(ctx context.Context, proj Project, texts ...string
 			looked++
 			target, there := proj, ctx
 			if foreign {
-				o, ok, err := orgNamed(ctx, s.q, tok.Org)
-				if err != nil || !ok {
+				at := tok.Org + "/" + tok.Project
+				f, ok := abroad[at]
+				if !ok {
+					f = s.foreign(ctx, proj, tok.Org, tok.Project)
+					abroad[at] = f
+				}
+				if f.project.ID == uuid.Nil {
 					continue
 				}
-				there = seeing(ctx, o.ID)
-				row, err := antes.Project(there, s.q, o.ID, tok.Project)
-				if err != nil || !CanRead(there, proj.ID, row.ID) { // sin poder leerlo, texto plano
-					continue
-				}
-				target = Project{ID: row.ID, OrgID: row.OrgID, OrgSlug: o.Slug, Slug: row.Slug}
+				target, there = f.project, f.ctx
 			} else if tok.Project != "" && tok.Project != proj.Slug {
 				p, ok := projects[tok.Project]
 				if !ok {
@@ -758,29 +800,49 @@ func (s *Service) NewResolver(ctx context.Context, proj Project, texts ...string
 				kind, dest = "issue", r.items
 			}
 			key := strconv.FormatUint(tok.Num, 10)
-			k, ok, err := s.target(there, s.q, kind, target.ID, key)
-			if err != nil || !ok {
-				continue
-			}
-			title := ""
-			if k.Title != nil {
-				title = k.Title(there, s.q, target.ID, key)
-			}
-			dest[tokKey(tok.Qualifier(), tok.Num)] = [2]string{target.Base() + k.Path(key), title}
+			want.add(there, target.ID, kind, key)
+			pending = append(pending, wanted{dest, tokKey(tok.Qualifier(), tok.Num), target, askKey{target.ID, kind}, key})
 		}
 	}
-	if len(handles) > 0 {
-		if users, err := antes.Users(ctx, s.q, handles); err == nil {
-			for written, u := range users {
-				r.known[written] = true
-				r.people[written] = true
-				r.now[written] = u.Handle
-			}
+	// Todo lo que falta viaja junto (db.Juntas). Lo de otra organización va antes y solo: lleva su propio contexto.
+	found := map[askKey]map[string]hit{}
+	var reads []func(context.Context) error
+	if digits && auto == nil {
+		reads = append(reads, func(ctx context.Context) error { r.auto = s.Autolinks(ctx, proj.ID); return nil })
+	}
+	for g, a := range want {
+		if a.ctx != ctx {
+			found[g] = s.targets(a.ctx, g.kind, g.project, a.keys)
+			continue
 		}
-		if agents, err := s.q.KnownAgents(ctx, store.KnownAgentsParams{ProjectID: proj.ID, Column2: handles}); err == nil {
-			for _, a := range agents {
-				r.known[a] = true
+		reads = append(reads, func(ctx context.Context) error {
+			found[g] = s.targets(ctx, g.kind, g.project, a.keys)
+			return nil
+		})
+	}
+	if len(handles) > 0 {
+		reads = append(reads, func(ctx context.Context) error {
+			if users, err := antes.Users(ctx, s.q, handles); err == nil {
+				for written, u := range users {
+					r.known[written] = true
+					r.people[written] = true
+					r.now[written] = u.Handle
+				}
 			}
+			return nil
+		}, func(ctx context.Context) error {
+			if agents, err := s.q.KnownAgents(ctx, store.KnownAgentsParams{ProjectID: proj.ID, Column2: handles}); err == nil {
+				for _, a := range agents {
+					r.known[a] = true
+				}
+			}
+			return nil
+		})
+	}
+	_ = db.Juntas(ctx, reads...)
+	for _, w := range pending {
+		if h, ok := found[w.group][w.key]; ok {
+			w.dest[w.at] = [2]string{w.target.Base() + h.kind.Path(w.key), h.title}
 		}
 	}
 	return r

@@ -12,6 +12,7 @@ import (
 	"jighub/internal/historiaprueba"
 	"jighub/internal/jigd"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 	"jighub/internal/web/vistas/vcodigo"
 )
@@ -24,8 +25,8 @@ func (s *Server) testHistoryPage(w http.ResponseWriter, r *http.Request, ref vba
 	}
 	ctx := r.Context()
 	p := ref.Project
-	pg, err := s.projectPage(ctx, ref, u, "verificacion", "Historia de una prueba",
-		vbase.Crumb{Label: "Verificación", Href: ref.Base() + "/verificacion"}, vbase.Crumb{Label: "Prueba"})
+	pg, err := s.projectPage(ctx, ref, u, "verificacion", textos.EntregaDTestHistory.T(r.Context()),
+		vbase.Crumb{Label: textos.EntregaDVerification.T(r.Context()), Href: ref.Base() + "/verificacion"}, vbase.Crumb{Label: textos.EntregaDTest.T(r.Context())})
 	if err != nil {
 		s.jigdFail(w, r, err)
 		return

@@ -30,7 +30,7 @@ func (s *Service) jigPrints(ctx context.Context, names []string, rows map[string
 	var ids map[string]string
 	if l, ok := s.Sink.(jigLister); ok {
 		if listed, ids, err = l.ListProjects(ctx); err != nil {
-			return nil, nil, fmt.Errorf("no se pudo leer qué proyectos tiene jig: %w", err)
+			return nil, nil, fmt.Errorf("no se pudo leer qué proyectos tiene jig: %w", err) // idioma: no
 		}
 	}
 	prints = map[string]JigPrint{}
@@ -54,9 +54,9 @@ func (s *Service) jigPrints(ctx context.Context, names []string, rows map[string
 		case ferr == nil:
 			prints[name] = pr
 		case ctx.Err() != nil: // se acabó el plazo de la ronda, no el de este proyecto
-			return prints, listed, fmt.Errorf("la comparación no acabó a tiempo; el resto queda como estaba: %w", ferr)
+			return prints, listed, fmt.Errorf("la comparación no acabó a tiempo; el resto queda como estaba: %w", ferr) // idioma: no
 		default: // este no contestó (o tardó de más): queda como estaba y se sigue con los demás
-			err = fmt.Errorf("proyecto de jig %q: %w", name, ferr)
+			err = fmt.Errorf("proyecto de jig %q: %w", name, ferr) // idioma: no
 		}
 	}
 	return prints, listed, err
@@ -68,7 +68,7 @@ func (s *Service) CompareWithJig(ctx context.Context) ([]string, error) {
 	if _, ok := s.Sink.(jigIdentity); !ok {
 		return nil, nil
 	}
-	ctx, cancel := context.WithTimeout(rls.Maintenance(ctx, "identidad en jig: comparar todos los registrados"), compareTimeout)
+	ctx, cancel := context.WithTimeout(rls.Maintenance(ctx, "identidad en jig: comparar todos los registrados"), compareTimeout) // idioma: no
 	defer cancel()
 	// Las filas se leen antes que jig: una que se registre mientras tanto no se juzga con un dato anterior a ella.
 	all, err := s.q.ListAllProjects(ctx)

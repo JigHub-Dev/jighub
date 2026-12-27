@@ -19,9 +19,11 @@ import (
 	"jighub/internal/auth"
 	"jighub/internal/authz"
 	"jighub/internal/config"
+	"jighub/internal/idioma"
 	"jighub/internal/social"
 	"jighub/internal/sso"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 	"jighub/internal/web/vistas/vcodigo"
 	"jighub/internal/web/vistas/vcuentas"
@@ -55,26 +57,22 @@ func init() {
 		g.HandleFunc("POST /orgs/{org}/seguridad/sso/dominios/{id}/verificar", s.acct(s.fresh(s.ssoDomainVerify)))
 		g.HandleFunc("POST /orgs/{org}/seguridad/sso/dominios/{id}/quitar", s.acct(s.fresh(s.ssoDomainRemove)))
 	})
-	for k, v := range map[string]string{
-		audit.SSOConnectionCreated:     "Creó la conexión de inicio de sesión único",
-		audit.SSOConnectionUpdated:     "Cambió la conexión de inicio de sesión único",
-		audit.SSOConnectionTested:      "Probó la conexión de inicio de sesión único",
-		audit.SSOConnectionActivated:   "Activó el inicio de sesión único",
-		audit.SSOConnectionDeactivated: "Desactivó el inicio de sesión único",
-		audit.SSOConnectionDeleted:     "Borró la conexión de inicio de sesión único",
-		audit.SSOEntryKeyRotated:       "Cambió la clave de la dirección de entrada SSO",
-		audit.SSORequired:              "Exigió el inicio de sesión único a la organización",
-		audit.SSONotRequired:           "Dejó de exigir el inicio de sesión único",
-		audit.SSODomainAdded:           "Reclamó un dominio",
-		audit.SSODomainVerified:        "Verificó un dominio",
-		audit.SSODomainRemoved:         "Quitó un dominio",
-		audit.SSOLogin:                 "Entró con inicio de sesión único",
-		audit.SSOLoginFailed:           "Entrada por inicio de sesión único rechazada",
-		audit.SSOJIT:                   "Alta automática por inicio de sesión único",
-		audit.SSOLinked:                "Vinculó su cuenta al inicio de sesión único",
-	} {
-		vbase.AuditLabels[k] = v
-	}
+	vbase.AuditText(audit.SSOConnectionCreated, textos.EnjambreAccesoAudSsoCreada)
+	vbase.AuditText(audit.SSOConnectionUpdated, textos.EnjambreAccesoAudSsoCambiada)
+	vbase.AuditText(audit.SSOConnectionTested, textos.EnjambreAccesoAudSsoProbada)
+	vbase.AuditText(audit.SSOConnectionActivated, textos.EnjambreAccesoAudSsoActivada)
+	vbase.AuditText(audit.SSOConnectionDeactivated, textos.EnjambreAccesoAudSsoDesactivada)
+	vbase.AuditText(audit.SSOConnectionDeleted, textos.EnjambreAccesoAudSsoBorrada)
+	vbase.AuditText(audit.SSOEntryKeyRotated, textos.EnjambreAccesoAudSsoClave)
+	vbase.AuditText(audit.SSORequired, textos.EnjambreAccesoAudSsoExigido)
+	vbase.AuditText(audit.SSONotRequired, textos.EnjambreAccesoAudSsoNoExigido)
+	vbase.AuditText(audit.SSODomainAdded, textos.EnjambreAccesoAudSsoDominio)
+	vbase.AuditText(audit.SSODomainVerified, textos.EnjambreAccesoAudSsoDominioVerificado)
+	vbase.AuditText(audit.SSODomainRemoved, textos.EnjambreAccesoAudSsoDominioQuitado)
+	vbase.AuditText(audit.SSOLogin, textos.EnjambreAccesoAudSsoEntro)
+	vbase.AuditText(audit.SSOLoginFailed, textos.EnjambreAccesoAudSsoRechazada)
+	vbase.AuditText(audit.SSOJIT, textos.EnjambreAccesoAudSsoAlta)
+	vbase.AuditText(audit.SSOLinked, textos.EnjambreAccesoAudSsoVinculada)
 }
 
 // wireSSO prepara el cliente OIDC y el DNS del SSO. Lo llama New con la clave maestra de la instalación.
@@ -108,7 +106,7 @@ func (s *Server) withSession(next http.Handler) http.Handler {
 // ---- pantallas ----
 
 func (s *Server) ssoFindForm(w http.ResponseWriter, r *http.Request) {
-	vm := vcuentas.SSOFindVM{AuthPage: vbase.AuthPage{Title: "Entrar con inicio de sesión único", Origin: s.origin}}
+	vm := vcuentas.SSOFindVM{AuthPage: vbase.AuthPage{Title: textos.EnjambreAccesoSsoEntrarTitulo.T(r.Context()), Origin: s.origin}}
 	vm.NoticeKind, vm.Notice = s.avisoTake(w, r)
 	s.render(w, r, http.StatusOK, vcuentas.SsoFindPage(vm))
 }
@@ -123,33 +121,33 @@ func (s *Server) ssoFind(w http.ResponseWriter, r *http.Request) {
 	}
 	raw := formVal(r, "correo")
 	fail := func(msg string) {
-		vm := vcuentas.SSOFindVM{AuthPage: vbase.AuthPage{Title: "Entrar con inicio de sesión único", Origin: s.origin, Notice: msg, NoticeKind: "peligro"}, Email: raw}
+		vm := vcuentas.SSOFindVM{AuthPage: vbase.AuthPage{Title: textos.EnjambreAccesoSsoEntrarTitulo.T(r.Context()), Origin: s.origin, Notice: msg, NoticeKind: "peligro"}, Email: raw}
 		s.render(w, r, http.StatusOK, vcuentas.SsoFindPage(vm))
 	}
 	domain, err := sso.DomainOf(raw)
 	if err != nil {
-		fail("Escribe tu correo de trabajo, por ejemplo ana@empresa.com.")
+		fail(textos.EnjambreAccesoSsoEscribeCorreo.T(r.Context()))
 		return
 	}
 	hit, err := s.q.FindSSOForDomain(r.Context(), domain)
 	if errors.Is(err, pgx.ErrNoRows) {
-		fail("Ninguna organización tiene activado el inicio de sesión único para " + domain + ". Pregunta a quien administra la tuya.")
+		fail(textos.EnjambreAccesoSsoNingunaOrg.T(r.Context(), domain))
 		return
 	}
 	if err != nil {
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos buscar tu organización", err.Error())
+		s.fail(w, r, http.StatusInternalServerError, textos.EnjambreAccesoSsoNoBuscamos.T(r.Context()), err.Error())
 		return
 	}
 	// La entrada empieza aquí mismo, sin pasar por /sso/{ref}/entrar (que en una privada pide su clave). Nada de lo que sale hacia
 	// el navegador nombra la organización.
 	org, err := s.q.GetOrgBySlug(r.Context(), hit.OrgSlug)
 	if err != nil {
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos buscar tu organización", err.Error())
+		s.fail(w, r, http.StatusInternalServerError, textos.EnjambreAccesoSsoNoBuscamos.T(r.Context()), err.Error())
 		return
 	}
 	conn, err := s.q.GetSSOConnectionOfOrg(r.Context(), org.ID)
 	if err != nil {
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos buscar tu organización", err.Error())
+		s.fail(w, r, http.StatusInternalServerError, textos.EnjambreAccesoSsoNoBuscamos.T(r.Context()), err.Error())
 		return
 	}
 	screen := vcuentas.SSOLinkVM{Action: "/sso/entrar", Email: raw, Domain: domain}
@@ -177,7 +175,7 @@ func ssoScreen(r *http.Request, org store.Organization) vcuentas.SSOLinkVM {
 
 func (s *Server) ssoAskLink(w http.ResponseWriter, r *http.Request, u store.User, vm vcuentas.SSOLinkVM) {
 	noStore(w)
-	vm.Page = s.pageFor(w, r, u, "Vincular el inicio de sesión único", "ajustes")
+	vm.Page = s.pageFor(w, r, u, textos.EnjambreAccesoSsoVincularTitulo.T(r.Context()), "ajustes")
 	vm.Account = u
 	vm.AsksFirst = s.invitesAccepted()
 	s.render(w, r, http.StatusOK, vcuentas.SsoLinkPage(vm))
@@ -195,7 +193,7 @@ func (s *Server) ssoHeld(w http.ResponseWriter, r *http.Request, org store.Organ
 		}
 	}
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos empezar la entrada", err.Error())
+		s.fail(w, r, http.StatusInternalServerError, textos.EnjambreAccesoSsoNoEmpezamos.T(r.Context()), err.Error())
 		return true
 	}
 	s.ssoAskLink(w, r, u, screen)
@@ -271,9 +269,9 @@ func (s *Server) ssoClosed(w http.ResponseWriter, r *http.Request, conn store.Ss
 	ok, err := s.auth.SSOAllowed(r.Context(), conn)
 	switch {
 	case err != nil:
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos empezar la entrada", err.Error())
+		s.fail(w, r, http.StatusInternalServerError, textos.EnjambreAccesoSsoNoEmpezamos.T(r.Context()), err.Error())
 	case !ok:
-		s.fail(w, r, http.StatusForbidden, "Acceso de empresas", accounts.EnterpriseClosed(s.cfg.AbuseContact).Msg)
+		s.fail(w, r, http.StatusForbidden, textos.EnjambreAccesoSsoEmpresas.T(r.Context()), accounts.EnterpriseClosed(s.cfg.AbuseContact).Msg)
 	default:
 		return false
 	}
@@ -342,7 +340,7 @@ func (s *Server) ssoBegin(w http.ResponseWriter, r *http.Request, org store.Orga
 	d.Clicked = r.Method == http.MethodPost
 	id, err := s.auth.BeginOAuth(ctx, d)
 	if err != nil {
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos empezar la entrada", err.Error())
+		s.fail(w, r, http.StatusInternalServerError, textos.EnjambreAccesoSsoNoEmpezamos.T(r.Context()), err.Error())
 		return
 	}
 	to, err := s.accounts.SSOClient().AuthURL(ctx, cfg, s.ssoRedirect(org), st)
@@ -351,7 +349,7 @@ func (s *Server) ssoBegin(w http.ResponseWriter, r *http.Request, org store.Orga
 		return
 	}
 	s.auth.SetCookie(w, auth.CeremonyCookie, id.String(), 10*time.Minute)
-	s.sendOut(w, r, to, "Te llevamos a tu proveedor de identidad")
+	s.sendOut(w, r, to, textos.EnjambreAccesoSsoTeLlevamos.T(r.Context()))
 }
 
 // ssoAuditFail anota un rechazo en la auditoría de la organización.
@@ -364,12 +362,22 @@ func (s *Server) ssoAuditFail(r *http.Request, org store.Organization, conn stor
 		Detail: map[string]any{"etapa": stage, "motivo": reason}})
 }
 
+// ssoReason es un motivo redactado para la persona: la auditoría lo guarda en español y la página lo dice en su idioma.
+type ssoReason func(context.Context) string
+
+func (say ssoReason) Error() string { return say(idioma.Con(context.Background(), "es")) }
+
 // ssoFailed audita el rechazo y vuelve a la pantalla con el motivo si la persona puede leerlo.
 func (s *Server) ssoFailed(w http.ResponseWriter, r *http.Request, org store.Organization, conn store.SsoConnection, to string, why error, stage string) {
 	s.ssoAuditFail(r, org, conn, why, stage)
-	msg := "No pudimos completar la entrada por inicio de sesión único. Inténtalo de nuevo; si sigue, avisa a quien administra la organización."
+	msg := textos.EnjambreAccesoSsoNoCompletada.T(r.Context())
 	if ssoUserFacing(why) {
-		msg = vcodigo.CapitalizeEnd(vbase.Capitalize(why.Error())) // los motivos se redactan como errores de Go; aquí son una frase de la página
+		said := idioma.Mensaje(r.Context(), why)
+		var own ssoReason
+		if errors.As(why, &own) {
+			said = own(r.Context())
+		}
+		msg = vcodigo.CapitalizeEnd(vbase.Capitalize(said)) // los motivos se redactan como errores de Go; aquí son una frase de la página
 	} else {
 		slog.WarnContext(r.Context(), "sso: entrada rechazada", "org", org.Slug, "etapa", stage, "error", why)
 	}
@@ -382,7 +390,8 @@ func ssoUserFacing(err error) bool {
 		return true
 	}
 	var es errString // los motivos que redactamos para la persona (state, proveedor, código, prueba)
-	if errors.As(err, &es) {
+	var own ssoReason
+	if errors.As(err, &es) || errors.As(err, &own) {
 		return true
 	}
 	for _, e := range []error{auth.ErrSAMLReplay, auth.ErrSSONoEmail, auth.ErrSSOEmailUnverif, auth.ErrSSODomain, auth.ErrSSONotProvisioned, auth.ErrSSODeactivated, auth.ErrSSOEmailTaken, auth.ErrSSOInactive, auth.ErrSSOIdPStart,
@@ -432,17 +441,19 @@ func (s *Server) ssoCallback(w http.ResponseWriter, r *http.Request) {
 		s.ssoFailed(w, r, org, conn, back, err, "ceremonia")
 		return
 	case d.Provider != auth.SSOProvider(conn.ID) || d.State == "" || q.Get("state") != d.State:
-		s.ssoFailed(w, r, org, conn, back, errString("la respuesta no corresponde a tu petición (state); empieza de nuevo"), "state")
+		s.ssoFailed(w, r, org, conn, back, ssoReason(textos.EnjambreAccesoSsoState.T), "state")
 		return
 	case q.Get("error") != "":
-		s.ssoFailed(w, r, org, conn, back, errString("el proveedor no autorizó la entrada ("+cleanOAuthError(q.Get("error"))+")"), "proveedor")
+		s.ssoFailed(w, r, org, conn, back, ssoReason(func(ctx context.Context) string {
+			return textos.EnjambreAccesoSsoNoAutorizo.T(ctx, cleanOAuthError(q.Get("error")))
+		}), "proveedor")
 		return
 	case q.Get("code") == "":
-		s.ssoFailed(w, r, org, conn, back, errString("falta el código de autorización"), "código")
+		s.ssoFailed(w, r, org, conn, back, ssoReason(textos.EnjambreAccesoSsoFaltaCodigo.T), "código") // idioma: no
 		return
 	}
 	if d.LinkUser != nil && (!logged || cu.ID != *d.LinkUser) {
-		s.ssoFailed(w, r, org, conn, "/entrar", errString("la entrada empezó con otra cuenta: vuelve a empezar"), "cuenta")
+		s.ssoFailed(w, r, org, conn, "/entrar", ssoReason(textos.EnjambreAccesoSsoOtraCuenta.T), "cuenta")
 		return
 	}
 	cfg, err := s.accounts.SSOConfig(conn)
@@ -474,7 +485,7 @@ func (s *Server) ssoComplete(w http.ResponseWriter, r *http.Request, org store.O
 	if d.LinkUser != nil {
 		var cerr error
 		if confirmed, cerr = s.auth.Confirmed(ctx, cu.ID, sessionToken(r)); cerr != nil {
-			s.ssoFailed(w, r, org, conn, back, cerr, "confirmación")
+			s.ssoFailed(w, r, org, conn, back, cerr, "confirmación") // idioma: no
 			return
 		}
 	}
@@ -485,7 +496,7 @@ func (s *Server) ssoComplete(w http.ResponseWriter, r *http.Request, org store.O
 		return
 	}
 	if errors.Is(err, auth.ErrSSOLinkConsent) { // volvió una identidad nueva sin haber pasado por la pantalla
-		s.avisoSet(w, "aviso", vbase.Capitalize(err.Error())+".")
+		s.avisoSet(w, "aviso", vbase.Capitalize(idioma.Mensaje(ctx, err))+".")
 		to := "/sso/entrar"
 		if s.ssoKnows(ctx, org, cu) {
 			to = vcuentas.SsoPath(org) + "/vincular"
@@ -494,7 +505,7 @@ func (s *Server) ssoComplete(w http.ResponseWriter, r *http.Request, org store.O
 		return
 	}
 	if errors.Is(err, auth.ErrSSOLinkConfirm) {
-		s.avisoSet(w, "aviso", vbase.Capitalize(err.Error())+".")
+		s.avisoSet(w, "aviso", vbase.Capitalize(idioma.Mensaje(ctx, err))+".")
 		to := "/sso/entrar" // quien todavía no es miembro vuelve a escribir su correo: la ruta de la organización no se le abre
 		if s.ssoKnows(ctx, org, cu) {
 			to = vcuentas.SsoPath(org) + "/entrar"
@@ -510,9 +521,9 @@ func (s *Server) ssoComplete(w http.ResponseWriter, r *http.Request, org store.O
 	case out.Pending != uuid.Nil: // la cuenta tiene verificación en dos pasos y el proveedor no da fe de otra: sin sesión hasta el código
 		s.beginSecondFactorPage(w, r, out.Pending)
 	case out.Linked:
-		msg := "Tu sesión ya cuenta como sesión de inicio de sesión único de " + org.Name + "."
+		msg := textos.EnjambreAccesoSsoSesionCuenta.T(ctx, org.Name)
 		if out.Joined {
-			msg = "Te sumamos a " + org.Name + " y tu sesión ya cuenta como sesión de inicio de sesión único."
+			msg = textos.EnjambreAccesoSsoTeSumamos.T(ctx, org.Name)
 		}
 		s.avisoSet(w, "ok", msg)
 		to := "/orgs/" + vbase.Escape(org.Slug) + "/proyectos"
@@ -533,15 +544,15 @@ func (s *Server) ssoComplete(w http.ResponseWriter, r *http.Request, org store.O
 		}
 		s.auth.SetCookie(w, ssoSwitchCookie, cu.ID.String()+"."+out.Token, ssoSwitchLife)
 		noStore(w)
-		title := "Cambiar de cuenta"
+		title := textos.EnjambreAccesoSsoCambiarCuenta.T(ctx)
 		if cu.ID == uuid.Nil {
-			title = "Confirma la entrada"
+			title = textos.EnjambreAccesoSsoConfirmaEntrada.T(ctx)
 		}
 		s.render(w, r, http.StatusOK, vcuentas.SsoSwitchPage(vcuentas.SSOSwitchVM{AuthPage: vbase.AuthPage{Title: title, Origin: s.origin}, Org: org, From: cu.Handle, To: out.User.Handle}))
 	default:
 		s.startSession(w, out.Token)
 		if out.Created {
-			s.avisoSet(w, "ok", "Creamos tu cuenta en jighub con los datos de tu proveedor. Bienvenida o bienvenido a "+org.Name+".")
+			s.avisoSet(w, "ok", textos.EnjambreAccesoSsoCuentaCreada.T(ctx, org.Name))
 		}
 		to := s.takeReturn(w, r)
 		if to == "" {
@@ -595,7 +606,7 @@ func (s *Server) ssoSwitch(w http.ResponseWriter, r *http.Request) {
 	// Solo contesta la misma cuenta a la que se le preguntó.
 	if !ok || cu.ID != from {
 		s.dropSSOSwitch(w, r)
-		s.avisoSet(w, "aviso", "Esa entrada ha caducado. Empiézala otra vez.")
+		s.avisoSet(w, "aviso", textos.EnjambreAccesoSsoCaducada.T(r.Context()))
 		http.Redirect(w, r, "/", http.StatusSeeOther)
 		return
 	}
@@ -606,7 +617,7 @@ func (s *Server) ssoSwitch(w http.ResponseWriter, r *http.Request) {
 	}
 	s.auth.SetCookie(w, ssoSwitchCookie, "", -1)
 	if err := s.auth.SetSessionLife(r.Context(), token, auth.SessionTTL()); err != nil {
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos abrir la sesión", err.Error())
+		s.fail(w, r, http.StatusInternalServerError, textos.EnjambreAccesoSsoNoAbrimos.T(r.Context()), err.Error())
 		return
 	}
 	s.startSession(w, token)
@@ -643,7 +654,10 @@ func (s *Server) ssoTestResult(w http.ResponseWriter, r *http.Request, org store
 	domain, err := s.auth.CheckSSOClaims(ctx, conn, cl)
 	if err != nil {
 		if ssoUserFacing(err) { // un fallo nuestro pasa tal cual: ssoFailed lo anota y no lo enseña
-			err = errString("la prueba llegó al proveedor pero no pasa las reglas de la conexión: " + err.Error())
+			why := err
+			err = ssoReason(func(ctx context.Context) string {
+				return textos.EnjambreAccesoSsoPruebaNoPasa.T(ctx, idioma.Mensaje(ctx, why))
+			})
 		}
 		s.ssoFailed(w, r, org, conn, to, err, "prueba")
 		return
@@ -652,16 +666,16 @@ func (s *Server) ssoTestResult(w http.ResponseWriter, r *http.Request, org store
 		s.finish(w, r, to, err, "")
 		return
 	}
-	factor := "El proveedor no declaró un segundo factor aceptado: quien tenga verificación en dos pasos en jighub la seguirá usando."
+	factor := textos.EnjambreAccesoSsoSinFactor.T(ctx)
 	if sso.HasAMR(cl.AMR, conn.AcceptedAmr) {
-		factor = "El proveedor declaró un segundo factor aceptado. Solo en una instalación de una sola organización evita repetirlo en jighub."
+		factor = textos.EnjambreAccesoSsoConFactor.T(ctx)
 	}
 	grant, err := s.accounts.SSOTestGrant(ctx, conn, cl.Groups)
 	if err != nil {
 		s.finish(w, r, to, err, "")
 		return
 	}
-	s.finish(w, r, to, nil, "Prueba superada: el proveedor identificó a "+cl.Email+" (dominio "+domain+"). "+grant+" "+factor)
+	s.finish(w, r, to, nil, textos.EnjambreAccesoSsoPruebaSuperada.T(ctx, cl.Email, domain)+" "+grant+" "+factor)
 }
 
 // ---- política «exigir SSO» ----
@@ -681,14 +695,14 @@ func (s *Server) ssoWall(w http.ResponseWriter, r *http.Request, org store.Organ
 		return false
 	}
 	u, _ := s.currentUser(r)
-	vm := vcuentas.SSOWallVM{Page: vbase.Page{Title: "Inicio de sesión único", User: &u, Crumbs: []vbase.Crumb{{Label: org.Name}}}, Org: org, LoggedIn: true,
+	vm := vcuentas.SSOWallVM{Page: vbase.Page{Title: textos.EnjambreAccesoSsoTitulo.T(r.Context()), User: &u, Crumbs: []vbase.Crumb{{Label: org.Name}}}, Org: org, LoggedIn: true,
 		CanTurnOff: s.authz.Can(r.Context(), actor, authz.OrgSecurity, authz.OrgRes(org.ID))}
 	// El muro promete volver a lo que se iba a abrir: se recuerda la página (no lo que pide por su cuenta una ya abierta).
 	if r.Method == http.MethodGet && (r.Header.Get("HX-Request") == "" || r.Header.Get("HX-Boosted") != "") {
 		s.rememberReturn(w, r.URL.RequestURI())
 	}
 	noStore(w)
-	setNotice(w, r, "Esta organización exige entrar con inicio de sesión único. Hazlo en otra pestaña y vuelve a enviar.")
+	setNotice(w, r, textos.EnjambreAccesoSsoExigeEnvio.T(r.Context()))
 	s.render(w, r, http.StatusForbidden, vcuentas.SsoWallPage(vm))
 	return true
 }
@@ -706,7 +720,7 @@ func (s *Server) ssoLoad(w http.ResponseWriter, r *http.Request, c accounts.Call
 
 func (s *Server) ssoVM(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller, org store.Organization, st accounts.SSOState) vcuentas.SSOSettingsVM {
 	role, _ := s.authz.OrgRole(r.Context(), c.Actor, org.ID)
-	base := s.orgBase(w, r, u, c, org, role, "seguridad", "Inicio de sesión único")
+	base := s.orgBase(w, r, u, c, org, role, "seguridad", textos.EnjambreAccesoSsoTitulo.T(r.Context()))
 	vm := vcuentas.SSOSettingsVM{OrgVM: base, State: st, RedirectURL: s.ssoRedirect(org), EntryURL: s.cfg.BaseURL + vcuentas.SsoPath(org) + "/entrar?clave=" + s.ssoEntryKey(org), Roles: []authz.Role{authz.RoleReader, authz.RoleContributor, authz.RoleMaintainer}}
 	f := vcuentas.SSOForm{Role: authz.RoleReader, JIT: true, Hours: 168, Domains: map[string]bool{}}
 	if cn := st.Connection; cn != nil {
@@ -763,27 +777,27 @@ func (s *Server) ssoSave(w http.ResponseWriter, r *http.Request, u store.User, c
 	if accounts.KindOf(err) == accounts.KindInvalid { // un dato mal escrito: se vuelve a mostrar el formulario con lo escrito y el motivo
 		if st, serr := s.accounts.SSOState(r.Context(), c, org); serr == nil {
 			vm := s.ssoVM(w, r, u, c, org, st)
-			vm.FormErr = err.Error()
+			vm.FormErr = idioma.Mensaje(r.Context(), err)
 			ssoKeepInput(&vm, in)
 			noStore(w)
 			s.render(w, r, http.StatusOK, vcuentas.SsoSettingsPage(vm))
 			return
 		}
 	}
-	s.finish(w, r, vcuentas.SsoBase(org), err, ssoSavedMessage(conn))
+	s.finish(w, r, vcuentas.SsoBase(org), err, ssoSavedMessage(r.Context(), conn))
 }
 
 // ssoSavedMessage dice qué pasa ahora con la conexión recién guardada: una activa sigue activa.
-func ssoSavedMessage(conn store.SsoConnection) string {
+func ssoSavedMessage(ctx context.Context, conn store.SsoConnection) string {
 	switch {
 	case conn.State == "active" && !conn.TestedAt.Valid:
-		return "Conexión guardada. Sigue activa: haz una entrada de prueba para comprobar los cambios."
+		return textos.EnjambreAccesoSsoGuardadaProbar.T(ctx)
 	case conn.State == "active":
-		return "Conexión guardada. Sigue activa y los cambios ya valen."
+		return textos.EnjambreAccesoSsoGuardadaVale.T(ctx)
 	case conn.TestedAt.Valid:
-		return "Conexión guardada. Ya está probada: puedes activarla."
+		return textos.EnjambreAccesoSsoGuardadaLista.T(ctx)
 	}
-	return "Conexión guardada. Pruébala con una entrada de prueba antes de activarla."
+	return textos.EnjambreAccesoSsoGuardada.T(ctx)
 }
 
 // ssoKeepInput deja en el formulario lo que la persona escribió (menos el secreto, que nunca vuelve a la página).
@@ -820,9 +834,9 @@ func (s *Server) ssoProbe(w http.ResponseWriter, r *http.Request, u store.User, 
 	vm := s.ssoVM(w, r, u, c, org, st)
 	disc, perr := s.accounts.ProbeSSO(r.Context(), c, org, in.Issuer)
 	if perr != nil {
-		vm.ProbeErr = perr.Error()
+		vm.ProbeErr = idioma.Mensaje(r.Context(), perr)
 		if !isUserFacing(perr) {
-			vm.ProbeErr = "No pudimos probar el proveedor."
+			vm.ProbeErr = textos.EnjambreAccesoSsoNoProbamos.T(r.Context())
 		}
 	} else {
 		vm.Probe = &disc
@@ -837,7 +851,7 @@ func (s *Server) ssoActivate(w http.ResponseWriter, r *http.Request, u store.Use
 	if !ok || !s.formOrFail(w, r) {
 		return
 	}
-	s.finish(w, r, vcuentas.SsoBase(org), s.accounts.ActivateSSO(r.Context(), c, org), "Inicio de sesión único activo. Quien tenga un dominio admitido ya puede entrar con él.")
+	s.finish(w, r, vcuentas.SsoBase(org), s.accounts.ActivateSSO(r.Context(), c, org), textos.EnjambreAccesoSsoActivo.T(r.Context()))
 }
 
 func (s *Server) ssoDeactivate(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
@@ -845,7 +859,7 @@ func (s *Server) ssoDeactivate(w http.ResponseWriter, r *http.Request, u store.U
 	if !ok || !s.formOrFail(w, r) {
 		return
 	}
-	s.finish(w, r, vcuentas.SsoBase(org), s.accounts.DeactivateSSO(r.Context(), c, org), "Conexión desactivada: quedó en borrador.")
+	s.finish(w, r, vcuentas.SsoBase(org), s.accounts.DeactivateSSO(r.Context(), c, org), textos.EnjambreAccesoSsoDesactivada.T(r.Context()))
 }
 
 func (s *Server) ssoDelete(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
@@ -853,7 +867,7 @@ func (s *Server) ssoDelete(w http.ResponseWriter, r *http.Request, u store.User,
 	if !ok || !s.formOrFail(w, r) {
 		return
 	}
-	s.finish(w, r, vcuentas.SsoBase(org), s.accounts.DeleteSSO(r.Context(), c, org), "Conexión borrada.")
+	s.finish(w, r, vcuentas.SsoBase(org), s.accounts.DeleteSSO(r.Context(), c, org), textos.EnjambreAccesoSsoBorrada.T(r.Context()))
 }
 
 func (s *Server) ssoRequire(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
@@ -862,9 +876,9 @@ func (s *Server) ssoRequire(w http.ResponseWriter, r *http.Request, u store.User
 		return
 	}
 	on := formVal(r, "exigir") == "si"
-	msg := "Ya no se exige el inicio de sesión único."
+	msg := textos.EnjambreAccesoSsoYaNoExige.T(r.Context())
 	if on {
-		msg = "Desde ahora los miembros solo abren la organización con una sesión de inicio de sesión único reciente. Sus tokens dejan de valer aquí hasta que los autoricen."
+		msg = textos.EnjambreAccesoSsoDesdeAhora.T(r.Context())
 	}
 	back := vcuentas.SsoBase(org)
 	err := s.accounts.SetRequireSSO(r.Context(), c, org, on)
@@ -879,7 +893,7 @@ func (s *Server) ssoRotateEntry(w http.ResponseWriter, r *http.Request, u store.
 	if !ok || !s.formOrFail(w, r) {
 		return
 	}
-	s.finish(w, r, vcuentas.SsoBase(org), s.accounts.RotateSSOEntryKey(r.Context(), c, org), "Dirección de entrada nueva. La anterior ya no abre la entrada: reparte esta.")
+	s.finish(w, r, vcuentas.SsoBase(org), s.accounts.RotateSSOEntryKey(r.Context(), c, org), textos.EnjambreAccesoSsoDireccionNueva.T(r.Context()))
 }
 
 func (s *Server) ssoDomainAdd(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
@@ -888,7 +902,7 @@ func (s *Server) ssoDomainAdd(w http.ResponseWriter, r *http.Request, u store.Us
 		return
 	}
 	_, err := s.accounts.AddOrgDomain(r.Context(), c, org, formVal(r, "dominio"))
-	s.finish(w, r, vcuentas.SsoBase(org), err, "Dominio añadido. Publica el registro TXT que ves abajo y pulsa «Verificar».")
+	s.finish(w, r, vcuentas.SsoBase(org), err, textos.EnjambreAccesoSsoDominioAnadido.T(r.Context()))
 }
 
 func (s *Server) ssoDomainVerify(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
@@ -905,9 +919,9 @@ func (s *Server) ssoDomainVerify(w http.ResponseWriter, r *http.Request, u store
 	case err != nil:
 		s.finish(w, r, vcuentas.SsoBase(org), err, "")
 	case verified:
-		s.finish(w, r, vcuentas.SsoBase(org), nil, "Dominio verificado.")
+		s.finish(w, r, vcuentas.SsoBase(org), nil, textos.EnjambreAccesoSsoDominioVerificado.T(r.Context()))
 	default:
-		s.avisoSet(w, "aviso", "Todavía no vemos el registro TXT. El DNS puede tardar unos minutos en propagarse: vuelve a verificar en un rato.")
+		s.avisoSet(w, "aviso", textos.EnjambreAccesoSsoSinRegistro.T(r.Context()))
 		http.Redirect(w, r, vcuentas.SsoBase(org), http.StatusSeeOther)
 	}
 }
@@ -921,7 +935,7 @@ func (s *Server) ssoDomainRemove(w http.ResponseWriter, r *http.Request, u store
 		}
 		return
 	}
-	s.finish(w, r, vcuentas.SsoBase(org), s.accounts.RemoveOrgDomain(r.Context(), c, org, id), "Dominio quitado.")
+	s.finish(w, r, vcuentas.SsoBase(org), s.accounts.RemoveOrgDomain(r.Context(), c, org, id), textos.EnjambreAccesoSsoDominioQuitado.T(r.Context()))
 }
 
 // ssoAvailable dice si hay alguna conexión activa (para mostrar el botón «Entrar con SSO» en la pantalla de entrada).
@@ -942,7 +956,7 @@ func (s *Server) ssoIdentityLabel(ctx context.Context, provider string) (string,
 	}
 	conn, err := s.q.GetSSOConnection(ctx, cid)
 	if err != nil {
-		return "Inicio de sesión único", true
+		return textos.EnjambreAccesoSsoTitulo.T(ctx), true
 	}
 	org, err := s.q.GetOrg(ctx, conn.OrgID)
 	if err != nil {

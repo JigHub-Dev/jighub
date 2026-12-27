@@ -22,7 +22,7 @@ const (
 	// newsSlug es la página de ayuda con las novedades y la clave con que se apunta que se leyó.
 	newsSlug = "novedades"
 	// newsTitle es el apartado de la versión más reciente de esa página. Al añadir una versión se cambian este y newsSince.
-	newsTitle = "Versión de diciembre de 2026"
+	newsTitle = "Versión de diciembre de 2026" // idioma: no (apartado de la ayuda, que está en español)
 )
 
 // newsSince es el día en que se preparó esa versión: a una cuenta creada después no se le marca, no hay antes que comparar.

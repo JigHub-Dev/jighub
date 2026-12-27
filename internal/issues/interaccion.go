@@ -2,12 +2,13 @@ package issues
 
 import (
 	"context"
-	"errors"
 
 	"github.com/google/uuid"
 
 	"jighub/internal/conv"
+	"jighub/internal/idioma"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // Interacción de un issue: fijarlo arriba de la lista del proyecto y suscribirse o silenciarlo. Guía: docs/ISSUES.md,
@@ -17,7 +18,7 @@ import (
 const MaxPinned = 3
 
 // ErrPinLimit es el error de fijar uno más del tope.
-var ErrPinLimit = errors.New("el proyecto ya tiene 3 issues fijados: desfija uno antes de fijar otro")
+var ErrPinLimit = idioma.NuevoError(textos.IssuesEFijados)
 
 // Pin fija un issue abierto arriba de la lista (hasta MaxPinned por proyecto). Fijar uno ya fijado no hace nada. Un issue
 // cerrado no se fija (ErrState); cerrarlo lo desfija. Quien llama comprueba `project.land`.

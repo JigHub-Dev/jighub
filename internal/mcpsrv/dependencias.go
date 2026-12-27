@@ -203,7 +203,7 @@ func (s *session) dependencyReview(ctx context.Context, base string, in depsInpu
 	}
 	t.close()
 	if len(d.NoBase) > 0 {
-		t.line("Sin base de fallos para %s: esos paquetes no se revisan.", t.inline(strings.Join(d.NoBase, ", "), 200))
+		t.line("Aún no se ha revisado %s: falta su base de fallos.", t.inline(strings.Join(d.NoBase, ", "), 200))
 	}
 	if d.Omitted > 0 {
 		t.line("Fuera de los topes: %d.", d.Omitted)
@@ -445,7 +445,7 @@ func (s *session) orgDependencies(ctx context.Context, org string, in depsInput)
 	}
 	t := newText(ctx, in.textInput)
 	if len(as.Data) == 0 {
-		t.line("Ningún aviso abierto en los proyectos en los que puedes entrar cambios.")
+		t.line("Ningún aviso abierto en lo ya revisado de los proyectos en los que puedes entrar cambios.")
 		return t.finish(), nil
 	}
 	t.open()
@@ -561,10 +561,10 @@ func (s *session) dependencies(ctx context.Context, in depsInput) (string, error
 	}
 	t.line("%s: calculado en @%d, %d archivos de bloqueo.", in.Project, st.Tx, len(st.Files))
 	switch {
+	case len(st.Missing) > 0:
+		t.line("Aún no se ha revisado %s: que no salgan avisos de esos paquetes no dice nada.", t.inline(strings.Join(st.Missing, ", "), 200))
 	case len(st.Database) == 0:
 		t.line("No hay base de fallos: que no salgan avisos no dice nada.")
-	case len(st.Missing) > 0:
-		t.line("Sin base de fallos para %s: esos paquetes no se revisan.", t.inline(strings.Join(st.Missing, ", "), 200))
 	}
 	if st.OmittedFiles > 0 {
 		t.line("Hay más archivos de bloqueo: %d fuera del tope, sin revisar.", st.OmittedFiles)

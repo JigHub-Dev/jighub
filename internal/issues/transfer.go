@@ -3,7 +3,6 @@ package issues
 import (
 	"context"
 	"errors"
-	"fmt"
 	"log/slog"
 	"strings"
 	"time"
@@ -13,24 +12,26 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"jighub/internal/conv"
+	"jighub/internal/db"
+	"jighub/internal/idioma"
 	"jighub/internal/md"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // Transferir un issue a otro proyecto de la misma organización. El issue nace en el destino con su título, su descripción, sus
 // comentarios (con el autor y la fecha de origen), las reacciones, las suscripciones y silencios, el bloqueo de la conversación,
-// las etiquetas que el destino también tenga (por nombre), el hito del mismo título, los mismos asignados y sus tarjetas de tablero
-// (con su posición y sus valores); en el origen se cierra
-// como «no se hará» y su URL redirige para siempre al nuevo (tabla `issue_transfers`). Lo que se lleva deja de leerse en el
+// las etiquetas que el destino también tenga (por nombre), el hito del mismo título, los mismos asignados; en el origen se
+// cierra como «no se hará» y su URL redirige para siempre al nuevo (tabla `issue_transfers`). Lo que se lleva deja de leerse en el
 // origen en la misma transacción: el texto copiado queda borrado (conv.RetireMoved) y el título, sustituido. Las relaciones solo valen dentro de un
 // proyecto: transfer_relations.go. Guía: docs/ISSUES.md, «Transferir un issue».
 
 // Errores de la transferencia.
 var (
-	ErrTransferSame    = errors.New("elige otro proyecto: el issue ya está en ese")
-	ErrTransferProject = errors.New("ese proyecto no existe en la organización o está archivado")
-	ErrTransferred     = errors.New("ese issue ya se transfirió a otro proyecto")
-	ErrTransferChanged = errors.New("el issue cambió mientras se transfería: inténtalo otra vez")
+	ErrTransferSame    = idioma.NuevoError(textos.IssuesETransferMismo)
+	ErrTransferProject = idioma.NuevoError(textos.IssuesETransferProyecto)
+	ErrTransferred     = idioma.NuevoError(textos.IssuesETransferido)
+	ErrTransferChanged = idioma.NuevoError(textos.IssuesETransferCambio)
 )
 
 // transferredTitle es el título con el que queda el original: el suyo pasó al destino, que no todos pueden leer.
@@ -83,8 +84,14 @@ type TransferInfo struct {
 // TransferInfoOf devuelve de dónde vino y a dónde fue el issue (nil si no se transfirió en ese sentido). Un solo salto: el destino
 // directo, no el final de la cadena.
 func (s *Service) TransferInfoOf(ctx context.Context, p conv.Project, number int) (TransferInfo, error) {
+	return s.TransferInfoFrom(ctx, p, number, false)
+}
+
+// TransferInfoFrom es TransferInfoOf para quien ya sabe (MovedTo) que el issue sigue aquí: stayed ahorra volver a preguntar a
+// dónde se fue.
+func (s *Service) TransferInfoFrom(ctx context.Context, p conv.Project, number int, stayed bool) (TransferInfo, error) {
 	var out TransferInfo
-	note := func(other uuid.UUID, slug string, n int, by string, at pgtype.Timestamptz) *TransferNote {
+	note := func(ctx context.Context, other uuid.UUID, slug string, n int, by string, at pgtype.Timestamptz) *TransferNote {
 		t := &TransferNote{Number: n, By: by, At: at.Time}
 		if conv.CanRead(ctx, p.ID, other) {
 			t.Project = slug
@@ -93,17 +100,28 @@ func (s *Service) TransferInfoOf(ctx context.Context, p conv.Project, number int
 		}
 		return t
 	}
-	if r, err := s.q.GetIssueTransferFrom(ctx, store.GetIssueTransferFromParams{FromProjectID: p.ID, FromNumber: int32(number)}); err == nil {
-		out.To = note(r.ToProjectID, r.ToProjectSlug, int(r.ToNumber), r.TransferredBy, r.TransferredAt)
-	} else if !errors.Is(err, pgx.ErrNoRows) {
-		return out, err
-	}
-	if r, err := s.q.GetIssueTransferTo(ctx, store.GetIssueTransferToParams{ToProjectID: p.ID, ToNumber: int32(number)}); err == nil {
-		out.From = note(r.FromProjectID, r.FromProjectSlug, int(r.FromNumber), r.TransferredBy, r.TransferredAt)
-	} else if !errors.Is(err, pgx.ErrNoRows) {
-		return out, err
-	}
-	return out, nil
+	err := db.Juntas(ctx,
+		func(ctx context.Context) error {
+			if stayed {
+				return nil
+			}
+			if r, err := s.q.GetIssueTransferFrom(ctx, store.GetIssueTransferFromParams{FromProjectID: p.ID, FromNumber: int32(number)}); err == nil {
+				out.To = note(ctx, r.ToProjectID, r.ToProjectSlug, int(r.ToNumber), r.TransferredBy, r.TransferredAt)
+			} else if !errors.Is(err, pgx.ErrNoRows) {
+				return err
+			}
+			return nil
+		},
+		func(ctx context.Context) error {
+			if r, err := s.q.GetIssueTransferTo(ctx, store.GetIssueTransferToParams{ToProjectID: p.ID, ToNumber: int32(number)}); err == nil {
+				out.From = note(ctx, r.FromProjectID, r.FromProjectSlug, int(r.FromNumber), r.TransferredBy, r.TransferredAt)
+			} else if !errors.Is(err, pgx.ErrNoRows) {
+				return err
+			}
+			return nil
+		},
+	)
+	return out, err
 }
 
 // TransferResult dice qué se llevó el issue transferido.
@@ -135,7 +153,9 @@ func (s *Service) transfer(ctx context.Context, from conv.Project, number int, t
 		return res, ErrTransferProject
 	}
 	if dst.IssuesOff {
-		return res, fmt.Errorf("%w: ese proyecto tiene los issues apagados", ErrTransferProject)
+		return res, &textos.IssuesEDetalle{Causa: ErrTransferProject, Frase: func(ctx context.Context) string {
+			return textos.IssuesETransferApagados.T(ctx, textos.IssuesETransferProyecto.T(ctx))
+		}}
 	}
 	to = conv.Project{ID: dst.ID, OrgID: dst.OrgID, OrgSlug: from.OrgSlug, Slug: dst.Slug}
 	src, err := s.Load(ctx, from, number)
@@ -234,6 +254,7 @@ func (s *Service) transfer(ctx context.Context, from conv.Project, number int, t
 	}
 
 	var newRow store.Issue
+	var closed *store.Issue
 	err = s.inTx(ctx, func(ctx context.Context, q *store.Queries) error {
 		var milestoneID *uuid.UUID
 		if src.MilestoneTitle != "" {
@@ -437,13 +458,20 @@ func (s *Service) transfer(ctx context.Context, from conv.Project, number int, t
 				return err
 			}
 		}
-		if err := q.MoveBoardItemsToIssue(ctx, store.MoveBoardItemsToIssueParams{FromProject: from.ID, FromNumber: int32(number), ToProject: to.ID, ToNumber: int32(n)}); err != nil {
-			return err
-		}
 		err = q.InsertIssueTransfer(ctx, store.InsertIssueTransferParams{FromProjectID: from.ID, FromNumber: int32(number), ToProjectID: to.ID, ToNumber: int32(n), TransferredBy: actor.Name})
 		if isUnique(err) {
 			return ErrTransferred // otra petición lo transfirió a la vez
 		}
+		if err != nil {
+			return err
+		}
+		// El original se cierra con el traslado: después ya no hay cómo repetirlo y su dirección lleva al nuevo.
+		reason := NotPlanned
+		r, err := q.CloseIssue(ctx, store.CloseIssueParams{ProjectID: from.ID, Number: int32(number), CloseReason: &reason, ClosedBy: &actor.Name})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil // ya estaba cerrado
+		}
+		closed = &r
 		return err
 	})
 	if err != nil {
@@ -451,17 +479,21 @@ func (s *Service) transfer(ctx context.Context, from conv.Project, number int, t
 	}
 	res.Issue = fromRow(newRow)
 	ctx = context.WithoutCancel(ctx) // ya está transferido: el cierre del origen se completa aunque quien lo pidió se vaya
-	// Un fallo aquí no corta lo que sigue (relaciones, cierre del origen): un enlace que no se mudó aún sigue al issue al cerrar.
+	// Un fallo aquí no corta lo que sigue: un enlace que no se mudó aún sigue al issue al cerrar.
 	if err := s.moveFixes(ctx, from, number, to, res.Issue.Number); err != nil {
 		slog.Warn("issues: no se pudieron mudar los `fixes` pendientes", "proyecto", from.Slug, "issue", number, "destino", to.Slug, "nuevo", res.Issue.Number, "error", err)
 	}
 
-	// Lo que sigue deja el rastro y cierra el origen; el issue nuevo y la redirección ya existen, así que un fallo aquí no deshace nada.
+	// Lo que sigue es el rastro: el traslado ya está guardado, así que un fallo se anota y no corta lo demás.
 	dstSub := Subject(to, res.Issue.Number)
-	// Las relaciones van antes de cerrar el origen: un bloqueador que se muda no debe avisar de que sus bloqueados quedaron libres.
-	if res.Released, err = s.moveRelations(ctx, from, number, to, res.Issue.Number, actor); err != nil {
-		slog.Warn("issues: no se pudieron mudar las relaciones", "proyecto", from.Slug, "issue", number, "destino", to.Slug, "nuevo", res.Issue.Number, "error", err)
+	left := func(what string, err error) {
+		if err != nil {
+			slog.Warn("issues: el traslado quedó sin "+what, "proyecto", from.Slug, "issue", number, "destino", to.Slug, "nuevo", res.Issue.Number, "error", err)
+		}
 	}
+	// Las relaciones van antes de los avisos del cierre: un bloqueador que se muda no debe avisar de que sus bloqueados quedaron libres.
+	res.Released, err = s.moveRelations(ctx, from, number, to, res.Issue.Number, actor)
+	left("mudar las relaciones", err)
 	in := map[string]any{"project": from.Slug, "n": number}
 	if len(res.Released) > 0 {
 		in["released"] = res.Released
@@ -472,25 +504,18 @@ func (s *Service) transfer(ctx context.Context, from conv.Project, number int, t
 	if res.LostMilestone != "" {
 		in["milestone_lost"] = res.LostMilestone
 	}
-	if err := s.conv.RecordEvent(ctx, dstSub, actor, "transferred_in", in); err != nil {
-		return res, err
-	}
-	if src.Open() {
-		if err := s.closeWith(ctx, from, number, actor, NotPlanned, 0, landRef{}); err != nil && !errors.Is(err, ErrState) {
-			return res, err
-		}
+	left("anotar la llegada", s.conv.RecordEvent(ctx, dstSub, actor, "transferred_in", in))
+	if closed != nil {
+		left("el rastro del cierre", s.afterClose(ctx, from, fromRow(*closed), actor, map[string]any{"reason": NotPlanned}, landRef{}))
 	}
 	// El cierre de arriba todavía informa a quien seguía el original; después las suscripciones ya solo viven en el destino.
 	// Antes de borrar las del origen: «cada comentario» se muda con la suscripción.
 	if err := s.conv.CopyEveryComment(ctx, srcSub, dstSub); err != nil {
-		return res, err
+		left("mudar «cada comentario»", err)
+	} else {
+		left("soltar las suscripciones del original", s.q.DeleteIssueSubscriptions(ctx, store.DeleteIssueSubscriptionsParams{ProjectID: from.ID, SubjectKey: srcSub.Key}))
 	}
-	if err := s.q.DeleteIssueSubscriptions(ctx, store.DeleteIssueSubscriptionsParams{ProjectID: from.ID, SubjectKey: srcSub.Key}); err != nil {
-		return res, err
-	}
-	if err := s.conv.RecordEvent(ctx, srcSub, actor, "transferred_out", map[string]any{"project": to.Slug, "n": res.Issue.Number}); err != nil {
-		return res, err
-	}
+	left("anotar la salida", s.conv.RecordEvent(ctx, srcSub, actor, "transferred_out", map[string]any{"project": to.Slug, "n": res.Issue.Number}))
 	if s.OnOpen != nil {
 		if opened, err := s.Load(context.WithoutCancel(ctx), to, res.Issue.Number); err == nil {
 			s.OnOpen(ctx, to, actor, opened)

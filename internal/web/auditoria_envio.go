@@ -1,9 +1,9 @@
 package web
 
 import (
+	"context"
 	"log/slog"
 	"net/http"
-	"strconv"
 	"time"
 
 	"github.com/google/uuid"
@@ -11,7 +11,9 @@ import (
 	"jighub/internal/accounts"
 	"jighub/internal/auditstream"
 	"jighub/internal/authz"
+	"jighub/internal/idioma"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vadmin"
 	"jighub/internal/web/vistas/vbase"
 )
@@ -52,7 +54,7 @@ func (s *Server) orgStreams(perm authz.Action, h streamFn) acctFn {
 			return
 		}
 		if !s.authz.Can(r.Context(), c.Actor, perm, authz.OrgRes(org.ID)) {
-			s.fail(w, r, http.StatusForbidden, "Solo los dueños configuran el envío de la auditoría", "La auditoría de una organización, y a dónde se envía, son cosa de sus dueños.")
+			s.fail(w, r, http.StatusForbidden, textos.OrgAStreamOwners.T(r.Context()), textos.OrgAStreamOwnersWhy.T(r.Context()))
 			return
 		}
 		h(w, r, u, c, streamAt{sc: auditstream.Scope{Org: org.ID}, Org: &org, role: role})
@@ -92,29 +94,31 @@ func init() {
 			g.HandleFunc(rt.method+" /admin/auditoria/envio"+rt.path, s.adminOnly(adm))
 		}
 	})
-	for k, v := range map[string]string{
-		auditstream.ActionCreated: "Añadió un destino para la auditoría",
-		auditstream.ActionUpdated: "Cambió un destino de la auditoría",
-		auditstream.ActionSecret:  "Rotó la clave de firma de un destino",
-		auditstream.ActionOn:      "Encendió un destino de la auditoría",
-		auditstream.ActionOff:     "Apagó un destino de la auditoría",
-		auditstream.ActionResumed: "Reanudó el envío de la auditoría",
-		auditstream.ActionPaused:  "Se pausó el envío de la auditoría",
-		auditstream.ActionTested:  "Probó un destino de la auditoría",
-		auditstream.ActionDeleted: "Quitó un destino de la auditoría",
-		auditstream.ActionDropped: "Descartó eventos sin enviar de la auditoría",
+	for k, v := range map[string]idioma.Texto{
+		auditstream.ActionCreated: textos.OrgAActCreated,
+		auditstream.ActionUpdated: textos.OrgAActUpdated,
+		auditstream.ActionSecret:  textos.OrgAActSecret,
+		auditstream.ActionOn:      textos.OrgAActOn,
+		auditstream.ActionOff:     textos.OrgAActOff,
+		auditstream.ActionResumed: textos.OrgAActResumed,
+		auditstream.ActionPaused:  textos.OrgAActPaused,
+		auditstream.ActionTested:  textos.OrgAActTested,
+		auditstream.ActionDeleted: textos.OrgAActDeleted,
+		auditstream.ActionDropped: textos.OrgAActDropped,
 	} {
-		vbase.AuditLabels[k] = v
+		vbase.AuditText(k, v)
 	}
-	auditKinds["audit_stream"] = "destino de auditoría"
+	auditKindTexts["audit_stream"] = textos.OrgAKindDestination
+	auditKinds["audit_stream"] = textos.OrgAKindDestination.En(idioma.ES)
 }
 
 func (s *Server) streamsVM(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller, at streamAt) vadmin.AuditStreamsVM {
 	vm := vadmin.AuditStreamsVM{Base: auditstream.Path(at.Slug()), Now: time.Now(), Private: s.privateHooks()}
-	const title = "Envío de la auditoría"
+	ctx := r.Context()
+	title := textos.OrgAStream.T(ctx)
 	if at.Org == nil {
 		vm.Audit = "/admin/auditoria"
-		vm.Page = s.pageFor(w, r, u, title+" de la instalación", "admin", vbase.Crumb{Label: "Administración", Href: "/admin"}, vbase.Crumb{Label: "Auditoría", Href: vm.Audit}, vbase.Crumb{Label: title})
+		vm.Page = s.pageFor(w, r, u, textos.OrgAStreamInstall.T(ctx), "admin", vbase.Crumb{Label: textos.OrgAAdmin.T(ctx), Href: "/admin"}, vbase.Crumb{Label: textos.OrgAAuditLog.T(ctx), Href: vm.Audit}, vbase.Crumb{Label: title})
 		return vm
 	}
 	o := s.orgBase(w, r, u, c, *at.Org, at.role, "auditoria", title)
@@ -129,7 +133,7 @@ func (s *Server) streamFail(w http.ResponseWriter, r *http.Request, err error) {
 		return
 	}
 	slog.Error("envío de la auditoría", "ruta", r.URL.Path, "error", err)
-	s.fail(w, r, http.StatusInternalServerError, "No pudimos leer los destinos", "Es un fallo nuestro; mira el registro del servidor.")
+	s.fail(w, r, http.StatusInternalServerError, textos.OrgAStreamUnread.T(r.Context()), textos.OrgAOurFault.T(r.Context()))
 }
 
 // streamID es el identificador de la dirección; si no vale, ya respondió.
@@ -198,7 +202,7 @@ func (s *Server) streamCreate(w http.ResponseWriter, r *http.Request, u store.Us
 		noStore(w)
 		s.streamPage(w, r, u, c, at, st.ID, signing)
 	default:
-		s.finish(w, r, base+"/"+st.ID.String(), nil, "Destino añadido. Manda una prueba para comprobar que llega.")
+		s.finish(w, r, base+"/"+st.ID.String(), nil, textos.OrgADestAdded.T(r.Context()))
 	}
 }
 
@@ -208,7 +212,7 @@ func (s *Server) streamUpdate(w http.ResponseWriter, r *http.Request, _ store.Us
 		return
 	}
 	_, err := s.envio.Update(r.Context(), at.sc, id, c.Actor, c.IP, streamInput(r))
-	s.finish(w, r, auditstream.Path(at.Slug())+"/"+id.String(), err, "Destino guardado.")
+	s.finish(w, r, auditstream.Path(at.Slug())+"/"+id.String(), err, textos.OrgADestSaved.T(r.Context()))
 }
 
 func (s *Server) streamState(w http.ResponseWriter, r *http.Request, _ store.User, c accounts.Caller, at streamAt) {
@@ -217,18 +221,22 @@ func (s *Server) streamState(w http.ResponseWriter, r *http.Request, _ store.Use
 		return
 	}
 	active := formVal(r, "activo") == "si"
-	msg := "Destino apagado. Hasta que lo enciendas se guardan como mucho " + strconv.Itoa(auditstream.MaxQueued) + " eventos pendientes."
+	msg := textos.OrgADestOff.T(r.Context(), vadmin.AdminNum(r.Context(), auditstream.MaxQueued))
 	if active {
-		msg = "Destino encendido."
+		msg = textos.OrgADestOn.T(r.Context())
 	}
 	s.finish(w, r, auditstream.Path(at.Slug())+"/"+id.String(), s.envio.SetActive(r.Context(), at.sc, id, c.Actor, c.IP, active), msg)
 }
 
 // resumedText dice con qué se reanudó, también lo que ya no se va a enviar.
-func resumedText(x auditstream.Resumed) string {
-	msg := "Envío reanudado. " + vadmin.StreamCount(x.Pending) + " por enviar."
+func resumedText(ctx context.Context, x auditstream.Resumed) string {
+	msg := textos.OrgAResumed.T(ctx, vadmin.StreamCount(ctx, x.Pending))
 	if x.Expired > 0 {
-		msg += " El plan ya no deja consultar " + vadmin.StreamCount(x.Expired) + " anteriores al " + vbase.Fecha(x.Before) + ": no se envían."
+		before := vbase.Fecha(x.Before)
+		if idioma.Actual(ctx) != idioma.ES {
+			before = idioma.Dia(ctx, x.Before.Local())
+		}
+		msg += " " + textos.OrgAResumedOld.T(ctx, vadmin.StreamCount(ctx, x.Expired), before)
 	}
 	return msg
 }
@@ -241,7 +249,7 @@ func (s *Server) streamResume(w http.ResponseWriter, r *http.Request, _ store.Us
 	x, err := s.envio.Resume(r.Context(), at.sc, id, c.Actor, c.IP)
 	msg := ""
 	if err == nil {
-		msg = resumedText(x)
+		msg = resumedText(r.Context(), x)
 	}
 	s.finish(w, r, auditstream.Path(at.Slug())+"/"+id.String(), err, msg)
 }
@@ -270,7 +278,7 @@ func (s *Server) streamDelete(w http.ResponseWriter, r *http.Request, _ store.Us
 	if err != nil {
 		to += "/" + id.String()
 	}
-	s.finish(w, r, to, err, "Destino quitado.")
+	s.finish(w, r, to, err, textos.OrgADestRemoved.T(r.Context()))
 }
 
 func (s *Server) streamTest(w http.ResponseWriter, r *http.Request, _ store.User, c accounts.Caller, at streamAt) {
@@ -281,7 +289,7 @@ func (s *Server) streamTest(w http.ResponseWriter, r *http.Request, _ store.User
 	status, err := s.envio.Test(r.Context(), at.sc, id, c.Actor, at.Slug(), c.IP)
 	msg := ""
 	if err == nil {
-		msg = "El destino aceptó la prueba (respondió " + strconv.Itoa(status) + ")."
+		msg = textos.OrgADestTested.T(r.Context(), status)
 	} else if accounts.KindOf(err) == accounts.KindNotFound {
 		s.notFound(w, r)
 		return

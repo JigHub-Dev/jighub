@@ -15,6 +15,7 @@ import (
 	"jighub/internal/highlight"
 	"jighub/internal/store"
 	"jighub/internal/subidas"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 	"jighub/internal/web/vistas/vcodigo"
 )
@@ -51,7 +52,7 @@ func (s *Server) editColour(w http.ResponseWriter, r *http.Request, ref vbase.Pr
 		return
 	}
 	if !subidas.OnlyType(r, "application/x-www-form-urlencoded") {
-		s.writeJSON(w, http.StatusUnsupportedMediaType, map[string]string{"error": "El editor solo acepta el formulario de la página."})
+		s.writeJSON(w, http.StatusUnsupportedMediaType, map[string]string{"error": textos.CodigoEditarSoloForm.T(r.Context())})
 		return
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, maxColourForm)

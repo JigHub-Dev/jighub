@@ -38,7 +38,7 @@ func (s *Server) adminIntegrity(w http.ResponseWriter, r *http.Request, _ store.
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Cache-Control", "no-store")
-	integridad.Escribir(w, inf, false)
+	integridad.EscribirEn(r.Context(), w, inf, false)
 	if inf.Complete {
 		return
 	}
@@ -46,7 +46,7 @@ func (s *Server) adminIntegrity(w http.ResponseWriter, r *http.Request, _ store.
 	if g, err := integridad.Ultimo(r.Context(), s.q); err != nil {
 		s.logErr(r, err)
 	} else if g != nil {
-		fmt.Fprintf(w, "\nÚltima comprobación en segundo plano (%s UTC):\n", g.FinishedAt.UTC().Format("2006-01-02 15:04"))
-		integridad.Escribir(w, g.Report, false)
+		fmt.Fprintf(w, "\nÚltima comprobación en segundo plano (%s UTC):\n", g.FinishedAt.UTC().Format("2006-01-02 15:04")) // idioma: no
+		integridad.EscribirEn(r.Context(), w, g.Report, false)
 	}
 }

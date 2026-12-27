@@ -12,6 +12,7 @@ import (
 	"github.com/google/uuid"
 
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/udiff"
 )
 
@@ -175,7 +176,7 @@ func (s *Service) keepEdits(ctx context.Context, p store.Project, base uint64, k
 		}
 	}
 	if len(clashes) > 0 {
-		return nil, fail("La propuesta lleva cambios hechos en ella (sugerencias o ediciones) que tu derivado no tiene y que chocan con lo que subes en: %s. No se subió nada: llévalos a tu derivado y vuelve a subir.", strings.Join(clashes, ", "))
+		return nil, diTexto1(textos.RevisionCompararPropChocanEdiciones, strings.Join(clashes, ", "))
 	}
 	return ts, nil
 }
@@ -185,7 +186,7 @@ func noteKept(note string, paths []string) string {
 	if len(paths) == 0 {
 		return note
 	}
-	out := strings.TrimSpace(note + " (conserva lo cambiado en la propuesta: " + strings.Join(paths, ", ") + ")")
+	out := strings.TrimSpace(note + " (conserva lo cambiado en la propuesta: " + strings.Join(paths, ", ") + ")") // idioma: no (se guarda con la versión)
 	if len(out) > MaxNote {
 		return note
 	}

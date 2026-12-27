@@ -296,7 +296,7 @@ func TestWebhooksDeOrganizacionAvisanALasDemasDuenas(t *testing.T) {
 		if err := json.Unmarshal([]byte(raw), &detail); err != nil {
 			t.Fatal(err)
 		}
-		title, body, href := notify.SecurityText(audit.OrgWebhookNotice, to, "203.0.113.7", detail)
+		title, body, href := notify.SecurityText(ctx, audit.OrgWebhookNotice, to, "203.0.113.7", detail)
 		if title == "" || href != "/orgs/acme/webhooks" {
 			t.Errorf("aviso: %q %q", title, href)
 		}

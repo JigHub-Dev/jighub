@@ -16,7 +16,7 @@ import (
 )
 
 // OwnersCreateProjectsReason es la negativa de crear proyectos donde solo los crean los dueños.
-const OwnersCreateProjectsReason = "en esta organización solo sus dueños crean proyectos"
+const OwnersCreateProjectsReason = "en esta organización solo sus dueños crean proyectos" // idioma: no (se compara; ReasonLabelIn lo traduce)
 
 // PrivilegesOf son los privilegios puestos en una organización; sin fila, ninguno.
 func PrivilegesOf(ctx context.Context, q store.Querier, org uuid.UUID) (p store.OrgMemberPrivilege, err error) {
@@ -30,7 +30,7 @@ func PrivilegesOf(ctx context.Context, q store.Querier, org uuid.UUID) (p store.
 	if rls.From(ctx).Covers(rls.Scope{Org: org}) {
 		err = read(ctx)
 	} else {
-		err = db.Seeing(ctx, org, "authz: privilegios de los miembros", read)
+		err = db.Seeing(ctx, org, "authz: privilegios de los miembros", read) // idioma: no (etiqueta interna de la base)
 	}
 	return p, err
 }
@@ -65,16 +65,10 @@ func BaseRole(p store.OrgMemberPrivilege, r Role) Role {
 	return r
 }
 
-type boardsKey struct{}
-
-// ForBoards marca una pregunta por `org.project.create` hecha para editar tableros, no para crear un proyecto: ahí no entra la
-// política de quién crea proyectos.
-func ForBoards(ctx context.Context) context.Context { return context.WithValue(ctx, boardsKey{}, true) }
-
 // createPolicy es la negativa de la política «solo los dueños crean proyectos», o "". Decide la mira cuando ya iba a decir que
 // sí, así que vale para todos los caminos (rol, cargo, agente) y no cuenta nada a quien no podía de todos modos.
 func (a *Authorizer) createPolicy(ctx context.Context, actor Actor, act Action, res Resource) (string, error) {
-	if act != OrgProjectCreate && act != ProjectCreate || res.Kind != KindOrg || ctx.Value(boardsKey{}) != nil {
+	if act != OrgProjectCreate && act != ProjectCreate || res.Kind != KindOrg {
 		return "", nil
 	}
 	p, err := PrivilegesOf(ctx, a.q, res.OrgID)

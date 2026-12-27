@@ -33,7 +33,7 @@ func Limite(t time.Time) string {
 	}
 	t = t.UTC()
 	if t.Equal(t.Truncate(24 * time.Hour)) {
-		return Dia(t.AddDate(0, 0, -1)) + " a las 24:00 UTC"
+		return Dia(t.AddDate(0, 0, -1)) + " a las 24:00 UTC" // idioma: no
 	}
-	return Dia(t) + " a las " + t.Format("15:04") + " UTC"
+	return Dia(t) + " a las " + t.Format("15:04") + " UTC" // idioma: no
 }

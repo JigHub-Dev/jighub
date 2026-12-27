@@ -25,7 +25,7 @@ func LoadMasterKey(fromEnv, dir string) ([]byte, error) {
 	if fromEnv != "" {
 		k, err := base64.StdEncoding.DecodeString(fromEnv)
 		if err != nil || len(k) != 32 {
-			return nil, errors.New("JIGHUB_SECRET_KEY debe ser 32 bytes en base64 (por ejemplo: openssl rand -base64 32)")
+			return nil, errors.New("JIGHUB_SECRET_KEY debe ser 32 bytes en base64 (por ejemplo: openssl rand -base64 32)") // idioma: no: arranque, para quien opera
 		}
 		return k, nil
 	}
@@ -40,7 +40,7 @@ func LoadMasterKey(fromEnv, dir string) ([]byte, error) {
 	if b, err := os.ReadFile(path); err == nil {
 		k, err := base64.StdEncoding.DecodeString(string(b))
 		if err != nil || len(k) != 32 {
-			return nil, fmt.Errorf("%s está dañado: bórralo para generar uno nuevo (rotará las claves de firma)", path)
+			return nil, fmt.Errorf("%s está dañado: bórralo para generar uno nuevo (rotará las claves de firma)", path) // idioma: no: arranque, para quien opera
 		}
 		return k, nil
 	}
@@ -52,13 +52,13 @@ func LoadMasterKey(fromEnv, dir string) ([]byte, error) {
 		return nil, err
 	}
 	if err := os.WriteFile(path, []byte(base64.StdEncoding.EncodeToString(k)), 0o600); err != nil {
-		return nil, fmt.Errorf("no pude guardar %s: %w", path, err)
+		return nil, fmt.Errorf("no pude guardar %s: %w", path, err) // idioma: no: arranque, para quien opera
 	}
 	return k, nil
 }
 
 // ErrSinClave dice que no hay clave maestra donde se la espera.
-var ErrSinClave = errors.New("falta la clave de cifrado: no hay JIGHUB_SECRET_KEY ni el archivo secret.key en la carpeta de datos")
+var ErrSinClave = errors.New("falta la clave de cifrado: no hay JIGHUB_SECRET_KEY ni el archivo secret.key en la carpeta de datos") // idioma: no: arranque, para quien opera
 
 // LoadExistingMasterKey es LoadMasterKey sin generar nada: para cuando ya hay datos que una clave nueva no abriría.
 func LoadExistingMasterKey(fromEnv, dir string) ([]byte, error) {
@@ -97,7 +97,7 @@ func DeclararAnterior(actualEnv, anteriorEnv string) error {
 		return nil
 	}
 	if actualEnv == "" {
-		return errors.New("JIGHUB_SECRET_KEY_ANTERIOR solo vale con JIGHUB_SECRET_KEY: la clave nueva no puede salir de secret.key")
+		return errors.New("JIGHUB_SECRET_KEY_ANTERIOR solo vale con JIGHUB_SECRET_KEY: la clave nueva no puede salir de secret.key") // idioma: no: arranque, para quien opera
 	}
 	actual, err := LoadMasterKey(actualEnv, "")
 	if err != nil {
@@ -105,10 +105,10 @@ func DeclararAnterior(actualEnv, anteriorEnv string) error {
 	}
 	anterior, err := base64.StdEncoding.DecodeString(anteriorEnv)
 	if err != nil || len(anterior) != 32 {
-		return errors.New("JIGHUB_SECRET_KEY_ANTERIOR debe ser 32 bytes en base64")
+		return errors.New("JIGHUB_SECRET_KEY_ANTERIOR debe ser 32 bytes en base64") // idioma: no: arranque, para quien opera
 	}
 	if bytes.Equal(actual, anterior) {
-		return errors.New("JIGHUB_SECRET_KEY_ANTERIOR es la misma que JIGHUB_SECRET_KEY")
+		return errors.New("JIGHUB_SECRET_KEY_ANTERIOR es la misma que JIGHUB_SECRET_KEY") // idioma: no: arranque, para quien opera
 	}
 	anteriores.Store(string(actual), anterior)
 	return nil

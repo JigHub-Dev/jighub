@@ -16,6 +16,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // MaxTakedownAppeal es el largo de una apelación y de la respuesta.
@@ -96,11 +97,11 @@ func (s *Service) TakedownsOf(ctx context.Context, u store.User) ([]Takedown, er
 // AppealTakedown apela una retirada: una vez, con texto corto, y solo una persona a quien le toca.
 func (s *Service) AppealTakedown(ctx context.Context, id uuid.UUID, by store.User, text string) (Takedown, error) {
 	if by.Kind == "agent" {
-		return Takedown{}, userError("las apelaciones las hace una persona: pídeselo a quien responde por tu cuenta")
+		return Takedown{}, userError{textos.ComunidadDominioApelaPersona}
 	}
 	text = strings.TrimSpace(text)
 	if text == "" || utf8.RuneCountInString(text) > MaxTakedownAppeal {
-		return Takedown{}, userError("escribe por qué no estás de acuerdo, hasta 1000 caracteres")
+		return Takedown{}, userError{textos.ComunidadDominioApelaPorQue}
 	}
 	t, err := s.takedownRow(ctx, `UPDATE takedowns SET appeal = $3, appealed_at = now(), appealed_by = $1
 		WHERE id = $2 AND appealed_at IS NULL AND restored_at IS NULL AND (user_id = $1 OR organization_id IN `+ownedOrgs+`)
@@ -117,9 +118,9 @@ func (s *Service) AppealTakedown(ctx context.Context, id uuid.UUID, by store.Use
 	case err != nil:
 		return Takedown{}, err
 	case appealed:
-		return Takedown{}, userError("ya apelaste esta retirada: solo se puede una vez")
+		return Takedown{}, userError{textos.ComunidadDominioApelaUnaVez}
 	}
-	return Takedown{}, userError("eso ya volvió a verse: no hay nada que apelar")
+	return Takedown{}, userError{textos.ComunidadDominioApelaNada}
 }
 
 // ProjectLevel dice si es algo que quien mantiene el proyecto puede ocultar y, por tanto, revisar.
@@ -167,25 +168,25 @@ func (s *Service) TakedownReviewers(ctx context.Context, t Takedown) ([]uuid.UUI
 // pendingAppeal es la retirada con una apelación sin decidir que by puede decidir.
 func (s *Service) pendingAppeal(ctx context.Context, id uuid.UUID, by store.User, note string) (Takedown, string, error) {
 	if by.Kind == "agent" {
-		return Takedown{}, "", userError("las apelaciones las resuelven personas")
+		return Takedown{}, "", userError{textos.ComunidadDominioApelacionResuelvePersonas}
 	}
 	note = strings.TrimSpace(note)
 	if note == "" || utf8.RuneCountInString(note) > MaxTakedownAppeal {
-		return Takedown{}, "", userError("escribe el motivo de tu decisión, hasta 1000 caracteres: lo lee quien apeló")
+		return Takedown{}, "", userError{textos.ComunidadDominioApelacionMotivo}
 	}
 	t, err := s.Takedown(ctx, id)
 	if err != nil {
 		return t, "", err
 	}
 	if t.AppealedAt == nil || t.Outcome != "" || t.RestoredAt != nil {
-		return t, "", userError("esa apelación ya no está pendiente")
+		return t, "", userError{textos.ComunidadDominioApelacionNoPendiente}
 	}
 	ids, err := s.TakedownReviewers(ctx, t)
 	if err != nil {
 		return t, "", err
 	}
 	if !slices.Contains(ids, by.ID) {
-		return t, "", userError("esta apelación la resuelve otra persona")
+		return t, "", userError{textos.ComunidadDominioApelacionOtraPersona}
 	}
 	return t, note, nil
 }
@@ -199,7 +200,7 @@ func (s *Service) KeepTakedown(ctx context.Context, id uuid.UUID, by store.User,
 	out, err := s.takedownRow(ctx, `UPDATE takedowns SET outcome = 'mantenida', outcome_note = $2, resolved_by = $3, resolved_at = now()
 		WHERE id = $1 AND outcome = '' AND restored_at IS NULL RETURNING `+takedownCols, id, note, by.ID)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return t, userError("esa apelación ya no está pendiente")
+		return t, userError{textos.ComunidadDominioApelacionNoPendiente}
 	}
 	return out, err
 }
@@ -263,7 +264,6 @@ type TakedownPlace struct {
 	SubjectKey  string
 	Role        string // description | comment
 	Discussion  int32
-	Snippet     string // la clave del fragmento
 	Owner       string // el usuario que responde, si es una persona
 	Appellant   string // quien apeló
 }
@@ -275,14 +275,12 @@ func (s *Service) TakedownPlaces(ctx context.Context, ids []uuid.UUID) (map[uuid
 		return out, nil
 	}
 	rows, err := s.pool.Query(ctx, `SELECT t.id, coalesce(o.slug, ''), coalesce(p.slug, ''), coalesce(c.subject_kind, ''), coalesce(c.subject_key, ''),
-			coalesce(c.role, ''), coalesce(d.number, 0), coalesce(sn.key, ''), coalesce(u.handle, ''), coalesce(a.handle, '')
+			coalesce(c.role, ''), coalesce(d.number, 0), coalesce(u.handle, ''), coalesce(a.handle, '')
 		FROM takedowns t
 		LEFT JOIN projects p ON p.id = t.project_id
 		LEFT JOIN organizations o ON o.id = coalesce(p.org_id, t.organization_id)
 		LEFT JOIN conv_comments c ON t.kind = 'comment' AND c.id::text = t.ref
 		LEFT JOIN discussions d ON t.kind = 'discussion' AND d.id::text = t.ref
-		LEFT JOIN snippet_comments sc ON t.kind = 'snippet-comment' AND sc.id::text = t.ref
-		LEFT JOIN snippets sn ON sn.id = sc.snippet_id OR t.kind = 'snippet' AND sn.id::text = t.ref
 		LEFT JOIN users u ON u.id = t.user_id
 		LEFT JOIN users a ON a.id = t.appealed_by
 		WHERE t.id = ANY($1)`, ids)

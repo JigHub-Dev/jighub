@@ -14,6 +14,7 @@ Para quien administra la instalación. jighub se mira a sí mismo cada minuto y 
 | Base de datos y jigd | 5 minutos sin responder |
 | Cola de trabajos | 5 minutos parada, con trabajos esperando más de 30, o con una pasada periódica de los agentes (atascos, preguntas vencidas, issues que se repiten, correo, tareas en runners, CI) sin terminar pasado su plazo, de 30 a 60 minutos |
 | Trabajos descartados | alguno agotó sus intentos en las últimas 24 horas |
+| Base de vulnerabilidades (OSV) | algún ecosistema no se pudo actualizar durante 2 horas; en Administración se ve desde el primer fallo, con su motivo |
 | Índice del código | algún cambio no se pudo indexar en las últimas 24 horas; el resto sigue al día |
 | Respaldo | el último completo tiene más de 26 horas, falló el último intento, la restauración de prueba o la copia fuera de la máquina |
 | Sitio para respaldos | el respaldo dice que se le acaba |
@@ -41,7 +42,7 @@ conteste lo dice siempre.
 - Para agentes: `instance_alerts` y `set_instance_alert`; en la API, `GET /api/v1/instance/alerts` y `PUT` o `DELETE
   /api/v1/instance/alerts/{key}`.
 
-Claves: `base`, `jigd`, `cola`, `trabajos`, `indice`, `respaldo_atrasado`, `respaldo_fallido`, `respaldo_sitio`, `disco`,
+Claves: `base`, `jigd`, `cola`, `trabajos`, `vulnerabilidades`, `indice`, `respaldo_atrasado`, `respaldo_fallido`, `respaldo_sitio`, `disco`,
 `memoria`, `certificado`, `certificado_jigd`, `certificado_sitios` y `correo`. Para verlo o cambiarlo hace falta administrar la instalación y,
 con un token, `instance.manage`. Cada cambio queda en la auditoría.
 

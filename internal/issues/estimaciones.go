@@ -11,11 +11,13 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"jighub/internal/conv"
+	"jighub/internal/idioma"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // Estimaciones: cada proyecto elige si estima sus issues y con qué escala. Se guardan siempre como puntos; las tallas son
-// nombres de unos puntos fijos, así las sumas de hitos y tableros valen en las dos escalas. Con la escala apagada no se enseñan
+// nombres de unos puntos fijos, así las sumas de los hitos valen en las dos escalas. Con la escala apagada no se enseñan
 // ni se pueden poner, y lo ya puesto se conserva. Quién puede ponerlas y cambiar la escala lo comprueba quien llama.
 
 const (
@@ -34,9 +36,9 @@ var EstimateSizeValues = []struct {
 
 // Errores que la web muestra tal cual.
 var (
-	ErrEstimate      = errors.New("una estimación es un número entero de 0 a 999; en un proyecto que estima en tallas, XS, S, M, L, XL o XXL")
-	ErrEstimatesOff  = errors.New("este proyecto no usa estimaciones: se encienden en Ajustes → Secciones")
-	ErrEstimateScale = errors.New("la escala de estimación es points, sizes o vacía (apagada)")
+	ErrEstimate      = idioma.NuevoError(textos.IssuesEEstimacion)
+	ErrEstimatesOff  = idioma.NuevoError(textos.IssuesESinEstimaciones)
+	ErrEstimateScale = idioma.NuevoError(textos.IssuesEEscala)
 )
 
 // EstimateValue lee «5», «3.0» o «M» sin mirar la escala del proyecto.

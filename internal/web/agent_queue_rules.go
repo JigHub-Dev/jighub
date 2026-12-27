@@ -14,14 +14,16 @@ import (
 
 	"jighub/internal/accounts"
 	"jighub/internal/audit"
+	"jighub/internal/idioma"
 	"jighub/internal/issues"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 	"jighub/internal/web/vistas/vrevision"
 )
 
 func init() {
-	vbase.AuditLabels[audit.AgentQueueRulesSet] = "Cambió qué puede tomar un agente de las colas"
+	vbase.AuditLabels[audit.AgentQueueRulesSet] = "Cambió qué puede tomar un agente de las colas" // idioma: no (etiqueta de auditoría, en vbase)
 	cuentasRoutes = append(cuentasRoutes, func(s *Server, g, p *http.ServeMux) {
 		for _, base := range []string{"/ajustes/agentes/{handle}", "/orgs/{org}/agentes/{handle}"} {
 			g.HandleFunc("GET "+base+"/cola", s.acct(s.agentQueueRulesView))
@@ -30,11 +32,11 @@ func init() {
 	})
 }
 
-func queueRulesStatus(r issues.QueueRules) string {
+func queueRulesStatus(ctx context.Context, r issues.QueueRules) string {
 	if !r.Set() {
-		return "Sin reglas: puede tomar cualquier issue de las colas a las que llegue."
+		return textos.RevisionAgentesReglasSin.T(ctx)
 	}
-	return "Solo puede tomar issues " + r.Text() + "."
+	return textos.RevisionAgentesReglasSolo.T(ctx, r.TextIn(ctx))
 }
 
 // agentQueueRulesSummary es la línea de la página del agente.
@@ -42,20 +44,20 @@ func (s *Server) agentQueueRulesSummary(ctx context.Context, agent uuid.UUID) st
 	r, err := s.issues.AgentQueueRules(ctx, agent)
 	if err != nil {
 		slog.WarnContext(ctx, "reglas de la cola: no se pudieron leer", "agente", agent, "error", err)
-		return "No se pudieron leer las reglas."
+		return textos.RevisionAgentesReglasNoSeLeyeron.T(ctx)
 	}
-	return queueRulesStatus(r)
+	return queueRulesStatus(ctx, r)
 }
 
 func (s *Server) agentQueueRulesVM(w http.ResponseWriter, r *http.Request, u store.User, a store.User, base string) (vrevision.AgentQueueRulesVM, bool) {
-	vm := vrevision.AgentQueueRulesVM{Handle: a.Handle, Base: base, Page: s.pageFor(w, r, u, "Reglas de la cola de "+a.Handle, "ajustes",
-		vbase.Crumb{Label: "Agentes", Href: "/ajustes/agentes"}, vbase.Crumb{Label: a.Handle, Href: base}, vbase.Crumb{Label: "Cola"})}
+	vm := vrevision.AgentQueueRulesVM{Handle: a.Handle, Base: base, Page: s.pageFor(w, r, u, textos.RevisionAgentesReglasColaDe.T(r.Context(), a.Handle), "ajustes",
+		vbase.Crumb{Label: textos.ComunAgentes.T(r.Context()), Href: "/ajustes/agentes"}, vbase.Crumb{Label: a.Handle, Href: base}, vbase.Crumb{Label: textos.RevisionAgentesReglasCola.T(r.Context())})}
 	rules, err := s.issues.AgentQueueRules(r.Context(), a.ID)
 	if err != nil {
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer las reglas del agente", err.Error())
+		s.fail(w, r, http.StatusInternalServerError, textos.RevisionAgentesReglasNoLeimos.T(r.Context()), err.Error())
 		return vm, false
 	}
-	vm.Status, vm.Set = queueRulesStatus(rules), rules.Set()
+	vm.Status, vm.Set = queueRulesStatus(r.Context(), rules), rules.Set()
 	vm.Labels, vm.Folders = strings.Join(rules.Labels, "\n"), strings.Join(rules.Folders, "\n")
 	return vm, true
 }
@@ -88,16 +90,16 @@ func (s *Server) agentQueueRulesSave(w http.ResponseWriter, r *http.Request, u s
 		if !ok {
 			return
 		}
-		vm.Error, vm.Labels, vm.Folders = vbase.Capitalize(err.Error())+".", labels, folders
+		vm.Error, vm.Labels, vm.Folders = vbase.Capitalize(idioma.Mensaje(ctx, err))+".", labels, folders
 		s.render(w, r, http.StatusUnprocessableEntity, vrevision.AgentQueueRulesPage(vm))
 		return
 	}
 	if formVal(r, "quitar") != "" {
 		rules = issues.QueueRules{}
 	}
-	msg := "Sin reglas: puede tomar cualquier issue."
+	msg := textos.RevisionAgentesReglasSinCualquiera.T(ctx)
 	if rules.Set() {
-		msg = "Reglas guardadas."
+		msg = textos.RevisionAgentesReglasGuardadas.T(ctx)
 	}
 	s.finish(w, r, base+"/cola", s.putAgentQueueRules(ctx, c, a, rules), msg)
 }

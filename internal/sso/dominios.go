@@ -10,6 +10,9 @@ import (
 	"net"
 	"regexp"
 	"strings"
+
+	"jighub/internal/idioma"
+	"jighub/internal/textos"
 )
 
 // Verificación de dominios: quien administra la organización publica un registro TXT en `_jighub-challenge.<dominio>`
@@ -33,16 +36,21 @@ func SystemResolver() Resolver { return net.DefaultResolver }
 
 var domainRe = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$`)
 
+var (
+	errDomain   = idioma.NuevoError(textos.EnjambreAgentesDominioMal)
+	errDomainIP = idioma.NuevoError(textos.EnjambreAgentesDominioEsIP)
+)
+
 // NormalizeDomain deja un dominio en minúsculas y sin «@» ni punto final, y comprueba que lo sea.
 func NormalizeDomain(s string) (string, error) {
 	d := strings.ToLower(strings.TrimSpace(s))
 	d = strings.TrimPrefix(d, "@")
 	d = strings.TrimSuffix(d, ".")
 	if len(d) > 253 || !domainRe.MatchString(d) {
-		return "", errors.New("escribe un dominio como empresa.com (sin http:// ni rutas)")
+		return "", errDomain
 	}
 	if ip := net.ParseIP(d); ip != nil {
-		return "", errors.New("un dominio no puede ser una dirección IP")
+		return "", errDomainIP
 	}
 	return d, nil
 }
@@ -79,7 +87,7 @@ func CheckDomain(ctx context.Context, r Resolver, domain, token string) (bool, e
 		if errors.As(err, &de) && de.IsNotFound {
 			return false, nil
 		}
-		return false, fmt.Errorf("no pude consultar el DNS de %s: %w", ChallengeHost(domain), err)
+		return false, fmt.Errorf("no pude consultar el DNS de %s: %w", ChallengeHost(domain), err) // idioma: no
 	}
 	want := []byte(ChallengeValue(token))
 	for _, rec := range records {

@@ -53,7 +53,7 @@ func (c *Client) RepairNotices(ctx context.Context, project string) (nowMs int64
 			return nowMs, out, nil
 		}
 		if next := fmt.Sprint(page.Next); next == "" || next == fmt.Sprint(args["after"]) || len(page.Notices) == 0 {
-			return 0, nil, fmt.Errorf("jig: los avisos de reparación de %s no avanzan de página (%s)", project, next)
+			return 0, nil, fmt.Errorf("jig: los avisos de reparación de %s no avanzan de página (%s)", project, next) // idioma: no (registro)
 		}
 		args["after"] = page.Next
 	}

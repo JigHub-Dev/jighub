@@ -139,16 +139,16 @@ func (p *IdP) ReadRequest(t testing.TB, redirect string, spCertDER []byte) Reque
 		t.Fatal(err)
 	}
 	if got := u.Scheme + "://" + u.Host + u.Path; got != p.SSOURL() {
-		t.Fatalf("la petición va a %s, no al SSO del proveedor %s", got, p.SSOURL())
+		t.Fatalf("la petición va a %s, no al SSO del proveedor %s", got, p.SSOURL()) // idioma: no
 	}
 	q := u.Query()
 	raw, err := base64.StdEncoding.DecodeString(q.Get("SAMLRequest"))
 	if err != nil {
-		t.Fatalf("SAMLRequest no es base64: %v", err)
+		t.Fatalf("SAMLRequest no es base64: %v", err) // idioma: no
 	}
 	xmlBytes, err := io.ReadAll(flate.NewReader(bytes.NewReader(raw)))
 	if err != nil {
-		t.Fatalf("SAMLRequest no está comprimido con DEFLATE: %v", err)
+		t.Fatalf("SAMLRequest no está comprimido con DEFLATE: %v", err) // idioma: no
 	}
 	doc := etree.NewDocument()
 	if err := doc.ReadFromBytes(xmlBytes); err != nil {
@@ -156,7 +156,7 @@ func (p *IdP) ReadRequest(t testing.TB, redirect string, spCertDER []byte) Reque
 	}
 	root := doc.Root()
 	if root == nil || root.Tag != "AuthnRequest" {
-		t.Fatalf("no es una AuthnRequest: %s", xmlBytes)
+		t.Fatalf("no es una AuthnRequest: %s", xmlBytes) // idioma: no
 	}
 	req := Request{ID: root.SelectAttrValue("ID", ""), ACS: root.SelectAttrValue("AssertionConsumerServiceURL", ""), Destination: root.SelectAttrValue("Destination", ""),
 		RelayState: q.Get("RelayState"), Signed: q.Get("Signature") != ""}
@@ -168,7 +168,7 @@ func (p *IdP) ReadRequest(t testing.TB, redirect string, spCertDER []byte) Reque
 	}
 	if req.Signed {
 		if spCertDER == nil {
-			t.Fatal("la petición va firmada y no se dio el certificado del SP")
+			t.Fatal("la petición va firmada y no se dio el certificado del SP") // idioma: no
 		}
 		cert, err := x509.ParseCertificate(spCertDER)
 		if err != nil {
@@ -185,7 +185,7 @@ func (p *IdP) ReadRequest(t testing.TB, redirect string, spCertDER []byte) Reque
 		in += "&SigAlg=" + url.QueryEscape(q.Get("SigAlg"))
 		sum := sha256.Sum256([]byte(in))
 		if err := rsa.VerifyPKCS1v15(cert.PublicKey.(*rsa.PublicKey), crypto.SHA256, sum[:], sig); err != nil {
-			t.Fatalf("la firma de la petición no es válida: %v", err)
+			t.Fatalf("la firma de la petición no es válida: %v", err) // idioma: no
 		}
 	}
 	return req
@@ -242,7 +242,7 @@ func ts(t time.Time) string { return t.UTC().Format(time.RFC3339) }
 func (p *IdP) Response(t testing.TB, o Options) string {
 	t.Helper()
 	if o.ACS == "" || o.SPEntityID == "" {
-		t.Fatal("samltest: Options pide ACS y SPEntityID")
+		t.Fatal("samltest: Options pide ACS y SPEntityID") // idioma: no
 	}
 	now := o.Now
 	if now.IsZero() {

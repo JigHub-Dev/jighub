@@ -83,7 +83,7 @@ func Open(link string) (command, call string) {
 				return "pregunta ver " + project + " " + q.String(), "get_answer " + arg + ` id="` + q.String() + `"`
 			}
 		case "aprobaciones":
-			return "aprobaciones " + project, "review_queue"
+			return "aprobaciones " + project, "waiting_for_me"
 		case "verificacion":
 			return "incidentes " + project, "incidents " + arg
 		case "despliegues":

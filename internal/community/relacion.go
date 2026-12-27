@@ -12,7 +12,9 @@ import (
 	"github.com/google/uuid"
 
 	"jighub/internal/authz"
+	"jighub/internal/db"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // Relation es la relación de una cuenta con un proyecto. Cada comentario lleva una como mucho, la primera que valga.
@@ -28,31 +30,37 @@ const (
 )
 
 // Label es la palabra que se ve junto al nombre.
-func (r Relation) Label() string {
+func (r Relation) Label() string { return r.LabelIn(enEspanol) }
+
+// LabelIn es Label en el idioma de ctx.
+func (r Relation) LabelIn(ctx context.Context) string {
 	switch r {
 	case RelMaintains:
-		return "Mantiene"
+		return textos.ComunidadDominioRelMantiene.T(ctx)
 	case RelMember:
-		return "Miembro"
+		return textos.ComunidadDominioRelMiembro.T(ctx)
 	case RelContributor:
-		return "Ha colaborado"
+		return textos.ComunidadDominioRelColaborado.T(ctx)
 	case RelFirstTime:
-		return "Primera vez"
+		return textos.ComunidadDominioRelPrimera.T(ctx)
 	}
 	return ""
 }
 
 // Explain dice en una frase qué significa la palabra.
-func (r Relation) Explain() string {
+func (r Relation) Explain() string { return r.ExplainIn(enEspanol) }
+
+// ExplainIn es Explain en el idioma de ctx.
+func (r Relation) ExplainIn(ctx context.Context) string {
 	switch r {
 	case RelMaintains:
-		return "mantiene este proyecto"
+		return textos.ComunidadDominioRelMantieneDetalle.T(ctx)
 	case RelMember:
-		return "es de la organización o tiene acceso a este proyecto"
+		return textos.ComunidadDominioRelMiembroDetalle.T(ctx)
 	case RelContributor:
-		return "ya tiene cambios o propuestas unidas en este proyecto"
+		return textos.ComunidadDominioRelColaboradoDetalle.T(ctx)
 	case RelFirstTime:
-		return "es lo primero que escribe o propone en este proyecto"
+		return textos.ComunidadDominioRelPrimeraDetalle.T(ctx)
 	}
 	return ""
 }
@@ -183,20 +191,9 @@ func (s *Service) RelationsOf(ctx context.Context, viewer authz.Actor, p store.P
 	if len(ids) == 0 {
 		return out, nil
 	}
-	org, err := s.q.GetOrg(ctx, p.OrgID)
-	if err != nil {
-		return nil, err
-	}
 	// Quien es de la organización ve a sus miembros; quien administra el proyecto ve sus accesos.
 	anon := viewer.IsAnonymous()
-	seesOrg := !anon && s.authorizer().Can(ctx, viewer, authz.OrgRead, authz.OrgRes(p.OrgID))
-	seesAccess := !anon && s.authorizer().Can(ctx, viewer, authz.ProjectSettings, authz.ProjectRes(p))
 	private := p.Visibility == authz.VisPrivate || p.JigdDoubtMs != nil
-
-	rows, err := s.pool.Query(ctx, rolesOfAuthors, p.OrgID, p.ID, ids)
-	if err != nil {
-		return nil, err
-	}
 	type standing struct {
 		id           uuid.UUID
 		kind         string
@@ -207,17 +204,35 @@ func (s *Service) RelationsOf(ctx context.Context, viewer authz.Actor, p store.P
 		projectRoles []string
 		concealed    bool // pidió no salir en la página de la organización
 	}
+	var org store.Organization
+	var seesOrg, seesAccess bool
 	var standings []standing
-	for rows.Next() {
-		var st standing
-		if err := rows.Scan(&st.id, &st.kind, &st.hidden, &st.agentPublic, &st.responsible, &st.orgRole, &st.concealed, &st.projectRoles); err != nil {
-			rows.Close()
-			return nil, err
-		}
-		standings = append(standings, st)
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
+	if err := db.Juntas(ctx,
+		func(ctx context.Context) (err error) { org, err = s.q.GetOrg(ctx, p.OrgID); return err },
+		func(ctx context.Context) error {
+			seesOrg = !anon && s.authorizer().Can(ctx, viewer, authz.OrgRead, authz.OrgRes(p.OrgID))
+			return nil
+		},
+		func(ctx context.Context) error {
+			seesAccess = !anon && s.authorizer().Can(ctx, viewer, authz.ProjectSettings, authz.ProjectRes(p))
+			return nil
+		},
+		func(ctx context.Context) error {
+			rows, err := db.Joined{Pool: s.pool}.Query(ctx, rolesOfAuthors, p.OrgID, p.ID, ids)
+			if err != nil {
+				return err
+			}
+			defer rows.Close()
+			for rows.Next() {
+				var st standing
+				if err := rows.Scan(&st.id, &st.kind, &st.hidden, &st.agentPublic, &st.responsible, &st.orgRole, &st.concealed, &st.projectRoles); err != nil {
+					return err
+				}
+				standings = append(standings, st)
+			}
+			return rows.Err()
+		},
+	); err != nil {
 		return nil, err
 	}
 	for _, st := range standings {
@@ -240,7 +255,7 @@ func (s *Service) RelationsOf(ctx context.Context, viewer authz.Actor, p store.P
 	if len(rest) == 0 {
 		return out, nil
 	}
-	rows, err = s.pool.Query(ctx, contributorsOf, rest, p.ID, p.OrgID)
+	rows, err := db.Joined{Pool: s.pool}.Query(ctx, contributorsOf, rest, p.ID, p.OrgID)
 	if err != nil {
 		return nil, err
 	}
@@ -260,7 +275,7 @@ func (s *Service) RelationsOf(ctx context.Context, viewer authz.Actor, p store.P
 	if rest = without(rest, out.held); len(rest) == 0 {
 		return out, nil
 	}
-	rows, err = s.pool.Query(ctx, firstWritesOf, rest, p.ID, p.DiscussionsOn, !p.IssuesOff)
+	rows, err = db.Joined{Pool: s.pool}.Query(ctx, firstWritesOf, rest, p.ID, p.DiscussionsOn, !p.IssuesOff)
 	if err != nil {
 		return nil, err
 	}

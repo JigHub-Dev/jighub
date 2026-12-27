@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"jighub/internal/auditstream"
+	"jighub/internal/textos"
 	"jighub/internal/web/ui"
 	"jighub/internal/web/vistas/vbase"
 )
@@ -13,25 +14,25 @@ import (
 
 templ auditStreamHeader(vm AuditStreamsVM, desc string) {
 	if vm.Org != nil {
-		@vbase.OrgHeader(*vm.Org, "Envío de la auditoría", desc)
+		@vbase.OrgHeader(*vm.Org, textos.OrgAStream.T(ctx), desc)
 	} else {
-		@vbase.AdminHeader("auditoria", "Envío de la auditoría", desc)
+		@vbase.AdminHeader("auditoria", textos.OrgAStream.T(ctx), desc)
 	}
 }
 
 templ auditStreamState(st auditstream.Stream) {
 	switch st.State() {
 		case auditstream.StatePaused:
-			@ui.PillIcon("peligro", "ban", "En pausa")
+			@ui.PillIcon("peligro", "ban", textos.OrgAPaused.T(ctx))
 		case auditstream.StateOff:
-			@ui.Pill("neutro", "Apagado")
+			@ui.Pill("neutro", textos.OrgAOff.T(ctx))
 		case auditstream.StateFailing:
-			@ui.PillIcon("aviso", "clock", "Con fallos")
+			@ui.PillIcon("aviso", "clock", textos.OrgAFailing.T(ctx))
 		default:
 			if st.Pending == 0 {
-				@ui.PillIcon("ok", "check", "Al día")
+				@ui.PillIcon("ok", "check", textos.OrgAUpToDate.T(ctx))
 			} else {
-				@ui.PillIcon("ok", "check", "Enviando")
+				@ui.PillIcon("ok", "check", textos.OrgASending.T(ctx))
 			}
 	}
 }
@@ -39,15 +40,15 @@ templ auditStreamState(st auditstream.Stream) {
 templ AuditStreamsPage(vm AuditStreamsVM) {
 	@ui.Shell(vbase.ShellProps(ctx, vm.Page, "")) {
 		<div class="pagina">
-			@auditStreamHeader(vm, "Cada hecho nuevo de la auditoría llega al sistema de seguridad de tu empresa sin descargar archivos.")
+			@auditStreamHeader(vm, textos.OrgAStreamDesc.T(ctx))
 			<section class="seccion" aria-labelledby="env-lista-t">
-				<h2 id="env-lista-t">Destinos</h2>
+				<h2 id="env-lista-t">{ textos.OrgADestinations.T(ctx) }</h2>
 				<p class="mut">
-					<a href={ templ.SafeURL(vm.Audit) }>Volver a la auditoría</a>. Cómo conectar Splunk, Datadog, tu servidor o un cubo S3:
-					<a href="/ayuda/auditoria-continua">guía del envío de la auditoría</a>.
+					<a href={ templ.SafeURL(vm.Audit) }>{ textos.OrgABackToAudit.T(ctx) }</a>{ textos.OrgAHowToConnect.T(ctx) }
+					<a href="/ayuda/auditoria-continua">{ textos.OrgAStreamGuide.T(ctx) }</a>.
 				</p>
 				if len(vm.Streams) == 0 {
-					@ui.EmptyState("Todavía no hay destinos", "Añade uno abajo y manda una prueba para comprobar que llega. Se envía lo que pase desde ese momento.", nil)
+					@ui.EmptyState(textos.OrgANoDestinations.T(ctx), textos.OrgANoDestHint.T(ctx), nil)
 				} else {
 					<ul class="filas" role="list">
 						for _, st := range vm.Streams {
@@ -56,21 +57,21 @@ templ AuditStreamsPage(vm AuditStreamsVM) {
 									<div>
 										<b><a href={ templ.SafeURL(vm.Base + "/" + st.ID.String()) }>{ st.Name }</a></b>
 										<small class="hook-url">{ streamTarget(st) }</small>
-										<small>{ streamBacklog(st, vm.Now) }. Último envío: { streamWhen(st.LastSentAt) }.</small>
+										<small>{ streamBacklog(ctx, st, vm.Now) }. { textos.OrgALastSent.T(ctx) }: { streamWhen(ctx, st.LastSentAt) }.</small>
 										if st.Failures > 0 || st.PausedAt != nil {
-											<small>Último error: { st.LastError }</small>
+											<small>{ textos.OrgALastError.T(ctx) }: { auditstream.ParaLeer(ctx, st.LastError) }</small>
 										}
 										if st.Dropped > 0 {
-											<small>{ streamDroppedText(st) }</small>
+											<small>{ streamDroppedText(ctx, st) }</small>
 										}
 									</div>
 								</div>
 								<div class="fila-datos">
-									@ui.Pill("neutro", streamKindLabel(st))
+									@ui.Pill("neutro", streamKindLabel(ctx, st))
 									@auditStreamState(st)
 								</div>
 								<div class="fila-acciones">
-									@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Ver destino", Href: vm.Base + "/" + st.ID.String(), Small: true})
+									@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: textos.OrgAViewDest.T(ctx), Href: vm.Base + "/" + st.ID.String(), Small: true})
 								</div>
 							</li>
 						}
@@ -78,22 +79,22 @@ templ AuditStreamsPage(vm AuditStreamsVM) {
 				}
 			</section>
 			<section class="seccion" aria-labelledby="env-nuevo-t">
-				<h2 id="env-nuevo-t">Añadir destino</h2>
+				<h2 id="env-nuevo-t">{ textos.OrgAAddDest.T(ctx) }</h2>
 				if len(vm.Streams) >= auditstream.MaxPerScope {
-					<p class="mut">Ya hay { strconv.Itoa(auditstream.MaxPerScope) } destinos, que es el máximo. Quita uno para añadir otro.</p>
+					<p class="mut">{ textos.OrgAMaxDest.T(ctx, strconv.Itoa(auditstream.MaxPerScope)) }</p>
 				} else {
 					<p class="mut">
 						if vm.Kind == auditstream.KindS3 {
-							Un objeto por lote en un cubo de tu empresa. <a href={ templ.SafeURL(vm.Base + "?tipo=https") }>Prefiero enviarlo por HTTPS</a>.
+							{ textos.OrgAOneObject.T(ctx) } <a href={ templ.SafeURL(vm.Base + "?tipo=https") }>{ textos.OrgAPreferHTTPS.T(ctx) }</a>.
 						} else {
-							Peticiones firmadas a Splunk, Datadog o tu servidor. <a href={ templ.SafeURL(vm.Base + "?tipo=s3") }>Prefiero un cubo S3</a>.
+							{ textos.OrgASignedRequests.T(ctx) } <a href={ templ.SafeURL(vm.Base + "?tipo=s3") }>{ textos.OrgAPreferS3.T(ctx) }</a>.
 						}
 					</p>
 					<form class="form form-ancho" method="post" action={ templ.SafeURL(vm.Base) } novalidate>
 						<input type="hidden" name="tipo" value={ vm.Kind }/>
 						@auditStreamFields(vm.Kind, nil, vm.Private)
 						<div class="form-acciones">
-							@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Añadir destino", Type: "submit"})
+							@ui.Button(ui.ButtonProps{Variant: "primario", Label: textos.OrgAAddDest.T(ctx), Type: "submit"})
 						</div>
 					</form>
 				}
@@ -106,46 +107,46 @@ templ AuditStreamsPage(vm AuditStreamsVM) {
 // página.
 templ auditStreamFields(kind string, st *auditstream.Stream, private bool) {
 	if st == nil {
-		@ui.TextInput(ui.FieldProps{ID: "env-nombre", Name: "nombre", Label: "Nombre", Required: true, Hint: "Para reconocerlo en la lista, por ejemplo «Splunk de seguridad»."})
+		@ui.TextInput(ui.FieldProps{ID: "env-nombre", Name: "nombre", Label: textos.ComunNombre.T(ctx), Required: true, Hint: textos.OrgANameHint.T(ctx)})
 	} else {
-		@ui.TextInput(ui.FieldProps{ID: "env-nombre", Name: "nombre", Label: "Nombre", Value: st.Name, Required: true})
+		@ui.TextInput(ui.FieldProps{ID: "env-nombre", Name: "nombre", Label: textos.ComunNombre.T(ctx), Value: st.Name, Required: true})
 	}
 	if kind == auditstream.KindS3 {
-		@ui.TextInput(ui.FieldProps{ID: "env-url", Name: "url", Label: "Punto de acceso", Type: "url", Value: streamValue(st, "url"), Required: true, Placeholder: "https://s3.eu-west-1.amazonaws.com", Hint: "Solo el servidor, sin el nombre del cubo. " + vbase.HookURLHint(private)})
-		@ui.TextInput(ui.FieldProps{ID: "env-cubo", Name: "cubo", Label: "Cubo", Value: streamValue(st, "cubo"), Required: true})
-		@ui.TextInput(ui.FieldProps{ID: "env-region", Name: "region", Label: "Región", Value: streamValue(st, "region"), Placeholder: "us-east-1", Optional: true, Hint: "Vacía es us-east-1. En R2 es auto."})
-		@ui.TextInput(ui.FieldProps{ID: "env-prefijo", Name: "prefijo", Label: "Prefijo", Value: streamValue(st, "prefijo"), Placeholder: "jighub/", Optional: true})
-		@ui.TextInput(ui.FieldProps{ID: "env-clave-id", Name: "clave_id", Label: "Identificador de la clave de acceso", Value: streamValue(st, "clave_id"), Autocomplete: "off", Required: true, Hint: "Basta con que pueda escribir objetos (s3:PutObject) en ese prefijo."})
+		@ui.TextInput(ui.FieldProps{ID: "env-url", Name: "url", Label: textos.OrgAEndpoint.T(ctx), Type: "url", Value: streamValue(st, "url"), Required: true, Placeholder: "https://s3.eu-west-1.amazonaws.com", Hint: textos.OrgAEndpointHint.T(ctx) + " " + orgAHookHint(ctx, private)})
+		@ui.TextInput(ui.FieldProps{ID: "env-cubo", Name: "cubo", Label: textos.OrgABucket.T(ctx), Value: streamValue(st, "cubo"), Required: true})
+		@ui.TextInput(ui.FieldProps{ID: "env-region", Name: "region", Label: textos.OrgARegion.T(ctx), Value: streamValue(st, "region"), Placeholder: "us-east-1", Optional: true, Hint: textos.OrgARegionHint.T(ctx)})
+		@ui.TextInput(ui.FieldProps{ID: "env-prefijo", Name: "prefijo", Label: textos.OrgAPrefix.T(ctx), Value: streamValue(st, "prefijo"), Placeholder: "jighub/", Optional: true})
+		@ui.TextInput(ui.FieldProps{ID: "env-clave-id", Name: "clave_id", Label: textos.OrgAAccessKeyID.T(ctx), Value: streamValue(st, "clave_id"), Autocomplete: "off", Required: true, Hint: textos.OrgAAccessKeyHint.T(ctx)})
 		if st == nil {
-			@ui.TextInput(ui.FieldProps{ID: "env-s3-secreto", Name: "s3_secreto", Label: "Clave secreta", Type: "password", Autocomplete: "new-password", Required: true, Hint: "Se guarda cifrada y no se vuelve a mostrar."})
+			@ui.TextInput(ui.FieldProps{ID: "env-s3-secreto", Name: "s3_secreto", Label: textos.OrgASecretKey.T(ctx), Type: "password", Autocomplete: "new-password", Required: true, Hint: textos.OrgASecretHint.T(ctx)})
 		} else {
-			@ui.TextInput(ui.FieldProps{ID: "env-s3-secreto", Name: "s3_secreto", Label: "Clave secreta nueva", Type: "password", Autocomplete: "new-password", Optional: true, Hint: "Vacía conserva la guardada. Hace falta si cambias el punto de acceso, el cubo o la clave de acceso."})
+			@ui.TextInput(ui.FieldProps{ID: "env-s3-secreto", Name: "s3_secreto", Label: textos.OrgANewSecretKey.T(ctx), Type: "password", Autocomplete: "new-password", Optional: true, Hint: textos.OrgANewSecretHint.T(ctx)})
 		}
 	} else {
 		<fieldset class="opciones">
-			<legend>Formato</legend>
+			<legend>{ textos.OrgAFormat.T(ctx) }</legend>
 			for _, f := range []string{auditstream.FormatJSONL, auditstream.FormatSplunk, auditstream.FormatDatadog} {
 				<label class="opcion">
 					<input type="radio" name="formato" value={ f } checked?={ streamFormatChecked(st, f) }/>
 					<span>
-						{ streamFormatLabel(f) }
-						<small>{ streamFormatHint(f) }</small>
+						{ streamFormatLabel(ctx, f) }
+						<small>{ streamFormatHint(ctx, f) }</small>
 					</span>
 				</label>
 			}
 		</fieldset>
-		@ui.TextInput(ui.FieldProps{ID: "env-url", Name: "url", Label: "Dirección", Type: "url", Value: streamValue(st, "url"), Required: true, Placeholder: "https://…", Hint: "Sin parámetros ni claves en la dirección. " + vbase.HookURLHint(private)})
+		@ui.TextInput(ui.FieldProps{ID: "env-url", Name: "url", Label: textos.OrgAURL.T(ctx), Type: "url", Value: streamValue(st, "url"), Required: true, Placeholder: "https://…", Hint: textos.OrgAURLHint.T(ctx) + " " + orgAHookHint(ctx, private)})
 		if st == nil || !st.HasToken {
-			@ui.TextInput(ui.FieldProps{ID: "env-token", Name: "token_destino", Label: "Token del receptor", Type: "password", Autocomplete: "new-password", Optional: true, Hint: "Obligatorio para Splunk (token HEC) y Datadog (API key). Se guarda cifrado y no se vuelve a mostrar."})
+			@ui.TextInput(ui.FieldProps{ID: "env-token", Name: "token_destino", Label: textos.OrgAReceiverToken.T(ctx), Type: "password", Autocomplete: "new-password", Optional: true, Hint: textos.OrgAReceiverHint.T(ctx)})
 		} else {
-			@ui.TextInput(ui.FieldProps{ID: "env-token", Name: "token_destino", Label: "Token del receptor nuevo", Type: "password", Autocomplete: "new-password", Optional: true, Hint: "Vacío conserva el guardado. Si cambias la dirección hay que volver a escribirlo."})
+			@ui.TextInput(ui.FieldProps{ID: "env-token", Name: "token_destino", Label: textos.OrgANewReceiverToken.T(ctx), Type: "password", Autocomplete: "new-password", Optional: true, Hint: textos.OrgANewReceiverHint.T(ctx)})
 			<fieldset class="opciones">
-				<legend>Token guardado</legend>
+				<legend>{ textos.OrgAStoredToken.T(ctx) }</legend>
 				<label class="opcion">
 					<input type="checkbox" name="quitar_token" value="si"/>
 					<span>
-						Quitar el token
-						<small>Solo vale con JSON por líneas.</small>
+						{ textos.OrgARemoveToken.T(ctx) }
+						<small>{ textos.OrgAOnlyJSONL.T(ctx) }</small>
 					</span>
 				</label>
 			</fieldset>
@@ -156,38 +157,38 @@ templ auditStreamFields(kind string, st *auditstream.Stream, private bool) {
 templ AuditStreamPage(vm AuditStreamsVM) {
 	@ui.Shell(vbase.ShellProps(ctx, vm.Page, "")) {
 		<div class="pagina">
-			@auditStreamHeader(vm, "Un destino de la auditoría: cómo va el envío y a dónde apunta.")
+			@auditStreamHeader(vm, textos.OrgAOneDestDesc.T(ctx))
 			if vm.Secret != "" {
-				@vbase.SecretBox(vm.Secret, "Clave de firma de «"+vm.Stream.Name+"»", "Cópiala ahora: no se vuelve a mostrar. Con ella tu receptor comprueba que cada petición es de jighub.")
+				@vbase.SecretBox(vm.Secret, textos.OrgASigningKeyOf.T(ctx, vm.Stream.Name), textos.OrgACopySigningKey.T(ctx))
 			}
 			<section class="seccion" aria-labelledby="env-estado-t">
 				<h2 id="env-estado-t">{ vm.Stream.Name }</h2>
-				<p class="mut"><a href={ templ.SafeURL(vm.Base) }>Volver a los destinos</a></p>
+				<p class="mut"><a href={ templ.SafeURL(vm.Base) }>{ textos.OrgABackToDests.T(ctx) }</a></p>
 				if vm.Stream.PausedAt != nil {
-					@ui.Flash("aviso", "En pausa desde el "+streamWhen(vm.Stream.PausedAt)+". "+strings.TrimSuffix(vm.Stream.PausedReason, ".")+". Se guardan hasta "+vbase.Thousands(auditstream.MaxQueued)+" eventos pendientes; al reanudar sigue desde donde quedó.")
+					@ui.Flash("aviso", textos.OrgAPausedSince.T(ctx, streamWhen(ctx, vm.Stream.PausedAt), strings.TrimSuffix(auditstream.ParaLeer(ctx, vm.Stream.PausedReason), "."), streamMaxQueued(ctx)))
 				}
 				if vm.Stream.Dropped > 0 {
-					@ui.Flash("aviso", streamDroppedText(*vm.Stream))
-					<p class="mut"><a href={ templ.SafeURL(streamDroppedHref(vm.Audit, *vm.Stream)) }>Ver esas fechas en la auditoría para exportarlas</a></p>
+					@ui.Flash("aviso", streamDroppedText(ctx, *vm.Stream))
+					<p class="mut"><a href={ templ.SafeURL(streamDroppedHref(vm.Audit, *vm.Stream)) }>{ textos.OrgASeeDates.T(ctx) }</a></p>
 				}
 				@auditStreamFacts(vm)
 				@auditStreamActions(vm)
 			</section>
 			<section class="seccion" aria-labelledby="env-editar-t">
-				<h2 id="env-editar-t">Cambiar destino</h2>
+				<h2 id="env-editar-t">{ textos.OrgAChangeDest.T(ctx) }</h2>
 				<form class="form form-ancho" method="post" action={ templ.SafeURL(vm.Base + "/" + vm.Stream.ID.String()) } novalidate>
 					<input type="hidden" name="tipo" value={ vm.Stream.Kind }/>
 					@auditStreamFields(vm.Stream.Kind, vm.Stream, vm.Private)
 					<div class="form-acciones">
-						@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Guardar destino", Type: "submit"})
+						@ui.Button(ui.ButtonProps{Variant: "primario", Label: textos.OrgASaveDest.T(ctx), Type: "submit"})
 					</div>
 				</form>
 			</section>
 			<section class="seccion" aria-labelledby="env-quitar-t">
-				<h2 id="env-quitar-t">Quitar destino</h2>
-				<p class="mut">Se borran sus claves y lo que tenía pendiente de enviar. La auditoría no cambia y lo ya enviado sigue en tu sistema.</p>
+				<h2 id="env-quitar-t">{ textos.OrgARemoveDest.T(ctx) }</h2>
+				<p class="mut">{ textos.OrgARemoveDestHint.T(ctx) }</p>
 				<form method="post" action={ templ.SafeURL(vm.Base + "/" + vm.Stream.ID.String() + "/borrar") }>
-					@ui.Button(ui.ButtonProps{Variant: "peligro", Label: "Quitar destino", Type: "submit", Attrs: templ.Attributes{"hx-confirm": "¿Quitar el destino «" + vm.Stream.Name + "»? Lo que tenía pendiente no se enviará."}})
+					@ui.Button(ui.ButtonProps{Variant: "peligro", Label: textos.OrgARemoveDest.T(ctx), Type: "submit", Attrs: templ.Attributes{"hx-confirm": textos.OrgARemoveDestAsk.T(ctx, vm.Stream.Name)}})
 				</form>
 			</section>
 		</div>
@@ -197,50 +198,50 @@ templ AuditStreamPage(vm AuditStreamsVM) {
 templ auditStreamFacts(vm AuditStreamsVM) {
 	<dl class="datos">
 		<div>
-			<dt>Estado</dt>
+			<dt>{ textos.ComunEstado.T(ctx) }</dt>
 			<dd>
 				@auditStreamState(*vm.Stream)
 			</dd>
 		</div>
 		<div>
-			<dt>Destino</dt>
+			<dt>{ textos.OrgADestination.T(ctx) }</dt>
 			<dd class="mono">{ streamTarget(*vm.Stream) }</dd>
 		</div>
 		<div>
-			<dt>Formato</dt>
-			<dd>{ streamKindLabel(*vm.Stream) }</dd>
+			<dt>{ textos.OrgAFormat.T(ctx) }</dt>
+			<dd>{ streamKindLabel(ctx, *vm.Stream) }</dd>
 		</div>
 		<div>
-			<dt>Pendiente</dt>
-			<dd>{ streamBacklog(*vm.Stream, vm.Now) }</dd>
+			<dt>{ textos.OrgAPending.T(ctx) }</dt>
+			<dd>{ streamBacklog(ctx, *vm.Stream, vm.Now) }</dd>
 		</div>
 		<div>
-			<dt>Último envío</dt>
-			<dd>{ streamWhen(vm.Stream.LastSentAt) }</dd>
+			<dt>{ textos.OrgALastSent.T(ctx) }</dt>
+			<dd>{ streamWhen(ctx, vm.Stream.LastSentAt) }</dd>
 		</div>
 		<div>
-			<dt>Último hecho enviado, del</dt>
-			<dd>{ streamWhen(vm.Stream.LastEventAt) }</dd>
+			<dt>{ textos.OrgALastEventSent.T(ctx) }</dt>
+			<dd>{ streamWhen(ctx, vm.Stream.LastEventAt) }</dd>
 		</div>
 		<div>
-			<dt>Enviados</dt>
-			<dd>{ StreamCount(vm.Stream.Sent) }</dd>
+			<dt>{ textos.OrgASent.T(ctx) }</dt>
+			<dd>{ StreamCount(ctx, vm.Stream.Sent) }</dd>
 		</div>
 		if vm.Stream.Dropped > 0 {
 			<div>
-				<dt>Descartados</dt>
-				<dd>{ StreamCount(vm.Stream.Dropped) }, por pasar del máximo pendiente</dd>
+				<dt>{ textos.OrgADroppedTitle.T(ctx) }</dt>
+				<dd>{ StreamCount(ctx, vm.Stream.Dropped) }{ textos.OrgAOverMax.T(ctx) }</dd>
 			</div>
 		}
 		if vm.Stream.Skipped > 0 {
 			<div>
-				<dt>Omitidos</dt>
+				<dt>{ textos.OrgASkipped.T(ctx) }</dt>
 				<dd>
-					{ StreamCount(vm.Stream.Skipped) }
+					{ StreamCount(ctx, vm.Stream.Skipped) }
 					if vm.Stream.SkippedBefore != nil {
-						que no se enviaron: quedaron fuera de lo que el plan deja consultar (antes del { streamWhen(vm.Stream.SkippedBefore) }) o ya no existían
+						{ textos.OrgASkippedPlan.T(ctx, streamWhen(ctx, vm.Stream.SkippedBefore)) }
 					} else {
-						que ya no existían en la auditoría
+						{ textos.OrgASkippedGone.T(ctx) }
 					}
 				</dd>
 			</div>
@@ -249,18 +250,18 @@ templ auditStreamFacts(vm AuditStreamsVM) {
 			<div>
 				<dt>
 					if vm.Stream.Failures > 0 {
-						Último error
+						{ textos.OrgALastError.T(ctx) }
 					} else {
-						Último error (ya resuelto)
+						{ textos.OrgALastErrorFixed.T(ctx) }
 					}
 				</dt>
-				<dd>{ vm.Stream.LastError }, el { streamWhen(vm.Stream.LastErrorAt) }</dd>
+				<dd>{ auditstream.ParaLeer(ctx, vm.Stream.LastError) }, { textos.OrgAOnDate.T(ctx) } { streamWhen(ctx, vm.Stream.LastErrorAt) }</dd>
 			</div>
 		}
 		if vm.Stream.Failures > 0 && vm.Stream.PausedAt == nil && vm.Stream.NextAttemptAt != nil {
 			<div>
-				<dt>Próximo intento</dt>
-				<dd>{ streamWhen(vm.Stream.NextAttemptAt) }</dd>
+				<dt>{ textos.OrgANextAttempt.T(ctx) }</dt>
+				<dd>{ streamWhen(ctx, vm.Stream.NextAttemptAt) }</dd>
 			</div>
 		}
 	</dl>
@@ -270,26 +271,26 @@ templ auditStreamActions(vm AuditStreamsVM) {
 	<div class="hook-acciones">
 		if vm.Stream.PausedAt != nil {
 			<form method="post" action={ templ.SafeURL(vm.Base + "/" + vm.Stream.ID.String() + "/reanudar") }>
-				@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Reanudar envío", Type: "submit"})
+				@ui.Button(ui.ButtonProps{Variant: "primario", Label: textos.OrgAResume.T(ctx), Type: "submit"})
 			</form>
 		}
 		<form method="post" action={ templ.SafeURL(vm.Base + "/" + vm.Stream.ID.String() + "/prueba") }>
-			@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Enviar prueba", Type: "submit"})
+			@ui.Button(ui.ButtonProps{Variant: "secundario", Label: textos.OrgASendTest.T(ctx), Type: "submit"})
 		</form>
 		if vm.Stream.PausedAt == nil {
 			<form method="post" action={ templ.SafeURL(vm.Base + "/" + vm.Stream.ID.String() + "/estado") }>
 				if vm.Stream.Active {
 					<input type="hidden" name="activo" value="no"/>
-					@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Apagar envío", Type: "submit", Attrs: templ.Attributes{"hx-confirm": "La auditoría dejará de llegar a este destino. ¿Apagarlo?"}})
+					@ui.Button(ui.ButtonProps{Variant: "secundario", Label: textos.OrgAStop.T(ctx), Type: "submit", Attrs: templ.Attributes{"hx-confirm": textos.OrgAStopAsk.T(ctx)}})
 				} else {
 					<input type="hidden" name="activo" value="si"/>
-					@ui.Button(ui.ButtonProps{Variant: "primario", Label: "Encender envío", Type: "submit"})
+					@ui.Button(ui.ButtonProps{Variant: "primario", Label: textos.OrgAStart.T(ctx), Type: "submit"})
 				}
 			</form>
 		}
 		if vm.Stream.Kind == auditstream.KindHTTPS {
 			<form method="post" action={ templ.SafeURL(vm.Base + "/" + vm.Stream.ID.String() + "/secreto") }>
-				@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Cambiar clave de firma", Type: "submit", Attrs: templ.Attributes{"hx-confirm": "¿Cambiar la clave de firma? Durante 24 horas cada envío va firmado con la nueva y con la anterior. Si se filtró, cámbiala dos veces."}})
+				@ui.Button(ui.ButtonProps{Variant: "secundario", Label: textos.OrgARotateSigning.T(ctx), Type: "submit", Attrs: templ.Attributes{"hx-confirm": textos.OrgARotateSigningAsk.T(ctx)}})
 			</form>
 		}
 	</div>

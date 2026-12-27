@@ -6,7 +6,7 @@ arranque del modo cloud (`db.VerifyCloud`) exigen que toda tabla de la base est�
 tengan `org_id`, RLS activada y forzada y una política. `TestInventarioDocumentado` compara los recuentos y las filas de este documento con esas dos listas. El mecanismo está en
 `internal/rls`.
 
-## Tablas de organización (340)
+## Tablas de organización (337)
 
 Las anteriores a las que llevan `20261231000100` entraron con la migración `20261231000000`; esas 20 con `20261231000100_rls_tablas_posteriores.sql`: eran de áreas que
 landaron después de escribir la primera. Las tablas nuevas de ahora en adelante traen su propia llamada a `jighub_rls_aplicar`. Todas con `ENABLE` y `FORCE ROW LEVEL SECURITY` y la política `aislada_por_org` (`jighub_rls_ok(org_id)`; `audit_events` tiene
@@ -73,18 +73,6 @@ colecciones de la instalación).
 | `move_diff_cache` | copiada de `projects` por `project_id` | estricta | 20261241930000 |
 | `move_diff_size` | copiada de `projects` por `project_id` | estricta | 20261241960000 |
 | `deleted_backups` | ninguna: solo la toca el modo mantenimiento | estricta | 20261231341000 |
-| `board_fields` | copiada de `boards` por `board_id` | estricta | esta pieza |
-| `board_items` | copiada de `boards` por `board_id` | estricta | esta pieza |
-| `board_iterations` | copiada de `board_fields` por `field_id` | estricta | esta pieza |
-| `board_numbers` | propia (la escribe quien inserta) | estricta | esta pieza |
-| `board_options` | copiada de `board_fields` por `field_id` | estricta | esta pieza |
-| `board_rules` | copiada de `boards` por `board_id` | estricta | esta pieza |
-| `board_values` | copiada de `board_items` por `item_id` | estricta | esta pieza |
-| `board_status_updates` | copiada de `boards` por `board_id` | estricta | 20261232700500 |
-| `board_views` | copiada de `boards` por `board_id` | estricta | esta pieza |
-| `board_user_views` | copiada de `boards` por `board_id` | estricta | 20261231477300 |
-| `board_view_defaults` | copiada de `boards` por `board_id` | estricta | 20261231477300 |
-| `boards` | propia (la escribe quien inserta) | estricta | esta pieza |
 | `change_check_history` | copiada de `change_checks` por `check_id` | estricta | esta pieza |
 | `change_checks` | copiada de `projects` por `project_id` | estricta | esta pieza |
 | `deployment_events` | copiada de `projects` por `project_id` | estricta | `20261231461000` |
@@ -104,7 +92,7 @@ colecciones de la instalación).
 | `conversation_summary_requests` | copiada de `projects` por `project_id` | estricta | 20261231930100 |
 | `conversation_visits` | copiada de `projects` por `project_id` | estricta | 20261231931000 |
 | `purge_requests` | copiada de `projects` por `project_id` | estricta | D111 |
-| `quarantine_stash` | copiada de `projects` por `project_id`; nula en lo de un fragmento | anulable | `20261231897000` |
+| `quarantine_stash` | copiada de `projects` por `project_id`; nula en lo de una cuenta | anulable | `20261231897000` |
 | `conv_notices` | copiada de `projects` por `project_id` | estricta | esta pieza |
 | `conv_reactions` | copiada de `conv_comments` por `comment_id` | estricta | esta pieza |
 | `conv_refs` | copiada de `projects` por `project_id`; la organización citada (`target_org_id`) además la lee | estricta al escribir | esta pieza y `20261231887000` |
@@ -148,6 +136,7 @@ colecciones de la instalación).
 | `issue_land_links` | copiada de `projects` por `project_id` | estricta | esta pieza |
 | `issue_parents` | copiada de `issues` por `child_id` | estricta | esta pieza |
 | `issue_scan_state` | copiada de `projects` por `project_id` | estricta | esta pieza |
+| `issue_search` | copiada de `projects` por `project_id` | estricta | 20261251000140 |
 | `issue_transfers` | copiada de `projects` por `from_project_id` | estricta | esta pieza |
 | `discussion_transfers` | copiada de `projects` por `from_project_id` | estricta | 20261234000910 |
 | `issue_types` | propia | estricta | 20261231478100 |
@@ -170,6 +159,7 @@ colecciones de la instalación).
 | `project_blocks` | copiada de `projects` por `project_id` | estricta | esta pieza |
 | `project_conduct` | copiada de `projects` por `project_id` | estricta | esta pieza |
 | `project_covers` | copiada de `projects` por `project_id` | estricta | portada subida (galería del inicio) |
+| `project_card_data` | copiada de `projects` por `project_id` | estricta | prefiere la tarjeta de datos a la portada del README al compartir |
 | `project_facets` | copiada de `projects` por `project_id` | estricta | Explorar con filtros |
 | `project_gallery` | copiada de `projects` por `project_id` | estricta | galería del inicio |
 | `project_import_authors` | copiada de `project_imports` por `import_id` | estricta | esta pieza |
@@ -194,6 +184,11 @@ colecciones de la instalación).
 | `release_downloads` | copiada de `releases` por `release_id` | estricta | esta pieza |
 | `release_fixes_pending` | copiada de `projects` por `project_id` | estricta | 20261251000022 |
 | `release_notices_pending` | copiada de `projects` por `project_id` | estricta | 20261251000021 |
+| `request_file_versions` | copiada de `projects` por `project_id` | estricta | 20261251000072 |
+| `request_files` | copiada de `projects` por `project_id` | estricta | 20261251000072 |
+| `request_proofs` | copiada de `projects` por `project_id` | estricta | 20261251000110 |
+| `request_undo_steps` | copiada de `projects` por `project_id` | estricta | 20261251000061 |
+| `request_undos` | copiada de `projects` por `project_id` | estricta | 20261251000061 |
 | `release_watches` | copiada de `projects` por `project_id` | estricta | 20261231674000 |
 | `releases` | copiada de `projects` por `project_id` | estricta | esta pieza |
 | `runner_projects` | propia (la escribe quien inserta) | estricta | 20261231270000 |
@@ -296,9 +291,6 @@ colecciones de la instalación).
 | `project_transfer_requests` | propia: la organización que tiene el proyecto; quien recibe la lee en mantenimiento | estricta | 20261231730600 |
 | `project_storage` | copiada de `projects` por `project_id` | estricta | 20261231283000 |
 | `storage_holds` | propia (la escribe quien inserta; lo lee internal/espacio en mantenimiento) | estricta | 20261231283000 |
-| `snippets` | nulo siempre: son de una persona (`internal/fragmentos` filtra por cuenta) | org nulo solo para mantenimiento | 20261231680000 |
-| `snippet_versions` | nulo siempre: son de una persona (`internal/fragmentos` filtra por cuenta) | org nulo solo para mantenimiento | 20261231680000 |
-| `snippet_comments` | nulo siempre: son de una persona (`internal/fragmentos` filtra por cuenta) | org nulo solo para mantenimiento | 20261231680000 |
 | `wiki_aliases` | copiada de `projects` por `project_id` | estricta | 20261231630000 |
 | `wiki_images` | copiada de `projects` por `project_id` | estricta | 20261231630000 |
 | `wiki_pages` | copiada de `projects` por `project_id` | estricta | 20261231630000 |
@@ -311,6 +303,7 @@ colecciones de la instalación).
 | `security_report_messages` | copiada de `projects` por `project_id` | estricta | 20261231673000 |
 | `project_deploy_keys` | propia | estricta | 20261231230000 |
 | `change_marks` | copiada de `projects` por `project_id` | estricta | 20261231390200 |
+| `change_seen` | copiada de `projects` por `project_id` | estricta | 20261251000003 |
 | `land_check_skips` | copiada de `projects` por `project_id` | estricta | 20261231442000 |
 | `proposal_auto_labels` | copiada de `projects` por `project_id` | estricta | 20261232830100 |
 | `proposal_file_views` | copiada de `projects` por `project_id` | estricta | 20261232820100 |
@@ -328,6 +321,10 @@ colecciones de la instalación).
 | `package_files` | copiada de `package_versions` por `version_id` | estricta | 20261231700000 |
 | `package_tags` | copiada de `packages` por `package_id` | estricta | 20261231700000 |
 | `package_numbers` | propia | estricta | 20261231700000 |
+| `package_blobs` | copiada de `projects` por `project_id` | estricta | 20261251000060 |
+| `package_pending_blobs` | propia | estricta | 20261251000060 |
+| `package_manifest_uses` | copiada de `projects` por `project_id` | estricta | 20261251000060 |
+| `package_fixed_tags` | propia | estricta | 20261251000060 |
 | `path_watches` | copiada de `projects` por `project_id` | estricta | 20261231600800 |
 | `path_intents` | copiada de `projects` por `project_id` | estricta | 20261234330000 |
 | `code_search_state` | copiada de `projects` por `project_id` | estricta | 20261231601000 |
@@ -359,7 +356,7 @@ colecciones de la instalación).
 | `test_report` | copiada de `projects` por `project_id` | estricta | 20261238000000 |
 | `test_case` | copiada de `projects` por `project_id` | estricta | 20261238000000 |
 
-## Tablas globales (97)
+## Tablas globales (98)
 
 Sin `org_id` ni política. Cada una es de la instalación, de una persona, o de varias organizaciones a la vez; ninguna se lee por
 organización. `TestInventarioCompleto` falla si una de estas gana una columna `org_id` (señal de que debería estar arriba).
@@ -412,6 +409,7 @@ organización. `TestInventarioCompleto` falla si una de estas gana una columna `
 | `moderation_actions` | Proyectos ocultos, perfiles vaciados y diseños, imágenes y descripciones de organización retirados por quien administra la instalación: es de la instalación. |
 | `dpop_proofs` | Pruebas DPoP ya usadas (un SHA-256 y su vencimiento): de la instalación, se comprueban antes de saber a qué organización va el token. |
 | `notification_prefs`, `muted_agents`, `follows`, `topic_follows`, `user_blocks` | Preferencias y relaciones entre cuentas, no de una organización. |
+| `waiting_snoozes` | Lo que una persona dejó para después en lo que espera respuesta: es de su cuenta. |
 | `event_marks` | Marcas del reparto de avisos: número de evento y marca, sin datos de ninguna organización. |
 | `member_invites_sent` | El cupo diario de quien invita, sumando todas las organizaciones; solo quién y cuándo. |
 | `email_confirmations`, `security_mails`, `former_security_addresses` | Confirmación de la dirección de avisos, correos de seguridad y direcciones que dejaron de regir: de la cuenta de una persona. |
@@ -449,7 +447,7 @@ su original: solo si el original es público, y solo para enseñarlo.
 | Ruta | Por qué cruza |
 |---|---|
 | `/` , `/explorar`, `/buscar`, `/u/…`, `/sitemap*`, `/tarjeta.png`, `/temas.atom` | Directorio y perfiles públicos: lo público de todas las organizaciones, y los proyectos de una persona están en varias. |
-| `/proyectos`, `/issues`, `/propuestas`, `/para-mirar`, `/hoy`, `/preguntas`, `/avisos`, `/actividad`, `/importaciones`, `/tableros` | Lo de la persona en todas sus organizaciones. |
+| `/proyectos`, `/issues`, `/propuestas`, `/avisos`, `/importaciones` | Lo de la persona en todas sus organizaciones. |
 | `/ajustes/…` | Cuenta personal: sesiones, tokens, passkeys, agentes propios. |
 | `/dispositivo`, `/ajustes/maquinas/…` | Las máquinas y runners de la persona, en todas sus organizaciones; `authz` y la dueña del runner deciden. |
 | `/orgs` (lista y alta) | Las organizaciones de la persona; `/orgs/{org}/…` sí fija la organización. |

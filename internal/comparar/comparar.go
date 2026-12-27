@@ -17,9 +17,11 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"jighub/internal/idioma"
 	"jighub/internal/jigd"
 	"jighub/internal/rls"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/tope"
 )
 
@@ -41,15 +43,32 @@ const (
 
 var (
 	// ErrNoProject no distingue un proyecto que no existe de uno que no se puede leer.
-	ErrNoProject = &Error{Msg: "No existe ese proyecto o no lo puedes leer."}
+	ErrNoProject = negativa(textos.RevisionCompararCompararNoProyecto.T)
 	// ErrNoWith: no se dijo contra qué comparar y no hay un original a la vista.
-	ErrNoWith = &Error{Msg: "Di con qué proyecto comparar: organización/proyecto."}
+	ErrNoWith = negativa(textos.RevisionCompararCompararDiConCual.T)
 )
 
 // Error es una negativa que se le enseña tal cual a quien pide.
-type Error struct{ Msg string }
+type Error struct {
+	Msg string // en español: es lo que leen la API, el MCP y `jh`
+	say func(context.Context) string
+}
 
 func (e *Error) Error() string { return e.Msg }
+
+// Dicho es la negativa en el idioma de ctx.
+func (e *Error) Dicho(ctx context.Context) string {
+	if e.say == nil {
+		return e.Msg
+	}
+	return e.say(ctx)
+}
+
+func negativa(say func(context.Context) string) *Error {
+	return &Error{Msg: say(enEspanol()), say: say}
+}
+
+func enEspanol() context.Context { return idioma.Con(context.Background(), string(idioma.ES)) }
 
 // Jig es lo que comparar pide a jig, todo de solo lectura.
 type Jig interface {
@@ -86,7 +105,7 @@ func Open(ctx context.Context, q Store, path string, may May) (Target, error) {
 	if !ok || orgSlug == "" || slug == "" {
 		return Target{}, ErrNoProject
 	}
-	all := rls.Maintenance(ctx, "comparar: el proyecto que se nombra, sea de la organización que sea")
+	all := rls.Maintenance(ctx, "comparar: el proyecto que se nombra, sea de la organización que sea") // idioma: no
 	org, err := q.GetOrgBySlug(all, orgSlug)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Target{}, ErrNoProject
@@ -109,7 +128,7 @@ func Origin(ctx context.Context, q Store, derived store.Project, may May) (Targe
 	if derived.OriginProjectID == nil {
 		return Target{}, ErrNoWith
 	}
-	all := rls.Maintenance(ctx, "comparar: el original de un derivado")
+	all := rls.Maintenance(ctx, "comparar: el original de un derivado") // idioma: no
 	p, err := q.GetProjectByID(all, *derived.OriginProjectID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Target{}, ErrNoWith
@@ -140,9 +159,9 @@ func admit(ctx context.Context, t Target, may May) (Target, error) {
 func Usable(t Target) error {
 	switch {
 	case t.Project.JigdDoubtMs != nil:
-		return &Error{Msg: t.Path() + " no se puede comparar ahora: falta que un dueño decida qué proyecto de jig es."}
+		return negativa(func(ctx context.Context) string { return textos.RevisionCompararCompararDudoso.T(ctx, t.Path()) })
 	case t.Project.JigdUnlinkedName != nil:
-		return &Error{Msg: t.Path() + " está desligado de jig: no se puede comparar."}
+		return negativa(func(ctx context.Context) string { return textos.RevisionCompararCompararDesligado.T(ctx, t.Path()) })
 	}
 	return nil
 }
@@ -179,7 +198,7 @@ func PinTrunk(ctx context.Context, jc Jig, t Target, trunk string, at uint64) (S
 		side.Trunk = ""
 	}
 	if len(side.Trunk) > maxTrunkName {
-		return Side{}, &Error{Msg: "Ese nombre de tronco no vale."}
+		return Side{}, negativa(textos.RevisionCompararCompararTroncoNoVale.T)
 	}
 	var tip uint64
 	found := true
@@ -202,13 +221,18 @@ func PinTrunk(ctx context.Context, jc Jig, t Target, trunk string, at uint64) (S
 		return Side{}, err
 	}
 	if !found {
-		return Side{}, &Error{Msg: fmt.Sprintf("En %s no hay un tronco «%s».", t.Path(), side.Trunk)}
+		return Side{}, negativa(func(ctx context.Context) string {
+			return textos.RevisionCompararCompararSinTronco.T(ctx, t.Path(), side.Trunk)
+		})
 	}
 	switch {
 	case at == 0:
 		at = tip
 	case at > tip:
-		return Side{}, &Error{Msg: fmt.Sprintf("En %s todavía no existe %s: va en %s.", t.Path(), jigd.Ref(side.Trunk, at), jigd.Ref(side.Trunk, tip))}
+		asked := at
+		return Side{}, negativa(func(ctx context.Context) string {
+			return textos.RevisionCompararCompararNoExisteAun.T(ctx, t.Path(), jigd.Ref(side.Trunk, asked), jigd.Ref(side.Trunk, tip))
+		})
 	}
 	side.Tx = at
 	return side, nil
@@ -278,6 +302,19 @@ type Result struct {
 	Edited                   int      // movidos que además cambiaron; tampoco cuentan como añadidos ni quitados
 	Truncated                []string // qué se recortó; vacío: está entero y las cifras son exactas
 	TimedOut                 bool     // se recortó por tiempo: otra vez puede salir entero
+	said                     []func(context.Context) string
+}
+
+// Cuts es Truncated en el idioma de ctx.
+func (r Result) Cuts(ctx context.Context) []string {
+	if len(r.said) != len(r.Truncated) {
+		return r.Truncated
+	}
+	var out []string
+	for _, say := range r.said {
+		out = append(out, say(ctx))
+	}
+	return out
 }
 
 // Walk recorre los dos árboles. Los permisos ya se comprobaron (Open).
@@ -288,7 +325,9 @@ func Walk(ctx context.Context, jc Jig, p Pair) (Result, error) {
 	err := w.run(limited)
 	// El plazo propio recorta; el de la petición (o quien se fue) es un fallo.
 	if err != nil && errors.Is(limited.Err(), context.DeadlineExceeded) && ctx.Err() == nil {
-		w.cut(fmt.Sprintf("Se acabaron los %d s para recorrer los árboles.", int(MaxTime/time.Second)))
+		w.cut(func(ctx context.Context) string {
+			return textos.RevisionCompararCompararSinTiempo.T(ctx, int(MaxTime/time.Second))
+		})
 		w.out.TimedOut = true
 		err = nil
 	}
@@ -360,9 +399,11 @@ type dirJob struct {
 	base, head bool // en qué lados existe la carpeta
 }
 
-func (w *walker) cut(why string) {
+func (w *walker) cut(say func(context.Context) string) {
+	why := say(enEspanol())
 	if !slices.Contains(w.out.Truncated, why) {
 		w.out.Truncated = append(w.out.Truncated, why)
+		w.out.said = append(w.out.said, say)
 	}
 }
 
@@ -390,7 +431,8 @@ func (w *walker) run(ctx context.Context) error {
 		job := stack[len(stack)-1]
 		stack = stack[:len(stack)-1]
 		if w.dirs >= MaxDirs || w.entries >= MaxEntries {
-			w.cut(fmt.Sprintf("El árbol es demasiado grande: se miraron %d carpetas y quedaron otras sin mirar.", w.dirs))
+			dirs := w.dirs
+			w.cut(func(ctx context.Context) string { return textos.RevisionCompararCompararArbolGrande.T(ctx, dirs) })
 			break
 		}
 		var base, head []jigd.TreeEntry
@@ -422,7 +464,9 @@ func (w *walker) merge(dir string, base, head []jigd.TreeEntry, baseLast, headLa
 		stop = headLast
 	}
 	if stop != "" {
-		w.cut(fmt.Sprintf("La carpeta «%s» tiene más de %d entradas: solo se compararon las primeras.", dir, MaxDirEntries))
+		w.cut(func(ctx context.Context) string {
+			return textos.RevisionCompararCompararCarpetaGrande.T(ctx, dir, MaxDirEntries)
+		})
 	}
 	byName := make(map[string]jigd.TreeEntry, len(head))
 	names := make([]string, 0, len(base)+len(head))
@@ -481,7 +525,7 @@ func (w *walker) sameDir(a, b jigd.TreeEntry) bool {
 func (w *walker) add(c Change) {
 	if len(w.out.Files) >= MaxFiles {
 		w.full = true
-		w.cut(fmt.Sprintf("Hay más de %d archivos distintos: el resto no se lista ni se cuenta.", MaxFiles))
+		w.cut(func(ctx context.Context) string { return textos.RevisionCompararCompararDemasiados.T(ctx, MaxFiles) })
 		return
 	}
 	w.out.Files = append(w.out.Files, c)

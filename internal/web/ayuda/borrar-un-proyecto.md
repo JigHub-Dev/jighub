@@ -5,15 +5,15 @@ grupo: Cuentas y permisos
 orden: 43
 ---
 
-Borrar un proyecto lo decide un dueño de la organización, y tiene que ser una persona. Está en **Ajustes**, **Avanzado**, **Borrar**.
+Borrar un proyecto lo decide un dueño de la organización, y tiene que ser una persona. Está en **Ajustes > Espacio y borrado > Archivar, traspasar o borrar**, **Borrar**.
 
 ## Antes: llevártelo
 
-En **Ajustes**, **Exportar**, se arma un zip con el proyecto entero. Descárgalo antes de borrar: las exportaciones guardadas se van con el proyecto. Un proyecto archivado, también el que está esperando su borrado, se puede exportar. Los archivos de los paquetes se bajan aparte con `jh paquete bajar org/proyecto`.
+En **Ajustes > Espacio y borrado > Archivar, traspasar o borrar**, **Exportar el proyecto**, se arma un zip con el proyecto entero. Descárgalo antes de borrar: las exportaciones guardadas se van con el proyecto. Un proyecto archivado, también el que está esperando su borrado, se puede exportar. Los archivos de los paquetes se bajan aparte con `jh paquete bajar org/proyecto`.
 
 ## Exigir el margen en una organización
 
-Un dueño puede encenderlo en la pestaña **Nombre** de la organización, «Margen obligatorio al borrar proyectos». Desde entonces sus proyectos no se borran en el momento, solo programados.
+Un dueño puede encenderlo en la organización, **Plan y borrado > Avanzado > Margen al borrar**, «Margen obligatorio al borrar proyectos». Desde entonces sus proyectos no se borran en el momento, solo programados.
 
 ## En el momento
 

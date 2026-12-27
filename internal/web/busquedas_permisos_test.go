@@ -96,10 +96,10 @@ func TestBusquedaGuardadaTrasPerderElAcceso(t *testing.T) {
 	if before == 0 {
 		t.Fatal("con acceso debía avisar")
 	}
-	expect(t, cata.get(t, "/para-mirar"), 200, "en equipo/jig")
+	expect(t, cata.get(t, "/avisos"), 200, "en equipo/jig")
 
 	e.sql(t, `DELETE FROM project_roles WHERE user_id = $1`, u.ID)
-	if got := body(cata.get(t, "/para-mirar")); strings.Contains(got, "en equipo/jig") {
+	if got := body(cata.get(t, "/avisos")); strings.Contains(got, "en equipo/jig") {
 		t.Error("sigue enseñando el aviso de lo que ya no lee")
 	}
 	sweep()

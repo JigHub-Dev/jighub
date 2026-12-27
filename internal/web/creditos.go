@@ -9,14 +9,15 @@ import (
 
 	"jighub/internal/community"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 )
 
 func (s *Server) creditsFile(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	md, err := s.com.CreditsMarkdown(r.Context(), actorOf(u), ref.Project, ref.Org.Slug+"/"+ref.Project.Slug)
 	if err != nil {
-		slog.ErrorContext(r.Context(), "créditos", "proyecto", ref.Project.ID, "error", err)
-		s.fail(w, r, http.StatusServiceUnavailable, "No pudimos armar los créditos", "Falló la lectura de la base de datos. Vuelve a intentarlo en unos segundos.")
+		slog.ErrorContext(r.Context(), "créditos", "proyecto", ref.Project.ID, "error", err) // idioma: no
+		s.fail(w, r, http.StatusServiceUnavailable, textos.ProyectoVariosNoArmarCreditos.T(r.Context()), textos.ProyectoVariosFalloBase.T(r.Context()))
 		return
 	}
 	h := w.Header()

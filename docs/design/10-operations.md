@@ -20,6 +20,9 @@ Related: [architecture](02-architecture.md), [engine](05-engine.md), [security](
 
 `restaurar` is a one-shot service used only to restore. Published ports are bound to `127.0.0.1` by default.
 
+Compose starts PostgreSQL with `wal_compression=lz4` and `checkpoint_timeout=15min`, to write less while indexing.
+The official image supports lz4; one built without it does not start.
+
 ```mermaid
 flowchart LR
   P[TLS proxy] --> H[jighub :8080]
@@ -73,6 +76,8 @@ It does not touch `.env`: compare it with `deploy/.env.example` for new variable
 - Database migrations run at start and only move forward (goose, then the River queue). One process migrates at a time.
 - If a pending migration would break the previous version while it is still serving, jighub changes nothing and asks
   you to stop the old one first (`internal/db`, `internal/migcheck`).
+- A migration that removes a feature fails, deleting nothing, if its tables still hold rows. Those for planning
+  boards and snippets do: delete that data with the previous version, then upgrade again.
 - `jighub admin migraciones-pendientes` lists what is pending.
 
 To go back you need the old images and the old data: check out the noted commit, run the commands the script

@@ -1,8 +1,10 @@
 package vbase
 
 import (
-	"fmt"
+	"context"
 	"jighub/internal/conv"
+	"jighub/internal/idioma"
+	"jighub/internal/textos"
 	"time"
 )
 
@@ -34,25 +36,22 @@ type MySubRow struct {
 
 func (vm MySubsVM) filtered() bool { return vm.Project != "" || vm.State != "" || vm.Reason != "" }
 
-func (vm MySubsVM) totalLine() string {
-	if vm.Total == 1 {
-		return "1 en la lista"
-	}
-	return fmt.Sprintf("%d en la lista", vm.Total)
+func (vm MySubsVM) totalLine(ctx context.Context) string {
+	return textos.EnjambreAccesoSubEnLista.T(ctx, vm.Total)
 }
 
-func (vm MySubsVM) hiddenLine() string {
-	if vm.Hidden == 1 {
-		return "Hay 1 suscripción en un proyecto que ahora no puedes leer."
-	}
-	return fmt.Sprintf("Hay %d suscripciones en proyectos que ahora no puedes leer.", vm.Hidden)
+func (vm MySubsVM) hiddenLine(ctx context.Context) string {
+	return textos.EnjambreAccesoSubOcultas.T(ctx, vm.Hidden)
 }
 
 // mySubReasons son los motivos, en el orden del filtro.
-var MySubReasons = []struct{ Key, Label string }{
-	{conv.ReasonManual, "A mano"},
-	{conv.ReasonAuthor, "Lo abriste"},
-	{conv.ReasonComment, "Comentaste"},
-	{conv.ReasonAssigned, "Te lo asignaron"},
-	{conv.ReasonMention, "Te mencionaron"},
+var MySubReasons = []struct {
+	Key   string
+	Label idioma.Texto
+}{
+	{conv.ReasonManual, textos.EnjambreAccesoSubAMano},
+	{conv.ReasonAuthor, textos.EnjambreAccesoSubLoAbriste},
+	{conv.ReasonComment, textos.EnjambreAccesoSubComentaste},
+	{conv.ReasonAssigned, textos.EnjambreAccesoSubTeAsignaron},
+	{conv.ReasonMention, textos.EnjambreAccesoSubTeMencionaron},
 }

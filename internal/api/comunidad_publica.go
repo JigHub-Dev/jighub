@@ -62,7 +62,6 @@ func (a *API) registerCommunity() {
 	a.handle("PUT /api/v1/orgs/{org}/follow", a.need(a.followOrg(true)))
 	a.handle("DELETE /api/v1/orgs/{org}/follow", a.need(a.followOrg(false)))
 	a.handle("GET /api/v1/explore", a.any(a.exploreProjects))
-	a.handle("GET /api/v1/explore/for-you", a.need(a.forYou)) // para_ti.go
 	a.handle("GET /api/v1/topics", a.any(a.topicList))
 }
 
@@ -181,8 +180,6 @@ type exploreProjectJSON struct {
 	Week *community.Week `json:"week,omitempty"`
 	// HelpWanted: tareas para empezar libres. Si viene, el proyecto busca ayuda (busca_ayuda.go).
 	HelpWanted int `json:"help_wanted,omitempty"`
-	// Reasons solo viene en «Para ti»: por qué se le sugiere a quien pregunta (para_ti.go).
-	Reasons []string `json:"reasons,omitempty"`
 }
 
 type topicJSON struct {

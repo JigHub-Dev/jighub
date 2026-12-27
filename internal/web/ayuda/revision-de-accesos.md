@@ -30,7 +30,7 @@ Marca lo que sobra, revisa la lista de confirmación y retira. Cada cosa va por 
 
 Queda en la auditoría. Si una no se puede retirar, se dice por qué y las demás siguen.
 
-Desde aquí no se toca a las dueñas, ni a ti, ni a quien gestiona el directorio (SCIM). Eso se cambia en Miembros o en el proveedor de identidad. Tampoco a quien tiene un cargo (seguridad o facturación): se le quita antes en **Cargos**. Si una cuenta tiene un rol propio, la fila lo dice antes de retirarla.
+Desde aquí no se toca a las dueñas, ni a ti, ni a quien gestiona el directorio (SCIM). Eso se cambia en **Quién puede > Miembros** o en el proveedor de identidad. Tampoco a quien tiene un cargo (seguridad o facturación): se le quita antes en **Quién puede > Avanzado > Cargos**. Si una cuenta tiene un rol propio, la fila lo dice antes de retirarla.
 
 ## Agentes
 
@@ -45,7 +45,7 @@ Apagarlo es de una persona: un agente puede encenderlo, pero no apagarlo (tampoc
 
 | Dónde | Cómo |
 |---|---|
-| Web | Organización, **Quién puede qué**, **Revisar lo que lleva tiempo sin usarse** |
+| Web | Organización > Quién puede > **Quién puede qué**, **Revisar lo que lleva tiempo sin usarse** |
 | `jh` | `jh accesos revisar acme`, `jh accesos retirar acme --claves C1,C2 --confirmar`, `jh accesos recordatorio acme --apagar` |
 | MCP | `access_review`, `retire_unused_access`, `set_access_review_reminder` |
 | API | `GET` y `POST /api/v1/orgs/{org}/access-review`, `PUT …/access-review/reminder` |

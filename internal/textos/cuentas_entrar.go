@@ -1,0 +1,107 @@
+package textos
+
+import (
+	"fmt"
+
+	"jighub/internal/idioma"
+)
+
+// Entrar, registrarse, confirmar quién eres y recuperar el acceso: errores, frenos y correos de internal/auth.
+var (
+	CuentasEntrarSinAltas           = t("This installation doesn’t accept new accounts without an invitation: ask whoever administers your organization for one; if you already have an account here, sign in with the passkey or the account you created it with", "esta instalación no admite cuentas nuevas sin invitación: pídele una a quien administra tu organización; si ya tienes cuenta aquí, entra con la passkey o la cuenta con la que la creaste")
+	CuentasEntrarIdentidadTomada    = t("That GitHub or Google account is already linked to another jighub account", "esa cuenta de GitHub o Google ya está vinculada a otra cuenta de jighub")
+	CuentasEntrarCuentaDesactivada  = t("That account is deactivated: ask whoever administers this installation or your organization to reactivate it, or sign in with another account", "esa cuenta está desactivada: pide que la reactiven a quien administra esta instalación o tu organización, o entra con otra cuenta")
+	CuentasEntrarUltimaForma        = t("You can’t remove your only way to sign in: add another one first", "no puedes quitar tu única forma de entrar: añade otra primero")
+	CuentasEntrarNombreOcupado      = t("That name is already in use or is reserved", "ese nombre ya está en uso o está reservado")
+	CuentasEntrarAutorizacionUsada  = t("The authorization expired or was already used: start again", "la autorización venció o ya se usó: empieza de nuevo")
+	CuentasEntrarSinIdentidad       = t("The provider didn’t return an identity", "el proveedor no devolvió una identidad")
+	CuentasEntrarInvitacionNoVale   = t("That invitation doesn’t exist, was already used, or expired", "esa invitación no existe, ya se usó o venció")
+	CuentasEntrarCeremoniaVencida   = t("The request expired or doesn’t exist: start again", "la ceremonia venció o no existe: empieza de nuevo")
+	CuentasEntrarCeremoniaAjena     = t("The request expired or isn’t yours: start again", "la ceremonia venció o no es tuya: empieza de nuevo")
+	CuentasEntrarCeremoniaOtra      = t("The request started in another session: start again", "la ceremonia empezó en otra sesión: empieza de nuevo")
+	CuentasEntrarPasskeyNoExiste    = t("That passkey doesn’t exist", "esa passkey no existe")
+	CuentasEntrarFormaNoExiste      = t("That sign-in method doesn’t exist", "esa forma de entrar no existe")
+	CuentasEntrarUltimaPasskey      = t("You can’t remove your last passkey: one of your organizations requires two-step verification or a passkey. Turn on two-step verification first", "no puedes quitar tu última passkey: una organización tuya exige verificación en dos pasos o una passkey. Activa antes la verificación en dos pasos")
+	CuentasEntrarRegistroCerrado    = t("Sign-up is closed: this installation already has an owner", "el registro está cerrado: ya existe el dueño de esta instalación")
+	CuentasEntrarPasskeyAjena       = t("The passkey doesn’t belong to this installation", "la passkey no pertenece a esta instalación")
+	CuentasEntrarEnlaceVencido      = t("The link expired or was already used", "el enlace venció o ya se usó")
+	CuentasEntrarPruebaDebil        = t("Your account has a stronger way to confirm it’s you: use that one", "tu cuenta tiene una forma más fuerte de confirmar quién eres: usa esa")
+	CuentasEntrarSesionPerdida      = t("Your session no longer exists: sign in again", "tu sesión ya no existe: vuelve a entrar")
+	CuentasEntrarNoConfirmado       = t("We couldn’t confirm it’s you", "no pudimos confirmar que eres tú")
+	CuentasEntrarConfirmacionOtra   = t("The confirmation started in another session", "la confirmación empezó en otra sesión")
+	CuentasEntrarOtraIdentidad      = t("The provider returned an account other than yours", "el proveedor devolvió otra cuenta distinta de la tuya")
+	CuentasEntrarNoReidentificado   = t("The provider didn’t identify you again", "el proveedor no volvió a identificarte")
+	CuentasEntrarDominioNoAdmitido  = t("You can only create an account here with an email from an allowed domain: sign in with that email or ask whoever administers for an invitation", "aquí solo se puede crear una cuenta con el correo de los dominios admitidos: entra con ese correo o pide una invitación a quien administra")
+	CuentasEntrarVerificacionUsada  = t("The verification expired or was already used: sign in again", "la verificación venció o ya se usó: vuelve a entrar")
+	CuentasEntrarSesionNoExiste     = t("That session doesn’t exist or was already closed", "esa sesión no existe o ya se cerró")
+	CuentasEntrarSinPasskeys        = t("Passkeys need a domain name and here you sign in through an IP address: ask whoever administers this installation for a sign-in link, or sign in with SSO or with a provider if there is one", "las passkeys necesitan un nombre de dominio y aquí se entra por una dirección IP: pide un enlace de entrada a quien administra esta instalación, o entra con SSO o con un proveedor si los hay")
+	CuentasEntrarSAMLRepetida       = t("This response from the provider was already used: start again", "esta respuesta del proveedor ya se usó: empieza de nuevo")
+	CuentasEntrarInvitacionSinAltas = t("This installation doesn’t accept new accounts: this invitation only works for an account that already exists", "esta instalación no admite cuentas nuevas: esta invitación solo sirve para una cuenta que ya exista")
+	CuentasEntrarInvitacionCorreo   = t("To create the account with this invitation you have to prove your email first", "para crear la cuenta con esta invitación hay que demostrar antes tu correo")
+
+	CuentasEntrarDirLlenoHoy    = idioma.Nuevo1[string]("No more new accounts can be created today: try again %s.", "Hoy ya no se pueden crear más cuentas nuevas: vuelve a probar %s.")
+	CuentasEntrarDirCerrado     = t("This installation doesn’t accept new accounts: only accounts that already exist get in this way.", "Esta instalación no admite cuentas nuevas: por aquí solo entran cuentas que ya existen.")
+	CuentasEntrarDirLleno       = t("New accounts can’t be created right now: try again later.", "Ahora mismo no se pueden crear cuentas nuevas: vuelve a probar más adelante.")
+	CuentasEntrarDirDemasiadas  = idioma.Nuevo2[string, string]("Too many new accounts were created from here (%s): try again %s.", "Se crearon demasiadas cuentas nuevas desde aquí (%s): vuelve a probar %s.")
+	CuentasEntrarSSOSinCorreo   = t("The provider didn’t send your email: ask whoever administers the provider to include it for jighub (the “email” scope in OIDC; the email attribute in SAML)", "el proveedor no envió tu correo: pide a quien administra el proveedor que lo incluya para jighub (el permiso «email» en OIDC; el atributo del correo en SAML)")
+	CuentasEntrarSSOSinVerif    = t("The provider says your email isn’t verified", "el proveedor dice que tu correo no está verificado")
+	CuentasEntrarSSODominio     = t("Your email isn’t from a verified domain that this organization allows for single sign-on", "tu correo no es de un dominio verificado que esta organización admita por inicio de sesión único")
+	CuentasEntrarSSOSinAlta     = t("Your account isn’t in this organization yet and automatic sign-up is off: ask an owner to add you", "tu cuenta todavía no está en esta organización y el alta automática está apagada: pide a un dueño que te añada")
+	CuentasEntrarSSODeBaja      = t("Your identity provider removed your access to this organization: ask whoever administers it to restore it", "tu proveedor de identidad dio de baja tu acceso a esta organización: pide a quien lo administra que lo reactive")
+	CuentasEntrarSSOCorreoEnUso = t("There’s already a jighub account with that email: sign in with it and open “Sign in with SSO” again to link it", "ya existe una cuenta de jighub con ese correo: entra con ella y vuelve a abrir «Entrar con SSO» para vincularla")
+	CuentasEntrarSSOInactivo    = t("This organization’s single sign-on isn’t active", "el inicio de sesión único de esta organización no está activo")
+	CuentasEntrarSSOVincular    = t("Confirm it’s you before linking single sign-on to your account", "confirma que eres tú antes de vincular el inicio de sesión único a tu cuenta")
+	CuentasEntrarSSOAceptar     = t("We didn’t link anything: first you have to accept in jighub that whoever administers that organization can get into your account", "no vinculamos nada: antes tienes que aceptar en jighub que quien administra esa organización pueda entrar en tu cuenta")
+	CuentasEntrarSSOPanel       = t("No account is linked or added from your provider’s dashboard: open jighub and use “Sign in with SSO”", "desde el panel de tu proveedor no se vincula ni se suma ninguna cuenta: abre jighub y usa «Entrar con SSO»")
+	CuentasEntrarSSOPasskey     = t("Your account has a passkey: sign in with it and then open “Sign in with SSO” to add this organization to your session", "tu cuenta tiene passkey: entra con ella y después abre «Entrar con SSO» para sumar esta organización a tu sesión")
+	CuentasEntrarSSOAntes       = t("You accept signing in to this organization first, in jighub, with your account", "entrar en esta organización se acepta antes, en jighub, con tu cuenta")
+
+	CuentasEntrarSinCodigos          = t("No more codes can be sent from this installation today", "hoy ya no se pueden mandar más códigos desde esta instalación")
+	CuentasEntrarPasskeyNoVerificada = t("The passkey couldn’t be verified", "la passkey no se pudo verificar")
+	CuentasEntrarCorreoMalo          = t("That email address doesn’t look valid", "esa dirección de correo no parece válida")
+	CuentasEntrarCorreoDesechable    = t("Temporary email addresses aren’t accepted: use one you’ll keep", "no se admiten direcciones de correo temporales: usa una que vayas a conservar")
+	CuentasEntrarCodigoMalo          = t("That code isn’t correct or has expired", "ese código no es correcto o venció")
+	CuentasEntrarCodigoVencido       = t("The code expired: ask for another one", "el código venció: pide otro")
+	CuentasEntrarPrimeraCuenta       = t("The first account of this installation is created at /registro, by whoever installs it", "la primera cuenta de esta instalación se crea en /registro, por quien la instala")
+	CuentasEntrarAltaVencida         = t("The sign-up expired: start again", "el alta venció: empieza de nuevo")
+	CuentasEntrarRecuperacionVencida = t("The recovery expired: start again", "la recuperación venció: empieza de nuevo")
+	CuentasEntrarLleno               = t("New accounts can’t be created right now: try again later", "ahora mismo no se pueden crear cuentas nuevas: vuelve a probar más adelante")
+	CuentasEntrarLlenoHoy            = t("No more new accounts can be created today", "hoy ya no se pueden crear más cuentas nuevas")
+	CuentasEntrarDemasiados          = t("Too many attempts in a row", "demasiados intentos seguidos")
+
+	// El freno: el motivo, el tope entre paréntesis (puede no haberlo) y cuándo volver a probar.
+	CuentasEntrarFreno      = idioma.Nuevo3[string, string, string]("%s%s: try again %s", "%s%s: vuelve a probar %s")
+	CuentasEntrarTope       = idioma.Nuevo3[int32, string, string]("the limit is %d %s %s", "el máximo es %d %s %s")
+	CuentasEntrarEnUnMinuto = t("in a minute", "dentro de un minuto")
+	CuentasEntrarEnMinutos  = idioma.Nuevo1[int]("in %d minutes", "dentro de %d minutos")
+	CuentasEntrarEnHoras    = idioma.Nuevo1[int]("in %d hours", "dentro de %d horas")
+	CuentasEntrarPorMinuto  = t("per minute", "por minuto")
+	CuentasEntrarPorHora    = t("per hour", "por hora")
+	CuentasEntrarCadaHoras  = idioma.Nuevo1[int]("every %d hours", "cada %d horas")
+	CuentasEntrarCadaMin    = idioma.Nuevo1[int]("every %d minutes", "cada %d minutos")
+
+	CuentasEntrarTopeAltasConexion    = t("new accounts from your connection", "cuentas nuevas desde tu conexión")
+	CuentasEntrarTopeAltasRed         = t("new accounts from your network", "cuentas nuevas desde tu red")
+	CuentasEntrarTopeAltasDirectorio  = t("new accounts from this organization’s directory", "cuentas nuevas del directorio de esta organización")
+	CuentasEntrarTopeCodigosDireccion = t("codes for this address", "códigos para esta dirección")
+	CuentasEntrarTopeCodigosTodos     = t("codes across the whole installation", "códigos en toda la instalación")
+	CuentasEntrarTopeCodigosConexion  = t("codes requested from your connection", "códigos pedidos desde tu conexión")
+	CuentasEntrarTopeCodigosRed       = t("codes requested from your network", "códigos pedidos desde tu red")
+	CuentasEntrarTopeComprobados      = t("codes checked from your connection", "códigos comprobados desde tu conexión")
+	CuentasEntrarTopeNombresAlta      = t("usernames checked in this sign-up", "nombres comprobados en esta alta")
+	CuentasEntrarTopeNombresConexion  = t("usernames checked from your connection", "nombres comprobados desde tu conexión")
+
+	// Correos de alta y de recuperación.
+	CuentasEntrarCorreoNoPediste      = t("If you didn’t ask for this, do nothing: without the code, nobody can go on.", "Si no lo pediste, no hagas nada: sin el código nadie puede seguir.")
+	CuentasEntrarCorreoYaTienesAsunto = idioma.Nuevo1[string]("You already have an account on %s", "Ya tienes una cuenta en %s")
+	CuentasEntrarCorreoYaTienes       = idioma.Nuevo2[string, string]("Someone asked to create an account with this address, and there already is one.\n\nTo sign in: %s/entrar\nIf you can’t sign in: %s/recuperar\n\nIf it wasn’t you, do nothing.", "Alguien pidió crear una cuenta con esta dirección, y ya hay una.\n\nPara entrar: %s/entrar\nSi no puedes entrar: %s/recuperar\n\nSi no fuiste tú, no hagas nada.")
+	CuentasEntrarCorreoAltaAsunto     = idioma.Nuevo1[string]("Your code to create your account on %s", "Tu código para crear tu cuenta en %s")
+	CuentasEntrarCorreoRecuperaAsunto = idioma.Nuevo1[string]("Your code to get back into %s", "Tu código para recuperar el acceso a %s")
+	CuentasEntrarCorreoCodigo         = idioma.Nuevo2[string, string]("Your code is %s\n\nIt’s valid for 10 minutes and only once.\n\n%s", "Tu código es %s\n\nVale 10 minutos y una sola vez.\n\n%s")
+	CuentasEntrarCorreoEnlace         = idioma.Nuevo1[string]("\n\nYou can also sign in with this link, from any device (valid for 24 hours and only once):\n%s", "\n\nTambién puedes entrar con este enlace, desde cualquier aparato (vale 24 horas y una sola vez):\n%s")
+)
+
+// CuentasEntrarNombreLargo se llama una sola vez, al arrancar: el tope lo pone quien llama.
+func CuentasEntrarNombreLargo(max int) idioma.Texto {
+	return t(fmt.Sprintf("A name can have up to %d characters", max), fmt.Sprintf("el nombre admite hasta %d caracteres", max))
+}

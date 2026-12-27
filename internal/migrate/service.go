@@ -18,6 +18,7 @@ import (
 	"jighub/internal/accounts"
 	"jighub/internal/audit"
 	"jighub/internal/authz"
+	"jighub/internal/idioma"
 	"jighub/internal/issueimport"
 	"jighub/internal/issues"
 	"jighub/internal/labels"
@@ -26,6 +27,7 @@ import (
 	"jighub/internal/releases"
 	"jighub/internal/secretbox"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/wiki"
 )
 
@@ -102,6 +104,11 @@ func invalid(format string, a ...any) error {
 	return &accounts.Error{Kind: accounts.KindInvalid, Msg: fmt.Sprintf(format, a...)}
 }
 
+// conFrase es invalid o conflict con la frase en los dos idiomas; Msg sigue en español.
+func conFrase(f textos.EntregaAFrase, fail func(string, ...any) error) error {
+	return textos.EntregaFCon(fail("%s", f.ES()), f)
+}
+
 func conflict(format string, a ...any) error {
 	return &accounts.Error{Kind: accounts.KindConflict, Msg: fmt.Sprintf(format, a...)}
 }
@@ -112,7 +119,7 @@ func forbidden(msg string) error { return &accounts.Error{Kind: accounts.KindFor
 
 func (s *Service) seal(id uuid.UUID, token string) ([]byte, error) {
 	if len(s.MasterKey) != 32 {
-		return nil, errors.New("falta la clave maestra (JIGHUB_SECRET_KEY)")
+		return nil, errors.New("falta la clave maestra (JIGHUB_SECRET_KEY)") // idioma: no, error del servidor
 	}
 	return secretbox.Seal(s.MasterKey, "migracion:"+id.String(), []byte(token))
 }
@@ -125,7 +132,7 @@ func (s *Service) open(id uuid.UUID, sealed []byte) (string, error) {
 func cleanToken(t string) (string, error) {
 	t, ok := secretbox.CleanToken(t)
 	if !ok {
-		return "", invalid("El token tiene espacios o saltos de línea: pégalo tal cual lo dio el servicio de origen.")
+		return "", textos.EntregaFFijo(invalid("%s", textos.EntregaFMigTokenEspacios.En(idioma.ES)), textos.EntregaFMigTokenEspacios)
 	}
 	return t, nil
 }
@@ -157,7 +164,7 @@ func normPieces(in []string) ([]string, error) {
 	want := map[string]bool{}
 	for _, p := range in {
 		if !ValidPiece(p) {
-			return nil, invalid("«%s» no es una pieza que se pueda migrar.", p)
+			return nil, conFrase(func(ctx context.Context) string { return textos.EntregaFMigPiezaNoValida.T(ctx, p) }, invalid)
 		}
 		want[p] = true
 	}
@@ -168,7 +175,7 @@ func normPieces(in []string) ([]string, error) {
 		}
 	}
 	if len(out) == 0 {
-		return nil, invalid("Elige al menos una pieza que migrar.")
+		return nil, textos.EntregaFFijo(invalid("%s", textos.EntregaFMigEligePieza.En(idioma.ES)), textos.EntregaFMigEligePieza)
 	}
 	return out, nil
 }
@@ -176,16 +183,16 @@ func normPieces(in []string) ([]string, error) {
 // Start valida el encargo, comprueba que el origen existe y se puede leer, deja la migración en la cola y devuelve su ficha.
 func (s *Service) Start(ctx context.Context, c accounts.Caller, in StartRequest) (store.Migration, error) {
 	if s.Off {
-		return store.Migration{}, forbidden(Soon)
+		return store.Migration{}, textos.EntregaFFijo(forbidden(Soon), textos.EntregaFMigPronto)
 	}
 	if authz.DiskFull() {
 		return store.Migration{}, forbidden(authz.DiskFullMessage)
 	}
 	if c.Actor.IsAnonymous() || !c.Actor.IsHuman() {
-		return store.Migration{}, forbidden("Migrar un repositorio lo hace una persona con sesión.")
+		return store.Migration{}, textos.EntregaFFijo(forbidden(textos.EntregaFMigPersona.En(idioma.ES)), textos.EntregaFMigPersona)
 	}
 	if s.Enqueue == nil {
-		return store.Migration{}, errors.New("la cola de trabajos no está conectada")
+		return store.Migration{}, errors.New("la cola de trabajos no está conectada") // idioma: no, error interno
 	}
 	release, err := s.claim(ctx, c.Actor.ID)
 	if err != nil {
@@ -204,7 +211,7 @@ func (s *Service) Start(ctx context.Context, c accounts.Caller, in StartRequest)
 	if strings.TrimSpace(in.Server) != "" {
 		q, ok := qualifiers[in.Provider]
 		if !ok {
-			return store.Migration{}, invalid("Ese origen no admite un servidor propio.")
+			return store.Migration{}, textos.EntregaFFijo(invalid("%s", textos.EntregaFMigSinServidor.En(idioma.ES)), textos.EntregaFMigSinServidor)
 		}
 		if repo, err = q(in.Server, in.Repo); err != nil {
 			return store.Migration{}, invalid("%s", err.Error())
@@ -227,13 +234,15 @@ func (s *Service) Start(ctx context.Context, c accounts.Caller, in StartRequest)
 	m.RequestedBy = &by
 	p := in.Project
 	if p == nil || p.OrgID != in.Org.ID {
-		return store.Migration{}, invalid("Elige el proyecto al que migrar.")
+		return store.Migration{}, textos.EntregaFFijo(invalid("%s", textos.EntregaFMigEligeProyecto.En(idioma.ES)), textos.EntregaFMigEligeProyecto)
 	}
 	if !s.Authz.Can(ctx, c.Actor, authz.ProjectSettings, authz.ProjectRes(*p)) {
-		return store.Migration{}, forbidden("Migrar a «" + p.Slug + "» pide poder cambiar sus ajustes.")
+		return store.Migration{}, textos.EntregaFCon(forbidden(textos.EntregaFMigPideAjustes.T(textos.EntregaAES(), p.Slug)), func(ctx context.Context) string {
+			return textos.EntregaFMigPideAjustes.T(ctx, p.Slug)
+		})
 	}
 	if p.ArchivedAt.Valid {
-		return store.Migration{}, conflict("El proyecto está archivado: reábrelo para migrarle cosas.")
+		return store.Migration{}, textos.EntregaFFijo(conflict("%s", textos.EntregaFMigArchivado.En(idioma.ES)), textos.EntregaFMigArchivado)
 	}
 	m.ProjectID, m.Slug, m.Name, m.Description, m.Visibility = &p.ID, p.Slug, p.Name, p.Description, p.Visibility
 	// El origen tiene que existir y poder leerse antes de encolar nada: así un token malo se dice aquí y no minutos después.
@@ -257,7 +266,7 @@ func (s *Service) Start(ctx context.Context, c accounts.Caller, in StartRequest)
 	q := store.New(tx)
 	row, err := q.CreateMigration(ctx, m)
 	if store.IsUnique(err) {
-		return store.Migration{}, conflict("Ya hay una migración en marcha de ese repositorio a «%s». Espera a que termine.", m.Slug)
+		return store.Migration{}, conFrase(func(ctx context.Context) string { return textos.EntregaFMigEnMarcha.T(ctx, m.Slug) }, conflict)
 	}
 	if err != nil {
 		return store.Migration{}, err
@@ -272,7 +281,7 @@ func (s *Service) Start(ctx context.Context, c accounts.Caller, in StartRequest)
 		return store.Migration{}, err
 	}
 	if err := s.Enqueue(ctx, tx, row.ID); err != nil {
-		return store.Migration{}, fmt.Errorf("no se pudo poner la migración en la cola: %w", err)
+		return store.Migration{}, fmt.Errorf("no se pudo poner la migración en la cola: %w", err) // idioma: no, error interno
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return store.Migration{}, err
@@ -323,7 +332,7 @@ func startFailure(err error) error {
 	case errors.As(err, &pe):
 		return invalid("%s", pe.Msg)
 	}
-	return fmt.Errorf("no se pudo comprobar el repositorio de origen: %w", err)
+	return fmt.Errorf("no se pudo comprobar el repositorio de origen: %w", err) // idioma: no, error interno
 }
 
 // ---- ver, cancelar, reanudar ----
@@ -342,7 +351,7 @@ func (s *Service) CanSee(ctx context.Context, actor authz.Actor, m store.Migrati
 func (s *Service) loadManaged(ctx context.Context, c accounts.Caller, id uuid.UUID) (store.Migration, error) {
 	m, err := s.Q.GetMigration(ctx, id)
 	if errors.Is(err, pgx.ErrNoRows) || (err == nil && !s.CanSee(ctx, c.Actor, m)) {
-		return store.Migration{}, &accounts.Error{Kind: accounts.KindNotFound, Msg: "Esa migración no existe."}
+		return store.Migration{}, textos.EntregaFFijo(&accounts.Error{Kind: accounts.KindNotFound, Msg: textos.EntregaFMigNoExiste.En(idioma.ES)}, textos.EntregaFMigNoExiste)
 	}
 	return m, err
 }
@@ -359,16 +368,16 @@ func (s *Service) Cancel(ctx context.Context, c accounts.Caller, id uuid.UUID) e
 		return err
 	}
 	if !Live(m.State) {
-		return conflict("Esa migración ya terminó.")
+		return textos.EntregaFFijo(conflict("%s", textos.EntregaFMigTerminada.En(idioma.ES)), textos.EntregaFMigTerminada)
 	}
 	if n, err := s.Q.RequestMigrationCancel(ctx, id); err != nil {
 		return err
 	} else if n == 0 {
-		return conflict("Esa migración ya terminó.")
+		return textos.EntregaFFijo(conflict("%s", textos.EntregaFMigTerminada.En(idioma.ES)), textos.EntregaFMigTerminada)
 	}
 	// Una migración que espera el límite del origen o a que arranque no mira la bandera hasta despertar: se cierra aquí.
 	if m.State != StRunning || s.abandoned(m) {
-		s.finish(ctx, m, StCanceled, "Migración cancelada.", "canceled", "")
+		s.finish(ctx, m, StCanceled, "Migración cancelada.", "canceled", "") // idioma: no (se guarda en la migración)
 	}
 	return nil
 }
@@ -376,14 +385,14 @@ func (s *Service) Cancel(ctx context.Context, c accounts.Caller, id uuid.UUID) e
 // Resume vuelve a encolar una migración que falló, donde se quedó. token es nuevo y opcional: el anterior se borró al fallar.
 func (s *Service) Resume(ctx context.Context, c accounts.Caller, id uuid.UUID, token string) (store.Migration, error) {
 	if s.Off {
-		return store.Migration{}, forbidden(Soon)
+		return store.Migration{}, textos.EntregaFFijo(forbidden(Soon), textos.EntregaFMigPronto)
 	}
 	m, err := s.loadManaged(ctx, c, id)
 	if err != nil {
 		return m, err
 	}
 	if m.State != StFailed {
-		return m, conflict("Solo se reanuda una migración que falló.")
+		return m, textos.EntregaFFijo(conflict("%s", textos.EntregaFMigSoloFallida.En(idioma.ES)), textos.EntregaFMigSoloFallida)
 	}
 	if m.RequestedBy != nil { // sigue a nombre de quien la pidió
 		release, err := s.claim(ctx, *m.RequestedBy)
@@ -393,7 +402,7 @@ func (s *Service) Resume(ctx context.Context, c accounts.Caller, id uuid.UUID, t
 		defer release()
 	}
 	if s.Enqueue == nil {
-		return m, errors.New("la cola de trabajos no está conectada")
+		return m, errors.New("la cola de trabajos no está conectada") // idioma: no, error interno
 	}
 	token, err = cleanToken(token)
 	if err != nil {
@@ -418,7 +427,7 @@ func (s *Service) Resume(ctx context.Context, c accounts.Caller, id uuid.UUID, t
 	q := store.New(tx)
 	out, err := q.RequeueMigration(ctx, store.RequeueMigrationParams{ID: id, TokenSealed: sealed, TokenExpiresAt: expires})
 	if errors.Is(err, pgx.ErrNoRows) {
-		return m, conflict("Esa migración ya no está en estado de reanudar.")
+		return m, textos.EntregaFFijo(conflict("%s", textos.EntregaFMigNoReanudable.En(idioma.ES)), textos.EntregaFMigNoReanudable)
 	}
 	if err != nil {
 		return m, err
@@ -474,7 +483,7 @@ func (s *Service) View(ctx context.Context, m store.Migration) (View, error) {
 	}
 	for _, r := range rows {
 		r.Detail, r.Error = motivo.Limpio(r.Detail), motivo.Limpio(r.Error) // lo guardado antes tampoco sale crudo
-		v.Steps = append(v.Steps, Step{MigrationStep: r, Title: PieceTitleFor(m.Provider, r.Piece)})
+		v.Steps = append(v.Steps, Step{MigrationStep: r, Title: PieceTitleForIn(ctx, m.Provider, r.Piece)})
 	}
 	if v.Notes, err = s.Q.ListMigrationNotes(ctx, store.ListMigrationNotesParams{MigrationID: m.ID, Limit: 200}); err != nil {
 		return v, err

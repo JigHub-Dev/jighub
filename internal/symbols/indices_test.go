@@ -13,8 +13,8 @@ func TestIndicesQueSeEscriben(t *testing.T) {
 	pool := dbtest.Pool(t)
 	for table, want := range map[string][]string{
 		"symbol_def":  {"symbol_def_by_name", "symbol_def_pkey"},
-		"symbol_file": {"symbol_file_pkey", "symbol_file_words"},
-		"code_file":   {"code_file_pkey", "code_file_trgm"},
+		"symbol_file": {"symbol_file_pkey"}, // con RLS el de palabras no sirve (20261251000100)
+		"code_file":   {"code_file_pkey"},   // ni el de trigramas (20261251000008)
 	} {
 		var got []string
 		if err := pool.QueryRow(context.Background(),

@@ -1,6 +1,6 @@
 package api
 
-// «Todo hecho»: cierra de una vez los avisos abiertos de quien llama, con la regla de «Para mirar» (internal/notify.DoneAll): lo
+// «Todo hecho»: cierra de una vez los avisos abiertos de quien llama, con la regla de «Avisos» (internal/notify.DoneAll): lo
 // guardado, lo pospuesto y los resúmenes se quedan. Un token solo cierra lo que ese mismo token puede leer.
 
 import (
@@ -16,7 +16,7 @@ import (
 
 type allDoneIn struct {
 	Project string `json:"project,omitempty"` // organización/proyecto: solo lo de ese
-	Type    string `json:"type,omitempty"`    // solo lo de ese tipo (los de «Para mirar»)
+	Type    string `json:"type,omitempty"`    // solo lo de ese tipo (los de «Avisos»)
 	DryRun  bool   `json:"dry_run,omitempty"` // solo cuenta cuántos cerraría, sin cerrar ninguno
 }
 

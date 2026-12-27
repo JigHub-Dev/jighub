@@ -2,15 +2,15 @@ package issues
 
 import (
 	"context"
-	"errors"
 	"strings"
 	"time"
 
 	"github.com/google/uuid"
 
 	"jighub/internal/conv"
-	"jighub/internal/espera"
+	"jighub/internal/idioma"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // Pausar el reparto de la cola de un proyecto (docs/diseno/COLA-DE-AGENTES.md, «Pausar el reparto»): nadie toma más, y quien ya
@@ -19,10 +19,7 @@ import (
 
 const queuePauseMax = 200
 
-// queuePausedWaiting es lo que dice de cada issue libre una cola con el reparto pausado; la espera lo reconoce por cómo empieza.
-const queuePausedWaiting = espera.RepartoPausado + ": lo reanuda una persona"
-
-var ErrQueuePauseReason = errors.New("el motivo de la pausa cabe en 200 caracteres")
+var ErrQueuePauseReason = idioma.NuevoError(textos.IssuesEPausaMotivo)
 
 // QueuePause es la pausa del reparto; el valor cero es que se reparte.
 type QueuePause struct {

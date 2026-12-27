@@ -32,13 +32,13 @@ No todos los formatos dicen qué dependencias son directas ni cuáles son de des
 
 ## Avisos
 
-jighub compara cada versión con la base de fallos OSV. Descarga la base entera y compara aquí: los nombres de tus paquetes no salen de la instalación. Cada aviso trae la gravedad, desde qué `@N` jighub vio esa versión con el fallo, a qué versión subir y en qué archivo está. «Subir a» es la mayor de las versiones que arreglan los avisos abiertos de ese paquete; si alguno no tiene arreglo publicado, lo dice.
+jighub compara cada versión con la base de fallos OSV. Descarga entera la de cada ecosistema que usa algún proyecto (npm, Go, PyPI…) y compara aquí: los nombres de tus paquetes no salen de la instalación. Cada aviso trae la gravedad, desde qué `@N` jighub vio esa versión con el fallo, a qué versión subir y en qué archivo está. «Subir a» es la mayor de las versiones que arreglan los avisos abiertos de ese paquete; si alguno no tiene arreglo publicado, lo dice.
 
 Los avisos los ven quienes pueden entrar cambios en el proyecto. No los ve quien solo lee, ni los visitantes de un proyecto público. Cuando aparece un aviso crítico o alto, quien mantiene el proyecto recibe una notificación.
 
 Para arreglar uno, sube la versión y entra el cambio: el aviso se cierra solo. Si no hay que arreglarlo, quien mantiene puede **descartarlo** escribiendo el motivo. Queda en la lista de descartados, con quién lo hizo, y en la auditoría; se puede reabrir.
 
-Si la página dice que no hay base de fallos, que no salgan avisos no significa nada. Pasa antes de la primera descarga y cuando la instalación tiene `JIGHUB_OSV=off`.
+Si la página dice que un ecosistema aún no se ha revisado, que no salgan avisos de sus paquetes no significa nada. Pasa los primeros minutos después de que un proyecto lo estrene, mientras llega su base, y cuando la instalación tiene `JIGHUB_OSV=off`. La base de un ecosistema que ningún proyecto usa se quita a los siete días.
 
 ## Al revisar un cambio
 

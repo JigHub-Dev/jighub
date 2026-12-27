@@ -1,6 +1,7 @@
 package vtrabajo
 
 import (
+	"jighub/internal/textos"
 	"jighub/internal/web/ui"
 	"jighub/internal/web/vistas/vbase"
 )
@@ -10,19 +11,19 @@ templ WikiChangesView(vm WikiChangesVM) {
 		<div class="pagina pagina-estrecha">
 			<header class="pagina-cab">
 				<div>
-					<h1>Cambios recientes</h1>
-					<p>Los últimos guardados de toda la wiki, del más nuevo al más viejo.</p>
+					<h1>{ textos.IssuesDWikiRecientes.T(ctx) }</h1>
+					<p>{ textos.IssuesDWikiUltimos.T(ctx) }</p>
 					@vbase.ScreenHelp("wiki-cambios")
 				</div>
 				<div class="pagina-acciones">
 					if vm.Feed != "" {
 						@ui.LinkButton(ui.ButtonProps{Variant: "fantasma", Label: "Feed", Href: vm.Feed, Icon: "link", Attrs: templ.Attributes{"hx-boost": "false"}})
 					}
-					@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Volver a la wiki", Href: vm.Base, Icon: "arrow-left"})
+					@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: textos.IssuesDWikiVolverWiki.T(ctx), Href: vm.Base, Icon: "arrow-left"})
 				</div>
 			</header>
 			if len(vm.Changes) == 0 {
-				<p class="mut">Todavía no hay cambios.</p>
+				<p class="mut">{ textos.IssuesDWikiSinCambios.T(ctx) }</p>
 			} else {
 				<ul class="filas" role="list">
 					for _, c := range vm.Changes {
@@ -37,9 +38,9 @@ templ WikiChangesView(vm WikiChangesVM) {
 											<span>{ c.Note }</span>
 										}
 										if c.Prev > 0 {
-											<a href={ templ.SafeURL(wikiCompareHref(vm.Base, c.Slug, c.Prev, c.Rev)) }>Ver qué cambió<span class="sr">{ " en " + c.Title }</span></a>
+											<a href={ templ.SafeURL(wikiCompareHref(vm.Base, c.Slug, c.Prev, c.Rev)) }>{ textos.IssuesDWikiVerCambio.T(ctx) }<span class="sr">{ textos.IssuesDWikiEnPagina.T(ctx, c.Title) }</span></a>
 										} else {
-											<span class="mut">Página nueva</span>
+											<span class="mut">{ textos.IssuesDWikiPaginaNueva.T(ctx) }</span>
 										}
 									</div>
 								</div>

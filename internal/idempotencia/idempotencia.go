@@ -40,7 +40,7 @@ const (
 )
 
 // ErrFull: la cuenta ya tiene demasiados envíos en curso.
-var ErrFull = errors.New("idempotencia: demasiados envíos en curso")
+var ErrFull = errors.New("idempotencia: demasiados envíos en curso") // idioma: no: interno
 
 // Store son las claves guardadas. Master es la clave maestra de la instalación (secretbox).
 type Store struct {

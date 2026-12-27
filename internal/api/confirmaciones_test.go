@@ -11,7 +11,9 @@ func TestWithSetConservaLosDetalles(t *testing.T) {
 		want    string
 	}{
 		{nil, `{"set":{"source.confirm_private":true}}`},
-		{boardLosesOut{Values: 3}, `{"set":{"source.confirm_private":true},"values":3}`},
+		{struct {
+			Values int `json:"values"`
+		}{3}, `{"set":{"source.confirm_private":true},"values":3}`},
 	} {
 		b, err := json.Marshal(withSet(x.details, "source.confirm_private", true))
 		if err != nil || string(b) != x.want {

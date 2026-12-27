@@ -12,12 +12,13 @@ import (
 
 	"jighub/internal/conv"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // Convertir un issue en discusión y cambiar la categoría de una discusión (docs/COMUNIDAD-WEB.md). Que quien lo pide mantiene
 // el proyecto lo comprueba la web.
 
-var errSourceIssueChanged = userError("el issue cambió mientras se convertía: revísalo y vuelve a intentarlo")
+var errSourceIssueChanged = userError{textos.ComunidadDominioIssueCambio}
 
 // IssueSource es lo de un issue de lo que sale la discusión. De una descripción oculta o borrada el texto no sale: lo oculto no
 // se copia a otro sitio, tampoco quien modera. La descripción queda bloqueada hasta que acabe la transacción de q.
@@ -54,11 +55,11 @@ func (s *Service) IssueSource(ctx context.Context, q store.Querier, projectID uu
 func movableTo(cat store.DiscussionCategory, poll, authorMaintains bool) error {
 	switch {
 	case cat.Archived:
-		return userError("esa categoría está archivada: elige otra")
+		return userError{textos.ComunidadDominioCategoriaArchivadaOtra}
 	case RequiresPoll(cat) && !poll:
-		return userError("«" + cat.Name + "» solo lleva discusiones con opciones para votar: elige otra categoría")
+		return userData(func(ctx context.Context) string { return textos.ComunidadDominioSoloVotaciones.T(ctx, cat.Name) })
 	case cat.Kind == CatAnnouncement && !authorMaintains:
-		return userError("los anuncios los abre quien mantiene el proyecto: elige otra categoría")
+		return userError{textos.ComunidadDominioAnunciosElegirOtra}
 	}
 	return nil
 }
@@ -82,10 +83,10 @@ type FromIssue struct {
 func (s *Service) OpenFromIssue(ctx context.Context, q *store.Queries, in FromIssue) (store.Discussion, error) {
 	var none store.Discussion
 	if !in.Project.DiscussionsOn {
-		return none, userError("este proyecto tiene las discusiones apagadas")
+		return none, userError{textos.ComunidadDominioDiscusionesApagadas}
 	}
 	if in.Project.DiscussionsReadOnly {
-		return none, userError("las discusiones de este proyecto están en solo lectura")
+		return none, userError{textos.ComunidadDominioDiscusionesSoloLectura}
 	}
 	now, err := s.IssueSource(ctx, q, in.Project.ID, in.Number)
 	if err != nil {
@@ -96,16 +97,16 @@ func (s *Service) OpenFromIssue(ctx context.Context, q *store.Queries, in FromIs
 	}
 	title := strings.TrimSpace(now.Title)
 	if n := utf8.RuneCountInString(title); n < 3 || n > 200 {
-		return none, userError("el título de una discusión lleva entre 3 y 200 caracteres: cambia el del issue antes de convertirlo")
+		return none, userError{textos.ComunidadDominioTituloIssueConvertir}
 	}
 	cat, err := q.GetDiscussionCategory(ctx, store.GetDiscussionCategoryParams{ProjectID: in.Project.ID, Slug: in.Category})
 	if errors.Is(err, pgx.ErrNoRows) {
-		return none, userError("elige una categoría para la discusión")
+		return none, userError{textos.ComunidadDominioElegirCategoria}
 	} else if err != nil {
 		return none, err
 	}
 	if cat.Kind == CatAnnouncement {
-		return none, userError("un issue no se convierte en anuncio: elige otra categoría")
+		return none, userError{textos.ComunidadDominioIssueNoEsAnuncio}
 	}
 	if err := movableTo(cat, false, true); err != nil {
 		return none, err
@@ -115,10 +116,10 @@ func (s *Service) OpenFromIssue(ctx context.Context, q *store.Queries, in FromIs
 	prev, err := q.DiscussionFromIssue(ctx, store.DiscussionFromIssueParams{ProjectID: in.Project.ID, Issue: in.Number})
 	if err == nil && prev.FromIssueUndone {
 		if prev.Hidden {
-			return none, userError("la discusión de la conversión anterior está oculta: no se puede volver a convertir")
+			return none, userError{textos.ComunidadDominioConversionOculta}
 		}
 		if prev.AnswerCommentID != nil && cat.Kind != CatQuestion {
-			return none, userError("la discusión anterior tiene una respuesta marcada: elige una categoría de preguntas")
+			return none, userError{textos.ComunidadDominioConversionMarcada}
 		}
 		if err := q.RedoDiscussionFromIssue(ctx, store.RedoDiscussionFromIssueParams{ID: prev.ID, CategoryID: cat.ID, Locked: in.Locked}); err != nil {
 			return none, err
@@ -188,18 +189,18 @@ func (s *Service) ChangeCategory(ctx context.Context, projectID uuid.UUID, numbe
 		}
 		to, err = q.GetDiscussionCategory(ctx, store.GetDiscussionCategoryParams{ProjectID: projectID, Slug: slug})
 		if errors.Is(err, pgx.ErrNoRows) {
-			return userError("esa categoría no existe")
+			return userError{textos.ComunidadDominioCategoriaNoExiste}
 		} else if err != nil {
 			return err
 		}
 		if to.ID == from.ID {
-			return userError("la discusión ya está en esa categoría")
+			return userError{textos.ComunidadDominioYaEnCategoria}
 		}
 		if err := movableTo(to, d.Poll, authorMaintains); err != nil {
 			return err
 		}
 		if d.AnswerCommentID != nil && to.Kind != CatQuestion {
-			return userError("tiene una respuesta marcada: quita la marca antes de sacarla de las preguntas")
+			return userError{textos.ComunidadDominioSacarDePreguntas}
 		}
 		return q.SetDiscussionCategory(ctx, store.SetDiscussionCategoryParams{ID: d.ID, CategoryID: to.ID})
 	})

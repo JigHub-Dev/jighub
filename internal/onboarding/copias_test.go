@@ -44,9 +44,9 @@ func (j *jigBorra) ProjectDelete(ctx context.Context, _, _, _ string) (jigd.Dele
 // espacioFijo es un espacio donde todo cabe.
 type espacioFijo struct{}
 
-func (espacioFijo) CheckRoom(context.Context, uuid.UUID, int64) error           { return nil }
-func (espacioFijo) ProjectAdded(context.Context, store.Project)                 {}
-func (espacioFijo) Explain(context.Context, uuid.UUID, uuid.UUID, int64) string { return "" }
+func (espacioFijo) CheckRoom(context.Context, uuid.UUID, int64) error             { return nil }
+func (espacioFijo) ProjectAdded(context.Context, store.Project)                   {}
+func (espacioFijo) ExplainIn(context.Context, uuid.UUID, uuid.UUID, int64) string { return "" }
 
 // anotador apunta lo que el borrado le pide al espacio.
 type anotador struct {

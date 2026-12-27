@@ -15,15 +15,17 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"jighub/internal/authz"
+	"jighub/internal/idioma"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // ErrAgentSight: el agente pide crear o redirigir un webhook de organización que recibiría lo que no puede ver. No nombra los
 // proyectos: decir cuáles son ya sería enseñarlos.
-var ErrAgentSight = errors.New("este webhook de organización recibiría lo de algún proyecto que este agente no puede ver: dale acceso a todos los proyectos de la organización o pídele a una persona dueña que lo haga")
+var ErrAgentSight = idioma.NuevoError(textos.EnjambreAgentesWebhookAgente)
 
 // errAgentBlind es lo que queda en el historial de una entrega que esperaba cuando el agente dejó de ver su proyecto.
-const errAgentBlind = "no se envía: el webhook lo creó o cambió un agente que no puede ver este proyecto"
+const errAgentBlind = "no se envía: el webhook lo creó o cambió un agente que no puede ver este proyecto" // idioma: no
 
 // actingAgent es el agente que hace la petición; uuid.Nil si es una persona o el propio jighub.
 func actingAgent(ctx context.Context) uuid.UUID {

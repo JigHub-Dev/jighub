@@ -18,8 +18,10 @@ import (
 	"jighub/internal/db"
 	"jighub/internal/deps/lockfile"
 	"jighub/internal/deps/osv"
+	"jighub/internal/idioma"
 	"jighub/internal/jigd"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // found es un archivo de bloqueo vigente en el índice de rutas.
@@ -77,7 +79,7 @@ func (s *Service) Compute(ctx context.Context, p store.Project) error {
 		return err
 	}
 	if err := s.save(ctx, p, upTo, omitted, all, reads); err != nil {
-		return fmt.Errorf("dependencias de %s: %w", p.Slug, err)
+		return fmt.Errorf("dependencias de %s: %w", p.Slug, err) // idioma: no
 	}
 	return s.Notice(ctx, p)
 }
@@ -193,22 +195,22 @@ func (s *Service) readOne(ctx context.Context, p store.Project, f found, budget,
 	var big *jigd.ContentTooLarge
 	switch {
 	case errors.As(err, &big):
-		r.file.Error = "El archivo pasa de 20 MiB."
+		r.file.Error = textos.CodigoAnalisisArchivoGrande.En(idioma.ES)
 		return r, true, nil
 	case jigd.IsNotFound(err):
 		return r, false, nil
 	case jigd.IsUnsupportedFile(err):
-		r.file.Error = "No se puede leer: es un enlace simbólico o no es texto."
+		r.file.Error = textos.CodigoAnalisisArchivoEnlace.En(idioma.ES)
 		return r, true, nil
 	case err != nil:
-		return r, false, fmt.Errorf("dependencias de %s: %s en @%d: %w", p.Slug, f.path, f.tx, err)
+		return r, false, fmt.Errorf("dependencias de %s: %s en @%d: %w", p.Slug, f.path, f.tx, err) // idioma: no
 	}
 	parsed, err := lockfile.Parse(ctx, f.path, data)
 	if err != nil {
 		if ctx.Err() != nil {
 			return r, false, ctx.Err()
 		}
-		r.file.Error = clip("No se pudo leer: "+err.Error(), 200)
+		r.file.Error = clip(textos.CodigoAnalisisNoSeLeyo.En(idioma.ES)+err.Error(), 200)
 		return r, true, nil
 	}
 	since, err := s.Q.ListDepsSince(ctx, store.ListDepsSinceParams{ProjectID: p.ID, Path: f.path})
@@ -363,7 +365,19 @@ func (s *Service) save(ctx context.Context, p store.Project, upTo int64, omitted
 		ProjectID: p.ID}); err != nil {
 		return err
 	}
-	return tx.Commit(ctx)
+	if err := tx.Commit(ctx); err != nil {
+		return err
+	}
+	if s.Want != nil { // un ecosistema recién adoptado no espera a la pasada
+		missing, err := s.Unchecked(ctx, []uuid.UUID{p.ID})
+		if err != nil {
+			return err
+		}
+		if len(missing[p.ID]) > 0 {
+			s.Want(ctx, missing[p.ID])
+		}
+	}
+	return nil
 }
 
 func sameMs(a, b *int64) bool {

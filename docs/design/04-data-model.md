@@ -10,10 +10,11 @@ Related: [02-architecture](02-architecture.md) (processes), [05-engine](05-engin
 |---|---|
 | Trunks, the changes `@N`, file contents, diffs, per-line authorship, verification runs, protected zones and their approvals | The engine (`jigd`, or `jighubd`) |
 | People, organizations, teams, roles, sessions, tokens | PostgreSQL |
-| Proposals, issues, conversations, wiki, boards, notifications, webhooks, audit log, quotas and billing records | PostgreSQL |
+| Proposals, issues, conversations, wiki, notifications, webhooks, audit log, quotas and billing records | PostgreSQL |
+| Files an agent leaves on a request, with their versions | PostgreSQL |
 | Indexes and caches derived from engine data | PostgreSQL, rebuilt from the engine |
 | Background job queue (River) | PostgreSQL, same database |
-| Release files, package files, run outputs, the instance key if it is not given by configuration | The data folder on disk (`JIGHUB_DATA_DIR`) |
+| Release files, package files and container layers, run outputs, the instance key if it is not given by configuration | The data folder on disk (`JIGHUB_DATA_DIR`) |
 
 jig terms (trunk, `@N`, land, protected zone) are defined in [jig's design documents](https://jighub.dev/jighub-dev/Jig).
 
@@ -34,12 +35,32 @@ These tables copy or compute what the engine already knows, so that pages do not
 - `blame_cache` and `change_authorship`: authorship.
 - `land_diary_cursor`: how far the engine's diary of each project has been read.
 
+Where the application role is subject to row level security, PostgreSQL cannot use the trigram index of `code_file` or
+the word index of `symbol_file`, so migrations drop them there: they would only be written. Results are the same.
+
 A proposal is the opposite case. The change of someone who cannot land is jighub data (`proposals`, `proposal_revisions`, `proposal_changes`), even when it also has a short trunk in jig.
+
+### Requests, what waits and containers
+
+A request is an issue with its sub-issues, or what landed from one conversation. It has no table of its own: it is read
+from the issues and the trunk index, and rows point at it by issue number or by `@N`.
+
+| Tables | What they hold |
+|---|---|
+| `change_seen` | The `@N` a person marked as seen along with a request. It is not a review |
+| `request_undos`, `request_undo_steps` | An undo of a whole request: which changes, which revert each one got, and where it stopped. The trunk is the truth of what is undone |
+| `request_files`, `request_file_versions` | What an agent left on a request: texts, tables, screenshots and files. The contents are in the rows |
+| `waiting_snoozes` | What a person left for later in the list of what waits for them. The list is computed; this belongs to the account |
+| `package_blobs`, `package_pending_blobs`, `package_manifest_uses`, `package_fixed_tags` | Container images: which repository has each layer and which manifest uses it. A layer is one file on disk per content |
+
+`users.language` is the language a person chose; empty means the browser decides.
 
 ## Access to PostgreSQL
 
 - Driver: pgx v5. Queries: SQL files in `internal/store/queries/`, turned into Go by sqlc (`sqlc.yaml`). The generated code is not versioned; see [07-web](07-web.md), "Generation".
-- Pool: `db.Connect` for a single organization, `db.ConnectCloud` for several (`internal/db/db.go`). Size: `JIGHUB_DB_MAX_CONNS`, or `pool_max_conns` in the URL, which wins.
+- Pool: `db.Connect` for a single organization, `db.ConnectCloud` for several (`internal/db/db.go`). Size: `JIGHUB_DB_MAX_CONNS`, or `pool_max_conns` in the URL, which wins. The server keeps 6 connections open and closes the others after 90 idle seconds. River has its own small pool (`db.ForQueue`, 4 more): its queues all ask at the same instant, and each open connection keeps catalog and prepared statements in PostgreSQL.
+- Within a web request that only reads, a session or permission query is asked once (`db.Once`, `internal/recuerdo`).
+- Identifiers (`uuid`) travel in binary in both directions (`internal/db/uuid.go`).
 - Transactions travel in the request context (`internal/db/tx.go`): `WithTx`, `TxFrom`, `Begin` (a savepoint if there is already a transaction) and `Joined`, a pool wrapper that joins the context's transaction.
 - Jobs that must commit with their data are inserted in the same transaction (outbox style, for example `WebhookQueue.Enqueue` in `internal/jobs/webhooks.go`).
 
@@ -141,6 +162,9 @@ Each finding needs a written justification above the statement:
 ```
 
 An unjustified finding in a new migration makes a test fail.
+
+A migration that removes a feature first checks that its tables are empty. If they hold rows, it stops and changes
+nothing, so the data can be saved and deleted with the previous version.
 
 ### How to add one
 

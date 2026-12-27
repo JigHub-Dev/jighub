@@ -5,6 +5,7 @@ import (
 
 	"jighub/internal/authz"
 	"jighub/internal/campoerr"
+	"jighub/internal/textos"
 )
 
 // MemberFilter acota la lista de miembros de una organización: texto en el nombre de usuario o en el nombre, rol y tipo de
@@ -17,10 +18,10 @@ func (f MemberFilter) Active() bool { return f != MemberFilter{} }
 // Valid rechaza un rol o un tipo que no existen: callar y devolver una lista vacía haría creer que no hay nadie.
 func (f MemberFilter) Valid() error {
 	if f.Role != "" && !authz.Role(f.Role).Valid() {
-		return atField(invalid("El rol es reader, contributor, maintainer u owner."), badAnyRole)
+		return atField(errFijo(KindInvalid, textos.OrgDFilterRole), badAnyRole)
 	}
 	if f.Kind != "" && f.Kind != "person" && f.Kind != "agent" {
-		return atField(invalid("El tipo es person o agent."), campoerr.Dato{Field: "kind", Allowed: []string{"person", "agent"}})
+		return atField(errFijo(KindInvalid, textos.OrgDFilterKind), campoerr.Dato{Field: "kind", Allowed: []string{"person", "agent"}})
 	}
 	return nil
 }

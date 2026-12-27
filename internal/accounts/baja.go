@@ -10,10 +10,12 @@ import (
 
 	"jighub/internal/audit"
 	"jighub/internal/candado"
+	"jighub/internal/idioma"
 	"jighub/internal/miembros"
 	"jighub/internal/purgados"
 	"jighub/internal/rls"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // Borrar la propia cuenta (docs/CUENTAS-Y-PERMISOS.md, «Tus datos y borrar la cuenta»). La fila de la cuenta se queda sin datos
@@ -21,12 +23,20 @@ import (
 // para entrar o actuar se borra o se revoca.
 
 // DeletedHandlePrefix empieza el nombre que queda en una cuenta borrada. Nadie puede elegir uno así.
-const DeletedHandlePrefix = "cuenta-borrada"
+const DeletedHandlePrefix = "cuenta-borrada" // idioma: no, es un nombre de cuenta
 
-const closingDisabled = "Esta cuenta está desactivada: no se puede borrar."
+var closingDisabled = textos.OrgBErrDesactivadaNoBorrar
 
-// ClosingBlocker es algo que la persona tiene que resolver antes. Href vacío: no hay pantalla a la que ir.
-type ClosingBlocker struct{ Msg, Href, Label string }
+// ClosingBlocker es algo que la persona tiene que resolver antes. Href vacío: no hay pantalla a la que ir. Msg y Label van en
+// el idioma de quien pidió el plan.
+type ClosingBlocker struct {
+	Msg, Href, Label string
+	say              func(context.Context) string // Msg en el idioma de ctx
+}
+
+func closingBlocker(ctx context.Context, href, label string, say func(context.Context) string) ClosingBlocker {
+	return ClosingBlocker{Msg: say(ctx), Href: href, Label: label, say: say}
+}
 
 // ClosingProject es un proyecto que desaparece con la cuenta.
 type ClosingProject struct {
@@ -81,7 +91,7 @@ type closing struct {
 }
 
 func crossOrg(ctx context.Context) context.Context {
-	return rls.Maintenance(ctx, "borrar una cuenta toca todas las organizaciones donde estuvo; cada consulta filtra por sus ids")
+	return rls.Maintenance(ctx, "borrar una cuenta toca todas las organizaciones donde estuvo; cada consulta filtra por sus ids") // idioma: no
 }
 
 func (s *Service) closingOf(ctx context.Context, q *store.Queries, id uuid.UUID) (closing, error) {
@@ -119,7 +129,8 @@ func (s *Service) blockers(ctx context.Context, q *store.Queries, cl closing, in
 	if cl.user.IsInstanceAdmin {
 		err := lastAdminGuard(ctx, q, cl.user.ID, "borrar")
 		if KindOf(err) == KindConflict {
-			out = append(out, ClosingBlocker{Msg: err.Error(), Href: "/admin/cuentas", Label: "Cuentas de la instalación"})
+			guard := err
+			out = append(out, closingBlocker(ctx, "/admin/cuentas", textos.OrgBCuentasInstalacion.T(ctx), func(ctx context.Context) string { return idioma.Mensaje(ctx, guard) }))
 		} else if err != nil {
 			return nil, err
 		}
@@ -132,16 +143,16 @@ func (s *Service) blockers(ctx context.Context, q *store.Queries, cl closing, in
 		members := "/orgs/" + o.Slug + "/miembros"
 		switch {
 		case others > 0:
-			out = append(out, ClosingBlocker{Msg: "Eres la única dueña de " + o.Slug + " y hay más personas en ella: propón a otra como dueña y espera a que lo acepte.", Href: members, Label: "Miembros de " + o.Slug})
+			out = append(out, closingBlocker(ctx, members, textos.OrgBMiembrosDe.T(ctx, o.Slug), func(ctx context.Context) string { return textos.OrgBUnicaDuena.T(ctx, o.Slug) }))
 		case o.ID == instanceOrg:
-			out = append(out, ClosingBlocker{Msg: o.Slug + " es la organización de esta instalación: propón a otra persona como dueña y espera a que lo acepte.", Href: members, Label: "Miembros de " + o.Slug})
+			out = append(out, closingBlocker(ctx, members, textos.OrgBMiembrosDe.T(ctx, o.Slug), func(ctx context.Context) string { return textos.OrgBOrgDeInstalacion.T(ctx, o.Slug) }))
 		}
 		paid, err := q.BajaPlanDePago(ctx, o.ID)
 		if err != nil {
 			return nil, err
 		}
 		if paid {
-			out = append(out, ClosingBlocker{Msg: o.Slug + " tiene un plan de pago activo: cancélalo antes.", Href: "/orgs/" + o.Slug + "/facturacion", Label: "Facturación de " + o.Slug})
+			out = append(out, closingBlocker(ctx, "/orgs/"+o.Slug+"/facturacion", textos.OrgBFacturacionDe.T(ctx, o.Slug), func(ctx context.Context) string { return textos.OrgBPlanDePago.T(ctx, o.Slug) }))
 		}
 	}
 	waiting, err := q.BajaPropuestasEsperando(ctx, store.BajaPropuestasEsperandoParams{Ids: cl.ids, Orgs: cl.orgIDs})
@@ -149,14 +160,14 @@ func (s *Service) blockers(ctx context.Context, q *store.Queries, cl closing, in
 		return nil, err
 	}
 	if waiting > 0 {
-		out = append(out, ClosingBlocker{Msg: "Hay una propuesta tuya, o con algo que subiste, esperando la aprobación de jig: espera a que se resuelva."})
+		out = append(out, closingBlocker(ctx, "", "", textos.OrgBPropuestaEsperando.T))
 	}
 	busy, err := q.BajaImportacionesEnMarcha(ctx, store.BajaImportacionesEnMarchaParams{UserID: cl.user.ID, Orgs: cl.orgIDs})
 	if err != nil {
 		return nil, err
 	}
 	if busy > 0 {
-		out = append(out, ClosingBlocker{Msg: "Hay una importación o una migración tuya sin terminar: espera a que acabe o cancélala."})
+		out = append(out, closingBlocker(ctx, "", "", textos.OrgBImportacionSinTerminar.T))
 	}
 	return out, nil
 }
@@ -223,14 +234,14 @@ func (s *Service) CloseAccount(ctx context.Context, c Caller, in ClosingInput) (
 		return done, err
 	}
 	if len(plan.Blockers) > 0 {
-		return done, conflict("%s", plan.Blockers[0].Msg)
+		return done, errVisto(KindConflict, plan.Blockers[0].say)
 	}
 	if typed := strings.TrimPrefix(strings.ToLower(strings.TrimSpace(in.Typed)), "@"); typed != plan.Handle {
-		return done, invalid("Para borrar la cuenta escribe tu nombre de usuario: %s.", plan.Handle)
+		return done, errCon1(KindInvalid, textos.OrgBErrEscribeUsuario, plan.Handle)
 	}
 	for _, p := range plan.Projects {
 		if !in.Delete[p.Project.ID] {
-			return done, invalid("Marca %s para borrarlo, o dale otra dueña a su organización para que siga.", p.Name)
+			return done, errCon1(KindInvalid, textos.OrgBErrMarcaProyecto, p.Name)
 		}
 	}
 	if in.CheckProject != nil {
@@ -251,13 +262,13 @@ func (s *Service) CloseAccount(ctx context.Context, c Caller, in ClosingInput) (
 	}
 	for _, p := range plan.Projects {
 		if in.DeleteProject == nil {
-			return done, conflict("Esta instalación no puede borrar proyectos ahora mismo.")
+			return done, errFijo(KindConflict, textos.OrgBErrNoBorrarProyectos)
 		}
 		// Borrar proyectos tarda: si entretanto la desactivan o la suspenden, no se borra ni uno más.
 		if ok, err := Active(ctx, s.q, c.Actor.ID); err != nil {
 			return done, err
 		} else if !ok {
-			return done, conflict(closingDisabled)
+			return done, errFijo(KindConflict, closingDisabled)
 		}
 		had, err := s.q.BajaImagenesQueTiene(crossOrg(ctx), ids)
 		if err != nil {
@@ -296,11 +307,11 @@ func (s *Service) CloseAccount(ctx context.Context, c Caller, in ClosingInput) (
 			return err
 		}
 		if locked.DeletedAt.Valid {
-			return conflict("Esta cuenta ya está borrada.")
+			return errFijo(KindConflict, textos.OrgBErrYaBorrada)
 		}
 		// Desactivada o suspendida mientras se borraban los proyectos: anonimizarla liberaría su correo y sus entradas.
 		if locked.DisabledAt.Valid {
-			return conflict(closingDisabled)
+			return errFijo(KindConflict, closingDisabled)
 		}
 		cl, err := s.closingOf(all, q, c.Actor.ID)
 		if err != nil {
@@ -318,13 +329,13 @@ func (s *Service) CloseAccount(ctx context.Context, c Caller, in ClosingInput) (
 				return err
 			}
 			if !free {
-				return conflict("Una propuesta tuya se está uniendo o actualizando: vuelve a intentarlo en un momento.")
+				return errFijo(KindConflict, textos.OrgBErrPropuestaUniendo)
 			}
 		}
 		if b, err := s.blockers(all, q, cl, in.InstanceOrg); err != nil {
 			return err
 		} else if len(b) > 0 {
-			return conflict("%s", b[0].Msg)
+			return errVisto(KindConflict, b[0].say)
 		}
 		// Solo se vacía lo que la pantalla enseñó: si otra dueña se fue entretanto, se vuelve a revisar.
 		shown := map[uuid.UUID]bool{}
@@ -334,13 +345,13 @@ func (s *Service) CloseAccount(ctx context.Context, c Caller, in ClosingInput) (
 		closed := map[uuid.UUID]bool{}
 		for _, o := range cl.orgs {
 			if !shown[o.ID] {
-				return conflict("Ahora eres la única dueña de %s: vuelve a revisar lo que se borra.", o.Slug)
+				return errCon1(KindConflict, textos.OrgBErrAhoraUnica, o.Slug)
 			}
 			closed[o.ID] = true
 			if left, err := q.ListProjects(all, o.ID); err != nil {
 				return err
 			} else if len(left) > 0 {
-				return conflict("%s tiene un proyecto nuevo: vuelve a revisar lo que se borra.", o.Slug)
+				return errCon1(KindConflict, textos.OrgBErrProyectoNuevo, o.Slug)
 			}
 		}
 		// Lo del directorio, antes de que se borre su ficha y su correo.
@@ -354,7 +365,7 @@ func (s *Service) CloseAccount(ctx context.Context, c Caller, in ClosingInput) (
 			return err
 		}
 		// El corte común a salir, ser desactivada y borrar la cuenta (cortar.go); después, lo que solo pasa al borrarla.
-		cut, err := RevokeAccess(all, q, Cut{User: c.Actor.ID, By: &c.Actor.ID, Reason: "cuenta borrada"})
+		cut, err := RevokeAccess(all, q, Cut{User: c.Actor.ID, By: &c.Actor.ID, Reason: "cuenta borrada"}) // idioma: no, se guarda
 		if err != nil {
 			return err
 		}
@@ -432,7 +443,7 @@ func (s *Service) CloseAccount(ctx context.Context, c Caller, in ClosingInput) (
 			}
 			org := m.ID
 			if err := audit.Write(all, q, audit.Event{OrgID: &org, Action: audit.MemberRemoved, ResourceKind: "user", ResourceID: done.Handle, IP: c.IP,
-				Detail: map[string]any{"rol": m.Role, "motivo": "cuenta borrada"}}.By(actor)); err != nil {
+				Detail: map[string]any{"rol": m.Role, "motivo": "cuenta borrada"}}.By(actor)); err != nil { // idioma: no, auditoría
 				return err
 			}
 		}
@@ -450,7 +461,7 @@ func (s *Service) CloseAccount(ctx context.Context, c Caller, in ClosingInput) (
 		return s.Purged.Record(all, q, gone...) // lo último antes de confirmar
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
-		return done, notFound("La cuenta no existe.")
+		return done, errFijo(KindNotFound, textos.OrgBErrCuentaNoExiste)
 	}
 	return done, err
 }

@@ -149,3 +149,44 @@ func TestParseQuery(t *testing.T) {
 		t.Fatal(q.String())
 	}
 }
+
+// El juego de una organización que se quedó a medias (la marca puesta y solo las primeras) se completa al usarlo; el que
+// alguien borró después no vuelve.
+func TestJuegoAMediasSeCompleta(t *testing.T) {
+	pool := dbtest.Pool(t)
+	ctx := context.Background()
+	q := store.New(pool)
+	ls := labels.New(q, conv.New(pool, q))
+	org, err := q.UpsertOrg(ctx, store.UpsertOrgParams{Slug: "equipo", Name: "Equipo"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	exec := func(sql string, args ...any) {
+		t.Helper()
+		if _, err := pool.Exec(ctx, sql, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cuantas := func() (n int) {
+		t.Helper()
+		if err := ls.SeedOrg(ctx, org.ID); err != nil {
+			t.Fatal(err)
+		}
+		if err := pool.QueryRow(ctx, `SELECT count(*) FROM labels WHERE org_id = $1 AND project_id IS NULL`, org.ID).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	todas := cuantas()
+	exec(`DELETE FROM labels WHERE org_id = $1 AND name <> $2`, org.ID, labels.Default[0].Name)
+	// Una siembra cortada escribía la marca antes que las etiquetas, no en la misma sentencia.
+	exec(`UPDATE labels_seeded SET seeded_at = seeded_at - interval '1 second' WHERE org_id = $1`, org.ID)
+	if n := cuantas(); n != todas {
+		t.Fatalf("a medias: %d de %d", n, todas)
+	}
+	// Completado una vez: borrarlas después se respeta.
+	exec(`DELETE FROM labels WHERE org_id = $1 AND name <> $2`, org.ID, labels.Default[0].Name)
+	if n := cuantas(); n != 1 {
+		t.Fatalf("lo borrado a propósito volvió: %d", n)
+	}
+}

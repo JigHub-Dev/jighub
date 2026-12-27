@@ -40,6 +40,7 @@ for a; do cuenta=$a; done
 f="$d/entradas/$cuenta"
 estado=$(cat "$d/estado")
 if [ "$estado" = sin-bus ]; then echo "secret-tool: Cannot autolaunch D-Bus without X11" >&2; exit 1; fi
+echo "$1" >>"$d/llamadas"
 case "$1" in
 store) [ "$estado" = abierto ] || exit 1; cat >"$f" ;;
 lookup) [ "$estado" = abierto ] && [ -f "$f" ] || exit 1; cat "$f" ;;
@@ -92,6 +93,28 @@ func (l *llaveroFalso) correr(codigo int, dice string, args ...string) {
 	code, out, errs := correrEn("", l.fuera, args...)
 	if code != codigo || !strings.Contains(out+errs, dice) {
 		l.t.Errorf("%v: salida %d, se esperaba %d y «%s»\n%s%s", args, code, codigo, dice, out, errs)
+	}
+}
+
+// Cada lectura del llavero lanza un programa: una orden lee la sesión una vez, no una por petición.
+func TestUnaOrdenLeeElLlaveroUnaVez(t *testing.T) {
+	l, a := nuevoLlaveroFalso(t), nuevoEspia(t, "a")
+	l.entrar(a, a.token)
+	antes := Version
+	Version = "1.0.0" // con una versión publicada, al final de la orden se mira también si hay otra
+	t.Cleanup(func() { Version = antes })
+	llamadas := filepath.Join(l.dir, "llamadas")
+	if err := os.WriteFile(llamadas, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// «api» pide la sesión dos veces: para mirar lo que se envía y para enviarlo.
+	l.correr(0, "bot-a", "api", "/api/v1/user")
+	hechas, err := os.ReadFile(llamadas)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := strings.Count(string(hechas), "lookup"); n != 1 {
+		t.Errorf("la orden leyó el llavero %d veces:\n%s", n, hechas)
 	}
 }
 

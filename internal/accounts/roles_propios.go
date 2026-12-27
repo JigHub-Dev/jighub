@@ -17,6 +17,7 @@ import (
 	"jighub/internal/audit"
 	"jighub/internal/authz"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // maxCustomRoles es cuántos roles propios puede tener una organización.
@@ -33,19 +34,19 @@ type CustomRoleInput struct {
 func checkCustomRole(name string, base authz.Role, perms []authz.Action) (string, []string, error) {
 	name = strings.TrimSpace(name)
 	if n := utf8.RuneCountInString(name); n == 0 || n > 40 {
-		return "", nil, invalid("Ponle un nombre al rol (hasta 40 caracteres).")
+		return "", nil, errFijo(KindInvalid, textos.OrgERolSinNombre)
 	}
 	for _, r := range authz.Roles {
 		if strings.EqualFold(name, string(r)) || strings.EqualFold(name, r.Label()) {
-			return "", nil, invalid("Ese nombre es de un rol de serie: elige otro.")
+			return "", nil, errFijo(KindInvalid, textos.OrgERolDeSerie)
 		}
 	}
 	if !base.Valid() || base == authz.RoleOwner {
-		return "", nil, invalid("La base tiene que ser Lector, Contribuidor o Mantenedor.")
+		return "", nil, errFijo(KindInvalid, textos.OrgERolBase)
 	}
 	for _, p := range perms {
 		if !authz.IsCustomGrantable(p) {
-			return "", nil, invalid("El permiso «%s» no puede ir en un rol propio.", p)
+			return "", nil, errCon1(KindInvalid, textos.OrgEPermisoNoVa, string(p))
 		}
 	}
 	var out []string
@@ -56,14 +57,14 @@ func checkCustomRole(name string, base authz.Role, perms []authz.Action) (string
 	}
 	if len(out) == 0 {
 		if base == authz.RoleMaintainer {
-			return "", nil, invalid("Mantenedor ya tiene todo lo que un rol propio puede sumar: usa Lector o Contribuidor de base.")
+			return "", nil, errFijo(KindInvalid, textos.OrgEMantenedorTieneTodo)
 		}
-		return "", nil, invalid("Elige al menos un permiso que la base no tenga ya.")
+		return "", nil, errFijo(KindInvalid, textos.OrgEEligePermiso)
 	}
 	return name, out, nil
 }
 
-var errCustomGone = notFound("Ese rol propio ya no existe.")
+var errCustomGone = errFijo(KindNotFound, textos.OrgERolYaNoExiste)
 
 // ListCustomRoles son los roles propios de la organización, para quien es de ella.
 func (s *Service) ListCustomRoles(ctx context.Context, c Caller, org store.Organization) ([]store.ListCustomRolesRow, error) {
@@ -96,10 +97,10 @@ func (s *Service) CreateCustomRole(ctx context.Context, c Caller, org store.Orga
 			return err
 		}
 		if len(have) >= maxCustomRoles {
-			return conflict("La organización ya tiene %d roles propios, que es el máximo.", maxCustomRoles)
+			return errCon1(KindConflict, textos.OrgEMaxRolesPropios, maxCustomRoles)
 		}
 		if slices.ContainsFunc(have, func(r store.ListCustomRolesRow) bool { return strings.EqualFold(r.Name, name) }) {
-			return conflict("Ya hay un rol con ese nombre.")
+			return errFijo(KindConflict, textos.OrgERolRepetido)
 		}
 		by := c.Actor.ID
 		if out, err = q.CreateCustomRole(ctx, store.CreateCustomRoleParams{OrgID: org.ID, Name: name, BaseRole: string(in.Base), Permissions: perms, CreatedBy: &by}); err != nil {
@@ -136,7 +137,7 @@ func (s *Service) UpdateCustomRole(ctx context.Context, c Caller, org store.Orga
 			return err
 		}
 		if slices.ContainsFunc(have, func(r store.ListCustomRolesRow) bool { return r.ID != id && strings.EqualFold(r.Name, name) }) {
-			return conflict("Ya hay un rol con ese nombre.")
+			return errFijo(KindConflict, textos.OrgERolRepetido)
 		}
 		added := slices.DeleteFunc(slices.Clone(perms), func(p string) bool { return slices.Contains(cur.Permissions, p) })
 		if len(added) > 0 {
@@ -199,7 +200,7 @@ func holdsAll(ctx context.Context, q *store.Queries, actor authz.Actor, p store.
 			return err
 		}
 		if !ok {
-			return forbidden("Ese rol da permisos que no tienes en " + p.Slug + ": lo tiene que poner quien sí los tenga.")
+			return errCon1(KindForbidden, textos.OrgERolConPermisosAjenos, p.Slug)
 		}
 	}
 	return nil
@@ -228,7 +229,7 @@ func checkCustomGrant(ctx context.Context, q *store.Queries, actor authz.Actor, 
 		return r, err
 	}
 	if r.BaseRole != string(base) {
-		return r, conflict("El rol cambió mientras tanto. Recarga la página y vuelve a intentarlo.")
+		return r, errFijo(KindConflict, textos.OrgERolCambio)
 	}
 	return r, holdsAll(ctx, q, actor, p, r.Permissions)
 }

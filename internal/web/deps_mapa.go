@@ -14,6 +14,7 @@ import (
 	"jighub/internal/deps"
 	"jighub/internal/rls"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 	"jighub/internal/web/vistas/vcodigo"
 )
@@ -43,7 +44,7 @@ func (s *Server) orgDepsMapPage(w http.ResponseWriter, r *http.Request, u store.
 		m, err := s.deps.Map(ctx, s.jd, members)
 		if err != nil {
 			slog.ErrorContext(ctx, "mapa de dependencias", "org", org.Slug, "error", err)
-			s.fail(w, r, http.StatusInternalServerError, "No pudimos armar el mapa", "Vuelve a intentarlo en un momento.")
+			s.fail(w, r, http.StatusInternalServerError, textos.CodigoAnalisisNoMapa.T(r.Context()), textos.CodigoAnalisisEnUnMomento.T(r.Context()))
 			return
 		}
 		vm.Map = m
@@ -55,9 +56,9 @@ func (s *Server) orgDepsMapPage(w http.ResponseWriter, r *http.Request, u store.
 			vm.From, from = v, []string{v}
 		}
 		vm.Order = deps.Order(m.Edges, from)
-		vm.Drawing = depsMapSVG(m)
+		vm.Drawing = depsMapDrawing(r.Context(), m)
 	}
-	vm.Page = s.liteUser(w, r, &u, "inicio", "Mapa de dependencias de "+org.Name, vbase.Crumb{Label: org.Name, Href: "/" + org.Slug},
-		vbase.Crumb{Label: "Avisos de dependencias", Href: "/orgs/" + org.Slug + "/dependencias"}, vbase.Crumb{Label: "Mapa"})
+	vm.Page = s.liteUser(w, r, &u, "inicio", textos.CodigoAnalisisMapaDe.T(r.Context(), org.Name), vbase.Crumb{Label: org.Name, Href: "/" + org.Slug},
+		vbase.Crumb{Label: textos.CodigoAnalisisAvisosDeps.T(r.Context()), Href: "/orgs/" + org.Slug + "/dependencias"}, vbase.Crumb{Label: textos.CodigoAnalisisMapa.T(r.Context())})
 	s.render(w, r, http.StatusOK, vcodigo.OrgDepsMapView(vm))
 }

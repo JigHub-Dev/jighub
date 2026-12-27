@@ -6,7 +6,7 @@ import (
 )
 
 // Documentación OpenAPI de los votos de discusión (discusiones.go). Va en su propio archivo y se registra en la tabla `docs` y en las
-// etiquetas al arrancar, como la de los tableros, para no tocar el archivo común.
+// etiquetas al arrancar, para no tocar el archivo común.
 
 const tDiscs = "Discusiones"
 

@@ -35,8 +35,8 @@ func (h *Hub) PublishAppRequests(ctx context.Context) (int, error) {
 		}
 		fresh, err := h.PublishFrom(ctx, r.UserID, Event{Kind: KindAppRequest, Targets: owners, Except: []uuid.UUID{r.UserID}, Key: r.DedupeKey,
 			Subject: AppRequestSubject(r.OrgID, r.AppID),
-			Title:   "@" + r.Handle + " pide aprobar la aplicación «" + r.AppName + "» en " + r.OrgSlug,
-			Body:    "Apruébala o descarta la solicitud en las aplicaciones de la organización.",
+			Title:   "@" + r.Handle + " pide aprobar la aplicación «" + r.AppName + "» en " + r.OrgSlug, // idioma: no
+			Body:    "Apruébala o descarta la solicitud en las aplicaciones de la organización.",        // idioma: no
 			Href:    "/orgs/" + r.OrgSlug + "/aplicaciones"})
 		if err != nil {
 			return sent, err

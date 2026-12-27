@@ -12,7 +12,7 @@ import (
 )
 
 // ErrPersonBusy dice que la organización o la persona ya tiene otro trabajo de git corriendo: la cola lo pospone.
-var ErrPersonBusy = errors.New("ya hay un trabajo de git en marcha de esta organización o persona")
+var ErrPersonBusy = errors.New("ya hay un trabajo de git en marcha de esta organización o persona") // idioma: no, lo usa la cola
 
 // turns son las organizaciones y personas con un trabajo de git corriendo en este proceso.
 var turns = struct {

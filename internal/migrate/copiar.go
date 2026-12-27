@@ -33,7 +33,7 @@ const noteLeftRef = "archivo · "
 // noteLeft anota en la pieza piece los archivos que no se copiaron.
 func (r *runner) noteLeft(ctx context.Context, piece string, left []issueimport.Left) {
 	for _, l := range left {
-		r.addNote(ctx, piece, noteLeftRef+clip(l.Link, 900), "No se copió: "+oneLine(l.Why), "", l.Link)
+		r.addNote(ctx, piece, noteLeftRef+clip(l.Link, 900), "No se copió: "+oneLine(l.Why), "", l.Link) // idioma: no (se guarda en el informe de la migración)
 	}
 }
 
@@ -72,7 +72,7 @@ func (r *runner) wikiAssets(ctx context.Context, who wiki.Who, ref, body string)
 		Room: -1,
 	}, full)
 	for _, l := range got.Left {
-		r.addNote(ctx, PieceWiki, noteLeftRef+clip(ref+" "+l.Link, 900), "No se copió: "+oneLine(l.Why), "", l.Link)
+		r.addNote(ctx, PieceWiki, noteLeftRef+clip(ref+" "+l.Link, 900), "No se copió: "+oneLine(l.Why), "", l.Link) // idioma: no (se guarda en el informe de la migración)
 	}
 	if len(out) > wiki.MaxBody {
 		return full
@@ -124,7 +124,7 @@ func (r *runner) pullAssets(ctx context.Context, origin int, tx, number int) {
 		texts, err = pics.ImportedTexts(ctx, r.cp, number)
 	}
 	if err != nil {
-		r.addNote(ctx, PiecePulls, "#"+strconv.Itoa(origin), "No se pudieron revisar los archivos de sus textos.", "", "")
+		r.addNote(ctx, PiecePulls, "#"+strconv.Itoa(origin), "No se pudieron revisar los archivos de sus textos.", "", "") // idioma: no (se guarda en el informe de la migración)
 		return
 	}
 	issueimport.PicturesOf(src, origin)
@@ -132,7 +132,7 @@ func (r *runner) pullAssets(ctx context.Context, origin int, tx, number int) {
 		got, saved := issueimport.CopyText(ctx, pics, src, &r.tally, r.cp, t, *r.user, prefix)
 		r.noteLeft(ctx, PiecePulls, got.Left)
 		if !saved {
-			r.addNote(ctx, PiecePulls, "#"+strconv.Itoa(origin), "Un texto cambió mientras se copiaban sus archivos: sigue apuntando al origen.", "", "")
+			r.addNote(ctx, PiecePulls, "#"+strconv.Itoa(origin), "Un texto cambió mientras se copiaban sus archivos: sigue apuntando al origen.", "", "") // idioma: no (se guarda en el informe de la migración)
 		}
 	}
 }
@@ -148,7 +148,7 @@ func (r *runner) discussionAssets(ctx context.Context, d Discussion, number int)
 	ref := "#" + strconv.Itoa(d.Number)
 	rows, err := r.s.Q.ListImportedDiscussionTexts(ctx, store.ListImportedDiscussionTextsParams{ProjectID: r.proj.ID, SubjectKey: strconv.Itoa(number)})
 	if err != nil {
-		r.addNote(ctx, PieceDiscussions, ref, "No se pudieron revisar los archivos de sus textos.", "", "")
+		r.addNote(ctx, PieceDiscussions, ref, "No se pudieron revisar los archivos de sus textos.", "", "") // idioma: no (se guarda en el informe de la migración)
 		return
 	}
 	if g, ok := r.prov.(*GitHub); ok {
@@ -158,7 +158,7 @@ func (r *runner) discussionAssets(ctx context.Context, d Discussion, number int)
 		got, saved := issueimport.CopyText(ctx, r.s.IssueMgr.Pictures, src, &r.tally, r.cp, issueimport.ImportedText{ID: row.ID, Body: row.Body}, *r.user, "")
 		r.noteLeft(ctx, PieceDiscussions, got.Left)
 		if !saved {
-			r.addNote(ctx, PieceDiscussions, ref, "Un texto cambió mientras se copiaban sus archivos: sigue apuntando al origen.", "", "")
+			r.addNote(ctx, PieceDiscussions, ref, "Un texto cambió mientras se copiaban sus archivos: sigue apuntando al origen.", "", "") // idioma: no (se guarda en el informe de la migración)
 		}
 	}
 }
@@ -228,7 +228,7 @@ func (r *runner) noteFiles(ctx context.Context, who trunks.Actor, rel releases.R
 		if !releases.IsUserError(err) {
 			return err
 		}
-		r.addNote(ctx, PieceReleases, rel.Tag+" · notas", "Las notas siguen apuntando al origen: "+oneLine(err.Error()), "", "")
+		r.addNote(ctx, PieceReleases, rel.Tag+" · notas", "Las notas siguen apuntando al origen: "+oneLine(err.Error()), "", "") // idioma: no (se guarda en el informe de la migración)
 	}
 	return nil
 }

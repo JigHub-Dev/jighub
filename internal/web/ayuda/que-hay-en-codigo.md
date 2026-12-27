@@ -44,6 +44,7 @@ Al desplazarte por un archivo de código, la primera línea de la función o el 
 | [Peso y archivos más grandes](/ayuda/autoria) | `/peso` | `{{terminal}} peso` | `code_size` |
 | [Lo que más cambia](/ayuda/autoria) | `/mas-cambiados` | `{{terminal}} mas-cambiados` | `hot_files` |
 | [Conversaciones sobre unas líneas](/ayuda/simbolos) | Debajo del archivo | `{{terminal}} quien-habla` | `line_mentions` |
+| [Por qué un archivo, unas líneas o una función son así](/ayuda/simbolos) (las fuentes) | No hay pantalla | `{{terminal}} por-que` | `why_code` |
 | [Lenguajes del proyecto](/ayuda/buscar-codigo) | La portada | `{{terminal}} lenguajes` | `project_languages` |
 | [Lo que hay que leer antes de una tarea](/ayuda/autoria) | No hay pantalla | `{{terminal}} contexto` | `task_context` |
 | [Las pruebas que van con unos archivos](/ayuda/autoria) | No hay pantalla | `{{terminal}} pruebas-de` | `related_tests` |
@@ -51,7 +52,6 @@ Al desplazarte por un archivo de código, la primera línea de la función o el 
 | [Avisarte si cambia una carpeta, un archivo, una función o unas líneas](/ayuda/cambios) (personas) | **Avisarme si cambia** en una historia, `/avisos-de-ruta` | `{{terminal}} vigilar rutas`, `vigilar codigo` | `watch_code` (funciones y líneas) |
 | [Ver y quitar todo lo que sigues](/ayuda/cambios) (personas) | `/avisos/vigilados`, fuera del proyecto | `{{terminal}} vigilar mios` | `my_code_watches` |
 | [Enseñar unas líneas en una conversación](/ayuda/simbolos) | Pulsa su número y copia el **Enlace permanente** | No hay | No hay |
-| [Guardar un trozo suelto](/ayuda/fragmentos) | `/fragmentos` | `{{terminal}} fragmento crear` | `save_snippet` |
 
 ## Comparar y cambiar
 
@@ -103,7 +103,7 @@ Al desplazarte por un archivo de código, la primera línea de la función o el 
 | [Pruebas inestables y más lentas](/ayuda/analisis) de esos resultados | Al final de `/analisis` | `{{terminal}} analisis inestables`, `analisis lentas` | `test_results` (`view`) |
 | [Resultados de análisis, cobertura y umbrales](/ayuda/analisis) | `/analisis` | `{{terminal}} analisis resultados`, `analisis umbrales` | `analysis_results`, `set_analysis_threshold` |
 | [Insignias de cobertura, propuestas y verde](/ayuda/analisis) (publicarlas es de una persona) | **Ajustes**, **Insignias que se publican a mano** | `{{terminal}} proyecto insignia estado`, `publicar`, `retirar` | `published_badges`, `retire_badge` |
-| [Avisar fuera solo de unas rutas](/ayuda/webhooks) | **Ajustes**, **Webhooks**, campo **Rutas** | `{{terminal}} webhook crear --rutas` | `create_webhook` (`paths`) |
+| [Avisar fuera solo de unas rutas](/ayuda/webhooks) | **Ajustes > Automatizar > Webhooks**, campo **Rutas** | `{{terminal}} webhook crear --rutas` | `create_webhook` (`paths`) |
 
 ## Ver archivos con su forma
 

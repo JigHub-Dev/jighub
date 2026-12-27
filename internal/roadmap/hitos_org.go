@@ -15,7 +15,9 @@ import (
 	"github.com/google/uuid"
 
 	"jighub/internal/conv"
+	"jighub/internal/idioma"
 	"jighub/internal/issues"
+	"jighub/internal/textos"
 )
 
 // OrgMilestoneProject es el hito de ese nombre en un proyecto.
@@ -194,9 +196,9 @@ const (
 var MilestoneActions = []string{MilestoneCreate, MilestoneEdit, MilestoneClose, MilestoneReopen}
 
 var (
-	ErrMilestoneAction   = errors.New("action es create, edit, close o reopen")
-	ErrMilestoneProjects = errors.New("di en qué proyectos crearlo")
-	ErrMilestoneNothing  = errors.New("di qué cambiar: el título nuevo, la descripción o la fecha")
+	ErrMilestoneAction   = idioma.NuevoError(textos.IssuesTErrMilestoneAction)
+	ErrMilestoneProjects = idioma.NuevoError(textos.IssuesTErrMilestoneProjects)
+	ErrMilestoneNothing  = idioma.NuevoError(textos.IssuesTErrMilestoneNothing)
 )
 
 // OrgMilestoneChange es lo que se pide. Title nombra el hito (o el nuevo, al crear). En edit, lo que sea nil se queda como
@@ -261,7 +263,24 @@ type MilestoneFailed struct {
 	Project string `json:"project"`
 	Code    string `json:"code"`
 	Message string `json:"message"`
+	// cause es el error del que sale Message, para decirlo en el idioma de quien mira (Reason).
+	cause error
 }
+
+// Reason es Message en el idioma de ctx.
+func (f MilestoneFailed) Reason(ctx context.Context) string {
+	if f.cause == nil {
+		return f.Message
+	}
+	return idioma.Mensaje(ctx, f.cause)
+}
+
+// Por qué no se hizo en un proyecto, cuando no lo dice el error de los issues.
+var (
+	errMilestoneIssuesOff = idioma.NuevoError(textos.IssuesTIssuesOffHere)
+	errMilestoneNoTitle   = idioma.NuevoError(textos.IssuesTNoSuchMilestone)
+	errMilestoneNotSaved  = idioma.NuevoError(textos.IssuesTMilestoneNotChanged)
+)
 
 // MilestoneOutcome es lo que pasó en cada proyecto.
 type MilestoneOutcome struct {
@@ -282,6 +301,11 @@ func (o *MilestoneOutcome) Fail(project, code, message string) {
 	o.Failed = append(o.Failed, MilestoneFailed{Project: project, Code: code, Message: message})
 }
 
+// failWith apunta un proyecto en el que no se hizo por un error que se puede enseñar.
+func (o *MilestoneOutcome) failWith(project, code string, cause error) {
+	o.Failed = append(o.Failed, MilestoneFailed{Project: project, Code: code, Message: cause.Error(), cause: cause})
+}
+
 // ApplyMilestone hace el cambio en cada proyecto de targets, uno a uno: lo que falla en uno no para a los demás. Con named
 // (quien pide nombró los proyectos) se avisa de los que no tienen ese hito; sin él, se saltan sin decir nada. Quien llama ya
 // comprobó el cambio (Check) y que puede tocar hitos en todos los de targets.
@@ -291,7 +315,7 @@ func ApplyMilestone(ctx context.Context, ed MilestoneEditor, targets []Ref, acto
 		p := ref.Project
 		if p.IssuesOff {
 			if named {
-				out.Fail(p.Slug, "section_off", "Tiene apagados los issues.")
+				out.failWith(p.Slug, "section_off", errMilestoneIssuesOff)
 			}
 			continue
 		}
@@ -324,7 +348,7 @@ func ApplyMilestone(ctx context.Context, ed MilestoneEditor, targets []Ref, acto
 		i := slices.IndexFunc(ms, func(m issues.Milestone) bool { return strings.EqualFold(m.Title, title) })
 		if i < 0 {
 			if named {
-				out.Fail(p.Slug, "not_found", "No tiene un hito con ese título.")
+				out.failWith(p.Slug, "not_found", errMilestoneNoTitle)
 			}
 			continue
 		}
@@ -370,12 +394,12 @@ func ApplyMilestone(ctx context.Context, ed MilestoneEditor, targets []Ref, acto
 func failMilestone(out *MilestoneOutcome, project string, err error) {
 	switch {
 	case errors.Is(err, issues.ErrMilestoneDup):
-		out.Fail(project, "conflict", err.Error())
+		out.failWith(project, "conflict", err)
 	case errors.Is(err, issues.ErrMilestone):
-		out.Fail(project, "not_found", err.Error())
+		out.failWith(project, "not_found", err)
 	case errors.Is(err, issues.ErrMilestoneTit), errors.Is(err, issues.ErrMilestoneDue), errors.Is(err, conv.ErrTooLong):
-		out.Fail(project, "invalid", err.Error())
+		out.failWith(project, "invalid", err)
 	default:
-		out.Fail(project, "server_error", "No se pudo cambiar el hito: puede ser un límite de escritura; vuelve a intentarlo más tarde.")
+		out.failWith(project, "server_error", errMilestoneNotSaved)
 	}
 }

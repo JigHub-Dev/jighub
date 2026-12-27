@@ -35,11 +35,15 @@ func (w *waiting) queues() error {
 	if w.Community == nil {
 		return nil
 	}
-	busy, err := w.Community.ProjectsWithQueues(w.ctx, w.ids, maxQueueProjects)
+	most := maxQueueProjects
+	if w.o.Projects > 0 {
+		most = w.o.Projects
+	}
+	busy, err := w.Community.ProjectsWithQueues(w.ctx, w.ids, most)
 	if err != nil || len(busy) == 0 {
 		return err
 	}
-	w.truncated = w.truncated || len(busy) == maxQueueProjects
+	w.truncated = w.truncated || len(busy) == most
 	u, err := w.Q.GetUser(w.ctx, w.actor.ID)
 	if err != nil {
 		return err
@@ -74,7 +78,11 @@ func (w *waiting) queuesOf(id uuid.UUID, may community.AwaitingMay) error {
 		if kind == "" {
 			continue
 		}
-		w.add(Item{Kind: kind, Project: id, Number: int(x.Number), ID: kind + " " + strconv.Itoa(i), Title: x.Title, Author: x.Author,
+		key := x.Key
+		if key == "" {
+			key = strconv.Itoa(i)
+		}
+		w.add(Item{Kind: kind, Project: id, Number: int(x.Number), ID: kind + " " + key, Title: x.TitleIn(w.ctx), Author: x.Author,
 			Since: x.Since, Path: x.Path})
 	}
 	return nil

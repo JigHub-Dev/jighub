@@ -104,8 +104,8 @@ func (s *Supervisor) WriteMetrics(w io.Writer) {
 	if s.Up() {
 		up = 1
 	}
-	fmt.Fprintf(w, "# HELP jighub_river_up 1 si el cliente de la cola River está arrancado y la base responde.\n# TYPE jighub_river_up gauge\njighub_river_up %d\n", up)
-	fmt.Fprintf(w, "# HELP jighub_river_restarts_total Veces que el supervisor reinició la cola River (se detuvo, se atascó o cayó la base).\n# TYPE jighub_river_restarts_total counter\njighub_river_restarts_total %d\n", s.Restarts())
+	fmt.Fprintf(w, "# HELP jighub_river_up 1 si el cliente de la cola River está arrancado y la base responde.\n# TYPE jighub_river_up gauge\njighub_river_up %d\n", up)                                                                   // idioma: no: métricas y registro
+	fmt.Fprintf(w, "# HELP jighub_river_restarts_total Veces que el supervisor reinició la cola River (se detuvo, se atascó o cayó la base).\n# TYPE jighub_river_restarts_total counter\njighub_river_restarts_total %d\n", s.Restarts()) // idioma: no: métricas y registro
 }
 
 // Run arranca la cola y la vigila hasta que ctx termina; entonces la para (suave, y cancelando si tarda más de StopTimeout) y
@@ -189,7 +189,7 @@ func (s *Supervisor) watch(ctx context.Context) string {
 		case <-ctx.Done():
 			return ""
 		case <-stopped:
-			return "el cliente de River se detuvo solo"
+			return "el cliente de River se detuvo solo" // idioma: no: métricas y registro
 		case <-t.C:
 		}
 		if err := s.ping(ctx); err != nil {
@@ -197,9 +197,9 @@ func (s *Supervisor) watch(ctx context.Context) string {
 				return ""
 			}
 			dbFails++
-			s.cfg.Log.Warn("cola: latido sin respuesta de la base", "error", err, "seguidos", dbFails)
+			s.cfg.Log.Warn("cola: latido sin respuesta de la base", "error", err, "seguidos", dbFails) // idioma: no: métricas y registro
 			if dbFails >= s.cfg.DownAfter {
-				return "PostgreSQL dejó de responder"
+				return "PostgreSQL dejó de responder" // idioma: no: métricas y registro
 			}
 			continue
 		}
@@ -212,12 +212,12 @@ func (s *Supervisor) watch(ctx context.Context) string {
 		cancel()
 		switch {
 		case err != nil:
-			s.cfg.Log.Warn("cola: no se pudo medir si la cola está atascada", "error", err)
+			s.cfg.Log.Warn("cola: no se pudo medir si la cola está atascada", "error", err) // idioma: no: métricas y registro
 		case stalled:
 			stalls++
-			s.cfg.Log.Warn("cola: hay trabajos disponibles que nadie toma", "seguidos", stalls)
+			s.cfg.Log.Warn("cola: hay trabajos disponibles que nadie toma", "seguidos", stalls) // idioma: no: métricas y registro
 			if stalls >= s.cfg.StalledAfter {
-				return "la cola tiene trabajos disponibles que nadie toma"
+				return "la cola tiene trabajos disponibles que nadie toma" // idioma: no: métricas y registro
 			}
 		default:
 			stalls = 0
@@ -239,7 +239,7 @@ func (s *Supervisor) stopClient() bool { return s.stopClientWithin(s.cfg.StopTim
 func (s *Supervisor) stopClientWithin(soft time.Duration) (ok bool) {
 	defer func() {
 		if r := recover(); r != nil {
-			s.cfg.Log.Error("cola: pánico al parar el cliente", "error", fmt.Sprint(r))
+			s.cfg.Log.Error("cola: pánico al parar el cliente", "error", fmt.Sprint(r)) // idioma: no: métricas y registro
 			ok = false
 		}
 	}()

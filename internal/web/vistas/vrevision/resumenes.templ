@@ -1,6 +1,7 @@
 package vrevision
 
 import (
+	"jighub/internal/textos"
 	"jighub/internal/web/ui"
 	"jighub/internal/web/vistas/vbase"
 )
@@ -9,49 +10,49 @@ import (
 templ SummaryCard(vm *vbase.SummaryVM) {
 	if vm != nil {
 		<section class="caja" id="resumen">
-			<header class="caja-cab"><h2>Resumen</h2></header>
+			<header class="caja-cab"><h2>{ textos.RevisionPropuestasResumen.T(ctx) }</h2></header>
 			<div class="caja-cuerpo">
 				if x := vm.Summary; x != nil {
 					<p class="mut">
-						Hecho por el agente <b>{ x.Agent }</b>
+						{ textos.RevisionPropuestasHechoPorElAgente.T(ctx) } <b>{ x.Agent }</b>
 						if x.Responsible != "" {
-							, de <b>{ "@" + x.Responsible }</b>
+							{ textos.RevisionPropuestasComaDe.T(ctx) } <b>{ "@" + x.Responsible }</b>
 						}
-						, con lo que había
+						{ textos.RevisionPropuestasConLoQueHabia.T(ctx) }
 						@ui.TimeEl(x.UpTo)
 					</p>
 					if x.New > 0 {
-						<p><a href="#conv-titulo">{ "Hay " + vbase.Plural(x.New, "comentario nuevo", "comentarios nuevos") + " desde el resumen" }</a></p>
+						<p><a href="#conv-titulo">{ textos.RevisionPropuestasHayNuevos.T(ctx, x.New) }</a></p>
 					}
 					if x.Edited {
-						<p class="mut">Algo de lo resumido se editó después.</p>
+						<p class="mut">{ textos.RevisionPropuestasResumidoEditado.T(ctx) }</p>
 					}
 					if x.Withdrawn {
-						<p class="mut">Se quitó el texto porque se borró u ocultó algo de lo que resumía. Hay que pedir otro.</p>
+						<p class="mut">{ textos.RevisionPropuestasResumenRetirado.T(ctx) }</p>
 					} else {
 						@ui.Prose(vm.HTML)
 					}
 				}
 				if vm.Requested {
-					<p class="mut">Pediste un resumen. Falta que tu agente lo publique.</p>
+					<p class="mut">{ textos.RevisionPropuestasPedisteResumen.T(ctx) }</p>
 				}
 				if vm.Requested || vm.CanAsk || vm.CanDelete {
 					<form method="post" action={ templ.SafeURL(vm.Base + "/resumen") }>
 						<input type="hidden" name="volver" value={ vm.Base }/>
 						<div class="form-acciones">
 							if vm.Requested {
-								<button class="btn btn-fantasma btn-pequeno" type="submit" name="accion" value="retirar">Retirar la petición</button>
+								<button class="btn btn-fantasma btn-pequeno" type="submit" name="accion" value="retirar">{ textos.RevisionPropuestasRetirarPeticion.T(ctx) }</button>
 							} else if vm.CanAsk {
 								<button class="btn btn-secundario btn-pequeno" type="submit" name="accion" value="pedir">
 									if vm.Summary == nil {
-										Pedir un resumen a tu agente
+										{ textos.RevisionPropuestasPedirResumen.T(ctx) }
 									} else {
-										Pedir que lo rehaga
+										{ textos.RevisionPropuestasPedirRehacer.T(ctx) }
 									}
 								</button>
 							}
 							if vm.CanDelete {
-								<button class="btn btn-fantasma btn-pequeno" type="submit" name="accion" value="borrar">Borrar el resumen</button>
+								<button class="btn btn-fantasma btn-pequeno" type="submit" name="accion" value="borrar">{ textos.RevisionPropuestasBorrarResumen.T(ctx) }</button>
 							}
 						</div>
 					</form>

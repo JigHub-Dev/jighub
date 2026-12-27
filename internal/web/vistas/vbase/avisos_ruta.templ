@@ -2,6 +2,7 @@ package vbase
 
 import (
 	"net/url"
+	"jighub/internal/textos"
 	"jighub/internal/web/ui"
 )
 
@@ -12,13 +13,13 @@ templ PathWatchButton(base, rel string, on bool) {
 		<input type="hidden" name="volver" value="historia"/>
 		if on {
 			<input type="hidden" name="accion" value="dejar"/>
-			@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Dejar de avisarme", Type: "submit"})
+			@ui.Button(ui.ButtonProps{Variant: "secundario", Label: textos.EnjambreAgentesRutaDejar.T(ctx), Type: "submit"})
 		} else {
-			@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Avisarme si cambia", Icon: "bell", Type: "submit"})
+			@ui.Button(ui.ButtonProps{Variant: "secundario", Label: textos.EnjambreAgentesRutaAvisarme.T(ctx), Icon: "bell", Type: "submit"})
 		}
 	</form>
-	<a href={ templ.SafeURL(base + "/avisos-de-ruta?ruta=" + url.QueryEscape(rel) + "#codigo") }>Solo una función o unas líneas</a>
+	<a href={ templ.SafeURL(base + "/avisos-de-ruta?ruta=" + url.QueryEscape(rel) + "#codigo") }>{ textos.EnjambreAgentesRutaSoloFuncion.T(ctx) }</a>
 	if on {
-		<a href={ templ.SafeURL(base + "/avisos-de-ruta") }>Rutas que sigues</a>
+		<a href={ templ.SafeURL(base + "/avisos-de-ruta") }>{ textos.EnjambreAgentesRutasQueSigues.T(ctx) }</a>
 	}
 }

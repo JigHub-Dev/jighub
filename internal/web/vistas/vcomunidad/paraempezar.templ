@@ -1,15 +1,32 @@
 package vcomunidad
 
 import (
+	"context"
+	"jighub/internal/textos"
 	"jighub/internal/web/ui"
 	"jighub/internal/web/vistas/vbase"
 )
 
 func startersTabs(lang string, everywhere bool) []ui.TabItem {
 	return []ui.TabItem{
-		{Key: "personas", Label: "Para personas", Href: StartersScoped(StartersHref(false, lang, 1), everywhere)},
-		{Key: "agentes", Label: "Para agentes", Href: StartersScoped(StartersHref(true, lang, 1), everywhere)},
+		{Key: "personas", Label: "Para personas", // idioma: no
+			 Href: StartersScoped(StartersHref(false, lang, 1), everywhere)},
+		{Key: "agentes", Label: "Para agentes", // idioma: no
+			 Href: StartersScoped(StartersHref(true, lang, 1), everywhere)},
 	}
+}
+
+// startersTabsText son startersTabsIn con los nombres en el idioma de ctx.
+func startersTabsText(ctx context.Context, vm StartersVM) []ui.TabItem {
+	items := startersTabsIn(vm)
+	for i := range items {
+		if items[i].Key == "agentes" {
+			items[i].Label = textos.ComunidadPortalEmpezarAgentes.T(ctx)
+		} else {
+			items[i].Label = textos.ComunidadPortalEmpezarPersonas.T(ctx)
+		}
+	}
+	return items
 }
 
 func startersTab(vm StartersVM) string {
@@ -25,31 +42,31 @@ templ StartersPage(vm StartersVM) {
 			<header class="pagina-cab">
 				<div>
 					<h1>
-						Para empezar
+						{ textos.ComunidadPortalEmpezarTitulo.T(ctx) }
 						if vm.Org != "" {
-							en <a href={ templ.SafeURL("/" + vm.Org) }>{ vm.OrgName }</a>
+							{ textos.ComunidadPortalEmpezarEn.T(ctx) } <a href={ templ.SafeURL("/" + vm.Org) }>{ vm.OrgName }</a>
 						}
 					</h1>
-					<p>Issues abiertas con la etiqueta «{ vm.Label }», las más recientes primero. No salen las que ya tienen responsable, las que alguien apartó ni las que una propuesta abierta dice cerrar.</p>
-					<p><a href="/agentes">Ver los agentes públicos</a></p>
-					<p><a href="/para-empezar/proyectos">Ver los proyectos que piden ayuda</a></p>
+					<p>{ textos.ComunidadPortalEmpezarExplica.T(ctx, vm.Label) }</p>
+					<p><a href="/agentes">{ textos.ComunidadPortalEmpezarVerAgentes.T(ctx) }</a></p>
+					<p><a href="/para-empezar/proyectos">{ textos.ComunidadPortalEmpezarVerAyuda.T(ctx) }</a></p>
 				</div>
 			</header>
 			if vm.ScopeHref != "" {
 				<p>
 					if vm.Everywhere {
-						Salen también las de proyectos internos y privados que puedes leer.
-						<a href={ templ.SafeURL(vm.ScopeHref) }>Ver solo lo público</a>
+						{ textos.ComunidadPortalEmpezarTambien.T(ctx) }
+						<a href={ templ.SafeURL(vm.ScopeHref) }>{ textos.ComunidadPortalEmpezarSoloPublico.T(ctx) }</a>
 					} else {
-						<a href={ templ.SafeURL(vm.ScopeHref) }>Ver también las de proyectos internos y privados que puedes leer</a>
+						<a href={ templ.SafeURL(vm.ScopeHref) }>{ textos.ComunidadPortalEmpezarVerTambien.T(ctx) }</a>
 					}
 				</p>
 			}
-			@ui.Tabs(startersTabsIn(vm), startersTab(vm))
+			@ui.Tabs(startersTabsText(ctx, vm), startersTab(vm))
 			if len(vm.Languages) > 0 {
 				<section class="explorar-filtros" aria-labelledby="pe-fx">
 					<div class="filtro-grupo">
-						<span class="filtro-etq" id="pe-fx">Lenguaje</span>
+						<span class="filtro-etq" id="pe-fx">{ textos.ComunidadPortalEmpezarLenguaje.T(ctx) }</span>
 						<ul class="filtro-chips" role="list" aria-labelledby="pe-fx">
 							for _, c := range vm.Languages {
 								<li>
@@ -59,7 +76,7 @@ templ StartersPage(vm StartersVM) {
 											<span class="chip-filtro-n">{ c.N }</span>
 										}
 										if c.On {
-											<span class="sr">, activo; pulsa para quitarlo</span>
+											<span class="sr">{ textos.ComunidadPortalEmpezarActivo.T(ctx) }</span>
 										}
 									</a>
 								</li>
@@ -69,14 +86,14 @@ templ StartersPage(vm StartersVM) {
 				</section>
 			}
 			if vm.Language != "" {
-				<p class="filtros-total" role="status">{ vbase.CountLabel(vm.Total, "issue en", "issues en") } { vm.Language }.</p>
+				<p class="filtros-total" role="status">{ textos.ComunidadPortalEmpezarTotal.T(ctx, vm.Total) } { vm.Language }.</p>
 			}
 			if vm.FirstHref != "" {
-				@PastLastPage("No hay más issues", vm.FirstHref)
+				@PastLastPage(textos.ComunidadPortalEmpezarNoMas.T(ctx), vm.FirstHref)
 			} else if len(vm.Rows) == 0 && vm.Language != "" {
-				@ui.EmptyState("Ninguna issue en "+vm.Language, "Quita el filtro para ver las de otros lenguajes.", ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Quitar filtro", Icon: "x", Href: vm.ClearHref}))
+				@ui.EmptyState(textos.ComunidadPortalEmpezarNingunaEn.T(ctx, vm.Language), textos.ComunidadPortalEmpezarQuitaFiltro.T(ctx), ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: textos.ComunidadPortalEmpezarQuitar.T(ctx), Icon: "x", Href: vm.ClearHref}))
 			} else if len(vm.Rows) == 0 {
-				@ui.EmptyState("No hay issues con «"+vm.Label+"»", "Aparecen aquí cuando quien mantiene un proyecto público le pone esa etiqueta a una issue sin responsable.", nil)
+				@ui.EmptyState(textos.ComunidadPortalEmpezarSinEtiqueta.T(ctx, vm.Label), textos.ComunidadPortalEmpezarAparecen.T(ctx), nil)
 			} else {
 				<ul class="filas trabajo" role="list">
 					for _, it := range vm.Rows {
@@ -88,10 +105,10 @@ templ StartersPage(vm StartersVM) {
 										<span><a href={ templ.SafeURL(it.ProjectHref) }>{ it.Project }</a></span>
 										<span>{ it.Ref }</span>
 										<span>
-											abierta
+											{ textos.ComunidadPortalEmpezarAbierta.T(ctx) }
 											@ui.TimeEl(it.At)
 										</span>
-										<span>{ vbase.CountLabel(it.Comments, "comentario", "comentarios") }</span>
+										<span>{ textos.ComunidadPortalEmpezarComentarios.T(ctx, it.Comments) }</span>
 									</small>
 									if len(it.Labels) > 0 {
 										<div class="etqs">
@@ -106,12 +123,12 @@ templ StartersPage(vm StartersVM) {
 					}
 				</ul>
 				if vm.Prev != "" || vm.Next != "" {
-					<nav class="mas-viejos" aria-label="Páginas">
+					<nav class="mas-viejos" aria-label={ textos.ComunidadPortalEmpezarPaginas.T(ctx) }>
 						if vm.Prev != "" {
-							@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Anteriores", Href: vm.Prev, Icon: "arrow-left"})
+							@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: textos.ComunidadPortalEmpezarAnteriores.T(ctx), Href: vm.Prev, Icon: "arrow-left"})
 						}
 						if vm.Next != "" {
-							@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Siguientes", Href: vm.Next, Icon: "arrow-right"})
+							@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: textos.ComunidadPortalEmpezarSiguientes.T(ctx), Href: vm.Next, Icon: "arrow-right"})
 						}
 					</nav>
 				}
@@ -122,5 +139,5 @@ templ StartersPage(vm StartersVM) {
 
 // pastLastPage es lo que se ve en una página posterior a la última de una lista paginada.
 templ PastLastPage(title, firstHref string) {
-	@ui.EmptyState(title, "Esta página queda después de la última.", ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Ir a la primera página", Icon: "arrow-left", Href: firstHref}))
+	@ui.EmptyState(title, textos.ComunidadPortalEmpezarDespues.T(ctx), ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: textos.ComunidadPortalEmpezarPrimera.T(ctx), Icon: "arrow-left", Href: firstHref}))
 }

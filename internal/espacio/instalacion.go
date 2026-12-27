@@ -46,7 +46,7 @@ type installation struct {
 }
 
 // errNoRoom es que lo que se quiere apartar dejó de caber en la instalación mientras se medía.
-var errNoRoom = errors.New("no cabe en la instalación")
+var errNoRoom = errors.New("no cabe en la instalación") // idioma: no
 
 // loadInstallation pone en st lo de la instalación. Sin tope de instalación no consulta nada. ctx va en mantenimiento (cross).
 func (s *Service) loadInstallation(ctx context.Context, q *store.Queries, st *State) error {

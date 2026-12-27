@@ -13,7 +13,9 @@ import (
 
 	"github.com/google/uuid"
 
+	"jighub/internal/idioma"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/trunks"
 )
 
@@ -101,10 +103,10 @@ func (s *Service) Latest(ctx context.Context, projectID uuid.UUID) (*Release, er
 // latestRefusal dice por qué rel no admite que se le ponga (on) o se le quite la marca de «la última».
 func latestRefusal(rel Release, on bool) error {
 	if rel.Draft || (on && rel.Prerelease) {
-		return fail("Solo una versión publicada que no sea preliminar se marca como la última.")
+		return textos.EntregaAConTexto(fail("%s", textos.EntregaDLatestOnly.En(idioma.ES)), textos.EntregaDLatestOnly)
 	}
 	if on && !rel.Withdrawn.IsZero() {
-		return fail("«%s» está retirada: no se marca como la última.", rel.Tag)
+		return failEntregaA(func(ctx context.Context) string { return textos.EntregaDLatestWithdrawn.T(ctx, rel.Tag) })
 	}
 	return nil
 }

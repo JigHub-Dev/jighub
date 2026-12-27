@@ -8,8 +8,8 @@ import (
 
 	"jighub/internal/accounts"
 	"jighub/internal/espacio"
-	"jighub/internal/quota"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vadmin"
 )
 
@@ -26,14 +26,14 @@ func (s *Server) adminStorageVM(w http.ResponseWriter, r *http.Request, u store.
 		s.adminFail(w, r, err)
 		return vadmin.AdminStorageVM{}, who, 0, 0, false
 	}
-	vm := vadmin.AdminStorageVM{Page: s.adminPage(w, r, u, "Espacio de @"+who.Handle, "Espacio"), Handle: who.Handle,
-		Base: quota.Size(base << 20), Limit: quota.Size(max(grant, base) << 20), Granted: grant > 0, Unlimited: base <= 0}
+	vm := vadmin.AdminStorageVM{Page: s.adminPage(w, r, u, textos.OrgAStorageOf.T(r.Context(), who.Handle), textos.OrgAStorage.T(r.Context())), Handle: who.Handle,
+		Base: vadmin.AdminSize(r.Context(), base<<20), Limit: vadmin.AdminSize(r.Context(), max(grant, base)<<20), Granted: grant > 0, Unlimited: base <= 0}
 	ov, err := s.space.Overview(r.Context(), espacio.Person(who.ID))
 	if err != nil {
 		s.logErr(r, err)
-		vm.Used = "no se pudo medir"
+		vm.Used = textos.OrgAUnmeasuredShort.T(r.Context())
 	} else {
-		vm.Used = quota.Size(ov.Used())
+		vm.Used = vadmin.AdminSize(r.Context(), ov.Used())
 	}
 	return vm, who, base, grant, true
 }
@@ -57,13 +57,13 @@ func (s *Server) adminStorageSet(w http.ResponseWriter, r *http.Request, u store
 	raw := formVal(r, "gb")
 	gb, err := strconv.ParseInt(raw, 10, 64)
 	if err != nil || gb < 0 || gb > accounts.MaxStorageLimitMB>>10 {
-		vm.Value, vm.Error = raw, "Escribe el tope en GB, un número entero."
+		vm.Value, vm.Error = raw, textos.OrgALimitGB.T(r.Context())
 		s.render(w, r, http.StatusUnprocessableEntity, vadmin.AdminStoragePage(vm))
 		return
 	}
 	mb := gb << 10
 	if err := accounts.CheckStorageLimit(base, grant, mb); err != nil {
-		vm.Value, vm.Error = raw, err.Error()
+		vm.Value, vm.Error = raw, accounts.Mensaje(r.Context(), err)
 		s.render(w, r, http.StatusUnprocessableEntity, vadmin.AdminStoragePage(vm))
 		return
 	}
@@ -73,11 +73,11 @@ func (s *Server) adminStorageSet(w http.ResponseWriter, r *http.Request, u store
 		if mb == 0 {
 			to = base
 		}
-		vm.Confirm = "@" + who.Handle + " pasa de un tope de " + vm.Limit + " a " + quota.Size(to<<20) + ". Ahora ocupa " + vm.Used + "."
+		vm.Confirm = textos.OrgALimitFromTo.T(r.Context(), who.Handle, vm.Limit, vadmin.AdminSize(r.Context(), to<<20)) + " " + textos.OrgANowUses.T(r.Context(), vm.Used)
 		s.render(w, r, http.StatusOK, vadmin.AdminStoragePage(vm))
 		return
 	}
-	done := "Tope de @" + who.Handle + " cambiado."
+	done := textos.OrgALimitChanged.T(r.Context(), who.Handle)
 	_, err = s.accounts.AdminSetStorageLimit(r.Context(), c, who.Handle, mb)
 	s.finish(w, r, "/admin/cuentas/"+who.Handle+"/espacio", err, done)
 }

@@ -36,7 +36,7 @@ Quien no es del proyecto manda una propuesta. Se revisa línea a línea, se conv
 
 ## Qué más trae
 
-- **Organizar:** issues, hitos, tableros, discusiones y versiones con notas.
+- **Organizar:** issues, hitos, discusiones y versiones con notas.
 - **Revisar:** comentarios por línea, zonas protegidas, cola de entrada e incidentes.
 - **Entrar con seguridad:** Passkeys, códigos TOTP, SSO con OIDC y SAML, y SCIM.
 - **Trabajar en equipo:** organizaciones, roles y auditoría.
@@ -50,7 +50,7 @@ jighub lee el código de tus proyectos de `jigd`, el servidor de jig, que se pub
 
 En Linux, `jigd` y `jig` piden Ubuntu 24.04 o igual de nuevo (glibc 2.39 o posterior). No hay `jig` para Mac con Intel.
 
-En `motor/` está además `jighubd`, el servidor propio de jighub que ocupará el sitio de `jigd`. No hace falta para lo que sigue y pide la versión 313 de jig: [motor/README.md](motor/README.md).
+En `motor/` está además `jighubd`, el servidor propio de jighub que ocupará el sitio de `jigd`. No hace falta para lo que sigue y pide la versión 314 de jig: [motor/README.md](motor/README.md).
 
 Para compilar hacen falta Go 1.27, Node 24 o posterior y conexión a internet la primera vez:
 

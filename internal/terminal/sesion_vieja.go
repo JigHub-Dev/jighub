@@ -22,7 +22,7 @@ func (p *peticion) limpiarVieja(nueva sesion) {
 	if errors.Is(err, errSinSesion) { // otra orden lo borró entretanto
 		return
 	} else if err != nil {
-		p.di("Queda %s, de una versión anterior, y no se pudo leer: no se tocó. Cierra su sesión en Ajustes, Máquinas, y borra el archivo.", ruta)
+		p.di("Queda %s, de una versión anterior, y no se pudo leer: no se tocó. Cierra su sesión en Ajustes → Máquinas y claves → Máquinas, y borra el archivo.", ruta)
 		return
 	}
 	if vieja.Servidor != nueva.Servidor {
@@ -31,7 +31,7 @@ func (p *peticion) limpiarVieja(nueva sesion) {
 	p.ocultos.anota(vieja.Token, vieja.Refresco)
 	// Igual que «salir»: solo se cierra lo que es una sesión; un token pegado sigue valiendo hasta que se revoque en jighub.
 	if vieja.Clase == claseDispositivo && p.revocar(vieja) != nil {
-		p.di("La sesión de una versión anterior no se pudo cerrar en %s y sigue en %s: ciérrala en Ajustes, Máquinas, y borra el archivo, o repite «%s entrar %s».",
+		p.di("La sesión de una versión anterior no se pudo cerrar en %s y sigue en %s: ciérrala en Ajustes → Máquinas y claves → Máquinas, y borra el archivo, o repite «%s entrar %s».",
 			vieja.Servidor, ruta, terminalid.Nombre, vieja.Servidor)
 		return
 	}

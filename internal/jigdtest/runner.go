@@ -69,7 +69,7 @@ func newRunnerAccess(t testing.TB, home string) (*runnerAccess, string) {
 	cert, certKey, set := filepath.Join(home, "cert.pem"), filepath.Join(home, "key.pem"), filepath.Join(home, "jwks.json")
 	for path, data := range map[string][]byte{
 		cert:    pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}),
-		certKey: pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: kb}),
+		certKey: pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: kb}), // idioma: no (solo pruebas)
 		set:     jwks,
 	} {
 		if err := os.WriteFile(path, data, 0o600); err != nil {
@@ -109,10 +109,9 @@ func (s *Server) StartRunner() {
 	s.t.Helper()
 	a := s.runner
 	if a == nil {
-		s.t.Fatal("jigdtest: StartRunner pide Runner() en Start")
+		s.t.Fatal("jigdtest: StartRunner pide Runner() en Start") // idioma: no (solo pruebas)
 	}
-	// Un proyecto sin organización necesita que el administrador deje entrar a cada runner; un jig que no conoce la operación no
-	// lo pide.
+	// Un proyecto sin organización necesita que el administrador deje entrar a cada runner.
 	var names struct {
 		Projects []string `json:"projects"`
 	}
@@ -120,8 +119,8 @@ func (s *Server) StartRunner() {
 	for _, p := range names.Projects {
 		for _, id := range runnerIDs {
 			_, err := s.Request("runner_allow", map[string]any{"project": p, "id": id, "issuer": runnerIssuer})
-			if err != nil && !strings.Contains(err.Error(), "operación desconocida") {
-				s.t.Fatal(err)
+			if err != nil {
+				s.t.Fatal(err) // idioma: no (solo pruebas)
 			}
 		}
 	}
@@ -132,7 +131,7 @@ func (s *Server) StartRunner() {
 			break
 		}
 		if time.Now().After(deadline) {
-			s.t.Fatalf("jigd no escucha por la red: %v\n%s", err, s.Log())
+			s.t.Fatalf("jigd no escucha por la red: %v\n%s", err, s.Log()) // idioma: no (solo pruebas)
 		}
 	}
 	for i, id := range runnerIDs {
@@ -150,7 +149,7 @@ func (s *Server) startRunner(a *runnerAccess, id, responsible string) {
 	keyCmd.Env = s.env()
 	jkt, err := keyCmd.Output()
 	if err != nil {
-		s.t.Fatalf("jig runner key: %v", err)
+		s.t.Fatalf("jig runner key: %v", err) // idioma: no (solo pruebas)
 	}
 	now := time.Now().Unix()
 	head, _ := json.Marshal(map[string]any{"typ": "at+jwt", "alg": "Ed25519", "kid": "jigdtest"})
@@ -160,17 +159,17 @@ func (s *Server) startRunner(a *runnerAccess, id, responsible string) {
 	signing := b64(head) + "." + b64(claims)
 	token := filepath.Join(s.Home, name+".token")
 	if err := os.WriteFile(token, []byte(signing+"."+b64(ed25519.Sign(a.key, []byte(signing)))), 0o600); err != nil {
-		s.t.Fatal(err)
+		s.t.Fatal(err) // idioma: no (solo pruebas)
 	}
 	logf, err := os.Create(filepath.Join(s.Home, name+".log"))
 	if err != nil {
-		s.t.Fatal(err)
+		s.t.Fatal(err) // idioma: no (solo pruebas)
 	}
 	cmd := exec.Command(cli, "runner", a.url, "--token-file", token, "--ca", a.cert, "--dir", dir)
 	cmd.Env, cmd.Stdout, cmd.Stderr = s.env(), logf, logf
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true} // con lo que haya lanzado
 	if err := cmd.Start(); err != nil {
-		s.t.Fatalf("arrancando el runner: %v", err)
+		s.t.Fatalf("arrancando el runner: %v", err) // idioma: no (solo pruebas)
 	}
 	s.t.Cleanup(func() {
 		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
@@ -178,7 +177,7 @@ func (s *Server) startRunner(a *runnerAccess, id, responsible string) {
 		logf.Close()
 		if s.t.Failed() {
 			b, _ := os.ReadFile(logf.Name())
-			s.t.Logf("registro de %s:\n%s", id, b)
+			s.t.Logf("registro de %s:\n%s", id, b) // idioma: no (solo pruebas)
 		}
 	})
 }
@@ -214,7 +213,7 @@ func (s *Server) Verify(project, trunk string) {
 			return
 		}
 		if time.Now().After(deadline) {
-			s.t.Fatalf("el verificador no terminó: %s\n%s", raw, s.Log())
+			s.t.Fatalf("el verificador no terminó: %s\n%s", raw, s.Log()) // idioma: no (solo pruebas)
 		}
 	}
 }

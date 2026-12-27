@@ -16,6 +16,7 @@ import (
 	"jighub/internal/audit"
 	"jighub/internal/authz"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/ui"
 	"jighub/internal/web/vistas/vbase"
 )
@@ -26,8 +27,8 @@ const (
 )
 
 func init() {
-	vbase.AuditLabels[audit.OrgAnnouncementSet] = "Publicó el aviso de la organización"
-	vbase.AuditLabels[audit.OrgAnnouncementRemoved] = "Quitó el aviso de la organización"
+	vbase.AuditLabels[audit.OrgAnnouncementSet] = "Publicó el aviso de la organización"   // idioma: no (AuditLabels es de otra zona; traducción en textos)
+	vbase.AuditLabels[audit.OrgAnnouncementRemoved] = "Quitó el aviso de la organización" // idioma: no (AuditLabels es de otra zona; traducción en textos)
 	reserved["aviso-organizacion"] = true
 	rlsNone["aviso-organizacion"] = true // cerrar el aviso no lee ni escribe en la base
 	cuentasRoutes = append(cuentasRoutes, func(s *Server, g, _ *http.ServeMux) {
@@ -70,7 +71,7 @@ func (s *Server) withOrgNotice(r *http.Request) *http.Request {
 	}
 	org, err := s.q.GetOrgBySlug(ctx, slug)
 	if err != nil {
-		slog.ErrorContext(ctx, "aviso de la organización", "error", err)
+		slog.ErrorContext(ctx, "aviso de la organización", "error", err) // idioma: no
 		return r
 	}
 	actor := authz.ActorOf(u)
@@ -130,7 +131,7 @@ func (s *Server) orgNoticeSave(w http.ResponseWriter, r *http.Request, _ store.U
 		days = n
 	}
 	_, err := s.accounts.SetOrgNotice(r.Context(), c, org, r.PostFormValue("texto"), days)
-	s.finish(w, r, "/orgs/"+org.Slug+"/presentacion", err, "Aviso publicado.")
+	s.finish(w, r, "/orgs/"+org.Slug+"/presentacion", err, textos.EnjambreAgentesAvisoOrgPublicado.T(r.Context()))
 }
 
 func (s *Server) orgNoticeRemove(w http.ResponseWriter, r *http.Request, _ store.User, c accounts.Caller) {
@@ -138,5 +139,5 @@ func (s *Server) orgNoticeRemove(w http.ResponseWriter, r *http.Request, _ store
 	if !ok || !s.formOrFail(w, r) {
 		return
 	}
-	s.finish(w, r, "/orgs/"+org.Slug+"/presentacion", s.accounts.ClearOrgNotice(r.Context(), c, org), "Aviso quitado.")
+	s.finish(w, r, "/orgs/"+org.Slug+"/presentacion", s.accounts.ClearOrgNotice(r.Context(), c, org), textos.EnjambreAgentesAvisoOrgQuitado.T(r.Context()))
 }

@@ -11,6 +11,7 @@ import (
 
 	"jighub/internal/notify"
 	"jighub/internal/politica"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 )
 
@@ -27,7 +28,7 @@ func privateOpen(p string) bool {
 		return true
 	}
 	for _, prefix := range []string{"/static/", "/pwa/", "/entrar/", "/registro/", "/recuperar/", "/sso/", "/oauth/", "/oidc/",
-		"/.well-known/", "/invitacion/", "/legal/", "/scim/", "/hooks/", registryPrefix} {
+		"/.well-known/", "/invitacion/", "/legal/", "/scim/", "/hooks/", registryPrefix, ociPrefix} {
 		if strings.HasPrefix(p, prefix) {
 			return true
 		}
@@ -63,7 +64,7 @@ func (s *Server) cappedPage(next http.HandlerFunc) http.HandlerFunc {
 		most, err := politica.MaxVisibility(r.Context(), s.q)
 		if err != nil { // sin saberlo no se enseña nada
 			s.logErr(r, err)
-			http.Error(w, "No se pudo comprobar el acceso; vuelve a intentarlo.", http.StatusServiceUnavailable)
+			http.Error(w, textos.ProyectoVariosNoComprobarAcceso.T(r.Context()), http.StatusServiceUnavailable)
 			return
 		}
 		if most != politica.Public && !s.privateAdmits(r) {
@@ -90,7 +91,7 @@ func (s *Server) privateDoor(next http.Handler) http.Handler {
 		}
 		if err != nil { // sin saberlo no se enseña nada
 			s.logErr(r, err)
-			http.Error(w, "No se pudo comprobar el acceso; vuelve a intentarlo.", http.StatusServiceUnavailable)
+			http.Error(w, textos.ProyectoVariosNoComprobarAcceso.T(r.Context()), http.StatusServiceUnavailable)
 			return
 		}
 		if !private || s.privateAdmits(r) {
@@ -102,10 +103,10 @@ func (s *Server) privateDoor(next http.Handler) http.Handler {
 		case strings.HasPrefix(r.URL.Path, "/api/"):
 			w.Header().Set("WWW-Authenticate", `Bearer realm="jighub"`)
 			s.writeJSON(w, http.StatusUnauthorized, map[string]any{"error": map[string]string{"code": "unauthorized",
-				"message": "Esta instalación es privada: manda un token en Authorization: Bearer."}})
+				"message": "Esta instalación es privada: manda un token en Authorization: Bearer."}}) // idioma: no
 		case r.Header.Get("Authorization") != "":
 			w.Header().Set("WWW-Authenticate", `Bearer realm="jighub", error="invalid_token"`)
-			http.Error(w, "El token no es válido, venció o se revocó.", http.StatusUnauthorized)
+			http.Error(w, "El token no es válido, venció o se revocó.", http.StatusUnauthorized) // idioma: no
 		default:
 			s.toLogin(w, r)
 		}

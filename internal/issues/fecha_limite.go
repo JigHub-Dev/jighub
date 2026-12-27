@@ -2,14 +2,15 @@ package issues
 
 import (
 	"context"
-	"errors"
 	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"jighub/internal/conv"
+	"jighub/internal/idioma"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // Fecha límite de un issue: un día (AAAA-MM-DD, en UTC), sin hora. Está vencido el que sigue abierto pasado ese día.
@@ -18,7 +19,7 @@ import (
 const NoDue = "ninguno"
 
 // ErrDue: la fecha límite no es un día que se entienda.
-var ErrDue = errors.New("issues: la fecha límite es un día AAAA-MM-DD")
+var ErrDue = idioma.NuevoError(textos.IssuesEFechaLimite)
 
 // ParseDue lee una fecha límite escrita por una persona o un agente. Vacío: sin fecha.
 func ParseDue(text string) (pgtype.Date, error) {
@@ -76,15 +77,3 @@ func (s *Service) SetDue(ctx context.Context, p conv.Project, number int, actor 
 
 // UsesDue dice si la búsqueda filtra por la fecha límite.
 func (q Query) UsesDue() bool { return q.Overdue || q.Dated != "" || !q.Due.IsZero() }
-
-// MatchDue es el filtro por fecha límite de quien busca en memoria (los tableros). due es AAAA-MM-DD o vacío.
-func (q Query) MatchDue(due string, open bool, today time.Time) bool {
-	if q.Dated == "*" && due == "" || q.Dated == NoDue && due != "" {
-		return false
-	}
-	if q.Overdue && (!open || due == "" || due >= today.UTC().Format(time.DateOnly)) {
-		return false
-	}
-	t, _ := day(due)
-	return q.Due.Has(t)
-}

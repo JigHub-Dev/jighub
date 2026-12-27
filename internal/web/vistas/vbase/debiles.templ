@@ -1,0 +1,26 @@
+package vbase
+
+import "jighub/internal/textos"
+
+// DebilesLista son los avisos de pruebas debilitadas; nuevas son las pruebas que los mismos cambios añaden.
+templ DebilesLista(list []Debil, nuevas int) {
+	for _, d := range list[:min(len(list), debilesMax)] {
+		<p class="caja-nota">
+			<span class="mono">{ d.Prueba }</span> { d.Que }
+			<br/>
+			<a class="mono" href={ templ.SafeURL(d.Href) }>{ d.Ruta }</a>
+			if d.Cambio != "" {
+				<span class="mono">{ d.Cambio }</span>
+			}
+		</p>
+	}
+	if len(list) > debilesMax {
+		<p class="caja-nota">{ textos.DebilMas.T(ctx, len(list)-debilesMax) }</p>
+	}
+	<p class="caja-nota">
+		if nuevas > 0 {
+			{ textos.DebilNuevas.T(ctx, nuevas) + " " }
+		}
+		{ textos.DebilAviso.T(ctx) }
+	</p>
+}

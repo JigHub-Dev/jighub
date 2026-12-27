@@ -140,10 +140,10 @@ func (s *Service) authClient(r *http.Request, ip string) (store.OauthApp, *Error
 		id, err1 = url.QueryUnescape(id)
 		pass, err2 = url.QueryUnescape(pass)
 		if err1 != nil || err2 != nil {
-			return store.OauthApp{}, oerr(http.StatusUnauthorized, "invalid_client", "credenciales de cliente ilegibles")
+			return store.OauthApp{}, oerr(http.StatusUnauthorized, "invalid_client", "credenciales de cliente ilegibles") // idioma: no
 		}
 		if r.PostForm.Get("client_secret") != "" {
-			return store.OauthApp{}, oerr(http.StatusBadRequest, "invalid_request", "usa un solo método para autenticar al cliente")
+			return store.OauthApp{}, oerr(http.StatusBadRequest, "invalid_request", "usa un solo método para autenticar al cliente") // idioma: no
 		}
 	} else {
 		id, pass = r.PostForm.Get("client_id"), r.PostForm.Get("client_secret")
@@ -154,7 +154,7 @@ func (s *Service) authClient(r *http.Request, ip string) (store.OauthApp, *Error
 	now := s.now()
 	failKey := id + "|" + tope.OriginKey(ip) // por cliente y dirección: quien adivina secretos no puede dejar fuera al cliente de verdad
 	if d := s.fails.wait(failKey, now); d > 0 {
-		e := oerr(http.StatusTooManyRequests, "invalid_client", fmt.Sprintf("demasiados intentos fallidos de este cliente (el máximo es de %d %s); espera %s", s.fails.max, tope.Every(s.fails.window), tope.Wait(d)))
+		e := oerr(http.StatusTooManyRequests, "invalid_client", fmt.Sprintf("demasiados intentos fallidos de este cliente (el máximo es de %d %s); espera %s", s.fails.max, tope.Every(s.fails.window), tope.Wait(d))) // idioma: no
 		e.Retry = d
 		return store.OauthApp{}, e
 	}
@@ -166,7 +166,7 @@ func (s *Service) authClient(r *http.Request, ip string) (store.OauthApp, *Error
 			ev.OrgID = app.OwnerOrgID
 		}
 		s.au.Log(ctx, ev)
-		return store.OauthApp{}, oerr(http.StatusUnauthorized, "invalid_client", "el cliente no se pudo autenticar")
+		return store.OauthApp{}, oerr(http.StatusUnauthorized, "invalid_client", "el cliente no se pudo autenticar") // idioma: no
 	}
 	app, err := s.q.GetOAuthAppByClientID(ctx, id)
 	if err != nil {
@@ -177,11 +177,11 @@ func (s *Service) authClient(r *http.Request, ip string) (store.OauthApp, *Error
 	}
 	if app.Confidential {
 		if pass == "" || !clientSecretOK(app, pass, now) {
-			return reject("secreto de cliente", &app)
+			return reject("secreto de cliente", &app) // idioma: no
 		}
 		s.noteSecretUse(r.Context(), app.ID, ip) // uso_del_secreto.go
 	} else if pass != "" {
-		return reject("un cliente público no lleva secreto", &app)
+		return reject("un cliente público no lleva secreto", &app) // idioma: no
 	}
 	return app, nil
 }
@@ -217,7 +217,7 @@ func (s *Service) exchangeCode(ctx context.Context, app store.OauthApp, f url.Va
 	var zero TokenResponse
 	raw := f.Get("code")
 	if raw == "" || len(raw) > 200 || !strings.HasPrefix(raw, PrefixCode) {
-		return zero, invalidGrant("el código no es válido, venció o ya se usó")
+		return zero, invalidGrant("el código no es válido, venció o ya se usó") // idioma: no
 	}
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
@@ -228,7 +228,7 @@ func (s *Service) exchangeCode(ctx context.Context, app store.OauthApp, f url.Va
 	code, err := q.GetOAuthCodeForUpdate(ctx, secret.Hash(raw))
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
-			return zero, invalidGrant("el código no es válido, venció o ya se usó")
+			return zero, invalidGrant("el código no es válido, venció o ya se usó") // idioma: no
 		}
 		return zero, serverErr()
 	}
@@ -240,19 +240,19 @@ func (s *Service) exchangeCode(ctx context.Context, app store.OauthApp, f url.Va
 	}
 	if code.UsedAt.Valid { // un código se canjea una vez: usarlo otra vez es un robo o un error, y lo que salió de él se revoca
 		if code.GrantID != nil {
-			if _, err := s.revokeFamily(ctx, q, *code.GrantID, "reutilización del código de autorización", ip, true); err != nil {
+			if _, err := s.revokeFamily(ctx, q, *code.GrantID, "reutilización del código de autorización", ip, true); err != nil { // idioma: no
 				return zero, serverErr()
 			}
 		}
-		return commitAnd(invalidGrant("el código no es válido, venció o ya se usó"))
+		return commitAnd(invalidGrant("el código no es válido, venció o ya se usó")) // idioma: no
 	}
 	if code.AppID != app.ID {
 		// el código se emitió a otra aplicación: quien lo presenta no es su destinatario. Se quema, por si lo robaron.
 		_ = q.UseOAuthCode(ctx, store.UseOAuthCodeParams{ID: code.ID})
-		resp, e := commitAnd(invalidGrant("el código no es válido, venció o ya se usó"))
+		resp, e := commitAnd(invalidGrant("el código no es válido, venció o ya se usó")) // idioma: no
 		// Después de soltar la transacción: el registro pide su propia conexión.
 		s.au.Log(ctx, audit.Event{Action: audit.OAuthTokenRejected, ResourceKind: "oauth_app", ResourceID: app.ID.String(), Result: audit.Denied, IP: ip,
-			Detail: map[string]any{"motivo": "código de otra aplicación", "cliente": app.ClientID}})
+			Detail: map[string]any{"motivo": "código de otra aplicación", "cliente": app.ClientID}}) // idioma: no
 		return resp, e
 	}
 	burn := func(why string) (TokenResponse, *Error) {
@@ -263,24 +263,24 @@ func (s *Service) exchangeCode(ctx context.Context, app store.OauthApp, f url.Va
 		return resp, e
 	}
 	if !code.ExpiresAt.Time.After(s.now()) {
-		return burn("el código venció")
+		return burn("el código venció") // idioma: no
 	}
 	if f.Get("redirect_uri") != code.RedirectUri {
-		return burn("redirect_uri no coincide con el de la petición de autorización")
+		return burn("redirect_uri no coincide con el de la petición de autorización") // idioma: no
 	}
 	if !pkceOK(f.Get("code_verifier"), code.CodeChallenge) {
-		return burn("code_verifier no corresponde al code_challenge")
+		return burn("code_verifier no corresponde al code_challenge") // idioma: no
 	}
 	resource, e := s.checkResource(f["resource"])
 	if e != nil {
 		return commitAnd(e)
 	}
 	if resource != "" && s.audienceOf(resource) != s.audienceOf(code.Resource) {
-		return burn("resource no coincide con el de la petición de autorización")
+		return burn("resource no coincide con el de la petición de autorización") // idioma: no
 	}
 	user, err := q.GetUser(ctx, code.UserID)
 	if err != nil || user.DisabledAt.Valid {
-		return burn("la cuenta ya no está activa")
+		return burn("la cuenta ya no está activa") // idioma: no
 	}
 	grant, err := q.CreateOAuthGrant(ctx, store.CreateOAuthGrantParams{AppID: app.ID, UserID: user.ID, Scopes: code.Scopes, OrgIds: code.OrgIds, ProjectIds: code.ProjectIds, Resource: code.Resource})
 	if err != nil {
@@ -331,7 +331,7 @@ func (s *Service) refresh(ctx context.Context, app store.OauthApp, f url.Values,
 	var zero TokenResponse
 	raw := f.Get("refresh_token")
 	if raw == "" || len(raw) > 200 || !strings.HasPrefix(raw, PrefixRefresh) {
-		return zero, invalidGrant("el token de refresco no es válido, venció o se revocó")
+		return zero, invalidGrant("el token de refresco no es válido, venció o se revocó") // idioma: no
 	}
 	var asked admission
 	if app.Builtin && s.Runners != nil { // a jigd se le pregunta sin filas tomadas
@@ -353,7 +353,7 @@ func (s *Service) refresh(ctx context.Context, app store.OauthApp, f url.Values,
 	row, err := q.GetOAuthRefreshForUpdate(ctx, secret.Hash(raw))
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
-			return zero, invalidGrant("el token de refresco no es válido, venció o se revocó")
+			return zero, invalidGrant("el token de refresco no es válido, venció o se revocó") // idioma: no
 		}
 		return zero, serverErr()
 	}
@@ -366,27 +366,27 @@ func (s *Service) refresh(ctx context.Context, app store.OauthApp, f url.Values,
 	if row.AppID != app.ID {
 		_ = tx.Rollback(ctx) // antes de registrar: el registro pide su propia conexión
 		s.au.Log(ctx, audit.Event{Action: audit.OAuthTokenRejected, ResourceKind: "oauth_app", ResourceID: app.ID.String(), Result: audit.Denied, IP: ip,
-			Detail: map[string]any{"motivo": "refresco de otra aplicación", "cliente": app.ClientID}})
-		return zero, invalidGrant("el token de refresco no es válido, venció o se revocó")
+			Detail: map[string]any{"motivo": "refresco de otra aplicación", "cliente": app.ClientID}}) // idioma: no
+		return zero, invalidGrant("el token de refresco no es válido, venció o se revocó") // idioma: no
 	}
 	if row.GrantRevokedAt.Valid || row.TokenRevokedAt.Valid {
-		return zero, invalidGrant("el token de refresco no es válido, venció o se revocó")
+		return zero, invalidGrant("el token de refresco no es válido, venció o se revocó") // idioma: no
 	}
 	if row.TokenUsedAt.Valid { // ya se canjeó: quien lo presenta ahora lo copió. Se revoca toda la familia, también al titular legítimo.
-		runner, err := s.revokeFamily(ctx, q, row.GrantID, "reutilización del token de refresco", ip, true)
+		runner, err := s.revokeFamily(ctx, q, row.GrantID, "reutilización del token de refresco", ip, true) // idioma: no
 		if err != nil {
 			return zero, serverErr()
 		}
-		resp, e := commitAnd(invalidGrant("el token de refresco no es válido, venció o se revocó"))
-		s.notifyRunner(ctx, runner, "reutilización del token de refresco")
+		resp, e := commitAnd(invalidGrant("el token de refresco no es válido, venció o se revocó")) // idioma: no
+		s.notifyRunner(ctx, runner, "reutilización del token de refresco")                          // idioma: no
 		return resp, e
 	}
 	if !row.TokenExpiresAt.Time.After(s.now()) {
-		return zero, invalidGrant("el token de refresco venció")
+		return zero, invalidGrant("el token de refresco venció") // idioma: no
 	}
 	user, err := q.GetUser(ctx, row.UserID)
 	if err != nil || user.DisabledAt.Valid {
-		return zero, invalidGrant("la cuenta ya no está activa")
+		return zero, invalidGrant("la cuenta ya no está activa") // idioma: no
 	}
 	if app.Builtin {
 		return s.refreshMachine(ctx, tx, app, row, jkt, ip, asked)
@@ -394,12 +394,12 @@ func (s *Service) refresh(ctx context.Context, app store.OauthApp, f url.Values,
 	// Lo que la aplicación ya no puede llevar, tampoco lo recupera al refrescar.
 	scopes := intersect(row.TokenScopes, s.appCap(app.Dynamic, row.Resource, app.Scopes))
 	if len(scopes) == 0 {
-		return zero, invalidGrant("la aplicación ya no tiene los permisos de esta autorización")
+		return zero, invalidGrant("la aplicación ya no tiene los permisos de esta autorización") // idioma: no
 	}
 	access := scopes
 	if want := strings.Fields(f.Get("scope")); len(want) > 0 { // RFC 6749 §6: se puede pedir menos, nunca más
 		if !subset(want, scopes) {
-			return zero, oerr(http.StatusBadRequest, "invalid_scope", "no se puede pedir más de lo que se autorizó")
+			return zero, oerr(http.StatusBadRequest, "invalid_scope", "no se puede pedir más de lo que se autorizó") // idioma: no
 		}
 		access = intersect(scopes, want)
 	}
@@ -445,7 +445,7 @@ func (s *Service) revokeFamily(ctx context.Context, q *store.Queries, grantID uu
 	}
 	if g.Jkt != "" { // sesión de una máquina: se avisa a quien la aprobó (un agente no recibe avisos)
 		ev := audit.Event{ActorKind: "person", Action: audit.DeviceRevoked, ResourceKind: "device", ResourceID: g.ID.String(), IP: ip,
-			Detail: map[string]any{"máquina": g.Machine, "motivo": reason}}
+			Detail: map[string]any{"máquina": g.Machine, "motivo": reason}} // idioma: no
 		if g.ApprovedBy != nil {
 			ev.ActorID = *g.ApprovedBy
 		}
@@ -480,7 +480,7 @@ func (s *Service) auditGrant(ctx context.Context, q *store.Queries, action strin
 // vea) o uno solo si vale para todo lo de la persona. Nunca lleva secretos.
 func (s *Service) auditGrantDetail(ctx context.Context, q *store.Queries, action string, actor uuid.UUID, app store.OauthApp, g store.OauthGrant, ip string, extra map[string]any) error {
 	detail := func() map[string]any {
-		d := map[string]any{"aplicación": app.Name, "cliente": app.ClientID, "alcances": g.Scopes, "organizaciones": len(g.OrgIds), "proyectos": len(g.ProjectIds), "todo": len(g.OrgIds)+len(g.ProjectIds) == 0}
+		d := map[string]any{"aplicación": app.Name, "cliente": app.ClientID, "alcances": g.Scopes, "organizaciones": len(g.OrgIds), "proyectos": len(g.ProjectIds), "todo": len(g.OrgIds)+len(g.ProjectIds) == 0} // idioma: no
 		for k, v := range extra {
 			d[k] = v
 		}

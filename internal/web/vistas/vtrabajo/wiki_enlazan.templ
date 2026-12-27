@@ -1,8 +1,7 @@
 package vtrabajo
 
 import (
-	"fmt"
-
+	"jighub/internal/textos"
 	"jighub/internal/web/ui"
 	"jighub/internal/web/vistas/vbase"
 )
@@ -12,23 +11,23 @@ templ WikiBacklinksView(vm WikiBacklinksVM) {
 		<div class="pagina pagina-estrecha">
 			<header class="pagina-cab">
 				<div>
-					<h1>Qué enlaza aquí</h1>
-					<p>Las páginas de la wiki cuyo texto lleva a «{ vm.Links.Page.Title }».</p>
+					<h1>{ textos.IssuesDWikiQueEnlaza.T(ctx) }</h1>
+					<p>{ textos.IssuesDWikiLlevanA.T(ctx, vm.Links.Page.Title) }</p>
 				</div>
 				<div class="pagina-acciones">
-					@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: "Volver a la página", Href: WikiPageHref(vm.Base, vm.Links.Page.Slug), Icon: "arrow-left"})
+					@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: textos.IssuesDWikiVolverPagina.T(ctx), Href: WikiPageHref(vm.Base, vm.Links.Page.Slug), Icon: "arrow-left"})
 				</div>
 			</header>
 			if vm.Edit && len(vm.Links.Old) > 0 {
 				<form class="form" method="post" action={ templ.SafeURL(WikiPageHref(vm.Base, vm.Links.Page.Slug) + "/actualizar-enlaces") } hx-boost="false">
-					<p>{ fmt.Sprintf("Páginas que todavía usan un nombre anterior: %d. Sus enlaces ya funcionan; actualizarlos cambia su texto.", len(vm.Links.Old)) }</p>
+					<p>{ textos.IssuesDWikiAnteriores.T(ctx, len(vm.Links.Old)) }</p>
 					<div class="form-acciones">
-						@ui.Button(ui.ButtonProps{Variant: "secundario", Label: "Actualizar los enlaces", Type: "submit", Icon: "link"})
+						@ui.Button(ui.ButtonProps{Variant: "secundario", Label: textos.IssuesDWikiActualizar.T(ctx), Type: "submit", Icon: "link"})
 					</div>
 				</form>
 			}
 			if len(vm.Links.From) == 0 {
-				<p class="mut">Ninguna página enlaza aquí.</p>
+				<p class="mut">{ textos.IssuesDWikiNadaEnlaza.T(ctx) }</p>
 			} else {
 				<ul class="filas" role="list">
 					for _, p := range vm.Links.From {
@@ -41,7 +40,7 @@ templ WikiBacklinksView(vm WikiBacklinksVM) {
 				</ul>
 			}
 			if vm.Links.Total > vm.Links.Checked {
-				<p class="mut">{ fmt.Sprintf("Se miraron %d de %d páginas: el resto no cupo en una revisión.", vm.Links.Checked, vm.Links.Total) }</p>
+				<p class="mut">{ textos.IssuesDWikiMiradas.T(ctx, vm.Links.Checked, vm.Links.Total) }</p>
 			}
 		</div>
 	}

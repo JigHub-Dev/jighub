@@ -8,13 +8,13 @@ import (
 
 	"jighub/internal/audit"
 	"jighub/internal/authz"
-	"jighub/internal/fragmentos"
 	"jighub/internal/pathwatch"
 	"jighub/internal/relwatch"
 	"jighub/internal/rls"
 	"jighub/internal/searchwatch"
 	"jighub/internal/secreports"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // «Descargar tus datos» (docs/CUENTAS-Y-PERMISOS.md, «Tus datos y borrar la cuenta»): lo que jighub guarda de una persona y de
@@ -39,7 +39,7 @@ func (s *Service) Export(ctx context.Context, c Caller, base string) (MyData, er
 	if !c.Actor.IsHuman() {
 		return nil, s.denied(ctx, c, nil, "account.export", "user", c.Actor.Handle)
 	}
-	all := rls.Maintenance(ctx, "lo que una persona escribió está repartido entre organizaciones; cada consulta filtra por su cuenta")
+	all := rls.Maintenance(ctx, "lo que una persona escribió está repartido entre organizaciones; cada consulta filtra por su cuenta") // idioma: no
 	me := c.Actor.ID
 	agents, err := s.q.ListAgentsOfUser(all, &me)
 	if err != nil {
@@ -112,9 +112,13 @@ func (s *Service) Export(ctx context.Context, c Caller, base string) (MyData, er
 				WHERE f.user_id = ANY($1)`, ids).Scan(&raw)
 			return raw, err
 		}},
+		{"pospuesto_en_lo_que_espera_por_ti", func() ([]byte, error) {
+			var raw []byte
+			err := s.pool.QueryRow(all, `SELECT coalesce(json_agg(json_build_object('que', thing, 'hasta', until, 'desde', created_at)
+				ORDER BY created_at), '[]') FROM waiting_snoozes WHERE user_id = ANY($1)`, ids).Scan(&raw)
+			return raw, err
+		}},
 		{"reportes_de_seguridad", func() ([]byte, error) { return secreports.Export(all, s.pool, me) }},
-		{"fragmentos", func() ([]byte, error) { return fragmentos.Export(all, s.pool, me) }},
-		{"comentarios_en_fragmentos", func() ([]byte, error) { return fragmentos.ExportComments(all, s.pool, ids) }},
 		{"proyectos_que_observas", mine(s.q.MisDatosSuscripciones)},
 		{"issues_y_discusiones_que_sigues_o_silenciaste", ours(s.q.MisDatosConversacionesSeguidas)},
 		{"estrellas", mine(s.q.MisDatosEstrellas)},
@@ -143,7 +147,6 @@ func (s *Service) Export(ctx context.Context, c Caller, base string) (MyData, er
 				FROM issue_claims c JOIN issues i ON i.id = c.issue_id WHERE c.user_id = ANY($1)`, ids).Scan(&raw)
 			return raw, err
 		}},
-		{"vistas_de_tablero", mine(s.q.MisDatosVistasDeTablero)},
 		{"comentarios_y_descripciones", ours(s.q.MisDatosComentarios)},
 		{"issues", ours(s.q.MisDatosIssues)},
 		{"propuestas", ours(s.q.MisDatosPropuestas)},
@@ -160,7 +163,6 @@ func (s *Service) Export(ctx context.Context, c Caller, base string) (MyData, er
 		{"revisiones_de_cambios", ours(s.q.MisDatosRevisiones)},
 		{"veredictos_de_propuestas", ours(s.q.MisDatosVeredictos)},
 		{"notas_de_incidentes", ours(s.q.MisDatosNotasDeIncidente)},
-		{"informes_de_tableros", ours(s.q.MisDatosInformesDeTablero)},
 		{"despliegues", ours(s.q.MisDatosDespliegues)},
 		{"reportes_que_enviaste", mine(s.q.MisDatosReportes)},
 		{"retiradas_y_apelaciones", mine(s.q.MisDatosRetiradas)},
@@ -181,6 +183,8 @@ func (s *Service) Export(ctx context.Context, c Caller, base string) (MyData, er
 		{"enlaces_de_invitacion_que_usaste", mine(s.q.MisDatosEnlacesUsados)},
 		{"asignaciones", ours(s.q.MisDatosAsignaciones)},
 		{"imagenes_en_issues", ours(s.q.MisDatosImagenesDeIssues)},
+		{"archivos_dejados_en_pedidos", ours(s.q.MisDatosDejadoEnPedidos)},
+		{"pruebas_de_pedidos", ours(s.q.MisDatosPruebasDePedidos)},
 		{"temas_que_sigues", mine(s.q.MisDatosTemas)},
 		{"politicas_de_ci", ours(s.q.MisDatosPoliticasDeCI)},
 		{"cuentas_que_trajiste", mine(s.q.MisDatosCuentasTraidas)},
@@ -261,7 +265,7 @@ func (s *Service) Export(ctx context.Context, c Caller, base string) (MyData, er
 			if name := names[id]; name != "" {
 				row["proyecto"] = name
 			} else {
-				row["proyecto"] = "un proyecto al que ya no tienes acceso"
+				row["proyecto"] = textos.OrgDProjectNoAccess.T(ctx)
 			}
 			kept = append(kept, row)
 		}
@@ -282,11 +286,7 @@ func (s *Service) Export(ctx context.Context, c Caller, base string) (MyData, er
 			Page: base + "/" + name, Code: base + "/" + name + "/descargar/punta.zip", Export: base + "/" + name + "/ajustes/exportar"})
 	}
 	out["tus_proyectos"] = projects
-	out["acerca_de_este_archivo"] = "Datos de @" + c.Actor.Handle + " y de sus agentes. No incluye secretos, el contenido de los proyectos, " +
-		"los archivos que subiste (solo su nombre y su tamaño) ni lo que escribieron otras personas. Si te vas, no basta con este archivo: " +
-		"de cada proyecto tuyo, «exportacion_completa» prepara un zip con el código y su historia, los issues, las propuestas, las " +
-		"versiones con sus adjuntos y la wiki; «codigo_zip» es solo el código de ahora. Los dos piden tu sesión iniciada, así que hazlo " +
-		"antes de borrar la cuenta. Qué más hay que llevarse: " + base + "/ayuda/llevarse-todo."
+	out["acerca_de_este_archivo"] = textos.OrgDAboutFile.T(ctx, c.Actor.Handle, base)
 
 	err = s.tx(all, nil, func(q *store.Queries) error {
 		return audit.Write(all, q, audit.Event{Action: audit.AccountExported, ResourceKind: "user", ResourceID: c.Actor.Handle, IP: c.IP}.By(c.Actor))

@@ -7,6 +7,7 @@ import (
 	"context"
 
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // withSession dice si quien actúa es una persona con su sesión: ni un agente ni un token.
@@ -48,10 +49,21 @@ func (s *Service) Retreat(ctx context.Context, p store.Project, d Deployment) (*
 }
 
 func staleRetreat(env string, tx, floor uint64) error {
-	return conflict("@%d es anterior a lo puesto en %s (@%d): retiraría cambios y necesita el visto bueno de una persona sobre lo que hay ahora. Cancela este pedido y vuelve a pedirlo.", tx, env, floor)
+	return conflictEntregaA(func(ctx context.Context) string { return textos.EntregaARetiraCambios.T(ctx, tx, env, floor) })
 }
 
 // seenRetreat es el fallo de quien aprueba sin haber visto lo que se retira.
 func seenRetreat(env string, floor, tx uint64) error {
-	return conflict("Aprobar esto retira cambios: en %s está puesto @%d y se pondría @%d. Vuelve a mirar qué se retira y aprueba indicando que sustituye a @%d.", env, floor, tx, floor)
+	return conflictEntregaA(func(ctx context.Context) string {
+		return textos.EntregaAApruebaRetira.T(ctx, env, floor, tx) + textos.EntregaAApruebaSustit.T(ctx, floor)
+	})
+}
+
+// conflictEntregaA e invalidEntregaA son conflict e invalid con la frase en los dos idiomas; Msg sigue en español.
+func conflictEntregaA(f textos.EntregaAFrase) error {
+	return textos.EntregaAConFrase(conflict("%s", f.ES()), f)
+}
+
+func invalidEntregaA(f textos.EntregaAFrase) error {
+	return textos.EntregaAConFrase(invalid("%s", f.ES()), f)
 }

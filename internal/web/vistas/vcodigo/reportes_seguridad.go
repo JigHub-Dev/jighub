@@ -1,9 +1,12 @@
 package vcodigo
 
 import (
-	"jighub/internal/secreports"
-	"jighub/internal/web/vistas/vbase"
 	"strconv"
+
+	"jighub/internal/idioma"
+	"jighub/internal/secreports"
+	"jighub/internal/textos"
+	"jighub/internal/web/vistas/vbase"
 )
 
 // secTxValue es el valor del campo del cambio que arregla el fallo.
@@ -15,16 +18,16 @@ func secTxValue(tx int64) string {
 }
 
 // secState es cómo se enseña cada estado.
-func secState(state string) (kind, icon, text string) {
+func secState(state string) (kind, icon string, text idioma.Texto) {
 	switch state {
 	case secreports.Accepted:
-		return "aviso", "triangle-alert", "Aceptado"
+		return "aviso", "triangle-alert", textos.CodigoAnalisisAceptado
 	case secreports.Dismissed:
-		return "neutro", "x", "Descartado"
+		return "neutro", "x", textos.CodigoAnalisisDescartado
 	case secreports.Published:
-		return "ok", "check", "Publicado"
+		return "ok", "check", textos.CodigoAnalisisPublicado
 	}
-	return "peligro", "triangle-alert", "Sin revisar"
+	return "peligro", "triangle-alert", textos.CodigoAnalisisSinRevisar
 }
 
 type SecListVM struct {

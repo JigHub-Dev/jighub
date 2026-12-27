@@ -16,7 +16,10 @@ var (
 )
 
 // Registrar pone el detector. Solo lo llama internal/claves, al cargarse.
-func Registrar(f func(string) string) { detector, puesto = f, true }
+func Registrar(f func(string) string) {
+	detector, puesto = f, true
+	olvidar()
+}
 
 // Puesto dice si hay detector: un programa que no enlazara internal/claves no taparía nada.
 func Puesto() bool { return puesto }
@@ -26,7 +29,7 @@ func Texto(s string) string {
 	if s == "" {
 		return s
 	}
-	return detector(s)
+	return revisar(s)
 }
 
 type claveSistema struct{}

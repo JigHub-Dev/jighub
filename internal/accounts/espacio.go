@@ -12,6 +12,7 @@ import (
 	"jighub/internal/audit"
 	"jighub/internal/quota"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // MaxStorageLimitMB es el tope más alto que se puede poner (10 TB): más es un error al escribir.
@@ -26,7 +27,7 @@ func (s *Service) AdminStorageLimit(ctx context.Context, c Caller, handle string
 		return u, 0, 0, err
 	}
 	if u.Kind != "person" {
-		return u, 0, 0, notFound("El espacio es de las personas: un agente usa el de su responsable.")
+		return u, 0, 0, errFijo(KindNotFound, textos.OrgCEspacioDePersonas)
 	}
 	if s.Quota != nil {
 		baseMB = s.Quota.StorageBaseMB
@@ -42,13 +43,15 @@ func (s *Service) AdminStorageLimit(ctx context.Context, c Caller, handle string
 func CheckStorageLimit(baseMB, grantMB, mb int64) error {
 	switch {
 	case baseMB <= 0:
-		return invalid("Esta instalación no tiene tope de espacio: no hay nada que subir.")
+		return errFijo(KindInvalid, textos.OrgCSinTopeEspacio)
 	case mb == 0 && grantMB == 0:
-		return conflict("Ya tiene el tope de la instalación.")
+		return errFijo(KindConflict, textos.OrgCYaTopeInstalacion)
 	case mb != 0 && mb <= baseMB:
-		return invalid("El tope nuevo tiene que ser mayor que el de la instalación (%s).", quota.Size(baseMB<<20))
+		return errVisto(KindInvalid, func(ctx context.Context) string {
+			return textos.OrgCTopeMayor.T(ctx, textos.OrgCTamano(ctx, quota.Size(baseMB<<20)))
+		})
 	case mb > MaxStorageLimitMB:
-		return invalid("Ese tope es demasiado grande.")
+		return errFijo(KindInvalid, textos.OrgCTopeDemasiado)
 	}
 	return nil
 }

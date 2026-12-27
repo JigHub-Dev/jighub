@@ -1,6 +1,7 @@
 package vadmin
 
 import (
+	"jighub/internal/textos"
 	"jighub/internal/web/ui"
 	"jighub/internal/web/vistas/vbase"
 )
@@ -10,8 +11,8 @@ templ AdminSuspendPage(vm AdminSuspendVM) {
 		<div class="pagina pagina-estrecha">
 			<header class="pagina-cab">
 				<div>
-					<h1>Suspender { vbase.Plural(len(vm.Handles), "cuenta", "cuentas") }</h1>
-					<p>Se cierran sus sesiones, tokens, agentes y aplicaciones, y quedan en privado las organizaciones sin otra dueña activa. No se borra nada: cada una se puede levantar desde Moderación.</p>
+					<h1>{ textos.OrgANSuspended.T(ctx, len(vm.Handles)) }</h1>
+					<p>{ textos.OrgASuspendDesc.T(ctx) }</p>
 				</div>
 			</header>
 			<form class="form" method="post" action="/admin/cuentas/suspender">
@@ -28,10 +29,10 @@ templ AdminSuspendPage(vm AdminSuspendVM) {
 				if vm.Error != "" {
 					<p class="aviso-bloque" role="alert">{ vm.Error }</p>
 				}
-				@ui.TextArea(ui.FieldProps{ID: "lote-motivo", Name: "motivo", Label: "Motivo", Value: vm.Reason, Rows: 3, Required: true, Hint: "El mismo para todas. Queda en la auditoría y no se le envía a nadie."})
+				@ui.TextArea(ui.FieldProps{ID: "lote-motivo", Name: "motivo", Label: textos.ComunMotivo.T(ctx), Value: vm.Reason, Rows: 3, Required: true, Hint: textos.OrgASuspendReason.T(ctx)})
 				<div class="form-acciones">
-					@ui.Button(ui.ButtonProps{Variant: "peligro", Label: "Suspender " + vbase.Plural(len(vm.Handles), "cuenta", "cuentas"), Type: "submit"})
-					@ui.LinkButton(ui.ButtonProps{Variant: "fantasma", Label: "Cancelar", Href: vm.Return})
+					@ui.Button(ui.ButtonProps{Variant: "peligro", Label: textos.OrgANSuspended.T(ctx, len(vm.Handles)), Type: "submit"})
+					@ui.LinkButton(ui.ButtonProps{Variant: "fantasma", Label: textos.ComunCancelar.T(ctx), Href: vm.Return})
 				</div>
 			</form>
 		</div>

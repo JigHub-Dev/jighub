@@ -11,6 +11,7 @@ import (
 	"jighub/internal/proposals"
 	"jighub/internal/reglaclaves"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // MaxPatch es lo que puede pesar un parche, como el del formulario de propuestas.
@@ -42,7 +43,7 @@ func (p Patched) Paths() []string {
 func (s Service) FromPatch(ctx context.Context, p store.Project, patch string, base uint64, allow []string) (Patched, error) {
 	var out Patched
 	if len(patch) > MaxPatch {
-		return out, refuse(http.StatusRequestEntityTooLarge, "too_large", "Un parche admite hasta %d MiB.", MaxPatch>>20)
+		return out, refuseSaid(http.StatusRequestEntityTooLarge, "too_large", says1(textos.RevisionUnionParcheGrande, MaxPatch>>20))
 	}
 	if no := ProposalSecrets(reglaclaves.For(ctx, s.JD, p.JigdProject), nil, patch, allow); no != nil {
 		return out, no

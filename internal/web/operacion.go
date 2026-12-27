@@ -36,13 +36,13 @@ func (s *Server) ready(w http.ResponseWriter, r *http.Request) {
 		out["apagando"], out["listo"], code = true, false, http.StatusServiceUnavailable
 	}
 	if err := s.pool.Ping(ctx); err != nil {
-		out["db"], out["listo"], code = "caída", false, http.StatusServiceUnavailable
+		out["db"], out["listo"], code = "caída", false, http.StatusServiceUnavailable // idioma: no
 	}
 	if err := s.jd.Call(ctx, "ping", nil, nil); err != nil {
-		out["jigd"], out["listo"], code = "caído", false, http.StatusServiceUnavailable
+		out["jigd"], out["listo"], code = "caído", false, http.StatusServiceUnavailable // idioma: no
 	}
 	if s.queueUp != nil && !s.queueUp() {
-		out["cola"], out["listo"], code = "caída", false, http.StatusServiceUnavailable
+		out["cola"], out["listo"], code = "caída", false, http.StatusServiceUnavailable // idioma: no
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	s.writeJSON(w, code, out)
@@ -56,9 +56,9 @@ func (s *Server) metrics(w http.ResponseWriter, r *http.Request) {
 	}
 	st := s.pool.Stat()
 	extra := []obs.Gauge{
-		{Name: "jighub_db_pool_connections", Help: "Conexiones abiertas a PostgreSQL.", Value: float64(st.TotalConns())},
-		{Name: "jighub_db_pool_acquired", Help: "Conexiones de PostgreSQL en uso.", Value: float64(st.AcquiredConns())},
-		{Name: "jighub_db_pool_max", Help: "Máximo de conexiones a PostgreSQL.", Value: float64(st.MaxConns())},
+		{Name: "jighub_db_pool_connections", Help: "Conexiones abiertas a PostgreSQL.", Value: float64(st.TotalConns())}, // idioma: no
+		{Name: "jighub_db_pool_acquired", Help: "Conexiones de PostgreSQL en uso.", Value: float64(st.AcquiredConns())},  // idioma: no
+		{Name: "jighub_db_pool_max", Help: "Máximo de conexiones a PostgreSQL.", Value: float64(st.MaxConns())},          // idioma: no
 	}
 	up := 1.0
 	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
@@ -66,7 +66,7 @@ func (s *Server) metrics(w http.ResponseWriter, r *http.Request) {
 	if err := s.jd.Call(ctx, "ping", nil, nil); err != nil {
 		up = 0
 	}
-	extra = append(extra, obs.Gauge{Name: "jighub_jigd_up", Help: "1 si jigd contesta.", Value: up})
+	extra = append(extra, obs.Gauge{Name: "jighub_jigd_up", Help: "1 si jigd contesta.", Value: up}) // idioma: no
 	if s.vigia != nil {
 		extra = append(extra, s.vigia.Gauges(ctx)...)
 	}

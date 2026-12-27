@@ -1,7 +1,6 @@
 package web
 
 import (
-	"fmt"
 	"net/http"
 	"strconv"
 	"strings"
@@ -12,8 +11,10 @@ import (
 	"jighub/internal/accounts"
 	"jighub/internal/audit"
 	"jighub/internal/authz"
+	"jighub/internal/idioma"
 	"jighub/internal/scim"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 	"jighub/internal/web/vistas/vcuentas"
 )
@@ -31,16 +32,16 @@ func init() {
 		g.HandleFunc("POST /orgs/{org}/seguridad/scim/tokens/{id}/revocar", s.acct(s.orgScimTokenRevoke))
 	})
 	for k, v := range map[string]string{
-		audit.ScimTokenCreated:   "Creó un token SCIM",
-		audit.ScimTokenRevoked:   "Revocó un token SCIM",
-		audit.ScimTokenRejected:  "Se rechazó un token SCIM",
-		audit.ScimUserCreate:     "SCIM dio de alta a una persona",
-		audit.ScimUserUpdate:     "SCIM actualizó a una persona",
-		audit.ScimUserDeactivate: "SCIM desactivó a una persona",
-		audit.ScimGroupCreate:    "SCIM creó un equipo",
-		audit.ScimGroupUpdate:    "SCIM actualizó un equipo",
-		audit.ScimGroupDelete:    "SCIM borró un equipo",
-		audit.ScimGroupReject:    "SCIM no pudo poner a alguien en un equipo",
+		audit.ScimTokenCreated:   textos.CuentasEmpresaScimAuditTokenCreado.En(idioma.ES),
+		audit.ScimTokenRevoked:   textos.CuentasEmpresaScimAuditTokenRevocado.En(idioma.ES),
+		audit.ScimTokenRejected:  textos.CuentasEmpresaScimAuditTokenRechazado.En(idioma.ES),
+		audit.ScimUserCreate:     textos.CuentasEmpresaScimAuditAlta.En(idioma.ES),
+		audit.ScimUserUpdate:     textos.CuentasEmpresaScimAuditActualizo.En(idioma.ES),
+		audit.ScimUserDeactivate: textos.CuentasEmpresaScimAuditDesactivo.En(idioma.ES),
+		audit.ScimGroupCreate:    textos.CuentasEmpresaScimAuditEquipoCreado.En(idioma.ES),
+		audit.ScimGroupUpdate:    textos.CuentasEmpresaScimAuditEquipoCambiado.En(idioma.ES),
+		audit.ScimGroupDelete:    textos.CuentasEmpresaScimAuditEquipoBorrado.En(idioma.ES),
+		audit.ScimGroupReject:    textos.CuentasEmpresaScimAuditEquipoFallo.En(idioma.ES),
 	} {
 		vbase.AuditLabels[k] = v
 	}
@@ -49,9 +50,9 @@ func init() {
 func (s *Server) scimVM(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller, org store.Organization) (vcuentas.ScimVM, error) {
 	ctx := r.Context()
 	role, _ := s.authz.OrgRole(ctx, c.Actor, org.ID)
-	base := s.orgBase(w, r, u, c, org, role, "seguridad", "Aprovisionamiento SCIM")
+	base := s.orgBase(w, r, u, c, org, role, "seguridad", textos.CuentasEmpresaScimTitulo.T(ctx))
 	seg := "/orgs/" + org.Slug + "/seguridad"
-	base.Crumbs = []vbase.Crumb{{Label: "Organizaciones", Href: "/orgs"}, {Label: org.Name, Href: "/orgs/" + org.Slug}, {Label: "Seguridad", Href: seg}, {Label: "Aprovisionamiento SCIM"}}
+	base.Crumbs = []vbase.Crumb{{Label: textos.ComunOrganizaciones.T(ctx), Href: "/orgs"}, {Label: org.Name, Href: "/orgs/" + org.Slug}, {Label: textos.CuentasEmpresaScimSeg.T(ctx), Href: seg}, {Label: textos.CuentasEmpresaScimTitulo.T(ctx)}}
 	vm := vcuentas.ScimVM{OrgVM: base, Base: seg + "/scim", BaseURL: strings.TrimRight(s.cfg.BaseURL, "/") + "/scim/v2/" + org.Slug,
 		Roles: []authz.Role{authz.RoleReader, authz.RoleContributor, authz.RoleMaintainer}, TTLDays: []int{30, 60, 90}}
 	toks, err := s.accounts.ScimTokens(ctx, c, org)
@@ -79,7 +80,7 @@ func (s *Server) scimVM(w http.ResponseWriter, r *http.Request, u store.User, c 
 	for _, e := range evs {
 		label := vbase.AuditLabel(e.Action)
 		if e.Invitations > 0 {
-			label += fmt.Sprintf(" · enlaces de invitación anulados: %d", e.Invitations)
+			label += textos.CuentasEmpresaScimEnlaces.T(ctx, e.Invitations)
 		}
 		vm.Events = append(vm.Events, vcuentas.ScimEventRow{At: e.At, Label: label, Resource: e.Resource, Token: e.Token, IP: e.IP, Denied: e.Result == audit.Denied})
 	}
@@ -107,7 +108,7 @@ func (s *Server) orgScimTokenCreate(w http.ResponseWriter, r *http.Request, u st
 	back := "/orgs/" + org.Slug + "/seguridad/scim"
 	days, err := strconv.Atoi(formVal(r, "dias"))
 	if err != nil || days < 1 || days > int(accounts.ScimMaxTTL.Hours()/24) {
-		s.finish(w, r, back, errString("El vencimiento va de 1 a 90 días."), "")
+		s.finish(w, r, back, errString(textos.CuentasEmpresaScimPlazo.T(r.Context())), "")
 		return
 	}
 	raw, tok, err := s.accounts.CreateScimToken(r.Context(), c, org, formVal(r, "nombre"), time.Duration(days)*24*time.Hour, authz.Role(formVal(r, "rol")))
@@ -135,5 +136,5 @@ func (s *Server) orgScimTokenRevoke(w http.ResponseWriter, r *http.Request, u st
 		s.notFound(w, r)
 		return
 	}
-	s.finish(w, r, "/orgs/"+org.Slug+"/seguridad/scim", s.accounts.RevokeScimToken(r.Context(), c, org, id), "Token SCIM revocado. El proveedor deja de poder aprovisionar con él.")
+	s.finish(w, r, "/orgs/"+org.Slug+"/seguridad/scim", s.accounts.RevokeScimToken(r.Context(), c, org, id), textos.CuentasEmpresaScimRevocado.T(r.Context()))
 }

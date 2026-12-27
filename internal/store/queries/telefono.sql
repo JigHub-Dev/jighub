@@ -69,9 +69,10 @@ JOIN sessions s ON s.token_hash = d.session_token_hash AND s.user_id = d.user_id
 JOIN users u ON u.id = d.user_id
 WHERE d.next_at <= now() AND u.disabled_at IS NULL AND u.quarantined_at IS NULL
   AND s.expires_at > now() AND s.last_seen_at > now() - interval '14 days'
-  AND (EXISTS (SELECT 1 FROM notifications n WHERE n.user_id = d.user_id AND n.state = 'nueva' AND n.updated_at > d.seen_until AND jighub_enlace_abierto(n.project_id, n.href)
+  AND (EXISTS (SELECT 1 FROM notifications n WHERE n.user_id = d.user_id AND n.state = 'nueva' AND n.updated_at > d.seen_until AND NOT EXISTS (SELECT 1 FROM projects p WHERE p.id = n.project_id AND ((p.issues_off AND n.href ~ '^/[^/]+/[^/]+/(issues|hitos|preguntas|filtros)([/?#]|$)')
+       OR (p.wiki_off AND n.href ~ '^/[^/]+/[^/]+/wiki([/?#]|$)') OR (NOT p.discussions_on AND n.href ~ '^/[^/]+/[^/]+/discusiones([/?#]|$)')))
                  AND n.updated_at <= now() - sqlc.arg(margin_seconds)::int * interval '1 second')
-       OR EXISTS (SELECT 1 FROM conv_notices c WHERE c.recipient_user_id = d.user_id AND c.read_at IS NULL AND c.created_at > d.seen_until AND jighub_asunto_abierto(c.project_id, c.subject_kind)
+       OR EXISTS (SELECT 1 FROM conv_notices c WHERE c.recipient_user_id = d.user_id AND c.read_at IS NULL AND c.created_at > d.seen_until AND NOT EXISTS (SELECT 1 FROM projects p WHERE p.id = c.project_id AND ((p.issues_off AND c.subject_kind = 'issue') OR (p.wiki_off AND c.subject_kind = 'wiki') OR (NOT p.discussions_on AND c.subject_kind = 'discussion')))
                  AND c.created_at <= now() - sqlc.arg(margin_seconds)::int * interval '1 second'))
 ORDER BY d.next_at, d.id
 LIMIT sqlc.arg(max_rows)::int;
@@ -98,7 +99,8 @@ WHERE n.user_id = sqlc.arg(user_id) AND n.state = 'nueva' AND (n.snoozed_until I
   AND n.updated_at > sqlc.arg(since)::timestamptz AND (n.updated_at, n.id) < (sqlc.arg(upto)::timestamptz, sqlc.arg(before_id)::bigint)
   AND (n.project_id IS NULL OR n.project_id <> ALL(sqlc.arg(hidden)::uuid[]))
   AND n.updated_at > now() - interval '3 days'
-  AND jighub_enlace_abierto(n.project_id, n.href)
+  AND NOT COALESCE((p.issues_off AND n.href ~ '^/[^/]+/[^/]+/(issues|hitos|preguntas|filtros)([/?#]|$)')
+       OR (p.wiki_off AND n.href ~ '^/[^/]+/[^/]+/wiki([/?#]|$)') OR (NOT p.discussions_on AND n.href ~ '^/[^/]+/[^/]+/discusiones([/?#]|$)'), false)
   AND n.kind = ANY(sqlc.arg(kinds)::text[])
   AND (n.kind <> 'analisis-grave' OR n.urgency = 'inmediata')
   AND (n.kind <> 'cola-agentes' OR n.subject = 'cola-sin-tareas')
@@ -138,7 +140,7 @@ WHERE n.recipient_user_id = sqlc.arg(user_id)::uuid
         AND f.subject_kind = n.subject_kind AND f.subject_key = n.subject_key AND f.user_id = n.recipient_user_id AND f.state = 'subscribed'))
   AND n.read_at IS NULL AND (n.snoozed_until IS NULL OR n.snoozed_until <= now())
   AND NOT n.mail_capped
-  AND jighub_asunto_abierto(n.project_id, n.subject_kind)
+  AND NOT ((p.issues_off AND n.subject_kind = 'issue') OR (p.wiki_off AND n.subject_kind = 'wiki') OR (NOT p.discussions_on AND n.subject_kind = 'discussion'))
   AND n.created_at > sqlc.arg(since)::timestamptz AND (n.created_at, n.id) < (sqlc.arg(upto)::timestamptz, sqlc.arg(before_id)::uuid)
   AND n.project_id <> ALL(sqlc.arg(hidden)::uuid[])
   AND n.created_at > now() - interval '3 days'

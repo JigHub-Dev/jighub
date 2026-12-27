@@ -4,35 +4,39 @@ package vadmin
 // para miembros, como el gasto: quien arma la página no lo lee para los demás.
 
 import (
+	"context"
+
+	"jighub/internal/idioma"
 	"jighub/internal/issues"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 )
 
 // costTimeText es lo que pasó desde la cola hasta que entró.
-func costTimeText(c issues.IssueCost) string {
+func costTimeText(ctx context.Context, c issues.IssueCost) string {
 	d, known := c.QueueToLand()
 	if !known {
-		return "no consta"
+		return textos.OrgCNoConsta.T(ctx)
 	}
-	return vbase.FmtDur(d.Milliseconds())
+	return DurIn(ctx, vbase.FmtDur(d.Milliseconds()))
 }
 
 // costTakesText reparte las tomas: «2 lo terminaron · 1 sin éxito».
-func costTakesText(c issues.IssueCost) string {
+func costTakesText(ctx context.Context, c issues.IssueCost) string {
 	out := ""
-	add := func(n int, one, many string) {
+	add := func(n int, what idioma.Plural) {
 		if n == 0 {
 			return
 		}
 		if out != "" {
 			out += " · "
 		}
-		out += vbase.Plural(n, one, many)
+		out += what.T(ctx, n)
 	}
-	add(c.Finished, "lo terminó", "lo terminaron")
-	add(c.Failed, "sin éxito", "sin éxito")
-	add(c.Relays, "relevo", "relevos")
-	add(c.Removed, "retirada", "retiradas")
-	add(len(c.Holders), "en curso", "en curso")
+	add(c.Finished, textos.OrgCNLoTerminaron)
+	add(c.Failed, textos.OrgCNSinExito)
+	add(c.Relays, textos.OrgCNRelevos)
+	add(c.Removed, textos.OrgCNRetiradas)
+	add(len(c.Holders), textos.OrgCNEnCurso)
 	return out
 }

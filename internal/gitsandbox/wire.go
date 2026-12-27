@@ -59,7 +59,7 @@ func readFrame(r io.Reader, limit int) (byte, []byte, error) {
 	}
 	n := binary.BigEndian.Uint32(head[1:])
 	if uint64(n) > uint64(limit) {
-		return 0, nil, fmt.Errorf("trama de %d bytes: pasa el tope", n)
+		return 0, nil, fmt.Errorf("trama de %d bytes: pasa el tope", n) // idioma: no, error interno
 	}
 	body := make([]byte, n)
 	if _, err := io.ReadFull(r, body); err != nil {

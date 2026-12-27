@@ -16,6 +16,7 @@ import (
 	"jighub/internal/config"
 	"jighub/internal/rls"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 )
 
@@ -24,7 +25,7 @@ import (
 // (auth.UserFor no la devuelve), y dentro authz recorta a ella. Una ruta nueva nace cerrada: solo se abre lo de abajo. La
 // instalación de una sola empresa es la excepción (jighub_sso_whole_account).
 
-// ssoOwnPath dice si la ruta es de la organización (slug y la referencia de su SSO): sus proyectos y tableros, su
+// ssoOwnPath dice si la ruta es de la organización (slug y la referencia de su SSO): sus proyectos, su
 // administración, su propio SSO, salir, aceptar las condiciones, «confirma que eres tú», que solo confirma esta misma
 // sesión, y /ajustes/sesion, que solo dice si sigue abierta (conserva.js la pregunta antes de enviar). Lo de la persona que
 // cuelga de /orgs/{org} (seguirla, enseñarla en el perfil, patrocinarla, contestar a una invitación, a que la nombren dueña o a
@@ -55,7 +56,7 @@ func ssoEnrolPath(path string) bool {
 // la que activarlos, así que se le deja activar el TOTP desde esta. El TOTP solo no abre ninguna sesión; una passkey sí, y
 // por eso no se registra desde aquí.
 func (s *Server) ssoOnlyWayIn(ctx context.Context, user, org uuid.UUID) bool {
-	ok, err := s.q.SSOOnlyWayIn(rls.Maintenance(ctx, "¿a la cuenta solo la abre este SSO?"), store.SSOOnlyWayInParams{OrgID: org, UserID: user})
+	ok, err := s.q.SSOOnlyWayIn(rls.Maintenance(ctx, "¿a la cuenta solo la abre este SSO?"), store.SSOOnlyWayInParams{OrgID: org, UserID: user}) // idioma: no
 	if err != nil {
 		slog.ErrorContext(ctx, "sso: no se pudo saber cómo entra la cuenta", "error", err)
 		return false
@@ -66,7 +67,7 @@ func (s *Server) ssoOnlyWayIn(ctx context.Context, user, org uuid.UUID) bool {
 // ssoSession lee a qué organización se ciñe una sesión nacida de un SSO; pgx.ErrNoRows si no lo es. Open queda para quien
 // llama, salvo la que abre la cuenta entera.
 func (s *Server) ssoSession(ctx context.Context, hash []byte) (store.GetSessionSSOScopeRow, authz.SSOSession, error) {
-	row, err := s.q.GetSessionSSOScope(rls.Maintenance(ctx, "a qué organización se ciñe la sesión"), hash)
+	row, err := s.q.GetSessionSSOScope(rls.Maintenance(ctx, "a qué organización se ciñe la sesión"), hash) // idioma: no
 	if err != nil {
 		return row, authz.SSOSession{}, err
 	}
@@ -113,7 +114,7 @@ func (s *Server) ssoInvitation(r *http.Request, user, org uuid.UUID) bool {
 		return false
 	}
 	token, _, _ := strings.Cut(rest, "/")
-	link, err := s.accounts.LookupInvitation(rls.Maintenance(r.Context(), "de qué organización es el enlace de invitación"), token, user)
+	link, err := s.accounts.LookupInvitation(rls.Maintenance(r.Context(), "de qué organización es el enlace de invitación"), token, user) // idioma: no
 	return err == nil && link.Org.ID == org
 }
 
@@ -123,5 +124,5 @@ func (s *Server) ssoOutsideNotice(w http.ResponseWriter, r *http.Request) {
 	if !ok || ss.Open || !strings.Contains(r.Header.Get("Accept"), "text/html") {
 		return
 	}
-	s.avisoSet(w, "aviso", "Entraste con el inicio de sesión único de una organización y esa sesión solo abre lo suyo. Para el resto de tu cuenta, entra con tu passkey, GitHub, Google o «No puedo entrar», si tu cuenta los tiene.")
+	s.avisoSet(w, "aviso", textos.EnjambreAccesoSsoFueraOrg.T(r.Context()))
 }

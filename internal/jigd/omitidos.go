@@ -13,8 +13,8 @@ import (
 
 // Los rellenos que llegan a `blame` y `search`, que no traen `omitted`. El del motivo dice lo mismo que ListedMotive.
 const (
-	fillerMotive = "motivo no publicado"
-	fillerTask   = "no publicado"
+	fillerMotive = "motivo no publicado" // idioma: no, lo que manda jig, se compara
+	fillerTask   = "no publicado"        // idioma: no, lo que manda jig, se compara
 )
 
 // unmarshalResult decodifica el `result` de una respuesta.

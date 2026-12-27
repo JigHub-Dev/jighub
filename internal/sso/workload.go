@@ -4,14 +4,15 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
-	"errors"
-	"fmt"
 	"net/url"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/coreos/go-oidc/v3/oidc"
+
+	"jighub/internal/idioma"
+	"jighub/internal/textos"
 )
 
 // Tokens OIDC de cargas de trabajo (el token que un trabajo de CI pide a GitHub Actions, GitLab CI u otro emisor). La verificación
@@ -137,7 +138,7 @@ func (k *limitedKeys) VerifySignature(ctx context.Context, jwt string) ([]byte, 
 	gated := !known && !k.lastMiss.IsZero() && k.now().Sub(k.lastMiss) < unknownKeyGap
 	k.mu.Unlock()
 	if gated {
-		return nil, errors.New("clave de firma desconocida; inténtalo de nuevo en unos segundos")
+		return nil, idioma.NuevoError(textos.EnjambreAccesoCiClaveDesconocida)
 	}
 	out, err := k.inner.VerifySignature(ctx, jwt)
 	k.mu.Lock()
@@ -175,11 +176,11 @@ func (c *Client) workloadIssuer(ctx context.Context, issuer string) (*workloadIs
 		JWKSURI string `json:"jwks_uri"`
 	}
 	if err := op.Claims(&meta); err != nil || meta.JWKSURI == "" {
-		return nil, errors.New("el emisor no publica la dirección de sus claves (jwks_uri)")
+		return nil, idioma.NuevoError(textos.EnjambreAccesoCiSinJwks)
 	}
 	u, err := url.Parse(meta.JWKSURI)
 	if err != nil || u.Host == "" || u.User != nil || (u.Scheme != "https" && !(c.allowPrivate && u.Scheme == "http")) {
-		return nil, errors.New("la dirección de claves del emisor no es https")
+		return nil, idioma.NuevoError(textos.EnjambreAccesoCiJwksNoHttps)
 	}
 	wi := &workloadIssuer{keys: &limitedKeys{inner: oidc.NewRemoteKeySet(c.ctx(context.Background()), meta.JWKSURI), now: time.Now, known: map[string]bool{}}, at: time.Now()}
 	if c.wissuer == nil || len(c.wissuer) > 256 {
@@ -194,7 +195,7 @@ func (c *Client) workloadIssuer(ctx context.Context, issuer string) (*workloadIs
 // Los errores son para el registro interno: no se devuelven tal cual a quien presentó el token.
 func (c *Client) VerifyWorkload(ctx context.Context, issuer, raw string, chk WorkloadCheck) (WorkloadToken, error) {
 	if len(raw) > maxJWTSize {
-		return WorkloadToken{}, errors.New("el token es demasiado largo")
+		return WorkloadToken{}, idioma.NuevoError(textos.EnjambreAccesoCiTokenLargo)
 	}
 	wi, err := c.workloadIssuer(ctx, issuer)
 	if err != nil {
@@ -203,12 +204,12 @@ func (c *Client) VerifyWorkload(ctx context.Context, issuer, raw string, chk Wor
 	v := oidc.NewVerifier(issuer, wi.keys, &oidc.Config{SupportedSigningAlgs: signingAlgs, SkipClientIDCheck: true, SkipExpiryCheck: true})
 	idt, err := v.Verify(c.ctx(ctx), raw)
 	if err != nil {
-		return WorkloadToken{}, fmt.Errorf("el token no es válido: %w", err)
+		return WorkloadToken{}, &errDato{say: textos.EnjambreAccesoCiTokenNoValido.T, cause: err}
 	}
 	tok := WorkloadToken{Issuer: idt.Issuer, Subject: idt.Subject, Audience: idt.Audience, Expiry: idt.Expiry, IssuedAt: idt.IssuedAt}
 	var all map[string]any
 	if err := idt.Claims(&all); err != nil {
-		return WorkloadToken{}, errors.New("no pude leer los claims del token")
+		return WorkloadToken{}, idioma.NuevoError(textos.EnjambreAccesoCiSinClaims)
 	}
 	tok.Claims = all
 	tok.JTI, _ = all["jti"].(string)
@@ -216,7 +217,7 @@ func (c *Client) VerifyWorkload(ctx context.Context, issuer, raw string, chk Wor
 		tok.NotBefore = time.Unix(int64(nbf), 0)
 	}
 	if tok.JTI == "" || len(tok.JTI) > 256 {
-		return tok, errors.New("el token no trae jti")
+		return tok, idioma.NuevoError(textos.EnjambreAccesoCiSinJti)
 	}
 	if chk.SkipTime {
 		return tok, nil
@@ -227,15 +228,15 @@ func (c *Client) VerifyWorkload(ctx context.Context, issuer, raw string, chk Wor
 	}
 	switch {
 	case tok.Expiry.IsZero():
-		return tok, errors.New("el token no trae exp")
+		return tok, idioma.NuevoError(textos.EnjambreAccesoCiSinExp)
 	case now.After(tok.Expiry.Add(WorkloadSkew)):
-		return tok, errors.New("el token venció")
+		return tok, idioma.NuevoError(textos.EnjambreAccesoCiVencido)
 	case tok.Expiry.After(now.Add(workloadMaxAhead)):
-		return tok, errors.New("el token vive demasiado: su exp está a más de 24 horas")
+		return tok, idioma.NuevoError(textos.EnjambreAccesoCiDemasiadoLargo)
 	case !tok.NotBefore.IsZero() && tok.NotBefore.After(now.Add(WorkloadSkew)):
-		return tok, errors.New("el token aún no vale (nbf)")
+		return tok, idioma.NuevoError(textos.EnjambreAccesoCiAunNo)
 	case !tok.IssuedAt.IsZero() && tok.IssuedAt.After(now.Add(WorkloadSkew)):
-		return tok, errors.New("el token está emitido en el futuro (iat)")
+		return tok, idioma.NuevoError(textos.EnjambreAccesoCiFuturo)
 	}
 	return tok, nil
 }

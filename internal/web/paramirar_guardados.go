@@ -1,6 +1,6 @@
 package web
 
-// «Guardados» de «Para mirar» tiene consultas propias: la lista principal está recortada y un aviso guardado hace tiempo caería
+// «Guardados» de «Avisos» tiene consultas propias: la lista principal está recortada y un aviso guardado hace tiempo caería
 // fuera. No hay tope de guardados, así que la vista va por páginas.
 
 import (
@@ -8,6 +8,9 @@ import (
 	"slices"
 	"strconv"
 
+	"github.com/google/uuid"
+
+	"jighub/internal/db"
 	"jighub/internal/notify"
 	"jighub/internal/store"
 	"jighub/internal/web/vistas/vrevision"
@@ -18,15 +21,23 @@ const savedPerPage = 50
 // loadSaved trae todo lo guardado que la persona todavía puede ver, sin los títulos de los motivos: los pone quien enseña la
 // página (inboxTitles).
 func (s *Server) loadSaved(ctx context.Context, u store.User) ([]vrevision.InboxItem, error) {
-	rows, err := s.q.ListSavedInbox(ctx, u.ID)
-	if err != nil {
-		return nil, err
-	}
-	notices, err := s.q.ListSavedNotices(ctx, &u.ID)
-	if err != nil {
+	var rows []store.ListSavedInboxRow
+	var notices []store.ListSavedNoticesRow
+	if err := db.Juntas(ctx,
+		func(ctx context.Context) (err error) { rows, err = s.q.ListSavedInbox(ctx, u.ID); return },
+		func(ctx context.Context) (err error) { notices, err = s.q.ListSavedNotices(ctx, &u.ID); return },
+	); err != nil {
 		return nil, err
 	}
 	readers, me := notify.NewReader(s.q), actorOf(&u)
+	var of []uuid.UUID
+	for _, n := range rows {
+		of = append(of, notify.Named(n.Kind, n.ProjectID, n.Detail)...)
+	}
+	for _, n := range notices {
+		of = append(of, n.ProjectID)
+	}
+	readers.Load(ctx, me, of)
 	var items []vrevision.InboxItem
 	for _, row := range rows {
 		n := store.ListInboxRow(row)
@@ -34,9 +45,12 @@ func (s *Server) loadSaved(ctx context.Context, u store.User) ([]vrevision.Inbox
 			items = append(items, inboxNotification(n))
 		}
 	}
-	ref := s.noticeRefs(ctx, u)
-	for _, row := range notices {
-		n := store.ListNoticesForUserRow(row)
+	named := make([]store.ListNoticesForUserRow, len(notices))
+	for i, row := range notices {
+		named[i] = store.ListNoticesForUserRow(row)
+	}
+	ref := s.noticeRefs(ctx, u, named)
+	for _, n := range named {
 		if readers.Shows(ctx, me, n.Kind, &n.ProjectID, nil) {
 			items = append(items, s.inboxNotice(n, ref))
 		}

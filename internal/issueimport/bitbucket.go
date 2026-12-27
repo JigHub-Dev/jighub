@@ -16,6 +16,9 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+
+	"jighub/internal/idioma"
+	"jighub/internal/textos"
 )
 
 // KindBitbucket es el origen Bitbucket Cloud.
@@ -31,9 +34,9 @@ const (
 )
 
 var (
-	errBitbucketRepo     = newErr(ErrRepoName, "escribe el repositorio de Bitbucket como workspace/repositorio o con su dirección de bitbucket.org")
-	errBitbucketNotFound = newErr(ErrNotFound, "Bitbucket no encontró ese repositorio. Si es privado, hace falta un token con permiso de lectura")
-	errBitbucketAuth     = newErr(ErrAuth, "Bitbucket rechazó el token: usa un API token de Atlassian o un token de acceso que pueda leer repositorios y pull requests (las app passwords ya no sirven)")
+	errBitbucketRepo     = newErr(ErrRepoName, textos.IssuesIImpBbRepo.T)
+	errBitbucketNotFound = newErr(ErrNotFound, textos.IssuesIImpBbNoEncontrado.T)
+	errBitbucketAuth     = newErr(ErrAuth, textos.IssuesIImpBbToken.T)
 
 	bbWorkspaceRE = regexp.MustCompile(`^[A-Za-z0-9_-]{1,100}$`)
 )
@@ -123,7 +126,7 @@ func NewBitbucket(token string, repo BitbucketRepo) *Bitbucket {
 		notFound:  errBitbucketNotFound,
 		auth:      errBitbucketAuth,
 		forbidden: true,
-		anonymous: "60 peticiones por hora sin token",
+		anonymous: textos.IssuesIImpSin60,
 	})}
 }
 
@@ -187,7 +190,7 @@ func (b *Bitbucket) walk(ctx context.Context, first string, pages int, each func
 		}
 		n++
 		if len(page.Values) > b.Max.PageItems {
-			return limitf("una página de Bitbucket trae más de %d elementos", b.Max.PageItems)
+			return limited(say1(textos.IssuesIImpBbPagina, b.Max.PageItems))
 		}
 		for _, raw := range page.Values {
 			if len(raw) > b.Max.ElementBytes {
@@ -202,15 +205,15 @@ func (b *Bitbucket) walk(ctx context.Context, first string, pages int, each func
 			return nil
 		}
 		if !b.sameAPI(page.Next) {
-			return &plainErr{msg: "Bitbucket anunció la página siguiente en otra dirección: no se sigue"}
+			return &bilingual{textos.IssuesIImpBbOtraDireccion.T, &plainErr{msg: textos.IssuesIImpBbOtraDireccion.En(idioma.ES)}}
 		}
 		if seen[page.Next] {
-			return limitf("la paginación de Bitbucket se repite")
+			return limited(textos.IssuesIImpBbRepite.T)
 		}
 		seen[page.Next] = true
 		next = page.Next
 	}
-	return limitf("una lista de Bitbucket pasa de %d páginas", pages)
+	return limited(say1(textos.IssuesIImpBbLista, pages))
 }
 
 // listPages es el tope de páginas de una lista: el mismo número de elementos que en los demás orígenes.

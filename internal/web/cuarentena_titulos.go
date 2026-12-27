@@ -21,7 +21,7 @@ import (
 // stashedTitle nombra en la lista un título apartado solo; no es una tabla.
 const stashedTitle = "titulos"
 
-const titleMark = "(título apartado)"
+const titleMark = "(título apartado)" // idioma: no (se guarda en la base y las consultas la buscan)
 
 // minTitle: un título más corto casaría con texto que no es suyo.
 const minTitle = 12

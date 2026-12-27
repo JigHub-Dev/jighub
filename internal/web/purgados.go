@@ -21,10 +21,12 @@ import (
 
 	"jighub/internal/audit"
 	"jighub/internal/conv"
+	"jighub/internal/idioma"
 	"jighub/internal/purgados"
 	"jighub/internal/rls"
 	"jighub/internal/store"
 	"jighub/internal/tasks"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 )
 
@@ -32,7 +34,7 @@ import (
 // (todo, con ella apagada; las cuentas, siempre) lo pone en cuarentena y avisa. Con error jighub no debe abrir: la lista está
 // perdida, no se entiende, o no se pudo aplicar ni apartar. Repetirlo no hace nada.
 func (s *Server) ReapplyPurged(ctx context.Context) error {
-	ctx = rls.Maintenance(ctx, "volver a eliminar lo eliminado antes de abrir")
+	ctx = rls.Maintenance(ctx, "volver a eliminar lo eliminado antes de abrir") // idioma: no, registro del servidor
 	pending, halves, err := s.conv.Purged.Pending(ctx, s.q)
 	if err != nil {
 		return err
@@ -42,7 +44,7 @@ func (s *Server) ReapplyPurged(ctx context.Context) error {
 	}
 	// Los proyectos no se borran al arrancar, se cierran: por eso van con la eliminación encendida o apagada.
 	if pending, err = s.keepClosed(ctx, pending); err != nil {
-		return fmt.Errorf("no se pudieron cerrar los proyectos borrados que volvieron: %w", err)
+		return fmt.Errorf("no se pudieron cerrar los proyectos borrados que volvieron: %w", err) // idioma: no, registro del servidor
 	}
 	// PurgeEnabled y no cfg.Purge: con «borrar» y sin la protección de lo que borró la moderación se queda en contar.
 	left := pending
@@ -61,7 +63,7 @@ func (s *Server) ReapplyPurged(ctx context.Context) error {
 		}
 	}
 	if err := s.quarantine(ctx, left); err != nil {
-		return fmt.Errorf("no se pudo apartar lo eliminado que volvió: %w", err)
+		return fmt.Errorf("no se pudo apartar lo eliminado que volvió: %w", err) // idioma: no, registro del servidor
 	}
 	s.tellUnapplied(ctx, left)
 	return nil
@@ -70,7 +72,7 @@ func (s *Server) ReapplyPurged(ctx context.Context) error {
 // applyPurge vuelve a eliminar entries y las da por hechas. No admite cuentas.
 func (s *Server) applyPurge(ctx context.Context, entries []purgados.Entry) error {
 	// Lo apartado de estos comentarios vuelve a su sitio antes de eliminarlo (se elimina por su texto) y sus citas se quitan
-	// (cuarentena_citas.go). Lo que no vuelva se descarta después; los avisos de un fragmento se quedan vacíos.
+	// (cuarentena_citas.go). Lo que no vuelva se descarta después.
 	lines, comments := []string{}, []uuid.UUID{}
 	var reviews []purgados.Entry
 	for _, e := range entries {
@@ -87,7 +89,7 @@ func (s *Server) applyPurge(ctx context.Context, entries []purgados.Entry) error
 	}
 	for _, e := range entries {
 		if err := s.reapplyPurge(ctx, e); err != nil {
-			return fmt.Errorf("no se pudo volver a eliminar «%s»: %w", e.Line(), err)
+			return fmt.Errorf("no se pudo volver a eliminar «%s»: %w", e.Line(), err) // idioma: no, registro del servidor
 		}
 		if err := s.q.InsertPurgedLine(ctx, e.Line()); err != nil {
 			return err
@@ -97,7 +99,7 @@ func (s *Server) applyPurge(ctx context.Context, entries []purgados.Entry) error
 		return err
 	}
 	if len(entries) > 0 {
-		slog.InfoContext(ctx, "lista de lo eliminado: aplicada a esta base", "líneas", len(entries))
+		slog.InfoContext(ctx, "lista de lo eliminado: aplicada a esta base", "líneas", len(entries)) // idioma: no, registro del servidor
 	}
 	return nil
 }
@@ -140,7 +142,7 @@ func (s *Server) tellUnapplied(ctx context.Context, pending []purgados.Entry) {
 		return
 	}
 	slog.WarnContext(ctx, "lista de lo eliminado: esta base tiene cosas anotadas como eliminadas que no se han borrado; las que están quedan en cuarentena",
-		"líneas", len(pending), "por_clase", counts)
+		"líneas", len(pending), "por_clase", counts) // idioma: no, registro del servidor
 	tag, err := s.pool.Exec(ctx, `INSERT INTO instance_settings (key, value) VALUES ($1, $2)
 		ON CONFLICT (key) DO UPDATE SET value = excluded.value, updated_at = now() WHERE instance_settings.value <> excluded.value`, unappliedKey, value)
 	if err != nil {
@@ -160,18 +162,18 @@ func (s *Server) tellUnapplied(ctx context.Context, pending []purgados.Entry) {
 		if err != nil || u.Email == nil || *u.Email == "" {
 			continue
 		}
+		mctx := idioma.Con(ctx, u.Language)
 		if err := s.q.InsertSecurityMail(ctx, store.InsertSecurityMailParams{UserID: id, Address: *u.Email,
-			Subject: "jighub: hay cosas eliminadas sin aplicar a la base",
-			Body: "La lista de lo eliminado tiene líneas que la base de esta instalación no ha aplicado (" + counts + "). Suele pasar al restaurar un respaldo anterior.\n\n" +
-				"No se ha borrado nada de eso: lo que haya vuelto está en cuarentena (las cuentas no entran, las imágenes y los fragmentos no se sirven, un comentario se aparta él solo y, con otro texto eliminado del que no se puedan apartar todas las copias, su proyecto queda cerrado). Mira el panel de administración.",
-			Href: "/admin"}); err != nil {
+			Subject: textos.OrgFPurgeMailSubject.T(mctx),
+			Body:    textos.OrgFPurgeMailBody.T(mctx, counts),
+			Href:    "/admin"}); err != nil {
 			slog.ErrorContext(ctx, "lista de lo eliminado: no se pudo encolar el aviso", "error", err)
 		}
 	}
 }
 
-// keepClosed cierra los proyectos borrados que volvieron y da por atendidas sus líneas. Devuelve las demás de pending: las de
-// proyectos no entran en el recuento de lo que está sin aplicar.
+// keepClosed cierra los proyectos borrados que volvieron y da por atendidas sus líneas y las de clases retiradas. Devuelve las
+// demás de pending: ni unas ni otras entran en el recuento de lo que está sin aplicar.
 func (s *Server) keepClosed(ctx context.Context, pending []purgados.Entry) (rest []purgados.Entry, err error) {
 	if err := s.closeRestored(ctx); err != nil {
 		return nil, err
@@ -179,6 +181,11 @@ func (s *Server) keepClosed(ctx context.Context, pending []purgados.Entry) (rest
 	for _, e := range pending {
 		switch e.Kind {
 		case purgados.ProjectGone:
+		case purgados.RetiredSnippet, purgados.RetiredSnippetVersion, purgados.RetiredSnippetComment:
+			// Lo que sus avisos tuvieran apartado no vuelve.
+			if _, err := s.pool.Exec(ctx, `DELETE FROM quarantine_stash WHERE line = $1`, e.Line()); err != nil {
+				return nil, err
+			}
 		case purgados.ProjectKept:
 			if err := s.noteProjectKept(ctx, e); err != nil {
 				return nil, err
@@ -237,7 +244,7 @@ func (s *Server) closeRestored(ctx context.Context) error {
 			return err
 		}
 		if n == 0 {
-			return fmt.Errorf("el proyecto %s sigue abierto", p.ID)
+			return fmt.Errorf("el proyecto %s sigue abierto", p.ID) // idioma: no, registro del servidor
 		}
 		if err := audit.Record(octx, s.q, audit.Event{OrgID: &p.OrgID, ActorKind: "system", Action: audit.ProjectRestoreClosed, ResourceKind: "project", ResourceID: p.Slug}); err != nil {
 			slog.ErrorContext(ctx, "auditoría: no se pudo registrar", "acción", audit.ProjectRestoreClosed, "error", err)
@@ -266,8 +273,6 @@ func (s *Server) noteProjectKept(ctx context.Context, e purgados.Entry) error {
 
 func (s *Server) reapplyPurge(ctx context.Context, e purgados.Entry) error {
 	switch e.Kind {
-	case purgados.Snippet, purgados.SnippetVersion, purgados.SnippetComment:
-		return s.frags().Reapply(ctx, e) // sin proyecto
 	case purgados.Image:
 		if _, err := s.pool.Exec(ctx, `DELETE FROM wiki_images WHERE id = $1`, e.ID); err != nil {
 			return err

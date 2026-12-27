@@ -2,7 +2,6 @@ package web
 
 import (
 	"context"
-	"fmt"
 	"log/slog"
 	"net/http"
 	"sort"
@@ -17,8 +16,10 @@ import (
 	"jighub/internal/authz"
 	"jighub/internal/community"
 	"jighub/internal/config"
+	"jighub/internal/idioma"
 	"jighub/internal/notify"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/ui"
 	"jighub/internal/web/vistas/vbase"
 	"jighub/internal/web/vistas/vcuentas"
@@ -26,16 +27,16 @@ import (
 
 func (s *Server) orgsView(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
 	ctx := r.Context()
-	vm := vcuentas.OrgsVM{Page: s.pageFor(w, r, u, "Organizaciones", "orgs", vbase.Crumb{Label: "Organizaciones"}), CanCreate: u.IsInstanceAdmin || s.cfg.OpenOrgs}
+	vm := vcuentas.OrgsVM{Page: s.pageFor(w, r, u, textos.ComunOrganizaciones.T(ctx), "orgs", vbase.Crumb{Label: textos.ComunOrganizaciones.T(ctx)}), CanCreate: u.IsInstanceAdmin || s.cfg.OpenOrgs}
 	s.ensureSpace(ctx, u)
 	rows, err := s.q.ListOrgsForUser(ctx, u.ID)
 	if err != nil {
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer tus organizaciones", err.Error())
+		s.fail(w, r, http.StatusInternalServerError, textos.OrgCNoLeimosOrgs.T(ctx), idioma.Mensaje(ctx, err))
 		return
 	}
 	flags, err := s.q.ListMyOrgFlags(ctx, u.ID)
 	if err != nil {
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer tus organizaciones", err.Error())
+		s.fail(w, r, http.StatusInternalServerError, textos.OrgCNoLeimosOrgs.T(ctx), idioma.Mensaje(ctx, err))
 		return
 	}
 	mine := map[uuid.UUID]store.ListMyOrgFlagsRow{}
@@ -52,11 +53,11 @@ func (s *Server) orgsView(w http.ResponseWriter, r *http.Request, u store.User, 
 			OnProfile: f.OnProfile, OwnerOffered: f.OwnerOffered, OfferedBy: f.OfferedBy})
 	}
 	if vm.Invited, err = s.myInvites(ctx, u.ID); err != nil {
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer tus invitaciones", err.Error())
+		s.fail(w, r, http.StatusInternalServerError, textos.OrgCNoLeimosInvitaciones.T(ctx), idioma.Mensaje(ctx, err))
 		return
 	}
 	if vm.Transfers, err = s.incomingTransfers(ctx, u.ID); err != nil {
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer las peticiones de traspaso", err.Error())
+		s.fail(w, r, http.StatusInternalServerError, textos.OrgCNoLeimosTraspasos.T(ctx), idioma.Mensaje(ctx, err))
 		return
 	}
 	s.render(w, r, http.StatusOK, vcuentas.OrgsPage(vm))
@@ -72,10 +73,10 @@ func (s *Server) orgCreate(w http.ResponseWriter, r *http.Request, u store.User,
 		return
 	}
 	if s.billing.Enabled() { // en la nube nace en el plan Gratis: el aviso enlaza sus límites
-		s.finish(w, r, "/orgs/"+org.Slug+"/proyectos", nil, "Organización creada en el plan Gratis."+ui.FlashLinkSep+s.billingBack(org))
+		s.finish(w, r, "/orgs/"+org.Slug+"/proyectos", nil, textos.OrgCOrgCreadaGratis.T(r.Context())+ui.FlashLinkSep+s.billingBack(org))
 		return
 	}
-	s.finish(w, r, "/orgs/"+org.Slug+"/proyectos", nil, "Organización creada.")
+	s.finish(w, r, "/orgs/"+org.Slug+"/proyectos", nil, textos.OrgCOrgCreada.T(r.Context()))
 }
 
 // needsOrg dice si, en la nube, a esta cuenta le falta crear su organización para poder tener proyectos. ctx tiene que ver
@@ -113,9 +114,15 @@ func (s *Server) loadOrg(w http.ResponseWriter, r *http.Request, c accounts.Call
 func (s *Server) orgBase(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller, org store.Organization, role authz.Role, tab, title string) vbase.OrgVM {
 	ctx := r.Context()
 	duties, _ := s.q.ListMemberDuties(ctx, store.ListMemberDutiesParams{OrgID: org.ID, UserID: u.ID})
+	vm := s.orgFlags(ctx, c, org, role, tab, duties)
+	vm.Page = s.pageFor(w, r, u, title+" · "+org.Name, "orgs", vbase.Crumb{Label: textos.ComunOrganizaciones.T(ctx), Href: "/orgs"}, vbase.Crumb{Label: org.Name, Href: "/orgs/" + org.Slug}, vbase.Crumb{Label: title})
+	return vm
+}
+
+// orgFlags es lo que decide qué secciones de la organización se enseñan, sin armar la página.
+func (s *Server) orgFlags(ctx context.Context, c accounts.Caller, org store.Organization, role authz.Role, tab string, duties []string) vbase.OrgVM {
 	return vbase.OrgVM{
 		HasDuty: len(duties) > 0,
-		Page:    s.pageFor(w, r, u, title+" · "+org.Name, "orgs", vbase.Crumb{Label: "Organizaciones", Href: "/orgs"}, vbase.Crumb{Label: org.Name, Href: "/orgs/" + org.Slug}, vbase.Crumb{Label: title}),
 		Org:     org, Role: role, Tab: tab,
 		CanManage:  s.authz.Can(ctx, c.Actor, authz.OrgMembersManage, authz.OrgRes(org.ID)),
 		CanTeams:   s.authz.Can(ctx, c.Actor, authz.OrgTeamsManage, authz.OrgRes(org.ID)),
@@ -141,10 +148,10 @@ func (s *Server) orgProjects(w http.ResponseWriter, r *http.Request, u store.Use
 		return
 	}
 	ctx := r.Context()
-	vm := s.orgBase(w, r, u, c, org, role, "proyectos", "Proyectos")
+	vm := s.orgBase(w, r, u, c, org, role, "proyectos", textos.ComunProyectos.T(ctx))
 	visible, err := s.authz.ReadableProjects(ctx, c.Actor)
 	if err != nil {
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer los proyectos", err.Error())
+		s.fail(w, r, http.StatusInternalServerError, textos.OrgCNoLeimosProyectos.T(ctx), idioma.Mensaje(ctx, err))
 		return
 	}
 	var own []store.Project
@@ -157,7 +164,7 @@ func (s *Server) orgProjects(w http.ResponseWriter, r *http.Request, u store.Use
 	own, filter, props, err := s.orgPropertyFilter(r, org.ID, own)
 	if err != nil {
 		s.logErr(r, err)
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer los proyectos", "Vuelve a cargar la página.")
+		s.fail(w, r, http.StatusInternalServerError, textos.OrgCNoLeimosProyectos.T(ctx), textos.OrgCRecargaPagina.T(ctx))
 		return
 	}
 	vm.Filter = filter
@@ -191,7 +198,7 @@ func (s *Server) orgProjectCreate(w http.ResponseWriter, r *http.Request, u stor
 	}
 	back := "/orgs/" + org.Slug + "/proyectos"
 	if !s.mayRegisterProjects(c) {
-		s.finish(w, r, back, &accounts.Error{Kind: accounts.KindForbidden, Msg: accounts.RegisterOnlyAdmin}, "")
+		s.finish(w, r, back, errString(textos.OrgAErrRegisterAdmin.T(r.Context())), "")
 		return
 	}
 	jigd := formVal(r, "jigd")
@@ -202,7 +209,7 @@ func (s *Server) orgProjectCreate(w http.ResponseWriter, r *http.Request, u stor
 		}
 	}
 	if !exists {
-		s.finish(w, r, back, &accounts.Error{Kind: accounts.KindInvalid, Msg: "Ese proyecto de jig no existe en jigd."}, "")
+		s.finish(w, r, back, errString(textos.OrgCProyectoNoEnJigd.T(r.Context())), "")
 		return
 	}
 	slug := formVal(r, "slug")
@@ -214,7 +221,7 @@ func (s *Server) orgProjectCreate(w http.ResponseWriter, r *http.Request, u stor
 		s.finish(w, r, back, err, "")
 		return
 	}
-	s.finish(w, r, "/"+org.Slug+"/"+p.Slug+"/ajustes/acceso", nil, "Proyecto registrado. Revisa quién tiene acceso.")
+	s.finish(w, r, "/"+org.Slug+"/"+p.Slug+"/ajustes/acceso", nil, textos.OrgCProyectoRegistrado.T(r.Context()))
 }
 
 // ---- miembros e invitaciones ----
@@ -229,10 +236,10 @@ func (s *Server) orgMembers(w http.ResponseWriter, r *http.Request, u store.User
 
 func (s *Server) renderMembers(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller, org store.Organization, role authz.Role, newInvite, newValid string) {
 	ctx := r.Context()
-	vm := s.orgBase(w, r, u, c, org, role, "miembros", "Miembros")
+	vm := s.orgBase(w, r, u, c, org, role, "miembros", textos.OrgCMiembros.T(ctx))
 	rows, err := s.q.ListOrgMembers(ctx, org.ID)
 	if err != nil {
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer los miembros", err.Error())
+		s.fail(w, r, http.StatusInternalServerError, textos.OrgCNoLeimosMiembros.T(ctx), idioma.Mensaje(ctx, err))
 		return
 	}
 	// Un rol o un tipo que no existen en la dirección se ignoran: el formulario solo ofrece los que hay.
@@ -252,7 +259,7 @@ func (s *Server) renderMembers(w http.ResponseWriter, r *http.Request, u store.U
 	if vm.CanTeams {
 		teams, err := s.q.ListTeams(ctx, org.ID)
 		if err != nil {
-			s.fail(w, r, http.StatusInternalServerError, "No pudimos leer los equipos", err.Error())
+			s.fail(w, r, http.StatusInternalServerError, textos.OrgCNoLeimosEquipos.T(r.Context()), idioma.Mensaje(r.Context(), err))
 			return
 		}
 		for _, t := range teams {
@@ -293,9 +300,9 @@ func (s *Server) orgMemberAdd(w http.ResponseWriter, r *http.Request, u store.Us
 
 // addOrgMember suma (o invita) a una cuenta, avisa a quien toque y devuelve el mensaje para quien lo pidió.
 func (s *Server) addOrgMember(r *http.Request, u store.User, c accounts.Caller, org store.Organization, targetID uuid.UUID, handle string, role authz.Role) (string, error) {
-	msg := "Miembro añadido."
+	msg := textos.OrgCMiembroAnadido.T(r.Context())
 	if role == authz.RoleOwner && targetID != u.ID {
-		msg = "Añadido como mantenedor: será dueño cuando lo acepte en Organizaciones."
+		msg = textos.OrgCAnadidoMantenedor.T(r.Context())
 	}
 	err := s.accounts.AddMember(r.Context(), c, org, handle, role)
 	if n, invited := s.pendingNotice(r.Context(), u, org, nil, handle); err == nil && invited {
@@ -303,10 +310,11 @@ func (s *Server) addOrgMember(r *http.Request, u store.User, c accounts.Caller, 
 		// El aviso de acceso es la invitación: decir «Te añadieron» a quien solo está invitado sería falso.
 		s.evAccess(r.Context(), u, n.To, org.ID, n.Dest, n.Event)
 	} else if err == nil && role == authz.RoleOwner { // entra como mantenedor y el cargo de dueño lo acepta
-		s.evOwnerOffer(r.Context(), u, org, handle, "Te añadieron a la organización @"+org.Slug)
+		s.evOwnerOffer(r.Context(), u, org, handle, textos.OrgCTeAnadieronOrg.T(s.noticeLang(r.Context(), handle), org.Slug))
 	} else if err == nil {
+		lctx := s.noticeLang(r.Context(), handle)
 		s.evAccess(r.Context(), u, handle, org.ID, "organizacion:"+org.ID.String(), notify.Event{Href: "/" + org.Slug,
-			Title: "Te añadieron a la organización @" + org.Slug, Body: "@" + u.Handle + " te dio el rol de " + role.Label() + "."})
+			Title: textos.OrgCTeAnadieronOrg.T(lctx, org.Slug), Body: textos.OrgCTeDioElRol.T(lctx, u.Handle, role.LabelIn(lctx))})
 	}
 	if err == nil {
 		msg += s.tokensInherit(r.Context(), nil, targetID)
@@ -328,14 +336,14 @@ func (s *Server) orgMemberRole(w http.ResponseWriter, r *http.Request, u store.U
 	if s.ownerChange(r.Context(), org.ID, uid, role) && !s.requireConfirmed(w, r, u) {
 		return
 	}
-	msg := "Rol cambiado."
+	msg := textos.OrgCRolCambiado.T(r.Context())
 	if old, _ := s.q.GetOrgMemberRole(r.Context(), store.GetOrgMemberRoleParams{OrgID: org.ID, UserID: uid}); role == authz.RoleOwner && uid != u.ID && old != string(authz.RoleOwner) {
-		msg = "Propuesta enviada: será dueño cuando lo acepte en Organizaciones."
+		msg = textos.OrgCPropuestaEnviada.T(r.Context())
 	}
 	err = s.accounts.SetMemberRole(r.Context(), c, org, uid, role)
 	if err == nil && role == authz.RoleOwner { // si ya era dueño no quedó propuesta y no avisa
 		if to, toErr := s.q.GetUser(r.Context(), uid); toErr == nil {
-			s.evOwnerOffer(r.Context(), u, org, to.Handle, "Te proponen ser dueño de la organización @"+org.Slug)
+			s.evOwnerOffer(r.Context(), u, org, to.Handle, textos.OrgCTeProponenDueno.T(s.noticeLang(r.Context(), to.Handle), org.Slug))
 		}
 	}
 	if err == nil {
@@ -360,9 +368,9 @@ func (s *Server) orgAnswerOwnership(w http.ResponseWriter, r *http.Request, _ st
 		return
 	}
 	accept := formVal(r, "respuesta") == "aceptar"
-	msg := "Propuesta rechazada."
+	msg := textos.OrgCPropuestaRechazada.T(r.Context())
 	if accept {
-		msg = "Ahora eres dueño de " + org.Name + "."
+		msg = textos.OrgCAhoraEresDueno.T(r.Context(), org.Name)
 	}
 	s.finish(w, r, "/orgs", s.accounts.AnswerOwnership(r.Context(), c, org, accept), msg)
 }
@@ -383,9 +391,9 @@ func (s *Server) orgOnProfile(w http.ResponseWriter, r *http.Request, u store.Us
 		s.notFound(w, r)
 		return
 	}
-	msg := "Ya no sale en tu perfil."
+	msg := textos.OrgCYaNoSaleEnPerfil.T(r.Context())
 	if show {
-		msg = org.Name + " sale ahora en tu perfil."
+		msg = textos.OrgCSaleEnPerfil.T(r.Context(), org.Name)
 	}
 	s.finish(w, r, "/orgs", err, msg)
 }
@@ -403,10 +411,10 @@ func (s *Server) orgMemberRemove(w http.ResponseWriter, r *http.Request, u store
 	if s.ownerChange(r.Context(), org.ID, uid, "") && !s.requireConfirmed(w, r, u) {
 		return
 	}
-	to, msg := "/orgs/"+org.Slug+"/miembros", "Miembro quitado."
+	to, msg := "/orgs/"+org.Slug+"/miembros", textos.OrgCMiembroQuitado.T(r.Context())
 	err = s.accounts.RemoveMember(r.Context(), c, org, uid)
 	if uid == u.ID && err == nil { // si no pudo salir, el motivo se lee donde pulsó
-		to, msg = "/orgs", "Saliste de la organización."
+		to, msg = "/orgs", textos.OrgCSalisteOrg.T(r.Context())
 	}
 	s.finish(w, r, to, err, msg)
 }
@@ -421,7 +429,7 @@ func (s *Server) orgInviteCreate(w http.ResponseWriter, r *http.Request, u store
 		s.finish(w, r, "/orgs/"+org.Slug+"/miembros", err, "")
 		return
 	}
-	s.renderMembers(w, r, u, c, org, role, strings.TrimRight(s.cfg.BaseURL, "/")+"/invitacion/"+token, linkValidity(inv))
+	s.renderMembers(w, r, u, c, org, role, strings.TrimRight(s.cfg.BaseURL, "/")+"/invitacion/"+token, linkValidity(r.Context(), inv))
 }
 
 func (s *Server) orgInviteRevoke(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
@@ -434,7 +442,7 @@ func (s *Server) orgInviteRevoke(w http.ResponseWriter, r *http.Request, u store
 		s.notFound(w, r)
 		return
 	}
-	s.finish(w, r, "/orgs/"+org.Slug+"/miembros", s.accounts.RevokeInvitation(r.Context(), c, org, id), "Invitación anulada.")
+	s.finish(w, r, "/orgs/"+org.Slug+"/miembros", s.accounts.RevokeInvitation(r.Context(), c, org, id), textos.OrgCInvitacionAnulada.T(r.Context()))
 }
 
 // linkSpec es el enlace que pide el formulario; lo que no sea un número se rechaza en el servicio.
@@ -455,12 +463,12 @@ func linkSpec(r *http.Request, until *time.Time) accounts.LinkSpec {
 }
 
 // linkValidity dice cuántas veces y hasta cuándo sirve el enlace recién creado: se elige al crearlo.
-func linkValidity(inv store.OrgInvitation) string {
-	uses := "una sola vez"
+func linkValidity(ctx context.Context, inv store.OrgInvitation) string {
+	uses := textos.OrgCUnaSolaVez.T(ctx)
 	if inv.MaxUses > 1 {
-		uses = fmt.Sprintf("para %d usos", inv.MaxUses)
+		uses = textos.OrgCParaUsos.T(ctx, int(inv.MaxUses))
 	}
-	return "vale " + uses + " y vence el " + vbase.Fecha(inv.ExpiresAt.Time) + "."
+	return textos.OrgCValeYVence.T(ctx, uses, idioma.Dia(ctx, inv.ExpiresAt.Time.Local()))
 }
 
 // linkSignupNote dice a quien crea enlaces qué pasa con quien no tiene cuenta cuando su enlace no la crea como siempre: el de
@@ -472,11 +480,11 @@ func (s *Server) linkSignupNote(ctx context.Context, creator store.User) string 
 	case open && (creator.IsInstanceAdmin || s.accessMail != nil || len(s.providerLinks("")) > 0):
 		return ""
 	case open:
-		return "Esta instalación no tiene cómo comprobar el correo de quien llega: este enlace no crea cuentas, solo sirve a quien ya tiene una."
+		return textos.OrgCEnlaceSinCorreo.T(ctx)
 	case creator.IsInstanceAdmin:
-		return "El registro de esta instalación está cerrado, pero tú la administras: tu enlace sí crea la cuenta de quien no la tiene."
+		return textos.OrgCEnlaceAdminCrea.T(ctx)
 	}
-	return "El registro de esta instalación está cerrado: este enlace no crea cuentas, solo sirve a quien ya tiene una."
+	return textos.OrgCEnlaceRegistroCerrado.T(ctx)
 }
 
 // linkRows son los enlaces pendientes de la organización (project nil) o de un proyecto.
@@ -507,10 +515,10 @@ func (s *Server) orgTeams(w http.ResponseWriter, r *http.Request, u store.User, 
 	if !ok {
 		return
 	}
-	vm := s.orgBase(w, r, u, c, org, role, "equipos", "Equipos")
+	vm := s.orgBase(w, r, u, c, org, role, "equipos", textos.OrgCEquipos.T(r.Context()))
 	rows, err := s.q.ListTeams(r.Context(), org.ID)
 	if err != nil {
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer los equipos", err.Error())
+		s.fail(w, r, http.StatusInternalServerError, textos.OrgCNoLeimosEquipos.T(r.Context()), idioma.Mensaje(r.Context(), err))
 		return
 	}
 	vm.Teams = teamTree(rows)
@@ -527,7 +535,7 @@ func (s *Server) orgTeamCreate(w http.ResponseWriter, r *http.Request, u store.U
 		s.finish(w, r, "/orgs/"+org.Slug+"/equipos", err, "")
 		return
 	}
-	s.finish(w, r, "/orgs/"+org.Slug+"/equipos/"+t.Slug, nil, "Equipo creado. Añade a sus miembros.")
+	s.finish(w, r, "/orgs/"+org.Slug+"/equipos/"+t.Slug, nil, textos.OrgCEquipoCreado.T(r.Context()))
 }
 
 func (s *Server) loadTeam(w http.ResponseWriter, r *http.Request, c accounts.Caller) (store.Organization, authz.Role, store.Team, bool) {
@@ -548,24 +556,24 @@ func (s *Server) orgTeam(w http.ResponseWriter, r *http.Request, u store.User, c
 	if !ok {
 		return
 	}
-	vm := s.orgBase(w, r, u, c, org, role, "equipos", "Equipos")
-	vm.Crumbs = []vbase.Crumb{{Label: "Organizaciones", Href: "/orgs"}, {Label: org.Name, Href: "/orgs/" + org.Slug}, {Label: "Equipos", Href: "/orgs/" + org.Slug + "/equipos"}, {Label: t.Name}}
+	vm := s.orgBase(w, r, u, c, org, role, "equipos", textos.OrgCEquipos.T(r.Context()))
+	vm.Crumbs = []vbase.Crumb{{Label: textos.ComunOrganizaciones.T(r.Context()), Href: "/orgs"}, {Label: org.Name, Href: "/orgs/" + org.Slug}, {Label: textos.OrgCEquipos.T(r.Context()), Href: "/orgs/" + org.Slug + "/equipos"}, {Label: t.Name}}
 	members, err := s.q.ListTeamMembers(r.Context(), t.ID)
 	if err != nil {
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer el equipo", err.Error())
+		s.fail(w, r, http.StatusInternalServerError, textos.OrgCNoLeimosEquipo.T(r.Context()), idioma.Mensaje(r.Context(), err))
 		return
 	}
 	vm.Team = &vbase.TeamVM{Team: t, Members: members}
 	if err := s.teamNesting(r.Context(), c, vm.Team); err != nil {
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer el equipo", err.Error())
+		s.fail(w, r, http.StatusInternalServerError, textos.OrgCNoLeimosEquipo.T(r.Context()), idioma.Mensaje(r.Context(), err))
 		return
 	}
 	if err := s.teamJoining(r.Context(), u, c, vm.Team, vm.CanTeams); err != nil {
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer el equipo", err.Error())
+		s.fail(w, r, http.StatusInternalServerError, textos.OrgCNoLeimosEquipo.T(r.Context()), idioma.Mensaje(r.Context(), err))
 		return
 	}
 	if vm.Team.ReviewRule, err = s.accounts.TeamReviewRule(r.Context(), t.ID); err != nil {
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer el equipo", err.Error())
+		s.fail(w, r, http.StatusInternalServerError, textos.OrgCNoLeimosEquipo.T(r.Context()), idioma.Mensaje(r.Context(), err))
 		return
 	}
 	// Es una ayuda para quien reparte acceso: si falla, la ficha se ve igual.
@@ -582,7 +590,7 @@ func (s *Server) orgTeamMemberAdd(w http.ResponseWriter, r *http.Request, u stor
 	}
 	handle := strings.TrimPrefix(formVal(r, "usuario"), "@")
 	err := s.accounts.AddTeamMember(r.Context(), c, org, t.ID, handle)
-	msg := "Añadido al equipo."
+	msg := textos.OrgCAnadidoAlEquipo.T(r.Context())
 	if err == nil {
 		if target, tErr := s.q.GetUserByHandle(r.Context(), handle); tErr == nil {
 			msg += s.tokensInherit(r.Context(), nil, target.ID)
@@ -601,7 +609,7 @@ func (s *Server) orgTeamMemberRemove(w http.ResponseWriter, r *http.Request, u s
 		s.notFound(w, r)
 		return
 	}
-	s.finish(w, r, "/orgs/"+org.Slug+"/equipos/"+t.Slug, s.accounts.RemoveTeamMember(r.Context(), c, org, t.ID, uid), "Quitado del equipo.")
+	s.finish(w, r, "/orgs/"+org.Slug+"/equipos/"+t.Slug, s.accounts.RemoveTeamMember(r.Context(), c, org, t.ID, uid), textos.OrgCQuitadoDelEquipo.T(r.Context()))
 }
 
 func (s *Server) orgTeamLeave(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
@@ -609,7 +617,7 @@ func (s *Server) orgTeamLeave(w http.ResponseWriter, r *http.Request, u store.Us
 	if !ok {
 		return
 	}
-	s.finish(w, r, "/orgs/"+org.Slug+"/equipos/"+t.Slug, s.accounts.RemoveTeamMember(r.Context(), c, org, t.ID, u.ID), "Saliste del equipo.")
+	s.finish(w, r, "/orgs/"+org.Slug+"/equipos/"+t.Slug, s.accounts.RemoveTeamMember(r.Context(), c, org, t.ID, u.ID), textos.OrgCSalisteEquipo.T(r.Context()))
 }
 
 func (s *Server) orgTeamDelete(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
@@ -622,7 +630,7 @@ func (s *Server) orgTeamDelete(w http.ResponseWriter, r *http.Request, u store.U
 		s.finish(w, r, "/orgs/"+org.Slug+"/equipos/"+t.Slug, err, "")
 		return
 	}
-	s.finish(w, r, "/orgs/"+org.Slug+"/equipos", nil, "Equipo borrado.")
+	s.finish(w, r, "/orgs/"+org.Slug+"/equipos", nil, textos.OrgCEquipoBorrado.T(r.Context()))
 }
 
 // ---- agentes de la organización ----
@@ -633,11 +641,11 @@ func (s *Server) orgAgents(w http.ResponseWriter, r *http.Request, u store.User,
 		return
 	}
 	ctx := r.Context()
-	vm := s.orgBase(w, r, u, c, org, role, "agentes", "Agentes")
+	vm := s.orgBase(w, r, u, c, org, role, "agentes", textos.ComunAgentes.T(ctx))
 	vm.Agents = vbase.AgentsVM{Base: "/orgs/" + org.Slug + "/agentes", Org: &org, Roles: []authz.Role{authz.RoleReader, authz.RoleContributor, authz.RoleMaintainer}}
 	agents, err := s.q.ListAgentsOfOrg(ctx, &org.ID)
 	if err != nil {
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer los agentes", err.Error())
+		s.fail(w, r, http.StatusInternalServerError, textos.OrgCNoLeimosAgentes.T(ctx), idioma.Mensaje(ctx, err))
 		return
 	}
 	for _, a := range agents {
@@ -664,5 +672,5 @@ func (s *Server) orgAgentCreate(w http.ResponseWriter, r *http.Request, u store.
 		s.finish(w, r, "/orgs/"+org.Slug+"/agentes", err, "")
 		return
 	}
-	s.finish(w, r, "/orgs/"+org.Slug+"/agentes/"+a.Handle, nil, "Agente creado. Crea su primer token abajo.")
+	s.finish(w, r, "/orgs/"+org.Slug+"/agentes/"+a.Handle, nil, textos.OrgCAgenteCreado.T(r.Context()))
 }

@@ -2,7 +2,6 @@ package proposals
 
 import (
 	"context"
-	"errors"
 	"time"
 
 	"github.com/google/uuid"
@@ -10,11 +9,13 @@ import (
 	"jighub/internal/authz"
 	"jighub/internal/campoerr"
 	"jighub/internal/conv"
+	"jighub/internal/idioma"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // ErrNotYourReviewRequest: un agente intentó retirar una petición de revisión que no hizo él ni va dirigida a él (DropReview).
-var ErrNotYourReviewRequest = errors.New("un agente solo retira las peticiones de revisión que hizo él o que le hicieron a él: esta la retira quien la pidió o una persona con permiso")
+var ErrNotYourReviewRequest = idioma.NuevoError(textos.RevisionUnionPedirAjena)
 
 // Pedir a alguien que revise una propuesta. No bloquea ni aprueba nada: le llega el aviso y la ve marcada hasta que comente.
 // Quién puede pedirlo y a quién se le puede pedir lo decide quien llama con authz.
@@ -60,10 +61,10 @@ func (s *Service) ReviewRequests(ctx context.Context, p store.Project, number in
 // el aviso. Volver a pedírselo a quien ya comentó la deja pendiente otra vez.
 func (s *Service) AskReview(ctx context.Context, p store.Project, pr Proposal, asker, target store.User) (asked bool, err error) {
 	if pr.State != StateOpen {
-		return false, fail("La propuesta #%d no está abierta.", pr.Number)
+		return false, diTexto1(textos.RevisionUnionPedirNoAbierta, pr.Number)
 	}
 	if target.ID == pr.Author.ID {
-		return false, fail("Quien propuso no puede revisarse a sí mismo.")
+		return false, diTexto(textos.RevisionUnionPedirNoPropia)
 	}
 	have, err := s.ReviewRequests(ctx, p, pr.Number)
 	if err != nil {
@@ -83,7 +84,7 @@ func (s *Service) AskReview(ctx context.Context, p store.Project, pr Proposal, a
 		}
 	}
 	if !known && len(have) >= MaxReviewRequests {
-		return false, badField(campoerr.Dato{Field: "user", Expected: "personas a las que pedir", Max: MaxReviewRequests}, "Una propuesta admite pedir revisión a %d personas como mucho.", MaxReviewRequests)
+		return false, campoerr.Con(diTexto1(textos.RevisionUnionPedirMax, MaxReviewRequests), campoerr.Dato{Field: "user", Expected: "personas a las que pedir", Max: MaxReviewRequests}) // idioma: no (Expected es de la API)
 	}
 	if err := s.q.UpsertProposalReviewRequest(ctx, store.UpsertProposalReviewRequestParams{ProjectID: p.ID, Number: int32(pr.Number), UserID: target.ID, RequestedBy: by}); err != nil {
 		return false, err
@@ -111,6 +112,7 @@ func (s *Service) DropReview(ctx context.Context, p store.Project, number int, u
 	if err != nil || n == 0 {
 		return false, err
 	}
+	s.closeAsk(ctx, p, int32(number), userID)
 	// A quién se le deja de pedir, para webhooks y eventos. Ya está quitada: si la cuenta no se puede leer, solo falta el aviso.
 	if u, err := s.q.GetUser(ctx, userID); err == nil {
 		who := conv.User(by.ID, by.Handle)

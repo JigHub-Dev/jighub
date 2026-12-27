@@ -3,22 +3,23 @@ package vbase
 import (
 	"strconv"
 
+	"jighub/internal/textos"
 	"jighub/internal/web/ui"
 )
 
 // countersSwap es la respuesta fuera de banda que actualiza las cifras de la cabecera. data nil: fuera de un proyecto.
 templ CountersSwap(data map[string]string, inbox bool) {
 	if data != nil {
-		@ui.CounterSwap("tronco", data["tronco"], "es la punta")
+		@ui.CounterSwap("tronco", data["tronco"], textos.BarraEsLaPunta.T(ctx))
 		@ui.CounterSwap("cambios", data["tronco"], "")
 		@ui.CounterSwap("verde", data["verde"], "")
-		@ui.CounterSwap("issues", data["issues"], "abiertos")
-		@ui.CounterSwap("propuestas", data["propuestas"], "abiertas")
-		@ui.CounterSwap("enjambre", data["enjambre"], "agentes trabajando")
+		@ui.CounterSwap("issues", data["issues"], textos.BarraAbiertos.T(ctx))
+		@ui.CounterSwap("propuestas", data["propuestas"], textos.BarraAbiertas.T(ctx))
+		@ui.CounterSwap("enjambre", data["enjambre"], textos.BarraAgentesTrabajando.T(ctx))
 	}
 	if inbox {
 		if n := badgeOf(ctx); n > 0 {
-			@ui.CounterSwap("parami", ui.Tally(n), "pendientes")
+			@ui.CounterSwap("parami", ui.Tally(n), textos.BarraPendientes.T(ctx))
 		} else {
 			@ui.CounterSwap("parami", "", "")
 		}
@@ -27,9 +28,9 @@ templ CountersSwap(data map[string]string, inbox bool) {
 
 templ SwitcherList(items []SwitchItem, q string, rest int) {
 	if len(items) == 0 && q == "" {
-		<p class="conm-nota">Todavía no hay proyectos que puedas ver.</p>
+		<p class="conm-nota">{ textos.ProyectoVariosSinProyectosVisibles.T(ctx) }</p>
 	} else if len(items) == 0 {
-		<p class="conm-nota" role="status">Ningún proyecto coincide.</p>
+		<p class="conm-nota" role="status">{ textos.ProyectoVariosNingunCoincide.T(ctx) }</p>
 	} else {
 		<ul role="list">
 			for _, it := range items {
@@ -40,7 +41,7 @@ templ SwitcherList(items []SwitchItem, q string, rest int) {
 							<span class="conm-dato mono">
 								{ "@" + strconv.FormatUint(it.Tip, 10) }
 								if it.Green > 0 {
-									<span class="conm-verde"><span class="sr">, verde </span>{ "@" + strconv.FormatUint(it.Green, 10) }</span>
+									<span class="conm-verde"><span class="sr">{ textos.ProyectoVariosVerdeSr.T(ctx) } </span>{ "@" + strconv.FormatUint(it.Green, 10) }</span>
 								}
 							</span>
 						}
@@ -49,9 +50,9 @@ templ SwitcherList(items []SwitchItem, q string, rest int) {
 			}
 		</ul>
 		if rest > 0 && q == "" {
-			<p class="conm-nota" role="status">Hay { Plural(rest, "proyecto más", "proyectos más") }: escribe para buscar.</p>
+			<p class="conm-nota" role="status">{ textos.ProyectoVariosProyectosMas.T(ctx, rest) }</p>
 		} else if rest > 0 {
-			<p class="conm-nota" role="status">Hay { Plural(rest, "coincidencia más", "coincidencias más") }: escribe algo más.</p>
+			<p class="conm-nota" role="status">{ textos.ProyectoVariosCoincidenciasMas.T(ctx, rest) }</p>
 		}
 	}
 }

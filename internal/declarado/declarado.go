@@ -10,8 +10,8 @@ import (
 
 // Aviso es lo que se dice de todo lo declarado; Marca, lo que va en la línea de un listado.
 const (
-	Aviso = "declarado por el origen, no comprobado aquí"
-	Marca = " [declarado, no comprobado aquí]"
+	Aviso = "declarado por el origen, no comprobado aquí" // idioma: no
+	Marca = " [declarado, no comprobado aquí]"            // idioma: no
 )
 
 const (
@@ -63,13 +63,13 @@ func (c Campos) Faltan() []string {
 	}
 	var out []string
 	if c.Unpublished {
-		out = append(out, "sin archivos publicados")
+		out = append(out, "sin archivos publicados") // idioma: no
 	} else if slices.Contains(c.Omitted, "files") {
-		out = append(out, "faltan versiones de archivos")
+		out = append(out, "faltan versiones de archivos") // idioma: no
 	}
-	for _, x := range [][2]string{{"agent", "agente no publicado"}, {"model", "modelo no publicado"}, {"reason", "motivo no publicado"},
-		{"task", "tarea no publicada"}, {"notes", "nota no publicada"}, {"check", "comprobación no publicada"},
-		{"zones", "zonas no publicadas"}} {
+	for _, x := range [][2]string{{"agent", "agente no publicado"}, {"model", "modelo no publicado"}, {"reason", "motivo no publicado"}, // idioma: no
+		{"task", "tarea no publicada"}, {"notes", "nota no publicada"}, {"check", "comprobación no publicada"}, // idioma: no
+		{"zones", "zonas no publicadas"}} { // idioma: no
 		if slices.Contains(c.Omitted, x[0]) {
 			out = append(out, x[1])
 		}
@@ -85,29 +85,29 @@ func (c Campos) Datos() []string {
 	}
 	var out []string
 	if o.Check != nil {
-		out = append(out, "comprobación: "+o.Check.texto())
+		out = append(out, "comprobación: "+o.Check.texto()) // idioma: no
 	}
 	for _, z := range o.Zones[:min(len(o.Zones), topeZonas)] {
 		out = append(out, "zona: "+z.texto())
 	}
 	if mas := len(o.Zones) - topeZonas; mas > 0 {
-		out = append(out, "zonas: y "+strconv.Itoa(mas)+" más")
+		out = append(out, "zonas: y "+strconv.Itoa(mas)+" más") // idioma: no
 	}
-	prueba := "no dicho"
+	prueba := "no dicho" // idioma: no
 	if o.AgentTest != nil {
-		prueba = "no (falló)"
+		prueba = "no (falló)" // idioma: no
 		if *o.AgentTest {
-			prueba = "sí (pasó)"
+			prueba = "sí (pasó)" // idioma: no
 		}
 	}
-	verde := "no dicho"
+	verde := "no dicho" // idioma: no
 	switch o.Green {
 	case "fast":
-		verde = "rápido"
+		verde = "rápido" // idioma: no
 	case "full":
 		verde = "completo"
 	}
-	return append(out, "prueba del agente: "+prueba, "verde en el origen: "+verde)
+	return append(out, "prueba del agente: "+prueba, "verde en el origen: "+verde) // idioma: no
 }
 
 func (o Orden) texto() string {

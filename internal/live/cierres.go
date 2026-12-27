@@ -18,16 +18,16 @@ import (
 func (w *Watcher) closeIncident(ctx context.Context, p store.Project, trunk string, id int64) error {
 	ev := notify.Event{
 		Project: p, OrgSlug: w.orgSlug(p), Kind: notify.KindIncidentClosed, Subject: "incidente " + strconv.FormatInt(id, 10),
-		Resolves: notify.KindIncident, Title: "Incidente cerrado en " + w.fullName(p), Href: w.base(p) + "/verificacion",
+		Resolves: notify.KindIncident, Title: "Incidente cerrado en " + w.fullName(p), Href: w.base(p) + "/verificacion", // idioma: no (aviso a varias personas y webhooks)
 		Key: fmt.Sprintf("incidente-cerrado:%s:%d", p.ID, id),
 	}
 	if trunk != "" {
-		ev.Subject, ev.Title = trunkSubject(trunk, id), ev.Title+" (tronco "+trunk+")"
+		ev.Subject, ev.Title = trunkSubject(trunk, id), ev.Title+" (tronco "+trunk+")" // idioma: no (aviso a varias personas)
 		ev.Href, ev.Data = trunkIncidentHref(w.base(p), trunk, id), map[string]any{"trunk": trunk}
 		ev.Key = fmt.Sprintf("incidente-cerrado:%s:%s:%d", p.ID, trunk, id)
 	}
 	if _, err := w.Hub.Publish(ctx, ev); err != nil {
-		return fmt.Errorf("%s cerrado sin publicar: %w", ev.Subject, err)
+		return fmt.Errorf("%s cerrado sin publicar: %w", ev.Subject, err) // idioma: no (registro)
 	}
 	return nil
 }
@@ -37,14 +37,14 @@ func (w *Watcher) closeIncident(ctx context.Context, p store.Project, trunk stri
 func (w *Watcher) closeLostIncidents(ctx context.Context, p store.Project, open []string) (failed error) {
 	left, err := w.Q.ListIncidentsLeftOpen(ctx, &p.ID)
 	if err != nil {
-		return fmt.Errorf("incidentes sin cierre: %w", err)
+		return fmt.Errorf("incidentes sin cierre: %w", err) // idioma: no (registro)
 	}
 	for _, subject := range left {
-		rest, ok := strings.CutPrefix(subject, "incidente ")
+		rest, ok := strings.CutPrefix(subject, "incidente ") // idioma: no (clave del asunto)
 		if !ok || slices.Contains(open, subject) {
 			continue
 		}
-		number, trunk, _ := strings.Cut(rest, " en ")
+		number, trunk, _ := strings.Cut(rest, " en ") // idioma: no (clave del asunto)
 		if id, err := strconv.ParseInt(number, 10, 64); err == nil {
 			failed = errors.Join(failed, w.closeIncident(ctx, p, trunk, id))
 		}

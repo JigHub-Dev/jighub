@@ -15,7 +15,7 @@ import (
 	"jighub/internal/jigd"
 )
 
-var errSinColor = errors.New("sin color")
+var errSinColor = errors.New("sin color") // idioma: no (interno)
 
 func wantsColour(r *http.Request) bool { return r.URL.Query().Get("color") != "" }
 

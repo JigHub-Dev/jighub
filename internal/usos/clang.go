@@ -16,6 +16,7 @@ import (
 
 	"jighub/internal/store"
 	"jighub/internal/symbols"
+	"jighub/internal/textos"
 )
 
 const famC = "c"
@@ -143,12 +144,12 @@ func cRequires(m manifest) []string {
 
 func cOrigin(o *Origin, manifests []manifest, _ string) string {
 	if slices.Contains(sigWords(o.sig), "static") && o.scope == "" {
-		return "Es `static`: solo se ve en su archivo."
+		return o.no(textos.CodigoBuscaNoteCStatic)
 	}
 	header := o.Path
 	if !cHeader(o.Path) {
 		header = strings.TrimSuffix(o.Path, path.Ext(o.Path)) + ".h"
-		o.Doubt = append(o.Doubt, "la definición no está en una cabecera: se supone la de su mismo nombre")
+		o.Doubt = append(o.Doubt, dice(textos.CodigoBuscaDoubtCNoHeader))
 	}
 	spec := includePath(header)
 	o.header, o.Exact = header, []string{spec}
@@ -265,17 +266,17 @@ func cUsesVia(o *Origin, requires map[string][]string, file, raw string, via fun
 	switch {
 	case len(lines) == 0:
 	case through != "":
-		res.doubt("la cabecera llega a través de «" + through + "», y al compilar esa inclusión puede quedar fuera")
+		res.doubt(dice1(textos.CodigoBuscaDoubtThroughHeader, through))
 		res.maybe = append(res.maybe, lines...)
 	case strings.Contains(spec, "/"):
 		res.sure = append(res.sure, lines...)
 	default:
-		res.doubt("incluye «" + spec + "» sin carpeta: puede ser de otra biblioteca")
+		res.doubt(dice1(textos.CodigoBuscaDoubtBareInclude, spec))
 		res.maybe = append(res.maybe, lines...)
 	}
 	if o.Member && len(lines) == 0 {
 		if m := cMembers(masked, o.Name, spans); len(m) > 0 {
-			res.doubt("es un miembro: sin analizar tipos no se sabe sobre qué valor se usa")
+			res.doubt(dice(textos.CodigoBuscaDoubtMember))
 			res.maybe = append(res.maybe, m...)
 		}
 	}

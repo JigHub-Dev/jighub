@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/a-h/templ"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
@@ -22,8 +23,10 @@ import (
 	"jighub/internal/community"
 	"jighub/internal/diseno"
 	"jighub/internal/espacio"
+	"jighub/internal/idioma"
 	"jighub/internal/imgproxy"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/tope"
 	"jighub/internal/web/vistas/vbase"
 )
@@ -102,7 +105,7 @@ func (s *Server) anonOrg(ctx context.Context, org store.Organization) vbase.OrgD
 		}
 	}
 	cards, _ := s.com.CardsOf(ctx, ids)
-	vm.Projects = cardVMs(cards)
+	vm.Projects = cardVMsIn(ctx, cards)
 	if n, err := s.q.CountFollowersOfOrg(ctx, &org.ID); err == nil {
 		vm.Followers = int(n)
 	}
@@ -156,7 +159,7 @@ func (s *Server) orgDesignDocument(ctx context.Context, org store.Organization, 
 		}
 		out, styles = putImages(page.Images, saved, out, styles)
 	}
-	return s.designShell("Página de "+org.Name, d.Theme, styles, out), nil
+	return s.designShell(ctx, textos.ComunidadPortalDisenoTituloOrgDoc.T(ctx, org.Name), d.Theme, styles, out), nil
 }
 
 // orgDesignDoc sirve el documento del marco; con ?borrador=1, el borrador a los dueños.
@@ -200,7 +203,7 @@ func (s *Server) orgDesignDoc(w http.ResponseWriter, r *http.Request) {
 	}
 	// Solo se guarda lo de una organización pública: el de una privada lleva la firma de quien lo pide.
 	cached := !draft && !org.Private
-	key := "o|" + org.ID.String() + "|" + strconv.FormatInt(updated.UnixNano(), 36)
+	key := "o|" + org.ID.String() + "|" + strconv.FormatInt(updated.UnixNano(), 36) + "|" + string(idioma.Actual(ctx))
 	var body []byte
 	if cached {
 		body = designDocs.get(key)
@@ -214,7 +217,8 @@ func (s *Server) orgDesignDoc(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			slog.ErrorContext(ctx, "no se pudo pintar el diseño de la organización", "organización", org.Slug, "error", err)
-			body = []byte("<!DOCTYPE html><html lang=\"es\"><head><meta charset=\"utf-8\"><title>Diseño</title></head><body><p>No se pudo mostrar este diseño. Usa «Ver página normal».</p></body></html>")
+			body = []byte("<!DOCTYPE html><html lang=\"" + string(idioma.Actual(ctx)) + "\"><head><meta charset=\"utf-8\"><title>" + templ.EscapeString(textos.ComunidadPortalDisenoDocTitulo.T(ctx)) +
+				"</title></head><body><p>" + templ.EscapeString(textos.ComunidadPortalDisenoNoSeMuestraOrg.T(ctx)) + "</p></body></html>")
 		} else if cached {
 			designDocs.put(key, body)
 		}
@@ -369,7 +373,7 @@ func (s *Server) orgDesignFor(w http.ResponseWriter, r *http.Request, u store.Us
 	if _, _, err := s.com.OrgTarget(ctx, authz.ActorOf(u), slug, community.TieNone); err != nil {
 		s.targetFail(w, r, err)
 	} else {
-		s.fail(w, r, http.StatusForbidden, "Eso lo editan los dueños de la organización", "El diseño de la página de una organización lo cambian sus dueños.")
+		s.fail(w, r, http.StatusForbidden, textos.ComunidadPortalDisenoSoloDuenos.T(ctx), textos.ComunidadPortalDisenoSoloDuenosDetalle.T(ctx))
 	}
 	return store.Organization{}, false
 }
@@ -382,15 +386,15 @@ func (s *Server) orgDesignEditor(w http.ResponseWriter, r *http.Request, u store
 
 func (s *Server) orgDesignRender(w http.ResponseWriter, r *http.Request, u store.User, org store.Organization, typed *vbase.SavedDesign, alert string) {
 	ctx := r.Context()
-	vm := vbase.DesignVM{Page: s.pageFor(w, r, u, "Diseño de "+org.Name, "", vbase.Crumb{Label: org.Name, Href: "/" + org.Slug}, vbase.Crumb{Label: "Diseño"}),
+	vm := vbase.DesignVM{Page: s.pageFor(w, r, u, textos.ComunidadPortalDisenoDeOrg.T(ctx, org.Name), "", vbase.Crumb{Label: org.Name, Href: "/" + org.Slug}, vbase.Crumb{Label: textos.ComunidadPortalDisenoDocTitulo.T(ctx)}),
 		Handle: u.Handle, Org: org.Slug, OrgHidden: org.Private, Focus: r.URL.Query().Get("foco"), Design: defaultOrgDesign(), Public: true}
 	draft, pub, undo, _, err := s.orgDesign(ctx, org)
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer el diseño", err.Error())
+		s.fail(w, r, http.StatusInternalServerError, textos.ComunidadPortalDisenoNoLeidoOrg.T(ctx), idioma.Mensaje(ctx, err))
 		return
 	}
 	if vm.Withdrawn, err = s.q.ModerationHoldsOrg(ctx, org.ID); err != nil {
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer el diseño", err.Error())
+		s.fail(w, r, http.StatusInternalServerError, textos.ComunidadPortalDisenoNoLeidoOrg.T(ctx), idioma.Mensaje(ctx, err))
 		return
 	}
 	s.designScreen(w, r, vm, s.orgDesignRules(), draft, pub, undo, typed, alert)
@@ -429,13 +433,13 @@ func (s *Server) orgDesignTarget(ctx context.Context, u store.User, org store.Or
 		publish: func(d vbase.SavedDesign) error { return s.publishOrgDesign(ctx, org, d) },
 		prune:   func() error { return s.pruneOrgDesignImages(ctx, org) },
 		files: func() (string, string, error) {
-			return s.designFiles(ctx, u, org, errors.New("No encontramos perfil.html en el proyecto «perfil» de la organización. Súbelo con jig y vuelve a intentarlo."))
+			return s.designFiles(ctx, u, org, errors.New(textos.ComunidadPortalDisenoSinPerfilOrg.T(ctx)))
 		},
-		imported:  "Traídos perfil.html y perfil.css del proyecto «perfil» de la organización.",
-		normal:    "La página vuelve al diseño normal. El borrador sigue aquí.",
-		published: "Publicado: ya se ve en la página de la organización.",
+		imported:  textos.ComunidadPortalDisenoImportadoOrg.T(ctx),
+		normal:    textos.ComunidadPortalDisenoNormalOrg.T(ctx),
+		published: textos.ComunidadPortalDisenoPublicadoOrg.T(ctx),
 		held:      func() (bool, error) { return s.q.ModerationHoldsOrg(ctx, org.ID) },
-		withdrawn: "La instalación retiró este diseño: no se ve, aunque lo publiques. El borrador quedó guardado.",
+		withdrawn: textos.ComunidadPortalDisenoRetiradoOrg.T(ctx),
 	}
 }
 

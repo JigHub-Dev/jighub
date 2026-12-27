@@ -47,6 +47,7 @@ var purgeTriggers = map[string]string{
 	"wiki_aliases":   "jighub_wiki_purga_pagina jighub_wiki_olvida_version",
 	// Las sugerencias llevan copias del texto de su página: eliminar texto de ella las borra.
 	"wiki_suggestions": "jighub_wiki_sugerencias_purga",
+	"issue_search":     "jighub_issue_search",
 }
 
 // purgeLeaves son las tablas con texto escrito por personas que eliminar no alcanza, cada una con su porqué.
@@ -73,13 +74,10 @@ var purgeLeaves = map[string]string{
 	"proposal_changes":         "código de la propuesta: se borra desde Ajustes → Espacio",
 	"proposal_verdicts":        "motivo corto de quien descarta un veredicto; el resumen es un comentario de la conversación y se elimina como cualquiera",
 	"review_requests":          "nota de quien pide la revisión: sin vía de eliminar",
-	"board_items":              "borradores de tablero: texto propio del tablero",
-	"board_status_updates":     "informe de estado que escribe quien cambia el tablero: no es conversación; una persona lo borra",
 	"org_announcements":        "aviso corto de la organización para sus miembros: lo cambian y lo quitan sus dueños; no es conversación",
 	"project_announcements":    "anuncio corto del proyecto: lo cambia y lo quita quien lo mantiene; no es conversación",
 	"org_member_readmes":       "presentación para miembros: texto de la organización, que cambian y quitan sus dueños",
-	"board_values":             "campos de texto de un tablero",
-	"trash_entries":            "copia de lo que un agente quitó y puede restaurarse (borradores y valores de tablero, textos propios de etiquetas, hitos, reglas y plantillas): no es conversación; una persona lo elimina para siempre",
+	"trash_entries":            "copia de lo que un agente quitó y puede restaurarse (textos propios de etiquetas, hitos, reglas y plantillas): no es conversación; una persona lo elimina para siempre",
 	"issue_queue":              "nombre del agente que lo tiene, motivo corto de quien lo suelta y su estado de trabajo en líneas cortas (hecho, falta, dónde): no es conversación; se pisa al volver a tomarlo y se borra al soltar y al cerrar el issue",
 	"issue_queue_settings":     "motivo corto de quien pausa el reparto de la cola: no es conversación ni copia de ella; se borra al reanudar y con el proyecto",
 	"issue_queue_done":         "nombre del agente con que se tenía la tarea al terminarla: no es conversación ni copia de ella; al borrar la cuenta se firma sin su nombre y se borra con el issue",
@@ -97,9 +95,6 @@ var purgeLeaves = map[string]string{
 	"appeals":                  "lo que escribe quien apela",
 	"conv_moderation":          "motivo de quien modera",
 	"sanctions":                "nota de quien sanciona",
-	"snippets":                 "no es conversación: descripción y nombre de quien lo creó; lo borra su dueña y queda en la lista de lo eliminado; la baja lo borra con sus demás datos (internal/fragmentos)",
-	"snippet_versions":         "archivos de un fragmento: su dueña elimina una versión o el fragmento entero, de verdad, y queda en la lista de lo eliminado",
-	"snippet_comments":         "comentarios de un fragmento: borrar uno lo elimina de verdad (con un reporte abierto, al cerrarse) y queda en la lista de lo eliminado",
 	"deployments":              "nota de quien pide el despliegue y de quien lo cierra o rechaza: no es conversación ni tiene vía de eliminar; la web, la API y los avisos no la copian fuera",
 	"deployment_events":        "la misma nota, en cada cambio de estado del despliegue",
 	"task_runs":                "parámetros, por qué acabó y salida de una tarea: lo que escribió una orden; se borra sola a los 90 días",
@@ -111,6 +106,9 @@ var purgeLeaves = map[string]string{
 	"security_reports":         "reporte de seguridad privado y su aviso: no son conversación; quien mantiene borra el reporte entero, de verdad",
 	"security_report_messages": "mensajes privados de un reporte de seguridad: se borran con él",
 	"wiki_images":              "imágenes de la wiki y su nombre: no son conversación; se borran de verdad desde la wiki",
+	"request_files":            "nombre de lo que se dejó en un pedido y de quien lo dejó: no es conversación; una persona lo borra de verdad, con sus versiones, y cae con el proyecto",
+	"request_file_versions":    "contenido de cada versión de un archivo dejado en un pedido: no es conversación ni copia de ella; se borra con su archivo",
+	"request_proofs":           "prueba de un pedido (qué cambia, enlace y pies de capturas): la escribe quien entrega, no es conversación ni copia de ella; una persona la borra de verdad, con sus versiones, y cae con el proyecto",
 	"project_sites":            "motivo del apagado de un sitio web, que escribe la administración: no es conversación",
 	"recurring_issues":         "título, texto y tareas de un plan que una persona deja escritos para repetirlos, y nombres de responsables y de capacidades: no son copia de la conversación; se quitan borrando la repetición",
 	"freeze_windows":           "motivo que escribe quien pone una ventana de congelación, y nombre del tronco: no es conversación ni copia de ella y no tiene vía de eliminar; se copia a la auditoría y, donde jig la aplica, a jig; cae con su proyecto",
@@ -155,13 +153,17 @@ var purgeLeaves = map[string]string{
 // client_versions: con qué versión de jh y de jig entra cada cuenta.
 // org_former_members: rol, equipos y proyectos de quien se quitó, para devolvérselos. token_sightings: prefijo y clase de sitio
 // de un secreto visto, sin el texto. jigd_cortes y jigd_emitidos: a quién y a qué proyectos llega o deja de llegar un token.
+// land_diary_cursor y trunk_index_state: hasta dónde leyó jighub cada tronco. project_text: cuántos bytes de texto puso cada
+// cuenta. release_notices_pending y release_fixes_pending: etiqueta de la versión, número de issue y ruta de la página.
+// request_undos y request_undo_steps: la tarea de jig o el número de issue, el motivo que escribió quien lo pidió (el mismo que
+// queda en la historia de jig, que no se purga) y lo que contestó jig al pararse. waiting_snoozes: de lo que se dejó para
+// después, su clase, proyecto e identificador (número, ruta de aprobación o id).
 var noConversationText = strings.Fields(`
 	path_intents project_halts stall_alerts stall_watch
 	analysis_alerted analysis_coverage analysis_dismissal_cause analysis_report analysis_settings analysis_threshold project_badge project_badge_key test_report
 	closed_account_marks code_search_state code_watches help_credits org_links project_estimates proposal_assignees token_budgets
 	account_emails account_suspensions api_tokens app_installations app_listings app_screenshots app_withdrawals audit_events audit_streams auth_ceremonies auth_throttle automation_rules automation_runs avatars
-	blame_cache move_diff_cache board_fields
-	board_iterations board_options board_rules board_user_views board_views boards change_authorship change_check_history change_checks
+	blame_cache move_diff_cache change_authorship change_check_history change_checks
 	change_marks code_file collections event_marks land_check_skips land_clashes mail_suppressed purged_log trunk_counts conv_links conv_refs conv_subscriptions deleted_backups deps_file deps_package deps_state device_code_attempts device_codes
 	discussion_categories discussion_import_comments discussion_imports discussion_poll_options discussion_transfers dpop_proofs email_authorship_optouts email_codes email_confirmations environments
 	file_views former_security_addresses identities imported_authors instance_settings interaction_limits invoices
@@ -173,7 +175,7 @@ var noConversationText = strings.Fields(`
 	project_access_requests project_autolinks project_conduct project_covers project_deploy_keys project_facets project_gallery project_import_authors project_import_writes project_imports
 	project_interaction project_lists project_mirror_runs project_mirrors project_push_mirrors project_redirects project_reservations project_roles renamed_names
 	project_subscriptions project_transfer_requests projects proposal_auto_merges proposal_backports proposal_checks proposal_file_views proposal_held_merges proposal_trunks pull_import_comments purge_requests recovery_codes
-	package_files package_numbers package_tags package_versions packages release_assets release_attachments release_downloads release_note_settings reputation runners saved_replies shared_replies scim_bajas scim_resources scim_tokens
+	package_blobs package_files package_fixed_tags package_manifest_uses package_numbers package_pending_blobs package_tags package_versions packages release_assets release_attachments release_downloads release_note_settings reputation runners saved_replies shared_replies scim_bajas scim_resources scim_tokens
 	second_factor_challenges secret_scan_state security_mails sessions signing_keys source_commits sponsor_profiles sponsor_tiers sponsorships
 	sso_connections sso_group_rules sso_saml_assertions sso_token_authorizations storage_alerts symbol_def symbol_file task_accepts task_marks task_secrets team_join_requests teams terms_acceptances text_writes topic_info
 	conversation_pins conversation_summary_requests conversation_visits traffic_items trunk_owners trunk_settings trust_policies trust_token_uses upstream_pulls user_handles user_totp users verify_runs
@@ -182,7 +184,9 @@ var noConversationText = strings.Fields(`
 	account_import_repos account_imports api_usage org_access_requests org_custom_roles org_new_project_settings org_properties project_property_values
 	status_subscribers status_subscription_requests topic_follows agent_token_usage code_searches user_issue_views
 	agent_transfers installation_keys org_agent_ceiling project_deletions proposal_settings client_versions issue_filter_alerts
-	org_former_members token_sightings jigd_cortes jigd_emitidos`)
+	org_former_members token_sightings jigd_cortes jigd_emitidos
+	land_diary_cursor trunk_index_state project_text release_notices_pending release_fixes_pending request_undos request_undo_steps
+	waiting_snoozes`)
 
 func TestTodaTablaConTextoEstaClasificadaFrenteALaPurga(t *testing.T) {
 	tables := textTables(t)

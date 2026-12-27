@@ -15,6 +15,7 @@ import (
 	"jighub/internal/authz"
 	"jighub/internal/rls"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // OrgDiscussionsProject es el proyecto del que salen las discusiones de org, solo si actor puede leerlo y las tiene
@@ -77,18 +78,18 @@ func (s *Service) SetOrgDiscussions(ctx context.Context, c Caller, org store.Org
 			}
 			p, err := q.GetProjectByID(ctx, *project)
 			if errors.Is(err, pgx.ErrNoRows) || err == nil && p.OrgID != org.ID {
-				return atField(invalid("Ese proyecto no es de la organización."), badOrgTalks)
+				return atField(errFijo(KindInvalid, textos.OrgCProyectoNoEsDeOrg), badOrgTalks)
 			}
 			if err != nil {
 				return err
 			}
 			switch {
 			case p.ArchivedAt.Valid:
-				return atField(invalid("Ese proyecto está archivado: reábrelo o elige otro."), badOrgTalks)
+				return atField(errFijo(KindInvalid, textos.OrgCProyectoArchivadoOtro), badOrgTalks)
 			case p.JigdDoubtMs != nil:
 				return errInDoubt
 			case !p.DiscussionsOn:
-				return atField(invalid("Ese proyecto tiene las discusiones apagadas: enciéndelas en sus ajustes, en Secciones."), badOrgTalks)
+				return atField(errFijo(KindInvalid, textos.OrgCDiscusionesApagadas), badOrgTalks)
 			}
 			by := c.Actor.ID
 			if err := q.UpsertOrgDiscussions(ctx, store.UpsertOrgDiscussionsParams{OrgID: org.ID, ProjectID: p.ID, UpdatedBy: &by}); err != nil {
@@ -97,6 +98,6 @@ func (s *Service) SetOrgDiscussions(ctx context.Context, c Caller, org store.Org
 			after = p.Slug
 		}
 		return audit.Write(ctx, q, audit.Event{OrgID: &org.ID, Action: audit.OrgDiscussionsChanged, ResourceKind: "org", ResourceID: org.Slug, IP: c.IP,
-			Detail: map[string]any{"antes": before, "después": after}}.By(c.Actor))
+			Detail: map[string]any{"antes": before, "después": after}}.By(c.Actor)) // idioma: no, auditoría
 	})
 }

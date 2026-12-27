@@ -9,7 +9,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"slices"
 	"strings"
 
@@ -21,9 +20,11 @@ import (
 	"jighub/internal/campoerr"
 	"jighub/internal/conv"
 	"jighub/internal/db"
+	"jighub/internal/idioma"
 	"jighub/internal/issues"
 	"jighub/internal/parada"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 const (
@@ -47,31 +48,56 @@ const (
 
 var (
 	// ErrPersonQueue envuelve ErrForbidden: lo que mete trabajo para el enjambre no lo manda un agente ni quien no ordena la cola.
-	ErrPersonQueue = fmt.Errorf("%w: lo que mete trabajo en la cola o crea un plan lo manda una persona que hoy pueda ordenar la cola (project.land)", ErrForbidden)
-	ErrLaunchHuman = fmt.Errorf("%w: lanzar ahora es de personas", ErrForbidden)
-	ErrPlanExtras  = errors.New("con un plan no van plantilla, responsables, tipo ni cola del issue suelto: cada tarea dice si entra en la cola")
-	ErrQueueFields = errors.New("la prioridad, lo que pide saber, las carpetas, la talla y el nivel van con queue")
-	ErrMaxOpen     = fmt.Errorf("el tope de abiertas va de 2 a %d y solo cuando no se salta la fecha con la anterior abierta", MaxMaxOpen)
-	ErrPlanSize    = fmt.Errorf("el plan guardado no puede pasar de %d KiB", maxPlanBytes>>10)
+	ErrPersonQueue error = &forbidden{textos.EnjambreParteRepColaDePersona}
+	ErrLaunchHuman error = &forbidden{textos.EnjambreParteRepLanzarDePersonas}
+	ErrPlanExtras        = idioma.NuevoError(textos.EnjambreParteRepPlanExtras)
+	ErrQueueFields       = idioma.NuevoError(textos.EnjambreParteRepCamposCola)
+	ErrMaxOpen           = idioma.NuevoError(textos.EnjambreParteRepTopeAbiertas)
+	ErrPlanSize          = idioma.NuevoError(textos.EnjambreParteRepPlanGrande)
 	// ErrNotNow es «lanzar ahora» cuando no toca; el mensaje dice por qué.
-	ErrNotNow = errors.New("ahora no se puede lanzar")
+	ErrNotNow = idioma.NuevoError(textos.EnjambreParteRepAhoraNo)
 )
 
-// HoldText explica por qué una repetición está esperando.
-func HoldText(code string) string {
+// forbidden es un rechazo que envuelve ErrForbidden y se lee en los dos idiomas.
+type forbidden struct{ t idioma.Texto }
+
+func (e *forbidden) Error() string       { return e.t.En(idioma.ES) }
+func (e *forbidden) Unwrap() error       { return ErrForbidden }
+func (e *forbidden) Texto() idioma.Texto { return e.t }
+
+// notNow es un ErrNotNow con su porqué, que se escribe en el idioma que se pida.
+type notNow struct{ why func(context.Context) string }
+
+func (e *notNow) Error() string { return ErrNotNow.Error() + ": " + e.why(enEspanol) }
+func (e *notNow) Unwrap() error { return ErrNotNow }
+
+// Message es err en el idioma de ctx; Error() lo da en español, que es lo que lee la API.
+func Message(ctx context.Context, err error) string {
+	var n *notNow
+	if errors.As(err, &n) {
+		return idioma.Mensaje(ctx, ErrNotNow) + ": " + n.why(ctx)
+	}
+	return idioma.Mensaje(ctx, err)
+}
+
+// HoldText explica por qué una repetición está esperando. Para la API; la web usa HoldTextIn.
+func HoldText(code string) string { return HoldTextIn(enEspanol, code) }
+
+// HoldTextIn es HoldText en el idioma de ctx.
+func HoldTextIn(ctx context.Context, code string) string {
 	switch code {
 	case HoldArchived:
-		return "El proyecto está archivado."
+		return textos.EnjambreParteRepEsperaArchivado.T(ctx)
 	case HoldIssuesOff:
-		return "Los issues del proyecto están apagados."
+		return textos.EnjambreParteRepEsperaSinIssues.T(ctx)
 	case HoldUnlinked:
-		return "El proyecto está sin enlace con su historia."
+		return textos.EnjambreParteRepEsperaSinEnlace.T(ctx)
 	case HoldHalted:
-		return "Los agentes del proyecto están parados."
+		return textos.EnjambreParteRepEsperaParado.T(ctx)
 	case HoldFrozen:
-		return "El proyecto está congelado."
+		return textos.EnjambreParteRepEsperaCongelado.T(ctx)
 	case HoldQueueFull:
-		return "La cola de agentes está llena."
+		return textos.EnjambreParteRepEsperaColaLlena.T(ctx)
 	}
 	return ""
 }
@@ -359,7 +385,7 @@ func (s *Service) emit(ctx context.Context, cp conv.Project, author conv.Actor, 
 	inTx := func(ctx context.Context, f func(pgx.Tx) error) error {
 		tx, ok := db.TxFrom(ctx)
 		if !ok {
-			return errors.New("issues repetidos: sin transacción")
+			return errors.New("issues repetidos: sin transacción") // idioma: no (va al registro)
 		}
 		return f(tx)
 	}
@@ -416,28 +442,29 @@ func (s *Service) LaunchRecurring(ctx context.Context, actor authz.Actor, cp con
 	if code, err := s.held(ctx, p, r); err != nil {
 		return 0, err
 	} else if code != "" {
-		return 0, fmt.Errorf("%w: %s", ErrNotNow, HoldText(code))
+		return 0, &notNow{func(ctx context.Context) string { return HoldTextIn(ctx, code) }}
 	}
 	b, reason, err := s.prepare(ctx, r, p, cp)
 	if err != nil {
 		return 0, err
 	}
 	if reason != "" {
-		return 0, fmt.Errorf("%w: %s", ErrNotNow, ReasonText(reason))
+		return 0, &notNow{func(ctx context.Context) string { return ReasonTextIn(ctx, reason) }}
 	}
 	open, err := s.stillOpen(ctx, r)
 	if err != nil {
 		return 0, err
 	}
 	if len(open) >= r.OpenCap() {
-		return 0, fmt.Errorf("%w: el #%d sigue abierto y caben %d abiertas a la vez", ErrNotNow, open[len(open)-1], r.OpenCap())
+		last, most := open[len(open)-1], r.OpenCap()
+		return 0, &notNow{func(ctx context.Context) string { return textos.EnjambreParteRepSigueAbierto.T(ctx, last, most) }}
 	}
 	now := s.now()
 	number, err := s.emit(ctx, cp, conv.User(u.ID, u.Handle), b, func(ctx context.Context, tx pgx.Tx) error {
 		tag, err := tx.Exec(ctx, `UPDATE recurring_issues SET last_at = $3, skipped_at = NULL, skipped_number = NULL
 WHERE id = $1 AND last_at IS NOT DISTINCT FROM $2`, r.ID, r.LastAt, now)
 		if err == nil && tag.RowsAffected() == 0 {
-			return fmt.Errorf("%w: se acaba de crear otra; mira la lista", ErrNotNow)
+			return &notNow{textos.EnjambreParteRepRecienCreada.T}
 		}
 		return err
 	}, remember(r.ID, open))

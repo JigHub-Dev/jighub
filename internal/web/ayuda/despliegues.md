@@ -11,7 +11,7 @@ La ven quienes pertenecen al proyecto o a su organización. Un visitante no, aun
 
 ## Entornos
 
-Se crean en los ajustes del proyecto, pestaña Entornos (hasta 10). Cada uno tiene un nombre corto (`produccion`, `pruebas`), una dirección opcional y un orden: cada entorno se compara con el anterior, así que pon `pruebas` antes que `produccion`.
+Se crean en **Ajustes > Publicar > Entornos** del proyecto (hasta 10). Cada uno tiene un nombre corto (`produccion`, `pruebas`), una dirección opcional y un orden: cada entorno se compara con el anterior, así que pon `pruebas` antes que `produccion`.
 
 Un entorno está **protegido** si tiene alguna de estas condiciones:
 
@@ -38,7 +38,7 @@ Más reglas, también en los ajustes de cada entorno:
 - **Caducidad**: un pedido que nadie decide en las horas que digas se cancela solo. Mientras espera, se recuerda cada día a quien puede decidir.
 - **Uno a la vez**: no empieza otro despliegue mientras hay uno en curso, y un pedido nuevo cancela el que todavía esperaba de otro `@N`. La vuelta atrás no espera al que está en curso.
 
-Los pedidos que puedes aprobar salen también en **Me toca revisar** (y en `review_queue` y `jh por-revisar`, motivo `despliegue`).
+Los pedidos que puedes aprobar salen también en **Inicio** (y en `waiting_for_me` y `jh espera-por-mi`, tipo `despliegue`).
 
 **Historial de decisiones**: quién dio o negó cada visto bueno, quién saltó una espera y qué caducó o fue sustituido. Se baja en CSV desde la pestaña Entornos, con `jh despliegue aprobaciones org/proyecto --csv`, o por `GET …/deployments/approvals?format=csv`; también con `deployment_approvals` en [MCP](/ayuda/agentes).
 

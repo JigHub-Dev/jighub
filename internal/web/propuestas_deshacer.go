@@ -5,11 +5,12 @@ import (
 	"strconv"
 
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 )
 
 func init() {
-	flashTexts["prop-deshacer"] = [2]string{"ok", "Se abrió esta propuesta, que deshace la anterior. No entra nada hasta que se revise y se una."}
+	flashAdd("prop-deshacer", "ok", textos.RevisionPropuestasAvisoDeshacer)
 }
 
 // propUndo abre una propuesta que deshace una ya unida (proposals.ProposeRevert) y lleva a ella.

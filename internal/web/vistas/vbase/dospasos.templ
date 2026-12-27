@@ -1,6 +1,7 @@
 package vbase
 
 import (
+	"jighub/internal/textos"
 	"jighub/internal/web/ui"
 )
 
@@ -12,12 +13,12 @@ templ StrongAuthNotice(orgs []string) {
 			<p>
 				{ JoinList(orgs) }
 				if len(orgs) == 1 {
-					exige
+					{ textos.CuentasEntrarExige.T(ctx) }
 				} else {
-					exigen
+					{ textos.CuentasEntrarExigen.T(ctx) }
 				}
-				verificación en dos pasos o una passkey. Mientras tanto no recibes avisos ni correos de sus proyectos.
-				<a href="/ajustes/dos-pasos">Activar dos pasos</a> o <a href="/ajustes/seguridad">registrar una passkey</a>.
+				{ textos.CuentasEntrarFactorFuerte.T(ctx) }
+				<a href="/ajustes/dos-pasos">{ textos.CuentasEntrarActivarDos.T(ctx) }</a> { textos.CuentasEntrarO.T(ctx) } <a href="/ajustes/seguridad">{ textos.CuentasEntrarRegistrarPK.T(ctx) }</a>.
 			</p>
 		</div>
 	}

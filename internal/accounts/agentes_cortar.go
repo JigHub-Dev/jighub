@@ -9,15 +9,16 @@ import (
 
 	"jighub/internal/audit"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
-const agentCutReason = "credenciales del agente cortadas"
+const agentCutReason = "credenciales del agente cortadas" // idioma: no, motivo que se guarda
 
 // CutAgentCredentials revoca todo lo que el agente tiene para actuar y dice cuánto fue.
 func (s *Service) CutAgentCredentials(ctx context.Context, c Caller, agent store.User) (CutDone, error) {
 	var cut CutDone
 	if agent.Kind != "agent" || agent.DeletedAt.Valid {
-		return cut, notFound(NoSuchAgent)
+		return cut, errFijo(KindNotFound, textos.OrgAErrNoAgent)
 	}
 	if c.Actor.ID != agent.ID {
 		may, err := s.MayStopAgent(ctx, c, agent)
@@ -25,7 +26,7 @@ func (s *Service) CutAgentCredentials(ctx context.Context, c Caller, agent store
 			return cut, err
 		}
 		if !may {
-			return cut, notFound(NoSuchAgent)
+			return cut, errFijo(KindNotFound, textos.OrgAErrNoAgent)
 		}
 	}
 	ctx = cutEverywhere(ctx)

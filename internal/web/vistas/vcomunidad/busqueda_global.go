@@ -1,6 +1,8 @@
 package vcomunidad
 
 import (
+	"context"
+	"jighub/internal/textos"
 	"jighub/internal/web/ui"
 	"jighub/internal/web/vistas/vbase"
 	"jighub/internal/web/vistas/vcodigo"
@@ -40,17 +42,17 @@ func searchHref(kind, text string) string {
 }
 
 // globalSearchTabs son las pestañas por tipo, con su recuento cuando ya hay texto.
-func globalSearchTabs(vm GlobalSearchVM) []ui.TabItem {
+func globalSearchTabs(ctx context.Context, vm GlobalSearchVM) []ui.TabItem {
 	tabs := []ui.TabItem{
-		{Key: "todo", Label: "Todo"},
-		{Key: "proyectos", Label: "Proyectos"},
-		{Key: "discusiones", Label: "Discusiones"},
-		{Key: "wiki", Label: "Wiki"},
-		{Key: "temas", Label: "Temas"},
-		{Key: "personas", Label: "Personas y agentes"},
-		{Key: "orgs", Label: "Organizaciones"},
-		{Key: "codigo", Label: "Código"},
-		{Key: "cambios", Label: "Cambios"},
+		{Key: "todo", Label: textos.ComunTodo.T(ctx)},
+		{Key: "proyectos", Label: textos.ComunProyectos.T(ctx)},
+		{Key: "discusiones", Label: textos.ComunidadPortalBuscarDiscusiones.T(ctx)},
+		{Key: "wiki", Label: "Wiki"}, // idioma: no
+		{Key: "temas", Label: textos.ComunidadPortalBuscarTemas.T(ctx)},
+		{Key: "personas", Label: textos.ComunidadPortalBuscarPersonasAgentes.T(ctx)},
+		{Key: "orgs", Label: textos.ComunOrganizaciones.T(ctx)},
+		{Key: "codigo", Label: textos.ComunCodigo.T(ctx)},
+		{Key: "cambios", Label: textos.ComunCambios.T(ctx)},
 	}
 	for i := range tabs {
 		tabs[i].Href = searchHref(tabs[i].Key, vm.Text)

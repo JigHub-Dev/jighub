@@ -1,12 +1,18 @@
 package vcuentas
 
+import (
+	"context"
+
+	"jighub/internal/textos"
+)
+
 // untestedReason dice en palabras por qué nadie está probando.
-func untestedReason(reason string) string {
+func untestedReason(ctx context.Context, reason string) string {
 	switch reason {
 	case "no_runner":
-		return "no hay ningún runner conectado"
+		return textos.CuentasEmpresaVerifSinRunner.T(ctx)
 	case "no_matching_runner":
-		return "ningún runner conectado tiene las etiquetas que pide el proyecto"
+		return textos.CuentasEmpresaVerifSinEtiquetas.T(ctx)
 	}
 	return reason
 }

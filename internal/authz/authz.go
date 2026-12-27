@@ -30,7 +30,9 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"jighub/internal/idioma"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // Role es un nivel de acceso.
@@ -68,41 +70,61 @@ func (r Role) AtLeast(min Role) bool { return r.Rank() >= min.Rank() && r.Rank()
 // Valid dice si es uno de los cuatro roles.
 func (r Role) Valid() bool { return r.Rank() > 0 }
 
-// Label es el nombre que ve la persona.
-func (r Role) Label() string {
+// Label es el nombre que ve la persona, en español.
+func (r Role) Label() string { return r.label().En(idioma.ES) }
+
+// LabelIn es Label en el idioma de ctx.
+func (r Role) LabelIn(ctx context.Context) string { return r.label().T(ctx) }
+
+func (r Role) label() idioma.Texto {
 	switch r {
 	case RoleReader:
-		return "Lector"
+		return textos.OrgBRolLector
 	case RoleContributor:
-		return "Contribuidor"
+		return textos.OrgBRolContribuidor
 	case RoleMaintainer:
-		return "Mantenedor"
+		return textos.OrgBRolMantenedor
 	case RoleOwner:
-		return "Dueño"
+		return textos.OrgBRolDueno
 	}
-	return "Sin acceso"
+	return textos.OrgBRolSinAcceso
 }
 
-// Describe dice en una frase qué permite el rol (para los formularios).
+// Describe dice en una frase qué permite el rol (para los formularios), en español.
 func (r Role) Describe() string {
-	switch r {
-	case RoleReader:
-		return "Ve el código, la historia y las conversaciones."
-	case RoleContributor:
-		return "Además entra cambios al tronco."
-	case RoleMaintainer:
-		return "Además aprueba zonas protegidas y ajusta el proyecto."
-	case RoleOwner:
-		return "Además decide el acceso, la visibilidad y el borrado."
+	if r.Valid() {
+		return r.describe().En(idioma.ES)
 	}
 	return ""
+}
+
+// DescribeIn es Describe en el idioma de ctx.
+func (r Role) DescribeIn(ctx context.Context) string {
+	if r.Valid() {
+		return r.describe().T(ctx)
+	}
+	return ""
+}
+
+func (r Role) describe() idioma.Texto {
+	switch r {
+	case RoleReader:
+		return textos.OrgBRolLectorQue
+	case RoleContributor:
+		return textos.OrgBRolContribuidorQue
+	case RoleMaintainer:
+		return textos.OrgBRolMantenedorQue
+	case RoleOwner:
+		return textos.OrgBRolDuenoQue
+	}
+	return idioma.Texto{}
 }
 
 // ParseRole valida un texto como rol.
 func ParseRole(s string) (Role, error) {
 	r := Role(strings.TrimSpace(s))
 	if !r.Valid() {
-		return RoleNone, fmt.Errorf("el rol %q no existe: usa reader, contributor, maintainer u owner", s)
+		return RoleNone, fmt.Errorf("el rol %q no existe: usa reader, contributor, maintainer u owner", s) // idioma: no
 	}
 	return r, nil
 }
@@ -122,15 +144,20 @@ const (
 	VisPublic   = "public"
 )
 
-// VisibilityLabel es el nombre que ve la persona.
-func VisibilityLabel(v string) string {
+// VisibilityLabel es el nombre que ve la persona, en español.
+func VisibilityLabel(v string) string { return visibilityLabel(v).En(idioma.ES) }
+
+// VisibilityLabelIn es VisibilityLabel en el idioma de ctx.
+func VisibilityLabelIn(ctx context.Context, v string) string { return visibilityLabel(v).T(ctx) }
+
+func visibilityLabel(v string) idioma.Texto {
 	switch v {
 	case VisPublic:
-		return "Público"
+		return textos.OrgBVisPublico
 	case VisInternal:
-		return "Interno"
+		return textos.OrgBVisInterno
 	}
-	return "Privado"
+	return textos.OrgBVisPrivado
 }
 
 // Action es algo que se puede hacer. Los nombres son estables: los usan los tokens, la API y la auditoría.
@@ -176,7 +203,6 @@ const (
 	IssuesImport Action = "issues.import"
 
 	OrgRead          Action = "org.read"
-	OrgBoardPublish  Action = "org.board.publish" // hacer público un tablero; en un token lo da project.visibility (tokenAllows)
 	OrgProjectCreate Action = "org.project.create"
 	// ProjectCreate es crear un proyecto nuevo y vacío con un token: se concede aparte de org.project.create (crear.go).
 	ProjectCreate  Action = "project.create"
@@ -200,9 +226,6 @@ const (
 	UserReplies Action = "user.saved_replies" // leer y editar las respuestas guardadas propias (recurso: el propio usuario; solo personas)
 	// Destacar, observar y seguir con la propia cuenta (recurso: el propio usuario). Observar es además solo de personas.
 	UserCommunity Action = "user.community"
-	// UserSnippets: guardar, cambiar, copiar, comentar y borrar fragmentos sueltos. La piden las personas y sus agentes, sobre
-	// la cuenta que actúa; quién toca cada fragmento lo decide internal/fragmentos.
-	UserSnippets Action = "user.snippets"
 	// UserNotifications: marcar como leídos o hechos los avisos propios. Las personas y los agentes, cada cuenta solo los suyos (un
 	// agente no toca los de su responsable). No lo implica ningún otro permiso.
 	UserNotifications Action = "user.notifications"
@@ -251,7 +274,6 @@ var orgMin = map[Action]struct {
 	humanOnly bool
 }{
 	OrgRead:            {role: RoleReader},
-	OrgBoardPublish:    {role: RoleOwner, humanOnly: true},
 	OrgProjectCreate:   {role: RoleMaintainer},
 	ProjectCreate:      {role: RoleMaintainer},
 	OrgTeamsManage:     {role: RoleMaintainer, humanOnly: true},
@@ -268,7 +290,7 @@ var orgMin = map[Action]struct {
 
 // TokenGrantable son las acciones que un token puede llevar en su alcance. Las que deciden permisos, agentes y tokens
 // quedan fuera: se hacen con la sesión de una persona.
-var TokenGrantable = []Action{ProjectRead, ProjectComment, ProjectPropose, ProjectLand, ProjectChecks, ProjectDeploy, ProjectApprove, ProjectSettings, OrgProjectCreate, ProjectCreate, OrgRead, UserRead, UserReplies, UserCommunity, UserSnippets, UserNotifications, PackageRead, PackagePublish}
+var TokenGrantable = []Action{ProjectRead, ProjectComment, ProjectPropose, ProjectLand, ProjectChecks, ProjectDeploy, ProjectApprove, ProjectSettings, OrgProjectCreate, ProjectCreate, OrgRead, UserRead, UserReplies, UserCommunity, UserNotifications, PackageRead, PackagePublish}
 
 // PersonalOnly son los permisos que solo puede llevar el token personal que su titular crea para sí. No van en TokenGrantable a
 // propósito: de esa lista salen lo que pide una aplicación OAuth y lo que ofrecen sus metadatos, y estos no los trae ningún
@@ -294,123 +316,136 @@ func IsTerminalOnly(a Action) bool { return slices.Contains(TerminalOnly, a) }
 // IsPersonalOnly dice si la acción está en PersonalOnly.
 func IsPersonalOnly(a Action) bool { return slices.Contains(PersonalOnly, a) }
 
-// ActionLabel es la descripción corta de una acción de token.
+// ActionLabel es la descripción corta de una acción de token, en español.
 func ActionLabel(a Action) string {
-	switch a {
-	case OrgAccessReview:
-		return "Retirar accesos sin usar de tus organizaciones"
-	case OrgSecurityRead:
-		return "Ver el estado de seguridad de tus organizaciones"
-	case OrgAudit:
-		return "Leer la auditoría de tus organizaciones"
-	case OrgExport:
-		return "Descargar los datos de tus organizaciones"
-	case OrgAccessReport:
-		return "Ver quién puede qué en tus organizaciones"
-	case ProjectAccessReport:
-		return "Ver quién puede qué en tus proyectos"
-	case OrgLeave:
-		return "Salir de organizaciones"
-	case ProjectLeave:
-		return "Salir de proyectos"
-	case OrgIssueTypes:
-		return "Definir los tipos de issue de tus organizaciones"
-	case InstanceManage:
-		return "Administrar la instalación"
-	case OrgVisibility:
-		return "Hacer públicas o privadas tus organizaciones"
-	case ProjectTrunks:
-		return "Crear, cerrar y ajustar troncos en tus proyectos"
-	case OrgOutsideRemove:
-		return "Quitar el acceso a colaboradores externos"
-	case OrgProfile:
-		return "Cambiar la página de tus organizaciones"
-	case OrgProperties:
-		return "Definir las propiedades de los proyectos"
-	case OrgAnnounce:
-		return "Publicar el aviso de la organización para sus miembros"
-	case OrgTeams:
-		return "Gestionar los equipos de la organización"
-	case ProjectImage:
-		return "Poner la imagen de un proyecto"
-	case OrgInvites:
-		return "Crear y anular enlaces de invitación a organizaciones"
-	case ProjectInvites:
-		return "Crear y anular enlaces de invitación a proyectos"
-	case OrgCollections:
-		return "Crear, cambiar y borrar colecciones"
-	case UserProfile:
-		return "Cambiar el perfil público y sus listas"
-	case AccountSessions:
-		return "Ver y cerrar sesiones y credenciales de la cuenta"
-	case UserBlocks:
-		return "Ver y cambiar a quién tienes bloqueado"
-	case OrgCreate:
-		return "Crear organizaciones"
-	case UserNotifySettings:
-		return "Cambiar qué avisos te llegan por correo"
-	case ProjectRead:
-		return "Leer código e historia"
-	case PackageRead:
-		return "Instalar paquetes"
-	case PackagePublish:
-		return "Publicar y retirar paquetes"
-	case ProjectSecurityReports:
-		return "Reportes de seguridad privados"
-	case ProjectComment:
-		return "Comentar"
-	case ProjectPropose:
-		return "Proponer cambios"
-	case ProjectLand:
-		return "Entrar cambios al tronco"
-	case ProjectChecks:
-		return "Reportar estados de CI"
-	case ProjectDeploy:
-		return "Apuntar despliegues"
-	case ProjectApprove:
-		return "Aprobar zonas protegidas"
-	case ProjectSettings:
-		return "Ajustar el proyecto"
-	case ProjectVisibility:
-		return "Publicar proyectos y cambiar quién los ve"
-	case ProjectRename:
-		return "Renombrar proyectos"
-	case ProjectArchive:
-		return "Archivar y reabrir proyectos"
-	case ProjectTasksRun:
-		return "Lanzar, repetir y cancelar tareas"
-	case OrgProjectCreate:
-		return "Crear proyectos"
-	case ProjectCreate:
-		return "Crear proyectos nuevos vacíos"
-	case OrgRead:
-		return "Ver la organización y sus miembros"
-	case UserRead:
-		return "Ver el perfil propio"
-	case UserReplies:
-		return "Leer y editar tus respuestas guardadas"
-	case UserCommunity:
-		return "Destacar, observar y seguir"
-	case UserSnippets:
-		return "Guardar y comentar fragmentos"
-	case UserNotifications:
-		return "Marcar tus avisos como leídos"
-	case IssuesExport:
-		return "Exportar los issues de un proyecto a un archivo"
-	case ProjectExport:
-		return "Exportar el proyecto entero"
-	case IssuesImport:
-		return "Importar issues desde un archivo"
-	case ProjectSections:
-		return "Encender y apagar las secciones de un proyecto"
-	case OrgDefaults:
-		return "Cambiar lo que la organización pone a sus proyectos"
-	case OrgFreeze:
-		return "Congelar todos los proyectos de tus organizaciones y quitar esas congelaciones"
-	case OrgWebhooks:
-		return "Manejar los webhooks de tus organizaciones (reciben lo de todos sus proyectos)"
+	if t, ok := actionLabel(a); ok {
+		return t.En(idioma.ES)
 	}
 	return sessionLabel(a)
+}
+
+// ActionLabelIn es ActionLabel en el idioma de ctx.
+func ActionLabelIn(ctx context.Context, a Action) string {
+	if t, ok := actionLabel(a); ok {
+		return t.T(ctx)
+	}
+	return sessionLabelIn(ctx, a)
+}
+
+func actionLabel(a Action) (idioma.Texto, bool) {
+	switch a {
+	case OrgAccessReview:
+		return textos.OrgBAccionRetirarSinUsar, true
+	case OrgSecurityRead:
+		return textos.OrgBAccionVerSeguridad, true
+	case OrgAudit:
+		return textos.OrgBAccionLeerAuditoria, true
+	case OrgExport:
+		return textos.OrgBAccionDescargarDatos, true
+	case OrgAccessReport:
+		return textos.OrgBAccionQuienPuedeOrgs, true
+	case ProjectAccessReport:
+		return textos.OrgBAccionQuienPuedeProyectos, true
+	case OrgLeave:
+		return textos.OrgBAccionSalirOrgs, true
+	case ProjectLeave:
+		return textos.OrgBAccionSalirProyectos, true
+	case OrgIssueTypes:
+		return textos.OrgBAccionTiposIssue, true
+	case InstanceManage:
+		return textos.OrgBAccionAdminInstalacion, true
+	case OrgVisibility:
+		return textos.OrgBAccionVisibilidadOrgs, true
+	case ProjectTrunks:
+		return textos.OrgBAccionTroncos, true
+	case OrgOutsideRemove:
+		return textos.OrgBAccionQuitarExternos, true
+	case OrgProfile:
+		return textos.OrgBAccionPaginaOrg, true
+	case OrgProperties:
+		return textos.OrgBAccionPropiedades, true
+	case OrgAnnounce:
+		return textos.OrgBAccionAvisoOrg, true
+	case OrgTeams:
+		return textos.OrgBAccionEquipos, true
+	case ProjectImage:
+		return textos.OrgBAccionImagenProyecto, true
+	case OrgInvites:
+		return textos.OrgBAccionInvitarOrgs, true
+	case ProjectInvites:
+		return textos.OrgBAccionInvitarProyectos, true
+	case OrgCollections:
+		return textos.OrgBAccionColecciones, true
+	case UserProfile:
+		return textos.OrgBAccionPerfil, true
+	case AccountSessions:
+		return textos.OrgBAccionSesiones, true
+	case UserBlocks:
+		return textos.OrgBAccionBloqueados, true
+	case OrgCreate:
+		return textos.OrgBAccionCrearOrgs, true
+	case UserNotifySettings:
+		return textos.OrgBAccionAvisosCorreo, true
+	case ProjectRead:
+		return textos.OrgBAccionLeerCodigo, true
+	case PackageRead:
+		return textos.OrgBAccionInstalarPaquetes, true
+	case PackagePublish:
+		return textos.OrgBAccionPublicarPaquetes, true
+	case ProjectSecurityReports:
+		return textos.OrgBAccionReportesSeguridad, true
+	case ProjectComment:
+		return textos.OrgBAccionComentar, true
+	case ProjectPropose:
+		return textos.OrgBAccionProponer, true
+	case ProjectLand:
+		return textos.OrgBAccionEntrar, true
+	case ProjectChecks:
+		return textos.OrgBAccionReportarCI, true
+	case ProjectDeploy:
+		return textos.OrgBAccionDespliegues, true
+	case ProjectApprove:
+		return textos.OrgBAccionAprobarZonas, true
+	case ProjectSettings:
+		return textos.OrgBAccionAjustarProyecto, true
+	case ProjectVisibility:
+		return textos.OrgBAccionPublicar, true
+	case ProjectRename:
+		return textos.OrgBAccionRenombrar, true
+	case ProjectArchive:
+		return textos.OrgBAccionArchivar, true
+	case ProjectTasksRun:
+		return textos.OrgBAccionTareas, true
+	case OrgProjectCreate:
+		return textos.OrgBAccionCrearProyectos, true
+	case ProjectCreate:
+		return textos.OrgBAccionCrearVacios, true
+	case OrgRead:
+		return textos.OrgBAccionVerOrg, true
+	case UserRead:
+		return textos.OrgBAccionVerPerfil, true
+	case UserReplies:
+		return textos.OrgBAccionRespuestas, true
+	case UserCommunity:
+		return textos.OrgBAccionDestacar, true
+	case UserNotifications:
+		return textos.OrgBAccionMarcarAvisos, true
+	case IssuesExport:
+		return textos.OrgBAccionExportarIssues, true
+	case ProjectExport:
+		return textos.OrgBAccionExportarProyecto, true
+	case IssuesImport:
+		return textos.OrgBAccionImportarIssues, true
+	case ProjectSections:
+		return textos.OrgBAccionSecciones, true
+	case OrgDefaults:
+		return textos.OrgBAccionPorOmision, true
+	case OrgFreeze:
+		return textos.OrgBAccionCongelar, true
+	case OrgWebhooks:
+		return textos.OrgBAccionWebhooks, true
+	}
+	return idioma.Texto{}, false
 }
 
 // IsTokenGrantable dice si una acción puede ir en un token.
@@ -557,7 +592,7 @@ type Actor struct {
 }
 
 // NeedsAdminMark se añade a un «no» cuando quien pide tiene Actor.Unmarked.
-const NeedsAdminMark = "Si llegabas a esto por administrar la instalación: a tu credencial le falta «Administrar la instalación». Crea otro token y márcalo (en la web, Ajustes → Tokens); con «jh», entra otra vez y márcalo."
+var NeedsAdminMark = textos.OrgBFaltaMarcaAdmin.En(idioma.ES)
 
 // Anonymous es quien no ha entrado.
 func Anonymous() Actor { return Actor{} }
@@ -646,6 +681,44 @@ type Decision struct {
 	Role    Role // rol efectivo sobre el proyecto o la organización, si se calculó
 }
 
+// ReasonLabelIn es una Decision.Reason de este archivo o CodeClosed en el idioma de ctx; la que no conoce vuelve como está.
+func ReasonLabelIn(ctx context.Context, reason string) string {
+	for _, t := range []idioma.Texto{
+		textos.OrgBRazonDesactivada,
+		textos.OrgBRazonRespaldo,
+		textos.OrgBRazonCuenta,
+		textos.OrgBRazonSoloPersona,
+		textos.OrgBRazonSoloDuenoOrg,
+		textos.OrgBRazonSinAccesoProyecto,
+		textos.OrgBRazonNoEresOrg,
+		textos.OrgBRazonSoloTuCuenta,
+		textos.OrgBRazonLoDecidePersona,
+		textos.OrgBRazonRespuestasPersona,
+		textos.OrgBRazonNoResponsable,
+		textos.OrgBRazonSoloAdministra,
+		textos.OrgBRazonSoloAdministrador,
+		textos.OrgBCodigoCerrado,
+		textos.OrgGSoloDuenosCrean,
+		textos.OrgGTokenSinSSO,
+		textos.OrgERazonRedes,
+	} {
+		if reason == t.En(idioma.ES) {
+			return t.T(ctx)
+		}
+	}
+	if rest, ok := strings.CutPrefix(reason, "hace falta el rol "); ok { // idioma: no
+		if need, have, ok := strings.Cut(rest, " y el actual es "); ok { // idioma: no
+			return textos.OrgBRazonFaltaRol.T(ctx, need, have)
+		}
+	}
+	if rest, ok := strings.CutPrefix(reason, ceilingPrefix); ok {
+		if top, need, ok := strings.Cut(rest, ceilingAsks); ok {
+			return textos.OrgHTopeAgentesRazon.T(ctx, top, need)
+		}
+	}
+	return reason
+}
+
 // Authorizer decide con los datos de la base.
 type Authorizer struct {
 	q store.Querier
@@ -668,11 +741,12 @@ func (a *Authorizer) Can(ctx context.Context, actor Actor, act Action, res Resou
 func (a *Authorizer) Decide(ctx context.Context, actor Actor, act Action, res Resource) (Decision, error) {
 	deny := func(why string) (Decision, error) { return Decision{Reason: why}, nil }
 	if actor.Disabled {
-		return deny("la cuenta está desactivada")
+		return deny(textos.OrgBRazonDesactivada.En(idioma.ES))
 	}
 	if res.Closed {
-		return deny("el proyecto volvió con un respaldo y está cerrado hasta que la administración decida")
+		return deny(textos.OrgBRazonRespaldo.En(idioma.ES))
 	}
+	a.juntar(ctx, actor, res) // lo que se pregunta abajo, leído de una vez (juntar.go)
 	// Ver el perfil propio es como se pregunta si la cuenta sigue activa (cerrar la propia propuesta): no es de ninguna
 	// organización, así que no se recorta. Las demás acciones sobre la cuenta (tokens, agentes, respuestas, comunidad), sí.
 	ownProfile := act == UserRead && res.Kind == KindUser && res.UserID == actor.ID
@@ -768,7 +842,7 @@ func tokenAllows(t *TokenScope, act Action, res Resource) bool {
 	if act == ProjectWiki { // no es un permiso aparte de token: lo da el de escribir en el proyecto
 		act = ProjectLand
 	}
-	if act == ProjectSite || act == OrgBoardPublish { // ídem: publican, así que los da el permiso de publicar
+	if act == ProjectSite { // ídem: publica, así que lo da el permiso de publicar
 		act = ProjectVisibility
 	}
 	// Quien puede leer el código o publicar paquetes puede instalarlos. Publicar pide su propio alcance: ni `project.land` sirve.
@@ -810,7 +884,7 @@ func tokenAllows(t *TokenScope, act Action, res Resource) bool {
 			return t.ProjectIDs[res.ProjectID] || t.OrgIDs[res.OrgID]
 		case res.Kind == KindOrg:
 			return t.OrgIDs[res.OrgID]
-		case act == UserRead || act == UserReplies || act == UserCommunity || act == UserSnippets || act == UserNotifications || act == UserProfile:
+		case act == UserRead || act == UserReplies || act == UserCommunity || act == UserNotifications || act == UserProfile:
 			return true
 		default:
 			return false
@@ -825,16 +899,16 @@ func (a *Authorizer) decide(ctx context.Context, actor Actor, act Action, res Re
 
 	if rule, ok := projectMin[act]; ok {
 		if res.Kind != KindProject {
-			return Decision{}, fmt.Errorf("la acción %s pide un proyecto", act)
+			return Decision{}, fmt.Errorf("la acción %s pide un proyecto", act) // idioma: no
 		}
 		if rule.needsUser && actor.IsAnonymous() {
-			return deny("hay que entrar con una cuenta")
+			return deny(textos.OrgBRazonCuenta.En(idioma.ES))
 		}
 		if rule.humanOnly && !actor.IsHuman() {
 			if actor.Token != nil && IsTokenMarked(act) {
 				return a.agentMarked(ctx, actor, act, res)
 			}
-			return deny("solo una persona decide esto")
+			return deny(textos.OrgBRazonSoloPersona.En(idioma.ES))
 		}
 		if rule.orgOwner {
 			org, err := a.OrgRole(ctx, actor, res.OrgID)
@@ -842,7 +916,7 @@ func (a *Authorizer) decide(ctx context.Context, actor Actor, act Action, res Re
 				return Decision{}, err
 			}
 			if !org.AtLeast(RoleOwner) {
-				return deny("solo un dueño de la organización decide esto")
+				return deny(textos.OrgBRazonSoloDuenoOrg.En(idioma.ES))
 			}
 		}
 		role, err := a.ProjectRole(ctx, actor, res)
@@ -853,7 +927,7 @@ func (a *Authorizer) decide(ctx context.Context, actor Actor, act Action, res Re
 			return allow("rol "+string(role), role)
 		}
 		if role == RoleNone {
-			return deny("sin acceso al proyecto")
+			return deny(textos.OrgBRazonSinAccesoProyecto.En(idioma.ES))
 		}
 		if why, err := a.aboveCeiling(ctx, actor, res, rule.role); err != nil || why != "" { // ni un rol propio lo pasa
 			return Decision{Reason: why}, err
@@ -864,7 +938,7 @@ func (a *Authorizer) decide(ctx context.Context, actor Actor, act Action, res Re
 		} else if extra {
 			return allow("rol propio sobre "+string(role), role)
 		}
-		return deny(fmt.Sprintf("hace falta el rol %s y el actual es %s", rule.role, role))
+		return deny(fmt.Sprintf("hace falta el rol %s y el actual es %s", rule.role, role)) // idioma: no
 	}
 	if act == ProjectCreate && actor.Kind == "agent" && res.Kind == KindOrg {
 		if why, err := a.aboveCeiling(ctx, actor, res, orgMin[ProjectCreate].role); err != nil || why != "" {
@@ -874,16 +948,16 @@ func (a *Authorizer) decide(ctx context.Context, actor Actor, act Action, res Re
 	}
 	if rule, ok := orgMin[act]; ok {
 		if res.Kind != KindOrg {
-			return Decision{}, fmt.Errorf("la acción %s pide una organización", act)
+			return Decision{}, fmt.Errorf("la acción %s pide una organización", act) // idioma: no
 		}
 		if actor.IsAnonymous() {
-			return deny("hay que entrar con una cuenta")
+			return deny(textos.OrgBRazonCuenta.En(idioma.ES))
 		}
 		if rule.humanOnly && !actor.IsHuman() {
-			if (act == OrgBoardPublish || IsTokenMarked(act)) && actor.Token != nil {
+			if IsTokenMarked(act) && actor.Token != nil {
 				return a.agentMarked(ctx, actor, act, res)
 			}
-			return deny("solo una persona decide esto")
+			return deny(textos.OrgBRazonSoloPersona.En(idioma.ES))
 		}
 		role, err := a.OrgRole(ctx, actor, res.OrgID)
 		if err != nil {
@@ -893,7 +967,7 @@ func (a *Authorizer) decide(ctx context.Context, actor Actor, act Action, res Re
 			return allow("rol "+string(role), role)
 		}
 		if role == RoleNone {
-			return deny("no eres de la organización")
+			return deny(textos.OrgBRazonNoEresOrg.En(idioma.ES))
 		}
 		if why, err := a.aboveCeiling(ctx, actor, res, rule.role); err != nil || why != "" {
 			return Decision{Reason: why}, err
@@ -902,60 +976,60 @@ func (a *Authorizer) decide(ctx context.Context, actor Actor, act Action, res Re
 		if extra, err := a.fromDuty(ctx, actor, act, res); err != nil {
 			return Decision{}, err
 		} else if extra {
-			return allow("cargo en la organización", role)
+			return allow("cargo en la organización", role) // idioma: no
 		}
-		return deny(fmt.Sprintf("hace falta el rol %s y el actual es %s", rule.role, role))
+		return deny(fmt.Sprintf("hace falta el rol %s y el actual es %s", rule.role, role)) // idioma: no
 	}
 	switch act {
 	case UserRead:
 		if actor.IsAnonymous() {
-			return deny("hay que entrar con una cuenta")
+			return deny(textos.OrgBRazonCuenta.En(idioma.ES))
 		}
 		return allow("perfil propio", RoleNone)
-	case UserCommunity, UserSnippets, UserNotifications, UserProfile, AccountSessions:
+	case UserCommunity, UserNotifications, UserProfile, AccountSessions:
 		if actor.IsAnonymous() {
-			return deny("hay que entrar con una cuenta")
+			return deny(textos.OrgBRazonCuenta.En(idioma.ES))
 		}
 		if res.Kind != KindUser || res.UserID != actor.ID {
-			return deny("solo sobre tu propia cuenta")
+			return deny(textos.OrgBRazonSoloTuCuenta.En(idioma.ES))
 		}
 		return allow("cuenta propia", RoleNone)
 	case UserBlocks, UserNotifySettings, OrgCreate:
 		if actor.IsAnonymous() || !actor.IsHuman() {
-			return deny("esto lo decide una persona")
+			return deny(textos.OrgBRazonLoDecidePersona.En(idioma.ES))
 		}
 		if res.Kind != KindUser || res.UserID != actor.ID {
-			return deny("solo sobre tu propia cuenta")
+			return deny(textos.OrgBRazonSoloTuCuenta.En(idioma.ES))
 		}
 		return allow("cuenta propia", RoleNone)
 	case UserReplies:
 		if actor.IsAnonymous() || !actor.IsHuman() {
-			return deny("las respuestas guardadas son de una persona")
+			return deny(textos.OrgBRazonRespuestasPersona.En(idioma.ES))
 		}
 		if res.Kind != KindUser || res.UserID != actor.ID {
-			return deny("solo sobre tu propia cuenta")
+			return deny(textos.OrgBRazonSoloTuCuenta.En(idioma.ES))
 		}
 		return allow("cuenta propia", RoleNone)
 	case AgentCreate, TokenManage:
 		if actor.IsAnonymous() || !actor.IsHuman() {
-			return deny("solo una persona decide esto")
+			return deny(textos.OrgBRazonSoloPersona.En(idioma.ES))
 		}
 		if res.Kind != KindUser || (res.UserID != actor.ID && !actor.Admin) {
-			return deny("solo sobre tu propia cuenta")
+			return deny(textos.OrgBRazonSoloTuCuenta.En(idioma.ES))
 		}
 		return allow("cuenta propia", RoleNone)
 	case AgentManage:
 		if res.Kind != KindAgent {
-			return Decision{}, fmt.Errorf("la acción %s pide un agente", act)
+			return Decision{}, fmt.Errorf("la acción %s pide un agente", act) // idioma: no
 		}
 		if !actor.IsHuman() {
-			return deny("solo una persona decide esto")
+			return deny(textos.OrgBRazonSoloPersona.En(idioma.ES))
 		}
 		if actor.Admin {
-			return allow("administrador de la instalación", RoleOwner)
+			return allow("administrador de la instalación", RoleOwner) // idioma: no
 		}
 		if res.ResponsibleUser != uuid.Nil && res.ResponsibleUser == actor.ID {
-			return allow("es su responsable", RoleOwner)
+			return allow("es su responsable", RoleOwner) // idioma: no
 		}
 		if res.ResponsibleOrg != uuid.Nil {
 			role, err := a.OrgRole(ctx, actor, res.ResponsibleOrg)
@@ -963,22 +1037,22 @@ func (a *Authorizer) decide(ctx context.Context, actor Actor, act Action, res Re
 				return Decision{}, err
 			}
 			if role.AtLeast(RoleMaintainer) {
-				return allow("mantenedor del responsable", role)
+				return allow("mantenedor del responsable", role) // idioma: no
 			}
 		}
-		return deny("no es el responsable del agente")
+		return deny(textos.OrgBRazonNoResponsable.En(idioma.ES))
 	case InstanceManage:
 		if actor.Admin && actor.IsHuman() && res.Kind == KindUser && res.UserID == actor.ID {
-			return allow("administra la instalación", RoleOwner)
+			return allow("administra la instalación", RoleOwner) // idioma: no
 		}
-		return deny("solo la persona que administra la instalación")
+		return deny(textos.OrgBRazonSoloAdministra.En(idioma.ES))
 	case InstanceRead:
 		if actor.Admin {
-			return allow("administrador de la instalación", RoleOwner)
+			return allow("administrador de la instalación", RoleOwner) // idioma: no
 		}
-		return deny("solo el administrador de la instalación")
+		return deny(textos.OrgBRazonSoloAdministrador.En(idioma.ES))
 	}
-	return Decision{}, fmt.Errorf("acción desconocida %q", act)
+	return Decision{}, fmt.Errorf("acción desconocida %q", act) // idioma: no
 }
 
 // OrgRole es el rol de un actor en una organización (RoleNone si no es de ella). El administrador de la instalación
@@ -1195,6 +1269,24 @@ func (a *Authorizer) VisibleAmong(ctx context.Context, actor Actor, ids []uuid.U
 // ReadableAmong es ReadableProjects limitado a esos proyectos.
 func (a *Authorizer) ReadableAmong(ctx context.Context, actor Actor, ids []uuid.UUID) ([]store.Project, error) {
 	return a.among(ctx, actor, ids, true)
+}
+
+// VisibleWithActivity es VisibleAmong de los proyectos donde una cuenta dejó algo (su perfil), en una sola consulta: of dice
+// de qué cuenta; quién mira lo pone actor.
+func (a *Authorizer) VisibleWithActivity(ctx context.Context, actor Actor, of store.ListProjectsVisibleWithActivityParams) ([]store.Project, error) {
+	if actor.Disabled {
+		return nil, nil
+	}
+	s, err := a.standing(ctx, actor)
+	if err != nil || !s.ok {
+		return nil, err
+	}
+	of.UserID = actor.ID
+	rows, err := a.q.ListProjectsVisibleWithActivity(ctx, of)
+	if err != nil {
+		return nil, err
+	}
+	return a.narrowVisible(ctx, actor, s, rows, &visibility{blocked: map[uuid.UUID]bool{}})
 }
 
 func (a *Authorizer) among(ctx context.Context, actor Actor, ids []uuid.UUID, all bool) ([]store.Project, error) {

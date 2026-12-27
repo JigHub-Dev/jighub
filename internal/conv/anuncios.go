@@ -1,7 +1,7 @@
 package conv
 
 // Aviso de un anuncio nuevo a quien observa el proyecto con «todo» y, si el proyecto es el de las discusiones de una
-// organización, a quien la sigue y pidió sus anuncios (community/anuncios_de_organizacion.go). Va a «Para mirar» y al correo,
+// organización, a quien la sigue y pidió sus anuncios (community/anuncios_de_organizacion.go). Va a «Avisos» y al correo,
 // con las novedades de lo que se sigue; no al teléfono. Las demás discusiones no avisan.
 
 import (

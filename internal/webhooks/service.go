@@ -14,31 +14,47 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"jighub/internal/idioma"
 	"jighub/internal/labels"
 	"jighub/internal/retencion"
 	"jighub/internal/secret"
 	"jighub/internal/secretbox"
 	"jighub/internal/store"
 	"jighub/internal/tapado"
+	"jighub/internal/textos"
 )
 
 // Errores de validación que las capas de arriba traducen a respuestas.
 var (
-	ErrName     = errors.New("el nombre debe tener entre 1 y 80 caracteres")
-	ErrURL      = errors.New("la dirección debe ser https:// con un nombre público (sin usuario ni contraseña) y entera, no la tapada que se enseña")
-	ErrFormat   = errors.New("el formato debe ser json, slack, discord, teams o telegram")
-	ErrEvents   = errors.New("elige al menos un evento, o «*» para todos")
-	ErrLabels   = errors.New("las etiquetas son hasta 10, de 1 a 50 caracteres, sin comillas, comas ni saltos de línea")
-	ErrPaths    = errors.New("las rutas son hasta 10: un archivo, una carpeta/ o un patrón con *, ? o **, sin barra inicial")
-	ErrTrunks   = errors.New("los troncos son hasta 10: un nombre (principal, v1) o un patrón con * o ?, como v*")
-	ErrNotFound = errors.New("no existe ese webhook")
-	ErrLimit    = errors.New("ya hay demasiados webhooks aquí (máximo 20): borra alguno para crear otro; esperar no libera sitio")
+	ErrName     = idioma.NuevoError(textos.EnjambreAccesoHookNombre)
+	ErrURL      = idioma.NuevoError(textos.EnjambreAccesoHookDireccion)
+	ErrFormat   = idioma.NuevoError(textos.EnjambreAccesoHookFormato)
+	ErrEvents   = idioma.NuevoError(textos.EnjambreAccesoHookEventos)
+	ErrLabels   = idioma.NuevoError(textos.EnjambreAccesoHookEtiquetas)
+	ErrPaths    = idioma.NuevoError(textos.EnjambreAccesoHookRutas)
+	ErrTrunks   = idioma.NuevoError(textos.EnjambreAccesoHookTroncos)
+	ErrNotFound = idioma.NuevoError(textos.EnjambreAccesoHookNoExiste)
+	ErrLimit    = idioma.NuevoError(textos.EnjambreAccesoHookDemasiados)
 )
 
 // UnknownEventError dice que un tipo de evento pedido no existe.
 type UnknownEventError struct{ Name string }
 
-func (e *UnknownEventError) Error() string { return fmt.Sprintf("el evento %q no existe", e.Name) }
+func (e *UnknownEventError) Error() string { return e.Mensaje(idioma.Con(context.Background(), "es")) }
+
+// Mensaje es el error en el idioma de ctx.
+func (e *UnknownEventError) Mensaje(ctx context.Context) string {
+	return textos.EnjambreAccesoHookEventoNoExiste.T(ctx, e.Name)
+}
+
+// Mensaje es lo que la web enseña de un error de este paquete.
+func Mensaje(ctx context.Context, err error) string {
+	var own interface{ Mensaje(context.Context) string }
+	if errors.As(err, &own) {
+		return own.Mensaje(ctx)
+	}
+	return idioma.Mensaje(ctx, err)
+}
 
 // Límites.
 const (
@@ -137,7 +153,7 @@ type Hook struct {
 func (h Hook) Paused() bool { return h.PausedAt != nil }
 
 func hookOf(w store.Webhook) Hook {
-	h := Hook{ID: w.ID, OrgID: w.OrgID, ProjectID: w.ProjectID, Name: w.Name, URL: MaskURL(w.Url), Chat: w.TelegramChat, Format: w.Format, Events: w.Events, Labels: append([]string{}, w.Labels...), Paths: append([]string{}, w.Paths...), SecretHint: w.SecretHint, Template: w.BodyTemplate, Trunks: append([]string{}, w.Trunks...),
+	h := Hook{ID: w.ID, OrgID: w.OrgID, ProjectID: w.ProjectID, Name: w.Name, URL: MaskURL(w.Url), Chat: w.TelegramChat, Format: w.Format, Events: emitted(w.Events), Labels: append([]string{}, w.Labels...), Paths: append([]string{}, w.Paths...), SecretHint: w.SecretHint, Template: w.BodyTemplate, Trunks: append([]string{}, w.Trunks...),
 		Active: w.Active, PausedReason: w.PausedReason, Failures: int(w.Failures), CreatedAt: w.CreatedAt.Time}
 	if w.PausedAt.Valid {
 		t := w.PausedAt.Time
@@ -334,7 +350,7 @@ func (s *Service) Create(ctx context.Context, sc Scope, by *uuid.UUID, in Input)
 	if err != nil {
 		return Hook{}, "", err
 	}
-	s.noticeOrg(ctx, w, "creó")
+	s.noticeOrg(ctx, w, "creó") // idioma: no
 	return hookOf(s.opened(w)), sec, nil
 }
 
@@ -469,7 +485,7 @@ func (s *Service) Update(ctx context.Context, id uuid.UUID, in Input) (Hook, err
 	}
 	w = s.opened(w) // edited compara direcciones: lo cifrado cambia en cada escritura
 	if edited(old, w) || toTelegram && in.Token != "" {
-		s.noticeOrg(ctx, w, "cambió")
+		s.noticeOrg(ctx, w, "cambió") // idioma: no
 	}
 	return hookOf(w), nil
 }
@@ -485,7 +501,7 @@ func (s *Service) Delete(ctx context.Context, id uuid.UUID) error {
 	if err := s.q.DeleteWebhook(ctx, id); err != nil {
 		return err
 	}
-	s.noticeOrg(ctx, w, "borró")
+	s.noticeOrg(ctx, w, "borró") // idioma: no
 	return nil
 }
 
@@ -517,7 +533,7 @@ func (s *Service) RotateSecret(ctx context.Context, id uuid.UUID) (string, error
 	}); err != nil {
 		return "", err
 	}
-	s.noticeOrg(ctx, w, "rotó el secreto de")
+	s.noticeOrg(ctx, w, "rotó el secreto de") // idioma: no
 	return sec, nil
 }
 
@@ -558,9 +574,9 @@ func (s *Service) SetActive(ctx context.Context, id uuid.UUID, on bool) (Hook, e
 		return Hook{}, err
 	}
 	if old.Active != w.Active || old.PausedAt.Valid && !w.PausedAt.Valid {
-		change := "apagó"
+		change := "apagó" // idioma: no
 		if on {
-			change = "encendió"
+			change = "encendió" // idioma: no
 		}
 		s.noticeOrg(ctx, w, change)
 	}
@@ -736,7 +752,7 @@ func (s *Service) readerSight(ctx context.Context, id uuid.UUID) (func(context.C
 func (s *Service) Redeliver(ctx context.Context, deliveryID uuid.UUID) (Delivery, error) {
 	d, w, agent, err := s.redeliver(ctx, deliveryID)
 	if err == nil && agent != uuid.Nil {
-		s.noticeOrg(ctx, w, "reenvió una entrega de")
+		s.noticeOrg(ctx, w, "reenvió una entrega de") // idioma: no
 	}
 	return d, err
 }
@@ -795,7 +811,7 @@ func (s *Service) SendPing(ctx context.Context, id uuid.UUID, org store.Organiza
 	if !s.manual.take(w.OrgID, w.ID, s.now()) {
 		return Delivery{}, ErrTooMany
 	}
-	env := s.envelope(Ping, org, p, actor, map[string]any{"hook_id": w.ID.String(), "message": "Prueba de jighub"})
+	env := s.envelope(Ping, org, p, actor, map[string]any{"hook_id": w.ID.String(), "message": "Prueba de jighub"}) // idioma: no
 	raw, _ := json.Marshal(env)
 	d, err := s.insertAndEnqueue(ctx, store.InsertDeliveryParams{WebhookID: w.ID, EventID: uuid.MustParse(env.ID), EventType: Ping, Payload: raw})
 	if err != nil {

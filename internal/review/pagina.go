@@ -37,6 +37,7 @@ type Gap struct {
 type Paged struct {
 	Items []Item
 	Gaps  []Gap
+	Any   bool // el cambio tiene alguna revisión: sin ninguna no hay resumen, revisores ni copias que leer
 }
 
 // LoadPage lee el principio, el final, el tramo que pida req, su revisión y los reparos abiertos más nuevos.
@@ -62,7 +63,7 @@ func (s *Service) LoadPage(ctx context.Context, p conv.Project, tx uint64, req P
 	if err != nil {
 		return Paged{}, err
 	}
-	out := Paged{Items: items}
+	out := Paged{Items: items, Any: len(rows) > 0}
 	var prev int64
 	for i, r := range rows {
 		if r.Pos > prev+1 && i <= len(items) {

@@ -39,7 +39,7 @@ func (c *Client) RevokeRunner(ctx context.Context, id, reason string) (RunnerRev
 }
 
 // ErrCannotAsk: este jigd no anuncia `runner_revoked` y por el socket local no hay otra forma de preguntarle por un runner.
-var ErrCannotAsk = errors.New("este jigd no admite preguntar por un runner por el socket local")
+var ErrCannotAsk = errors.New("este jigd no admite preguntar por un runner por el socket local") // idioma: no (error del protocolo con jigd)
 
 const (
 	// askRunnerTimeout es lo que se espera la respuesta: quien pregunta tiene a una máquina o a una persona esperando.
@@ -64,7 +64,7 @@ func (c *Client) RunnerDenied(ctx context.Context, id, issuer string, sign func(
 	}
 	tok, err := sign(ctx, c.net.jkt)
 	if err != nil {
-		return false, fmt.Errorf("jigd por red: no se pudo emitir el token del runner: %w", err)
+		return false, fmt.Errorf("jigd por red: no se pudo emitir el token del runner: %w", err) // idioma: no (error del protocolo con jigd)
 	}
 	ctx, cancel := context.WithTimeout(ctx, askRunnerTimeout)
 	defer cancel()
@@ -119,6 +119,7 @@ func (t *netTransport) withToken(ctx context.Context, op, tok string, args map[s
 		return err
 	}
 	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept-Language", jigLang)
 	req.Header.Set("Authorization", "DPoP "+tok)
 	req.Header.Set("DPoP", pr)
 	if rid := obs.RequestID(ctx); rid != "" {

@@ -7,6 +7,7 @@ import (
 	"context"
 
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/udiff"
 )
 
@@ -80,7 +81,7 @@ func (s *Service) CompareSides(ctx context.Context, p store.Project, pr Proposal
 			if ok && f.Added+f.Removed == 0 && f.Diff == "" && f.BaseHash != f.NewHash {
 				d := udiff.Make(diffCtx, string(before), string(after))
 				if d.Busy {
-					return nil, "", fail("Hay demasiadas comparaciones de texto a la vez: vuelve a cargar en unos segundos.")
+					return nil, "", diTexto(textos.RevisionUnionDesdeDemasiadas)
 				}
 				v.Added, v.Removed = d.Added, d.Removed
 				if d.Skipped {

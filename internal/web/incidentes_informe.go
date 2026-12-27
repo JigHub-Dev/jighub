@@ -15,6 +15,7 @@ import (
 	"jighub/internal/incidentes"
 	"jighub/internal/jigd"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vadmin"
 	"jighub/internal/web/vistas/vbase"
 )
@@ -58,7 +59,7 @@ func (s *Server) incidentReport(w http.ResponseWriter, r *http.Request, ref vbas
 	d, found, err := incidentes.Reunir(ctx, s.q, p, ref.Org.Slug+"/"+p.Slug, v, id, s.notesMember(ctx, p, u))
 	if err != nil {
 		slog.Error("informe del incidente", "proyecto", p.ID, "incidente", id, "error", err)
-		http.Error(w, "No se pudo armar el informe.", http.StatusInternalServerError)
+		http.Error(w, textos.EntregaFInfNoArmado.T(ctx), http.StatusInternalServerError)
 		return
 	}
 	if !found {
@@ -69,5 +70,5 @@ func (s *Server) incidentReport(w http.ResponseWriter, r *http.Request, ref vbas
 	h.Set("Content-Type", "text/markdown; charset=utf-8")
 	h.Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": incidentes.Archivo(p.Slug, id)}))
 	h.Set("Cache-Control", "no-store")
-	_, _ = w.Write([]byte(d.Markdown(time.Now())))
+	_, _ = w.Write([]byte(d.MarkdownIn(ctx, time.Now())))
 }
